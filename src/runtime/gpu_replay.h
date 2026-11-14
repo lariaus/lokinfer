@@ -22,7 +22,7 @@ namespace lk::rt {
 
 class GpuReplay {
  public:
-  explicit GpuReplay(GpuContext* gpu) : gpu_(gpu) {}
+  explicit GpuReplay(GpuContext* gpu, bool copy = false) : gpu_(gpu), copy_(copy) {}
   ~GpuReplay();
 
   bool ready() const { return state_ == State::Ready; }
@@ -91,6 +91,11 @@ class GpuReplay {
   // replay
   MTL::Buffer* paramsBuf_ = nullptr;
   MTL::IndirectCommandBuffer* icb_ = nullptr;
+  // copy_: every submit copies icb_ (never executed) into execIcb_ (private storage) and executes the copy. A replayed
+  // ICB gets slower call after call on Apple GPUs (cubecl PR #1962: 10 -> 23 ms over 20 replays, M2 Pro); executing a
+  // fresh copy avoids it.
+  bool copy_ = false;
+  MTL::IndirectCommandBuffer* execIcb_ = nullptr;
 };
 
 }  // namespace lk::rt

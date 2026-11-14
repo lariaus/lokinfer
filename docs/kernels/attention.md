@@ -122,6 +122,54 @@ bias (`gemm_bias_f32_cpu_accelerate`) → `attention_qkv_f32_cpu`. GPU build (`a
 `attention_qkv_sg_f32_gpu` (nsg 4) with the biases folded into the reads; the CPU TextEncoder overlaps it through async
 commit ([kokoro.md](../models/kokoro.md)).
 
+### Qwen3-ASR f16 attention (`attention_gqa_opt_f16_gpu`, `attention_window_qkv_opt_f16_gpu`) [2026-11-05 .. 11-10]
+
+Causal GQA (16 q heads / 8 kv heads x 128) over the caller's KV cache, and the encoder's windowed attention.
+- **Prefill (T > 1), Mac and other GPUs**: `lko_flash` (`f16_fused.metal`), simdgroup-matrix flash attention, 8 query
+  rows per simdgroup, 4 simdgroups per threadgroup, 32-key K / V tiles staged in threadgroup memory, online softmax in
+  the exp2 domain, float P against half V. ~4.9 TF/s on the M2 Max (GEMMs 7.9); counters: ALU limiter 74 %,
+  occupancy 12 % (register-bound). Tried and not faster (each measured in-model): Q as half fragments, 2 row blocks
+  per simdgroup (spills), MLX-style phased 64-key tiles, head-dim split (`f16.attn_hd_split`, opt-in), both q heads of
+  a kv head per threadgroup (`f16.attn_gqa_pair`, opt-in: Mac +1.3 %, iPhone +2.7 %), K stored transposed (neutral).
+- **`lko_flash2` variants (2026-11-11, `f16.attn_flash2`; Mac: past 2048 keys)**: MLX `steel_attention`'s register / ALU savings
+  (docs/impl-notes/mlx-attention-vs-lokinfer.md) as template knobs: key tile BK 8 / 16 / 32, Q staged in threadgroup
+  memory (`_q1`), `simdgroup_barrier` fences around fragment loads (`_f1`); always: loader offsets computed once,
+  bounds checks on the tail tile only, `-FLT_MAX` init without per-element selects, `fast::exp2`,
+  `max_total_threads_per_threadgroup(128)`. The setting takes a variant, `off`, or a rule on `keys` (pos + T). Mac,
+  attention alone: 16-key tiles −4 to −11 % at long context (T = 2048 at pos 2048..13570, T = 3900 at pos 0), mixed
+  within +-5 % on short prompts; whole model prefill 10 / 30 / 300 s within +-1 % (attention is a small share below
+  2048 keys). Mac tuned setting (models/qwen3_asr/runtime_options.json) `keys<=2048:off; *:bk16_q0_f0`: prefill
+  1200 s (chunks at growing positions), alternating processes, 4 pairs: −0.3 / −4.7 / −4.8 / −3.8 %.
+- **Prefill on Apple10+ GPUs (the iPhone)**: `lk_f16t_attn_gqa_nax_hd{64,128}` (`f16_tensor.metal`, default there,
+  `f16.attn_tensor`): Metal 4 `matmul2d` on the neural accelerators in MLX's `_nax` fragment layout, 16 query rows per
+  simdgroup, S = Q K^T and O += P V as tensor ops, softmax in registers, K / V fragments straight from device memory
+  (no threadgroup memory, no barriers). P is rounded to half before P V (at most 2^-11 max|v| more error per output;
+  tests carry that term). iPhone prefill 300 s 900 -> 827 ms (A/B), 30 s −1.8 %. Not valid on the M2 (other layout).
+  2026-11-14 (I4.60d): full blocks (inside the causal range) load K / V with unguarded vector loads (`lkt_fload`;
+  edge blocks keep `lkt_fload_safe`): prefill 111 / 300 s −3.4 / −2.4 %. Opt-in `f16.attn_tensor_gqa2`
+  (`lk_f16t_attn_gqa2_nax_hd*`, template G = 2): both q heads of a kv head in one simdgroup, each K / V fragment loaded
+  once for both (A/B pending).
+- **Encoder windows on Apple10+**: `lk_f16t_attn_window_nax_hd{64,128}` (same structure over the packed qkv rows,
+  non-causal within the window; `f16.attn_tensor_window`, default there): iPhone enc 30 / 300 s −2.9 / −2.5 %.
+- **Decode (T = 1)**: key-split attention (`lk_f16o_attn_decode_hd*_g{1,2}`: G q heads of one kv head per
+  threadgroup share every K / V row) + `lk_f16o_attn_combine`. Split count: auto, ceil(n / 128) splits up to 16
+  (default 2026-11-10; vs 256 keys per split: Mac C = 480 / 4096 / 8192 / 15600 −0.7 / 0 / −2.7 / −5.3 %, iPhone
+  −0.1 / −0.4 %). The partials are the op's scratch result (compiler-planned). C = 15600 on the Mac: 289 GB/s (77 % of
+  SOL), 40 % of the step. Not faster: 8 keys in flight per simdgroup (+3 %), more splits (cap 64: +2 %), the last split
+  merging the partials instead of a combine dispatch (0 %, removed), streaming the next GEMV's weights into the SLC
+  during attention (+0.6 to +3.2 %, removed).
+
+### Qwen3-ASR fused QK-norm + RoPE + KV write (`attention_qkv_opt_f16_gpu`, `lk_f16o_attn_decode_qkr`) [2026-11-13]
+
+The generate graph calls one op per layer, `attention_qkv_opt(qkv, qn, kn, pos, kc, vc)`. For T > 1 it runs
+`lk_f16o_qknorm_rope_kv` into a scratch q and then the attention path above. For T = 1 (head dim 128,
+`f16.attn_fuse_qkr`, default on), `lk_f16o_attn_decode_qkr` does the QK-norm / RoPE / KV write in the decode kernel's
+prologue: each threadgroup builds the 64 cos / sin and its q heads in threadgroup memory with the same roundings, and
+the split that holds the new position writes k / v. Output and caches are bit-identical to the two-op path. Decode
+gains 0.3-0.6 %; the bound without the dispatch was 1.7-2.3 %, the prologue costs the rest. On the CPU it is the
+two-op composition. Opt-in `lk_f16o_attn_decode_ne4` (`f16.attn_decode_ne4`, 4 keys per simdgroup step,
+llama.cpp's Apple10 layout) is slower on the M2 Max (+0.5..+1.8 %).
+
 ## 3. Measured performance
 
 Attention timings in the sources are mostly e2e model deltas; kernel-only numbers are marked as such. Per-kernel

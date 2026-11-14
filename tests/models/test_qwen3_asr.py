@@ -110,33 +110,44 @@ def _root_conftest(config):
     raise RuntimeError("tests/conftest.py is not loaded")
 
 
-@pytest.fixture(scope="module", params=["cpu", "gpu"])
+@pytest.fixture(scope="module", params=["cpu", "gpu", "gpu-kn", "gpu-w12"])
 def models(request):
     """(device, encoder, generate, kv(capacity)) built once per device. The KV cache is a mutable input, allocated per
     case by kv(capacity): a host array / GPU tensor locally, a device tensor on a remote device (freed after the test
-    module)."""
-    if request.param not in M.OPT_DEVICES:
-        pytest.skip(f"the optimized {request.param} kernels are not in yet (plan Q5); basic kernels: op tests")
+    module). "gpu" uses the default LM weights (f16 [N, K] since 2026-11-13, I4.48; the 12-bit planes were the default
+    2026-11-09..13), "gpu-kn" the f16 [K, N] ones, "gpu-w12" the opt-in lossless 12-bit planes (lm_weights="w12")."""
+    device, _, wfmt = request.param.partition("-")
+    if device not in M.OPT_DEVICES:
+        pytest.skip(f"the optimized {device} kernels are not in yet (plan Q5); basic kernels: op tests")
     sd = M.load_weights_opt()
-    enc = M.build_encoder(sd, request.param, variant="opt")
-    gen = M.build_generate(sd, request.param, variant="opt", debug_norm=True)  # (logits, every row's lm_norm)
+    enc = M.build_encoder(sd, device, variant="opt")
+    gen = M.build_generate(sd, device, variant="opt", debug_norm=True,  # (logits, every row's lm_norm)
+                           lm_weights=wfmt or None)
     cf = _root_conftest(request.config)
     rdev = cf._state.get("device") if request.config.getoption("--device") in cf.REMOTE else None
     live = []
 
     def kv(capacity):
         if rdev is None:
-            return M.kv_cache(capacity, request.param)
+            return M.kv_cache(capacity, device)
+        if request.config.getoption("--device") == "iphone" and capacity > M.MAX_CAP["iphone"]:
+            # the iPhone runs one 5 min pass by design (M.MAX_CAP); s1200 needs ~16k tokens (the server refused the
+            # 1.8 GB cache: "bad tensor shape", first --run-long phone run, 2026-11-14)
+            pytest.skip(f"KV capacity {capacity} > the iPhone's {M.MAX_CAP['iphone']} (one 5 min pass): Mac only")
         for t in live:  # one cache at a time on the device (its memory budget)
             rdev.free_tensor(t)
         live.clear()
         live.append(rdev.alloc_tensor(np.float16, (M.LM_LAYERS, 2, capacity, M.LM_KVH * M.LM_HD)))
         return live[0]
 
-    yield request.param, enc, (gen if rdev is None else _RemoteGen(rdev, gen)), kv
+    rgen = None if rdev is None else _RemoteGen(rdev, gen)
+    yield device, enc, (gen if rdev is None else rgen), kv
     for t in live:
         rdev.free_tensor(t)
-    del enc, gen
+    if rgen is not None:  # loaded by id (RUN2), not by the transparent path: free it before the next device's graphs
+        rdev.free_model(rgen.mid)  # (2026-11-10: the w12 graph stayed loaded next to the kn one: ~7 GB, critical
+        #                            memory pressure, intermittent GPU watchdog timeouts deep into the session)
+    del enc, gen, rgen
     gc.collect()
 
 
@@ -250,3 +261,23 @@ def test_long_teacher_forced(models, case):
     if pooled > RMS_X * pooled_t + FLOOR:
         bad.append(f"pooled logits rms {pooled:.2e} > {RMS_X:g}x torch {pooled_t:.2e}")
     assert not bad, f"{dev} {case}: {bad}"
+
+
+@pytest.mark.parametrize("lm_weights", ["nk", "kn"])
+def test_prune_last_layer_rows(lm_weights, request):
+    """The generate graph runs only the last row through the last layer's o / MLP (prune_last, I4.48; the logits are
+    the last row's): same argmax, the same KV cache (written before the pruning) and logits within rounding of the
+    unpruned graph, for prefill chunks of several lengths and a decode step."""
+    if request.config.getoption("--device") != "mac":
+        pytest.skip("Mac GPU check (the graphs are built and run locally)")
+    sd = M.load_weights_opt()
+    g = {p: M.build_generate(sd, "gpu", variant="opt", lm_weights=lm_weights, prune_last=p) for p in (False, True)}
+    rng = np.random.default_rng(3)
+    for t in (1, 7, 50, 149):
+        ids = rng.integers(20, 5000, t).astype(np.int64)
+        audio = (rng.standard_normal((max(t - 18, 1), M.LM_D)) * 0.02).astype(np.float16)
+        kv = {p: M.kv_cache(t + 2, "gpu") for p in (False, True)}
+        out = {p: g[p](ids, audio, np.array([0], np.int64), kv[p]).numpy().ravel() for p in (False, True)}
+        assert out[True].argmax() == out[False].argmax(), t
+        np.testing.assert_allclose(out[True], out[False], atol=0.02, rtol=0, err_msg=f"T={t}")
+        assert np.array_equal(kv[True].numpy(), kv[False].numpy()), f"T={t}: KV differs"

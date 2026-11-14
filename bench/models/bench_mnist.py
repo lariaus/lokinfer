@@ -2,7 +2,8 @@
 
 Median of rounds (each round = mean over N iterations, N sized for ~0.2 s),
 after warmup. Records Low Power Mode / thermal state with the results.
-Usage: .venv/bin/python bench/models/bench_mnist.py
+Usage: .venv/bin/python bench/models/bench_mnist.py [--lokinfer-only]
+(--lokinfer-only: time and record only lokinfer's rows; the torch reference rows stay as they are)
 """
 import json
 import subprocess
@@ -72,8 +73,9 @@ def main():
                 mps_ref(xm)
             torch.mps.synchronize()
 
-        row["torch-cpu"] = timeit(torch_cpu)
-        row["torch-mps"] = timeit(torch_mps)
+        if "--lokinfer-only" not in sys.argv:
+            row["torch-cpu"] = timeit(torch_cpu)
+            row["torch-mps"] = timeit(torch_mps)
         for v, m in models.items():
             xl = __import__("lokinfer").from_numpy(x, device="gpu" if v == "gpu" else "cpu")
             row[f"lokinfer-{v}"] = timeit(lambda: m(xl))

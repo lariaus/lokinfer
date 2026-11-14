@@ -16,6 +16,7 @@
 #include <mutex>
 #include <memory>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -61,7 +62,8 @@ class GpuContext {
 
   MTL::Device* device() const { return device_; }
   // Cached pipeline for a kernel function in the metallib (null + error log if missing).
-  MTL::ComputePipelineState* pipeline(const std::string& function);
+  // optional: a missing function returns nullptr without the "not in metallib" warning
+  MTL::ComputePipelineState* pipeline(const std::string& function, bool optional = false);
 
   // ---- encoding (used by GPU kernel run functions)
   // Opens the command buffer / encoder if needed and inserts the barrier policy.
@@ -100,7 +102,8 @@ class GpuContext {
   bool nextBarrierPending() const { return nextBarrier_; }
   // Encodes `count` commands of an indirect command buffer into the current segment, after a barrier when the
   // encoder already holds work; later dispatches get a barrier against it.
-  void executeIndirect(MTL::IndirectCommandBuffer* icb, uint32_t count);
+  // exec != nullptr: copy icb into exec first and execute exec (icb itself is never executed)
+  void executeIndirect(MTL::IndirectCommandBuffer* icb, uint32_t count, MTL::IndirectCommandBuffer* exec = nullptr);
   // `pso`'s function compiled with supportIndirectCommandBuffers (cached; made resident, as ICBs require).
   MTL::ComputePipelineState* icbPipeline(MTL::ComputePipelineState* pso);
   // Adds an allocation (ICB, buffer) to the residency set.
@@ -118,6 +121,10 @@ class GpuContext {
   // Qwen3-ASR) stayed allocated until the next GPU call (2026-11-06; on the iPhone, through a following CPU-only
   // session). Call after freeing big buffers outside a run.
   void trim();
+  // Commits the residency set and requests residency now (2026-11-13, I4.37): wrapping a model's weights only adds
+  // them to the set; making them resident costs ~240 ms per 2.6 GB (per byte, not per buffer) and used to land on the
+  // model's first call. Also starts the keep-alive window, so the weights stay wired until the first call.
+  void makeResident();
   // The context is one shared encoder: every thread that encodes, commits or waits holds this (recursive: kernels
   // commit inside a run). Executable::run holds it for the whole call; the entry points below lock it themselves.
   std::recursive_mutex& mutex() { return mu_; }
@@ -130,6 +137,18 @@ class GpuContext {
   // MTL4CommandQueueErrorDomain 1), e.g. a 1473-row Qwen3-ASR prefill, ~0.6 s of GPU work per buffer when only the
   // params ring split them. Decode GEMVs report ~no work: no extra commits.
   void addWork(double flops);
+  // Non-perturbing GPU timing (prof-lokinfer overhead): with recording on, every committed command buffer's
+  // GPUStartTime / GPUEndTime from its commit feedback (seconds, the host clock of hostTime()). No per-kernel
+  // timestamps, so calls run at full speed.
+  void setRecordCommandBufferTimes(bool on);
+  std::vector<std::pair<double, double>> takeCommandBufferTimes();
+  static double hostTime();
+  uint64_t residencyCommits() const { return residencyCommits_; }
+  uint64_t commits() const { return commits_.load(); }
+  uint64_t dispatchCount() const { return dispatchCount_; }
+  uint64_t barrierCount() const { return barrierCount_; }  // mach_absolute_time in seconds (CACurrentMediaTime's clock)
+  double workBudget() const { return workBudget_; }
+  void setWorkBudget(double flops) { workBudget_ = flops; }  // per call (RuntimeOptions gpu.work_budget_gflop)
   bool hasOpenSegment() const { return cmdOpen_; }
   // A committed command buffer failed (GPU fault, timeout, out of memory; reported by Metal's commit feedback):
   // returns the error once and clears it. Waits stop blocking while an error is pending (a failed command buffer
@@ -141,6 +160,7 @@ class GpuContext {
   void setMaxSegments(size_t n);
 
   // ---- memory
+  bool threadgroupFits(MTL::ComputePipelineState* pso, uint64_t threads);  // else records a GPU error
   MTL::Buffer* wrapNoCopy(void* data, size_t size);  // retained; added to the residency set
   void releaseBuffer(MTL::Buffer* b);
   // Same deferred release for any resident allocation (indirect command buffers).
@@ -153,7 +173,7 @@ class GpuContext {
   // cost when off is one predictable branch per dispatch.
   // Starts recording a call: per-kernel GPU timestamps in a Metal 4 counter heap (room for `maxStamps`) and a
   // log of every dispatch. Returns false when timestamps are unavailable (the dispatch log still works).
-  bool profileStart(uint32_t maxStamps);
+  bool profileStart(uint32_t maxStamps, bool dispatchStamps = false);
   // Tags the following dispatches with kernel `tag`; the kernel's first dispatch writes its begin timestamp right
   // after its barrier, profileKernelEnd() the end timestamp after its last dispatch.
   void profileKernelBegin(int32_t tag) {
@@ -177,7 +197,10 @@ class GpuContext {
     std::string function;  // metallib function, or "(MPS)" for library-encoded work
     uint32_t grid[3], group[3];
     bool threadgroups;  // grid counts threadgroups (dispatchThreadgroups) instead of threads
+    uint32_t stampSlot = ~0u;  // per-dispatch end timestamp (profile level 2), resolved into endNs
+    int64_t endNs = -1;
   };
+  bool profDispatchStamps_ = false;  // profile level 2: a timestamp after every dispatch
   // Ends the recording (call after gpuFinish): resolves the timestamps.
   void profileStop(std::vector<ProfStamp>& stamps, std::vector<ProfDispatch>& dispatches);
   // Device info + pipeline statistics of metallib functions (all when `functions` is empty) as JSON; with
@@ -190,6 +213,20 @@ class GpuContext {
   void commitResidency();
   void endAndCommit();
   double workBudget_ = 0;  // FLOPs per command buffer (0 = no budget); see addWork
+  // Residency keep-alive (llama.cpp ggml-metal-device.m, PR 17766): macOS unwires a residency set's memory after ~1 s
+  // without GPU work, and the next calls page it back in (llama.cpp: 192 -> 300-1377 ms per decode; ours: Qwen
+  // decode 9.5 -> 44 ms after a 2 s pause). A heartbeat thread re-requests residency every 5 ms until keepAliveS_
+  // seconds after the last commit (LOKINFER_GPU_KEEP_ALIVE_S; 0 = off).
+  std::atomic<double> keepAliveS_{180};
+  std::atomic<int64_t> lastCommitNs_{0};
+  std::atomic<bool> heartbeatStop_{false};
+  std::thread heartbeat_;
+  void startHeartbeat();
+
+ public:
+  void setKeepAlive(double s);  // gpu.keep_alive_s (process-wide); starts the heartbeat on first use
+
+ private:
   double workEncoded_ = 0;
   void waitInflight();
   void waitEvent(uint64_t value);
@@ -241,6 +278,10 @@ class GpuContext {
   size_t lastSlot_ = 0;  // slot of the most recent segment (reused while nothing is in flight)
   bool queueBarrier_ = false;
   std::function<void(MTL4::CommitFeedback*)> onFeedback_;  // attached to every commit's options (endAndCommit)
+  uint64_t dispatchCount_ = 0, barrierCount_ = 0;          // dispatches / barriers encoded so far (overhead tool)
+  uint64_t residencyCommits_ = 0;                          // residency-set commits so far (overhead tool)
+  bool cbTimesOn_ = false;                                 // record each command buffer's GPU start / end
+  std::vector<std::pair<double, double>> cbTimes_;         // guarded by gpuErrorMu_ (written on Metal's thread)
   std::atomic<bool> gpuFailed_{false};
   std::mutex gpuErrorMu_;
   // Commit feedback arrives on Metal's thread, possibly after the event signal a wait returned on: commitAndWait waits
@@ -283,6 +324,10 @@ class GpuContext {
   std::vector<StampSlots> stamps_;
   std::vector<ProfDispatch> profDispatches_;
   std::unordered_map<const void*, std::string> psoNames_;
+  // LOKINFER_DEBUG_SKIP_KERNELS="name,name": dispatches of kernels whose function name contains one of these are not
+  // encoded (WRONG results; timing-only bounds: "what would removing this kernel save?", I4.55)
+  std::vector<std::string> debugSkip_;
+  bool skipDispatch(const void* pso) const;
   // record/replay
   void recorderFail(const char* why);
   GpuReplay* recorder_ = nullptr;

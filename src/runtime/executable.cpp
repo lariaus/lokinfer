@@ -1,6 +1,8 @@
 // Executable: a flat instruction list built once from the final IR, plus a
 // slot table (one slot per IR value) holding pointers for the current call.
 #include <algorithm>
+#include <map>
+#include <tuple>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -11,6 +13,7 @@
 #include <unordered_set>
 
 #include <TargetConditionals.h>
+#include <pthread/qos.h>
 
 #include "gpu_internal.h"
 #include "gpu_replay.h"
@@ -52,6 +55,31 @@ std::shared_ptr<Storage> wrapStorage(void* data, size_t bytes, std::shared_ptr<c
 }
 
 namespace {
+
+// Constants (model weights) wrapped once per process: two models over the same mapped weights (the remote executor's
+// blobs, mapped once by readModelSplit's file cache; multiple graphs of one model) share one MTLBuffer instead of
+// each wrapping its own (2026-11-09: three decode graphs over the same blobs = 3 x 3.44 GB of GPU allocations on the
+// iPhone -> paging -> GPU watchdog timeout). Keyed by the page range; a live entry means that memory is still mapped.
+std::shared_ptr<Storage> wrapConstantStorage(void* data, size_t bytes, std::shared_ptr<const void> keep, GpuContext* gpu,
+                                             uint64_t& offset) {
+  static std::mutex mu;
+  static std::map<std::tuple<uintptr_t, size_t, GpuContext*>, std::weak_ptr<Storage>> cache;
+  if (!gpu || !keep || !data) return nullptr;
+  const uintptr_t p = reinterpret_cast<uintptr_t>(data), base = p / kPage * kPage;
+  const size_t size = roundUp(p - base + std::max<size_t>(bytes, 1), kPage);
+  std::lock_guard<std::mutex> lock(mu);
+  const auto key = std::make_tuple(base, size, gpu);
+  if (auto it = cache.find(key); it != cache.end()) {
+    if (auto s = it->second.lock()) {
+      offset = p - base;
+      return s;
+    }
+    cache.erase(it);
+  }
+  auto s = wrapStorage(data, bytes, std::move(keep), gpu, offset);
+  if (s) cache[key] = s;
+  return s;
+}
 
 // GPU-visible storage is recycled by size class: wrapping memory as an
 // MTLBuffer and changing the residency set are far too expensive per call.
@@ -250,6 +278,11 @@ struct HazardTracker {
 
 struct Executable::Impl {
   std::shared_ptr<const Model> model;
+  RuntimeOptions opts;   // settings resolved through RuntimeOptions::get (env > settings > default)
+  int earlyCommit = 2;   // gpu.early_commit (see execute())
+  int encodeQos = -1;    // gpu.encode_qos: qos_class_t for the calling (encoding) thread; -1 = leave it as is
+  int commitGrowth = 0;  // gpu.commit_growth: > 1 = further early commits at growing segment sizes
+  double workBudget = -1;  // gpu.work_budget_gflop in FLOPs for this model's calls; < 0: the context's default
   std::vector<ExternalBinding> externals;
   GpuContext* gpu = nullptr;  // process-wide shared context
   std::vector<Instr> init, exec;
@@ -282,13 +315,21 @@ struct Executable::Impl {
     std::shared_ptr<Storage> storage;
     int64_t need = 0;
     uint64_t stamp = 0;  // call stamp of the last plan that used the pool
+    int grows = 0;       // reallocations after the first (growing shapes get slack from then on)
   };
-  ArenaPool pools[2];
-  uint64_t callStamp = 0;
+  // The arena pools and the call stamp are shared by a model's entry points (they never run concurrently).
+  struct SharedArena {
+    ArenaPool pools[2];
+    uint64_t callStamp = 0;
+  };
+  std::shared_ptr<SharedArena> arena = std::make_shared<SharedArena>();
+  const Region* region = nullptr;  // this executable's exec region (model->exec, or an entry's region)
+  void setupExecRegion();          // outputs / caller-output maps of `region`
   int64_t planHits = 0, planMisses = 0, planOverflows = 0;  // statistics (memPlanStats)
   // GPU record/replay (gpu_replay.h; opt-in): enabled by setupReplay at create for eligible models; one recorded
   // command list per input-shape signature (sizes are a function of the input shapes when there is no dim.read).
   bool replayEnabled = false;
+  bool replayCopy = false;  // gpu.replay=2: execute a private copy of the ICB (cubecl PR #1962)
   std::vector<std::pair<std::vector<int64_t>, std::unique_ptr<GpuReplay>>> replays;  // most recent last, <= 4
   GpuReplay* replay = nullptr;  // the current call's entry
   size_t replayLastGpu = 0;     // exec index of the last GPU kernel: where the replay is submitted
@@ -371,7 +412,7 @@ Status Executable::Impl::bindCallerOutput(ValueId alloc, int64_t bytes) {
   const size_t k = it->second;
   if (k >= callerOuts.size() || !callerOuts[k].data) return Status::ok();
   const TensorView& v = callerOuts[k];
-  Type rt = model->typeOf(model->exec.ops.back().operands[k]);
+  Type rt = model->typeOf(region->ops.back().operands[k]);
   int64_t vb = static_cast<int64_t>(dtypeSize(v.dtype));
   for (int64_t d : v.shape) vb *= d;
   if (v.dtype != rt->dtype || vb != bytes)
@@ -434,7 +475,7 @@ Status Executable::Impl::lower(const Region& r, std::vector<Instr>& out) {
         }
         if (in.kernel->device == Device::Gpu && !gpu) return Status::error("GPU kernel '" + op.name + "' but no GPU context");
         if (in.kernel->prepare) {
-          PrepareCtx pc{model.get(), gpu};
+          PrepareCtx pc{model.get(), gpu, &opts};
           LK_RETURN_IF_ERROR(in.kernel->prepare(pc, op, &in.state));
         }
         in.ptrs.resize(in.args.size());
@@ -555,6 +596,16 @@ void Executable::Impl::printProfile(double totalMs) {
 }
 
 constexpr int kEarlyCommit = 2;  // see the early commit in execute()
+// Further early commits at segments of 4x the previous one (gpu.commit_growth). Mac GPU, alternating A/B in one
+// process (prof-lokinfer overhead, 2026-11-09): GPT-2 decode 2.25 -> 2.18 ms (another run 2.32 -> 2.15), GPT-2
+// prefill T=128 6.97 -> 6.74, Qwen3-ASR decode C=480 idle 1.08 -> 0.67 ms per call (e2e -2.8 %), prefill 10 s 93.7 ->
+// 93.2, Kokoro app59f 58.3 -> 57.1; MNIST B=1 and Qwen enc 10 s unchanged. iOS: not measured yet, so off.
+#if TARGET_OS_IPHONE
+constexpr int kCommitGrowth = 0;
+#else
+constexpr int kCommitGrowth = 4;
+#endif
+constexpr size_t kStageInputBytes = 64 * 1024;  // GPU inputs up to this size are copied, not wrapped (see run())
 // iPhone: splitting a tiny graph into two submissions costs more than the overlap gains (MNIST GPU B=1, 3 kernels:
 // 0.15 -> 0.17 ms with early commit; GPT-2 prefill T=128 11.44 -> 11.30, MNIST B=1024 0.68 -> 0.66) — only graphs
 // with enough GPU kernels. The Mac gains even on MNIST (0.262 -> 0.216 ms).
@@ -567,9 +618,11 @@ constexpr int kEarlyMinKernels = 1;
 Status Executable::Impl::execute(std::vector<Instr>& code) {
   const Model& m = *model;
   ExecCtx ctx{gpu};
-  ++callStamp;  // mem.plan arena pools: a new call (nothing planned is live)
+  ++arena->callStamp;  // mem.plan arena pools: a new call (nothing planned is live)
   dimEval->newEpoch();  // symbols were (re)bound for this call
   int earlyCount = 0;  // GPU kernels encoded so far in this call (early commit)
+  int segSize = earlyCommit;       // size of the segment just committed (commit growth)
+  int nextCommitAt = earlyCommit;  // GPU kernel count at which to commit next (-1: no more early commits)
   if (gpuKernels < 0) {  // GPU kernels in exec (counted once)
     gpuKernels = 0;
     for (const Instr& i : exec)
@@ -640,14 +693,17 @@ Status Executable::Impl::execute(std::vector<Instr>& code) {
           // (~75 us submit latency) while the CPU encodes the rest into the next segment (2 may be in flight).
           // Mac GPU 2026-11-02: MNIST B=1 0.262 -> 0.216 ms, GPT-2 decode 2.10 -> 2.04, prefill T=128 5.21 -> 4.90,
           // MobileNetV2 N=1 1.106 -> 1.088, Kokoro app59f unchanged. LOKINFER_GPU_EARLY_COMMIT=N overrides (0 = off).
-          static const int early = [] {
-            const char* e = std::getenv("LOKINFER_GPU_EARLY_COMMIT");
-            return e ? std::atoi(e) : kEarlyCommit;
-          }();
+          const int early = earlyCommit;  // gpu.early_commit (LOKINFER_GPU_EARLY_COMMIT)
           // Needs a second command buffer to encode into while the first runs (maxSegments >= 2; iOS defaults to 1).
+          // gpu.commit_growth = g > 1: further commits at growing sizes (segments of N, g·N, g²·N, ... kernels), so
+          // the GPU never runs dry while the CPU encodes the rest (Qwen3-ASR decode: a 0.08-0.23 ms gap after the
+          // 2-kernel first segment); the last segment stays small, so the tail after the CPU's last encode is short.
           if (early > 0 && in.kernel->device == Device::Gpu && &code == &exec && gpuKernels >= kEarlyMinKernels &&
-              gpu->maxSegments() >= 2 && ++earlyCount == early)
+              gpu->maxSegments() >= 2 && ++earlyCount == nextCommitAt) {
             gpu->commitAsync();
+            segSize = commitGrowth > 1 ? segSize * commitGrowth : 0;
+            nextCommitAt = segSize > 0 && earlyCount + segSize < gpuKernels ? earlyCount + segSize : -1;
+          }
         }
         if (ctx.error) return Status::error("kernel '" + op.name + "': " + ctx.error);
         break;
@@ -679,7 +735,7 @@ Status Executable::Impl::execute(std::vector<Instr>& code) {
         if (gpu) {
           // .lkm data is 16 KiB-aligned in the mmapped file: wrap it, no copy.
           uint64_t off = 0;
-          if (auto w = wrapStorage(const_cast<uint8_t*>(c->bytes), c->size, c->owner, gpu, off)) {
+          if (auto w = wrapConstantStorage(const_cast<uint8_t*>(c->bytes), c->size, c->owner, gpu, off)) {
             slots[in.result] = Slot{static_cast<char*>(w->data) + off, w->mtlBuffer, off, w, 0};
             break;
           }
@@ -700,7 +756,7 @@ Status Executable::Impl::execute(std::vector<Instr>& code) {
           uint64_t off = 0;
           std::shared_ptr<const void> keep = it->keepAlive;
           if (!keep) keep = v.owner;
-          if (auto w = wrapStorage(v.data, bytes, keep, gpu, off)) {
+          if (auto w = wrapConstantStorage(v.data, bytes, keep, gpu, off)) {
             slots[in.result] = Slot{static_cast<char*>(w->data) + off, w->mtlBuffer, off, w, 0};
             break;
           }
@@ -769,14 +825,19 @@ Status Executable::Impl::execute(std::vector<Instr>& code) {
         const Instr::PlanEntry& plan = in.planCache[0];
         // The pool's arena: grown only at its first plan of a call (nothing of it is live then); a later plan that
         // doesn't fit gets its own overflow storage for this call and raises the pool's need for the next call.
-        ArenaPool& pool = pools[in.planPool];
+        ArenaPool& pool = arena->pools[in.planPool];
         Storage* arena = nullptr;
-        if (pool.stamp != callStamp) {
-          pool.stamp = callStamp;
+        if (pool.stamp != this->arena->callStamp) {
+          pool.stamp = this->arena->callStamp;
           pool.need = std::max(pool.need, plan.total);
           if (!pool.storage || pool.storage->size < static_cast<size_t>(pool.need)) {
+            // Tight at first (2026-11-13: a 1.5x slack held 126 MB for Kokoro's 81 MB of plans): the first allocation
+            // and the first regrowth (a call whose later plan overflowed the first one's size: the pool learns its
+            // need) get the exact size; from the second regrowth on (shapes really vary), 1.5x slack.
+            const bool slack = pool.grows > 0;
+            if (pool.storage) ++pool.grows;
             pool.storage.reset();  // release the old one first (its bytes count against the device limit)
-            pool.storage = allocateStorage(static_cast<size_t>(pool.need + pool.need / 2), gpu);  // slack for growth
+            pool.storage = allocateStorage(static_cast<size_t>(pool.need + (slack ? pool.need / 2 : 0)), gpu);
             if (!pool.storage) pool.storage = allocateStorage(static_cast<size_t>(pool.need), gpu);  // tight retry
             if (!pool.storage)
               return Status::error("out of memory for arena (" + std::to_string(pool.need >> 20) + " MiB)");
@@ -882,7 +943,7 @@ Executable::~Executable() {
 bool Executable::usesGpu() const { return impl_->gpu != nullptr; }
 
 const void* Executable::stateData(size_t i) const {
-  const auto& st = impl_->model->exec.state;
+  const auto& st = impl_->region->state;
   return i < st.size() ? impl_->slots[st[i]].ptr : nullptr;
 }
 
@@ -891,67 +952,147 @@ Executable::MemPlanStats Executable::memPlanStats() const {
   st.hits = impl_->planHits;
   st.misses = impl_->planMisses;
   st.overflows = impl_->planOverflows;
-  for (int p = 0; p < 2; ++p) st.arenaBytes[p] = impl_->pools[p].storage ? impl_->pools[p].storage->size : 0;
+  for (int p = 0; p < 2; ++p)
+    st.arenaBytes[p] = impl_->arena->pools[p].storage ? impl_->arena->pools[p].storage->size : 0;
   return st;
 }
 
 Expected<std::unique_ptr<Executable>> Executable::create(std::shared_ptr<const Model> model,
                                                          std::vector<ExternalBinding> externals,
-                                                         const RuntimeOptions& opts) {
-  auto impl = std::make_unique<Impl>();
-  impl->model = model;
-  impl->externals = std::move(externals);
-  impl->slots.resize(model->numValues());
-  impl->inputWraps.resize(model->exec.args.size());
-  impl->syms.assign(model->dims().numSymbols(), kUnbound);
-  impl->dimEval = std::make_unique<DimEvaluator>(model->dims());
-
+                                                         const RuntimeOptions& callerOpts) {
   bool needsGpu = false;
-  for (const Region* r : {&model->init, &model->exec})
+  std::vector<const Region*> allRegions{&model->init};
+  for (const Region* r : model->execRegions()) allRegions.push_back(r);
+  for (const Region* r : allRegions)
     for (const Op& op : r->ops)
       if (op.kind == OpKind::Kernel)
         if (const KernelEntry* k = findKernel(op.name); k && k->device == Device::Gpu) needsGpu = true;
+  // The model file's tuned settings for this device (Model::metadata "runtime_options.<device>.<key>"), under the
+  // caller's: a key the caller set (or its environment variable) wins.
+  RuntimeOptions opts = callerOpts;
+  if (opts.modelSettings) {
+    const std::string prefix = "runtime_options." + runtimeDeviceKey(needsGpu) + ".";
+    for (const auto& [k, v] : model->metadata)
+      if (k.rfind(prefix, 0) == 0) opts.settings.emplace(k.substr(prefix.size()), v);  // emplace: caller's kept
+  }
+  LK_RETURN_IF_ERROR(validateRuntimeOptions(opts));
+  auto impl = std::make_unique<Impl>();
+  impl->model = model;
+  impl->opts = opts;
+  impl->earlyCommit = static_cast<int>(opts.getInt("gpu.early_commit", kEarlyCommit));
+  impl->commitGrowth = static_cast<int>(opts.getInt("gpu.commit_growth", kCommitGrowth));
+  if (std::string q = opts.get("gpu.encode_qos"); !q.empty()) {
+    if (q == "user-interactive") impl->encodeQos = QOS_CLASS_USER_INTERACTIVE;
+    else if (q == "user-initiated") impl->encodeQos = QOS_CLASS_USER_INITIATED;
+    else if (q == "default") impl->encodeQos = QOS_CLASS_DEFAULT;
+    else if (q == "utility") impl->encodeQos = QOS_CLASS_UTILITY;
+    else if (q != "keep") return Status::error("gpu.encode_qos: expected keep | user-interactive | user-initiated | default | utility, got '" + q + "'");
+  }
+  if (std::string b = opts.get("gpu.work_budget_gflop"); !b.empty()) impl->workBudget = opts.getDouble("gpu.work_budget_gflop", 0) * 1e9;
+  impl->externals = std::move(externals);
+  impl->slots.resize(model->numValues());
+  impl->inputWraps.resize(model->exec.args.size());  // (entries: their own, below)
+  impl->syms.assign(model->dims().numSymbols(), kUnbound);
+  impl->dimEval = std::make_unique<DimEvaluator>(model->dims());
+
   if (needsGpu) {
     if (!opts.enableGpu) return Status::error("model has GPU kernels but GPU is disabled");
     auto g = GpuContext::shared();
     if (!g) return g.status();
     impl->gpu = *g;
+    // gpu.inflight is process-wide (one shared context): applied only when the caller set it explicitly, so a model
+    // created without it doesn't reset another model's choice.
+    if (std::string v = opts.get("gpu.inflight"); !v.empty() && opts.settings.count("gpu.inflight"))
+      impl->gpu->setMaxSegments(static_cast<size_t>(std::clamp<int64_t>(opts.getInt("gpu.inflight", 2), 1, 4)));
+    if (opts.settings.count("gpu.keep_alive_s")) impl->gpu->setKeepAlive(std::atof(opts.get("gpu.keep_alive_s").c_str()));
   }
 
   LK_RETURN_IF_ERROR(impl->lower(model->init, impl->init));
+  impl->region = &model->exec;
   LK_RETURN_IF_ERROR(impl->lower(model->exec, impl->exec));
-  for (const Op& op : model->exec.ops)
-    if (op.kind == OpKind::BufferAlloc && op.hasFlag("output")) impl->freshOutputs.insert(op.results[0]);
-  {
-    // Return operands that are (zero-offset views of) the call's own output allocs.
-    std::unordered_map<ValueId, ValueId> zeroView;  // view result -> source (constant offset 0 only)
-    for (const Op& op : model->exec.ops)
-      if (op.kind == OpKind::View && op.dims[0]->isConst(0)) zeroView[op.results[0]] = op.operands[0];
-    const auto& rets = model->exec.ops.back().operands;
-    impl->outRoot.assign(rets.size(), kNoValue);
-    for (size_t k = 0; k < rets.size(); ++k) {
-      ValueId v = rets[k];
-      for (auto z = zeroView.find(v); z != zeroView.end(); z = zeroView.find(v)) v = z->second;
-      if (!impl->freshOutputs.count(v) || impl->rootToOut.count(v)) continue;
-      impl->outRoot[k] = v;
-      impl->rootToOut[v] = k;
-    }
-    impl->outWraps.resize(rets.size());
-  }
+  impl->setupExecRegion();
   LK_RETURN_IF_ERROR(impl->execute(impl->init));
   if (impl->gpu)
     if (std::string e = impl->gpu->takeGpuError(); !e.empty()) return Status::error("init: " + e);
-  // Init results -> exec state slots.
-  const auto& initOuts = impl->outputs;
-  if (initOuts.size() != model->exec.state.size()) return Status::error("init/exec state mismatch");
+  // Init results -> exec state slots (every entry point's state, positionally).
+  const std::vector<ValueId> initOuts = impl->outputs;
+  for (const Region* r : model->execRegions())
+    if (initOuts.size() != r->state.size()) return Status::error("init/exec state mismatch");
   for (size_t i = 0; i < initOuts.size(); ++i) impl->slots[model->exec.state[i]] = impl->slots[initOuts[i]];
   impl->outputs.clear();
   impl->initSyms = impl->syms;
-  impl->setupReplay(opts.gpuReplay);
+  impl->setupReplay(static_cast<int>(opts.getInt("gpu.replay", -1)));
+  // gpu.resident_at_load (default 1): make the weights GPU-resident now instead of on the first call (I4.37)
+  if (impl->gpu && opts.getInt("gpu.resident_at_load", 1) != 0) impl->gpu->makeResident();
+
+  // Extra entry points: init already ran; each entry gets its own instructions and per-call state, its state slots
+  // bound to init's results, and the shared arena pools.
+  std::vector<std::unique_ptr<Executable>> children;
+  for (const Model::Entry& en : model->entries) {
+    auto c = std::make_unique<Impl>();
+    c->model = model;
+    c->opts = impl->opts;
+    c->earlyCommit = impl->earlyCommit;
+    c->commitGrowth = impl->commitGrowth;
+    c->workBudget = impl->workBudget;
+    c->externals = impl->externals;
+    c->gpu = impl->gpu;
+    c->slots = impl->slots;  // constants, init results and init-region buffers
+    c->syms = impl->initSyms;
+    c->initSyms = impl->initSyms;
+    c->dimEval = std::make_unique<DimEvaluator>(model->dims());
+    c->arena = impl->arena;
+    c->region = &en.region;
+    c->inputWraps.resize(en.region.args.size());
+    LK_RETURN_IF_ERROR(c->lower(en.region, c->exec));
+    c->setupExecRegion();
+    for (size_t i = 0; i < initOuts.size(); ++i) c->slots[en.region.state[i]] = impl->slots[initOuts[i]];
+    c->setupReplay(static_cast<int>(opts.getInt("gpu.replay", -1)));
+    std::unique_ptr<Executable> ce(new Executable(std::move(c)));
+    ce->model_ = model;
+    children.push_back(std::move(ce));
+  }
 
   std::unique_ptr<Executable> e(new Executable(std::move(impl)));
   e->model_ = std::move(model);
+  e->entries_ = std::move(children);
   return e;
+}
+
+void Executable::Impl::setupExecRegion() {
+  const Region& r = *region;
+  for (const Op& op : r.ops)
+    if (op.kind == OpKind::BufferAlloc && op.hasFlag("output")) freshOutputs.insert(op.results[0]);
+  // Return operands that are (zero-offset views of) the call's own output allocs.
+  std::unordered_map<ValueId, ValueId> zeroView;  // view result -> source (constant offset 0 only)
+  for (const Op& op : r.ops)
+    if (op.kind == OpKind::View && op.dims[0]->isConst(0)) zeroView[op.results[0]] = op.operands[0];
+  const auto& rets = r.ops.back().operands;
+  outRoot.assign(rets.size(), kNoValue);
+  for (size_t k = 0; k < rets.size(); ++k) {
+    ValueId v = rets[k];
+    for (auto z = zeroView.find(v); z != zeroView.end(); z = zeroView.find(v)) v = z->second;
+    if (!freshOutputs.count(v) || rootToOut.count(v)) continue;
+    outRoot[k] = v;
+    rootToOut[v] = k;
+  }
+  outWraps.resize(rets.size());
+}
+
+Executable* Executable::entry(std::string_view name) {
+  if (!model_) return nullptr;
+  for (size_t i = 0; i < model_->entries.size() && i < entries_.size(); ++i)
+    if (model_->entries[i].name == name) return entries_[i].get();
+  return nullptr;
+}
+
+const Region& Executable::execRegion() const { return impl_->region ? *impl_->region : model_->exec; }
+
+std::vector<std::string> Executable::entryNames() const {
+  std::vector<std::string> out;
+  if (model_)
+    for (const Model::Entry& en : model_->entries) out.push_back(en.name);
+  return out;
 }
 
 Status Executable::run(std::span<const TensorView> inputs, std::vector<OwnedTensor>& outputs) {
@@ -961,10 +1102,15 @@ Status Executable::run(std::span<const TensorView> inputs, std::vector<OwnedTens
 Status Executable::run(std::span<const TensorView> inputs, std::vector<OwnedTensor>& outputs,
                        std::span<const TensorView> callerOutputs) {
   Impl& im = *impl_;
+  // gpu.encode_qos: the CPU encode of a GPU call sits on the critical path when the GPU waits for it (I4.53: iPhone
+  // server thread with an unset QoS). Set once per thread; qos_class_self() is a cheap TSD read.
+  if (im.encodeQos >= 0 && qos_class_self() != static_cast<qos_class_t>(im.encodeQos))
+    pthread_set_qos_class_self_np(static_cast<qos_class_t>(im.encodeQos), 0);
   std::unique_lock<std::recursive_mutex> gpuLock;  // calls on other threads share the GPU context
   if (im.gpu) gpuLock = std::unique_lock<std::recursive_mutex>(im.gpu->mutex());
   const Model& m = *im.model;
-  const size_t numOut = m.exec.ops.back().operands.size();
+  const Region& ex = *im.region;
+  const size_t numOut = ex.ops.back().operands.size();
   if (!callerOutputs.empty() && callerOutputs.size() != numOut)
     return Status::error("expected " + std::to_string(numOut) + " output tensors, got " +
                          std::to_string(callerOutputs.size()));
@@ -976,7 +1122,7 @@ Status Executable::run(std::span<const TensorView> inputs, std::vector<OwnedTens
     Impl& im;
     ~ClearCallerOuts() { im.callerOuts = {}; }
   } clearCallerOuts{im};
-  const auto& args = m.exec.args;
+  const auto& args = ex.args;
   if (inputs.size() != args.size())
     return Status::error("expected " + std::to_string(args.size()) + " inputs, got " + std::to_string(inputs.size()));
 
@@ -1036,12 +1182,19 @@ Status Executable::run(std::span<const TensorView> inputs, std::vector<OwnedTens
       Impl::InputWrap& c = im.inputWraps[i];
       if (v.owner && c.storage && c.data == v.data && c.bytes == bytes && c.owner.lock() == v.owner) {
         s = Slot{static_cast<char*>(v.data), c.storage->mtlBuffer, c.offset, nullptr, 0};
+      } else if (bytes <= kStageInputBytes && !ex.isMutableArg(i)) {
+        // Small inputs that change object every call (token ids, positions, one embedding row): copy into pooled
+        // runtime memory, already wrapped and resident. Wrapping them was a new MTLBuffer + a residency-set add /
+        // remove + commit on every call (Qwen3-ASR decode, 2026-11-09: one residency commit per call).
+        c = Impl::InputWrap{};
+        LK_RETURN_IF_ERROR(im.allocSlot(args[i], bytes));
+        std::memcpy(s.ptr, v.data, bytes);
       } else if (uint64_t off = 0; auto w = wrapStorage(v.data, bytes, v.owner, im.gpu, off)) {
         c = Impl::InputWrap{v.data, bytes, v.owner, w, off};
         s = Slot{static_cast<char*>(v.data), w->mtlBuffer, off, nullptr, 0};
       } else {
         // A mutable input is written in place: a copy would silently drop the writes.
-        if (m.exec.isMutableArg(i))
+        if (ex.isMutableArg(i))
           return Status::error("input " + std::to_string(i) +
                                " is mutable but its memory can't be used by the GPU without a copy (give it an owner, "
                                "or pass a GPU tensor)");
@@ -1055,9 +1208,9 @@ Status Executable::run(std::span<const TensorView> inputs, std::vector<OwnedTens
   }
 
   // A mutable input must not share memory with any other input: kernels would read values the call itself rewrites.
-  if (!m.exec.mutableArgs.empty())
+  if (!ex.mutableArgs.empty())
     for (size_t i = 0; i < args.size(); ++i) {
-      if (!m.exec.isMutableArg(i)) continue;
+      if (!ex.isMutableArg(i)) continue;
       const auto span = [&](size_t k) {
         size_t bytes = dtypeSize(inputs[k].dtype);
         for (int64_t d : inputs[k].shape) bytes *= static_cast<size_t>(d);
@@ -1081,12 +1234,25 @@ Status Executable::run(std::span<const TensorView> inputs, std::vector<OwnedTens
     im.recEvents.clear();
     im.recMem.clear();
     // Two stamps per GPU kernel; Kokoro has ~1-2k kernels per call.
-    im.recTimestamps = im.gpu && im.gpu->profileStart(static_cast<uint32_t>(2 * im.exec.size() + 64));
+    // level 2: also one stamp per dispatch (kernels with several dispatches: audio_cnn, attention, rmsnorm + GEMM)
+    const uint32_t stamps = static_cast<uint32_t>(2 * im.exec.size() + 64) * (im.profOpts.level >= 2 ? 4 : 1);
+    im.recTimestamps = im.gpu && im.gpu->profileStart(stamps, im.profOpts.level >= 2);
   }
   if (im.replayEnabled) im.selectReplay(inputs);
   im.replayThisCall = im.replay && !im.replay->off() && !im.recActive && !im.profiling;
   const bool recording = im.replayThisCall && !im.replay->ready();
   if (recording) im.replay->beginRecord();
+  // gpu.work_budget_gflop of this model, for this call only (the context is locked for the whole call)
+  struct BudgetScope {
+    GpuContext* g = nullptr;
+    double saved = 0;
+    ~BudgetScope() { if (g) g->setWorkBudget(saved); }
+  } budgetScope;
+  if (im.gpu && im.workBudget >= 0) {
+    budgetScope.g = im.gpu;
+    budgetScope.saved = im.gpu->workBudget();
+    im.gpu->setWorkBudget(im.workBudget);
+  }
   Status st = im.execute(im.exec);
   if (im.gpu && st.isOk())
     if (std::string e = im.gpu->takeGpuError(); !e.empty()) st = Status::error(e);
@@ -1173,12 +1339,13 @@ void Executable::Impl::recordCall(int64_t totalNs) {
     j += (i ? ",[" : "[") + std::to_string(e.op) + ",\"" + e.what + "\"," + std::to_string(e.t0) + "," +
          std::to_string(e.t1) + "]";
   }
-  j += "],\"dispatches\":[";  // [op, function, grid xyz, group xyz, threadgroups?]
+  j += "],\"dispatches\":[";  // [op, function, grid xyz, group xyz, threadgroups?, gpu end (level 2, else -1)]
   for (size_t i = 0; i < disp.size(); ++i) {
     const auto& d = disp[i];
     j += (i ? ",[" : "[") + std::to_string(d.tag) + ",\"" + d.function + "\"," + std::to_string(d.grid[0]) + "," +
          std::to_string(d.grid[1]) + "," + std::to_string(d.grid[2]) + "," + std::to_string(d.group[0]) + "," +
-         std::to_string(d.group[1]) + "," + std::to_string(d.group[2]) + "," + (d.threadgroups ? "1" : "0") + "]";
+         std::to_string(d.group[1]) + "," + std::to_string(d.group[2]) + "," + (d.threadgroups ? "1" : "0") + "," +
+         std::to_string(d.endNs >= 0 ? d.endNs - recStart : -1) + "]";
   }
   j += "],\"memory\":[" + recMem + "]}";
   recCalls.push_back(std::move(j));
@@ -1224,8 +1391,10 @@ void Executable::Impl::setupReplay(int option) {
   if (on < 0) {
     const char* e = std::getenv("LOKINFER_GPU_REPLAY");
     on = e && *e && *e != '0';
+    if (on && e && std::strcmp(e, "2") == 0) on = 2;
   }
   if (!on || !gpu) return;
+  replayCopy = on == 2;
   auto no = [&](const char* why) {
     replayNote = why;
     if (const char* v = std::getenv("LOKINFER_GPU_REPLAY"); v && std::strcmp(v, "verbose") == 0)
@@ -1262,9 +1431,11 @@ void Executable::Impl::selectReplay(std::span<const TensorView> inputs) {
     return;
   }
   if (replays.size() >= 4) replays.erase(replays.begin());
-  replays.emplace_back(std::move(key), std::make_unique<GpuReplay>(gpu));
+  replays.emplace_back(std::move(key), std::make_unique<GpuReplay>(gpu, replayCopy));
   replay = replays.back().second.get();
 }
+
+std::string Executable::setting(std::string_view key) const { return impl_->opts.get(key); }
 
 std::string Executable::gpuStrategy() const {
   const Impl& im = *impl_;

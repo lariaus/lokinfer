@@ -36,6 +36,9 @@ LOAD_MODEL_SPLIT = 16  # optional: feature "split_models"
 BLOBS = 17  # optional: feature "blobs"
 FREE_MODEL = 18  # optional: feature "free_model"
 PIN_MODEL = 19  # optional: feature "pin_model"
+ENTRY = 20  # optional: feature "entries"
+CB_TIMES = 21  # optional: feature "cb_times"
+GREEDY = 22  # optional: feature "greedy"
 PROFILE, TAKE_PROFILE, GPU_INSPECT = 7, 8, 9  # optional: advertised in HELLO's "features"
 MEMORY, RUN2 = 10, 11
 ALLOC_TENSOR, WRITE_TENSOR, READ_TENSOR, FREE_TENSOR = 12, 13, 14, 15  # feature "device_tensors"
@@ -260,11 +263,18 @@ class RemoteDevice:
             self._call(PUT_BLOB, sha.encode() + bytes(data))
         return sha
 
-    def load(self, model, gpu_replay: int | None = None, gpu_segments: int = 0) -> int:
+    def load(self, model, gpu_replay: int | None = None, gpu_segments: int = 0, options: dict | None = None) -> int:
         """Uploads (if missing) and loads a CompiledModel or .lkm file. gpu_replay: None (device default), False/True
-        (ICB record/replay off/on); gpu_segments: GPU command buffers in flight on the device (0 = unchanged).
+        (ICB record/replay off/on); gpu_segments: GPU command buffers in flight on the device (0 = unchanged);
+        options: runtime settings (docs/runtime.md "Runtime options"; default: a CompiledModel's own options), needs
+        the server feature "runtime_options".
         Servers with the "split_models" feature get the graph and each weight as separate blobs: a weight already
         on the device (same bytes, any model) is never sent again."""
+        if options is None and not isinstance(model, (str, Path)):
+            options = model.options
+        self._pending_options = {str(k): str(v) for k, v in (options or {}).items()}
+        if self._pending_options and not self.supports("runtime_options"):
+            raise RuntimeError("the device's server predates runtime options: redeploy it")
         if isinstance(model, (str, Path)):
             return self._load_path(Path(model), gpu_replay, gpu_segments)
         if self.supports("split_models"):  # split straight from the model: no .lkm written, no copy of the weights
@@ -309,19 +319,28 @@ class RemoteDevice:
         shas = digests
         skeleton = self.put_blob(skeleton)
         payload = skeleton.encode() + struct.pack("<I", len(shas)) + "".join(shas).encode()
-        if gpu_replay is not None or gpu_segments:
-            payload += struct.pack("<i", -1 if gpu_replay is None else int(bool(gpu_replay)))
-            if gpu_segments:
-                payload += struct.pack("<I", gpu_segments)
+        payload += self._load_tail(gpu_replay, gpu_segments)
         return struct.unpack("<I", self._call(LOAD_MODEL_SPLIT, payload))[0]
+
+    def _load_tail(self, gpu_replay, gpu_segments) -> bytes:
+        """LOAD_MODEL(_SPLIT) options: [i32 gpu_replay [u32 gpu_segments [u32 n, n x (u16 len, key, u16 len, value)]]]."""
+        opts = getattr(self, "_pending_options", None) or {}
+        self._pending_options = {}
+        if gpu_replay is None and not gpu_segments and not opts:
+            return b""
+        tail = struct.pack("<i", -1 if gpu_replay is None else int(bool(gpu_replay)))
+        if gpu_segments or opts:
+            tail += struct.pack("<I", gpu_segments)
+        if opts:
+            tail += struct.pack("<I", len(opts))
+            for k, v in opts.items():
+                kb, vb = k.encode(), v.encode()
+                tail += struct.pack("<H", len(kb)) + kb + struct.pack("<H", len(vb)) + vb
+        return tail
 
     def load_blob(self, sha: str, gpu_replay: int | None = None, gpu_segments: int = 0) -> int:
         """Loads a model blob already on the device (put_blob) without uploading anything."""
-        payload = sha.encode()
-        if gpu_replay is not None or gpu_segments:
-            payload += struct.pack("<i", -1 if gpu_replay is None else int(bool(gpu_replay)))
-            if gpu_segments:
-                payload += struct.pack("<I", gpu_segments)
+        payload = sha.encode() + self._load_tail(gpu_replay, gpu_segments)
         return struct.unpack("<I", self._call(LOAD_MODEL, payload))[0]
 
     def has_blob(self, sha: str) -> bool:
@@ -333,6 +352,21 @@ class RemoteDevice:
         outs, off = self._decode_outputs(body, 0)
         (nt,) = struct.unpack_from("<I", body, off)
         return outs, list(struct.unpack_from(f"<{nt}d", body, off + 4))
+
+    def greedy(self, model_id: int, kv: "DeviceTensor", first_token: int, pos: int, max_new: int, width: int,
+               eos=()) -> tuple[list[int], float]:
+        """A greedy decode loop run on the device (feature "greedy"): from `first_token` (already chosen, at position
+        `pos`), steps of the generate model (ids [1], f16 zeros [1, width], pos, kv) with the CPU argmax of its logits,
+        until an `eos` token or `max_new` tokens. Returns (tokens incl. the first, loop ms)."""
+        if not self.supports("greedy"):
+            raise RemoteError("this executor has no 'greedy' feature (update the device's server)")
+        payload = struct.pack("<IIqqIII", model_id, kv.handle, int(first_token), int(pos), int(max_new), int(width),
+                              len(eos)) + b"".join(struct.pack("<q", int(e)) for e in eos)
+        body = self._call(GREEDY, payload)
+        (n,) = struct.unpack_from("<I", body, 0)
+        toks = list(struct.unpack_from(f"<{n}q", body, 4))
+        (ns,) = struct.unpack_from("<d", body, 4 + 8 * n)
+        return toks, ns * 1e-6
 
     # -- content-addressed test data + RUN2 (feature "run2")
     def put_tensor(self, x) -> Blob:
@@ -404,6 +438,23 @@ class RemoteDevice:
 
     def free_tensor(self, t: DeviceTensor) -> None:
         self._call(FREE_TENSOR, struct.pack("<I", t.handle))
+
+    def entry(self, model_id: int, name: str) -> int:
+        """The id of a loaded multi-entry model's extra entry point (lk.compile_multi), usable like a model id with run
+        / run2 / set_profile / free_model; it keeps the model alive (feature "entries")."""
+        if not self.supports("entries"):
+            raise RemoteError("this executor has no 'entries' feature (update the device's server)")
+        nb = name.encode()
+        (eid,) = struct.unpack("<I", self._call(ENTRY, struct.pack("<IH", model_id, len(nb)) + nb))
+        return eid
+
+    def cb_times(self, start: bool):
+        """Command-buffer timing of the timed RUN / RUN2 iterations (feature "cb_times"): start=True begins recording;
+        start=False stops and returns {"windows", "cbs", "counts"} (prof-lokinfer overhead on the device)."""
+        if not self.supports("cb_times"):
+            raise RemoteError("this executor has no 'cb_times' feature (update the device's server)")
+        r = self._call(CB_TIMES, struct.pack("<B", 1 if start else 0))
+        return None if start else json.loads(r.decode())
 
     def free_model(self, model_id: int) -> None:
         """Frees a loaded model (and its memory) now instead of at disconnect (feature "free_model")."""

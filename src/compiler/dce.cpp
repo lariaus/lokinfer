@@ -11,8 +11,8 @@
 
 namespace lk {
 
-Status dce(Model& m) {
-  Region& r = m.exec;
+namespace {
+Status dceRegion(Model& m, Region& r) {
   std::vector<uint8_t> live(m.numValues(), 0);
   std::vector<bool> keep(r.ops.size(), false);
   for (size_t i = r.ops.size(); i-- > 0;) {
@@ -34,6 +34,12 @@ Status dce(Model& m) {
     ++w;
   }
   r.ops.erase(r.ops.begin() + static_cast<std::ptrdiff_t>(w), r.ops.end());
+  return Status::ok();
+}
+}  // namespace
+
+Status dce(Model& m) {
+  for (Region* r : m.execRegions()) LK_RETURN_IF_ERROR(dceRegion(m, *r));  // every exec entry point
   return Status::ok();
 }
 

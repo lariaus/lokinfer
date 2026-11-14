@@ -1,0 +1,855 @@
+lokinfer: model inference optimization guide - details
+
+Companion to model-inference-optimization-guide.txt (same sections, same order). Where the guide says what to try,
+this file records what was actually done for each section: the method, the measurements, what worked, what didn't
+and why, blockers, advice for next time, code references and the online sources read. Updated as phase-2 work goes
+on; sections not written yet say "Todo ...". Longer write-ups live in docs/impl-notes/ and docs/kernels/ (linked);
+the raw per-experiment trail (every try, per model / device / kernel) is in docs/optimization-diaries/.
+
+Conventions: times are Mac = M2 Max (30 GPU cores, Apple8), iPhone = iPhone 18 Pro Max (Apple10), Qwen3-ASR-1.7B f16
+unless said otherwise. "GPU busy" = command-buffer GPU time from `prof-lokinfer overhead`. Item ids (P4, I4.16...)
+refer to docs/todo.md; dated entries to docs/worklog.md.
+
+General advice that applies to every section (learned the hard way):
+- Research online before every step, not once per section: other projects' kernels and source, their issues / PRs,
+  papers. The guide asks for it; phase 2 did too little of it at first (docs/impl-notes/phase2-guide-audit.md).
+- Decide with in-model measurements. Isolated workloads (one layer, one op, cache-warm weights) repeatedly
+  overstated wins that then lost in the model (I4.24, w12 path rules).
+- Alternate variants (A B A B) in one process when possible (`prof-lokinfer overhead --ab`); separate processes
+  drift several % over minutes (heat, other load). Quick `--quick` bench runs are not A/B evidence.
+- Record dashboard rows on a quiet machine only: the 2026-11-13 daytime re-record (load ~3.5, other GPU users) moved
+  rows by +-5-15 % in both directions (prefill 30 s 186 ms vs 154 ms an hour earlier); per-kernel GPU times in a
+  profile are much less sensitive than e2e medians, so A/B decisions use them or alternating rounds.
+- Revert what doesn't win; record the numbers of what didn't work (docs/todo.md) so nobody retries it blind.
+
+
+# Optimize pure single-thread Encode time
+
+Measured (P3, 2026-11-09, `prof-lokinfer overhead`: command-buffer GPU times from commit feedback, call start /
+busy / gaps / tail): Qwen decode C = 480 encodes in ~0.43 ms per call (~200 dispatches, ~2 us each), and that encode
+overlaps the GPU (early commit, below), so it is not on the critical path of a 9-10 ms GPU-bound call. Per-call work
+that is cached across calls: pipelines (looked up once per op at load), argument tables, params; small inputs
+(<= 64 KiB: token ids, positions) are copied into pooled memory instead of wrapped in a new MTLBuffer (a wrap cost one
+residency-set commit per call: Qwen decode 1.00 -> 0.00 residency commits per call).
+Where a synchronous call's idle goes (Mac): start (call -> first command buffer running) 0.10 ms MNIST, 0.17-0.19
+GPT-2, 0.28-0.35 Qwen decode (Python argument conversion ~20 us, binding + plan ~50 us to the first encode, the rest
+between the commit and the GPU starting), tail ~0.08-0.1 ms. Start + tail = ~2 % of a decode call; hiding them needs
+the next step enqueued before the token is read back = phase 3 (device-side argmax), not a forward-pass change.
+Encode time across models (2026-11-13, Mac GPU, `prof-lokinfer run` "encode" line = the summary's `encode_ms` /
+`encode_us_per_kernel`, waits excluded; added that day):
+| model / case | GPU kernels | encode per call | per kernel | e2e |
+|---|---|---|---|---|
+| Qwen decode C = 480 | 172 | 0.256 ms | 1.49 us | 9.38 ms |
+| Qwen prefill 30 s | 172 | 0.234 ms | 1.36 us | 154.8 ms |
+| Qwen encoder 30 s | 173 | 0.229 ms | 1.32 us | 51.1 ms |
+| GPT-2 prefill T = 128 | 98 | 0.306 ms | 3.12 us | 4.66 ms |
+| Kokoro app59f | 385 | 1.066 ms | 2.77 us | 49.1 ms |
+| MNIST B = 64 | 3 | 0.007 ms | 2.33 us | 0.26 ms |
+| ResNet-18 N = 1 | 30 | 0.033 ms | 1.09 us | 1.43 ms |
+Our own kernels cost ~1.1-1.5 us each to encode; the outliers are MPS GEMMs at 8-11 us each (GPT-2: 24 x 8.7 = 209
+of its 306 us; Kokoro: 50 x 11.1 = 555 of 1066 us) and the first kernel of a call (~19 us: segment / command buffer
+setup). A CPU sample of an open-ended Qwen decode loop (`sample <pid> 8`) shows the main thread almost entirely in
+the GPU waits (`commitAndWait` / `waitOldest` spin-polling `steady_clock::now`, then the shared-event wait): encode
+code itself is not hot. Encode is <= 2 % of the call in every model and overlapped (GPT-2 GPU busy = e2e), so no
+encode-code rewrite was done. If a CPU-bound model shows up: replace MPS GEMMs first (8x the encode cost of ours).
+Advice: measure encode against GPU busy before optimizing it. With a GPU-bound model and early commits, encode
+speed only matters for the first segment. Tools: `prof-lokinfer overhead [--ab]` (docs/profiling.md), runtime.md
+"Where a synchronous call's GPU idle goes".
+
+
+# Consider better encode strategies / multi-threading
+
+Built: early commit (the first 2 GPU kernels of a call are committed right away so the GPU starts while the CPU
+encodes the rest; iOS only for graphs with >= 8 GPU kernels: a 3-kernel graph got slower) and commit growth
+(`gpu.commit_growth`, 2026-11-09: further commits at 4N, 16N, ... kernels; with a single early commit the GPU finished
+the 2-kernel segment long before the rest was encoded, then waited 0.08-0.37 ms). Mac, alternating in one process:
+GPT-2 decode 2.25 -> 2.18 ms, prefill T = 128 6.97 -> 6.74, Qwen decode C = 480 idle 1.08 -> 0.67 ms (e2e -2.8 %),
+Kokoro -2 %. Default 4 on macOS; iPhone A/B 33.56 vs 33.58 ms (no effect) -> off on iOS. 2 command buffers in flight
+suffice (3 / 4: no better). Code: src/runtime/gpu.cpp (segments), docs/runtime.md "Commit growth".
+2026-11-14 (I4.50, iPhone Qwen decode): the 2-kernel first segment was the problem on the phone, not the growth: the
+GPU sat idle 2.4-3.4 ms per decode step after it (CB_TIMES gaps; only in some processes, per-call times steady within
+a process: CPU encode itself ran ~2x slower then). A larger first segment keeps the GPU busy while the CPU encodes:
+`gpu.early_commit` 16 on iphone-gpu (decode -2..-10 % vs 2, all of it from the gap; 0 = one buffer per call already
+-0.4..-8 %; 64 slightly worse than 16). llama.cpp does the same with its first max(64, 10 % of nodes) nodes
+(ggml-metal-context.m). Lesson: steady-in-process, different-across-processes times with equal kernel times =
+command-buffer gaps; look at CB_TIMES before the kernels.
+Not built: multi-threaded encoding into several command buffers. Qwen's encode is 0.43 ms of a ~10 ms GPU-bound
+call and already overlapped; revisit only for a CPU-encode-bound model (many tiny kernels).
+Replay (ICB) as an encode-time strategy: see "Experiment more with Apple replay" (no gain).
+
+
+2026-11-14 (I4.53): `gpu.encode_qos` sets the QoS class of the thread that calls run (it encodes the GPU work). A Mac
+Python main thread is already user-interactive; the iPhone server's thread has no QoS set, the suspect for the
+"CPU encode 2x slower in some processes" of I4.50. A/B waits for the phone.
+
+# Consider double buffering
+
+Verdict (P16, 2026-11-09), measured what it would hide: a synchronous decode call's GPU start latency 0.15-0.35 ms
++ tail ~0.1 ms. For N independent forward passes the 2 in-flight command buffers already overlap encode and GPU
+work. For autoregressive decode, step N + 1 needs token N, so overlapping steps needs the argmax on the device and
+the next step enqueued before the read-back: that is E2E pipelining (phase 3), not a forward-pass change. Benchmarks
+keep timing synchronous calls, like the baselines (agreeing with the guide's worry about comparing apples to
+oranges).
+
+
+# Experiment more with Apple replay
+
+What it is here: `gpu.replay` (src/runtime/gpu_replay.{h,cpp}): the first call of a shape signature records every
+dispatch into an MTLIndirectCommandBuffer (ICB, shared storage); later calls patch only the buffer bindings that moved
+(per-kernel patch lists) and execute the ICB with one executeCommandsInBuffer (GpuContext::executeIndirect,
+src/runtime/gpu.cpp). Up to 4 shape signatures cached per executable (symbolic shapes). Eligibility checks in
+Executable::Impl::setupReplay (no MPS-encoded kernels, no GPU->CPU sync between GPU kernels, ...).
+
+Measured:
+- P4 (2026-11-09, `prof-lokinfer overhead`, alternating): Qwen decode C=480 replay 15.66 ms vs the same single
+  command buffer without replay 15.42 vs the default (commit growth) 14.64; replay's GPU busy +7 % (14.99 vs 13.98)
+  for -0.8 ms of idle. GPT-2 decode 2.31 / 2.33 / 2.23; MNIST B=1 0.211 / 0.191 / 0.188. Each indirect command costs
+  ~1 us more GPU time than a direct dispatch (same finding as 2026-11-02).
+- I4.16 (2026-11-11): cubecl found that Apple's driver slows an ICB replayed unchanged call after call (cubecl PR
+  #1962: 10 -> 23 ms over 20 replays on an M2 Pro); their fix copies a never-executed master ICB into a private ICB
+  before every replay. Built as `gpu.replay=2` (master ICB shared, copy -> private ICB with a blit in the same
+  encoder, barriers dispatch -> blit -> dispatch). Bit-identical outputs. Decode C=480, 160 calls per mode, 2
+  alternating passes, median per call window: direct 9.3-9.5 ms; replay=1 9.6-10.7 (degradation over calls seen in
+  one pass only); replay=2 9.5-10.9. Neither replay mode beats direct encoding.
+
+Verdict: replay stays opt-in (0 / 1 / 2, default 0). The CPU-encode cost it removes is already hidden by commit growth
+(the GPU starts on the first segment while the rest is encoded); what replay adds is per-command GPU cost. Replay
+would matter if encode were on the critical path (e.g. many tiny models); not for Qwen.
+
+Advice: measure GPU busy, not only e2e: replay trades CPU time for GPU time. Read cubecl's PR before trying ICBs
+again; check whether Apple fixed the replay slowdown in a newer OS (re-run the 160-call test).
+
+Sources: https://github.com/tracel-ai/cubecl/pull/1962 ; Apple "Encoding indirect command buffers on the GPU".
+Code: src/runtime/gpu_replay.cpp, GpuContext::executeIndirect, tests/unit/test_runtime.cpp "[replay]".
+
+
+# Support optimized multi graph
+
+Built (I2.6, 2026-11-09): IR `exec @name` entry points, .lkm v3, per-region passes / verifier, init hoisting per
+entry + CSE across entries (shared weight work runs once), runtime child executables sharing init results / constants
+/ arenas (one arena planned for all entries: they never run concurrently), Python `lk.compile_multi` +
+`model.entry(name)`, remote ENTRY message (iPhone tested). Tests: lit multi_entry_shared.lkir,
+tests/python/test_multi_entry.py (CPU + GPU + save / load). Docs: docs/compiler.md, docs/python-api.md.
+Gain for Qwen: ~0. Its weights were already shared by reference between the encoder / generate graphs, init does no
+work (weights are external, folded offline), and prefill vs decode already pick different kernels per call from the
+runtime row count (rules in runtime_options.json). Kept for future models (e.g. diffusion + LLM).
+Related memory fix found on the way (I2.8): every loaded model wrapped its own MTLBuffers over the same weight
+files (iPhone: 3 decode copies = 10.84 GB of GPU allocations -> paging -> GPU watchdog); now one mapping + one GPU
+wrap per file per process (3 copies = 2.79 GB). docs/runtime.md "Memory".
+Revisited 2026-11-13 (I4.32): with exact-size arenas (I4.33) the only multi-entry gain left for Qwen is the encoder and
+the generate graph sharing one arena (they never run concurrently): the saving is the smaller of the two arenas,
+measured encoder 4.5 MB (30 s) / 48 MB (300 s) vs generate 56 MB (a 2048-row prefill chunk): <= ~56 MB, ~2 % of the
+model's ~2.7 GB, and nothing in time (weights already shared by reference, init does no work). Recommendation: build
+it in phase 3, where the SpeechToText API composes the two graphs (one compile_multi with `encode` and `generate`
+entries), not as a separate refactor now.
+Design and blockers (from the 2026-11-09 worklog, I2.6; I4.41 re-checked 2026-11-13): scoped at ~61 places in the
+compiler / runtime that assumed one exec region, so it was built after the measurable items. Chosen design: named
+exec regions over ONE init (not separate models that share files), every pass run per region, and `cseInit` merging
+identical init work across entries (const.external by binding name, then kernels on immutable inputs). Blocker hit:
+the first cseInit dropped both frees of a merged temporary (operands rewritten too early); fixed with a lit test.
+Runtime: one child executable per entry sharing init results, constants and arena pools (entries never run
+concurrently); remote ENTRY message (feature "entries").
+Alternatives: (a) separately compiled graphs over the same captured tensors: what Qwen and GPT-2 use; weights are
+shared by reference and, since I2.8, one GPU wrap per file per process; (b) ONNX Runtime's PrePackedWeightsContainer
+(pre-packed weights of shared initializers shared across sessions; motivated by T5 beam-search subgraphs) is the
+same idea as cseInit, for runtime-packed weights.
+Re-measured 2026-11-13 (I4.41): no model's init does any weight transform (all 11 models, CPU and GPU: init = weight
+bindings, views and KV / buffer allocations only; every transform is folded offline at build time), so cseInit has
+nothing to merge today. GPT-2 prefill (T = 128) + decode on the Mac GPU, two compiles vs one compile_multi
+(alternating, x2): compile 126-167 vs 139-140 ms, first calls 31-34 ms both, steady prefill 4.66-4.75 vs 4.70-4.71 ms,
+decode 1.89-1.90 vs 1.90-1.91 ms, max RSS 2451-2454 vs 2450-2451 MiB: no difference. The feature pays only for a
+model whose init transforms weights at load (none now) or for sharing one arena (Qwen <= ~56 MB, phase 3).
+Sources: https://onnxruntime.ai/docs/api/c/struct_ort_1_1_prepacked_weights_container.html ; docs/compiler.md
+"Multiple entry points"; scratch multi/gpt2_multi.py, multi/init_ops.py.
+
+# Make compiler aware of scratchpad data
+
+Built (P12, 2026-11-09): `kernel_op(scratch=k)` / structural `{scratch = k}` attribute, verifier rule, lit tests;
+the planner places scratch results in the arena like any other value (docs/compiler.md "Scratch buffers"). First users:
+rmsnorm_gemm[_swiglu]_nk_opt workspaces, then the decode attention partials (2026-11-10: 7.6 MB of private buffers
+gone, timings unchanged, and no hidden commit + wait when a private buffer grows).
+Deliberately not converted: audio_cnn's 86 MB scratch (8 chunks x 10.7 MB). The arena is grow-only like the private
+buffer (no memory saved), and a compile-time size must assume the largest per-device batch (8 on macOS) -> +44 MB on
+the iPhone (batch 4). Kernel-internal allocations left: none on the hot paths.
+Revisited 2026-11-13 (I4.33, all 11 models' profile memory tables): no kernel-internal allocation left on any hot path
+(each model's only runtime allocation is its output). Found and fixed: the 12-bit ops declared their unpacked f16
+[N, K] scratch at full size even at M = 1, so every Qwen decode call planned 48 MB it never touched; the scratch shape
+is now `[dmin(M - 1, 1) * N, K]` (python/lokinfer/ops/f16_gpu.py `_w12_scratch`): decode plan 48 -> 0.27 MiB. A
+scratch whose size depends on the path (M) can be expressed with the dims' min / max, no special mechanism needed.
+Design and blockers (2026-11-09 worklog, P12; I4.42 re-checked 2026-11-13): before it, kernels that needed a
+workspace owned a private MTLBuffer per op instance, grown on demand with a hidden commit + wait. Options weighed: (a)
+keep private buffers (simple, but invisible to the planner and a stall on growth), (b) a runtime workspace allocator
+per call, (c) declare the workspace as a kernel result the planner places in the arena. Chosen (c), the TVM USMP idea
+(workspaces become compile-time offsets into one planned pool; dynamically sized ones left to the runtime): a
+`scratch=k` count on kernel_op marks the last k outs as write-only workspace. Blocker hit: the verifier's new rule
+(scratch is never read after the kernel) first rejected the bufferizer's own `buffer.free` of the scratch; free was
+exempted (lit test). Runtime-sized scratch uses the dims (`dmin` / `dmax`), so no special mechanism was needed for
+the M-dependent w12 unpack scratch (I4.33). Not converted on purpose: audio_cnn's 86 MB (grow-only arena: no saving;
+a compile-time size must assume the largest per-device batch: +44 MB on the iPhone).
+Sources: https://discuss.tvm.apache.org/t/rfc-unified-static-memory-planning/10099 ; docs/compiler.md "Scratch buffers".
+
+# Optimize memory planning / copy avoidance
+
+Audit (P13, 2026-11-09, Mac GPU profiles), hand-computed minimum vs planned:
+- decode: 0.02 MiB planned (activations at T = 1 are 4-24 KB);
+- prefill 30 s: 9.4 MiB planned vs a 7.83 MiB lower bound (peak of live activations h, qkv, att, mlp [T, 6144] +
+  workspaces at T = 401) = 83 % efficient; arena 15 MiB after the pool's size-class rounding;
+- encoder 30 s: 5.25 MiB planned = 100 % of the bound; arena 14 MiB.
+Activations are < 1 % of the 2.0 GB of LM weights (w12), so nothing worth fixing in the planner for Qwen.
+Copies (P6): inputs are wrapped (or copied when <= 64 KiB, cheaper than a wrap), the KV cache is a mutable input
+written in place, one gpu_to_cpu sync for the logits at the end: no avoidable copy left. The biggest non-weight
+memory is the caller-sized KV cache (114,688 B per token) and audio_cnn's private 86 MB scratch.
+Advice: compute the lower bound by hand from the live tensors at the peak op; compare with `mem.plan` sizes in the
+IR dump (`prof-lokinfer run` without --no-ir) and the arena size in the profile.
+Revisited 2026-11-13 (I4.33): the arena pool added 1.5x "slack for growth" on its very first allocation, on top of the
+size-class rounding (<= 12.5 %): arenas held 1.6-1.7x their plans (Qwen prefill 88 MB for 56, Kokoro 126 for 81,
+ResNet-18 18 for 11). Now exact on the first allocation and the first regrowth (a call whose later plan overflowed: the
+pool learning its need), 1.5x from the second regrowth on (shapes that really vary): 56 / 86 / 11 MB, same speed;
+varying Kokoro lengths show one-off regrowth spikes in the first pass only. Also fixed the profiler, which summed plans
+sharing a pool (reported 252 MB for Kokoro's 126). docs/optimization-diaries/runtime-gpu.md.
+
+# Use more optimal KV Cache
+
+Decision (user, 2026-11-13): no lossy KV representation at this stage. Lossless options only. Status: every lossless
+option found so far was measured or bounded; none gives more than a few % (details below), so the KV cache stays
+f16, token-major, caller-sized.
+
+What the KV cache is today (Qwen3-ASR LM: 28 layers, 8 kv heads x hd 128, K and V):
+- One caller-owned mutable input `kv f16[28, 2, P, 1024]` (layers x K/V x positions x kv heads*hd), 114,688 B per
+  token. The caller allocates P = prompt + max new tokens for the clip at hand (`M.kv_cache(capacity, device)`), so a
+  2 s clip needs MBs and only a 20 min clip needs GBs (decision 12 in docs/impl-notes/qwen3-asr-port-plan.md: not a
+  model-owned fixed-`cap` buffer). Graph side: `inout` kernels write it in place (docs/impl-notes/design-ir.md).
+- Written by the fused `qknorm_rope_kv` kernel (QK-norm + RoPE + K/V row write, one dispatch per layer, ~7 us on the
+  Mac). Read by `lk_f16o_attn_decode` (T = 1, key-split, kernels/gpu/f16_fused.metal) and the flash prefill kernel.
+- Correctness testing: the tests compare model outputs (encoder output, every row's final normed hidden state,
+  logits, transcripts; tests/models/test_qwen3_asr.py), never the KV bytes. So any KV layout / encoding change is
+  free as long as the outputs hold, which answers the guide's "compare the KV cache with the reference?" question:
+  no, compare what the model produces; the per-op kernel tests cover the write / read kernels.
+
+Lossy option, recorded and declined (I4.23): 8-bit KV (int8 + per-(token, head) scale, or fp8 e4m3 emulated) with
+dequant fused into the attention loads. Every engine ships it (TRT-LLM, vLLM, llama.cpp q8_0, MLX QuantizedKVCache
+8 bit / group 64). Estimated -18 to -19 % per decode step at C = 15600 (attention 6.2 -> ~3.3 ms), ~0 at C = 480, KV
+memory halved. Caveat from the PyTorch INT4 decoding blog: a naive low-bit kernel gave 0 % until vector loads,
+unrolling and prefetch were done. Full write-up: docs/impl-notes/research-attention-kv-fusion.md section 3 item 1.
+
+Where KV time goes (Mac decode, per-kernel timestamps, 2026-11-13): attention is 559 us of 9.24 ms per step at
+C = 480 (6 %), 1.84 of 10.5 ms at C = 4096 (17 %), 5.64 of 14.3 ms at C = 15600 (39 %). At C = 15600 the decode
+attention runs at 313 GB/s vs 375 GB/s for the LM head on the same machine; at C = 480 it is fixed-cost bound
+(2 MB in 20 us). iPhone decode attention already runs at 103-108 GB/s (its bandwidth). So a lossless change can only
+pay at long context (> ~10 min of audio), and only through fewer bytes or a better access pattern.
+
+Lossless options looked at:
+
+1. Head-major layout ([layer][K/V][kv head][P][hd] instead of token-major) - measured, no gain (2026-11-13).
+   Idea: each decode threadgroup works on one kv head; token-major makes its stream 256 B every 2 KB (the 8 kv
+   heads' threadgroups together cover each row), head-major makes it one contiguous stream. MLX uses head-major
+   (B, kv_heads, L, hd); llama.cpp token-major. Method: address-only prototype in `lk_f16o_attn_decode` (`ro =
+   (kvh * cap + j) * HD + lane * PER`, the bytes read are the same, so timing is valid without changing the writer),
+   A B A in one session with the scratch harness (prof-lokinfer run qwen3asr_decode, per-kernel attention us):
+   C = 480: 19.8 base vs 20.2 / 20.0 us; C = 4096: 66.0 vs 67.8 / 65.7; C = 15600: 204.3 vs 207.1 / 201.3 us.
+   Within noise: Apple's memory system doesn't care about 256 B chunks at 2 KB stride here (each 256 B chunk is whole
+   cache lines). iPhone not measured (its decode attention is already at bandwidth). Not built (it would also have changed the caller's KV shape and the prefill / CPU kernels).
+2. Lossless compression of the f16 values (exponent coding) - measured the ceiling on real data, parked.
+   Literature (all on bf16): GAAC (arXiv 2610.38210, personal devices, fused decode-attention kernel that rebuilds
+   tiles on the fly): per (head, channel) calibrated exponent windows of 8 / 16 values, groups of 8 elements with a
+   2-bit mode tag (3-bit / 4-bit / raw), sign + mantissa byte untouched: 1.405x on bf16 KV for Qwen3-4B / 8B,
+   attention kernel 1.02-1.25x on an Apple M4, 1.04-1.15x full decode step on GB10; K calibration must cover the
+   deployment context (RoPE drift). SplitZip (arXiv 2605.01708): top-16 exponent codebook + escape list, 1.31-1.33x,
+   built for KV transfer, not attention. DFloat11 / ZipServ / LEXI: same exponent observation for weights /
+   activations. None evaluate f16.
+   Ours is f16: 5 exponent bits, 10 mantissa bits. Measured on the real KV after prefill of s111 (1473 tokens,
+   Mac GPU, scratch script kvstats.py, recipe below): exponent entropy K 3.03 bits (2.85-3.32 per layer), V 2.65;
+   mantissa entropy 9.97 / 10 bits (incompressible); a GAAC-style coder (per-channel 8 / 16 windows, groups of 8
+   tokens) needs 3.35 exponent bits + 0.25 tag -> 14.6 bits per value = 1.11x; even ideal entropy coding of the
+   exponent is <= 1.17x; zlib on byte planes 1.13x (K) / 1.16x (V). Expected effect of 1.11x: attention -10 % at
+   most at C = 15600 -> ~-4 % per step there, ~0 below C = 4096, before the decode ALU overhead (GAAC got only
+   1.02-1.25x kernel speedup from a 1.4x ratio). A 14.x-bit format is also awkward to pack (split planes, like the
+   w12 weights). Not worth it for an ASR model whose typical context is < 1000 tokens. Revisit only for bf16 KV or
+   much longer contexts.
+   Recipe: build the opt encoder + generate graphs (models/qwen3_asr/model.py), run the chunked prefill of a golden
+   clip (R.load_ref), take `kv.numpy()` (view as uint16, exponent = (u >> 10) & 31), compute per-layer K / V
+   exponent histograms, window coverage per channel, zlib of the low / high byte planes.
+3. Paged KV (vLLM PagedAttention) - not applicable. It solves fragmentation across many concurrent sequences of
+   unknown length in a server. We run one sequence whose length is known before the pass (audio length + max new
+   tokens), and the caller sizes the cache exactly. A page table would only add an indirection to every K / V load.
+4. Fusing the KV write into the attention kernel (TRT-LLM MMHA style: the split that owns `pos` norms / ropes k and
+   writes the row) - bounded, not built (I2.4, 2026-11-10): skipping `qknorm_rope_kv` entirely saves 0.06-0.2 ms per
+   step (<= 1.5 %), and the two dispatch removals of the same kind that were built (attention without the combine
+   dispatch I2.12, a fused rmsnorm) gained 0 or lost. See "Consider fusing more the attention".
+5. Decode access pattern / split count (also lossless, done earlier): contiguous key chunks, 8 B per lane, 4 keys'
+   loads issued before the math, duplication-free GQA (2 q heads per threadgroup), splits = ceil(n / 128) capped at
+   16 (I2.13: -5.3 % at C = 15600). Alternatives measured worse: docs/impl-notes/research-decode-attention.md.
+6. Prefix KV reuse (the fixed prompt template rows before the audio are identical for every clip) - outside the
+   forward pass (an E2E / caller optimization) and ~18 tokens out of hundreds: not pursued in phase 2.
+
+Advice: on Apple GPUs at batch 1, the KV cache is a bandwidth problem only at long context; check the attention
+share of a decode step at your real context lengths before touching the representation. Lossless exponent coding
+is a bf16 trick (8 exponent bits); f16 has little to squeeze. Prototype a layout change by changing addresses only
+(the bytes read stay the same) before rewriting writers, tests and the caller ABI.
+
+Sources: https://arxiv.org/html/2610.38210v1 (GAAC), https://arxiv.org/html/2605.01708v1 (SplitZip),
+https://arxiv.org/pdf/2504.11651 (DFloat11), https://arxiv.org/pdf/2603.17435 (ZipServ),
+https://www.alphaxiv.org/abs/2508.19263v1 (lossless compression of weights / KV in low-precision formats),
+https://pytorch.org/blog/int4-decoding/, https://github.com/ml-explore/mlx/blob/main/mlx/backend/metal/kernels/sdpa_vector.h,
+mlx-lm `mlx_lm/models/cache.py`, docs/impl-notes/research-attention-kv-fusion.md, research-decode-attention.md.
+
+
+# Consider Fusing the MLP block
+
+What exists: the gate and up projections are one GEMM over concatenated weights ([2N, K]) with SwiGLU in the
+epilogue ("dual GEMM": rmsnorm + gate|up + SwiGLU in one kernel for decode, `rmsnorm_gemm_swiglu_w12*`; steel
+`*_swiglu` GEMMs for prefill), then the down projection + residual add (`gemm_add_w12*`). So the MLP is 2 kernels, not
+3 (+ the rmsnorm fused in).
+
+What the llama.cpp comparison showed (2026-11-11, I4.13): on Mac prefill 2 s llama.cpp's separate (unfused) gate,
+up and SwiGLU took 11.9 ms vs our fused SwiGLU GEMM 18.3 ms. At small row counts (<= 50) the fused SwiGLU GEMM has too
+few threadgroups (each output tile needs both halves), so splitting helps there.
+Built: `f16.swiglu_split` (rule by rows): plain GEMM over the 2N rows with float output into scratch, then an
+elementwise SwiGLU kernel (`lk_f16o_swiglu_rows`). Mac `rows<=50:split; *:fused`: LM layer 33 / 50 rows -6.4 /
+-5.6 %, prefill 2 s GPU busy -4.2 %; above 50 rows +-1 % (enough threadgroups) -> fused. iPhone `rows<=16:split;
+*:fused` (-1.9 to -2.1 %). Settings in models/qwen3_asr/runtime_options.json with the reason.
+
+Not built: the whole MLP (third matmul too) in one kernel. Decode bound: the dispatch-removal experiments (combine
+fusion, fused rmsnorm) gained 0 %, so fusing one more dispatch at decode is bounded by ~1 % of the step.
+Prefill bounded too (I4.4, 2026-11-13): Mac prefill 30 s (~400 rows) is 154 ms, 95 % GEMMs at ~7.7 of 10 TF/s
+(SwiGLU GEMM 2.6 ms / layer, 47 %; gemm_add 0.9 ms, 33 %; qkv 0.87 ms, 15 %): compute-bound. A whole-MLP kernel saves
+only the SwiGLU output round trip (400 x 6144 f16 = 4.9 MB written + read per layer, ~26 us at 375 GB/s, mostly
+SLC-resident and overlapped) = <= 0.5 % of prefill, and the intermediate is far larger than threadgroup memory (32 KB),
+so one kernel would need recomputation or a device-wide sync. Not built. Online: DeepFusionKernel (arXiv 2602.11808)
+fuses the MLP for decode only (H100 +3-13 % vs SGLang, measured at prompt length 1); FlashFuser (arXiv 2512.12949)
+needs H100 cluster shared memory and says fusion fails once intermediates exceed on-chip capacity; tile-level SwiGLU
+fusion (arXiv 2607.02521) = what our SwiGLU epilogue already does.
+
+Advice: more fusion is not always faster: check threadgroup count (occupancy) at the real row counts. Per-op times of
+another engine on the same model (llama.cpp's test-backend-ops / per-op profile) are the quickest way to find which
+of our fusions lose.
+Better than test-backend-ops (which repeats one op on SLC-warm weights: decode GEMVs showed 430-576 GB/s, above DRAM
+peak): compile the other engine's kernel source into a standalone metallib and run it next to ours in one harness,
+same shapes, cold weights (distinct copies >= 256 MB), variants interleaved in the same command buffers (2026-11-13,
+I4.48: that is how llama.cpp's kernel_mul_mv_f16_f32_4 was found to beat every GEMV we had, and how the K-split
+replacement was shown to beat it; docs/optimization-diaries/kernel-f16-gemv-gemm.md). For whole-step comparisons,
+GGML_METAL_GRAPH_DEBUG=2 lists llama.cpp's dispatches / concurrency per step, and an idle cool-down before each case
+(LOKINFER_BENCH_COOL_S) is needed on the M2 Max, whose GPU slows 15-40 % within seconds of sustained load.
+Full method + tools: docs/impl-notes/beating-llama-cpp.md, bench/llama_compare/.
+
+
+# Consider fusing more the attention
+
+Decode (T = 1), `lk_f16o_attn_decode_hd*_g{1,2}` + `lk_f16o_attn_combine` (kernels/gpu/f16_fused.metal, dispatch in
+kernels/gpu/f16_gpu.cpp):
+- Design: keys split over threadgroups (auto ceil(n / 128) splits, max 16), G = 2 q heads of one kv head per
+  threadgroup (duplication-free GQA: both read each K / V row once), 8 simdgroups on disjoint keys, 8-byte loads per
+  lane, 4 keys' K and V loads issued before the math (UN = 4), one online-softmax update per 4-key tile; the combine
+  kernel merges the splits' partials (scratch result planned by the compiler).
+- Research (I4.17, 2026-11-11, docs/impl-notes/research-decode-attention.md): MLX sdpa_vector / sdpa_vector_2pass
+  (+ PRs 4077, 4294, 4685, issue 3837), llama.cpp flash_attn_ext_vec (+ PRs 25750, 30728), FlashInfer decode,
+  FlashDecoding split heuristic, metal-flash-attention. Our kernel already has everything they converge on.
+- Measured, Mac in-model per-kernel: attention 19.4 / 66 / 208 us per call at C = 480 / 4096 / 15600 (102 / 254 /
+  307 GB/s; LM head reaches 375 GB/s on this machine). Not faster: keys per split 32 ... 2048, 11 / 19 splits, UN 2 /
+  8, 8 keys in flight, fused combine (last split merges; I2.12: 0 %, removed), streaming the next GEMV's weights into
+  the SLC during attention (+0.6 to +3.2 %), int32 offsets (59 -> 56 registers, time in noise).
+- Disassembly: 59 registers, 0 spills -> the threadgroup-staging evidence (MLX issue 3837: 1.52x on M1 Ultra, but for
+  a spilling kernel) does not apply; staging not built.
+- iPhone: attention at 103-108 GB/s at C >= 4096 = the GEMVs' bandwidth: nothing left there.
+- Remaining room: Mac, long context only (~40 us per layer at C = 15600 = ~1.1 ms per token).
+- QK-norm + RoPE + KV write: one kernel (`qknorm_rope_kv`); skipping it entirely saves <= 1.5 % of a decode step
+  (I2.4) -> fusing it into the QKV GEMV not built.
+- External reference (I4.7, 2026-11-13, docs/impl-notes/research-apple-kernel-libs.md): MLX's steel attention is
+  19 % / 12 % faster than ours at T = 401 / 2048 (139 vs 172 us, 2.90 vs 3.28 ms per layer); MFA (single-head, no
+  mask: causal emulated) shows ~8.6 TF/s per block at long T (~80 % of peak), so a causal MFA-style kernel could reach
+  ~2.1 ms at T = 2048 (inferred). Worth at most ~1.5-4 % of prefill 300 s. Tried (I4.29): flash2 below 2048 keys
+  (attention -4 % at 2048, +14 % at 401: rule kept), K stored transposed in threadgroup memory like MLX (+5-12 %:
+  the scalar scatter stores cost more than the transpose-free fragment loads save) -> reverted. Next step if
+  revisited: `prof-lokinfer counters` on MLX's kernel and ours side by side before another variant.
+  MFA on macOS 27: its `air.simdgroup_async_copy` asm bindings are rejected by the front end; the back end still
+  accepts the intrinsics through an LLVM-IR rename (undocumented: experiment only).
+- Prefill RoPE + KV write + attention in one kernel (I4.4, 2026-11-13): `qknorm_rope_kv` is 18.8 us x 28 = 0.53 ms
+  of the 154 ms prefill 30 s (0.3 %) on the Mac -> bound 0.3 %, not built. vLLM's rope + KV-cache fusion pass is
+  gated to small token counts; its source says large prefill is better as separate kernels (compute-bound).
+  https://docs.vllm.ai/en/latest/api/vllm/compilation/passes/fusion/rope_kvcache_fusion/
+
+Prefill (T > 1): `lko_flash` (simdgroup-matrix flash attention, K / V tiles staged through threadgroup memory) and
+`lko_flash2` (MLX steel-attention structure, docs/impl-notes/mlx-attention-vs-lokinfer.md), chosen per key count by
+`f16.attn_flash2` (Mac `keys<=2048:off; *:bk16_q0_f0`: prefill 1200 s -0.3 to -4.8 %). Int32 offsets in the K / V
+tile loads: prefill 300 s attention -5.2 / -2.3 % (2026-11-12). iPhone uses tensor-op attention (Apple10) - see
+docs/kernels/attention.md.
+
+Advice: compute GB/s per kernel against the best bandwidth any kernel reaches on that device (not the spec sheet):
+that is the real ceiling. The dispatch / split / tile knobs are cheap to sweep with the env settings
+(LOKINFER_F16_ATTN_KPS etc.) and the per-kernel profile.
+
+
+# Fuse a lot more kernels
+
+Audit (P11, 2026-11-10, docs/impl-notes/phase2-fusion-and-io-audit.md): every adjacent-kernel pair in the final IR
+of the 3 Qwen graphs listed (output / input / horizontal fusion) and the candidates measured in-model:
+- QK-norm + RoPE + KV write: one kernel (built in phase 1); into the QKV GEMV or into attention: bounded <= 1.5 %
+  decode, 0.3 % prefill (I2.4, I4.4) -> not built;
+- rmsnorm into the following GEMV: built two ways, both lost or tied (in-threadgroup norm +12-16 % on qkv / gate|up
+  since the [N, K] GEMVs run 8-16x more threadgroups; sums of squares from the producer `f16.rms_ss`: fence + atomic
+  cost what the dispatch saved; I2.11 / I3.7);
+- combine dispatch of decode attention into the attention kernel (last split merges): 0 % (I2.12), removed;
+- encoder: im2col 16 B / thread and layernorm in registers kept (P14); conv1 8 channels per thread -4.7 %.
+Comparison with other engines (I4.2, docs/impl-notes/research-attention-kv-fusion.md section 2: vLLM, SGLang,
+TRT-LLM, MLX, llama.cpp kernels per Qwen3 layer): ours is 9 kernels per decode layer / 8 per prefill layer vs ~9-11
+(CUDA engines) and ~15-17 (MLX, llama.cpp). The only fusions others have that we don't are attention + KV write in
+one decode kernel (TRT-LLM MMHA; bounded above) and residual add fused into the next norm (we fuse the residual into
+the GEMV / GEMM epilogue instead: same bytes saved).
+Advice: bound a fusion by deleting the kernel you'd remove (timing-only, wrong results) before building it; on the
+Mac a removed dispatch is worth ~1 us of drain, often nothing.
+
+
+Bounds by deletion, 2026-11-14 (I4.55, `LOKINFER_DEBUG_SKIP_KERNELS`, a timing-only knob that skips named kernels):
+Mac decode C = 58 / 480 / 1882 / 4860: no attention combine dispatch -1.1 / -1.4 / -2.9 / -3.0 %, no attention -3..-18 %,
+no LM head -14 % (622 MB of weights per step: bandwidth floor). The combine is the only removable dispatch worth
+> 1 %, and its earlier fusion measured 0 % (I2.12): parked. The old "~1 us per removed dispatch" estimate was
+replaced by measuring the deletion directly.
+
+# Support buffer padding / forced alignment
+
+Measured (I2.7, 2026-11-10): a steel f16 GEMM with a misaligned K is +3.5 to +8.7 % slower, misaligned N +1.3 %. No
+current GPU f16 model has such shapes (Qwen: 1024 / 2048 / 4096 / 6144 / 12288 / 151936), so the padding /
+alignment requirement API was not built. If a future model has an odd K: pad K to a multiple of 32 at init (weights)
+and in the producer's output stride. Pointer alignment today: planned buffers are placed at 256 B multiples (src/compiler/plan_memory.cpp
+`kAlign`), host allocations page-aligned, .lkm weight data 16 KiB-aligned in the file (wrapped without a copy): more
+than the 16 B vector loads need.
+Padded row strides measured 2026-11-13 (I4.34): the real prefill GEMM with lda / ldb / ldd padded by 8 / 32 / 64
+halves on the 4 Qwen shapes at M = 401 / 2048: never faster; 16-byte padding +0.5 to +4 %, 64 / 128 bytes neutral on
+the 64x64 tile and up to +2.3 % on 32x32. Power-of-two strides cause no measurable conflicts here (the threadgroup
+tiles already carry +8-half padding against bank conflicts). Background: bank-conflict padding / swizzling write-ups
+(https://rocm.blogs.amd.com/software-tools-optimization/lds-bank-conflict/README.html). Decision: no padding API;
+only odd K is worth handling (pad K to 32 at init) if a model ever needs it.
+Other frameworks (read 2026-11-13, I4.43): neither pads row strides. llama.cpp's GGML_PAD(x, n) only rounds a size
+up to a multiple of n (GGML_MEM_ALIGN 16 B for buffers); its KV view n_kv is padded to 256 cells so the flash
+attention kernels skip bounds checks (PR 16812 dropped the buffer padding once the kernels handled any length; the
+vector / tile kernels need 128, mma / wmma 256). MLX's Metal allocator rounds allocations above one page to whole
+pages and puts small ones in a heap; no stride padding. Both match our finding: padding is for bounds checks / sizes,
+not bank conflicts, on Apple GPUs.
+Mac re-check with the C++ port (temporary hidden Catch2 test [.padbench], same as the Swift harness): pad 8 +0.7 to
++2.8 %, pad 32 / 64 -2.0 to +3.1 % (one -2 % case: 64x64 o at M = 2048), consistent with the Swift run.
+iPhone 18 Pro Max (same test on the device, 2026-11-13): pad 8 +0.0 to +1.2 %, pad 32 / 64 -0.7 to +3.5 % (the only
+"wins": 64x64 qkv M = 2048 -0.7 %, noise level); no case worth a padding API. Decision unchanged: no padding / stride
+API on either device. (The temporary [.padbench] test was removed after the runs; source kept in the session notes.)
+Sources: https://github.com/ggml-org/llama.cpp/blob/master/ggml/include/ggml.h , https://github.com/ggml-org/llama.cpp/pull/16812 ,
+https://github.com/ml-explore/mlx/blob/main/mlx/backend/metal/allocator.cpp
+
+# Weight Packing
+
+Layout [N, K] vs [K, N] for the decode GEMVs (P7, 2026-11-09): the [K, N] GEMV streams 128 B column strips over K
+rows 4-24 KB apart; MLX and llama.cpp stream [N, K] rows (HF Linear's own layout). Built: [N, K] GEMV kernels
+(`lk_f16o_[rms_]gemv_nk_*`, 32 B per lane per step, `simd_sum` at the end, shapes `f16.gemv_nk`) + transposed (`_nt`)
+GEMMs for prefill, folded once offline (`fold_nk`). Microbench (28 distinct weights per shape so every read is DRAM):
+qkv 310 -> 356 GB/s, gate|up 342 -> 373, o 292 -> 313, down 325 -> 342. In-model: decode C = 480 only -2.6 % (with a
+separate rmsnorm dispatch; +7 % with the in-threadgroup rmsnorm prologue: the prologue wants few big threadgroups,
+the [N, K] GEMV runs 8-16x more), prefill +2 %. Lesson: a microbench without the real prologue missed that.
+Then the 12-bit format (next section) replaced the f16 weights on the GPU; its planes are [N, K] (`hi` u8[N, K],
+`lo` u8[N, K/2]), so the GEMV layout win is kept inside it. GEMV shape per op re-swept in-model (2026-11-10/11,
+Mac + iPhone): 4x2 stays (8x2 +1.1 %, 16x2 +2.6 %, 4x4 +6.1 %, 8x4 +7.6 % on the Mac).
+Code: kernels/gpu/f16_fused.metal (gemv_nk, w12 GEMVs), models/qwen3_asr/model.py (fold_nk / fold_w12),
+docs/kernels/gemm.md "f16 GEMVs on [N, K] weights".
+Merging the two 12-bit planes into one stream (2026-11-13): tried as a test-only merged layout (32 hi + 16 lo bytes
+per 32 weights, same vector loads, one stream) in the Mac direct GEMM: 36 shape / tile cases 0 to +1.5 %: no gain,
+reverted (docs/optimization-diaries/kernel-w12-gemm-gemv.md). SME2 pre-packed panels for the iPhone CPU: bounded,
+no gain possible (I4.9).
+Advice: weight packing is done offline / at init only. Measure the layout in-model with the real prologue /
+epilogue, not on a bare GEMV.
+
+
+# Lossless weight compression
+
+Format "w12" (Qwen3-ASR; kernel comments in kernels/gpu/f16_fused.metal, docs/kernels/gemm.md): the weights come from
+bf16, so as f16 their low mantissa bits are mostly zero. Per [N, K] weight: `hi` u8[N, K] (sign, 4-bit exponent, top
+3 mantissa bits), `lo` u8[N, K/2] (4 more mantissa bits, two per byte), f16 = s eeee mmmmmmm 000; plus an exact
+correction list for the weights 12 bits can't hold (rowptr u32[N + 1], cols u16, delta f16 = w - approx). 1.5 bytes per
+weight instead of 2, bit-exact.
+- Decode (bandwidth-bound GEMVs): the big win of the format (-25 % bytes). GEMV loop: 16 weights per lane per step,
+  uint4 hi + uint2 lo loads, unpack with shifts / masks (`lko_w12_unpack4`), corrections walked per row after the dot
+  loop. Int32 offsets in the loop (2026-11-12): -2-3 % instructions, decode C=480 -0.1 to -1.4 %.
+- Prefill: paths by row count (`f16.w12_path` rule): "direct" (steel GEMM whose B loader unpacks w12 tiles into
+  threadgroup memory), "unpack" (unpack the whole matrix to f16 scratch, then the f16 GEMM), "tensor" (iPhone, tensor
+  ops). Mac `rows<=50:direct; *:unpack`; iPhone `rows<=16:direct; rows<=112:tensor; *:unpack`. Corrections after the
+  K loop (`f16.w12_corr_after`, per-thread accumulator patch in float) + BK 64 made direct win up to ~50 rows on the
+  Mac (prefill 2 s GPU busy 48.2 -> 43.1 ms).
+- Didn't work: 64x64 / 64x32 direct tiles (registers), MLX's staged quantized loader on the iPhone tensor path (I4.14:
+  +64 to +215 %), overlapping the next layer's unpack with this GEMM (w12u, I4.15: +2 to +10 % on the iPhone, no gain
+  on the Mac), register prefetch of the next K step in the Mac direct GEMM (I4.24: +3-7 % in-model), an 11-bit format
+  (I4.18: best 8-exponent window covers 98.46 % of weights -> ~-4 % bytes but 10x the corrections; deferred).
+- Research: docs/impl-notes/research-dequant-gemm-prefill.md (MLX quantized.h / quantized_nax.h, llama.cpp mul_mm),
+  research-packing-compression-profiling.md (ZipServ ASPLOS '26 and others).
+
+Advice: on the Mac the direct kernel's gap to f16 is loads, not unpack ALU (a plain bit copy instead of the unpack only
+saves ~0.3 of 1.46 ms at M = 401). Decide path thresholds in-model: the one-layer workload overstates direct wins.
+
+
+# Concurrent kernel dispatch
+
+Audit (P5, 2026-11-09, `gpu_counts` + the overhead tool): barriers per call: decode 195 of 200 dispatches, prefill
+223 / 228, encoder 179 / 184, GPT-2 decode 82 / 86. Every dispatch except each command buffer's first depends on the
+previous one: the chain is strictly serial, nothing to overlap as the graph stands (~1 us drain per dependent
+dispatch, ~0.2 ms per decode step). Barriers are already placed only on real dependencies (byte ranges from the
+memory plan); fewer kernels was the lever (P11).
+Built and measured, no gain (removed): a concurrent prefetch of the next GEMV's weights into the 48 MB SLC while the
+low-bandwidth attention / qknorm kernels run (bound ~0.4 ms per decode step): +0.6 to +3.2 % in-model, although
+SLC-warm GEMVs are 20-60 % faster in isolation.
+llama.cpp comparison (I4.12 / I4.13, 2026-11-11): its Metal concurrency is worth ~12 % to it on Qwen prefill 2 s
+(GGML_METAL_CONCURRENCY_DISABLE slows it by that much) because it overlaps its unfused Q / K / V and gate / up GEMMs;
+ours are fused into one GEMM each, so the same overlap has nothing to work with. What it did reveal: our fused
+SwiGLU GEMM at <= 50 rows had too few threadgroups -> `f16.swiglu_split` (MLP section).
+Advice: count the dependent dispatches first; concurrency only helps when independent kernels exist and each
+underfills the GPU (small M).
+
+
+# Parametrized compile / runtime
+
+Runtime options (docs/runtime.md "Runtime options"): every tunable is a named setting (`gpu.*`, `f16.*`, `gemm.*`,
+48+ keys, listed by `lk.runtime_settings()` / `runtimeSettings()` in src/runtime/options.cpp) with an environment
+variable for one-off A/B runs (env > caller > model file > built-in default) and a scope ("model" per executable,
+"process" for the shared GPU context). Unknown keys are refused.
+- Values can be rules by shape: `rows<=50:direct; *:unpack`, `keys<=2048:off; *:bk16_q0_f0`
+  (include/lokinfer/runtime/tune_rule.h), picked per call from the op's real shape.
+- Tuned values per model and device: models/<m>/runtime_options.json ({"mac-gpu": {...}, "iphone-gpu": {...}}), each
+  with a `_why_<key>` line giving the measurement. Python: `lk.runtime_options(model, device)`.
+- In the model file (2026-11-12, I4.6): `CompiledModel.save(path, runtime_options=...)` stores them in the .lkm
+  (format v4 string metadata, `runtime_options.<device>.<key>`); `Executable::create` applies the entries of the
+  device it runs on for keys the caller did not set (`RuntimeOptions::modelSettings = false` to skip); so the native
+  API / the app get the tuned config with no JSON of their own. Same idea as ONNX Runtime's config-from-model
+  (`ORT_LOAD_CONFIG_FROM_MODEL`); llama.cpp / MLX compile per-device tables in instead.
+- Autotuner (docs/autotuning.md, `prof-lokinfer autotune` / `tune`): explicit / grid / local / random strategies under
+  a time budget, or a per-shape `--sweep` that emits a rule; workloads in python/lokinfer/tune/workloads.py (whole
+  model case, one LM layer's w12 GEMMs, one op, prefill attention).
+
+Advice: add a setting for every experimental path rather than hard-coding (A/B by env var, rules per shape, per
+device); record why in the JSON. Don't trust a sweep on a single-op workload for path choices: confirm in-model.
+
+
+Apple's closed GPU stack as baselines (2026-11-14, I4.60; docs/impl-notes/research-core-ai.md): Core AI (WWDC 2026,
+its GPU path is MPSGraph) and Core ML (stateful fp16 program) both run Qwen3-ASR's LM slower than lokinfer on the
+Mac in every case (Core AI pipelined decode 11.4-14.5 vs our 9.85-11.6 ms; Core ML closest at prefill 300 s,
+ours -6.6 %). Kernel level (bench/llama_compare/mps_vs_ours.swift): ours beats MPS's GEMV / GEMM and MPSGraph up to
+M = 1000; at M = 2048 MPS's NDArray matmul (kernel NDArrayMatrixMultiplyNNA14: simdgroup_async_copy_2d tiles,
+function-constant specialized, found with the Metal System Trace shader list + `prof-lokinfer metal air-stats
+--metallib` on the system MPSNDArray metallib) is 5-8 % faster -> `f16.mps_gemm_min_rows` (opt-in; in-model A/B
+running). Our own async-copy GEMM (IR-rename recipe) was 12-30 % slower: async copies alone are not the edge.
+iPhone (same day): Core AI (GPU only, verified with the Neural Engine instrument) is behind us everywhere except prefill
+300 s (1512 vs 1570 ms): its long-context attention is better than ours. Our tensor-op attention now skips the bounds
+checks on full K / V blocks (-2.4 % at 300 s) and a GQA-paired variant (one K / V load for both q heads of a kv head) is
+in test (I4.60f). Device-selection lesson: with two paired iPhones of the same name, always take the test phone's UDID
+from lokinfer.local.json.
+Outcome (I4.60f / g, 2026-11-14 evening): GQA-paired attention +4..+38 % (spills; opt-in), fast::exp2 no gain, 8
+simdgroups per attention threadgroup -1.8 % (default). On the >= 1024-row LM GEMMs our own levers lost to MPS's NDArray
+matmul (tensor split-K, swizzle 0 / 2 / 3 incl. MLX's newer rule, 128x128 tile +8..+11 %), so per the Apple-kernels
+policy MPS is on there (iphone-gpu, gpu.native_apple_kernels; encoder off, no gain): prefill 300 s 1494.8 ms vs Core
+AI 1512, i.e. ahead of Apple's stack in every iPhone case. Core ML on the iPhone (crash = iOS MPSGraph refusing two
+independent dynamic dims in the RoPE multiply; fixed in the converter) is behind us everywhere (prefill 300 s 1681 ms,
+decode 46-103 ms). Lesson: when a closed stack beats you by a few %, sweep your cheap knobs against it first, then use
+its kernel behind a switch with the failed attempts written next to the default.
+
+# Have better tooling around profiling
+
+`prof-lokinfer` (tools/prof-lokinfer, python/lokinfer/prof/; docs/profiling.md has the full tool map vs Nvidia's):
+- `run MODEL -d DEVICE -c CASE`: per-kernel table (GPU timestamps, GB/s, TF/s, speed-of-light %, bound), IR per pass,
+  memory, report.html; `--dispatch-times` for per-dispatch times (inflates tiny dispatches).
+- `overhead [--ab k=v ...]`: e2e = GPU busy + idle (start latency, gaps, tail) per call; `--ab` alternates setting
+  variants in one process: the most reliable A/B in this project.
+- `tune` / `autotune`: see the previous section. `counters "<kernel case>"`: one kernel looped under the Metal GPU
+  Counters instrument (ncu-like). `trace -t gpu-counters|metal|time`: xctrace recordings, summarized.
+- `metal list | air | air-stats | source | stats | native | regs | info`: the shader side. `stats`: pipeline max
+  threads / SIMD width / threadgroup memory (Mac or `--iphone`). `air-stats`: loads / stores per address space, FMAs,
+  barriers from the AIR. `regs` (2026-11-12, I4.19): native AGX disassembly via `metal-tt` + dougallj's applegpu
+  disassembler (pinned commit, cloned into ~/.cache/lokinfer/applegpu): registers, spill ops, instruction count,
+  register-limited vs actual max threads. All 385 kernels in 2.5 min; found 10 spilling kernels (steel 64x64x16_1x2
+  tiles 91-200 spill ops - why they lose the tile sweep).
+- Register facts (docs/impl-notes/research-register-occupancy.md): on Apple 7 / 8 the half-register count sets the max
+  threads per threadgroup (<= 104 halves -> 1024 ... 256 -> 384; matches every pipeline here); Apple 9+ (M3, A17+, our
+  iPhone) allocates registers dynamically. `[[max_total_threads_per_threadgroup(N)]]` is the register budget knob;
+  ours already equal the launch size (MLX's pattern): nothing to tune (I4.20).
+
+Advice: use the profiler routinely, not only for reports: per-kernel GB/s vs the best kernel's GB/s tells where the
+headroom is; `metal regs` before and after a kernel change shows the instruction / register effect even when timing is
+noisy.
+Sources: https://github.com/dougallj/applegpu ; https://alyssarosenzweig.ca/blog/asahi-gpu-part-3.html ;
+https://github.com/philipturner/metal-benchmarks ; Apple tech talk 111375 (dynamic caching).
+
+
+# Faster development time
+
+Test / bench tiers (docs/benchmarking.md tier table): small changes -> the op's kernel tests + a targeted A/B; shared
+runtime / kernel changes -> Mac default tier (scripts/test.sh, ~6 min, 2637 tests) + the touched model's tests + the
+Kokoro / GPT-2 guard cases; dashboard re-records only at the end of bigger work. iPhone validation batched (deploy +
+the touched kernel / model tests in one run, ~3 min) when the phone is granted.
+Shared-resource locks (scripts/lk-lock): /tmp/lokinfer-build.lock + /tmp/lokinfer-macbench.lock around builds and Mac
+timing, /tmp/lokinfer-bigmodel.lock for multi-GB models (one at a time), /tmp/lokinfer-phone.lock for the iPhone
+(ios_deploy.sh takes its own locks: never wrap it).
+Advice: A/B by rebuilding a kernel file between alternating runs is fine for kernel-internal changes (keep both
+versions in a scratch dir); for anything selectable by a setting use `overhead --ab`. Check machine load (`ps -r`)
+when numbers drift: a background process at 100 % CPU skewed the 2026-11-12 runs by several %.
+Time accounting (docs/time-accounting.md, full table; docs/big-models.md "How long things take"): typical costs to
+size the next step: iPhone round trip after a native change 4-5 min; Mac default-tier tests 4-5 min, full tier ~6
+min; runtime A/B alternating in one process 30 s-1 min per model; per-kernel profiles Mac < 1 min, iPhone ~6 min; a
+new GPU kernel family's first correct version 5-15 min; guess-and-fix on a memory bug took 85 min vs 6 min once
+measured (instrument first).
+
+
+# Put less effort on CPU
+
+What was done on CPU in phase 2 (low priority, per the guide): the iPhone CPU prefill GEMMs (I4.8, research:
+docs/impl-notes/research-iphone-cpu-f16-gemm.md): setting `f16.cpu_gemm` (our SME2 kernel / AMX / Accelerate f16 ->
+f32 + cblas_sgemm, or a rule on rows); iPhone rule `rows<=120:sme; *:sgemm`: prefill 10 / 30 s -10.5 / -23.6 %, now
+ahead of llama.cpp (iPhone CPU prefill 2 / 5 / 10 / 30 / 60 / 111 / 300 s = 211 / 308 / 453 / 901 / 1729 / 4310 /
+15216 ms, re-recorded 2026-11-12; llama.cpp 482 / 1218 / 22724 at 10 / 30 / 300 s). BNNS on iOS was 3x slower.
+SME2 pre-packed weights (I4.9, 2026-11-13): bounded first with a timing-only build of our f16 SME2 panel without its
+in-loop zips (what pre-packing removes; checked live on the phone: the GEMM tests fail with it): iPhone CPU prefill
+30 s with SME2 at every row count 1542 ms vs 1514 ms with the zips (sgemm 1079-1183): no gain possible -> not built.
+The gap to Accelerate at >= 149 rows is elsewhere (Accelerate's own blocking / multi-core use; not investigated).
+Deferred: the convnet iPhone CPU gap.
+Advice: on Apple CPUs try Accelerate first (it uses SME / AMX), and only hand-write a kernel for the shapes where it
+loses (small row counts here).
+
+
+# Put less effort on iPhone
+
+Protocol: the phone is used only when granted; when taken back, create /tmp/lokinfer-phone-disabled and stop the phone
+processes; Mac-only work meanwhile, iPhone validation batched. Deploy with scripts/ios_deploy.sh (builds, installs
+LokiHost, runs the on-device test suite); remote executor runs graphs on the phone from Mac-side Python
+(`pytest --device=iphone`, bench_qwen3asr_iphone.py, `prof-lokinfer ... -d iphone-gpu`).
+What carried over from Mac work: most kernel-level changes (int offsets, path rules re-swept per device); what did
+not: register-pressure reasoning (Apple10 allocates dynamically), simdgroup-matrix tiles (the iPhone uses tensor ops
+for GEMMs and prefill attention).
+iPhone-specific results (Apple10, 112 GB/s, 9.0 TF/s measured in-model):
+- tuned settings (models/qwen3_asr/runtime_options.json "iphone-gpu", each with its reason): w12 GEMM path
+  `rows<=16:direct; rows<=112:tensor; *:unpack` (12-bit tensor-op GEMM -55 to -60 % vs unpack at 33-64 rows), decode
+  attention 512 keys per split above C = 4096 (-3.4 % at 6000), corrections after the K loop + BK 64 (-8.5 / -10.2 %
+  at 8 / 16 rows), split SwiGLU up to 16 rows (-1.9 / -2.1 %); iphone-cpu `f16.cpu_gemm rows<=120:sme; *:sgemm`;
+- the 12-bit weights pay more on the iPhone: decode -20 %, e2e 5 / 30 s -17 / -20 % (Mac -6.5 / -10 %), because the
+  phone is 3.4x more bandwidth-bound; the full unpack is 38-41 ms of a prefill call there;
+- commit growth: no effect on iOS (off); tensor-op encoder window attention -2.5 to -2.9 % (I3.1);
+- decode attention runs at the GEMVs' bandwidth (103-108 GB/s): nothing left.
+- Where the iPhone stands (2026-11-13, per-kernel profiles): decode C = 480 25.3 ms at 96 % of speed of light (GPU
+  busy 99 %, every 12-bit GEMV at 104-111 GB/s of 112): decode is done on the iPhone. Prefill 30 s 184 ms, GPU busy
+  99.9 %, GEMMs ~6.5 of 9.0 TF/s (72 %): the remaining iPhone lever is the prefill GEMM (tensor-op tiles / the 12-bit
+  unpack, ~38 ms of the call), not dispatch or encode (encode 0.58 us per kernel on decode).
+Cost: one deploy + on-device tests ~2.5-5 min; per-kernel profiles of 3 stages ~6 min; autotune sweeps run on the
+phone through `prof-lokinfer autotune -d iphone-gpu`.
+
+
+# A word about MegaKernels
+
+Followed the guide: no full-layer / full-model megakernel. The largest fused kernels are "small megakernels":
+rmsnorm + gate|up GEMV + SwiGLU (decode), the GEMM + SwiGLU epilogue (prefill), QK-norm + RoPE + KV write, and the
+flash attention kernels. Evidence for later (docs/impl-notes/research-attention-kv-fusion.md): Hazy Research's Llama-1B
+megakernel gets 78 % of H100 bandwidth, its gain coming from launch cost, tail effects and prefetching the next op's
+weights. On the Mac the matching measurements gave nothing: dispatch removal 0 % (I2.12, I3.7), prefetching the next
+GEMV's weights into the SLC +0.6 to +3.2 % (P5). So expect less from megakernels on Apple GPUs than on CUDA, unless
+the iPhone's inter-dispatch gaps turn out larger.
+Todo ... (no megakernel work was done (guide: not now); this section only collects related measurements.)
+
+# General runtime optimization
+
+Idle / residency (I4.22, 2026-11-12):
+- macOS unwires a residency set's memory after ~1 s without GPU work; the next call pages it back. llama.cpp (PR
+  #17766) found decode going 192 -> 300-1377 ms after idle pauses and added a heartbeat thread re-requesting residency
+  every 5 ms for 180 s after the last graph (ggml-metal-device.m; the 5 ms period is only for faster exit, PR #24074).
+- Ours measured first (Qwen decode C=480, pause before each call): warm 9.3 ms; after 0.2-1 s pauses 11-15 ms; 2 s
+  44-97 ms; 5 s 81-108 ms - only the first call after the pause is slow, the next ones are normal.
+- Built `gpu.keep_alive_s` (process scope, default 180; GpuContext heartbeat thread in src/runtime/gpu.cpp; it
+  try-locks the context mutex because MTLResidencySet documents no thread safety) + requestResidency() at context
+  creation: first call after a 5 s pause 96 -> 40-48 ms. The rest (~35 ms once per idle gap, also the +2-5 ms after
+  short pauses) is the GPU waking / clocking up: only an app-side warm-up submit before use would hide it (E2E, out of
+  this guide's scope -> phase 3).
+- Other runtime findings: commit -> GPU start ~0.2 ms on Qwen decode (not the residency set, not DVFS); only pipelined
+  decode (phase 3) hides it. Replay: see its section.
+Sources: https://github.com/ggml-org/llama.cpp/pull/17766 ; https://github.com/ggml-org/llama.cpp/pull/24074 ;
+https://developer.apple.com/forums/thread/839089 (residency memory not freed without GPU work).
+- Encode-time and commit-strategy history (P3, early commit, commit growth, small inputs copied): see "Optimize pure
+  single-thread Encode time" and "Consider better encode strategies / multi-threading".
+
+
+# General graph break avoidance / dynamic shape optimization
+
+Audit (P6, 2026-11-09) of the 3 Qwen graphs' final IR: decode = one gpu_only mem.plan, a no-op cpu_to_gpu sync of
+the audio rows, one GPU segment, the logits output + one gpu_to_cpu sync at the end; no dim.read, no CPU kernel:
+no graph break (the prefill and encoder graphs were audited the same way, P6). The only remaining break is the one between forward passes (the greedy argmax on the CPU);
+moving it to the device is phase 3 (device-side argmax).
+All models audited 2026-11-13 (I4.36; final IR of each `prof-lokinfer run` + timeline gaps): MNIST, ResNet-18,
+MobileNetV2, DCGAN G / D, GPT-2 prefill / decode, Qwen encoder / prefill / decode: one GPU segment each (GPT-2's
+token + position embedding on the CPU before the upload; the Qwen encoder's dim.read reads an input at the start).
+Kokoro is the only model with breaks: 4 gpu_to_cpu + 8 cpu_to_gpu syncs, 1 dim.read (predicted durations -> frame
+count: genuinely data-dependent), ~50 CPU kernels (a deliberate hybrid, docs/models/kokoro.md). Cost: GPU idle 8.2 of
+48.9 ms; 7.8 ms is one gap after ALBERT where the CPU runs the duration path, 6.6 ms of it in the bidirectional LSTMs
+(already both directions concurrent; a per-direction core split lost on 2026-11-01). Not pursued now; retry only
+with a GPU LSTM shown faster than ~55 us per step or a way to overlap the duration path
+(docs/optimization-diaries/kokoro-f32-mac-gpu.md).
+The PyTorch view (unbacked symbolic shapes keep `.item()` / `.nonzero()` results in the graph instead of breaking it;
+https://docs.pytorch.org/docs/main/user_guide/torch_compiler/compile/dynamic_shapes_backed_unbacked.html) maps to our
+`dim.read`: the durations read is the one place where a device-side length (indirect dispatch sized on the GPU) would
+be needed to remove the break.
+History (design docs 2026-11-01..02, Qwen port plan 2026-11-05; I4.44 re-checked 2026-11-13): breaks were avoided by
+design rather than removed later. (1) Parametric dims from the start (`lk.Sym`, input symbols bound per call): one
+compiled model serves every T / C / A / P (Qwen prefill chunks, decode contexts, any KV capacity) with no recompile
+and no shape-driven break; buffers sized by symbols are planned by `mem.plan` at run time. (2) Data-dependent sizes
+go through `dim.read`; the user asked to try both a readback at `dim.read` and GPU-driven variants (indirect dispatch,
+upper-bound allocation, an optional `gpu-driven-dims` pass). The GPU-driven pass was dropped on 2026-11-02: for
+Kokoro the upper bound (F <= 25 600) means ~1.6 GB of activations, and the duration predictor runs on the CPU in
+both builds, so F is a `dim.read` of a CPU tensor and never a GPU readback. (3) Qwen's encoder uses the same
+mechanism for N_a (`dim.read` of the `n_audio` input, a CPU tensor): no break; the CNN loops chunk by chunk inside the
+graph instead of materializing [n, 480, 64, 50]. Result (I4.36 audit): only Kokoro breaks, by design.
+Sources: docs/impl-notes/design-compiler-passes.md ("Alternative for dim.read on GPU"), design-decisions.md
+(2026-11-02 "F handling"), qwen3-asr-port-plan.md (Decision 1), research-kokoro.md 3.1.
+
+# General init time optimization
+
+Audit (P6): init = the external weights only (folded offline: f16 conversion, QKV / gate|up concatenation, the
+12-bit planes, all at build time by `fold_w12` / the model builder), no kernel left in exec that belongs in init.
+Multi-entry init hoisting + CSE (I2.6) shares weight work across entries. Load time: weights are memory-mapped and
+wrapped once per file per process (I2.8 fix).
+Measured 2026-11-13 (I4.37, Mac GPU, fresh processes, bake_init .lkm): load + create is cheap (45-68 ms: weights are
+mmapped and wrapped without a copy), but the first call paid 90-280 ms extra (Qwen decode 285-314 ms vs 9.5 steady,
+GPT-2 decode 114-126 vs 3.7, Kokoro 138-144 vs 52.5). A CPU sample showed ~73 % of Qwen's first call in the GPU
+residency-set commit of the wrapped weights: runtime work that belongs in init. A Swift bench of residency commits
+over the 2.6 GB file (1 / 8 / 64 / 400 buffers: 238-243 ms each) showed the cost is per byte (~10.8 GB/s), not per
+buffer, so it can only be moved, not reduced. Built: `gpu.resident_at_load` (default 1): Executable::create commits
+the set, requests residency and starts the keep-alive window. Qwen: load 304-318 ms, first call 48-49 ms (total
+unchanged); GPT-2 / Kokoro first call 51 / 92 ms. An app should load the model ahead of the first request.
+What is left on the first call (Qwen ~38 ms over steady): ~11 ms GPU wake-up (a tiny model's call before it removes
+it) and ~27 ms once per process for Qwen's pipelines (later loads in the same process: 12-19 ms), likely the
+just-in-time GPU binary generation on first use (WWDC22 10102 / WWDC20 10615: binary archives skip it).
+Then (I4.39) what is left on the first call was narrowed down: not pipeline creation (44 pipelines = 3.8 ms at load),
+not JIT (an MTLBinaryArchive leaves the first dispatch at ~2 ms), not the GPU's first touch of the resident weights
+(+1.2-2.4 ms over 2.6 GB), not the KV size; ~11 ms is GPU wake-up, ~20-25 ms is still unexplained.
+A Metal System Trace of a fresh process (xctrace --launch; the profiler's trace command attaches after a warm-up)
+then found it: the first call's GPU work is 18 ms, but the driver wires ~1.06 GiB of its own memory at submit
+(92 / 364 / 364 / 272 MiB "Wire Memory" events, one per command buffer, 26-57 ms each), on top of the weights that
+resident_at_load already wired. Nothing at the residency level moved it (extra submits at load, anonymous instead of
+mmapped weights, replay off, weights in separate size-capped residency sets as MLX PR 4211 does for macOS 27). One
+throwaway call on a C = 1 KV cache right after load (48-53 ms) does: the first real call drops 66-70 -> 12 ms. The
+runtime can't make that call generically (no valid inputs for every model: Kokoro's dim.read), so the phase-3
+SpeechToText load will. Also measured: any call after 0.4 s idle is 12-17 ms vs 9.3 back-to-back (GPU clock ramp).
+On the iPhone the first call shows no such cost (34-52 ms vs 33-34 for any call after 0.4 s idle, 25.9 back-to-back)
+and the same warm-up makes the first real call slower (40.7 ms), so the warm-up is macOS-only.
+Non-Qwen models (I4.45, 2026-11-13): IR audit of every model's final init region on CPU and GPU: weight bindings
+(const.external), views and buffer / KV allocations only, no kernel (every weight transform is folded offline at
+build), so there is no init work to move or bake. Mac GPU, fresh process per load (.lkm, bake_init), x2:
+| model | load + create | first call | second call |
+| MNIST | 37 ms | 11.5 ms | 0.3 ms |
+| DCGAN G / D | 41 / 37-39 ms | 20.2-20.7 / 9.6-9.7 ms | 0.4-0.6 / 1.4 ms |
+| ResNet-18 | 45-46 ms | 23.6-23.8 ms | 10.9-11.8 ms |
+| MobileNetV2 | 41 ms | 32.8-33.0 ms | 3.0 ms |
+| GPT-2 prefill T = 128 / decode | 108-115 ms | 33.3-34.7 / 49.0-54.8 ms | 5.3-10.2 / 3.6-3.7 ms |
+| Kokoro | 96-97 ms | 90.4-92.5 ms | 52.4-53.0 ms |
+Every first call pays +8..+47 ms: ~11 ms of GPU wake (MNIST's whole extra) plus the driver's first-use cost that grows
+with the model (the Qwen trace above). Same remedy as Qwen where it matters: one throwaway call after load (an app
+concern; the runtime can't build valid inputs for every model).
+Sources: https://developer.apple.com/videos/play/wwdc2020/10615 , https://developer.apple.com/videos/play/wwdc2022/10102 ,
+https://github.com/hajimehoshi/ebiten/issues/3866 , https://github.com/ml-explore/mlx/pull/4211 ;
+docs/optimization-diaries/runtime-gpu.md.
+
+# General memory usage optimization
+
+See "Optimize memory planning / copy avoidance" (planner 83-100 % of the hand-computed bound, activations < 1 %
+of the weights). The big wins were elsewhere:
+- weights: 12-bit lossless planes, LM 2.8 -> 2.0 GB (and the tied embedding / LM head 0.62 GB -> planes); default
+  2026-11-09..13, opt-in since 2026-11-13 (user: disabled for now): decode −15 % Mac / −19.9 % iPhone, e2e −6.5..−20 %,
+  prefill slower (unpack); re-enable with lm_weights="w12" or LOKINFER_QWEN_W12=1 (docs/models/qwen3-asr.md
+  "12-bit weights (opt-in)");
+- one mapping + GPU wrap per weight file per process (I2.8: 3 loaded decode graphs 10.84 -> 2.79 GB on the iPhone);
+- KV cache caller-sized per clip (114,688 B per token), not a fixed capacity;
+- decode attention partials moved to the planned arena (7.6 MB of private buffers gone).
+Tools: the profile's memory table (gpu_allocated, arena, private buffers), `mem.plan` in the IR dump.
+
+
+# General kernel fusion optimization
+
+See "Fuse a lot more kernels" (IR adjacent-pair audit, per-engine fused-kernel comparison, what was measured) and
+the MLP / attention sections. Summary: ours has fewer kernels per layer than every engine compared; the remaining
+fusions are each bounded <= 1.5 % on decode and <= 0.5 % on prefill.
+All models re-audited 2026-11-13 (I4.38; per-kernel profiles, each candidate bounded by the time of the kernel the
+fusion would delete):
+| model (Mac GPU) | unfused memory-bound kernels left | verdict |
+|---|---|---|
+| Kokoro (48.9 ms) | Winograd input transform + AdaIN / Snake `wino_tf_snake` 4.6 ms x48; `channel_stats` 0.68 ms x41 | transform can't be fused (its activation needs the stats of the whole previous conv output: no producer epilogue can write it; winograd-conv.md); stats in the producer epilogue measured 8-24 % slower (K = 7) |
+| GPT-2 prefill (4.67 ms) | `bias_gelu` 0.21 ms x12, `add_bias_layernorm2` 0.25 ms x24 | bias + GELU fusable only into our steel GEMM, which loses ~27 us per GEMM to MPS here (gpt2.md, 2026-11-02): net ~0; the LayerNorm needs whole rows (no GEMM-tile epilogue) |
+| GPT-2 decode (2.0 ms) | `add_bias_layernorm2` 0.17 ms | same |
+| ResNet-18 / MobileNetV2 / DCGAN | < 0.15 ms each (pool, layout, im2col) | epilogues (res + ReLU, ReLU, tanh) already fused |
+| Qwen (P11, I4.4) | see "Fuse a lot more kernels" | bounded <= 1.5 % decode, <= 0.5 % prefill |
+Method (as Inductor / the cost-model papers: fuse only when the estimated time drops): list the memory-bound kernels
+next to compute-bound producers, take their measured time as the bound, then check what the fusion would cost the
+producer (a slower GEMM, a lost MPS path, register pressure). Sources:
+https://jvoltci.github.io/mosaic/ml-execution/roofline-profiling/torch-compile-fusion , docs/impl-notes/phase2-fusion-and-io-audit.md.
+
+# General I/O kernels static spec optimization
+
+Index types (I4.21, 2026-11-12): Apple (WWDC16 session 606, "Advanced Metal Shader Optimization"): a device-memory
+offset must fit a signed int for the hardware addressing path; with a uint (or 64-bit) offset the compiler can't
+prove that and computes the address in ALU ("change your offset to int, now the problem's solved"). Our hot loops used
+`size_t(row) * k + col`. Changed to int offsets (all < 2^31; the LM head is 311 M weights) in the w12 GEMV inner loop
+(weights + x loads) and the prefill flash-attention K / V tile loads: -2-3 % instructions in all 48 w12 GEMV variants
+(`prof-lokinfer metal regs`), decode C=480 -0.1 to -1.4 % (3 / 3 pairs), prefill 300 s attention -5.2 / -2.3 %.
+Vector loads: every hot loop already loads half4 / uint4 / uint2 (air-stats + disassembly).
+Advice: write offsets as int in inner loops (cast once, keep size_t only for pointer bases computed outside loops);
+the same talk recommends ushort / short thread ids and half arithmetic where precision allows.
+Source: https://developer.apple.com/videos/play/wwdc2016/606/
+Audit of the fused kernels' I/O (P14, 2026-11-10, docs/impl-notes/phase2-fusion-and-io-audit.md: AIR dump + per-kernel
+headroom), findings each A/B'd in-model: im2col 16 B per thread kept (-2 % encoder), layernorm in registers / 4-wide
+kept, w12 GEMV x vector loads neutral, decode attention 8 keys in flight and prefill pair variants worse, a
+vectorized rmsnorm reverted. The 64-bit index math the audit flagged in the w12 GEMV hot loop (`size_t(rows[r]) * k +
+k0`, `base / 2` per row per iteration) was fixed in I4.21 (int offsets, shift instead of divide); the flash prefill
+attention's K / V tile offsets too. Decode attention int offsets: 59 -> 56 registers, time in noise -> reverted.
+
+
+Settings re-tune with f16 weights + the cool-down (I4.56, 2026-11-14): prefill tiles / split-K and decode NE4 /
+nsg / commit growth all confirmed as they were; the encoder is 2.5-5.1 % faster with the 32x32 tile at every size
+(new `f16.steel_big_min_rows`) and a further ~1-2 % with 8 -> 16 CNN chunks per batch (in-model A/B running for the
+defaults). Lesson: re-run old tile choices per graph (encoder vs LM prefill disagree at >= 1024 rows).
+
+# General kernel performance optimization
+
+What worked / didn't (Qwen, 2026-11-09 .. 13), beyond the sections above:
+- Shape-specific choices as rules (rows / keys thresholds per device), tuned with `autotune --sweep` then confirmed
+  in-model: w12 paths, swiglu split, attention flash2 / keys per split, CPU GEMM (iPhone CPU `rows<=120:sme;
+  *:sgemm`: prefill 10 / 30 s -10.5 / -23.6 %, now ahead of llama.cpp).
+- Compiler options: Metal -O3 vs -O2 vs -Os (2 passes): -O3 best or tied, -Os 3-4x slower; math modes (fast /
+  relaxed vs safe): no gain where measured; kernels stay `math_mode(safe)` + `contract(off)` (exactness vs the
+  reference).
+- Didn't win: split-K for small-M GEMMs, a port of llama.cpp's mul_mm, MLX's 64x64x16 tile (spills), rms
+  sum-of-squares from the producing GEMV (`f16.rms_ss`), wider decode-attention prefetch.
+- Ceiling estimates: the profiler's speed of light uses the device's best measured bandwidth (375 GB/s Mac) / compute
+  (10 TF/s); kernels at > 80 % of it are done unless the algorithm changes.
+Where the Mac decode step stands (2026-11-13, C = 480, 9.24-9.38 ms; corrected the same day by a microbench, I4.35):
+the bare 12-bit GEMV (`lk_f16o_gemv_w12_4x2`, K = 2048, N = 1024-49152 rows, distinct weights per dispatch so reads
+come from DRAM) fits t = 4.1 us + bytes / 392 GB/s with a barrier after every dispatch and ~0 + bytes / 390 GB/s
+with concurrent dispatches: each dependent dispatch costs ~5-7 us of drain + ramp (not the ~1 us of P5, and not the
+~20 us a first two-point fit of in-model kernels suggested). In the model the ops cost more than the bare GEMV (qkv
+49.7 vs 38 us, gate|up 121 vs 98 us) because each also runs its own rmsnorm dispatch and prologue: ~200 dependent
+dispatches per step x ~6 us = ~1.2 ms of the gap to speed of light. Removing dispatches is the lever, and it was
+tried (rms_ss I3.7, no-combine attention I2.12): the replacements (device fence + atomic, per-threadgroup
+re-reduction) cost about what they saved. The iPhone doesn't show it (its GEMVs are 3.4x longer at 112 GB/s: 96 % SOL).
+CUDA hides this with programmatic dependent launch (the next kernel starts its weight loads during the previous
+one's tail, then waits on a grid dependency); Metal has no equivalent (only concurrent vs serial dispatch and
+barriers), and the safe emulation (prefetching the next GEMV's weights into the SLC concurrently) lost +0.6-3.2 %.
+A flag-wait emulation without a barrier risks deadlock (no forward-progress guarantee) and is megakernel territory
+(guide: not now). https://docs.nvidia.com/cuda/archive/13.3.0/cuda-programming-guide/04-special-topics/programmatic-dependent-launch.html
+External libraries on our shapes (I4.7): at the same precision (f32 accumulators) our fused 12-bit prefill GEMMs
+(7.5-8.3 TF/s) are at parity with MFA or faster and 5-20 % faster than MLX's steel GEMM; MFA's quoted 8.7-9.7 TF/s
+comes from f16 accumulators (silently chosen when A, B, C are f16): -14 % GEMM time, a precision change left to the
+user (I4.30). Built opt-in (2026-11-13, `f16.gemm_acc16`, `_a16` steel variants): prefill 30 / 300 s -8 to -13 % on the
+Mac; transcripts identical on 13 clips and the 300 s argmax kept, but encoder outputs / logits drift 10-40x further
+from the f64 reference than torch f16 (K = 6144 sums: 0.16 error on a 2.78 output), so it fails the accuracy
+contract: off by default, kept as an option (user, 2026-11-13). On Apple8 simdgroup FFMA16 and FFMA32 run at the same rate (metal-benchmarks), so f16 accumulation
+wins through register pressure (wider tiles / occupancy), not ALU rate.
+Advice: when a kernel change only shifts time by +-2 %, look at `metal regs` (instructions, registers, spills) to see
+whether the change did what was intended before spending more A/B runs.
+Recipe used for every kernel step in phase 2 (what worked, in order):
+1. Profile the model at the real shapes (`prof-lokinfer run <target> -d <device> -c <case>`): per-kernel time x
+   calls, % of the call, GB/s or TF/s vs the device's measured peak, headroom ms. Pick by headroom ms, not by %.
+2. Bound the gain before writing code: a timing-only variant that skips / simplifies the work (wrong results is OK)
+   gives the ceiling. Drop items bounded below ~2 % unless they're nearly free.
+3. Search online for that kernel class (MLX / llama.cpp / MFA source, issues, PRs, papers): someone usually measured
+   the idea already (e.g. MLX PR 4294 for decode attention, PyTorch INT4 decoding blog for low-bit KV).
+4. Static check: `prof-lokinfer metal regs` (registers, spills, instruction counts) to see whether a change did what
+   was intended; `prof-lokinfer counters "<kernel case>"` for limiters / occupancy (one kernel, ~3 min).
+5. Expose the knob as a runtime setting (env + `RuntimeOptions`), sweep with `prof-lokinfer autotune` (explicit set /
+   local grid / random by budget; `--sweep` per shape value builds a rule).
+6. Confirm in-model with alternating A / B in one process (`prof-lokinfer overhead --ab`, GPU busy) or alternating
+   processes, >= 2 pairs; single-layer / single-op wins often vanish in-model.
+7. Keep only what wins; record the numbers either way (docs/todo.md, this file); per-device winners go to
+   models/<model>/runtime_options.json with a `_why`.

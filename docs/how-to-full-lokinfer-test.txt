@@ -1,0 +1,47 @@
+This doc explains how to realize a Full End To End testing of lokinfer.
+
+This is very long, and is done only before tagging / updating lokinfer version.
+
+
+# Step 1: Run all tests
+
+This involves running all tests there is in lokinfer: unit test, regresion tests, ops / graph  / layer, python tests, model E2E tests, etc.
+The only things left out are like benchmarking / performance / profiling sessions.
+If any of them fail, fix them until they all pass.
+
+# Step 2: Run Special E2E Tests.
+
+These are more special / longer E2E test that full pipeline of specific models. They run much longer and may require other parts than lokinfer:
+
+- Kokoro TTS E2E sentences automatic + manual (human) compare the audio output files are similar (see the doc docs/kokoro-e2e-test.md for details).
+
+P.S: Don't forget to update the list as new models are added (only for the key ones).
+
+# Step 3: Update model results.
+
+Run all out stale / out of date entries in model results (http://127.0.0.1:8766/results.html)
+This includes only the "lokinfer" entries, all devices, that need to be rerun again.
+The reference implementation don't need to run again.
+This is only to have the latest / up to date results, no action is taken there if there is any regressions.
+
+Don't hesitate to run mac and iphone on parallel here to speed things up.
+
+# Step 4: Ensure we don't regress important models.
+
+Once we have these results, we can compare performance of previous version vs current for some key models:
+- Kokoro forward pass iphone GPU
+- Kokoro forward pass mac GPU 
+- Qwen-ASR forward pass iphone GPU
+- Qwen-ASR forward pass mac GPU
+
+Btw, for the old version, some models might not exist yet because they were just added, in that case skip the compare job.
+
+We shouldn't really need to rerun anything at this stage first, all numbers should be available (old ones are kept around, new ones are computed in step 3 at worst).
+If we're missing some numbers here something is very off, and you should ask the human.
+
+If any of them regress, we need to investigate and fix the regressions.
+
+P.S: Don't forget to update the list as new models are added (only for the key ones).
+
+Btw, when we need to fix some stuff / update code because we encounter a bug / perf regression at some step, we might need to go back and rerun partially (or entirely) some of the previous steps. 
+Only when all of this is done and pass can we commit and tag.

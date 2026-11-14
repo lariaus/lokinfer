@@ -39,8 +39,7 @@ struct Candidate {
 
 }  // namespace
 
-Status planMemory(Model& m) {
-  Region& r = m.exec;
+Status planMemoryRegion(Model& m, Region& r) {
   Hoistability hoist = computeHoistability(m, r);
   DimContext& dims = m.dims();
 
@@ -163,6 +162,13 @@ Status planMemory(Model& m) {
   std::stable_sort(insertAfter.begin(), insertAfter.end(), [](auto& a, auto& b) { return a.first < b.first; });
 
   rewriteOps(r.ops, dropAt, prologue, insertAfter);
+  return Status::ok();
+}
+
+Status planMemory(Model& m) {
+  // Each exec entry point gets its own plan; entries never run concurrently, so at run time their plans share the
+  // executable's arena pools (docs/compiler.md "Multiple entry points").
+  for (Region* r : m.execRegions()) LK_RETURN_IF_ERROR(planMemoryRegion(m, *r));
   return Status::ok();
 }
 

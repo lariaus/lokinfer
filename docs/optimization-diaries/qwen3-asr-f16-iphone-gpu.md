@@ -1,0 +1,205 @@
+# Qwen3-ASR-1.7B, f16, iPhone GPU (iPhone 18 Pro Max, Apple10, 112 GB/s, 9.0 TF/s measured)
+
+Current state (2026-11-14): ahead of every baseline in every iPhone GPU case (llama.cpp, MLX Swift, Core AI, Core ML);
+prefill 300 s 1494.8 ms vs Core AI 1512 (attention: full-block loads + 8 simdgroups; LM GEMMs >= 1024 rows on MPS).
+Earlier (2026-11-13): default LM weights f16 [K, N] again (user: 12-bit opt-in; docs/models/qwen3-asr.md
+"12-bit weights (opt-in)"). With 12-bit (opt-in): decode C = 480 25.3 ms = 96 % of speed of light (GPU busy 99 %, every 12-bit GEMV at
+104-111 GB/s): done. Prefill 30 s 184 ms, GPU busy 99.9 %, GEMMs ~6.5 / 9.0 TF/s (72 %); the 12-bit unpack is ~38-41 ms
+of a prefill call above 112 rows. Settings: models/qwen3_asr/runtime_options.json "iphone-gpu".
+The phone is a scarce resource (user's): only when granted; /tmp/lokinfer-phone-disabled when taken back.
+
+## 2026-11-09 · 12-bit weights as the GPU default · kept
+- Result: decode -20 %, e2e 5 / 30 s -17 / -20 % (Mac -6.5 / -10 %); prefill pays the unpack (~38 ms per call).
+
+## 2026-11-10 · 12-bit tensor-op GEMM (`_nax`, Apple10) for 33-112 rows · kept (rule)
+- Result vs unpack + f16: T = 50 / 90 -34.6 / -9.3 %, T = 149 / 401 +11 / +43 % (each 64-row tile re-unpacks B).
+- Decision: `f16.w12_path rows<=16:direct; rows<=112:tensor; *:unpack`.
+
+## 2026-11-11 · MLX staged qmm port for > 112 rows · reverted
+- Result: correct on device but 1.7-3.1x slower than unpack + f16.
+
+## 2026-11-11 · w12u (next layer's unpack overlapped) · reverted
+- Result: +9-10 % at 10 s, +2 % at 30 s.
+
+## 2026-11-11 · decode attention 512 keys per split above C = 4096 · kept (rule)
+- Result: -3.4 % at C = 6000; auto within 0.6 % up to 4096.
+
+## 2026-11-12/13 · re-tests after shared changes · pass
+- 233 passed (w12 / fused kernels + Qwen GPU model tests) with keep-alive (11-12) and with I4.6 .lkm v4 (11-13).
+
+## 2026-11-13 · where the phone stands (profiles) · info
+- Decode 96 % SOL: no decode work left on the iPhone. Prefill lever = GEMM / unpack, not dispatch (encode 0.58 us
+  per kernel on decode).
+
+## 2026-11-13 · `gpu.resident_at_load` on iOS · tests pass
+- Deploy + w12 / fused / Qwen GPU tests: 233 passed. First-call timing on the phone not measured yet.
+
+## 2026-11-13 · arena / scratch changes (I4.33) on iOS · tests pass
+- Deploy + w12 / fused / Qwen / Kokoro GPU tests: 260 passed.
+
+## 2026-11-13 · first call after load + warm-up call (I4.40) · no first-call cost on the phone
+- Method: fresh LokiHost process per run (terminate, watchdog relaunch), decode C = 480 with a device KV tensor,
+  load, 0.4 s idle, 3 calls 0.4 s apart, then back-to-back; alternating none / warm x2 (scratch init/phone_first_call.py).
+- Result: first call 51.9 / 33.8 ms; later calls after 0.4 s idle 33-34 ms; back-to-back 25.9 ms. With a C = 1
+  throwaway call at load (37.9 ms): the first real call 40.7 / 40.7 ms (its own 55 MB KV tensor's first use).
+- Decision: the Mac's ~1 GiB driver wiring on first use (runtime-gpu.md I4.39) doesn't show here; no warm-up on iOS.
+  What does show: +30 % on any call after 0.4 s idle (GPU clock ramp); decode runs back-to-back, so it costs once per
+  utterance, not per token.
+
+## 2026-11-13 · 12-bit weights made opt-in (user decision) · default back to f16 [K, N]
+- User: "disable them for now and put them behind an option". build_generate's default is "kn" on every device;
+  `lm_weights="w12"` or `LOKINFER_QWEN_W12=1` re-enables. What 12-bit gave: decode Mac −15 %, iPhone 33.3 -> 26.7 ms
+  (−19.9 %); e2e Mac −6.5..−12.6 %, iPhone −17 / −20 %; prefill +5-20 % Mac / +26-56 % iPhone; LM 2.8 -> 2.0 GB.
+  Details: docs/models/qwen3-asr.md "12-bit weights (opt-in)".
+
+## 2026-11-13 · dashboard re-recorded with the f16 default (I4.47)
+- iPhone GPU rows (25, thermal nominal throughout, transcripts golden): decode 33.2-38.8 ms, prefill 30 s 152 ms
+  (no unpack: faster than 12-bit's ~184), e2e 5 / 30 / 300 s 809 / 3156 / 50576 ms.
+
+## 2026-11-13 · row-stride padding on the iPhone (I4.43) · no gain
+- Real prefill f16 GEMM, 4 Qwen shapes x M 401 / 2048, both tiles: pad 8 +0-1.2 %, pad 32 / 64 -0.7..+3.5 %. No API.
+
+## 2026-11-13 · I4.50 decode stack A/B on the phone (ks8x1 + one-pass rms + K-split LM head + NE = 4) · kept
+- Method: bench/llama_compare/iphone_setting_ab.py (one bench process per variant and round, thermal nominal per
+  case), decode 2 / 30 / 111 / 300 s.
+- Result: -1.2 / -0.6 / -1.0 / -0.8 % all together; ks8x1 alone +4.1 % at 111 s (the attention layout carried it).
+- Decision: iphone-gpu defaults (runtime_options.json `_why_` entries). NOTE (2026-11-14): the 30 s case turned out to be
+  bimodal per process (below), so the 30 s column of this A/B is within noise.
+
+## 2026-11-13 · I4.50 on-device greedy loop (server message Greedy, feature "greedy") · kept
+- Found: the e2e bench ran one RPC per decode step; the GPU idled between steps, +4 ms per token vs llama.cpp / MLX,
+  which loop on the device.
+- Change: `Greedy = 22` runs prefill-free decode steps back to back on the phone, CPU argmax of the f32 logits there.
+- Result: e2e 5 / 30 s 724.7 / 2823 ms (golden), ahead of MLX Swift 749.8 / 2940.7 and llama.cpp 775 / 3025.
+
+## 2026-11-13 · I4.50 MLX thin GEMM port (lk_f16t_gemm_thin_nt, f16.gemm_thin_max_rows) · kept at <= 128 rows
+- Source: MLX steel_gemm_thin_nax (Apple10 tensor API, 32 x 32 block per threadgroup, K split 4, B straight from
+  device memory). MLX Swift was ahead of us on prefill 2 / 30 / 60 s.
+- Result (in-model A/B, prefill): thin <= 64 rows 2 s -10.1 %, with the SwiGLU split re-tuned -19.1 %; thin <= 160
+  5 s -14.5 % but 10 s +12.8 % (wide M loses to the steel tiles) -> f16.gemm_thin_max_rows = 128 + swiglu_split
+  "rows<=128:split" on iphone-gpu.
+- After: prefill 2 / 5 / 10 / 30 / 60 s 35.15 / 48.14 / 66.24 / 145.56 / 263.58 ms vs MLX Swift 35.88 / 51.9 /
+  71.2 / 145.68 / 272.92: all ahead, 30 s by only 0.1 %.
+
+## 2026-11-14 · I4.50 decode 30 s anomaly · bench-protocol effect, under investigation
+- Found: the bench's decode 30 s (step at C = 764, cache cap 1024) is bimodal per process: steady ~34.0 or ~35.7 ms
+  over all 30 calls (LOKINFER_BENCH_DIST=1 prints per-call times); decode 10 s stays 32.2-32.3 in the same process.
+  prof-lokinfer at C = 764 gives 32.9 ms (attention 1.2 ms), also with a filled cache of cap 1024 (the profiler's
+  decode cache now has the bench's 1024 rounding and non-zero rows: the all-zero cache was not the cause).
+- Tried: attention keys-per-split 64 / 128 / 256 in the bench: inside the bimodal noise.
+- Probes (one process, scratch scripts, 8 s idle per variant): no prefill / prefill + idle / no encoder: all slow;
+  KV capacity 1024..4096: slow, 6656: fast (looked like a size effect, but was not, see below); pre-touching the
+  cache's pages and reserving 768 MB of address space per device tensor: no change. Per-kernel GPU times identical
+  slow vs fast (sum ~32.1 ms); per-op CPU encode uniformly ~2x slower in the slow state.
+- Cause (CB_TIMES per call): 2 command buffers per call = the early commit (gpu.early_commit 2: a ~10 us first
+  buffer) then the rest; the GPU idles between them 2.4-3.4 ms in the slow state (0.6 ms in the fast one) while the
+  CPU encodes ~200 dispatches. Same model, both caps, interleaved: early commit 34.6-35.3 ms, gpu.early_commit=0
+  (one command buffer) 32.62-32.66, gpu.replay=1 (ICB) 32.47-32.52, steady in every round.
+- In-model A/B (iphone_setting_ab.py, 2 rounds, cooled 8 s), base (early 2) / early 0 / replay 1: decode 2 / 30 /
+  111 / 300 s 32.17 / 34.14 / 37.16 / 37.34 -> early 0 -0.8 / -4.3 / -8.0 / -0.4 %, prefill 2 / 30 s -0.5 / -2.3 %,
+  e2e 5 s -1.2 %. Replay -0.9 / -6.7 / -8.5 / -0.6 % on decode but WRONG in the greedy loop (transcript diverges at
+  token 2: the attention's host code reads pos -> recorded value; replay bug I4.51) -> rejected.
+- Second A/B, early 0 / 16 / 64 (llama.cpp commits its first max(64, 10 % of nodes) nodes, ggml-metal-context.m:485):
+  16 best everywhere: decode 31.70 / 32.23 / 33.79 / 36.84 ms (-0.9 / -1.3 / -1.8 / -1.0 % vs 0), prefill 2 s -0.9 %,
+  e2e 5 s 700.0 ms; 64 between. The GPU starts on ~2 layers' work while the CPU encodes the rest.
+- Decision: iphone-gpu gpu.early_commit = 16. Decode now ahead of llama.cpp's iPhone rows at 2 / 30 / 111 / 300 s
+  (32.53 / 32.98 / 34.07 / 37.18), long-context margins thin (~0.8 %).
+- Lesson: per-call times that are steady within a process but differ between processes, with identical per-kernel
+  GPU times, point at command-buffer gaps; CB_TIMES (gaps between a call's command buffers) found it in one probe.
+
+## 2026-11-14 · I4.50 NE = 4 vs fused prologue after the gap fix · NE = 4 off
+- A/B (2 rounds): ne4 0 (fused QK-norm / RoPE / KV-write prologue) vs 1: decode 30 / 111 / 300 s -0.4 / -0.3 / -0.2 %;
+  more key splits (kps 160 -> 31 at C = 4860) +0.7 % at 300 s. -> iphone-gpu f16.attn_decode_ne4 = 0.
+- Rows recorded 01:15-01:25 (cooled, golden): all 25 iPhone GPU cases ahead of llama.cpp / MLX Swift
+  (docs/models/qwen3-asr.md). Decode 2 s 31.68 ms vs the ~30.7 ms bandwidth floor.
+
+## 2026-11-14 · I4.52 one-pass rms GEMV with 2 rows per threadgroup · no gain
+- Why: prof-lokinfer at C = 4860 put the qkv rms GEMV at 87 % of peak (the other GEMVs 98-99 %).
+- A/B f16.gemv_nk_rms = ks8x2 / ks4x2 vs ks8x1: decode 2 / 30 / 300 s -0.2..+0.3 % (noise). Kept 8x1; the 87 % is not
+  recoverable time here (likely the qkv GEMV's share of ramp-up / the following attention's barrier).
+
+## 2026-11-14 · I4.52 decode attention threadgroup size · no gain
+- f16.attn_decode_nsg = 4 (MLX-like) with auto / 152 / 64 keys per split: -0.1..+0.7 % at decode 30 / 111 / 300 s.
+  Details: kernel-decode-attention.md.
+
+## 2026-11-14 · I4.53 encode thread QoS (gpu.encode_qos) · no effect, closed
+- Idea: the 2x-slow CPU encode of some processes (I4.50) might be the server thread landing on efficiency cores (its
+  QoS is never set).
+- Method: iphone_setting_ab.py, 2 rounds, cooled; base / user-interactive / utility / early commit 2 + user-interactive.
+- Result: decode 2 / 30 / 111 / 300 s, prefill 30 s, enc 30 s: user-interactive -0.6..+0.1 %, utility -0.6..+0.0 %
+  (the thread's QoS doesn't move anything); early commit 2 with user-interactive still shows the gap (decode 30 s
+  +12.1 %, 111 s +8.0 %).
+- Decision: setting kept (default keep), nothing changed; early_commit 16 remains the fix. Retry only if CB_TIMES
+  shows encode-bound gaps again with the 16-kernel first segment.
+
+## 2026-11-14 · I4.60a / d MPS's NDArray matmul in-model on the iPhone (f16.mps_gemm_min_rows) · small win >= 1024 rows
+- Method: the new opt-in path (qkv / o / down [N, K] GEMMs, residual via MPS's third source) checked first (nk GEMM
+  tests on the phone: 148 passed with the MPS and tensor split-K variants), then iphone_setting_ab.py, 2 rounds, cooled.
+- Result vs our tensor-op GEMMs: MPS from 2 / 400 rows: prefill 30 s (401 rows) +3.9 / +4.3 %, 111 s -0.9 / -1.0 %,
+  300 s -1.8 / -1.6 %; from 1024 rows: 5 / 30 s +0.1 / +0.2 % (unused), 111 s -0.9 %, 300 s -1.4 %.
+- So on the phone Apple's MPS kernel is slightly faster than ours above ~1000 rows and slower at 401. Decision pending
+  the split-K A/B (I4.57), which targets the same large-row down projection.
+
+## 2026-11-14 · I4.57 tensor-op split-K for the down projection (MLX's split-K NAX rule) · no gain, off
+- Idea: MLX switches to steel_gemm_splitk_nax when K >= 3 max(M, N); Qwen's down (K 6144, N 2048) meets it at every
+  prefill size, and we had no split-K on the tensor path.
+- Built: lk_f16t_gemm_sk_nax_*_nt (threadgroup z = K slice, float partial planes) + lk_f16o_sk_reduce (+ residual),
+  setting f16.tensor_splitk = 2 / 4 (shared partials buffer raised to 36 MB); nk tests on the phone: passed.
+- A/B (2 rounds, cooled): S = 2: prefill 5 / 30 s +0.0 / +0.1 %, 111 / 300 s +1.2 / +1.4 %; S = 4: +0.0 / +0.7 / +0.0 /
+  +0.2 % (at 111 / 300 s four planes don't fit the buffer: falls back). The float partials' write + read costs more
+  than the extra threadgroups gain: our 128x128 grid already fills the GPU.
+- Decision: off (setting kept). Retry only if a profile shows the down GEMM under-occupied at some row count.
+- Same run: MPS >= 1024 rows (gpu.native_apple_kernels + f16.mps_gemm_min_rows): 111 / 300 s -1.1 / -0.9 % (with S = 2
+  ignored there): consistent with the earlier MPS A/B. Not made a default yet (policy: beat it first, I4.60d).
+
+## 2026-11-14 · I4.60e Core AI on the iPhone (Apple's closed stack) · ahead except prefill 300 s (verification pending)
+- Harness: <baselines>/qwen3asr-coreai iOS app (Swift, Core AI public API: `prefill` over T - 1 tokens + `main` on the
+  last one; decode = one `main` step at context C), the 3.2 GB f16 .aimodel specialized on the phone (111 s first load;
+  the AOT iOS bundle is 9 GB), GPU-preferred + expectFrequentReshapes, 8 s idle per case, median of 5 (decode 30).
+- Result (ms, Core AI vs lokinfer's recorded rows): decode 2 / 30 / 111 / 300 s 36.9 / 37.2 / 38.9 / 42.0 vs 31.7 / 32.1 /
+  33.7 / 36.8 (ours -12..-14 %); prefill 2 / 30 / 111 s 161 / 270 / 602 vs 34.7 / 142.5 / 499 (ours ahead); **prefill
+  300 s 1512 vs 1570: Core AI 3.7 % ahead** (per token it gets better with chunk size: 0.39 ms/token at 3920 vs 0.41
+  at 1473; ours 0.40 vs 0.34).
+- Verified: GPU only (device trace with the Core AI + Neural Engine + Metal instruments: 0 ane-hw-intervals rows, 3872
+  GPU intervals); output: the same exported model gives torch's greedy tokens on the Mac. Rows recorded ("Core AI",
+  iPhone GPU). Core ML on the phone crashed at its first prediction (no crash log; I4.60g).
+- Our gap at prefill 300 s is long-context attention (profile of the 2048-row chunk: GEMMs 9.4-9.5 TF/s = the measured
+  peak; attention ~4.3 TF/s, 15.8 % of the chunk; the 1872-row second chunk has ~2.7x the attention work). Fixes in
+  progress (I4.60f): kernel-prefill-attention.md.
+
+## 2026-11-14 · deploy / test-harness device selection fixed (lost ~25 min)
+- "Device locked" deploy failures were an idle CoreDevice tunnel (xcodebuild then doesn't list the phone) plus DDI
+  errors from the user's other paired iPhone (same name, really locked); pytest also connected to that other phone
+  once it showed as connected. ios_deploy.sh / ios_test.sh / conftest.py / two benches now take the UDID from
+  lokinfer.local.json first; ios_deploy.sh wakes the tunnel (devicectl device info details) and retries the build.
+
+## 2026-11-14 · I4.60f tensor-op GEMM swizzle (MLX's swizzle_log 2 on its 's' / 'c' classes) · no gain
+- Why: try to beat MPS's GEMM at >= 1024 rows with our own kernel before turning MPS on (policy). MLX's current
+  matmul.cpp (NAX path) uses swizzle_log 2 on its 's' / 'c' device classes, ours is fixed at 1.
+- Built: f16.tensor_swizzle (forced swizzle_log once the grid has > 3 row blocks; -1 = 1).
+- A/B (iphone_setting_ab.py, 2 rounds, cooled; base / 2 / 0 / 3): prefill 111 s +0.3 / +0.3 / +0.1 %, 300 s +1.9 / +2.5 /
+  -0.1 % (round 2 at 300 s noisy: 1503 -> 1528 base). Base round 1 at 300 s: 1503 ms (Core AI 1512).
+- Decision: keep 1 (setting kept, default unchanged). Tile order is not where MPS's edge is.
+
+## 2026-11-14 · I4.60f 128x128 tensor tile at >= 1473 rows vs MPS (A/B) · tile worse, MPS -1.5 / -2.1 %
+- Why: last own-kernel lever on the large-row GEMMs before the policy allows MPS (the forced-tile test of 2026-11-07
+  predates today's kernels).
+- A/B (2 rounds, cooled; f16.tensor_tile = 128x128 forced, every GEMM in prefill 111 / 300 s has >= 1473 rows):
+  128x128 +10.5 / +8.1 %; MPS >= 1024 rows -1.5 / -2.1 % (prefill 111 s 473.4 vs 480.5 ms, 300 s 1491.1 vs 1522.8).
+- Tried and failed vs MPS's GEMM on the phone (policy evidence): tensor split-K 2 / 4 (I4.57), swizzle 0 / 2 / 3, 128x128
+  tile; MPS ahead in 4 separate A/Bs. -> MPS for >= 1024-row GEMMs on iphone-gpu (encoder A/B pending before default).
+
+## 2026-11-14 · I4.60f MPS default for the LM's >= 1024-row GEMMs, rows recorded · kept; Core AI beaten
+- Method: encoder A/B first (enc 30 / 111 / 300 s with MPS +0.1 / +0.3 / +0.3 % -> encoder off), then bench_qwen3asr_iphone
+  --record on the changed cases.
+- Result: prefill 111 / 300 s 474.46 / 1494.84 ms (were 480.61 / 1512.50; Core AI 601.7 / 1511.9); e2e 111 / 300 s golden
+  (14.90 / 37.23 s, thermal fair / serious: the faster older rows kept). 30 GPU Qwen model tests on the phone passed.
+- perfdb fix found here: a "serious" run had replaced a faster "fair" row (only nominal rows were protected); thermal
+  states are now ranked.
+
+## 2026-11-14 · I4.60g Core ML on the iPhone · root-caused, recorded (behind us everywhere)
+- Crash was not memory: the app console showed iOS MPSGraph rejecting the RoPE multiply (`operands don't have
+  broadcast-compatible shapes`, then `shape for TensorData is not static`): cos / sin from `arange(q_len)` gave a second
+  dynamic dim. Positions from the ids tensor fixed it (1-layer check unchanged); KV cap 5120, one MLState per case.
+- Result: prefill 2 / 30 / 111 / 300 s 58.6 / 180.1 / 567.2 / 1680.6 ms, decode 2 / 300 s 46.4 / 103.0 ms (ours 34.7 / 141.5
+  / 474.5 / 1494.8, 31.7 / 36.8).

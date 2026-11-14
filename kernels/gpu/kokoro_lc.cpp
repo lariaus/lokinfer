@@ -411,10 +411,10 @@ void runGemmSteel(ExecCtx& ctx, const KernelArgs& a) {
 // gemm_bias[_relu]_f32_gpu (the generic op). Kernels (gemm.metal): M <= 8 -> split-K small-M kernel (the tiled
 // kernels leave the GPU idle: MNIST 784->128 at M = 1 took 192 us); 8 < M <= skMaxM -> steel tiles with split-K, the
 // last split of each tile applying the epilogue (one dispatch; lk_gemm when nothing splits); above -> one kernel
-// without split (kGemmBigCfg). The splits are chosen so that the grid has about `targetTgs` threadgroups. Env knobs
-// (A/B runs, read at prepare): LOKINFER_GEMMB_LEGACY=1 (the 2026-11-01 dispatch), LOKINFER_GEMMB_TGS,
-// LOKINFER_GEMMB_SKMAX, LOKINFER_GEMMB_MID / _BIG (index into kSkCfgs, or -1 lk_gemm, -3 the 32x32 BK 16 tiled
-// kernel, -5 its BK 32 float4-load variant), _MINKC, _SMALLM (small-M kernel threshold).
+// without split (kGemmBigCfg). The splits are chosen so that the grid has about `targetTgs` threadgroups. Runtime
+// settings (read at prepare; docs/runtime.md): gemm.legacy = 1 (the 2026-11-01 dispatch), gemm.target_tgs,
+// gemm.sk_max_m, gemm.mid_cfg / big_cfg (index into kSkCfgs, or -1 lk_gemm, -3 the 32x32 BK 16 tiled kernel, -5 its
+// BK 32 float4-load variant), gemm.min_kc, gemm.small_max_m (small-M kernel threshold); env LOKINFER_GEMMB_*.
 struct SkCfg {
   const char* name;
   int bm, bn, bk;
@@ -452,10 +452,6 @@ struct GemmBiasPsos {
 // 0.19 vs 0.34 ms for MNIST B=64 with the small-M kernel), A/B 2026-11-01.
 constexpr int kSmallM = 8;
 
-int envInt(const char* name, int def) {
-  const char* v = std::getenv(name);
-  return v && *v ? std::atoi(v) : def;
-}
 
 template <uint32_t Act>
 Status prepareGemmBias(PrepareCtx& pc, const Op& op, void** state) {
@@ -483,13 +479,21 @@ Status prepareGemmBias(PrepareCtx& pc, const Op& op, void** state) {
     delete s;
     return Status::error("missing GPU kernel function gemm_bias[_relu]_{smallm,sk}_f32* (or scratch alloc failed)");
   }
-  s->legacy = envInt("LOKINFER_GEMMB_LEGACY", 0) != 0;
-  s->targetTgs = envInt("LOKINFER_GEMMB_TGS", s->targetTgs);
-  s->skMaxM = envInt("LOKINFER_GEMMB_SKMAX", s->skMaxM);
-  s->midCfg = std::min(envInt("LOKINFER_GEMMB_MID", s->midCfg), kNumSkCfgs - 1);
-  s->bigCfg = std::min(envInt("LOKINFER_GEMMB_BIG", s->bigCfg), kNumSkCfgs - 1);
-  s->minKc = std::max(16, envInt("LOKINFER_GEMMB_MINKC", s->minKc));
-  s->smallMaxM = envInt("LOKINFER_GEMMB_SMALLM", s->smallMaxM);
+  // runtime settings gemm.* (their env names are the old LOKINFER_GEMMB_* knobs; 2026-11-11: settings, so the tuner
+  // can set them per model / device)
+  auto setInt = [&](const char* key, int def) {
+    const std::string v = kernelSetting(pc, key);
+    char* end = nullptr;
+    const long x = v.empty() ? def : std::strtol(v.c_str(), &end, 10);
+    return v.empty() || (end && *end == 0) ? int(x) : def;
+  };
+  s->legacy = setInt("gemm.legacy", 0) != 0;
+  s->targetTgs = std::max(1, setInt("gemm.target_tgs", s->targetTgs));
+  s->skMaxM = setInt("gemm.sk_max_m", s->skMaxM);
+  s->midCfg = std::min(setInt("gemm.mid_cfg", s->midCfg), kNumSkCfgs - 1);
+  s->bigCfg = std::min(setInt("gemm.big_cfg", s->bigCfg), kNumSkCfgs - 1);
+  s->minKc = std::max(16, setInt("gemm.min_kc", s->minKc));
+  s->smallMaxM = setInt("gemm.small_max_m", s->smallMaxM);
 
   *state = s;
   return Status::ok();

@@ -20,7 +20,7 @@ tools/mlogs-viewer                                     # browse every run (http:
 `tools/prof-torch`. Every tool runs with the repo's `.venv`. Runs go to `prof-runs/` (git-ignored; override with
 `LOKINFER_PROF_DIR`).
 
-Models: `kokoro`, `mnist`, `resnet18`, `mobilenet_v2`, `dcgan_g`, `dcgan_d`, `gpt2`, `gpt2_decode` (one decode step at `-c "decode P=512"`; the cache is not prefilled, which does not change the work), `qwen3asr_enc` / `qwen3asr_prefill` / `qwen3asr_decode` (the optimized Qwen3-ASR graphs on the golden inputs: `-c "enc 30s"`, `-c "prefill 300s"` = its first 2048-id chunk, `-c "decode C=4096"` = one step over 4096 keys; the KV cache is allocated on the profiled device; 4 GB of weights: under the big-model lock) (the benches' builds, cases and
+Models: `kokoro`, `mnist`, `resnet18`, `mobilenet_v2`, `dcgan_g`, `dcgan_d`, `gpt2`, `gpt2_decode` (one decode step at `-c "decode P=512"`; the cache is not prefilled, which does not change the work), `qwen3asr_enc` / `qwen3asr_prefill` / `qwen3asr_decode` (the optimized Qwen3-ASR graphs on the golden inputs: `-c "enc 30s"`, `-c "prefill 300s"` = its first 2048-id chunk, `-c "decode C=4096"` = one step over 4096 keys; the KV cache is allocated on the profiled device like the bench's (capacity rounded up to 1024, the first C rows filled with random data); 4 GB of weights: under the big-model lock) (the benches' builds, cases and
 inputs, `python/lokinfer/prof/targets.py`), or a saved `model.lkm` with `--inputs args.npz` (arrays in argument
 order). `-c CASE` picks the input case (Kokoro: `real28`, `real117` (default), `rand510`).
 
@@ -97,13 +97,54 @@ of the intervals.
 `setProfile` defaults to level 0; the checks are one branch per instruction and one per dispatch. Nothing is
 allocated until profiling is switched on.
 
+## Runtime overhead at full speed: `prof-lokinfer overhead` [built 2026-11-09; Mac GPU; iPhone GPU 2026-11-10]
+
+On `-d iphone-gpu` the phone's server records the same data itself (CB_TIMES message: each timed RUN2 iteration's host
+window + the command buffers' commit-feedback times + counters, on the phone's clock), one loaded model per variant,
+alternating. iPhone Qwen decode C = 480 (2026-11-10): idle 0.53 ms of 25.3 (start 0.18, gaps 0.05, tail 0.16).
+
+
+`prof-lokinfer overhead MODEL -d mac-gpu [-c CASE] [--calls 50] [--rounds 4] [--set k=v] [--ab k=v[,k=v]]...`
+records each committed command buffer's GPU start / end from Metal 4's commit feedback (`GPUStartTime` /
+`GPUEndTime`, host clock; `GpuContext::setRecordCommandBufferTimes`) around plain calls: no per-kernel timestamps,
+so the calls run at full speed (the per-kernel profile adds ~0.5 ms gaps at segment boundaries and a late GPU start).
+Per call (medians): e2e, GPU busy (union of the buffers), idle = start (call -> first buffer running) + gaps
+(between buffers) + tail (last GPU end -> return), command buffers and residency-set commits per call. `--ab`
+variants of runtime settings (docs/runtime.md "Runtime options") alternate A B C ... in every round in one process:
+**process-to-process variance is up to ~8 %** on Qwen3-ASR decode (11.6 / 12.2 / 12.6 / 12.4 ms in four fresh
+processes, each stable within itself), so never compare separate processes for a small change. `gpu.inflight` is
+process-wide and sticks across variants: give it in `--set` when a variant changes it.
+
+### Per-kernel GPU counters: `prof-lokinfer counters` [built 2026-11-09; Mac GPU]
+
+`prof-lokinfer counters "<case>"` records one op of `bench/kernels/bench_f16_fused_gpu.py`'s case list (e.g.
+`"gemm qkv M=401 [2048x4096]"`, `"attention_gqa prefill T=2048 pos=0"`) repeated 8x per call in an open-ended loop
+(the `kcase:<case>` profiling target, also usable with `run` / `trace`), under Metal System Trace + the Metal GPU
+Counters instrument, so the trace-wide counter summary is that kernel's own: ALU / F32 / F16 utilization and limiters,
+buffer load / store, threadgroup memory, compute occupancy, cache and bandwidth (the ncu equivalent). ~3 min per kernel
+(mostly xctrace's export). The repeats reuse their weights (SLC-resident), so DRAM-bound decode GEMVs look better than
+in the model. Reading (2026-11-09, M2 Max): steel f16 GEMM M = 401: ALU limiter 93 %, F32 utilization 85 %, F16 9 %,
+occupancy 36 % — compute-bound on the F32 pipe that the float-accumulating MMAs use.
+
+### Autotuning: `prof-lokinfer tune` [built 2026-11-09; Mac GPU]
+
+`prof-lokinfer tune MODEL -d mac-gpu -c CASE --grid key=v1,v2 [--grid key2=...] [--set k=v] [--rounds 4]
+[--calls 20]` runs the cartesian product of the grid's runtime settings (docs/runtime.md "Runtime options"; kernel
+variants included: `f16.steel_small`, `f16.steel_big`, `f16.gemv_nk`, `f16.attn_keys_per_split`, ...) as alternating
+variants in one process (the `overhead` protocol: command-buffer GPU times, no profiler), ranks them by e2e median and
+prints the winner as a `models/<model>/runtime_options.json` entry. Variant changes re-create the executable
+(`CompiledModel.set_options`; init runs again, weights are not copied). Keep grids small: variants × rounds × calls
+× call time (+ ~1 s warm-up per variant and round).
+
 ## Reading a report [built]
 
 `report.html` (self-contained, in each run directory) and the viewer show the same tabs:
 
 - **Summary**: E2E median (p10/p90, n); profiled call and its overhead; **GPU busy** (union of GPU kernel
   intervals) and its share of the e2e time; **CPU kernels** (sum of CPU kernel wall time); **sync / finish wait**
-  (the CPU blocked on the GPU at `sync gpu_to_cpu` and at the end); **in-flight wait**; arena sizes; machine state;
+  (the CPU blocked on the GPU at `sync gpu_to_cpu` and at the end); **in-flight wait**; **encode** (`encode_ms`,
+  `encode_us_per_kernel`: the single-thread CPU encode time of the call's GPU kernels, waits excluded; also printed by
+  `prof-lokinfer run`, 2026-11-13); arena sizes; machine state;
   notes (Low Power Mode, throttling, serialize mode, profiler overhead > 10 %).
 - **Kernels**: one row per kernel name: calls per iteration, total ms per iteration, % of the e2e median, mean /
   min / max per call, and for GPU kernels the encode and wait times. GPU kernels use their GPU time, CPU kernels their
@@ -115,6 +156,22 @@ allocated until profiling is switched on.
   gains). Winograd ops (`*wino*`) show no TF/s (their weights are the transformed ones). Compare it
   with the device ceiling before optimizing a kernel: f32 steel ≈ 6.3–6.5 TF on the M2 Max, 2.63–2.69 TF on the
   iPhone; Kokoro's convs already reach it on both (2026-11-01), so only fewer FLOPs or fusion can help them.
+- **Speed of light** [built 2026-11-09] (Summary cards, a Headroom table, columns GB/s, % SOL, headroom ms, bound
+  in Kernels / By shape, and the CLI summary): per kernel, the **compulsory bytes** (`analysis.bytes_of`: every
+  operand read once and every result written once; gathers count only the rows they output) and the FLOPs (GEMM /
+  GEMV / conv rule above; attention `4 · rows · keys · q width`, causal prefill over `C − (T − 1) / 2` keys per row,
+  windows over their width; Qwen3-ASR's `audio_cnn` from its 3 convs + `conv_out`). SOL time = max(FLOPs / peak
+  FLOP/s, bytes / peak GB/s); **% SOL** = SOL / measured time; **headroom** = time − SOL, the most a perfect kernel
+  could save; **bound** = which roof is higher. Peaks per device: `perf/device_peaks.json` (measured, with the
+  source of each number; `analysis.DEVICE_PEAKS` is the fallback). M2 Max GPU: 375 GB/s (DRAM streaming read
+  341–345 GB/s on 1 GB, the in-model LM head GEMV 373 GB/s) and 10 TF/s f16 (best measured GEMM 8.2–9.1 TF/s,
+  theoretical 13.6). iPhone values are estimates until measured. **GPU idle** = e2e − GPU busy: the runtime's cost
+  (encode on the critical path, commit latency, bubbles).
+  Sort by headroom to choose the next kernel, never by % of time alone: a 98 %-of-SOL kernel taking 40 % of the
+  call has nothing left (Qwen3-ASR decode's LM head).
+- **Quiet calls** [built 2026-11-09]: with ≥ 4 profiled calls (default 10), the kernel tables use only the calls
+  within 5 % of the fastest profiled one (interference only adds time; one noisy call of 5 had inflated every
+  prefill row by 28 %). The summary gives `profiled_calls` / `quiet_calls`.
 - **Instances**: one row per kernel *op* in the exec region. The op number links to its line in the final IR.
 - **Categories**: coarse buckets (conv, conv_transpose, matmul, lstm, norm, signal, activation, elementwise, layout,
   attention, embedding) shared with prof-torch, so a lokinfer and a torch run can be compared op family by op family.
@@ -123,7 +180,15 @@ allocated until profiling is switched on.
   Gaps in the GPU lane are idle GPU; a long encode that is really a wait shows in the sync lane.
 - **Memory**: each `mem.plan` as a picture (x = live range in op indices, y = offset), with the lower bound (peak of
   simultaneously live bytes) and the planner's efficiency (lower bound / total).
-- **Metal dispatches**: per pipeline function, dispatches per call, the kernels using it, example grids.
+- **Kernel GPU times under a work budget [fixed 2026-11-10]**: on iOS a 200-GFLOP command-buffer budget commits
+  mid-op; the op's end stamp is now written before that commit (it was dropped: iPhone prefill showed gemm_add_w12 at
+  an impossible 34 TF/s). Remote profiles honor `--dispatch-times` too (level 2 was sent as 1).
+- **Metal dispatches**: per pipeline function, dispatches per call, the kernels using it, example grids; with
+  `prof-lokinfer run --dispatch-times` (profile level 2 [built 2026-11-09; Metal caps a timestamp heap at 4096
+  entries, so bigger calls keep their first 4096 stamps (2026-11-10: asking for more silently disabled all GPU times)]: a counter-heap timestamp after every
+  dispatch) also its GPU time (`total_ms`; a dispatch lasts from the previous dispatch of its kernel, or the kernel's
+  begin, to its own end). Splits multi-dispatch kernels (audio_cnn: conv1 / im2col / GEMMs; attention + combine).
+  More serialization than level 1: compare its totals with a level-1 run.
 - **IR per pass**: pick a pass, optionally highlight lines new since the previous pass; the final IR is annotated
   with each kernel's ms/iter.
 - **Settings & files**: the raw profile, IR files, settings.
@@ -138,7 +203,7 @@ allocated until profiling is switched on.
 3. For the top kernels, check calls × mean against the expected FLOPs / bytes (dashboard peak numbers in
    [benchmarking.md](benchmarking.md)); *By shape* shows which shapes are slow.
 4. For a slow GPU kernel: `prof-lokinfer metal stats FUNC` (threads per threadgroup, threadgroup memory),
-   `metal air-stats FUNC` (loads / stores per address space, FMAs, barriers), `metal native FUNC` (native code size
+   `metal air-stats FUNC` (loads / stores per address space, FMAs, barriers), `metal regs FUNC` (registers, spills, instructions), `metal native FUNC` (native code size
    on this GPU), then an Instruments trace with GPU counters for occupancy / ALU / memory bound.
 5. For a slow CPU kernel: `prof-lokinfer sample MODEL -d mac-cpu` or `trace -t time` (both devices) for the hot
    functions, `trace -t cpu-counters` (Mac) for the CPU bottleneck breakdown.
@@ -174,11 +239,11 @@ The viewer reads run directories only; it never runs models.
 | NVIDIA | Apple / lokinfer | status |
 |---|---|---|
 | `nsys` timeline | `prof-lokinfer run` timeline (CPU + GPU lanes, per kernel); `trace -t metal` (Metal System Trace: command buffers, encoders, GPU intervals, driver, residency, **GPU performance state** = DVFS level) | runtime timeline: built (Mac + iPhone); Metal System Trace: built, tested on the Mac |
-| `ncu` per-kernel metrics | `trace -t gpu-counters` (Metal System Trace + the *Metal GPU Counters* instrument): the GPU's 31 counters sampled over time (ALU / F32 / F16 utilization and limiters, buffer load / store, threadgroup memory, last-level cache, compute occupancy, MMU / TLB, read / write bandwidth), summarized per counter (mean, mean while non-zero, max), plus the shader profiler's **per-shader GPU time** (`metal-shader-profiler-intervals`, by pipeline function); `metal stats` | built (Mac); iPhone [not yet run] |
+| `ncu` per-kernel metrics | `counters "<kernel case>"` (one kernel looped: its own counters, 2026-11-09); `trace -t gpu-counters` (Metal System Trace + the *Metal GPU Counters* instrument): the GPU's 31 counters sampled over time (ALU / F32 / F16 utilization and limiters, buffer load / store, threadgroup memory, last-level cache, compute occupancy, MMU / TLB, read / write bandwidth), summarized per counter (mean, mean while non-zero, max), plus the shader profiler's **per-shader GPU time** (`metal-shader-profiler-intervals`, by pipeline function); `metal stats` | built (Mac); iPhone [not yet run] |
 | `ncu` source view / instruction-level hot spots | Instruments' shader profiler (needs the GUI: per-line costs from `-frecord-sources`, which the build embeds); the `gpu-shader-profiler-*` tables are exported when present | GUI only |
 | PTX | **AIR** (LLVM IR for Apple GPUs): `metal air FUNC` disassembles the shipped metallib (`metal-objdump -d`), `metal source FUNC --emit-air` recompiles the `.metal` file to textual AIR (`metal -S`) with the build's flags, `metal air-stats` gives the static instruction mix | built |
-| SASS | the **native GPU binary**: `metal native FUNC [--iphone]` compiles the function into an `MTLBinaryArchive` on the device and extracts the `applegpu_gNN` slice (`metal-lipo`); it reports the `__compute` section size. Apple ships no disassembler (`metal-objdump` has the `agx` targets registered but "no instruction printer", and `applegpu-nt -S` says "Plugin interface not implemented: AIRNTEmitAssembly"). Third-party reverse-engineered disassemblers exist for some generations (not integrated). | built (size only) |
-| `cuobjdump --dump-resource-usage` (registers, shared memory) | `metal stats`: `maxTotalThreadsPerThreadgroup` (drops when a kernel uses many registers), `threadExecutionWidth` (SIMD width, 32), `staticThreadgroupMemoryLength`, pipeline creation time. Register counts are not exposed | built (Mac + iPhone) |
+| SASS | the **native GPU binary**: `metal native FUNC [--iphone]` compiles the function into an `MTLBinaryArchive` on the device and extracts the `applegpu_gNN` slice (`metal-lipo`); it reports the `__compute` section size. **Disassembly: `metal regs [FUNC ...] [--arch applegpu_gNN] [--json] [--out DIR]`** (2026-11-12): `metal-tt` compiles the metallib's function to native code for the target (default this Mac's GPU, e.g. `applegpu_g14s`), dougallj's [applegpu](https://github.com/dougallj/applegpu) disassembler (pinned commit, cloned once into `~/.cache/lokinfer/applegpu`) prints it; the table gives GPRs (highest `rN` + 1), half registers, spill ops (`stack_load` / `stack_store`), instruction count, the max threads / threadgroup the register count allows (Apple 7 / 8 band) and the pipeline's actual value; the `.dis` files stay in the output dir. Apple's own `metal-objdump` has no AGX printer. All 385 kernels: ~minutes ([research-register-occupancy.md](impl-notes/research-register-occupancy.md)) | built (Mac; Apple 9+ allocates registers dynamically) |
+| `cuobjdump --dump-resource-usage` (registers, shared memory) | `metal stats`: `maxTotalThreadsPerThreadgroup` (drops when a kernel uses many registers), `threadExecutionWidth` (SIMD width, 32), `staticThreadgroupMemoryLength`, pipeline creation time. register counts and spills: `metal regs` | built (Mac + iPhone) |
 | `nvidia-smi` clocks / throttling | `trace`: `gpu-performance-state-intervals` (time per GPU performance state), `device-thermal-state-intervals`; runs record thermal state + Low Power Mode | built |
 | `perf` / VTune hot spots | `sample MODEL` (Mac), `trace -t time` (Time Profiler, Mac + iPhone; top self / inclusive symbols) | built (Mac tested; iPhone recording verified by hand) |
 | `perf stat` PMU counters | `trace -t cpu-counters` (CPU Counters template: CPU bottleneck breakdown, e.g. MNIST B=64 CPU: useful 73 %, processing 26 %, delivery 1 %, discarded 1 %; specific PMU events need a custom template passed by path, `-t /path/x.tracetemplate`) | built (Mac); iPhone [unverified] |
@@ -288,5 +353,9 @@ The analysis is in `python/lokinfer/prof/analysis.py` (pure Python, unit-tested 
 
 - Init-region profile (weight preparation): today only exec calls are recorded.
 - Xcode GPU capture (`.gputrace`) on request, for the shader profiler's per-line view (GUI to open it).
-- Per-dispatch GPU timestamps for kernels with several dispatches (today: one interval per kernel).
-- A per-kernel roofline column (FLOPs / bytes per kernel from shapes) next to the times.
+
+## Comparing against another engine (llama.cpp)
+
+The method that made Qwen3-ASR faster than llama.cpp on every Mac GPU case (interleaved cooled A/B, graph debug
+dumps, the baseline's own kernels compiled into a standalone metallib and benchmarked next to ours on cold weights):
+docs/impl-notes/beating-llama-cpp.md; tools in bench/llama_compare/.

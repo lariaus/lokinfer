@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.28)
 # The release version lives in VERSION (pyproject.toml repeats it: checked below); git tags are v<VERSION>.
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" LOKINFER_VERSION LIMIT_COUNT 1)
+# re-run configure when VERSION changes (a bump left lokinfer.__version__ stale in incremental builds, 2026-11-14)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
 project(lokinfer VERSION ${LOKINFER_VERSION} LANGUAGES C CXX OBJCXX)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/pyproject.toml" _lk_pyproject)
 if(NOT _lk_pyproject MATCHES "\nversion = \"${LOKINFER_VERSION}\"")
@@ -72,6 +74,8 @@ loki_add_metallib(lokinfer_metallib
 
 add_library(lokinfer_runtime STATIC
   src/runtime/executable.cpp
+  src/runtime/options.cpp
+  src/runtime/tune_rule.cpp
   src/runtime/gpu.cpp
   src/runtime/gpu_replay.cpp
   src/runtime/registry.cpp

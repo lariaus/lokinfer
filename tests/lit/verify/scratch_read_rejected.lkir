@@ -1,0 +1,13 @@
+// RUN: not lokinfer-opt %s 2>&1 | filecheck %s
+// A scratch buffer is private to its kernel: reading it later is an error.
+// CHECK: reads a scratch result
+model {
+  init {
+    return
+  }
+  exec(%x: tensor<f32[N]>) {
+    %y, %ws = kernel "add_f32_cpu"(%x, %x) {scratch = 1} : tensor<f32[N]>, tensor<f32[N]>
+    %z = kernel "add_f32_cpu"(%y, %ws) : tensor<f32[N]>
+    return %z
+  }
+}

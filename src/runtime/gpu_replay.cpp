@@ -23,6 +23,7 @@ bool verbose() {
 GpuReplay::~GpuReplay() {
   if (gpu_ && gpu_->recorder() == this) gpu_->setRecorder(nullptr);
   if (icb_) gpu_->releaseAllocation(icb_);
+  if (execIcb_) gpu_->releaseAllocation(execIcb_);
   if (paramsBuf_) gpu_->releaseBuffer(paramsBuf_);
 }
 
@@ -135,6 +136,11 @@ bool GpuReplay::build() {
   d->setInheritBuffers(false);
   d->setMaxKernelBufferBindCount(kSlots);
   icb_ = dev->newIndirectCommandBuffer(d, cmds_.size(), MTL::ResourceStorageModeShared);
+  if (copy_ && icb_) {
+    execIcb_ = dev->newIndirectCommandBuffer(d, cmds_.size(), MTL::ResourceStorageModePrivate);
+    if (execIcb_) gpu_->makeResident(execIcb_);
+    else copy_ = false;
+  }
   d->release();
   if (!icb_) {
     pool->release();
@@ -186,6 +192,6 @@ void GpuReplay::replayKernel(uint32_t instr, const BufRef* bufs, uint32_t n, boo
   }
 }
 
-void GpuReplay::submit() { gpu_->executeIndirect(icb_, static_cast<uint32_t>(cmds_.size())); }
+void GpuReplay::submit() { gpu_->executeIndirect(icb_, static_cast<uint32_t>(cmds_.size()), copy_ ? execIcb_ : nullptr); }
 
 }  // namespace lk::rt

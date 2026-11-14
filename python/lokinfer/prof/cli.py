@@ -55,7 +55,8 @@ def cmd_run(a) -> None:
         _check_phone(dev, a.force)
         try:
             dirs.append(profile_lokinfer(a.model, dev, a.case, iters=a.iters, runs=a.runs, min_time=a.min_time,
-                                         serialize=a.serialize, udid=a.udid, inputs_npz=a.inputs, with_ir=not a.no_ir))
+                                         serialize=a.serialize, udid=a.udid, inputs_npz=a.inputs, with_ir=not a.no_ir,
+                                         dispatch_times=getattr(a, "dispatch_times", False)))
         except SystemExit as e:
             if len(devices) == 1:
                 raise
@@ -181,6 +182,9 @@ def cmd_trace(a) -> None:
 
         udid = a.udid or localconfig.require("iphone_udid")
         tgt = target_for(a.model, a.inputs)
+        from . import targets as _targets
+
+        _targets.HOST = "iphone"
         model = tgt.build("gpu" if a.device == "iphone-gpu" else "cpu")
         dev = RemoteDevice.connect(_iphone_host(udid), retries=8)
         mid = dev.load(model)
@@ -215,6 +219,14 @@ def cmd_trace(a) -> None:
     s = metal.summarize_trace(trace, out, process)
     print(metal.format_trace_summary(s))
     print(f"-> {out}\n   (open {trace.name} in Instruments yourself if you want the GUI; this tool never launches it)")
+
+
+def cmd_counters(a) -> None:
+    """GPU counters of one kernel: `trace -t gpu-counters` on the kernel case `kcase:<case>` (one op x 8 per call, in a
+    loop), so the trace-wide counter averages are that kernel's own."""
+    ns = argparse.Namespace(model="kcase:" + a.case, device="mac-gpu", case=None, inputs=None, udid=None, force=False,
+                            template="gpu-counters", time_limit=a.time_limit)
+    cmd_trace(ns)
 
 
 def cmd_sample(a) -> None:
@@ -261,6 +273,26 @@ def cmd_metal(a) -> None:
             print(f"{'function':34} " + " ".join(f"{k[:10]:>10}" for k in keys))
             for r in rows:
                 print(f"{r['function'][:34]:34} " + " ".join(f"{r.get(k, 0):>10}" for k in keys))
+    elif a.what == "regs":
+        if a.iphone:
+            raise SystemExit("metal regs: Mac GPU only for now (Apple 9+ allocates registers dynamically; use --arch to "
+                             "compile for another target offline)")
+        work = Path(a.out) if a.out else metal.tempdir()
+        work.mkdir(parents=True, exist_ok=True)
+        fns = a.functions or metal.list_functions(lib or metal.default_metallib())
+        rows = metal.native_regs(fns, lib or metal.default_metallib(), work, a.arch)
+        if a.json:
+            print(json.dumps(rows, indent=1))
+            return
+        print(f"{'function':44} {'GPRs':>4} {'halves':>6} {'spills':>6} {'instrs':>6} {'reg thr':>7} {'PSO thr':>7}")
+        for r in rows:
+            if "error" in r:
+                print(f"{r['function'][:44]:44} error: {r['error']}")
+                continue
+            print(f"{r['function'][:44]:44} {r['gprs']:>4} {r['halves']:>6} {r['spill_ops']:>6} {r['instructions']:>6} "
+                  f"{r['reg_max_threads']:>7} {r.get('pipeline_max_threads', '-'):>7}")
+        print(f"arch {rows[0]['arch'] if rows else '-'}; reg thr = max threads / threadgroup allowed by the register count "
+              f"(Apple 7 / 8 table); disassembly: {work}")
     elif a.what == "source":
         for fn in a.functions:
             loc = metal.find_source(fn)
@@ -361,13 +393,60 @@ def prof_lokinfer(argv: list[str], prog: str = "prof-lokinfer") -> None:
 
     p = sub.add_parser("run", help="profile a model: per-kernel table, GPU timestamps, IR per pass, memory, report")
     model_args(p)
-    p.add_argument("--iters", type=int, default=5, help="profiled calls (after the timed ones)")
+    p.add_argument("--iters", type=int, default=10, help="profiled calls (after the timed ones; the kernel tables use the quiet ones, within 5 %% of the fastest)")
     p.add_argument("--runs", type=int, default=10, help="min timed calls for the e2e number")
     p.add_argument("--min-time", type=float, default=2.0, help="min seconds of timed calls")
     p.add_argument("--serialize", action="store_true", help="commit + wait after each GPU kernel (no overlap)")
+    p.add_argument("--dispatch-times", action="store_true",
+                   help="also a GPU timestamp after every dispatch: per-dispatch times in the Metal dispatches table "
+                        "(kernels with several dispatches, e.g. audio_cnn; Mac)")
     p.add_argument("--no-ir", action="store_true", help="skip the IR-per-pass dump")
     p.add_argument("--open", action="store_true", help="open the report in mlogs-viewer")
     p.set_defaults(fn=cmd_run)
+
+    p = sub.add_parser("overhead", help="runtime overhead at full speed (command-buffer GPU times; no per-kernel "
+                       "timestamps): GPU start latency, busy, gaps, tail; --ab alternates runtime-setting variants")
+    model_args(p)
+    p.add_argument("--calls", type=int, default=50, help="calls per round and variant")
+    p.add_argument("--rounds", type=int, default=4, help="rounds (variants alternate within each)")
+    p.add_argument("--set", action="append", default=[], help="k=v runtime setting for every variant (repeatable)")
+    p.add_argument("--ab", action="append", default=[], help="a variant: k=v[,k=v] (repeatable; A = no change)")
+    p.set_defaults(fn=cmd_overhead)
+
+    p = sub.add_parser("tune", help="autotune runtime / kernel settings: the cartesian product of --grid values as "
+                       "alternating variants in one process (overhead protocol), ranked by e2e")
+    model_args(p)
+    p.add_argument("--grid", action="append", default=[], help="key=v1,v2,... (repeatable; values of one setting)")
+    p.add_argument("--set", action="append", default=[], help="k=v for every variant (repeatable)")
+    p.add_argument("--calls", type=int, default=20, help="calls per round and variant")
+    p.add_argument("--rounds", type=int, default=4)
+    p.set_defaults(fn=cmd_tune)
+    p = sub.add_parser("autotune", help="autotune settings on a workload (docs/autotuning.md): strategies explicit / "
+                                        "grid / local / random under a time budget, or a per-shape --sweep -> rule")
+    p.add_argument("workload", help="model:<target> (whole model; --shape case=...) or an op workload "
+                                    "(qwen3asr_w12_layer; --shape rows=N)")
+    p.add_argument("--device", "-d", default="mac-gpu", help="mac-gpu, iphone-gpu, ...")
+    p.add_argument("--shape", action="append", help="k=v shape parameters of the workload (repeatable)")
+    p.add_argument("--strategy", default="explicit", choices=["explicit", "grid", "local", "random"])
+    p.add_argument("--space", action="append", help="setting=v1,v2,... (repeatable; grid / local / random)")
+    p.add_argument("--base", help="k=v,k2=v2: the starting / reference config (--sweep: settings fixed for every candidate)")
+    p.add_argument("--config", action="append", help="k=v,k2=v2: one explicit candidate (repeatable)")
+    p.add_argument("--random", type=int, default=24, help="random: configs to sample")
+    p.add_argument("--sweep", help="var=v1,v2,...: the explicit --choices of --setting at each shape value -> a rule")
+    p.add_argument("--setting", help="--sweep: the setting the rule is for")
+    p.add_argument("--case-template", help="--sweep on a model:<target>: the case per value, e.g. 'decode C={C}'")
+    p.add_argument("--choices", help="--sweep: comma-separated choices")
+    p.add_argument("--budget-min", type=float, default=10.0, help="wall-time budget in minutes (the plan shrinks)")
+    p.add_argument("--rounds", type=int, default=6)
+    p.add_argument("--calls", type=int, default=10)
+    p.add_argument("--apply", metavar="MODEL", help="write the result into models/MODEL/runtime_options.json")
+    p.set_defaults(fn=cmd_autotune)
+
+    p = sub.add_parser("counters", help="per-kernel GPU counters (ncu-like): one op of the kernel bench's case list "
+                       "repeated in a loop under the Metal GPU Counters instrument (Mac GPU)")
+    p.add_argument("case", help="a case name of bench/kernels/bench_f16_fused_gpu.py, e.g. 'gemm qkv M=401 [2048x4096]'")
+    p.add_argument("--time-limit", default="2s", help="recording length (xctrace syntax)")
+    p.set_defaults(fn=cmd_counters)
 
     p = sub.add_parser("ls", help="list profile runs")
     p.set_defaults(fn=cmd_ls)
@@ -394,8 +473,9 @@ def prof_lokinfer(argv: list[str], prog: str = "prof-lokinfer") -> None:
     p.add_argument("--seconds", type=int, default=5)
     p.set_defaults(fn=cmd_sample)
 
-    p = sub.add_parser("metal", help="shader / pipeline tools: list, air, air-stats, source, stats, native, info")
-    p.add_argument("what", choices=["list", "air", "air-stats", "source", "stats", "native", "info"])
+    p = sub.add_parser("metal", help="shader / pipeline tools: list, air, air-stats, source, stats, native, regs, info")
+    p.add_argument("what", choices=["list", "air", "air-stats", "source", "stats", "native", "regs", "info"])
+    p.add_argument("--arch", help="regs: native target (default: this Mac's GPU, e.g. applegpu_g14s)")
     p.add_argument("functions", nargs="*")
     p.add_argument("--metallib", help="metallib to read (default: the Python package's)")
     p.add_argument("--iphone", action="store_true", help="stats / native / info from the iPhone (remote executor)")
@@ -450,6 +530,95 @@ def prof_torch(argv: list[str]) -> None:
         url = url_for(DEFAULT_PORT, d.name)
         print(url)
         _open(url)
+
+
+def _kv(items: list[str]) -> dict:
+    out = {}
+    for it in items:
+        for kv in it.split(","):
+            if kv:
+                k, _, v = kv.partition("=")
+                out[k.strip()] = v.strip()
+    return out
+
+
+def cmd_overhead(a) -> None:
+    from .overhead import run_overhead
+
+    print(f"[prof-lokinfer] overhead {a.model} case={a.case or '(default)'} on {a.device}: {a.rounds} rounds x "
+          f"{a.calls} calls per variant")
+    run_overhead(a.model, a.device, a.case, calls=a.calls, rounds=a.rounds, base=_kv(a.set),
+                 variants=[_kv([v]) for v in a.ab])
+
+
+def cmd_tune(a) -> None:
+    import itertools
+    import json
+
+    from .overhead import run_overhead
+
+    axes = []
+    for g in a.grid:
+        k, _, vs = g.partition("=")
+        axes.append([(k.strip(), v.strip()) for v in vs.split(",") if v.strip()])
+    combos = [dict(c) for c in itertools.product(*axes)] if axes else [{}]
+    print(f"[prof-lokinfer] tune {a.model} case={a.case or '(default)'} on {a.device}: {len(combos)} variants x "
+          f"{a.rounds} rounds x {a.calls} calls (A = the first combination)")
+    out = run_overhead(a.model, a.device, a.case, calls=a.calls, rounds=a.rounds, base={**_kv(a.set), **combos[0]},
+                       variants=combos[1:])
+    rows = sorted(out["variants"].items(), key=lambda kv: kv[1].get("e2e", 1e9))
+    best = rows[0][1]
+    print("  ranking (e2e median):")
+    for name, v in rows:
+        diff = 100.0 * (v["e2e"] / best["e2e"] - 1.0)
+        opts = {k: x for k, x in v["options"].items() if any(k == ax[0][0] for ax in axes)}
+        print(f"    {name}: {v['e2e'] * 1e3:9.3f} ms  +{diff:5.1f} %  {opts}")
+    print("  best as a runtime_options.json entry:", json.dumps({k: x for k, x in best["options"].items()}))
+
+
+def cmd_autotune(a) -> None:
+    """prof-lokinfer autotune (docs/autotuning.md)."""
+    try:  # long runs go to log files: line-buffer so they can be watched (CLAUDE.md long-job rule)
+        sys.stdout.reconfigure(line_buffering=True)
+    except (AttributeError, ValueError):
+        pass
+    from .. import tune as T
+    from ..tune import store
+
+    def kv(items):
+        out = {}
+        for it in items or []:
+            for part in it.split(","):
+                if part.strip():
+                    k, _, v = part.partition("=")
+                    out[k.strip()] = v.strip()
+        return out
+    shape = kv(a.shape)
+    base = kv([a.base] if a.base else [])
+    configs = [kv([c]) for c in (a.config or [])]
+    space = T.Space.parse(a.space or [])
+    budget = a.budget_min * 60.0
+    print(f"[prof-lokinfer] autotune {a.workload} on {a.device}: strategy {a.strategy if not a.sweep else 'sweep'}, "
+          f"budget {a.budget_min:g} min")
+    if a.sweep:
+        var, _, vs = a.sweep.partition("=")
+        if not a.setting or not a.choices:
+            raise SystemExit("--sweep needs --setting and --choices")
+        rule = T.sweep(a.workload, a.device, var, [v for v in vs.split(",") if v], setting=a.setting,
+                       choices=[c for c in a.choices.split(",") if c], budget_s=budget, rounds=a.rounds,
+                       calls=a.calls, case_template=a.case_template, shape=shape, fixed=base)
+        store.record(a.device, {"workload": a.workload, "sweep": a.sweep, "setting": a.setting, "rule": rule})
+        if a.apply:
+            p = store.apply_setting(a.apply, a.device, a.setting, rule, f"prof-lokinfer autotune --sweep {a.sweep}")
+            print(f"  wrote {a.setting} = {rule!r} to {p}")
+        return
+    res = T.tune(a.workload, a.device, shape=shape, strategy=a.strategy, space=space, base=base, configs=configs,
+                 budget_s=budget, rounds=a.rounds, calls=a.calls, n_random=a.random)
+    print("  best as a runtime_options.json entry:", json.dumps(res[0].config))
+    if a.apply:
+        for k, v in res[0].config.items():
+            store.apply_setting(a.apply, a.device, k, v, f"prof-lokinfer autotune ({a.strategy})")
+        print(f"  wrote {res[0].config} to models/{a.apply}/runtime_options.json [{a.device}]")
 
 
 def main(argv: list[str] | None = None) -> None:

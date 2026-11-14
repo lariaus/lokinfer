@@ -47,6 +47,15 @@ DEVICE_NAME = {"cpu": "Mac CPU", "gpu": "Mac GPU"}
 IMPL = {"basic": "lokinfer basic", "opt": "lokinfer fused"}
 CASES = perfdb.DEFAULT_META["models"][MODEL]["cases"]
 BASIC_E2E_MAX_S = 300
+# Mac CPU stops at 5 min clips like the iPhone (user, 2026-11-14: the CPU is much slower; the 1200 s / 30 min cases cost
+# ~45 min of an optimized CPU record and ~35 min of a basic one). The GPU keeps every case.
+CPU_MAX_S = 300
+
+
+def case_seconds(case: str) -> int:
+    """'prefill 1200s' -> 1200, 'e2e 30min' -> 1800"""
+    v = case.split()[-1]
+    return int(v[:-3]) * 60 if v.endswith("min") else int(v[:-1])
 OUT = Path.home() / ".cache" / "lokinfer" / "qwen3asr" / "bench" / "lokinfer.jsonl"
 
 
@@ -83,12 +92,17 @@ def prefill(gen, seq, audio, n_audio, kv, upto=None):
     return out
 
 
+LM_WEIGHTS = None  # --lm-weights: the GPU LM's weight format (None: the model's default, nk on the GPU since 2026-11-13; w12 opt-in)
+
+
 class Lk:
     def __init__(self, device: str, variant: str):
         self.device, self.variant = device, variant
         sd = M.load_weights_opt() if variant == "opt" else M.load_weights()
-        self.enc = M.build_encoder(sd, device, variant=variant)
-        self.gen = M.build_generate(sd, device, variant=variant)
+        opts = M.runtime_options(f"mac-{device}")  # tuned settings (models/qwen3_asr/runtime_options.json)
+        self.enc = M.build_encoder(sd, device, variant=variant, options=opts)
+        lw = LM_WEIGHTS if (device == "gpu" and variant == "opt") else None
+        self.gen = M.build_generate(sd, device, variant=variant, options=opts, lm_weights=lw)
         self._kv = {}
 
     def kv(self, capacity: int):
@@ -169,11 +183,16 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--device", nargs="+", default=["cpu", "gpu"], choices=["cpu", "gpu"])
     ap.add_argument("--variant", nargs="+", default=["opt", "basic"], choices=list(M.VARIANTS))
+    ap.add_argument("--lm-weights", choices=["kn", "nk", "w12", "w12u", "w12-f16head"], default=None,
+                    help="GPU LM weight format (default: the model's, nk on the GPU since 2026-11-13; w12 is opt-in); A/B runs only, never with --record")
     ap.add_argument("--case", nargs="+", default=CASES)
     ap.add_argument("--record", action="store_true")
     ap.add_argument("--quick", action="store_true",
                     help="A/B during development: 1 warm-up + 5 runs (3 when a call takes > 10 s); never recorded")
     a = ap.parse_args()
+    global LM_WEIGHTS
+    LM_WEIGHTS = a.lm_weights
+    assert not (a.record and a.lm_weights), "--lm-weights runs are A/Bs: never recorded"
     if a.quick:
         assert not a.record, "--quick numbers are never recorded"
         import bench_qwen3asr_baselines
@@ -192,6 +211,9 @@ def main():
             print(f"   built in {time.perf_counter() - t:.1f} s", flush=True)
             clip_cache: dict = {}
             for case in a.case:
+                if device == "cpu" and case_seconds(case) > CPU_MAX_S:
+                    print(f"   {case}: skipped on the CPU (> {CPU_MAX_S} s clips are GPU-only)", flush=True)
+                    continue
                 res = run_case(lk, case, clip_cache)
                 if res is None:
                     continue

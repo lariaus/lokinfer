@@ -8,6 +8,11 @@ Mac: warm-up >= 1 s, then >= 30 runs and >= 2 s, median (run under /tmp/lokinfer
 iPhone (`--iphone`, under /tmp/lokinfer-phone.lock, after scripts/ios_deploy.sh): the remote executor's RUN2 (inputs
 stored on the phone as blobs once), 5 warm-up + N timed calls (N so that ~2 s are measured), median.
 
+The time includes copying the R outputs back to the CPU (one graph output each), so for large outputs it is above
+the kernel's own GPU time (gemm qkv M=2048: 4.71 ms here vs 4.10 ms GPU time, 2026-11-13); the GEMM cases use the f16
+[K, N] ops (gemm_opt...), not the Qwen model's 12-bit [N, K] path. Kernel-only GPU times of a case:
+`prof-lokinfer run "kcase:<case name>" -d mac-gpu`.
+
 --cpu: the same cases with the CPU ops (`lokinfer.ops.f16`): the Q5 CPU kernel table (Mac / iPhone).
 Usage: .venv/bin/python bench/kernels/bench_f16_fused_gpu.py [--cpu] [--iphone] [--only SUBSTRING] [--mps] [--opt-only]
   --mps: also time torch MPS f16 matmuls (MPSGraph) for the GEMM shapes (Mac only; the MPS-vs-own-kernel check).
@@ -196,7 +201,8 @@ def iphone_inputs(dev, specs):
 def connect_iphone():
     from lokinfer.remote import RemoteDevice
 
-    udid = os.environ.get("LOKINFER_IPHONE")
+    from lokinfer import localconfig
+    udid = os.environ.get("LOKINFER_IPHONE") or localconfig.get("iphone_udid")  # the configured test phone first
     if not udid:
         out = subprocess.run(["xcrun", "devicectl", "list", "devices"], capture_output=True, text=True).stdout
         udid = next(m.group(0) for line in out.splitlines() if "physical" in line and "unavailable" not in line

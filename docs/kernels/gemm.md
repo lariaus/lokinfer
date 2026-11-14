@@ -166,7 +166,15 @@ simdgroup owns a 32×32 output block held in the destination cooperative tensor 
 from device memory each K step of 32; a `mem_none` threadgroup barrier every BK = 512 keeps the simdgroups in
 lockstep. Tiles 64×128 (2×4 simdgroups) when its grid has ≥ 32 threadgroups, else 64×64 (2×2); 128×128 (4×4, MLX's
 iPhone choice) only when forced: in-model on the iPhone 64×128 won (prefill 30 s 150.6 vs 165.3 ms, 300 s 1,922 vs
-2,064, enc 300 s 565 vs 590). MLX's swizzle (1 once the grid has > 3 row blocks); `_nt` variants for B^T (audio_cnn).
+2,064, enc 300 s 565 vs 590; re-checked 2026-11-14 with today's kernels at >= 1473 rows: 128×128 still +8..+11 %).
+MLX's swizzle (1 once the grid has > 3 row blocks; `f16.tensor_swizzle` forces it: 0 / 2 / 3 no gain on the phone,
+2026-11-14); `_nt` variants for B^T (audio_cnn).
+
+Large-row LM GEMMs on the iPhone (2026-11-14, I4.60f): MPS's NDArray matmul beats this kernel by ~1.5-2 % in-model at
+>= 1024 rows (prefill 111 / 300 s), and our levers (tensor split-K, swizzle, 128×128) failed, so iphone-gpu routes the
+[N, K] GEMMs with no epilogue or a residual (qkv / o / down) of the LM graphs there to MPS (`gpu.native_apple_kernels`
++ `f16.mps_gemm_min_rows = 1024`; encoder stays on this kernel). Path: `encodeMpsF16GemmNt` (kernels/gpu/mps.mm),
+residual through MPS's third source (beta 1).
 
 Selection (`f16_gpu.cpp`, at model load; `kTensorGemmDefault = true` since 2026-11-07 21:17, after the phone ran the
 kernel slow tier and the Qwen model tests): on when the GPU is in the Apple10 family or later (A19 / M5 and newer: the
@@ -203,6 +211,143 @@ reads the cooperative tensors through `get_multidimensional_index` (index 0 = co
 correct on both. (2) A BK loop nested around the K-step loop lost the accumulator between iterations on the M2 (only
 the last K step survived); the kernel uses one flat K loop with the barrier every BK / 32 steps.
 
+### Steel tile variants (`f16_fused.metal`: `lk_f16o_gemm[_swiglu]_<BM>x<BN>x<BK>_<WM>x<WN>[_nt]`) [built 2026-11-09]
+
+Tuning knobs for the f16 steel GEMMs (plain + epilogues, transposed B, SwiGLU, transposed SwiGLU): settings
+`f16.steel_small` (the tile for M < 1024 rows on the Mac: prefill chunks up to 1023 rows and the encoder's ~380-row
+passes run entirely on it) and `f16.steel_big`, values `BMxBNxBK_WMxWN` from 32x32x32_2x2 (small default),
+32x32x16_2x2, 32x64x16_1x2, 32x64x32_2x2, 64x32x32_2x2, 64x64x16_2x2, 64x64x16_1x2, 64x64x32_2x2 (big default),
+and (2026-11-11, small-M shapes: few prompt rows x many weight rows, wider N per simdgroup) 32x128x32_1x4,
+32x128x16_1x4, 32x64x32_1x2, 64x128x32_2x4, 64x128x16_2x4. Autotuned on the Qwen3-ASR LM layer (unpack + f16 GEMM
+path) at 44 / 100 / 401 rows: the default 32x32x32_2x2 wins every shape (the new tiles +4 to +58 %).
+Why: MLX uses 64x64x16 (2x2) for half GEMMs on M2 Pro / Max-class GPUs, 64x32x32 for transposed B elsewhere; our BK = 32
+was chosen on one plain [2048 x 2048] @ [2048 x 4096] GEMM. Tests: tests/kernels/test_f16_steel_tiles.py (every tile in
+both slots on all four kernels vs float64, odd shapes: 104 passed). In-model sweep (`prof-lokinfer tune`): pending a
+quiet GPU.
+
+Partial last M tile (2026-11-13, `f16.steel_shift_m`, Qwen mac-gpu default): the last row tile, when partial and
+M >= BM, is moved up to end at row M so it runs the aligned loop (no load_safe per K step), recomputing the overlap and
+storing only its own rows (store_result_slice). In lk_f16o_gemm, lk_f16o_gemm_swiglu and lk_f16o_gemm_sk_nt. Prefill
+T = 50 / 90 / 149 / 401: -7.4 / -5.6 / -2.9 / -1.1 %.
+
+### f16 GEMVs on [N, K] weights (`f16_fused.metal`: `lk_f16o_[rms_]gemv_nk_*`) [built 2026-11-09; in-model speed pending]
+
+Ops `gemm_add_nk_opt_f16_gpu`, `rmsnorm_gemm_nk_opt_f16_gpu`, `rmsnorm_gemm_swiglu_nk_opt_f16_gpu`: the Qwen3-ASR LM's
+GEMMs with the weights in HF Linear's own layout `[N, K]` (`models/qwen3_asr/model.py: fold_nk`, written once; the
+GPU's optimized LM uses them by default). M = 1 (decode): one simdgroup per R output columns (SwiGLU: R gate rows and
+R up rows), SG simdgroups per threadgroup, each lane loading 16 contiguous halves (32 B) of a weight row per step,
+`simd_sum` at the end; the rms variants normalize the row into threadgroup memory first (`lk_f16o_rms_gemv`'s
+prologue). Odd K (rows not 8-byte aligned) takes a scalar path. M > 1: the steel / tensor-op GEMMs with B transposed
+(`_nt`; the SwiGLU GEMMs got `_nt` variants in all three flavours). Shape: `RuntimeOptions` `f16.gemv_nk` = 4x2
+(default), 8x2, 4x4, 2x4.
+
+Why: the `[K, N]` GEMV streams 128-byte column strips over K rows 4–24 KB apart with 8-byte loads; MLX and llama.cpp
+stream `[N, K]` rows. Microbench (M2 Max, 2026-11-09, 28 distinct weights per decode shape so every read is DRAM;
+scratchpad `gemv_layout.mm`), best `[K, N]` -> best `[N, K]`: qkv 2048x4096 310 -> 356 GB/s, gate|up 2048x12288
+342 -> 373, o 2048x2048 292 -> 313, down 6144x2048 325 -> 342; about -0.7 ms per Qwen3-ASR decode step if it holds
+in-model. Correctness: tests/kernels/test_f16_nk_gpu.py (165 cases vs float64, every shape and GEMM family); decode
+logits vs the `[K, N]` LM max |diff| 0.009 (|logit| <= 8.8), same argmax. **In-model (2026-11-09, alternating
+pairs): decode C = 480 −2.6 % with the separate rmsnorm dispatch (+7 % with the in-threadgroup prologue), prefill
+10 / 30 s +2 %.** Not the default (too small for a prefill regression); `lm_weights="nk"`.
+
+### K-split f16 GEMVs on [N, K] weights (`f16_fused.metal`: `lk_f16o_[rms_]gemv_ks_<SG>x<R>[_swiglu]`) [built 2026-11-13, Qwen Mac GPU default]
+
+Why: the user's rule "beat llama.cpp in every shape" (I4.48). llama.cpp's own decode GEMV, `kernel_mul_mv_f16_f32_4`
+(b12125, compiled from its source into a standalone metallib and dispatched with its exact function constants and
+grid: 2 rows per threadgroup, 4 simdgroups splitting K, each lane 16 contiguous halves), beat every GEMV we had on cold
+Qwen decode weights (distinct copies >= 256 MB, variants interleaved in the same command buffers, GPU timestamps):
+our [K, N] `gemv_c*` +5 to +27 %, our [N, K] `gemv_nk_*` +0 to +4 %. The difference is structural: our [N, K]
+simdgroups own whole rows and loop over all of K, so a row is streamed by one simdgroup (4 passes at K = 2048); with K
+split across the threadgroup, every row is one pass by 4-8 simdgroups (4x more requests in flight).
+Kernel: NR rows per threadgroup; simdgroup s reads the K blocks s, s + SG, ... of 512 halves (lane: 16 contiguous
+halves = 32 B per row), float sums, `simd_sum`, the SG partials per row through threadgroup memory; our epilogues
+(residual add, SwiGLU rows n and n + N, the rmsnorm prologue variant). Needs K % 16 == 0 and 8-byte-aligned rows (the
+host falls back to `gemv_nk_4x2` / `rms_gemv_nk_16x4`). Setting `f16.gemv_nk = ks<SG>x<R>` (docs/runtime.md).
+Cold-weight microbench vs llama.cpp's kernel (M2 Max): q / o 2048x2048 ks8x1 -5.7 %, k / v 2048x1024 ks4x1 -10.2 %,
+qkv 4096 -3.7..-4.1 %, gate / up 6144 -3.8 %, gate|up 12288 -3.3 %, down (K 6144) -7.9 % (377 GB/s). In-model (Qwen
+decode, interleaved with llama.cpp f16 Metal, 3 rounds): -2.5..-12.5 %. Tests: tests/kernels/test_f16_nk_gpu.py
+(ks variants incl. the fused rmsnorm one; 330 passed). Harness: the session's gemv_vs_llama.swift (llama metallib from
+ggml/src/ggml-metal/kernels/mul_mv.metal with -I ggml/src).
+One-pass rmsnorm variant `lk_f16o_rmsi_gemv_ks_<SG>x<R>[_swiglu]` (f16.rms_gemv_fused = 2): the K-split threadgroup
+reads all of x once, so each lane also accumulates x^2 and feeds x * gamma to the dots; the epilogue scales by
+r = rsqrt(sum / K + eps). Replaces the separate rmsnorm dispatch before qkv and gate|up: decode -4 % in-model; closer
+to exact math than the two-step path (no half-rounded normalized row). The threadgroup-prologue variant
+(f16.rms_gemv_fused = 1) is +14..+23 % here.
+
+### 12-bit weights ("w12": `lk_f16o_[rms_]gemv_w12_*`, `lk_f16o_gemm_w12_*`, `lk_f16o_w12_unpack`, `lk_f16o_lm_head_w12_*`, `lk_f16o_embed_w12`) [built 2026-11-09; Qwen3-ASR GPU default 2026-11-09 ~20:30 .. 2026-11-13, opt-in since (user): docs/models/qwen3-asr.md "12-bit weights (opt-in)"]
+
+Qwen3-ASR's checkpoint is bf16, so its f16 weights have their low 3 mantissa bits zero (all but 0.12 %: bf16 values in
+f16's subnormal range fill them), and every LM weight has |w| < 2 (f16 exponent <= 15). Entropy over the LM weights:
+exponent 2.62 of 5 bits, sign + mantissa 7.99 of 11, order-0 10.55 of 16. A 12-bit format holds them exactly:
+`hi` u8[N, K] = sign, 4-bit exponent, top 3 mantissa bits; `lo` u8[N, K/2] = 4 more mantissa bits (element 2j in the
+low nibble); decode = `s 0 eeee mmmmmmm 000` (3 shifts / masks per weight); the rest goes into an exact per-row
+correction list (rowptr i32[N + 1], cols i16[E], delta f16[E] = w - approx, exactly representable). Lossless:
+`lokinfer.w12_pack` / `w12_unpack` round-trip bit for bit; a matrix with |w| >= 2 stays f16. Qwen3-ASR: `fold_w12`
+(12.7 s once, LM weights 2.0 GB instead of 2.8, 1,670,969 corrections ≈ 3 per row).
+
+Kernels / ops: decode (M = 1) GEMVs on the planes + corrections, with the rmsnorm as a separate dispatch
+(`f16.rms_gemv_fused` = 0, default: in-threadgroup normalization cost 12–16 % on qkv / gate|up because the [N, K]
+GEMVs run 8–16x more threadgroups); prefill (M > 1): `lk_f16o_gemm_w12_*` (steel with a B loader unpacking 12-bit
+tiles) up to `f16.w12_direct_max_rows` (32) rows, above that `lk_f16o_w12_unpack` into a scratch f16 [N, K] + the f16
+GEMM. `build_generate(lm_weights=...)`: "w12" (planes only), "w12u" (planes only, the next layer's weights unpacked
+right after this layer's gate|up GEMM), "w12f" (planes + an f16 copy: duplicates the weights, tests only).
+
+**Measured (M2 Max, in-model, alternating pairs in one process, 2026-11-09)**, vs the default [K, N] f16 LM:
+
+| case | [K, N] f16 | w12 | w12u |
+|---|---|---|---|
+| decode C = 480 | 11.7–11.9 ms | 9.9 (−15.5 %) | 9.9–10.1 (−15.3 / −16.4 %) |
+| prefill 10 s (M = 149) | 62.0 ms | 73.2 (+18 %) | 74.1–74.7 (+19–20 %) |
+| prefill 30 s (M = 401) | 168–171 ms | 182 (+8.3 %) | 180–183 (+5–7.5 %) |
+
+Per GEMM (gate|up [12288 x 2048], ms; f16 / unpack + f16 / direct 32x32 / direct 64x64): M = 64 0.77 / 0.81 / 0.82 /
+0.81, M = 149 1.15 / 1.38 / 1.75 / 1.92, M = 401 2.60 / 2.82 / 4.07 / 3.82. The direct GEMM first ran 3x slower
+(12.6 ms): an accumulator picked through a runtime-selected reference (`pass ? acc1 : acc0`) left the registers;
+static accumulators fixed it. Overlapping the next layer's unpack with the gate|up GEMM (w12u) did not hide it:
+with the corrections in the unpack dispatch the unpacks are barrier-free (224 instead of 336 barriers per prefill 30 s
+call) but the time stayed: the ~4 GB of unpack traffic per prefill call competes with the GEMMs.
+
+**Verdict, updated 2026-11-09 ~20:30 (user: "be autonomous, what's best E2E"): w12 is the GPU default** (2026-11-13, user: disabled for now, opt-in via `lm_weights="w12"` / `LOKINFER_QWEN_W12=1`) (planes
+only, no weight duplication). Measured e2e kn -> w12 (alternating processes): Mac 5 s 291 -> 272 ms (−6.5 %), 30 s
+~1255 -> ~1130 (−10 %), 300 s 16.1 -> 14.1 s (−12.6 %); iPhone 5 s 781 -> 653 ms (−17 %), 30 s 3030 -> 2438 (−20 %),
+300 s 41.3 -> 38.6 s. Prefill pays a constant full unpack (Mac ~10 ms per call, iPhone ~38 ms), net positive from
+~7 decoded tokens. iPhone s300 lands on the documented f16 near-tie at token 48 (accepted, qwen3-asr.md).
+
+**Tied embedding / LM head in w12 (2026-11-09 ~21:10)**: the [151936, 2048] table (0.62 GB in f16, 23 % of a decode
+step's bytes) is folded to planes too (`embed.w12.*`, 369,316 corrections, packed in 8192-row chunks); the gather is
+`lk_f16o_embed_w12` (exact rows, one thread per 8 weights, the row's corrections applied in place) and the head
+`lk_f16o_lm_head_w12_<SG>x<R>` (the w12 GEMV body with float output, the last row bound at its offset; setting
+`f16.lm_head_w12`, default 8x4; 8x2 equal). The f16 table is then never captured. Mac head 1.70 -> 1.26 ms (373 GB/s,
+99 % of SOL), decode 30 s 10.0 -> 9.7 ms, e2e 5 s 262 -> 254 ms; iPhone decode 30 s 27.06 -> 25.36 ms (−6.3 %), e2e
+5 s 651 -> 624 (−4.2 %), 30 s 2436 -> 2333 (−4.3 %). A/B: `--lm-weights w12-f16head`.
+
+**Corrections after the K loop (2026-11-11, `f16.w12_corr_after`)**: the direct GEMM's B loader patched each row's
+corrections into the unpacked tiles through a per-row cursor (registers + a compare per segment); now the loader only
+unpacks and `lko_w12_corr_after` adds x[m][c] * delta for each thread's own accumulator elements after the K loop
+(steel BlockMMA layout), in float. LM layer (4 w12 ops), Mac: direct 10-15 % faster at every row count (44 rows 1.83
+-> 1.60 ms, 401 rows 9.11 -> 8.11); with BK 64 it beats unpack + f16 up to ~50 rows (33 rows −9.2 %, 50 rows −6.6 %;
+64+ rows unpack wins) -> Mac tuned settings `f16.w12_corr_after` 1, `f16.w12_bk` 64, `f16.w12_path` `rows<=50:direct;
+*:unpack`: prefill 2 s (T = 50) GPU busy 48.2 -> 43.1 ms (−10.5 %). Found on the way: the 64x64x64 tile's loader (32
+weights per thread) filled only 16 and read garbage (NaN; reachable only with BK 64 at >= 1024 rows): fixed, and
+tests now cover BK 64 and both correction placements.
+
+**12-bit tensor-op GEMM on Apple10+ (2026-11-10)**: `lk_f16t_gemm[_swiglu]_w12_nax_{64x128,64x64}` (f16_tensor.metal)
+is the `_nax` GEMM with its B fragments unpacked from the planes as they load (per lane: one u32 of hi + one u16 of lo
+per row for 4 consecutive k) and the corrections added after the K loop, in float, to each lane's own output columns
+(x[m][col] * delta for that row's corrections), before the SwiGLU / residual epilogue. Used for 33..112 rows
+(`f16.w12_tensor`, `f16.w12_tensor_max_rows`), N % 64 == 0, K % 32 == 0; iPhone vs unpack + f16 GEMM: T = 50 / 90 /
+149 / 401 / 2048 = −34.6 / −9.3 / +11 / +43 / +77 % (each 64-row tile re-unpacks B, so the unpack work grows with M;
+64 rows per simdgroup was +70-89 %, registers). Recorded: iPhone prefill 2 s 78.0 -> 50.7 ms, 5 s 88.4 -> 80.7.
+On the iPhone the full unpack is 41 ms of prefill 30 s (22 %) above that range.
+
+The earlier verdict (kept for the record): not the default; decode-heavy uses could opt in. What would make it a pure win: a
+dequantizing GEMM that costs ~nothing at M = 100–2048 (cheaper unpack: two weights per 32-bit op; unpack amortized
+over 64+ rows of A), so prefill never needs an f16 [N, K] copy. Diagnostics (gate|up, M = 401, ms): the direct
+GEMM with the unpack replaced by a plain bit copy (wrong values) still takes 3.77 (4.07 with it, f16 2.61): the loads,
+not the unpack ALU, are the limit; a 64-wide K tile (`f16.w12_bk` = 64: 64 B hi + 32 B lo per row per tile) gets
+3.61–3.96. Next idea: MLX's quantized-matmul loaders (qmm) as the model for a 12-bit B loader. Correctness: tests/kernels/test_f16_w12_gpu.py
+(76 cases), Qwen model tests `gpu-w12`, decode logits vs [K, N] max |diff| 0.0037.
+
 ### MPS on lokinfer's encoder (`mps.mm`)
 
 `MPSNDArrayMatrixMultiplication` (α = 1, β = 0), prepared once per op, encoded with
@@ -210,6 +355,25 @@ the last K step survived); the kernel uses one flat K loop with the barrier ever
 are `MPSNDArray`s wrapping the existing buffers (`preferPackedRows`, no copy); NT uses a `[N, K]` descriptor with
 dimensions 0 and 1 transposed. Metal 4 command buffers don't retain resources, so the arrays are kept alive by the
 GPU context until the segment completes.
+
+### rmsnorm sums of squares (`*_w12_ss` ops, decode) [built 2026-11-11, opt-in `f16.rms_ss`]
+
+A decode step runs two standalone rmsnorm dispatches per LM layer (before qkv and gate|up): 56 of its 256
+dispatches. Timing-only bound (skip them, wrong results; GPU busy, alternating `overhead --ab`): −0.31 to −0.57 ms of
+~9.8 ms (3-6 %, the spread is the daytime noise). The barrier-free fused GEMV (`f16.rms_gemv_fused`) loses it all:
+split into its parts, the g * x in its dot loop costs ~0, the per-simdgroup re-reduction of x (2048 simdgroups x 4
+KB after the dot loop) all of it. So the sum of squares now comes from the op that produced x: `gemm_add_w12_ss`
+(the residual GEMV) returns ss f32[N + 1] and `rmsnorm_gemm[_swiglu]_w12_ss` takes it after x
+(`lk_f16o_gemv_w12_ss` / `lk_f16o_rmsss_gemv_w12`, f16_fused.metal). Two ways to finish the reduction:
+- `f16.rms_ss = 1`: each producer threadgroup writes its partial, the last to arrive (device-scope fence + counter in
+  the op's private memory, reset by it) sums them in a fixed order into ss[0]; the consumer reads one float.
+  Measured: no gain (busy +0.6 % to +1 % vs off): the fence + atomic cost ~5.7 us per producer (a variant without it,
+  reading a garbage ss[0], timing only, landed on the bound).
+- `f16.rms_ss = 2`: partials only; every consumer simdgroup sums them (loaded before its dot loop): +2.4 % to +4.5 %.
+Correct and deterministic (tests: the producer's y is bit-identical to gemm_add_w12, three calls per model for the
+counter reset; Qwen model tests pass with 1 and 2). The Qwen graph uses the `_ss` ops; default 0 runs the plain
+kernels, so a quiet-machine A/B is one setting away. Gamma folded into the weights instead is out (LM norm gammas
+span 1e-6 .. 153: w12's |w| < 2 and f16 range).
 
 ### Decode GEMVs (`kokoro_tok.metal`, `vision.metal`)
 
@@ -315,6 +479,9 @@ CPU:
 - **LSTM**: one direction split over 2 cores by hidden unit with a per-step spin barrier — 8.1 vs 10.4 µs/step in a
   microbench, but slower in the kernel (T = 147: 1.52 → 1.88 ms; 4 sgemv calls per step + pool hand-off)
   (`kokoro_lstm.cpp`, [todo.md](../todo.md) M6). LSTMs on the GPU: a per-step dispatch alone costs more than the CPU
+- **w12 unpack two weights per 32-bit op** (2026-11-11; ~17 integer ops per 4 weights instead of ~42, bit-identical,
+  every w12 kernel): two alternating build pairs, GPU busy: decode C = 480 −1.1 / 0.0 %, prefill 2 s +0.6 / +5.0 %,
+  prefill 10 s +4.0 / +2.4 % -> reverted (the compiler handles the uint4 form well; the reorder swizzle costs).
   step and a persistent kernel can't sync threadgroups per step → CPU in both builds ([todo.md](../todo.md) M2).
   `lstm_bidir_t` (SME2 / transposed sgemv) is faster but **off by default**: the reordered sums move app47m's audio
   SNR 37.8 → 36.1 dB vs the f64 golden (test limit 37.5) ([iphone-cpu-sme2.md](../impl-notes/iphone-cpu-sme2.md)).
@@ -386,3 +553,10 @@ iPhone microbench (`[sme2bench]`, 2026-11-02, µs; one stream, A pre-packed vs s
 
 More streams lose: the SME unit is per cluster (two P-core threads share one). Weights pre-packed into panels gain
 3-6 % over reading them in place.
+
+### Index types (2026-11-12)
+
+Inner-loop device offsets are `int`, not `size_t` / `uint` (Apple, WWDC16 session 606: an offset that must be proven
+to fit a signed int to use the hardware addressing path; otherwise the compiler computes the 64-bit address in ALU).
+w12 GEMVs −2-3 % instructions, decode −0.1 to −1.4 %; all buffer offsets in these loops are < 2^31 (LM head 311 M
+weights). Check with `prof-lokinfer metal regs` (instruction counts).

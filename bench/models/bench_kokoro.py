@@ -2,7 +2,8 @@
 
 Times the model forward only (ids + style + speed -> audio), f32, on the
 reference cases. Records Low Power Mode / thermal state with the results.
-Usage: .venv/bin/python bench/models/bench_kokoro.py [case ...] [--no-mps] [--no-lokinfer]
+Usage: .venv/bin/python bench/models/bench_kokoro.py [case ...] [--no-mps] [--no-lokinfer] [--lokinfer-only]
+(--lokinfer-only: time and record only lokinfer's rows; the torch reference rows stay as they are)
 (no case = every Kokoro case of the dashboard, perfdb.DEFAULT_META). The torch output length is checked against the
 reference (600·F samples, length_check); a torch row more than 0.2 % off is not recorded.
 """
@@ -105,7 +106,8 @@ def torch_infer(model, c, device):
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     cases = args or perfdb.DEFAULT_META["models"]["Kokoro-82M"]["cases"]
-    use_mps = "--no-mps" not in sys.argv
+    lk_only = "--lokinfer-only" in sys.argv
+    use_mps = "--no-mps" not in sys.argv and not lk_only
     use_lk = "--no-lokinfer" not in sys.argv
     state = machine_state()
     perf_state = perfdb.machine_state()  # Low Power Mode / AC / thermal, stored with each dashboard entry
@@ -115,7 +117,7 @@ def main():
         weights = K.fold_weights(R.load_model())
         lks = [("lokinfer_cpu_basic", K.build(weights, fused=False)),  # M1 basic-kernel graph
                ("lokinfer_cpu_fused", K.build(weights))]  # M3 fused generator (default)
-    cpu_ref = R.load_model()
+    cpu_ref = None if lk_only else R.load_model()
     mps_ref = None
     if use_mps:
         from kokoro.model import KModel
@@ -151,6 +153,9 @@ def main():
         print(f"{name:>14} T={T:<4} F={F:<5} {line}")
     out = Path(__file__).with_name("results_kokoro.json")
     old = json.loads(out.read_text()).get("rows", []) if out.exists() else []  # keep the cases not re-run
+    if lk_only:  # keep the torch timings of the re-run cases
+        prev = {r["case"]: r for r in old}
+        rows = [{**{k: v for k, v in prev.get(r["case"], {}).items() if k.startswith("torch")}, **r} for r in rows]
     rows = [r for r in old if r["case"] not in cases] + rows
     out.write_text(json.dumps({"machine": state, "rows": rows}, indent=2))
     print("wrote", out)

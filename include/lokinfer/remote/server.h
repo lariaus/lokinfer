@@ -84,6 +84,17 @@ enum class MsgType : uint16_t {
   FreeModel = 18,       // feature "free_model": u32 model id; the model (and its memory) goes now, not at disconnect
   PinModel = 19,        // feature "pin_model": u32 model id, u32 mode (0 unpin, 1 madvise WILLNEED, 2 mlock,
                         // 3 GPU residency) the model's mapped weights -> JSON {bytes, resident, locked, error}
+  Entry = 20,           // feature "entries": u32 model id, u16 len + name of an extra entry point (multi-entry models,
+                        // docs/compiler.md) -> u32 id usable like a model id (RUN / RUN2 / PROFILE / FREE_MODEL); it keeps
+                        // its model alive
+  CbTimes = 21,         // feature "cb_times": u8 mode; 1 = start recording each timed RUN / RUN2 iteration's host window
+                        // + the command buffers' GPU start / end (commit feedback, no per-kernel stamps); 0 = stop ->
+                        // JSON {"windows": [[t0, t1]...], "cbs": [[start, end]...], "counts": [commits, residency
+                        // commits, dispatches, barriers] over the recording} (seconds, one host clock)
+  Greedy = 22,          // feature "greedy": a greedy decode loop on the device (I4.50): u32 model id, u32 kv device
+                        // tensor, i64 first token, i64 start pos, u32 max_new, u32 audio width D, u32 n_eos + i64 eos[n]
+                        // -> u32 n + i64 tokens[n] (the first token included), f64 loop ns (every step's run + the
+                        // CPU argmax of its f32[1, V] logits, back to back, as the llama.cpp / MLX harnesses time it)
 };
 
 constexpr uint32_t kMagic = 0x494B4F4C;  // "LOKI"

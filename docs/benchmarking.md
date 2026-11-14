@@ -15,12 +15,25 @@ How lokinfer measures speed, decides between kernel variants and detects regress
   M2): an artificial target = the Mac result × (Mac peak / iPhone peak) per device class, peaks measured in the M2
   conv proof (`impl-notes/m2-conv-proof.md`); the goal is to beat it.
 - **Every result records the machine state**: Low Power Mode, thermal state, concurrent CPU load, device,
-  commit. Numbers measured before 2026-11-01 were taken in Low Power Mode; the Kokoro baselines were re-measured
+  commit. perfdb never lets a measurement replace a faster one taken in a better state: on battery vs AC, in Low Power
+  Mode vs not, or at a hotter thermal state (nominal < fair < serious < critical, ranked since 2026-11-14). Numbers measured before 2026-11-01 were taken in Low Power Mode; the Kokoro baselines were re-measured
   with it off (todo M0), MNIST, the runtime-overhead benchmark and the research numbers below were not yet.
 - **Median plus spread** (p10/p90 or IQR) over rounds, after warm-up; re-run when the spread is large. Never a
   single run.
 - **Report a percentage of the measured peak** next to absolute time (TFLOP/s, GB/s), so a kernel's headroom is
   visible without context.
+- **Sustained-load slowdown (M2 Max, measured 2026-11-13)**: the GPU slows 15-40 % within seconds of continuous load
+  and recovers after ~8 s idle, so a case's median depends on the work that ran just before it. Engine-vs-engine A/Bs
+  interleave rounds and set `LOKINFER_BENCH_COOL_S=8` (an idle cool-down before every case, read by both the Python
+  timeit and the llama.cpp CLI harness; perfdb notes it in the recorded row). Method for beating a baseline:
+  [impl-notes/beating-llama-cpp.md](impl-notes/beating-llama-cpp.md); tools in bench/llama_compare/.
+- **Apple's closed GPU stack** (MPS, MPSGraph, Core AI, Core ML): how to bench, verify (outputs, Neural Engine
+  placement), profile and beat it: [impl-notes/beating-apple-gpu-stack.md](impl-notes/beating-apple-gpu-stack.md).
+- **iPhone A/B of runtime settings**: `bench/llama_compare/iphone_setting_ab.py ROUNDS "cases" base NAME=key=val,...`
+  runs each variant as a fresh bench process (`--set`), waits for thermal nominal and cools 8 s per case.
+- **Per-call times**: `LOKINFER_BENCH_DIST=1` makes the Qwen benches print every timed call. Steady within a process
+  but different between processes means runtime state (command-buffer gaps: check `RemoteDevice.cb_times`), not heat
+  or kernels (2026-11-14 iPhone decode, fixed by `gpu.early_commit`).
 
 ## Local configuration
 
@@ -45,7 +58,7 @@ In the docs, `<udid>`, `<team-id>`, `<bundle-id>`, `<baselines>` and `<english-p
 |---|---|---|
 | `bench/runtime_overhead.cpp` (Google Benchmark) | built | runtime overhead vs direct kernel call |
 | `bench/models/bench_mnist.py`, `bench_kokoro*.py`, `bench_m6_models.py`, `bench_remote_models.py` (iPhone), `bench_*_baselines.py` | built | model vs PyTorch / MLX / ExecuTorch baselines, Mac and iPhone |
-| `perf/results.json` + `perf/index.html` (`scripts/perf_dashboard.sh`) | built | latest E2E time per model / device / case / implementation, grouped bar charts ([perf-dashboard.md](perf-dashboard.md)) |
+| `perf/results.json` + `perf/results.html` (linked from `perf/index.html`) (`scripts/perf_dashboard.sh`) | built | latest E2E time per model / device / case / implementation, grouped bar charts ([perf-dashboard.md](perf-dashboard.md)) |
 | `bench/research/*` | built (one-off) | the research micro-benchmarks (Metal, AMX, Kokoro baselines) |
 | `tools/kbench` (`bench/harness/`): kernel harness over every registered kernel at its real model shapes | built | `kbench run -d mac-cpu,mac-gpu,iphone-cpu,iphone-gpu`: one-kernel graphs, CPU wall time ÷ R, GPU counter-heap timestamps of R dependent dispatches in one command buffer ÷ R ([Kernel harness](#kernel-harness-built)) |
 | `build-release/lokinfer_bench_kernels` (`bench/kernels/kernel_gbench.cpp`, Google Benchmark) | built | the same CPU cases called directly through the kernel registry (no runtime) |
@@ -179,6 +192,29 @@ timing protocol and fails when slower than the per-device baseline in `tests/per
 (margins from measured run-to-run noise). Add `LOKINFER_IPHONE=<udid>` to also check the phone (remote executor).
 Update the baseline after an intended speedup. Opt-in because it needs an idle machine and ~30 s.
 
+## Iteration protocol: test and bench by change size [built 2026-11-09]
+
+From the phase 1 logs (docs/time-accounting.md): most lost time was full sweeps after small changes and idle
+waits on the phone's cool-down. Pick the smallest tier that covers what changed; the bigger ones run once at the end
+of a piece of work.
+
+| tier | when | tests | benchmarks | wall time |
+|---|---|---|---|---|
+| **S** | one kernel / one Python tool / one doc | the touched op's kernel tests (`-k`), or tests/tools | `prof-lokinfer run` of the 1–3 affected cases, or the kernel bench row; A/B alternating in one process (`set_options`, env vars) | 1–3 min |
+| **M** | a model's kernels / graph, runtime code paths | + the model's default tier (`tests/models/test_<model>.py`), unit tests (`lokinfer_unit_tests`) | `bench_<model>.py --quick --case ...` for the touched stages | 5–10 min |
+| **L** | shared runtime / compiler / kernel changes | + Mac default tier (all), the slow tier of the model, Kokoro + GPT-2 guard cases (`tests/perf/test_dashboard_goals.py` cases the change can touch) | dashboard rows of the touched model only (`--record`) | 15–30 min |
+| **XL** | before a commit / a phase end | everything, both devices (the phone in a granted window) | dashboard re-records of stale rows; other models only if shared code changed | 1 h+ |
+
+- Mac first, always; the iPhone gets batched work in the windows the user grants (never wait for it: the Mac work
+  continues; `/tmp/lokinfer-phone-disabled` when it is taken back).
+- On the phone, work other queued phone items while one cools only if they don't heat it; otherwise do Mac work
+  meanwhile. Never sit in a cool-down wait.
+- CPU work has the lowest priority; Mac CPU before iPhone CPU.
+- Other models (Kokoro, GPT-2, ...) are not re-benchmarked during a model's project unless a shared kernel / runtime
+  path changed: then only their affected guard cases (tier L), and the full set at XL.
+- Decide by the profile's headroom (docs/profiling.md "Speed of light") before writing code: an item whose bound is
+  < 2 % of its stage is closed with the number, not implemented.
+
 ## Long runs: watch them
 
 Large models (GBs of weights): see [big-models.md](big-models.md) for the full playbook (estimates, machine state, moving weights to the
@@ -203,3 +239,22 @@ read Kokoro GPU real117 at 305 ms instead of 248 ms). Wrap the command in `scrip
 Lock order is always phone → bigmodel → macbench → build when nesting (never the reverse), so sessions can't deadlock.
 
 Shell pipelines go through `sh -c '...'`: `scripts/lk-lock /tmp/lokinfer-macbench.lock sh -c 'prof-lokinfer run ... | grep e2e'`.
+
+## Release regression check (full test step 4) [2026-11-14]
+
+Comparing key-model rows with the tag snapshot (`perf/tags/<tag>.json`) is only a screen: those are single recorded
+values, and on 2026-11-14 they were off by up to +-15 % in both directions (v0.0.1 rebuilt and re-run on the same Mac:
+Kokoro Mac GPU s9f 93.3 ms vs the snapshot's 87.3, s6f 74.0 vs 87.4). For any case that looks slower than ~2 %:
+1. re-measure it alone on a quiet machine (Mac) / cool phone, a few times;
+2. if still slower: A/B against the tag's own build, interleaved, one process per version per round, >= 4 rounds:
+   `git archive <tag>` (read-only) into the scratchpad, build its extension (`cmake -S . -B buildpy -G Ninja
+   -DCMAKE_BUILD_TYPE=Release -DLOKINFER_BUILD_PYTHON=ON -DLOKINFER_BUILD_TESTS=OFF -DLOKINFER_BUILD_DEV_TOOLS=OFF
+   -DPython_EXECUTABLE=.venv/bin/python -Dnanobind_DIR=$(.venv/bin/python -m nanobind --cmake_dir)`, ~15 s), stage
+   `python/lokinfer` + the built `.so` / metallib in one directory and import it with the repo's editable finder removed
+   from `sys.meta_path` (each version runs its own `models/` code; same timing protocol). A regression = the medians
+   differ beyond the rounds' spread.
+Models that did not exist at the tag are skipped (user's doc).
+
+2026-11-14 (vs v0.0.1): Kokoro Mac GPU all 16 cases within noise of the v0.0.1 build (interleaved: -1.3..+2.9 %, ranges
+overlapping); Kokoro iPhone GPU 15 / 16 faster or equal (long ones -29 / -31 %), s6f 98.8-106.7 ms vs 102.4 (noise);
+Qwen: new since v0.0.1, skipped.

@@ -60,11 +60,14 @@ def _eager(op, args, attrs):
 KERNEL_OPS: dict = {}
 
 
-def kernel_op(name: str, *, nohoist: bool = False, inplace: list[int] | None = None, inout: list[int] | None = None):
+def kernel_op(name: str, *, nohoist: bool = False, inplace: list[int] | None = None, inout: list[int] | None = None,
+              scratch: int = 0):
     """Declares a kernel. `rule(*operands, **attrs)` checks operands and
     returns the result type(s): TensorType, ScalarType or a tuple of them (or () for none).
     `inplace=[out_k, in_j, ...]` lets bufferization reuse operand buffers.
-    `inout=[j, ...]`: the kernel writes operand j in place (a persistent buffer, e.g. a KV cache)."""
+    `inout=[j, ...]`: the kernel writes operand j in place (a persistent buffer, e.g. a KV cache).
+    `scratch=k`: the rule's last k result types are workspaces private to the kernel (docs/compiler.md "Scratch
+    buffers"): the memory planner places them (freed right after the kernel), the op returns only the others."""
 
     def deco(rule):
         @functools.wraps(rule)
@@ -83,12 +86,20 @@ def kernel_op(name: str, *, nohoist: bool = False, inplace: list[int] | None = N
                 kattrs["inplace"] = list(inplace)
             if inout:
                 kattrs["inout"] = list(inout)
+            if scratch:
+                if single or len(types) <= scratch:
+                    raise OpError(f"{name}: scratch={scratch} needs more result types than that")
+                kattrs["scratch"] = int(scratch)
             results = g.kernel(name, vals, kattrs, types)
             if not types:  # side-effect-only kernel (writes `inout` operands)
                 return None
+            if scratch:
+                results = results[:len(results) - scratch]
+                return results[0] if len(results) == 1 else tuple(results)
             return results[0] if single else tuple(results)
 
         op.kernel_name = name
+        op.scratch = int(scratch)
         if name in KERNEL_OPS:
             raise OpError(f"kernel {name} defined twice")
         KERNEL_OPS[name] = op

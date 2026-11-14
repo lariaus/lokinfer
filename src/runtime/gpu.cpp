@@ -3,6 +3,7 @@
 #define NS_PRIVATE_IMPLEMENTATION
 #define MTL_PRIVATE_IMPLEMENTATION
 #define CA_PRIVATE_IMPLEMENTATION
+#include <mach/mach_time.h>
 #include <Foundation/Foundation.hpp>
 #include <Metal/Metal.hpp>
 
@@ -44,6 +45,8 @@ void setMetallibPath(std::string path) { metallibPath() = std::move(path); }
 
 GpuContext::~GpuContext() {
   commitAndWait();
+  heartbeatStop_ = true;
+  if (heartbeat_.joinable()) heartbeat_.join();
   for (auto& [n, p] : pipelines_) p->release();
   if (counterHeap_) static_cast<MTL4::CounterHeap*>(counterHeap_)->release();
   for (SegSlot& sl : slots_) {
@@ -104,6 +107,17 @@ Expected<std::unique_ptr<GpuContext>> GpuContext::create() {
   g->workBudget_ = 2e11;  // ~0.1 s per command buffer at the A20 GPU's ~2.4 TF/s (Qwen3-ASR f16 GEMMs, 2026-11-06)
 #endif
   if (const char* e = std::getenv("LOKINFER_GPU_WORK_BUDGET_GFLOP")) g->workBudget_ = std::atof(e) * 1e9;
+  if (const char* e = std::getenv("LOKINFER_GPU_KEEP_ALIVE_S")) g->keepAliveS_ = std::atof(e);
+  if (const char* e = std::getenv("LOKINFER_DEBUG_SKIP_KERNELS"); e && *e) {
+    for (std::string v = e; !v.empty();) {
+      const size_t c = v.find(',');
+      if (c) g->debugSkip_.push_back(v.substr(0, c));
+      v = c == std::string::npos ? "" : v.substr(c + 1);
+    }
+    std::fprintf(stderr, "lokinfer: LOKINFER_DEBUG_SKIP_KERNELS=%s: matching dispatches skipped (wrong results)\n", e);
+  }
+  g->residency_->requestResidency();
+  if (g->keepAliveS_ > 0) g->startHeartbeat();
   // Commit feedback: a failed command buffer (GPU fault / timeout / OOM) is recorded so waits don't hang on an event
   // it will never signal, and the call returns the error.
   // The handler is attached to a fresh MTL4::CommitOptions for EVERY commit (endAndCommit): measured 2026-11-05, an
@@ -122,6 +136,7 @@ Expected<std::unique_ptr<GpuContext>> GpuContext::create() {
       }
       selfp->gpuFailed_ = true;
     }
+    if (fb && selfp->cbTimesOn_) selfp->cbTimes_.emplace_back(fb->GPUStartTime(), fb->GPUEndTime());
     selfp->feedbacks_.fetch_add(1, std::memory_order_release);
     selfp->feedbackCv_.notify_all();
   };
@@ -156,7 +171,7 @@ Expected<std::unique_ptr<GpuContext>> GpuContext::create() {
   return g;
 }
 
-MTL::ComputePipelineState* GpuContext::pipeline(const std::string& function) {
+MTL::ComputePipelineState* GpuContext::pipeline(const std::string& function, bool optional) {
   std::lock_guard<std::recursive_mutex> lock(mu_);
   auto it = pipelines_.find(function);
   if (it != pipelines_.end()) return it->second;
@@ -169,7 +184,7 @@ MTL::ComputePipelineState* GpuContext::pipeline(const std::string& function) {
     pso = device_->newComputePipelineState(fn, &err);
     if (!pso && err) std::fprintf(stderr, "lokinfer: pipeline %s: %s\n", function.c_str(), err->localizedDescription()->utf8String());
     fn->release();
-  } else {
+  } else if (!optional) {
     std::fprintf(stderr, "lokinfer: kernel function '%s' not in metallib\n", function.c_str());
   }
   pool->release();
@@ -180,9 +195,45 @@ MTL::ComputePipelineState* GpuContext::pipeline(const std::string& function) {
   return pso;
 }
 
+void GpuContext::setKeepAlive(double s) {
+  keepAliveS_ = s;
+  std::lock_guard<std::recursive_mutex> lock(mu_);
+  if (s > 0 && !heartbeat_.joinable()) startHeartbeat();
+}
+
+void GpuContext::startHeartbeat() {
+  heartbeat_ = std::thread([this] {
+    while (!heartbeatStop_.load(std::memory_order_relaxed)) {
+      const int64_t window = int64_t(keepAliveS_.load(std::memory_order_relaxed) * 1e9);
+      const int64_t now = std::chrono::steady_clock::now().time_since_epoch().count();
+      const int64_t last = lastCommitNs_.load(std::memory_order_relaxed);
+      // MTLResidencySet documents no thread safety: request only while no other thread is encoding / committing /
+      // changing the set (they hold mu_; a busy context means GPU work is under way anyway)
+      if (last != 0 && now - last < window && mu_.try_lock()) {
+        NS::AutoreleasePool* pool = NS::AutoreleasePool::alloc()->init();
+        residency_->requestResidency();
+        pool->release();
+        mu_.unlock();
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+  });
+}
+
+void GpuContext::makeResident() {
+  std::lock_guard<std::recursive_mutex> lock(mu_);
+  NS::AutoreleasePool* pool = NS::AutoreleasePool::alloc()->init();
+  commitResidency();
+  residency_->requestResidency();
+  pool->release();
+  if (heartbeat_.joinable())
+    lastCommitNs_.store(std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_relaxed);
+}
+
 void GpuContext::commitResidency() {
   if (residencyDirty_) {
     residency_->commit();
+    ++residencyCommits_;
     residencyDirty_ = false;
   }
 }
@@ -223,10 +274,13 @@ MTL4::ComputeCommandEncoder* GpuContext::beginDispatch() {
     encoder_->setArgumentTable(table_);
     tableDirty_ = false;
   }
-  if (dispatchesInEncoder_ > 0 && nextBarrier_)
+  ++dispatchCount_;
+  if (dispatchesInEncoder_ > 0 && nextBarrier_) {
     // after every earlier dispatch of this command buffer (a failed buffer is aborted before reaching it); each
     // buffer carries its own marker, so no queue-wide barrier is needed
     encoder_->barrierAfterEncoderStages(MTL::StageDispatch, MTL::StageDispatch, MTL4::VisibilityOptionNone);
+    ++barrierCount_;
+  }
   lastBarrier_ = nextBarrier_;
   nextBarrier_ = true;
   if (profBeginPending_) {  // profiling: the kernel's begin timestamp, after its barrier
@@ -256,8 +310,36 @@ void GpuContext::bindParams(uint32_t slot, const void* data, size_t size) {
   if (recorder_) recorder_->onParams(slot, data, size);
 }
 
+// A threadgroup larger than the pipeline allows (its register use can lower the limit below 1024) is not run by
+// Metal and leaves the outputs as garbage, silently (2026-11-10: a 512-thread GEMV whose registers grew). It fails
+// the call instead, through the command-buffer error path.
+bool GpuContext::threadgroupFits(MTL::ComputePipelineState* pso, uint64_t threads) {
+  const uint64_t maxT = pso->maxTotalThreadsPerThreadgroup();
+  if (threads <= maxT) return true;
+  std::lock_guard<std::mutex> lock(gpuErrorMu_);
+  if (gpuError_.empty()) {
+    std::string fn = "?";
+    for (const auto& [name, p] : pipelines_)
+      if (p == pso) fn = name;
+    gpuError_ = "GPU dispatch of " + std::to_string(threads) + " threads per threadgroup exceeds " + fn + "'s maximum " +
+                std::to_string(maxT) + " (its register use)";
+  }
+  gpuFailed_ = true;
+  return false;
+}
+
+bool GpuContext::skipDispatch(const void* pso) const {
+  if (debugSkip_.empty()) return false;
+  auto it = psoNames_.find(pso);
+  if (it == psoNames_.end()) return false;
+  for (const std::string& s : debugSkip_)
+    if (it->second.find(s) != std::string::npos) return true;
+  return false;
+}
+
 void GpuContext::dispatch(MTL::ComputePipelineState* pso, uint64_t gx, uint64_t gy, uint64_t gz, uint64_t tx,
                           uint64_t ty, uint64_t tz) {
+  if (!threadgroupFits(pso, tx * ty * tz) || skipDispatch(pso)) return;
   encoder_->setComputePipelineState(pso);
   encoder_->dispatchThreads(MTL::Size(gx, gy, gz), MTL::Size(tx, ty, tz));
   ++dispatchesInEncoder_;
@@ -267,6 +349,7 @@ void GpuContext::dispatch(MTL::ComputePipelineState* pso, uint64_t gx, uint64_t 
 
 void GpuContext::dispatchThreadgroups(MTL::ComputePipelineState* pso, uint64_t gx, uint64_t gy, uint64_t gz,
                                       uint64_t tx, uint64_t ty, uint64_t tz) {
+  if (!threadgroupFits(pso, tx * ty * tz) || skipDispatch(pso)) return;
   encoder_->setComputePipelineState(pso);
   encoder_->dispatchThreadgroups(MTL::Size(gx, gy, gz), MTL::Size(tx, ty, tz));
   ++dispatchesInEncoder_;
@@ -321,9 +404,39 @@ void GpuContext::endAndCommit() {
   opts->addFeedbackHandler(onFeedback_);
   queue_->commit(cbs, 1, opts);
   opts->release();
+  if (heartbeat_.joinable())
+    lastCommitNs_.store(std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_relaxed);
   queue_->signalEvent(event_, ++eventValue_);
   cmdOpen_ = false;
   ++segmentId_;
+}
+
+void GpuContext::setRecordCommandBufferTimes(bool on) {
+  commitAndWait();  // earlier command buffers' feedback is not mixed in
+  std::lock_guard<std::mutex> lock(gpuErrorMu_);
+  cbTimesOn_ = on;
+  cbTimes_.clear();
+}
+
+std::vector<std::pair<double, double>> GpuContext::takeCommandBufferTimes() {
+  commitAndWait();
+  // On success commitAndWait doesn't wait for feedback (the sentinels tell success): wait until every commit's
+  // feedback (and so its times) has arrived.
+  std::unique_lock<std::mutex> lock(gpuErrorMu_);
+  const uint64_t want = commits_.load();
+  feedbackCv_.wait_for(lock, std::chrono::seconds(10), [&] { return feedbacks_.load() >= want; });
+  std::vector<std::pair<double, double>> out;
+  out.swap(cbTimes_);
+  return out;
+}
+
+double GpuContext::hostTime() {
+  static const double tick = [] {
+    mach_timebase_info_data_t tb;
+    mach_timebase_info(&tb);
+    return double(tb.numer) / double(tb.denom) * 1e-9;
+  }();
+  return double(mach_absolute_time()) * tick;
 }
 
 void GpuContext::addWork(double flops) {
@@ -331,6 +444,10 @@ void GpuContext::addWork(double flops) {
   workEncoded_ += flops;
   if (workEncoded_ < workBudget_) return;
   if (recorder_) recorderFail("work budget commit mid-call");
+  // Profiling: the budget commit closes the encoder inside the op (addWork follows its big GEMM dispatch), so the op's
+  // end stamp would find no encoder and be lost (2026-11-10: iPhone prefill showed gemm_add_w12 at "34 TF/s", 56 of
+  // its 230 ms). Stamp the end now; a later dispatch of the same op re-stamps it in the next command buffer.
+  if (profiling_ && profKernelStamped_ && !stamps_.empty() && stamps_.back().tag == profTag_) profileStamp(profTag_, false);
   commitAsync();
 }
 
@@ -552,23 +669,35 @@ MTL::ComputePipelineState* GpuContext::icbPipeline(MTL::ComputePipelineState* ps
   return out;
 }
 
-void GpuContext::executeIndirect(MTL::IndirectCommandBuffer* icb, uint32_t count) {
+void GpuContext::executeIndirect(MTL::IndirectCommandBuffer* icb, uint32_t count, MTL::IndirectCommandBuffer* exec) {
   nextBarrier_ = true;  // the replayed commands depend on whatever came before in this encoder
   beginDispatch();
+  if (exec) {
+    // the previous execution of exec (this or an earlier command buffer) must finish before it is overwritten, and
+    // the copy must land before the execution
+    encoder_->barrierAfterQueueStages(MTL::StageDispatch, MTL::StageBlit, MTL4::VisibilityOptionNone);
+    encoder_->copyIndirectCommandBuffer(icb, NS::Range(0, count), exec, 0);
+    encoder_->barrierAfterEncoderStages(MTL::StageBlit, MTL::StageDispatch, MTL4::VisibilityOptionDevice);
+    icb = exec;
+  }
   encoder_->executeCommandsInBuffer(icb, NS::Range(0, count));
   ++dispatchesInEncoder_;
 }
 
 // ---- profiling ---------------------------------------------------------------------------------------------------
 
-bool GpuContext::profileStart(uint32_t maxStamps) {
+bool GpuContext::profileStart(uint32_t maxStamps, bool dispatchStamps) {
   profiling_ = true;
+  profDispatchStamps_ = dispatchStamps;
   profWaitNs_ = 0;
   profBeginPending_ = false;
   profTag_ = -1;
   stampCount_ = 0;
   stamps_.clear();
   profDispatches_.clear();
+  // Metal caps a timestamp counter heap at 4096 entries (M2 Max, 2026-11-09: "max is 4096"); asking for more fails
+  // the whole profile (profile level 2 on Qwen decode asked ~4.3k). Stamps beyond the capacity are dropped.
+  maxStamps = std::min<uint32_t>(maxStamps, 4096);
   if (counterCapacity_ < maxStamps) {
     if (counterHeap_) static_cast<MTL4::CounterHeap*>(counterHeap_)->release();
     counterHeap_ = nullptr;
@@ -622,6 +751,11 @@ void GpuContext::profileLogDispatch(MTL::ComputePipelineState* pso, uint64_t gx,
     auto it = psoNames_.find(pso);
     d.function = it != psoNames_.end() ? it->second : "(unknown pipeline)";
   }
+  // level 2: the dispatch's end timestamp (precise granularity: written after this dispatch's work)
+  if (profDispatchStamps_ && counterHeap_ && encoder_ && stampCount_ + 1 <= counterCapacity_) {
+    encoder_->writeTimestamp(MTL4::TimestampGranularityPrecise, static_cast<MTL4::CounterHeap*>(counterHeap_), stampCount_);
+    d.stampSlot = stampCount_++;
+  }
   profDispatches_.push_back(std::move(d));
 }
 
@@ -654,6 +788,8 @@ void GpuContext::profileStop(std::vector<ProfStamp>& stamps, std::vector<ProfDis
   };
   for (const StampSlots& s : stamps_)
     stamps.push_back({s.tag, toNs(s.begin), s.end == ~0u ? -1 : toNs(s.end)});
+  for (ProfDispatch& d : dispatches)
+    if (d.stampSlot != ~0u) d.endNs = toNs(d.stampSlot);
   stamps_.clear();
   stampCount_ = 0;
   pool->release();

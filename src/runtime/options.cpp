@@ -1,0 +1,228 @@
+// Runtime options: named settings with environment-variable overrides (docs/runtime.md "Runtime options").
+#include <cstdlib>
+#include <string>
+
+#include "lokinfer/runtime/kernel.h"
+#include "lokinfer/runtime/runtime.h"
+
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
+namespace lk::rt {
+
+std::string runtimeDeviceKey(bool gpu) {
+#if TARGET_OS_IPHONE
+  return gpu ? "iphone-gpu" : "iphone-cpu";
+#else
+  return gpu ? "mac-gpu" : "mac-cpu";
+#endif
+}
+
+const std::vector<RuntimeSetting>& runtimeSettings() {
+  static const std::vector<RuntimeSetting> k = {
+      {"gpu.replay", "LOKINFER_GPU_REPLAY", "model",
+       "0 / 1 / 2: GPU record / replay through an indirect command buffer for eligible models; 2 executes a fresh private copy of the ICB on every call (default 0)"},
+      {"gpu.early_commit", "LOKINFER_GPU_EARLY_COMMIT", "model",
+       "N: commit the call's first N GPU kernels at once so the GPU starts while the rest is encoded (default 2; 0 off)"},
+      {"gpu.encode_qos", "LOKINFER_GPU_ENCODE_QOS", "model",
+       "keep | user-interactive | user-initiated | default | utility: QoS class set on the thread that calls run "
+       "(it encodes the GPU work; a low QoS can land it on an efficiency core); default keep"},
+      {"gpu.commit_growth", "LOKINFER_GPU_COMMIT_GROWTH", "model",
+       "g > 1: after the early commit of N kernels, commit again at segments of g*N, g^2*N, ... kernels (default "
+       "4 on macOS, 0 on iOS: one early commit)"},
+      {"gpu.work_budget_gflop", "LOKINFER_GPU_WORK_BUDGET_GFLOP", "model",
+       "GFLOPs per command buffer before a commit (iOS default 200, macOS 0 = none)"},
+      {"gpu.inflight", "LOKINFER_GPU_INFLIGHT", "process",
+       "1-4 command buffers in flight (default 2); applied to the shared GPU context when the model is created"},
+      {"gpu.keep_alive_s", "LOKINFER_GPU_KEEP_ALIVE_S", "process",
+       "seconds after the last GPU commit during which a heartbeat re-requests residency every 5 ms (macOS unwires an "
+       "idle residency set after ~1 s; llama.cpp's fix); 0 = off (default 180)"},
+      {"f16.gemm", "LOKINFER_F16_GEMM", "model",
+       "f16 GEMMs (M > 1): 'tensor' (Metal 4 tensor ops) or 'steel' (default: tensor on Apple10+, else steel)"},
+      {"f16.tensor_kernel", "LOKINFER_F16T_KERNEL", "model", "tensor-op GEMM flavour: nax | generic | naxr"},
+      {"f16.tensor_tile", "LOKINFER_F16T_TILE", "model", "tensor-op GEMM tile forced for every shape, e.g. 64x128"},
+      {"f16.attn_decode_pos_free", "LOKINFER_F16_ATTN_DECODE_POS_FREE", "model",
+       "decode attention (T = 1): 1 = split count from the cache capacity and split size computed on the GPU from pos, "
+       "so the encoding doesn't depend on pos (replay-safe, I4.54); 0 (default) = sized from pos on the host"},
+      {"f16.attn_decode_nsg", "LOKINFER_F16_ATTN_DECODE_NSG", "model",
+       "decode attention (T = 1): simdgroups per threadgroup, 4 or 8 (default 8); with 4, pair it with smaller key "
+       "splits (f16.attn_keys_per_split) to keep the threadgroup count up"},
+      {"f16.attn_keys_per_split", "LOKINFER_F16_ATTN_KPS", "model",
+       "decode attention (T = 1): keys per split, at most 32 splits; 0 = auto (ceil(n / 128) splits, at most 16; "
+       "default)"},
+      {"f16.steel_small", "LOKINFER_F16_STEEL_SMALL", "model",
+       "steel GEMM tile for M < 1024 rows (Mac), BMxBNxBK_WMxWN: 32x32x32_2x2 (default), 32x32x16_2x2, 32x64x16_1x2, "
+       "32x64x32_2x2, 64x32x32_2x2, 64x64x16_2x2, 64x64x16_1x2, 64x64x32_2x2"},
+      {"f16.tensor_splitk", "LOKINFER_F16_TENSOR_SPLITK", "model",
+       "Apple10+ tensor-op GEMMs on [N, K] weights with K >= 3 max(M, N) (MLX's split-K NAX rule; Qwen's down "
+       "projection): split K into this many slices (2 / 4) of float partials + a reduce; 0 = off (default; I4.57)"},
+      {"f16.tensor_swizzle", "LOKINFER_F16_TENSOR_SWIZZLE", "model",
+       "Apple10+ tensor-op GEMMs: swizzle_log (tile order: 2^s row blocks per column sweep) once the grid has > 3 row "
+       "blocks; -1 = 1 (default, MLX's generic rule; MLX uses 2 on its 's' / 'c' device classes)"},
+      {"f16.steel_big_min_rows", "LOKINFER_F16_STEEL_BIG_MIN_ROWS", "model",
+       "steel f16 GEMMs: the big tile (f16.steel_big) only from this many rows (default 1024 macOS, 0 iOS; I4.56)"},
+      {"gpu.native_apple_kernels", "LOKINFER_GPU_NATIVE_APPLE_KERNELS", "model",
+       "1 = allow Apple-library GPU kernels (MPS) where a per-op setting asks for them (f16.mps_gemm_min_rows); 0 = "
+       "lokinfer's own kernels only (default). Policy: only for ops where we tried and failed to beat Apple's kernel"},
+      {"f16.mps_gemm_min_rows", "LOKINFER_F16_MPS_GEMM_MIN_ROWS", "model",
+       "f16 GEMMs on [N, K] weights (no epilogue or a residual add) with at least this many rows run on MPS's "
+       "MPSNDArrayMatrixMultiplication instead of our kernel (needs gpu.native_apple_kernels = 1); 0 = off (default; I4.60d)"},
+      {"f16.steel_big", "LOKINFER_F16_STEEL_BIG", "model", "steel GEMM tile for big grids (same values; default 64x64x32_2x2)"},
+      {"f16.cnn_batch", "LOKINFER_F16_CNN_BATCH", "model", "audio_cnn chunks per batch (default 8 macOS, 4 iOS)"},
+      {"f16.attn_gqa_pair", "LOKINFER_F16_ATTN_GQA_PAIR", "model",
+       "prefill attention (T > 1): 1 = both q heads of a kv head per threadgroup (K / V tiles staged once), 0 (default)"},
+      {"f16.rms_ss", "LOKINFER_F16_RMS_SS", "model",
+       "decode (M = 1): the *_w12_ss ops' rmsnorm sum of squares from the producing GEMV (no rmsnorm dispatch): "
+       "1 = a total by the producer's last threadgroup, 2 = per-threadgroup partials summed by the consumer, "
+       "0 (default) = off (separate rmsnorm)"},
+      {"f16.w12_tile_small", "LOKINFER_F16_W12_TILE_SMALL", "model",
+       "direct w12 GEMM below f16.w12_big_min_rows: 32x32 (default) or 64x32 (rows x columns) tiles"},
+      {"f16.w12_corr_after", "LOKINFER_F16_W12_CORR_AFTER", "model",
+       "direct w12 GEMM (M > 1): 1 = the w12 corrections added after the K loop (the B loader only unpacks), 0 (default) = "
+       "patched into the B tiles"},
+      {"gemm.legacy", "LOKINFER_GEMMB_LEGACY", "model", "generic f32 GEMM (gemm_bias[_relu]_f32): 1 = the 2026-11-01 dispatch rules"},
+      {"gemm.target_tgs", "LOKINFER_GEMMB_TGS", "model",
+       "generic f32 GEMM: split K until the grid has about this many threadgroups (default 64 macOS, 32 iOS)"},
+      {"gemm.sk_max_m", "LOKINFER_GEMMB_SKMAX", "model", "generic f32 GEMM: split-K steel tiles up to this M (default 256)"},
+      {"gemm.mid_cfg", "LOKINFER_GEMMB_MID", "model",
+       "generic f32 GEMM, M <= sk_max_m: split-K tile index 0..7 (32x32x16, 64x64x16, 64x32x16, 64x32x32, 32x64x16, "
+       "32x32x32, 16x32x16, 16x64x16; default 0), -1 lk_gemm, -3 / -5 the BK 16 / 32 tiled kernel"},
+      {"gemm.big_cfg", "LOKINFER_GEMMB_BIG", "model",
+       "generic f32 GEMM, M > sk_max_m: the same choices (default -1 lk_gemm macOS, -5 iOS)"},
+      {"gemm.min_kc", "LOKINFER_GEMMB_MINKC", "model", "generic f32 GEMM: at least this much K per split (default 64, min 16)"},
+      {"gemm.small_max_m", "LOKINFER_GEMMB_SMALLM", "model", "generic f32 GEMM: the split-K small-M kernel up to this M (default 8)"},
+      {"f16.cpu_gemm", "LOKINFER_F16_CPU_GEMM", "model",
+       "CPU f16 GEMMs (M >= 16): sme (default: our SME2 kernel where available, else Accelerate on the Mac), amx = "
+       "Accelerate (BNNS f16, else f16 -> f32 + cblas_sgemm), sgemm = f16 -> f32 + cblas_sgemm only, or a rule of them "
+       "on rows (e.g. rows<=120:sme; *:sgemm)"},
+      {"f16.steel_splitk", "LOKINFER_F16_STEEL_SPLITK", "model",
+       "steel f16 GEMMs (transposed B, residual or no epilogue): split K into 2 / 4 slices when the 32x32 grid has "
+       "fewer threadgroups than this target and K >= max(M, N); 0 (default) = off"},
+      {"f16.mm_nt", "LOKINFER_F16_MM_NT", "model",
+       "f16 GEMMs on [N, K] weights (no GELU / clamp epilogue; K % 32 == 0): steel (default) or llama "
+       "(lk_f16o_mm_nt: llama.cpp mul_mm's tile / layout structure)"},
+      {"f16.attn_prefill_nsg", "LOKINFER_F16_ATTN_PREFILL_NSG", "model",
+       "prefill attention (T > 1, lko_flash path): simdgroups per threadgroup (8 query rows each: 1 / 2 / 4 / 8), or a "
+       "tune rule on rows (\"rows<=64:1; *:4\"); default 4"},
+      {"f16.mm_nt_wide", "LOKINFER_F16_MM_NT_WIDE", "model",
+       "[N, K] GEMMs with N >= 4096: a tune rule on rows choosing llama (lk_f16o_mm_nt) or steel (\"rows<=96:llama; "
+       "*:steel\"); default steel"},
+      {"f16.attn_decode_ne4", "LOKINFER_F16_ATTN_DECODE_NE4", "model",
+       "decode attention (T = 1, head dim 128): 1 = lk_f16o_attn_decode_ne4 (4 keys per simdgroup step, 8 lanes per "
+       "key, 3-level reductions), 0 = one key per simdgroup step (default)"},
+      {"f16.steel_shift_m", "LOKINFER_F16_STEEL_SHIFT_M", "model",
+       "steel f16 GEMMs (lk_f16o_gemm): 1 = the partial last M tile is moved up to end at row M and runs the aligned "
+       "loop (recomputes the overlap, stores only its rows), 0 = bounds-checked loads (default)"},
+      {"f16.lm_head_ks", "LOKINFER_F16_LM_HEAD_KS", "model",
+       "f16 LM head (lm_head_last_opt): <NSG>x<NR> = the K-split kernel (lk_f16o_lm_head_ks: 8x1, 4x1, 4x2, 8x2, 4x4), "
+       "0 / unset = lk_f16o_lm_head (default)"},
+      {"f16.attn_fuse_qkr", "LOKINFER_F16_ATTN_FUSE_QKR", "model",
+       "attention_qkv_opt at T = 1 (head dim 128): 1 = QK-norm + RoPE + KV write in the decode attention prologue "
+       "(default), 0 = the separate qknorm_rope_kv kernel"},
+      {"f16.gemm_thin_max_rows", "LOKINFER_F16_GEMM_THIN_MAX_ROWS", "model",
+       "[N, K] f16 GEMMs with 1 < M <= this (Apple10+ tensor API): lk_f16t_gemm_thin_nt (MLX's thin GEMM: one 32x32 "
+       "block per threadgroup, 4 simdgroups splitting K); 0 = off (default)"},
+      {"f16.swiglu_split", "LOKINFER_F16_SWIGLU_SPLIT", "model",
+       "w12 gate|up SwiGLU on the direct path (M > 1): fused (default: both K loops in one kernel) or split (one plain "
+       "GEMM over the 2N rows + an elementwise SwiGLU), or a rule of them on rows"},
+      {"f16.attn_flash2", "LOKINFER_F16_ATTN_FLASH2", "model",
+       "prefill attention (T > 1, simdgroup path): lko_flash2 variant bk{8,16,32}_q{0,1}_f{0,1} (bk8: q0_f0, q0_f1, q1_f1) (key tile, Q in "
+       "threadgroup memory, load fences); empty / off (default) = lko_flash"},
+      {"f16.attn_tensor", "LOKINFER_F16_ATTN_TENSOR", "model",
+       "prefill attention (T > 1): 1 = tensor-op flash attention (default; Apple10+ GPUs only, ignored elsewhere), 0 = off"},
+      {"f16.attn_tensor_gqa2", "LOKINFER_F16_ATTN_TENSOR_GQA2", "model",
+       "tensor-op prefill attention (Apple10+): 1 = both q heads of a kv head per simdgroup, sharing every K / V load "
+       "(I4.60d); 0 = one head per simdgroup (default)"},
+      {"f16.attn_tensor_sg", "LOKINFER_F16_ATTN_TENSOR_SG", "model",
+       "tensor-op prefill attention: simdgroups (16 query rows each) per threadgroup: 1, 2, 4 (default), 8"},
+      {"f16.attn_tensor_kb", "LOKINFER_F16_ATTN_TENSOR_KB", "model", "tensor-op prefill attention: keys per block, 32 (default) or 64"},
+      {"f16.w12_tensor", "LOKINFER_F16_W12_TENSOR", "model",
+       "w12 GEMMs above f16.w12_direct_max_rows on Apple10+ GPUs: 1 = tensor ops on the 12-bit planes (default), 0 = unpack + f16 GEMM"},
+      {"f16.w12_tensor_max_rows", "LOKINFER_F16_W12_TENSOR_ROWS", "model",
+       "w12 tensor-op GEMM (Apple10+) up to this many rows (default 112; iPhone 2026-11-10: T = 90 -9.3 %, T = 149 +11 %); above, unpack + f16 GEMM"},
+      {"f16.attn_tensor_window", "LOKINFER_F16_ATTN_TENSOR_WINDOW", "model",
+       "encoder window attention: 1 = tensor ops on Apple10+ GPUs (default; ignored elsewhere), 0 = simdgroup-matrix kernel"},
+      {"f16.tensor_96", "LOKINFER_F16_TENSOR_96", "model", "Apple10+ tensor-op GEMM: 1 = a 64x96 tile when N % 96 == 0 and N % 128 != 0 (opt-in: Qwen enc 30 s -0.4 %, noise), 0 (default)"},
+      {"f16.gemv_w12_rmsop", "LOKINFER_F16_GEMV_W12_RMSOP", "model",
+       "w12 decode GEMV shape of the rmsnorm ops (qkv, gate|up) after their separate rmsnorm (default: f16.gemv_nk)"},
+      {"f16.w12_tensor_shared", "LOKINFER_F16_W12_TENSOR_SHARED", "model",
+       "Apple10+: w12 GEMMs above f16.w12_tensor_max_rows on the shared-B-tile tensor kernel (1) or unpack + f16 GEMM (0, default)"},
+      {"f16.w12_path", "LOKINFER_F16_W12_PATH", "model",
+       "w12 GEMMs with M > 1, a tune rule on rows (direct / tensor / shared / unpack), e.g. 'rows<=32:direct; rows<=112:tensor; *:unpack' (default built from f16.w12_direct_max_rows / f16.w12_tensor_max_rows)"},
+      {"f16.im2col_v8", "LOKINFER_F16_IM2COL_V8", "model", "audio_cnn im2col: 1 = 16 bytes per thread (default), 0 = 8"},
+      {"f16.attn_hd_split", "LOKINFER_F16_ATTN_HD_SPLIT", "model",
+       "prefill attention (T > 1, HD 128): 1 = two simdgroups per query block, each half the head dim (default 0)"},
+      {"gpu.resident_at_load", "LOKINFER_GPU_RESIDENT_AT_LOAD", "model",
+       "1 (default): commit + request GPU residency of the model's buffers when it is created (load pays ~240 ms per "
+       "2.6 GB instead of the first call), 0: on the first call"},
+      {"f16.gemm_acc16", "LOKINFER_F16_GEMM_ACC16", "model",
+       "steel f16 GEMMs (prefill unpack path, encoder): 1 = f16 accumulators (MFA's default; lossy vs the f32 "
+       "reference, opt-in), 0 = f32 (default)"},
+      {"f16.gemv_nk", "LOKINFER_F16_GEMV_NK", "model",
+       "[N, K] / w12 GEMV shape <simdgroups>x<columns per simdgroup>: 4x2 (default), 8x2, 4x4, 2x4, 8x4, 16x2, 16x4"},
+      {"f16.lm_head_w12", "LOKINFER_F16_LM_HEAD_W12", "model",
+       "w12 tied LM head GEMV shape <simdgroups>x<rows per simdgroup>: 8x4 (default), 4x2, 8x2, 4x4"},
+      {"f16.rms_gemv_fused", "LOKINFER_F16_RMS_GEMV_FUSED", "model",
+       "[N, K] / w12 decode: 1 = rmsnorm inside each GEMV threadgroup, 2 = f16 [N, K] only: rmsnorm folded into one pass of the K-split GEMV (lk_f16o_rmsi_gemv_ks), 0 = a separate rmsnorm dispatch (default)"},
+      {"f16.w12_direct_max_rows", "LOKINFER_F16_W12_DIRECT", "model",
+       "w12 GEMMs up to this many rows read the 12-bit tiles directly; above: unpack to f16 scratch + f16 GEMM (default 32)"},
+      {"f16.w12_bk", "LOKINFER_F16_W12_BK", "model", "K tile of the direct w12 GEMM: 32 (default) or 64 (K % 64 == 0)"},
+      {"f16.w12_big_min_rows", "LOKINFER_F16_W12_BIG", "model", "w12 direct GEMM: 64x64 tiles from this many rows (default 1024)"},
+      {"f16.rms_gemv_fused_kn", "LOKINFER_F16_RMS_GEMV_FUSED_KN", "model",
+       "[K, N] decode rmsnorm_gemm ops: 1 = rmsnorm inside each GEMV threadgroup (default), 0 = a separate dispatch"},
+      {"f16.gemv_nk_rms", "LOKINFER_F16_GEMV_NK_RMS", "model",
+       "the same for the rmsnorm-prologue GEMVs (bigger threadgroups amortize the prologue): default 16x4"},
+  };
+  return k;
+}
+
+namespace {
+const RuntimeSetting* findSetting(std::string_view key) {
+  for (const RuntimeSetting& s : runtimeSettings())
+    if (key == s.key) return &s;
+  return nullptr;
+}
+}  // namespace
+
+std::string RuntimeOptions::get(std::string_view key, std::string_view def) const {
+  if (const RuntimeSetting* s = findSetting(key))
+    if (const char* e = std::getenv(s->env); e && *e) return e;
+  if (key == "gpu.replay" && gpuReplay >= 0) return std::to_string(gpuReplay);
+  if (auto it = settings.find(std::string(key)); it != settings.end()) return it->second;
+  return std::string(def);
+}
+
+int64_t RuntimeOptions::getInt(std::string_view key, int64_t def) const {
+  std::string v = get(key);
+  if (v.empty()) return def;
+  char* end = nullptr;
+  long long x = std::strtoll(v.c_str(), &end, 10);
+  return end && *end == 0 ? x : def;
+}
+
+double RuntimeOptions::getDouble(std::string_view key, double def) const {
+  std::string v = get(key);
+  if (v.empty()) return def;
+  char* end = nullptr;
+  double x = std::strtod(v.c_str(), &end);
+  return end && *end == 0 ? x : def;
+}
+
+Status validateRuntimeOptions(const RuntimeOptions& opts) {
+  for (const auto& [k, v] : opts.settings) {
+    if (findSetting(k)) continue;
+    std::string known;
+    for (const RuntimeSetting& s : runtimeSettings()) known += std::string(known.empty() ? "" : ", ") + s.key;
+    return Status::error("unknown runtime setting '" + k + "' (known: " + known + ")");
+  }
+  return Status::ok();
+}
+
+std::string kernelSetting(const PrepareCtx& pc, std::string_view key, std::string_view def) {
+  if (pc.options) return pc.options->get(key, def);
+  rt::RuntimeOptions none;
+  return none.get(key, def);
+}
+
+}  // namespace lk::rt

@@ -149,6 +149,23 @@ def test_gemm_opt(m, k, n, gemm_path):
     triple(opt, orc, y, tol, tol, "gemm_opt")
 
 
+@pytest.mark.parametrize("m,k,n", [(44, 2048, 4096), (401, 2048, 2048), (401, 6144, 2048), (65, 129, 67)])
+def test_gemm_opt_acc16(m, k, n, monkeypatch, device_name):
+    """f16.gemm_acc16 = 1 (opt-in, lossy): the steel GEMM with f16 accumulators. Bound: one rounding + an f16 sum of
+    K products (2^-11 per add, a random walk: ~sqrt(K) roundings of the running |sum|, taken as the products' norm),
+    with a safety factor of 8 (K = 6144: 1 element of 821k exceeded 4x: err 0.16 on 2.78)."""
+    if device_name != "mac":
+        pytest.skip("the setting is read from this process's env (Mac in-process runtime)")
+    _, x, w, y, _ = _gemm_data(m, k, n, m * 7 + k + n)
+    (f32acc,) = pair(lambda x_, w_: (F.gemm_opt_f16_gpu(x_, w_),), x, w)
+    monkeypatch.setenv("LOKINFER_F16_GEMM_ACC16", "1")
+    (opt,) = pair(lambda x_, w_: (F.gemm_opt_f16_gpu(x_, w_),), x, w)
+    assert not np.array_equal(_np(opt), _np(f32acc)), "f16.gemm_acc16 had no effect (f32 kernel ran)"
+    xd, wd = t64(x), t64(w)
+    acc = (8 * 2.0 ** -11 * np.sqrt(k) * torch.sqrt((xd * xd) @ (wd * wd))).numpy()
+    check(opt, y, round_tol(y) + acc, "gemm_opt acc16 vs f64")
+
+
 EPI_SHAPES = [(1, 2048, 2048), (44, 1024, 4096), (401, 4096, 1024), (1, 4096, 1024), (300, 1024, 1024),
               (1, 1, 1), (3, 17, 5), (33, 31, 65), (1, 33, 7)]
 EPI_SLOW = [(2048, 1024, 4096), (15_600, 4096, 1024)]
@@ -340,6 +357,14 @@ def _attn_tol(ref, v, keys):
     return round_tol(ref) + 2.0 ** -24 * 4 * (8 + np.sqrt(keys)) * float(np.abs(v.astype(np.float64)).max())
 
 
+def _tensor_attn_term(device_name, t, v):
+    """The iPhone's default prefill attention (T > 1) is the tensor-op kernel (f16.attn_tensor, Apple10+), which rounds
+    P to half before P V: at most 2^-11 max|v| more per output (test_attention_gqa_tensor_ops); 0 elsewhere."""
+    if device_name != "iphone" or t <= 1:
+        return 0.0
+    return 2.0 ** -11 * float(np.abs(v.astype(np.float64)).max())
+
+
 def _gqa_ref(q, kc, vc, pos, q_heads, kv_heads):
     """float64 causal GQA, query rows in blocks of 256 (bounded memory at T = 2048, 22k keys)."""
     t, cq = q.shape
@@ -384,7 +409,7 @@ GQA_SLOW = [(22_048, 20_000, 2048, 16, 8, 128), (25_600, 13_570, 2048, 16, 8, 12
 @pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd",
                          [pytest.param(*c) for c in GQA_CASES] + [pytest.param(*c, marks=pytest.mark.slow)
                                                                   for c in GQA_SLOW])
-def test_attention_gqa_opt(cap, pos, t, q_heads, kv_heads, hd):
+def test_attention_gqa_opt(cap, pos, t, q_heads, kv_heads, hd, device_name):
     q, kc, vc = _gqa_data(cap, pos, t, q_heads, kv_heads, hd, cap + pos + t + hd)
     if t * (pos + t) <= 2 ** 24:
         opt, orc = pair(lambda q_, k_, v_, p_: (F.attention_gqa_opt_f16_gpu(q_, k_, v_, p_, q_heads, kv_heads),
@@ -392,16 +417,17 @@ def test_attention_gqa_opt(cap, pos, t, q_heads, kv_heads, hd):
                         q, kc, vc, P(pos))
     else:
         # The basic kernel is one dispatch of > 1 s here, which intermittently comes back as zeros (a GPU watchdog
-        # kill the runtime does not report): the oracle runs on chunks of 256 query rows (rows i0.. at pos + i0, the
-        # same semantics).
+        # kill the runtime does not report): the oracle runs on chunks of query rows (rows i0.. at pos + i0, the same
+        # semantics). 64 rows (2026-11-13): 256-row chunks (~138 ms each at pos 20000) still hit "GPU timeout" in 2 of
+        # 15 and 1 of 6 runs of the 22048 / 20000 / 2048 case; 64 rows (~47 ms) passed 15 / 15.
         (opt,) = pair(lambda q_, k_, v_, p_: (F.attention_gqa_opt_f16_gpu(q_, k_, v_, p_, q_heads, kv_heads),),
                       q, kc, vc, P(pos))
         orc = np.concatenate([pair(lambda q_, k_, v_, p_: (F.attention_gqa_f16_gpu(q_, k_, v_, p_, q_heads, kv_heads),),
-                                   np.ascontiguousarray(q[i0:i0 + 256]), kc, vc, P(pos + i0))[0]
-                              for i0 in range(0, t, 256)])
+                                   np.ascontiguousarray(q[i0:i0 + 64]), kc, vc, P(pos + i0))[0]
+                              for i0 in range(0, t, 64)])
     ref = _gqa_ref(q, kc, vc, pos, q_heads, kv_heads)
     tol = _attn_tol(ref, vc[:pos + t], pos + t)
-    triple(opt, orc, ref, tol, tol, "attention_gqa_opt")
+    triple(opt, orc, ref, tol + _tensor_attn_term(device_name, t, vc[:pos + t]), tol, "attention_gqa_opt")
 
 
 def test_attention_gqa_opt_rejects_overflow():
@@ -427,7 +453,7 @@ WINDOW_CASES = [
 
 
 @pytest.mark.parametrize("s,heads,c,window", WINDOW_CASES)
-def test_attention_window_qkv_opt(s, heads, c, window):
+def test_attention_window_qkv_opt(s, heads, c, window, device_name):
     r = rng(s + heads + window)
     q, k, v = h16(r, s, c, scale=2), h16(r, s, c, scale=2), h16(r, s, c)
     qkv = np.ascontiguousarray(np.concatenate([q, k, v], 1))
@@ -436,10 +462,11 @@ def test_attention_window_qkv_opt(s, heads, c, window):
                     qkv, q, k, v)
     ref = _window_ref(q, k, v, heads, window)
     tol = _attn_tol(ref, v, min(window, s))
-    triple(opt, orc, ref, tol, tol, "attention_window_qkv_opt")
+    # the iPhone's default is the tensor-op window kernel (P rounded to half; t > 1 there)
+    triple(opt, orc, ref, tol + _tensor_attn_term(device_name, 2, v), tol, "attention_window_qkv_opt")
 
 
-def test_prefill_then_decode_mutable_cache():
+def test_prefill_then_decode_mutable_cache(device_name):
     """The generate graph's pattern on the opt ops with a caller-owned mutable cache (decision 12): kv f16[2, P, W]
     (k and v caches are views of it) written by qknorm_rope_kv_opt, read by attention_gqa_opt; prefill chunks then
     decode steps through one compiled graph (T symbolic), each step vs the basic composition on the same caches."""
@@ -472,7 +499,7 @@ def test_prefill_then_decode_mutable_cache():
         kvn = kv_t.numpy()
         ref = _gqa_ref(q, kvn[0], kvn[1], pos, qh, kvh)
         tol = _attn_tol(ref, kvn[1][:pos + t], pos + t)
-        triple(opt, orc, ref, tol, tol, f"prefill/decode at {pos}")
+        triple(opt, orc, ref, tol + _tensor_attn_term(device_name, t, kvn[1][:pos + t]), tol, f"prefill/decode at {pos}")
         kref, ktol = _qkr_ref(np.ascontiguousarray(qkv[:, qh * 128:(qh + kvh) * 128]), kg, pos)
         check(kvn[0][pos:pos + t], kref, ktol, "cache k rows")
         np.testing.assert_array_equal(kvn[1][pos:pos + t].view(np.uint16), qkv[:, (qh + kvh) * 128:].view(np.uint16))
@@ -519,3 +546,141 @@ def test_audio_cnn_opt_repeated_calls():
         ref, extra = _cnn_ref(feats, ws, bs, w_out, range(n))
         rms = float(torch.sqrt((ref * ref).mean()))
         check(model(C(feats)), ref, round_tol(ref) + extra + 2.0 ** -9 * rms, f"audio_cnn_opt n={n}")
+
+
+@pytest.mark.parametrize("kps", [0, 1, 7, 32, 64, 256])
+@pytest.mark.parametrize("cap,pos", [(64, 52, ), (480, 479), (2048, 1849), (25_600, 20_000)])
+def test_attention_gqa_decode_split_sizes(cap, pos, kps, monkeypatch, device_name):
+    """Decode (T = 1) with other key-split sizes (setting f16.attn_keys_per_split, read when the model is created):
+    up to 32 splits of `kps` keys, uneven chunks, the combine over many partials."""
+    if device_name != "mac":
+        pytest.skip("the setting is forced in-process on the Mac")
+    monkeypatch.setenv("LOKINFER_F16_ATTN_KPS", str(kps))
+    q, kc, vc = _gqa_data(cap, pos, 1, 16, 8, 128, cap + pos + kps)
+    opt, orc = pair(lambda q_, k_, v_, p_: (F.attention_gqa_opt_f16_gpu(q_, k_, v_, p_, 16, 8),
+                                            F.attention_gqa_f16_gpu(q_, k_, v_, p_, 16, 8)), q, kc, vc, P(pos))
+    ref = _gqa_ref(q, kc, vc, pos, 16, 8)
+    tol = _attn_tol(ref, vc[:pos + 1], pos + 1)
+    triple(opt, orc, ref, tol, tol, f"attention_gqa_opt decode kps={kps}")
+
+
+@pytest.mark.parametrize("kb", ["32", "64", "gqa2"])  # gqa2: both q heads of a kv head per simdgroup (I4.60d)
+@pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd",
+                         [c for c in GQA_CASES if c[2] > 1] + [pytest.param(*c, marks=pytest.mark.slow)
+                                                               for c in GQA_SLOW])
+def test_attention_gqa_tensor_ops(cap, pos, t, q_heads, kv_heads, hd, kb, device_name):
+    """Prefill attention on tensor ops (f16.attn_tensor = 1; the _nax fragment layout: Apple10+ GPUs only, so the
+    iPhone): vs float64 with the kernel's extra rounding, P = exp2(S - m) rounded to half before P V: at most
+    2^-11 max|v| per output (the weights sum to 1 after the division by l)."""
+    if device_name != "iphone":
+        pytest.skip("tensor-op attention needs an Apple10+ GPU (the setting is ignored elsewhere)")
+    q, kc, vc = _gqa_data(cap, pos, t, q_heads, kv_heads, hd, cap + pos + t + hd)
+
+    def fn(q_, k_, v_, p_):
+        return lk.ops.to_cpu(F.attention_gqa_opt_f16_gpu(lk.ops.to_gpu(q_), lk.ops.to_gpu(k_), lk.ops.to_gpu(v_), p_,
+                                                         q_heads, kv_heads))
+    m = lk.compile(fn, input_types=[_type(a) for a in (q, kc, vc, P(pos))],
+                   options={"f16.attn_tensor": "1", **({"f16.attn_tensor_gqa2": "1"} if kb == "gqa2" else
+                                                       {"f16.attn_tensor_kb": kb})})
+    got = m(C(q), C(kc), C(vc), C(P(pos))).numpy()
+    ref = _gqa_ref(q, kc, vc, pos, q_heads, kv_heads)
+    vmax = float(np.abs(vc[:pos + t].astype(np.float64)).max())
+    check(got, ref, _attn_tol(ref, vc[:pos + t], pos + t) + 2.0 ** -11 * vmax, "attention_gqa tensor ops")
+
+
+FLASH2 = ([f"bk{b}_q{q}_f{f}" for b in (16, 32) for q in (0, 1) for f in (0, 1)]
+          + ["bk8_q0_f0", "bk8_q0_f1", "bk8_q1_f1", "off", "keys<=1000:bk16_q1_f1; *:bk16_q0_f0"])
+
+
+@pytest.mark.parametrize("variant", FLASH2)
+@pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd", [c for c in GQA_CASES if c[2] > 1])
+def test_attention_gqa_flash2(cap, pos, t, q_heads, kv_heads, hd, variant, device_name):
+    """f16.attn_flash2 (lko_flash2, the MLX-derived variants of the simdgroup prefill flash; hd 64 has bk32_q0_f0 and
+    bk32_q1_f1 only, other names fall back to lko_flash there): same tolerance as the default kernel vs float64."""
+    if device_name == "iphone":
+        pytest.skip("the iPhone prefill uses the tensor-op attention")
+    q, kc, vc = _gqa_data(cap, pos, t, q_heads, kv_heads, hd, cap + pos + t + hd)
+
+    def fn(q_, k_, v_, p_):
+        return lk.ops.to_cpu(F.attention_gqa_opt_f16_gpu(lk.ops.to_gpu(q_), lk.ops.to_gpu(k_), lk.ops.to_gpu(v_), p_,
+                                                         q_heads, kv_heads))
+    m = lk.compile(fn, input_types=[_type(a) for a in (q, kc, vc, P(pos))], options={"f16.attn_flash2": variant})
+    got = m(C(q), C(kc), C(vc), C(P(pos))).numpy()
+    ref = _gqa_ref(q, kc, vc, pos, q_heads, kv_heads)
+    check(got, ref, _attn_tol(ref, vc[:pos + t], pos + t), f"attention_gqa flash2 {variant}")
+
+
+@pytest.mark.parametrize("nsg", ["1", "2", "8", "rows<=64:1; rows<=256:2; *:4"])
+@pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd", [c for c in GQA_CASES if c[2] > 1])
+def test_attention_gqa_prefill_nsg(cap, pos, t, q_heads, kv_heads, hd, nsg, monkeypatch, device_name):
+    """Prefill (T > 1) attention with other query-block sizes (f16.attn_prefill_nsg: simdgroups per threadgroup, 8
+    query rows each; I4.48): same bound as test_attention_gqa_opt."""
+    if device_name != "mac":
+        pytest.skip("the setting is forced in-process on the Mac")
+    monkeypatch.setenv("LOKINFER_F16_ATTN_PREFILL_NSG", nsg)
+    q, kc, vc = _gqa_data(cap, pos, t, q_heads, kv_heads, hd, cap + pos + t + hd)
+    opt, orc = pair(lambda q_, k_, v_, p_: (F.attention_gqa_opt_f16_gpu(q_, k_, v_, p_, q_heads, kv_heads),
+                                            F.attention_gqa_f16_gpu(q_, k_, v_, p_, q_heads, kv_heads)),
+                    q, kc, vc, P(pos))
+    ref = _gqa_ref(q, kc, vc, pos, q_heads, kv_heads)
+    tol = _attn_tol(ref, vc[:pos + t], pos + t)
+    triple(opt, orc, ref, tol + _tensor_attn_term(device_name, t, vc[:pos + t]), tol, f"attention_gqa_opt nsg={nsg}")
+
+
+@pytest.mark.parametrize("nsg,kps,pf", [("4", "0", "0"), ("4", "64", "0"), ("8", "64", "0"),
+                                        # splits sized from the capacity, split size from pos on the GPU (I4.54)
+                                        ("8", "0", "1"), ("4", "0", "1"), ("8", "64", "1")])
+@pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd", [c for c in GQA_CASES if c[2] == 1])
+def test_attention_gqa_decode_nsg(cap, pos, t, q_heads, kv_heads, hd, nsg, kps, pf, monkeypatch, device_name):
+    """Decode (T = 1) attention with 4 simdgroups per threadgroup (f16.attn_decode_nsg, I4.52; MLX's small decode
+    threadgroups) and smaller key splits: same bound as test_attention_gqa_opt."""
+    if device_name != "mac":
+        pytest.skip("the setting is forced in-process on the Mac")
+    monkeypatch.setenv("LOKINFER_F16_ATTN_DECODE_NSG", nsg)
+    monkeypatch.setenv("LOKINFER_F16_ATTN_KPS", kps)
+    monkeypatch.setenv("LOKINFER_F16_ATTN_DECODE_POS_FREE", pf)
+    q, kc, vc = _gqa_data(cap, pos, t, q_heads, kv_heads, hd, cap + pos + t + hd)
+    opt, orc = pair(lambda q_, k_, v_, p_: (F.attention_gqa_opt_f16_gpu(q_, k_, v_, p_, q_heads, kv_heads),
+                                            F.attention_gqa_f16_gpu(q_, k_, v_, p_, q_heads, kv_heads)),
+                    q, kc, vc, P(pos))
+    ref = _gqa_ref(q, kc, vc, pos, q_heads, kv_heads)
+    tol = _attn_tol(ref, vc[:pos + t], pos + t)
+    triple(opt, orc, ref, tol, tol, f"attention_gqa_opt decode nsg={nsg} kps={kps}")
+
+
+@pytest.mark.parametrize("pf", ["0", "1"])
+@pytest.mark.parametrize("nsg", ["8", "4"])
+@pytest.mark.parametrize("fuse", ["1", "0"])
+@pytest.mark.parametrize("t,cap,pos", [(1, 64, 0), (1, 64, 37), (1, 600, 479), (1, 3000, 2900), (7, 64, 20),
+                                       (50, 128, 0)])
+def test_attention_qkv_opt(t, cap, pos, fuse, nsg, pf, monkeypatch, device_name):
+    """attention_qkv_opt (qknorm_rope_kv + attention_gqa as one op; at T = 1 the QK-norm, RoPE and KV write run in the
+    decode attention prologue, f16.attn_fuse_qkr, I4.48) vs the two ops: bit-identical output and caches."""
+    if device_name != "mac":
+        pytest.skip("the caches are local GPU tensors (Mac in-process runtime)")
+    monkeypatch.setenv("LOKINFER_F16_ATTN_FUSE_QKR", fuse)
+    monkeypatch.setenv("LOKINFER_F16_ATTN_DECODE_NSG", nsg)
+    monkeypatch.setenv("LOKINFER_F16_ATTN_DECODE_POS_FREE", pf)
+    qh, kvh = 16, 8
+    r = rng(t * 7 + cap + pos)
+    qkv = h16(r, t, (qh + 2 * kvh) * 128, scale=3)
+    qg, kg = h16(r, 128, scale=0.5, mean=1), h16(r, 128, scale=0.5, mean=1)
+    k0, v0 = h16(r, cap, kvh * 128), h16(r, cap, kvh * 128)
+    types = [_type(qkv), _type(qg), _type(kg), lk.TensorType(lk.i64, [1]), lk.MutableType(lk.f16, [cap, kvh * 128]),
+             lk.MutableType(lk.f16, [cap, kvh * 128])]
+
+    def fused(x, a, b, p, kc, vc):
+        return lk.ops.to_cpu(F.attention_qkv_opt_f16_gpu(lk.ops.to_gpu(x), lk.ops.to_gpu(a), lk.ops.to_gpu(b), p, kc, vc,
+                                                         q_heads=qh, kv_heads=kvh))
+
+    def split(x, a, b, p, kc, vc):
+        q = F.qknorm_rope_kv_opt_f16_gpu(lk.ops.to_gpu(x), lk.ops.to_gpu(a), lk.ops.to_gpu(b), p, kc, vc)
+        return lk.ops.to_cpu(F.attention_gqa_opt_f16_gpu(q, kc, vc, p, q_heads=qh, kv_heads=kvh))
+
+    outs = []
+    for fn in (fused, split):
+        kc, vc = lk.from_numpy(k0.copy(), device="gpu"), lk.from_numpy(v0.copy(), device="gpu")
+        o = lk.compile(fn, input_types=types)(C(qkv), C(qg), C(kg), C(P(pos)), kc, vc).numpy()
+        outs.append((o, kc.numpy(), vc.numpy()))
+    for (a, b), what in zip(zip(outs[0], outs[1]), ("out", "k cache", "v cache")):
+        np.testing.assert_array_equal(a.view(np.uint16), b.view(np.uint16), err_msg=f"{what} T={t} pos={pos} fuse={fuse}")

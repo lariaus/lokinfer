@@ -34,22 +34,61 @@ class Verifier {
     // init runs at load, before any input exists: it may only use symbols it
     // defines itself (dim.read / mem.plan). Exec inputs bind theirs afterwards.
     LK_RETURN_IF_ERROR(region(m_.init, "init"));
-    for (ValueId v : m_.exec.args) bindTypeSymbols(m_.typeOf(v));
+    LK_RETURN_IF_ERROR(scratch(m_.init));
+    const auto boundInit = bound_;  // each exec entry starts from init's symbols and binds its own inputs'
     const Op& initRet = m_.init.ops.back();
-    if (initRet.operands.size() != m_.exec.state.size())
-      return fail("exec state count (" + std::to_string(m_.exec.state.size()) + ") != init results (" +
-                  std::to_string(initRet.operands.size()) + ")");
-    for (size_t i = 0; i < m_.exec.state.size(); ++i)
-      if (m_.typeOf(initRet.operands[i]) != m_.typeOf(m_.exec.state[i]))
-        return fail("exec state #" + std::to_string(i) + " type differs from init result");
-    std::fill(defined_.begin(), defined_.end(), 0);
-    for (ValueId v : m_.exec.args) LK_RETURN_IF_ERROR(define(v, "exec argument"));
-    for (ValueId v : m_.exec.state) LK_RETURN_IF_ERROR(define(v, "exec state"));
-    LK_RETURN_IF_ERROR(region(m_.exec, "exec"));
-    return mutability();
+    const auto regions = m_.execRegions();
+    for (size_t e = 0; e < regions.size(); ++e) {
+      const Region& r = *regions[e];
+      const std::string label = e == 0 ? std::string("exec") : "exec @" + m_.entries[e - 1].name;
+      bound_ = boundInit;
+      for (ValueId v : r.args) bindTypeSymbols(m_.typeOf(v));
+      if (initRet.operands.size() != r.state.size())
+        return fail(label + " state count (" + std::to_string(r.state.size()) + ") != init results (" +
+                    std::to_string(initRet.operands.size()) + ")");
+      for (size_t i = 0; i < r.state.size(); ++i)
+        if (m_.typeOf(initRet.operands[i]) != m_.typeOf(r.state[i]))
+          return fail(label + " state #" + std::to_string(i) + " type differs from init result");
+      std::fill(defined_.begin(), defined_.end(), 0);
+      for (ValueId v : r.args) LK_RETURN_IF_ERROR(define(v, (label + " argument").c_str()));
+      for (ValueId v : r.state) LK_RETURN_IF_ERROR(define(v, (label + " state").c_str()));
+      LK_RETURN_IF_ERROR(region(r, label.c_str()));
+      LK_RETURN_IF_ERROR(scratch(r));
+      LK_RETURN_IF_ERROR(mutability(r));
+    }
+    return Status::ok();
   }
 
  private:
+  // `scratch = k` on a kernel: its last k results (tensor form) / outs (buffer form) are workspaces only that kernel
+  // uses (docs/compiler.md "Scratch buffers"): nothing may read them, so the planner can reuse their memory right after.
+  Status scratch(const Region& r) {
+    std::vector<ValueId> scratchVals;
+    for (const Op& op : r.ops) {
+      if (op.kind != OpKind::Kernel) continue;
+      const Attr* a = op.attr("scratch");
+      if (!a) continue;
+      const int64_t* k = std::get_if<int64_t>(&a->value);
+      const auto& res = op.results.empty() ? op.outs : op.results;
+      if (!k || *k < 1 || static_cast<size_t>(*k) > res.size())
+        return failOp(op, "scratch must be an int in [1, number of results]");
+      for (size_t i = res.size() - static_cast<size_t>(*k); i < res.size(); ++i) scratchVals.push_back(res[i]);
+    }
+    if (scratchVals.empty()) return Status::ok();
+    std::vector<uint8_t> isScratch(m_.numValues(), 0);
+    for (ValueId v : scratchVals) isScratch[v] = 1;
+    for (const Op& op : r.ops) {
+      if (op.kind == OpKind::BufferFree) continue;  // bufferize frees it right after its kernel
+      const Attr* a = op.kind == OpKind::Kernel ? op.attr("scratch") : nullptr;
+      for (ValueId v : op.operands)
+        if (isScratch[v]) return failOp(op, "reads a scratch result (scratch buffers are private to their kernel)");
+      if (!a && op.kind == OpKind::Kernel)
+        for (ValueId v : op.outs)
+          if (isScratch[v]) return failOp(op, "writes another kernel's scratch buffer");
+    }
+    return Status::ok();
+  }
+
   // Bufferize has run: destination-passing kernels, frees or planned memory exist.
   static bool inBufferForm(const Region& r) {
     for (const Op& op : r.ops)
@@ -61,8 +100,7 @@ class Verifier {
   // In-place writes (`inout`) may only target memory that is meant to change: a mutable exec input (the caller's
   // buffer, e.g. a KV cache) or a persistent buffer (model state). Neither may be returned: a mutable input stays the
   // caller's, persistent state stays the model's. Roots are followed through views and syncs.
-  Status mutability() {
-    const Region& r = m_.exec;
+  Status mutability(const Region& r) {
     if (!r.mutableArgs.empty() && r.mutableArgs.size() != r.args.size())
       return fail("exec: mutable flags (" + std::to_string(r.mutableArgs.size()) + ") != args (" +
                   std::to_string(r.args.size()) + ")");

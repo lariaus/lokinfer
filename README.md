@@ -11,7 +11,7 @@ fastest other framework tested, on every device and input length measured.
   in an app.
 - f32 everywhere (except Qwen3-ASR, f16 by design): results are compared with PyTorch at f32.
 
-Version **0.0.1** (see [Versions](#versions)).
+Version **0.0.2** (see [Versions](#versions)).
 
 ## Performance
 
@@ -168,7 +168,7 @@ The version is in `VERSION` (CMake reads it; `pyproject.toml` must match) and ea
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(lokinfer GIT_REPOSITORY <this repository's URL> GIT_TAG v0.0.1)
+FetchContent_Declare(lokinfer GIT_REPOSITORY <this repository's URL> GIT_TAG v0.0.2)
 set(LOKINFER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(lokinfer)
 target_link_libraries(my_app PRIVATE lokinfer_runtime)

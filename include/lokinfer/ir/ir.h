@@ -130,6 +130,29 @@ class Model {
 
   Region init;
   Region exec;
+  // Extra exec entry points (multi-entry models, docs/compiler.md "Multiple entry points"): each has its own args,
+  // state and ops; all share init (its results are every entry's state, positionally) and the constants. Entries
+  // never run concurrently.
+  struct Entry {
+    std::string name;
+    Region region;
+  };
+  std::vector<Entry> entries;
+  // String key / value pairs carried by the model file (.lkm version 4), e.g. its tuned runtime settings per device:
+  // "runtime_options.<device>.<setting>" = value (device: mac-gpu / mac-cpu / iphone-gpu / iphone-cpu), applied by
+  // Executable::create for keys the caller did not set (docs/runtime.md "Per-model settings in the model file").
+  std::vector<std::pair<std::string, std::string>> metadata;
+  // exec, then every entry's region.
+  std::vector<Region*> execRegions() {
+    std::vector<Region*> r{&exec};
+    for (Entry& e : entries) r.push_back(&e.region);
+    return r;
+  }
+  std::vector<const Region*> execRegions() const {
+    std::vector<const Region*> r{&exec};
+    for (const Entry& e : entries) r.push_back(&e.region);
+    return r;
+  }
   // Internal constants by name. Use addConstant() so the index stays valid.
   std::vector<ConstantData> constants;
 

@@ -409,6 +409,12 @@ def attention_gqa_opt(q, kc, vc, pos, q_heads=16, kv_heads=8):
     return _attention_gqa_opt(q, kc, vc, pos, kv_heads=_int(kv_heads, "kv_heads"), q_heads=_int(q_heads, "q_heads"))
 
 
+def attention_qkv_opt(qkv, qg, kg, pos, kc, vc, eps=1e-6, theta=1e6, q_heads=16, kv_heads=8):
+    """qknorm_rope_kv_opt + attention_gqa_opt (the GPU module fuses them at T = 1; on the CPU the composition)."""
+    q = qknorm_rope_kv_opt(qkv, qg, kg, pos, kc, vc, eps, theta)
+    return attention_gqa_opt(q, kc, vc, pos, q_heads=q_heads, kv_heads=kv_heads)
+
+
 @kernel_op("attention_window_qkv_opt_f16_cpu")
 def _attention_window_qkv_opt(qkv, *, heads, window):
     _f16(qkv, rank=2)

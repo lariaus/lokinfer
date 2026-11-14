@@ -139,6 +139,8 @@ function paneSummary() {
   h += `<div class="cards">` + card("E2E median", fms(e.median) + " ms", `p10 ${fms(e.p10)} · p90 ${fms(e.p90)} · n=${e.n}`);
   if (s.profiled_ms) h += card("Profiled call", fms(s.profiled_ms.median) + " ms", `overhead ${f(s.profile_overhead_pct, 1)}% · ${s.profiled_calls} calls`);
   if (s.gpu_busy_ms) h += card("GPU busy", fms(s.gpu_busy_ms) + " ms", s.gpu_utilization_pct != null ? f(s.gpu_utilization_pct, 0) + "% of e2e" : "");
+  if (s.gpu_idle_ms != null) h += card("GPU idle", fms(s.gpu_idle_ms) + " ms", "e2e − GPU busy: encode on the critical path, commit latency, bubbles");
+  if (s.sol_ms) h += card("Speed of light", fms(s.sol_ms) + " ms", `${f(s.sol_pct, 0)}% of e2e · peaks ${f(s.peaks.bw / 1e9, 0)} GB/s, ${f(s.peaks.flops / 1e12, 1)} TF/s`);
   if (s.cpu_kernel_ms != null) h += card(RUN.kind === "torch" ? "Sum of op times" : "CPU kernels", fms(s.cpu_kernel_ms) + " ms", "");
   if (s.sync_wait_ms) h += card("Sync / finish wait", fms(s.sync_wait_ms) + " ms", "CPU waiting on the GPU at sync / end");
   if (s.inflight_wait_ms) h += card("In-flight wait", fms(s.inflight_wait_ms) + " ms", "GPU kernels blocked on the previous segment before encoding");
@@ -147,6 +149,8 @@ function paneSummary() {
   if (s.gpu_mode) h += card("GPU timing", s.gpu_mode, s.gpu_timestamps ? "Metal 4 counter-heap timestamps" : "CPU wall time");
   const ms = RUN.machine_state || {};
   h += card("Machine state", esc(ms.thermal ?? (ms.end && ms.end.thermal) ?? "?"), `LPM ${ms.low_power_mode ?? "?"} · ${esc(ms.power ?? "")}`);
+  if (s.headroom && s.headroom.length) h += `</div><h3>Headroom (time − speed of light, ms per iteration)</h3><table><tbody>${s.headroom.slice(0, 10).map(r =>
+    `<tr><td>${esc(r.name)}</td><td class="num">${fms(r.headroom_ms)} ms</td><td class="num">${f(r.sol_pct, 0)}% of SOL</td><td>${esc(r.bound)}-bound</td></tr>`).join("")}</tbody></table><div>`;
   h += `</div><h3>Top kernels</h3>` + tableHTML(RUN.kernels.slice(0, 15), "kernels", true) + `<h3>Categories</h3>` + catBars(RUN.categories);
   $("#pane").innerHTML = h; wireTable();
 }
@@ -161,9 +165,9 @@ function paneCategories() { $("#pane").innerHTML = `<p class="muted">Coarse cate
 
 const COLS = {
   kernels: [["name", "kernel"], ["device", "dev"], ["category", "category"], ["calls", "calls/iter", "num"], ["total_ms", "total ms/iter", "num"],
-            ["pct", "% e2e", "num"], ["mean_us", "mean µs", "num"], ["min_us", "min µs", "num"], ["max_us", "max µs", "num"], ["encode_us", "encode µs", "num"], ["wait_us", "wait µs", "num"], ["tflops", "TF/s", "num"], ["num_shapes", "shapes", "num"]],
+            ["pct", "% e2e", "num"], ["mean_us", "mean µs", "num"], ["min_us", "min µs", "num"], ["max_us", "max µs", "num"], ["encode_us", "encode µs", "num"], ["wait_us", "wait µs", "num"], ["tflops", "TF/s", "num"], ["gbs", "GB/s", "num"], ["sol_pct", "% SOL", "num"], ["headroom_ms", "headroom ms", "num"], ["bound", "bound"], ["num_shapes", "shapes", "num"]],
   shapes: [["name", "kernel"], ["device", "dev"], ["calls", "calls/iter", "num"], ["total_ms", "total ms/iter", "num"], ["pct", "% e2e", "num"],
-           ["mean_us", "mean µs", "num"], ["gflop", "GFLOP/iter", "num"], ["tflops", "TF/s", "num"], ["shapes", "signature"]],
+           ["mean_us", "mean µs", "num"], ["gflop", "GFLOP/iter", "num"], ["tflops", "TF/s", "num"], ["gbs", "GB/s", "num"], ["sol_pct", "% SOL", "num"], ["headroom_ms", "headroom ms", "num"], ["shapes", "signature"]],
   ops: [["ops", "op #", "num"], ["name", "kernel"], ["device", "dev"], ["total_ms", "ms/iter", "num"], ["pct", "% e2e", "num"], ["mean_us", "mean µs", "num"],
         ["min_us", "min µs", "num"], ["max_us", "max µs", "num"], ["shapes", "signature"]],
 };

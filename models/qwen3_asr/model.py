@@ -191,12 +191,26 @@ def _consts(sd: dict, device: str):
 
     def c(key):
         if key not in cache:
-            cache[key] = lk.from_numpy(sd[key], device=device) if device != "cpu" else lk.from_numpy(sd[key])
+            arr = sd[key]
+            if device == "cpu":
+                cache[key] = lk.from_numpy(arr)
+            else:
+                # one GPU copy per weight array, shared by every graph built over it (I4.49, 2026-11-13: each graph
+                # copied all ~3 GB again). Cached on the array itself (np.memmap takes attributes; plain ndarrays don't
+                # and keep a per-graph copy), so it lives exactly as long as the caller's weights.
+                t = getattr(arr, "_lk_dev_tensor", None)
+                if t is None:
+                    t = lk.from_numpy(arr, device=device)
+                    try:
+                        arr._lk_dev_tensor = t
+                    except AttributeError:
+                        pass
+                cache[key] = t
         return cache[key]
     return c
 
 
-def build_encoder(sd: dict, device: str = "cpu", variant: str = "basic"):
+def build_encoder(sd: dict, device: str = "cpu", variant: str = "basic", options: dict | None = None):
     """features f32[n, 128, 100] (the 1 s mel chunks) + n_audio i64[1] (N_a) -> audio f16[N_a, 2048].
 
     The HF encoder in lokinfer ops: the conv front end chunk by chunk (audio_cnn), per-chunk positions + the first N_a
@@ -231,11 +245,13 @@ def build_encoder(sd: dict, device: str = "cpu", variant: str = "basic"):
         h = O.gelu_erf(O.gemm_bias(h, c("proj1.w"), c("proj1.b")))
         return to_cpu(O.gemm_bias(h, c("proj2.w"), c("proj2.b")))
 
-    return lk.compile(fn, input_types=[lk.TensorType(lk.f32, [n, 128, 100]), lk.TensorType(lk.i64, [1])])
+    return lk.compile(fn, input_types=[lk.TensorType(lk.f32, [n, 128, 100]), lk.TensorType(lk.i64, [1])],
+                      options=graph_options(options, "encoder"))
 
 
 def build_generate(sd: dict, device: str = "cpu", variant: str = "basic", debug_layers: bool = False,
-                   debug_norm: bool = False):
+                   debug_norm: bool = False, options: dict | None = None, nk: bool | None = None,
+                   lm_weights: str | None = None, rms_ss: bool = True, prune_last: bool = True):
     """Prefill chunks and decode steps of the LM, the KV cache being a caller-owned MUTABLE input:
     ids i64[T] (T <= 2048 new tokens), audio f16[A, 2048] (the rows the chunk's <|audio_pad|> ids take, in order; any
     1-row tensor when there are none), pos i64[1] (tokens already in the cache), kv f16[28, 2, P, 1024] (layers x K/V
@@ -249,6 +265,36 @@ def build_generate(sd: dict, device: str = "cpu", variant: str = "basic", debug_
     assert variant in VARIANTS and (variant != "opt" or device in OPT_DEVICES), f"{variant} not built on {device}"
     O, c = _ops(device), _consts(sd, device)
     to_dev, to_cpu = _io(device)
+    # LM weight format of the GPU's optimized graph: "nk" (f16 [N, K], HF Linear's layout: the GPU default since
+    # 2026-11-13, I4.48: with the K-split decode GEMVs (f16.gemv_nk = ks8x1) decode beats llama.cpp's f16 Metal by
+    # 2.7-6.3 % on the Mac; the [K, N] GEMVs lost 5-27 % per kernel to its kernel_mul_mv_f16_f32_4), "kn" (f16 [K, N],
+    # the CPU's format and the GPU default before), "w12" (lossless 12-bit LM
+    # weights: OPT-IN since 2026-11-13, user: "disable them for now and put them behind an option"; it was the default
+    # 2026-11-09..13 as the best E2E: decode C = 480 Mac −15 %, iPhone 33.3 -> 26.7 ms (−19.9 %); prefill +5–20 % Mac,
+    # +26–56 % iPhone (the unpack); e2e Mac 5 / 30 / 300 s −6.5 / −10 / −12.6 %, iPhone 5 / 30 s −17 / −20 %; LM
+    # weights 2.8 -> 2.0 GB), "nk", "w12u", "w12f" (docs/kernels/gemm.md). nk=True asks for "nk".
+    # Re-enable 12-bit: lm_weights="w12", or LOKINFER_QWEN_W12=1 in the environment (default "w12" when the planes are
+    # loaded, as before; docs/models/qwen3-asr.md "12-bit weights (opt-in)").
+    if lm_weights is None:
+        if nk:
+            lm_weights = "nk"
+        elif (device == "gpu" and variant == "opt" and "lm.0.qkv.w12.hi" in sd
+              and os.environ.get("LOKINFER_QWEN_W12", "0") == "1"):
+            lm_weights = "w12"
+        elif device == "gpu" and variant == "opt" and "lm.0.qkv.wt" in sd:
+            lm_weights = "nk"
+        else:
+            lm_weights = "kn"
+    assert lm_weights == "kn" or (device == "gpu" and variant == "opt"), "[N, K] / w12 LM weights: GPU opt only"
+    # The tied embedding / LM head table in w12 too when the LM is (the f16 table is then never captured: stored once;
+    # 2026-11-09: head 1.70 -> 1.26 ms per decode step on the Mac). "w12-f16head": w12 LM, f16 table (A/B runs).
+    f16head = lm_weights == "w12-f16head"
+    wfmt = "w12" if f16head else lm_weights
+    head_w12 = wfmt in ("w12", "w12u") and not f16head and "embed.w12.hi" in sd
+    # rms_ss (w12 only): each layer's residual GEMVs also leave the next rmsnorm's sum of squares, so a decode step
+    # runs no rmsnorm dispatch inside the LM (2026-11-11, I3.7; docs/kernels/gemm.md) when runtime f16.rms_ss = 1 / 2;
+    # the default 0 runs the plain kernels (no gain resolvable yet), so the graph is ready for a quiet-machine A/B
+    use_ss = rms_ss and wfmt == "w12"
     T, A, P = lk.Sym("T"), lk.Sym("A"), lk.Sym("P")
     W = LM_KVH * LM_HD
 
@@ -261,14 +307,36 @@ def build_generate(sd: dict, device: str = "cpu", variant: str = "basic", debug_
         return to_cpu(O.add(g.view(_as_value(g, x), lk.TensorType(lk.f16, [1, LM_D]), (T - 1) * LM_D),
                             lk.from_numpy(np.zeros((1, LM_D), np.float16), **({} if device == "cpu" else {"device": "gpu"}))))
 
+    def tail_row(x):  # the last row of a [T, LM_D] GPU activation, as a view (no copy)
+        g = current_graph()
+        return g.view(_as_value(g, x), lk.TensorType(lk.f16, [1, LM_D]), (T - 1) * LM_D)
+
     def fn(ids, audio, pos, kv):
-        h = O.scatter_audio(O.embedding(ids, c("embed")), ids, to_dev(audio))
+        nxt = {}  # w12u: the unpacked weights of the next layer
+        emb = (O.embedding_w12_opt(ids, *[c(f"embed.w12.{pl}") for pl in W12_PLANES]) if head_w12
+               else O.embedding(ids, c("embed")))
+        h = O.scatter_audio(emb, ids, to_dev(audio))
         rows = []
+        ss = None  # rms_ss: the sum of squares of h, from the op that produced it (None: layer 0)
         for i in range(LM_LAYERS):
             p = f"lm.{i}."
             kc, vc = cache_view(kv, i, 0), cache_view(kv, i, 1)
             if variant == "opt":
-                h = _lm_layer_opt(O, c, i, h, pos, kc, vc)
+                if wfmt == "w12u":
+                    if i == 0:
+                        nxt["w"] = _w12_unpack_layer(O, c, h, 0)
+                    cur = nxt["w"]
+
+                    def prefetch(x, i=i):
+                        if i + 1 < LM_LAYERS:
+                            nxt["w"] = _w12_unpack_layer(O, c, x, i + 1)
+                    h = _lm_layer_opt(O, c, i, h, pos, kc, vc, wfmt=wfmt, unpacked=cur, prefetch=prefetch)
+                elif use_ss:
+                    h, ss = _lm_layer_opt(O, c, i, h, pos, kc, vc, wfmt=wfmt, ss=ss)
+                else:
+                    # last layer: only the last row past attention (not when tests read every row's hidden state)
+                    prune = prune_last and i == LM_LAYERS - 1 and not (debug_layers or debug_norm)
+                    h = _lm_layer_opt(O, c, i, h, pos, kc, vc, wfmt=wfmt, tail=tail_row if prune else None)
                 if debug_layers:
                     rows.append(last_row(h))
                 continue
@@ -280,14 +348,37 @@ def build_generate(sd: dict, device: str = "cpu", variant: str = "basic", debug_
             h = O.add(h, O.gemm(att, c(p + "o.w")))
             a = O.rmsnorm(h, c(p + "ln2.g"), RMS_EPS)
             h = O.add(h, O.gemm(O.silu_mul(O.gemm(a, c(p + "gate.w")), O.gemm(a, c(p + "up.w"))), c(p + "down.w")))
-        head = O.lm_head_last_opt if variant == "opt" else O.lm_head_last
         normed = O.rmsnorm(h, c("lm.norm.g"), RMS_EPS)
-        logits = to_cpu(head(normed, c("embed")))
+        if head_w12:
+            logits = to_cpu(O.lm_head_last_w12_opt(normed, *[c(f"embed.w12.{pl}") for pl in W12_PLANES]))
+        else:
+            head = O.lm_head_last_opt if variant == "opt" else O.lm_head_last
+            logits = to_cpu(head(normed, c("embed")))
         extra = [to_cpu(normed)] if debug_norm else []  # tests: every row's final hidden state (golden "lm_norm")
         return (logits, *extra, *rows) if (debug_layers or debug_norm) else logits
 
     return lk.compile(fn, input_types=[lk.TensorType(lk.i64, [T]), lk.TensorType(lk.f16, [A, LM_D]),
-                                       lk.TensorType(lk.i64, [1]), lk.MutableType(lk.f16, [LM_LAYERS, 2, P, W])])
+                                       lk.TensorType(lk.i64, [1]), lk.MutableType(lk.f16, [LM_LAYERS, 2, P, W])],
+                      options=graph_options(options, "generate"))
+
+
+def graph_options(options: dict | None, graph: str) -> dict | None:
+    """runtime_options.json may scope a setting to one graph with a "<graph>:" prefix ("encoder:f16.steel_big_min_rows"):
+    the graph's own scoped keys override the plain ones, other graphs' scoped keys are dropped (I4.56, 2026-11-14: the
+    encoder wants the 32x32 steel tile at every size, the LM prefill the 64x64 tile at 2048 rows)."""
+    if options is None:
+        return None
+    out = {k: v for k, v in options.items() if ":" not in k}
+    out.update({k.split(":", 1)[1]: v for k, v in options.items() if k.startswith(graph + ":")})
+    return out
+
+
+def runtime_options(target: str) -> dict:
+    """The tuned runtime settings of Qwen3-ASR for a target ("mac-gpu", "iphone-gpu", ...):
+    models/qwen3_asr/runtime_options.json (docs/runtime.md "Runtime options")."""
+    import lokinfer as lk
+
+    return lk.runtime_options("qwen3_asr", target)
 
 
 MAX_CAP = {"mac": 25_600, "iphone": 6_656}  # one 20 min pass on the Mac, one 5 min pass on the iPhone (the plan)
@@ -364,11 +455,103 @@ def fold_opt(out_dir: str = OPT_DIR, base: str = WEIGHTS_DIR) -> str:
     return out_dir
 
 
+NK_DIR = os.path.expanduser("~/.cache/lokinfer/qwen3asr/weights_f16_nk")
+
+
+def fold_nk(out_dir: str = NK_DIR, base: str = WEIGHTS_DIR) -> str:
+    """The LM's GPU weights in [N, K] (HF Linear's own layout: each output column's K values contiguous), written once
+    to disk like fold_opt: qkv.wt [4096, 2048], gateup.wt [gate ; up] [12288, 2048], o.wt [2048, 2048], down.wt
+    [2048, 6144] per layer (the *_nk_opt GPU ops: decode GEMVs stream contiguous rows; docs/kernels/gemm.md)."""
+    if os.path.exists(os.path.join(out_dir, "DONE")):
+        return out_dir
+    sd = load_weights(base)
+    os.makedirs(out_dir, exist_ok=True)
+
+    def save(name, a):
+        np.save(os.path.join(out_dir, name + ".npy"), np.ascontiguousarray(a, np.float16))
+
+    for i in range(LM_LAYERS):
+        p = f"lm.{i}."
+        save(p + "qkv.wt", np.concatenate([sd[p + "q.w"].T, sd[p + "k.w"].T, sd[p + "v.w"].T], axis=0))
+        save(p + "gateup.wt", np.concatenate([sd[p + "gate.w"].T, sd[p + "up.w"].T], axis=0))
+        save(p + "o.wt", sd[p + "o.w"].T)
+        save(p + "down.wt", sd[p + "down.w"].T)
+    open(os.path.join(out_dir, "DONE"), "w").close()
+    return out_dir
+
+
+W12_DIR = os.path.expanduser("~/.cache/lokinfer/qwen3asr/weights_w12")
+W12_PLANES = ("hi", "lo", "rowptr", "cols", "delta")
+
+
+def fold_w12(out_dir: str = W12_DIR) -> str:
+    """The LM's [N, K] weights as lossless 12-bit planes (lokinfer.w12_pack: hi / lo planes + an exact correction
+    list), written once: lm.<i>.<name>.w12.<plane>.npy. Raises if a weight doesn't fit (|w| >= 2)."""
+    if os.path.exists(os.path.join(out_dir, "DONE")):
+        _fold_w12_embed(out_dir)
+        return out_dir
+    import lokinfer as lk
+
+    fold_nk()
+    os.makedirs(out_dir, exist_ok=True)
+    total = 0
+    for i in range(LM_LAYERS):
+        for name in ("qkv", "gateup", "o", "down"):
+            w = np.load(os.path.join(NK_DIR, f"lm.{i}.{name}.wt.npy"), mmap_mode="r")
+            p = lk.w12_pack(np.asarray(w))
+            total += p["exceptions"]
+            for plane in W12_PLANES:
+                np.save(os.path.join(out_dir, f"lm.{i}.{name}.w12.{plane}.npy"), p[plane])
+    with open(os.path.join(out_dir, "DONE"), "w") as f:
+        f.write(f"exceptions {total}\n")
+    _fold_w12_embed(out_dir)
+    return out_dir
+
+
+def _fold_w12_embed(out_dir: str, rows_per_chunk: int = 8192) -> None:
+    """The tied embedding / LM head table [151936, 2048] as w12 planes (embed.w12.<plane>.npy; 2026-11-09: 23 % of a
+    decode step's bytes in f16), packed in row chunks (w12_pack's temporaries are several times its input)."""
+    if os.path.exists(os.path.join(out_dir, "embed.w12.delta.npy")):
+        return
+    import lokinfer as lk
+
+    table = load_weights()["embed"]
+    n, k = table.shape
+    hi = np.empty((n, k), np.uint8)
+    lo = np.empty((n, k // 2), np.uint8)
+    rowptr = np.zeros(n + 1, np.int32)
+    cols, delta = [], []
+    for r0 in range(0, n, rows_per_chunk):
+        p = lk.w12_pack(np.asarray(table[r0:r0 + rows_per_chunk]))
+        r1 = r0 + p["hi"].shape[0]
+        hi[r0:r1], lo[r0:r1] = p["hi"], p["lo"]
+        rowptr[r0 + 1:r1 + 1] = rowptr[r0] + p["rowptr"][1:]
+        if p["exceptions"]:
+            cols.append(p["cols"])
+            delta.append(p["delta"])
+    cols_a = np.concatenate(cols) if cols else np.zeros(1, np.int16)  # the ops need E >= 1 (see w12_pack)
+    delta_a = np.concatenate(delta) if delta else np.zeros(1, np.float16)
+    for name, a in (("hi", hi), ("lo", lo), ("rowptr", rowptr), ("cols", cols_a), ("delta", delta_a)):
+        np.save(os.path.join(out_dir, f"embed.w12.{name}.tmp.npy"), a)
+    for name in ("hi", "lo", "rowptr", "cols", "delta"):  # delta last: its presence marks a complete fold
+        os.replace(os.path.join(out_dir, f"embed.w12.{name}.tmp.npy"), os.path.join(out_dir, f"embed.w12.{name}.npy"))
+
+
+def load_weights_w12() -> dict[str, np.ndarray]:
+    """Same as load_weights_opt() (which includes the 12-bit planes since 2026-11-09)."""
+    return load_weights_opt()
+
+
 def load_weights_opt() -> dict[str, np.ndarray]:
-    """The base folded weights + the concatenated ones (both memory-mapped)."""
+    """The base folded weights + the concatenated ones + the LM's [N, K] GPU weights + their lossless 12-bit planes
+    (all memory-mapped: a graph only touches the ones it uses)."""
     sd = load_weights()
     fold_opt()
-    sd.update({f[:-4]: np.load(os.path.join(OPT_DIR, f), mmap_mode="r") for f in os.listdir(OPT_DIR) if f.endswith(".npy")})
+    fold_nk()
+    fold_w12()
+    for d in (OPT_DIR, NK_DIR, W12_DIR):
+        sd.update({f[:-4]: np.load(os.path.join(d, f), mmap_mode="r") for f in os.listdir(d)
+                   if f.endswith(".npy") and not f.endswith(".tmp.npy")})
     return sd
 
 
@@ -390,12 +573,65 @@ def _encoder_opt(O, c, features, A):
     return O.gemm_bias_opt(h, c("proj2.w"), c("proj2.b"))
 
 
-def _lm_layer_opt(O, c, i, h, pos, kc, vc):
+def _w12_unpack_layer(O, c, x, i):
+    """The f16 [N, K] weights of LM layer i from its 12-bit planes ("w12u"; nothing is written for a decode step)."""
+    return {name: O.w12_unpack_opt(x, *[c(f"lm.{i}.{name}.w12.{pl}") for pl in W12_PLANES])
+            for name in ("qkv", "o", "gateup", "down")}
+
+
+def _lm_layer_opt(O, c, i, h, pos, kc, vc, wfmt: str = "kn", unpacked=None, prefetch=None, ss=False, tail=None):
+    """wfmt: "kn" ([K, N] weights), "nk" (the GPU's [N, K] weights and *_nk_opt ops: decode GEMVs on contiguous rows),
+    "w12" (lossless 12-bit planes only; prefill unpacks them inside each op), "w12f" (planes for decode + an f16 [N, K]
+    copy for prefill: duplicates the weights, tests only) or "w12u" (planes only; prefill's f16 weights unpacked one
+    layer ahead into transient buffers, overlapping the gate|up GEMM; 2026-11-09, phase 2 P7 / P15).
+    ss (w12 only; False = off): the sum of squares of h from the op that produced it (None for the first layer: a
+    plain rmsnorm); the residual GEMVs then return theirs and the layer returns (h, ss) (I3.7).
+    tail (the last layer only): a function returning the last row of a [T, D] activation (a view); after attention
+    only that row goes through o / the MLP (llama.cpp's qwen3 graph does the same: only the last row's logits are
+    used; I4.48, 2026-11-13: 3 % of a prefill chunk's GEMM FLOPs)."""
     p = f"lm.{i}."
-    # rmsnorm fused into the next GEMM (one dispatch per decode step on the GPU; ws = workspace, unused)
-    qkv, _ = O.rmsnorm_gemm_opt(h, c(p + "ln1.g"), c(p + "qkv.w"), RMS_EPS)
-    q = O.qknorm_rope_kv_opt(qkv, c(p + "qn.g"), c(p + "kn.g"), pos, kc, vc, RMS_EPS, ROPE_THETA)
-    att = O.attention_gqa_opt(q, kc, vc, pos, q_heads=LM_QH, kv_heads=LM_KVH)
-    h = O.gemm_add_opt(att, c(p + "o.w"), h)
-    mlp, _ = O.rmsnorm_gemm_swiglu_opt(h, c(p + "ln2.g"), c(p + "gateup.w"), RMS_EPS)
-    return O.gemm_add_opt(mlp, c(p + "down.w"), h)
+    sfx, wt = {"kn": ("", ".w"), "nk": ("_nk", ".wt"), "w12": ("_w12", ".wt"), "w12f": ("_w12f", ".wt"),
+               "w12u": ("_w12f", ".wt")}[wfmt]
+
+    def wargs(name):  # the weight operand(s) of a GEMM op
+        if wfmt in ("kn", "nk"):
+            return [c(p + name + wt)]
+        planes = [c(f"{p}{name}.w12.{pl}") for pl in W12_PLANES]
+        if wfmt == "w12":
+            return planes  # the planes only: no f16 copy (prefill unpacks)
+        if wfmt == "w12f":
+            return [c(p + name + wt)] + planes  # decode on the planes, prefill on the f16 [N, K] weights
+        if wfmt == "w12u":
+            return [unpacked[name]] + planes  # prefill on the weights unpacked one layer ahead (no f16 copy)
+        return [c(p + name + wt)]
+
+    def gemm_add(x, name, res):
+        return getattr(O, "gemm_add" + sfx + "_opt")(x, *wargs(name), res)
+
+    # rmsnorm fused into the next GEMM (one dispatch per decode step on the GPU); the [N, K] / w12 ops return y only
+    # (their workspace is a scratch buffer), the [K, N] ones (y, ws)
+    def rms_gemm(kind, x, g, name):
+        r = getattr(O, kind + sfx + "_opt")(x, g, *wargs(name), RMS_EPS)
+        return r if wfmt != "kn" else r[0]
+    if ss is not False:  # rms_ss: the sums of squares travel with h
+        assert wfmt == "w12"
+        qkv = (O.rmsnorm_gemm_w12_ss_opt(h, ss, c(p + "ln1.g"), *wargs("qkv"), RMS_EPS) if ss is not None
+               else rms_gemm("rmsnorm_gemm", h, c(p + "ln1.g"), "qkv"))
+        q = O.qknorm_rope_kv_opt(qkv, c(p + "qn.g"), c(p + "kn.g"), pos, kc, vc, RMS_EPS, ROPE_THETA)
+        att = O.attention_gqa_opt(q, kc, vc, pos, q_heads=LM_QH, kv_heads=LM_KVH)
+        h, s2 = O.gemm_add_w12_ss_opt(att, *wargs("o"), h)
+        mlp = O.rmsnorm_gemm_swiglu_w12_ss_opt(h, s2, c(p + "ln2.g"), *wargs("gateup"), RMS_EPS)
+        return O.gemm_add_w12_ss_opt(mlp, *wargs("down"), h)
+    qkv = rms_gemm("rmsnorm_gemm", h, c(p + "ln1.g"), "qkv")
+    # one op (I4.48): at T = 1 the QK-norm, RoPE and KV write run in the decode attention prologue (f16.attn_fuse_qkr)
+    att = O.attention_qkv_opt(qkv, c(p + "qn.g"), c(p + "kn.g"), pos, kc, vc, RMS_EPS, ROPE_THETA,
+                              q_heads=LM_QH, kv_heads=LM_KVH)
+    if tail is not None:
+        att, h = tail(att), tail(h)
+    h = gemm_add(att, "o", h)
+    mlp = rms_gemm("rmsnorm_gemm_swiglu", h, c(p + "ln2.g"), "gateup")
+    if prefetch is not None:
+        # w12u: the next layer's unpack right after the gate|up GEMM: independent of it, so no barrier between them and
+        # the memory-bound unpack overlaps the compute-bound GEMM (Metal barriers wait for every earlier dispatch)
+        prefetch(h)
+    return gemm_add(mlp, "down", h)

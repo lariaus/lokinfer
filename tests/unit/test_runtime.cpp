@@ -1,6 +1,7 @@
 // End-to-end C++ tests: text IR -> pipeline -> Executable -> run, checked
 // against straightforward references.
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cmath>
@@ -11,6 +12,7 @@
 #include "lokinfer/ir/text.h"
 #include "lokinfer/ir/verify.h"
 #include "lokinfer/runtime/runtime.h"
+#include "lokinfer/runtime/tune_rule.h"
 #include "../../src/runtime/gpu_internal.h"
 
 using namespace lk;
@@ -418,8 +420,10 @@ std::string chainsGraph(int steps, int64_t n) {
 
 TEST_CASE("gpu replay: same results as direct encode, inputs and outputs moving between calls", "[e2e][gpu][replay]") {
   const int64_t n = 65536;
+  const int mode = GENERATE(1, 2);  // 2: every call executes a fresh private copy of the ICB
+  INFO("gpu.replay=" << mode);
   auto direct = compileWith(chainsGraph(24, n), RuntimeOptions{true, 0});
-  auto replay = compileWith(chainsGraph(24, n), RuntimeOptions{true, 1});
+  auto replay = compileWith(chainsGraph(24, n), RuntimeOptions{true, mode});
   REQUIRE(direct->gpuStrategy() == "direct");
   REQUIRE(replay->gpuStrategy() == "replay (records on the next call)");
   std::vector<OwnedTensor> keep;  // keep some outputs alive so the pool hands out different storage
@@ -577,4 +581,98 @@ TEST_CASE("gpu: several segments in flight keep cross-segment dependencies", "[e
     }
   }
   (*gpu)->setMaxSegments(before);
+}
+
+TEST_CASE("runtime options: env > settings > default, unknown keys rejected", "[runtime][options]") {
+  RuntimeOptions o;
+  CHECK(o.getInt("gpu.early_commit", 2) == 2);  // default
+  o.settings["gpu.early_commit"] = "5";
+  CHECK(o.getInt("gpu.early_commit", 2) == 5);
+  ::setenv("LOKINFER_GPU_EARLY_COMMIT", "7", 1);
+  CHECK(o.getInt("gpu.early_commit", 2) == 7);  // the env var wins (one-off A/B runs)
+  ::setenv("LOKINFER_GPU_EARLY_COMMIT", "", 1);
+  CHECK(o.getInt("gpu.early_commit", 2) == 5);  // empty = unset
+  ::unsetenv("LOKINFER_GPU_EARLY_COMMIT");
+  o.settings["gpu.early_commit"] = "x";
+  CHECK(o.getInt("gpu.early_commit", 2) == 2);  // not a number -> default
+  o.gpuReplay = 1;
+  CHECK(o.getInt("gpu.replay", -1) == 1);  // the legacy field maps to its key
+  CHECK(validateRuntimeOptions(o).isOk());
+  o.settings["gpu.no_such_thing"] = "1";
+  Status s = validateRuntimeOptions(o);
+  REQUIRE(!s.isOk());
+  CHECK(s.message().find("gpu.no_such_thing") != std::string::npos);
+  CHECK(s.message().find("gpu.early_commit") != std::string::npos);  // lists the known keys
+
+  auto m = parseModel("model {\n init {\n return\n }\n exec(%a: tensor<f32[4]>, %b: tensor<f32[4]>) {\n"
+                      " %o = kernel \"add_f32_cpu\"(%a, %b) : tensor<f32[4]>\n return %o\n }\n}\n");
+  INFO(m.status().message());
+  REQUIRE(m.isOk());
+  std::shared_ptr<Model> model(m.take());
+  REQUIRE(runPasses(*model, defaultPipeline()).isOk());
+  auto e = Executable::create(model, {}, o);
+  REQUIRE(!e.isOk());
+  CHECK(e.status().message().find("unknown runtime setting") != std::string::npos);
+}
+
+TEST_CASE("gpu: a threadgroup over the pipeline's maximum fails instead of running silently", "[runtime][gpu]") {
+  auto gpu = GpuContext::shared();
+  REQUIRE(gpu.isOk());
+  GpuContext& g = **gpu;
+  MTL::ComputePipelineState* pso = g.pipeline("lk_runtime_sentinel");
+  REQUIRE(pso != nullptr);
+  g.takeGpuError();  // start clean
+  g.beginDispatch();
+  g.dispatchThreadgroups(pso, 1, 1, 1, 2048, 1, 1);  // > 1024: never valid on Apple GPUs
+  g.commitAndWait();
+  const std::string err = g.takeGpuError();
+  CHECK(err.find("threads per threadgroup exceeds") != std::string::npos);
+  CHECK(err.find("lk_runtime_sentinel") != std::string::npos);
+  CHECK(g.takeGpuError().empty());  // taken once
+}
+
+TEST_CASE("tune rules: piecewise settings", "[runtime][tune]") {
+  auto c = parseTuneRule("unpack");
+  REQUIRE(c.isOk());
+  CHECK(c->constant());
+  CHECK(c->pick(5) == "unpack");
+  auto r = parseTuneRule(" rows<=32:direct; rows <= 112 : tensor ; *:unpack ");
+  REQUIRE(r.isOk());
+  CHECK(r->var == "rows");
+  CHECK(r->pick(1) == "direct");
+  CHECK(r->pick(32) == "direct");
+  CHECK(r->pick(33) == "tensor");
+  CHECK(r->pick(112) == "tensor");
+  CHECK(r->pick(113) == "unpack");
+  CHECK(r->pick(100000) == "unpack");
+  CHECK(!parseTuneRule("rows<=32:a").isOk());                      // no fallback
+  CHECK(!parseTuneRule("rows<=64:a; rows<=32:b; *:c").isOk());     // not ascending
+  CHECK(!parseTuneRule("rows<=32:a; n<=64:b; *:c").isOk());        // two variables
+  CHECK(!parseTuneRule("*:a; rows<=32:b").isOk());                 // fallback not last
+  CHECK(!parseTuneRule("rows<=x:a; *:b").isOk());                  // bad bound
+  CHECK(!parseTuneRule("").isOk());
+}
+
+TEST_CASE("runtime options from the model file: this device's entries under the caller's", "[runtime][options]") {
+  auto m = parseModel(addGraph("cpu", "16"));
+  REQUIRE(m.isOk());
+  std::shared_ptr<Model> model(m.take());
+  REQUIRE(runPasses(*model, defaultPipeline()).isOk());
+  const std::string here = runtimeDeviceKey(false), other = here == "mac-cpu" ? "iphone-cpu" : "mac-cpu";
+  model->metadata = {{"runtime_options." + here + ".gpu.early_commit", "7"},
+                     {"runtime_options." + other + ".gpu.commit_growth", "3"},
+                     {"unrelated", "x"}};
+  RuntimeOptions none;
+  auto e = Executable::create(model, {}, none);
+  REQUIRE(e.isOk());
+  CHECK((*e)->setting("gpu.early_commit") == "7");
+  CHECK((*e)->setting("gpu.commit_growth").empty());
+  RuntimeOptions caller;
+  caller.settings["gpu.early_commit"] = "2";
+  CHECK((*Executable::create(model, {}, caller))->setting("gpu.early_commit") == "2");
+  RuntimeOptions off;
+  off.modelSettings = false;
+  CHECK((*Executable::create(model, {}, off))->setting("gpu.early_commit").empty());
+  model->metadata = {{"runtime_options." + here + ".no.such", "1"}};
+  CHECK_FALSE(Executable::create(model, {}, none).isOk());  // unknown keys are refused like the caller's
 }

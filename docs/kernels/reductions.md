@@ -172,3 +172,9 @@ Not measured: GB/s of `lk_stats_lc_tg`, the CPU stats / combine kernels in isola
 - Durations: the near-.5 rounding kernel test remains a known weak spot ([todo.md:60](../todo.md)).
 - [research-models.md §2](../impl-notes/research-models.md) (planned there, not built): global avgpool + FC as one kernel or as the last conv's epilogue,
   maxpool fused into the ResNet-18 stem.
+
+### f16 GPU norms (Qwen3-ASR) [2026-11-10 notes]
+`layernorm_f16_gpu` picks `lk_f16_layernorm_v4` (the row in registers, 8-byte accesses; cols % 4 == 0, cols <= 4096,
+8-byte aligned) else the strided `lk_f16_layernorm`: encoder 0.863 -> 0.468 ms (89 -> 165 GB/s). The same change to
+`lk_f16_rmsnorm` was reverted: its summation order must match the fused [K, N] rmsnorm GEMV's, which the tests hold
+bit-identical to rmsnorm + GEMM (tests/kernels/test_f16_rms_gemm.py).

@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import math
 import sys
+import os
 import time
 from pathlib import Path
 
@@ -66,6 +67,8 @@ def timed(dev, mid, inputs):
     warm = 1 if slow else int(min(5000, max(2, math.ceil(1000 / est))))
     iters = 3 if slow else int(min(5000, max(7, min(30, math.ceil(2000 / est)))))
     _, _, times = dev.run2(mid, inputs, return_outputs=False, warmup=warm, iters=iters)
+    if os.environ.get("LOKINFER_BENCH_DIST"):  # per-call times (diagnosing case-to-case variance)
+        print("      calls ms: " + " ".join(f"{x:.1f}" for x in times), flush=True)
     return med(times), len(times)
 
 
@@ -96,6 +99,8 @@ def main():
     ap.add_argument("--device", nargs="+", default=["gpu", "cpu"], choices=["gpu", "cpu"])
     ap.add_argument("--case", nargs="+", default=CASES)
     ap.add_argument("--record", action="store_true")
+    ap.add_argument("--lm-weights", choices=["kn", "nk", "w12", "w12u", "w12-f16head"], default=None,
+                    help="GPU LM weight format (default: the model's, nk on the GPU since 2026-11-13; w12 is opt-in); A/B runs only, never with --record")
     ap.add_argument("--variant", default="opt", choices=["opt", "basic"],
                     help="opt (default) or the basic oracle kernels (timing only; long clips can exceed the iOS GPU "
                          "time limit with basic's single-dispatch attention)")
@@ -108,6 +113,9 @@ def main():
                          "under memory pressure (gpu: a residency set of its own; lock: mlock; on iOS both count the "
                          "3.8 GB in the app's footprint). auto (default) = gpu for the CPU graphs (no speed cost, "
                          "A/B 2026-11-07), none for the GPU graphs (Metal keeps them resident while they run)")
+    ap.add_argument("--set", nargs="*", default=[], metavar="KEY=VALUE",
+                    help="runtime settings on top of models/qwen3_asr/runtime_options.json (A/B runs, never with "
+                         "--record), e.g. --set f16.gemv_nk=ks8x1 f16.rms_gemv_fused=2")
     ap.add_argument("--quick", action="store_true",
                     help="A/B during development: 1 warm-up + 5 runs (3 when a call takes > 10 s), e2e one pass; "
                          "never recorded")
@@ -115,6 +123,7 @@ def main():
     global QUICK
     QUICK = a.quick
     assert not (a.quick and a.record), "--quick numbers are never recorded"
+    assert not (a.set and a.record), "--set runs are A/Bs: never recorded"
     bad = [c for c in a.case if c not in CASES]
     assert not bad, f"not an iPhone case: {bad} (cases: {CASES})"
     udid = localconfig.require("iphone_udid")
@@ -127,8 +136,12 @@ def main():
     clips: dict[str, Clip] = {}
     for d in a.device:
         t0 = time.time()
-        mid_e = dev.load(M.build_encoder(sd, d, variant=a.variant))
-        mid_g = dev.load(M.build_generate(sd, d, variant=a.variant))
+        opts = M.runtime_options(f"iphone-{d}")  # tuned settings (models/qwen3_asr/runtime_options.json)
+        if a.set:
+            opts = {**(opts or {}), **dict(kv.split("=", 1) for kv in a.set)}
+        mid_e = dev.load(M.build_encoder(sd, d, variant=a.variant, options=opts))
+        lw = a.lm_weights if (d == "gpu" and a.variant == "opt") else None
+        mid_g = dev.load(M.build_generate(sd, d, variant=a.variant, options=opts, lm_weights=lw))
         pin = ("gpu" if d == "cpu" else "none") if a.pin == "auto" else a.pin
         if pin != "none" and dev.supports("pin_model"):
             for mid in (mid_e, mid_g):
@@ -144,6 +157,8 @@ def main():
                 clips[name] = Clip(name)
             c = clips[name]
             th, waited = cool_down(dev, a.cool_to, a.cool_max_wait)
+            if float(os.environ.get("LOKINFER_BENCH_COOL_S", "0") or 0) > 0:  # a fixed idle on top (A/B protocol)
+                time.sleep(float(os.environ["LOKINFER_BENCH_COOL_S"]))
             if waited > 1:
                 print(f"   (cooled {waited:.0f} s -> {th})", flush=True)
             state = dev.state()
@@ -179,16 +194,28 @@ def main():
                                                            np.array([s], np.int64), kv])
                             total += sum(t) * 1e-6
                         toks, pos = [], len(c.ids)
-                        while True:
-                            tok = int(np.argmax(lg))
-                            toks.append(tok)
-                            if tok in M.EOS or len(toks) >= c.max_new:
-                                break
-                            (lg,), _, t = dev.run2(mid_g, [np.array([tok], np.int64), dummy, np.array([pos], np.int64), kv])
-                            total += sum(t) * 1e-6
-                            pos += 1
+                        if dev.supports("greedy"):
+                            # the loop on the device, steps back to back + the CPU argmax there (as the llama.cpp /
+                            # MLX harnesses run it; I4.50: per-step RPCs left the GPU idle, +4 ms per step)
+                            toks, ms_loop = dev.greedy(mid_g, kv, int(np.argmax(lg)), pos, c.max_new, M.LM_D, M.EOS)
+                            total += ms_loop
+                        else:
+                            while True:
+                                tok = int(np.argmax(lg))
+                                toks.append(tok)
+                                if tok in M.EOS or len(toks) >= c.max_new:
+                                    break
+                                (lg,), _, t = dev.run2(mid_g, [np.array([tok], np.int64), dummy, np.array([pos], np.int64),
+                                                               kv])
+                                total += sum(t) * 1e-6
+                                pos += 1
                         totals.append(total)
                         match = toks == c.tokens
+                        if not match:  # where, for the near-tie rule (docs/correctness-testing.md)
+                            first = next((i for i, (x, y) in enumerate(zip(toks, c.tokens)) if x != y),
+                                         min(len(toks), len(c.tokens)))
+                            match = f"False (first difference at generated token {first}: {toks[first:first + 3]} vs " \
+                                    f"golden {c.tokens[first:first + 3]}; {len(toks)} vs {len(c.tokens)} tokens)"
                     ms, runs = sorted(totals)[len(totals) // 2], len(totals)
             finally:
                 dev.free_tensor(kv)

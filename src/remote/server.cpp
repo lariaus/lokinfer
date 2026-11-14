@@ -16,10 +16,12 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <csignal>
 #include <span>
 #include <cstdio>
 #include <cstdlib>
@@ -53,6 +55,8 @@ struct Header {
 static_assert(sizeof(Header) == 24);
 
 constexpr uint64_t kMaxPayload = uint64_t(1) << 31;  // 2 GiB per frame
+constexpr uint64_t kStreamMin = uint64_t(16) << 20;    // PUT_BLOB / WRITE_TENSOR above this stream to their destination
+constexpr uint64_t kStreamChunk = uint64_t(4) << 20;
 
 bool readAll(int fd, void* p, size_t n) {
   auto* c = static_cast<char*>(p);
@@ -274,6 +278,24 @@ class Session {
       if (!readAll(fd, &h, sizeof h)) return true;  // client gone
       if (h.magic != kMagic || h.version != kVersion) return true;
       if (h.payloadLen > kMaxPayload) return true;  // drop the client, never allocate attacker-sized buffers
+      // Big uploads go straight to their destination (2026-11-10: buffering a 512 MiB WRITE_TENSOR raised LokiHost's
+      // footprint ~1 GB transiently): PUT_BLOB streams into the file (hashed as it goes), WRITE_TENSOR into the tensor.
+      if (h.payloadLen > kStreamMin &&
+          (static_cast<MsgType>(h.type) == MsgType::PutBlob || static_cast<MsgType>(h.type) == MsgType::WriteTensor)) {
+        Out out;
+        bool alive = true;
+        Status s = static_cast<MsgType>(h.type) == MsgType::PutBlob ? streamBlob(fd, h.payloadLen, alive)
+                                                                    : streamTensor(fd, h.payloadLen, alive);
+        if (!alive) return true;  // client gone mid-payload
+        Header r{kMagic, kVersion, h.type, h.requestId, 0, 0};
+        if (!s) {
+          r.flags = 1;
+          out.b.assign(s.message().begin(), s.message().end());
+        }
+        r.payloadLen = out.b.size();
+        if (!writeAll(fd, &r, sizeof r) || !writeAll(fd, out.b.data(), out.b.size())) return true;
+        continue;
+      }
       // Grow the buffer as bytes actually arrive (geometric, from 16 MiB): a header claiming 2 GiB followed by a
       // closed connection must not make the phone allocate 2 GiB up front.
       std::vector<uint8_t> payload;
@@ -309,7 +331,7 @@ class Session {
         // Advertise the optional messages (clients of older servers see no "features").
         if (size_t close = info.rfind('}'); close != std::string::npos) {
           bool empty = info.find_first_not_of(" \t\n{", info.find('{') + 1) == close;
-          info.insert(close, std::string(empty ? "" : ",") + "\"features\":[\"profile\",\"gpu_inspect\",\"memory\",\"run2\",\"device_tensors\",\"split_models\",\"blobs\",\"blobs_query\",\"free_model\",\"memory_pressure\",\"pin_model\"]");
+          info.insert(close, std::string(empty ? "" : ",") + "\"features\":[\"profile\",\"gpu_inspect\",\"memory\",\"run2\",\"device_tensors\",\"split_models\",\"blobs\",\"blobs_query\",\"free_model\",\"memory_pressure\",\"pin_model\",\"runtime_options\",\"entries\",\"cb_times\",\"greedy\"]");
         }
         out.bytes(info.data(), info.size());
         return Status::ok();
@@ -357,7 +379,9 @@ class Session {
           }
           head = 68 + 64 * size_t(n);
         }
-        if (payload.size() != head && payload.size() != head + 4 && payload.size() != head + 8)
+        // Optional tail: [i32 gpu_replay [u32 gpu_segments [u32 n, n x (u16 len, key, u16 len, value)]]] (the
+        // settings: feature "runtime_options"; docs/runtime.md "Runtime options").
+        if (payload.size() != head && payload.size() != head + 4 && payload.size() < head + 8)
           return Status::error("bad sha");
         std::string sha(payload.begin(), payload.begin() + 64);
         if (!validSha(sha)) return Status::error("bad sha");
@@ -368,7 +392,7 @@ class Session {
           if (replay < -1 || replay > 1) return Status::error("bad LOAD_MODEL gpu_replay");
           ro.gpuReplay = replay;
         }
-        if (payload.size() == head + 8) {
+        if (payload.size() >= head + 8) {
           const uint32_t segs = opt.get<uint32_t>();
           if (segs > 4) return Status::error("bad LOAD_MODEL gpu_segments");
           if (segs) {
@@ -376,6 +400,21 @@ class Session {
             if (!g) return g.status();
             (*g)->setMaxSegments(segs);
           }
+        }
+        if (payload.size() > head + 8) {
+          const uint32_t n = opt.get<uint32_t>();
+          if (n > 256) return Status::error("bad LOAD_MODEL settings");
+          auto str = [&]() {
+            const uint16_t len = opt.get<uint16_t>();
+            const uint8_t* b = opt.take(len);
+            return b ? std::string(reinterpret_cast<const char*>(b), len) : std::string();
+          };
+          for (uint32_t i = 0; i < n && opt.ok; ++i) {
+            std::string k = str();
+            std::string v = str();
+            ro.settings[k] = v;
+          }
+          if (!opt.ok || opt.p != opt.end) return Status::error("bad LOAD_MODEL settings");
         }
         auto m = split ? readModelSplit(blobPath(sha), constPaths) : readModelFile(blobPath(sha));
         if (!m) return m.status();
@@ -413,7 +452,56 @@ class Session {
       case MsgType::Blobs: return blobs(payload, out);
       case MsgType::FreeModel: return freeModel(payload);
       case MsgType::PinModel: return pinModel(in, out);
+      case MsgType::CbTimes: {
+        const uint8_t mode = in.get<uint8_t>();
+        if (!in.ok || in.p != in.end || mode > 1) return Status::error("bad CB_TIMES");
+        auto g = rt::GpuContext::shared();
+        if (!g) return g.status();
+        if (mode == 1) {
+          (*g)->takeCommandBufferTimes();
+          (*g)->setRecordCommandBufferTimes(true);
+          cbWindows_.clear();
+          cbRecording_ = true;
+          cbCounts0_ = {(*g)->commits(), (*g)->residencyCommits(), (*g)->dispatchCount(), (*g)->barrierCount()};
+          return Status::ok();
+        }
+        (*g)->commitAndWait();
+        const auto cbs = (*g)->takeCommandBufferTimes();
+        (*g)->setRecordCommandBufferTimes(false);
+        cbRecording_ = false;
+        const uint64_t c1[4] = {(*g)->commits(), (*g)->residencyCommits(), (*g)->dispatchCount(), (*g)->barrierCount()};
+        auto pairs = [](const std::vector<std::pair<double, double>>& v) {
+          std::string j = "[";
+          char b[64];
+          for (size_t i = 0; i < v.size(); ++i) {
+            std::snprintf(b, sizeof b, "%s[%.9f,%.9f]", i ? "," : "", v[i].first, v[i].second);
+            j += b;
+          }
+          return j + "]";
+        };
+        std::string j = "{\"windows\":" + pairs(cbWindows_) + ",\"cbs\":" + pairs(cbs) + ",\"counts\":[";
+        for (int i = 0; i < 4; ++i) j += (i ? "," : "") + std::to_string(c1[i] - cbCounts0_[i]);
+        j += "]}";
+        out.bytes(j.data(), j.size());
+        return Status::ok();
+      }
+      case MsgType::Entry: {
+        const uint32_t id = in.get<uint32_t>();
+        const uint16_t len = in.get<uint16_t>();
+        const uint8_t* nb = in.take(len);
+        if (!in.ok || !nb || in.p != in.end) return Status::error("bad ENTRY");
+        auto it = models_.find(id);
+        if (it == models_.end()) return Status::error("unknown model id");
+        const std::string name(reinterpret_cast<const char*>(nb), len);
+        rt::Executable* x = it->second->entry(name);
+        if (!x) return Status::error("model " + std::to_string(id) + " has no entry point '" + name + "'");
+        const uint32_t eid = nextId_++;
+        models_[eid] = std::shared_ptr<rt::Executable>(it->second, x);  // aliasing: keeps the model alive
+        out.put<uint32_t>(eid);
+        return Status::ok();
+      }
       case MsgType::Run2: return run2(in, out);
+      case MsgType::Greedy: return greedy(in, out);
       case MsgType::AllocTensor: return allocTensor(in, out);
       case MsgType::WriteTensor: return writeTensor(in);
       case MsgType::ReadTensor: return readTensor(in, out);
@@ -516,10 +604,12 @@ class Session {
       v.data = mem;
     }
     for (uint32_t r = 0; r < warmup + std::max<uint32_t>(iters, 1); ++r) {
+      const double h0 = cbRecording_ && r >= warmup ? rt::GpuContext::hostTime() : 0.0;
       auto t0 = std::chrono::steady_clock::now();
       LK_RETURN_IF_ERROR(e.run(views, outs));
       auto t1 = std::chrono::steady_clock::now();
       if (r >= warmup) times.push_back(std::chrono::duration<double, std::nano>(t1 - t0).count());
+      if (cbRecording_ && r >= warmup) cbWindows_.emplace_back(h0, rt::GpuContext::hostTime());
     }
     return Status::ok();
   }
@@ -555,6 +645,48 @@ class Session {
     for (const rt::OwnedTensor& t : outs) putTensor(out, t);
     out.put<uint32_t>(static_cast<uint32_t>(times.size()));
     for (double t : times) out.put<double>(t);
+    return Status::ok();
+  }
+
+  // ---- GREEDY: the e2e decode loop on the device (server.h)
+  Status greedy(In& in, Out& out) {
+    const uint32_t id = in.get<uint32_t>(), kvh = in.get<uint32_t>();
+    int64_t tok = in.get<int64_t>(), pos = in.get<int64_t>();
+    const uint32_t maxNew = in.get<uint32_t>(), d = in.get<uint32_t>(), ne = in.get<uint32_t>();
+    if (!in.ok || ne > 64 || maxNew > 100000 || d == 0 || d > 65536) return Status::error("bad GREEDY");
+    std::vector<int64_t> eos(ne);
+    for (auto& e : eos) e = in.get<int64_t>();
+    if (!in.ok) return Status::error("truncated GREEDY");
+    auto it = models_.find(id);
+    if (it == models_.end()) return Status::error("unknown model id");
+    auto dt = tensors_.find(kvh);
+    if (dt == tensors_.end()) return Status::error("unknown device tensor " + std::to_string(kvh));
+    std::vector<uint16_t> dummy(d, 0);  // the audio rows input (no audio in a decode step): f16 zeros [1, D]
+    std::vector<int64_t> toks{tok};
+    std::vector<rt::OwnedTensor> outs;
+    std::vector<double> times;
+    const auto t0 = std::chrono::steady_clock::now();
+    while (std::find(eos.begin(), eos.end(), tok) == eos.end() && toks.size() < maxNew) {
+      int64_t ids[1] = {tok}, ps[1] = {pos};
+      std::vector<rt::TensorView> views{
+          rt::TensorView{ids, DType::I64, {1}}, rt::TensorView{dummy.data(), DType::F16, {1, int64_t(d)}},
+          rt::TensorView{ps, DType::I64, {1}},
+          rt::TensorView{dt->second.mem.get(), dt->second.dtype, dt->second.shape, nullptr, 0, dt->second.mem}};
+      outs.clear();
+      times.clear();
+      LK_RETURN_IF_ERROR(runCalls(*it->second, views, 0, 1, outs, times));
+      if (outs.empty() || outs[0].dtype != DType::F32) return Status::error("GREEDY: the model's first output must be f32 logits");
+      const float* lg = static_cast<const float*>(outs[0].data());
+      int64_t v = 1;
+      for (int64_t s : outs[0].shape) v *= s;
+      tok = std::max_element(lg, lg + v) - lg;
+      toks.push_back(tok);
+      ++pos;
+    }
+    const double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count();
+    out.put<uint32_t>(static_cast<uint32_t>(toks.size()));
+    for (int64_t t : toks) out.put<int64_t>(t);
+    out.put<double>(ns);
     return Status::ok();
   }
 
@@ -844,6 +976,82 @@ class Session {
     return &it->second;
   }
 
+  // Streaming helpers (payloads > kStreamMin): `left` bytes of the frame remain on fd. On an error after the header
+  // the rest is drained so the stream stays in sync; alive = false when the client went away.
+  bool drain(int fd, uint64_t left, bool& alive) {
+    std::vector<uint8_t> buf(std::min<uint64_t>(left, kStreamChunk));
+    while (left) {
+      const size_t n = static_cast<size_t>(std::min<uint64_t>(left, buf.size()));
+      if (!readAll(fd, buf.data(), n)) return alive = false;
+      left -= n;
+    }
+    return true;
+  }
+
+  // PUT_BLOB: sha256hex(64), then the bytes -> written to blobDir/<sha>.tmp while hashed, renamed when they match.
+  Status streamBlob(int fd, uint64_t len, bool& alive) {
+    char shaBuf[64];
+    if (len < 64 || !readAll(fd, shaBuf, 64)) return alive = false, Status::error("bad PUT_BLOB");
+    uint64_t left = len - 64;
+    const std::string sha(shaBuf, 64);
+    if (!validSha(sha)) return drain(fd, left, alive), Status::error("bad sha");
+    const std::string tmp = blobPath(sha) + ".tmp";
+    std::FILE* f = std::fopen(tmp.c_str(), "wb");
+    if (!f) return drain(fd, left, alive), Status::error("cannot write blob");
+    CC_SHA256_CTX ctx;
+    CC_SHA256_Init(&ctx);
+    std::vector<uint8_t> buf(std::min<uint64_t>(left, kStreamChunk));
+    bool ok = true;
+    while (left) {
+      const size_t n = static_cast<size_t>(std::min<uint64_t>(left, buf.size()));
+      if (!readAll(fd, buf.data(), n)) {
+        std::fclose(f);
+        std::remove(tmp.c_str());
+        alive = false;
+        return Status::error("client gone");
+      }
+      CC_SHA256_Update(&ctx, buf.data(), static_cast<CC_LONG>(n));
+      ok = ok && std::fwrite(buf.data(), 1, n, f) == n;
+      left -= n;
+    }
+    ok = (std::fclose(f) == 0) && ok;
+    unsigned char d[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256_Final(d, &ctx);
+    static const char* hex = "0123456789abcdef";
+    std::string got;
+    for (unsigned char c : d) got += hex[c >> 4], got += hex[c & 15];
+    if (got != sha) return std::remove(tmp.c_str()), Status::error("blob hash mismatch");
+    if (!ok || std::rename(tmp.c_str(), blobPath(sha).c_str()) != 0) return std::remove(tmp.c_str()), Status::error("cannot store blob");
+    return Status::ok();
+  }
+
+  // WRITE_TENSOR: u32 handle, u32 dtype, u32 ndim, i64 shape[ndim], u64 nbytes, bytes -> straight into the tensor.
+  Status streamTensor(int fd, uint64_t len, bool& alive) {
+    uint32_t hdr[3];
+    if (len < sizeof hdr || !readAll(fd, hdr, sizeof hdr)) return alive = false, Status::error("bad WRITE_TENSOR");
+    uint64_t left = len - sizeof hdr;
+    const uint32_t ndim = hdr[2];
+    if (ndim > 16 || left < 8ull * (ndim + 1)) return drain(fd, left, alive), Status::error("bad tensor header");
+    std::vector<int64_t> shape(ndim);
+    uint64_t nbytes = 0;
+    if ((ndim && !readAll(fd, shape.data(), 8 * ndim)) || !readAll(fd, &nbytes, 8)) return alive = false, Status::error("client gone");
+    left -= 8ull * (ndim + 1);
+    auto it = tensors_.find(hdr[0]);
+    if (it == tensors_.end()) return drain(fd, left, alive), Status::error("unknown device tensor " + std::to_string(hdr[0]));
+    DeviceTensor& t = it->second;
+    if (hdr[1] != static_cast<uint32_t>(t.dtype) || shape != t.shape)
+      return drain(fd, left, alive), Status::error("WRITE_TENSOR: dtype or shape differs from the device tensor's");
+    if (nbytes != t.bytes || left != nbytes)
+      return drain(fd, left, alive), Status::error("tensor byte count doesn't match its shape");
+    auto* dst = static_cast<uint8_t*>(t.mem.get());
+    for (uint64_t got = 0; got < nbytes;) {
+      const size_t n = static_cast<size_t>(std::min<uint64_t>(nbytes - got, kStreamChunk));
+      if (!readAll(fd, dst + got, n)) return alive = false, Status::error("client gone");
+      got += n;
+    }
+    return Status::ok();
+  }
+
   // u32 handle, tensor (same dtype and shape) -> copied in
   Status writeTensor(In& in) {
     auto t = deviceTensor(in, "WRITE_TENSOR");
@@ -1087,7 +1295,11 @@ class Session {
 
  private:
   const ServerOptions& opts_;
-  std::unordered_map<uint32_t, std::unique_ptr<rt::Executable>> models_;
+  // shared: an entry point's id (ENTRY) aliases its model's executable and keeps it alive
+  std::unordered_map<uint32_t, std::shared_ptr<rt::Executable>> models_;
+  bool cbRecording_ = false;  // CB_TIMES: host windows of the timed iterations + command-buffer times
+  std::vector<std::pair<double, double>> cbWindows_;
+  std::array<uint64_t, 4> cbCounts0_{};
   struct Weights {
     std::vector<std::pair<uintptr_t, size_t>> ranges;  // the model's mapped constants, page-aligned
     uint64_t locked = 0;                               // bytes wired by PIN_MODEL mode 2 / 3
@@ -1109,6 +1321,11 @@ Status serveConnection(int fd, const ServerOptions& opts) {
 }
 
 Status runServer(const ServerOptions& opts) {
+  // A server outlives its pipes: on the iPhone stdout goes to `devicectl --console`, whose connection can drop while
+  // the app keeps running; the next "client connected" printf then raised SIGPIPE and killed LokiHost (2026-11-14:
+  // "App terminated due to signal 13" in the console, then a phone bench saw "connection reset by peer"). Ignore it
+  // process-wide: a write to a dead pipe / socket returns EPIPE instead (sockets also keep SO_NOSIGPIPE below).
+  std::signal(SIGPIPE, SIG_IGN);
   std::error_code ec;
   std::filesystem::create_directories(opts.blobDir, ec);
   int fd = ::socket(AF_INET6, SOCK_STREAM, 0);

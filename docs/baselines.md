@@ -24,7 +24,7 @@ Reference impls per model × device. `target` (an artificial goal, never a basel
 
 | model | Mac CPU | Mac GPU | iPhone CPU | iPhone GPU |
 |---|---|---|---|---|
-| Qwen3-ASR-1.7B (f16, § 8; 2026-11-06) | torch eager, torch.compile, llama.cpp | torch MPS, torch.compile MPS, MLX, MLX Swift (Mac CLI), llama.cpp Metal | llama.cpp | MLX Swift, llama.cpp Metal |
+| Qwen3-ASR-1.7B (f16, § 8; 2026-11-06) | torch eager, torch.compile, llama.cpp | torch MPS, torch.compile MPS, MLX, MLX Swift (Mac CLI), llama.cpp Metal, Core AI (+ pipelined), Core ML (LM only, 2026-11-14) | llama.cpp | MLX Swift, llama.cpp Metal, Core AI, Core ML (LM only, 2026-11-14) |
 | Kokoro-82M | torch eager, torch.compile, ExecuTorch XNNPACK | torch MPS, torch.compile MPS, MLX, MLX Swift | ExecuTorch XNNPACK | MLX Swift |
 | ResNet-18 | torch eager, torch eager tuned, torch.compile | torch MPS, torch.compile MPS, MLX | in progress (ExecuTorch XNNPACK) | none yet |
 | MobileNetV2 | torch eager, torch.compile | torch MPS, torch.compile MPS, MLX | in progress (ExecuTorch XNNPACK) | none yet |
@@ -39,7 +39,8 @@ non-Kokoro model (`prep_data.py`) and ExecuTorch XNNPACK `.pte` programs for Res
 non-Kokoro model. The coverage rule (every model gets all four cards, each with measured baselines) is in
 [perf-dashboard.md](perf-dashboard.md#card-headline-and-coverage).
 
-**Not on the dashboard:** Core ML and ONNX Runtime have no entries. ONNX Runtime 1.31.1 was tried once for Kokoro
+**Not on the dashboard:** ONNX Runtime has no entries, nor Core ML for the models other than Qwen3-ASR (its LM: "Core
+ML" and "Core AI" rows on the Mac and iPhone GPU, § 8.2). ONNX Runtime 1.31.1 was tried once for Kokoro
 (research-kokoro.md §5.2: CPU EP ~2× slower than torch eager; CoreML EP fails to run the model) and not for the
 other models (research-models.md §8: not installed). Core ML conversions of Kokoro are documented but not measured
 (research-kokoro.md §5.3).
@@ -358,6 +359,25 @@ Qwen3-ASR section); short clips stay exact.
     `enc` / `e2e` include that; `prefill` / `decode` use the reference ids (exact T and C).
 - **MLX Swift, Mac**: the iPhone harness's Mac CLI (`MlxQwen3AsrMac`, same `Bench.swift`), run by the bench script;
   default MLX memory limits.
+- **Core AI, Mac GPU** (Apple, macOS 27; 2026-11-14, I4.60e): the LM decoder only, exported f16 with Apple's
+  coreai-models exporter, timed with Apple's own `llm-benchmark` (sequential engine = "Core AI", pipelined engine =
+  "Core AI pipelined"); prompts are token ids of the clip's prompt length (the audio rows' embedding gather is the only
+  work difference); GPU-only placement checked in Instruments (no Neural Engine intervals). Setup, versions and the
+  steps: [impl-notes/research-core-ai.md](impl-notes/research-core-ai.md). No encoder / e2e rows (LM only).
+- **Core ML, Mac GPU** (2026-11-14, I4.60c): the LM decoder as a stateful fp16 ML program (Apple's Llama 3.1 Core ML
+  recipe: KV cache as states, fused SDPA), `CPU_AND_GPU`, timed with Python `predict` (one call per prefill / decode
+  step). Recipe and gotchas: [impl-notes/research-core-ai.md](impl-notes/research-core-ai.md) section 7.
+- **Core AI / Core ML harness, Mac + iPhone** (`<baselines>/qwen3asr-coreai`: App/Bench.swift + an iOS app and a Mac
+  CLI, project via `gen_project.sh` / xcodegen, same bundle id as LokiHost): synchronous Core AI (`prefill` function
+  over T - 1 tokens + `main` on the last one; decode = one `main` step at context C, KV states bound with
+  `InferenceFunction.MutableViews`, shape [28, 1, 8, cap, 128]) and Core ML (`MLState`, `.cpuAndGPU`) at the dashboard
+  sizes; prints `RESULT <engine> <prefill|decode>_<clip> median min`. Mac check vs Apple's llm-benchmark / Python:
+  Core AI prefill 2 s 43.8 vs 45.1 ms, decode 13.8 vs 14.3 ms; Core ML 67.0 / 14.3 vs 61.2 / 14.1 ms. iPhone: the AOT
+  Core AI bundle is 9 GB (MPSGraph's executable stores the weights per entry point), so the phone loads the 3.2 GB
+  `.aimodel` and specializes on the device. Core ML on the iPhone (2026-11-14 evening): KV capacity 5120, one `MLState`
+  per case, positions derived from the ids tensor (an `arange(q_len)` RoPE crashed iOS MPSGraph's dynamic-shape check);
+  converter scratch `cml_convert.py`, compiled with `xcrun coremlcompiler compile`, copied file by file, run with
+  `--coreai-qwen3asr coreml <dir>.mlmodelc 2 5 <cases>`.
 - **iPhone** (llama.cpp CPU / Metal, MLX Swift): [impl-notes/iphone-baselines.md](impl-notes/iphone-baselines.md),
   Qwen3-ASR section. Dashboard rows: 2–30 s and 60 / 111 / 300 s for all three (llama.cpp CPU: no e2e 300 s row).
 

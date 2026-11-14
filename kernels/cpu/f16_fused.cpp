@@ -38,6 +38,7 @@
 #include <vector>
 
 #include "f16_sme2.h"
+#include "lokinfer/runtime/tune_rule.h"
 #include "kokoro_common.h"
 #include "neon_math.h"
 #include "lokinfer/runtime/kernel.h"
@@ -484,7 +485,7 @@ void gemmSme(const h16* x, const h16* w, const Epi& e, h16* out, int64_t m, int6
 
 // --- Accelerate (AMX) GEMM (large M on the Mac) ----------------------------------------------------------------------
 
-#if !TARGET_OS_IPHONE
+// (compiled on iOS too since 2026-11-11: f16.cpu_gemm = amx / sgemm selects it there for A/Bs)
 constexpr int64_t kAmxMinM = 16;
 
 inline void cvtF32(const h16* s, float* d, int64_t n) {
@@ -544,8 +545,8 @@ bool gemmBnns(const h16* x, const h16* w, const Epi& e, h16* out, int64_t m, int
   return true;
 }
 
-void gemmAmx(const h16* x, const h16* w, const Epi& e, h16* out, int64_t m, int64_t k, int64_t n) {
-  if (gemmBnns(x, w, e, out, m, k, n)) return;
+void gemmAmx(const h16* x, const h16* w, const Epi& e, h16* out, int64_t m, int64_t k, int64_t n, bool bnns = true) {
+  if (bnns && gemmBnns(x, w, e, out, m, k, n)) return;
   using LI = __LAPACK_int;
   const int64_t ldw = e.swiglu ? 2 * n : n;
   // W panels of <= ~16 MB of f32 (L2-friendly for the conversion, big enough N for the AMX GEMM)
@@ -576,16 +577,22 @@ void gemmAmx(const h16* x, const h16* w, const Epi& e, h16* out, int64_t m, int6
     });
   }
 }
-#endif
+// end of the Accelerate GEMM section
 
 // SME2 for every M above the GEMV range. iPhone 18 Pro Max, 2026-11-07 (ms, SME2 vs NEON tiles): qkv [2048x4096] M 5 /
 // 8 / 13: 0.31 / 0.28 / 0.28 vs 0.59 / 0.59 / 0.85; M 16 / 32 / 128: 0.28-0.37 / 0.31-0.38 / 1.8-2.1 vs 0.86 / 1.43 /
 // 4.8; enc o and conv_out (K 7680) likewise 1.6-4x; prefill 2 s / 5 s on the tiles 381 / 624 vs 222-227 / 317-351 ms.
 constexpr int64_t kSmeMinM = 5;
 
-void gemmOpt(const h16* x, const h16* w, const Epi& e, h16* out, int64_t m, int64_t k, int64_t n) {
+// f16.cpu_gemm (CpuGemmMode, per op from its prepare): kSme = the default dispatch below; kAmx / kSgemm = Accelerate
+// for M >= kAmxMinM (BNNS f16 first, else f16 -> f32 + cblas_sgemm / only the latter), on any device (2026-11-11:
+// the iPhone research says Accelerate's sgemm ~1.8 TF/s per SME unit vs our SME2 kernel's 0.8-1.25 on most shapes).
+enum CpuGemmMode : int { kSme = 0, kAmx = 1, kSgemm = 2 };
+
+void gemmOpt(const h16* x, const h16* w, const Epi& e, h16* out, int64_t m, int64_t k, int64_t n, int mode = kSme) {
   if (m <= 0 || n <= 0) return;
   if (m <= kGemvMaxM) return gemvKSplit(x, w, e, out, m, k, n);
+  if (mode != kSme && m >= kAmxMinM) return gemmAmx(x, w, e, out, m, k, n, mode == kAmx);
   if (m >= kSmeMinM && k % 2 == 0 && kernels::cpu::sme2::available()) return gemmSme(x, w, e, out, m, k, n);
 #if !TARGET_OS_IPHONE
   if (m >= kAmxMinM && !kernels::cpu::sme2::available()) return gemmAmx(x, w, e, out, m, k, n);
@@ -593,9 +600,19 @@ void gemmOpt(const h16* x, const h16* w, const Epi& e, h16* out, int64_t m, int6
   gemmTiles(x, w, e, out, m, k, n);
 }
 
+// f16.cpu_gemm: a mode (sme / amx / sgemm) or a tune rule of them on rows (M), picked per call
+// (docs/autotuning.md "Rules"; iPhone 2026-11-11: sme up to ~100 rows, sgemm above).
+struct CpuGemmState {
+  TuneRule rule;
+};
+int modeOf(const std::string& v) { return v == "amx" ? kAmx : v == "sgemm" ? kSgemm : kSme; }
+int cpuGemmMode(const void* st, int64_t m) {
+  return st ? modeOf(static_cast<const CpuGemmState*>(st)->rule.pick(m)) : kSme;
+}
 // ptrs: x, w, [b], [res], out. ints: x(M, K), w(K, N or 2N), [b(N)], [res(M, N)], out(M, N). floats: [lim]
 template <bool Bias, bool Res, bool Gelu, bool Clamp, bool Swiglu>
 void runGemmOpt(ExecCtx&, const KernelArgs& a) {
+  const int mode = cpuGemmMode(a.state, a.ints[0]);
   Epi e;
   int p = 2, i = 4;
   if (Bias) e.bias = H(a, p++), i += 1;
@@ -603,7 +620,7 @@ void runGemmOpt(ExecCtx&, const KernelArgs& a) {
   e.gelu = Gelu;
   e.swiglu = Swiglu;
   if (Clamp) e.lim = static_cast<float>(a.floats[0]);
-  gemmOpt(H(a, 0), H(a, 1), e, Hout(a, p), a.ints[0], a.ints[1], a.ints[i + 1]);
+  gemmOpt(H(a, 0), H(a, 1), e, Hout(a, p), a.ints[0], a.ints[1], a.ints[i + 1], mode);
 }
 
 // --- rmsnorm + GEMM -------------------------------------------------------------------------------------------------
@@ -613,6 +630,7 @@ void runGemmOpt(ExecCtx&, const KernelArgs& a) {
 // then the optimized GEMM on it (the CPU gains nothing from fusing them; the op exists for the GPU's decode).
 template <bool Swiglu>
 void runRmsGemmOpt(ExecCtx&, const KernelArgs& a) {
+  const int mode = cpuGemmMode(a.state, a.ints[0]);
   const int64_t m = a.ints[0], k = a.ints[1], nw = a.ints[4];
   const h16 *x = H(a, 0), *g = H(a, 1);
   h16* ws = Hout(a, 4);
@@ -631,7 +649,7 @@ void runRmsGemmOpt(ExecCtx&, const KernelArgs& a) {
   });
   Epi e;
   e.swiglu = Swiglu;
-  gemmOpt(ws, H(a, 2), e, Hout(a, 3), m, k, Swiglu ? nw / 2 : nw);
+  gemmOpt(ws, H(a, 2), e, Hout(a, 3), m, k, Swiglu ? nw / 2 : nw, mode);
 }
 
 // --- QK-norm + RoPE + KV write ------------------------------------------------------------------------------------
@@ -1308,20 +1326,32 @@ void runAudioCnnOpt(ExecCtx&, const KernelArgs& a) {
 
 }  // namespace
 
+Status prepareCpuGemm(PrepareCtx& pc, const Op&, void** state) {
+  auto rule = parseTuneRule(kernelSetting(pc, "f16.cpu_gemm", "sme"));
+  if (!rule) return Status::error("f16.cpu_gemm: " + rule.status().message());
+  for (size_t i = 0; i <= rule->steps.size(); ++i) {
+    const std::string& c = i < rule->steps.size() ? rule->steps[i].second : rule->otherwise;
+    if (c != "sme" && c != "amx" && c != "sgemm") return Status::error("f16.cpu_gemm: sme, amx or sgemm, got '" + c + "'");
+  }
+  *state = new CpuGemmState{std::move(*rule)};
+  return Status::ok();
+}
+void destroyCpuGemm(void* p) { delete static_cast<CpuGemmState*>(p); }
+
 void registerCpuF16FusedKernels() {
-  registerKernel({"rmsnorm_gemm_opt_f16_cpu", Device::Cpu, nullptr, runRmsGemmOpt<false>, nullptr});
-  registerKernel({"rmsnorm_gemm_swiglu_opt_f16_cpu", Device::Cpu, nullptr, runRmsGemmOpt<true>, nullptr});
-  registerKernel({"gemm_opt_f16_cpu", Device::Cpu, nullptr, runGemmOpt<false, false, false, false, false>, nullptr});
-  registerKernel({"gemm_bias_opt_f16_cpu", Device::Cpu, nullptr, runGemmOpt<true, false, false, false, false>, nullptr});
+  registerKernel({"rmsnorm_gemm_opt_f16_cpu", Device::Cpu, prepareCpuGemm, runRmsGemmOpt<false>, destroyCpuGemm});
+  registerKernel({"rmsnorm_gemm_swiglu_opt_f16_cpu", Device::Cpu, prepareCpuGemm, runRmsGemmOpt<true>, destroyCpuGemm});
+  registerKernel({"gemm_opt_f16_cpu", Device::Cpu, prepareCpuGemm, runGemmOpt<false, false, false, false, false>, destroyCpuGemm});
+  registerKernel({"gemm_bias_opt_f16_cpu", Device::Cpu, prepareCpuGemm, runGemmOpt<true, false, false, false, false>, destroyCpuGemm});
   registerKernel(
-      {"gemm_bias_gelu_opt_f16_cpu", Device::Cpu, nullptr, runGemmOpt<true, false, true, false, false>, nullptr});
-  registerKernel({"gemm_add_opt_f16_cpu", Device::Cpu, nullptr, runGemmOpt<false, true, false, false, false>, nullptr});
+      {"gemm_bias_gelu_opt_f16_cpu", Device::Cpu, prepareCpuGemm, runGemmOpt<true, false, true, false, false>, destroyCpuGemm});
+  registerKernel({"gemm_add_opt_f16_cpu", Device::Cpu, prepareCpuGemm, runGemmOpt<false, true, false, false, false>, destroyCpuGemm});
   registerKernel(
-      {"gemm_bias_add_opt_f16_cpu", Device::Cpu, nullptr, runGemmOpt<true, true, false, false, false>, nullptr});
+      {"gemm_bias_add_opt_f16_cpu", Device::Cpu, prepareCpuGemm, runGemmOpt<true, true, false, false, false>, destroyCpuGemm});
   registerKernel(
-      {"gemm_bias_add_clamp_opt_f16_cpu", Device::Cpu, nullptr, runGemmOpt<true, true, false, true, false>, nullptr});
+      {"gemm_bias_add_clamp_opt_f16_cpu", Device::Cpu, prepareCpuGemm, runGemmOpt<true, true, false, true, false>, destroyCpuGemm});
   registerKernel(
-      {"gemm_swiglu_opt_f16_cpu", Device::Cpu, nullptr, runGemmOpt<false, false, false, false, true>, nullptr});
+      {"gemm_swiglu_opt_f16_cpu", Device::Cpu, prepareCpuGemm, runGemmOpt<false, false, false, false, true>, destroyCpuGemm});
   registerKernel({"qknorm_rope_kv_opt_f16_cpu", Device::Cpu, nullptr, runQkNormRopeKv, nullptr});
   registerKernel({"attention_gqa_opt_f16_cpu", Device::Cpu, nullptr, runAttentionGqaOpt, nullptr});
   registerKernel({"attention_window_qkv_opt_f16_cpu", Device::Cpu, nullptr, runAttentionWindowQkv, nullptr});

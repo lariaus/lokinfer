@@ -130,7 +130,8 @@ def test_gelu_erf_range():
 # --- norms ----------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("rows,c", [(1, 1024), (15, 1024), (1, 1), (5, 7), (3, 2048), (700, 1024), (2, 4097)])
+@pytest.mark.parametrize("rows,c", [(1, 1024), (15, 1024), (1, 1), (5, 7), (3, 2048), (700, 1024), (2, 4097), (4, 4096),
+                                    (3, 96)])
 def test_layernorm(rows, c):
     r = rng(rows * 3 + c)
     x = h16(r, rows, c, scale=2, mean=3)  # an offset mean: the variance must come from the centered values

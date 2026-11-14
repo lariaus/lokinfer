@@ -18,7 +18,8 @@ from .dtypes import DType, f32, f16, bf16, i8, u8, i16, i32, i64, bool_  # noqa:
 from .dims import Dim, Sym, ceildiv  # noqa: E402
 from .types import TensorType, ScalarType, MutableType  # noqa: E402
 from .tensor import Tensor, tensor, from_numpy, from_torch, empty, zeros, randn  # noqa: E402
-from .compiler import compile, CompiledModel, Pending, compile_ir, load  # noqa: E402
+from .compiler import compile, compile_multi, CompiledModel, Pending, compile_ir, load, runtime_options, runtime_settings  # noqa: E402
+from .w12 import w12_pack, w12_unpack  # noqa: E402
 from . import ops  # noqa: E402
 from .ops.view import dim_read  # noqa: E402
 

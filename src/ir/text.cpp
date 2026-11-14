@@ -125,7 +125,21 @@ class Printer {
     }
     out_ += resultTypes(m_.exec) + " {\n";
     printOps(m_.exec);
-    out_ += "  }\n}\n";
+    out_ += "  }\n";
+    for (const Model::Entry& e : m_.entries) {  // extra entry points: exec @name(...)
+      out_ += "  exec @" + e.name + "(";
+      printArgList(e.region.args, &e.region);
+      out_ += ")";
+      if (!e.region.state.empty()) {
+        out_ += " state(";
+        printArgList(e.region.state);
+        out_ += ")";
+      }
+      out_ += resultTypes(e.region) + " {\n";
+      printOps(e.region);
+      out_ += "  }\n";
+    }
+    out_ += "}\n";
     return out_;
   }
 
@@ -317,6 +331,25 @@ class Parser {
     if (!parseResultTypes(execTypes) || !expect("{") || !parseOps(m_->exec) ||
         !checkResultTypes(m_->exec, execTypes, "exec"))
       return err();
+    while (peekWord("exec")) {  // extra entry points: exec @name(...) [state(...)] [-> types] { ... }
+      expectWord("exec");
+      if (!expect("@")) return err();
+      std::string name(word());
+      if (name.empty()) return fail("expected an entry name after 'exec @'"), err();
+      for (const Model::Entry& e : m_->entries)
+        if (e.name == name) return fail("entry '" + name + "' defined twice"), err();
+      m_->entries.push_back({name, Region{}});
+      Region& r = m_->entries.back().region;
+      std::optional<std::vector<Type>> types;
+      if (!expect("(") || !parseArgList(r.args, &r.mutableArgs)) return err();
+      if (peekWord("state")) {
+        expectWord("state");
+        if (!expect("(") || !parseArgList(r.state)) return err();
+      }
+      const std::string label = "exec @" + name;
+      if (!parseResultTypes(types) || !expect("{") || !parseOps(r) || !checkResultTypes(r, types, label.c_str()))
+        return err();
+    }
     if (!expect("}")) return err();
     skipWs();
     if (pos_ != s_.size()) return fail("trailing text after model"), err();

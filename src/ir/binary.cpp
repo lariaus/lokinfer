@@ -7,6 +7,9 @@
 
 #include <cstdio>
 #include <cstring>
+#include <map>
+#include <mutex>
+#include <tuple>
 #include <unordered_map>
 
 namespace lk {
@@ -14,7 +17,7 @@ namespace lk {
 namespace {
 
 constexpr char kMagic[4] = {'L', 'K', 'M', '\0'};
-constexpr uint32_t kVersion = 2;  // 2: exec mutable-arg flags after the args (version 1 still read: none)
+constexpr uint32_t kVersion = 4;  // 2: exec mutable-arg flags after the args; 3: extra entry points; 4: metadata (1-3 still read)
 constexpr size_t kHeaderSize = 64;
 constexpr size_t kDataAlign = 16384;
 
@@ -67,7 +70,9 @@ class ModelEncoder {
     // Collect dims and types reachable from values and ops.
     for (ValueId v = 0; v < m_.numValues(); ++v) typeIndex(m_.typeOf(v));
     for (const ConstantData& c : m_.constants) typeIndex(c.type);
-    for (const Region* r : {&m_.init, &m_.exec})
+    std::vector<const Region*> all{&m_.init};
+    for (const Region* r : m_.execRegions()) all.push_back(r);
+    for (const Region* r : all)
       for (const Op& op : r->ops) {
         for (Dim d : op.dims) dimIndex(d);
         for (auto& a : op.attrs)
@@ -108,6 +113,16 @@ class ModelEncoder {
       off = alignUp(off + c.size, kDataAlign);
     }
     for (const Region* r : {&m_.init, &m_.exec}) LK_RETURN_IF_ERROR(region(w, *r));
+    w.uv(m_.entries.size());  // version 3: extra entry points (multi-entry models)
+    for (const Model::Entry& e : m_.entries) {
+      w.str(e.name);
+      LK_RETURN_IF_ERROR(region(w, e.region));
+    }
+    w.uv(m_.metadata.size());  // version 4: string metadata
+    for (const auto& [k, v] : m_.metadata) {
+      w.str(k);
+      w.str(v);
+    }
     return Status::ok();
   }
 
@@ -262,7 +277,7 @@ Expected<std::unique_ptr<Model>> decode(const uint8_t* base, size_t size, std::s
   Header h;
   std::memcpy(&h, base, sizeof h);
   if (std::memcmp(h.magic, kMagic, 4) != 0) return Status::error("lkm: bad magic");
-  if (h.version != kVersion && h.version != 1) return Status::error("lkm: unsupported version " + std::to_string(h.version));
+  if (h.version < 1 || h.version > kVersion) return Status::error("lkm: unsupported version " + std::to_string(h.version));
   // Overflow-safe: compare against the remaining space, never add untrusted sizes.
   if (h.metaOffset > size || h.metaSize > size - h.metaOffset ||
       (!split && (h.dataOffset > size || h.dataSize > size - h.dataOffset)))
@@ -370,7 +385,7 @@ Expected<std::unique_ptr<Model>> decode(const uint8_t* base, size_t size, std::s
   auto ids = [&](std::vector<ValueId>& v) {
     for (uint64_t k = 0, n = r.count(); k < n && r.ok(); ++k) v.push_back(static_cast<ValueId>(r.uv()));
   };
-  for (Region* reg : {&m->init, &m->exec}) {
+  auto readRegion = [&](Region* reg) -> Status {
     ids(reg->args);
     if (h.version >= 2) {
       uint64_t n = r.count();
@@ -430,15 +445,34 @@ Expected<std::unique_ptr<Model>> decode(const uint8_t* base, size_t size, std::s
         op.symbols.push_back(symIds[s]);
       }
       reg->ops.push_back(std::move(op));
+    }    return Status::ok();
+  };
+  LK_RETURN_IF_ERROR(readRegion(&m->init));
+  LK_RETURN_IF_ERROR(readRegion(&m->exec));
+  if (h.version >= 3) {  // extra entry points
+    for (uint64_t e = 0, n = r.count(); e < n && r.ok(); ++e) {
+      Model::Entry en;
+      en.name = r.str();
+      m->entries.push_back(std::move(en));
+      LK_RETURN_IF_ERROR(readRegion(&m->entries.back().region));
     }
   }
+  if (h.version >= 4) {  // string metadata
+    for (uint64_t i = 0, n = r.count(); i < n && r.ok(); ++i) {
+      std::string k = r.str();
+      m->metadata.emplace_back(std::move(k), r.str());
+    }
+  }
+
   if (!r.ok()) return Status::error("lkm: corrupt metadata");
   auto bad = [&](const std::vector<ValueId>& vs) {
     for (ValueId v : vs)
       if (v >= m->numValues()) return true;
     return false;
   };
-  for (const Region* reg : {&m->init, &m->exec}) {
+  std::vector<const Region*> regions{&m->init};
+  for (const Region* rg : static_cast<const Model&>(*m).execRegions()) regions.push_back(rg);
+  for (const Region* reg : regions) {
     if (bad(reg->args) || bad(reg->state)) return Status::error("lkm: bad value reference");
     for (const Op& op : reg->ops)
       if (bad(op.operands) || bad(op.outs) || bad(op.results)) return Status::error("lkm: bad value reference");
@@ -448,8 +482,14 @@ Expected<std::unique_ptr<Model>> decode(const uint8_t* base, size_t size, std::s
 
 }  // namespace
 
+std::vector<const Region*> allRegions(const Model& m) {
+  std::vector<const Region*> r{&m.init};
+  for (const Region* x : m.execRegions()) r.push_back(x);
+  return r;
+}
+
 Expected<std::vector<uint8_t>> writeModelBytes(const Model& m) {
-  for (const Region* r : {&m.init, &m.exec})
+  for (const Region* r : allRegions(m))
     for (const Op& op : r->ops)
       if (op.kind == OpKind::ConstExternal)
         return Status::error("lkm: external constant '" + op.name + "' must be internalized before export");
@@ -474,7 +514,7 @@ Expected<std::vector<uint8_t>> writeModelBytes(const Model& m) {
 }
 
 Expected<LkmSplit> lkmSplit(const Model& m) {
-  for (const Region* r : {&m.init, &m.exec})
+  for (const Region* r : allRegions(m))
     for (const Op& op : r->ops)
       if (op.kind == OpKind::ConstExternal)
         return Status::error("lkm: external constant '" + op.name + "' must be internalized before export");
@@ -517,7 +557,9 @@ Status writeModelFile(const Model& m, const std::string& path) {
 
 namespace {
 
-// Read-only private mapping of a whole file (page-aligned); an empty file maps to nothing.
+// Read-only private mapping of a whole file (page-aligned); an empty file maps to nothing. A file already mapped by
+// this process (same device, inode, size and mtime, mapping still alive) gets the same mapping: models loaded over
+// the same weight files (the remote executor's blobs) then share their pages and, at run time, their GPU wraps.
 Expected<SplitConstant> mapFile(const std::string& path) {
   int fd = ::open(path.c_str(), O_RDONLY);
   if (fd < 0) return Status::error("cannot open " + path);
@@ -531,10 +573,27 @@ Expected<SplitConstant> mapFile(const std::string& path) {
     ::close(fd);
     return SplitConstant{};
   }
+  struct Mapped {
+    const uint8_t* bytes;
+    std::weak_ptr<const void> owner;
+  };
+  static std::mutex mu;
+  static std::map<std::tuple<dev_t, ino_t, size_t, int64_t, int64_t>, Mapped> cache;
+  const auto key = std::make_tuple(st.st_dev, st.st_ino, size, int64_t(st.st_mtimespec.tv_sec),
+                                   int64_t(st.st_mtimespec.tv_nsec));
+  std::lock_guard<std::mutex> lock(mu);
+  if (auto it = cache.find(key); it != cache.end()) {
+    if (auto o = it->second.owner.lock()) {
+      ::close(fd);
+      return SplitConstant{it->second.bytes, size, std::move(o)};
+    }
+    cache.erase(it);
+  }
   void* p = ::mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
   ::close(fd);
   if (p == MAP_FAILED) return Status::error("cannot mmap " + path);
   std::shared_ptr<const void> owner(p, [size](const void* q) { ::munmap(const_cast<void*>(q), size); });
+  cache[key] = Mapped{static_cast<const uint8_t*>(p), owner};
   return SplitConstant{static_cast<const uint8_t*>(p), size, std::move(owner)};
 }
 

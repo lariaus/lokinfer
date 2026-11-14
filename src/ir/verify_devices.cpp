@@ -105,10 +105,15 @@ Status verifyDevices(const Model& m) {
   // state, a CPU kernel reading such state without a sync would pass the check after passes / .lkm loads.
   std::vector<Res> initRes;
   LK_RETURN_IF_ERROR(checkRegion(m, m.init, "init", {}, &initRes));
-  std::vector<std::pair<ValueId, Res>> seed;
-  for (size_t i = 0; i < m.exec.state.size() && i < initRes.size(); ++i)
-    if (initRes[i] != Res::Any) seed.emplace_back(m.exec.state[i], initRes[i]);
-  return checkRegion(m, m.exec, "exec", seed);
+  const auto regions = m.execRegions();
+  for (size_t e = 0; e < regions.size(); ++e) {
+    const Region& r = *regions[e];
+    std::vector<std::pair<ValueId, Res>> seed;
+    for (size_t i = 0; i < r.state.size() && i < initRes.size(); ++i)
+      if (initRes[i] != Res::Any) seed.emplace_back(r.state[i], initRes[i]);
+    LK_RETURN_IF_ERROR(checkRegion(m, r, e == 0 ? "exec" : "exec entry", seed));
+  }
+  return Status::ok();
 }
 
 }  // namespace lk

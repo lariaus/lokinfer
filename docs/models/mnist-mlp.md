@@ -38,8 +38,9 @@ GEMM with fused bias/ReLU epilogues, dynamic batch, weight loading from a `.pth`
   - B = 1024 was mostly a harness cost: the remote executor copied the 3.2 MB input on every timed call (Mac callers
     and the MLX Swift harness don't); it now copies once per RUN (`docs/runtime.md`), which moved B = 1024 from
     ~0.49 to ~0.27 ms by itself.
-  - Env knobs for A/B (read at prepare): `LOKINFER_GEMMB_LEGACY=1` (the 2026-11-01 dispatch), `_TGS`, `_SKMAX`,
-    `_MID` / `_BIG` (tile config), `_MINKC`, `_SMALLM`. Tests: `tests/kernels/test_gemm_bias_gpu.py` (every config,
+  - Knobs, runtime settings since 2026-11-11 (docs/runtime.md; env `LOKINFER_GEMMB_*` as before, read at prepare):
+    `gemm.legacy` (the 2026-11-01 dispatch), `gemm.target_tgs`, `gemm.sk_max_m`, `gemm.mid_cfg` / `gemm.big_cfg` (tile
+    config), `gemm.min_kc`, `gemm.small_max_m`. Tests: `tests/kernels/test_gemm_bias_gpu.py` (every config,
     forced many-split runs, repeated calls with varying M for the counter reset).
   - **Measured and dropped** (interleaved A/B on the phone): split targets 16 / 64 / 128 (B = 64 0.159-0.171 vs 0.153);
     64×32, 32×64, 16×32, 16×64 and BK = 32 split tiles at B = 64 (0.154-0.197); the small-M kernel up to M = 64

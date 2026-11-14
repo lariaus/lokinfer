@@ -21,6 +21,11 @@ def _repo_on_path() -> None:
         sys.path.insert(0, str(ROOT))
 
 
+# The host the next build is for ("mac" / "iphone"), set by the collectors before tgt.build(): models with tuned
+# runtime settings per device (models/<model>/runtime_options.json) pick theirs with it.
+HOST = "mac"
+
+
 @dataclass
 class Target:
     name: str  # registry key ("kokoro") or the .lkm path
@@ -276,7 +281,8 @@ def _qwen3asr(part: str) -> Target:
 
         box["device"] = device
         sd = M.load_weights_opt()
-        return (M.build_encoder if part == "enc" else M.build_generate)(sd, device, variant="opt")
+        opts = M.runtime_options(f"{HOST}-{device}")
+        return (M.build_encoder if part == "enc" else M.build_generate)(sd, device, variant="opt", options=opts)
 
     def clip(case):
         from models.qwen3_asr import reference as R
@@ -296,8 +302,15 @@ def _qwen3asr(part: str) -> Target:
             audio = (np.random.default_rng(0).standard_normal((k1, M.LM_D)) * 0.02).astype(np.float16)
             return [np.ascontiguousarray(ids), audio, np.array([0], np.int64), M.kv_cache(len(ids), box["device"])]
         c = int(case.split("=")[1])
-        return [np.array([11], np.int64), np.zeros((1, M.LM_D), np.float16), np.array([c - 1], np.int64),
-                M.kv_cache(c, box["device"])]
+        # The cache as a real caller has it (2026-11-14, I4.50): capacity rounded up to 1024 positions (the benches'
+        # rule) and the first c rows filled with non-zero data. An all-zero cache made iPhone decode attention look
+        # cheaper than over a prefilled one (bench decode 30 s 34-35.7 ms vs this profile's 32.9 ms at the same C).
+        cap = -(-c // 1024) * 1024
+        kv = M.kv_cache(cap, box["device"])
+        a = kv if isinstance(kv, np.ndarray) else kv.numpy()
+        block = (np.random.default_rng(0).standard_normal((c, M.LM_KVH * M.LM_HD)) * 0.5).astype(np.float16)
+        a[:, :, :c] = block
+        return [np.array([11], np.int64), np.zeros((1, M.LM_D), np.float16), np.array([c - 1], np.int64), kv]
 
     cases = {"enc": ["enc 10s", "enc 30s", "enc 300s"], "prefill": ["prefill 10s", "prefill 30s", "prefill 300s"],
              "decode": ["decode C=170", "decode C=480", "decode C=4096", "decode C=15600"]}[part]
@@ -336,9 +349,36 @@ def lkm_target(path: str, inputs_npz: str | None) -> Target:
     return Target(path, Path(path).stem, ["inputs"], "inputs", inputs, build, None, {"lkm": True})
 
 
+def kernel_case_target(name: str) -> Target:
+    """One optimized f16 GPU op from bench/kernels/bench_f16_fused_gpu.py's case list ("kcase:<case name>"), repeated 8x
+    per call: for per-kernel GPU counters (`prof-lokinfer counters`) and kernel-level profiles. Note: the repeats reuse
+    the same weights, which then come from the 48 MB SLC (decode GEMV counters are optimistic, as in the kernel bench)."""
+    import importlib.util
+
+    case = name.split(":", 1)[1]
+    path = ROOT / "bench" / "kernels" / "bench_f16_fused_gpu.py"
+    spec = importlib.util.spec_from_file_location("bench_f16_fused_gpu", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    known = {c[0]: c for c in mod.cases(False)}
+    if case not in known:
+        raise SystemExit(f"unknown kernel case '{case}' (known: {', '.join(known)})")
+    _, specs, opt, _basic = known[case]
+
+    def build(device):
+        if device != "gpu":
+            raise SystemExit("kernel cases are GPU ops")
+        mod.DEV = "gpu"
+        return mod.build(opt, specs, reps=8)
+
+    return Target(name, f"kernel {case}", [case], case, lambda c: mod.mac_inputs(specs), build, None)
+
+
 def target_for(name: str, inputs_npz: str | None = None) -> Target:
     if name.endswith(".lkm"):
         return lkm_target(name, inputs_npz)
+    if name.startswith("kcase:"):
+        return kernel_case_target(name)
     if name not in REGISTRY:
         raise SystemExit(f"unknown model '{name}' (known: {', '.join(REGISTRY)}, or a .lkm path)")
     return REGISTRY[name]()

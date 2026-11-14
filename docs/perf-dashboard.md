@@ -9,7 +9,10 @@ color. Artificial targets are drawn as a dashed grey marker over the group.
 |---|---|
 | `perf/results.json` | the only data store: the latest measurement per entry (checked in, human-readable) |
 | `bench/perfdb.py` | read/write API for the store (`record`, `remove`, `load`, `machine_state`) |
-| `perf/index.html` | static page (Chart.js 4.4.1 + chartjs-plugin-datalabels 2.2.0 from CDNs, no build step) |
+| `perf/index.html` | main page: renders `perf/pages.json` (the links) and each link's summary JSON; no data of its own |
+| `perf/pages.json` | the main page's links: title, href, description, optional summary JSON |
+| `perf/summary.json` | derived data (lokinfer #1 counts in total / per device / per model, each card's newest `measured_at`), rewritten by `bench/perfdb.py` on every save (`python bench/perfdb.py` regenerates it) |
+| `perf/results.html` | model results page (Chart.js 4.4.1 + chartjs-plugin-datalabels 2.2.0 from CDNs, no build step) |
 | `scripts/perf_dashboard.sh` | serves `perf/` on `http://127.0.0.1:8765/` and opens the browser |
 
 What every non-lokinfer bar is and how it is measured: [baselines.md](baselines.md).
@@ -188,3 +191,34 @@ Coverage rule (user, 2026-11-01): every model has all four device cards — Mac 
 each with lokinfer's numbers and measured baselines. lokinfer's iPhone numbers come from
 `bench/models/bench_remote_models.py` (remote executor in LokiHost); the iPhone baselines from the apps described in
 `impl-notes/iphone-baselines.md`.
+
+**Last updated** (2026-11-11): each device card shows, next to its title, when its newest measurement was taken (the
+`measured_at` that `bench/perfdb.py` stamps on every record, so updating a row dates it automatically): the time if
+today, "N days ago" under 7 days, else the date; the exact timestamp is in its tooltip.
+
+**Data in JSON, pages only render** (user, 2026-11-11): every number a page shows comes from a JSON file
+(`results.json`, `summary.json` derived from it on each save, `pages.json`); both pages poll them every 3 s, so the
+main page's one-line summary ("#1 in 171/198 · Mac CPU 42/44 · ...", "updated today 12:28" next to the link title) and the results page stay
+in sync with no code shared between them.
+
+**Main model table** (user, 2026-11-11): `pages.json` `main_model` names the model being worked on (now
+Qwen3-ASR-1.7B; changed on request). The main page shows its "overall results" table from `summary.json` `configs`:
+the rows listed in `pages.json` `main_variants` (25, chosen for coverage, not by result: every device and stage at
+30 s plus short / long clips; empty = every row with a reference), each with a reference (the fastest baseline): lokinfer, reference (+ implementation), speedup =
+reference / lokinfer − 1 (+ = lokinfer faster), the row coloured like the cards (best / near / slow / missing).
+Pages reload themselves when their HTML changes on disk (the 3 s polls only refresh data).
+
+**Compare switch** (2026-11-11): next to the GPU / CPU filters, `pages.json` `compare` lists what the table compares
+lokinfer's latest numbers with: "Reference" (the fastest baseline, default) or "lokinfer <version>" (the latest tag:
+`v0.0.2` since 2026-11-14, was `v0.0.1`): its snapshot `perf/tags/<tag>.json` = `{model: {"<device> <case>": value}}`; columns latest / 0.0.1 /
+speedup (0.0.1 / latest − 1), same colour code; a missing file or value shows N.A (the snapshot is not created yet).
+On the results page, the main model's Mac GPU and iPhone GPU cards also draw the latest stable release (the last
+tagged `compare` entry only; older releases are not kept) as an extra bar series ("lokinfer 0.0.1", light green),
+from the same snapshot; display only (not in the card status, wins or overall figures); N.A (no bar) until the
+snapshot exists.
+
+**TODO column** (2026-11-11): the main page's right column renders `perf/todo.json` (kept by hand in sync with
+`docs/todo.md`): a flat list, one line per item (sub-items one level, only when needed), doing / todo / done, with a single
+progress bar over phases 2 + 3 (`progress`: done / total from the detailed `docs/todo.md` checklist; the condensed list is not
+counted: a first version counted it and showed 44 % for phase 2 instead of 93 %) and its ETA (those phases'
+open items' rough `eta_hours`; 0 = waits on the user or deferred).

@@ -25,6 +25,9 @@ TARGETS_MS = {"real117": 930, "rand510": 2400}  # iPhone CPU targets (Mac bar x 
 
 
 def default_udid() -> str:
+    from lokinfer import localconfig
+    if udid := localconfig.get("iphone_udid"):  # the configured test phone first (another paired iPhone shares its name)
+        return udid
     out = subprocess.run(["xcrun", "devicectl", "list", "devices"], capture_output=True, text=True).stdout
     for line in out.splitlines():
         if "physical" in line and "unavailable" not in line:

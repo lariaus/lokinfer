@@ -91,6 +91,44 @@ once (an `Op` is 224 bytes; moving them is most of the remaining cost), and elem
 `O // 4` dim per planned buffer). Measured with `lokinfer-opt --stats` (single run) or a loop over the pipeline
 (median); the unit test only guards against blow-ups.
 
+## Scratch buffers [built 2026-11-09]
+
+A kernel that needs a workspace declares it as a **scratch result** instead of allocating it itself:
+`@kernel_op(name, scratch=k)` in Python (the rule's last k result types are the workspaces). The IR carries
+`{scratch = k}` (a structural attribute, never passed to the kernel); the op returns only its other results. From
+there the workspace is an ordinary buffer: bufferize turns it into an `outs` alloc and frees it right after its kernel,
+so plan-memory places it in the arena and reuses the space for the next kernels; its size may be symbolic like any
+type. The verifier rejects any later read of a scratch value (`reads a scratch result`) and any other kernel writing
+it. Tests: `tests/lit/bufferize/scratch.lkir`, `tests/lit/verify/scratch_read_rejected.lkir`, and the first users,
+`rmsnorm_gemm[_swiglu]_nk_opt_f16_gpu` (their normalized-rows workspace).
+
+Kernels that still own private memory (2026-11-09): `audio_cnn_opt_f16_gpu` (~10.7 MB per chunk × 8 chunks on the Mac,
+held per op instance, grown with a commit + wait) and the decode attention's split partials. Moving them to scratch
+changes neither speed nor peak memory for Qwen3-ASR (the arena is grow-only and held across calls too); it removes
+the hidden commit + wait when the private buffer grows. Not converted yet.
+
+## Multiple entry points [built 2026-11-09]
+
+A model can have several exec regions over one init: the main `exec(...)` plus named ones, `exec @name(...)`, each
+with its own args, results and `state(...)` (e.g. prefill and decode over the same weights). Init's results are
+every entry's state, positionally (an entry ignores the slots it doesn't use). Format: `Model::entries`
+(`include/lokinfer/ir/ir.h`), text `exec @name`, `.lkm` version 3 (entries after the main exec). Every pass runs per
+region (`Model::execRegions()`), the verifier checks each entry, and hoist-init hoists from each entry, then merges
+identical init work (`cseInit`, `src/compiler/hoist_init.cpp`): const.external ops of one binding name, then kernels
+with the same name, attrs and merged operands, when their outs are init allocations written once from immutable
+inputs. So a weight transform two entries share runs once and is stored once; both entries' state slots alias it.
+
+Runtime: `Executable::create` builds one child executable per entry (`Executable::entry(name)`, `entryNames()`),
+sharing the main one's init results, constants and arena pools; the entries of one model never run concurrently.
+Python: `lk.compile_multi({"prefill": (fn, input_types), "decode": (fn2, input_types2)})` returns the main entry;
+`model.entry("decode")` the others (python-api.md). Tests: `tests/lit/hoist_init/multi_entry_shared.lkir`,
+`tests/python/test_multi_entry.py` (CPU + GPU, save / load). Remote executors: `RemoteDevice.entry(model_id, name)`
+(ENTRY message, feature "entries") gives an id runnable like a model id; it keeps the model alive.
+
+Measured value for Qwen3-ASR (2026-11-09): ~0. Two separately compiled graphs over the same captured tensors already
+share the weights (captured by reference), Qwen's init does no work, and its arenas are small. It pays off when init
+transforms weights (a packed / transposed copy both entries would otherwise make).
+
 ## Memory planning at run time [built]
 
 `mem.plan` (plan-memory, `docs/passes/plan-memory.md`) runs the greedy planner per call. Three things keep that cheap:

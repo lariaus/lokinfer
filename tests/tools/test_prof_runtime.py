@@ -136,3 +136,46 @@ def test_remote_gpu_inspect(server, tmp_path):
     assert len(blob) > 1000  # a binary archive with native code
     info, blob = server.gpu_inspect([], archive=False)
     assert len(info["functions"]) > 10 and blob == b""
+
+
+def test_dispatch_times_on_a_big_graph():
+    """Profile level 2 on a graph needing more than 4096 timestamps (Metal's counter-heap maximum) still records GPU
+    times (2026-11-09: the oversized heap request failed and the whole profile came back without GPU times); stamps
+    past the capacity are dropped."""
+    def fn(a):
+        for _ in range(700):
+            a = ops.add_f32_gpu(a, a)
+        return a
+    m = lk.compile(fn, inputs=[np.ones(16, np.float32)])
+    m(np.ones(16, np.float32))
+    m._exe.set_profile(2)
+    m(np.ones(16, np.float32))
+    call = json.loads(m._exe.take_profile())["calls"][0]
+    assert call["gpu_timestamps"] is True
+    assert sum(1 for d in call["dispatches"] if d[9] >= 0) > 0
+
+
+def test_profile_end_stamps_survive_budget_commits():
+    """A work-budget commit inside an op (iOS default 200 GFLOP per command buffer; here forced small with the model
+    setting) must not lose the op's end stamp (2026-11-10: iPhone prefill showed gemm_add_w12 at '34 TF/s')."""
+    from lokinfer.ops import f16_gpu as F16
+    r = np.random.default_rng(0)
+    ws = [lk.from_numpy((r.standard_normal((1024, 1024)) / 32).astype(np.float16), device="gpu") for _ in range(6)]
+    b = lk.from_numpy(np.zeros(1024, np.float16), device="gpu")
+
+    def fn(x):
+        h = lk.ops.to_gpu(x)
+        for w in ws:
+            h = F16.gemm_bias_opt_f16_gpu(h, w, b)
+        return lk.ops.to_cpu(h)
+    m = lk.compile(fn, input_types=[lk.TensorType(lk.f16, [512, 1024])], options={"gpu.work_budget_gflop": "1"})
+    x = (r.standard_normal((512, 1024))).astype(np.float16)
+    m(x)
+    m._exe.set_profile(1)
+    m(x)
+    call = json.loads(m._exe.take_profile())["calls"][0]
+    assert call["gpu_timestamps"] is True
+    gemms = [k for k in call["kernels"] if k[3] >= 0 or k[4] >= 0]
+    assert len(gemms) >= 6
+    for k in gemms:
+        assert k[3] >= 0 and k[4] > k[3], f"op {k[0]}: GPU begin / end {k[3]} / {k[4]}"

@@ -53,6 +53,45 @@ Use it to size the next experiments; a step that grows past ~20–30 min gets sp
 | **iPhone Qwen model tests, slow tier, CPU + GPU** | ~4 min | 2026-11-07 (56 tests) |
 | **iPhone in-model `--quick` A/B, 4 GPU cases × 2 sides** (cool to fair, <= 60 s per case) | ~7 min | 2026-11-07 tile / steel A/B |
 | **waiting for the shared phone lock** (3 agents, <= 15 min sessions) | 3–15 min per session | 2026-11-07 evening |
+| **profiler analysis feature** (pure Python: columns, summary, tests on fixtures, HTML report) | 5–10 min | 2026-11-09 speed-of-light columns |
+| **runtime option plumbing across C++ / Python / remote / config file + tests** | ~10 min | 2026-11-09 `RuntimeOptions::settings` |
+| **non-perturbing runtime measurement tool** (Metal feedback times + CLI + test) | ~3 min | 2026-11-09 `prof-lokinfer overhead` |
+| **runtime A/B, alternating in one process** (2–4 variants × 4–10 rounds) | 30 s–1 min per model | 2026-11-09 commit growth |
+| **new GPU kernel family from a microbench, first correct version** ([N, K] GEMVs, w12 GEMVs) | 5–7 min code + 1 test-fix round | 2026-11-09 |
+| **GPU microbench (standalone .mm, 28 distinct weights per shape)** | ~2 min to write, 7–60 s to run | 2026-11-09 GEMV layout, w12 |
+| **Mac default test tier** (unit + Python + kernels + models + e2e + perf) | 5.3 min | 2026-11-09 (1571 tests) |
+| **Qwen model tests, Mac, default tier, 3 variants** | 26 s | 2026-11-09 |
+| **one-time weight conversion** (2–2.6 GB written) | 9–13 s | 2026-11-09 fold_nk / fold_w12 |
+| **lost: GPU shared with another heavy process** (timing impossible) | 30+ min (do non-timing work) | 2026-11-09 the crawler |
+| **e2e A/B across processes** (2 formats x 3-6 alternating pairs, --quick) | Mac ~1.5 min, iPhone ~2 min | 2026-11-09 kn vs w12 |
+| **iPhone GPU dashboard record, prefill + decode + e2e <= 300 s (18 cases)** | ~6.5 min | 2026-11-09 20:53–20:59 |
+| **iPhone deploy (incremental, new kernels)** | ~22 s (+ Catch2 on device) | 2026-11-09 21:08 |
+| **new op pair end to end** (2 Metal kernels + host + rules + tests + model fold + model tests + A/B on 2 devices) | ~7 min | 2026-11-09 w12 LM head / embedding |
+| **multi-entry graphs, Python side + init CSE + lit / Python tests + docs** | ~12 min (one free-ordering bug) | 2026-11-09 |
+| **kernel experiment, in-model verdict** (edit + kernel tests + alternating A/B via tune or rebuilds) | 3–10 min | 2026-11-10: ~12 experiments, 4 kept |
+| **new tensor-op kernel for the iPhone, first correct + measured** (write, deploy, device tests, A/B, model tests) | ~15 min of phone time | 2026-11-10 tensor-op attention |
+| **lost: the deploy watchdog relaunching the app on the user's phone after it was taken back** | user disruption | kill the watchdog with the flag (now automatic) |
+| **lost: a dashboard record on battery / during my own build** | ~6 min + 14 rows to redo on AC | sustained GPU load on battery runs ~30 % slow; never build during a record |
+| **autotuning infrastructure** (rules in C++, Python package: spaces / runners / strategies / pruning / budget / rule synthesis / store, CLI, tests, doc) | ~1.5 h | 2026-11-11 |
+| **op-workload sweep** (8-11 shapes x 2-7 choices) | Mac 0.5-6 min, iPhone ~2 min | 2026-11-11 w12 path, attention variants |
+| **whole-model explicit tune** (3-5 configs, one case) | 1-3 min Mac | 2026-11-11 |
+| **thorough local search** (7 settings, whole model, Mac) | ~4 min (ended early) + a 2-min explicit confirm | 2026-11-11 decode: chased noise, fixed |
+| **kernel-variant family from a design note** (template knobs, 11 variants, tests, setting, op workload) | ~25 min | 2026-11-11 lko_flash2 |
+| **bound -> two implementations -> verdict** (timing-only switch, producer / consumer op pair, tests, 4 A/B rounds) | ~45 min | 2026-11-11 rmsnorm sums of squares: no gain |
+| **Mac GPU Qwen dashboard record, all 30 cases** | ~22 min (e2e 1200 s / 30 min ~10 of it) | 2026-11-11 (daytime: noisy, to redo) |
+| **Mac full tier** (unit + lit + pytest 2425) | 5.4-5.8 min | 2026-11-11 |
+| **Qwen long tier, Mac GPU** (60 tests) | 2 min | 2026-11-11 |
+| **lost: a daytime dashboard record** (load 2.3-4.1, display + aerial wallpaper) | ~25 min + rows to redo at night | perfdb now keeps quiet rows over slower busy ones |
+| **lost: iPhone app suspended mid-session** (no request reaches LokiHost) | 10 min hung run, then background retries | ping the executor (cheap RPC) before a long phone run |
+| **beat a baseline engine on one device, all cases** (diagnose, microbench vs their kernels, ports, re-tunes, record both engines, docs) | Mac ~2.5 h (I4.48), iPhone ~2.9 h (I4.50) | 2026-11-13 18:25–21:00, 22:45–01:28 |
+| **runtime anomaly found by command-buffer timestamps** (per-call dump, probes, CB_TIMES, A/B, default) | 51 min, most of it on memory hypotheses before CB_TIMES | 2026-11-14 iPhone early commit |
+| **record all 25 iPhone GPU Qwen rows, cooled 8 s per case, golden e2e** | ~10 min | 2026-11-14 01:15–01:25 |
+| **one settings experiment on the iPhone with no gain** (setting + tests + deploy + process-per-variant A/B + diary) | ~6–12 min | 2026-11-14 I4.52 (2 in 12 min) |
+| **a closed-source whole-model baseline, end to end** (export, 1-layer + full checks vs torch, placement trace, timing sweep, rows, docs) | Core AI Mac ~45 min, Core ML Mac ~25 min, iPhone harness app + runs ~1 h | 2026-11-14 I4.60 |
+| **kernel-level comparison vs a closed library** (Swift harness, cold weights, error check) | ~30 min first version, ~5 min per new variant | 2026-11-14 mps_vs_ours.swift |
+| **GPU counters of a competitor's kernel next to ours** (their loop under xctrace + prof summarize) | ~15 min | 2026-11-14 MLX attention |
+| **compile-time kernel variant A/B** (second metallib via altlib.sh + LOKINFER_METALLIB, one process per variant) | ~5 min setup + the A/B | 2026-11-14 lko_flash, fast exp2 |
+| **lost: deploys failing on "device locked"** (idle tunnel + another paired iPhone; wrongly assumed a lock) | ~25 min | pin the UDID, wake the tunnel, diagnose instead of waiting |
 
 ## 2026-11-06 (afternoon → night)
 
@@ -147,3 +186,21 @@ phone runs.
 Lessons: phone time is the bottleneck when 3 agents share it (lock queueing up to ~14 min per session); agents' first
 worklog entries had future end times until told to log only after a step ends; an unvalidated kernel must not become
 a device default (made opt-in until the phone tests passed).
+
+## 2026-11-13 evening → 2026-11-14 night (beat llama.cpp / MLX Swift on every Qwen GPU case)
+
+| block | time | notes |
+|---|---|---|
+| Mac GPU vs llama.cpp (I4.48): A/B, graph dump, GEMV / mul_mm microbenches, ks GEMVs, pruning, cool-down protocol, record both engines | 18:25 → 21:00, ~2.6 h | every Mac case ahead at 20:45 |
+| Mac re-tunes + LM head + fused prologue + I4.49 memory fix + tests | 21:00 → 22:13, ~1.2 h | small wins each (-1..-4 %) |
+| re-record + method doc + reusable tools | 22:13 → 22:45, 32 min | beating-llama-cpp.md |
+| iPhone (I4.50): full results check, iPhone A/B tool, decode defaults, greedy loop, MLX thin-GEMM port (agent) | 22:45 → ~23:55, ~70 min | end time approximate |
+| iPhone decode anomaly → early commit 16 | 00:00 → 00:51, 51 min | CB_TIMES found it; memory hypotheses first |
+| early-commit sweep, NE 4 A/B, record 25 rows, docs, tests | 00:51 → 01:28, 37 min | I4.50 done, 25 / 25 ahead |
+| I4.52 margin attempts (rms GEMV 2 rows, decode nsg 4) | 01:28 → 01:40, 12 min | no gain |
+
+Lessons: check the runtime (command-buffer gaps, harness loop) before kernel work: the single biggest iPhone decode
+win was a setting found in one probe once the right tool (CB_TIMES) was used; check the full results page, not the
+dashboard subset; hand-typed times in docs ran 10–25 min ahead three times (take every time from `date` or measured_at).
+
+| **full pre-tag test** (user's how-to-full-lokinfer-test.txt: all tests Mac + iPhone, Kokoro E2E, re-measure stale lokinfer rows on both devices in parallel, regression check vs the tag) | ~3 h 50 min wall (17:21–21:09), of which step 3 ~2 h 50 | 2026-11-14; costly parts: Qwen CPU cases > 300 s (removed after), Qwen basic rows, iPhone cool-down waits, one 15 min phone stall |

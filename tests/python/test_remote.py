@@ -521,3 +521,119 @@ def test_memory_pressure_and_pin_model(device):
     assert isinstance(ok, bool) and "pressure" in why
     with pytest.raises(RemoteError):
         device.pin_model(987654, "lock")
+
+
+def test_models_over_the_same_blobs_share_gpu_memory(device):
+    """Three models over the same weight blobs map each blob once and share its GPU wrap (2026-11-09: each loaded
+    model wrapped its own MTLBuffers, 3 x 3.44 GB of GPU allocations for three Qwen decode graphs on the iPhone ->
+    paging -> GPU watchdog timeout)."""
+    w = lk.randn(1024, 2048, seed=7, device="gpu")  # 8 MiB of f32 weights
+    model = lk.compile(lambda x: ops.gemm_f32_gpu(x, w), input_types=[lk.TensorType(lk.f32, [4, 1024])])
+    x = np.random.default_rng(0).standard_normal((4, 1024)).astype(np.float32)
+    ids, alloc = [], []
+    for _ in range(3):
+        ids.append(device.load(model))
+        device.run(ids[-1], [x])
+        alloc.append(device.memory()["gpu_allocated"])
+    weight = 1024 * 2048 * 4
+    assert alloc[2] - alloc[0] < weight // 2, f"gpu_allocated per extra model: {(alloc[2] - alloc[0]) / 2:.0f} B"
+    outs = [device.run(i, [x])[0][0] for i in ids]
+    for o in outs[1:]:
+        np.testing.assert_array_equal(o, outs[0])
+
+
+def test_multi_entry_model_entries(device):
+    """A multi-entry model (lk.compile_multi) on the remote executor: ENTRY gives an id per extra entry point, run like a
+    model id; the entry keeps working after its model id is freed (it holds the executable)."""
+    from lokinfer.types import TensorType
+    w = lk.randn(8, 16, seed=3, device="gpu")
+    m = lk.compile_multi({"a": (lambda x: ops.gemm_f32_gpu(x, ops.transpose_f32_gpu(w)), [TensorType(lk.f32, [2, 16])]),
+                          "b": (lambda x: ops.gemm_f32_gpu(x, ops.transpose_f32_gpu(w)), [TensorType(lk.f32, [3, 16])])})
+    x2, x3 = (np.random.default_rng(i).standard_normal((i, 16)).astype(np.float32) for i in (2, 3))
+    mid = device.load(m)
+    eid = device.entry(mid, "b")
+    (oa,), _ = device.run(mid, [x2])
+    (ob,), _ = device.run(eid, [x3])
+    np.testing.assert_allclose(oa, m(x2).numpy(), rtol=1e-5, atol=1e-5)
+    np.testing.assert_allclose(ob, m.entry("b")(x3).numpy(), rtol=1e-5, atol=1e-5)
+    with pytest.raises(RemoteError, match="no entry point"):
+        device.entry(mid, "nope")
+    device.free_model(mid)
+    (ob2,), _ = device.run(eid, [x3])
+    np.testing.assert_array_equal(ob2, ob)
+    device.free_model(eid)
+
+
+def test_big_uploads_stream_to_their_destination(device):
+    """WRITE_TENSOR / PUT_BLOB payloads above 16 MiB go straight into the tensor / blob file (2026-11-10: buffering a
+    512 MiB write raised LokiHost's footprint ~1 GB). Errors after the header leave the connection in sync."""
+    a = np.random.default_rng(0).standard_normal((24, 1024, 1024)).astype(np.float16)  # 48 MiB
+    t = device.alloc_tensor(np.float16, a.shape)
+    peak0 = device.memory().get("phys_footprint_peak", 0)
+    device.write_tensor(t, a)
+    np.testing.assert_array_equal(device.read_tensor(t), a)
+    bad = device.alloc_tensor(np.float16, (24, 1024, 1023))
+    from lokinfer.remote import WRITE_TENSOR, _encode_tensor
+    with pytest.raises(RemoteError, match="differs"):  # the server checks the shape after the streamed header
+        device._call(WRITE_TENSOR, struct.pack("<I", bad.handle) + _encode_tensor(a))
+    np.testing.assert_array_equal(device.read_tensor(t), a)  # still in sync
+    device.free_tensor(t)
+    device.free_tensor(bad)
+    # a model with a 32 MiB weight: its blob goes up through the streamed PUT_BLOB
+    w = lk.randn(2048, 4096, seed=11, device="gpu")
+    model = lk.compile(lambda x: ops.gemm_f32_gpu(x, w), input_types=[lk.TensorType(lk.f32, [4, 2048])])
+    x = np.random.default_rng(1).standard_normal((4, 2048)).astype(np.float32)
+    (out,), _ = device.run(device.load(model), [x])
+    np.testing.assert_allclose(out, model(x).numpy(), rtol=1e-4, atol=1e-4)
+    peak1 = device.memory().get("phys_footprint_peak", 0)
+    if peak0 and peak1:
+        assert peak1 - peak0 < 3 * a.nbytes, f"server footprint peak grew {(peak1 - peak0) / 2**20:.0f} MiB"
+
+
+def test_cb_times_overhead_breakdown(device):
+    """CB_TIMES (prof-lokinfer overhead on a remote device): each timed iteration's host window + the command buffers'
+    GPU times on the device's clock -> a per-call breakdown with every call's buffers inside its window."""
+    from lokinfer.prof.overhead import call_breakdown
+    w = lk.randn(256, 256, seed=2, device="gpu")
+    model = lk.compile(lambda x: ops.gemm_f32_gpu(ops.gemm_f32_gpu(x, w), w), input_types=[lk.TensorType(lk.f32, [64, 256])])
+    mid = device.load(model)
+    x = np.random.default_rng(0).standard_normal((64, 256)).astype(np.float32)
+    device.run(mid, [x], warmup=2, iters=1)
+    device.cb_times(True)
+    device.run(mid, [x], warmup=0, iters=7)
+    rec = device.cb_times(False)
+    assert len(rec["windows"]) == 7 and len(rec["cbs"]) >= 7 and rec["counts"][0] >= 7
+    rows = call_breakdown([tuple(v) for v in rec["windows"]], [tuple(c) for c in rec["cbs"]])
+    for r in rows:
+        assert r["buffers"] >= 1 and r["start"] >= 0 and r["tail"] >= 0 and 0 < r["busy"] <= r["e2e"]
+
+
+def test_server_survives_a_dead_stdout(tmp_path):
+    """LokiHost's stdout is `devicectl --console`, whose connection can drop while the app runs; the server's next
+    "client connected" printf then raised SIGPIPE and killed it (2026-11-14). The server ignores SIGPIPE now: with its
+    stdout a pipe nobody reads, clients still connect and get served."""
+    import time
+
+    if not SERVE.exists():
+        pytest.skip("lokinfer-serve not built")
+    port = free_port()
+    proc = subprocess.Popen([str(SERVE), "--port", str(port), "--blobs", str(tmp_path)], stdout=subprocess.PIPE)
+    try:
+        for _ in range(100):  # the "listening" line is written before the reader goes away
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                break
+            except OSError:
+                time.sleep(0.05)
+        proc.stdout.close()  # the console connection drops
+        for _ in range(3):  # each connect / disconnect prints into the dead pipe
+            with RemoteDevice.connect("127.0.0.1", port) as dev:
+                assert "features" in dev.info
+            time.sleep(0.1)
+            assert proc.poll() is None, f"server died (signal {-proc.returncode})"
+        with RemoteDevice.connect("127.0.0.1", port) as dev:
+            dev.shutdown()
+        proc.wait(timeout=10)
+    finally:
+        if proc.poll() is None:
+            proc.kill()

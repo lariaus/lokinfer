@@ -23,7 +23,7 @@ const char* opKindName(OpKind k) {
 
 bool isStructuralAttr(std::string_view n) {
   return n == "nohoist" || n == "inplace" || n == "output" || n == "arena" || n == "device" || n == "persistent" ||
-         n == "inout" || n == "gpu_only" || n == "elem";
+         n == "inout" || n == "gpu_only" || n == "elem" || n == "scratch";
 }
 
 const Attr* Op::attr(std::string_view n) const {

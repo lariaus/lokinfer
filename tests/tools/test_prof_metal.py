@@ -173,3 +173,25 @@ def test_metric_summary():
     </node></trace-query-result>"""
     m = {r["metric"]: r for r in metal.metric_summary(xml, "python")["metrics"]}
     assert m["useful"]["share_pct"] == 75.0 and m["processing"]["mean"] == 1.0 and m["cycle"]["int_sum"] == 500
+
+
+# applegpu disassembly (compiler_explorer.py output on a metal-tt binary), abridged
+AGX_DIS = """
+clang++ -std=c++11 metal-archive-extractor.cpp -O2 -o metal-archive-extractor
+ 4c8: bae9b4220d000011     fmadd32          r58.cache, r26.cache, r41l.discard, 0.0
+ 4e8: bab5b6320df44211     fmadd32          r45.cache, r27.cache, r41h.discard, r58.discard
+ 4f0: 0e05c2a28d000000     stack_store      r3, 0x10
+ 4f8: 0e05c2a28d000000     stack_load       r3, 0x10
+ 500: 8800                 stop
+"""
+
+
+def test_disasm_stats():
+    s = metal.disasm_stats(AGX_DIS)
+    assert s == {"gprs": 59, "halves": 118, "spill_ops": 2, "instructions": 5, "reg_max_threads": 832}
+
+
+def test_threads_for_halves_table():
+    # Apple 7 / 8 band (matches MTLComputePipelineState.maxTotalThreadsPerThreadgroup on the M2 Max)
+    assert [metal.threads_for_halves(h) for h in (50, 104, 112, 118, 136, 174, 208, 256, 300)] == \
+        [1024, 1024, 896, 832, 768, 576, 512, 384, 384]

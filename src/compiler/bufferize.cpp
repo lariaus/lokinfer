@@ -222,7 +222,8 @@ Status bufferize(Model& m) {
     }
   }
   LK_RETURN_IF_ERROR(bufferizeRegion(m, m.init, false, wasTensor));
-  return bufferizeRegion(m, m.exec, true, wasTensor);
+  for (Region* r : m.execRegions()) LK_RETURN_IF_ERROR(bufferizeRegion(m, *r, true, wasTensor));
+  return Status::ok();
 }
 
 }  // namespace lk

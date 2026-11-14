@@ -435,3 +435,11 @@ From [todo.md](../todo.md) and the notes; nothing here is built unless stated.
   `conv1d_gpu.{cpp,metal}` (hand-written GPU implicit GEMM, M2), `conv1d_steel.metal` (vendored steel driven as a 1-D
   conv), `conv_bench.{cpp,h}` (the same shapes through the runtime on Mac and iPhone, `lokinfer-bench-conv`,
   `LokiHost --bench`), `bench_conv_fused.py` (fused vs basic AdaINResBlock1 iteration; `--sweep` = the tile sweep).
+
+### Qwen3-ASR audio_cnn (f16, GPU) [2026-11-10 notes]
+`audio_cnn_opt_f16_gpu`: conv1 direct (`lk_f16o_conv1x8`, 8 output channels per thread), conv2 / conv3 as im2col +
+steel GEMM, conv_out as one GEMM over the batch. im2col is `lk_f16o_im2col3x3s2_v8` (16 bytes = 8 channels of one tap
+per thread; grid (Ci / 8, rows x 9); default, `f16.im2col_v8`): enc 30 s Mac −1.9 %, iPhone −2.2 % vs the 8-byte
+kernel; it is 1.18 ms of the 30 s encoder now, so an implicit-GEMM conv would net ~0.5 % at best (not built). Chunks
+per batch (`f16.cnn_batch`, default 8 macOS / 4 iOS): 16 / 8 / 4 / 2 = −0.5 / 0 / +1.6 / +4.9 % on the Mac (the
+"fit the im2col matrix in the 48 MB SLC" idea did not hold).

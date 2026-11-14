@@ -1,0 +1,20 @@
+// RUN: lokinfer-opt --pass=bufferize %s | filecheck %s
+
+// A scratch result (the kernel's private workspace) is allocated before its kernel and freed right after it, so the
+// planner can reuse its memory for the next kernel (docs/compiler.md "Scratch buffers").
+// CHECK-LABEL: exec(%x: buffer<f32[N]>) -> buffer<f32[N]> {
+// CHECK:         %y = buffer.alloc : buffer<f32[N]>
+// CHECK-NEXT:    %ws = buffer.alloc : buffer<f32[N]>
+// CHECK-NEXT:    kernel "add_f32_cpu"(%x, %x) outs(%y, %ws) {scratch = 1}
+// CHECK-NEXT:    buffer.free %ws
+// CHECK:         kernel "add_f32_cpu"(%y, %y)
+model {
+  init {
+    return
+  }
+  exec(%x: tensor<f32[N]>) {
+    %y, %ws = kernel "add_f32_cpu"(%x, %x) {scratch = 1} : tensor<f32[N]>, tensor<f32[N]>
+    %z = kernel "add_f32_cpu"(%y, %y) : tensor<f32[N]>
+    return %z
+  }
+}

@@ -58,6 +58,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import os
 import time
 from importlib.metadata import version
 from pathlib import Path
@@ -239,7 +240,13 @@ QUICK = False  # --quick (bench_qwen3asr*.py): 1 warm-up + 5 runs (3 when a call
 
 def timeit(fn, sync=lambda: None, after=lambda: None):
     """Decision 11 protocol (or the quick A/B protocol when QUICK). `after` runs outside the timed region after every
-    call (e.g. cache crop)."""
+    call (e.g. cache crop). LOKINFER_BENCH_COOL_S (A/B runs only; default 0 = the dashboard protocol): idle that many
+    seconds before the case's first call (2026-11-13, I4.48: the M2 Max GPU slows 15-40 % within seconds of sustained
+    load and recovers after ~8 s idle, so a case's numbers depended on the work run just before it; the llama.cpp CLI
+    harness reads the same variable)."""
+    cool = float(os.environ.get("LOKINFER_BENCH_COOL_S", "0") or 0)
+    if cool > 0:
+        time.sleep(cool)
     t = time.perf_counter()
     fn()
     sync()

@@ -63,6 +63,16 @@ persist across calls (uninitialized at first). `inout` kernels write it in place
 GPT-2's decode step keeps one K and one V cache per layer this way (`models/gpt2.py::build_decode`). The state belongs
 to the compiled model: two compiled models don't share it.
 
+## Multiple entry points [built 2026-11-09]
+
+`m = lk.compile_multi({"main": (fn, input_types), "step": (fn2, input_types2)})` traces each function as an entry
+point of one model (compiler.md "Multiple entry points"): tensors captured by several entries are bound once, and
+weight work the compiler hoists into init runs once for all of them. `m(...)` calls the first entry,
+`m.entry("step")(...)` another; `m.entry_names` lists the extra ones. An entry's `submit()` goes through the main
+model's worker (one call at a time per model). `save()` / `bake_init()` / `internalize()` / `set_options()` act on the
+whole model and are called on `m` (get entries again afterwards: those re-create the executable). A saved multi-entry
+`.lkm` loads with its entries.
+
 ## Mutable inputs (caller-owned KV caches) [built 2026-11-05]
 
 `input_types=[..., lk.MutableType(dtype, shape)]` makes an input a **mutable input**: the caller's buffer, written in

@@ -14,7 +14,9 @@ namespace lk {
 
 Status internalize(Model& m, std::span<const ExternalData> data, bool copy, size_t* count) {
   size_t n = 0;
-  for (Region* r : {&m.init, &m.exec}) {
+  std::vector<Region*> regions{&m.init};
+  for (Region* x : m.execRegions()) regions.push_back(x);
+  for (Region* r : regions) {
     for (Op& op : r->ops) {
       if (op.kind != OpKind::ConstExternal) continue;
       const ExternalData* d = nullptr;

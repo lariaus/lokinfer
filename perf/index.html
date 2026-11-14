@@ -3,521 +3,286 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>lokinfer performance</title>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>
+<title>lokinfer</title>
 <style>
-  :root {
-    --bg: #f6f7f9; --card: #ffffff; --text: #1d2330; --muted: #677085; --border: #e2e5eb;
-    --good: #15803d; --bad: #b91c1c; --warn: #b45309; --grid: #e9ecf1; --chip: #eef1f5; --chip-on: #1d2330;
-    --chip-on-text: #ffffff;
-  }
+  :root { --bg: #f6f7f9; --card: #ffffff; --text: #1d2330; --muted: #677085; --border: #e2e5eb; --link: #1d4ed8; }
   @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #12151b; --card: #1a1f27; --text: #e6e9ef; --muted: #9aa3b5; --border: #2a313d;
-      --good: #4ade80; --bad: #f87171; --warn: #fbbf24; --grid: #262c37; --chip: #242a35; --chip-on: #e6e9ef;
-      --chip-on-text: #12151b;
-    }
+    :root { --bg: #12151b; --card: #1a1f27; --text: #e6e9ef; --muted: #9aa3b5; --border: #2a313d; --link: #93c5fd; }
   }
   * { box-sizing: border-box; }
-  html { scroll-padding-top: 8px; }
   body { margin: 0; background: var(--bg); color: var(--text);
          font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; }
-  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--border); }
-  .dot.st-best { background: #16a34a; } .dot.st-near { background: #2563eb; }
-  .dot.st-slow { background: #ca8a04; } .dot.st-missing { background: #dc2626; }
-  .dot.st-off { background: transparent; border: 1px solid var(--muted); }
-  header { padding: 20px 24px 8px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 20px; }
-  h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
-  .sub-t { color: var(--muted); }
-  .controls { padding: 4px 24px 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .chip { border: 1px solid var(--border); background: var(--chip); color: var(--text); border-radius: 999px;
-          padding: 4px 12px; cursor: pointer; font: inherit; }
-  .chip.on { background: var(--chip-on); color: var(--chip-on-text); border-color: var(--chip-on); }
-  h2 { font-size: 16px; margin: 18px 24px 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
-  .model-h { font-size: 18px; margin: 18px 24px 8px; display: flex; align-items: center; gap: 8px; }
-  .model-h .dot { width: 11px; height: 11px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(520px, 100%), 1fr)); gap: 16px;
-          padding: 0 24px 24px; }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px 12px;
-          min-width: 0; }
-  .card h3 { margin: 0; font-size: 15px; }
-  .card .desc { color: var(--muted); font-size: 12.5px; margin: 2px 0 8px; }
-  .card .overall { font-size: 13.5px; font-weight: 600; margin: 3px 0 0; }
-  .card.placeholder { min-height: 120px; }
-  .card.placeholder .nodata-msg { color: var(--muted); margin-top: 10px; }
-  /* Border = lokinfer's standing on the card (see status()): best / within 10 % / slower / missing somewhere */
-  .card.st-best { border: 2px solid #16a34a; }
-  .card.st-near { border: 2px solid #2563eb; }
-  .card.st-slow { border: 2px solid #ca8a04; }
-  .card.st-missing { border: 2px solid #dc2626; }
-  .legend { color: var(--muted); font-size: 12px; display: flex; gap: 14px; flex-wrap: wrap; padding: 0 24px 6px; }
-  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px;
-              vertical-align: -1px; }
-  .chart { position: relative; height: 300px; }
-  .summary { margin-top: 8px; font-size: 12.5px; display: grid; gap: 2px; }
-  .good { color: var(--good); } .bad { color: var(--bad); } .warn { color: var(--warn); }
-  .empty { padding: 40px 24px; color: var(--muted); }
-  footer { padding: 0 24px 24px; color: var(--muted); font-size: 12px; }
-  code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
-  @media (max-width: 600px) {
-    header, .controls { padding-left: 16px; padding-right: 16px; }
-    .grid { grid-template-columns: 1fr; padding: 0 16px 16px; }
-    h2, .model-h { margin-left: 16px; margin-right: 16px; }
-    .legend, footer { padding-left: 16px; padding-right: 16px; }
-  }
-  .model-h { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
-  .model-h .mname { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; font: inherit; }
-  .model-h .mname:hover { text-decoration: underline; }
-  .model-h .wins { margin-left: auto; font-size: 13.5px; font-weight: 500; color: var(--muted); }
-  .wins b.all { color: var(--good); } .wins b.some { color: var(--warn); } .wins b.none { color: var(--bad); }
-  .totals { margin: 4px 24px 6px; display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13.5px; align-items: baseline; }
-  .totals .tt { font-weight: 600; }
-  .totals .dev { color: var(--muted); }
-  @media (max-width: 640px) { .totals { margin-left: 16px; margin-right: 16px; } }
-  .model-h .caret { display: inline-block; width: 12px; color: var(--muted); transition: transform .12s; }
-  .model-block.collapsed .caret { transform: rotate(-90deg); }
-  .model-h .vt { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12.5px; font-weight: 400; }
-  .model-h .vchip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border);
-                    background: var(--chip); border-radius: 999px; padding: 2px 10px 2px 6px; cursor: pointer; }
-  .model-h .vchip input { margin: 0; }
-  .model-h .vchip.off { opacity: .55; }
-  .model-h .vchip .nd { color: var(--muted); font-style: italic; }
-  .model-block.collapsed .grid { display: none; }
-  .grid.one-col { grid-template-columns: 1fr; }
+  main { max-width: 1400px; padding: 24px; }
+  .cols { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+  .cols > #pages { flex: 1 1 560px; min-width: 0; }
+  .cols > .todo { flex: 1 1 380px; min-width: 0; max-width: 520px; background: var(--card); border: 1px solid var(--border);
+                  border-radius: 14px; padding: 18px 18px 10px; box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 4px 16px rgba(0,0,0,.04); }
+  .todo .th { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .todo .th h2 { margin: 0; font-size: 17px; letter-spacing: -0.01em; }
+  .todo .th .count { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .todo .th .count b { color: var(--text); font-size: 15px; }
+  .todo .bar { height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; margin: 10px 0 6px; }
+  .todo .bar i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #22c55e, #16a34a); }
+  .todo .cap { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 8px;
+               padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+  .todo details { border-top: 1px solid var(--border); padding: 6px 0; }
+  .todo summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 6px 4px;
+                  font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .todo summary::-webkit-details-marker { display: none; }
+  .todo summary::before { content: "›"; display: inline-block; width: 10px; transition: transform .15s; font-size: 14px; }
+  .todo details[open] > summary::before { transform: rotate(90deg); }
+  .todo summary .n { background: var(--chip, #eef1f5); color: var(--text); border-radius: 999px; padding: 0 7px;
+                     font-size: 11px; letter-spacing: 0; }
+  .todo ul.tl, .todo ul.sub { list-style: none; margin: 0; padding: 0; }
+  .todo .it { display: flex; align-items: center; gap: 10px; padding: 4px 6px; border-radius: 8px; font-size: 13.5px;
+              line-height: 1.35; }
+  .todo .it:hover { background: var(--bg); }
+  .todo .ck { flex: none; width: 18px; height: 18px; margin-top: 0; display: grid; place-items: center; }
+  .todo .ck .ic { width: 18px; height: 18px; }
+  .todo .ck.todo { color: #b4bccb; } .todo .ck.doing { color: #2563eb; } .todo .ck.done { color: #16a34a; }
+  .todo .gi { width: 13px; height: 13px; flex: none; }
+  .todo .g-doing summary { color: #2563eb; } .todo .g-done summary { color: #16a34a; }
+  .todo .ci { width: 11px; height: 11px; vertical-align: -1.5px; margin-right: 3px; }
+  .todo .etat { display: inline-flex; align-items: center; }
+  .todo .rs { flex: none; color: #7c3aed; display: grid; place-items: center; cursor: help; }
+  .todo .ri { width: 14px; height: 14px; }
+  .todo .tt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+  .todo .done .tt { color: var(--muted); }
+  .todo .eta { flex: none; display: inline-flex; align-items: center; font-size: 11px; color: var(--muted);
+               background: var(--bg); border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px;
+               font-variant-numeric: tabular-nums; }
+  .todo ul.sub { margin: 0 0 4px 13px; padding-left: 12px; border-left: 1.5px solid var(--border); }
+  .todo ul.sub .it { font-size: 12.5px; padding: 2px 6px; }
+  .todo ul.sub .ck, .todo ul.sub .ck .ic { width: 15px; height: 15px; }
+  h2 { font-size: 13px; margin: 12px 0 6px; }
+  table { width: auto; min-width: 60%; border-collapse: collapse; background: var(--card);
+          border: 1px solid var(--border); border-radius: 8px; overflow: hidden; font-size: 12px; }
+  th, td { padding: 3px 8px; text-align: right; white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--border); }
+  td .impl { color: var(--muted); font-size: 10.5px; margin-left: 4px; }
+  /* whole row tinted with the dashboard's colour code */
+  tr.st-best td { background: rgba(22, 163, 74, .16); } tr.st-near td { background: rgba(37, 99, 235, .16); }
+  tr.st-slow td { background: rgba(202, 138, 4, .20); } tr.st-missing td { background: rgba(220, 38, 38, .18); }
+  tr.st-best td:first-child { box-shadow: inset 4px 0 #16a34a; } tr.st-near td:first-child { box-shadow: inset 4px 0 #2563eb; }
+  tr.st-slow td:first-child { box-shadow: inset 4px 0 #ca8a04; } tr.st-missing td:first-child { box-shadow: inset 4px 0 #dc2626; }
+  tr + tr td { border-top: 1px solid var(--bg); }
+  .sp { font-weight: 600; }
+  .tablewrap { overflow-x: auto; }
+  .note { color: var(--muted); font-size: 11px; margin-top: 4px; }
+  h2 .kind { font: 500 11px -apple-system, BlinkMacSystemFont, sans-serif; margin-left: 6px; padding: 1px 9px;
+             border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--muted);
+             cursor: pointer; vertical-align: 1px; }
+  h2 .kind.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+  h2 .seg { margin-left: 10px; display: inline-flex; border: 1px solid var(--border); border-radius: 999px;
+            overflow: hidden; vertical-align: 1px; }
+  h2 .cmp { font: 500 11px -apple-system, BlinkMacSystemFont, sans-serif; padding: 1px 9px; border: 0;
+            background: transparent; color: var(--muted); cursor: pointer; }
+  h2 .cmp.on { background: var(--text); color: var(--bg); }
+  h1 { font-size: 22px; margin: 0 0 16px; letter-spacing: -0.01em; }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .item { display: block; background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+          padding: 14px 16px; color: var(--text); }
+  .item > a { text-decoration: none; }
+  .item > a:hover { text-decoration: underline; }
+  .item > a b { color: var(--link); font-size: 15px; }
+  .item .desc { display: block; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+  .item .upd { color: var(--muted); font-size: 12px; margin-left: 6px; }
+  .sum { margin-top: 8px; font-size: 13px; color: var(--muted); }
+  .sum b { font-weight: 600; }
+  b.all { color: #15803d; } b.some { color: #b45309; } b.none { color: #b91c1c; }
+  @media (prefers-color-scheme: dark) { b.all { color: #4ade80; } b.some { color: #fbbf24; } b.none { color: #f87171; } }
+  @media (max-width: 600px) { main { padding: 16px; } }
 </style>
 </head>
 <body>
-<header>
-  <h1>lokinfer performance</h1>
-  <span class="sub-t" id="updated">loading…</span>
-</header>
-<div class="totals" id="totals"></div>
-<div class="controls" id="controls"></div>
-<div class="legend">
-  <span><i style="background:#16a34a"></i>lokinfer best</span>
-  <span><i style="background:#2563eb"></i>within 10 % of the best</span>
-  <span><i style="background:#ca8a04"></i>more than 10 % slower</span>
-  <span><i style="background:#dc2626"></i>lokinfer missing / not working in some case (or no data yet)</span>
-  <span>— card borders and toggle dots</span>
-</div>
-<main id="main"></main>
-<footer>
-  Data: <code>perf/results.json</code> (latest value per model / device / case / implementation). Bars: time per
-  forward pass, lower is better. ⚠ = measured in Low Power Mode or on battery. Dashed markers = targets.
-  Updates appear automatically. Click a model's name to collapse / expand it (remembered per browser). See <code>docs/perf-dashboard.md</code>.
-</footer>
+<main>
+  <h1 id="title">lokinfer</h1>
+  <div class="cols">
+    <ul id="pages">loading…</ul>
+    <section class="todo" id="todo"></section>
+  </div>
+</main>
 <script>
-Chart.register(ChartDataLabels);
-
-const IMPL_COLORS = {
-  "torch eager": "#ee4c2c", "torch.compile": "#f59e7b", "torch MPS": "#b42318", "torch.compile MPS": "#e8899a",
-  "MLX": "#3b82f6", "CoreML": "#8b5cf6", "ONNX Runtime": "#64748b",
-  "lokinfer basic": "#86d0a0", "lokinfer fused": "#16a34a", "lokinfer GPU": "#0d9488",
-  "lokinfer": "#86d0a0", "lokinfer accelerate": "#16a34a", "lokinfer GPU basic": "#5eead4",
+// Renders perf/pages.json (the links) and each page's summary JSON (derived data written by bench/perfdb.py),
+// polled every 3 s: the page holds no data of its own.
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const cls = w => (w.won === w.total ? "all" : w.won === 0 ? "none" : "some");
+const frac = w => `<b class="${cls(w)}">${w.won}/${w.total}</b>`;
+// One line: "#1 in 171/198 · Mac CPU 42/44 · ..."; "updated today 12:28" goes next to the link's title
+function ago(iso) {
+  if (!iso) return "—";
+  const t = new Date(iso), now = new Date(), pad = n => String(n).padStart(2, "0");
+  const day = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const days = Math.round((day(now) - day(t)) / 86400000);
+  return days <= 0 ? `today ${pad(t.getHours())}:${pad(t.getMinutes())}` : days < 7 ? `${days}d ago`
+       : `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`;
+}
+function summaryHTML(s) {
+  return [`#1 in ${frac(s.total)}`, ...s.devices.map(d => `${esc(d.device)} ${frac(d)}`)].join(" · ");
+}
+// The main model's table (pages.json main_model; rows from summary.json configs): one row per device x case that has
+// a reference (the best baseline), coloured like the dashboard's cards.
+function fmtV(v, unit) {
+  if (v == null) return "N.A";
+  if (unit !== "ms") return `${+v.toPrecision(3)} ${esc(unit)}`;
+  return v >= 1000 ? `${+(v / 1000).toPrecision(3)} s` : v < 1 ? `${+(v * 1000).toPrecision(3)} µs` : `${+v.toPrecision(3)} ms`;
+}
+function rowStatus(lk, ref) {  // the dashboard's colour code (bench/perfdb.py _status)
+  if (lk == null) return ref == null ? "none" : "missing";
+  if (ref == null) return "none";
+  const r = ref / lk;
+  return r >= 1 ? "best" : r >= 1 / 1.1 ? "near" : "slow";
+}
+function mainTable(model, S, variants, compare, tags) {
+  let rows = ((S.configs || {})[model] || []).filter(r => r.status !== "none");
+  if (variants && variants.length) {  // pages.json main_variants: these rows, in that order
+    const by = new Map(rows.map(r => [`${r.device} ${r.case}`, r]));
+    rows = variants.map(v => by.get(v)).filter(Boolean);
+  }
+  rows = rows.filter(r => Object.keys(kinds).some(k => kinds[k] && r.device.endsWith(k)));
+  const chips = Object.keys(kinds).map(k =>
+    `<button class="kind${kinds[k] ? " on" : ""}" data-kind="${k}">${k}</button>`).join("");
+  // compare switch: Reference (the fastest baseline, default) or a tagged release's snapshot (N.A when missing)
+  const ci = compare.length ? Math.min(compareIdx, compare.length - 1) : 0;
+  const cmp = compare[ci] || { name: "Reference" };
+  const switchHTML = compare.length > 1 ? `<span class="seg">` + compare.map((c, i) =>
+    `<button class="cmp${i === ci ? " on" : ""}" data-i="${i}">${esc(c.name)}</button>`).join("") + `</span>` : "";
+  if (cmp.results) {
+    let snap = null;
+    try { snap = (JSON.parse(tags[ci]) || {})[model] || null; } catch (e) {}
+    rows = rows.map(r => {
+      const old = snap && snap[`${r.device} ${r.case}`] != null ? snap[`${r.device} ${r.case}`] : null;
+      return { ...r, reference: old, reference_impl: "", status: old == null ? "none" : rowStatus(r.lokinfer, old),
+               speedup_pct: old != null && r.lokinfer ? (old / r.lokinfer - 1) * 100 : null };
+    });
+  }
+  const head = `<h2>${esc(model)} overall results ${chips}${switchHTML}</h2>`;
+  if (!rows.length) return `${head}<div class="note">No rows for this filter.</div>`;
+  const sp = r => r.speedup_pct == null ? (cmp.results ? "N.A" : "—") : `${r.speedup_pct >= 0 ? "+" : "−"}${Math.abs(Math.round(r.speedup_pct))}%`;
+  return `${head}<div class="tablewrap"><table>` +
+    `<tr><th>variant</th><th>${cmp.results ? "latest" : "lokinfer"}</th><th>${esc(cmp.results ? cmp.name.replace(/^lokinfer /, "") : "reference")}</th><th>speedup</th></tr>` +
+    rows.map(r => `<tr class="st-${r.status}"><td>${esc(r.device)} ${esc(r.case)}</td><td>${fmtV(r.lokinfer, r.unit)}</td>` +
+      `<td>${fmtV(r.reference, r.unit)}<span class="impl">${esc(r.reference_impl || "")}</span></td>` +
+      `<td class="sp">${sp(r)}</td></tr>`).join("") +
+    `</table></div>`;
+}
+// Device-kind filters of the main table (view preference, per browser): GPU on, CPU off by default.
+const kinds = { GPU: true, CPU: false };
+try { Object.assign(kinds, JSON.parse(localStorage.getItem("lk-main-kinds") || "{}")); } catch (e) {}
+let compareIdx = 0;  // pages.json compare: 0 = Reference (default)
+try { compareIdx = +(localStorage.getItem("lk-main-compare") || 0) || 0; } catch (e) {}
+let last = null;
+// TODO column (perf/todo.json, kept by hand): progress = done / all items (a parent counts as its sub-items),
+// ETA = the open items' eta_hours (rough), then one line per item, sub-items one level.
+// Inline icons (Lucide-style strokes, currentColor)
+const ICON = {
+  done: `<svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="10" fill="currentColor" stroke="none"/><path d="M7.5 12.5l3 3 6-6.5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  doing: `<svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2.5a9.5 9.5 0 0 1 0 19z" fill="currentColor"/></svg>`,
+  todo: `<svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>`,
+  play: `<svg viewBox="0 0 24 24" class="gi"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>`,
+  list: `<svg viewBox="0 0 24 24" class="gi" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1" fill="currentColor"/><circle cx="4.5" cy="12" r="1" fill="currentColor"/><circle cx="4.5" cy="18" r="1" fill="currentColor"/></svg>`,
+  check: `<svg viewBox="0 0 24 24" class="gi" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`,
+  search: `<svg viewBox="0 0 24 24" class="ri" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>`,
+  clock: `<svg viewBox="0 0 24 24" class="ci" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
 };
-const FALLBACK = ["#a16207", "#7c3aed", "#0891b2", "#be185d", "#4d7c0f", "#c2410c"];
-const isLk = impl => impl.startsWith("lokinfer");
-const isTarget = impl => impl === "target";
-let fallbackIdx = 0;
-function colorOf(impl) {
-  if (!(impl in IMPL_COLORS)) IMPL_COLORS[impl] = isLk(impl) ? "#22c55e" : FALLBACK[fallbackIdx++ % FALLBACK.length];
-  return IMPL_COLORS[impl];
+function todoHTML(T) {
+  // todo.json: progress (done / total from the detailed docs/todo.md checklist; the condensed list is not counted),
+  // items (one line each, one sub level), eta_hours on open items (rough)
+  const leaf = T.items.flatMap(i => (i.sub && i.sub.length ? i.sub.map(s => ({ ...s, phase: i.phase })) : [i]));
+  const hrs = h => h <= 0 ? "" : h < 1 ? `${Math.round(h * 60)} min` : `~${Math.round(h)} h`;  // hours or minutes, never days
+  const p = (T.progress || [])[0];
+  const pct = p && p.total ? Math.round(100 * p.done / p.total) : 0;
+  const etaH = p ? leaf.filter(i => i.status !== "done" && (p.phases || []).includes(i.phase))
+                     .reduce((a, i) => a + (i.eta_hours || 0), 0) : 0;
+  const etaTxt = etaH <= 0 ? "—" : hrs(etaH);
+  const itemEta = i => {
+    const h = i.sub && i.sub.length ? i.sub.filter(x => x.status !== "done").reduce((a, x) => a + (x.eta_hours || 0), 0)
+                                    : (i.status !== "done" ? i.eta_hours || 0 : 0);
+    return h > 0 ? `<span class="eta">${ICON.clock}${hrs(h)}</span>` : "";
+  };
+  // one line per task (details live in docs/todo.md, not on the page)
+  const row = i => `<li class="${i.status}"><div class="it"><span class="ck ${i.status}">${ICON[i.status]}</span>` +
+    `<span class="tt">${esc(i.title)}</span>${itemEta(i)}</div>` +
+    (i.sub && i.sub.length ? `<ul class="sub">${i.sub.map(row).join("")}</ul>` : "") + `</li>`;
+  // one list, the icon tells the status: done (oldest first: todo.json keeps them newest first), in progress, todo
+  const items = [...T.items.filter(i => i.status === "done").reverse(), ...T.items.filter(i => i.status === "doing"),
+                 ...T.items.filter(i => i.status === "todo")];
+  const head = p ? `<div class="th"><h2>TODO</h2><span class="count"><b>${pct}%</b> · ${p.done} of ${p.total}</span></div>` +
+                   `<div class="bar"><i style="width:${pct}%"></i></div>` +
+                   `<div class="cap"><span></span><span class="etat">${ICON.clock}ETA ${etaTxt}</span></div>`
+                 : `<div class="th"><h2>TODO</h2></div>`;
+  return head + `<ul class="tl">${items.map(row).join("")}</ul>`;
 }
-function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
-function fmt(ms, unit) {
-  if (unit !== "ms") return `${+ms.toPrecision(3)} ${unit}`;
-  if (ms < 1) return `${+(ms * 1000).toPrecision(3)} µs`;
-  if (ms < 100) return `${+ms.toPrecision(3)} ms`;
-  return `${Math.round(ms)} ms`;
-}
-// Compact bar label (the axis title carries the unit): "2275", "112", "27.1µs".
-function fmtShort(ms, unit) {
-  if (unit !== "ms") return `${+ms.toPrecision(3)}`;
-  if (ms < 1) return `${+(ms * 1000).toPrecision(3)}µs`;
-  return ms < 100 ? `${+ms.toPrecision(3)}` : `${Math.round(ms)}`;
-}
-function caveat(e) {
-  const s = e.state || {};
-  const bits = [];
-  if (s.low_power_mode) bits.push("Low Power Mode");
-  if (s.power === "battery") bits.push("battery");
-  if (s.thermal && !["nominal", "unknown"].includes(s.thermal)) bits.push(`thermal ${s.thermal}`);
-  return bits;
-}
-
-// View state persisted across reloads (never the data itself, or a reload would skip the first render).
-// hidden[model][device] = true only after an explicit "off" toggle: everything (incl. models that appear later) is on
-// by default.
-const DEFAULT_DEVICES = ["Mac CPU", "Mac GPU", "iPhone CPU", "iPhone GPU"];
-const RANK = { best: 0, near: 1, slow: 2, missing: 3 };
-const ST_LABEL = { best: "lokinfer best", near: "within 10 % of the best", slow: "more than 10 % slower",
-                   missing: "lokinfer missing in some case", off: "all versions hidden" };
-const state = { log: false, hidden: {}, collapsed: {} };  // collapsed[model] = true after a click on its name
-let lastText = "";
-let charts = [];
-let pendingScroll = null;  // model to scroll to after the next render (hash route / menu click)
-
-function esc(s) {
-  return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-}
-const isOn = (model, device) => !(state.hidden[model] && state.hidden[model][device]);
-function setOn(model, device, on) {
-  const h = state.hidden[model] || (state.hidden[model] = {});
-  if (on) delete h[device]; else h[device] = true;
-  if (!Object.keys(h).length) delete state.hidden[model];
-}
-const worst = sts => sts.reduce((w, s) => (w === null || RANK[s] > RANK[w] ? s : w), null);
-const blockId = model => "m-" + encodeURIComponent(model);
-
-// URL hash: "#/" (top) or "#/model/<encoded name>" (scroll to that model's block).
-function routeModel() {
-  const m = (typeof location !== "undefined" && location.hash || "").match(/^#\/model\/(.+)$/);
-  if (!m) return null;
-  try { return decodeURIComponent(m[1]); } catch (e) { return null; }
-}
-const hashFor = model => model == null ? "#/" : "#/model/" + encodeURIComponent(model);
-
-// Everything the menu and the page need, derived from results.json: models (meta order, then first appearance),
-// devices (meta order + any extra), and per (model, device) the entries and lokinfer's status.
-function index(db) {
-  const entries = db.entries || [];
-  const meta = db.meta || {};
-  const devices = [...(meta.devices || DEFAULT_DEVICES), ...entries.map(e => e.device)]
-    .filter((d, i, a) => a.indexOf(d) === i);
-  const sections = [...new Set(entries.map(e => e.section))];
-  const models = [];
-  const add = m => { if (!models.includes(m)) models.push(m); };
-  for (const s of sections) {
-    const ms = meta[s];
-    for (const m of Array.isArray(ms) ? ms : Object.keys(ms || {})) add(m);
-  }
-  entries.forEach(e => add(e.model));
-  const info = {};
-  for (const model of models) {
-    const secs = sections.filter(s => entries.some(e => e.section === s && e.model === model));
-    const mmeta = s => (Array.isArray(meta[s]) ? null : (meta[s] || {})[model]) || {};
-    const versions = {};
-    for (const device of devices) {
-      const groups = secs.map(s => ({ section: s, group: entries.filter(e => e.section === s && e.model === model &&
-                                                                       e.device === device) }))
-                         .filter(g => g.group.length);
-      const st = groups.length ? worst(groups.map(g => analyze(g.group, mmeta(g.section)).st)) : "missing";
-      versions[device] = { st, hasData: groups.length > 0 };
+function render() {
+  if (!last) return;
+  const { cfg, sums, tags, todoText } = last;
+  try { document.getElementById("todo").innerHTML = todoText ? todoHTML(JSON.parse(todoText)) : ""; }
+  catch (e) { document.getElementById("todo").textContent = "cannot read todo.json"; }
+  document.title = cfg.title;
+  document.getElementById("title").textContent = cfg.title;
+  document.getElementById("pages").innerHTML = cfg.pages.map((p, i) => {
+    let sum = "", upd = "";
+    if (p.summary) {
+      try {
+        const S = JSON.parse(sums[i]);
+        sum = `<div class="sum">${summaryHTML(S)}</div>`;
+        upd = ` <span class="upd">updated ${ago(S.last_update)}</span>`;
+      } catch (e) { sum = `<div class="sum">cannot load ${esc(p.summary)}</div>`; }
     }
-    const metaSec = sections.find(s => !Array.isArray(meta[s]) && (meta[s] || {})[model]) || sections[0] || "models";
-    info[model] = { sections: secs.length ? secs : [metaSec], mmeta, versions };
-  }
-  return { entries, devices, sections, models, info };
+    // the summary page's entry also carries the main model's overall results table (pages.json main_model)
+    let mm = "";
+    if (p.summary && cfg.main_model) { try { mm = mainTable(cfg.main_model, JSON.parse(sums[i]), cfg.main_variants, cfg.compare || [], tags); } catch (e) {} }
+    return `<li class="item"><a href="${esc(p.href)}"><b>${esc(p.title)}</b></a>${upd}` +
+           `${p.description ? `<span class="desc">${esc(p.description)}</span>` : ""}${sum}${mm}</li>`;
+  }).join("");
 }
-
-function render(db) {
-  charts.forEach(c => c.destroy());
-  charts = [];
-  const main = document.getElementById("main");
-  main.innerHTML = "";
-  const ix = lastIx = index(db);
-  const { entries, devices, models, info } = ix;
-  const latest = entries.reduce((m, e) => (e.measured_at > m ? e.measured_at : m), "");
-  document.getElementById("updated").textContent =
-    `${entries.length} measurements · last update ${latest ? latest.replace("T", " ") : "—"}`;
-  renderControls();
-  const tot = wins(entries, () => true);
-  document.getElementById("totals").innerHTML =
-    `<span class="tt">lokinfer #1 in ${winsHTML(tot)} configurations (all models)</span>` +
-    devices.map(d => `<span class="dev">${esc(d)}: ${winsHTML(wins(entries, e => e.device === d))}</span>`).join("");
-
-  if (!entries.length && !models.length) {
-    main.innerHTML = `<div class="empty">No results yet. Run a bench (e.g. <code>bench/models/bench_kokoro.py</code>).</div>`;
+document.addEventListener("click", ev => {
+  const c = ev.target.closest ? ev.target.closest(".cmp") : null;
+  if (c) {
+    compareIdx = +c.dataset.i;
+    try { localStorage.setItem("lk-main-compare", String(compareIdx)); } catch (e) {}
+    render();
     return;
   }
-  const multiSection = ix.sections.length > 1;
-  const sectionOrder = [...new Set(models.flatMap(m => info[m].sections))];
-  for (const section of sectionOrder) {
-    const inSec = models.filter(m => info[m].sections.includes(section));
-    if (!inSec.length) continue;
-    if (multiSection) {
-      const h = document.createElement("h2");
-      h.textContent = section;
-      main.appendChild(h);
-    }
-    for (const model of inSec) {
-      const mi = info[model];
-      const block = document.createElement("section");
-      block.id = blockId(model);
-      const collapsed = !!state.collapsed[model];
-      block.className = "model-block" + (collapsed ? " collapsed" : "");
-      const on = devices;  // every model shows all 4 versions (no per-version toggles: user, 2026-11-01)
-      const h = document.createElement("div");
-      h.className = "model-h";
-      const agg = worst(on.map(d => mi.versions[d].st));
-      h.innerHTML = `<button class="mname" data-model="${esc(model)}" aria-expanded="${!collapsed}" ` +
-                    `title="Click to collapse / expand">` +
-                    `<span class="caret">▾</span><span class="dot st-${agg}"></span>${esc(model)}</button>` +
-                    `<span class="wins" title="model × device × case configurations with a baseline where lokinfer is the fastest">` +
-                    `lokinfer #1 in ${winsHTML(wins(entries, e => e.model === model && e.section === section))} configurations</span>`;
-      block.appendChild(h);
-      const grid = document.createElement("div");
-      // Models with many cases (Kokoro: 16) get one full-width chart per row; the others keep the 2-column grid.
-      grid.className = (mi.mmeta(section).cases || []).length > 8 ? "grid one-col" : "grid";
-      block.appendChild(grid);
-      if (!collapsed) {
-        for (const device of on) {
-          const group = entries.filter(e => e.section === section && e.model === model && e.device === device);
-          grid.appendChild(group.length ? card(model, device, group, mi.mmeta(section)) : placeholder(model, device));
-        }
-      }
-      main.appendChild(block);
-    }
-  }
-  if (pendingScroll != null) {
-    const target = document.getElementById(blockId(pendingScroll));
-    pendingScroll = null;
-    if (target && target.scrollIntoView) target.scrollIntoView({ block: "start" });
-  }
+  const b = ev.target.closest ? ev.target.closest(".kind") : null;
+  if (!b) return;
+  kinds[b.dataset.kind] = !kinds[b.dataset.kind];
+  try { localStorage.setItem("lk-main-kinds", JSON.stringify(kinds)); } catch (e) {}
+  render();
+});
+let lastText = "";
+async function getJSON(url) {
+  const r = await fetch(url, { cache: "no-store" });
+  if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+  return r.text();
 }
-
-// A version that is toggled on but has no measurement yet: an empty card with the "missing" (red) border.
-function placeholder(model, device) {
-  const el = document.createElement("div");
-  el.className = "card placeholder st-missing";
-  el.innerHTML = `<h3>${esc(model)} — ${esc(device)}</h3><div class="nodata-msg">No data yet for this version.</div>`;
-  return el;
-}
-
-// Menu events (delegated: the menu is rebuilt on every render).
-// Cases (X axis order), implementations (baselines, then lokinfer, then target), lookup and status of one card.
-function analyze(group, mmeta) {
-  const order = mmeta.cases || [];
-  const cases = [...new Set(group.map(e => e.case))].sort((a, b) => {
-    const ia = order.indexOf(a), ib = order.indexOf(b);
-    return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib) || a.localeCompare(b, undefined, { numeric: true });
-  });
-  const impls = [...new Set(group.map(e => e.impl))].sort((a, b) =>
-    (isTarget(a) - isTarget(b)) || (isLk(a) - isLk(b)) || a.localeCompare(b));
-  const unit = group[0].unit || "ms";
-  const at = (c, i) => group.find(e => e.case === c && e.impl === i);
-
-  return { cases, impls, unit, at, st: status(cases, impls, at) };
-}
-
-function card(model, device, group, mmeta) {
-  const el = document.createElement("div");
-  el.className = "card";
-  const { cases, impls, unit, at, st } = analyze(group, mmeta);
-  el.classList.add("st-" + st);
-  el.innerHTML = `<h3>${esc(model)} — ${esc(device)}</h3>${overall(cases, impls, at)}<div class="desc">${mmeta.description || ""}</div>
-                  <div class="chart"><canvas></canvas></div><div class="summary"></div>`;
-  const datasets = impls.map(impl => {
-    const color = colorOf(impl);
-    if (isTarget(impl)) {
-      return { type: "line", label: "target", data: cases.map(c => at(c, impl)?.value ?? null), showLine: false,
-               pointStyle: "line", pointRadius: 18, pointHoverRadius: 18, pointHitRadius: 6,
-               pointBorderWidth: 3, pointHoverBorderWidth: 4, borderColor: css("--muted"),
-               backgroundColor: css("--muted"), borderDash: [4, 3], order: 0,
-               datalabels: { display: false } };
-    }
-    return { type: "bar", label: impl, data: cases.map(c => at(c, impl)?.value ?? null),
-             backgroundColor: color, borderColor: color, borderWidth: 0, borderRadius: 3, order: 1,
-             maxBarThickness: 46 };
-  });
-  const chart = new Chart(el.querySelector("canvas"), {
-    type: "bar",  // base type: category X axis with bar offsets, also for a target-only chart
-    data: { labels: cases, datasets },
-    options: {
-      responsive: true, maintainAspectRatio: false, animation: false,
-      scales: {
-        x: { grid: { display: false }, ticks: { color: css("--text") } },
-        y: { type: state.log ? "logarithmic" : "linear", beginAtZero: !state.log, grace: "10%",
-             title: { display: true, text: unit === "ms" ? "time per forward (ms) ↓" : unit, color: css("--muted") },
-             grid: { color: css("--grid") }, ticks: { color: css("--muted") } },
-      },
-      plugins: {
-        legend: { position: "top", align: "start", labels: { color: css("--text"), boxWidth: 12, boxHeight: 12 } },
-        datalabels: {
-          anchor: "end", align: "end", offset: 1, color: css("--text"), font: { size: 10.5 },
-          display: "auto", clamp: true,  // hide labels that would overlap instead of drawing a smear
-          formatter: (v, ctx) => {
-            if (v == null) return "";
-            const e = at(cases[ctx.dataIndex], ctx.dataset.label);
-            return fmtShort(v, unit) + (e && caveat(e).length ? "⚠" : "");
-          },
-        },
-        tooltip: {
-          callbacks: {
-            label: ctx => {
-              const e = at(cases[ctx.dataIndex], ctx.dataset.label);
-              if (!e) return "";
-              const out = [`${e.impl}: ${fmt(e.value, unit)}`, `measured ${e.measured_at.replace("T", " ")}`];
-              const cv = caveat(e);
-              if (cv.length) out.push(`⚠ ${cv.join(", ")}`);
-              if (e.notes) out.push(e.notes);
-              return out;
-            },
-          },
-        },
-      },
-    },
-  });
-  charts.push(chart);
-  el.querySelector(".summary").innerHTML = summary(cases, impls, at, unit);
-  return el;
-}
-
-// Headline per card: lokinfer (its best variant per case) vs the best baseline. For each baseline implementation, the
-// geometric mean over the cases both have of (baseline time / lokinfer time); "best" = the baseline with the lowest
-// ratio (the closest competitor). > 1: lokinfer is faster.
-function overall(cases, impls, at) {
-  const bases = impls.filter(i => !isLk(i) && !isTarget(i));
-  let best = null;
-  for (const b of bases) {
-    const logs = [];
-    for (const c of cases) {
-      const lk = impls.filter(isLk).map(i => at(c, i)).filter(Boolean).sort((x, y) => x.value - y.value)[0];
-      const e = at(c, b);
-      if (lk && e) logs.push(Math.log(e.value / lk.value));
-    }
-    if (!logs.length) continue;
-    const r = Math.exp(logs.reduce((x, y) => x + y, 0) / logs.length);
-    if (!best || r < best.r) best = { r, impl: b, n: logs.length };
-  }
-  if (!best) return `<div class="overall" style="color: var(--muted)">Overall: no baseline to compare yet</div>`;
-  const faster = best.r >= 1;
-  const pct = faster ? (best.r - 1) * 100 : (1 / best.r - 1) * 100;
-  const cases_ = best.n === 1 ? "1 case" : `geomean of ${best.n} cases`;
-  return `<div class="overall ${faster ? "good" : "bad"}">Overall: lokinfer ${pct.toFixed(0)}% ${faster ? "faster" : "slower"}` +
-         ` than best (${best.impl}) · ${(faster ? best.r : 1 / best.r).toFixed(2)}× · ${cases_}</div>`;
-}
-
-// "Configurations" = model × device × case with both a lokinfer number and at least one baseline; lokinfer is #1
-// there when its best variant is at least as fast as the best baseline (targets excluded). Returns {won, total}.
-function wins(entries, keep) {
-  const by = new Map();
-  for (const e of entries) {
-    if (isTarget(e.impl) || !keep(e)) continue;
-    const k = e.section + "\u0000" + e.model + "\u0000" + e.device + "\u0000" + e.case;
-    const r = by.get(k) || { lk: Infinity, base: Infinity };
-    if (isLk(e.impl)) r.lk = Math.min(r.lk, e.value); else r.base = Math.min(r.base, e.value);
-    by.set(k, r);
-  }
-  let won = 0, total = 0;
-  for (const r of by.values()) {
-    if (r.lk === Infinity || r.base === Infinity) continue;
-    total++;
-    if (r.lk <= r.base) won++;
-  }
-  return { won, total };
-}
-const winsCls = w => (w.won === w.total ? "all" : w.won === 0 ? "none" : "some");
-const winsHTML = (w, label) => `${label ? label + " " : ""}<b class="${winsCls(w)}">${w.won} / ${w.total}</b>`;
-
-// Card border: "missing" if some case has a baseline but no lokinfer number; otherwise from the overall ratio vs the
-// best baseline (geomean, as in overall()): >= 1 best, >= 1/1.1 near (within 10 %), else slow. No baseline: "best"
-// only if lokinfer has every case (nothing to compare is not a failure).
-function status(cases, impls, at) {
-  const lkAt = c => impls.filter(isLk).map(i => at(c, i)).filter(Boolean).sort((x, y) => x.value - y.value)[0];
-  const bases = impls.filter(i => !isLk(i) && !isTarget(i));
-  for (const c of cases)
-    if (!lkAt(c) && (bases.some(b => at(c, b)) || at(c, "target"))) return "missing";
-  let best = null;
-  for (const b of bases) {
-    const logs = cases.filter(c => lkAt(c) && at(c, b)).map(c => Math.log(at(c, b).value / lkAt(c).value));
-    if (logs.length) {
-      const r = Math.exp(logs.reduce((x, y) => x + y, 0) / logs.length);
-      best = best === null ? r : Math.min(best, r);
-    }
-  }
-  if (best === null) return cases.every(lkAt) ? "best" : "missing";
-  return best >= 1 ? "best" : best >= 1 / 1.1 ? "near" : "slow";
-}
-
-function summary(cases, impls, at, unit) {
-  const lines = [];
-  for (const c of cases) {
-    const lk = impls.filter(isLk).map(i => at(c, i)).filter(Boolean).sort((a, b) => a.value - b.value)[0];
-    const base = impls.filter(i => !isLk(i) && !isTarget(i)).map(i => at(c, i)).filter(Boolean)
-      .sort((a, b) => a.value - b.value)[0];
-    const tgt = at(c, "target");
-    const parts = [];
-    if (lk && base) {
-      const r = base.value / lk.value;
-      const cls = r >= 1 ? "good" : "bad";
-      parts.push(`<span class="${cls}">${r >= 1 ? r.toFixed(2) + "× faster" : (1 / r).toFixed(2) + "× slower"}</span>` +
-                 ` than the best baseline (${base.impl}, ${fmt(base.value, unit)})`);
-    }
-    if (lk && tgt) {
-      const ok = lk.value <= tgt.value;
-      parts.push(`<span class="${ok ? "good" : "bad"}">target ≤ ${fmt(tgt.value, unit)} ${ok ? "met" : "not met"}</span>`);
-    }
-    const cv = [lk, base].filter(Boolean).flatMap(e => caveat(e).length ? [e.impl] : []);
-    if (cv.length) parts.push(`<span class="warn">⚠ ${cv.join(", ")}: measured in a degraded power state</span>`);
-    if (parts.length) lines.push(`<div><b>${c}</b> — best lokinfer ${lk ? `(${lk.impl}, ${fmt(lk.value, unit)}) ` : ""}` +
-                                  `${parts.join(" · ")}</div>`);
-  }
-  return lines.join("");
-}
-
-function renderControls() {
-  const box = document.getElementById("controls");
-  box.innerHTML = "";
-  const b = document.createElement("button");
-  b.className = "chip" + (state.log ? " on" : "");
-  b.textContent = "Log scale";
-  b.onclick = () => { state.log = !state.log; save(); render(lastDb); };
-  box.appendChild(b);
-}
-
-function save() {
-  try {
-    localStorage.setItem("lk-perf-view", JSON.stringify({ log: state.log, hidden: state.hidden,
-                                                         collapsed: state.collapsed }));
-  } catch (e) {}
-}
-try {
-  const saved = JSON.parse(localStorage.getItem("lk-perf-view") || "{}");
-  if (typeof saved.log === "boolean") state.log = saved.log;
-  if (saved.hidden && typeof saved.hidden === "object") state.hidden = saved.hidden;
-  if (saved.collapsed && typeof saved.collapsed === "object") state.collapsed = saved.collapsed;
-} catch (e) {}
-
-let lastDb = { entries: [] };
-let lastIx = index(lastDb);
 async function poll() {
   try {
-    const r = await fetch("results.json", { cache: "no-store" });
-    if (r.ok) {
-      const text = await r.text();
-      if (text !== lastText) {
-        const db = JSON.parse(text);  // a parse failure leaves lastText unchanged, so the next poll retries
-        const first = !lastText;
-        lastText = text;
-        lastDb = db;
-        if (first) pendingScroll = routeModel();  // a linked / reloaded #/model/... lands on that model
-        render(lastDb);
-      }
-    } else {
-      document.getElementById("updated").textContent = `cannot load results.json (HTTP ${r.status})`;
-    }
+    const pagesText = await getJSON("pages.json");
+    const cfg = JSON.parse(pagesText);
+    const sums = await Promise.all(cfg.pages.map(p => (p.summary ? getJSON(p.summary).catch(e => "") : "")));
+    const tags = await Promise.all((cfg.compare || []).map(c => (c.results ? getJSON(c.results).catch(e => "") : "")));
+    const todoText = await getJSON("todo.json").catch(e => "");
+    const text = pagesText + "\u0000" + sums.join("\u0000") + "\u0000" + tags.join("\u0000") + "\u0000" + todoText;
+    if (text === lastText) return;
+    lastText = text;
+    last = { cfg, sums, tags, todoText };
+    render();
   } catch (e) {
-    document.getElementById("updated").textContent = e instanceof SyntaxError
-      ? "results.json is not valid JSON"
-      : "cannot load results.json (is scripts/perf_dashboard.sh running?)";
+    document.getElementById("pages").textContent = "cannot load pages.json (is scripts/perf_dashboard.sh running?)";
   }
 }
-// Clicking a model's name collapses / expands its section (event delegation on <main>); remembered per browser.
-const mainEl = document.getElementById("main");
-mainEl.addEventListener("click", ev => {
-  const b = ev.target.closest ? ev.target.closest(".mname") : null;
-  if (!b) return;
-  const m = b.dataset.model;
-  if (state.collapsed[m]) delete state.collapsed[m]; else state.collapsed[m] = true;
-  save();
-  render(lastDb);
-});
-addEventListener("hashchange", () => { pendingScroll = routeModel(); render(lastDb); });
 poll();
 setInterval(poll, 3000);
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => render(lastDb));
+
+// Reload when this page's own HTML changes on disk (the polls above only refresh the data).
+(async () => {
+  const self = location.pathname.endsWith("/") ? "index.html" : location.pathname.split("/").pop();
+  const get = async () => { try { const r = await fetch(self, { cache: "no-store" }); return r.ok ? r.text() : null; } catch (e) { return null; } };
+  const first = await get();
+  setInterval(async () => { const t = await get(); if (first && t && t !== first) location.reload(); }, 3000);
+})();
 </script>
 </body>
 </html>

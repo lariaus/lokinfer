@@ -56,16 +56,19 @@ def _fmt_attr(v) -> str:
 
 
 class Graph:
-    def __init__(self):
+    def __init__(self, shared_externals: dict | None = None):
+        """shared_externals: one dict shared by the graphs of a multi-entry model (compile_multi): a tensor captured
+        by several entry points gets one external name (bound once), each graph still emits its own const.external."""
         self.args: list[Value] = []
         self.lines: list[str] = []
-        self.externals: list[tuple[str, object]] = []  # (name, native tensor)
+        self._shared = shared_externals if shared_externals is not None else {"names": {}, "list": []}
+        self._shared.setdefault("counter", 0)  # value names are model-global: one counter across entry points
+        self.externals: list[tuple[str, object]] = self._shared["list"]  # (name, native tensor), shared
         self._external_ids: dict[int, tuple] = {}  # id -> (Tensor, Value)
-        self._counter = 0
 
     def fresh(self, hint: str = "v") -> str:
-        self._counter += 1
-        return f"{hint}{self._counter}"
+        self._shared["counter"] += 1
+        return f"{hint}{self._shared['counter']}"
 
     def add_arg(self, type_, hint: str = "arg") -> Value:
         v = Value(self, self.fresh(hint), type_)
@@ -80,11 +83,16 @@ class Graph:
         hit = self._external_ids.get(key)
         if hit is not None and hit[0] is tensor:
             return hit[1]
-        name = f"ext{len(self.externals)}"
+        named = self._shared["names"].get(key)
+        if named is not None and named[0] is tensor:
+            name = named[1]  # captured by another entry point already: same name, bound once
+        else:
+            name = f"ext{len(self.externals)}"
+            self.externals.append((name, tensor._t))
+            self._shared["names"][key] = (tensor, name)
         t = TensorType(tensor.dtype, tensor.shape)
         v = Value(self, self.fresh("c"), t)
         self.lines.append(f'%{v.name} = const.external @"{name}" {{device = "{tensor.device}"}} : {t.ir()}')
-        self.externals.append((name, tensor._t))
         self._external_ids[key] = (tensor, v)
         return v
 
@@ -127,7 +135,8 @@ class Graph:
     def dim_read(self, value: Value, index: int, symbol: str) -> None:
         self.lines.append(f"dim.read %{value.name}[{index}] -> {symbol}")
 
-    def to_text(self, outputs: list[Value]) -> str:
+    def region_text(self, outputs: list[Value], entry: str | None = None) -> str:
+        """This graph as an exec region: `exec(...)`, or `exec @entry(...)` for an extra entry point."""
         from .types import BufferType
 
         # buffer-typed inputs are mutable inputs (written in place by inout kernels; the verifier checks the rules)
@@ -137,10 +146,11 @@ class Graph:
         ret = ", ".join(f"%{o.name}" for o in outputs)
         types = [o.type.ir() for o in outputs]  # result types in the header, MLIR style (the parser checks them)
         res = f" -> {types[0]}" if len(types) == 1 else f" -> ({', '.join(types)})"
-        return (
-            "model {\n  init {\n    return\n  }\n"
-            f"  exec({args}){res} {{\n{body}\n    return {ret}\n  }}\n}}\n"
-        )
+        label = f"exec @{entry}" if entry else "exec"
+        return f"  {label}({args}){res} {{\n{body}\n    return {ret}\n  }}\n"
+
+    def to_text(self, outputs: list[Value]) -> str:
+        return "model {\n  init {\n    return\n  }\n" + self.region_text(outputs) + "}\n"
 
 
 _state = threading.local()

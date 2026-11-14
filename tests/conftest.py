@@ -50,6 +50,11 @@ def iphone_udid() -> str:
     udid = os.environ.get("LOKINFER_IPHONE")
     if udid:
         return udid
+    # the configured test phone first (lokinfer.local.json): another paired iPhone must never be picked (2026-11-14)
+    from lokinfer import localconfig
+    udid = localconfig.get("iphone_udid")
+    if udid:
+        return udid
     out = subprocess.run(["xcrun", "devicectl", "list", "devices"], capture_output=True, text=True).stdout
     import re
 
@@ -218,6 +223,15 @@ def _install_remote_call():
             _state["mirrors"] = {}
         session = dev.__dict__.get("session", 0)
         mid = self.__dict__.get("_lk_remote_id")
+        parent = self.__dict__.get("_parent")
+        if parent is not None and (mid is None or mid[0] != session):
+            # an entry point of a multi-entry model: the main model's id (loaded once) + ENTRY
+            pmid = parent.__dict__.get("_lk_remote_id")
+            if pmid is None or pmid[0] != session:
+                pmid = (session, dev.load(parent))
+                parent._lk_remote_id = pmid
+            mid = (session, dev.entry(pmid[1], self._entry_name))
+            self._lk_remote_id = mid
         if mid is None or mid[0] != session:
             mid = (session, dev.load(self))  # content-addressed: uploaded once per distinct model, cached on the phone
             import weakref

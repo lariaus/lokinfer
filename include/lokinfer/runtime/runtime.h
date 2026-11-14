@@ -3,9 +3,11 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "lokinfer/ir/ir.h"
@@ -62,14 +64,40 @@ struct ExternalBinding {
 struct RuntimeOptions {
   bool enableGpu = true;  // create a GpuContext if the model has GPU kernels
   // GPU record/replay through an indirect command buffer (docs/runtime.md): -1 = $LOKINFER_GPU_REPLAY (default off),
-  // 0 off, 1 on for eligible (static-shape, single-segment) models.
+  // 0 off, 1 on for eligible (static-shape, single-segment) models. Same as settings["gpu.replay"].
   int gpuReplay = -1;
+  // Named runtime / kernel settings (docs/runtime.md "Runtime options"; the keys are listed by runtimeSettings()),
+  // e.g. {"gpu.early_commit": "4", "f16.tensor_tile": "64x128"}. Each key's environment variable, when set and
+  // non-empty, overrides the value here (one-off A/B runs); a key missing from both uses the built-in default.
+  // Unknown keys are rejected by Executable::create.
+  std::map<std::string, std::string> settings;
+  // Apply the model file's tuned settings for this device (Model::metadata "runtime_options.<device>.<key>", written
+  // from models/<m>/runtime_options.json at export) for every key not in `settings`. false = built-in defaults only.
+  bool modelSettings = true;
+  // The value of `key`: its environment variable, else settings[key], else `def`.
+  std::string get(std::string_view key, std::string_view def = {}) const;
+  int64_t getInt(std::string_view key, int64_t def) const;
+  double getDouble(std::string_view key, double def) const;
 };
+
+// One known runtime setting: key, the environment variable that overrides it, scope and meaning.
+struct RuntimeSetting {
+  const char* key;
+  const char* env;
+  const char* scope;  // "model" (per executable) or "process" (applied to the shared GPU context)
+  const char* help;
+};
+const std::vector<RuntimeSetting>& runtimeSettings();
+// This process's device key in runtime_options files: "mac-gpu" / "mac-cpu" / "iphone-gpu" / "iphone-cpu".
+std::string runtimeDeviceKey(bool gpu);
+// Error naming the first unknown key (with the known ones), or ok.
+Status validateRuntimeOptions(const RuntimeOptions& opts);
 
 // Structured profiling (prof-lokinfer; docs/profiling.md). Off by default; when off it costs one branch per
 // instruction.
 struct ProfileOptions {
-  int level = 0;              // 0 off; 1 records every exec call (kernels, GPU timestamps, dispatches, syncs, arenas)
+  int level = 0;              // 0 off; 1 records every exec call (kernels, GPU timestamps, dispatches, syncs, arenas);
+                              // 2: also a GPU timestamp after every dispatch (per-dispatch times; more serialization)
   bool gpuSerialize = false;  // commit + wait after every GPU kernel (no CPU/GPU overlap; the GPU times stay exact)
 };
 
@@ -109,6 +137,8 @@ class Executable {
   const void* stateData(size_t i) const;
   // "none", "direct", "direct (replay: <why not>)" or "replay (...)": how GPU work is submitted.
   std::string gpuStrategy() const;
+  // A runtime setting's effective value (caller's options, the model file's for this device, env), "" = built-in default.
+  std::string setting(std::string_view key) const;
   const Model& model() const { return *model_; }
 
   // Profiling: see ProfileOptions. takeProfileJson returns the calls recorded since the last take (and forgets
@@ -116,11 +146,19 @@ class Executable {
   void setProfile(const ProfileOptions& opts);
   std::string takeProfileJson();
 
+  // Multi-entry models (docs/compiler.md "Multiple entry points"): the executable of an extra entry point (owned by
+  // this one; same init results, constants and arena pools; never run two entries of a model concurrently), or null.
+  Executable* entry(std::string_view name);
+  std::vector<std::string> entryNames() const;
+  // The exec region this executable runs (model().exec, or its entry's region): its args / results.
+  const Region& execRegion() const;
+
  private:
   struct Impl;
   explicit Executable(std::unique_ptr<Impl> impl);
   std::unique_ptr<Impl> impl_;
   std::shared_ptr<const Model> model_;
+  std::vector<std::unique_ptr<Executable>> entries_;
 };
 
 }  // namespace lk::rt

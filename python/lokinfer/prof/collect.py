@@ -106,19 +106,23 @@ def _iphone_host(udid: str) -> str:
 def profile_lokinfer(model_name: str, device: str, case: str | None = None, *, iters: int = 5, runs: int = 10,
                      min_time: float = 2.0, warm_time: float = 1.0, serialize: bool = False, udid: str | None = None,
                      inputs_npz: str | None = None, out_base: Path | None = None, with_ir: bool = True,
-                     report: bool = True, log=print) -> Path:
+                     report: bool = True, dispatch_times: bool = False, log=print) -> Path:
     """Profiles one model on one device; returns the run directory."""
     target_kind, backend, dev_label = DEVICES[device]
     tgt: Target = target_for(model_name, inputs_npz)
     case = case or tgt.default_case
     log(f"[prof-lokinfer] {tgt.title} case={case} on {dev_label}: building the {backend.upper()} graph ...")
     t0 = time.time()
+    from . import targets as _targets
+
+    _targets.HOST = target_kind
     model = tgt.build(backend)
     build_s = time.time() - t0
     if backend == "gpu" and not model.uses_gpu and not tgt.notes.get("lkm"):
         log("  note: this model has no GPU kernels for this build")
     settings = {"iters": iters, "runs": runs, "min_time_s": min_time, "warm_time_s": warm_time,
                 "gpu_serialize": serialize, "build_s": round(build_s, 2)}
+    settings["runtime_options"] = getattr(model, "options", {})  # the tuned settings the model ran with
     if target_kind == "mac":
         args = tgt.inputs(case)
         call = lambda: model(*args)  # noqa: E731
@@ -126,7 +130,7 @@ def profile_lokinfer(model_name: str, device: str, case: str | None = None, *, i
         e2e = timed(call, warm_time, 3, runs, min_time)
         exe = model._exe
         exe.take_profile()  # drop anything stale
-        exe.set_profile(1, serialize)
+        exe.set_profile(2 if dispatch_times else 1, serialize)
         for _ in range(iters):
             call()
         exe.set_profile(0)
@@ -171,7 +175,7 @@ def profile_lokinfer(model_name: str, device: str, case: str | None = None, *, i
             log(f"  timing on the phone: {warm} warm-up + {n} measured calls"
                 + (f" ({len(held)} inputs held on the device)" if held else "") + " ...")
             e2e = call(warm, n)
-            dev.set_profile(mid, 1, serialize)
+            dev.set_profile(mid, 2 if dispatch_times else 1, serialize)  # level 2: per-dispatch times (remote too)
             call(0, iters)
             dev.set_profile(mid, 0)
             for t_ in held:
@@ -203,9 +207,22 @@ def profile_lokinfer(model_name: str, device: str, case: str | None = None, *, i
     s = run["summary"]
     log(f"  e2e median {s['e2e_ms']['median']:.3f} ms (p10 {s['e2e_ms']['p10']:.3f}, p90 {s['e2e_ms']['p90']:.3f}, "
         f"n={s['e2e_ms']['n']}); profiled call {s['profiled_ms']['median']:.3f} ms")
+    if s.get("gpu_busy_ms"):
+        log(f"  GPU busy {s['gpu_busy_ms']:.3f} ms, idle {s.get('gpu_idle_ms', 0):.3f} ms "
+            f"({s.get('gpu_utilization_pct', 0):.1f} % utilized)")
+    if s.get("encode_ms"):
+        log(f"  encode {s['encode_ms']:.3f} ms per call ({s['encode_us_per_kernel']:.2f} us per GPU kernel, waits "
+            f"excluded)")
+    if s.get("sol_ms"):
+        log(f"  speed of light {s['sol_ms']:.3f} ms ({s['sol_pct']:.0f} % of e2e; peaks {s['peaks']['bw'] / 1e9:.0f} GB/s, "
+            f"{s['peaks']['flops'] / 1e12:.1f} TF/s)")
     for k in run["kernels"][:12]:
         tf = f"{k['tflops']:6.2f} TF/s" if k.get("tflops") else " " * 11
-        log(f"  {k['total_ms']:9.3f} ms {k['pct']:5.1f}%  x{k['calls']:<6g} {k['device']}  {tf}  {k['name']}")
+        gb = f"{k['gbs']:5.0f} GB/s" if k.get("gbs") else " " * 10
+        sol = (f"SOL {k['sol_pct']:3.0f}% {k['bound'][:3]} +{k['headroom_ms']:.3f}" if k.get("sol_pct") is not None
+               else "")
+        log(f"  {k['total_ms']:9.3f} ms {k['pct']:5.1f}%  x{k['calls']:<6g} {k['device']}  {tf} {gb}  {sol:24s} "
+            f"{k['name']}")
     log(f"  -> {run_dir}")
     return run_dir
 

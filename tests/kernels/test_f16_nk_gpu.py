@@ -1,0 +1,132 @@
+"""[N, K]-weight GPU ops (gemm_add_nk_opt, rmsnorm_gemm[_swiglu]_nk_opt: HF Linear's layout; docs/kernels/gemm.md)
+vs float64. M = 1 runs the new GEMV (lk_f16o_[rms_]gemv_nk: contiguous weight rows, simd_sum), M > 1 the steel /
+tensor-op GEMMs with B transposed (incl. the new transposed SwiGLU GEMMs); each case runs on the device's own GEMM
+family and, on the Mac, with the tensor-op kernels forced (option f16.gemm=tensor) too, and with every GEMV shape
+(f16.gemv_nk). The summation order differs from the [K, N] ops, so the bound is the one-rounding GEMM bound of
+test_f16_fused_gpu.py: U (1 + 2^-10) |ref| + SUB + 2^-22 sqrt(K) rss(x_k w_k) (SwiGLU: silu(g) u of float64 g, u,
+plus the float terms of g and u times 1.1 |u| and |silu(g)|). The rmsnorm variants are checked against the rmsnorm
+kernel's own f16 output (the fused prologue reproduces it bit for bit), so only the GEMM is under test."""
+import numpy as np
+import pytest
+
+import lokinfer as lk
+from lokinfer.ops import f16_gpu as F
+
+U = 2.0 ** -11
+SUB = 2.0 ** -25
+
+SHAPES = [(1, 2048, 4096), (1, 2048, 2048), (1, 6144, 2048), (2, 2048, 4096), (44, 2048, 4096), (150, 2048, 2048),
+          (150, 6144, 2048), (401, 1536, 256),  # K >= 3 max(M, N): the tensor split-K (f16.tensor_splitk)
+          (1, 64, 96), (1, 40, 7), (3, 17, 5), (1, 5000, 64), (7, 5000, 64), (1, 1, 1), (1, 2048, 9)]
+SWIGLU = [(1, 2048, 6144), (44, 2048, 6144), (150, 2048, 640), (1, 64, 48), (1, 33, 7), (5, 31, 9), (1, 5000, 32)]
+VARIANTS = [{}, {"f16.gemm": "tensor"}, {"f16.gemv_nk": "8x2"}, {"f16.gemv_nk": "4x4"}, {"f16.gemv_nk": "2x4"},
+            # K split across simdgroups (lk_f16o_gemv_ks, I4.48), plain and with the fused rmsnorm prologue
+            {"f16.gemv_nk": "ks8x1"}, {"f16.gemv_nk": "ks4x1"}, {"f16.gemv_nk": "ks4x2"}, {"f16.gemv_nk": "ks2x2"},
+            {"f16.gemv_nk": "ks8x1", "f16.gemv_nk_rms": "ks4x2", "f16.rms_gemv_fused": "1"},
+            # the llama.cpp-structured GEMM for wide N at few rows (f16.mm_nt_wide, I4.48) and the split SwiGLU
+            {"f16.mm_nt_wide": "rows<=96:llama; *:steel"}, {"f16.swiglu_split": "rows<=64:split; *:fused"},
+            # rmsnorm folded into one pass of the K-split GEMV (f16.rms_gemv_fused = 2)
+            {"f16.gemv_nk": "ks8x1", "f16.rms_gemv_fused": "2"},
+            {"f16.gemv_nk": "ks8x1", "f16.gemv_nk_rms": "ks4x2", "f16.rms_gemv_fused": "2"},
+            # the partial last M tile moved up to end at row M (aligned loads, sliced store; f16.steel_shift_m)
+            {"f16.steel_shift_m": "1"}, {"f16.steel_shift_m": "1", "f16.swiglu_split": "rows<=64:split; *:fused"},
+            {"f16.steel_shift_m": "1", "f16.steel_splitk": "512"},
+            # MLX's thin tensor-API GEMM for few rows (Apple10+; elsewhere the setting is ignored), with the split
+            # SwiGLU on its float variant (I4.50)
+            {"f16.gemm_thin_max_rows": "64"}, {"f16.gemm_thin_max_rows": "64", "f16.swiglu_split": "rows<=64:split; *:fused"},
+            # MPS's NDArray matmul for [N, K] GEMMs from 2 rows (plain and residual via its third source; I4.60d)
+            {"gpu.native_apple_kernels": "1", "f16.mps_gemm_min_rows": "2"},
+            {"gpu.native_apple_kernels": "1", "f16.mps_gemm_min_rows": "2", "f16.steel_big_min_rows": "0"},
+            # Apple10+ tensor-op split-K for K >= 3 max(M, N) (I4.57; ignored without tensor ops)
+            {"f16.tensor_splitk": "2"}, {"f16.tensor_splitk": "4"}]
+
+
+def _data(m, k, n, seed):
+    r = np.random.default_rng(seed)
+    x = (r.standard_normal((m, k)) * 3).astype(np.float16)
+    g = (1 + 0.3 * r.standard_normal(k)).astype(np.float16)
+    w = (r.standard_normal((n, k)) / np.sqrt(k)).astype(np.float16)  # [N, K]
+    res = r.standard_normal((m, n)).astype(np.float16)
+    return x, g, w, res
+
+
+def _gemm_ref(x, w):
+    """float64 x @ w^T and the float accumulation term 2^-22 sqrt(K) rss(x_k w_k) per element."""
+    x64, w64 = x.astype(np.float64), w.astype(np.float64)
+    ref = x64 @ w64.T
+    rss = np.sqrt((x64 ** 2) @ (w64 ** 2).T)
+    return ref, 2.0 ** -22 * np.sqrt(x.shape[1]) * rss
+
+
+def _check(got, ref, tol, what):
+    err = np.abs(got.astype(np.float64) - ref)
+    bad = err > tol
+    assert not bad.any(), f"{what}: {bad.sum()} elements out of bound, worst err/tol {np.max(err / tol):.3g}"
+
+
+def _types(*a):
+    return [lk.TensorType(lk.f16, list(t.shape)) for t in a]
+
+
+@pytest.mark.parametrize("opts", VARIANTS, ids=lambda o: ",".join(f"{k}={v}" for k, v in o.items()) or "default")
+@pytest.mark.parametrize("m,k,n", SHAPES)
+def test_gemm_add_nk(m, k, n, opts, device_name):
+    if opts and device_name not in ("mac", "iphone"):  # the options travel with the model to the phone (I4.50)
+        pytest.skip("kernel variants: Mac in-process or the phone's runtime_options")
+    x, _, w, res = _data(m, k, n, m + 3 * k + n)
+
+    def fn(x_, w_, r_):
+        return lk.ops.to_cpu(F.gemm_add_nk_opt_f16_gpu(lk.ops.to_gpu(x_), lk.ops.to_gpu(w_), lk.ops.to_gpu(r_)))
+    got = lk.compile(fn, input_types=_types(x, w, res), options=opts)(x, w, res).numpy()
+    ref, term = _gemm_ref(x, w)
+    ref = ref + res.astype(np.float64)
+    _check(got, ref, U * (1 + 2.0 ** -10) * np.abs(ref) + SUB + term, f"gemm_add_nk {m}x{k}x{n} {opts}")
+
+
+def _exact_h(x, g, eps=1e-6):
+    """The normalized row without intermediate rounding (f16.rms_gemv_fused = 2 folds rmsnorm into the GEMV's single
+    pass: no half-rounded normalized row; its error vs exact math is below the two-step path's)."""
+    xd = x.astype(np.float64)
+    return xd / np.sqrt((xd * xd).mean(-1, keepdims=True) + eps) * g.astype(np.float64)
+
+
+def _rms_run(swiglu, x, g, w, opts):
+    op = F.rmsnorm_gemm_swiglu_nk_opt_f16_gpu if swiglu else F.rmsnorm_gemm_nk_opt_f16_gpu
+
+    def fn(x_, g_, w_):
+        xs, gs, ws = (lk.ops.to_gpu(t) for t in (x_, g_, w_))
+        y = op(xs, gs, ws, 1e-6)  # the workspace is a scratch buffer (not returned)
+        return lk.ops.to_cpu(y), lk.ops.to_cpu(F.rmsnorm_f16_gpu(xs, gs, 1e-6))
+    a, h = lk.compile(fn, input_types=_types(x, g, w), options=opts)(x, g, w)
+    return a.numpy(), h.numpy()
+
+
+@pytest.mark.parametrize("opts", VARIANTS, ids=lambda o: ",".join(f"{k}={v}" for k, v in o.items()) or "default")
+@pytest.mark.parametrize("m,k,n", SHAPES)
+def test_rmsnorm_gemm_nk(m, k, n, opts, device_name):
+    if opts and device_name not in ("mac", "iphone"):  # the options travel with the model to the phone (I4.50)
+        pytest.skip("kernel variants: Mac in-process or the phone's runtime_options")
+    x, g, w, _ = _data(m, k, n, m + 5 * k + n)
+    got, h = _rms_run(False, x, g, w, opts)
+    if opts.get("f16.rms_gemv_fused") == "2" and m == 1 and k % 16 == 0:  # else the two-step fallback
+        h = _exact_h(x, g)
+    ref, term = _gemm_ref(h, w)
+    _check(got, ref, U * (1 + 2.0 ** -10) * np.abs(ref) + SUB + term, f"rmsnorm_gemm_nk {m}x{k}x{n} {opts}")
+
+
+@pytest.mark.parametrize("opts", VARIANTS, ids=lambda o: ",".join(f"{k}={v}" for k, v in o.items()) or "default")
+@pytest.mark.parametrize("m,k,n", SWIGLU)
+def test_rmsnorm_gemm_swiglu_nk(m, k, n, opts, device_name):
+    if opts and device_name not in ("mac", "iphone"):  # the options travel with the model to the phone (I4.50)
+        pytest.skip("kernel variants: Mac in-process or the phone's runtime_options")
+    x, g, w, _ = _data(m, k, 2 * n, m + 13 * k + n)
+    got, h = _rms_run(True, x, g, w, opts)
+    if opts.get("f16.rms_gemv_fused") == "2" and m == 1 and k % 16 == 0:  # else the two-step fallback
+        h = _exact_h(x, g)
+    ref2, term2 = _gemm_ref(h, w)
+    gt, ut = ref2[:, :n], ref2[:, n:]
+    eg, eu = term2[:, :n], term2[:, n:]
+    silu = gt / (1 + np.exp(-gt))
+    ref = silu * ut
+    tol = U * (1 + 2.0 ** -10) * np.abs(ref) + SUB + 1.1 * np.abs(ut) * eg + np.abs(silu) * eu + 1e-30
+    _check(got, ref, tol, f"rmsnorm_gemm_swiglu_nk {m}x{k}x{n} {opts}")

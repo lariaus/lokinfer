@@ -1,0 +1,151 @@
+# f16 GEMV / GEMM on [N, K] weights (Qwen3-ASR LM, Mac GPU) vs llama.cpp's kernels
+
+Current state (2026-11-14): Mac all-ours (Apple's 2048-row GEMM edge bounded at <= 0.3 % in-model, I4.60d); iPhone
+LM GEMMs >= 1024 rows on MPS (gpu.native_apple_kernels, after our tensor-op levers failed: entries below), the rest on
+our tensor-op GEMM. Earlier (2026-11-13): decode uses `lk_f16o_gemv_ks_8x1` (K split across 8 simdgroups, 1 row per threadgroup) on
+[N, K] f16 weights; prefill uses steel `lk_f16o_gemm_32x32_nt` (+ the split SwiGLU at <= 50 rows). Goal (user,
+2026-11-13): faster than llama.cpp's f16 Metal kernels on every shape. Harnesses (session scratch): gemv_vs_llama.swift,
+mm_vs_llama.swift: llama.cpp b12125's own kernels compiled from source into a metallib, dispatched with its exact
+function constants / grid / threadgroup memory; cold weights (distinct copies >= 256 MB); variants interleaved in the
+same command buffers (same clock state); GPU timestamps; median of 7-9 rounds.
+
+## 2026-11-13 · llama.cpp's decode GEMV vs ours · llama won every shape
+- Result: llama `kernel_mul_mv_f16_f32_4` (2 rows / threadgroup, 4 simdgroups split K) vs ours: [K, N] `gemv_c*`
+  +4.8..+27.2 % (k / v 2048x1024 worst), [N, K] `gemv_nk_4x2 / 2x4` +0.3..+2.6 % (only k / v won, -0.8..-2.7 %).
+- Why: our nk simdgroups own whole rows and loop over K (4 passes at K = 2048, 12 for down); llama splits K across
+  the threadgroup: one pass per row, 4x the requests in flight.
+
+## 2026-11-13 · K-split GEMV (lk_f16o_[rms_]gemv_ks) · kept, default (mac-gpu ks8x1)
+- Result vs llama's kernel: ks8x1 q / o -5.7 %, k / v -9.8 %, qkv -3.7 %, gate / up -3.8 %, gate|up -3.3 %, down
+  -7.9 %; ks4x1 best on k / v (-10.2 %) and qkv (-4.1 %); ks4x2 (llama's own shape) -2.2..-7.6 %; 2x4 ~ llama.
+- In-model: Qwen decode with nk + ks8x1 vs llama.cpp f16 Metal (3 interleaved rounds): -2.5..-12.5 %.
+- Retry: a per-shape shape (ks4x1 for k / v-sized N) needs a per-op setting; ~1 % of a step.
+
+## 2026-11-13 · prefill GEMM vs llama's mul_mm (M = 50 / 90 / 149) · ours wins narrow shapes, ties wide
+- Result (32x32_nt, swizzle 0 vs llama `kernel_mul_mm_f16_f32`, 64 x 32 tile): M = 50: q / o -15 %, k / v -16 %,
+  down -14.6 %, qkv 4096 +10.7 %, gate 6144 +11.6 %, gate|up 12288 +3.8..+4.4 %; M = 149: all within +-4 %.
+  Our 32x64 tiles +4..+24 %; our port of llama's structure (lk_f16o_mm_nt) +0..+4.5 % on every shape (its own kernel
+  is still a bit better). As each engine runs the ops (ours fused qkv / gate|up, llama separate Q, K, V and gate, up):
+  qkv ~176 vs ~273 us serial at M = 50, gate|up ~415 vs 2 x 210 + SwiGLU.
+- Swizzle: swizzle 1 costs +5..+9 % at M = 90 / 149 (o, down, k / v) vs swizzle 0; the Mac's steel path already
+  dispatches swizzle 0 (the "swizzle 1 above 3 M tiles" rule is only in the Apple10 tensor-op paths): no change.
+
+## 2026-11-13 · split SwiGLU missing on the [N, K] path · fixed (pending in-model check)
+- Found: per-dispatch profile at T = 50 ran `lk_f16o_gemm_swiglu_32x32_nt` (fused, 473 us / layer) although mac-gpu
+  sets f16.swiglu_split rows<=50:split: only the w12 path implemented it; nk became the default today.
+- Fix: encodeSplitSwigluNt (float-output steel GEMM over the 2N rows + lk_f16o_swiglu_rows), shared by the nk and
+  w12 paths.
+
+## 2026-11-13 · sustained-load slowdown and a cooled A/B protocol · tool
+- Found: Qwen prefill 5 s in a loop: 40.3 ms for ~1 s, then 45 / 52 / 57 ms within 3 s right after model load; after
+  8 s idle every phase starts at 40.3 again (recovers: power / thermal state, not a leak). A raw Swift GEMM loop shows
+  the same (+14 % by 4 s). So a case's median depended on the GPU work run just before it (encoder, untimed prefill).
+- Built: LOKINFER_BENCH_COOL_S (both harnesses: bench_qwen3asr_baselines.timeit, used by bench_qwen3asr.py, and the
+  llama.cpp CLI harness's timeit): idle that many seconds before each case's first call. A/B decisions use it; the
+  dashboard protocol is unchanged (default 0).
+
+## 2026-11-13 · rmsnorm in the GEMV: threadgroup prologue vs one pass · one pass kept (mac-gpu default)
+- Prologue variant (f16.rms_gemv_fused = 1 with ks4x4 / ks8x2 / ks4x2: normalize x into threadgroup memory per
+  threadgroup, then the K-split body): decode +14..+23 % (the prologue pass + barrier per threadgroup).
+- One pass (new lk_f16o_rmsi_gemv_ks, f16.rms_gemv_fused = 2): the K-split threadgroup reads all of x once anyway,
+  so each lane accumulates x^2 and feeds x * gamma to the dots; r = rsqrt(ss / K + eps) scales the row in the
+  epilogue. No rmsnorm dispatch, no threadgroup copy. Error vs exact float64: 2.7e-4 / 3.2e-4 relative (the two-step
+  path 3.0e-4 / 3.5e-4: no half rounding of the normalized row). Tests: nk 462 passed (exact-h reference for it).
+- In-model decode (process-level A/B, 2 rounds, cooled): C = 480 -4.1 % median (-4.7 % min), C = 1882 -3.9 %
+  (-4.3 %). Golden transcripts s2..s111 token-identical; s300 first differs at token 48 (942 vs 941 tokens): the
+  documented f16 comma near-tie (margin 0.004 < 0.05), accepted under the near-tie rule.
+- Also measured, no change: attention keys per split 64 / 256 / 512 vs auto at C = 480 / 1882 / 4096 (+-2 %);
+  f16.attn_prefill_nsg 1 / 2 and f16.mm_nt_wide (opt-in, no consistent in-model gain).
+- Found on the way: several generate graphs built from the same numpy weights in one process each add ~3.1 GB RSS
+  (weights not shared by reference?) and alternating between them slows every call ~3x -> todo (memory).
+
+## 2026-11-13 · partial last M tile moved up (f16.steel_shift_m) · kept (mac-gpu default)
+- Idea (research-small-m-gemm-apple.md item 2: llama.cpp clamps rows instead of bounds-checked loads): at M = 50 the
+  second 32-row tile is partial and ran steel's load_safe on every K step. Moving it up to end at row M makes it a full
+  tile (aligned loads); it recomputes the overlap rows (the same work as the padding) and stores only its own rows
+  (store_result_slice). Residual-safe: overlap rows are never stored by the moved tile.
+- Applied to lk_f16o_gemm, lk_f16o_gemm_swiglu and the float-output lk_f16o_gemm_sk_nt (split SwiGLU / split-K).
+- Result (process-level A/B, cooled, 2 rounds): prefill T = 50 / 90 / 149 / 401 -7.4 / -5.6 / -2.9 / -1.1 % median
+  (plain GEMM only: -4.1 / -3.6 / -1.0 / -0.4 %). Tests: nk 561, GEMM / SwiGLU / split-K with it forced 300 passed;
+  golden s2..s111 identical, s300 the documented near-tie; Qwen GPU slow tier 84 passed.
+
+## 2026-11-13 · re-tunes after the shifted tile (process-level A/B, cooled, 2 rounds) · two kept
+- f16.swiglu_split: rows<=50 -> rows<=160:split (T = 90 / 149 -2.6 / -1.9 %; fused everywhere +3.3 % at T <= 50;
+  the 8 MB float buffer caps it near 170 rows). Kept (mac-gpu).
+- f16.steel_splitk = 1024 (o / down at small M, MLX's rule): T = 50 / 90 / 149 / 401 -4.2 / -1.2 / -2.4 / -1.2 %
+  (512: -3.9 / +0.4 / -2.2 / 0.0 %). Kept (mac-gpu). Before the shift split-K showed no gain.
+- Re-measured properly (the earlier multi-graph numbers were invalid): f16.attn_prefill_nsg 1 / 2 +1.4..+10.7 %,
+  f16.mm_nt_wide +-1 %: not kept.
+- Checks: golden s2..s111 identical; nk + GEMM + rms tests under the mac defaults 759 passed.
+
+## 2026-11-13 · decode shape / LM head re-checks · LM head kept
+- f16.gemv_nk ks4x1 / ks4x2 vs ks8x1 in-model: +0.4..+1.2 %: ks8x1 stays.
+- K-split LM head (lk_f16o_lm_head_ks, f16.lm_head_ks = 4x2, mac-gpu): decode -0.8 / -0.9 % at C = 480 / 1882 (the
+  old kernel streamed 4 rows per simdgroup over all of D, 8 passes). Tests: lm_head tests with 8x1 / 4x2 / 4x4.
+
+## 2026-11-13 · GEMM without threadgroup memory (ThunderMittens' M2 design) · abandoned
+- Idea (https://hazyresearch.stanford.edu/blog/2024-11-28-tk-mlx: ~9 % faster than MLX on M2): simdgroup fragments
+  loaded straight from device memory (simdgroup_load, transposed for B), float accumulators, no barriers; tiles
+  TM x TN = 16..64 x 16..64, 2-8 simdgroups (scratch direct_gemm.metal).
+- Result vs llama's mul_mm at M = 50 / 90 / 149 on the Qwen shapes: +36 % at best (32x16, 4 simdgroups), mostly
+  +50..+1000 %; our steel 32x32 is -0.4..-27 % vs llama on the same shapes. Device-memory fragment loads don't feed
+  the MMA at these sizes; the threadgroup staging is worth its barriers. Not pursued.
+
+## 2026-11-14 · one-pass rms GEMV with 2 rows per threadgroup (iPhone) · no gain
+- Idea: prof-lokinfer at C = 4860 put the qkv rms GEMV (lk_f16o_rmsi_gemv_ks 8x1) at 87 % of peak, the other GEMVs
+  98-99 %.
+- Method: iphone_setting_ab.py, f16.gemv_nk_rms = ks8x2 / ks4x2 vs ks8x1, decode 2 / 30 / 300 s, cooled.
+- Result: -0.2..+0.3 % (noise). Decision: ks8x1 stays. Retry only if a profile shows the GEMV's own time (not the
+  ramp-up / the following attention's barrier) as the gap.
+- Refs: I4.52; qwen3-asr-f16-iphone-gpu.md.
+
+## 2026-11-14 · I4.60a Apple's MPS / MPSGraph vs ours on the Qwen f16 shapes (Mac M2 Max) · MPSGraph wins at M = 2048
+- Method: bench/llama_compare/mps_vs_ours.swift (new): MPSMatrixVectorMultiplication, MPSMatrixMultiplication
+  (transposeRight), a compiled MPSGraph matmul (optimization level 0 = GPU only: level 1 may run all-f16 work on the
+  Neural Engine, philipturner's GEMM gist), vs lk_f16o_gemv_ks_8x1 / lk_f16o_gemm_{32x32,64x64}_nt; f16 in / out,
+  weights [N, K], cold weights (>= 256 MB of copies), interleaved, median of 7 rounds; error vs f64 on 5 outputs.
+- Decode (M = 1): ours fastest on every shape: MPS MatrixVector +2.9..+18.6 %, MPSGraph +5..+103 %, MPS GEMM at M = 1
+  6-42x slower (13-58 GB/s). Ours 342-395 GB/s.
+- Prefill M = 50 / 149 / 401: our 32x32 tile fastest everywhere (4.7-8.7 TF/s); MPS GEMM +3..+140 %, MPSGraph
+  -0.6..+30 % vs our 32x32 (it beats only our 64x64 tile).
+- M = 2048: MPSGraph best on every shape: q / o 8.60 TF/s vs ours 7.90 (-8.1 %), qkv -4.4 %, gate|up -4.7 %, down -3.2 %,
+  k / v +1.9 % (tie). MPS GEMM is 10-18 % behind ours everywhere. Accuracy: all f32-accumulated (errors 1e-4..1e-3).
+- Side finding: our 64x64 tile is 7-48 % SLOWER than 32x32 at M <= 401 on these shapes, yet the runtime picks 64x64
+  whenever the grid has >= 24 64x64 tiles (kOptMinTiles64; e.g. qkv / gate|up at M = 50-401 when split-K doesn't
+  apply) -> in-model A/B with f16.steel_big = 32x32 running.
+- Next (I4.60d): find MPSGraph's kernel at M = 2048 (Metal System Trace kernel name, its tile) and beat it.
+- In-model A/B (3 rounds, prefill T = 50..2048) of f16.steel_big = 32x32x32_2x2 vs 64x64x32: -0.5..+0.1 % at
+  T <= 401 (best calls identical) -> those shapes never reach the 64x64 tile in the model (split-K, the split SwiGLU
+  and the last-layer pruning take them); T = 1000 / 2048 medians drift, best calls -0.0 / -1.7 % -> default kept.
+
+## 2026-11-14 · I4.60d why MPSGraph wins at M = 2048: NDArrayMatrixMultiplyNNA14 = async-copy tiles · experiment
+- Swizzle 1 / 2 / 3 on the 64x64 tile: M = 1000 -1..-2 % on q / o / down, M = 2048 +0..+4.7 % -> not it (Mac stays 0).
+- Bigger tiles (64x128 / 128x64, 8 simdgroups, BK 16 / 32; 128x64 newly instantiated): best 128x64x32 -0.3..-3.7 %
+  vs 64x64 on qkv / gate|up / down, +3..+9 % on q / o / k / v: still 2-5 % behind MPSGraph on every shape.
+- Which kernel: Metal System Trace's shader list of a 200-call MPSGraph loop: `NDArrayMatrixMultiplyNNA14` (MPSNDArray
+  framework's default.metallib). `prof-lokinfer metal air-stats --metallib <that>`: 0 plain device loads, 33
+  `air.simdgroup_async_copy_2d.p3i8.p1i8` calls + `air.wait_simdgroup_events`, f32-accumulating simdgroup MMAs,
+  13 function-constant predicates (shape-specialized). Same structure as metal-flash-attention's GEMM (async-copy A / B
+  tiles, function-constant sizes): the hardware DMA-like copy frees the simdgroups from load instructions.
+- Next: our own async-copy GEMM (scratch agemm.metal: 64x64x32 / 48x48 / 128x64 tiles, double-buffered
+  simdgroup_async_copy_2d, built via the IR rename of research-apple-kernel-libs.md section 3) in mps_vs_ours.swift
+  (ALIB / AKERNELS env) at M = 1000 / 2048.
+- Result (M = 2048, same harness): our first async-copy GEMM (one simdgroup issues both 2d copies, double-buffered,
+  f32 MMA, aligned only) is SLOWER than the steel GEMM: best variant (64x128x32, 8 simdgroups) +11.7..+30.6 %,
+  64x64x32 unpadded +13..+22 %, padded rows (+8 halves) worse again, 32x32 +35..+47 %. Errors identical (4e-4).
+- Decision: not pursued now. Async copies alone are not MPS's edge (MFA's f32-accumulating async GEMM was already at
+  parity with ours, I4.7); NNA14 is shape-specialized by function constants and scheduled in ways we can't see.
+  Retry only with: MFA's exact GEMM structure (48x48, BK 32 / 40, per-simdgroup register blocking, async store on
+  edges) measured first at M = 2048 with f32 accumulators, or a counter comparison (prof-lokinfer counters) of NNA14
+  vs our steel kernel showing which limiter differs. Bound if solved: ~5 % of GEMM time at M >= 2048 (~4 % of prefill
+  300 s / 1200 s; nothing at M <= 1000 where we already win).
+
+## 2026-11-14 · I4.60f iPhone tensor-op GEMM vs MPS at >= 1024 rows: swizzle, 128x128 tile · failed -> MPS there
+- Idea: before using MPS on the phone (policy), try our cheap knobs on the large-row LM GEMMs: tile order (MLX's current
+  matmul.cpp uses swizzle_log 2 on its 's' / 'c' classes; ours 1) and MLX's 128x128 NAX tile.
+- Method: new `f16.tensor_swizzle`; iphone_setting_ab.py, 2 rounds, cooled, prefill 111 / 300 s (all GEMMs >= 1473 rows).
+- Result: swizzle 2 / 0 / 3 +0.3 / +0.3 / +0.1 % and +1.9 / +2.5 / -0.1 %; 128x128 +10.5 / +8.1 %; MPS >= 1024 rows -1.5 /
+  -2.1 % (4th A/B in a row). Encoder with MPS: +0.1..+0.3 % (bias / GELU epilogues mostly stay ours anyway).
+- Decision: iphone-gpu `gpu.native_apple_kernels = 1`, `f16.mps_gemm_min_rows = 1024`, `encoder:f16.mps_gemm_min_rows = 0`;
+  swizzle setting kept (default 1). Retry ours only with a structural change (MPS's kernel uses async-copy tiles and
+  function-constant shapes: kernel-f16-gemv-gemm I4.60d entry).

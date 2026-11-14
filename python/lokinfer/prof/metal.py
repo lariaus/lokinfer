@@ -2,8 +2,8 @@
 (docs/profiling.md "Tool map"):
 
   shader code   metal-objdump on the metallib -> AIR (LLVM IR) per function       (the "PTX" level)
-                MTLBinaryArchive -> native GPU binary per GPU architecture        (the "SASS" level: size only;
-                                    Apple ships no disassembler for it)
+                MTLBinaryArchive -> native GPU binary per GPU architecture        (the "SASS" level: size;
+                metal-tt + dougallj/applegpu -> AGX disassembly, registers, spills (`metal regs`))
   pipelines     MTLComputePipelineState: max threads / threadgroup, SIMD width, static threadgroup memory
   traces        xcrun xctrace: Metal System Trace, Metal GPU Counters, Time Profiler, CPU Counters (Mac + iPhone)
   CPU sampling  /usr/bin/sample (Mac)
@@ -176,6 +176,100 @@ def native_sizes(functions: list[str], inspect, workdir: Path) -> list[dict]:
                 row["arch"] = arch
                 row["native_compute_bytes"] = s["sections"].get("__compute")
                 row["native_file"] = s["file"]
+        rows.append(row)
+    return rows
+
+
+# ------------------------------------------------------------------------------------- native disassembly (regs)
+
+# dougallj/applegpu: the open AGX (Apple GPU) disassembler; it reads metal-tt's output directly. Pinned commit, cloned
+# on first use into the user cache (not vendored: third-party tool, only needed for this report).
+APPLEGPU_URL = "https://github.com/dougallj/applegpu"
+APPLEGPU_COMMIT = "28dd80468d4a6c94fa4dac34ed488196f5fedc5f"
+
+# Apple 7 / 8 (M1 / M2): max threads per threadgroup the compiler allows for a register count, in 16-bit half
+# registers (Rosenzweig's M1 table, matched exactly on the M2 Max; docs/impl-notes/research-register-occupancy.md).
+# Apple 9+ (M3, A17 and later) allocates registers dynamically: the band does not apply there.
+_REG_BANDS = [(104, 1024), (112, 896), (128, 832), (136, 768), (144, 704), (160, 640), (184, 576), (208, 512),
+              (232, 448), (256, 384)]
+
+
+def threads_for_halves(halves: int) -> int:
+    for lim, thr in _REG_BANDS:
+        if halves <= lim:
+            return thr
+    return 384
+
+
+def applegpu_dir() -> Path:
+    d = Path.home() / ".cache" / "lokinfer" / "applegpu"
+    if not (d / "compiler_explorer.py").exists():
+        d.parent.mkdir(parents=True, exist_ok=True)
+        sh(["git", "clone", "-q", APPLEGPU_URL, str(d)])
+        sh(["git", "-C", str(d), "checkout", "-q", APPLEGPU_COMMIT])
+    return d
+
+
+def gpu_arch_local() -> str:
+    """The Mac GPU's compiler target (e.g. applegpu_g14s on an M2 Max)."""
+    return inspect_local([])["device"].get("architecture", "")
+
+
+_INSTR = re.compile(r"^\s*[0-9a-f]+:\s+[0-9a-f]+\s+(\S+)\s*(.*)$")
+_GPR = re.compile(r"\br(\d+)([lh])?\b")
+
+
+def disasm_stats(text: str) -> dict:
+    """Registers (highest rN + 1, 32-bit), spill ops (stack_load / stack_store) and instruction count of one kernel's
+    applegpu disassembly."""
+    top, n, spills = -1, 0, 0
+    for ln in text.splitlines():
+        m = _INSTR.match(ln)
+        if not m:
+            continue
+        n += 1
+        if m.group(1).startswith("stack_"):
+            spills += 1
+        for r in _GPR.finditer(m.group(2)):
+            top = max(top, int(r.group(1)))
+    regs = top + 1
+    return {"gprs": regs, "halves": 2 * regs, "spill_ops": spills, "instructions": n,
+            "reg_max_threads": threads_for_halves(2 * regs)}
+
+
+def native_regs(functions: list[str], metallib: Path, workdir: Path, arch: str | None = None) -> list[dict]:
+    """Per function: compile the metallib's function to native code for `arch` (metal-tt), disassemble it
+    (applegpu) and count registers / spills; plus the pipeline's actual maxTotalThreadsPerThreadgroup (Mac)."""
+    arch = arch or gpu_arch_local()
+    if not arch.startswith("applegpu_"):
+        arch = "applegpu_" + arch
+    tt = Path(sh(["xcrun", "-f", "metal"]).stdout.strip()).with_name("metal-tt")
+    ce = applegpu_dir() / "compiler_explorer.py"
+    sdk = sh(["xcrun", "--show-sdk-version"], check=False).stdout.strip() or "27.0"
+    known = set(list_functions(metallib))
+    pso = {f["name"]: f for f in inspect_local([f for f in functions if f in known]).get("functions", [])}
+    rows = []
+    for fn in functions:
+        if fn not in known:
+            rows.append({"function": fn, "arch": arch, "error": "not in the metallib (prof-lokinfer metal list)"})
+            continue
+        spec = workdir / f"{fn}.mtlp-json"
+        spec.write_text(json.dumps({"libraries": {"paths": [{"label": "lib", "path": str(metallib)}]},
+                                    "pipelines": {"compute_pipelines": [{"compute_function": f"alias:lib#{fn}"}]}}))
+        binf = workdir / f"{fn}.bin"
+        p = sh([str(tt), "-arch", arch, "-platform_version", "macos", sdk, sdk, str(metallib), str(spec), "-o",
+                str(binf)], check=False)
+        row = {"function": fn, "arch": arch}
+        if p.returncode != 0:
+            row["error"] = (p.stderr or p.stdout).strip().splitlines()[-1:] or ["metal-tt failed"]
+            rows.append(row)
+            continue
+        dis = sh(["python3", str(ce), str(binf)], check=False, cwd=str(ce.parent)).stdout
+        (workdir / f"{fn}.dis").write_text(dis)
+        row.update(disasm_stats(dis))
+        row["disassembly"] = str(workdir / f"{fn}.dis")
+        if fn in pso:
+            row["pipeline_max_threads"] = pso[fn].get("max_total_threads_per_threadgroup")
         rows.append(row)
     return rows
 

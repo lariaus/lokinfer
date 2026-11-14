@@ -89,8 +89,20 @@ def test_build_run_tables():
     assert s["cpu_kernel_ms"] == pytest.approx(0.11)
     assert s["inflight_wait_ms"] == pytest.approx(0.03)
     assert s["kernel_calls"] == 3 and s["gpu_kernels"] == 2
+    assert s["encode_ms"] == pytest.approx(0.02) and s["encode_us_per_kernel"] == pytest.approx(10)  # waits excluded
     cats = {c["category"]: c for c in run["categories"]}
     assert set(cats) == {"conv", "activation", "matmul"}
+
+
+def test_memory_summary_counts_shared_pools_once():
+    """Plans sharing an arena pool reuse its memory: per pool the largest plan / arena, summed over pools."""
+    call = {"memory": [
+        {"op": 0, "kind": "plan", "pool": 1, "total": 1000, "arena": 1500, "align": 256, "buffers": []},
+        {"op": 9, "kind": "plan", "pool": 1, "total": 4000, "arena": 6000, "align": 256, "buffers": []},
+        {"op": 4, "kind": "plan", "pool": 0, "total": 200, "arena": 300, "align": 256, "buffers": []},
+        {"op": 7, "kind": "alloc", "bytes": 64, "output": True}]}
+    m = A.memory_summary(call)
+    assert m["arena_bytes"] == 6000 + 300 and m["planned_bytes"] == 4000 + 200 and m["alloc_bytes"] == 64
 
 
 def test_timeline_memory_dispatches():
@@ -181,6 +193,9 @@ def test_flops_of_matmul_like_kernels():
     assert flops_of("gemm_bias_f32_gpu", "f32[4,8] f32[8,16] f32[16] -> f32[4,16]") == 2 * 4 * 8 * 16
     # rmsnorm_gemm*(x, g, w): the weight is the 3rd input
     assert flops_of("rmsnorm_gemm_opt_f16_gpu", "f16[4,8] f16[8] f16[8,16] -> f16[4,16] f16[4,8]") == 2 * 4 * 8 * 16
+    # the 12-bit *_ss variants: (x, ss, g, hi planes [N, K], lo, rowptr, cols, delta); SwiGLU out [M, N / 2]
+    assert flops_of("rmsnorm_gemm_swiglu_w12_ss_opt_f16_gpu", "f16[4,8] f32[9] f16[8] u8[32,8] u8[32,4] i32[33] "
+                    "i16[5] f16[5] -> f16[4,16] f16[4,8] f16[32,8]") == 2 * 4 * 32 * 8
     assert flops_of("conv1d_lc_f32_gpu", "f32[100,64] f32[32,7,64] f32[32] -> f32[100,32] {1,3,1}") == 2 * 100 * 32 * 7 * 64
     assert flops_of("conv2d_nhwc_relu_f32_gpu", "f32[2,8,8,16] f32[32,3,3,16] f32[32] -> f32[2,8,8,32] {1,1}") == \
         2 * 2 * 8 * 8 * 32 * 3 * 3 * 16
@@ -191,3 +206,67 @@ def test_flops_of_matmul_like_kernels():
     assert flops_of("convt2d_gather_nhwc_f32_gpu", "f32[1,4,4,64] f32[4] -> f32[1,8,8,4]") is None
     assert flops_of("im2col_nchw_f32_gpu", "f32[1,3,8,8] -> f32[16,160]") is None
     assert flops_of("snake_affine_lc_f32_gpu", "f32[10,4] f32[3,4] f32[4] -> f32[10,4]") is None
+
+
+def test_quiet_calls_drop_interference():
+    """With >= 4 profiled calls, the kernel tables use only calls within 5 % of the fastest (noise only adds)."""
+    raw = copy.deepcopy(RAW)
+    base = raw["calls"][1]
+    calls = []
+    for i, scale in enumerate([1.0, 1.02, 1.5, 1.01]):
+        c = copy.deepcopy(base)
+        c["call"] = i
+        c["total_ns"] = int(base["total_ns"] * scale)
+        c["kernels"] = [k[:3] + [int(k[3] * scale) if k[3] >= 0 else -1, int(k[4] * scale) if k[4] >= 0 else -1]
+                        + k[5:] for k in c["kernels"]]
+        calls.append(c)
+    raw["calls"] = calls
+    run = A.build_run(raw, meta={"device": "mac-gpu"}, e2e_ms=[0.9])
+    assert run["summary"]["profiled_calls"] == 4 and run["summary"]["quiet_calls"] == 3
+    conv = next(k for k in run["kernels"] if k["name"] == "conv1d_lc_f32_gpu")
+    assert conv["max_us"] < 1.5 * 0.2 * 1e3  # the 1.5x call's 300 us interval is not in the table
+
+
+def test_bytes_and_speed_of_light():
+    assert A.bytes_of("gemm_add_opt_f16_gpu", "f16[1,2048] f16[2048,2048] f16[1,2048] -> f16[1,2048]") == \
+        2 * (2048 + 2048 * 2048 + 2048 + 2048)
+    # a gather reads only the rows it outputs, not the whole table
+    assert A.bytes_of("embedding_f16_gpu", "i64[1] f16[151936,2048] -> f16[1,2048]") == 8 + 2 * 2 * 2048
+    # scratch results (kernel_op scratch=k: the w12 ops' unpack buffers) are not compulsory traffic
+    assert A.bytes_of("gemm_add_w12_opt_f16_gpu", "f16[1,2048] u8[2048,2048] u8[2048,1024] i32[2049] i16[0] f16[0] "
+                      "f16[1,2048] -> f16[1,2048] f16[2048,2048]") == \
+        2 * 2048 + 2048 * 2048 + 2048 * 1024 + 4 * 2049 + 2 * 2048 + 2 * 2048
+    rows = [{"name": "g", "total_ms": 2.0, "gflop": 10.0, "_bytes": 100e6},   # 1 ms compute at 10 TF/s
+            {"name": "v", "total_ms": 1.0, "gflop": 0.0, "_bytes": 300e6}]    # 0.75 ms at 400 GB/s
+    A.add_speed_of_light(rows, {"bw": 400e9, "flops": 10e12})
+    assert rows[0]["bound"] == "compute" and rows[0]["sol_ms"] == pytest.approx(1.0)
+    assert rows[0]["sol_pct"] == pytest.approx(50.0) and rows[0]["headroom_ms"] == pytest.approx(1.0)
+    assert rows[1]["bound"] == "memory" and rows[1]["sol_ms"] == pytest.approx(0.75)
+    assert rows[1]["gbs"] == pytest.approx(300.0)
+    assert A.device_peaks("Mac GPU") is not None and A.device_peaks("mac-gpu") == A.device_peaks("Mac GPU")
+
+
+def test_attention_and_audio_cnn_flops():
+    # decode: 1 query row over C = 480 keys, q width 2048
+    assert A.flops_of("attention_gqa_opt_f16_gpu",
+                      "f16[1,2048] f16[480,1024] f16[480,1024] i64[1] -> f16[1,2048] {8,16}") == 4.0 * 480 * 2048
+    # prefill at pos 0: causal, (T + 1) / 2 keys per row on average
+    assert A.flops_of("attention_gqa_opt_f16_gpu",
+                      "f16[4,2048] f16[4,1024] f16[4,1024] i64[1] -> f16[4,2048] {8,16}") == 4.0 * 4 * 2.5 * 2048
+    assert A.flops_of("attention_window_qkv_opt_f16_gpu", "f16[383,3072] -> f16[383,1024] {16,104}") == \
+        4.0 * 383 * 104 * 1024
+    f = A.flops_of("audio_cnn_opt_f16_gpu", "f32[1,128,100] f16[480,3,3,1] f16[480] f16[480,3,3,480] f16[480] "
+                   "f16[480,3,3,480] f16[480] f16[7680,1024] -> f16[1,13,1024]")
+    expect = 2.0 * (64 * 50 * 480 * 9 + 32 * 25 * 480 * 9 * 480 + 16 * 13 * 480 * 9 * 480 + 13 * 7680 * 1024)
+    assert f == pytest.approx(expect)
+
+
+def test_overhead_call_breakdown():
+    from lokinfer.prof.overhead import call_breakdown, summarize
+
+    # call 1: window 0-10; buffers 1-4 and 5-9 (gap 1); call 2: window 20-30, one buffer 22-29
+    rows = call_breakdown([(0.0, 10.0), (20.0, 30.0)], [(5.0, 9.0), (1.0, 4.0), (22.0, 29.0)])
+    assert rows[0] == {"e2e": 10.0, "buffers": 2, "start": 1.0, "busy": 7.0, "gaps": 1.0, "tail": 1.0}
+    assert rows[1]["start"] == 2.0 and rows[1]["busy"] == 7.0 and rows[1]["gaps"] == 0.0 and rows[1]["tail"] == 1.0
+    s = summarize(rows)
+    assert s["idle"] == pytest.approx(3.0) and s["buffers"] == 1.5

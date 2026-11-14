@@ -48,10 +48,15 @@ struct ExecCtx {
   const char* error = nullptr;
 };
 
+struct RuntimeOptions;  // runtime.h
+
 struct PrepareCtx {
   const Model* model;
   GpuContext* gpu = nullptr;
+  const RuntimeOptions* options = nullptr;  // the executable's options (settings: kernel variants, tiles)
 };
+// A kernel setting for prepare hooks: its environment variable, else the executable's settings, else `def`.
+std::string kernelSetting(const PrepareCtx& pc, std::string_view key, std::string_view def = {});
 
 using PrepareFn = Status (*)(PrepareCtx&, const Op&, void** state);
 using RunFn = void (*)(ExecCtx&, const KernelArgs&);

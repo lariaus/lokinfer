@@ -40,7 +40,8 @@ Plain `pytest` runs the **default tier**: fast, and it still covers every code p
 (`LOKINFER_RUN_LONG=1`, implies `--run-slow`): the release tier, minutes to an hour. Qwen3-ASR's model tests use all
 three: default = 2 s, 10 s, the padding clip, a 1-row last encoder window and silence (~1-2 min per device); slow = the
 other clips up to 111 s and the 300 s encoder / prefill and teacher-forced passes; long = the 20 min ones (slow on the basic kernels by
-design: run it on the optimized ones). Add longer contexts to slow / long, not new code paths: those belong in the
+design: run it on the optimized ones). On the iPhone the 20 min ones skip (KV capacity > the phone's one 5 min pass,
+`MAX_CAP["iphone"]` = 6656 tokens; 2026-11-14). Add longer contexts to slow / long, not new code paths: those belong in the
 default tier.
 
 ## Rules
@@ -115,6 +116,12 @@ References stay on the Mac (PyTorch, float64 numpy, `~/.cache/lokinfer/<model>/r
 (2026-11-02): sweeps + remote + MobileNetV2 + MNIST + GPU depthwise 62 passed / 1 skipped (Mac-only), Kokoro app59f
 (CPU + GPU stages, free-running durations, SNR) 5 passed. `--device=serve` runs the same remote path against a local
 `lokinfer-serve`, to validate it without the phone.
+
+**Known failure on the phone (accepted, user 2026-11-07):** `tests/models/test_kokoro.py::
+test_free_running_durations_match[app47m]` fails on the iPhone CPU path only: durations exact, audio SNR vs the f64
+golden 36.7 dB vs the 37.45 dB limit (torch f32 40.45 - 3); the Mac gives 37.8. The iPhone's summation order costs ~1 dB
+on this one voice / text (worklog 2026-11-07 01:16; `LOKINFER_KOKORO_LSTM_T=1` passes it but fails real_speed125). User:
+drop it, test unchanged. Same value on 2026-11-14's full run: a different number would be news.
 
 **On-device reference sweeps** (`tests/python/test_device_sweeps.py`, 26 cases): one graph computes an optimized
 kernel and its oracle side by side — the fused MobileNetV2 block vs conv 1×1 → depthwise 3×3 → conv 1×1 (CPU), the

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Serves the performance dashboard (perf/index.html + perf/results.json) on localhost and opens it.
+# Serves the performance dashboard (perf/index.html: links; perf/results.html: model results; perf/results.json) on localhost and opens it.
 # Idempotent: reuses the server if it is already up. See docs/perf-dashboard.md.
 # Usage: scripts/perf_dashboard.sh [--no-open]   (PERF_PORT overrides the port, default 8765)
 set -e

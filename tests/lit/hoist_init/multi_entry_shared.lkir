@@ -1,0 +1,40 @@
+// RUN: lokinfer-opt --pass=bufferize,plan-memory,hoist-init %s | filecheck %s
+
+// Multi-entry model: both entries transform the same external weight (cast + transpose). The work is hoisted from
+// each entry, then merged in init: one const.external, one cast, one transpose, the cast temporary freed once.
+// Init returns the transposed weight once per entry (both entries' state slots alias it).
+// CHECK-LABEL: init ->
+// CHECK:         %w = const.external @"w" : buffer<f32[64, 64]>
+// CHECK-NEXT:    %wh = buffer.alloc : buffer<f16[64, 64]>
+// CHECK-NEXT:    kernel "cast_f32_f16_cpu"(%w) outs(%wh)
+// CHECK-NEXT:    %wt = buffer.alloc : buffer<f16[64, 64]>
+// CHECK-NEXT:    kernel "transpose_f16_cpu"(%wh) outs(%wt)
+// CHECK-NOT:     const.external
+// CHECK-NOT:     kernel "cast_f32_f16_cpu"
+// CHECK-NOT:     kernel "transpose_f16_cpu"
+// CHECK:         buffer.free %wh
+// CHECK-NOT:     buffer.free
+// CHECK:         return %wt, %wt
+// CHECK-LABEL: exec(%x: buffer<f16[16, 64]>) state(
+// CHECK:         kernel "gemm_f16_cpu"(%x,
+// CHECK-LABEL: exec @step(%y: buffer<f16[1, 64]>) state(
+// CHECK:         kernel "gemm_f16_cpu"(%y,
+model {
+  init {
+    return
+  }
+  exec(%x: tensor<f16[16, 64]>) -> tensor<f16[16, 64]> {
+    %w = const.external @"w" : tensor<f32[64, 64]>
+    %wh = kernel "cast_f32_f16_cpu"(%w) : tensor<f16[64, 64]>
+    %wt = kernel "transpose_f16_cpu"(%wh) : tensor<f16[64, 64]>
+    %a = kernel "gemm_f16_cpu"(%x, %wt) : tensor<f16[16, 64]>
+    return %a
+  }
+  exec @step(%y: tensor<f16[1, 64]>) -> tensor<f16[1, 64]> {
+    %w2 = const.external @"w" : tensor<f32[64, 64]>
+    %wh2 = kernel "cast_f32_f16_cpu"(%w2) : tensor<f16[64, 64]>
+    %wt2 = kernel "transpose_f16_cpu"(%wh2) : tensor<f16[64, 64]>
+    %b = kernel "gemm_f16_cpu"(%y, %wt2) : tensor<f16[1, 64]>
+    return %b
+  }
+}

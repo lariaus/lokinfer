@@ -2,6 +2,7 @@
 // return Status; check() turns failures into Python exceptions here.
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
+#include <nanobind/stl/map.h>
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/string.h>
@@ -242,7 +243,8 @@ PyModel compileText(const std::string& text, const std::vector<std::string>& pas
 }
 
 struct PyExecutable {
-  std::unique_ptr<Executable> exe;
+  std::unique_ptr<Executable> own;  // null for an entry point's executable (owned by its main executable)
+  Executable* exe = nullptr;
   std::vector<PyTensor> keepExternals;
 
   // outs: None, or one entry per output (a Tensor to write into, or None to allocate). See Executable::run.
@@ -255,8 +257,9 @@ struct PyExecutable {
       if (nb::isinstance<PyTensor>(h)) {
         views.push_back(nb::cast<const PyTensor&>(h).view());
       } else {
-        if (i >= m.exec.args.size()) throw nb::value_error("too many inputs");
-        Type t = m.typeOf(m.exec.args[i]);
+        const Region& reg = exe->execRegion();
+        if (i >= reg.args.size()) throw nb::value_error("too many inputs");
+        Type t = m.typeOf(reg.args[i]);
         if (!t->isScalar()) throw nb::type_error("expected a Tensor for a tensor input");
         void* p = &scalars[i];
         switch (t->dtype) {
@@ -312,16 +315,20 @@ struct PyExecutable {
   }
 };
 
-PyExecutable createExecutable(const PyModel& m, const std::vector<std::pair<std::string, PyTensor>>& externals) {
+PyExecutable createExecutable(const PyModel& m, const std::vector<std::pair<std::string, PyTensor>>& externals,
+                              const std::map<std::string, std::string>& settings) {
   std::vector<ExternalBinding> bindings;
   PyExecutable pe;
   for (auto& [name, t] : externals) {
     bindings.push_back(ExternalBinding{name, t.view(), t.owner});
     pe.keepExternals.push_back(t);
   }
-  auto e = Executable::create(m.model, std::move(bindings));
+  RuntimeOptions ro;
+  ro.settings = settings;
+  auto e = Executable::create(m.model, std::move(bindings), ro);
   check(e.status().isOk() ? Status::ok() : e.status());
-  pe.exe = e.take();
+  pe.own = e.take();
+  pe.exe = pe.own.get();
   return pe;
 }
 
@@ -330,6 +337,7 @@ std::unique_ptr<Model> copyModel(const PyModel& m) {
   auto parsed = parseModel(printModel(*m.model));
   check(parsed.status().isOk() ? Status::ok() : parsed.status());
   std::unique_ptr<Model> copy = parsed.take();
+  copy->metadata = m.model->metadata;  // not in the text IR
   for (auto& c : copy->constants) {
     const ConstantData* orig = m.model->findConstant(c.name);
     if (orig) {
@@ -351,8 +359,14 @@ std::vector<ExternalData> externalData(const std::vector<std::pair<std::string, 
 // Writes a .lkm: copies the model, attaches internal constant data, and internalizes external constants from
 // `externals` (referenced, not copied: writing the file copies them).
 void saveModel(const PyModel& m, const std::string& path,
-               const std::vector<std::pair<std::string, PyTensor>>& externals) {
+               const std::vector<std::pair<std::string, PyTensor>>& externals,
+               const std::vector<std::pair<std::string, std::string>>& metadata) {
   std::unique_ptr<Model> copy = copyModel(m);
+  for (const auto& [k, v] : metadata) {  // replaces an existing key
+    auto it = std::find_if(copy->metadata.begin(), copy->metadata.end(), [&](const auto& e) { return e.first == k; });
+    if (it != copy->metadata.end()) it->second = v;
+    else copy->metadata.emplace_back(k, v);
+  }
   if (GpuContext* g = GpuContext::existing()) g->commitAndWait();
   check(internalize(*copy, externalData(externals), /*copy=*/false));  // the file write copies the bytes
   check(writeModelFile(*copy, path));
@@ -471,7 +485,10 @@ NB_MODULE(_lokinfer, mod) {
   nb::class_<PyModel>(mod, "Model")
       .def("ir_text", [](const PyModel& m) { return printModel(*m.model); })
       .def_prop_ro("num_outputs", [](const PyModel& m) { return m.model->exec.ops.back().operands.size(); });
-  mod.def("save_model", &saveModel, nb::arg("model"), nb::arg("path"), nb::arg("externals"));
+  mod.def("save_model", &saveModel, nb::arg("model"), nb::arg("path"), nb::arg("externals"),
+          nb::arg("metadata") = std::vector<std::pair<std::string, std::string>>{});
+  mod.def("model_metadata", [](const PyModel& m) { return m.model->metadata; }, nb::arg("model"));
+  mod.def("runtime_device_key", &lk::rt::runtimeDeviceKey, nb::arg("gpu"));
   mod.def("load_model", &loadModel, nb::arg("path"));
   mod.def(
       "lkm_constant_ranges",
@@ -491,6 +508,21 @@ NB_MODULE(_lokinfer, mod) {
   nb::class_<PyExecutable>(mod, "Executable")
       .def("run", &PyExecutable::run, nb::arg("args"), nb::arg("outs") = nb::none())
       .def_prop_ro("uses_gpu", [](const PyExecutable& e) { return e.exe->usesGpu(); })
+      .def("setting", [](const PyExecutable& e, const std::string& k) { return e.exe->setting(k); }, nb::arg("key"))
+      // Multi-entry models (docs/compiler.md "Multiple entry points"): an extra entry point's executable (same init
+      // results, constants and arena; keeps this one alive), or None.
+      .def("entry", [](PyExecutable& e, const std::string& name) -> nb::object {
+        Executable* x = e.exe->entry(name);
+        if (!x) return nb::none();
+        PyExecutable pe;
+        pe.exe = x;
+        return nb::cast(std::move(pe));
+      }, nb::arg("name"), nb::keep_alive<0, 1>())
+      .def_prop_ro("entry_names", [](const PyExecutable& e) { return e.exe->entryNames(); })
+      .def_prop_ro("num_outputs", [](const PyExecutable& e) {
+        const Region& r = e.exe->execRegion();
+        return r.ops.empty() ? size_t(0) : r.ops.back().operands.size();
+      })
       // Profiling (prof-lokinfer, docs/profiling.md).
       .def("set_profile", [](PyExecutable& e, int level, bool gpuSerialize) {
         e.exe->setProfile(ProfileOptions{level, gpuSerialize});
@@ -500,7 +532,13 @@ NB_MODULE(_lokinfer, mod) {
     nb::gil_scoped_release rel;
     return gpuInspectJson(functions, archive);
   }, nb::arg("functions") = std::vector<std::string>{}, nb::arg("archive") = std::string());
-  mod.def("create_executable", &createExecutable, nb::arg("model"), nb::arg("externals"));
+  mod.def("create_executable", &createExecutable, nb::arg("model"), nb::arg("externals"),
+          nb::arg("settings") = std::map<std::string, std::string>{});
+  mod.def("runtime_settings", [] {
+    std::vector<std::tuple<std::string, std::string, std::string, std::string>> out;
+    for (const RuntimeSetting& s : runtimeSettings()) out.emplace_back(s.key, s.env, s.scope, s.help);
+    return out;
+  });
   mod.def("registered_kernels", [] { return registeredKernels(); });
   mod.def("kernel_device", [](const std::string& n) -> std::string {
     const KernelEntry* k = findKernel(n);
@@ -509,6 +547,19 @@ NB_MODULE(_lokinfer, mod) {
   });
   mod.def("set_metallib_path", [](const std::string& p) { setMetallibPath(p); });
   mod.attr("__version__") = LOKINFER_VERSION;  // VERSION file, via CMake
+  mod.def("gpu_record_cb_times", [](bool on) {
+    if (GpuContext* g = GpuContext::existing()) g->setRecordCommandBufferTimes(on);
+  });
+  mod.def("gpu_take_cb_times", [] {
+    GpuContext* g = GpuContext::existing();
+    return g ? g->takeCommandBufferTimes() : std::vector<std::pair<double, double>>{};
+  });
+  mod.def("host_time", [] { return GpuContext::hostTime(); });
+  mod.def("gpu_counts", [] {  // (command buffers committed, residency-set commits, dispatches, barriers) so far
+    GpuContext* g = GpuContext::existing();
+    return g ? std::make_tuple(g->commits(), g->residencyCommits(), g->dispatchCount(), g->barrierCount())
+             : std::make_tuple(uint64_t(0), uint64_t(0), uint64_t(0), uint64_t(0));
+  });
   mod.def("gpu_sync", [] {
     if (GpuContext* g = GpuContext::existing()) g->commitAndWait();
   });

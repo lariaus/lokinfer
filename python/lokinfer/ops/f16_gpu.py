@@ -2,8 +2,8 @@
 
 The op contract (signatures, semantics; the same on the CPU, `ops/f16.py`) is docs/impl-notes/qwen3-asr-f16-kernels.md.
 Storage f16, float math inside the kernels, one rounding at the output."""
-from ..dims import as_dim
-from ..dtypes import f16, f32, i64
+from ..dims import as_dim, dmin
+from ..dtypes import f16, f32, i16, i32, i64, u8
 from ..types import TensorType
 from ._def import check, kernel_op
 
@@ -394,12 +394,252 @@ def gemm_swiglu_opt_f16_gpu(x, w):
     return TensorType(f16, [x.shape[0], n2 // 2])
 
 
+# --- [N, K] weights (HF Linear's own layout: each output column's K values contiguous) -----------------------------
+# Same math as the [K, N] ops above; M = 1 streams contiguous weight rows (decode GEMVs ~5-15 % faster, M2 Max),
+# M > 1 runs the same GEMMs with B transposed. docs/kernels/gemm.md "[N, K] weights".
+
+
+def _nk_rule(x, w):
+    _f16(x, w, rank=2)
+    check(as_dim(w.shape[1]) == as_dim(x.shape[1]), "w must be f16[N, K] for x f16[M, K]")
+    return w.shape[0]
+
+
+@kernel_op("gemm_add_nk_opt_f16_gpu")
+def gemm_add_nk_opt_f16_gpu(x, w, res):
+    """res + x f16[M, K] @ w^T for w f16[N, K] -> f16[M, N] (LM o_proj / down_proj + residual)."""
+    n = _nk_rule(x, w)
+    _res_rule(x, w, res, n)
+    return TensorType(f16, [x.shape[0], n])
+
+
+def _rms_gemm_nk_rule(x, g, w, swiglu):
+    _f16(g, rank=1)
+    n = _nk_rule(x, w)
+    check(g.shape[0] == x.shape[1], "g must be f16[K]")
+    if swiglu:
+        n2 = _static(n, "2N")
+        check(n2 % 2 == 0, "w must be f16[2N, K] ([gate ; up])")
+        n = n2 // 2
+    return TensorType(f16, [x.shape[0], n]), TensorType(f16, list(x.shape))
+
+
+@kernel_op("rmsnorm_gemm_nk_opt_f16_gpu", scratch=1)
+def _rmsnorm_gemm_nk_opt(x, g, w, *, eps):
+    return _rms_gemm_nk_rule(x, g, w, False)
+
+
+def rmsnorm_gemm_nk_opt_f16_gpu(x, g, w, eps=1e-6):
+    """rmsnorm_gemm_opt_f16_gpu with w f16[N, K] -> y f16[M, N] (the normalized rows' workspace f16[M, K] is a scratch
+    buffer: planned by the compiler, not returned)."""
+    return _rmsnorm_gemm_nk_opt(x, g, w, eps=_float(eps, "eps"))
+
+
+@kernel_op("rmsnorm_gemm_swiglu_nk_opt_f16_gpu", scratch=1)
+def _rmsnorm_gemm_swiglu_nk_opt(x, g, w, *, eps):
+    return _rms_gemm_nk_rule(x, g, w, True)
+
+
+def rmsnorm_gemm_swiglu_nk_opt_f16_gpu(x, g, w, eps=1e-6):
+    """rmsnorm_gemm_swiglu_opt_f16_gpu with w = [gate ; up] f16[2N, K] -> y f16[M, N] (workspace: scratch)."""
+    return _rmsnorm_gemm_swiglu_nk_opt(x, g, w, eps=_float(eps, "eps"))
+
+
+# --- 12-bit weights (w12; docs/kernels/gemm.md "12-bit weights") -------------------------------------------------
+# The [N, K] ops above with the weights as lossless 12-bit planes (no f16 copy): hi u8[N, K] (sign, 4-bit exponent,
+# top 3 mantissa bits), lo u8[N, K/2] (4 more mantissa bits, element 2j in the low nibble), and an exact correction
+# list for the weights 12 bits can't hold: rowptr i32[N + 1], cols i16[E], delta f16[E] (w - approx; E >= 1, padded).
+# lokinfer.w12_pack(w) builds them. M = 1: a GEMV on the planes; M > 1: steel GEMMs unpacking 12-bit tiles.
+
+
+def _w12_rule(x, hi, lo, rowptr, cols, delta):
+    """N (rows of hi) after the checks."""
+    _f16(x, rank=2)
+    check(len(hi.shape) == 2 and as_dim(hi.shape[1]) == as_dim(x.shape[1]), "hi must be u8[N, K] for x f16[M, K]")
+    return _w12_planes(hi, lo, rowptr, cols, delta)
+
+
+def _w12_planes(hi, lo, rowptr, cols, delta):
+    """N (rows of hi) after checking the planes of a w12 [N, K] weight."""
+    check(hi.dtype == u8 and lo.dtype == u8 and rowptr.dtype == i32 and cols.dtype == i16 and delta.dtype == f16,
+          "w12 planes: hi u8, lo u8, rowptr i32, cols i16, delta f16")
+    check(len(hi.shape) == 2, "hi must be u8[N, K]")
+    k = _static(hi.shape[1], "K")
+    check(k % 32 == 0, "w12 needs K % 32 == 0")
+    check(len(lo.shape) == 2 and as_dim(lo.shape[0]) == as_dim(hi.shape[0]) and _static(lo.shape[1], "K/2") * 2 == k,
+          "lo must be u8[N, K/2]")
+    check(len(rowptr.shape) == 1 and _static(rowptr.shape[0], "N+1") == _static(hi.shape[0], "N") + 1,
+          "rowptr must be i32[N + 1]")
+    check(len(cols.shape) == 1 and len(delta.shape) == 1 and as_dim(cols.shape[0]) == as_dim(delta.shape[0]),
+          "cols / delta must be [E]")
+    return hi.shape[0]
+
+
+def _w12_scratch(x, hi):
+    """The unpacked f16 [N, K] workspace of the w12 ops, 0 rows when M = 1 (decode never unpacks: 2026-11-13, it was
+    planned at its full 48 MB in every decode call)."""
+    return TensorType(f16, [dmin(as_dim(x.shape[0]) - 1, 1) * hi.shape[0], hi.shape[1]])
+
+
+@kernel_op("gemm_add_w12_opt_f16_gpu", scratch=1)
+def gemm_add_w12_opt_f16_gpu(x, hi, lo, rowptr, cols, delta, res):
+    """res + x f16[M, K] @ W^T for W [N, K] given as w12 planes -> f16[M, N] (scratch: the unpacked f16 [N, K] for
+    M > 32)."""
+    n = _w12_rule(x, hi, lo, rowptr, cols, delta)
+    _res_rule(x, None, res, n)
+    return TensorType(f16, [x.shape[0], n]), _w12_scratch(x, hi)
+
+
+def _rms_w12_rule(x, g, hi, lo, rowptr, cols, delta, swiglu):
+    n = _w12_rule(x, hi, lo, rowptr, cols, delta)
+    _f16(g, rank=1)
+    check(g.shape[0] == x.shape[1], "g must be f16[K]")
+    if swiglu:
+        n2 = _static(n, "2N")
+        check(n2 % 2 == 0, "W must be [gate ; up] [2N, K]")
+        n = n2 // 2
+    # scratch: the normalized rows (M > 1) and the unpacked f16 weights (M > 32)
+    return TensorType(f16, [x.shape[0], n]), TensorType(f16, list(x.shape)), _w12_scratch(x, hi)
+
+
+@kernel_op("rmsnorm_gemm_w12_opt_f16_gpu", scratch=2)
+def _rmsnorm_gemm_w12_opt(x, g, hi, lo, rowptr, cols, delta, *, eps):
+    return _rms_w12_rule(x, g, hi, lo, rowptr, cols, delta, False)
+
+
+def rmsnorm_gemm_w12_opt_f16_gpu(x, g, hi, lo, rowptr, cols, delta, eps=1e-6):
+    """rmsnorm_gemm_nk_opt_f16_gpu with W as w12 planes -> y f16[M, N] (workspace: scratch)."""
+    return _rmsnorm_gemm_w12_opt(x, g, hi, lo, rowptr, cols, delta, eps=_float(eps, "eps"))
+
+
+@kernel_op("rmsnorm_gemm_swiglu_w12_opt_f16_gpu", scratch=2)
+def _rmsnorm_gemm_swiglu_w12_opt(x, g, hi, lo, rowptr, cols, delta, *, eps):
+    return _rms_w12_rule(x, g, hi, lo, rowptr, cols, delta, True)
+
+
+def rmsnorm_gemm_swiglu_w12_opt_f16_gpu(x, g, hi, lo, rowptr, cols, delta, eps=1e-6):
+    """rmsnorm_gemm_swiglu_nk_opt_f16_gpu with W = [gate ; up] as w12 planes -> y f16[M, N] (workspace: scratch)."""
+    return _rmsnorm_gemm_swiglu_w12_opt(x, g, hi, lo, rowptr, cols, delta, eps=_float(eps, "eps"))
+
+
+# rmsnorm without its own dispatch (decode, M = 1; docs/kernels/gemm.md "rmsnorm sums of squares"): the residual op
+# that produces the next rmsnorm's input also returns ss f32[N + 1] (ss[0] = sum of the f16 outputs' squares when
+# M = 1; the rest is its workspace), and the rmsnorm op takes it after x. M > 1: ss is not written and the consumer
+# normalizes as usual. Runtime setting f16.rms_ss (default 0 = off: both ops then run the plain ops' kernels; 1 / 2 on).
+
+
+@kernel_op("gemm_add_w12_ss_opt_f16_gpu", scratch=1)
+def gemm_add_w12_ss_opt_f16_gpu(x, hi, lo, rowptr, cols, delta, res):
+    """gemm_add_w12_opt_f16_gpu -> (y f16[M, N], ss f32[N + 1])."""
+    n = _w12_rule(x, hi, lo, rowptr, cols, delta)
+    _res_rule(x, None, res, n)
+    return (TensorType(f16, [x.shape[0], n]), TensorType(f32, [_static(n, "N") + 1]), _w12_scratch(x, hi))
+
+
+def _ss_rule(x, ss):
+    check(ss.dtype is f32 and len(ss.shape) == 1 and _static(ss.shape[0], "K+1") == _static(x.shape[1], "K") + 1,
+          "ss must be f32[K + 1] (from a *_w12_ss op)")
+
+
+@kernel_op("rmsnorm_gemm_w12_ss_opt_f16_gpu", scratch=2)
+def _rmsnorm_gemm_w12_ss_opt(x, ss, g, hi, lo, rowptr, cols, delta, *, eps):
+    _ss_rule(x, ss)
+    return _rms_w12_rule(x, g, hi, lo, rowptr, cols, delta, False)
+
+
+def rmsnorm_gemm_w12_ss_opt_f16_gpu(x, ss, g, hi, lo, rowptr, cols, delta, eps=1e-6):
+    """rmsnorm_gemm_w12_opt_f16_gpu with x's sum of squares from the op that produced x -> y f16[M, N]."""
+    return _rmsnorm_gemm_w12_ss_opt(x, ss, g, hi, lo, rowptr, cols, delta, eps=_float(eps, "eps"))
+
+
+@kernel_op("rmsnorm_gemm_swiglu_w12_ss_opt_f16_gpu", scratch=2)
+def _rmsnorm_gemm_swiglu_w12_ss_opt(x, ss, g, hi, lo, rowptr, cols, delta, *, eps):
+    _ss_rule(x, ss)
+    return _rms_w12_rule(x, g, hi, lo, rowptr, cols, delta, True)
+
+
+def rmsnorm_gemm_swiglu_w12_ss_opt_f16_gpu(x, ss, g, hi, lo, rowptr, cols, delta, eps=1e-6):
+    """rmsnorm_gemm_swiglu_w12_opt_f16_gpu with x's sum of squares from the op that produced x -> y f16[M, N]."""
+    return _rmsnorm_gemm_swiglu_w12_ss_opt(x, ss, g, hi, lo, rowptr, cols, delta, eps=_float(eps, "eps"))
+
+
+# w12f: the same ops with the f16 [N, K] weights too (w after x): M = 1 (decode) on the 12-bit planes, M > 1
+# (prefill) on w — the Mac's choice (speed for both stages, both copies in memory; 2026-11-09).
+
+
+@kernel_op("w12_unpack_opt_f16_gpu")
+def w12_unpack_opt_f16_gpu(x, hi, lo, rowptr, cols, delta):
+    """The f16 [N, K] weights of w12 planes, unpacked for a w12f op's M > 1 GEMM (x f16[M, K]: only its row count is
+    read: M = 1 writes nothing). Placed one layer ahead, the unpack overlaps the previous GEMMs: no f16 copy of the
+    model is kept."""
+    _f16(x, rank=2)
+    k = _static(hi.shape[1], "K")
+    check(hi.dtype == u8 and lo.dtype == u8 and rowptr.dtype == i32 and cols.dtype == i16 and delta.dtype == f16,
+          "w12 planes: hi u8, lo u8, rowptr i32, cols i16, delta f16")
+    check(k % 32 == 0 and len(lo.shape) == 2 and _static(lo.shape[1], "K/2") * 2 == k, "lo must be u8[N, K/2], K % 32 == 0")
+    return TensorType(f16, list(hi.shape))
+
+
+@kernel_op("gemm_add_w12f_opt_f16_gpu")
+def gemm_add_w12f_opt_f16_gpu(x, w, hi, lo, rowptr, cols, delta, res):
+    """gemm_add_w12_opt_f16_gpu with w f16[N, K] for M > 1."""
+    n = _w12_rule(x, hi, lo, rowptr, cols, delta)
+    check(as_dim(_nk_rule(x, w)) == as_dim(n), "w must be f16[N, K] like hi")
+    _res_rule(x, None, res, n)
+    return TensorType(f16, [x.shape[0], n])
+
+
+def _rms_w12f_rule(x, g, w, hi, lo, rowptr, cols, delta, swiglu):
+    check(as_dim(_nk_rule(x, w)) == as_dim(hi.shape[0]), "w must be f16[Nw, K] like hi")
+    y, ws, _ = _rms_w12_rule(x, g, hi, lo, rowptr, cols, delta, swiglu)
+    return y, ws
+
+
+@kernel_op("rmsnorm_gemm_w12f_opt_f16_gpu", scratch=1)
+def _rmsnorm_gemm_w12f_opt(x, g, w, hi, lo, rowptr, cols, delta, *, eps):
+    return _rms_w12f_rule(x, g, w, hi, lo, rowptr, cols, delta, False)
+
+
+def rmsnorm_gemm_w12f_opt_f16_gpu(x, g, w, hi, lo, rowptr, cols, delta, eps=1e-6):
+    """rmsnorm_gemm_w12_opt_f16_gpu with w f16[N, K] for M > 1 -> y f16[M, N]."""
+    return _rmsnorm_gemm_w12f_opt(x, g, w, hi, lo, rowptr, cols, delta, eps=_float(eps, "eps"))
+
+
+@kernel_op("rmsnorm_gemm_swiglu_w12f_opt_f16_gpu", scratch=1)
+def _rmsnorm_gemm_swiglu_w12f_opt(x, g, w, hi, lo, rowptr, cols, delta, *, eps):
+    return _rms_w12f_rule(x, g, w, hi, lo, rowptr, cols, delta, True)
+
+
+def rmsnorm_gemm_swiglu_w12f_opt_f16_gpu(x, g, w, hi, lo, rowptr, cols, delta, eps=1e-6):
+    """rmsnorm_gemm_swiglu_w12_opt_f16_gpu with w = [gate ; up] f16[2N, K] for M > 1 -> y f16[M, N]."""
+    return _rmsnorm_gemm_swiglu_w12f_opt(x, g, w, hi, lo, rowptr, cols, delta, eps=_float(eps, "eps"))
+
+
 @kernel_op("lm_head_last_opt_f16_gpu")
 def lm_head_last_opt_f16_gpu(x, table):
     """x[T-1] @ table^T in f32 for x f16[T, D], table f16[V, D] -> f32[1, V] (bandwidth-bound GEMV over the table)."""
     _f16(x, table, rank=2)
     check(as_dim(x.shape[1]) == as_dim(table.shape[1]), "x f16[T, D] and table f16[V, D] must share D")
     return TensorType(f32, [1, table.shape[0]])
+
+
+@kernel_op("lm_head_last_w12_opt_f16_gpu")
+def lm_head_last_w12_opt_f16_gpu(x, hi, lo, rowptr, cols, delta):
+    """lm_head_last_opt with the tied table [V, D] as w12 planes: x[T-1] @ table^T in f32 -> f32[1, V] (25 % fewer
+    bytes on the bandwidth-bound GEMV; exact weights)."""
+    _f16(x, rank=2)
+    _w12_planes(hi, lo, rowptr, cols, delta)
+    check(as_dim(x.shape[1]) == as_dim(hi.shape[1]), "x f16[T, D] and the table [V, D] must share D")
+    return TensorType(f32, [1, hi.shape[0]])
+
+
+@kernel_op("embedding_w12_opt_f16_gpu")
+def embedding_w12_opt_f16_gpu(ids, hi, lo, rowptr, cols, delta):
+    """table[ids] for ids i64[T] and the table [V, D] as w12 planes -> f16[T, D] (exact rows); an id outside [0, V) is
+    a run-time error."""
+    check(isinstance(ids.type, TensorType) and ids.dtype is i64 and ids.rank == 1, "ids must be i64[T]")
+    _w12_planes(hi, lo, rowptr, cols, delta)
+    return TensorType(f16, [ids.shape[0], hi.shape[1]])
 
 
 @kernel_op("qknorm_rope_kv_opt_f16_gpu", inout=[4, 5])
@@ -423,13 +663,42 @@ def qknorm_rope_kv_opt_f16_gpu(qkv, qg, kg, pos, kc, vc, eps=1e-6, theta=1e6):
     return _qknorm_rope_kv_opt(qkv, qg, kg, pos, kc, vc, eps=_float(eps, "eps"), theta=_float(theta, "theta"))
 
 
+# scratch: the q of the T > 1 path (qknorm_rope_kv's output) and the decode key-split partials
+@kernel_op("attention_qkv_opt_f16_gpu", inout=[4, 5], scratch=2)
+def _attention_qkv_opt(qkv, qg, kg, pos, kc, vc, *, eps, theta, kv_heads, q_heads):
+    _f16(qkv, kc, vc, rank=2)
+    _f16(qg, kg, rank=1)
+    _pos(pos)
+    _same(kc, vc, "vc")
+    check(as_dim(qg.shape[0]) == as_dim(128) and as_dim(kg.shape[0]) == as_dim(128), "qg, kg must be f16[128]")
+    c, w = _static(qkv.shape[1], "qkv width"), _static(kc.shape[1], "cache width")
+    check(w % 128 == 0 and c > 2 * w and (c - 2 * w) % 128 == 0,
+          "qkv must be f16[T, Hq * 128 + 2 W] for caches f16[P, W] (W = Hkv * 128)")
+    cq = c - 2 * w
+    check(kv_heads >= 1 and q_heads % kv_heads == 0 and cq == q_heads * 128 and w == kv_heads * 128,
+          "qkv / caches must match q_heads / kv_heads x 128")
+    return (TensorType(f16, [qkv.shape[0], cq]), TensorType(f16, [qkv.shape[0], cq]),
+            TensorType(f32, [q_heads * 32 * (128 + 4)]))
+
+
+def attention_qkv_opt_f16_gpu(qkv, qg, kg, pos, kc, vc, eps=1e-6, theta=1e6, q_heads=16, kv_heads=8):
+    """qknorm_rope_kv_opt_f16_gpu + attention_gqa_opt_f16_gpu in one op (head dim 128): writes the caches at
+    pos..pos+T and returns the attention output f16[T, Hq * 128]. At T = 1 the QK-norm, RoPE and KV write run in the
+    decode attention kernel's prologue (f16.attn_fuse_qkr, default on; one dispatch fewer per layer); otherwise the two
+    kernels run as before."""
+    return _attention_qkv_opt(qkv, qg, kg, pos, kc, vc, eps=_float(eps, "eps"), theta=_float(theta, "theta"),
+                              kv_heads=_int(kv_heads, "kv_heads"), q_heads=_int(q_heads, "q_heads"))
+
+
 def _opt_head_dim(c, heads):
     hd = _head_dim(c, heads)
     check(hd in (64, 128), "head_dim must be 64 or 128")
     return hd
 
 
-@kernel_op("attention_gqa_opt_f16_gpu")
+# scratch: the decode key-split partials (q_heads x 32 splits x (HD + 4) floats; planned by the compiler since
+# 2026-11-10, shared by all the layers' attention ops instead of one private buffer each)
+@kernel_op("attention_gqa_opt_f16_gpu", scratch=1)
 def _attention_gqa_opt(q, kc, vc, pos, *, kv_heads, q_heads):
     _f16(q, kc, vc, rank=2)
     _same(kc, vc, "vc")
@@ -437,7 +706,7 @@ def _attention_gqa_opt(q, kc, vc, pos, *, kv_heads, q_heads):
     check(kv_heads >= 1 and q_heads % kv_heads == 0, "q_heads must be a multiple of kv_heads")
     hd = _opt_head_dim(q.shape[1], q_heads)
     check(as_dim(kc.shape[1]) == as_dim(kv_heads * hd), "caches must be f16[P, kv_heads * head_dim]")
-    return TensorType(f16, q.shape)
+    return TensorType(f16, q.shape), TensorType(f32, [q_heads * 32 * (hd + 4)])
 
 
 def attention_gqa_opt_f16_gpu(q, kc, vc, pos, q_heads=16, kv_heads=8):

@@ -4,7 +4,8 @@
 # Usage: scripts/ios_test.sh [catch2 args...]
 set -e
 cd "$(dirname "$0")/.."
-UDID=$(xcrun devicectl list devices 2>/dev/null | grep physical | grep -v unavailable \
+UDID=$(scripts/lk-config iphone_udid 2>/dev/null)  # the configured test phone first (another paired iPhone shares its name)
+[ -n "$UDID" ] || UDID=$(xcrun devicectl list devices 2>/dev/null | grep physical | grep -v unavailable \
   | grep -oE '[0-9A-F]{8}-[0-9A-F]{16}' | head -1)
 [ -n "$UDID" ] || { echo "no connected physical iPhone" >&2; exit 2; }
 BUILD=build/ios-xcode

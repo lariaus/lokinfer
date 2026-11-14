@@ -187,6 +187,40 @@ kernel void lk_f16_layernorm(const device half* x [[buffer(0)]], const device ha
   for (uint c = lid; c < p.cols; c += nthreads) orow[c] = half((float(xr[c]) - mean) * rstd * float(g[c]) + float(b[c]));
 }
 
+// layernorm with the row held in registers: x read once, 8-byte loads / stores (cols % 4 == 0, cols <= 16 * threads;
+// the host picks it, else lk_f16_layernorm). Same two-pass float math (2026-11-10; the strided kernel ran at ~89 GB/s).
+kernel void lk_f16_layernorm_v4(const device half* x [[buffer(0)]], const device half* g [[buffer(1)]],
+                                const device half* b [[buffer(2)]], device half* out [[buffer(3)]],
+                                constant LkF16NormParams& p [[buffer(4)]], uint row [[threadgroup_position_in_grid]],
+                                uint lid [[thread_position_in_threadgroup]],
+                                uint nthreads [[threads_per_threadgroup]]) {
+  threadgroup float sh[32];
+  const uint nv = p.cols / 4;
+  const device half4* xr = reinterpret_cast<const device half4*>(x + size_t(row) * p.cols);
+  float4 v[4];
+  float s = 0.0f;
+  for (uint i = 0; i < 4; ++i) {
+    const uint c = lid + i * nthreads;
+    v[i] = c < nv ? float4(xr[c]) : float4(0.0f);
+    s += (v[i].x + v[i].y) + (v[i].z + v[i].w);
+  }
+  const float mean = lk_tg_sum(s, sh, lid, nthreads) / float(p.cols);
+  float q = 0.0f;
+  for (uint i = 0; i < 4; ++i)
+    if (lid + i * nthreads < nv) {
+      const float4 d = v[i] - mean;
+      q += dot(d, d);
+    }
+  const float rstd = rsqrt(lk_tg_sum(q, sh, lid, nthreads) / float(p.cols) + p.eps);
+  const device half4* g4 = reinterpret_cast<const device half4*>(g);
+  const device half4* b4 = reinterpret_cast<const device half4*>(b);
+  device half4* o4 = reinterpret_cast<device half4*>(out + size_t(row) * p.cols);
+  for (uint i = 0; i < 4; ++i) {
+    const uint c = lid + i * nthreads;
+    if (c < nv) o4[c] = half4((v[i] - mean) * rstd * float4(g4[c]) + float4(b4[c]));
+  }
+}
+
 // HF Qwen3RMSNorm over rows of `cols` (the whole row, or one 128-wide head for the QK-norm): h = half(x * rsqrt(mean(x^2)
 // + eps)), out = half(g * h).
 kernel void lk_f16_rmsnorm(const device half* x [[buffer(0)]], const device half* g [[buffer(1)]],

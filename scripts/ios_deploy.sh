@@ -16,7 +16,9 @@ if [ -e /tmp/lokinfer-phone-disabled ]; then echo "iPhone disabled ($(cat /tmp/l
 if [ -z "$LOKINFER_PHONE_LOCK_HELD" ]; then
   LOKINFER_PHONE_LOCK_HELD=1 exec scripts/lk-lock /tmp/lokinfer-phone.lock "$0" "$@"
 fi
-UDID=$(xcrun devicectl list devices 2>/dev/null | grep physical | grep -v unavailable \
+# The test phone from the local config first: another paired iPhone (same name) must never be picked.
+UDID=$(scripts/lk-config iphone_udid 2>/dev/null)
+[ -n "$UDID" ] || UDID=$(xcrun devicectl list devices 2>/dev/null | grep physical | grep -v unavailable \
   | grep -oE '[0-9A-F]{8}-[0-9A-F]{16}' | head -1)
 [ -n "$UDID" ] || { echo "no connected physical iPhone" >&2; exit 2; }
 BUILD=build/ios-xcode
@@ -25,8 +27,19 @@ BUNDLE=$(scripts/lk-config ios_bundle_id)
 # deploys during a Kokoro GPU bench made s6f read 70-195 ms). Lock order is always phone -> macbench.
 scripts/lk-lock /tmp/lokinfer-macbench.lock sh -c "
 cmake -S . -B $BUILD -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=27.0 >/dev/null
-xcodebuild -project $BUILD/lokinfer.xcodeproj -scheme LokiHost -configuration Release \
-  -destination 'id=$UDID' -allowProvisioningUpdates -quiet build 2>&1 | grep -E 'error' || true"
+# 2026-11-14: with the phone's CoreDevice tunnel idle ('disconnected'), xcodebuild doesn't list it as a destination
+# ('Unable to find a destination'; the 'device was still locked' DDI errors next to it are another paired iPhone).
+# 'devicectl device info details' wakes the tunnel: do it before the build and retry while the destination is missing.
+for try in 1 2 3; do
+  xcrun devicectl device info details --device $UDID >/dev/null 2>&1 || true
+  out=\$(xcodebuild -project $BUILD/lokinfer.xcodeproj -scheme LokiHost -configuration Release \
+    -destination 'id=$UDID' -allowProvisioningUpdates -quiet build 2>&1)
+  if echo \"\$out\" | grep -q 'Unable to find a destination'; then
+    echo \"ios_deploy: the phone is not an xcodebuild destination yet (idle tunnel?), retry \$try\" >&2; sleep 5; continue
+  fi
+  echo \"\$out\" | grep -E ' error' || true
+  break
+done"
 xcrun devicectl device install app --device "$UDID" $BUILD/Release-iphoneos/LokiHost.app >/dev/null
 LOG=build/ios-console.log
 pkill -f "lokinfer-ios-watchdog" 2>/dev/null || true
@@ -39,6 +52,9 @@ nohup sh -c '
   # lokinfer-ios-watchdog
   first=1
   while true; do
+    # The phone was taken back (the flag): stop relaunching the app (2026-11-10: it reopened every few seconds on the
+    # user'"'"'s phone after they closed it)
+    if [ -e /tmp/lokinfer-phone-disabled ]; then echo "WATCHDOG: phone disabled, stopping" >> '"$LOG"'; exit 0; fi
     if [ $first = 1 ]; then args="--run-tests --serve"; first=0; else args="--serve"; fi
     xcrun devicectl device process launch --device "'"$UDID"'" --console --terminate-existing \
       '"$BUNDLE"' -- $args '"$*"' >> '"$LOG"' 2>&1
@@ -49,6 +65,7 @@ nohup sh -c '
     while xcrun devicectl device info processes --device "'"$UDID"'" 2>/dev/null | grep -q "LokiHost.app/LokiHost"; do
       sleep 5
     done
+    if [ -e /tmp/lokinfer-phone-disabled ]; then echo "WATCHDOG: phone disabled, stopping" >> '"$LOG"'; exit 0; fi
     echo "WATCHDOG: app exited, relaunching" >> '"$LOG"'
     sleep 1
   done' lokinfer-ios-watchdog > /dev/null 2>&1 &
