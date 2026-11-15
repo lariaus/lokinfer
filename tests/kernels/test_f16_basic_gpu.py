@@ -559,3 +559,45 @@ def test_audio_cnn_repeated_calls():
         ref, extra = _cnn_ref(feats, ws, bs, w_out, range(n))
         rms = float(torch.sqrt((ref * ref).mean()))
         check_f16(model(C(feats)), ref, extra=extra + 2.0 ** -9 * rms, what=f"audio_cnn n={n}")
+
+
+# ---- phase 3 P5: the decode token on the GPU (argmax_f32_gpu, embedding_dev_f16_gpu) ------------------------------
+
+def _argmax_cases():
+    r = np.random.default_rng(5)
+    v = 151_936
+    yield "random", r.standard_normal((1, v)).astype(np.float32)
+    x = r.standard_normal((1, v)).astype(np.float32)
+    x[0, [70_000, 3, 151_935]] = 9.0  # tie: the first index wins
+    yield "tie", x
+    x = r.standard_normal((1, v)).astype(np.float32)
+    x[0, 151_935] = 50.0  # the last element
+    yield "last", x
+    x = r.standard_normal((1, v)).astype(np.float32)
+    x[0, [900, 77]] = np.nan  # NaN is the maximum, the first NaN wins
+    yield "nan", x
+    yield "all_neg_inf", np.full((1, v), -np.inf, np.float32)
+    yield "all_equal", np.ones((1, v), np.float32)
+    for n in (1, 31, 1023, 1025, 4097):
+        yield f"n{n}", r.standard_normal((1, n)).astype(np.float32)
+
+
+@pytest.mark.parametrize("name,x", list(_argmax_cases()), ids=[c[0] for c in _argmax_cases()])
+def test_argmax_matches_torch(name, x):
+    got = F.argmax_f32_gpu(G(x)).numpy()
+    assert got.dtype == np.int64 and got.shape == (1,)
+    assert int(got[0]) == int(torch.argmax(torch.from_numpy(x))), name
+
+
+def test_embedding_dev_never_reads_ids_on_the_cpu():
+    # the ids come from a GPU op in the same graph (argmax): gathers the row it picked; out of range -> a zero row
+    table = h16(rng(2), 1000, 64)
+    model = lk.compile(lambda x, tb: lk.ops.to_cpu(F.embedding_dev_f16_gpu(F.argmax_f32_gpu(lk.ops.to_gpu(x)),
+                                                                            lk.ops.to_gpu(tb))),
+                       input_types=[lk.TensorType(lk.f32, [1, 1000]), lk.TensorType(lk.f16, [1000, 64])])
+    x = np.zeros((1, 1000), np.float32)
+    x[0, 417] = 1.0
+    np.testing.assert_array_equal(model(C(x), C(table)).numpy().view(np.uint16), table[[417]].view(np.uint16))
+    got = F.embedding_dev_f16_gpu(C(np.array([5, 1000, -1], np.int64)), G(table)).numpy()
+    np.testing.assert_array_equal(got[0].view(np.uint16), table[5].view(np.uint16))
+    assert not got[1:].any()

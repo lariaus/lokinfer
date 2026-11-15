@@ -217,6 +217,8 @@ tagged `compare` entry only; older releases are not kept) as an extra bar series
 from the same snapshot; display only (not in the card status, wins or overall figures); N.A (no bar) until the
 snapshot exists.
 
+**TODO column sync rule** (user, 2026-11-15): "why do you always forget")**: every time docs/todo.md changes (an item starts, finishes, appears, or its status line changes), update perf/todo.json IN THE SAME TURN — the TODO column of http://127.0.0.1:8766/ (perf/index.html): item statuses, sub-items, eta_hours, and the progress bar's done / total recounted from docs/todo.md's checkboxes of the CURRENT phase only (finished phases are archived off the page, e.g. perf/todo-phase2-archive.json). Then check the served page data (curl 127.0.0.1:8766/todo.json).
+
 **TODO column** (2026-11-11): the main page's right column renders `perf/todo.json` (kept by hand in sync with
 `docs/todo.md`): a flat list, one line per item (sub-items one level, only when needed), doing / todo / done, with a single
 progress bar over phases 2 + 3 (`progress`: done / total from the detailed `docs/todo.md` checklist; the condensed list is not

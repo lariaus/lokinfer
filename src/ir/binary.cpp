@@ -589,7 +589,10 @@ Expected<SplitConstant> mapFile(const std::string& path) {
     }
     cache.erase(it);
   }
-  void* p = ::mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
+  // MAP_SHARED, not MAP_PRIVATE (phase 3 perf plan P1, docs/impl-notes/phase3-perf-ideas.md): read-only either way,
+  // but Metal's residency request on a private file mapping costs ~10x more (probe: 512 MiB 57-69 ms vs ~5 ms).
+  // Blobs are replaced by atomic rename (a new inode), so a shared mapping never sees a file change under it.
+  void* p = ::mmap(nullptr, size, PROT_READ, MAP_SHARED, fd, 0);
   ::close(fd);
   if (p == MAP_FAILED) return Status::error("cannot mmap " + path);
   std::shared_ptr<const void> owner(p, [size](const void* q) { ::munmap(const_cast<void*>(q), size); });

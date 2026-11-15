@@ -138,3 +138,15 @@ only (and wrong for Qwen decode: I4.51). Encode 1.1-1.5 us per lokinfer kernel, 
   Retry only if a model becomes encode-bound (many tiny kernels) or Apple's ICB execution cost drops.
 - Lesson: before debugging a "flaky" result, confirm the installed Python package was rebuilt after the C++ change
   (15 min lost to a stale install).
+
+## 2026-11-15 · P1: weight blobs mapped MAP_SHARED instead of MAP_PRIVATE (load time) · kept
+- Why: phase 3 perf audit (docs/impl-notes/phase3-perf-ideas.md P1). Research probe on this Mac: Metal's residency
+  request over a 512 MiB real blob took 57-69 ms on a MAP_PRIVATE file mapping vs ~5 ms on MAP_SHARED. Online search
+  found no published comparison of the two flags; closest data point: wired growth of a bytesNoCopy buffer over a whole
+  model mmap (antirez/ds4 issue 638). Sources: geistlib issue 541, llama.cpp src/llama-mmap.cpp.
+- Change: src/ir/binary.cpp mapFile: `MAP_SHARED` (still PROT_READ; blobs are replaced by atomic rename = a new inode,
+  so a shared mapping never sees a file change).
+- A/B (Mac M2 Max, Qwen3-ASR SpeechToText.load on the model folder, fresh process each, page cache warm, 8 runs each,
+  under the bigmodel + macbench locks): load median 551.0 -> 214.1 ms (-61 %, includes the macOS warm-up pass); the
+  first 2 s transcription after load unchanged (58.0 / 58.1 ms); process footprint unchanged (221-222 MB).
+- iPhone: not measured yet (the user has the phone); to do when it is back.

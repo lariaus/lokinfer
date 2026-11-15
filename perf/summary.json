@@ -1,20 +1,20 @@
 {
- "measurements": 835,
- "last_update": "2026-11-14T20:58:40",
+ "measurements": 865,
+ "last_update": "2026-11-14T23:46:18",
  "total": {
-  "won": 196,
-  "total": 204
+  "won": 207,
+  "total": 215
  },
  "devices": [
   {
    "device": "Mac CPU",
-   "won": 43,
-   "total": 44
+   "won": 46,
+   "total": 47
   },
   {
    "device": "Mac GPU",
-   "won": 50,
-   "total": 50
+   "won": 58,
+   "total": 58
   },
   {
    "device": "iPhone CPU",
@@ -75,6 +75,12 @@
    "model": "Qwen3-ASR-1.7B",
    "won": 83,
    "total": 84
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "won": 11,
+   "total": 11
   }
  ],
  "card_updated": {
@@ -109,7 +115,9 @@
   "Qwen3-ASR-1.7B|Mac GPU": "2026-11-14T20:48:27",
   "Qwen3-ASR-1.7B|Mac CPU": "2026-11-14T20:32:35",
   "Qwen3-ASR-1.7B|iPhone GPU": "2026-11-14T20:42:11",
-  "Qwen3-ASR-1.7B|iPhone CPU": "2026-11-14T20:51:08"
+  "Qwen3-ASR-1.7B|iPhone CPU": "2026-11-14T20:51:08",
+  "Qwen3-ASR-1.7B speech-to-text|Mac GPU": "2026-11-14T23:38:43",
+  "Qwen3-ASR-1.7B speech-to-text|Mac CPU": "2026-11-14T23:46:18"
  },
  "configs": {
   "Kokoro-82M": [
@@ -821,6 +829,17 @@
   "GPT-2 124M": [
    {
     "device": "Mac CPU",
+    "case": "decode P=512",
+    "unit": "ms",
+    "lokinfer": 8.1396,
+    "lokinfer_impl": "lokinfer",
+    "reference": 19.7674,
+    "reference_impl": "torch eager",
+    "speedup_pct": 142.9,
+    "status": "best"
+   },
+   {
+    "device": "Mac CPU",
     "case": "prefill T=128",
     "unit": "ms",
     "lokinfer": 26.9953,
@@ -842,14 +861,14 @@
     "status": "best"
    },
    {
-    "device": "Mac CPU",
+    "device": "Mac GPU",
     "case": "decode P=512",
     "unit": "ms",
-    "lokinfer": 8.1396,
-    "lokinfer_impl": "lokinfer",
-    "reference": 19.7674,
-    "reference_impl": "torch eager",
-    "speedup_pct": 142.9,
+    "lokinfer": 2.0073,
+    "lokinfer_impl": "lokinfer GPU",
+    "reference": 3.2112,
+    "reference_impl": "torch.compile MPS",
+    "speedup_pct": 60.0,
     "status": "best"
    },
    {
@@ -875,14 +894,14 @@
     "status": "best"
    },
    {
-    "device": "Mac GPU",
+    "device": "iPhone CPU",
     "case": "decode P=512",
     "unit": "ms",
-    "lokinfer": 2.0073,
-    "lokinfer_impl": "lokinfer GPU",
-    "reference": 3.2112,
-    "reference_impl": "torch.compile MPS",
-    "speedup_pct": 60.0,
+    "lokinfer": 5.4577,
+    "lokinfer_impl": "lokinfer",
+    "reference": 8.6905,
+    "reference_impl": "ExecuTorch XNNPACK",
+    "speedup_pct": 59.2,
     "status": "best"
    },
    {
@@ -908,14 +927,14 @@
     "status": "best"
    },
    {
-    "device": "iPhone CPU",
+    "device": "iPhone GPU",
     "case": "decode P=512",
     "unit": "ms",
-    "lokinfer": 5.4577,
-    "lokinfer_impl": "lokinfer",
-    "reference": 8.6905,
-    "reference_impl": "ExecuTorch XNNPACK",
-    "speedup_pct": 59.2,
+    "lokinfer": 5.4699,
+    "lokinfer_impl": "lokinfer GPU",
+    "reference": 6.0128,
+    "reference_impl": "MLX Swift",
+    "speedup_pct": 9.9,
     "status": "best"
    },
    {
@@ -938,17 +957,6 @@
     "reference": 41.7724,
     "reference_impl": "MLX Swift",
     "speedup_pct": 6.9,
-    "status": "best"
-   },
-   {
-    "device": "iPhone GPU",
-    "case": "decode P=512",
-    "unit": "ms",
-    "lokinfer": 5.4699,
-    "lokinfer_impl": "lokinfer GPU",
-    "reference": 6.0128,
-    "reference_impl": "MLX Swift",
-    "speedup_pct": 9.9,
     "status": "best"
    }
   ],
@@ -2600,6 +2608,129 @@
     "reference": 44110.103,
     "reference_impl": "llama.cpp",
     "speedup_pct": 20.4,
+    "status": "best"
+   }
+  ],
+  "Qwen3-ASR-1.7B speech-to-text": [
+   {
+    "device": "Mac CPU",
+    "case": "2s",
+    "unit": "ms",
+    "lokinfer": 413.1957,
+    "lokinfer_impl": "lokinfer",
+    "reference": 2205.6489,
+    "reference_impl": "transformers CPU",
+    "speedup_pct": 433.8,
+    "status": "best"
+   },
+   {
+    "device": "Mac CPU",
+    "case": "5s",
+    "unit": "ms",
+    "lokinfer": 830.6832,
+    "lokinfer_impl": "lokinfer",
+    "reference": 3318.0255,
+    "reference_impl": "transformers CPU",
+    "speedup_pct": 299.4,
+    "status": "best"
+   },
+   {
+    "device": "Mac CPU",
+    "case": "10s",
+    "unit": "ms",
+    "lokinfer": 966.8534,
+    "lokinfer_impl": "lokinfer",
+    "reference": 5605.7927,
+    "reference_impl": "transformers CPU",
+    "speedup_pct": 479.8,
+    "status": "best"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "2s",
+    "unit": "ms",
+    "lokinfer": 118.5141,
+    "lokinfer_impl": "lokinfer",
+    "reference": 180.9276,
+    "reference_impl": "mlx-audio",
+    "speedup_pct": 52.7,
+    "status": "best"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "5s",
+    "unit": "ms",
+    "lokinfer": 258.0107,
+    "lokinfer_impl": "lokinfer",
+    "reference": 339.447,
+    "reference_impl": "mlx-audio",
+    "speedup_pct": 31.6,
+    "status": "best"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "10s",
+    "unit": "ms",
+    "lokinfer": 298.6672,
+    "lokinfer_impl": "lokinfer",
+    "reference": 395.6385,
+    "reference_impl": "mlx-audio",
+    "speedup_pct": 32.5,
+    "status": "best"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "30s",
+    "unit": "ms",
+    "lokinfer": 1130.7151,
+    "lokinfer_impl": "lokinfer",
+    "reference": 1198.6252,
+    "reference_impl": "mlx-audio",
+    "speedup_pct": 6.0,
+    "status": "best"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "60s",
+    "unit": "ms",
+    "lokinfer": 2277.4793,
+    "lokinfer_impl": "lokinfer",
+    "reference": 2431.7686,
+    "reference_impl": "mlx-audio",
+    "speedup_pct": 6.8,
+    "status": "best"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "111s",
+    "unit": "ms",
+    "lokinfer": 5640.8917,
+    "lokinfer_impl": "lokinfer",
+    "reference": 5935.1349,
+    "reference_impl": "mlx-audio",
+    "speedup_pct": 5.2,
+    "status": "best"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "300s",
+    "unit": "ms",
+    "lokinfer": 14436.931,
+    "lokinfer_impl": "lokinfer",
+    "reference": 15254.9197,
+    "reference_impl": "mlx-audio",
+    "speedup_pct": 5.7,
+    "status": "best"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "1200s",
+    "unit": "ms",
+    "lokinfer": 84634.5548,
+    "lokinfer_impl": "lokinfer",
+    "reference": 94359.6445,
+    "reference_impl": "mlx-audio",
+    "speedup_pct": 11.5,
     "status": "best"
    }
   ]

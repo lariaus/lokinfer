@@ -280,6 +280,7 @@ struct Executable::Impl {
   std::shared_ptr<const Model> model;
   RuntimeOptions opts;   // settings resolved through RuntimeOptions::get (env > settings > default)
   int earlyCommit = 2;   // gpu.early_commit (see execute())
+  bool asyncCall = false;  // runAsync: execute() ends with commitAsync instead of gpuFinish
   int encodeQos = -1;    // gpu.encode_qos: qos_class_t for the calling (encoding) thread; -1 = leave it as is
   int commitGrowth = 0;  // gpu.commit_growth: > 1 = further early commits at growing segment sizes
   double workBudget = -1;  // gpu.work_budget_gflop in FLOPs for this model's calls; < 0: the context's default
@@ -925,6 +926,8 @@ Status Executable::Impl::execute(std::vector<Instr>& code) {
     const int64_t t0 = nowNs();
     gpuFinish(*gpu);
     recEvents.push_back({static_cast<uint32_t>(code.size()), t0 - recStart, nowNs() - recStart, "finish"});
+  } else if (gpu && asyncCall && &code == &exec) {
+    gpu->commitAsync();  // runAsync: the caller waits for the ticket
   } else if (gpu) {
     gpuFinish(*gpu);
   }
@@ -1093,6 +1096,42 @@ std::vector<std::string> Executable::entryNames() const {
   if (model_)
     for (const Model::Entry& en : model_->entries) out.push_back(en.name);
   return out;
+}
+
+Expected<uint64_t> Executable::runAsync(std::span<const TensorView> inputs,
+                                        std::span<const TensorView> callerOutputs) {
+  Impl& im = *impl_;
+  if (!im.gpu) return Status::error("runAsync: GPU models only");
+  const Model& m = *im.model;
+  const Region& ex = *im.region;
+  if (inputs.size() != ex.args.size())
+    return Status::error("runAsync: expected " + std::to_string(ex.args.size()) + " inputs");
+  for (size_t i = 0; i < inputs.size(); ++i)
+    if (!m.typeOf(ex.args[i])->isScalar() && !inputs[i].mtlBuffer)
+      return Status::error("runAsync: input " + std::to_string(i) + " must be GPU memory (mtlBuffer)");
+  const size_t numOut = ex.ops.back().operands.size();
+  if (callerOutputs.size() != numOut) return Status::error("runAsync: every output needs a caller tensor");
+  for (size_t k = 0; k < numOut; ++k)
+    if (!callerOutputs[k].data || !callerOutputs[k].mtlBuffer)
+      return Status::error("runAsync: output " + std::to_string(k) + " must be GPU-visible caller memory");
+  std::lock_guard<std::recursive_mutex> lock(im.gpu->mutex());
+  struct Reset {
+    Impl& im;
+    ~Reset() { im.asyncCall = false; }
+  } reset{im};
+  im.asyncCall = true;
+  std::vector<OwnedTensor> outs;
+  LK_RETURN_IF_ERROR(run(inputs, outs, callerOutputs));
+  return im.gpu->lastCommitted();
+}
+
+Status Executable::wait(uint64_t ticket) {
+  Impl& im = *impl_;
+  if (!im.gpu) return Status::ok();
+  std::lock_guard<std::recursive_mutex> lock(im.gpu->mutex());
+  im.gpu->waitUpTo(ticket);
+  if (std::string e = im.gpu->takeGpuError(); !e.empty()) return Status::error(e);
+  return Status::ok();
 }
 
 Status Executable::run(std::span<const TensorView> inputs, std::vector<OwnedTensor>& outputs) {
@@ -1281,6 +1320,7 @@ Status Executable::run(std::span<const TensorView> inputs, std::vector<OwnedTens
       if (cv.dtype != o.dtype || cv.shape != o.shape)
         return Status::error("output " + std::to_string(k) + ": the provided tensor's dtype/shape differs from the output");
       if (!im.outBound[k]) {
+        if (im.asyncCall && im.gpu) im.gpu->commitAndWait();  // runAsync fallback: copy only finished results
         size_t bytes = dtypeSize(t->dtype);
         for (int64_t d : o.shape) bytes *= static_cast<size_t>(d);
         std::memcpy(cv.data, t->isScalar() ? static_cast<void*>(&s.scalar) : s.ptr, bytes);

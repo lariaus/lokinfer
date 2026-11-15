@@ -14,6 +14,7 @@ If any of them fail, fix them until they all pass.
 These are more special / longer E2E test that full pipeline of specific models. They run much longer and may require other parts than lokinfer:
 
 - Kokoro TTS E2E sentences automatic + manual (human) compare the audio output files are similar (see the doc docs/kokoro-e2e-test.md for details).
+- Qwen-ASR STT E2E sentences automatic + manual (human) compare the text output transcripts are similar (see the doc docs/qwen-asr-e2e-test.md for details).
 
 P.S: Don't forget to update the list as new models are added (only for the key ones).
 

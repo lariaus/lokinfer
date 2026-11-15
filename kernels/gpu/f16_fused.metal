@@ -1548,6 +1548,244 @@ LKO_LM_HEAD_KS(4, 2)
 LKO_LM_HEAD_KS(8, 2)
 LKO_LM_HEAD_KS(4, 4)
 
+// ---- certified LM-head argmax (phase 3 P11, docs/impl-notes/phase3-perf-ideas.md) -----------------------------------
+// The decode token = argmax over V rows of x . table[v], computed exactly as lk_f16o_lm_head(_ks) + torch.argmax, but
+// reading a 6-bit screening copy of the table first: rows whose score provably can't reach the best one are skipped.
+//   screen: per row a coarse score c (6-bit codes, one f16 scale per 64 values) and a rigorous slack S covering the
+//     quantization error (||x|| ||e_row||, e = table - dequantized) and the f32 rounding of both this pass and the dense
+//     kernel; up = c + S per row, the max of lo = c - S per threadgroup.
+//   select: T = max lo; rows with !(up < T) survive (a NaN keeps a row), at most LK_CERT_K; more (or none) = fallback to
+//     every row. A row that wins (or ties) the dense argmax always survives: dense <= up and dense_best >= T.
+//   rescore: the dense kernel's own per-row arithmetic (same code, rows taken from the survivor list) -> bit-identical.
+//   argmax: torch's rule over (value, row): NaN is the maximum, ties -> the smallest row.
+#define LK_CERT_K 256u
+struct LkCertParams {
+  uint t, d, v, ntg;
+};
+// codes: per row D/64 groups of 12 uint32 = 64 six-bit codes (code + 32, little-endian bit stream); scales f16 [V, D/64];
+// norms f32 [V, 2] = (||table row||, ||e_row||), both rounded up.
+kernel void lk_f16o_cert_screen(const device half* x [[buffer(0)]], const device uint* codes [[buffer(1)]],
+                                const device half* scales [[buffer(2)]], const device float* norms [[buffer(3)]],
+                                device float* up [[buffer(4)]], device float* tgmax [[buffer(5)]],
+                                constant LkCertParams& p [[buffer(6)]], uint tg [[threadgroup_position_in_grid]],
+                                uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+  // D = 2048 fast path layout: lane = 64-value group (ng = 32); x's group lives in registers for every row; each row's
+  // group = 3 x 16-byte loads. Other D: groups g = lane, lane + 32, ... (x reloaded).
+  constexpr uint R = 8;
+  threadgroup float red[8];
+  const device half* xr = x + size_t(p.t - 1) * p.d;
+  const uint ng = p.d / 64, words = ng * 12;
+  float ss = 0.0f;
+  for (uint c = lane; c < p.d; c += 32) { const float xv = float(xr[c]); ss += xv * xv; }
+  const float xn = sqrt(simd_sum(ss)) * (1.0f + 1.0f / 65536.0f);
+  float best = -INFINITY;
+  const uint v0 = (tg * 8 + sg) * R;
+  half4 xh[16];
+  const bool fast = ng == 32;
+  if (fast) {
+    const device half4* xg4 = reinterpret_cast<const device half4*>(xr + lane * 64);
+    _Pragma("clang loop unroll(full)")
+    for (uint i = 0; i < 16; ++i) xh[i] = xg4[i];
+  }
+  for (uint r = 0; r < R; ++r) {
+    const uint v = v0 + r;
+    if (v >= p.v) break;
+    float acc = 0.0f;
+    for (uint g = lane; g < ng; g += 32) {
+      const device uint4* w4 = reinterpret_cast<const device uint4*>(codes + size_t(v) * words + g * 12);
+      const uint4 a0 = w4[0], a1 = w4[1], a2 = w4[2];
+      const uint wv[12] = {a0.x, a0.y, a0.z, a0.w, a1.x, a1.y, a1.z, a1.w, a2.x, a2.y, a2.z, a2.w};
+      if (!fast) {
+        const device half4* xg4 = reinterpret_cast<const device half4*>(xr + g * 64);
+        for (uint i = 0; i < 16; ++i) xh[i] = xg4[i];
+      }
+      float a = 0.0f;
+      _Pragma("clang loop unroll(full)")
+      for (uint k = 0; k < 64; ++k) {
+        const uint bit = 6 * k, wi = bit >> 5, off = bit & 31;
+        uint u = wv[wi] >> off;
+        if (off > 26) u |= wv[wi + 1] << (32 - off);
+        a += float(int(u & 63u) - 32) * float(xh[k >> 2][k & 3]);
+      }
+      acc += a * float(scales[size_t(v) * ng + g]);
+    }
+    const float c = simd_sum(acc);
+    if (lane == 0) {
+      const float wn = norms[2 * size_t(v)], en = norms[2 * size_t(v) + 1];
+      // quantization error + f32 rounding of both passes (<= 128 u * ||x|| * (||w|| + ||e||)), inflated; + |c| 2^-20
+      const float slack = (xn * en + 128.0f * 5.9604645e-8f * xn * (wn + en)) * (1.0f + 1.0f / 262144.0f) +
+                          fabs(c) * (1.0f / 1048576.0f);
+      up[v] = c + slack;
+      best = fmax(best, c - slack);
+    }
+  }
+  if (lane == 0) red[sg] = best;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (sg == 0 && lane == 0) {
+    float m = red[0];
+    for (uint i = 1; i < 8; ++i) m = fmax(m, red[i]);
+    tgmax[tg] = m;
+  }
+}
+
+// ctrl[0] = rows to rescore, ctrl[1] = 1 for the fallback (every row; the list unused). One threadgroup of 1024.
+kernel void lk_f16o_cert_select(const device float* up [[buffer(0)]], const device float* tgmax [[buffer(1)]],
+                                device uint* idx [[buffer(2)]], device uint* ctrl [[buffer(3)]],
+                                constant LkCertParams& p [[buffer(4)]], uint tid [[thread_index_in_threadgroup]],
+                                uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]]) {
+  threadgroup float sm[32];
+  threadgroup atomic_uint cnt;
+  float m = -INFINITY;
+  for (uint i = tid; i < p.ntg; i += 1024) m = fmax(m, tgmax[i]);
+  m = simd_max(m);
+  if (lane == 0) sm[sg] = m;
+  if (tid == 0) atomic_store_explicit(&cnt, 0u, memory_order_relaxed);
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float T = sm[0];
+  for (uint i = 1; i < 32; ++i) T = fmax(T, sm[i]);
+  for (uint v = tid; v < p.v; v += 1024) {
+    if (!(up[v] < T)) {
+      const uint k = atomic_fetch_add_explicit(&cnt, 1u, memory_order_relaxed);
+      if (k < LK_CERT_K) idx[k] = v;
+    }
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (tid == 0) {
+    const uint n = atomic_load_explicit(&cnt, memory_order_relaxed);
+    const bool fb = n == 0 || n > LK_CERT_K;
+    ctrl[0] = fb ? p.v : n;
+    ctrl[1] = fb ? 1u : 0u;
+  }
+}
+
+// The survivors' logits with lk_f16o_lm_head_ks's exact per-row arithmetic (rows from the list, grid-stride over
+// ctrl[0] entries): vals[i] = x . table[row_i], rows[i] = row_i.
+template <uint NSG, uint NR>
+[[kernel]] void lk_f16o_cert_rescore_ks(const device half* x [[buffer(0)]], const device half* table [[buffer(1)]],
+                                        const device uint* idx [[buffer(2)]], const device uint* ctrl [[buffer(3)]],
+                                        device float* vals [[buffer(4)]], device uint* rowsOut [[buffer(5)]],
+                                        constant LkF16oLmHeadParams& p [[buffer(6)]],
+                                        uint tg [[threadgroup_position_in_grid]], uint ntg [[threadgroups_per_grid]],
+                                        uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+  threadgroup float red[NR * NSG];
+  const uint n = ctrl[0];
+  const bool fb = ctrl[1] != 0;
+  const device half* xr = x + size_t(p.t - 1) * p.d;
+  for (uint i0 = tg * NR; i0 < n; i0 += ntg * NR) {
+    uint rows[NR];
+    float acc[NR];
+    _Pragma("clang loop unroll(full)")
+    for (uint r = 0; r < NR; ++r) {
+      const uint i = min(i0 + r, n - 1);
+      rows[r] = fb ? i : idx[i];
+      acc[r] = 0.0f;
+    }
+    for (uint k0 = (sg * 32 + lane) * 16; k0 < p.d; k0 += NSG * 512) {
+      float4 xv[4];
+      _Pragma("clang loop unroll(full)")
+      for (uint i = 0; i < 4; ++i) xv[i] = float4(*reinterpret_cast<const device half4*>(xr + k0 + 4 * i));
+      _Pragma("clang loop unroll(full)")
+      for (uint r = 0; r < NR; ++r) {
+        const device half4* wr = reinterpret_cast<const device half4*>(table + size_t(rows[r]) * p.d + k0);
+        acc[r] += (dot(xv[0], float4(wr[0])) + dot(xv[1], float4(wr[1]))) + (dot(xv[2], float4(wr[2])) + dot(xv[3], float4(wr[3])));
+      }
+    }
+    _Pragma("clang loop unroll(full)")
+    for (uint r = 0; r < NR; ++r) acc[r] = simd_sum(acc[r]);
+    if (lane == 0) {
+      _Pragma("clang loop unroll(full)")
+      for (uint r = 0; r < NR; ++r) red[r * NSG + sg] = acc[r];
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (sg == 0 && lane < NR && i0 + lane < n) {
+      float a = 0.0f;
+      for (uint i = 0; i < NSG; ++i) a += red[lane * NSG + i];
+      vals[i0 + lane] = a;
+      rowsOut[i0 + lane] = rows[lane];
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+}
+#define LKO_CERT_RESCORE_KS(NSG, NR)                                                                               \
+  template [[host_name("lk_f16o_cert_rescore_ks_" #NSG "x" #NR)]] [[kernel]] void lk_f16o_cert_rescore_ks<NSG, NR>( \
+      const device half*, const device half*, const device uint*, const device uint*, device float*, device uint*,  \
+      constant LkF16oLmHeadParams&, uint, uint, uint, uint);
+LKO_CERT_RESCORE_KS(8, 1)
+LKO_CERT_RESCORE_KS(4, 1)
+LKO_CERT_RESCORE_KS(4, 2)
+LKO_CERT_RESCORE_KS(8, 2)
+LKO_CERT_RESCORE_KS(4, 4)
+
+// The same for lk_f16o_lm_head (4 rows per simdgroup over all of D, d % 8 == 0 path), 8 simdgroups per threadgroup.
+kernel void lk_f16o_cert_rescore(const device half* x [[buffer(0)]], const device half* table [[buffer(1)]],
+                                 const device uint* idx [[buffer(2)]], const device uint* ctrl [[buffer(3)]],
+                                 device float* vals [[buffer(4)]], device uint* rowsOut [[buffer(5)]],
+                                 constant LkF16oLmHeadParams& p [[buffer(6)]],
+                                 uint tg [[threadgroup_position_in_grid]], uint ntg [[threadgroups_per_grid]],
+                                 uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+  constexpr uint R = 4;
+  const uint n = ctrl[0];
+  const bool fb = ctrl[1] != 0;
+  const device half* xr = x + size_t(p.t - 1) * p.d;
+  for (uint i0 = (tg * 8 + sg) * R; i0 < n; i0 += ntg * 8 * R) {
+    float acc[R] = {0.0f, 0.0f, 0.0f, 0.0f};
+    uint rows[R];
+    for (uint r = 0; r < R; ++r) { const uint i = min(i0 + r, n - 1); rows[r] = fb ? i : idx[i]; }
+    for (uint c = lane * 8; c < p.d; c += 256) {
+      const float4 x0 = float4(*reinterpret_cast<const device half4*>(xr + c));
+      const float4 x1 = float4(*reinterpret_cast<const device half4*>(xr + c + 4));
+      _Pragma("clang loop unroll(full)")
+      for (uint r = 0; r < R; ++r) {
+        const device half* tr = table + size_t(rows[r]) * p.d + c;
+        const float4 t0 = float4(*reinterpret_cast<const device half4*>(tr));
+        const float4 t1 = float4(*reinterpret_cast<const device half4*>(tr + 4));
+        acc[r] += dot(x0, t0) + dot(x1, t1);
+      }
+    }
+    for (uint r = 0; r < R; ++r) {
+      const float s = simd_sum(acc[r]);
+      if (lane == 0 && i0 + r < n) { vals[i0 + r] = s; rowsOut[i0 + r] = rows[r]; }
+    }
+  }
+}
+
+// torch.argmax over (vals[i], rows[i]), i < ctrl[0]: NaN is the maximum, ties -> the smallest row. One threadgroup.
+static inline bool lk_cert_better(float v, uint r, float bv, uint br) {
+  const bool vn = isnan(v), bn = isnan(bv);
+  if (vn != bn) return vn;
+  if (vn || v == bv) return r < br;
+  return v > bv;
+}
+kernel void lk_f16o_cert_argmax(const device float* vals [[buffer(0)]], const device uint* rows [[buffer(1)]],
+                                const device uint* ctrl [[buffer(2)]], device long* out [[buffer(3)]],
+                                uint tid [[thread_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]],
+                                uint sg [[simdgroup_index_in_threadgroup]], uint nsg [[simdgroups_per_threadgroup]]) {
+  const uint n = ctrl[0];
+  float bv = -INFINITY;
+  uint br = 0xFFFFFFFFu;
+  for (uint i = tid; i < n; i += 1024)
+    if (lk_cert_better(vals[i], rows[i], bv, br)) { bv = vals[i]; br = rows[i]; }
+  for (ushort off = 16; off > 0; off >>= 1) {
+    const float ov = simd_shuffle_down(bv, off);
+    const uint orr = simd_shuffle_down(br, off);
+    if (lane + off < 32 && lk_cert_better(ov, orr, bv, br)) { bv = ov; br = orr; }
+  }
+  threadgroup float sv[32];
+  threadgroup uint sr[32];
+  if (lane == 0) { sv[sg] = bv; sr[sg] = br; }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (sg == 0) {
+    bv = lane < nsg ? sv[lane] : -INFINITY;
+    br = lane < nsg ? sr[lane] : 0xFFFFFFFFu;
+    for (ushort off = 16; off > 0; off >>= 1) {
+      const float ov = simd_shuffle_down(bv, off);
+      const uint orr = simd_shuffle_down(br, off);
+      if (lane + off < 32 && lk_cert_better(ov, orr, bv, br)) { bv = ov; br = orr; }
+    }
+    if (lane == 0) out[0] = br == 0xFFFFFFFFu ? 0 : long(br);
+  }
+}
+
 // ---- QK-norm + RoPE + KV write ----------------------------------------------------------------------------------
 
 struct LkF16oQkrParams {

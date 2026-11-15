@@ -1410,3 +1410,66 @@ Night (phone back, autonomous):
   (not available); user confirmed using the phone at 18:17 -> app suspension; user: assume LokiHost always in
   the foreground. Kokoro GPU sweep re-run (16 / 16) and a soak in one session (39 calls, user-stopped): no stall.
   Closed; plan sections A-C kept for a future untouched-phone stall.
+- 2026-11-14 ~22:00–23:09 phase 3 started (user: research, plan, features one by one per the Implementation
+  Instructions, autonomous, the user asleep): 5 research agents (audio front end, text layer, decode loop, API / CLI /
+  model cache, E2E benchmarking); docs/impl-notes/phase3-plan.md (9 features, decisions marked user / mine, research
+  findings that change the design: the reference's repetition fix, the context prompt needs encode, qwen-asr is not the
+  reference on the Mac, split passes joined with a space, ICB replay dropped from the decode plan). Implemented (each
+  "awaiting user testing"): F1 audio front end (lokinfer_speech: WAV incl. RF64 / S24-in-32, kaiser_best resampler
+  within 1e-7 of f64 torchaudio, log-mel as a DFT GEMM within 3e-5 of f64, quiet split), F2 text layer (byte-level BPE
+  decode / encode / streaming, transcription_only + repetition fix; all ids + fuzz = HF), F3 SpeechToText C++ API +
+  model folders + export.py (every golden clip s2..s1200 + edge: ids / text = reference; s30 e2e 1009 ms = model-only),
+  F5 CLI speech-to-text, F6 load warm-up (first call = warm), F7 model cache (C++ convert from the HF checkpoint =
+  Python export byte for byte in 14 s; NSURLSession download with resume + sha256). F4 deferred after F9 (needs an
+  async runtime run mode); multi-entry executable deferred (<= 56 MB). Running: long-audio WER (one pass vs split),
+  F9 E2E bench vs transformers MPS and mlx-audio.
+- 2026-11-14 23:09 – 2026-11-15 02:06: F8 long-audio WER (one 20 min pass 2.63 % = as accurate as splits), F9 E2E bench
+  (lokinfer ahead of transformers MPS 1.30-1.88x, mlx-audio 1.05-1.52x, transformers CPU 4.0-5.8x; dashboard model
+  "Qwen3-ASR-1.7B speech-to-text"), iPhone C++ suite with the speech code 82 passed, F4 host-side part (no gain;
+  pipelining needs a runtime redesign: deferred), step 6 independent code review (67 min) -> 15 fixes incl. 2 high
+  (context + long audio failed; crafted WAV rate crash), regression tests; speech tests 118 passed.
+
+- 2026-11-15 morning, until 07:34: phase 3 perf audit -> docs/impl-notes/phase3-perf-ideas.md (11 ranked ideas, no speculation
+  per the user; research: 4 online passes). New Qwen-ASR STT E2E correctness test (user's spec): tests/e2e/qwen_asr/ +
+  docs/qwen-asr-e2e-test.md: 50 Kokoro-TTS texts + the user's 5 recordings, Python app path (MPS f16) vs bf16 baseline vs
+  lokinfer Mac GPU vs iPhone GPU; run 2026-11-15 PASS: Mac + iPhone identical to Python on 55 / 55 (bf16 baseline
+  53 / 55), WER vs original 0.57 % for all; reading page waiting for the user. 07:34: full step 1 (all tests, Mac +
+  iPhone in parallel) started.
+- 2026-11-15 07:34-07:53: step 1 "run all tests": Mac all tiers green (unit 82 cases, lit 30, pytest --run-long 3739
+  passed / 45 skipped, 18.7 min); iPhone C++ suite passed; iPhone Python suite stopped at ~07:42 (the user took the
+  phone) -> to run when it is back (/tmp/lokinfer-phone-disabled set).
+- 2026-11-15 07:53-08:32: perf plan (phase3-perf-ideas.md). P1 blobs MAP_SHARED: Mac SpeechToText load 551 -> 214 ms
+  (-61 %), footprint same. P3 closed: no encoder cliff, the audit number was the GPU clock state after a long decode
+  (s30 encoder / prefill 49 / 138 ms back to back, 93 / 230 right after an s111 call). P5 pipelined decode built
+  (argmax_f32_gpu, embedding_dev, decode.gpu graph, Executable::runAsync / wait, SpeechToText ring): same tokens, but
+  back-to-back E2E +5..+15 % (next call's encoder + prefill 1.8x slower), -2..-5 % after 1 s idle -> opt-in
+  (LOKINFER_STT_PIPELINE=1). Default tier after each change green (3607, then 3620 with the new tests).
+- 2026-11-15 10:22-11:03: iPhone back: deploy + C++ suite 82 passed; phone Python suite --run-long: 2458 passed, 1338
+  skipped, 1 failed = the accepted app47m iPhone-CPU SNR case (36.7 dB, same as before). Step 1 complete on both devices.
+- 2026-11-15 11:03-11:08: powermetrics enabled (user: sudoers entry for powermetrics only); GPU clock probe of P5:
+  decode at 1398 MHz in both modes; pipelined -1.1 % in one harness, +3..+15 % in another (next call's encoder /
+  prefill slow, once also in the synchronous loop): history-dependent GPU state, not pinned down; P5 stays opt-in.
+- 2026-11-15 11:20-11:27: P4 explained (GPU power budget, powermetrics). Implementation steps fixed: lokinfer's
+  instructions have 7 steps, no user testing (I had applied english-practice's 10 steps). Step 7 for phase 3: F1-F3,
+  F5-F9 marked complete (phase3-plan.md status table, docs/todo.md checkboxes 13 / 23, README). Dashboard TODO: phase 2
+  archived (perf/todo-phase2-archive.json), phase 3 only, every title shortened to one line, CSS keeps every item inside
+  the column (ellipsis).
+- 2026-11-15 11:27-11:31: P9 deleted (user). P11 study (user OK): 697 decode hidden states, certified screening of the
+  LM head: 6-bit row bound keeps <= 24 rows, winner always kept, 0.39x bytes, est. E2E -6-7 %; memory +~250 MB (my first
+  estimate +95-120 MB was wrong): build waits on the user's go.
+- 2026-11-15 11:31-12:00: P11 built (user: build it, Mac + iPhone): certified LM-head kernel + cert tables (Python =
+  C++ byte for byte) + decode.gpu now default for every GPU decode step. Same tokens everywhere (kernel tests, golden,
+  STT E2E 55/55 on both devices). iPhone head 5.90 -> 2.63 ms per step (~-10 % decode); Mac neutral under sustained
+  load (ALU-bound unpack at the decode clock) -> P11b (8-bit screen) added.
+- 2026-11-15 12:07-12:15: P2 load breakdown (stage timers LOKINFER_STT_LOAD_TIMES=1): warm 223 ms, first load after a
+  build 1.38 s (shader compile); P10 partly already in (prune_last, no CPU work during decode). Regression after P11:
+  unit + lit + default tier 3628 passed.
+- 2026-11-15 12:15-12:26: P11b 8-bit screen tried (no gain vs dense; code removed); Metal binary archive analysed and
+  closed (system shader cache already warm after the first load; only a prebuilt per-GPU archive would save ~1 s once
+  per app update).
+- 2026-11-15 12:26-12:34: P4 closed (no exact cheap fix); remote server GREEDY_TOK (token-in / token-out decode loop on
+  the device, depth 0 / 1); iPhone in-model: P11 -10.3..-11.6 % per decode step, P5 queue-ahead only -0.2..-0.7 % more
+  (stays opt-in); Mac serve: decode graph 10.6-10.8 vs old server loop 11.7-12.1 ms per step.
+- 2026-11-15 12:35-12:43: P6 iPhone bound (LokiHost launched with LOKINFER_DEBUG_SKIP_KERNELS via DEVICECTL_CHILD_):
+  combine skipped = -0.4..-1.5 % per step -> closed; P7 / P10 parked; perf plan closed (outcome in phase3-perf-ideas.md).
+  LokiHost redeployed normally afterwards.

@@ -13,51 +13,29 @@ Read the document / instructions etc to understand the goal, incentives, etc. al
 Write an implementation plan explaining step by step how the new feature must be implemented.
 As you write the plan, you may realize some doc are incomplete, what is asked is incomplete, vague, incoherent, or maybe hard to understand, or also doesn’t match 100% some part of the source code / other docs you’re reading.
 Any doubts / questions, try as much as possible to answer yourself, think things through, compromise, understand what is the goal / incentive of what you're doing, this is most important.
-I prefer if you can be autonomous 
-One I answered, kept thinking and writing the plan. 
-This is an iterative process, keep asking me more and more questions, refining your plan, until you finally have a fully concrete ready to execute plan.
-Don’t hesitate to  ask questions, go deep, don’t miss anything.
+I prefer if you can be autonomous, take this decisions yourself (especially if I asked you to be autonomous).
+Only ask me if you're blocked / can't do anything else / the changes would be way too much from the original design.
+One I answered, kept thinking and writing the plan.
 Btw, the plan must be consequent, lots of detail, explaining how it works, the implementation details file by file, step by step etc.
 
-If the feature touch a main app (eg Youtube Shadow, or Flashcards), you’ll also have to edit the corresponding doc, or create a new doc if there isn’t one.
-Also, for the sub apps in Speaking Tools, everything goes in sections of the Speaking Tools doc instead.
+If the feature touch a specific feature / system, you’ll also have to edit the corresponding doc, or create a new doc if there isn’t one.
 
 Also, write a main “todo list” of principal items that you’ll check off and show me during the implementation. 
+the todo list is part of TODO.md, but also the todo that is shown in the dashboard main page (keep both in sync).
 
 3)
-Once the implementation plan is written, take your time to verify it fully, look at the existing source code and docs to make sure it all matches. Refine the plan if necessary. Also ask me more questions if not everything is resolved, keep iterating (always ask with the integrated question tool)
+Once the implementation plan is written, take your time to verify it fully, look at the existing source code and docs to make sure it all matches. Refine the plan if necessary.
 
 4)
-Once the implementation plan is ready, show it to me, I’ll review it and accept it or not. If not, I’ll give you instructions and you’ll fix it going back to step 2).
-
-5)
 Fully do the implementation and tests, following your plan, and checking of items from the todolist.
 
 
-6)
+5)
 Once you’re done coding, I’ll want you to reread all the code you written and the plan, take your time, go deep, make sure it’s all looks correct, fix all the issues you find.
 
+6)
+Finally run all the new tests as well as old tests that could have been impacted.
+Look at the hierarchy of testing somewhere in other docs to make sure you don't spend too much time on testing either.
+
 7)
-Once you’re sure it’s correct, I’ll need to manually test it, I’ll probably ask for more tweaks bug fixes and all as I experiment with the app.
-Enable default logging (app logging and audio / record logging if needed).
-You'll be help to help with debugging / check results thanks to that.
-
-8)
-The feature is really marked as complete only when I’m satisfied with my testing.
-
-9)
-Conclude with a last sweep updating the necessary doc files . 
-Disable default logging (app logging and audio / record logging if needed).
-
-10)
-In the end, run `git status`, and list all files added / edited etc. If the user did `git add . && git commit --amend`, would there be any source code file / small static file missing in the git ? or any other file that shouldn't be added will be added ?
-If that's the case, modify the gitignore files until `git status` shows the correct list of files.
-Also, for some files, it might not be obvious if they should added to git or not, in that case, ask the user.
-Also, look at `backup-restore.md` doc, maybe some other things need to be exported too. maybe the export scripts need to be modified ? If necessary also asks the user for direction there too.
-Once all this is done, suggest the user to add / commit (to do git add . + git commit --amend) and then export (the relevant command depending on what changed) (small message). By suggest I mean print the command to add, and the right command to export.
-Even if the steps taken only changed some files, always suggest to git add all (and make sure gitignore behave correctly on all).
-
-Generic instructions:
-- Long-running jobs (benchmarks, test sweeps, deploys, background agents): estimate the total time before launching and shrink anything over ~20-30 min; while it runs, check it at least every 5 minutes and make sure nothing is blocked (locks, stuck processes, device, memory); never sit idle waiting, keep working on something else meanwhile.
-- Don’t modify any design-idea files, including this one. These are my files and my files alone.
-- Don’t modify the global TODO.md file either, this is my file and my file alone. I’ll check off / add more items myself.
+Conclude with a last sweep updating the necessary doc files, ticking the last todo and marking this feature as complete.

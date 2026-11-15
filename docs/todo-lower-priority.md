@@ -48,3 +48,23 @@ matters", "dont worry about mac CPU"). Items move here from docs/todo.md when de
   delegate's partitioning, KleidiAI SME2 conv / igemm kernels, Arm's posts on SME2 convs, ncnn / MNN ARM conv tricks
   (winograd F(6,3), packing), issues on small-batch conv latency.
 - **Done when:** each listed row ours (or within the dashboard's 5-10 % band for these breadth models, docs/todo.md goals).
+
+## L3. Exact NFC for the tokenizer encode (non-English context prompts)
+
+- **Issue:** `src/speech/tokenizer_encode.cpp` normalizes text with CoreFoundation's NFC when it has code points
+  >= U+0300 (anything below is returned as is, which covers English). HF `tokenizers` 0.23.3 (the reference) uses the
+  `unicode-normalization-alignments` crate with **Unicode 9.0** tables; CFStringNormalize follows newer Unicode and has
+  bugs (research 2026-11-14 on 2.8 M strings: HF differs from current Unicode in ~36.8 k cases, all with characters
+  added after 9.0, none below U+0590; CF drops a combining mark in some cases, mangles some supplementary code points,
+  misses a Kannada composition). Encode only serves the optional `context` (hotwords) prompt.
+- **Why parked:** phase 3 v1 is English only (user, 2026-11-06); English never reaches the CF path. Decided by me
+  (autonomous run, 2026-11-14 night).
+- **What needs to change:** own NFC (canonical decomposition, combining-class reordering, composition with the
+  exclusions) with tables generated from the Unicode 9.0 data files (UnicodeData.txt, CompositionExclusions.txt,
+  DerivedNormalizationProps.txt from unicode.org/Public/9.0.0/ucd/) by a script like tools/gen_unicode_tables.py, the
+  Unicode version as a parameter (HF tokenizers 1.0, at rc.4, moves to Unicode 16).
+- **How to measure:** tests/python/test_speech_tokenizer.py's encode fuzz with a hostile alphabet (combining marks,
+  Hangul jamo, Indic scripts, characters added after Unicode 9.0) against the venv's HF tokenizer; zero mismatches.
+- **Search online first:** the unicode-normalization-alignments crate source, Rust unicode-normalization's
+  generator (scripts/unicode.py), utf8proc's NFC implementation, the 2.8 M-string corpus method of the research notes.
+- **Done when:** the hostile-alphabet fuzz matches HF exactly.

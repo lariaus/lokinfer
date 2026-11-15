@@ -95,6 +95,11 @@ enum class MsgType : uint16_t {
                         // tensor, i64 first token, i64 start pos, u32 max_new, u32 audio width D, u32 n_eos + i64 eos[n]
                         // -> u32 n + i64 tokens[n] (the first token included), f64 loop ns (every step's run + the
                         // CPU argmax of its f32[1, V] logits, back to back, as the llama.cpp / MLX harnesses time it)
+  GreedyTok = 23,       // feature "greedy_tok": the same loop with a token-in / token-out decode graph (ids i64[1], pos
+                        // i64[1], kv -> i64[1], e.g. Qwen3-ASR decode.gpu; phase 3 P5 / P11): u32 model id, u32 kv
+                        // device tensor, i64 first token, i64 start pos, u32 max_new, u32 depth (0: each step waited
+                        // for; 1: one step queued before the previous token is read), u32 n_eos + i64 eos[n]
+                        // -> u32 n + i64 tokens[n], f64 loop ns (to the last token read)
 };
 
 constexpr uint32_t kMagic = 0x494B4F4C;  // "LOKI"

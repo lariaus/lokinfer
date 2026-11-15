@@ -561,6 +561,18 @@ void GpuContext::waitInflight() {
   inflight_.clear();
 }
 
+void GpuContext::waitUpTo(uint64_t value) {
+  std::lock_guard<std::recursive_mutex> lock(mu_);
+  while (!inflight_.empty() && inflight_.front().value <= value) waitOldest();
+  if (inflight_.empty() && !cmdOpen_) {
+    checkSentinels();
+    if (segmentPool_) {
+      static_cast<NS::AutoreleasePool*>(segmentPool_)->release();
+      segmentPool_ = nullptr;
+    }
+  }
+}
+
 void GpuContext::commitAndWait() {
   std::lock_guard<std::recursive_mutex> lock(mu_);
   if (!cmdOpen_) {

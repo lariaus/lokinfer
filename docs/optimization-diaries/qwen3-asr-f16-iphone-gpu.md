@@ -203,3 +203,16 @@ The phone is a scarce resource (user's): only when granted; /tmp/lokinfer-phone-
   dynamic dim. Positions from the ids tensor fixed it (1-layer check unchanged); KV cap 5120, one MLState per case.
 - Result: prefill 2 / 30 / 111 / 300 s 58.6 / 180.1 / 567.2 / 1680.6 ms, decode 2 / 300 s 46.4 / 103.0 ms (ours 34.7 / 141.5
   / 474.5 / 1494.8, 31.7 / 36.8).
+
+## 2026-11-15 · P11 certified LM head (6-bit screen + exact rescore) · kept, default
+- phase3-perf-ideas.md P11 (study: 6-bit screen keeps <= 24 of 151,936 rows on 697 real decode states, the winner
+  always kept). Device-timed (run2, warm-up 20, 60 iters, 3 rounds + sustained 150-iteration blocks): dense head +
+  GPU argmax 5.83-5.94 ms, certified 2.63-2.64 ms, the same token; thermal nominal. STT E2E (iPhone backend switched to
+  the shipped decode.gpu graph): 55 / 55 identical to Python.
+
+## 2026-11-15 · P5 / P11 in the real model on the phone (new on-device loop GREEDY_TOK) · P11 -11 %, P5 +0.5 %
+- LokiHost's remote server got GREEDY_TOK (the decode loop of a token-in / token-out graph on the device; depth 0 =
+  each step waited for, 1 = one step queued ahead). ms per decode step, old loop (generate graph + logits + CPU argmax,
+  GREEDY) / decode graph (certified head) depth 0 / depth 1: s5 32.42 / 29.08 / 28.89, s30 33.40 / 29.54 / 29.44,
+  s111 34.74 / 30.85 / 30.64. Tokens identical. P11 = -10.3..-11.6 % per step in-model; queuing ahead (P5) only
+  -0.2..-0.7 % more (the step gap is already mostly hidden by early commit): P5 stays opt-in.

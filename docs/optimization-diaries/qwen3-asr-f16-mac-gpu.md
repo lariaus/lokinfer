@@ -166,3 +166,79 @@ runtime-gpu.md.
   1528.75 ms; decode 2 / 300 / 1200 s 9.84 / 11.62 / 16.42 ms; e2e 5 / 30 / 111 / 300 s / 30 min 254.1 / 1006.5 / 5929 /
   15247 / 114412 ms. e2e 1200 s 96.2 s (prior 91.3 s) not golden at token 763 of 3969: known since 2026-11-05 (kn too),
   not a regression; s300's token-48 near-tie as documented.
+
+## 2026-11-15 · P3 / P4 (phase3-perf-ideas.md): the "encoder cliff" is the GPU clock, not a kernel · P3 closed, P4 sized
+- Audit claim: encoder 30 s 49.5 ms -> 60 s 164.8 ms (3.3x for 2x the audio). SpeechToText per-stage timings, warm,
+  interleaved s5 / s30 / s60 / s111 (median of 5): encoder 24.8 / 72.8 / 163.6 / 302.8 ms, prefill 63.8 / 206.3 /
+  384.5 / 618.1 ms: ~linear from 30 s up (windowed attention, 104 rows), no cliff; but every stage ~1.5x the isolated
+  graph numbers.
+- Isolated encoder graph (Python, s30): 51.4 ms back to back, 51.6-53.3 ms after 2-500 ms of host sleep, 51.9 after
+  80 short decode steps: not idle, not executable switching.
+- SpeechToText s30 by what came before it (median of 5): back to back after an s30 call: encoder 49.0 / prefill 138.5
+  / 10.17 ms per step / total 998.7; after a 3 s rest: 64.9 / 138.1 / 10.35 / 1029.8; right after an s111 call (~5 s of
+  bandwidth-bound decode): **93.1 / 230.4** / 10.30 / 1146.3; s111 then 3 s rest: 63.5 / 138.7 / 10.44 / 1034.6.
+- Reading (DVFS, consistent with the Asahi power tables: utilization-driven clock, research notes): a long decode
+  leaves the GPU at a low clock for a while, so the next compute-bound work (encoder, prefill) runs up to 1.7x slower;
+  after an idle second the first ~tens of ms are slow (encoder +15 ms). Decode itself (bandwidth-bound) barely moves.
+- Consequences: (1) P3 closed: no kernel cliff. (2) The app's real pattern (user speaks = GPU idle, then transcribe)
+  pays the idle ramp: ~15 ms at 30 s (1.5 %), ~11 ms of ~300 ms at 5 s (3-4 %): P4 (c) bounded pre-warm on an explicit
+  prepare() is worth ~that, needs an API addition. (3) Multi-pass (split) audio pays the post-decode slow state on
+  every later pass's encoder + prefill: ~+90 ms per pass at 30 s-scale passes. (4) Benchmarks: bench_e2e's timed
+  repeats of long cases run each call right after the previous call's long decode, so their encoder + prefill are
+  inflated vs real use; every engine shares that, but keep it in mind when reading stage splits.
+
+## 2026-11-15 · P5 pipelined greedy decode (token stays on the GPU, one step queued ahead) · built, kept OPT-IN
+- Research: the round-1 / round-2 decode notes (MLX async_eval + MAX_ACTIVE_TASKS = 10, Metal 4 commit:count:,
+  transcribe.cpp / llama.cpp / WebGPU studies: nobody pipelines LLM-ASR decode; Core AI's pipelined loop gave 20-25 %
+  on its own slower loop). phase3-perf-ideas.md P5.
+- Built: argmax_f32_gpu (torch's rule: NaN max, first index on ties; one 1024-thread threadgroup), embedding_dev_f16_gpu
+  (ids read by the GPU only), build_generate(token_io=True) = the decode-step graph (144 GPU kernels, no CPU work, no
+  sync; exported as "decode.gpu", same weight blobs), Executable::runAsync / wait (commit without the final wait;
+  GPU-memory inputs / outputs only), SpeechToText ring of 4 token + 4 position slots, one step queued ahead, no
+  queue-ahead after a sentence-final token (EOS usually follows; a queued step can't be cancelled), a still-running
+  step waited for at the next call / destruction. Tokens identical to the synchronous loop on every clip tried
+  (test_pipelined_decode_same_tokens; A/B s2..s60).
+- A/B (Mac M2 Max, one process per variant, warm, median of 7):
+  - back to back (bench_e2e's pattern): s2 -0.8 %, s5 +13.3 %, s10 +11.2 %, s30 +6.4 %, s60 +5.0 % (worse). Decode
+    per step -1..-3 % (s30 10.26 -> 10.18; early commit off in the pipelined call 10.02), but the NEXT call's encoder
+    + prefill run ~1.8x slower (s30 49.1 / 138.3 -> 93.3 / 255.2 ms): the same slow GPU state as after a 111 s
+    synchronous decode (P3 entry), reached here after 0.8 s of decode without host gaps.
+  - 1 s idle before each call (the app's pattern): s5 267.7 -> 254.6 ms (-4.9 %), s30 1014.1 -> 996.2 (-1.8 %);
+    0.2 s idle: s5 -1 %, s30 +3.7 % (the slow state outlasts 0.2 s).
+  - variants: early commit off / 4 in-flight slots: decode -0.2..-2 %, the next-call slowdown unchanged; a host gap
+    every 2 / 4 / 8 steps does not prevent it either.
+- Decision (mine, best E2E): the pipelined loop is OPT-IN (LOKINFER_STT_PIPELINE=1; off: the decode graph is not even
+  loaded). The decode gain on the Mac is small (the 0.4-0.7 ms per-step idle was already mostly hidden by early
+  commit) and gaps in the decode keep the GPU in a faster state for the next compute-bound work. Retry: on the iPhone
+  (2.4-3.4 ms idle per step, 7-10 %) when the phone is back; after P4 explains the clock behavior (powermetrics GPU
+  frequency / residency per phase needs sudo).
+- Lesson: a pipeline that removes GPU idle can lower the GPU clock for what follows; measure the whole call and the
+  next one, not only the per-step time.
+- Follow-up 2026-11-15 11:03-11:08 (Mac cool, thermal pressure nominal; powermetrics now usable without a password:
+  /etc/sudoers.d/powermetrics, user): GPU clock probe (powermetrics gpu_power every 50 ms, s30 back to back x 6):
+  decode runs at the maximum 1398 MHz, 100 % busy, in both modes; that run: sync 985-993 ms (encoder 48 / prefill
+  137), pipelined 974-985 ms (48 / 137): -1.1 %, no slow next call. But the same A/B in other harness orders
+  (pipe_ab s2..s60, 2 rounds) again gave pipelined +3..+15 % with the next call's encoder / prefill slow, and in one run
+  the synchronous loop showed the slow state too (s30 encoder 65.6 / prefill 210). So the slow state is not caused by
+  pipelining alone; it depends on the recent GPU history in a way not pinned down yet (powermetrics' timestamps are
+  1 s granular: per-stage attribution needs sample-index alignment or os_signposts, P10 tools). P5 stays opt-in; the
+  clock behavior is P4's open question.
+- Explained 2026-11-15 11:20 (powermetrics gpu_power every 25 ms, samples aligned by cumulative elapsed time):
+  s30 normal: encoder 48 ms / prefill 137 / decode 798 at 1398 MHz. Right after an s111 call (decode 4.3 s at ~1347
+  MHz): s30 encoder 68 ms @ 1113 MHz, prefill 205 @ 1340, decode 799 @ 1204; the next s30: 60 @ 1036, 211 @ 1183,
+  807 @ 1157; after 1 s idle: 55 / 137 at 1398 MHz, decode 797 @ 1041 MHz. = the GPU power budget: a few seconds of
+  sustained load step the clock down for several seconds; compute-bound stages slow with it, decode (memory-bound)
+  does not. The pipelined decode (no idle) spends the budget sooner -> its back-to-back regressions. Retry ideas:
+  P12 (less decode power), a pre-warm only after idle.
+
+## 2026-11-15 · P11 certified LM head on the Mac · built, neutral (kept: the iPhone gains)
+- First screen kernel: 2.15 ms vs dense 1.83 (12 scalar code loads + 64 x loads per row per lane). Rewrite (x group in
+  registers, 3 x 16-byte code loads, 8 rows per simdgroup): 1.25 vs 1.82 fresh, but 1.81 vs 1.79 after 6 s of
+  sustained calls: the bit unpack is ALU-bound and the decode's GPU clock is lower (P4), the dense head is memory-bound.
+  In-model interleaved A/B (both engines in one process, alternating calls): E2E -3.0 / +1.9 / -0.5 / +2.5 / -0.9 % at
+  2 / 5 / 10 / 30 / 60 s, per step -2.1..+1.8 %: neutral. Lesson: compare kernels under the sustained decode clock,
+  not only fresh. Retry: an 8-bit screen (P11b).
+- 2026-11-15 P11b (8-bit char4 screen, codes 311 MB): microbench head + argmax, dense / 6-bit / 8-bit: fresh 1.83 /
+  1.24 / 1.68 ms, after 6 s of sustained load 1.74 / 1.33 / 1.78 ms. 8-bit no better than dense (33 % more bytes than
+  6-bit, the int8 -> float conversions cost about what the 6-bit unpack does): dropped, code removed. Note the 6-bit
+  screen won under sustained load in this run (earlier run: neutral): the clock state varies between runs.

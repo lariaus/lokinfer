@@ -34,7 +34,20 @@
      "e2e 1200s",
      "e2e 30min"
     ],
-    "description": "speech -> text, f16 on every device (lokinfer and every baseline; f32 only inside norms, softmax, RoPE tables and accumulators). Real read speech (LibriSpeech test-clean, clips of ~2 s to 20 min). enc = audio encoder (mel features -> audio embeddings); prefill = the whole prompt (18 + 13 tokens per second of audio) through the LM, chunks of <= 2048; decode = one token at the clip's final context (prompt + its transcript); e2e = encoder + prefill + the full greedy transcription (model time only). 1200s (one 20 min pass) and 30min (two caller-split passes) are Mac only. Phase 1: measured, not yet optimized (docs/models/qwen3-asr.md)."
+    "description": "speech -> text, f16 on every device (lokinfer and every baseline; f32 only inside norms, softmax, RoPE tables and accumulators). Real read speech (LibriSpeech test-clean, clips of ~2 s to 20 min; the CPUs stop at 5 min clips: the 1200 s / 30 min cases are GPU-only). enc = audio encoder (mel features -> audio embeddings); prefill = the whole prompt (18 + 13 tokens per second of audio) through the LM, chunks of <= 2048; decode = one token at the clip's final context (prompt + its transcript); e2e = encoder + prefill + the full greedy transcription (model time only). 1200s (one 20 min pass) and 30min (two caller-split passes) are Mac only. Phase 1: measured, not yet optimized (docs/models/qwen3-asr.md)."
+   },
+   "Qwen3-ASR-1.7B speech-to-text": {
+    "cases": [
+     "2s",
+     "5s",
+     "10s",
+     "30s",
+     "60s",
+     "111s",
+     "300s",
+     "1200s"
+    ],
+    "description": "end to end, warm (phase 3, docs/speech-to-text.md): float32 16 kHz PCM in memory -> text in a process with the model loaded: features + encoder + prefill + greedy decode + detokenize + transcription_only (English, max_new_tokens = 128 + 8 s, one pass up to 20 min), f16. lokinfer = SpeechToText (C++); transformers MPS = the reference path (processor + generate + decode); mlx-audio = its own pipeline (Python). Clips: the Qwen3-ASR LibriSpeech clips (bench/speech/bench_e2e.py)"
    },
    "Kokoro-82M": {
     "cases": [
@@ -64,42 +77,6 @@
      "B=1024"
     ],
     "description": "784-256-10 MLP forward, batch B"
-   },
-   "ResNet-18": {
-    "cases": [
-     "N=1 224x224",
-     "N=8 224x224"
-    ],
-    "description": "torchvision resnet18 IMAGENET1K_V1, f32: normalized image [N,3,224,224] -> logits [N,1000]"
-   },
-   "MobileNetV2": {
-    "cases": [
-     "N=1 224x224",
-     "N=8 224x224"
-    ],
-    "description": "torchvision mobilenet_v2 IMAGENET1K_V2, f32: normalized image [N,3,224,224] -> logits [N,1000]"
-   },
-   "DCGAN G": {
-    "cases": [
-     "N=1",
-     "N=64"
-    ],
-    "description": "DCGAN 64x64 generator (HF hussamalafandi/DCGAN_CelebA), f32: z [N,100,1,1] -> image [N,3,64,64]"
-   },
-   "DCGAN D": {
-    "cases": [
-     "N=1",
-     "N=64"
-    ],
-    "description": "DCGAN 64x64 discriminator (HF hussamalafandi/DCGAN_CelebA), f32: image [N,3,64,64] -> prob [N]"
-   },
-   "GPT-2 124M": {
-    "cases": [
-     "prefill T=128",
-     "prefill T=512",
-     "decode P=512"
-    ],
-    "description": "HF openai-community/gpt2 f32 (sdpa): prefill = one forward over T ids -> last-position logits; decode = 1 token with a 512-token KV cache -> logits"
    }
   },
   "devices": [
@@ -14909,6 +14886,516 @@
     ]
    },
    "notes": "lokinfer via the remote executor; median of 931 runs after ~1 s warm-up; thermal at start nominal, at end nominal; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "10s",
+   "impl": "lokinfer",
+   "value": 298.6672,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:19:12",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 7 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 296.5 ms; measured 2026-11-14T23:19:12"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "111s",
+   "impl": "lokinfer",
+   "value": 5640.8917,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:20:32",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 5 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 5498.2 ms; measured 2026-11-14T23:20:32"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "1200s",
+   "impl": "lokinfer",
+   "value": 84634.5548,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:24:03",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 1 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 84634.6 ms; measured 2026-11-14T23:24:03"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "2s",
+   "impl": "lokinfer",
+   "value": 118.5141,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:18:51",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 7 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 116.1 ms; measured 2026-11-14T23:18:51"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "30s",
+   "impl": "lokinfer",
+   "value": 1130.7151,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:19:28",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 7 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 1012.9 ms; measured 2026-11-14T23:19:28"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "300s",
+   "impl": "lokinfer",
+   "value": 14436.931,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:21:08",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 1 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 14436.9 ms; measured 2026-11-14T23:21:08"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "5s",
+   "impl": "lokinfer",
+   "value": 258.0107,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:19:01",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 7 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 255.8 ms; measured 2026-11-14T23:19:01"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "60s",
+   "impl": "lokinfer",
+   "value": 2277.4793,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:19:50",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 5 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 2185.0 ms; measured 2026-11-14T23:19:50"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "10s",
+   "impl": "mlx-audio",
+   "value": 395.6385,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:33:26",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 7 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 390.4 ms; measured 2026-11-14T23:33:26"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "111s",
+   "impl": "mlx-audio",
+   "value": 5935.1349,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:34:49",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 5 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 5738.8 ms; measured 2026-11-14T23:34:49"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "1200s",
+   "impl": "mlx-audio",
+   "value": 94359.6445,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:38:43",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 1 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 94359.6 ms; measured 2026-11-14T23:38:43"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "2s",
+   "impl": "mlx-audio",
+   "value": 180.9276,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:33:04",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 7 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 177.4 ms; measured 2026-11-14T23:33:04"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "30s",
+   "impl": "mlx-audio",
+   "value": 1198.6252,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:33:43",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 7 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 1197.6 ms; measured 2026-11-14T23:33:43"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "300s",
+   "impl": "mlx-audio",
+   "value": 15254.9197,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:35:28",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 1 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 15254.9 ms; measured 2026-11-14T23:35:28"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "5s",
+   "impl": "mlx-audio",
+   "value": 339.447,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:33:14",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 7 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 336.5 ms; measured 2026-11-14T23:33:14"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "60s",
+   "impl": "mlx-audio",
+   "value": 2431.7686,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:34:06",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 5 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 2420.5 ms; measured 2026-11-14T23:34:06"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "10s",
+   "impl": "transformers MPS",
+   "value": 474.6059,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:24:44",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 7 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 474.1 ms; measured 2026-11-14T23:24:44"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "111s",
+   "impl": "transformers MPS",
+   "value": 7631.7176,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:26:24",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 5 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 7482.8 ms; measured 2026-11-14T23:26:24"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "1200s",
+   "impl": "transformers MPS",
+   "value": 146622.5861,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:32:14",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 1 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 146622.6 ms; measured 2026-11-14T23:32:14"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "2s",
+   "impl": "transformers MPS",
+   "value": 222.6165,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:24:21",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 7 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 221.5 ms; measured 2026-11-14T23:24:21"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "30s",
+   "impl": "transformers MPS",
+   "value": 1473.3877,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:25:04",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 7 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 1472.2 ms; measured 2026-11-14T23:25:04"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "300s",
+   "impl": "transformers MPS",
+   "value": 20635.3153,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:27:13",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 1 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 20635.3 ms; measured 2026-11-14T23:27:13"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "5s",
+   "impl": "transformers MPS",
+   "value": 416.325,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:24:32",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 7 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 413.3 ms; measured 2026-11-14T23:24:32"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac GPU",
+   "case": "60s",
+   "impl": "transformers MPS",
+   "value": 3015.8455,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:25:30",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.46
+   },
+   "notes": "bench/speech/bench_e2e.py: warm, median of 5 calls after 2 warm-ups + 1 per case, 8 s idle per case; min 3012.6 ms; measured 2026-11-14T23:25:30"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac CPU",
+   "case": "2s",
+   "impl": "lokinfer",
+   "value": 413.1957,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:45:48",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 5.41
+   },
+   "notes": "bench/speech/bench_e2e.py (CPU, f16): warm, median of 7 calls; min 412.1 ms; measured 2026-11-14T23:45:48"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac CPU",
+   "case": "5s",
+   "impl": "lokinfer",
+   "value": 830.6832,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:46:02",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 5.41
+   },
+   "notes": "bench/speech/bench_e2e.py (CPU, f16): warm, median of 7 calls; min 828.5 ms; measured 2026-11-14T23:46:02"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac CPU",
+   "case": "10s",
+   "impl": "lokinfer",
+   "value": 966.8534,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:46:18",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 5.41
+   },
+   "notes": "bench/speech/bench_e2e.py (CPU, f16): warm, median of 7 calls; min 960.0 ms; measured 2026-11-14T23:46:18"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac CPU",
+   "case": "2s",
+   "impl": "transformers CPU",
+   "value": 2205.6489,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:43:54",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 5.41
+   },
+   "notes": "bench/speech/bench_e2e.py (CPU, f16): warm, median of 7 calls; min 2203.2 ms; measured 2026-11-14T23:43:54"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac CPU",
+   "case": "5s",
+   "impl": "transformers CPU",
+   "value": 3318.0255,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:44:28",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 5.41
+   },
+   "notes": "bench/speech/bench_e2e.py (CPU, f16): warm, median of 7 calls; min 3296.4 ms; measured 2026-11-14T23:44:28"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B speech-to-text",
+   "device": "Mac CPU",
+   "case": "10s",
+   "impl": "transformers CPU",
+   "value": 5605.7927,
+   "unit": "ms",
+   "measured_at": "2026-11-14T23:45:21",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 5.41
+   },
+   "notes": "bench/speech/bench_e2e.py (CPU, f16): warm, median of 7 calls; min 5491.2 ms; measured 2026-11-14T23:45:21"
   }
  ]
 }

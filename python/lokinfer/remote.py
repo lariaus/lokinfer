@@ -39,6 +39,7 @@ PIN_MODEL = 19  # optional: feature "pin_model"
 ENTRY = 20  # optional: feature "entries"
 CB_TIMES = 21  # optional: feature "cb_times"
 GREEDY = 22  # optional: feature "greedy"
+GREEDY_TOK = 23  # optional: feature "greedy_tok"
 PROFILE, TAKE_PROFILE, GPU_INSPECT = 7, 8, 9  # optional: advertised in HELLO's "features"
 MEMORY, RUN2 = 10, 11
 ALLOC_TENSOR, WRITE_TENSOR, READ_TENSOR, FREE_TENSOR = 12, 13, 14, 15  # feature "device_tensors"
@@ -363,6 +364,21 @@ class RemoteDevice:
         payload = struct.pack("<IIqqIII", model_id, kv.handle, int(first_token), int(pos), int(max_new), int(width),
                               len(eos)) + b"".join(struct.pack("<q", int(e)) for e in eos)
         body = self._call(GREEDY, payload)
+        (n,) = struct.unpack_from("<I", body, 0)
+        toks = list(struct.unpack_from(f"<{n}q", body, 4))
+        (ns,) = struct.unpack_from("<d", body, 4 + 8 * n)
+        return toks, ns * 1e-6
+
+    def greedy_tok(self, model_id: int, kv: "DeviceTensor", first_token: int, pos: int, max_new: int, depth: int = 0,
+                   eos=()) -> tuple[list[int], float]:
+        """The device-side decode loop of a token-in / token-out graph (ids i64[1], pos i64[1], kv -> i64[1]; feature
+        "greedy_tok"): depth 0 waits for every step, depth 1 queues one step before reading the previous token.
+        Returns (tokens incl. the first, loop ms to the last token read)."""
+        if not self.supports("greedy_tok"):
+            raise RemoteError("this executor has no 'greedy_tok' feature (update the device's server)")
+        payload = struct.pack("<IIqqIII", model_id, kv.handle, int(first_token), int(pos), int(max_new), int(depth),
+                              len(eos)) + b"".join(struct.pack("<q", int(e)) for e in eos)
+        body = self._call(GREEDY_TOK, payload)
         (n,) = struct.unpack_from("<I", body, 0)
         toks = list(struct.unpack_from(f"<{n}q", body, 4))
         (ns,) = struct.unpack_from("<d", body, 4 + 8 * n)

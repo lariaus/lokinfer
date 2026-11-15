@@ -215,6 +215,37 @@ def silu_mul_f16_gpu(g, u):
 # --- gathers ------------------------------------------------------------------------------------------------------
 
 
+@kernel_op("embedding_dev_f16_gpu")
+def embedding_dev_f16_gpu(ids, table):
+    """table[ids] like embedding_f16_gpu, for ids the GPU writes (a decode step's argmax): never read on the CPU, an id
+    outside [0, V) gives a zero row (phase 3 P5, pipelined decode)."""
+    check(isinstance(ids.type, TensorType) and ids.dtype is i64 and ids.rank == 1, "ids must be i64[T]")
+    _f16(table, rank=2)
+    return TensorType(f16, [ids.shape[0], table.shape[1]])
+
+
+@kernel_op("lm_head_argmax_cert_opt_f16_gpu")
+def lm_head_argmax_cert_opt_f16_gpu(x, table, codes, scales, norms):
+    """argmax of x[T-1] @ table^T (torch's rule: NaN max, ties -> first row) -> i64[1], equal to lm_head_last_opt +
+    argmax_f32 bit for bit, through a certified 6-bit screen (phase 3 P11): codes i32[V, D*3/16] (bit patterns) (64 six-bit codes per
+    12 words), scales f16[V, D/64], norms f32[V, 2] (row norm, quantization-error norm; models/qwen3_asr fold_cert)."""
+    _f16(x, table, rank=2)
+    V, D = table.shape
+    check(as_dim(x.shape[1]) == as_dim(D), "x f16[T, D] and table f16[V, D] must share D")
+    check(isinstance(codes.type, TensorType) and codes.dtype is i32 and codes.rank == 2, "codes must be i32[V, D*3/16]")
+    check(isinstance(scales.type, TensorType) and scales.dtype is f16 and scales.rank == 2, "scales must be f16[V, D/64]")
+    check(isinstance(norms.type, TensorType) and norms.dtype is f32 and norms.rank == 2, "norms must be f32[V, 2]")
+    return TensorType(i64, [1])
+
+
+@kernel_op("argmax_f32_gpu")
+def argmax_f32_gpu(x):
+    """torch.argmax of x f32[1, N] -> i64[1] (NaN is the maximum; ties: the first index), on the GPU."""
+    check(isinstance(x.type, TensorType) and x.dtype is f32 and x.rank == 2 and as_dim(x.shape[0]) == as_dim(1),
+          "x must be f32[1, N]")
+    return TensorType(i64, [1])
+
+
 @kernel_op("embedding_f16_gpu")
 def embedding_f16_gpu(ids, table):
     """table[ids] for ids i64[T], table f16[V, D] -> f16[T, D]; an id outside [0, V) is a run-time error."""

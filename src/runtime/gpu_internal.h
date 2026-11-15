@@ -132,6 +132,12 @@ class GpuContext {
   // segment is in flight: the next segment's first dispatch (or commitAndWait) waits for it, then releases
   // its deferred buffers / objects.
   void commitAsync();
+  // The event value the last committed segment signals: a ticket for waitUpTo (Executable::runAsync).
+  uint64_t lastCommitted() const { return eventValue_; }
+  // Waits until every segment committed up to `value` completed and releases what they held; later segments stay in
+  // flight. When nothing is left in flight, also checks the commit sentinels and drains the segment pool (as
+  // commitAndWait does when the GPU goes idle).
+  void waitUpTo(uint64_t value);
   // Estimated GPU work (FLOPs) a kernel just encoded. With a work budget (iOS), the open command buffer is committed
   // once the work encoded into it passes the budget: iOS aborts a command buffer that runs too long ("GPU timeout",
   // MTL4CommandQueueErrorDomain 1), e.g. a 1473-row Qwen3-ASR prefill, ~0.6 s of GPU work per buffer when only the

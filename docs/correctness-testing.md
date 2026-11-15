@@ -139,6 +139,14 @@ return_outputs=False)` runs on them and returns per-output statistics computed o
 reproduces the device's generator (splitmix64 + Box-Muller) in numpy, so a Mac-side reference for generated inputs
 needs no transfer either.
 
+## End-to-end model tests (the full test's step 2)
+
+- Kokoro TTS: [kokoro-e2e-test.md](kokoro-e2e-test.md) (audio similarity vs the Python reference, Mac + iPhone GPU,
+  listening page).
+- Qwen3-ASR speech-to-text: [qwen-asr-e2e-test.md](qwen-asr-e2e-test.md) (transcripts vs english-practice's Python
+  path on Kokoro-synthesized texts + the user's recordings, word error rate judged against a bf16 Python baseline,
+  Mac + iPhone GPU both required, reading page).
+
 ## Where things are
 
 | what | where |

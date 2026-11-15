@@ -35,6 +35,9 @@ Basic = simple, readable, obviously correct (the oracle for the fused kernels la
 | `add_clamp` | `(x, y f16[R, C], lim) → f16[R, C]` | `clamp(x + y, −lim, lim)` (the encoder's f16 clamp, lim = 64504) |
 | `silu_mul` | `(g, u f16[R, C]) → f16[R, C]` | `g·sigmoid(g)·u` |
 | `embedding` | `(ids i64[T], table f16[V, D]) → f16[T, D]` | gather rows; an id outside `[0, V)` → `ctx.error` |
+| `embedding_dev` (GPU, 2026-11-15) | same | the same gather for ids the GPU writes (a decode step's argmax): never read on the CPU; an id outside `[0, V)` gives a zero row |
+| `lm_head_argmax_cert_opt` (GPU, 2026-11-15, P11) | `(x f16[T, D], table f16[V, D], codes i32[V, D·3/16], scales f16[V, D/64], norms f32[V, 2]) → i64[1]` | `argmax(x[T-1] @ tableᵀ)` bit-identical to `lm_head_last_opt` + `argmax_f32`, through a certified 6-bit screen (survivors rescored with the dense kernel's arithmetic; fallback = every row) |
+| `argmax_f32` (GPU, 2026-11-15) | `(x f32[1, N]) → i64[1]` | `torch.argmax`: NaN is the maximum, ties → the first index (the pipelined decode's token) |
 | `scatter_audio` | `(x f16[T, D], ids i64[T], audio f16[A, D], pad_id) → f16[T, D]` | copy of x where the j-th row with `ids == pad_id` (in order) becomes `audio[j]`; more pad ids than A rows → `ctx.error`; `pad_id` = 151676 |
 | `attention_window` | `(q, k, v f16[S, 1024], heads, window) → f16[S, 1024]` | encoder self-attention: 16 heads × 64, scale 1/8, **non-causal within windows**: row i attends to rows of its window `[⌊i/window⌋·window, min(S, (⌊i/window⌋ + 1)·window))`, window = 104 |
 | `kv_write` | `(kc f16[cap, 1024] inout, vc f16[cap, 1024] inout, k f16[T, 1024], v f16[T, 1024], pos i64[1])` | `kc[pos:pos+T] = k`, `vc[pos:pos+T] = v`; `pos + T > cap` → `ctx.error` (the `inout` pattern of `kv_write_rows_f32_*`) |

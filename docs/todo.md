@@ -1,5 +1,8 @@
 # lokinfer — TODO
 
+**Every change here is mirrored the same turn in perf/todo.json** (the dashboard's TODO column at
+http://127.0.0.1:8766/: statuses, sub-items, eta, progress = this file's checkboxes of the current phase only).
+
 Legend: `[ ]` todo, `[~]` in progress, `[x]` done. A `[x]` means tested, not just written. Finished work is
 summarized; the full item-by-item history of v0.0.1 is in git (tag `v0.0.1`, `docs/todo.md`).
 
@@ -1311,44 +1314,69 @@ guide's method for it was followed. Process items:
   profiling / kernels docs updated as features landed) Docs: design notes per section (docs/impl-notes/phase2-*.md), runtime.md / compiler.md / profiling.md /
   qwen3-asr.md updated as features land
 
-### Speech-to-text in lokinfer — Qwen3-ASR phase 3 (designed 2026-11-06, not started; after phase 2)
+### Speech-to-text in lokinfer — Qwen3-ASR phase 3 (designed 2026-11-06; started 2026-11-14 night; status: impl-notes/phase3-plan.md)
 Design + decisions: docs/impl-notes/speech-to-text-design.md; research: docs/impl-notes/research-speech-to-text.md.
 **Ultimate goal (user): the full E2E binary faster than the PyTorch / MLX pipelines end to end (warm: model loaded,
 call → text), with the same output as today's Python path (english-practice: transformers, English, greedy,
 transcription_only).** Mac first, English only, Qwen3-ASR only with generic shared layers.
-- [ ] Shared audio layer: WAV reader (FLLR / EXTENSIBLE / 8-16-24-32-bit / float), mean downmix, Kaiser-sinc polyphase
+- [x] (COMPLETE 2026-11-15, step 7; IMPLEMENTED 2026-11-14: lokinfer_speech, tests green Mac + iPhone; docs/impl-notes/phase3-plan.md F1) Shared audio layer: WAV reader (FLLR / EXTENSIBLE / 8-16-24-32-bit / float), mean downmix, Kaiser-sinc polyphase
   resampler (kaiser_best constants; tests vs torchaudio ~1e-6), parameterized log-mel (≤ 1e-5 vs the HF extractor),
   quiet-point splitter (= reference.split_long)
   - Search online first: WAV parsing edge cases (libsndfile / dr_wav / miniaudio source), resampler design (libsamplerate, soxr, Kaiser-sinc polyphase references), what whisper.cpp / qwen-asr / mlx-audio do for input audio
-- [ ] Shared text layer: byte-level BPE tokenizer in C++ (binary converted from tokenizer.json; NFC; Qwen2
+- [x] (COMPLETE 2026-11-15, step 7; IMPLEMENTED 2026-11-14 except the generation loop (-> F3 / F4); phase3-plan.md F2) Shared text layer: byte-level BPE tokenizer in C++ (binary converted from tokenizer.json; NFC; Qwen2
   pre-tokenizer; tests + fuzz vs the Rust `tokenizers`), streaming detokenizer, generation loop (chunked prefill,
   session-owned KV cache, eos / max / capacity / cancel stops)
   - Search online first: byte-level BPE in C++: tokenizers-cpp, llama.cpp's llm_tokenizer_bpe (Qwen2 pre-tokenizer regex), sentencepiece / tiktoken C ports, NFC handling, test suites other ports use
-- [ ] Device-side argmax in the decode graph (4 bytes read back per token); token id fed back on the device;
+- [x] (BUILT 2026-11-15 as P5, OPT-IN LOKINFER_STT_PIPELINE=1: argmax_f32_gpu + decode.gpu graph + runAsync; see the perf plan below) Device-side argmax in the decode graph (4 bytes read back per token); token id fed back on the device;
   pipelined decode (step N+1 enqueued before reading token N), then K steps per commit with the ICB replay
   - Search online first: device-side sampling / argmax: llama.cpp's Metal argmax + graph reuse, MLX generate loops (async eval), CUDA graphs for decode in vLLM / TensorRT-LLM, posts on removing per-token host round trips
-- [ ] models/qwen3_asr: `SpeechToText::load` / `transcribe(pcm, frames, rate, channels, options)` (prompt ids,
+- [x] (COMPLETE 2026-11-15, step 7; IMPLEMENTED 2026-11-14 as src/speech/speech_to_text.cpp + models/qwen3_asr/export.py; phase3-plan.md F3) models/qwen3_asr: `SpeechToText::load` / `transcribe(pcm, frames, rate, channels, options)` (prompt ids,
   N_a, chunk layout, chunked prefill, `max_new_tokens = 128 + 8·s`, transcription_only parsing, capacity-based split);
   a features-in path for golden tests; Python mirror
   - Search online first: speech-to-text APIs: whisper.cpp's C API, mlx-audio / qwen-asr / faster-whisper interfaces (options, streaming, long audio splitting), Qwen3-ASR's official inference code and chat template
-- [ ] Phase 3: compile the encoder and generate graphs as one multi-entry executable (shared arena: <= ~56 MB saved, I4.32)
-- [ ] Phase 3: SpeechToText load makes one throwaway call per graph on macOS (decode on a C = 1 KV cache: 48-53 ms
+- [ ] (DEFERRED 2026-11-14 night, mine: <= 56 MB of ~3.6 GB, needs model.py build_* restructured into one compile_multi; phase3-plan.md F6) Phase 3: compile the encoder and generate graphs as one multi-entry executable (shared arena: <= ~56 MB saved, I4.32)
+- [x] (COMPLETE 2026-11-15, step 7; IMPLEMENTED 2026-11-14 as LoadOptions::warmup) Phase 3: SpeechToText load makes one throwaway call per graph on macOS (decode on a C = 1 KV cache: 48-53 ms
   at load; the first real call 66-70 -> 12 ms; I4.39: driver wiring on first use, not moved by any residency trick).
   Not on iOS: no such cost there, the warm-up made the first real call 34 -> 41 ms (I4.40)
   - Search online first: ebiten issue 3866 (first use after idle: driver-internal wiring), kapitsa PR 206 / ollama
     issue 18744 (macOS 27 unwiring), llama.cpp / MLX warm-up runs (llama-bench warmup, mlx_lm generate warmup)
-- [ ] Model cache: `--model <name>` downloads the pinned HF snapshot and converts it once (C++: HTTP download,
+- [x] (COMPLETE 2026-11-15, step 7; IMPLEMENTED 2026-11-14 as src/speech/model_store.cpp + download.mm; phase3-plan.md F7) Model cache: `--model <name>` downloads the pinned HF snapshot and converts it once (C++: HTTP download,
   safetensors reader, weight folding, tokenizer binary) into `~/.cache/lokinfer/models/<name>`
   - Search online first: model caches: Hugging Face hub cache layout and its C / C++ clients, llama.cpp's -hf download flow, whisper.cpp model download scripts, checksum / resume handling
-- [ ] `utils/speech-to-text` binary: `--input FILE|-`, `--raw-f32 --rate --channels`, `--model`, `--device`,
+- [x] (COMPLETE 2026-11-15, step 7; IMPLEMENTED 2026-11-14 as tools/speech_to_text.cpp; phase3-plan.md F5) `utils/speech-to-text` binary: `--input FILE|-`, `--raw-f32 --rate --channels`, `--model`, `--device`,
   `--max-pass-seconds`, `--max-new-tokens`, `--format txt|json`, `--timings`
   - Search online first: speech-to-text CLIs: whisper.cpp main / whisper-cli options, faster-whisper CLI, mlx-audio CLI (input formats, output formats, device flags)
-- [ ] Correctness: generated ids = transformers greedy `generate` on the golden clips (near-tie rule), text =
+- [x] (COMPLETE 2026-11-15, step 7; IMPLEMENTED 2026-11-14; phase3-plan.md F8: golden clips via the API exact, one pass vs split WER measured) Correctness: generated ids = transformers greedy `generate` on the golden clips (near-tie rule), text =
   `decode(transcription_only)`; > 20 min in one pass vs split (accuracy check)
   - Search online first: ASR correctness: Qwen3-ASR's official eval (transformers generate settings), WER tooling (jiwer), how whisper.cpp / mlx-audio validate against reference outputs, greedy near-tie handling
-- [ ] E2E benchmark (warm; 2 s … 30 min + 48 kHz stereo) vs qwen-asr / transformers MPS + CPU, mlx-audio Python +
+- [x] (COMPLETE 2026-11-15, step 7; FIRST ROUND 2026-11-14: lokinfer ahead of transformers MPS 1.30-1.88x and mlx-audio 1.05-1.52x in every case; other baselines pending; phase3-plan.md F9) E2E benchmark (warm; 2 s … 30 min + 48 kHz stereo) vs qwen-asr / transformers MPS + CPU, mlx-audio Python +
   Swift, llama.cpp mtmd; on the dashboard; lokinfer must win
   - Search online first: E2E ASR benchmarks: whisper.cpp / mlx-audio / faster-whisper benchmark methodology, Open ASR Leaderboard RTF measurement, long-audio chunking benchmarks
+- [x] (DONE 2026-11-15: PASS, Mac + iPhone identical to Python on 55 / 55; user approved the reading) Qwen-ASR STT E2E correctness test (user's spec): tests/e2e/qwen_asr/, docs/qwen-asr-e2e-test.md
+- Phase 3 perf plan (docs/impl-notes/phase3-perf-ideas.md, 2026-11-15 audit; user: do it after the tests and the user's check; no speculation):
+  - [x] P1 (DONE 2026-11-15: Mac load 551 -> 214 ms, -61 %; footprint same; default tier green; iPhone not measured yet: phone away) map weight blobs MAP_SHARED
+    - Search online first: geistlib issue 541, llama.cpp src/llama-mmap.cpp, Apple MTLResidencySet docs (private vs shared mappings)
+  - [x] P2 (DONE 2026-11-15: LOKINFER_STT_LOAD_TIMES=1 stage timers; warm fresh-process load 223 ms = tokenizer 16 + encoder 64 + generate 45 + decode 10 + warm-up 80; first load after a new build 1.38 s = Metal shader compile, once per build -> binary archive idea) attribute the fresh-process load
+    - Search online first: MLX mlx/io/load.cpp parallel pread, llama.cpp PR 18012, F_RDADVISE usage, WhisperKit / Core AI load paths
+  - [x] P3 (CLOSED 2026-11-15: no cliff; the audit number was the GPU clock after a long decode, diary qwen3-asr-f16-mac-gpu.md) encoder 30 s -> 60 s cliff
+    - Search online first: Qwen3-ASR encoder windowed attention (qwen_asr / transformers modeling), MLX / llama.cpp Whisper-style encoder kernels at long N
+  - [x] P4 (CLOSED 2026-11-15: no exact cheap fix (clock ramp after idle; a prepare() can't hold the clock through speech); EXPLAINED 2026-11-15 with powermetrics: the GPU power budget steps the clock down to ~1040-1200 MHz after a few s of sustained load -> encoder / prefill up to 1.5x slower, decode unaffected; idle ramp ~15 ms at call start; 21 ms first decode step = 0.07 %, dropped) no GPU idle between stages + bounded pre-warm
+    - Search online first: Asahi drm/asahi hw/mod.rs power tables, macmon, WWDC21 10157 / WWDC25 226 GPU performance state, Anukari Apple GPU clock posts
+  - [x] P5 (BUILT 2026-11-15, OPT-IN LOKINFER_STT_PIPELINE=1: same tokens; Mac decode -1..-3 %/step but the power budget is spent sooner; iPhone on-device (GREEDY_TOK depth 1 vs 0): only -0.2..-0.7 % more: the per-step gap is already hidden; stays opt-in) pipelined greedy decode (GPU argmax, token stays on the GPU)
+    - Search online first: MLX transforms.cpp / eval.cpp (MAX_ACTIVE_TASKS), Metal 4 MTL4CommandQueue commit:count: / indirect dispatch, mlx-lm generate_step, arXiv 2605.30571, arXiv 2608.08730
+  - [x] P6 (CLOSED 2026-11-15: iPhone bound with the combine kernels skipped (timing only): 33.55 -> 33.42 ms per step at s30, 34.74 -> 34.21 at s111 = <= 0.4-1.5 %; Mac bounded <= 3 % in phase 2 (I4.55)) fold combine + o-projection into decode attention
+    - Search online first: FlashDecoding++ / flash-decoding combine fusion, llama.cpp Metal flash-attn-ext vec + o-proj, MLX sdpa_vector 2-pass
+  - [ ] P7 (PARKED 2026-11-15: only audio > ~5 min iPhone / > 20 min Mac is split; the app doesn't record that long) lockstep batched decode of split passes (identity-preserving wide GEMV, B = 2..7)
+    - Search online first: mlx-audio PR 783, transcribe.cpp run_batched_step_loop, MLX issues 4265 / 4819, mlx-lm PR 443
+  - [x] P8 (CLOSED 2026-11-15: english-practice never sends a context prompt (no prompt= in the web code), so nothing to reuse) prefix KV reuse with a context prompt
+    - Search online first: llama.cpp prompt cache / --cache-reuse, antirez qwen-asr LCP prefill reuse, mlx-lm prompt_cache
+  - [ ] P10 (PARKED 2026-11-15: prefill pruning + quiet CPU already in; powermetrics now usable for clock checks; left = tooling only: iPhone sustained bench, signposts) iPhone sustained bench; signposts
+    - Search online first: antirez qwen-asr last-layer pruning, NeurIPS 2026 M4 contention study, WhisperKit sustained benchmarks, arXiv 2603.23640, macmon
+  - [x] P11 (BUILT 2026-11-15, default on Mac + iPhone: same tokens (tests, golden, STT E2E 55/55 both devices); iPhone head 5.90 -> 2.63 ms per step (~-10 % decode); Mac neutral under sustained load (ALU-bound unpack at the lowered clock); +~250 MB) certified-exact LM head
+  - [x] P11b (TRIED 2026-11-15, dropped: 8-bit screen 1.68 / 1.78 ms fresh / sustained vs dense 1.83 / 1.74 and 6-bit 1.24 / 1.33: more bytes, int8 -> float costs like the unpack; code removed) Mac: 8-bit (char4) screen
+  - [x] Metal binary archive for the first load (CLOSED 2026-11-15, analysis: the first load after a build / install pays ~1.1 s of shader compile once; the macOS / iOS system shader cache keeps it warm afterwards (64 ms), a runtime-filled archive is invalidated by a rebuild exactly like that cache, so only a prebuilt per-GPU-family archive shipped with the app would help: ~1 s once per app update, not worth the offline harvesting)
+    - Search online first: certhead (github nickharris808/certhead) bytes-vs-time notes, MLX qmv int8 kernels (quantized.metal), llama.cpp Metal q8_0 mul_mv kernel
+    - Search online first: certified top-k / screening LM heads (certhead), MIPS screening with error bounds, llama.cpp / MLX LM-head costs
 - Later: speed modes on top of the configurable options (deliberate splitting with parallel / batched passes,
   decoding beyond greedy, e.g. speculative), benchmarked as their own category, not against the reference-matched rows
 - Later: iPhone binding, english-practice switch, timestamps, VAD, other languages, cold start

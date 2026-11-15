@@ -375,8 +375,14 @@ void saveModel(const PyModel& m, const std::string& path,
 // The split transport straight from a model (RemoteDevice.load): (skeleton bytes, [read-only uint8 views of each
 // constant's data]) as a .lkm written by saveModel would split, without writing it (no copy of the weights). The views
 // keep the internalized model copy (and through it the captured tensors) alive.
-nb::tuple lkmSplitModel(const PyModel& m, const std::vector<std::pair<std::string, PyTensor>>& externals) {
+nb::tuple lkmSplitModel(const PyModel& m, const std::vector<std::pair<std::string, PyTensor>>& externals,
+                        const std::vector<std::pair<std::string, std::string>>& metadata) {
   std::shared_ptr<Model> copy(copyModel(m).release());
+  for (const auto& [k, v] : metadata) {  // as saveModel: e.g. the tuned runtime options (phase 3 model folders)
+    auto it = std::find_if(copy->metadata.begin(), copy->metadata.end(), [&](const auto& e) { return e.first == k; });
+    if (it != copy->metadata.end()) it->second = v;
+    else copy->metadata.emplace_back(k, v);
+  }
   if (GpuContext* g = GpuContext::existing()) g->commitAndWait();
   check(internalize(*copy, externalData(externals), /*copy=*/false));
   auto split = lkmSplit(*copy);
@@ -430,7 +436,10 @@ PyModel loadModel(const std::string& path) {
 
 }  // namespace
 
+void bindSpeech(nb::module_& parent);  // speech.cpp (phase 3)
+
 NB_MODULE(_lokinfer, mod) {
+  bindSpeech(mod);
   mod.doc() = "lokinfer native core (IR, compiler, runtime)";
 
   nb::class_<PyDim>(mod, "Dim")
@@ -499,6 +508,7 @@ NB_MODULE(_lokinfer, mod) {
       },
       nb::arg("path"), "(file offset, size) of every constant of a .lkm, in constant order (split transport)");
   mod.def("lkm_split", &lkmSplitModel, nb::arg("model"), nb::arg("externals"),
+          nb::arg("metadata") = std::vector<std::pair<std::string, std::string>>{},
           "(skeleton bytes, [uint8 views of each constant]) of a model's .lkm, without writing it (split transport)");
   mod.def("internalize_model", &internalizeModel, nb::arg("model"), nb::arg("externals"));
   mod.def("bake_init", &bakeInitModel, nb::arg("model"), nb::arg("externals"));

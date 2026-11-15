@@ -40,7 +40,9 @@ the perf dashboard (`perf/index.html`, data in `perf/results.json`; see [docs/pe
 
 Kokoro audio quality was checked end to end against the reference Python implementation on 225 texts (one word to
 80 s, 10 voices): same durations, and the same spectral similarity as two runs of the reference implementation
-([tests/e2e/kokoro/](tests/e2e/kokoro/README.md)).
+([tests/e2e/kokoro/](tests/e2e/kokoro/README.md)). Qwen3-ASR speech-to-text was checked the same way on 50 synthesized
+texts and real recordings: lokinfer's transcripts on the Mac GPU and the iPhone GPU are identical to the reference
+Python implementation's ([docs/qwen-asr-e2e-test.md](docs/qwen-asr-e2e-test.md)).
 
 ## In progress
 
@@ -50,9 +52,11 @@ Kokoro audio quality was checked end to end against the reference Python impleme
   (torch, MLX, MLX Swift, llama.cpp). Phase 1 is complete (2026-11-07): lokinfer is ahead of the best baseline on all
   four devices (geomean over the dashboard cases: Mac CPU 2.4×, Mac GPU 1.07×, iPhone CPU 2.0×, iPhone GPU 1.14×;
   status, numbers and remaining gaps: [docs/models/qwen3-asr.md](docs/models/qwen3-asr.md)).
-- **Next: end-to-end speech-to-text** — audio in, text out, entirely in lokinfer (audio front end, tokenizer,
-  generation loop, a `speech-to-text` binary), faster end to end than the PyTorch / MLX pipelines. Designed, not
-  started: [docs/impl-notes/speech-to-text-design.md](docs/impl-notes/speech-to-text-design.md).
+- **End-to-end speech-to-text (phase 3, features complete 2026-11-15)**: audio in, text out, entirely in lokinfer
+  (WAV / PCM front end, tokenizer, generation loop, model cache, the `speech-to-text` binary, the C++ `SpeechToText`
+  API); identical transcripts to the reference Python path on the Mac and iPhone GPU, and faster end to end than
+  transformers (MPS) and mlx-audio on the Mac: [docs/speech-to-text.md](docs/speech-to-text.md). Now: the perf plan
+  [docs/impl-notes/phase3-perf-ideas.md](docs/impl-notes/phase3-perf-ideas.md).
 
 ## Requirements
 

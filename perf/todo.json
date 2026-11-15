@@ -1,473 +1,121 @@
 {
- "_comment": "The main page's TODO column: one short line per task, rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items.",
- "updated": "2026-11-14T17:17:18",
+ "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items.",
+ "updated": "2026-11-15 12:43",
  "items": [
   {
    "status": "done",
-   "title": "Beat every implementation on Qwen iPhone GPU (llama.cpp, MLX Swift): 25 / 25 cases ahead",
-   "eta_hours": 0,
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Beat Core AI on iPhone prefill 300 s (I4.60f): 1570 -> 1494.8 ms vs Core AI 1512 (attention fixes + MPS for big LM GEMMs after own attempts failed)",
-   "eta_hours": 2,
-   "phase": "2",
-   "research": "MLX steel_attention_nax.h; FA2/3 GQA packing; MFA long-context blocking"
-  },
-  {
-   "status": "done",
-   "title": "Re-record the Mac GPU Qwen dashboard rows with today's defaults (I3.8)",
-   "eta_hours": 0,
-   "phase": "2",
-   "research": "MLX / llama.cpp benchmark methodology; Apple GPU power states"
-  },
-  {
-   "status": "done",
-   "title": "Re-tune Mac Qwen settings (I4.56): encoder -5..-6 %, prefill 111 s -5 % (per-graph tile threshold)",
-   "eta_hours": 1,
-   "phase": "2",
-   "research": "MLX/llama.cpp tile choice for M2 Max; autotune noise handling"
-  },
-  {
-   "status": "done",
-   "title": "iPhone encode thread priority (I4.53): no effect, closed",
-   "eta_hours": 1,
-   "phase": "2",
-   "research": "Apple silicon QoS P/E-core guide; dispatch QoS inheritance"
-  },
-  {
-   "status": "done",
-   "title": "MPS / MPSGraph vs ours (I4.60a): Mac ours ahead except MPSGraph at 2048 rows; iPhone MPS >= 1024 rows -1 %",
-   "eta_hours": 2,
-   "phase": "2",
-   "research": "MPS/MPSGraph f16 matmul + SDPA docs; WWDC23-25 MPSGraph sessions"
-  },
-  {
-   "status": "done",
-   "title": "Core AI Qwen baseline (I4.60e): Mac + iPhone; lokinfer ahead except iPhone prefill 300 s",
-   "eta_hours": 4,
-   "phase": "2",
-   "research": "Apple Core AI docs; WWDC26 sessions; john-rocky/apple-silicon-llm-bench"
-  },
-  {
-   "status": "done",
-   "title": "Replay done properly (I4.54): correct with pos-free attention, still slower -> off",
-   "eta_hours": 2,
-   "phase": "2",
-   "research": "Metal ICB docs; cubecl PR 1962; CUDA graph param updates"
-  },
-  {
-   "status": "done",
-   "title": "Mac decode: fewer dependent dispatches (I4.55): bounded (combine <= 3 %), parked",
-   "eta_hours": 2,
-   "phase": "2",
-   "research": "llama.cpp ggml-metal fusions; MLX fused decode; FlashInfer add-rmsnorm"
-  },
-  {
-   "status": "done",
-   "title": "Qwen built directly in MPSGraph (I4.60b): closed, Core AI = Apple's own MPSGraph Qwen, measured",
-   "eta_hours": 4,
-   "phase": "2",
-   "research": "MPSGraph LLM sample code; WWDC24 KV-cache / SDPA; MPSGraphExecutable options"
-  },
-  {
-   "status": "done",
-   "title": "iPhone prefill GEMM at large row counts (I4.57): tensor split-K, no gain",
-   "eta_hours": 2,
-   "phase": "2",
-   "research": "mlx steel_gemm_fused_nax.h, nax.h, matmul.cpp; Metal 4 matmul2d"
-  },
-  {
-   "status": "done",
-   "title": "Mac prefill attention vs MLX steel (I4.58): counters + overhead cuts tried, no gain; closed (bound <= 1.5 %)",
-   "eta_hours": 2,
-   "phase": "2",
-   "research": "MLX steel_attention.h; metal-flash-attention; FA2/3 causal scheduling"
-  },
-  {
-   "status": "done",
-   "title": "Compile-time shapes in hot kernels (I4.59): closed by bound (GEMVs at ~90-99 % of peak)",
-   "eta_hours": 1,
-   "phase": "2",
-   "research": "Metal function specialization; llama.cpp FC_mul_mv; MLX JIT"
-  },
-  {
-   "status": "done",
-   "title": "Core ML Qwen baseline (I4.60c / g): Mac + iPhone recorded, lokinfer ahead everywhere (iPhone crash = MPSGraph dynamic-shape bug, fixed)",
-   "eta_hours": 4,
-   "phase": "2",
-   "research": "Apple 'On Device Llama 3.1 with Core ML'; coremltools stateful KV; whisperkit"
-  },
-  {
-   "status": "done",
-   "title": "Beat Apple's 2048-row GEMM on the Mac (I4.60d): closed, in-model value <= 0.3 % (3 attempts failed)",
-   "eta_hours": 0,
-   "phase": "2",
-   "research": "their kernel names from Metal System Trace; Apple Metal optimization guides"
-  },
-  {
-   "status": "done",
-   "title": "Beat llama.cpp on Qwen Mac GPU in every case (all won: decode -11..-24 %, prefill -9..-19 %)",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Share weights between Qwen graphs in one process (+3.1 GB each)",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Check an 11-bit weight format",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Try shader optimization levels",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Try overlapping the iPhone unpack with GEMMs"
-  },
-  {
-   "status": "done",
-   "title": "Try MLX's staged kernel for iPhone 12-bit prefill",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Try split SwiGLU on the unpack path",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Split the SwiGLU GEMM for short prompts"
-  },
-  {
-   "status": "done",
-   "title": "Port llama.cpp's matmul kernel structure"
-  },
-  {
-   "status": "done",
-   "title": "Try split-K for small prefill GEMMs"
-  },
-  {
-   "status": "done",
-   "title": "Switch iPhone CPU prefill to Accelerate above 120 rows"
-  },
-  {
-   "status": "done",
-   "title": "Tune iPhone tensor-op attention tiles"
-  },
-  {
-   "status": "done",
-   "title": "Build the perf dashboard main page and TODO column"
-  },
-  {
-   "status": "done",
-   "title": "Run the Qwen model tests on iPhone"
-  },
-  {
-   "status": "done",
-   "title": "Speed up the 12-bit GEMM for short prompts"
-  },
-  {
-   "status": "done",
-   "title": "Add MLX-style attention for long prompts"
-  },
-  {
-   "status": "done",
-   "title": "Try fusing the decode rmsnorm"
-  },
-  {
-   "status": "done",
-   "title": "Re-tune hand-picked settings with the autotuner"
-  },
-  {
-   "status": "done",
-   "title": "Expose the generic GEMM knobs as settings"
-  },
-  {
-   "status": "done",
-   "title": "Build the autotuning infrastructure"
-  },
-  {
-   "status": "done",
-   "title": "Do phase 2 iteration 2 (I2.1–I2.17)"
-  },
-  {
-   "status": "done",
-   "title": "Do the phase 2 guide items (P0–P18)"
-  },
-  {
-   "status": "done",
-   "title": "Port Qwen3-ASR and run the baselines (phase 1)"
-  },
-  {
-   "status": "done",
-   "title": "Release lokinfer v0.0.1"
-  },
-  {
-   "status": "done",
-   "title": "Retry replay with cubecl's ICB fix",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Stage K/V in threadgroup memory for decode attention",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Add register counts and disassembly to the profiler",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Autotune threadgroup size hints",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Audit index types for vector loads",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Keep GPU resources resident in the app",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Look for lossless KV cache wins (8-bit KV declined)",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Measure encode time across models",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Fix the profiler's FLOPs for the _ss GEMMs",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Check how close decode is to speed of light",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Prefetch weight tiles in the 12-bit GEMM",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Merge the two 12-bit weight planes into one",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Revisit multi entry-point graphs and make them pay",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Revisit scratch buffers in every model",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Revisit buffer padding / alignment",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Try small fused pieces against the per-GEMV fixed cost",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Revisit graph breaks in every model",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Revisit init time per model",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Find the last 27 ms of Qwen's first call (driver wiring; fix = warm-up call, phase 3)",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Measure Qwen's first call and the warm-up fix on the iPhone (no first-call cost there)",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Make the 12-bit weights opt-in (user decision)",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Re-record the Qwen GPU dashboard rows with the f16 default",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Fill the multi-graph history (I2.6 alternatives / blockers)",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Fill the scratch-buffer feature history",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Measure row-stride padding on the iPhone; read GGML_PAD / MLX",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Fill the graph-break / parametric-dims history",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Init-time audit of the non-Qwen models",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Re-run the fusion audit on every model",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Pre-pack weights for our SME2 GEMM",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Research the llama.cpp prefill lead online",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Read the research reports",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Reopen items closed without the guide's method",
-   "eta_hours": 2,
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Research every phase 2 section online",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Compare our fused kernels with llama.cpp / MLX / vLLM",
-   "eta_hours": 3,
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Try shader math modes",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Close (research): fuse the whole MLP for prefill",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Close (research): fuse RoPE + KV write + attention for prefill",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Retry replay after an online deep dive",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Study metal-flash-attention and Apple kernel libraries",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Try MLX's attention tricks in our prefill kernel",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Try f16 accumulators in prefill GEMMs (opt-in)",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Find why the GEMM kernel bench disagrees with the model",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Load per-model settings in the native API",
-   "phase": "2"
-  },
-  {
-   "status": "done",
-   "title": "Compute the lokinfer 0.0.1 snapshot",
-   "phase": "2"
+   "title": "Speech-to-text features F1-F9",
+   "sub": [
+    {
+     "status": "done",
+     "title": "F1 audio front end"
+    },
+    {
+     "status": "done",
+     "title": "F2 tokenizer + text layer"
+    },
+    {
+     "status": "done",
+     "title": "F3 SpeechToText API"
+    },
+    {
+     "status": "done",
+     "title": "F5 speech-to-text CLI"
+    },
+    {
+     "status": "done",
+     "title": "F6 load warm-up"
+    },
+    {
+     "status": "done",
+     "title": "F7 model cache"
+    },
+    {
+     "status": "done",
+     "title": "F8 correctness + long audio"
+    },
+    {
+     "status": "done",
+     "title": "F9 E2E bench"
+    }
+   ],
+   "phase": "3"
   },
   {
    "status": "todo",
-   "title": "Build speech-to-text in lokinfer (phase 3)",
+   "phase": "3",
+   "title": "Multi-entry Qwen executable (deferred)",
+   "eta_hours": 0
+  },
+  {
+   "status": "done",
+   "title": "STT E2E test (55 / 55 identical)",
+   "phase": "3"
+  },
+  {
+   "status": "done",
+   "title": "Full test step 1: all tests",
+   "phase": "3"
+  },
+  {
+   "status": "done",
+   "title": "Phase 3 perf plan (done)",
+   "research": "Per item in docs/todo.md (MLX async eval, Metal 4 queue, mlx-audio PR 783, transcribe.cpp batched decode, Asahi power tables, llama.cpp mmap, antirez qwen-asr)",
    "sub": [
     {
-     "status": "todo",
-     "title": "Write the WAV reader and resampler",
-     "eta_hours": 4
+     "status": "done",
+     "title": "P1 faster load (-61 %)"
+    },
+    {
+     "status": "done",
+     "title": "P2 load breakdown (223 ms warm)"
+    },
+    {
+     "status": "done",
+     "title": "P3 encoder cliff (none)"
+    },
+    {
+     "status": "done",
+     "title": "P4 GPU clock (no cheap fix)"
+    },
+    {
+     "status": "done",
+     "title": "P5 pipelined decode (opt-in)"
+    },
+    {
+     "status": "done",
+     "title": "P5 iPhone A/B (+0.5 % only)"
+    },
+    {
+     "status": "done",
+     "title": "P6 fewer dispatches (<= 1.5 %)"
     },
     {
      "status": "todo",
-     "title": "Write the BPE tokenizer in C++",
-     "eta_hours": 6
+     "title": "P7 long-audio batching (parked)",
+     "eta_hours": 0
+    },
+    {
+     "status": "done",
+     "title": "P8 context reuse (app sends none)"
     },
     {
      "status": "todo",
-     "title": "Move argmax onto the GPU in decode",
-     "eta_hours": 3
+     "title": "P10 tooling (parked)",
+     "eta_hours": 0
     },
     {
-     "status": "todo",
-     "title": "Add the SpeechToText API and model cache",
-     "eta_hours": 6
+     "status": "done",
+     "title": "P11 fast LM head (iPhone -10 %)",
+     "eta_hours": 0
     },
     {
-     "status": "todo",
-     "title": "Add the speech-to-text CLI",
-     "eta_hours": 3
+     "status": "done",
+     "title": "P11b 8-bit screen (no gain)"
     },
     {
-     "status": "todo",
-     "title": "Check correctness and run the E2E benchmark",
-     "eta_hours": 5
-    },
-    {
-     "status": "todo",
-     "title": "Warm the models up at load (one throwaway call each)",
-     "eta_hours": 1
+     "status": "done",
+     "title": "Binary archive (not worth it)"
     }
    ],
    "phase": "3"
@@ -475,14 +123,13 @@
  ],
  "progress": [
   {
-   "label": "Qwen3-ASR",
+   "label": "Qwen3-ASR phase 3",
    "phases": [
-    "2",
     "3"
    ],
-   "done": 166,
-   "total": 176,
-   "source": "docs/todo.md checkboxes (counted 2026-11-14 17:17): phase 2 166 / 166 done (P0-P18, iterations 2-4, I4.53-I4.60 incl. the Apple-stack items); phase 3 (speech-to-text) 0 / 10, not started (user starts it). Deferred CPU work: docs/todo-lower-priority.md"
+   "done": 21,
+   "total": 24,
+   "source": "docs/todo.md checkboxes of the phase 3 section (recounted 2026-11-15 after the step 7 sweep): features F1-F3, F5-F9 + device argmax (P5) + the STT E2E test + P1, P3 done; open: multi-entry (deferred), P2, P4-P11"
   }
  ]
 }

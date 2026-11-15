@@ -1,0 +1,167 @@
+// Byte-level BPE tokenizer (phase 3 F2): .lktok loading, decode, streaming decode. Encode: tokenizer_encode.cpp.
+#include "lokinfer/speech/tokenizer.h"
+
+#include <algorithm>
+#include <cstring>
+#include <fstream>
+
+namespace lk::speech {
+namespace {
+
+uint32_t rd32(const uint8_t* p) { uint32_t v; std::memcpy(&v, p, 4); return v; }
+
+// Length of the UTF-8 sequence a lead byte starts (0 = not a valid lead byte).
+int seqLen(uint8_t c) {
+  if (c < 0x80) return 1;
+  if (c >= 0xC2 && c <= 0xDF) return 2;
+  if (c >= 0xE0 && c <= 0xEF) return 3;
+  if (c >= 0xF0 && c <= 0xF4) return 4;
+  return 0;
+}
+// Valid range of the second byte for a lead byte (Unicode Table 3-7, well-formed UTF-8).
+bool secondOk(uint8_t lead, uint8_t b) {
+  if (lead == 0xE0) return b >= 0xA0 && b <= 0xBF;
+  if (lead == 0xED) return b >= 0x80 && b <= 0x9F;
+  if (lead == 0xF0) return b >= 0x90 && b <= 0xBF;
+  if (lead == 0xF4) return b >= 0x80 && b <= 0x8F;
+  return b >= 0x80 && b <= 0xBF;
+}
+bool cont(uint8_t b) { return b >= 0x80 && b <= 0xBF; }
+
+// Length of the valid sequence at s[i] (0 if invalid); `maximal` = the length of the maximal invalid subpart to
+// replace with one U+FFFD (>= 1) when invalid; `incomplete` = a valid prefix cut off by the end of the input.
+size_t scan(std::string_view s, size_t i, size_t* maximal, bool* incomplete) {
+  const auto c = static_cast<uint8_t>(s[i]);
+  const int n = seqLen(c);
+  *incomplete = false;
+  if (n == 0) { *maximal = 1; return 0; }
+  if (n == 1) return 1;
+  size_t k = 1;
+  while (static_cast<int>(k) < n) {
+    if (i + k >= s.size()) { *maximal = k; *incomplete = true; return 0; }
+    const auto b = static_cast<uint8_t>(s[i + k]);
+    if (k == 1 ? !secondOk(c, b) : !cont(b)) { *maximal = k; return 0; }
+    ++k;
+  }
+  return static_cast<size_t>(n);
+}
+
+const char kReplacement[] = "\xEF\xBF\xBD";
+
+}  // namespace
+
+std::string utf8Lossy(std::string_view s) {
+  std::string out;
+  out.reserve(s.size());
+  size_t i = 0;
+  while (i < s.size()) {
+    size_t maximal = 0;
+    bool incomplete = false;
+    const size_t n = scan(s, i, &maximal, &incomplete);
+    if (n) {
+      out.append(s.substr(i, n));
+      i += n;
+    } else {
+      out.append(kReplacement);
+      i += maximal;
+    }
+  }
+  return out;
+}
+
+Expected<std::shared_ptr<const Tokenizer>> Tokenizer::load(const std::string& path) {
+  std::ifstream f(path, std::ios::binary | std::ios::ate);
+  if (!f) return Status::error("cannot open tokenizer " + path);
+  const std::streamsize size = f.tellg();
+  if (size < 0) return Status::error("cannot read tokenizer " + path);
+  std::vector<uint8_t> bytes(static_cast<size_t>(size));
+  f.seekg(0);
+  if (!f.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size())))
+    return Status::error("cannot read tokenizer " + path);
+  return fromBytes(std::move(bytes));
+}
+
+Expected<std::shared_ptr<const Tokenizer>> Tokenizer::fromBytes(std::vector<uint8_t> bytes) {
+  std::shared_ptr<Tokenizer> t(new Tokenizer());
+  t->file_ = std::move(bytes);
+  const uint8_t* p = t->file_.data();
+  const size_t size = t->file_.size();
+  if (size < 20 || std::memcmp(p, "LKTOK1\0\0", 8) != 0) return Status::error("not a lokinfer tokenizer file (.lktok v1)");
+  t->flags_ = rd32(p + 8);
+  const uint32_t nIds = rd32(p + 12), nMerges = rd32(p + 16);
+  size_t off = 20;
+  const size_t offBytes = (static_cast<size_t>(nIds) + 1) * 4;
+  if (nIds == 0 || off + offBytes + nIds > size) return Status::error("tokenizer file truncated");
+  t->offsets_ = reinterpret_cast<const uint32_t*>(p + off);  // 4-aligned: 20 + 4 k
+  off += offBytes;
+  t->kinds_.assign(p + off, p + off + nIds);
+  off += nIds;
+  off += (4 - off % 4) % 4;
+  if (off + static_cast<size_t>(nMerges) * 12 > size) return Status::error("tokenizer file truncated (merges)");
+  const uint8_t* mp = p + off;
+  off += static_cast<size_t>(nMerges) * 12;
+  t->blob_ = p + off;
+  const size_t blobSize = size - off;
+  if (t->offsets_[nIds] != blobSize) return Status::error("tokenizer file: byte blob size mismatch");
+  for (uint32_t i = 0; i < nIds; ++i)
+    if (t->offsets_[i] > t->offsets_[i + 1]) return Status::error("tokenizer file: bad offsets");
+  t->merges_.reserve(nMerges);
+  for (uint32_t r = 0; r < nMerges; ++r) {
+    const uint32_t a = rd32(mp + 12 * r), b = rd32(mp + 12 * r + 4), m = rd32(mp + 12 * r + 8);
+    if (a >= nIds || b >= nIds || m >= nIds) return Status::error("tokenizer file: merge id out of range");
+    t->merges_.emplace((static_cast<uint64_t>(a) << 32) | b, std::make_pair(r, static_cast<int32_t>(m)));
+  }
+  std::fill(std::begin(t->byteToken_), std::end(t->byteToken_), -1);
+  for (uint32_t i = 0; i < nIds; ++i) {
+    const uint8_t k = t->kinds_[i];
+    std::string s(reinterpret_cast<const char*>(t->blob_ + t->offsets_[i]), t->offsets_[i + 1] - t->offsets_[i]);
+    if (k == 1) {
+      if (s.size() == 1) t->byteToken_[static_cast<uint8_t>(s[0])] = static_cast<int32_t>(i);
+      t->vocab_.emplace(std::move(s), static_cast<int32_t>(i));
+    } else if (k == 2 || k == 3) {
+      t->added_.emplace_back(std::move(s), static_cast<int32_t>(i));
+    }
+  }
+  for (int b = 0; b < 256; ++b)
+    if (t->byteToken_[b] < 0) return Status::error("tokenizer file: byte " + std::to_string(b) + " has no token");
+  std::stable_sort(t->added_.begin(), t->added_.end(),
+                   [](const auto& x, const auto& y) { return x.first.size() > y.first.size(); });
+  return std::shared_ptr<const Tokenizer>(t);
+}
+
+std::string_view Tokenizer::tokenBytes(int32_t id, bool skipSpecial) const {
+  if (id < 0 || static_cast<size_t>(id) >= kinds_.size()) return {};
+  const uint8_t k = kinds_[static_cast<size_t>(id)];
+  if (k == 0 || (skipSpecial && k == 3)) return {};
+  return {reinterpret_cast<const char*>(blob_ + offsets_[id]), offsets_[id + 1] - offsets_[id]};
+}
+
+std::string Tokenizer::decode(const int32_t* ids, size_t n, bool skipSpecial) const {
+  std::string bytes;
+  for (size_t i = 0; i < n; ++i) bytes.append(tokenBytes(ids[i], skipSpecial));
+  return utf8Lossy(bytes);
+}
+
+std::string StreamDecoder::push(int32_t id) {
+  pending_.append(tok_->tokenBytes(id, skip_));
+  // emit everything up to an incomplete (but so far valid) sequence at the end
+  size_t i = 0, keep = pending_.size();
+  while (i < pending_.size()) {
+    size_t maximal = 0;
+    bool incomplete = false;
+    const size_t n = scan(pending_, i, &maximal, &incomplete);
+    if (incomplete) { keep = i; break; }
+    i += n ? n : maximal;
+  }
+  std::string out = utf8Lossy(std::string_view(pending_).substr(0, keep));
+  pending_.erase(0, keep);
+  return out;
+}
+
+std::string StreamDecoder::flush() {
+  std::string out = utf8Lossy(pending_);
+  pending_.clear();
+  return out;
+}
+
+}  // namespace lk::speech

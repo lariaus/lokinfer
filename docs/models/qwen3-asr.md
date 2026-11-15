@@ -17,6 +17,14 @@ model: the audio encoder (mel features → audio embeddings) and the LM (prefill
 feature extraction, prompt ids, the greedy loop, detokenization and the splitting of long audio stay in the caller
 (the plan's "caller contract"; reference implementation `models/qwen3_asr/reference.py`).
 
+## Speech to text end to end (phase 3, 2026-11-14)
+
+The model in a product path: [docs/speech-to-text.md](../speech-to-text.md) (C++ SpeechToText, CLI `speech-to-text`,
+model cache). Warm E2E (PCM in memory -> text, Mac GPU; bench/speech/bench_e2e.py, dashboard "Qwen3-ASR-1.7B
+speech-to-text"): lokinfer 2 s 119 ms ... 20 min 84.6 s; ahead of transformers MPS (the reference path) 1.30-1.88x and
+mlx-audio 1.05-1.52x in every case; CPU 4.0-5.8x vs transformers CPU. Long audio: one 20 min pass is as accurate as
+splits (WER 2.63 % vs 2.66-2.94 %, impl-notes/phase3-plan.md F8).
+
 ## Test audio
 
 Dashboard cases above 300 s (enc / prefill / decode 1200 s, e2e 1200 s, e2e 30 min) are GPU-only: the CPUs stop at

@@ -331,7 +331,7 @@ class Session {
         // Advertise the optional messages (clients of older servers see no "features").
         if (size_t close = info.rfind('}'); close != std::string::npos) {
           bool empty = info.find_first_not_of(" \t\n{", info.find('{') + 1) == close;
-          info.insert(close, std::string(empty ? "" : ",") + "\"features\":[\"profile\",\"gpu_inspect\",\"memory\",\"run2\",\"device_tensors\",\"split_models\",\"blobs\",\"blobs_query\",\"free_model\",\"memory_pressure\",\"pin_model\",\"runtime_options\",\"entries\",\"cb_times\",\"greedy\"]");
+          info.insert(close, std::string(empty ? "" : ",") + "\"features\":[\"profile\",\"gpu_inspect\",\"memory\",\"run2\",\"device_tensors\",\"split_models\",\"blobs\",\"blobs_query\",\"free_model\",\"memory_pressure\",\"pin_model\",\"runtime_options\",\"entries\",\"cb_times\",\"greedy\",\"greedy_tok\"]");
         }
         out.bytes(info.data(), info.size());
         return Status::ok();
@@ -502,6 +502,7 @@ class Session {
       }
       case MsgType::Run2: return run2(in, out);
       case MsgType::Greedy: return greedy(in, out);
+      case MsgType::GreedyTok: return greedyTok(in, out);
       case MsgType::AllocTensor: return allocTensor(in, out);
       case MsgType::WriteTensor: return writeTensor(in);
       case MsgType::ReadTensor: return readTensor(in, out);
@@ -686,6 +687,73 @@ class Session {
     const double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count();
     out.put<uint32_t>(static_cast<uint32_t>(toks.size()));
     for (int64_t t : toks) out.put<int64_t>(t);
+    out.put<double>(ns);
+    return Status::ok();
+  }
+
+  // ---- GREEDY_TOK: the decode loop of a token-in / token-out graph on the device (server.h)
+  Status greedyTok(In& in, Out& out) {
+    const uint32_t id = in.get<uint32_t>(), kvh = in.get<uint32_t>();
+    const int64_t first = in.get<int64_t>(), pos0 = in.get<int64_t>();
+    const uint32_t maxNew = in.get<uint32_t>(), depth = in.get<uint32_t>(), ne = in.get<uint32_t>();
+    if (!in.ok || ne > 64 || maxNew > 100000 || depth > 1) return Status::error("bad GREEDY_TOK");
+    std::vector<int64_t> eos(ne);
+    for (auto& e : eos) e = in.get<int64_t>();
+    if (!in.ok) return Status::error("truncated GREEDY_TOK");
+    auto it = models_.find(id);
+    if (it == models_.end()) return Status::error("unknown model id");
+    auto dt = tensors_.find(kvh);
+    if (dt == tensors_.end()) return Status::error("unknown device tensor " + std::to_string(kvh));
+    rt::GpuContext* g = nullptr;
+    if (auto sh = rt::GpuContext::shared()) g = *sh;
+    if (!g) return Status::error("GREEDY_TOK: no GPU");
+    constexpr int K = 4;  // ring: K token slots, then K position slots
+    auto ring = rt::allocateStorage(2 * K * 8, g);
+    uint64_t kvOff = 0;
+    auto kvs = rt::wrapStorage(dt->second.mem.get(), dt->second.bytes, dt->second.mem, g, kvOff);
+    if (!ring || !ring->mtlBuffer || !kvs) return Status::error("GREEDY_TOK: GPU memory");
+    auto slot = [&](int k) {
+      rt::TensorView v{static_cast<char*>(ring->data) + 8 * k, DType::I64, {1}};
+      v.mtlBuffer = ring->mtlBuffer, v.mtlOffset = 8 * static_cast<uint64_t>(k), v.owner = ring;
+      return v;
+    };
+    rt::TensorView kv{static_cast<char*>(kvs->data) + kvOff, dt->second.dtype, dt->second.shape};
+    kv.mtlBuffer = kvs->mtlBuffer, kv.mtlOffset = kvOff, kv.owner = kvs;
+    auto* toks = static_cast<int64_t*>(ring->data);
+    auto* poss = toks + K;
+    rt::Executable& e = *it->second;
+    std::vector<int64_t> res{first};
+    std::array<uint64_t, K> tick{};
+    auto enqueue = [&](int i) -> Status {  // step i reads token i - 1, writes token i
+      poss[i % K] = pos0 + i - 1;
+      const std::array<rt::TensorView, 3> ins{slot((i - 1) % K), slot(K + i % K), kv};
+      const std::array<rt::TensorView, 1> outs{slot(i % K)};
+      auto tk = e.runAsync(ins, outs);
+      if (!tk) return tk.status();
+      tick[i % K] = *tk;
+      return Status::ok();
+    };
+    const auto stop = [&](int64_t t) { return std::find(eos.begin(), eos.end(), t) != eos.end() || res.size() >= maxNew; };
+    toks[0] = first;
+    const auto t0 = std::chrono::steady_clock::now();
+    int next = 1;
+    uint64_t last = 0;
+    if (!stop(first)) {
+      LK_RETURN_IF_ERROR(enqueue(next++));
+      for (int i = 1;; ++i) {
+        if (depth && next == i + 1 && res.size() + 1 < maxNew) LK_RETURN_IF_ERROR(enqueue(next++));
+        LK_RETURN_IF_ERROR(e.wait(tick[i % K]));
+        const int64_t t = toks[i % K];
+        res.push_back(t);
+        if (stop(t)) break;
+        if (next == i + 1) LK_RETURN_IF_ERROR(enqueue(next++));
+      }
+      last = tick[(next - 1) % K];
+    }
+    const double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count();
+    if (last) LK_RETURN_IF_ERROR(e.wait(last));  // a queued step after the last token: finish it (not timed)
+    out.put<uint32_t>(static_cast<uint32_t>(res.size()));
+    for (int64_t t : res) out.put<int64_t>(t);
     out.put<double>(ns);
     return Status::ok();
   }

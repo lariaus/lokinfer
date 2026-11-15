@@ -258,3 +258,11 @@ Models that did not exist at the tag are skipped (user's doc).
 2026-11-14 (vs v0.0.1): Kokoro Mac GPU all 16 cases within noise of the v0.0.1 build (interleaved: -1.3..+2.9 %, ranges
 overlapping); Kokoro iPhone GPU 15 / 16 faster or equal (long ones -29 / -31 %), s6f 98.8-106.7 ms vs 102.4 (noise);
 Qwen: new since v0.0.1, skipped.
+
+## Speech to text, end to end [2026-11-14]
+
+`bench/speech/bench_e2e.py` (warm, PCM in memory -> text, one engine per process, 8 s idle per case; engines lokinfer,
+lokinfer CPU, transformers MPS / CPU, mlx-audio via `bench/speech/runners/mlx_audio_e2e.py` in the mlx venv) appends to
+`~/.cache/lokinfer/qwen3asr/bench/stt_e2e.jsonl`; the rows go to the dashboard model "Qwen3-ASR-1.7B speech-to-text".
+`bench/speech/long_audio_wer.py`: long-audio WER, one pass vs splits. Results: docs/impl-notes/phase3-plan.md (F8, F9).
+

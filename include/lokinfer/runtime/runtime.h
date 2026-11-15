@@ -122,6 +122,17 @@ class Executable {
   // null for those outputs (the data is in the caller's memory).
   Status run(std::span<const TensorView> inputs, std::vector<OwnedTensor>& outputs,
              std::span<const TensorView> callerOutputs);
+  // Asynchronous call (GPU models; phase 3 P5, the pipelined decode loop): runs like run(inputs, outputs,
+  // callerOutputs) but commits the GPU work without waiting for it, and returns a ticket for wait(). Every non-scalar
+  // input must be GPU memory (mtlBuffer set: nothing is copied into runtime memory a later call reuses while this one
+  // may still read it) and every output must go to a GPU-visible caller tensor (callerOutputs[k].mtlBuffer); the
+  // inputs and outputs must stay alive and untouched by the CPU until wait(ticket) returns. Calls are executed by the
+  // GPU in submission order, so a later call may take an earlier call's output buffer as its input. A graph with a
+  // GPU -> CPU sync or an output that can't be written in place still runs correctly but waits (no overlap).
+  Expected<uint64_t> runAsync(std::span<const TensorView> inputs, std::span<const TensorView> callerOutputs);
+  // Waits for the GPU work of runAsync calls up to `ticket` (later calls keep running); reports a failed command
+  // buffer. No-op for CPU models.
+  Status wait(uint64_t ticket);
 
   bool usesGpu() const;
 

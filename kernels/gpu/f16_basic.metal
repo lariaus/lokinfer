@@ -14,6 +14,7 @@
 //   lk_f16_layernorm, lk_f16_rmsnorm (also per head)                  one threadgroup per row
 //   lk_f16_rope                                                       rotate_half RoPE at positions pos + i
 //   lk_f16_embedding, lk_f16_scatter_audio                            row gathers
+//   lk_argmax_f32                                                     torch.argmax of a float row (decode token on the GPU)
 //   lk_f16_attention_window, lk_f16_attention_gqa                     streaming (online) softmax, per (row, head)
 //   lk_f16_kv_write                                                   cache rows pos .. pos + T - 1
 //   lk_f16_conv1_feat, lk_f16_conv3x3s2_gelu                          audio_cnn's convs (one chunk per dispatch)
@@ -282,6 +283,49 @@ kernel void lk_f16_embedding(const device long* ids [[buffer(0)]], const device 
   if (c >= p.d || i >= p.t) return;
   const long id = ids[i];
   out[size_t(i) * p.d + c] = (id >= 0 && id < long(p.v)) ? table[size_t(id) * p.d + c] : half(0.0h);
+}
+
+// out[0] = argmax(x[0 .. n)) with torch.argmax's rule: NaN is the maximum (the first NaN wins), and among equal values
+// the first index wins. One threadgroup (1024 threads): strided scan per thread, then simdgroup and threadgroup
+// reductions under the same order. Phase 3 P5: the decode loop's token stays on the GPU (pipelined greedy decode).
+struct LkArgmaxParams {
+  uint n;
+};
+static inline bool lk_argmax_better(float v, uint i, float bv, uint bi) {
+  const bool vn = isnan(v), bn = isnan(bv);
+  if (vn != bn) return vn;
+  if (vn || v == bv) return i < bi;
+  return v > bv;
+}
+kernel void lk_argmax_f32(const device float* x [[buffer(0)]], device long* out [[buffer(1)]],
+                          constant LkArgmaxParams& p [[buffer(2)]], uint tid [[thread_index_in_threadgroup]],
+                          uint tgs [[threads_per_threadgroup]], uint lane [[thread_index_in_simdgroup]],
+                          uint sg [[simdgroup_index_in_threadgroup]], uint nsg [[simdgroups_per_threadgroup]]) {
+  float bv = -INFINITY;
+  uint bi = 0xFFFFFFFFu;
+  for (uint i = tid; i < p.n; i += tgs) {
+    const float v = x[i];
+    if (lk_argmax_better(v, i, bv, bi)) { bv = v; bi = i; }
+  }
+  for (ushort off = 16; off > 0; off >>= 1) {
+    const float ov = simd_shuffle_down(bv, off);
+    const uint oi = simd_shuffle_down(bi, off);
+    if (lane + off < 32 && lk_argmax_better(ov, oi, bv, bi)) { bv = ov; bi = oi; }
+  }
+  threadgroup float sv[32];
+  threadgroup uint si[32];
+  if (lane == 0) { sv[sg] = bv; si[sg] = bi; }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (sg == 0) {
+    bv = lane < nsg ? sv[lane] : -INFINITY;
+    bi = lane < nsg ? si[lane] : 0xFFFFFFFFu;
+    for (ushort off = 16; off > 0; off >>= 1) {
+      const float ov = simd_shuffle_down(bv, off);
+      const uint oi = simd_shuffle_down(bi, off);
+      if (lane + off < 32 && lk_argmax_better(ov, oi, bv, bi)) { bv = ov; bi = oi; }
+    }
+    if (lane == 0) out[0] = bi == 0xFFFFFFFFu ? 0 : long(bi);
+  }
 }
 
 // out = x, except that the j-th row (in order) whose id is pad_id becomes audio[j]. One threadgroup per row: the

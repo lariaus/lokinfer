@@ -42,6 +42,14 @@ Sections are marked **[built]** or **[planned]**.
    the output's alloc is bound to the caller's memory (wrapped for the GPU like inputs, cached per output), so the
    model computes straight into it; outputs the model doesn't compute are copied into it.
 
+**Asynchronous calls** [built 2026-11-15, phase 3 P5] (`Executable::runAsync(inputs, callerOutputs)` -> ticket,
+`wait(ticket)`): the call commits its GPU work without the final wait. Every non-scalar input must already be GPU
+memory (`mtlBuffer`: nothing is copied into runtime memory that a later call reuses while this one may still read
+it), every output goes to a GPU-visible caller tensor, and both stay untouched by the CPU until `wait`. The GPU runs
+calls in submission order, so a later call can take an earlier call's output as its input (the pipelined decode:
+token in, token out on the GPU). A graph with a `sync gpu_to_cpu`, or an output that can't be written in place, still
+runs correctly but waits. `GpuContext::waitUpTo` waits for the segments up to a ticket and leaves later ones in flight.
+
 Overhead (M2 Max, LPM off, 2026-11-02): a one-kernel CPU graph costs ≈ 320 ns per call on top of the direct kernel
 call (379 vs 58 ns for a 1 024-float add); a one-kernel GPU graph ≈ 94 µs per call (`bench/runtime_overhead.cpp`,
 [benchmarking.md](benchmarking.md) "Runtime overhead").

@@ -242,6 +242,33 @@ void runEmbedding(ExecCtx& ctx, const KernelArgs& a) {
   g.dispatch(psoOf(a), p.d, p.t, 1, 256, 1, 1);
 }
 
+// embedding_dev: the same gather with ids the GPU writes (the previous decode step's argmax): never read on the CPU
+// (they don't exist yet at encode time); the kernel zero-fills an out-of-range id's row.
+void runEmbeddingDev(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0], v = a.ints[1];
+  if (t == 0) return;
+  GpuContext& g = *ctx.gpu;
+  struct {
+    uint32_t t, d, v;
+  } p{u32(t), u32(a.ints[2]), u32(v)};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
+  g.bindParams(3, &p, sizeof p);
+  g.dispatch(psoOf(a), p.d, p.t, 1, 256, 1, 1);
+}
+
+// argmax: ptrs x f32[1, N], out i64[1]. ints: x(1, N), out(1). One threadgroup of 1024 threads.
+void runArgmax(ExecCtx& ctx, const KernelArgs& a) {
+  GpuContext& g = *ctx.gpu;
+  struct {
+    uint32_t n;
+  } p{u32(a.ints[1])};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 2; ++i) bindArg(g, i, a, i);
+  g.bindParams(2, &p, sizeof p);
+  g.dispatch(psoOf(a), 1024, 1, 1, 1024, 1, 1);
+}
+
 // ptrs: x, ids, audio, out. ints: x(T, D), ids(T), audio(A, D), out(T, D), pad_id
 void runScatterAudio(ExecCtx& ctx, const KernelArgs& a) {
   const int64_t t = a.ints[0], rowsA = a.ints[3], padId = a.ints[7];
@@ -1744,6 +1771,129 @@ void runOptLmHead(ExecCtx& ctx, const KernelArgs& a) {
     g.dispatchThreadgroups(s.pso, (p.v + 31) / 32, 1, 1, 256, 1, 1);
 }
 
+// lm_head_argmax_cert_opt (phase 3 P11): the decode token = argmax of x[T-1] . table rows, exactly as lm_head_last_opt +
+// torch.argmax, through a 6-bit screen (f16_fused.metal "certified LM-head argmax"). ptrs x, table, codes, scales, norms,
+// out. ints x(T, D), table(V, D), codes(V, D*3/16), scales(V, D/64), norms(V, 2), out(1). The rescore kernel follows
+// f16.lm_head_ks like the dense head (same per-row arithmetic). Scratch (owned by the op instance, ~2 MB): up f32[V],
+// tgmax f32[ntg], idx u32[K], ctrl u32[4], vals f32[V], rows u32[V].
+constexpr uint32_t kCertK = 256;
+struct CertState {
+  MTL::ComputePipelineState *screen = nullptr, *select = nullptr, *rescore = nullptr, *argmax = nullptr;
+  uint32_t nsg = 0, nr = 0;  // 0: lk_f16o_cert_rescore (the non-K-split dense head)
+  void* mem = nullptr;
+  MTL::Buffer* scratch = nullptr;
+  size_t bytes = 0;
+};
+Status prepareCert(PrepareCtx& pc, const Op&, void** state) {
+  auto* s = new CertState();
+  s->screen = pc.gpu->pipeline("lk_f16o_cert_screen");
+  s->select = pc.gpu->pipeline("lk_f16o_cert_select");
+  s->argmax = pc.gpu->pipeline("lk_f16o_cert_argmax");
+  std::string name = "lk_f16o_cert_rescore";
+  if (std::string v = kernelSetting(pc, "f16.lm_head_ks"); !v.empty() && v != "0") {
+    if (std::sscanf(v.c_str(), "%ux%u", &s->nsg, &s->nr) != 2) {
+      delete s;
+      return Status::error("f16.lm_head_ks: expected <NSG>x<NR>, got " + v);
+    }
+    name = "lk_f16o_cert_rescore_ks_" + std::to_string(s->nsg) + "x" + std::to_string(s->nr);
+  }
+  s->rescore = pc.gpu->pipeline(name);
+  if (!s->screen || !s->select || !s->argmax || !s->rescore) {
+    delete s;
+    return Status::error("missing GPU kernel function for lm_head_argmax_cert_opt (" + name + ")");
+  }
+  *state = s;
+  return Status::ok();
+}
+void destroyCert(void* p) {
+  auto* s = static_cast<CertState*>(p);
+  if (s->scratch)
+    if (GpuContext* g = GpuContext::existing()) {
+      g->commitAndWait();
+      g->releaseBuffer(s->scratch);
+    }
+  free(s->mem);
+  delete s;
+}
+void runCert(ExecCtx& ctx, const KernelArgs& a) {
+  GpuContext& g = *ctx.gpu;
+  auto* s = const_cast<CertState*>(static_cast<const CertState*>(a.state));
+  const uint32_t t = u32(a.ints[0]), d = u32(a.ints[1]), v = u32(a.ints[2]);
+  if (t == 0 || v == 0) return;
+  if (d % 64 != 0 || u32(a.ints[5]) != d / 64 * 12 || u32(a.ints[7]) != d / 64 || u32(a.ints[9]) != 2) {
+    ctx.error = "lm_head_argmax_cert_opt_f16_gpu: screening tables don't match the table";
+    return;
+  }
+  const bool ks = s->nsg && d % 16 == 0 && a.bufs[0].offset % 8 == 0 && a.bufs[1].offset % 8 == 0;
+  if (!ks && d % 8 != 0) {
+    ctx.error = "lm_head_argmax_cert_opt_f16_gpu: D must be a multiple of 8";
+    return;
+  }
+  const uint32_t ntg = (v + 63) / 64;  // screen: 8 simdgroups x 8 rows
+  auto al = [](size_t n) { return (n + 255) / 256 * 256; };
+  const size_t oUp = 0, oTg = al(4ull * v), oIdx = oTg + al(4ull * ntg), oCtrl = oIdx + al(4ull * kCertK),
+               oVals = oCtrl + 256, oRows = oVals + al(4ull * v), need = (oRows + al(4ull * v) + 16383) / 16384 * 16384;
+  if (s->bytes < need) {
+    if (s->scratch) {
+      g.commitAndWait();
+      g.releaseBuffer(s->scratch);
+      free(s->mem);
+      s->scratch = nullptr, s->mem = nullptr, s->bytes = 0;
+    }
+    if (posix_memalign(&s->mem, 16384, need) != 0) {
+      s->mem = nullptr;
+      ctx.error = "lm_head_argmax_cert_opt_f16_gpu: scratch allocation failed";
+      return;
+    }
+    s->scratch = g.wrapNoCopy(s->mem, need);
+    s->bytes = need;
+  }
+  struct {
+    uint32_t t, d, v, ntg;
+  } cp{t, d, v, ntg};
+  struct {
+    uint32_t t, d, v;
+  } hp{t, d, v};
+  MTL::Buffer* sc = s->scratch;
+  // screen
+  g.setNextBarrier(true);  // the scratch may still be read by this op's previous call in the same segment
+  g.beginDispatch();
+  bindArg(g, 0, a, 0);
+  for (uint32_t i = 1; i < 4; ++i) bindArg(g, i, a, i + 1);  // codes, scales, norms
+  g.bind(4, sc, oUp);
+  g.bind(5, sc, oTg);
+  g.bindParams(6, &cp, sizeof cp);
+  g.dispatchThreadgroups(s->screen, ntg, 1, 1, 256, 1, 1);
+  // select
+  g.beginDispatch();
+  g.bind(0, sc, oUp);
+  g.bind(1, sc, oTg);
+  g.bind(2, sc, oIdx);
+  g.bind(3, sc, oCtrl);
+  g.bindParams(4, &cp, sizeof cp);
+  g.dispatchThreadgroups(s->select, 1, 1, 1, 1024, 1, 1);
+  // rescore (the dense head's arithmetic on the survivors; every row in the fallback)
+  g.beginDispatch();
+  bindArg(g, 0, a, 0);
+  bindArg(g, 1, a, 1);
+  g.bind(2, sc, oIdx);
+  g.bind(3, sc, oCtrl);
+  g.bind(4, sc, oVals);
+  g.bind(5, sc, oRows);
+  g.bindParams(6, &hp, sizeof hp);
+  if (ks)
+    g.dispatchThreadgroups(s->rescore, kCertK / s->nr, 1, 1, s->nsg * 32, 1, 1);
+  else
+    g.dispatchThreadgroups(s->rescore, kCertK / 32, 1, 1, 256, 1, 1);
+  // argmax
+  g.beginDispatch();
+  g.bind(0, sc, oVals);
+  g.bind(1, sc, oRows);
+  g.bind(2, sc, oCtrl);
+  bindArg(g, 3, a, 5);
+  g.dispatchThreadgroups(s->argmax, 1, 1, 1, 1024, 1, 1);
+}
+
 // qknorm_rope_kv_opt: ptrs qkv, qg, kg, pos, kc, vc, out. ints qkv(T, C), qg(128), kg(128), pos(1), kc(P, W),
 // vc(P, W), out(T, Cq); floats eps, theta.
 void runOptQkr(ExecCtx& ctx, const KernelArgs& a) {
@@ -2278,6 +2428,7 @@ constexpr char kLmHead[] = "lk_f16_lm_head_last";
 constexpr char kRmsNorm[] = "lk_f16_rmsnorm";
 constexpr char kRope[] = "lk_f16_rope";
 constexpr char kEmbedding[] = "lk_f16_embedding";
+constexpr char kArgmax[] = "lk_argmax_f32";
 constexpr char kScatter[] = "lk_f16_scatter_audio";
 constexpr char kAttnWindow[] = "lk_f16_attention_window";
 constexpr char kAttnGqa[] = "lk_f16_attention_gqa";
@@ -2302,6 +2453,8 @@ void registerGpuF16Kernels() {
   registerKernel({"add_clamp_f16_gpu", Device::Gpu, preparePso<kAddClamp>, runAddClamp, destroyPso});
   registerKernel({"silu_mul_f16_gpu", Device::Gpu, preparePso<kSiluMul>, runElt<2>, destroyPso});
   registerKernel({"embedding_f16_gpu", Device::Gpu, preparePso<kEmbedding>, runEmbedding, destroyPso});
+  registerKernel({"embedding_dev_f16_gpu", Device::Gpu, preparePso<kEmbedding>, runEmbeddingDev, destroyPso});
+  registerKernel({"argmax_f32_gpu", Device::Gpu, preparePso<kArgmax>, runArgmax, destroyPso});
   registerKernel({"scatter_audio_f16_gpu", Device::Gpu, preparePso<kScatter>, runScatterAudio, destroyPso});
   registerKernel({"attention_window_f16_gpu", Device::Gpu, preparePso<kAttnWindow>, runAttentionWindow, destroyPso});
   registerKernel({"kv_write_f16_gpu", Device::Gpu, preparePso<kKvWrite>, runKvWrite, destroyPso});
@@ -2339,6 +2492,7 @@ void registerGpuF16Kernels() {
   registerKernel({"lm_head_last_w12_opt_f16_gpu", Device::Gpu, prepareW12Head, runLmHeadW12, destroyW12Head});
   registerKernel({"embedding_w12_opt_f16_gpu", Device::Gpu, prepareW12Head, runEmbeddingW12, destroyW12Head});
   registerKernel({"lm_head_last_opt_f16_gpu", Device::Gpu, prepareOptLmHead, runOptLmHead, destroyOptLmHead});
+  registerKernel({"lm_head_argmax_cert_opt_f16_gpu", Device::Gpu, prepareCert, runCert, destroyCert});
   registerKernel({"qknorm_rope_kv_opt_f16_gpu", Device::Gpu, preparePso<kOptQkr>, runOptQkr, destroyPso});
   registerKernel({"attention_window_qkv_opt_f16_gpu", Device::Gpu, prepareOptWindow, runOptWindow, destroyOptWindow});
   registerKernel({"attention_gqa_opt_f16_gpu", Device::Gpu, prepareOptGqa, runOptGqa, destroyOptGqa});

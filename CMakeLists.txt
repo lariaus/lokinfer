@@ -111,13 +111,50 @@ target_compile_options(lokinfer_runtime PRIVATE ${LOKI_CORE_FLAGS})
 target_compile_definitions(lokinfer_runtime PRIVATE LOKINFER_DEFAULT_METALLIB="${LOKINFER_METALLIB}")
 add_dependencies(lokinfer_runtime lokinfer_metallib)
 
+# Phase 3 model package (models/qwen3_asr/package, written by models/qwen3_asr/export.py), embedded so the
+# speech-to-text binary can rebuild a model folder from the Hugging Face checkpoint on its own (F7).
+set(LOKINFER_QWEN3ASR_PACKAGE_FILES package.json encoder.gpu.skel generate.gpu.skel decode.gpu.skel encoder.cpu.skel generate.cpu.skel enc_pos.f16)
+set(LOKINFER_QWEN3ASR_PACKAGE_DEPS "")
+foreach(f ${LOKINFER_QWEN3ASR_PACKAGE_FILES})
+  list(APPEND LOKINFER_QWEN3ASR_PACKAGE_DEPS ${PROJECT_SOURCE_DIR}/models/qwen3_asr/package/${f})
+endforeach()
+string(REPLACE ";" "\\;" _pkg_files_arg "${LOKINFER_QWEN3ASR_PACKAGE_FILES}")
+add_custom_command(
+  OUTPUT ${PROJECT_BINARY_DIR}/qwen3asr_package.cpp
+  COMMAND ${CMAKE_COMMAND} -DDIR=${PROJECT_SOURCE_DIR}/models/qwen3_asr/package "-DFILES=${_pkg_files_arg}"
+          -DOUT=${PROJECT_BINARY_DIR}/qwen3asr_package.cpp -DNAME=qwen3asrPackageFile
+          -P ${PROJECT_SOURCE_DIR}/cmake/embed_files.cmake
+  DEPENDS ${LOKINFER_QWEN3ASR_PACKAGE_DEPS} ${PROJECT_SOURCE_DIR}/cmake/embed_files.cmake
+  COMMENT "Embedding the Qwen3-ASR model package")
+
+# Speech front end + text layer (phase 3: docs/impl-notes/phase3-plan.md): audio -> features, tokens <-> text.
+add_library(lokinfer_speech STATIC
+  src/speech/wav.cpp
+  src/speech/resample.cpp
+  src/speech/mel.cpp
+  src/speech/split.cpp
+  src/speech/tokenizer.cpp
+  src/speech/tokenizer_encode.cpp
+  src/speech/tokenizer_convert.cpp
+  src/speech/asr_text.cpp
+  src/speech/json.cpp
+  src/speech/speech_to_text.cpp
+  src/speech/model_store.cpp
+  src/speech/download.mm
+  ${PROJECT_BINARY_DIR}/qwen3asr_package.cpp
+)
+target_include_directories(lokinfer_speech PUBLIC ${PROJECT_SOURCE_DIR}/include)
+target_link_libraries(lokinfer_speech PUBLIC lokinfer_runtime "-framework Accelerate" "-framework CoreFoundation" "-framework Foundation")
+set_source_files_properties(src/speech/download.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+target_compile_options(lokinfer_speech PRIVATE ${LOKI_CORE_FLAGS})
+
 if(LOKINFER_BUILD_PYTHON)
   find_package(Python 3.14 REQUIRED COMPONENTS Interpreter Development.Module)
   if(NOT COMMAND nanobind_add_module)
     include(${nanobind_SOURCE_DIR}/cmake/nanobind-config.cmake)
   endif()
-  nanobind_add_module(_lokinfer NB_STATIC python/ext/module.cpp)
-  target_link_libraries(_lokinfer PRIVATE lokinfer_runtime)
+  nanobind_add_module(_lokinfer NB_STATIC python/ext/module.cpp python/ext/speech.cpp)
+  target_link_libraries(_lokinfer PRIVATE lokinfer_runtime lokinfer_speech)
   install(TARGETS _lokinfer LIBRARY DESTINATION lokinfer)
   install(FILES ${LOKINFER_METALLIB} DESTINATION lokinfer)
 endif()
@@ -148,6 +185,7 @@ set(LOKINFER_UNIT_TEST_SOURCES
   tests/unit/test_sme2_conv.cpp
   tests/unit/test_sme2_gemm.cpp
   tests/unit/test_text.cpp
+  tests/unit/test_speech.cpp
 )
 
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
@@ -182,7 +220,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   add_executable(LokiHost MACOSX_BUNDLE ios/TestHost/main.mm ios/TestHost/build_id.mm ${LOKINFER_UNIT_TEST_SOURCES} ${LOKINFER_METALLIB}
     ${LOKINFER_BENCH_METALLIB})
   add_dependencies(LokiHost lokinfer_metallib lokinfer_bench_metallib)
-  target_link_libraries(LokiHost PRIVATE lokinfer_remote lokinfer_bench_lib Catch2::Catch2 "-framework UIKit")
+  target_link_libraries(LokiHost PRIVATE lokinfer_remote lokinfer_speech lokinfer_bench_lib Catch2::Catch2 "-framework UIKit")
   target_compile_options(LokiHost PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
   set_target_properties(LokiHost PROPERTIES
     MACOSX_BUNDLE_INFO_PLIST ${PROJECT_SOURCE_DIR}/ios/TestHost/Info.plist.in
@@ -199,6 +237,8 @@ endif()
 
 add_executable(lokinfer-opt tools/lokinfer_opt.cpp)
 target_link_libraries(lokinfer-opt PRIVATE lokinfer_compiler)
+add_executable(speech-to-text tools/speech_to_text.cpp)
+target_link_libraries(speech-to-text PRIVATE lokinfer_speech)
 add_executable(lokinfer-serve tools/lokinfer_serve.cpp)
 target_link_libraries(lokinfer-serve PRIVATE lokinfer_remote)
 add_executable(lokinfer-bench-conv tools/lokinfer_bench_conv.cpp)
@@ -220,7 +260,7 @@ endif()
 if(LOKINFER_BUILD_TESTS)
   enable_testing()
   add_executable(lokinfer_unit_tests ${LOKINFER_UNIT_TEST_SOURCES})
-  target_link_libraries(lokinfer_unit_tests PRIVATE lokinfer_runtime lokinfer_remote Catch2::Catch2WithMain)
+  target_link_libraries(lokinfer_unit_tests PRIVATE lokinfer_runtime lokinfer_remote lokinfer_speech Catch2::Catch2WithMain)
   include(Catch)
   catch_discover_tests(lokinfer_unit_tests)
 endif()

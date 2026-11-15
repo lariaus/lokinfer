@@ -251,13 +251,21 @@ def build_encoder(sd: dict, device: str = "cpu", variant: str = "basic", options
 
 def build_generate(sd: dict, device: str = "cpu", variant: str = "basic", debug_layers: bool = False,
                    debug_norm: bool = False, options: dict | None = None, nk: bool | None = None,
-                   lm_weights: str | None = None, rms_ss: bool = True, prune_last: bool = True):
+                   lm_weights: str | None = None, rms_ss: bool = True, prune_last: bool = True, token_io: bool = False,
+                   cert: bool = True):
     """Prefill chunks and decode steps of the LM, the KV cache being a caller-owned MUTABLE input:
     ids i64[T] (T <= 2048 new tokens), audio f16[A, 2048] (the rows the chunk's <|audio_pad|> ids take, in order; any
     1-row tensor when there are none), pos i64[1] (tokens already in the cache), kv f16[28, 2, P, 1024] (layers x K/V
     x positions x kv width; written in place, P = the caller's capacity, e.g. kv_cache(...)) -> f32[1, 151936] logits
     of the last new token. Qwen3: RMSNorm eps 1e-6, QK-norm then RoPE (theta 1e6), causal GQA 16 / 8 heads x 128,
-    SwiGLU. One compiled model serves any capacity and any number of sequences (one kv per sequence)."""
+    SwiGLU. One compiled model serves any capacity and any number of sequences (one kv per sequence).
+
+    token_io=True (GPU opt, phase 3 P5 pipelined decode): the decode-step graph whose token never leaves the GPU:
+    ids i64[1] (the previous step's output buffer: read by the GPU only, embedding_dev), pos i64[1], kv -> i64[1] =
+    argmax of the logits (torch's rule) on the GPU. No audio input (decode tokens are plain embeddings, as in the
+    reference's generate), no CPU work, no GPU -> CPU sync: steps can be queued before the previous token is read.
+    cert=True (with the embed.cert.* tables, fold_cert): the head + argmax is lm_head_argmax_cert_opt (phase 3 P11: a
+    certified 6-bit screen, then the dense head's own arithmetic on the survivors: the same token, ~0.39x the bytes)."""
     import lokinfer as lk
     from lokinfer.graph import current_graph
     from lokinfer.ops._def import _as_value
@@ -295,7 +303,9 @@ def build_generate(sd: dict, device: str = "cpu", variant: str = "basic", debug_
     # runs no rmsnorm dispatch inside the LM (2026-11-11, I3.7; docs/kernels/gemm.md) when runtime f16.rms_ss = 1 / 2;
     # the default 0 runs the plain kernels (no gain resolvable yet), so the graph is ready for a quiet-machine A/B
     use_ss = rms_ss and wfmt == "w12"
-    T, A, P = lk.Sym("T"), lk.Sym("A"), lk.Sym("P")
+    assert not token_io or (device == "gpu" and variant == "opt" and not head_w12 and not debug_layers
+                            and not debug_norm), "token_io: GPU opt graph, f16 head, no debug outputs"
+    T, A, P = (1 if token_io else lk.Sym("T")), lk.Sym("A"), lk.Sym("P")
     W = LM_KVH * LM_HD
 
     def cache_view(kv, layer: int, which: int):  # kv[layer, which] as a [P, 1024] buffer (a view of the caller's)
@@ -313,9 +323,12 @@ def build_generate(sd: dict, device: str = "cpu", variant: str = "basic", debug_
 
     def fn(ids, audio, pos, kv):
         nxt = {}  # w12u: the unpacked weights of the next layer
-        emb = (O.embedding_w12_opt(ids, *[c(f"embed.w12.{pl}") for pl in W12_PLANES]) if head_w12
-               else O.embedding(ids, c("embed")))
-        h = O.scatter_audio(emb, ids, to_dev(audio))
+        if token_io:
+            h = O.embedding_dev(ids, c("embed"))
+        else:
+            emb = (O.embedding_w12_opt(ids, *[c(f"embed.w12.{pl}") for pl in W12_PLANES]) if head_w12
+                   else O.embedding(ids, c("embed")))
+            h = O.scatter_audio(emb, ids, to_dev(audio))
         rows = []
         ss = None  # rms_ss: the sum of squares of h, from the op that produced it (None: layer 0)
         for i in range(LM_LAYERS):
@@ -353,10 +366,20 @@ def build_generate(sd: dict, device: str = "cpu", variant: str = "basic", debug_
             logits = to_cpu(O.lm_head_last_w12_opt(normed, *[c(f"embed.w12.{pl}") for pl in W12_PLANES]))
         else:
             head = O.lm_head_last_opt if variant == "opt" else O.lm_head_last
+            if token_io and cert and "embed.cert.codes" in sd:  # P11: certified 6-bit screen, same token
+                return lk.ops.f16_gpu.lm_head_argmax_cert_opt_f16_gpu(
+                    normed, c("embed"), c("embed.cert.codes"), c("embed.cert.scales"), c("embed.cert.norms"))
+            if token_io:
+                return lk.ops.f16_gpu.argmax_f32_gpu(head(normed, c("embed")))
             logits = to_cpu(head(normed, c("embed")))
         extra = [to_cpu(normed)] if debug_norm else []  # tests: every row's final hidden state (golden "lm_norm")
         return (logits, *extra, *rows) if (debug_layers or debug_norm) else logits
 
+    if token_io:
+        return lk.compile(lambda ids, pos, kv: fn(ids, None, pos, kv),
+                          input_types=[lk.TensorType(lk.i64, [1]), lk.TensorType(lk.i64, [1]),
+                                       lk.MutableType(lk.f16, [LM_LAYERS, 2, P, W])],
+                          options=graph_options(options, "generate"))
     return lk.compile(fn, input_types=[lk.TensorType(lk.i64, [T]), lk.TensorType(lk.f16, [A, LM_D]),
                                        lk.TensorType(lk.i64, [1]), lk.MutableType(lk.f16, [LM_LAYERS, 2, P, W])],
                       options=graph_options(options, "generate"))
@@ -542,6 +565,63 @@ def load_weights_w12() -> dict[str, np.ndarray]:
     return load_weights_opt()
 
 
+CERT_DIR = os.path.expanduser("~/.cache/lokinfer/qwen3asr/weights_f16_cert")
+CERT_BITS, CERT_GROUP = 6, 64
+
+
+def cert_tables(table: np.ndarray, rows: int = 4096):
+    """The 6-bit screening copy of the LM head (phase 3 P11, kernel lm_head_argmax_cert_opt): per 64-value group an f16
+    scale s = f16(max|w| / 31) (1 when that rounds to 0), codes q = clip(rint(w / s), -31, 31) stored as q + 32 in a
+    little-endian 6-bit stream (12 words per group); norms f32[V, 2] = (||w_row||, ||w_row - q s||) from EXACT integer
+    sums of squares (every value is a multiple of 2^-24: order-free, so src/speech/model_store.cpp gets the same bytes),
+    converted to double and rounded up to f32. -> (codes i32[V, D*3/16], scales f16[V, D/64], norms f32[V, 2])."""
+    V, D = table.shape
+    G = D // CERT_GROUP
+    qmax = 2 ** (CERT_BITS - 1) - 1
+    codes = np.empty((V, G * 12), np.uint32)
+    scales = np.empty((V, G), np.float16)
+    norms = np.empty((V, 2), np.float32)
+    shifts = np.arange(64, dtype=np.uint64) * 6
+    for a in range(0, V, rows):
+        w = np.asarray(table[a:a + rows], np.float16)
+        wd = w.astype(np.float64).reshape(-1, G, CERT_GROUP)
+        s = (np.abs(wd).max(2) / qmax).astype(np.float16)
+        s[s == 0] = 1.0
+        sd = s.astype(np.float64)[:, :, None]
+        q = np.clip(np.rint(wd / sd), -qmax, qmax)
+        u = (q + 32).astype(np.uint64)                                     # [n, G, 64] 6-bit values
+        low = (u << (shifts % 32)[None, None, :])                          # low parts
+        word = (shifts // 32).astype(np.int64)
+        out = np.zeros((u.shape[0], G, 12), np.uint64)
+        for k in range(64):
+            out[:, :, word[k]] |= low[:, :, k] & 0xFFFFFFFF
+            if shifts[k] % 32 > 26:
+                out[:, :, word[k] + 1] |= u[:, :, k] >> np.uint64(32 - shifts[k] % 32)
+        codes[a:a + rows] = (out & 0xFFFFFFFF).astype(np.uint32).reshape(-1, G * 12)
+        scales[a:a + rows] = s
+        wi = np.rint(w.astype(np.float64) * 2.0 ** 24).astype(np.int64).reshape(-1, G, CERT_GROUP)   # exact
+        ei = wi - np.rint(q * sd * 2.0 ** 24).astype(np.int64)                                        # exact
+        for j, ii in ((0, wi), (1, ei)):
+            ss = (ii * ii).reshape(len(ii), -1).sum(1)                    # exact int64 (< 2^56)
+            n = np.sqrt(ss.astype(np.float64)) * 2.0 ** -24
+            f = n.astype(np.float32)
+            f = np.where(f.astype(np.float64) < n, np.nextafter(f, np.float32(np.inf)), f)
+            norms[a:a + rows, j] = f
+    return codes.view(np.int32), scales, norms
+
+
+def fold_cert(out_dir: str = CERT_DIR) -> str:
+    """embed.cert.codes / .scales / .norms (cert_tables of the tied embedding / LM head), written once."""
+    if os.path.exists(os.path.join(out_dir, "DONE")):
+        return out_dir
+    sd = load_weights()
+    os.makedirs(out_dir, exist_ok=True)
+    for name, arr in zip(("codes", "scales", "norms"), cert_tables(sd["embed"])):
+        np.save(os.path.join(out_dir, f"embed.cert.{name}.npy"), arr)
+    open(os.path.join(out_dir, "DONE"), "w").close()
+    return out_dir
+
+
 def load_weights_opt() -> dict[str, np.ndarray]:
     """The base folded weights + the concatenated ones + the LM's [N, K] GPU weights + their lossless 12-bit planes
     (all memory-mapped: a graph only touches the ones it uses)."""
@@ -549,7 +629,8 @@ def load_weights_opt() -> dict[str, np.ndarray]:
     fold_opt()
     fold_nk()
     fold_w12()
-    for d in (OPT_DIR, NK_DIR, W12_DIR):
+    fold_cert()
+    for d in (OPT_DIR, NK_DIR, W12_DIR, CERT_DIR):
         sd.update({f[:-4]: np.load(os.path.join(d, f), mmap_mode="r") for f in os.listdir(d)
                    if f.endswith(".npy") and not f.endswith(".tmp.npy")})
     return sd
