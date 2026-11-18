@@ -1,0 +1,91 @@
+{
+ "_comment": "Archived from perf/todo.json 2026-11-17: the Llama 3 8-bit port (B0-B16), all done.",
+ "items": [
+  {
+   "status": "done",
+   "phase": "B",
+   "title": "Llama 3 8-bit: beat the best (8B Mac, 3B iPhone)",
+   "sub": [
+    {
+     "status": "done",
+     "title": "B0 todo list + plan"
+    },
+    {
+     "status": "done",
+     "title": "B1 study the MLX int8 format"
+    },
+    {
+     "status": "done",
+     "title": "B2 reference (mlx-lm + torch q8)"
+    },
+    {
+     "status": "done",
+     "title": "B3 study for the port"
+    },
+    {
+     "status": "done",
+     "title": "B4 important shapes"
+    },
+    {
+     "status": "done",
+     "title": "B5 golden data"
+    },
+    {
+     "status": "done",
+     "title": "B6 baselines (MLX, llama.cpp Q8_0)"
+    },
+    {
+     "status": "done",
+     "title": "B7 basic implementation"
+    },
+    {
+     "status": "done",
+     "title": "B8 E2E model test"
+    },
+    {
+     "status": "done",
+     "title": "B9 fusion plan"
+    },
+    {
+     "status": "done",
+     "title": "B10 fused kernels"
+    },
+    {
+     "status": "done",
+     "title": "B11 kernel optimization"
+    },
+    {
+     "status": "done",
+     "title": "B12 model optimization"
+    },
+    {
+     "status": "done",
+     "title": "B13 dashboard benchmarks"
+    },
+    {
+     "status": "done",
+     "title": "B14 kernels to the best"
+    },
+    {
+     "status": "done",
+     "title": "B15 beat the fastest baselines"
+    },
+    {
+     "status": "done",
+     "title": "B16 doc sweep"
+    }
+   ]
+  }
+ ],
+ "progress": [
+  {
+   "label": "Llama 3 8-bit port",
+   "phases": [
+    "B"
+   ],
+   "done": 17,
+   "total": 17,
+   "source": "docs/todo.md checkboxes of the 'Llama 3 8-bit port' section (B0-B16)"
+  }
+ ]
+}

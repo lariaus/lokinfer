@@ -449,3 +449,36 @@ cd $L && scripts/ios_deploy.sh   # afterwards: put LokiHost back
 The phone's app container held about 8.2 GB for this (both model copies). On 2026-11-05 the other baselines' data in
 `Documents/baselines/` (Kokoro, `other/`) was already gone: LokiHost was not installed when the first Qwen3-ASR
 harness was installed, so the data container had been reset. Re-copy that data before re-running those harnesses.
+
+## Llama 3 (f16 1B, 8-bit 3B; 2026-11-15 .. 17)
+
+Harnesses (same bundle id as LokiHost; one framework on the phone at a time; redeploy LokiHost afterwards with
+`LOKINFER_PHONE_LOCK_HELD=1 scripts/ios_deploy.sh` under the phone lock): `<baselines>/llamacpp-ios` (`--llama-llm`),
+`<baselines>/llama3-mlx-swift` (`--mlx-llama3`), `<baselines>/llama3-coreai` (`--coreai-llama3`, f16 only). Both
+llama.cpp and MLX Swift read `short.ids`, `short.tok` (the golden greedy tokens) and `long.ids` from
+`Documents/baselines/$LLAMA3_DATA` (default `llama3` = the 1B; `llama3-3b-q8` = the 3B 8-bit: its own short.ids /
+short.tok from `q8_3b_short.npz`, long.ids = the shared 1B xlong prompt; space-separated ids).
+
+```sh
+# run under scripts/lk-lock /tmp/lokinfer-phone.lock; U = scripts/lk-config iphone_udid, BUNDLE = ... ios_bundle_id
+CASES="verify prefill:16 prefill:128 prefill:512 prefill:2048 decode:128 decode:1024 decode:4096 decode:8192"
+ENV='{"LLAMA3_DATA":"llama3-3b-q8","LOKINFER_BENCH_COOL_S":"8"}'
+copy() { xcrun devicectl device copy to --device $U --domain-type appDataContainer --domain-identifier $BUNDLE \
+  --source "$1" --destination "$2"; }
+# llama.cpp Q8_0 (GGUF path relative to the data dir)
+xcrun devicectl device install app --device $U <DerivedData>/Release-iphoneos/LlamaAsr.app
+for f in short.ids short.tok long.ids; do copy <data>/$f Documents/baselines/llama3-3b-q8/$f; done
+copy <baselines>/models/llama3/Llama-3.2-3B-Instruct-Q8_0.gguf Documents/baselines/llama3-3b-q8/Llama-3.2-3B-Instruct-Q8_0.gguf
+xcrun devicectl device process launch --device $U --console --terminate-existing --environment-variables "$ENV" \
+  $BUNDLE -- --llama-llm metal Llama-3.2-3B-Instruct-Q8_0.gguf 2 7 8320 $CASES
+# MLX Swift on the mlx-community 8-bit dir (config.json, model.safetensors(.index.json), tokenizer files)
+xcrun devicectl device install app --device $U <DerivedData>/Release-iphoneos/MlxLlama3.app
+for f in <mlx-community 3B 8-bit snapshot files>; do copy <snapshot>/$f Documents/baselines/mlx-llama32-3b-8bit/$f; done
+xcrun devicectl device process launch --device $U --console --terminate-existing --environment-variables "$ENV" \
+  $BUNDLE -- --mlx-llama3 mlx-llama32-3b-8bit 2 7 $CASES
+```
+
+Results are `RESULT {...}` JSON lines (verify match, median_ms, device state); recorded with perfdb.record (model
+"Llama-3.2-3B-Instruct-8bit", device "iPhone GPU"). MLX Swift's decode:8192 on the 3B ends the app without an exit
+line (memory), also alone. Core AI (f16 1B only): `--coreai-llama3 <dir>/<model>.aimodel 16 8 64 8320 2 7 <cases>`
+on the single-entry last-row export; the prefill is one `main` call over the whole prompt (re-timed 2026-11-17).

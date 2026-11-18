@@ -1,7 +1,10 @@
 {
- "_comment": "The main page (index.html) renders this list as is. summary: a JSON file of derived data shown under the link (summary.json is rewritten by bench/perfdb.py on every save). main_model: the model being worked on; the main page shows its results table (summary.json configs). main_variants: the rows the table shows, \"<device> <case>\" (chosen for coverage: every device and stage, 30 s plus short / long clips; empty = every comparable row). compare: what the main table compares lokinfer's latest numbers with: \"reference\" (the fastest baseline) or a tagged release's snapshot (results: {model: {\"<device> <case>\": value}}; a missing file or value shows N.A).",
+ "_comment": "The main page (index.html) renders this list as is. summary: a JSON file of derived data shown under the link (summary.json is rewritten by bench/perfdb.py on every save). main_model: the model(s) being worked on (a name or a list); the main page shows one results table each (summary.json configs). main_variants: the rows the table shows (a list, or {model: list} when main_model is a list), \"<device> <case>\" (chosen for coverage: every device and stage, 30 s plus short / long clips; empty = every comparable row). compare: what the main table compares lokinfer's latest numbers with: \"reference\" (the fastest baseline) or a tagged release's snapshot (results: {model: {\"<device> <case>\": value}}; a missing file or value shows N.A).",
  "title": "lokinfer",
- "main_model": "Qwen3-ASR-1.7B",
+ "main_model": [
+  "Llama-3.1-8B-Instruct-8bit",
+  "Llama-3.2-3B-Instruct-8bit"
+ ],
  "pages": [
   {
    "title": "Model results",
@@ -9,33 +12,28 @@
    "summary": "summary.json"
   }
  ],
- "main_variants": [
-  "Mac CPU enc 30s",
-  "Mac CPU prefill 30s",
-  "Mac CPU decode 30s",
-  "Mac CPU e2e 5s",
-  "Mac CPU e2e 30s",
-  "Mac GPU enc 30s",
-  "Mac GPU prefill 2s",
-  "Mac GPU prefill 30s",
-  "Mac GPU decode 2s",
-  "Mac GPU decode 30s",
-  "Mac GPU e2e 30s",
-  "iPhone CPU enc 30s",
-  "iPhone CPU prefill 30s",
-  "iPhone CPU decode 30s",
-  "iPhone CPU decode 300s",
-  "iPhone CPU e2e 30s",
-  "iPhone CPU e2e 300s",
-  "iPhone GPU enc 5s",
-  "iPhone GPU enc 300s",
-  "iPhone GPU prefill 2s",
-  "iPhone GPU prefill 30s",
-  "iPhone GPU prefill 300s",
-  "iPhone GPU decode 30s",
-  "iPhone GPU e2e 30s",
-  "iPhone GPU e2e 300s"
- ],
+ "main_variants": {
+  "Llama-3.1-8B-Instruct-8bit": [
+   "Mac GPU prefill 16",
+   "Mac GPU prefill 128",
+   "Mac GPU prefill 512",
+   "Mac GPU prefill 2048",
+   "Mac GPU decode C=128",
+   "Mac GPU decode C=1024",
+   "Mac GPU decode C=4096",
+   "Mac GPU decode C=16384"
+  ],
+  "Llama-3.2-3B-Instruct-8bit": [
+   "iPhone GPU prefill 16",
+   "iPhone GPU prefill 128",
+   "iPhone GPU prefill 512",
+   "iPhone GPU prefill 2048",
+   "iPhone GPU decode C=128",
+   "iPhone GPU decode C=1024",
+   "iPhone GPU decode C=4096",
+   "iPhone GPU decode C=8192"
+  ]
+ },
  "compare": [
   {
    "name": "Reference"

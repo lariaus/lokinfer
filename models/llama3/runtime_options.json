@@ -1,0 +1,40 @@
+{
+ "_comment": "Llama 3 f16 tuned runtime settings per target (docs/runtime.md 'Runtime options'). 2026-11-15: started from Qwen3-ASR's tuned LM settings (same kernels: [N, K] decode GEMVs, steel prefill GEMMs, K-split LM head, flash attention); re-tuned for Llama in L12 (docs/impl-notes/llama3-f16-port-plan.md).",
+ "mac-gpu": {
+  "f16.attn_flash2": "keys<=2048:off; *:bk16_q0_f0",
+  "f16.swiglu_split": "rows<=160:split; *:fused",
+  "f16.gemv_nk": "ks8x1",
+  "f16.rms_gemv_fused": "2",
+  "f16.steel_shift_m": "1",
+  "f16.steel_splitk": "1024",
+  "f16.lm_head_ks": "4x2",
+  "f16.steel_big_min_rows": "1536",
+  "gpu.early_commit": "0",
+  "_why_gpu.early_commit": "2026-11-15 (Llama 3.1 8B decode): early commit (2 + growth, 2 command-buffer slots) left the GPU idle between the step's 5 command buffers while the CPU waited for a free slot; 40-60 % of steps took 180-210 ms instead of ~55 (bimodal, the GPU dropping its clock in the gaps). Off: 41.3 ms median, 0 / 120 slow steps (GPU busy ~41 ms = the whole step). Qwen's ~10 ms steps gain from early commit; a 41 ms step does not (the CPU encodes the whole step long before the GPU finishes it).",
+  "gpu.work_budget_gflop": "1000",
+  "_why_gpu.work_budget_gflop": "2026-11-15: with early commit off, a 2048-token 8B prefill (~33 TFLOP, ~3.8 s) in one command buffer trips the GPU watchdog; a 1000 GFLOP budget (~0.1 s of GPU work per buffer) splits prefill while decode steps (GEMVs report ~no work) stay one buffer.",
+  "f16.gemm_few_max_rows": "16",
+  "_why_f16.gemm_few_max_rows": "2026-11-15 (L14): llama.cpp's few-row MMA structure (lk_f16o_gemm_fr) for the [N, K] GEMMs at 2-16 rows: 8B prefill 16 68.9 -> 45.5 ms (llama.cpp 53.8); steel 32x32 tiles wasted half the M tile and staged weights through threadgroup memory.",
+  "f16.attn_decode_full_gqa": "0",
+  "_why_f16.attn_decode_full_gqa": "2026-11-17 B11: the 8B's 4-head groups, decode C=1024 / 4096 / 16384, separate processes, 2 rounds: G = 2 24.73 / 26.19 / 30.22 vs G = 4 24.97 / 26.22 / 31.55 ms -> G = 2 here; the default (1: the whole group) is for the iPhone (3B 47.2 -> 40.2 ms at C=8192, 1B -2.9 %)"
+ },
+ "mac-cpu": {},
+ "iphone-gpu": {
+  "f16.attn_keys_per_split": "keys<=4096:0; *:512",
+  "f16.swiglu_split": "rows<=128:split; *:fused",
+  "f16.gemv_nk": "ks8x1",
+  "f16.rms_gemv_fused": "2",
+  "f16.lm_head_ks": "4x2",
+  "f16.attn_decode_ne4": "0",
+  "f16.gemm_thin_max_rows": "128",
+  "f16.gemm_thin_tile": "*:32x32_ks1",
+  "_why_f16.gemm_thin_tile": "2026-11-17 (L15): the thin tensor-API GEMM without the K split (1 simdgroup per 32x32 block, 4x the threadgroups of MLX's ks4) at 17-128 rows: prefill 128 in-model A/B (prof-lokinfer tune, alternating) ks4 39.37 -> ks2 34.24 -> ks1 32.83 ms; 64x32 / 32x64 / 64x64 blocks +12..+116 %. Core AI 33.46.",
+  "gpu.early_commit": "16",
+  "f16.attn_tensor_sg": "8",
+  "gpu.native_apple_kernels": "1",
+  "f16.mps_gemm_min_rows": "1024",
+  "f16.gemm_few_max_rows": "16",
+  "_why_f16.gemm_few_max_rows": "2026-11-15 (L14): 1B prefill 16 24.0 -> 23.3 ms (3 interleaved runs; ahead of the thin tensor-API GEMM at 2-16 rows; 17-128 rows stay on it)."
+ },
+ "iphone-cpu": {}
+}

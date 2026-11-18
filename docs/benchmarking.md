@@ -25,8 +25,18 @@ How lokinfer measures speed, decides between kernel variants and detects regress
 - **Sustained-load slowdown (M2 Max, measured 2026-11-13)**: the GPU slows 15-40 % within seconds of continuous load
   and recovers after ~8 s idle, so a case's median depends on the work that ran just before it. Engine-vs-engine A/Bs
   interleave rounds and set `LOKINFER_BENCH_COOL_S=8` (an idle cool-down before every case, read by both the Python
-  timeit and the llama.cpp CLI harness; perfdb notes it in the recorded row). Method for beating a baseline:
+  timeit and the llama.cpp CLI harness; perfdb notes it in the recorded row). 8 s is not always enough: after a
+  multi-GB model job, a ~1 s case (Llama 8B prefill 512, 2026-11-16) still swung 780-1270 ms run to run with 8 s idle
+  and ranked the engines differently each time; with `LOKINFER_BENCH_COOL_S=30` and 3 interleaved rounds every engine
+  repeated within ~1-4 % (lokinfer 778-780 ms). When engines are within ~15 % on a 0.5-2 s case, compare that way and
+  record the median of the rounds. Power is measurable: `sudo -n /usr/bin/powermetrics --samplers gpu_power -i 1000`
+  during a 20 s back-to-back loop gives W and MHz per engine (energy per call = W x time). Method for beating a baseline:
   [impl-notes/beating-llama-cpp.md](impl-notes/beating-llama-cpp.md); tools in bench/llama_compare/.
+- **Big-model decode A/Bs: one process per variant (2026-11-17).** `prof-lokinfer tune` keeps every variant's graph in
+  one process: for the Llama 8B 8-bit decode, 6 variants all ran ~30 ms (vs 23 ms for one graph) and the ranking
+  inverted (4x2 "-11 %" was +2-3 % in separate processes). Compare decode settings with `bench_llama3.py` + the
+  `LOKINFER_*` env override, one process each, alternating, 2-3 rounds. The day's Mac decode spread was ~1 ms run to
+  run (other processes active): the recorded 8-bit decode rows are medians of 3 rounds interleaved with MLX.
 - **Apple's closed GPU stack** (MPS, MPSGraph, Core AI, Core ML): how to bench, verify (outputs, Neural Engine
   placement), profile and beat it: [impl-notes/beating-apple-gpu-stack.md](impl-notes/beating-apple-gpu-stack.md).
 - **iPhone A/B of runtime settings**: `bench/llama_compare/iphone_setting_ab.py ROUNDS "cases" base NAME=key=val,...`

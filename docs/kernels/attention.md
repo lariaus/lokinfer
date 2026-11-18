@@ -170,6 +170,25 @@ gains 0.3-0.6 %; the bound without the dispatch was 1.7-2.3 %, the prologue cost
 two-op composition. Opt-in `lk_f16o_attn_decode_ne4` (`f16.attn_decode_ne4`, 4 keys per simdgroup step,
 llama.cpp's Apple10 layout) is slower on the M2 Max (+0.5..+1.8 %).
 
+### Llama 3 RoPE from a frequency table (`rope_tab_f16_{cpu,gpu}`, `rope_kv_opt_f16_gpu`) [2026-11-15]
+
+Llama 3 scales its RoPE frequencies ("llama3" rule: low / high frequency bands, factor 8 on the 8B, 32 on the 1B),
+so the frequencies come from a precomputed f32 `inv_freq` table (transformers `ROPE_INIT_FUNCTIONS["llama3"]`, folded
+with the weights) instead of θ: `rope_tab(x, pos, inv_freq)` (basic op, CPU + GPU, `lk_f16_rope_tab`: angle = pos ·
+inv_freq in f32, the half-split rotation of HF's `rotate_half`). Llama has no QK-norm, so the optimized graph fuses
+only RoPE + the KV write: `rope_kv_opt` (`lk_f16o_rope_kv<HD>`, head dim 64 and 128) rotates q in place and writes
+the rotated k and v rows into the caches at pos .. pos + T - 1, bit-identical to `rope_tab` + `kv_write`
+(tests/kernels/test_f16_fused_gpu.py `test_rope_kv_opt_equals_basic`); then `attention_gqa_opt`. Llama decode
+attention: GQA 4:1 (32 q / 8 kv heads), head dim 128 (8B) / 64 (1B).
+
+Decode GQA groups (2026-11-17, the 8-bit port's 3B: 24 q / 8 kv heads): `lk_f16o_attn_decode<HD, G>` takes G q heads
+of one kv head per threadgroup (they share every K / V row read). G was 2 for even groups and 1 otherwise, so the 3B's
+3-head groups read every K / V row 3 times (decode attention at 60 GB/s on the iPhone, C=8192). G = 3 / 4 kernels +
+`f16.attn_decode_full_gqa` (default 1: the whole group): iPhone 3B decode C=8192 47.2 -> 40.2 ms, 1B -2.9 %; the M2
+Max reads each row twice for free (cache), so Llama's mac-gpu options keep G = 2. llama.cpp's fa_vec does not share
+K / V across heads at all; its speed comes from 32 keys of loads in flight per simdgroup step (research agent): our
+`f16.attn_decode_un` (8 / 16 keys per step) measured no gain once the rows are read once.
+
 ## 3. Measured performance
 
 Attention timings in the sources are mostly e2e model deltas; kernel-only numbers are marked as such. Per-kernel

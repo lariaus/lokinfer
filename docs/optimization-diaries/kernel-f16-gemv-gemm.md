@@ -2,7 +2,9 @@
 
 Current state (2026-11-14): Mac all-ours (Apple's 2048-row GEMM edge bounded at <= 0.3 % in-model, I4.60d); iPhone
 LM GEMMs >= 1024 rows on MPS (gpu.native_apple_kernels, after our tensor-op levers failed: entries below), the rest on
-our tensor-op GEMM. Earlier (2026-11-13): decode uses `lk_f16o_gemv_ks_8x1` (K split across 8 simdgroups, 1 row per threadgroup) on
+our tensor-op GEMM. Update 2026-11-17: the Llama iPhone runs the thin tensor GEMM at 17-128 rows with a 32x32 block and no
+K split (`f16.gemm_thin_tile = "*:32x32_ks1"`, prefill 128 -17 %); 8-bit weights have their own diary
+(kernel-q8-gemm-gemv.md). Earlier (2026-11-13): decode uses `lk_f16o_gemv_ks_8x1` (K split across 8 simdgroups, 1 row per threadgroup) on
 [N, K] f16 weights; prefill uses steel `lk_f16o_gemm_32x32_nt` (+ the split SwiGLU at <= 50 rows). Goal (user,
 2026-11-13): faster than llama.cpp's f16 Metal kernels on every shape. Harnesses (session scratch): gemv_vs_llama.swift,
 mm_vs_llama.swift: llama.cpp b12125's own kernels compiled from source into a metallib, dispatched with its exact
@@ -149,3 +151,12 @@ same command buffers (same clock state); GPU timestamps; median of 7-9 rounds.
 - Decision: iphone-gpu `gpu.native_apple_kernels = 1`, `f16.mps_gemm_min_rows = 1024`, `encoder:f16.mps_gemm_min_rows = 0`;
   swizzle setting kept (default 1). Retry ours only with a structural change (MPS's kernel uses async-copy tiles and
   function-constant shapes: kernel-f16-gemv-gemm I4.60d entry).
+
+## 2026-11-17 · iPhone thin tensor GEMM: per-simdgroup block and K split (f16.gemm_thin_tile) · kept 32x32_ks1 (Llama iPhone)
+- Idea / method / numbers: llama3-f16-iphone-gpu.md (the fork agent's L15 work): Core AI's re-timed prefill 128
+  (33.46 ms) was ahead of ours (39.0); the thin kernel (MLX steel_gemm_thin_nax port) templated on its block, pairs on
+  the phone.
+- Result: 32x32_ks4 39.37 -> 32x32_ks2 34.24 -> 32x32_ks1 32.83 ms in-model; 64-wide blocks 12-116 % slower; the
+  1B's prefill 128 recorded 32.44 ms. nk kernel tests on the phone: 672 passed.
+- Decision: `f16.gemm_thin_tile = "*:32x32_ks1"` in models/llama3/runtime_options.json iphone-gpu; Qwen untouched
+  (to retune with the same pairs).

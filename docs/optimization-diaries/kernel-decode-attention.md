@@ -5,6 +5,9 @@ Current state (2026-11-13): key-split (auto splits = ceil(n / 128) capped at 16;
 threadgroup), one softmax update per 4-key tile. Mac C = 480 / 4096 / 15600: 19.4-20 / 66 / 204 us per call (100 /
 254 / 313 GB/s; the LM head reaches 375). iPhone 103-108 GB/s = at bandwidth. Disassembly: 59 registers, 0 spills.
 Research: docs/impl-notes/research-decode-attention.md.
+Update 2026-11-17: G = the whole GQA group (<= 4) per threadgroup by default (`f16.attn_decode_full_gqa`; G was 2 / 1,
+so 3-head groups read K / V 3x: the Llama 3B iPhone decode C=8192 47.2 -> 40.2 ms); Llama's mac-gpu keeps G = 2.
+K / V held as half in registers; keys per step UN = 4 (8 / 16 measured no gain).
 
 ## 2026-11-09 / 10 · keys per split 32-512, more splits, UN = 8 / 2 · reverted
 - Result: auto + UN = 4 best (UN = 8 +3-10 %, 11 splits +4-7 %, 19 splits no better).
@@ -57,3 +60,33 @@ Research: docs/impl-notes/research-decode-attention.md.
 - Result (iPhone, 2 rounds, decode 30 / 111 / 300 s): nsg 4 -0.1 / +0.1 / +0.1 %, + kps 152 (32 splits at C = 4860)
   -0.1 / -0.1 / +0.7 %, + kps 64 0 / +0.4 / +0.7 %. Kept 8. Long-context attention is at ~90 % of peak; the
   split / threadgroup shape is not what limits it.
+
+## 2026-11-17 · settings sweep on the iPhone at head dim 128 (Llama 3.2 3B 8-bit) · nothing kept
+- Idea: iPhone 3B decode C=8192 47.1 ms vs llama.cpp 40.8; profile: attention 15.7 ms at 60 GB/s (53 % SOL, +7.3 ms)
+  while the GEMVs run at 101-111 GB/s. The kernel had been tuned at head dim 64 (Llama 1B) and on Qwen.
+- Result (decode C=4096 / 8192, one process each): ne4=1 37.29 / 46.74, keys per split 256 39.45 / 48.26, baseline
+  37.32 / 47.29 ms (the phone at "fair" / "serious" thermal during the sweep).
+- Decision: no setting change: the gap was structural (next entry).
+
+## 2026-11-17 · the whole GQA group per threadgroup (G = 3 / 4, f16.attn_decode_full_gqa) · kept (default on), Llama mac-gpu off
+- Idea: the host picked G = 2 if (q_heads / kv_heads) is even, else 1: the 3B's 3-head groups ran G = 1, reading
+  every K / V row 3 times (4-head groups: twice).
+- Change: `lk_f16o_attn_decode_hd{64,128}_g{3,4}` + the setting (default 1: G = the group, <= 4, plain kernel; the
+  ne4 kernel keeps G <= 2). Tests: test_attention_gqa_opt + 3B / 1B / 8B decode shapes (314 passed).
+- Result: iPhone 3B decode C=4096 / 8192 37.39 / 47.16 -> 36.10 / 40.25 ms (rep 40.21; llama.cpp 36.59 / 40.81).
+  iPhone 1B (f16, 4-head groups): C=1024 22.99 -> 23.03, C=8192 26.13 -> 25.37 (-2.9 %). Mac 8B (8-bit, separate
+  processes, 2 rounds, C=1024 / 4096 / 16384): G = 2 24.73 / 26.19 / 30.22 vs G = 4 24.97 / 26.22 / 31.55.
+- Decision: default 1; models/llama3/runtime_options.json mac-gpu = 0 (the M2 Max serves the second read of a row
+  from cache; G = 4 costs registers and threadgroup memory). Retry G = 4 on the Mac only with a lighter merge.
+- Refs: B11, docs/kernels/attention.md "Decode GQA groups".
+
+## 2026-11-17 · keys per simdgroup step 8 / 16 (f16.attn_decode_un) · no gain
+- Idea: research agent (llama.cpp fa_vec_f16.metal / ggml-metal-ops.cpp; MLX sdpa_vector.h): llama.cpp does not share
+  K / V across GQA heads (one q head per threadgroup, repeats from cache) and reaches ~110 GB/s by keeping 32 keys of
+  loads in flight per simdgroup step (C = 32, unrolled half4 loads, the softmax once per 32 keys, nwg = 32 interleaved
+  splits); MLX 2-pass: TK = 4 rows prefetched, 3 heads as 3 simdgroups of one threadgroup. Ours: UN = 4, K / V held
+  as half now (`half kr[UN][PER]`).
+- Result: iPhone 3B (full GQA) C=1024 / 8192: UN 4 / 8 / 16 = 32.71 / 32.78 / 32.91, 40.33 / 40.49 / 40.79 ms. Mac
+  8B (G = 4): UN 8 25.13 / 27.02 / 33.74 vs UN 4 24.97 / 26.22 / 31.55. Attention tests pass with each UN.
+- Decision: UN = 4 stays (option kept). Once each K / V row is read once, more loads in flight only add registers.
+  Retry llama.cpp's C = 32 structure (lane = key softmax, interleaved splits) only if attention shows headroom again.

@@ -32,6 +32,22 @@ DEFAULT_META = {
             "cases": ["2s", "5s", "10s", "30s", "60s", "111s", "300s", "1200s"],
             "description": "end to end, warm (phase 3, docs/speech-to-text.md): float32 16 kHz PCM in memory -> text in a process with the model loaded: features + encoder + prefill + greedy decode + detokenize + transcription_only (English, max_new_tokens = 128 + 8 s, one pass up to 20 min), f16. lokinfer = SpeechToText (C++); transformers MPS = the reference path (processor + generate + decode); mlx-audio = its own pipeline (Python). Clips: the Qwen3-ASR LibriSpeech clips (bench/speech/bench_e2e.py)",
         },
+        "Llama-3.1-8B-Instruct": {
+            "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=16384"],
+            "description": "LLM forward pass, f16 weights and compute (the bf16 checkpoint rounded to f16; every baseline f16 too). prefill T = a T-token prompt at position 0 in one call, last-row logits; decode C=n = one token at context n (the KV cache holds n tokens). llama.cpp: llama-bench (pp T; tg 16 at depth n, per token). Mac GPU (the 8B is the Mac target; docs/impl-notes/llama3-f16-port-plan.md)",
+        },
+        "Llama-3.2-1B-Instruct": {
+            "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=8192"],
+            "description": "LLM forward pass, f16 (as Llama-3.1-8B-Instruct's cases). The iPhone target (iPhone GPU); Mac GPU as a reference point",
+        },
+        "Llama-3.1-8B-Instruct-8bit": {
+            "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=16384"],
+            "description": "LLM forward pass, MLX 8-bit affine weights (mlx-community/Meta-Llama-3.1-8B-Instruct-8bit: uint8 + f16 scale / bias per 64-weight group, embedding and head quantized), f16 activations; cases as Llama-3.1-8B-Instruct. Baselines: MLX on the same checkpoint, llama.cpp Q8_0 (same 8.5 bits / weight, symmetric blocks of 32). Mac GPU target (docs/impl-notes/llama3-q8-port-plan.md)",
+        },
+        "Llama-3.2-3B-Instruct-8bit": {
+            "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=8192"],
+            "description": "LLM forward pass, MLX 8-bit affine weights (mlx-community/Llama-3.2-3B-Instruct-8bit, tied head), as Llama-3.1-8B-Instruct-8bit's cases. The iPhone target (iPhone GPU)",
+        },
         "Kokoro-82M": {
             "cases": ['word', 'real28', 'app47f', 'app47m', 'app59f', 'app59m', 'app71f', 'app71m', 's6f', 's6m', 's9f', 's9m', 'real117', 's20f', 's28f', 'rand510'],
             "description": "ids + style + speed -> audio, one forward pass. appNN{f,m} = real sentences at the p5/median/p95 token length (T = 47/59/71, 3-5 s) of the app's TTS workload, in the app's two voices (f = af_heart, m = am_echo); s6/s9{f,m} = 6 s / 8 s sentences; s20f = a 20 s paragraph; s28f = a real-text near-max chunk (T = 487, 26 s); word = one-word edge (T = 9); real28 / real117 = older short / long cases; rand510 = max context with random ids",

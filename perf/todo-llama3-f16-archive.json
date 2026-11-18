@@ -1,0 +1,91 @@
+{
+ "_comment": "Archived from perf/todo.json 2026-11-17: the Llama 3 f16 port (L0-L16), all done.",
+ "items": [
+  {
+   "status": "done",
+   "phase": "L",
+   "title": "Llama 3 f16 port: beat the best (8B Mac, 1B iPhone)",
+   "sub": [
+    {
+     "status": "done",
+     "title": "L0 todo list + plan"
+    },
+    {
+     "status": "done",
+     "title": "L1 study the model"
+    },
+    {
+     "status": "done",
+     "title": "L2 reference model (transformers)"
+    },
+    {
+     "status": "done",
+     "title": "L3 study for the port"
+    },
+    {
+     "status": "done",
+     "title": "L4 important shapes"
+    },
+    {
+     "status": "done",
+     "title": "L5 golden data"
+    },
+    {
+     "status": "done",
+     "title": "L6 baselines"
+    },
+    {
+     "status": "done",
+     "title": "L7 basic implementation"
+    },
+    {
+     "status": "done",
+     "title": "L8 E2E model test"
+    },
+    {
+     "status": "done",
+     "title": "L9 fusion plan"
+    },
+    {
+     "status": "done",
+     "title": "L10 fused kernels"
+    },
+    {
+     "status": "done",
+     "title": "L11 kernel optimization"
+    },
+    {
+     "status": "done",
+     "title": "L12 model optimization"
+    },
+    {
+     "status": "done",
+     "title": "L13 dashboard benchmarks"
+    },
+    {
+     "status": "done",
+     "title": "L14 kernels to the best"
+    },
+    {
+     "status": "done",
+     "title": "L15 beat the fastest baselines"
+    },
+    {
+     "status": "done",
+     "title": "L16 doc sweep"
+    }
+   ]
+  }
+ ],
+ "progress": [
+  {
+   "label": "Llama 3 f16 port",
+   "phases": [
+    "L"
+   ],
+   "done": 17,
+   "total": 17,
+   "source": "docs/todo.md checkboxes of the 'Llama 3 f16 port' section (L0-L16)"
+  }
+ ]
+}

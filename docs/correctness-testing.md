@@ -100,6 +100,25 @@ encoder rule at 300 s; RoPE θ off by 1 % fails the logit rules at 300 s (aggreg
 it: 2.90e-2 vs torch's 2.49e-2); one-ulp f16 weight noise (2⁻¹¹) passes, as it should. Short clips (10 s) pass all
 three faults: short positions barely move under them, the long clips are the ones that show them.
 
+## Model-level 8-bit rules (Llama 3 8-bit) [built 2026-11-17]
+
+A pre-quantized checkpoint (MLX affine int8: `w = s * q + b` per group of 64) defines the model as its exactly
+dequantized weights, not the original bf16 model:
+- Goldens (`python -m models.llama3.goldens <size> --format q8`): float64 on the exact dequantized weights (truth),
+  plus torch f16 MPS on the f16-rounded dequant (the "f16 engine" reference for the RMS ratio); the same token / near-tie
+  rule and logit bounds as the f16 rules above (8B: worst 1.93x torch f16's RMS).
+- Kernels (`tests/kernels/test_q8_gpu.py`): two references by path. M = 1 GEMVs never round the weight: reference =
+  the exact dequant, bound = f16 output rounding + 2^-22 per group of the separate `|s sum(xq)| + |b sum(x)|` products
+  (they cancel: b ~ -128 s, so the float error follows their size, not w's). Every M > 1 path rounds the weight once to
+  half (`half(fma(s, q, b))`, the `dequant_q8` value): reference = x @ f16(w)^T, the one-rounding GEMM bound. A new
+  path must keep that rounding (the half-dequant option is tested bit-identical to the float one).
+- The certified 8-bit head (`lm_head_argmax_cert_q8_opt`) must equal the dense q8 head + argmax exactly: its rescore
+  is the dense kernel's per-row arithmetic, and its screening tables store ||A_row|| (A = |s q| + |b|) in the
+  row-norm slot so the screen's rounding term covers the dense q8 kernel's error (tests: random, the full head shape,
+  duplicate best rows, a flat head forcing the fallback; Mac and phone).
+- Model tests of big checkpoints: build every graph of a module from ONE weight load (module fixture) and free a
+  second weight set (e.g. the basic variant's raw planes, class-scoped) before the next is built.
+
 ## On the iPhone [built; run on the phone 2026-11-02]
 
 `scripts/ios_deploy.sh` runs the C++ suite on the phone and then keeps the remote executor up.

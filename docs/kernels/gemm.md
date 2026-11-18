@@ -274,6 +274,41 @@ r = rsqrt(sum / K + eps). Replaces the separate rmsnorm dispatch before qkv and 
 to exact math than the two-step path (no half-rounded normalized row). The threadgroup-prologue variant
 (f16.rms_gemv_fused = 1) is +14..+23 % here.
 
+### 8-bit weights: MLX affine int8, group 64 (`f16_fused.metal` `lk_q8_*`, `f16_tensor.metal` `lk_f16t_gemm*_q8*_nax`) [built 2026-11-17, Llama 3 8-bit]
+
+Weights q u8 [N, K] + scales / biases f16 [N, K / 64], `w = s * q + b` (docs/models/llama3-8bit.md). Paths:
+- **M = 1** `lk_q8_gemv_ks<SG, R>` (`f16.q8_gemv`, 8x1): the f16 K-split GEMV with 16 bytes per lane per step (a quarter
+  group) and `acc = fma(s, sum(x q), fma(b, sum(x), acc))` in float; 94 % of the decode bound on the M2 Max. An
+  rmsnorm folded into it (`lk_q8_rmsi_gemv_ks`) was 14 % slower: the int8 GEMV is already ALU-heavy.
+- **2-16 rows** `lk_q8_gemm_fr<NT, RT>`: llama.cpp PR #29869's few-row MMA (int8 straight into 8x8 float fragments, K
+  split across simdgroups); a lane's 16 bytes per 64-chunk are one group. 8B prefill 16: 155 -> 40 ms.
+- **17-1024 rows, Mac** `lk_q8_gemm<BM, BN, BK, WM, WN, SWIGLU, HD, OT>`: steel's A loader + MMA with a B loader that
+  dequantizes 8-16 bytes per thread per K tile to half in threadgroup memory (MLX qmm_t's design); 64x64 tiles from 64
+  rows (32x32 dequantizes each weight 4x at M = 128: +16 %). Tried without a gain: next-tile prefetch, exact half
+  dequant (bit-identical, ALU not the limiter), 128-row tiles, split-K (`lk_q8_gemm_sk`).
+- **17-1024 rows, Apple10+** `lk_f16t_gemm_q8_nax`: the w12 tensor kernel with int8 B fragments; the shared-B-tile
+  variant (`lk_f16t_gemm_q8s_nax`) was slower (the int8 dequant is cheap). iPhone 3B prefill 128: 287 -> 107 ms.
+- **above 1024 rows**: `dequant_q8` into an f16 scratch + the f16 GEMM (its traffic amortized over the rows).
+- **gate|up SwiGLU**: one float-output GEMM over the 2N rows (`lk_q8_gemm_*_f32`, `lk_f16t_gemm_q8_nax_*_f32`) +
+  `lk_f16o_swiglu_rows` (`f16.q8_swiglu_split`): the fused two-K-loop kernels ran at 5.7 vs 7.7 TF/s on the iPhone.
+Every M > 1 path computes `x @ f16(w)^T` (`half(fma(s, q, b))`, the `dequant_q8` value). Certified 8-bit LM head:
+`lm_head_argmax_cert_q8_opt` (docs/models/llama3-8bit.md).
+
+### Few-row f16 GEMM on [N, K] weights (`f16_fused.metal`: `lk_f16o_gemm_fr_<NT>x<RT>[_swiglu]`) [built 2026-11-16, Llama default Mac + iPhone]
+
+2 <= M <= 16 activation rows (small prefills, verify / speculative steps), `f16.gemm_few_max_rows` (default 0 = off;
+Llama 3 `runtime_options.json` 16 on both devices). The structure of llama.cpp's `kernel_mul_mv_mma` (pinned b12125,
+kernels/mul_mv_mma.metal, PR #29869): 8x8 float simdgroup MMA, weights loaded straight from device memory into the A
+fragments (each lane 16 contiguous halves of one row per 64-wide K chunk: no threadgroup staging, no barrier in the K
+loop), activations (f16) converted into the B fragments, the threadgroup's NSG simdgroups splitting K (chunks sg,
+sg + NSG, ...), one reduction of the partial 8·NT x 8·RT tiles through <= 16 KB of threadgroup memory, residual or
+SwiGLU (gate and up tiles in the same pass) in the store. Tiles (host, `encodeFewRows`): RT = 2 above 8 rows; NSG 16
+up to N = 6144 else 8, halved while above K / 64; NT from 4, halved while fewer than 128 threadgroups or the
+reduction tile would exceed 16 KB. Needs K % 64 == 0 and 16-byte-aligned x / w (else the steel / thin path).
+Measured: Llama 3.1 8B prefill 16 on the M2 Max 68.9 -> 45.5 ms (steel 32x32 tiles before: half of each M tile
+wasted, ~230 GB/s); Llama 1B iPhone prefill 16 24.0 -> 23.3 ms (vs the thin tensor-API GEMM). Tests:
+tests/kernels/test_f16_nk_gpu.py (variant `f16.gemm_few_max_rows=16`).
+
 ### 12-bit weights ("w12": `lk_f16o_[rms_]gemv_w12_*`, `lk_f16o_gemm_w12_*`, `lk_f16o_w12_unpack`, `lk_f16o_lm_head_w12_*`, `lk_f16o_embed_w12`) [built 2026-11-09; Qwen3-ASR GPU default 2026-11-09 ~20:30 .. 2026-11-13, opt-in since (user): docs/models/qwen3-asr.md "12-bit weights (opt-in)"]
 
 Qwen3-ASR's checkpoint is bf16, so its f16 weights have their low 3 mantissa bits zero (all but 0.12 %: bf16 values in

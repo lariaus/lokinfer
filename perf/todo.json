@@ -1,135 +1,14 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items.",
- "updated": "2026-11-15 12:43",
+ "updated": "2026-11-17 15:17",
  "items": [
   {
-   "status": "done",
-   "title": "Speech-to-text features F1-F9",
-   "sub": [
-    {
-     "status": "done",
-     "title": "F1 audio front end"
-    },
-    {
-     "status": "done",
-     "title": "F2 tokenizer + text layer"
-    },
-    {
-     "status": "done",
-     "title": "F3 SpeechToText API"
-    },
-    {
-     "status": "done",
-     "title": "F5 speech-to-text CLI"
-    },
-    {
-     "status": "done",
-     "title": "F6 load warm-up"
-    },
-    {
-     "status": "done",
-     "title": "F7 model cache"
-    },
-    {
-     "status": "done",
-     "title": "F8 correctness + long audio"
-    },
-    {
-     "status": "done",
-     "title": "F9 E2E bench"
-    }
-   ],
-   "phase": "3"
-  },
-  {
    "status": "todo",
-   "phase": "3",
-   "title": "Multi-entry Qwen executable (deferred)",
-   "eta_hours": 0
-  },
-  {
-   "status": "done",
-   "title": "STT E2E test (55 / 55 identical)",
-   "phase": "3"
-  },
-  {
-   "status": "done",
-   "title": "Full test step 1: all tests",
-   "phase": "3"
-  },
-  {
-   "status": "done",
-   "title": "Phase 3 perf plan (done)",
-   "research": "Per item in docs/todo.md (MLX async eval, Metal 4 queue, mlx-audio PR 783, transcribe.cpp batched decode, Asahi power tables, llama.cpp mmap, antirez qwen-asr)",
-   "sub": [
-    {
-     "status": "done",
-     "title": "P1 faster load (-61 %)"
-    },
-    {
-     "status": "done",
-     "title": "P2 load breakdown (223 ms warm)"
-    },
-    {
-     "status": "done",
-     "title": "P3 encoder cliff (none)"
-    },
-    {
-     "status": "done",
-     "title": "P4 GPU clock (no cheap fix)"
-    },
-    {
-     "status": "done",
-     "title": "P5 pipelined decode (opt-in)"
-    },
-    {
-     "status": "done",
-     "title": "P5 iPhone A/B (+0.5 % only)"
-    },
-    {
-     "status": "done",
-     "title": "P6 fewer dispatches (<= 1.5 %)"
-    },
-    {
-     "status": "todo",
-     "title": "P7 long-audio batching (parked)",
-     "eta_hours": 0
-    },
-    {
-     "status": "done",
-     "title": "P8 context reuse (app sends none)"
-    },
-    {
-     "status": "todo",
-     "title": "P10 tooling (parked)",
-     "eta_hours": 0
-    },
-    {
-     "status": "done",
-     "title": "P11 fast LM head (iPhone -10 %)",
-     "eta_hours": 0
-    },
-    {
-     "status": "done",
-     "title": "P11b 8-bit screen (no gain)"
-    },
-    {
-     "status": "done",
-     "title": "Binary archive (not worth it)"
-    }
-   ],
-   "phase": "3"
+   "phase": "X",
+   "title": "Bug: q8 opt zeros after basic graph",
+   "eta_hours": 2,
+   "research": "Metal residency sets / aliasing with many no-copy mmapped buffers"
   }
  ],
- "progress": [
-  {
-   "label": "Qwen3-ASR phase 3",
-   "phases": [
-    "3"
-   ],
-   "done": 21,
-   "total": 24,
-   "source": "docs/todo.md checkboxes of the phase 3 section (recounted 2026-11-15 after the step 7 sweep): features F1-F3, F5-F9 + device argmax (P5) + the STT E2E test + P1, P3 done; open: multi-entry (deferred), P2, P4-P11"
-  }
- ]
+ "progress": []
 }

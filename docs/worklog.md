@@ -1473,3 +1473,46 @@ Night (phone back, autonomous):
 - 2026-11-15 12:35-12:43: P6 iPhone bound (LokiHost launched with LOKINFER_DEBUG_SKIP_KERNELS via DEVICECTL_CHILD_):
   combine skipped = -0.4..-1.5 % per step -> closed; P7 / P10 parked; perf plan closed (outcome in phase3-perf-ideas.md).
   LokiHost redeployed normally afterwards.
+- 2026-11-15 15:55-17:35: Llama 3 f16 port (user): L0-L5, L7-L10 done (reference = generate; goldens 1B + 8B; new ops
+  rope_tab, rope_kv_opt; models/llama3; basic + opt pass the goldens: 1B 8 / 8, 8B 4 / 4). L6 8B baselines + L12 first
+  pass: ahead on 7 / 8 cases on the Mac GPU after gpu.early_commit 0 + work budget (bimodal decode found and fixed);
+  memory / swap and case-order lessons in docs/optimization-diaries/llama3-f16-mac-gpu.md.
+- 2026-11-15 17:45-18:15: Llama L6 / L8 / L12 / L3 done, L14-L15 started. MLX Swift iPhone harness built
+  (lokinfer-baselines/llama3-mlx-swift; mlx-swift-lm 3.32.3 API: loadContainer(from:using:) + a stub tokenizer) and
+  recorded (verify = golden tokens; lokinfer ahead on 8 / 8). .lkm options / mmap findings re-tested: swap artifacts.
+  Logit-bound tests (80 rows per case vs f64; worst 2.1x torch f16 1B, 1.5x 8B). New few-row MMA GEMM
+  lk_f16o_gemm_fr (llama.cpp PR #29869 structure, research agent): 8B prefill 16 69 -> 44.4 ms (llama.cpp 53.8),
+  iPhone 1B 24.0 -> 23.3. Certified head on the iPhone decode: -12 % (tie with llama.cpp broken); Mac neutral.
+  lokinfer now ahead on all 16 dashboard cases. prof-lokinfer Llama targets; 8B prefill 2048 profile; tile autotune
+  running.
+- 2026-11-16 09:36-10:20 + 19:50-20:45: Core AI baseline for Llama 3 (user: the fastest frameworks are the baselines; rule in
+  how-to-port-model-details.md + memory): exporter wrapper (Mistral path + llama3 RoPE, single last-row entry),
+  harness llama3-coreai (Mac CLI + iOS app), verified, recorded (lokinfer ahead everywhere). Long detour on memory:
+  per-entry-point and per-shape weight copies thrashed the 32 GB Mac (docs: big-models.md "Never hold the weights
+  twice"); disk: Bazel caches (user) + Core AI / MPSGraph caches deleted, 125 -> 233 GB free. MPS for the 8B
+  prefill GEMMs: -0.2 % (noise), not taken. Blocked: Xcode account signed out (iOS builds).
+- 2026-11-17 09:05-10:55: Llama 3 8-bit port (B0-B11, Mac 8B; user: "optimize the hell out of this model and beat the
+  fastest reference frameworks"): MLX affine int8 format study, float64 reference + goldens (15 min), basic graph,
+  E2E tests; baselines llama.cpp Q8_0 + MLX recorded (Core AI: no int8 preset). Opt graph with new 8-bit ops:
+  K-split GEMV (decode ahead of MLX from the start), dequant-in-loader steel GEMM lk_q8_gemm, few-row MMA
+  lk_q8_gemm_fr (prefill 16 155 -> 40 ms); tile tune (64x64 from 64 rows); prefetch / half-dequant / bigger tiles
+  tried, not kept (diary llama3-q8-mac-gpu.md). Status: ahead everywhere except prefill 128 (~1 % behind llama.cpp)
+  and a decode C=128 re-measure. In parallel (fork agent): the iPhone Core AI re-time put Core AI ahead at 1B
+  prefill 128 (33.5 vs 38.9 ms) -> thin tensor GEMM without K split (f16.gemm_thin_tile) -> 32.4 ms, L15 done.
+  Lesson: a fork's "worktree" isolation applies to the session's repo (english-practice), not ~/i/lokinfer: its
+  first edits landed in the main lokinfer tree and broke a build; it moved to its own git worktree.
+- 2026-11-17 10:55-14:05: Llama 3 8-bit port finished (B11-B16): Mac split SwiGLU (prefill 128 ahead of llama.cpp);
+  iPhone 3B: goldens, llama.cpp Q8_0 + MLX Swift baselines (harnesses take LLAMA3_DATA), a tensor-op q8 GEMM
+  (prefill 128 287 -> 107 ms), the split SwiGLU on tensor ops, full-GQA decode attention (the 3B's 3-head groups read
+  K / V 3x: C=8192 47.2 -> 40.2 ms; the f16 1B -2.9 % too), a certified 8-bit LM head (iPhone decode -2.7 %). Mac
+  decode settled with 3 interleaved rounds vs MLX (ahead 3.3-5.1 %). Ahead of the fastest baseline on all 16 cases
+  (docs/models/llama3-8bit.md). Not kept (diaries): prefetch, half dequant, 128-row tiles, split-K, shared-B tensor
+  tile, rmsnorm-folded q8 GEMV (both / qkv only), decode keys per step 8 / 16, full GQA on the Mac.
+- 2026-11-17 14:31-15:17: doc audit (user: "did you update everything in detail? the diaries for models / kernels?"):
+  the kernel-level experiments were only in the model diaries -> new kernel-q8-gemm-gemv.md (every q8 kernel
+  experiment), kernel-decode-attention.md (settings sweep, full GQA, UN), kernel-f16-gemv-gemm.md (the thin tile);
+  model diaries got the README's format (current state, decision tags); diary README file index; baselines.md § 9
+  (Core AI re-time) + § 9b (8-bit baselines); impl-notes/iphone-baselines.md "Llama 3" (harness commands,
+  LLAMA3_DATA); profiling.md (Llama targets + the in-process tune trap); correctness-testing.md "Model-level 8-bit
+  rules"; benchmarking.md (one process per decode variant); perf/pages.json main page -> the 8-bit models (16 / 16
+  "best"). Scanned the changed files for home paths / personal info: none.

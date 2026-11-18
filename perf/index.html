@@ -235,7 +235,15 @@ function render() {
     }
     // the summary page's entry also carries the main model's overall results table (pages.json main_model)
     let mm = "";
-    if (p.summary && cfg.main_model) { try { mm = mainTable(cfg.main_model, JSON.parse(sums[i]), cfg.main_variants, cfg.compare || [], tags); } catch (e) {} }
+    // main_model: one model or a list (one table each); main_variants: a list, or {model: list} per model
+    if (p.summary && cfg.main_model) {
+      try {
+        const S = JSON.parse(sums[i]);
+        const models = Array.isArray(cfg.main_model) ? cfg.main_model : [cfg.main_model];
+        const mv = cfg.main_variants;
+        mm = models.map(m => mainTable(m, S, mv && !Array.isArray(mv) ? mv[m] : mv, cfg.compare || [], tags)).join("");
+      } catch (e) {}
+    }
     return `<li class="item"><a href="${esc(p.href)}"><b>${esc(p.title)}</b></a>${upd}` +
            `${p.description ? `<span class="desc">${esc(p.description)}</span>` : ""}${sum}${mm}</li>`;
   }).join("");

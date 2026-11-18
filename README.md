@@ -57,6 +57,12 @@ Python implementation's ([docs/qwen-asr-e2e-test.md](docs/qwen-asr-e2e-test.md))
   API); identical transcripts to the reference Python path on the Mac and iPhone GPU, and faster end to end than
   transformers (MPS) and mlx-audio on the Mac: [docs/speech-to-text.md](docs/speech-to-text.md). Now: the perf plan
   [docs/impl-notes/phase3-perf-ideas.md](docs/impl-notes/phase3-perf-ideas.md).
+- **Llama 3 f16** (Llama-3.1-8B-Instruct on the Mac GPU, Llama-3.2-1B-Instruct on the iPhone GPU; forward pass with a
+  caller-owned KV cache): matches the reference greedy tokens and float64 logit bounds, and is ahead of llama.cpp,
+  MLX / MLX Swift, Core AI and torch MPS on all 16 dashboard cases: [docs/models/llama3.md](docs/models/llama3.md).
+- **Llama 3 8-bit** (MLX affine int8 checkpoints: Llama-3.1-8B-Instruct-8bit on the Mac GPU, Llama-3.2-3B-Instruct-8bit
+  on the iPhone GPU): int8 GEMV / few-row MMA / dequantizing steel and tensor-op GEMMs, a certified 8-bit LM head;
+  ahead of llama.cpp Q8_0 and MLX / MLX Swift on the dashboard cases: [docs/models/llama3-8bit.md](docs/models/llama3-8bit.md).
 
 ## Requirements
 
@@ -158,7 +164,7 @@ PyTorch f16's own error, [docs/correctness-testing.md](docs/correctness-testing.
 | `include/`, `src/` | IR, verifier, compiler passes, runtime (CPU thread pool, Metal 4 GPU context), remote executor |
 | `kernels/` | CPU (NEON, SME2, Accelerate) and GPU (Metal) kernels |
 | `python/` | the Python package and its nanobind extension |
-| `models/` | model graphs: Kokoro-82M, Qwen3-ASR-1.7B, GPT-2, ResNet-18, MobileNetV2, DCGAN, MNIST |
+| `models/` | model graphs: Kokoro-82M, Qwen3-ASR-1.7B, Llama 3, GPT-2, ResNet-18, MobileNetV2, DCGAN, MNIST |
 | `tests/` | unit, lit, Python, model, perf-goal and end-to-end tests |
 | `bench/`, `perf/` | benchmarks, baselines and the perf dashboard data |
 | `ios/` | the iOS test host (runs the C++ tests on the device, then serves as a remote executor) |

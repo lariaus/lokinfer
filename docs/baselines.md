@@ -25,6 +25,8 @@ Reference impls per model × device. `target` (an artificial goal, never a basel
 | model | Mac CPU | Mac GPU | iPhone CPU | iPhone GPU |
 |---|---|---|---|---|
 | Qwen3-ASR-1.7B (f16, § 8; 2026-11-06) | torch eager, torch.compile, llama.cpp | torch MPS, torch.compile MPS, MLX, MLX Swift (Mac CLI), llama.cpp Metal, Core AI (+ pipelined), Core ML (LM only, 2026-11-14) | llama.cpp | MLX Swift, llama.cpp Metal, Core AI, Core ML (LM only, 2026-11-14) |
+| Llama 3 f16 (§ 9; 2026-11-16): 8B Mac, 1B iPhone | — | torch MPS, MLX, llama.cpp Metal, Core AI | — | MLX Swift, llama.cpp Metal, Core AI |
+| Llama 3 8-bit (§ 9; 2026-11-17): 8B Mac, 3B iPhone | — | MLX (the mlx-community checkpoints), llama.cpp Metal Q8_0 (converted from the bf16 originals: same 8.5 bits / weight); Core AI: no int8 preset | — | MLX Swift (decode C=8192 dies: phone memory), llama.cpp Metal Q8_0 |
 | Kokoro-82M | torch eager, torch.compile, ExecuTorch XNNPACK | torch MPS, torch.compile MPS, MLX, MLX Swift | ExecuTorch XNNPACK | MLX Swift |
 | ResNet-18 | torch eager, torch eager tuned, torch.compile | torch MPS, torch.compile MPS, MLX | in progress (ExecuTorch XNNPACK) | none yet |
 | MobileNetV2 | torch eager, torch.compile | torch MPS, torch.compile MPS, MLX | in progress (ExecuTorch XNNPACK) | none yet |
@@ -400,3 +402,52 @@ by the Q7 dashboard runs (2026-11-06: shared harness, decision 11 protocol, ever
 iPhone included). Observations: MLX prefill is slower on the M2 Max than
 on the iPhone (s30: 457 vs 145 ms; the A20's GPU has f16 matrix units, the M2's has none). torch CPU f16 is dominated
 by the encoder's f16 convolutions (s10: 4.2 s).
+
+## 9. Llama 3 f16 (8B Mac GPU, 1B iPhone GPU; 2026-11-15 / 16)
+
+Cases: `bench/perfdb.py` DEFAULT_META (prefill 16 / 128 / 512 / 2048; decode C = 128 / 1024 / 4096 / 16384 on the
+8B, 8192 on the 1B); 8 s idle before each case for every engine (`LOKINFER_BENCH_COOL_S=8`). Every harness checks
+the golden greedy tokens (models/llama3/goldens.py) before timing. Results and the comparison:
+[models/llama3.md](models/llama3.md).
+
+- **llama.cpp** (b12125, GGUF F16 from `convert_hf_to_gguf.py --outtype f16`): Mac `llama-bench` JSON (prefill
+  `-p T -n 0`, decode at depth); iPhone `<baselines>/llamacpp-ios --llama-llm` (Metal).
+- **MLX** (Mac, `.venv-mlx`, mlx-lm; weights converted f16): `bench/models/bench_llama3_baselines.py`, the faster of
+  mlx-lm's two-pass prefill and one pass; **MLX Swift** (iPhone): `<baselines>/llama3-mlx-swift` (mlx-swift-lm 3.32.3).
+- **torch MPS** (Mac): the reference model with SDPA, `inference_mode`, `cache.crop(-1)`.
+- **Core AI** (Apple, macOS / iOS 27): `<baselines>/coreai-llama3/export_llama3.py` wraps Apple's coreai-models
+  exporter: no Llama module, so the Mistral classes (same architecture) with Llama 3's RoPE frequency table (the
+  Mistral path silently drops `rope_scaling`); `LLAMA3_SINGLE_ENTRY=1` = one `main` entry point returning last-row
+  logits (Core AI keeps one weight copy per entry point). Harness `<baselines>/llama3-coreai` (Mac CLI + iOS app, same
+  bundle id as LokiHost): GPU-preferred, `expectFrequentReshapes`; prefill = one `main` call per 2048-token chunk;
+  decode = `main` at position C over a non-prefilled cache. The iOS platform export (Apple's static-shape engine) puts
+  int8 embeddings in even with `--compression none`, so the phone runs the dynamic export, specialized on the
+  device. Mac 8B: the specialization is a 31 GB MPSGraph package (two weight layouts); one case per fresh process,
+  `native_server_cli` stopped; decode C = 4096 / 16384 and prefill 512 still page intermittently and are not recorded
+  (best single calls 58 / 63 / 823 ms, all slower than lokinfer). The verify ran on the two-entry export (64 / 64
+  tokens; per-shape re-specialization makes a greedy verify of the 8B take ~16 GB per step) and on the 1B single-entry
+  export (identical).
+- **Core AI iPhone re-time (2026-11-17):** prefill = ONE `main` call over the whole prompt (not 2048-chunk loops over a
+  prefilled cache): 1B prefill 16 / 128 / 512 / 2048 = 26.15 / 33.46 / 110.70 / 449.16 ms (was 55.9 / 61.9 / 143.1 /
+  488.0); results `<baselines>/results/llama3_1b_coreai_iphone_onecall.log`. lokinfer's prefill 128 then needed the
+  thin tensor GEMM without K split (32.44 ms).
+
+### 9b. Llama 3 8-bit (8B Mac GPU, 3B iPhone GPU; 2026-11-17)
+
+The 8-bit port (docs/models/llama3-8bit.md) compares against the top candidates that run an 8-bit model:
+- **MLX** (Mac): mlx-lm on the mlx-community checkpoint itself (the same weights lokinfer runs);
+  `bench/models/bench_llama3_baselines.py --size 8b-q8 --impl MLX`, verify = the q8 golden tokens.
+- **llama.cpp Q8_0** (Mac + iPhone): GGUF converted from the bf16 originals with `convert_hf_to_gguf.py --outtype q8_0`
+  (`<baselines>/models/llama3/Llama-3.1-8B-Instruct-Q8_0.gguf`, `Llama-3.2-3B-Instruct-Q8_0.gguf`): the same 8.5 bits
+  per weight (symmetric blocks of 32 + an f16 scale) as MLX's affine groups of 64 (+ scale and bias); a different
+  quantization, so the Mac check compares the first words of text with the f16 reference and the iPhone verify
+  compares tokens (both matched). Mac `--impl llama.cpp`; iPhone `<baselines>/llamacpp-ios --llama-llm`.
+- **MLX Swift** (iPhone): `<baselines>/llama3-mlx-swift` on the mlx-community 3B 8-bit dir; decode C=8192 dies on the
+  phone (no exit line, alone too: memory), so that case is unsupported for it.
+- **Core AI: not supported**: coreai-models has no int8 weight preset (macOS: none / 4-bit symmetric / fp8 / fp4;
+  iOS: 4-bit palettization) and no affine option.
+- The iPhone harnesses read their verify data from `Documents/baselines/$LLAMA3_DATA` (default `llama3`; the 3B
+  uses `llama3-3b-q8`: short.ids / short.tok from the q8 3B goldens, long.ids shared); one framework (one model copy)
+  on the phone at a time. The commands: impl-notes/iphone-baselines.md "Llama 3".
+- Close Mac decode cases (~1 ms run-to-run spread on 2026-11-17): recorded as the medians of 3 rounds alternating
+  lokinfer and MLX in separate processes, 30 s cool-down before each case.

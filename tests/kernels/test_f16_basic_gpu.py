@@ -601,3 +601,49 @@ def test_embedding_dev_never_reads_ids_on_the_cpu():
     got = F.embedding_dev_f16_gpu(C(np.array([5, 1000, -1], np.int64)), G(table)).numpy()
     np.testing.assert_array_equal(got[0].view(np.uint16), table[5].view(np.uint16))
     assert not got[1:].any()
+
+
+# ---- rope_tab (Llama 3 f16 port): RoPE from a precomputed f32 inv_freq table, head_dim = 2 * len(table) --------------
+
+def _llama3_inv_freq(hd, factor, theta=500000.0, low=1.0, high=4.0, old=8192):
+    """transformers' _compute_llama3_parameters in torch f32 (the reference's exact table)."""
+    import math
+    inv = 1.0 / (theta ** (torch.arange(0, hd, 2, dtype=torch.int64).to(dtype=torch.float) / hd))
+    wavelen = 2 * math.pi / inv
+    lowl, highl = old / low, old / high
+    inv_l = torch.where(wavelen > lowl, inv / factor, inv)
+    smooth = (old / wavelen - low) / (high - low)
+    smoothed = (1 - smooth) * inv_l / factor + smooth * inv_l
+    med = ~(wavelen < highl) * ~(wavelen > lowl)
+    return torch.where(med, smoothed, inv_l).numpy().astype(np.float32)
+
+
+def _rope_tab_ref(x, pos, inv):
+    t, c = x.shape
+    nf = len(inv)
+    positions = (pos + np.arange(t)).astype(np.float32)
+    angle = (positions[:, None] * inv[None, :]).astype(np.float64)
+    cos, sin = torch.from_numpy(np.cos(angle))[:, None, :], torch.from_numpy(np.sin(angle))[:, None, :]
+    xd = t64(x).reshape(t, c // (2 * nf), 2 * nf)
+    x0, x1 = xd[..., :nf], xd[..., nf:]
+    y = torch.cat([x0 * cos - x1 * sin, x1 * cos + x0 * sin], -1).reshape(t, c)
+    extra = 2.0 ** -20 * torch.cat([x0.abs() + x1.abs()] * 2, -1).reshape(t, c)
+    return y, extra.numpy()
+
+
+@pytest.mark.parametrize("hd,factor,heads,t,pos", [(128, 8.0, 32, 1, 0), (128, 8.0, 8, 300, 4000), (128, 8.0, 32, 64, 30_000),
+                                                   (64, 32.0, 32, 1, 7), (64, 32.0, 8, 513, 100), (64, 32.0, 32, 17, 16_000)])
+def test_rope_tab(hd, factor, heads, t, pos):
+    inv = _llama3_inv_freq(hd, factor)
+    x = h16(rng(hd + t + pos), t, heads * hd, scale=2)
+    ref, extra = _rope_tab_ref(x, pos, inv)
+    check_f16(F.rope_tab_f16_gpu(G(x), P(pos), G(inv)), ref, extra=extra, what="rope_tab gpu")
+    check_f16(lk.ops.f16.rope_tab(C(x), P(pos), C(inv)), ref, extra=extra, what="rope_tab cpu")
+
+
+def test_rope_tab_equals_rope_with_its_table():
+    inv = (1e6 ** (-2.0 * np.arange(64) / 128)).astype(np.float32)  # rope_f16_gpu's own table (correctly rounded)
+    x = h16(rng(5), 40, 16 * 128, scale=2)
+    a = F.rope_tab_f16_gpu(G(x), P(321), G(inv)).numpy()
+    b = F.rope_f16_gpu(G(x), P(321), theta=1e6).numpy()
+    np.testing.assert_array_equal(a.view(np.uint16), b.view(np.uint16))

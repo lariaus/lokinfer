@@ -1849,6 +1849,72 @@ kernel void lk_f16o_qknorm_rope_kv(const device half* qkv [[buffer(0)]], const d
   }
 }
 
+// rope_kv (Llama 3: no QK-norm, RoPE from an f32 inv_freq table): qkv [t, (q_heads + 2 kv_heads) * HD]. One 256-thread
+// threadgroup per row i: the row's HD / 2 cos / sin pairs into threadgroup memory, then simdgroup sg takes head slots
+// sg, sg + 8, ...: q heads -> RoPE -> out [t, q_heads * HD], k heads -> RoPE -> kc[pos + i], v heads -> vc[pos + i].
+// HD = 128: lane l holds dims 2l, 2l + 1, 2l + 64, 2l + 65; HD = 64: dims l and l + 32. Arithmetic = lk_f16_rope_tab
+// (angle = f32(pos) * inv_freq rounded once, the same reduction and cos / sin, out = half(x0 c - x1 s)): bit-identical
+// to the basic rope_tab + kv_write composition.
+struct LkF16oRkvParams {
+  uint t, q_heads, kv_heads, cap;
+  float two_pi_hi, two_pi_lo;
+};
+template <uint HD>
+[[kernel]] void lk_f16o_rope_kv(const device half* qkv [[buffer(0)]], const device float* inv_freq [[buffer(1)]],
+                               const device long* pos [[buffer(2)]], device half* kc [[buffer(3)]],
+                               device half* vc [[buffer(4)]], device half* out [[buffer(5)]],
+                               constant LkF16oRkvParams& p [[buffer(6)]], uint i [[threadgroup_position_in_grid]],
+                               uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
+                               uint lane [[thread_index_in_simdgroup]]) {
+  constexpr uint H2 = HD / 2;
+  threadgroup float cs[H2], sn[H2];
+  const uint slots = p.q_heads + 2 * p.kv_heads;
+  const long pos0 = pos[0];
+  if (i >= p.t || pos0 < 0 || pos0 + long(p.t) > long(p.cap)) return;
+  const long row = pos0 + long(i);
+  if (tid < H2) {
+    const float angle = float(row) * inv_freq[tid];
+    const float k = rint(angle * 0.15915494309189535f);
+    float rr = fma(-k, p.two_pi_hi, angle);
+    rr = fma(-k, p.two_pi_lo, rr);
+    cs[tid] = cos(rr);
+    sn[tid] = sin(rr);
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  const uint kvd = p.kv_heads * HD;
+  for (uint slot = sg; slot < slots; slot += 8) {
+    const device half* src = qkv + size_t(i) * slots * HD + slot * HD;
+    const bool is_v = slot >= p.q_heads + p.kv_heads, is_q = slot < p.q_heads;
+    device half* dst = is_v ? vc + size_t(row) * kvd + (slot - p.q_heads - p.kv_heads) * HD
+                     : is_q ? out + size_t(i) * p.q_heads * HD + slot * HD
+                            : kc + size_t(row) * kvd + (slot - p.q_heads) * HD;
+    if (HD == 128) {
+      const uint j = 2 * lane;
+      const half2 a = *reinterpret_cast<const device half2*>(src + j), b = *reinterpret_cast<const device half2*>(src + j + 64);
+      if (is_v) {
+        *reinterpret_cast<device half2*>(dst + j) = a;
+        *reinterpret_cast<device half2*>(dst + j + 64) = b;
+        continue;
+      }
+      const float2 x0 = float2(a), x1 = float2(b), c = float2(cs[j], cs[j + 1]), s = float2(sn[j], sn[j + 1]);
+      *reinterpret_cast<device half2*>(dst + j) = half2(x0 * c - x1 * s);
+      *reinterpret_cast<device half2*>(dst + j + 64) = half2(x1 * c + x0 * s);
+    } else {
+      const uint j = lane;
+      if (is_v) {
+        dst[j] = src[j];
+        dst[j + H2] = src[j + H2];
+        continue;
+      }
+      const float x0 = float(src[j]), x1 = float(src[j + H2]), c = cs[j], s = sn[j];
+      dst[j] = half(x0 * c - x1 * s);
+      dst[j + H2] = half(x1 * c + x0 * s);
+    }
+  }
+}
+template [[host_name("lk_f16o_rope_kv_hd64")]] [[kernel]] decltype(lk_f16o_rope_kv<64>) lk_f16o_rope_kv<64>;
+template [[host_name("lk_f16o_rope_kv_hd128")]] [[kernel]] decltype(lk_f16o_rope_kv<128>) lk_f16o_rope_kv<128>;
+
 // ---- flash attention on simdgroup matrices --------------------------------------------------------------------------
 // One simdgroup owns 8 query rows; its Q fragments (scaled into the exp2 domain) and O accumulators stay in registers
 // as float 8x8 simdgroup matrices. Per 32-key tile, K and V go through threadgroup memory as half, shared by the
@@ -2539,14 +2605,14 @@ METAL_FUNC void lko_attn_combine_head(const device float* part, device half* out
 // dot products are simd_sums; simdgroup sg takes keys j_beg + sg + nsg * u, four at a time, with its own online
 // softmax (exp2 domain), merged across the simdgroups through threadgroup memory. Writes the split's partial
 // (max m, sum l, unnormalized acc [HD]) to part[hq][split] (HD + 4 floats); lk_f16o_attn_combine merges them.
-template <uint HD, uint G>
+template <uint HD, uint G, uint UN = 4>  // UN: keys per simdgroup step (loads issued first; B11: 8 / 16 for more in flight)
 [[kernel]] void lk_f16o_attn_decode(const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]],
                                     const device half* vc [[buffer(2)]], const device long* pos [[buffer(3)]],
                                     device float* part [[buffer(4)]], constant LkF16oDecodeParams& p [[buffer(5)]],
                                     uint2 tg [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]],
                                     uint sg [[simdgroup_index_in_threadgroup]],
                                     uint nsg [[simdgroups_per_threadgroup]]) {
-  constexpr uint PER = HD / 32, UN = 4, PS = HD + 4;
+  constexpr uint PER = HD / 32, PS = HD + 4;
   threadgroup float tm[8][G];  // nsg <= 8
   threadgroup float tl[8][G];
   threadgroup float tacc[8][G][HD];
@@ -2567,7 +2633,8 @@ template <uint HD, uint G>
     l[g] = 0.0f;
   }
   for (uint j0 = j_beg + sg; j0 < j_end; j0 += UN * nsg) {
-    float kr[UN][PER], vr[UN][PER], sc[UN][G];
+    half kr[UN][PER], vr[UN][PER];
+    float sc[UN][G];
     _Pragma("clang loop unroll(full)")
     for (uint u = 0; u < UN; ++u) {
       const uint j = j0 + u * nsg;
@@ -2575,12 +2642,12 @@ template <uint HD, uint G>
       const device half* kp = kc + size_t(ok ? j : j_beg) * dkv + kvo;
       const device half* vp = vc + size_t(ok ? j : j_beg) * dkv + kvo;
       if (PER == 4) {
-        const float4 k4 = float4(*reinterpret_cast<const device half4*>(kp));
-        const float4 v4 = float4(*reinterpret_cast<const device half4*>(vp));
+        const half4 k4 = *reinterpret_cast<const device half4*>(kp);
+        const half4 v4 = *reinterpret_cast<const device half4*>(vp);
         for (uint e = 0; e < 4; ++e) kr[u][e] = k4[e], vr[u][e] = v4[e];
       } else {
-        const float2 k2 = float2(*reinterpret_cast<const device half2*>(kp));
-        const float2 v2 = float2(*reinterpret_cast<const device half2*>(vp));
+        const half2 k2 = *reinterpret_cast<const device half2*>(kp);
+        const half2 v2 = *reinterpret_cast<const device half2*>(vp);
         for (uint e = 0; e < 2; ++e) kr[u][e] = k2[e], vr[u][e] = v2[e];
       }
     }
@@ -2589,7 +2656,7 @@ template <uint HD, uint G>
       const bool ok = j0 + u * nsg < j_end;
       for (uint g = 0; g < G; ++g) {
         float d = 0.0f;
-        for (uint e = 0; e < PER; ++e) d = fma(qv[g][e], kr[u][e], d);
+        for (uint e = 0; e < PER; ++e) d = fma(qv[g][e], float(kr[u][e]), d);
         d = simd_sum(d);
         sc[u][g] = ok ? d : -INFINITY;
       }
@@ -2603,7 +2670,7 @@ template <uint HD, uint G>
       for (uint u = 0; u < UN; ++u) {
         const float w = exp2(sc[u][g] - mx);
         l[g] += w;
-        for (uint e = 0; e < PER; ++e) acc[g][e] = fma(w, vr[u][e], acc[g][e]);
+        for (uint e = 0; e < PER; ++e) acc[g][e] = fma(w, float(vr[u][e]), acc[g][e]);
       }
       m[g] = mx;
     }
@@ -2644,6 +2711,19 @@ template [[host_name("lk_f16o_attn_decode_hd64_g1")]] [[kernel]] decltype(lk_f16
 template [[host_name("lk_f16o_attn_decode_hd64_g2")]] [[kernel]] decltype(lk_f16o_attn_decode<64, 2>) lk_f16o_attn_decode<64, 2>;
 template [[host_name("lk_f16o_attn_decode_hd128_g1")]] [[kernel]] decltype(lk_f16o_attn_decode<128, 1>) lk_f16o_attn_decode<128, 1>;
 template [[host_name("lk_f16o_attn_decode_hd128_g2")]] [[kernel]] decltype(lk_f16o_attn_decode<128, 2>) lk_f16o_attn_decode<128, 2>;
+// the whole GQA group per threadgroup (f16.attn_decode_full_gqa, B11 2026-11-17: Llama 3.2 3B has 3 q heads per kv head,
+// which ran G = 1 and read every K / V row 3 times; 4-head groups (Llama 1B / 8B) ran G = 2)
+template [[host_name("lk_f16o_attn_decode_hd64_g3")]] [[kernel]] decltype(lk_f16o_attn_decode<64, 3>) lk_f16o_attn_decode<64, 3>;
+template [[host_name("lk_f16o_attn_decode_hd64_g4")]] [[kernel]] decltype(lk_f16o_attn_decode<64, 4>) lk_f16o_attn_decode<64, 4>;
+template [[host_name("lk_f16o_attn_decode_hd128_g3")]] [[kernel]] decltype(lk_f16o_attn_decode<128, 3>) lk_f16o_attn_decode<128, 3>;
+template [[host_name("lk_f16o_attn_decode_hd128_g4")]] [[kernel]] decltype(lk_f16o_attn_decode<128, 4>) lk_f16o_attn_decode<128, 4>;
+#define LKO_ATTN_DECODE_UN(HD, G, UN)                                                                               \
+  template [[host_name("lk_f16o_attn_decode_hd" #HD "_g" #G "_u" #UN)]] [[kernel]]                                  \
+  decltype(lk_f16o_attn_decode<HD, G, UN>) lk_f16o_attn_decode<HD, G, UN>;
+LKO_ATTN_DECODE_UN(128, 1, 8) LKO_ATTN_DECODE_UN(128, 2, 8) LKO_ATTN_DECODE_UN(128, 3, 8) LKO_ATTN_DECODE_UN(128, 4, 8)
+LKO_ATTN_DECODE_UN(128, 1, 16) LKO_ATTN_DECODE_UN(128, 2, 16) LKO_ATTN_DECODE_UN(128, 3, 16) LKO_ATTN_DECODE_UN(128, 4, 16)
+LKO_ATTN_DECODE_UN(64, 1, 8) LKO_ATTN_DECODE_UN(64, 2, 8) LKO_ATTN_DECODE_UN(64, 3, 8) LKO_ATTN_DECODE_UN(64, 4, 8)
+LKO_ATTN_DECODE_UN(64, 1, 16) LKO_ATTN_DECODE_UN(64, 2, 16) LKO_ATTN_DECODE_UN(64, 3, 16) LKO_ATTN_DECODE_UN(64, 4, 16)
 
 // Decode attention, 4 keys per simdgroup step (I4.48, f16.attn_decode_ne4; llama.cpp's flash_attn_ext_vec NE = 4 idea):
 // lane = 8 * kg + il: key group kg (0..3) takes key j0 + kg, lane il holds 16 contiguous dims (32 B of K and of V), the
@@ -3017,3 +3097,675 @@ kernel void lk_f16o_im2col3x3s2(const device half* in [[buffer(0)]], device half
     v = *reinterpret_cast<const device half4*>(in + ((size_t(ch) * p.h_in + uint(ih)) * p.w_in + uint(iw)) * p.ci + c);
   *reinterpret_cast<device half4*>(a + size_t(m) * k + kk) = v;
 }
+
+// ---- few-row [N, K] GEMM (2 <= M <= 16 activation rows: small prefills, verify / speculative steps) --------------
+// llama.cpp's kernel_mul_mv_mma (ggml-metal kernels/mul_mv_mma.metal, PR #29869, pinned b12125): 8x8 float simdgroup
+// MMA with the weights loaded straight into registers (no threadgroup staging), each lane reading 16 contiguous halves
+// (32 B) of one weight row per 64-wide K chunk; the NSG simdgroups of a threadgroup split K (chunks sg, sg + NSG, ...);
+// one threadgroup reduction of the partial 8*NT x 8*RT tiles at the end. Lane l of an 8x8 fragment holds row fm(l),
+// columns fn(l), fn(l) + 1; MMA step s at k index j covers chunk element 16*(j/2) + 8*(j%2) + s.
+// out[M, N] (half) = x[M, K] @ w[N, K]^T (+ res[M, N]); SWIGLU: w = [gate ; up] [2N, K], out = silu(gate) * up.
+// Needs K % 64 == 0 and 16-byte aligned x / w (the host checks); nsg * RT * (SWIGLU ? 2 : 1) * NT <= 64.
+struct LkF16oFrParams {
+  uint m, n, k, nsg, has_res;
+};
+
+inline short lko_fr_fm(ushort l) { return ((l / 4) & 4) + ((l / 2) % 4); }
+inline short lko_fr_fn(ushort l) { return ((l / 4) & 2) * 2 + (l % 2) * 2; }
+
+template <uint NT, uint RT, bool SWIGLU>
+[[kernel]] void lk_f16o_gemm_fr(const device half* x [[buffer(0)]], const device half* w [[buffer(1)]],
+                                device half* out [[buffer(2)]], const device half* res [[buffer(3)]],
+                                constant LkF16oFrParams& p [[buffer(4)]], uint2 tg [[threadgroup_position_in_grid]],
+                                ushort lane [[thread_index_in_simdgroup]], ushort sg [[simdgroup_index_in_threadgroup]]) {
+  constexpr uint NW = SWIGLU ? 2 * NT : NT;  // weight tiles: [gate tiles, up tiles]
+  threadgroup float red[4096];
+  const short fm = lko_fr_fm(lane), fn = lko_fr_fn(lane);
+  const uint r0 = tg.x * (8 * NT), m0 = tg.y * (8 * RT), k = p.k, n = p.n;
+  const device half* wp[NW];
+  _Pragma("clang loop unroll(full)")
+  for (uint t = 0; t < NT; ++t) {
+    const uint row = min(r0 + 8 * t + fm, n - 1);  // clamped: duplicates past N are computed, never stored
+    wp[t] = w + size_t(row) * k + 16 * (fn / 2);
+    if (SWIGLU) wp[NT + t] = w + size_t(n + row) * k + 16 * (fn / 2);
+  }
+  const device half* xp[RT][2];
+  _Pragma("clang loop unroll(full)")
+  for (uint rt = 0; rt < RT; ++rt) {
+    _Pragma("clang loop unroll(full)")
+    for (uint e = 0; e < 2; ++e) {
+      const uint row = min(m0 + 8 * rt + fn + e, p.m - 1);
+      xp[rt][e] = x + size_t(row) * k + 16 * (fm / 2) + 8 * (fm % 2);
+    }
+  }
+  simdgroup_float8x8 mc[RT][NW];
+  _Pragma("clang loop unroll(full)")
+  for (uint rt = 0; rt < RT; ++rt) {
+    _Pragma("clang loop unroll(full)")
+    for (uint t = 0; t < NW; ++t) mc[rt][t] = make_filled_simdgroup_matrix<float, 8>(0.0f);
+  }
+  const uint nch = k / 64;
+  for (uint g = sg; g < nch; g += p.nsg) {
+    simdgroup_float8x8 mb[RT][8];
+    _Pragma("clang loop unroll(full)")
+    for (uint rt = 0; rt < RT; ++rt) {
+      const half4 a0 = *(const device half4*)(xp[rt][0] + 64 * g), a1 = *(const device half4*)(xp[rt][0] + 64 * g + 4);
+      const half4 b0 = *(const device half4*)(xp[rt][1] + 64 * g), b1 = *(const device half4*)(xp[rt][1] + 64 * g + 4);
+      _Pragma("clang loop unroll(full)")
+      for (uint s = 0; s < 4; ++s) {
+        mb[rt][s].thread_elements()[0] = float(a0[s]);
+        mb[rt][s].thread_elements()[1] = float(b0[s]);
+        mb[rt][s + 4].thread_elements()[0] = float(a1[s]);
+        mb[rt][s + 4].thread_elements()[1] = float(b1[s]);
+      }
+    }
+    _Pragma("clang loop unroll(full)")
+    for (uint t = 0; t < NW; ++t) {
+      const device half4* wr = (const device half4*)(wp[t] + 64 * g);
+      const half4 w0 = wr[0], w1 = wr[1], w2 = wr[2], w3 = wr[3];
+      _Pragma("clang loop unroll(full)")
+      for (uint s = 0; s < 8; ++s) {
+        simdgroup_float8x8 ma;
+        ma.thread_elements()[0] = float(s < 4 ? w0[s % 4] : w1[s % 4]);
+        ma.thread_elements()[1] = float(s < 4 ? w2[s % 4] : w3[s % 4]);
+        _Pragma("clang loop unroll(full)")
+        for (uint rt = 0; rt < RT; ++rt) simdgroup_multiply_accumulate(mc[rt][t], ma, mb[rt][s], mc[rt][t]);
+      }
+    }
+  }
+  _Pragma("clang loop unroll(full)")
+  for (uint rt = 0; rt < RT; ++rt) {
+    _Pragma("clang loop unroll(full)")
+    for (uint t = 0; t < NW; ++t) {
+      red[((sg * RT + rt) * NW + t) * 64 + 2 * lane + 0] = mc[rt][t].thread_elements()[0];
+      red[((sg * RT + rt) * NW + t) * 64 + 2 * lane + 1] = mc[rt][t].thread_elements()[1];
+    }
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  for (uint idx = sg * 32 + lane; idx < RT * NT * 64; idx += p.nsg * 32) {
+    const uint rt = idx / (NT * 64), t = (idx / 64) % NT, q = idx % 64;
+    float a = 0.0f, b = 0.0f;
+    for (uint s = 0; s < p.nsg; ++s) {
+      a += red[((s * RT + rt) * NW + t) * 64 + q];
+      if (SWIGLU) b += red[((s * RT + rt) * NW + NT + t) * 64 + q];
+    }
+    const uint row = r0 + 8 * t + lko_fr_fm(q / 2), col = m0 + 8 * rt + lko_fr_fn(q / 2) + q % 2;
+    if (row < n && col < p.m) {
+      float v = SWIGLU ? lko_silu_mul(a, b) : a;
+      if (!SWIGLU && p.has_res) v += float(res[size_t(col) * n + row]);
+      out[size_t(col) * n + row] = half(v);
+    }
+  }
+}
+
+#define LKO_GEMM_FR(NT, RT)                                                                                          \
+  template [[host_name("lk_f16o_gemm_fr_" #NT "x" #RT)]] [[kernel]] void lk_f16o_gemm_fr<NT, RT, false>(             \
+      const device half*, const device half*, device half*, const device half*, constant LkF16oFrParams&, uint2,     \
+      ushort, ushort);                                                                                               \
+  template [[host_name("lk_f16o_gemm_fr_" #NT "x" #RT "_swiglu")]] [[kernel]] void lk_f16o_gemm_fr<NT, RT, true>(   \
+      const device half*, const device half*, device half*, const device half*, constant LkF16oFrParams&, uint2,     \
+      ushort, ushort);
+LKO_GEMM_FR(1, 1)
+LKO_GEMM_FR(2, 1)
+LKO_GEMM_FR(4, 1)
+LKO_GEMM_FR(1, 2)
+LKO_GEMM_FR(2, 2)
+LKO_GEMM_FR(4, 2)
+
+// ---- 8-bit weights: MLX affine int8, group 64 (the Llama 3 8-bit port; docs/impl-notes/llama3-q8-port-plan.md) ----
+// Weights q u8[N, K], scales / biases f16[N, K / 64]: w = s * q + b. Decode (M = 1) GEMV with K split across the
+// threadgroup's NSG simdgroups (the lk_f16o_gemv_ks structure, the f16 decode default): each lane reads 16 contiguous
+// bytes of a row per step (4 lanes = one group), float accumulation of s * sum(x q) + b * sum(x) per 16-value slice
+// (the 4 slices' bias terms add up to the group's b * sum(x): no separate pass over x, MLX's qdot form). NR rows per
+// threadgroup; SWIGLU: rows r (gate) and N + r (up) of w = [gate ; up]. Needs K % 64 == 0, 8-byte-aligned x.
+struct LkQ8GemvParams {
+  uint k, n, has_res;
+};
+
+template <uint NSG, uint NR, bool SWIGLU, typename OutT = half>
+[[kernel]] void lk_q8_gemv_ks(const device half* x [[buffer(0)]], const device uchar* q [[buffer(1)]],
+                              const device half* sc [[buffer(2)]], const device half* bi [[buffer(3)]],
+                              device OutT* out [[buffer(4)]], const device half* res [[buffer(5)]],
+                              constant LkQ8GemvParams& p [[buffer(6)]], uint tg [[threadgroup_position_in_grid]],
+                              uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]]) {
+  constexpr uint NA = SWIGLU ? 2 * NR : NR;
+  threadgroup float red[NA * NSG];
+  const uint k = p.k, n = p.n, groups = k / 64, row0 = tg * NR;
+  uint rows[NA];
+  float acc[NA];
+  _Pragma("clang loop unroll(full)")
+  for (uint r = 0; r < NR; ++r) {
+    const uint rr = min(row0 + r, n - 1);  // clamped: duplicates past N are computed, never stored
+    rows[r] = rr;
+    if (SWIGLU) rows[NR + r] = n + rr;
+  }
+  _Pragma("clang loop unroll(full)")
+  for (uint r = 0; r < NA; ++r) acc[r] = 0.0f;
+  for (uint k0 = (sg * 32 + lane) * 16; k0 < k; k0 += NSG * 512) {
+    const device half4* xv = reinterpret_cast<const device half4*>(x + k0);
+    const float4 x0 = float4(xv[0]), x1 = float4(xv[1]), x2 = float4(xv[2]), x3 = float4(xv[3]);
+    const float xs = dot(x0 + x1 + x2 + x3, float4(1.0f));
+    const uint gi = k0 / 64;
+    _Pragma("clang loop unroll(full)")
+    for (uint r = 0; r < NA; ++r) {
+      const device uchar4* qr = reinterpret_cast<const device uchar4*>(q + size_t(rows[r]) * k + k0);
+      const float d = (dot(x0, float4(qr[0])) + dot(x1, float4(qr[1]))) + (dot(x2, float4(qr[2])) + dot(x3, float4(qr[3])));
+      const size_t si = size_t(rows[r]) * groups + gi;
+      acc[r] = fma(float(sc[si]), d, fma(float(bi[si]), xs, acc[r]));
+    }
+  }
+  _Pragma("clang loop unroll(full)")
+  for (uint r = 0; r < NA; ++r) acc[r] = simd_sum(acc[r]);
+  if (lane == 0) {
+    _Pragma("clang loop unroll(full)")
+    for (uint r = 0; r < NA; ++r) red[r * NSG + sg] = acc[r];
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (sg != 0 || lane >= NR || row0 + lane >= n) return;
+  float a = 0.0f, b = 0.0f;
+  _Pragma("clang loop unroll(full)")
+  for (uint i = 0; i < NSG; ++i) {
+    a += red[lane * NSG + i];
+    if (SWIGLU) b += red[(NR + lane) * NSG + i];
+  }
+  float v = SWIGLU ? lko_silu_mul(a, b) : a;
+  if (!SWIGLU && p.has_res) v += float(res[row0 + lane]);
+  out[row0 + lane] = OutT(v);
+}
+
+#define LK_Q8_GEMV(NSG, NR)                                                                                          \
+  template [[host_name("lk_q8_gemv_ks_" #NSG "x" #NR)]] [[kernel]] void lk_q8_gemv_ks<NSG, NR, false>(               \
+      const device half*, const device uchar*, const device half*, const device half*, device half*,                \
+      const device half*, constant LkQ8GemvParams&, uint, uint, uint);                                              \
+  template [[host_name("lk_q8_gemv_ks_" #NSG "x" #NR "_swiglu")]] [[kernel]] void lk_q8_gemv_ks<NSG, NR, true>(     \
+      const device half*, const device uchar*, const device half*, const device half*, device half*,                \
+      const device half*, constant LkQ8GemvParams&, uint, uint, uint);
+LK_Q8_GEMV(8, 1)
+LK_Q8_GEMV(4, 1)
+// The certified LM head's rescore on an 8-bit head (B12, lm_head_argmax_cert_q8_opt): lk_q8_gemv_ks<NSG, 1, false,
+// float>'s per-row arithmetic (the dense lm_head_last_q8_opt) on the screen's survivors (every row in the fallback),
+// so each value equals the dense head's bit for bit. One row per threadgroup, rows i = tg, tg + ntg, ...
+struct LkQ8CertParams {
+  uint t, d, v;
+};
+
+template <uint NSG>
+[[kernel]] void lk_q8_cert_rescore_ks(const device half* x [[buffer(0)]], const device uchar* q [[buffer(1)]],
+                                      const device half* sc [[buffer(2)]], const device half* bi [[buffer(3)]],
+                                      const device uint* idx [[buffer(4)]], const device uint* ctrl [[buffer(5)]],
+                                      device float* vals [[buffer(6)]], device uint* rowsOut [[buffer(7)]],
+                                      constant LkQ8CertParams& p [[buffer(8)]], uint tg [[threadgroup_position_in_grid]],
+                                      uint ntg [[threadgroups_per_grid]], uint lane [[thread_index_in_simdgroup]],
+                                      uint sg [[simdgroup_index_in_threadgroup]]) {
+  threadgroup float red[NSG];
+  const uint n = ctrl[0], k = p.d, groups = k / 64;
+  const bool fb = ctrl[1] != 0;
+  const device half* xr = x + size_t(p.t - 1) * k;
+  for (uint i = tg; i < n; i += ntg) {
+    const uint row = fb ? i : idx[i];
+    float acc = 0.0f;
+    for (uint k0 = (sg * 32 + lane) * 16; k0 < k; k0 += NSG * 512) {
+      const device half4* xv = reinterpret_cast<const device half4*>(xr + k0);
+      const float4 x0 = float4(xv[0]), x1 = float4(xv[1]), x2 = float4(xv[2]), x3 = float4(xv[3]);
+      const float xs = dot(x0 + x1 + x2 + x3, float4(1.0f));
+      const uint gi = k0 / 64;
+      const device uchar4* qr = reinterpret_cast<const device uchar4*>(q + size_t(row) * k + k0);
+      const float d = (dot(x0, float4(qr[0])) + dot(x1, float4(qr[1]))) + (dot(x2, float4(qr[2])) + dot(x3, float4(qr[3])));
+      const size_t si = size_t(row) * groups + gi;
+      acc = fma(float(sc[si]), d, fma(float(bi[si]), xs, acc));
+    }
+    acc = simd_sum(acc);
+    if (lane == 0) red[sg] = acc;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (sg == 0 && lane == 0) {
+      float a = 0.0f;
+      for (uint j = 0; j < NSG; ++j) a += red[j];
+      vals[i] = a;
+      rowsOut[i] = row;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+}
+template [[host_name("lk_q8_cert_rescore_ks_8")]] [[kernel]] void lk_q8_cert_rescore_ks<8>(
+    const device half*, const device uchar*, const device half*, const device half*, const device uint*,
+    const device uint*, device float*, device uint*, constant LkQ8CertParams&, uint, uint, uint, uint);
+
+// rmsnorm folded into the 8-bit K-split GEMV (B11, f16.q8_rms_gemv_fused; the f16 lk_f16o_rmsi_gemv_ks design): each
+// lane accumulates x^2 and feeds xg = x * gamma to the group dots (s * dot(xg, q) + b * sum(xg)); the epilogue scales by
+// r = rsqrt(ss / K + eps). No half-rounded normalized row, no separate rmsnorm dispatch. K % 64 == 0 (the host).
+struct LkQ8RmsiParams {
+  uint k, n;
+  float eps;
+};
+
+template <uint NSG, uint NR, bool SWIGLU>
+[[kernel]] void lk_q8_rmsi_gemv_ks(const device half* x [[buffer(0)]], const device half* gam [[buffer(1)]],
+                                   const device uchar* q [[buffer(2)]], const device half* sc [[buffer(3)]],
+                                   const device half* bi [[buffer(4)]], device half* out [[buffer(5)]],
+                                   constant LkQ8RmsiParams& p [[buffer(6)]], uint tg [[threadgroup_position_in_grid]],
+                                   uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]]) {
+  constexpr uint NA = SWIGLU ? 2 * NR : NR;
+  threadgroup float red[(NA + 1) * NSG];
+  const uint k = p.k, n = p.n, groups = k / 64, row0 = tg * NR;
+  uint rows[NA];
+  float acc[NA];
+  _Pragma("clang loop unroll(full)")
+  for (uint r = 0; r < NR; ++r) {
+    const uint rr = min(row0 + r, n - 1);
+    rows[r] = rr;
+    if (SWIGLU) rows[NR + r] = n + rr;
+  }
+  _Pragma("clang loop unroll(full)")
+  for (uint r = 0; r < NA; ++r) acc[r] = 0.0f;
+  float ss = 0.0f;
+  for (uint k0 = (sg * 32 + lane) * 16; k0 < k; k0 += NSG * 512) {
+    float4 xg[4];
+    _Pragma("clang loop unroll(full)")
+    for (uint i = 0; i < 4; ++i) {
+      const float4 xv = float4(*reinterpret_cast<const device half4*>(x + k0 + 4 * i));
+      ss += dot(xv, xv);
+      xg[i] = xv * float4(*reinterpret_cast<const device half4*>(gam + k0 + 4 * i));
+    }
+    const float xs = dot(xg[0] + xg[1] + xg[2] + xg[3], float4(1.0f));
+    const uint gi = k0 / 64;
+    _Pragma("clang loop unroll(full)")
+    for (uint r = 0; r < NA; ++r) {
+      const device uchar4* qr = reinterpret_cast<const device uchar4*>(q + size_t(rows[r]) * k + k0);
+      const float d = (dot(xg[0], float4(qr[0])) + dot(xg[1], float4(qr[1]))) +
+                      (dot(xg[2], float4(qr[2])) + dot(xg[3], float4(qr[3])));
+      const size_t si = size_t(rows[r]) * groups + gi;
+      acc[r] = fma(float(sc[si]), d, fma(float(bi[si]), xs, acc[r]));
+    }
+  }
+  ss = simd_sum(ss);
+  _Pragma("clang loop unroll(full)")
+  for (uint r = 0; r < NA; ++r) acc[r] = simd_sum(acc[r]);
+  if (lane == 0) {
+    _Pragma("clang loop unroll(full)")
+    for (uint r = 0; r < NA; ++r) red[r * NSG + sg] = acc[r];
+    red[NA * NSG + sg] = ss;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (sg != 0 || lane >= NR || row0 + lane >= n) return;
+  float a = 0.0f, b = 0.0f, t = 0.0f;
+  _Pragma("clang loop unroll(full)")
+  for (uint i = 0; i < NSG; ++i) {
+    a += red[lane * NSG + i];
+    if (SWIGLU) b += red[(NR + lane) * NSG + i];
+    t += red[NA * NSG + i];
+  }
+  const float rs = rsqrt(t / float(k) + p.eps);
+  out[row0 + lane] = half(SWIGLU ? lko_silu_mul(a * rs, b * rs) : a * rs);
+}
+#define LK_Q8_RMSI_GEMV(NSG, NR)                                                                                     \
+  template [[host_name("lk_q8_rmsi_gemv_ks_" #NSG "x" #NR)]] [[kernel]] void lk_q8_rmsi_gemv_ks<NSG, NR, false>(     \
+      const device half*, const device half*, const device uchar*, const device half*, const device half*,          \
+      device half*, constant LkQ8RmsiParams&, uint, uint, uint);                                                    \
+  template [[host_name("lk_q8_rmsi_gemv_ks_" #NSG "x" #NR "_swiglu")]] [[kernel]] void                             \
+  lk_q8_rmsi_gemv_ks<NSG, NR, true>(const device half*, const device half*, const device uchar*, const device half*,\
+                                    const device half*, device half*, constant LkQ8RmsiParams&, uint, uint, uint);
+LK_Q8_RMSI_GEMV(8, 1)
+LK_Q8_RMSI_GEMV(4, 1)
+LK_Q8_RMSI_GEMV(4, 2)
+LK_Q8_RMSI_GEMV(8, 2)
+LK_Q8_RMSI_GEMV(2, 4)
+LK_Q8_RMSI_GEMV(4, 4)
+
+// f32 logits for the LM head (lm_head_last_q8_opt: the caller contract's f32 [1, V])
+template [[host_name("lk_q8_gemv_ks_8x1_f32")]] [[kernel]] void lk_q8_gemv_ks<8, 1, false, float>(
+    const device half*, const device uchar*, const device half*, const device half*, device float*,
+    const device half*, constant LkQ8GemvParams&, uint, uint, uint);
+template [[host_name("lk_q8_gemv_ks_4x2_f32")]] [[kernel]] void lk_q8_gemv_ks<4, 2, false, float>(
+    const device half*, const device uchar*, const device half*, const device half*, device float*,
+    const device half*, constant LkQ8GemvParams&, uint, uint, uint);
+
+// 8-bit embedding: out[i] = s * q + b of row ids[i] (ids validated on the CPU; an out-of-range id reads row 0).
+// Grid (d, t).
+struct LkQ8EmbParams {
+  uint t, d, v;
+};
+[[kernel]] void lk_q8_embedding(const device long* ids [[buffer(0)]], const device uchar* q [[buffer(1)]],
+                                const device half* sc [[buffer(2)]], const device half* bi [[buffer(3)]],
+                                device half* out [[buffer(4)]], constant LkQ8EmbParams& p [[buffer(5)]],
+                                uint2 gid [[thread_position_in_grid]]) {
+  const uint j = gid.x, i = gid.y;
+  if (j >= p.d || i >= p.t) return;
+  const long id = ids[i];
+  const size_t r = (id >= 0 && id < long(p.v)) ? size_t(id) : 0;
+  const size_t gi = r * (p.d / 64) + j / 64;
+  out[size_t(i) * p.d + j] = half(fma(float(sc[gi]), float(q[r * p.d + j]), float(bi[gi])));
+}
+LK_Q8_GEMV(4, 2)
+LK_Q8_GEMV(8, 2)
+LK_Q8_GEMV(2, 4)
+LK_Q8_GEMV(4, 4)
+
+// ---- M > 1 on 8-bit weights: steel GEMMs whose B loader dequantizes int8 tiles (Llama 3 8-bit port, B11) ------------
+// MLX qmm_t's design (QuantizedBlockLoader: dequant to half into threadgroup memory, then the MMA) on lokinfer's steel
+// GEMM, as the w12 direct path. Each loader thread dequantizes NR contiguous bytes of one row per K tile with that
+// row's group scale / bias: w = half(fma(s, q, b)), the dequant_q8 kernel's exact value (so the GEMM equals dequant +
+// steel bit for bit, up to the K-loop order, which is steel's). Requires K % BK == 0 and NR | 64 (a segment never
+// crosses a 64-group).
+template <short BN, short BK, short TGP, bool HD = false>  // HD: bytes -> half exactly (q | 0x6400) - 1024, half fma
+struct LkQ8LoaderB {
+  STEEL_CONST short NR = BN * BK / TGP;  // bytes per thread per row segment
+  static_assert(NR == 8 || NR == 16 || NR == 32, "q8 B loader: 8, 16 or 32 weights per thread");
+  STEEL_CONST short TCOLS = BK / NR;
+  STEEL_CONST short TROWS = TGP / TCOLS;
+  STEEL_CONST short NROWS = (BN + TROWS - 1) / TROWS;
+  STEEL_CONST short DLD = BK + 8;  // steel's B tile leading dimension
+  const device uchar* q;
+  const device half* sc;
+  const device half* bi;
+  threadgroup half* dst;
+  int k, g;  // row stride (K), groups per row
+  int k0;
+  short ri, cj;
+
+  METAL_FUNC LkQ8LoaderB(const device uchar* q_, const device half* sc_, const device half* bi_, int row0, int k_,
+                         threadgroup half* Bs, ushort sgi, ushort lane) thread
+      : k(k_), g(k_ / 64), k0(0) {
+    const short tid = sgi * 32 + lane;
+    ri = tid / TCOLS;
+    cj = NR * (tid % TCOLS);
+    dst = Bs + ri * DLD + cj;
+    q = q_ + size_t(row0 + ri) * k_ + cj;
+    sc = sc_ + size_t(row0 + ri) * g;
+    bi = bi_ + size_t(row0 + ri) * g;
+  }
+
+  METAL_FUNC void load(short valid_rows) thread {
+    const int grp = (k0 + cj) / 64;
+    STEEL_PRAGMA_UNROLL
+    for (short i = 0; i < NROWS; i++) {
+      threadgroup half* d = dst + i * TROWS * DLD;
+      if (ri + i * TROWS >= BN) continue;
+      if (ri + i * TROWS >= valid_rows) {
+        STEEL_PRAGMA_UNROLL
+        for (short j = 0; j < NR; j++) d[j] = half(0);
+        continue;
+      }
+      const device uchar* src = q + size_t(i * TROWS) * k;
+      if (HD) {
+        const half s = sc[size_t(i * TROWS) * g + grp], b = bi[size_t(i * TROWS) * g + grp];
+        STEEL_PRAGMA_UNROLL
+        for (short o = 0; o < NR; o += 8) {
+          const uint2 v = *reinterpret_cast<const device uint2*>(src + o);
+          // bytes 0, 2 / 1, 3 of each word -> half2 exactly (0x6400 = 1024.0h, the byte in the low mantissa bits)
+          const half2 e0 = as_type<half2>((v.x & 0x00ff00ffu) | 0x64006400u) - half2(1024.0h);
+          const half2 o0 = as_type<half2>(((v.x >> 8) & 0x00ff00ffu) | 0x64006400u) - half2(1024.0h);
+          const half2 e1 = as_type<half2>((v.y & 0x00ff00ffu) | 0x64006400u) - half2(1024.0h);
+          const half2 o1 = as_type<half2>(((v.y >> 8) & 0x00ff00ffu) | 0x64006400u) - half2(1024.0h);
+          *reinterpret_cast<threadgroup half4*>(d + o) = fma(half4(s), half4(e0.x, o0.x, e0.y, o0.y), half4(b));
+          *reinterpret_cast<threadgroup half4*>(d + o + 4) = fma(half4(s), half4(e1.x, o1.x, e1.y, o1.y), half4(b));
+        }
+        continue;
+      }
+      const float s = float(sc[size_t(i * TROWS) * g + grp]), b = float(bi[size_t(i * TROWS) * g + grp]);
+      STEEL_PRAGMA_UNROLL
+      for (short o = 0; o < NR; o += 8) {
+        const uint2 v = *reinterpret_cast<const device uint2*>(src + o);
+        const uchar4 a = as_type<uchar4>(v.x), c = as_type<uchar4>(v.y);
+        *reinterpret_cast<threadgroup half4*>(d + o) =
+            half4(fma(s, float4(a), b));
+        *reinterpret_cast<threadgroup half4*>(d + o + 4) = half4(fma(s, float4(c), b));
+      }
+    }
+  }
+
+  METAL_FUNC void next() thread {
+    q += BK;
+    k0 += BK;
+  }
+
+  METAL_FUNC void skip(int kk) thread {  // start at column kk (split-K slices)
+    q += kk;
+    k0 += kk;
+  }
+};
+
+template <typename gk, typename LB, int BM, int BK>
+METAL_FUNC void lk_q8_kloop(const device half* A, int lda, const device uchar* q, const device half* sc,
+                            const device half* bi, int row0, short tgp_bm, short tgp_bn, int k, int k_iters,
+                            threadgroup half* As, threadgroup half* Bs, thread typename gk::mma_t& acc, uint sgi,
+                            uint lane) {
+  thread typename gk::loader_a_t la(A, lda, As, sgi, lane);
+  thread LB lb(q, sc, bi, row0, k, Bs, sgi, lane);
+  const short2 dimsA = short2(BK, tgp_bm);
+  for (int kk = 0; kk < k_iters; kk++) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tgp_bm == BM) la.load_unsafe();
+    else la.load_safe(dimsA);
+    lb.load(tgp_bn);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    acc.mma(As, Bs);
+    la.next();
+    lb.next();
+  }
+}
+
+// D[M, N] = epilogue(A[M, K] @ W^T) for W [N, K] in 8-bit (SWIGLU: W = [gate ; up] [2N, K], D = silu(g) * u).
+template <int BM, int BN, int BK, int WM, int WN, bool SWIGLU, bool HD = false, typename OT = half>
+[[kernel, max_total_threads_per_threadgroup(WM * WN * 32)]] void lk_q8_gemm(
+    const device half* A [[buffer(0)]], const device uchar* q [[buffer(1)]], const device half* sc [[buffer(2)]],
+    const device half* bi [[buffer(3)]], device OT* D [[buffer(4)]], const device half* R [[buffer(5)]],
+    const constant LkF16oGemmParams* p [[buffer(6)]], uint lane [[thread_index_in_simdgroup]],
+    uint sgi [[simdgroup_index_in_threadgroup]], uint3 tid [[threadgroup_position_in_grid]]) {
+  using gk = GEMMKernel<half, OT, BM, BN, BK, WM, WN, false, true, false, false, float>;
+  using LB = LkQ8LoaderB<BN, BK, WM * WN * 32, HD>;
+  threadgroup half As[gk::tgp_mem_size_a];
+  threadgroup half Bs[gk::tgp_mem_size_b];
+  const int tid_y = ((tid.y) << p->swizzle_log) + ((tid.x) & ((1 << p->swizzle_log) - 1));
+  const int tid_x = (tid.x) >> p->swizzle_log;
+  if (p->tiles_n <= tid_x || p->tiles_m <= tid_y) return;
+  const int c_row = tid_y * BM, c_col = tid_x * BN;
+  const short tgp_bm = min(BM, p->M - c_row), tgp_bn = min(BN, p->N - c_col);
+  const device half* Ar = A + size_t(c_row) * p->lda;
+  thread typename gk::mma_t acc0(sgi, lane);
+  lk_q8_kloop<gk, LB, BM, BK>(Ar, p->lda, q, sc, bi, c_col, tgp_bm, tgp_bn, p->K, p->gemm_k_iterations, As, Bs, acc0,
+                                sgi, lane);
+  const short2 dims(tgp_bn, tgp_bm);
+  if (SWIGLU) {
+    thread typename gk::mma_t acc1(sgi, lane);
+    lk_q8_kloop<gk, LB, BM, BK>(Ar, p->lda, q, sc, bi, p->N + c_col, tgp_bm, tgp_bn, p->K, p->gemm_k_iterations, As,
+                                  Bs, acc1, sgi, lane);
+    threadgroup_barrier(mem_flags::mem_none);
+    constexpr short NE = decltype(acc0.Ctile)::kElemsPerTile;
+    STEEL_PRAGMA_UNROLL
+    for (short i = 0; i < NE; i++) acc0.Ctile.elems()[i] = lko_silu_mul(acc0.Ctile.elems()[i], acc1.Ctile.elems()[i]);
+  } else {
+    threadgroup_barrier(mem_flags::mem_none);
+    if (p->has_res) LkoResEpi<OT>::run(acc0, R + size_t(c_row) * p->ldr + c_col, p->ldr, dims);
+  }
+  acc0.store_result_safe(D + size_t(c_row) * p->ldd + c_col, p->ldd, dims);
+}
+#define LK_Q8_GEMM(BM, BN, BK, WM, WN)                                                                              \
+  template [[host_name("lk_q8_gemm_" #BM "x" #BN "x" #BK "_" #WM "x" #WN)]] [[kernel]] void                          \
+  lk_q8_gemm<BM, BN, BK, WM, WN, false>(const device half*, const device uchar*, const device half*,                \
+                                        const device half*, device half*, const device half*,                       \
+                                        const constant LkF16oGemmParams*, uint, uint, uint3);                       \
+  template [[host_name("lk_q8_gemm_" #BM "x" #BN "x" #BK "_" #WM "x" #WN "_swiglu")]] [[kernel]] void               \
+  lk_q8_gemm<BM, BN, BK, WM, WN, true>(const device half*, const device uchar*, const device half*,                 \
+                                       const device half*, device half*, const device half*,                        \
+                                       const constant LkF16oGemmParams*, uint, uint, uint3);                        \
+  template [[host_name("lk_q8_gemm_" #BM "x" #BN "x" #BK "_" #WM "x" #WN "_hd")]] [[kernel]] void                   \
+  lk_q8_gemm<BM, BN, BK, WM, WN, false, true>(const device half*, const device uchar*, const device half*,          \
+                                              const device half*, device half*, const device half*,                 \
+                                              const constant LkF16oGemmParams*, uint, uint, uint3);                 \
+  template [[host_name("lk_q8_gemm_" #BM "x" #BN "x" #BK "_" #WM "x" #WN "_swiglu_hd")]] [[kernel]] void            \
+  lk_q8_gemm<BM, BN, BK, WM, WN, true, true>(const device half*, const device uchar*, const device half*,           \
+                                             const device half*, device half*, const device half*,                  \
+                                             const constant LkF16oGemmParams*, uint, uint, uint3);
+LK_Q8_GEMM(32, 32, 32, 2, 2)
+// float output, no epilogue (B11: the split SwiGLU = one GEMM over the [gate ; up] rows + lk_f16o_swiglu_rows)
+#define LK_Q8_GEMM_F32(BM, BN, BK, WM, WN)                                                                          \
+  template [[host_name("lk_q8_gemm_" #BM "x" #BN "x" #BK "_" #WM "x" #WN "_f32")]] [[kernel]] void                   \
+  lk_q8_gemm<BM, BN, BK, WM, WN, false, false, float>(const device half*, const device uchar*, const device half*,  \
+                                                      const device half*, device float*, const device half*,        \
+                                                      const constant LkF16oGemmParams*, uint, uint, uint3);
+LK_Q8_GEMM_F32(32, 32, 32, 2, 2)
+LK_Q8_GEMM_F32(64, 64, 32, 2, 2)
+LK_Q8_GEMM(64, 32, 32, 2, 2)
+LK_Q8_GEMM(64, 64, 32, 2, 2)
+LK_Q8_GEMM(32, 32, 64, 2, 2)
+LK_Q8_GEMM(64, 32, 64, 2, 2)
+LK_Q8_GEMM(64, 64, 64, 2, 2)
+LK_Q8_GEMM(128, 64, 32, 4, 2)  // B11: each weight tile dequantized once per 128 rows
+LK_Q8_GEMM(128, 32, 32, 4, 1)
+
+// ---- 8-bit few-row GEMM (2 <= M <= 16; B11): lk_f16o_gemm_fr with int8 weights ---------------------------------------
+// llama.cpp's kernel_mul_mv_mma (PR #29869) / MLX affine_qmv_mma structure: weights straight into 8x8 float fragments
+// (no threadgroup staging), K split across the NSG simdgroups, one threadgroup reduction. Each lane reads 16
+// contiguous bytes of one row per 64-wide K chunk = one quantization group: one scale / bias per row and chunk. The
+// weight is rounded to half (half(fma(s, q, b)), the dequant_q8 value), so every M > 1 path computes x @ f16(w)^T.
+template <uint NT, uint RT, bool SWIGLU>
+[[kernel]] void lk_q8_gemm_fr(const device half* x [[buffer(0)]], const device uchar* q [[buffer(1)]],
+                              const device half* sc [[buffer(2)]], const device half* bi [[buffer(3)]],
+                              device half* out [[buffer(4)]], const device half* res [[buffer(5)]],
+                              constant LkF16oFrParams& p [[buffer(6)]], uint2 tg [[threadgroup_position_in_grid]],
+                              ushort lane [[thread_index_in_simdgroup]], ushort sg [[simdgroup_index_in_threadgroup]]) {
+  constexpr uint NW = SWIGLU ? 2 * NT : NT;
+  threadgroup float red[4096];
+  const short fm = lko_fr_fm(lane), fn = lko_fr_fn(lane);
+  const uint r0 = tg.x * (8 * NT), m0 = tg.y * (8 * RT), k = p.k, n = p.n, G = k / 64;
+  const device uchar* wp[NW];
+  const device half* sp[NW];
+  const device half* bp[NW];
+  _Pragma("clang loop unroll(full)")
+  for (uint t = 0; t < NT; ++t) {
+    const uint row = min(r0 + 8 * t + fm, n - 1);
+    wp[t] = q + size_t(row) * k + 16 * (fn / 2);
+    sp[t] = sc + size_t(row) * G;
+    bp[t] = bi + size_t(row) * G;
+    if (SWIGLU) {
+      wp[NT + t] = q + size_t(n + row) * k + 16 * (fn / 2);
+      sp[NT + t] = sc + size_t(n + row) * G;
+      bp[NT + t] = bi + size_t(n + row) * G;
+    }
+  }
+  const device half* xp[RT][2];
+  _Pragma("clang loop unroll(full)")
+  for (uint rt = 0; rt < RT; ++rt) {
+    _Pragma("clang loop unroll(full)")
+    for (uint e = 0; e < 2; ++e) {
+      const uint row = min(m0 + 8 * rt + fn + e, p.m - 1);
+      xp[rt][e] = x + size_t(row) * k + 16 * (fm / 2) + 8 * (fm % 2);
+    }
+  }
+  simdgroup_float8x8 mc[RT][NW];
+  _Pragma("clang loop unroll(full)")
+  for (uint rt = 0; rt < RT; ++rt) {
+    _Pragma("clang loop unroll(full)")
+    for (uint t = 0; t < NW; ++t) mc[rt][t] = make_filled_simdgroup_matrix<float, 8>(0.0f);
+  }
+  for (uint g = sg; g < G; g += p.nsg) {
+    simdgroup_float8x8 mb[RT][8];
+    _Pragma("clang loop unroll(full)")
+    for (uint rt = 0; rt < RT; ++rt) {
+      const half4 a0 = *(const device half4*)(xp[rt][0] + 64 * g), a1 = *(const device half4*)(xp[rt][0] + 64 * g + 4);
+      const half4 b0 = *(const device half4*)(xp[rt][1] + 64 * g), b1 = *(const device half4*)(xp[rt][1] + 64 * g + 4);
+      _Pragma("clang loop unroll(full)")
+      for (uint s = 0; s < 4; ++s) {
+        mb[rt][s].thread_elements()[0] = float(a0[s]);
+        mb[rt][s].thread_elements()[1] = float(b0[s]);
+        mb[rt][s + 4].thread_elements()[0] = float(a1[s]);
+        mb[rt][s + 4].thread_elements()[1] = float(b1[s]);
+      }
+    }
+    _Pragma("clang loop unroll(full)")
+    for (uint t = 0; t < NW; ++t) {
+      const uint4 v = *(const device uint4*)(wp[t] + 64 * g);
+      const float s_ = float(sp[t][g]), b_ = float(bp[t][g]);
+      const half4 w0 = half4(fma(s_, float4(as_type<uchar4>(v.x)), b_));
+      const half4 w1 = half4(fma(s_, float4(as_type<uchar4>(v.y)), b_));
+      const half4 w2 = half4(fma(s_, float4(as_type<uchar4>(v.z)), b_));
+      const half4 w3 = half4(fma(s_, float4(as_type<uchar4>(v.w)), b_));
+      _Pragma("clang loop unroll(full)")
+      for (uint s = 0; s < 8; ++s) {
+        simdgroup_float8x8 ma;
+        ma.thread_elements()[0] = float(s < 4 ? w0[s % 4] : w1[s % 4]);
+        ma.thread_elements()[1] = float(s < 4 ? w2[s % 4] : w3[s % 4]);
+        _Pragma("clang loop unroll(full)")
+        for (uint rt = 0; rt < RT; ++rt) simdgroup_multiply_accumulate(mc[rt][t], ma, mb[rt][s], mc[rt][t]);
+      }
+    }
+  }
+  _Pragma("clang loop unroll(full)")
+  for (uint rt = 0; rt < RT; ++rt) {
+    _Pragma("clang loop unroll(full)")
+    for (uint t = 0; t < NW; ++t) {
+      red[((sg * RT + rt) * NW + t) * 64 + 2 * lane + 0] = mc[rt][t].thread_elements()[0];
+      red[((sg * RT + rt) * NW + t) * 64 + 2 * lane + 1] = mc[rt][t].thread_elements()[1];
+    }
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  for (uint idx = sg * 32 + lane; idx < RT * NT * 64; idx += p.nsg * 32) {
+    const uint rt = idx / (NT * 64), t = (idx / 64) % NT, qq = idx % 64;
+    float a = 0.0f, b = 0.0f;
+    for (uint s = 0; s < p.nsg; ++s) {
+      a += red[((s * RT + rt) * NW + t) * 64 + qq];
+      if (SWIGLU) b += red[((s * RT + rt) * NW + NT + t) * 64 + qq];
+    }
+    const uint row = r0 + 8 * t + lko_fr_fm(qq / 2), col = m0 + 8 * rt + lko_fr_fn(qq / 2) + qq % 2;
+    if (row < n && col < p.m) {
+      float v = SWIGLU ? lko_silu_mul(a, b) : a;
+      if (!SWIGLU && p.has_res) v += float(res[size_t(col) * n + row]);
+      out[size_t(col) * n + row] = half(v);
+    }
+  }
+}
+#define LK_Q8_GEMM_FR(NT, RT)                                                                                       \
+  template [[host_name("lk_q8_gemm_fr_" #NT "x" #RT)]] [[kernel]] void lk_q8_gemm_fr<NT, RT, false>(                \
+      const device half*, const device uchar*, const device half*, const device half*, device half*,                \
+      const device half*, constant LkF16oFrParams&, uint2, ushort, ushort);                                         \
+  template [[host_name("lk_q8_gemm_fr_" #NT "x" #RT "_swiglu")]] [[kernel]] void lk_q8_gemm_fr<NT, RT, true>(       \
+      const device half*, const device uchar*, const device half*, const device half*, device half*,                \
+      const device half*, constant LkF16oFrParams&, uint2, ushort, ushort);
+LK_Q8_GEMM_FR(1, 1)
+LK_Q8_GEMM_FR(2, 1)
+LK_Q8_GEMM_FR(4, 1)
+LK_Q8_GEMM_FR(1, 2)
+LK_Q8_GEMM_FR(2, 2)
+LK_Q8_GEMM_FR(4, 2)
+
+// ---- 8-bit split-K (B11): grid z = K slice s, float partials D[s] [S, M, N], summed by lk_f16o_sk_reduce (+ residual,
+// one rounding). For small grids (64x64 tiles at M = 128 give 128 threadgroups on 38 cores; MLX qmm_splitk aims at ~512,
+// metal-flash-attention at ~9 per core on M1 / M2). kc % 64 == 0 (the host): a slice starts on a group.
+template <int BM, int BN, int BK, int WM, int WN>
+[[kernel, max_total_threads_per_threadgroup(WM * WN * 32)]] void lk_q8_gemm_sk(
+    const device half* A [[buffer(0)]], const device uchar* q [[buffer(1)]], const device half* sc [[buffer(2)]],
+    const device half* bi [[buffer(3)]], device float* D [[buffer(4)]], const constant LkF16oSkParams* p [[buffer(5)]],
+    uint lane [[thread_index_in_simdgroup]], uint sgi [[simdgroup_index_in_threadgroup]],
+    uint3 tid [[threadgroup_position_in_grid]]) {
+  using gk = GEMMKernel<half, float, BM, BN, BK, WM, WN, false, true, false, false, float>;
+  using LB = LkQ8LoaderB<BN, BK, WM * WN * 32>;
+  threadgroup half As[gk::tgp_mem_size_a];
+  threadgroup half Bs[gk::tgp_mem_size_b];
+  if (p->tiles_n <= int(tid.x) || p->tiles_m <= int(tid.y)) return;
+  const int c_row = tid.y * BM, c_col = tid.x * BN, k0 = int(tid.z) * p->kc;
+  const short tgp_bm = min(BM, p->M - c_row), tgp_bn = min(BN, p->N - c_col);
+  thread typename gk::mma_t acc(sgi, lane);
+  thread typename gk::loader_a_t la(A + size_t(c_row) * p->lda + k0, p->lda, As, sgi, lane);
+  thread LB lb(q, sc, bi, c_col, p->K, Bs, sgi, lane);
+  lb.skip(k0);
+  const short2 dimsA = short2(BK, tgp_bm);
+  for (int kk = 0; kk < p->k_iters; kk++) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tgp_bm == BM) la.load_unsafe();
+    else la.load_safe(dimsA);
+    lb.load(tgp_bn);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    acc.mma(As, Bs);
+    la.next();
+    lb.next();
+  }
+  threadgroup_barrier(mem_flags::mem_none);
+  acc.store_result_safe(D + size_t(tid.z) * size_t(p->M) * p->N + size_t(c_row) * p->N + c_col, p->N,
+                        short2(tgp_bn, tgp_bm));
+}
+#define LK_Q8_GEMM_SK(BM, BN, BK, WM, WN)                                                                           \
+  template [[host_name("lk_q8_gemm_sk_" #BM "x" #BN "x" #BK "_" #WM "x" #WN)]] [[kernel]] void                       \
+  lk_q8_gemm_sk<BM, BN, BK, WM, WN>(const device half*, const device uchar*, const device half*, const device half*, \
+                                    device float*, const constant LkF16oSkParams*, uint, uint, uint3);
+LK_Q8_GEMM_SK(64, 64, 32, 2, 2)
+LK_Q8_GEMM_SK(32, 32, 32, 2, 2)

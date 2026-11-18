@@ -144,6 +144,14 @@ std::shared_ptr<Storage> allocateStorage(size_t bytes, GpuContext* gpu) {
     }
     s->data = mem;
     s->mtlBuffer = gpuWrapNoCopy(gpu, mem, s->size);
+    if (!s->mtlBuffer) {  // Metal refused the wrap (e.g. past the GPU working-set limit): fail, never a null buffer
+      // that kernels would silently skip (2026-11-17: two live 8B graphs -> the second one's outputs all zeros)
+      std::fprintf(stderr, "lokinfer: GPU buffer of %zu bytes could not be created (GPU memory: %zu bytes allocated)\n",
+                   s->size, size_t(gpuAllocatedBytes()));
+      free(mem);
+      delete s;
+      return nullptr;
+    }
     return std::shared_ptr<Storage>(s, returnToPool);
   }
   auto s = std::make_shared<Storage>();

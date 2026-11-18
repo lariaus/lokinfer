@@ -32,3 +32,5 @@ __pycache__/
 /CLAUDE.md
 /docs/impl-notes/original-plan.txt
 /.pytest_cache/
+config.forgetmenot.json.state.json
+config.forgetmenot.json

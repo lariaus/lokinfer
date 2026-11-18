@@ -308,13 +308,57 @@ def _qwen3asr(part: str) -> Target:
         cap = -(-c // 1024) * 1024
         kv = M.kv_cache(cap, box["device"])
         a = kv if isinstance(kv, np.ndarray) else kv.numpy()
-        block = (np.random.default_rng(0).standard_normal((c, M.LM_KVH * M.LM_HD)) * 0.5).astype(np.float16)
+        block = (np.random.default_rng(0).standard_normal((c, M.LM_KVH * M.LM_HD), dtype=np.float32) * 0.5).astype(np.float16)
         a[:, :, :c] = block
         return [np.array([11], np.int64), np.zeros((1, M.LM_D), np.float16), np.array([c - 1], np.int64), kv]
 
     cases = {"enc": ["enc 10s", "enc 30s", "enc 300s"], "prefill": ["prefill 10s", "prefill 30s", "prefill 300s"],
              "decode": ["decode C=170", "decode C=480", "decode C=4096", "decode C=15600"]}[part]
     return Target(f"qwen3asr_{part}", "Qwen3-ASR-1.7B", cases, cases[1], inputs, build, None)
+
+
+def _llama3(size: str, part: str) -> Target:
+    """Llama 3 f16 optimized graph (models/llama3, bench_llama3.py's cases: perfdb DEFAULT_META). prefill T: T real
+    text ids at position 0 into a fresh cache. decode C=n: one step at position n; the cache's first n rows filled
+    with non-zero data (not prefilled: the work does not depend on its contents)."""
+    _repo_on_path()
+    box = {}
+
+    def build(device):
+        from models.llama3 import model as M
+
+        box["device"] = device
+        sd = M.load_weights_q8_opt(size) if size in M.Q8 else M.load_weights(size)  # 8-bit: the folded checkpoint
+        return M.build_generate(sd, size, device, "opt", options=M.runtime_options(f"{HOST}-{device}"))
+
+    def inputs(case):
+        import sys as _sys
+        from pathlib import Path as _P
+
+        from models.llama3 import model as M
+
+        _sys.path.insert(0, str(_P(M.__file__).resolve().parents[2] / "bench" / "models"))
+        from bench_llama3_baselines import _ids
+
+        kind, arg = case.split(" ")
+        if kind == "prefill":
+            t = int(arg)
+            return [np.ascontiguousarray(_ids(t)), np.array([0], np.int64), M.kv_cache(size, t, box["device"])]
+        c = int(arg.split("=")[1])
+        kv = M.kv_cache(size, c + 1, box["device"])
+        a = kv if isinstance(kv, np.ndarray) else kv.numpy()
+        rng = np.random.default_rng(0)  # per layer and K / V in float32: a big model's cache is GBs (no f64 copy of it)
+        for li in range(a.shape[0]):
+            for j in range(a.shape[1]):
+                a[li, j, :c] = (rng.standard_normal(a[li, j, :c].shape, dtype=np.float32) * 0.5).astype(np.float16)
+        return [np.array([1234], np.int64), np.array([c], np.int64), kv]
+
+    big = size in ("8b", "8b-q8")
+    cases = {"prefill": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048"],
+             "decode": ["decode C=128", "decode C=1024", "decode C=4096", "decode C=16384" if big else "decode C=8192"]}[part]
+    title = {"8b": "Llama-3.1-8B-Instruct", "1b": "Llama-3.2-1B-Instruct", "8b-q8": "Llama-3.1-8B-Instruct-8bit",
+             "3b-q8": "Llama-3.2-3B-Instruct-8bit"}[size]
+    return Target(f"llama3_{size.replace('-', '_')}_{part}", title, cases, cases[0], inputs, build, None)
 
 
 REGISTRY: dict[str, Callable[[], Target]] = {
@@ -329,6 +373,14 @@ REGISTRY: dict[str, Callable[[], Target]] = {
     "qwen3asr_enc": lambda: _qwen3asr("enc"),
     "qwen3asr_prefill": lambda: _qwen3asr("prefill"),
     "qwen3asr_decode": lambda: _qwen3asr("decode"),
+    "llama3_8b_prefill": lambda: _llama3("8b", "prefill"),
+    "llama3_8b_decode": lambda: _llama3("8b", "decode"),
+    "llama3_1b_prefill": lambda: _llama3("1b", "prefill"),
+    "llama3_1b_decode": lambda: _llama3("1b", "decode"),
+    "llama3_8b_q8_prefill": lambda: _llama3("8b-q8", "prefill"),
+    "llama3_8b_q8_decode": lambda: _llama3("8b-q8", "decode"),
+    "llama3_3b_q8_prefill": lambda: _llama3("3b-q8", "prefill"),
+    "llama3_3b_q8_decode": lambda: _llama3("3b-q8", "decode"),
 }
 
 

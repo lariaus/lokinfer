@@ -15396,6 +15396,1945 @@
     "load1": 5.41
    },
    "notes": "bench/speech/bench_e2e.py (CPU, f16): warm, median of 7 calls; min 5491.2 ms; measured 2026-11-14T23:45:21"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "prefill 16",
+   "impl": "llama.cpp",
+   "value": 53.8353,
+   "unit": "ms",
+   "measured_at": "2026-11-15T16:25:32",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.31
+   },
+   "notes": "bench/models/bench_llama3_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "prefill 128",
+   "impl": "llama.cpp",
+   "value": 221.9156,
+   "unit": "ms",
+   "measured_at": "2026-11-15T16:25:32",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.31
+   },
+   "notes": "bench/models/bench_llama3_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "prefill 2048",
+   "impl": "llama.cpp",
+   "value": 4346.7494,
+   "unit": "ms",
+   "measured_at": "2026-11-15T16:25:32",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.31
+   },
+   "notes": "bench/models/bench_llama3_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "decode C=128",
+   "impl": "llama.cpp",
+   "value": 48.4728,
+   "unit": "ms",
+   "measured_at": "2026-11-15T16:25:32",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.31
+   },
+   "notes": "bench/models/bench_llama3_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "decode C=1024",
+   "impl": "llama.cpp",
+   "value": 57.8898,
+   "unit": "ms",
+   "measured_at": "2026-11-15T16:25:32",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.31
+   },
+   "notes": "bench/models/bench_llama3_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "decode C=4096",
+   "impl": "llama.cpp",
+   "value": 61.0277,
+   "unit": "ms",
+   "measured_at": "2026-11-15T16:25:32",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.31
+   },
+   "notes": "bench/models/bench_llama3_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "decode C=16384",
+   "impl": "llama.cpp",
+   "value": 64.2114,
+   "unit": "ms",
+   "measured_at": "2026-11-15T16:25:32",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.31
+   },
+   "notes": "bench/models/bench_llama3_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "decode C=128",
+   "impl": "torch MPS",
+   "value": 53.3811,
+   "unit": "ms",
+   "measured_at": "2026-11-15T16:39:17",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.52
+   },
+   "notes": "bench/models/bench_llama3_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "decode C=1024",
+   "impl": "torch MPS",
+   "value": 57.9719,
+   "unit": "ms",
+   "measured_at": "2026-11-15T16:39:17",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.52
+   },
+   "notes": "bench/models/bench_llama3_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "decode C=4096",
+   "impl": "torch MPS",
+   "value": 70.9395,
+   "unit": "ms",
+   "measured_at": "2026-11-15T16:39:17",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.52
+   },
+   "notes": "bench/models/bench_llama3_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "decode C=16384",
+   "impl": "torch MPS",
+   "value": 451.2991,
+   "unit": "ms",
+   "measured_at": "2026-11-15T16:39:17",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.52
+   },
+   "notes": "bench/models/bench_llama3_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "prefill 16",
+   "impl": "MLX",
+   "value": 103.0684,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:32:09",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.98
+   },
+   "notes": "bench/models/bench_llama3_baselines.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "prefill 128",
+   "impl": "MLX",
+   "value": 241.9571,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:32:09",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.98
+   },
+   "notes": "bench/models/bench_llama3_baselines.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "prefill 2048",
+   "impl": "MLX",
+   "value": 3968.4217,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:32:09",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.98
+   },
+   "notes": "bench/models/bench_llama3_baselines.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "decode C=128",
+   "impl": "MLX",
+   "value": 44.1769,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:32:09",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.98
+   },
+   "notes": "bench/models/bench_llama3_baselines.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "decode C=1024",
+   "impl": "MLX",
+   "value": 45.0504,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:32:09",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.98
+   },
+   "notes": "bench/models/bench_llama3_baselines.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "decode C=4096",
+   "impl": "MLX",
+   "value": 46.1912,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:32:09",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.98
+   },
+   "notes": "bench/models/bench_llama3_baselines.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "decode C=16384",
+   "impl": "MLX",
+   "value": 51.5606,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:32:09",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.98
+   },
+   "notes": "bench/models/bench_llama3_baselines.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "prefill 16",
+   "impl": "torch MPS",
+   "value": 179.03,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:36:11",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 5.64
+   },
+   "notes": "bench/models/bench_llama3_baselines.py 2026-11-15 16:32 run (SDPA, inference_mode); recorded from its log (the run stopped in its decode part)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "prefill 128",
+   "impl": "torch MPS",
+   "value": 344.97,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:36:11",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 5.64
+   },
+   "notes": "bench/models/bench_llama3_baselines.py 2026-11-15 16:32 run (SDPA, inference_mode); recorded from its log (the run stopped in its decode part)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "prefill 512",
+   "impl": "torch MPS",
+   "value": 1153.71,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:36:11",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 5.64
+   },
+   "notes": "bench/models/bench_llama3_baselines.py 2026-11-15 16:32 run (SDPA, inference_mode); recorded from its log (the run stopped in its decode part)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "prefill 2048",
+   "impl": "torch MPS",
+   "value": 4507.41,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:36:11",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 5.64
+   },
+   "notes": "bench/models/bench_llama3_baselines.py 2026-11-15 16:32 run (SDPA, inference_mode); recorded from its log (the run stopped in its decode part)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "prefill 16",
+   "impl": "llama.cpp",
+   "value": 29.035,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:39:44",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llamacpp-ios --llama-llm metal (GGUF F16; verify = the golden tokens); results/llama3_1b_llamacpp_iphone_metal.log"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "prefill 128",
+   "impl": "llama.cpp",
+   "value": 46.683,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:39:44",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llamacpp-ios --llama-llm metal (GGUF F16; verify = the golden tokens); results/llama3_1b_llamacpp_iphone_metal.log"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "prefill 512",
+   "impl": "llama.cpp",
+   "value": 156.038,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:39:44",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llamacpp-ios --llama-llm metal (GGUF F16; verify = the golden tokens); results/llama3_1b_llamacpp_iphone_metal.log"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "prefill 2048",
+   "impl": "llama.cpp",
+   "value": 649.351,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:39:44",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llamacpp-ios --llama-llm metal (GGUF F16; verify = the golden tokens); results/llama3_1b_llamacpp_iphone_metal.log"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "decode C=128",
+   "impl": "llama.cpp",
+   "value": 23.131,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:39:44",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llamacpp-ios --llama-llm metal (GGUF F16; verify = the golden tokens); results/llama3_1b_llamacpp_iphone_metal.log"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "decode C=1024",
+   "impl": "llama.cpp",
+   "value": 23.446,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:39:44",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llamacpp-ios --llama-llm metal (GGUF F16; verify = the golden tokens); results/llama3_1b_llamacpp_iphone_metal.log"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "decode C=4096",
+   "impl": "llama.cpp",
+   "value": 24.796,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:39:44",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llamacpp-ios --llama-llm metal (GGUF F16; verify = the golden tokens); results/llama3_1b_llamacpp_iphone_metal.log"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "decode C=8192",
+   "impl": "llama.cpp",
+   "value": 26.089,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:39:44",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llamacpp-ios --llama-llm metal (GGUF F16; verify = the golden tokens); results/llama3_1b_llamacpp_iphone_metal.log"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "prefill 16",
+   "impl": "MLX Swift",
+   "value": 32.944,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:56:26",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llama3-mlx-swift (mlx-swift-lm 3.32.3, mlx-community f16 weights converted locally; prefill = min(mlx-lm loop, one pass); verify = the golden tokens); results/llama3_1b_mlx_swift_iphone.log; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "prefill 128",
+   "impl": "MLX Swift",
+   "value": 40.115,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:56:26",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llama3-mlx-swift (mlx-swift-lm 3.32.3, mlx-community f16 weights converted locally; prefill = min(mlx-lm loop, one pass); verify = the golden tokens); results/llama3_1b_mlx_swift_iphone.log; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "prefill 512",
+   "impl": "MLX Swift",
+   "value": 128.501,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:56:26",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llama3-mlx-swift (mlx-swift-lm 3.32.3, mlx-community f16 weights converted locally; prefill = min(mlx-lm loop, one pass); verify = the golden tokens); results/llama3_1b_mlx_swift_iphone.log; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "prefill 2048",
+   "impl": "MLX Swift",
+   "value": 454.783,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:56:26",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llama3-mlx-swift (mlx-swift-lm 3.32.3, mlx-community f16 weights converted locally; prefill = min(mlx-lm loop, one pass); verify = the golden tokens); results/llama3_1b_mlx_swift_iphone.log; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "decode C=128",
+   "impl": "MLX Swift",
+   "value": 23.257,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:56:26",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llama3-mlx-swift (mlx-swift-lm 3.32.3, mlx-community f16 weights converted locally; prefill = min(mlx-lm loop, one pass); verify = the golden tokens); results/llama3_1b_mlx_swift_iphone.log; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "decode C=1024",
+   "impl": "MLX Swift",
+   "value": 23.857,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:56:26",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llama3-mlx-swift (mlx-swift-lm 3.32.3, mlx-community f16 weights converted locally; prefill = min(mlx-lm loop, one pass); verify = the golden tokens); results/llama3_1b_mlx_swift_iphone.log; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "decode C=4096",
+   "impl": "MLX Swift",
+   "value": 24.991,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:56:26",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llama3-mlx-swift (mlx-swift-lm 3.32.3, mlx-community f16 weights converted locally; prefill = min(mlx-lm loop, one pass); verify = the golden tokens); results/llama3_1b_mlx_swift_iphone.log; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "decode C=8192",
+   "impl": "MLX Swift",
+   "value": 26.699,
+   "unit": "ms",
+   "measured_at": "2026-11-15T17:56:26",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llama3-mlx-swift (mlx-swift-lm 3.32.3, mlx-community f16 weights converted locally; prefill = min(mlx-lm loop, one pass); verify = the golden tokens); results/llama3_1b_mlx_swift_iphone.log; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "decode C=128",
+   "impl": "Core AI",
+   "value": 26.447,
+   "unit": "ms",
+   "measured_at": "2026-11-16T20:01:00",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llama3-coreai (Core AI f16, Apple coreai-models Mistral path + llama3 RoPE wrapper coreai-llama3/export_llama3.py, single main entry point, specialized on the device, GPU-preferred; synchronous main step at context C; verify = golden tokens); results/llama3_1b_coreai_iphone.log; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "decode C=1024",
+   "impl": "Core AI",
+   "value": 27.001,
+   "unit": "ms",
+   "measured_at": "2026-11-16T20:01:00",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llama3-coreai (Core AI f16, Apple coreai-models Mistral path + llama3 RoPE wrapper coreai-llama3/export_llama3.py, single main entry point, specialized on the device, GPU-preferred; synchronous main step at context C; verify = golden tokens); results/llama3_1b_coreai_iphone.log; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "decode C=4096",
+   "impl": "Core AI",
+   "value": 29.293,
+   "unit": "ms",
+   "measured_at": "2026-11-16T20:01:00",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llama3-coreai (Core AI f16, Apple coreai-models Mistral path + llama3 RoPE wrapper coreai-llama3/export_llama3.py, single main entry point, specialized on the device, GPU-preferred; synchronous main step at context C; verify = golden tokens); results/llama3_1b_coreai_iphone.log; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "decode C=8192",
+   "impl": "Core AI",
+   "value": 32.144,
+   "unit": "ms",
+   "measured_at": "2026-11-16T20:01:00",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llama3-coreai (Core AI f16, Apple coreai-models Mistral path + llama3 RoPE wrapper coreai-llama3/export_llama3.py, single main entry point, specialized on the device, GPU-preferred; synchronous main step at context C; verify = golden tokens); results/llama3_1b_coreai_iphone.log; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "prefill 16",
+   "impl": "Core AI",
+   "value": 64.256,
+   "unit": "ms",
+   "measured_at": "2026-11-16T20:42:00",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 12.66
+   },
+   "notes": "lokinfer-baselines/llama3-coreai Mac CLI (Core AI f16, coreai-llama3/export_llama3.py: Mistral path + llama3 RoPE, single main entry point with last-row logits; GPU-preferred; one case per fresh process; prefill = one main call per 2048 chunk; decode = main at position C over a non-prefilled cache); the 8B specialization is a 31 GB MPSGraph package: cases that page (decode C=4096 / 16384, prefill 512) are not recorded; verify = golden tokens (two-entry export, same weights); results/llama3_8b_coreai_mac_clean.log; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "prefill 128",
+   "impl": "Core AI",
+   "value": 233.499,
+   "unit": "ms",
+   "measured_at": "2026-11-16T20:42:00",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 12.66
+   },
+   "notes": "lokinfer-baselines/llama3-coreai Mac CLI (Core AI f16, coreai-llama3/export_llama3.py: Mistral path + llama3 RoPE, single main entry point with last-row logits; GPU-preferred; one case per fresh process; prefill = one main call per 2048 chunk; decode = main at position C over a non-prefilled cache); the 8B specialization is a 31 GB MPSGraph package: cases that page (decode C=4096 / 16384, prefill 512) are not recorded; verify = golden tokens (two-entry export, same weights); results/llama3_8b_coreai_mac_clean.log; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "prefill 2048",
+   "impl": "Core AI",
+   "value": 4659.603,
+   "unit": "ms",
+   "measured_at": "2026-11-16T20:42:00",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 12.66
+   },
+   "notes": "lokinfer-baselines/llama3-coreai Mac CLI (Core AI f16, coreai-llama3/export_llama3.py: Mistral path + llama3 RoPE, single main entry point with last-row logits; GPU-preferred; one case per fresh process; prefill = one main call per 2048 chunk; decode = main at position C over a non-prefilled cache); the 8B specialization is a 31 GB MPSGraph package: cases that page (decode C=4096 / 16384, prefill 512) are not recorded; verify = golden tokens (two-entry export, same weights); results/llama3_8b_coreai_mac_clean.log; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "decode C=128",
+   "impl": "Core AI",
+   "value": 54.553,
+   "unit": "ms",
+   "measured_at": "2026-11-16T20:42:00",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 12.66
+   },
+   "notes": "lokinfer-baselines/llama3-coreai Mac CLI (Core AI f16, coreai-llama3/export_llama3.py: Mistral path + llama3 RoPE, single main entry point with last-row logits; GPU-preferred; one case per fresh process; prefill = one main call per 2048 chunk; decode = main at position C over a non-prefilled cache); the 8B specialization is a 31 GB MPSGraph package: cases that page (decode C=4096 / 16384, prefill 512) are not recorded; verify = golden tokens (two-entry export, same weights); results/llama3_8b_coreai_mac_clean.log; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "decode C=1024",
+   "impl": "Core AI",
+   "value": 56.358,
+   "unit": "ms",
+   "measured_at": "2026-11-16T20:42:00",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 12.66
+   },
+   "notes": "lokinfer-baselines/llama3-coreai Mac CLI (Core AI f16, coreai-llama3/export_llama3.py: Mistral path + llama3 RoPE, single main entry point with last-row logits; GPU-preferred; one case per fresh process; prefill = one main call per 2048 chunk; decode = main at position C over a non-prefilled cache); the 8B specialization is a 31 GB MPSGraph package: cases that page (decode C=4096 / 16384, prefill 512) are not recorded; verify = golden tokens (two-entry export, same weights); results/llama3_8b_coreai_mac_clean.log; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "prefill 16",
+   "impl": "lokinfer",
+   "value": 44.2646,
+   "unit": "ms",
+   "measured_at": "2026-11-16T21:32:32",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.91
+   },
+   "notes": "bench/models/bench_llama3.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "prefill 128",
+   "impl": "lokinfer",
+   "value": 202.2739,
+   "unit": "ms",
+   "measured_at": "2026-11-16T21:32:44",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.91
+   },
+   "notes": "bench/models/bench_llama3.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "prefill 2048",
+   "impl": "lokinfer",
+   "value": 3662.6419,
+   "unit": "ms",
+   "measured_at": "2026-11-16T21:33:41",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.91
+   },
+   "notes": "bench/models/bench_llama3.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "decode C=128",
+   "impl": "lokinfer",
+   "value": 40.7226,
+   "unit": "ms",
+   "measured_at": "2026-11-16T21:33:51",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.91
+   },
+   "notes": "bench/models/bench_llama3.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "decode C=1024",
+   "impl": "lokinfer",
+   "value": 40.3485,
+   "unit": "ms",
+   "measured_at": "2026-11-16T21:34:03",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.91
+   },
+   "notes": "bench/models/bench_llama3.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "decode C=4096",
+   "impl": "lokinfer",
+   "value": 42.9178,
+   "unit": "ms",
+   "measured_at": "2026-11-16T21:34:21",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.91
+   },
+   "notes": "bench/models/bench_llama3.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "decode C=16384",
+   "impl": "lokinfer",
+   "value": 47.3597,
+   "unit": "ms",
+   "measured_at": "2026-11-16T21:35:13",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.91
+   },
+   "notes": "bench/models/bench_llama3.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "prefill 512",
+   "impl": "lokinfer",
+   "value": 777.94,
+   "unit": "ms",
+   "measured_at": "2026-11-16T22:27:37",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.34
+   },
+   "notes": "median of 3 interleaved rounds (lokinfer / llama.cpp / MLX each round, fresh process, 30 s idle before each case: LOKINFER_BENCH_COOL_S=30): [777.94, 780.47, 777.73] ms; 2026-11-16 (8 s idle left the ~1 s case dependent on the thermal start state)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "prefill 512",
+   "impl": "llama.cpp",
+   "value": 928.97,
+   "unit": "ms",
+   "measured_at": "2026-11-16T22:27:37",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.34
+   },
+   "notes": "median of 3 interleaved rounds (lokinfer / llama.cpp / MLX each round, fresh process, 30 s idle before each case: LOKINFER_BENCH_COOL_S=30): [928.97, 937.33, 920.65] ms; 2026-11-16 (8 s idle left the ~1 s case dependent on the thermal start state)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct",
+   "device": "Mac GPU",
+   "case": "prefill 512",
+   "impl": "MLX",
+   "value": 857.31,
+   "unit": "ms",
+   "measured_at": "2026-11-16T22:27:37",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.34
+   },
+   "notes": "median of 3 interleaved rounds (lokinfer / llama.cpp / MLX each round, fresh process, 30 s idle before each case: LOKINFER_BENCH_COOL_S=30): [897.04, 857.31, 856.71] ms; 2026-11-16 (8 s idle left the ~1 s case dependent on the thermal start state)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "prefill 16",
+   "impl": "llama.cpp",
+   "value": 52.6336,
+   "unit": "ms",
+   "measured_at": "2026-11-17T09:43:44",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.78
+   },
+   "notes": "bench/models/bench_llama3_baselines.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "prefill 128",
+   "impl": "llama.cpp",
+   "value": 241.1428,
+   "unit": "ms",
+   "measured_at": "2026-11-17T09:43:44",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.78
+   },
+   "notes": "bench/models/bench_llama3_baselines.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "prefill 512",
+   "impl": "llama.cpp",
+   "value": 1003.1063,
+   "unit": "ms",
+   "measured_at": "2026-11-17T09:43:44",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.78
+   },
+   "notes": "bench/models/bench_llama3_baselines.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "prefill 2048",
+   "impl": "llama.cpp",
+   "value": 4533.8307,
+   "unit": "ms",
+   "measured_at": "2026-11-17T09:43:44",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.78
+   },
+   "notes": "bench/models/bench_llama3_baselines.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "decode C=128",
+   "impl": "llama.cpp",
+   "value": 33.4804,
+   "unit": "ms",
+   "measured_at": "2026-11-17T09:43:44",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.78
+   },
+   "notes": "bench/models/bench_llama3_baselines.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "decode C=1024",
+   "impl": "llama.cpp",
+   "value": 39.2645,
+   "unit": "ms",
+   "measured_at": "2026-11-17T09:43:44",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.78
+   },
+   "notes": "bench/models/bench_llama3_baselines.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "decode C=4096",
+   "impl": "llama.cpp",
+   "value": 43.2128,
+   "unit": "ms",
+   "measured_at": "2026-11-17T09:43:44",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.78
+   },
+   "notes": "bench/models/bench_llama3_baselines.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "decode C=16384",
+   "impl": "llama.cpp",
+   "value": 50.3395,
+   "unit": "ms",
+   "measured_at": "2026-11-17T09:43:44",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.78
+   },
+   "notes": "bench/models/bench_llama3_baselines.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "prefill 16",
+   "impl": "MLX",
+   "value": 81.1022,
+   "unit": "ms",
+   "measured_at": "2026-11-17T09:48:29",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.78
+   },
+   "notes": "bench/models/bench_llama3_baselines.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "prefill 128",
+   "impl": "MLX",
+   "value": 254.1008,
+   "unit": "ms",
+   "measured_at": "2026-11-17T09:48:29",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.78
+   },
+   "notes": "bench/models/bench_llama3_baselines.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "prefill 512",
+   "impl": "MLX",
+   "value": 1098.9959,
+   "unit": "ms",
+   "measured_at": "2026-11-17T09:48:29",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.78
+   },
+   "notes": "bench/models/bench_llama3_baselines.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "prefill 2048",
+   "impl": "MLX",
+   "value": 4528.3171,
+   "unit": "ms",
+   "measured_at": "2026-11-17T09:48:29",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.78
+   },
+   "notes": "bench/models/bench_llama3_baselines.py; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "prefill 16",
+   "impl": "Core AI",
+   "value": 26.15,
+   "unit": "ms",
+   "measured_at": "2026-11-17T09:54:57",
+   "state": {
+    "device": "iPhone19,3",
+    "os": "27.0",
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llama3-coreai (Core AI f16, coreai-llama3/export_llama3.py: Mistral path + llama3 RoPE, single main entry point with last-row logits (LLAMA3_SINGLE_ENTRY), specialized on the device, GPU-preferred; prefill = ONE main call over all T tokens (2026-11-17 re-time); verify = golden tokens); results/llama3_1b_coreai_iphone_onecall.log; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "prefill 128",
+   "impl": "Core AI",
+   "value": 33.459,
+   "unit": "ms",
+   "measured_at": "2026-11-17T09:54:57",
+   "state": {
+    "device": "iPhone19,3",
+    "os": "27.0",
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llama3-coreai (Core AI f16, coreai-llama3/export_llama3.py: Mistral path + llama3 RoPE, single main entry point with last-row logits (LLAMA3_SINGLE_ENTRY), specialized on the device, GPU-preferred; prefill = ONE main call over all T tokens (2026-11-17 re-time); verify = golden tokens); results/llama3_1b_coreai_iphone_onecall.log; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "prefill 512",
+   "impl": "Core AI",
+   "value": 110.701,
+   "unit": "ms",
+   "measured_at": "2026-11-17T09:54:57",
+   "state": {
+    "device": "iPhone19,3",
+    "os": "27.0",
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llama3-coreai (Core AI f16, coreai-llama3/export_llama3.py: Mistral path + llama3 RoPE, single main entry point with last-row logits (LLAMA3_SINGLE_ENTRY), specialized on the device, GPU-preferred; prefill = ONE main call over all T tokens (2026-11-17 re-time); verify = golden tokens); results/llama3_1b_coreai_iphone_onecall.log; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "prefill 2048",
+   "impl": "Core AI",
+   "value": 449.158,
+   "unit": "ms",
+   "measured_at": "2026-11-17T09:54:57",
+   "state": {
+    "device": "iPhone19,3",
+    "os": "27.0",
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llama3-coreai (Core AI f16, coreai-llama3/export_llama3.py: Mistral path + llama3 RoPE, single main entry point with last-row logits (LLAMA3_SINGLE_ENTRY), specialized on the device, GPU-preferred; prefill = ONE main call over all T tokens (2026-11-17 re-time); verify = golden tokens); results/llama3_1b_coreai_iphone_onecall.log; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "prefill 16",
+   "impl": "lokinfer",
+   "value": 23.3335,
+   "unit": "ms",
+   "measured_at": "2026-11-17T10:40:34",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2); idle cool-down 30 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "prefill 128",
+   "impl": "lokinfer",
+   "value": 32.4363,
+   "unit": "ms",
+   "measured_at": "2026-11-17T10:40:34",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2); idle cool-down 30 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "prefill 512",
+   "impl": "lokinfer",
+   "value": 109.6915,
+   "unit": "ms",
+   "measured_at": "2026-11-17T10:40:34",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2); idle cool-down 30 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "prefill 2048",
+   "impl": "lokinfer",
+   "value": 425.0435,
+   "unit": "ms",
+   "measured_at": "2026-11-17T10:40:34",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2); idle cool-down 30 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "decode C=1024",
+   "impl": "lokinfer",
+   "value": 20.2952,
+   "unit": "ms",
+   "measured_at": "2026-11-17T10:40:34",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2; decode: the token-in / token-out step, certified LM head); idle cool-down 30 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-8bit",
+   "device": "iPhone GPU",
+   "case": "prefill 16",
+   "impl": "llama.cpp",
+   "value": 56.736,
+   "unit": "ms",
+   "measured_at": "2026-11-17T11:52:29",
+   "state": {
+    "device": "iPhone19,3",
+    "os": "27.0",
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llamacpp-ios --llama-llm metal (llama.cpp Q8_0 GGUF converted from meta-llama/Llama-3.2-3B-Instruct with convert_hf_to_gguf --outtype q8_0: same 8.5 bits / weight as MLX affine int8, symmetric blocks of 32); verify = the q8 3B golden tokens (match); idle cool-down 8 s before each case"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-8bit",
+   "device": "iPhone GPU",
+   "case": "prefill 128",
+   "impl": "llama.cpp",
+   "value": 122.083,
+   "unit": "ms",
+   "measured_at": "2026-11-17T11:52:29",
+   "state": {
+    "device": "iPhone19,3",
+    "os": "27.0",
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llamacpp-ios --llama-llm metal (llama.cpp Q8_0 GGUF converted from meta-llama/Llama-3.2-3B-Instruct with convert_hf_to_gguf --outtype q8_0: same 8.5 bits / weight as MLX affine int8, symmetric blocks of 32); verify = the q8 3B golden tokens (match); idle cool-down 8 s before each case"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-8bit",
+   "device": "iPhone GPU",
+   "case": "prefill 512",
+   "impl": "llama.cpp",
+   "value": 433.364,
+   "unit": "ms",
+   "measured_at": "2026-11-17T11:52:29",
+   "state": {
+    "device": "iPhone19,3",
+    "os": "27.0",
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llamacpp-ios --llama-llm metal (llama.cpp Q8_0 GGUF converted from meta-llama/Llama-3.2-3B-Instruct with convert_hf_to_gguf --outtype q8_0: same 8.5 bits / weight as MLX affine int8, symmetric blocks of 32); verify = the q8 3B golden tokens (match); idle cool-down 8 s before each case"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-8bit",
+   "device": "iPhone GPU",
+   "case": "prefill 2048",
+   "impl": "llama.cpp",
+   "value": 1852.41,
+   "unit": "ms",
+   "measured_at": "2026-11-17T11:52:29",
+   "state": {
+    "device": "iPhone19,3",
+    "os": "27.0",
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llamacpp-ios --llama-llm metal (llama.cpp Q8_0 GGUF converted from meta-llama/Llama-3.2-3B-Instruct with convert_hf_to_gguf --outtype q8_0: same 8.5 bits / weight as MLX affine int8, symmetric blocks of 32); verify = the q8 3B golden tokens (match); idle cool-down 8 s before each case"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-8bit",
+   "device": "iPhone GPU",
+   "case": "decode C=128",
+   "impl": "llama.cpp",
+   "value": 32.484,
+   "unit": "ms",
+   "measured_at": "2026-11-17T11:52:29",
+   "state": {
+    "device": "iPhone19,3",
+    "os": "27.0",
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llamacpp-ios --llama-llm metal (llama.cpp Q8_0 GGUF converted from meta-llama/Llama-3.2-3B-Instruct with convert_hf_to_gguf --outtype q8_0: same 8.5 bits / weight as MLX affine int8, symmetric blocks of 32); verify = the q8 3B golden tokens (match); idle cool-down 8 s before each case"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-8bit",
+   "device": "iPhone GPU",
+   "case": "decode C=1024",
+   "impl": "llama.cpp",
+   "value": 33.328,
+   "unit": "ms",
+   "measured_at": "2026-11-17T11:52:29",
+   "state": {
+    "device": "iPhone19,3",
+    "os": "27.0",
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llamacpp-ios --llama-llm metal (llama.cpp Q8_0 GGUF converted from meta-llama/Llama-3.2-3B-Instruct with convert_hf_to_gguf --outtype q8_0: same 8.5 bits / weight as MLX affine int8, symmetric blocks of 32); verify = the q8 3B golden tokens (match); idle cool-down 8 s before each case"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-8bit",
+   "device": "iPhone GPU",
+   "case": "decode C=4096",
+   "impl": "llama.cpp",
+   "value": 36.588,
+   "unit": "ms",
+   "measured_at": "2026-11-17T11:52:29",
+   "state": {
+    "device": "iPhone19,3",
+    "os": "27.0",
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llamacpp-ios --llama-llm metal (llama.cpp Q8_0 GGUF converted from meta-llama/Llama-3.2-3B-Instruct with convert_hf_to_gguf --outtype q8_0: same 8.5 bits / weight as MLX affine int8, symmetric blocks of 32); verify = the q8 3B golden tokens (match); idle cool-down 8 s before each case"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-8bit",
+   "device": "iPhone GPU",
+   "case": "decode C=8192",
+   "impl": "llama.cpp",
+   "value": 40.806,
+   "unit": "ms",
+   "measured_at": "2026-11-17T11:52:29",
+   "state": {
+    "device": "iPhone19,3",
+    "os": "27.0",
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llamacpp-ios --llama-llm metal (llama.cpp Q8_0 GGUF converted from meta-llama/Llama-3.2-3B-Instruct with convert_hf_to_gguf --outtype q8_0: same 8.5 bits / weight as MLX affine int8, symmetric blocks of 32); verify = the q8 3B golden tokens (match); idle cool-down 8 s before each case"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-8bit",
+   "device": "iPhone GPU",
+   "case": "prefill 16",
+   "impl": "MLX Swift",
+   "value": 93.206,
+   "unit": "ms",
+   "measured_at": "2026-11-17T11:58:45",
+   "state": {
+    "device": "iPhone19,3",
+    "os": "27.0",
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llama3-mlx-swift (MLX Swift mlx-swift-lm MLXLLM on the mlx-community/Llama-3.2-3B-Instruct-8bit dir itself, LLAMA3_DATA=llama3-3b-q8); prefill = the faster of mlx-lm's loop and one pass; verify = the q8 3B golden tokens (match); idle cool-down 8 s before each case"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-8bit",
+   "device": "iPhone GPU",
+   "case": "prefill 128",
+   "impl": "MLX Swift",
+   "value": 125.476,
+   "unit": "ms",
+   "measured_at": "2026-11-17T11:58:45",
+   "state": {
+    "device": "iPhone19,3",
+    "os": "27.0",
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llama3-mlx-swift (MLX Swift mlx-swift-lm MLXLLM on the mlx-community/Llama-3.2-3B-Instruct-8bit dir itself, LLAMA3_DATA=llama3-3b-q8); prefill = the faster of mlx-lm's loop and one pass; verify = the q8 3B golden tokens (match); idle cool-down 8 s before each case"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-8bit",
+   "device": "iPhone GPU",
+   "case": "prefill 512",
+   "impl": "MLX Swift",
+   "value": 387.422,
+   "unit": "ms",
+   "measured_at": "2026-11-17T11:58:45",
+   "state": {
+    "device": "iPhone19,3",
+    "os": "27.0",
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llama3-mlx-swift (MLX Swift mlx-swift-lm MLXLLM on the mlx-community/Llama-3.2-3B-Instruct-8bit dir itself, LLAMA3_DATA=llama3-3b-q8); prefill = the faster of mlx-lm's loop and one pass; verify = the q8 3B golden tokens (match); idle cool-down 8 s before each case"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-8bit",
+   "device": "iPhone GPU",
+   "case": "prefill 2048",
+   "impl": "MLX Swift",
+   "value": 1507.999,
+   "unit": "ms",
+   "measured_at": "2026-11-17T11:58:45",
+   "state": {
+    "device": "iPhone19,3",
+    "os": "27.0",
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llama3-mlx-swift (MLX Swift mlx-swift-lm MLXLLM on the mlx-community/Llama-3.2-3B-Instruct-8bit dir itself, LLAMA3_DATA=llama3-3b-q8); prefill = the faster of mlx-lm's loop and one pass; verify = the q8 3B golden tokens (match); idle cool-down 8 s before each case"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-8bit",
+   "device": "iPhone GPU",
+   "case": "decode C=128",
+   "impl": "MLX Swift",
+   "value": 32.797,
+   "unit": "ms",
+   "measured_at": "2026-11-17T11:58:45",
+   "state": {
+    "device": "iPhone19,3",
+    "os": "27.0",
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llama3-mlx-swift (MLX Swift mlx-swift-lm MLXLLM on the mlx-community/Llama-3.2-3B-Instruct-8bit dir itself, LLAMA3_DATA=llama3-3b-q8); prefill = the faster of mlx-lm's loop and one pass; verify = the q8 3B golden tokens (match); idle cool-down 8 s before each case"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-8bit",
+   "device": "iPhone GPU",
+   "case": "decode C=1024",
+   "impl": "MLX Swift",
+   "value": 33.57,
+   "unit": "ms",
+   "measured_at": "2026-11-17T11:58:45",
+   "state": {
+    "device": "iPhone19,3",
+    "os": "27.0",
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llama3-mlx-swift (MLX Swift mlx-swift-lm MLXLLM on the mlx-community/Llama-3.2-3B-Instruct-8bit dir itself, LLAMA3_DATA=llama3-3b-q8); prefill = the faster of mlx-lm's loop and one pass; verify = the q8 3B golden tokens (match); idle cool-down 8 s before each case"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-8bit",
+   "device": "iPhone GPU",
+   "case": "decode C=4096",
+   "impl": "MLX Swift",
+   "value": 36.845,
+   "unit": "ms",
+   "measured_at": "2026-11-17T11:58:45",
+   "state": {
+    "device": "iPhone19,3",
+    "os": "27.0",
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "power": "AC"
+   },
+   "notes": "lokinfer-baselines/llama3-mlx-swift (MLX Swift mlx-swift-lm MLXLLM on the mlx-community/Llama-3.2-3B-Instruct-8bit dir itself, LLAMA3_DATA=llama3-3b-q8); prefill = the faster of mlx-lm's loop and one pass; verify = the q8 3B golden tokens (match); idle cool-down 8 s before each case"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "prefill 16",
+   "impl": "lokinfer",
+   "value": 39.2387,
+   "unit": "ms",
+   "measured_at": "2026-11-17T12:04:46",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 3.64
+   },
+   "notes": "bench/models/bench_llama3.py; idle cool-down 30 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "prefill 128",
+   "impl": "lokinfer",
+   "value": 230.1634,
+   "unit": "ms",
+   "measured_at": "2026-11-17T12:05:20",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 3.64
+   },
+   "notes": "bench/models/bench_llama3.py; idle cool-down 30 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "prefill 512",
+   "impl": "lokinfer",
+   "value": 849.4648,
+   "unit": "ms",
+   "measured_at": "2026-11-17T12:05:58",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 3.64
+   },
+   "notes": "bench/models/bench_llama3.py; idle cool-down 30 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "prefill 2048",
+   "impl": "lokinfer",
+   "value": 3928.6345,
+   "unit": "ms",
+   "measured_at": "2026-11-17T12:07:02",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 3.64
+   },
+   "notes": "bench/models/bench_llama3.py; idle cool-down 30 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-8bit",
+   "device": "iPhone GPU",
+   "case": "prefill 16",
+   "impl": "lokinfer",
+   "value": 42.3979,
+   "unit": "ms",
+   "measured_at": "2026-11-17T12:55:59",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2); idle cool-down 30 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-8bit",
+   "device": "iPhone GPU",
+   "case": "prefill 128",
+   "impl": "lokinfer",
+   "value": 106.7136,
+   "unit": "ms",
+   "measured_at": "2026-11-17T12:56:02",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2); idle cool-down 30 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-8bit",
+   "device": "iPhone GPU",
+   "case": "prefill 512",
+   "impl": "lokinfer",
+   "value": 381.5114,
+   "unit": "ms",
+   "measured_at": "2026-11-17T12:56:11",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2); idle cool-down 30 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-8bit",
+   "device": "iPhone GPU",
+   "case": "prefill 2048",
+   "impl": "lokinfer",
+   "value": 1415.8475,
+   "unit": "ms",
+   "measured_at": "2026-11-17T12:56:22",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2); idle cool-down 30 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "decode C=128",
+   "impl": "lokinfer",
+   "value": 19.8873,
+   "unit": "ms",
+   "measured_at": "2026-11-17T12:57:06",
+   "state": {
+    "thermal": "fair",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2; decode: the token-in / token-out step, certified LM head); idle cool-down 30 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "decode C=4096",
+   "impl": "lokinfer",
+   "value": 21.4266,
+   "unit": "ms",
+   "measured_at": "2026-11-17T12:57:08",
+   "state": {
+    "thermal": "fair",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2; decode: the token-in / token-out step, certified LM head); idle cool-down 30 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "decode C=8192",
+   "impl": "lokinfer",
+   "value": 22.7247,
+   "unit": "ms",
+   "measured_at": "2026-11-17T12:57:11",
+   "state": {
+    "thermal": "fair",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2; decode: the token-in / token-out step, certified LM head); idle cool-down 30 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-8bit",
+   "device": "iPhone GPU",
+   "case": "decode C=128",
+   "impl": "lokinfer",
+   "value": 30.8041,
+   "unit": "ms",
+   "measured_at": "2026-11-17T13:30:50",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2; decode: the token-in / token-out step, certified LM head); idle cool-down 30 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-8bit",
+   "device": "iPhone GPU",
+   "case": "decode C=1024",
+   "impl": "lokinfer",
+   "value": 31.8668,
+   "unit": "ms",
+   "measured_at": "2026-11-17T13:30:52",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2; decode: the token-in / token-out step, certified LM head); idle cool-down 30 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-8bit",
+   "device": "iPhone GPU",
+   "case": "decode C=4096",
+   "impl": "lokinfer",
+   "value": 35.2965,
+   "unit": "ms",
+   "measured_at": "2026-11-17T13:30:56",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2; decode: the token-in / token-out step, certified LM head); idle cool-down 30 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-8bit",
+   "device": "iPhone GPU",
+   "case": "decode C=8192",
+   "impl": "lokinfer",
+   "value": 39.4555,
+   "unit": "ms",
+   "measured_at": "2026-11-17T13:31:04",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2; decode: the token-in / token-out step, certified LM head); idle cool-down 30 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "decode C=128",
+   "impl": "lokinfer",
+   "value": 22.85,
+   "unit": "ms",
+   "measured_at": "2026-11-17T14:05:45",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.65
+   },
+   "notes": "bench/models/bench_llama3.py; median of 3 rounds interleaved with the other engine (separate processes, 30 s cool-down before each case), 2026-11-17 13:50-14:05"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "decode C=1024",
+   "impl": "lokinfer",
+   "value": 23.76,
+   "unit": "ms",
+   "measured_at": "2026-11-17T14:05:45",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.65
+   },
+   "notes": "bench/models/bench_llama3.py; median of 3 rounds interleaved with the other engine (separate processes, 30 s cool-down before each case), 2026-11-17 13:50-14:05"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "decode C=4096",
+   "impl": "lokinfer",
+   "value": 24.68,
+   "unit": "ms",
+   "measured_at": "2026-11-17T14:05:45",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.65
+   },
+   "notes": "bench/models/bench_llama3.py; median of 3 rounds interleaved with the other engine (separate processes, 30 s cool-down before each case), 2026-11-17 13:50-14:05"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "decode C=16384",
+   "impl": "lokinfer",
+   "value": 30.77,
+   "unit": "ms",
+   "measured_at": "2026-11-17T14:05:45",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.65
+   },
+   "notes": "bench/models/bench_llama3.py; median of 3 rounds interleaved with the other engine (separate processes, 30 s cool-down before each case), 2026-11-17 13:50-14:05"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "decode C=128",
+   "impl": "MLX",
+   "value": 23.95,
+   "unit": "ms",
+   "measured_at": "2026-11-17T14:05:45",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.65
+   },
+   "notes": "bench/models/bench_llama3_baselines.py --impl MLX (mlx-lm on the mlx-community checkpoint); median of 3 rounds interleaved with the other engine (separate processes, 30 s cool-down before each case), 2026-11-17 13:50-14:05"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "decode C=1024",
+   "impl": "MLX",
+   "value": 24.81,
+   "unit": "ms",
+   "measured_at": "2026-11-17T14:05:45",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.65
+   },
+   "notes": "bench/models/bench_llama3_baselines.py --impl MLX (mlx-lm on the mlx-community checkpoint); median of 3 rounds interleaved with the other engine (separate processes, 30 s cool-down before each case), 2026-11-17 13:50-14:05"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "decode C=4096",
+   "impl": "MLX",
+   "value": 26.01,
+   "unit": "ms",
+   "measured_at": "2026-11-17T14:05:45",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.65
+   },
+   "notes": "bench/models/bench_llama3_baselines.py --impl MLX (mlx-lm on the mlx-community checkpoint); median of 3 rounds interleaved with the other engine (separate processes, 30 s cool-down before each case), 2026-11-17 13:50-14:05"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.1-8B-Instruct-8bit",
+   "device": "Mac GPU",
+   "case": "decode C=16384",
+   "impl": "MLX",
+   "value": 31.82,
+   "unit": "ms",
+   "measured_at": "2026-11-17T14:05:45",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.65
+   },
+   "notes": "bench/models/bench_llama3_baselines.py --impl MLX (mlx-lm on the mlx-community checkpoint); median of 3 rounds interleaved with the other engine (separate processes, 30 s cool-down before each case), 2026-11-17 13:50-14:05"
   }
  ]
 }

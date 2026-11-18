@@ -15,6 +15,44 @@ the test harness's conveniences) costs minutes to hours at 4 GB. Read this befor
   command line and never ends: use `pgrep -f "[p]attern"` (2026-11-06).
 - **One big model job at a time** (`/tmp/lokinfer-bigmodel.lock`); weights stay 2-byte and memory-mapped; f32 / f64
   references upcast per layer; long passes chunked. Check `sysctl vm.swapusage` before starting.
+- **Never hold the weights twice: it is the #1 cause of thrashing** (user, 2026-11-16). A 16 GB model loaded twice
+  fills a 32 GB Mac, the OS pages the weights out and in on every call, and every number is noise (or the run never
+  ends). It happens in many ways, so check for each one before a big-model run:
+  - numpy / torch arrays still referenced after the GPU copy is made (`sd` kept alive next to the compiled model);
+  - two compiled models or graphs of the same weights in one process that don't share their constants. lokinfer
+    shares them: constants are wrapped once per process by address (`wrapConstantStorage`, executable.cpp), so graphs
+    built from the same arrays / blobs share one GPU copy (measured 2026-11-16, Llama 1B: prefill graph 2.57 GB
+    footprint, + the token-io decode graph 2.77 GB; LokiHost: the same for blobs since 2026-11-09). Rebuilding from a
+    *new* load of the weights (a second `load_weights`, fresh arrays) is a second copy; the autotuner's per-config
+    copies share weights by reference. Tests too: 2026-11-17, each certified-head test called `load_weights_q8_opt()`
+    for its own decode graph -> three 8.5 GB copies of the 8B, then a GPU watchdog timeout; fixed with one
+    module-scoped weights fixture that every graph of the module is built from;
+  - a reference framework next to ours in one process, or two frameworks' processes at once;
+  - a framework that copies weights per entry point / function: Core AI specializes `main` and `prefill` each with its
+    own copy (the Llama 8B: decode alone fine, 53.5 ms; the first `prefill` call loaded a second 16 GB and thrashed);
+    MPSGraph executables likewise; export such models with a single entry point when two copies don't fit. Even then
+    Core AI's specialized 8B f16 `main` is a 31 GB MPSGraph `resources.bin` (~2 weight copies, one per execution
+    path): decode alone or one prefill shape alone fits a 32 GB Mac, both in one process page;
+  - a framework that re-specializes per new input shape and keeps every version in memory: Core AI's 8B, timing the
+    4 prefill shapes then decode in one process paged continuously (decode C=128 141 ms vs 56 ms in a fresh process;
+    its cache grew by ~16 GB per shape). Time each shape in its own fresh process; a greedy verify (one new shape per
+    step) only on a small model;
+  - a mmapped file plus a full in-memory copy of it (np.load without mmap, torch.load).
+  Watch it, don't infer it: the page-out rate (`vm_stat` Pageouts over 10 s: ~0 when healthy, 300k = 5 GB when
+  thrashing) and the process RSS during the run, not only `vm.swapusage` (which keeps old history).
+  **iPhone too:** never hold a model twice on the device. One app at a time (a baseline harness app replaces
+  LokiHost, `--terminate-existing`); free a model on LokiHost (`dev.free_model`) before loading another variant of it,
+  and don't load a prefill and a decode graph of the same weights as two separate models unless they share their
+  weights; an iOS jetsam kill or a 2-3x slowdown is the symptom. Check `dev.state()` memory before loading.
+- **Disk is a constraint, but a manageable one** (user, 2026-11-16). One 8B f16 model takes ~80 GB across its copies
+  (HF snapshot, folded weights, a .lkm, the GGUF, the MLX and Core AI exports, ~16 GB each). Only 2-4 models are in
+  active work at a time, so when the disk fills up, delete old models' files (snapshots, folds, exports, .lkm) and
+  download / regenerate them when they are needed again. Check `df -h ~` before an export or a download. Derived
+  files (.lkm, serve-blobs, folds) go first; ask the user before deleting anything that isn't a model of ours (other
+  projects' models, tool caches). Hidden caches grow fast with Apple's stacks (2026-11-16: ~170 GB in one day):
+  `~/Library/Caches/coreai-cache` (Core AI specializations, one per model and input shape: 79 GB),
+  `$TMPDIR/com.apple.MetalPerformanceShadersGraph` (36 GB), `$TMPDIR/coreai_export_*` (an interrupted export leaves
+  its 15 GB), `$TMPDIR/pytest-of-$USER`; all regenerable. Check them after Core AI / MPSGraph work.
 
 ## Machine state (timings you can trust)
 

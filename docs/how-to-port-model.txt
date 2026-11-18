@@ -1,0 +1,185 @@
+This doc explains in details, step by step, how to port, test, benchmark and optimize a specific model.
+This doc covers only porting the forward pass of a model (model inputs to outputs).
+All the pipeline, pre-process / post-process details needed for running a model E2E isn't part of this doc.
+
+For example, in the case of a transformer, this would only explain the model itself.
+All the tokenizer, batching, speculative decoding, chosing next token, temperature, etc, all of this isn't covered / isn't part of this.
+If you're asked to port a model with this doc, you should only cover the model itself, not the E2E process.
+
+Other docs (like how-to-port-transformer-model.txt, which doesn't exist yet) cover in more details how to implement and optimize the whole pipeline.
+
+These instructions are for any device: Mac, Iphone, CPU / GPU etc.
+Also there aren’t exactly strict. Sometimes you might want to go back to a different stept before or jump ahead then go back, depending on bug you encounters, issues, peers, new ideas etc. they are guidelines but don’t follow them too hard when you think it's not the most ideal / more straightforward way and you think you can do better.
+
+Step 0: Build a TODO list
+
+Start by reading the whole file from start to end, understanding all steps.
+Update the docs/todo.md file with a new list of tasks explaining what should be done at each steps, with multiple tasks / subtasks and all when needed.
+This isn't a fixed list, as we progress, know more about the model, encounter difficulties and all, the tasks will change, new tasks will be needed.
+
+Update the todolist all the time to account for that.
+Also update the todolist to mark any ongoing / done when their status change.
+
+Also, the todo list should be like a list of features / blocks / tasks needed to be implemented. Each one should be implemented following the implementation-instructions.txt doc in the same directory.
+
+Also there is a smaller todolist in the dashboard page (http://127.0.0.1:8766/), it's smaller, items are one line max, more like a summary, for me.
+It's very important to keep this done up to date too.
+
+Make sure both todo files stay up to date and in sync at all time.
+
+Step 1: Study a bit the model.
+
+Start by studying / learning a bit about the model first.
+
+Step 2: Reproduce the model on PyTorch or other frameworks
+
+Manage to build a reference model using pytorch (usually pytorch, but can be any other frameworks). Manage to run the model entirely through Pytorch without any issue.
+
+The reference must be the exact implementation and settings that the one we want to implement, not just any PyTorch version of the model.
+
+Btw here the reference model doesn't have to run on the target device.
+Eg let's say you implement a model to run on iPhone, it's perfectly fine if you run the reference model on a Mac only.
+
+
+Step 3: Study the model
+
+Study the model to understand each operation / layer, what needs to be implemented, what will be new, what is already there, what will be the difficulties, what will be hard to optimize, etc.
+You should also search online here to get some more information / get some ideas.
+
+Step 4: List all important input shapes for the model
+
+For the model, you need to list all the important / common input shapes of the model, or shapes with edge cases.
+That would be the kind of shapes that are important to test, benchmark and optimize.
+These should also be real shapes that appear more frequently in practice when running the model for real use cases.
+You can see in the model results page every model has such list of shape: http://127.0.0.1:8766/results.html.
+
+Do some more research / online research / play with the reference model with real uses cases, think by yourself looking at the architecture, to figure out these shapes.
+
+Step 5: Extract golden data
+
+Extract the golden reference data from the reference model (reference input / outputs data files).
+
+You should decide the precision and the correctness rule before step 7, reading docs/correctness-testing.md would help.
+
+Step 6: Reproduce the model with reference performance frameworks
+
+Manage to reproduce the same variant of the model on the same device, with some of the reference frameworks we can use:
+- lama.cpp
+- torch eager
+- torch compile
+- CoreAI
+- CoreML
+- MLX
+- executorch
+- torch MPS
+
+This isn't a complete list, it's just to give you some ideas.
+No need to run on all of them, just 3 to 5 depending should be enough.
+What matters is that we get the most performant reference models here always.
+This is what we would use to compare performance.
+Once done get all the numbers from all the shapes and post it on model results (http://127.0.0.1:8766/results.html).
+Only lokinfer won't have numbers at this point.
+
+Step 7: Do a basic model implementation
+
+Implement the model basically first, implementing ops one by one, no optimization.
+Write basic correctness test for each of these new ops, with very different shapes / dtype of course not just the model ones.
+Look at how other ops are tested to understand the process of correctness testing, through iPhone and / or Mac depending on the targeted devices.
+
+Step 8: Setup end to end model testing
+
+Setup an end to end model test with reference data with the basic implementation from previous step and make sure it all works correctly.
+The reference data is the golden data generated a few steps before.
+Look at how other models are tested to understand the process of end to end correctness testing, through iPhone and / or Mac depending on the targeted devices.
+
+Step 9: Use optimized fused kernels for better performance
+
+Study the model more and come up with any optimized fused ops you could do for max performance (eg instead of having 100 kernels, for each base op basically, decide the fusion boundaries to only have 16 kernels in the end).
+There might be some kernels you could reuse, or you might have to rewrite your own.
+
+Btw remember here the philosophy of lokinfer, the graph compiler is very basic, and we don't try and write "generic kernels working well accross any models and shapes". No instead it's perfectly ok to have different kernels for different model / devices / shapes / dtypes / etc. usually the kernels or even the graph might differ between prefill and decode for example.
+This philosophy leads to huge code duplication but better perf in the end.
+
+Step 10: Implement these new fused kernels
+
+Implement and test a basic implementation for each kernel, make sure they all works correctly, writing new correctness tests when needed.
+Make sure the E2E model correctness test still pass with these new kernels too.
+
+Step 11: Optimize each fused kernel
+
+Optimize each of the kernel in the model to improve performance.
+This is a first step of optimization, don't sweet it too much, don't spend too much time, the goal is to start profiling and optimizing a bit to get better performance.
+These are just ideas, but follow the guidelines from the other docs mentioned below about kernel optimization.
+
+Make sure all the corresponding kernels tests and the model E2E tests still pass of course.
+
+Step 12: Optimize the model.
+
+Profile and optimize the model E2E to improve performance.
+This is a first step of optimization, don't sweet it too much, don't spend too much time, the goal is to start profiling and optimizing a bit to get better performance.
+These are just ideas, but follow the guidelines from the other docs mentioned below about kernel optimization.
+
+Make sure all the corresponding kernels tests and the model E2E tests still pass of course.
+
+Step 13: Complete the model optimization / benchmark
+
+Make sure it's all complete, we have all the corresponding correctness tests, and E2E correctness tests and they all work.
+Also add new entries to http://127.0.0.1:8766/results.html for the new model, with all the shapes benchmarked for all models.
+Also for http://127.0.0.1:8766/ (the homepage, model results section summary) make sure we have some shapes present here with the results (not more than 15 shapes for CPU or GPU max, 30 total max). Chose varied / dispersed shapes to give a good overview of the perf from here.
+
+Step 14: (Optional) Optimize each kernel to reach optimal performance
+
+Only do this step is I asked you to optimize as much as you can and / or to beat all the other frameworks.
+
+Optimize each of the kernel to reach optimal performance, compare and try to do as best as possible and ever better than what the other frameworks do. (Another option here is also to use some existing internal MPS / accelerate kernel or something). Another option is looking online for optimized kernels and reproduce them / optimize for my shapes. And yes optimize for the shapes of the model. Make sure tests still pass.
+These are just ideas, but follow the guidelines from the other docs mentioned below about kernel optimization.
+
+Make sure all the corresponding kernels tests and the model E2E tests still pass of course.
+
+Step 15: (Optional) Optimize the model to reach optimal performance
+
+Only do this step is I asked you to optimize as much as you can and / or to beat all the other frameworks.
+
+Profile and optimize the model E2E, figure out what’s slow: kernel, runtime, lack more fusion, and fix it all until reaching / beating performance goals.
+
+These are just ideas, but follow the guidelines from the other docs mentioned below about model optimization.
+
+Make sure all the corresponding kernels tests and the model E2E tests still pass of course.
+
+Step 16: Final doc sweep
+
+I recommend going through all the docs file and spec file we have here in that base, and see if any of them are worth updating.
+Maybe because they are out of date.
+Or maybe because you encountered difficulties / new things / ideas and sharing them could be useful for future coding sessions.
+Also update the docs I list at the end with extra advices if you feel those would be useful, to give more advices.
+Create a new doc in docs/models/ explaining the whole model ported in details (actually this can also be done throughout the implementation to have more details). Really go deep in details here.
+
+
+And that's all. Again, like I mentioned, this is not super strict, you can change / adapt the list depending on the tasks.
+
+More general advices:
+- As you implement stuff, you might need to update some docs, do it when you feel the need. Also you can create more docs, but only for big and important components / things where it adds lot of value. Don’t create too many docs.
+- If you change other parts of the code like runtime, graph compiler etc, please add more unit tests, correctness tests and all for these specific parts to make sure to not regress anything.
+- Create entries in optimization diaries for the model / kernels in docs/optimization-diaries during the implementation when needed.
+- At the end you should also run all the tests of the model (except the very long pipleine E2E tests and the profiling / benchmarking pipelines) to make sure nothing regressed, and fix anything if needed.
+
+Here are a couple of docs worth reading to have more details / real advices about the implementation.
+They should also be updated as new ideas / difficulties / solutions come up during the implementation.
+
+Docs going into more details about porting / implementing a model:
+- docs/how-ro-port-model-details.md (this doc but with a lot more details)
+- docs/correctness-testing.md
+- docs/big-models.md
+- docs/baselines.md
+
+Docs going into more details about optimizing kernels:
+- docs/model-inference-optimization-guide.txt
+- docs/benchmarking.md
+- docs/profiling.md
+- docs/autotuning.md
+
+Docs going into more details about models E2E:
+- docs/impl-notes/phase3-plan.md
+- docs/qwen-asr-e2e-test.md
+
+Also for optimization maybe reading some of the optimization-entries might help sometimes.

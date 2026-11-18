@@ -45,6 +45,11 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.attn_decode_pos_free", "LOKINFER_F16_ATTN_DECODE_POS_FREE", "model",
        "decode attention (T = 1): 1 = split count from the cache capacity and split size computed on the GPU from pos, "
        "so the encoding doesn't depend on pos (replay-safe, I4.54); 0 (default) = sized from pos on the host"},
+      {"f16.attn_decode_full_gqa", "LOKINFER_F16_ATTN_DECODE_FULL_GQA", "model",
+       "decode attention (T = 1): 1 (default) = one threadgroup takes the whole GQA group of a kv head (up to 4 q "
+       "heads: every K / V row read once), 0 = groups of 2 or 1 (the 2026-11 kernels' choice)"},
+      {"f16.attn_decode_un", "LOKINFER_F16_ATTN_DECODE_UN", "model",
+       "decode attention (T = 1): keys per simdgroup step, 4 (default), 8 or 16 (more K / V loads in flight per step)"},
       {"f16.attn_decode_nsg", "LOKINFER_F16_ATTN_DECODE_NSG", "model",
        "decode attention (T = 1): simdgroups per threadgroup, 4 or 8 (default 8); with 4, pair it with smaller key "
        "splits (f16.attn_keys_per_split) to keep the threadgroup count up"},
@@ -120,6 +125,49 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.attn_fuse_qkr", "LOKINFER_F16_ATTN_FUSE_QKR", "model",
        "attention_qkv_opt at T = 1 (head dim 128): 1 = QK-norm + RoPE + KV write in the decode attention prologue "
        "(default), 0 = the separate qknorm_rope_kv kernel"},
+      {"f16.q8_gemv", "LOKINFER_F16_Q8_GEMV", "model",
+       "8-bit (MLX affine int8) decode GEMVs: lk_q8_gemv_ks shape <SG>x<R> (simdgroups splitting K x rows per "
+       "threadgroup): 8x1 (default), 4x1, 4x2, 8x2, 2x4, 4x4"},
+      {"f16.q8_direct_max_rows", "LOKINFER_F16_Q8_DIRECT_MAX_ROWS", "model",
+       "8-bit GEMMs with 1 < M <= this: lk_q8_gemm (steel with a B loader dequantizing int8 tiles, MLX qmm_t's design); "
+       "above: dequant_q8 into an f16 scratch + the f16 GEMM (default 1024)"},
+      {"f16.q8_few_max_rows", "LOKINFER_F16_Q8_FEW_MAX_ROWS", "model",
+       "8-bit GEMMs with 2 <= M <= this (max 16, default 16): lk_q8_gemm_fr (llama.cpp mul_mv_mma's few-row 8x8 MMA, "
+       "int8 weights straight into registers); 0 / 1 = off"},
+      {"f16.q8_big_min_rows", "LOKINFER_F16_Q8_BIG_MIN_ROWS", "model",
+       "8-bit direct GEMM: 64x64 tiles from this many rows (default 64), below the small tile"},
+      {"f16.q8_tile_small", "LOKINFER_F16_Q8_TILE_SMALL", "model", "8-bit direct GEMM small tile: 32x32 (default) or 64x32"},
+      {"f16.q8_half_dequant", "LOKINFER_F16_Q8_HALF_DEQUANT", "model",
+       "8-bit direct GEMM B loader: 1 = bytes -> half exactly ((q | 0x6400) - 1024, MLX / llama.cpp) + a half fma "
+       "(single rounding: the same weights), 0 = float fma + one rounding to half"},
+      {"f16.q8_tensor_max_rows", "LOKINFER_F16_Q8_TENSOR_MAX_ROWS", "model",
+       "Apple10+ GPUs: 8-bit GEMMs with few-row max < M <= this run lk_f16t_gemm[_swiglu]_q8_nax (tensor ops, int8 B "
+       "fragments dequantized as they load); default 1024; 16 = off"},
+      {"f16.q8_tensor_shared_min_rows", "LOKINFER_F16_Q8_TENSOR_SHARED_MIN_ROWS", "model",
+       "Apple10+ 8-bit tensor-op GEMMs from this many rows (N % 128 == 0): lk_f16t_gemm[_swiglu]_q8s_nax (128 x 128, "
+       "the dequantized B tile shared in threadgroup memory: one dequant per 128 rows); default off"},
+      {"f16.q8_rms_gemv_fused", "LOKINFER_F16_Q8_RMS_GEMV_FUSED", "model",
+       "8-bit rmsnorm + GEMV ops at M = 1: 1 = the rmsnorm folded into the K-split GEMV's single pass "
+       "(lk_q8_rmsi_gemv_ks: no normalized-row rounding, no separate dispatch), 2 = the same for rmsnorm_gemm_q8 only "
+       "(qkv), 0 = rmsnorm dispatch + GEMV (default)"},
+      {"f16.q8_splitk", "LOKINFER_F16_Q8_SPLITK", "model",
+       "8-bit direct GEMMs without SwiGLU (q / kv / o / down): split K into S <= 8 slices (float partials + one reduce) "
+       "when the tile grid has fewer threadgroups than this target (MLX qmm_splitk: ~512); 0 = off (default)"},
+      {"f16.q8_swiglu_split", "LOKINFER_F16_Q8_SWIGLU_SPLIT", "model",
+       "8-bit gate|up SwiGLU GEMMs up to this many rows: one float-output direct GEMM over the [gate ; up] rows + "
+       "lk_f16o_swiglu_rows (one rounding; row chunks of the 36 MB float buffer), instead of the fused kernel's two K "
+       "loops per tile (default 1024; 0 = off)"},
+      {"f16.q8_tile_big", "LOKINFER_F16_Q8_TILE_BIG", "model",
+       "8-bit direct GEMM big tile (rows x weight rows): 64x64 (default, 2x2 simdgroups), 128x64 (4x2), 128x32 (4x1)"},
+      {"f16.q8_bk", "LOKINFER_F16_Q8_BK", "model", "8-bit direct GEMM K tile: 32 (default) or 64"},
+      {"f16.gemm_few_max_rows", "LOKINFER_F16_GEMM_FEW_MAX_ROWS", "model",
+       "[N, K] f16 GEMMs (+ residual / SwiGLU) with 2 <= M <= this (max 16): lk_f16o_gemm_fr (llama.cpp's few-row "
+       "8x8 simdgroup-MMA structure: weights straight into registers, K split across the threadgroup's simdgroups); "
+       "0 = off (default)"},
+      {"f16.gemm_thin_tile", "LOKINFER_F16_GEMM_THIN_TILE", "model",
+       "thin tensor-API GEMM (f16.gemm_thin_max_rows): a tune rule on rows picking each simdgroup's block and the K "
+       "split, <TSM>x<TSN>_ks<KS>: 32x32_ks4 (default), 32x32_ks2, 64x32_ks4, 64x32_ks2, 32x64_ks4, 32x64_ks2, 64x64_ks2 "
+       "(e.g. 'rows<=64:32x32_ks4; *:64x32_ks4')"},
       {"f16.gemm_thin_max_rows", "LOKINFER_F16_GEMM_THIN_MAX_ROWS", "model",
        "[N, K] f16 GEMMs with 1 < M <= this (Apple10+ tensor API): lk_f16t_gemm_thin_nt (MLX's thin GEMM: one 32x32 "
        "block per threadgroup, 4 simdgroups splitting K); 0 = off (default)"},

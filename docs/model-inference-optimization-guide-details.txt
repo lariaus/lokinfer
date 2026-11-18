@@ -853,3 +853,17 @@ Recipe used for every kernel step in phase 2 (what worked, in order):
    processes, >= 2 pairs; single-layer / single-op wins often vanish in-model.
 7. Keep only what wins; record the numbers either way (docs/todo.md, this file); per-device winners go to
    models/<model>/runtime_options.json with a `_why`.
+
+Llama 3 8-bit port (2026-11-17; docs/optimization-diaries/llama3-q8-*.md): the recipe above, per regime and device.
+- Decode GEMV (int8): K-split, 16 bytes per lane, float `s * sum(xq) + b * sum(x)`: 94 % of the Mac's bound from the
+  first version; folding the rmsnorm into it lost 14 % (ALU-heavy kernel).
+- Few rows (2-16): llama.cpp PR #29869's MMA with int8 fragments: prefill 16 155 -> 40 ms.
+- Mid rows: Mac steel + dequantizing loader (64x64 from 64 rows); iPhone the tensor-op kernel with int8 fragments
+  (287 -> 107 ms at 128); the shared-tile and prefetch variants lost (int8 dequant is cheap).
+- Gate|up SwiGLU: split (one float GEMM over 2N rows + an elementwise pass) beat the fused two-K-loop kernel on both
+  devices (Mac -2 %, iPhone tensor 5.7 -> 7.7 TF/s).
+- Decode attention: G = the whole GQA group (the 3B's 3-head groups were read 3x): iPhone C=8192 47.2 -> 40.2 ms.
+- Certified 8-bit head: 6-bit screen from the exact dequantized weights + the dense kernel's arithmetic on survivors;
+  the rounding term must bound the q8 kernel's cancelling products (|s q| + |b|), not ||w||: iPhone -2.7 %, Mac a loss.
+- Measurement: in-process tunes of several 8B graphs inverted a ranking; decode A/Bs in separate processes, rounds
+  interleaved with the baseline for close cases.

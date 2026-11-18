@@ -4,7 +4,7 @@ The op contract (same signatures and semantics as `ops.f16_gpu`) is docs/impl-no
 f16 storage, f32 math and accumulation, one rounding at the output. Used as `lk.ops.f16.<name>`; the kernel of
 `<name>` is `<name>_f16_cpu`."""
 from ..dims import as_dim
-from ..dtypes import f16, f32, i64
+from ..dtypes import f16, f32, i64, u8
 from ..types import TensorType
 from ._def import check, kernel_op
 from .kokoro import _float, _int
@@ -189,6 +189,52 @@ def _rope(x, pos, *, theta):
     c = as_dim(x.shape[1])
     check(not c.is_const or c.value % 128 == 0, "x must be f16[T, H·128]")
     return TensorType(f16, x.shape)
+
+
+
+
+def _rope_tab(x, pos, inv_freq):
+    _f16(x, rank=2)
+    _pos(pos)
+    check(isinstance(inv_freq.type, TensorType) and inv_freq.dtype is f32 and inv_freq.rank == 1,
+          "inv_freq must be f32[head_dim / 2]")
+    c, h = as_dim(x.shape[1]), as_dim(inv_freq.shape[0])
+    check(not (c.is_const and h.is_const) or c.value % (2 * h.value) == 0, "x must be f16[T, H * 2 * len(inv_freq)]")
+    return TensorType(f16, x.shape)
+
+
+def _dequant_q8(q, scales, biases, *, transpose):
+    """MLX 8-bit affine: q u8[N, K], scales / biases f16[N, K / 64] -> f16[N, K] (transpose=1: f16[K, N], the
+    [K, N] layout of the basic gemm)."""
+    check(isinstance(q.type, TensorType) and q.dtype is u8 and q.rank == 2, "q must be u8[N, K]")
+    _f16(scales, biases, rank=2)
+    n, k = as_dim(q.shape[0]), as_dim(q.shape[1])
+    check(not k.is_const or k.value % 64 == 0, "K must be a multiple of the group size 64")
+    for t, name in ((scales, "scales"), (biases, "biases")):
+        g = as_dim(t.shape[1])
+        check(not (k.is_const and g.is_const) or g.value * 64 == k.value, f"{name} must be f16[N, K / 64]")
+        r = as_dim(t.shape[0])
+        check(not (n.is_const and r.is_const) or r.value == n.value, f"{name} must have N rows")
+    return TensorType(f16, [q.shape[1], q.shape[0]] if transpose else q.shape)
+
+
+@kernel_op("dequant_q8_f16_cpu")
+def _dequant_q8_cpu(q, scales, biases, *, transpose):
+    return _dequant_q8(q, scales, biases, transpose=transpose)
+
+
+def dequant_q8(q, scales, biases, transpose=False):
+    """MLX 8-bit affine dequantization (group 64): w[r, k] = scales[r, k / 64] * q[r, k] + biases[r, k / 64],
+    computed with one f32 fma and rounded to f16 (mx.dequantize rounds the exact value to f16: equal except a rare
+    f32-then-f16 double rounding). transpose=True: the result as f16[K, N]."""
+    return _dequant_q8_cpu(q, scales, biases, transpose=_int(int(bool(transpose)), "transpose"))
+
+
+@kernel_op("rope_tab_f16_cpu")
+def rope_tab(x, pos, inv_freq):
+    """rotate_half RoPE of f16[T, H·hd] at positions pos + i with the inverse frequencies inv_freq f32[hd/2] (any
+    precomputed table, e.g. Llama 3's llama3-scaled one): angle = f32(pos + i) · inv_freq[j] rounded to f32."""
+    return _rope_tab(x, pos, inv_freq)
 
 
 def rope(x, pos, theta=1e6):

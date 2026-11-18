@@ -402,6 +402,7 @@ GQA_CASES = [
     (1000, 700, 1, 16, 8, 128), (300, 255, 1, 16, 8, 128), (300, 256, 1, 16, 8, 128),  # split boundaries (256 keys)
     (40, 5, 3, 4, 1, 64), (40, 0, 9, 2, 2, 128), (17, 16, 1, 6, 3, 128), (33, 32, 1, 3, 1, 64),  # odd: G 4 / 1 / 2 / 3
     (100, 50, 1, 4, 1, 128), (40, 30, 2, 8, 8, 64), (12, 0, 12, 2, 1, 64),
+    (8300, 8191, 1, 24, 8, 128), (2100, 1500, 1, 32, 8, 64), (5000, 4096, 1, 32, 8, 128),  # Llama 3B / 1B / 8B decode
 ]
 GQA_SLOW = [(22_048, 20_000, 2048, 16, 8, 128), (25_600, 13_570, 2048, 16, 8, 128)]
 
@@ -684,3 +685,28 @@ def test_attention_qkv_opt(t, cap, pos, fuse, nsg, pf, monkeypatch, device_name)
         outs.append((o, kc.numpy(), vc.numpy()))
     for (a, b), what in zip(zip(outs[0], outs[1]), ("out", "k cache", "v cache")):
         np.testing.assert_array_equal(a.view(np.uint16), b.view(np.uint16), err_msg=f"{what} T={t} pos={pos} fuse={fuse}")
+
+
+# ---- rope_kv_opt (Llama 3: RoPE from an f32 table + KV write, no QK-norm) ---------------------------------------------
+
+@pytest.mark.parametrize("hd,qh,kvh,t,pos,cap", [(128, 32, 8, 1, 0, 64), (128, 32, 8, 300, 1000, 1400), (128, 32, 8, 1, 16_000, 16_384),
+                                                 (64, 32, 8, 1, 5, 64), (64, 32, 8, 257, 4000, 4300), (64, 32, 8, 1, 8191, 8192)])
+def test_rope_kv_opt_equals_basic(hd, qh, kvh, t, pos, cap):
+    r = rng(hd + t + pos)
+    inv = (500000.0 ** (-np.arange(0, hd, 2) / hd) / np.where(np.arange(hd // 2) > hd // 4, 8.0, 1.0)).astype(np.float32)
+    w = kvh * hd
+    qkv = h16(r, t, qh * hd + 2 * w, scale=2)
+    qp, kp, vp = (np.ascontiguousarray(a) for a in np.split(qkv, [qh * hd, qh * hd + w], 1))
+
+    def fn(qkv_, qp_, kp_, vp_, inv_, p):
+        kc_o, vc_o, kc_r, vc_r = (lk.persistent_buffer(lk.f16, [cap, w], device="gpu") for _ in range(4))
+        q_o = F.rope_kv_opt_f16_gpu(qkv_, inv_, p, kc_o, vc_o)
+        q_r = F.rope_tab_f16_gpu(qp_, p, inv_)
+        F.kv_write_f16_gpu(kc_r, vc_r, F.rope_tab_f16_gpu(kp_, p, inv_), vp_, p)
+        rows = lk.ops.to_gpu(lk.ops.arange_offset_i64_cpu(p, t))
+        return (q_o, q_r) + tuple(F.embedding_f16_gpu(rows, c) for c in (kc_o, kc_r, vc_o, vc_r))
+
+    q_o, q_r, k_o, k_r, v_o, v_r = pair(fn, qkv, qp, kp, vp, inv, P(pos))
+    for a, b in ((q_o, q_r), (k_o, k_r), (v_o, v_r)):
+        np.testing.assert_array_equal(a.view(np.uint16), b.view(np.uint16))
+    np.testing.assert_array_equal(v_o.view(np.uint16), vp.view(np.uint16))

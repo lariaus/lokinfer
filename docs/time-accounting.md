@@ -204,3 +204,33 @@ win was a setting found in one probe once the right tool (CB_TIMES) was used; ch
 dashboard subset; hand-typed times in docs ran 10–25 min ahead three times (take every time from `date` or measured_at).
 
 | **full pre-tag test** (user's how-to-full-lokinfer-test.txt: all tests Mac + iPhone, Kokoro E2E, re-measure stale lokinfer rows on both devices in parallel, regression check vs the tag) | ~3 h 50 min wall (17:21–21:09), of which step 3 ~2 h 50 | 2026-11-14; costly parts: Qwen CPU cases > 300 s (removed after), Qwen basic rows, iPhone cool-down waits, one 15 min phone stall |
+
+## 2026-11-15 → 2026-11-16 (Llama 3 f16 port: 8B Mac GPU, 1B iPhone GPU, beat the fastest)
+
+| block | time | notes |
+|---|---|---|
+| L0-L5, L7-L10: plan, reference, goldens (1B + 8B), basic + optimized graphs, new RoPE ops, model tests | 15:55 → 17:35, ~1.7 h | reusing Qwen's LM kernels: most of the port was wiring + 2 small ops; 8B goldens ~15 min |
+| L6 baselines 8B Mac (llama.cpp, MLX, torch MPS) + L12 bimodal decode (early commit) | inside the block above | the decode fix was a runtime setting found by command-buffer timing |
+| L6 iPhone baselines (llama.cpp, MLX Swift), L8 logit bounds, few-row MMA GEMM (research + kernel + tests), certified head on the iPhone | 17:45 → 18:15 + earlier, ~1 h | prefill 16 69 -> 44 ms in one research-led kernel |
+| Core AI baseline (exporter wrapper, harness, Mac + iPhone, verify) | 09:36 → 10:20 + 19:50 → 20:45, ~1.6 h | ~40 % of it lost to memory: per-entry-point and per-shape weight copies thrashing the 32 GB Mac |
+| prefill 512 "regression" | ~21:40 → 23:00, ~1.3 h | not real: the ~1 s case depended on the GPU's thermal start state; found with interleaved rounds + powermetrics; 30 s idle protocol |
+| forgetmenot setup (rule, gate, tests) | ~21:35 → 22:00 | the gate blocked me once at 23:00 (python gated too: edit TODO files with the editor) |
+
+Lessons: a port that reuses an existing model's kernels is mostly baselines and measurement work; budget more for
+baselines (Core AI alone ~1.6 h) than for the graph. For the fastest-engine comparison, measure all top candidates
+first (Core AI was skipped and had to be added late). Treat any ~1 s case where engines are within ~15 % as noise
+until it is measured interleaved with long idles. Big models on a 32 GB Mac: watch the page-out rate, not swap.
+
+## 2026-11-17 (Llama 3 8-bit port: 8B Mac GPU, 3B iPhone GPU; f16 port closed)
+
+| block | time | notes |
+|---|---|---|
+| B0-B10: format study, float64 reference + goldens (8B 15 min, 3B 12 min), basic + opt graphs, q8 GEMV / dequant GEMM / embedding / head kernels, tests | 09:05 → 09:50, ~45 min | the f16 graph and the w12 op family were the template; Mac baselines (llama.cpp Q8_0 conversion + MLX) ran meanwhile |
+| B11 Mac: dequant-in-loader GEMM, few-row MMA, tile tune, 4 loader / tile / split-K / SwiGLU experiments | 09:50 → 11:30, ~1.7 h | wins: few-row MMA (prefill 16 155 -> 40), split SwiGLU (prefill 128 ahead); 4 tries without a win; ~1 ms run-to-run decode noise all day |
+| iPhone: 3B goldens, GGUF, 2 baseline harnesses, tensor-op q8 GEMM, split SwiGLU, full-GQA attention | 11:30 → 12:55, ~1.4 h | the structural finds came from profiles (fused SwiGLU tensor kernel 5.7 TF/s; attention at 60 GB/s = G = 1) |
+| B12 certified 8-bit head (study, kernels, tables, tests, A/B) | 12:58 → 13:35, ~40 min | -2.7 % iPhone decode; a test re-loading the weights (3 copies -> GPU timeout) cost ~10 min |
+| f16 port leftovers: Core AI iPhone re-time, L15 (fork agent: thin tensor GEMM without K split), L16 | 09:48 → 10:50 in parallel | the fork edited the main tree first ("worktree" isolation was the session's repo) |
+| forgetmenot interruptions (another project's config applied to this session; fixed with FMN_PROJECT) | ~10:59 → 11:16 | |
+
+Lessons: on a quantized port the iPhone needs its own kernel path (tensor ops), not the Mac's; read each model's head
+counts against the kernels' assumptions (G = 1 for 3-head groups); confirm decode A/Bs in separate processes.

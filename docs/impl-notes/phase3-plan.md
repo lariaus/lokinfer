@@ -9,7 +9,7 @@ Design (decided with the user 2026-11-06): [speech-to-text-design.md](speech-to-
 2026-11-14" below, five parallel passes: audio front end, text layer, decode loop, API / CLI / model cache, E2E
 benchmarking).
 
-## How each feature is done (docs/Implementation Instructions.txt, autonomous mode)
+## How each feature is done (docs/implementation-instructions.txt, autonomous mode)
 
 lokinfer's instructions have 7 steps (no user-testing step; the user renumbered the last one, 2026-11-15): 1. read
 the docs / code; 2. a per-feature plan in this file + the todo list (docs/todo.md and the dashboard's perf/todo.json in
@@ -270,7 +270,7 @@ Tests after the fixes: speech Python 118 passed (slow tier incl.), C++ suite gre
 ## How to try it yourself (written 2026-11-15 03:44; optional, not an instructions step)
 
 ```sh
-cd ~/i/lokinfer && cmake --build build-release --target speech-to-text
+cmake --build build-release --target speech-to-text   # from the repository root
 build-release/speech-to-text --timings some.wav           # any WAV; --format json, --context "...", --progress
 build-release/speech-to-text --raw-f32 --rate 48000 --channels 2 - < audio.f32
 ```

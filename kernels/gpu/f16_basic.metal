@@ -269,6 +269,44 @@ kernel void lk_f16_rope(const device half* x [[buffer(0)]], const device long* p
   out[base + j + 64] = half(x1 * c + x0 * s);
 }
 
+// lk_f16_rope with the inverse frequencies from a buffer (f32 [half]; Llama 3's llama3-scaled table) and head_dim =
+// 2 * half (64 or 128). Same angle and cos / sin evaluation. Grid (heads * half, t).
+struct LkF16RopeTabParams {
+  uint t, heads, nf;  // nf = head_dim / 2
+  float two_pi_hi, two_pi_lo;
+};
+kernel void lk_f16_rope_tab(const device half* x [[buffer(0)]], const device long* pos [[buffer(1)]],
+                            const device float* inv_freq [[buffer(2)]], device half* out [[buffer(3)]],
+                            constant LkF16RopeTabParams& p [[buffer(4)]], uint2 gid [[thread_position_in_grid]]) {
+  const uint h = gid.x / p.nf, j = gid.x % p.nf, i = gid.y;
+  if (h >= p.heads || i >= p.t) return;
+  const float position = float(pos[0] + long(i));  // exact below 2^24
+  const float angle = position * inv_freq[j];
+  const float k = rint(angle * 0.15915494309189535f);
+  float r = fma(-k, p.two_pi_hi, angle);
+  r = fma(-k, p.two_pi_lo, r);
+  const float c = cos(r), s = sin(r);
+  const uint hd = 2 * p.nf;
+  const size_t base = size_t(i) * p.heads * hd + h * hd;
+  const float x0 = float(x[base + j]), x1 = float(x[base + j + p.nf]);
+  out[base + j] = half(x0 * c - x1 * s);
+  out[base + j + p.nf] = half(x1 * c + x0 * s);
+}
+
+// MLX 8-bit affine dequantization (group 64): out[r, j] = half(fma(scale, q, bias)) in f32. Grid (k, n).
+struct LkF16DequantQ8Params {
+  uint n, k, transpose;
+};
+kernel void lk_f16_dequant_q8(const device uchar* q [[buffer(0)]], const device half* scales [[buffer(1)]],
+                              const device half* biases [[buffer(2)]], device half* out [[buffer(3)]],
+                              constant LkF16DequantQ8Params& p [[buffer(4)]], uint2 gid [[thread_position_in_grid]]) {
+  const uint j = gid.x, r = gid.y;
+  if (j >= p.k || r >= p.n) return;
+  const size_t gi = size_t(r) * (p.k / 64) + j / 64;
+  const half v = half(fma(float(scales[gi]), float(q[size_t(r) * p.k + j]), float(biases[gi])));
+  out[p.transpose ? size_t(j) * p.n + r : size_t(r) * p.k + j] = v;
+}
+
 // ---- gathers ------------------------------------------------------------------------------------------------------
 
 // out[i] = table[ids[i]]. Ids are validated on the CPU before the dispatch (ctx.error); an out-of-range id still

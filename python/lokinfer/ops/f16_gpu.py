@@ -170,7 +170,6 @@ def rmsnorm_heads_f16_gpu(x, g, eps=1e-6):
     return _rmsnorm_heads(x, g, eps=_float(eps, "eps"))
 
 
-@kernel_op("rope_f16_gpu")
 def _rope(x, pos, *, theta):
     _f16(x, rank=2)
     _pos(pos)
@@ -178,6 +177,39 @@ def _rope(x, pos, *, theta):
     return TensorType(f16, x.shape)
 
 
+
+
+def _rope_tab(x, pos, inv_freq):
+    _f16(x, rank=2)
+    _pos(pos)
+    check(isinstance(inv_freq.type, TensorType) and inv_freq.dtype is f32 and inv_freq.rank == 1,
+          "inv_freq must be f32[head_dim / 2]")
+    c, h = as_dim(x.shape[1]), as_dim(inv_freq.shape[0])
+    check(not (c.is_const and h.is_const) or c.value % (2 * h.value) == 0, "x must be f16[T, H * 2 * len(inv_freq)]")
+    return TensorType(f16, x.shape)
+
+
+@kernel_op("dequant_q8_f16_gpu")
+def _dequant_q8_gpu(q, scales, biases, *, transpose):
+    from .f16 import _dequant_q8
+
+    return _dequant_q8(q, scales, biases, transpose=transpose)
+
+
+def dequant_q8_f16_gpu(q, scales, biases, transpose=False):
+    """dequant_q8 (ops.f16) on the GPU (the same arithmetic: one f32 fma, rounded to f16; transpose=True: f16[K, N])."""
+    from .kokoro import _int
+
+    return _dequant_q8_gpu(q, scales, biases, transpose=_int(int(bool(transpose)), "transpose"))
+
+
+@kernel_op("rope_tab_f16_gpu")
+def rope_tab_f16_gpu(x, pos, inv_freq):
+    """rope_tab (ops.f16) on the GPU: head_dim = 2 * len(inv_freq) (64 or 128), the table a buffer."""
+    return _rope_tab(x, pos, inv_freq)
+
+
+@kernel_op("rope_f16_gpu")
 def rope_f16_gpu(x, pos, theta=1e6):
     """rotate_half RoPE per 128-wide head of x f16[T, H * 128] at positions pos[0] + i: inv_freq[j] = theta^(-2j/128),
     angle = (pos + i) * inv_freq[j] rounded to f32, cos / sin evaluated accurately."""
@@ -476,6 +508,103 @@ def rmsnorm_gemm_swiglu_nk_opt_f16_gpu(x, g, w, eps=1e-6):
     return _rmsnorm_gemm_swiglu_nk_opt(x, g, w, eps=_float(eps, "eps"))
 
 
+# --- 8-bit weights (MLX affine int8, group 64; docs/impl-notes/llama3-q8-port-plan.md) ------------------------------
+# The [N, K] ops above with the weight as q u8[N, K] + scales / biases f16[N, K / 64] (w = s * q + b). M = 1: the
+# K-split int8 GEMV (float s * sum(x q) + b * sum(x), no weight rounding); M > 1: the weight dequantized to f16 (one
+# rounding) in the op's scratch f16[N, K] + the steel GEMM.
+
+
+def _q8_rule(x, q, sc, bi):
+    from ..dtypes import u8
+
+    _f16(x, rank=2)
+    check(isinstance(q.type, TensorType) and q.dtype is u8 and q.rank == 2, "q must be u8[N, K]")
+    _f16(sc, bi, rank=2)
+    k = _static(x.shape[1], "K")
+    check(k % 64 == 0, "K must be a multiple of 64")
+    check(as_dim(q.shape[1]) == as_dim(x.shape[1]), "q must be u8[N, K] for x f16[M, K]")
+    for t in (sc, bi):
+        check(_static(t.shape[1], "K / 64") * 64 == k and as_dim(t.shape[0]) == as_dim(q.shape[0]),
+              "scales / biases must be f16[N, K / 64]")
+    return q.shape[0], k
+
+
+@kernel_op("gemm_add_q8_opt_f16_gpu", scratch=1)
+def _gemm_add_q8_opt(x, q, sc, bi, res):
+    n, k = _q8_rule(x, q, sc, bi)
+    _res_rule(x, None, res, n)
+    return TensorType(f16, [x.shape[0], n]), TensorType(f16, [n, k])
+
+
+def gemm_add_q8_opt_f16_gpu(x, q, scales, biases, res):
+    """res + x f16[M, K] @ w^T for the 8-bit w (q u8[N, K], scales / biases f16[N, K / 64]) -> f16[M, N]."""
+    return _gemm_add_q8_opt(x, q, scales, biases, res)
+
+
+def _rms_gemm_q8_rule(x, g, q, sc, bi, swiglu):
+    _f16(g, rank=1)
+    nw, k = _q8_rule(x, q, sc, bi)
+    check(g.shape[0] == x.shape[1], "g must be f16[K]")
+    n = nw
+    if swiglu:
+        n2 = _static(nw, "2N")
+        check(n2 % 2 == 0, "q must be u8[2N, K] ([gate ; up])")
+        n = n2 // 2
+    return TensorType(f16, [x.shape[0], n]), TensorType(f16, list(x.shape)), TensorType(f16, [nw, k])
+
+
+@kernel_op("rmsnorm_gemm_q8_opt_f16_gpu", scratch=2)
+def _rmsnorm_gemm_q8_opt(x, g, q, sc, bi, *, eps):
+    return _rms_gemm_q8_rule(x, g, q, sc, bi, False)
+
+
+def rmsnorm_gemm_q8_opt_f16_gpu(x, g, q, scales, biases, eps=1e-6):
+    """rmsnorm_gemm_nk_opt with the 8-bit weight -> f16[M, N] (scratch: the normalized rows, the dequantized weight)."""
+    return _rmsnorm_gemm_q8_opt(x, g, q, scales, biases, eps=_float(eps, "eps"))
+
+
+@kernel_op("rmsnorm_gemm_swiglu_q8_opt_f16_gpu", scratch=2)
+def _rmsnorm_gemm_swiglu_q8_opt(x, g, q, sc, bi, *, eps):
+    return _rms_gemm_q8_rule(x, g, q, sc, bi, True)
+
+
+def rmsnorm_gemm_swiglu_q8_opt_f16_gpu(x, g, q, scales, biases, eps=1e-6):
+    """rmsnorm_gemm_swiglu_nk_opt with the 8-bit w = [gate ; up] (q u8[2N, K]) -> f16[M, N]."""
+    return _rmsnorm_gemm_swiglu_q8_opt(x, g, q, scales, biases, eps=_float(eps, "eps"))
+
+
+@kernel_op("embedding_q8_opt_f16_gpu")
+def embedding_q8_opt_f16_gpu(ids, q, scales, biases):
+    """The 8-bit table's rows: s * q + b of rows ids (i64[T], read on the GPU) -> f16[T, D] (q u8[V, D], scales /
+    biases f16[V, D / 64]). An id outside [0, V) reads row 0 (as embedding_dev)."""
+    from ..dtypes import u8
+
+    check(isinstance(ids.type, TensorType) and ids.dtype is i64 and ids.rank == 1, "ids must be i64[T]")
+    check(isinstance(q.type, TensorType) and q.dtype is u8 and q.rank == 2, "q must be u8[V, D]")
+    _f16(scales, biases, rank=2)
+    return TensorType(f16, [ids.shape[0], q.shape[1]])
+
+
+@kernel_op("lm_head_last_q8_opt_f16_gpu")
+def lm_head_last_q8_opt_f16_gpu(x, q, scales, biases):
+    """x[T-1] @ w^T in f32 for x f16[T, D] and the 8-bit head (q u8[V, D], scales / biases f16[V, D / 64]) ->
+    f32[1, V] (the K-split int8 GEMV, f32 output)."""
+    v, _ = _q8_rule(x, q, scales, biases)
+    return TensorType(f32, [1, v])
+
+
+@kernel_op("lm_head_argmax_cert_q8_opt_f16_gpu")
+def lm_head_argmax_cert_q8_opt_f16_gpu(x, q, scales, biases, codes, cscales, norms):
+    """argmax of x[T-1] @ w^T for the 8-bit head (q u8[V, D], scales / biases f16[V, D / 64]) -> i64[1], equal to
+    lm_head_last_q8_opt + argmax_f32 bit for bit, through the certified 6-bit screen (B12; the f16 op's tables built
+    from the exactly dequantized head: codes i32[V, D*3/16], cscales f16[V, D/64], norms f32[V, 2])."""
+    v, _ = _q8_rule(x, q, scales, biases)
+    check(isinstance(codes.type, TensorType) and codes.dtype is i32 and codes.rank == 2, "codes must be i32[V, D*3/16]")
+    check(isinstance(cscales.type, TensorType) and cscales.dtype is f16 and cscales.rank == 2, "cscales must be f16[V, D/64]")
+    check(isinstance(norms.type, TensorType) and norms.dtype is f32 and norms.rank == 2, "norms must be f32[V, 2]")
+    return TensorType(i64, [1])
+
+
 # --- 12-bit weights (w12; docs/kernels/gemm.md "12-bit weights") -------------------------------------------------
 # The [N, K] ops above with the weights as lossless 12-bit planes (no f16 copy): hi u8[N, K] (sign, 4-bit exponent,
 # top 3 mantissa bits), lo u8[N, K/2] (4 more mantissa bits, element 2j in the low nibble), and an exact correction
@@ -671,6 +800,24 @@ def embedding_w12_opt_f16_gpu(ids, hi, lo, rowptr, cols, delta):
     check(isinstance(ids.type, TensorType) and ids.dtype is i64 and ids.rank == 1, "ids must be i64[T]")
     _w12_planes(hi, lo, rowptr, cols, delta)
     return TensorType(f16, [ids.shape[0], hi.shape[1]])
+
+
+@kernel_op("rope_kv_opt_f16_gpu", inout=[3, 4])
+def rope_kv_opt_f16_gpu(qkv, inv_freq, pos, kc, vc):
+    """Llama 3 (no QK-norm): qkv f16[T, Cq + 2 W] (q | k | v; head_dim = 2 * len(inv_freq), 64 or 128; caches kc, vc
+    f16[P, W], written in place) -> q = rope_tab(q) f16[T, Cq]; kc[pos:pos+T] = rope_tab(k), vc[pos:pos+T] = v. One
+    dispatch, bit-identical to rope_tab + kv_write. pos + T > P is a run-time error."""
+    _f16(qkv, kc, vc, rank=2)
+    _pos(pos)
+    _same(kc, vc, "vc")
+    check(isinstance(inv_freq.type, TensorType) and inv_freq.dtype is f32 and inv_freq.rank == 1,
+          "inv_freq must be f32[head_dim / 2]")
+    hd = 2 * _static(inv_freq.shape[0], "len(inv_freq)")
+    check(hd in (64, 128), "head_dim must be 64 or 128")
+    c, w = _static(qkv.shape[1], "qkv width"), _static(kc.shape[1], "cache width")
+    check(w % hd == 0 and c > 2 * w and (c - 2 * w) % hd == 0,
+          "qkv must be f16[T, Hq * hd + 2 W] for caches f16[P, W] (W = Hkv * hd)")
+    return TensorType(f16, [qkv.shape[0], c - 2 * w])
 
 
 @kernel_op("qknorm_rope_kv_opt_f16_gpu", inout=[4, 5])

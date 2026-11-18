@@ -292,6 +292,67 @@ void runRope(ExecCtx& ctx, const KernelArgs& a) {
   });
 }
 
+// ptrs: q, scales, biases, out. ints: q(N, K), scales(N, G), biases(N, G), out(N, K or K, N), transpose. MLX 8-bit
+// affine dequant (group 64): out = f16(fma(scale, q, bias)) in f32; transpose: out[j, r] (the [K, N] layout).
+void runDequantQ8(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t n = a.ints[0], k = a.ints[1], g = a.ints[3];
+  const bool tr = a.ints[8] != 0;
+  if (k % 64 != 0 || g * 64 != k) {
+    ctx.error = "dequant_q8: K must be 64 * groups";
+    return;
+  }
+  const uint8_t* q = static_cast<const uint8_t*>(a.ptrs[0]);
+  const h16* sc = H(a, 1);
+  const h16* bi = H(a, 2);
+  h16* out = Hout(a, 3);
+  parallelRanges(n, n * k, [&](int64_t r0, int64_t r1) {
+    for (int64_t r = r0; r < r1; ++r)
+      for (int64_t j = 0; j < k; ++j) {
+        const float s = static_cast<float>(sc[r * g + j / 64]), b = static_cast<float>(bi[r * g + j / 64]);
+        out[tr ? j * n + r : r * k + j] = static_cast<h16>(std::fma(s, static_cast<float>(q[r * k + j]), b));
+      }
+  });
+}
+
+// ptrs: x, pos, inv_freq, out. ints: x(T, C), pos(1), inv_freq(half), out(T, C). rope with the inverse frequencies
+// given as an f32 table (Llama 3's llama3-scaled ones, copied from the reference): head_dim = 2 * half; otherwise
+// exactly runRope (angle = f32(p) * inv_freq[j] rounded to f32, cos / sin in f64 rounded to f32).
+void runRopeTab(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0], c = a.ints[1], half = a.ints[3], hd = 2 * half;
+  const int64_t pos = I64(a, 1);
+  if (pos < 0) {
+    ctx.error = "rope_tab: negative position";
+    return;
+  }
+  if (half <= 0 || c % hd != 0) {
+    ctx.error = "rope_tab: C must be a multiple of 2 * len(inv_freq)";
+    return;
+  }
+  const float* invFreq = static_cast<const float*>(a.ptrs[2]);
+  const h16* x = H(a, 0);
+  h16* out = Hout(a, 3);
+  parallelRanges(t, t * c, [&](int64_t i0, int64_t i1) {
+    std::vector<float> cs(static_cast<size_t>(half)), sn(static_cast<size_t>(half));
+    for (int64_t i = i0; i < i1; ++i) {
+      const float p = static_cast<float>(pos + i);
+      for (int64_t j = 0; j < half; ++j) {
+        const double ang = static_cast<double>(p * invFreq[j]);
+        cs[j] = static_cast<float>(std::cos(ang));
+        sn[j] = static_cast<float>(std::sin(ang));
+      }
+      for (int64_t h0 = 0; h0 < c; h0 += hd) {
+        const h16* xr = x + i * c + h0;
+        h16* o = out + i * c + h0;
+        for (int64_t j = 0; j < half; ++j) {
+          const float lo = static_cast<float>(xr[j]), hi = static_cast<float>(xr[j + half]);
+          o[j] = static_cast<h16>(lo * cs[j] - hi * sn[j]);
+          o[j + half] = static_cast<h16>(hi * cs[j] + lo * sn[j]);
+        }
+      }
+    }
+  });
+}
+
 // --- gathers / scatters -----------------------------------------------------------------------------------------
 
 // ptrs: x, pos, out. ints: x(n, P, C), pos(P, C), out(rows, C), rows. y = (x + pos[None]).reshape(P·n, C)[:rows].
@@ -513,6 +574,8 @@ void registerCpuF16BasicKernels() {
   registerKernel({"rmsnorm_f16_cpu", Device::Cpu, nullptr, runRmsNorm, nullptr});
   registerKernel({"rmsnorm_heads_f16_cpu", Device::Cpu, nullptr, runRmsNormHeads, nullptr});
   registerKernel({"rope_f16_cpu", Device::Cpu, nullptr, runRope, nullptr});
+  registerKernel({"rope_tab_f16_cpu", Device::Cpu, nullptr, runRopeTab, nullptr});
+  registerKernel({"dequant_q8_f16_cpu", Device::Cpu, nullptr, runDequantQ8, nullptr});
   registerKernel({"add_f16_cpu", Device::Cpu, nullptr, runAdd, nullptr});
   registerKernel({"add_clamp_f16_cpu", Device::Cpu, nullptr, runAddClamp, nullptr});
   registerKernel({"silu_mul_f16_cpu", Device::Cpu, nullptr, runSiluMul, nullptr});
