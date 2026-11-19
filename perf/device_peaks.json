@@ -1,7 +1,7 @@
 {
  "mac-gpu": {"bw": 375e9, "flops": 10.0e12,
-   "source": "M2 Max, 2026-11-09: DRAM streaming read 341-345 GB/s (bench/research/kernels/gpu.mm, 1 GB), in-model LM head GEMV 373 GB/s, MPS GEMV 403 GB/s (77 MB, SLC-assisted) -> 375; f16 GEMM best 8.2 (MPS) / 9.1 TF/s (MPSGraph f32 4096^3), theoretical 13.6 -> 10.0 achievable"},
+   "source": "M2 Max, 2026-11-09: DRAM streaming read 341-345 GB/s (bench/research/kernels/gpu.mm, 1 GB), in-model LM head GEMV 373 GB/s, MPS GEMV 403 GB/s (77 MB, SLC-assisted) -> 375; f16 GEMM best 8.2 (MPS) / 9.1 TF/s (MPSGraph f32 4096^3), theoretical 13.6 -> 10.0 achievable; 2026-11-18 measured: prof-lokinfer-v2 peaks 363.6 GB/s (probe_read_gpu, 4 x 512 MiB, 1 M threads; metal-perf 366.7)"},
  "mac-cpu": {"bw": 116e9, "flops": 2.4e12, "source": "research-kernels.md (M2 Max; AMX f16 via BNNS ~2.4 TF/s)"},
- "iphone-gpu": {"bw": 112e9, "flops": 9.0e12, "source": "iPhone 18 Pro Max, in-model 2026-11-10: w12 LM head GEMV 111 GB/s, w12 decode GEMVs 103-106 GB/s -> 112; tensor-op prefill GEMMs 8.4-8.65 TF/s -> 9.0 (no standalone streaming / peak microbench on the phone yet)"},
+ "iphone-gpu": {"bw": 112e9, "flops": 9.0e12, "source": "iPhone 18 Pro Max, in-model 2026-11-10: w12 LM head GEMV 111 GB/s, w12 decode GEMVs 103-106 GB/s -> 112; tensor-op prefill GEMMs 8.4-8.65 TF/s -> 9.0; 2026-11-18 measured: prof-lokinfer-v2 peaks 111.7 GB/s (probe_read_gpu, 4 x 128 MiB, GPU timestamps; perf/device_probes.json)"},
  "iphone-cpu": {"bw": 90e9, "flops": 1.0e12, "source": "estimate; not measured"}
 }

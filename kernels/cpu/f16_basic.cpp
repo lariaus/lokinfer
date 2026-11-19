@@ -314,6 +314,29 @@ void runDequantQ8(ExecCtx& ctx, const KernelArgs& a) {
   });
 }
 
+// ptrs: q, scales, biases, out. ints: q(N, K / 2), scales(N, G), biases(N, G), out(N, K or K, N), transpose. MLX
+// 4-bit affine dequant (group 64): value j of a row = nibble j % 2 of byte j / 2 (low first); out as runDequantQ8.
+void runDequantQ4(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t n = a.ints[0], kb = a.ints[1], g = a.ints[3], k = 2 * kb;
+  const bool tr = a.ints[8] != 0;
+  if (g * 64 != k) {
+    ctx.error = "dequant_q4: q must be u8[N, K / 2] with K = 64 * groups";
+    return;
+  }
+  const uint8_t* q = static_cast<const uint8_t*>(a.ptrs[0]);
+  const h16* sc = H(a, 1);
+  const h16* bi = H(a, 2);
+  h16* out = Hout(a, 3);
+  parallelRanges(n, n * k, [&](int64_t r0, int64_t r1) {
+    for (int64_t r = r0; r < r1; ++r)
+      for (int64_t j = 0; j < k; ++j) {
+        const float s = static_cast<float>(sc[r * g + j / 64]), b = static_cast<float>(bi[r * g + j / 64]);
+        const int v = (q[r * kb + j / 2] >> (4 * (j % 2))) & 0xF;
+        out[tr ? j * n + r : r * k + j] = static_cast<h16>(std::fma(s, static_cast<float>(v), b));
+      }
+  });
+}
+
 // ptrs: x, pos, inv_freq, out. ints: x(T, C), pos(1), inv_freq(half), out(T, C). rope with the inverse frequencies
 // given as an f32 table (Llama 3's llama3-scaled ones, copied from the reference): head_dim = 2 * half; otherwise
 // exactly runRope (angle = f32(p) * inv_freq[j] rounded to f32, cos / sin in f64 rounded to f32).
@@ -576,6 +599,7 @@ void registerCpuF16BasicKernels() {
   registerKernel({"rope_f16_cpu", Device::Cpu, nullptr, runRope, nullptr});
   registerKernel({"rope_tab_f16_cpu", Device::Cpu, nullptr, runRopeTab, nullptr});
   registerKernel({"dequant_q8_f16_cpu", Device::Cpu, nullptr, runDequantQ8, nullptr});
+  registerKernel({"dequant_q4_f16_cpu", Device::Cpu, nullptr, runDequantQ4, nullptr});
   registerKernel({"add_f16_cpu", Device::Cpu, nullptr, runAdd, nullptr});
   registerKernel({"add_clamp_f16_cpu", Device::Cpu, nullptr, runAddClamp, nullptr});
   registerKernel({"silu_mul_f16_cpu", Device::Cpu, nullptr, runSiluMul, nullptr});

@@ -307,6 +307,19 @@ kernel void lk_f16_dequant_q8(const device uchar* q [[buffer(0)]], const device 
   out[p.transpose ? size_t(j) * p.n + r : size_t(r) * p.k + j] = v;
 }
 
+// MLX 4-bit affine dequantization (group 64): value j = nibble j % 2 of byte j / 2 (low first), as lk_f16_dequant_q8.
+// Grid (k, n); q is u8[N, K / 2].
+kernel void lk_f16_dequant_q4(const device uchar* q [[buffer(0)]], const device half* scales [[buffer(1)]],
+                              const device half* biases [[buffer(2)]], device half* out [[buffer(3)]],
+                              constant LkF16DequantQ8Params& p [[buffer(4)]], uint2 gid [[thread_position_in_grid]]) {
+  const uint j = gid.x, r = gid.y;
+  if (j >= p.k || r >= p.n) return;
+  const size_t gi = size_t(r) * (p.k / 64) + j / 64;
+  const uint v = (uint(q[size_t(r) * (p.k / 2) + j / 2]) >> (4 * (j % 2))) & 0xFu;
+  const half o = half(fma(float(scales[gi]), float(v), float(biases[gi])));
+  out[p.transpose ? size_t(j) * p.n + r : size_t(r) * p.k + j] = o;
+}
+
 // ---- gathers ------------------------------------------------------------------------------------------------------
 
 // out[i] = table[ids[i]]. Ids are validated on the CPU before the dispatch (ctx.error); an out-of-range id still
@@ -534,4 +547,59 @@ kernel void lk_f16_conv3x3s2_gelu(const device half* in [[buffer(0)]], const dev
   }
   if (m >= npos || co >= p.co) return;
   out[size_t(m) * p.co + co] = half(lk_gelu_erf(acc + float(bias[co])));
+}
+
+// ---- measurement probes (prof-lokinfer `peaks` / `access-pattern`; docs/prof-lokinfer.md) ----------------------
+// Read-only streaming kernels that measure the device's memory system, not model kernels. The loads feed an XOR
+// accumulator whose result is stored only under an impossible condition, so nothing but the reads costs time
+// (method: metal-perf's bandwidth / access-pattern probes, docs/impl-notes/research-metal-perf.md section 4).
+
+struct LkProbeReadParams {
+  uint count;  // uint4 elements
+};
+// Grid-stride reads of 16-byte elements, 4 independent loads in flight per iteration (one simdgroup load instruction
+// covers 512 contiguous bytes).
+kernel void lk_probe_read(const device uint4* src [[buffer(0)]], device uint* sink [[buffer(1)]],
+                          constant LkProbeReadParams& p [[buffer(2)]], uint i [[thread_position_in_grid]],
+                          uint grid [[threads_per_grid]]) {
+  uint4 a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+  uint k = i;
+  for (; k + 3 * grid < p.count; k += 4 * grid) {
+    a0 ^= src[k];
+    a1 ^= src[k + grid];
+    a2 ^= src[k + 2 * grid];
+    a3 ^= src[k + 3 * grid];
+  }
+  for (; k < p.count; k += grid) a0 ^= src[k];
+  const uint4 acc = a0 ^ a1 ^ a2 ^ a3;
+  if (all(acc == uint4(0x12345678u))) sink[0] = acc.x;
+}
+
+struct LkProbeRowsParams {
+  uint rows;       // a multiple of 32
+  uint row_bytes;  // a multiple of 16 * step
+  uint step;       // 16-byte loads per lane per step
+  uint tiled;      // 0: row-wise order, 1: tiled order
+};
+// One simdgroup per threadgroup, 32 rows per simdgroup. Row-wise: lane l walks its own row (32 different rows per
+// load instruction, like a per-row fragment loader). Tiled: the simdgroup's 32 rows are stored as consecutive
+// [32 rows x step*16 B] blocks and the lanes read consecutive 16-byte chunks (512 contiguous bytes per instruction).
+// Both read every byte once.
+kernel void lk_probe_rows(const device uchar* base [[buffer(0)]], device uint* sink [[buffer(1)]],
+                          constant LkProbeRowsParams& p [[buffer(2)]], uint sg [[threadgroup_position_in_grid]],
+                          uint lane [[thread_index_in_simdgroup]]) {
+  uint4 acc = 0;
+  const uint sb = p.step * 16;
+  const device uchar* tile = base + size_t(sg) * 32 * p.row_bytes;
+  if (p.tiled == 0) {
+    const device uchar* row = tile + size_t(lane) * p.row_bytes;
+    for (uint k = 0; k < p.row_bytes; k += sb)
+      for (uint j = 0; j < sb; j += 16) acc ^= *(const device uint4*)(row + k + j);
+  } else {
+    for (uint k = 0; k < p.row_bytes; k += sb) {
+      const device uchar* block = tile + size_t(k) * 32;
+      for (uint j = lane * 16; j < 32 * sb; j += 32 * 16) acc ^= *(const device uint4*)(block + j);
+    }
+  }
+  if (all(acc == uint4(0x12345678u))) sink[0] = acc.x;
 }

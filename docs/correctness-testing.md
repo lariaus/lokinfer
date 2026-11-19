@@ -118,6 +118,9 @@ dequantized weights, not the original bf16 model:
   duplicate best rows, a flat head forcing the fallback; Mac and phone).
 - Model tests of big checkpoints: build every graph of a module from ONE weight load (module fixture) and free a
   second weight set (e.g. the basic variant's raw planes, class-scoped) before the next is built.
+- 4-bit (MLX affine 4-bit, 2026-11-18): the same rules (`--format q4` goldens, `tests/kernels/test_q4_gpu.py` with the
+  same two references and bounds, `tests/models/test_llama3_q4.py` in its own module so the 4-bit and 8-bit weight
+  sets are never loaded together). The reference's unpack is checked bit for bit against `mx.dequantize(bits=4)`.
 
 ## On the iPhone [built; run on the phone 2026-11-02]
 

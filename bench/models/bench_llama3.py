@@ -6,7 +6,7 @@ DEFAULT_META ("prefill T", "decode C=n"), the same timing protocol as the baseli
                 call writes row n again, so the context stays n
 
     scripts/lk-lock /tmp/lokinfer-bigmodel.lock scripts/lk-lock /tmp/lokinfer-macbench.lock \\
-        .venv/bin/python bench/models/bench_llama3.py --size 8b|1b|8b-q8 [--variant opt] [--case "decode C=128" ...] [--token-io]
+        .venv/bin/python bench/models/bench_llama3.py --size 8b|1b|8b-q8|8b-q4 [--variant opt] [--case "decode C=128" ...] [--token-io]
         [--record]
 
 --token-io: decode cases on the token-in / token-out step (build_generate(token_io=True): the certified LM head).
@@ -32,7 +32,7 @@ IMPL = {"opt": "lokinfer", "basic": "lokinfer basic"}
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--size", required=True, choices=["8b", "1b", "8b-q8"])
+    ap.add_argument("--size", required=True, choices=["8b", "1b", "8b-q8", "8b-q4"])
     ap.add_argument("--variant", default="opt", choices=["opt", "basic"])
     ap.add_argument("--case", nargs="+", default=None)
     ap.add_argument("--record", action="store_true")
@@ -42,7 +42,7 @@ def main():
     cases = a.case or perfdb.DEFAULT_META["models"][MODELS[a.size]]["cases"]
     # weights copied into GPU-allocated memory (load_weights + build): 2026-11-15, the 8B decodes in 41 ms this way vs
     # 51-63 ms with the .lkm's mmapped no-copy weights (16 KB file pages for the GPU; see the plan doc, L12)
-    if a.size in M.Q8:  # the 8-bit port: the folded checkpoint for opt, the raw planes for basic
+    if a.size in M.Q8:  # the 8-bit / 4-bit ports: the folded checkpoint for opt, the raw planes for basic
         sd = M.load_weights_q8_opt(a.size) if a.variant == "opt" else M.load_weights_q8(a.size)
     else:
         sd = M.load_weights(a.size)

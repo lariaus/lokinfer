@@ -115,3 +115,106 @@ Every M > 1 path forms `half(fma(s, q, b))` (the `dequant_q8` value), so one ref
   identical); Mac 8B +1.6 / +0.5 / +2.0 / -0.1 ms.
 - Decision: the iPhone decode uses it (`token_io`); the Mac stays dense (the screen is ALU-bound, the dense head runs
   at bandwidth). Retry on the Mac only with a cheaper screen (e.g. an int8 screen with fewer bytes per row).
+
+## 2026-11-18 · 4-bit (BITS = 4) on every q8 kernel · kept
+- Idea: MLX 4-bit (group 64, 4.5 bits / weight) is the 8-bit format with nibbles; the q8 kernels' structure (K-split
+  GEMV, few-row MMA, steel with a dequantizing loader, tensor-op loader) carries over with a 4-bit unpack (the 4-bit
+  port, docs/impl-notes/llama3-q4-port-plan.md C3: MLX qmv_fast / affine_qmv_mma / qmm_t bits 4, llama.cpp q4_0).
+- Method: a BITS template parameter (lk_q8_gemv_ks, lk_q8_cert_rescore_ks, lk_q8_gemm / _sk via LkQLoaderSel ->
+  LkQ4LoaderB, lk_q8_gemm_fr, lk_f16t_gemm_q8_nax) + lk_q4_embedding, instantiated as lk_q4_* / *_q4_nax*; host
+  prepareQBits(bits); ops *_q4_opt. GEMV: each lane still 16 values per step = 8 bytes (one ushort4); MLX's no-shift
+  dot: x pre-scaled by 1, 1/16, 1/256, 1/4096 against nibbles masked in place (exact in float: power-of-two scaling).
+  Loaders: 8 nibbles per 32-bit word -> half(fma(s, q, b)) in float, or exactly via (v & 0x000f000f) | 0x64006400
+  (f16.q8_half_dequant). Tensor loader: one ushort of 4 nibbles per lane row.
+- Result: tests/kernels/test_q4_gpu.py 445 passed on the Mac and on the iPhone at the first run (every path / option
+  vs float64, half dequant bit-exact vs float dequant, embedding bit-exact, certified head = dense argmax);
+  tests/models/test_llama3_q4.py 8 passed.
+- Decision: kept; performance per regime in the 4-bit model diaries (llama3-q4-*.md). Retry the structure (e.g. 32
+  values / 16 B per lane in the GEMV) only if the profile shows the GEMV below bandwidth.
+
+## 2026-11-18 · 4-bit tensor loader: exact half dequant · kept (iPhone llama3 settings)
+- Idea: the 4-bit tensor-op GEMM (lk_f16t_gemm_q8_nax<.., 4>) spends its time dequantizing fragments (iPhone 3B
+  prefill 512 = 382 ms, the same as the 8-bit port, while MLX Swift went 387 -> 350 from 8 to 4 bits). Build the half
+  values straight from the nibbles ((v | 0x6400) - 1024 on 0x000f000f lanes) and one half4 fma instead of 4 shifts /
+  masks, a float4 fma and a convert.
+- Method: lkt_fload_q8<4, HD> (`_hd` pipelines, f16.q8_half_dequant = 1 selects them for 4-bit); iPhone op tests
+  (incl. test_half_dequant_bit_exact_q4 on the tensor path: bit-identical); bench_llama3_iphone prefill 128 / 512, 2
+  alternating rounds.
+- Result: hd 98.66 / 374.30, 100.10 / 378.13 vs float 101.82 / 383.82, 101.97 / 385.64 ms (-2 %).
+- Decision: kept, on for the iPhone (models/llama3/runtime_options.json iphone-gpu f16.q8_half_dequant = 1).
+
+## 2026-11-18 · 4-bit tensor GEMM, 128 x 128 tiles (64 rows per simdgroup) · reverted
+- Idea: each dequantized B fragment feeds TM = SM / 16 A fragments; 64 rows per simdgroup (TM = 4) halves the
+  dequant per FLOP vs the 64 x 128 tile (TM = 2).
+- Result (iPhone 3B, hd on): prefill 128 124.64 vs ~99 ms (one tile row: half the threadgroups); 512 / 2048 461.53 /
+  1420.50 vs 378.52 / 1535.69 (the phone heating: 2048 not comparable), round 2 534.00 vs 380.18 -> far slower at
+  512 (register pressure: 4 x 2 float accumulator fragments per simdgroup, 8 x 2 with SwiGLU).
+- Decision: removed. Retry only with a shared, dequantize-once B tile that doesn't grow the accumulators (MLX's NAX
+  staged loader: research pending).
+
+## 2026-11-18 · 4-bit GEMV shapes on a microbench; 32 values per lane (v32); separate SwiGLU shape · kept (Mac llama3)
+- Idea: more bytes in flight per lane: each lane reads 16 B per row per step (32 values, half a group) instead of 8
+  (`VPL` template, `lk_q4_gemv_ks_<SG>x<R>v32`); the SwiGLU GEMV (2 x NR rows live) gets its own shape
+  (f16.q4_gemv_swiglu) since its register pressure differs.
+- Method: whole-model profiles could not rank shapes (the Mac's bimodal GPU state: the same config 15-25 ms); a GEMV
+  microbench instead (scratch script: 16 ops per call, each with its own 4-bit weight so nothing stays in the 48 MB
+  SLC, 6 interleaved rounds x 30 calls, p10; min / p10 / median within 2 %).
+- Result (p10 ms; 8B shapes): SwiGLU 2 x 14336 x 4096: 4x4 3.653 (289 GB/s), 2x4 3.360, 4x2 3.371, 8x1 3.822,
+  4x2v32 3.210-3.227 (328), 4x4v32 6.172 (spills), 2x4v32 5.725, 8x2v32 3.814. down 4096 x 14336: 4x4 1.723, 4x2v32
+  1.702, 8x2v32 1.676, 4x4v32 1.686. o 4096 x 4096: 4x4 0.639, 4x2v32 0.598 (best), 8x4 0.694. qkv 6144 x 4096: 4x4
+  0.837, 4x2v32 0.794 (best).
+- Decision: models/llama3/runtime_options.json mac-gpu f16.q4_gemv = f16.q4_gemv_swiglu = 4x2v32 (~1 ms per 8B decode
+  token); global defaults stay 4x4 (the iPhone measured 4x4 best among the 16-value shapes; v32 untested there).
+  Short GEMVs (o: 250 GB/s) are the remaining gap; retry 8-row shapes only with fewer live registers.
+
+## 2026-11-18 · 4-bit rmsnorm-folded GEMV (lk_q4_rmsi_gemv_ks) · opt-in (no gain)
+- Idea: drop the 64 rmsnorm dispatches per 8B decode token (the qkv op ran 240 GB/s vs ~285 for its GEMV alone).
+- Method: lk_q4_rmsi_gemv_ks<NSG, NR, SWIGLU, VPL> (sum of squares from the lanes' x reads, x * gamma into the
+  nibble dot, rsqrt in the epilogue), f16.q8_rms_gemv_fused 0 / 1 (both ops) / 2 (qkv only); tests (exact normalized
+  row reference) pass. In-model prof-lokinfer decode C=1024, 2 rounds, compared on p10 (the fast-mode floor; medians
+  swing with the Mac's GPU state).
+- Result (p10 ms): off 14.232 / 14.407, both 14.258 / 14.295, qkv only 14.238 / 14.268: no difference.
+- Decision: kept opt-in (off), as the 8-bit fold. The rmsnorm dispatch is not a measurable cost at this size.
+
+## 2026-11-18 · 7-simdgroup GEMVs for K = 14336 (exact passes) · no gain
+- 7x2v32 (K = 14336 = 2 passes) vs 4x2v32 (3.5): down GEMV microbench 1.678 vs 1.705 ms (-1.6 %), 7x2 (16 values)
+  1.662, 8x2v32 1.675: the idle half pass is not the limiter (the per-layer GEMVs plateau at ~315-340 GB/s, the
+  128K-row LM head reaches 370). Not used.
+
+## 2026-11-18 · 4-bit v32 GEMV: shared scale / bias loads via a simd shuffle · reverted
+- Idea: the 2 lanes of a 64-group each loaded s and b (3 loads per row and step); split them and swap with
+  simd_shuffle_xor (2 loads). Microbench p10 (v32 vs shuffled): SwiGLU 3.222 vs 3.184, down 1.706 vs 1.736, qkv 0.795
+  vs 0.804 ms: +-1 %, mixed sign. Load-instruction count is not the GEMV limiter. Removed.
+
+## 2026-11-18 · 4-bit rmsnorm fold, re-measured on the microbench · kept for qkv (Mac llama3)
+- The in-model p10 A/B (entry above) could not resolve it; GEMV microbench (16 distinct weights, p10): qkv 6144 x 4096
+  rmsnorm_gemm_q4_opt separate 0.990 / folded 0.939 ms (-5 %; plain GEMV 0.993); gate|up SwiGLU separate 3.226 /
+  folded 3.258 (+1 %). New key f16.q4_rms_gemv_fused (the 8-bit one stays off); models/llama3/runtime_options.json
+  mac-gpu = 2 (qkv only): ~ -0.1 ms per 8B decode token.
+
+## 2026-11-18 · 4-bit GEMV with MLX qmv_fast's geometry (row split: each simdgroup its own rows, full K) · reverted
+- Idea (research agent: MLX qmv_fast = 2 simdgroups x 4 rows over the full K, no threadgroup reduction; llama.cpp
+  mul_mv_q4_0 the same): a row-split mode `RS` on lk_q8_gemv_ks<.., 4>.
+- Result (microbench p10 ms; ours = 4x2v32, K split over 4 simdgroups): SwiGLU 3.208 vs best RS 3.295 (2x2v32r);
+  down 1.721 vs 1.773; qkv 0.800 vs 0.831; o 0.596 vs 0.621: the K-split kernel is 3-10 % faster on every shape.
+- Decision: removed. Research context (2026-11-18): no published M2 Max 8B 4-bit decode above ~70 tok/s (llama.cpp
+  Q4_0 7B 66 tok/s, discussion #4167); lokinfer and MLX both ~69 tok/s at C=128.
+
+## 2026-11-18 · 4-bit steel GEMM options at 128 rows (Mac) · defaults kept
+- Microbench M = 128 (p10 ms; 16 ops per call): SwiGLU 2 x 14336 x 4096 default 58.85 vs big tile from 256 rows
+  68.06, BK 64 69.14, 128x64 68.48, 128x32 68.79, split-K 512 68.79, dequant + f16 GEMM 68.17; down 4096 x 14336
+  default 34.99, split-K 512 34.28 (-2 %), others 39.5-51.9; qkv default 15.39 = split-K 15.39, others 15.7-20.8.
+  The 8-bit defaults (64x64 from 64 rows, BK 32, no split-K) are the 4-bit optimum too; split-K's -2 % on one op is
+  ~0.5 % of the prefill: not set.
+
+## 2026-11-18 · 4-bit tensor kernels: shared-B (q4s, reverted), gate-up paired SwiGLU (gu, kept), 64 x 64 tiles (kept)
+- q4s (the q8s structure with a nibble loader, + float-output variant for the split SwiGLU): iPhone prefill 512 501 vs
+  376 ms: sharing costs more than the 4x dequant it saves, at 4 bits too.
+- gu (lk_f16t_gemm_gu_q8_nax<BITS, HD>, 8 / 4 bits): gate and up rows of the same output columns in one 64 x 128
+  tile, one accumulator set per simdgroup, silu * mul via threadgroup memory: iPhone 4-bit prefill 512 -6.4 %, 128 -5 %.
+  The 8-bit port has it too (f16.q8_swiglu_gu) but unmeasured, off.
+- f16.q4_tensor_tile = 64x64 for the plain GEMMs at N % 128 == 0: -2 % (more threadgroups).
+- 2026-11-18 · small-M 16-row tensor tiles (lk_f16t_gemm_q4_nax_16x64, gu 16-row): kept for the 4-bit iPhone 2-16 rows
+  (prefill 16 -36 %); 16x32 / 32-column gu tiles no gain. Staged 4-bit kernels (q4st, MLX's loader structure): 1.3x
+  (16 rows) / 2.2x (512 rows) slower: off.
+

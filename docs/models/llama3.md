@@ -12,7 +12,8 @@ Both: vocabulary 128256, RoPE θ 5e5, rmsnorm eps 1e-5, EOS {128001, 128008, 128
 history: [impl-notes/llama3-f16-port-plan.md](../impl-notes/llama3-f16-port-plan.md); optimization diary:
 [optimization-diaries/llama3-f16-mac-gpu.md](../optimization-diaries/llama3-f16-mac-gpu.md).
 
-8-bit (MLX affine int8) port of the same graph — Mac 8B, iPhone 3B: [llama3-8bit.md](llama3-8bit.md).
+8-bit (MLX affine int8) port of the same graph — Mac 8B, iPhone 3B: [llama3-8bit.md](llama3-8bit.md); 4-bit (MLX
+affine 4-bit): [llama3-4bit.md](llama3-4bit.md).
 
 Status (2026-11-17, port closed): **built and tested on the Mac GPU (1B, 8B) and the iPhone GPU (1B)**; ahead of the fastest
 baseline (llama.cpp, MLX / MLX Swift, Core AI, torch MPS) on every dashboard case of both devices.

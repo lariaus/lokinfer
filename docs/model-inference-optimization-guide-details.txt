@@ -1,3 +1,5 @@
+Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see docs/profiling.md "Two profilers".
+
 lokinfer: model inference optimization guide - details
 
 Companion to model-inference-optimization-guide.txt (same sections, same order). Where the guide says what to try,
@@ -867,3 +869,41 @@ Llama 3 8-bit port (2026-11-17; docs/optimization-diaries/llama3-q8-*.md): the r
   the rounding term must bound the q8 kernel's cancelling products (|s q| + |b|), not ||w||: iPhone -2.7 %, Mac a loss.
 - Measurement: in-process tunes of several 8B graphs inverted a ranking; decode A/Bs in separate processes, rounds
   interleaved with the baseline for close cases.
+
+Llama 3 4-bit port (2026-11-18; docs/optimization-diaries/llama3-q4-*.md, kernel-q8-gemm-gemv.md 4-bit entries).
+- Every 8-bit kernel took a BITS = 4 template parameter (nibble unpack only): the op tests passed at the first run on
+  both devices; per-width settings only where the measurements disagreed (f16.q4_gemv, f16.q4_gemv_swiglu).
+- Decode GEMV: 8 B per lane in flight was half of what the GPU needed (110-171 GB/s); 4 rows per threadgroup -> ~300,
+  then 16 B per lane per row (v32) -> 328-340 on the SwiGLU GEMV; the 8-row and v32-with-8-rows shapes spill. The
+  per-layer GEMVs plateau at ~315-340 GB/s (the 128K-row LM head at 370): idle half passes (7-simdgroup exact
+  splits) and the rmsnorm dispatch (folded GEMV) were measured and are not the limiter.
+- The certified LM head inverts at 4 bits (6-bit screen tables > the 4-bit head): dense head + argmax.
+- iPhone tensor-op GEMM: exact half dequant -2 %; two tile restructurings (128 x 128 per-simdgroup, MLX's staged
+  dequantize-once-per-threadgroup tile) were 2x slower in this kernel family; the MLX Swift build pins MLX's older
+  tile kernel (shared dequantized tile, 2 barriers per K step).
+- Measurement on a shared Mac: whole-model timings bimodal (+-30 %): kernel variants ranked on an op microbench
+  (distinct weights per call, p10), in-model A/Bs on the profile's p10, the record from interleaved rounds.
+- Measured memory ceilings (2026-11-18, prof-lokinfer `peaks` / `access-pattern`, probe kernels run as lokinfer
+  graphs on both devices, per-kernel GPU timestamps in serialized mode, medians): streaming read Mac M2 Max 363.6 GB/s,
+  iPhone (A20 Pro GPU) 111.7 GB/s, so the speed-of-light peaks (375 / 112) are confirmed and the iPhone decode GEMVs
+  (103-111 GB/s) are at the DRAM ceiling. A read order where each lane streams its own row reaches only 76 % (Mac) /
+  73 % (iPhone) of the tiled order's bandwidth: check a per-row loader with the probe at its real geometry before
+  repacking weights. Probe pitfall: independent kernels overlap in stream mode and share timestamps (absurd
+  per-kernel rates); time probes serialized.
+- First call after an idle pause (2026-11-18, prof-lokinfer idle-gap --profile): Kokoro 50 / 65 ms steady becomes
+  ~90 / ~105 ms (Mac / iPhone) after >= 1.5 s idle, the iPhone +28 ms already after 50 ms. Mac: GPU clock + launch
+  latency; iPhone: mostly the CPU clock (every CPU kernel 3-6x slower: a call that waits on the GPU never ramps it).
+  Fixes measured: one throwaway call right before (Mac: all of it; iPhone: the GPU half), spinning through GPU waits
+  (`gpu.wait_spin_ms`: the iPhone CPU half). Tiny keep-alive dispatches and thread QoS do nothing. Bench numbers
+  (back-to-back) hide all of this; interactive latency needs its own measurement.
+- SwiGLU on tensor ops at 4 bits (2026-11-18, iPhone Llama 3B): pair the gate and up weight rows of the same output
+  columns inside one tile (half the simdgroups on gate rows, half on up rows, combine in threadgroup memory) instead of
+  either a fused kernel with two accumulator sets per simdgroup (register pressure: 2x slower) or a split GEMM with a
+  float [M, 2N] intermediate (~1.9 GB of traffic per prefill-512 call): -6.4 % on the whole prefill. Also: at 512
+  rows, 64 x 64 tiles beat 64 x 128 for N = 3072 / 5120 (more threadgroups, -2 %). Sharing a dequantized B tile across
+  128 rows lost at 4 bits as at 8 (+33 %).
+- Porting a fast open-source kernel (2026-11-18, MLX's staged quantized matmul on the iPhone): three "ports" of the
+  structure had lost 1.3-2.2x and been written off as not suiting our kernels. A line-by-line read of the source showed
+  port defects instead: guarded scalar activation loads (MLX: vector loads from rows clamped once), MMAs run by
+  simdgroups without rows (MLX skips them), and lambdas capturing thread arrays by reference (spills). Fixed: -9 % /
+  -11 % on whole-model prefill 512 / 128, ahead of MLX. Rule: diff against the source before blaming the structure.

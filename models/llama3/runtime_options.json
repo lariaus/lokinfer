@@ -16,7 +16,14 @@
   "f16.gemm_few_max_rows": "16",
   "_why_f16.gemm_few_max_rows": "2026-11-15 (L14): llama.cpp's few-row MMA structure (lk_f16o_gemm_fr) for the [N, K] GEMMs at 2-16 rows: 8B prefill 16 68.9 -> 45.5 ms (llama.cpp 53.8); steel 32x32 tiles wasted half the M tile and staged weights through threadgroup memory.",
   "f16.attn_decode_full_gqa": "0",
-  "_why_f16.attn_decode_full_gqa": "2026-11-17 B11: the 8B's 4-head groups, decode C=1024 / 4096 / 16384, separate processes, 2 rounds: G = 2 24.73 / 26.19 / 30.22 vs G = 4 24.97 / 26.22 / 31.55 ms -> G = 2 here; the default (1: the whole group) is for the iPhone (3B 47.2 -> 40.2 ms at C=8192, 1B -2.9 %)"
+  "_why_f16.attn_decode_full_gqa": "2026-11-17 B11: the 8B's 4-head groups, decode C=1024 / 4096 / 16384, separate processes, 2 rounds: G = 2 24.73 / 26.19 / 30.22 vs G = 4 24.97 / 26.22 / 31.55 ms -> G = 2 here; the default (1: the whole group) is for the iPhone (3B 47.2 -> 40.2 ms at C=8192, 1B -2.9 %)",
+  "f16.q4_gemv": "4x2v32",
+  "f16.q4_gemv_swiglu": "4x2v32",
+  "_why_f16.q4_gemv": "2026-11-18 (Llama 8B 4-bit, C11): GEMV microbench (16 distinct 4-bit weights per call, p10 of 180 calls, stable within 2 %): 4x2v32 (32 values = 16 B per lane per row) vs the 4x4 default: SwiGLU gate|up 2x14336x4096 3.65 -> 3.21 ms (289 -> 328 GB/s), o 4096x4096 0.64 -> 0.60, qkv 6144x4096 0.84 -> 0.79, down 4096x14336 1.72 -> 1.70; whole-model A/Bs could not resolve it (the Mac bimodal, +-30 %). The iPhone keeps 4x4 (not measured there yet).",
+  "f16.attn_keys_per_split": "keys<=256:256; keys<=2048:0; keys<=8192:768; *:1024",
+  "_why_f16.attn_keys_per_split": "2026-11-18 (Llama 8B 4-bit, C14): decode attention microbench (8 layers' distinct caches, 32 q / 8 kv heads, hd 128, p10, interleaved): C=1024 auto 0.347 vs 1024-key splits 0.375 ms; C=4096 auto 0.721, 768 0.623 (-14 %), 1024 0.670; C=16384 auto 2.007, 1024 1.933 (-4 %), 2048 2.128, 768 2.010. Fewer, longer splits at long contexts. Up to 256 keys: one split, which attention_rope_kv_opt writes directly (no combine dispatch; bit-identical): decode C=128 p10 13.29 / 13.45 vs 13.39 / 13.54 ms.",
+  "f16.q4_rms_gemv_fused": "2",
+  "_why_f16.q4_rms_gemv_fused": "2026-11-18 (Llama 8B 4-bit, C14): GEMV microbench (16 distinct weights, p10): qkv 6144x4096 with the folded rmsnorm 0.939 vs separate 0.990 ms (-5 %); gate|up SwiGLU folded 3.258 vs 3.226 (+1 %) -> qkv only (~ -0.1 ms per decode token). The 8-bit port's key (f16.q8_rms_gemv_fused) stays off."
  },
  "mac-cpu": {},
  "iphone-gpu": {
@@ -34,7 +41,18 @@
   "gpu.native_apple_kernels": "1",
   "f16.mps_gemm_min_rows": "1024",
   "f16.gemm_few_max_rows": "16",
-  "_why_f16.gemm_few_max_rows": "2026-11-15 (L14): 1B prefill 16 24.0 -> 23.3 ms (3 interleaved runs; ahead of the thin tensor-API GEMM at 2-16 rows; 17-128 rows stay on it)."
+  "_why_f16.gemm_few_max_rows": "2026-11-15 (L14): 1B prefill 16 24.0 -> 23.3 ms (3 interleaved runs; ahead of the thin tensor-API GEMM at 2-16 rows; 17-128 rows stay on it).",
+  "f16.q4_swiglu_gu": "1024",
+  "_why_f16.q4_swiglu_gu": "2026-11-18 (Llama 3B 4-bit, C15): the gate-up paired SwiGLU tensor kernel (lk_f16t_gemm_gu_q4_nax_hd: 64 x 128 tiles, simdgroups 0-1 on the gate rows, 2-3 on the matching up rows, silu * mul through 16 KB of threadgroup memory; no float [M, 2N] intermediate, no separate SiLU kernel) vs the split SwiGLU, in-model A/B (overhead, alternating, 4 rounds x 5 calls): prefill 512 376.4 -> 352.2 ms (-6.4 %; MLX Swift 349.6), prefill 128 101.1 -> 96.1 (-5 %); up to f16.q8_tensor_max_rows (1024). The 8-bit port keeps its split (f16.q8_swiglu_gu not measured there).",
+  "f16.q4_tensor_tile": "64x64",
+  "_why_f16.q4_tensor_tile": "2026-11-18 (Llama 3B 4-bit, C15): the plain 4-bit tensor-op GEMMs (qkv, o, down) on 64 x 64 tiles instead of 64 x 128 (N = 3072 / 5120: 192 -> 384 threadgroups at 512 rows; the paired SwiGLU kernel, at 1024 threadgroups, ran 4.25 TF/s vs their 3.98), in-model A/B (overhead, alternating): prefill 512 355.0 -> 347.8 ms (-2.0 %), 128 96.4 -> 94.2 (-2.3 %).",
+  "f16.q4_tensor_small_rows": "16",
+  "_why_f16.q4_tensor_small_rows": "2026-11-18 (Llama 3B 4-bit, C18): 2-16 rows on 16-row tensor-op tiles (lk_f16t_gemm_q4_nax_16x64_hd, lk_f16t_gemm_gu_q4_nax_16_hd) instead of the few-row simdgroup-MMA kernel (46-49 GB/s, latency-bound): prefill 16 36.4 -> 23.5 ms (in-model A/B, alternating; MLX Swift main with PR #4682 22.6).",
+  "f16.q4_staged_max_rows": "1024",
+  "f16.q4_staged_min_rows": "17",
+  "_why_f16.q4_staged_max_rows": "2026-11-18 (Llama 3B 4-bit, C19): 17-1024 rows on the staged 4-bit tensor kernels (lk_f16t_gemm[_gu]_q4st_nax_m64_hd; MLX main's qmm_t_nax_staged structure, re-done after reading its source: half4 activation loads from rows clamped once, idle simdgroups skip the MMAs, no lambdas over thread arrays (the first port with them ran 2.2x slower)), in-model A/B (overhead, alternating): prefill 512 346.8 -> 315.5 ms (-9 %; MLX Swift main 337.8), 128 93.7 -> 83.4 (-11 %); 16 rows: the 16-row tiles stay faster (23.6 vs 24.6 / 25.3); 2048 rows (warm phone, alternating): 1845.9 -> 2086.6, so above 1024 rows the old path stays.",
+  "f16.q4_gemv_nax_rows": "16",
+  "_why_f16.q4_gemv_nax_rows": "2026-11-19 (Llama 3B 4-bit, C18): 2-16 rows on lk_f16t_gemv[_gu]_q4_nax_hd (inspired by MLX main's affine_qmv_nax, #4781: k-permuted fragments so each lane loads 32 contiguous values = 16 bytes of a weight row per 128-k step, no threadgroup staging, 8 simdgroups split K; our exact dequant; gate-up paired for SwiGLU): prefill 16 23.75 -> 20.81 ms (in-model A/B, alternating; MLX Swift main 22.60). Replaces the 16-row tensor tiles (f16.q4_tensor_small_rows, kept as the fallback) for these rows."
  },
  "iphone-cpu": {}
 }

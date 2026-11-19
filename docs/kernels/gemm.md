@@ -1,5 +1,7 @@
 # GEMM and GEMV kernels
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 Kernel docs: [convolution](convolution.md) · **gemm** · [elementwise](elementwise.md) · [reductions](reductions.md) ·
 [attention](attention.md)
 
@@ -293,6 +295,23 @@ Weights q u8 [N, K] + scales / biases f16 [N, K / 64], `w = s * q + b` (docs/mod
   `lk_f16o_swiglu_rows` (`f16.q8_swiglu_split`): the fused two-K-loop kernels ran at 5.7 vs 7.7 TF/s on the iPhone.
 Every M > 1 path computes `x @ f16(w)^T` (`half(fma(s, q, b))`, the `dequant_q8` value). Certified 8-bit LM head:
 `lm_head_argmax_cert_q8_opt` (docs/models/llama3-8bit.md).
+
+### 4-bit weights: MLX affine 4-bit, group 64 (the 8-bit kernels with `BITS = 4`: `lk_q4_*`, `lk_f16t_gemm*_q4_nax*`) [built 2026-11-18, Llama 3 4-bit]
+
+q packed u8 [N, K / 2] (byte i = values 2i low nibble, 2i + 1 high), scales / biases as 8-bit (docs/models/llama3-4bit.md).
+Each 8-bit kernel takes a `BITS` template parameter; only the weight read changes:
+- **M = 1** `lk_q8_gemv_ks<.., 4, VPL>`: MLX's no-shift nibble dot (x pre-scaled by 1, 1/16, 1/256, 1/4096 against
+  nibbles masked in place in `ushort`s, exact). Bytes in flight matter more than at 8 bits: 8 B per lane x 1 row (the
+  8x1 shape) read 110-171 GB/s; `f16.q4_gemv` / `f16.q4_gemv_swiglu` (own settings) 4x4 = ~300 GB/s; `v32` (32 values
+  = 16 B per lane per row) 4x2v32 = 328-340 GB/s on the SwiGLU GEMV (the Mac llama3 setting). 8-row and v32 x 8-row
+  SwiGLU shapes spill. `lk_q4_rmsi_gemv_ks` (rmsnorm folded) exists, opt-in, no gain.
+- **2-16 rows** `lk_q8_gemm_fr<.., 4>`: 8 bytes per lane = the same 16 values of the group.
+- **17-1024 rows** Mac `lk_q8_gemm<.., 4>` (`LkQ4LoaderB`: 8 nibbles per word, float or exact-half dequant);
+  Apple10+ `lk_f16t_gemm_q8_nax<.., 4, HD>` (a `ushort` of 4 nibbles per fragment row; HD = exact half dequant, -2 %,
+  iPhone llama3 setting). A 128 x 128 tile and MLX's staged dequantize-once tile were both 2x slower here.
+- LM head `lk_q4_gemv_ks_4x4_f32` (368-370 GB/s); embedding `lk_q4_embedding`; certified rescore
+  `lk_q4_cert_rescore_ks_8` (exists, but at 4 bits the dense head + argmax is faster: the 6-bit screen tables are
+  larger than the head).
 
 ### Few-row f16 GEMM on [N, K] weights (`f16_fused.metal`: `lk_f16o_gemm_fr_<NT>x<RT>[_swiglu]`) [built 2026-11-16, Llama default Mac + iPhone]
 

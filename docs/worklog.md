@@ -1516,3 +1516,59 @@ Night (phone back, autonomous):
   LLAMA3_DATA); profiling.md (Llama targets + the in-process tune trap); correctness-testing.md "Model-level 8-bit
   rules"; benchmarking.md (one process per decode variant); perf/pages.json main page -> the 8-bit models (16 / 16
   "best"). Scanned the changed files for home paths / personal info: none.
+- 2026-11-18 11:15-11:36: Llama 3 4-bit port started (user: Mac mlx-community 8B 4-bit, iPhone 3B 4-bit, "optimize the
+  hell out of this model and beat the fastest reference frameworks"): C0 todo + plan (impl-notes/llama3-q4-port-plan.md);
+  C1 format (U32 [out, in / 8] low nibble first, 4.5 bits / weight); C2 reference_q8.py takes 4-bit (= mx.dequantize
+  bit for bit); C3 research agent (MLX qmv_fast / affine_qmv_mma / qmm_t bits 4, llama.cpp q4_0 kernels, Q4_0 = the
+  fastest fair 4-bit baseline, Core AI has no Llama preset); C4 dashboard cases; C5 goldens (3B done, 9 min);
+  dequant_q4 (21 tests); every q8 kernel got BITS = 4 (GEMV with MLX's pre-scaled-x nibble dot, few-row, steel
+  loader, tensor-op loader, embedding, cert rescore) + the *_q4_opt ops: 445 op tests passed on the Mac at the first
+  run; Q4_0 GGUFs (8B, 3B). A todo.md edit with an empty match string interleaved a line into the whole file
+  (11:30); recovered exactly (removing the inserted string = HEAD + the new section) and the status edits now go
+  through a helper that asserts one match.
+- 2026-11-18 11:36-13:20: C5 goldens (8B, 19 min), C6 baselines (iPhone llama.cpp Q4_0 + MLX Swift; Mac MLX + llama.cpp
+  Q4_0), C7-C8 (8B model tests 8 passed; iPhone verify identical), C10 done; C11: f16.q4_gemv (4x4: Mac GEMVs 161 ->
+  ~300 GB/s), 4x4 LM head, 4-bit token-io = dense head (the 6-bit cert tables outweigh a 4-bit head: iPhone -4.5 %),
+  iPhone tensor half dequant (-2 %), 128 x 128 tensor tile and MLX-staged 4-bit tile both reverted (slower), v32
+  GEMV + separate SwiGLU shape -> mac 4x2v32 (GEMV microbench: SwiGLU 289 -> 328 GB/s). The Mac is bimodal under the
+  user's other GPU work (+-30 %): kernel choices from a microbench, final numbers from interleaved rounds. 13:05: user
+  took the iPhone (flag set, watchdog / launches killed): Mac only.
+- 2026-11-18 13:20-16:35: Mac-only (iPhone taken). C11-C14: half-dequant few-row kernel (prefill 16 -> 35.9 ms, +11 %
+  vs llama.cpp), f16.q4_half_dequant default on, attention_rope_kv_opt (RoPE + KV write in the decode attention
+  prologue, -2.5 %), keys-per-split rule + one-split direct output, qkv rmsnorm fold (4-bit key), GEMV microbench +
+  attention microbench as ranking tools on the noisy Mac; no gain: row-split GEMV, shuffled s/b loads, 7-SG splits,
+  spin-wait. Interleaved rounds: prefill ahead on all 4, decode level with MLX (+-2 %). Recorded Mac + Core AI;
+  dashboard main page -> 4-bit. Regression: kernel tests 5413 passed, default model tests 176 passed. 16:30: a
+  full slow test_llama3.py run (f16 8B 16 GB + 8-bit 8B) made the Mac swap (33 GB); killed, user angry ("we are
+  working on 4b"): only the current port's big tests from now on (memory).
+- 2026-11-18 16:40-17:20: decode attention sweep at Llama shapes + a lane-per-key kernel (2x slower, removed); powermetrics: the GPU governor clocks the memory-bound decode at 800-950 MHz for lokinfer and MLX alike; final token-io rounds: Mac ahead on all 8 cases (decode +2.3..+11.5 %), recorded.
+- 2026-11-18 17:55-18:55 (1 h; Mac only, no models beyond MNIST): prof-lokinfer-v2 parity port. metal.py and
+  tune + overhead ported by two background agents (21 + 24 tests, byte-identical outputs); analysis.rs, engine.py (JSON
+  lines; logs as {"log"} lines, replies on a private fd), CLI (argp.rs, no clap), collect / report / viewer / metal
+  commands by hand. Two parity bugs found on real data: serde_json's default float parser is off by one ulp (fixed with
+  `float_roundtrip`) and Python 3.12+'s sum() is Neumaier-compensated (ported). Result: build_run identical on all 775
+  recorded runs; ls / compare / report / metal tools identical; live run / overhead / tune / autotune / torch / sample /
+  trace / devices work. Crate moved to tools/prof-lokinfer-v2-rs/ (the wrapper owns the tools/prof-lokinfer-v2 name).
+  tests/tools 82 passed (one flaky remote-serve timeout on a busy first run, clean on rerun).
+- 2026-11-18 18:55-19:00 (~25 min incl. 5 min iPhone deploy): prof-lokinfer-v2 D8 + D9 first items. Independent
+  review: 14 findings, fixed (engine cwd, SIGPIPE, SystemExit texts, multi-device skip rule, argparse details, ...).
+  D9: probe_read_gpu / probe_rows_gpu kernels + `peaks` / `access-pattern`: Mac 363.6 GB/s (metal-perf 366.7),
+  rowwise 76 % of tiled; LokiHost redeployed (82/82); iPhone 111.7 GB/s (first measured ceiling, = the curated 112),
+  rowwise 73 % of tiled. Stream-mode timestamps of independent kernels were garbage (900,000 GB/s): probes run
+  serialized. tests/tools 92 passed, cargo 58.
+- 2026-11-18 19:00: idle-gap on the iPhone (LokiHost back): Kokoro 64.7 ms steady -> 92.5 ms after 50 ms idle, ~105 ms after >= 0.5 s (on-device times). D10 item opened.
+- 2026-11-18 19:05-19:35 (30 min, Mac + iPhone, 1 deploy 82/82): D10 idle-gap cause. idle-gap --profile / --prewarm / --keepalive / --set. Mac: GPU clock + launch latency; one throwaway call fixes it (+35 -> +1.5 ms). iPhone: CPU kernels 3-6x slower after 50 ms idle (CPU clock) + GPU clock; new runtime option gpu.wait_spin_ms; spin 500 + throwaway call -> +1 ms after 5 s (from +42). QoS and tiny keep-alive dispatches do nothing.
+- 2026-11-18 19:40-19:55: D9 --power (powermetrics sampler + per-variant windows from the engine / tuner; plist crate). GPT-2 overhead A/B tensor vs steel: 1247 vs 1179 MHz, so A/B results now come with their clocks. cargo 59 tests.
+- 2026-11-18 19:55-20:15: D9 `lines`: metal-tt's native binary keeps DWARF (resolves the metal-perf study's open question); gimli line table + applegpu disassembly -> instructions / loads / waits / spills per source line; iPhone A20 Pro (applegpu_g19p, ios platform) in code bytes (applegpu can't decode it). 4-bit GEMV: 56 % of instructions in the nibble unpack + dot. Corrected the phone's chip in the docs: A20 Pro, not A19 Pro.
+- 2026-11-18 20:15-20:25: D9 gpudebug replay tried: capture works (GPT-2, 1 call, 790 MB in 1.4 s) but gpudebug profiling needs M3 / A17 Pro+ (this Mac is M2 Max); the iPhone needs the Xcode app running for remote capture -> D11, blocked. D9 closed.
+- 2026-11-18 20:00-20:45 (45 min, iPhone, 5 deploys): 4-bit iPhone prefill 512. Profile: tensor GEMMs compute-bound at ~4 TF/s. q4s shared tile +33 % (reverted), fused SwiGLU +90 % (no); gate-up paired SwiGLU kernel -6.4 % (kept), 64x64 plain tiles -2 % (kept). Recorded 512 = 344.9 vs MLX Swift 348.8-349.6: all 8 iPhone cases ahead. Phone unreachable at 20:45 during a 2048 re-record; retry loop running.
+- 2026-11-18 20:45-20:55: the phone came back; prefill 2048 re-recorded cool (1357.9; the warm 1418.4 had left the dashboard at 7 / 8 while I reported 8 / 8: my error, the user caught it); v32 GEMVs on the phone: no gain (4x4 kept); C6 / C11 / C12 / C14 / C15 / C16 closed, todo.json recounted.
+- 2026-11-18 21:00-21:05: open bug 'q8 opt zeros after the basic graph': not reproduced at 3B 8-bit nor 8B 4-bit (same buffer count, half the bytes) -> byte-dependent; a shader-validation run of the 8B case pushed swap to 16.8 / 17.4 GB and was killed after 9.5 min (big-model memory rule). Left low priority.
+- 2026-11-18 21:10-22:00: re-baseline: MLX Swift release 3.33.0 + an MLX-main build (PR #4682; regenerated JIT sources, mlx-c window_size line) recorded -> 6 / 8 on the iPhone. C18: 16-row tensor tiles for 2-16 rows: prefill 16 36.46 -> 23.35 (MLX main 22.60); now at the row-wise read ceiling.
+- 2026-11-18 22:05-22:25: staged 4-bit tensor kernels (MLX's loader structure) on the iPhone: 1.3x / 2.2x slower at prefill 16 / 512, kept off. C18 / C19 open (23.35 vs 22.60, 344.9 vs 337.8); next: research the threadgroup -> tensor-op fragment path.
+- 2026-11-18 22:30-23:00: (user: study MLX's open-source kernels) MLX runs its staged kernel at every M; our staged port's 2x loss was port defects (guarded scalar A loads, MMAs in empty simdgroups, lambdas over thread arrays). Fixed: prefill 512 -9 % (315.5 vs MLX main 337.8), 128 -11 %.
+- 2026-11-19 09:15-09:40: (phone back) phone op tests 979 passed; lk_f16t_gemv_q4_nax after MLX's qmv_nax: prefill 16 -12 % (20.81 vs MLX main 22.60); recorded all prefill: iPhone 8 / 8 vs MLX main. C18 / C19 closed. Mac MLX-main baseline running (C20).
+- 2026-11-19 09:30-10:20: Mac re-baseline with MLX main (built .venv-mlx-main): decode within 0.7 % at C=1024 / 4096 (Mac 6 / 8); MLX decodes at the top GPU clock, we at ~900 MHz; four clock hypotheses ruled out with --power; attention (54 % SOL) and the folded qkv GEMV are the kernel levers. Paused: Mac in active use.
+- 2026-11-19 10:30-10:50: op microbenches vs MLX main at the 8B decode shapes: every lokinfer kernel as fast or faster; powermetrics during the real benches: both at 1398 MHz -> the earlier 'clock gap' was the overhead tool's measurement mode (corrected in the diary / todo). 5 interleaved rounds at C=1024 / 4096 running.
+- 2026-11-19 10:30-10:55: 5 interleaved rounds vs MLX main: Mac decode C=1024 15.06 vs 15.63, C=4096 16.53 vs 16.81 -> recorded, Mac 8 / 8. C20 closed.
+- 2026-11-19 11:00-11:40: where prof-lokinfer-v2 misled (overhead-mode clocks on the logits decode graph read against MLX's benchmark clock): `power -- CMD`, a caveat on --power blocks, llama3_*_decode_tio targets, a profiling.md section. Rename (user): prof-lokinfer-v2 -> prof-lokinfer (Rust), prof-lokinfer -> prof-lokinfer-legacy (Python); wrappers, crate tools/prof-lokinfer-rs, build/prof-lokinfer, install script, 37 docs, tests.

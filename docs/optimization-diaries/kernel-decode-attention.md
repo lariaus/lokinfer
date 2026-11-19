@@ -90,3 +90,43 @@ K / V held as half in registers; keys per step UN = 4 (8 / 16 measured no gain).
   8B (G = 4): UN 8 25.13 / 27.02 / 33.74 vs UN 4 24.97 / 26.22 / 31.55. Attention tests pass with each UN.
 - Decision: UN = 4 stays (option kept). Once each K / V row is read once, more loads in flight only add registers.
   Retry llama.cpp's C = 32 structure (lane = key softmax, interleaved splits) only if attention shows headroom again.
+
+## 2026-11-18 · RoPE + KV write in the Llama decode attention prologue (attention_rope_kv_opt) · kept (Llama 4-bit)
+- Idea: Qwen's decode attention already folds QK-norm + RoPE + the KV write into its prologue
+  (lk_f16o_attn_decode_qkr); Llama ran rope_kv_opt as a separate dispatch per layer (32 per 8B decode token).
+- Change: lk_f16o_attn_decode_qkr<G, NORM = false> (no norm, angles from the f32 inv_freq table in buffer 8: the
+  rope_kv kernel's arithmetic), instantiated as lk_f16o_attn_decode_rkv_hd128_g{1..4}; op attention_rope_kv_opt
+  (T > 1 or head dim 64: rope_kv + attention as before). tests/kernels/test_attention_rope_kv_gpu.py: output and both
+  caches bit-identical to the two-op composition (27 cases: G 1-4, hd 64 / 128, T 1 / 5 / 17, full GQA on / off).
+- Result (Mac 8B 4-bit decode C=1024, prof-lokinfer p10, 2 alternating rounds): fused 13.821 / 13.908 vs separate
+  14.113 / 14.350 ms (-2.5 %); model tests pass.
+- Decision: kept for the 4-bit Llama graph (models/llama3/model.py); to apply to the f16 / 8-bit graphs after their
+  own measurement (bit-identical, so only speed is at stake).
+
+## 2026-11-18 · keys per split at long contexts (Mac, Llama 8B shapes) · kept (llama3 mac-gpu rule)
+- Method: decode attention microbench (scratch attn_mb.py: 8 layers' distinct caches per call, 32 q / 8 kv heads,
+  hd 128, G = 2, 6 interleaved rounds x 30 calls, p10). The earlier sweep (2026-11-09/10) was on Qwen's 2-head groups.
+- Result (p10 ms): C=1024 auto 0.347, 768 0.376, 1024 0.375; C=4096 auto 0.721, 768 0.623, 1024 0.670, 2048 0.717,
+  4096 0.914; C=16384 auto 2.007, 768 2.010, 1024 1.933, 2048 2.128, 4096 1.995. G = 4 (full GQA) at the same
+  shapes: 2.020 / 0.727 vs G = 2 1.935 / 0.691 (G = 2 stays on the Mac).
+- Decision: models/llama3/runtime_options.json mac-gpu f16.attn_keys_per_split = "keys<=2048:0; keys<=8192:768;
+  *:1024" (results unchanged: a dispatch-size choice). In-model check: the next interleaved rounds.
+
+## 2026-11-18 · one split at short contexts writes the output directly (no combine dispatch) · kept (Llama mac-gpu)
+- Idea (research agent: fewer dispatches / barriers per layer): with one key split, lko_attn_combine_head reduces to
+  out = half(o / L) (w = exp2(0) = 1); the fused decode kernel writes that itself (`direct`, attention_rope_kv_opt
+  only; posFree excluded) and the host skips the combine.
+- Tests: test_attention_rope_kv_gpu.py one-split variants bit-identical (50 passed); Qwen's attention_qkv tests pass.
+- Result (8B 4-bit decode C=128, rule keys<=256:256 vs auto's 2 splits, prof p10, 2 rounds): 13.288 / 13.446 vs
+  13.386 / 13.542 ms (-0.1 ms); the attention op 0.51-0.60 vs 0.78-0.90 ms (profiled).
+- Decision: mac-gpu f16.attn_keys_per_split = "keys<=256:256; keys<=2048:0; keys<=8192:768; *:1024".
+
+## 2026-11-18 · settings sweep at Llama shapes + a lane-per-key kernel · nothing kept
+- Sweep (attention microbench, 32 q / 8 kv heads, hd 128, p10 ms) at C=4096 (768 keys / split) / 16384 (1024): base
+  0.628 / 1.952; UN 8 0.911 / 2.569; nsg 4 (half the keys per split) 0.778 / 2.029; ne4 0.628 / 1.951; ne4 with half
+  splits 0.714 / 2.009; G = 4 0.626 / 1.946. G = 4 (rows read once) = G = 2 (rows read twice): not bandwidth-bound.
+- Lane-per-key kernel (lk_f16o_attn_decode_lk: one key per lane, whole-row dot products, one simd_max / simd_sum per
+  32 keys, P V via one simd_shuffle per key): C=1024 / 4096 / 16384 = 0.767 / 1.321 / 3.796 vs 0.345 / 0.635 / 1.939 ms
+  (2x slower: per-lane strided K rows and the serial shuffle loop). Removed.
+- Retry the "fewer reductions" idea only with keys spread over a few lanes per key AND coalesced loads (llama.cpp
+  fa_vec's NE / 8-lanes layout is what ne4 already is: no gain at these shapes).

@@ -63,6 +63,11 @@ Python implementation's ([docs/qwen-asr-e2e-test.md](docs/qwen-asr-e2e-test.md))
 - **Llama 3 8-bit** (MLX affine int8 checkpoints: Llama-3.1-8B-Instruct-8bit on the Mac GPU, Llama-3.2-3B-Instruct-8bit
   on the iPhone GPU): int8 GEMV / few-row MMA / dequantizing steel and tensor-op GEMMs, a certified 8-bit LM head;
   ahead of llama.cpp Q8_0 and MLX / MLX Swift on the dashboard cases: [docs/models/llama3-8bit.md](docs/models/llama3-8bit.md).
+- **Llama 3 4-bit** (MLX affine 4-bit checkpoints: Llama-3.1-8B-Instruct-4bit on the Mac GPU, Llama-3.2-3B-Instruct-4bit
+  on the iPhone GPU): the 8-bit kernels with a 4-bit unpack, 16-byte-per-lane GEMVs, RoPE + KV write folded into the
+  decode attention, a gate-up paired SwiGLU tensor kernel on the iPhone; ahead of the fastest baseline (llama.cpp
+  Q4_0 / MLX / MLX Swift / Core AI) on every case on both devices (Mac 8B 8 / 8, iPhone 3B 8 / 8):
+  [docs/models/llama3-4bit.md](docs/models/llama3-4bit.md).
 
 ## Requirements
 

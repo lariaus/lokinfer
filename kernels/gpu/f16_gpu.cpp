@@ -260,6 +260,22 @@ void runDequantQ8(ExecCtx& ctx, const KernelArgs& a) {
   gc.dispatch(psoOf(a), uint64_t(k), uint64_t(n), 1, 256, 1, 1);
 }
 
+// dequant_q4: ptrs q, scales, biases, out. ints q(N, K / 2), scales(N, G), biases(N, G), out(N, K).
+void runDequantQ4(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t n = a.ints[0], k = 2 * a.ints[1], g = a.ints[3];
+  if (g * 64 != k) {
+    ctx.error = "dequant_q4_f16_gpu: q must be u8[N, K / 2] with K = 64 * groups";
+    return;
+  }
+  if (n == 0 || k == 0) return;
+  GpuContext& gc = *ctx.gpu;
+  const uint32_t p[3] = {u32(n), u32(k), a.ints[8] != 0 ? 1u : 0u};
+  gc.beginDispatch();
+  for (uint32_t i = 0; i < 4; ++i) bindArg(gc, i, a, i);
+  gc.bindParams(4, p, sizeof p);
+  gc.dispatch(psoOf(a), uint64_t(k), uint64_t(n), 1, 256, 1, 1);
+}
+
 // ---- gathers ----------------------------------------------------------------------------------------------------
 
 // ptrs: ids, table, out. ints: ids(T), table(V, D), out(T, D)
@@ -308,6 +324,33 @@ void runArgmax(ExecCtx& ctx, const KernelArgs& a) {
   for (uint32_t i = 0; i < 2; ++i) bindArg(g, i, a, i);
   g.bindParams(2, &p, sizeof p);
   g.dispatch(psoOf(a), 1024, 1, 1, 1024, 1, 1);
+}
+
+// ---- measurement probes (prof-lokinfer peaks / access-pattern) ----
+
+// ptrs: x, sink. ints: x(N), sink(1), threads
+void runProbeRead(ExecCtx& ctx, const KernelArgs& a) {
+  GpuContext& g = *ctx.gpu;
+  struct {
+    uint32_t count;
+  } p{u32(a.ints[0] / 4)};
+  const uint32_t threads = u32(a.ints[2]);
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 2; ++i) bindArg(g, i, a, i);
+  g.bindParams(2, &p, sizeof p);
+  g.dispatch(psoOf(a), threads, 1, 1, 1024, 1, 1);
+}
+
+// ptrs: x, sink. ints: x(rows, cols), sink(1), step, tiled
+void runProbeRows(ExecCtx& ctx, const KernelArgs& a) {
+  GpuContext& g = *ctx.gpu;
+  struct {
+    uint32_t rows, rowBytes, step, tiled;
+  } p{u32(a.ints[0]), u32(a.ints[1] * 4), u32(a.ints[3]), u32(a.ints[4])};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 2; ++i) bindArg(g, i, a, i);
+  g.bindParams(2, &p, sizeof p);
+  g.dispatchThreadgroups(psoOf(a), p.rows / 32, 1, 1, 32, 1, 1);
 }
 
 // ptrs: x, ids, audio, out. ints: x(T, D), ids(T), audio(A, D), out(T, D), pad_id
@@ -1326,11 +1369,13 @@ void runRmsGemmNk(ExecCtx& ctx, const KernelArgs& a) {
 // GEMV, f16.q8_gemv "<SG>x<R>", default 8x1); M > 1: the weight dequantized into the op's f16 scratch [N, K]
 // (lk_f16_dequant_q8) + the steel [N, K] GEMM with the f16 ops' epilogues (residual / SwiGLU).
 struct Q8Psos {
+  int bits = 8;  // 8 (*_q8_opt) or 4 (*_q4_opt: q packed u8[N, K / 2])
   OptGemmPsos gemm;
   MTL::ComputePipelineState* gemv[2] = {};  // [swiglu]
   MTL::ComputePipelineState* dequant = nullptr;
   MTL::ComputePipelineState* rms = nullptr;
   uint32_t sg = 8, r = 1;
+  uint32_t swSg = 0, swR = 0;  // the SwiGLU GEMV's shape when it differs (4-bit: f16.q4_gemv_swiglu); 0 = sg / r
   // M > 1 (B11): lk_q8_gemm (steel + a B loader dequantizing int8 tiles) [small, big tile][swiglu] up to directMax rows;
   // above, dequant_q8 into the f16 scratch + the f16 steel GEMM
   MTL::ComputePipelineState* direct[2][2] = {};
@@ -1352,6 +1397,24 @@ struct Q8Psos {
   int tensorMax = 1024;
   // the shared-B-tile variant (lk_f16t_gemm[_swiglu]_q8s_nax, 128 x 128, 512 threads) from this many rows
   MTL::ComputePipelineState* tq8s[2] = {};
+  MTL::ComputePipelineState* tq8sf32 = nullptr;
+  MTL::ComputePipelineState* tq8gu = nullptr;  // gate-up paired SwiGLU tensor kernel (f16.q8_swiglu_gu)
+  int guMax = 0;
+  bool tile64 = false;  // f16.q4_tensor_tile = 64x64: the plain tensor GEMMs on 64 x 64 tiles even when N % 128 == 0
+  // f16.q4_tensor_small_rows: 2 .. this many rows on 16-row tensor tiles (before the few-row kernel; 0 = off)
+  int smallMax = 0;
+  MTL::ComputePipelineState* tq8small = nullptr;    // lk_f16t_gemm_q4_nax_16x64[_hd]
+  MTL::ComputePipelineState* tq8gusmall = nullptr;  // lk_f16t_gemm_gu_q4_nax_16[_hd]
+  int smallBn = 64;  // f16.q4_tensor_small_bn: 64 or 32 (twice the threadgroups: 16x32 plain, 32 columns per gu tile)
+  // f16.q4_staged_max_rows: 2 .. this many rows on the staged 4-bit tensor kernels (lk_f16t_gemm[_gu]_q4st_nax_m16 /
+  // _m64: contiguous 16-byte weight fetches into a double-buffered threadgroup tile); 0 = off
+  int stagedMax = 0;
+  int stagedMin = 2;    // f16.q4_staged_min_rows
+  int stagedM16Max = 16;  // f16.q4_staged_m16_max_rows: up to this many rows the 2-simdgroup m16 kernel, else m64
+  MTL::ComputePipelineState* tq4st[2][2] = {};  // [m16, m64][plain, gu]
+  // f16.q4_gemv_nax_rows: 2 .. this many rows (<= 16) on lk_f16t_gemv[_gu]_q4_nax (MLX qmv_nax-style); 0 = off
+  int gemvNaxMax = 0;
+  MTL::ComputePipelineState* tq4gv[2] = {};  // [plain, gu]  // the shared-B-tile kernel with float output (split SwiGLU)
   int sharedMin = 1 << 30;
   // f16.q8_rms_gemv_fused = 1: M = 1 rmsnorm folded into the GEMV (lk_q8_rmsi_gemv_ks, the f16.q8_gemv shape)
   MTL::ComputePipelineState* rmsi[2] = {};  // [swiglu]
@@ -1360,62 +1423,121 @@ struct Q8Psos {
   MTL::Buffer* skBuf = nullptr;
 };
 
-Status prepareQ8(PrepareCtx& pc, const Op&, void** state) {
+// bits 8 (*_q8_opt) or 4 (*_q4_opt, the 4-bit port: the same kernels with a 4-bit unpack, lk_q4_* / *_q4_nax names).
+// The f16.q8_* settings apply to both widths.
+Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
   auto* s = new Q8Psos();
+  s->bits = bits;
+  const std::string P = bits == 4 ? "lk_q4_" : "lk_q8_";
   Status st = loadGemmPsos(pc, s->gemm);
-  if (std::string v = kernelSetting(pc, "f16.q8_gemv"); st.isOk() && !v.empty() &&
-                                                           std::sscanf(v.c_str(), "%ux%u", &s->sg, &s->r) != 2)
-    st = Status::error("f16.q8_gemv: expected SGxR, got " + v);
+  // 4-bit: its own GEMV shape (f16.q4_gemv, default 4x4: 8 B per lane per row, so rows keep the bytes in flight;
+  // 2026-11-18 C11, 8B decode C=1024 profile: 4x4 286-297 GB/s vs 8x1 161-171, 4x2 187-205, 2x4 252-270)
+  if (bits == 4) s->sg = 4, s->r = 4;
+  const char* gemvKey = bits == 4 ? "f16.q4_gemv" : "f16.q8_gemv";
+  std::string gemvSuffix;  // 4-bit "<SG>x<R>v32": 32 values per lane per step (lk_q4_gemv_ks_*v32)
+  if (std::string v = kernelSetting(pc, gemvKey); st.isOk() && !v.empty()) {
+    if (std::sscanf(v.c_str(), "%ux%u", &s->sg, &s->r) != 2) st = Status::error(std::string(gemvKey) + ": expected SGxR, got " + v);
+    if (bits == 4 && v.find("v32") != std::string::npos) gemvSuffix = "v32";
+  }
+  // 4-bit: the SwiGLU GEMV's own shape (f16.q4_gemv_swiglu, default 4x4: C11, its 2N-row variant spills with v32)
+  std::string swSuffix = gemvSuffix;
+  if (bits == 4) {
+    s->swSg = 4, s->swR = 4, swSuffix = "";
+    if (std::string v = kernelSetting(pc, "f16.q4_gemv_swiglu"); st.isOk() && !v.empty()) {
+      if (std::sscanf(v.c_str(), "%ux%u", &s->swSg, &s->swR) != 2) st = Status::error("f16.q4_gemv_swiglu: expected SGxR, got " + v);
+      swSuffix = v.find("v32") != std::string::npos ? "v32" : "";
+    }
+  }
   for (int sw = 0; sw < 2 && st.isOk(); ++sw) {
-    const std::string fn = "lk_q8_gemv_ks_" + std::to_string(s->sg) + "x" + std::to_string(s->r) + (sw ? "_swiglu" : "");
+    const uint32_t gsg = sw && s->swSg ? s->swSg : s->sg, gr = sw && s->swR ? s->swR : s->r;
+    const std::string fn = P + "gemv_ks_" + std::to_string(gsg) + "x" + std::to_string(gr) + (sw ? swSuffix : gemvSuffix) +
+                           (sw ? "_swiglu" : "");
     if (!(s->gemv[sw] = pc.gpu->pipeline(fn))) st = Status::error("missing " + fn + " (f16.q8_gemv: 8x1, 4x1, 4x2, 8x2, 2x4, 4x4)");
   }
-  if (st.isOk() && !(s->dequant = pc.gpu->pipeline("lk_f16_dequant_q8"))) st = Status::error("missing lk_f16_dequant_q8");
+  if (st.isOk() && !(s->dequant = pc.gpu->pipeline(bits == 4 ? "lk_f16_dequant_q4" : "lk_f16_dequant_q8")))
+    st = Status::error("missing lk_f16_dequant_q" + std::to_string(bits));
   if (st.isOk()) {
     if (std::string v = kernelSetting(pc, "f16.q8_direct_max_rows"); !v.empty()) s->directMax = std::atoi(v.c_str());
     if (std::string v = kernelSetting(pc, "f16.q8_big_min_rows"); !v.empty()) s->bigMin = std::atoi(v.c_str());
     s->smallBm = kernelSetting(pc, "f16.q8_tile_small", "32x32") == "64x32" ? 64 : 32;
     s->bk = kernelSetting(pc, "f16.q8_bk", "32") == "64" ? 64 : 32;
     if (std::string v = kernelSetting(pc, "f16.q8_few_max_rows"); !v.empty()) s->frMax = std::min(16, std::atoi(v.c_str()));
+    // exact half dequant ((v | 0x6400) - 1024 + a half fma; bit-identical weights): 8-bit f16.q8_half_dequant (steel
+    // loader only, default off: +0.7 %); 4-bit f16.q4_half_dequant (few-row, steel and tensor loaders, default on:
+    // C11 microbench at 16 rows SwiGLU -16 %, iPhone tensor prefill -2 %, Mac steel at 128 rows neutral)
+    const bool hd = bits == 4 ? kernelSetting(pc, "f16.q4_half_dequant", "1") == "1"
+                              : kernelSetting(pc, "f16.q8_half_dequant", "0") == "1";
+    const std::string frHd = bits == 4 && hd ? "_hd" : "";
     for (int a = 0; a < 3 && st.isOk(); ++a)
       for (int b = 0; b < 2 && st.isOk(); ++b)
         for (int sw = 0; sw < 2 && st.isOk(); ++sw) {
-          const std::string fn = "lk_q8_gemm_fr_" + std::to_string(1 << a) + "x" + std::to_string(b + 1) + (sw ? "_swiglu" : "");
+          const std::string fn = P + "gemm_fr_" + std::to_string(1 << a) + "x" + std::to_string(b + 1) + (sw ? "_swiglu" : "") + frHd;
           if (!(s->fr[a][b][sw] = pc.gpu->pipeline(fn))) st = Status::error("missing " + fn);
         }
     const std::string bk = std::to_string(s->bk);
-    const bool hd = kernelSetting(pc, "f16.q8_half_dequant", "0") == "1";
     s->skTarget = std::atoi(kernelSetting(pc, "f16.q8_splitk", "0").c_str());
     s->tensorMax = std::atoi(kernelSetting(pc, "f16.q8_tensor_max_rows", "1024").c_str());
     if (s->tensorMax > 16 && pc.gpu->device()->supportsFamily(MTL::GPUFamilyApple10)) {
-      const char* names[2][2] = {{"lk_f16t_gemm_q8_nax_64x128", "lk_f16t_gemm_swiglu_q8_nax_64x128"},
-                                 {"lk_f16t_gemm_q8_nax_64x64", "lk_f16t_gemm_swiglu_q8_nax_64x64"}};
+      const std::string qn = bits == 4 ? "q4" : "q8";
+      const std::string th = bits == 4 && hd ? "_hd" : "";  // 4-bit: f16.q8_half_dequant applies to the tensor loader too
       for (int t = 0; t < 2; ++t)
-        for (int sw = 0; sw < 2; ++sw) s->tq8[t][sw] = pc.gpu->pipeline(names[t][sw]);
-      s->tq8f32[0] = pc.gpu->pipeline("lk_f16t_gemm_q8_nax_64x128_f32");
-      s->tq8f32[1] = pc.gpu->pipeline("lk_f16t_gemm_q8_nax_64x64_f32");
-      s->tq8s[0] = pc.gpu->pipeline("lk_f16t_gemm_q8s_nax");
-      s->tq8s[1] = pc.gpu->pipeline("lk_f16t_gemm_swiglu_q8s_nax");
+        for (int sw = 0; sw < 2; ++sw)
+          s->tq8[t][sw] = pc.gpu->pipeline("lk_f16t_gemm" + std::string(sw ? "_swiglu_" : "_") + qn + "_nax_" +
+                                           (t == 0 ? "64x128" : "64x64") + th);
+      s->tq8f32[0] = pc.gpu->pipeline("lk_f16t_gemm_" + qn + "_nax_64x128_f32" + th);
+      s->tq8f32[1] = pc.gpu->pipeline("lk_f16t_gemm_" + qn + "_nax_64x64_f32" + th);
+      // the shared-B-tile variant (one dequant per 128 rows; off by default: f16.q8_tensor_shared_min_rows)
+      s->tq8s[0] = pc.gpu->pipeline("lk_f16t_gemm_" + qn + "s_nax" + th);
+      s->tq8s[1] = pc.gpu->pipeline("lk_f16t_gemm_swiglu_" + qn + "s_nax" + th);
+      s->tq8sf32 = pc.gpu->pipeline("lk_f16t_gemm_" + qn + "s_nax_f32" + th);
+      s->guMax = std::atoi(kernelSetting(pc, bits == 4 ? "f16.q4_swiglu_gu" : "f16.q8_swiglu_gu", "0").c_str());
+      s->tile64 = kernelSetting(pc, bits == 4 ? "f16.q4_tensor_tile" : "f16.q8_tensor_tile", "64x128") == "64x64";
+      if (bits == 4) {
+        s->stagedMax = std::atoi(kernelSetting(pc, "f16.q4_staged_max_rows", "0").c_str());
+        s->gemvNaxMax = std::min(16, std::atoi(kernelSetting(pc, "f16.q4_gemv_nax_rows", "0").c_str()));
+        if (s->gemvNaxMax > 1) {
+          s->tq4gv[0] = pc.gpu->pipeline("lk_f16t_gemv_q4_nax" + th);
+          s->tq4gv[1] = pc.gpu->pipeline("lk_f16t_gemv_gu_q4_nax" + th);
+        }
+        s->stagedMin = std::max(2, std::atoi(kernelSetting(pc, "f16.q4_staged_min_rows", "2").c_str()));
+        s->stagedM16Max = std::atoi(kernelSetting(pc, "f16.q4_staged_m16_max_rows", "16").c_str());
+        if (s->stagedMax > 1)
+          for (int a = 0; a < 2; ++a)
+            for (int gu = 0; gu < 2; ++gu)
+              s->tq4st[a][gu] = pc.gpu->pipeline(std::string("lk_f16t_gemm") + (gu ? "_gu" : "") + "_q4st_nax_" +
+                                                (a == 0 ? "m16" : "m64") + th);
+        s->smallMax = std::atoi(kernelSetting(pc, "f16.q4_tensor_small_rows", "0").c_str());
+        if (s->smallMax > 1) {
+          s->smallBn = kernelSetting(pc, "f16.q4_tensor_small_bn", "64") == "32" ? 32 : 64;
+          s->tq8small = pc.gpu->pipeline(std::string("lk_f16t_gemm_q4_nax_16x") + (s->smallBn == 32 ? "32" : "64") + th);
+          s->tq8gusmall = pc.gpu->pipeline(std::string("lk_f16t_gemm_gu_q4_nax_16") + (s->smallBn == 32 ? "n32" : "") + th);
+        }
+      }
+      if (s->guMax > 0) s->tq8gu = pc.gpu->pipeline("lk_f16t_gemm_gu_" + qn + "_nax" + th);
       s->sharedMin = std::atoi(kernelSetting(pc, "f16.q8_tensor_shared_min_rows", "1073741824").c_str());
     }
     // 1 = both rms ops, 2 = only rmsnorm_gemm_q8 (qkv; the SwiGLU op's 2N-row GEMV pays the fold in every threadgroup)
-    if (const std::string rf = kernelSetting(pc, "f16.q8_rms_gemv_fused", "0"); rf == "1" || rf == "2")
+    // 4-bit: its own key (f16.q4_rms_gemv_fused; C14 microbench: qkv-only fold -5 % on the qkv op, SwiGLU +1 %)
+    if (const std::string rf = kernelSetting(pc, bits == 4 ? "f16.q4_rms_gemv_fused" : "f16.q8_rms_gemv_fused", "0");
+        rf == "1" || rf == "2")
       for (int sw = 0; sw < (rf == "2" ? 1 : 2) && st.isOk(); ++sw) {
-        const std::string fn = "lk_q8_rmsi_gemv_ks_" + std::to_string(s->sg) + "x" + std::to_string(s->r) + (sw ? "_swiglu" : "");
+        const uint32_t gsg = sw && s->swSg ? s->swSg : s->sg, gr = sw && s->swR ? s->swR : s->r;
+        const std::string fn = P + "rmsi_gemv_ks_" + std::to_string(gsg) + "x" + std::to_string(gr) +
+                               (sw ? swSuffix : gemvSuffix) + (sw ? "_swiglu" : "");
         if (!(s->rmsi[sw] = pc.gpu->pipeline(fn))) st = Status::error("missing " + fn);
       }
     // 2026-11-17 B11: -2.0 % at prefill 128 (tune, interleaved) -> on in the direct range by default
     s->swSplitMax = std::atoi(kernelSetting(pc, "f16.q8_swiglu_split", "1024").c_str());
     if (s->swSplitMax > 0) {
-      s->f32[0] = pc.gpu->pipeline("lk_q8_gemm_32x32x32_2x2_f32");
-      s->f32[1] = pc.gpu->pipeline("lk_q8_gemm_64x64x32_2x2_f32");
+      s->f32[0] = pc.gpu->pipeline(P + "gemm_32x32x32_2x2_f32");
+      s->f32[1] = pc.gpu->pipeline(P + "gemm_64x64x32_2x2_f32");
       s->swRows = pc.gpu->pipeline("lk_f16o_swiglu_rows");
       if (!s->skBuf) s->skBuf = sharedSkBuffer(pc);
       if (!s->f32[0] || !s->f32[1] || !s->swRows || !s->skBuf) st = Status::error("f16.q8_swiglu_split: missing pipelines / buffer");
     }
     if (s->skTarget > 0) {
-      s->sk[0] = pc.gpu->pipeline("lk_q8_gemm_sk_32x32x32_2x2");
-      s->sk[1] = pc.gpu->pipeline("lk_q8_gemm_sk_64x64x32_2x2");
+      s->sk[0] = pc.gpu->pipeline(P + "gemm_sk_32x32x32_2x2");
+      s->sk[1] = pc.gpu->pipeline(P + "gemm_sk_64x64x32_2x2");
       s->skReduce = pc.gpu->pipeline("lk_f16o_sk_reduce");
       s->skBuf = sharedSkBuffer(pc);
       if (!s->sk[0] || !s->sk[1] || !s->skReduce || !s->skBuf) st = Status::error("f16.q8_splitk: missing pipelines / buffer");
@@ -1430,7 +1552,7 @@ Status prepareQ8(PrepareCtx& pc, const Op&, void** state) {
       for (int sw = 0; sw < 2 && st.isOk(); ++sw) {
         const std::string big = std::to_string(s->bigBm) + "x" + std::to_string(s->bigBn) + "x" + bk +
                                 (s->bigBm == 128 ? (s->bigBn == 64 ? "_4x2" : "_4x1") : "_2x2");
-        const std::string fn = std::string("lk_q8_gemm_") +
+        const std::string fn = P + "gemm_" +
                                (t == 0 ? (s->smallBm == 64 ? "64x32x" : "32x32x") + bk + "_2x2" : big) +
                                (sw ? "_swiglu" : "") + (hd ? "_hd" : "");
         if (!(s->direct[t][sw] = pc.gpu->pipeline(fn))) st = Status::error("missing " + fn);
@@ -1444,6 +1566,8 @@ Status prepareQ8(PrepareCtx& pc, const Op&, void** state) {
   *state = s;
   return Status::ok();
 }
+Status prepareQ8(PrepareCtx& pc, const Op&, void** state) { return prepareQBits(pc, state, 8); }
+Status prepareQ4(PrepareCtx& pc, const Op&, void** state) { return prepareQBits(pc, state, 4); }
 void destroyQ8(void* s) { delete static_cast<Q8Psos*>(s); }
 
 void encodeGemvQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, const BufRef& q, const BufRef& sc,
@@ -1458,7 +1582,8 @@ void encodeGemvQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, 
   const BufRef& rr = res ? *res : out;
   g.bind(5, static_cast<MTL::Buffer*>(rr.mtlBuffer), rr.offset);
   g.bindParams(6, p, sizeof p);
-  g.dispatchThreadgroups(s.gemv[swiglu ? 1 : 0], (n + s.r - 1) / s.r, 1, 1, s.sg * 32, 1, 1);
+  const uint32_t sg = swiglu && s.swSg ? s.swSg : s.sg, r = swiglu && s.swR ? s.swR : s.r;
+  g.dispatchThreadgroups(s.gemv[swiglu ? 1 : 0], (n + r - 1) / r, 1, 1, sg * 32, 1, 1);
 }
 
 void encodeDequantQ8(GpuContext& g, const Q8Psos& s, const BufRef& q, const BufRef& sc, const BufRef& bi,
@@ -1526,11 +1651,73 @@ void encodeGemmQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, 
   g.addWork((swiglu ? 4.0 : 2.0) * m * n * k);
 }
 
+// Apple10+ few-row 4-bit tensor "GEMV" (f16.q4_gemv_nax_rows). False = not applicable.
+bool encodeGemvNaxQ4(GpuContext& g, const Q8Psos& s, bool gu, const BufRef& x, const BufRef& q, const BufRef& sc,
+                     const BufRef& bi, const BufRef& out, const BufRef* res, int m, int n, int k) {
+  if (m < 2 || m > s.gemvNaxMax || k % 128 != 0 || n % (gu ? 16 : 32) != 0 || !s.tq4gv[gu ? 1 : 0]) return false;
+  const int tilesN = n / (gu ? 16 : 32);
+  OptGemmParams p{m, n, k, k, k, n, n, tilesN, 1, 0, 0, 0u, 0u, res ? 1u : 0u, 0u, 0.f};
+  g.beginDispatch();
+  g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
+  g.bind(1, static_cast<MTL::Buffer*>(q.mtlBuffer), q.offset);
+  g.bind(2, static_cast<MTL::Buffer*>(sc.mtlBuffer), sc.offset);
+  g.bind(3, static_cast<MTL::Buffer*>(bi.mtlBuffer), bi.offset);
+  g.bind(4, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset);
+  const BufRef& rr = res ? *res : out;
+  g.bind(5, static_cast<MTL::Buffer*>(rr.mtlBuffer), rr.offset);
+  g.bindParams(6, &p, sizeof p);
+  g.dispatchThreadgroups(s.tq4gv[gu ? 1 : 0], u32(tilesN), 1, 1, 256, 1, 1);
+  g.addWork((gu ? 4.0 : 2.0) * m * n * k);
+  return true;
+}
+
+// Apple10+ staged 4-bit tensor GEMM (f16.q4_staged_max_rows). False = not applicable.
+bool encodeStagedQ4(GpuContext& g, const Q8Psos& s, bool gu, const BufRef& x, const BufRef& q, const BufRef& sc,
+                    const BufRef& bi, const BufRef& out, const BufRef* res, int m, int n, int k) {
+  if (m < s.stagedMin || m > s.stagedMax || k % 64 != 0 || n % (gu ? 32 : 64) != 0) return false;
+  const int a = m <= s.stagedM16Max ? 0 : 1;
+  MTL::ComputePipelineState* pso = s.tq4st[a][gu ? 1 : 0];
+  if (!pso) return false;
+  const int bm = a == 0 ? 16 : 64, tilesM = (m + bm - 1) / bm, tilesN = n / (gu ? 32 : 64);
+  const int swz = a == 0 || tilesM <= 3 ? 0 : 1;
+  OptGemmParams p{m, n, k, k, k, n, n, tilesN, tilesM, swz, 0, 0u, 0u, res ? 1u : 0u, 0u, 0.f};
+  g.beginDispatch();
+  g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
+  g.bind(1, static_cast<MTL::Buffer*>(q.mtlBuffer), q.offset);
+  g.bind(2, static_cast<MTL::Buffer*>(sc.mtlBuffer), sc.offset);
+  g.bind(3, static_cast<MTL::Buffer*>(bi.mtlBuffer), bi.offset);
+  g.bind(4, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset);
+  const BufRef& rr = res ? *res : out;
+  g.bind(5, static_cast<MTL::Buffer*>(rr.mtlBuffer), rr.offset);
+  g.bindParams(6, &p, sizeof p);
+  g.dispatchThreadgroups(pso, u32(tilesN) << swz, u32((tilesM + (1 << swz) - 1) >> swz), 1, a == 0 ? 64 : 128, 1, 1);
+  g.addWork((gu ? 4.0 : 2.0) * m * n * k);
+  return true;
+}
+
 // Apple10+ tensor-op q8 GEMM for frMax < M <= tensorMax (64 x 128 tiles when N % 128 == 0, else 64 x 64). False = not
 // applicable.
 bool encodeTensorQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, const BufRef& q, const BufRef& sc,
                     const BufRef& bi, const BufRef& out, const BufRef* res, int m, int n, int k) {
+  if (!swiglu && encodeGemvNaxQ4(g, s, false, x, q, sc, bi, out, res, m, n, k)) return true;
+  if (!swiglu && encodeStagedQ4(g, s, false, x, q, sc, bi, out, res, m, n, k)) return true;
   if (!s.tq8[0][0] || m > s.tensorMax || k % 32 != 0) return false;
+  if (m <= s.smallMax && s.tq8small && !swiglu && n % s.smallBn == 0) {  // 16-row tiles (f16.q4_tensor_small_rows)
+    const int tilesM = (m + 15) / 16, tilesN = n / s.smallBn;
+    OptGemmParams p{m, n, k, k, k, n, n, tilesN, tilesM, 0, 0, 0u, 0u, res ? 1u : 0u, 0u, 0.f};
+    g.beginDispatch();
+    g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
+    g.bind(1, static_cast<MTL::Buffer*>(q.mtlBuffer), q.offset);
+    g.bind(2, static_cast<MTL::Buffer*>(sc.mtlBuffer), sc.offset);
+    g.bind(3, static_cast<MTL::Buffer*>(bi.mtlBuffer), bi.offset);
+    g.bind(4, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset);
+    const BufRef& rr = res ? *res : out;
+    g.bind(5, static_cast<MTL::Buffer*>(rr.mtlBuffer), rr.offset);
+    g.bindParams(6, &p, sizeof p);
+    g.dispatchThreadgroups(s.tq8small, u32(tilesN), u32(tilesM), 1, s.smallBn == 32 ? 32 : 64, 1, 1);
+    g.addWork(2.0 * m * n * k);
+    return true;
+  }
   if (m >= s.sharedMin && n % 128 == 0 && s.tq8s[swiglu ? 1 : 0]) {
     const int tilesM = (m + 127) / 128, tilesN = n / 128, swz = tilesM <= 3 ? 0 : 1;
     OptGemmParams p{m, n, k, k, k, n, n, tilesN, tilesM, swz, 0, 0u, 0u, res ? 1u : 0u, 0u, 0.f};
@@ -1547,7 +1734,7 @@ bool encodeTensorQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x
     g.addWork((swiglu ? 4.0 : 2.0) * m * n * k);
     return true;
   }
-  const int t = n % 128 == 0 ? 0 : 1, bn = t == 0 ? 128 : 64;
+  const int t = n % 128 == 0 && !s.tile64 ? 0 : 1, bn = t == 0 ? 128 : 64;
   if (n % bn != 0 || !s.tq8[t][swiglu ? 1 : 0]) return false;
   const int tilesM = (m + 63) / 64, tilesN = n / bn, swz = tilesM <= 3 ? 0 : 1;
   OptGemmParams p{m, n, k, k, k, n, n, tilesN, tilesM, swz, 0, 0u, 0u, res ? 1u : 0u, 0u, 0.f};
@@ -1570,6 +1757,9 @@ bool encodeTensorQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x
 bool encodeFewRowsQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, const BufRef& q, const BufRef& sc,
                      const BufRef& bi, const BufRef& out, const BufRef* res, int64_t m, int64_t n, int64_t k) {
   if (m < 2 || m > s.frMax || k % 64 || x.offset % 16 || q.offset % 16) return false;
+  if (m >= s.stagedMin && m <= s.stagedMax && s.tq4st[0][swiglu ? 1 : 0] && n % (swiglu ? 32 : 64) == 0) return false;
+  if (m <= s.gemvNaxMax && s.tq4gv[swiglu ? 1 : 0] && k % 128 == 0 && n % (swiglu ? 16 : 32) == 0) return false;
+  if (m <= s.smallMax && s.tq8small && k % 32 == 0 && n % s.smallBn == 0 && (!swiglu || s.tq8gusmall)) return false;  // tensor
   const uint32_t rt = m > 8 ? 2 : 1, sw = swiglu ? 2 : 1;
   uint32_t nsg = n <= 6144 ? 16 : 8;
   while (nsg > 1 && nsg > uint32_t(k / 64)) nsg /= 2;
@@ -1643,6 +1833,44 @@ void runEmbeddingQ8(ExecCtx& ctx, const KernelArgs& a) {
   g.dispatch(psoOf(a), uint64_t(d), uint64_t(t), 1, 256, 1, 1);
 }
 
+// embedding_q4_opt: as runEmbeddingQ8 with q packed u8[V, D / 2] (ints q(V, D / 2)).
+void runEmbeddingQ4(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0], v = a.ints[1], d = 2 * a.ints[2];
+  if (t == 0) return;
+  if (d % 64 != 0) {
+    ctx.error = "embedding_q4_opt: D must be a multiple of 64";
+    return;
+  }
+  GpuContext& g = *ctx.gpu;
+  const uint32_t p[3] = {u32(t), u32(d), u32(v)};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
+  g.bindParams(5, p, sizeof p);
+  g.dispatch(psoOf(a), uint64_t(d), uint64_t(t), 1, 256, 1, 1);
+}
+
+// lm_head_last_q4_opt: runLmHeadQ8 on the 4x4 4-bit GEMV (4 rows per 128-thread threadgroup; C11: the 8x1 head
+// read 231 GB/s on the 8B).
+void runLmHeadQ4(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0], d = a.ints[1], v = a.ints[2];
+  if (t == 0 || v == 0) return;
+  const BufRef& x = a.bufs[0];
+  const uint64_t off = x.offset + uint64_t(t - 1) * uint64_t(d) * 2;
+  if (d % 64 != 0 || off % 8 != 0) {
+    ctx.error = "lm_head_last_q4_opt: D must be a multiple of 64 and x 8-byte aligned";
+    return;
+  }
+  GpuContext& g = *ctx.gpu;
+  const uint32_t p[3] = {u32(d), u32(v), 0u};
+  g.beginDispatch();
+  g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), off);
+  for (uint32_t i = 1; i < 4; ++i) bindArg(g, i, a, i);
+  bindArg(g, 4, a, 4);
+  bindArg(g, 5, a, 4);  // res: unused (has_res 0)
+  g.bindParams(6, p, sizeof p);
+  g.dispatchThreadgroups(psoOf(a), (u32(v) + 3) / 4, 1, 1, 4 * 32, 1, 1);
+}
+
 // lm_head_last_q8_opt: ptrs x, q, s, b, out. ints x(T, D), q(V, D), s(V, G), b(V, G), out(1, V). The last row of x
 // through the 8-bit head: the K-split int8 GEMV with f32 output (lk_q8_gemv_ks_8x1_f32).
 void runLmHeadQ8(ExecCtx& ctx, const KernelArgs& a) {
@@ -1683,7 +1911,8 @@ void runRmsGemmQ8(ExecCtx& ctx, const KernelArgs& a) {
     const BufRef* b[6] = {&x, &gam, &a.bufs[2], &a.bufs[3], &a.bufs[4], &out};
     for (uint32_t i = 0; i < 6; ++i) g.bind(i, static_cast<MTL::Buffer*>(b[i]->mtlBuffer), b[i]->offset);
     g.bindParams(6, &p, sizeof p);
-    g.dispatchThreadgroups(s.rmsi[Swiglu ? 1 : 0], (u32(n) + s.r - 1) / s.r, 1, 1, s.sg * 32, 1, 1);
+    const uint32_t isg = Swiglu && s.swSg ? s.swSg : s.sg, ir = Swiglu && s.swR ? s.swR : s.r;
+    g.dispatchThreadgroups(s.rmsi[Swiglu ? 1 : 0], (u32(n) + ir - 1) / ir, 1, 1, isg * 32, 1, 1);
     return;
   }
   NormParams np{u32(m), u32(k), static_cast<float>(a.floats[0])};
@@ -1697,6 +1926,29 @@ void runRmsGemmQ8(ExecCtx& ctx, const KernelArgs& a) {
   if (encodeFewRowsQ8(g, s, Swiglu, ws, a.bufs[2], a.bufs[3], a.bufs[4], out, nullptr, m, n, k)) return;
   if (!Swiglu && encodeTensorQ8(g, s, false, ws, a.bufs[2], a.bufs[3], a.bufs[4], out, nullptr, int(m), int(n), int(k)))
     return;
+  // Apple10+: the gate-up paired tensor kernel (one kernel, no float [M, 2N] intermediate; f16.q8_swiglu_gu = max rows)
+  if (Swiglu && encodeGemvNaxQ4(g, s, true, ws, a.bufs[2], a.bufs[3], a.bufs[4], out, nullptr, int(m), int(n), int(k)))
+    return;
+  if (Swiglu && encodeStagedQ4(g, s, true, ws, a.bufs[2], a.bufs[3], a.bufs[4], out, nullptr, int(m), int(n), int(k)))
+    return;
+  const bool guSmall = Swiglu && s.tq8gusmall && m <= s.smallMax && n % 64 == 0 && k % 32 == 0;
+  if (guSmall || (Swiglu && s.tq8gu && m <= s.guMax && m <= s.tensorMax && n % 64 == 0 && k % 32 == 0)) {
+    const int bm = guSmall ? 16 : 64, gc = guSmall ? s.smallBn : 64;  // output columns per tile
+    const int tilesM = (int(m) + bm - 1) / bm, tilesN = int(n) / gc, swz = guSmall || tilesM <= 3 ? 0 : 1;
+    OptGemmParams p{int(m), int(n), int(k), int(k), int(k), int(n), int(n), tilesN, tilesM, swz, 0, 0u, 0u, 0u, 0u, 0.f};
+    g.beginDispatch();
+    g.bind(0, static_cast<MTL::Buffer*>(ws.mtlBuffer), ws.offset);
+    g.bind(1, static_cast<MTL::Buffer*>(a.bufs[2].mtlBuffer), a.bufs[2].offset);
+    g.bind(2, static_cast<MTL::Buffer*>(a.bufs[3].mtlBuffer), a.bufs[3].offset);
+    g.bind(3, static_cast<MTL::Buffer*>(a.bufs[4].mtlBuffer), a.bufs[4].offset);
+    g.bind(4, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset);
+    g.bind(5, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset);
+    g.bindParams(6, &p, sizeof p);
+    g.dispatchThreadgroups(guSmall ? s.tq8gusmall : s.tq8gu, u32(tilesN) << swz, u32((tilesM + (1 << swz) - 1) >> swz), 1,
+                           guSmall ? 128 : 256, 1, 1);
+    g.addWork(4.0 * m * n * k);
+    return;
+  }
   // rows per chunk: the float [rows, 2N] output fits the split-K buffer (36 MB: 320 rows of Llama 8B's 2 x 14336)
   const int64_t chunk = std::min<int64_t>(m, int64_t(kSkBytes / (size_t(nw) * 4)) / 64 * 64);
   if (Swiglu && m <= s.swSplitMax && k % 32 == 0 && n % 4 == 0 && chunk >= 1)
@@ -1706,6 +1958,20 @@ void runRmsGemmQ8(ExecCtx& ctx, const KernelArgs& a) {
     // kernel ran at 5.7 TF/s vs 7.7 for the plain one)
     const int tt = nw % 128 == 0 ? 0 : 1;
     MTL::ComputePipelineState* tps = (mc <= s.tensorMax && nw % (tt == 0 ? 128 : 64) == 0) ? s.tq8f32[tt] : nullptr;
+    if (tps && mc >= s.sharedMin && nw % 128 == 0 && s.tq8sf32) {  // shared-B tile, float out (128 x 128, 512 threads)
+      const int tM = (int(mc) + 127) / 128, tN = int(nw) / 128, sz = tM <= 3 ? 0 : 1;
+      OptGemmParams ps{int(mc), int(nw), int(k), int(k), int(k), int(nw), int(nw), tN, tM, sz, 0, 0u, 0u, 0u, 0u, 0.f};
+      g.beginDispatch();
+      g.bind(0, static_cast<MTL::Buffer*>(ws.mtlBuffer), ws.offset + uint64_t(r0) * k * 2);
+      g.bind(1, static_cast<MTL::Buffer*>(a.bufs[2].mtlBuffer), a.bufs[2].offset);
+      g.bind(2, static_cast<MTL::Buffer*>(a.bufs[3].mtlBuffer), a.bufs[3].offset);
+      g.bind(3, static_cast<MTL::Buffer*>(a.bufs[4].mtlBuffer), a.bufs[4].offset);
+      g.bind(4, s.skBuf, 0);
+      g.bind(5, s.skBuf, 0);
+      g.bindParams(6, &ps, sizeof ps);
+      g.dispatchThreadgroups(s.tq8sf32, u32(tN) << sz, u32((tM + (1 << sz) - 1) >> sz), 1, 512, 1, 1);
+      g.addWork(2.0 * mc * nw * k);
+    } else {
     const bool big = mc >= s.bigMin;
     const int bt = big ? 64 : 32, tbn = tt == 0 ? 128 : 64;
     const int tilesN = tps ? int(nw) / tbn : (int(nw) + bt - 1) / bt, tilesM = tps ? (int(mc) + 63) / 64 : (int(mc) + bt - 1) / bt;
@@ -1725,6 +1991,7 @@ void runRmsGemmQ8(ExecCtx& ctx, const KernelArgs& a) {
     else
       g.dispatchThreadgroups(s.f32[big ? 1 : 0], u32(p.tilesN), u32(p.tilesM), 1, 128, 1, 1);
     g.addWork(2.0 * mc * nw * k);
+    }
     const uint32_t mn[2] = {u32(mc), u32(n)};
     g.beginDispatch();  // reads the GEMM's output: barrier by default
     g.bind(0, s.skBuf, 0);
@@ -2439,19 +2706,22 @@ void runCert(ExecCtx& ctx, const KernelArgs& a) {
 // the same 6-bit screen / select / argmax (tables built from the exactly dequantized head) and lk_q8_cert_rescore_ks<8>
 // (the dense lm_head_last_q8_opt's per-row arithmetic). ptrs x, q, s, b, codes, scales, norms, out. ints x(T, D),
 // q(V, D), s(V, G), b(V, G), codes(V, D*3/16), scales(V, D/64), norms(V, 2), out(1).
-Status prepareCertQ8(PrepareCtx& pc, const Op&, void** state) {
+Status prepareCertQBits(void** state, PrepareCtx& pc, int bits) {
   auto* s = new CertState();
   s->screen = pc.gpu->pipeline("lk_f16o_cert_screen");
   s->select = pc.gpu->pipeline("lk_f16o_cert_select");
   s->argmax = pc.gpu->pipeline("lk_f16o_cert_argmax");
-  s->rescore = pc.gpu->pipeline("lk_q8_cert_rescore_ks_8");
+  s->rescore = pc.gpu->pipeline(bits == 4 ? "lk_q4_cert_rescore_ks_8" : "lk_q8_cert_rescore_ks_8");
   if (!s->screen || !s->select || !s->argmax || !s->rescore) {
     delete s;
-    return Status::error("missing GPU kernel function for lm_head_argmax_cert_q8_opt");
+    return Status::error("missing GPU kernel function for lm_head_argmax_cert_q" + std::to_string(bits) + "_opt");
   }
   *state = s;
   return Status::ok();
 }
+Status prepareCertQ8(PrepareCtx& pc, const Op&, void** state) { return prepareCertQBits(state, pc, 8); }
+// lm_head_argmax_cert_q4_opt (the 4-bit port): runCertQ8 with the 4-bit rescore (lk_q8_gemv_ks<.., 4>'s arithmetic)
+Status prepareCertQ4(PrepareCtx& pc, const Op&, void** state) { return prepareCertQBits(state, pc, 4); }
 void runCertQ8(ExecCtx& ctx, const KernelArgs& a) {
   GpuContext& g = *ctx.gpu;
   auto* s = const_cast<CertState*>(static_cast<const CertState*>(a.state));
@@ -2905,6 +3175,114 @@ Status prepareAttnQkv(PrepareCtx& pc, const Op& op, void** state) {
   *state = s;
   return Status::ok();
 }
+// attention_rope_kv_opt (Llama 3): rope_kv_opt + attention_gqa_opt. ptrs qkv, inv_freq, pos, kc, vc, out, q (scratch),
+// part (scratch). ints qkv(T, C) inv(H2) pos(1) kc(P, W) vc(P, W) out(T, Cq) q(T, Cq) part(S), kv_heads, q_heads.
+// T = 1, head dim 128: lk_f16o_attn_decode_rkv_hd128_g<G> (RoPE + the KV write in the attention prologue) + combine.
+struct AttnRkvState {
+  void* rkv = nullptr;                       // RkvPsos (prepareRkv)
+  void* gqa = nullptr;                       // GqaState (prepareOptGqa)
+  MTL::ComputePipelineState* fused[4] = {};  // [G 1 .. 4]
+  bool fuse = true;
+};
+Status prepareAttnRkv(PrepareCtx& pc, const Op& op, void** state) {
+  auto* s = new AttnRkvState();
+  Status st = prepareRkv(pc, op, &s->rkv);
+  if (st.isOk()) st = prepareOptGqa(pc, op, &s->gqa);
+  s->fuse = kernelSetting(pc, "f16.attn_fuse_qkr", "1") != "0";
+  for (int gi = 0; gi < 4 && st.isOk(); ++gi)
+    if (!(s->fused[gi] = pc.gpu->pipeline("lk_f16o_attn_decode_rkv_hd128_g" + std::to_string(gi + 1))))
+      st = Status::error("missing lk_f16o_attn_decode_rkv_hd128_g" + std::to_string(gi + 1));
+  if (!st.isOk()) {
+    if (s->rkv) destroyRkv(s->rkv);
+    if (s->gqa) destroyOptGqa(s->gqa);
+    delete s;
+    return st;
+  }
+  *state = s;
+  return Status::ok();
+}
+void destroyAttnRkv(void* p) {
+  auto* s = static_cast<AttnRkvState*>(p);
+  if (s->rkv) destroyRkv(s->rkv);
+  if (s->gqa) destroyOptGqa(s->gqa);
+  delete s;
+}
+void runAttnRkv(ExecCtx& ctx, const KernelArgs& a) {
+  const auto& s = *static_cast<const AttnRkvState*>(a.state);
+  const int64_t t = a.ints[0], c = a.ints[1], h2 = a.ints[2], cap = a.ints[4], w = a.ints[5], cq = a.ints[9];
+  const int64_t kvHeads = a.ints[13], qHeads = a.ints[14], hd = 2 * h2;
+  if (t == 0) return;
+  if (t > 1 || !s.fuse || hd != 128) {
+    // rope_kv into the q scratch, then the attention op's own path
+    void* p1[6] = {a.ptrs[0], a.ptrs[1], a.ptrs[2], a.ptrs[3], a.ptrs[4], a.ptrs[6]};
+    BufRef b1[6] = {a.bufs[0], a.bufs[1], a.bufs[2], a.bufs[3], a.bufs[4], a.bufs[6]};
+    int64_t i1[11] = {t, c, h2, a.ints[3], cap, w, a.ints[6], a.ints[7], a.ints[10], a.ints[11], 0};
+    KernelArgs k1{p1, b1, i1, a.floats, s.rkv, 6, 10};
+    runRkv(ctx, k1);
+    if (ctx.error) return;
+    void* p2[6] = {a.ptrs[6], a.ptrs[3], a.ptrs[4], a.ptrs[2], a.ptrs[5], a.ptrs[7]};
+    BufRef b2[6] = {a.bufs[6], a.bufs[3], a.bufs[4], a.bufs[2], a.bufs[5], a.bufs[7]};
+    int64_t i2[12] = {a.ints[10], a.ints[11], cap, w, a.ints[6], a.ints[7], a.ints[3], a.ints[8], a.ints[9], a.ints[12],
+                      kvHeads, qHeads};
+    KernelArgs k2{p2, b2, i2, a.floats, s.gqa, 6, 12};
+    runOptGqa(ctx, k2);
+    return;
+  }
+  const int64_t pos = readI64(a, 2);
+  if (pos < 0 || pos + t > cap) {
+    ctx.error = "attention_rope_kv_opt_f16_gpu: pos + T exceeds the cache";
+    return;
+  }
+  GpuContext& g = *ctx.gpu;
+  const auto* gs = static_cast<const GqaState*>(s.gqa);
+  const uint32_t n = gs->posFree ? u32(cap) : u32(pos) + 1;
+  const uint32_t kps = gs->kpsRule.constant() ? gs->keysPerSplit
+                                              : uint32_t(std::strtol(gs->kpsRule.pick(n).c_str(), nullptr, 10));
+  const uint32_t splits = kps == 0
+                              ? std::min<uint32_t>(kAutoMaxSplits, std::max<uint32_t>(1, (n + 127) / 128))
+                              : std::min(kOptMaxSplits, std::max<uint32_t>(1, (n + kps - 1) / kps));
+  const uint32_t chunk = gs->posFree ? 0 : (n + splits - 1) / splits;
+  if (uint64_t(a.ints[12]) < uint64_t(qHeads) * kOptMaxSplits * (hd + 4)) {
+    ctx.error = "attention_rope_kv_opt_f16_gpu: partials scratch too small";
+    return;
+  }
+  // one split (f16.attn_keys_per_split covering n): the kernel writes the output itself, no combine dispatch
+  const bool direct = splits == 1 && !gs->posFree;
+  struct {
+    uint32_t qHeads, kvHeads, cap, splits, chunk;
+    float scale, eps, twoPiHi, twoPiLo;
+    float invFreq[64];
+    uint32_t direct;
+  } p{u32(qHeads), u32(kvHeads), u32(cap), splits, chunk, 1.0f / std::sqrt(128.0f), 0.f, 0.f, 0.f, {}, direct ? 1u : 0u};
+  const double twoPi = 2.0 * M_PI;
+  p.twoPiHi = static_cast<float>(twoPi);
+  p.twoPiLo = static_cast<float>(twoPi - double(p.twoPiHi));
+  const uint32_t grp = u32(qHeads / kvHeads);  // the decode attention's G rule (runOptGqa)
+  const uint32_t G = gs->fullGqa && grp <= 4 && 32 * gs->decodeNsg >= 32 * grp ? grp : (grp % 2 == 0 ? 2 : 1);
+  g.beginDispatch();
+  bindArg(g, 0, a, 0);  // qkv
+  bindArg(g, 1, a, 0);  // qg: unused (NORM = false)
+  bindArg(g, 2, a, 0);  // kg: unused
+  bindArg(g, 3, a, 2);  // pos
+  bindArg(g, 4, a, 3);  // kc
+  bindArg(g, 5, a, 4);  // vc
+  bindArg(g, 6, a, 7);  // the partials
+  g.bindParams(7, &p, sizeof p);
+  bindArg(g, 8, a, 1);  // inv_freq
+  bindArg(g, 9, a, 5);  // dout
+  g.dispatchThreadgroups(s.fused[G - 1], u32(qHeads) / G, splits, 1, 32 * gs->decodeNsg, 1, 1);
+  if (direct) return;
+  struct {
+    uint32_t qHeads, kvHeads, cap, splits, chunk;
+    float scale;
+  } pc{u32(qHeads), u32(kvHeads), u32(cap), splits, chunk, p.scale};
+  g.beginDispatch();  // reads the partials: barrier by default
+  bindArg(g, 0, a, 7);
+  bindArg(g, 1, a, 5);
+  g.bindParams(2, &pc, sizeof pc);
+  g.dispatchThreadgroups(gs->combine[1], u32(qHeads), 1, 1, 32, 1, 1);
+}
+
 void destroyAttnQkv(void* p) {
   auto* s = static_cast<AttnQkvState*>(p);
   if (s->gqa) destroyOptGqa(s->gqa);
@@ -2954,8 +3332,9 @@ void runAttnQkv(ExecCtx& ctx, const KernelArgs& a) {
     uint32_t qHeads, kvHeads, cap, splits, chunk;
     float scale, eps, twoPiHi, twoPiLo;
     float invFreq[64];
+    uint32_t direct;
   } p{u32(qHeads), u32(kvHeads), u32(cap), splits, chunk, 1.0f / std::sqrt(128.0f), static_cast<float>(a.floats[0]),
-      0.f, 0.f, {}};
+      0.f, 0.f, {}, 0u};
   const double theta = a.floats[1], twoPi = 2.0 * M_PI;
   p.twoPiHi = static_cast<float>(twoPi);
   p.twoPiLo = static_cast<float>(twoPi - double(p.twoPiHi));
@@ -2965,6 +3344,8 @@ void runAttnQkv(ExecCtx& ctx, const KernelArgs& a) {
   for (uint32_t i = 0; i < 6; ++i) bindArg(g, i, a, i);
   bindArg(g, 6, a, 8);  // the partials
   g.bindParams(7, &p, sizeof p);
+  bindArg(g, 8, a, 0);  // invf: unused with the QK-norm (inv_freq from the params)
+  bindArg(g, 9, a, 6);  // dout: unused (direct = 0)
   g.dispatchThreadgroups(s.fused[G - 1], u32(qHeads) / G, splits, 1, 32 * gs->decodeNsg, 1, 1);
   struct {
     uint32_t qHeads, kvHeads, cap, splits, chunk;
@@ -3102,10 +3483,15 @@ constexpr char kRmsNorm[] = "lk_f16_rmsnorm";
 constexpr char kRope[] = "lk_f16_rope";
 constexpr char kEmbedding[] = "lk_f16_embedding";
 constexpr char kArgmax[] = "lk_argmax_f32";
+constexpr char kProbeRead[] = "lk_probe_read";
+constexpr char kProbeRows[] = "lk_probe_rows";
 constexpr char kRopeTab[] = "lk_f16_rope_tab";
 constexpr char kDequantQ8[] = "lk_f16_dequant_q8";
+constexpr char kDequantQ4[] = "lk_f16_dequant_q4";
 constexpr char kEmbQ8[] = "lk_q8_embedding";
 constexpr char kLmHeadQ8[] = "lk_q8_gemv_ks_8x1_f32";
+constexpr char kEmbQ4[] = "lk_q4_embedding";
+constexpr char kLmHeadQ4[] = "lk_q4_gemv_ks_4x4_f32";
 constexpr char kScatter[] = "lk_f16_scatter_audio";
 constexpr char kAttnWindow[] = "lk_f16_attention_window";
 constexpr char kAttnGqa[] = "lk_f16_attention_gqa";
@@ -3128,12 +3514,15 @@ void registerGpuF16Kernels() {
   registerKernel({"rope_f16_gpu", Device::Gpu, preparePso<kRope>, runRope, destroyPso});
   registerKernel({"rope_tab_f16_gpu", Device::Gpu, preparePso<kRopeTab>, runRopeTab, destroyPso});
   registerKernel({"dequant_q8_f16_gpu", Device::Gpu, preparePso<kDequantQ8>, runDequantQ8, destroyPso});
+  registerKernel({"dequant_q4_f16_gpu", Device::Gpu, preparePso<kDequantQ4>, runDequantQ4, destroyPso});
   registerKernel({"add_f16_gpu", Device::Gpu, preparePso<kAdd>, runElt<2>, destroyPso});
   registerKernel({"add_clamp_f16_gpu", Device::Gpu, preparePso<kAddClamp>, runAddClamp, destroyPso});
   registerKernel({"silu_mul_f16_gpu", Device::Gpu, preparePso<kSiluMul>, runElt<2>, destroyPso});
   registerKernel({"embedding_f16_gpu", Device::Gpu, preparePso<kEmbedding>, runEmbedding, destroyPso});
   registerKernel({"embedding_dev_f16_gpu", Device::Gpu, preparePso<kEmbedding>, runEmbeddingDev, destroyPso});
   registerKernel({"argmax_f32_gpu", Device::Gpu, preparePso<kArgmax>, runArgmax, destroyPso});
+  registerKernel({"probe_read_gpu", Device::Gpu, preparePso<kProbeRead>, runProbeRead, destroyPso});
+  registerKernel({"probe_rows_gpu", Device::Gpu, preparePso<kProbeRows>, runProbeRows, destroyPso});
   registerKernel({"scatter_audio_f16_gpu", Device::Gpu, preparePso<kScatter>, runScatterAudio, destroyPso});
   registerKernel({"attention_window_f16_gpu", Device::Gpu, preparePso<kAttnWindow>, runAttentionWindow, destroyPso});
   registerKernel({"kv_write_f16_gpu", Device::Gpu, preparePso<kKvWrite>, runKvWrite, destroyPso});
@@ -3163,6 +3552,11 @@ void registerGpuF16Kernels() {
   registerKernel({"lm_head_last_q8_opt_f16_gpu", Device::Gpu, preparePso<kLmHeadQ8>, runLmHeadQ8, destroyPso});
   registerKernel({"rmsnorm_gemm_q8_opt_f16_gpu", Device::Gpu, prepareQ8, runRmsGemmQ8<false>, destroyQ8});
   registerKernel({"rmsnorm_gemm_swiglu_q8_opt_f16_gpu", Device::Gpu, prepareQ8, runRmsGemmQ8<true>, destroyQ8});
+  registerKernel({"gemm_add_q4_opt_f16_gpu", Device::Gpu, prepareQ4, runGemmAddQ8, destroyQ8});
+  registerKernel({"embedding_q4_opt_f16_gpu", Device::Gpu, preparePso<kEmbQ4>, runEmbeddingQ4, destroyPso});
+  registerKernel({"lm_head_last_q4_opt_f16_gpu", Device::Gpu, preparePso<kLmHeadQ4>, runLmHeadQ4, destroyPso});
+  registerKernel({"rmsnorm_gemm_q4_opt_f16_gpu", Device::Gpu, prepareQ4, runRmsGemmQ8<false>, destroyQ8});
+  registerKernel({"rmsnorm_gemm_swiglu_q4_opt_f16_gpu", Device::Gpu, prepareQ4, runRmsGemmQ8<true>, destroyQ8});
   registerKernel({"gemm_add_w12_opt_f16_gpu", Device::Gpu, prepareW12, runGemmAddW12<false>, destroyW12});
   registerKernel({"rmsnorm_gemm_w12_opt_f16_gpu", Device::Gpu, prepareW12, runRmsGemmW12<false, false>, destroyW12});
   registerKernel({"rmsnorm_gemm_swiglu_w12_opt_f16_gpu", Device::Gpu, prepareW12, runRmsGemmW12<true, false>, destroyW12});
@@ -3178,8 +3572,10 @@ void registerGpuF16Kernels() {
   registerKernel({"lm_head_last_opt_f16_gpu", Device::Gpu, prepareOptLmHead, runOptLmHead, destroyOptLmHead});
   registerKernel({"lm_head_argmax_cert_opt_f16_gpu", Device::Gpu, prepareCert, runCert, destroyCert});
   registerKernel({"lm_head_argmax_cert_q8_opt_f16_gpu", Device::Gpu, prepareCertQ8, runCertQ8, destroyCert});
+  registerKernel({"lm_head_argmax_cert_q4_opt_f16_gpu", Device::Gpu, prepareCertQ4, runCertQ8, destroyCert});
   registerKernel({"qknorm_rope_kv_opt_f16_gpu", Device::Gpu, preparePso<kOptQkr>, runOptQkr, destroyPso});
   registerKernel({"rope_kv_opt_f16_gpu", Device::Gpu, prepareRkv, runRkv, destroyRkv});
+  registerKernel({"attention_rope_kv_opt_f16_gpu", Device::Gpu, prepareAttnRkv, runAttnRkv, destroyAttnRkv});
   registerKernel({"attention_window_qkv_opt_f16_gpu", Device::Gpu, prepareOptWindow, runOptWindow, destroyOptWindow});
   registerKernel({"attention_gqa_opt_f16_gpu", Device::Gpu, prepareOptGqa, runOptGqa, destroyOptGqa});
   registerKernel({"attention_qkv_opt_f16_gpu", Device::Gpu, prepareAttnQkv, runAttnQkv, destroyAttnQkv});

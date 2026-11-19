@@ -482,3 +482,13 @@ Results are `RESULT {...}` JSON lines (verify match, median_ms, device state); r
 "Llama-3.2-3B-Instruct-8bit", device "iPhone GPU"). MLX Swift's decode:8192 on the 3B ends the app without an exit
 line (memory), also alone. Core AI (f16 1B only): `--coreai-llama3 <dir>/<model>.aimodel 16 8 64 8320 2 7 <cases>`
 on the single-entry last-row export; the prefill is one `main` call over the whole prompt (re-timed 2026-11-17).
+
+### Llama 3 4-bit (3B, 2026-11-18)
+
+Same harnesses with `LLAMA3_DATA=llama3-3b-q4` (short.ids / short.tok from `q4_3b_short.npz`, long.ids = the shared
+1B xlong prompt), llama.cpp on `Llama-3.2-3B-Instruct-Q4_0.gguf` (llama-quantize Q4_0 of the f16 GGUF converted with
+`<baselines>/.venv-llamacpp`; the repo .venv lacks sentencepiece) and MLX Swift on the mlx-community 4-bit dir
+(`mlx-llama32-3b-4bit`). **Stop the LokiHost watchdog first** (`pkill -f lokinfer-ios-watchdog`): after a
+`scripts/ios_deploy.sh` it relaunches LokiHost with `--terminate-existing` whenever LokiHost isn't running, which
+kills the baseline app a few seconds in ("App terminated due to signal 9" right after the model load). Afterwards
+reinstall LokiHost (`scripts/ios_deploy.sh`). MLX Swift's decode C=8192 runs at 4 bits (it died at 8).

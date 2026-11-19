@@ -1,5 +1,7 @@
 # Attention kernels
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 Kernel docs: [convolution](convolution.md) · [gemm](gemm.md) · [elementwise](elementwise.md) ·
 [reductions](reductions.md) · **attention**
 
@@ -188,6 +190,14 @@ of one kv head per threadgroup (they share every K / V row read). G was 2 for ev
 Max reads each row twice for free (cache), so Llama's mac-gpu options keep G = 2. llama.cpp's fa_vec does not share
 K / V across heads at all; its speed comes from 32 keys of loads in flight per simdgroup step (research agent): our
 `f16.attn_decode_un` (8 / 16 keys per step) measured no gain once the rows are read once.
+
+Llama RoPE + KV write in the decode prologue (2026-11-18, the 4-bit port): `attention_rope_kv_opt_f16_gpu` =
+rope_kv_opt + attention_gqa_opt in one op; at T = 1, head dim 128, `lk_f16o_attn_decode_rkv_hd128_g{1..4}` (the qkr
+kernel with `NORM = false`, angles from the f32 inv_freq table in buffer 8) does the RoPE and the KV write in its
+prologue (bit-identical; 8B 4-bit decode -2.5 %). With one key split (`f16.attn_keys_per_split` covering n), it writes
+`half(o / L)` itself (the combine's arithmetic for one split) and the combine dispatch is skipped. Mac keys per split
+(Llama shapes, microbench): auto up to 2048 keys, 768 up to 8192 (C=4096 -14 %), 1024 beyond (C=16384 -4 %), one
+split up to 256 keys: llama3 mac-gpu `keys<=256:256; keys<=2048:0; keys<=8192:768; *:1024`.
 
 ## 3. Measured performance
 

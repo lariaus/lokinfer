@@ -320,16 +320,20 @@ def _qwen3asr(part: str) -> Target:
 def _llama3(size: str, part: str) -> Target:
     """Llama 3 f16 optimized graph (models/llama3, bench_llama3.py's cases: perfdb DEFAULT_META). prefill T: T real
     text ids at position 0 into a fresh cache. decode C=n: one step at position n; the cache's first n rows filled
-    with non-zero data (not prefilled: the work does not depend on its contents)."""
+    with non-zero data (not prefilled: the work does not depend on its contents).
+    part "decode_tio": the token-in / token-out decode step (build_generate(token_io=True)): the graph the recorded
+    benchmarks time (bench_llama3*.py --token-io); "decode" is the logits graph (a different GPU load: profile and
+    A/B on the _tio targets when comparing with the dashboard numbers)."""
     _repo_on_path()
     box = {}
+    tio = part == "decode_tio"
 
     def build(device):
         from models.llama3 import model as M
 
         box["device"] = device
         sd = M.load_weights_q8_opt(size) if size in M.Q8 else M.load_weights(size)  # 8-bit: the folded checkpoint
-        return M.build_generate(sd, size, device, "opt", options=M.runtime_options(f"{HOST}-{device}"))
+        return M.build_generate(sd, size, device, "opt", options=M.runtime_options(f"{HOST}-{device}"), token_io=tio)
 
     def inputs(case):
         import sys as _sys
@@ -353,11 +357,13 @@ def _llama3(size: str, part: str) -> Target:
                 a[li, j, :c] = (rng.standard_normal(a[li, j, :c].shape, dtype=np.float32) * 0.5).astype(np.float16)
         return [np.array([1234], np.int64), np.array([c], np.int64), kv]
 
-    big = size in ("8b", "8b-q8")
+    big = size in ("8b", "8b-q8", "8b-q4")
     cases = {"prefill": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048"],
-             "decode": ["decode C=128", "decode C=1024", "decode C=4096", "decode C=16384" if big else "decode C=8192"]}[part]
+             "decode": ["decode C=128", "decode C=1024", "decode C=4096", "decode C=16384" if big else "decode C=8192"]}[
+        "decode" if tio else part]
     title = {"8b": "Llama-3.1-8B-Instruct", "1b": "Llama-3.2-1B-Instruct", "8b-q8": "Llama-3.1-8B-Instruct-8bit",
-             "3b-q8": "Llama-3.2-3B-Instruct-8bit"}[size]
+             "3b-q8": "Llama-3.2-3B-Instruct-8bit", "8b-q4": "Llama-3.1-8B-Instruct-4bit",
+             "3b-q4": "Llama-3.2-3B-Instruct-4bit"}[size]
     return Target(f"llama3_{size.replace('-', '_')}_{part}", title, cases, cases[0], inputs, build, None)
 
 
@@ -381,6 +387,15 @@ REGISTRY: dict[str, Callable[[], Target]] = {
     "llama3_8b_q8_decode": lambda: _llama3("8b-q8", "decode"),
     "llama3_3b_q8_prefill": lambda: _llama3("3b-q8", "prefill"),
     "llama3_3b_q8_decode": lambda: _llama3("3b-q8", "decode"),
+    "llama3_8b_q4_prefill": lambda: _llama3("8b-q4", "prefill"),
+    "llama3_8b_q4_decode": lambda: _llama3("8b-q4", "decode"),
+    "llama3_3b_q4_prefill": lambda: _llama3("3b-q4", "prefill"),
+    "llama3_3b_q4_decode": lambda: _llama3("3b-q4", "decode"),
+    # token-in / token-out decode steps: the graphs the recorded decode numbers time (bench --token-io)
+    "llama3_8b_q8_decode_tio": lambda: _llama3("8b-q8", "decode_tio"),
+    "llama3_3b_q8_decode_tio": lambda: _llama3("3b-q8", "decode_tio"),
+    "llama3_8b_q4_decode_tio": lambda: _llama3("8b-q4", "decode_tio"),
+    "llama3_3b_q4_decode_tio": lambda: _llama3("3b-q4", "decode_tio"),
 }
 
 

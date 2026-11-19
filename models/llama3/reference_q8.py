@@ -1,4 +1,5 @@
-"""Llama 3.x in MLX's 8-bit affine format (the 8-bit port, docs/impl-notes/llama3-q8-port-plan.md): the checkpoint's
+"""Llama 3.x in MLX's 8-bit / 4-bit affine formats (the 8-bit port, docs/impl-notes/llama3-q8-port-plan.md; the 4-bit
+port, docs/impl-notes/llama3-q4-port-plan.md: sizes "8b-q4" / "3b-q4"): the checkpoint's
 own arithmetic in torch, for golden data and as a torch reference. The format's own implementation is mlx-lm (used for
 its greedy tokens); this module is the same model computed exactly (float64) or in f16.
 
@@ -8,7 +9,9 @@ its greedy tokens); this module is the same model computed exactly (float64) or 
 
 Format (B1): every Linear and the embedding hold `weight` U32 [out, in / 4] (4 uint8 per word, natural order on
 little-endian), `scales` / `biases` F16 [out, in / 64]; w = scale * q + bias per group of 64 (q unsigned 0..255).
-Norm gains F16, unquantized. The 8B has its own quantized lm_head, the 3B ties the head to the embedding.
+Norm gains F16, unquantized. The 8B has its own quantized lm_head, the 3B ties the head to the embedding. 4-bit: `weight`
+U32 [out, in / 8], value j of a word in bits 4 * (j % 8) (byte i of a row = values 2i (low nibble), 2i + 1 (high)),
+kept packed as uint8 [out, in / 2] and unpacked by dequantize (the width follows from the shapes).
 
 Weights stay quantized in memory (~8 GB for the 8B); each layer dequantizes on the fly in the compute dtype (float64
 on the CPU: exact, the dequantized value of the format; f16 on MPS: rounded like MLX's qmm path). Does not import
@@ -28,6 +31,8 @@ os.environ.setdefault("HF_HUB_OFFLINE", "1")
 MODELS = {
     "8b": ("mlx-community/Meta-Llama-3.1-8B-Instruct-8bit", "142d428004044c37c441272c91316251d9aecc58"),
     "3b": ("mlx-community/Llama-3.2-3B-Instruct-8bit", "ff054899609078569493def2823f9acd2780c0c9"),
+    "8b-q4": ("mlx-community/Meta-Llama-3.1-8B-Instruct-4bit", "241a666dad6cb93c8ff213d39a7f34a36bf26db4"),
+    "3b-q4": ("mlx-community/Llama-3.2-3B-Instruct-4bit", "7f0dc925e0d0afb0322d96f9255cfddf2ba5636e"),
 }
 GROUP = 64
 
@@ -40,7 +45,8 @@ def snapshot(size: str) -> str:
 
 
 def read_tensors(path: str) -> dict[str, np.ndarray]:
-    """All tensors of the checkpoint as numpy arrays (U32 weights viewed as uint8 [out, in]; F16 as float16)."""
+    """All tensors of the checkpoint as numpy arrays (U32 weights viewed as uint8 [out, in] at 8 bits, the packed
+    uint8 [out, in / 2] at 4 bits: 4 bytes per word either way; F16 as float16)."""
     import glob
 
     out = {}
@@ -55,7 +61,7 @@ def read_tensors(path: str) -> dict[str, np.ndarray]:
                 continue
             a, b = v["data_offsets"]
             raw = mm[base + a: base + b]
-            if v["dtype"] == "U32":  # 4 uint8 per word: element j of a row is byte j of the row (little-endian)
+            if v["dtype"] == "U32":  # 4 bytes per word: 8 bits = value j is byte j; 4 bits = 2 values per byte
                 out[k] = np.asarray(raw).reshape(v["shape"][0], v["shape"][1] * 4)
             elif v["dtype"] == "F16":
                 out[k] = np.asarray(raw).view(np.float16).reshape(v["shape"])
@@ -64,10 +70,18 @@ def read_tensors(path: str) -> dict[str, np.ndarray]:
     return out
 
 
+def unpack4(q: torch.Tensor) -> torch.Tensor:
+    """Packed 4-bit uint8 [R, K / 2] -> uint8 [R, K] (byte i = values 2i (low nibble), 2i + 1 (high nibble))."""
+    return torch.stack((q & 0x0F, q >> 4), dim=-1).reshape(q.shape[0], q.shape[1] * 2)
+
+
 def dequantize(q: torch.Tensor, scales: torch.Tensor, biases: torch.Tensor, dtype, f16w: bool = False) -> torch.Tensor:
-    """w = scale * q + bias per group of 64 (q uint8 [R, K]; scales / biases [R, K / 64]), returned in dtype.
+    """w = scale * q + bias per group of 64 (q uint8 [R, K], or packed 4-bit [R, K / 2]; scales / biases [R, K / 64]),
+    returned in dtype.
     f16w=False: computed in dtype (exact in float64). f16w=True: the exact value rounded once to f16 (what
     mx.dequantize and MLX's qmm path produce), then cast to dtype."""
+    if q.shape[1] * 2 == scales.shape[1] * GROUP:  # 4-bit, packed
+        q = unpack4(q)
     r, k = q.shape
     ct = torch.float32 if f16w and dtype == torch.float16 else (torch.float64 if f16w else dtype)
     w = q.to(ct).view(r, k // GROUP, GROUP)

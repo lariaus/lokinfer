@@ -230,7 +230,9 @@ class GpuContext {
   void startHeartbeat();
 
  public:
-  void setKeepAlive(double s);  // gpu.keep_alive_s (process-wide); starts the heartbeat on first use
+  void setKeepAlive(double s);
+  std::atomic<int64_t> waitSpinUs_{2000};  // gpu.wait_spin_ms: GPU waits spin this long before blocking
+  void setWaitSpinMs(double ms) { waitSpinUs_ = int64_t(ms * 1000.0); }  // gpu.keep_alive_s (process-wide); starts the heartbeat on first use
 
  private:
   double workEncoded_ = 0;

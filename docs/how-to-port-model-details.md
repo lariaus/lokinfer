@@ -1,5 +1,7 @@
 # How to port a model: details
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](profiling.md) "Two profilers".
+
 The detailed companion of [how-to-port-model.txt](how-to-port-model.txt): the same steps, in the same order, each
 with the concrete method (commands, files, conventions), the decisions to take and why, and the pitfalls. Generic: it
 applies to any model ported to lokinfer. Each step ends with an **Example** from a real port, the Llama 3 f16 port
@@ -334,6 +336,19 @@ Quantized weights: decode is pure weight streaming at fewer bytes, so the int8 G
 rmsnorm into it, can lose); for M > 1, dequantize in the GEMM's loader up to ~1 k rows and dequantize to f16 once
 above (the scratch's traffic amortizes). Keep one rounding rule for every M > 1 path (here `half(s * q + b)`), so one
 reference and one bound cover them all.
+
+Narrower weights shift the balance again (the 4-bit port, 2026-11-18): the same GEMV structure that streamed 8-bit
+weights near bandwidth read 4-bit ones at 110-171 GB/s, because each lane now had only 8 bytes per row in flight;
+reading 4 rows per threadgroup (MLX / llama.cpp read 4 rows x 8 B per lane) and then 16 bytes per lane per row doubled
+it. Re-tune bytes in flight per lane whenever the bits per weight change, and give fused variants with more live rows
+(SwiGLU's gate + up) their own shape: the shape that wins for one spills registers for the other. Re-check every
+"smaller bytes" trick against the new weight size too: a certified LM head that screens with 6-bit tables saves bytes
+over an 8-bit head but reads MORE than a 4-bit head (the dense head + argmax won by 4.5 % on the iPhone decode).
+
+When the machine is shared (other apps on the GPU), whole-model timings go bimodal (the same config 15 or 25 ms) and
+cannot rank 2-5 % kernel variants: rank kernels on a microbench of the op alone (several distinct weights per call so
+nothing stays in the system cache, many alternating calls, p10), use the profile's p10 (the fast-mode floor) for
+in-model A/Bs, and record final numbers from interleaved rounds with the baselines.
 
 ---
 

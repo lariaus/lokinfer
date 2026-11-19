@@ -218,6 +218,33 @@ def _dequant_q8(q, scales, biases, *, transpose):
     return TensorType(f16, [q.shape[1], q.shape[0]] if transpose else q.shape)
 
 
+def _dequant_q4(q, scales, biases, *, transpose):
+    """MLX 4-bit affine: q u8[N, K / 2] (byte i = values 2i (low nibble), 2i + 1 (high)), scales / biases
+    f16[N, K / 64] -> f16[N, K] (transpose=1: f16[K, N])."""
+    check(isinstance(q.type, TensorType) and q.dtype is u8 and q.rank == 2, "q must be u8[N, K / 2]")
+    _f16(scales, biases, rank=2)
+    n, kb, g = as_dim(q.shape[0]), as_dim(q.shape[1]), as_dim(scales.shape[1])
+    check(not (kb.is_const and g.is_const) or g.value * 32 == kb.value, "q must be u8[N, K / 2] with K = 64 * groups")
+    for t, name in ((scales, "scales"), (biases, "biases")):
+        check(not (as_dim(t.shape[1]).is_const and g.is_const) or as_dim(t.shape[1]).value == g.value,
+              f"{name} must be f16[N, K / 64]")
+        r = as_dim(t.shape[0])
+        check(not (n.is_const and r.is_const) or r.value == n.value, f"{name} must have N rows")
+    k = as_dim(scales.shape[1]) * 64
+    return TensorType(f16, [k, q.shape[0]] if transpose else [q.shape[0], k])
+
+
+@kernel_op("dequant_q4_f16_cpu")
+def _dequant_q4_cpu(q, scales, biases, *, transpose):
+    return _dequant_q4(q, scales, biases, transpose=transpose)
+
+
+def dequant_q4(q, scales, biases, transpose=False):
+    """MLX 4-bit affine dequantization (group 64): w = f16(fma(scale, q, bias)) per value, q the nibbles of
+    u8[N, K / 2] (low nibble first). transpose=True: f16[K, N]."""
+    return _dequant_q4_cpu(q, scales, biases, transpose=_int(int(bool(transpose)), "transpose"))
+
+
 @kernel_op("dequant_q8_f16_cpu")
 def _dequant_q8_cpu(q, scales, biases, *, transpose):
     return _dequant_q8(q, scales, biases, transpose=transpose)

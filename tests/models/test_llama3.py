@@ -20,7 +20,8 @@ slow = pytest.mark.slow
 
 
 def _golden(size, case):
-    name = f"q8_{M.Q8[size]}" if size in M.Q8 else size  # the 8-bit port's goldens: q8_<8b|3b>_<case>.npz
+    # the quantized ports' goldens: q8_<8b|3b>_<case>.npz, q4_<8b|3b>_<case>.npz
+    name = f"q{M.BITS.get(size, 8)}_{size.split('-')[0]}" if size in M.Q8 else size
     p = REF / f"{name}_{case}.npz"
     if not p.exists():
         pytest.skip(f"no golden data {p} (python -m models.llama3.goldens {size})")

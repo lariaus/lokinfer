@@ -48,6 +48,14 @@ DEFAULT_META = {
             "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=8192"],
             "description": "LLM forward pass, MLX 8-bit affine weights (mlx-community/Llama-3.2-3B-Instruct-8bit, tied head), as Llama-3.1-8B-Instruct-8bit's cases. The iPhone target (iPhone GPU)",
         },
+        "Llama-3.1-8B-Instruct-4bit": {
+            "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=16384"],
+            "description": "LLM forward pass, MLX 4-bit affine weights (mlx-community/Meta-Llama-3.1-8B-Instruct-4bit: 4-bit values + f16 scale / bias per 64-weight group = 4.5 bits / weight, embedding and head quantized), f16 activations; cases as the 8-bit model. Baselines: MLX on the same checkpoint, llama.cpp Q4_0 (same 4.5 bits / weight, symmetric blocks of 32). Mac GPU target (docs/impl-notes/llama3-q4-port-plan.md)",
+        },
+        "Llama-3.2-3B-Instruct-4bit": {
+            "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=8192"],
+            "description": "LLM forward pass, MLX 4-bit affine weights (mlx-community/Llama-3.2-3B-Instruct-4bit, tied head), as Llama-3.1-8B-Instruct-4bit's cases. The iPhone target (iPhone GPU)",
+        },
         "Kokoro-82M": {
             "cases": ['word', 'real28', 'app47f', 'app47m', 'app59f', 'app59m', 'app71f', 'app71m', 's6f', 's6m', 's9f', 's9m', 'real117', 's20f', 's28f', 'rand510'],
             "description": "ids + style + speed -> audio, one forward pass. appNN{f,m} = real sentences at the p5/median/p95 token length (T = 47/59/71, 3-5 s) of the app's TTS workload, in the app's two voices (f = af_heart, m = am_echo); s6/s9{f,m} = 6 s / 8 s sentences; s20f = a 20 s paragraph; s28f = a real-text near-max chunk (T = 487, 26 s); word = one-word edge (T = 9); real28 / real117 = older short / long cases; rand510 = max context with random ids",

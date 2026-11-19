@@ -57,7 +57,7 @@ exists. An entry is written right after the experiment's decision, not at the en
 | [kernel-prefill-attention.md](kernel-prefill-attention.md) | prefill attention |
 | [kernel-f16-gemv-gemm.md](kernel-f16-gemv-gemm.md) | f16 GEMV / GEMM on [N, K] weights (Mac steel, iPhone tensor / thin) |
 | [kernel-w12-gemm-gemv.md](kernel-w12-gemm-gemv.md) | 12-bit lossless weights |
-| [kernel-q8-gemm-gemv.md](kernel-q8-gemm-gemv.md) | 8-bit (MLX affine int8) GEMV / GEMM / certified LM head (2026-11-17) |
+| [kernel-q8-gemm-gemv.md](kernel-q8-gemm-gemv.md) | 8-bit and 4-bit (MLX affine) GEMV / GEMM / certified LM head (2026-11-17; 4-bit from 2026-11-18) |
 | [runtime-gpu.md](runtime-gpu.md) | GPU runtime: commits, residency, replay, encode |
 | [kokoro-f32-mac-gpu.md](kokoro-f32-mac-gpu.md) | Kokoro-82M f32, Mac GPU |
 | [qwen3-asr-f16-mac-gpu.md](qwen3-asr-f16-mac-gpu.md) / [-iphone-gpu](qwen3-asr-f16-iphone-gpu.md) / [-iphone-cpu](qwen3-asr-f16-iphone-cpu.md) | Qwen3-ASR-1.7B f16 |
@@ -65,3 +65,5 @@ exists. An entry is written right after the experiment's decision, not at the en
 | [llama3-f16-iphone-gpu.md](llama3-f16-iphone-gpu.md) | Llama 3.2 1B f16, iPhone GPU (2026-11-17) |
 | [llama3-q8-mac-gpu.md](llama3-q8-mac-gpu.md) | Llama 3.1 8B 8-bit, Mac GPU (port 2026-11-17) |
 | [llama3-q8-iphone-gpu.md](llama3-q8-iphone-gpu.md) | Llama 3.2 3B 8-bit, iPhone GPU (port 2026-11-17) |
+| [llama3-q4-mac-gpu.md](llama3-q4-mac-gpu.md) | Llama 3.1 8B 4-bit, Mac GPU (port 2026-11-18) |
+| [llama3-q4-iphone-gpu.md](llama3-q4-iphone-gpu.md) | Llama 3.2 3B 4-bit, iPhone GPU (port 2026-11-18) |

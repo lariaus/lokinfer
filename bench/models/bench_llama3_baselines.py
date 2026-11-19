@@ -44,19 +44,28 @@ MODELS["8b-q8"] = "Llama-3.1-8B-Instruct-8bit"
 MODELS["3b-q8"] = "Llama-3.2-3B-Instruct-8bit"  # the iPhone model of the 8-bit port
 GGUF["8b-q8"] = BASE / "models" / "llama3" / "Llama-3.1-8B-Instruct-Q8_0.gguf"
 GGUF["3b-q8"] = BASE / "models" / "llama3" / "Llama-3.2-3B-Instruct-Q8_0.gguf"
-BASE_SIZE = {"8b": "8b", "1b": "1b", "8b-q8": "8b", "3b-q8": "3b"}  # the tokenizer / f16 golden of each size
-Q8_SIZES = ("8b-q8", "3b-q8")
+# The 4-bit port (docs/impl-notes/llama3-q4-port-plan.md): MLX on the mlx-community 4-bit checkpoints, llama.cpp on
+# Q4_0 GGUFs (llama-quantize from the f16 GGUF: 4.5 bits / weight like MLX's 4-bit group 64, symmetric blocks of 32;
+# the fastest 4-bit type on Metal).
+MODELS["8b-q4"] = "Llama-3.1-8B-Instruct-4bit"
+MODELS["3b-q4"] = "Llama-3.2-3B-Instruct-4bit"
+GGUF["8b-q4"] = BASE / "models" / "llama3" / "Llama-3.1-8B-Instruct-Q4_0.gguf"
+GGUF["3b-q4"] = BASE / "models" / "llama3" / "Llama-3.2-3B-Instruct-Q4_0.gguf"
+BASE_SIZE = {"8b": "8b", "1b": "1b", "8b-q8": "8b", "3b-q8": "3b", "8b-q4": "8b", "3b-q4": "3b"}  # tokenizer / f16 golden
+Q8_SIZES = ("8b-q8", "3b-q8", "8b-q4", "3b-q4")  # quantized MLX checkpoints (8 or 4 bits)
 
 
 def mlx_dir(size):
     if size in Q8_SIZES:
         from models.llama3 import reference_q8
-        return Path(reference_q8.snapshot(BASE_SIZE[size]))
+        return Path(reference_q8.snapshot(size if size.endswith("-q4") else BASE_SIZE[size]))
     return MLXDIR[size]
 
 
 def golden_of(size, case="short"):
-    return dict(np.load(REF / (f"q8_{BASE_SIZE[size]}_{case}.npz" if size in Q8_SIZES else f"{size}_{case}.npz")))
+    if size in Q8_SIZES:
+        return dict(np.load(REF / f"{size.split('-')[1]}_{BASE_SIZE[size]}_{case}.npz"))
+    return dict(np.load(REF / f"{size}_{case}.npz"))
 
 
 def cases(size):
@@ -191,7 +200,8 @@ for c in case_list:
 
 
 def run_mlx(size, case_list, golden):
-    py = str(BASE / ".venv-mlx" / "bin" / "python")
+    # LOKINFER_MLX_VENV: another MLX environment under the baselines dir (e.g. .venv-mlx-main: MLX built from main)
+    py = str(BASE / os.environ.get("LOKINFER_MLX_VENV", ".venv-mlx") / "bin" / "python")
     gold = {"prompt": golden["prompt"].tolist(), "tokens": golden["tokens"].tolist(),
             "long": np.load(REF / "1b_xlong.npz")["prompt"].tolist()}
     p = subprocess.run([py, "-c", MLX_WORKER, str(mlx_dir(size)), json.dumps(case_list), json.dumps(gold)],
@@ -217,7 +227,8 @@ def run_llamacpp(size, case_list, golden):
     user = "Explain in three sentences how a bicycle stays upright."
     # Q8_0 is another quantization of the model: its greedy text may leave MLX's 8-bit path after a few tokens
     # (mlx-lm's 8-bit shared 13 tokens with the f16 model), so its check is the f16 reference's first 8 words
-    nw, ref = (8, golden_of("8b")) if size == "8b-q8" else (20, golden)
+    # (Q4_0 vs MLX 4-bit: the same rule, on the f16 reference of the size)
+    nw, ref = (8, golden_of(BASE_SIZE[size])) if size in ("8b-q8", "8b-q4") else (20, golden)
     want = " ".join(R.tokenizer(BASE_SIZE[size]).decode(ref["tokens"].tolist(), skip_special_tokens=True).split()[:nw])
     p = subprocess.run([str(bench / "llama-cli"), "-m", str(GGUF[size]), "-p", user, "-st", "-n", str(len(golden["tokens"])),
                         "--temp", "0", "--no-warmup", "-ngl", "99"], capture_output=True, text=True, timeout=600)
@@ -249,7 +260,7 @@ def run_llamacpp(size, case_list, golden):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--size", required=True, choices=["8b", "1b", "8b-q8", "3b-q8"])
+    ap.add_argument("--size", required=True, choices=["8b", "1b", "8b-q8", "3b-q8", "8b-q4", "3b-q4"])
     ap.add_argument("--impl", nargs="+", default=["llama.cpp", "MLX", "torch MPS"])
     ap.add_argument("--case", nargs="+", default=None)
     ap.add_argument("--record", action="store_true")
@@ -263,8 +274,11 @@ def main():
         res = {"llama.cpp": run_llamacpp, "MLX": run_mlx, "torch MPS": run_torch}[impl](a.size, case_list, golden)
         if a.record:
             for c, r in res.items():
-                perfdb.record(MODELS[a.size], "Mac GPU", c, impl, r["median_ms"], state=state,
-                              notes="bench/models/bench_llama3_baselines.py")
+                # LOKINFER_MLX_LABEL: the dashboard name of a non-default MLX build (e.g. "MLX main")
+                label = os.environ.get("LOKINFER_MLX_LABEL", impl) if impl == "MLX" else impl
+                perfdb.record(MODELS[a.size], "Mac GPU", c, label, r["median_ms"], state=state,
+                              notes="bench/models/bench_llama3_baselines.py"
+                              + (f" ({os.environ['LOKINFER_MLX_VENV']})" if impl == "MLX" and os.environ.get("LOKINFER_MLX_VENV") else ""))
 
 
 if __name__ == "__main__":

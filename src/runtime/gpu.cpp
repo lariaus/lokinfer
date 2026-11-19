@@ -108,6 +108,7 @@ Expected<std::unique_ptr<GpuContext>> GpuContext::create() {
 #endif
   if (const char* e = std::getenv("LOKINFER_GPU_WORK_BUDGET_GFLOP")) g->workBudget_ = std::atof(e) * 1e9;
   if (const char* e = std::getenv("LOKINFER_GPU_KEEP_ALIVE_S")) g->keepAliveS_ = std::atof(e);
+  if (const char* e = std::getenv("LOKINFER_GPU_WAIT_SPIN_MS")) g->setWaitSpinMs(std::atof(e));
   if (const char* e = std::getenv("LOKINFER_DEBUG_SKIP_KERNELS"); e && *e) {
     for (std::string v = e; !v.empty();) {
       const size_t c = v.find(',');
@@ -464,7 +465,7 @@ void GpuContext::commitAsync() {
 // (MNIST, DCGAN / MobileNetV2 at batch 1).
 void GpuContext::waitEvent(uint64_t value) {
   if (value <= skipUpTo_) return;
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(waitSpinUs_.load(std::memory_order_relaxed));
   while (event_->signaledValue() < value) {
     if (gpuFailed_) {  // a failed command buffer may never signal: don't wait for it (takeGpuError reports it)
       skipUpTo_ = eventValue_;

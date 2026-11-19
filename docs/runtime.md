@@ -1,5 +1,7 @@
 # The runtime
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](profiling.md) "Two profilers".
+
 The runtime executes a compiled model. It is simple and explicit: the compiler already decided memory and hoisting,
 the Python graph wrote the device boundaries, and the runtime only interprets a flat instruction list.
 
@@ -87,6 +89,7 @@ them (`runtimeSettings()` in C++):
 | `gpu.encode_qos` | `LOKINFER_GPU_ENCODE_QOS` | model | QoS class set on the thread that calls run (it encodes the GPU work): keep (default) / user-interactive / user-initiated / default / utility. Added for I4.53: the iPhone server's thread has no QoS set (a low QoS can put the CPU encode on an efficiency core); a Mac Python main thread is already user-interactive |
 | `gpu.work_budget_gflop` | `LOKINFER_GPU_WORK_BUDGET_GFLOP` | model | GFLOPs per command buffer (iOS 200, macOS none); set for this model's calls only |
 | `gpu.keep_alive_s` | `LOKINFER_GPU_KEEP_ALIVE_S` | process | residency keep-alive: for this many seconds after the last commit a heartbeat thread re-requests residency every 5 ms (macOS unwires an idle residency set after ~1 s: Qwen decode's first call after a 5 s pause 96 -> 48 ms; llama.cpp PR 17766); 0 = off (default 180) |
+| `gpu.wait_spin_ms` | `LOKINFER_GPU_WAIT_SPIN_MS` | process | how long a GPU wait spins on the event before blocking (default 2). Spinning keeps the waiting core busy, so the OS keeps the CPU clock up through a call's GPU waits: a call after a short pause otherwise runs its CPU kernels at the idle clock (iPhone Kokoro: CPU kernels 7 -> 35 ms after 50 ms idle; with 500: after 50 ms idle +1 ms instead of +28; 2026-11-18, prof-lokinfer idle-gap). Costs a spinning core while the GPU works; default stays 2 (user decision, 2026-11-18) |
 | `gpu.resident_at_load` | `LOKINFER_GPU_RESIDENT_AT_LOAD` | model | `1` (default): commit + request the residency of the model's GPU buffers when it is created, so loading pays the wiring (~240 ms per 2.6 GB of weights, per byte not per buffer) instead of the first call (Mac, Qwen decode: load 60 -> 310 ms, first call 300 -> 48 ms; I4.37); `0`: on the first call |
 | `gpu.inflight` | `LOKINFER_GPU_INFLIGHT` | process | command buffers in flight (1-4, default 2); applied to the shared context when given |
 | `gemm.target_tgs` | `LOKINFER_GEMMB_TGS` | model | generic f32 GEMM (`gemm_bias[_relu]_f32`; MNIST, GPT-2, Kokoro, vision models): split K until the grid has about this many threadgroups (default 64 macOS, 32 iOS) |
@@ -111,13 +114,15 @@ them (`runtimeSettings()` in C++):
 | `f16.attn_decode_full_gqa` | `LOKINFER_F16_ATTN_DECODE_FULL_GQA` | model | decode attention: 1 (default) = one threadgroup takes the whole GQA group (<= 4 q heads: each K / V row read once; Llama 3.2 3B iPhone decode C=8192 47.2 -> 40.2 ms, 1B -2.9 %); 0 = groups of 2 / 1 (Llama mac-gpu: G = 2 measured as good or better on the M2 Max) |
 | `f16.attn_decode_un` | `LOKINFER_F16_ATTN_DECODE_UN` | model | decode attention keys per simdgroup step: 4 (default), 8, 16 (no gain measured on Mac or iPhone, 2026-11-17) |
 | `f16.q8_gemv` | `LOKINFER_F16_Q8_GEMV` | model | 8-bit decode GEMV shape `<SG>x<R>`: 8x1 (default), 4x1, 4x2, 8x2, 2x4, 4x4 |
+| `f16.q4_half_dequant` / `f16.q4_rms_gemv_fused` | `LOKINFER_F16_Q4_HALF_DEQUANT` / `_RMS_GEMV_FUSED` | model | 4-bit: exact half dequant in the few-row / steel / tensor loaders (default 1); the rmsnorm folded into the decode GEMV (0 / 1 both / 2 qkv only; Llama 3 mac-gpu 2) |
+| `f16.q4_gemv` / `f16.q4_gemv_swiglu` | `LOKINFER_F16_Q4_GEMV` / `_SWIGLU` | model | 4-bit decode GEMV shapes `<SG>x<R>[v32]` (plain ops / the gate\|up SwiGLU op): 4x4 (default); `v32` = 32 values per lane per step; Llama 3 mac-gpu 4x2v32 / 4x2v32. Every other `f16.q8_*` setting applies to 8-bit and 4-bit (`f16.q8_half_dequant` also selects the 4-bit tensor loader's exact half dequant) |
 | `f16.q8_few_max_rows` | `LOKINFER_F16_Q8_FEW_MAX_ROWS` | model | 8-bit GEMMs with 2 <= M <= this: `lk_q8_gemm_fr` (default 16) |
 | `f16.q8_direct_max_rows` / `f16.q8_big_min_rows` / `f16.q8_tile_small` / `f16.q8_tile_big` / `f16.q8_bk` | `LOKINFER_F16_Q8_DIRECT_MAX_ROWS` / `_BIG_MIN_ROWS` / `_TILE_SMALL` / `_TILE_BIG` / `_BK` | model | Mac 8-bit steel GEMM `lk_q8_gemm`: up to 1024 rows (above: dequant + f16 GEMM), 64x64 tiles from 64 rows, small tile 32x32, big 64x64 (128x64 / 128x32 slower), K tile 32 |
 | `f16.q8_tensor_max_rows` / `f16.q8_tensor_shared_min_rows` | `LOKINFER_F16_Q8_TENSOR_MAX_ROWS` / `_SHARED_MIN_ROWS` | model | Apple10+: 8-bit tensor-op GEMM `lk_f16t_gemm_q8_nax` up to 1024 rows; the shared-B-tile variant (off: slower) |
 | `f16.q8_swiglu_split` | `LOKINFER_F16_Q8_SWIGLU_SPLIT` | model | 8-bit gate\|up SwiGLU up to this many rows: one float-output GEMM over the 2N rows + `lk_f16o_swiglu_rows` (default 1024; Mac -2 %, iPhone tensor -13 % at prefill 512) |
 | `f16.q8_splitk` / `f16.q8_half_dequant` / `f16.q8_rms_gemv_fused` | `LOKINFER_F16_Q8_SPLITK` / `_HALF_DEQUANT` / `_RMS_GEMV_FUSED` | model | 8-bit options measured without a gain (default off): split-K of the steel GEMM, exact half-precision dequant, rmsnorm folded into the GEMV (1 both ops, 2 qkv only) |
 | `gpu.commit_growth` | `LOKINFER_GPU_COMMIT_GROWTH` | model | further early commits at g×, g²× the first segment (default 4 on macOS, 0 on iOS) |
-| `f16.attn_keys_per_split` | `LOKINFER_F16_ATTN_KPS` | model | decode attention: keys per split (max 32 splits); 0 = auto, ceil(n / 128) splits up to 16 (default) |
+| `f16.attn_keys_per_split` | `LOKINFER_F16_ATTN_KPS` | model | decode attention: keys per split (max 32 splits); 0 = auto, ceil(n / 128) splits up to 16 (default); a rule per key count, e.g. Llama 3 mac-gpu `keys<=256:256; keys<=2048:0; keys<=8192:768; *:1024` (one split up to 256 keys: attention_rope_kv_opt then writes its output directly, no combine) |
 | `f16.attn_hd_split` | `LOKINFER_F16_ATTN_HD_SPLIT` | model | prefill attention HD 128: 1 = two simdgroups per query block, each half the head dim (default 0) |
 | `f16.steel_small` / `f16.steel_big` | `LOKINFER_F16_STEEL_SMALL` / `_BIG` | model | steel GEMM tile `BMxBNxBK_WMxWN` for M < 1024 / big grids (docs/kernels/gemm.md) |
 | `f16.steel_big_min_rows` | `LOKINFER_F16_STEEL_BIG_MIN_ROWS` | model | the big steel tile only from this many rows (default 1024 macOS, 0 iOS; I4.56) |

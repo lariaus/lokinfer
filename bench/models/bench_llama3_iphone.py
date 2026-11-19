@@ -35,7 +35,7 @@ NEAR_TIE = 0.05
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--size", default="1b", choices=["1b", "3b-q8"])
+    ap.add_argument("--size", default="1b", choices=["1b", "3b-q8", "3b-q4"])
     ap.add_argument("--verify", nargs="*", default=["short", "medium"])
     ap.add_argument("--case", nargs="+", default=None)
     ap.add_argument("--record", action="store_true")

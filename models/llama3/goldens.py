@@ -1,11 +1,12 @@
 """Llama 3 f16 port, golden data (docs/impl-notes/llama3-f16-port-plan.md "Golden data").
 
-    .venv/bin/python -m models.llama3.goldens 1b|8b [--cases short,medium,long,xlong] [--format q8]
+    .venv/bin/python -m models.llama3.goldens 1b|8b|3b [--cases short,medium,long,xlong] [--format q8|q4]
 
 --format q8 (the 8-bit port, docs/impl-notes/llama3-q8-port-plan.md): the MLX 8-bit checkpoint of the size
 (models/llama3/reference_q8.py). G-true = float64 on the exact dequantized weights (scale * q + bias), G-f16w = the
 dequantized weights rounded once to f16 (MLX's dequant), torch f16 = MPS on the f16w weights. Same prompts (same
-tokenizer). Output q8_<size>_<case>.npz.
+tokenizer). Output q8_<size>_<case>.npz. --format q4 (the 4-bit port, docs/impl-notes/llama3-q4-port-plan.md): the same
+on the MLX 4-bit checkpoint (reference_q8 size "<size>-q4"), output q4_<size>_<case>.npz.
 
 Per case (prompt = the chat template around a request; long cases ask to summarize a document built from public
 texts):
@@ -82,12 +83,16 @@ def teacher_forced(model, seq: np.ndarray, rows: np.ndarray):
 def main():
     size = sys.argv[1]
     want = (sys.argv[sys.argv.index("--cases") + 1].split(",") if "--cases" in sys.argv else None)
-    q8 = "--format" in sys.argv and sys.argv[sys.argv.index("--format") + 1] == "q8"
-    tag = "q8_" if q8 else ""
+    fmt = sys.argv[sys.argv.index("--format") + 1] if "--format" in sys.argv else ""
+    if fmt not in ("", "q8", "q4"):
+        raise SystemExit("--format: q8 or q4")
+    q8 = fmt != ""  # a quantized MLX checkpoint (8 or 4 bits)
+    tag = f"{fmt}_" if q8 else ""
 
     def load(dtype, device, weights="true"):
         if q8:  # f16 on MPS: the f16-rounded dequantized weights (f16 arithmetic on the dequant would add error)
-            return Q.load_model(size, dtype, device, weights="f16w" if dtype == torch.float16 else weights)
+            qs = size if fmt == "q8" else f"{size}-q4"
+            return Q.load_model(qs, dtype, device, weights="f16w" if dtype == torch.float16 else weights)
         return R.load_model(size, dtype, device, weights=weights)
     OUT.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(12)

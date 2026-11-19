@@ -32,9 +32,11 @@ class Config:
 
 CONFIGS = {"8b": Config(32, 4096, 32, 8, 128, 14336, tied=False),
            "1b": Config(16, 2048, 32, 8, 64, 8192, tied=True)}
-Q8 = {"8b-q8": "8b", "3b-q8": "3b"}  # 8-bit sizes -> models.llama3.reference_q8 sizes
-CONFIGS["8b-q8"] = CONFIGS["8b"]
-CONFIGS["3b-q8"] = Config(28, 3072, 24, 8, 128, 8192, tied=True)
+Q8 = {"8b-q8": "8b", "3b-q8": "3b",  # quantized (MLX affine) sizes -> models.llama3.reference_q8 sizes
+      "8b-q4": "8b-q4", "3b-q4": "3b-q4"}  # the 4-bit port (docs/impl-notes/llama3-q4-port-plan.md)
+BITS = {"8b-q4": 4, "3b-q4": 4}  # quantized sizes not listed: 8 bits
+CONFIGS["8b-q8"] = CONFIGS["8b-q4"] = CONFIGS["8b"]
+CONFIGS["3b-q8"] = CONFIGS["3b-q4"] = Config(28, 3072, 24, 8, 128, 8192, tied=True)
 EOS = (128001, 128008, 128009)
 PREFILL_CHUNK = 2048
 VARIANTS = ("basic", "opt")
@@ -154,8 +156,9 @@ def load_weights(size: str) -> dict[str, np.ndarray]:
 
 
 def load_weights_q8(size: str) -> dict[str, np.ndarray]:
-    """The MLX 8-bit checkpoint's tensors under lokinfer names, memory-mapped from the safetensors (no fold): per
-    quantized matrix `<name>.q` u8 [N, K], `<name>.s` / `<name>.b` f16 [N, K / 64] (scale / bias per group of 64);
+    """The MLX 8-bit (or 4-bit: sizes *-q4) checkpoint's tensors under lokinfer names, memory-mapped from the
+    safetensors (no fold): per quantized matrix `<name>.q` u8 [N, K] (4-bit: packed u8 [N, K / 2], low nibble
+    first), `<name>.s` / `<name>.b` f16 [N, K / 64] (scale / bias per group of 64);
     names embed, head (8B; the 3B's head is the embedding), layer.<i>.{q,k,v,o,gate,up,down}; norms norm.g,
     layer.<i>.ln1.g / ln2.g f16 [D]; rope.inv_freq f32."""
     from models.llama3 import reference_q8
@@ -222,7 +225,8 @@ def cert_tables_q8(q: np.ndarray, sc: np.ndarray, bi: np.ndarray, rows: int = 40
     Exact integer sums of squares (order-free), rounded up to f32. -> (codes i32[V, D*3/16], scales f16[V, D/64],
     norms f32[V, 2])."""
     from models.qwen3_asr.model import CERT_BITS, CERT_GROUP
-    V, D = q.shape
+    V, D = sc.shape[0], sc.shape[1] * 64  # q u8 [V, D], or a packed 4-bit head u8 [V, D / 2] (the 4-bit port)
+    q4 = q.shape[1] * 2 == D
     G = D // CERT_GROUP
     qmax = 2 ** (CERT_BITS - 1) - 1
     codes = np.empty((V, G * 12), np.uint32)
@@ -236,7 +240,10 @@ def cert_tables_q8(q: np.ndarray, sc: np.ndarray, bi: np.ndarray, rows: int = 40
         return np.where(f.astype(np.float64) < n, np.nextafter(f, np.float32(np.inf)), f)
 
     for a in range(0, V, rows):
-        qq = np.asarray(q[a:a + rows]).astype(np.int64).reshape(-1, G, CERT_GROUP)
+        qa = np.asarray(q[a:a + rows])
+        if q4:  # byte i = values 2i (low nibble), 2i + 1 (high)
+            qa = np.stack((qa & 0x0F, qa >> 4), axis=-1).reshape(len(qa), D)
+        qq = qa.astype(np.int64).reshape(-1, G, CERT_GROUP)
         si = np.rint(np.asarray(sc[a:a + rows]).astype(np.float64) * 2.0 ** 24).astype(np.int64)[:, :, None]
         bi_ = np.rint(np.asarray(bi[a:a + rows]).astype(np.float64) * 2.0 ** 24).astype(np.int64)[:, :, None]
         wi = si * qq + bi_                                                  # exact w 2^24
@@ -330,8 +337,12 @@ def build_generate(sd: dict, size: str, device: str = "gpu", variant: str = "bas
 
     assert variant in VARIANTS
     cfg = CONFIGS[size]
-    q8 = size in Q8
+    q8 = size in Q8  # a quantized MLX checkpoint (8 or 4 bits)
+    qb = f"q{BITS.get(size, 8)}"  # its op family: *_q8_opt / *_q4_opt, dequant_q8 / dequant_q4
     O, c = _ops(device), _consts(sd, device)
+
+    def qop(name):  # e.g. qop("gemm_add") -> O.gemm_add_q4_opt for a 4-bit size
+        return getattr(O, f"{name}_{qb}_opt")
     to_cpu = (lambda x: x) if device == "cpu" else lk.ops.to_cpu
     T, P = (1 if token_io else lk.Sym("T")), lk.Sym("P")
     W = cfg.kv_heads * cfg.head_dim
@@ -350,14 +361,17 @@ def build_generate(sd: dict, size: str, device: str = "gpu", variant: str = "bas
 
     def layer_q8(i, h, pos, kc, vc, inv, last):  # layer_opt with 8-bit weights (docs/impl-notes/llama3-q8-port-plan.md B9)
         p = f"layer.{i}."
-        qkv = O.rmsnorm_gemm_q8_opt(h, c(p + "ln1.g"), *qw(p + "qkv"), cfg.eps)
-        q = O.rope_kv_opt(qkv, inv, pos, kc, vc)
-        att = O.attention_gqa_opt(q, kc, vc, pos, q_heads=cfg.q_heads, kv_heads=cfg.kv_heads)
+        qkv = qop("rmsnorm_gemm")(h, c(p + "ln1.g"), *qw(p + "qkv"), cfg.eps)
+        if qb == "q4":  # RoPE + the KV write in the decode attention's prologue (bit-identical; C12)
+            att = O.attention_rope_kv_opt(qkv, inv, pos, kc, vc, q_heads=cfg.q_heads, kv_heads=cfg.kv_heads)
+        else:
+            q = O.rope_kv_opt(qkv, inv, pos, kc, vc)
+            att = O.attention_gqa_opt(q, kc, vc, pos, q_heads=cfg.q_heads, kv_heads=cfg.kv_heads)
         if last:
             att, h = tail_row(att), tail_row(h)
-        h = O.gemm_add_q8_opt(att, *qw(p + "o"), h)
-        mlp = O.rmsnorm_gemm_swiglu_q8_opt(h, c(p + "ln2.g"), *qw(p + "gateup"), cfg.eps)
-        return O.gemm_add_q8_opt(mlp, *qw(p + "down"), h)
+        h = qop("gemm_add")(att, *qw(p + "o"), h)
+        mlp = qop("rmsnorm_gemm_swiglu")(h, c(p + "ln2.g"), *qw(p + "gateup"), cfg.eps)
+        return qop("gemm_add")(mlp, *qw(p + "down"), h)
 
     def layer_opt(i, h, pos, kc, vc, inv, last):
         p = f"layer.{i}."
@@ -373,14 +387,20 @@ def build_generate(sd: dict, size: str, device: str = "gpu", variant: str = "bas
     def fn(ids, pos, kv):
         inv = c("rope.inv_freq")
         if variant == "opt" and q8:
-            h = O.embedding_q8_opt(ids if token_io else lk.ops.to_gpu(ids), *qw("embed"))
+            h = qop("embedding")(ids if token_io else lk.ops.to_gpu(ids), *qw("embed"))
             for i in range(cfg.layers):
                 h = layer_q8(i, h, pos, cache_view(kv, i, 0), cache_view(kv, i, 1), inv, i == cfg.layers - 1)
             normed = O.rmsnorm(h, c("norm.g"), cfg.eps)
-            if token_io:  # the certified head on the 8-bit table (B12): the dense q8 head's token, fewer bytes
-                return lk.ops.f16_gpu.lm_head_argmax_cert_q8_opt_f16_gpu(
+            # token_io: the certified head on the 8-bit table (B12: the dense q8 head's token, fewer bytes); at 4 bits
+            # the 6-bit screen tables (0.30 GB on the 3B) outweigh the 4-bit head itself (0.22 GB): the dense head +
+            # argmax (C12). LLAMA3_Q4_CERT_HEAD=1 / 0 overrides (A/B).
+            cert = os.environ.get("LLAMA3_Q4_CERT_HEAD", "0") == "1" if qb == "q4" else True
+            if token_io and cert:
+                return getattr(lk.ops.f16_gpu, f"lm_head_argmax_cert_{qb}_opt_f16_gpu")(
                     normed, *qw(table), c("head.cert.codes"), c("head.cert.scales"), c("head.cert.norms"))
-            return to_cpu(O.lm_head_last_q8_opt(normed, *qw(table)))
+            if token_io:
+                return lk.ops.f16_gpu.argmax_f32_gpu(qop("lm_head_last")(normed, *qw(table)))
+            return to_cpu(qop("lm_head_last")(normed, *qw(table)))
         if variant == "opt":
             h = O.embedding_dev(ids, c("embed")) if token_io else O.embedding(ids, c("embed"))
             for i in range(cfg.layers):
@@ -393,7 +413,7 @@ def build_generate(sd: dict, size: str, device: str = "gpu", variant: str = "bas
         def w(name, kn=True):  # a weight: f16 as folded, or the 8-bit one dequantized ([K, N] for gemm, [V, D] tables)
             if not q8:
                 return c(name + ".w") if kn else c(name)
-            return O.dequant_q8(c(name + ".q"), c(name + ".s"), c(name + ".b"), transpose=kn)
+            return getattr(O, f"dequant_{qb}")(c(name + ".q"), c(name + ".s"), c(name + ".b"), transpose=kn)
 
         h = O.embedding(ids, w("embed", kn=False))
         for i in range(cfg.layers):

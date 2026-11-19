@@ -189,6 +189,20 @@ def _rope_tab(x, pos, inv_freq):
     return TensorType(f16, x.shape)
 
 
+@kernel_op("dequant_q4_f16_gpu")
+def _dequant_q4_gpu(q, scales, biases, *, transpose):
+    from .f16 import _dequant_q4
+
+    return _dequant_q4(q, scales, biases, transpose=transpose)
+
+
+def dequant_q4_f16_gpu(q, scales, biases, transpose=False):
+    """dequant_q4 (ops.f16) on the GPU (the same arithmetic; transpose=True: f16[K, N])."""
+    from .kokoro import _int
+
+    return _dequant_q4_gpu(q, scales, biases, transpose=_int(int(bool(transpose)), "transpose"))
+
+
 @kernel_op("dequant_q8_f16_gpu")
 def _dequant_q8_gpu(q, scales, biases, *, transpose):
     from .f16 import _dequant_q8
@@ -605,6 +619,102 @@ def lm_head_argmax_cert_q8_opt_f16_gpu(x, q, scales, biases, codes, cscales, nor
     return TensorType(i64, [1])
 
 
+# --- 4-bit weights (MLX affine 4-bit, group 64; docs/impl-notes/llama3-q4-port-plan.md) ------------------------------
+# The 8-bit ops with q packed u8[N, K / 2] (byte i = values 2i (low nibble), 2i + 1 (high nibble)); the same per-M
+# kernel paths with a 4-bit unpack, the same arithmetic (M = 1: float s * sum(x q) + b * sum(x); M > 1: x @ f16(w)^T).
+
+
+def _q4_rule(x, q, sc, bi):
+    from ..dtypes import u8
+
+    _f16(x, rank=2)
+    check(isinstance(q.type, TensorType) and q.dtype is u8 and q.rank == 2, "q must be u8[N, K / 2]")
+    _f16(sc, bi, rank=2)
+    k = _static(x.shape[1], "K")
+    check(k % 64 == 0, "K must be a multiple of 64")
+    check(_static(q.shape[1], "K / 2") * 2 == k, "q must be u8[N, K / 2] (packed 4-bit) for x f16[M, K]")
+    for t in (sc, bi):
+        check(_static(t.shape[1], "K / 64") * 64 == k and as_dim(t.shape[0]) == as_dim(q.shape[0]),
+              "scales / biases must be f16[N, K / 64]")
+    return q.shape[0], k
+
+
+@kernel_op("gemm_add_q4_opt_f16_gpu", scratch=1)
+def _gemm_add_q4_opt(x, q, sc, bi, res):
+    n, k = _q4_rule(x, q, sc, bi)
+    _res_rule(x, None, res, n)
+    return TensorType(f16, [x.shape[0], n]), TensorType(f16, [n, k])
+
+
+def gemm_add_q4_opt_f16_gpu(x, q, scales, biases, res):
+    """res + x f16[M, K] @ w^T for the 4-bit w (q u8[N, K / 2], scales / biases f16[N, K / 64]) -> f16[M, N]."""
+    return _gemm_add_q4_opt(x, q, scales, biases, res)
+
+
+def _rms_gemm_q4_rule(x, g, q, sc, bi, swiglu):
+    _f16(g, rank=1)
+    nw, k = _q4_rule(x, q, sc, bi)
+    check(g.shape[0] == x.shape[1], "g must be f16[K]")
+    n = nw
+    if swiglu:
+        n2 = _static(nw, "2N")
+        check(n2 % 2 == 0, "q must be u8[2N, K / 2] ([gate ; up])")
+        n = n2 // 2
+    return TensorType(f16, [x.shape[0], n]), TensorType(f16, list(x.shape)), TensorType(f16, [nw, k])
+
+
+@kernel_op("rmsnorm_gemm_q4_opt_f16_gpu", scratch=2)
+def _rmsnorm_gemm_q4_opt(x, g, q, sc, bi, *, eps):
+    return _rms_gemm_q4_rule(x, g, q, sc, bi, False)
+
+
+def rmsnorm_gemm_q4_opt_f16_gpu(x, g, q, scales, biases, eps=1e-6):
+    """rmsnorm_gemm_nk_opt with the 4-bit weight -> f16[M, N] (scratch: the normalized rows, the dequantized weight)."""
+    return _rmsnorm_gemm_q4_opt(x, g, q, scales, biases, eps=_float(eps, "eps"))
+
+
+@kernel_op("rmsnorm_gemm_swiglu_q4_opt_f16_gpu", scratch=2)
+def _rmsnorm_gemm_swiglu_q4_opt(x, g, q, sc, bi, *, eps):
+    return _rms_gemm_q4_rule(x, g, q, sc, bi, True)
+
+
+def rmsnorm_gemm_swiglu_q4_opt_f16_gpu(x, g, q, scales, biases, eps=1e-6):
+    """rmsnorm_gemm_swiglu_nk_opt with the 4-bit w = [gate ; up] (q u8[2N, K / 2]) -> f16[M, N]."""
+    return _rmsnorm_gemm_swiglu_q4_opt(x, g, q, scales, biases, eps=_float(eps, "eps"))
+
+
+@kernel_op("embedding_q4_opt_f16_gpu")
+def embedding_q4_opt_f16_gpu(ids, q, scales, biases):
+    """The 4-bit table's rows: s * q + b of rows ids (i64[T], read on the GPU) -> f16[T, D] (q u8[V, D / 2], scales /
+    biases f16[V, D / 64]). An id outside [0, V) reads row 0 (as embedding_dev)."""
+    from ..dtypes import u8
+
+    check(isinstance(ids.type, TensorType) and ids.dtype is i64 and ids.rank == 1, "ids must be i64[T]")
+    check(isinstance(q.type, TensorType) and q.dtype is u8 and q.rank == 2, "q must be u8[V, D / 2]")
+    _f16(scales, biases, rank=2)
+    return TensorType(f16, [ids.shape[0], _static(q.shape[1], "D / 2") * 2])
+
+
+@kernel_op("lm_head_last_q4_opt_f16_gpu")
+def lm_head_last_q4_opt_f16_gpu(x, q, scales, biases):
+    """x[T-1] @ w^T in f32 for x f16[T, D] and the 4-bit head (q u8[V, D / 2], scales / biases f16[V, D / 64]) ->
+    f32[1, V] (the K-split 4-bit GEMV, f32 output)."""
+    v, _ = _q4_rule(x, q, scales, biases)
+    return TensorType(f32, [1, v])
+
+
+@kernel_op("lm_head_argmax_cert_q4_opt_f16_gpu")
+def lm_head_argmax_cert_q4_opt_f16_gpu(x, q, scales, biases, codes, cscales, norms):
+    """argmax of x[T-1] @ w^T for the 4-bit head (q u8[V, D / 2], scales / biases f16[V, D / 64]) -> i64[1], equal to
+    lm_head_last_q4_opt + argmax_f32 bit for bit, through the certified 6-bit screen (B12; the f16 op's tables built
+    from the exactly dequantized head: codes i32[V, D*3/16], cscales f16[V, D/64], norms f32[V, 2])."""
+    v, _ = _q4_rule(x, q, scales, biases)
+    check(isinstance(codes.type, TensorType) and codes.dtype is i32 and codes.rank == 2, "codes must be i32[V, D*3/16]")
+    check(isinstance(cscales.type, TensorType) and cscales.dtype is f16 and cscales.rank == 2, "cscales must be f16[V, D/64]")
+    check(isinstance(norms.type, TensorType) and norms.dtype is f32 and norms.rank == 2, "norms must be f32[V, 2]")
+    return TensorType(i64, [1])
+
+
 # --- 12-bit weights (w12; docs/kernels/gemm.md "12-bit weights") -------------------------------------------------
 # The [N, K] ops above with the weights as lossless 12-bit planes (no f16 copy): hi u8[N, K] (sign, 4-bit exponent,
 # top 3 mantissa bits), lo u8[N, K/2] (4 more mantissa bits, element 2j in the low nibble), and an exact correction
@@ -868,6 +978,35 @@ def attention_qkv_opt_f16_gpu(qkv, qg, kg, pos, kc, vc, eps=1e-6, theta=1e6, q_h
                               kv_heads=_int(kv_heads, "kv_heads"), q_heads=_int(q_heads, "q_heads"))
 
 
+# rope_kv_opt + attention_gqa_opt as one op (Llama 3; the 4-bit port C12); scratch: the T > 1 path's q, the partials
+@kernel_op("attention_rope_kv_opt_f16_gpu", inout=[3, 4], scratch=2)
+def _attention_rope_kv_opt(qkv, inv_freq, pos, kc, vc, *, kv_heads, q_heads):
+    _f16(qkv, kc, vc, rank=2)
+    _pos(pos)
+    _same(kc, vc, "vc")
+    check(isinstance(inv_freq.type, TensorType) and inv_freq.dtype is f32 and inv_freq.rank == 1,
+          "inv_freq must be f32[head_dim / 2]")
+    hd = 2 * _static(inv_freq.shape[0], "len(inv_freq)")
+    check(hd in (64, 128), "head_dim must be 64 or 128")
+    c, w = _static(qkv.shape[1], "qkv width"), _static(kc.shape[1], "cache width")
+    check(w % hd == 0 and c > 2 * w and (c - 2 * w) % hd == 0,
+          "qkv must be f16[T, Hq * hd + 2 W] for caches f16[P, W] (W = Hkv * hd)")
+    cq = c - 2 * w
+    check(kv_heads >= 1 and q_heads % kv_heads == 0 and cq == q_heads * hd and w == kv_heads * hd,
+          "qkv / caches must match q_heads / kv_heads x head_dim")
+    return (TensorType(f16, [qkv.shape[0], cq]), TensorType(f16, [qkv.shape[0], cq]),
+            TensorType(f32, [q_heads * 32 * (128 + 4)]))
+
+
+def attention_rope_kv_opt_f16_gpu(qkv, inv_freq, pos, kc, vc, q_heads=32, kv_heads=8):
+    """rope_kv_opt_f16_gpu + attention_gqa_opt_f16_gpu in one op (Llama 3): writes the caches at pos..pos+T and returns
+    the attention output f16[T, Hq * hd]. At T = 1 with head dim 128 the RoPE and the KV write run in the decode
+    attention kernel's prologue (f16.attn_fuse_qkr, default on: one dispatch fewer per layer; bit-identical);
+    otherwise the two kernels."""
+    return _attention_rope_kv_opt(qkv, inv_freq, pos, kc, vc, kv_heads=_int(kv_heads, "kv_heads"),
+                                  q_heads=_int(q_heads, "q_heads"))
+
+
 def _opt_head_dim(c, heads):
     hd = _head_dim(c, heads)
     check(hd in (64, 128), "head_dim must be 64 or 128")
@@ -916,3 +1055,28 @@ def audio_cnn_opt_f16_gpu(features, w1, b1, w2, b2, w3, b3, w_out):
     t = audio_cnn_f16_gpu.__wrapped__(features, w1, b1, w2, b2, w3, b3, w_out)
     check(_static(w1.shape[0], "Co") % 4 == 0, "Co must be a multiple of 4")
     return t
+
+
+# ---- measurement probes (prof-lokinfer `peaks` / `access-pattern`; not model kernels) ----------------------------
+
+@kernel_op("probe_read_gpu", nohoist=True)
+def probe_read_gpu(x, *, threads):
+    """Reads every byte of x i32[N] (N % 4 == 0) once with `threads` GPU threads (grid-stride 16-byte loads) -> an
+    i32[1] sink that is never written in practice: the DRAM read-bandwidth probe."""
+    check(isinstance(x.type, TensorType) and x.dtype is i32 and x.rank == 1, "x must be i32[N]")
+    check(_static(x.shape[0], "N") % 4 == 0, "N must be a multiple of 4")
+    check(threads >= 32 and threads % 32 == 0, "threads must be a positive multiple of 32")
+    return TensorType(i32, [1])
+
+
+@kernel_op("probe_rows_gpu", nohoist=True)
+def probe_rows_gpu(x, *, step, tiled):
+    """Reads x i32[R, C] (R % 32 == 0, row bytes 4C a multiple of 16 * step) once in the row-wise (tiled=0: each
+    lane walks its own row) or tiled (tiled=1: 512 contiguous bytes per load instruction) order -> an i32[1] sink:
+    the access-pattern probe (metal-perf's)."""
+    check(isinstance(x.type, TensorType) and x.dtype is i32 and x.rank == 2, "x must be i32[R, C]")
+    check(_static(x.shape[0], "R") % 32 == 0, "R must be a multiple of 32")
+    check(step >= 1 and (_static(x.shape[1], "C") * 4) % (16 * step) == 0, "row bytes must be a multiple of 16 * step")
+    check(tiled in (0, 1), "tiled must be 0 or 1")
+    return TensorType(i32, [1])
+

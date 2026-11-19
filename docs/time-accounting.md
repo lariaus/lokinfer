@@ -54,6 +54,8 @@ Use it to size the next experiments; a step that grows past ~20–30 min gets sp
 | **iPhone in-model `--quick` A/B, 4 GPU cases × 2 sides** (cool to fair, <= 60 s per case) | ~7 min | 2026-11-07 tile / steel A/B |
 | **waiting for the shared phone lock** (3 agents, <= 15 min sessions) | 3–15 min per session | 2026-11-07 evening |
 | **profiler analysis feature** (pure Python: columns, summary, tests on fixtures, HTML report) | 5–10 min | 2026-11-09 speed-of-light columns |
+| **porting a ~3 kLOC Python tool to Rust with byte-identical output** (2 parallel agents for the big modules + main thread; parity checked on real data) | ~1 h | 2026-11-18 prof-lokinfer |
+| **parity sweep: re-running an analysis over every recorded run** (775 runs, both implementations) | ~70 s | 2026-11-18 |
 | **runtime option plumbing across C++ / Python / remote / config file + tests** | ~10 min | 2026-11-09 `RuntimeOptions::settings` |
 | **non-perturbing runtime measurement tool** (Metal feedback times + CLI + test) | ~3 min | 2026-11-09 `prof-lokinfer overhead` |
 | **runtime A/B, alternating in one process** (2–4 variants × 4–10 rounds) | 30 s–1 min per model | 2026-11-09 commit growth |
@@ -234,3 +236,16 @@ until it is measured interleaved with long idles. Big models on a 32 GB Mac: wat
 
 Lessons: on a quantized port the iPhone needs its own kernel path (tensor ops), not the Mac's; read each model's head
 counts against the kernels' assumptions (G = 1 for 3-head groups); confirm decode A/Bs in separate processes.
+
+### Llama 3 4-bit port (2026-11-18, 11:15 → 16:45; Mac + iPhone until 13:05, Mac only after)
+
+| block | time | notes |
+|---|---|---|
+| C0-C10: format study, reference (= mx.dequantize bit for bit), goldens (3B 9 min, 8B 19 min), BITS = 4 on every q8 kernel + *_q4_opt ops + tests | 11:15 → 11:55, ~40 min | the 8-bit kernels took a BITS parameter: op tests passed at the first run on both devices |
+| C6 baselines: Q4_0 GGUFs, iPhone llama.cpp + MLX Swift, Mac MLX + llama.cpp, Core AI 8B 4-bit export + run | 11:30 → 14:35 in parallel | iPhone runs first died (signal 9) to the LokiHost watchdog (~10 min) |
+| C11-C12 iPhone: GEMV shapes, dense head + argmax, tensor half dequant, 2 tile restructurings (both slower) | 12:00 → 13:05 | the phone was taken back mid-work |
+| C11-C15 Mac: GEMV bytes-in-flight (4x4, v32 4x2), half-dequant few-row, RoPE in the attention prologue, split rules, interleaved rounds | 12:00 → 16:30 | ~45 % of the time went to measurement under a shared, bimodal GPU; microbenches (op alone, 16 distinct weights) made ranking possible |
+| a full slow test_llama3.py run (other models' 16 + 8.5 GB) swapped the Mac | ~16:28 → 16:35 | never run other models' big suites during a port |
+
+Lessons: re-tune bytes in flight per lane when the bits per weight change; a "fewer bytes" trick (certified head)
+can invert at lower precision; on a shared Mac rank kernels on op microbenches and settle cases with interleaved rounds.

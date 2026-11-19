@@ -27,6 +27,7 @@ Reference impls per model × device. `target` (an artificial goal, never a basel
 | Qwen3-ASR-1.7B (f16, § 8; 2026-11-06) | torch eager, torch.compile, llama.cpp | torch MPS, torch.compile MPS, MLX, MLX Swift (Mac CLI), llama.cpp Metal, Core AI (+ pipelined), Core ML (LM only, 2026-11-14) | llama.cpp | MLX Swift, llama.cpp Metal, Core AI, Core ML (LM only, 2026-11-14) |
 | Llama 3 f16 (§ 9; 2026-11-16): 8B Mac, 1B iPhone | — | torch MPS, MLX, llama.cpp Metal, Core AI | — | MLX Swift, llama.cpp Metal, Core AI |
 | Llama 3 8-bit (§ 9; 2026-11-17): 8B Mac, 3B iPhone | — | MLX (the mlx-community checkpoints), llama.cpp Metal Q8_0 (converted from the bf16 originals: same 8.5 bits / weight); Core AI: no int8 preset | — | MLX Swift (decode C=8192 dies: phone memory), llama.cpp Metal Q8_0 |
+| Llama 3 4-bit (§ 9c; 2026-11-18): 8B Mac, 3B iPhone | — | MLX (the mlx-community checkpoints), llama.cpp Metal Q4_0, Core AI (macOS 4-bit preset, INT4 per block of 32) | — | MLX Swift, llama.cpp Metal Q4_0 |
 | Kokoro-82M | torch eager, torch.compile, ExecuTorch XNNPACK | torch MPS, torch.compile MPS, MLX, MLX Swift | ExecuTorch XNNPACK | MLX Swift |
 | ResNet-18 | torch eager, torch eager tuned, torch.compile | torch MPS, torch.compile MPS, MLX | in progress (ExecuTorch XNNPACK) | none yet |
 | MobileNetV2 | torch eager, torch.compile | torch MPS, torch.compile MPS, MLX | in progress (ExecuTorch XNNPACK) | none yet |
@@ -451,3 +452,29 @@ The 8-bit port (docs/models/llama3-8bit.md) compares against the top candidates 
   on the phone at a time. The commands: impl-notes/iphone-baselines.md "Llama 3".
 - Close Mac decode cases (~1 ms run-to-run spread on 2026-11-17): recorded as the medians of 3 rounds alternating
   lokinfer and MLX in separate processes, 30 s cool-down before each case.
+
+### 9c. Llama 3 4-bit (8B Mac GPU, 3B iPhone GPU; 2026-11-18)
+
+The 4-bit port (docs/models/llama3-4bit.md), against the top candidates that run a 4-bit model:
+- **MLX** (Mac) / **MLX Swift** (iPhone) on the mlx-community 4-bit checkpoints themselves (the same weights);
+  verify = the q4 golden tokens (match on both devices). MLX Swift's decode C=8192 runs at 4 bits. Correction
+  (2026-11-18 21:00): the recorded MLX Swift numbers came from mlx-swift-lm 3.32.3 -> mlx-swift 0.32.3, which vendors
+  MLX v0.32.2 (`1f8e74e`), not `36969c0` as written here before. Re-baselined (2026-11-18 evening) with two newer
+  builds: **release** = mlx-swift-lm 3.33.0 -> mlx-swift 0.33.0 -> MLX `36969c0` (after v0.32.4, the latest MLX
+  release, 2026-10-14); **main** = the same with the vendored MLX at main `14dc9c6` (2026-11-18, contains PR #4682's
+  split-K quantized matmul on NAX, merged after v0.32.4; mlx-c at its main `a26f2d5` + one local line: MLX main's new
+  `window_size` argument of `scaled_dot_product_attention` (#4734) passed as -1 = no window). Apps:
+  `<baselines>/llama3-mlx-swift` (release) and `<baselines>/llama3-mlx-swift-main` (main, local packages under
+  `<baselines>/downloads/mlx-main-build`).
+- **llama.cpp Q4_0** (Mac + iPhone): `llama-quantize` Q4_0 of the f16 GGUFs (`<baselines>/models/llama3/
+  Llama-3.1-8B-Instruct-Q4_0.gguf` 4.66 GB, `Llama-3.2-3B-Instruct-Q4_0.gguf` 1.92 GB; the 3B's f16 GGUF converted with
+  `<baselines>/.venv-llamacpp`): 4.5 bits per weight like MLX's 4-bit groups of 64 and the fastest 4-bit type on Metal
+  (hand-written GEMV / few-row MMA kernels; Q4_K only runs generic paths). llama-quantize keeps the tied output /
+  embedding at q6_K. A different quantization: the Mac check compares the first words with the f16 reference (OK);
+  the iPhone token verify differs from the MLX-format goldens (expected).
+- **Core AI** (Mac): no Llama 3 preset; the f16 port's Mistral-class export (`coreai-llama3/export_llama3.py`) with the
+  macOS `--compression 4bit` preset (INT4 symmetric per block of 32, a different 4-bit format), single entry point
+  (`llama31-8b-4bit-1e-last`, 4.2 GB, 16512 context), harness `llama3-coreai-mac`. iPhone: not run (the user took the
+  phone during the port).
+- Mac timings are noisy when other apps use the GPU (bimodal: the same config 15 or 25 ms): every Mac case recorded
+  as the median of 3 rounds alternating lokinfer / llama.cpp / MLX in separate processes, 30 s cool-down per case.
