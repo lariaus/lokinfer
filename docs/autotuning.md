@@ -1,5 +1,7 @@
 # Autotuning [built 2026-11-11]
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](profiling.md) "Two profilers".
+
 Kernels expose their choices as **runtime settings** (docs/runtime.md "Runtime options": tiles, split sizes, kernel
 paths, thresholds). The autotuner measures those settings on real workloads and writes the winners back as per-model,
 per-device tuned settings (`models/<model>/runtime_options.json`), which the benches, the profiler and the model

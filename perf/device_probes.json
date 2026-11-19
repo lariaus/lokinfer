@@ -1,0 +1,58 @@
+{
+ "mac-gpu": {
+  "read": {
+   "gbs": 358.9,
+   "threads": 1048576,
+   "buffers": 4,
+   "mib_per_buffer": 512,
+   "measured": "2026-11-18T18:46:49",
+   "host": {
+    "device": "Mac GPU"
+   }
+  },
+  "access_pattern": {
+   "rowwise_gbs": 268.8,
+   "tiled_gbs": 353.2,
+   "rows": 34816,
+   "row_bytes": 2560,
+   "copies": 12,
+   "measured": "2026-11-18T18:46:51",
+   "host": {
+    "device": "Mac GPU"
+   }
+  }
+ },
+ "iphone-gpu": {
+  "read": {
+   "gbs": 111.7,
+   "threads": 1048576,
+   "buffers": 4,
+   "mib_per_buffer": 128,
+   "measured": "2026-11-18T18:48:32",
+   "host": {
+    "device": "iPhone19,3",
+    "os": "27.0",
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "build": "25f81fec35fc",
+    "runtime_env": ""
+   }
+  },
+  "access_pattern": {
+   "rowwise_gbs": 81.0,
+   "tiled_gbs": 110.2,
+   "rows": 34816,
+   "row_bytes": 2560,
+   "copies": 6,
+   "measured": "2026-11-18T18:48:54",
+   "host": {
+    "device": "iPhone19,3",
+    "os": "27.0",
+    "thermal": "nominal",
+    "low_power_mode": false,
+    "build": "25f81fec35fc",
+    "runtime_env": ""
+   }
+  }
+ }
+}

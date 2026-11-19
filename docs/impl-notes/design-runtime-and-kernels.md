@@ -1,5 +1,7 @@
 # Design: Kernel ABI, Registry & Runtime
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 Status: **v1.1** (2026-11-01). Sections are marked **[built]** or **[planned]**. **Built:** kernel ABI + registry
 (structural attrs kept out of the int ABI, registry ↔ Python check), executable/slot table, CPU interpreter, thread
 pool (P-cores at USER_INTERACTIVE QoS, per-kernel work threshold), Metal 4 direct encode with byte-range barriers,

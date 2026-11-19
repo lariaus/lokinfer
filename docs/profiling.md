@@ -5,6 +5,28 @@ iPhone GPU), and how to compare it with the PyTorch reference. Sections are mark
 tested) or **[planned]**. Measurement rules (timing protocol, power state) are in [benchmarking.md](benchmarking.md)
 and [perf-dashboard.md](perf-dashboard.md); this page is about *explaining* a number.
 
+## The profiler: prof-lokinfer (Rust), and prof-lokinfer-legacy (Python) [renamed 2026-11-19]
+
+- `tools/prof-lokinfer`: **the profiler**, in Rust (crate `tools/prof-lokinfer-rs/`, design: [prof-lokinfer.md](prof-lokinfer.md)).
+  Every command on this page. What has to execute lokinfer graphs or PyTorch (building targets, timed and profiled
+  calls, the remote iPhone, GPU inspect) runs in a Python engine process the Rust tool drives
+  (`lokinfer.prof.engine`, JSON lines); everything else (CLI, analysis, reports, viewer, Metal / xctrace / sample
+  tooling, the tuner's search) is native Rust. The wrapper builds the crate on first use (`build/prof-lokinfer/`).
+  `mlogs-viewer` is `prof-lokinfer viewer`, `prof-torch` is `prof-lokinfer torch`; `prof-minfer` is an alias.
+  Beyond the Python tool it has `peaks`, `access-pattern`, `idle-gap`, `lines`, `power` and `--power`
+  (inspired by metal-perf, [impl-notes/research-metal-perf.md](impl-notes/research-metal-perf.md)).
+- `tools/prof-lokinfer-legacy`: the Python implementation it replaced (`python/lokinfer/prof/`; was `prof-lokinfer`
+  until 2026-11-19, when the Rust tool, until then `prof-lokinfer-v2`, took the name). The same commands, flags, text
+  output and run format: a run written by one is read by the other's `ls` / `compare` / `report` and by mlogs-viewer.
+  It stays the reference of the parity tests (`tests/tools/test_prof_parity.py`: analysis, report, ls / compare and the
+  metal tools byte-identical; `build_run` identical on all 775 recorded runs at the port).
+- **Measuring clocks and comparing with other frameworks** (lesson of 2026-11-19): a `--power` block's clocks belong
+  to that command's workload and measurement mode. `overhead` / `tune` record command-buffer times and the default
+  Llama decode targets build the logits graph, not the token-io step the dashboard records: their ~900 MHz was read
+  against MLX's benchmark at 1398 MHz as "MLX gets the top clock", which was wrong (both run 1398 MHz in the
+  benchmarks). Compare clocks with `prof-lokinfer power -- <benchmark command>` around each framework's real
+  benchmark, and profile / A/B the decode step on the `llama3_*_decode_tio` targets (the recorded graph).
+
 ## Quick start [built]
 
 ```sh
@@ -20,7 +42,8 @@ tools/mlogs-viewer                                     # browse every run (http:
 `tools/prof-torch`. Every tool runs with the repo's `.venv`. Runs go to `prof-runs/` (git-ignored; override with
 `LOKINFER_PROF_DIR`).
 
-Models: `kokoro`, `mnist`, `resnet18`, `mobilenet_v2`, `dcgan_g`, `dcgan_d`, `gpt2`, `gpt2_decode` (one decode step at `-c "decode P=512"`; the cache is not prefilled, which does not change the work), `qwen3asr_enc` / `qwen3asr_prefill` / `qwen3asr_decode` (the optimized Qwen3-ASR graphs on the golden inputs: `-c "enc 30s"`, `-c "prefill 300s"` = its first 2048-id chunk, `-c "decode C=4096"` = one step over 4096 keys; the KV cache is allocated on the profiled device like the bench's (capacity rounded up to 1024, the first C rows filled with random data); 4 GB of weights: under the big-model lock), `llama3_8b_prefill` / `llama3_8b_decode` / `llama3_1b_prefill` / `llama3_1b_decode` (Llama 3 f16) and `llama3_8b_q8_prefill` / `llama3_8b_q8_decode` / `llama3_3b_q8_prefill` / `llama3_3b_q8_decode` (the 8-bit port; `-c "prefill 128"`, `-c "decode C=1024"`; decode = one step over C keys of a non-prefilled cache, filled per layer in float32; big models under the big-model lock. Caution: `prof-lokinfer tune` keeps every variant's graph in one process: for the 8B decode it slowed all variants ~30 % and inverted a ranking; confirm decode choices with one process per variant) (the benches' builds, cases and
+Models: `kokoro`, `mnist`, `resnet18`, `mobilenet_v2`, `dcgan_g`, `dcgan_d`, `gpt2`, `gpt2_decode` (one decode step at `-c "decode P=512"`; the cache is not prefilled, which does not change the work), `qwen3asr_enc` / `qwen3asr_prefill` / `qwen3asr_decode` (the optimized Qwen3-ASR graphs on the golden inputs: `-c "enc 30s"`, `-c "prefill 300s"` = its first 2048-id chunk, `-c "decode C=4096"` = one step over 4096 keys; the KV cache is allocated on the profiled device like the bench's (capacity rounded up to 1024, the first C rows filled with random data); 4 GB of weights: under the big-model lock), `llama3_8b_prefill` / `llama3_8b_decode` / `llama3_1b_prefill` / `llama3_1b_decode` (Llama 3 f16) and `llama3_8b_q8_prefill` / `llama3_8b_q8_decode` / `llama3_3b_q8_prefill` / `llama3_3b_q8_decode` (the 8-bit port; the 4-bit
+port: `llama3_8b_q4_*` / `llama3_3b_q4_*`; `-c "prefill 128"`, `-c "decode C=1024"`; decode = one step over C keys of a non-prefilled cache, filled per layer in float32; big models under the big-model lock. Caution: `prof-lokinfer tune` keeps every variant's graph in one process: for the 8B decode it slowed all variants ~30 % and inverted a ranking; confirm decode choices with one process per variant) (the benches' builds, cases and
 inputs, `python/lokinfer/prof/targets.py`), or a saved `model.lkm` with `--inputs args.npz` (arrays in argument
 order). `-c CASE` picks the input case (Kokoro: `real28`, `real117` (default), `rand510`).
 

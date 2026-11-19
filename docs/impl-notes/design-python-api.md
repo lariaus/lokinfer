@@ -1,5 +1,7 @@
 # Design: Python API
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 Status: **v1.1** (2026-11-01). Thin, declarative, IR-shaped **[user]**. **Built:** dtypes, dims, types, Tensor
 (numpy/DLPack zero-copy on CPU, MPS import), `kernel_op`, tracing `compile()` (static/dynamic/input_types), eager
 kernel calls, `reshape`/`flatten` views, `save`/`load`, `compile_ir`, `compile(..., pipeline=[...])`, explicit device

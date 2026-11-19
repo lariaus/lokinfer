@@ -1,5 +1,7 @@
 # MNIST MLP on lokinfer
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 A 784 → 128 → 64 → 10 multilayer perceptron (ReLU between layers), the smallest real model of the plan. It exercises
 GEMM with fused bias/ReLU epilogues, dynamic batch, weight loading from a `.pth` and init-time weight preparation.
 

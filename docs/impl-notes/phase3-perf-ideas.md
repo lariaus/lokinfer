@@ -1,5 +1,7 @@
 # Phase 3: ideas to make speech-to-text faster end to end (audit, 2026-11-15)
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 The user asked (2026-11-15): "review the whole implementation for phase 3, do a full audit, and find places where you
 think things can be optimized to get better perf E2E ... Don't add speculation techniques yet. The goal is to build a
 list of ideas ... a kind of plan ... search online also to find tools / tricks / ideas". This file is that plan: what

@@ -1,5 +1,7 @@
 # Llama 3 f16 port: plan and status
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 User request (2026-11-15): port Llama 3 in f16 with `docs/how-to-port-model.txt` — Mac
 `meta-llama/Llama-3.1-8B-Instruct`, iPhone `meta-llama/Llama-3.2-1B-Instruct`. Forward pass only (no tokenizer,
 sampling or chat pipeline). Todo: `docs/todo.md` "Llama 3 f16 port" (L0-L16) + the dashboard TODO. **Closed 2026-11-17: every step done.**

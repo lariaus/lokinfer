@@ -1,5 +1,7 @@
 # Phase 2 audit: P11 (kernel fusion candidates) and P14 (kernel I/O static specs)
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 Status: **analysis only** (2026-11-10). Nothing here was built or measured. The machine was busy with a dashboard run,
 so no compiler, AIR dump or benchmark ran for this note. Every gain below is an *upper bound or estimate* computed from
 existing profiles and from reading the source. §3 lists the commands to verify the P14 findings later.

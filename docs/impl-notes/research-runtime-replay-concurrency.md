@@ -1,5 +1,7 @@
 # Research: replay (ICB), concurrent dispatch, dispatch / barrier / encode overhead on Apple GPUs
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 Status: research only (2026-11-11). Nothing in lokinfer was changed or run; every lokinfer number here is quoted from
 docs/runtime.md, docs/todo.md (P3, P4, P5, P16), docs/impl-notes/phase2-gpu-forward-pass.md and
 research-metal-runtime.md. It answers the guide sections "Optimize pure single-thread Encode time", "Consider better

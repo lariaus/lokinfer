@@ -1,0 +1,5 @@
+#!/bin/sh
+# prof-lokinfer-legacy: the Python profiler (python/lokinfer/prof/), the reference implementation of prof-lokinfer
+# (Rust, tools/prof-lokinfer). Same commands; kept until the Rust tool has replaced it everywhere (docs/profiling.md).
+ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+exec "$ROOT/.venv/bin/python" -m lokinfer.prof.cli prof-lokinfer-legacy "$@"

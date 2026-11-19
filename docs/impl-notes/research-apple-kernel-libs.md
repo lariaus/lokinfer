@@ -1,5 +1,7 @@
 # Apple GPU kernel libraries vs lokinfer on our prefill shapes (todo I4.7)
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 2026-11-13, M2 Max (30-core GPU, Apple8, macOS 27). This note profiles philipturner/metal-flash-attention (MFA) and
 MLX 0.32.4 (`mx.fast.scaled_dot_product_attention`, `matmul`) on Qwen3-ASR-1.7B prefill shapes, and compares them
 with our kernels. It gives an external ceiling for prefill attention and prefill GEMM, lists the techniques the

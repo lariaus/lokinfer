@@ -1,5 +1,7 @@
 # Qwen3-ASR phase 2: GPU forward-pass performance (design notes)
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 Phase 2 (2026-11-09 .. 11-10) optimized the GPU forward passes (encoder, prefill, decode) on the Mac (M2 Max) and the
 iPhone (A20 Pro), without changing the end-to-end pipeline (that is phase 3). Plan and per-item verdicts:
 docs/todo.md "Qwen3-ASR phase 2"; diary: docs/worklog.md; results table: docs/models/qwen3-asr.md "Phase 2".

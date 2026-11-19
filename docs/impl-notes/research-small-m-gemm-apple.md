@@ -1,5 +1,7 @@
 # Small-M f16 GEMMs on Apple GPUs (M2 Max): llama.cpp mul_mm vs our steel tiles
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 Research note, 2026-11-11. Read-only study: no code was changed and nothing was benchmarked. Scope: Qwen3-ASR LM
 prefill GEMMs on the Mac (M2 Max, Apple8, no tensor ops) at M = 30-400. The shapes are qkv K=2048 N=4096, o K=2048
 N=2048, gate|up K=2048 N=2x6144 (SwiGLU), and down K=6144 N=2048.

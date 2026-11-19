@@ -1,5 +1,7 @@
 # How lokinfer was made faster than llama.cpp (and MLX Swift) on Qwen3-ASR (Mac GPU 2026-11-13, iPhone GPU 2026-11-14)
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 A method note for the next time a baseline beats us. Goal (user): faster than llama.cpp on every dashboard case, same
 f16 weights on both sides. Starting point: decode and short-prompt prefill 2-10 % behind; end of the day: every Mac GPU
 case ahead (decode -12..-24 %, prefill -10..-23 %, e2e -19 %, encoder -43..-60 %; docs/models/qwen3-asr.md).

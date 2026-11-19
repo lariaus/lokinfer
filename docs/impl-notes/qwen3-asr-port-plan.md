@@ -1,5 +1,7 @@
 # Qwen3-ASR-1.7B port plan (phase 1: measure the gap)
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 Status: **v3, approved by the user (2026-11-05)**; implementation started. v2 added the audio-length limits and the dashboard
 totals decision; v3 adds the caller contract, the chunked-prefill splice rule, streaming attention (no materialized
 score matrices), the long-case test strategy, the memory and disk budget, and the file map. Facts are in

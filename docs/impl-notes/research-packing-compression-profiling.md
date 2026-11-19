@@ -1,5 +1,7 @@
 # Research: weight packing, lossless compression, Apple GPU profiling (2026-11-11)
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 Scope: the guide's sections "Weight Packing", "Lossless weight compression", "Have better tooling around profiling",
 "General I/O kernels static spec optimization" and "General kernel performance optimization", applied to Qwen3-ASR on
 the M2 Max (Apple8, simdgroup_matrix) and the iPhone (Apple10, Metal 4 tensor ops). Prefill dequantizing GEMMs are

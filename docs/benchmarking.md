@@ -1,5 +1,7 @@
 # Benchmarking and profiling
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](profiling.md) "Two profilers".
+
 How lokinfer measures speed, decides between kernel variants and detects regressions. How to *explain* a number
 (per-kernel profiles on all four devices, Instruments traces, shader inspection, lokinfer vs PyTorch):
 [profiling.md](profiling.md). Sections are marked

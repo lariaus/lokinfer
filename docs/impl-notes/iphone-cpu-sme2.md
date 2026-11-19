@@ -1,5 +1,7 @@
 # Kokoro on the iPhone CPU: SME2 + Winograd (2026-11-01/02)
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 Status: **built** (kernels, model integration, tests). Device: iPhone 18 Pro Max (iPhone19,3; 2 P + 4 E cores
 per `hw.perflevel*`, FEAT_SME2 per `hw.optional.arm`, one SME unit per cluster as measured below). Files:
 `kernels/cpu/sme2_conv.{h,cpp}` (runtime check + LSTM `gemvT`; the conv GEMMs moved onto the shared engine

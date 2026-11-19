@@ -1,5 +1,7 @@
 # Working with large models: fast iteration
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](profiling.md) "Two profilers".
+
 Lessons from bringing up Qwen3-ASR-1.7B (4 GB of f16 weights, 2026-11-05/06), the first model that is big for the
 Mac's memory and for the iPhone. Everything that is cheap for a 100 MB model (rebuild, upload, a full benchmark sweep,
 the test harness's conveniences) costs minutes to hours at 4 GB. Read this before porting the next large model.

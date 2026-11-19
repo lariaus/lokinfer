@@ -1,4 +1,5 @@
-"""Command-line entry points (thin wrappers in tools/: prof-lokinfer, prof-minfer, prof-torch, mlogs-viewer).
+"""Command-line entry points of the Python profiler, prof-lokinfer-legacy (tools/prof-lokinfer-legacy, prof-torch,
+mlogs-viewer). tools/prof-lokinfer is the Rust tool that replaced it (docs/prof-lokinfer.md).
 
     .venv/bin/python -m lokinfer.prof.cli prof-lokinfer <command> ...
     .venv/bin/python -m lokinfer.prof.cli prof-torch MODEL ...
@@ -624,9 +625,9 @@ def cmd_autotune(a) -> None:
 def main(argv: list[str] | None = None) -> None:
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv:
-        raise SystemExit("usage: python -m lokinfer.prof.cli {prof-lokinfer|prof-minfer|prof-torch|mlogs-viewer} ...")
+        raise SystemExit("usage: python -m lokinfer.prof.cli {prof-lokinfer-legacy|prof-lokinfer|prof-minfer|prof-torch|mlogs-viewer} ...")
     prog, rest = argv[0], argv[1:]
-    if prog in ("prof-lokinfer", "prof-minfer"):
+    if prog in ("prof-lokinfer", "prof-lokinfer-legacy", "prof-minfer"):
         prof_lokinfer(rest, prog)
     elif prog == "prof-torch":
         prof_torch(rest)

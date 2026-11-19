@@ -1,5 +1,7 @@
 # Kokoro-82M on lokinfer
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 Kokoro-82M is a text-to-speech model (StyleTTS2-style prosody + an iSTFTNet vocoder). lokinfer runs its forward:
 phoneme ids + a voice style row + speed → 24 kHz audio, exactly the part english-practice still runs in PyTorch
 (`kokoro_model.infer`). The text frontend (G2P, chunking) is not part of the model and stays in english-practice's

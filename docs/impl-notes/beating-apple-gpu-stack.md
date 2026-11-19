@@ -1,5 +1,7 @@
 # Apple's closed-source GPU stack (MPS, MPSGraph, Core AI, Core ML): benching, profiling, learning from it, beating it
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 Started 2026-11-14 (I4.60, user request). Companion to [beating-llama-cpp.md](beating-llama-cpp.md) (open-source
 competitors). This note is about the stacks we can't read: how to measure them fairly, how to see what they run, how
 to turn that into our own faster kernels, and when it is OK to use them instead (policy at the end).

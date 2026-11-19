@@ -1,5 +1,7 @@
 # Qwen3-ASR-1.7B on lokinfer
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 Status (2026-11-07): **phase 1 complete** (plan `impl-notes/qwen3-asr-port-plan.md`, research
 `impl-notes/research-qwen3-asr.md`): golden data, basic + optimized kernels, model tests on the optimized variant (all
 tiers pass on all 4 devices), the 8 Mac and 3 iPhone baselines and lokinfer on the dashboard, per-kernel profiles,

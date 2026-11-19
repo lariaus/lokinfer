@@ -1,4 +1,11 @@
 #!/bin/sh
-# prof-lokinfer: see docs/profiling.md. Runs with the repo's .venv from any directory.
+# prof-lokinfer: the profiler (Rust; docs/prof-lokinfer.md, crate tools/prof-lokinfer-rs/). Builds it on first use or
+# when a source file is newer than the binary (release, cached in build/prof-lokinfer/), then runs it from any
+# directory. The Python implementation it replaced is tools/prof-lokinfer-legacy.
 ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
-exec "$ROOT/.venv/bin/python" -m lokinfer.prof.cli prof-lokinfer "$@"
+CRATE="$ROOT/tools/prof-lokinfer-rs"
+BIN="$ROOT/build/prof-lokinfer/release/prof-lokinfer"
+if [ ! -x "$BIN" ] || [ -n "$(find "$CRATE/src" "$CRATE/Cargo.toml" -newer "$BIN" 2>/dev/null | head -1)" ]; then
+  (cd "$CRATE" && CARGO_TARGET_DIR="$ROOT/build/prof-lokinfer" cargo build --release -q) >&2 || exit 1
+fi
+LOKINFER_ROOT="$ROOT" exec "$BIN" "$@"

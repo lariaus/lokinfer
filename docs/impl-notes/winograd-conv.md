@@ -1,5 +1,7 @@
 # Winograd convolutions on the GPU (2026-11-01)
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 Status: **built** — Kokoro's generator resblock convs (1-D, K = 3 / 7 / 11, dilation 1 / 3 / 5) run as Winograd
 convs on the GPU (`models/kokoro/model.py` `_snake_conv_gpu`, default on; `LOKINFER_KOKORO_WINO=0` selects the old
 snake + steel conv pair for A/B). The 2-D F(2x2, 3x3) kernel for ResNet-18 is **built and tested but not

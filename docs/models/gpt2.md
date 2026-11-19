@@ -1,5 +1,7 @@
 # GPT-2 124M on lokinfer (prefill)
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 HF `GPT2LMHeadModel` "openai-community/gpt2" (pinned revision), f32. lokinfer runs the **prefill forward**: token ids
 `i64[T]` (B = 1, T symbolic up to 1024) → logits `f32[T, 50257]` (`last_only=True`: the last row only). The
 tokenizer is outside the graph. Plan: `impl-notes/research-models.md` §5.

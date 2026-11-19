@@ -1,5 +1,7 @@
 # Research: register count, spills, occupancy and max threads per threadgroup (2026-11-11, I4.19 / I4.20)
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 ## Native AGX code from the command line (verified on the M2 Max, `applegpu_g14s`, Metal toolchain 27.2)
 
 1. `xcrun metal -c k.metal -o k.air && xcrun metallib k.air -o k.metallib`

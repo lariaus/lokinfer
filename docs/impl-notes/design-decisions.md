@@ -1,5 +1,7 @@
 # lokinfer — Design Decisions (Q&A log)
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 Answers from the initial design question session (2026-11-01), on top of
 `original-plan.txt`. Overall rule from the user: **the goal is to be fast** —
 any decision below can be revisited if measurements show a faster option.

@@ -1,5 +1,7 @@
 # iPhone CPU f16 prefill GEMMs: why llama.cpp is ahead, and what to do (research, 2026-11-11)
 
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
 Context: Qwen3-ASR-1.7B LM prefill on the iPhone 18 Pro Max CPU, lokinfer vs llama.cpp (qwen3-asr.md "On the iPhone"):
 10 s (M = 149) 599 vs 482 ms, 30 s (M = 401) 1561 vs 1218, 60 s 3048 vs 2555. Read-only research: no code changed,
 nothing built or benchmarked. Labels: **[E]** = evidence (source read / file inspected / published number),
