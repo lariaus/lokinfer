@@ -14,7 +14,8 @@ history: [impl-notes/llama3-f16-port-plan.md](../impl-notes/llama3-f16-port-plan
 
 8-bit (MLX affine int8) port of the same graph — Mac 8B, iPhone 3B: [llama3-8bit.md](llama3-8bit.md); 4-bit (MLX
 affine 4-bit): [llama3-4bit.md](llama3-4bit.md). llama.cpp GGUF Q8_0 files: [llama3-q8_0.md](llama3-q8_0.md); Q4_K_M files:
-[llama3-q4_k_m.md](llama3-q4_k_m.md).
+[llama3-q4_k_m.md](llama3-q4_k_m.md). MLX microscaling (iPhone 3B): [llama3-mxfp8.md](llama3-mxfp8.md),
+[llama3-mxfp4.md](llama3-mxfp4.md).
 
 Status (2026-11-17, port closed): **built and tested on the Mac GPU (1B, 8B) and the iPhone GPU (1B)**; ahead of the fastest
 baseline (llama.cpp, MLX / MLX Swift, Core AI, torch MPS) on every dashboard case of both devices.

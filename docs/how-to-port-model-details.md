@@ -231,6 +231,10 @@ and 51.6 ms alone; torch MPS ran out of GPU memory at prefill 2048 until the pre
 - Repack for the kernels, not for the file: the planar repack can also re-encode metadata losslessly. Q4_K's packed
   6-bit scales cost a third of the decode step until the fold unpacked them into bytes (+2.8 % weight bytes). Time a
   stub of the metadata decode early (one build + one profile) to see whether the format's packing is the bottleneck.
+- Formats only one engine runs (MLX MXFP8): the engine's own numerics may not match the exact reference (MLX computes
+  in bf16 and departed from the float64 argmax at a 0.17-logit near-tie); check its text against the float64 goldens,
+  not against our f16 run. When a second engine can run the same values through a lossless repack (llama.cpp MXFP4:
+  bench/models/mx_to_gguf_mxfp4.py), verify every tensor bit for bit before timing it.
 - The baseline engine's own app may need re-signing on the phone (a provisioning profile expires after ~a week:
   "0xe8008011"): rebuild it with -allowProvisioningUpdates before blaming the app.
 

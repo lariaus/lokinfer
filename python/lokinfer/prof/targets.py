@@ -332,7 +332,8 @@ def _llama3(size: str, part: str) -> Target:
         from models.llama3 import model as M
 
         box["device"] = device
-        sd = (M.load_weights_gguf(size) if size in M.GGUF  # the GGUF ports: the fold
+        sd = (M.load_weights_mx(size) if size in M.MX  # the MX ports: the fold
+              else M.load_weights_gguf(size) if size in M.GGUF  # the GGUF ports: the fold
               else M.load_weights_q8_opt(size) if size in M.Q8 else M.load_weights(size))  # 8-bit: the folded checkpoint
         return M.build_generate(sd, size, device, "opt", options=M.runtime_options(f"{HOST}-{device}"), token_io=tio)
 
@@ -366,7 +367,8 @@ def _llama3(size: str, part: str) -> Target:
              "3b-q8": "Llama-3.2-3B-Instruct-8bit", "8b-q4": "Llama-3.1-8B-Instruct-4bit",
              "3b-q4": "Llama-3.2-3B-Instruct-4bit", "8b-q8_0": "Llama-3.1-8B-Instruct-Q8_0",
              "3b-q8_0": "Llama-3.2-3B-Instruct-Q8_0", "8b-q4_k_m": "Llama-3.1-8B-Instruct-Q4_K_M",
-             "3b-q4_k_m": "Llama-3.2-3B-Instruct-Q4_K_M"}[size]
+             "3b-q4_k_m": "Llama-3.2-3B-Instruct-Q4_K_M", "3b-mxfp8": "Llama-3.2-3B-Instruct-MXFP8",
+             "3b-mxfp4": "Llama-3.2-3B-Instruct-MXFP4"}[size]
     return Target(f"llama3_{size.replace('-', '_')}_{part}", title, cases, cases[0], inputs, build, None)
 
 
@@ -409,6 +411,10 @@ REGISTRY: dict[str, Callable[[], Target]] = {
     "llama3_8b_q4_k_m_decode_tio": lambda: _llama3("8b-q4_k_m", "decode_tio"),
     "llama3_3b_q4_k_m_prefill": lambda: _llama3("3b-q4_k_m", "prefill"),
     "llama3_3b_q4_k_m_decode_tio": lambda: _llama3("3b-q4_k_m", "decode_tio"),
+    "llama3_3b_mxfp8_prefill": lambda: _llama3("3b-mxfp8", "prefill"),
+    "llama3_3b_mxfp8_decode_tio": lambda: _llama3("3b-mxfp8", "decode_tio"),
+    "llama3_3b_mxfp4_prefill": lambda: _llama3("3b-mxfp4", "prefill"),
+    "llama3_3b_mxfp4_decode_tio": lambda: _llama3("3b-mxfp4", "decode_tio"),
 }
 
 

@@ -72,6 +72,14 @@ DEFAULT_META = {
             "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=8192"],
             "description": "LLM forward pass, llama.cpp GGUF Q4_K_M weights (bartowski/Llama-3.2-3B-Instruct-GGUF Llama-3.2-3B-Instruct-Q4_K_M.gguf, tied Q6_K embedding / head), as Llama-3.1-8B-Instruct-Q4_K_M's cases. The iPhone target (iPhone GPU)",
         },
+        "Llama-3.2-3B-Instruct-MXFP8": {
+            "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=8192"],
+            "description": "LLM forward pass, MLX microscaling FP8 weights (mlx-community/Llama-3.2-3B-Instruct-bf16 converted with mlx_lm.convert -q --q-mode mxfp8: blocks of 32 FP8 E4M3 values, one E8M0 scale), as the 3B Q8_0 / Q4_K_M cases. iPhone only (iPhone GPU)",
+        },
+        "Llama-3.2-3B-Instruct-MXFP4": {
+            "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=8192"],
+            "description": "LLM forward pass, MLX microscaling FP4 weights (mlx-community/Llama-3.2-3B-Instruct-bf16 converted with mlx_lm.convert -q --q-mode mxfp4: blocks of 32 FP4 E2M1 values, one E8M0 scale), as the 3B Q8_0 / Q4_K_M cases. iPhone only (iPhone GPU)",
+        },
         "Kokoro-82M": {
             "cases": ['word', 'real28', 'app47f', 'app47m', 'app59f', 'app59m', 'app71f', 'app71m', 's6f', 's6m', 's9f', 's9m', 'real117', 's20f', 's28f', 'rand510'],
             "description": "ids + style + speed -> audio, one forward pass. appNN{f,m} = real sentences at the p5/median/p95 token length (T = 47/59/71, 3-5 s) of the app's TTS workload, in the app's two voices (f = af_heart, m = am_echo); s6/s9{f,m} = 6 s / 8 s sentences; s20f = a 20 s paragraph; s28f = a real-text near-max chunk (T = 487, 26 s); word = one-word edge (T = 9); real28 / real117 = older short / long cases; rand510 = max context with random ids",

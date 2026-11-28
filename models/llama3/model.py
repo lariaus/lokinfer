@@ -42,9 +42,14 @@ KQUANT = ("8b-q4_k_m", "3b-q4_k_m")  # per-matrix Q4_K / Q6_K (formats.json in t
 # iPhone 3B (decode -0.5 ms). On the Mac the q6h dense head is slower than q6k (2026-11-28: 1.73-1.98 vs 1.33 ms), so
 # the 8B keeps q6k (fold version 4 = that refold).
 CERT_HEAD_SIZES = ("3b-q4_k_m",)
+# The MX ports (G / H, docs/impl-notes/llama3-mx-port-plan.md): mlx_lm.convert -q --q-mode mxfp8 / mxfp4 checkpoints of
+# the 3B (iPhone only); size -> the MLX config size, and the op family suffix (*_mx8_opt / *_mx4_opt, dequant_mx8 / mx4)
+MX = {"3b-mxfp8": "3b", "3b-mxfp4": "3b"}
+MX_QB = {"3b-mxfp8": "mx8", "3b-mxfp4": "mx4"}
 FOLD_VERSION = {"8b-q4_k_m": "4", "3b-q4_k_m": "3"}
 CONFIGS["8b-q8"] = CONFIGS["8b-q4"] = CONFIGS["8b-q8_0"] = CONFIGS["8b-q4_k_m"] = CONFIGS["8b"]
 CONFIGS["3b-q8"] = CONFIGS["3b-q4"] = CONFIGS["3b-q8_0"] = CONFIGS["3b-q4_k_m"] = Config(28, 3072, 24, 8, 128, 8192, tied=True)
+CONFIGS["3b-mxfp8"] = CONFIGS["3b-mxfp4"] = CONFIGS["3b-q8"]
 EOS = (128001, 128008, 128009)
 PREFILL_CHUNK = 2048
 VARIANTS = ("basic", "opt")
@@ -65,9 +70,9 @@ def rope_inv_freq(size: str) -> np.ndarray:
     """The reference's exact RoPE table: transformers' llama3 rope init on the model's config (f32 [head_dim / 2])."""
     from transformers import AutoConfig
     from transformers.modeling_rope_utils import ROPE_INIT_FUNCTIONS
-    if size in Q8 or size in GGUF:
+    if size in Q8 or size in GGUF or size in MX:
         from models.llama3 import reference_q8
-        cfg = AutoConfig.from_pretrained(reference_q8.snapshot(Q8.get(size) or GGUF[size]))
+        cfg = AutoConfig.from_pretrained(reference_q8.snapshot(Q8.get(size) or GGUF.get(size) or MX[size]))
     else:
         cfg = AutoConfig.from_pretrained(_snapshot(size))
     inv, _ = ROPE_INIT_FUNCTIONS["llama3"](cfg, "cpu")
@@ -343,6 +348,80 @@ def gguf_q6h_values(t5, rb):
     return gguf.q6h_values(t5, rb)
 
 
+def fold_checkpoint_mx(size: str) -> str:
+    """An MLX MX checkpoint (mlx_lm.convert -q --q-mode mxfp8 | mxfp4) in the opt graph's layout (once, ~ the
+    checkpoint's size; docs/impl-notes/llama3-mx-port-plan.md): weights used as stored (no re-encoding): per matrix
+    `.q` u8 [N, K] (mxfp8: the E4M3 codes = the uint32 words' bytes) or [N, K / 2] (mxfp4: E2M1 nibbles, byte i =
+    elements 2i (low) / 2i + 1 (high)) and `.s` u8 [N, K / 32] (E8M0 scales); per layer qkv = rows [q ; k ; v],
+    gateup = [gate ; up], o, down; embed (= the tied head); ln1.g / ln2.g / norm.g bf16 -> f16 (exact for these gains:
+    checked); rope.inv_freq. The MLX checkpoint keeps HF's rotate-half Q / K layout: no permutation."""
+    from models.llama3 import mx, reference_mx
+    out = WEIGHTS_DIR.replace("_f16", "").format(size=size)
+    done = os.path.join(out, "DONE")
+    if os.path.exists(done) and open(done).read().strip() == "1":
+        return out
+    os.makedirs(out, exist_ok=True)
+    c = CONFIGS[size]
+    a, mcfg = mx.read(reference_mx.path(size))
+    assert mcfg["quantization"]["mode"] == reference_mx.MODELS[size][1]
+
+    def save(name, arr):
+        tmp = os.path.join(out, name + ".tmp.npy")
+        np.save(tmp, np.ascontiguousarray(arr))
+        os.replace(tmp, os.path.join(out, name + ".npy"))
+
+    def q_of(name):  # uint32 words -> the u8 element bytes (little-endian order = element order)
+        return np.ascontiguousarray(a[name + ".weight"]).view(np.uint8)
+
+    def save_mat(dst, names):
+        save(dst + ".q", np.concatenate([q_of(n) for n in names]))
+        save(dst + ".s", np.concatenate([a[n + ".scales"] for n in names]))
+
+    rounded = []  # bf16 gains that f16 can't hold exactly (rmsnorm takes f16 gains): counted, like the Q8_0 3B's
+
+    def gain(name):
+        g = np.asarray(a[name], np.float32)
+        h = g.astype(np.float16)
+        bad = h.astype(np.float32) != g
+        if bad.any():
+            rounded.append((name, int(bad.sum()), float(np.abs(h.astype(np.float32) - g).max())))
+        return h
+
+    save("rope.inv_freq", rope_inv_freq(size))
+    save("norm.g", gain("model.norm.weight"))
+    save_mat("embed", ["model.embed_tokens"])
+    for i in range(c.layers):
+        b, p = f"model.layers.{i}.", f"layer.{i}."
+        save(p + "ln1.g", gain(b + "input_layernorm.weight"))
+        save(p + "ln2.g", gain(b + "post_attention_layernorm.weight"))
+        save_mat(p + "qkv", [b + "self_attn.q_proj", b + "self_attn.k_proj", b + "self_attn.v_proj"])
+        save_mat(p + "gateup", [b + "mlp.gate_proj", b + "mlp.up_proj"])
+        save_mat(p + "o", [b + "self_attn.o_proj"])
+        save_mat(p + "down", [b + "mlp.down_proj"])
+    import json
+    with open(os.path.join(out, "rounded_gains.json"), "w") as fh:  # documented in the plan doc
+        json.dump(rounded, fh, indent=1)
+    with open(done, "w") as fh:
+        fh.write("1")
+    return out
+
+
+def load_weights_mx(size: str) -> dict[str, np.ndarray]:
+    """The MX fold's arrays (memory-mapped) + the basic graph's per-projection row views (no copies)."""
+    d = fold_checkpoint_mx(size)
+    sd = {f[:-4]: np.load(os.path.join(d, f), mmap_mode="r") for f in os.listdir(d)
+          if f.endswith(".npy") and not f.endswith(".tmp.npy")}
+    c = CONFIGS[size]
+    nq, nkv = c.q_heads * c.head_dim, c.kv_heads * c.head_dim
+    for i in range(c.layers):
+        p = f"layer.{i}."
+        for part in ("q", "s"):
+            a, gu = sd[f"{p}qkv.{part}"], sd[f"{p}gateup.{part}"]
+            sd[f"{p}q.{part}"], sd[f"{p}k.{part}"], sd[f"{p}v.{part}"] = a[:nq], a[nq:nq + nkv], a[nq + nkv:]
+            sd[f"{p}gate.{part}"], sd[f"{p}up.{part}"] = gu[:c.ffn], gu[c.ffn:]
+    return sd
+
+
 def load_weights_gguf(size: str) -> dict[str, np.ndarray]:
     """The fold's arrays (memory-mapped), plus the basic graph's per-projection weights layer.<i>.{q,k,v,gate,up}.{q,s}
     as row views of the fused qkv / gateup arrays (no copies)."""
@@ -504,9 +583,9 @@ def build_generate(sd: dict, size: str, device: str = "gpu", variant: str = "bas
     model_opts = {k: v for k, v in (options or {}).items() if k.startswith("model.")}
     options = {k: v for k, v in (options or {}).items() if not k.startswith("model.")} if options else options
     cfg = CONFIGS[size]
-    q8 = size in Q8 or size in GGUF  # a quantized checkpoint (MLX 8 / 4 bits, GGUF Q8_0)
+    q8 = size in Q8 or size in GGUF or size in MX  # a quantized checkpoint (MLX 8 / 4 bits, GGUF, MLX MX)
     # its op family: *_q8_opt / *_q4_opt / *_q80_opt (GGUF Q8_0: weights q + scales, no bias), dequant_q8 / q4 / q80
-    qb = "q80" if size in GGUF else f"q{BITS.get(size, 8)}"
+    qb = MX_QB[size] if size in MX else "q80" if size in GGUF else f"q{BITS.get(size, 8)}"
     O, c = _ops(device), _consts(sd, device)
 
     def qop(name):  # e.g. qop("gemm_add") -> O.gemm_add_q4_opt for a 4-bit size
@@ -525,7 +604,7 @@ def build_generate(sd: dict, size: str, device: str = "gpu", variant: str = "bas
         return g.view(_as_value(g, x), lk.TensorType(lk.f16, [1, cfg.d]), (T - 1) * cfg.d)
 
     def qw(name):  # an 8-bit weight's three constants (Q8_0: two, q and the scales)
-        if qb == "q80":
+        if qb in ("q80", "mx8", "mx4"):  # two arrays: q + scales (no bias)
             return c(name + ".q"), c(name + ".s")
         return c(name + ".q"), c(name + ".s"), c(name + ".b")
 
@@ -574,7 +653,7 @@ def build_generate(sd: dict, size: str, device: str = "gpu", variant: str = "bas
             return layer_qk(i, h, pos, kc, vc, inv, last)
         p = f"layer.{i}."
         qkv = qop("rmsnorm_gemm")(h, c(p + "ln1.g"), *qw(p + "qkv"), cfg.eps)
-        if qb in ("q4", "q80"):  # RoPE + the KV write in the decode attention's prologue (bit-identical; C12)
+        if qb in ("q4", "q80", "mx8", "mx4"):  # RoPE + the KV write in the decode attention's prologue (bit-identical; C12)
             att = O.attention_rope_kv_opt(qkv, inv, pos, kc, vc, q_heads=cfg.q_heads, kv_heads=cfg.kv_heads)
         else:
             q = O.rope_kv_opt(qkv, inv, pos, kc, vc)
@@ -622,7 +701,7 @@ def build_generate(sd: dict, size: str, device: str = "gpu", variant: str = "bas
             # argmax (C12). LLAMA3_Q4_CERT_HEAD=1 / 0 overrides (A/B).
             cert = (os.environ.get("LLAMA3_Q4_CERT_HEAD", "0") == "1" if qb == "q4"
                     else os.environ.get("LLAMA3_Q80_CERT_HEAD", model_opts.get("model.q80_cert_head", "0")) == "1"
-                    if qb == "q80" else True)
+                    if qb == "q80" else qb not in ("mx8", "mx4"))  # MX: the dense head + argmax for now
             if token_io and cert:
                 return getattr(lk.ops.f16_gpu, f"lm_head_argmax_cert_{qb}_opt_f16_gpu")(
                     normed, *qw(table), c("head.cert.codes"), c("head.cert.scales"), c("head.cert.norms"))

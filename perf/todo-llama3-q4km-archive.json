@@ -1,0 +1,86 @@
+{
+ "_comment": "Phase F (Llama 3 Q4_K_M GGUF port), finished 2026-11-28, archived off the dashboard",
+ "items": [
+  {
+   "status": "done",
+   "phase": "F",
+   "title": "Llama 3 Q4_K_M GGUF: beat the best (8B Mac, 3B iPhone)",
+   "eta_hours": 0,
+   "research": "ggml-common.h block_q4_K / q6_K, llama.cpp kernel_mul_mv_q4_K_f32 / q6_K, llama-quant.cpp Q4_K_M rules",
+   "sub": [
+    {
+     "status": "done",
+     "title": "F0 plan"
+    },
+    {
+     "status": "done",
+     "title": "F1 study Q4_K / Q6_K + type map"
+    },
+    {
+     "status": "done",
+     "title": "F2 reference"
+    },
+    {
+     "status": "done",
+     "title": "F3 study for the port"
+    },
+    {
+     "status": "done",
+     "title": "F4 shapes"
+    },
+    {
+     "status": "done",
+     "title": "F5 golden data"
+    },
+    {
+     "status": "done",
+     "title": "F6 baselines (llama.cpp, MLX 4-bit)"
+    },
+    {
+     "status": "done",
+     "title": "F7 basic implementation"
+    },
+    {
+     "status": "done",
+     "title": "F8 E2E model test"
+    },
+    {
+     "status": "done",
+     "title": "F9 fusion plan"
+    },
+    {
+     "status": "done",
+     "title": "F10 fused kernels (Q4_K + Q6_K)"
+    },
+    {
+     "status": "done",
+     "title": "F11 kernel optimization"
+    },
+    {
+     "status": "done",
+     "title": "F12 model optimization"
+    },
+    {
+     "status": "done",
+     "title": "F13 dashboard benchmarks"
+    },
+    {
+     "status": "done",
+     "title": "F14 kernels to the best"
+    },
+    {
+     "status": "done",
+     "title": "F15 beat the fastest on every case"
+    },
+    {
+     "status": "done",
+     "title": "F16 doc sweep"
+    },
+    {
+     "status": "done",
+     "title": "F17 commit + bundle to iCloud"
+    }
+   ]
+  }
+ ]
+}

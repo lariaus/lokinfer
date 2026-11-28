@@ -626,3 +626,34 @@ Inner-loop device offsets are `int`, not `size_t` / `uint` (Apple, WWDC16 sessio
 to fit a signed int to use the hardware addressing path; otherwise the compiler computes the 64-bit address in ALU).
 w12 GEMVs −2-3 % instructions, decode −0.1 to −1.4 %; all buffer offsets in these loops are < 2^31 (LM head 311 M
 weights). Check with `prof-lokinfer metal regs` (instruction counts).
+
+## MX weights (BITS 88 / 84)
+
+MLX's microscaling modes (the MX ports G / H, docs/impl-notes/llama3-mx-port-plan.md): q u8 [N, K] FP8 E4M3 codes
+(mxfp8, BITS 88) or u8 [N, K / 2] FP4 E2M1 nibbles (mxfp4, BITS 84; element 2i = low nibble of byte i = the 4-bit
+pair order), scales u8 [N, K / 32] E8M0 (2^(e - 127)), no bias: the weights exactly as MLX stores them (the uint32
+words are the bytes in order). Ops `*_mx8_opt` / `*_mx4_opt` (`gemm_add`, `rmsnorm_gemm[_swiglu]`, `embedding`,
+`lm_head_last`) take `(x, q, scales, ...)`; `dequant_mx8 / mx4` (CPU + GPU).
+
+- Decoders (kernels/gpu/lk_mx.h, MLX fp8.h / fp4.h bit tricks): `lk_mx8_raw4` builds half2 pairs straight from the
+  code bits (2 values per 32-bit op chain; raw = value * 2^-8, subnormals exact); `lk_mx4_raw8` decodes a word of 8
+  nibbles as 4 half2 (j, j + 4) pairs (~3 int ops per value; raw = value * 2^-14); `lk_mx_scale` folds the power of
+  two into the group scale `as_type<float>((e + 8 | 14) << 23)` (exact for every code e, e = 0 included).
+- M = 1: `lk_q8_gemv_ks<.., 88 | 84>` (float dot of x with the raw halves, one fma with the group scale per 16-value
+  slice; mxfp4 also `v32`: one 32-value group per lane per step from one uint4). Shapes `f16.mx8_gemv` /
+  `f16.mx4_gemv` (default 4x4); heads `lk_mx*_gemv_ks_*_f32` via `f16.qk_head_gemv`.
+- M > 1: Apple10 tensor loaders (`lkt_fload_q8` BITS 88 / 84: exact f16(w) = half(float(raw) * scale)), tiles
+  `lk_f16t_gemm[_swiglu]_mx*_nax_*`, gate-up `lk_f16t_gemm_gu_mx*_nax` (`f16.mx_swiglu_gu`, default 1024),
+  `f16.mx_tensor_tile`, `f16.mx_tensor_small_rows`; everything else (the Mac, > tensorMax rows) dequant + the f16
+  GEMM (no steel / few-row MX kernels: the Mac is not an MX target).
+- 2-16 rows: Apple10 few-row tensor GEMV `lk_f16t_gemv[_gu]_mx*_nax[_v32]` (lk_f16t_gemv_q80_nax's structure:
+  k-permuted fragments, each lane VL contiguous values of its two rows per 4 VL-k step, 8 simdgroups over K;
+  `f16.mx_gemv_nax_rows` (default 0), `f16.mx_gemv_nax_vl` 16 / 32; iPhone MXFP8 prefill 16: 60.05 -> 33.43 /
+  32.73 ms); else the few-row MMA `lk_mx*_gemm_fr_*` (Mac + iPhone fallback, `f16.q8_few_max_rows`).
+- Staged tensor GEMM `lk_f16t_gemm[_gu]_mx*st_nax_m16 / _m64` (lk_f16t_gemm_q4st_nax's double-buffered staging, MLX's
+  qmm_t_nax_staged structure; one loader chunk = one 32-value MX block) behind `f16.mx_staged_max_rows` (default 0),
+  `f16.mx_staged_min_rows`, `f16.mx_staged_m16_max_rows`.
+- The rmsnorm-folded decode GEMV `lk_mx*_rmsi_gemv_ks_*` (16 values per lane) behind `f16.mx_rms_gemv_fused`
+  (default 0; 1 = both rms ops, 2 = qkv only).
+- Tests: tests/kernels/test_mx_gpu.py (every path vs float64 from models/llama3/mx.py; every element code and scale
+  exponents 100-135 bit-exact in dequant / embedding): 691 passed on the Mac (2026-11-28).

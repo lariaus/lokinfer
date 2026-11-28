@@ -282,3 +282,15 @@ never run a big-model iPhone bench or a multi-GB checkpoint scan next to a Mac t
 Lessons: on the iPhone, measure only lokinfer against recorded baseline rows (baselines don't change), gate on the
 phone's thermal state, never detach phone chains, and restart the host after killing a client; on the Mac a timing
 stub of the metadata decode found a third of the decode step in one profile.
+
+### Llama 3 MXFP8 / MXFP4 ports (G, H), 2026-11-28
+
+| Step | Wall time | Notes |
+|---|---|---|
+| G0-G6: plan, format study (2 research agents), conversion, reference, goldens, MLX Swift + llama.cpp baselines | 16:00 -> 16:33 | Mac crash at 16:10; HF Xet stall (local bf16 used) |
+| G7-G10: fold + graph (me) in parallel with the BITS 88 / 84 kernel family (agent) | 16:15 -> 16:38 | 511 kernel tests first try |
+| G11-G15 / H11-H15: few-row GEMV, staged GEMM, shape / rms tunes, cool re-records | 16:43 -> 17:30 | phone heat gated every record (nominal) |
+
+Lessons: a new quantized format is a template value on an existing kernel family (all of its per-path wins carry
+over); a second agent on the kernels while I wire the model cut the port to ~1.5 h; agents must keep every saved
+state compiling (a half-saved kernel broke the shared build that phone benches rebuild).

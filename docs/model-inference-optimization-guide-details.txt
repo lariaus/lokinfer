@@ -922,3 +922,12 @@ Llama 3 4-bit port (2026-11-18; docs/optimization-diaries/llama3-q4-*.md, kernel
   -31 % decode on the Mac, -27 % prefill 512 on the iPhone. The same stub on the Q6_K high bits (-0.7 ms) led to the
   mask trick (pre-scaled activations, no shifts). A stub run costs one build + one profile (~3 min) and bounds the
   win before any design work.
+- New weight formats as template values, again (2026-11-28, MLX MXFP8 / MXFP4 on the iPhone): two BITS values (88 / 84)
+  carried every kernel family of the Q8_0 / 4-bit ports (decode GEMV, few-row tensor GEMV, staged tensor GEMM, tiles,
+  embedding, head, dequant) with exact bit-trick decoders (MLX's / Marlin's, the power-of-two block scale folded into
+  one float per block). Each family's own iPhone win carried over unchanged: few-row GEMV prefill 16 -22 % / -48 %,
+  staged GEMM prefill 128 -17 %. Measure per format: the best values-per-lane differ (MXFP8 32, MXFP4 16), so the
+  settings needed per-format keys.
+- Don't assume hardware formats are faster: Metal 4.1's native FP8 / FP4 types and block-scaled matmul2d measured no
+  faster than fp16 on Apple10 (MXFP8 native 0.81-0.85x, fp4 0.89-0.93x; only int8 x int8 is ~2x): decode-to-half in the
+  loader stays the fastest exact path.

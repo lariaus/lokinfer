@@ -1529,20 +1529,26 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
   auto* s = new Q8Psos();
   s->bits = bits;
   const bool q80 = bits == 80;
+  // MX (bits 88 = mxfp8, 84 = mxfp4; the MX ports G / H): q u8 + E8M0 scales u8 (lk_mx.h). GEMV at M = 1, the tensor
+  // loaders (Apple10) for 2 .. tensorMax rows, every other M > 1 through dequant + the f16 GEMM (no steel / few-row
+  // MX kernels: the Mac is not an MX target)
+  const bool mx = bits == 88 || bits == 84;
   // Q4_K / Q6_K (bits 41 / 61, the GGUF Q4_K_M port): GEMV at M = 1 (f16.q4k_gemv / f16.q6k_gemv), every M > 1 through
   // the dequant into the f16 scratch + the f16 GEMM (first stage; the direct kernels come with F10-F14)
   const bool qk = bits == 41 || bits == 61;
-  const std::string P = bits == 4 ? "lk_q4_" : q80 ? "lk_q80_" : bits == 41 ? "lk_q4k_" : bits == 61 ? "lk_q6k_" : "lk_q8_";
+  const std::string P = bits == 4 ? "lk_q4_" : q80 ? "lk_q80_" : bits == 41 ? "lk_q4k_" : bits == 61 ? "lk_q6k_"
+                        : bits == 88 ? "lk_mx8_" : bits == 84 ? "lk_mx4_" : "lk_q8_";
   Status st = loadGemmPsos(pc, s->gemm);
   // 4-bit: its own GEMV shape (f16.q4_gemv, default 4x4: 8 B per lane per row, so rows keep the bytes in flight;
   // 2026-11-18 C11, 8B decode C=1024 profile: 4x4 286-297 GB/s vs 8x1 161-171, 4x2 187-205, 2x4 252-270)
   if (bits == 4) s->sg = 4, s->r = 4;
-  const char* gemvKey = bits == 4 ? "f16.q4_gemv" : q80 ? "f16.q80_gemv" : bits == 41 ? "f16.q4k_gemv" : bits == 61 ? "f16.q6k_gemv" : "f16.q8_gemv";
-  if (qk) s->sg = 4, s->r = 4;  // 8 bytes of nibbles per lane per row (the 4-bit port's C11 rule)
+  const char* gemvKey = bits == 4 ? "f16.q4_gemv" : q80 ? "f16.q80_gemv" : bits == 41 ? "f16.q4k_gemv" : bits == 61 ? "f16.q6k_gemv"
+                        : bits == 88 ? "f16.mx8_gemv" : bits == 84 ? "f16.mx4_gemv" : "f16.q8_gemv";
+  if (qk || mx) s->sg = 4, s->r = 4;  // 8 bytes of nibbles per lane per row (the 4-bit port's C11 rule)
   std::string gemvSuffix;  // 4-bit "<SG>x<R>v32": 32 values per lane per step (lk_q4_gemv_ks_*v32)
   if (std::string v = kernelSetting(pc, gemvKey); st.isOk() && !v.empty()) {
     if (std::sscanf(v.c_str(), "%ux%u", &s->sg, &s->r) != 2) st = Status::error(std::string(gemvKey) + ": expected SGxR, got " + v);
-    if ((bits == 4 || bits == 41) && v.find("v32") != std::string::npos) gemvSuffix = "v32";
+    if ((bits == 4 || bits == 41 || bits == 84) && v.find("v32") != std::string::npos) gemvSuffix = "v32";
   }
   // 4-bit: the SwiGLU GEMV's own shape (f16.q4_gemv_swiglu, default 4x4: C11, its 2N-row variant spills with v32)
   std::string swSuffix = gemvSuffix;
@@ -1561,6 +1567,7 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
   }
   if (st.isOk() && !(s->dequant = pc.gpu->pipeline(bits == 4 ? "lk_f16_dequant_q4" : q80 ? "lk_f16_dequant_q80"
                                                     : bits == 41 ? "lk_f16_dequant_q4k" : bits == 61 ? "lk_f16_dequant_q6k"
+                                                    : bits == 88 ? "lk_f16_dequant_mx8" : bits == 84 ? "lk_f16_dequant_mx4"
                                                                                        : "lk_f16_dequant_q8")))
     st = Status::error("missing lk_f16_dequant_q" + std::to_string(bits));
   if (st.isOk()) {
@@ -1572,7 +1579,8 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
     // exact half dequant ((v | 0x6400) - 1024 + a half fma; bit-identical weights): 8-bit f16.q8_half_dequant (steel
     // loader only, default off: +0.7 %); 4-bit f16.q4_half_dequant (few-row, steel and tensor loaders, default on:
     // C11 microbench at 16 rows SwiGLU -16 %, iPhone tensor prefill -2 %, Mac steel at 128 rows neutral)
-    const bool hd = qk ? false  // Q4_K / Q6_K: f32 scale products, one rounding (no exact half path)
+    if (mx) s->directMax = 0;  // MX: few-row (Mac MMA) kernels, no steel ones (dequant + f16 GEMM above the few-row range)
+    const bool hd = (qk || mx) ? false  // Q4_K / Q6_K / MX: f32 scale products, one rounding (no half path)
                     : bits == 4 ? kernelSetting(pc, "f16.q4_half_dequant", "1") == "1"
                     : q80     ? kernelSetting(pc, "f16.q80_half_dequant", "0") == "1"
                               : kernelSetting(pc, "f16.q8_half_dequant", "0") == "1";
@@ -1587,7 +1595,7 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
     s->skTarget = std::atoi(kernelSetting(pc, "f16.q8_splitk", "0").c_str());
     s->tensorMax = std::atoi(kernelSetting(pc, "f16.q8_tensor_max_rows", "1024").c_str());
     if (s->tensorMax > 16 && pc.gpu->device()->supportsFamily(MTL::GPUFamilyApple10)) {
-      const std::string qn = bits == 4 ? "q4" : q80 ? "q80" : bits == 41 ? "q4k" : bits == 61 ? "q6k" : "q8";
+      const std::string qn = bits == 4 ? "q4" : q80 ? "q80" : bits == 41 ? "q4k" : bits == 61 ? "q6k" : bits == 88 ? "mx8" : bits == 84 ? "mx4" : "q8";
       const std::string th = (bits == 4 || q80) && hd ? "_hd" : "";  // 4-bit / Q8_0: the half dequant applies to the tensor loader too
       for (int t = 0; t < 2; ++t)
         for (int sw = 0; sw < 2; ++sw)
@@ -1596,15 +1604,15 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
       s->tq8f32[0] = pc.gpu->pipeline("lk_f16t_gemm_" + qn + "_nax_64x128_f32" + th);
       s->tq8f32[1] = pc.gpu->pipeline("lk_f16t_gemm_" + qn + "_nax_64x64_f32" + th);
       // the shared-B-tile variant (one dequant per 128 rows; off by default: f16.q8_tensor_shared_min_rows; not for K-quants)
-      if (!qk) {
+      if (!qk && !mx) {
         s->tq8s[0] = pc.gpu->pipeline("lk_f16t_gemm_" + qn + "s_nax" + th);
         s->tq8s[1] = pc.gpu->pipeline("lk_f16t_gemm_swiglu_" + qn + "s_nax" + th);
         s->tq8sf32 = pc.gpu->pipeline("lk_f16t_gemm_" + qn + "s_nax_f32" + th);
       }
-      s->guMax = std::atoi(kernelSetting(pc, bits == 4 ? "f16.q4_swiglu_gu" : q80 ? "f16.q80_swiglu_gu" : qk ? "f16.qk_swiglu_gu" : "f16.q8_swiglu_gu", "0").c_str());
-      s->tile64 = kernelSetting(pc, bits == 4 ? "f16.q4_tensor_tile" : q80 ? "f16.q80_tensor_tile" : qk ? "f16.qk_tensor_tile" : "f16.q8_tensor_tile", "64x128") == "64x64";
-      if (qk) {  // 16-row tensor tiles for 2 .. f16.qk_tensor_small_rows rows
-        s->smallMax = std::atoi(kernelSetting(pc, "f16.qk_tensor_small_rows", "0").c_str());
+      s->guMax = std::atoi(kernelSetting(pc, bits == 4 ? "f16.q4_swiglu_gu" : q80 ? "f16.q80_swiglu_gu" : qk ? "f16.qk_swiglu_gu" : mx ? "f16.mx_swiglu_gu" : "f16.q8_swiglu_gu", mx ? "1024" : "0").c_str());
+      s->tile64 = kernelSetting(pc, bits == 4 ? "f16.q4_tensor_tile" : q80 ? "f16.q80_tensor_tile" : qk ? "f16.qk_tensor_tile" : mx ? "f16.mx_tensor_tile" : "f16.q8_tensor_tile", "64x128") == "64x64";
+      if (qk || mx) {  // 16-row tensor tiles for 2 .. f16.qk_tensor_small_rows / f16.mx_tensor_small_rows rows
+        s->smallMax = std::atoi(kernelSetting(pc, mx ? "f16.mx_tensor_small_rows" : "f16.qk_tensor_small_rows", "0").c_str());
         if (s->smallMax > 1) {
           s->smallBn = 64;
           s->tq8small = pc.gpu->pipeline("lk_f16t_gemm_" + qn + "_nax_16x64");
@@ -1619,6 +1627,31 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
           s->tq4gv[0] = pc.gpu->pipeline("lk_f16t_gemv_q80_nax" + vl + th);
           s->tq4gv[1] = pc.gpu->pipeline("lk_f16t_gemv_gu_q80_nax" + vl + th);
         }
+      }
+      if (mx) {  // few-row MX tensor GEMV for 2 .. f16.mx_gemv_nax_rows (<= 16) rows (lk_f16t_gemv[_gu]_mx*_nax[_v32])
+        s->gemvNaxMax = std::min(16, std::atoi(kernelSetting(pc, "f16.mx_gemv_nax_rows", "0").c_str()));
+        if (s->gemvNaxMax > 1) {
+          // per-format width (f16.mx8_gemv_nax_vl / f16.mx4_gemv_nax_vl) over the shared key: 2026-11-28 iPhone prefill
+          // 16: MXFP8 VL 32 32.72 vs 16 33.40 ms, MXFP4 VL 16 20.16 vs 32 21.05
+          std::string vls = kernelSetting(pc, "f16." + qn + "_gemv_nax_vl");
+          if (vls.empty()) vls = kernelSetting(pc, "f16.mx_gemv_nax_vl", "16");
+          const std::string vl = vls == "32" ? "_v32" : "";
+          s->gemvNaxK = vl.empty() ? 64 : 128;
+          s->tq4gv[0] = pc.gpu->pipeline("lk_f16t_gemv_" + qn + "_nax" + vl);
+          s->tq4gv[1] = pc.gpu->pipeline("lk_f16t_gemv_gu_" + qn + "_nax" + vl);
+          if (!s->tq4gv[0] || !s->tq4gv[1]) st = Status::error("missing lk_f16t_gemv[_gu]_" + qn + "_nax" + vl);
+        }
+      }
+      if (mx) {  // the staged MX tensor GEMM (lk_f16t_gemm[_gu]_mx*st_nax_m16 / _m64; MLX's qmm_t_nax_staged structure)
+        s->stagedMax = std::atoi(kernelSetting(pc, "f16.mx_staged_max_rows", "0").c_str());
+        s->stagedMin = std::max(2, std::atoi(kernelSetting(pc, "f16.mx_staged_min_rows", "2").c_str()));
+        s->stagedM16Max = std::atoi(kernelSetting(pc, "f16.mx_staged_m16_max_rows", "16").c_str());
+        if (s->stagedMax > 1)
+          for (int a = 0; a < 2 && st.isOk(); ++a)
+            for (int gu = 0; gu < 2 && st.isOk(); ++gu) {
+              const std::string fn = std::string("lk_f16t_gemm") + (gu ? "_gu" : "") + "_" + qn + "st_nax_" + (a == 0 ? "m16" : "m64");
+              if (!(s->tq4st[a][gu] = pc.gpu->pipeline(fn))) st = Status::error("missing " + fn);
+            }
       }
       if (q80) {  // 16-row tensor tiles for 2 .. f16.q80_tensor_small_rows rows (the 4-bit port's C18 kernels)
         s->smallMax = std::atoi(kernelSetting(pc, "f16.q80_tensor_small_rows", "0").c_str());
@@ -1654,16 +1687,18 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
     }
     // 1 = both rms ops, 2 = only rmsnorm_gemm_q8 (qkv; the SwiGLU op's 2N-row GEMV pays the fold in every threadgroup)
     // 4-bit: its own key (f16.q4_rms_gemv_fused; C14 microbench: qkv-only fold -5 % on the qkv op, SwiGLU +1 %)
-    if (const std::string rf = kernelSetting(pc, bits == 4 ? "f16.q4_rms_gemv_fused" : q80 ? "f16.q80_rms_gemv_fused" : "f16.q8_rms_gemv_fused", "0");
+    if (const std::string rf = kernelSetting(pc, bits == 4 ? "f16.q4_rms_gemv_fused" : q80 ? "f16.q80_rms_gemv_fused" : mx ? "f16.mx_rms_gemv_fused" : "f16.q8_rms_gemv_fused", "0");
         rf == "1" || rf == "2")
       for (int sw = 0; sw < (rf == "2" ? 1 : 2) && st.isOk(); ++sw) {
         const uint32_t gsg = sw && s->swSg ? s->swSg : s->sg, gr = sw && s->swR ? s->swR : s->r;
         const std::string fn = P + "rmsi_gemv_ks_" + std::to_string(gsg) + "x" + std::to_string(gr) +
-                               (sw ? swSuffix : gemvSuffix) + (sw ? "_swiglu" : "");
-        if (!(s->rmsi[sw] = pc.gpu->pipeline(fn))) st = Status::error("missing " + fn);
+                               (mx ? "" : (sw ? swSuffix : gemvSuffix)) + (sw ? "_swiglu" : "");  // MX: 16 values per lane only
+        // MX: a missing fused variant (e.g. an older device build, or a shape without one) falls back to rmsnorm + the
+        // GEMV instead of failing the op (the run path checks s->rmsi)
+        if (!(s->rmsi[sw] = pc.gpu->pipeline(fn)) && !mx) st = Status::error("missing " + fn);
       }
     // 2026-11-17 B11: -2.0 % at prefill 128 (tune, interleaved) -> on in the direct range by default
-    s->swSplitMax = std::atoi(kernelSetting(pc, "f16.q8_swiglu_split", "1024").c_str());
+    s->swSplitMax = mx ? 0 : std::atoi(kernelSetting(pc, "f16.q8_swiglu_split", "1024").c_str());
     if (s->swSplitMax > 0) {
       s->f32[0] = pc.gpu->pipeline(P + "gemm_32x32x32_2x2_f32");
       s->f32[1] = pc.gpu->pipeline(P + "gemm_64x64x32_2x2_f32");
@@ -1671,6 +1706,7 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
       if (!s->skBuf) s->skBuf = sharedSkBuffer(pc);
       if (!s->f32[0] || !s->f32[1] || !s->swRows || !s->skBuf) st = Status::error("f16.q8_swiglu_split: missing pipelines / buffer");
     }
+    if (mx) s->skTarget = 0;
     if (s->skTarget > 0) {
       s->sk[0] = pc.gpu->pipeline(P + "gemm_sk_32x32x32_2x2");
       s->sk[1] = pc.gpu->pipeline(P + "gemm_sk_64x64x32_2x2");
@@ -1684,7 +1720,7 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
       s->bigBm = 128, s->bigBn = 32, s->bigThreads = 128;
     }
     if (s->bigBm == 128 && s->bk != 32) st = Status::error("f16.q8_tile_big 128xN: f16.q8_bk 32 only");
-    for (int t = 0; t < 2 && st.isOk(); ++t)
+    for (int t = 0; t < 2 && st.isOk() && !mx; ++t)
       for (int sw = 0; sw < 2 && st.isOk(); ++sw) {
         const std::string big = std::to_string(s->bigBm) + "x" + std::to_string(s->bigBn) + "x" + bk +
                                 (s->bigBm == 128 ? (s->bigBn == 64 ? "_4x2" : "_4x1") : "_2x2");
@@ -1707,6 +1743,8 @@ Status prepareQ4(PrepareCtx& pc, const Op&, void** state) { return prepareQBits(
 Status prepareQ80(PrepareCtx& pc, const Op&, void** state) { return prepareQBits(pc, state, 80); }
 Status prepareQ4k(PrepareCtx& pc, const Op&, void** state) { return prepareQBits(pc, state, 41); }
 Status prepareQ6k(PrepareCtx& pc, const Op&, void** state) { return prepareQBits(pc, state, 61); }
+Status prepareMx8(PrepareCtx& pc, const Op&, void** state) { return prepareQBits(pc, state, 88); }
+Status prepareMx4(PrepareCtx& pc, const Op&, void** state) { return prepareQBits(pc, state, 84); }
 void destroyQ8(void* s) { delete static_cast<Q8Psos*>(s); }
 
 void encodeGemvQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, const BufRef& q, const BufRef& sc,
@@ -1973,6 +2011,30 @@ void runEmbeddingQ8(ExecCtx& ctx, const KernelArgs& a) {
 }
 
 // embedding_q4_opt: as runEmbeddingQ8 with q packed u8[V, D / 2] (ints q(V, D / 2)).
+// embedding_mx8 / mx4 (the MX ports): ptrs ids, q, s, s (biases slot), out. D from the scales: 32 * s(V, D / 32).
+void runEmbeddingMx(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0], v = a.ints[1], d = 32 * a.ints[4];
+  if (t == 0) return;
+  GpuContext& g = *ctx.gpu;
+  const uint32_t p[3] = {u32(t), u32(d), u32(v)};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
+  g.bindParams(5, p, sizeof p);
+  g.dispatch(psoOf(a), uint64_t(d), uint64_t(t), 1, 256, 1, 1);
+}
+
+// dequant_mx8 / mx4: ptrs q, s, s, out. ints q(N, ..), s(N, K / 32), s, out, transpose (ints[8]).
+void runDequantMx(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t n = a.ints[0], k = 32 * a.ints[3];
+  if (n == 0 || k == 0) return;
+  GpuContext& gc = *ctx.gpu;
+  const uint32_t p[3] = {u32(n), u32(k), a.ints[8] != 0 ? 1u : 0u};
+  gc.beginDispatch();
+  for (uint32_t i = 0; i < 4; ++i) bindArg(gc, i, a, i);
+  gc.bindParams(4, p, sizeof p);
+  gc.dispatch(psoOf(a), uint64_t(k), uint64_t(n), 1, 256, 1, 1);
+}
+
 void runEmbeddingQ4(ExecCtx& ctx, const KernelArgs& a) {
   const int64_t t = a.ints[0], v = a.ints[1], d = 2 * a.ints[2];
   if (t == 0) return;
@@ -2036,7 +2098,7 @@ Status prepareQkHead(PrepareCtx& pc, const Op&, void** state) {
     delete st;
     return Status::error("f16.qk_head_gemv: expected SGxR, got " + v);
   }
-  const std::string fn = std::string(Bits == 41 ? "lk_q4k" : Bits == 62 ? "lk_q6h" : "lk_q6k") + "_gemv_ks_" + std::to_string(st->sg) + "x" + std::to_string(st->r) + "_f32";
+  const std::string fn = std::string(Bits == 41 ? "lk_q4k" : Bits == 62 ? "lk_q6h" : Bits == 88 ? "lk_mx8" : Bits == 84 ? "lk_mx4" : "lk_q6k") + "_gemv_ks_" + std::to_string(st->sg) + "x" + std::to_string(st->r) + "_f32";
   if (!(st->pso = pc.gpu->pipeline(fn))) {
     delete st;
     return Status::error("missing " + fn);
@@ -3786,6 +3848,10 @@ constexpr char kDequantQ80[] = "lk_f16_dequant_q80";
 constexpr char kEmbQ80[] = "lk_q80_embedding";
 constexpr char kLmHeadQ80[] = "lk_q80_gemv_ks_8x1_f32";
 constexpr char kDequantQ4k[] = "lk_f16_dequant_q4k";
+constexpr char kDequantMx8[] = "lk_f16_dequant_mx8";
+constexpr char kDequantMx4[] = "lk_f16_dequant_mx4";
+constexpr char kEmbMx8[] = "lk_mx8_embedding";
+constexpr char kEmbMx4[] = "lk_mx4_embedding";
 constexpr char kConcatCols[] = "lk_f16_concat_cols";
 constexpr char kDequantQ6k[] = "lk_f16_dequant_q6k";
 constexpr char kDequantQ6h[] = "lk_f16_dequant_q6h";
@@ -3883,6 +3949,19 @@ void registerGpuF16Kernels() {
   registerKernel({"dequant_q6h_f16_gpu", Device::Gpu, preparePso<kDequantQ6h>, runDequantQ6h, destroyPso});
   registerKernel({"lm_head_argmax_cert_q6h_opt_f16_gpu", Device::Gpu, prepareCertQ6h, runCertQ6h, destroyCert});
   registerKernel({"concat_cols_f16_gpu", Device::Gpu, preparePso<kConcatCols>, runConcatCols, destroyPso});
+  // MX (the MX ports G / H): the q8 host code with bits 88 / 84; the ops pass the E8M0 scales in the biases slot too
+  registerKernel({"gemm_add_mx8_opt_f16_gpu", Device::Gpu, prepareMx8, runGemmAddQ8, destroyQ8});
+  registerKernel({"rmsnorm_gemm_mx8_opt_f16_gpu", Device::Gpu, prepareMx8, runRmsGemmQ8<false>, destroyQ8});
+  registerKernel({"rmsnorm_gemm_swiglu_mx8_opt_f16_gpu", Device::Gpu, prepareMx8, runRmsGemmQ8<true>, destroyQ8});
+  registerKernel({"embedding_mx8_opt_f16_gpu", Device::Gpu, preparePso<kEmbMx8>, runEmbeddingMx, destroyPso});
+  registerKernel({"lm_head_last_mx8_opt_f16_gpu", Device::Gpu, prepareQkHead<88>, runLmHeadQk, destroyQkv});
+  registerKernel({"dequant_mx8_f16_gpu", Device::Gpu, preparePso<kDequantMx8>, runDequantMx, destroyPso});
+  registerKernel({"gemm_add_mx4_opt_f16_gpu", Device::Gpu, prepareMx4, runGemmAddQ8, destroyQ8});
+  registerKernel({"rmsnorm_gemm_mx4_opt_f16_gpu", Device::Gpu, prepareMx4, runRmsGemmQ8<false>, destroyQ8});
+  registerKernel({"rmsnorm_gemm_swiglu_mx4_opt_f16_gpu", Device::Gpu, prepareMx4, runRmsGemmQ8<true>, destroyQ8});
+  registerKernel({"embedding_mx4_opt_f16_gpu", Device::Gpu, preparePso<kEmbMx4>, runEmbeddingMx, destroyPso});
+  registerKernel({"lm_head_last_mx4_opt_f16_gpu", Device::Gpu, prepareQkHead<84>, runLmHeadQk, destroyQkv});
+  registerKernel({"dequant_mx4_f16_gpu", Device::Gpu, preparePso<kDequantMx4>, runDequantMx, destroyPso});
   registerKernel({"rmsnorm_gemv_qkv_q4k_opt_f16_gpu", Device::Gpu, prepareQkvRmsi<0>, runQkvRmsi<0>, destroyQkv});
   registerKernel({"rmsnorm_gemv_qkv_q4k_q4k_opt_f16_gpu", Device::Gpu, prepareQkvRmsi<4>, runQkvRmsi<4>, destroyQkv});
   registerKernel({"rmsnorm_gemv_qkv_q4k_q6k_opt_f16_gpu", Device::Gpu, prepareQkvRmsi<6>, runQkvRmsi<6>, destroyQkv});

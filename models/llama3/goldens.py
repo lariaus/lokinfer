@@ -9,6 +9,8 @@ tokenizer). Output q8_<size>_<case>.npz. --format q4 (the 4-bit port, docs/impl-
 on the MLX 4-bit checkpoint (reference_q8 size "<size>-q4"), output q4_<size>_<case>.npz. --format q8_0 (the GGUF
 ports, docs/impl-notes/llama3-gguf-port-plan.md): the llama.cpp GGUF file (reference_gguf size "<size>-q8_0"), output
 q8_0_<size>_<case>.npz; --format q4_k_m the same on the Q4_K_M file (q4_k_m_<size>_<case>.npz).
+--format mxfp8 / mxfp4 (the MX ports, docs/impl-notes/llama3-mx-port-plan.md): the mlx_lm.convert MX checkpoint
+(reference_mx size "<size>-mxfp8"), output mxfp8_<size>_<case>.npz.
 
 Per case (prompt = the chat template around a request; long cases ask to summarize a document built from public
 texts):
@@ -86,12 +88,15 @@ def main():
     size = sys.argv[1]
     want = (sys.argv[sys.argv.index("--cases") + 1].split(",") if "--cases" in sys.argv else None)
     fmt = sys.argv[sys.argv.index("--format") + 1] if "--format" in sys.argv else ""
-    if fmt not in ("", "q8", "q4", "q8_0", "q4_k_m"):
-        raise SystemExit("--format: q8, q4, q8_0 or q4_k_m")
+    if fmt not in ("", "q8", "q4", "q8_0", "q4_k_m", "mxfp8", "mxfp4"):
+        raise SystemExit("--format: q8, q4, q8_0, q4_k_m, mxfp8 or mxfp4")
     q8 = fmt != ""  # a quantized MLX checkpoint (8 or 4 bits)
     tag = f"{fmt}_" if q8 else ""
 
     def load(dtype, device, weights="true"):
+        if fmt in ("mxfp8", "mxfp4"):  # MLX microscaling (the MX ports, reference_mx)
+            from models.llama3 import reference_mx as X
+            return X.load_model(f"{size}-{fmt}", dtype, device, weights="f16w" if dtype == torch.float16 else weights)
         if fmt in ("q8_0", "q4_k_m"):
             from models.llama3 import reference_gguf as G
             return G.load_model(f"{size}-{fmt}", dtype, device, weights="f16w" if dtype == torch.float16 else weights)

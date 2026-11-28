@@ -364,6 +364,38 @@ void runDequantQk(ExecCtx& ctx, const KernelArgs& a) {
 
 // ptrs: q, scales, biases (= scales, unused), out. ints: q(N, K), scales(N, K / 32), ..., out(N, K or K, N),
 // transpose. Q8_0 (llama.cpp GGUF, the GGUF ports): q int8, out = f16(d * q) (exact product in f32, one rounding).
+// MX (the MX ports: mxfp8 = Bits 88, mxfp4 = 84; models/llama3/mx.py): ptrs q, scales u8 (E8M0), scales again, out.
+// ints q(N, K | K / 2), s(N, K / 32), s, out, transpose. w = element * 2^(e - 127), exact in float, rounded once.
+static float mxElem(uint32_t c, int bits) {
+  if (bits == 88) {  // FP8 E4M3: 1 / 4 (bias 7) / 3; exponent 0 = subnormals; S.1111.111 = NaN (never produced)
+    const uint32_t e = (c >> 3) & 15, m = c & 7;
+    const float v = e == 0 ? std::ldexp(float(m) / 8.0f, -6) : std::ldexp(1.0f + float(m) / 8.0f, int(e) - 7);
+    return (c & 0x80) ? -v : v;
+  }
+  static const float kE2m1[8] = {0.0f, 0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 6.0f};  // FP4 E2M1 magnitudes
+  return (c & 8) ? -kE2m1[c & 7] : kE2m1[c & 7];
+}
+template <int Bits>
+void runDequantMx(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t n = a.ints[0], g = a.ints[3], k = 32 * g, kb = a.ints[1];
+  const bool tr = a.ints[8] != 0;
+  if (kb != (Bits == 88 ? k : k / 2)) {
+    ctx.error = "dequant_mx: q must be u8[N, K] (mxfp8) / u8[N, K / 2] (mxfp4) with K = 32 * scale columns";
+    return;
+  }
+  const uint8_t* q = static_cast<const uint8_t*>(a.ptrs[0]);
+  const uint8_t* sc = static_cast<const uint8_t*>(a.ptrs[1]);
+  h16* out = Hout(a, 3);
+  parallelRanges(n, n * k, [&](int64_t r0, int64_t r1) {
+    for (int64_t r = r0; r < r1; ++r)
+      for (int64_t j = 0; j < k; ++j) {
+        const uint32_t c = Bits == 88 ? q[r * kb + j] : (q[r * kb + j / 2] >> (4 * (j % 2))) & 0xF;
+        const float w = std::ldexp(mxElem(c, Bits), int(sc[r * g + j / 32]) - 127);
+        out[tr ? j * n + r : r * k + j] = static_cast<h16>(w);
+      }
+  });
+}
+
 void runDequantQ80(ExecCtx& ctx, const KernelArgs& a) {
   const int64_t n = a.ints[0], k = a.ints[1], g = a.ints[3];
   const bool tr = a.ints[8] != 0;
@@ -668,6 +700,8 @@ void registerCpuF16BasicKernels() {
   registerKernel({"dequant_q8_f16_cpu", Device::Cpu, nullptr, runDequantQ8, nullptr});
   registerKernel({"dequant_q4_f16_cpu", Device::Cpu, nullptr, runDequantQ4, nullptr});
   registerKernel({"dequant_q80_f16_cpu", Device::Cpu, nullptr, runDequantQ80, nullptr});
+  registerKernel({"dequant_mx8_f16_cpu", Device::Cpu, nullptr, runDequantMx<88>, nullptr});
+  registerKernel({"dequant_mx4_f16_cpu", Device::Cpu, nullptr, runDequantMx<84>, nullptr});
   registerKernel({"dequant_q4k_f16_cpu", Device::Cpu, nullptr, runDequantQk<41>, nullptr});
   registerKernel({"dequant_q6k_f16_cpu", Device::Cpu, nullptr, runDequantQk<61>, nullptr});
   registerKernel({"dequant_q6h_f16_cpu", Device::Cpu, nullptr, runDequantQk<62>, nullptr});

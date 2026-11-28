@@ -1,104 +1,100 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items.",
- "updated": "2026-11-28 16:02",
+ "updated": "2026-11-28 17:32",
  "items": [
   {
-   "status": "doing",
-   "phase": "F",
-   "title": "Llama 3 Q4_K_M GGUF: beat the best (8B Mac, 3B iPhone)",
-   "eta_hours": 0.2,
-   "research": "ggml-common.h block_q4_K / q6_K, llama.cpp kernel_mul_mv_q4_K_f32 / q6_K, llama-quant.cpp Q4_K_M rules",
+   "status": "done",
+   "phase": "G",
+   "title": "Llama 3 MXFP8: beat the best (3B iPhone)",
+   "eta_hours": 0,
+   "research": "OCP MX spec, MLX fp_quantized kernels (mxfp8), Metal 4 FP8 types",
    "sub": [
     {
      "status": "done",
-     "title": "F0 plan"
+     "title": "G0 plan + todo"
     },
     {
      "status": "done",
-     "title": "F1 study Q4_K / Q6_K + type map"
+     "title": "G1 study MXFP8 format / hw"
     },
     {
      "status": "done",
-     "title": "F2 reference"
+     "title": "G2 reference (torch)"
     },
     {
      "status": "done",
-     "title": "F3 study for the port"
+     "title": "G3 study for the port"
     },
     {
      "status": "done",
-     "title": "F4 shapes"
+     "title": "G4 shapes"
     },
     {
      "status": "done",
-     "title": "F5 golden data"
+     "title": "G5 golden data"
     },
     {
      "status": "done",
-     "title": "F6 baselines (llama.cpp, MLX 4-bit)"
+     "title": "G6 baselines (MLX Swift)"
     },
     {
      "status": "done",
-     "title": "F7 basic implementation"
+     "title": "G7 basic implementation"
     },
     {
      "status": "done",
-     "title": "F8 E2E model test"
+     "title": "G8 E2E model test"
     },
     {
      "status": "done",
-     "title": "F9 fusion plan"
+     "title": "G9 fusion plan"
     },
     {
      "status": "done",
-     "title": "F10 fused kernels (Q4_K + Q6_K)"
+     "title": "G10 fused kernels"
     },
     {
      "status": "done",
-     "title": "F11 kernel optimization"
+     "title": "G11 kernel optimization"
     },
     {
      "status": "done",
-     "title": "F12 model optimization"
+     "title": "G12 model optimization"
     },
     {
      "status": "done",
-     "title": "F13 dashboard benchmarks"
+     "title": "G13 dashboard benchmarks"
     },
     {
      "status": "done",
-     "title": "F14 kernels to the best"
+     "title": "G14 kernels to the best"
     },
     {
      "status": "done",
-     "title": "F15 beat the fastest on every case"
+     "title": "G15 beat the fastest on every case"
     },
     {
      "status": "done",
-     "title": "F16 doc sweep"
-    },
-    {
-     "status": "doing",
-     "title": "F17 commit + bundle to iCloud"
+     "title": "G16 doc sweep"
     }
    ]
   },
   {
    "status": "done",
-   "phase": "X",
-   "title": "Bug (Mac): 8B q8 zeros = over the GPU wired limit (fixed)",
+   "phase": "H",
+   "title": "Llama 3 MXFP4: all 8 cases best (3B iPhone)",
    "eta_hours": 0,
-   "research": "Metal residency sets / aliasing with many no-copy mmapped buffers"
+   "research": "MLX mxfp4 kernels, llama.cpp kernel_mul_mv_mxfp4, E2M1 decode"
   }
  ],
  "progress": [
   {
-   "label": "Llama 3 Q4_K_M port",
+   "label": "Llama 3 MXFP8 port",
    "phases": [
-    "F"
+    "G"
    ],
    "done": 17,
-   "total": 18
+   "total": 17
   }
  ]
 }

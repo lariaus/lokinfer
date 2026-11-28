@@ -23,6 +23,7 @@
 #include <metal_stdlib>
 #include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
 #include "lk_kquant.h"
+#include "lk_mx.h"
 
 using namespace metal;
 
@@ -878,10 +879,18 @@ template <int BITS = 8, bool HD = false>
 // BITS = 80 (Q8_0, the GGUF ports): signed int8, one scale per 32 k, no bias: half(d * q) (HD: q -> half exactly via
 // (q ^ 0x80) | 0x6400 - 1152, then one half multiply: the same rounded product).
 inline void lkt_fload_q8(thread lkt_hfrag& f, thread const LktQ8& w, uint K, uint n0, uint k0, short2 sc) {
-  const uint G = K / (BITS == 80 ? 32 : 64);
+  const uint G = K / ((BITS == 80 || BITS == 88 || BITS == 84) ? 32 : 64);
   LKT_UNROLL
   for (short i = 0; i < 2; i++) {
     const uint n = n0 + uint(sc.y) + uint(i) * 8, k = k0 + uint(sc.x);
+    if (BITS == 88 || BITS == 84) {  // MX (lk_mx.h): 4 values k .. k + 3, exact f16(w) (float product, one rounding)
+      const half4 raw = BITS == 88 ? lk_mx8_raw4(*reinterpret_cast<const device uint*>(w.q + size_t(n) * K + k))
+                                   : lk_mx4_raw4(uint(*reinterpret_cast<const device ushort*>(w.q + size_t(n) * (K / 2) + k / 2)));
+      const half4 h = lk_mx_w4(raw, lk_mx_scale(reinterpret_cast<const device uchar*>(w.sc)[size_t(n) * G + k / 32], BITS));
+      LKT_UNROLL
+      for (short j = 0; j < 4; j++) f[i * 4 + j] = h[j];
+      continue;
+    }
     if (BITS == 41 || BITS == 61) {  // Q4_K / Q6_K: 4 values k .. k + 3, w in float from the exact scales, one rounding
       const uint v = uint(*reinterpret_cast<const device ushort*>(w.q + size_t(n) * (K / 2) + k / 2));
       float4 fv = float4(v & 0xfu, (v >> 4) & 0xfu, (v >> 8) & 0xfu, v >> 12);
@@ -1142,10 +1151,16 @@ LKT_GEMM_Q4_NAX("lk_f16t_gemm_q4_nax_16x32", 16, 32, 1, 1, 512, false, half)
   LKT_GEMM_QK_NAX("lk_f16t_gemm_" P "_nax_64x64_f32", 64, 64, 2, 2, 512, false, float, B)                            \
   LKT_GEMM_QK_NAX("lk_f16t_gemm_" P "_nax_16x64", 16, 64, 1, 2, 512, false, half, B)
 LKT_GEMM_QK_NAX_ALL("q4k", 41)
+LKT_GEMM_QK_NAX_ALL("mx8", 88)  // MX (the MX ports G / H): the same tiles, lk_mx.h loaders
+LKT_GEMM_QK_NAX_ALL("mx4", 84)
 LKT_GEMM_QK_NAX_ALL("q6k", 61)
 template [[host_name("lk_f16t_gemm_gu_q4k_nax")]] [[kernel]] decltype(lk_f16t_gemm_gu_q8_nax<41>) lk_f16t_gemm_gu_q8_nax<41>;
 template [[host_name("lk_f16t_gemm_gu_q4k_nax_16")]] [[kernel]] decltype(lk_f16t_gemm_gu_q8_nax<41, false, 16, 1>) lk_f16t_gemm_gu_q8_nax<41, false, 16, 1>;
 template [[host_name("lk_f16t_gemm_gu_q6k_nax")]] [[kernel]] decltype(lk_f16t_gemm_gu_q8_nax<61>) lk_f16t_gemm_gu_q8_nax<61>;
+template [[host_name("lk_f16t_gemm_gu_mx8_nax")]] [[kernel]] decltype(lk_f16t_gemm_gu_q8_nax<88>) lk_f16t_gemm_gu_q8_nax<88>;
+template [[host_name("lk_f16t_gemm_gu_mx8_nax_16")]] [[kernel]] decltype(lk_f16t_gemm_gu_q8_nax<88, false, 16, 1>) lk_f16t_gemm_gu_q8_nax<88, false, 16, 1>;
+template [[host_name("lk_f16t_gemm_gu_mx4_nax")]] [[kernel]] decltype(lk_f16t_gemm_gu_q8_nax<84>) lk_f16t_gemm_gu_q8_nax<84>;
+template [[host_name("lk_f16t_gemm_gu_mx4_nax_16")]] [[kernel]] decltype(lk_f16t_gemm_gu_q8_nax<84, false, 16, 1>) lk_f16t_gemm_gu_q8_nax<84, false, 16, 1>;
 template [[host_name("lk_f16t_gemm_gu_q6k_nax_16")]] [[kernel]] decltype(lk_f16t_gemm_gu_q8_nax<61, false, 16, 1>) lk_f16t_gemm_gu_q8_nax<61, false, 16, 1>;
 // Q8_0 (BITS 80, the GGUF ports): lk_f16t_gemm[_swiglu]_q80_nax_*[_hd]
 #define LKT_GEMM_Q80_NAX(name, BM, BN, WM, WN, BK, SW, OT)                                                         \
@@ -1855,6 +1870,193 @@ LKT_GEMM_Q4ST("lk_f16t_gemm_q4st_nax_m64", 4, false)
 LKT_GEMM_Q4ST("lk_f16t_gemm_gu_q4st_nax_m16", 1, true)
 LKT_GEMM_Q4ST("lk_f16t_gemm_gu_q4st_nax_m64", 4, true)
 
+// ---- MX staged tensor GEMM (the MX ports, 2026-11-28): lk_f16t_gemm_q4st_nax with MX weights (BITS 84 = mxfp4 u8
+// [N, K / 2], 88 = mxfp8 u8 [N, K]; E8M0 scales u8 [N, K / 32]; lk_mx.h). A loader chunk = 32 values of one row = one MX
+// block (one scale byte): mxfp4 one uint4, mxfp8 two; dequantized to exact f16(w) (= lkt_fload_q8 / dequant_mx*).
+template <int NSGM, bool GU, uint BITS>
+[[kernel, max_total_threads_per_threadgroup(128)]] void lk_f16t_gemm_mxst_nax(
+    const device half* A [[buffer(0)]], const device uchar* q [[buffer(1)]], const device half* scl [[buffer(2)]],
+    const device half* bia [[buffer(3)]], device half* D [[buffer(4)]], const device half* R [[buffer(5)]],
+    const constant LkF16tGemmParams* p [[buffer(6)]], ushort lane [[thread_index_in_simdgroup]],
+    ushort sg [[simdgroup_index_in_threadgroup]], ushort tid [[thread_index_in_threadgroup]],
+    uint3 tgp [[threadgroup_position_in_grid]]) {
+  // v2 (2026-11-18, after reading MLX's qmm_t_nax_staged_impl line by line): no lambdas over thread arrays (they
+  // were spilled), activations as half4 loads from row pointers clamped once (no per-element bounds checks),
+  // simdgroups without rows skip the MMAs.
+  constexpr short BK = 64, RB = 64;
+  constexpr short NT = NSGM == 4 ? 128 : 64, NCH = RB * 2 / NT;
+  constexpr short OC = GU ? 32 : 64;
+  constexpr short SB = NSGM == 4 ? RB : 32, TN = SB / 16;
+  constexpr short BM = NSGM == 4 ? 64 : 16;
+  constexpr int tile = RB * LKT_SBLD;
+  threadgroup half Ws[2 * tile];
+  threadgroup float G[NSGM == 1 && GU ? 16 : 1][NSGM == 1 && GU ? 32 : 1];
+  const int2 t = lkt_tile(tgp, p->swizzle_log);
+  if (p->tiles_n <= t.x || p->tiles_m <= t.y) return;
+  const int M = p->M;
+  const int row0 = t.y * BM + (NSGM == 4 ? 16 * int(sg) : 0);
+  const int rows = min(16, M - row0);
+  const short2 sc = lkt_coord(lane);
+  const uint K = uint(p->K), G32 = K / 32, KB = BITS == 88 ? K : K / 2;  // KB: row bytes
+  const short sb0 = NSGM == 4 ? 0 : short(32 * sg);
+  // this thread's loader chunks: staged row j, k offset kc (0 / 32 values = 0 / 16 bytes)
+  const device uchar* qp[NCH];
+  const device uchar* sp[NCH];
+  short dofs[NCH];
+  LKT_UNROLL
+  for (short c = 0; c < NCH; c++) {
+    const short ch = short(tid + c * NT), j = short(ch >> 1), kc = short((ch & 1) * 32);
+    const uint n = GU ? (j < 32 ? uint(t.x * 32 + j) : uint(p->N) + uint(t.x * 32 + j - 32)) : uint(t.x * 64 + j);
+    qp[c] = q + size_t(n) * KB + uint(BITS == 88 ? kc : kc / 2);
+    sp[c] = reinterpret_cast<const device uchar*>(scl) + size_t(n) * G32 + uint(kc) / 32;
+    dofs[c] = short(j * LKT_SBLD + kc);
+  }
+  constexpr short NV = BITS == 88 ? 2 : 1;  // uint4 per chunk
+  uint4 raw[NCH][NV];
+  uint hs[NCH];
+  // activations: the lane's two fragment rows, clamped once
+  const int ra = min(row0 + int(sc.y), M - 1), rb = min(row0 + int(sc.y) + 8, M - 1);
+  const device half* x0 = A + size_t(max(ra, 0)) * p->lda + sc.x;
+  const device half* x1 = A + size_t(max(rb, 0)) * p->lda + sc.x;
+  half4 acur[BK / 16][2], anext[BK / 16][2];
+  lkt_ffrag C[TN];
+  LKT_UNROLL
+  for (short nn = 0; nn < TN; nn++) C[nn] = 0.0f;
+
+#define LKT_MXST_FETCH(k0)                                                                                           \
+  LKT_UNROLL                                                                                                         \
+  for (short c = 0; c < NCH; c++) {                                                                                  \
+    LKT_UNROLL                                                                                                       \
+    for (short v = 0; v < NV; v++)                                                                                   \
+      raw[c][v] = *reinterpret_cast<const device uint4*>(qp[c] + (BITS == 88 ? (k0) : (k0) / 2) + 16 * v);           \
+    hs[c] = sp[c][(k0) / 32];                                                                                        \
+  }
+#define LKT_MXST_STORE(base)                                                                                         \
+  LKT_UNROLL                                                                                                         \
+  for (short c = 0; c < NCH; c++) {                                                                                  \
+    threadgroup half* d = Ws + (base) + dofs[c];                                                                     \
+    const float fs = lk_mx_scale(hs[c], BITS);                                                                       \
+    LKT_UNROLL                                                                                                       \
+    for (short v = 0; v < NV; v++) {                                                                                 \
+      const uint w4[4] = {raw[c][v].x, raw[c][v].y, raw[c][v].z, raw[c][v].w};                                       \
+      LKT_UNROLL                                                                                                     \
+      for (short wq = 0; wq < 4; wq++) {                                                                             \
+        if (BITS == 88) {                                                                                            \
+          *reinterpret_cast<threadgroup half4*>(d + 16 * v + 4 * wq) = lk_mx_w4(lk_mx8_raw4(w4[wq]), fs);            \
+        } else {                                                                                                     \
+          half4 ha, hb4;                                                                                             \
+          lk_mx4_raw8(w4[wq], ha, hb4);                                                                              \
+          *reinterpret_cast<threadgroup half4*>(d + 8 * wq) = lk_mx_w4(ha, fs);                                      \
+          *reinterpret_cast<threadgroup half4*>(d + 8 * wq + 4) = lk_mx_w4(hb4, fs);                                 \
+        }                                                                                                            \
+      }                                                                                                              \
+    }                                                                                                                \
+  }
+
+  LKT_MXST_FETCH(0u)
+  LKT_MXST_STORE(0)
+  if (rows > 0)
+    LKT_UNROLL
+    for (short s = 0; s < BK / 16; s++) {
+      acur[s][0] = *reinterpret_cast<const device half4*>(x0 + s * 16);
+      acur[s][1] = *reinterpret_cast<const device half4*>(x1 + s * 16);
+    }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  const uint kend = K;
+  LKT_NO_UNROLL
+  for (uint k = 0, it = 0; k < kend; k += BK, it++) {
+    const bool more = k + BK < kend;
+    if (more) {
+      LKT_MXST_FETCH(k + BK)
+    }
+    if (rows > 0) {
+      const uint kn = more ? k + BK : k;
+      LKT_UNROLL
+      for (short s = 0; s < BK / 16; s++) {
+        anext[s][0] = *reinterpret_cast<const device half4*>(x0 + kn + s * 16);
+        anext[s][1] = *reinterpret_cast<const device half4*>(x1 + kn + s * 16);
+      }
+      const threadgroup half* ws = Ws + (it & 1) * tile + (sb0 + sc.y) * LKT_SBLD + sc.x;
+      LKT_UNROLL
+      for (short s = 0; s < BK / 16; s++) {
+        lkt_hfrag a;
+        LKT_UNROLL
+        for (short c = 0; c < 4; c++) {
+          a[c] = acur[s][0][c];
+          a[4 + c] = acur[s][1][c];
+        }
+        LKT_UNROLL
+        for (short jn = 0; jn < TN; jn += 2) {
+          const threadgroup half* p0 = ws + (jn * 16) * LKT_SBLD + s * 16;
+          const threadgroup half* p1 = p0 + 16 * LKT_SBLD;
+          lkt_hfrag b0, b1;
+          LKT_UNROLL
+          for (short h = 0; h < 2; h++) {
+            const half4 u0 = *reinterpret_cast<const threadgroup half4*>(p0 + h * 8 * LKT_SBLD);
+            const half4 u1 = *reinterpret_cast<const threadgroup half4*>(p1 + h * 8 * LKT_SBLD);
+            LKT_UNROLL
+            for (short c = 0; c < 4; c++) {
+              b0[h * 4 + c] = u0[c];
+              b1[h * 4 + c] = u1[c];
+            }
+          }
+          lkt_fmma<true, false>(C[jn], C[jn + 1], a, b0, b1);
+        }
+      }
+      LKT_UNROLL
+      for (short s = 0; s < BK / 16; s++) {
+        acur[s][0] = anext[s][0];
+        acur[s][1] = anext[s][1];
+      }
+    }
+    if (more) {
+      LKT_MXST_STORE(((it + 1) & 1) * tile)
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+#undef LKT_MXST_FETCH
+#undef LKT_MXST_STORE
+  if (GU && NSGM == 1) {  // simdgroup 0 holds gate, 1 holds up (same rows, same 32 output columns)
+    if (sg == 0)
+      LKT_UNROLL
+      for (short nn = 0; nn < TN; nn++)
+        LKT_UNROLL
+        for (short i = 0; i < 8; i++) G[sc.y + (i >> 2) * 8][nn * 16 + sc.x + (i & 3)] = C[nn][i];
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (sg == 0) return;
+  }
+  if (rows <= 0) return;
+  LKT_UNROLL
+  for (short nn = 0; nn < (GU && NSGM == 4 ? TN / 2 : TN); nn++)
+    LKT_UNROLL
+    for (short i = 0; i < 8; i++) {
+      const short r = sc.y + (i >> 2) * 8, c = nn * 16 + sc.x + (i & 3);
+      if (r >= rows) continue;
+      const int row = row0 + r;
+      if (GU) {
+        const float g = NSGM == 4 ? C[nn][i] : G[r][c];
+        const float u = NSGM == 4 ? C[nn + TN / 2][i] : C[nn][i];
+        D[size_t(row) * p->ldd + t.x * OC + c] = half(lkt_silu_mul(g, u));
+      } else {
+        float v = C[nn][i];
+        const int col = t.x * OC + sb0 + c;
+        if (p->has_res) v = v + float(R[size_t(row) * p->ldr + col]);
+        D[size_t(row) * p->ldd + col] = half(v);
+      }
+    }
+}
+#define LKT_GEMM_MXST(P, B)                                                                                          \
+  template [[host_name("lk_f16t_gemm_" P "st_nax_m16")]] [[kernel]] decltype(lk_f16t_gemm_mxst_nax<1, false, B>)        \
+      lk_f16t_gemm_mxst_nax<1, false, B>;                                                                            \
+  template [[host_name("lk_f16t_gemm_" P "st_nax_m64")]] [[kernel]] decltype(lk_f16t_gemm_mxst_nax<4, false, B>)        \
+      lk_f16t_gemm_mxst_nax<4, false, B>;                                                                            \
+  template [[host_name("lk_f16t_gemm_gu_" P "st_nax_m16")]] [[kernel]] decltype(lk_f16t_gemm_mxst_nax<1, true, B>)      \
+      lk_f16t_gemm_mxst_nax<1, true, B>;                                                                             \
+  template [[host_name("lk_f16t_gemm_gu_" P "st_nax_m64")]] [[kernel]] decltype(lk_f16t_gemm_mxst_nax<4, true, B>)      \
+      lk_f16t_gemm_mxst_nax<4, true, B>;
+LKT_GEMM_MXST("mx4", 84)
+LKT_GEMM_MXST("mx8", 88)
+
 // ---- few-row 4-bit "GEMV" on tensor ops (Apple10+; 2026-11-19, C18: inspired by MLX main's affine_qmv_nax, #4781) --
 // out [M <= 16, N] = x [M, K] @ W^T: no threadgroup staging and no barrier in the K loop. The fragment's k index is
 // permuted (a matmul sums over k, so A and B only have to agree): each lane takes 32 CONTIGUOUS values of its two
@@ -2097,6 +2299,127 @@ template <bool HD, bool GU, short VL>
       lk_f16t_gemv_q80_nax<true, true, VL>;
 LKT_GEMV_Q80("", 16)
 LKT_GEMV_Q80("_v32", 32)
+
+// ---- few-row MX "GEMV" on tensor ops (Apple10+; the MX ports G / H, 2026-11-28): lk_f16t_gemv_q80_nax's structure
+// on MX weights (BITS 88 = mxfp8 q u8 [N, K]; 84 = mxfp4 q u8 [N, K / 2]; E8M0 scales u8 [N, K / 32]; lk_mx.h).
+// Each lane takes VL contiguous values of its two rows per 4 VL-k step (one 32-block: VL <= 32, kl % VL == 0), the
+// fragment k index permuted the same way for A and B; the B fragment = exact f16(w) (half(float(raw) * scale), one
+// rounding = dequant_mx*). 8 simdgroups split K; 32 output columns per threadgroup (GU: 16 gate + 16 up rows).
+// K % (4 VL) == 0, N % 32 (GU: % 16) == 0.
+template <uint BITS, bool GU, short VL>
+[[kernel, max_total_threads_per_threadgroup(256)]] void lk_f16t_gemv_mx_nax(
+    const device half* A [[buffer(0)]], const device uchar* q [[buffer(1)]], const device half* scl [[buffer(2)]],
+    const device half* bia [[buffer(3)]], device half* D [[buffer(4)]], const device half* R [[buffer(5)]],
+    const constant LkF16tGemmParams* p [[buffer(6)]], ushort lane [[thread_index_in_simdgroup]],
+    ushort sg [[simdgroup_index_in_threadgroup]], uint3 tgp [[threadgroup_position_in_grid]]) {
+  static_assert(VL == 16 || VL == 32, "VL: 16 or 32 values per lane and step");
+  constexpr short WK = 8, BK = 4 * VL, TN = 2, OC = GU ? 16 : 32;
+  constexpr short NW = BITS == 88 ? VL / 4 : VL / 8;  // 32-bit words per lane per row and step
+  const short2 sc = lkt_coord(lane);
+  const short fm = sc.y;
+  const int kl = (VL / 4) * int(sc.x);
+  const int M = p->M, N = p->N;
+  const uint K = uint(p->K), G32 = K / 32, RB = BITS == 88 ? K : K / 2;  // row bytes
+  const int col0 = int(tgp.x) * OC;
+  const device uchar* su = reinterpret_cast<const device uchar*>(scl);
+  const device uint* wq[TN][2];
+  const device uchar* ws[TN][2];
+  LKT_UNROLL
+  for (short t = 0; t < TN; t++)
+    LKT_UNROLL
+    for (short r = 0; r < 2; r++) {
+      const int n = GU ? (t == 0 ? col0 : N + col0) + fm + 8 * r : col0 + 16 * t + fm + 8 * r;
+      wq[t][r] = reinterpret_cast<const device uint*>(q + size_t(n) * RB + uint(BITS == 88 ? kl : kl / 2));
+      ws[t][r] = su + size_t(n) * G32;
+    }
+  const bool xr[2] = {fm < M, fm + 8 < M};
+  const device half* xp[2] = {A + size_t(min(int(fm), M - 1)) * p->lda + kl,
+                              A + size_t(min(int(fm) + 8, M - 1)) * p->lda + kl};
+  lkt_ffrag C[TN];
+  LKT_UNROLL
+  for (short t = 0; t < TN; t++) C[t] = 0.0f;
+  LKT_NO_UNROLL
+  for (uint k = uint(sg) * BK; k < K; k += WK * BK) {
+    half4 xs[2][VL / 4];
+    LKT_UNROLL
+    for (short r = 0; r < 2; r++)
+      LKT_UNROLL
+      for (short i = 0; i < VL / 4; i++)
+        xs[r][i] = xr[r] ? *reinterpret_cast<const device half4*>(xp[r] + k + 4 * i) : half4(0.0h);
+    uint wv[TN][2][NW];
+    float hs[TN][2];
+    const uint g = (k + uint(kl)) / 32, kw = (BITS == 88 ? k : k / 2) / 4;  // word offset of the step
+    LKT_UNROLL
+    for (short t = 0; t < TN; t++)
+      LKT_UNROLL
+      for (short r = 0; r < 2; r++) {
+        LKT_UNROLL
+        for (short l = 0; l < NW; l++) wv[t][r][l] = wq[t][r][kw + l];
+        hs[t][r] = lk_mx_scale(ws[t][r][g], BITS);
+      }
+    LKT_UNROLL
+    for (short f = 0; f < VL / 4; f++) {  // values 4f .. 4f + 3 of the lane's VL
+      lkt_hfrag a;
+      LKT_UNROLL
+      for (short j = 0; j < 4; j++) {
+        a[j] = xs[0][f][j];
+        a[4 + j] = xs[1][f][j];
+      }
+      lkt_hfrag b[TN];
+      LKT_UNROLL
+      for (short t = 0; t < TN; t++)
+        LKT_UNROLL
+        for (short r = 0; r < 2; r++) {
+          const half4 raw = BITS == 88 ? lk_mx8_raw4(wv[t][r][f])
+                                       : lk_mx4_raw4((wv[t][r][f >> 1] >> (16 * (f & 1))) & 0xFFFFu);
+          const half4 h = lk_mx_w4(raw, hs[t][r]);
+          LKT_UNROLL
+          for (short j = 0; j < 4; j++) b[t][4 * r + j] = h[j];
+        }
+      lkt_fmma<true, false>(C[0], C[1], a, b[0], b[1]);
+    }
+  }
+  threadgroup float P[WK - 1][16][32];
+  if (sg > 0)
+    LKT_UNROLL
+    for (short t = 0; t < TN; t++)
+      LKT_UNROLL
+      for (short i = 0; i < 8; i++) P[sg - 1][sc.y + (i >> 2) * 8][16 * t + sc.x + (i & 3)] = C[t][i];
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (sg != 0) return;
+  LKT_UNROLL
+  for (short i = 0; i < 8; i++) {
+    const short r = sc.y + (i >> 2) * 8;
+    if (r >= M) continue;
+    float v[TN];
+    LKT_UNROLL
+    for (short t = 0; t < TN; t++) {
+      v[t] = C[t][i];
+      for (short w = 0; w < WK - 1; w++) v[t] += P[w][r][16 * t + sc.x + (i & 3)];
+    }
+    const short c = sc.x + (i & 3);
+    if (GU) {
+      D[size_t(r) * p->ldd + col0 + c] = half(lkt_silu_mul(v[0], v[1]));
+    } else {
+      LKT_UNROLL
+      for (short t = 0; t < TN; t++) {
+        const int col = col0 + 16 * t + c;
+        float o = v[t];
+        if (p->has_res) o += float(R[size_t(r) * p->ldr + col]);
+        D[size_t(r) * p->ldd + col] = half(o);
+      }
+    }
+  }
+}
+#define LKT_GEMV_MX(P, B, sfx, VL)                                                                                   \
+  template [[host_name("lk_f16t_gemv_" P "_nax" sfx)]] [[kernel]] decltype(lk_f16t_gemv_mx_nax<B, false, VL>)        \
+      lk_f16t_gemv_mx_nax<B, false, VL>;                                                                             \
+  template [[host_name("lk_f16t_gemv_gu_" P "_nax" sfx)]] [[kernel]] decltype(lk_f16t_gemv_mx_nax<B, true, VL>)      \
+      lk_f16t_gemv_mx_nax<B, true, VL>;
+LKT_GEMV_MX("mx8", 88, "", 16)
+LKT_GEMV_MX("mx8", 88, "_v32", 32)
+LKT_GEMV_MX("mx4", 84, "", 16)
+LKT_GEMV_MX("mx4", 84, "_v32", 32)
 
 // ---- thin GEMM for few rows (M <= 64; I4.50, f16.gemm_thin_max_rows) ------------------------------------------------
 // Ported from MLX's steel_gemm_thin_nax (mlx/backend/metal/kernels/steel/gemm/kernels/steel_gemm_thin_nax.h, MIT): each

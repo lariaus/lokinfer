@@ -207,6 +207,32 @@
      "decode C=8192"
     ],
     "description": "LLM forward pass, llama.cpp GGUF Q4_K_M weights (bartowski/Llama-3.2-3B-Instruct-GGUF Llama-3.2-3B-Instruct-Q4_K_M.gguf, tied Q6_K embedding / head), as Llama-3.1-8B-Instruct-Q4_K_M's cases. The iPhone target (iPhone GPU)"
+   },
+   "Llama-3.2-3B-Instruct-MXFP8": {
+    "cases": [
+     "prefill 16",
+     "prefill 128",
+     "prefill 512",
+     "prefill 2048",
+     "decode C=128",
+     "decode C=1024",
+     "decode C=4096",
+     "decode C=8192"
+    ],
+    "description": "LLM forward pass, MLX microscaling FP8 weights (mlx-community/Llama-3.2-3B-Instruct-bf16 converted with mlx_lm.convert -q --q-mode mxfp8: blocks of 32 FP8 E4M3 values, one E8M0 scale), as the 3B Q8_0 / Q4_K_M cases. iPhone only (iPhone GPU)"
+   },
+   "Llama-3.2-3B-Instruct-MXFP4": {
+    "cases": [
+     "prefill 16",
+     "prefill 128",
+     "prefill 512",
+     "prefill 2048",
+     "decode C=128",
+     "decode C=1024",
+     "decode C=4096",
+     "decode C=8192"
+    ],
+    "description": "LLM forward pass, MLX microscaling FP4 weights (mlx-community/Llama-3.2-3B-Instruct-bf16 converted with mlx_lm.convert -q --q-mode mxfp4: blocks of 32 FP4 E2M1 values, one E8M0 scale), as the 3B Q8_0 / Q4_K_M cases. iPhone only (iPhone GPU)"
    }
   },
   "devices": [
@@ -20155,6 +20181,591 @@
     "low_power_mode": false
    },
    "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2; decode: the token-in / token-out step, certified LM head)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP8",
+   "device": "iPhone GPU",
+   "case": "prefill 16",
+   "impl": "MLX Swift main",
+   "value": 33.143,
+   "unit": "ms",
+   "measured_at": "2026-11-28T16:26:29",
+   "state": {
+    "thermal": null,
+    "low_power_mode": false
+   },
+   "notes": "MLX Swift main (mlx-swift 7ede4fd / MLX 14dc9c6) on mlx_lm.convert --q-mode mxfp8, 2026-11-28 16:20-16:26 (thermal not captured); MXFP8 decode C=8192 died (memory)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP8",
+   "device": "iPhone GPU",
+   "case": "prefill 128",
+   "impl": "MLX Swift main",
+   "value": 107.22,
+   "unit": "ms",
+   "measured_at": "2026-11-28T16:26:29",
+   "state": {
+    "thermal": null,
+    "low_power_mode": false
+   },
+   "notes": "MLX Swift main (mlx-swift 7ede4fd / MLX 14dc9c6) on mlx_lm.convert --q-mode mxfp8, 2026-11-28 16:20-16:26 (thermal not captured); MXFP8 decode C=8192 died (memory)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP8",
+   "device": "iPhone GPU",
+   "case": "prefill 512",
+   "impl": "MLX Swift main",
+   "value": 377.951,
+   "unit": "ms",
+   "measured_at": "2026-11-28T16:26:29",
+   "state": {
+    "thermal": null,
+    "low_power_mode": false
+   },
+   "notes": "MLX Swift main (mlx-swift 7ede4fd / MLX 14dc9c6) on mlx_lm.convert --q-mode mxfp8, 2026-11-28 16:20-16:26 (thermal not captured); MXFP8 decode C=8192 died (memory)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP8",
+   "device": "iPhone GPU",
+   "case": "prefill 2048",
+   "impl": "MLX Swift main",
+   "value": 1484.148,
+   "unit": "ms",
+   "measured_at": "2026-11-28T16:26:29",
+   "state": {
+    "thermal": null,
+    "low_power_mode": false
+   },
+   "notes": "MLX Swift main (mlx-swift 7ede4fd / MLX 14dc9c6) on mlx_lm.convert --q-mode mxfp8, 2026-11-28 16:20-16:26 (thermal not captured); MXFP8 decode C=8192 died (memory)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP8",
+   "device": "iPhone GPU",
+   "case": "decode C=128",
+   "impl": "MLX Swift main",
+   "value": 31.906,
+   "unit": "ms",
+   "measured_at": "2026-11-28T16:26:29",
+   "state": {
+    "thermal": null,
+    "low_power_mode": false
+   },
+   "notes": "MLX Swift main (mlx-swift 7ede4fd / MLX 14dc9c6) on mlx_lm.convert --q-mode mxfp8, 2026-11-28 16:20-16:26 (thermal not captured); MXFP8 decode C=8192 died (memory)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP8",
+   "device": "iPhone GPU",
+   "case": "decode C=1024",
+   "impl": "MLX Swift main",
+   "value": 32.802,
+   "unit": "ms",
+   "measured_at": "2026-11-28T16:26:29",
+   "state": {
+    "thermal": null,
+    "low_power_mode": false
+   },
+   "notes": "MLX Swift main (mlx-swift 7ede4fd / MLX 14dc9c6) on mlx_lm.convert --q-mode mxfp8, 2026-11-28 16:20-16:26 (thermal not captured); MXFP8 decode C=8192 died (memory)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP8",
+   "device": "iPhone GPU",
+   "case": "decode C=4096",
+   "impl": "MLX Swift main",
+   "value": 36.083,
+   "unit": "ms",
+   "measured_at": "2026-11-28T16:26:29",
+   "state": {
+    "thermal": null,
+    "low_power_mode": false
+   },
+   "notes": "MLX Swift main (mlx-swift 7ede4fd / MLX 14dc9c6) on mlx_lm.convert --q-mode mxfp8, 2026-11-28 16:20-16:26 (thermal not captured); MXFP8 decode C=8192 died (memory)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "prefill 16",
+   "impl": "MLX Swift main",
+   "value": 21.52,
+   "unit": "ms",
+   "measured_at": "2026-11-28T16:26:29",
+   "state": {
+    "thermal": null,
+    "low_power_mode": false
+   },
+   "notes": "MLX Swift main (mlx-swift 7ede4fd / MLX 14dc9c6) on mlx_lm.convert --q-mode mxfp4, 2026-11-28 16:20-16:26 (thermal not captured); MXFP8 decode C=8192 died (memory)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "prefill 128",
+   "impl": "MLX Swift main",
+   "value": 104.669,
+   "unit": "ms",
+   "measured_at": "2026-11-28T16:26:29",
+   "state": {
+    "thermal": null,
+    "low_power_mode": false
+   },
+   "notes": "MLX Swift main (mlx-swift 7ede4fd / MLX 14dc9c6) on mlx_lm.convert --q-mode mxfp4, 2026-11-28 16:20-16:26 (thermal not captured); MXFP8 decode C=8192 died (memory)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "prefill 512",
+   "impl": "MLX Swift main",
+   "value": 352.042,
+   "unit": "ms",
+   "measured_at": "2026-11-28T16:26:29",
+   "state": {
+    "thermal": null,
+    "low_power_mode": false
+   },
+   "notes": "MLX Swift main (mlx-swift 7ede4fd / MLX 14dc9c6) on mlx_lm.convert --q-mode mxfp4, 2026-11-28 16:20-16:26 (thermal not captured); MXFP8 decode C=8192 died (memory)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "prefill 2048",
+   "impl": "MLX Swift main",
+   "value": 1435.472,
+   "unit": "ms",
+   "measured_at": "2026-11-28T16:26:29",
+   "state": {
+    "thermal": null,
+    "low_power_mode": false
+   },
+   "notes": "MLX Swift main (mlx-swift 7ede4fd / MLX 14dc9c6) on mlx_lm.convert --q-mode mxfp4, 2026-11-28 16:20-16:26 (thermal not captured); MXFP8 decode C=8192 died (memory)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "decode C=128",
+   "impl": "MLX Swift main",
+   "value": 17.333,
+   "unit": "ms",
+   "measured_at": "2026-11-28T16:26:29",
+   "state": {
+    "thermal": null,
+    "low_power_mode": false
+   },
+   "notes": "MLX Swift main (mlx-swift 7ede4fd / MLX 14dc9c6) on mlx_lm.convert --q-mode mxfp4, 2026-11-28 16:20-16:26 (thermal not captured); MXFP8 decode C=8192 died (memory)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "decode C=1024",
+   "impl": "MLX Swift main",
+   "value": 18.406,
+   "unit": "ms",
+   "measured_at": "2026-11-28T16:26:29",
+   "state": {
+    "thermal": null,
+    "low_power_mode": false
+   },
+   "notes": "MLX Swift main (mlx-swift 7ede4fd / MLX 14dc9c6) on mlx_lm.convert --q-mode mxfp4, 2026-11-28 16:20-16:26 (thermal not captured); MXFP8 decode C=8192 died (memory)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "decode C=4096",
+   "impl": "MLX Swift main",
+   "value": 21.798,
+   "unit": "ms",
+   "measured_at": "2026-11-28T16:26:29",
+   "state": {
+    "thermal": null,
+    "low_power_mode": false
+   },
+   "notes": "MLX Swift main (mlx-swift 7ede4fd / MLX 14dc9c6) on mlx_lm.convert --q-mode mxfp4, 2026-11-28 16:20-16:26 (thermal not captured); MXFP8 decode C=8192 died (memory)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "decode C=8192",
+   "impl": "MLX Swift main",
+   "value": 26.219,
+   "unit": "ms",
+   "measured_at": "2026-11-28T16:26:29",
+   "state": {
+    "thermal": null,
+    "low_power_mode": false
+   },
+   "notes": "MLX Swift main (mlx-swift 7ede4fd / MLX 14dc9c6) on mlx_lm.convert --q-mode mxfp4, 2026-11-28 16:20-16:26 (thermal not captured); MXFP8 decode C=8192 died (memory)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "prefill 16",
+   "impl": "llama.cpp",
+   "value": 57.273,
+   "unit": "ms",
+   "measured_at": "2026-11-28T16:38:17",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "llama.cpp b12125 Metal (LlamaAsr app) on bench/models/mx_to_gguf_mxfp4.py's lossless MXFP4 GGUF of the MLX checkpoint, 2026-11-28 16:31"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "prefill 128",
+   "impl": "llama.cpp",
+   "value": 118.507,
+   "unit": "ms",
+   "measured_at": "2026-11-28T16:38:17",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "llama.cpp b12125 Metal (LlamaAsr app) on bench/models/mx_to_gguf_mxfp4.py's lossless MXFP4 GGUF of the MLX checkpoint, 2026-11-28 16:31"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "prefill 512",
+   "impl": "llama.cpp",
+   "value": 443.794,
+   "unit": "ms",
+   "measured_at": "2026-11-28T16:38:17",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "llama.cpp b12125 Metal (LlamaAsr app) on bench/models/mx_to_gguf_mxfp4.py's lossless MXFP4 GGUF of the MLX checkpoint, 2026-11-28 16:31"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "prefill 2048",
+   "impl": "llama.cpp",
+   "value": 1890.761,
+   "unit": "ms",
+   "measured_at": "2026-11-28T16:38:17",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "llama.cpp b12125 Metal (LlamaAsr app) on bench/models/mx_to_gguf_mxfp4.py's lossless MXFP4 GGUF of the MLX checkpoint, 2026-11-28 16:31"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "decode C=128",
+   "impl": "llama.cpp",
+   "value": 17.489,
+   "unit": "ms",
+   "measured_at": "2026-11-28T16:38:17",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "llama.cpp b12125 Metal (LlamaAsr app) on bench/models/mx_to_gguf_mxfp4.py's lossless MXFP4 GGUF of the MLX checkpoint, 2026-11-28 16:31"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "decode C=1024",
+   "impl": "llama.cpp",
+   "value": 18.455,
+   "unit": "ms",
+   "measured_at": "2026-11-28T16:38:17",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "llama.cpp b12125 Metal (LlamaAsr app) on bench/models/mx_to_gguf_mxfp4.py's lossless MXFP4 GGUF of the MLX checkpoint, 2026-11-28 16:31"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "decode C=4096",
+   "impl": "llama.cpp",
+   "value": 21.226,
+   "unit": "ms",
+   "measured_at": "2026-11-28T16:38:17",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "llama.cpp b12125 Metal (LlamaAsr app) on bench/models/mx_to_gguf_mxfp4.py's lossless MXFP4 GGUF of the MLX checkpoint, 2026-11-28 16:31"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "decode C=8192",
+   "impl": "llama.cpp",
+   "value": 25.611,
+   "unit": "ms",
+   "measured_at": "2026-11-28T16:38:17",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "llama.cpp b12125 Metal (LlamaAsr app) on bench/models/mx_to_gguf_mxfp4.py's lossless MXFP4 GGUF of the MLX checkpoint, 2026-11-28 16:31"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP8",
+   "device": "iPhone GPU",
+   "case": "decode C=128",
+   "impl": "lokinfer",
+   "value": 30.6102,
+   "unit": "ms",
+   "measured_at": "2026-11-28T17:07:49",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2; decode: the token-in / token-out step, certified LM head)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP8",
+   "device": "iPhone GPU",
+   "case": "decode C=1024",
+   "impl": "lokinfer",
+   "value": 31.7227,
+   "unit": "ms",
+   "measured_at": "2026-11-28T17:07:54",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2; decode: the token-in / token-out step, certified LM head)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP8",
+   "device": "iPhone GPU",
+   "case": "decode C=4096",
+   "impl": "lokinfer",
+   "value": 35.1153,
+   "unit": "ms",
+   "measured_at": "2026-11-28T17:08:01",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2; decode: the token-in / token-out step, certified LM head)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP8",
+   "device": "iPhone GPU",
+   "case": "decode C=8192",
+   "impl": "lokinfer",
+   "value": 39.2279,
+   "unit": "ms",
+   "measured_at": "2026-11-28T17:08:14",
+   "state": {
+    "thermal": "fair",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2; decode: the token-in / token-out step, certified LM head)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "decode C=128",
+   "impl": "lokinfer",
+   "value": 16.5577,
+   "unit": "ms",
+   "measured_at": "2026-11-28T17:10:11",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2; decode: the token-in / token-out step, certified LM head)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "decode C=1024",
+   "impl": "lokinfer",
+   "value": 17.5482,
+   "unit": "ms",
+   "measured_at": "2026-11-28T17:10:14",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2; decode: the token-in / token-out step, certified LM head)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "decode C=4096",
+   "impl": "lokinfer",
+   "value": 20.8973,
+   "unit": "ms",
+   "measured_at": "2026-11-28T17:10:19",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2; decode: the token-in / token-out step, certified LM head)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "decode C=8192",
+   "impl": "lokinfer",
+   "value": 25.0829,
+   "unit": "ms",
+   "measured_at": "2026-11-28T17:10:30",
+   "state": {
+    "thermal": "fair",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2; decode: the token-in / token-out step, certified LM head)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "prefill 16",
+   "impl": "lokinfer",
+   "value": 20.3479,
+   "unit": "ms",
+   "measured_at": "2026-11-28T17:27:08",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "prefill 128",
+   "impl": "lokinfer",
+   "value": 80.2782,
+   "unit": "ms",
+   "measured_at": "2026-11-28T17:27:11",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "prefill 512",
+   "impl": "lokinfer",
+   "value": 314.2427,
+   "unit": "ms",
+   "measured_at": "2026-11-28T17:27:22",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP4",
+   "device": "iPhone GPU",
+   "case": "prefill 2048",
+   "impl": "lokinfer",
+   "value": 1361.1448,
+   "unit": "ms",
+   "measured_at": "2026-11-28T17:27:31",
+   "state": {
+    "thermal": "fair",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP8",
+   "device": "iPhone GPU",
+   "case": "prefill 16",
+   "impl": "lokinfer",
+   "value": 32.6223,
+   "unit": "ms",
+   "measured_at": "2026-11-28T17:29:29",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP8",
+   "device": "iPhone GPU",
+   "case": "prefill 128",
+   "impl": "lokinfer",
+   "value": 84.8684,
+   "unit": "ms",
+   "measured_at": "2026-11-28T17:29:32",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP8",
+   "device": "iPhone GPU",
+   "case": "prefill 512",
+   "impl": "lokinfer",
+   "value": 320.6217,
+   "unit": "ms",
+   "measured_at": "2026-11-28T17:29:44",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-3B-Instruct-MXFP8",
+   "device": "iPhone GPU",
+   "case": "prefill 2048",
+   "impl": "lokinfer",
+   "value": 1396.8173,
+   "unit": "ms",
+   "measured_at": "2026-11-28T17:29:53",
+   "state": {
+    "thermal": "fair",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2)"
   }
  ]
 }

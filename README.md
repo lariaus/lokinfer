@@ -77,6 +77,10 @@ Python implementation's ([docs/qwen-asr-e2e-test.md](docs/qwen-asr-e2e-test.md))
   scales unpacked at fold time, per-matrix Q4_K / Q6_K kernels, a certified Q6_K LM head on the iPhone; ahead of llama.cpp on all 16 dashboard
   cases (Mac + iPhone):
   [docs/models/llama3-q4_k_m.md](docs/models/llama3-q4_k_m.md).
+- **Llama 3 MXFP8 / MXFP4** (MLX microscaling, iPhone): `mlx_lm.convert --q-mode mxfp8 / mxfp4` of Llama-3.2-3B-Instruct,
+  used as stored (E4M3 / E2M1 elements, E8M0 block scales) with exact bit-trick decoders in the q8 kernel family; ahead
+  of MLX Swift and llama.cpp on the dashboard cases: [docs/models/llama3-mxfp8.md](docs/models/llama3-mxfp8.md),
+  [docs/models/llama3-mxfp4.md](docs/models/llama3-mxfp4.md).
 
 ## Requirements
 

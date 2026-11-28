@@ -255,6 +255,45 @@ def _dequant_q80_cpu(q, scales, biases, *, transpose):
     return _dequant_q80(q, scales, biases, transpose=transpose)
 
 
+def _dequant_mx(bits, q, scales, biases, *, transpose):
+    """MX (MLX mxfp8 / mxfp4, the MX ports): q u8[N, K] (E4M3 codes) / u8[N, K / 2] (E2M1 nibbles, low first), scales
+    u8[N, K / 32] (E8M0; biases: the scales again, unused) -> f16[N, K] (transpose=1: f16[K, N])."""
+    from ..dtypes import u8
+
+    for t, name in ((q, "q"), (scales, "scales"), (biases, "biases")):
+        check(isinstance(t.type, TensorType) and t.dtype is u8 and t.rank == 2, f"{name} must be u8[N, ...]")
+    n, g = as_dim(q.shape[0]), as_dim(scales.shape[1])
+    kq = as_dim(q.shape[1])
+    per = 1 if bits == 8 else 2
+    check(not (kq.is_const and g.is_const) or kq.value * per == g.value * 32,
+          f"q must be u8[N, K{'' if bits == 8 else ' / 2'}] with K = 32 * scale columns")
+    r = as_dim(scales.shape[0])
+    check(not (n.is_const and r.is_const) or r.value == n.value, "scales must have N rows")
+    k = g * 32
+    return TensorType(f16, [k, q.shape[0]] if transpose else [q.shape[0], k])
+
+
+@kernel_op("dequant_mx8_f16_cpu")
+def _dequant_mx8_cpu(q, scales, biases, *, transpose):
+    return _dequant_mx(8, q, scales, biases, transpose=transpose)
+
+
+@kernel_op("dequant_mx4_f16_cpu")
+def _dequant_mx4_cpu(q, scales, biases, *, transpose):
+    return _dequant_mx(4, q, scales, biases, transpose=transpose)
+
+
+def dequant_mx8(q, scales, transpose=False):
+    """mxfp8 dequantization: w[r, k] = f16(E4M3(q[r, k]) * 2^(scales[r, k / 32] - 127)) (exact in f32: one rounding).
+    transpose=True: f16[K, N]."""
+    return _dequant_mx8_cpu(q, scales, scales, transpose=_int(int(bool(transpose)), "transpose"))
+
+
+def dequant_mx4(q, scales, transpose=False):
+    """mxfp4 dequantization (q u8[N, K / 2], element 2i = low nibble of byte i): w = f16(E2M1 * 2^(e - 127))."""
+    return _dequant_mx4_cpu(q, scales, scales, transpose=_int(int(bool(transpose)), "transpose"))
+
+
 def dequant_q80(q, scales, transpose=False):
     """Q8_0 dequantization (llama.cpp GGUF, blocks of 32): w[r, k] = f16(scales[r, k / 32] * q[r, k]) (the product is
     exact in f32: one rounding). transpose=True: f16[K, N]."""

@@ -218,3 +218,21 @@ Every M > 1 path forms `half(fma(s, q, b))` (the `dequant_q8` value), so one ref
   (prefill 16 -36 %); 16x32 / 32-column gu tiles no gain. Staged 4-bit kernels (q4st, MLX's loader structure): 1.3x
   (16 rows) / 2.2x (512 rows) slower: off.
 
+
+## 2026-11-28 · MX formats (BITS 88 / 84, the MX ports)
+- Added mxfp8 / mxfp4 to the q8 family with MLX's bit-trick decoders (lk_mx.h) and the power-of-two group scale folded
+  into one float (`(e + 8 | 14) << 23`): GEMV (16 values per lane; mxfp4 v32 = one group per lane), Apple10 tensor
+  loaders, embedding, head, dequant; Mac M > 1 through dequant + f16 GEMM.
+- FP4 decode cost: the first per-nibble decoder (4 masks / shifts per 2 values, ~5.5 ops per value) replaced in the
+  GEMV by a word decoder on (j, j + 4) pairs (one shift + 2 masks + 2 shifts + 1 or per 2 values, ~3 ops per value),
+  after research on Marlin / gpt-oss decoders (MLX's fp_qmv is likely ALU-bound on the phone at mxfp4). Exact either
+  way; speed measured with the model (G11).
+- tests/kernels/test_mx_gpu.py: 511 passed on the Mac (iPhone tensor variants pending a phone run).
+- Few-row MX tensor GEMV (lk_f16t_gemv[_gu]_mx*_nax[_v32], the Q8_0 port's lk_f16t_gemv_q80_nax with the exact MX
+  decode): iPhone MXFP8 prefill 16 60.05 -> 33.43 ms (VL 16) / 32.73 (VL 32) vs MLX Swift main 33.1 (the 2-16-row
+  path had been the 64-row tensor tiles). Added the MX rms-fused GEMV (f16.mx_rms_gemv_fused, off until measured)
+  and the Mac few-row MMA (lk_mx*_gemm_fr_*). test_mx_gpu.py 691 passed (Mac).
+- MX staged tensor GEMM (lk_f16t_gemm[_gu]_mx*st_nax_*: the 4-bit port's staged kernel with one MX block per loader
+  chunk) for the MXFP4 prefill-512 gap (358.95 vs MLX Swift 352.04 ms); off by default until the iPhone A/B. Mac rms-fused
+  MXFP4 decode tune: fused 1 6.74 vs 7.05 ms (-4.6 %). A missing MX rmsi pipeline now falls back instead of failing.
+  test_mx_gpu.py 793 passed (Mac).

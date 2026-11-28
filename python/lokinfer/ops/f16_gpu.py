@@ -723,6 +723,122 @@ def lm_head_last_q80_opt_f16_gpu(x, q, scales):
     return _lm_head_last_q80_opt(x, q, scales, scales)
 
 
+# --- MX weights (MLX mxfp8 / mxfp4, the MX ports G / H; docs/impl-notes/llama3-mx-port-plan.md) ------------------
+# The q8 ops with bits 88 / 84 (lk_mx8_* / lk_mx4_*): q u8[N, K] (E4M3) / u8[N, K / 2] (E2M1), scales u8[N, K / 32]
+# (E8M0), no bias (the scales ride in the biases slot, never read). M = 1: float sum per group times the exact power
+# of two; M > 1: x @ f16(w)^T (w exact in f32, rounded once).
+
+
+def _mx_rule(bits, x, q, sc, bi):
+    from ..dtypes import u8
+
+    _f16(x, rank=2)
+    for t, name in ((q, "q"), (sc, "scales"), (bi, "biases")):
+        check(isinstance(t.type, TensorType) and t.dtype is u8 and t.rank == 2, f"{name} must be u8[N, ...]")
+    k = _static(x.shape[1], "K")
+    check(k % 64 == 0, "K must be a multiple of 64")
+    per = 1 if bits == 8 else 2
+    check(_static(q.shape[1], "K") * per == k, f"q must be u8[N, K{'' if bits == 8 else ' / 2'}] for x f16[M, K]")
+    check(_static(sc.shape[1], "K / 32") * 32 == k and as_dim(sc.shape[0]) == as_dim(q.shape[0]),
+          "scales must be u8[N, K / 32]")
+    return q.shape[0], k
+
+
+def _make_mx_ops(tag, bits):
+    @kernel_op(f"gemm_add_{tag}_opt_f16_gpu", scratch=1)
+    def _gemm_add(x, q, sc, bi, res):
+        n, k = _mx_rule(bits, x, q, sc, bi)
+        _res_rule(x, None, res, n)
+        return TensorType(f16, [x.shape[0], n]), TensorType(f16, [n, k])
+
+    def _rms(swiglu):
+        @kernel_op(f"rmsnorm_gemm{'_swiglu' if swiglu else ''}_{tag}_opt_f16_gpu", scratch=2)
+        def op(x, g, q, sc, bi, *, eps):
+            _f16(g, rank=1)
+            nw, k = _mx_rule(bits, x, q, sc, bi)
+            check(g.shape[0] == x.shape[1], "g must be f16[K]")
+            n = nw
+            if swiglu:
+                n2 = _static(nw, "2N")
+                check(n2 % 2 == 0, "q must have 2N rows ([gate ; up])")
+                n = n2 // 2
+            return TensorType(f16, [x.shape[0], n]), TensorType(f16, list(x.shape)), TensorType(f16, [nw, k])
+        return op
+
+    @kernel_op(f"embedding_{tag}_opt_f16_gpu")
+    def _emb(ids, q, sc, bi):
+        check(isinstance(ids.type, TensorType) and ids.dtype is i64 and ids.rank == 1, "ids must be i64[T]")
+        return TensorType(f16, [ids.shape[0], _static(sc.shape[1], "D / 32") * 32])
+
+    @kernel_op(f"lm_head_last_{tag}_opt_f16_gpu")
+    def _head(x, q, sc, bi):
+        v, _ = _mx_rule(bits, x, q, sc, bi)
+        return TensorType(f32, [1, v])
+
+    @kernel_op(f"dequant_{tag}_f16_gpu")
+    def _deq(q, sc, bi, *, transpose):
+        from .f16 import _dequant_mx
+        return _dequant_mx(bits, q, sc, bi, transpose=transpose)
+    return _gemm_add, _rms(False), _rms(True), _emb, _head, _deq
+
+
+_MX = {"mx8": _make_mx_ops("mx8", 8), "mx4": _make_mx_ops("mx4", 4)}
+
+
+def gemm_add_mx8_opt_f16_gpu(x, q, scales, res):
+    """res + x f16[M, K] @ w^T for the mxfp8 w (q u8[N, K], scales u8[N, K / 32]) -> f16[M, N]."""
+    return _MX["mx8"][0](x, q, scales, scales, res)
+
+
+def gemm_add_mx4_opt_f16_gpu(x, q, scales, res):
+    """res + x @ w^T for the mxfp4 w (q u8[N, K / 2], scales u8[N, K / 32])."""
+    return _MX["mx4"][0](x, q, scales, scales, res)
+
+
+def rmsnorm_gemm_mx8_opt_f16_gpu(x, g, q, scales, eps=1e-6):
+    return _MX["mx8"][1](x, g, q, scales, scales, eps=_float(eps, "eps"))
+
+
+def rmsnorm_gemm_mx4_opt_f16_gpu(x, g, q, scales, eps=1e-6):
+    return _MX["mx4"][1](x, g, q, scales, scales, eps=_float(eps, "eps"))
+
+
+def rmsnorm_gemm_swiglu_mx8_opt_f16_gpu(x, g, q, scales, eps=1e-6):
+    """w = [gate ; up] (2N rows)."""
+    return _MX["mx8"][2](x, g, q, scales, scales, eps=_float(eps, "eps"))
+
+
+def rmsnorm_gemm_swiglu_mx4_opt_f16_gpu(x, g, q, scales, eps=1e-6):
+    return _MX["mx4"][2](x, g, q, scales, scales, eps=_float(eps, "eps"))
+
+
+def embedding_mx8_opt_f16_gpu(ids, q, scales):
+    """Rows ids (i64[T], read on the GPU) of the mxfp8 table as f16(w) -> f16[T, D]; an id outside [0, V) reads row 0."""
+    return _MX["mx8"][3](ids, q, scales, scales)
+
+
+def embedding_mx4_opt_f16_gpu(ids, q, scales):
+    return _MX["mx4"][3](ids, q, scales, scales)
+
+
+def lm_head_last_mx8_opt_f16_gpu(x, q, scales):
+    """x[T-1] @ w^T in f32 for the mxfp8 head -> f32[1, V]."""
+    return _MX["mx8"][4](x, q, scales, scales)
+
+
+def lm_head_last_mx4_opt_f16_gpu(x, q, scales):
+    return _MX["mx4"][4](x, q, scales, scales)
+
+
+def dequant_mx8_f16_gpu(q, scales, transpose=False):
+    """dequant_mx8 (ops.f16) on the GPU (the same values; transpose=True: f16[K, N])."""
+    return _MX["mx8"][5](q, scales, scales, transpose=_int(int(bool(transpose)), "transpose"))
+
+
+def dequant_mx4_f16_gpu(q, scales, transpose=False):
+    return _MX["mx4"][5](q, scales, scales, transpose=_int(int(bool(transpose)), "transpose"))
+
+
 @kernel_op("lm_head_argmax_cert_q80_opt_f16_gpu")
 def _lm_head_argmax_cert_q80_opt(x, q, scales, biases, codes, cscales, norms):
     v, _ = _q80_rule(x, q, scales, biases)
@@ -777,11 +893,18 @@ def _qk_k(fmt, q):  # K from the q plane's width
 
 
 def _make_qk_ops(fmt):
-    @kernel_op(f"gemm_add_{fmt}_opt_f16_gpu", scratch=1)
-    def _gemm_add(x, q, a, b, res):
-        n, k = _qk_rule(fmt, x, q, a, b)
-        _res_rule(x, None, res, n)
-        return TensorType(f16, [x.shape[0], n]), TensorType(f16, [n, k])
+    # q6h (the certified Q6_K head layout) is only ever a head / tied embedding: no GEMM / rmsnorm-GEMM kernels exist
+    # for it, so those Python ops are not defined (test_registry: every Python op has a C++ kernel)
+    full = fmt != "q6h"
+
+    def _gemm_add_def():
+        @kernel_op(f"gemm_add_{fmt}_opt_f16_gpu", scratch=1)
+        def _gemm_add(x, q, a, b, res):
+            n, k = _qk_rule(fmt, x, q, a, b)
+            _res_rule(x, None, res, n)
+            return TensorType(f16, [x.shape[0], n]), TensorType(f16, [n, k])
+        return _gemm_add
+    _gemm_add = _gemm_add_def() if full else None
 
     def _rms(swiglu):
         @kernel_op(f"rmsnorm_gemm{'_swiglu' if swiglu else ''}_{fmt}_opt_f16_gpu", scratch=2)
@@ -811,7 +934,7 @@ def _make_qk_ops(fmt):
     def _deq(q, a, b, *, transpose):
         n, kk = q.shape[0], _qk_k(fmt, q)
         return TensorType(f16, [kk, n] if transpose else [n, kk])
-    return _gemm_add, _rms(False), _rms(True), _emb, _head, _deq
+    return _gemm_add, (_rms(False) if full else None), (_rms(True) if full else None), _emb, _head, _deq
 
 
 _QK = {f: _make_qk_ops(f) for f in ("q4k", "q6k", "q6h")}  # q6h: only embedding / lm_head_last / dequant exist

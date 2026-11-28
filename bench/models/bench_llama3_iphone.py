@@ -35,7 +35,7 @@ NEAR_TIE = 0.05
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--size", default="1b", choices=["1b", "3b-q8", "3b-q4", "3b-q8_0", "3b-q4_k_m"])
+    ap.add_argument("--size", default="1b", choices=["1b", "3b-q8", "3b-q4", "3b-q8_0", "3b-q4_k_m", "3b-mxfp8", "3b-mxfp4"])
     ap.add_argument("--verify", nargs="*", default=["short", "medium"])
     ap.add_argument("--case", nargs="+", default=None)
     ap.add_argument("--record", action="store_true")
@@ -58,7 +58,7 @@ def main():
         import fcntl
         mb = open("/tmp/lokinfer-macbench.lock", "a")
         fcntl.flock(mb, fcntl.LOCK_EX)
-    sd = M.load_weights_gguf(size) if size in M.GGUF else M.load_weights_q8_opt(size) if size in M.Q8 else M.load_weights(size)
+    sd = M.load_weights_mx(size) if size in M.MX else M.load_weights_gguf(size) if size in M.GGUF else M.load_weights_q8_opt(size) if size in M.Q8 else M.load_weights(size)
     opts = dict(M.runtime_options("iphone-gpu"), **dict(o.split("=", 1) for o in a.opt))
     gen = M.build_generate(sd, size, "gpu", "opt", options=opts)
     dev = RemoteDevice.connect(f"{localconfig.require('iphone_udid')}.coredevice.local", timeout=900.0)

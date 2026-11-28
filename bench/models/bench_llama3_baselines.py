@@ -65,8 +65,14 @@ MODELS["3b-q4_k_m"] = "Llama-3.2-3B-Instruct-Q4_K_M"
 GGUF["8b-q4_k_m"] = BASE / "models" / "llama3" / "gguf-bartowski" / "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf"
 GGUF["3b-q4_k_m"] = BASE / "models" / "llama3" / "gguf-bartowski" / "Llama-3.2-3B-Instruct-Q4_K_M.gguf"
 GGUF_SIZES = ("8b-q8_0", "3b-q8_0", "8b-q4_k_m", "3b-q4_k_m")
+# The MX ports (docs/impl-notes/llama3-mx-port-plan.md): mlx_lm.convert -q --q-mode mxfp8 / mxfp4 of the 3B, iPhone only
+# (MLX Swift main on the checkpoint itself; llama.cpp on a lossless MXFP4 GGUF repack for mxfp4)
+MODELS["3b-mxfp8"] = "Llama-3.2-3B-Instruct-MXFP8"
+MODELS["3b-mxfp4"] = "Llama-3.2-3B-Instruct-MXFP4"
+MX_SIZES = ("3b-mxfp8", "3b-mxfp4")
 BASE_SIZE = {"8b": "8b", "1b": "1b", "8b-q8": "8b", "3b-q8": "3b", "8b-q4": "8b", "3b-q4": "3b",
-             "8b-q8_0": "8b", "3b-q8_0": "3b", "8b-q4_k_m": "8b", "3b-q4_k_m": "3b"}  # tokenizer / f16 golden
+             "8b-q8_0": "8b", "3b-q8_0": "3b", "8b-q4_k_m": "8b", "3b-q4_k_m": "3b",
+             "3b-mxfp8": "3b", "3b-mxfp4": "3b"}  # tokenizer / f16 golden
 Q8_SIZES = ("8b-q8", "3b-q8", "8b-q4", "3b-q4")  # quantized MLX checkpoints (8 or 4 bits)
 
 
@@ -78,7 +84,7 @@ def mlx_dir(size):
 
 
 def golden_of(size, case="short"):
-    if size in GGUF_SIZES:
+    if size in GGUF_SIZES or size in MX_SIZES:
         return dict(np.load(REF / f"{size.split('-', 1)[1]}_{BASE_SIZE[size]}_{case}.npz"))
     if size in Q8_SIZES:
         return dict(np.load(REF / f"{size.split('-')[1]}_{BASE_SIZE[size]}_{case}.npz"))
