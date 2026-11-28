@@ -51,7 +51,22 @@ MODELS["8b-q4"] = "Llama-3.1-8B-Instruct-4bit"
 MODELS["3b-q4"] = "Llama-3.2-3B-Instruct-4bit"
 GGUF["8b-q4"] = BASE / "models" / "llama3" / "Llama-3.1-8B-Instruct-Q4_0.gguf"
 GGUF["3b-q4"] = BASE / "models" / "llama3" / "Llama-3.2-3B-Instruct-Q4_0.gguf"
-BASE_SIZE = {"8b": "8b", "1b": "1b", "8b-q8": "8b", "3b-q8": "3b", "8b-q4": "8b", "3b-q4": "3b"}  # tokenizer / f16 golden
+# The GGUF ports (docs/impl-notes/llama3-gguf-port-plan.md): llama.cpp on the bartowski files themselves (the Q8_0
+# ones are byte-identical to the Q8_0 GGUFs above), MLX / MLX Swift on gguf_q80_to_mlx.py's conversion (the same
+# weights as MLX affine 8-bit group 32).
+MODELS["8b-q8_0"] = "Llama-3.1-8B-Instruct-Q8_0"
+MODELS["3b-q8_0"] = "Llama-3.2-3B-Instruct-Q8_0"
+GGUF["8b-q8_0"] = BASE / "models" / "llama3" / "gguf-bartowski" / "Meta-Llama-3.1-8B-Instruct-Q8_0.gguf"
+GGUF["3b-q8_0"] = BASE / "models" / "llama3" / "gguf-bartowski" / "Llama-3.2-3B-Instruct-Q8_0.gguf"
+MLXDIR["8b-q8_0"] = BASE / "models" / "llama3" / "mlx-Llama-3.1-8B-Instruct-Q8_0"
+MLXDIR["3b-q8_0"] = BASE / "models" / "llama3" / "mlx-Llama-3.2-3B-Instruct-Q8_0"
+MODELS["8b-q4_k_m"] = "Llama-3.1-8B-Instruct-Q4_K_M"
+MODELS["3b-q4_k_m"] = "Llama-3.2-3B-Instruct-Q4_K_M"
+GGUF["8b-q4_k_m"] = BASE / "models" / "llama3" / "gguf-bartowski" / "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf"
+GGUF["3b-q4_k_m"] = BASE / "models" / "llama3" / "gguf-bartowski" / "Llama-3.2-3B-Instruct-Q4_K_M.gguf"
+GGUF_SIZES = ("8b-q8_0", "3b-q8_0", "8b-q4_k_m", "3b-q4_k_m")
+BASE_SIZE = {"8b": "8b", "1b": "1b", "8b-q8": "8b", "3b-q8": "3b", "8b-q4": "8b", "3b-q4": "3b",
+             "8b-q8_0": "8b", "3b-q8_0": "3b", "8b-q4_k_m": "8b", "3b-q4_k_m": "3b"}  # tokenizer / f16 golden
 Q8_SIZES = ("8b-q8", "3b-q8", "8b-q4", "3b-q4")  # quantized MLX checkpoints (8 or 4 bits)
 
 
@@ -63,6 +78,8 @@ def mlx_dir(size):
 
 
 def golden_of(size, case="short"):
+    if size in GGUF_SIZES:
+        return dict(np.load(REF / f"{size.split('-', 1)[1]}_{BASE_SIZE[size]}_{case}.npz"))
     if size in Q8_SIZES:
         return dict(np.load(REF / f"{size.split('-')[1]}_{BASE_SIZE[size]}_{case}.npz"))
     return dict(np.load(REF / f"{size}_{case}.npz"))
@@ -260,7 +277,7 @@ def run_llamacpp(size, case_list, golden):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--size", required=True, choices=["8b", "1b", "8b-q8", "3b-q8", "8b-q4", "3b-q4"])
+    ap.add_argument("--size", required=True, choices=["8b", "1b", "8b-q8", "3b-q8", "8b-q4", "3b-q4", "8b-q8_0", "3b-q8_0", "8b-q4_k_m", "3b-q4_k_m"])
     ap.add_argument("--impl", nargs="+", default=["llama.cpp", "MLX", "torch MPS"])
     ap.add_argument("--case", nargs="+", default=None)
     ap.add_argument("--record", action="store_true")
@@ -278,7 +295,8 @@ def main():
                 label = os.environ.get("LOKINFER_MLX_LABEL", impl) if impl == "MLX" else impl
                 perfdb.record(MODELS[a.size], "Mac GPU", c, label, r["median_ms"], state=state,
                               notes="bench/models/bench_llama3_baselines.py"
-                              + (f" ({os.environ['LOKINFER_MLX_VENV']})" if impl == "MLX" and os.environ.get("LOKINFER_MLX_VENV") else ""))
+                              + (f" ({os.path.basename(os.environ['LOKINFER_MLX_VENV'].rstrip('/'))})"  # the venv's name only: no machine paths in the public results
+                                 if impl == "MLX" and os.environ.get("LOKINFER_MLX_VENV") else ""))
 
 
 if __name__ == "__main__":

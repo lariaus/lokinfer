@@ -203,6 +203,18 @@ def dequant_q4_f16_gpu(q, scales, biases, transpose=False):
     return _dequant_q4_gpu(q, scales, biases, transpose=_int(int(bool(transpose)), "transpose"))
 
 
+@kernel_op("dequant_q80_f16_gpu")
+def _dequant_q80_gpu(q, scales, biases, *, transpose):
+    from .f16 import _dequant_q80
+
+    return _dequant_q80(q, scales, biases, transpose=transpose)
+
+
+def dequant_q80_f16_gpu(q, scales, transpose=False):
+    """dequant_q80 (ops.f16) on the GPU (the same arithmetic; transpose=True: f16[K, N])."""
+    return _dequant_q80_gpu(q, scales, scales, transpose=_int(int(bool(transpose)), "transpose"))
+
+
 @kernel_op("dequant_q8_f16_gpu")
 def _dequant_q8_gpu(q, scales, biases, *, transpose):
     from .f16 import _dequant_q8
@@ -617,6 +629,283 @@ def lm_head_argmax_cert_q8_opt_f16_gpu(x, q, scales, biases, codes, cscales, nor
     check(isinstance(cscales.type, TensorType) and cscales.dtype is f16 and cscales.rank == 2, "cscales must be f16[V, D/64]")
     check(isinstance(norms.type, TensorType) and norms.dtype is f32 and norms.rank == 2, "norms must be f32[V, 2]")
     return TensorType(i64, [1])
+
+
+# --- Q8_0 weights (llama.cpp GGUF, blocks of 32: w = d * q, no bias; docs/impl-notes/llama3-gguf-port-plan.md) --------
+# The 8-bit ops with q i8[N, K] (signed) and one f16 scale per 32 values (scales f16[N, K / 32]); the host code of the
+# q8 ops with bits 80 (lk_q80_* kernels). The kernel ops take the scales in the biases slot too (no bias exists; the
+# kernels never read it), so the public functions take (x, q, scales, ...). M = 1: float d * sum(x q) per block; M > 1:
+# x @ f16(w)^T (w = f16(d q), one rounding).
+
+
+def _q80_rule(x, q, sc, bi):
+    from ..dtypes import i8
+
+    _f16(x, rank=2)
+    check(isinstance(q.type, TensorType) and q.dtype is i8 and q.rank == 2, "q must be i8[N, K]")
+    _f16(sc, bi, rank=2)
+    k = _static(x.shape[1], "K")
+    check(k % 64 == 0, "K must be a multiple of 64")
+    check(as_dim(q.shape[1]) == as_dim(x.shape[1]), "q must be i8[N, K] for x f16[M, K]")
+    check(_static(sc.shape[1], "K / 32") * 32 == k and as_dim(sc.shape[0]) == as_dim(q.shape[0]),
+          "scales must be f16[N, K / 32]")
+    return q.shape[0], k
+
+
+@kernel_op("gemm_add_q80_opt_f16_gpu", scratch=1)
+def _gemm_add_q80_opt(x, q, sc, bi, res):
+    n, k = _q80_rule(x, q, sc, bi)
+    _res_rule(x, None, res, n)
+    return TensorType(f16, [x.shape[0], n]), TensorType(f16, [n, k])
+
+
+def gemm_add_q80_opt_f16_gpu(x, q, scales, res):
+    """res + x f16[M, K] @ w^T for the Q8_0 w (q i8[N, K], scales f16[N, K / 32]) -> f16[M, N]."""
+    return _gemm_add_q80_opt(x, q, scales, scales, res)
+
+
+def _rms_gemm_q80_rule(x, g, q, sc, bi, swiglu):
+    _f16(g, rank=1)
+    nw, k = _q80_rule(x, q, sc, bi)
+    check(g.shape[0] == x.shape[1], "g must be f16[K]")
+    n = nw
+    if swiglu:
+        n2 = _static(nw, "2N")
+        check(n2 % 2 == 0, "q must be i8[2N, K] ([gate ; up])")
+        n = n2 // 2
+    return TensorType(f16, [x.shape[0], n]), TensorType(f16, list(x.shape)), TensorType(f16, [nw, k])
+
+
+@kernel_op("rmsnorm_gemm_q80_opt_f16_gpu", scratch=2)
+def _rmsnorm_gemm_q80_opt(x, g, q, sc, bi, *, eps):
+    return _rms_gemm_q80_rule(x, g, q, sc, bi, False)
+
+
+def rmsnorm_gemm_q80_opt_f16_gpu(x, g, q, scales, eps=1e-6):
+    """rmsnorm_gemm_nk_opt with the Q8_0 weight -> f16[M, N]."""
+    return _rmsnorm_gemm_q80_opt(x, g, q, scales, scales, eps=_float(eps, "eps"))
+
+
+@kernel_op("rmsnorm_gemm_swiglu_q80_opt_f16_gpu", scratch=2)
+def _rmsnorm_gemm_swiglu_q80_opt(x, g, q, sc, bi, *, eps):
+    return _rms_gemm_q80_rule(x, g, q, sc, bi, True)
+
+
+def rmsnorm_gemm_swiglu_q80_opt_f16_gpu(x, g, q, scales, eps=1e-6):
+    """rmsnorm_gemm_swiglu_nk_opt with the Q8_0 w = [gate ; up] (q i8[2N, K]) -> f16[M, N]."""
+    return _rmsnorm_gemm_swiglu_q80_opt(x, g, q, scales, scales, eps=_float(eps, "eps"))
+
+
+@kernel_op("embedding_q80_opt_f16_gpu")
+def _embedding_q80_opt(ids, q, scales, biases):
+    from ..dtypes import i8
+
+    check(isinstance(ids.type, TensorType) and ids.dtype is i64 and ids.rank == 1, "ids must be i64[T]")
+    check(isinstance(q.type, TensorType) and q.dtype is i8 and q.rank == 2, "q must be i8[V, D]")
+    _f16(scales, biases, rank=2)
+    return TensorType(f16, [ids.shape[0], q.shape[1]])
+
+
+def embedding_q80_opt_f16_gpu(ids, q, scales):
+    """The Q8_0 table's rows: f16(d * q) of rows ids (i64[T], read on the GPU) -> f16[T, D] (q i8[V, D], scales
+    f16[V, D / 32]). An id outside [0, V) reads row 0 (as embedding_dev)."""
+    return _embedding_q80_opt(ids, q, scales, scales)
+
+
+@kernel_op("lm_head_last_q80_opt_f16_gpu")
+def _lm_head_last_q80_opt(x, q, scales, biases):
+    v, _ = _q80_rule(x, q, scales, biases)
+    return TensorType(f32, [1, v])
+
+
+def lm_head_last_q80_opt_f16_gpu(x, q, scales):
+    """x[T-1] @ w^T in f32 for x f16[T, D] and the Q8_0 head (q i8[V, D], scales f16[V, D / 32]) -> f32[1, V]."""
+    return _lm_head_last_q80_opt(x, q, scales, scales)
+
+
+@kernel_op("lm_head_argmax_cert_q80_opt_f16_gpu")
+def _lm_head_argmax_cert_q80_opt(x, q, scales, biases, codes, cscales, norms):
+    v, _ = _q80_rule(x, q, scales, biases)
+    check(isinstance(codes.type, TensorType) and codes.dtype is i32 and codes.rank == 2, "codes must be i32[V, D*3/16]")
+    check(isinstance(cscales.type, TensorType) and cscales.dtype is f16 and cscales.rank == 2, "cscales must be f16[V, D/64]")
+    check(isinstance(norms.type, TensorType) and norms.dtype is f32 and norms.rank == 2, "norms must be f32[V, 2]")
+    return TensorType(i64, [1])
+
+
+def lm_head_argmax_cert_q80_opt_f16_gpu(x, q, scales, codes, cscales, norms):
+    """argmax of x[T-1] @ w^T for the Q8_0 head -> i64[1], equal to lm_head_last_q80_opt + argmax_f32 bit for bit,
+    through the certified 6-bit screen (tables from the exactly dequantized head: model.cert_tables_q8)."""
+    return _lm_head_argmax_cert_q80_opt(x, q, scales, scales, codes, cscales, norms)
+
+
+# --- Q4_K / Q6_K weights (llama.cpp K-quants, the GGUF Q4_K_M port; docs/impl-notes/llama3-gguf-port-plan.md F) ------
+# The planar repacks of models/llama3/gguf.py: q u8[N, K / 2] pair-order nibbles for both; Q4_K: meta u8[N, K / 256 * 20]
+# (20 bytes per 256 values: f16 d, f16 dmin, (u8 sc, u8 m) x 8 unpacked); Q6_K: h u8[N, K / 4] (high 2 bits) and
+# meta u8[N, K / 256 * 20] (i8 sc[16], f16 d, pad). The q8 host code with bits 41 / 61 (lk_q4k_* / lk_q6k_*): M = 1 the
+# K-split GEMV with exact f32 per-sub-block scales; M > 1 x @ f16(w)^T (w rounded once from its exact f32 value).
+
+
+def _qk_rule(fmt, x, q, a, b):
+    from ..dtypes import u8
+
+    _f16(x, rank=2)
+    k = _static(x.shape[1], "K")
+    check(k % 256 == 0, "K must be a multiple of 256")
+    for t, name in ((q, "q"), (a, "a"), (b, "b")):
+        check(isinstance(t.type, TensorType) and t.dtype is u8 and t.rank == 2, f"{name} must be u8[N, ...]")
+        check(as_dim(t.shape[0]) == as_dim(q.shape[0]), f"{name} must have N rows")
+    if fmt == "q6h":  # the certified Q6_K head layout: t5 u8[N, K * 5 / 8], r bits u8[N, K / 8], meta
+        check(_static(q.shape[1], "K * 5 / 8") * 8 == k * 5, "t5 must be u8[N, K * 5 / 8]")
+        check(_static(a.shape[1], "K / 8") * 8 == k, "r bits must be u8[N, K / 8]")
+        check(_static(b.shape[1], "K / 256 * 20") * 256 == k * 20, "meta must be u8[N, K / 256 * 20]")
+        return q.shape[0], k
+    check(_static(q.shape[1], "K / 2") * 2 == k, "q must be u8[N, K / 2]")
+    if fmt == "q4k":
+        check(_static(a.shape[1], "K / 256 * 20") * 256 == k * 20, "meta must be u8[N, K / 256 * 20]")
+    else:
+        check(_static(a.shape[1], "K / 4") * 4 == k, "h must be u8[N, K / 4]")
+        check(_static(b.shape[1], "K / 256 * 20") * 256 == k * 20, "meta must be u8[N, K / 256 * 20]")
+    return q.shape[0], k
+
+
+def _qk_args(fmt, w):  # (q, meta) -> (q, meta, meta); (q, h, meta) as is
+    return (w[0], w[1], w[1]) if fmt == "q4k" else tuple(w)
+
+
+def _qk_k(fmt, q):  # K from the q plane's width
+    return _static(q.shape[1], "K * 5 / 8") // 5 * 8 if fmt == "q6h" else _static(q.shape[1], "D / 2") * 2
+
+
+def _make_qk_ops(fmt):
+    @kernel_op(f"gemm_add_{fmt}_opt_f16_gpu", scratch=1)
+    def _gemm_add(x, q, a, b, res):
+        n, k = _qk_rule(fmt, x, q, a, b)
+        _res_rule(x, None, res, n)
+        return TensorType(f16, [x.shape[0], n]), TensorType(f16, [n, k])
+
+    def _rms(swiglu):
+        @kernel_op(f"rmsnorm_gemm{'_swiglu' if swiglu else ''}_{fmt}_opt_f16_gpu", scratch=2)
+        def op(x, g, q, a, b, *, eps):
+            _f16(g, rank=1)
+            nw, k = _qk_rule(fmt, x, q, a, b)
+            check(g.shape[0] == x.shape[1], "g must be f16[K]")
+            n = nw
+            if swiglu:
+                n2 = _static(nw, "2N")
+                check(n2 % 2 == 0, "q must have 2N rows ([gate ; up])")
+                n = n2 // 2
+            return TensorType(f16, [x.shape[0], n]), TensorType(f16, list(x.shape)), TensorType(f16, [nw, k])
+        return op
+
+    @kernel_op(f"embedding_{fmt}_opt_f16_gpu")
+    def _emb(ids, q, a, b):
+        check(isinstance(ids.type, TensorType) and ids.dtype is i64 and ids.rank == 1, "ids must be i64[T]")
+        return TensorType(f16, [ids.shape[0], _qk_k(fmt, q)])
+
+    @kernel_op(f"lm_head_last_{fmt}_opt_f16_gpu")
+    def _head(x, q, a, b):
+        v, _ = _qk_rule(fmt, x, q, a, b)
+        return TensorType(f32, [1, v])
+
+    @kernel_op(f"dequant_{fmt}_f16_gpu")
+    def _deq(q, a, b, *, transpose):
+        n, kk = q.shape[0], _qk_k(fmt, q)
+        return TensorType(f16, [kk, n] if transpose else [n, kk])
+    return _gemm_add, _rms(False), _rms(True), _emb, _head, _deq
+
+
+_QK = {f: _make_qk_ops(f) for f in ("q4k", "q6k", "q6h")}  # q6h: only embedding / lm_head_last / dequant exist
+
+
+@kernel_op("lm_head_argmax_cert_q6h_opt_f16_gpu")
+def _cert_q6h(x, q, a, b, norms):
+    """The decode token of a Q6_K head in the q6h layout (= lm_head_last_q6h + argmax_f32, exactly): the 5-bit screen
+    (t5 + meta only), then the dense head's arithmetic on the survivors. norms f32[V, 2] (models/llama3 cert_norms_q6h)."""
+    v, k = _qk_rule("q6h", x, q, a, b)
+    check(k % 512 == 0, "D must be a multiple of 512")
+    check(isinstance(norms.type, TensorType) and norms.dtype is f32 and norms.rank == 2
+          and as_dim(norms.shape[0]) == as_dim(v) and _static(norms.shape[1], "2") == 2, "norms must be f32[V, 2]")
+    return TensorType(i64, [1])
+
+
+def lm_head_argmax_cert_qk_opt_f16_gpu(fmt, x, w, norms):
+    """Certified decode head (fmt "q6h" only): token = argmax(lm_head_last_qk_opt_f16_gpu(fmt, x, w)) bit for bit."""
+    check(fmt == "q6h", "the certified K-quant head needs the q6h layout")
+    return _cert_q6h(x, *w, norms)
+
+
+def _qkv_rule(x, g, w1, w2, fmt2):
+    _f16(g, rank=1)
+    n1, k = _qk_rule("q4k", x, *_qk_args("q4k", w1))
+    check(_static(x.shape[0], "M") == 1, "rmsnorm_gemv_qkv: decode only (1 row)")
+    check(k % 512 == 0, "K must be a multiple of 512")
+    check(g.shape[0] == x.shape[1], "g must be f16[K]")
+    n2 = 0
+    if w2 is not None:
+        n2, k2 = _qk_rule(fmt2, x, *_qk_args(fmt2, w2))
+        n2 = _static(n2, "N2")
+    return TensorType(f16, [1, _static(n1, "N1") + n2])
+
+
+@kernel_op("rmsnorm_gemv_qkv_q4k_opt_f16_gpu")
+def _qkv_q4k(x, g, q1, a1, *, eps):
+    return _qkv_rule(x, g, (q1, a1), None, None)
+
+
+@kernel_op("rmsnorm_gemv_qkv_q4k_q4k_opt_f16_gpu")
+def _qkv_q4k_q4k(x, g, q1, a1, q2, a2, *, eps):
+    return _qkv_rule(x, g, (q1, a1), (q2, a2), "q4k")
+
+
+@kernel_op("rmsnorm_gemv_qkv_q4k_q6k_opt_f16_gpu")
+def _qkv_q4k_q6k(x, g, q1, a1, q2, h2, m2, *, eps):
+    return _qkv_rule(x, g, (q1, a1), (q2, h2, m2), "q6k")
+
+
+def rmsnorm_gemv_qkv_qk_opt_f16_gpu(x, g, w1, w2=None, fmt2=None, eps=1e-6):
+    """Decode (1 row) qkv = rmsnorm(x) g @ [w1 ; w2]^T in one dispatch (lk_qkv_rmsi_gemv): w1 Q4_K (q, meta) rows first,
+    then w2 (fmt2 "q4k" (q, meta) / "q6k" (q, h, meta)) or none (w1 = the whole qkv). Replaces rmsnorm_gemm_qk_opt x 2 +
+    concat_cols on the token-io decode graph."""
+    e = _float(eps, "eps")
+    if w2 is None:
+        return _qkv_q4k(x, g, *w1, eps=e)
+    if fmt2 == "q4k":
+        return _qkv_q4k_q4k(x, g, *w1, *w2, eps=e)
+    return _qkv_q4k_q6k(x, g, *w1, *w2, eps=e)
+
+
+@kernel_op("concat_cols_f16_gpu")
+def concat_cols_f16_gpu(a, b):
+    """[a | b] f16[T, N1 + N2] for a f16[T, N1], b f16[T, N2]."""
+    _f16(a, b, rank=2)
+    check(as_dim(a.shape[0]) == as_dim(b.shape[0]), "a and b must have the same rows")
+    return TensorType(f16, [a.shape[0], _static(a.shape[1], "N1") + _static(b.shape[1], "N2")])
+
+
+def gemm_add_qk_opt_f16_gpu(fmt, x, w, res):
+    """res + x f16[M, K] @ w^T for a Q4_K (fmt "q4k", w = (q, meta)) or Q6_K ("q6k", w = (q, h, meta)) weight."""
+    return _QK[fmt][0](x, *_qk_args(fmt, w), res)
+
+
+def rmsnorm_gemm_qk_opt_f16_gpu(fmt, x, g, w, eps=1e-6):
+    return _QK[fmt][1](x, g, *_qk_args(fmt, w), eps=_float(eps, "eps"))
+
+
+def rmsnorm_gemm_swiglu_qk_opt_f16_gpu(fmt, x, g, w, eps=1e-6):
+    """w = [gate ; up] (2N rows) in one format."""
+    return _QK[fmt][2](x, g, *_qk_args(fmt, w), eps=_float(eps, "eps"))
+
+
+def embedding_qk_opt_f16_gpu(fmt, ids, w):
+    return _QK[fmt][3](ids, *_qk_args(fmt, w))
+
+
+def lm_head_last_qk_opt_f16_gpu(fmt, x, w):
+    return _QK[fmt][4](x, *_qk_args(fmt, w))
+
+
+def dequant_qk_f16_gpu(fmt, w, transpose=False):
+    return _QK[fmt][5](*_qk_args(fmt, w), transpose=_int(int(bool(transpose)), "transpose"))
 
 
 # --- 4-bit weights (MLX affine 4-bit, group 64; docs/impl-notes/llama3-q4-port-plan.md) ------------------------------

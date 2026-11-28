@@ -320,6 +320,30 @@ kernel void lk_f16_dequant_q4(const device uchar* q [[buffer(0)]], const device 
   out[p.transpose ? size_t(j) * p.n + r : size_t(r) * p.k + j] = o;
 }
 
+// Q8_0 dequantization (llama.cpp GGUF, the GGUF ports): q int8 [N, K], scales f16[N, K / 32], w = half(d * q) (the
+// product is exact in float: one rounding). biases unused. Grid (k, n).
+// out [T, N1 + N2] = [a | b] for a f16[T, N1], b f16[T, N2] (the GGUF Q4_K_M port: q|k and v GEMMs of different
+// weight formats joined for the attention op). Grid (N1 + N2, T).
+struct LkF16ConcatParams {
+  uint t, n1, n2;
+};
+kernel void lk_f16_concat_cols(const device half* a [[buffer(0)]], const device half* b [[buffer(1)]],
+                               device half* out [[buffer(2)]], constant LkF16ConcatParams& p [[buffer(3)]],
+                               uint2 gid [[thread_position_in_grid]]) {
+  const uint c = gid.x, i = gid.y, n = p.n1 + p.n2;
+  if (c >= n || i >= p.t) return;
+  out[size_t(i) * n + c] = c < p.n1 ? a[size_t(i) * p.n1 + c] : b[size_t(i) * p.n2 + c - p.n1];
+}
+
+kernel void lk_f16_dequant_q80(const device char* q [[buffer(0)]], const device half* scales [[buffer(1)]],
+                               const device half* biases [[buffer(2)]], device half* out [[buffer(3)]],
+                               constant LkF16DequantQ8Params& p [[buffer(4)]], uint2 gid [[thread_position_in_grid]]) {
+  const uint j = gid.x, r = gid.y;
+  if (j >= p.k || r >= p.n) return;
+  const half v = half(float(scales[size_t(r) * (p.k / 32) + j / 32]) * float(q[size_t(r) * p.k + j]));
+  out[p.transpose ? size_t(j) * p.n + r : size_t(r) * p.k + j] = v;
+}
+
 // ---- gathers ------------------------------------------------------------------------------------------------------
 
 // out[i] = table[ids[i]]. Ids are validated on the CPU before the dispatch (ctx.error); an out-of-range id still

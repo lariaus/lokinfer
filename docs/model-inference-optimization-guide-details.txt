@@ -907,3 +907,18 @@ Llama 3 4-bit port (2026-11-18; docs/optimization-diaries/llama3-q4-*.md, kernel
   port defects instead: guarded scalar activation loads (MLX: vector loads from rows clamped once), MMAs run by
   simdgroups without rows (MLX skips them), and lambdas capturing thread arrays by reference (spills). Fixed: -9 % /
   -11 % on whole-model prefill 512 / 128, ahead of MLX. Rule: diff against the source before blaming the structure.
+- A new quantized file format mapped onto an existing kernel family (2026-11-19, llama.cpp Q8_0 = signed int8, one
+  f16 scale per 32, no bias): one template value (BITS 80) on every 8-bit kernel instead of new kernels, plus a
+  lossless planar repack at fold time (the native 34-byte blocks are only 2-byte aligned). Ahead of llama.cpp / MLX /
+  MLX Swift on all 16 cases within ~1.5 h; the decode GEMVs at the bandwidth ceiling (Mac 95 %, iPhone >= 98 %) and
+  the iPhone prefill GEMMs at 95-97 % of the tensor peak with no Q8_0-specific tuning beyond the 4-bit port's settings.
+  The certified LM head (fewer bytes per step) helped on the iPhone and lost on the Mac at C=4096 (1.8 ms): a
+  per-device choice, measured, not assumed.
+- Find the hidden ALU cost with a timing stub (2026-11-28, llama.cpp Q4_K_M): the 8B decode was at 54 % of speed of
+  light while the kernels looked like the 4-bit port's (which ran at 95 %+). Replacing the per-sub-block scale decode
+  with a constant (wrong output, timing only) dropped decode 24.8 -> 16.6 ms and put the GEMV at 98 % of bandwidth:
+  the packed 6-bit scale unpack (byte loads, shifts, a divergent branch) was a third of the step. Fix at fold time
+  (unpack the scales into a slightly bigger, lossless meta: +2.8 % bytes) instead of optimizing the decode code:
+  -31 % decode on the Mac, -27 % prefill 512 on the iPhone. The same stub on the Q6_K high bits (-0.7 ms) led to the
+  mask trick (pre-scaled activations, no shifts). A stub run costs one build + one profile (~3 min) and bounds the
+  win before any design work.

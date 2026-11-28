@@ -249,3 +249,36 @@ counts against the kernels' assumptions (G = 1 for 3-head groups); confirm decod
 
 Lessons: re-tune bytes in flight per lane when the bits per weight change; a "fewer bytes" trick (certified head)
 can invert at lower precision; on a shared Mac rank kernels on op microbenches and settle cases with interleaved rounds.
+
+### Llama 3 Q8_0 GGUF port (2026-11-19, 10:40 → 12:15; Mac + iPhone)
+
+| block | time | notes |
+|---|---|---|
+| E0-E5: todo cleanup + plan, GGUF reader, reference (= llama.cpp's text), byte-identity check vs our old Q8_0 GGUFs, goldens (3B 9 min, 8B 15 min, background) | 10:40 → 11:00 | a research agent read llama.cpp / MLX meanwhile |
+| E10: BITS 80 on every q8 kernel + host + ops + settings + tests | 10:55 → 11:10 | 627 op tests passed on both devices at the first full run |
+| E7 / E8: fold (repack + un-permute), basic views, model tests (8 passed) | 11:10 → 11:22 | |
+| E6: MLX checkpoints converted from the GGUF, MLX / MLX main (Mac), MLX Swift main (iPhone); llama.cpp rows carried over | 11:15 → 11:35 | the identical files saved a full llama.cpp re-baseline (~1 h) |
+| E11-E12 iPhone: few-row tensor GEMV (1 indexing bug), 7 + 3 option A/Bs, decode head / GEMV shapes | 11:25 → 12:05 | |
+| two contaminated Mac runs + the clean re-runs, 3 interleaved decode rounds (20 min) | 11:25 → 12:05 | a research agent's 8B numpy scan, then the iPhone bench's Mac-side work |
+| E13-E14: recording, main page, results-page meta fix, prof-lokinfer SOL check | 12:00 → 12:10 | |
+
+Lessons: check whether a "new" file is byte-identical to one already benchmarked before re-running baselines; a
+format that maps onto an existing kernel family (Q8_0 = signed int8, scale only) is a template parameter, not a port;
+never run a big-model iPhone bench or a multi-GB checkpoint scan next to a Mac timing run.
+
+
+### Llama 3 Q4_K_M GGUF port (F), 2026-11-19 / 2026-11-28
+
+| Step | Wall time | Notes |
+|---|---|---|
+| F0-F10: study, reference, goldens, planar repack, BITS 41 / 61 kernels + tests | 2026-11-19 12:20 → 14:25 (~2 h) | goldens 3B 9 min / 8B 15 min |
+| iPhone chain deadlock on the macbench lock | ~2 h lost (11-19) | fixed in ios_deploy.sh |
+| F11 Mac decode: profile, timing stub, fold v2, v32 GEMV, masked Q6_K | 2026-11-28 13:00 → 13:30 | -33 % decode |
+| fused decode qkv, head shape, research agents (3), X1 bug agent | 13:30 → 14:00 | in parallel |
+| iPhone launch failures (detached chains), popup loop, tunnel drops | ~45 min lost | root-caused, rules saved |
+| certified q6h head (agent) + Mac regression fix | 14:30 → 15:00 | iPhone -0.5 ms |
+| iPhone comparison protocol (7x slower than the Mac) | ~30 min lost | lokinfer-only runs vs recorded baselines, thermal gate |
+
+Lessons: on the iPhone, measure only lokinfer against recorded baseline rows (baselines don't change), gate on the
+phone's thermal state, never detach phone chains, and restart the host after killing a client; on the Mac a timing
+stub of the metadata decode found a third of the decode step in one profile.

@@ -244,11 +244,31 @@ read Kokoro GPU real117 at 305 ms instead of 248 ms). Wrap the command in `scrip
 | lock file | held while |
 |---|---|
 | `/tmp/lokinfer-build.lock` | building the shared `build/` dir (`cmake --build build`) — **also take the macbench lock** around any build (`scripts/lk-lock /tmp/lokinfer-macbench.lock scripts/lk-lock /tmp/lokinfer-build.lock cmake --build build`): a build loads every core and corrupts a concurrent Mac timing run |
-| `/tmp/lokinfer-macbench.lock` | any Mac timing or profiling run (bench scripts, `prof-lokinfer`, `prof-torch`, pytest perf tests), and any build (Mac `cmake --build`, the iOS build inside `scripts/ios_deploy.sh`, which takes it itself) |
+| `/tmp/lokinfer-macbench.lock` | any Mac timing or profiling run (bench scripts, `prof-lokinfer`, `prof-torch`, pytest perf tests), and any build (Mac `cmake --build`, the iOS build inside `scripts/ios_deploy.sh`, which takes it itself). **Also around big-model iPhone benches** (`bench_llama3_iphone.py`, iPhone A/B scripts): they build the graph and hash / upload GBs of weights on the Mac (2026-11-19: a Mac 8B decode read 31.6 ms instead of 23.9 next to one), and around any multi-GB numpy scan of a checkpoint (a GGUF type / exactness scan did the same to a Mac prefill run) |
 | `/tmp/lokinfer-phone.lock` | any iPhone session (remote benches, `prof-lokinfer -d iphone-*`, baseline apps); `scripts/ios_deploy.sh` takes it itself (it relaunches LokiHost, killing whatever runs on the phone) unless `LOKINFER_PHONE_LOCK_HELD=1` says the caller holds it |
 | `/tmp/lokinfer-bigmodel.lock` | any Mac job that holds a full multi-GB model in memory (Qwen3-ASR: torch, torch.compile, MPS, MLX, llama.cpp, golden-data capture): one at a time, so the 32 GB Mac does not swap; check `sysctl vm.swapusage` first. Timed jobs take it before the macbench lock |
 
 Lock order is always phone → bigmodel → macbench → build when nesting (never the reverse), so sessions can't deadlock.
+**iPhone tunnel rule (root-caused 2026-11-28):** CoreDevice cancels the USB tunnel ~10-15 s after the last
+`devicectl` session holding a *usage assertion* ends (macOS log, remotepairingd: "Canceling connection, errorMessage:
+'No active usage assertions'"); a bench's TCP connection to `<udid>.coredevice.local` holds none, so it dies with
+"No route to host" / "nodename nor servname" / "Connection reset". Keep one `devicectl device process launch --console`
+session of LokiHost alive for the whole phone session (ios_deploy.sh's watchdog does; scripts/iphone_wait_nominal.py
+does), never kill it with a signal (scripts/ios_stop_host.sh terminates the app on the device instead), and read the
+macOS log with `/usr/bin/log` (in zsh, `log` is a builtin).
+
+iPhone protocol (2026-11-28, user: the iPhone comparison was ~7x slower than the Mac's): baselines are fixed, so
+measure only lokinfer and compare with the recorded baseline rows (taken at thermal nominal); re-run a baseline only
+when its build or the file changes. Gate each run on the phone's own state (`scripts/iphone_wait_nominal.py`: polls
+the host's thermal state until "nominal") instead of fixed sleeps, and redeploy LokiHost after a baseline app with
+`LOKINFER_DEPLOY_FAST=1 scripts/ios_deploy.sh` (install + serve: seconds; the full deploy rebuilds and runs the Catch2
+suite, ~1.5-2 min). Back-to-back phone runs heat this phone to "fair" / "serious" within ~5 min.
+iPhone benches (bench/models/bench_llama3_iphone.py) take only the phone lock: they hold the macbench lock themselves
+during their Mac-heavy setup (weights, graph build, upload) and release it before the device-timed loop, so iPhone and
+Mac timing runs overlap (2026-11-28, user). Exception: no big-model Mac job (> ~10 GB resident, swap growing) during an
+iPhone run: on 2026-11-28 a 17 GB repro pushed swap to 14.5 GB and the phone's USB tunnel dropped twice (LokiHost
+killed, then the phone 'unavailable'). `scripts/ios_deploy.sh` also takes the macbench lock for its build: a caller that already holds it sets
+`LOKINFER_MACBENCH_LOCK_HELD=1` (2026-11-19: an iPhone chain under the macbench lock deadlocked on it for 2 h).
 
 Shell pipelines go through `sh -c '...'`: `scripts/lk-lock /tmp/lokinfer-macbench.lock sh -c 'prof-lokinfer run ... | grep e2e'`.
 

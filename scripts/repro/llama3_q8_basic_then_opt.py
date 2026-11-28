@@ -1,6 +1,9 @@
-"""Repro (open bug, docs/todo.md "Open: an opt graph built while the 8-bit basic graph is alive"): run from the repo root
-under the big-model lock: python scripts/repro/llama3_q8_basic_then_opt.py basic_then_opt norun -> opt logits all 0;
-opt_only -> correct (argmax 32); basic_then_opt freebasic -> correct."""
+"""Repro of bug X1 (docs/impl-notes/bug-x1-large-weights.md; fixed 2026-11-28): run from the repo root under the
+big-model lock: python scripts/repro/llama3_q8_basic_then_opt.py basic_then_opt norun. The basic 8B 8-bit graph holds
+24.6 GB of GPU memory (8-bit weights + their hoisted f16 dequant), the opt graph 8.9 GB more: 33.5 GB, past the 32 GB
+Mac's 26.8 GB GPU working set. Before the fix: opt logits all 0 (memory the OS could not wire read as zeros); now the
+opt build fails with "GPU memory exhausted ... working-set limit". opt_only -> correct (argmax 32);
+basic_then_opt freebasic -> correct."""
 import sys, numpy as np
 sys.path.insert(0, ".")
 from models.llama3 import model as M

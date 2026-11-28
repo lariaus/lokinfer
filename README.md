@@ -68,6 +68,15 @@ Python implementation's ([docs/qwen-asr-e2e-test.md](docs/qwen-asr-e2e-test.md))
   decode attention, a gate-up paired SwiGLU tensor kernel on the iPhone; ahead of the fastest baseline (llama.cpp
   Q4_0 / MLX / MLX Swift / Core AI) on every case on both devices (Mac 8B 8 / 8, iPhone 3B 8 / 8):
   [docs/models/llama3-4bit.md](docs/models/llama3-4bit.md).
+- **Llama 3 Q8_0** (llama.cpp GGUF files, bartowski's Meta-Llama-3.1-8B-Instruct-Q8_0 on the Mac GPU,
+  Llama-3.2-3B-Instruct-Q8_0 on the iPhone GPU): a GGUF reader, a lossless planar repack at fold time, the 8-bit
+  kernels with a signed / scale-only Q8_0 variant and a few-row tensor GEMV; ahead of llama.cpp, MLX and MLX Swift
+  (on the same weights) on every dashboard case: [docs/models/llama3-q8_0.md](docs/models/llama3-q8_0.md).
+- **Llama 3 Q4_K_M** (llama.cpp GGUF, the Q4_K / Q6_K per-tensor mix; bartowski's Meta-Llama-3.1-8B-Instruct-Q4_K_M
+  on the Mac GPU, Llama-3.2-3B-Instruct-Q4_K_M on the iPhone GPU): a lossless planar repack with the K-quant
+  scales unpacked at fold time, per-matrix Q4_K / Q6_K kernels, a certified Q6_K LM head on the iPhone; ahead of llama.cpp on all 16 dashboard
+  cases (Mac + iPhone):
+  [docs/models/llama3-q4_k_m.md](docs/models/llama3-q4_k_m.md).
 
 ## Requirements
 

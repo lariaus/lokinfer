@@ -99,8 +99,9 @@ explicit `measured_at` and a `notes` saying where they come from.
 - `measured_at`: local ISO time of the measurement; `state` and `notes` are optional.
 - `meta.<section>.<model>.cases` fixes the X-axis order (cases not listed sort after, naturally);
   `description` is the subtitle of that model's cards. `meta.devices` fixes the device order.
-  `perfdb.py` writes `DEFAULT_META` into a new file; edit `meta` in the JSON (or `DEFAULT_META`) when adding a
-  model or a case.
+  `perfdb.py` merges `DEFAULT_META`'s per-model entries into the file's `meta` on every save (DEFAULT_META wins;
+  since 2026-11-19 — before, only a new file got it, and every Llama model added later was missing its description /
+  case order on the results page): add a model or a case in `DEFAULT_META`.
 - Writes are atomic (temp file + rename), so the page never reads a half-written file.
 
 ## Naming conventions

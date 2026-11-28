@@ -2,8 +2,8 @@
  "_comment": "The main page (index.html) renders this list as is. summary: a JSON file of derived data shown under the link (summary.json is rewritten by bench/perfdb.py on every save). main_model: the model(s) being worked on (a name or a list); the main page shows one results table each (summary.json configs). main_variants: the rows the table shows (a list, or {model: list} when main_model is a list), \"<device> <case>\" (chosen for coverage: every device and stage, 30 s plus short / long clips; empty = every comparable row). compare: what the main table compares lokinfer's latest numbers with: \"reference\" (the fastest baseline) or a tagged release's snapshot (results: {model: {\"<device> <case>\": value}}; a missing file or value shows N.A).",
  "title": "lokinfer",
  "main_model": [
-  "Llama-3.1-8B-Instruct-4bit",
-  "Llama-3.2-3B-Instruct-4bit"
+  "Llama-3.1-8B-Instruct-Q4_K_M",
+  "Llama-3.2-3B-Instruct-Q4_K_M"
  ],
  "pages": [
   {
@@ -13,7 +13,7 @@
   }
  ],
  "main_variants": {
-  "Llama-3.1-8B-Instruct-4bit": [
+  "Llama-3.1-8B-Instruct-Q4_K_M": [
    "Mac GPU prefill 16",
    "Mac GPU prefill 128",
    "Mac GPU prefill 512",
@@ -23,7 +23,7 @@
    "Mac GPU decode C=4096",
    "Mac GPU decode C=16384"
   ],
-  "Llama-3.2-3B-Instruct-4bit": [
+  "Llama-3.2-3B-Instruct-Q4_K_M": [
    "iPhone GPU prefill 16",
    "iPhone GPU prefill 128",
    "iPhone GPU prefill 512",

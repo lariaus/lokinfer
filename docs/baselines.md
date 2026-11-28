@@ -469,8 +469,12 @@ The 4-bit port (docs/models/llama3-4bit.md), against the top candidates that run
 - **llama.cpp Q4_0** (Mac + iPhone): `llama-quantize` Q4_0 of the f16 GGUFs (`<baselines>/models/llama3/
   Llama-3.1-8B-Instruct-Q4_0.gguf` 4.66 GB, `Llama-3.2-3B-Instruct-Q4_0.gguf` 1.92 GB; the 3B's f16 GGUF converted with
   `<baselines>/.venv-llamacpp`): 4.5 bits per weight like MLX's 4-bit groups of 64 and the fastest 4-bit type on Metal
-  (hand-written GEMV / few-row MMA kernels; Q4_K only runs generic paths). llama-quantize keeps the tied output /
-  embedding at q6_K. A different quantization: the Mac check compares the first words with the f16 reference (OK);
+  (picked from llama.cpp's published Apple numbers: M1 Max 7B Q4_0 pp512 536 / tg128 61.4 tok/s vs Q4_K_M 470 / 49.2;
+  not measured on our devices; Q4_K / Q6_K have their own Metal GEMV / mul_mm kernels too — corrected 2026-11-19, this
+  line said they only ran generic paths). llama-quantize keeps the tied output / embedding at q6_K (no `--pure`), so
+  each llama.cpp decode step reads a bigger head than an all-Q4_0 file would: its 4-bit decode rows are somewhat
+  pessimistic. The GGUF Q4_K_M port (docs/impl-notes/llama3-gguf-port-plan.md) measures llama.cpp on the format most
+  people run. A different quantization: the Mac check compares the first words with the f16 reference (OK);
   the iPhone token verify differs from the MLX-format goldens (expected).
 - **Core AI** (Mac): no Llama 3 preset; the f16 port's Mistral-class export (`coreai-llama3/export_llama3.py`) with the
   macOS `--compression 4bit` preset (INT4 symmetric per block of 32, a different 4-bit format), single entry point
@@ -478,3 +482,20 @@ The 4-bit port (docs/models/llama3-4bit.md), against the top candidates that run
   phone during the port).
 - Mac timings are noisy when other apps use the GPU (bimodal: the same config 15 or 25 ms): every Mac case recorded
   as the median of 3 rounds alternating lokinfer / llama.cpp / MLX in separate processes, 30 s cool-down per case.
+
+### 9d. Llama 3 GGUF Q8_0 (8B Mac GPU, 3B iPhone GPU; 2026-11-19)
+
+The models are llama.cpp files (bartowski's Q8_0 GGUFs, docs/models/llama3-q8_0.md), so llama.cpp runs them
+natively and the other frameworks run the same weights through a conversion:
+- **llama.cpp** b12125 (upstream master is 418 commits ahead; none touch the Q8_0 / Q4_K / Q6_K matmuls or flash
+  attention, research 2026-11-19): the files are byte-identical to the Q8_0 GGUFs of § 9b, so § 9b's llama.cpp rows
+  (same build, same files) are carried over to the Q8_0 models.
+- **MLX / MLX main** (Mac) and **MLX Swift main** (iPhone, `llama3-mlx-swift-main`) on
+  `bench/models/gguf_q80_to_mlx.py`'s output (`<baselines>/models/llama3/mlx-Llama-3.{1-8B,2-3B}-Instruct-Q8_0`):
+  every Q8_0 matrix as MLX affine 8-bit with group 32 (`q + 128`, scale `d`, bias `-128 d`; exact), Q / K rows
+  un-permuted, norms f16. mlx-lm's greedy text on the 3B equals llama.cpp's on the GGUF; the iPhone verify equals the
+  q8_0 goldens. (MLX's own GGUF loader keeps Q8_0 quantized the same way, but mlx-lm / mlx-swift-lm can't generate
+  from a GGUF.) MLX's group-32 8-bit kernels are much slower than its group-64 ones on the M2 Max (decode 34 vs 24 ms,
+  release); MLX main is faster (25.6 ms). MLX Swift main's decode C=8192 is killed (memory) as with the 8-bit model.
+- Other GGUF engines: Ollama / LM Studio / PocketPal = llama.cpp; Magnitude (own Metal kernels, claims decode above
+  llama.cpp) is the one candidate not run yet.

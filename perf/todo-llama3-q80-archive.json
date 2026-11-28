@@ -1,0 +1,82 @@
+{
+ "_comment": "Phase E (Llama 3 Q8_0 port), finished 2026-11-19, archived off the dashboard",
+ "items": [
+  {
+   "status": "done",
+   "phase": "E",
+   "title": "Llama 3 Q8_0 GGUF: beat the best (8B Mac, 3B iPhone)",
+   "eta_hours": 0,
+   "research": "ggml gguf.md, gguf-py quants.py, llama.cpp kernel_mul_mv_q8_0_f32 / mul_mm q8_0, MLX gguf_quants.cpp",
+   "sub": [
+    {
+     "status": "done",
+     "title": "E0 todo list + plan"
+    },
+    {
+     "status": "done",
+     "title": "E1 study GGUF + Q8_0"
+    },
+    {
+     "status": "done",
+     "title": "E2 reference (GGUF reader, torch)"
+    },
+    {
+     "status": "done",
+     "title": "E3 study for the port"
+    },
+    {
+     "status": "done",
+     "title": "E4 important shapes"
+    },
+    {
+     "status": "done",
+     "title": "E5 golden data"
+    },
+    {
+     "status": "done",
+     "title": "E6 baselines (llama.cpp, MLX)"
+    },
+    {
+     "status": "done",
+     "title": "E7 basic implementation"
+    },
+    {
+     "status": "done",
+     "title": "E8 E2E model test"
+    },
+    {
+     "status": "done",
+     "title": "E9 fusion plan"
+    },
+    {
+     "status": "done",
+     "title": "E10 fused kernels"
+    },
+    {
+     "status": "done",
+     "title": "E11 kernel optimization"
+    },
+    {
+     "status": "done",
+     "title": "E12 model optimization"
+    },
+    {
+     "status": "done",
+     "title": "E13 dashboard benchmarks"
+    },
+    {
+     "status": "done",
+     "title": "E14 kernels to the best"
+    },
+    {
+     "status": "done",
+     "title": "E15 beat the fastest on every case: done (Mac 8 / 8, iPhone 8 / 8)"
+    },
+    {
+     "status": "done",
+     "title": "E16 doc sweep"
+    }
+   ]
+  }
+ ]
+}

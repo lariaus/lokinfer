@@ -623,6 +623,14 @@ MTL::Buffer* GpuContext::wrapNoCopy(void* data, size_t size) {
 
 void GpuContext::releaseBuffer(MTL::Buffer* b) { releaseAllocation(b); }
 
+void GpuContext::commitPendingResidency() {
+  std::lock_guard<std::recursive_mutex> lock(mu_);
+  if (!residencyDirty_) return;
+  NS::AutoreleasePool* pool = NS::AutoreleasePool::alloc()->init();
+  commitResidency();  // removals pending here are of allocations no open / in-flight work uses (releaseAllocation)
+  pool->release();
+}
+
 void GpuContext::releaseAllocation(MTL::Allocation* b) {
   std::lock_guard<std::recursive_mutex> lock(mu_);
   // An open or in-flight segment may still reference it: release after that segment
@@ -941,6 +949,32 @@ void gpuSync(GpuContext& gpu, SyncKind kind) {
 }
 
 void gpuFinish(GpuContext& gpu) { gpu.commitAndWait(); }
+
+std::string gpuWorkingSetCheck(GpuContext* gpu, size_t bytes) {
+  if (!gpu) return {};
+  static const uint64_t envLimit = [] {
+    const char* e = std::getenv("LOKINFER_GPU_WORKING_SET_LIMIT_MB");
+    return e && *e ? uint64_t(std::strtoull(e, nullptr, 10)) << 20 : ~uint64_t(0);
+  }();
+#if TARGET_OS_IPHONE
+  const uint64_t limit = envLimit == ~uint64_t(0) ? 0 : envLimit;
+#else
+  const uint64_t limit = envLimit == ~uint64_t(0) ? gpu->device()->recommendedMaxWorkingSetSize() : envLimit;
+#endif
+  if (limit == 0) return {};
+  uint64_t have = gpu->device()->currentAllocatedSize();
+  if (have + bytes > limit) {  // freed allocations stay allocated until the set's next commit: commit them first
+    gpu->commitPendingResidency();
+    have = gpu->device()->currentAllocatedSize();
+  }
+  if (have + bytes <= limit) return {};
+  char buf[512];
+  std::snprintf(buf, sizeof buf,
+                "GPU memory exhausted: %.2f GB allocated + %.2f GB requested > the GPU working-set limit %.2f GB "
+                "(the OS cannot keep more GPU memory resident: kernels would read zeros); free other models first",
+                have / 1e9, bytes / 1e9, limit / 1e9);
+  return buf;
+}
 
 uint64_t gpuAllocatedBytes() {
   GpuContext* g = GpuContext::existing();

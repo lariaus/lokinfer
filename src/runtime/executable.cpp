@@ -43,9 +43,14 @@ std::shared_ptr<Storage> wrapStorage(void* data, size_t bytes, std::shared_ptr<c
   if (!gpu || !keep || !data) return nullptr;
   uintptr_t p = reinterpret_cast<uintptr_t>(data);
   uintptr_t base = p / kPage * kPage;  // the pages holding the data are mapped while it lives
+  const size_t size = roundUp(p - base + std::max<size_t>(bytes, 1), kPage);
+  if (std::string e = gpuWorkingSetCheck(gpu, size); !e.empty()) {  // bug X1: never silently non-resident
+    std::fprintf(stderr, "lokinfer: %s\n", e.c_str());
+    return nullptr;
+  }
   auto s = std::make_shared<Storage>();
   s->data = reinterpret_cast<void*>(base);
-  s->size = roundUp(p - base + std::max<size_t>(bytes, 1), kPage);
+  s->size = size;
   s->ownsData = false;
   s->keep = std::move(keep);
   s->mtlBuffer = gpuWrapNoCopy(gpu, s->data, s->size);
@@ -134,6 +139,10 @@ std::shared_ptr<Storage> allocateStorage(size_t bytes, GpuContext* gpu) {
         p.cachedBytes -= s->size;
         return std::shared_ptr<Storage>(s, returnToPool);
       }
+    }
+    if (std::string e = gpuWorkingSetCheck(gpu, cls); !e.empty()) {  // bug X1: fail instead of zeros
+      std::fprintf(stderr, "lokinfer: %s\n", e.c_str());
+      return nullptr;
     }
     auto* s = new Storage();
     s->size = cls;
@@ -407,7 +416,10 @@ struct Executable::Impl {
 
 Status Executable::Impl::allocSlot(ValueId v, size_t bytes) {
   auto s = allocateStorage(bytes, gpu);
-  if (!s) return Status::error("out of memory allocating " + std::to_string(bytes) + " bytes");
+  if (!s) {
+    if (std::string e = gpuWorkingSetCheck(gpu, bytes); !e.empty()) return Status::error(e);
+    return Status::error("out of memory allocating " + std::to_string(bytes) + " bytes");
+  }
   slots[v] = Slot{static_cast<char*>(s->data), s->mtlBuffer, 0, s, 0};
   return Status::ok();
 }

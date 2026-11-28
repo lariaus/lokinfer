@@ -118,8 +118,12 @@ PyTensor emptyTensor(std::vector<int64_t> shape, DType dtype, bool gpu) {
   t.shape = std::move(shape);
   t.dtype = dtype;
   t.gpu = gpu;
-  auto s = allocateStorage(t.nbytes(), gpu ? gpuOrThrow() : nullptr);
-  if (!s) throw std::bad_alloc();
+  GpuContext* g = gpu ? gpuOrThrow() : nullptr;
+  auto s = allocateStorage(t.nbytes(), g);
+  if (!s) {
+    if (std::string e = gpuWorkingSetCheck(g, t.nbytes()); !e.empty()) throw std::runtime_error(e);  // bug X1: say why
+    throw std::bad_alloc();
+  }
   t.data = s->data;
   t.mtlBuffer = s->mtlBuffer;
   t.owner = s;
@@ -570,6 +574,7 @@ NB_MODULE(_lokinfer, mod) {
     return g ? std::make_tuple(g->commits(), g->residencyCommits(), g->dispatchCount(), g->barrierCount())
              : std::make_tuple(uint64_t(0), uint64_t(0), uint64_t(0), uint64_t(0));
   });
+  mod.def("gpu_allocated_bytes", [] { return gpuAllocatedBytes(); });  // MTLDevice.currentAllocatedSize
   mod.def("gpu_sync", [] {
     if (GpuContext* g = GpuContext::existing()) g->commitAndWait();
   });

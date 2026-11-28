@@ -169,6 +169,10 @@ class GpuContext {
   bool threadgroupFits(MTL::ComputePipelineState* pso, uint64_t threads);  // else records a GPU error
   MTL::Buffer* wrapNoCopy(void* data, size_t size);  // retained; added to the residency set
   void releaseBuffer(MTL::Buffer* b);
+  // Commits the residency set's pending changes now (bug X1): a released allocation is only removed from the set
+  // (which keeps it alive, memory included) at the next commit, i.e. the next GPU call. Freeing a big model and
+  // building another before any GPU call left the old one's memory allocated until then.
+  void commitPendingResidency();
   // Same deferred release for any resident allocation (indirect command buffers).
   void releaseAllocation(MTL::Allocation* a);
   // Adopts a foreign MTLBuffer (e.g. a torch MPS tensor's) into the residency set.
@@ -349,5 +353,12 @@ void gpuSync(GpuContext& gpu, SyncKind kind);
 void gpuFinish(GpuContext& gpu);
 // MTLDevice.currentAllocatedSize of the shared context (0 when none exists yet).
 uint64_t gpuAllocatedBytes();
+// Bug X1 (docs/impl-notes/bug-x1-large-weights.md): "" if `bytes` more GPU memory fits the GPU working-set limit,
+// else the error. Every allocation sits in the context's one residency set, so the GPU must wire all of it; past the
+// OS wire limit (macOS: vm.global_user_wire_limit, ~= recommendedMaxWorkingSetSize) newBuffer still succeeds but
+// the kernel refuses to wire part of it and the GPU reads zeros (or pages until the watchdog fires) with no error.
+// Limit: recommendedMaxWorkingSetSize on macOS, off on iOS (jetsam limits apply there instead);
+// $LOKINFER_GPU_WORKING_SET_LIMIT_MB overrides it (0 = off; tests use a small value).
+std::string gpuWorkingSetCheck(GpuContext* gpu, size_t bytes);
 
 }  // namespace lk::rt

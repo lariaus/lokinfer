@@ -313,6 +313,18 @@ Each 8-bit kernel takes a `BITS` template parameter; only the weight read change
   `lk_q4_cert_rescore_ks_8` (exists, but at 4 bits the dense head + argmax is faster: the 6-bit screen tables are
   larger than the head).
 
+### Q8_0 weights: llama.cpp GGUF, blocks of 32 (the 8-bit kernels with `BITS = 80`: `lk_q80_*`, `lk_f16t_gemm*_q80_nax*`) [built 2026-11-19, Llama 3 GGUF ports]
+
+q int8 [N, K] (signed) + one f16 scale d per 32 values, `w = d * q`, no bias: llama.cpp's 34-byte blocks repacked
+planar at fold time (`models/llama3/model.py fold_checkpoint_gguf`; lossless, the same 8.5 bits per weight; the
+interleaved blocks are only 2-byte aligned). Every 8-bit kernel takes `BITS = 80` (`lk_qgs(BITS)` = 32 values per
+scale): `char4` instead of `uchar4` loads, no `b * sum(x)` term; a 16-value lane slice / an 8-, 16- or 32-byte loader
+segment always lies in one block. The ops `*_q80_opt` take `(x, q, scales, ...)` and pass the scales in the kernels'
+biases slot too (never read), so the host code is the q8 ops' with `bits = 80` (`prepareQBits`); own settings
+`f16.q80_gemv`, `f16.q80_half_dequant` (exact `(q ^ 0x80) | 0x6400 - 1152` + one half multiply), `f16.q80_swiglu_gu`,
+`f16.q80_tensor_tile`, `f16.q80_tensor_small_rows`, `f16.q80_rms_gemv_fused`; every other `f16.q8_*` applies.
+Tests: `tests/kernels/test_q80_gpu.py` (every path / option vs float64; Apple10+ variants with `--device=iphone`).
+
 ### Few-row f16 GEMM on [N, K] weights (`f16_fused.metal`: `lk_f16o_gemm_fr_<NT>x<RT>[_swiglu]`) [built 2026-11-16, Llama default Mac + iPhone]
 
 2 <= M <= 16 activation rows (small prefills, verify / speculative steps), `f16.gemm_few_max_rows` (default 0 = off;

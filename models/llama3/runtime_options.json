@@ -23,7 +23,13 @@
   "f16.attn_keys_per_split": "keys<=256:256; keys<=2048:0; keys<=8192:768; *:1024",
   "_why_f16.attn_keys_per_split": "2026-11-18 (Llama 8B 4-bit, C14): decode attention microbench (8 layers' distinct caches, 32 q / 8 kv heads, hd 128, p10, interleaved): C=1024 auto 0.347 vs 1024-key splits 0.375 ms; C=4096 auto 0.721, 768 0.623 (-14 %), 1024 0.670; C=16384 auto 2.007, 1024 1.933 (-4 %), 2048 2.128, 768 2.010. Fewer, longer splits at long contexts. Up to 256 keys: one split, which attention_rope_kv_opt writes directly (no combine dispatch; bit-identical): decode C=128 p10 13.29 / 13.45 vs 13.39 / 13.54 ms.",
   "f16.q4_rms_gemv_fused": "2",
-  "_why_f16.q4_rms_gemv_fused": "2026-11-18 (Llama 8B 4-bit, C14): GEMV microbench (16 distinct weights, p10): qkv 6144x4096 with the folded rmsnorm 0.939 vs separate 0.990 ms (-5 %); gate|up SwiGLU folded 3.258 vs 3.226 (+1 %) -> qkv only (~ -0.1 ms per decode token). The 8-bit port's key (f16.q8_rms_gemv_fused) stays off."
+  "_why_f16.q4_rms_gemv_fused": "2026-11-18 (Llama 8B 4-bit, C14): GEMV microbench (16 distinct weights, p10): qkv 6144x4096 with the folded rmsnorm 0.939 vs separate 0.990 ms (-5 %); gate|up SwiGLU folded 3.258 vs 3.226 (+1 %) -> qkv only (~ -0.1 ms per decode token). The 8-bit port's key (f16.q8_rms_gemv_fused) stays off.",
+  "f16.q4k_gemv": "4x2v32",
+  "_why_f16.q4k_gemv": "2026-11-28 (Llama 8B Q4_K_M, F11): lk_q4k_gemv_ks_4x2v32 (one Q4_K sub-block per lane, llama.cpp mul_mv_q4_K's layout) vs 4x4: prof run decode C=128 17.12 vs 17.74 ms (fold v2, unpacked scales); tune 5 rounds 4x2v32 best of 4x4 / 4x4v32 / 8x2v32 / 2x4v32.",
+  "model.qk_qkv_fused": "0",
+  "_why_model.qk_qkv_fused": "model-level (models/llama3/model.py): the K-quant token-io decode's qkv through one lk_qkv_rmsi_gemv dispatch. Mac 8B (2026-11-28, prof run, 2 rounds): fused 16.32 / 17.85 vs separate 16.35 / 17.26 ms; kernels 2.54 vs 2.44 ms (the fused 4x4 / 16-value kernel reads 184-199 GB/s on the M2 Max) -> off here.",
+  "model.qk_cert_head": "0",
+  "_why_model.qk_cert_head": "off on the Mac until measured (8B: 0.86x the head bytes, max 352 candidates; prof numbers in the Q4_K_M Mac diary, 2026-11-28)."
  },
  "mac-cpu": {},
  "iphone-gpu": {
@@ -52,7 +58,23 @@
   "f16.q4_staged_min_rows": "17",
   "_why_f16.q4_staged_max_rows": "2026-11-18 (Llama 3B 4-bit, C19): 17-1024 rows on the staged 4-bit tensor kernels (lk_f16t_gemm[_gu]_q4st_nax_m64_hd; MLX main's qmm_t_nax_staged structure, re-done after reading its source: half4 activation loads from rows clamped once, idle simdgroups skip the MMAs, no lambdas over thread arrays (the first port with them ran 2.2x slower)), in-model A/B (overhead, alternating): prefill 512 346.8 -> 315.5 ms (-9 %; MLX Swift main 337.8), 128 93.7 -> 83.4 (-11 %); 16 rows: the 16-row tiles stay faster (23.6 vs 24.6 / 25.3); 2048 rows (warm phone, alternating): 1845.9 -> 2086.6, so above 1024 rows the old path stays.",
   "f16.q4_gemv_nax_rows": "16",
-  "_why_f16.q4_gemv_nax_rows": "2026-11-19 (Llama 3B 4-bit, C18): 2-16 rows on lk_f16t_gemv[_gu]_q4_nax_hd (inspired by MLX main's affine_qmv_nax, #4781: k-permuted fragments so each lane loads 32 contiguous values = 16 bytes of a weight row per 128-k step, no threadgroup staging, 8 simdgroups split K; our exact dequant; gate-up paired for SwiGLU): prefill 16 23.75 -> 20.81 ms (in-model A/B, alternating; MLX Swift main 22.60). Replaces the 16-row tensor tiles (f16.q4_tensor_small_rows, kept as the fallback) for these rows."
+  "_why_f16.q4_gemv_nax_rows": "2026-11-19 (Llama 3B 4-bit, C18): 2-16 rows on lk_f16t_gemv[_gu]_q4_nax_hd (inspired by MLX main's affine_qmv_nax, #4781: k-permuted fragments so each lane loads 32 contiguous values = 16 bytes of a weight row per 128-k step, no threadgroup staging, 8 simdgroups split K; our exact dequant; gate-up paired for SwiGLU): prefill 16 23.75 -> 20.81 ms (in-model A/B, alternating; MLX Swift main 22.60). Replaces the 16-row tensor tiles (f16.q4_tensor_small_rows, kept as the fallback) for these rows.",
+  "f16.q80_gemv_nax_rows": "16",
+  "f16.q80_gemv_nax_vl": "32",
+  "f16.q80_swiglu_gu": "1024",
+  "f16.q80_half_dequant": "1",
+  "f16.q80_tensor_tile": "64x64",
+  "_why_f16.q80_gemv_nax_rows": "GGUF Q8_0 3B (2026-11-19, E11 A/B): few-row tensor GEMV lk_f16t_gemv_q80_nax for 2-16 rows: prefill 16 42.11 -> 34.27 ms (v32: 33.08; MLX Swift main 38.37)",
+  "_why_f16.q80_gemv_nax_vl": "32 int8 per lane and step: prefill 16 33.08 vs 34.27 (16)",
+  "_why_f16.q80_swiglu_gu": "gate-up paired SwiGLU tensor kernel up to 1024 rows: prefill 128 98.2 -> 94.8, 512 355.6 -> 342.6",
+  "_why_f16.q80_half_dequant": "exact half dequant in the tensor loaders: prefill 128 94.8 -> 93.8, 512 342.0 -> 341.1",
+  "_why_f16.q80_tensor_tile": "64 x 64 plain tiles: prefill 128 93.8 -> 92.0 (512 within noise)",
+  "model.q80_cert_head": "1",
+  "_why_model.q80_cert_head": "model-level (models/llama3/model.py, not a runtime setting): Q8_0 token-io decode with the certified head on the iPhone: C=1024 / 4096 31.79 / 35.13 vs dense + argmax 32.59 / 35.94 ms (2026-11-19). Mac: dense (default 0): 3 interleaved rounds 23.19 / 25.72 vs certified 23.40 / 27.53.",
+  "model.qk_qkv_fused": "1",
+  "_why_model.qk_qkv_fused": "model-level (models/llama3/model.py): the K-quant token-io decode's qkv in one lk_qkv_rmsi_gemv dispatch (rmsnorm folded, q|k Q4_K + v Q6_K / Q4_K, no concat). iPhone 3B (2026-11-28, alternating, thermal serious): C=1024 20.94 / 21.33 -> 20.68 / 20.76 ms, C=4096 24.19 / 24.60 -> 23.98 / 24.00 (-0.2 to -0.6 ms).",
+  "model.qk_cert_head": "1",
+  "_why_model.qk_cert_head": "model-level (models/llama3/model.py): the K-quant token-io decode's Q6_K head certified (lm_head_argmax_cert_q6h_opt: 5-bit screen on the q6h planes + the dense head's exact arithmetic on the survivors, the same token bit for bit). Offline on the 3B goldens: median 5 candidates, 0.85x the dense head bytes (~-0.4 ms predicted, 2026-11-28); iPhone A/B pending."
  },
  "iphone-cpu": {}
 }

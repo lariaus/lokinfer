@@ -169,7 +169,7 @@ CASES="word real28 app47f app47m app59f app59m app71f app71m s6f s6m s9f s9m rea
 SMALL="word real28 app47f app47m app59f app59m app71f app71m s6f s6m s9f s9m real117"  # MLX: default memory, one launch
 BIG="s20f s28f rand510"   # MLX on the iPhone: one launch each with MLX_MEMLIMIT_MB=5500 MLX_CACHE_MB=2500
 .venv/bin/python $B/scripts/prep_cases.py $CASES
-pkill -f lokinfer-ios-watchdog   # LokiHost's relauncher would fight for the bundle id
+scripts/ios_stop_host.sh   # LokiHost's relauncher + its console session would fight for the bundle id
 cp() { xcrun devicectl device copy to --device $U --domain-type appDataContainer \
        --domain-identifier <bundle-id> --source "$1" --destination "Documents/baselines/$2"; }
 
@@ -304,7 +304,7 @@ cd $O/mlx && xcodegen generate && xcodebuild -project OtherMlx.xcodeproj -scheme
   -derivedDataPath build/dd -clonedSourcePackagesDirPath build/spm build
 DYLD_FRAMEWORK_PATH=$PWD/build/dd/Build/Products/Release/PackageFrameworks build/dd/Build/Products/Release/OtherMlxMac \
   $O/data 1 2 0 <ids>                                           # Mac verification of the MLX Swift ports
-# iOS apps (bundle id <bundle-id>, install over LokiHost; pkill -f lokinfer-ios-watchdog first)
+# iOS apps (bundle id <bundle-id>, install over LokiHost; scripts/ios_stop_host.sh first)
 cd $O/et/ios && cmake -S . -B build -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=27.0 && \
   xcodebuild -project build/OtherEt.xcodeproj -scheme OtherEt -configuration Release -destination generic/platform=iOS \
   -allowProvisioningUpdates build
@@ -413,7 +413,7 @@ the reference transcript is lokinfer's f32 CPU `R.manual_generate`.
 ```sh
 B=<baselines>; U=<udid>; L=$PWD   # from the lokinfer repo root, inside scripts/lk-lock /tmp/lokinfer-phone.lock
 .venv/bin/python $B/scripts/prep_qwen3asr.py s2 s5 s10 s30      # + s60 s111 s300 (computes their f32 references)
-pkill -f lokinfer-ios-watchdog
+scripts/ios_stop_host.sh
 cp() { xcrun devicectl device copy to --device $U --domain-type appDataContainer \
        --domain-identifier <bundle-id> --source "$1" --destination "Documents/baselines/$2"; }
 for c in s2 s5 s10 s30 s60 s111 s300; do for e in wav ref f32; do cp $B/qwen3asr/data/$c.$e qwen3asr/$c.$e; done; done
@@ -452,6 +452,11 @@ harness was installed, so the data container had been reset. Re-copy that data b
 
 ## Llama 3 (f16 1B, 8-bit 3B; 2026-11-15 .. 17)
 
+**Launch context (root-caused 2026-11-28):** `devicectl device process launch --console` of the baseline apps failed
+with CoreDevice 10002 / "Invalid argument" (NSPOSIXErrorDomain 22) every time it ran from a chain detached with
+`( ... & )` (reparented to launchd), and worked from the foreground or from a tracked background job of the calling
+shell; the same script, the same phone. Run iPhone chains as tracked background jobs, never detached.
+
 Harnesses (same bundle id as LokiHost; one framework on the phone at a time; redeploy LokiHost afterwards with
 `LOKINFER_PHONE_LOCK_HELD=1 scripts/ios_deploy.sh` under the phone lock): `<baselines>/llamacpp-ios` (`--llama-llm`),
 `<baselines>/llama3-mlx-swift` (`--mlx-llama3`), `<baselines>/llama3-coreai` (`--coreai-llama3`, f16 only). Both
@@ -488,7 +493,16 @@ on the single-entry last-row export; the prefill is one `main` call over the who
 Same harnesses with `LLAMA3_DATA=llama3-3b-q4` (short.ids / short.tok from `q4_3b_short.npz`, long.ids = the shared
 1B xlong prompt), llama.cpp on `Llama-3.2-3B-Instruct-Q4_0.gguf` (llama-quantize Q4_0 of the f16 GGUF converted with
 `<baselines>/.venv-llamacpp`; the repo .venv lacks sentencepiece) and MLX Swift on the mlx-community 4-bit dir
-(`mlx-llama32-3b-4bit`). **Stop the LokiHost watchdog first** (`pkill -f lokinfer-ios-watchdog`): after a
+(`mlx-llama32-3b-4bit`). **Stop the LokiHost watchdog and its console session first** (`scripts/ios_stop_host.sh`; killing only the watchdog leaves its `devicectl ... launch --console` child attached to the bundle id, and every other launch then fails with CoreDevice 10002 / Invalid argument, root-caused 2026-11-28): after a
 `scripts/ios_deploy.sh` it relaunches LokiHost with `--terminate-existing` whenever LokiHost isn't running, which
 kills the baseline app a few seconds in ("App terminated due to signal 9" right after the model load). Afterwards
 reinstall LokiHost (`scripts/ios_deploy.sh`). MLX Swift's decode C=8192 runs at 4 bits (it died at 8).
+
+### Llama 3 Q8_0 GGUF (3B, 2026-11-19)
+
+MLX Swift main (`llama3-mlx-swift-main`, `--mlx-llama3 mlx-llama32-3b-q8_0`) on `bench/models/gguf_q80_to_mlx.py`'s
+conversion of `Llama-3.2-3B-Instruct-Q8_0.gguf` (affine 8-bit group 32, the same weights), `LLAMA3_DATA=llama3-3b-q8_0`
+(short.ids / short.tok from `q8_0_3b_short.npz`, long.ids = the shared 1B xlong prompt). Verify = the goldens; decode
+C=8192 killed (signal 9, memory). llama.cpp: § 9b's 3B Q8_0 rows carried over (the bartowski file is byte-identical
+to the GGUF they used). The run script stops the LokiHost watchdog, installs the app, copies the data + model dir,
+runs, then redeploys LokiHost (`scripts/ios_deploy.sh` under the held phone lock).

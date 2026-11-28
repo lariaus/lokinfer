@@ -332,7 +332,8 @@ def _llama3(size: str, part: str) -> Target:
         from models.llama3 import model as M
 
         box["device"] = device
-        sd = M.load_weights_q8_opt(size) if size in M.Q8 else M.load_weights(size)  # 8-bit: the folded checkpoint
+        sd = (M.load_weights_gguf(size) if size in M.GGUF  # the GGUF ports: the fold
+              else M.load_weights_q8_opt(size) if size in M.Q8 else M.load_weights(size))  # 8-bit: the folded checkpoint
         return M.build_generate(sd, size, device, "opt", options=M.runtime_options(f"{HOST}-{device}"), token_io=tio)
 
     def inputs(case):
@@ -357,13 +358,15 @@ def _llama3(size: str, part: str) -> Target:
                 a[li, j, :c] = (rng.standard_normal(a[li, j, :c].shape, dtype=np.float32) * 0.5).astype(np.float16)
         return [np.array([1234], np.int64), np.array([c], np.int64), kv]
 
-    big = size in ("8b", "8b-q8", "8b-q4")
+    big = size in ("8b", "8b-q8", "8b-q4", "8b-q8_0", "8b-q4_k_m")
     cases = {"prefill": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048"],
              "decode": ["decode C=128", "decode C=1024", "decode C=4096", "decode C=16384" if big else "decode C=8192"]}[
         "decode" if tio else part]
     title = {"8b": "Llama-3.1-8B-Instruct", "1b": "Llama-3.2-1B-Instruct", "8b-q8": "Llama-3.1-8B-Instruct-8bit",
              "3b-q8": "Llama-3.2-3B-Instruct-8bit", "8b-q4": "Llama-3.1-8B-Instruct-4bit",
-             "3b-q4": "Llama-3.2-3B-Instruct-4bit"}[size]
+             "3b-q4": "Llama-3.2-3B-Instruct-4bit", "8b-q8_0": "Llama-3.1-8B-Instruct-Q8_0",
+             "3b-q8_0": "Llama-3.2-3B-Instruct-Q8_0", "8b-q4_k_m": "Llama-3.1-8B-Instruct-Q4_K_M",
+             "3b-q4_k_m": "Llama-3.2-3B-Instruct-Q4_K_M"}[size]
     return Target(f"llama3_{size.replace('-', '_')}_{part}", title, cases, cases[0], inputs, build, None)
 
 
@@ -396,6 +399,16 @@ REGISTRY: dict[str, Callable[[], Target]] = {
     "llama3_3b_q8_decode_tio": lambda: _llama3("3b-q8", "decode_tio"),
     "llama3_8b_q4_decode_tio": lambda: _llama3("8b-q4", "decode_tio"),
     "llama3_3b_q4_decode_tio": lambda: _llama3("3b-q4", "decode_tio"),
+    "llama3_8b_q8_0_prefill": lambda: _llama3("8b-q8_0", "prefill"),
+    "llama3_8b_q8_0_decode": lambda: _llama3("8b-q8_0", "decode"),
+    "llama3_8b_q8_0_decode_tio": lambda: _llama3("8b-q8_0", "decode_tio"),
+    "llama3_3b_q8_0_prefill": lambda: _llama3("3b-q8_0", "prefill"),
+    "llama3_3b_q8_0_decode": lambda: _llama3("3b-q8_0", "decode"),
+    "llama3_3b_q8_0_decode_tio": lambda: _llama3("3b-q8_0", "decode_tio"),
+    "llama3_8b_q4_k_m_prefill": lambda: _llama3("8b-q4_k_m", "prefill"),
+    "llama3_8b_q4_k_m_decode_tio": lambda: _llama3("8b-q4_k_m", "decode_tio"),
+    "llama3_3b_q4_k_m_prefill": lambda: _llama3("3b-q4_k_m", "prefill"),
+    "llama3_3b_q4_k_m_decode_tio": lambda: _llama3("3b-q4_k_m", "decode_tio"),
 }
 
 

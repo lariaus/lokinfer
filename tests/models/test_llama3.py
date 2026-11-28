@@ -22,6 +22,8 @@ slow = pytest.mark.slow
 def _golden(size, case):
     # the quantized ports' goldens: q8_<8b|3b>_<case>.npz, q4_<8b|3b>_<case>.npz
     name = f"q{M.BITS.get(size, 8)}_{size.split('-')[0]}" if size in M.Q8 else size
+    if size in M.GGUF:  # the GGUF ports: q8_0_<8b|3b>_<case>.npz
+        name = f"{size.split('-', 1)[1]}_{size.split('-')[0]}"
     p = REF / f"{name}_{case}.npz"
     if not p.exists():
         pytest.skip(f"no golden data {p} (python -m models.llama3.goldens {size})")
@@ -156,8 +158,10 @@ def test_8b_logit_bounds(gen_8b, case):
 # f16-rounded dequant). Same token rule and logit bounds as f16. Basic variant: every weight through dequant_q8.
 @pytest.fixture(scope="class")
 def gen_8b_q8_basic():
-    # class scope: freed before the opt fixtures exist (one 8B weight set at a time; also docs/todo.md: an opt graph
-    # built while the basic one is alive returned all-zero logits, 2026-11-17, open)
+    # class scope: freed before the opt fixtures exist. Required, not a workaround (bug X1, 2026-11-28,
+    # docs/impl-notes/bug-x1-large-weights.md): this graph holds 8.5 GB of 8-bit weights + 16.1 GB of their f16
+    # dequant (hoisted into init) = 24.6 GB; with the opt graph's 8.9 GB that is 33.5 GB, past the Mac's 26.8 GB GPU
+    # working set (the runtime now refuses it; before, the GPU read zeros from the memory the OS could not wire)
     try:
         sd = M.load_weights_q8("8b-q8")
     except Exception as e:  # no checkpoint in the HF cache

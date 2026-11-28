@@ -6,7 +6,9 @@
 (models/llama3/reference_q8.py). G-true = float64 on the exact dequantized weights (scale * q + bias), G-f16w = the
 dequantized weights rounded once to f16 (MLX's dequant), torch f16 = MPS on the f16w weights. Same prompts (same
 tokenizer). Output q8_<size>_<case>.npz. --format q4 (the 4-bit port, docs/impl-notes/llama3-q4-port-plan.md): the same
-on the MLX 4-bit checkpoint (reference_q8 size "<size>-q4"), output q4_<size>_<case>.npz.
+on the MLX 4-bit checkpoint (reference_q8 size "<size>-q4"), output q4_<size>_<case>.npz. --format q8_0 (the GGUF
+ports, docs/impl-notes/llama3-gguf-port-plan.md): the llama.cpp GGUF file (reference_gguf size "<size>-q8_0"), output
+q8_0_<size>_<case>.npz; --format q4_k_m the same on the Q4_K_M file (q4_k_m_<size>_<case>.npz).
 
 Per case (prompt = the chat template around a request; long cases ask to summarize a document built from public
 texts):
@@ -84,12 +86,15 @@ def main():
     size = sys.argv[1]
     want = (sys.argv[sys.argv.index("--cases") + 1].split(",") if "--cases" in sys.argv else None)
     fmt = sys.argv[sys.argv.index("--format") + 1] if "--format" in sys.argv else ""
-    if fmt not in ("", "q8", "q4"):
-        raise SystemExit("--format: q8 or q4")
+    if fmt not in ("", "q8", "q4", "q8_0", "q4_k_m"):
+        raise SystemExit("--format: q8, q4, q8_0 or q4_k_m")
     q8 = fmt != ""  # a quantized MLX checkpoint (8 or 4 bits)
     tag = f"{fmt}_" if q8 else ""
 
     def load(dtype, device, weights="true"):
+        if fmt in ("q8_0", "q4_k_m"):
+            from models.llama3 import reference_gguf as G
+            return G.load_model(f"{size}-{fmt}", dtype, device, weights="f16w" if dtype == torch.float16 else weights)
         if q8:  # f16 on MPS: the f16-rounded dequantized weights (f16 arithmetic on the dequant would add error)
             qs = size if fmt == "q8" else f"{size}-q4"
             return Q.load_model(qs, dtype, device, weights="f16w" if dtype == torch.float16 else weights)

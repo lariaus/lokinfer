@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Model families</title>
+<style>
+  :root { --bg: #f7f7f5; --card: #fff; --fg: #1d1d1f; --muted: #6e6e73; --line: #e3e3e0; --on: #2f7d4f; --off: #c7c7cc; --tag: #eef0f3; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161617; --card: #1f1f21; --fg: #f2f2f2; --muted: #a1a1a6; --line: #333336; --on: #3fb06c; --off: #48484a; --tag: #2a2b2f; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 28px 16px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 18px; font-size: 13.5px; }
+  .bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 0 0 14px; font-size: 13.5px; color: var(--muted); }
+  .bar b { color: var(--fg); }
+  .status { margin-left: auto; }
+  ul { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  li { display: flex; gap: 14px; align-items: flex-start; padding: 12px 16px; border-top: 1px solid var(--line); }
+  li:first-child { border-top: 0; }
+  li.on { background: color-mix(in srgb, var(--on) 7%, var(--card)); }
+  .txt { flex: 1; min-width: 0; }
+  .name { font-weight: 600; }
+  .kind, .done { display: inline-block; font-size: 11.5px; padding: 1px 7px; border-radius: 6px; background: var(--tag); color: var(--muted); margin-left: 6px; vertical-align: 1px; }
+  .done { color: var(--on); }
+  .meta { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .sw { position: relative; flex: none; width: 46px; height: 28px; margin-top: 2px; }
+  .sw input { opacity: 0; width: 0; height: 0; position: absolute; }
+  .sw span { position: absolute; inset: 0; background: var(--off); border-radius: 14px; transition: background .15s; cursor: pointer; }
+  .sw span::after { content: ""; position: absolute; width: 22px; height: 22px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+  .sw input:checked + span { background: var(--on); }
+  .sw input:checked + span::after { transform: translateX(18px); }
+  .sw input:focus-visible + span { outline: 2px solid var(--on); outline-offset: 2px; }
+  .err { color: #c0392b; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Model families</h1>
+  <p class="sub">Families that run on the M2 Max (32 GB) or the iPhone 18 Pro Max (12 GB) in at least one size / dtype. Toggle on the ones you accept for future ports; every change is saved to <code>perf/model_families.json</code> (<code>accepted</code>).</p>
+  <div class="bar"><span><b id="count">0</b> accepted of <span id="total">0</span></span><span class="status" id="status"></span></div>
+  <ul id="list"></ul>
+</main>
+<script>
+let data = null;
+const status = document.getElementById("status");
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c])); }
+function accepted() { return [...document.querySelectorAll("#list input:checked")].map(i => i.dataset.id); }
+async function save() {
+  const ids = accepted();
+  document.getElementById("count").textContent = ids.length;
+  document.querySelectorAll("#list li").forEach(li => li.classList.toggle("on", li.querySelector("input").checked));
+  try {
+    const r = await fetch("/save", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({accepted: ids})});
+    if (!r.ok) throw new Error(r.status);
+    status.textContent = "Saved"; status.className = "status";
+  } catch (e) {
+    status.textContent = "Not saved: start tools/model-families-server"; status.className = "status err";
+  }
+}
+async function load() {
+  const r = await fetch("model_families.json", {cache: "no-store"});
+  data = await r.json();
+  const on = new Set(data.accepted || []);
+  document.getElementById("list").innerHTML = data.families.map(f => `
+    <li class="${on.has(f.id) ? "on" : ""}">
+      <label class="sw" title="Accept ${esc(f.name)}"><input type="checkbox" data-id="${esc(f.id)}" ${on.has(f.id) ? "checked" : ""}><span></span></label>
+      <div class="txt">
+        <div><span class="name">${esc(f.name)}</span><span class="kind">${esc(f.kind)}</span>${f.ported ? '<span class="done">ported</span>' : ""}</div>
+        <div class="meta">Released: ${esc(f.released || "")}</div>
+        <div class="meta">Sizes: ${esc(f.sizes)}</div>
+        <div class="meta">Fits: ${esc(f.fit)}</div>
+      </div>
+    </li>`).join("");
+  document.getElementById("total").textContent = data.families.length;
+  document.getElementById("count").textContent = on.size;
+  document.querySelectorAll("#list input").forEach(i => i.addEventListener("change", save));
+}
+load().catch(() => { status.textContent = "Could not load model_families.json"; status.className = "status err"; });
+</script>
+</body>
+</html>

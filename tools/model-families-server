@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Serves perf/ (models.html) on 127.0.0.1:8768 and saves the accepted model families: POST /save {"accepted": [ids]}
+rewrites perf/model_families.json's "accepted" list (atomic). Usage: tools/model-families-server [PORT]"""
+import http.server
+import json
+import os
+import sys
+from pathlib import Path
+
+PERF = Path(__file__).resolve().parents[1] / "perf"
+DB = PERF / "model_families.json"
+
+
+class H(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *a, **k):
+        super().__init__(*a, directory=str(PERF), **k)
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    def do_POST(self):
+        if self.path != "/save":
+            self.send_error(404)
+            return
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        data = json.loads(DB.read_text())
+        ids = {f["id"] for f in data["families"]}
+        data["accepted"] = [i for i in body.get("accepted", []) if i in ids]
+        tmp = DB.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n")
+        os.replace(tmp, DB)
+        self.send_response(204)
+        self.end_headers()
+
+    def log_message(self, *a):
+        pass
+
+
+if __name__ == "__main__":
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8768
+    http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()

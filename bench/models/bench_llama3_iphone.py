@@ -35,7 +35,7 @@ NEAR_TIE = 0.05
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--size", default="1b", choices=["1b", "3b-q8", "3b-q4"])
+    ap.add_argument("--size", default="1b", choices=["1b", "3b-q8", "3b-q4", "3b-q8_0", "3b-q4_k_m"])
     ap.add_argument("--verify", nargs="*", default=["short", "medium"])
     ap.add_argument("--case", nargs="+", default=None)
     ap.add_argument("--record", action="store_true")
@@ -49,7 +49,16 @@ def main():
     from models.llama3 import model as M
     size = a.size
     cfg = M.CONFIGS[size]
-    sd = M.load_weights_q8_opt(size) if size in M.Q8 else M.load_weights(size)
+    # The Mac-heavy setup (fold / load the weights, build the graphs, upload them) under the Mac bench lock, released
+    # before the device-timed loop (2026-11-28, user: run the iPhone and Mac benches in parallel). The timing loop is
+    # device-side (RUN2 timestamps) and only sends small RPCs, so Mac timing runs can go on meanwhile. Callers take
+    # only the phone lock now (LOKINFER_MACBENCH_LOCK_HELD=1: a caller still holding the macbench lock).
+    mb = None
+    if os.environ.get("LOKINFER_MACBENCH_LOCK_HELD") != "1":
+        import fcntl
+        mb = open("/tmp/lokinfer-macbench.lock", "a")
+        fcntl.flock(mb, fcntl.LOCK_EX)
+    sd = M.load_weights_gguf(size) if size in M.GGUF else M.load_weights_q8_opt(size) if size in M.Q8 else M.load_weights(size)
     opts = dict(M.runtime_options("iphone-gpu"), **dict(o.split("=", 1) for o in a.opt))
     gen = M.build_generate(sd, size, "gpu", "opt", options=opts)
     dev = RemoteDevice.connect(f"{localconfig.require('iphone_udid')}.coredevice.local", timeout=900.0)
@@ -58,6 +67,11 @@ def main():
     mid = dev.load(gen)
     did = dev.load(M.build_generate(sd, size, "gpu", "opt", options=opts, token_io=True)) if a.token_io else None
     print(f"model loaded on the phone ({time.time() - t0:.0f} s)", flush=True)
+    del gen, sd  # the Mac-side weights / graphs are on the phone now: free them (a Mac big-model job may run in parallel)
+    import gc
+    gc.collect()
+    if mb is not None:
+        mb.close()  # releases the Mac bench lock: the rest is device-timed
     W = cfg.kv_heads * cfg.head_dim
 
     def kv(cap):
@@ -109,12 +123,17 @@ def main():
             for s in range(0, n, M.PREFILL_CHUNK):
                 run(pre[s:s + M.PREFILL_CHUNK], s, kvt, return_outputs=False)
             ids, pos = np.array([1234]), n
-        iters = 5 if (kind == "prefill" and T >= 2048) else 20
+        # 2026-11-28: >= 30 runs and >= ~2 s of timed work per median, >= ~1 s of warm-up (the benchmarking rule; 20
+        # decode runs after 3 warm-ups scattered C=8192 over 28.07-29.30 ms while the profiler's 71-call median was 27.70)
+        if kind == "prefill":
+            iters, warm = (5, 2) if T >= 2048 else (30, 5)
+        else:
+            iters, warm = 80, 40
         if kind == "decode" and did is not None:
             _, _, times = dev.run2(did, [ids.astype(np.int64), np.array([pos], np.int64), kvt], return_outputs=False,
-                                   warmup=3, iters=iters)
+                                   warmup=warm, iters=iters)
         else:
-            _, _, times = run(ids, pos, kvt, return_outputs=False, warmup=3, iters=iters)
+            _, _, times = run(ids, pos, kvt, return_outputs=False, warmup=warm, iters=iters)
         ms = float(np.median(np.asarray(times) / 1e6))
         dev.free_tensor(kvt)
         st = dev.state()

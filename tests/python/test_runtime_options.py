@@ -132,7 +132,7 @@ def test_model_runtime_option_files_known_keys():
             if dev.startswith("_"):
                 continue
             for k in kv:
-                if not k.startswith("_"):
+                if not k.startswith("_") and not k.startswith("model."):  # model.*: model-level (the graph builder's)
                     assert k.split(":", 1)[-1] in known, f"{f}: {dev}: unknown setting {k!r}"
 
 

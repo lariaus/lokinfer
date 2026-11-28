@@ -218,6 +218,22 @@ and 51.6 ms alone; torch MPS ran out of GPU memory at prefill 2048 until the pre
 
 ---
 
+**Quantized file formats (GGUF Q8_0 port, 2026-11-19).** When the model is someone else's file format (a GGUF):
+- First compare its tensors with any file already benchmarked (the bartowski Q8_0 GGUFs were byte-identical to the
+  ones converted for an earlier port's llama.cpp rows: those rows were reusable as they were).
+- The format's own engine (llama.cpp) is a baseline on the file itself; for other engines write an exact conversion
+  (`bench/models/gguf_q80_to_mlx.py`: Q8_0 = MLX affine 8-bit group 32, bias -128 d) and check it by greedy text
+  against the native engine before timing.
+- Weights stored for another engine's RoPE convention (convert_hf_to_gguf's Q / K row permutation) are undone at
+  fold time: row permutations are exact on quantized rows (blocks run along K).
+- Mixed-format files (GGUF Q4_K_M, 2026-11-19 / 28): a per-matrix format map written at fold time (formats.json)
+  and ops that take the format as an argument; fuse matrices only when they share a format (q|k + v otherwise).
+- Repack for the kernels, not for the file: the planar repack can also re-encode metadata losslessly. Q4_K's packed
+  6-bit scales cost a third of the decode step until the fold unpacked them into bytes (+2.8 % weight bytes). Time a
+  stub of the metadata decode early (one build + one profile) to see whether the format's packing is the bottleneck.
+- The baseline engine's own app may need re-signing on the phone (a provisioning profile expires after ~a week:
+  "0xe8008011"): rebuild it with -allowProvisioningUpdates before blaming the app.
+
 ## Step 7: Do a basic model implementation
 
 `models/<model>/model.py`: `fold_weights` (checkpoint -> the f16 arrays lokinfer's kernels take, e.g. Linear weights
@@ -313,6 +329,11 @@ baselines (results.html); the main page shows a varied subset (<= 15 cases per d
 ---
 
 ## Step 14: Optimize each kernel to reach optimal performance
+
+**Measure the baselines and lokinfer on a quiet Mac, and keep the phone's Mac-side work out of Mac timings**
+(2026-11-19): an iPhone bench builds graphs and uploads GBs of weights from the Mac, and a checkpoint scan in numpy
+pulls GBs through memory; either next to a Mac run moved decode 23.9 -> 31.6 ms and prefill 2048 3.9 -> 4.9 s. Both
+now take the macbench lock (docs/benchmarking.md).
 
 Only when asked. Per kernel: online research first (llama.cpp Metal, MLX, metal-flash-attention, Apple's MPS), then
 the [optimization guide](model-inference-optimization-guide.txt), an entry per experiment in the

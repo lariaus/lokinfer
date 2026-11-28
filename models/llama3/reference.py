@@ -109,6 +109,10 @@ def model_dtype(model):
 
 @torch.no_grad()
 def embed(model, ids: torch.Tensor) -> torch.Tensor:
+    if getattr(model, "_gguf", False):  # llama.cpp GGUF file (reference_gguf)
+        from models.llama3 import reference_gguf
+
+        return reference_gguf.embed(model, ids)
     if getattr(model, "_q8", False):  # MLX 8-bit checkpoint (reference_q8)
         from models.llama3 import reference_q8
 
@@ -119,6 +123,10 @@ def embed(model, ids: torch.Tensor) -> torch.Tensor:
 @torch.no_grad()
 def logits(model, h: torch.Tensor, block: int = 16384) -> torch.Tensor:
     """f32 logits of final normed rows h [R, D] (the head: untied for the 8B, tied for the 1B)."""
+    if getattr(model, "_gguf", False):
+        from models.llama3 import reference_gguf
+
+        return reference_gguf.logits(model, h)
     if getattr(model, "_q8", False):
         from models.llama3 import reference_q8
 

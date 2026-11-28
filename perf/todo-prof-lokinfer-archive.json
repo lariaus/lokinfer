@@ -1,0 +1,62 @@
+{
+ "_comment": "Archived from perf/todo.json 2026-11-19: prof-lokinfer in Rust (D0-D12), all done.",
+ "items": [
+  {
+   "status": "done",
+   "phase": "D",
+   "title": "prof-lokinfer in Rust (was prof-lokinfer-v2; Python tool now prof-lokinfer-legacy)",
+   "eta_hours": 10,
+   "research": "CPython float repr / json / fsum / MT19937; metal-perf src",
+   "sub": [
+    {
+     "status": "done",
+     "title": "D0 plan + design doc"
+    },
+    {
+     "status": "done",
+     "title": "D1 Python engine (JSON lines)"
+    },
+    {
+     "status": "done",
+     "title": "D2 Rust crate + CLI"
+    },
+    {
+     "status": "done",
+     "title": "D3 analysis port"
+    },
+    {
+     "status": "done",
+     "title": "D4 run / ls / compare / report / viewer"
+    },
+    {
+     "status": "done",
+     "title": "D5 metal / trace / sample / devices"
+    },
+    {
+     "status": "done",
+     "title": "D6 overhead / tune / autotune"
+    },
+    {
+     "status": "done",
+     "title": "D7 unit + parity tests"
+    },
+    {
+     "status": "done",
+     "title": "D8 review + docs"
+    },
+    {
+     "status": "done",
+     "title": "D9 metal-perf extensions: peaks, access-pattern, idle-gap, --power, lines (gpudebug -> D11)"
+    },
+    {
+     "status": "done",
+     "title": "D10 First-call latency after idle: cause found (Mac GPU clock, iPhone CPU clock); gpu.wait_spin_ms + one warm-up call -> +1 ms; left: power cost, app hook"
+    },
+    {
+     "status": "done",
+     "title": "D12 fixes where the tool misled (power -- CMD, --power caveat, decode_tio targets, doc) + rename"
+    }
+   ]
+  }
+ ]
+}

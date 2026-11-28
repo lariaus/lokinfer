@@ -354,7 +354,7 @@ def runtime_options_metadata(runtime_options) -> list:
         if dev.startswith("_"):
             continue
         for k, v in (kv or {}).items():
-            if k.startswith("_"):
+            if k.startswith("_") or k.startswith("model."):  # comments; model-level settings (read by the model code)
                 continue
             if k not in known:
                 raise ValueError(f"runtime_options[{dev}]: unknown setting {k!r}")
@@ -364,7 +364,9 @@ def runtime_options_metadata(runtime_options) -> list:
 
 def runtime_options(model: str, device: str, path=None) -> dict:
     """A model's tuned runtime settings for one device ("mac-gpu", "iphone-gpu", ...), from
-    models/<model>/runtime_options.json ({"<device>": {key: value}}, keys starting with "_" are comments);
+    models/<model>/runtime_options.json ({"<device>": {key: value}}, keys starting with "_" are comments, keys
+    starting with "model." are model-level settings the model's graph builder reads and strips, e.g. Llama 3's
+    model.q80_cert_head);
     {} when the file or the device is missing (the built-in defaults)."""
     import json
     from pathlib import Path

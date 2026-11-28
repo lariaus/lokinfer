@@ -1,0 +1,98 @@
+{
+ "_comment": "Archived from perf/todo.json 2026-11-19: the Llama 3 MLX 4-bit port (C0-C20), all done.",
+ "items": [
+  {
+   "status": "done",
+   "phase": "C",
+   "title": "Llama 3 4-bit: beat the best (8B Mac, 3B iPhone)",
+   "eta_hours": 14,
+   "research": "MLX quantized.h bits=4, llama.cpp q4_0 Metal kernels, coreai int4 presets",
+   "sub": [
+    {
+     "status": "done",
+     "title": "C0 todo list + plan"
+    },
+    {
+     "status": "done",
+     "title": "C1 study the MLX 4-bit format"
+    },
+    {
+     "status": "done",
+     "title": "C2 reference (torch q4 + mlx-lm)"
+    },
+    {
+     "status": "done",
+     "title": "C3 study for the port"
+    },
+    {
+     "status": "done",
+     "title": "C4 important shapes"
+    },
+    {
+     "status": "done",
+     "title": "C5 golden data"
+    },
+    {
+     "status": "done",
+     "title": "C6 baselines (MLX, llama.cpp Q4_0)"
+    },
+    {
+     "status": "done",
+     "title": "C7 basic implementation"
+    },
+    {
+     "status": "done",
+     "title": "C8 E2E model test"
+    },
+    {
+     "status": "done",
+     "title": "C9 fusion plan"
+    },
+    {
+     "status": "done",
+     "title": "C10 fused kernels"
+    },
+    {
+     "status": "done",
+     "title": "C11 kernel optimization"
+    },
+    {
+     "status": "done",
+     "title": "C12 model optimization"
+    },
+    {
+     "status": "done",
+     "title": "C13 dashboard benchmarks"
+    },
+    {
+     "status": "done",
+     "title": "C14 kernels to the best"
+    },
+    {
+     "status": "done",
+     "title": "C15 beat the fastest baseline on every case: done (Mac 8 / 8, iPhone 8 / 8)"
+    },
+    {
+     "status": "done",
+     "title": "C16 doc sweep"
+    },
+    {
+     "status": "done",
+     "title": "C17 re-baseline MLX Swift (iPhone): release 3.33.0 + MLX main (#4682) recorded -> 6 / 8"
+    },
+    {
+     "status": "done",
+     "title": "C18 iPhone prefill 16: 20.81 ms vs MLX main 22.60 (few-row tensor GEMV after MLX qmv_nax)"
+    },
+    {
+     "status": "done",
+     "title": "C19 iPhone prefill 512: 309.26 ms vs MLX main 337.78 (staged kernels re-done from MLX's source)"
+    },
+    {
+     "status": "done",
+     "title": "C20 Mac vs MLX main: 8 / 8 (5 interleaved rounds: 15.06 vs 15.63, 16.53 vs 16.81)"
+    }
+   ]
+  }
+ ]
+}

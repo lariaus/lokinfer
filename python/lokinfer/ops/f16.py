@@ -234,6 +234,67 @@ def _dequant_q4(q, scales, biases, *, transpose):
     return TensorType(f16, [k, q.shape[0]] if transpose else [q.shape[0], k])
 
 
+def _dequant_q80(q, scales, biases, *, transpose):
+    """Q8_0 (llama.cpp GGUF): q i8[N, K], scales f16[N, K / 32] (biases: the scales again, unused) -> f16[N, K]
+    (transpose=1: f16[K, N])."""
+    from ..dtypes import i8
+
+    check(isinstance(q.type, TensorType) and q.dtype is i8 and q.rank == 2, "q must be i8[N, K]")
+    _f16(scales, biases, rank=2)
+    n, k = as_dim(q.shape[0]), as_dim(q.shape[1])
+    check(not k.is_const or k.value % 32 == 0, "K must be a multiple of the block size 32")
+    g = as_dim(scales.shape[1])
+    check(not (k.is_const and g.is_const) or g.value * 32 == k.value, "scales must be f16[N, K / 32]")
+    r = as_dim(scales.shape[0])
+    check(not (n.is_const and r.is_const) or r.value == n.value, "scales must have N rows")
+    return TensorType(f16, [q.shape[1], q.shape[0]] if transpose else q.shape)
+
+
+@kernel_op("dequant_q80_f16_cpu")
+def _dequant_q80_cpu(q, scales, biases, *, transpose):
+    return _dequant_q80(q, scales, biases, transpose=transpose)
+
+
+def dequant_q80(q, scales, transpose=False):
+    """Q8_0 dequantization (llama.cpp GGUF, blocks of 32): w[r, k] = f16(scales[r, k / 32] * q[r, k]) (the product is
+    exact in f32: one rounding). transpose=True: f16[K, N]."""
+    return _dequant_q80_cpu(q, scales, scales, transpose=_int(int(bool(transpose)), "transpose"))
+
+
+def _dequant_qk_rule(q, a, b, *, transpose):
+    n, kh = q.shape[0], as_dim(q.shape[1])
+    check(not kh.is_const or (kh.value * 2) % 256 == 0, "K must be a multiple of 256")
+    return TensorType(f16, [q.shape[1] * 2, n] if transpose else [n, q.shape[1] * 2])
+
+
+@kernel_op("dequant_q4k_f16_cpu")
+def _dequant_q4k_cpu(q, a, b, *, transpose):
+    return _dequant_qk_rule(q, a, b, transpose=transpose)
+
+
+@kernel_op("dequant_q6k_f16_cpu")
+def _dequant_q6k_cpu(q, a, b, *, transpose):
+    return _dequant_qk_rule(q, a, b, transpose=transpose)
+
+
+@kernel_op("dequant_q6h_f16_cpu")
+def _dequant_q6h_cpu(q, a, b, *, transpose):
+    """The q6h layout (the certified Q6_K head): q = the t5 plane u8[N, K * 5 / 8]."""
+    kc = as_dim(q.shape[1])
+    check(kc.is_const, "K must be static")
+    n, k = q.shape[0], kc.value // 5 * 8
+    check(k % 256 == 0 and kc.value % 5 == 0, "K must be a multiple of 256")
+    return TensorType(f16, [k, n] if transpose else [n, k])
+
+
+def dequant_qk(fmt, w, transpose=False):
+    """Q4_K (fmt "q4k", w = (q, meta)) / Q6_K ("q6k", w = (q, h, meta)) / the q6h head layout ("q6h", w = (t5, r bits,
+    meta)) planar weights -> f16[N, K] (transpose: [K, N]), each value computed exactly in f32 and rounded once."""
+    args = (w[0], w[1], w[1]) if fmt == "q4k" else tuple(w)
+    op = {"q4k": _dequant_q4k_cpu, "q6k": _dequant_q6k_cpu, "q6h": _dequant_q6h_cpu}[fmt]
+    return op(*args, transpose=_int(int(bool(transpose)), "transpose"))
+
+
 @kernel_op("dequant_q4_f16_cpu")
 def _dequant_q4_cpu(q, scales, biases, *, transpose):
     return _dequant_q4(q, scales, biases, transpose=transpose)

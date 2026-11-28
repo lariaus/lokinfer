@@ -56,6 +56,22 @@ DEFAULT_META = {
             "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=8192"],
             "description": "LLM forward pass, MLX 4-bit affine weights (mlx-community/Llama-3.2-3B-Instruct-4bit, tied head), as Llama-3.1-8B-Instruct-4bit's cases. The iPhone target (iPhone GPU)",
         },
+        "Llama-3.1-8B-Instruct-Q8_0": {
+            "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=16384"],
+            "description": "LLM forward pass, llama.cpp GGUF Q8_0 weights (bartowski/Meta-Llama-3.1-8B-Instruct-GGUF Meta-Llama-3.1-8B-Instruct-Q8_0.gguf: int8 + one f16 scale per 32-weight block = 8.5 bits / weight, embedding and head quantized; norms F32), f16 activations; cases as Llama-3.1-8B-Instruct. Baselines on the same file: llama.cpp; MLX on the same weights where it loads them. Mac GPU target (docs/impl-notes/llama3-gguf-port-plan.md)",
+        },
+        "Llama-3.2-3B-Instruct-Q8_0": {
+            "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=8192"],
+            "description": "LLM forward pass, llama.cpp GGUF Q8_0 weights (bartowski/Llama-3.2-3B-Instruct-GGUF Llama-3.2-3B-Instruct-Q8_0.gguf, tied head), as Llama-3.1-8B-Instruct-Q8_0's cases. The iPhone target (iPhone GPU)",
+        },
+        "Llama-3.1-8B-Instruct-Q4_K_M": {
+            "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=16384"],
+            "description": "LLM forward pass, llama.cpp GGUF Q4_K_M weights (bartowski/Meta-Llama-3.1-8B-Instruct-GGUF Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf: per tensor Q4_K (4.5 bits / weight) or Q6_K (6.56; attn_v / ffn_down in 16 layers, the LM head), embedding Q4_K; norms F32), f16 activations; cases as Llama-3.1-8B-Instruct. Baselines: llama.cpp on the same file (the only framework running K-quants); MLX 4-bit (another quantization, 4.5 bits / weight) as a cross-format reference. Mac GPU target (docs/impl-notes/llama3-gguf-port-plan.md)",
+        },
+        "Llama-3.2-3B-Instruct-Q4_K_M": {
+            "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=8192"],
+            "description": "LLM forward pass, llama.cpp GGUF Q4_K_M weights (bartowski/Llama-3.2-3B-Instruct-GGUF Llama-3.2-3B-Instruct-Q4_K_M.gguf, tied Q6_K embedding / head), as Llama-3.1-8B-Instruct-Q4_K_M's cases. The iPhone target (iPhone GPU)",
+        },
         "Kokoro-82M": {
             "cases": ['word', 'real28', 'app47f', 'app47m', 'app59f', 'app59m', 'app71f', 'app71m', 's6f', 's6m', 's9f', 's9m', 'real117', 's20f', 's28f', 'rand510'],
             "description": "ids + style + speed -> audio, one forward pass. appNN{f,m} = real sentences at the p5/median/p95 token length (T = 47/59/71, 3-5 s) of the app's TTS workload, in the app's two voices (f = af_heart, m = am_echo); s6/s9{f,m} = 6 s / 8 s sentences; s20f = a 20 s paragraph; s28f = a real-text near-max chunk (T = 487, 26 s); word = one-word edge (T = 9); real28 / real117 = older short / long cases; rand510 = max context with random ids",
@@ -95,7 +111,20 @@ def _write_json(path: Path, data) -> None:
     os.replace(tmp, path)  # atomic: the dashboard never reads a half-written file
 
 
+def _sync_meta(db: dict) -> None:
+    """DEFAULT_META's per-model metadata (cases, description) into the db's meta on every save: a model added to
+    DEFAULT_META after results.json existed used to be missing from the results page's meta (2026-11-19: every Llama
+    model since the f16 port showed without its description / case order). DEFAULT_META wins; extra models stay."""
+    meta = db.setdefault("meta", {})
+    for sec, models in DEFAULT_META.items():
+        if isinstance(models, dict):
+            meta.setdefault(sec, {}).update(models)
+        elif sec not in meta:
+            meta[sec] = models
+
+
 def _save(db: dict) -> None:
+    _sync_meta(db)
     _write_json(DB, db)
     _write_json(DB.with_name("summary.json"), summary(db))  # derived data, always rewritten with the results
 

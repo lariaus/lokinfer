@@ -67,3 +67,7 @@ exists. An entry is written right after the experiment's decision, not at the en
 | [llama3-q8-iphone-gpu.md](llama3-q8-iphone-gpu.md) | Llama 3.2 3B 8-bit, iPhone GPU (port 2026-11-17) |
 | [llama3-q4-mac-gpu.md](llama3-q4-mac-gpu.md) | Llama 3.1 8B 4-bit, Mac GPU (port 2026-11-18) |
 | [llama3-q4-iphone-gpu.md](llama3-q4-iphone-gpu.md) | Llama 3.2 3B 4-bit, iPhone GPU (port 2026-11-18) |
+| [llama3-q80-mac-gpu.md](llama3-q80-mac-gpu.md) | Llama 3.1 8B Q8_0 (GGUF), Mac GPU (port 2026-11-19) |
+| [llama3-q80-iphone-gpu.md](llama3-q80-iphone-gpu.md) | Llama 3.2 3B Q8_0 (GGUF), iPhone GPU (port 2026-11-19) |
+| [llama3-q4km-mac-gpu.md](llama3-q4km-mac-gpu.md) | Llama 3.1 8B Q4_K_M (GGUF), Mac GPU (port 2026-11-19) |
+| [llama3-q4km-iphone-gpu.md](llama3-q4km-iphone-gpu.md) | Llama 3.2 3B Q4_K_M (GGUF), iPhone GPU (port 2026-11-19) |

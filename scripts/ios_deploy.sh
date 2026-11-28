@@ -4,7 +4,7 @@
 # Console goes to build/ios-console.log; this script waits for the test
 # result line and prints the summary. Needs the phone unlocked for the launch.
 # A watchdog relaunches the app in server mode if it dies (stop it with
-# `pkill -f lokinfer-ios-watchdog`).
+# `scripts/ios_stop_host.sh`: the watchdog AND its devicectl console child).
 # Usage: scripts/ios_deploy.sh [catch2 args...]
 set -e
 cd "$(dirname "$0")/.."
@@ -25,7 +25,14 @@ BUILD=build/ios-xcode
 BUNDLE=$(scripts/lk-config ios_bundle_id)
 # The build loads every Mac core: hold the Mac bench lock so it never lands inside a Mac timing run (2026-11-02:
 # deploys during a Kokoro GPU bench made s6f read 70-195 ms). Lock order is always phone -> macbench.
-scripts/lk-lock /tmp/lokinfer-macbench.lock sh -c "
+# LOKINFER_MACBENCH_LOCK_HELD=1: the caller already holds it (2026-11-19: a bench chain under the macbench lock that
+# ran this deadlocked on it for 2 h).
+MB="scripts/lk-lock /tmp/lokinfer-macbench.lock"; [ "$LOKINFER_MACBENCH_LOCK_HELD" = 1 ] && MB=
+# LOKINFER_DEPLOY_FAST=1 (2026-11-28): reinstall the already-built app and start the server only: no cmake / xcodebuild,
+# no on-device Catch2 suite (benchmark chains that swap the shared bundle id with a baseline app every round: the full
+# deploy cost ~1.5-2 min per round). Waits for the server's "listening" line instead of the test exit code.
+FAST=0; [ "$LOKINFER_DEPLOY_FAST" = 1 ] && FAST=1 && MB="true"
+$MB sh -c "
 cmake -S . -B $BUILD -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=27.0 >/dev/null
 # 2026-11-14: with the phone's CoreDevice tunnel idle ('disconnected'), xcodebuild doesn't list it as a destination
 # ('Unable to find a destination'; the 'device was still locked' DDI errors next to it are another paired iPhone).
@@ -55,10 +62,13 @@ nohup sh -c '
     # The phone was taken back (the flag): stop relaunching the app (2026-11-10: it reopened every few seconds on the
     # user'"'"'s phone after they closed it)
     if [ -e /tmp/lokinfer-phone-disabled ]; then echo "WATCHDOG: phone disabled, stopping" >> '"$LOG"'; exit 0; fi
-    if [ $first = 1 ]; then args="--run-tests --serve"; first=0; else args="--serve"; fi
+    if [ $first = 1 ] && [ '"$FAST"' = 0 ]; then args="--run-tests --serve"; first=0; else args="--serve"; first=0; fi
     xcrun devicectl device process launch --device "'"$UDID"'" --console --terminate-existing \
       '"$BUNDLE"' -- $args '"$*"' >> '"$LOG"' 2>&1
     if grep -q "could not be, unlocked" '"$LOG"'; then echo "WATCHDOG: phone locked, stopping" >> '"$LOG"'; exit 0; fi
+    # 2026-11-28: an untrusted profile ("explicitly trusted", the ~weekly provisioning-trust reset) made every relaunch
+    # pop the "Untrusted Developer" alert in a loop and the phone unusable: stop until the user trusts it.
+    if grep -q "explicitly trusted" '"$LOG"'; then echo "WATCHDOG: profile not trusted (Settings > General > VPN & Device Management), stopping" >> '"$LOG"'; exit 0; fi
     # The console connection can drop while the app keeps running (CoreDevice "The connection was invalidated",
     # 2026-11-06): relaunching with --terminate-existing then killed a healthy server mid-test. Relaunch only once
     # the app is really gone.
@@ -71,6 +81,7 @@ nohup sh -c '
   done' lokinfer-ios-watchdog > /dev/null 2>&1 &
 for i in $(seq 1 600); do
   if grep -q "LOKINFER_TESTS_EXIT_CODE" $LOG 2>/dev/null; then break; fi
+  if [ $FAST = 1 ] && grep -q "listening on" $LOG 2>/dev/null; then echo "LOKINFER_FAST_DEPLOY_SERVING"; exit 0; fi
   if grep -q "ERROR" $LOG 2>/dev/null; then cat $LOG; exit 1; fi
   sleep 1
 done

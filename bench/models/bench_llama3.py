@@ -32,7 +32,7 @@ IMPL = {"opt": "lokinfer", "basic": "lokinfer basic"}
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--size", required=True, choices=["8b", "1b", "8b-q8", "8b-q4"])
+    ap.add_argument("--size", required=True, choices=["8b", "1b", "8b-q8", "8b-q4", "8b-q8_0", "8b-q4_k_m"])
     ap.add_argument("--variant", default="opt", choices=["opt", "basic"])
     ap.add_argument("--case", nargs="+", default=None)
     ap.add_argument("--record", action="store_true")
@@ -42,7 +42,9 @@ def main():
     cases = a.case or perfdb.DEFAULT_META["models"][MODELS[a.size]]["cases"]
     # weights copied into GPU-allocated memory (load_weights + build): 2026-11-15, the 8B decodes in 41 ms this way vs
     # 51-63 ms with the .lkm's mmapped no-copy weights (16 KB file pages for the GPU; see the plan doc, L12)
-    if a.size in M.Q8:  # the 8-bit / 4-bit ports: the folded checkpoint for opt, the raw planes for basic
+    if a.size in M.GGUF:  # the GGUF ports: the fold (+ row views for the basic graph)
+        sd = M.load_weights_gguf(a.size)
+    elif a.size in M.Q8:  # the 8-bit / 4-bit ports: the folded checkpoint for opt, the raw planes for basic
         sd = M.load_weights_q8_opt(a.size) if a.variant == "opt" else M.load_weights_q8(a.size)
     else:
         sd = M.load_weights(a.size)

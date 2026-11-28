@@ -1,0 +1,231 @@
+{
+ "_comment": "Model families for future lokinfer ports (perf/models.html; tools/model-families-server writes 'accepted' when a toggle changes). Fit = runs on our devices in at least one size / dtype: Mac = M2 Max 32 GB (dense <= ~30B at 4-bit, MoE <= ~50B total at 4-bit); iPhone = iPhone 18 Pro Max (A20 Pro, 12 GB: <= ~4B comfortably, ~8B at 4-bit). The most important families only, newest first (older ones only when legendary); ported ones (Llama 3, Qwen3-ASR, Kokoro, GPT-2) are left out.",
+ "families": [
+  {
+   "id": "gemma4",
+   "name": "Gemma 4 (Google)",
+   "kind": "LLM",
+   "date": "2026-04",
+   "released": "Apr 2026",
+   "sizes": "2B, 4B, 26B MoE, 31B",
+   "fit": "iPhone: 2B, 4B. Mac: all (26B / 31B at 4-bit)"
+  },
+  {
+   "id": "qwen35",
+   "name": "Qwen3.5 (Alibaba)",
+   "kind": "LLM",
+   "date": "2026-02",
+   "released": "Feb 2026",
+   "sizes": "small dense sizes up to 27B, plus MoE models up to 397B-A17B",
+   "fit": "iPhone: the dense sizes up to ~9B at 4-bit. Mac: up to 27B at 4-bit"
+  },
+  {
+   "id": "lfm25",
+   "name": "LFM2.5 (Liquid AI)",
+   "kind": "LLM (on-device)",
+   "date": "2026-01",
+   "released": "2026",
+   "sizes": "~350M-2.6B",
+   "fit": "iPhone + Mac"
+  },
+  {
+   "id": "flux2",
+   "name": "FLUX.2 (Black Forest Labs)",
+   "kind": "Image generation",
+   "date": "2025-11",
+   "released": "Nov 2025 (dev); klein Jan 2026",
+   "sizes": "klein 4B (Apache 2.0) / klein 9B, 4-step distilled + base; dev 32B (+ 24B text encoder)",
+   "fit": "iPhone: klein 4B any dtype; klein 9B at 4-bit; dev no. Mac: klein all; dev only at 4-bit, text encoder freed first"
+  },
+  {
+   "id": "qwen3vl",
+   "name": "Qwen3-VL (Alibaba)",
+   "kind": "Vision-language",
+   "date": "2025-10",
+   "released": "Sep-Oct 2025",
+   "sizes": "2B, 4B, 8B, 32B, 30B-A3B",
+   "fit": "iPhone: 2B, 4B, and 8B at 4-bit. Mac: up to 32B / 30B-A3B at 4-bit"
+  },
+  {
+   "id": "embeddinggemma",
+   "name": "EmbeddingGemma (Google)",
+   "kind": "Text embeddings",
+   "date": "2025-09",
+   "released": "Sep 2025",
+   "sizes": "308M",
+   "fit": "iPhone + Mac"
+  },
+  {
+   "id": "qwenimage",
+   "name": "Qwen-Image / Qwen-Image-Edit (Alibaba)",
+   "kind": "Image generation / editing",
+   "date": "2025-08",
+   "released": "Aug 2025",
+   "sizes": "20B MMDiT",
+   "fit": "Mac: 4 / 8-bit. iPhone: no"
+  },
+  {
+   "id": "gptoss",
+   "name": "gpt-oss (OpenAI)",
+   "kind": "LLM (MoE)",
+   "date": "2025-08",
+   "released": "Aug 2025",
+   "sizes": "20B (A3.6B), 120B",
+   "fit": "Mac: 20B (MXFP4, ~13 GB). iPhone: no. 120B: no"
+  },
+  {
+   "id": "parakeet",
+   "name": "Parakeet TDT v2 / v3 (NVIDIA)",
+   "kind": "Speech-to-text",
+   "date": "2025-08",
+   "released": "May 2025 (v3 multilingual: Aug 2025)",
+   "sizes": "0.6B",
+   "fit": "iPhone + Mac"
+  },
+  {
+   "id": "wan22",
+   "name": "Wan 2.2 TI2V-5B (Alibaba)",
+   "kind": "Video generation",
+   "date": "2025-07",
+   "released": "Jul 2025",
+   "sizes": "5B (the 14B ones: no)",
+   "fit": "Mac: 5B. iPhone: fits at 4-bit (~6 GB with the text encoder), but slow: a 5 s 720p clip ~1-3 h; short low-res clips are practical"
+  },
+  {
+   "id": "voxtral",
+   "name": "Voxtral Mini (Mistral AI)",
+   "kind": "Speech-to-text / audio LLM",
+   "date": "2025-07",
+   "released": "Jul 2025",
+   "sizes": "Mini 3B (Small 24B)",
+   "fit": "iPhone: Mini 3B. Mac: both (24B at 4-bit)"
+  },
+  {
+   "id": "gemma3n",
+   "name": "Gemma 3n (Google)",
+   "kind": "Multimodal LLM (on-device)",
+   "date": "2025-06",
+   "released": "Jun 2025",
+   "sizes": "E2B, E4B",
+   "fit": "iPhone + Mac (made for phones)"
+  },
+  {
+   "id": "magistral",
+   "name": "Magistral Small (Mistral AI)",
+   "kind": "LLM (reasoning)",
+   "date": "2025-06",
+   "released": "Jun 2025 (1.1 / 1.2 later)",
+   "sizes": "24B",
+   "fit": "Mac: 4 / 8-bit. iPhone: no"
+  },
+  {
+   "id": "mistralsmall",
+   "name": "Mistral Small 3.2 (Mistral AI)",
+   "kind": "LLM",
+   "date": "2025-06",
+   "released": "Jun 2025",
+   "sizes": "24B",
+   "fit": "Mac: 4 / 8-bit. iPhone: no"
+  },
+  {
+   "id": "chatterbox",
+   "name": "Chatterbox (Resemble AI)",
+   "kind": "Text-to-speech",
+   "date": "2025-05",
+   "released": "May 2025",
+   "sizes": "0.5B",
+   "fit": "iPhone + Mac"
+  },
+  {
+   "id": "stableaudiosmall",
+   "name": "Stable Audio Open Small (Stability AI + Arm)",
+   "kind": "Audio / sound generation",
+   "date": "2025-05",
+   "released": "May 2025",
+   "sizes": "341M (made for phones)",
+   "fit": "iPhone + Mac"
+  },
+  {
+   "id": "fastvlm",
+   "name": "FastVLM (Apple)",
+   "kind": "Vision-language (on-device)",
+   "date": "2025-05",
+   "released": "May 2025",
+   "sizes": "0.5B, 1.5B, 7B",
+   "fit": "iPhone: 0.5B, 1.5B, and 7B at 4-bit. Mac: all"
+  },
+  {
+   "id": "glm4",
+   "name": "GLM-4-0414 / GLM-Z1 9B (Z.ai)",
+   "kind": "LLM (+ reasoning)",
+   "date": "2025-04",
+   "released": "Apr 2025",
+   "sizes": "9B (the GLM-4.5 / 5.x MoE: too big)",
+   "fit": "iPhone: 9B at 4-bit (~5 GB). Mac: 9B any dtype"
+  },
+  {
+   "id": "orpheus",
+   "name": "Orpheus TTS (Canopy Labs)",
+   "kind": "Text-to-speech",
+   "date": "2025-03",
+   "released": "Mar 2025",
+   "sizes": "3B (smaller variants)",
+   "fit": "iPhone: at 4-bit. Mac: all"
+  },
+  {
+   "id": "deepseekr1d",
+   "name": "DeepSeek-R1 distills (DeepSeek)",
+   "kind": "LLM (reasoning)",
+   "date": "2025-01",
+   "released": "Jan 2025 (legendary)",
+   "sizes": "1.5B, 7B, 8B, 14B, 32B",
+   "fit": "iPhone: 1.5B, and 7B / 8B at 4-bit. Mac: up to 32B at 4-bit"
+  },
+  {
+   "id": "whisper",
+   "name": "Whisper large-v3-turbo (OpenAI)",
+   "kind": "Speech-to-text",
+   "date": "2024-10",
+   "released": "Oct 2024 (Whisper: 2022, legendary)",
+   "sizes": "809M (tiny-large)",
+   "fit": "iPhone + Mac"
+  },
+  {
+   "id": "flux1",
+   "name": "FLUX.1 (Black Forest Labs)",
+   "kind": "Image generation",
+   "date": "2024-08",
+   "released": "Aug 2024 (Kontext Jun 2025, Krea Jul 2025)",
+   "sizes": "12B: schnell, dev, Kontext (editing), Krea",
+   "fit": "iPhone: at 4-bit (~7 GB, T5 encoder freed after the prompt). Mac: 4 / 8-bit"
+  },
+  {
+   "id": "sam2",
+   "name": "SAM 2 / 2.1 (Meta)",
+   "kind": "Vision (segmentation, video)",
+   "date": "2024-07",
+   "released": "Jul 2024 (legendary)",
+   "sizes": "Tiny-Large (39M-224M)",
+   "fit": "iPhone + Mac"
+  },
+  {
+   "id": "sdxl",
+   "name": "SDXL (Stability AI)",
+   "kind": "Image generation",
+   "date": "2023-07",
+   "released": "Jul 2023 (legendary)",
+   "sizes": "3.5B (+ Turbo / Lightning)",
+   "fit": "iPhone (Core ML) + Mac"
+  }
+ ],
+ "accepted": [
+  "gemma4",
+  "qwen35",
+  "flux2",
+  "qwen3vl",
+  "gptoss",
+  "wan22",
+  "glm4",
+  "whisper"
+ ]
+}

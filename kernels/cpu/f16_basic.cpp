@@ -314,6 +314,73 @@ void runDequantQ8(ExecCtx& ctx, const KernelArgs& a) {
   });
 }
 
+// Q4_K / Q6_K planar repack (the GGUF Q4_K_M port; models/llama3/gguf.py planar_q4_k / planar_q6_k): value k of row r
+// in f32 (exact), then one rounding. ptrs q, a, b, out; ints q(N, K / 2), a(N, ..), b(N, ..), out(N, K or K, N), transpose.
+template <int BITS>
+void runDequantQk(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t n = a.ints[0], kb = a.ints[1], k = BITS == 62 ? kb / 5 * 8 : 2 * kb;  // 62: q6h (t5 plane K * 5 / 8)
+  const bool tr = a.ints[8] != 0;
+  if (k % 256 != 0) {
+    ctx.error = "dequant_q4k / q6k / q6h: K must be a multiple of 256";
+    return;
+  }
+  const uint8_t* q = static_cast<const uint8_t*>(a.ptrs[0]);
+  const uint8_t* pa = static_cast<const uint8_t*>(a.ptrs[1]);
+  const uint8_t* pb = static_cast<const uint8_t*>(a.ptrs[2]);
+  h16* out = Hout(a, 3);
+  parallelRanges(n, n * k, [&](int64_t r0, int64_t r1) {
+    for (int64_t r = r0; r < r1; ++r)
+      for (int64_t j = 0; j < k; ++j) {
+        const int v = BITS == 62 ? 0 : (q[r * kb + j / 2] >> (4 * (j % 2))) & 0xF;
+        float w;
+        if (BITS == 62) {  // q6h: q6 = 2 (A + 16 C) + r (the certified head layout, gguf.planar_q6h)
+          const uint8_t* blk = q + r * kb + (j / 256) * 160;
+          const int o = int(j % 256);
+          const int av = (blk[o / 2] >> (4 * (o % 2))) & 0xF, cbit = (blk[128 + o / 8] >> (o % 8)) & 1;
+          const int rbit = (pa[r * (k / 8) + j / 8] >> (j % 8)) & 1;
+          const uint8_t* mb = pb + r * (k / 256) * 20 + (j / 256) * 20;
+          h16 d;
+          std::memcpy(&d, mb + 16, 2);
+          w = static_cast<float>(d) * float(static_cast<int8_t>(mb[(j % 256) / 16])) * float(2 * (av + 16 * cbit) + rbit - 32);
+        } else if (BITS == 41) {
+          const uint8_t* mb = pa + r * (k / 256) * 20 + (j / 256) * 20;  // {d, dmin, (sc, m) x 8} (gguf.planar_q4_k)
+          h16 d, dmin;
+          std::memcpy(&d, mb, 2);
+          std::memcpy(&dmin, mb + 2, 2);
+          const int jj = int((j % 256) / 32);
+          const int sc = mb[4 + 2 * jj], m = mb[5 + 2 * jj];
+          w = std::fma(static_cast<float>(d) * float(sc), float(v), -(static_cast<float>(dmin) * float(m)));
+        } else {
+          const int h = (pa[r * (k / 4) + j / 4] >> (2 * (j % 4))) & 3;
+          const uint8_t* mb = pb + r * (k / 256) * 20 + (j / 256) * 20;
+          h16 d;
+          std::memcpy(&d, mb + 16, 2);
+          w = static_cast<float>(d) * float(static_cast<int8_t>(mb[(j % 256) / 16])) * float((v | (h << 4)) - 32);
+        }
+        out[tr ? j * n + r : r * k + j] = static_cast<h16>(w);
+      }
+  });
+}
+
+// ptrs: q, scales, biases (= scales, unused), out. ints: q(N, K), scales(N, K / 32), ..., out(N, K or K, N),
+// transpose. Q8_0 (llama.cpp GGUF, the GGUF ports): q int8, out = f16(d * q) (exact product in f32, one rounding).
+void runDequantQ80(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t n = a.ints[0], k = a.ints[1], g = a.ints[3];
+  const bool tr = a.ints[8] != 0;
+  if (k % 32 != 0 || g * 32 != k) {
+    ctx.error = "dequant_q80: K must be 32 * blocks";
+    return;
+  }
+  const int8_t* q = static_cast<const int8_t*>(a.ptrs[0]);
+  const h16* sc = H(a, 1);
+  h16* out = Hout(a, 3);
+  parallelRanges(n, n * k, [&](int64_t r0, int64_t r1) {
+    for (int64_t r = r0; r < r1; ++r)
+      for (int64_t j = 0; j < k; ++j)
+        out[tr ? j * n + r : r * k + j] = static_cast<h16>(static_cast<float>(sc[r * g + j / 32]) * static_cast<float>(q[r * k + j]));
+  });
+}
+
 // ptrs: q, scales, biases, out. ints: q(N, K / 2), scales(N, G), biases(N, G), out(N, K or K, N), transpose. MLX
 // 4-bit affine dequant (group 64): value j of a row = nibble j % 2 of byte j / 2 (low first); out as runDequantQ8.
 void runDequantQ4(ExecCtx& ctx, const KernelArgs& a) {
@@ -600,6 +667,10 @@ void registerCpuF16BasicKernels() {
   registerKernel({"rope_tab_f16_cpu", Device::Cpu, nullptr, runRopeTab, nullptr});
   registerKernel({"dequant_q8_f16_cpu", Device::Cpu, nullptr, runDequantQ8, nullptr});
   registerKernel({"dequant_q4_f16_cpu", Device::Cpu, nullptr, runDequantQ4, nullptr});
+  registerKernel({"dequant_q80_f16_cpu", Device::Cpu, nullptr, runDequantQ80, nullptr});
+  registerKernel({"dequant_q4k_f16_cpu", Device::Cpu, nullptr, runDequantQk<41>, nullptr});
+  registerKernel({"dequant_q6k_f16_cpu", Device::Cpu, nullptr, runDequantQk<61>, nullptr});
+  registerKernel({"dequant_q6h_f16_cpu", Device::Cpu, nullptr, runDequantQk<62>, nullptr});
   registerKernel({"add_f16_cpu", Device::Cpu, nullptr, runAdd, nullptr});
   registerKernel({"add_clamp_f16_cpu", Device::Cpu, nullptr, runAddClamp, nullptr});
   registerKernel({"silu_mul_f16_cpu", Device::Cpu, nullptr, runSiluMul, nullptr});
