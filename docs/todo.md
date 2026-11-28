@@ -68,7 +68,7 @@ plan, reference, baselines harness and kernels with an FP4 element decode.
 - [x] H7-H10 (16:48: BITS 84 in the q8 family (agent), test_mx_gpu.py 511 Mac + 511 iPhone, test_llama3_mx.py (3b-mxfp4 opt / basic / fold); iPhone verify short identical, medium near-tie at 28) Basic + fused kernels with the FP4 decode, E2E test
 - [x] H11-H15 (17:27: ALL 8 BEST: prefill 20.35 / 80.28 / 314.24 / 1361.14 vs best 21.52 / 104.67 / 352.04 / 1435.47, decode 16.56 / 17.55 / 20.90 / 25.08 vs 17.33 / 18.41 / 21.23 / 25.61 (few-row GEMV VL 16, staged MX GEMM, decode 4x4);  dashboard 7 / 8 best: decode 16.56 / 17.55 / 20.90 / 25.08 vs 17.33 / 18.41 / 21.23 / 25.61, prefill 16 / 128 / 2048 best; prefill 512 near (staged MX GEMM A/B running); few-row GEMV on (prefill 16 20.3 vs 21.5): prefill 16 / 128 / 2048 recorded best, 512 near (358.95 vs 352.04: staged MX GEMM being ported); decode ahead while fair, cool rerun queued; first run (fair): decode 16.46 / 17.53 / 20.89 ahead of both baselines, prefill 128 / 2048 ahead; to fix: prefill 16 (59.6 vs 21.5: few-row MX GEMV A/B queued), prefill 512 (+2 %), C=8192 (measured serious)) Optimization until lokinfer beats the fastest baseline on every case
 - [x] H16 (17:32: with G16) Final doc sweep: docs/models/llama3-mxfp4.md
-- [ ] H17 (user standing order) After every todo task: commit + bundle zip to iCloud my-apps/lokinfer/ like before
+- [x] H17 (17:33: commit 408c0e2 (repo-local identity, private-info scan clean), bundle verified (main + v0.0.1 / v0.0.2), my-apps/lokinfer/lokinfer-bundle.zip; the user pushes from another device) After every todo task: commit + bundle zip to iCloud my-apps/lokinfer/ like before
 
 ## Open / deferred items (carried over 2026-11-19)
 

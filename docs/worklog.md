@@ -1616,3 +1616,4 @@ Night (phone back, autonomous):
 - 2026-11-28 17:22-17:23: MXFP8 prefill 512 cool A/B: staged 320.4 vs off 337.7 ms: staged on for both; model docs llama3-mxfp8.md / mxfp4.md drafted (agent) + README / llama3.md links; guide + port details lessons added.
 - 2026-11-28 17:26-17:27: MXFP4 prefill re-recorded with the staged GEMM (20.35 / 80.28 / 314.24 / 1361.14): MXFP4 8 / 8 best; MXFP8 7 / 7 comparable best; G14 / G15 / H11-H15 closed; MXFP8 prefill re-record running; next: doc sweep + regressions + commit.
 - 2026-11-28 17:29-17:32: MXFP8 prefill re-recorded (32.62 / 84.87 / 320.62 / 1396.82); Mac regressions (2008 kernel / python tests, MX model tests 8 / 8; fixed test_registry: q6h GEMM ops without kernels); doc sweep (model docs, plan, time accounting, dashboard main page); G16 / H16 closed. Next: commit + iCloud bundle (H17).
+- 2026-11-28 17:33-17:33: H17: commit 408c0e2 + verified bundle zipped to iCloud my-apps/lokinfer/.
