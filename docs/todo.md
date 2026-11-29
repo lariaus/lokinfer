@@ -86,8 +86,8 @@ is complete, then resumes on main.
   - Search online first: llama.cpp tests/test-sampling.cpp, HF test_logits_process.py, vLLM sampler tests +
     check_stop_strings, SGLang kl_test_utils.py, llama.cpp perplexity --kl-divergence
 - [~] L4 (2026-11-29: LOAD_PIPELINE / GENERATE / FREE_PIPELINE work on the phone; tests/models/test_llama3_e2e.py
-  --device=iphone: 9 passed in 15 s (every 1B golden, equivalences, chat mode); left: CANCEL, redeploy with the jinja
-  clock-test fix, the C++ [text] suite green on the phone) iPhone on-device pipeline: LOAD_PIPELINE / GENERATE / CANCEL / RESULT in LokiHost, C++ text suite + E2E
+  --device=iphone: 9 passed in 15 s (every 1B golden, equivalences, chat mode); CANCEL (watcher thread, disconnect
+  cancels) passes locally + through lokinfer-serve; left: the on-device CANCEL run after the next LokiHost deploy) iPhone on-device pipeline: LOAD_PIPELINE / GENERATE / CANCEL / RESULT in LokiHost, C++ text suite + E2E
   goldens on the phone
   - Search online first: MLX Swift LLMEval / llama.swiftui / ExecuTorch iOS LLaMA demo (on-device loops), iOS
     os_proc_available_memory + jetsam limits for LLM apps

@@ -387,3 +387,23 @@ def test_gates_fail_on_injected_fault(monkeypatch):
     print(f"\ninjected fault: O1 first divergence {first}, mean KL {np.mean(kls):.3e}")
     assert o1_fails, "O1 did not catch the position fault"
     assert np.mean(kls) > 1e-3, "the KL gate did not catch the position fault"
+
+
+def test_1b_cancel(request):
+    """Cancellation stops at a token boundary (finish interrupt), keeps what was generated, and the session stays usable.
+    Locally: the request's cancel flag set from the stream callback; on the device: a CANCEL frame sent from another
+    thread while GENERATE runs (LokiHost's watcher)."""
+    import threading
+    c = _case("1b", "short")
+    p = _pipe(request, "1b")
+    p.reset()
+    if isinstance(p, _Remote):
+        if not p.dev.supports("text_pipeline"):
+            pytest.skip("device without the pipeline")
+        threading.Timer(0.5, p.dev.send_cancel).start()
+        r = p.generate(prompt_ids=c["prompt_ids"], max_output_tokens=2000, ignore_eos=True)
+    else:
+        r = p.generate(prompt_ids=c["prompt_ids"], max_output_tokens=2000, ignore_eos=True, cancel_after_deltas=5)
+    assert r["finish"] == "interrupt" and 1 <= len(r["output_ids"]) < 2000
+    after = p.generate(prompt_ids=c["prompt_ids"], max_output_tokens=8)
+    assert after["finish"] in ("length", "eos") and after["output_ids"] == c["gen_ids"][:len(after["output_ids"])]

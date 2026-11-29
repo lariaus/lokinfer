@@ -106,7 +106,8 @@ void bindText(nb::module_& parent) {
                           double temperature, int top_k, double top_p, double min_p, double repetition_penalty,
                           double presence_penalty, double frequency_penalty, uint64_t seed,
                           const std::vector<std::string>& stop,
-                          const std::vector<std::pair<int32_t, float>>& logit_bias, int top_logprobs) {
+                          const std::vector<std::pair<int32_t, float>>& logit_bias, int top_logprobs,
+                          int cancel_after_deltas) {
         text::GenerateRequest r;
         r.sampling.temperature = temperature;
         r.sampling.topK = top_k;
@@ -128,8 +129,14 @@ void bindText(nb::module_& parent) {
         r.maxOutputTokens = max_output_tokens;
         r.ignoreEos = ignore_eos;
         r.keepCache = keep_cache;
-        if (!on_delta.is_none())
-          r.onDelta = [on_delta](std::string_view d) { on_delta(nb::str(d.data(), d.size())); };
+        // cancel_after_deltas (tests): the request's cancel flag is set after that many deltas, as a Ctrl+C would
+        auto cancel = std::make_shared<std::atomic<bool>>(false);
+        auto seen = std::make_shared<int>(0);
+        if (cancel_after_deltas > 0) r.cancel = cancel.get();
+        r.onDelta = [on_delta, cancel, seen, cancel_after_deltas](std::string_view d) {
+          if (!on_delta.is_none()) on_delta(nb::str(d.data(), d.size()));
+          if (cancel_after_deltas > 0 && ++*seen >= cancel_after_deltas) cancel->store(true);
+        };
         auto res = take(s.generate(r));
         const auto& st = res.stats;
         nb::dict stats;
@@ -168,7 +175,8 @@ void bindText(nb::module_& parent) {
          nb::arg("top_p") = 1.0, nb::arg("min_p") = 0.0, nb::arg("repetition_penalty") = 1.0,
          nb::arg("presence_penalty") = 0.0, nb::arg("frequency_penalty") = 0.0, nb::arg("seed") = 0,
          nb::arg("stop") = std::vector<std::string>{},
-         nb::arg("logit_bias") = std::vector<std::pair<int32_t, float>>{}, nb::arg("top_logprobs") = 0);
+         nb::arg("logit_bias") = std::vector<std::pair<int32_t, float>>{}, nb::arg("top_logprobs") = 0,
+         nb::arg("cancel_after_deltas") = 0);
 
   m.def("sample_token", [](const std::vector<float>& logits, double temperature, int top_k, double top_p, double min_p,
                            double repetition_penalty, uint64_t seed, int64_t position, const std::vector<int32_t>& history) {

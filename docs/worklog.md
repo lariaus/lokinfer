@@ -1696,3 +1696,8 @@ Night (phone back, autonomous):
   run.py now relaunches LokiHost at session start and retries an engine block after a dropped connection. Mac: a
   Core AI agent's hung xcodebuild held the macbench lock 34 min; mediaanalysisd + thermal soak made an 8B quick run
   read 44-54 ms TPOT (vs 39.4): run.py now pauses the Photos ML daemons per Mac session.
+- 22:05: ROOT CAUSE of the evening's stalls: the Mac was in system sleep since ~20:00 (user away), waking only for 1-2 min
+  DarkWakes that our jobs turned into "Dark Wake Thermal Emergency" sleeps; every slow run / phone timeout / tunnel drop
+  since 20:00 came from it. Woke it (caffeinate -u) and holding caffeinate -dimsu; memory + details doc updated. Long
+  GENERATE with keepalive on then passed (1024 tokens, 20.2 s, TPOT 19.7 ms): keepalive was not the cause.
+- 22:10: CANCEL (LokiHost watcher thread during GENERATE; disconnect cancels) + tests (local + serve green).
