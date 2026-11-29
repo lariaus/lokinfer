@@ -76,13 +76,15 @@ rt::TensorView storageView(const std::shared_ptr<rt::Storage>& s, size_t off, DT
   return v;
 }
 
-Expected<std::shared_ptr<rt::Executable>> loadGraph(const std::string& dir, const json::Value& g) {
+Expected<std::shared_ptr<rt::Executable>> loadGraph(const std::string& dir, const json::Value& g,
+                                                    const std::map<std::string, std::string>& settings) {
   std::vector<std::string> consts;
   for (const auto& c : g["constants"].array) consts.push_back(dir + "/" + c.asString());
   auto m = readModelSplit(dir + "/" + g["skeleton"].asString(), consts);
   if (!m) return m.status();
   rt::RuntimeOptions ro;
   ro.enableGpu = true;
+  for (const auto& [k, v] : settings) ro.settings[k] = v;
   auto e = rt::Executable::create(std::shared_ptr<const Model>(m.take()), {}, ro);
   if (!e) return e.status();
   return std::shared_ptr<rt::Executable>(e.take());
@@ -169,10 +171,10 @@ Expected<std::shared_ptr<TextModel>> TextModel::load(const std::string& dir, con
   m.depth = std::clamp(opts.pipelineDepth, 0, 1);
   if (const char* f = std::getenv("LOKINFER_TEXT_FAULT"); f && std::string(f) == "pos+1") m.faultPosShift = 1;
   if (!gpu()) return Status::error("the text pipeline needs a GPU");
-  auto pf = loadGraph(dir, m.man["graphs"]["prefill.gpu"]);
+  auto pf = loadGraph(dir, m.man["graphs"]["prefill.gpu"], opts.settings);
   if (!pf) return Status::error("prefill graph: " + pf.status().message());
   m.prefill = *pf;
-  auto dc = loadGraph(dir, m.man["graphs"]["decode.gpu"]);
+  auto dc = loadGraph(dir, m.man["graphs"]["decode.gpu"], opts.settings);
   if (!dc) return Status::error("decode graph: " + dc.status().message());
   m.decode = *dc;
   m.loadMs = (nowNs() - t0) / 1e6;

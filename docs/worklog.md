@@ -1689,3 +1689,10 @@ Night (phone back, autonomous):
   Core AI Mac + iPhone, iPhone llama.cpp + MLX Swift). Found: the forward-pass dashboard shows lokinfer behind on 8B
   Mac prefill 128 / 512 (309 vs llama.cpp 222; 1064 vs MLX 857), but today's rows were recorded during the v0.0.3
   step-3 runs (the diary has 778 ms for prefill 512 after a 30 s idle): the E2E comparison will decide.
+- (times from here are real clock times; the 19:05 entry above was an estimate, the real time was ~18:05)
+- 18:00-19:30: O5 KL gate (4x below torch f16), injected-fault test, E2E page, chat on the config resolver, runtime
+  settings through LOAD_PIPELINE; iPhone record attempts failed 4 times: newest-client-wins + the cool-down helper
+  (fixed: reconnect), an agent's app launch backgrounding LokiHost, a stuck relaunch (EINVAL), the tunnel dropping;
+  run.py now relaunches LokiHost at session start and retries an engine block after a dropped connection. Mac: a
+  Core AI agent's hung xcodebuild held the macbench lock 34 min; mediaanalysisd + thermal soak made an 8B quick run
+  read 44-54 ms TPOT (vs 39.4): run.py now pauses the Photos ML daemons per Mac session.

@@ -26,7 +26,8 @@ def main():
                 t0 = time.perf_counter()
                 m = C.text.TextModel.load(str(Path.home() / ".cache" / "lokinfer" / "models" / q["model"]),
                                           ctx_size=int(knobs.get("ctx_size", 0)),
-                                          pipeline_depth=int(knobs.get("pipeline_depth", 1)))
+                                          pipeline_depth=int(knobs.get("pipeline_depth", 1)),
+                                          settings={k: str(v) for k, v in knobs.get("settings", {}).items()})
                 s = C.text.Session(m)
                 out = {"ok": True, "engine": "lokinfer", "version": _version(), "knobs": knobs,
                        "load_ms": (time.perf_counter() - t0) * 1e3}

@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -30,6 +31,8 @@ struct LoadOptions {
   int ctxSize = 0;            // KV capacity in tokens; 0 = the model folder's default (8192), capped by max_positions
   int pipelineDepth = 1;      // decode steps launched before the previous token is read: 0 (synchronous) or 1
   bool warmup = true;         // one short untimed generation at load (shaders, residency, clocks)
+  std::map<std::string, std::string> settings;  // runtime settings for both graphs (docs/runtime.md "Runtime options"),
+                                                // over the folder's tuned ones: A/Bs without a rebuild
 };
 
 // Stamps of one request (ns, nowNs()); 0 = not reached. TTFT = firstEmit - submit, TPOT = (lastEmit - firstEmit) /

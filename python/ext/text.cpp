@@ -4,6 +4,7 @@
 #include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
+#include <nanobind/stl/map.h>
 
 #include <stdexcept>
 
@@ -71,14 +72,17 @@ void bindText(nb::module_& parent) {
     return nb::bytes(reinterpret_cast<const char*>(b.data()), b.size());
   });
   nb::class_<text::TextModel>(m, "TextModel")
-      .def_static("load", [](const std::string& dir, int ctx_size, int pipeline_depth, bool warmup) {
+      .def_static("load", [](const std::string& dir, int ctx_size, int pipeline_depth, bool warmup,
+                             const std::map<std::string, std::string>& settings) {
         text::LoadOptions o;
+        o.settings = settings;
         o.ctxSize = ctx_size;
         o.pipelineDepth = pipeline_depth;
         o.warmup = warmup;
         nb::gil_scoped_release rel;
         return take(text::TextModel::load(dir, o));
-      }, nb::arg("dir"), nb::arg("ctx_size") = 0, nb::arg("pipeline_depth") = 1, nb::arg("warmup") = true)
+      }, nb::arg("dir"), nb::arg("ctx_size") = 0, nb::arg("pipeline_depth") = 1, nb::arg("warmup") = true,
+         nb::arg("settings") = std::map<std::string, std::string>{})
       .def_prop_ro("tokenizer", [](const text::TextModel& t) { return std::const_pointer_cast<text::Tokenizer>(t.tokenizer()); })
       .def_prop_ro("stop_ids", &text::TextModel::stopIds)
       .def_prop_ro("ctx_size", &text::TextModel::ctxSize)

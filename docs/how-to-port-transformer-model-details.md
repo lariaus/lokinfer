@@ -4596,6 +4596,18 @@ the harness's connection, and the next call fails with "connection closed". Reco
 does), and give every phone-touching step (device builds, app installs and launches) the phone lock: launching
 another app backgrounds LokiHost, which drops its socket too.
 
+**Mac background load (found 2026-11-29):** macOS's Photos analysis (`mediaanalysisd`, `photoanalysisd`) runs ML on the
+GPU for hours after photos sync; during the Llama 3 port it ran at the same time as an 8B timing run and TPOT read
+44-54 ms instead of 39.4. bench/e2e/run.py SIGSTOPs those daemons (the user's own processes) for a Mac session and
+always resumes them in a `finally`; every engine of a session then runs under the same condition. Check GPU
+utilization (`ioreg -c IOAccelerator`, "Device Utilization %") before a session: it should be 0 when idle.
+
+**Shared phone, several agents:** every step that touches the phone (device builds, app install / launch, harness
+runs, LokiHost deploys) holds the phone lock; an Xcode build that waits on the network or signing must not hold the
+Mac bench lock (one hung build blocked every Mac timing job for 34 min). A run should relaunch LokiHost itself at
+session start (the fast deploy), because another user may have backgrounded it or replaced its console session (the
+CoreDevice tunnel then drops: "nodename nor servname provided").
+
 ### Thermal protocol
 
 - **Mac**: an idle cool-down before each engine × scenario block (`LOKINFER_BENCH_COOL_S`: 8 s; 30 s after a multi-GB

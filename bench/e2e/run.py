@@ -77,7 +77,8 @@ class DeviceLokinfer:
             t0 = time.perf_counter()
             self.pid, ms = self.dev.load_pipeline(Path.home() / ".cache" / "lokinfer" / "models" / q["model"],
                                                   ctx_size=int(k.get("ctx_size", 0)),
-                                                  pipeline_depth=int(k.get("pipeline_depth", 1)))
+                                                  pipeline_depth=int(k.get("pipeline_depth", 1)),
+                                                  settings=k.get("settings"))
             return {"ok": True, "engine": "lokinfer", "version": _git_version(), "knobs": k, "load_ms": ms,
                     "total_ms": (time.perf_counter() - t0) * 1e3}
         if cmd == "ids":
@@ -159,7 +160,10 @@ def main():
     ap.add_argument("--repeats", type=int, default=3)
     ap.add_argument("--quick", action="store_true", help="1 round x 2 repeats (iteration runs; never --record)")
     ap.add_argument("--record", action="store_true")
+    ap.add_argument("--lk-settings", default="", help="runtime settings for lokinfer, k=v,k=v (A/B arms; never recorded)")
     a = ap.parse_args()
+    if a.lk_settings and a.record:
+        sys.exit("--lk-settings arms are experiments: not recorded")
     if a.quick:
         a.rounds, a.repeats = 1, 2
         if a.record:
@@ -172,9 +176,39 @@ def main():
     raw_path = RAW / f"{session}_{a.model}_{a.device}.jsonl"
     lock = open("/tmp/lokinfer-phone.lock" if a.device == "iphone-gpu" else "/tmp/lokinfer-macbench.lock", "a")
     fcntl.flock(lock, fcntl.LOCK_EX)
+    paused = pause_daemons() if a.device == "mac-gpu" else []
+    try:
+        _session(a, scen, session, raw_path, paused)
+    finally:
+        for pid in paused:  # always resumed, whatever happened
+            subprocess.run(["kill", "-CONT", str(pid)])
+
+
+PAUSABLE = ("mediaanalysisd", "photoanalysisd")  # the user's background Photos ML: GPU contention for Mac timing
+
+
+def pause_daemons() -> list[int]:
+    """SIGSTOP the user's background ML daemons for the session (resumed in a finally). Every engine of a session
+    runs under the same condition."""
+    out = []
+    for name in PAUSABLE:
+        r = subprocess.run(["pgrep", "-x", "-u", str(os.getuid()), name], capture_output=True, text=True)
+        for pid in r.stdout.split():
+            if subprocess.run(["kill", "-STOP", pid]).returncode == 0:
+                out.append(int(pid))
+    if out:
+        print(f"paused for the session: {', '.join(PAUSABLE)} (pids {out})", flush=True)
+    return out
+
+
+def _session(a, scen, session, raw_path, paused):
+    engines = a.engines.split(",")
     dev = None
     if a.device == "iphone-gpu":
         from lokinfer.remote import RemoteDevice
+        # other phone users (harness apps, deploys) may have backgrounded or replaced LokiHost: relaunch it first
+        subprocess.run([str(ROOT / "scripts" / "ios_deploy.sh")], cwd=ROOT, stdout=subprocess.DEVNULL,
+                       env={**os.environ, "LOKINFER_DEPLOY_FAST": "1", "LOKINFER_PHONE_LOCK_HELD": "1"})
         udid = subprocess.run([str(ROOT / "scripts" / "lk-config"), "iphone_udid"], capture_output=True,
                               text=True).stdout.strip()
         dev = RemoteDevice.connect(f"{udid}.coredevice.local", timeout=900.0)
@@ -182,6 +216,79 @@ def main():
     meta = {}
     ref_ids = {}  # scenario -> lokinfer's output ids (token sanity)
     t_start = time.time()
+    def run_engine_block(eng, rnd, attempt):
+        w = start_worker(eng, a.device, dev)
+        try:
+            info = w.call(cmd="load", model=a.model, knobs=knobs_for(eng, a.model, a.device))
+            meta[eng] = info
+            print(f"[round {rnd + 1}/{a.rounds}] {eng} {info.get('version')} loaded "
+                  f"({info.get('load_ms', 0):.0f} ms)", flush=True)
+            if rnd == 0:  # assertion 1: identical input ids
+                for s in scen:
+                    ids = w.call(cmd="ids", messages=s["messages"], kwargs=s["kwargs"])["ids"]
+                    if ids != s["prompt_ids"]:
+                        i = next((k for k, (x, y) in enumerate(zip(ids, s["prompt_ids"])) if x != y),
+                                 min(len(ids), len(s["prompt_ids"])))
+                        raise RuntimeError(f"{eng} {s['id']}: prompt ids differ from the scenario at {i} "
+                                           f"({len(ids)} vs {len(s['prompt_ids'])} tokens)")
+            warm_t0, n_warm = time.perf_counter(), 0
+            for s in scen:  # every shape once
+                w.call(cmd="run", messages=s["messages"], kwargs=s["kwargs"], osl=min(s["osl"], 8), cold=True)
+                n_warm += 1
+            short = min(scen, key=lambda s: s["isl"] + s["osl"])
+            while n_warm < 3 or time.perf_counter() - warm_t0 < 1.0:
+                w.call(cmd="run", messages=short["messages"], kwargs=short["kwargs"], osl=short["osl"],
+                       cold=True)
+                n_warm += 1
+            for s in scen:
+                warm = s["id"] == "multiturn-warm"
+                for rep in range(a.repeats):
+                    if warm:
+                        w.call(cmd="prime", messages=s["messages"][:-1], kwargs=s["kwargs"])
+                    r = w.call(cmd="run", messages=s["messages"], kwargs=s["kwargs"], osl=s["osl"], cold=not warm)
+                    problems = []
+                    if r["n_out"] != s["osl"]:
+                        problems.append(f"n_out {r['n_out']} != OSL {s['osl']}")
+                    if not warm and r.get("cached_tokens"):
+                        problems.append(f"cold run reused {r['cached_tokens']} cached tokens")
+                    if warm and r.get("cached_tokens") is not None and r["cached_tokens"] < s["expected_cached"] - 4:
+                        problems.append(f"warm run cached {r['cached_tokens']} < {s['expected_cached']}")
+                    if eng == "lokinfer":
+                        ref_ids.setdefault(s["id"], r["output_ids"])
+                    ref = ref_ids.get(s["id"])
+                    div = None
+                    if ref is not None and eng != "lokinfer":
+                        div = next((k for k, (x, y) in enumerate(zip(r["output_ids"], ref)) if x != y), None)
+                    gate = engines_registry().get(eng, {}).get("token_gate")  # engines that can stream garbage
+                    if gate and div is not None and div < gate:
+                        problems.append(f"tokens diverge from lokinfer at {div} (< token_gate {gate})")
+                    ttft =(r["t_first_emit"] - r["t_submit"]) / 1e6 if r["t_first_emit"] else None
+                    tpot = ((r["t_last_emit"] - r["t_first_emit"]) / 1e6 / (r["n_out"] - 1)
+                            if r["n_out"] > 1 and r["t_first_emit"] else None)
+                    rec = {"session": session, "model": a.model, "device": a.device, "engine": eng,
+                           "version": info.get("version"), "scenario": s["id"], "round": rnd, "rep": rep,
+                           "ttft_ms": ttft, "tpot_ms": tpot, "n_out": r["n_out"],
+                           "cached_tokens": r.get("cached_tokens"), "first_divergence": div,
+                           "problems": problems, "stamps": {k: r[k] for k in ("t_submit", "t_first_emit", "t_last_emit")}}
+                    raw.write(json.dumps(rec) + "\n")
+                    raw.flush()
+                    d = data.setdefault((eng, s["id"]), {"ttft": [[] for _ in range(a.rounds)],
+                                                         "tpot": [[] for _ in range(a.rounds)],
+                                                         "problems": [], "div": []})
+                    if problems:
+                        d["problems"] += problems
+                        print(f"  {eng} {s['id']}: REJECTED ({'; '.join(problems)})", flush=True)
+                        continue
+                    d["ttft"][rnd].append(ttft)
+                    d["tpot"][rnd].append(tpot)
+                    d["div"].append(div)
+                dd = data.get((eng, s["id"]))
+                if dd and dd["ttft"][rnd]:
+                    print(f"  {eng:10s} {s['id']:15s} TTFT {statistics.median(dd['ttft'][rnd]):8.1f} ms  "
+                          f"TPOT {statistics.median(dd['tpot'][rnd]):7.2f} ms", flush=True)
+        finally:
+            w.close()
+
     with open(raw_path, "a") as raw:
         for rnd in range(a.rounds):
             if a.device == "iphone-gpu":
@@ -190,77 +297,21 @@ def main():
                 dev.reconnect()
             order = engines[rnd % len(engines):] + engines[:rnd % len(engines)]
             for eng in order:
-                w = start_worker(eng, a.device, dev)
-                try:
-                    info = w.call(cmd="load", model=a.model, knobs=knobs_for(eng, a.model, a.device))
-                    meta[eng] = info
-                    print(f"[round {rnd + 1}/{a.rounds}] {eng} {info.get('version')} loaded "
-                          f"({info.get('load_ms', 0):.0f} ms)", flush=True)
-                    if rnd == 0:  # assertion 1: identical input ids
-                        for s in scen:
-                            ids = w.call(cmd="ids", messages=s["messages"], kwargs=s["kwargs"])["ids"]
-                            if ids != s["prompt_ids"]:
-                                i = next((k for k, (x, y) in enumerate(zip(ids, s["prompt_ids"])) if x != y),
-                                         min(len(ids), len(s["prompt_ids"])))
-                                raise RuntimeError(f"{eng} {s['id']}: prompt ids differ from the scenario at {i} "
-                                                   f"({len(ids)} vs {len(s['prompt_ids'])} tokens)")
-                    warm_t0, n_warm = time.perf_counter(), 0
-                    for s in scen:  # every shape once
-                        w.call(cmd="run", messages=s["messages"], kwargs=s["kwargs"], osl=min(s["osl"], 8), cold=True)
-                        n_warm += 1
-                    short = min(scen, key=lambda s: s["isl"] + s["osl"])
-                    while n_warm < 3 or time.perf_counter() - warm_t0 < 1.0:
-                        w.call(cmd="run", messages=short["messages"], kwargs=short["kwargs"], osl=short["osl"],
-                               cold=True)
-                        n_warm += 1
-                    for s in scen:
-                        warm = s["id"] == "multiturn-warm"
-                        for rep in range(a.repeats):
-                            if warm:
-                                w.call(cmd="prime", messages=s["messages"][:-1], kwargs=s["kwargs"])
-                            r = w.call(cmd="run", messages=s["messages"], kwargs=s["kwargs"], osl=s["osl"], cold=not warm)
-                            problems = []
-                            if r["n_out"] != s["osl"]:
-                                problems.append(f"n_out {r['n_out']} != OSL {s['osl']}")
-                            if not warm and r.get("cached_tokens"):
-                                problems.append(f"cold run reused {r['cached_tokens']} cached tokens")
-                            if warm and r.get("cached_tokens") is not None and r["cached_tokens"] < s["expected_cached"] - 4:
-                                problems.append(f"warm run cached {r['cached_tokens']} < {s['expected_cached']}")
-                            if eng == "lokinfer":
-                                ref_ids.setdefault(s["id"], r["output_ids"])
-                            ref = ref_ids.get(s["id"])
-                            div = None
-                            if ref is not None and eng != "lokinfer":
-                                div = next((k for k, (x, y) in enumerate(zip(r["output_ids"], ref)) if x != y), None)
-                            gate = engines_registry().get(eng, {}).get("token_gate")  # engines that can stream garbage
-                            if gate and div is not None and div < gate:
-                                problems.append(f"tokens diverge from lokinfer at {div} (< token_gate {gate})")
-                            ttft =(r["t_first_emit"] - r["t_submit"]) / 1e6 if r["t_first_emit"] else None
-                            tpot = ((r["t_last_emit"] - r["t_first_emit"]) / 1e6 / (r["n_out"] - 1)
-                                    if r["n_out"] > 1 and r["t_first_emit"] else None)
-                            rec = {"session": session, "model": a.model, "device": a.device, "engine": eng,
-                                   "version": info.get("version"), "scenario": s["id"], "round": rnd, "rep": rep,
-                                   "ttft_ms": ttft, "tpot_ms": tpot, "n_out": r["n_out"],
-                                   "cached_tokens": r.get("cached_tokens"), "first_divergence": div,
-                                   "problems": problems, "stamps": {k: r[k] for k in ("t_submit", "t_first_emit", "t_last_emit")}}
-                            raw.write(json.dumps(rec) + "\n")
-                            raw.flush()
-                            d = data.setdefault((eng, s["id"]), {"ttft": [[] for _ in range(a.rounds)],
-                                                                 "tpot": [[] for _ in range(a.rounds)],
-                                                                 "problems": [], "div": []})
-                            if problems:
-                                d["problems"] += problems
-                                print(f"  {eng} {s['id']}: REJECTED ({'; '.join(problems)})", flush=True)
-                                continue
-                            d["ttft"][rnd].append(ttft)
-                            d["tpot"][rnd].append(tpot)
-                            d["div"].append(div)
-                        dd = data.get((eng, s["id"]))
-                        if dd and dd["ttft"][rnd]:
-                            print(f"  {eng:10s} {s['id']:15s} TTFT {statistics.median(dd['ttft'][rnd]):8.1f} ms  "
-                                  f"TPOT {statistics.median(dd['tpot'][rnd]):7.2f} ms", flush=True)
-                finally:
-                    w.close()
+                for attempt in range(3):
+                    try:
+                        run_engine_block(eng, rnd, attempt)
+                        break
+                    except Exception as e:  # noqa: BLE001
+                        if a.device != "iphone-gpu" or attempt == 2 or "connection" not in str(e).lower():
+                            raise
+                        print(f"  {eng}: {e}; relaunching LokiHost and redoing this block", flush=True)
+                        for (e, _), d in data.items():  # drop this engine's partial round
+                            if e == eng:
+                                d["ttft"][rnd].clear()
+                                d["tpot"][rnd].clear()
+                        subprocess.run([str(ROOT / "scripts" / "ios_deploy.sh")], cwd=ROOT,
+                                       env={**os.environ, "LOKINFER_DEPLOY_FAST": "1", "LOKINFER_PHONE_LOCK_HELD": "1"})
+                        dev.reconnect()
     print(f"session {session}: {time.time() - t_start:.0f} s; raw {raw_path.relative_to(ROOT)}")
     rows = []
     for (eng, sid), d in data.items():

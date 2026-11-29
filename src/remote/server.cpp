@@ -355,6 +355,7 @@ class Session {
     lo.ctxSize = static_cast<int>((*req)["ctx_size"].asInt(0));
     lo.pipelineDepth = static_cast<int>((*req)["pipeline_depth"].asInt(1));
     lo.warmup = (*req)["warmup"].kind != json::Value::Kind::Bool || (*req)["warmup"].boolean;
+    for (const auto& [k, v] : (*req)["settings"].object) lo.settings[k] = v.isString() ? v.asString() : json::dump(v, -1);
     auto m = text::TextModel::load(dir, lo);
     if (!m) return m.status();
     const uint32_t id = nextId_++;

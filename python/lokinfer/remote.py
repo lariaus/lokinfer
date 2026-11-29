@@ -305,10 +305,11 @@ class RemoteDevice:
         return files
 
     def load_pipeline(self, folder, ctx_size: int = 0, pipeline_depth: int = 1, warmup: bool = True,
-                      progress=None) -> tuple[int, float]:
+                      progress=None, settings: dict | None = None) -> tuple[int, float]:
         """A text model folder as a pipeline on the device (feature "text_pipeline") -> (pipeline id, load ms)."""
         files = self.upload_folder(folder, progress)
-        req = {"files": files, "ctx_size": ctx_size, "pipeline_depth": pipeline_depth, "warmup": warmup}
+        req = {"files": files, "ctx_size": ctx_size, "pipeline_depth": pipeline_depth, "warmup": warmup,
+               "settings": {k: str(v) for k, v in (settings or {}).items()}}
         body = self._call(LOAD_PIPELINE, json.dumps(req).encode())
         pid, ms = struct.unpack("<Id", body[:12])
         return pid, ms
