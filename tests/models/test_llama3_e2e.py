@@ -80,9 +80,13 @@ class _Remote:
         self.cached_ids = None  # not exposed by the device protocol
         self._reset = False
 
+    SAMPLING = ("temperature", "top_k", "top_p", "min_p", "repetition_penalty", "presence_penalty",
+                "frequency_penalty", "seed", "logit_bias")
+
     def generate(self, messages=None, kwargs=None, on_delta=None, raw_text="", raw=False, prompt_ids=None, **kw):
+        sampling = {k: kw.pop(k) for k in self.SAMPLING if k in kw}
         r = self.dev.generate(self.pid, messages=messages, raw_text=raw_text if raw else None, prompt_ids=prompt_ids,
-                              kwargs=kwargs, reset=self._reset, **kw)
+                              kwargs=kwargs, reset=self._reset, sampling=sampling, **kw)
         self._reset = False
         if self.config is not None:
             _count_remote_run(self.config)
@@ -260,3 +264,46 @@ def test_1b_chat_mode_generate(request):
              if x["name"] == "quotes_specials" and x["add_generation_prompt"])
     r = p.generate(messages=q["messages"], kwargs={"date_string": q["date"]}, max_output_tokens=1)
     assert r["prompt_ids"] == q["ids_sanitized"]
+
+
+def test_1b_sampled_seeded(request):
+    """Sampled decoding (temperature 0.7, top-p 0.9, on the logits path): the same seed gives the same tokens (the
+    counter RNG is keyed by position and token id), another seed other tokens; every token is a real vocabulary id."""
+    c = _case("1b", "short")
+    p = _pipe(request, "1b")
+    runs = []
+    for seed in (7, 7, 8):
+        p.reset()
+        runs.append(p.generate(prompt_ids=c["prompt_ids"], max_output_tokens=48, ignore_eos=True, temperature=0.7,
+                               top_p=0.9, seed=seed))
+    assert runs[0]["output_ids"] == runs[1]["output_ids"] and runs[0]["output_ids"] != runs[2]["output_ids"]
+    assert runs[0]["stats"]["sampled_steps"] == 47 and all(0 <= t < 128256 for t in runs[0]["output_ids"])
+
+
+def test_1b_logits_path_greedy_equals_gpu_greedy(request):
+    """O2: greedy through the logits path (forced by a no-op logit bias: the prefill graph at T = 1 + CPU argmax) gives
+    the GPU certified-argmax decode's tokens (near-tie class: different head kernels; exact here)."""
+    c = _case("1b", "short")
+    p = _pipe(request, "1b")
+    p.reset()
+    gpu = p.generate(prompt_ids=c["prompt_ids"], max_output_tokens=32, ignore_eos=True)
+    p.reset()
+    cpu = p.generate(prompt_ids=c["prompt_ids"], max_output_tokens=32, ignore_eos=True, logit_bias=[(0, 0.0)])
+    assert cpu["stats"]["sampled_steps"] == 31 and gpu["stats"]["sampled_steps"] == 0
+    assert cpu["output_ids"] == gpu["output_ids"]
+
+
+def test_1b_stop_string(request):
+    """A stop string ends the request (finish stop), the text before it is emitted, the match is not; the streamed
+    deltas still concatenate to the final text."""
+    c = _case("1b", "short")
+    p = _pipe(request, "1b")
+    p.reset()
+    full = p.generate(prompt_ids=c["prompt_ids"], max_output_tokens=64)["text"]
+    word = " stays upright"
+    assert word in full
+    p.reset()
+    deltas = []
+    r = p.generate(prompt_ids=c["prompt_ids"], max_output_tokens=64, stop=[word, "never-appears"], on_delta=deltas.append)
+    assert r["finish"] == "stop" and r["stop_string"] == 0
+    assert r["text"] == full[:full.index(word)] and "".join(deltas) == r["text"]

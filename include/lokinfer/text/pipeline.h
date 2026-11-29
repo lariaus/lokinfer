@@ -13,6 +13,7 @@
 
 #include "lokinfer/ir/status.h"
 #include "lokinfer/text/json.h"
+#include "lokinfer/text/sampler.h"
 #include "lokinfer/text/tokenizer.h"
 
 namespace lk::text {
@@ -40,7 +41,7 @@ struct Stamps {
 
 struct GenerateStats {
   int promptTokens = 0, cachedTokens = 0, prefilledTokens = 0, outputTokens = 0;
-  int prefillChunks = 0, pipelinedSteps = 0, syncSteps = 0;
+  int prefillChunks = 0, pipelinedSteps = 0, syncSteps = 0, sampledSteps = 0;
   Stamps t;
   double ttftMs() const;   // -1 when no text was emitted
   double tpotMs() const;   // -1 when outputTokens <= 1 or no emission
@@ -62,6 +63,8 @@ struct GenerateRequest {
   int maxOutputTokens = -1;        // -1: unlimited (the context still bounds it)
   bool ignoreEos = false;          // don't stop on stop ids (they are generated and kept; "don't stop" semantics)
   bool keepCache = true;           // reuse the session's KV by longest common token prefix
+  SamplingParams sampling;         // default: greedy (the decode graph's GPU argmax, pipelined)
+  std::vector<std::string> stopStrings;  // matched on the streamed text; the match is not emitted (finish "stop")
   std::function<void(std::string_view delta)> onDelta;  // non-empty UTF-8 text deltas, on the calling thread
   const std::atomic<bool>* cancel = nullptr;           // checked once per token and between prefill chunks
 };
@@ -72,6 +75,7 @@ struct GenerateResult {
   std::vector<int32_t> promptIds, outputIds;
   Finish finish = Finish::None;
   int32_t stopId = -1;
+  int stopString = -1;             // index of the stop string that ended the request
   GenerateStats stats;
 };
 

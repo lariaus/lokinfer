@@ -387,6 +387,21 @@ class Session {
       r.messages = q["messages"];
     }
     if (q["kwargs"].isObject()) r.templateKwargs = q["kwargs"];
+    if (q["add_generation_prompt"].kind == json::Value::Kind::Bool) r.addGenerationPrompt = q["add_generation_prompt"].boolean;
+    const json::Value& sm = q["sampling"];
+    if (sm.isObject()) {
+      r.sampling.temperature = sm["temperature"].asDouble(0.0);
+      r.sampling.topK = static_cast<int>(sm["top_k"].asInt(0));
+      r.sampling.topP = sm["top_p"].asDouble(1.0);
+      r.sampling.minP = sm["min_p"].asDouble(0.0);
+      r.sampling.repetitionPenalty = sm["repetition_penalty"].asDouble(1.0);
+      r.sampling.presencePenalty = sm["presence_penalty"].asDouble(0.0);
+      r.sampling.frequencyPenalty = sm["frequency_penalty"].asDouble(0.0);
+      r.sampling.seed = static_cast<uint64_t>(sm["seed"].asInt(0));
+      for (const auto& b : sm["logit_bias"].array)
+        r.sampling.logitBias.emplace_back(static_cast<int32_t>(b[0].asInt()), static_cast<float>(b[1].asDouble()));
+    }
+    for (const auto& st : q["stop"].array) r.stopStrings.push_back(st.asString());
     r.maxOutputTokens = static_cast<int>(q["max_output_tokens"].asInt(-1));
     r.ignoreEos = q["ignore_eos"].kind == json::Value::Kind::Bool && q["ignore_eos"].boolean;
     r.keepCache = q["keep_cache"].kind != json::Value::Kind::Bool || q["keep_cache"].boolean;
@@ -408,6 +423,7 @@ class Session {
     o.object["output_ids"] = ids(res->outputIds);
     o.object["finish"] = str(text::finishName(res->finish));
     o.object["stop_id"] = num(res->stopId);
+    o.object["stop_string"] = num(res->stopString);
     json::Value s; s.kind = json::Value::Kind::Object;
     s.object["prompt_tokens"] = num(st.promptTokens);
     s.object["cached_tokens"] = num(st.cachedTokens);
@@ -416,6 +432,7 @@ class Session {
     s.object["prefill_chunks"] = num(st.prefillChunks);
     s.object["pipelined_steps"] = num(st.pipelinedSteps);
     s.object["sync_steps"] = num(st.syncSteps);
+    s.object["sampled_steps"] = num(st.sampledSteps);
     s.object["ttft_ms"] = num(st.ttftMs());
     s.object["tpot_ms"] = num(st.tpotMs());
     s.object["prefill_tok_s"] = num(st.prefillTokPerS());

@@ -12,6 +12,9 @@
 
 #include "lokinfer/text/json.h"
 #include "lokinfer/text/pipeline.h"
+#include "lokinfer/text/sampler.h"
+#include "lokinfer/text/stop.h"
+#include <nanobind/stl/pair.h>
 #include "lokinfer/text/tokenizer.h"
 
 namespace nb = nanobind;
@@ -95,8 +98,23 @@ void bindText(nb::module_& parent) {
       .def_prop_ro("cached_ids", &text::Session::cachedIds)
       .def("generate", [](text::Session& s, const std::string& messages, const std::string& raw_text, bool raw,
                           const std::string& kwargs, int max_output_tokens, bool ignore_eos, bool keep_cache,
-                          nb::object on_delta, const std::vector<int32_t>& prompt_ids) {
+                          nb::object on_delta, const std::vector<int32_t>& prompt_ids, bool add_generation_prompt,
+                          double temperature, int top_k, double top_p, double min_p, double repetition_penalty,
+                          double presence_penalty, double frequency_penalty, uint64_t seed,
+                          const std::vector<std::string>& stop,
+                          const std::vector<std::pair<int32_t, float>>& logit_bias) {
         text::GenerateRequest r;
+        r.sampling.temperature = temperature;
+        r.sampling.topK = top_k;
+        r.sampling.topP = top_p;
+        r.sampling.minP = min_p;
+        r.sampling.repetitionPenalty = repetition_penalty;
+        r.sampling.presencePenalty = presence_penalty;
+        r.sampling.frequencyPenalty = frequency_penalty;
+        r.sampling.seed = seed;
+        r.stopStrings = stop;
+        r.sampling.logitBias = logit_bias;
+        r.addGenerationPrompt = add_generation_prompt;
         r.promptIds = prompt_ids;
         r.raw = raw;
         if (raw) r.text = raw_text;
@@ -117,6 +135,7 @@ void bindText(nb::module_& parent) {
         stats["prefill_chunks"] = st.prefillChunks;
         stats["pipelined_steps"] = st.pipelinedSteps;
         stats["sync_steps"] = st.syncSteps;
+        stats["sampled_steps"] = st.sampledSteps;
         stats["ttft_ms"] = st.ttftMs();
         stats["tpot_ms"] = st.tpotMs();
         stats["prefill_tok_s"] = st.prefillTokPerS();
@@ -132,12 +151,41 @@ void bindText(nb::module_& parent) {
         d["output_ids"] = res.outputIds;
         d["finish"] = std::string(text::finishName(res.finish));
         d["stop_id"] = res.stopId;
+        d["stop_string"] = res.stopString;
         d["stats"] = stats;
         return d;
       }, nb::arg("messages") = "[]", nb::arg("raw_text") = "", nb::arg("raw") = false, nb::arg("kwargs") = "{}",
          nb::arg("max_output_tokens") = -1, nb::arg("ignore_eos") = false, nb::arg("keep_cache") = true,
-         nb::arg("on_delta") = nb::none(), nb::arg("prompt_ids") = std::vector<int32_t>{});
+         nb::arg("on_delta") = nb::none(), nb::arg("prompt_ids") = std::vector<int32_t>{},
+         nb::arg("add_generation_prompt") = true, nb::arg("temperature") = 0.0, nb::arg("top_k") = 0,
+         nb::arg("top_p") = 1.0, nb::arg("min_p") = 0.0, nb::arg("repetition_penalty") = 1.0,
+         nb::arg("presence_penalty") = 0.0, nb::arg("frequency_penalty") = 0.0, nb::arg("seed") = 0,
+         nb::arg("stop") = std::vector<std::string>{},
+         nb::arg("logit_bias") = std::vector<std::pair<int32_t, float>>{});
 
+  m.def("sample_token", [](const std::vector<float>& logits, double temperature, int top_k, double top_p, double min_p,
+                           double repetition_penalty, uint64_t seed, int64_t position, const std::vector<int32_t>& history) {
+    text::SamplingParams p;
+    p.temperature = temperature; p.topK = top_k; p.topP = top_p; p.minP = min_p;
+    p.repetitionPenalty = repetition_penalty; p.seed = seed;
+    return text::sampleToken(logits.data(), static_cast<int64_t>(logits.size()), p, position, history);
+  }, nb::arg("logits"), nb::arg("temperature") = 0.0f, nb::arg("top_k") = 0, nb::arg("top_p") = 1.0f,
+     nb::arg("min_p") = 0.0f, nb::arg("repetition_penalty") = 1.0f, nb::arg("seed") = 0, nb::arg("position") = 0,
+     nb::arg("history") = std::vector<int32_t>{});
+  m.def("sampling_distribution", [](const std::vector<float>& logits, double temperature, int top_k, double top_p,
+                                    double min_p, double repetition_penalty, const std::vector<int32_t>& history) {
+    text::SamplingParams p;
+    p.temperature = temperature; p.topK = top_k; p.topP = top_p; p.minP = min_p; p.repetitionPenalty = repetition_penalty;
+    return text::samplingDistribution(logits.data(), static_cast<int64_t>(logits.size()), p, history);
+  }, nb::arg("logits"), nb::arg("temperature") = 1.0f, nb::arg("top_k") = 0, nb::arg("top_p") = 1.0f,
+     nb::arg("min_p") = 0.0f, nb::arg("repetition_penalty") = 1.0f, nb::arg("history") = std::vector<int32_t>{});
+  m.def("stop_match", [](const std::vector<std::string>& patterns, const std::vector<std::string>& chunks, bool include) {
+    text::StopMatcher sm(patterns, include);
+    std::vector<std::string> out;
+    for (const auto& c : chunks) out.push_back(sm.feed(c));
+    out.push_back(sm.finish());
+    return std::make_pair(out, sm.matched());
+  }, nb::arg("patterns"), nb::arg("chunks"), nb::arg("include_match") = false);
   m.def("utf8_lossy", [](nb::bytes b) { return text::utf8Lossy(std::string_view(b.c_str(), b.size())); });
   bindTextTemplate(m);  // python/ext/text_template.cpp
 }

@@ -137,6 +137,8 @@ add_library(lokinfer_text STATIC
   src/text/jinja_parse.cpp
   src/text/jinja_eval.cpp
   src/text/pipeline.cpp
+  src/text/sampler.cpp
+  src/text/stop.cpp
 )
 target_include_directories(lokinfer_text PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(lokinfer_text PUBLIC lokinfer_runtime "-framework Accelerate" "-framework CoreFoundation")

@@ -24,6 +24,7 @@
 #include "lokinfer/ir/binary.h"
 #include "lokinfer/runtime/runtime.h"
 #include "lokinfer/text/jinja.h"
+#include "lokinfer/text/stop.h"
 
 namespace lk::text {
 
@@ -356,14 +357,26 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
     ++st.prefillChunks;
   }
   st.t.prefillDone = nowNs();
-  float mxv;
-  vDSP_Length mi = 0;
-  vDSP_maxvi(static_cast<const float*>(s.logits->data), 1, &mxv, &mi, static_cast<vDSP_Length>(m.vocab));
-  int32_t tok0 = static_cast<int32_t>(mi);
+  SamplingParams sp = req.sampling;
+  sp.noPenalty.insert(sp.noPenalty.end(), m.stop.begin(), m.stop.end());  // a penalized stop id can make a model unable to stop
+  const bool sampled = sp.needsLogits();
+  std::vector<int32_t> history;  // what the penalties look at (prompt + output), only kept when they are on
+  if (sampled) history = prompt;
+  int32_t tok0;
+  if (sampled) {
+    tok0 = sampleToken(static_cast<const float*>(s.logits->data), m.vocab, sp, P, history);
+    if (tok0 < 0) return Status::error("sampling: every token is banned");
+  } else {
+    float mxv;
+    vDSP_Length mi = 0;
+    vDSP_maxvi(static_cast<const float*>(s.logits->data), 1, &mxv, &mi, static_cast<vDSP_Length>(m.vocab));
+    tok0 = static_cast<int32_t>(mi);
+  }
   st.t.firstToken = nowNs();
 
   // 4. decode: commit(token) = append, stop check, detokenize, emit
   StreamDecoder stream(m.tok, true);
+  StopMatcher stops(req.stopStrings);
   const int maxOut = req.maxOutputTokens < 0 ? INT32_MAX : req.maxOutputTokens;
   auto emit = [&](std::string_view d) {
     if (d.empty()) return;
@@ -383,7 +396,13 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
       res.stopId = tok;
       return true;
     }
-    emit(stream.push(tok));
+    emit(stops.feed(stream.push(tok)));
+    if (stops.done()) {
+      res.finish = Finish::Stop;
+      res.stopString = stops.matched();
+      return true;
+    }
+    if (sampled) history.push_back(tok);
     if (st.outputTokens >= maxOut) {
       res.finish = Finish::Length;
       return true;
@@ -399,7 +418,21 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
     return false;
   };
 
-  if (!commit(tok0)) {
+  if (sampled) {
+    // synchronous logits path: each step runs the prefill graph on one token and samples on the CPU (the GPU sampler
+    // tail is an L7 item); kvIds follows each fed token
+    int32_t tok = tok0;
+    for (bool finished = commit(tok); !finished; finished = commit(tok)) {
+      int64_t id64 = tok, pos = P + st.outputTokens - 1;
+      const std::array<rt::TensorView, 3> in{view(&id64, DType::I64, {1}), view(&pos, DType::I64, {1}), kvv};
+      out.clear();
+      LK_RETURN_IF_ERROR(m.prefill->run(in, out, std::span<const rt::TensorView>(&lv, 1)));
+      s.kvIds.push_back(tok);
+      ++st.sampledSteps;
+      tok = sampleToken(static_cast<const float*>(s.logits->data), m.vocab, sp, pos + 1, history);
+      if (tok < 0) return Status::error("sampling: every token is banned");
+    }
+  } else if (!commit(tok0)) {
     auto* toks = static_cast<int64_t*>(s.ring->data);
     auto* poss = toks + Impl::kRing;
     toks[0] = tok0;
@@ -443,7 +476,8 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
     }
   }
   // end of stream: chat policy drops an incomplete trailing character; parity tests use decode() on the ids
-  emit(stream.flush(false));
+  emit(stops.feed(stream.flush(false)));
+  if (res.finish != Finish::Stop) emit(stops.finish());
   if (!st.t.lastEmit) st.t.lastEmit = st.t.firstEmit;
   st.t.done = nowNs();
   return res;

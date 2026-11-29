@@ -1,0 +1,4 @@
+{
+ "_comment": "E2E benchmark engines (bench/e2e/README.md): how run.py starts each engine's worker on the Mac. {python} = the orchestrator's interpreter.",
+ "lokinfer": {"cmd": ["{python}", "-m", "bench.e2e.workers.lokinfer_worker"], "devices": ["mac-gpu", "iphone-gpu"]}
+}

@@ -1,0 +1,4 @@
+{
+ "_comment": "lokinfer's E2E knobs per device (best lossless settings; runtime options come from the model folder's tuned runtime_options).",
+ "*": {"pipeline_depth": 1, "ctx_size": 8448, "_why_ctx_size": "the largest scenario (prompt-xl: 8192 + 128) plus margin"}
+}
