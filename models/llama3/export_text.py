@@ -105,6 +105,9 @@ def export(size: str, out: Path | None = None) -> Path:
     gen = M.build_generate(sd, size, "gpu", variant="opt")
     graphs["prefill.gpu"] = _write_graph(gen, "prefill.gpu", out)
     del gen
+    kvg = M.build_generate(sd, size, "gpu", variant="opt", options={"model.no_head": "1"})
+    graphs["prefill_kv.gpu"] = _write_graph(kvg, "prefill_kv.gpu", out)  # non-final prefill chunks: no LM head
+    del kvg
     dec = M.build_generate(sd, size, "gpu", variant="opt", token_io=True)
     graphs["decode.gpu"] = _write_graph(dec, "decode.gpu", out)
     del dec

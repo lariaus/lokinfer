@@ -113,6 +113,7 @@ struct TextModel::Impl {
   std::shared_ptr<const ChatTemplate> tmpl;
 #endif
   std::shared_ptr<rt::Executable> prefill, decode;
+  std::shared_ptr<rt::Executable> prefillKv;  // optional: non-final prefill chunks without the LM head
   std::vector<int32_t> stop;
   std::vector<uint8_t> isStop;  // by id
   int layers = 0, kvWidth = 0, chunk = 2048, ctx = 8192, maxPos = 131072, depth = 1;
@@ -174,6 +175,11 @@ Expected<std::shared_ptr<TextModel>> TextModel::load(const std::string& dir, con
   auto pf = loadGraph(dir, m.man["graphs"]["prefill.gpu"], opts.settings);
   if (!pf) return Status::error("prefill graph: " + pf.status().message());
   m.prefill = *pf;
+  if (!m.man["graphs"]["prefill_kv.gpu"].isNull()) {
+    auto pk = loadGraph(dir, m.man["graphs"]["prefill_kv.gpu"], opts.settings);
+    if (!pk) return Status::error("prefill_kv graph: " + pk.status().message());
+    m.prefillKv = *pk;
+  }
   auto dc = loadGraph(dir, m.man["graphs"]["decode.gpu"], opts.settings);
   if (!dc) return Status::error("decode graph: " + dc.status().message());
   m.decode = *dc;
@@ -359,7 +365,10 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
     const std::array<rt::TensorView, 3> in{view(ids64.data() + b, DType::I64, {e - b}),
                                            view(&pos, DType::I64, {1}), kvv};
     out.clear();
-    LK_RETURN_IF_ERROR(m.prefill->run(in, out, std::span<const rt::TensorView>(&lv, 1)));
+    if (e < P && m.prefillKv)  // a non-final chunk: KV writes only (no LM head, no logits copy)
+      LK_RETURN_IF_ERROR(m.prefillKv->run(in, out));
+    else
+      LK_RETURN_IF_ERROR(m.prefill->run(in, out, std::span<const rt::TensorView>(&lv, 1)));
     s.kvIds.insert(s.kvIds.end(), prompt.begin() + b, prompt.begin() + e);
     ++st.prefillChunks;
   }

@@ -718,6 +718,10 @@ def build_generate(sd: dict, size: str, device: str = "gpu", variant: str = "bas
             h = O.embedding_dev(ids, c("embed")) if token_io else O.embedding(ids, c("embed"))
             for i in range(cfg.layers):
                 h = layer_opt(i, h, pos, cache_view(kv, i, 0), cache_view(kv, i, 1), inv, i == cfg.layers - 1)
+            if model_opts.get("model.no_head") == "1":
+                # a non-final prefill chunk (the E2E pipeline's prefill_kv graph): only the KV writes matter; skip the
+                # final norm + LM head (the last row's hidden state is the output, never read)
+                return h
             normed = O.rmsnorm(h, c("norm.g"), cfg.eps)
             if token_io:
                 return lk.ops.f16_gpu.lm_head_argmax_cert_opt_f16_gpu(

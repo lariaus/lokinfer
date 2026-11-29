@@ -8,3 +8,11 @@ Known levers to try (from the 2026-11-29 research pass; details doc "Generation 
 sections): pipelined loop (expected < 1 % here), fused RoPE + KV-write decode attention in the f16 graph, no LM head on
 non-final prefill chunks, no KV zero-fill, small-T key-split attention for warm turns, commit granularity under
 pipelining, block-not-spin waits.
+
+## 2026-11-29 · no LM head on non-final prefill chunks · kept (bit-identical by construction)
+- Idea (KV/prefill research pass): every 2048-token chunk computed and copied back last-row logits that were thrown
+  away; prompt-xl (4 chunks) paid 3 extra head passes (8B: ~1 GB read each). New graph variant model.no_head (output =
+  the last hidden row, no final norm / head), exported as prefill_kv.gpu, used by the pipeline for non-final chunks.
+- Result: 1B E2E tests incl. the 8169-token golden identical (16 passed); timing in the next recorded session.
+- Note: Core AI cannot run the 8B f16 on the 32 GB Mac (specialized package ~31-43 GB): the card's baselines are
+  llama.cpp and MLX.
