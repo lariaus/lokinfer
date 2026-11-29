@@ -697,6 +697,17 @@ Checked against the code on 2026-11-29:
   to 12.3 tok/s as the *allocated* context grows from 128 to 8192 (M1 Max). Keep "cost follows the live length" in
   every new path (extend kernel, replay mode).
 
+**Prefill GEMMs at 17-1535 rows on an M2 Max (research pass, 2026-11-29; report gemm_mid_m.md, to measure):**
+lokinfer runs steel 32x32x32 tiles for every shape there, with weight (N) tiles fastest and no swizzle; llama.cpp's M1/M2
+`kernel_mul_mm` uses 64x32x32 tiles with half fragments and walks *token* (M) tiles fastest; MLX uses 64x64x16 tiles.
+For weights larger than the ~48 MB system cache (the 8B's gate|up 235 MB, down 117 MB), N-fastest order re-reads the
+weights from DRAM once per M-tile row resident on the GPU (~4x at 128 rows, ~16x at 512), and prefill on the Max is
+power-limited (29 W, 1119 MHz measured), so DRAM energy costs clock. Levers to try, in order: M-fastest order behind a
+setting; per-op tiles; a one-loop SwiGLU on interleaved gate / up rows. Clean numbers before any of it: prefill 128
+202.6 ms (llama.cpp 221.9, Core AI 234, MLX 242.0), 512 777.9 ms (MLX 857.3, llama.cpp 929.0). **Lesson: a single
+row recorded while another job loads the Mac (here the phone benches' Mac side) can invert a ranking by 50 %:
+compute-bound cases are the most sensitive, decode the least.**
+
 ### Chunked prefill: for memory, not speed
 
 - **Why chunk.** One pass over N prompt tokens allocates activations proportional to N: QKV, gate/up (N × ffn), the

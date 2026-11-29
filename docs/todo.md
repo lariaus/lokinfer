@@ -100,7 +100,8 @@ is complete, then resumes on main.
   AI f16), E2E dashboard page perf/e2e.html
   - Search online first: vLLM benchmarks/serve.py timing, AIPerf metric definitions, MLPerf Client ISL/OSL, mlx_lm
     benchmark.py, llama.cpp examples/simple + chat API, coreai-models InferenceEngine
-- [ ] L7 Easy wins: component benches (tokenizer, sampler, detok) vs the libraries; pipelining, in-graph first-token
+- [~] L7 (2026-11-29: candidate list + sources in the plan doc; fused hd64 / hd128 decode attention built, A/B
+  running; harness levers (settings A/B arms) in place) Easy wins: component benches (tokenizer, sampler, detok) vs the libraries; pipelining, in-graph first-token
   argmax, prefill chunk, KV prealloc, keep-alive across pauses
   - Search online first: mlx-lm async_eval loop, SGLang overlap scheduler, llama.cpp graph reuse, Metal
     MTLSharedEvent latency, tiktoken / bpe crate benchmarks
