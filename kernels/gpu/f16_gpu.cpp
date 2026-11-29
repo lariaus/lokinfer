@@ -3533,7 +3533,8 @@ Status prepareAttnQkv(PrepareCtx& pc, const Op& op, void** state) {
 struct AttnRkvState {
   void* rkv = nullptr;                       // RkvPsos (prepareRkv)
   void* gqa = nullptr;                       // GqaState (prepareOptGqa)
-  MTL::ComputePipelineState* fused[4] = {};  // [G 1 .. 4]
+  MTL::ComputePipelineState* fused[4] = {};    // [G 1 .. 4], head dim 128
+  MTL::ComputePipelineState* fused64[4] = {};  // head dim 64 (2026-11-29, the Llama 3.2 1B decode)
   bool fuse = true;
 };
 Status prepareAttnRkv(PrepareCtx& pc, const Op& op, void** state) {
@@ -3542,8 +3543,9 @@ Status prepareAttnRkv(PrepareCtx& pc, const Op& op, void** state) {
   if (st.isOk()) st = prepareOptGqa(pc, op, &s->gqa);
   s->fuse = kernelSetting(pc, "f16.attn_fuse_qkr", "1") != "0";
   for (int gi = 0; gi < 4 && st.isOk(); ++gi)
-    if (!(s->fused[gi] = pc.gpu->pipeline("lk_f16o_attn_decode_rkv_hd128_g" + std::to_string(gi + 1))))
-      st = Status::error("missing lk_f16o_attn_decode_rkv_hd128_g" + std::to_string(gi + 1));
+    if (!(s->fused[gi] = pc.gpu->pipeline("lk_f16o_attn_decode_rkv_hd128_g" + std::to_string(gi + 1))) ||
+        !(s->fused64[gi] = pc.gpu->pipeline("lk_f16o_attn_decode_rkv_hd64_g" + std::to_string(gi + 1))))
+      st = Status::error("missing lk_f16o_attn_decode_rkv_hd{64,128}_g" + std::to_string(gi + 1));
   if (!st.isOk()) {
     if (s->rkv) destroyRkv(s->rkv);
     if (s->gqa) destroyOptGqa(s->gqa);
@@ -3564,7 +3566,7 @@ void runAttnRkv(ExecCtx& ctx, const KernelArgs& a) {
   const int64_t t = a.ints[0], c = a.ints[1], h2 = a.ints[2], cap = a.ints[4], w = a.ints[5], cq = a.ints[9];
   const int64_t kvHeads = a.ints[13], qHeads = a.ints[14], hd = 2 * h2;
   if (t == 0) return;
-  if (t > 1 || !s.fuse || hd != 128) {
+  if (t > 1 || !s.fuse || (hd != 128 && hd != 64)) {
     // rope_kv into the q scratch, then the attention op's own path
     void* p1[6] = {a.ptrs[0], a.ptrs[1], a.ptrs[2], a.ptrs[3], a.ptrs[4], a.ptrs[6]};
     BufRef b1[6] = {a.bufs[0], a.bufs[1], a.bufs[2], a.bufs[3], a.bufs[4], a.bufs[6]};
@@ -3605,7 +3607,7 @@ void runAttnRkv(ExecCtx& ctx, const KernelArgs& a) {
     float scale, eps, twoPiHi, twoPiLo;
     float invFreq[64];
     uint32_t direct;
-  } p{u32(qHeads), u32(kvHeads), u32(cap), splits, chunk, 1.0f / std::sqrt(128.0f), 0.f, 0.f, 0.f, {}, direct ? 1u : 0u};
+  } p{u32(qHeads), u32(kvHeads), u32(cap), splits, chunk, 1.0f / std::sqrt(float(hd)), 0.f, 0.f, 0.f, {}, direct ? 1u : 0u};
   const double twoPi = 2.0 * M_PI;
   p.twoPiHi = static_cast<float>(twoPi);
   p.twoPiLo = static_cast<float>(twoPi - double(p.twoPiHi));
@@ -3622,7 +3624,7 @@ void runAttnRkv(ExecCtx& ctx, const KernelArgs& a) {
   g.bindParams(7, &p, sizeof p);
   bindArg(g, 8, a, 1);  // inv_freq
   bindArg(g, 9, a, 5);  // dout
-  g.dispatchThreadgroups(s.fused[G - 1], u32(qHeads) / G, splits, 1, 32 * gs->decodeNsg, 1, 1);
+  g.dispatchThreadgroups(hd == 64 ? s.fused64[G - 1] : s.fused[G - 1], u32(qHeads) / G, splits, 1, 32 * gs->decodeNsg, 1, 1);
   if (direct) return;
   struct {
     uint32_t qHeads, kvHeads, cap, splits, chunk;
@@ -3632,7 +3634,7 @@ void runAttnRkv(ExecCtx& ctx, const KernelArgs& a) {
   bindArg(g, 0, a, 7);
   bindArg(g, 1, a, 5);
   g.bindParams(2, &pc, sizeof pc);
-  g.dispatchThreadgroups(gs->combine[1], u32(qHeads), 1, 1, 32, 1, 1);
+  g.dispatchThreadgroups(gs->combine[hd == 64 ? 0 : 1], u32(qHeads), 1, 1, 32, 1, 1);
 }
 
 void destroyAttnQkv(void* p) {

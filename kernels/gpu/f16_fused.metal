@@ -2855,7 +2855,7 @@ struct LkF16oDecodeQkrParams {
 
 // NORM = false (Llama 3, attention_rope_kv_opt; the 4-bit port C12): no QK-norm, the RoPE angles from the f32 inv_freq
 // table in buffer 8 (lk_f16o_rope_kv's arithmetic: bit-identical to rope_kv_opt + attention_gqa_opt).
-template <uint G, bool NORM = true>
+template <uint G, bool NORM = true, uint HD = 128>
 [[kernel]] void lk_f16o_attn_decode_qkr(const device half* qkv [[buffer(0)]], const device half* qg [[buffer(1)]],
                                         const device half* kg [[buffer(2)]], const device long* pos [[buffer(3)]],
                                         device half* kc [[buffer(4)]], device half* vc [[buffer(5)]],
@@ -2864,7 +2864,8 @@ template <uint G, bool NORM = true>
                                         uint2 tg [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]],
                                         uint sg [[simdgroup_index_in_threadgroup]],
                                         uint nsg [[simdgroups_per_threadgroup]]) {
-  constexpr uint HD = 128, PER = HD / 32, UN = 4, PS = HD + 4;
+  static_assert(HD == 128 || (HD == 64 && !NORM), "the QK-norm variant is head dim 128 only");
+  constexpr uint PER = HD / 32, UN = 4, PS = HD + 4, H2 = HD / 2;
   threadgroup float tm[8][G];
   threadgroup float tl[8][G];
   threadgroup float tacc[8][G][HD];
@@ -2879,7 +2880,7 @@ template <uint G, bool NORM = true>
   const uint row_w = (p.q_heads + 2 * p.kv_heads) * HD;
   // ---- prologue: RoPE table, q heads, and (in the split holding pos) the new k / v row
   const uint tid = sg * 32 + lane;
-  if (tid < 64) {
+  if (tid < H2) {
     const float angle = float(pos0) * (NORM ? p.inv_freq[tid] : invf[tid]);
     const float k = rint(angle * 0.15915494309189535f);
     float rr = fma(-k, p.two_pi_hi, angle);
@@ -2889,7 +2890,23 @@ template <uint G, bool NORM = true>
   }
   threadgroup_barrier(mem_flags::mem_threadgroup);
   const bool owns_pos = uint(pos0) >= j_beg && uint(pos0) < j_end;
-  if (sg < G || (sg == G && owns_pos)) {
+  if (HD == 64 && (sg < G || (sg == G && owns_pos))) {
+    // head dim 64 (Llama 3.2 1B): lane l holds dims l and l + 32, lk_f16o_rope_kv<64>'s exact arithmetic
+    const uint j = lane;
+    const bool is_q = sg < G;
+    const device half* src = qkv + (is_q ? (hq0 + sg) * HD : (p.q_heads + kvh) * HD);
+    const float x0 = float(src[j]), x1 = float(src[j + H2]), c = cs[j], s1 = sn[j];
+    const half o0 = half(x0 * c - x1 * s1), o1 = half(x1 * c + x0 * s1);
+    if (is_q) {
+      tq[sg][j] = o0, tq[sg][j + H2] = o1;
+    } else {
+      device half* kd = kc + size_t(pos0) * dkv + kvh * HD;
+      kd[j] = o0, kd[j + H2] = o1;
+      const device half* vs = qkv + (p.q_heads + p.kv_heads + kvh) * HD;
+      device half* vd = vc + size_t(pos0) * dkv + kvh * HD;
+      vd[j] = vs[j], vd[j + H2] = vs[j + H2];
+    }
+  } else if (HD == 128 && (sg < G || (sg == G && owns_pos))) {
     const uint j = 2 * lane;
     const float2 c = float2(cs[j], cs[j + 1]), sv = float2(sn[j], sn[j + 1]);
     const bool is_q = sg < G;
@@ -2940,9 +2957,15 @@ template <uint G, bool NORM = true>
       const bool ok = j < j_end;
       const device half* kp = kc + size_t(ok ? j : j_beg) * dkv + kvo;
       const device half* vp = vc + size_t(ok ? j : j_beg) * dkv + kvo;
-      const float4 k4 = float4(*reinterpret_cast<const device half4*>(kp));
-      const float4 v4 = float4(*reinterpret_cast<const device half4*>(vp));
-      for (uint e = 0; e < 4; ++e) kr[u][e] = k4[e], vr[u][e] = v4[e];
+      if (PER == 4) {
+        const float4 k4 = float4(*reinterpret_cast<const device half4*>(kp));
+        const float4 v4 = float4(*reinterpret_cast<const device half4*>(vp));
+        for (uint e = 0; e < 4; ++e) kr[u][e] = k4[e], vr[u][e] = v4[e];
+      } else {
+        const float2 k2 = float2(*reinterpret_cast<const device half2*>(kp));
+        const float2 v2 = float2(*reinterpret_cast<const device half2*>(vp));
+        for (uint e = 0; e < PER; ++e) kr[u][e] = k2[e], vr[u][e] = v2[e];
+      }
     }
     _Pragma("clang loop unroll(full)")
     for (uint u = 0; u < UN; ++u) {
@@ -3009,6 +3032,10 @@ template [[host_name("lk_f16o_attn_decode_rkv_hd128_g1")]] [[kernel]] decltype(l
 template [[host_name("lk_f16o_attn_decode_rkv_hd128_g2")]] [[kernel]] decltype(lk_f16o_attn_decode_qkr<2, false>) lk_f16o_attn_decode_qkr<2, false>;
 template [[host_name("lk_f16o_attn_decode_rkv_hd128_g3")]] [[kernel]] decltype(lk_f16o_attn_decode_qkr<3, false>) lk_f16o_attn_decode_qkr<3, false>;
 template [[host_name("lk_f16o_attn_decode_rkv_hd128_g4")]] [[kernel]] decltype(lk_f16o_attn_decode_qkr<4, false>) lk_f16o_attn_decode_qkr<4, false>;
+template [[host_name("lk_f16o_attn_decode_rkv_hd64_g1")]] [[kernel]] decltype(lk_f16o_attn_decode_qkr<1, false, 64>) lk_f16o_attn_decode_qkr<1, false, 64>;
+template [[host_name("lk_f16o_attn_decode_rkv_hd64_g2")]] [[kernel]] decltype(lk_f16o_attn_decode_qkr<2, false, 64>) lk_f16o_attn_decode_qkr<2, false, 64>;
+template [[host_name("lk_f16o_attn_decode_rkv_hd64_g3")]] [[kernel]] decltype(lk_f16o_attn_decode_qkr<3, false, 64>) lk_f16o_attn_decode_qkr<3, false, 64>;
+template [[host_name("lk_f16o_attn_decode_rkv_hd64_g4")]] [[kernel]] decltype(lk_f16o_attn_decode_qkr<4, false, 64>) lk_f16o_attn_decode_qkr<4, false, 64>;
 
 template [[host_name("lk_f16o_attn_decode_ne4_hd128_g1")]] [[kernel]] decltype(lk_f16o_attn_decode_ne4<1>) lk_f16o_attn_decode_ne4<1>;
 template [[host_name("lk_f16o_attn_decode_ne4_hd128_g2")]] [[kernel]] decltype(lk_f16o_attn_decode_ne4<2>) lk_f16o_attn_decode_ne4<2>;

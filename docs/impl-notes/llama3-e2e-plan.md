@@ -98,6 +98,24 @@ then the 8B Mac (L1's target) and the 1B iPhone (L2's target) share everything a
 |---|---|---|
 | L0 | in progress | research agents: tokenizer, sampler + loop, KV + prefill, baselines + harnesses, code inventory |
 
+## L7 / L8 candidates (research passes 2026-11-29; scratchpad reports gemm_mid_m.md, sampler_loop.md, kv_prefill.md)
+
+| # | lever | device | expected | status |
+|---|---|---|---|---|
+| 1 | fused RoPE + KV-write decode attention in the f16 graph (hd128) + new hd64 kernel | both | -0.7 % (8B) / ~-1 % (1B) TPOT | built (bit-exact, 90 op tests); A/B pending |
+| 2 | 8B prefill: walk M tiles fastest for weights > the 48 MB SLC (steel swizzle; split-K kernel too), behind a setting | Mac | 3-10 % at 128-512 rows (fewer DRAM re-reads under the power cap) | todo |
+| 3 | per-op GEMM tiles (64x64 / 64x32 for gate-up and qkv at 256+ rows) | Mac | 2-5 % at 512 | todo |
+| 4 | one-loop SwiGLU on interleaved gate / up rows (the iPhone 4-bit kernel's structure) | Mac | 2-4 % | todo |
+| 5 | commit granularity under pipelining (one command buffer per step) | iPhone | measure | todo |
+| 6 | block-not-spin waits in the pipelined loop (thermal) | iPhone | measure (sustained) | todo |
+| 7 | no LM head on non-final prefill chunks | both | ~3-5 ms per extra chunk (prompt-xl) | todo |
+| 8 | small-T key-split attention for warm turns (T = 2..16 on a long cache) | both | measure first (estimated 10-40 ms of a warm 8B turn) | todo |
+| 9 | GPU argmax for token 0 (no 0.5 MB logits readback) | both | < 1 ms TTFT | todo |
+
+The 8B prefill rows on the forward-pass dashboard (309 / 1064 ms at 128 / 512 rows) were recorded at 16:18 while
+the phone benches loaded the Mac; the diary's clean numbers are 202.6 / 777.9 ms (ahead of llama.cpp 221.9 / 929.0
+and MLX 242.0 / 857.3): the E2E session decides.
+
 ## Ladder (L7 / L8): one row per rung
 
 | rung | lever | device | scenario | protocol | TTFT before -> after | TPOT before -> after | gate | artifact |
