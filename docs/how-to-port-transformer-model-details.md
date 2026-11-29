@@ -4619,6 +4619,14 @@ GPU for hours after photos sync; during the Llama 3 port it ran at the same time
 always resumes them in a `finally`; every engine of a session then runs under the same condition. Check GPU
 utilization (`ioreg -c IOAccelerator`, "Device Utilization %") before a session: it should be 0 when idle.
 
+**A sleeping Mac (found 2026-11-29, user away):** on AC with nobody at the keyboard the Mac went to system sleep and
+woke only for 1-2 min maintenance "DarkWake"s; work started in them tripped "Dark Wake Thermal Emergency" and it slept
+again for ~15 min. Every symptom looked like something else: Mac jobs crawling (an 8B quick run took 40 min), iPhone
+connections timing out mid-request ("No route to host", ETIMEDOUT), the phone tunnel dropping. `caffeinate -i` cannot
+fix a Mac that is already asleep. Unattended sessions run `caffeinate -u -t 5` (wake) and keep `caffeinate -dimsu`
+alive; when jobs stall or phone links drop, read `pmset -g log` before anything else. Numbers measured within minutes
+of a thermal-emergency sleep are not results.
+
 **Shared phone, several agents:** every step that touches the phone (device builds, app install / launch, harness
 runs, LokiHost deploys) holds the phone lock; an Xcode build that waits on the network or signing must not hold the
 Mac bench lock (one hung build blocked every Mac timing job for 34 min). A run should relaunch LokiHost itself at

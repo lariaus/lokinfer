@@ -4,6 +4,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -283,6 +284,12 @@ class Session {
       Header h;
       if (!readAll(fd, &h, sizeof h)) return true;  // client gone
       if (h.magic != kMagic || h.version != kVersion) return true;
+      fd_ = fd;
+      if (static_cast<MsgType>(h.type) == MsgType::Cancel) {  // nothing running: nothing to cancel, no reply
+        std::vector<uint8_t> skip(h.payloadLen);
+        if (h.payloadLen && !readAll(fd, skip.data(), skip.size())) return true;
+        continue;
+      }
       if (h.payloadLen > kMaxPayload) return true;  // drop the client, never allocate attacker-sized buffers
       // Big uploads go straight to their destination (2026-11-10: buffering a 512 MiB WRITE_TENSOR raised LokiHost's
       // footprint ~1 GB transiently): PUT_BLOB streams into the file (hashed as it goes), WRITE_TENSOR into the tensor.
@@ -409,7 +416,32 @@ class Session {
     r.keepCache = q["keep_cache"].kind != json::Value::Kind::Bool || q["keep_cache"].boolean;
     std::vector<std::pair<uint64_t, std::string>> deltas;
     r.onDelta = [&](std::string_view d) { deltas.emplace_back(text::nowNs(), std::string(d)); };
+    // CANCEL while generating: a watcher reads the connection (only CANCEL frames are allowed until the reply); a
+    // dropped connection cancels too, so an abandoned request never keeps the GPU busy
+    std::atomic<bool> cancel{false}, done{false};
+    r.cancel = &cancel;
+    const int wfd = fd_;
+    std::thread watcher([&] {
+      while (!done.load() && wfd >= 0) {
+        pollfd pf{wfd, POLLIN, 0};
+        if (::poll(&pf, 1, 20) <= 0) continue;
+        Header h{};
+        if (!readAll(wfd, &h, sizeof h) || h.magic != kMagic) {
+          cancel.store(true);
+          return;
+        }
+        std::vector<uint8_t> skip(static_cast<size_t>(std::min<uint64_t>(h.payloadLen, kMaxPayload)));
+        if (!skip.empty() && !readAll(wfd, skip.data(), skip.size())) {
+          cancel.store(true);
+          return;
+        }
+        if (static_cast<MsgType>(h.type) == MsgType::Cancel) cancel.store(true);
+        else std::fprintf(stderr, "GENERATE: dropped a frame of type %u sent while generating\n", unsigned(h.type));
+      }
+    });
     auto res = sess->generate(r);
+    done.store(true);
+    watcher.join();
     if (!res) return res.status();
     auto num = [](double x) { json::Value v; v.kind = json::Value::Kind::Number; v.number = x; return v; };
     auto str = [](std::string x) { json::Value v; v.kind = json::Value::Kind::String; v.string = std::move(x); return v; };
@@ -1522,6 +1554,7 @@ class Session {
     std::unordered_map<uint32_t, std::unique_ptr<text::Session>> sessions;
   };
   std::unordered_map<uint32_t, Pipeline> pipelines_;
+  int fd_ = -1;  // the connection being served (GENERATE watches it for CANCEL / disconnect)
   bool cbRecording_ = false;  // CB_TIMES: host windows of the timed iterations + command-buffer times
   std::vector<std::pair<double, double>> cbWindows_;
   std::array<uint64_t, 4> cbCounts0_{};

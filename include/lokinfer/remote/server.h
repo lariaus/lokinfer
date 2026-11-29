@@ -110,6 +110,9 @@ enum class MsgType : uint16_t {
                         // deltas: [[t_ns, text]...]}: the whole request runs on the device; every stamp is the
                         // device's CLOCK_UPTIME_RAW (the Mac only sends the request and reads device timings)
   FreePipeline = 26,    // u32 pipeline id: the pipeline, its sessions and their KV caches go now
+  Cancel = 27,          // (empty) sent while a GENERATE runs: it stops at the next token boundary (finish "interrupt";
+                        // the in-flight token is kept). No reply of its own: the GENERATE reply follows. A client that
+                        // disconnects during a GENERATE cancels it too. Only CANCEL may be sent while GENERATE runs.
 };
 
 constexpr uint32_t kMagic = 0x494B4F4C;  // "LOKI"

@@ -43,6 +43,7 @@ GREEDY_TOK = 23  # optional: feature "greedy_tok"
 LOAD_PIPELINE = 24  # optional: feature "text_pipeline" (the E2E text pipeline on the device)
 GENERATE = 25
 FREE_PIPELINE = 26
+CANCEL = 27
 PROFILE, TAKE_PROFILE, GPU_INSPECT = 7, 8, 9  # optional: advertised in HELLO's "features"
 MEMORY, RUN2 = 10, 11
 ALLOC_TENSOR, WRITE_TENSOR, READ_TENSOR, FREE_TENSOR = 12, 13, 14, 15  # feature "device_tensors"
@@ -331,6 +332,11 @@ class RemoteDevice:
             req["messages"] = messages
         body = self._call(GENERATE, struct.pack("<I", pipeline_id) + json.dumps(req).encode())
         return json.loads(body.decode())
+
+    def send_cancel(self) -> None:
+        """Stops the GENERATE in progress (call from another thread while generate() waits): no reply of its own,
+        the GENERATE reply reports finish "interrupt"."""
+        self._sock.sendall(_HDR.pack(MAGIC, VERSION, CANCEL, 0, 0, 0))
 
     def free_pipeline(self, pipeline_id: int) -> None:
         self._call(FREE_PIPELINE, struct.pack("<I", pipeline_id))
