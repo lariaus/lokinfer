@@ -186,6 +186,8 @@ def main():
         for rnd in range(a.rounds):
             if a.device == "iphone-gpu":
                 subprocess.run(["timeout", "300", sys.executable, str(ROOT / "scripts" / "iphone_wait_nominal.py")])
+                # the wait script talks to LokiHost itself, and the server keeps only the newest client: reconnect
+                dev.reconnect()
             order = engines[rnd % len(engines):] + engines[:rnd % len(engines)]
             for eng in order:
                 w = start_worker(eng, a.device, dev)

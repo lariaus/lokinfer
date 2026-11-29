@@ -4590,6 +4590,12 @@ Design rules:
 - **Also for correctness and profiling**: the same GENERATE runs the E2E correctness tests on the phone (expected greedy
   output), and `record: ["phases"]` gives the per-phase waterfall without xctrace.
 
+**Found in the Llama 3 port (2026-11-29):** LokiHost keeps only the newest client (the stuck-session fix). Any helper
+that talks to it, such as `scripts/iphone_wait_nominal.py` reading the thermal state between rounds, silently ends
+the harness's connection, and the next call fails with "connection closed". Reconnect after every helper (bench/e2e/run.py
+does), and give every phone-touching step (device builds, app installs and launches) the phone lock: launching
+another app backgrounds LokiHost, which drops its socket too.
+
 ### Thermal protocol
 
 - **Mac**: an idle cool-down before each engine × scenario block (`LOKINFER_BENCH_COOL_S`: 8 s; 30 s after a multi-GB

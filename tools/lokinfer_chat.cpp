@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "lokinfer/text/json.h"
+#include "lokinfer/text/options.h"
 #include "lokinfer/text/pipeline.h"
 
 using namespace lk;
@@ -62,6 +63,7 @@ const char* kUsage = R"(usage: lokinfer-chat -m MODEL [options]
       --on-overflow truncate-oldest|stop   when the next turn does not fit (default truncate-oldest)
       --interrupt keep|drop   what happens to an answer cut by Ctrl+C (default keep)
       --no-stats              no per-turn stats line
+      --config FILE, --opt KNOB=VALUE, --print-config   the E2E config layers (as lokinfer-decode, mode chat)
   In the chat: /help, /exit, /clear, /regen, /undo, /system TEXT, /set temp|top_p|top_k|min_p|seed|max_tokens V,
   /show stats|tokens|template|config; a line ending with \ continues; """ opens / closes a multi-line message.
 )";
@@ -143,7 +145,9 @@ int main(int argc, char** argv) {
   bool single = false, stats = true, greedy = false;
   int maxTurn = 4096, ctx = 0;
   text::SamplingParams sp;
-  bool haveTemp = false, haveTopP = false, haveTopK = false;
+  std::vector<std::pair<std::string, std::pair<std::string, std::string>>> knobs;
+  std::string configFile;
+  bool printConfig = false;
   auto need = [&](int& i) -> std::string {
     if (i + 1 >= argc) usageError(std::string("missing value for ") + argv[i]);
     return argv[++i];
@@ -156,15 +160,23 @@ int main(int argc, char** argv) {
     else if (f == "-st" || f == "--single-turn") single = true;
     else if (f == "-sys" || f == "--system") system = need(i);
     else if (f == "--date") date = need(i);
-    else if (f == "--temp") sp.temperature = std::atof(need(i).c_str()), haveTemp = true;
-    else if (f == "--top-k") sp.topK = std::atoi(need(i).c_str()), haveTopK = true;
-    else if (f == "--top-p") sp.topP = std::atof(need(i).c_str()), haveTopP = true;
-    else if (f == "--min-p") sp.minP = std::atof(need(i).c_str());
-    else if (f == "--repeat-penalty") sp.repetitionPenalty = std::atof(need(i).c_str());
-    else if (f == "--seed") sp.seed = std::strtoull(need(i).c_str(), nullptr, 10);
-    else if (f == "--greedy") greedy = true;
-    else if (f == "--max-turn-tokens") maxTurn = std::atoi(need(i).c_str());
-    else if (f == "-c" || f == "--ctx-size") ctx = std::atoi(need(i).c_str());
+    else if (f == "--temp") knobs.push_back({"sampler.temperature", {need(i), f}});
+    else if (f == "--top-k") knobs.push_back({"sampler.top_k", {need(i), f}});
+    else if (f == "--top-p") knobs.push_back({"sampler.top_p", {need(i), f}});
+    else if (f == "--min-p") knobs.push_back({"sampler.min_p", {need(i), f}});
+    else if (f == "--repeat-penalty") knobs.push_back({"sampler.repeat_penalty", {need(i), f}});
+    else if (f == "--seed") knobs.push_back({"sampler.seed", {need(i), f}});
+    else if (f == "--greedy") greedy = true, knobs.push_back({"sampler.temperature", {"0", f}});
+    else if (f == "--max-turn-tokens") knobs.push_back({"gen.max_output_tokens", {need(i), f}});
+    else if (f == "-c" || f == "--ctx-size") knobs.push_back({"ctx.size", {need(i), f}});
+    else if (f == "--config") configFile = need(i);
+    else if (f == "--print-config") printConfig = true;
+    else if (f == "--opt") {
+      const std::string kv = need(i);
+      const size_t eq = kv.find('=');
+      if (eq == std::string::npos) usageError("--opt KNOB=VALUE");
+      knobs.push_back({kv.substr(0, eq), {kv.substr(eq + 1), "--opt " + kv.substr(0, eq)}});
+    }
     else if (f == "--on-overflow") onOverflow = need(i);
     else if (f == "--interrupt") interrupt = need(i);
     else if (f == "--no-stats") stats = false;
@@ -177,19 +189,40 @@ int main(int argc, char** argv) {
   const std::string dir = model.find('/') != std::string::npos
                               ? model
                               : std::string(std::getenv("HOME") ? std::getenv("HOME") : "") + "/.cache/lokinfer/models/" + model;
+  text::E2EConfig cfg("mac-gpu", "chat");
+  if (auto o = json::parseFile(dir + "/e2e_options.json"))
+    if (Status st = cfg.applyModelDefaults(*o); !st) usageError(st.message());
+  if (!configFile.empty())
+    if (Status st = cfg.applyFile(configFile); !st) usageError(st.message());
+  cfg.applyEnv();
+  for (const auto& [k, vf] : knobs)
+    if (Status st = cfg.setCli(k, vf.first, vf.second); !st) usageError(st.message());
+  std::vector<std::string> warnings;
+  if (Status st = cfg.resolve(warnings); !st) {
+    std::fprintf(stderr, "lokinfer-chat: %s", st.message().c_str());
+    return 2;
+  }
+  for (const auto& w : warnings) std::fprintf(stderr, "%s\n", w.c_str());
+  if (printConfig) {
+    std::printf("{\"config\": %s}\n", cfg.toJson(true).c_str());
+    return 0;
+  }
+  {
+    text::GenerateRequest proto;
+    cfg.applyTo(proto);
+    sp = proto.sampling;
+    maxTurn = proto.maxOutputTokens > 0 ? proto.maxOutputTokens : maxTurn;
+  }
   text::LoadOptions lo;
-  lo.ctxSize = ctx;
+  cfg.applyTo(lo);
+  (void)ctx;
   auto m = text::TextModel::load(dir, lo);
   if (!m) {
     std::fprintf(stderr, "lokinfer-chat: %s\n", m.status().message().c_str());
     return 1;
   }
   const json::Value& man = (*m)->manifest();
-  const json::Value& def = man["sampling_defaults"];  // the model author's generation_config values
-  if (!haveTemp) sp.temperature = def["temperature"].asDouble(0.0);
-  if (!haveTopP) sp.topP = def["top_p"].asDouble(1.0);
-  if (!haveTopK) sp.topK = static_cast<int>(def["top_k"].asInt(0));
-  if (greedy) sp.temperature = 0;
+  (void)greedy;
   if (sp.seed == 0) sp.seed = static_cast<uint64_t>(std::time(nullptr));
   if (date.empty()) {  // the session start date, fixed for the whole session (midnight must not invalidate the cache)
     char b[32];
