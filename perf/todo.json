@@ -6,7 +6,7 @@
    "status": "doing",
    "phase": "L",
    "title": "Llama 3 E2E: 8B Mac + 1B iPhone (f16)",
-   "eta_hours": 50,
+   "eta_hours": 30,
    "research": "guide + details doc per section; llama.cpp server/chat, mlx-lm generate, vLLM detok, tiktoken, MLX Swift / Core AI runners",
    "sub": [
     {

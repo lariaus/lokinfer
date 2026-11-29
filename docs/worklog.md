@@ -1701,3 +1701,9 @@ Night (phone back, autonomous):
   since 20:00 came from it. Woke it (caffeinate -u) and holding caffeinate -dimsu; memory + details doc updated. Long
   GENERATE with keepalive on then passed (1024 tokens, 20.2 s, TPOT 19.7 ms): keepalive was not the cause.
 - 22:10: CANCEL (LokiHost watcher thread during GENERATE; disconnect cancels) + tests (local + serve green).
+- 22:15-22:50: baseline agents done (llama.cpp b12845 Mac + iPhone app, MLX 0.32.5 Mac, MLX Swift 3.33.0 iPhone app,
+  Core AI ca2aecf Mac 1B + iPhone app): all assertions pass, weights bit-identical; iPhone quick session: lokinfer ahead
+  in every TTFT / TPOT cell (closest: MLX Swift prompt-xl TTFT +1 %, a tie); llama.cpp's 8B quick run (load-inflated)
+  also has lokinfer ahead everywhere. Built: prefill_kv graph (no head on non-final chunks), f16.steel_swizzle_mb
+  (M-fastest steel GEMMs; 1832 GEMM tests green forced on), warm-scenario warm-up in run.py. LokiHost redeployed (all
+  new code, on-device suite green). 22:50: recorded iPhone session running; 8B tests + swizzle A/B queued.

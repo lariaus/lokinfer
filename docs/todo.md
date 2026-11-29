@@ -94,8 +94,10 @@ is complete, then resumes on main.
 - [~] L5 (2026-11-29: registry, e2e_options.json, precedence + warnings, bench constraints, hash, lokinfer-decode;
   left: lokinfer-chat on the same resolver) Configuration: knob registry, models/llama3/e2e_options.json, precedence + override warning, config hash
   - Search online first: llama.cpp common/arg.cpp (env < CLI), vLLM generation-config handling, mlx-lm defaults
-- [~] L6 (2026-11-29: scenarios (1B + 8B), harness bench/e2e/run.py + lokinfer worker (Mac + iPhone); 4 agents
-  building llama.cpp, MLX, Core AI, iPhone llama.cpp + MLX Swift workers; left: the dashboard page perf/e2e.html)
+- [~] L6 (2026-11-29: scenarios, harness, dashboard page perf/e2e.html, workers for llama.cpp (Mac + iPhone app),
+  MLX (Mac), MLX Swift (iPhone app), Core AI (Mac 1B + iPhone app; the 8B cannot fit Core AI's specialization on 32 GB);
+  identical f16 weights verified per engine; iPhone quick session: lokinfer ahead in every cell; left: the recorded
+  sessions (iPhone running, Mac 8B queued))
   Benchmarking: scenarios with stored prompts, adapters (lokinfer, llama.cpp F16, MLX / MLX Swift fp16, Core
   AI f16), E2E dashboard page perf/e2e.html
   - Search online first: vLLM benchmarks/serve.py timing, AIPerf metric definitions, MLPerf Client ISL/OSL, mlx_lm
