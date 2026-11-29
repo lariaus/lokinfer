@@ -701,6 +701,10 @@ struct OptGemmPsos {
   int skTarget = 0;
   MTL::ComputePipelineState* mmNt = nullptr;  // f16.mm_nt = llama: lk_f16o_mm_nt (llama.cpp's mul_mm structure)
   bool shiftM = false;  // f16.steel_shift_m = 1: lk_f16o_gemm's partial last M tile moved up (aligned loads; I4.48)
+  // f16.steel_swizzle_mb (2026-11-29, the Llama 3 E2E work; research gemm_mid_m): steel GEMMs whose weight matrix is at
+  // least this many MB walk M tiles fastest (swizzle_log = ceil(log2(M tiles))), so the threadgroups sharing one weight
+  // tile are co-resident and the weights stream from DRAM about once instead of once per resident M-tile row; 0 = off
+  int steelSwzMb = 0;
   // f16.gemm_thin_max_rows (I4.50): [N, K] GEMMs with 1 < M <= this run lk_f16t_gemm_thin_nt (MLX's thin tensor-API
   // GEMM: one 32 x 32 block per threadgroup, 4 simdgroups splitting K); 0 = off. Apple10+ (tensor API) only.
   int thinMax = 0;
@@ -746,6 +750,7 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
   s.skTarget = int(std::strtol(kernelSetting(pc, "f16.steel_splitk", "0").c_str(), nullptr, 10));
   if (kernelSetting(pc, "f16.mm_nt", "steel") == "llama") s.mmNt = pc.gpu->pipeline("lk_f16o_mm_nt");
   s.shiftM = kernelSetting(pc, "f16.steel_shift_m", "0") == "1";
+  s.steelSwzMb = std::atoi(kernelSetting(pc, "f16.steel_swizzle_mb", "0").c_str());
   s.thinMax = int(std::strtol(kernelSetting(pc, "f16.gemm_thin_max_rows", "0").c_str(), nullptr, 10));
   if (s.thinMax > 1) {
     s.thin = pc.gpu->pipeline("lk_f16t_gemm_thin_nt_ks4", true);
@@ -1028,6 +1033,14 @@ bool encodeThin(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t a
   return true;
 }
 
+// swizzle_log for a steel GEMM (f16.steel_swizzle_mb): M tiles fastest for weights >= the threshold
+int steelSwizzle(const OptGemmPsos& s, int tilesM, double weightBytes) {
+  if (s.steelSwzMb <= 0 || weightBytes < s.steelSwzMb * 1e6 || tilesM <= 1) return 0;
+  int l = 0;
+  while ((1 << l) < tilesM && l < 8) ++l;
+  return l;
+}
+
 void encodeSteel(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t aOff, const BufRef& b, bool tb,
                  const Epi& e, const BufRef& out, uint64_t outOff, int m, int n, int k) {
   if (tb && !e.bias && !e.gelu && !e.clamp &&
@@ -1072,7 +1085,11 @@ void encodeSteel(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t 
   const BufRef& rr = e.res ? *e.res : out;
   g.bind(4, static_cast<MTL::Buffer*>(rr.mtlBuffer), rr.offset);
   g.bindParams(5, &p, sizeof p);
-  g.dispatchThreadgroups(s.gemm[big ? 0 : 1][tb ? 1 : 0], u32(p.tilesN), u32(p.tilesM), 1, u32(tl.wm * tl.wn * 32), 1, 1);
+  const int swz = steelSwizzle(s, p.tilesM, 2.0 * n * k);
+  p.swizzleLog = swz;
+  g.bindParams(5, &p, sizeof p);
+  g.dispatchThreadgroups(s.gemm[big ? 0 : 1][tb ? 1 : 0], u32(p.tilesN << swz), u32((p.tilesM + (1 << swz) - 1) >> swz), 1,
+                         u32(tl.wm * tl.wn * 32), 1, 1);
   g.addWork(2.0 * m * n * k);
 }
 
@@ -1089,8 +1106,11 @@ void encodeSteelSwiglu(GpuContext& g, const OptGemmPsos& s, const BufRef& a, con
   g.bind(1, static_cast<MTL::Buffer*>(b.mtlBuffer), b.offset);
   g.bind(2, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset);
   g.bindParams(3, &p, sizeof p);
-  g.dispatchThreadgroups(s.swiglu[big ? 0 : 1][tb ? 1 : 0], u32(p.tilesN), u32(p.tilesM), 1, u32(tl.wm * tl.wn * 32), 1,
-                         1);
+  const int swz = steelSwizzle(s, p.tilesM, 4.0 * n * k);  // gate + up weights
+  p.swizzleLog = swz;
+  g.bindParams(3, &p, sizeof p);
+  g.dispatchThreadgroups(s.swiglu[big ? 0 : 1][tb ? 1 : 0], u32(p.tilesN << swz), u32((p.tilesM + (1 << swz) - 1) >> swz), 1,
+                         u32(tl.wm * tl.wn * 32), 1, 1);
   g.addWork(4.0 * m * n * k);  // gate and up
 }
 

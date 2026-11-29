@@ -120,6 +120,10 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.attn_decode_ne4", "LOKINFER_F16_ATTN_DECODE_NE4", "model",
        "decode attention (T = 1, head dim 128): 1 = lk_f16o_attn_decode_ne4 (4 keys per simdgroup step, 8 lanes per "
        "key, 3-level reductions), 0 = one key per simdgroup step (default)"},
+      {"f16.steel_swizzle_mb", "LOKINFER_F16_STEEL_SWIZZLE_MB", "model",
+       "steel GEMMs (plain + fused SwiGLU) whose weight matrix is at least this many MB walk M tiles fastest "
+       "(swizzle_log = ceil(log2(M tiles))): the threadgroups sharing a weight tile run together and the weights stream "
+       "from DRAM about once (weights larger than the system cache; 2026-11-29 research gemm_mid_m); 0 = off (default)"},
       {"f16.steel_shift_m", "LOKINFER_F16_STEEL_SHIFT_M", "model",
        "steel f16 GEMMs (lk_f16o_gemm): 1 = the partial last M tile is moved up to end at row M and runs the aligned "
        "loop (recomputes the overlap, stores only its rows), 0 = bounds-checked loads (default)"},
