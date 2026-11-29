@@ -3153,6 +3153,18 @@ by command line argument <flag>`). Rules for lokinfer:
   config file depending on where defaults are injected, and the documented and actual orders then differ silently.
   One unit test per pair of layers (5 layers, 10 pairs) asserts the winner and the warning text.
 
+**Implemented in the Llama 3 port (2026-11-29; `include/lokinfer/text/options.h`, tests/python/test_text_config.py):**
+- The override warning fires only when an *explicit user layer* (a config file or the environment) is overridden;
+  overriding a model default is the ordinary use of a flag and prints nothing (otherwise every `--temp` would warn,
+  because the model layer sets temperature from `generation_config.json`).
+- Numbers imported from JSON are printed with the shortest decimal that round-trips (Python's `repr`): `0.6`, not
+  `0.59999999999999998` (`%.17g`). Otherwise the resolved config, its printed form and its hash disagree with the file
+  the user wrote.
+- Bench-mode forced values are constraints, not a layer: a user value equal to the forced one is accepted (`--greedy` in
+  bench mode), a different one exits 2 naming the knob and its source.
+- The model layer comes from `e2e_options.json` in the model folder, generated at export from `generation_config.json`
+  (Llama 3.x: temperature 0.6, top-p 0.9), with `_why_` lines for per-device values.
+
 ### The knob table format
 
 All knobs live in one registry: C++ (`include/lokinfer/e2e/options.h`), mirrored in Python; a test checks that the two

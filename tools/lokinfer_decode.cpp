@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "lokinfer/text/json.h"
+#include "lokinfer/text/options.h"
 #include "lokinfer/text/pipeline.h"
 
 using namespace lk;
@@ -54,6 +55,12 @@ const char* kUsage = R"(usage: lokinfer-decode -m MODEL (-p TEXT | -f FILE|-) [o
       --dry-run             render + tokenize only: print the token count and ids, exit
       --warmup N            untimed warm-up requests before the timed one (default 0; load already warms up once)
       --runs N              repeat the timed request N times (cold cache each), print the median
+      --temp F, --top-k N, --top-p F, --min-p F, --repeat-penalty F, -s/--seed N, --greedy (= --temp 0)
+                            sampling (default: the model's e2e_options.json defaults for the mode)
+      --stop STR            stop string (repeatable); the match is not printed
+      --mode decode|chat|bench  defaults section + constraints (bench: greedy, ignore-EOS forced; overriding them is an error)
+      --config FILE         JSON config layer {knob: value}; --opt KNOB=VALUE sets any knob; --print-config prints the
+                            resolved config (value + source per knob) and its hash, then exits
       --dump-stats          stats block on stderr at exit
       --stats-json PATH|-   machine-readable stats (- = stderr)
   -v, --verbose             resolved settings and per-phase timings
@@ -61,6 +68,10 @@ const char* kUsage = R"(usage: lokinfer-decode -m MODEL (-p TEXT | -f FILE|-) [o
 )";
 
 struct Args {
+  std::vector<std::pair<std::string, std::pair<std::string, std::string>>> knobs;  // key -> (value, flag)
+  std::vector<std::string> stops;
+  std::string configFile, mode = "decode";
+  bool printConfig = false;
   std::string model, prompt, promptFile, dtype, device = "mac-gpu", system, date, kwargs = "{}", statsJson;
   bool havePrompt = false, raw = false, ignoreEos = false, stream = true, showPrompt = false, dryRun = false,
        dumpStats = false, verbose = false, quiet = false;
@@ -90,17 +101,34 @@ Args parseArgs(int argc, char** argv) {
     else if (f == "-m" || f == "--model") a.model = need(i);
     else if (f == "-p" || f == "--prompt") a.prompt = need(i), a.havePrompt = true;
     else if (f == "-f" || f == "--prompt-file") a.promptFile = need(i);
-    else if (f == "-n" || f == "--max-output-tokens") a.maxOut = toInt(need(i), "-n");
+    else if (f == "-n" || f == "--max-output-tokens") a.knobs.push_back({"gen.max_output_tokens", {need(i), f}});
+    else if (f == "--temp") a.knobs.push_back({"sampler.temperature", {need(i), f}});
+    else if (f == "--greedy") a.knobs.push_back({"sampler.temperature", {"0", f}});
+    else if (f == "--top-k") a.knobs.push_back({"sampler.top_k", {need(i), f}});
+    else if (f == "--top-p") a.knobs.push_back({"sampler.top_p", {need(i), f}});
+    else if (f == "--min-p") a.knobs.push_back({"sampler.min_p", {need(i), f}});
+    else if (f == "--repeat-penalty") a.knobs.push_back({"sampler.repeat_penalty", {need(i), f}});
+    else if (f == "-s" || f == "--seed") a.knobs.push_back({"sampler.seed", {need(i), f}});
+    else if (f == "--stop") a.stops.push_back(need(i));
+    else if (f == "--mode") a.mode = need(i);
+    else if (f == "--config") a.configFile = need(i);
+    else if (f == "--print-config") a.printConfig = true;
+    else if (f == "--opt") {
+      const std::string kv = need(i);
+      const size_t eq = kv.find('=');
+      if (eq == std::string::npos) usageError("--opt KNOB=VALUE");
+      a.knobs.push_back({kv.substr(0, eq), {kv.substr(eq + 1), "--opt " + kv.substr(0, eq)}});
+    }
     else if (f == "--dtype") a.dtype = need(i);
     else if (f == "-d" || f == "--device") a.device = need(i);
-    else if (f == "-c" || f == "--ctx-size") a.ctx = toInt(need(i), "-c");
+    else if (f == "-c" || f == "--ctx-size") a.knobs.push_back({"ctx.size", {need(i), f}});
     else if (f == "-sys" || f == "--system") a.system = need(i);
-    else if (f == "--date") a.date = need(i);
+    else if (f == "--date") a.date = need(i), a.knobs.push_back({"template.date", {a.date, f}});
     else if (f == "--template-kwargs") a.kwargs = need(i);
     else if (f == "--raw") a.raw = true;
-    else if (f == "--ignore-eos") a.ignoreEos = true;
-    else if (f == "--pipeline-depth") a.depth = toInt(need(i), "--pipeline-depth");
-    else if (f == "--no-stream") a.stream = false;
+    else if (f == "--ignore-eos") a.knobs.push_back({"stop.ignore_eos", {"true", f}});
+    else if (f == "--pipeline-depth") a.knobs.push_back({"decode.pipeline_depth", {need(i), f}});
+    else if (f == "--no-stream") a.stream = false, a.knobs.push_back({"out.stream", {"false", f}});
     else if (f == "--show-prompt") a.showPrompt = true;
     else if (f == "--dry-run") a.dryRun = true;
     else if (f == "--warmup") a.warmup = toInt(need(i), "--warmup");
@@ -113,10 +141,10 @@ Args parseArgs(int argc, char** argv) {
   }
   if (a.model.empty()) usageError("-m/--model is required");
   if (a.havePrompt && !a.promptFile.empty()) usageError("--prompt and --prompt-file are exclusive");
-  if (!a.havePrompt && a.promptFile.empty()) usageError("one of --prompt / --prompt-file is required");
+  if (!a.havePrompt && a.promptFile.empty() && !a.printConfig) usageError("one of --prompt / --prompt-file is required");
+  if (a.mode != "decode" && a.mode != "chat" && a.mode != "bench") usageError("--mode: decode, chat or bench");
   if (a.raw && (!a.system.empty() || a.kwargs != "{}" || !a.date.empty()))
     usageError("--raw has no template: --system / --template-kwargs / --date don't apply");
-  if (a.depth < 0 || a.depth > 1) usageError("--pipeline-depth must be 0 or 1");
   if (a.runs < 1 || a.warmup < 0) usageError("--runs must be >= 1 and --warmup >= 0");
   if (a.device != "mac-gpu") usageError("device " + a.device + ": only mac-gpu is supported by this build");
   return a;
@@ -181,9 +209,39 @@ int main(int argc, char** argv) {
     a.prompt = ss.str();
   }
   const std::string dir = resolveModel(a.model);
+  text::E2EConfig cfg(a.device, a.mode);
+  {
+    std::ifstream f(dir + "/e2e_options.json");
+    if (f) {
+      auto o = json::parseFile(dir + "/e2e_options.json");
+      if (!o) usageError(o.status().message());
+      if (Status st = cfg.applyModelDefaults(*o); !st) usageError(st.message());
+    }
+  }
+  if (!a.configFile.empty())
+    if (Status st = cfg.applyFile(a.configFile); !st) usageError(st.message());
+  cfg.applyEnv();
+  for (const auto& [k, vf] : a.knobs)
+    if (Status st = cfg.setCli(k, vf.first, vf.second); !st) usageError(st.message());
+  std::vector<std::string> warnings;
+  if (Status st = cfg.resolve(warnings); !st) {
+    std::fprintf(stderr, "lokinfer-decode: %s", st.message().c_str());
+    return 2;
+  }
+  for (const auto& w : warnings) std::fprintf(stderr, "%s\n", w.c_str());
+  std::string modelSha;
+  {
+    auto man = json::parseFile(dir + "/manifest.json");
+    if (man) for (const auto& [n, h] : (*man)["sha256"].object) modelSha += n + ":" + h.asString() + ";";
+  }
+  const std::string cfgHash = cfg.hash(modelSha);
+  if (a.printConfig) {
+    std::printf("{\"config\": %s, \"hash\": \"%s\"}\n", cfg.toJson(true).c_str(), cfgHash.c_str());
+    return 0;
+  }
+  a.stream = cfg.flag("out.stream");
   text::LoadOptions lo;
-  lo.ctxSize = a.ctx;
-  lo.pipelineDepth = a.depth;
+  cfg.applyTo(lo);
   auto model = text::TextModel::load(dir, lo);
   if (!model) {
     std::fprintf(stderr, "lokinfer-decode: %s\n", model.status().message().c_str());
@@ -193,8 +251,8 @@ int main(int argc, char** argv) {
   const std::string variant = man["variant"].asString();
   if (!a.dtype.empty() && a.dtype != variant) usageError("dtype " + a.dtype + " is not in this model folder (it has " + variant + ")");
   if (!a.quiet)
-    std::fprintf(stderr, "lokinfer-decode: %s %s @ %s | ctx %d | load %.0f ms\n", man["model"].asString().c_str(),
-                 variant.c_str(), a.device.c_str(), (*model)->ctxSize(), (*model)->loadMs());
+    std::fprintf(stderr, "lokinfer-decode: %s %s @ %s | ctx %d | load %.0f ms | config %s\n", man["model"].asString().c_str(),
+                 variant.c_str(), a.device.c_str(), (*model)->ctxSize(), (*model)->loadMs(), cfgHash.substr(0, 12).c_str());
 
   text::GenerateRequest req;
   req.raw = a.raw;
@@ -209,10 +267,9 @@ int main(int argc, char** argv) {
     if (!kv || !kv->isObject()) usageError("--template-kwargs must be a JSON object");
     req.messages = *mv;
     req.templateKwargs = *kv;
-    if (!a.date.empty()) req.templateKwargs.object["date_string"] = *json::parse(jsonString(a.date));
   }
-  req.maxOutputTokens = a.maxOut;
-  req.ignoreEos = a.ignoreEos;
+  cfg.applyTo(req);  // sampling, max tokens, ignore-EOS, date
+  req.stopStrings = a.stops;
   req.keepCache = false;
   req.cancel = &gCancel;
 
@@ -301,7 +358,8 @@ int main(int argc, char** argv) {
   }
   if (!a.statsJson.empty()) {
     std::ostringstream j;
-    j << "{\"schema\": \"lokinfer.e2e.stats/1\", \"engine\": \"lokinfer\", \"model\": " << jsonString(man["model"].asString())
+    j << "{\"schema\": \"lokinfer.e2e.stats/1\", \"engine\": \"lokinfer\", \"config_hash\": \"" << cfgHash
+      << "\", \"config\": " << cfg.toJson(true) << ", \"model\": " << jsonString(man["model"].asString())
       << ", \"variant\": " << jsonString(variant) << ", \"device\": " << jsonString(a.device)
       << ", \"load_ms\": " << (*model)->loadMs() << ", \"runs\": " << results.size()
       << ", \"request\": {\"prompt_tokens\": " << st.promptTokens << ", \"cached_tokens\": " << st.cachedTokens

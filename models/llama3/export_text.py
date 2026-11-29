@@ -51,6 +51,37 @@ def _write_graph(model, name: str, out: Path) -> dict:
     return {"skeleton": skel, "constants": blobs}
 
 
+def e2e_options(gcfg: dict, gen_sha: str, rev: str, hf_id: str) -> dict:
+    """The model's E2E defaults (details doc "E2E Pipeline Configurable"): generation_config.json imported once into
+    the "*" section (do_sample false would mean greedy; a missing max_new_tokens never becomes an output cap), bench
+    constraints, per-device context sizes with their reasons."""
+    imported = {k: gcfg[k] for k in ("temperature", "top_p", "top_k", "do_sample", "eos_token_id") if k in gcfg}
+    star = {}
+    if gcfg.get("do_sample") is False:
+        star["sampler.temperature"] = 0
+    else:
+        if "temperature" in gcfg:
+            star["sampler.temperature"] = gcfg["temperature"]
+        if "top_p" in gcfg:
+            star["sampler.top_p"] = gcfg["top_p"]
+        if "top_k" in gcfg:
+            star["sampler.top_k"] = gcfg["top_k"]
+    return {
+        "_comment": "E2E defaults (docs/how-to-port-transformer-model-details.md 'E2E Pipeline Configurable'), written "
+                    "by models/llama3/export_text.py.",
+        "_generation_config": {"source": f"hf:{hf_id}@{rev}/generation_config.json", "sha256": gen_sha,
+                               "imported": imported},
+        "*": star,
+        "*/bench": {"sampler.temperature": 0, "stop.ignore_eos": True},
+        "*/chat": {"gen.max_output_tokens": 4096,
+                   "_why_gen.max_output_tokens": "a turn must end; the context still bounds it"},
+        "iphone-gpu": {"ctx.size": 8448,
+                       "_why_ctx.size": "the largest dashboard scenario (8192 + 128) + margin; the 1B's KV at 8448 "
+                                        "is 264 MiB (32 KiB / token): far inside the ~6.1 GB app limit"},
+        "mac-gpu": {"ctx.size": 8448, "_why_ctx.size": "the largest dashboard scenario + margin (8B: 1.03 GiB of KV)"},
+    }
+
+
 def export(size: str, out: Path | None = None) -> Path:
     from huggingface_hub import hf_hub_download
     from lokinfer.text import convert_tokenizer
@@ -99,6 +130,8 @@ def export(size: str, out: Path | None = None) -> Path:
         "sha256": {n: PR.sha256(p) for n, p in files.items()},
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
+    (out / "e2e_options.json").write_text(json.dumps(
+        e2e_options(gcfg, manifest["sha256"]["generation_config.json"], rev, hf_id), indent=1) + "\n")
     keep = {p for g in graphs.values() for p in g["constants"]}
     for p in (out / "blobs").iterdir():
         if f"blobs/{p.name}" not in keep:

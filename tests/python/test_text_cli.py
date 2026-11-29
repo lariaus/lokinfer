@@ -34,14 +34,14 @@ def _decode(*args, input=None):
 
 
 def test_decode_stdout_is_only_text():
-    r = _decode("-p", "What is 2+2? Answer with one word.", "--date", "26 Jul 2024", "-n", "8", "--dump-stats")
+    r = _decode("-p", "What is 2+2? Answer with one word.", "--date", "26 Jul 2024", "-n", "8", "--dump-stats", "--greedy")
     assert r.returncode == 0, r.stderr
     assert r.stdout.strip().lower().startswith("4") or "four" in r.stdout.lower()
     assert "[stats]" not in r.stdout and "[stats]" in r.stderr and "TTFT" in r.stderr
 
 
 def test_decode_prompt_file_stdin_and_raw():
-    r = _decode("--raw", "-f", "-", "-n", "4", "--ignore-eos", input="<|begin_of_text|>The capital of France is")
+    r = _decode("--raw", "-f", "-", "-n", "4", "--ignore-eos", "--greedy", input="<|begin_of_text|>The capital of France is")
     assert r.returncode == 0 and "Paris" in r.stdout
 
 
