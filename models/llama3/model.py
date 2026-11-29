@@ -667,8 +667,14 @@ def build_generate(sd: dict, size: str, device: str = "gpu", variant: str = "bas
     def layer_opt(i, h, pos, kc, vc, inv, last):
         p = f"layer.{i}."
         qkv = O.rmsnorm_gemm_nk_opt(h, c(p + "ln1.g"), c(p + "qkv.wt"), cfg.eps)
-        q = O.rope_kv_opt(qkv, inv, pos, kc, vc)
-        att = O.attention_gqa_opt(q, kc, vc, pos, q_heads=cfg.q_heads, kv_heads=cfg.kv_heads)
+        if model_opts.get("model.f16_fused_rope_attn", "1") == "1":
+            # RoPE + the KV write in the decode attention's prologue at T = 1, head dim 128 (bit-identical; the
+            # quantized graphs' path since C12; the E2E research pass found the f16 graph never took it, 2026-11-29);
+            # other shapes: the same two kernels as below
+            att = O.attention_rope_kv_opt(qkv, inv, pos, kc, vc, q_heads=cfg.q_heads, kv_heads=cfg.kv_heads)
+        else:
+            q = O.rope_kv_opt(qkv, inv, pos, kc, vc)
+            att = O.attention_gqa_opt(q, kc, vc, pos, q_heads=cfg.q_heads, kv_heads=cfg.kv_heads)
         if last:  # only the last row's logits are used (llama.cpp / MLX do the same)
             att, h = tail_row(att), tail_row(h)
         h = O.gemm_add_nk_opt(att, c(p + "o.wt"), h)
