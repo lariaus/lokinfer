@@ -1,5 +1,12 @@
 # GPT-2 124M on lokinfer (prefill)
 
+## Supported variants
+
+The exact checkpoints lokinfer supports (model, precision lokinfer computes in, device; GPU only here, other devices in the text below):
+
+- gpt2 f32 on Mac GPU (openai-community/gpt2)
+- gpt2 f32 on iPhone GPU (openai-community/gpt2)
+
 > Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
 
 HF `GPT2LMHeadModel` "openai-community/gpt2" (pinned revision), f32. lokinfer runs the **prefill forward**: token ids

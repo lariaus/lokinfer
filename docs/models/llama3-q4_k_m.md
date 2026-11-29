@@ -1,5 +1,12 @@
 # Llama 3 Q4_K_M (llama.cpp GGUF) on lokinfer
 
+## Supported variants
+
+The exact checkpoints lokinfer supports (model, precision lokinfer computes in, device; GPU only here, other devices in the text below):
+
+- llama-3.1-8b-instruct GGUF Q4_K_M on Mac GPU (bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf)
+- llama-3.2-3b-instruct GGUF Q4_K_M on iPhone GPU (bartowski/Llama-3.2-3B-Instruct-GGUF/Llama-3.2-3B-Instruct-Q4_K_M.gguf)
+
 The Llama 3 port of [llama3.md](llama3.md) on llama.cpp's Q4_K_M GGUF files, the most used llama.cpp quantization.
 Q4_K_M is a per-tensor mix:
 - **Q4_K** for most matrices: 256-value super-blocks with f16 `d` / `dmin` and 8 sub-blocks of 32 values. Each

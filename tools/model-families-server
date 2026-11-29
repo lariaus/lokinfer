@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Serves perf/ (models.html) on 127.0.0.1:8768 and saves the accepted model families: POST /save {"accepted": [ids]}
-rewrites perf/model_families.json's "accepted" list (atomic). Usage: tools/model-families-server [PORT]"""
+"""Serves perf/ (models.html, variants.html) on 127.0.0.1:8768 and saves the toggles: POST /save {"accepted": [ids]}
+rewrites perf/model_families.json's "accepted" list, POST /save-variants perf/model_variants.json's (atomic).
+Usage: tools/model-families-server [PORT]"""
 import http.server
 import json
 import os
@@ -9,6 +10,7 @@ from pathlib import Path
 
 PERF = Path(__file__).resolve().parents[1] / "perf"
 DB = PERF / "model_families.json"
+DBS = {"/save": (DB, "families"), "/save-variants": (PERF / "model_variants.json", "variants")}
 
 
 class H(http.server.SimpleHTTPRequestHandler):
@@ -20,16 +22,17 @@ class H(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
     def do_POST(self):
-        if self.path != "/save":
+        if self.path not in DBS:
             self.send_error(404)
             return
+        db, key = DBS[self.path]
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-        data = json.loads(DB.read_text())
-        ids = {f["id"] for f in data["families"]}
+        data = json.loads(db.read_text())
+        ids = {f["id"] for f in data[key]}
         data["accepted"] = [i for i in body.get("accepted", []) if i in ids]
-        tmp = DB.with_suffix(".tmp")
+        tmp = db.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n")
-        os.replace(tmp, DB)
+        os.replace(tmp, db)
         self.send_response(204)
         self.end_headers()
 

@@ -86,3 +86,4 @@ Output (git-ignored) goes to `e2e-runs/qwen_asr/<run>/`:
 | run | automatic | lokinfer Mac GPU vs Python | lokinfer iPhone GPU vs Python | Python bf16 vs Python (baseline) | WER vs original (Python / Mac / iPhone) | reading |
 |---|---|---|---|---|---|---|
 | 2026-11-15 | PASS (55 items: 50 TTS + 5 recordings; Mac + iPhone re-run 11:57 with the certified LM head (P11): still 55 / 55 identical) | WER 0, identical 55 / 55 | WER 0, identical 55 / 55 | WER 0.04 %, identical 53 / 55 (2 recordings) | 0.57 % / 0.57 % / 0.57 % | approved by the user (2026-11-15) |
+| 2026-11-29 | PASS (55 items: 50 TTS + 5 recordings) | WER 0, identical 55 / 55 | WER 0, identical 55 / 55 | WER 0.04 %, identical 53 / 55 | 0.57 % / 0.57 % / 0.57 % | approved by the user (2026-11-29) |

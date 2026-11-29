@@ -1,0 +1,28 @@
+Quant Comparison
+
+Comparison only on LLama-3.1 iphone and mac.
+Need more results for better infos
+
+
+# 8 Bytes quantization
+
+Formats:
+- int8 (MLX)
+- Q8_0 (llama.cpp)
+- MXFP8
+
+Clear winner: Q8_0 (llama.cpp)
+It's the fastest on both iPhone and Mac, and the most precise too.
+MXFP8 is 1% faster on iPhone, but less precise so not worth it.
+
+# 4 bytes quantization
+
+Formats:
+- MLX 4-bit
+- Q4_K_M (llama.cpp)
+- MXFP4
+
+
+Nuanced winner: MLX 4-bit.
+Beaten by 3% by MXFP4 on iPhone, but better precision.
+Q4_K_M is the most precise but also has the worst perf (-12% mac, -22% iphone).

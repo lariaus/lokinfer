@@ -180,6 +180,13 @@ class RemoteDevice:
             try:
                 s = socket.create_connection((host, port), timeout=timeout)
                 s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                # Keepalive: a connection whose peer silently vanished (USB link reset: the phone's tunnel comes back
+                # under a new address, the old TCP stream is dead) fails in ~25 s instead of waiting out `timeout`
+                # (900 s in the tests; 2026-11-29: five link resets in 5 min each parked a phone test for 15 min).
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+                for opt, val in (("TCP_KEEPALIVE", 10), ("TCP_KEEPINTVL", 5), ("TCP_KEEPCNT", 3)):
+                    if hasattr(socket, opt):
+                        s.setsockopt(socket.IPPROTO_TCP, getattr(socket, opt), val)
                 dev = cls(s)
                 dev._addr = (host, port, timeout)
                 return dev
@@ -246,6 +253,12 @@ class RemoteDevice:
             if magic != MAGIC or rrid != rid or rtype != mtype:
                 raise RemoteError("protocol desync")
             body = self._recv(n)
+            # transfer accounting (tests/conftest.py LOKINFER_TEST_TRAFFIC: bytes per test and message type)
+            t = self.__dict__.setdefault("traffic", {})
+            c = t.setdefault(mtype, [0, 0, 0])
+            c[0] += len(payload) + _HDR.size
+            c[1] += n + _HDR.size
+            c[2] += 1
         except (OSError, RemoteError) as e:
             # A timeout or error mid-frame leaves the stream at an unknown position: never reuse it (the next
             # call would read this call's late reply).

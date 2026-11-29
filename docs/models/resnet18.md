@@ -1,5 +1,12 @@
 # ResNet-18 on lokinfer
 
+## Supported variants
+
+The exact checkpoints lokinfer supports (model, precision lokinfer computes in, device; GPU only here, other devices in the text below):
+
+- resnet-18 f32 on Mac GPU (torchvision resnet18, IMAGENET1K_V1)
+- resnet-18 f32 on iPhone GPU (torchvision resnet18, IMAGENET1K_V1)
+
 ImageNet ResNet-18 (`torchvision.models.resnet18`, IMAGENET1K_V1 weights), forward only: normalized image
 `f32[N, 3, H, W]` → logits `f32[N, 1000]`. Plan and op inventory: `impl-notes/research-models.md` §2.
 

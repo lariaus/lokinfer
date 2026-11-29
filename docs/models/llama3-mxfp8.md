@@ -1,5 +1,11 @@
 # Llama 3 MXFP8 (MLX microscaling) on lokinfer
 
+## Supported variants
+
+The exact checkpoints lokinfer supports (model, precision lokinfer computes in, device; GPU only here, other devices in the text below):
+
+- llama-3.2-3b-instruct MLX MXFP8 on iPhone GPU (mlx-community/Llama-3.2-3B-Instruct-bf16 converted with mlx_lm.convert -q --q-mode mxfp8)
+
 The Llama 3.2 3B port of [llama3.md](llama3.md) in MLX's `mxfp8` quantization mode, iPhone only (the Mac is not a
 target; it runs the reference, the goldens and the kernel tests). The checkpoint is
 `mlx_lm.convert -q --q-mode mxfp8` of the bf16 model (`meta-llama/Llama-3.2-3B-Instruct`, the same bf16 weights as

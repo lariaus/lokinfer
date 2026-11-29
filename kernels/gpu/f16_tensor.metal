@@ -1553,9 +1553,17 @@ template [[host_name("lk_f16t_gemm_q8s_nax_f32")]] [[kernel]] decltype(lk_f16t_g
       lk_f16t_gemm_q8s_nax<false, 4, HD, float>;
 LKT_GEMM_Q4S("", false)
 LKT_GEMM_Q4S("_hd", true)
-template [[host_name("lk_f16t_gemm_q80s_nax")]] [[kernel]] decltype(lk_f16t_gemm_q8s_nax<false, 80>) lk_f16t_gemm_q8s_nax<false, 80>;
-template [[host_name("lk_f16t_gemm_swiglu_q80s_nax")]] [[kernel]] decltype(lk_f16t_gemm_q8s_nax<true, 80>) lk_f16t_gemm_q8s_nax<true, 80>;
-template [[host_name("lk_f16t_gemm_q80s_nax_f32")]] [[kernel]] decltype(lk_f16t_gemm_q8s_nax<false, 80, false, float>) lk_f16t_gemm_q8s_nax<false, 80, false, float>;
+// Q8_0 shared-B: the plain and the half-dequant (_hd) variants; f16_gpu.cpp asks for "_hd" when the half dequant is on
+// (2026-11-29 full test: the _hd names were missing, "not in metallib" x 3 per Q8_0 graph build on the phone)
+#define LKT_GEMM_Q80S(sfx, HD)                                                                                        \
+  template [[host_name("lk_f16t_gemm_q80s_nax" sfx)]] [[kernel]] decltype(lk_f16t_gemm_q8s_nax<false, 80, HD>)            \
+      lk_f16t_gemm_q8s_nax<false, 80, HD>;                                                                             \
+  template [[host_name("lk_f16t_gemm_swiglu_q80s_nax" sfx)]] [[kernel]] decltype(lk_f16t_gemm_q8s_nax<true, 80, HD>)      \
+      lk_f16t_gemm_q8s_nax<true, 80, HD>;                                                                              \
+  template [[host_name("lk_f16t_gemm_q80s_nax_f32" sfx)]] [[kernel]] decltype(lk_f16t_gemm_q8s_nax<false, 80, HD, float>) \
+      lk_f16t_gemm_q8s_nax<false, 80, HD, float>;
+LKT_GEMM_Q80S("", false)
+LKT_GEMM_Q80S("_hd", true)
 
 // MLX's staged quantized-matmul structure (quantized_nax.h qmm_t_nax_staged_impl; 2026-11-11, docs/impl-notes/
 // research-dequant-gemm-prefill.md) on the 12-bit planes: 128 threads = 4 simdgroups x 16 rows (BM = 64), BN = 64

@@ -1,5 +1,12 @@
 # Llama 3 Q8_0 (llama.cpp GGUF) on lokinfer
 
+## Supported variants
+
+The exact checkpoints lokinfer supports (model, precision lokinfer computes in, device; GPU only here, other devices in the text below):
+
+- llama-3.1-8b-instruct GGUF Q8_0 on Mac GPU (bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/Meta-Llama-3.1-8B-Instruct-Q8_0.gguf)
+- llama-3.2-3b-instruct GGUF Q8_0 on iPhone GPU (bartowski/Llama-3.2-3B-Instruct-GGUF/Llama-3.2-3B-Instruct-Q8_0.gguf)
+
 The Llama 3 port of [llama3.md](llama3.md) on llama.cpp's Q8_0 GGUF files, the format people run in llama.cpp /
 Ollama / LM Studio: every matrix (embedding and LM head included) in blocks of 32 weights, one f16 scale `d` + 32
 int8 `q` per block (34 bytes, 8.5 bits per weight), `w = d * q`, no offset; norm gains F32. The files are used as

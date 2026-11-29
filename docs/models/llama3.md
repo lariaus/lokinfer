@@ -1,5 +1,12 @@
 # Llama 3 (f16) on lokinfer
 
+## Supported variants
+
+The exact checkpoints lokinfer supports (model, precision lokinfer computes in, device; GPU only here, other devices in the text below):
+
+- llama-3.1-8b-instruct f16 on Mac GPU (meta-llama/Llama-3.1-8B-Instruct, bf16 checkpoint folded to f16)
+- llama-3.2-1b-instruct f16 on iPhone GPU (meta-llama/Llama-3.2-1B-Instruct, bf16 checkpoint folded to f16)
+
 Meta Llama 3 decoder-only LMs, f16 weights (the checkpoints ship bf16; folded to f16 offline), forward pass only: no
 tokenizer, sampling or chat pipeline in the graph. Two sizes, one code path (`models/llama3/`):
 

@@ -1,5 +1,12 @@
 # Llama 3 8-bit (MLX affine int8) on lokinfer
 
+## Supported variants
+
+The exact checkpoints lokinfer supports (model, precision lokinfer computes in, device; GPU only here, other devices in the text below):
+
+- llama-3.1-8b-instruct MLX 8-bit on Mac GPU (mlx-community/Meta-Llama-3.1-8B-Instruct-8bit)
+- llama-3.2-3b-instruct MLX 8-bit on iPhone GPU (mlx-community/Llama-3.2-3B-Instruct-8bit)
+
 The Llama 3 port of [llama3.md](llama3.md) on MLX's 8-bit checkpoints: every matmul weight (including the embedding
 and the LM head) is int8 in groups of 64 along K with an f16 scale and bias per group, `w = s * q + b` (q unsigned
 0..255). The checkpoints are loaded as they are (no re-quantization); "the model" is the exactly dequantized weights.

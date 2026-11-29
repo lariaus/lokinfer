@@ -23,9 +23,13 @@
 #include <cmath>
 #include <csignal>
 #include <span>
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
+#include <deque>
+#include <condition_variable>
 #include <filesystem>
 #include <memory>
 #include <unordered_map>
@@ -1396,42 +1400,110 @@ Status runServer(const ServerOptions& opts) {
   std::signal(SIGPIPE, SIG_IGN);
   std::error_code ec;
   std::filesystem::create_directories(opts.blobDir, ec);
-  int fd = ::socket(AF_INET6, SOCK_STREAM, 0);
-  if (fd < 0) return Status::error("socket() failed");
   int one = 1, zero = 0;
-  ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-  ::setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &zero, sizeof zero);  // dual-stack
-  sockaddr_in6 addr{};
-  addr.sin6_family = AF_INET6;
-  addr.sin6_port = htons(opts.port);
-  addr.sin6_addr = in6addr_any;
-  if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0 || ::listen(fd, 4) != 0) {
-    ::close(fd);
-    return Status::error("cannot listen on port " + std::to_string(opts.port));
-  }
+  auto listenOn = [&]() -> int {
+    int s = ::socket(AF_INET6, SOCK_STREAM, 0);
+    if (s < 0) return -1;
+    ::setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    ::setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, &zero, sizeof zero);  // dual-stack
+    sockaddr_in6 addr{};
+    addr.sin6_family = AF_INET6;
+    addr.sin6_port = htons(opts.port);
+    addr.sin6_addr = in6addr_any;
+    if (::bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0 || ::listen(s, 4) != 0) {
+      ::close(s);
+      return -1;
+    }
+    return s;
+  };
+  int fd = listenOn();
+  if (fd < 0) return Status::error("cannot listen on port " + std::to_string(opts.port));
   if (opts.verbose) std::printf("lokinfer remote executor listening on [::]:%u\n", opts.port), std::fflush(stdout);
-  Session session(opts);
+  // One session at a time, the NEWEST client wins: an acceptor thread keeps accepting while a session runs; a new
+  // client shuts the running session's socket down (its blocked recv returns, the session ends and frees its models)
+  // and is served next. 2026-11-29 full test: a USB cable re-plug reset the CoreDevice tunnel mid-run; the client
+  // reconnected over the new tunnel, but the server sat in the old session (its peer silently gone) and the new
+  // connection waited in the listen backlog: the phone pytest hung for minutes per test.
+  std::mutex m;
+  std::condition_variable cv;
+  std::deque<int> pending;
+  int active = -1;
+  std::atomic<bool> stopping{false};
+  std::thread acceptor([&] {
+    while (!stopping) {
+      int c = ::accept(fd, nullptr, nullptr);
+      if (stopping) {
+        if (c >= 0) ::close(c);
+        break;
+      }
+      if (c < 0) {
+        if (errno == EINTR || errno == ECONNABORTED) continue;
+        // The listening socket itself is dead: iOS defuncts a backgrounded app's sockets (2026-11-29, full test:
+        // LokiHost alive, port 47800 refused, `continue` spun on the failing accept forever and a phone pytest hung in
+        // its reconnect loop). Re-create the listener (back off while the port is not yet bindable).
+        const int err = errno;
+        std::printf("accept failed (errno %d: %s): re-listening\n", err, std::strerror(err)), std::fflush(stdout);
+        ::close(fd);
+        for (int ms = 100; !stopping; ms = std::min(ms * 2, 2000)) {
+          fd = listenOn();
+          if (fd >= 0) break;
+          std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        }
+        if (opts.verbose) std::printf("lokinfer remote executor listening on [::]:%u\n", opts.port), std::fflush(stdout);
+        continue;
+      }
+      ::setsockopt(c, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+      // A client that vanishes without closing (Mac asleep, tunnel reset) must not wedge the session either:
+      // keepalive probes find a dead peer in ~25 s; writing to a closed peer returns an error instead of SIGPIPE.
+      int idle = 10, intvl = 5, cnt = 3;
+      ::setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+      ::setsockopt(c, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof one);
+      ::setsockopt(c, IPPROTO_TCP, TCP_KEEPALIVE, &idle, sizeof idle);
+      ::setsockopt(c, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof intvl);
+      ::setsockopt(c, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof cnt);
+      std::lock_guard<std::mutex> lk(m);
+      for (int old : pending) ::close(old);  // never-served older clients are stale too
+      pending.clear();
+      if (active >= 0) {
+        if (opts.verbose) std::printf("new client: ending the current session\n"), std::fflush(stdout);
+        ::shutdown(active, SHUT_RDWR);
+      }
+      pending.push_back(c);
+      cv.notify_one();
+    }
+  });
   bool keepGoing = true;
-  while (keepGoing) {
-    int c = ::accept(fd, nullptr, nullptr);
-    if (c < 0) continue;
-    ::setsockopt(c, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-    // One client at a time: a client that vanishes without closing (Mac asleep, tunnel reset) must not wedge the
-    // loop. Keepalive probes find a dead peer in ~25 s (recv then fails and the next client is accepted); writing to
-    // a closed peer returns an error instead of killing the process with SIGPIPE.
-    int idle = 10, intvl = 5, cnt = 3;
-    ::setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
-    ::setsockopt(c, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof one);
-    ::setsockopt(c, IPPROTO_TCP, TCP_KEEPALIVE, &idle, sizeof idle);
-    ::setsockopt(c, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof intvl);
-    ::setsockopt(c, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof cnt);
-    if (opts.verbose) std::printf("client connected\n"), std::fflush(stdout);
-    keepGoing = session.serve(c);
-    ::close(c);
-    const size_t freed = session.endClient();
-    if (opts.verbose) std::printf("client disconnected (%zu models / tensors freed)\n", freed), std::fflush(stdout);
+  {
+    Session session(opts);
+    while (keepGoing) {
+      int c;
+      {
+        std::unique_lock<std::mutex> lk(m);
+        cv.wait(lk, [&] { return !pending.empty(); });
+        c = pending.front();
+        pending.pop_front();
+        active = c;
+      }
+      if (opts.verbose) std::printf("client connected\n"), std::fflush(stdout);
+      keepGoing = session.serve(c);
+      {
+        std::lock_guard<std::mutex> lk(m);
+        active = -1;
+      }
+      ::close(c);
+      const size_t freed = session.endClient();
+      if (opts.verbose) std::printf("client disconnected (%zu models / tensors freed)\n", freed), std::fflush(stdout);
+    }
   }
+  // SHUTDOWN: stop the acceptor (closing the listening socket makes its accept return)
+  stopping = true;
+  ::shutdown(fd, SHUT_RDWR);
   ::close(fd);
+  acceptor.join();
+  {
+    std::lock_guard<std::mutex> lk(m);
+    for (int c : pending) ::close(c);
+  }
   return Status::ok();
 }
 

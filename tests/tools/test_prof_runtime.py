@@ -104,7 +104,9 @@ def server(tmp_path_factory):
     proc = subprocess.Popen([str(SERVE), "--port", str(port), "--blobs", str(tmp_path_factory.mktemp("blobs"))],
                             stdout=subprocess.DEVNULL)
     try:
-        dev = RemoteDevice.connect("127.0.0.1", port)
+        # gpu_inspect([]) builds a pipeline for every kernel: 1156 functions took 73 s on 2026-11-29 (the library grew
+        # with the Llama ports), past the 30 s default receive timeout
+        dev = RemoteDevice.connect("127.0.0.1", port, timeout=600.0)
         yield dev
         dev.shutdown()
         dev.close()

@@ -55,20 +55,31 @@ def test_1b_gpu_greedy(gen_1b, case):
     _check_tokens(toks, g, f"1b gpu {case}")
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="class")
 def gen_8b():
-    # the 8B: the optimized variant only (big-model rule, docs/correctness-testing.md; its basic ops are op-tested)
+    # the 8B: the optimized variant only (big-model rule, docs/correctness-testing.md; its basic ops are op-tested).
+    # Class scope, freed at the class end: module scope kept these 16 GB alive while test_certified_head_decode[8b]
+    # loaded its own copy and the 8-bit tests theirs (2026-11-29 full test: pytest at 30 GB, 14.6 GB of swap)
     if not Path(M.WEIGHTS_DIR.format(size="8b"), "DONE").exists():
         pytest.skip("no folded 8B weights (models.llama3.model.fold_checkpoint('8b'))")
-    return M.build_generate(M.load_weights("8b"), "8b", "gpu", variant="opt", options=M.runtime_options("mac-gpu"))
+    gen = M.build_generate(M.load_weights("8b"), "8b", "gpu", variant="opt", options=M.runtime_options("mac-gpu"))
+    yield gen
+    del gen
+    import gc
+    gc.collect()
 
 
-@pytest.mark.parametrize("case", [pytest.param(c, marks=slow) for c in ("short", "medium", "long", "xlong")])
-def test_8b_gpu_greedy(gen_8b, case):
-    g = _golden("8b", case)
-    ids = g["prompt"]
-    toks = M.greedy(gen_8b, ids, len(g["tokens"]), kv=M.kv_cache("8b", len(ids) + len(g["tokens"]), "gpu"))
-    _check_tokens(toks, g, f"8b gpu {case}")
+class TestF16_8B:
+    @pytest.mark.parametrize("case", [pytest.param(c, marks=slow) for c in ("short", "medium", "long", "xlong")])
+    def test_8b_gpu_greedy(self, gen_8b, case):
+        g = _golden("8b", case)
+        ids = g["prompt"]
+        toks = M.greedy(gen_8b, ids, len(g["tokens"]), kv=M.kv_cache("8b", len(ids) + len(g["tokens"]), "gpu"))
+        _check_tokens(toks, g, f"8b gpu {case}")
+
+    @pytest.mark.parametrize("case", [pytest.param("short", marks=slow), pytest.param("medium", marks=slow)])
+    def test_8b_logit_bounds(self, gen_8b, case):
+        _check_logit_bounds(gen_8b, "8b", case)
 
 
 @pytest.mark.parametrize("size,case", [("1b", "short"), ("1b", "medium"), pytest.param("1b", "xlong", marks=slow),
@@ -79,11 +90,17 @@ def test_certified_head_decode(size, case):
         pytest.skip(f"no folded {size} weights")
     sd = M.load_weights(size)
     o = M.runtime_options("mac-gpu")
-    gen = M.build_generate(sd, size, "gpu", "opt", options=o)
-    dec = M.build_generate(sd, size, "gpu", "opt", options=o, token_io=True)
-    g = _golden(size, case)
-    ids = g["prompt"]
-    toks = M.greedy_dec(gen, dec, ids, len(g["tokens"]), kv=M.kv_cache(size, len(ids) + len(g["tokens"]), "gpu"))
+    try:
+        gen = M.build_generate(sd, size, "gpu", "opt", options=o)
+        dec = M.build_generate(sd, size, "gpu", "opt", options=o, token_io=True)
+        g = _golden(size, case)
+        ids = g["prompt"]
+        toks = M.greedy_dec(gen, dec, ids, len(g["tokens"]), kv=M.kv_cache(size, len(ids) + len(g["tokens"]), "gpu"))
+    finally:  # free the 8B's 16 GB before the next case loads its own (2026-11-29: the second 8B case hit the GPU
+        # working-set limit, 26.79 GB, while the first one's arrays waited for the garbage collector)
+        gen = dec = sd = None
+        import gc
+        gc.collect()
     _check_tokens(toks, g, f"{size} certified head {case}")
 
 
@@ -148,9 +165,6 @@ def test_1b_logit_bounds(gen_1b, case):
     _check_logit_bounds(gen_1b, "1b", case)
 
 
-@pytest.mark.parametrize("case", [pytest.param("short", marks=slow), pytest.param("medium", marks=slow)])
-def test_8b_logit_bounds(gen_8b, case):
-    _check_logit_bounds(gen_8b, "8b", case)
 
 
 # The 8-bit port (docs/impl-notes/llama3-q8-port-plan.md): MLX's 8-bit affine checkpoint, goldens from

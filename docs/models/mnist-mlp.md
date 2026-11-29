@@ -1,5 +1,12 @@
 # MNIST MLP on lokinfer
 
+## Supported variants
+
+The exact checkpoints lokinfer supports (model, precision lokinfer computes in, device; GPU only here, other devices in the text below):
+
+- mnist-mlp f32 on Mac GPU (Vecrist/mnist-pytorch-digit-classifiers)
+- mnist-mlp f32 on iPhone GPU (Vecrist/mnist-pytorch-digit-classifiers)
+
 > Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
 
 A 784 → 128 → 64 → 10 multilayer perceptron (ReLU between layers), the smallest real model of the plan. It exercises

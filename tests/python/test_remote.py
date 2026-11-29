@@ -637,3 +637,39 @@ def test_server_survives_a_dead_stdout(tmp_path):
     finally:
         if proc.poll() is None:
             proc.kill()
+
+
+@pytest.mark.local_only
+def test_newest_client_replaces_a_stuck_session(tmp_path):
+    """A stale session must not block the next client (2026-11-29 full test: a USB re-plug reset the phone's tunnel;
+    the client reconnected, but the server sat in the old session and the new connection waited in the backlog). A
+    client that connects while another session is open (here: one that never sends anything) is served at once, and
+    the old connection is closed by the server."""
+    import time
+
+    if not SERVE.exists():
+        pytest.skip("lokinfer-serve not built")
+    port = free_port()
+    proc = subprocess.Popen([str(SERVE), "--port", str(port), "--blobs", str(tmp_path)], stdout=subprocess.DEVNULL)
+    try:
+        stale = None
+        for _ in range(100):
+            try:
+                stale = socket.create_connection(("127.0.0.1", port), timeout=1)
+                break
+            except OSError:
+                time.sleep(0.05)
+        assert stale is not None
+        time.sleep(0.2)  # the server is now inside the stale session, blocked in recv
+        t0 = time.time()
+        dev = RemoteDevice.connect("127.0.0.1", port, timeout=10.0)
+        assert "features" in dev.info and time.time() - t0 < 5, "the new client waited behind the stale session"
+        stale.settimeout(5)
+        assert stale.recv(1) == b"", "the stale connection was not closed by the server"
+        stale.close()
+        dev.shutdown()
+        dev.close()
+        proc.wait(timeout=10)  # SHUTDOWN still stops the server (acceptor thread joined)
+    finally:
+        if proc.poll() is None:
+            proc.kill()

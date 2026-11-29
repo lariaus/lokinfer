@@ -1,5 +1,12 @@
 # Qwen3-ASR-1.7B on lokinfer
 
+## Supported variants
+
+The exact checkpoints lokinfer supports (model, precision lokinfer computes in, device; GPU only here, other devices in the text below):
+
+- qwen3-asr-1.7b f16 on Mac GPU (Qwen/Qwen3-ASR-1.7B-hf, bf16 checkpoint cast to f16)
+- qwen3-asr-1.7b f16 on iPhone GPU (Qwen/Qwen3-ASR-1.7B-hf, bf16 checkpoint cast to f16)
+
 > Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
 
 Status (2026-11-07): **phase 1 complete** (plan `impl-notes/qwen3-asr-port-plan.md`, research

@@ -1,5 +1,12 @@
 # MobileNetV2 on lokinfer
 
+## Supported variants
+
+The exact checkpoints lokinfer supports (model, precision lokinfer computes in, device; GPU only here, other devices in the text below):
+
+- mobilenet-v2 f32 on Mac GPU (torchvision mobilenet_v2, IMAGENET1K_V1)
+- mobilenet-v2 f32 on iPhone GPU (torchvision mobilenet_v2, IMAGENET1K_V1)
+
 ImageNet MobileNetV2 (`torchvision.models.mobilenet_v2`, IMAGENET1K_V1 weights), forward only: normalized image
 `f32[N, 3, H, W]` → logits `f32[N, 1000]`. Plan: `impl-notes/research-models.md` §3. It is the runtime-overhead case
 (many small kernels): the record/replay (ICB) experiment in M6 uses it.

@@ -58,6 +58,7 @@ Output (git-ignored): `e2e-runs/kokoro/<run>/`: inputs, `audio/<backend>/<id>.wa
 |---|---|---|---|---|---|
 | 2026-11-03 | PASS | 0.99700 / 0.99001 | (see its summary.json) | 0.99710 / 0.99137 | approved by the user |
 | 2026-11-14 | PASS (225 / 225, durations identical, 3 outliers each = short words / "A", within Py-vs-Py spread) | 0.99700 / 0.99001 | 0.99702 / 0.99048 | 0.99710 / 0.99137 | approved by the user (2026-11-14) |
+| 2026-11-29 | PASS (225 / 225, durations identical, 3 outliers each = short words / "A", within Py-vs-Py spread; Python refs reused: inputs byte-identical to 2026-11-14) | 0.99700 / 0.99001 | 0.99702 / 0.99048 | 0.99710 / 0.99137 | approved by the user (2026-11-29) |
 
 2026-11-14 notes: the Python references were reused from 2026-11-03 (inputs byte-identical); Mac GPU vs iPhone GPU
 median 0.99998.

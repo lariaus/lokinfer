@@ -1,5 +1,12 @@
 # Kokoro-82M on lokinfer
 
+## Supported variants
+
+The exact checkpoints lokinfer supports (model, precision lokinfer computes in, device; GPU only here, other devices in the text below):
+
+- kokoro-82m f32 on Mac GPU (hexgrad/Kokoro-82M)
+- kokoro-82m f32 on iPhone GPU (hexgrad/Kokoro-82M)
+
 > Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
 
 Kokoro-82M is a text-to-speech model (StyleTTS2-style prosody + an iSTFTNet vocoder). lokinfer runs its forward:

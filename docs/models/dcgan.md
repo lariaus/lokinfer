@@ -1,5 +1,12 @@
 # DCGAN 64×64 (Generator + Discriminator) on lokinfer
 
+## Supported variants
+
+The exact checkpoints lokinfer supports (model, precision lokinfer computes in, device; GPU only here, other devices in the text below):
+
+- dcgan-celeba f32 on Mac GPU (hussamalafandi/DCGAN_CelebA)
+- dcgan-celeba f32 on iPhone GPU (hussamalafandi/DCGAN_CelebA)
+
 The PyTorch DCGAN tutorial architecture (nz 100, ngf = ndf = 64, nc 3) with the CelebA weights of
 `hussamalafandi/DCGAN_CelebA` (MIT, pinned revision). The weights are loaded strictly into our own copy of the
 tutorial classes; the repo's `dcgan.py` is never executed. Plan: `impl-notes/research-models.md` §4.

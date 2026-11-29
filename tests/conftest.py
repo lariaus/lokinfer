@@ -20,6 +20,7 @@ on the Mac (same server code), for tests that talk to the remote protocol direct
 """
 from __future__ import annotations
 
+import json
 import os
 import socket
 import subprocess
@@ -77,8 +78,26 @@ def device_name(pytestconfig) -> str:
     return pytestconfig.getoption("--device")
 
 
+def _traffic(dev):
+    return {k: list(v) for k, v in (dev.__dict__.get("traffic") or {}).items()} if dev is not None else {}
+
+
+def _log_traffic(request, dev, before):
+    """LOKINFER_TEST_TRAFFIC=<file>: one JSON line per test with the bytes sent / received over the remote connection
+    per message type (2026-11-29: a phone --run-long session moved 50+ GB over USB; this finds the tests that do)."""
+    path = os.environ.get("LOKINFER_TEST_TRAFFIC")
+    if not path or dev is None:
+        return
+    after = _traffic(dev)
+    d = {k: [a - b for a, b in zip(v, before.get(k, [0, 0, 0]))] for k, v in after.items()}
+    d = {k: v for k, v in d.items() if v[2]}
+    out, inn = sum(v[0] for v in d.values()), sum(v[1] for v in d.values())
+    with open(path, "a") as f:
+        f.write(json.dumps({"test": request.node.nodeid, "out": out, "in": inn, "by_type": d}) + "\n")
+
+
 @pytest.fixture(autouse=True)
-def _remote_reconnect():
+def _remote_reconnect(request):
     """Before every test: a remote session broken by an earlier test (server crash / kill) is reconnected, so one
     crash fails one test instead of every test after it."""
     dev = _state["device"]
@@ -86,12 +105,14 @@ def _remote_reconnect():
         dev.reconnect()
         _state["mirrors"] = {}
     _state["test_models"] = []
+    traffic0 = _traffic(dev)
     yield
     # Free the models this test loaded through the harness (FREE_MODEL; their cached ids go too): the server keeps a
     # connection's models until it ends, and a long --device=iphone session piled them up until iOS killed LokiHost
     # (2026-11-06). Fixtures that hold their own models / device tensors on the session are not touched (a reconnect
     # here would free those too).
     dev = _state["device"]
+    _log_traffic(request, dev, traffic0)
     held, _state["test_models"] = _state.get("test_models", []), []
     if dev is not None and not dev.broken and dev.supports("free_model"):
         session = dev.__dict__.get("session", 0)

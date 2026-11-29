@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Model variants</title>
+<style>
+  :root { --bg: #f7f7f5; --card: #fff; --fg: #1d1d1f; --muted: #6e6e73; --line: #e3e3e0; --on: #2f7d4f; --off: #c7c7cc; --tag: #eef0f3; --tight: #a8740f; --err: #c0392b; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161617; --card: #1f1f21; --fg: #f2f2f2; --muted: #a1a1a6; --line: #333336; --on: #3fb06c; --off: #48484a; --tag: #2a2b2f; --tight: #d9a640; --err: #e0786b; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; }
+  main { max-width: 920px; margin: 0 auto; padding: 28px 16px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 24px 0 8px; }
+  .sub { color: var(--muted); margin: 0 0 12px; font-size: 13.5px; }
+  .bar { position: sticky; top: 0; z-index: 2; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; padding: 10px 0; background: var(--bg); font-size: 13.5px; color: var(--muted); border-bottom: 1px solid var(--line); }
+  .bar b { color: var(--fg); }
+  .bar label { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
+  .status { margin-left: auto; }
+  ul { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  li { display: flex; gap: 12px; align-items: flex-start; padding: 9px 14px; border-top: 1px solid var(--line); }
+  li:first-child { border-top: 0; }
+  li.on { background: color-mix(in srgb, var(--on) 8%, var(--card)); }
+  .txt { flex: 1; min-width: 0; }
+  .line { font-size: 14.5px; }
+  .line b { font-weight: 600; }
+  .src { color: var(--muted); }
+  .src a { color: inherit; text-decoration: none; border-bottom: 1px dotted var(--muted); word-break: break-all; }
+  .meta { color: var(--muted); font-size: 12.5px; margin-top: 1px; }
+  .tight { color: var(--tight); }
+  .sw { position: relative; flex: none; width: 42px; height: 26px; margin-top: 1px; }
+  .sw input { opacity: 0; width: 0; height: 0; position: absolute; }
+  .sw span { position: absolute; inset: 0; background: var(--off); border-radius: 13px; transition: background .15s; cursor: pointer; }
+  .sw span::after { content: ""; position: absolute; width: 20px; height: 20px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+  .sw input:checked + span { background: var(--on); }
+  .sw input:checked + span::after { transform: translateX(16px); }
+  .sw input:focus-visible + span { outline: 2px solid var(--on); outline-offset: 2px; }
+  .err { color: var(--err); }
+  .hide { display: none; }
+  button { font: inherit; font-size: 13px; padding: 3px 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; }
+  pre { white-space: pre-wrap; word-break: break-all; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; font-size: 13px; margin: 10px 0 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Model variants</h1>
+  <p class="sub">One line per model x precision x device (GPU only) for the 8 accepted families. 16-bit = the dtype lokinfer computes in (f16 cast from the checkpoint, as in the existing ports; Gemma 4 in bf16), 8-bit = GGUF Q8_0, 4-bit = MLX 4-bit. Only lines that fit the device are listed: Mac GPU = M2 Max 32 GB (26.8 GB GPU working set: ~24 GB of weights), iPhone GPU = 18 Pro Max 12 GB (6.1 GB app limit: ~4.5 GB of weights). Toggles are saved to <code>perf/model_variants.json</code> (<code>accepted</code>).</p>
+  <div class="bar">
+    <span><b id="count">0</b> selected of <span id="total">0</span></span>
+    <label><input type="radio" name="dev" value="" checked> all</label>
+    <label><input type="radio" name="dev" value="Mac GPU"> Mac GPU</label>
+    <label><input type="radio" name="dev" value="iPhone GPU"> iPhone GPU</label>
+    <label><input type="checkbox" id="fSel"> selected only</label>
+    <button id="copy" title="The selected lines as a plain list">Copy selected list</button>
+    <span class="status" id="status"></span>
+  </div>
+  <div id="list"></div>
+  <pre id="out" class="hide"></pre>
+</main>
+<script>
+let data = null;
+const $ = id => document.getElementById(id);
+const status = $("status");
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c])); }
+function selected() { return [...document.querySelectorAll("#list input:checked")].map(i => i.dataset.id); }
+function plain(v) { return `- ${v.text} (${v.source})` + (v.extra ? ` (${v.extra})` : ""); }
+function refresh() {
+  const ids = new Set(selected());
+  $("count").textContent = ids.size;
+  const dev = document.querySelector("input[name=dev]:checked").value, sel = $("fSel").checked;
+  document.querySelectorAll("#list li").forEach(li => {
+    const v = data.variants.find(x => x.id === li.dataset.id);
+    li.classList.toggle("on", ids.has(v.id));
+    li.classList.toggle("hide", (dev && v.device !== dev) || (sel && !ids.has(v.id)));
+  });
+  document.querySelectorAll("#list section").forEach(s => s.classList.toggle("hide", !s.querySelector("li:not(.hide)")));
+}
+async function save() {
+  refresh();
+  try {
+    const r = await fetch("/save-variants", {method: "POST", headers: {"Content-Type": "application/json"},
+                                              body: JSON.stringify({accepted: selected()})});
+    if (!r.ok) throw new Error(r.status);
+    status.textContent = "Saved"; status.className = "status";
+  } catch (e) {
+    status.textContent = "Not saved: restart tools/model-families-server"; status.className = "status err";
+  }
+}
+function src(v) {
+  const url = "https://huggingface.co/" + v.repo + (v.file ? "/blob/main/" + v.file : "");
+  const rest = v.source.slice((v.repo + (v.file ? "/" + v.file : "")).length);
+  return `(<a href="${esc(url)}" target="_blank" rel="noopener">${esc(v.repo + (v.file ? "/" + v.file : ""))}</a>${esc(rest)})`;
+}
+async function load() {
+  const r = await fetch("model_variants.json", {cache: "no-store"});
+  data = await r.json();
+  const on = new Set(data.accepted || []);
+  $("list").innerHTML = data.families.map(f => {
+    const items = data.variants.filter(v => v.family === f.id).map(v => `
+      <li class="${on.has(v.id) ? "on" : ""}" data-id="${esc(v.id)}">
+        <label class="sw" title="Support: ${esc(v.text)}"><input type="checkbox" data-id="${esc(v.id)}" ${on.has(v.id) ? "checked" : ""}><span></span></label>
+        <div class="txt">
+          <div class="line"><b>${esc(v.text)}</b> <span class="src">${src(v)}</span>${v.extra ? " <b>(" + esc(v.extra) + ")</b>" : ""}</div>
+        </div>
+      </li>`).join("");
+    return `<section><h2>${esc(f.name)}</h2><ul>${items}</ul></section>`;
+  }).join("");
+  $("total").textContent = data.variants.length;
+  document.querySelectorAll("#list input").forEach(i => i.addEventListener("change", save));
+  document.querySelectorAll("input[name=dev], #fSel").forEach(i => i.addEventListener("change", refresh));
+  $("copy").addEventListener("click", async () => {
+    const ids = new Set(selected());
+    const text = data.variants.filter(v => ids.has(v.id)).map(plain).join("\n") || "(nothing selected)";
+    $("out").textContent = text; $("out").classList.remove("hide");
+    try { await navigator.clipboard.writeText(text); status.textContent = "Copied"; status.className = "status"; } catch (e) {}
+  });
+  refresh();
+}
+load().catch(() => { status.textContent = "Could not load model_variants.json"; status.className = "status err"; });
+</script>
+</body>
+</html>

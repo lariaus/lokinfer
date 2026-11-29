@@ -1,0 +1,291 @@
+How to Port a Transformer / LLM Model Pipeline E2E
+
+The goal here is to build a generic pipeline that can be used to chat with text LLMs, giving correct / great output, with the best possible performance.
+The other doc how-to-port-model focused only on the model forward pass. This doc focuses on the whole E2E pipeline.
+
+I don’t really know in details what’s happening outside the model forward pass, so I might say wrong things and / or completely forget some part. Please do lots of research and verify what I’m saying.
+
+Also, there is an analogue doc in the same dir: how-to-port-transformer-model-details.md, that is written by agents, with a lot more details and useful tricks and tips.
+Never update this txt file, but every time you learn something new / useful, update how-to-port-transformer-model-details.md.
+
+This isn’t my speciality, so I recommend a lot to do a deep online search at each section, get advices, look at what other people do, look at other engines / implementation. The ones that run on Apple devices of course, but the other ones that target only GPU / AMD or other devices could still give you great advice.
+In some sections I might have mentioned to search online, in others I might have forgotten. But still remember in any way, deep online search is important at every section, don’t forget it or skip it.
+
+When porting a model E2E, I might ask you to optimize the model out of it (and beat the reference implementations), it’s optional, I’ll only ask for important models.
+The first step is always to get everything working correctly.
+Then second step is to optimize a bit things to get more perf, easy wins, without spending much time either.
+And finally the third optional step is to profile, benchmark, optimize every part until you beat reference and get amazing performance. Don’t give up until the goals are reached.
+
+Scope: For now this doc focuses solely on text LLMs only, but it'll be updated in the future for image / video / audio etc.
+
+
+# The Tokenizer
+
+Every model has its own tokenizer so it’s model dependent. You could either:
+- reimplement it entirely
+- Use an existing low level super fast tokenizer library (must work also on iPhone if the model is supported on iPhone too).
+
+I prefer if you chose to reimplement it entirely, but in some cases it might be ok to use a library.
+ It depends on the complexity of the tokenizer and how famous / important this model / tokenizer is.
+For most famous models / tokenizer, I’d prefer if you reimplemented it yourself from scratch.
+But for some very complex ones where they already exist very performant libraries, it’s ok to reuse it.
+
+We need unit tests to make sure the tokenizer behave correctly (both text -> tokens, tokens -> text).
+I also want you to profile, optimize, benchmark the tokenizer independently. Compare it with existing tokenizers, 1) to see if you’re better / worst and by how much. and 2) get inspiration from the code / implementation to optimize your own version.
+
+Also, if you chose an existing tokenizer library, benchmarking would help chose the best one.
+
+First step is just to optimize it so that it’s performant enough.
+Second step, only if I asked you to optimize the hell out the E2E model, is to make sure you can beat the other best implementations. (both text -> tokens, tokens -> text).
+
+Btw, Tokenization is microseconds, a tiny share of TTFT: correctness first, speed races are low value. But it's more about making sure it's not bottleneck, taking too much time / resources because of bad implem too.
+
+# The model forward pass
+
+I’m putting it here for completeness, though in theory this should already be implemented, tested and optimized, and it’s not directly part of this doc.
+
+But, maybe, in practice, as we do E2E performance optimization, maybe it would be possible to see things that we ignored while optimizing the forward pass standalone.
+In some cases modifying / optimizing the forward pass again for better E2E performance would make sense.
+
+Also, chunked prefill could help sometimes for long prompts, not for speed, but more for memory. 
+
+# The KV Cache
+
+Technically this is also part of the forward pass of the model too. 
+But it’s the E2E responsibility to allocate / grow when needed, setup and pass the KV Cache.
+
+Again many optimizations here are probably possible to improve E2E performance and / or reduce memory usage.
+
+But I don’t really know much, it’s worth looking online too to see what other implementation do.
+
+Here is a list of possible directions for optimization, though again I’m not an expert, also some of them might only apply to some models / setup, might not make sense at all for single user single GPU local LLMs, or might be terrible ideas, so take these ideas lightly and double check / search online to confirm, and / or to find more ideas:
+- Quantized KVCache / quantize only past a threshold.
+- Paged / blocked KVCache
+- KVCache prefix sharing
+- Preallocate vs grow KV
+- Sliding window attention (+ ring buffer KV ?)
+- Prefix caching / matching.
+- Per-layer vs one contiguous buffer for all layers
+- K and V in separate buffers vs interleaved
+- Memory layout for decode: which order K/V are stored in (token-major vs head-major), aligned to what the attention kernel reads fastest.
+- Defragmentation of a paged or slot cache.
+- Low-rank K/V.
+- Write the new K/V inside the attention kernel.
+- Split-K decode attention (flash-decoding) for long contexts
+
+Do a mix of microbenchmark of KV ops and E2E model benchmarking.
+Also add unit tests for it too of course.
+
+# The Sampler
+
+I suppose this should also be a very simple and straightforward part, but again it’s worth testing and optimize.
+
+Unit test and optimize the sampling ops / kernels / functions / whatever to make sure they are correct and optimal. 
+Compare performance with other existing sampler libraries / ops / kernels etc.
+
+First step is just to optimize it so that it’s performant enough.
+Second step, only if I asked you to optimize the hell out the E2E model, is to make sure you can beat the other best implementations for the sampling phase.
+
+Btw, the forward pass is independent from the sampler the way I stage / present things. But it might not be the best thing. Maybe it’s worth checking if adding the sampler as the final layer of the graph help (or even fuse it with final ops)
+This shouldn’t affect the forward pass testing / benchmark, it should still run without sampling, it should only be enabled behind an option.
+Seeded RNG: reproducible sampled output could be useful btw.
+
+Here is a list of possible directions for optimization, though again I’m not an expert and there might be much better solutions, so please double check / search online, come up with your own ideas too:
+- Greedy
+- Temperature
+- Top-k
+- Top-p (nucleus sampling)
+- min-p
+- Repetition penalties
+- No full-vocabulary sort (top-k first, then top-p on the k survivors).
+- Top-nσ
+- Typical sampling
+- ε / η sampling
+- Logit bias / banned tokens.
+- Constrained / grammar decoding.
+- Copy back only the top-k candidates (e.g. 64, rest happens on CPU).
+- Gumbel-max trick
+- Avoid the per-token GPU→CPU sync: launch step N+1 before reading token N.
+
+# The Generation Loop
+
+This is the whole loop around the tokenizer, model, sampler etc, taking streamed and / or full request (input text), and providing streamed and / or full response (output text).
+
+By streamed, I means that for the output will be passed back to the user piece by piece (the same way that when we use LLMs we don’t wait then see all output at once, instead we see a steady stream of words slowly being written on the screen).
+
+For the input, I would assume we would get a single input text, and prefill it directly. 
+Later in the future, other models / use cases (eg non text models) could require streamed input and handing data chunks by chunks.
+
+Don't forget to add things like: stop condition, interrupts, ensure streaming doesn't cut a character, etc.
+
+Double check everything, search too to figure out the best way to implement and optimize this part.
+
+# Text Templates
+
+I suppose we don’t just get raw tokens to the model, right, like we need to use specific templates.
+I heard of the chat template, where we setup some specific messages and some special tokens at the start / end of a user prompt.
+Also they are some special tokens to be aware of too.
+I suppose this is very model specific, and we need to make sure all of this is setup properly.
+
+For testing, templates are tested against the reference rendering (same text and token IDs), and reasoning/thinking formats (<think>, gpt-oss harmony) must be supported.
+
+Nothing to optimize here I suppose, just make sure all this is properly setup before using a model, and make sure both the lokinfer version and the reference version is setup the exact same way on those regards.
+
+# Speculative decoding
+
+Speculative decoding could be a useful optimization for very specific and / or big models.
+But maybe not so useful for now, especially small iphone models.
+Let's keep it as a TODO and explore for it later, let's not implement it just yet.
+
+# E2E Pipeline Configurable
+
+In this doc, we discussed lots of techniques / solutions that could be turned on / off and / or configured.
+Similar to how the lokinfer inference system has lots of configs / options to control the compiler, runtime, kernels, systems and all, we need new configuration entries, but for the E2E Pipeline.
+
+Again, every model should have a default already set configuration (might depend on the system / device, the mode: chat vs some others in the system).
+And like the other configs, they could be set the same way (Python / C++ / config files etc). 
+I’m not listing the options here, it’s up to you to figure them out and add options when you think it’s valuable / makes sense.
+
+# CLI Tool: Decode
+
+Build a new CLI binary too: lokinfer-decode, it can be used to do a single round of prefill + decode, it takes an input text, and progressively print the output while decoding.
+
+Don’t forget to use the proper template (chat template for some cases / models). The input won’t be already formatted with the template.
+Also, the template could be an option, like a raw / no-template mode.
+Also an ignore-end-of-text option for benchmarks.
+
+This binary should be very generic and work with any kind of text LLM really.
+
+At the end it can also print some statistics before exiting (TTFT, TPOT, tok/s, memory used, KV Cache size, etc, feel free to add more).
+
+The CLI has different options to configure;
+- prompt: contains the input text to pass
+- prompt-file: contains a file to a text file that’ll be used for a prompt, or “-“ to read from stdin (starts prefill + decode after stdin is fully read)
+- max-output-tokens: optional number, maximum number of output tokens, stop early if that limit is reached. If not passed, there is no limit. Also, if No limit, still stop at the context limit.
+- model: exact name (identifier) for the model being used
+- dtype: dtype variant of the model: BF16, FP16, quant schemes, etc. Not all models support all variants obviously. Every model has a default variant in case no option is passed.
+- verbose: If set, will print more infos / debug stuff and all.
+- dump-stats: if set, dump statistics at the end, like mentioned just above.
+- Other configuration options … : All the configuration options discussed in E2E Pipeline Configurable can be passed through CLI. Otherwise use default values.
+
+This list isn’t exhaustive, add more options as you see fit / if I missed some very important ones. Get inspired from other similar tools.
+
+# CLI Tool: Chat
+
+lokinfer-chat
+
+Build a new CLI binary too: lokinfer-chat, it’s a CLI agent, a bit like Claude (but with 1000x less features, we are not coding, we’re merely chatting with the agent).
+
+The model loads, you write a first prompt, you get an answer progressively. Then you write new messages, new progressive answers, and so on, like a chat really.
+One Ctrl+C stops the current answer, two exit.
+
+This binary should be very generic and work with any kind of text LLM really.
+
+The CLI has different options, very similar to lokinfer-decode (most can be reused, but like prompt / prompt-file for example make no sense).
+This list isn’t exhaustive, add more options as you see fit / if I missed some very important ones. Get inspired from other similar tools.
+
+# E2E Text Models results Dashboard 
+
+Similar to how we have a results page showing all the results of specific model on specific device for the forward pass, let’s build a new results page, distinct, but for E2E Text LLMs performance.
+
+The overall idea stays the same, we divide into subsections, that represent a specific model version, and a specific platform (Mac, iPhone) and device (CPU, GPU).
+
+But on the forward-pass page, for each we have a sequence of configurations (different shapes) and we have the metric (execution time) for different implementations. 
+Here things differ slightly.
+Also, I didn't like the concept of 4 subsections per model (Mac CPU, Mac GPU, iPhone CPU, iPhone GPU) with empty ones. Only have subsections for the supported kinds, no empty ones. Also they don't all have the same scenarios (eg iphone version would support only shorter prompts in some case).
+
+First, the different configurations are not shape anymore, they regroup things like:
+- A handful of fixed "input tokens / output tokens" pairs (ISL/OSL in NVIDIA's terms), each chosen for what it stresses (short chat, long prompt, long answer…), not a grid of all combinations.
+- Have one multi-turn scenario (one warm-cache config, all others are cold kv cache).
+
+Second, we have different metrics:
+- TTFT: Time to First Token, the standard definition, in ms. from text in to the first text out (template, tokenizer and first sample included). 
+- TPOT: Time per Output Token, the standard definition, in ms. (end-to-end time − TTFT) / (output tokens − 1)
+
+Also, use greedy for sampling btw (vLLM / MLX use it too).
+Also, the process is always warm: before timing anything, we run a few warm-up requests, so shaders are compiled and weights are loaded.
+Also, turn thinking off in benchmark scenarios.
+Btw, for each engine benchmarked pick the best lossless knobs.
+
+For the different configuration for the benchmarks, the used scenario input prompts are real input data (eg text for text models) stored in the repo. The same inputs are always reused to have reproducible results between runs.
+
+Other than the different configuration / metric, it’s the same idea than the other result page. 
+Btw, this should be generic enough to support and benchmark / compare any kind of text LLM pipeline.
+
+We can be considered #1 only if we beat all other implementations for all metrics.
+Btw, not all engines can run all model variants. Only run engines that support the specific model variant, with identical weights / formats or lossless conversion.
+Also every engine must use the same measurement points (the metrics must be measured the same way etc). Make sure it's fair comparison.
+
+Other than that, it’s all very similar and the GUI is almost identical.
+
+# General guidelines for writing tests
+
+Similar we have 3 kind of tests:
+- basic unit tests: for small features / small units of code to make sure they work properly
+- Small correctness tests: test correctness for a specific feature, can be more than a simple unit test, but shouldn’t be too long to run. Eg for the tokenizer, some new kv cache ops, or the sampler, these kinds of things.
+- E2E correctness tests: longer tests, run models or specific things E2E. Because these could be much longer, don’t run them all the time.
+
+I recommend following a similar approach than in the doc how-to-port-model, to decide how to divide / add tests and avoid having too many and / or running too many E2E tests.
+
+For E2E correctness, It would be nice to have at least one test where we have one short input prompt, a limited max output size, and generate the output, with a deterministic pipeline, and check if we get the expected output.
+Test that equivalent paths give the same tokens (up to near-ties).
+Also we want to test the features that affect determinism E2E too to make sure they work well.
+Also, a more robust alternative to exact text match could be vLLM's log-prob closeness check (our top candidates and the reference's must overlap at each step).
+
+Possible quality test:
+Compare our logits to the reference's over a fixed text, using llama.cpp's --kl-divergence method. It reports:
+- KL divergence (how different the two probability distributions are);
+- "same top token" rate;
+- perplexity ratio.
+
+Honestly I have no idea how to write tests, I recommend doing some deep search to understand the best way to write unit, correctness and E2E tests for LLM pipeline, look at other frameworks, not just apple based but any engines, how do they test things, and do similar things.
+
+# General guidelines for profiling
+
+I don’t really have special guidelines for profiling, but I recommend profiling small parts of the stacks first (eg the tokenizer, the sampler, etc) to find and fix bottlenecks, before profiling all E2E.
+
+I think the advice around profiling in the how-to-port-model doc also applies here too.
+
+# General guidelines for benchmarking
+
+Again, benchmarking is similar. Benchmark and compare / beat references of single parts of the stacks (eg tokenizer, sampler, etc), before trying to optimize E2E.
+
+Also the section “E2E Text Models results Dashboard” above contains lots of details about what we want to benchmark, how, and what really matters.
+
+I also think, that compared to benchmarking the forward pass of models, benchmarking the whole E2E could give different results from the reference as we use more complex pipeline techniques / algorithms / optimization to get the best performance.
+
+If I ask you to beat the hell out of the performance, beating the E2E metrics is of course required, but not enough. I feel if we combine all different techniques / optimizations we have at our disposal we could get so much faster. And the goal really is to improve our own performance again and again, get the most we can. What I’m trying to say here is beating yourself over and over again is the goal. Beating the best reference isn’t good enough.
+
+Again, I also recommend doing some deep search, checking how people benchmark / optimize E2E generally to know more tips and tricks for better performance.
+
+Btw, for benchmarking on IPhone, for the models, we had a technique where we used a server on Mac, and we would just communicate data / stuff between server Mac and lokinfer host on mobile. This was there to avoid long build times, having to pass huge weights / reference data etc too slowly to the iPhone.
+I think a similar idea is needed there for E2E benchmarking, reuse the same system (extend it).
+This might also apply to E2E profiling and E2E correctness testing too.
+The whole E2E needs the whole pipeline on the phone to avoid too much roundtrip, speeding things up, and testing / benching things correctly. Extend it with a command that runs the whole pipeline on the phone; the Mac only sends the request and collects device-side timings.
+
+
+# The reference LLM inference engines
+
+Here is a list of reference implementation engines you can look at to inspire yourself, get new ideas, tips and tricks for even better optimization, quality and / or performance:
+- llama.cpp
+- MLX / MLX-LM
+- Core AI
+- vLLM
+- SGLang
+- TensorRT-LLM
+- ExecuTorch
+- BaseRT
+- HuggingFace's Transformers
+- LMDeploy
+
+# Overall planning / implementation process
+
+Overall similar to how-to-port-model doc, I want you to start by reading the whole doc, doing some initial search.
+Start by building a step by step plan, update the todo files, have details and all.
+Also the plan isn’t fixed, it’ll evolve over time.
+Every feature of the plan should be implemented following the implementation-instructions doc.
+And deep online search overall at every step is more important here than it was for how-to-port-model.
+
+Anyway, the how-to-port-transformer-model-details.md doc explains more in details these parts so refer to it.
+
+One difference though, is that since I don’t really know how these things work yet and how to optimize them, the structure is a lot less rigid. Feel free to explore more, try new paths, find new ways, in the end do what you want, as long as I get great quality and great performance.

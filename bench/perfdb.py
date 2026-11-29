@@ -221,9 +221,21 @@ _THROTTLED = ("fair", "serious", "critical")
 _THERMAL_RANK = {"nominal": 0, "fair": 1, "serious": 2, "critical": 3}
 
 
-def record(model: str, device: str, case: str, impl: str, value: float, *, section: str = "models",
-           unit: str = "ms", state: dict | None = None, notes: str | None = None,
-           measured_at: str | None = None) -> bool:
+def record(model: str, device: str, case: str, impl: str, value: float, **kw) -> bool:
+    """See _record. Serialized across processes (flock): load -> edit -> save is not atomic, and Mac + iPhone chains
+    record in parallel (2026-11-29, full test step 3)."""
+    import fcntl
+    with open("/tmp/lokinfer-perfdb.lock", "a") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        try:
+            return _record(model, device, case, impl, value, **kw)
+        finally:
+            fcntl.flock(lk, fcntl.LOCK_UN)
+
+
+def _record(model: str, device: str, case: str, impl: str, value: float, *, section: str = "models",
+            unit: str = "ms", state: dict | None = None, notes: str | None = None,
+            measured_at: str | None = None) -> bool:
     """Insert or overwrite one entry. A measurement taken while the device was thermally throttled never replaces a
     *faster* one taken at "nominal" (a hot iPhone is 25-40 % slower; 2026-11-01 a hot sweep overwrote good rows). A
     throttled measurement that is faster than the nominal one does replace it: throttling only slows a run down, so it

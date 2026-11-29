@@ -3,6 +3,85 @@
  "updated": "2026-11-29",
  "items": [
   {
+   "status": "doing",
+   "phase": "T",
+   "title": "Full test + v0.0.3 tag",
+   "eta_hours": 3,
+   "research": "docs/how-to-full-lokinfer-test.txt; pytest remote-device sharding, on-device test oracles",
+   "sub": [
+    {
+     "status": "doing",
+     "title": "T1 step 1: all tests"
+    },
+    {
+     "status": "done",
+     "title": "T2 step 2: E2E tests"
+    },
+    {
+     "status": "todo",
+     "title": "T3 step 3: stale rows"
+    },
+    {
+     "status": "todo",
+     "title": "T4 step 4: vs v0.0.2"
+    },
+    {
+     "status": "done",
+     "title": "T4b repo sweep: no vendor mentions"
+    },
+    {
+     "status": "todo",
+     "title": "T5 commit + tag v0.0.3"
+    },
+    {
+     "status": "todo",
+     "title": "T6 iPhone suite <= 30 min"
+    }
+   ]
+  },
+  {
+   "status": "todo",
+   "phase": "A",
+   "title": "Trim the long test tier to <= 30 min",
+   "eta_hours": 6,
+   "research": "pytest --durations, pairwise shape-sweep reduction, llama.cpp test-backend-ops case selection",
+   "sub": [
+    {
+     "status": "todo",
+     "title": "A1 measure durations + USB traffic"
+    },
+    {
+     "status": "todo",
+     "title": "A2 duplicates / low value"
+    },
+    {
+     "status": "todo",
+     "title": "A3 make the slow ones cheap"
+    },
+    {
+     "status": "todo",
+     "title": "A4 drop / merge / re-tier"
+    }
+   ]
+  },
+  {
+   "status": "todo",
+   "phase": "L",
+   "title": "Llama 3 E2E: 8B Mac + 1B iPhone (f16)",
+   "eta_hours": 0,
+   "research": "llama.cpp server / common chat, mlx-lm generate + prompt cache, vLLM detokenizer / stops, on-device iPhone LLM runners",
+   "sub": [
+    {
+     "status": "todo",
+     "title": "L1 8B f16 E2E, Mac GPU"
+    },
+    {
+     "status": "todo",
+     "title": "L2 1B f16 E2E, iPhone GPU"
+    }
+   ]
+  },
+  {
    "status": "done",
    "phase": "G",
    "title": "Llama 3 MXFP8: beat the best (3B iPhone)",
@@ -89,13 +168,12 @@
  ],
  "progress": [
   {
-   "label": "Llama 3 MXFP8 / MXFP4 ports",
+   "label": "Full test v0.0.3",
    "phases": [
-    "G",
-    "H"
+    "T"
    ],
-   "done": 35,
-   "total": 35
+   "done": 2,
+   "total": 7
   }
  ]
 }
