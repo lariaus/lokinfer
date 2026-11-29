@@ -1,0 +1,104 @@
+# Llama 3 E2E text pipeline: plan (L)
+
+Method: docs/how-to-port-transformer-model.txt (the user's guide) + docs/how-to-port-transformer-model-details.md (its
+agent-facing companion: "Overall planning / implementation process", phases E0-E9). Every feature follows
+docs/implementation-instructions.txt (7 steps). Started 2026-11-29 in the `next` worktree, while the v0.0.3 full test
+is paused (it resumes on main afterwards; `next` is then rebased onto the tag).
+
+## Goal (user, 2026-11-29)
+
+Two first E2E ports, which are also the first real test of the guide and of the details doc:
+
+| id | model | variant | device | forward pass |
+|---|---|---|---|---|
+| L1 | `meta-llama/Llama-3.1-8B-Instruct` | f16 (bf16 checkpoint folded to f16) | Mac GPU (M2 Max 32 GB) | ported + tuned (docs/models/llama3.md) |
+| L2 | `meta-llama/Llama-3.2-1B-Instruct` | f16 (same) | iPhone GPU (iPhone 18 Pro Max), whole pipeline on the phone | ported + tuned |
+
+"Optimize the hell out of this model and completely explode the fastest reference frameworks, and surpass yourself."
+So all three steps of the guide apply: (1) correct, (2) easy wins, (3) profile / optimize every part until lokinfer
+leads every E2E metric (TTFT, TPOT) on every scenario, then keep beating its own best.
+
+User rules carried into this work: deep online search before every step; update the details doc during the work (not at
+the end) with every new fact / advice / idea; optimization diaries for every experiment
+(`llama3-8b-e2e-f16-mac-gpu.md`, `llama3-1b-e2e-f16-iphone-gpu.md`, `pipeline-<component>.md`); never edit the user's
+.txt docs; no vendor-specific (Modular / MAX / Mojo) content in the repo.
+
+## Architecture
+
+One generic text layer in C++, used by the CLIs, the Python API, LokiHost (iPhone) and the benchmark adapter. Nothing in
+it is Llama-specific: the model folder carries the tokenizer, template, stop set and graphs.
+
+```
+messages + options ──► Template (Jinja subset, HF env) ──► segments (template | user)
+                                                             │
+                                Tokenizer (byte-level BPE, .lktok v2, mmapped) ◄┘──► prompt ids
+                                                             │
+Session: KvState (ids in cache, capacity) ── LCP ──► prefill suffix (chunked; prefill graph)
+                                                             │ first token (last row, sampler)
+Decode loop: decode graph (token in/out on the GPU), one step in flight ──► commit(token)
+   commit: stop ids ► StreamDecoder (UTF-8 hold-back) ► StopMatcher (KMP hold-back) ► on_delta
+                                                             │
+Result: text, ids, finish_reason, stats (stamps t_submit .. t_last_emit, CLOCK_UPTIME_RAW)
+```
+
+### Files (new unless noted)
+
+| area | files |
+|---|---|
+| tokenizer | `include/lokinfer/text/tokenizer.h`, `src/text/tokenizer*.cpp` (promoted from `src/speech/tokenizer*`; `lk::speech::Tokenizer` stays as an alias so Qwen3-ASR is untouched); scheme table (Qwen2 / Llama 3 regex arms), `ignore_merges`, added-token union with `special` flags, O(n log n) merge, piece memo; `.lktok` v2 (mmappable sections); `python/lokinfer/text/tokenizer_data.py` (converter, byte-identical with the C++ one) |
+| template | `include/lokinfer/text/jinja.h`, `src/text/jinja*.cpp`: lexer, parser, evaluator for the HF template subset (statements, filters, methods listed in the details doc), HF environment (trim_blocks, lstrip_blocks, `tojson` Python-style, `raise_exception`, `strftime_now` from an injected clock), segment tagging (template vs user text) |
+| streaming | `src/text/stream.cpp`: `StreamDecoder` (moved), `StopMatcher` (byte KMP / Aho-Corasick with hold-back) |
+| sampler | `include/lokinfer/text/sampler.h`, `src/text/sampler.cpp`: CPU reference chain (bias, penalties, temperature, top-k, top-p, min-p, top-nσ; counter RNG keyed by (seed, pos, id)); greedy = the decode graph's certified argmax (exists); GPU sampled tail later (E7/E8) |
+| KV | `src/text/kv.cpp`: `KvState` (one Full group for Llama: `[layers, 2, P, Hkv·hd]` f16, ids in cache, LCP, truncate, capacity from the measured budget) |
+| pipeline | `include/lokinfer/text/pipeline.h`, `src/text/pipeline.cpp`: `TextModel::load(dir)` (manifest `lokinfer-text/1`), `Session` (conversation + KV), `generate(request, callbacks) -> Result`; the pipelined decode loop (runAsync + ticket wait, token ring on the GPU); stats |
+| config | `include/lokinfer/text/options.h`, `src/text/options.cpp`: knob registry, `models/<m>/e2e_options.json` defaults (per device / mode), precedence built-in < model < file < env < CLI with the override warning, config hash |
+| export | `models/llama3/export_text.py`: model folder (`~/.cache/lokinfer/models/llama-3.x-…`): manifest, `tokenizer.lktok`, `chat_template.jinja`, stop set, sampling defaults (from `generation_config.json`), graphs `prefill.gpu` (T symbolic) + `decode.gpu` (token_io) sharing one set of weight blobs |
+| reference | `models/llama3/pipeline_reference.py` (HF tokenizer + template + greedy generate; no lokinfer import), goldens in `tests/data/text/llama3/` |
+| CLIs | `tools/lokinfer_decode.cpp`, `tools/lokinfer_chat.cpp` (+ CMake targets) |
+| Python | `python/lokinfer/text/` (nanobind bindings of the pipeline for tests and the bench adapter) |
+| iPhone | `src/remote/server.cpp`: `LOAD_PIPELINE`, `GENERATE` (streams deltas with device stamps), `CANCEL`, `RESULT`; `python/lokinfer/remote.py` client side |
+| bench | `bench/e2e/` (scenario builder, prompts, scenario JSON per model, adapters: lokinfer, llama.cpp, MLX / MLX Swift, Core AI; orchestrator), `bench/e2e_perfdb.py`, `perf/e2e.html`, `perf/e2e-results.json`, `perf/e2e-raw/` |
+| tests | `tests/unit/test_text_*.cpp` (Catch2 `[text]`, also on the phone), `tests/python/test_text_*.py` (vs HF), `tests/models/test_llama3_e2e.py`, `tests/python/test_text_cli.py` |
+| docs | `docs/text-pipeline.md` (user-facing), `docs/models/llama3.md` (E2E section), docs/benchmarking.md, docs/correctness-testing.md, the details doc (continuously) |
+
+## Phases (details doc E0-E9, with this port's exit criteria)
+
+| phase | content | exit criteria | wall-time estimate |
+|---|---|---|---|
+| L0 plan | this doc, todo items, research pass per section (5 agents) | plan verified against the code; todo.md + todo.json in sync | 2 h |
+| L1 reference | pin revisions; `pipeline_reference.py`; tokenizer / template / greedy goldens (1B + 8B); fixed date | HF reproduces itself; goldens carry manifests | 2 h |
+| L2 vertical slice (Mac GPU, 1B then 8B) | Llama 3 tokenizer (scheme + ignore_merges + union) + Jinja subset + export + pipeline + greedy loop + StreamDecoder + stop ids + `lokinfer-decode` | default tier green; O1 greedy golden passes; decoded text == HF | 10 h |
+| L3 correctness breadth | sampler set + chi-square; stop strings; interrupt; multi-turn LCP; `lokinfer-chat`; O2 / O3 / O5; tiny model | slow tier green on the Mac; every gate shown to fail on an injected bug | 10 h |
+| L4 iPhone on-device | LOAD_PIPELINE / GENERATE / CANCEL / RESULT; C++ text suite on the phone; O1 / O3 on device | same tests green on the phone; no weights held twice | 6 h |
+| L5 configuration | knob registry, e2e_options.json, precedence + warnings, hash | config tests green | 3 h |
+| L6 benchmarking | scenarios + prompts; adapters: lokinfer, llama.cpp (F16 GGUF), MLX / MLX Swift (fp16), Core AI (f16); E2E dashboard page | every card filled, assertions pass | 8 h |
+| L7 easy wins | component benches (tokenizer, sampler, detok) + E2E profile; pipelining, in-graph greedy for token 0, prefill chunk, KV prealloc, keep-alive | each lever A/B'd with its gate | 6 h |
+| L8 beat the references, then beat ourselves | floors (TPOT bandwidth floor, TTFT compute floor); per-scenario attack; repeat | #1 or tied on every card; ladder recorded; keep improving | open-ended (the main effort) |
+| L9 release + doc sweep | long tier on both devices (<= 30 min), docs, diaries, details doc, closing | step 7 of implementation-instructions | 3 h |
+
+Order: L1 and L2 start on the **1B on the Mac** (the smallest model of the family: default-tier tests, fast iteration),
+then the 8B Mac (L1's target) and the 1B iPhone (L2's target) share everything above the forward pass.
+
+## Decisions (with reasons; each may be revisited with evidence)
+
+- **Reimplement the tokenizer** (guide: famous model). Llama 3's `tokenizer.json` is byte-identical between 3.1-8B and
+  3.2-1B (md5, details doc). HF `tokenizers` stays the test oracle.
+- **Jinja interpreter, not hand-coded templates**: generic CLIs; byte-for-byte goldens against HF.
+- **Greedy for TTFT's first token**: the prefill graph returns last-row logits (f32 [1, V]); argmax on the host (vDSP)
+  for now; moving it into the prefill graph is an L7 item (saves the 0.5 MB readback + host argmax).
+- **Decode**: the token_io graph (certified-head argmax on the GPU) with one step in flight (pipelined loop, as
+  Qwen3-ASR's opt-in path) as the default once pipelined == synchronous is proven.
+- **KV**: one preallocated Full group sized from `ctx.size` (defaults: Mac 8B 8192, iPhone 1B 8192; checked against the
+  measured budget); multi-turn reuse by LCP of token ids; no paging, no quantized KV (lossy).
+- **Date pinning**: the template clock is an input (session start in chat; a fixed date in tests and benchmarks).
+
+## Status
+
+| item | state | notes |
+|---|---|---|
+| L0 | in progress | research agents: tokenizer, sampler + loop, KV + prefill, baselines + harnesses, code inventory |
+
+## Ladder (L7 / L8): one row per rung
+
+| rung | lever | device | scenario | protocol | TTFT before -> after | TPOT before -> after | gate | artifact |
+|---|---|---|---|---|---|---|---|---|

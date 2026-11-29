@@ -440,9 +440,11 @@ PyModel loadModel(const std::string& path) {
 
 }  // namespace
 
+void bindText(nb::module_& parent);    // text.cpp (the E2E text pipeline)
 void bindSpeech(nb::module_& parent);  // speech.cpp (phase 3)
 
 NB_MODULE(_lokinfer, mod) {
+  bindText(mod);
   bindSpeech(mod);
   mod.doc() = "lokinfer native core (IR, compiler, runtime)";
 

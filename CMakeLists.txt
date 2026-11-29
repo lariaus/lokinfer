@@ -127,24 +127,33 @@ add_custom_command(
   DEPENDS ${LOKINFER_QWEN3ASR_PACKAGE_DEPS} ${PROJECT_SOURCE_DIR}/cmake/embed_files.cmake
   COMMENT "Embedding the Qwen3-ASR model package")
 
-# Speech front end + text layer (phase 3: docs/impl-notes/phase3-plan.md): audio -> features, tokens <-> text.
+# Text layer (the E2E text pipeline: docs/impl-notes/llama3-e2e-plan.md): tokens <-> text, chat templates, generation.
+add_library(lokinfer_text STATIC
+  src/text/json.cpp
+  src/text/tokenizer.cpp
+  src/text/tokenizer_encode.cpp
+  src/text/tokenizer_convert.cpp
+  src/text/jinja.cpp
+  src/text/pipeline.cpp
+)
+target_include_directories(lokinfer_text PUBLIC ${PROJECT_SOURCE_DIR}/include)
+target_link_libraries(lokinfer_text PUBLIC lokinfer_runtime "-framework Accelerate" "-framework CoreFoundation")
+target_compile_options(lokinfer_text PRIVATE ${LOKI_CORE_FLAGS})
+
+# Speech front end (phase 3: docs/impl-notes/phase3-plan.md): audio -> features -> text (uses the text layer).
 add_library(lokinfer_speech STATIC
   src/speech/wav.cpp
   src/speech/resample.cpp
   src/speech/mel.cpp
   src/speech/split.cpp
-  src/speech/tokenizer.cpp
-  src/speech/tokenizer_encode.cpp
-  src/speech/tokenizer_convert.cpp
   src/speech/asr_text.cpp
-  src/speech/json.cpp
   src/speech/speech_to_text.cpp
   src/speech/model_store.cpp
   src/speech/download.mm
   ${PROJECT_BINARY_DIR}/qwen3asr_package.cpp
 )
 target_include_directories(lokinfer_speech PUBLIC ${PROJECT_SOURCE_DIR}/include)
-target_link_libraries(lokinfer_speech PUBLIC lokinfer_runtime "-framework Accelerate" "-framework CoreFoundation" "-framework Foundation")
+target_link_libraries(lokinfer_speech PUBLIC lokinfer_text lokinfer_runtime "-framework Accelerate" "-framework CoreFoundation" "-framework Foundation")
 set_source_files_properties(src/speech/download.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 target_compile_options(lokinfer_speech PRIVATE ${LOKI_CORE_FLAGS})
 
@@ -153,8 +162,8 @@ if(LOKINFER_BUILD_PYTHON)
   if(NOT COMMAND nanobind_add_module)
     include(${nanobind_SOURCE_DIR}/cmake/nanobind-config.cmake)
   endif()
-  nanobind_add_module(_lokinfer NB_STATIC python/ext/module.cpp python/ext/speech.cpp)
-  target_link_libraries(_lokinfer PRIVATE lokinfer_runtime lokinfer_speech)
+  nanobind_add_module(_lokinfer NB_STATIC python/ext/module.cpp python/ext/text.cpp python/ext/speech.cpp)
+  target_link_libraries(_lokinfer PRIVATE lokinfer_runtime lokinfer_text lokinfer_speech)
   install(TARGETS _lokinfer LIBRARY DESTINATION lokinfer)
   install(FILES ${LOKINFER_METALLIB} DESTINATION lokinfer)
 endif()
@@ -185,6 +194,7 @@ set(LOKINFER_UNIT_TEST_SOURCES
   tests/unit/test_sme2_conv.cpp
   tests/unit/test_sme2_gemm.cpp
   tests/unit/test_text.cpp
+  tests/unit/test_text_jinja.cpp
   tests/unit/test_speech.cpp
 )
 
@@ -239,6 +249,9 @@ add_executable(lokinfer-opt tools/lokinfer_opt.cpp)
 target_link_libraries(lokinfer-opt PRIVATE lokinfer_compiler)
 add_executable(speech-to-text tools/speech_to_text.cpp)
 target_link_libraries(speech-to-text PRIVATE lokinfer_speech)
+add_executable(lokinfer-decode tools/lokinfer_decode.cpp)
+target_link_libraries(lokinfer-decode PRIVATE lokinfer_text)
+target_compile_options(lokinfer-decode PRIVATE ${LOKI_CORE_FLAGS})
 add_executable(lokinfer-serve tools/lokinfer_serve.cpp)
 target_link_libraries(lokinfer-serve PRIVATE lokinfer_remote)
 add_executable(lokinfer-bench-conv tools/lokinfer_bench_conv.cpp)

@@ -6,8 +6,8 @@ the checkpoints' files, design recommendations for lokinfer, pitfalls (symptom -
 profiling notes, and sources. Written 2026-11-29 from deep research (engine source code and docs, papers, model files,
 two AI-generated reference books treated as leads only). Claims marked UNVERIFIED are leads, not facts.
 
-Maintenance: every time something new / useful is learned while porting a model E2E, update the matching section here
-(the user's rule). Keep it vendor-neutral and cite public sources.
+Maintenance: this doc is living. Every port updates it while the port runs, not at the end: see "Keep this doc and the
+optimization diaries alive" in the last section (the user's rule). Keep it vendor-neutral and cite public sources.
 
 Scope: text LLMs only (as the guide); image / video / audio pipelines come later.
 
@@ -61,6 +61,25 @@ lokinfer's existing tokenizer is phase 3's, written for Qwen3-ASR. Files: `src/s
 - **Converter limits:** it rejects `ignore_merges=true`, `byte_fallback` and any normalizer other than NFC.
 - **Llama reference:** `models/llama3/reference.py` still uses `AutoTokenizer.apply_chat_template(..., tokenize=True)`
   and hard-codes `EOS = (128001, 128008, 128009)`.
+
+**Update (Llama 3 port, 2026-11-29, measured).** The tokenizer now lives in the text layer (`src/text/tokenizer*`,
+`include/lokinfer/text/tokenizer.h`, namespace `lk::text`; `lk::speech` keeps aliases) and accepts the Llama 3 family:
+- `.lktok` header flags: bit 2 = `\p{N}{1,3}` digit runs (the Llama 3 regex is the Qwen2 one with that single arm
+  changed), bit 3 = `ignore_merges`; normalizer NFC *or none*. The Python and C++ converters stay byte-identical (4.84 MB
+  file for Llama 3) and both take the union of `tokenizer.json` added tokens and `tokenizer_config.json`
+  `added_tokens_decoder`.
+- The merge loop is now O(n log n) (heap of candidate merges, stale entries skipped by re-checking both symbol ids,
+  ties to the lowest position): `"a" * 100000` encodes in 37 ms, `"ab" * 40000` in 26 ms, all identical to HF.
+- `encode(text, allowSpecial)`: `allowSpecial = false` treats *special* added tokens as text (HF
+  `split_special_tokens=True` / `encode_special_tokens`); non-special added tokens still match.
+- Results: 166 seed strings x both special modes, every template / greedy golden prompt, and a 28,000-string fuzz
+  (7 generators: vocab words, vocab words + exotic whitespace, random Unicode incl. astral, ASCII punctuation /
+  whitespace, digit runs incl. non-ASCII digits, added tokens mixed in, contraction / long-s runs) x 2 modes: **0
+  mismatches** against HF `tokenizers` 0.23.3, first run. Decode and stream decode identical too.
+- Load: 16 ms for the 128,256-id / 280,147-merge file (two hash tables built at load), vs HF's 193 ms from JSON. The
+  mmap-only artifact proposed below is therefore not urgent for Llama; measure it on the iPhone before building it.
+- Lesson: porting a second regex family was one arm of the hand-written scanner plus two flags, because the scanner
+  was already written as "the alternatives in order" with Oniguruma semantics. Write new scanners the same way.
 
 **Known divergence, verified 2026-11-29: CoreFoundation NFC is not the reference's NFC.**
 
@@ -467,6 +486,36 @@ approaches 0.99. fastokens: up to -40 % TTFT on gpt-oss-120b at ~90 % KV hit rat
 The fix is the segment cache plus caching each rendered message, not SIMD. Load time (0.2-0.5 s from JSON) matters for
 CLI startup and iPhone: use the mmapped binary artifact.
 
+**The bar moved (Llama 3 port research, 2026-11-29, measured on the M2 Max through each library's Python API, one
+thread, Llama 3 vocabulary; ids identical to HF 0.23.3).** HF `tokenizers` 1.0 (rc5, 2026-11-20) is a rewrite, and two
+other libraries reached the same level:
+
+| engine | 8000-token prompt, repeated text | 8000-token prompt, first call | 1 MB English |
+|---|---|---|---|
+| HF 0.23.3 | 5,791 µs | 6,508 µs | 3.6 MB/s |
+| HF 1.0rc5 | 138 µs | 373 µs | 151 MB/s |
+| gigatoken | 138 µs | 306 µs | 144 MB/s |
+| fastokens | 124 µs | 370 µs | 281 MB/s |
+| tiktoken (`encode_ordinary`) | 1,115 µs | 1,272 µs | 22 MB/s |
+
+A ~10-token prompt: 0.6-1.0 µs on the new engines, 2.3 µs on tiktoken (`encode(..., allowed_special="all")` adds
+~25 µs per call: benchmark `encode_ordinary`). Python list building is included, so native costs are lower: compare
+with native harnesses. Where the time goes on real text (lokinfer's docs + C++ sources): ~92 % of Llama 3 pre-tokens
+are already one whole vocabulary row (a pre-token averages 3.6 bytes / 1.10 tokens; 99.7-99.9 % are <= 16 bytes), so
+encode is mostly "split, then one hash lookup per piece"; merges run for ~8 % of pieces. **Correction:** the
+"1,024 most common pieces cover 94-98 %" claim below measured 78-86 % here: the vocabulary itself is the cache to
+build. Verified: for Llama 3, "whole piece first, else merge the lowest pair (leftmost on ties) with priority = the
+merged token's id" matches HF exactly (0 mismatching pieces over 20,000 random vocab-row concatenations + the corpus),
+so the 280k merge list is not needed at runtime. Targets for a native lokinfer encoder on the M2 Max: an 8000-token
+prompt <= 60 µs (repeated) / <= 150 µs (first call), a 10-token prompt <= 0.3 µs, decoding 8000 ids <= 10 µs.
+Other engine facts: Meta's own `tokenizer.py` cuts input at 400k characters and at 25k-character runs and treats
+special-token strings as text by default; swift-transformers (mlx-swift-lm's tokenizer on iPhone) honors
+`ignore_merges` only since 1.4.0 (2026-11-02): pin >= 1.4.0 in iPhone baselines; mlx-lm's streaming detokenizer emits a
+zero byte as "Ā" and rebuilds a table per token; llama.cpp's Llama 3 splitter misses the long-s case folding and invalid
+UTF-8 input can crash `llama_tokenize` (#29713): lokinfer validates UTF-8 at the API boundary (lossy repair, like HF's
+Python strings, which cannot hold invalid UTF-8); ExecuTorch's C++ tokenizer needs PCRE2 for the Llama 3 regex and
+merges quadratically.
+
 Optimization order. Measure each step, and keep a differential test running.
 1. Segment cache, mmapped artifact, and caching of the rendered per-message text.
 2. O(n log n) merge: a heap with lazy invalidation over a doubly linked symbol list, or a backtracking encoder where the
@@ -623,6 +672,21 @@ Checked against the code on 2026-11-29:
   `lk_f16o_attn_decode_rkv_hd128_g{1..4}`; Qwen3-ASR's QK-norm variant `lk_f16o_attn_decode_qkr`). Decode kernels exist
   for **head_dim 64 and 128 only** (`lk_f16o_attn_decode_hd{64,128}_g{1..4}`); Gemma 4 (256 / 512) and Qwen3.5 (256)
   need new ones.
+
+**Found during the Llama 3 port (2026-11-29; code read, to be measured):**
+- The f16 Llama graph's decode layer (`layer_opt`) still runs `rope_kv_opt` + `attention_gqa_opt` as two ops; the
+  fused RoPE + KV-write decode attention (`attention_rope_kv_opt`) is used only by the quantized graphs, and its kernel
+  exists for head_dim 128 only. Switching is bit-identical (it was -2.5 % decode on the 8B 4-bit); the 1B (hd 64)
+  needs an hd64 variant. Check every model's graph for this before E2E work: forward-pass ports can leave the fused
+  path on some variants only.
+- `greedy()` runs the LM head and copies logits back on every prefill chunk, not just the last one. A pipeline must
+  run non-final chunks without the head (mlx-lm never evaluates their logits: its graph is lazy).
+- `kv_cache()` zero-fills the whole cache (`lk.zeros`): every page touched at allocation. Kernels read only `pos + T`
+  keys, so allocate without filling (NaN-poisoned in a test build, per the KV section).
+- Decode reads only `pos + 1` keys, so a large preallocated cache costs no time. Apple's Core ML Llama 3.1 8B article
+  shows the opposite design: its SDPA reads the whole preallocated cache with a mask, and f16 decode drops from 17.9
+  to 12.3 tok/s as the *allocated* context grows from 128 to 8192 (M1 Max). Keep "cost follows the live length" in
+  every new path (extend kernel, replay mode).
 
 ### Chunked prefill: for memory, not speed
 
@@ -1135,6 +1199,26 @@ Rules the API encodes:
   5000: f16 below, one conversion when crossing); rotate K then quantize; never quantize SWA rings or recurrent state.
 - **Benchmark rule:** a lossy knob is excluded from the "best lossless knobs" comparison; report it as a separate
   memory row.
+
+**Llama 3 port findings (2026-11-29; source-read by a research pass, not yet measured here):**
+- **Correction:** MLX's 2-pass decode attention routes at >= 1024 keys on Max *and* Ultra GPUs (device class `s` / `d`),
+  not only Ultra; base / Pro / phone GPUs take it only with GQA at >= 4096 keys
+  (`mlx/backend/metal/scaled_dot_product_attention.cpp`).
+- MLX has a dedicated key-split kernel for small query counts (qL <= 8, stacked GQA rows 9-128, keys >= 128): its
+  "extend / speculative verify" path. llama.cpp uses its vector FA kernel (32 key splits) below 20 query rows.
+  **lokinfer sends every T > 1 to the flash kernel without a key split**, so a warm multi-turn turn of 15-80 new
+  tokens on an 8k cache runs with few threadgroups each walking all keys (estimated 10-40 ms of a ~120-150 ms warm
+  TTFT on the 8B). Microbench T = 2..128 x pos 0.5k-16k before the warm-scenario work; extend the decode kernel to
+  T <= 16 if it is slow (it would also serve speculative verify).
+- Attention's share of an 8k prompt's prefill: ~17 % on the 8B Mac, ~37 % on the 1B iPhone (32 heads x hd 64)
+  [estimate]. Prefill benchmarks that only start at position 0 miss it: add "prefill 2048 at pos 6144".
+- 128K f16 context cannot fit the 8B on a 32 GB M2 Max (16 GB weights + 16 GiB KV vs 26.8 GB working set; the max is
+  ~68k tokens). Derive `max_context` from the measured budget, refuse longer prompts.
+- llama.cpp hands kernels `n_kv = min(size, max(256, pad256(used)))` keys (graph reuse); its V is stored transposed
+  only when flash attention is off. It does not fuse RoPE with the KV write on Metal (Vulkan and CUDA do).
+- KV quantization quality (llama.cpp PR #7412, KL divergence vs f16 logits; the model is very likely Llama-3-8B):
+  f16 0.00019, q8_0 K+V 0.00098, K q4_0 0.0329, V q4_0 0.0050: K is far more sensitive than V. KIVI on
+  Llama-3-8B-Instruct LongBench: 45.21 full, 45.31 KIVI-4, 44.37 KIVI-2. Still lossy: opt-in only.
 
 ### Decode attention kernels: split-K, in-kernel KV write
 
@@ -2168,6 +2252,34 @@ n runs; pipelining adds that the host does not wait for token n before encoding 
 - **Silent fallback.** Count pipelined vs drained iterations (§13). A loop that "supports" pipelining but runs
   synchronously because of one condition (grammar, a host-side sampler, a disabled knob) looks correct and is slower;
   the counter is the only way to notice.
+
+#### 8.3 Evidence and engine practice (Llama 3 port research, 2026-11-29)
+
+- "The Gap Is the Loop" (NeurIPS 2026 workshop; base M4, 8B): a synchronous loop idles the GPU ~6 % per step, partly
+  because the waiting CPU core downclocks; launching step n+1 before reading token n removed 95 % of that idle time
+  (+9-12 % decode). Light background load made *synchronous* decode faster (cores stayed clocked), so benchmarks that
+  time a synchronous loop misreport interference.
+- Core AI's pipelined engine (apple/coreai-models `CoreAIPipelinedEngine.swift`) keeps **3** steps in flight: the
+  input token is bound to the previous step's sampler output buffer, positions come from buffers pre-filled with
+  `0..maxCtx-1`, logits are f16, and the sampler is a separate MPSGraph submission whose completion callback delivers
+  the token (>= 2 command buffers per token). Its sequential engine is much slower: **an E2E adapter must use the
+  pipelined engine**, or Core AI is under-reported (lokinfer's recorded Core AI decode rows are synchronous calls).
+- mlx-swift-lm checks cancellation before launching the next step: launching after the app went to the background
+  faulted with `kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted`. On iOS, check background state
+  before every launch and drain on entering the background.
+- llama.cpp still waits on every token, even with `--backend-sampling` (the token returns to the host and the next
+  inputs are written from the host). ExecuTorch's runner is fully synchronous with detokenization on the critical path.
+- vLLM measured no batch-1 latency gain from async scheduling on CUDA, because CUDA graphs already hide the host. On
+  Metal, replay loses (+3-4 %, forward-pass section), so pipelining is the only host-hiding mechanism.
+- **Commit granularity changes under pipelining** [design, to A/B]: early commit / commit growth exist because a
+  synchronous call leaves the GPU queue empty. With a step always queued, one command buffer per step may win. Keep
+  separate config keys for the pipelined loop (`decode.pipeline.commit`).
+- **Block, don't spin, while waiting in the pipelined loop** [design, to measure]: the host has a full step of slack;
+  lokinfer's 2 ms spin-before-block heats a P-core every token, and heat costs GPU clock on the phone.
+- TPOT floors for these models (bytes per decode token / measured bandwidth): 8B 14.35 GB (certified head) - 15.01 GB
+  (dense head), M2 Max measured 364-375 GB/s -> 38.3-41.3 ms; lokinfer's 40.3 ms is at the floor. 1B 2.14-2.47 GB,
+  iPhone 18 Pro Max measured ~112 GB/s -> 19.1-22.1 ms; lokinfer's 19.9 ms is ~96 % of it. **The E2E TPOT race is
+  therefore won or lost on host gaps, long-context attention and thermals, not on GEMV speed.**
 
 ### 9. Cancellation protocol
 
@@ -4846,6 +4958,33 @@ negative). Learn from:
 
 Benchmarks are in `benchmark/` (`profile_throughput.py`, `benchmark_decode.py`, `benchmark_serving.py`, ...).
 
+### Engine status found by the Llama 3 port research (2026-11-29)
+
+- **llama.cpp moved ~720 commits past lokinfer's pin (b12125)**: v1.1.0 (b12845, 2026-11-26) deprecates
+  `llama_batch_get_one` / `llama_decode` for `llama_batch_ext_*` + `llama_process`; PR #32947 (2026-11-25) commits the
+  Metal graph in 256-node chunks (+5.5 % tg on a 0.8B). Re-pin before E2E comparisons.
+- **The iPhone llama.cpp XCFramework has no Jinja engine** (`build-xcframework.sh` builds with `LLAMA_BUILD_COMMON=OFF`);
+  the fallback `llama_chat_apply_template` misses Llama 3.x's system header, so input ids differ. Compile `common/`
+  (chat + jinja) into the harness app.
+- **Core AI**: two open bugs matter on the phone: #124 (pipelined engine output corrupt once the KV reaches 2048
+  tokens) and #312 (GPU failures ignored, `<pad>` streamed). Verify output tokens on every Core AI row; fall back to
+  the sequential engine per scenario and label it. Foundation Models (`LanguageModelSession(model:
+  CoreAILanguageModel)`) is a text-in / text-out path but cannot force the output length: use the lower engine layer
+  for the dashboard.
+- **MLX Swift stops on the tokenizer's EOS even with an empty EOS list**: drive `TokenIterator` directly for fixed
+  OSL. Its default prefill chunk is 512 (Python: 2048): tune it. **mlx_lm sets the wired limit inside every
+  `stream_generate` call**, which lands inside TTFT: set it once at load (same results, fair TTFT).
+- **mlx_lm.chat is not a fair multi-turn baseline**: it renders only the new user message each turn (re-inserting BOS
+  and Llama's system header). Use `mlx_lm.server` (token trie + LCP; note it deep-copies the KV on every fetch) or an
+  explicit LCP harness around `stream_generate`; MLX Swift `ChatSession` keeps an exact token record.
+- **bf16 -> f16 is not exactly lossless**: 0.02 % (1B) / 0.05 % (8B) of the values change (all below ~6e-5, error <=
+  3e-8; no overflow). Every engine must therefore run the *same* f16 file (an untimed weight-hash check per engine).
+- **Warm-up must cover every scenario's prompt length**: Core AI and MLX compile per input shape.
+- **ExecuTorch**'s Apple GPU path is now an experimental MLX delegate (Mac only, no iPhone GPU numbers anywhere): not a
+  top-4 f16 GPU engine on either device. **BaseRT** (v0.5.5) has an f16 Llama path on the Mac only (closed engine,
+  auto-update on by default: turn it off). **uzu** (0.7.5) claims iPhone wins but has no f16 Llama evidence: screen
+  once.
+
 ### Fair E2E timing across engines
 
 The measurement points, adapters and knob files are defined once in "E2E Text Models results Dashboard" (exact
@@ -4955,6 +5094,34 @@ Notes per phase:
   Run paired A/B in one process, arms alternated every round, >= 3 rounds. If (max ratio - min ratio) / median ratio
   > 10 %, the result is unresolved: rerun, do not average it away.
 
+### Keep this doc and the optimization diaries alive (the user's rule, 2026-11-29)
+
+The first ports (Llama 3.1 8B f16 Mac GPU, Llama 3.2 1B f16 iPhone GPU) are also the test of this doc. Every port
+leaves the doc better than it found it.
+
+**This doc, during the port (not at the end):**
+- Each time something new / useful is learned (a fact verified or refuted, an advice, a trick, an idea worth trying, a
+  pitfall hit, a measurement that changes a recommendation), edit the matching section in the same work session. A
+  wrong claim is corrected in place (with the evidence), not left with a footnote.
+- UNVERIFIED leads that got checked lose the tag or are removed. New ideas not yet tried go in as ideas, marked as such.
+- Numbers come with device, model, scenario and date. Keep it vendor-neutral; cite public sources.
+- A section with nothing new after a phase is fine; a phase with nothing new in any section is suspicious: re-read.
+
+**Optimization diaries (docs/optimization-diaries/, format in its README), for the pipeline too:**
+- One diary per model x dtype x device for the E2E pipeline: `<model>-e2e-<dtype>-<device>.md` (e.g.
+  `llama3-8b-e2e-f16-mac-gpu.md`). It holds whole-pipeline experiments: loop pipelining, in-graph sampling, KV
+  policy, chunk sizes, warm-up, scenario A/Bs, ladder rungs.
+- One diary per pipeline component, shared across models: `pipeline-<component>.md` (`pipeline-tokenizer.md`,
+  `pipeline-sampler.md`, `pipeline-kv-cache.md`, `pipeline-generation-loop.md`, `pipeline-detokenizer.md`).
+- Forward-pass changes made for E2E reasons still go in the existing model / kernel diaries, with a pointer from the
+  E2E diary.
+- An entry after every experiment that reached a decision, wins and failures alike (numbers, method, decision,
+  "retry only if ..."). Read the subject's diaries before starting any optimization step.
+
+**Also kept current during the port:** docs/todo.md + perf/todo.json (same turn), the worklog with wall times,
+docs/time-accounting.md, the plan doc's ladder table, and model-inference-optimization-guide-details.txt when a perf step
+finishes.
+
 ### Time and wall-clock discipline
 
 - Estimate each phase's wall time in E0 and each long job (reference generation, a sweep, `--run-long`) before
@@ -4976,7 +5143,7 @@ Each row's items are features. The 7 steps:
 
 Perf items (E7 / E8) add:
 - online research first;
-- an optimization diary entry per experiment (wins and failures);
+- an optimization diary entry per experiment (wins and failures), in the E2E or component diary (section above);
 - docs/model-inference-optimization-guide-details.txt when a step finishes.
 
 ### What goes into the todo files

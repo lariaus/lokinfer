@@ -1,11 +1,12 @@
-// Byte-level BPE tokenizer (phase 3 F2): .lktok loading, decode, streaming decode. Encode: tokenizer_encode.cpp.
-#include "lokinfer/speech/tokenizer.h"
+// Byte-level BPE tokenizer (phase 3 F2; generalized for the E2E text pipeline 2026-11-29): .lktok loading, decode,
+// streaming decode. Encode: tokenizer_encode.cpp.
+#include "lokinfer/text/tokenizer.h"
 
 #include <algorithm>
 #include <cstring>
 #include <fstream>
 
-namespace lk::speech {
+namespace lk::text {
 namespace {
 
 uint32_t rd32(const uint8_t* p) { uint32_t v; std::memcpy(&v, p, 4); return v; }
@@ -112,14 +113,16 @@ Expected<std::shared_ptr<const Tokenizer>> Tokenizer::fromBytes(std::vector<uint
     t->merges_.emplace((static_cast<uint64_t>(a) << 32) | b, std::make_pair(r, static_cast<int32_t>(m)));
   }
   std::fill(std::begin(t->byteToken_), std::end(t->byteToken_), -1);
+  t->vocab_.reserve(nIds);
   for (uint32_t i = 0; i < nIds; ++i) {
     const uint8_t k = t->kinds_[i];
-    std::string s(reinterpret_cast<const char*>(t->blob_ + t->offsets_[i]), t->offsets_[i + 1] - t->offsets_[i]);
+    std::string_view s(reinterpret_cast<const char*>(t->blob_ + t->offsets_[i]), t->offsets_[i + 1] - t->offsets_[i]);
     if (k == 1) {
       if (s.size() == 1) t->byteToken_[static_cast<uint8_t>(s[0])] = static_cast<int32_t>(i);
-      t->vocab_.emplace(std::move(s), static_cast<int32_t>(i));
-    } else if (k == 2 || k == 3) {
-      t->added_.emplace_back(std::move(s), static_cast<int32_t>(i));
+      t->vocab_.emplace(s, static_cast<int32_t>(i));
+    } else if ((k == 2 || k == 3) && !s.empty()) {
+      t->added_.emplace_back(s, static_cast<int32_t>(i));
+      t->addedFirst_[static_cast<uint8_t>(s[0])] = true;
     }
   }
   for (int b = 0; b < 256; ++b)
@@ -127,6 +130,13 @@ Expected<std::shared_ptr<const Tokenizer>> Tokenizer::fromBytes(std::vector<uint
   std::stable_sort(t->added_.begin(), t->added_.end(),
                    [](const auto& x, const auto& y) { return x.first.size() > y.first.size(); });
   return std::shared_ptr<const Tokenizer>(t);
+}
+
+int32_t Tokenizer::idOf(std::string_view piece) const {
+  for (const auto& [content, id] : added_)
+    if (content == piece) return id;
+  auto it = vocab_.find(piece);
+  return it == vocab_.end() ? -1 : it->second;
 }
 
 std::string_view Tokenizer::tokenBytes(int32_t id, bool skipSpecial) const {
@@ -158,10 +168,10 @@ std::string StreamDecoder::push(int32_t id) {
   return out;
 }
 
-std::string StreamDecoder::flush() {
-  std::string out = utf8Lossy(pending_);
+std::string StreamDecoder::flush(bool replacePartial) {
+  std::string out = replacePartial ? utf8Lossy(pending_) : std::string();
   pending_.clear();
   return out;
 }
 
-}  // namespace lk::speech
+}  // namespace lk::text

@@ -1,16 +1,22 @@
-// tokenizer.json -> .lktok in C++ (phase 3 F7): the same bytes as python/lokinfer/speech/tokenizer_data.py.
+// tokenizer.json -> .lktok in C++ (phase 3 F7; Llama 3 added 2026-11-29): the same bytes as
+// python/lokinfer/text/tokenizer_data.py.
 #include <algorithm>
 #include <cstring>
+#include <cstdio>
+#include <cstdlib>
 #include <map>
 
-#include "lokinfer/speech/json.h"
-#include "lokinfer/speech/tokenizer.h"
+#include "lokinfer/text/json.h"
+#include "lokinfer/text/tokenizer.h"
 
-namespace lk::speech {
+namespace lk::text {
 namespace {
 
 const char kQwen2Split[] =
     "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|"
+    "\\s+(?!\\S)|\\s+";
+const char kLlama3Split[] =
+    "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|"
     "\\s+(?!\\S)|\\s+";
 
 // GPT-2 bytes_to_unicode, inverted: alphabet code point -> byte.
@@ -55,27 +61,51 @@ Expected<std::vector<uint8_t>> convertTokenizerJson(const std::string& path) {
   const json::Value& t = *j;
   const json::Value& model = t["model"];
   if (model["type"].asString() != "BPE") return Status::error("tokenizer: only byte-level BPE is supported");
-  if ((model["ignore_merges"].kind == json::Value::Kind::Bool && model["ignore_merges"].boolean) ||
-      (model["byte_fallback"].kind == json::Value::Kind::Bool && model["byte_fallback"].boolean) ||
-      !model["dropout"].isNull())
-    return Status::error("tokenizer: ignore_merges / byte_fallback / dropout are not supported");
-  if (t["normalizer"]["type"].asString() != "NFC") return Status::error("tokenizer: only the NFC normalizer is supported");
+  if ((model["byte_fallback"].kind == json::Value::Kind::Bool && model["byte_fallback"].boolean) || !model["dropout"].isNull())
+    return Status::error("tokenizer: model.byte_fallback / model.dropout are not supported");
+  uint32_t flags = kTokQwen2Split;
+  const json::Value& norm = t["normalizer"];
+  if (!norm.isNull() && norm["type"].asString() != "NFC")
+    return Status::error("tokenizer: normalizer: only NFC or none is supported, got " + norm["type"].asString());
+  if (!norm.isNull()) flags |= kTokNfc;
+  if (model["ignore_merges"].kind == json::Value::Kind::Bool && model["ignore_merges"].boolean) flags |= kTokIgnoreMerges;
   const json::Value& pre = t["pre_tokenizer"];
   const std::vector<json::Value> one{pre};
   const std::vector<json::Value>& pts = pre["type"].asString() == "Sequence" ? pre["pretokenizers"].array : one;
-  bool split = false, byteLevel = false;
+  bool split = false, byteLevel = false, seenSplit = false;
   for (const auto& p : pts) {
-    if (p["type"].asString() == "Split" && !split)
-      split = p["pattern"]["Regex"].asString() == kQwen2Split && p["behavior"].asString() == "Isolated";
+    if (p["type"].asString() == "Split" && !seenSplit) {
+      seenSplit = true;
+      const std::string& rx = p["pattern"]["Regex"].asString();
+      split = (rx == kQwen2Split || rx == kLlama3Split) && p["behavior"].asString() == "Isolated";
+      if (rx == kLlama3Split) flags |= kTokDigits3;
+    }
     if (p["type"].asString() == "ByteLevel") byteLevel = true;
   }
-  if (!split) return Status::error("tokenizer: only the Qwen2 split pre-tokenizer is supported");
+  if (!split) return Status::error("tokenizer: pre_tokenizer: only the Qwen2 or Llama 3 split regex is supported");
   if (!byteLevel || t["decoder"]["type"].asString() != "ByteLevel")
-    return Status::error("tokenizer: only ByteLevel pre-tokenizer + decoder are supported");
+    return Status::error("tokenizer: pre_tokenizer / decoder: only ByteLevel is supported");
   const auto dec = byteDecoder();
   int64_t nIds = 0;
   for (const auto& [s, id] : model["vocab"].object) nIds = std::max(nIds, id.asInt() + 1);
-  for (const auto& a : t["added_tokens"].array) nIds = std::max(nIds, a["id"].asInt() + 1);
+  // added tokens: tokenizer.json's, then those declared only in tokenizer_config.json's added_tokens_decoder
+  std::map<int64_t, std::pair<std::string, bool>> added;
+  for (const auto& a : t["added_tokens"].array) added[a["id"].asInt()] = {a["content"].asString(), a["special"].boolean};
+  {
+    std::string cfgPath = path;
+    const size_t slash = cfgPath.find_last_of('/');
+    cfgPath = (slash == std::string::npos ? std::string() : cfgPath.substr(0, slash + 1)) + "tokenizer_config.json";
+    if (FILE* f = std::fopen(cfgPath.c_str(), "rb")) {
+      std::fclose(f);
+      auto cfg = json::parseFile(cfgPath);
+      if (!cfg) return cfg.status();
+      for (const auto& [k, a] : (*cfg)["added_tokens_decoder"].object) {
+        const int64_t id = std::strtoll(k.c_str(), nullptr, 10);
+        if (!added.count(id)) added[id] = {a["content"].asString(), a["special"].boolean};
+      }
+    }
+  }
+  for (const auto& [id, a] : added) nIds = std::max(nIds, id + 1);
   std::vector<std::string> entries(static_cast<size_t>(nIds));
   std::vector<uint8_t> kinds(static_cast<size_t>(nIds), 0);
   std::string b;
@@ -84,10 +114,10 @@ Expected<std::vector<uint8_t>> convertTokenizerJson(const std::string& path) {
     entries[static_cast<size_t>(id.asInt())] = b;
     kinds[static_cast<size_t>(id.asInt())] = 1;
   }
-  for (const auto& a : t["added_tokens"].array) {
-    const auto id = static_cast<size_t>(a["id"].asInt());
-    entries[id] = a["content"].asString();
-    kinds[id] = a["special"].boolean ? 3 : 2;
+  for (const auto& [id64, a] : added) {
+    const auto id = static_cast<size_t>(id64);
+    entries[id] = a.first;
+    kinds[id] = a.second ? 3 : 2;
   }
   const json::Value& vocab = model["vocab"];
   std::vector<uint32_t> merges;
@@ -106,7 +136,7 @@ Expected<std::vector<uint8_t>> convertTokenizerJson(const std::string& path) {
     merges.push_back(static_cast<uint32_t>(lr.asInt()));
   }
   std::vector<uint8_t> out{'L', 'K', 'T', 'O', 'K', '1', 0, 0};
-  put32(out, 0b11), put32(out, static_cast<uint32_t>(nIds)), put32(out, static_cast<uint32_t>(merges.size() / 3));
+  put32(out, flags), put32(out, static_cast<uint32_t>(nIds)), put32(out, static_cast<uint32_t>(merges.size() / 3));
   uint32_t off = 0;
   for (const auto& e : entries) put32(out, off), off += static_cast<uint32_t>(e.size());
   put32(out, off);
@@ -117,4 +147,4 @@ Expected<std::vector<uint8_t>> convertTokenizerJson(const std::string& path) {
   return out;
 }
 
-}  // namespace lk::speech
+}  // namespace lk::text

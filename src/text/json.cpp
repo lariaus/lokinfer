@@ -1,5 +1,5 @@
 // Minimal recursive-descent JSON reader (phase 3). Depth-limited (256) so hostile input can't overflow the stack.
-#include "lokinfer/speech/json.h"
+#include "lokinfer/text/json.h"
 
 #include <xlocale.h>
 

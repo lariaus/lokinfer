@@ -1,0 +1,2321 @@
+{
+ "manifest": {
+  "repo": "meta-llama/Llama-3.2-1B-Instruct",
+  "revision": "9213176726f574b556790deb65791e0c5aa438b6",
+  "tokenizer_json_sha256": "79e3e522635f3171300913bb421464a87de6222182a0570b9b2ccba2a964b2b4",
+  "tokenizer_config_sha256": "9823dcfdc1121869029da45192238e85cf44f0b232a6d9dc20e4fe6f4242a14e",
+  "generation_config_sha256": "88effbb63300dbbc7390143fbbdd9d9fa50587b37e8bfd16c8c90d4970a74a36",
+  "transformers": "5.20.2",
+  "tokenizers": "0.23.3",
+  "script": "models/llama3/pipeline_reference.py",
+  "sizes": [
+   "1b",
+   "8b"
+  ]
+ },
+ "cases": [
+  {
+   "text": "",
+   "parse_special": true,
+   "ids": [],
+   "decoded": "",
+   "decoded_skip": ""
+  },
+  {
+   "text": "",
+   "parse_special": false,
+   "ids": [],
+   "decoded": "",
+   "decoded_skip": ""
+  },
+  {
+   "text": " ",
+   "parse_special": true,
+   "ids": [
+    220
+   ],
+   "decoded": " ",
+   "decoded_skip": " "
+  },
+  {
+   "text": " ",
+   "parse_special": false,
+   "ids": [
+    220
+   ],
+   "decoded": " ",
+   "decoded_skip": " "
+  },
+  {
+   "text": "  ",
+   "parse_special": true,
+   "ids": [
+    256
+   ],
+   "decoded": "  ",
+   "decoded_skip": "  "
+  },
+  {
+   "text": "  ",
+   "parse_special": false,
+   "ids": [
+    256
+   ],
+   "decoded": "  ",
+   "decoded_skip": "  "
+  },
+  {
+   "text": "\t",
+   "parse_special": true,
+   "ids": [
+    197
+   ],
+   "decoded": "\t",
+   "decoded_skip": "\t"
+  },
+  {
+   "text": "\t",
+   "parse_special": false,
+   "ids": [
+    197
+   ],
+   "decoded": "\t",
+   "decoded_skip": "\t"
+  },
+  {
+   "text": "\n",
+   "parse_special": true,
+   "ids": [
+    198
+   ],
+   "decoded": "\n",
+   "decoded_skip": "\n"
+  },
+  {
+   "text": "\n",
+   "parse_special": false,
+   "ids": [
+    198
+   ],
+   "decoded": "\n",
+   "decoded_skip": "\n"
+  },
+  {
+   "text": "\n\n",
+   "parse_special": true,
+   "ids": [
+    271
+   ],
+   "decoded": "\n\n",
+   "decoded_skip": "\n\n"
+  },
+  {
+   "text": "\n\n",
+   "parse_special": false,
+   "ids": [
+    271
+   ],
+   "decoded": "\n\n",
+   "decoded_skip": "\n\n"
+  },
+  {
+   "text": "\n\n\n",
+   "parse_special": true,
+   "ids": [
+    1432
+   ],
+   "decoded": "\n\n\n",
+   "decoded_skip": "\n\n\n"
+  },
+  {
+   "text": "\n\n\n",
+   "parse_special": false,
+   "ids": [
+    1432
+   ],
+   "decoded": "\n\n\n",
+   "decoded_skip": "\n\n\n"
+  },
+  {
+   "text": "\t\n",
+   "parse_special": true,
+   "ids": [
+    1602
+   ],
+   "decoded": "\t\n",
+   "decoded_skip": "\t\n"
+  },
+  {
+   "text": "\t\n",
+   "parse_special": false,
+   "ids": [
+    1602
+   ],
+   "decoded": "\t\n",
+   "decoded_skip": "\t\n"
+  },
+  {
+   "text": "Hello world",
+   "parse_special": true,
+   "ids": [
+    9906,
+    1917
+   ],
+   "decoded": "Hello world",
+   "decoded_skip": "Hello world"
+  },
+  {
+   "text": "Hello world",
+   "parse_special": false,
+   "ids": [
+    9906,
+    1917
+   ],
+   "decoded": "Hello world",
+   "decoded_skip": "Hello world"
+  },
+  {
+   "text": " Hello world",
+   "parse_special": true,
+   "ids": [
+    22691,
+    1917
+   ],
+   "decoded": " Hello world",
+   "decoded_skip": " Hello world"
+  },
+  {
+   "text": " Hello world",
+   "parse_special": false,
+   "ids": [
+    22691,
+    1917
+   ],
+   "decoded": " Hello world",
+   "decoded_skip": " Hello world"
+  },
+  {
+   "text": "Hello World",
+   "parse_special": true,
+   "ids": [
+    9906,
+    4435
+   ],
+   "decoded": "Hello World",
+   "decoded_skip": "Hello World"
+  },
+  {
+   "text": "Hello World",
+   "parse_special": false,
+   "ids": [
+    9906,
+    4435
+   ],
+   "decoded": "Hello World",
+   "decoded_skip": "Hello World"
+  },
+  {
+   "text": "HELLO WORLD",
+   "parse_special": true,
+   "ids": [
+    51812,
+    1623,
+    51991
+   ],
+   "decoded": "HELLO WORLD",
+   "decoded_skip": "HELLO WORLD"
+  },
+  {
+   "text": "HELLO WORLD",
+   "parse_special": false,
+   "ids": [
+    51812,
+    1623,
+    51991
+   ],
+   "decoded": "HELLO WORLD",
+   "decoded_skip": "HELLO WORLD"
+  },
+  {
+   "text": " this is 🦙.cpp",
+   "parse_special": true,
+   "ids": [
+    420,
+    374,
+    11410,
+    99,
+    247,
+    13,
+    11055
+   ],
+   "decoded": " this is 🦙.cpp",
+   "decoded_skip": " this is 🦙.cpp"
+  },
+  {
+   "text": " this is 🦙.cpp",
+   "parse_special": false,
+   "ids": [
+    420,
+    374,
+    11410,
+    99,
+    247,
+    13,
+    11055
+   ],
+   "decoded": " this is 🦙.cpp",
+   "decoded_skip": " this is 🦙.cpp"
+  },
+  {
+   "text": "w048 7tuijk dsdfhu",
+   "parse_special": true,
+   "ids": [
+    86,
+    23904,
+    220,
+    22,
+    83,
+    2005,
+    42908,
+    11729,
+    3013,
+    17156
+   ],
+   "decoded": "w048 7tuijk dsdfhu",
+   "decoded_skip": "w048 7tuijk dsdfhu"
+  },
+  {
+   "text": "w048 7tuijk dsdfhu",
+   "parse_special": false,
+   "ids": [
+    86,
+    23904,
+    220,
+    22,
+    83,
+    2005,
+    42908,
+    11729,
+    3013,
+    17156
+   ],
+   "decoded": "w048 7tuijk dsdfhu",
+   "decoded_skip": "w048 7tuijk dsdfhu"
+  },
+  {
+   "text": "нещо на Български",
+   "parse_special": true,
+   "ids": [
+    79862,
+    102118,
+    13373,
+    64571,
+    34694,
+    3114,
+    112203,
+    80112
+   ],
+   "decoded": "нещо на Български",
+   "decoded_skip": "нещо на Български"
+  },
+  {
+   "text": "нещо на Български",
+   "parse_special": false,
+   "ids": [
+    79862,
+    102118,
+    13373,
+    64571,
+    34694,
+    3114,
+    112203,
+    80112
+   ],
+   "decoded": "нещо на Български",
+   "decoded_skip": "нещо на Български"
+  },
+  {
+   "text": "កាន់តែពិសេសអាចខលចេញ",
+   "parse_special": true,
+   "ids": [
+    21549,
+    222,
+    98629,
+    241,
+    45358,
+    233,
+    21549,
+    237,
+    45358,
+    224,
+    21549,
+    244,
+    21549,
+    115,
+    21549,
+    253,
+    45358,
+    223,
+    21549,
+    253,
+    21549,
+    95,
+    98629,
+    227,
+    21549,
+    223,
+    21549,
+    249,
+    21549,
+    227,
+    45358,
+    223,
+    21549,
+    231
+   ],
+   "decoded": "កាន់តែពិសេសអាចខលចេញ",
+   "decoded_skip": "កាន់តែពិសេសអាចខលចេញ"
+  },
+  {
+   "text": "កាន់តែពិសេសអាចខលចេញ",
+   "parse_special": false,
+   "ids": [
+    21549,
+    222,
+    98629,
+    241,
+    45358,
+    233,
+    21549,
+    237,
+    45358,
+    224,
+    21549,
+    244,
+    21549,
+    115,
+    21549,
+    253,
+    45358,
+    223,
+    21549,
+    253,
+    21549,
+    95,
+    98629,
+    227,
+    21549,
+    223,
+    21549,
+    249,
+    21549,
+    227,
+    45358,
+    223,
+    21549,
+    231
+   ],
+   "decoded": "កាន់តែពិសេសអាចខលចេញ",
+   "decoded_skip": "កាន់តែពិសេសអាចខលចេញ"
+  },
+  {
+   "text": "🚀 (normal) 😶‍🌫️ (multiple emojis concatenated) ✅ (only emoji that has its own token)",
+   "parse_special": true,
+   "ids": [
+    9468,
+    248,
+    222,
+    320,
+    8416,
+    8,
+    27623,
+    114,
+    102470,
+    9468,
+    234,
+    104,
+    31643,
+    320,
+    36773,
+    100166,
+    98634,
+    8,
+    26602,
+    227,
+    320,
+    3323,
+    43465,
+    430,
+    706,
+    1202,
+    1866,
+    4037,
+    8
+   ],
+   "decoded": "🚀 (normal) 😶‍🌫️ (multiple emojis concatenated) ✅ (only emoji that has its own token)",
+   "decoded_skip": "🚀 (normal) 😶‍🌫️ (multiple emojis concatenated) ✅ (only emoji that has its own token)"
+  },
+  {
+   "text": "🚀 (normal) 😶‍🌫️ (multiple emojis concatenated) ✅ (only emoji that has its own token)",
+   "parse_special": false,
+   "ids": [
+    9468,
+    248,
+    222,
+    320,
+    8416,
+    8,
+    27623,
+    114,
+    102470,
+    9468,
+    234,
+    104,
+    31643,
+    320,
+    36773,
+    100166,
+    98634,
+    8,
+    26602,
+    227,
+    320,
+    3323,
+    43465,
+    430,
+    706,
+    1202,
+    1866,
+    4037,
+    8
+   ],
+   "decoded": "🚀 (normal) 😶‍🌫️ (multiple emojis concatenated) ✅ (only emoji that has its own token)",
+   "decoded_skip": "🚀 (normal) 😶‍🌫️ (multiple emojis concatenated) ✅ (only emoji that has its own token)"
+  },
+  {
+   "text": "Hello",
+   "parse_special": true,
+   "ids": [
+    9906
+   ],
+   "decoded": "Hello",
+   "decoded_skip": "Hello"
+  },
+  {
+   "text": "Hello",
+   "parse_special": false,
+   "ids": [
+    9906
+   ],
+   "decoded": "Hello",
+   "decoded_skip": "Hello"
+  },
+  {
+   "text": " Hello",
+   "parse_special": true,
+   "ids": [
+    22691
+   ],
+   "decoded": " Hello",
+   "decoded_skip": " Hello"
+  },
+  {
+   "text": " Hello",
+   "parse_special": false,
+   "ids": [
+    22691
+   ],
+   "decoded": " Hello",
+   "decoded_skip": " Hello"
+  },
+  {
+   "text": "  Hello",
+   "parse_special": true,
+   "ids": [
+    220,
+    22691
+   ],
+   "decoded": "  Hello",
+   "decoded_skip": "  Hello"
+  },
+  {
+   "text": "  Hello",
+   "parse_special": false,
+   "ids": [
+    220,
+    22691
+   ],
+   "decoded": "  Hello",
+   "decoded_skip": "  Hello"
+  },
+  {
+   "text": "   Hello",
+   "parse_special": true,
+   "ids": [
+    256,
+    22691
+   ],
+   "decoded": "   Hello",
+   "decoded_skip": "   Hello"
+  },
+  {
+   "text": "   Hello",
+   "parse_special": false,
+   "ids": [
+    256,
+    22691
+   ],
+   "decoded": "   Hello",
+   "decoded_skip": "   Hello"
+  },
+  {
+   "text": "    Hello",
+   "parse_special": true,
+   "ids": [
+    262,
+    22691
+   ],
+   "decoded": "    Hello",
+   "decoded_skip": "    Hello"
+  },
+  {
+   "text": "    Hello",
+   "parse_special": false,
+   "ids": [
+    262,
+    22691
+   ],
+   "decoded": "    Hello",
+   "decoded_skip": "    Hello"
+  },
+  {
+   "text": "    Hello\n    Hello",
+   "parse_special": true,
+   "ids": [
+    262,
+    22691,
+    198,
+    262,
+    22691
+   ],
+   "decoded": "    Hello\n    Hello",
+   "decoded_skip": "    Hello\n    Hello"
+  },
+  {
+   "text": "    Hello\n    Hello",
+   "parse_special": false,
+   "ids": [
+    262,
+    22691,
+    198,
+    262,
+    22691
+   ],
+   "decoded": "    Hello\n    Hello",
+   "decoded_skip": "    Hello\n    Hello"
+  },
+  {
+   "text": " (",
+   "parse_special": true,
+   "ids": [
+    320
+   ],
+   "decoded": " (",
+   "decoded_skip": " ("
+  },
+  {
+   "text": " (",
+   "parse_special": false,
+   "ids": [
+    320
+   ],
+   "decoded": " (",
+   "decoded_skip": " ("
+  },
+  {
+   "text": "\n =",
+   "parse_special": true,
+   "ids": [
+    198,
+    284
+   ],
+   "decoded": "\n =",
+   "decoded_skip": "\n ="
+  },
+  {
+   "text": "\n =",
+   "parse_special": false,
+   "ids": [
+    198,
+    284
+   ],
+   "decoded": "\n =",
+   "decoded_skip": "\n ="
+  },
+  {
+   "text": "' era",
+   "parse_special": true,
+   "ids": [
+    6,
+    11639
+   ],
+   "decoded": "' era",
+   "decoded_skip": "' era"
+  },
+  {
+   "text": "' era",
+   "parse_special": false,
+   "ids": [
+    6,
+    11639
+   ],
+   "decoded": "' era",
+   "decoded_skip": "' era"
+  },
+  {
+   "text": "Hello, y'all! How are you 😁 ?我想在apple工作1314151天～",
+   "parse_special": true,
+   "ids": [
+    9906,
+    11,
+    379,
+    65948,
+    0,
+    2650,
+    527,
+    499,
+    27623,
+    223,
+    949,
+    37046,
+    101067,
+    19000,
+    23182,
+    102301,
+    9263,
+    18136,
+    16,
+    36827,
+    21909
+   ],
+   "decoded": "Hello, y'all! How are you 😁 ?我想在apple工作1314151天～",
+   "decoded_skip": "Hello, y'all! How are you 😁 ?我想在apple工作1314151天～"
+  },
+  {
+   "text": "Hello, y'all! How are you 😁 ?我想在apple工作1314151天～",
+   "parse_special": false,
+   "ids": [
+    9906,
+    11,
+    379,
+    65948,
+    0,
+    2650,
+    527,
+    499,
+    27623,
+    223,
+    949,
+    37046,
+    101067,
+    19000,
+    23182,
+    102301,
+    9263,
+    18136,
+    16,
+    36827,
+    21909
+   ],
+   "decoded": "Hello, y'all! How are you 😁 ?我想在apple工作1314151天～",
+   "decoded_skip": "Hello, y'all! How are you 😁 ?我想在apple工作1314151天～"
+  },
+  {
+   "text": "!!!!!!",
+   "parse_special": true,
+   "ids": [
+    17523,
+    3001
+   ],
+   "decoded": "!!!!!!",
+   "decoded_skip": "!!!!!!"
+  },
+  {
+   "text": "!!!!!!",
+   "parse_special": false,
+   "ids": [
+    17523,
+    3001
+   ],
+   "decoded": "!!!!!!",
+   "decoded_skip": "!!!!!!"
+  },
+  {
+   "text": "3",
+   "parse_special": true,
+   "ids": [
+    18
+   ],
+   "decoded": "3",
+   "decoded_skip": "3"
+  },
+  {
+   "text": "3",
+   "parse_special": false,
+   "ids": [
+    18
+   ],
+   "decoded": "3",
+   "decoded_skip": "3"
+  },
+  {
+   "text": "33",
+   "parse_special": true,
+   "ids": [
+    1644
+   ],
+   "decoded": "33",
+   "decoded_skip": "33"
+  },
+  {
+   "text": "33",
+   "parse_special": false,
+   "ids": [
+    1644
+   ],
+   "decoded": "33",
+   "decoded_skip": "33"
+  },
+  {
+   "text": "333",
+   "parse_special": true,
+   "ids": [
+    8765
+   ],
+   "decoded": "333",
+   "decoded_skip": "333"
+  },
+  {
+   "text": "333",
+   "parse_special": false,
+   "ids": [
+    8765
+   ],
+   "decoded": "333",
+   "decoded_skip": "333"
+  },
+  {
+   "text": "3333",
+   "parse_special": true,
+   "ids": [
+    8765,
+    18
+   ],
+   "decoded": "3333",
+   "decoded_skip": "3333"
+  },
+  {
+   "text": "3333",
+   "parse_special": false,
+   "ids": [
+    8765,
+    18
+   ],
+   "decoded": "3333",
+   "decoded_skip": "3333"
+  },
+  {
+   "text": "33333",
+   "parse_special": true,
+   "ids": [
+    8765,
+    1644
+   ],
+   "decoded": "33333",
+   "decoded_skip": "33333"
+  },
+  {
+   "text": "33333",
+   "parse_special": false,
+   "ids": [
+    8765,
+    1644
+   ],
+   "decoded": "33333",
+   "decoded_skip": "33333"
+  },
+  {
+   "text": "333333",
+   "parse_special": true,
+   "ids": [
+    8765,
+    8765
+   ],
+   "decoded": "333333",
+   "decoded_skip": "333333"
+  },
+  {
+   "text": "333333",
+   "parse_special": false,
+   "ids": [
+    8765,
+    8765
+   ],
+   "decoded": "333333",
+   "decoded_skip": "333333"
+  },
+  {
+   "text": "3333333",
+   "parse_special": true,
+   "ids": [
+    8765,
+    8765,
+    18
+   ],
+   "decoded": "3333333",
+   "decoded_skip": "3333333"
+  },
+  {
+   "text": "3333333",
+   "parse_special": false,
+   "ids": [
+    8765,
+    8765,
+    18
+   ],
+   "decoded": "3333333",
+   "decoded_skip": "3333333"
+  },
+  {
+   "text": "33333333",
+   "parse_special": true,
+   "ids": [
+    8765,
+    8765,
+    1644
+   ],
+   "decoded": "33333333",
+   "decoded_skip": "33333333"
+  },
+  {
+   "text": "33333333",
+   "parse_special": false,
+   "ids": [
+    8765,
+    8765,
+    1644
+   ],
+   "decoded": "33333333",
+   "decoded_skip": "33333333"
+  },
+  {
+   "text": "333333333",
+   "parse_special": true,
+   "ids": [
+    8765,
+    8765,
+    8765
+   ],
+   "decoded": "333333333",
+   "decoded_skip": "333333333"
+  },
+  {
+   "text": "333333333",
+   "parse_special": false,
+   "ids": [
+    8765,
+    8765,
+    8765
+   ],
+   "decoded": "333333333",
+   "decoded_skip": "333333333"
+  },
+  {
+   "text": "3.3",
+   "parse_special": true,
+   "ids": [
+    18,
+    13,
+    18
+   ],
+   "decoded": "3.3",
+   "decoded_skip": "3.3"
+  },
+  {
+   "text": "3.3",
+   "parse_special": false,
+   "ids": [
+    18,
+    13,
+    18
+   ],
+   "decoded": "3.3",
+   "decoded_skip": "3.3"
+  },
+  {
+   "text": "3..3",
+   "parse_special": true,
+   "ids": [
+    18,
+    497,
+    18
+   ],
+   "decoded": "3..3",
+   "decoded_skip": "3..3"
+  },
+  {
+   "text": "3..3",
+   "parse_special": false,
+   "ids": [
+    18,
+    497,
+    18
+   ],
+   "decoded": "3..3",
+   "decoded_skip": "3..3"
+  },
+  {
+   "text": "3...3",
+   "parse_special": true,
+   "ids": [
+    18,
+    1131,
+    18
+   ],
+   "decoded": "3...3",
+   "decoded_skip": "3...3"
+  },
+  {
+   "text": "3...3",
+   "parse_special": false,
+   "ids": [
+    18,
+    1131,
+    18
+   ],
+   "decoded": "3...3",
+   "decoded_skip": "3...3"
+  },
+  {
+   "text": "------======= нещо на Български ''''''```````\"\"\"\"......!!!!!!??????",
+   "parse_special": true,
+   "ids": [
+    16974,
+    54337,
+    19175,
+    102118,
+    13373,
+    64571,
+    34694,
+    3114,
+    112203,
+    80112,
+    3436,
+    106451,
+    14196,
+    14196,
+    74694,
+    3089,
+    3089,
+    29249,
+    17523,
+    3001,
+    27708,
+    7801
+   ],
+   "decoded": "------======= нещо на Български ''''''```````\"\"\"\"......!!!!!!??????",
+   "decoded_skip": "------======= нещо на Български ''''''```````\"\"\"\"......!!!!!!??????"
+  },
+  {
+   "text": "------======= нещо на Български ''''''```````\"\"\"\"......!!!!!!??????",
+   "parse_special": false,
+   "ids": [
+    16974,
+    54337,
+    19175,
+    102118,
+    13373,
+    64571,
+    34694,
+    3114,
+    112203,
+    80112,
+    3436,
+    106451,
+    14196,
+    14196,
+    74694,
+    3089,
+    3089,
+    29249,
+    17523,
+    3001,
+    27708,
+    7801
+   ],
+   "decoded": "------======= нещо на Български ''''''```````\"\"\"\"......!!!!!!??????",
+   "decoded_skip": "------======= нещо на Български ''''''```````\"\"\"\"......!!!!!!??????"
+  },
+  {
+   "text": "I've been 'told he's there, 'RE you sure? 'M not sure I'll make it, 'D you like some tea? We'Ve a'lL",
+   "parse_special": true,
+   "ids": [
+    40,
+    3077,
+    1027,
+    364,
+    83,
+    820,
+    568,
+    596,
+    1070,
+    11,
+    364,
+    793,
+    499,
+    2771,
+    30,
+    364,
+    44,
+    539,
+    2771,
+    358,
+    3358,
+    1304,
+    433,
+    11,
+    364,
+    35,
+    499,
+    1093,
+    1063,
+    15600,
+    30,
+    1226,
+    6,
+    43712,
+    264,
+    64966,
+    43
+   ],
+   "decoded": "I've been 'told he's there, 'RE you sure? 'M not sure I'll make it, 'D you like some tea? We'Ve a'lL",
+   "decoded_skip": "I've been 'told he's there, 'RE you sure? 'M not sure I'll make it, 'D you like some tea? We'Ve a'lL"
+  },
+  {
+   "text": "I've been 'told he's there, 'RE you sure? 'M not sure I'll make it, 'D you like some tea? We'Ve a'lL",
+   "parse_special": false,
+   "ids": [
+    40,
+    3077,
+    1027,
+    364,
+    83,
+    820,
+    568,
+    596,
+    1070,
+    11,
+    364,
+    793,
+    499,
+    2771,
+    30,
+    364,
+    44,
+    539,
+    2771,
+    358,
+    3358,
+    1304,
+    433,
+    11,
+    364,
+    35,
+    499,
+    1093,
+    1063,
+    15600,
+    30,
+    1226,
+    6,
+    43712,
+    264,
+    64966,
+    43
+   ],
+   "decoded": "I've been 'told he's there, 'RE you sure? 'M not sure I'll make it, 'D you like some tea? We'Ve a'lL",
+   "decoded_skip": "I've been 'told he's there, 'RE you sure? 'M not sure I'll make it, 'D you like some tea? We'Ve a'lL"
+  },
+  {
+   "text": "don't",
+   "parse_special": true,
+   "ids": [
+    15357,
+    956
+   ],
+   "decoded": "don't",
+   "decoded_skip": "don't"
+  },
+  {
+   "text": "don't",
+   "parse_special": false,
+   "ids": [
+    15357,
+    956
+   ],
+   "decoded": "don't",
+   "decoded_skip": "don't"
+  },
+  {
+   "text": "DON'T",
+   "parse_special": true,
+   "ids": [
+    85741,
+    17773
+   ],
+   "decoded": "DON'T",
+   "decoded_skip": "DON'T"
+  },
+  {
+   "text": "DON'T",
+   "parse_special": false,
+   "ids": [
+    85741,
+    17773
+   ],
+   "decoded": "DON'T",
+   "decoded_skip": "DON'T"
+  },
+  {
+   "text": "'ſ",
+   "parse_special": true,
+   "ids": [
+    6,
+    129,
+    123
+   ],
+   "decoded": "'ſ",
+   "decoded_skip": "'ſ"
+  },
+  {
+   "text": "'ſ",
+   "parse_special": false,
+   "ids": [
+    6,
+    129,
+    123
+   ],
+   "decoded": "'ſ",
+   "decoded_skip": "'ſ"
+  },
+  {
+   "text": "12345",
+   "parse_special": true,
+   "ids": [
+    4513,
+    1774
+   ],
+   "decoded": "12345",
+   "decoded_skip": "12345"
+  },
+  {
+   "text": "12345",
+   "parse_special": false,
+   "ids": [
+    4513,
+    1774
+   ],
+   "decoded": "12345",
+   "decoded_skip": "12345"
+  },
+  {
+   "text": "CamelCase",
+   "parse_special": true,
+   "ids": [
+    26479,
+    301,
+    4301
+   ],
+   "decoded": "CamelCase",
+   "decoded_skip": "CamelCase"
+  },
+  {
+   "text": "CamelCase",
+   "parse_special": false,
+   "ids": [
+    26479,
+    301,
+    4301
+   ],
+   "decoded": "CamelCase",
+   "decoded_skip": "CamelCase"
+  },
+  {
+   "text": "a/b\n",
+   "parse_special": true,
+   "ids": [
+    64,
+    3554,
+    198
+   ],
+   "decoded": "a/b\n",
+   "decoded_skip": "a/b\n"
+  },
+  {
+   "text": "a/b\n",
+   "parse_special": false,
+   "ids": [
+    64,
+    3554,
+    198
+   ],
+   "decoded": "a/b\n",
+   "decoded_skip": "a/b\n"
+  },
+  {
+   "text": "  hello",
+   "parse_special": true,
+   "ids": [
+    220,
+    24748
+   ],
+   "decoded": "  hello",
+   "decoded_skip": "  hello"
+  },
+  {
+   "text": "  hello",
+   "parse_special": false,
+   "ids": [
+    220,
+    24748
+   ],
+   "decoded": "  hello",
+   "decoded_skip": "  hello"
+  },
+  {
+   "text": "\n\n  x",
+   "parse_special": true,
+   "ids": [
+    271,
+    220,
+    865
+   ],
+   "decoded": "\n\n  x",
+   "decoded_skip": "\n\n  x"
+  },
+  {
+   "text": "\n\n  x",
+   "parse_special": false,
+   "ids": [
+    271,
+    220,
+    865
+   ],
+   "decoded": "\n\n  x",
+   "decoded_skip": "\n\n  x"
+  },
+  {
+   "text": "a  \n",
+   "parse_special": true,
+   "ids": [
+    64,
+    2355
+   ],
+   "decoded": "a  \n",
+   "decoded_skip": "a  \n"
+  },
+  {
+   "text": "a  \n",
+   "parse_special": false,
+   "ids": [
+    64,
+    2355
+   ],
+   "decoded": "a  \n",
+   "decoded_skip": "a  \n"
+  },
+  {
+   "text": "a \n\nb",
+   "parse_special": true,
+   "ids": [
+    64,
+    4815,
+    65
+   ],
+   "decoded": "a \n\nb",
+   "decoded_skip": "a \n\nb"
+  },
+  {
+   "text": "a \n\nb",
+   "parse_special": false,
+   "ids": [
+    64,
+    4815,
+    65
+   ],
+   "decoded": "a \n\nb",
+   "decoded_skip": "a \n\nb"
+  },
+  {
+   "text": "x   ",
+   "parse_special": true,
+   "ids": [
+    87,
+    262
+   ],
+   "decoded": "x   ",
+   "decoded_skip": "x   "
+  },
+  {
+   "text": "x   ",
+   "parse_special": false,
+   "ids": [
+    87,
+    262
+   ],
+   "decoded": "x   ",
+   "decoded_skip": "x   "
+  },
+  {
+   "text": "a\r\nb",
+   "parse_special": true,
+   "ids": [
+    64,
+    319,
+    65
+   ],
+   "decoded": "a\r\nb",
+   "decoded_skip": "a\r\nb"
+  },
+  {
+   "text": "a\r\nb",
+   "parse_special": false,
+   "ids": [
+    64,
+    319,
+    65
+   ],
+   "decoded": "a\r\nb",
+   "decoded_skip": "a\r\nb"
+  },
+  {
+   "text": "a b",
+   "parse_special": true,
+   "ids": [
+    64,
+    115648
+   ],
+   "decoded": "a b",
+   "decoded_skip": "a b"
+  },
+  {
+   "text": "a b",
+   "parse_special": false,
+   "ids": [
+    64,
+    115648
+   ],
+   "decoded": "a b",
+   "decoded_skip": "a b"
+  },
+  {
+   "text": "a b",
+   "parse_special": true,
+   "ids": [
+    64,
+    378,
+    102,
+    65
+   ],
+   "decoded": "a b",
+   "decoded_skip": "a b"
+  },
+  {
+   "text": "a b",
+   "parse_special": false,
+   "ids": [
+    64,
+    378,
+    102,
+    65
+   ],
+   "decoded": "a b",
+   "decoded_skip": "a b"
+  },
+  {
+   "text": "﻿bom",
+   "parse_special": true,
+   "ids": [
+    3305,
+    65,
+    316
+   ],
+   "decoded": "﻿bom",
+   "decoded_skip": "﻿bom"
+  },
+  {
+   "text": "﻿bom",
+   "parse_special": false,
+   "ids": [
+    3305,
+    65,
+    316
+   ],
+   "decoded": "﻿bom",
+   "decoded_skip": "﻿bom"
+  },
+  {
+   "text": "nul\u0000inside",
+   "parse_special": true,
+   "ids": [
+    114208,
+    188,
+    42450
+   ],
+   "decoded": "nul\u0000inside",
+   "decoded_skip": "nul\u0000inside"
+  },
+  {
+   "text": "nul\u0000inside",
+   "parse_special": false,
+   "ids": [
+    114208,
+    188,
+    42450
+   ],
+   "decoded": "nul\u0000inside",
+   "decoded_skip": "nul\u0000inside"
+  },
+  {
+   "text": "é",
+   "parse_special": true,
+   "ids": [
+    68,
+    54939
+   ],
+   "decoded": "é",
+   "decoded_skip": "é"
+  },
+  {
+   "text": "é",
+   "parse_special": false,
+   "ids": [
+    68,
+    54939
+   ],
+   "decoded": "é",
+   "decoded_skip": "é"
+  },
+  {
+   "text": "é",
+   "parse_special": true,
+   "ids": [
+    978
+   ],
+   "decoded": "é",
+   "decoded_skip": "é"
+  },
+  {
+   "text": "é",
+   "parse_special": false,
+   "ids": [
+    978
+   ],
+   "decoded": "é",
+   "decoded_skip": "é"
+  },
+  {
+   "text": "नमस्ते दुनिया",
+   "parse_special": true,
+   "ids": [
+    61196,
+    88344,
+    79468,
+    100365,
+    35470,
+    100291,
+    101391,
+    100322,
+    24810
+   ],
+   "decoded": "नमस्ते दुनिया",
+   "decoded_skip": "नमस्ते दुनिया"
+  },
+  {
+   "text": "नमस्ते दुनिया",
+   "parse_special": false,
+   "ids": [
+    61196,
+    88344,
+    79468,
+    100365,
+    35470,
+    100291,
+    101391,
+    100322,
+    24810
+   ],
+   "decoded": "नमस्ते दुनिया",
+   "decoded_skip": "नमस्ते दुनिया"
+  },
+  {
+   "text": "สวัสดีครับ",
+   "parse_special": true,
+   "ids": [
+    106123,
+    119657,
+    29419,
+    100749,
+    84646
+   ],
+   "decoded": "สวัสดีครับ",
+   "decoded_skip": "สวัสดีครับ"
+  },
+  {
+   "text": "สวัสดีครับ",
+   "parse_special": false,
+   "ids": [
+    106123,
+    119657,
+    29419,
+    100749,
+    84646
+   ],
+   "decoded": "สวัสดีครับ",
+   "decoded_skip": "สวัสดีครับ"
+  },
+  {
+   "text": "မင်္ဂလာပါ",
+   "parse_special": true,
+   "ids": [
+    25870,
+    247,
+    25870,
+    226,
+    25870,
+    118,
+    25870,
+    117,
+    25870,
+    224,
+    25870,
+    250,
+    25870,
+    105,
+    25870,
+    243,
+    25870,
+    104
+   ],
+   "decoded": "မင်္ဂလာပါ",
+   "decoded_skip": "မင်္ဂလာပါ"
+  },
+  {
+   "text": "မင်္ဂလာပါ",
+   "parse_special": false,
+   "ids": [
+    25870,
+    247,
+    25870,
+    226,
+    25870,
+    118,
+    25870,
+    117,
+    25870,
+    224,
+    25870,
+    250,
+    25870,
+    105,
+    25870,
+    243,
+    25870,
+    104
+   ],
+   "decoded": "မင်္ဂလာပါ",
+   "decoded_skip": "မင်္ဂလာပါ"
+  },
+  {
+   "text": "𝕳𝖊𝖑𝖑𝖔 𠜎",
+   "parse_special": true,
+   "ids": [
+    57352,
+    243,
+    111,
+    57352,
+    244,
+    232,
+    57352,
+    244,
+    239,
+    57352,
+    244,
+    239,
+    57352,
+    244,
+    242,
+    109697,
+    254,
+    250,
+    236
+   ],
+   "decoded": "𝕳𝖊𝖑𝖑𝖔 𠜎",
+   "decoded_skip": "𝕳𝖊𝖑𝖑𝖔 𠜎"
+  },
+  {
+   "text": "𝕳𝖊𝖑𝖑𝖔 𠜎",
+   "parse_special": false,
+   "ids": [
+    57352,
+    243,
+    111,
+    57352,
+    244,
+    232,
+    57352,
+    244,
+    239,
+    57352,
+    244,
+    239,
+    57352,
+    244,
+    242,
+    109697,
+    254,
+    250,
+    236
+   ],
+   "decoded": "𝕳𝖊𝖑𝖑𝖔 𠜎",
+   "decoded_skip": "𝕳𝖊𝖑𝖑𝖔 𠜎"
+  },
+  {
+   "text": "def f(x):\n\treturn {\"a\": [1, 2.5, None]}\n",
+   "parse_special": true,
+   "ids": [
+    755,
+    282,
+    2120,
+    997,
+    862,
+    5324,
+    64,
+    794,
+    510,
+    16,
+    11,
+    220,
+    17,
+    13,
+    20,
+    11,
+    2290,
+    24333
+   ],
+   "decoded": "def f(x):\n\treturn {\"a\": [1, 2.5, None]}\n",
+   "decoded_skip": "def f(x):\n\treturn {\"a\": [1, 2.5, None]}\n"
+  },
+  {
+   "text": "def f(x):\n\treturn {\"a\": [1, 2.5, None]}\n",
+   "parse_special": false,
+   "ids": [
+    755,
+    282,
+    2120,
+    997,
+    862,
+    5324,
+    64,
+    794,
+    510,
+    16,
+    11,
+    220,
+    17,
+    13,
+    20,
+    11,
+    2290,
+    24333
+   ],
+   "decoded": "def f(x):\n\treturn {\"a\": [1, 2.5, None]}\n",
+   "decoded_skip": "def f(x):\n\treturn {\"a\": [1, 2.5, None]}\n"
+  },
+  {
+   "text": "<|begin_of_text|>hi",
+   "parse_special": true,
+   "ids": [
+    128000,
+    6151
+   ],
+   "decoded": "<|begin_of_text|>hi",
+   "decoded_skip": "hi"
+  },
+  {
+   "text": "<|begin_of_text|>hi",
+   "parse_special": false,
+   "ids": [
+    27,
+    91,
+    7413,
+    3659,
+    4424,
+    91,
+    29,
+    6151
+   ],
+   "decoded": "<|begin_of_text|>hi",
+   "decoded_skip": "<|begin_of_text|>hi"
+  },
+  {
+   "text": "Hello <|eot_id|> there",
+   "parse_special": true,
+   "ids": [
+    9906,
+    220,
+    128009,
+    1070
+   ],
+   "decoded": "Hello <|eot_id|> there",
+   "decoded_skip": "Hello  there"
+  },
+  {
+   "text": "Hello <|eot_id|> there",
+   "parse_special": false,
+   "ids": [
+    9906,
+    83739,
+    68,
+    354,
+    851,
+    91,
+    29,
+    1070
+   ],
+   "decoded": "Hello <|eot_id|> there",
+   "decoded_skip": "Hello <|eot_id|> there"
+  },
+  {
+   "text": "<|start_header_id|>user<|end_header_id|>\n\nHi<|eot_id|>",
+   "parse_special": true,
+   "ids": [
+    128006,
+    882,
+    128007,
+    271,
+    13347,
+    128009
+   ],
+   "decoded": "<|start_header_id|>user<|end_header_id|>\n\nHi<|eot_id|>",
+   "decoded_skip": "user\n\nHi"
+  },
+  {
+   "text": "<|start_header_id|>user<|end_header_id|>\n\nHi<|eot_id|>",
+   "parse_special": false,
+   "ids": [
+    27,
+    91,
+    2527,
+    8932,
+    851,
+    91,
+    29,
+    882,
+    27,
+    91,
+    408,
+    8932,
+    851,
+    91,
+    1363,
+    13347,
+    27,
+    91,
+    68,
+    354,
+    851,
+    91,
+    29
+   ],
+   "decoded": "<|start_header_id|>user<|end_header_id|>\n\nHi<|eot_id|>",
+   "decoded_skip": "<|start_header_id|>user<|end_header_id|>\n\nHi<|eot_id|>"
+  },
+  {
+   "text": "<|eot_id",
+   "parse_special": true,
+   "ids": [
+    27,
+    91,
+    68,
+    354,
+    851
+   ],
+   "decoded": "<|eot_id",
+   "decoded_skip": "<|eot_id"
+  },
+  {
+   "text": "<|eot_id",
+   "parse_special": false,
+   "ids": [
+    27,
+    91,
+    68,
+    354,
+    851
+   ],
+   "decoded": "<|eot_id",
+   "decoded_skip": "<|eot_id"
+  },
+  {
+   "text": "<|reserved_special_token_5|>",
+   "parse_special": true,
+   "ids": [
+    128013
+   ],
+   "decoded": "<|reserved_special_token_5|>",
+   "decoded_skip": ""
+  },
+  {
+   "text": "<|reserved_special_token_5|>",
+   "parse_special": false,
+   "ids": [
+    27,
+    91,
+    52202,
+    42729,
+    6594,
+    62,
+    20,
+    91,
+    29
+   ],
+   "decoded": "<|reserved_special_token_5|>",
+   "decoded_skip": "<|reserved_special_token_5|>"
+  },
+  {
+   "text": "<s>a",
+   "parse_special": true,
+   "ids": [
+    45147,
+    44975
+   ],
+   "decoded": "<s>a",
+   "decoded_skip": "<s>a"
+  },
+  {
+   "text": "<s>a",
+   "parse_special": false,
+   "ids": [
+    45147,
+    44975
+   ],
+   "decoded": "<s>a",
+   "decoded_skip": "<s>a"
+  },
+  {
+   "text": "a </s> b",
+   "parse_special": true,
+   "ids": [
+    64,
+    694,
+    82,
+    29,
+    293
+   ],
+   "decoded": "a </s> b",
+   "decoded_skip": "a </s> b"
+  },
+  {
+   "text": "a </s> b",
+   "parse_special": false,
+   "ids": [
+    64,
+    694,
+    82,
+    29,
+    293
+   ],
+   "decoded": "a </s> b",
+   "decoded_skip": "a </s> b"
+  },
+  {
+   "text": "                                        x",
+   "parse_special": true,
+   "ids": [
+    2623,
+    865
+   ],
+   "decoded": "                                        x",
+   "decoded_skip": "                                        x"
+  },
+  {
+   "text": "                                        x",
+   "parse_special": false,
+   "ids": [
+    2623,
+    865
+   ],
+   "decoded": "                                        x",
+   "decoded_skip": "                                        x"
+  },
+  {
+   "text": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+   "parse_special": true,
+   "ids": [
+    25638,
+    67476
+   ],
+   "decoded": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+   "decoded_skip": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n"
+  },
+  {
+   "text": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+   "parse_special": false,
+   "ids": [
+    25638,
+    67476
+   ],
+   "decoded": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+   "decoded_skip": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n"
+  },
+  {
+   "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "parse_special": true,
+   "ids": [
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    29558
+   ],
+   "decoded": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "decoded_skip": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "parse_special": false,
+   "ids": [
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    70540,
+    29558
+   ],
+   "decoded": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "decoded_skip": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "text": "我很感谢你的热情",
+   "parse_special": true,
+   "ids": [
+    37046,
+    101600,
+    99750,
+    109122,
+    110310,
+    104601,
+    40474
+   ],
+   "decoded": "我很感谢你的热情",
+   "decoded_skip": "我很感谢你的热情"
+  },
+  {
+   "text": "我很感谢你的热情",
+   "parse_special": false,
+   "ids": [
+    37046,
+    101600,
+    99750,
+    109122,
+    110310,
+    104601,
+    40474
+   ],
+   "decoded": "我很感谢你的热情",
+   "decoded_skip": "我很感谢你的热情"
+  },
+  {
+   "text": "こんにちは！私の名前はAI",
+   "parse_special": true,
+   "ids": [
+    90115,
+    6447,
+    127880,
+    120613,
+    15682,
+    15836
+   ],
+   "decoded": "こんにちは！私の名前はAI",
+   "decoded_skip": "こんにちは！私の名前はAI"
+  },
+  {
+   "text": "こんにちは！私の名前はAI",
+   "parse_special": false,
+   "ids": [
+    90115,
+    6447,
+    127880,
+    120613,
+    15682,
+    15836
+   ],
+   "decoded": "こんにちは！私の名前はAI",
+   "decoded_skip": "こんにちは！私の名前はAI"
+  },
+  {
+   "text": "🇫🇷👍🏽👨‍👩‍👧",
+   "parse_special": true,
+   "ids": [
+    9468,
+    229,
+    104,
+    9468,
+    229,
+    115,
+    9468,
+    239,
+    235,
+    9468,
+    237,
+    121,
+    9468,
+    239,
+    101,
+    102470,
+    9468,
+    239,
+    102,
+    102470,
+    9468,
+    239,
+    100
+   ],
+   "decoded": "🇫🇷👍🏽👨‍👩‍👧",
+   "decoded_skip": "🇫🇷👍🏽👨‍👩‍👧"
+  },
+  {
+   "text": "🇫🇷👍🏽👨‍👩‍👧",
+   "parse_special": false,
+   "ids": [
+    9468,
+    229,
+    104,
+    9468,
+    229,
+    115,
+    9468,
+    239,
+    235,
+    9468,
+    237,
+    121,
+    9468,
+    239,
+    101,
+    102470,
+    9468,
+    239,
+    102,
+    102470,
+    9468,
+    239,
+    100
+   ],
+   "decoded": "🇫🇷👍🏽👨‍👩‍👧",
+   "decoded_skip": "🇫🇷👍🏽👨‍👩‍👧"
+  },
+  {
+   "text": "a ,b",
+   "parse_special": true,
+   "ids": [
+    64,
+    1174,
+    65
+   ],
+   "decoded": "a ,b",
+   "decoded_skip": "a ,b"
+  },
+  {
+   "text": "a ,b",
+   "parse_special": false,
+   "ids": [
+    64,
+    1174,
+    65
+   ],
+   "decoded": "a ,b",
+   "decoded_skip": "a ,b"
+  },
+  {
+   "text": "3 3",
+   "parse_special": true,
+   "ids": [
+    18,
+    220,
+    18
+   ],
+   "decoded": "3 3",
+   "decoded_skip": "3 3"
+  },
+  {
+   "text": "3 3",
+   "parse_special": false,
+   "ids": [
+    18,
+    220,
+    18
+   ],
+   "decoded": "3 3",
+   "decoded_skip": "3 3"
+  },
+  {
+   "text": "Pneumonoultramicroscopicsilicovolcanoconiosis",
+   "parse_special": true,
+   "ids": [
+    47,
+    126261,
+    263,
+    11206,
+    99040,
+    2823,
+    2445,
+    454,
+    1233,
+    321,
+    292,
+    115766,
+    69377,
+    444,
+    91260
+   ],
+   "decoded": "Pneumonoultramicroscopicsilicovolcanoconiosis",
+   "decoded_skip": "Pneumonoultramicroscopicsilicovolcanoconiosis"
+  },
+  {
+   "text": "Pneumonoultramicroscopicsilicovolcanoconiosis",
+   "parse_special": false,
+   "ids": [
+    47,
+    126261,
+    263,
+    11206,
+    99040,
+    2823,
+    2445,
+    454,
+    1233,
+    321,
+    292,
+    115766,
+    69377,
+    444,
+    91260
+   ],
+   "decoded": "Pneumonoultramicroscopicsilicovolcanoconiosis",
+   "decoded_skip": "Pneumonoultramicroscopicsilicovolcanoconiosis"
+  },
+  {
+   "text": " pipeline",
+   "parse_special": true,
+   "ids": [
+    15660
+   ],
+   "decoded": " pipeline",
+   "decoded_skip": " pipeline"
+  },
+  {
+   "text": " pipeline",
+   "parse_special": false,
+   "ids": [
+    15660
+   ],
+   "decoded": " pipeline",
+   "decoded_skip": " pipeline"
+  },
+  {
+   "text": " pipeline",
+   "parse_special": true,
+   "ids": [
+    15660
+   ],
+   "decoded": " pipeline",
+   "decoded_skip": " pipeline"
+  },
+  {
+   "text": " pipeline",
+   "parse_special": false,
+   "ids": [
+    15660
+   ],
+   "decoded": " pipeline",
+   "decoded_skip": " pipeline"
+  }
+ ]
+}

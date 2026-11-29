@@ -1,0 +1,140 @@
+// Python bindings of the text layer (docs/impl-notes/llama3-e2e-plan.md): lokinfer._lokinfer.text.* (used by
+// lokinfer.text, the tests and the E2E bench adapter).
+#include <nanobind/nanobind.h>
+#include <nanobind/stl/shared_ptr.h>
+#include <nanobind/stl/string.h>
+#include <nanobind/stl/vector.h>
+
+#include <stdexcept>
+
+#include <nanobind/stl/function.h>
+#include <nanobind/stl/string_view.h>
+
+#include "lokinfer/text/json.h"
+#include "lokinfer/text/pipeline.h"
+#include "lokinfer/text/tokenizer.h"
+
+namespace nb = nanobind;
+using namespace lk;
+
+namespace {
+
+template <typename T>
+T take(Expected<T> e) {
+  if (!e) throw std::runtime_error(e.status().message());
+  return e.take();
+}
+
+}  // namespace
+
+void bindText(nb::module_& parent) {
+  nb::module_ m = parent.def_submodule("text", "text layer: tokenizer, chat template, E2E generation");
+
+  nb::class_<text::Tokenizer>(m, "Tokenizer")
+      .def_static("load", [](const std::string& path) {
+        return std::const_pointer_cast<text::Tokenizer>(take(text::Tokenizer::load(path)));
+      })
+      .def_static("from_bytes", [](nb::bytes b) {
+        std::vector<uint8_t> v(reinterpret_cast<const uint8_t*>(b.c_str()), reinterpret_cast<const uint8_t*>(b.c_str()) + b.size());
+        return std::const_pointer_cast<text::Tokenizer>(take(text::Tokenizer::fromBytes(std::move(v))));
+      })
+      .def("decode", [](const text::Tokenizer& t, const std::vector<int32_t>& ids, bool skip_special) {
+        return t.decode(ids, skip_special);
+      }, nb::arg("ids"), nb::arg("skip_special") = true)
+      .def("decode_stream", [](std::shared_ptr<text::Tokenizer> t, const std::vector<int32_t>& ids, bool skip_special,
+                               bool replace_partial) {
+        // the pieces a streaming caller gets (one per id, then the flush), for tests
+        text::StreamDecoder d(t, skip_special);
+        std::vector<std::string> out;
+        for (int32_t id : ids) out.push_back(d.push(id));
+        out.push_back(d.flush(replace_partial));
+        return out;
+      }, nb::arg("ids"), nb::arg("skip_special") = true, nb::arg("replace_partial") = true)
+      .def("encode", [](const text::Tokenizer& t, const std::string& s, bool allow_special) {
+        return t.encode(s, allow_special);
+      }, nb::arg("text"), nb::arg("allow_special") = true)
+      .def("token_bytes", [](const text::Tokenizer& t, int32_t id, bool skip_special) {
+        const std::string_view v = t.tokenBytes(id, skip_special);
+        return nb::bytes(v.data(), v.size());
+      }, nb::arg("id"), nb::arg("skip_special") = false)
+      .def("id_of", [](const text::Tokenizer& t, const std::string& piece) { return t.idOf(piece); })
+      .def("is_special", &text::Tokenizer::isSpecial)
+      .def_prop_ro("flags", &text::Tokenizer::flags)
+      .def("__len__", &text::Tokenizer::size);
+  m.def("convert_tokenizer_json", [](const std::string& path) {
+    const std::vector<uint8_t> b = take(text::convertTokenizerJson(path));
+    return nb::bytes(reinterpret_cast<const char*>(b.data()), b.size());
+  });
+  nb::class_<text::TextModel>(m, "TextModel")
+      .def_static("load", [](const std::string& dir, int ctx_size, int pipeline_depth, bool warmup) {
+        text::LoadOptions o;
+        o.ctxSize = ctx_size;
+        o.pipelineDepth = pipeline_depth;
+        o.warmup = warmup;
+        nb::gil_scoped_release rel;
+        return take(text::TextModel::load(dir, o));
+      }, nb::arg("dir"), nb::arg("ctx_size") = 0, nb::arg("pipeline_depth") = 1, nb::arg("warmup") = true)
+      .def_prop_ro("tokenizer", [](const text::TextModel& t) { return std::const_pointer_cast<text::Tokenizer>(t.tokenizer()); })
+      .def_prop_ro("stop_ids", &text::TextModel::stopIds)
+      .def_prop_ro("ctx_size", &text::TextModel::ctxSize)
+      .def_prop_ro("load_ms", &text::TextModel::loadMs)
+      .def("render", [](const text::TextModel& t, const std::string& messages, const std::string& kwargs, bool agp) {
+        return take(t.render(take(json::parse(messages)), take(json::parse(kwargs)), agp));
+      }, nb::arg("messages"), nb::arg("kwargs") = "{}", nb::arg("add_generation_prompt") = true)
+      .def("render_ids", [](const text::TextModel& t, const std::string& messages, const std::string& kwargs, bool agp,
+                            bool allow_special) {
+        return take(t.renderIds(take(json::parse(messages)), take(json::parse(kwargs)), agp, allow_special));
+      }, nb::arg("messages"), nb::arg("kwargs") = "{}", nb::arg("add_generation_prompt") = true,
+         nb::arg("allow_special_in_user") = false);
+
+  nb::class_<text::Session>(m, "Session")
+      .def(nb::init<std::shared_ptr<text::TextModel>>())
+      .def("reset", &text::Session::reset)
+      .def_prop_ro("cached_ids", &text::Session::cachedIds)
+      .def("generate", [](text::Session& s, const std::string& messages, const std::string& raw_text, bool raw,
+                          const std::string& kwargs, int max_output_tokens, bool ignore_eos, bool keep_cache,
+                          nb::object on_delta, const std::vector<int32_t>& prompt_ids) {
+        text::GenerateRequest r;
+        r.promptIds = prompt_ids;
+        r.raw = raw;
+        if (raw) r.text = raw_text;
+        else if (prompt_ids.empty()) r.messages = take(json::parse(messages));
+        r.templateKwargs = take(json::parse(kwargs));
+        r.maxOutputTokens = max_output_tokens;
+        r.ignoreEos = ignore_eos;
+        r.keepCache = keep_cache;
+        if (!on_delta.is_none())
+          r.onDelta = [on_delta](std::string_view d) { on_delta(nb::str(d.data(), d.size())); };
+        auto res = take(s.generate(r));
+        const auto& st = res.stats;
+        nb::dict stats;
+        stats["prompt_tokens"] = st.promptTokens;
+        stats["cached_tokens"] = st.cachedTokens;
+        stats["prefilled_tokens"] = st.prefilledTokens;
+        stats["output_tokens"] = st.outputTokens;
+        stats["prefill_chunks"] = st.prefillChunks;
+        stats["pipelined_steps"] = st.pipelinedSteps;
+        stats["sync_steps"] = st.syncSteps;
+        stats["ttft_ms"] = st.ttftMs();
+        stats["tpot_ms"] = st.tpotMs();
+        stats["prefill_tok_s"] = st.prefillTokPerS();
+        nb::dict t;
+        t["submit"] = st.t.submit; t["rendered"] = st.t.rendered; t["tokenized"] = st.t.tokenized;
+        t["prefill_done"] = st.t.prefillDone; t["first_token"] = st.t.firstToken; t["first_emit"] = st.t.firstEmit;
+        t["last_emit"] = st.t.lastEmit; t["done"] = st.t.done;
+        stats["stamps_ns"] = t;
+        nb::dict d;
+        d["text"] = res.text;
+        d["prompt"] = res.prompt;
+        d["prompt_ids"] = res.promptIds;
+        d["output_ids"] = res.outputIds;
+        d["finish"] = std::string(text::finishName(res.finish));
+        d["stop_id"] = res.stopId;
+        d["stats"] = stats;
+        return d;
+      }, nb::arg("messages") = "[]", nb::arg("raw_text") = "", nb::arg("raw") = false, nb::arg("kwargs") = "{}",
+         nb::arg("max_output_tokens") = -1, nb::arg("ignore_eos") = false, nb::arg("keep_cache") = true,
+         nb::arg("on_delta") = nb::none(), nb::arg("prompt_ids") = std::vector<int32_t>{});
+
+  m.def("utf8_lossy", [](nb::bytes b) { return text::utf8Lossy(std::string_view(b.c_str(), b.size())); });
+}

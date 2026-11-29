@@ -4,8 +4,57 @@
  "items": [
   {
    "status": "doing",
+   "phase": "L",
+   "title": "Llama 3 E2E: 8B Mac + 1B iPhone (f16)",
+   "eta_hours": 55,
+   "research": "guide + details doc per section; llama.cpp server/chat, mlx-lm generate, vLLM detok, tiktoken, MLX Swift / Core AI runners",
+   "sub": [
+    {
+     "status": "doing",
+     "title": "L0 plan + research"
+    },
+    {
+     "status": "todo",
+     "title": "L1 reference goldens"
+    },
+    {
+     "status": "todo",
+     "title": "L2 vertical slice: decode CLI"
+    },
+    {
+     "status": "todo",
+     "title": "L3 sampler/stops/chat/gates"
+    },
+    {
+     "status": "todo",
+     "title": "L4 iPhone on-device pipeline"
+    },
+    {
+     "status": "todo",
+     "title": "L5 config knobs"
+    },
+    {
+     "status": "todo",
+     "title": "L6 E2E dashboard + baselines"
+    },
+    {
+     "status": "todo",
+     "title": "L7 easy wins"
+    },
+    {
+     "status": "todo",
+     "title": "L8 beat refs, then ourselves"
+    },
+    {
+     "status": "todo",
+     "title": "L9 release tier + docs"
+    }
+   ]
+  },
+  {
+   "status": "todo",
    "phase": "T",
-   "title": "Full test + v0.0.3 tag",
+   "title": "Full test + v0.0.3 tag (paused)",
    "eta_hours": 3,
    "research": "docs/how-to-full-lokinfer-test.txt; pytest remote-device sharding, on-device test oracles",
    "sub": [
@@ -61,23 +110,6 @@
     {
      "status": "todo",
      "title": "A4 drop / merge / re-tier"
-    }
-   ]
-  },
-  {
-   "status": "todo",
-   "phase": "L",
-   "title": "Llama 3 E2E: 8B Mac + 1B iPhone (f16)",
-   "eta_hours": 0,
-   "research": "llama.cpp server / common chat, mlx-lm generate + prompt cache, vLLM detokenizer / stops, on-device iPhone LLM runners",
-   "sub": [
-    {
-     "status": "todo",
-     "title": "L1 8B f16 E2E, Mac GPU"
-    },
-    {
-     "status": "todo",
-     "title": "L2 1B f16 E2E, iPhone GPU"
     }
    ]
   },
@@ -168,12 +200,12 @@
  ],
  "progress": [
   {
-   "label": "Full test v0.0.3",
+   "label": "Llama 3 E2E (L)",
    "phases": [
-    "T"
+    "L"
    ],
-   "done": 2,
-   "total": 7
+   "done": 0,
+   "total": 10
   }
  ]
 }

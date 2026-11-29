@@ -1,0 +1,119 @@
+// The E2E text pipeline (docs/impl-notes/llama3-e2e-plan.md; design: docs/how-to-port-transformer-model-details.md,
+// "The Generation Loop"): a text model folder (manifest "lokinfer-text/1": tokenizer, chat template, stop ids, the
+// prefill + token-in/token-out decode graphs) -> messages or raw text in, streamed text out, with the measurement
+// stamps the E2E dashboard uses. Generic: nothing in here is model-specific.
+#pragma once
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "lokinfer/ir/status.h"
+#include "lokinfer/text/json.h"
+#include "lokinfer/text/tokenizer.h"
+
+namespace lk::text {
+
+class ChatTemplate;
+
+// Monotonic clock of every stamp (CLOCK_UPTIME_RAW, the mach_absolute_time timebase Metal's GPU timestamps use), ns.
+uint64_t nowNs();
+
+enum class Finish { None, Eos, Stop, Length, Context, Interrupt, Error };
+const char* finishName(Finish f);
+
+struct LoadOptions {
+  int ctxSize = 0;            // KV capacity in tokens; 0 = the model folder's default (8192), capped by max_positions
+  int pipelineDepth = 1;      // decode steps launched before the previous token is read: 0 (synchronous) or 1
+  bool warmup = true;         // one short untimed generation at load (shaders, residency, clocks)
+};
+
+// Stamps of one request (ns, nowNs()); 0 = not reached. TTFT = firstEmit - submit, TPOT = (lastEmit - firstEmit) /
+// (outputTokens - 1) (details doc "CLI Tool: Decode", "Stats: the measurement points").
+struct Stamps {
+  uint64_t submit = 0, rendered = 0, tokenized = 0, prefillDone = 0, firstToken = 0, firstEmit = 0, lastEmit = 0,
+           done = 0;
+};
+
+struct GenerateStats {
+  int promptTokens = 0, cachedTokens = 0, prefilledTokens = 0, outputTokens = 0;
+  int prefillChunks = 0, pipelinedSteps = 0, syncSteps = 0;
+  Stamps t;
+  double ttftMs() const;   // -1 when no text was emitted
+  double tpotMs() const;   // -1 when outputTokens <= 1 or no emission
+  double prefillTokPerS() const;
+};
+
+struct GenerateRequest {
+  // Chat mode: `messages` (a JSON array of {role, content}) rendered with the model's chat template; user content is
+  // encoded with special tokens as plain text unless allowSpecialInUser. Raw mode (raw = true): `text` encoded as is
+  // (special tokens allowed), no template.
+  json::Value messages;
+  bool raw = false;
+  std::string text;
+  std::vector<int32_t> promptIds;  // when not empty: the prompt as token ids (no template, no tokenizer; teacher
+                                   // forcing, benchmarks with stored scenario ids)
+  json::Value templateKwargs;      // object: date_string, enable_thinking, ...
+  bool addGenerationPrompt = true;
+  bool allowSpecialInUser = false;
+  int maxOutputTokens = -1;        // -1: unlimited (the context still bounds it)
+  bool ignoreEos = false;          // don't stop on stop ids (they are generated and kept; "don't stop" semantics)
+  bool keepCache = true;           // reuse the session's KV by longest common token prefix
+  std::function<void(std::string_view delta)> onDelta;  // non-empty UTF-8 text deltas, on the calling thread
+  const std::atomic<bool>* cancel = nullptr;           // checked once per token and between prefill chunks
+};
+
+struct GenerateResult {
+  std::string text;                // the streamed content (stop id text excluded)
+  std::string prompt;              // the rendered prompt (chat mode) or the raw text
+  std::vector<int32_t> promptIds, outputIds;
+  Finish finish = Finish::None;
+  int32_t stopId = -1;
+  GenerateStats stats;
+};
+
+class TextModel {
+ public:
+  static Expected<std::shared_ptr<TextModel>> load(const std::string& dir, const LoadOptions& opts = {});
+  ~TextModel();
+
+  const std::shared_ptr<const Tokenizer>& tokenizer() const;
+  const json::Value& manifest() const;
+  const std::vector<int32_t>& stopIds() const;
+  int ctxSize() const;
+  int pipelineDepth() const;
+  double loadMs() const;
+  // The rendered prompt text and its segments' ids (chat mode), without running the model.
+  Expected<std::string> render(const json::Value& messages, const json::Value& kwargs, bool addGenerationPrompt) const;
+  Expected<std::vector<int32_t>> renderIds(const json::Value& messages, const json::Value& kwargs,
+                                           bool addGenerationPrompt, bool allowSpecialInUser) const;
+
+  struct Impl;
+  Impl& impl() const { return *impl_; }
+
+ private:
+  explicit TextModel(std::unique_ptr<Impl> impl);
+  std::unique_ptr<Impl> impl_;
+};
+
+// One conversation's state: its KV cache and the token ids whose K/V the cache holds. Not thread-safe: one request at
+// a time.
+class Session {
+ public:
+  explicit Session(std::shared_ptr<TextModel> model);
+  ~Session();
+  Expected<GenerateResult> generate(const GenerateRequest& req);
+  // Drops the cache (the next request prefills from position 0: the cold-cache benchmark scenarios).
+  void reset();
+  const std::vector<int32_t>& cachedIds() const;
+
+  struct Impl;
+
+ private:
+  std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace lk::text

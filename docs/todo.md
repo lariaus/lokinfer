@@ -15,7 +15,8 @@ docs/worklog.md.
   in Rust.
 - Done since: Llama 3 Q4_K_M GGUF port (F, 2026-11-28: ahead of llama.cpp on all 16 cases; archive).
 - Llama 3 MXFP8 (G) + MXFP4 (H) done 2026-11-28 (iPhone; archive).
-- **Now: the full test for v0.0.3 (T).**
+- **Now: the Llama 3 E2E pipeline (L), in the `next` worktree.** The v0.0.3 full test (T) is paused (2026-11-29 16:52)
+  and resumes on main once L is complete.
 
 ## Goals
 
@@ -42,7 +43,9 @@ docs/worklog.md.
 - [x] RESUMED 14:04 (was paused 2026-11-29 ~10:10 (user: laptop + iPhone unplugged, Mac on battery: no timing; resume later). Left: the
   iPhone re-run of step 1's failing areas (it reached tests/models/test_kokoro.py: 1 F + 1 E there, then the USB link
   dropped at 03:50), the 8B Llama files on an idle Mac, then T3-T5. Nothing was recorded after 03:44.
-- [ ] T3 Step 3: re-record every stale lokinfer row (both devices; baselines untouched)
+- [ ] T3 Step 3: re-record every stale lokinfer row (both devices; baselines untouched). PAUSED 2026-11-29 16:52 (user:
+  start L first). Left: iPhone Qwen opt + basic GPU/CPU + 5 Llama benches; Mac Qwen GPU re-record (quiet Mac); the
+  iPhone pytest re-run of the failing areas (scratchpad rerun2.sh); step 4 A/B (ab_step4.sh, 4 rounds).
 - [ ] T4 Step 4: key models vs v0.0.2 (perf/tags/v0.0.2.json), fix regressions, re-run what they touch
 - [x] T4b (2026-11-29: repo swept after the details doc: tracked + untracked text, docs, code, perf data; only this line matched; now vendor-neutral) Vendor-neutral sweep of the whole repo (user)
 - [ ] T5 Commit + tag v0.0.3 + bundle zip to iCloud my-apps/lokinfer/
@@ -52,16 +55,49 @@ docs/worklog.md.
   - Search online first: pytest-xdist / remote-device test sharding, llama.cpp test-backend-ops on device, MLX test
     strategy for iOS; transfer-minimizing test oracles (on-device comparison, checksums)
 
-## Next (user, 2026-11-29; not started: after v0.0.3; method docs/how-to-port-transformer-model.txt + -details.md)
+## Llama 3 E2E pipeline (L) (user, 2026-11-29; NOW, in the `next` worktree; method docs/how-to-port-transformer-model.txt + -details.md; plan docs/impl-notes/llama3-e2e-plan.md)
 
 Goal (user, both): "optimize the hell out of this model and completely explode the fastest reference frameworks, and
-surpass yourself" (E2E: TTFT + TPOT on the fixed scenarios + the multi-turn one).
-- [ ] L1 Llama 3 8B f16 E2E pipeline, Mac GPU (`meta-llama/Llama-3.1-8B-Instruct`, bf16 checkpoint folded to f16; forward
-  pass already ported and optimized)
-  - Search online first: the details doc's per-section sources (llama.cpp server / common chat, mlx-lm generate / prompt
-    cache, vLLM detokenizer / stop handling), E2E benchmark practice on Apple Silicon
-- [ ] L2 Llama 3 1B f16 E2E pipeline, iPhone GPU (`meta-llama/Llama-3.2-1B-Instruct`, same; whole pipeline on the phone)
-  - Search online first: on-device LLM pipelines on iPhone (MLX Swift LM, llama.cpp iOS, ExecuTorch / Core AI runners)
+surpass yourself" (E2E: TTFT + TPOT on the fixed scenarios + the multi-turn one). L1 = Llama-3.1-8B-Instruct f16 on the
+Mac GPU; L2 = Llama-3.2-1B-Instruct f16 on the iPhone GPU (whole pipeline on the phone). v0.0.3 (T) is paused until L
+is complete, then resumes on main.
+
+- [~] L0 Plan: guide + details doc read, research pass per section, plan doc, todo items
+  - Search online first: llama.cpp server / common chat, mlx-lm generate / prompt cache, vLLM detokenizer / stop
+    handling, Apple on-device LLM runners (MLX Swift LM, llama.cpp iOS, ExecuTorch, Core AI), tiktoken / rust-gems bpe
+- [ ] L1 Reference artifacts: pinned revisions, models/llama3/pipeline_reference.py, tokenizer / template / greedy
+  goldens (1B + 8B, fixed date)
+  - Search online first: HF apply_chat_template + generate greedy (transformers 5.20 source), llama.cpp
+    convert_hf_to_gguf_update.py CHK_TXT, vLLM tests/tokenizers_, mlx-lm tests/test_tokenizers.py
+- [ ] L2 Vertical slice on the Mac (1B, then 8B): text tokenizer (Llama 3 scheme, ignore_merges, added-token union,
+  O(n log n) merge), Jinja subset, model-folder export, pipeline + greedy loop + streaming + stop ids, lokinfer-decode
+  - Search online first: llama.cpp src/unicode.cpp unicode_regex_split_custom_llama3 + llama-vocab.cpp
+    (ignore_merges), tiktoken src/lib.rs byte_pair_merge, HF tokenizers bpe model.rs, llama.cpp common/jinja,
+    @huggingface/jinja, swift-jinja, mlx-lm generate_step / stream_generate
+- [ ] L3 Correctness breadth: sampler set + chi-square, stop strings, interrupt, multi-turn LCP, lokinfer-chat,
+  equivalent-path / self-consistency / teacher-forced gates, tiny model
+  - Search online first: llama.cpp tests/test-sampling.cpp, HF test_logits_process.py, vLLM sampler tests +
+    check_stop_strings, SGLang kl_test_utils.py, llama.cpp perplexity --kl-divergence
+- [ ] L4 iPhone on-device pipeline: LOAD_PIPELINE / GENERATE / CANCEL / RESULT in LokiHost, C++ text suite + E2E
+  goldens on the phone
+  - Search online first: MLX Swift LLMEval / llama.swiftui / ExecuTorch iOS LLaMA demo (on-device loops), iOS
+    os_proc_available_memory + jetsam limits for LLM apps
+- [ ] L5 Configuration: knob registry, models/llama3/e2e_options.json, precedence + override warning, config hash
+  - Search online first: llama.cpp common/arg.cpp (env < CLI), vLLM generation-config handling, mlx-lm defaults
+- [ ] L6 Benchmarking: scenarios with stored prompts, adapters (lokinfer, llama.cpp F16, MLX / MLX Swift fp16, Core
+  AI f16), E2E dashboard page perf/e2e.html
+  - Search online first: vLLM benchmarks/serve.py timing, AIPerf metric definitions, MLPerf Client ISL/OSL, mlx_lm
+    benchmark.py, llama.cpp examples/simple + chat API, coreai-models InferenceEngine
+- [ ] L7 Easy wins: component benches (tokenizer, sampler, detok) vs the libraries; pipelining, in-graph first-token
+  argmax, prefill chunk, KV prealloc, keep-alive across pauses
+  - Search online first: mlx-lm async_eval loop, SGLang overlap scheduler, llama.cpp graph reuse, Metal
+    MTLSharedEvent latency, tiktoken / bpe crate benchmarks
+- [ ] L8 Beat every reference on every scenario, then keep beating ourselves (TTFT + TPOT; 8B Mac, 1B iPhone)
+  - Search online first: per experiment (each gets its own targeted search: flash-decoding on Metal, prefill GEMM
+    efficiency on M2 Max / A19, MLX sdpa_vector, llama.cpp Metal FA kernels, Core AI internals)
+- [ ] L9 Release tier on both devices (<= 30 min each), docs (text-pipeline.md, models, benchmarking, correctness),
+  diaries, details doc sweep
+  - Search online first: none new (re-read the guide + details doc end to end)
 
 ## Test-suite audit (A) (user, 2026-11-29; after T)
 

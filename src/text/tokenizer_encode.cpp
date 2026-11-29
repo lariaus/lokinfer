@@ -1,17 +1,21 @@
-// Byte-level BPE encode (phase 3 F2): added-token split, NFC, the Qwen2 pre-tokenizer split (hand-coded, no regex
-// engine: llama.cpp's std::regex version overflowed the stack, #21257), byte-level BPE by merge rank.
+// Byte-level BPE encode (phase 3 F2; Llama 3 added 2026-11-29): added-token split, NFC (Qwen) or none, the
+// Qwen2-family pre-tokenizer split (hand-coded, no regex engine: llama.cpp's std::regex version overflowed the stack,
+// #21257), byte-level BPE by merge rank (O(n log n): heap of candidate merges over a linked symbol list, as HF
+// `tokenizers` and llama.cpp's llm_tokenizer_bpe_session), ignore_merges (Llama 3).
 //
 // The split regex (tokenizer.json, Oniguruma semantics: at each position the first alternative that matches wins):
 //   (?i:'s|'t|'re|'ve|'m|'ll|'d) | [^\r\n\p{L}\p{N}]?\p{L}+ | \p{N} | ?[^\s\p{L}\p{N}]+[\r\n]* | \s*[\r\n]+
 //   | \s+(?!\S) | \s+
+// Llama 3 / GLM-4: the same with \p{N}{1,3} (runs of up to three digits) instead of \p{N}.
 #include <CoreFoundation/CoreFoundation.h>
 
 #include <algorithm>
 #include <cstdint>
+#include <queue>
 
-#include "lokinfer/speech/tokenizer.h"
+#include "lokinfer/text/tokenizer.h"
 
-namespace lk::speech {
+namespace lk::text {
 namespace {
 
 struct CpRange {
@@ -53,7 +57,7 @@ std::vector<Cp> decodeUtf8(std::string_view s) {
 }
 
 // One match of the split regex at character index i (returns the end index, > i).
-size_t matchAt(const std::vector<Cp>& t, size_t i) {
+size_t matchAt(const std::vector<Cp>& t, size_t i, bool digits3) {
   const size_t n = t.size();
   auto at = [&](size_t k) -> char32_t { return k < n ? t[k].c : 0; };
   // case-insensitive: ASCII, plus U+017F (long s) which Unicode case folding maps to 's' (HF matches "'\u017f")
@@ -74,8 +78,13 @@ size_t matchAt(const std::vector<Cp>& t, size_t i) {
       return j;
     }
   }
-  // \p{N}
-  if (isN(at(i))) return i + 1;
+  // \p{N} (Qwen2) or \p{N}{1,3} (Llama 3: greedy, up to three)
+  if (isN(at(i))) {
+    size_t j = i + 1;
+    if (digits3)
+      while (j < n && j < i + 3 && isN(at(j))) ++j;
+    return j;
+  }
   // ' '?[^\s\p{L}\p{N}]+[\r\n]*
   {
     size_t j = i;
@@ -133,60 +142,103 @@ std::string nfc(std::string_view s) {
 
 }  // namespace
 
-std::vector<int32_t> Tokenizer::bpe(std::string_view piece) const {
-  // ignore_merges is false for Qwen (the converter rejects true): merges decide even when the whole piece is a token
-  std::vector<int32_t> sym;
-  sym.reserve(piece.size());
-  for (char c : piece) sym.push_back(byteToken_[static_cast<uint8_t>(c)]);
-  while (sym.size() > 1) {
-    uint32_t best = UINT32_MAX;
-    size_t at = 0;
-    int32_t merged = -1;
-    for (size_t i = 0; i + 1 < sym.size(); ++i) {
-      auto it = merges_.find((static_cast<uint64_t>(sym[i]) << 32) | static_cast<uint32_t>(sym[i + 1]));
-      if (it != merges_.end() && it->second.first < best) best = it->second.first, at = i, merged = it->second.second;
-    }
-    if (merged < 0) break;
-    sym[at] = merged;
-    sym.erase(sym.begin() + static_cast<std::ptrdiff_t>(at) + 1);
+void Tokenizer::bpe(std::string_view piece, std::vector<int32_t>& out) const {
+  if (piece.size() == 1) {
+    out.push_back(byteToken_[static_cast<uint8_t>(piece[0])]);
+    return;
   }
-  return sym;
+  // ignore_merges (Llama 3): a pre-token that is a vocabulary row is that row, whatever the merges would give
+  // (HF tokenizers BPE::tokenize; llama.cpp vocab.get_ignore_merges()). Only the whole pre-token counts.
+  if (flags_ & kTokIgnoreMerges) {
+    auto it = vocab_.find(piece);
+    if (it != vocab_.end()) {
+      out.push_back(it->second);
+      return;
+    }
+  }
+  struct Sym {
+    int32_t id;
+    int32_t prev, next;  // -1 = none; id -1 = merged away
+  };
+  struct Cand {
+    uint32_t rank;
+    int32_t pos, left, right;
+    bool operator>(const Cand& o) const { return rank != o.rank ? rank > o.rank : pos > o.pos; }
+  };
+  const auto n = static_cast<int32_t>(piece.size());
+  std::vector<Sym> sym(static_cast<size_t>(n));
+  for (int32_t i = 0; i < n; ++i)
+    sym[static_cast<size_t>(i)] = {byteToken_[static_cast<uint8_t>(piece[static_cast<size_t>(i)])], i - 1, i + 1 < n ? i + 1 : -1};
+  std::priority_queue<Cand, std::vector<Cand>, std::greater<Cand>> heap;
+  const auto consider = [&](int32_t pos) {
+    if (pos < 0) return;
+    const Sym& a = sym[static_cast<size_t>(pos)];
+    if (a.next < 0) return;
+    const Sym& b = sym[static_cast<size_t>(a.next)];
+    auto it = merges_.find((static_cast<uint64_t>(static_cast<uint32_t>(a.id)) << 32) | static_cast<uint32_t>(b.id));
+    if (it != merges_.end()) heap.push({it->second.first, pos, a.id, b.id});
+  };
+  for (int32_t i = 0; i + 1 < n; ++i) consider(i);
+  while (!heap.empty()) {
+    const Cand c = heap.top();
+    heap.pop();
+    Sym& a = sym[static_cast<size_t>(c.pos)];
+    if (a.id != c.left || a.next < 0) continue;  // stale: this symbol changed since the candidate was queued
+    Sym& b = sym[static_cast<size_t>(a.next)];
+    if (b.id != c.right) continue;
+    a.id = merges_.find((static_cast<uint64_t>(static_cast<uint32_t>(c.left)) << 32) | static_cast<uint32_t>(c.right))->second.second;
+    b.id = -1;
+    a.next = b.next;
+    if (a.next >= 0) sym[static_cast<size_t>(a.next)].prev = c.pos;
+    consider(a.prev);
+    consider(c.pos);
+  }
+  for (int32_t i = 0; i >= 0; i = sym[static_cast<size_t>(i)].next) out.push_back(sym[static_cast<size_t>(i)].id);
 }
 
-std::vector<int32_t> Tokenizer::encode(std::string_view text) const {
-  std::vector<int32_t> ids;
-  auto encodeSegment = [&](std::string_view seg) {
-    if (seg.empty()) return;
-    const std::string norm = (flags_ & 1) ? nfc(seg) : std::string(seg);
-    const std::vector<Cp> cps = decodeUtf8(norm);
-    for (size_t i = 0; i < cps.size();) {
-      const size_t j = matchAt(cps, i);
-      const size_t b0 = cps[i].byte, b1 = j < cps.size() ? cps[j].byte : norm.size();
-      for (int32_t id : bpe(std::string_view(norm).substr(b0, b1 - b0))) ids.push_back(id);
-      i = j;
-    }
-  };
-  // added tokens (special or not) are matched literally on the raw text, longest first, and never split further
+void Tokenizer::encodeSegment(std::string_view seg, std::vector<int32_t>& out) const {
+  if (seg.empty()) return;
+  const std::string norm = (flags_ & kTokNfc) ? nfc(seg) : std::string(seg);
+  const std::vector<Cp> cps = decodeUtf8(norm);
+  const bool digits3 = flags_ & kTokDigits3;
+  for (size_t i = 0; i < cps.size();) {
+    const size_t j = matchAt(cps, i, digits3);
+    const size_t b0 = cps[i].byte, b1 = j < cps.size() ? cps[j].byte : norm.size();
+    bpe(std::string_view(norm).substr(b0, b1 - b0), out);
+    i = j;
+  }
+}
+
+void Tokenizer::encodeAppend(std::string_view text, bool allowSpecial, std::vector<int32_t>& out) const {
+  // added tokens are matched literally on the raw text, longest first, and never split further; special ones only
+  // when allowSpecial. A first-byte prefilter skips the scan at almost every position.
   size_t start = 0, i = 0;
   while (i < text.size()) {
     int32_t hit = -1;
     size_t len = 0;
-    for (const auto& [content, id] : added_)
-      if (!content.empty() && text.compare(i, content.size(), content) == 0) {
-        hit = id, len = content.size();
-        break;
-      }
+    if (addedFirst_[static_cast<uint8_t>(text[i])])
+      for (const auto& [content, id] : added_)
+        if ((allowSpecial || kinds_[static_cast<size_t>(id)] != 3) && text.compare(i, content.size(), content) == 0) {
+          hit = id, len = content.size();
+          break;
+        }
     if (hit >= 0) {
-      encodeSegment(text.substr(start, i - start));
-      ids.push_back(hit);
+      encodeSegment(text.substr(start, i - start), out);
+      out.push_back(hit);
       i += len;
       start = i;
     } else {
       ++i;
     }
   }
-  encodeSegment(text.substr(start));
+  encodeSegment(text.substr(start), out);
+}
+
+std::vector<int32_t> Tokenizer::encode(std::string_view text, bool allowSpecial) const {
+  std::vector<int32_t> ids;
+  ids.reserve(text.size() / 3 + 4);
+  encodeAppend(text, allowSpecial, ids);
   return ids;
 }
 
-}  // namespace lk::speech
+}  // namespace lk::text

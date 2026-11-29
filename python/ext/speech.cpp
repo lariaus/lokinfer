@@ -98,23 +98,7 @@ void bindSpeech(nb::module_& parent) {
 
   m.def("qwen_audio_tokens", &speech::qwenAudioTokens);
 
-  nb::class_<speech::Tokenizer>(m, "Tokenizer")
-      .def_static("load", [](const std::string& path) {
-        return std::const_pointer_cast<speech::Tokenizer>(take(speech::Tokenizer::load(path)));
-      })
-      .def("decode", [](const speech::Tokenizer& t, const std::vector<int32_t>& ids, bool skip_special) {
-        return t.decode(ids, skip_special);
-      }, nb::arg("ids"), nb::arg("skip_special") = true)
-      .def("decode_stream", [](std::shared_ptr<speech::Tokenizer> t, const std::vector<int32_t>& ids, bool skip_special) {
-        // the pieces a streaming caller gets (one per id, then the flush), for tests
-        speech::StreamDecoder d(t, skip_special);
-        std::vector<std::string> out;
-        for (int32_t id : ids) out.push_back(d.push(id));
-        out.push_back(d.flush());
-        return out;
-      }, nb::arg("ids"), nb::arg("skip_special") = true)
-      .def("encode", [](const speech::Tokenizer& t, const std::string& text) { return t.encode(text); })
-      .def("__len__", &speech::Tokenizer::size);
+  m.attr("Tokenizer") = parent.attr("text").attr("Tokenizer");  // moved to the text layer (same class)
   m.def("transcription_only", [](const std::string& text, bool fix) { return speech::transcriptionOnly(text, fix); },
         nb::arg("text"), nb::arg("fix_repetitions") = true);
   m.def("fix_repetitions", [](const std::string& text, int threshold) { return speech::fixRepetitions(text, threshold); },

@@ -13,6 +13,8 @@ One file per subject, named `<subject>.md`:
 | a model on a device (whole-model work: settings, paths, fusion, end-to-end A/Bs) | `<model>-<dtype>-<device>.md` | `qwen3-asr-f16-iphone-gpu.md` |
 | a kernel family (kernel-level variants, tiles, loads, layouts; any device) | `kernel-<family>.md` | `kernel-decode-attention.md` |
 | the runtime / compiler (replay, commit strategy, residency, encode) | `runtime-<topic>.md` | `runtime-gpu.md` |
+| an E2E text pipeline of a model on a device (loop, sampling placement, KV policy, scenarios) | `<model>-e2e-<dtype>-<device>.md` | `llama3-8b-e2e-f16-mac-gpu.md` |
+| a pipeline component shared across models (tokenizer, sampler, KV cache, generation loop, detokenizer) | `pipeline-<component>.md` | `pipeline-sampler.md` |
 
 An experiment that is about one kernel goes in the kernel diary; the model diary then gets a one-line pointer only if
 it changed the model's numbers or settings. Create a new file when a subject has no diary yet; split a file when it
@@ -73,3 +75,6 @@ exists. An entry is written right after the experiment's decision, not at the en
 | [llama3-q4km-iphone-gpu.md](llama3-q4km-iphone-gpu.md) | Llama 3.2 3B Q4_K_M (GGUF), iPhone GPU (port 2026-11-19) |
 | [llama3-mxfp8-iphone-gpu.md](llama3-mxfp8-iphone-gpu.md) | Llama 3.2 3B MXFP8 (MLX microscaling), iPhone GPU (port 2026-11-28) |
 | [llama3-mxfp4-iphone-gpu.md](llama3-mxfp4-iphone-gpu.md) | Llama 3.2 3B MXFP4 (MLX microscaling), iPhone GPU (port 2026-11-28) |
+| [pipeline-tokenizer.md](pipeline-tokenizer.md) | E2E pipeline: the tokenizer (shared across models) |
+| [llama3-8b-e2e-f16-mac-gpu.md](llama3-8b-e2e-f16-mac-gpu.md) | Llama 3.1 8B f16 E2E pipeline, Mac GPU |
+| [llama3-1b-e2e-f16-iphone-gpu.md](llama3-1b-e2e-f16-iphone-gpu.md) | Llama 3.2 1B f16 E2E pipeline, iPhone GPU |
