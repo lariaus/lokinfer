@@ -96,7 +96,16 @@ then the 8B Mac (L1's target) and the 1B iPhone (L2's target) share everything a
 
 | item | state | notes |
 |---|---|---|
-| L0 | in progress | research agents: tokenizer, sampler + loop, KV + prefill, baselines + harnesses, code inventory |
+| L0 | done | 5 research passes (+ GEMM mid-M, iPhone prefill attention later); findings in the details doc |
+| L1 | done | goldens in tests/data/text/llama3 (+ the forward-pass .npz at their pinned dates) |
+| L2 | done | tokenizer (0 mismatches vs HF), Jinja engine (10 families byte-identical), pipeline, lokinfer-decode |
+| L3 | mostly done | sampler, stop strings, chat, O1 / O2 / O5 gates + injected fault; tiny model not needed |
+| L4 | mostly done | LOAD_PIPELINE / GENERATE / CANCEL on the phone, E2E tests --device=iphone green; on-device CANCEL run pending |
+| L5 | done | config registry, e2e_options.json, precedence + warnings, bench constraints, hash; both CLIs |
+| L6 | recording | harness + 4 baseline engines (identical weights); iPhone quick: lokinfer ahead in every cell |
+| L7 | in progress | fused hd64 / hd128 decode attention, prefill_kv, steel swizzle (A/Bs queued) |
+| L8 | next | iPhone long-prompt prefill attention (research running), 8B prefill GEMMs, loop levers |
+| L9 | partly | docs/text-pipeline.md, models/llama3.md, correctness-testing.md, benchmarking.md written |
 
 ## L7 / L8 candidates (research passes 2026-11-29; scratchpad reports gemm_mid_m.md, sampler_loop.md, kv_prefill.md)
 
