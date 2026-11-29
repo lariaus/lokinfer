@@ -148,3 +148,26 @@ def test_1b_stop_and_context():
     small = C.text.TextModel.load(_folder("1b"), ctx_size=64, warmup=False)
     r = C.text.Session(small).generate(raw_text=_case("1b", "short")["rendered"], raw=True, ignore_eos=True)
     assert r["finish"] == "context" and r["stats"]["prompt_tokens"] + r["stats"]["output_tokens"] == 64 + 1
+
+
+@pytest.mark.parametrize("size", ["1b", pytest.param("8b", marks=pytest.mark.slow)])
+def test_chat_template_goldens(size):
+    """The model folder's chat template rendered by the C++ engine: text, ids (special tokens parsed) and chat-mode ids
+    (control tokens in user text sanitized: transformers' sanitize_control_tokens=True) all equal HF's."""
+    from lokinfer import _lokinfer as C
+    m = C.text.TextModel.load(_folder(size), warmup=False)
+    for c in json.loads((DATA / f"template_{size}.json").read_text())["cases"]:
+        msgs, kw, agp = json.dumps(c["messages"]), json.dumps({"date_string": c["date"]}), c["add_generation_prompt"]
+        assert m.render(msgs, kw, agp) == c["text"], c["name"]
+        assert m.render_ids(msgs, kw, agp, True) == c["ids"], c["name"]
+        assert m.render_ids(msgs, kw, agp, False) == c["ids_sanitized"], c["name"]
+
+
+def test_1b_chat_mode_generate():
+    """messages in, through the C++ template + tokenizer: the golden prompt ids and the golden greedy tokens."""
+    from lokinfer import _lokinfer as C
+    c = _case("1b", "short")
+    s = C.text.Session(_model("1b"))
+    r = s.generate(messages=json.dumps(c["messages"]), kwargs=json.dumps({"date_string": c["date"]}), max_output_tokens=32)
+    assert r["prompt_ids"] == c["prompt_ids"]
+    assert r["output_ids"] == c["gen_ids"][:32]

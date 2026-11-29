@@ -112,7 +112,7 @@ struct TextModel::Impl {
   std::vector<uint8_t> isStop;  // by id
   int layers = 0, kvWidth = 0, chunk = 2048, ctx = 8192, maxPos = 131072, depth = 1;
   int64_t vocab = 0;
-  std::string bos, eos;
+  std::string bos, eos, tmplError;
   double loadMs = 0;
 };
 
@@ -144,8 +144,8 @@ Expected<std::shared_ptr<TextModel>> TextModel::load(const std::string& dir, con
     auto src = readFile(dir + "/" + m.man["chat_template"].asString());
     if (!src) return src.status();
     auto t = ChatTemplate::parse(*src);
-    if (!t) return Status::error("chat template: " + t.status().message());
-    m.tmpl = *t;
+    if (t) m.tmpl = *t;
+    else m.tmplError = t.status().message();  // raw / ids requests still work; chat requests report this
   }
 #endif
   m.bos = m.man["special_tokens"]["bos_token"].asString();
@@ -187,7 +187,9 @@ Expected<std::shared_ptr<TextModel>> TextModel::load(const std::string& dir, con
 #ifdef LK_TEXT_HAVE_CHAT_TEMPLATE
 Expected<std::string> TextModel::render(const json::Value& messages, const json::Value& kwargs,
                                         bool addGenerationPrompt) const {
-  if (!impl_->tmpl) return Status::error("this model folder has no chat template (use raw mode)");
+  if (!impl_->tmpl)
+    return Status::error(impl_->tmplError.empty() ? "this model folder has no chat template (use raw mode)"
+                                                  : "chat template: " + impl_->tmplError);
   TemplateOptions o;
   o.addGenerationPrompt = addGenerationPrompt;
   o.kwargs = kwargs;
@@ -198,7 +200,9 @@ Expected<std::string> TextModel::render(const json::Value& messages, const json:
 
 Expected<std::vector<int32_t>> TextModel::renderIds(const json::Value& messages, const json::Value& kwargs,
                                                     bool addGenerationPrompt, bool allowSpecialInUser) const {
-  if (!impl_->tmpl) return Status::error("this model folder has no chat template (use raw mode)");
+  if (!impl_->tmpl)
+    return Status::error(impl_->tmplError.empty() ? "this model folder has no chat template (use raw mode)"
+                                                  : "chat template: " + impl_->tmplError);
   TemplateOptions o;
   o.addGenerationPrompt = addGenerationPrompt;
   o.kwargs = kwargs;
@@ -213,7 +217,9 @@ Expected<std::vector<int32_t>> TextModel::renderIds(const json::Value& messages,
   std::string run;  // adjacent template segments are encoded together (a BPE piece may span them)
   bool runUser = false;
   auto flush = [&]() {
-    if (!run.empty()) impl_->tok->encodeAppend(run, !runUser || allowSpecialInUser, ids);
+    if (run.empty()) return;
+    if (!runUser || allowSpecialInUser) impl_->tok->encodeAppend(run, true, ids);
+    else impl_->tok->encodeUserTextAppend(run, ids);
     run.clear();
   };
   for (const auto& s : *segs) {

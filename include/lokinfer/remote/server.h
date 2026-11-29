@@ -100,6 +100,16 @@ enum class MsgType : uint16_t {
                         // device tensor, i64 first token, i64 start pos, u32 max_new, u32 depth (0: each step waited
                         // for; 1: one step queued before the previous token is read), u32 n_eos + i64 eos[n]
                         // -> u32 n + i64 tokens[n], f64 loop ns (to the last token read)
+  LoadPipeline = 24,    // feature "text_pipeline" (the E2E text pipeline on the device, docs/impl-notes/llama3-e2e-plan.md
+                        // L4): UTF-8 JSON {"files": {relative path: sha256hex}, "ctx_size", "pipeline_depth", "warmup"}:
+                        // every file of a text model folder (manifest.json, tokenizer.lktok, chat_template.jinja,
+                        // *.skel, blobs/<sha>), already uploaded with PUT_BLOB -> u32 pipeline id, f64 load ms
+  Generate = 25,        // u32 pipeline id, UTF-8 JSON request {"session": n (default 0), "reset": bool, "messages" |
+                        // "raw_text" | "prompt_ids", "kwargs", "max_output_tokens", "ignore_eos", "keep_cache"}
+                        // -> UTF-8 JSON {text, prompt_ids, output_ids, finish, stop_id, stats{...}, stamps_ns{...},
+                        // deltas: [[t_ns, text]...]}: the whole request runs on the device; every stamp is the
+                        // device's CLOCK_UPTIME_RAW (the Mac only sends the request and reads device timings)
+  FreePipeline = 26,    // u32 pipeline id: the pipeline, its sessions and their KV caches go now
 };
 
 constexpr uint32_t kMagic = 0x494B4F4C;  // "LOKI"

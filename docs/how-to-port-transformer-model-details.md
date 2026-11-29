@@ -352,6 +352,15 @@ tokenize=True, sanitize_control_tokens=True)`, default False (verified in 5.20.2
 - **The same caveat as llama.cpp's.** Templates that *build* control tokens from data (`'<|' + role + '|>'`) are not
   covered. Role names are template literals in every target template, but test it.
 
+**Two different "special tokens as text" semantics (found in the Llama 3 port, 2026-11-29, verified against HF):**
+- `split_special_tokens=True` (tokenizers' `encode_special_tokens`): the special-token string is plain text *merged
+  through* with its neighbours: `"Quote: <|eot_id|>"` encodes `" <|"` as one token (83739).
+- `apply_chat_template(sanitize_control_tokens=True)`: the text is *split* at each control-token occurrence (the
+  private-use markers) and each piece is encoded separately, so the same text gives `" "` (220), then `"<"`, `"|"`,
+  `"e"`, `"ot"`, `"_id"`, `"|"`, `">"`. A tokenizer that implements only the first mode passes every plain-text fuzz and
+  still differs from the chat reference on any message that quotes a control token. lokinfer has both:
+  `encodeAppend(text, allowSpecial=false)` and `encodeUserTextAppend` (chat-mode user segments).
+
 Design for lokinfer:
 - The template renderer returns a list of segments tagged `template` or `user`. llama.cpp's Jinja engine does exactly
   this, PR #18462:

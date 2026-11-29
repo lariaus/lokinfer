@@ -62,14 +62,17 @@ surpass yourself" (E2E: TTFT + TPOT on the fixed scenarios + the multi-turn one)
 Mac GPU; L2 = Llama-3.2-1B-Instruct f16 on the iPhone GPU (whole pipeline on the phone). v0.0.3 (T) is paused until L
 is complete, then resumes on main.
 
-- [~] L0 Plan: guide + details doc read, research pass per section, plan doc, todo items
+- [x] L0 (2026-11-29: plan docs/impl-notes/llama3-e2e-plan.md; 5 research passes in scratchpad, findings merged into the
+  details doc) Plan: guide + details doc read, research pass per section, plan doc, todo items
   - Search online first: llama.cpp server / common chat, mlx-lm generate / prompt cache, vLLM detokenizer / stop
     handling, Apple on-device LLM runners (MLX Swift LM, llama.cpp iOS, ExecuTorch, Core AI), tiktoken / rust-gems bpe
-- [ ] L1 Reference artifacts: pinned revisions, models/llama3/pipeline_reference.py, tokenizer / template / greedy
+- [x] L1 (2026-11-29: tests/data/text/llama3/*.json; greedy goldens reuse the forward-pass .npz with their pinned dates)
+  Reference artifacts: pinned revisions, models/llama3/pipeline_reference.py, tokenizer / template / greedy
   goldens (1B + 8B, fixed date)
   - Search online first: HF apply_chat_template + generate greedy (transformers 5.20 source), llama.cpp
     convert_hf_to_gguf_update.py CHK_TXT, vLLM tests/tokenizers_, mlx-lm tests/test_tokenizers.py
-- [ ] L2 Vertical slice on the Mac (1B, then 8B): text tokenizer (Llama 3 scheme, ignore_merges, added-token union,
+- [~] L2 (2026-11-29: tokenizer 0 mismatches vs HF, pipeline + lokinfer-decode run 1B + 8B, all O1 tests green; chat
+  template engine being written by an agent) Vertical slice on the Mac (1B, then 8B): text tokenizer (Llama 3 scheme, ignore_merges, added-token union,
   O(n log n) merge), Jinja subset, model-folder export, pipeline + greedy loop + streaming + stop ids, lokinfer-decode
   - Search online first: llama.cpp src/unicode.cpp unicode_regex_split_custom_llama3 + llama-vocab.cpp
     (ignore_merges), tiktoken src/lib.rs byte_pair_merge, HF tokenizers bpe model.rs, llama.cpp common/jinja,

@@ -38,6 +38,8 @@
 
 #include "lokinfer/ir/binary.h"
 #include "lokinfer/ir/verify.h"
+#include "lokinfer/text/json.h"
+#include "lokinfer/text/pipeline.h"
 #include "lokinfer/runtime/runtime.h"
 #include "../runtime/gpu_internal.h"
 
@@ -327,6 +329,117 @@ class Session {
  private:
   std::string blobPath(const std::string& sha) const { return opts_.blobDir + "/" + sha; }
 
+  // LOAD_PIPELINE: materialize the text model folder from the blob store (symlinks named as in the folder), then
+  // TextModel::load (feature "text_pipeline").
+  Status loadPipeline(const std::vector<uint8_t>& payload, Out& out) {
+    auto req = json::parse(std::string_view(reinterpret_cast<const char*>(payload.data()), payload.size()));
+    if (!req) return Status::error("LOAD_PIPELINE: " + req.status().message());
+    const json::Value& files = (*req)["files"];
+    if (!files.isObject() || !files.object.count("manifest.json")) return Status::error("LOAD_PIPELINE: no manifest.json");
+    std::string key;
+    for (const auto& [path, sha] : files.object) key += path + "=" + sha.asString() + ";";
+    const std::string dir = opts_.blobDir + "/../pipelines/" + sha256Hex(reinterpret_cast<const uint8_t*>(key.data()), key.size()).substr(0, 16);
+    std::error_code ec;
+    std::filesystem::create_directories(dir + "/blobs", ec);
+    for (const auto& [path, sha] : files.object) {
+      if (!validSha(sha.asString())) return Status::error("LOAD_PIPELINE: bad sha for " + path);
+      if (path.empty() || path.find("..") != std::string::npos || path[0] == '/') return Status::error("LOAD_PIPELINE: bad path " + path);
+      if (!std::filesystem::exists(blobPath(sha.asString()), ec)) return Status::error("LOAD_PIPELINE: blob missing for " + path);
+      const std::string link = dir + "/" + path;
+      std::filesystem::create_directories(std::filesystem::path(link).parent_path(), ec);
+      std::filesystem::remove(link, ec);
+      std::filesystem::create_symlink(std::filesystem::absolute(blobPath(sha.asString())), link, ec);
+      if (ec) return Status::error("LOAD_PIPELINE: cannot link " + path + ": " + ec.message());
+    }
+    text::LoadOptions lo;
+    lo.ctxSize = static_cast<int>((*req)["ctx_size"].asInt(0));
+    lo.pipelineDepth = static_cast<int>((*req)["pipeline_depth"].asInt(1));
+    lo.warmup = (*req)["warmup"].kind != json::Value::Kind::Bool || (*req)["warmup"].boolean;
+    auto m = text::TextModel::load(dir, lo);
+    if (!m) return m.status();
+    const uint32_t id = nextId_++;
+    pipelines_[id].model = *m;
+    out.put<uint32_t>(id);
+    out.put<double>((*m)->loadMs());
+    return Status::ok();
+  }
+
+  // GENERATE: one request through the whole pipeline on the device; the reply carries the device's stamps.
+  Status generate(In& in, Out& out) {
+    const uint32_t id = in.get<uint32_t>();
+    if (!in.ok) return Status::error("bad GENERATE");
+    auto it = pipelines_.find(id);
+    if (it == pipelines_.end()) return Status::error("unknown pipeline");
+    auto req = json::parse(std::string_view(reinterpret_cast<const char*>(in.p), static_cast<size_t>(in.end - in.p)));
+    if (!req) return Status::error("GENERATE: " + req.status().message());
+    const json::Value& q = *req;
+    const auto sid = static_cast<uint32_t>(q["session"].asInt(0));
+    auto& sess = it->second.sessions[sid];
+    if (!sess) sess = std::make_unique<text::Session>(it->second.model);
+    if (q["reset"].kind == json::Value::Kind::Bool && q["reset"].boolean) sess->reset();
+    text::GenerateRequest r;
+    if (q["prompt_ids"].isArray()) {
+      for (const auto& v : q["prompt_ids"].array) r.promptIds.push_back(static_cast<int32_t>(v.asInt()));
+    } else if (q["raw_text"].isString()) {
+      r.raw = true;
+      r.text = q["raw_text"].asString();
+    } else {
+      r.messages = q["messages"];
+    }
+    if (q["kwargs"].isObject()) r.templateKwargs = q["kwargs"];
+    r.maxOutputTokens = static_cast<int>(q["max_output_tokens"].asInt(-1));
+    r.ignoreEos = q["ignore_eos"].kind == json::Value::Kind::Bool && q["ignore_eos"].boolean;
+    r.keepCache = q["keep_cache"].kind != json::Value::Kind::Bool || q["keep_cache"].boolean;
+    std::vector<std::pair<uint64_t, std::string>> deltas;
+    r.onDelta = [&](std::string_view d) { deltas.emplace_back(text::nowNs(), std::string(d)); };
+    auto res = sess->generate(r);
+    if (!res) return res.status();
+    auto num = [](double x) { json::Value v; v.kind = json::Value::Kind::Number; v.number = x; return v; };
+    auto str = [](std::string x) { json::Value v; v.kind = json::Value::Kind::String; v.string = std::move(x); return v; };
+    auto ids = [&](const std::vector<int32_t>& a) {
+      json::Value v; v.kind = json::Value::Kind::Array;
+      for (int32_t x : a) v.array.push_back(num(x));
+      return v;
+    };
+    json::Value o; o.kind = json::Value::Kind::Object;
+    const auto& st = res->stats;
+    o.object["text"] = str(res->text);
+    o.object["prompt_ids"] = ids(res->promptIds);
+    o.object["output_ids"] = ids(res->outputIds);
+    o.object["finish"] = str(text::finishName(res->finish));
+    o.object["stop_id"] = num(res->stopId);
+    json::Value s; s.kind = json::Value::Kind::Object;
+    s.object["prompt_tokens"] = num(st.promptTokens);
+    s.object["cached_tokens"] = num(st.cachedTokens);
+    s.object["prefilled_tokens"] = num(st.prefilledTokens);
+    s.object["output_tokens"] = num(st.outputTokens);
+    s.object["prefill_chunks"] = num(st.prefillChunks);
+    s.object["pipelined_steps"] = num(st.pipelinedSteps);
+    s.object["sync_steps"] = num(st.syncSteps);
+    s.object["ttft_ms"] = num(st.ttftMs());
+    s.object["tpot_ms"] = num(st.tpotMs());
+    s.object["prefill_tok_s"] = num(st.prefillTokPerS());
+    o.object["stats"] = s;
+    json::Value t; t.kind = json::Value::Kind::Object;
+    const std::pair<const char*, uint64_t> stamps[] = {
+        {"submit", st.t.submit}, {"rendered", st.t.rendered}, {"tokenized", st.t.tokenized},
+        {"prefill_done", st.t.prefillDone}, {"first_token", st.t.firstToken}, {"first_emit", st.t.firstEmit},
+        {"last_emit", st.t.lastEmit}, {"done", st.t.done}};
+    for (const auto& [k, v] : stamps) t.object[k] = num(static_cast<double>(v));
+    o.object["stamps_ns"] = t;
+    json::Value d; d.kind = json::Value::Kind::Array;
+    for (auto& [tt, txt] : deltas) {
+      json::Value e; e.kind = json::Value::Kind::Array;
+      e.array.push_back(num(static_cast<double>(tt)));
+      e.array.push_back(str(std::move(txt)));
+      d.array.push_back(std::move(e));
+    }
+    o.object["deltas"] = d;
+    const std::string js = json::dump(o, -1);
+    out.bytes(js.data(), js.size());
+    return Status::ok();
+  }
+
   Status handle(MsgType t, const std::vector<uint8_t>& payload, Out& out) {
     In in{payload.data(), payload.data() + payload.size()};
     switch (t) {
@@ -335,7 +448,7 @@ class Session {
         // Advertise the optional messages (clients of older servers see no "features").
         if (size_t close = info.rfind('}'); close != std::string::npos) {
           bool empty = info.find_first_not_of(" \t\n{", info.find('{') + 1) == close;
-          info.insert(close, std::string(empty ? "" : ",") + "\"features\":[\"profile\",\"gpu_inspect\",\"memory\",\"run2\",\"device_tensors\",\"split_models\",\"blobs\",\"blobs_query\",\"free_model\",\"memory_pressure\",\"pin_model\",\"runtime_options\",\"entries\",\"cb_times\",\"greedy\",\"greedy_tok\"]");
+          info.insert(close, std::string(empty ? "" : ",") + "\"features\":[\"profile\",\"gpu_inspect\",\"memory\",\"run2\",\"device_tensors\",\"split_models\",\"blobs\",\"blobs_query\",\"free_model\",\"memory_pressure\",\"pin_model\",\"runtime_options\",\"entries\",\"cb_times\",\"greedy\",\"greedy_tok\",\"text_pipeline\"]");
         }
         out.bytes(info.data(), info.size());
         return Status::ok();
@@ -507,6 +620,13 @@ class Session {
       case MsgType::Run2: return run2(in, out);
       case MsgType::Greedy: return greedy(in, out);
       case MsgType::GreedyTok: return greedyTok(in, out);
+      case MsgType::LoadPipeline: return loadPipeline(payload, out);
+      case MsgType::Generate: return generate(in, out);
+      case MsgType::FreePipeline: {
+        const uint32_t id = in.get<uint32_t>();
+        if (!in.ok || !pipelines_.erase(id)) return Status::error("unknown pipeline");
+        return Status::ok();
+      }
       case MsgType::AllocTensor: return allocTensor(in, out);
       case MsgType::WriteTensor: return writeTensor(in);
       case MsgType::ReadTensor: return readTensor(in, out);
@@ -1369,6 +1489,11 @@ class Session {
   const ServerOptions& opts_;
   // shared: an entry point's id (ENTRY) aliases its model's executable and keeps it alive
   std::unordered_map<uint32_t, std::shared_ptr<rt::Executable>> models_;
+  struct Pipeline {
+    std::shared_ptr<text::TextModel> model;
+    std::unordered_map<uint32_t, std::unique_ptr<text::Session>> sessions;
+  };
+  std::unordered_map<uint32_t, Pipeline> pipelines_;
   bool cbRecording_ = false;  // CB_TIMES: host windows of the timed iterations + command-buffer times
   std::vector<std::pair<double, double>> cbWindows_;
   std::array<uint64_t, 4> cbCounts0_{};

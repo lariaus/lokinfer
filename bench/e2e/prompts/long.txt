@@ -1,0 +1,889 @@
+# Correctness testing
+
+How lokinfer proves a kernel, a graph or a model is right. Sections are marked **[built]** or **[planned]**.
+The rules come from `impl-notes/original-plan.txt` (test through graphs; references from another framework or
+from another kernel in the project) and from the 2026-11-01 plan review.
+
+## Levels
+
+1. **Unit tests [built]** — C++ (Catch2, `tests/unit/`): dims, text and binary round trips, verifier, passes,
+   runtime end to end on tiny graphs. Compiler passes have FileCheck tests (`tests/lit/`, one directory per pass).
+   Python (`tests/python/`): tensor interop, tracing, compile, save/load, remote protocol.
+2. **Kernel tests [built]** — `tests/kernels/` (Kokoro basic + fused CPU/GPU sets, GEMM, steel, Winograd,
+   depthwise, transformer kernels): every kernel runs through a one-op graph
+   (eager call) and is compared with the PyTorch functional op over **varied shapes**: odd sizes, length 1, every
+   stride/dilation/padding combination the target models use, batch 1 and typical batch. Tolerances are stated
+   per kernel in the test and justified (f32 reordering grows with the reduction length: use `rtol·√K`).
+3. **Fused-kernel tests [built: vs the float64 torch composition of the ops a fused kernel replaces
+   (`test_kokoro_conv_fused.py`, `test_winograd_gpu.py`, `test_transformer_fused.py`, ...); planned: vs the
+   composition of lokinfer's basic kernels]** — a fused kernel is compared with the **composition of basic kernels**
+   it replaces, over the same shape sweeps, in addition to PyTorch. The basic kernels are therefore a reference
+   layer: kept simple, never optimized, and the oracle on devices without PyTorch (the iPhone).
+4. **Stage tests [built, M1]** — a model graph is built with named intermediates; each is compared with the
+   captured reference (`models/kokoro/reference.py` captures every stage of Kokoro bit-exactly from the reference
+   PyTorch `infer()` math; `tests/models/test_kokoro.py::test_stages_forced_durations`, CPU and GPU builds).
+   Token-rate stages must match to ~1e-4 relative; frame-rate stages to ~1e-3; anything looser needs a written
+   reason (measured: token-rate and decoder ≤ 5e-5; `post` < 1e-2 and the harmonic source judged by magnitude +
+   energy-weighted phase, both phase-sensitive, see the golden rule below).
+5. **Model tests [built]** — the whole forward vs the reference outputs: exact where exactness is cheap
+   and decisive (Kokoro durations: a ±1 frame flip changes the output length), metric-based where f32
+   reordering makes bit-closeness meaningless (Kokoro audio: SNR against the reference, threshold set from the
+   float64 golden below). Plus whole-dataset checks when they exist (MNIST test accuracy = 97.44 %). The other
+   models (`tests/models/`) are compared with torchvision / Hugging Face / PyTorch outputs; GPT-2 generation must
+   match HF `generate` token for token.
+6. **Speed-regression tests [built: Kokoro; planned: other models]** — `tests/perf/`, see `docs/benchmarking.md`.
+
+## Test tiers [built 2026-11-05]
+
+Plain `pytest` runs the **default tier**: fast, and it still covers every code path. Tests marked `slow` run with
+`--run-slow` (or `LOKINFER_RUN_SLOW=1`): the milestone tier. Tests marked `long` run with `--run-long`
+(`LOKINFER_RUN_LONG=1`, implies `--run-slow`): the release tier, minutes to an hour. Qwen3-ASR's model tests use all
+three: default = 2 s, 10 s, the padding clip, a 1-row last encoder window and silence (~1-2 min per device); slow = the
+other clips up to 111 s and the 300 s encoder / prefill and teacher-forced passes; long = the 20 min ones (slow on the basic kernels by
+design: run it on the optimized ones). On the iPhone the 20 min ones skip (KV capacity > the phone's one 5 min pass,
+`MAX_CAP["iphone"]` = 6656 tokens; 2026-11-14). Add longer contexts to slow / long, not new code paths: those belong in the
+default tier.
+
+## Rules
+
+- **Test through graphs, not kernels in isolation.** The runtime overhead is ~320 ns per one-kernel graph call (LPM off, 2026-11-02), so a
+  one-op graph costs nothing and tests the ABI, the type rule and the kernel together.
+- **Op definitions live in Python; the C++ adapter must agree.** [built] `tests/python/test_registry.py`: every
+  Python op is registered on the device its name says, and every registered kernel has a Python definition.
+  Attribute order needs no check: kernel attrs reach the adapter in attribute-name order and structural attrs are
+  never passed (`isStructuralAttr`).
+- **Golden references for phase-sensitive math.** [built] Kokoro's harmonic source accumulates ~5·10⁵ rad of
+  phase; f32 ulp there is ~0.03 rad, so torch's own f32 result is not a bit-exact oracle. A float64 numpy golden
+  of SineGen/STFT/iSTFT is the reference; both torch and lokinfer are measured against it, and the test
+  tolerance is torch's own error (`reference.golden_audio`, used by the free-running SNR tests).
+- **Forced inputs for data-dependent paths.** The Kokoro graph accepts forced durations so the decoder can be
+  tested independently of duration flips; `repeat_interleave` must reject `frames ≠ Σdur` rather than pad.
+- **Never silently widen a tolerance.** A failing stage test is a bug or a documented numerical difference.
+- **Untrusted input is tested as such.** [built] The `.lkm` loader, text and dim parsers (`tests/unit/test_binary.cpp`,
+  `test_text.cpp`, `test_dim.cpp`) and the remote protocol get fuzz-style cases (truncation, overflow, out-of-range
+  enums, bad ids) that must return errors, never crash.
+  Remote protocol: `tests/unit/test_remote_fuzz.cpp` (`[remote][fuzz]`, in the unit suite on the Mac and on the
+  phone) drives the real server session (`lk::remote::serveConnection`, the code of `lokinfer-serve` and LokiHost)
+  over a socketpair: malformed headers (bad magic/version, > 2 GiB, a 2 GiB claim then a hang-up with a footprint
+  check, truncated header), ~50 hand-written hostile requests (every message type: bad shas, path traversal, hash
+  mismatch, dtype 9 / 256, rank 17, negative / overflowing / `INT64_MAX` dims, shape↔nbytes mismatches both ways,
+  truncated data, scalar byte counts, unknown model ids, generated-input and comparison abuse), 3000 seeded random /
+  mutated frames, and 400 corrupted model blobs that are loaded and, when the loader and verifier accept them, run.
+  After each, the session must still serve a valid RUN correctly. `tests/python/test_remote.py::
+  test_hostile_frames_against_lokinfer_serve` repeats a few against a real `lokinfer-serve` process. Bugs it found
+  (fixed): non-UTF-8 GPU_INSPECT names aborted the process inside Metal (`newFunction(nil)`); a header claiming 2 GiB
+  made the server allocate 2 GiB before reading anything; dtype values ≥ 256 wrapped to F32 before the range check; a
+  0-d tensor's byte count was not checked against its dtype.
+
+## Model-level f16 rules (Qwen3-ASR) [built 2026-11-06]
+
+A low-precision (f16) model can't be compared with a float64 reference element by element: f16 rounding noise,
+amplified through dozens of layers, is the expected error. `tests/models/test_qwen3_asr.py` measures lokinfer against
+G-f16w (float64 on the f16-rounded weights) and bounds it by **torch f16's own error on the same quantity** (plus an
+absolute floor of 2e-4 on each relative-error bound: torch f16 can be lucky on a tiny case), with each quantity
+checked for what it can reliably show. Every output must also be finite (no NaN / inf).
+
+| quantity | rule | catches |
+|---|---|---|
+| encoder output, LM final normed hidden state of every prompt row (`lm_norm`) | RMS rel. error ≤ 2× torch's and max ≤ 4× torch's | systematic precision loss (an f16 accumulation, a wrong rounding), a gross local error (a wrong chunk / row) |
+| logits (prefill's last row; the long passes' 16 sampled positions) | argmax = G-f16w's unless G-true's top-2 gap < 0.05; RMS ≤ 4× torch's per row; pooled RMS over the 16 positions ≤ 2× torch's | functional errors (a wrong RoPE angle, a wrong mask) |
+| transcripts (clips ≤ 111 s) | greedy tokens = G-true's, first difference allowed only at a near-tie | anything that changes the output |
+
+Why not "max element error ≤ 2× torch's" (the first rule): it is a lottery. Four equally precise CPU encoder variants
+gave a 111 s worst row of 8.3e-3 … 2.26e-2 vs torch's 9.5e-3 (RMS 1.8–2.4e-3 vs 2.1e-3, p50 / p90 / p99 below
+torch's). Why not RMS on logits alone: one row of logits is ill-conditioned: hidden states as accurate as torch's
+(layer 27: CPU 3.05e-3, GPU 3.15e-3, torch 2.80e-3) gave last-row logit RMS of 1.6e-3 … 6.4e-3 depending on the
+direction of their tiny errors (2026-11-06 investigation; CPU prefill bit-deterministic).
+
+Power, checked with injected faults (2026-11-06, GPU): weights perturbed at bf16 precision (×(1 ± 2⁻⁹)) fail the
+encoder rule at 300 s; RoPE θ off by 1 % fails the logit rules at 300 s (aggregate hidden-state statistics can't see
+it: 2.90e-2 vs torch's 2.49e-2); one-ulp f16 weight noise (2⁻¹¹) passes, as it should. Short clips (10 s) pass all
+three faults: short positions barely move under them, the long clips are the ones that show them.
+
+## Model-level 8-bit rules (Llama 3 8-bit) [built 2026-11-17]
+
+A pre-quantized checkpoint (MLX affine int8: `w = s * q + b` per group of 64) defines the model as its exactly
+dequantized weights, not the original bf16 model:
+- Goldens (`python -m models.llama3.goldens <size> --format q8`): float64 on the exact dequantized weights (truth),
+  plus torch f16 MPS on the f16-rounded dequant (the "f16 engine" reference for the RMS ratio); the same token / near-tie
+  rule and logit bounds as the f16 rules above (8B: worst 1.93x torch f16's RMS).
+- Kernels (`tests/kernels/test_q8_gpu.py`): two references by path. M = 1 GEMVs never round the weight: reference =
+  the exact dequant, bound = f16 output rounding + 2^-22 per group of the separate `|s sum(xq)| + |b sum(x)|` products
+  (they cancel: b ~ -128 s, so the float error follows their size, not w's). Every M > 1 path rounds the weight once to
+  half (`half(fma(s, q, b))`, the `dequant_q8` value): reference = x @ f16(w)^T, the one-rounding GEMM bound. A new
+  path must keep that rounding (the half-dequant option is tested bit-identical to the float one).
+- The certified 8-bit head (`lm_head_argmax_cert_q8_opt`) must equal the dense q8 head + argmax exactly: its rescore
+  is the dense kernel's per-row arithmetic, and its screening tables store ||A_row|| (A = |s q| + |b|) in the
+  row-norm slot so the screen's rounding term covers the dense q8 kernel's error (tests: random, the full head shape,
+  duplicate best rows, a flat head forcing the fallback; Mac and phone).
+- Model tests of big checkpoints: build every graph of a module from ONE weight load (module fixture) and free a
+  second weight set (e.g. the basic variant's raw planes, class-scoped) before the next is built.
+- 4-bit (MLX affine 4-bit, 2026-11-18): the same rules (`--format q4` goldens, `tests/kernels/test_q4_gpu.py` with the
+  same two references and bounds, `tests/models/test_llama3_q4.py` in its own module so the 4-bit and 8-bit weight
+  sets are never loaded together). The reference's unpack is checked bit for bit against `mx.dequantize(bits=4)`.
+
+## On the iPhone [built; run on the phone 2026-11-02]
+
+`scripts/ios_deploy.sh` runs the C++ suite on the phone and then keeps the remote executor up.
+
+**Python graph suite on the phone** (`tests/conftest.py`): `pytest --device=iphone` (or `LOKINFER_DEVICE=iphone`;
+the UDID comes from `LOKINFER_IPHONE` or `devicectl`). Every compiled graph — `CompiledModel.__call__`, which also
+serves eager kernel calls — runs on the phone through the remote executor: the model is uploaded once by content
+hash, and the phone's outputs are what the test asserts on (they are written into the result tensors the same graph
+produces on the Mac, so tests see ordinary `lokinfer.Tensor`s). Mutable inputs (`lk.MutableType`, KV caches) go
+through a device tensor per call — written, run in place, read back into the caller's own array, freed — so the
+caller sees the device's writes exactly as on the Mac (slow; small caches only) [2026-11-05]. A test that ran no graph on the phone (tensor
+interop, save/load, registry) is reported **skipped**, never passed; `tests/tools` and `tests/perf` are Mac-only.
+References stay on the Mac (PyTorch, float64 numpy, `~/.cache/lokinfer/<model>/ref/`). First phone run
+(2026-11-02): sweeps + remote + MobileNetV2 + MNIST + GPU depthwise 62 passed / 1 skipped (Mac-only), Kokoro app59f
+(CPU + GPU stages, free-running durations, SNR) 5 passed. `--device=serve` runs the same remote path against a local
+`lokinfer-serve`, to validate it without the phone.
+
+**Known failure on the phone (accepted, user 2026-11-07):** `tests/models/test_kokoro.py::
+test_free_running_durations_match[app47m]` fails on the iPhone CPU path only: durations exact, audio SNR vs the f64
+golden 36.7 dB vs the 37.45 dB limit (torch f32 40.45 - 3); the Mac gives 37.8. The iPhone's summation order costs ~1 dB
+on this one voice / text (worklog 2026-11-07 01:16; `LOKINFER_KOKORO_LSTM_T=1` passes it but fails real_speed125). User:
+drop it, test unchanged. Same value on 2026-11-14's full run: a different number would be news.
+
+**On-device reference sweeps** (`tests/python/test_device_sweeps.py`, 26 cases): one graph computes an optimized
+kernel and its oracle side by side — the fused MobileNetV2 block vs conv 1×1 → depthwise 3×3 → conv 1×1 (CPU), the
+GPU depthwise conv vs the CPU one, the GPU `gemm_bias` (small-M, steel, tiled) vs the basic CPU GEMM — with inputs
+**generated on the device from a seed** and the two outputs **compared on the device** (RUN2): only the small model
+and a few numbers cross the cable. They run against a local `lokinfer-serve` by default, the phone with
+`--device=iphone`.
+
+**Test data crosses the cable once** (RUN2, `include/lokinfer/remote/server.h`): `RemoteDevice.put_tensor(x)`
+stores an input or reference as a content-addressed blob (sha256 of the encoded tensor; the phone keeps blobs in
+Application Support across sessions and reinstalls, like models; the client remembers which it already sent),
+`run2(mid, [Blob, Generated(shape, seed), array], compare=[(output, Blob or other output, rtol, atol)],
+return_outputs=False)` runs on them and returns per-output statistics computed on the device (mismatches at
+`atol + rtol·|ref|`, worst index, max error, sums of squares for relative RMS / SNR). `lokinfer.remote.generate`
+reproduces the device's generator (splitmix64 + Box-Muller) in numpy, so a Mac-side reference for generated inputs
+needs no transfer either.
+
+## End-to-end model tests (the full test's step 2)
+
+- Kokoro TTS: [kokoro-e2e-test.md](kokoro-e2e-test.md) (audio similarity vs the Python reference, Mac + iPhone GPU,
+  listening page).
+- Qwen3-ASR speech-to-text: [qwen-asr-e2e-test.md](qwen-asr-e2e-test.md) (transcripts vs english-practice's Python
+  path on Kokoro-synthesized texts + the user's recordings, word error rate judged against a bf16 Python baseline,
+  Mac + iPhone GPU both required, reading page).
+
+## Where things are
+
+| what | where |
+|---|---|
+| C++ unit + E2E | `tests/unit/*.cpp`, `scripts/test.sh` |
+| speed regression | `tests/perf/` (opt-in, `LOKINFER_PERF_TESTS=1`) |
+| pass tests | `tests/lit/<pass>/*.lkir` |
+| Python API | `tests/python/` |
+| kernel sweeps | `tests/kernels/` |
+| model stage/E2E | `tests/models/` |
+| references | `models/<model>/reference.py` → `~/.cache/lokinfer/<model>/ref/` |
+| remote protocol fuzzing | `tests/unit/test_remote_fuzz.cpp`, `tests/python/test_remote.py` |
+| device parameter, on-device sweeps | `tests/conftest.py`, `tests/python/test_device_sweeps.py` |
+
+
+# Attention kernels
+
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](../profiling.md) "Two profilers".
+
+Kernel docs: [convolution](convolution.md) · [gemm](gemm.md) · [elementwise](elementwise.md) ·
+[reductions](reductions.md) · **attention**
+
+Every scaled-dot-product attention in lokinfer, CPU and GPU: full (non-causal) attention for Kokoro's ALBERT,
+causal prefill for GPT-2, and decode / chunked attention over persistent KV caches with the cache writes. All f32,
+row-major. The QKV and output projections around them are GEMMs ([gemm.md](gemm.md)); the add + bias + LayerNorm
+after them is in [reductions.md](reductions.md).
+
+Devices: **Mac** = M2 Max (30-core GPU), **iPhone** = iPhone 18 Pro Max ([baselines.md](../baselines.md)).
+
+Sources: `kernels/cpu/kokoro_misc.cpp` (prefill / full attention), `kernels/cpu/decode.cpp` (KV caches),
+`kernels/gpu/kokoro_tok.metal` (all GPU attention), `kernels/gpu/kokoro_lc.cpp` and `kernels/gpu/transformer_gpu.cpp`
+(dispatch). Python defs: `python/lokinfer/ops/{kokoro,kokoro_gpu,transformer}.py`. Models: `models/gpt2.py`,
+`models/kokoro/model.py`.
+
+## 1. Overview
+
+Common input: the **fused QKV projection** `qkv [T, 3D]` (`q | k | v`, D = heads × head_dim), so no split / transpose
+kernels exist. On the CPU the QKV GEMM has the bias fused, so `qkv` arrives biased; on the GPU the QKV GEMM is a
+plain MPS GEMM and the attention kernels add the q / k / v biases on read (`bias [3D]` operand). Scale is
+1/√head_dim. Output `[T, D]`, heads interleaved like the input.
+
+| registered name | device | kernel | inputs | mask | used by | constraints / selection |
+|---|---|---|---|---|---|---|
+| `attention_f32_cpu` | CPU | `attention_f32` | separate q, k, v `[T, D]` | none | kernel tests only | – |
+| `attention_qkv_f32_cpu` | CPU | `attention_qkv_f32` | qkv (biased) | none | Kokoro ALBERT (CPU build) | heads on the pool when T²·hd·heads ≥ 2²¹ |
+| `attention_qkv_causal_f32_cpu` | CPU | same, causal | qkv | causal | GPT-2 CPU `cpu="basic"`, or `cattn=None` | same |
+| `attention_qkv_causal_blk_f32_cpu` | CPU | `attention_qkv_causal_blk_f32` | qkv | causal, key-trimmed | GPT-2 CPU prefill (default `cattn=(128, 0)`) | attrs `qb` (query block, clamped to 1..256; Python default 64, GPT-2 passes 128), `mode` 0 = pool, 1 = sequential |
+| `attention_qkv_f32_gpu`, `attention_qkv_causal_f32_gpu` | GPU | `lk_attention_qkv_flash` | qkv + bias | none / causal | GPT-2 GPU `attn="flash"`; kernel tests | head_dim 64; one 128-thread threadgroup per (32-query block, head); Python def also checks T ≤ 1024 |
+| `attention_qkv_sg_f32_gpu`, `attention_qkv_sg_causal_f32_gpu` | GPU | `lk_attention_qkv_sg{2,4,8}` | qkv + bias | none / causal | Kokoro ALBERT GPU (non-causal), GPT-2 GPU prefill (default `attn="sg"`, causal), `build_generate` prefill at pos 0 | head_dim 64; `nsg` ∈ {2, 4, 8} simdgroups (8 queries each) per threadgroup, default 4 |
+| `kv_write_f32_cpu` | CPU | memcpy | caches `[P, D]` (inout), qkv `[1, 3D]`, pos `i64[1]` | – | GPT-2 CPU `build_decode` | pos < P |
+| `attention_decode_f32_cpu` | CPU | NEON | qkv `[1, 3D]`, caches, pos | rows 0..pos | GPT-2 CPU `build_decode` | heads on the pool when (pos+1)·D ≥ 16 384 |
+| `kv_write_rows_f32_cpu` | CPU | memcpy | caches (inout), qkv `[T, 3D]`, pos | – | GPT-2 CPU `build_generate` | pos + T ≤ P |
+| `attention_cache_f32_cpu` | CPU | 2 sgemm + vDSP softmax per head | qkv `[T, 3D]`, caches, pos | query i: rows 0..pos+i | GPT-2 CPU `build_generate` | heads on the pool when T·(pos+T)·hd·heads ≥ 2²¹ |
+| `kv_write_f32_gpu` | GPU | `lk_kv_write` | caches (inout), qkv, pos, bias | – | GPT-2 GPU `build_decode(attn="old")` | adds k / v bias |
+| `attention_decode_f32_gpu` | GPU | `lk_attention_decode` | qkv, caches, pos, bias | rows 0..pos | GPT-2 GPU `build_decode(attn="old")` | head_dim 64, cap ≤ 1024 |
+| `attention_decode_kvw_f32_gpu` | GPU | `lk_attention_decode_kvw` | qkv, caches (inout), pos, bias | rows 0..pos | GPT-2 GPU `build_decode` (default `attn="kvw"`), `build_generate` T = 1 | head_dim 64, cap ≤ 1024; fuses the cache write |
+| `kv_write_rows_f32_gpu` | GPU | `lk_kv_write_rows` | caches (inout), qkv `[T, 3D]`, pos, bias | – | `build_generate` T > 1 | adds k / v bias |
+| `attention_cache_f32_gpu` | GPU | `lk_attention_cache_flash` | qkv, caches, pos, bias | query i: rows 0..pos+i | `build_generate` T > 1 with pos > 0, and `kernels="old"` | head_dim 64 |
+| `attention_gen_f32_gpu` | GPU | dispatcher | qkv, caches (inout), pos, bias | causal over cache | GPT-2 GPU `build_generate` (default `kernels="auto"`) | per call: T = 1 → `attention_decode_kvw`; T > 1 → `kv_write_rows`, then `attention_qkv_sg_causal` (nsg 4) if pos = 0 else `attention_cache` |
+
+`lk_attention_qkv` (one 128-thread threadgroup per (query, head), all scores in threadgroup memory, T ≤ 1024) was
+removed from `kokoro_tok.metal` (2026-11-02; nothing dispatched it): `attention_qkv_f32_gpu` runs the flash kernel.
+
+## 2. How each works
+
+### CPU full / causal attention (`kokoro_misc.cpp`)
+
+`attention_qkv_f32` (and `attention_f32` on separate q, k, v): per head, `S = scale · Q_h K_hᵀ` (`detail::sgemm` with
+`CblasTrans` on the strided qkv view, ld = 3D), a vectorized row softmax (`vDSP_maxv`, `vDSP_vsadd`, `vvexpf`,
+`vDSP_sve`, `vDSP_vsmul`; causal rows only over their prefix and zero-filled after it), then `O_h = S V_h`. Heads are
+independent: one per pool task with single-threaded BLAS each (`parallelForSt`) once T²·hd·heads ≥ 2²¹, else
+sequential.
+
+`attention_qkv_causal_blk_f32` (GPT-2 prefill): work items (head, query block of `qb` rows), largest (last) blocks
+first. Each item computes scores only against keys `0 .. i1` (the block's causal extent: half the T×T work), a NEON
+softmax (`exp4`, two accumulators) that returns 1/sum instead of scaling the row, the `P V` GEMM, then the 1/sum
+scale applied to the 64-wide output rows. Mode 0 runs items on the pool (single-threaded BLAS each), mode 1
+sequentially.
+
+### CPU decode and chunked attention (`decode.cpp`)
+
+- `kv_write` / `kv_write_rows`: copy k and v rows of `qkv` (biases already added by the CPU QKV GEMM) into cache rows
+  `pos .. pos+T-1`, in place (`inout` operands); the position is a runtime `i64[1]` input and is range-checked (the
+  kernel sets `ctx.error` if it is out of the cache).
+- `attention_decode`: one query, plain NEON, one head per pool task (sequential while (pos+1)·D < 16 384): scores
+  `K_h q_h` with 4 accumulators of 4 lanes (hd % 16 = 0), max, NEON `exp4` with the sum, then `out_h = Σ p_r V_h[r]`
+  with 16 vector accumulators for hd = 64.
+- `attention_cache`: T queries at positions `pos0 + i`; per head one sgemm for `Q Kᵀ` over the `n = pos0 + T` visible
+  cache rows, vDSP softmax over each row's visible prefix (zero after it), one sgemm for `P V`.
+
+### GPU flash attention, scalar (`lk_attention_qkv_flash`, `lk_attention_cache_flash`)
+
+One threadgroup (128 threads) per (32-query block, head). Each 32-key K/V tile is loaded into threadgroup memory once
+(biases added; rows padded to 65 floats) and reused by the 32 queries. 4 threads per query split the 64 dims (16
+each), partial dots reduced with two `simd_shuffle_xor`; online softmax per query (running max `m`, sum `l`,
+accumulator rescaled by `exp(m - m_new)`). Causal: the block stops at its last query's key, the diagonal tile is
+masked. `lk_attention_cache_flash` is the same scheme reading K/V from the cache (`kmax = pos0 + min(T, block end)`,
+mask `j ≤ pos0 + i`); only q gets its bias on read since the cache rows are already biased.
+
+### GPU flash attention on simdgroup matrices (`lk_attention_qkv_sg{NSG}`)
+
+One threadgroup of NSG simdgroups per (8·NSG-query block, head); simdgroup s owns query rows 8s..8s+7 and keeps its
+Q fragments (8 × `simdgroup_float8x8`, bias and `scale · log2 e` applied) in registers. Per 32-key tile, K and V go
+through threadgroup memory as float4 loads (shared by the simdgroups, row stride 68). `S = Q Kᵀ` with 4 independent
+accumulators (8 MMAs each, K loaded transposed), online softmax in the exp2 domain directly on the fragment elements
+(each lane holds 2 adjacent columns of one row; a row lives on lanes {x, x^1, x^8, x^9}, so row max is two
+`simd_shuffle_xor`), `O = diag(corr) O + P V` with 8 independent accumulators; row sums stay per lane until the end.
+Biases: k's is dropped (q·b_k is constant over keys, softmax-invariant), v's is added to the output (weights sum
+to 1). Causal grids run the longest (last) query blocks first; a simdgroup skips tiles past its own rows but still
+helps load them. Every loop is fully unrolled (`clang loop unroll(full)`); results are f32 (Apple GPUs have no TF32)
+up to summation order.
+
+### GPU decode attention (`lk_attention_decode`, `lk_attention_decode_kvw`)
+
+- `lk_attention_decode` (+ separate `lk_kv_write`): one 128-thread threadgroup per head, scores for all cache rows in
+  threadgroup memory (cap ≤ 1024), max / sum by SIMD reductions, then `Σ p_j v_j` split over (dim, key half).
+- `lk_attention_decode_kvw` (fused): one 1024-thread threadgroup (32 simdgroups) per head. Lane = 2 dims (float2,
+  coalesced 256-byte row reads); simdgroup sg takes keys sg, sg+32, … with 4 keys per iteration (`UN = 4`); dots by
+  `simd_sum`. This step's own k / v come from the qkv row (+ bias) and are written to cache row `pos` by simdgroup 0
+  of the same threadgroup, so the write and the read need no barrier between kernels. Pass 1: scores to threadgroup
+  memory + per-simdgroup max; pass 2: `p = exp2(s - max)` and `p·v` partial sums per simdgroup, combined through
+  threadgroup memory.
+
+### Persistent KV caches and `build_generate`
+
+`lk.persistent_buffer(f32, [1024, 768], device)` per layer for K and V (GPT-2: 12 layers × 2): model-lifetime state,
+never freed or planned into the arena, written in place by `inout` kernels ([python-api.md](../python-api.md),
+[compiler.md](../compiler.md)). `build_decode` runs one token per call (`kv_write` + `attention_decode`, or the fused
+`attention_decode_kvw`). `build_generate` compiles one graph with symbolic T so prefill and decode share the caches;
+on the GPU `attention_gen_f32_gpu` prepares its four delegates and picks per call: T = 1 → the fused decode kernel;
+T > 1 → `kv_write_rows`, then, if the chunk starts at position 0 (pos is a graph input, readable at encode time), the
+simdgroup-matrix kernel over qkv itself (the chunk only attends to its own rows), else the cache-tile flash kernel.
+The CPU `build_generate` path always uses `kv_write_rows` + `attention_cache`.
+
+### Kokoro ALBERT
+
+12 layers sharing one set of weights, 12 heads × 64, non-causal, T = tokens + 2 (≤ 512). CPU build: fused QKV GEMM with
+bias (`gemm_bias_f32_cpu_accelerate`) → `attention_qkv_f32_cpu`. GPU build (`albert_gpu`): fused QKV MPS GEMM →
+`attention_qkv_sg_f32_gpu` (nsg 4) with the biases folded into the reads; the CPU TextEncoder overlaps it through async
+commit ([kokoro.md](../models/kokoro.md)).
+
+### Qwen3-ASR f16 attention (`attention_gqa_opt_f16_gpu`, `attention_window_qkv_opt_f16_gpu`) [2026-11-05 .. 11-10]
+
+Causal GQA (16 q heads / 8 kv heads x 128) over the caller's KV cache, and the encoder's windowed attention.
+- **Prefill (T > 1), Mac and other GPUs**: `lko_flash` (`f16_fused.metal`), simdgroup-matrix flash attention, 8 query
+  rows per simdgroup, 4 simdgroups per threadgroup, 32-key K / V tiles staged in threadgroup memory, online softmax in
+  the exp2 domain, float P against half V. ~4.9 TF/s on the M2 Max (GEMMs 7.9); counters: ALU limiter 74 %,
+  occupancy 12 % (register-bound). Tried and not faster (each measured in-model): Q as half fragments, 2 row blocks
+  per simdgroup (spills), MLX-style phased 64-key tiles, head-dim split (`f16.attn_hd_split`, opt-in), both q heads of
+  a kv head per threadgroup (`f16.attn_gqa_pair`, opt-in: Mac +1.3 %, iPhone +2.7 %), K stored transposed (neutral).
+- **`lko_flash2` variants (2026-11-11, `f16.attn_flash2`; Mac: past 2048 keys)**: MLX `steel_attention`'s register / ALU savings
+  (docs/impl-notes/mlx-attention-vs-lokinfer.md) as template knobs: key tile BK 8 / 16 / 32, Q staged in threadgroup
+  memory (`_q1`), `simdgroup_barrier` fences around fragment loads (`_f1`); always: loader offsets computed once,
+  bounds checks on the tail tile only, `-FLT_MAX` init without per-element selects, `fast::exp2`,
+  `max_total_threads_per_threadgroup(128)`. The setting takes a variant, `off`, or a rule on `keys` (pos + T). Mac,
+  attention alone: 16-key tiles −4 to −11 % at long context (T = 2048 at pos 2048..13570, T = 3900 at pos 0), mixed
+  within +-5 % on short prompts; whole model prefill 10 / 30 / 300 s within +-1 % (attention is a small share below
+  2048 keys). Mac tuned setting (models/qwen3_asr/runtime_options.json) `keys<=2048:off; *:bk16_q0_f0`: prefill
+  1200 s (chunks at growing positions), alternating processes, 4 pairs: −0.3 / −4.7 / −4.8 / −3.8 %.
+- **Prefill on Apple10+ GPUs (the iPhone)**: `lk_f16t_attn_gqa_nax_hd{64,128}` (`f16_tensor.metal`, default there,
+  `f16.attn_tensor`): Metal 4 `matmul2d` on the neural accelerators in MLX's `_nax` fragment layout, 16 query rows per
+  simdgroup, S = Q K^T and O += P V as tensor ops, softmax in registers, K / V fragments straight from device memory
+  (no threadgroup memory, no barriers). P is rounded to half before P V (at most 2^-11 max|v| more error per output;
+  tests carry that term). iPhone prefill 300 s 900 -> 827 ms (A/B), 30 s −1.8 %. Not valid on the M2 (other layout).
+  2026-11-14 (I4.60d): full blocks (inside the causal range) load K / V with unguarded vector loads (`lkt_fload`;
+  edge blocks keep `lkt_fload_safe`): prefill 111 / 300 s −3.4 / −2.4 %. Opt-in `f16.attn_tensor_gqa2`
+  (`lk_f16t_attn_gqa2_nax_hd*`, template G = 2): both q heads of a kv head in one simdgroup, each K / V fragment loaded
+  once for both (A/B pending).
+- **Encoder windows on Apple10+**: `lk_f16t_attn_window_nax_hd{64,128}` (same structure over the packed qkv rows,
+  non-causal within the window; `f16.attn_tensor_window`, default there): iPhone enc 30 / 300 s −2.9 / −2.5 %.
+- **Decode (T = 1)**: key-split attention (`lk_f16o_attn_decode_hd*_g{1,2}`: G q heads of one kv head per
+  threadgroup share every K / V row) + `lk_f16o_attn_combine`. Split count: auto, ceil(n / 128) splits up to 16
+  (default 2026-11-10; vs 256 keys per split: Mac C = 480 / 4096 / 8192 / 15600 −0.7 / 0 / −2.7 / −5.3 %, iPhone
+  −0.1 / −0.4 %). The partials are the op's scratch result (compiler-planned). C = 15600 on the Mac: 289 GB/s (77 % of
+  SOL), 40 % of the step. Not faster: 8 keys in flight per simdgroup (+3 %), more splits (cap 64: +2 %), the last split
+  merging the partials instead of a combine dispatch (0 %, removed), streaming the next GEMV's weights into the SLC
+  during attention (+0.6 to +3.2 %, removed).
+
+### Qwen3-ASR fused QK-norm + RoPE + KV write (`attention_qkv_opt_f16_gpu`, `lk_f16o_attn_decode_qkr`) [2026-11-13]
+
+The generate graph calls one op per layer, `attention_qkv_opt(qkv, qn, kn, pos, kc, vc)`. For T > 1 it runs
+`lk_f16o_qknorm_rope_kv` into a scratch q and then the attention path above. For T = 1 (head dim 128,
+`f16.attn_fuse_qkr`, default on), `lk_f16o_attn_decode_qkr` does the QK-norm / RoPE / KV write in the decode kernel's
+prologue: each threadgroup builds the 64 cos / sin and its q heads in threadgroup memory with the same roundings, and
+the split that holds the new position writes k / v. Output and caches are bit-identical to the two-op path. Decode
+gains 0.3-0.6 %; the bound without the dispatch was 1.7-2.3 %, the prologue costs the rest. On the CPU it is the
+two-op composition. Opt-in `lk_f16o_attn_decode_ne4` (`f16.attn_decode_ne4`, 4 keys per simdgroup step,
+llama.cpp's Apple10 layout) is slower on the M2 Max (+0.5..+1.8 %).
+
+### Llama 3 RoPE from a frequency table (`rope_tab_f16_{cpu,gpu}`, `rope_kv_opt_f16_gpu`) [2026-11-15]
+
+Llama 3 scales its RoPE frequencies ("llama3" rule: low / high frequency bands, factor 8 on the 8B, 32 on the 1B),
+so the frequencies come from a precomputed f32 `inv_freq` table (transformers `ROPE_INIT_FUNCTIONS["llama3"]`, folded
+with the weights) instead of θ: `rope_tab(x, pos, inv_freq)` (basic op, CPU + GPU, `lk_f16_rope_tab`: angle = pos ·
+inv_freq in f32, the half-split rotation of HF's `rotate_half`). Llama has no QK-norm, so the optimized graph fuses
+only RoPE + the KV write: `rope_kv_opt` (`lk_f16o_rope_kv<HD>`, head dim 64 and 128) rotates q in place and writes
+the rotated k and v rows into the caches at pos .. pos + T - 1, bit-identical to `rope_tab` + `kv_write`
+(tests/kernels/test_f16_fused_gpu.py `test_rope_kv_opt_equals_basic`); then `attention_gqa_opt`. Llama decode
+attention: GQA 4:1 (32 q / 8 kv heads), head dim 128 (8B) / 64 (1B).
+
+Decode GQA groups (2026-11-17, the 8-bit port's 3B: 24 q / 8 kv heads): `lk_f16o_attn_decode<HD, G>` takes G q heads
+of one kv head per threadgroup (they share every K / V row read). G was 2 for even groups and 1 otherwise, so the 3B's
+3-head groups read every K / V row 3 times (decode attention at 60 GB/s on the iPhone, C=8192). G = 3 / 4 kernels +
+`f16.attn_decode_full_gqa` (default 1: the whole group): iPhone 3B decode C=8192 47.2 -> 40.2 ms, 1B -2.9 %; the M2
+Max reads each row twice for free (cache), so Llama's mac-gpu options keep G = 2. llama.cpp's fa_vec does not share
+K / V across heads at all; its speed comes from 32 keys of loads in flight per simdgroup step (research agent): our
+`f16.attn_decode_un` (8 / 16 keys per step) measured no gain once the rows are read once.
+
+Llama RoPE + KV write in the decode prologue (2026-11-18, the 4-bit port): `attention_rope_kv_opt_f16_gpu` =
+rope_kv_opt + attention_gqa_opt in one op; at T = 1, head dim 128, `lk_f16o_attn_decode_rkv_hd128_g{1..4}` (the qkr
+kernel with `NORM = false`, angles from the f32 inv_freq table in buffer 8) does the RoPE and the KV write in its
+prologue (bit-identical; 8B 4-bit decode -2.5 %). With one key split (`f16.attn_keys_per_split` covering n), it writes
+`half(o / L)` itself (the combine's arithmetic for one split) and the combine dispatch is skipped. Mac keys per split
+(Llama shapes, microbench): auto up to 2048 keys, 768 up to 8192 (C=4096 -14 %), 1024 beyond (C=16384 -4 %), one
+split up to 256 keys: llama3 mac-gpu `keys<=256:256; keys<=2048:0; keys<=8192:768; *:1024`.
+
+## 3. Measured performance
+
+Attention timings in the sources are mostly e2e model deltas; kernel-only numbers are marked as such. Per-kernel
+times in any model: `tools/prof-lokinfer` ([profiling.md](../profiling.md)).
+
+| what | device | case | result | source |
+|---|---|---|---|---|
+| CPU softmax vectorized + heads on the pool (Kokoro attention, kernel total) | Mac | Kokoro CPU | 122 → 12 ms | [todo.md](../todo.md) M3 |
+| CPU causal blocked attention (e2e) | Mac / iPhone | GPT-2 prefill T = 512 | 74.6 → 70.3 ms / 87.5 → 79.0 ms (tuning-log row: iPhone 77.4 → 75.0) | [gpt2.md](../models/gpt2.md) |
+| CPU GPT-2 attention (kernel, before) | iPhone | prefill T = 128 | 1.6 ms | [gpt2.md](../models/gpt2.md) |
+| CPU old per-head `cblas_sgemv` + vDSP decode attention (kernel, 12 layers) | iPhone | P = 512 | 0.96 ms, single-threaded → replaced by NEON per head on the pool | `decode.cpp` |
+| CPU fused decode step (K-split GEMVs + parallel NEON attention, e2e) | Mac / iPhone | GPT-2 decode | 10.9 → 7.9 ms / 6.68 → 5.46 ms | [gpt2.md](../models/gpt2.md) |
+| GPU scalar flash vs one-query-per-threadgroup (e2e) | Mac | GPT-2 prefill T = 512 | 23.5 → 20.9 ms | [todo.md](../todo.md) M4 |
+| GPU simdgroup-matrix flash (kernel) | Mac | GPT-2 prefill T = 512 | 6.4 → 1.36 ms | [gpt2.md](../models/gpt2.md), [todo.md](../todo.md) M6 |
+| same (e2e) | Mac / iPhone | GPT-2 T = 128 / 512 | 6.1 → 5.4 / 19.9 → 14.9 ms; 11.8 → 11.46 / 43.3 → 39.2 ms | [gpt2.md](../models/gpt2.md) |
+| same for Kokoro ALBERT | Mac | rand510 | ~10 ms → below the profile's top 12 | [todo.md](../todo.md) M6 |
+| GPU fused kv-write + 1024-thread decode attention (kernel, per step) | Mac | GPT-2 decode | 1.29 → 0.26 ms | [gpt2.md](../models/gpt2.md) |
+| same (e2e decode step) | Mac / iPhone | GPT-2 decode | 3.55 → 2.70 ms / 6.9 → 6.85 ms | [gpt2.md](../models/gpt2.md) |
+| `lk_attention_decode_kvw` UN = 4 vs 8 (per step) | Mac | GPT-2 decode | 0.258 vs 0.288 ms | `kokoro_tok.metal`, [gpt2.md](../models/gpt2.md) |
+| `attention_gen` + `gemm_auto` (e2e decode step) | Mac | `build_generate`, P = 512 | 6.0 → 2.05 ms | [gpt2.md](../models/gpt2.md) |
+| GPT-2 GPU dashboard (e2e, all kernels) | Mac / iPhone | T = 128 / 512 / decode | 4.99 / 15.1 / 2.01 ms; 11.45 / 39.2 / 5.57 ms | [gpt2.md](../models/gpt2.md) |
+
+Not measured: CPU ALBERT attention as a separate kernel number after the pool change, `nsg` 2 / 8 vs 4, the scalar
+cache-tile kernel vs the simdgroup kernel on later prefill chunks.
+
+## 4. Tried and rejected
+
+- **`lk_attention_qkv`** (one threadgroup per (query, head)): re-read all K/V per query, memory-bound; replaced by the
+  32-query flash kernel (GPT-2 T = 512 e2e 23.5 → 20.9 ms) ([todo.md](../todo.md) M4, `kokoro_tok.metal`).
+- **Scalar flash as the default**: replaced by the simdgroup-matrix kernel for GPT-2 and ALBERT (6.4 → 1.36 ms at
+  T = 512); still selectable with `build(attn="flash")` ([gpt2.md](../models/gpt2.md)).
+- In the simdgroup kernel: **register prefetch of the next K/V tile** and **K/V straight from device memory** (no
+  threadgroup memory) — both slower; **without full unrolling** the fragment arrays spill (3× slower)
+  ([gpt2.md](../models/gpt2.md), [profiling.md](../profiling.md)).
+- **Separate `kv_write` + 128-thread decode attention** on the GPU: replaced by the fused 1024-thread kernel (1.29 →
+  0.26 ms per step); **8-deep key unrolling** in it was slower (0.288 vs 0.258 ms) ([gpt2.md](../models/gpt2.md)).
+  The old path stays selectable (`build_decode(attn="old")`).
+- **MPS + scalar cache attention for every T** in `build_generate` (`kernels="old"`): decode step 6.0 ms vs 2.05 ms
+  with the per-call dispatch ([gpt2.md](../models/gpt2.md)).
+- **CPU**: the per-head `cblas_sgemv` + vDSP decode loop (single-threaded, 0.96 ms for 12 layers at P = 512 on the
+  iPhone) → NEON per head on the pool (`decode.cpp`); the full T×T causal kernel → the key-trimmed blocked kernel
+  ([gpt2.md](../models/gpt2.md)).
+
+## 5. Open ideas
+
+From [todo.md](../todo.md) (M6) and [research-kernels.md](../impl-notes/research-kernels.md) §2.5; none is built.
+- `build_generate` on the GPU: later prefill chunks (pos > 0) still use the scalar cache-tile attention, not the
+  simdgroup-matrix kernel.
+- Mac decode attention uses one threadgroup per head (12 threadgroups on the GPU); split the keys across threadgroups
+  (~0.2 ms/step noted as the target).
+- Re-check whether the old scalar decode kernels were only missing the full-unroll fix before calling them slower.
+- iPhone GPU: f32 Metal 4 tensor ops (todo M2, Kokoro GPU agent's list); the research note expects TensorOps-based
+  flash attention to win on the iPhone's GPU (not measured).
+- Known limit (not a todo item): the GPU decode kernels (`lk_attention_decode`, `lk_attention_decode_kvw`) hold the
+  scores in a 1024-float threadgroup array, so cache capacity is ≤ 1024 (GPT-2's context). The research note's
+  reference design for long caches is MLX's `sdpa_vector` with a 2-pass split over keys (research-kernels.md §2.5).
+
+
+# The runtime
+
+> Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](profiling.md) "Two profilers".
+
+The runtime executes a compiled model. It is simple and explicit: the compiler already decided memory and hoisting,
+the Python graph wrote the device boundaries, and the runtime only interprets a flat instruction list.
+
+Code: `include/lokinfer/runtime/` and `src/runtime/` (executable, Metal 4 GPU context, kernel registry, thread pool).
+Sections are marked **[built]** or **[planned]**.
+
+## Loading (`Executable::create`) [built]
+
+1. Each `kernel` op is resolved by name in the kernel registry (`findKernel`). This happens once, never per call. The
+   registry's device for each kernel must agree with the device its name says (the compiler relies on names).
+2. Kernel arguments are precomputed: pointers come from a **slot table** (one slot per IR value), and integer args
+   (shape dims, int attrs) are evaluated once when static and recorded for per-call evaluation when symbolic.
+3. Kernels with a `prepare` hook create their state here (GPU pipeline states, MPS kernel objects).
+4. `init` runs once (including GPU work such as weight transposes). Its results become the exec region's state
+   slots, and any symbols it defined persist across calls. Persistent buffers (`lk.persistent_buffer`, e.g.
+   GPT-2's KV caches) are allocated here as init state; `inout` kernels write them in place on every call.
+
+## A call (`Executable::run`) [built]
+
+1. Input shapes bind the signature's symbols: a dim linear in one unbound symbol solves for it (`[N, N]`,
+   `[600*F, 9]`), then every dim is checked. A dim that can't be bound, or a size of the wrong form, is an error.
+2. The instructions run in order:
+   - kernels go through one indirect call each. A kernel that detects invalid data-dependent input (an id out of
+     range, `frames ≠ Σdur`) sets `ExecCtx::error` (a static string) instead of producing garbage, and the call
+     returns that error right after the kernel;
+   - `view` is pointer arithmetic (dynamic views are bounds-checked; static ones are checked by the verifier);
+   - symbolic dims (kernel int args, view offsets, sizes) go through a per-call memo: each distinct dim is computed
+     once per call (`DimEvaluator`);
+   - `mem.plan` looks its result up in a per-plan cache keyed by symbol values, else runs the greedy planner on the
+     evaluated sizes; the plans of a call share one grow-only arena per pool (CPU-touched / `gpu_only`), grown only
+     at the pool's first plan of a call (`docs/compiler.md` "Memory planning at run time");
+   - `dim.read` binds a data-dependent symbol, checked against any input-bound value;
+   - `%y = sync gpu_to_cpu %x` commits the GPU segment and waits; `cpu_to_gpu` needs nothing (unified memory);
+   - a CPU kernel that follows open GPU work first commits it without waiting (`GpuContext::commitAsync`): a CPU
+     kernel never reads GPU results without an explicit `sync gpu_to_cpu`, so the two overlap.
+3. Outputs are returned as owned tensors, **without copying**: each output is this call's own storage, so results
+   stay valid after the next call (zero-offset views of it, e.g. reshapes, too). The only copies are outputs that
+   *are* an input, a constant or init state, so callers never alias model memory.
+   **Caller-provided outputs** [built 2026-11-02] (`run(inputs, outputs, callerOutputs)`, Python `model(x, out=y)`):
+   the output's alloc is bound to the caller's memory (wrapped for the GPU like inputs, cached per output), so the
+   model computes straight into it; outputs the model doesn't compute are copied into it.
+
+**Asynchronous calls** [built 2026-11-15, phase 3 P5] (`Executable::runAsync(inputs, callerOutputs)` -> ticket,
+`wait(ticket)`): the call commits its GPU work without the final wait. Every non-scalar input must already be GPU
+memory (`mtlBuffer`: nothing is copied into runtime memory that a later call reuses while this one may still read
+it), every output goes to a GPU-visible caller tensor, and both stay untouched by the CPU until `wait`. The GPU runs
+calls in submission order, so a later call can take an earlier call's output as its input (the pipelined decode:
+token in, token out on the GPU). A graph with a `sync gpu_to_cpu`, or an output that can't be written in place, still
+runs correctly but waits. `GpuContext::waitUpTo` waits for the segments up to a ticket and leaves later ones in flight.
+
+Overhead (M2 Max, LPM off, 2026-11-02): a one-kernel CPU graph costs ≈ 320 ns per call on top of the direct kernel
+call (379 vs 58 ns for a 1 024-float add); a one-kernel GPU graph ≈ 94 µs per call (`bench/runtime_overhead.cpp`,
+[benchmarking.md](benchmarking.md) "Runtime overhead").
+
+## Kernel ABI [built]
+
+Every kernel is two layers (`include/lokinfer/runtime/kernel.h`):
+- a **typed function** (`kernels::cpu::gemm_bias_f32(a, b, bias, out, m, n, k)`), the thing that's optimized and
+  benchmarked directly;
+- a **registry adapter** `run(ExecCtx&, const KernelArgs&)`, where `ptrs` = operands then outs, `ints` = every
+  operand's shape dims, then every out's shape dims, then int/bool/int-list/dim attrs by attribute name, and
+  `floats` = float attrs by attribute name. Structural attrs (`nohoist`, `inplace`, `inout`, `output`, `arena`,
+  `device`, `persistent`, `gpu_only`; `isStructuralAttr`) are compiler-only and never passed.
+
+Op signatures and output-type rules live **only in Python** (`python/lokinfer/ops/`). The C++ side maps names to code.
+`tests/python/test_registry.py` checks the two agree (every Python op is registered on the device its name says,
+every registered kernel has a Python definition).
+
+## Runtime options [built 2026-11-09]
+
+Settings can be **tune rules** (a value per shape range, e.g. `rows<=16:direct; *:unpack`) and are searched with
+`prof-lokinfer autotune`: docs/autotuning.md.
+
+Every runtime / kernel knob is a named **setting** of `RuntimeOptions::settings` (C++), `lk.compile(..., options=)`,
+`lk.load(path, options=)`, `CompiledModel.set_options()` (re-creates the executable: A/B runs in one process) and
+`RemoteDevice.load(model, options=)` (default: the CompiledModel's own options; server feature `runtime_options`,
+sent in LOAD_MODEL's tail). Resolution per key: its **environment variable** (non-empty; for one-off A/B runs) >
+the setting > the built-in default. Unknown keys are rejected by `Executable::create`. `lk.runtime_settings()` lists
+them (`runtimeSettings()` in C++):
+
+| key | env | scope | meaning |
+|---|---|---|---|
+| `gpu.replay` | `LOKINFER_GPU_REPLAY` | model | ICB record / replay (0 / 1 / 2 = replay a fresh private copy of the ICB each call; default 0) |
+| `gpu.early_commit` | `LOKINFER_GPU_EARLY_COMMIT` | model | commit the first N GPU kernels at once (default 2; 0 off; Qwen iphone-gpu 16: the 2-kernel segment left the phone's GPU idle 2.4-3.4 ms per decode step, I4.50) |
+| `gpu.encode_qos` | `LOKINFER_GPU_ENCODE_QOS` | model | QoS class set on the thread that calls run (it encodes the GPU work): keep (default) / user-interactive / user-initiated / default / utility. Added for I4.53: the iPhone server's thread has no QoS set (a low QoS can put the CPU encode on an efficiency core); a Mac Python main thread is already user-interactive |
+| `gpu.work_budget_gflop` | `LOKINFER_GPU_WORK_BUDGET_GFLOP` | model | GFLOPs per command buffer (iOS 200, macOS none); set for this model's calls only |
+| `gpu.keep_alive_s` | `LOKINFER_GPU_KEEP_ALIVE_S` | process | residency keep-alive: for this many seconds after the last commit a heartbeat thread re-requests residency every 5 ms (macOS unwires an idle residency set after ~1 s: Qwen decode's first call after a 5 s pause 96 -> 48 ms; llama.cpp PR 17766); 0 = off (default 180) |
+| `gpu.wait_spin_ms` | `LOKINFER_GPU_WAIT_SPIN_MS` | process | how long a GPU wait spins on the event before blocking (default 2). Spinning keeps the waiting core busy, so the OS keeps the CPU clock up through a call's GPU waits: a call after a short pause otherwise runs its CPU kernels at the idle clock (iPhone Kokoro: CPU kernels 7 -> 35 ms after 50 ms idle; with 500: after 50 ms idle +1 ms instead of +28; 2026-11-18, prof-lokinfer idle-gap). Costs a spinning core while the GPU works; default stays 2 (user decision, 2026-11-18) |
+| `gpu.resident_at_load` | `LOKINFER_GPU_RESIDENT_AT_LOAD` | model | `1` (default): commit + request the residency of the model's GPU buffers when it is created, so loading pays the wiring (~240 ms per 2.6 GB of weights, per byte not per buffer) instead of the first call (Mac, Qwen decode: load 60 -> 310 ms, first call 300 -> 48 ms; I4.37); `0`: on the first call |
+| `gpu.inflight` | `LOKINFER_GPU_INFLIGHT` | process | command buffers in flight (1-4, default 2); applied to the shared context when given |
+| `gemm.target_tgs` | `LOKINFER_GEMMB_TGS` | model | generic f32 GEMM (`gemm_bias[_relu]_f32`; MNIST, GPT-2, Kokoro, vision models): split K until the grid has about this many threadgroups (default 64 macOS, 32 iOS) |
+| `gemm.sk_max_m` / `gemm.small_max_m` / `gemm.min_kc` | `LOKINFER_GEMMB_SKMAX` / `_SMALLM` / `_MINKC` | model | generic f32 GEMM: split-K steel tiles up to this M (256); the small-M kernel up to this M (8); at least this K per split (64) |
+| `gemm.mid_cfg` / `gemm.big_cfg` | `LOKINFER_GEMMB_MID` / `_BIG` | model | generic f32 GEMM tile for M <= sk_max_m / above: 0..7 (32x32x16, 64x64x16, 64x32x16, 64x32x32, 32x64x16, 32x32x32, 16x32x16, 16x64x16), -1 lk_gemm, -3 / -5 the BK 16 / 32 tiled kernel (defaults 0; -1 macOS, -5 iOS) |
+| `gemm.legacy` | `LOKINFER_GEMMB_LEGACY` | model | generic f32 GEMM: 1 = the 2026-11-01 dispatch rules |
+| `f16.gemm` | `LOKINFER_F16_GEMM` | model | `tensor` / `steel` for f16 GEMMs with M > 1 |
+| `f16.tensor_kernel` | `LOKINFER_F16T_KERNEL` | model | tensor-op GEMM flavour `nax` / `generic` / `naxr` |
+| `f16.tensor_tile` | `LOKINFER_F16T_TILE` | model | force one tensor-op tile (e.g. `64x128`) |
+| `f16.gemm_acc16` | `LOKINFER_F16_GEMM_ACC16` | model | steel f16 GEMMs (prefill unpack path, encoder): `1` = f16 accumulators (MFA's default; prefill 30 / 300 s −8 to −13 % on the Mac, transcripts unchanged on 13 clips, but encoder / logit errors 10-40x torch f16's: lossy, opt-in), `0` = f32 (default) |
+| `f16.gemv_nk` | `LOKINFER_F16_GEMV_NK` | model | [N, K] / w12 GEMV shape `4x2` (default) / `8x2` / `4x4` / `2x4` / `8x4` / `16x2` / `16x4`; f16 [N, K] only: `ks<SG>x<R>` = K split across SG simdgroups, R rows per threadgroup (`lk_f16o_gemv_ks`, llama.cpp's structure: `ks8x1` / `ks4x1` / `ks4x2` / `ks4x4` / `ks2x2` / `ks2x4` / `ks8x2`; Qwen mac-gpu: `ks8x1`; a w12 GEMV ignores `ks` values) |
+| `f16.attn_decode_ne4` | `LOKINFER_F16_ATTN_DECODE_NE4` | model | decode attention hd 128: 1 = 4 keys per simdgroup step (`lk_f16o_attn_decode_ne4`; M2 Max +0.5..+1.8 %, iPhone candidate), 0 = default |
+| `f16.attn_prefill_nsg` | `LOKINFER_F16_ATTN_PREFILL_NSG` | model | prefill attention lko_flash path: simdgroups per threadgroup (8 query rows each) or a rule on rows; default 4 (no in-model gain from 1 / 2) |
+| `f16.mm_nt_wide` | `LOKINFER_F16_MM_NT_WIDE` | model | [N, K] GEMMs with N >= 4096: rule on rows choosing `llama` (lk_f16o_mm_nt) or `steel`; default steel |
+| `f16.steel_shift_m` | `LOKINFER_F16_STEEL_SHIFT_M` | model | steel f16 GEMMs (plain, SwiGLU, split-K float): 1 = the partial last M tile moves up to end at row M (aligned loads, sliced store; Qwen mac-gpu default, prefill -1..-7 %), 0 = bounds-checked loads (default) |
+| `f16.attn_decode_nsg` | `LOKINFER_F16_ATTN_DECODE_NSG` | model | decode attention (T = 1) simdgroups per threadgroup, 4 or 8 (default 8; MLX-style 4 measured no gain on the iPhone, I4.52) |
+| `f16.attn_decode_pos_free` | `LOKINFER_F16_ATTN_DECODE_POS_FREE` | model | decode attention (T = 1): 1 = split count from the cache capacity, split size computed on the GPU from pos, so the encoding doesn't depend on pos (replay-safe; I4.54); default 0 |
+| `f16.attn_fuse_qkr` | `LOKINFER_F16_ATTN_FUSE_QKR` | model | attention_qkv_opt at T = 1 (head dim 128): 1 = QK-norm + RoPE + KV write in the decode attention prologue (default; bit-identical, decode -0.3..-0.6 %), 0 = separate qknorm_rope_kv kernel |
+| `f16.lm_head_ks` | `LOKINFER_F16_LM_HEAD_KS` | model | f16 LM head: `<NSG>x<NR>` = K-split kernel (Qwen mac-gpu / iphone-gpu 4x2), unset = lk_f16o_lm_head |
+| `f16.gemm_few_max_rows` | `LOKINFER_F16_GEMM_FEW_MAX_ROWS` | model | [N, K] f16 GEMMs (+ residual / SwiGLU) with 2 <= M <= this (max 16): lk_f16o_gemm_fr, llama.cpp's few-row 8x8 simdgroup-MMA structure (docs/kernels/gemm.md); 0 = off (default); Llama 3 mac-gpu / iphone-gpu 16 (8B prefill 16 -35 %) |
+| `f16.gemm_thin_max_rows` | `LOKINFER_F16_GEMM_THIN_MAX_ROWS` | model | [N, K] f16 GEMMs with 1 < M <= this on Apple10+ (tensor API): lk_f16t_gemm_thin_nt, a port of MLX's steel_gemm_thin_nax (32 x 32 block per threadgroup, K split 4, B read from device memory); 0 = off (default); Qwen iphone-gpu 128 (prefill 2 s -19 % with the SwiGLU split re-tuned, I4.50) |
+| `f16.attn_decode_full_gqa` | `LOKINFER_F16_ATTN_DECODE_FULL_GQA` | model | decode attention: 1 (default) = one threadgroup takes the whole GQA group (<= 4 q heads: each K / V row read once; Llama 3.2 3B iPhone decode C=8192 47.2 -> 40.2 ms, 1B -2.9 %); 0 = groups of 2 / 1 (Llama mac-gpu: G = 2 measured as good or better on the M2 Max) |
+| `f16.attn_decode_un` | `LOKINFER_F16_ATTN_DECODE_UN` | model | decode attention keys per simdgroup step: 4 (default), 8, 16 (no gain measured on Mac or iPhone, 2026-11-17) |
+| `f16.q8_gemv` | `LOKINFER_F16_Q8_GEMV` | model | 8-bit decode GEMV shape `<SG>x<R>`: 8x1 (default), 4x1, 4x2, 8x2, 2x4, 4x4 |
+| `f16.q4_half_dequant` / `f16.q4_rms_gemv_fused` | `LOKINFER_F16_Q4_HALF_DEQUANT` / `_RMS_GEMV_FUSED` | model | 4-bit: exact half dequant in the few-row / steel / tensor loaders (default 1); the rmsnorm folded into the decode GEMV (0 / 1 both / 2 qkv only; Llama 3 mac-gpu 2) |
+| `f16.q4_gemv` / `f16.q4_gemv_swiglu` | `LOKINFER_F16_Q4_GEMV` / `_SWIGLU` | model | 4-bit decode GEMV shapes `<SG>x<R>[v32]` (plain ops / the gate\|up SwiGLU op): 4x4 (default); `v32` = 32 values per lane per step; Llama 3 mac-gpu 4x2v32 / 4x2v32. Every other `f16.q8_*` setting applies to 8-bit and 4-bit (`f16.q8_half_dequant` also selects the 4-bit tensor loader's exact half dequant) |
+| `f16.q8_few_max_rows` | `LOKINFER_F16_Q8_FEW_MAX_ROWS` | model | 8-bit GEMMs with 2 <= M <= this: `lk_q8_gemm_fr` (default 16) |
+| `f16.q8_direct_max_rows` / `f16.q8_big_min_rows` / `f16.q8_tile_small` / `f16.q8_tile_big` / `f16.q8_bk` | `LOKINFER_F16_Q8_DIRECT_MAX_ROWS` / `_BIG_MIN_ROWS` / `_TILE_SMALL` / `_TILE_BIG` / `_BK` | model | Mac 8-bit steel GEMM `lk_q8_gemm`: up to 1024 rows (above: dequant + f16 GEMM), 64x64 tiles from 64 rows, small tile 32x32, big 64x64 (128x64 / 128x32 slower), K tile 32 |
+| `f16.q8_tensor_max_rows` / `f16.q8_tensor_shared_min_rows` | `LOKINFER_F16_Q8_TENSOR_MAX_ROWS` / `_SHARED_MIN_ROWS` | model | Apple10+: 8-bit tensor-op GEMM `lk_f16t_gemm_q8_nax` up to 1024 rows; the shared-B-tile variant (off: slower) |
+| `f16.q8_swiglu_split` | `LOKINFER_F16_Q8_SWIGLU_SPLIT` | model | 8-bit gate\|up SwiGLU up to this many rows: one float-output GEMM over the 2N rows + `lk_f16o_swiglu_rows` (default 1024; Mac -2 %, iPhone tensor -13 % at prefill 512) |
+| `f16.q8_splitk` / `f16.q8_half_dequant` / `f16.q8_rms_gemv_fused` | `LOKINFER_F16_Q8_SPLITK` / `_HALF_DEQUANT` / `_RMS_GEMV_FUSED` | model | 8-bit options measured without a gain (default off): split-K of the steel GEMM, exact half-precision dequant, rmsnorm folded into the GEMV (1 both ops, 2 qkv only) |
+| `gpu.commit_growth` | `LOKINFER_GPU_COMMIT_GROWTH` | model | further early commits at g×, g²× the first segment (default 4 on macOS, 0 on iOS) |
+| `f16.attn_keys_per_split` | `LOKINFER_F16_ATTN_KPS` | model | decode attention: keys per split (max 32 splits); 0 = auto, ceil(n / 128) splits up to 16 (default); a rule per key count, e.g. Llama 3 mac-gpu `keys<=256:256; keys<=2048:0; keys<=8192:768; *:1024` (one split up to 256 keys: attention_rope_kv_opt then writes its output directly, no combine) |
+| `f16.attn_hd_split` | `LOKINFER_F16_ATTN_HD_SPLIT` | model | prefill attention HD 128: 1 = two simdgroups per query block, each half the head dim (default 0) |
+| `f16.steel_small` / `f16.steel_big` | `LOKINFER_F16_STEEL_SMALL` / `_BIG` | model | steel GEMM tile `BMxBNxBK_WMxWN` for M < 1024 / big grids (docs/kernels/gemm.md) |
+| `f16.steel_big_min_rows` | `LOKINFER_F16_STEEL_BIG_MIN_ROWS` | model | the big steel tile only from this many rows (default 1024 macOS, 0 iOS; I4.56) |
+| `gpu.native_apple_kernels` | `LOKINFER_GPU_NATIVE_APPLE_KERNELS` | model | master switch for Apple-library GPU kernels (MPS): 1 lets per-op settings such as `f16.mps_gemm_min_rows` route ops to them; 0 (default) = lokinfer's own kernels only. Policy (user, 2026-11-14): only for ops where we tried and failed to beat Apple's kernel, with that evidence next to the default |
+| `f16.mps_gemm_min_rows` | `LOKINFER_F16_MPS_GEMM_MIN_ROWS` | model | f16 [N, K] GEMMs (no epilogue / residual add) with at least this many rows on Apple's `MPSNDArrayMatrixMultiplication` (residual = its third source, beta 1; needs `gpu.native_apple_kernels` = 1); 0 = off (default; I4.60d: 5-8 % faster than steel at M = 2048 on the M2 Max) ; iphone-gpu default 1024 for the LM graphs (with gpu.native_apple_kernels = 1; encoder 0), I4.60f |
+| `f16.tensor_splitk` | `LOKINFER_F16_TENSOR_SPLITK` | model | Apple10+ tensor-op GEMMs on [N, K] weights with K >= 3 max(M, N) (MLX's split-K NAX rule; Qwen's down projection): K split into S = 2 / 4 slices of float partials (`lk_f16t_gemm_sk_nax_*_nt`) + `lk_f16o_sk_reduce` (+ residual); 0 = off (default; I4.57) |
+| `f16.tensor_swizzle` | `LOKINFER_F16_TENSOR_SWIZZLE` | model | Apple10+ tensor-op GEMMs: forced swizzle_log (tile order: 2^s row blocks swept per column block) once the grid has > 3 row blocks; -1 = 1 (default, MLX's generic NAX rule; MLX's current matmul.cpp uses 2 on its 's' / 'c' device classes). I4.60f A/B on the iPhone: see qwen3-asr-f16-iphone-gpu diary |
+| `f16.gemv_nk_rms` | `LOKINFER_F16_GEMV_NK_RMS` | model | shape of the rmsnorm-prologue [N, K] / w12 GEMVs (default 16x4) |
+| `f16.rms_gemv_fused` | `LOKINFER_F16_RMS_GEMV_FUSED` | model | [N, K] / w12 decode: 1 = rmsnorm inside each GEMV threadgroup (prologue), 2 = f16 [N, K] only: rmsnorm folded into one pass of the K-split GEMV (`lk_f16o_rmsi_gemv_ks`; Qwen mac-gpu default since 2026-11-13, decode -4 %), 0 = a separate rmsnorm dispatch (default) |
+| `f16.rms_gemv_fused_kn` | `LOKINFER_F16_RMS_GEMV_FUSED_KN` | model | [K, N] decode: 1 = fused rmsnorm (default), 0 = separate dispatch |
+| `f16.w12_direct_max_rows` | `LOKINFER_F16_W12_DIRECT` | model | w12 GEMMs up to this many rows read 12-bit tiles directly; above: unpack + f16 GEMM (default 32) |
+| `f16.w12_bk` / `f16.w12_big_min_rows` | `LOKINFER_F16_W12_BK` / `_BIG` | model | direct w12 GEMM: K tile 32 / 64; 64x64 tiles from this many rows (default 1024) |
+| `f16.w12_corr_after` | `LOKINFER_F16_W12_CORR_AFTER` | model | direct w12 GEMM: 1 = the w12 corrections added after the K loop (the B loader only unpacks; Mac tuned setting), 0 (default) = patched into the B tiles |
+| `f16.w12_tile_small` | `LOKINFER_F16_W12_TILE_SMALL` | model | direct w12 GEMM below `f16.w12_big_min_rows`: 32x32 (default) or 64x32 tiles (64x32 measured slower, 2026-11-11) |
+| `f16.swiglu_split` | `LOKINFER_F16_SWIGLU_SPLIT` | model | w12 gate\|up SwiGLU (M > 1): `fused` (default: both K loops in one kernel) or `split` (one plain GEMM over the 2N rows, float out, + an elementwise SwiGLU; same single rounding), or a rule on rows (Mac tuned: `rows<=50:split; *:fused`) |
+| `f16.mm_nt` | `LOKINFER_F16_MM_NT` | model | f16 GEMMs on [N, K] weights: `steel` (default) or `llama` (llama.cpp mul_mm's structure; measured equal or slower, 2026-11-11) |
+| `f16.steel_splitk` | `LOKINFER_F16_STEEL_SPLITK` | model | split-K for small steel grids: target threadgroup count, 0 (default) = off (no gain measured on the M2 Max, 2026-11-11) |
+| `f16.cpu_gemm` | `LOKINFER_F16_CPU_GEMM` | model | CPU f16 GEMMs (M >= 16): `sme` (default), `amx` (BNNS, else convert + sgemm), `sgemm` (convert + cblas_sgemm), or a rule on rows (iPhone CPU tuned: `rows<=120:sme; *:sgemm`) |
+| `f16.im2col_v8` | `LOKINFER_F16_IM2COL_V8` | model | audio_cnn im2col 16 bytes per thread (default; 0 = 8 bytes) |
+| `f16.gemv_w12_rmsop` | `LOKINFER_F16_GEMV_W12_RMSOP` | model | w12 decode GEMV shape of the rmsnorm ops after their separate rmsnorm (default: `f16.gemv_nk`) |
+| `f16.w12_path` | `LOKINFER_F16_W12_PATH` | model | w12 GEMM path for M > 1, a tune rule on rows: direct / tensor / shared / unpack (docs/autotuning.md; Qwen iPhone: `rows<=16:direct; rows<=112:tensor; *:unpack`) |
+| `f16.w12_tensor_shared` | `LOKINFER_F16_W12_TENSOR_SHARED` | model | legacy: `*:shared` in the default w12 path rule (the shared-tile kernel never won) |
+| `f16.w12_tensor` / `f16.w12_tensor_max_rows` | `LOKINFER_F16_W12_TENSOR` / `_ROWS` | model | Apple10+: 12-bit tensor-op GEMM up to 112 rows (default on) |
+| `f16.attn_tensor` | `LOKINFER_F16_ATTN_TENSOR` | model | Apple10+: tensor-op prefill attention (default on; ignored elsewhere) |
+| `f16.attn_tensor_sg` | `LOKINFER_F16_ATTN_TENSOR_SG` | model | its simdgroups (16 query rows each) per threadgroup: 1 / 2 / 4 (default) / 8 |
+| `f16.attn_tensor_gqa2` | `LOKINFER_F16_ATTN_TENSOR_GQA2` | model | tensor-op prefill attention: 1 = both q heads of a kv head per simdgroup, sharing every K / V fragment load (`lk_f16t_attn_gqa2_nax_*`; I4.60d); 0 (default) |
+| `f16.attn_tensor_kb` | `LOKINFER_F16_ATTN_TENSOR_KB` | model | its keys per block: 32 (default) / 64 |
+| `f16.attn_tensor_window` | `LOKINFER_F16_ATTN_TENSOR_WINDOW` | model | Apple10+: tensor-op encoder window attention (default on) |
+| `f16.rms_ss` | `LOKINFER_F16_RMS_SS` | model | decode: the `*_w12_ss` ops' rmsnorm sum of squares from the producing GEMV (no rmsnorm dispatch): 1 = a total by its last threadgroup, 2 = partials summed by the consumer, 0 (default) = off |
+| `f16.attn_flash2` | `LOKINFER_F16_ATTN_FLASH2` | model | prefill attention (simdgroup path): a `lko_flash2` variant `bk{8,16,32}_q{0,1}_f{0,1}` (key tile, Q in threadgroup memory, load fences; bk8 has q0_f0, q0_f1, q1_f1), `off` (= `lko_flash`, the default) or a rule of them on `keys` (pos + T) |
+| `f16.attn_gqa_pair` | `LOKINFER_F16_ATTN_GQA_PAIR` | model | prefill attention: both q heads of a kv head per threadgroup (opt-in; slower on Mac and iPhone) |
+| `f16.tensor_96` | `LOKINFER_F16_TENSOR_96` | model | Apple10+: 64x96 tensor tile for N % 96 == 0 (opt-in) |
+| `f16.cnn_batch` | `LOKINFER_F16_CNN_BATCH` | model | audio_cnn chunks per batch (default 8 macOS, 4 iOS) |
+| `f16.lm_head_w12` | `LOKINFER_F16_LM_HEAD_W12` | model | w12 tied LM head GEMV shape (default 8x4; 4x2 / 8x2 / 4x4) |
+
+Kernels read settings in their prepare hook (`kernelSetting(pc, key, def)`; `PrepareCtx::options`). **Tuned values
+per model and device** live in `models/<model>/runtime_options.json` (`{"mac-gpu": {key: value, "_why": ...}}`;
+`lk.runtime_options(model, target)`); the Qwen3-ASR benches and prof-lokinfer targets load it (prof runs record the
+settings used in `settings.runtime_options`). An empty entry means the built-in defaults are the tuned ones. A key may be
+scoped to one graph of a multi-graph model with a `<graph>:` prefix (Qwen3-ASR: `"encoder:f16.cnn_batch": "16"`):
+the model's builder applies its own scoped keys over the plain ones and drops the others
+(`models/qwen3_asr/model.py` `graph_options`; 2026-11-14, the encoder and the LM prefill want different steel tiles).
+Environment variables still apply to every graph. CPU
+knobs (`LOKINFER_THREADS`, `LOKINFER_POOL_QOS`, `LOKINFER_GEMM_SPLIT`, `LOKINFER_SME2`, `LOKINFER_WINO_MIN_TILES`)
+are still environment-only (phase 2 is GPU work).
+
+**Threadgroup size guard [built 2026-11-10]**: a dispatch whose threadgroup exceeds the pipeline's
+`maxTotalThreadsPerThreadgroup` (register use can push it below 1024; a 512-thread GEMV variant did) is not run by
+Metal and leaves garbage silently. `GpuContext::dispatch` / `dispatchThreadgroups` check it and fail the call through
+the command-buffer error path, naming the function (`threadgroupFits`; test `[gpu]` in tests/unit/test_runtime.cpp).
+
+### Per-model settings in the model file [built 2026-11-12]
+
+A model's tuned settings per device (`models/<m>/runtime_options.json`, `{"mac-gpu": {key: value}, ...}`) travel
+inside its `.lkm` (format version 4: string metadata, `Model::metadata`): `CompiledModel.save(path,
+runtime_options=<dict or json path>)` stores them as `runtime_options.<device>.<key>` = value (unknown keys refused,
+`_` comment keys dropped). `Executable::create` applies the entries of the device it runs on
+(`runtimeDeviceKey(gpu)`: mac-gpu / mac-cpu / iphone-gpu / iphone-cpu, by platform and whether the model has GPU
+kernels) for every key the caller did not set; the caller's settings and the environment variables still win;
+`RuntimeOptions::modelSettings = false` ignores them. So the native API (the app) gets each model's tuned
+configuration with `Executable::create(model, {}, {})`, no copy of the JSON in the app. `Executable::setting(key)` /
+Python `exe.setting(key)` return a setting's effective value. Same idea as ONNX Runtime's session config read from
+the model's metadata (`ORT_LOAD_CONFIG_FROM_MODEL`, `inference_session.cc`); llama.cpp / MLX compile per-device
+tables in instead.
+
+## Memory (no copies of graph inputs, outputs or weights) [built]
+
+All runtime memory is 16 KiB page-aligned host memory. When a model uses the GPU, memory is wrapped without copying
+as a shared-storage `MTLBuffer` (unified memory: CPU and GPU see the same bytes):
+- **runtime-allocated storage** comes from a size-class pool (pages up to 1 MiB, then 8 classes per power of two),
+  because wrapping memory and changing the residency set are too expensive per call;
+- **constants**: every `.lkm` weight (mmapped, 16 KiB-aligned) and every captured tensor are wrapped in place,
+  **once per process** [built 2026-11-09]: the wrap is shared by every model whose constants are the same memory
+  (`wrapConstantStorage`, keyed by page range), and `.lkm` / blob files already mapped by the process map to the same
+  pages (`mapFile` cache keyed by device, inode, size and mtime). Before, each model wrapped its own: three Qwen3-ASR
+  decode graphs over the same blobs on the iPhone took 3 x 3.44 GB of GPU allocations and hit the GPU watchdog
+  (test: `test_remote.py::test_models_over_the_same_blobs_share_gpu_memory`, +8.4 MB per extra 8 MB model before);
+- **inputs**: GPU tensors are used as is; any other caller memory that comes with an owner (every Python tensor)
+  is wrapped in place, the enclosing page range with an offset, so alignment doesn't matter. The wrap is cached
+  per input, so calling again with the same tensor costs nothing. Only ownerless raw memory (C++ callers that pass
+  no owner) is copied, because the runtime couldn't keep it mapped. The remote executor (`lokinfer-serve`, LokiHost)
+  copies a RUN's inputs once into owned page-aligned memory before its timed calls, so they are wrapped like a
+  Python caller's (before 2026-11-02 every timed iPhone GPU call copied them: MNIST B=1024, 3.2 MB per call).
+  Its **device tensors** (`ALLOC_TENSOR`; RUN2 input kind 3) are owned page-aligned memory too, bound with no copy
+  at all: the view points at the device tensor, with its owner, so a GPU model wraps it once and keeps the wrap
+  across calls. A mutable input (`buffer<...> mutable`, e.g. Qwen3-ASR's KV cache) must be one: RUN / RUN2 refuse
+  any other input for a mutable arg ("input i is mutable: pass a device tensor") instead of running it on a copy
+  whose writes would be lost [built 2026-11-05].
+
+Releasing a GPU buffer while a segment is open is deferred until that segment completes (no commit + wait mid-call).
+Buffers only GPU kernels touch are planned in their own arena by the compiler (`gpu_only`, `docs/passes/bufferize.md`),
+which keeps Kokoro's GPU arenas small (rand510 7.7 GB → 0.7 GB).
+
+## GPU (Metal 4, `src/runtime/gpu.cpp`) [built]
+
+- There is one process-wide context: device, `MTL4CommandQueue`, one argument table, one residency set holding
+  every buffer, and **segment slots** (each a command allocator, a command buffer and a parameter ring buffer:
+  Metal 4 has no `setBytes`; 2 on macOS and iOS).
+- **Residency commits** [built 2026-11-06]: wrap / release only mark the residency set dirty; it is committed at the
+  next encode. An uncommitted removal keeps the allocation alive, so `GpuContext::trim()` (commitAndWait + commit
+  the set) must follow big frees outside a run: the remote server calls it when a client disconnects and on
+  FREE_TENSOR. Before, a freed Qwen3-ASR model's 3.6 GB stayed allocated until the next GPU call (on the iPhone,
+  through a following CPU-only session).
+- **Thread safety** [built 2026-11-03]: the context is one shared encoder, guarded by a recursive mutex.
+  `Executable::run` of a GPU executable holds it for the whole call; `commitAndWait`, buffer wrap/release and
+  pipeline lookup take it themselves. So calls of different models (or `submit()` on a worker thread plus
+  `Tensor.numpy()` on the caller's) never interleave their encoding; GPU calls from several threads serialize.
+- One compute encoder per GPU segment. A segment ends at a `sync gpu_to_cpu` or at the end of the call (commit
+  and wait), or before a CPU kernel (`commitAsync`: commit without waiting, its keep-alive objects and deferred
+  releases held until it completes). **Several segments in flight** [built 2026-11-02]: with two slots
+  (`LOKINFER_GPU_INFLIGHT`, 1-4; default 2 on macOS and iOS) the next segment is encoded while the previous one
+  still runs (while nothing is in flight the last slot is reused, so single-segment calls behave as with one); its
+  first dispatch then waits for the queue's earlier work (`barrierAfterQueueStages`, since Metal 4 doesn't order
+  command buffers), and one autorelease pool spans all open / in-flight segments (pools are LIFO). Kokoro app59f
+  Mac GPU (prof-lokinfer, interleaved): 1 slot 50.72 / 50.69 ms, 2 slots 50.18 / 50.09 ms, 3 slots 50.17 ms. The
+  profile shows why the gain is small: with one slot the CPU waited 13.6 ms per call for the in-flight segment
+  before encoding the next; with two that wait drops to 1-3 ms but reappears at the next `sync gpu_to_cpu`
+  (24.6 → 36 ms): the call is GPU-bound. GPT-2 Mac GPU (prof-lokinfer, interleaved): prefill T=128 5.04 → 4.90 ms,
+  decode 2.17 → 2.03 ms. iPhone 18 Pro Max (remote executor, interleaved): Kokoro app59f 65.6 → 64.9 ms, GPT-2
+  decode 5.81 → 5.59 ms, but GPT-2 prefill T=128 bimodal at 2 slots (11.3 or 12.9 ms vs a steady 11.56 at 1), so iOS
+  keeps one slot (the dashboard goal: Kokoro and GPT-2 must never regress). Waits spin on the shared event for up to
+  2 ms before blocking (the blocking wait added ~100 µs of wake-up latency per call).
+- **GPU failures** [built 2026-11-02]: every commit carries a Metal 4 commit-feedback handler; a command buffer
+  that fails (GPU fault, timeout, out of memory) is recorded, waits stop blocking on the event it would never
+  signal, and the call (or the next `sync gpu_to_cpu`, before any CPU kernel reads its results) returns
+  `GPU command buffer failed: ...` instead of hanging the process. A timeout (Metal error 1) gets a hint (split the
+  work: smaller chunks / fewer rows per call).
+  **Each commit gets a fresh `MTL4::CommitOptions`** [fixed 2026-11-05]: a reused options object delivered feedback
+  for its first commit only, so every later failure was silent and the call returned zeros as a success.
+  **Sentinel** [2026-11-05, user's choice: correct per call, no latency]: the completion event can signal ~50 µs
+  before a failed buffer's feedback arrives. The last dispatch of every command buffer, `lk_runtime_sentinel`
+  (`kernels/gpu/elementwise.metal`), copies a per-segment marker into a shared 4096-slot buffer. A failed buffer is
+  aborted before reaching it, so after the event wait, `commitAndWait` checks the markers: all present, success with
+  no wait; one missing, it waits for that buffer's feedback (spin, then a bounded block), so the error belongs to
+  the call that caused it. Cost ≈ 0.01 ms per call (GPT-2 decode 2.05 vs 2.04 ms); a per-call feedback wait cost
+  +0.05 ms (2.5 %).
+- **Barriers**: before each GPU kernel, the executable compares its read and write **byte ranges** with those of
+  the dispatches since the last barrier. It inserts a barrier only on a RAW, WAW or WAR conflict. Independent
+  dispatches run concurrently.
+  The tracker resets with each new segment (command buffer), and the first kernel of a new segment always gets a
+  barrier [fixed 2026-11-06]: a commit inside a kernel (work budget, params ring full) puts that kernel's later
+  dispatches into the new buffer, where the next kernel would otherwise race them.
+- **GPU work budget** [built 2026-11-06, iOS]: heavy kernels report their FLOPs (`GpuContext::addWork`: the steel
+  GEMMs, prefill and window attention); once the open command buffer holds more than the budget (iPhone 2e11 FLOPs
+  ≈ 0.1 s; none on the Mac; `LOKINFER_GPU_WORK_BUDGET_GFLOP` overrides), it is committed. iOS aborts command buffers
+  that run too long (`MTL4CommandQueueErrorDomain` 1): a 1473-row Qwen3-ASR prefill had ~0.6 s of GPU work per
+  buffer when only the params ring split them. Decode GEMVs report ~no work, so decode gets no extra commits.
+- **Metal 4 command buffers don't retain resources.** Library kernels (MPS) hand their temporary objects to
+  `GpuContext::keepAlive`, and the segment holds an autorelease pool until completion. Without this, MPS crashed
+  after encoding.
+- MPS kernels encode straight into lokinfer's encoder (`encodeWithMTL4CommandEncoder:`). They are ordinary kernels
+  such as `gemm_f32_gpu_mps`.
+- **Record / replay** [built 2026-11-02, opt-in: `LOKINFER_GPU_REPLAY=1` (`=verbose` logs the decision) or
+  `RuntimeOptions::gpuReplay`; `Executable::gpuStrategy()` says what a model uses] (`src/runtime/gpu_replay.*`).
+  **Known bug (2026-11-14, I4.50):** a kernel whose host code reads an input's *value* (Qwen3-ASR's attention reads
+  the position to size its key splits) is recorded with the first call's value; Qwen3-ASR's greedy loop under
+  `gpu.replay=1` diverged at token 2 on the iPhone. Don't enable replay on such models until eligibility checks it.
+  Fix for Qwen3-ASR decode (2026-11-14, I4.54): `f16.attn_decode_pos_free = 1` (split count from the cache capacity,
+  split size computed from pos on the GPU): with it, replay = 1 decodes the same tokens as direct encoding (Mac, 6 / 6
+  runs). `gpu.replay = 2` still diverges with it (a separate bug in the private-copy mode, open).
+  Eligible: no `dim.read` (every size of a call is a function of its input shapes) and all GPU kernels in one
+  segment (no CPU kernel or `gpu_to_cpu` sync between the first and the last). The first call with a given set of
+  input shapes runs normally while the context tees every dispatch (pipeline, bound buffers, parameters, grid,
+  barrier) into a recorder; the commands are then written once into an indirect command buffer (pipelines rebuilt
+  with `supportIndirectCommandBuffers` and made resident, parameters copied into a buffer the replay owns). Later
+  calls with the same shapes still interpret the non-GPU instructions (views, allocations, syncs), but a GPU kernel
+  only compares its argument buffers with the recorded ones and re-binds the ICB commands whose argument moved
+  (inputs, fresh outputs: one `setKernelBuffer` each), adds a barrier if the hazard tracker now wants one the
+  recording didn't have, and the last GPU kernel encodes one `executeCommandsInBuffer`. Up to 4 shape signatures
+  are kept. MPS kernels (they encode their own work) or a params-ring flush during the recording turn it off for
+  that executable. Results are bit-identical to direct encoding (unit tests, incl. the barrier stress graph and
+  moving inputs/outputs). **Measured: it loses, so it stays opt-in.** MobileNetV2 GPU N=1 on the Mac
+  (prof-lokinfer, the runtime-overhead case): direct 1.117-1.128 ms, replay 1.152 / 1.152 ms (+3 %). As the
+  research predicted (`impl-notes/research-metal-runtime.md` §3), direct encoding already overlaps the GPU, and an
+  ICB's dependent chain runs slower on the GPU (≈2.6 vs 2.05 µs per dependent dispatch) than the CPU encode it
+  saves. iPhone 18 Pro Max (remote executor, 3 interleaved rounds of 500 calls): direct 1.007-1.009 ms, replay
+  1.048-1.049 ms (+4 %). It could still pay off where the CPU is the bottleneck (tiny graphs, energy).
+  **Root cause, investigated 2026-11-02** (Metal System Trace, per-call command-buffer GPU time, no per-dispatch
+  timestamps): the GPU itself runs the replayed call ~5.5 % slower (0.994 vs 0.942 ms; ≈1 µs more per command for
+  55 dispatches). Ruled out by A/B: ICB-capable pipelines in the direct path (no change: 1.112 / 1.106 vs 1.116 /
+  1.102 ms), `optimizeIndirectCommandBuffer` (1.141 vs replay 1.136 ms), dropping every ICB barrier (no gain, and
+  incorrect). So it's the indirect execution's per-command cost, while the CPU work replay can save is only the
+  ~55 µs of encoding (the interpreter still walks the graph) — on GPU-bound models they cancel.
+- **Early commit** [built 2026-11-02, default `kEarlyCommit = 2`, `LOKINFER_GPU_EARLY_COMMIT=N`, 0 = off]: the
+  investigation above showed the real per-call overhead is serial — CPU encodes every dispatch, then commits, then
+  the GPU starts ~75 µs later. Committing the first 2 GPU kernels of the call right away lets the GPU start while
+  the CPU encodes the rest into the next segment (2 in flight). Mac GPU: MNIST B=1 0.262 → 0.216 ms, GPT-2 decode
+  2.10 → 2.04, prefill T=128 5.21 → 4.90, MobileNetV2 N=1 1.106 → 1.088, Kokoro app59f unchanged (49.2 / 49.1). iPhone: GPT-2 prefill T=128 11.44 →
+  11.30 ms, MNIST B=1024 0.68 → 0.66, but a 3-kernel graph got slower (MNIST B=1 0.15 → 0.17), so on iOS only graphs
+  with ≥ 8 GPU kernels commit early (`kEarlyMinKernels`).
+  **Commit growth** [built 2026-11-09; default 4 on macOS, off on iOS until measured there; `gpu.commit_growth`]:
+  after the first early commit of N kernels, further commits at segments of 4N, 16N, ... kernels. With one early
+  commit, the GPU finished the 2-kernel first segment long before the CPU had encoded the rest, then waited for the
+  second buffer (Qwen3-ASR decode: 0.08-0.37 ms per call). `prof-lokinfer overhead` (alternating, one process): GPT-2
+  decode 2.25 -> 2.18 ms, prefill T=128 6.97 -> 6.74, Qwen3-ASR decode C=480 idle 1.08 -> 0.67 ms (e2e -2.8 %),
+  Kokoro app59f 58.3 -> 57.1 (loaded machine); MNIST B=1 and Qwen enc unchanged. 2 slots in flight suffice
+  (3 / 4: no better).
+- **Small inputs are copied, not wrapped** [built 2026-11-09]: a GPU input ≤ 64 KiB that is not the cached object of
+  the previous call (Python makes a new tensor per call for token ids, positions, an embedding row) is copied into
+  pooled runtime memory. Wrapping it meant a new MTLBuffer and a residency-set add / remove, i.e. one residency-set
+  commit per call (Qwen3-ASR decode: 1.00 -> 0.00 per call). Bigger inputs are still wrapped (Qwen prefill / enc
+  inputs: one residency commit per call remains; not measured as a cost).
+- **Where a synchronous call's GPU idle goes** (`prof-lokinfer overhead`, Mac, 2026-11-09): start (call -> first
+  command buffer running on the GPU) 0.10 ms for MNIST, 0.17-0.19 for GPT-2, 0.28-0.35 for Qwen3-ASR decode (Python
+  argument conversion 20 µs, binding + plan ~50 µs to the first encode, the rest between the commit and the GPU
+  starting: not explained yet, not the residency set's size); tail (last GPU end -> the call returns) 0.04-0.14 ms.
+  Both only disappear when calls don't wait for each other (pipelined decode: phase 3, E2E). (An overlapped GPU→CPU readback of Kokoro's `F` is no longer needed: the duration predictor
+  runs on the CPU in both builds.)
+
+## Memory footprint per model [measured 2026-11-02]
+
+`bench/models/measure_memory.py [mac|iphone]`: every (model, graph, case) runs in a **fresh executor process**
+(Release `lokinfer-serve` on the Mac; LokiHost on the phone, restarted through SHUTDOWN + the deploy watchdog), with
+the model blob uploaded beforehand so the upload buffer isn't counted; three calls; numbers are MiB above the idle
+executor, read from the remote MEMORY message. **footprint** = `phys_footprint` (what iOS's per-app memory limit
+counts; clean mmapped weight pages are not in it), **resident** = RSS (includes the mmapped weights once touched),
+**GPU** = `MTLDevice.currentAllocatedSize` (includes the no-copy wraps of mmapped weights and of runtime memory, so
+it overlaps the other two: unified memory).
+
+| model | graph | case | Mac peak footprint | Mac peak resident | Mac GPU | iPhone peak footprint | iPhone peak resident | iPhone GPU |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| Kokoro-82M | CPU | app59f | 166 | 633 | – | 542 (steady 96) | 932 | – |
+| Kokoro-82M | CPU | s28f | 834 | 1301 | – | 815 | 1282 | – |
+| Kokoro-82M | GPU | app59f | 134 | 131 | 706 | 138 | 127 | 706 |
+| Kokoro-82M | GPU | s28f | 318 | 316 | 1396 | 329 | 317 | 1396 |
+| MNIST MLP | CPU | B=1 | 0.6 | 1.5 | – | 0.2 | 1.5 | – |
+| MNIST MLP | GPU | B=1 | 7.4 | 7.6 | 3.6 | 9.4 | 3.4 | 3.4 |
+| ResNet-18 | CPU | N=1 | 13.5 | 59 | – | 12.1 | 58 | – |
+| ResNet-18 | GPU | N=1 | 9.7 | 10.1 | 93 | 18.9 | 5.8 | 93 |
+| MobileNetV2 | CPU | N=1 | 13.3 | 28 | – | 11.3 | 27 | – |
+| MobileNetV2 | GPU | N=1 | 9.6 | 10.1 | 27 | 15.6 | 5.6 | 27 |
+| DCGAN G | CPU | N=1 | 2.1 | 16.3 | – | 1.5 | 16.0 | – |
+| DCGAN G | GPU | N=1 | 10.2 | 11.3 | 18.4 | 17.7 | 6.1 | 18.4 |
+| DCGAN D | CPU | N=1 | 2.5 | 13.6 | – | 2.1 | 13.5 | – |
+| DCGAN D | GPU | N=1 | 7.3 | 7.7 | 13.8 | 11.7 | 3.5 | 13.8 |
+| GPT-2 124M | CPU | prefill T=128 | 7.0 | 480 | – | 5.6 | 479 | – |
+| GPT-2 124M | GPU | prefill T=128 | 21.5 | 23 | 633 | 22.0 | 11.9 | 633 |
+
+Reading it: weights never count against the footprint (mmapped `.lkm`, wrapped without copies; GPT-2's 480 MiB
+resident is its weights). Kokoro's footprint is activations and grows with the frame count: the CPU graph holds
+834 / 815 MiB (Mac / iPhone) at s28f, the GPU graph 318 / 329 MiB (its `gpu_only` arena is planned separately and
+freed at last use). The iPhone CPU app59f peak (542 MiB) is a transient of the first call (steady 96 MiB; Mac 166 for
+both), not seen on the Mac — not investigated further. Everything is far below the phone's limit (LokiHost has the
+increased-memory-limit entitlement).
+
+## Memory pressure (remote executor) [built 2026-11-07]
+
+Under system memory pressure iOS reclaims the cheapest memory first: clean file-backed pages, i.e. a CPU model's
+memory-mapped weights, which then come back from flash at the next step (Qwen3-ASR's CPU decode: 2-3 s steps, then a
+`fc-thrashing` jetsam; docs/models/qwen3-asr.md "Memory under pressure"). The executor makes that visible and
+optionally prevents it:
+
+- **MEMORY** (feature `memory_pressure`) adds `available` (`os_proc_available_memory()`: bytes before this app's
+  jetsam limit; iOS only, -1 on macOS), `pressure` (the last level of a process-wide `DISPATCH_SOURCE_TYPE_MEMORYPRESSURE`
+  source: normal / warn / critical; it only fires on transitions) and `pressure_events`, `pageins`
+  (`task_events_info`: a weight re-read from flash is a page-in; a warm timed region has none), `weights` /
+  `weights_resident` / `weights_locked` (the loaded models' mapped constants, `mincore`), `system_free` /
+  `_file_backed` / `_compressor` / `_wired` (`host_statistics64`). `RemoteDevice.memory_check()` = (pressure is
+  normal, a one-line summary). The iPhone Qwen bench never records a case that starts or ends under pressure or
+  pages in more than the weights; the test harness prints a warning at connect.
+- **PIN_MODEL** (feature `pin_model`), per model: `willneed` (madvise read-ahead, no protection), `lock` (mlock: works
+  on iOS, but wired pages are charged to `phys_footprint`, i.e. against the app's limit, and on the Mac the footprint
+  stays after munlock), `gpu` (no-copy MTLBuffers over the constant pages in a residency set of their own, committed
+  + `requestResidency()`: not charged to the footprint on the Mac, but charged like mlock on iOS (Qwen3-ASR: +3.2
+  GB); the GPU graphs' weights are held for free only by the queue's own set while GPU work runs), `unlock`. All or nothing; the pins go with FREE_MODEL / disconnect
+  (before the mappings). Not on by default in the runtime; the iPhone Qwen bench pins its CPU graphs ("gpu": 0
+  page-ins under pressure, no speed cost in an alternating A/B; on iOS the footprint grows by the weights' size).
+
+## CPU kernels and the thread pool [built]
+
+`rt::ThreadPool::global()` (`src/runtime/thread_pool.cpp`): persistent workers at `QOS_CLASS_USER_INTERACTIVE`, sized
+to the P-core count, plus the E-cores on chips with < 4 P-cores (iPhone: 6 workers); the caller participates in
+`parallelFor`, workers spin 50 µs before sleeping, the hand-off is lock-free, and `park()` puts spinning workers to
+sleep before a multithreaded library call. Kernels decide themselves (user decision): small work runs inline on the
+calling thread, work above a per-kernel threshold goes to the pool (e.g. the fused convs: 4 M MACs). The executor
+itself runs ops one at a time. Variants for benchmarking (read once at pool creation): `LOKINFER_THREADS=N`
+(pool size incl. the caller; 1 = mono-thread) and `LOKINFER_POOL_QOS=default|utility|user-initiated|user-interactive`.
+Mac comparison (2026-11-02): the pool is 2.5× faster than mono-thread on MobileNetV2 / Kokoro, and user-interactive
+QoS 6 % faster than default QoS on MobileNetV2 ([benchmarking.md](benchmarking.md) "CPU runtime variants"; iPhone
+pending).
+
+## Mixed CPU/GPU graphs [built]
+
+Allowed, with **device boundaries written explicitly by the Python graph** (user decision 2026-11-01: devices are
+explicit in the IR, never inferred). Constants live on their tensor's device; `ops.to_cpu` / `ops.to_gpu` emit
+`%y = sync ... %x`. Memory is unified, so nothing is copied. The compiler only verifies residency
+(`docs/verifier.md`). A GPU model is normally GPU end to end, with weight preparation hoisted into init.
+
+## Profiling [built]
+
+`Executable::setProfile(ProfileOptions{1, gpuSerialize})` records every following call: per kernel the CPU wall time
+and int arguments, for GPU kernels two Metal 4 counter-heap timestamps (`GpuContext::profileStart` /
+`profileKernelBegin` / `profileKernelEnd`; the begin stamp goes after the kernel's first barrier) and the time spent
+waiting for the in-flight segment, plus syncs, every dispatch (pipeline function, grid) and every `mem.plan` /
+`buffer.alloc`. `takeProfileJson()` returns and clears the records. Off by default (one branch per instruction and
+per dispatch). `LOKINFER_PROFILE=1|2` still prints the per-kernel table to stderr (serializing GPU kernels).
+The remote executor exposes it as `PROFILE` / `TAKE_PROFILE`, and `rt::gpuInspectJson` (pipeline statistics, native
+binary archives) as `GPU_INSPECT`. Tools and formats: [profiling.md](profiling.md).
+`Greedy` (22, feature "greedy", I4.50) runs a whole greedy decode loop on the device: model id, KV device tensor,
+first token, start position, max new tokens, width, EOS ids -> tokens + on-device time. Steps run back to back with
+the argmax on the device's CPU, as the llama.cpp / MLX Swift harnesses loop; one RPC per step left the GPU idle
+between steps (+4 ms per token on the iPhone). `RemoteDevice.greedy()` in python/lokinfer/remote.py.
+`LOKINFER_DEBUG_SKIP_KERNELS=name[,name...]` (timing-only, WRONG results): dispatches of kernels whose function name
+contains one of the strings are not encoded. It bounds what removing a kernel would save before building the fusion
+(guide-details "Fuse a lot more kernels": bound by deletion; I4.55).
+
+## Untrusted input [built]
+
+The `.lkm` loader and the remote executor (the iPhone test host listens on the network) treat their bytes as
+hostile: overflow-safe bounds, validated enums, ids and constant sizes, frame-size caps (and a payload buffer that
+grows as bytes arrive, never to the claimed size up front), tensor shape ↔ byte-count checks, Metal function names
+restricted to identifiers, and `verifyModel` before any model is executed. Device tensors are capped (4 GiB of
+live device tensors, at most 4096, each ≤ the 2 GiB frame cap so READ_TENSOR fits one reply; memory is anonymous
+pages, zeroed, committed only when touched), handles are looked up (an unknown or freed handle is an error), and a
+WRITE_TENSOR must match the device tensor's dtype and shape exactly with no trailing bytes. The protocol is fuzzed in
+the unit suite (`tests/unit/test_remote_fuzz.cpp`, docs/correctness-testing.md).
+The executor serves one client at a time; a client that disappears without closing (Mac asleep, USB tunnel reset)
+is detected by TCP keepalive (~25 s: 10 s idle, 3 probes 5 s apart) and the next client is accepted, and writes to
+a closed client fail instead of raising SIGPIPE (`SO_NOSIGPIPE`) [built 2026-11-03].

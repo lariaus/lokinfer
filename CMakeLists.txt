@@ -134,6 +134,8 @@ add_library(lokinfer_text STATIC
   src/text/tokenizer_encode.cpp
   src/text/tokenizer_convert.cpp
   src/text/jinja.cpp
+  src/text/jinja_parse.cpp
+  src/text/jinja_eval.cpp
   src/text/pipeline.cpp
 )
 target_include_directories(lokinfer_text PUBLIC ${PROJECT_SOURCE_DIR}/include)
@@ -162,14 +164,14 @@ if(LOKINFER_BUILD_PYTHON)
   if(NOT COMMAND nanobind_add_module)
     include(${nanobind_SOURCE_DIR}/cmake/nanobind-config.cmake)
   endif()
-  nanobind_add_module(_lokinfer NB_STATIC python/ext/module.cpp python/ext/text.cpp python/ext/speech.cpp)
+  nanobind_add_module(_lokinfer NB_STATIC python/ext/module.cpp python/ext/text.cpp python/ext/text_template.cpp python/ext/speech.cpp)
   target_link_libraries(_lokinfer PRIVATE lokinfer_runtime lokinfer_text lokinfer_speech)
   install(TARGETS _lokinfer LIBRARY DESTINATION lokinfer)
   install(FILES ${LOKINFER_METALLIB} DESTINATION lokinfer)
 endif()
 
 add_library(lokinfer_remote STATIC src/remote/server.cpp)
-target_link_libraries(lokinfer_remote PUBLIC lokinfer_runtime)
+target_link_libraries(lokinfer_remote PUBLIC lokinfer_text lokinfer_runtime)
 target_compile_options(lokinfer_remote PRIVATE ${LOKI_CORE_FLAGS})
 
 if(NOT LOKINFER_BUILD_DEV_TOOLS)

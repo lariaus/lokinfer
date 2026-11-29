@@ -40,6 +40,9 @@ ENTRY = 20  # optional: feature "entries"
 CB_TIMES = 21  # optional: feature "cb_times"
 GREEDY = 22  # optional: feature "greedy"
 GREEDY_TOK = 23  # optional: feature "greedy_tok"
+LOAD_PIPELINE = 24  # optional: feature "text_pipeline" (the E2E text pipeline on the device)
+GENERATE = 25
+FREE_PIPELINE = 26
 PROFILE, TAKE_PROFILE, GPU_INSPECT = 7, 8, 9  # optional: advertised in HELLO's "features"
 MEMORY, RUN2 = 10, 11
 ALLOC_TENSOR, WRITE_TENSOR, READ_TENSOR, FREE_TENSOR = 12, 13, 14, 15  # feature "device_tensors"
@@ -276,6 +279,57 @@ class RemoteDevice:
         if not self._call(HAS_BLOB, sha.encode())[0]:
             self._call(PUT_BLOB, sha.encode() + bytes(data))
         return sha
+
+    def upload_folder(self, folder, progress=None) -> dict:
+        """Every file of a text model folder (models/*/export_text.py) on the device's blob store: {relative path: sha}.
+        blobs/<sha> files are content-addressed by name (written so by the export); the others are hashed here. Only
+        the blobs the device lacks are sent (one query for all)."""
+        import mmap
+        folder = Path(folder)
+        files = {}
+        for p in sorted(folder.rglob("*")):
+            if p.is_file() and not p.name.startswith("."):
+                rel = p.relative_to(folder).as_posix()
+                files[rel] = p.name if rel.startswith("blobs/") else hashlib.sha256(p.read_bytes()).hexdigest()
+        have = dict(zip(files.values(), self.stored_blobs(list(files.values()))))
+        for rel, sha in files.items():
+            if have.get(sha):
+                continue
+            with open(folder / rel, "rb") as f:
+                size = os.fstat(f.fileno()).st_size
+                data = mmap.mmap(f.fileno(), 0, prot=mmap.PROT_READ) if size else b""
+                if progress:
+                    progress(rel, size)
+                self._call(PUT_BLOB, sha.encode() + bytes(data))
+            have[sha] = True
+        return files
+
+    def load_pipeline(self, folder, ctx_size: int = 0, pipeline_depth: int = 1, warmup: bool = True,
+                      progress=None) -> tuple[int, float]:
+        """A text model folder as a pipeline on the device (feature "text_pipeline") -> (pipeline id, load ms)."""
+        files = self.upload_folder(folder, progress)
+        req = {"files": files, "ctx_size": ctx_size, "pipeline_depth": pipeline_depth, "warmup": warmup}
+        body = self._call(LOAD_PIPELINE, json.dumps(req).encode())
+        pid, ms = struct.unpack("<Id", body[:12])
+        return pid, ms
+
+    def generate(self, pipeline_id: int, *, messages=None, raw_text: str | None = None, prompt_ids=None,
+                 kwargs: dict | None = None, max_output_tokens: int = -1, ignore_eos: bool = False,
+                 keep_cache: bool = True, reset: bool = False, session: int = 0) -> dict:
+        """One request through the whole pipeline on the device; every stamp in the reply is the device's clock."""
+        req = {"session": session, "reset": reset, "max_output_tokens": max_output_tokens, "ignore_eos": ignore_eos,
+               "keep_cache": keep_cache, "kwargs": kwargs or {}}
+        if prompt_ids is not None:
+            req["prompt_ids"] = [int(x) for x in prompt_ids]
+        elif raw_text is not None:
+            req["raw_text"] = raw_text
+        else:
+            req["messages"] = messages
+        body = self._call(GENERATE, struct.pack("<I", pipeline_id) + json.dumps(req).encode())
+        return json.loads(body.decode())
+
+    def free_pipeline(self, pipeline_id: int) -> None:
+        self._call(FREE_PIPELINE, struct.pack("<I", pipeline_id))
 
     def load(self, model, gpu_replay: int | None = None, gpu_segments: int = 0, options: dict | None = None) -> int:
         """Uploads (if missing) and loads a CompiledModel or .lkm file. gpu_replay: None (device default), False/True

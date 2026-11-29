@@ -27,6 +27,8 @@ T take(Expected<T> e) {
 
 }  // namespace
 
+void bindTextTemplate(nb::module_& m);
+
 void bindText(nb::module_& parent) {
   nb::module_ m = parent.def_submodule("text", "text layer: tokenizer, chat template, E2E generation");
 
@@ -137,4 +139,5 @@ void bindText(nb::module_& parent) {
          nb::arg("on_delta") = nb::none(), nb::arg("prompt_ids") = std::vector<int32_t>{});
 
   m.def("utf8_lossy", [](nb::bytes b) { return text::utf8Lossy(std::string_view(b.c_str(), b.size())); });
+  bindTextTemplate(m);  // python/ext/text_template.cpp
 }

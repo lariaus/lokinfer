@@ -3,6 +3,8 @@
 
 #include <xlocale.h>
 
+#include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -118,7 +120,8 @@ struct Parser {
         ++i;
         Value m;
         if (!value(m, depth + 1)) return false;
-        v.object[std::move(k)] = std::move(m);
+        auto [it, inserted] = v.object.insert_or_assign(std::move(k), std::move(m));
+        if (inserted) v.order.push_back(it->first);
         ws();
         if (i < s.size() && s[i] == ',') { ++i; continue; }
         if (i < s.size() && s[i] == '}') return ++i, true;
@@ -156,6 +159,11 @@ struct Parser {
       static locale_t c = newlocale(LC_NUMERIC_MASK, "C", nullptr);  // a host app's comma-decimal locale must not matter
       v.number = strtod_l(num.c_str(), &end, c);
       if (end != num.c_str() + num.size()) return fail("bad number");
+      if (num.find_first_of(".eE") == std::string::npos) {
+        errno = 0;
+        const long long iv = std::strtoll(num.c_str(), &end, 10);
+        if (errno == 0 && end == num.c_str() + num.size()) v.integral = true, v.integer = iv;
+      }
       return true;
     }
     return fail("unexpected character");
@@ -173,6 +181,25 @@ const Value& Value::operator[](size_t idx) const {
   return kind == Kind::Array && idx < array.size() ? array[idx] : kNull;
 }
 const std::string& Value::asString() const { return kind == Kind::String ? string : kEmpty; }
+
+std::vector<const std::string*> Value::keys() const {
+  std::vector<const std::string*> out;
+  if (kind != Kind::Object) return out;
+  out.reserve(object.size());
+  size_t listed = 0;
+  for (const std::string& k : order) {
+    auto it = object.find(k);
+    if (it != object.end()) out.push_back(&it->first), ++listed;
+  }
+  if (listed != object.size() || listed != order.size()) {  // hand-built / edited object: add the keys `order` misses
+    std::vector<const std::string*> seen = out;
+    std::sort(seen.begin(), seen.end(), [](const std::string* a, const std::string* b) { return *a < *b; });
+    for (const auto& [k, m] : object)
+      if (!std::binary_search(seen.begin(), seen.end(), &k, [](const std::string* a, const std::string* b) { return *a < *b; }))
+        out.push_back(&k);
+  }
+  return out;
+}
 
 Expected<Value> parse(std::string_view text) {
   Parser p{text, 0, {}};

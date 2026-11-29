@@ -209,22 +209,28 @@ void Tokenizer::encodeSegment(std::string_view seg, std::vector<int32_t>& out) c
   }
 }
 
-void Tokenizer::encodeAppend(std::string_view text, bool allowSpecial, std::vector<int32_t>& out) const {
-  // added tokens are matched literally on the raw text, longest first, and never split further; special ones only
-  // when allowSpecial. A first-byte prefilter skips the scan at almost every position.
+void Tokenizer::encodeImpl(std::string_view text, int specialMode, std::vector<int32_t>& out) const {
+  // added tokens are matched literally on the raw text, longest first, and never split further; special ones are
+  // emitted as their id (mode 0), skipped as plain text (mode 1), or isolated as a plain-text segment of their own
+  // (mode 2). Non-special added tokens always match. A first-byte prefilter skips the scan at almost every position.
   size_t start = 0, i = 0;
   while (i < text.size()) {
     int32_t hit = -1;
     size_t len = 0;
     if (addedFirst_[static_cast<uint8_t>(text[i])])
-      for (const auto& [content, id] : added_)
-        if ((allowSpecial || kinds_[static_cast<size_t>(id)] != 3) && text.compare(i, content.size(), content) == 0) {
+      for (const auto& [content, id] : added_) {
+        const bool special = kinds_[static_cast<size_t>(id)] == 3;
+        if ((specialMode != 1 || !special) && text.compare(i, content.size(), content) == 0) {
           hit = id, len = content.size();
           break;
         }
+      }
     if (hit >= 0) {
       encodeSegment(text.substr(start, i - start), out);
-      out.push_back(hit);
+      if (specialMode == 2 && kinds_[static_cast<size_t>(hit)] == 3)
+        encodeSegment(text.substr(i, len), out);
+      else
+        out.push_back(hit);
       i += len;
       start = i;
     } else {
@@ -233,6 +239,12 @@ void Tokenizer::encodeAppend(std::string_view text, bool allowSpecial, std::vect
   }
   encodeSegment(text.substr(start), out);
 }
+
+void Tokenizer::encodeAppend(std::string_view text, bool allowSpecial, std::vector<int32_t>& out) const {
+  encodeImpl(text, allowSpecial ? 0 : 1, out);
+}
+
+void Tokenizer::encodeUserTextAppend(std::string_view text, std::vector<int32_t>& out) const { encodeImpl(text, 2, out); }
 
 std::vector<int32_t> Tokenizer::encode(std::string_view text, bool allowSpecial) const {
   std::vector<int32_t> ids;

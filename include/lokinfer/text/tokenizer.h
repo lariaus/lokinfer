@@ -49,6 +49,11 @@ class Tokenizer {
   // injection policy"); non-special added tokens still match.
   std::vector<int32_t> encode(std::string_view text, bool allowSpecial = true) const;
   void encodeAppend(std::string_view text, bool allowSpecial, std::vector<int32_t>& out) const;
+  // Chat-mode user text (transformers' apply_chat_template(sanitize_control_tokens=True)): every special-token string
+  // in the text is plain text *and its own segment* (the text is split there and each piece encoded separately, so
+  // " <|" cannot merge across the boundary). Differs from allowSpecial = false, which merges through (HF
+  // split_special_tokens).
+  void encodeUserTextAppend(std::string_view text, std::vector<int32_t>& out) const;
 
   size_t size() const { return kinds_.size(); }
   uint32_t flags() const { return flags_; }
@@ -71,6 +76,7 @@ class Tokenizer {
   int32_t byteToken_[256] = {};                                        // single-byte tokens
   void bpe(std::string_view piece, std::vector<int32_t>& out) const;
   void encodeSegment(std::string_view seg, std::vector<int32_t>& out) const;
+  void encodeImpl(std::string_view text, int specialMode, std::vector<int32_t>& out) const;  // 0 parse, 1 text, 2 isolate
 };
 
 // Incremental decode for streaming callbacks: push ids, get the text that is final so far (up to the last complete

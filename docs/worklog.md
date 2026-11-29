@@ -1661,3 +1661,18 @@ Night (phone back, autonomous):
 - 16:37: step 4 (Mac): Kokoro Mac GPU 12 / 16 within 2 % of v0.0.2 (4 at +2..+8.5 %, to re-check); Qwen Mac GPU 28 / 30 looked +30..+165 % but the step 3 rows were contaminated (recorded 15:13-15:27 while the phone benches' Mac side ran): quiet re-measure decode 10s 10.18 vs 9.87, enc 10s 21.71 vs 21.56, prefill 10s 57.76 vs 56.42, e2e 5s 290.5 vs 254.1 (+14 %, to investigate). Re-recording Qwen Mac GPU opt on a quiet Mac.
 - 16:46: (user) post-v0.0.3 feature work goes to a separate worktree: ~/i/lokinfer-next on branch 'next' (from f6fb54e). Rules: its own build dir / Python path; no Mac GPU-heavy tests, benches or big builds and nothing on the iPhone while v0.0.3 timing runs; after v0.0.3 is tagged, rebase 'next' onto it and drop the worktree.
 - 16:48: (user) nothing cut before the tag. Step 4 A/B queued (4 interleaved rounds, current vs v0.0.2 build in the scratchpad: Qwen Mac GPU 6 cases + Kokoro Mac GPU 4 cases) after the Qwen Mac re-record; the phone pytest re-run re-queued after the A/B + phone benches (its Mac-side GPU work would pollute the A/B).
+- 16:52: (user) start L (Llama 3 E2E: 8B f16 Mac GPU + 1B f16 iPhone GPU) now in the `next` worktree; v0.0.3 (T) paused:
+  every T job stopped (ab_step4, rerun2, step3_phone3, benches, pytest); the full-test cron replaced by a 5-min keep-going check.
+- 17:00: worktree set up (25 min): main's uncommitted v0.0.3 work committed on `next` (add0e52); own .venv (same pinned
+  packages, --no-deps) + editable build + C++ build dir (deps cloned from main); dashboard server now serves the worktree's perf/.
+- 17:00: L0 (30 min): guide + details doc re-read; 5 research agents (tokenizer, sampler + loop, KV + prefill, baselines,
+  code inventory; reports in the scratchpad); plan docs/impl-notes/llama3-e2e-plan.md; todo L section + todo.json; details doc:
+  "keep this doc and the optimization diaries alive" section (user rule) + 6 findings blocks; diaries created.
+- 17:05: L1 (15 min): pipeline_reference.py + goldens (tokenizer 166 cases, templates 2 x 19, greedy = the forward-pass
+  goldens' cases at their pinned dates: 1B 15 Nov 2026, 8B 26 Jul 2024).
+- 17:45: L2 part 1 (45 min): tokenizer moved to src/text + Llama 3 support: 0 mismatches vs HF first run (166 seeds, all
+  prompts, 56k fuzz encodes); speech tests still green (108). Jinja interpreter delegated to an agent.
+- 18:20: L2 part 2 (35 min): model folders exported (1B 2.5 GB in ~1 min, 8B 15 GB in ~4 min), TextModel / Session /
+  lokinfer-decode: 1B Mac TPOT 6.7 ms, 8B 39.4 ms (pipelined); bug found + fixed: the KV id record read a ring slot before
+  the in-flight step wrote it (stale ids -> wrong prefix reuse; the KV itself was right). E2E tests: 12 passed in 35 s
+  (all tiers). Checkpoint commit 7adcac0.
