@@ -22,7 +22,7 @@
      "title": "L2 vertical slice: decode CLI"
     },
     {
-     "status": "todo",
+     "status": "doing",
      "title": "L3 sampler/stops/chat/gates"
     },
     {
@@ -30,11 +30,11 @@
      "title": "L4 iPhone on-device pipeline"
     },
     {
-     "status": "todo",
+     "status": "doing",
      "title": "L5 config knobs"
     },
     {
-     "status": "todo",
+     "status": "doing",
      "title": "L6 E2E dashboard + baselines"
     },
     {

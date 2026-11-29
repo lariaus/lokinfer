@@ -1684,3 +1684,8 @@ Night (phone back, autonomous):
   forward-pass bench), TTFT 30 ms at 46 tokens, tokens identical to the Mac; E2E tests --device=iphone 9 passed in 15 s.
   On-device C++ suite: 87 / 89 (2 = a jinja test pinned 20:00 UTC instead of 12:00: date differs in the phone's zone; fixed).
   Scenario files built (1B + 8B, 6 each).
+- 19:05: L3 / L5 / L6 groundwork (1 h): sampler + stop strings + chat CLI (pty Ctrl+C test) + config resolver;
+  harness (bench/e2e/run.py, lokinfer worker; 1B Mac quick run OK); 4 baseline agents launched (llama.cpp Mac, MLX Mac,
+  Core AI Mac + iPhone, iPhone llama.cpp + MLX Swift). Found: the forward-pass dashboard shows lokinfer behind on 8B
+  Mac prefill 128 / 512 (309 vs llama.cpp 222; 1064 vs MLX 857), but today's rows were recorded during the v0.0.3
+  step-3 runs (the diary has 778 ms for prefill 512 after a 30 s idle): the E2E comparison will decide.

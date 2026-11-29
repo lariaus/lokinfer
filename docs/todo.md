@@ -78,7 +78,10 @@ is complete, then resumes on main.
   - Search online first: llama.cpp src/unicode.cpp unicode_regex_split_custom_llama3 + llama-vocab.cpp
     (ignore_merges), tiktoken src/lib.rs byte_pair_merge, HF tokenizers bpe model.rs, llama.cpp common/jinja,
     @huggingface/jinja, swift-jinja, mlx-lm generate_step / stream_generate
-- [ ] L3 Correctness breadth: sampler set + chi-square, stop strings, interrupt, multi-turn LCP, lokinfer-chat,
+- [~] L3 (2026-11-29: sampler (llama.cpp / HF unit tables, chi-square, seeds), stop strings, interrupt, multi-turn
+  LCP, lokinfer-chat, pipelined == sync, warm == cold, logits-path == GPU greedy: done; left: O3 prefill-vs-decode
+  self-consistency + O5 teacher-forced KL gate (need an all-rows logits graph), tiny model, injected-fault records)
+  Correctness breadth: sampler set + chi-square, stop strings, interrupt, multi-turn LCP, lokinfer-chat,
   equivalent-path / self-consistency / teacher-forced gates, tiny model
   - Search online first: llama.cpp tests/test-sampling.cpp, HF test_logits_process.py, vLLM sampler tests +
     check_stop_strings, SGLang kl_test_utils.py, llama.cpp perplexity --kl-divergence
@@ -88,9 +91,12 @@ is complete, then resumes on main.
   goldens on the phone
   - Search online first: MLX Swift LLMEval / llama.swiftui / ExecuTorch iOS LLaMA demo (on-device loops), iOS
     os_proc_available_memory + jetsam limits for LLM apps
-- [ ] L5 Configuration: knob registry, models/llama3/e2e_options.json, precedence + override warning, config hash
+- [~] L5 (2026-11-29: registry, e2e_options.json, precedence + warnings, bench constraints, hash, lokinfer-decode;
+  left: lokinfer-chat on the same resolver) Configuration: knob registry, models/llama3/e2e_options.json, precedence + override warning, config hash
   - Search online first: llama.cpp common/arg.cpp (env < CLI), vLLM generation-config handling, mlx-lm defaults
-- [ ] L6 Benchmarking: scenarios with stored prompts, adapters (lokinfer, llama.cpp F16, MLX / MLX Swift fp16, Core
+- [~] L6 (2026-11-29: scenarios (1B + 8B), harness bench/e2e/run.py + lokinfer worker (Mac + iPhone); 4 agents
+  building llama.cpp, MLX, Core AI, iPhone llama.cpp + MLX Swift workers; left: the dashboard page perf/e2e.html)
+  Benchmarking: scenarios with stored prompts, adapters (lokinfer, llama.cpp F16, MLX / MLX Swift fp16, Core
   AI f16), E2E dashboard page perf/e2e.html
   - Search online first: vLLM benchmarks/serve.py timing, AIPerf metric definitions, MLPerf Client ISL/OSL, mlx_lm
     benchmark.py, llama.cpp examples/simple + chat API, coreai-models InferenceEngine
