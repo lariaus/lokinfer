@@ -299,3 +299,15 @@ lokinfer CPU, transformers MPS / CPU, mlx-audio via `bench/speech/runners/mlx_au
 `~/.cache/lokinfer/qwen3asr/bench/stt_e2e.jsonl`; the rows go to the dashboard model "Qwen3-ASR-1.7B speech-to-text".
 `bench/speech/long_audio_wer.py`: long-audio WER, one pass vs splits. Results: docs/impl-notes/phase3-plan.md (F8, F9).
 
+## E2E text models (TTFT / TPOT) [built 2026-11-29]
+
+bench/e2e/ (README there) measures whole pipelines: messages in, streamed text out, TTFT = text in -> first text out,
+TPOT = (E2E - TTFT) / (n - 1), greedy, warm process, identical f16 weights, fixed scenarios with stored ids.
+- Mac: `.venv/bin/python -m bench.e2e.run --model <id> --device mac-gpu --engines lokinfer,llamacpp,mlx [--record]`
+  (one worker process per engine, rounds with rotated order, the assertions, Photos ML daemons paused for the session).
+- iPhone: `.venv/bin/python -m bench.e2e.iphone_baselines --model llama-3.2-1b-instruct --engines
+  lokinfer,llamacpp,mlx-swift [--record]` (lokinfer in LokiHost, baselines in their harness apps; cool-down per block);
+  Core AI: bench/e2e/workers/coreai_iphone.py.
+- Results: perf/e2e-results.json -> perf/e2e.html; raw per-run records in perf/e2e-raw/.
+- Unattended sessions keep the Mac awake (`caffeinate -dimsu`): a sleeping Mac looks like slow runs and phone timeouts.
+

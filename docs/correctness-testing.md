@@ -169,6 +169,21 @@ needs no transfer either.
   path on Kokoro-synthesized texts + the user's recordings, word error rate judged against a bf16 Python baseline,
   Mac + iPhone GPU both required, reading page).
 
+## Text pipeline (E2E) rules [built 2026-11-29]
+
+The text layer (docs/text-pipeline.md) is tested against Hugging Face at every stage, with tolerances fixed before the
+first run (method: docs/how-to-port-transformer-model-details.md "General guidelines for writing tests"):
+- Tokenizer and chat templates: **exact** (ids and rendered text byte-identical; seeds, fuzz, 10 template families).
+- Greedy generation (O1): ids equal the torch-f16 golden until a first difference allowed only at an f64 near-tie (top-2
+  gap < 0.05); from there the golden is teacher-forced and every position must give the f64 argmax or a near-tie.
+- Distribution (O5): teacher-forced KL(f64 || ours) on our top-64 + a lumped tail, mean <= 4 x torch f16's own KL vs
+  f64 + 1e-5, no top-1 flip outside a near-tie (measured: ~4x below torch f16).
+- Equivalent paths (O2): pipelined == synchronous decode and logits-path == GPU-argmax greedy are exact; warm (prefix
+  reuse) == cold is near-tie class.
+- Every gate was shown to fail on an injected bug (`LOKINFER_TEXT_FAULT=pos+1`: O1 diverges at token 12, KL 3000x).
+- On the phone: `pytest --device=iphone tests/models/test_llama3_e2e.py` runs the same checks with the whole pipeline in
+  LokiHost.
+
 ## Where things are
 
 | what | where |
