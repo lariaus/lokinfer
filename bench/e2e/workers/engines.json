@@ -1,4 +1,7 @@
 {
  "_comment": "E2E benchmark engines (bench/e2e/README.md): how run.py starts each engine's worker on the Mac. {python} = the orchestrator's interpreter.",
- "lokinfer": {"cmd": ["{python}", "-m", "bench.e2e.workers.lokinfer_worker"], "devices": ["mac-gpu", "iphone-gpu"]}
+ "lokinfer": {"cmd": ["{python}", "-m", "bench.e2e.workers.lokinfer_worker"], "devices": ["mac-gpu", "iphone-gpu"]},
+ "mlx": {"cmd": ["bench/e2e/workers/mlx_worker.sh"], "devices": ["mac-gpu"], "_why_": "runs under the MLX venv interpreter (lokinfer.local.json mlx_python), resolved by the launcher"},
+ "llamacpp": {"cmd": ["bench/e2e/workers/llamacpp/run.sh"], "devices": ["mac-gpu"]},
+ "coreai": {"cmd": ["{python}", "-m", "bench.e2e.workers.coreai_worker"], "devices": ["mac-gpu"], "token_gate": 5, "_why_": "Swift CLI in the baselines checkout (coreai_worker.py); iPhone: bench/e2e/workers/coreai_iphone.py (harness app). token_gate: rows whose tokens diverge from lokinfer before index 5 are rejected (coreai-models #124 / #312 stream valid-looking garbage)"}
 }

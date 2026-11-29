@@ -235,6 +235,10 @@ def _session(a, scen, session, raw_path, paused):
             for s in scen:  # every shape once
                 w.call(cmd="run", messages=s["messages"], kwargs=s["kwargs"], osl=min(s["osl"], 8), cold=True)
                 n_warm += 1
+            for s in scen:  # the warm scenario's own shapes: a prime + the warm suffix (compile-per-shape engines)
+                if s["id"] == "multiturn-warm":
+                    w.call(cmd="prime", messages=s["messages"][:-1], kwargs=s["kwargs"])
+                    w.call(cmd="run", messages=s["messages"], kwargs=s["kwargs"], osl=min(s["osl"], 8), cold=False)
             short = min(scen, key=lambda s: s["isl"] + s["osl"])
             while n_warm < 3 or time.perf_counter() - warm_t0 < 1.0:
                 w.call(cmd="run", messages=short["messages"], kwargs=short["kwargs"], osl=short["osl"],

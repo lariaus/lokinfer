@@ -1,0 +1,9 @@
+{
+ "_comment": "MLX Swift (mlx-swift-lm) E2E knobs on the iPhone (best lossless settings; harness <baselines>/mlx-swift-e2e-ios, bench/e2e/iphone_baselines.py).",
+ "iphone-gpu": {
+  "prefill_step_size": 512,
+  "prefill_chunking": "balanced",
+  "_why_prefill_step_size": "iPhone 18 Pro Max, 1B, --quick: step 512 / 2048 / 8192 -> balanced TTFT 263 / 297 / - ms, prompt-long 482 / 575 / - ms, prompt-xl 2132 / 2103 / killed (8192 = one pass over prompt-xl: jetsam, signal 9); 512 = mlx-swift-lm's default; 2026-11-29",
+  "_why_prefill_chunking": "balanced = mlx-swift-lm's default (fewest equal chunks under the step size)"
+ }
+}

@@ -1,0 +1,16 @@
+{
+ "_comment": "llama.cpp E2E knobs (best lossless settings; bench/e2e/workers/llamacpp/worker.cpp, llama.cpp b12845). Sweeps: knob x {prompt-long, prompt-xl TTFT; chat-short TTFT / TPOT}, cold, one warm-up per shape, medians, M2 Max 32 GB, 2026-11-29. Run-to-run noise was ~5-10 % that day (other jobs between runs), so differences below that are ties.",
+ "*": {"n_gpu_layers": 999, "_why_n_gpu_layers": "every layer on the Metal GPU (-ngl 99 equivalent)",
+       "flash_attn": "on", "_why_flash_attn": "1B: off costs +15 % prompt-xl TTFT (4674 vs 4058 ms) and +20 % TPOT (11.6 vs 9.3 ms); auto resolves to on with Metal (same numbers within noise)",
+       "kv_type": "f16", "_why_kv_type": "f16 K and V: the only lossless KV type (quantized KV is forbidden)",
+       "n_ctx": 8448, "_why_n_ctx": "the largest scenario (prompt-xl: 8192 + 128) plus margin, as lokinfer",
+       "n_batch": 2048, "_why_n_batch": "1B: n_batch 4096 / 8192 (one llama_process for the whole prompt) within noise of 2048 (prompt-xl 4013-4084 vs 4058 ms)",
+       "n_threads": 4, "_why_n_threads": "llama.cpp's default; all layers on the GPU, so the CPU only runs the greedy argmax and glue. 1B: 1 / 4 / 8 threads -> prompt-long 633 / 629 / 633 ms, prompt-xl 3414 / 3365 / 3372 ms, TPOT 9.29 / 9.19 / 9.25 ms (ties)",
+       "backend_sampling": false, "_why_backend_sampling": "1B: in-graph greedy within noise (prompt-long 734 vs 757 ms, TPOT 10.3 vs 9.3 ms); off = llama-server's default CPU sampler path"},
+ "mac-gpu/llama-3.2-1b-instruct": {"n_ubatch": 2048,
+       "_why_n_ubatch": "1B, n_batch 2048: ub 256 / 512 / 1024 / 2048 -> prompt-long TTFT 865 / 861 / 791 / 757 ms, prompt-xl 4310 / 4163 / 4097 / 4058 ms; TPOT unchanged (9.3-10.1 ms)"},
+ "iphone-gpu/llama-3.2-1b-instruct": {"n_ubatch": 512,
+       "_why_n_ubatch": "iPhone 18 Pro Max, 1B, n_batch 2048, harness <baselines>/llamacpp-e2e-ios (bench/e2e/iphone_baselines.py --quick): ub 512 / 1024 / 2048 -> prompt-long TTFT 634 / 675 / 682 ms, prompt-xl 3573 / 3710 / 3731 ms, chat-short 45 / 46 / 44 ms; TPOT equal (23.4 ms)"},
+ "mac-gpu/llama-3.1-8b-instruct": {"n_ubatch": 512,
+       "_why_n_ubatch": "8B, n_batch 2048: ub 512 / 1024 / 2048 -> prompt-long TTFT 4137 / 6319 (outlier) / 4147 ms, prompt-xl 19669 / 19963 / 20299 ms, TPOT 50.1 / 53.3 / 53.9 ms: 512 (llama.cpp's default) is best or tied"}
+}

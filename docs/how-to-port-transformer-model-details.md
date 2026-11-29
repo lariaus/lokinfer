@@ -5059,6 +5059,31 @@ Benchmarks are in `benchmark/` (`profile_throughput.py`, `benchmark_decode.py`, 
   auto-update on by default: turn it off). **uzu** (0.7.5) claims iPhone wins but has no f16 Llama evidence: screen
   once.
 
+### Engine facts found while building the harnesses (Llama 3 port, 2026-11-29, verified by running them)
+
+- **llama.cpp (b12845):** its chat path strips the template's BOS when the vocab adds one, so tokenize with
+  `add_special = true` to match the reference ids (not the other way round). `llama_batch_ext` needs explicit positions.
+  On the iPhone the best `n_ubatch` is 512 (prompt-xl 3573 vs 3731 ms at 2048); on the Mac 2048. The iOS build needs
+  `llama-common` (chat + Jinja) linked in: the XCFramework lacks it.
+- **MLX (mlx 0.32.5, mlx-lm 0.32.2):** `stream_generate` re-sets the wired limit and walks every parameter on each call
+  (set it once at load); with `max_tokens = OSL` it yields exactly OSL responses, the last after `finalize()`;
+  `generate_step` queues one step past the last token, so the cache holds prompt + OSL; a warm prime can make the LCP one
+  token longer than the history (the primed token equals the next template token). `prefill_step_size` 2048 is best for
+  the 1B; the 8B prompt-xl needs an interleaved re-check (512 vs 2048). Sweeping a knob in ascending order drifted
+  +5-20 % with run order on the M2 Max: always sweep interleaved.
+- **MLX Swift (mlx-swift-lm 3.33.0, swift-transformers 1.4.0):** prefill step 512 (the default) is best on the phone;
+  8192 gets the app killed (memory) on an 8k prompt. Drive `TokenIterator` for fixed OSL.
+- **Core AI (coreai-models ca2aecf):** the engine layer never stops on EOS (`.extend(maxTokens: N)` gives N tokens);
+  `lastPrefixHitCount` reads 0 after `reset(to: lcp)` (use `processedTokenCount`); without an explicit `reset(to:)` after
+  a prime, `generate()` resets fully and replays (#505). The pipelined engine crashes on last-row-logits exports
+  ("Shape at dimension 1 of 128 is not a valid substitution for source shape 1"), so exports must return logits for all
+  rows: the LM head then runs over every prompt row and is part of Core AI's TTFT. Specialization costs 2.0-2.7x the
+  weight size (8B f16: ~31-43 GB: does not fit a 32 GB Mac); bug #124 did not reproduce at 8192 + 128 on iOS 27.2.1.
+- **All engines:** the warm scenario needs its own warm-up (a prime + the warm suffix), or the first timed warm run pays
+  the suffix shape's compile (MLX Swift 311 vs 51 ms, Core AI 410 vs 50 ms). Harness apps must write results to a file
+  on the device and write the console non-blockingly: `devicectl` console sessions drop mid-run (a blocking console write
+  once hung an app for 17 min).
+
 ### Fair E2E timing across engines
 
 The measurement points, adapters and knob files are defined once in "E2E Text Models results Dashboard" (exact
