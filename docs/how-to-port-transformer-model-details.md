@@ -5062,7 +5062,7 @@ Benchmarks are in `benchmark/` (`profile_throughput.py`, `benchmark_decode.py`, 
 ### Engine facts found while building the harnesses (Llama 3 port, 2026-11-29, verified by running them)
 
 - **llama.cpp (b12845):** its chat path strips the template's BOS when the vocab adds one, so tokenize with
-  `add_special = true` to match the reference ids (not the other way round). `llama_batch_ext` needs explicit positions.
+  `add_special = true` to match the reference ids (not the other way round). `llama_batch_ext_init(ctx)` holds at most `n_batch` tokens and `add_token` leaves the position undefined: set every position (`llama_batch_ext_set_pos`) and chunk prompts yourself; `llama_model_params.use_mmap` became `load_mode`; `chat_template_kwargs` values must be JSON-encoded strings; the server's prefix rule is the common prefix minus 1 when the whole prompt is cached; FA off costs 15-20 % (keep it on); a GGUF's `general.name` records the HF revision it was converted from (a cheap provenance check). The latest release tag (b12845) is not v1.1.0 (`1715275`).
   On the iPhone the best `n_ubatch` is 512 (prompt-xl 3573 vs 3731 ms at 2048); on the Mac 2048. The iOS build needs
   `llama-common` (chat + Jinja) linked in: the XCFramework lacks it.
 - **MLX (mlx 0.32.5, mlx-lm 0.32.2):** `stream_generate` re-sets the wired limit and walks every parameter on each call
