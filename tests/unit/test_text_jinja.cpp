@@ -14,7 +14,7 @@ using namespace lk::text;
 
 namespace {
 
-constexpr int64_t kNow = 1722024000;  // 2024-07-26 12:00 UTC
+constexpr int64_t kNow = 1721995200;  // 2024-07-26 12:00 UTC: the same local date in every time zone within +-11 h (strftime_now is local time, like Python datetime.now(); the iPhone ran in another zone than the Mac)
 
 json::Value js(std::string_view s) {
   auto v = json::parse(s);

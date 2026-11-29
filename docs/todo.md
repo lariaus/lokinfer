@@ -71,8 +71,9 @@ is complete, then resumes on main.
   goldens (1B + 8B, fixed date)
   - Search online first: HF apply_chat_template + generate greedy (transformers 5.20 source), llama.cpp
     convert_hf_to_gguf_update.py CHK_TXT, vLLM tests/tokenizers_, mlx-lm tests/test_tokenizers.py
-- [~] L2 (2026-11-29: tokenizer 0 mismatches vs HF, pipeline + lokinfer-decode run 1B + 8B, all O1 tests green; chat
-  template engine being written by an agent) Vertical slice on the Mac (1B, then 8B): text tokenizer (Llama 3 scheme, ignore_merges, added-token union,
+- [x] L2 (2026-11-29: tokenizer 0 mismatches vs HF; C++ Jinja engine byte-identical to transformers on 10 families;
+  chat-mode ids = HF sanitize_control_tokens; pipeline + lokinfer-decode 1B + 8B; all O1 tests green) Vertical slice on
+  the Mac (1B, then 8B): text tokenizer (Llama 3 scheme, ignore_merges, added-token union,
   O(n log n) merge), Jinja subset, model-folder export, pipeline + greedy loop + streaming + stop ids, lokinfer-decode
   - Search online first: llama.cpp src/unicode.cpp unicode_regex_split_custom_llama3 + llama-vocab.cpp
     (ignore_merges), tiktoken src/lib.rs byte_pair_merge, HF tokenizers bpe model.rs, llama.cpp common/jinja,
@@ -81,7 +82,9 @@ is complete, then resumes on main.
   equivalent-path / self-consistency / teacher-forced gates, tiny model
   - Search online first: llama.cpp tests/test-sampling.cpp, HF test_logits_process.py, vLLM sampler tests +
     check_stop_strings, SGLang kl_test_utils.py, llama.cpp perplexity --kl-divergence
-- [ ] L4 iPhone on-device pipeline: LOAD_PIPELINE / GENERATE / CANCEL / RESULT in LokiHost, C++ text suite + E2E
+- [~] L4 (2026-11-29: LOAD_PIPELINE / GENERATE / FREE_PIPELINE work on the phone; tests/models/test_llama3_e2e.py
+  --device=iphone: 9 passed in 15 s (every 1B golden, equivalences, chat mode); left: CANCEL, redeploy with the jinja
+  clock-test fix, the C++ [text] suite green on the phone) iPhone on-device pipeline: LOAD_PIPELINE / GENERATE / CANCEL / RESULT in LokiHost, C++ text suite + E2E
   goldens on the phone
   - Search online first: MLX Swift LLMEval / llama.swiftui / ExecuTorch iOS LLaMA demo (on-device loops), iOS
     os_proc_available_memory + jetsam limits for LLM apps

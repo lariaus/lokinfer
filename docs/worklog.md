@@ -1676,3 +1676,11 @@ Night (phone back, autonomous):
   lokinfer-decode: 1B Mac TPOT 6.7 ms, 8B 39.4 ms (pipelined); bug found + fixed: the KV id record read a ring slot before
   the in-flight step wrote it (stale ids -> wrong prefix reuse; the KV itself was right). E2E tests: 12 passed in 35 s
   (all tiers). Checkpoint commit 7adcac0.
+- 18:05: L2 done + L4 mostly (1 h 45 min): Jinja agent finished (byte-identical on 10 families); found HF's
+  sanitize_control_tokens splits around control tokens (vs split_special_tokens merging through): new encodeUserTextAppend;
+  remote LOAD_PIPELINE / GENERATE / FREE_PIPELINE; LokiHost redeployed from the worktree (lost ~25 min: I wrapped
+  ios_deploy.sh in a second phone lock (it takes it itself: self-deadlock) and the worktree lacked lokinfer.local.json);
+  first iPhone E2E: weights already on the phone (5 MB upload, 6 s), 1B TPOT 19.6 ms (pipelined, below the 19.9 ms sync
+  forward-pass bench), TTFT 30 ms at 46 tokens, tokens identical to the Mac; E2E tests --device=iphone 9 passed in 15 s.
+  On-device C++ suite: 87 / 89 (2 = a jinja test pinned 20:00 UTC instead of 12:00: date differs in the phone's zone; fixed).
+  Scenario files built (1B + 8B, 6 each).

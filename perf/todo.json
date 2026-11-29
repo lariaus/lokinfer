@@ -18,7 +18,7 @@
      "title": "L1 reference goldens"
     },
     {
-     "status": "doing",
+     "status": "done",
      "title": "L2 vertical slice: decode CLI"
     },
     {
@@ -26,7 +26,7 @@
      "title": "L3 sampler/stops/chat/gates"
     },
     {
-     "status": "todo",
+     "status": "doing",
      "title": "L4 iPhone on-device pipeline"
     },
     {
@@ -204,7 +204,7 @@
    "phases": [
     "L"
    ],
-   "done": 2,
+   "done": 3,
    "total": 10
   }
  ]
