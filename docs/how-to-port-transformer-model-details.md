@@ -4331,6 +4331,16 @@ Keep a **control**: a quantity that must not move under the fault (the prompt to
 logits). A moved control flags a broken harness, not a broken model. Short inputs often pass position faults, so inject
 on the long case.
 
+**Measured in the Llama 3 port (2026-11-29, tests/models/test_llama3_e2e.py):**
+- O5 without a new graph: each teacher-forced position is a one-token extension on the cached prefix (the real
+  pipeline path), returning that position's top-64 log-probs + logsumexp (`top_logprobs`); the reference is the
+  forward-pass goldens' f64 logits at every decode row. KL(f64 || ours) on our top-64 + a lumped tail: 1B 1.1e-6
+  (short) / 2.0e-6 (medium), 8B 1.6e-6, i.e. ~4x *below* torch f16's own KL vs f64 (4.8e-6 / 7.2e-6 / 5.5e-6); 0 top-1
+  flips outside near-ties. Gate: mean <= 4 x torch f16's + 1e-5.
+- Break it on purpose: prefill RoPE positions shifted by one (`LOKINFER_TEXT_FAULT=pos+1`, test-only hook). The output
+  stays fluent; O1 first diverges only at **token 12** (at a non-tie), while the KL gate reads 3.8e-3 (~3000x the clean
+  value) from the first position. Position bugs hide from short greedy checks; the distribution gate is the sharp one.
+
 ### Tolerance discipline, goldens, flakes
 
 - **Write tolerances first.** Each tolerance is written in the test, with the measurement it comes from and the date,

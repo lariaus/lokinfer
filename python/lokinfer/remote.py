@@ -316,11 +316,12 @@ class RemoteDevice:
     def generate(self, pipeline_id: int, *, messages=None, raw_text: str | None = None, prompt_ids=None,
                  kwargs: dict | None = None, max_output_tokens: int = -1, ignore_eos: bool = False,
                  keep_cache: bool = True, reset: bool = False, session: int = 0,
-                 add_generation_prompt: bool = True, sampling: dict | None = None, stop=()) -> dict:
+                 add_generation_prompt: bool = True, sampling: dict | None = None, stop=(),
+                 top_logprobs: int = 0) -> dict:
         """One request through the whole pipeline on the device; every stamp in the reply is the device's clock."""
         req = {"session": session, "reset": reset, "max_output_tokens": max_output_tokens, "ignore_eos": ignore_eos,
                "keep_cache": keep_cache, "kwargs": kwargs or {}, "add_generation_prompt": add_generation_prompt,
-               "sampling": sampling or {}, "stop": list(stop)}
+               "sampling": sampling or {}, "stop": list(stop), "top_logprobs": top_logprobs}
         if prompt_ids is not None:
             req["prompt_ids"] = [int(x) for x in prompt_ids]
         elif raw_text is not None:

@@ -230,7 +230,10 @@ def main():
                             div = None
                             if ref is not None and eng != "lokinfer":
                                 div = next((k for k, (x, y) in enumerate(zip(r["output_ids"], ref)) if x != y), None)
-                            ttft = (r["t_first_emit"] - r["t_submit"]) / 1e6 if r["t_first_emit"] else None
+                            gate = engines_registry().get(eng, {}).get("token_gate")  # engines that can stream garbage
+                            if gate and div is not None and div < gate:
+                                problems.append(f"tokens diverge from lokinfer at {div} (< token_gate {gate})")
+                            ttft =(r["t_first_emit"] - r["t_submit"]) / 1e6 if r["t_first_emit"] else None
                             tpot = ((r["t_last_emit"] - r["t_first_emit"]) / 1e6 / (r["n_out"] - 1)
                                     if r["n_out"] > 1 and r["t_first_emit"] else None)
                             rec = {"session": session, "model": a.model, "device": a.device, "engine": eng,

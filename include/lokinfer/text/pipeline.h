@@ -65,6 +65,7 @@ struct GenerateRequest {
   bool keepCache = true;           // reuse the session's KV by longest common token prefix
   SamplingParams sampling;         // default: greedy (the decode graph's GPU argmax, pipelined)
   std::vector<std::string> stopStrings;  // matched on the streamed text; the match is not emitted (finish "stop")
+  int topLogprobs = 0;             // > 0: return the first generated position's top-k log-probabilities (tests: O5)
   std::function<void(std::string_view delta)> onDelta;  // non-empty UTF-8 text deltas, on the calling thread
   const std::atomic<bool>* cancel = nullptr;           // checked once per token and between prefill chunks
 };
@@ -76,6 +77,8 @@ struct GenerateResult {
   Finish finish = Finish::None;
   int32_t stopId = -1;
   int stopString = -1;             // index of the stop string that ended the request
+  std::vector<std::pair<int32_t, float>> topLogprobs;  // first position: (id, log p) of the k most likely, descending
+  double logsumexp = 0;            // of that position's full logits row
   GenerateStats stats;
 };
 

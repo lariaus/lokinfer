@@ -102,7 +102,7 @@ void bindText(nb::module_& parent) {
                           double temperature, int top_k, double top_p, double min_p, double repetition_penalty,
                           double presence_penalty, double frequency_penalty, uint64_t seed,
                           const std::vector<std::string>& stop,
-                          const std::vector<std::pair<int32_t, float>>& logit_bias) {
+                          const std::vector<std::pair<int32_t, float>>& logit_bias, int top_logprobs) {
         text::GenerateRequest r;
         r.sampling.temperature = temperature;
         r.sampling.topK = top_k;
@@ -114,6 +114,7 @@ void bindText(nb::module_& parent) {
         r.sampling.seed = seed;
         r.stopStrings = stop;
         r.sampling.logitBias = logit_bias;
+        r.topLogprobs = top_logprobs;
         r.addGenerationPrompt = add_generation_prompt;
         r.promptIds = prompt_ids;
         r.raw = raw;
@@ -152,6 +153,8 @@ void bindText(nb::module_& parent) {
         d["finish"] = std::string(text::finishName(res.finish));
         d["stop_id"] = res.stopId;
         d["stop_string"] = res.stopString;
+        d["top_logprobs"] = res.topLogprobs;
+        d["logsumexp"] = res.logsumexp;
         d["stats"] = stats;
         return d;
       }, nb::arg("messages") = "[]", nb::arg("raw_text") = "", nb::arg("raw") = false, nb::arg("kwargs") = "{}",
@@ -161,7 +164,7 @@ void bindText(nb::module_& parent) {
          nb::arg("top_p") = 1.0, nb::arg("min_p") = 0.0, nb::arg("repetition_penalty") = 1.0,
          nb::arg("presence_penalty") = 0.0, nb::arg("frequency_penalty") = 0.0, nb::arg("seed") = 0,
          nb::arg("stop") = std::vector<std::string>{},
-         nb::arg("logit_bias") = std::vector<std::pair<int32_t, float>>{});
+         nb::arg("logit_bias") = std::vector<std::pair<int32_t, float>>{}, nb::arg("top_logprobs") = 0);
 
   m.def("sample_token", [](const std::vector<float>& logits, double temperature, int top_k, double top_p, double min_p,
                            double repetition_penalty, uint64_t seed, int64_t position, const std::vector<int32_t>& history) {

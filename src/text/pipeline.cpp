@@ -16,6 +16,8 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <sstream>
@@ -114,6 +116,8 @@ struct TextModel::Impl {
   int layers = 0, kvWidth = 0, chunk = 2048, ctx = 8192, maxPos = 131072, depth = 1;
   int64_t vocab = 0;
   std::string bos, eos, tmplError;
+  int faultPosShift = 0;  // LOKINFER_TEXT_FAULT=pos+1 (tests only: "break it on purpose", details doc): RoPE positions
+                          // shifted by one in the prefill, the gates must catch it
   double loadMs = 0;
 };
 
@@ -163,6 +167,7 @@ Expected<std::shared_ptr<TextModel>> TextModel::load(const std::string& dir, con
   m.maxPos = static_cast<int>(m.man["max_positions"].asInt(131072));
   m.ctx = std::min(opts.ctxSize > 0 ? opts.ctxSize : 8192, m.maxPos);
   m.depth = std::clamp(opts.pipelineDepth, 0, 1);
+  if (const char* f = std::getenv("LOKINFER_TEXT_FAULT"); f && std::string(f) == "pos+1") m.faultPosShift = 1;
   if (!gpu()) return Status::error("the text pipeline needs a GPU");
   auto pf = loadGraph(dir, m.man["graphs"]["prefill.gpu"]);
   if (!pf) return Status::error("prefill graph: " + pf.status().message());
@@ -348,7 +353,7 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
       return res;
     }
     const int e = std::min(P, b + m.chunk);
-    int64_t pos = b;
+    int64_t pos = b + m.faultPosShift;
     const std::array<rt::TensorView, 3> in{view(ids64.data() + b, DType::I64, {e - b}),
                                            view(&pos, DType::I64, {1}), kvv};
     out.clear();
@@ -357,6 +362,21 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
     ++st.prefillChunks;
   }
   st.t.prefillDone = nowNs();
+  if (req.topLogprobs > 0) {  // the prefill's last-row logits: log-softmax over the full row, top k
+    const auto* lg = static_cast<const float*>(s.logits->data);
+    double mx = -1e300;
+    for (int64_t i = 0; i < m.vocab; ++i) mx = std::max(mx, static_cast<double>(lg[i]));
+    double z = 0;
+    for (int64_t i = 0; i < m.vocab; ++i) z += std::exp(static_cast<double>(lg[i]) - mx);
+    res.logsumexp = mx + std::log(z);
+    std::vector<int32_t> idx(static_cast<size_t>(m.vocab));
+    for (int64_t i = 0; i < m.vocab; ++i) idx[static_cast<size_t>(i)] = static_cast<int32_t>(i);
+    const size_t k = std::min<size_t>(static_cast<size_t>(req.topLogprobs), idx.size());
+    std::partial_sort(idx.begin(), idx.begin() + static_cast<std::ptrdiff_t>(k), idx.end(),
+                      [&](int32_t a, int32_t b) { return lg[a] != lg[b] ? lg[a] > lg[b] : a < b; });
+    for (size_t i = 0; i < k; ++i)
+      res.topLogprobs.emplace_back(idx[i], static_cast<float>(lg[idx[i]] - res.logsumexp));
+  }
   SamplingParams sp = req.sampling;
   sp.noPenalty.insert(sp.noPenalty.end(), m.stop.begin(), m.stop.end());  // a penalized stop id can make a model unable to stop
   const bool sampled = sp.needsLogits();

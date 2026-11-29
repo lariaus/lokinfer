@@ -307,3 +307,83 @@ def test_1b_stop_string(request):
     r = p.generate(prompt_ids=c["prompt_ids"], max_output_tokens=64, stop=[word, "never-appears"], on_delta=deltas.append)
     assert r["finish"] == "stop" and r["stop_string"] == 0
     assert r["text"] == full[:full.index(word)] and "".join(deltas) == r["text"]
+
+
+def _lumped_kl(p_ref: np.ndarray, top_ids, top_lp) -> float:
+    """KL(ref || ours) on our top-k support plus one lumped tail bucket (ours: top-k log-probs; ref: a full row)."""
+    q = np.exp(np.asarray(top_lp, np.float64))
+    ids = np.asarray(top_ids)
+    p = p_ref[ids]
+    kl = float(np.sum(np.where(p > 0, p * (np.log(np.maximum(p, 1e-300)) - np.log(q)), 0.0)))
+    p_rest, q_rest = max(1.0 - p.sum(), 0.0), max(1.0 - q.sum(), 1e-12)
+    return kl + (p_rest * (np.log(p_rest) - np.log(q_rest)) if p_rest > 0 else 0.0)
+
+
+def _softmax64(x):
+    x = np.asarray(x, np.float64)
+    e = np.exp(x - x.max())
+    return e / e.sum()
+
+
+@pytest.mark.parametrize("size_case", ["1b:short", pytest.param("1b:medium", marks=pytest.mark.slow),
+                                       pytest.param("8b:short", marks=[pytest.mark.slow, pytest.mark.local_only])])
+def test_teacher_forced_kl_gate(request, size_case):
+    """O5: at every decode row of the golden, teacher-force the golden prefix (one-token extensions on the cached KV,
+    the real pipeline path) and compare our next-token distribution with the f64 reference (top-64 + a lumped tail).
+    Gate: mean KL <= 4 x torch f16's own mean KL vs f64 (+ 1e-5), and top-1 = f64's argmax except at near-ties."""
+    size, name = size_case.split(":")
+    c = _case(size, name)
+    npz = Path(os.path.expanduser(c["npz"]))
+    if not npz.exists():
+        pytest.skip(f"{npz} missing")
+    ref = np.load(npz)
+    rows, seq = ref["rows"], list(c["prompt_ids"]) + list(c["gen_ids"])
+    dec = np.nonzero(rows >= len(c["prompt_ids"]) - 1)[0][:32]
+    p = _pipe(request, size)
+    p.reset()
+    ours, torch16, flips = [], [], 0
+    for i in dec:
+        r = int(rows[i])
+        out = p.generate(prompt_ids=seq[:r + 1], max_output_tokens=1, top_logprobs=64)
+        top = out["top_logprobs"]
+        p_ref = _softmax64(ref["g_true_logits"][i])
+        ours.append(_lumped_kl(p_ref, [t[0] for t in top], [t[1] for t in top]))
+        t16 = np.asarray(ref["torch16_logits"][i], np.float64)
+        t16_lp = t16 - (t16.max() + np.log(np.exp(t16 - t16.max()).sum()))
+        k = np.argsort(-t16)[:64]
+        torch16.append(_lumped_kl(p_ref, k, t16_lp[k]))
+        j = r - (len(c["prompt_ids"]) - 1)
+        if top[0][0] != int(ref["g_true_argmax"][j]) and ref["g_true_margin"][j] >= TAU:
+            flips += 1
+    m_ours, m_t16 = float(np.mean(ours)), float(np.mean(torch16))
+    print(f"\n{size_case}: mean KL ours {m_ours:.3e}, torch f16 {m_t16:.3e}, max ours {max(ours):.3e}, flips {flips}")
+    assert flips == 0, "top-1 differs from the f64 argmax outside a near-tie"
+    assert m_ours <= 4 * m_t16 + 1e-5, (m_ours, m_t16)
+
+
+@pytest.mark.slow
+@pytest.mark.local_only
+def test_gates_fail_on_injected_fault(monkeypatch):
+    """Break it on purpose (details doc "Break it on purpose"): with the prefill's RoPE positions shifted by one
+    (LOKINFER_TEXT_FAULT=pos+1) the O1 greedy check and the O5 KL gate must both fail; a gate never shown to fail
+    proves nothing."""
+    from lokinfer import _lokinfer as C
+    monkeypatch.setenv("LOKINFER_TEXT_FAULT", "pos+1")
+    m = C.text.TextModel.load(_folder("1b"), warmup=False)
+    s = C.text.Session(m)
+    c = _case("1b", "short")
+    ref = np.load(Path(os.path.expanduser(c["npz"])))
+    r = s.generate(prompt_ids=c["prompt_ids"], max_output_tokens=16)
+    first = next((i for i, (a, b) in enumerate(zip(r["output_ids"], c["gen_ids"])) if a != b), None)
+    o1_fails = first is not None and ref["g_true_margin"][first] >= TAU
+    rows, seq = ref["rows"], list(c["prompt_ids"]) + list(c["gen_ids"])
+    dec = np.nonzero(rows >= len(c["prompt_ids"]) - 1)[0][:8]
+    kls = []
+    for i in dec:
+        s.reset()
+        out = s.generate(prompt_ids=seq[:int(rows[i]) + 1], max_output_tokens=1, top_logprobs=64)
+        kls.append(_lumped_kl(_softmax64(ref["g_true_logits"][i]), [t[0] for t in out["top_logprobs"]],
+                              [t[1] for t in out["top_logprobs"]]))
+    print(f"\ninjected fault: O1 first divergence {first}, mean KL {np.mean(kls):.3e}")
+    assert o1_fails, "O1 did not catch the position fault"
+    assert np.mean(kls) > 1e-3, "the KL gate did not catch the position fault"

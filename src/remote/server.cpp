@@ -402,6 +402,7 @@ class Session {
         r.sampling.logitBias.emplace_back(static_cast<int32_t>(b[0].asInt()), static_cast<float>(b[1].asDouble()));
     }
     for (const auto& st : q["stop"].array) r.stopStrings.push_back(st.asString());
+    r.topLogprobs = static_cast<int>(q["top_logprobs"].asInt(0));
     r.maxOutputTokens = static_cast<int>(q["max_output_tokens"].asInt(-1));
     r.ignoreEos = q["ignore_eos"].kind == json::Value::Kind::Bool && q["ignore_eos"].boolean;
     r.keepCache = q["keep_cache"].kind != json::Value::Kind::Bool || q["keep_cache"].boolean;
@@ -424,6 +425,15 @@ class Session {
     o.object["finish"] = str(text::finishName(res->finish));
     o.object["stop_id"] = num(res->stopId);
     o.object["stop_string"] = num(res->stopString);
+    json::Value tl; tl.kind = json::Value::Kind::Array;
+    for (const auto& [id, lp] : res->topLogprobs) {
+      json::Value e; e.kind = json::Value::Kind::Array;
+      e.array.push_back(num(id));
+      e.array.push_back(num(lp));
+      tl.array.push_back(std::move(e));
+    }
+    o.object["top_logprobs"] = tl;
+    o.object["logsumexp"] = num(res->logsumexp);
     json::Value s; s.kind = json::Value::Kind::Object;
     s.object["prompt_tokens"] = num(st.promptTokens);
     s.object["cached_tokens"] = num(st.cachedTokens);

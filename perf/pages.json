@@ -10,6 +10,10 @@
    "title": "Model results",
    "href": "results.html",
    "summary": "summary.json"
+  },
+  {
+   "title": "E2E text models",
+   "href": "e2e.html"
   }
  ],
  "main_variants": {
