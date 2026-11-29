@@ -3904,6 +3904,12 @@ do not need real weights.
 
 Real-model tests then only have to prove the numerics, not the plumbing.
 
+**Llama 3 port (2026-11-29): the tiny model was not needed.** The family's smallest real model (Llama 3.2 1B) runs every
+pipeline-logic test (prefix reuse, pipelined vs synchronous, stops, context limit, chat mode, sampling seeds, teacher
+forcing) in 3-15 s on the Mac and 15 s on the phone, with real (peaked) distributions, so no near-tie handling for
+random weights. Build the tiny model only when the family's smallest model is too slow for the default tier (> ~30 s)
+or does not fit the phone.
+
 ### Proposed file layout and golden formats
 
 | what | where | notes |
