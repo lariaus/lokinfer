@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items.",
- "updated": "2026-11-28 17:33",
+ "updated": "2026-11-29",
  "items": [
   {
    "status": "done",
@@ -89,12 +89,13 @@
  ],
  "progress": [
   {
-   "label": "Llama 3 MXFP8 port",
+   "label": "Llama 3 MXFP8 / MXFP4 ports",
    "phases": [
-    "G"
+    "G",
+    "H"
    ],
-   "done": 17,
-   "total": 17
+   "done": 35,
+   "total": 35
   }
  ]
 }

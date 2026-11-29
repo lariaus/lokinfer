@@ -1,7 +1,8 @@
 """MLX microscaling checkpoints (mlx_lm.convert -q --q-mode mxfp8 | mxfp4; the MX ports G / H,
 docs/impl-notes/llama3-mx-port-plan.md): read the safetensors and dequantize exactly. Pure numpy (no MLX needed).
 
-Layout (MLX 0.32, checked against mx.dequantize bit for bit: tests/models/test_llama3_mx_format.py):
+Layout (MLX 0.32, checked against mx.dequantize bit for bit on q / gate / down_proj and the embedding, both modes;
+tests/models/test_llama3_mx.py checks the fold against dequant):
 - `<name>.weight` uint32 [N, K * bits / 32]: the elements packed little-endian, element j of a word at bits
   bits * (j % per_word) (mxfp8: 4 per word, FP8 E4M3; mxfp4: 8 per word, FP4 E2M1).
 - `<name>.scales` uint8 [N, K / 32]: one E8M0 scale per 32 consecutive values of a row, 2^(e - 127). No biases.

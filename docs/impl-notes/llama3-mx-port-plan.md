@@ -25,8 +25,9 @@ gate_proj / the embedding, both modes):
   dequant is therefore exact for MXFP4 and exact up to that one weight for MXFP8 (documented, like the Q8_0 3B's 9
   norm gains).
 - Conversion source: meta-llama/Llama-3.2-3B-Instruct (local, rev 0cb88a4) = the same bf16 weights as
-  mlx-community/Llama-3.2-3B-Instruct-bf16 (rev 6d88ba4, downloading for a byte-compare of the converted files: the
-  hub's Xet transfer stalled, HF_HUB_DISABLE_XET=1 runs at ~1 MB/s).
+  mlx-community/Llama-3.2-3B-Instruct-bf16 (rev 6d88ba4): checked 2026-11-29, all 254 tensors bit-identical (same
+  names, shapes, bf16 bits), so the converted MXFP8 / MXFP4 files are exactly what `mlx_lm.convert` makes from the
+  mlx-community checkpoint (the hub's Xet transfer had stalled; HF_HUB_DISABLE_XET=1 finished it).
 
 ## Design
 
