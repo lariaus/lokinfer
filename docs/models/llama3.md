@@ -45,6 +45,26 @@ toks = M.greedy_dec(gen, dec, prompt_ids, max_new, kv=kv)
 `basic` (one op per reference step: embedding, rmsnorm, gemm, rope_tab, kv_write, attention_gqa, silu_mul, lm_head)
 and `opt` (below).
 
+## E2E pipeline (chat / completion)
+
+The f16 1B and 8B run end to end through the text layer (docs/text-pipeline.md; plan docs/impl-notes/llama3-e2e-plan.md):
+
+```
+.venv/bin/python -m models.llama3.export_text 1b|8b     # model folder in ~/.cache/lokinfer/models/llama-3.x-...-instruct
+build/lokinfer-chat -m llama-3.2-1b-instruct
+build/lokinfer-decode -m llama-3.1-8b-instruct -p "..." -n 256 --dump-stats
+```
+
+- Tokenizer: Llama 3's tiktoken-style BPE (`\p{N}{1,3}` digit runs, `ignore_merges`), identical to HF; chat template:
+  the checkpoint's Jinja template (3.1 and 3.2 differ: 3.2 renders today's date unless `date_string` is passed; tests and
+  benchmarks pin it). Stop ids: 128001, 128008, 128009. Defaults from `generation_config.json`: temperature 0.6, top-p 0.9.
+- Decode: the token-in / token-out graph (certified-head argmax on the GPU), one step in flight; RoPE + the KV write
+  fused into the decode attention (head dim 128 and 64). Prefill: chunks of 2048 on the prefill graph.
+- Correctness: tests/models/test_llama3_e2e.py (greedy goldens with teacher-forced near-tie continuation, teacher-forced
+  KL ~4x below torch f16's own vs f64, equivalence and stop tests; `--device=iphone` runs them on the phone).
+- Benchmarks: bench/e2e (scenarios chat-short 128/256, answer-long 256/1024, balanced 1024/512, prompt-long 2048/128,
+  prompt-xl 8192/128, multiturn-warm), dashboard page perf/e2e.html.
+
 ## Graph (opt)
 
 Per layer: rmsnorm + QKV GEMM (one [q; k; v] weight), `rope_kv_opt` (RoPE from a precomputed f32 `inv_freq` table +
