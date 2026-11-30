@@ -4,184 +4,8 @@
  "items": [
   {
    "status": "doing",
-   "phase": "L",
-   "title": "Llama 3 E2E: 8B Mac + 1B iPhone (f16)",
-   "eta_hours": 30,
-   "research": "guide + details doc per section; llama.cpp server/chat, mlx-lm generate, vLLM detok, tiktoken, MLX Swift / Core AI runners",
-   "sub": [
-    {
-     "status": "done",
-     "title": "L0 plan + research"
-    },
-    {
-     "status": "done",
-     "title": "L1 reference goldens"
-    },
-    {
-     "status": "done",
-     "title": "L2 vertical slice: decode CLI"
-    },
-    {
-     "status": "done",
-     "title": "L3 sampler/stops/chat/gates"
-    },
-    {
-     "status": "done",
-     "title": "L4 iPhone on-device pipeline (CANCEL on device passed)"
-    },
-    {
-     "status": "done",
-     "title": "L5 config knobs"
-    },
-    {
-     "status": "done",
-     "title": "L6 E2E dashboard + recorded baselines",
-     "sub": [
-      {
-       "status": "done",
-       "title": "L6.1 scenarios + stored prompts + run.py harness (rounds, rotation, assertions, raw records)"
-      },
-      {
-       "status": "done",
-       "title": "L6.2 baseline workers with identical f16 weights: llama.cpp (Mac + iPhone), MLX (Mac), MLX Swift (iPhone), Core AI (iPhone + Mac 1B)"
-      },
-      {
-       "status": "done",
-       "title": "L6.3 quick sessions (iPhone 3 engines; 8B Mac lokinfer vs MLX): lokinfer ahead everywhere"
-      },
-      {
-       "status": "done",
-       "title": "L6.4 Core AI iPhone rows recorded (2026-11-30)"
-      },
-      {
-       "status": "done",
-       "title": "L6.5 recorded 8B Mac session (18 rows): TTFT first everywhere; TPOT behind MLX on 4 / 6"
-      },
-      {
-       "status": "done",
-       "title": "L6.6 recorded 1B iPhone session: lokinfer #1 in 6 / 6 scenarios (TTFT + TPOT)"
-      },
-      {
-       "status": "done",
-       "title": "L6.7 re-recorded 8B Mac: TPOT ahead of MLX 4/6, TTFT behind 4/6 (heat)"
-      }
-     ]
-    },
-    {
-     "status": "doing",
-     "title": "L7 easy wins",
-     "sub": [
-      {
-       "status": "done",
-       "title": "L7.1 fused RoPE + KV-write decode attention hd128 + hd64 (kept, bit-exact)"
-      },
-      {
-       "status": "done",
-       "title": "L7.2 prefill_kv graph: no LM head on non-final prefill chunks"
-      },
-      {
-       "status": "done",
-       "title": "L7.3 iPhone decode-loop levers: no gain, defaults kept"
-      },
-      {
-       "status": "done",
-       "title": "L7.4 8B steel swizzle re-A/B: no gain (throttled Mac), stays opt-in"
-      },
-      {
-       "status": "todo",
-       "title": "L7.5 8B prefill: per-op GEMM tiles (candidate 3)",
-       "eta_hours": 1.5
-      },
-      {
-       "status": "todo",
-       "title": "L7.6 8B prefill: one-loop SwiGLU (candidate 4)",
-       "eta_hours": 1.5
-      },
-      {
-       "status": "todo",
-       "title": "L7.7 GPU argmax for token 0 (candidate 9)",
-       "eta_hours": 1.5
-      }
-     ]
-    },
-    {
-     "status": "doing",
-     "title": "L8 beat the references, then ourselves",
-     "sub": [
-      {
-       "status": "done",
-       "title": "L8.1 iPhone prefill-attention research (agent) + roofline check (GEMMs at the tensor peak)"
-      },
-      {
-       "status": "done",
-       "title": "L8.2 iPhone tensor attention variant 7: default (prompt-xl TTFT -2.6 %)"
-      },
-      {
-       "status": "done",
-       "title": "L8.3 Mac small-T extend attention: rows + key-split flash, default (warm TTFT 8B -19..-34 %)"
-      },
-      {
-       "status": "done",
-       "title": "L8.4 iPhone small-T paths measured: rejected (tensor kernel already fast)"
-      },
-      {
-       "status": "done",
-       "title": "L8.5 harness fixes: --lk-settings applied, CoreDevice name retry, daemons resumed on SIGTERM"
-      },
-      {
-       "status": "done",
-       "title": "L8.8 Mac decode energy: found (K-split GEMV fixed cost), fixed via L8.9"
-      },
-      {
-       "status": "done",
-       "title": "L8.9 Mac GEMV default ks8x2 (cool = ks8x1 at -6 % W, warm -7..-15 %)"
-      },
-      {
-       "status": "done",
-       "title": "L8.6 LokiHost redeployed with variant 7 (prompt-xl TTFT 2063-2067 ms in the recorded run)"
-      },
-      {
-       "status": "doing",
-       "title": "L8.10 Mac long prefill: tied with MLX; K4 attention research (MFA design) running",
-       "eta_hours": 3.0
-      },
-      {
-       "status": "todo",
-       "title": "L8.7 from the recorded sessions: pick the closest cells per device and attack them (research first)",
-       "eta_hours": 2.0
-      }
-     ]
-    },
-    {
-     "status": "doing",
-     "title": "L9 release tier + docs, then v0.0.3",
-     "sub": [
-      {
-       "status": "done",
-       "title": "L9.1 Mac release tier 19 min; runtime GPU-release bug fixed; 8-bit 8B tests -> T after reboot"
-      },
-      {
-       "status": "done",
-       "title": "L9.2 iPhone targeted set green (E2E + attention kernels, ~3.5 min)"
-      },
-      {
-       "status": "doing",
-       "title": "L9.3 final doc sweep (details doc, models/llama3.md, diaries, plan closing)",
-       "eta_hours": 1.0
-      },
-      {
-       "status": "todo",
-       "title": "L9.4 then: v0.0.3 full test + tag on main, rebase next onto the tag, drop the worktree",
-       "eta_hours": 1.0
-      }
-     ]
-    }
-   ]
-  },
-  {
-   "status": "todo",
    "phase": "T",
-   "title": "Full test + v0.0.3 tag (paused)",
+   "title": "Full test + v0.0.3 tag (resumed after L)",
    "eta_hours": 3,
    "research": "docs/how-to-full-lokinfer-test.txt; pytest remote-device sharding, on-device test oracles",
    "sub": [
@@ -243,12 +67,12 @@
  ],
  "progress": [
   {
-   "label": "Llama 3 E2E (L)",
+   "label": "Full test + v0.0.3 (T)",
    "phases": [
-    "L"
+    "T"
    ],
-   "done": 28,
-   "total": 38
+   "done": 0,
+   "total": 0
   }
  ]
 }
