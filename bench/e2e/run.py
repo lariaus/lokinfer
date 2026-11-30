@@ -7,7 +7,9 @@ One worker process per engine (bench/e2e/workers/engines.json), alive only durin
 memory). Per round the engine order rotates; each engine: load, identical-ids check (first round), warm-up (every
 scenario once: engines that compile per shape must not pay it in the timed runs, then the shortest scenario until >= 3
 requests and >= 1 s), then `repeats` timed runs per scenario. iPhone: lokinfer runs through LokiHost (GENERATE, device
-stamps); a cool-down to thermal "nominal" before each round. Mac: the whole session holds the macbench lock.
+stamps); a cool-down to thermal "nominal" before each round. Mac: a die-temperature cool-down before every engine
+block (scripts/mac_wait_cool.py); --record needs rounds = a multiple of the engine count (balanced rotation); the whole
+session holds the macbench lock.
 Raw records: perf/e2e-raw/<session>.jsonl; with --record the aggregated rows go to perf/e2e-results.json.
 """
 from __future__ import annotations
@@ -170,6 +172,10 @@ def main():
         if a.record:
             sys.exit("--quick runs are not recorded")
     engines = a.engines.split(",")
+    if a.record and a.rounds % len(engines):
+        # rotation is only balanced when every engine runs in every slot equally often (2026-11-30: 2 rounds x 3
+        # engines put lokinfer first then last, after ~50 min of the others' load)
+        sys.exit(f"--record needs --rounds as a multiple of the {len(engines)} engines (balanced rotation)")
     scen = [s for s in S.load(a.model) if (not a.scenarios or s["id"] in a.scenarios.split(","))
             and (s["devices"] == "all" or a.device in s["devices"])]
     session = dt.datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
@@ -309,6 +315,8 @@ def _session(a, scen, session, raw_path, paused):
                 dev.reconnect()
             order = engines[rnd % len(engines):] + engines[:rnd % len(engines)]
             for eng in order:
+                if a.device == "mac-gpu":  # every engine block starts cool (no engine inherits another's heat)
+                    subprocess.run([sys.executable, str(ROOT / "scripts" / "mac_wait_cool.py")])
                 for attempt in range(3):
                     try:
                         run_engine_block(eng, rnd, attempt)
@@ -333,7 +341,7 @@ def _session(a, scen, session, raw_path, paused):
                "ttft": summarize(d["ttft"]), "tpot": summarize(d["tpot"]), "isl": s["isl"], "osl": s["osl"],
                "problems": sorted(set(d["problems"])), "first_divergence_index": min((x for x in d["div"] if x is not None), default=None),
                "engine_version": meta.get(eng, {}).get("version"), "knobs": meta.get(eng, {}).get("knobs"),
-               "rounds": a.rounds, "repeats": a.repeats, "order": "rotated", "session": session,
+               "rounds": a.rounds, "repeats": a.repeats, "order": "rotated" if a.device != "mac-gpu" else "rotated, cool-down per block", "session": session,
                "measured_at": dt.datetime.now().isoformat(timespec="seconds"), "raw": str(raw_path.relative_to(ROOT))}
         rows.append(row)
         if row["ttft"]:

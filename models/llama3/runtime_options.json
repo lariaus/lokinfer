@@ -2,9 +2,11 @@
  "_comment": "Llama 3 f16 tuned runtime settings per target (docs/runtime.md 'Runtime options'). 2026-11-15: started from Qwen3-ASR's tuned LM settings (same kernels: [N, K] decode GEMVs, steel prefill GEMMs, K-split LM head, flash attention); re-tuned for Llama in L12 (docs/impl-notes/llama3-f16-port-plan.md).",
  "mac-gpu": {
   "f16.attn_flash2": "keys<=2048:off; *:bk16_q0_f0",
+  "f16.attn_steel": "bk16_h0",
+  "_why_f16.attn_steel": "2026-11-30 (E2E L8.15): lk_f16o_attn_steel = MLX v0.32.4 steel_attention's body on its vendored steel/attn loaders and MMA (K staged transposed, float MMA inputs) with compile-time aligned variants for the 2048-token chunks. Attention race (8B heads, T = 2048 at pos 0 / 2048 / 4096 / 6144 + T = 1024, GPU-resident, interleaved with MLX): 4.84 / 14.3 / 25.3-26.4 / 37.7-38.1 / 1.29 ms vs MLX 5.03 / 14.2-14.5 / 25.8-26.3 / 36.2-36.8 / 1.48 and the previous flash2 rule 6.07 / 17.1 / 29.9 / 44.2 / 1.57 (-15 % per prompt-xl layer). Takes precedence over f16.attn_flash2 (kept as the fallback). 60 kernel tests + slow 8B golden tests.",
   "f16.swiglu_split": "rows<=160:split; *:fused",
-  "f16.gemv_nk": "ks8x2",
-  "_why_f16.gemv_nk": "2026-11-30 (E2E L8.9, 8B decode under prof-lokinfer power, cool + warm + hot passes): ks8x2 vs ks8x1: cool 39.2 / 39.2 vs 38.9 / 41.7 ms at -6 % GPU W; warm (interleaved) 41.3 / 41.6 vs 44.7-50.0 ms; 8x4 / 16x4 use 20-30 % less W and win only when heavily throttled (~450 MHz) but lose 5-10 % cool. ks8x1 was Qwen3-ASR's choice, picked on cool time only. Details: docs/optimization-diaries/llama3-8b-e2e-f16-mac-gpu.md.",
+  "f16.gemv_nk": "ks4x4v8",
+  "_why_f16.gemv_nk": "2026-11-30 (E2E L8.15): ks4x4v8 = 4 simdgroups x 4 rows, 8 halves per lane per K step (22-39 GPRs instead of 35-66; ks8x2 ran ONE K step per thread at K = 4096, ~4 instructions per MAC). Sustained 512-token decode under prof-lokinfer power, 2 rounds: 42.2 / 42.3 ms at 13.1 / 12.8 GPU W (0.545 J/token) vs ks8x2 42.4 / 42.1 ms at 14.2 / 14.3 W (0.60 J/token), MLX 0.51; GEMV race -13..-15 % J per GEMV at +1-3 % full-clock time. Greedy tokens differ from ks8x2 (4-way K split = another summation order); the slow 8B golden tests pass (10 / 10). Before: ks8x2 (L8.9, ties ks8x1 cool at -6 % W). Details: docs/optimization-diaries/llama3-8b-e2e-f16-mac-gpu.md.",
   "f16.rms_gemv_fused": "2",
   "f16.steel_shift_m": "1",
   "f16.steel_splitk": "1024",

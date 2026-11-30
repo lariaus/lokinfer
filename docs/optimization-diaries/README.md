@@ -1,5 +1,7 @@
 # Optimization diaries
 
+**Done means the recorded results meet the goal on every card.** A phase or perf item is complete only when the recorded result pages (perf/e2e.html, perf/results.html) show the goal met on every cell (for a "beat the references" goal: lokinfer #1 on every scenario / case, by a clear margin). Before marking anything done, open the page, quote its #1 counts and compare them with the goal. Side measurements, roofline or "hardware limit" arguments and "no levers left" never substitute; if blocked, say so and ask. (2026-11-30: the Llama 3 E2E phase was closed while perf/e2e.html showed the Mac card at 2 / 6, and had to be reopened.)
+
 A diary is a dated log of every optimization experiment on one subject: what was tried, how it was measured, the
 numbers, and the decision. Its job is memory: before trying an idea, read the diary and skip what already failed
 (or know exactly what would have to be different to retry it). Started 2026-11-13 (user request).

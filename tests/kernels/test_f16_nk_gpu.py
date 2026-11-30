@@ -32,6 +32,14 @@ VARIANTS = [{}, {"f16.gemm": "tensor"}, {"f16.gemv_nk": "8x2"}, {"f16.gemv_nk": 
             {"f16.gemv_nk": "ks8x1", "f16.rms_gemv_fused": "2"},
             # the Mac Llama 3 f16 default since 2026-11-30 (E2E L8.9): ks8x2, plain and with the folded rmsnorm
             {"f16.gemv_nk": "ks8x2"}, {"f16.gemv_nk": "ks8x2", "f16.rms_gemv_fused": "2"},
+            # more rows per x load (2026-11-30, E2E L8.11: decode energy per token), plain + folded rmsnorm
+            {"f16.gemv_nk": "ks8x4", "f16.gemv_nk_rms": "ks8x4", "f16.rms_gemv_fused": "2"}, {"f16.gemv_nk": "ks8x4"},
+            {"f16.gemv_nk": "ks4x8", "f16.gemv_nk_rms": "ks4x8", "f16.rms_gemv_fused": "2"},
+            {"f16.gemv_nk": "ks4x4", "f16.gemv_nk_rms": "ks4x4", "f16.rms_gemv_fused": "2"},
+            # 8 halves per lane per K step (_v8, 2026-11-30 L8.15: fewer registers, more steps), plain + folded rmsnorm
+            {"f16.gemv_nk": "ks8x2v8"}, {"f16.gemv_nk": "ks8x2v8", "f16.gemv_nk_rms": "ks8x2v8", "f16.rms_gemv_fused": "2"},
+            {"f16.gemv_nk": "ks2x4v8", "f16.gemv_nk_rms": "ks2x4v8", "f16.rms_gemv_fused": "2"},
+            {"f16.gemv_nk": "ks4x4v8", "f16.gemv_nk_rms": "ks4x4v8", "f16.rms_gemv_fused": "2"},
             # one-loop SwiGLU GEMM (2026-11-30, E2E L8.10 K1: A staged once per K step for gate and up)
             {"f16.swiglu_one_loop": "1"}, {"f16.swiglu_one_loop": "1", "f16.steel_big_min_rows": "64"},
             # 128x64 big tiles incl. their SwiGLU twins (2026-11-30, L8.10 S2), forced from 64 rows

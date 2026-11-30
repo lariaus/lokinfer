@@ -301,10 +301,24 @@ lokinfer CPU, transformers MPS / CPU, mlx-audio via `bench/speech/runners/mlx_au
 
 ## E2E Text LLM Results (TTFT / TPOT) [built 2026-11-29]
 
+**What "explode the references" means (user, 2026-11-30)** - a port beats the fastest reference frameworks at all three levels, each by its own margin, so the wins compound into a much larger overall lead:
+1. kernel level: every kernel beats the references' kernels at every shape the scenarios use (prefill rows, KV lengths, decode), measured sustained (under the device's power cap), not only on a cool first run;
+2. forward-pass level: the whole forward pass (prefill chunk, decode step) beats the references' forward pass at every shape of the scenarios;
+3. E2E pipeline level: the recorded E2E scenarios beat the references' pipelines on every scenario (TTFT and TPOT).
+Winning (3) alone is possible without (1) and (2), but is not the goal: a win on each level is required. A tie at any level is not done; the recorded result pages decide.
+
+
+**Done means the recorded results meet the goal on every card.** A phase or perf item is complete only when the recorded result pages (perf/e2e.html, perf/results.html) show the goal met on every cell (for a "beat the references" goal: lokinfer #1 on every scenario / case, by a clear margin). Before marking anything done, open the page, quote its #1 counts and compare them with the goal. Side measurements, roofline or "hardware limit" arguments and "no levers left" never substitute; if blocked, say so and ask. (2026-11-30: the Llama 3 E2E phase was closed while perf/e2e.html showed the Mac card at 2 / 6, and had to be reopened.)
+
+
 bench/e2e/ (README there) measures whole pipelines: messages in, streamed text out, TTFT = text in -> first text out,
 TPOT = (E2E - TTFT) / (n - 1), greedy, warm process, identical f16 weights, fixed scenarios with stored ids.
 - Mac: `.venv/bin/python -m bench.e2e.run --model <id> --device mac-gpu --engines lokinfer,llamacpp,mlx [--record]`
-  (one worker process per engine, rounds with rotated order, the assertions, Photos ML daemons paused for the session).
+  (one worker process per engine, rounds with rotated order, the assertions, Photos ML daemons paused for the session;
+  a die-temperature cool-down before EVERY engine block, scripts/mac_wait_cool.py, and --record refuses a round count
+  that is not a multiple of the engine count: 2026-11-30, 2 rounds x 3 engines ran lokinfer first then last after
+  ~50 min of the others' load, +30-50 % TTFT in its late slot. Die temps: scripts/mac_soc_temp.py, IOKit HID, no sudo;
+  powermetrics' thermal pressure stays "Nominal" while the package heats).
 - iPhone: `.venv/bin/python -m bench.e2e.iphone_baselines --model llama-3.2-1b-instruct --engines
   lokinfer,llamacpp,mlx-swift [--record]` (lokinfer in LokiHost, baselines in their harness apps; cool-down per block);
   Core AI: bench/e2e/workers/coreai_iphone.py.

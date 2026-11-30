@@ -550,7 +550,10 @@ mainEl.addEventListener("click", ev => {
 });
 addEventListener("hashchange", () => { pendingScroll = routeModel(); render(lastDb); });
 poll();
-setInterval(poll, 3000);
+// Poll only while the tab is visible (a hidden dashboard re-parsing results every 3 s loads the benchmark machine;
+// 2026-12-01), and refresh at once when it becomes visible again.
+setInterval(() => { if (document.visibilityState === "visible") poll(); }, 3000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") poll(); });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => render(lastDb));
 
 // Reload when this page's own HTML changes on disk (the polls above only refresh the data).
@@ -558,7 +561,7 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => rend
   const self = location.pathname.endsWith("/") ? "index.html" : location.pathname.split("/").pop();
   const get = async () => { try { const r = await fetch(self, { cache: "no-store" }); return r.ok ? r.text() : null; } catch (e) { return null; } };
   const first = await get();
-  setInterval(async () => { const t = await get(); if (first && t && t !== first) location.reload(); }, 3000);
+  setInterval(async () => { if (document.visibilityState !== "visible") return; const t = await get(); if (first && t && t !== first) location.reload(); }, 3000);
 })();
 </script>
 </body>

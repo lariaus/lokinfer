@@ -1249,6 +1249,7 @@ struct NkPsos {
   // I4.48: -3 to -10 % vs its kernel_mul_mv_f16_f32_4 on cold Qwen decode weights); the gemv_nk kernels stay loaded
   // as the fallback for K % 16 != 0 / unaligned rows
   bool ks = false, rks = false;
+  bool v8 = false, rv8 = false;  // "ks...v8": the 8-halves-per-K-step kernels (_v8; 2026-11-30, L8.15)
   MTL::ComputePipelineState* gemvFb[2] = {};
   MTL::ComputePipelineState* rmsGemvFb[2] = {};
   // f16.swiglu_split (per rows): "split" = gate|up as one float-output steel GEMM over the 2N rows + lk_f16o_swiglu_rows
@@ -1269,13 +1270,18 @@ struct NkPsos {
   MTL::ComputePipelineState* fr[3][2][2] = {};
 };
 
-Status parseGemvShape(PrepareCtx& pc, const char* key, uint32_t& sg, uint32_t& r, bool* ks = nullptr) {
+// "SGxR", "ksSGxR" or "ksSGxRv8" (v8: 8 halves per lane per K step, the _v8 kernels; K-split shapes only)
+Status parseGemvShape(PrepareCtx& pc, const char* key, uint32_t& sg, uint32_t& r, bool* ks = nullptr,
+                      bool* v8 = nullptr) {
   if (std::string v = kernelSetting(pc, key); !v.empty()) {
     const bool k = ks && v.rfind("ks", 0) == 0;
     if (k) v = v.substr(2);
+    const bool h8 = k && v8 && v.size() > 2 && v.compare(v.size() - 2, 2, "v8") == 0;
+    if (h8) v = v.substr(0, v.size() - 2);
     if (std::sscanf(v.c_str(), "%ux%u", &sg, &r) != 2)
-      return Status::error(std::string(key) + ": expected SGxR or ksSGxR, got " + v);
+      return Status::error(std::string(key) + ": expected SGxR, ksSGxR or ksSGxRv8, got " + v);
     if (ks) *ks = k;
+    if (v8) *v8 = h8;
   }
   return Status::ok();
 }
@@ -1283,29 +1289,31 @@ Status parseGemvShape(PrepareCtx& pc, const char* key, uint32_t& sg, uint32_t& r
 Status prepareNk(PrepareCtx& pc, const Op&, void** state) {
   auto* s = new NkPsos();
   Status st = loadGemmPsos(pc, s->gemm);
-  if (st.isOk()) st = parseGemvShape(pc, "f16.gemv_nk", s->sg, s->r, &s->ks);
-  if (st.isOk()) st = parseGemvShape(pc, "f16.gemv_nk_rms", s->rsg, s->rr, &s->rks);
+  if (st.isOk()) st = parseGemvShape(pc, "f16.gemv_nk", s->sg, s->r, &s->ks, &s->v8);
+  if (st.isOk()) st = parseGemvShape(pc, "f16.gemv_nk_rms", s->rsg, s->rr, &s->rks, &s->rv8);
   {
     const std::string f = kernelSetting(pc, "f16.rms_gemv_fused", "0");
     s->fusedRms = f == "1";
     s->rmsInline = f == "2";
   }
   if (s->rmsInline) {
-    if (s->rks) s->isg = s->rsg, s->ir = s->rr;
-    else if (s->ks) s->isg = s->sg, s->ir = s->r;
+    bool iv8 = false;
+    if (s->rks) s->isg = s->rsg, s->ir = s->rr, iv8 = s->rv8;
+    else if (s->ks) s->isg = s->sg, s->ir = s->r, iv8 = s->v8;
     for (int sw = 0; sw < 2 && st.isOk(); ++sw) {
-      const std::string fn = "lk_f16o_rmsi_gemv_ks_" + std::to_string(s->isg) + "x" + std::to_string(s->ir) + (sw ? "_swiglu" : "");
-      if (!(s->rmsiGemv[sw] = pc.gpu->pipeline(fn))) st = Status::error("missing " + fn + " (rmsi shapes: 8x1, 4x1, 4x2, 8x2)");
+      const std::string fn = "lk_f16o_rmsi_gemv_ks_" + std::to_string(s->isg) + "x" + std::to_string(s->ir) +
+                             (sw ? "_swiglu" : "") + (iv8 ? "_v8" : "");
+      if (!(s->rmsiGemv[sw] = pc.gpu->pipeline(fn))) st = Status::error("missing " + fn + " (rmsi shapes: 8x1, 4x1, 4x2, 8x2, 8x4, 4x4, 4x8, 2x4, 2x8)");
     }
   }
   for (int sw = 0; sw < 2 && st.isOk(); ++sw) {
     const std::string suf = sw ? "_swiglu" : "";
     const std::string a = std::string(s->ks ? "lk_f16o_gemv_ks_" : "lk_f16o_gemv_nk_") + std::to_string(s->sg) + "x" +
-                          std::to_string(s->r) + suf,
+                          std::to_string(s->r) + suf + (s->v8 ? "_v8" : ""),
                       b = std::string(s->rks ? "lk_f16o_rms_gemv_ks_" : "lk_f16o_rms_gemv_nk_") + std::to_string(s->rsg) +
                           "x" + std::to_string(s->rr) + suf;
     if (!(s->gemv[sw] = pc.gpu->pipeline(a)))
-      st = Status::error("missing " + a + " (f16.gemv_nk: 4x2, 8x2, 4x4, 2x4, 8x4, 16x2, 16x4; ks4x1, ks4x2, ks4x4, ks2x2, ks2x4, ks8x1, ks8x2)");
+      st = Status::error("missing " + a + " (f16.gemv_nk: 4x2, 8x2, 4x4, 2x4, 8x4, 16x2, 16x4; ks4x1, ks4x2, ks4x4, ks2x2, ks2x4, ks8x1, ks8x2, ks8x4, ks4x8, ks2x8; +v8: ks8x2v8, ks4x2v8, ks4x4v8, ks2x4v8, ks8x4v8)");
     else if (!(s->rmsGemv[sw] = pc.gpu->pipeline(b))) st = Status::error("missing " + b + " (f16.gemv_nk_rms)");
     else if (!(s->gemvFb[sw] = pc.gpu->pipeline("lk_f16o_gemv_nk_4x2" + suf))) st = Status::error("missing lk_f16o_gemv_nk_4x2");
     else if (!(s->rmsGemvFb[sw] = pc.gpu->pipeline("lk_f16o_rms_gemv_nk_16x4" + suf))) st = Status::error("missing lk_f16o_rms_gemv_nk_16x4");
@@ -3315,6 +3323,12 @@ struct GqaState {
   bool useFlash2 = false;                                                  // f16.attn_flash2 set
   TuneRule flash2Rule;                                                     // its choice per call, on keys = pos + T
   std::map<std::string, std::array<MTL::ComputePipelineState*, 2>> flash2;  // choice -> [hd 64 / 128]
+  // f16.attn_steel (2026-11-30, L8.15): lk_f16o_attn_steel (MLX steel_attention's body on its vendored loaders / MMA),
+  // a tune rule on keys = pos + T of off | bk16_h0 | bk16_h1 | bk32_h1 (h1: longest query blocks first); before flash2
+  bool useSteel = false;
+  TuneRule steelRule;
+  std::map<std::string, std::array<MTL::ComputePipelineState*, 2>> steel;  // choice -> [hd 64 / 128]; null = not used
+  std::map<std::string, std::array<MTL::ComputePipelineState*, 2>> steelA;  // the same, aligned shapes (_a)
   // f16.attn_prefill_nsg: simdgroups per threadgroup of the T > 1 lko_flash path (8 query rows each), a tune rule on
   // rows = T ("rows<=64:1; *:4"); default 4 (32-row blocks). I4.48: at T = 50 the 32-row blocks are 2 x 16 = 32
   // threadgroups on the 38-core M2 Max.
@@ -3368,6 +3382,31 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
     }
     s->flash2Rule = std::move(*rule);
     s->useFlash2 = true;
+  }
+  if (std::string v = kernelSetting(pc, "f16.attn_steel"); !v.empty() && v != "off") {
+    auto rule = parseTuneRule(v);
+    if (!rule.isOk()) {
+      delete s;
+      return Status::error("f16.attn_steel: bad rule '" + v + "'");
+    }
+    for (size_t i = 0; i <= rule->steps.size(); ++i) {
+      const std::string& c = i < rule->steps.size() ? rule->steps[i].second : rule->otherwise;
+      auto& slot = s->steel[c];
+      for (int h = 0; h < 2; ++h) {
+        slot[h] = nullptr;
+        if (c == "off") continue;
+        // hd 64 has bk32 tiles only (MLX: bk 32 below head dim 128)
+        const std::string cc = h == 0 ? std::string("bk32") + c.substr(c.find('_')) : c;
+        slot[h] = pc.gpu->pipeline(std::string("lk_f16o_attn_steel_hd") + hds[h] + "_" + cc, true);
+        s->steelA[c][h] = pc.gpu->pipeline(std::string("lk_f16o_attn_steel_hd") + hds[h] + "_" + cc + "_a", true);
+        if (!slot[h] && h == 1) {
+          delete s;
+          return Status::error("f16.attn_steel: no variant '" + c + "' (expected off, bk16_h0, bk16_h1 or bk32_h1)");
+        }
+      }
+    }
+    s->steelRule = std::move(*rule);
+    s->useSteel = true;
   }
   if (std::string v = kernelSetting(pc, "f16.attn_prefill_nsg"); !v.empty()) {
     auto rule = parseTuneRule(v);
@@ -3574,6 +3613,12 @@ void runOptGqa(ExecCtx& ctx, const KernelArgs& a) {
       g.dispatchThreadgroups(s->pair[hi], (u32(t) + rows - 1) / rows, qHeads / 2, 1, 2 * 32 * nsg, 1, 1);
     else if (s->hdSplit && hi == 1)  // 8 simdgroups: 4 blocks of 8 rows x 2 head-dim halves (32 rows per threadgroup)
       g.dispatchThreadgroups(s->split128, (u32(t) + rows - 1) / rows, qHeads, 1, 256, 1, 1);
+    else if (MTL::ComputePipelineState* sp = s->useSteel ? s->steel.at(s->steelRule.pick(pos + t))[hi] : nullptr) {
+      const std::string& c = s->steelRule.pick(pos + t);
+      const uint32_t bk = hi == 1 && c.rfind("bk16", 0) == 0 ? 16 : 32;
+      if (t % 32 == 0 && (pos + t) % bk == 0 && s->steelA.at(c)[hi]) sp = s->steelA.at(c)[hi];  // compile-time aligned
+      g.dispatchThreadgroups(sp, (u32(t) + 31) / 32, qHeads, 1, 128, 1, 1);  // 32 query rows x 4 simdgroups
+    }
     else
       g.dispatchThreadgroups(s->useFlash2 ? s->flash2.at(s->flash2Rule.pick(pos + t))[hi] : s->flash[hi],
                              (u32(t) + rows - 1) / rows, qHeads, 1, 32 * nsg, 1, 1);

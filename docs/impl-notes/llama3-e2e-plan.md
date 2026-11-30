@@ -52,7 +52,7 @@ Result: text, ids, finish_reason, stats (stamps t_submit .. t_last_emit, CLOCK_U
 | KV | `src/text/kv.cpp`: `KvState` (one Full group for Llama: `[layers, 2, P, Hkv·hd]` f16, ids in cache, LCP, truncate, capacity from the measured budget) |
 | pipeline | `include/lokinfer/text/pipeline.h`, `src/text/pipeline.cpp`: `TextModel::load(dir)` (manifest `lokinfer-text/1`), `Session` (conversation + KV), `generate(request, callbacks) -> Result`; the pipelined decode loop (runAsync + ticket wait, token ring on the GPU); stats |
 | config | `include/lokinfer/text/options.h`, `src/text/options.cpp`: knob registry, `models/<m>/e2e_options.json` defaults (per device / mode), precedence built-in < model < file < env < CLI with the override warning, config hash |
-| export | `models/llama3/export_text.py`: model folder (`~/.cache/lokinfer/models/llama-3.x-…`): manifest, `tokenizer.lktok`, `chat_template.jinja`, stop set, sampling defaults (from `generation_config.json`), graphs `prefill.gpu` (T symbolic) + `decode.gpu` (token_io) sharing one set of weight blobs |
+| export | `models/llama3/export_text.py`: model folder (`~/.cache/lokinfer/models/llama-3.x-…`): manifest, `tokenizer.lktok`, `chat_template.jinja`, stop set, sampling defaults (from `generation_config.json`), graphs `prefill.gpu` (T symbolic) + `decode.gpu` (token_io) sharing one set of weight blobs. The skeletons bake each target's runtime options at export: re-export after every runtime_options.json change (2026-12-01: two sessions ran stale defaults) |
 | reference | `models/llama3/pipeline_reference.py` (HF tokenizer + template + greedy generate; no lokinfer import), goldens in `tests/data/text/llama3/` |
 | CLIs | `tools/lokinfer_decode.cpp`, `tools/lokinfer_chat.cpp` (+ CMake targets) |
 | Python | `python/lokinfer/text/` (nanobind bindings of the pipeline for tests and the bench adapter) |
@@ -73,7 +73,7 @@ Result: text, ids, finish_reason, stats (stamps t_submit .. t_last_emit, CLOCK_U
 | L5 configuration | knob registry, e2e_options.json, precedence + warnings, hash | config tests green | 3 h |
 | L6 benchmarking | scenarios + prompts; adapters: lokinfer, llama.cpp (F16 GGUF), MLX / MLX Swift (fp16), Core AI (f16); E2E dashboard page | every card filled, assertions pass | 8 h |
 | L7 easy wins | component benches (tokenizer, sampler, detok) + E2E profile; pipelining, in-graph greedy for token 0, prefill chunk, KV prealloc, keep-alive | each lever A/B'd with its gate | 6 h |
-| L8 beat the references, then beat ourselves | floors (TPOT bandwidth floor, TTFT compute floor); per-scenario attack; repeat | #1 or tied on every card; ladder recorded; keep improving | open-ended (the main effort) |
+| L8 beat the references, then beat ourselves | floors (TPOT bandwidth floor, TTFT compute floor); per-scenario attack; repeat | #1 on every card by a clear margin (tied is NOT enough: "explode"); ladder recorded; keep improving | open-ended (the main effort) |
 | L9 release + doc sweep | long tier on both devices (<= 30 min), docs, diaries, details doc, closing | step 7 of implementation-instructions | 3 h |
 
 Order: L1 and L2 start on the **1B on the Mac** (the smallest model of the family: default-tier tests, fast iteration),
@@ -91,6 +91,14 @@ then the 8B Mac (L1's target) and the 1B iPhone (L2's target) share everything a
 - **KV**: one preallocated Full group sized from `ctx.size` (defaults: Mac 8B 8192, iPhone 1B 8192; checked against the
   measured budget); multi-turn reuse by LCP of token ids; no paging, no quantized KV (lossy).
 - **Date pinning**: the template clock is an input (session start in chat; a fixed date in tests and benchmarks).
+
+## Goal definition
+
+**What "explode the references" means (user, 2026-11-30)** - a port beats the fastest reference frameworks at all three levels, each by its own margin, so the wins compound into a much larger overall lead:
+1. kernel level: every kernel beats the references' kernels at every shape the scenarios use (prefill rows, KV lengths, decode), measured sustained (under the device's power cap), not only on a cool first run;
+2. forward-pass level: the whole forward pass (prefill chunk, decode step) beats the references' forward pass at every shape of the scenarios;
+3. E2E pipeline level: the recorded E2E scenarios beat the references' pipelines on every scenario (TTFT and TPOT).
+Winning (3) alone is possible without (1) and (2), but is not the goal: a win on each level is required. A tie at any level is not done; the recorded result pages decide.
 
 ## Status
 

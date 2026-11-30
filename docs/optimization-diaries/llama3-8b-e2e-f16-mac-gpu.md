@@ -194,3 +194,148 @@ pipelining, block-not-spin waits.
 - Verdict on the Mac 8B: 1-2k prefill is at the GEMM roof (~86 % of peak, power-limited, tied with MLX); the one
   measurable lever left is long-key attention (K4: all 4 q heads of a kv head per threadgroup sharing K / V, MFA-style),
   worth ~5-6 % on prompts >= 4k only.
+
+## 2026-11-30 · L reopened: kernel race (scorecard 1) + why the recorded TTFT degrades · findings
+- L reopened (user): the recorded Mac card was TTFT 2 / 6, TPOT 4 / 6. Goal = "explode" = clear wins at kernel,
+  forward-pass and E2E level on every shape / scenario (docs/how-to-port-transformer-model-details.md "Principles").
+- Kernel race, sustained 8 s per op under the power cap, prof-lokinfer power: lokinfer ahead on all 8 prefill GEMMs:
+  M=2048 gate|up 69.4 vs 73.9 ms, qkv 12.57 vs 13.31, down 32.0 vs 33.4, o 8.61 vs 9.19; M=1024 gate|up 30.5 vs 32.0,
+  qkv 6.72 vs 6.96, down 15.9 vs 17.8, o 4.43 vs 4.83 (+3..+11 %). Not "explode" yet: 80-89 % of the sustained peak.
+- In-session TTFT collapse (L8.11): not weight eviction (page-ins 0-195 MB per prefill). The 1k prefill takes 1567-1591
+  ms fresh or after 5 s idle, 1978-2000 ms right after a 512-token decode, 1820-1860 after a 128-token warm prefill:
+  the SoC's short-term power budget is drained by the decode, the next prefill runs on less power. MLX: 2045-2447 ms
+  after a decode (ran second). So decode energy per token decides the next turn's TTFT: decode GEMV energy and prefill
+  energy per FLOP are the levers at every level.
+
+## 2026-11-30 · the recorded TTFT losses are half harness position bias · finding + harness fix
+- Raw log of the recorded session (perf/e2e-raw/2026-11-30T14-45-32_*): order r0 = lokinfer, llama.cpp, MLX; r1 =
+  llama.cpp, MLX, lokinfer (2 rounds x 3 engines: never balanced). lokinfer r0 (cool, first): answer-long 620 (llama.cpp
+  628-652, MLX 731-782), balanced 2119-2162 (MLX 2022-2094), prompt-long 3727-3895 (MLX 3875-4803), xl 16820 (MLX
+  16764-18271). lokinfer r1 (last, after ~50 min of the others): answer-long 976-1048, balanced 2887-3229, prompt-long
+  5185-5449, xl 19015-19181. MLX's late slot degraded too (prompt-long 3880 -> 4650), llama.cpp's barely.
+- Fix, same for every engine: Mac die-temperature cool-down before every engine block (scripts/mac_wait_cool.py,
+  IOKit HID die sensors via scripts/mac_soc_temp.py; powermetrics' thermal pressure stays "Nominal" while hot) and
+  --record refuses rounds that are not a multiple of the engine count.
+- Not a free pass: even matched (r0), lokinfer's balanced TTFT trails MLX by ~4 % and xl is a tie; and lokinfer loses
+  more speed when hot than llama.cpp does -> energy per FLOP of the prefill is the next lever.
+
+## 2026-11-30 · L8.11 root cause: the decode winds down the GPU power controller · finding
+- Not temperature: 1k prefill right after a 512-token decode 1942-1998 ms at 62-71 C die; after 5 s idle 1579-1586 ms
+  at 64-67 C (same heat, full speed). Die temps: scripts/mac_soc_temp.py.
+- Metal System Trace (gpu-performance-state-intervals): fresh prefill Maximum 92 %; decode Minimum 53 / Maximum 32 /
+  Medium 15 %; prefill right after the decode Minimum 60 / Medium 40 %, NEVER Maximum, while the GPU is 99.4 % busy with
+  no gap > 0.1 ms ("induced ... due to active device conditions"); after 5 s idle Maximum 90 % again. The M2 Max GPU
+  firmware runs a PI power controller over averaged power (Asahi t6021.dtsi: 34 ms + 300 ms filters, boost states):
+  the decode's power winds it down and the next prefill inherits the low state.
+- MLX, same protocol: idle 1953, back-to-back 1682, after decode 2013-2026, after 5 s idle 2014 ms: lokinfer is 7-19 %
+  ahead from a clean state but only 2-3 % ahead right after a decode, which is what every E2E rep measures.
+- Decode energy (512 tokens, prof-lokinfer power, EOS disabled in both): lokinfer 43.8 ms/token at 14.0 GPU W (879-975
+  MHz) = 0.61 J/token; MLX 46.4-46.9 ms/token at 10.8-11.1 W (1024-1187 MHz) = 0.51 J/token. lokinfer burns ~20 % more
+  GPU energy per token at a LOWER clock -> more on-chip work per token. Suspect: ks8x2 re-reads x every 2 rows (4 with
+  SwiGLU); MLX gemv (bm 8, sm 1, sn 32, tm 4, tn 4) reuses each x load over 4 rows with 8 B loads, no K split
+  (mlx/backend/metal/matmul.cpp gemv dispatch; kernels/gemv.h). Next: ks8x4 / ks4x4 / ks4x8 A/B on J/token + ms/token.
+- Pitfall: an MLX decode loop without `tok.eos_token_ids = set()` stopped early and "measured" 33 ms/token
+  (485 GB/s > the 400 GB/s peak): sanity-check any decode number against weight bytes / bandwidth.
+
+## 2026-11-30 · decode GEMV kernel scorecard + the governor's idle reset · measurements
+- Decode GEMV race (M = 1, 8 distinct weight copies per call so nothing stays in the SLC, 8 s sustained, prof-lokinfer
+  power, both at ~1390 MHz): qkv+rms lk 1.398 vs MLX 1.302 ms (LOSE 7 %), o 0.889 vs 0.942 (win 6 %), gate|up+SwiGLU
+  5.549 vs 5.418 (LOSE 2 %), down 2.815 vs 2.863 (win 2 %), lm_head 6.025 vs 5.958 (LOSE 1 %). lokinfer draws 9-29 %
+  more GPU W on every shape at the same clock.
+- Why (hypothesis, partly confirmed): ks8x2 at K = 4096 gives every lane exactly ONE K iteration (8 simdgroups x 512),
+  ~786 k threads for qkv each paying setup + simd_sum + threadgroup write + barrier for 16 halves x 2 rows; MLX's gemv
+  (bm 8, sm 1, sn 32, tm 4, tn 4) launches ~16x fewer threads that loop over K, no threadgroup reduction. Arms (mJ per
+  8 GEMVs, qkv / o / down): ks8x2 21.6 / 14.9 / 48.2, ks2x4 18.3 / 12.7 / 44.2, ks4x8 18.2 / 12.3 / 42.0, MLX 16.6 /
+  11.4 / 38.6 -> fewer, longer threads close half the energy gap at +1-4 % time. New instantiations: ks8x4, ks4x8 (+ rmsi
+  8x4 / 4x4 / 4x8); tests added (192 pass).
+- In the model (512-token decode, then 1k prefill, x3, two rounds): ks4x8 TPOT 42.4-44.7 vs ks8x2 42.6-46.4 ms (-1-2 %
+  sustained), post-decode TTFT unchanged (2024-2108 vs 1988-2070): a 5 % decode-energy cut does not release the state.
+- Governor sweep (1k prefill after a decode of N tokens + G s idle): N=16 / 64, G=0: 1589-1610 ms (full speed);
+  N=512: G=0 1896-1957, 0.05 s 1906-1938, 0.2 s 1818-1838, 0.5 s 1652-1658, 1-2 s 1597-1617. Decode draws ~14 W vs the
+  prefill's ~36 W, so this is a utilization governor parked low by a long memory-bound phase (resets after ~0.5-1 s of
+  idle), not a power cap. Injected idle cannot pay (it counts in TTFT); MLX is in the same state (2013-2026 ms after its
+  decode). The battle is the prefill's speed in that state: lokinfer ~2-3 % ahead of MLX there today.
+- Next: fair re-record (cool-down per engine block, 3 balanced rounds x 1 repeat, ~33 min) for the true scorecard, then
+  attack the closest cells; GEMV qkv / gate|up / lm_head kernel losses (MLX-like looped GEMV, no K split at K = 4096).
+
+## 2026-11-30 · fair re-record (session 2026-11-30T18-57-17, 2412 s) + GEMV x loads vectorized · result
+- Protocol: Mac die-temp cool-down before every engine block (25-102 s, to ~51-52 C), 3 balanced rounds x 1 repeat.
+  Round spreads collapsed (lokinfer chat-short +-3 ms, balanced +-23 ms; before +-0.4-1.5 s).
+- Recorded card (lokinfer vs best ref): TTFT chat-short x1.090, answer-long x0.989 (llama.cpp 630 vs 637: LOSE),
+  balanced x1.041, prompt-long x1.047, prompt-xl x0.991 (MLX 17327 vs 17478: LOSE), multiturn-warm x1.056 -> 4 / 6;
+  TPOT 6 / 6 (x1.026-1.055). NOT done: two TTFT losses and every margin is thin.
+- GEMV x loads vectorized (lko_x4v: one half4 load instead of 4 scalar loads; bit-identical, 1440 tests): GPU energy
+  per 8 cold GEMVs qkv 21.6 -> 18.8 mJ, o 14.9 -> 12.5, down 48.2 -> 43.1 (-11..-16 %), time +-2 % (MLX 16.6 / 11.4 /
+  38.6). Not in the recorded session (built after it).
+- Forward pass (bench_llama3.py, the dashboard protocol): prefill 128 = 202-206 ms now (recorded row of 11-29: 309;
+  llama.cpp 222 -> WIN x1.10); prefill 512 = 903-951 ms by steel_small tile (base 937-951, 64x64x32 903-943, 64x32x32
+  909, 64x64x16 950-995, 32x64x16 1030-1060) vs MLX 857 recorded -> still LOSE ~5-10 %.
+
+## 2026-11-30 · forward-pass re-record (all engines, cool-down before each) + half-dot GEMV (negative) · result
+- Re-recorded perf/results.json (bench_llama3_baselines.py llama.cpp / MLX, bench_llama3.py; scripts/mac_wait_cool.py
+  before each engine): llama.cpp prefill 16 / 128 / 512 / 2048 = 54.5 / 223.3 / 979.5 / 4338.9, decode C=128 / 1024 /
+  4096 / 16384 = 50.8 / 57.6 / 61.9 / 71.3; MLX 104.6 / 299.5 / 1012.2 / 4092.1, decode 47.2 / 46.7 / 47.9 / 55.1;
+  lokinfer 45.3 / 239.3 / 959.6 / 3844.0, decode 47.4 / 48.5 / 50.8 / 59.4 -> prefill 16 / 512 / 2048 WIN (x1.20 /
+  1.02 / 1.06), prefill 128 LOSE (x0.93), decode LOSE 4 / 4 (x0.93-0.996).
+- Case order matters (every engine runs prefill 16, 128, 512, 2048, then decode): lokinfer decode isolated + cool =
+  40.8 / 41.6 ms (C=128 / 1024), after the prefill cases 47.4 / 48.5; prefill 128 first = 202 ms, right after
+  prefill 16's 2 s of memory-bound calls 239-247. lokinfer loses more than MLX in a hot / parked-governor state ->
+  hypothesis: more instructions (or energy) per weight byte, ALU-limited at a low clock.
+- Half-precision dot products in the K-split GEMV (dot(half4, half4), float accumulation per 16): o 0.860 ms 14.5 W vs
+  float 0.864 ms 14.5 W, down 2.740-2.743 vs 2.736 ms -> no effect: the half->float conversions are not the cost.
+  Reverted (no dead code kept).
+- ks4x8 vs ks8x2 on the full forward-pass sequence (cool-down before each arm, 2 rounds, x loads vectorized in both):
+  decode C=128 / 1024 / 4096 / 16384 ks4x8 43.8 / 44.8 / 47.3 / 56.6 and 46.1 / 46.0 / 49.8 / 57.7; ks8x2 46.8 / 47.3 /
+  49.0 / 59.0 and 46.5 / 45.7 / 47.9 / 58.6 -> a tie within the +-3 % round noise: no default change. Shape tuning will
+  not give a clear decode win in the hot state; GPU counters (lk vs MLX, same GEMV) next.
+
+## 2026-11-30 · why lokinfer's GEMV burns more: GPU counters + native code; the v8 K step · finding + kernel
+- GPU counters (Metal GPU Counters, o GEMV, 8 cold copies, same bandwidth: Buffer Read Limiter 87 vs 84 %): lokinfer
+  ks8x2 vs MLX gemv: Buffer Load Utilization 17.9 vs 7.3 %, Compute Occupancy 40 vs 57 %, ALU Utilization 10.2 vs 8.6
+  %, F16 Utilization 12.2 vs 8.7 %.
+- Native code (applegpu disassembly via lokinfer.prof.metal.native_regs): ks8x2 35 GPRs, 131 instructions, loads are
+  16-byte (i32 xyzw, wider than MLX's 8-byte i16 xyzw) BUT at K = 4096 each thread runs ONE K step (8 simdgroups x 32
+  lanes x 16 halves): ~4 instructions per MAC (setup, address math, simd_sum, threadgroup reduction) vs MLX's loop of 32
+  steps per thread at ~1 per MAC with 24 GPRs. ks4x8 95 GPRs, rmsi 2x4 SwiGLU 106 GPRs: the 16-half step keeps 16
+  floats of x + 8 registers per row live.
+- Fix: template V = halves per lane per K step; V = 8 (`_v8` kernels, setting suffix `v8`): ks8x2v8 22 GPRs, rmsi 8x2 28,
+  rmsi 8x2 SwiGLU 39 (vs 35 / 46 / 66). 192 tests pass. GEMV race (mJ per 8 cold GEMVs, qkv / o / gate|up / down):
+  ks8x2 20.4 / 14.1 / 87.4 / 47.5; ks4x4v8 17.5 / 12.0 / 78.4 / 40.9 (-13..-15 %, +1-3 % time); MLX 16.6 / 11.4 / 75.5
+  / 38.6. Hot forward-pass sequence A/B (ks8x2 vs ks4x4v8) running.
+
+## 2026-11-30 · prefill attention: MLX's steel_attention ported, ~15 % per prompt-xl layer · win
+- Attention race (bench scratch attn_race.py: GPU-resident, 8B heads 32 / 8 / 128, causal, sustained; interleaved with
+  MLX): the model's flash2 rule 6.07 / 17.1 / 29.9 / 44.2 ms (T = 2048 at pos 0 / 2048 / 4096 / 6144) and 1.57 (T =
+  1024) vs MLX 5.03 / 14.2-15.6 / 23.5-26.5 / 33.3-37.5 / 1.48: MLX 7-30 % ahead (the I4.58 "closed by bound" verdict
+  was wrong). Not the layout: with one KV head (contiguous rows) MLX still led by ~8 % at long keys.
+- Port: kernels/gpu/f16_attn_steel.metal = MLX v0.32.4 steel_attention's body (WN 1, causal, no mask / sinks / lse)
+  on the vendored, unmodified steel/attn headers (third_party/mlx_steel, same tag as steel/gemm); own file since
+  attn/mma.h and gemm/mma.h define the same names. MLX's function constants -> runtime values + compile-time aligned
+  `_a` kernels. Setting f16.attn_steel (off | bk16_h0 | bk16_h1 | bk32_h1 | rule on keys).
+- Arms: runtime align 5.29 / 15.6 / 26.0-26.2 / 36.9-40.2; compile-time aligned (_a) 4.84 / 14.3 / 25.3-26.4 /
+  37.7-38.1 / 1.29 -> beats MLX at pos 0 (-4 %) and T = 1024 (-13 %), ties 2048 / 4096, +3-4 % at 6144. 64-row query
+  blocks (8 simdgroups): no gain (removed). Heavy-first order: helps T = 1024, hurts pos 6144.
+- Prompt-xl attention per layer: 97.3 -> ~82 ms (MLX 81.3): ~0.5 s off the 8k TTFT. Mac Llama default bk16_h0;
+  60 kernel tests, slow 8B golden 10 / 10, 1B model tests pass. Fair E2E re-record running.
+
+## 2026-11-30 late · aborted session 2 + bisect: the Mac was slower, not the code · finding
+- Session 2 (new defaults ks4x4v8 + steel attention) round 1 looked like a regression (lokinfer prompt-long TTFT 4643
+  vs 3812, TPOT 54.3 vs 46.3) -> stopped before recording (the page kept session 18-57-17).
+- Bisect: in-process (Session API) new / steel off / ks8x2 arms identical (prompt-long 3437-3449 ms, TPOT 41.9);
+  harness quick runs: vectorized vs scalar x loads identical (4112-4146 vs 4118-4122), the session-1 configuration
+  (ks8x2 + steel off) the same (4150). MLX in the same conditions 4320 / 2163 / 402 vs lokinfer 4094-4171 / 2023-2059
+  / 284-294 (prompt-long / balanced / chat-short): lokinfer still ahead by the session-1 margins.
+- Cause: the machine, not the code: ~9-10 % background GPU activity with no bench running (a busy Chrome renderer +
+  WindowServer; the user's apps, left alone), chat-short TTFT varying 284-385 ms between identical runs. Fine A/Bs
+  are not resolvable tonight; only interleaved / balanced comparisons are.
+- Also null tonight (within noise): gpu.early_commit 16 vs 0; steel_small 64x64x32 / 64x32x32 vs 32x32 on
+  chat-short -> answer-long.
+
+## 2026-12-01 · the E2E package froze the old defaults · finding + fix
+- Session 3 (recorded 2026-11-30 late, page now shows it): TTFT 4 / 6 (lose answer-long x0.996 vs llama.cpp, prompt-xl
+  18684 vs MLX 18117), TPOT 6 / 6 (x1.02-1.04) -- but it ran the OLD package: ~/.cache/lokinfer/models/llama-3.1-8b-
+  instruct (exported 2026-11-30 14:42) bakes runtime options into its skeletons; ks4x4v8 + f16.attn_steel never ran in
+  sessions 2-3 or the in-process bisect. Proof: a one-off dispatch log printed "flash, steel=0" in all 32 layers;
+  after `python -m models.llama3.export_text 8b` (52 s) "steel t=2048 pos=0 aligned=1".
+- Fresh package, in-process prompt-xl TTFT (cool-down before each arm, 2 runs each, interleaved): steel 16213 / 16524,
+  16328 / 16920 vs off 17046 / 17552, 16962 / 17491 -> -0.6..-0.8 s (-4 %). Session 4 recording.

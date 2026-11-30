@@ -17,6 +17,8 @@ User decisions recorded during the guide's review (2026-11-29), so agents don't 
 - Greedy; warm process (warm-up before timing); thinking off in benchmark scenarios; best lossless knobs per engine;
   identical weights or lossless conversions only; same measurement points for every engine.
 - #1 rule with noise: a gap within the measured run-to-run spread is a tie; #1 = ahead or tied everywhere, no clear loss.
+  **This is the dashboard's verdict, NOT the goal: a port's goal ("explode the fastest references") needs a clear lead on
+  every cell; a tie is never "done" (2026-11-30).**
 - Config precedence: a CLI flag wins over an environment variable, with a warning on every override.
 - On iPhone, the whole E2E pipeline runs on the phone; the Mac only sends requests and collects device-side timings.
 - Speculative decoding: deferred (explore later). Open: whether a separate draft model counts as a lossless knob.
@@ -3855,7 +3857,7 @@ Per engine (API names checked against current sources on 2026-11-29; re-check wh
   - two engines are **tied** when `|value_A − value_B| ≤ max(spread_A, spread_B)`; otherwise the lower value is
     **ahead** (both metrics are lower-is-better);
   - lokinfer is **#1** on a card when it is ahead or tied against every engine on every scenario and metric, with no
-    clear loss. Verdicts: `#1 (ahead everywhere)`, `#1 (ties: <list>)`, `not #1 (loses: <list>)`;
+    clear loss (the verdict; the port's goal is stricter: a clear lead on every cell, a tie is not done). Verdicts: `#1 (ahead everywhere)`, `#1 (ties: <list>)`, `not #1 (loses: <list>)`;
   - when `spread / value > 10 %` for a bar, show "unresolved: re-run" (add rounds up to R = 5, then report as is). A tie
     decided by a huge spread carries no information. This is the same 10 % rule as the E7 ladder (Overall planning).
 
@@ -4787,6 +4789,43 @@ Rules: (1) record GPU W next to TPOT for every decode kernel choice and compare 
 decode defaults on both a cool and a sustained (hot) run, not one cool burst; (3) a laptop's recorded E2E session is a
 sustained run: tune for it. Research: docs/impl-notes/llama3-mac-decode-energy-research.md.
 
+**Decode energy also sets the NEXT prefill's speed (2026-11-30, same model):** in an E2E session every timed prefill
+follows the previous request's decode. A Metal System Trace (`gpu-performance-state-intervals`) showed the 1k prefill
+right after a 512-token decode running in the Minimum / Medium GPU performance state, never Maximum, although the GPU
+was 99.4 % busy with no submission gaps; the same prefill after 5 s idle ran 92 % in Maximum (1580 vs 1950-2000 ms).
+Die temperature was the same in both cases: the firmware's power controller (a PI loop over averaged power, Asahi
+t6021.dtsi) is wound down by the decode's power and needs seconds to recover. Rules: (1) look at the GPU performance
+state, not temperature (powermetrics' thermal pressure stays "Nominal"); (2) energy per decode token is a TTFT lever,
+not only a TPOT one; (3) a session harness must give every engine the same thermal start (cool-down per engine block,
+rounds = a multiple of the engine count), or position in the order decides the ranking.
+
+**A model package freezes its runtime options: re-export after every tuning change (2026-11-30, Llama 3.1 8B):** the
+E2E text model (`models/<family>/export_text.py` -> ~/.cache/lokinfer/models/<id>/*.skel) bakes each target's
+runtime_options.json into the graph skeletons at export time; TextModel::load does NOT read the repo's
+runtime_options.json. Two new defaults (a GEMV shape and a ported attention kernel) were committed to the options file,
+two recorded E2E sessions and a bisect then ran the OLD package: every arm looked identical and a real 0.6-0.8 s
+prompt-xl win was invisible. Only env overrides (LOKINFER_*) and explicit load-time settings reached the model. Rules:
+(1) after any runtime_options.json change, re-export the package before an E2E run; (2) prove the in-model dispatch
+(a one-off log of the chosen kernel, or a value that must fail) before trusting an "no effect" A/B; (3) the forward-
+pass bench builds graphs from the repo and the E2E pipeline from the package: they can disagree.
+
+**Race the reference kernel before calling anything a bound (2026-11-30, Llama 3.1 8B prefill attention, M2 Max):**
+an earlier phase closed "beat MLX's attention" as "bounded" from counters and a roofline argument; a direct,
+GPU-resident race of the same shapes later showed MLX's steel_attention 7-30 % ahead. What closed the gap: (1) port the
+reference kernel itself (vendored, unmodified building blocks + the kernel body specialized to our layout, with
+attribution) instead of re-deriving its tricks one by one (our "MLX-like" flash2 had the same tiles and stayed 18 %
+behind); (2) compile-time specialization: MLX's function constants (align_Q / align_K) remove the safe-load and
+length-mask branches; as runtime flags the port was still ~5-10 % behind, as template parameters (an `_a` kernel the
+host picks when the chunk is aligned) it tied or won; (3) check the race inputs: a raw lk.compile does not load the
+model's runtime options (pass them explicitly), and the reference's layout may differ (we tested a contiguous-rows
+case to rule it out). Then improve on parity.
+
+**GEMV instruction overhead (same day, decode):** counters showed lokinfer's decode GEMV with 2.5x the load-unit
+utilization and 40 vs 57 % occupancy of MLX's at equal bandwidth; native disassembly (lokinfer.prof.metal.native_regs)
+explained it: the K split left ONE K step per thread at K = 4096 (~4 instructions per MAC, 35-106 GPRs). Halving the
+per-step width (8 halves per lane, `ks..v8`) cut registers to 22-39 and GPU energy 10-15 % at equal speed. Look at
+instructions per MAC and registers, not only bytes per load, when a memory-bound kernel burns more power.
+
 **Prove the arms differ (2026-11-30):** an A/B harness that silently drops the knob produces "no effect" and "too
 noisy to call" verdicts that look like real results (run.py parsed `--lk-settings` and never applied it: three
 experiments were void before an in-model check that *had* to differ came out identical). Print the effective
@@ -5199,6 +5238,16 @@ step 6.
 
 ### Principles
 
+**What "explode the references" means (user, 2026-11-30)** - a port beats the fastest reference frameworks at all three levels, each by its own margin, so the wins compound into a much larger overall lead:
+1. kernel level: every kernel beats the references' kernels at every shape the scenarios use (prefill rows, KV lengths, decode), measured sustained (under the device's power cap), not only on a cool first run;
+2. forward-pass level: the whole forward pass (prefill chunk, decode step) beats the references' forward pass at every shape of the scenarios;
+3. E2E pipeline level: the recorded E2E scenarios beat the references' pipelines on every scenario (TTFT and TPOT).
+Winning (3) alone is possible without (1) and (2), but is not the goal: a win on each level is required. A tie at any level is not done; the recorded result pages decide.
+
+
+**Done means the recorded results meet the goal on every card.** A phase or perf item is complete only when the recorded result pages (perf/e2e.html, perf/results.html) show the goal met on every cell (for a "beat the references" goal: lokinfer #1 on every scenario / case, by a clear margin). Before marking anything done, open the page, quote its #1 counts and compare them with the goal. Side measurements, roofline or "hardware limit" arguments and "no levers left" never substitute; if blocked, say so and ask. (2026-11-30: the Llama 3 E2E phase was closed while perf/e2e.html showed the Mac card at 2 / 6, and had to be reopened.)
+
+
 1. **Vertical slice first.** One model, one device (Mac GPU), greedy, `lokinfer-decode` printing the same text as the
    reference. Every later feature is added to a pipeline that already works end to end and is tested.
 2. **Reference artifacts before lokinfer code.** The goldens (tokenizer, template, greedy ids, teacher-forced top-K)
@@ -5244,7 +5293,7 @@ Ids are examples (`E` for the E2E port of a family). Each item goes through impl
 | E5 configuration | Pipeline config entries with per-model / per-device defaults, quality tags, conflicts (E2E Pipeline Configurable section), settable from Python, C++, files and CLI. | config tests green; defaults documented; the bench mode rejects lossy knobs |
 | E6 benchmarking | Scenarios with prompts stored in the repo. lokinfer adapter. Baseline adapters per engine x device: llama.cpp, MLX / MLX Swift, **Core AI**, plus BaseRT / ExecuTorch only if eligible and top-4. Each verifies ids + golden output before timing. Component benches (tokenizer, sampler, detokenizer) vs the libraries. | E2E dashboard page with every supported section filled; the wall-time estimate of a full sweep is recorded |
 | E7 easy wins | Profile components then E2E. One lever per item (one-step-ahead loop, in-graph greedy, top-k copy-back, chunk size, KV preallocation, keep-alive across pauses). Each is A/B measured and its correctness gate (O2 class / O5) rerun. | each lever recorded with before / after and its gate result; time-box respected |
-| E8 (only when asked) beat the references | E2E profiles, per-component races, the floors (TPOT bandwidth floor, TTFT compute floor). Repeat until lokinfer leads every metric on every case (ties within noise allowed), then keep improving on itself. | every dashboard case #1 or tied; the "best so far" ladder recorded |
+| E8 (only when asked) beat the references | E2E profiles, per-component races, the floors (TPOT bandwidth floor, TTFT compute floor). Repeat until lokinfer leads every metric on every case by a clear margin (ties are NOT enough: the goal is to explode the references), then keep improving on itself. | every dashboard case #1 or tied; the "best so far" ladder recorded |
 | E9 release + doc sweep | `--run-long` on both devices (<= 30 min each). This doc, docs/models/, correctness-testing.md (a pipeline section), benchmarking.md, the plan doc closed, diaries, how-to-port-model-details.md if the forward pass changed. | step 7 of implementation-instructions; all three tiers green |
 
 Notes per phase:

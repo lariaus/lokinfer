@@ -945,3 +945,15 @@ Llama 3 4-bit port (2026-11-18; docs/optimization-diaries/llama3-q4-*.md, kernel
 - An A/B harness can silently test nothing (2026-11-30): a settings flag that was parsed but never applied produced
   three plausible "no effect / too noisy" verdicts. Log the effective settings of every arm and sanity-check with a
   change that must show up before trusting a null result.
+
+2026-11-30 (Llama 3 E2E, L8.11 / L8.15) - fair measurement, decode GEMV energy, prefill attention
+- Measure fairly before optimizing: an E2E session must give every engine the same thermal start (die-temperature
+  cool-down before each engine block; rounds = a multiple of the engine count). The unbalanced 2-round session ranked
+  lokinfer by its slot (+30-50 % TTFT when it ran last after ~50 min of the others).
+- A long memory-bound decode parks the Apple GPU governor in a low performance state; the next prefill inherits it
+  (Metal System Trace gpu-performance-state-intervals). It affects every engine; energy per decode token and prefill
+  efficiency at a low clock are the levers.
+- Decode GEMV: GPU counters (load-unit utilization, occupancy) + native disassembly (registers, instructions per
+  MAC) found a K-split shape doing one K step per thread; an 8-halves K step cut decode energy 10 % at equal speed.
+- Prefill attention: race the reference kernel directly; porting it (vendored building blocks, compile-time
+  specialization of its function constants) beat our re-derived variant by 15 % and tied / beat the reference.

@@ -18,6 +18,14 @@ color. Artificial targets are drawn as a dashed grey marker over the group.
 | `perf/e2e-results.json` | E2E text-LLM results (schema `lokinfer.e2e.results/1`), written by `bench/e2e/run.py --record` / `bench/e2e/iphone_baselines.py --record`; raw per-run records in `perf/e2e-raw/` |
 | `perf/e2e.html` | E2E Text LLM Results page: the same viewer as `results.html` |
 
+**Done means the recorded results meet the goal on every card.** A phase or perf item is complete only when the recorded result pages (perf/e2e.html, perf/results.html) show the goal met on every cell (for a "beat the references" goal: lokinfer #1 on every scenario / case, by a clear margin). Before marking anything done, open the page, quote its #1 counts and compare them with the goal. Side measurements, roofline or "hardware limit" arguments and "no levers left" never substitute; if blocked, say so and ask. (2026-11-30: the Llama 3 E2E phase was closed while perf/e2e.html showed the Mac card at 2 / 6, and had to be reopened.)
+
+**What "explode the references" means (user, 2026-11-30)** - a port beats the fastest reference frameworks at all three levels, each by its own margin, so the wins compound into a much larger overall lead:
+1. kernel level: every kernel beats the references' kernels at every shape the scenarios use (prefill rows, KV lengths, decode), measured sustained (under the device's power cap), not only on a cool first run;
+2. forward-pass level: the whole forward pass (prefill chunk, decode step) beats the references' forward pass at every shape of the scenarios;
+3. E2E pipeline level: the recorded E2E scenarios beat the references' pipelines on every scenario (TTFT and TPOT).
+Winning (3) alone is possible without (1) and (2), but is not the goal: a win on each level is required. A tie at any level is not done; the recorded result pages decide.
+
 ## One design for both result pages (user, 2026-11-30)
 
 Both result pages, `perf/results.html` (model results) and `perf/e2e.html` (E2E Text LLM Results), follow one design (user, 2026-11-30): strictly structured JSON data written by the benches + a simple HTML viewer that renders everything client-side.
@@ -234,7 +242,9 @@ Qwen3-ASR-1.7B; changed on request). The main page shows its "overall results" t
 the rows listed in `pages.json` `main_variants` (25, chosen for coverage, not by result: every device and stage at
 30 s plus short / long clips; empty = every row with a reference), each with a reference (the fastest baseline): lokinfer, reference (+ implementation), speedup =
 reference / lokinfer − 1 (+ = lokinfer faster), the row coloured like the cards (best / near / slow / missing).
-Pages reload themselves when their HTML changes on disk (the 3 s polls only refresh data).
+Pages reload themselves when their HTML changes on disk (the 3 s polls only refresh data). Polls run only while the tab is
+visible (`document.visibilityState`; a hidden dashboard re-parsing results every 3 s loaded the benchmark Mac,
+2026-12-01) and refresh at once when it becomes visible.
 
 **Compare switch** (2026-11-11): next to the GPU / CPU filters, `pages.json` `compare` lists what the table compares
 lokinfer's latest numbers with: "Reference" (the fastest baseline, default) or "lokinfer <version>" (the latest tag:

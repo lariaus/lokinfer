@@ -299,3 +299,49 @@ Online:
 - https://upd.dev/ml-explore/mlx/issues/3302 and PR #3307 (steel_attention long-context watchdog / K-chunking)
 - https://arxiv.org/abs/2511.05502, https://arxiv.org/abs/2601.19139, https://www.arxiv.org/pdf/2508.08531 (Apple Silicon LLM inference comparisons; no better M2 Max f16 prefill numbers)
 - https://developer.apple.com/forums/thread/825505 (M2 Max GPU ~1.4 GHz max)
+
+## 2026-11-30 · attention reference kernels on Apple8 (research agent, current MLX main / llama.cpp master)
+Sources: mlx/backend/metal/scaled_dot_product_attention.cpp, kernels/steel/attn/kernels/steel_attention.h,
+kernels/sdpa_vector.h; llama.cpp ggml-metal kernels/fa_common.metal, fa_vec_common.metal, fa_aux.metal,
+ggml-metal-ops.cpp, ggml-metal-tuning.cpp (raw.githubusercontent.com, read 2026-11-30).
+- MLX prefill on Apple8 = steel_attention bq32 bk16 bd128 wm4 wn1 (128 threads): with WN = 1 the MMA inputs are
+  float (f16 converted every block), Q in threadgroup memory reloaded each key block (registers only for WN 2 + BK 32),
+  K and V share one threadgroup buffer, no double buffering: 4 barriers per 16 keys; V loaded after the scores.
+  Causal: skips fully masked key blocks (kb_lim), bottom-right aligned (qL_off = kL - qL); scale * log2e folded per
+  score + fast::exp2, O rescaled every block, divided once at the end.
+- GQA is NOT exploited in prefill by MLX or llama.cpp: one threadgroup per q head, every K/V tile fetched 4x (GQA 4)
+  through the cache. Lever: pack the 4 q heads of a KV head into one threadgroup (one K/V tile serves 4 heads).
+- llama.cpp prefill: Q 8 rows x C 64 keys per threadgroup, nsg 4 (hd < 512); Q/K/V half, QK / softmax / O float; K/V
+  read straight from device memory with simdgroup_load (no threadgroup staging); O float in threadgroup memory; exp
+  (not exp2); ~3 barriers per 64 keys; masked blocks skipped from a precomputed per-block map (flash_attn_ext_blk).
+- Decode, MLX on M2 Max ('s'): < 1024 keys sdpa_vector (32 threadgroups of 1024 threads, < the core count, no GQA
+  sharing, fast::exp); >= 1024 keys sdpa_vector_2pass (threadgroup = 4 simdgroups = the 4 q heads of one KV head, 64
+  blocks, keys interleaved by block, TK 4 register prefetch, f16 partials + a 1024-thread reduce). llama.cpp decode
+  (_vec, batch < 20): split-KV nwg 32, nsg grows to 4 from ~4k keys, C 32 keys per simdgroup, one head per threadgroup.
+- Public numbers: none on M2 Max for these shapes; mlx-mfa self-reports up to ~1.75x over SDPA (D 128 causal, 16k, M1
+  Max). Measure locally (scratchpad attn_race.py: GPU-resident, sustained, lokinfer vs MLX).
+
+## 2026-11-30 · decode attention at 16k keys + iPhone small-M prefill (research agent, MLX / llama.cpp main)
+Decode (T = 1), Llama 8B on M2 Max ('applegpu_g14s'):
+- MLX sdpa_vector_2pass_1: threadgroup (32, gqa, qL), grid (kvH, B, blocks); 's' keeps 64 blocks when n_simds = 4
+  (scaled_dot_product_attention.cpp L843-855, L883-884); the read-once `_gqa_` kernel only for gqa 8 / 12 / 16 at
+  N >= 8192 (L819-827), so not GQA 4. Generic kernel: one simdgroup per q head, q pre-scaled in f32 registers, 4 dims
+  per lane, keys interleaved by block, TK = 4 K then 4 V rows prefetched into registers (sdpa_vector.h L284-358),
+  simd_sum score, fast::exp (no exp2 folding); f16 partials, f32 sums / maxes; pass 2 = 32 x 32 threads.
+- llama.cpp kernel_flash_attn_ext_vec: one head per threadgroup (nhptg 1), C = 32 keys per simdgroup step, nwg 32,
+  nsg doubling to 4 at 16k; f32 partials + a reduce kernel (ggml-metal-ops.cpp L4204, L4330-4335, L4419-4436).
+- Numbers: MLX PR #4077 (M5 Pro, 32q / 4kv / hd 128): 16k generic 176.9 us vs read-once gqa 162.4 us (1.09x); PR #4596
+  (TK 4 unroll) 1.49x at 32k on M1 Pro; issue #3837: on M1 / M2 large register state per lane throttles (f32
+  accumulators for all heads 4.84 ms vs f16 1.47 ms): keep per-lane state small or stage K / V via threadgroup memory.
+- Levers for our key-split decode: share K / V reads across the 4 q heads of a KV head (small register state),
+  prefetch several key rows, f16 partials, sweep the split count at 8k-16k.
+iPhone A19 / A20 small-M prefill (tensor ops):
+- MLX NAX on phones ('p', gen >= 18): default BM = BN = 128, BK = 512, WM = WN = 4; per simdgroup 32 x 32 with SK 32,
+  A / B straight from device memory into registers (gemm_nax.h L53-96), matmul2d(16, 32, 16); split-K when K >=
+  3 max(M, N) or max(M, N) <= 1024 && K > 2 max (down_proj, k / v at M <= 512); 64 x 64 tiles when (M + N) / 2 < 512
+  or K <= 4096 (matmul.cpp L206-232, L705-743, L1003, L1057-1061).
+- tzakharko (A19, 5 cores): ~7.4-7.5 TFLOPS FP16 tensor vs 3.2 SIMD; best single-simdgroup output tile 32 x 32 or 32 x
+  64; multi-simdgroup scope drops. BaseRT (arXiv 2607.19438): fused gate / up + SiLU on accumulators; MLX ~ ceiling
+  on M5 Pro for 1B pp2048. At M = 128 a 128 x 128 tile gives too few threadgroups (q_proj: 16): smaller tiles.
+Sources: github.com/ml-explore/mlx/pull/4077, /pull/4596, /issues/3837; tzakharko.github.io/apple-neural-accelerators-
+benchmark; arxiv.org/abs/2607.19438.

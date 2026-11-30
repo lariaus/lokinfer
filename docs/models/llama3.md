@@ -135,9 +135,12 @@ for 3 min and pokes devicectl.
 
 - Decode attention: RoPE + KV write fused into the key-split decode attention (head dim 128 and 64, bit-exact vs the
   two-kernel path; Mac -4.8 % TPOT on the 1B).
-- Mac decode GEMV: `f16.gemv_nk` = ks8x2 (2026-11-30; K-split, 2 rows per simdgroup): ties ks8x1 cool at -6 % GPU W,
-  -7..-15 % TPOT warm; decode energy per token decides sustained TPOT on a laptop (research
-  docs/impl-notes/llama3-mac-decode-energy-research.md). The iPhone keeps ks8x1 (8x4 was +1.6 % there).
+- Mac decode GEMV: `f16.gemv_nk` = ks4x4v8 (2026-11-30 late; 4 simdgroups split K, 4 rows per threadgroup, 8 halves
+  per lane per K step): same sustained decode speed as ks8x2 at -10 % GPU energy per token (0.545 vs 0.60 J; MLX
+  0.51). GPU counters + native code showed ks8x2 ran ONE K step per thread at K = 4096 (~4 instructions per MAC,
+  35-66 GPRs vs MLX's 24); the x loads are one half4 load (were 4 scalar loads). Decode energy per token decides
+  sustained TPOT on a laptop AND the next prompt's TTFT (below). History: ks8x1 -> ks8x2 (-6 % W) -> ks4x4v8. The
+  iPhone keeps ks8x1 (8x4 was +1.6 % there).
 - Mac, small T on a long cache (warm turns): `f16.attn_small_t_rows` = 8 (T rows of the key-split decode) and
   `f16.attn_split_flash_max_t` = 64 (key-split flash, only on caches >= 32 T + 1024 keys). The unsplit flash kernel ran
   ~15x off bandwidth there. Warm turn after 4000 cached tokens: TTFT 1B -12..-33 %, 8B -19..-34 % (T = 4..48).
@@ -187,6 +190,18 @@ TTFT from before the chat template to the first streamed text, TPOT over the str
   6 / 6 scenarios on both metrics. TTFT / TPOT lokinfer vs best baseline: chat-short 33.5 / 19.6 vs 48.4 / 23.0,
   answer-long 60.5 / 19.8 vs 76.9 / 23.5, balanced 273 / 20.7 vs 333 / 24.4, prompt-long 568 / 21.0 vs 766 / 25.3,
   prompt-xl 2641 / 22.4 vs 3321 / 26.7, multiturn-warm 40.4 / 20.8 vs 67.6 / 24.6 (TTFT 1.3-1.7x, TPOT 1.13-1.19x).
+- 8B, Mac, recorded 2026-11-30 18:57 (session 18-57-17) with a FAIR protocol (die-temperature cool-down before every
+  engine block, 3 balanced rounds x 1 repeat; ks8x2 GEMV, scalar x loads): TTFT lokinfer #1 on 4 / 6 (chat-short 268
+  vs 292 llama.cpp, balanced 2011 vs 2093 MLX, prompt-long 3842 vs 4023, multiturn-warm 142 vs 150), behind on
+  answer-long (637 vs 630 llama.cpp) and prompt-xl (17478 vs 17327 MLX); TPOT #1 on 6 / 6 (x1.026-1.055). Not
+  "explode" yet: two losses and thin margins.
+- Why the earlier sessions were noisy: (1) position bias: 2 rounds x 3 engines ran lokinfer last in round 2 after
+  ~50 min of the others' load (+30-50 % TTFT); (2) a long memory-bound decode parks the GPU governor in Minimum /
+  Medium (Metal System Trace: the next prefill never reaches Maximum while 99 % busy; 0.5-1 s idle resets it), shared
+  by every engine since each timed prefill follows a decode. Scripts: scripts/mac_soc_temp.py, mac_wait_cool.py.
+- Forward pass (perf/results.json, re-recorded 2026-11-30 with a cool-down before each engine): prefill 16 / 512 /
+  2048 ahead (x1.20 / 1.02 / 1.06), prefill 128 behind llama.cpp (239 vs 223; 202 when it runs first), decode behind
+  MLX after the prefill cases (47.4 vs 47.2 at C=128; isolated + cool 40.8 vs 47.2): the hot / parked state.
 - 8B, Mac, recorded 2026-11-30 15:20 with the ks8x2 decode GEMV (lokinfer / llama.cpp / MLX, 2 rounds x 2 repeats;
   perf/e2e.html): TPOT ahead of MLX on 4 / 6 (chat-short 43.6 vs 44.7, prompt-long 41.7 vs 45.9, prompt-xl 46.2 vs
   49.0, multiturn-warm 44.6 vs 45.2 ms), behind on answer-long / balanced (47.4 / 48.4 vs 45.0 / 45.5); ahead of

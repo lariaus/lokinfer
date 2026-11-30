@@ -4,38 +4,264 @@
  "items": [
   {
    "status": "doing",
+   "phase": "L",
+   "title": "Llama 3 E2E: 8B Mac + 1B iPhone (f16) - REOPENED: Mac 8B must EXPLODE the refs (clear lead every cell)",
+   "eta_hours": 6,
+   "research": "guide + details doc per section; llama.cpp server/chat, mlx-lm generate, vLLM detok, tiktoken, MLX Swift / Core AI runners",
+   "sub": [
+    {
+     "status": "done",
+     "title": "L0 plan + research"
+    },
+    {
+     "status": "done",
+     "title": "L1 reference goldens"
+    },
+    {
+     "status": "done",
+     "title": "L2 vertical slice: decode CLI"
+    },
+    {
+     "status": "done",
+     "title": "L3 sampler/stops/chat/gates"
+    },
+    {
+     "status": "done",
+     "title": "L4 iPhone on-device pipeline (CANCEL on device passed)"
+    },
+    {
+     "status": "done",
+     "title": "L5 config knobs"
+    },
+    {
+     "status": "done",
+     "title": "L6 E2E dashboard + recorded baselines",
+     "sub": [
+      {
+       "status": "done",
+       "title": "L6.1 scenarios + stored prompts + run.py harness (rounds, rotation, assertions, raw records)"
+      },
+      {
+       "status": "done",
+       "title": "L6.2 baseline workers with identical f16 weights: llama.cpp (Mac + iPhone), MLX (Mac), MLX Swift (iPhone), Core AI (iPhone + Mac 1B)"
+      },
+      {
+       "status": "done",
+       "title": "L6.3 quick sessions (iPhone 3 engines; 8B Mac lokinfer vs MLX): lokinfer ahead everywhere"
+      },
+      {
+       "status": "done",
+       "title": "L6.4 Core AI iPhone rows recorded (2026-11-30)"
+      },
+      {
+       "status": "done",
+       "title": "L6.5 recorded 8B Mac session (18 rows): TTFT first everywhere; TPOT behind MLX on 4 / 6"
+      },
+      {
+       "status": "done",
+       "title": "L6.6 recorded 1B iPhone session: lokinfer #1 in 6 / 6 scenarios (TTFT + TPOT)"
+      },
+      {
+       "status": "done",
+       "title": "L6.7 re-recorded 8B Mac: TPOT ahead of MLX 4/6, TTFT behind 4/6 (heat)"
+      }
+     ]
+    },
+    {
+     "status": "done",
+     "title": "L7 easy wins",
+     "sub": [
+      {
+       "status": "done",
+       "title": "L7.1 fused RoPE + KV-write decode attention hd128 + hd64 (kept, bit-exact)"
+      },
+      {
+       "status": "done",
+       "title": "L7.2 prefill_kv graph: no LM head on non-final prefill chunks"
+      },
+      {
+       "status": "done",
+       "title": "L7.3 iPhone decode-loop levers: no gain, defaults kept"
+      },
+      {
+       "status": "done",
+       "title": "L7.4 8B steel swizzle re-A/B: no gain (throttled Mac), stays opt-in"
+      },
+      {
+       "status": "done",
+       "title": "L7.5 8B prefill: per-op GEMM tiles (candidate 3)"
+      },
+      {
+       "status": "done",
+       "title": "L7.6 8B prefill: one-loop SwiGLU (candidate 4)"
+      },
+      {
+       "status": "done",
+       "title": "L7.7 GPU argmax for token 0 (candidate 9)"
+      }
+     ]
+    },
+    {
+     "status": "doing",
+     "title": "L8 EXPLODE the refs: win at kernel + forward-pass + E2E levels, every shape / scenario",
+     "sub": [
+      {
+       "status": "doing",
+       "title": "L8.15 Scorecard 1 KERNELS: prefill GEMMs 8/8 WIN; decode GEMVs: root cause = 1 K step/thread + 35-106 GPRs; v8 K-step kernels -13..-15 % J (hot A/B running); attention + iPhone shapes to do",
+       "eta_hours": 4
+      },
+      {
+       "status": "doing",
+       "title": "L8.15b prefill attention: MLX steel ported (f16.attn_steel): wins pos 0 / T 1024, ties 2048-4096, +3-4 % at 6144",
+       "eta_hours": 3
+      },
+      {
+       "status": "todo",
+       "title": "L8.15c decode attention at 16k keys (C=16384 57.1 vs MLX 55.1 ms)",
+       "eta_hours": 2,
+       "research": "MLX sdpa_vector_2pass, llama.cpp flash_attn_ext_vec"
+      },
+      {
+       "status": "todo",
+       "title": "L8.15d iPhone 1B prefill 128/512: widen thin margins vs Core AI (x1.03 / x1.009)",
+       "eta_hours": 3,
+       "research": "MLX NAX matmul tiles, A19/M5 tensor-op GEMM benchmarks, WWDC25 Metal 4"
+      },
+      {
+       "status": "doing",
+       "title": "L8.16 Scorecard 2 FORWARD PASS (re-recorded): Mac 8B prefill 16/512/2048 WIN, 128 LOSE x0.93, decode LOSE 4/4 (hot after prefills; cool 40.8 vs 47.2); iPhone 1B 8/8 (thin)",
+       "eta_hours": 3
+      },
+      {
+       "status": "doing",
+       "title": "L8.17 Scorecard 3 E2E: session 3 (stale package) TTFT 4/6, TPOT 6/6; package re-exported (steel + ks4x4v8 in-model, xl -0.7 s); session 4 recording",
+       "eta_hours": 3
+      },
+      {
+       "status": "done",
+       "title": "L8.1 iPhone prefill-attention research (agent) + roofline check (GEMMs at the tensor peak)"
+      },
+      {
+       "status": "done",
+       "title": "L8.2 iPhone tensor attention variant 7: default (prompt-xl TTFT -2.6 %)"
+      },
+      {
+       "status": "done",
+       "title": "L8.3 Mac small-T extend attention: rows + key-split flash, default (warm TTFT 8B -19..-34 %)"
+      },
+      {
+       "status": "done",
+       "title": "L8.4 iPhone small-T paths measured: rejected (tensor kernel already fast)"
+      },
+      {
+       "status": "done",
+       "title": "L8.5 harness fixes: --lk-settings applied, CoreDevice name retry, daemons resumed on SIGTERM"
+      },
+      {
+       "status": "done",
+       "title": "L8.8 Mac decode energy: found (K-split GEMV fixed cost), fixed via L8.9"
+      },
+      {
+       "status": "done",
+       "title": "L8.9 Mac GEMV default ks8x2 (cool = ks8x1 at -6 % W, warm -7..-15 %)"
+      },
+      {
+       "status": "done",
+       "title": "L8.6 LokiHost redeployed with variant 7 (prompt-xl TTFT 2063-2067 ms in the recorded run)"
+      },
+      {
+       "status": "done",
+       "title": "L8.10 Mac long prefill: tied with MLX; K4 attention research (MFA design) running"
+      },
+      {
+       "status": "done",
+       "title": "L8.7 from the recorded sessions: pick the closest cells per device and attack them (research first)"
+      },
+      {
+       "status": "doing",
+       "title": "L8.14 kernel race at long-prompt shapes vs MLX, sustained under the power cap (running); fix losers first",
+       "eta_hours": 4
+      },
+      {
+       "status": "done",
+       "title": "L8.11 in-session TTFT: harness bias fixed (cool-down per block, balanced rounds; spreads +-3-23 ms now); post-decode governor state shared by all engines; GEMV x loads vectorized (-11..-16 % J)",
+       "eta_hours": 2
+      },
+      {
+       "status": "todo",
+       "title": "L8.12 TPOT answer-long / balanced behind MLX by 3-6 %",
+       "eta_hours": 2
+      },
+      {
+       "status": "todo",
+       "title": "L8.13 re-record until the Mac card is #1 on every cell by a clear margin (tie = not done)",
+       "eta_hours": 1
+      }
+     ]
+    },
+    {
+     "status": "doing",
+     "title": "L9 release tier + docs, then v0.0.3",
+     "sub": [
+      {
+       "status": "done",
+       "title": "L9.1 Mac release tier 19 min; runtime GPU-release bug fixed; 8-bit 8B tests -> T after reboot"
+      },
+      {
+       "status": "done",
+       "title": "L9.2 iPhone targeted set green (E2E + attention kernels, ~3.5 min)"
+      },
+      {
+       "status": "done",
+       "title": "L9.3 final doc sweep (details doc, models/llama3.md, diaries, plan closing)"
+      },
+      {
+       "status": "done",
+       "title": "L9.4 then: v0.0.3 full test + tag on main, rebase next onto the tag, drop the worktree"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "status": "todo",
    "phase": "T",
-   "title": "Full test + v0.0.3 tag (resumed after L)",
+   "title": "Full test + v0.0.3 tag (paused: L reopened)",
    "eta_hours": 3,
    "research": "docs/how-to-full-lokinfer-test.txt; pytest remote-device sharding, on-device test oracles",
    "sub": [
     {
      "status": "doing",
-     "title": "T1 step 1: all tests"
+     "title": "T1 all tests: Mac release tier on main running (GPU-release fix + own_process isolation in); iPhone half waits for the phone",
+     "eta_hours": 0.5
     },
     {
      "status": "done",
-     "title": "T2 step 2: E2E tests"
+     "title": "T2 Kokoro + Qwen-ASR E2E compares passed"
     },
     {
      "status": "todo",
-     "title": "T3 step 3: stale rows"
+     "title": "T3 re-record stale lokinfer rows (both devices)",
+     "eta_hours": 1.0
     },
     {
      "status": "todo",
-     "title": "T4 step 4: vs v0.0.2"
+     "title": "T4 key models vs v0.0.2, fix regressions",
+     "eta_hours": 0.5
     },
     {
      "status": "done",
-     "title": "T4b repo sweep: no vendor mentions"
+     "title": "T4b vendor-neutral sweep"
     },
     {
      "status": "todo",
-     "title": "T5 commit + tag v0.0.3"
+     "title": "T5 commit + tag v0.0.3 + iCloud bundle",
+     "eta_hours": 0.3
     },
     {
-     "status": "todo",
-     "title": "T6 iPhone suite <= 30 min"
+     "status": "doing",
+     "title": "T6 iPhone tier <= 30 min: put_tensor + kv_on_device written; phone verification pending",
+     "eta_hours": 1.0
     }
    ]
   },
@@ -67,12 +293,12 @@
  ],
  "progress": [
   {
-   "label": "Full test + v0.0.3 (T)",
+   "label": "Llama 3 E2E (L, reopened)",
    "phases": [
-    "T"
+    "L"
    ],
-   "done": 0,
-   "total": 0
+   "done": 38,
+   "total": 49
   }
  ]
 }

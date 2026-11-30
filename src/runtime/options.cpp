@@ -263,6 +263,11 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.swiglu_split", "LOKINFER_F16_SWIGLU_SPLIT", "model",
        "w12 gate|up SwiGLU on the direct path (M > 1): fused (default: both K loops in one kernel) or split (one plain "
        "GEMM over the 2N rows + an elementwise SwiGLU), or a rule of them on rows"},
+      {"f16.attn_steel", "LOKINFER_F16_ATTN_STEEL", "model",
+       "prefill attention (T > 1, simdgroup path; before f16.attn_flash2): lk_f16o_attn_steel, MLX steel_attention's "
+       "body on its vendored steel/attn loaders and MMA (K staged transposed, float MMA inputs): off (default), bk16_h0 "
+       "(MLX's query-block order; + _s: V in its own buffer, _l: lazy O rescale, _sl: both), bk16_h1 / bk32_h1 "
+       "(longest blocks first), or a tune rule of them on keys (pos + T)"},
       {"f16.attn_flash2", "LOKINFER_F16_ATTN_FLASH2", "model",
        "prefill attention (T > 1, simdgroup path): lko_flash2 variant bk{8,16,32}_q{0,1}_f{0,1} (bk8: q0_f0, q0_f1, q1_f1) (key tile, Q in "
        "threadgroup memory, load fences); empty / off (default) = lko_flash"},

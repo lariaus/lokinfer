@@ -9,6 +9,9 @@ docs/worklog.md.
 
 ## Status
 
+**Done means the recorded results meet the goal on every card.** A phase or perf item is complete only when the recorded result pages (perf/e2e.html, perf/results.html) show the goal met on every cell (for a "beat the references" goal: lokinfer #1 on every scenario / case, by a clear margin). Before marking anything done, open the page, quote its #1 counts and compare them with the goal. Side measurements, roofline or "hardware limit" arguments and "no levers left" never substitute; if blocked, say so and ask. (2026-11-30: the Llama 3 E2E phase was closed while perf/e2e.html showed the Mac card at 2 / 6, and had to be reopened.)
+
+
 - **v0.0.2 tagged (2026-11-14, local)**; v0.0.1 published at https://github.com/lariaus/lokinfer.
 - Done since v0.0.2 (archive): Qwen3-ASR phase 3 (speech-to-text), Llama 3 f16 / MLX 8-bit / MLX 4-bit ports and the
   Q8_0 GGUF port (E, 2026-11-19) (ahead of the fastest baseline on every dashboard case, Mac + iPhone), prof-lokinfer
@@ -30,7 +33,10 @@ docs/worklog.md.
 
 ## Full test + v0.0.3 tag (T) (user, 2026-11-29; method: docs/how-to-full-lokinfer-test.txt, vs v0.0.2)
 
-- [~] T1 Step 1: all tests, Mac + iPhone, release tier (--run-long)
+- [~] T1 (2026-11-30: main got the runtime GPU-release fix; the 8-bit 8B tests pass alone but time out in init after
+  the f16 8B in the same process -> own_process marker: held back and re-run in a fresh pytest process at the session
+  end via exec (tests/conftest.py; a child process with the parent alive still paged): verified 6 + 8 passed;
+  full Mac release tier on main running 17:22; T docs on main updated: correctness-testing.md, todo.md, worklog) Step 1: all tests, Mac + iPhone, release tier (--run-long)
   - Mac: unit 80 (+2 skipped), lit 30, pytest 8107 passed / 4 failed / 33 errors (32 min): the 8B Llama memory overlap
     (fixed: class-scoped f16 8B fixture, certified-head test frees its 16 GB), MNIST dynamic batch (pressure only),
     prof_runtime remote_gpu_inspect (73 s > 30 s timeout: fixed). To re-run: the 8B Llama files on an idle Mac.
@@ -49,13 +55,23 @@ docs/worklog.md.
 - [ ] T4 Step 4: key models vs v0.0.2 (perf/tags/v0.0.2.json), fix regressions, re-run what they touch
 - [x] T4b (2026-11-29: repo swept after the details doc: tracked + untracked text, docs, code, perf data; only this line matched; now vendor-neutral) Vendor-neutral sweep of the whole repo (user)
 - [ ] T5 Commit + tag v0.0.3 + bundle zip to iCloud my-apps/lokinfer/
-- [ ] T6 iPhone release-tier pytest <= 30 min (user: "30m on iPhone should be the max too"; 2026-11-29: 2 h+, 50+ GB
+- [~] T6 (2026-11-30: analysis done (scratchpad iphone_tier_plan.md): ~50 GB = kernel tests re-sending identical
+  weights per variant, ~20-25 GB = KV caches read back after every Llama call; step 1 (inputs >= 256 KiB via the
+  phone's content-addressed put_tensor + run2, tests/conftest.py on main) and step 2 (kv_on_device marker: Llama
+  KV caches stay on the phone between calls) written; phone verification pending (user took the iPhone 17:09)) iPhone release-tier pytest <= 30 min (user: "30m on iPhone should be the max too"; 2026-11-29: 2 h+, 50+ GB
   over USB): per-test traffic log (tests/conftest.py LOKINFER_TEST_TRAFFIC), keep outputs on the phone, upload weights
   once, visible progress
   - Search online first: pytest-xdist / remote-device test sharding, llama.cpp test-backend-ops on device, MLX test
     strategy for iOS; transfer-minimizing test oracles (on-device comparison, checksums)
 
-## Llama 3 E2E pipeline (L) (user, 2026-11-29; NOW, in the `next` worktree; method docs/how-to-port-transformer-model.txt + -details.md; plan docs/impl-notes/llama3-e2e-plan.md)
+## Llama 3 E2E pipeline (L)
+
+**What "explode the references" means (user, 2026-11-30)** - a port beats the fastest reference frameworks at all three levels, each by its own margin, so the wins compound into a much larger overall lead:
+1. kernel level: every kernel beats the references' kernels at every shape the scenarios use (prefill rows, KV lengths, decode), measured sustained (under the device's power cap), not only on a cool first run;
+2. forward-pass level: the whole forward pass (prefill chunk, decode step) beats the references' forward pass at every shape of the scenarios;
+3. E2E pipeline level: the recorded E2E scenarios beat the references' pipelines on every scenario (TTFT and TPOT).
+Winning (3) alone is possible without (1) and (2), but is not the goal: a win on each level is required. A tie at any level is not done; the recorded result pages decide.
+ (user, 2026-11-29; NOW, in the `next` worktree; method docs/how-to-port-transformer-model.txt + -details.md; plan docs/impl-notes/llama3-e2e-plan.md)
 
 Goal (user, both): "optimize the hell out of this model and completely explode the fastest reference frameworks, and
 surpass yourself" (E2E: TTFT + TPOT on the fixed scenarios + the multi-turn one). L1 = Llama-3.1-8B-Instruct f16 on the
@@ -124,7 +140,8 @@ is complete, then resumes on main.
   - [x] L7.5 8B prefill: per-op / 128x64 GEMM tiles (candidate 3): measured, +3.7 % at 2k, rejected (L8.10)
   - [x] L7.6 8B prefill: one-loop SwiGLU (candidate 4): -2 % at 1k / neutral at 2k, opt-in (L8.10)
   - [x] L7.7 GPU argmax for token 0 (candidate 9): not done, < 1 ms of TTFT (a 0.5 MB readback + vDSP argmax); dropped
-- [x] L8 (closed 2026-11-30 17:00: see docs/impl-notes/llama3-e2e-plan.md "Closing". Earlier status 2026-11-30 00:30. Done: (a) Mac small-T extend attention: rows for T <= 8 + key-split flash for T <= 64
+- [~] L8 (REOPENED 2026-11-30 17:40 (user): the recorded Mac 8B card is not #1 everywhere by a clear margin (tied is NOT enough): TTFT #1 on 2 / 6,
+  TPOT 4 / 6; closing on separate power traces was wrong. Earlier: closed 2026-11-30 17:00: see docs/impl-notes/llama3-e2e-plan.md "Closing". Earlier status 2026-11-30 00:30. Done: (a) Mac small-T extend attention: rows for T <= 8 + key-split flash for T <= 64
   on caches >= 32 T + 1024 keys, Mac default; op -40..-84 % on 4k-8k caches; warm turn at pos 4000 TTFT 1B -12..-33 %,
   8B -19..-34 %. (b) iPhone tensor attention variant 7 (pointer advance + lazy rescale + folded scale), default: op
   -5..-12 % per prefill chunk, in-model prompt-xl TTFT -2.6 % (2112 -> 2056 ms), 120 device tests. (c) iPhone small-T
@@ -157,7 +174,64 @@ is complete, then resumes on main.
     8k attention, energy per prefill token), then setting A/Bs, then kernel work
     - Search online first: MLX steel GEMM tile selection + steel_attention, llama.cpp kernel_mul_mm / flash_attn_ext
       tiles on M1/M2, metal-flash-attention TFLOPS on M1/M2 Max, Apple Silicon LLM prefill benchmarks 2025-2026
-  - [x] L8.7 (closed: moved to Open / deferred X-L1) from the recorded sessions: pick the closest cells per device and attack them (research first)
+  - [x] L8.7 (closed: moved to Open / deferred X-L1)
+  - [~] L8.15 Scorecard 1, KERNELS (sustained under the power cap, every scenario shape), lokinfer vs MLX / llama.cpp:
+    Mac 8B prefill GEMMs at 1024 / 2048 rows: lokinfer ahead 3-11 % on all 8 (qkv, o, gate|up, down; 2026-11-30 race);
+    to do: attention at every scenario KV length (prefill chunks, decode), decode GEMVs, iPhone 1B shapes
+    - decode GEMVs (M = 1, cold weights, 8 s, ~1390 MHz): qkv LOSE 7 %, gate|up LOSE 2 %, lm_head LOSE 1 %, o win 6 %,
+      down win 2 %; lokinfer +9-29 % GPU W everywhere (ks8x2 = 1 K iteration per lane at K = 4096) -> MLX-like looped
+      GEMV (rows per simdgroup, loop over K, no threadgroup reduction) next
+      - [~] root cause (counters + native code): ONE K step per thread at K = 4096 (~4 instr / MAC), 35-106 GPRs vs MLX
+        24 -> V = 8 K step (`ks..v8`): ks4x4v8 -13..-15 % J per GEMV, +1-3 % time; hot forward-pass A/B a tie (+-3 %
+        noise); sustained decode 42.2 ms at 0.545 J/token vs ks8x2 0.60 (MLX 0.51); slow 8B golden 10 / 10 -> Mac
+        Llama default ks4x4v8 (energy gap to MLX: 20 % -> ~7 %)
+  - [~] L8.15b prefill attention vs MLX (kernel scorecard): MLX steel_attention was 7-30 % ahead -> ported (f16.attn_steel,
+    compile-time aligned kernels): wins pos 0 / T 1024 (-4 / -13 %), ties 2048 / 4096, +3-4 % at pos 6144; Mac default
+    - Search online first: done 2026-11-30 (MLX steel_attention.h / sdpa dispatch, llama.cpp fa kernels; impl notes
+      llama3-mac-long-prefill-research.md); next: beat MLX at 6144 (K/V double-buffer, lazy rescale, exp2 folding)
+  - [ ] L8.15c decode attention at 16k keys (forward pass decode C=16384 57.1 vs MLX 55.1 ms): race T = 1 at 8k-16k keys
+    vs MLX sdpa_vector_2pass; GQA K/V sharing across the 4 q heads, split count per key length
+    - Search online first: MLX sdpa_vector.h 2-pass (threadgroup (32, gqa), 64 blocks, TK 4 prefetch), llama.cpp
+      kernel_flash_attn_ext_vec (nwg / nsg / C), long-context decode comparisons on M-series (research agent running)
+  - [ ] L8.15d iPhone 1B prefill 128 / 512 margins (x1.032 / x1.009 vs Core AI): tensor-op GEMM tiles for M 128-512
+    - Search online first: MLX NAX matmul tile rules (steel_gemm_fused_nax), A19 / M5 neural-accelerator GEMM benchmarks
+      (tzakharko), WWDC25 Metal 4 tensor ops (research agent running)
+  - [~] L8.16 Scorecard 2, FORWARD PASS (prefill chunk + decode step at every scenario shape), both devices
+    - re-recorded 2026-11-30 (all engines, cool-down before each): Mac 8B prefill 16 / 512 / 2048 WIN x1.20 / 1.02 /
+      1.06, prefill 128 LOSE x0.93 (llama.cpp), decode LOSE 4 / 4 x0.93-0.996 (MLX) because decode runs after the
+      prefill cases (isolated + cool: 40.8 / 41.6 vs MLX 47.2 / 46.7) -> lokinfer degrades more when hot / parked:
+      cut instructions + energy per weight byte (ks4x8 vs ks8x2 on the full sequence running); iPhone 1B 8 / 8 WIN
+      (thin: 512 x1.009, 128 x1.032)
+    - Search online first: llama.cpp small-batch prefill (mul_mm vs mul_mv_ext for 8-128 rows), MLX steel GEMM for
+      small M, metal-flash-attention short-sequence attention
+  - [~] L8.17 Scorecard 3, E2E (recorded scenarios): session 3 (2026-11-30 late, OLD package: the new defaults were not
+    baked in): Mac 8B TTFT 4 / 6 (lose answer-long x0.996, prompt-xl x0.97), TPOT 6 / 6 (x1.02-1.04) -> package
+    re-exported 2026-12-01 (steel attention + ks4x4v8 now in-model: prompt-xl -0.6..-0.8 s), session 4 recording;
+    iPhone 1B 6 / 6
+  - [~] L8.14 (user, 2026-11-30: "to explode you need to also beat them at the kernel shapes of long prompts; probably
+    kernel work first") kernel race at the 8B prefill shapes, sustained under the power cap (each op 8 s, power
+    measured), lokinfer vs MLX: qkv / o / gate|up / down at 1024 + 2048 rows, then attention at the 8k chunk shapes;
+    fix every kernel that loses until each wins clearly sustained; scenarios only after
+    - Search online first: MLX steel GEMM (tile per M/N/K, device class), metal-flash-attention GEMM + attention
+      kernels, llama.cpp kernel_mul_mm, ThunderMittens; energy-efficient GEMM tiling under a power cap
+  - [x] L8.11 why lokinfer's TTFT degrades within a recorded session (spread +-0.4-1.5 s vs MLX +-0-30 ms): NOT weight
+    eviction (0-195 MB page-ins per prefill); the decode drains the SoC's short-term power budget: 1k prefill 1567 ms
+    fresh / after 5 s idle, 1978-2000 ms right after a 512-token decode -> lever: decode + prefill energy per token
+    AND a harness bias: the recorded session's 2 rounds x 3 engines ran lokinfer first (round 1: competitive, e.g.
+    answer-long 620 vs 628-652, prompt-long 3727-3895 vs MLX 3875) then LAST, after ~50 min of llama.cpp + MLX load
+    (round 2: every TTFT +30-50 %; MLX also degraded in its late slot). Fix (all engines): Mac die-temperature
+    cool-down before every engine block (scripts/mac_wait_cool.py) + --record needs rounds = multiple of the engine
+    count. The real weakness stays: lokinfer's prefill loses more when hot than llama.cpp's -> energy per FLOP
+    ROOT CAUSE (Metal System Trace): the decode winds the GPU power controller down; the next prefill runs in the
+    Minimum / Medium performance state (never Maximum) though 99.4 % busy; 5 s idle restores Maximum. Decode energy:
+    lokinfer 0.61 J/token (14.0 W, 43.8 ms) vs MLX 0.51 J/token (11 W, 46.6 ms) -> cut decode J/token (GEMV x reuse:
+    ks8x4 / ks4x4 / ks4x8 A/B: -4-6 % J/token, -1-2 % TPOT, post-decode TTFT unchanged). Refined: a UTILIZATION
+    governor parked low by long memory-bound decode (14 W, not a power cap); 0.5-1 s idle resets it; MLX is in the same
+    state -> fair re-record running (cool-down per block, 3 rounds x 1 repeat) for the true scorecard
+    - Search online first: Apple GPU DVFS / power-limit behaviour under sustained load, MLX + llama.cpp prefill power
+      draw, energy-efficient GEMM tiling (bigger tiles = fewer device-memory bytes per FLOP)
+  - [ ] L8.12 TPOT answer-long / balanced behind MLX by 3-6 %
+  - [ ] L8.13 re-record until the Mac 8B card is #1 by a clear margin on every scenario (tied is NOT enough) (TTFT + TPOT) from the recorded sessions: pick the closest cells per device and attack them (research first)
 - [x] L9 (2026-11-30: Mac release tier 19 min + runtime fix; iPhone targeted set green; doc sweep done) Release tier on both devices (<= 30 min each), docs (text-pipeline.md, models, benchmarking, correctness),
   diaries, details doc sweep
   - Search online first: none new (re-read the guide + details doc end to end)
