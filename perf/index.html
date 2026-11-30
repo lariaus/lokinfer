@@ -91,6 +91,10 @@
   .item > a b { color: var(--link); font-size: 15px; }
   .item .desc { display: block; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
   .item .upd { color: var(--muted); font-size: 12px; margin-left: 6px; }
+  .item.links a { text-decoration: none; }
+  .item.links a:hover { text-decoration: underline; }
+  .item.links a b { color: var(--link); font-size: 15px; }
+  .item.links .sep { color: var(--muted); margin: 0 10px; }
   .sum { margin-top: 8px; font-size: 13px; color: var(--muted); }
   .sum b { font-weight: 600; }
   b.all { color: #15803d; } b.some { color: #b45309; } b.none { color: #b91c1c; }
@@ -224,7 +228,12 @@ function render() {
   catch (e) { document.getElementById("todo").textContent = "cannot read todo.json"; }
   document.title = cfg.title;
   document.getElementById("title").textContent = cfg.title;
-  document.getElementById("pages").innerHTML = cfg.pages.map((p, i) => {
+  // All page links side by side in the first card (2026-11-30, user: "E2E text models next to Model results at the
+  // top"); pages with a summary keep their summary / tables below the link row, link-only pages need no card of their own.
+  const links = `<li class="item links">` + cfg.pages.map(p => `<a href="${esc(p.href)}"><b>${esc(p.title)}</b></a>`)
+    .join(`<span class="sep">·</span>`) + `</li>`;
+  document.getElementById("pages").innerHTML = links + cfg.pages.map((p, i) => {
+    if (!p.summary && !p.description) return "";
     let sum = "", upd = "";
     if (p.summary) {
       try {

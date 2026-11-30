@@ -78,41 +78,123 @@ is complete, then resumes on main.
   - Search online first: llama.cpp src/unicode.cpp unicode_regex_split_custom_llama3 + llama-vocab.cpp
     (ignore_merges), tiktoken src/lib.rs byte_pair_merge, HF tokenizers bpe model.rs, llama.cpp common/jinja,
     @huggingface/jinja, swift-jinja, mlx-lm generate_step / stream_generate
-- [~] L3 (2026-11-29: sampler (llama.cpp / HF unit tables, chi-square, seeds), stop strings, interrupt, multi-turn
-  LCP, lokinfer-chat, pipelined == sync, warm == cold, logits-path == GPU greedy: done; left: O3 prefill-vs-decode
-  self-consistency + O5 teacher-forced KL gate (need an all-rows logits graph), tiny model, injected-fault records)
+- [x] L3 (2026-11-29: sampler (llama.cpp / HF unit tables, chi-square, seeds), stop strings, interrupt, multi-turn
+  LCP, lokinfer-chat, pipelined == sync, warm == cold, logits-path == GPU greedy, O5 teacher-forced KL gate (~4x below
+  torch f16 vs f64), injected fault (O1 diverges at token 12, KL x3000): done; tiny model not needed)
   Correctness breadth: sampler set + chi-square, stop strings, interrupt, multi-turn LCP, lokinfer-chat,
   equivalent-path / self-consistency / teacher-forced gates, tiny model
   - Search online first: llama.cpp tests/test-sampling.cpp, HF test_logits_process.py, vLLM sampler tests +
     check_stop_strings, SGLang kl_test_utils.py, llama.cpp perplexity --kl-divergence
-- [~] L4 (2026-11-29: LOAD_PIPELINE / GENERATE / FREE_PIPELINE work on the phone; tests/models/test_llama3_e2e.py
+- [x] L4 (2026-11-29: LOAD_PIPELINE / GENERATE / FREE_PIPELINE work on the phone; tests/models/test_llama3_e2e.py
   --device=iphone: 9 passed in 15 s (every 1B golden, equivalences, chat mode); CANCEL (watcher thread, disconnect
-  cancels) passes locally + through lokinfer-serve; left: the on-device CANCEL run after the next LokiHost deploy) iPhone on-device pipeline: LOAD_PIPELINE / GENERATE / CANCEL / RESULT in LokiHost, C++ text suite + E2E
+  cancels) passes locally + through lokinfer-serve; 2026-11-30: on-device CANCEL passed after the redeploy) iPhone on-device pipeline: LOAD_PIPELINE / GENERATE / CANCEL / RESULT in LokiHost, C++ text suite + E2E
   goldens on the phone
   - Search online first: MLX Swift LLMEval / llama.swiftui / ExecuTorch iOS LLaMA demo (on-device loops), iOS
     os_proc_available_memory + jetsam limits for LLM apps
-- [~] L5 (2026-11-29: registry, e2e_options.json, precedence + warnings, bench constraints, hash, lokinfer-decode;
-  left: lokinfer-chat on the same resolver) Configuration: knob registry, models/llama3/e2e_options.json, precedence + override warning, config hash
+- [x] L5 (2026-11-29: registry, e2e_options.json, precedence + warnings, bench constraints, hash; lokinfer-decode and
+  lokinfer-chat on the same resolver) Configuration: knob registry, models/llama3/e2e_options.json, precedence + override warning, config hash
   - Search online first: llama.cpp common/arg.cpp (env < CLI), vLLM generation-config handling, mlx-lm defaults
-- [~] L6 (2026-11-29: scenarios, harness, dashboard page perf/e2e.html, workers for llama.cpp (Mac + iPhone app),
+- [x] L6 (2026-11-29: scenarios, harness, dashboard page perf/e2e.html, workers for llama.cpp (Mac + iPhone app),
   MLX (Mac), MLX Swift (iPhone app), Core AI (Mac 1B + iPhone app; the 8B cannot fit Core AI's specialization on 32 GB);
-  identical f16 weights verified per engine; iPhone quick session: lokinfer ahead in every cell; left: the recorded
-  sessions (iPhone running, Mac 8B queued))
+  identical f16 weights verified per engine; iPhone quick session: lokinfer ahead in every cell; Core AI iPhone rows
+  recorded 2026-11-30 (behind lokinfer everywhere: prompt-xl TTFT 4014 vs ~2050 ms, TPOT 27-33 vs ~20 ms); run.py
+  --lk-settings fixed (was never applied); left: recorded 8B Mac session (running 2026-11-30 00:00), recorded iPhone
+  session (after the variant-7 redeploy; the first one died at round 2 on a CoreDevice name failure, now retried))
   Benchmarking: scenarios with stored prompts, adapters (lokinfer, llama.cpp F16, MLX / MLX Swift fp16, Core
   AI f16), E2E dashboard page perf/e2e.html
   - Search online first: vLLM benchmarks/serve.py timing, AIPerf metric definitions, MLPerf Client ISL/OSL, mlx_lm
     benchmark.py, llama.cpp examples/simple + chat API, coreai-models InferenceEngine
-- [~] L7 (2026-11-29: candidate list + sources in the plan doc; fused hd64 / hd128 decode attention built, A/B
-  running; harness levers (settings A/B arms) in place) Easy wins: component benches (tokenizer, sampler, detok) vs the libraries; pipelining, in-graph first-token
+  - [x] L6.1 scenarios + stored prompts + run.py harness (rounds, rotation, assertions, raw records)
+  - [x] L6.2 baseline workers with identical f16 weights: llama.cpp (Mac + iPhone), MLX (Mac), MLX Swift (iPhone), Core AI (iPhone + Mac 1B)
+  - [x] L6.3 quick sessions (iPhone 3 engines; 8B Mac lokinfer vs MLX): lokinfer ahead everywhere
+  - [x] L6.4 Core AI iPhone rows recorded (2026-11-30)
+  - [x] L6.5 recorded 8B Mac session (2026-11-30 00:41, 18 rows): TTFT first everywhere; TPOT behind MLX on 4 / 6 (L8.8)
+  - [x] L6.7 re-recorded 8B Mac session with ks8x2 (15:20): TPOT ahead of MLX 4 / 6; TTFT behind on 4 / 6 (round-2 heat) -> L8.10
+  - [x] L6.6 recorded 1B iPhone session (2026-11-30 01:21, 18 rows): lokinfer #1 in 6 / 6 scenarios on TTFT and TPOT
+- [~] L7 (2026-11-29: candidate list + sources in the plan doc; fused hd64 / hd128 decode attention kept (Mac -4.8 %
+  TPOT, bit-exact); prefill_kv graph (no LM head on non-final chunks) done; steel swizzle A/B void (harness bug),
+  redo queued after the recorded 8B session) Easy wins: component benches (tokenizer, sampler, detok) vs the libraries; pipelining, in-graph first-token
   argmax, prefill chunk, KV prealloc, keep-alive across pauses
   - Search online first: mlx-lm async_eval loop, SGLang overlap scheduler, llama.cpp graph reuse, Metal
     MTLSharedEvent latency, tiktoken / bpe crate benchmarks
-- [ ] L8 Beat every reference on every scenario, then keep beating ourselves (TTFT + TPOT; 8B Mac, 1B iPhone)
+  - [x] L7.1 fused RoPE + KV-write decode attention hd128 + hd64 (kept, bit-exact)
+  - [x] L7.2 prefill_kv graph: no LM head on non-final prefill chunks
+  - [x] L7.3 iPhone decode-loop levers re-A/B: no gain (spin0 / ec0 = base, ec2 +2 %), defaults kept
+  - [x] L7.4 8B steel swizzle re-A/B: no gain on the throttled Mac, stays opt-in (cool-Mac retest optional)
+  - [ ] L7.5 8B prefill: per-op GEMM tiles (candidate 3)
+  - [ ] L7.6 8B prefill: one-loop SwiGLU (candidate 4)
+  - [ ] L7.7 GPU argmax for token 0 (candidate 9)
+- [~] L8 (status 2026-11-30 00:30. Done: (a) Mac small-T extend attention: rows for T <= 8 + key-split flash for T <= 64
+  on caches >= 32 T + 1024 keys, Mac default; op -40..-84 % on 4k-8k caches; warm turn at pos 4000 TTFT 1B -12..-33 %,
+  8B -19..-34 %. (b) iPhone tensor attention variant 7 (pointer advance + lazy rescale + folded scale), default: op
+  -5..-12 % per prefill chunk, in-model prompt-xl TTFT -2.6 % (2112 -> 2056 ms), 120 device tests. (c) iPhone small-T
+  paths measured slower (tensor kernel already fast): off on iOS. (d) Roofline: iPhone prefill GEMMs at ~9-9.4 TF/s =
+  the ~1.5 TF/s-per-core peak. (e) Harness: run.py --lk-settings fixed (earlier swizzle + decode-loop A/Bs void),
+  CoreDevice name-failure retry, daemons resumed on SIGTERM. Running: iPhone decode-loop re-A/B; recorded 8B Mac
+  session; then 8B swizzle re-A/B, LokiHost redeploy, recorded iPhone session. Ahead of every reference in every
+  cell so far (quick sessions + Core AI rows)) Beat every reference on every scenario, then keep beating ourselves (TTFT + TPOT; 8B Mac, 1B iPhone)
   - Search online first: per experiment (each gets its own targeted search: flash-decoding on Metal, prefill GEMM
     efficiency on M2 Max / A19, MLX sdpa_vector, llama.cpp Metal FA kernels, Core AI internals)
+  - [x] L8.1 iPhone prefill-attention research (agent) + roofline check (GEMMs at the tensor peak)
+  - [x] L8.2 iPhone tensor attention variant 7: default (prompt-xl TTFT -2.6 %)
+  - [x] L8.3 Mac small-T extend attention: rows + key-split flash, default (warm TTFT 8B -19..-34 %)
+  - [x] L8.4 iPhone small-T paths measured: rejected (tensor kernel already fast)
+  - [x] L8.5 harness fixes: --lk-settings applied, CoreDevice name retry, daemons resumed on SIGTERM
+  - [x] L8.6 LokiHost redeployed with the variant-7 default (2026-11-30 00:50)
+  - [x] L8.8 Mac decode GPU clock (DVFS): lokinfer TPOT degrades more than MLX on a hot Mac (recorded round 2: 70 vs
+    61-66 ms; MLX edges prompt-xl / multiturn-warm TPOT). Measure clocks under prof-lokinfer power (queued), then try
+    pipeline depth 2, gpu.encode_qos, keepalive
+    - Search online first: Apple forums 768160 (clock heuristic "is a command buffer saturating"), NeurIPS 2026 "The
+      Gap Is the Loop" (decode GPU idle ~6 % / CPU downclock), mlx-lm async_eval loop
+  - [x] L8.9 Mac 8B decode GEMV shape: ks8x2 made the Mac default (2026-11-30: ties ks8x1 cool at -6 % W, -7..-15 %
+    warm); 8x4 / 16x4 only win heavily throttled
+    - Search online first: MLX gemv.h (4 rows / simdgroup, x in registers), llama.cpp kernel_mul_mv_f16_f32_4 (rows per
+      simdgroup, nsg), decode-energy research report
+  - [~] L8.10 Mac long-prompt prefill (1k-8k tokens): tied with MLX cool and hot (power traces 2026-11-30; the
+    session's losses were order / spread); tile threshold, one-loop SwiGLU, 128x64 tiles, chunk size, attention settings: no lead (1-2k at the GEMM
+    roof); attention = 19 % of 8k prefill (3.0 s, 4.5-6.2 TF/s): K4 kernel worth ~5-6 % on >= 4k prompts. Earlier: behind MLX in the re-recorded session (heat: ± 0.4-1.5 s spreads); research done (docs/impl-notes/llama3-mac-long-prefill-research.md: kernels at ~86 % of the clock's peak,
+    power-limited, energy per FLOP decides); power trace + tile A/Bs running; was: research agent (achieved TF/s vs peak, GEMM tiles at 1-2k rows, chunk size,
+    8k attention, energy per prefill token), then setting A/Bs, then kernel work
+    - Search online first: MLX steel GEMM tile selection + steel_attention, llama.cpp kernel_mul_mm / flash_attn_ext
+      tiles on M1/M2, metal-flash-attention TFLOPS on M1/M2 Max, Apple Silicon LLM prefill benchmarks 2025-2026
+  - [ ] L8.7 from the recorded sessions: pick the closest cells per device and attack them (research first)
 - [ ] L9 Release tier on both devices (<= 30 min each), docs (text-pipeline.md, models, benchmarking, correctness),
   diaries, details doc sweep
   - Search online first: none new (re-read the guide + details doc end to end)
+  - [x] L9.1 Mac release tier: 19 min, 7975 passed + 1 error in the 8-bit 8B tests (not L code). Fixed the runtime bug it
+    exposed (src/runtime/gpu.cpp: a dropped graph's buffers stayed allocated while a command buffer was open; the
+    working-set check now finishes open work before refusing). The 8-bit 8B tests then hit a GPU timeout in their
+    24.6 GB init under 5.4 GB of swap: rerun after a reboot in the v0.0.3 full test (T)
+  - [x] L9.2 iPhone: targeted set (Llama 3 E2E + attention / fused kernel files touched in L) 169 + 96 passed in
+    ~3.5 min after fixing a test reference (variant 7 is the default); the full --run-long tier (~2.5 h) is phase A's job
+  - [~] L9.3 final doc sweep (details doc, models/llama3.md, diaries, plan closing)
+  - [ ] L9.4 then: v0.0.3 full test + tag on main, rebase next onto the tag, drop the worktree
+## Side quest: megakernels on Apple GPUs (M) (user, 2026-11-30; not part of L)
+
+User's logic: megakernels (one persistent kernel per forward pass) win for small models at batch 1 decode when dispatch
+time is the bottleneck, which fits lokinfer's small models; but on NVIDIA they rely on persistent kernels, grid sync,
+async copies, warp specialization, forward-progress guarantees: are there equivalents on Apple GPUs?
+
+- [x] M1 (2026-11-30 01:40: verdict NOT worth building now, Mac or iPhone: no forward-progress guarantee before
+  Apple11 (M2 Max = Apple8; the A20's family unprobed), in-kernel barriers cost as much as dispatch boundaries on Apple
+  GPUs, every published Metal attempt lost / hung / gave wrong results; ceiling 2-3 % on the iPhone 1B, 5-7 % Mac 1B,
+  13 % Qwen3-ASR Mac, 20-30 % GPT-2 Mac. Report docs/impl-notes/megakernels-apple-gpu-research.md)
+  Apple11 follow-up (01:55, deep search): Apple11 makes persistent kernels safe, not faster (barrier ~ dispatch
+  boundary, no async copy); expected gain on Apple11 0-4 %; Apple11 today = base M6 only (Mac mini, 14" MacBook Pro,
+  iMac); A20 Pro (iPhone 18 Pro Max) = Apple11, MEASURED on the device 2026-11-30 02:05 (families 1-11); M2 Max = Apple8. Research (agent, 2026-11-30 01:13): prior art (incl. any Metal attempt), NVIDIA feature -> Metal mapping,
+  lokinfer's dispatch-overhead share today, theory, verdict per device (Mac / iPhone) and model class, the smallest
+  settling experiment
+  - Search online first: Hazy Research "No Bubbles" Llama-1B megakernel, Mirage Persistent Kernel (MPK),
+    ThunderKittens, FlashInfer / TensorRT-LLM persistent kernels, Metal forward-progress / device atomics / indirect
+    command buffers (Metal 4), MLX / llama.cpp Metal discussions, philipturner/metal-benchmarks
+
+- [x] M2 (side quest closed by the user 2026-11-30: no perf work planned) (2026-11-30 02:20: A20 Pro probe DONE:
+  persistent + atomic_wait pipelines compile, build and run 100x with correct results, no crash / hang; M2 Max control:
+  atomic_wait pipelines do not build) Capability probe (Apple11 family, recommended persistent grid,
+  atomic_wait pipeline) on both devices + microbench: 100 dependent GEMVs, one dispatch per op vs one persistent kernel
+  with device-atomic barriers (+ next-op weight prefetch), checksum every run, open-ended stress loop with timeout
+  fallback; keep only if the fixed cost per op drops >= 2 us with zero hangs / mismatches
+  - Search online first: mpk-apple, lithos-metal, scratchy #150 / #118, Apple Metal feature set tables (forward progress)
 
 ## Test-suite audit (A) (user, 2026-11-29; after T)
 

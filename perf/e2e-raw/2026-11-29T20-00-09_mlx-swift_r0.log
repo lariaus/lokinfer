@@ -1,0 +1,10 @@
+Launched application with lariaus.lokinfer.testhost bundle identifier.
+Waiting for the application to terminate…
+BASELINE_DEVICE_STATE {"device": "iPhone19,3", "os": "27.2.1", "thermal": "nominal", "low_power_mode": false, "power": "AC", "available_mb": 6139}
+E2E {"hash_ms":1508.91625,"load_ms":952.54783299999997,"type":"load","state":{"thermal":"nominal","device":"iPhone19,3","os":"27.2.1","low_power_mode":false,"power":"AC","available_mb":3699},"engine":"mlx-swift","version":"mlx-swift-lm 3.33.0 (mlx-swift 0.33.0, swift-transformers 1.4.0)","knobs":{"prefill_step_size":8192,"prefill_chunking":"balanced"},"weights_sha256":{"model.safetensors":"6612c8b60ea2eded1acaee5cca9ab4fd11a7a75993081da9330b7c00638958ab"}}
+E2E {"type":"ids","n":1024,"n_want":1024,"scenario":"balanced","ok":true}
+E2E {"type":"ids","n":2048,"n_want":2048,"scenario":"prompt-long","ok":true}
+E2E {"n":8192,"ok":true,"scenario":"prompt-xl","n_want":8192,"type":"ids"}
+E2E {"cached_tokens":0,"isl":1024,"t_first_emit":87326279869541,"rep":0,"text_head":"I'll break down the technical notes into","state":{"thermal":"nominal","device":"iPhone19,3","os":"27.2.1","low_power_mode":false,"power":"AC","available_mb":1256},"type":"warmup","prefilled_tokens":1024,"t_last_emit":87326454356166,"n_out":8,"output_ids":[40,3358,1464,1523,279,11156,8554,1139],"scenario":"balanced","t_submit":87325933259916}
+E2E {"cached_tokens":0,"isl":2048,"t_first_emit":87327030604666,"rep":1,"text_head":"The document discusses the benchmarking and profiling","state":{"thermal":"nominal","device":"iPhone19,3","os":"27.2.1","low_power_mode":false,"power":"AC","available_mb":1200},"type":"warmup","prefilled_tokens":2048,"t_last_emit":87327207712708,"n_out":8,"output_ids":[791,2246,35434,279,29531,287,323,56186],"scenario":"prompt-long","t_submit":87326455020041}
+App terminated due to signal 9.

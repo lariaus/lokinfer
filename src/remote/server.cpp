@@ -21,6 +21,7 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <ctime>
 #include <cmath>
 #include <csignal>
 #include <span>
@@ -48,6 +49,15 @@
 #include <Metal/Metal.hpp>
 
 namespace lk::remote {
+
+// Wall-clock stamp for the connection log lines (2026-11-30: a client hung 6.5 min after a killed client's session;
+// the console had no times to tell whether the server was still finishing the old session's request).
+static std::string logStamp() {
+  std::time_t t = std::time(nullptr);
+  char b[16];
+  std::strftime(b, sizeof b, "%H:%M:%S", std::localtime(&t));
+  return b;
+}
 
 namespace {
 
@@ -508,6 +518,19 @@ class Session {
         // Advertise the optional messages (clients of older servers see no "features").
         if (size_t close = info.rfind('}'); close != std::string::npos) {
           bool empty = info.find_first_not_of(" \t\n{", info.find('{') + 1) == close;
+          // GPU identity (2026-11-30): every supported MTLGPUFamilyAppleN, counted upward past the known values (a probe
+          // that stops at the newest enum it knows misreports newer GPUs), plus Metal4 / Mac2 / Common3 and the name.
+          if (auto g = rt::GpuContext::shared(); g) {
+            MTL::Device* dev = (*g)->device();
+            std::string fams;
+            for (int n = 1; n <= 20; ++n)
+              if (dev->supportsFamily(static_cast<MTL::GPUFamily>(1000 + n))) fams += (fams.empty() ? "" : ",") + std::to_string(n);
+            const char* nm = dev->name() ? dev->name()->utf8String() : "";
+            info.insert(close, std::string(empty ? "" : ",") + "\"gpu_name\":\"" + nm + "\",\"gpu_apple_families\":[" + fams +
+                               "],\"gpu_metal4\":" + (dev->supportsFamily(MTL::GPUFamilyMetal4) ? "true" : "false"));
+            empty = false;
+            close = info.rfind('}');
+          }
           info.insert(close, std::string(empty ? "" : ",") + "\"features\":[\"profile\",\"gpu_inspect\",\"memory\",\"run2\",\"device_tensors\",\"split_models\",\"blobs\",\"blobs_query\",\"free_model\",\"memory_pressure\",\"pin_model\",\"runtime_options\",\"entries\",\"cb_times\",\"greedy\",\"greedy_tok\",\"text_pipeline\"]");
         }
         out.bytes(info.data(), info.size());
@@ -1651,7 +1674,7 @@ Status runServer(const ServerOptions& opts) {
       for (int old : pending) ::close(old);  // never-served older clients are stale too
       pending.clear();
       if (active >= 0) {
-        if (opts.verbose) std::printf("new client: ending the current session\n"), std::fflush(stdout);
+        if (opts.verbose) std::printf("%s new client: ending the current session\n", logStamp().c_str()), std::fflush(stdout);
         ::shutdown(active, SHUT_RDWR);
       }
       pending.push_back(c);
@@ -1670,7 +1693,7 @@ Status runServer(const ServerOptions& opts) {
         pending.pop_front();
         active = c;
       }
-      if (opts.verbose) std::printf("client connected\n"), std::fflush(stdout);
+      if (opts.verbose) std::printf("%s client connected\n", logStamp().c_str()), std::fflush(stdout);
       keepGoing = session.serve(c);
       {
         std::lock_guard<std::mutex> lk(m);
@@ -1678,7 +1701,7 @@ Status runServer(const ServerOptions& opts) {
       }
       ::close(c);
       const size_t freed = session.endClient();
-      if (opts.verbose) std::printf("client disconnected (%zu models / tensors freed)\n", freed), std::fflush(stdout);
+      if (opts.verbose) std::printf("%s client disconnected (%zu models / tensors freed)\n", logStamp().c_str(), freed), std::fflush(stdout);
     }
   }
   // SHUTDOWN: stop the acceptor (closing the listening socket makes its accept return)

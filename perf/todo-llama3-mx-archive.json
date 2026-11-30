@@ -1,0 +1,89 @@
+{
+ "_comment": "Finished phases G (MXFP8) and H (MXFP4), Llama 3.2 3B iPhone, archived off the dashboard 2026-11-30 (done 2026-11-28).",
+ "items": [
+  {
+   "status": "done",
+   "phase": "G",
+   "title": "Llama 3 MXFP8: beat the best (3B iPhone)",
+   "eta_hours": 0,
+   "research": "OCP MX spec, MLX fp_quantized kernels (mxfp8), Metal 4 FP8 types",
+   "sub": [
+    {
+     "status": "done",
+     "title": "G0 plan + todo"
+    },
+    {
+     "status": "done",
+     "title": "G1 study MXFP8 format / hw"
+    },
+    {
+     "status": "done",
+     "title": "G2 reference (torch)"
+    },
+    {
+     "status": "done",
+     "title": "G3 study for the port"
+    },
+    {
+     "status": "done",
+     "title": "G4 shapes"
+    },
+    {
+     "status": "done",
+     "title": "G5 golden data"
+    },
+    {
+     "status": "done",
+     "title": "G6 baselines (MLX Swift)"
+    },
+    {
+     "status": "done",
+     "title": "G7 basic implementation"
+    },
+    {
+     "status": "done",
+     "title": "G8 E2E model test"
+    },
+    {
+     "status": "done",
+     "title": "G9 fusion plan"
+    },
+    {
+     "status": "done",
+     "title": "G10 fused kernels"
+    },
+    {
+     "status": "done",
+     "title": "G11 kernel optimization"
+    },
+    {
+     "status": "done",
+     "title": "G12 model optimization"
+    },
+    {
+     "status": "done",
+     "title": "G13 dashboard benchmarks"
+    },
+    {
+     "status": "done",
+     "title": "G14 kernels to the best"
+    },
+    {
+     "status": "done",
+     "title": "G15 beat the fastest on every case"
+    },
+    {
+     "status": "done",
+     "title": "G16 doc sweep"
+    }
+   ]
+  },
+  {
+   "status": "done",
+   "phase": "H",
+   "title": "Llama 3 MXFP4: all 8 cases best (3B iPhone)",
+   "eta_hours": 0,
+   "research": "MLX mxfp4 kernels, llama.cpp kernel_mul_mv_mxfp4, E2M1 decode"
+  }
+ ]
+}

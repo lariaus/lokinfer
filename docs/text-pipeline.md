@@ -23,7 +23,7 @@ in, streamed text out, on the Mac GPU and fully on the iPhone. Method and design
 `models/<family>/export_text.py` writes `~/.cache/lokinfer/models/<model id>/` (format `lokinfer-text/1`):
 `manifest.json` (stop ids, KV geometry, prefill chunk, sha256 of the source files), `tokenizer.lktok`,
 `chat_template.jinja`, `e2e_options.json` (defaults: `generation_config.json` imported, per-device context sizes),
-`prefill.gpu.skel` + `decode.gpu.skel` (graph skeletons with every target's tuned runtime options) over shared
+`prefill.gpu.skel` + `prefill_kv.gpu.skel` (non-final chunks: no LM head) + `decode.gpu.skel` (graph skeletons with every target's tuned runtime options) over shared
 `blobs/<sha256>` weights.
 
 ```
@@ -75,4 +75,4 @@ phone lacks), `dev.generate(pid, messages=[...], ...)` (same fields; every stamp
 ## Benchmarks
 
 `bench/e2e/` (README there): scenarios with exact ISL / OSL and stored ids, the orchestrator `run.py` (rounds,
-rotation, warm-up, assertions), one worker per engine, results on the dashboard page `perf/e2e.html`.
+rotation, warm-up, assertions), one worker per engine, results on the dashboard page `perf/e2e.html`. Model-specific pipeline facts and results: docs/models/llama3.md "E2E pipeline".

@@ -10,12 +10,11 @@ set -e
 cd "$(dirname "$0")/.."
 # While this flag exists the phone is unavailable: nothing may touch it.
 if [ -e /tmp/lokinfer-phone-disabled ]; then echo "iPhone disabled ($(cat /tmp/lokinfer-phone-disabled)); not deploying" >&2; exit 3; fi
-# A deploy relaunches LokiHost (--terminate-existing kills whatever app is running on the phone): it must hold the
-# phone lock like every other iPhone session. Re-run under it unless the caller already holds it
-# (LOKINFER_PHONE_LOCK_HELD=1, e.g. `lk-lock /tmp/lokinfer-phone.lock env LOKINFER_PHONE_LOCK_HELD=1 scripts/ios_deploy.sh`).
-if [ -z "$LOKINFER_PHONE_LOCK_HELD" ]; then
-  LOKINFER_PHONE_LOCK_HELD=1 exec scripts/lk-lock /tmp/lokinfer-phone.lock "$0" "$@"
-fi
+# A deploy relaunches LokiHost (--terminate-existing kills whatever app is running on the phone): the install /
+# launch / test part holds the phone lock like every other iPhone session (unless the caller already holds it:
+# LOKINFER_PHONE_LOCK_HELD=1). The build does NOT hold it (2026-11-30: a deploy took the phone lock, then waited ~10 min
+# for the macbench lock behind a Mac test run, keeping the phone locked while nobody used it): build first (under the
+# macbench lock), then re-exec under the phone lock with LOKINFER_DEPLOY_BUILT=1 (no rebuild).
 # The test phone from the local config first: another paired iPhone (same name) must never be picked.
 UDID=$(scripts/lk-config iphone_udid 2>/dev/null)
 [ -n "$UDID" ] || UDID=$(xcrun devicectl list devices 2>/dev/null | grep physical | grep -v unavailable \
@@ -32,6 +31,7 @@ MB="scripts/lk-lock /tmp/lokinfer-macbench.lock"; [ "$LOKINFER_MACBENCH_LOCK_HEL
 # no on-device Catch2 suite (benchmark chains that swap the shared bundle id with a baseline app every round: the full
 # deploy cost ~1.5-2 min per round). Waits for the server's "listening" line instead of the test exit code.
 FAST=0; [ "$LOKINFER_DEPLOY_FAST" = 1 ] && FAST=1 && MB="true"
+[ "$LOKINFER_DEPLOY_BUILT" = 1 ] && MB="true"
 $MB sh -c "
 cmake -S . -B $BUILD -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=27.0 >/dev/null
 # 2026-11-14: with the phone's CoreDevice tunnel idle ('disconnected'), xcodebuild doesn't list it as a destination
@@ -47,6 +47,9 @@ for try in 1 2 3; do
   echo \"\$out\" | grep -E ' error' || true
   break
 done"
+if [ -z "$LOKINFER_PHONE_LOCK_HELD" ]; then
+  LOKINFER_PHONE_LOCK_HELD=1 LOKINFER_DEPLOY_BUILT=1 exec scripts/lk-lock /tmp/lokinfer-phone.lock "$0" "$@"
+fi
 xcrun devicectl device install app --device "$UDID" $BUILD/Release-iphoneos/LokiHost.app >/dev/null
 LOG=build/ios-console.log
 pkill -f "lokinfer-ios-watchdog" 2>/dev/null || true

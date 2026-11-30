@@ -232,7 +232,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   endif()
   set_source_files_properties(${LOKINFER_METALLIB} ${LOKINFER_BENCH_METALLIB} PROPERTIES GENERATED TRUE
     MACOSX_PACKAGE_LOCATION Resources)
-  add_executable(LokiHost MACOSX_BUNDLE ios/TestHost/main.mm ios/TestHost/build_id.mm ${LOKINFER_UNIT_TEST_SOURCES} ${LOKINFER_METALLIB}
+  add_executable(LokiHost MACOSX_BUNDLE ios/TestHost/main.mm ios/TestHost/build_id.mm bench/kernels/persistent_probe.mm ${LOKINFER_UNIT_TEST_SOURCES} ${LOKINFER_METALLIB}
     ${LOKINFER_BENCH_METALLIB})
   add_dependencies(LokiHost lokinfer_metallib lokinfer_bench_metallib)
   target_link_libraries(LokiHost PRIVATE lokinfer_remote lokinfer_speech lokinfer_bench_lib Catch2::Catch2 "-framework UIKit")

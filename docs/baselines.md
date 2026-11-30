@@ -119,7 +119,7 @@ default eager hits pathological NNPACK paths (DCGAN D N=64: 429 ms eager vs 18.7
 ### 3.4 MLX (Python, Mac GPU)
 
 **What.** Apple's array framework for Apple silicon: lazy graph, evaluated on the Metal GPU by `mx.eval`;
-`mx.compile` traces and fuses a function. **mlx 0.32.4**, run as a subprocess in a **separate venv** (mlx is not a
+`mx.compile` traces and fuses a function. **mlx 0.32.5**, run as a subprocess in a **separate venv** (mlx is not a
 lokinfer dependency) pointed to by `LOKINFER_MLX_PYTHON`. Mac GPU only (MLX CPU is unusable for Kokoro:
 research-kokoro.md §5.2).
 
@@ -141,7 +141,7 @@ research-kokoro.md §5.2).
 
 The MLX interpreter comes from `mlx_python` in `lokinfer.local.json` (or `LOKINFER_MLX_PYTHON`, see
 [benchmarking.md § Local configuration](benchmarking.md#local-configuration)): point it at a venv with
-`mlx==0.32.4` + numpy (+ `mlx-audio` for Kokoro).
+`mlx==0.32.5` + numpy (+ `mlx-audio` for Kokoro).
 
 ### 3.5 ExecuTorch XNNPACK (Kokoro: iPhone CPU, Mac CPU)
 
@@ -287,7 +287,7 @@ each must first be exported by `scripts/prep_cases.py`).
 | `<baselines>/models/qwen3-asr/`, `models/qwen3-asr-mlx-f16/` | Qwen3-ASR f16 GGUF + mmproj; f16 MLX weights |
 | `<baselines>/qwen3asr/` | `data/` (clip WAV / `.ref` / `.f32` from `scripts/prep_qwen3asr.py`), `asr_prompt.jinja` |
 | `<baselines>/llamacpp-ios/`, `<baselines>/qwen3asr-mlx-swift/`, `<baselines>/mlx-audio-swift` | Qwen3-ASR harnesses (iOS app + Mac CLI each) and the patched mlx-audio-swift |
-| `<baselines>/.venv-mlx` | mlx 0.32.4 + mlx-audio 0.6.4 (`mlx_python`) |
+| `<baselines>/.venv-mlx` | mlx 0.32.5 (+ mlx-lm 0.32.2 for the Llama E2E worker) + mlx-audio 0.6.4 (`mlx_python`) |
 
 ## 7. Known caveats on the current numbers
 

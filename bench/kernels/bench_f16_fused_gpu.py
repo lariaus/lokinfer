@@ -236,8 +236,83 @@ def mps_gemms():
         print(f"  M={m} K={k} N={n}: {t:.3f} ms  ({2 * m * k * n / t / 1e9:.2f} TFLOP/s)", flush=True)
 
 
+def llama_attn_ab(iphone: bool, variants, rounds=3):
+    """Llama 3.2 1B prefill attention (T = 2048 chunks at pos 0 / 2048 / 4096 / 6144; 32 q heads, 8 kv heads, hd 64),
+    the f16.attn_tensor_variant arms interleaved per round (research 2026-11-29, docs/impl-notes/
+    llama3-iphone-prefill-attention-research.md). Prints ms and the causal attention TF/s per arm (median of rounds)."""
+    t, hq, hkv, hd = 2048, 32, 8, 64
+    res = {}
+    dev = connect_iphone() if iphone else None
+    for pos in (0, 2048, 4096, 6144):
+        cap = pos + t
+        specs = [(f16, (t, hq * hd), 1.0), (f16, (cap, hkv * hd), 1.0), (f16, (cap, hkv * hd), 1.0), ("pos", pos)]
+        ins = iphone_inputs(dev, specs) if dev else mac_inputs(specs)
+        types = [TT(i64, 1) if s_[0] == "pos" else TT(s_[0], *s_[1]) for s_ in specs]
+        models = {}
+        for v in variants:
+            def fn(q, k, vv, p, _v=v):
+                return lk.ops.to_cpu(F.attention_gqa_opt_f16_gpu(lk.ops.to_gpu(q), lk.ops.to_gpu(k),
+                                                                 lk.ops.to_gpu(vv), p, hq, hkv))
+            models[v] = lk.compile(fn, input_types=types, options={"f16.attn_tensor_variant": v})
+        # causal FLOPs: QK^T + PV over the visible keys of each row
+        flops = 4.0 * hq * hd * sum(pos + i + 1 for i in range(t))
+        for r in range(rounds):
+            for v in (variants if r % 2 == 0 else variants[::-1]):
+                ms = time_iphone(dev, models[v], ins) if dev else timeit(lambda: models[v](*ins))["median_ms"]
+                res.setdefault((pos, v), []).append(ms)
+        st = ""
+        if dev:
+            ds = dev.state()
+            st = f"  [{ds.get('thermal')}{', LPM' if ds.get('low_power_mode') else ''}]"
+        base = float(np.median(res[(pos, variants[0])]))
+        for v in variants:
+            ms = float(np.median(res[(pos, v)]))
+            print(f"llama1b attn T=2048 pos={pos:5d} variant {v}: {ms:8.3f} ms  {flops / ms / 1e9:6.2f} TF/s  "
+                  f"{100 * (ms / base - 1):+6.1f} %  runs {['%.3f' % x for x in res[(pos, v)]]}{st}", flush=True)
+    if dev:
+        dev.close()
+
+
+def small_t_ab(iphone: bool, rounds=3):
+    """Small T on a long cache (warm turns): attention_gqa_opt with the default T > 1 kernel vs f16.attn_small_t_rows
+    (T <= 8) vs f16.attn_split_flash_max_t (key-split flash), Llama 3.2 1B heads (32 / 8, hd 64), arms interleaved
+    (2026-11-29; Mac: rows -37..-74 %, key split -30..-52 % at pos 4096..8000)."""
+    hq, hkv, hd = 32, 8, 64
+    AO = {"base": {"f16.attn_small_t_rows": "0", "f16.attn_split_flash_max_t": "0"},
+          "rows": {"f16.attn_small_t_rows": "8", "f16.attn_split_flash_max_t": "0"},
+          "ksplit": {"f16.attn_small_t_rows": "0", "f16.attn_split_flash_max_t": "64"}}
+    dev = connect_iphone() if iphone else None
+    for pos in (1200, 4096, 8000):
+        for t in (4, 8, 16, 32, 48):
+            cap = pos + t
+            specs = [(f16, (t, hq * hd), 1.0), (f16, (cap, hkv * hd), 1.0), (f16, (cap, hkv * hd), 1.0), ("pos", pos)]
+            ins = iphone_inputs(dev, specs) if dev else mac_inputs(specs)
+            types = [TT(i64, 1) if s_[0] == "pos" else TT(s_[0], *s_[1]) for s_ in specs]
+
+            def fn(q, k, vv, p):
+                return lk.ops.to_cpu(F.attention_gqa_opt_f16_gpu(lk.ops.to_gpu(q), lk.ops.to_gpu(k),
+                                                                 lk.ops.to_gpu(vv), p, hq, hkv))
+            arms = {k: lk.compile(fn, input_types=types, options=o) for k, o in AO.items() if not (k == "rows" and t > 8)}
+            res = {k: [] for k in arms}
+            for r in range(rounds):
+                for k in (list(arms) if r % 2 == 0 else list(arms)[::-1]):
+                    res[k].append(time_iphone(dev, arms[k], ins) if dev else timeit(lambda: arms[k](*ins))["median_ms"])
+            b = float(np.median(res["base"]))
+            st = ""
+            if dev:
+                ds = dev.state()
+                st = f"  [{ds.get('thermal')}]"
+            print(f"small-T pos={pos:5d} T={t:3d}: base {b:7.3f} ms  " + "  ".join(
+                f"{k} {np.median(v):7.3f} ({100 * (np.median(v) / b - 1):+6.1f} %)" for k, v in res.items() if k != "base")
+                + st, flush=True)
+    if dev:
+        dev.close()
+
+
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--small-t-ab", action="store_true", help="small-T attention arms (warm turns on a long cache)")
+    ap.add_argument("--llama-attn-ab", default="", help="comma list of f16.attn_tensor_variant arms (e.g. 0,1,2,3)")
     ap.add_argument("--iphone", action="store_true")
     ap.add_argument("--cpu", action="store_true", help="the CPU ops instead of the GPU ones")
     ap.add_argument("--only", default="")
@@ -247,6 +322,12 @@ def main():
     global DEV
     DEV = "cpu" if a.cpu else "gpu"
     print(machine_state(), "device:", DEV, flush=True)
+    if a.small_t_ab:
+        small_t_ab(a.iphone)
+        return
+    if a.llama_attn_ab:
+        llama_attn_ab(a.iphone, a.llama_attn_ab.split(","))
+        return
     dev = None
     for name, specs, opt, basic in cases(a.iphone):
         if a.only not in name:

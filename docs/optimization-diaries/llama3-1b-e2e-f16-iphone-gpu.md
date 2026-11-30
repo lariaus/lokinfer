@@ -26,3 +26,70 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   2151 vs 2131 ms (+1 %, a tie under the noise rule). TPOT 19.6-22.4 (lokinfer) vs 23.0-27.4. Core AI (pipelined engine,
   single-entry export) also behind everywhere (TPOT 26.9-32.5).
 - Next: the recorded 3-round session; then prompt-xl TTFT (attention at deep positions: ~37 % of an 8k prefill).
+
+## 2026-11-29 · prefill attention at deep positions: research, then variant kernels · in progress
+- Research (agent, MLX / llama.cpp tensor kernels, FA2 / FA4, WWDC26 330): our lk_f16t_attn_gqa_nax already >= MLX's
+  structure; attention ~28 % of the 8k TTFT (~7.7 TF/s vs GEMMs 9-9.4), so <= ~100 ms on the table. KV split, bigger
+  tiles, fp16 softmax ruled out on paper.
+- Built f16.attn_tensor_variant: 1 = K / V block pointers advance per block (bit-identical), 2 = lazy rescale
+  (threshold 8, O rescaled only when a row's max moved), 4 = scale folded into the exp2 fma (FA2); bits combine. Device tests: v1 bit-identical vs default, all vs
+  float64 incl. a Llama 1B chunk (32 / 8 heads, hd 64, pos 512 and 6144).
+- Method: bench_f16_fused_gpu.py --iphone --llama-attn-ab 0,1,3,5,7 (T = 2048 at pos 0 / 2048 / 4096 / 6144, arms
+  interleaved, 3 rounds), then the winner in-model on prompt-xl.
+- Device tests: 120 passed (v1 bit-identical, v2 / v3 / v4 / v7 vs float64 at Llama 1B chunk shapes).
+- Result (attention op, 3 interleaved rounds, phone fair then serious from pos 4096): pos 0 / 2048 / 4096 / 6144 vs
+  v0: v1 -4.2 / -4.4 / -6.3 / -5.7 %, v3 -5.0 / -6.3 / -9.7 / -8.4 %, v5 -5.9 / -5.7 / -8.3 / -7.6 %, v7 -4.7 / -6.8 /
+  -12.4 / -9.4 %. Order 7 >= 3 > 5 > 1 > 0 at every deep position; attention runs at 4.9-7.4 TF/s (below the 7.7
+  estimate: the deep chunks were thermally throttled).
+- Decision: f16.attn_tensor_variant default 7.
+- In-model (2026-11-30, run.py --lk-settings now applied, effective knobs logged; 2 alternating passes): prompt-xl TTFT
+  2110.1 / 2112.4 (v0) vs 2053.1 / 2058.7 ms (v7): -2.6 %; prompt-long 426.8 / 428.4 vs 423.1 / 425.7: -0.7 %; TPOT
+  unchanged. Matches the estimate (attention ~28 % of prompt-xl TTFT x ~9 %).
+
+## 2026-11-29 · decode-loop levers (wait spin, early commit) · VOID (2026-11-30: run.py never applied --lk-settings; redone below)
+- Idea (sampler/loop research R2 / R3): CPU spin-wait before blocking (gpu.wait_spin_ms=0 to disable) and early commit
+  (gpu.early_commit 0 / 2 vs the default) could shave host gaps off the pipelined decode step.
+- Method: run.py --quick on chat-short / answer-long / prompt-long, 4 arms (base / spin0 / ec0 / ec2) alternating,
+  2 passes, run.py's cool-down before each.
+- Result: every arm within 0.2 % of base on every cell (TPOT 19.56-19.60 / 19.81-19.83 / 20.45-20.55 ms): with one
+  step in flight the GPU never waits on the host, so the loop is not the limit; TPOT 19.6 ms reads the 2.47 GB of
+  weights at ~126 GB/s.
+- Decision: defaults kept; further TPOT work is weight bandwidth (GEMV kernels), not the loop.
+
+## 2026-11-30 · small-T attention paths (rows / key-split flash) on the iPhone · rejected, off on iOS
+- Idea: the Mac's small-T win (flash kernel without key split, 15x off bandwidth) might hold on the phone.
+- Method: bench_f16_fused_gpu.py --iphone --small-t-ab (1B heads, pos 1200 / 4096 / 8000, T = 4..48, 3 rounds).
+- Result: the phone's T > 1 path is the tensor-op kernel (16 rows per simdgroup, per-simdgroup causal limit), already
+  0.21-0.56 ms at these shapes; rows +34..+162 %, key split +0..+226 % (phone thermal "serious" throughout; same for
+  every arm). The structural gap was specific to the Mac's simdgroup-matrix flash kernel.
+- Decision: both off on iOS (defaults already 0 there); kernels still correct on the device (tests).
+
+## 2026-11-30 · harness bug: --lk-settings arms were never applied · fixed
+- Found when the in-model attention check (variant 0 vs 7) came out identical to 0.1 % (prompt-xl 2112 / 2114 ms)
+  though the op is 5-12 % faster: run.py parsed --lk-settings but never merged it into the lokinfer knobs. Every
+  settings A/B through run.py so far ran two identical arms: this diary's decode-loop entry and the 8B swizzle A/B are
+  void. Fix: the settings go into knobs["settings"] and the load line prints the effective knobs. Redoing both phone
+  A/Bs now.
+- 2026-11-30 00:29 note (decode-loop redo, arm ec0): one block hit the 60 s socket timeout during answer-long; the Mac's
+  pmset log shows the kernel releasing its "USB" assertion at 00:29:12 (a USB link reset to the phone). run.py
+  relaunched LokiHost and redid the block, which passed with the same setting: environmental, not early_commit=0.
+
+## 2026-11-30 · decode-loop levers redone with settings applied · rejected, defaults kept
+- Effective knobs logged per load. chat-short / answer-long TPOT, 2 passes: base 19.58 / 19.82-19.83, wait_spin_ms=0
+  19.58-19.63 / 19.82-19.84, early_commit=0 19.59-19.64 / 19.84-20.10 (pass-1 block redone after a USB reset),
+  early_commit=2 19.96-20.01 / 20.25-20.31 (+2 %). One step in flight already keeps the phone's GPU fed.
+- Decision: defaults kept (spin on, early_commit default).
+
+## 2026-11-30 · recorded iPhone session (lokinfer / llama.cpp / MLX Swift, 2 rounds x 2 repeats) + Core AI · #1 everywhere
+- Variant-7 LokiHost; one USB link reset handled by the new block retry. TTFT / TPOT ms (lokinfer vs best baseline):
+  chat-short 33.5 / 19.62 vs llama.cpp 48.4, MLX Swift 23.04; answer-long 60.5 / 19.83 vs Core AI 76.9, MLX Swift
+  23.45; balanced 273.1 / 20.66 vs MLX Swift 332.7 / 24.36; prompt-long 568.0 / 21.01 vs MLX Swift 766.2, llama.cpp
+  25.28; prompt-xl 2641.0 / 22.43 vs MLX Swift 3321.2, llama.cpp 26.69; multiturn-warm 40.4 / 20.80 vs llama.cpp
+  67.6 / 24.56. lokinfer #1 in 6 / 6 scenarios on both metrics: TTFT 1.3-1.7x, TPOT 1.13-1.19x ahead.
+- prompt-xl TTFT 2641 ms in the session vs 2056-2067 in the quick runs: the session's prompt-xl ran after hotter
+  blocks (thermal fair); every engine pays the same protocol.
+
+## 2026-11-30 · decode GEMV shape 8x4 + rms fused (the Mac's energy win) on the iPhone · rejected, ks8x1 kept
+- run.py --lk-settings arms, 2 alternating passes, chat-short / answer-long / prompt-long TPOT: ks8x1 19.60 / 19.85 /
+  20.46 and 19.57 / 19.84 / 20.47 ms; 8x4 fused 19.91 / 20.18 / 20.81 (pass 1), +1.6 %. The phone is not power-capped
+  in these runs and its K-split GEMV already reads at the bandwidth limit: no gain to trade for. (Mac: -9..-15 %.)

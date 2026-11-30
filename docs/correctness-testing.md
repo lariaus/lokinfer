@@ -184,6 +184,17 @@ first run (method: docs/how-to-port-transformer-model-details.md "General guidel
 - On the phone: `pytest --device=iphone tests/models/test_llama3_e2e.py` runs the same checks with the whole pipeline in
   LokiHost.
 
+### Added in the E2E port's L8 / L9 (2026-11-29 / 30)
+
+- Small-T attention paths (rows / key-split flash): `test_attention_gqa_small_t_rows` (both modes vs float64; the
+  ksplit mode adds the tensor-op term on the iPhone because cases below its gate fall through to the tensor kernel).
+- iPhone tensor attention variants: `test_attention_gqa_tensor_ops` v1..v7 (v1 bit-identical to variant 0, pinned
+  explicitly since the default became 7), Llama 1B chunk shapes in GQA_CASES / GQA_SLOW.
+- GEMV / GEMM: `test_f16_nk_gpu.py` variants ks8x2 (plain + folded rmsnorm), one-loop SwiGLU, 128x64 big tiles with
+  their SwiGLU twins.
+- GPU memory: the working-set check finishes open / in-flight GPU work before refusing an allocation (a dropped
+  graph's buffers were held while a command buffer stayed open); `tests/python/test_gpu_working_set.py`.
+
 ## Where things are
 
 | what | where |

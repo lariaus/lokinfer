@@ -47,23 +47,173 @@ and `opt` (below).
 
 ## E2E pipeline (chat / completion)
 
-The f16 1B and 8B run end to end through the text layer (docs/text-pipeline.md; plan docs/impl-notes/llama3-e2e-plan.md):
+The f16 Llama 3 models run end to end through lokinfer's text layer: messages or raw text in, streamed text out, on the
+Mac GPU (L1: Llama-3.1-8B-Instruct) and fully on the iPhone GPU (L2: Llama-3.2-1B-Instruct, everything inside LokiHost).
+Generic design: docs/text-pipeline.md; method: docs/how-to-port-transformer-model.txt + -details.md; plan and
+status: docs/impl-notes/llama3-e2e-plan.md; diaries: docs/optimization-diaries/llama3-8b-e2e-f16-mac-gpu.md,
+llama3-1b-e2e-f16-iphone-gpu.md, pipeline-tokenizer.md.
+
+### Quick start
 
 ```
-.venv/bin/python -m models.llama3.export_text 1b|8b     # model folder in ~/.cache/lokinfer/models/llama-3.x-...-instruct
-build/lokinfer-chat -m llama-3.2-1b-instruct
-build/lokinfer-decode -m llama-3.1-8b-instruct -p "..." -n 256 --dump-stats
+.venv/bin/python -m models.llama3.export_text 1b     # ~/.cache/lokinfer/models/llama-3.2-1b-instruct (~1 min, 2.5 GB)
+.venv/bin/python -m models.llama3.export_text 8b     # ~/.cache/lokinfer/models/llama-3.1-8b-instruct (~4 min, 15 GB)
+build/lokinfer-chat -m llama-3.2-1b-instruct          # interactive; Ctrl+C stops an answer, twice (or Ctrl+D) exits
+build/lokinfer-decode -m llama-3.1-8b-instruct -p "Explain how a bicycle works." -n 256 --dump-stats
+build/lokinfer-decode -m llama-3.2-1b-instruct --raw -f prompt.txt --greedy --stats-json -
+build/lokinfer-decode -m llama-3.2-1b-instruct --print-config --mode bench
 ```
 
-- Tokenizer: Llama 3's tiktoken-style BPE (`\p{N}{1,3}` digit runs, `ignore_merges`), identical to HF; chat template:
-  the checkpoint's Jinja template (3.1 and 3.2 differ: 3.2 renders today's date unless `date_string` is passed; tests and
-  benchmarks pin it). Stop ids: 128001, 128008, 128009. Defaults from `generation_config.json`: temperature 0.6, top-p 0.9.
-- Decode: the token-in / token-out graph (certified-head argmax on the GPU), one step in flight; RoPE + the KV write
-  fused into the decode attention (head dim 128 and 64). Prefill: chunks of 2048 on the prefill graph.
-- Correctness: tests/models/test_llama3_e2e.py (greedy goldens with teacher-forced near-tie continuation, teacher-forced
-  KL ~4x below torch f16's own vs f64, equivalence and stop tests; `--device=iphone` runs them on the phone).
-- Benchmarks: bench/e2e (scenarios chat-short 128/256, answer-long 256/1024, balanced 1024/512, prompt-long 2048/128,
-  prompt-xl 8192/128, multiturn-warm), dashboard page perf/e2e.html.
+Python: `C.text.TextModel.load(dir, ctx_size=, pipeline_depth=, warmup=, settings=)`, `C.text.Session(m).generate(
+messages=json, max_output_tokens=, temperature=, top_p=, seed=, stop=[...], top_logprobs=, on_delta=...)`. iPhone:
+`lokinfer.remote.RemoteDevice`: `load_pipeline(folder)` uploads only the blobs the phone lacks, `generate(pid, ...)`
+takes the same fields and returns device-clock stamps.
+
+### Model folder (format `lokinfer-text/1`, written by models/llama3/export_text.py)
+
+| file | content |
+|---|---|
+| `manifest.json` | HF id + pinned revision (1B `9213176...`), stop ids 128001 / 128008 / 128009, bos `<\|begin_of_text\|>`, eos `<\|eot_id\|>`, vocab 128256, max positions 131072, prefill chunk 2048, KV geometry (1B: 16 layers x 8 kv heads x hd 64; 8B: 32 x 8 x 128; layout [layers, 2, P, kv_heads*hd] f16), sha256 of tokenizer.json / tokenizer_config.json / generation_config.json / config.json |
+| `tokenizer.lktok` | the compact BPE file (converter `python/lokinfer/text/tokenizer_data.py`) |
+| `chat_template.jinja` | the checkpoint's template, verbatim |
+| `e2e_options.json` | model defaults (below) |
+| `prefill.gpu.skel` | prefill graph (chunk rows -> KV writes + last-row logits for token 0) |
+| `prefill_kv.gpu.skel` | non-final prefill chunks: KV writes only (no final norm / LM head / logits copy; `model.no_head`) |
+| `decode.gpu.skel` | token-in / token-out decode step (certified-head argmax on the GPU, sampled path keeps logits) |
+| `blobs/<sha256>` | weights, shared by the three graphs (no weight held twice) |
+
+### Tokenizer and chat template
+
+- Byte-level BPE, Llama 3 split (`\p{N}{1,3}` digit runs), `ignore_merges`, added-token union, O(n log n) heap merge;
+  0 mismatches vs HF tokenizers over 56k fuzz strings.
+- Two special-token modes: raw text merges special-token strings through like ordinary text (HF
+  `split_special_tokens`); chat user text isolates control tokens as their own segments (HF `sanitize_control_tokens`),
+  so `<|eot_id|>` typed by a user never becomes the control id.
+- Template: the checkpoint's Jinja rendered by lokinfer's interpreter (byte-identical to transformers on 10 families).
+  3.1 and 3.2 differ: 3.2 renders today's date unless `date_string` is passed; tests and benchmarks pin
+  `date_string = "26 Jul 2024"`. A template that fails to parse makes chat mode fail with a clear error; raw mode still works.
+
+### Generation (one `Session::generate`)
+
+1. Render the template (or take raw text / ids), tokenize. `t_submit` is taken before the template.
+2. Prefix reuse: longest common prefix of the new ids with the cached ids (capped at P - 1: a forward needs one query
+   row); the cache is truncated there (`keep_cache=False` disables reuse).
+3. Prefill of the remaining ids in chunks of 2048: non-final chunks on `prefill_kv`, the final chunk on `prefill`
+   (last-row logits -> token 0 by argmax or the sampler).
+4. Decode: pipelined token_io loop with one step in flight (the next step is launched before the previous token is
+   committed on the CPU); commit = append, stop ids, detokenize (StreamDecoder with UTF-8 hold-back), stop strings
+   (KMP with hold-back), emit delta. TTFT ends at the first non-empty text delta; TPOT = (last emit - first emit) / (n - 1).
+5. Finish: `stop` (stop id / stop string), `length` (max_output_tokens or context), `interrupt` (CANCEL / Ctrl+C).
+
+Sampler (CPU, HF order): logit bias, repetition / presence / frequency penalties (stop ids never penalized),
+temperature, top-k, top-p (fp32 ascending-cumsum rule, HF-identical at the threshold), min-p, Gumbel-max with a counter
+RNG keyed by (seed, position, token) so a seed reproduces on every device; `top_logprobs` from the full row.
+
+### Configuration
+
+Knob registry `include/lokinfer/text/options.h`; precedence built-in < model `e2e_options.json` < `--config` file <
+`LOKINFER_E2E_*` env < CLI, with a warning per override and a config hash in the stats. Llama 3 defaults:
+
+| section | values |
+|---|---|
+| `*` | sampler.temperature 0.6, sampler.top_p 0.9 (imported from generation_config.json, sha-pinned) |
+| `*/bench` | temperature 0, stop.ignore_eos true (bench mode rejects other overrides) |
+| `*/chat` | gen.max_output_tokens 4096 |
+| `mac-gpu`, `iphone-gpu` | ctx.size 8448 (largest scenario 8192 + 128 + margin; 1B KV 264 MiB, 8B 1.03 GiB) |
+
+Runtime (kernel) settings pass through `settings=` / LOAD_PIPELINE; the E2E-relevant ones are in "Kernel paths" below.
+
+### On the iPhone (LokiHost)
+
+Remote messages LOAD_PIPELINE (24: files -> sha map, settings, ctx, depth), GENERATE (25: JSON request / reply with
+device stamps and deltas, sampling, stop, top_logprobs, add_generation_prompt), FREE_PIPELINE (26), CANCEL (27: a
+watcher thread during GENERATE; a disconnect cancels too). Newest client wins. Every stamp is the phone's
+CLOCK_UPTIME_RAW. The CoreDevice tunnel can drop after a thermal event: `RemoteDevice.connect` retries name failures
+for 3 min and pokes devicectl.
+
+### Kernel paths used by the E2E graphs
+
+- Decode attention: RoPE + KV write fused into the key-split decode attention (head dim 128 and 64, bit-exact vs the
+  two-kernel path; Mac -4.8 % TPOT on the 1B).
+- Mac decode GEMV: `f16.gemv_nk` = ks8x2 (2026-11-30; K-split, 2 rows per simdgroup): ties ks8x1 cool at -6 % GPU W,
+  -7..-15 % TPOT warm; decode energy per token decides sustained TPOT on a laptop (research
+  docs/impl-notes/llama3-mac-decode-energy-research.md). The iPhone keeps ks8x1 (8x4 was +1.6 % there).
+- Mac, small T on a long cache (warm turns): `f16.attn_small_t_rows` = 8 (T rows of the key-split decode) and
+  `f16.attn_split_flash_max_t` = 64 (key-split flash, only on caches >= 32 T + 1024 keys). The unsplit flash kernel ran
+  ~15x off bandwidth there. Warm turn after 4000 cached tokens: TTFT 1B -12..-33 %, 8B -19..-34 % (T = 4..48).
+  Off on the iPhone (its tensor-op kernel is already fast at small T; both paths measured slower there).
+- iPhone prefill attention: tensor-op kernel, `f16.attn_tensor_variant` = 7 (block pointer advance + lazy rescale
+  + scale folded into the exp2 fma): op -5..-12 % per 2048-row chunk, prompt-xl TTFT -2.6 % (2112 -> 2056 ms).
+- iPhone prefill GEMMs run at 9-9.4 TF/s, at the ~1.5 TF/s-per-core peak of the GPU neural accelerators: TTFT work
+  there is attention and non-GEMM overheads.
+- Details: docs/kernels/attention.md, docs/runtime.md (settings table).
+
+### Correctness
+
+tests/models/test_llama3_e2e.py (local and `--device=iphone`):
+- O1 greedy goldens (HF, pinned revision and date) with teacher-forced continuation at logged near-ties (tau 0.05);
+- O2 equivalent paths: pipelined == sync, warm == cold, logits path == GPU greedy;
+- O5 teacher-forced KL against float64 (top-64 + lumped tail): ~4x below torch f16's own KL;
+- injected fault (`LOKINFER_TEXT_FAULT=pos+1`) must fail O1 (diverges at token 12) and O5 (KL x3000);
+- chat templates + sanitized ids, stop ids / strings, context limit, sampled seeds, CANCEL.
+Plus tests/python/test_text_{tokenizer,jinja,sampler,cli,config}.py, tests/unit/test_text_jinja.cpp, and the kernel
+tests of every path above (tests/kernels/test_f16_fused_gpu.py, test_attention_rope_kv_gpu.py).
+
+### Benchmarks (bench/e2e, dashboard perf/e2e.html)
+
+Scenarios (stored prompt ids, exact ISL / OSL, greedy + ignore-EOS):
+
+| scenario | ISL | OSL | stresses |
+|---|---|---|---|
+| chat-short | 128 | 256 | latency floor: template, tokenize, small prefill, short-context decode |
+| answer-long | 256 | 1024 | sustained decode, KV growth, thermals (phone) |
+| balanced | 1024 | 512 | middle of the distribution |
+| prompt-long | 2048 | 128 | prefill throughput |
+| prompt-xl | 8192 | 128 | long-context prefill + attention; decode at a deep KV |
+| multiturn-warm | 1247 (1B) / 1250 (8B) | 256 | prefix reuse (~1200 cached): TTFT should scale with the new tokens |
+
+Engines, identical f16 weights (sha-checked): lokinfer; llama.cpp b12845 (Mac worker + iPhone app); MLX 0.32.5 /
+mlx-lm 0.32.2 (Mac); MLX Swift 3.33.0 (iPhone app); Core AI ca2aecf (Mac 1B + iPhone app; it cannot run the 8B f16 on
+the 32 GB Mac). Protocol: `bench.e2e.run` (Mac) / `bench.e2e.iphone_baselines` (iPhone): rounds with rotated engine
+order, warm-up, cool-down to thermal nominal, assertions (identical input ids, exact OSL, cache hits), raw records in
+perf/e2e-raw/, `--record` into perf/e2e-results.json. `--quick` runs are correctness checks, never rankings;
+`--lk-settings k=v,...` runs settings A/B arms (logged per load, never recorded).
+
+### E2E results (status 2026-11-30; recorded sessions land on perf/e2e.html)
+
+TTFT from before the chat template to the first streamed text, TPOT over the streamed output; median ms.
+
+- 1B, iPhone, recorded 2026-11-30 (lokinfer / llama.cpp / MLX Swift 2 rounds x 2 repeats + Core AI): lokinfer #1 in
+  6 / 6 scenarios on both metrics. TTFT / TPOT lokinfer vs best baseline: chat-short 33.5 / 19.6 vs 48.4 / 23.0,
+  answer-long 60.5 / 19.8 vs 76.9 / 23.5, balanced 273 / 20.7 vs 333 / 24.4, prompt-long 568 / 21.0 vs 766 / 25.3,
+  prompt-xl 2641 / 22.4 vs 3321 / 26.7, multiturn-warm 40.4 / 20.8 vs 67.6 / 24.6 (TTFT 1.3-1.7x, TPOT 1.13-1.19x).
+- 8B, Mac, recorded 2026-11-30 15:20 with the ks8x2 decode GEMV (lokinfer / llama.cpp / MLX, 2 rounds x 2 repeats;
+  perf/e2e.html): TPOT ahead of MLX on 4 / 6 (chat-short 43.6 vs 44.7, prompt-long 41.7 vs 45.9, prompt-xl 46.2 vs
+  49.0, multiturn-warm 44.6 vs 45.2 ms), behind on answer-long / balanced (47.4 / 48.4 vs 45.0 / 45.5); ahead of
+  llama.cpp everywhere (52.6-59.2 ms). TTFT ahead on short prompts and warm turns (chat-short 359 vs 422,
+  multiturn-warm 151 vs 244 ms), behind MLX on the long prompts in this session (balanced 2599 vs 2058, prompt-long
+  4564 vs 4266, prompt-xl 17959 vs 17500), lokinfer's round 2 having run last on the hottest Mac (spread +-0.4-1.5 s).
+- Mac long-prompt prefill, measured outside the session (power traces, alternating, cool and hot): lokinfer vs MLX at
+  1024 tokens 1561 vs ~1662 ms cool (+6 %), 2048 tokens tied (3.25 vs 3.26-3.69 s, equal energy), hot back to back
+  tied (1.57-1.96 vs 1.68-1.81 s; 3.63-3.82 vs 3.69-3.89 s). The GEMMs run at ~86 % of the clock's FP16 peak and
+  prefill is power-limited: setting levers (tile threshold, 128x64 tiles, swizzle, one-loop SwiGLU, chunk size,
+  attention variants) give no lead; 8k attention is 19 % of prompt-xl (3.0 s, 4.5-6.2 TF/s), an MFA-style kernel is
+  worth ~5 % there (docs/impl-notes/llama3-mac-prefill-attention-research.md).
+- 8B, Mac, first recorded session (2026-11-30 00:41, throttled Mac, ks8x1): TTFT first everywhere, TPOT behind MLX
+  on 4 / 6 with a 10x wider spread: led to the decode-energy work (ks8x2).
+- 8B, Mac (earlier quick, lokinfer vs MLX; MLX ran second on a hot Mac): TTFT / TPOT chat-short 297 / 46.1 vs 657 / 61.2,
+  answer-long 640 / 49.6 vs 1326 / 69.5, balanced 2497 / 51.0 vs 3787 / 67.0, prompt-long 4809 / 49.4 vs 6441 / 61.9,
+  prompt-xl 20099 / 58.0 vs 21992 / 62.0, multiturn-warm 171 / 59.1 vs 275 / 59.6. The recorded 3-engine session
+  (with llama.cpp) is running. Warm-turn TPOT above the cold scenarios is the decode GPU clock after a short prefill
+  (cold 63.1 vs warm 67.3 ms at equal context, alternating), not the warm path.
+
+### Known facts and gotchas
+
+- Llama 3.2's template inserts the current date: pin `date_string` anywhere outputs are compared.
+- Warm-cache hits can exceed the stored history by 1-4 tokens (the prime's last generated token can equal the next
+  template token): assert `cached >= expected`.
+- Never hold the 8B weights twice (A/Bs on the 8B run one arm per process).
+- Phone test steps compute float64 references on the Mac CPU (275 % for minutes): never under a recorded Mac session.
 
 ## Graph (opt)
 

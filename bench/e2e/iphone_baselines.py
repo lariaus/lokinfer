@@ -274,14 +274,20 @@ def lokinfer_block(phone: Phone, model: str, scen, repeats):
                 yield {"type": "run", "scenario": s["id"], "rep": rep, "state": {"thermal": dev.state().get("thermal")},
                        **r}
         yield {"type": "done"}
-    finally:
-        w.close()
-        dev.close()
+    finally:  # a dead connection (USB link reset) must not turn the cleanup into the error
+        for f in (w.close, dev.close):
+            try:
+                f()
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def latest_ref(model: str) -> dict:
     refs = sorted(RAW.glob(f"*_{model}_{DEVICE}_ref.json"))
     return json.loads(refs[-1].read_text()) if refs else {}
+
+
+from lokinfer.remote import RemoteError  # noqa: E402
 
 
 def main():
@@ -403,14 +409,28 @@ def main():
                 if not a.no_cooldown:
                     phone.cool_down()
                 t_block = time.time()
-                events = (lokinfer_block(phone, a.model, scen, a.repeats) if eng == "lokinfer" else
-                          app_block(phone, eng, a.model, scen, a.repeats, base, session, rnd, hash_weights=rnd == 0,
-                                    overrides=json.loads(a.knobs or "{}").get(eng)))
-                try:
-                    n_run, done = consume(eng, rnd, events)
-                finally:  # never release the phone without LokiHost on it (other sessions use it)
-                    if not phone.host_installed:
+                for attempt in range(3):
+                    events = (lokinfer_block(phone, a.model, scen, a.repeats) if eng == "lokinfer" else
+                              app_block(phone, eng, a.model, scen, a.repeats, base, session, rnd, hash_weights=rnd == 0,
+                                        overrides=json.loads(a.knobs or "{}").get(eng)))
+                    try:
+                        n_run, done = consume(eng, rnd, events)
+                        break
+                    except (OSError, TimeoutError, RemoteError) as e:
+                        # USB link resets drop the CoreDevice tunnel mid-GENERATE (2026-11-30: two in 25 min, seen as
+                        # the kernel releasing its "USB" assertion): drop the partial round, relaunch LokiHost, redo
+                        # the block (run.py does the same).
+                        if eng != "lokinfer" or attempt == 2:
+                            raise
+                        print(f"  {eng}: {e}; relaunching LokiHost and redoing this block", flush=True)
+                        for (e2, _), d in data.items():
+                            if e2 == eng:
+                                d["ttft"][rnd].clear()
+                                d["tpot"][rnd].clear()
                         phone.deploy_host()
+                    finally:  # never release the phone without LokiHost on it (other sessions use it)
+                        if not phone.host_installed:
+                            phone.deploy_host()
                 if not done:
                     raise RuntimeError(f"{eng}: the launch ended without its done line (see the console log)")
                 print(f"  {eng} block {time.time() - t_block:.0f} s, {n_run} timed runs", flush=True)

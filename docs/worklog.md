@@ -1707,3 +1707,66 @@ Night (phone back, autonomous):
   also has lokinfer ahead everywhere. Built: prefill_kv graph (no head on non-final chunks), f16.steel_swizzle_mb
   (M-fastest steel GEMMs; 1832 GEMM tests green forced on), warm-scenario warm-up in run.py. LokiHost redeployed (all
   new code, on-device suite green). 22:50: recorded iPhone session running; 8B tests + swizzle A/B queued.
+- 2026-11-29 23:15 (L8, ~30 min): iPhone prefill-attention research landed (docs/impl-notes/llama3-iphone-prefill-attention-research.md);
+  built f16.attn_tensor_variant (pointer advance / lazy rescale / both) + device tests (v1 bit-identical, Llama 1B chunk
+  shapes) + bench_f16_fused_gpu.py --llama-attn-ab; Mac build green. Queued on the phone after the recorded session +
+  decode-loop A/B: Core AI recorded rows, redeploy, device tests, attention A/B, CANCEL test. Queued on the Mac: small-T
+  extend-attention microbench (candidate 8; llama.cpp splits keys 32-way under 20 query rows, we do not).
+- 2026-11-29 23:35 (L8, ~40 min): small-T extend attention: microbench found the T > 1 flash path 15x off bandwidth on
+  long caches (no key split); built f16.attn_small_t_rows + f16.attn_split_flash_max_t (+ row-aware combine, bigger
+  partials scratch), tests green (510 attention, 1B E2E), Mac defaults set; 1B warm turn TTFT -12..-33 %. Swizzle A/B
+  inconclusive. iPhone recorded session died at round 2 (CoreDevice name lookup failed after thermal "serious"):
+  RemoteDevice.connect now retries name failures for 3 min with devicectl pokes; session to be re-run after the phone
+  A/Bs. 8B re-export + tests + warm A/B running.
+- 2026-11-29 23:45 (L8, ~10 min): 8B re-exported (bigger partials scratch), 8B E2E tests 6 passed; 8B in-model warm turn
+  at pos 4000: TTFT -19..-34 % with the small-T paths (pair 1). iPhone decode-loop A/B (spin / early commit): no effect,
+  defaults kept (diary). Settings documented in runtime.md + kernels/attention.md.
+- 2026-11-30 00:05 (L8, ~25 min): iPhone attention A/B: variant 7 wins at every chunk position (-4.7 / -6.8 / -12.4 /
+  -9.4 %), now the default; device tests 120 passed; small-T paths slower on the phone (off on iOS), their device
+  tests 26 passed after a tolerance fix (cases below the gate fall through to the tensor kernel); cancel test passed on
+  the device; Core AI iPhone rows recorded. Recorded 8B Mac session restarted after the phone's CPU-heavy tests
+  (run.py now resumes paused daemons on SIGTERM). In-model variant 0 vs 7 A/B running on the phone.
+- 2026-11-30 00:15 (L8, ~10 min): bug: run.py --lk-settings was parsed but never applied (found because the in-model
+  variant 0 / 7 check came out identical): the 8B swizzle A/B, the iPhone decode-loop A/B and that check were void.
+  Fixed (knobs["settings"], effective knobs printed per load); iPhone A/Bs re-running, swizzle redo queued after the
+  recorded 8B session. Details doc: "prove the arms differ".
+- 2026-11-30 00:40 (docs sweep, ~25 min, user request): docs/models/llama3.md E2E chapter rewritten with the whole
+  pipeline (folder, tokenizer / template, generation steps, sampler, config defaults, LokiHost messages, kernel paths,
+  correctness gates, scenarios / engines / protocol, results, gotchas); plan doc status + candidates + ladder rows;
+  todo.md L3-L5 done, L6-L8 status; todo.json recounted (6 / 10); text-pipeline.md, kernels/attention.md, runtime.md,
+  bench/e2e/README.md (usage, --lk-settings), guide details, time accounting, diaries.
+- 2026-11-30 00:55 (L6 / harness, ~15 min): e2e.html rebuilt on results.html's code and layout (agent, then my fixes
+  after user feedback: full-width cards, TTFT + TPOT charts side by side, Overall lines + description above, verdict
+  lines below; results page files byte-identical, checked by sha256 + headless render). Recorded iPhone session died at
+  00:52 on a USB link reset mid-GENERATE (kernel "USB" assertion released): iphone_baselines now retries a lokinfer
+  block (drop partial round, relaunch LokiHost, redo) and its cleanup tolerates a dead connection; session relaunched.
+  8B decode clocks: both engines ~470-505 MHz on the throttled Mac; lokinfer ~50 % more GPU W per token (research agent
+  on decode energy running).
+- 2026-11-30 01:15 (side quest M1, user): research agent on megakernels for Apple GPUs dispatched (report pending).
+  L: swizzle re-A/B rejected (throttled Mac), GEMV energy experiment E1 running, recorded iPhone session in round 2.
+- 2026-11-30 01:40 (side quest M1 done): megakernels research -> not worth building now (report
+  docs/impl-notes/megakernels-apple-gpu-research.md); optional M2 probe + microbench listed.
+- 2026-11-30 01:45 (L6 / L8, ~45 min): recorded iPhone session done (01:21, 18 rows): lokinfer #1 in 6 / 6 scenarios on
+  TTFT + TPOT; E2E page shows Mac GPU 2 / 6, iPhone GPU 6 / 6. Mac decode energy E1: GEMV 8x4 + fused rms -30 % GPU W,
+  -9 % TPOT hot; cool-Mac pairs: ks8x1 5-8 % faster at full clock, 8x4 -23 % W -> trade-off, 6-shape cool + hot sweep
+  running (L8.9). iPhone: 8x4 +1.6 % TPOT, ks8x1 kept. Swizzle re-A/B: no gain, opt-in. Details doc: energy per
+  token rules. Megakernel follow-up (Apple11) deep search running.
+- 2026-11-30 01:56 (side quest M1 follow-up): Apple11 deep search (31 web + 14 code searches, ~30 sources): persistent
+  kernels become safe on Apple11, not faster; Apple11 today = base M6 only; A20 Pro probably, unconfirmed (probe listed).
+- 2026-11-30 02:20 (side quest M2, user P0): A20 Pro = Apple11 measured (HELLO now reports gpu_apple_families);
+  persistent + atomic_wait kernels compile, build and run 100x correctly on the iPhone (LokiHost --run-probe,
+  bench/kernels/persistent_probe.mm); M2 Max: atomic_wait pipelines don't build. Report updated; no perf analysis yet.
+- 2026-11-30 02:25: megakernel side quest closed by the user (probe result kept in the report; no perf work).
+- 2026-11-30 14:50 (L8.9): Mac slept 02:26-14:40 on battery; GEMV default -> ks8x2 (Mac, Llama 3 f16); re-export + full E2E tests running; iPhone off-limits (user, 14:42: flag set, watchdog stopped).
+- 2026-11-30 15:50 (L8.10, ~45 min): prefill power traces: cool lokinfer +6 % at 1k / tie at 2k vs MLX, hot tie; tile threshold + one-loop SwiGLU (opt-in) give no lead; next 128x64 + SwiGLU variant, 8k attention.
+- 2026-11-30 16:10 (L8.10): S2 128x64 tiles, S5 chunk size, S4 attention settings rejected; 8k attention measured at 19 % (3.0 s); remaining Mac lever: K4 attention kernel (~5-6 % on >= 4k).
+- 2026-11-30 16:18: iPhone available again (flag removed, LokiHost redeploy); iPhone release tier queued after the Mac tier.
+- 2026-11-30 16:30: bug: scripts/ios_deploy.sh took the phone lock, then waited ~10 min for the macbench lock (behind
+  the Mac release tier) to build: the phone was locked while unused. Fixed: build first under the macbench lock only,
+  then re-exec under the phone lock (LOKINFER_DEPLOY_BUILT=1) for install / launch / tests. iPhone release tier
+  re-chained after the deploy. Attention research (K4) saved: docs/impl-notes/llama3-mac-prefill-attention-research.md
+  (bottleneck = stalls / occupancy ~12 simdgroups per core; MFA-style lko_flash3 est. 7.8 TF/s, prompt-xl -4.8 %).
+- 2026-11-30 16:36 (L9): Mac release tier 19 min, 7975 passed, 1 error (TestQ8Basic GPU working set, reproducible); iPhone full long tier ~2.5 h -> stopped (user), targeted iPhone set instead.
+- 2026-11-30 16:55 (L9.1): runtime fix in gpu.cpp (working-set check finishes open GPU work before refusing: dropped graphs' buffers were held while a command buffer stayed open; pre-existing on main). 8-bit 8B tests then time out in init under 5.4 GB swap -> rerun after reboot in T.
+- 2026-11-30 16:50: iPhone hang (pytest stuck in recv 6.5 min after the killed long-tier client's session, LokiHost silent): not reproduced on rerun (E2E file passed); LokiHost connection log lines now carry HH:MM:SS (server.cpp logStamp) to diagnose a recurrence; deploy with the next LokiHost update.
+- 2026-11-30 16:55 (L9.2): iPhone targeted set green (169 passed + 96 tensor-attention after pinning the bit-identity test's reference to variant 0); model doc E2E results updated.

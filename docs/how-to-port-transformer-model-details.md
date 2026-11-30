@@ -708,6 +708,23 @@ setting; per-op tiles; a one-loop SwiGLU on interleaved gate / up rows. Clean nu
 row recorded while another job loads the Mac (here the phone benches' Mac side) can invert a ranking by 50 %:
 compute-bound cases are the most sensitive, decode the least.**
 
+**Long-prompt prefill attention on the iPhone (research pass, 2026-11-29; docs/impl-notes/
+llama3-iphone-prefill-attention-research.md):** do the arithmetic before believing a profile share. Causal attention
+over an 8k prompt is a fixed 4.4 TFLOP however the prompt is chunked; TTFT minus 4 x the pos-0 chunk's time gives the
+deeper chunks' extra attention, ~7.7 TF/s, close to the GEMMs (9-9.4): attention was ~28 % of TTFT, not the 37 % a
+mixed-run estimate said, so the whole kernel is worth ~100 ms at most. Compare kernel *structure* against MLX's and
+llama.cpp's tensor-op attention before writing anything: ours already matched or beat MLX's (per-simdgroup causal
+limit, longest-first blocks, no threadgroup memory), and splitting the keys, larger tiles or fp16 softmax were ruled
+out without a build. What was left were cheap inner-loop items, each behind one bitmask setting so one deploy A/Bs
+them all: per-block pointer advance (bit-identical), FA4 / llama.cpp lazy rescale (threshold 8 in the log2 domain; P
+<= 2^8 keeps its half rounding relative, so the error bound holds), the scale folded into the max subtraction.
+**Know the roofline before tuning prefill (2026-11-29):** the GPU neural accelerators (A19 / M5 family) measure
+~1.5 TF/s of FP16 matrix throughput per GPU core (~1024 FLOPS / cycle / core; Zakharko's Metal benchmark of the 5-core
+A19: ~7.5 TF/s; a MacRumors deep-learning thread reports the same per core). A 6-core phone GPU peaks near ~9 TF/s, so
+the 1B's tensor-op prefill GEMMs at 9-9.4 TF/s are at the roof: iPhone TTFT work goes to attention (~7.7 TF/s) and
+non-GEMM overheads, not GEMM tiling. Sources: https://tzakharko.github.io/apple-neural-accelerators-benchmark,
+https://forums.macrumors.com/threads/apple-silicon-deep-learning-performance.2319673/page-14
+
 ### Chunked prefill: for memory, not speed
 
 - **Why chunk.** One pass over N prompt tokens allocates activations proportional to N: QKV, gate/up (N × ffn), the
@@ -797,6 +814,20 @@ compute-bound cases are the most sensitive, decode the least.**
     argmax identical except at logged near-ties.
   - Repeat across a chunk boundary, a window boundary (`pos` crossing W), a recurrent chunk boundary (not a multiple
     of 64), and for T = 1..8.
+- **Found in the Llama 3 port (2026-11-29, measured):** microbench the attention op alone at extend shapes (T in
+  {2 .. 128} on caches of 1k / 4k / 8k keys) before any E2E work: it costs minutes and finds what the scenario table
+  hides. lokinfer's prefill flash kernel had no key split, so at T <= 64 its grid (query blocks x heads = 32
+  threadgroups) walked the whole cache serially: 8B, pos 8000, T = 2..32 all took ~1.85 ms per layer (33 MB of K / V at
+  ~18 GB/s, 15x off bandwidth), 5-10x a decode step. Two fixes, each behind a setting with alternating-arm benches:
+  - **T rows of the key-split decode kernel** (grid z = row, row r is a decode at pos + r; the combine gets a row
+    dimension): -58..-84 % at T <= 8 on deep caches, but every row re-reads K / V, so it loses from T ~ 16 (+40 % at
+    T = 32). MLX's sdpa_vector_2pass has the same shape (one simdgroup per row and head, qL <= 8).
+  - **A key split in the flash kernel itself** (grid z = split, partial (m, l, O) per row, the same combine): rows keep
+    sharing K / V tiles, -40..-52 % at T = 8..32 on 4k-8k caches, -20..-28 % at T = 48-64; it loses on short caches
+    (too few splits), so gate it on keys >= 32 T + 1024.
+  - In-model (1B, warm turn after 4000 cached tokens): TTFT -33 / -19 / -31 / -22 / -12 % at T = 4 / 8 / 16 / 32 / 48.
+  - Size the split partials scratch for T x splits, not for decode only; a graph compiled with the old size must fall
+    back to the unsplit path, not fail (exported folders outlive a kernel change).
 
 ### Host gaps between steps
 
@@ -3637,7 +3668,13 @@ This is what llama-server's prompt cache reports as `cache_n` and what mlx-lm's 
 
 ## E2E Text Models results Dashboard
 
-A new page, distinct from `perf/results.html`, with the same look and interaction. Each card is one (model variant,
+A new page, distinct from `perf/results.html`, with the same look and interaction. **Same design rule as the model
+results page (user, 2026-11-30): strictly structured JSON results + a simple HTML viewer rendering everything
+client-side, and the two pages kept as consistent as possible in structure, implementation and logic, reusing as much
+code as possible; differences only where the data differs (scenarios instead of shapes, two metrics instead of one).**
+Details and the checklist: docs/perf-dashboard.md "One design for both result pages". Lesson from the first build: a
+page written from scratch "to the spec" drifted from the model results page in layout and logic and had to be redone;
+start from results.html's code. Each card is one (model variant,
 platform device) that is actually supported; empty cards are not allowed (user). The X axis is that card's scenario
 list. Two charts per card, TTFT and TPOT, bars per engine. Most choices below are user decisions, listed so agents
 implement them exactly.
@@ -4738,6 +4775,30 @@ The guide asks for continual self-improvement, not just "#1":
 - On-device benchmark apps: ExecuTorch Apple benchmark (XCTest, first iteration as warm-up): https://github.com/pytorch/executorch/tree/main/extension/benchmark/apple/Benchmark ; llama.swiftui bench: https://github.com/ggml-org/llama.cpp/tree/master/examples/llama.swiftui
 - lokinfer: include/lokinfer/remote/server.h, src/remote/server.cpp (frames, features, keepalive, MEMORY), python/lokinfer/remote.py, docs/benchmarking.md (cool-downs, iPhone protocol, tunnel rule, locks), docs/baselines.md §4, scripts/iphone_wait_nominal.py, bench/perfdb.py
 
+
+**Measure energy per token, not only time (2026-11-30, Llama 3.1 8B decode on an M2 Max):** a recorded E2E session
+put lokinfer's TPOT behind MLX on 4 / 6 scenarios with a 10x wider spread, although the forward-pass bench had it
+ahead (40.3 vs 44.2 ms). Under `prof-lokinfer power` both engines ran at ~480-500 MHz (the Mac was heat-throttled
+after hours of load) and lokinfer drew ~50 % more GPU power for the same 16 GB per token: under a thermal / power cap
+the GPU clock follows energy per token, so the kernel with the lower J per token wins sustained decode even if it
+loses at full clock. Here the K-split GEMV (32 B of one row per lane, a reduction + barrier per row) won at full clock
+by 5-8 % but lost by 9-15 % hot; an MLX-like shape (rows per simdgroup, x in registers) used 23-30 % less GPU power.
+Rules: (1) record GPU W next to TPOT for every decode kernel choice and compare J per token at equal clock; (2) pick
+decode defaults on both a cool and a sustained (hot) run, not one cool burst; (3) a laptop's recorded E2E session is a
+sustained run: tune for it. Research: docs/impl-notes/llama3-mac-decode-energy-research.md.
+
+**Prove the arms differ (2026-11-30):** an A/B harness that silently drops the knob produces "no effect" and "too
+noisy to call" verdicts that look like real results (run.py parsed `--lk-settings` and never applied it: three
+experiments were void before an in-model check that *had* to differ came out identical). Print the effective
+settings of each arm in the log, and include one arm with a known large effect (or a known-different output) before
+trusting a null result.
+
+**Two-device scheduling (Llama 3 port, 2026-11-29):** a phone job is not "free" for the Mac. The phone's kernel tests
+compute their float64 references on the Mac CPU (275 % CPU for minutes at Llama prefill shapes), and a LokiHost
+deploy compiles with xcodebuild; either one under a recorded Mac session contaminates it. Run Mac recordings only
+next to the phone's light steps (benches, E2E sessions: the Mac side only waits), and hold the build lock during a
+recording so no build of your own overlaps. A harness that pauses background daemons (mediaanalysisd,
+photoanalysisd) must resume them on SIGTERM too, not only in `finally` (a killed session left them stopped).
 ## The reference LLM inference engines
 
 Use them for three things:
@@ -5084,6 +5145,20 @@ Benchmarks are in `benchmark/` (`profile_throughput.py`, `benchmark_decode.py`, 
   on the device and write the console non-blockingly: `devicectl` console sessions drop mid-run (a blocking console write
   once hung an app for 17 min).
 
+- **mlx-lm (0.32.2 / mlx 0.32.5), from the E2E worker:**
+  - `stream_generate`'s `wired_limit()` sets the recommended wired limit on entry and restores it on exit; a worker that
+    sets it once at load gains nothing from the per-call set, but every call still pays an `mx.synchronize` and a walk
+    over all parameters.
+  - `generate_step` computes one step past the last emitted token, so the KV cache holds prompt + all outputs; a worker
+    tracking cached ids must follow `cache[0].offset`, not its own count.
+  - A warm cache can exceed the stored history by 1-4 tokens: the prime's generated token can equal the next template
+    token (shared prefix 1200 on the 1B, 1203 on the 8B for 1199 expected). Assert `cached >= expected`, not `==`.
+  - `mlx_lm.server` deep-copies the KV before trimming; a worker trimming in place is the lighter form of the same reuse.
+  - `prefill_step_size` 2048 (the default) won every alternating pair on the 8B (prompt-xl 4-7 % over 512); an earlier
+    ascending-order sweep "found" 512 better: heat drift of 5-20 % with run order. **Knob sweeps must alternate values.**
+  - Back-to-back prefills run faster (1B prompt-long ~470 ms repeated vs 666-1000 ms after decode-heavy scenarios, for
+    lokinfer too): only rotated multi-round sessions rank engines; a `--quick` run (one round, no rotation) is a
+    correctness check, and the engine that runs second after ~35 min of 8B load reads 20-40 % slow.
 ### Fair E2E timing across engines
 
 The measurement points, adapters and knob files are defined once in "E2E Text Models results Dashboard" (exact

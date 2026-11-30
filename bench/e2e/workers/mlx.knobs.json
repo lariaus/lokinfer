@@ -1,6 +1,6 @@
 {
  "_comment": "MLX (mlx-lm) E2E knobs (best lossless settings; bench/e2e/workers/mlx_worker.py). No kv_bits (quantized KV is lossy); fp16 weights bit-identical to lokinfer's (mlx_check_weights.py); the wired limit is set once at load.",
  "*": {"prefill_step_size": 2048,
-       "_why_prefill_step_size": "mlx-lm's default, best measured. 1B, M2 Max, mlx 0.32.5 / mlx-lm 0.32.2, cold TTFT median of 5 (ms) prompt-long / prompt-xl: 512 = 536 / 2859, 1024 = 502 / 2767, 2048 = 483 / 2675, 4096 = 625 (noisy) / 2713, 8192 = 533 / 2790",
-       "_why_prefill_step_size_8b": "8B prompt-long, interleaved order 2048, 512, 1024, 2048, 512, 1024 (median of 3, ms): 2048 = 3850 / 3689, 512 = 4150 / 3877, 1024 = 4265 / 3852. A K-ordered first sweep rose monotonically with run order (2048-8192 do identical one-chunk work on prompt-long yet differed by 5 %): thermal drift, not K. prompt-xl: 512 = 18050 (interleaved), 2048 = 21177 (K-ordered, after drift): not settled, re-check 512 vs 2048 interleaved on prompt-xl"}
+       "_why_prefill_step_size": "mlx-lm's default is also the best measured (M2 Max, mlx 0.32.5 / mlx-lm 0.32.2, 2026-11-29; cold TTFT medians, ms, prompt-long / prompt-xl; K order interleaved, two passes each). 1B (3 runs): 2048 = 471 / 2368, 472 / 2566; 4096 = 472 / 2507, 472 / 2567 (tie); 1024 = 495 / 2654, 496 / 2725; 512 = 528 / 2778, 528 / 2834",
+       "_why_prefill_step_size_8b": "8B (2 runs, order 512, 2048 x 3): 2048 = 4473 / 19753, 4106 / 19069, 4050 / 19013; 512 = 4587 / 21131, 4365 / 20195, 4214 / 19922: 2048 wins every pair (prompt-xl by 4-7 %). A K-ordered sweep is useless here: its TTFT rose with run order (thermal drift)"}
 }

@@ -1,0 +1,1992 @@
+{
+ "schema": "lokinfer.e2e.results/1",
+ "rows": [
+  {
+   "section": "e2e",
+   "model": "Llama-3.1-8B-Instruct f16",
+   "model_id": "llama-3.1-8b-instruct",
+   "device": "Mac GPU",
+   "case": "answer-long",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 638.943906,
+    "spread": 21.014563000000066,
+    "round_medians": [
+     649.4511875000001,
+     628.4366245
+    ],
+    "p10": 628.156416,
+    "p90": 647.15775,
+    "n": 4
+   },
+   "tpot": {
+    "value": 53.22624988807429,
+    "spread": 2.7645816832844616,
+    "round_medians": [
+     54.60854072971652,
+     51.84395904643206
+    ],
+    "p10": 51.547163694037145,
+    "p90": 54.112534701857285,
+    "n": 4
+   },
+   "isl": 256,
+   "osl": 1024,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "llama.cpp b12845 (b80ec40)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_threads": 4,
+    "backend_sampling": false,
+    "n_ubatch": 512
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T14-45-32",
+   "measured_at": "2026-11-30T15:17:39",
+   "raw": "perf/e2e-raw/2026-11-30T14-45-32_llama-3.1-8b-instruct_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.1-8B-Instruct f16",
+   "model_id": "llama-3.1-8b-instruct",
+   "device": "Mac GPU",
+   "case": "answer-long",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 816.4785207499999,
+    "spread": 391.40358349999997,
+    "round_medians": [
+     620.7767289999999,
+     1012.1803124999999
+    ],
+    "p10": 620.227833,
+    "p90": 976.230459,
+    "n": 4
+   },
+   "tpot": {
+    "value": 47.42771423949169,
+    "spread": 2.822155303030307,
+    "round_medians": [
+     46.016636587976535,
+     48.83879189100684
+    ],
+    "p10": 44.3789244056696,
+    "p90": 47.65434877028348,
+    "n": 4
+   },
+   "isl": 256,
+   "osl": 1024,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "ec7c95b+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T14-45-32",
+   "measured_at": "2026-11-30T15:17:39",
+   "raw": "perf/e2e-raw/2026-11-30T14-45-32_llama-3.1-8b-instruct_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.1-8B-Instruct f16",
+   "model_id": "llama-3.1-8b-instruct",
+   "device": "Mac GPU",
+   "case": "answer-long",
+   "impl": "mlx",
+   "unit": "ms",
+   "ttft": {
+    "value": 744.55435425,
+    "spread": 25.882791500000053,
+    "round_medians": [
+     731.6129585,
+     757.49575
+    ],
+    "p10": 730.653417,
+    "p90": 733.248,
+    "n": 4
+   },
+   "tpot": {
+    "value": 45.03122964540567,
+    "spread": 0.5111244501466317,
+    "round_medians": [
+     44.775667420332354,
+     45.286791870478986
+    ],
+    "p10": 44.73166499706745,
+    "p90": 45.13636942033236,
+    "n": 4
+   },
+   "isl": 256,
+   "osl": 1024,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "mlx 0.32.5 / mlx-lm 0.32.2",
+   "knobs": {
+    "prefill_step_size": 2048
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T14-45-32",
+   "measured_at": "2026-11-30T15:17:39",
+   "raw": "perf/e2e-raw/2026-11-30T14-45-32_llama-3.1-8b-instruct_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.1-8B-Instruct f16",
+   "model_id": "llama-3.1-8b-instruct",
+   "device": "Mac GPU",
+   "case": "balanced",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 2212.19384375,
+    "spread": 90.07256150000012,
+    "round_medians": [
+     2257.2301245,
+     2167.1575629999998
+    ],
+    "p10": 2112.369667,
+    "p90": 2221.945459,
+    "n": 4
+   },
+   "tpot": {
+    "value": 53.75508800195695,
+    "spread": 1.4569825929549935,
+    "round_medians": [
+     54.48357929843444,
+     53.02659670547945
+    ],
+    "p10": 52.90298238747554,
+    "p90": 54.43555764970646,
+    "n": 4
+   },
+   "isl": 1024,
+   "osl": 512,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "llama.cpp b12845 (b80ec40)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_threads": 4,
+    "backend_sampling": false,
+    "n_ubatch": 512
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T14-45-32",
+   "measured_at": "2026-11-30T15:17:39",
+   "raw": "perf/e2e-raw/2026-11-30T14-45-32_llama-3.1-8b-instruct_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.1-8B-Instruct f16",
+   "model_id": "llama-3.1-8b-instruct",
+   "device": "Mac GPU",
+   "case": "balanced",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 2599.0665520000002,
+    "spread": 917.1790209999999,
+    "round_medians": [
+     2140.4770415000003,
+     3057.6560625
+    ],
+    "p10": 2118.883625,
+    "p90": 2886.571375,
+    "n": 4
+   },
+   "tpot": {
+    "value": 48.36564974706458,
+    "spread": 1.2423228150684906,
+    "round_medians": [
+     47.744488339530335,
+     48.986811154598826
+    ],
+    "p10": 45.981913078277884,
+    "p90": 49.50706360078278,
+    "n": 4
+   },
+   "isl": 1024,
+   "osl": 512,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "ec7c95b+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T14-45-32",
+   "measured_at": "2026-11-30T15:17:39",
+   "raw": "perf/e2e-raw/2026-11-30T14-45-32_llama-3.1-8b-instruct_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.1-8B-Instruct f16",
+   "model_id": "llama-3.1-8b-instruct",
+   "device": "Mac GPU",
+   "case": "balanced",
+   "impl": "mlx",
+   "unit": "ms",
+   "ttft": {
+    "value": 2058.01670825,
+    "spread": 0.18970849999959682,
+    "round_medians": [
+     2058.1115624999998,
+     2057.921854
+    ],
+    "p10": 2021.996291,
+    "p90": 2082.807833,
+    "n": 4
+   },
+   "tpot": {
+    "value": 45.47424520988258,
+    "spread": 0.2936403708414801,
+    "round_medians": [
+     45.621065395303326,
+     45.327425024461846
+    ],
+    "p10": 45.256846135029356,
+    "p90": 45.519602739726025,
+    "n": 4
+   },
+   "isl": 1024,
+   "osl": 512,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "mlx 0.32.5 / mlx-lm 0.32.2",
+   "knobs": {
+    "prefill_step_size": 2048
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T14-45-32",
+   "measured_at": "2026-11-30T15:17:39",
+   "raw": "perf/e2e-raw/2026-11-30T14-45-32_llama-3.1-8b-instruct_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.1-8B-Instruct f16",
+   "model_id": "llama-3.1-8b-instruct",
+   "device": "Mac GPU",
+   "case": "chat-short",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 380.3155,
+    "spread": 96.001666,
+    "round_medians": [
+     428.316333,
+     332.314667
+    ],
+    "p10": 289.995167,
+    "p90": 383.384416,
+    "n": 4
+   },
+   "tpot": {
+    "value": 52.54990829313725,
+    "spread": 3.134833578431376,
+    "round_medians": [
+     54.11732508235294,
+     50.982491503921565
+    ],
+    "p10": 50.593754411764706,
+    "p90": 53.57290441176471,
+    "n": 4
+   },
+   "isl": 128,
+   "osl": 256,
+   "problems": [],
+   "first_divergence_index": 248,
+   "engine_version": "llama.cpp b12845 (b80ec40)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_threads": 4,
+    "backend_sampling": false,
+    "n_ubatch": 512
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T14-45-32",
+   "measured_at": "2026-11-30T15:17:39",
+   "raw": "perf/e2e-raw/2026-11-30T14-45-32_llama-3.1-8b-instruct_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.1-8B-Instruct f16",
+   "model_id": "llama-3.1-8b-instruct",
+   "device": "Mac GPU",
+   "case": "chat-short",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 358.81374975,
+    "spread": 50.63470849999999,
+    "round_medians": [
+     333.4963955,
+     384.131104
+    ],
+    "p10": 251.292583,
+    "p90": 363.6995,
+    "n": 4
+   },
+   "tpot": {
+    "value": 43.60924669313726,
+    "spread": 1.4895999196078407,
+    "round_medians": [
+     42.86444673333334,
+     44.35404665294118
+    ],
+    "p10": 42.47343725490197,
+    "p90": 44.1820586627451,
+    "n": 4
+   },
+   "isl": 128,
+   "osl": 256,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "ec7c95b+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T14-45-32",
+   "measured_at": "2026-11-30T15:17:39",
+   "raw": "perf/e2e-raw/2026-11-30T14-45-32_llama-3.1-8b-instruct_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.1-8B-Instruct f16",
+   "model_id": "llama-3.1-8b-instruct",
+   "device": "Mac GPU",
+   "case": "chat-short",
+   "impl": "mlx",
+   "unit": "ms",
+   "ttft": {
+    "value": 422.2572915,
+    "spread": 4.487708999999995,
+    "round_medians": [
+     424.501146,
+     420.013437
+    ],
+    "p10": 327.502666,
+    "p90": 489.589042,
+    "n": 4
+   },
+   "tpot": {
+    "value": 44.704388357843136,
+    "spread": 0.09583471960785062,
+    "round_medians": [
+     44.75230571764706,
+     44.65647099803921
+    ],
+    "p10": 44.361600980392154,
+    "p90": 44.72094199607843,
+    "n": 4
+   },
+   "isl": 128,
+   "osl": 256,
+   "problems": [],
+   "first_divergence_index": 119,
+   "engine_version": "mlx 0.32.5 / mlx-lm 0.32.2",
+   "knobs": {
+    "prefill_step_size": 2048
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T14-45-32",
+   "measured_at": "2026-11-30T15:17:39",
+   "raw": "perf/e2e-raw/2026-11-30T14-45-32_llama-3.1-8b-instruct_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.1-8B-Instruct f16",
+   "model_id": "llama-3.1-8b-instruct",
+   "device": "Mac GPU",
+   "case": "multiturn-warm",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 152.209927,
+    "spread": 16.816687,
+    "round_medians": [
+     143.8015835,
+     160.6182705
+    ],
+    "p10": 143.38575,
+    "p90": 145.521125,
+    "n": 4
+   },
+   "tpot": {
+    "value": 53.487171853921566,
+    "spread": 1.6536688725490194,
+    "round_medians": [
+     52.66033741764706,
+     54.314006290196076
+    ],
+    "p10": 52.29046176470588,
+    "p90": 53.3872913372549,
+    "n": 4
+   },
+   "isl": 1250,
+   "osl": 256,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "llama.cpp b12845 (b80ec40)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_threads": 4,
+    "backend_sampling": false,
+    "n_ubatch": 512
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T14-45-32",
+   "measured_at": "2026-11-30T15:17:39",
+   "raw": "perf/e2e-raw/2026-11-30T14-45-32_llama-3.1-8b-instruct_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.1-8B-Instruct f16",
+   "model_id": "llama-3.1-8b-instruct",
+   "device": "Mac GPU",
+   "case": "multiturn-warm",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 151.15131275,
+    "spread": 32.81254249999998,
+    "round_medians": [
+     134.7450415,
+     167.557584
+    ],
+    "p10": 134.44875,
+    "p90": 159.722209,
+    "n": 4
+   },
+   "tpot": {
+    "value": 44.561957598039214,
+    "spread": 1.0790388862745104,
+    "round_medians": [
+     44.02243815490196,
+     45.10147704117647
+    ],
+    "p10": 43.96742761568627,
+    "p90": 45.032125,
+    "n": 4
+   },
+   "isl": 1250,
+   "osl": 256,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "ec7c95b+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T14-45-32",
+   "measured_at": "2026-11-30T15:17:39",
+   "raw": "perf/e2e-raw/2026-11-30T14-45-32_llama-3.1-8b-instruct_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.1-8B-Instruct f16",
+   "model_id": "llama-3.1-8b-instruct",
+   "device": "Mac GPU",
+   "case": "multiturn-warm",
+   "impl": "mlx",
+   "unit": "ms",
+   "ttft": {
+    "value": 244.01433350000002,
+    "spread": 27.14345800000001,
+    "round_medians": [
+     230.44260450000002,
+     257.5860625
+    ],
+    "p10": 229.741084,
+    "p90": 254.66125,
+    "n": 4
+   },
+   "tpot": {
+    "value": 45.18022397843137,
+    "spread": 1.3538817803921575,
+    "round_medians": [
+     45.85716486862745,
+     44.50328308823529
+    ],
+    "p10": 44.36621486666667,
+    "p90": 45.5986475490196,
+    "n": 4
+   },
+   "isl": 1250,
+   "osl": 256,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "mlx 0.32.5 / mlx-lm 0.32.2",
+   "knobs": {
+    "prefill_step_size": 2048
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T14-45-32",
+   "measured_at": "2026-11-30T15:17:39",
+   "raw": "perf/e2e-raw/2026-11-30T14-45-32_llama-3.1-8b-instruct_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.1-8B-Instruct f16",
+   "model_id": "llama-3.1-8b-instruct",
+   "device": "Mac GPU",
+   "case": "prompt-long",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 4382.52796875,
+    "spread": 18.727812499999345,
+    "round_medians": [
+     4373.1640625,
+     4391.891874999999
+    ],
+    "p10": 4350.730291,
+    "p90": 4395.597834,
+    "n": 4
+   },
+   "tpot": {
+    "value": 54.570144602362205,
+    "spread": 1.0573187322834627,
+    "round_medians": [
+     55.09880396850394,
+     54.041485236220474
+    ],
+    "p10": 53.61692060629922,
+    "p90": 54.91228608661417,
+    "n": 4
+   },
+   "isl": 2048,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "llama.cpp b12845 (b80ec40)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_threads": 4,
+    "backend_sampling": false,
+    "n_ubatch": 512
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T14-45-32",
+   "measured_at": "2026-11-30T15:17:39",
+   "raw": "perf/e2e-raw/2026-11-30T14-45-32_llama-3.1-8b-instruct_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.1-8B-Instruct f16",
+   "model_id": "llama-3.1-8b-instruct",
+   "device": "Mac GPU",
+   "case": "prompt-long",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 4563.97486475,
+    "spread": 1506.0273125000003,
+    "round_medians": [
+     3810.9612085,
+     5316.988521
+    ],
+    "p10": 3726.964875,
+    "p90": 5184.815708,
+    "n": 4
+   },
+   "tpot": {
+    "value": 41.71979297637796,
+    "spread": 1.9802834645669307,
+    "round_medians": [
+     42.70993470866142,
+     40.72965124409449
+    ],
+    "p10": 40.32790583464567,
+    "p90": 42.481407149606305,
+    "n": 4
+   },
+   "isl": 2048,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "ec7c95b+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T14-45-32",
+   "measured_at": "2026-11-30T15:17:39",
+   "raw": "perf/e2e-raw/2026-11-30T14-45-32_llama-3.1-8b-instruct_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.1-8B-Instruct f16",
+   "model_id": "llama-3.1-8b-instruct",
+   "device": "Mac GPU",
+   "case": "prompt-long",
+   "impl": "mlx",
+   "unit": "ms",
+   "ttft": {
+    "value": 4266.02764575,
+    "spread": 772.6352085000003,
+    "round_medians": [
+     3879.7100415,
+     4652.34525
+    ],
+    "p10": 3874.65825,
+    "p90": 4501.856708,
+    "n": 4
+   },
+   "tpot": {
+    "value": 45.899529938976386,
+    "spread": 3.471229169291341,
+    "round_medians": [
+     47.63514452362205,
+     44.16391535433071
+    ],
+    "p10": 44.02483956692914,
+    "p90": 46.40979560629922,
+    "n": 4
+   },
+   "isl": 2048,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "mlx 0.32.5 / mlx-lm 0.32.2",
+   "knobs": {
+    "prefill_step_size": 2048
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T14-45-32",
+   "measured_at": "2026-11-30T15:17:39",
+   "raw": "perf/e2e-raw/2026-11-30T14-45-32_llama-3.1-8b-instruct_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.1-8B-Instruct f16",
+   "model_id": "llama-3.1-8b-instruct",
+   "device": "Mac GPU",
+   "case": "prompt-xl",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 20806.506729250003,
+    "spread": 755.1873755000015,
+    "round_medians": [
+     20428.9130415,
+     21184.100417
+    ],
+    "p10": 20339.010875,
+    "p90": 20907.229584,
+    "n": 4
+   },
+   "tpot": {
+    "value": 59.18765370669291,
+    "spread": 1.355280185039362,
+    "round_medians": [
+     58.51001361417323,
+     59.865293799212594
+    ],
+    "p10": 57.65591502362204,
+    "p90": 59.09794192913385,
+    "n": 4
+   },
+   "isl": 8192,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": 108,
+   "engine_version": "llama.cpp b12845 (b80ec40)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_threads": 4,
+    "backend_sampling": false,
+    "n_ubatch": 512
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T14-45-32",
+   "measured_at": "2026-11-30T15:17:39",
+   "raw": "perf/e2e-raw/2026-11-30T14-45-32_llama-3.1-8b-instruct_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.1-8B-Instruct f16",
+   "model_id": "llama-3.1-8b-instruct",
+   "device": "Mac GPU",
+   "case": "prompt-xl",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 17959.259896,
+    "spread": 2277.3309999999983,
+    "round_medians": [
+     16820.594396,
+     19097.925396
+    ],
+    "p10": 16820.064625,
+    "p90": 19015.036917,
+    "n": 4
+   },
+   "tpot": {
+    "value": 46.200978429133855,
+    "spread": 4.308856464566922,
+    "round_medians": [
+     48.35540666141732,
+     44.0465501968504
+    ],
+    "p10": 43.86400328346457,
+    "p90": 48.34735433070866,
+    "n": 4
+   },
+   "isl": 8192,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "ec7c95b+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T14-45-32",
+   "measured_at": "2026-11-30T15:17:39",
+   "raw": "perf/e2e-raw/2026-11-30T14-45-32_llama-3.1-8b-instruct_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.1-8B-Instruct f16",
+   "model_id": "llama-3.1-8b-instruct",
+   "device": "Mac GPU",
+   "case": "prompt-xl",
+   "impl": "mlx",
+   "unit": "ms",
+   "ttft": {
+    "value": 17499.86510425,
+    "spread": 1430.852666499999,
+    "round_medians": [
+     16784.438771,
+     18215.2914375
+    ],
+    "p10": 16764.120625,
+    "p90": 18159.253875,
+    "n": 4
+   },
+   "tpot": {
+    "value": 48.98832874212599,
+    "spread": 3.3056916023622094,
+    "round_medians": [
+     50.64117454330709,
+     47.33548294094488
+    ],
+    "p10": 47.26677920472441,
+    "p90": 50.4499147007874,
+    "n": 4
+   },
+   "isl": 8192,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "mlx 0.32.5 / mlx-lm 0.32.2",
+   "knobs": {
+    "prefill_step_size": 2048
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T14-45-32",
+   "measured_at": "2026-11-30T15:17:39",
+   "raw": "perf/e2e-raw/2026-11-30T14-45-32_llama-3.1-8b-instruct_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "answer-long",
+   "impl": "coreai",
+   "unit": "ms",
+   "ttft": {
+    "value": 76.9084165,
+    "spread": 0.0,
+    "round_medians": [
+     76.9084165
+    ],
+    "p10": 75.864125,
+    "p90": 75.864125,
+    "n": 2
+   },
+   "tpot": {
+    "value": 27.220193059628542,
+    "spread": 0.0,
+    "round_medians": [
+     27.220193059628542
+    ],
+    "p10": 27.20529455816227,
+    "p90": 27.20529455816227,
+    "n": 2
+   },
+   "isl": 256,
+   "osl": 1024,
+   "problems": [],
+   "first_divergence_index": 83,
+   "engine_version": "coreai-models ca2aecf, iOS 27.2.1 coreai-pipelined",
+   "knobs": {
+    "variant": "coreai-pipelined",
+    "kv_cache_strategy": "auto"
+   },
+   "rounds": 1,
+   "repeats": 2,
+   "order": "single engine",
+   "session": "2026-11-29T23-47-56",
+   "measured_at": "2026-11-29T23:52:58",
+   "raw": "perf/e2e-raw/2026-11-29T23-47-56_llama-3.2-1b-instruct_iphone-gpu_coreai.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "answer-long",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 82.51691675000001,
+    "spread": 1.9261665000000079,
+    "round_medians": [
+     83.48,
+     81.5538335
+    ],
+    "p10": 81.350417,
+    "p90": 83.00525,
+    "n": 4
+   },
+   "tpot": {
+    "value": 24.55124948069404,
+    "spread": 0.088303742424241,
+    "round_medians": [
+     24.59540135190616,
+     24.507097609481917
+    ],
+    "p10": 24.489050913000977,
+    "p90": 24.52938595601173,
+    "n": 4
+   },
+   "isl": 256,
+   "osl": 1024,
+   "problems": [],
+   "first_divergence_index": 156,
+   "engine_version": "llama.cpp b12845 (b80ec40d)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_ubatch": 512,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_threads": 4,
+    "backend_sampling": false
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T00-53-14",
+   "measured_at": "2026-11-30T01:21:06",
+   "raw": "perf/e2e-raw/2026-11-30T00-53-14_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "answer-long",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 60.5123855,
+    "spread": 0.14568699999999524,
+    "round_medians": [
+     60.439542,
+     60.585229
+    ],
+    "p10": 60.171292,
+    "p90": 60.707792,
+    "n": 4
+   },
+   "tpot": {
+    "value": 19.830835512218965,
+    "spread": 0.013862984359725772,
+    "round_medians": [
+     19.837767004398827,
+     19.8239040200391
+    ],
+    "p10": 19.802107689149558,
+    "p90": 19.84570035092864,
+    "n": 4
+   },
+   "isl": 256,
+   "osl": 1024,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "ec7c95b+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T00-53-14",
+   "measured_at": "2026-11-30T01:21:06",
+   "raw": "perf/e2e-raw/2026-11-30T00-53-14_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "answer-long",
+   "impl": "mlx-swift",
+   "unit": "ms",
+   "ttft": {
+    "value": 100.41055225,
+    "spread": 0.8835205000000173,
+    "round_medians": [
+     100.85231250000001,
+     99.968792
+    ],
+    "p10": 99.799709,
+    "p90": 100.381083,
+    "n": 4
+   },
+   "tpot": {
+    "value": 23.452803294965786,
+    "spread": 0.022705930107527195,
+    "round_medians": [
+     23.46415626001955,
+     23.441450329912023
+    ],
+    "p10": 23.439317204301076,
+    "p90": 23.455003135874875,
+    "n": 4
+   },
+   "isl": 256,
+   "osl": 1024,
+   "problems": [],
+   "first_divergence_index": 156,
+   "engine_version": "mlx-swift-lm 3.33.0 (mlx-swift 0.33.0, swift-transformers 1.4.0)",
+   "knobs": {
+    "prefill_chunking": "balanced",
+    "prefill_step_size": 512
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T00-53-14",
+   "measured_at": "2026-11-30T01:21:06",
+   "raw": "perf/e2e-raw/2026-11-30T00-53-14_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "balanced",
+   "impl": "coreai",
+   "unit": "ms",
+   "ttft": {
+    "value": 370.638146,
+    "spread": 0.0,
+    "round_medians": [
+     370.638146
+    ],
+    "p10": 288.818708,
+    "p90": 288.818708,
+    "n": 2
+   },
+   "tpot": {
+    "value": 28.276535917808218,
+    "spread": 0.0,
+    "round_medians": [
+     28.276535917808218
+    ],
+    "p10": 27.64864766731898,
+    "p90": 27.64864766731898,
+    "n": 2
+   },
+   "isl": 1024,
+   "osl": 512,
+   "problems": [],
+   "first_divergence_index": 348,
+   "engine_version": "coreai-models ca2aecf, iOS 27.2.1 coreai-pipelined",
+   "knobs": {
+    "variant": "coreai-pipelined",
+    "kv_cache_strategy": "auto"
+   },
+   "rounds": 1,
+   "repeats": 2,
+   "order": "single engine",
+   "session": "2026-11-29T23-47-56",
+   "measured_at": "2026-11-29T23:52:58",
+   "raw": "perf/e2e-raw/2026-11-29T23-47-56_llama-3.2-1b-instruct_iphone-gpu_coreai.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "balanced",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 344.62630225,
+    "spread": 73.52822949999995,
+    "round_medians": [
+     307.8621875,
+     381.39041699999996
+    ],
+    "p10": 305.174584,
+    "p90": 308.0845,
+    "n": 4
+   },
+   "tpot": {
+    "value": 24.91052240264188,
+    "spread": 0.4172646369863031,
+    "round_medians": [
+     24.70189008414873,
+     25.119154721135033
+    ],
+    "p10": 24.672872878669278,
+    "p90": 24.924736708414873,
+    "n": 4
+   },
+   "isl": 1024,
+   "osl": 512,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "llama.cpp b12845 (b80ec40d)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_ubatch": 512,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_threads": 4,
+    "backend_sampling": false
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T00-53-14",
+   "measured_at": "2026-11-30T01:21:06",
+   "raw": "perf/e2e-raw/2026-11-30T00-53-14_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "balanced",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 273.06072900000004,
+    "spread": 127.27558400000004,
+    "round_medians": [
+     209.422937,
+     336.698521
+    ],
+    "p10": 208.636166,
+    "p90": 314.197542,
+    "n": 4
+   },
+   "tpot": {
+    "value": 20.657514208414874,
+    "spread": 1.2601721702544069,
+    "round_medians": [
+     20.02742812328767,
+     21.287600293542077
+    ],
+    "p10": 20.019309769080238,
+    "p90": 21.172477902152643,
+    "n": 4
+   },
+   "isl": 1024,
+   "osl": 512,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "ec7c95b+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T00-53-14",
+   "measured_at": "2026-11-30T01:21:06",
+   "raw": "perf/e2e-raw/2026-11-30T00-53-14_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "balanced",
+   "impl": "mlx-swift",
+   "unit": "ms",
+   "ttft": {
+    "value": 332.696896,
+    "spread": 1.658207999999945,
+    "round_medians": [
+     331.867792,
+     333.52599999999995
+    ],
+    "p10": 263.179,
+    "p90": 400.556584,
+    "n": 4
+   },
+   "tpot": {
+    "value": 24.358771240704503,
+    "spread": 0.11256555772994403,
+    "round_medians": [
+     24.415054019569475,
+     24.30248846183953
+    ],
+    "p10": 23.912228064579256,
+    "p90": 24.692748859099805,
+    "n": 4
+   },
+   "isl": 1024,
+   "osl": 512,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "mlx-swift-lm 3.33.0 (mlx-swift 0.33.0, swift-transformers 1.4.0)",
+   "knobs": {
+    "prefill_chunking": "balanced",
+    "prefill_step_size": 512
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T00-53-14",
+   "measured_at": "2026-11-30T01:21:06",
+   "raw": "perf/e2e-raw/2026-11-30T00-53-14_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "chat-short",
+   "impl": "coreai",
+   "unit": "ms",
+   "ttft": {
+    "value": 91.6904165,
+    "spread": 0.0,
+    "round_medians": [
+     91.6904165
+    ],
+    "p10": 57.584417,
+    "p90": 57.584417,
+    "n": 2
+   },
+   "tpot": {
+    "value": 26.948133088235295,
+    "spread": 0.0,
+    "round_medians": [
+     26.948133088235295
+    ],
+    "p10": 26.94630931372549,
+    "p90": 26.94630931372549,
+    "n": 2
+   },
+   "isl": 128,
+   "osl": 256,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "coreai-models ca2aecf, iOS 27.2.1 coreai-pipelined",
+   "knobs": {
+    "variant": "coreai-pipelined",
+    "kv_cache_strategy": "auto"
+   },
+   "rounds": 1,
+   "repeats": 2,
+   "order": "single engine",
+   "session": "2026-11-29T23-47-56",
+   "measured_at": "2026-11-29T23:52:58",
+   "raw": "perf/e2e-raw/2026-11-29T23-47-56_llama-3.2-1b-instruct_iphone-gpu_coreai.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "chat-short",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 48.37597875,
+    "spread": 0.28199950000000484,
+    "round_medians": [
+     48.234978999999996,
+     48.5169785
+    ],
+    "p10": 47.650666,
+    "p90": 48.819292,
+    "n": 4
+   },
+   "tpot": {
+    "value": 24.377864584313723,
+    "spread": 0.0681696901960791,
+    "round_medians": [
+     24.343779739215684,
+     24.411949429411763
+    ],
+    "p10": 24.314622384313726,
+    "p90": 24.401660133333333,
+    "n": 4
+   },
+   "isl": 128,
+   "osl": 256,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "llama.cpp b12845 (b80ec40d)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_ubatch": 512,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_threads": 4,
+    "backend_sampling": false
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T00-53-14",
+   "measured_at": "2026-11-30T01:21:06",
+   "raw": "perf/e2e-raw/2026-11-30T00-53-14_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "chat-short",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 33.514708,
+    "spread": 0.18900000000000006,
+    "round_medians": [
+     33.609208,
+     33.420208
+    ],
+    "p10": 33.14775,
+    "p90": 33.609791,
+    "n": 4
+   },
+   "tpot": {
+    "value": 19.616441790196077,
+    "spread": 0.008388478431371027,
+    "round_medians": [
+     19.612247550980392,
+     19.620636029411763
+    ],
+    "p10": 19.609113890196078,
+    "p90": 19.62029771372549,
+    "n": 4
+   },
+   "isl": 128,
+   "osl": 256,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "ec7c95b+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T00-53-14",
+   "measured_at": "2026-11-30T01:21:06",
+   "raw": "perf/e2e-raw/2026-11-30T00-53-14_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "chat-short",
+   "impl": "mlx-swift",
+   "unit": "ms",
+   "ttft": {
+    "value": 65.865302,
+    "spread": 1.5915210000000002,
+    "round_medians": [
+     66.6610625,
+     65.0695415
+    ],
+    "p10": 64.308417,
+    "p90": 66.097708,
+    "n": 4
+   },
+   "tpot": {
+    "value": 23.0412248372549,
+    "spread": 0.018569117647061262,
+    "round_medians": [
+     23.050509396078432,
+     23.03194027843137
+    ],
+    "p10": 23.027386603921567,
+    "p90": 23.039225329411767,
+    "n": 4
+   },
+   "isl": 128,
+   "osl": 256,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "mlx-swift-lm 3.33.0 (mlx-swift 0.33.0, swift-transformers 1.4.0)",
+   "knobs": {
+    "prefill_chunking": "balanced",
+    "prefill_step_size": 512
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T00-53-14",
+   "measured_at": "2026-11-30T01:21:06",
+   "raw": "perf/e2e-raw/2026-11-30T00-53-14_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "multiturn-warm",
+   "impl": "coreai",
+   "unit": "ms",
+   "ttft": {
+    "value": 90.56435400000001,
+    "spread": 0.0,
+    "round_medians": [
+     90.56435400000001
+    ],
+    "p10": 85.405958,
+    "p90": 85.405958,
+    "n": 2
+   },
+   "tpot": {
+    "value": 29.297759884313727,
+    "spread": 0.0,
+    "round_medians": [
+     29.297759884313727
+    ],
+    "p10": 29.229237580392155,
+    "p90": 29.229237580392155,
+    "n": 2
+   },
+   "isl": 1247,
+   "osl": 256,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "coreai-models ca2aecf, iOS 27.2.1 coreai-pipelined",
+   "knobs": {
+    "variant": "coreai-pipelined",
+    "kv_cache_strategy": "auto"
+   },
+   "rounds": 1,
+   "repeats": 2,
+   "order": "single engine",
+   "session": "2026-11-29T23-47-56",
+   "measured_at": "2026-11-29T23:52:58",
+   "raw": "perf/e2e-raw/2026-11-29T23-47-56_llama-3.2-1b-instruct_iphone-gpu_coreai.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "multiturn-warm",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 67.63554175,
+    "spread": 5.312708500000014,
+    "round_medians": [
+     64.9791875,
+     70.29189600000001
+    ],
+    "p10": 54.6315,
+    "p90": 75.326875,
+    "n": 4
+   },
+   "tpot": {
+    "value": 24.561833945098037,
+    "spread": 0.9132268784313702,
+    "round_medians": [
+     24.105220505882354,
+     25.018447384313724
+    ],
+    "p10": 23.814953596078432,
+    "p90": 24.842682513725492,
+    "n": 4
+   },
+   "isl": 1247,
+   "osl": 256,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "llama.cpp b12845 (b80ec40d)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_ubatch": 512,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_threads": 4,
+    "backend_sampling": false
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T00-53-14",
+   "measured_at": "2026-11-30T01:21:06",
+   "raw": "perf/e2e-raw/2026-11-30T00-53-14_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "multiturn-warm",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 40.402146,
+    "spread": 9.853958000000006,
+    "round_medians": [
+     35.475167,
+     45.329125000000005
+    ],
+    "p10": 28.178875,
+    "p90": 42.771459,
+    "n": 4
+   },
+   "tpot": {
+    "value": 20.802792034313725,
+    "spread": 1.39119370784314,
+    "round_medians": [
+     20.107195180392157,
+     21.498388888235297
+    ],
+    "p10": 20.07133006666667,
+    "p90": 21.42834934509804,
+    "n": 4
+   },
+   "isl": 1247,
+   "osl": 256,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "ec7c95b+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T00-53-14",
+   "measured_at": "2026-11-30T01:21:06",
+   "raw": "perf/e2e-raw/2026-11-30T00-53-14_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "multiturn-warm",
+   "impl": "mlx-swift",
+   "unit": "ms",
+   "ttft": {
+    "value": 74.4383225,
+    "spread": 0.2212289999999939,
+    "round_medians": [
+     74.327708,
+     74.548937
+    ],
+    "p10": 63.095333,
+    "p90": 83.052708,
+    "n": 4
+   },
+   "tpot": {
+    "value": 25.06488505,
+    "spread": 0.00420261372549291,
+    "round_medians": [
+     25.062783743137253,
+     25.066986356862746
+    ],
+    "p10": 24.755591015686274,
+    "p90": 25.26381176470588,
+    "n": 4
+   },
+   "isl": 1247,
+   "osl": 256,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "mlx-swift-lm 3.33.0 (mlx-swift 0.33.0, swift-transformers 1.4.0)",
+   "knobs": {
+    "prefill_chunking": "balanced",
+    "prefill_step_size": 512
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T00-53-14",
+   "measured_at": "2026-11-30T01:21:06",
+   "raw": "perf/e2e-raw/2026-11-30T00-53-14_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "prompt-long",
+   "impl": "coreai",
+   "unit": "ms",
+   "ttft": {
+    "value": 932.5850835000001,
+    "spread": 0.0,
+    "round_medians": [
+     932.5850835000001
+    ],
+    "p10": 873.394792,
+    "p90": 873.394792,
+    "n": 2
+   },
+   "tpot": {
+    "value": 29.36487286614173,
+    "spread": 0.0,
+    "round_medians": [
+     29.36487286614173
+    ],
+    "p10": 29.204170598425197,
+    "p90": 29.204170598425197,
+    "n": 2
+   },
+   "isl": 2048,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "coreai-models ca2aecf, iOS 27.2.1 coreai-pipelined",
+   "knobs": {
+    "variant": "coreai-pipelined",
+    "kv_cache_strategy": "auto"
+   },
+   "rounds": 1,
+   "repeats": 2,
+   "order": "single engine",
+   "session": "2026-11-29T23-47-56",
+   "measured_at": "2026-11-29T23:52:58",
+   "raw": "perf/e2e-raw/2026-11-29T23-47-56_llama-3.2-1b-instruct_iphone-gpu_coreai.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "prompt-long",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 819.3897607499999,
+    "spread": 339.45293749999996,
+    "round_medians": [
+     649.663292,
+     989.1162294999999
+    ],
+    "p10": 649.192709,
+    "p90": 895.698542,
+    "n": 4
+   },
+   "tpot": {
+    "value": 25.28062032480315,
+    "spread": 0.4865677519685008,
+    "round_medians": [
+     25.0373364488189,
+     25.5239042007874
+    ],
+    "p10": 25.022904196850394,
+    "p90": 25.43495964566929,
+    "n": 4
+   },
+   "isl": 2048,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "llama.cpp b12845 (b80ec40d)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_ubatch": 512,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_threads": 4,
+    "backend_sampling": false
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T00-53-14",
+   "measured_at": "2026-11-30T01:21:06",
+   "raw": "perf/e2e-raw/2026-11-30T00-53-14_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "prompt-long",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 568.03641675,
+    "spread": 288.70900049999995,
+    "round_medians": [
+     423.6819165,
+     712.390917
+    ],
+    "p10": 422.833208,
+    "p90": 669.611584,
+    "n": 4
+   },
+   "tpot": {
+    "value": 21.00540165551181,
+    "spread": 1.097326279527561,
+    "round_medians": [
+     20.45673851574803,
+     21.55406479527559
+    ],
+    "p10": 20.45270931496063,
+    "p90": 21.288466866141732,
+    "n": 4
+   },
+   "isl": 2048,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "ec7c95b+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T00-53-14",
+   "measured_at": "2026-11-30T01:21:06",
+   "raw": "perf/e2e-raw/2026-11-30T00-53-14_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "prompt-long",
+   "impl": "mlx-swift",
+   "unit": "ms",
+   "ttft": {
+    "value": 766.18339575,
+    "spread": 5.531624500000021,
+    "round_medians": [
+     768.949208,
+     763.4175835
+    ],
+    "p10": 690.38375,
+    "p90": 836.451417,
+    "n": 4
+   },
+   "tpot": {
+    "value": 25.586538793307085,
+    "spread": 0.07287910629921512,
+    "round_medians": [
+     25.622978346456694,
+     25.55009924015748
+    ],
+    "p10": 25.23020898425197,
+    "p90": 25.869989496062992,
+    "n": 4
+   },
+   "isl": 2048,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "mlx-swift-lm 3.33.0 (mlx-swift 0.33.0, swift-transformers 1.4.0)",
+   "knobs": {
+    "prefill_chunking": "balanced",
+    "prefill_step_size": 512
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T00-53-14",
+   "measured_at": "2026-11-30T01:21:06",
+   "raw": "perf/e2e-raw/2026-11-30T00-53-14_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "prompt-xl",
+   "impl": "coreai",
+   "unit": "ms",
+   "ttft": {
+    "value": 4013.9366245,
+    "spread": 0.0,
+    "round_medians": [
+     4013.9366245
+    ],
+    "p10": 3968.822458,
+    "p90": 3968.822458,
+    "n": 2
+   },
+   "tpot": {
+    "value": 32.70812418503937,
+    "spread": 0.0,
+    "round_medians": [
+     32.70812418503937
+    ],
+    "p10": 32.70747211811024,
+    "p90": 32.70747211811024,
+    "n": 2
+   },
+   "isl": 8192,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": 47,
+   "engine_version": "coreai-models ca2aecf, iOS 27.2.1 coreai-pipelined",
+   "knobs": {
+    "variant": "coreai-pipelined",
+    "kv_cache_strategy": "auto"
+   },
+   "rounds": 1,
+   "repeats": 2,
+   "order": "single engine",
+   "session": "2026-11-29T23-47-56",
+   "measured_at": "2026-11-29T23:52:58",
+   "raw": "perf/e2e-raw/2026-11-29T23-47-56_llama-3.2-1b-instruct_iphone-gpu_coreai.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "prompt-xl",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 4716.06672925,
+    "spread": 367.3955835000006,
+    "round_medians": [
+     4532.368937499999,
+     4899.764521
+    ],
+    "p10": 4403.501,
+    "p90": 4807.236417,
+    "n": 4
+   },
+   "tpot": {
+    "value": 26.691646078740156,
+    "spread": 0.4597012755905503,
+    "round_medians": [
+     26.921496716535433,
+     26.461795440944883
+    ],
+    "p10": 26.454597118110236,
+    "p90": 26.516265417322835,
+    "n": 4
+   },
+   "isl": 8192,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": 97,
+   "engine_version": "llama.cpp b12845 (b80ec40d)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_ubatch": 512,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_threads": 4,
+    "backend_sampling": false
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T00-53-14",
+   "measured_at": "2026-11-30T01:21:06",
+   "raw": "perf/e2e-raw/2026-11-30T00-53-14_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "prompt-xl",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 2640.97137525,
+    "spread": 1151.6713335,
+    "round_medians": [
+     2065.1357085,
+     3216.807042
+    ],
+    "p10": 2063.178709,
+    "p90": 3094.202042,
+    "n": 4
+   },
+   "tpot": {
+    "value": 22.430542566929134,
+    "spread": 0.08104412598424915,
+    "round_medians": [
+     22.39002050393701,
+     22.47106462992126
+    ],
+    "p10": 22.3898352992126,
+    "p90": 22.47042781889764,
+    "n": 4
+   },
+   "isl": 8192,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "ec7c95b+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T00-53-14",
+   "measured_at": "2026-11-30T01:21:06",
+   "raw": "perf/e2e-raw/2026-11-30T00-53-14_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "prompt-xl",
+   "impl": "mlx-swift",
+   "unit": "ms",
+   "ttft": {
+    "value": 3321.1693750000004,
+    "spread": 41.01579199999969,
+    "round_medians": [
+     3341.677271,
+     3300.6614790000003
+    ],
+    "p10": 3174.314042,
+    "p90": 3427.008916,
+    "n": 4
+   },
+   "tpot": {
+    "value": 27.48783521850394,
+    "spread": 0.019209145669289995,
+    "round_medians": [
+     27.497439791338582,
+     27.478230645669292
+    ],
+    "p10": 27.47233235433071,
+    "p90": 27.496912724409448,
+    "n": 4
+   },
+   "isl": 8192,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": 97,
+   "engine_version": "mlx-swift-lm 3.33.0 (mlx-swift 0.33.0, swift-transformers 1.4.0)",
+   "knobs": {
+    "prefill_chunking": "balanced",
+    "prefill_step_size": 512
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated",
+   "session": "2026-11-30T00-53-14",
+   "measured_at": "2026-11-30T01:21:06",
+   "raw": "perf/e2e-raw/2026-11-30T00-53-14_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  }
+ ],
+ "updated": "2026-11-30T15:17:39"
+}

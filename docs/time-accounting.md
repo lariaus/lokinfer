@@ -294,3 +294,20 @@ stub of the metadata decode found a third of the decode step in one profile.
 Lessons: a new quantized format is a template value on an existing kernel family (all of its per-path wins carry
 over); a second agent on the kernels while I wire the model cut the port to ~1.5 h; agents must keep every saved
 state compiling (a half-saved kernel broke the shared build that phone benches rebuild).
+
+### Llama 3 E2E pipeline (L), 2026-11-29 / 30 (in progress)
+
+| Step | Wall time | Notes |
+|---|---|---|
+| L0-L5: plan, references, tokenizer + Jinja + pipeline + CLIs, correctness gates, iPhone messages, config | 2026-11-29 day | 5 research agents in parallel; tokenizer 0 mismatches vs HF |
+| L6: harness + 4 baseline engines (agents) + quick sessions | ~6 h | the Mac slept from ~20:00 (DarkWake thermal) until caffeinate -dimsu |
+| L8: iPhone attention variants (research agent 7 min, build 30 min, device tests + A/B 10 min) | ~1 h | variant 7: -2.6 % prompt-xl TTFT |
+| L8: Mac small-T attention (microbench 10 min, two paths + tests 50 min, in-model A/Bs 30 min) | ~1.5 h | warm TTFT 8B -19..-34 % |
+| harness fixes (CoreDevice name retry, --lk-settings, SIGTERM daemons) | ~30 min | three earlier A/Bs void |
+| E2E page rebuilt on results.html's code (agent + user-driven fixes) | ~1 h | should have started from results.html |
+| Mac decode energy (research, E1, cool / hot sweeps) -> ks8x2 | ~3 h incl. a 12 h battery sleep | judge by J / token |
+| Mac long prefill (research x2, power traces, 6 setting / tile A/Bs) | ~2.5 h | tied with MLX: at the roof |
+| L9 release tiers + runtime GPU-release fix | ~1 h | iPhone full tier ~2.5 h: phase A |
+
+Lessons: microbench extend shapes early; phone test steps load the Mac CPU (never under a Mac recording); log the
+effective settings of every A/B arm.

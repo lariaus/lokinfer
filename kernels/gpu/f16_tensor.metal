@@ -559,7 +559,12 @@ struct LktGqaParams {
 #else
 #define LKT_ATTN_EXP2(x) exp2(x)
 #endif
-template <int HD, int KB, int G = 1>
+// V (f16.attn_tensor_variant bits, research 2026-11-29: docs/impl-notes/llama3-iphone-prefill-attention-research.md):
+//   1 = K / V block pointers advance per block (no per-load 64-bit row * stride products; MLX; bit-identical);
+//   2 = lazy rescale (FlashAttention-4 / llama.cpp fa_tensor): the running max only moves when a row's block max exceeds
+//       it by > 8 (log2 domain, P <= 2^8 stays exact enough in half), and O is rescaled only when some row moved;
+//   4 = scale folded into the exponent (FlashAttention-2: exp2(fma(s, scale, -m)), max over the raw scores).
+template <int HD, int KB, int G = 1, int V = 0>
 [[kernel]] void lk_f16t_attn_gqa_nax(const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]],
                                      const device half* vc [[buffer(2)]], const device long* pos [[buffer(3)]],
                                      device half* out [[buffer(4)]], constant LktGqaParams& p [[buffer(5)]],
@@ -594,8 +599,15 @@ template <int HD, int KB, int G = 1>
   LKT_UNROLL
   for (short g = 0; g < G; g++) m[g][0] = m[g][1] = -INFINITY, l[g][0] = l[g][1] = 0.0f;
   const long qpos[2] = {pos0 + long(r0 + sc.y), pos0 + long(r0 + sc.y + 8)};
+  // Per-block K / V base pointers advance by KB rows (no per-load 64-bit row * stride products; MLX does the same,
+  // research 2026-11-29: docs/impl-notes/llama3-iphone-prefill-attention-research.md change 2).
+  const device half* kbp = kb;
+  const device half* vbp = vb;
+  const size_t kstep = size_t(KB) * ldk;
+#define KBLK(r) ((V & 1) ? kbp + (r) * ldk : kb + size_t(k0 + (r)) * ldk)
+#define VBLK(r) ((V & 1) ? vbp + (r) * ldk : vb + size_t(k0 + (r)) * ldk)
   LKT_NO_UNROLL
-  for (uint k0 = 0; k0 < k_end; k0 += KB) {
+  for (uint k0 = 0; k0 < k_end; k0 += KB, kbp += kstep, vbp += kstep) {
     short kr[2 * NP];
     LKT_UNROLL
     for (short b = 0; b < 2 * NP; b++) kr[b] = short(k_end > k0 + 16 * b ? min(16u, k_end - k0 - 16 * b) : 0u);
@@ -611,11 +623,11 @@ template <int HD, int KB, int G = 1>
       for (short pp = 0; pp < NP; pp++) {
         lkt_hfrag b0, b1;
         if (full) {  // interior block: unguarded vector loads (MLX's aligned path; I4.60d)
-          lkt_fload(b0, kb + size_t(k0 + 32 * pp) * ldk + c * 16, ldk, sc);
-          lkt_fload(b1, kb + size_t(k0 + 32 * pp + 16) * ldk + c * 16, ldk, sc);
+          lkt_fload(b0, KBLK(32 * pp) + c * 16, ldk, sc);
+          lkt_fload(b1, KBLK(32 * pp + 16) + c * 16, ldk, sc);
         } else {
-          lkt_fload_safe(b0, kb + size_t(k0 + 32 * pp) * ldk + c * 16, ldk, sc, kr[2 * pp], short(16));
-          lkt_fload_safe(b1, kb + size_t(k0 + 32 * pp + 16) * ldk + c * 16, ldk, sc, kr[2 * pp + 1], short(16));
+          lkt_fload_safe(b0, KBLK(32 * pp) + c * 16, ldk, sc, kr[2 * pp], short(16));
+          lkt_fload_safe(b1, KBLK(32 * pp + 16) + c * 16, ldk, sc, kr[2 * pp + 1], short(16));
         }
         LKT_UNROLL
         for (short g = 0; g < G; g++) lkt_fmma<true, false>(S[g][2 * pp], S[g][2 * pp + 1], Qf[g][c], b0, b1);
@@ -631,7 +643,7 @@ template <int HD, int KB, int G = 1>
       for (short b = 0; b < 2 * NP; b++)
         LKT_UNROLL
         for (short j = 0; j < 4; j++) {
-          float a = S[g][b][i * 4 + j] * qs;
+          float a = (V & 4) ? S[g][b][i * 4 + j] : S[g][b][i * 4 + j] * qs;
           if (edge) {
             const long ka = long(k0 + 16 * b + sc.x + j);
             if (ka >= long(k_end) || ka > qpos[i]) a = -INFINITY;
@@ -641,7 +653,9 @@ template <int HD, int KB, int G = 1>
         }
       rmax = max(rmax, simd_shuffle_xor(rmax, ushort(1)));
       rmax = max(rmax, simd_shuffle_xor(rmax, ushort(8)));
-      const float mn = max(m[g][i], rmax);
+      if (V & 4) rmax *= qs;  // raw-score max (qs > 0 commutes with max), scaled once per row
+      float mn = max(m[g][i], rmax);
+      if (V & 2) mn = rmax > m[g][i] + 8.0f ? mn : m[g][i];
       const bool none = mn == -INFINITY;
       corr[g][i] = none ? 1.0f : LKT_ATTN_EXP2(m[g][i] - mn);
       float ls = 0.0f;
@@ -649,13 +663,14 @@ template <int HD, int KB, int G = 1>
       for (short b = 0; b < 2 * NP; b++)
         LKT_UNROLL
         for (short j = 0; j < 4; j++) {
-          const float a = none ? 0.0f : LKT_ATTN_EXP2(S[g][b][i * 4 + j] - mn);
+          const float a = none ? 0.0f : LKT_ATTN_EXP2((V & 4) ? fma(S[g][b][i * 4 + j], qs, -mn) : S[g][b][i * 4 + j] - mn);
           S[g][b][i * 4 + j] = a;
           ls += a;
         }
       l[g][i] = l[g][i] * corr[g][i] + ls;
       m[g][i] = mn;
     }
+    if (!(V & 2) || simd_any(corr[g][0] != 1.0f || corr[g][1] != 1.0f))
     LKT_UNROLL
     for (short c = 0; c < NC; c++)
       LKT_UNROLL
@@ -672,11 +687,11 @@ template <int HD, int KB, int G = 1>
       for (short c2 = 0; c2 < NC; c2 += 2) {
         lkt_hfrag v0, v1;
         if (full) {
-          lkt_fload(v0, vb + size_t(k0 + 16 * b) * ldk + c2 * 16, ldk, sc);
-          lkt_fload(v1, vb + size_t(k0 + 16 * b) * ldk + (c2 + 1) * 16, ldk, sc);
+          lkt_fload(v0, VBLK(16 * b) + c2 * 16, ldk, sc);
+          lkt_fload(v1, VBLK(16 * b) + (c2 + 1) * 16, ldk, sc);
         } else {
-          lkt_fload_safe(v0, vb + size_t(k0 + 16 * b) * ldk + c2 * 16, ldk, sc, kr[b], short(16));
-          lkt_fload_safe(v1, vb + size_t(k0 + 16 * b) * ldk + (c2 + 1) * 16, ldk, sc, kr[b], short(16));
+          lkt_fload_safe(v0, VBLK(16 * b) + c2 * 16, ldk, sc, kr[b], short(16));
+          lkt_fload_safe(v1, VBLK(16 * b) + (c2 + 1) * 16, ldk, sc, kr[b], short(16));
         }
         LKT_UNROLL
         for (short g = 0; g < G; g++) lkt_fmma<false, false>(Of[g][c2], Of[g][c2 + 1], P[g], v0, v1);
@@ -700,11 +715,27 @@ template <int HD, int KB, int G = 1>
     }
   }
 }
+#undef KBLK
+#undef VBLK
 
 template [[host_name("lk_f16t_attn_gqa2_nax_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 2>) lk_f16t_attn_gqa_nax<64, 32, 2>;
 template [[host_name("lk_f16t_attn_gqa2_nax_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 2>) lk_f16t_attn_gqa_nax<128, 32, 2>;
 template [[host_name("lk_f16t_attn_gqa_nax_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32>) lk_f16t_attn_gqa_nax<64, 32>;
 template [[host_name("lk_f16t_attn_gqa_nax_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32>) lk_f16t_attn_gqa_nax<128, 32>;
+template [[host_name("lk_f16t_attn_gqa_nax_v1_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 1>) lk_f16t_attn_gqa_nax<64, 32, 1, 1>;
+template [[host_name("lk_f16t_attn_gqa_nax_v1_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 1>) lk_f16t_attn_gqa_nax<128, 32, 1, 1>;
+template [[host_name("lk_f16t_attn_gqa_nax_v2_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 2>) lk_f16t_attn_gqa_nax<64, 32, 1, 2>;
+template [[host_name("lk_f16t_attn_gqa_nax_v2_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 2>) lk_f16t_attn_gqa_nax<128, 32, 1, 2>;
+template [[host_name("lk_f16t_attn_gqa_nax_v3_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 3>) lk_f16t_attn_gqa_nax<64, 32, 1, 3>;
+template [[host_name("lk_f16t_attn_gqa_nax_v3_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 3>) lk_f16t_attn_gqa_nax<128, 32, 1, 3>;
+template [[host_name("lk_f16t_attn_gqa_nax_v4_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 4>) lk_f16t_attn_gqa_nax<64, 32, 1, 4>;
+template [[host_name("lk_f16t_attn_gqa_nax_v4_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 4>) lk_f16t_attn_gqa_nax<128, 32, 1, 4>;
+template [[host_name("lk_f16t_attn_gqa_nax_v5_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 5>) lk_f16t_attn_gqa_nax<64, 32, 1, 5>;
+template [[host_name("lk_f16t_attn_gqa_nax_v5_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 5>) lk_f16t_attn_gqa_nax<128, 32, 1, 5>;
+template [[host_name("lk_f16t_attn_gqa_nax_v6_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 6>) lk_f16t_attn_gqa_nax<64, 32, 1, 6>;
+template [[host_name("lk_f16t_attn_gqa_nax_v6_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 6>) lk_f16t_attn_gqa_nax<128, 32, 1, 6>;
+template [[host_name("lk_f16t_attn_gqa_nax_v7_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 7>) lk_f16t_attn_gqa_nax<64, 32, 1, 7>;
+template [[host_name("lk_f16t_attn_gqa_nax_v7_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 7>) lk_f16t_attn_gqa_nax<128, 32, 1, 7>;
 template [[host_name("lk_f16t_attn_gqa_nax_kb64_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 64>) lk_f16t_attn_gqa_nax<64, 64>;
 template [[host_name("lk_f16t_attn_gqa_nax_kb64_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 64>) lk_f16t_attn_gqa_nax<128, 64>;
 

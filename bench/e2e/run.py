@@ -19,6 +19,7 @@ import json
 import os
 import statistics
 import subprocess
+import signal
 import sys
 import time
 from pathlib import Path
@@ -176,6 +177,9 @@ def main():
     raw_path = RAW / f"{session}_{a.model}_{a.device}.jsonl"
     lock = open("/tmp/lokinfer-phone.lock" if a.device == "iphone-gpu" else "/tmp/lokinfer-macbench.lock", "a")
     fcntl.flock(lock, fcntl.LOCK_EX)
+    # SIGTERM (timeout, TaskStop, pkill) must still resume the paused daemons: raise SystemExit so `finally` runs
+    # (2026-11-29: a killed session left mediaanalysisd / photoanalysisd stopped).
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     paused = pause_daemons() if a.device == "mac-gpu" else []
     try:
         _session(a, scen, session, raw_path, paused)
@@ -219,10 +223,14 @@ def _session(a, scen, session, raw_path, paused):
     def run_engine_block(eng, rnd, attempt):
         w = start_worker(eng, a.device, dev)
         try:
-            info = w.call(cmd="load", model=a.model, knobs=knobs_for(eng, a.model, a.device))
+            kn = knobs_for(eng, a.model, a.device)
+            if eng == "lokinfer" and a.lk_settings:  # A/B arms (2026-11-30: were parsed but never applied)
+                kn = {**kn, "settings": {**kn.get("settings", {}), **dict(
+                    kv.split("=", 1) for kv in a.lk_settings.split(",") if kv)}}
+            info = w.call(cmd="load", model=a.model, knobs=kn)
             meta[eng] = info
             print(f"[round {rnd + 1}/{a.rounds}] {eng} {info.get('version')} loaded "
-                  f"({info.get('load_ms', 0):.0f} ms)", flush=True)
+                  f"({info.get('load_ms', 0):.0f} ms) knobs {kn}", flush=True)
             if rnd == 0:  # assertion 1: identical input ids
                 for s in scen:
                     ids = w.call(cmd="ids", messages=s["messages"], kwargs=s["kwargs"])["ids"]

@@ -3,7 +3,8 @@
  "mac-gpu": {
   "f16.attn_flash2": "keys<=2048:off; *:bk16_q0_f0",
   "f16.swiglu_split": "rows<=160:split; *:fused",
-  "f16.gemv_nk": "ks8x1",
+  "f16.gemv_nk": "ks8x2",
+  "_why_f16.gemv_nk": "2026-11-30 (E2E L8.9, 8B decode under prof-lokinfer power, cool + warm + hot passes): ks8x2 vs ks8x1: cool 39.2 / 39.2 vs 38.9 / 41.7 ms at -6 % GPU W; warm (interleaved) 41.3 / 41.6 vs 44.7-50.0 ms; 8x4 / 16x4 use 20-30 % less W and win only when heavily throttled (~450 MHz) but lose 5-10 % cool. ks8x1 was Qwen3-ASR's choice, picked on cool time only. Details: docs/optimization-diaries/llama3-8b-e2e-f16-mac-gpu.md.",
   "f16.rms_gemv_fused": "2",
   "f16.steel_shift_m": "1",
   "f16.steel_splitk": "1024",

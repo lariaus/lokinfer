@@ -8,6 +8,23 @@ points, adapters, assertions, protocol per card, result schema). Plan: docs/impl
   assertions, raw records to `perf/e2e-raw/*.jsonl`, aggregated rows to `perf/e2e-results.json`.
 - `workers/`: one worker per engine (Mac). iPhone: lokinfer runs through LokiHost's GENERATE (device stamps);
   baseline engines run in their own harness apps speaking the same messages.
+- `iphone_baselines.py`: the iPhone session (lokinfer + llama.cpp + MLX Swift apps, per-block phone lock, cool-down to
+  nominal, LokiHost relaunch); `workers/coreai_iphone.py`: Core AI's iPhone rows.
+
+Usage:
+
+```
+.venv/bin/python -m bench.e2e.run --model llama-3.1-8b-instruct --device mac-gpu --engines lokinfer,llamacpp,mlx --rounds 2 --repeats 2 --record
+.venv/bin/python -m bench.e2e.iphone_baselines --model llama-3.2-1b-instruct --engines lokinfer,llamacpp,mlx-swift --rounds 2 --repeats 2 --record
+.venv/bin/python -m bench.e2e.run --model llama-3.2-1b-instruct --device iphone-gpu --engines lokinfer --quick \
+    --scenarios prompt-xl --lk-settings f16.attn_tensor_variant=0     # a settings A/B arm (never recorded)
+```
+
+- `--quick` (1 round x 2 repeats) is a correctness / iteration run, never a ranking. `--lk-settings` arms go into the
+  lokinfer worker's `settings` and every load line prints the effective knobs (2026-11-30: before that fix the flag
+  was silently ignored; check the printed knobs before trusting a null result).
+- A Mac recording needs a quiet Mac: no builds (hold `/tmp/lokinfer-build.lock`), no phone test step computing float64
+  references, no LokiHost deploy. A killed session resumes the paused media daemons (SIGTERM handler).
 
 ## Worker protocol (JSON lines on stdin / stdout; logs on stderr)
 

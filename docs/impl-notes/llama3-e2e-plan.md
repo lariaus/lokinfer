@@ -99,26 +99,26 @@ then the 8B Mac (L1's target) and the 1B iPhone (L2's target) share everything a
 | L0 | done | 5 research passes (+ GEMM mid-M, iPhone prefill attention later); findings in the details doc |
 | L1 | done | goldens in tests/data/text/llama3 (+ the forward-pass .npz at their pinned dates) |
 | L2 | done | tokenizer (0 mismatches vs HF), Jinja engine (10 families byte-identical), pipeline, lokinfer-decode |
-| L3 | mostly done | sampler, stop strings, chat, O1 / O2 / O5 gates + injected fault; tiny model not needed |
-| L4 | mostly done | LOAD_PIPELINE / GENERATE / CANCEL on the phone, E2E tests --device=iphone green; on-device CANCEL run pending |
+| L3 | done | sampler, stop strings, chat, O1 / O2 / O5 gates + injected fault; tiny model not needed |
+| L4 | done | LOAD_PIPELINE / GENERATE / CANCEL on the phone, E2E tests --device=iphone green, on-device CANCEL passed (2026-11-30) |
 | L5 | done | config registry, e2e_options.json, precedence + warnings, bench constraints, hash; both CLIs |
-| L6 | recording | harness + 4 baseline engines (identical weights); iPhone quick: lokinfer ahead in every cell |
-| L7 | in progress | fused hd64 / hd128 decode attention, prefill_kv, steel swizzle (A/Bs queued) |
-| L8 | next | iPhone long-prompt prefill attention (research running), 8B prefill GEMMs, loop levers |
+| L6 | recorded | iPhone: lokinfer #1 in 6 / 6 scenarios (TTFT + TPOT) vs llama.cpp / MLX Swift / Core AI; Mac 8B: TTFT #1 everywhere, TPOT behind MLX on 4 / 6 on a throttled Mac -> re-recording with ks8x2 |
+| L7 | in progress | fused hd64 / hd128 decode attention kept, prefill_kv done; steel swizzle A/B void (run.py dropped --lk-settings), redo queued |
+| L8 | in progress | Mac small-T extend attention (warm TTFT 8B -19..-34 %); iPhone tensor attention variant 7 (prompt-xl TTFT -2.6 %); iPhone small-T paths and decode-loop levers rejected; Mac decode energy: K-split GEMV fixed cost -> Mac GEMV default ks8x2 (-7..-15 % TPOT warm, -6 % W); iPhone keeps ks8x1; 8B Mac session re-recording |
 | L9 | partly | docs/text-pipeline.md, models/llama3.md, correctness-testing.md, benchmarking.md written |
 
 ## L7 / L8 candidates (research passes 2026-11-29; scratchpad reports gemm_mid_m.md, sampler_loop.md, kv_prefill.md)
 
 | # | lever | device | expected | status |
 |---|---|---|---|---|
-| 1 | fused RoPE + KV-write decode attention in the f16 graph (hd128) + new hd64 kernel | both | -0.7 % (8B) / ~-1 % (1B) TPOT | built (bit-exact, 90 op tests); A/B pending |
-| 2 | 8B prefill: walk M tiles fastest for weights > the 48 MB SLC (steel swizzle; split-K kernel too), behind a setting | Mac | 3-10 % at 128-512 rows (fewer DRAM re-reads under the power cap) | todo |
+| 1 | fused RoPE + KV-write decode attention in the f16 graph (hd128) + new hd64 kernel | both | -0.7 % (8B) / ~-1 % (1B) TPOT | kept (bit-exact; 1B Mac -4.8 % TPOT, noisy) |
+| 2 | 8B prefill: walk M tiles fastest for weights > the 48 MB SLC (steel swizzle; split-K kernel too), behind a setting | Mac | 3-10 % at 128-512 rows (fewer DRAM re-reads under the power cap) | built (`f16.steel_swizzle_mb`, 1832 GEMM tests); valid re-A/B: no gain on the throttled Mac, opt-in |
 | 3 | per-op GEMM tiles (64x64 / 64x32 for gate-up and qkv at 256+ rows) | Mac | 2-5 % at 512 | todo |
 | 4 | one-loop SwiGLU on interleaved gate / up rows (the iPhone 4-bit kernel's structure) | Mac | 2-4 % | todo |
-| 5 | commit granularity under pipelining (one command buffer per step) | iPhone | measure | todo |
-| 6 | block-not-spin waits in the pipelined loop (thermal) | iPhone | measure (sustained) | todo |
-| 7 | no LM head on non-final prefill chunks | both | ~3-5 ms per extra chunk (prompt-xl) | todo |
-| 8 | small-T key-split attention for warm turns (T = 2..16 on a long cache) | both | measure first (estimated 10-40 ms of a warm 8B turn) | todo |
+| 5 | commit granularity under pipelining (one command buffer per step) | iPhone | measure | rejected (early_commit 0 = base, 2 +2 %) |
+| 6 | block-not-spin waits in the pipelined loop (thermal) | iPhone | measure (sustained) | rejected (iPhone and Mac: no consistent effect) |
+| 7 | no LM head on non-final prefill chunks | both | ~3-5 ms per extra chunk (prompt-xl) | done (prefill_kv graph) |
+| 8 | small-T key-split attention for warm turns (T = 2..16 on a long cache) | both | measure first (estimated 10-40 ms of a warm 8B turn) | done on the Mac (rows T <= 8 + key-split flash T <= 64; warm TTFT 8B -19..-34 %); rejected on the iPhone (tensor kernel already fast) |
 | 9 | GPU argmax for token 0 (no 0.5 MB logits readback) | both | < 1 ms TTFT | todo |
 
 The 8B prefill rows on the forward-pass dashboard (309 / 1064 ms at 128 / 512 rows) were recorded at 16:18 while
@@ -129,3 +129,23 @@ and MLX 242.0 / 857.3): the E2E session decides.
 
 | rung | lever | device | scenario | protocol | TTFT before -> after | TPOT before -> after | gate | artifact |
 |---|---|---|---|---|---|---|---|---|
+| 1 | prefill_kv graph (no head on non-final chunks) | both | prompt-xl | 1B E2E tests identical | in the recorded sessions | = | O1 identical | diary 8B |
+| 2 | small-T rows + key-split flash | Mac | warm turn at pos 4000, T = 4..48 | in-model, one process per arm (8B), 2 pairs | 8B 85.9..191.9 -> 56.9..154.7 ms | = | 171 + 510 attention tests, E2E green | diary 8B |
+| 3 | tensor attention variant 7 | iPhone | prompt-xl / prompt-long | run.py --lk-settings, 2 alternating passes | 2111 -> 2056 / 428 -> 424 ms | = | 120 device tests | diary 1B |
+
+## Closing (2026-11-30)
+
+| device / model | vs fastest reference | state |
+|---|---|---|
+| iPhone 18 Pro Max, Llama 3.2 1B f16 | #1 in 6 / 6 scenarios on TTFT and TPOT vs llama.cpp, MLX Swift, Core AI (TTFT 1.3-1.7x, TPOT 1.13-1.19x) | done |
+| M2 Max, Llama 3.1 8B f16 | TPOT ahead of MLX on 4 / 6, of llama.cpp everywhere; TTFT ahead on short prompts / warm turns; long-prompt prefill tied with MLX (cool and hot, power-limited at ~86 % of the FP16 peak) | done at the hardware limit for 1-2k; 8k attention kernel open |
+
+What moved the numbers, in order of effect: the token-in / token-out pipelined loop and certified head (L2-L4), the
+iPhone tensor attention variant 7 (-2.6 % prompt-xl), the Mac small-T extend attention (warm turns -19..-34 %), the
+Mac decode GEMV ks8x2 (decode energy: -7..-15 % warm TPOT), prefill_kv (no head on non-final chunks). Rejected with
+measurements: steel swizzle, decode-loop levers, iPhone small-T paths, tile threshold / 128x64 tiles / chunk size /
+attention settings for long prefill, one-loop SwiGLU (opt-in).
+
+Open, not blocking: an MFA-style long-key prefill attention kernel for the Mac (~5 % on prompts >= 4k:
+docs/impl-notes/llama3-mac-prefill-attention-research.md, experiment E1 first); the iPhone full --run-long tier
+(~2.5 h) and the 8-bit 8B tests under memory pressure go to the test audit (A) / the full test (T).

@@ -30,6 +30,13 @@ VARIANTS = [{}, {"f16.gemm": "tensor"}, {"f16.gemv_nk": "8x2"}, {"f16.gemv_nk": 
             {"f16.mm_nt_wide": "rows<=96:llama; *:steel"}, {"f16.swiglu_split": "rows<=64:split; *:fused"},
             # rmsnorm folded into one pass of the K-split GEMV (f16.rms_gemv_fused = 2)
             {"f16.gemv_nk": "ks8x1", "f16.rms_gemv_fused": "2"},
+            # the Mac Llama 3 f16 default since 2026-11-30 (E2E L8.9): ks8x2, plain and with the folded rmsnorm
+            {"f16.gemv_nk": "ks8x2"}, {"f16.gemv_nk": "ks8x2", "f16.rms_gemv_fused": "2"},
+            # one-loop SwiGLU GEMM (2026-11-30, E2E L8.10 K1: A staged once per K step for gate and up)
+            {"f16.swiglu_one_loop": "1"}, {"f16.swiglu_one_loop": "1", "f16.steel_big_min_rows": "64"},
+            # 128x64 big tiles incl. their SwiGLU twins (2026-11-30, L8.10 S2), forced from 64 rows
+            {"f16.steel_big": "128x64x32_4x2", "f16.steel_big_min_rows": "64"},
+            {"f16.steel_big": "128x64x16_4x2", "f16.steel_big_min_rows": "64"},
             {"f16.gemv_nk": "ks8x1", "f16.gemv_nk_rms": "ks4x2", "f16.rms_gemv_fused": "2"},
             # the partial last M tile moved up to end at row M (aligned loads, sliced store; f16.steel_shift_m)
             {"f16.steel_shift_m": "1"}, {"f16.steel_shift_m": "1", "f16.swiglu_split": "rows<=64:split; *:fused"},

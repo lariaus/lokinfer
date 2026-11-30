@@ -299,7 +299,7 @@ lokinfer CPU, transformers MPS / CPU, mlx-audio via `bench/speech/runners/mlx_au
 `~/.cache/lokinfer/qwen3asr/bench/stt_e2e.jsonl`; the rows go to the dashboard model "Qwen3-ASR-1.7B speech-to-text".
 `bench/speech/long_audio_wer.py`: long-audio WER, one pass vs splits. Results: docs/impl-notes/phase3-plan.md (F8, F9).
 
-## E2E text models (TTFT / TPOT) [built 2026-11-29]
+## E2E Text LLM Results (TTFT / TPOT) [built 2026-11-29]
 
 bench/e2e/ (README there) measures whole pipelines: messages in, streamed text out, TTFT = text in -> first text out,
 TPOT = (E2E - TTFT) / (n - 1), greedy, warm process, identical f16 weights, fixed scenarios with stored ids.
@@ -308,6 +308,15 @@ TPOT = (E2E - TTFT) / (n - 1), greedy, warm process, identical f16 weights, fixe
 - iPhone: `.venv/bin/python -m bench.e2e.iphone_baselines --model llama-3.2-1b-instruct --engines
   lokinfer,llamacpp,mlx-swift [--record]` (lokinfer in LokiHost, baselines in their harness apps; cool-down per block);
   Core AI: bench/e2e/workers/coreai_iphone.py.
-- Results: perf/e2e-results.json -> perf/e2e.html; raw per-run records in perf/e2e-raw/.
+- Results: perf/e2e-results.json (strict schema `lokinfer.e2e.results/1`) -> perf/e2e.html, the same viewer design and
+  code as perf/results.html (docs/perf-dashboard.md "One design for both result pages"); raw per-run records in
+  perf/e2e-raw/.
 - Unattended sessions keep the Mac awake (`caffeinate -dimsu`): a sleeping Mac looks like slow runs and phone timeouts.
+- caffeinate cannot hold system sleep on battery (2026-11-30: 12 h asleep after USB-C was unplugged); check
+  `pmset -g batt` when unattended runs stall.
+- Keep A/Bs short (user, 2026-11-30): one scenario that shows the effect, 2 trials, a short warm-up, one forward + one
+  reverse pair (~3-5 min); judge decode / prefill kernels by J per token at equal clock (prof-lokinfer power), on a
+  cool and a hot run.
+- Phone sessions survive USB link resets: iphone_baselines.py / run.py retry a lokinfer block (drop the partial round,
+  relaunch LokiHost); RemoteDevice.connect retries name failures for 3 min.
 

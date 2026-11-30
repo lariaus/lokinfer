@@ -931,3 +931,17 @@ Llama 3 4-bit port (2026-11-18; docs/optimization-diaries/llama3-q4-*.md, kernel
 - Don't assume hardware formats are faster: Metal 4.1's native FP8 / FP4 types and block-scaled matmul2d measured no
   faster than fp16 on Apple10 (MXFP8 native 0.81-0.85x, fp4 0.89-0.93x; only int8 x int8 is ~2x): decode-to-half in the
   loader stays the fastest exact path.
+- Microbench the op at the shapes the product creates, not only the ones the port benchmarked (2026-11-29, Llama 3
+  E2E): warm chat turns run attention with T = 4..64 new rows on a 1k-8k cache, a shape neither prefill (T = cache)
+  nor decode (T = 1) covers. lokinfer's prefill flash kernel had no key split, so it walked an 8k cache in 32
+  threadgroups at ~18 GB/s (15x off bandwidth). Two paths behind settings, picked per (T, cache length) from an
+  alternating-arm bench: T rows of the key-split decode kernel (T <= 8) and a key split inside the flash kernel itself
+  (T <= 64, gated on cache >= 32 T + 1024 keys). Warm-turn TTFT -19..-34 % on the 8B. The same change was slower on
+  the iPhone, whose tensor-op kernel already handles small T: measure per device, never port a win blindly.
+- Small inner-loop wins add up on a kernel already at the structural optimum (2026-11-29, iPhone tensor attention):
+  per-block pointer advance (bit-identical), FA4 / llama.cpp lazy rescale (threshold 8 in log2), and the scale folded
+  into the exp2 fma: -5..-12 % on the attention op, -2.6 % prompt-xl TTFT. One bitmask setting let a single deploy
+  A/B all combinations.
+- An A/B harness can silently test nothing (2026-11-30): a settings flag that was parsed but never applied produced
+  three plausible "no effect / too noisy" verdicts. Log the effective settings of every arm and sanity-check with a
+  change that must show up before trusting a null result.

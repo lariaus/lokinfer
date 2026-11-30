@@ -105,10 +105,22 @@ static void run_server() {
   std::fflush(stdout);
 }
 
+namespace lk::bench { void runPersistentProbe(int runs, int coresGuess); }
+
 @implementation AppDelegate
 - (BOOL)application:(UIApplication*)app didFinishLaunchingWithOptions:(NSDictionary*)opts {
   app.idleTimerDisabled = YES;  // keep the screen on during long benches
   NSArray* args = NSProcessInfo.processInfo.arguments;
+  if ([args containsObject:@"--run-probe"]) {
+    // Persistent-kernel / forward-progress probe (bench/kernels/persistent_probe.mm; on demand only), then serve.
+    [NSThread detachNewThreadWithBlock:^{
+      lk::bench::runPersistentProbe(100, 7);
+      std::fflush(stdout);
+      if ([args containsObject:@"--serve"]) run_server();
+      exit(0);
+    }];
+    return YES;
+  }
   if ([args containsObject:@"--bench-amx"]) {
     // Multi-stream sgemm (AMX / SME) re-verification (bench/kernels/amx_bench.cpp); then serve if asked.
     [NSThread detachNewThreadWithBlock:^{

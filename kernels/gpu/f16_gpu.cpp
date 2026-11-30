@@ -815,9 +815,12 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
     }
     // f16.gemm_acc16 = 1: f16 accumulators (default tiles only; lossy, opt-in)
     const std::string acc = kernelSetting(pc, "f16.gemm_acc16", "0") == "1" ? "_a16" : "";
+    // f16.swiglu_one_loop = 1: the one-loop SwiGLU (A staged once per K step; default tiles, f32 accumulators only)
+    const bool one = kernelSetting(pc, "f16.swiglu_one_loop", "0") == "1" && acc.empty() &&
+                     (base == "64x64" || base == "32x32");
     for (int tb = 0; tb < 2; ++tb) {
       const std::string g = "lk_f16o_gemm_" + base + (tb ? "_nt" : "") + acc,
-                        w = "lk_f16o_gemm_swiglu_" + base + (tb ? "_nt" : "") + acc;
+                        w = std::string(one ? "lk_f16o_gemm_swiglu1_" : "lk_f16o_gemm_swiglu_") + base + (tb ? "_nt" : "") + acc;
       if (!(s.gemm[t][tb] = pc.gpu->pipeline(g))) return Status::error("missing " + g + " (" + key[t] + ")");
       if (!(s.swiglu[t][tb] = pc.gpu->pipeline(w))) return Status::error("missing " + w + " (" + key[t] + ")");
     }
@@ -3294,6 +3297,9 @@ struct GqaState {
   bool fullGqa = true;  // f16.attn_decode_full_gqa: G = the whole q-head group (<= 4)
   MTL::ComputePipelineState* combine[2] = {};
   uint32_t keysPerSplit = kOptKeysPerSplit;  // f16.attn_keys_per_split (decode key-split size)
+  uint32_t smallTRows = 0;                     // f16.attn_small_t_rows: T in 2 .. this runs the key-split decode per row
+  uint32_t splitFlashMaxT = 0;                 // f16.attn_split_flash_max_t: larger T up to this: key-split flash
+  MTL::ComputePipelineState* splitFlash[2] = {};
   TuneRule kpsRule;                           // when the setting is a rule on keys (else constant = keysPerSplit)
   // f16.attn_decode_pos_free = 1 (I4.54): the split count comes from the cache capacity and the kernels derive the
   // split size from pos on the GPU (chunk = 0), so a recorded decode call (gpu.replay) stays valid at every position
@@ -3372,14 +3378,36 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
     s->nsgRule = std::move(*rule);
     s->hasNsgRule = true;
   }
+  // Mac defaults (2026-11-29 microbench, alternating arms, 8B + 1B shapes at pos 1200..8000): rows for T <= 8 (8B pos 8000
+  // T = 2 / 4 / 8: -84 / -74 / -58 %), the key-split flash for T <= 64 on caches of >= 32 T + 1024 keys (8B pos 8000
+  // T = 16 / 32 / 48: -44 / -39 / -20 %; shorter caches lose). iPhone: off until its A/B (the tensor-op path).
+#if TARGET_OS_IPHONE
+  const char* kSmallTRows = "0";
+  const char* kSplitFlash = "0";
+#else
+  const char* kSmallTRows = "8";
+  const char* kSplitFlash = "64";
+#endif
+  s->splitFlashMaxT = u32(std::strtoul(kernelSetting(pc, "f16.attn_split_flash_max_t", kSplitFlash).c_str(), nullptr, 10));
+  for (int h = 0; h < 2 && s->splitFlashMaxT; ++h)
+    if (!(s->splitFlash[h] = pc.gpu->pipeline(std::string("lk_f16o_attn_gqa_split_kv_hd") + hds[h]))) s->splitFlashMaxT = 0;
+  s->smallTRows = std::min<uint32_t>(32, u32(std::strtoul(kernelSetting(pc, "f16.attn_small_t_rows", kSmallTRows).c_str(), nullptr, 10)));
   s->hdSplit = kernelSetting(pc, "f16.attn_hd_split", "0") == "1";
   s->usePair = kernelSetting(pc, "f16.attn_gqa_pair", "0") == "1";
   // Tensor-op prefill attention: the _nax fragment layout, valid on Apple10+ only (refused elsewhere: wrong results).
   // Default there (2026-11-10, iPhone: prefill 300 / 30 s −8.1 / −1.8 %; device kernel + model tests).
   if (kernelSetting(pc, "f16.attn_tensor", "1") == "1" && pc.gpu->device()->supportsFamily(MTL::GPUFamilyApple10))
     for (int h = 0; h < 2; ++h)
-      s->tensor[h] = pc.gpu->pipeline(std::string(kernelSetting(pc, "f16.attn_tensor_kb", "32") == "64"
-                                                      ? "lk_f16t_attn_gqa_nax_kb64_hd" : "lk_f16t_attn_gqa_nax_hd") + hds[h]);
+    {
+      // f16.attn_tensor_variant (KB = 32 only): bit 1 pointer advance, 2 lazy rescale, 4 folded scale (f16_tensor.metal)
+      // default 7 (iPhone A/B 2026-11-29, Llama 1B T = 2048 at pos 0 / 2048 / 4096 / 6144: -4.7 / -6.8 / -12.4 / -9.4 %;
+      // order 7 >= 3 > 5 > 1 > 0 at every position; device tests vs float64 green)
+      const std::string tv = kernelSetting(pc, "f16.attn_tensor_variant", "7");
+      const bool kb64 = kernelSetting(pc, "f16.attn_tensor_kb", "32") == "64";
+      std::string name = kb64 ? "lk_f16t_attn_gqa_nax_kb64_hd" : "lk_f16t_attn_gqa_nax_hd";
+      if (!kb64 && tv.size() == 1 && tv[0] >= '1' && tv[0] <= '7') name = "lk_f16t_attn_gqa_nax_v" + tv + "_hd";
+      s->tensor[h] = pc.gpu->pipeline(name + hds[h]);
+    }
   if (s->tensor[0] && kernelSetting(pc, "f16.attn_tensor_gqa2", "0") == "1")
     for (int h = 0; h < 2; ++h) s->tensor2[h] = pc.gpu->pipeline(std::string("lk_f16t_attn_gqa2_nax_hd") + hds[h]);
   if (std::string v = kernelSetting(pc, "f16.attn_tensor_sg"); !v.empty()) {
@@ -3455,6 +3483,70 @@ void runOptGqa(ExecCtx& ctx, const KernelArgs& a) {
   const uint32_t kvHeads = u32(a.ints[10]), qHeads = u32(a.ints[11]), hd = u32(a.ints[1]) / qHeads;
   const int hi = hd == 64 ? 0 : 1;
   const float scale = 1.0f / std::sqrt(static_cast<float>(hd));
+  // Small T on a long cache (warm turns, speculative verify): T rows of the key-split decode (row r at pos + r), splits
+  // chosen so T x splits <= 32 (the partials scratch); the flash kernel has no key split, so at T = 16, pos 8000 it ran
+  // 33 MB of K / V per layer at ~18 GB/s (2026-11-29 microbench; MLX sdpa_vector_2pass for qL <= 8, llama.cpp vec for
+  // ne01 < 20).
+  if (t > 1 && t <= s->smallTRows && !s->posFree) {
+    const uint32_t nmax = u32(pos + t);
+    const uint32_t splits = std::max<uint32_t>(1, std::min<uint32_t>(std::min<uint32_t>(kAutoMaxSplits, (nmax + 127) / 128),
+                                                                     kOptMaxSplits / u32(t)));
+    if (uint64_t(a.ints[9]) < uint64_t(t) * qHeads * splits * (hd + 4)) {
+      ctx.error = "attention_gqa_opt_f16_gpu: partials scratch too small (small-T rows)";
+      return;
+    }
+    struct {
+      uint32_t qHeads, kvHeads, cap, splits, chunk;
+      float scale;
+    } p{qHeads, kvHeads, u32(cap), splits, (nmax + splits - 1) / splits, scale};
+    const uint32_t grp = qHeads / kvHeads;
+    const uint32_t G = s->fullGqa && grp <= 4 && 32 * s->decodeNsg >= 32 * grp ? grp : (grp % 2 == 0 ? 2 : 1);
+    g.beginDispatch();
+    for (uint32_t i = 0; i < 4; ++i) bindArg(g, i, a, i);
+    bindArg(g, 4, a, 5);
+    g.bindParams(5, &p, sizeof p);
+    g.dispatchThreadgroups(s->decode[hi][G - 1], qHeads / G, splits, u32(t), 32 * s->decodeNsg, 1, 1);
+    g.beginDispatch();
+    bindArg(g, 0, a, 5);
+    bindArg(g, 1, a, 4);
+    g.bindParams(2, &p, sizeof p);
+    g.dispatchThreadgroups(s->combine[hi], qHeads, u32(t), 1, 32, 1, 1);
+    g.addWork(4.0 * double(t) * double(pos + (t + 1) / 2) * double(hd) * double(qHeads));
+    return;
+  }
+  // Key-split flash (T in (smallTRows, splitFlashMaxT]): the flash kernel's grid is query blocks x heads, too few
+  // threadgroups to stream a long cache at small T; splits of >= 256 keys (multiples of 32), as many as the partials
+  // scratch holds (T x q_heads x splits x (HD + 4) floats), <= 16. Falls back to the flash kernel when < 2 fit (a graph
+  // compiled before the scratch grew) or the cache is short.
+  if (t > 1 && u32(t) <= s->splitFlashMaxT && !s->posFree && uint64_t(pos + t) >= 32 * uint64_t(t) + 1024) {
+    const uint64_t nmax = uint64_t(pos + t);
+    const uint64_t fit = uint64_t(a.ints[9]) / (uint64_t(t) * qHeads * (hd + 4));
+    const uint32_t splits = u32(std::min<uint64_t>({16, fit, (nmax + 255) / 256}));
+    if (splits >= 2) {
+      const uint32_t chunk = u32(((nmax + splits - 1) / splits + 31) / 32 * 32);
+      struct {
+        uint32_t t, qHeads, kvHeads, cap, splits, chunk;
+        float scale;
+      } p{u32(t), qHeads, kvHeads, u32(cap), splits, chunk, scale};
+      struct {
+        uint32_t qHeads, kvHeads, cap, splits, chunk;
+        float scale;
+      } pc2{qHeads, kvHeads, u32(cap), splits, chunk, scale};
+      const uint32_t nsg = 4, rows = 8 * nsg;
+      g.beginDispatch();
+      for (uint32_t i = 0; i < 4; ++i) bindArg(g, i, a, i);
+      bindArg(g, 4, a, 5);
+      g.bindParams(5, &p, sizeof p);
+      g.dispatchThreadgroups(s->splitFlash[hi], (u32(t) + rows - 1) / rows, qHeads, splits, 32 * nsg, 1, 1);
+      g.beginDispatch();
+      bindArg(g, 0, a, 5);
+      bindArg(g, 1, a, 4);
+      g.bindParams(2, &pc2, sizeof pc2);
+      g.dispatchThreadgroups(s->combine[hi], qHeads, u32(t), 1, 32, 1, 1);
+      g.addWork(4.0 * double(t) * double(pos + (t + 1) / 2) * double(hd) * double(qHeads));
+      return;
+    }
+  }
   if (t > 1) {
     struct {
       uint32_t t, qHeads, kvHeads, cap;

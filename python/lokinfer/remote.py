@@ -180,7 +180,10 @@ class RemoteDevice:
     @classmethod
     def connect(cls, host: str, port: int = DEFAULT_PORT, timeout: float = 30.0, retries: int = 20) -> "RemoteDevice":
         last = None
-        for attempt in range(retries):
+        t0 = time.monotonic()
+        poked = 0.0
+        attempt = 0
+        while True:
             try:
                 s = socket.create_connection((host, port), timeout=timeout)
                 s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -196,7 +199,19 @@ class RemoteDevice:
                 return dev
             except OSError as e:  # tunnel not up yet / app starting
                 last = e
-                time.sleep(min(0.25 * (attempt + 1), 2.0))
+                attempt += 1
+                # The CoreDevice tunnel can drop (thermal event, USB link reset) and take minutes to come back: a name
+                # that does not resolve keeps retrying for up to 3 min, poking CoreDevice every 15 s (2026-11-29: a
+                # recorded iPhone session died on "nodename nor servname provided" right after thermal "serious").
+                dns = isinstance(e, socket.gaierror)
+                if attempt >= retries and not (dns and time.monotonic() - t0 < 180):
+                    break
+                if dns and host.endswith(".coredevice.local") and time.monotonic() - poked > 15:
+                    poked = time.monotonic()
+                    import subprocess
+                    subprocess.run(["xcrun", "devicectl", "device", "info", "details", "--device", host.split(".")[0]],
+                                   capture_output=True, timeout=60, check=False)
+                time.sleep(min(0.25 * attempt, 2.0))
         raise RemoteError(f"cannot connect to {host}:{port}: {last}")
 
     @property

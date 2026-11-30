@@ -403,8 +403,9 @@ GQA_CASES = [
     (40, 5, 3, 4, 1, 64), (40, 0, 9, 2, 2, 128), (17, 16, 1, 6, 3, 128), (33, 32, 1, 3, 1, 64),  # odd: G 4 / 1 / 2 / 3
     (100, 50, 1, 4, 1, 128), (40, 30, 2, 8, 8, 64), (12, 0, 12, 2, 1, 64),
     (8300, 8191, 1, 24, 8, 128), (2100, 1500, 1, 32, 8, 64), (5000, 4096, 1, 32, 8, 128),  # Llama 3B / 1B / 8B decode
+    (2600, 512, 2048, 32, 8, 64),  # Llama 1B prefill chunk (iPhone)
 ]
-GQA_SLOW = [(22_048, 20_000, 2048, 16, 8, 128), (25_600, 13_570, 2048, 16, 8, 128)]
+GQA_SLOW = [(22_048, 20_000, 2048, 16, 8, 128), (25_600, 13_570, 2048, 16, 8, 128), (8448, 6144, 2048, 32, 8, 64)]
 
 
 @pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd",
@@ -429,6 +430,39 @@ def test_attention_gqa_opt(cap, pos, t, q_heads, kv_heads, hd, device_name):
     ref = _gqa_ref(q, kc, vc, pos, q_heads, kv_heads)
     tol = _attn_tol(ref, vc[:pos + t], pos + t)
     triple(opt, orc, ref, tol + _tensor_attn_term(device_name, t, vc[:pos + t]), tol, "attention_gqa_opt")
+
+
+SMALL_T_CASES = [c for c in GQA_CASES if 2 <= c[2] <= 32] + [
+    (8448, 8000, 16, 32, 8, 128), (8448, 4096, 4, 32, 8, 64), (2100, 1500, 17, 32, 8, 64), (64, 0, 2, 4, 1, 64),
+    (5000, 4000, 32, 32, 8, 128), (130, 100, 30, 32, 8, 128)]
+
+
+SPLIT_FLASH_CASES = SMALL_T_CASES + [(8448, 8000, 48, 32, 8, 128), (8448, 1202, 48, 32, 8, 128), (5000, 4096, 128, 32, 8, 64),
+                                     (2100, 1500, 101, 32, 8, 64), (300, 7, 33, 16, 8, 128), (1000, 700, 200, 4, 1, 64)]
+
+
+@pytest.mark.parametrize("mode", ["rows", "ksplit"])
+@pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd", SPLIT_FLASH_CASES)
+def test_attention_gqa_small_t_rows(cap, pos, t, q_heads, kv_heads, hd, mode, device_name):
+    """Small T on a long cache (2026-11-29): rows = f16.attn_small_t_rows (T <= 32 rows of the key-split decode kernel,
+    row r at pos + r); ksplit = f16.attn_split_flash_max_t (the flash kernel with a key split + the combine). Same
+    float64 bound as the decode path."""
+    if mode == "rows" and t > 32:
+        pytest.skip("the rows path takes T <= 32")
+    q, kc, vc = _gqa_data(cap, pos, t, q_heads, kv_heads, hd, cap + pos + t + hd)
+
+    def fn(q_, k_, v_, p_):
+        return lk.ops.to_cpu(F.attention_gqa_opt_f16_gpu(lk.ops.to_gpu(q_), lk.ops.to_gpu(k_), lk.ops.to_gpu(v_), p_,
+                                                         q_heads, kv_heads))
+    o = ({"f16.attn_small_t_rows": "32", "f16.attn_split_flash_max_t": "0"} if mode == "rows" else
+         {"f16.attn_small_t_rows": "0", "f16.attn_split_flash_max_t": "512"})
+    m = lk.compile(fn, input_types=[_type(a) for a in (q, kc, vc, P(pos))], options=o)
+    got = m(C(q), C(kc), C(vc), C(P(pos))).numpy()
+    ref = _gqa_ref(q, kc, vc, pos, q_heads, kv_heads)
+    # below the key-split gate (keys < 32 T + 1024) the op falls through to the default T > 1 kernel: the iPhone's
+    # tensor-op attention, with its P-to-half term (2026-11-30: 11 ksplit cases failed on the phone without it)
+    extra = _tensor_attn_term(device_name, t, vc[:pos + t]) if mode == "ksplit" else 0.0
+    check(got, ref, _attn_tol(ref, vc[:pos + t], pos + t) + extra, "attention_gqa small-T rows")
 
 
 def test_attention_gqa_opt_rejects_overflow():
@@ -565,7 +599,9 @@ def test_attention_gqa_decode_split_sizes(cap, pos, kps, monkeypatch, device_nam
     triple(opt, orc, ref, tol, tol, f"attention_gqa_opt decode kps={kps}")
 
 
-@pytest.mark.parametrize("kb", ["32", "64", "gqa2"])  # gqa2: both q heads of a kv head per simdgroup (I4.60d)
+# gqa2: both q heads of a kv head per simdgroup (I4.60d); v1 / v2 / v3: f16.attn_tensor_variant (pointer advance / lazy
+# rescale / both; v4 folded scale, v7 all, 2026-11-29): lazy rescale keeps P <= 2^8, whose half rounding is still relative, so the same bound holds
+@pytest.mark.parametrize("kb", ["32", "64", "gqa2", "v1", "v2", "v3", "v4", "v7"])
 @pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd",
                          [c for c in GQA_CASES if c[2] > 1] + [pytest.param(*c, marks=pytest.mark.slow)
                                                                for c in GQA_SLOW])
@@ -582,8 +618,14 @@ def test_attention_gqa_tensor_ops(cap, pos, t, q_heads, kv_heads, hd, kb, device
                                                          q_heads, kv_heads))
     m = lk.compile(fn, input_types=[_type(a) for a in (q, kc, vc, P(pos))],
                    options={"f16.attn_tensor": "1", **({"f16.attn_tensor_gqa2": "1"} if kb == "gqa2" else
+                                                       {"f16.attn_tensor_variant": kb[1]} if kb[0] == "v" else
                                                        {"f16.attn_tensor_kb": kb})})
     got = m(C(q), C(kc), C(vc), C(P(pos))).numpy()
+    if kb == "v1":  # pointer advance only: bit-identical to the default kernel
+        m0 = lk.compile(fn, input_types=[_type(a) for a in (q, kc, vc, P(pos))],
+                        options={"f16.attn_tensor": "1", "f16.attn_tensor_variant": "0"})  # the original (default is 7)
+        base = m0(C(q), C(kc), C(vc), C(P(pos))).numpy()
+        assert np.array_equal(got.view(np.uint16), base.view(np.uint16)), "f16.attn_tensor_variant=1 not bit-identical"
     ref = _gqa_ref(q, kc, vc, pos, q_heads, kv_heads)
     vmax = float(np.abs(vc[:pos + t].astype(np.float64)).max())
     check(got, ref, _attn_tol(ref, vc[:pos + t], pos + t) + 2.0 ** -11 * vmax, "attention_gqa tensor ops")

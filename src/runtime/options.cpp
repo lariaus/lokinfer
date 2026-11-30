@@ -274,6 +274,17 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.attn_tensor_sg", "LOKINFER_F16_ATTN_TENSOR_SG", "model",
        "tensor-op prefill attention: simdgroups (16 query rows each) per threadgroup: 1, 2, 4 (default), 8"},
       {"f16.attn_tensor_kb", "LOKINFER_F16_ATTN_TENSOR_KB", "model", "tensor-op prefill attention: keys per block, 32 (default) or 64"},
+      {"f16.attn_small_t_rows", "LOKINFER_F16_ATTN_SMALL_T_ROWS", "model",
+       "prefill attention with 2 <= T <= this (max 32): T rows of the key-split decode kernel (row r at pos + r) instead of "
+       "the flash kernel, which has no key split (warm turns on a long cache); 0 = off; default 8 on the Mac, 0 on the iPhone"},
+      {"f16.attn_split_flash_max_t", "LOKINFER_F16_ATTN_SPLIT_FLASH_MAX_T", "model",
+       "prefill attention with f16.attn_small_t_rows < T <= this: the flash kernel with a key split (>= 256 keys per split, "
+       "<= 16, as the partials scratch allows) + the combine, on caches of >= 32 T + 1024 keys; 0 = off; default 64 on the Mac, 0 on the iPhone"},
+      {"f16.swiglu_one_loop", "LOKINFER_F16_SWIGLU_ONE_LOOP", "model",
+       "prefill SwiGLU GEMM (steel, default 64x64 / 32x32 tiles): 1 = one K loop staging A once for both gate and up tiles; 0 = two loops (default)"},
+      {"f16.attn_tensor_variant", "LOKINFER_F16_ATTN_TENSOR_VARIANT", "model",
+       "tensor-op prefill attention (KB = 32) variant bits: 1 = block pointer advance (bit-identical), 2 = lazy rescale "
+       "(threshold 8, log2 domain), 4 = scale folded into the exponent's fma; bits combine (1..7; default 7); 0 = original"},
       {"f16.w12_tensor", "LOKINFER_F16_W12_TENSOR", "model",
        "w12 GEMMs above f16.w12_direct_max_rows on Apple10+ GPUs: 1 = tensor ops on the 12-bit planes (default), 0 = unpack + f16 GEMM"},
       {"f16.w12_tensor_max_rows", "LOKINFER_F16_W12_TENSOR_ROWS", "model",

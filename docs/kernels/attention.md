@@ -199,6 +199,28 @@ prologue (bit-identical; 8B 4-bit decode -2.5 %). With one key split (`f16.attn_
 (Llama shapes, microbench): auto up to 2048 keys, 768 up to 8192 (C=4096 -14 %), 1024 beyond (C=16384 -4 %), one
 split up to 256 keys: llama3 mac-gpu `keys<=256:256; keys<=2048:0; keys<=8192:768; *:1024`.
 
+### iPhone tensor-op prefill attention variants (`f16.attn_tensor_variant`, default 7) [2026-11-29 / 30]
+
+`lk_f16t_attn_gqa_nax` gains a variant bitmask: 1 = K / V block pointers advanced per block (bit-identical), 2 = lazy
+rescale (the running max moves only when a row's block max exceeds it by > 8 in the log2 domain; O rescaled only when
+some row moved; FlashAttention-4 / llama.cpp fa_tensor), 4 = the scale folded into the exp2 fma (FlashAttention-2).
+iPhone, Llama 1B T = 2048 at pos 0 / 2048 / 4096 / 6144: v7 -4.7 / -6.8 / -12.4 / -9.4 %; in-model prompt-xl TTFT
+-2.6 %. Research: docs/impl-notes/llama3-iphone-prefill-attention-research.md.
+
+### Small T on a long cache: rows + key-split flash (`f16.attn_small_t_rows`, `f16.attn_split_flash_max_t`) [2026-11-29]
+
+The T > 1 flash kernel (`lk_f16o_attn_gqa`) has a grid of query blocks x heads and no key split: at T <= 64 that is
+~32 threadgroups walking the whole cache (8B, pos 8000: ~1.85 ms per layer for any T <= 32, K / V at ~18 GB/s). Two
+paths, both merged by `lk_f16o_attn_combine` (now grid q_heads x T; partials part[row][head][split]):
+- **rows** (T <= 8 on the Mac): `lk_f16o_attn_decode` with grid z = row, row r a decode at pos + r, splits so that
+  T x splits <= 32. Every row re-reads K / V, so it scales with T (-84 % at T = 2, +40 % at T = 32 on 8k keys).
+- **key-split flash** (T <= 64, keys >= 32 T + 1024): `lk_f16o_attn_gqa_ksplit` = lko_flash with `PART` (writes
+  unnormalized m, l, O per row) over keys [s * chunk, (s + 1) * chunk), <= 16 splits of >= 256 keys, as many as the
+  partials scratch (q_heads x 256 x (HD + 4) floats) holds; a graph compiled with the older 32-split scratch falls back
+  to the unsplit kernel.
+Measured (M2 Max, alternating arms): docs/optimization-diaries/llama3-8b-e2e-f16-mac-gpu.md; 1B warm turn at pos 4000
+TTFT -12..-33 %. Tests: `test_attention_gqa_small_t_rows` (both modes vs float64).
+
 ## 3. Measured performance
 
 Attention timings in the sources are mostly e2e model deltas; kernel-only numbers are marked as such. Per-kernel

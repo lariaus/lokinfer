@@ -1378,7 +1378,7 @@ def _attention_qkv_opt(qkv, qg, kg, pos, kc, vc, *, eps, theta, kv_heads, q_head
     check(kv_heads >= 1 and q_heads % kv_heads == 0 and cq == q_heads * 128 and w == kv_heads * 128,
           "qkv / caches must match q_heads / kv_heads x 128")
     return (TensorType(f16, [qkv.shape[0], cq]), TensorType(f16, [qkv.shape[0], cq]),
-            TensorType(f32, [q_heads * 32 * (128 + 4)]))
+            TensorType(f32, [q_heads * 256 * (128 + 4)]))
 
 
 def attention_qkv_opt_f16_gpu(qkv, qg, kg, pos, kc, vc, eps=1e-6, theta=1e6, q_heads=16, kv_heads=8):
@@ -1407,7 +1407,7 @@ def _attention_rope_kv_opt(qkv, inv_freq, pos, kc, vc, *, kv_heads, q_heads):
     check(kv_heads >= 1 and q_heads % kv_heads == 0 and cq == q_heads * hd and w == kv_heads * hd,
           "qkv / caches must match q_heads / kv_heads x head_dim")
     return (TensorType(f16, [qkv.shape[0], cq]), TensorType(f16, [qkv.shape[0], cq]),
-            TensorType(f32, [q_heads * 32 * (128 + 4)]))
+            TensorType(f32, [q_heads * 256 * (128 + 4)]))
 
 
 def attention_rope_kv_opt_f16_gpu(qkv, inv_freq, pos, kc, vc, q_heads=32, kv_heads=8):
@@ -1425,8 +1425,9 @@ def _opt_head_dim(c, heads):
     return hd
 
 
-# scratch: the decode key-split partials (q_heads x 32 splits x (HD + 4) floats; planned by the compiler since
-# 2026-11-10, shared by all the layers' attention ops instead of one private buffer each)
+# scratch: the key-split partials (q_heads x 256 row-splits x (HD + 4) floats: decode <= 32 splits; small-T rows / the
+# key-split flash T x splits <= 256 (2026-11-29); planned by the compiler since 2026-11-10, shared by all the layers'
+# attention ops instead of one private buffer each)
 @kernel_op("attention_gqa_opt_f16_gpu", scratch=1)
 def _attention_gqa_opt(q, kc, vc, pos, *, kv_heads, q_heads):
     _f16(q, kc, vc, rank=2)
@@ -1435,7 +1436,7 @@ def _attention_gqa_opt(q, kc, vc, pos, *, kv_heads, q_heads):
     check(kv_heads >= 1 and q_heads % kv_heads == 0, "q_heads must be a multiple of kv_heads")
     hd = _opt_head_dim(q.shape[1], q_heads)
     check(as_dim(kc.shape[1]) == as_dim(kv_heads * hd), "caches must be f16[P, kv_heads * head_dim]")
-    return TensorType(f16, q.shape), TensorType(f32, [q_heads * 32 * (hd + 4)])
+    return TensorType(f16, q.shape), TensorType(f32, [q_heads * 256 * (hd + 4)])
 
 
 def attention_gqa_opt_f16_gpu(q, kc, vc, pos, q_heads=16, kv_heads=8):

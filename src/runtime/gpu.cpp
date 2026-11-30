@@ -963,7 +963,12 @@ std::string gpuWorkingSetCheck(GpuContext* gpu, size_t bytes) {
 #endif
   if (limit == 0) return {};
   uint64_t have = gpu->device()->currentAllocatedSize();
-  if (have + bytes > limit) {  // freed allocations stay allocated until the set's next commit: commit them first
+  if (have + bytes > limit) {
+    // Freed allocations stay allocated while an open or in-flight command buffer may use them (releaseAllocation
+    // defers them to its completion), and until the residency set's next commit. Finish that work first: after a
+    // model's last run nothing else completes it (2026-11-30: a dropped 8B graph's 16 GB stayed allocated into the
+    // next test, whose 8-bit 8B graph was then refused at 26.68 + 1.05 GB > 26.80 GB).
+    gpu->commitAndWait();
     gpu->commitPendingResidency();
     have = gpu->device()->currentAllocatedSize();
   }
