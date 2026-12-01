@@ -445,3 +445,95 @@ pipelining, block-not-spin waits.
   (x1.08) -> 5 / 6; TPOT 6 / 6 but balanced x1.003 (tie). With every block on an equal thermal start, the long-prompt
   TTFT cells are TIES with MLX: the E2E prefill (each starting in the parked post-decode clock state) is where the Mac
   still needs work; the forward pass (cool, 8 s idle) leads by 5 %, the E2E prefill does not.
+
+## 2026-12-01 · post-decode prefill: OS activity hint + command-buffer queue depth · experiments
+- Research (impl-notes/llama3-mac-long-prefill-research.md, "GPU performance-state governor"): firmware utilization PI
+  loop with a ~1.6 s slow filter; no public API; others got clocks up with a saturated queue.
+- NSProcessInfo beginActivity(UserInitiated | LatencyCritical) held all run: NO effect (post-decode 1k TTFT none
+  1929-2961 vs latency 2049-3058 ms; back-to-back arms drifted with heat -> A/Bs now cool down before every arm).
+- Next arm set: gpu.work_budget_gflop 100 / 30 (several command buffers queued instead of one big tail buffer),
+  gpu.inflight 4.
+- Command-buffer queue depth (cool-down before every arm, 512-token decode then 1k prefill, x3): base post-decode
+  1919-1947 ms (fresh 1573); gpu.work_budget_gflop 100: 1968-2006; 30: 1949-2120; 100 + gpu.inflight 4: 1997-2076.
+  NO gain (slightly worse: more commits = more gaps). The "saturated queue" lever does not apply: the prefill already
+  keeps the GPU 99.4 % busy; the clock is set by the firmware's slow utilization filter, not by queue depth.
+- ROOT CAUSE of the post-decode TTFT tie (powermetrics gpu_power 50 ms, 512-token decode then 1k prefill, cool-down
+  before each engine): lokinfer fresh 1562 ms @ 1368 MHz 45.9 W; post-decode 1909-2103 ms @ 1032-1131 MHz 27-33 W.
+  MLX fresh 1971 ms @ 1212 MHz 35.6 W; post-decode 1961-2095 ms @ 1106-1174 MHz 29-31 W. Cycles per prefill (ms x MHz):
+  lokinfer 2.14-2.17 M vs MLX 2.27-2.39 M (lokinfer ~7 % fewer cycles), but lokinfer draws ~10 % more W per MHz, and the
+  post-decode state is POWER-limited at ~30 W: energy per prefill lk 57-62 J vs MLX 60-62 J -> equal time. Under a
+  power cap, J per prefill decides TTFT. Lever: prefill GEMM / attention energy per FLOP (device + threadgroup traffic,
+  register pressure), not cycles. Decode clocks drift down across reps (1018 -> 711 MHz lk, 1102 -> 808 MLX).
+- Steel swizzle (f16.steel_swizzle_mb 40, the cool-Mac retest S3 asked for), post-decode 1k prefill + power, cool-down
+  per arm, 2 rounds: off 1839 / 1877 / 1896 and 1868 / 1910 / 1958 ms (32-34 W); sw40 2059 / 1941 / 1984 (round 1, a
+  glitched power sample) and 1873 / 1913 / 1958 (31-33 W). Same time, same J: the M-fastest order does not cut energy
+  here (the weights already stream ~once from the SLC-assisted N-fastest order, or DRAM energy sits outside GPU W).
+  Stays opt-in; research lever 1 closed. Next levers: f16 register fragments / f16 partial accumulation (2-3), BK 32.
+- Built f16.gemm_frag16 (research lever 2): kernels/gpu/lk_steel_mix.h = copies of MLX v0.32.4 steel BlockMMA +
+  GEMMKernel (without run()) changed only where marked "lokinfer:" (half A / B MMATile fragments, mixed half x half +
+  float MMA), selected by AT = LkMixAcc in lk_f16o_gemm / lk_f16o_gemm_swiglu (default 64x64 / 32x32 tiles, _mix
+  pipelines). Metal has no derived structs, hence the copies; third_party stays unmodified. 160 GEMM / SwiGLU kernel
+  tests pass with LOKINFER_F16_GEMM_FRAG16=1. A/B (8 s sustained per op, power, cool-down per arm) running.
+- frag16 A/B (8 s sustained, prof-lokinfer power, cool-down per arm): qkv 2048 off 11.054 ms @ 1398 MHz 41.8 W vs on
+  11.110 @ 1396 MHz 42.1 W; down 2048 off 29.131 @ 1331 MHz 38.1 W vs on 29.058 @ 1334 MHz 38.1 W -> no change in time
+  or power: half vs float A / B register fragments cost the same here (the steel loop is bound elsewhere; the
+  conversion on threadgroup load is not a measurable energy cost). gate|up round 1 was contaminated (the base arm ran
+  next to an iPhone job: 13 W CPU, 1187 MHz) -> clean gate|up-only pairs running.
+- frag16 gate|up clean: off 53.979 ms (8.91 TF/s) = on 53.695 (round 1); round 1's "71.7 ms off" was the contaminated
+  arm. Verdict: no change on any prefill GEMM -> f16.gemm_frag16 stays opt-in (kept for future GPUs), lever 2 closed.
+  Remaining energy levers: f16 partial accumulation within K chunks (lever 3; plain f16 accumulation already exists
+  as f16.gemm_acc16 and is lossy), attention energy (skip fully-masked blocks, exp2 / scale folding).
+- ENERGY LEVER FOUND (accumulation width), 8 s sustained, power, cool-down per arm: f16.gemm_acc16 gate|up 2048 53.34
+  ms @ 1398 MHz 42.2 W (2.25 J/call) -> 50.53 ms @ 1398 MHz 35.3 W (1.78 J, -21 %); down 27.80 ms @ 1364 MHz 39.5 W
+  (1.10 J) -> 25.63 ms @ 1392 MHz 34.5 W (0.885 J, -19 %). Accumulator width, not fragment width, dominates GEMM energy
+  here. But it is LOSSY: error vs f64 (down 512 x 14336 -> 4096): f32 accumulation mean 7.0e-5 (= f16 output rounding),
+  chunked half accumulation (new f16.gemm_acc_chunk: half over KCH x 32 K, then into float) KCH 2 4.8e-4, 4 6.7e-4,
+  16 1.3e-3; full acc16 6.1e-3 (max 0.1). Chunk arms' energy A/B queued; fairness ("lossless knobs" on the E2E page,
+  MLX accumulates in f32) is the user's call.
+- Post-decode kernel scorecard (new condition, user's question; race_{lk,mlx}.py PRE=20: 20 s of the engine's own
+  M = 1 GEMV chain over 16 distinct 117 MB weights, then the op for 2 s, every call counted; cool-down per arm):
+  gate|up 2048 lokinfer 64.98 ms (fresh 53.3) vs MLX 54.76 -> lokinfer LOSES 19 % in the state E2E runs in. Caveat:
+  each engine's own GEMV warm-up (lokinfer's decode draws more W: 13-17 vs MLX 9-11 W) -> split the GEMM effect from
+  the warm-up effect next (swap warm-ups / measure warm-up power).
+- Post-decode scorecard, all four (2048 rows): gate|up lk 64.98 vs MLX 54.76 ms (-19 %), qkv 13.67 vs 11.62 (-18 %),
+  down 34.11 vs 28.68 (-16 %), o 8.92 vs 8.01 (-11 %); lokinfer fresh -> post-decode +22-24 %. Worse than E2E (tie):
+  lokinfer's warm-up was compiled with the default f16.gemv_nk 4x2 (not Llama's ks4x4v8), likely a hungrier decode.
+  Re-run with the Llama GEMV warm-up + warm-up power per engine queued.
+- DIRECTION (user, 2026-12-01): the "energy per FLOP" framing is dropped ("terrible, don't do it"). Target = time per op
+  at every E2E shape in the state E2E runs it (post-decode for turns after the first); power readings are diagnostics.
+  f16.gemm_frag16 / f16.gemm_acc_chunk stay opt-in, unused. Next: the slow cells' shapes at kernel level (sweep running),
+  fix the losers by time, then the forward pass at those shapes, then E2E.
+
+## 2026-12-01 · every-E2E-shape kernel scorecard (user rule) · results + first fix
+- Shape inventory (prefill chunk 2048 for both engines on the Mac): chat-short 128 @ 0; answer-long 256 @ 0; balanced
+  1024 @ 0; prompt-long 2048 @ 0; prompt-xl 2048 @ 0 / 2048 / 4096 / 6144; multiturn-warm 48 @ 1202; decode up to 384 /
+  1280 / 1536 / 2176 / 8320 / 1506. Measured the standard way (warm-up, steady state).
+- GEMMs (3 s steady, lk / MLX alternating per shape): lokinfer wins 17 / 20; LOSES gate|up 1024 (39.85 vs 38.55 ms),
+  down 1024 (21.66 vs 21.03), ties gate|up 256 -> the balanced cell's tie at kernel level. Cause: f16.steel_big_min_rows
+  1536 ran the 1024-row chunk on the 32x32 tile. FIX: Llama mac-gpu 256 (2 rounds: gate|up 1024 31.3-35.7 vs MLX
+  34.9-39.9; down 1024 16.2-18.5 vs 18.2-21.3; gate|up 256 7.8-9.3 vs 8.7-10.6; down 256 4.1-4.9 vs 4.9-5.3; qkv / o 1024
+  faster, 256 noise). Package re-exported.
+- Attention (one engine block after the other, no cool-down: MLX's block ran hotter): lokinfer ahead at every shape
+  incl. decode (x1.14-3.9); the earlier cooled run had 2048 @ 6144 LOSE 2 % -> alternating cooled re-check running.
+- Forward-pass harness: new "prefill T@P" case (lokinfer, MLX, llama.cpp via llama-bench -d); perfdb case lists of the
+  8B / 1B now hold every E2E shape (prefill 256 / 1024 / 48@cached / 2048@2048-6144, decode 384-8320).
+- Attention re-check, cooled + alternating per shape (4 s steady): 2048 @ 4096 lk 21.51 vs MLX 22.57 ms, 2048 @ 6144
+  30.06 vs 31.46 (lokinfer ahead 5 %); the "2 % loss" at 6144 was the heat of a back-to-back block. Mac kernel level
+  now leads at every E2E shape (decode MLP GEMV tie accepted at the bandwidth ceiling). Every-shape forward pass queued.
+- FORWARD PASS at every E2E shape (recorded 2026-12-01 08:30, 8 s idle per case, all three engines, perf/results.json):
+  lokinfer #1 on 19 / 19 -- prefill 16 / 128 / 256 / 512 / 1024 / 2048 x1.23 / 1.11 / 1.10 / 1.04 / 1.14 / 1.09; 48@1202
+  x1.28; 2048@2048 / 4096 / 6144 x1.15 / 1.13 / 1.17; decode C=128 ... 16384 x1.03-1.08 (bandwidth-bound). Mac kernels +
+  forward pass lead at every E2E shape -> E2E session 8 (3 rounds, the new big-tile threshold baked in) started.
+- E2E SESSION 8 recorded (2026-12-01 08:31, 3 rounds, rotated, cool-down per block, big-tile threshold 256 baked in):
+  lokinfer #1 on 12 / 12 -- TTFT chat-short x1.256, answer-long x1.018, balanced x1.091 (was x0.99: the 1024-row tile
+  fix), prompt-long x1.042, prompt-xl x1.030 (both within MLX's own spread: MLX rounds 3884-4594 / 16921-19131 ms),
+  multiturn-warm x1.090; geomean x1.085. TPOT x1.05-1.07 (geomean x1.057).
+- Pipeline check (user's option 2): prompt-xl through the real Session, command-buffer times: 117 CBs, gaps 13-29 ms
+  total -> the E2E pipeline adds nothing; TTFT = GPU busy (fresh 14.8 s, right after a decode 16.1-16.3 s vs MLX's
+  E2E ~16.9-17.0 s). The thin long-prompt cells are GEMM-bound time (55-68 % of peak) -> faster prefill GEMMs: MFA's
+  48x48x32 2x2 tile built for the autotune.
+- Big-tile autotune (2 rounds, 2 s steady, best of 2; ms): current 64x64x32_2x2 is best or tied everywhere -- gate|up
+  2048 53.24 (48x48 53.06, 128x64 55.80, 64x128 56.23, 32x128 54.83); down 2048 26.41 (48x48 27.84, 64x128 27.64);
+  qkv 2048 11.36 (48x48 11.16 = tie); o 2048 7.53 (48x48 8.01); 1024 rows the same order (48x48 down -10 %). Tile tuning
+  inside the steel structure is exhausted (GEMMs 9.0-9.3 TF/s vs ~11 practical). Next: a structural change (direct
+  device -> register loads, ThunderMittens / MFA no-async style); research pass running.

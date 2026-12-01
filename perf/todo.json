@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-11-30",
+ "updated": "2026-12-01",
  "items": [
   {
    "status": "doing",
@@ -140,14 +140,26 @@
       },
       {
        "status": "doing",
-       "title": "L8.17 E2E: session 7 (equal cool-down) Mac TTFT 5/6 - long prompts tie MLX (x0.99-1.02), TPOT 6/6; iPhone re-record pending",
+       "title": "L8.17 Mac TTFT tie: prefill J/FLOP (30 W cap)",
        "eta_hours": 3
       },
       {
        "status": "doing",
-       "title": "L8.19 iPhone: kernels ALL WIN vs MLX Swift (aligned tensor attention, SwiGLU 64x64 tile); forward pass re-record next, then E2E",
-       "eta_hours": 4,
+       "title": "L8.19 iPhone: E2E 12/12; attn gap = L8.20",
+       "eta_hours": 0.5,
        "research": "MLX Swift MLXFast, NAX tiles on phones, A20 bandwidth"
+      },
+      {
+       "status": "doing",
+       "title": "L8.21 Mac E2E s8 12/12; long prompts thin",
+       "eta_hours": 1,
+       "research": "MLX steel tile per M, llama.cpp mul_mm tiles"
+      },
+      {
+       "status": "todo",
+       "title": "L8.20 iPhone attn @ cached keys -11..14 %",
+       "eta_hours": 2,
+       "research": "MLX steel_attention_nax, MPP matmul2d attention, MFA long-KV tiling"
       },
       {
        "status": "done",
@@ -309,8 +321,8 @@
    "phases": [
     "L"
    ],
-   "done": 44,
-   "total": 57
+   "done": 50,
+   "total": 64
   }
  ]
 }

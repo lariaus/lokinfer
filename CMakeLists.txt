@@ -69,7 +69,7 @@ loki_add_metallib(lokinfer_metallib
   SOURCES kernels/gpu/elementwise.metal kernels/gpu/gemm.metal kernels/gpu/transpose.metal
           kernels/gpu/kokoro_lc.metal kernels/gpu/kokoro_tok.metal kernels/gpu/vision.metal
           kernels/gpu/gemm_steel.metal kernels/gpu/winograd.metal kernels/gpu/f16_basic.metal
-          kernels/gpu/f16_fused.metal kernels/gpu/f16_tensor.metal kernels/gpu/f16_attn_steel.metal
+          kernels/gpu/f16_fused.metal kernels/gpu/f16_tensor.metal kernels/gpu/f16_attn_steel.metal kernels/gpu/f16_attn_nax.metal
   INCLUDE_DIRS ${PROJECT_SOURCE_DIR}/third_party/mlx_steel)
 
 add_library(lokinfer_runtime STATIC

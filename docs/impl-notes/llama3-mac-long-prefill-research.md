@@ -358,3 +358,43 @@ benchmark; arxiv.org/abs/2607.19438.
   Neural Engine for some GEMMs (BaseRT arXiv 2607.00501: uzu +1-3 % via MPSGraph/ANE; dense prefill converges);
   rmsnorm / rope / residual fusion (+0.4-2 % reported in llama.cpp PRs 16977, 21983); graph reordering for overlap
   (attention ~4 % of layer FLOPs at a 2048 chunk); power: measure energy per FLOP under `prof-lokinfer power`.
+
+## 2026-12-01 · GPU performance-state governor after decode (research pass)
+- Firmware DVFS (Asahi drivers/gpu/drm/asahi/hw/mod.rs + t602x dtsi, https://github.com/AsahiLinux/linux): 8 ms
+  sample period; M2 Max states 444 / 612 / 808 / 968 / 1110 / 1236 / 1338 / 1398 MHz; utilization PI loop targets 85 %
+  with fast (5 periods) + slow (200 periods = ~1.6 s) filters, kp 5.4 / ki 1.62, boost above 90 % util; idle reset after
+  a few idle periods; power-limit PI 34 ms / 300 ms / ~2.5 s filters. Decode (memory-bound, "busy") settles the slow
+  filter / integrator at 968 MHz; the next prefill climbs from there (inference, not published).
+- No public API raises the state (Apple, https://developer.apple.com/forums/thread/702651). NSProcessInfo
+  latencyCritical = I/O hint only; IOPMAssertion = sleep only; no queue priority. Game Mode needs a fullscreen app.
+- What worked for others: a saturated queue (several command buffers in flight, no CPU<->GPU ping-pong; Anukari
+  https://anukari.com/blog/devlog/waste-makes-haste, https://developer.apple.com/forums/thread/768160); a background spin
+  kernel works poorly on Pro/Max and wastes power (https://anukari.com/blog/devlog/apple-performance-progress).
+- Diagnostic: `powermetrics --samplers gpu_power -i 10` shows requested vs applied P-state (utilization vs power limit),
+  https://eclecticlight.co/2025/01/06/power-modes-and-apple-silicon-gpus/.
+
+## 2026-12-01 · energy per FLOP of prefill GEMMs (research pass; post-decode state is ~30 W power-limited)
+Ranked levers (agent report; no published Apple per-op energy numbers; Horowitz ISSCC 2014: RF ~6 pJ, cache ~20 pJ,
+DRAM 1-2 nJ per access vs ~1 pJ f16 FMA; NVIDIA ISCA 2011: operand reads ~2x the FMA):
+1. threadgroup rasterization so a weight strip is read once while all M tiles use it (MLX non-NAX swizzle_log = 0);
+2. f16 A/B register fragments (MLX steel BlockMMA casts to AccumType = float; MFA keeps memory precision);
+3. f16 accumulation within a K chunk, f32 across chunks (MFA uses f16 C when all f16);
+4. larger per-simd register tiles: threadgroup reads per 8x8 MAC (TM+TN)/(TM*TN): 4x4 0.5, 4x8 0.375;
+5. BK 32 (fewer barriers per FLOP); keep threadgroup staging on M2 (MFA: async copy helps Apple7/8 only);
+6. attention: skip fully-masked blocks, f16 P/V registers, exp2 with folded scale.
+Sources: github.com/ml-explore/mlx (matmul.cpp, steel/gemm/mma.h, steel_gemm_fused.h), github.com/philipturner/
+metal-flash-attention (GEMMKernelDescriptor.swift), github.com/philipturner/metal-benchmarks, arXiv 2411.16954 (tile
+choice changes GPU power ~22 %), chipsandcheese.com/2023/10/31/a-brief-look-at-apples-m2-pro-igpu/.
+
+## 2026-12-01 · fastest f16 GEMMs on M1 / M2 (research pass, time per op)
+- Ceiling: M2 Max 38 cores x 128 FMA x 2 x 1.398 GHz = 13.6 TF/s; measured matrix FFMA16 102.5 / 128 per core-cycle
+  (github.com/philipturner/metal-benchmarks) -> practical ~10.9-11.7 TF/s. Ours 7.5-9.3 = 55-68 % of peak.
+- Best published: MFA all-f16 9.14 TF/s on M1 Max (86 %; ~11.7 M2 Max-equivalent), f16 in / f32 C 8.30 (78 %)
+  (gist.github.com/philipturner/84f613a5cc745460a914d2c6ad226131); llama.cpp M2 Max 38c F16 pp512 755.67 tok/s on Llama-2
+  7B (github.com/ggml-org/llama.cpp/discussions/4167) -> ~10 TF/s model-wide; ThunderMittens ~9 % over MLX on M2 Pro
+  (hazyresearch.stanford.edu/blog/2024-11-28-tk-mlx).
+- Levers (ranked): (1) tile shape: MLX's own choice on Max-class ('d') for large half GEMMs is bm 64 bn 64 bk 16 wm 1
+  wn 2 (64x32 per simdgroup) -- not our 64x64x32 2x2; MFA all-16-bit 48x48x32 2x2 (24x24 per simdgroup), 32x32x32 when
+  < cores x 9 tiles; (2) bank-conflict-free staging (llama.cpp 8x8-block-major layout); (3) occupancy over double
+  buffering (~6 KB threadgroup memory, low register pressure; epilogue state not live in the K loop); (4) loads off
+  the ALU path (direct W device loads / async copy); (5) compile-time shapes (MFA function constants).

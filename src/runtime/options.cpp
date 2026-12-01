@@ -279,6 +279,9 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.attn_tensor_gqa2", "LOKINFER_F16_ATTN_TENSOR_GQA2", "model",
        "tensor-op prefill attention (Apple10+): 1 = both q heads of a kv head per simdgroup, sharing every K / V load "
        "(I4.60d); 0 = one head per simdgroup (default)"},
+      {"f16.attn_nax", "LOKINFER_F16_ATTN_NAX", "model",
+       "1: prefill attention on MLX steel_attention_nax's structure (f16_attn_nax.metal; Apple10+ only): 4 simdgroups x 16 "
+       "rows, 32-key blocks, K / V from device memory; 0 = lk_f16t_attn_gqa_nax (default)"},
       {"f16.attn_tensor_sg", "LOKINFER_F16_ATTN_TENSOR_SG", "model",
        "tensor-op prefill attention: simdgroups (16 query rows each) per threadgroup: 1, 2, 4 (default), 8"},
       {"f16.attn_tensor_kb", "LOKINFER_F16_ATTN_TENSOR_KB", "model", "tensor-op prefill attention: keys per block, 32 (default) or 64"},
@@ -318,6 +321,12 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.gemm_acc16", "LOKINFER_F16_GEMM_ACC16", "model",
        "steel f16 GEMMs (prefill unpack path, encoder): 1 = f16 accumulators (MFA's default; lossy vs the f32 "
        "reference, opt-in), 0 = f32 (default)"},
+      {"f16.gemm_frag16", "LOKINFER_F16_GEMM_FRAG16", "model",
+       "1: steel GEMMs (default 64x64 / 32x32 tiles, incl. SwiGLU) keep A / B register fragments in half with float "
+       "accumulators (MLX steel converts them to float; lk_steel_mix.h); 0 = off (default)"},
+      {"f16.gemm_acc_chunk", "LOKINFER_F16_GEMM_ACC_CHUNK", "model",
+       "2 / 4 / 8 / 16: steel GEMMs (default tiles, incl. SwiGLU) accumulate in half over that many 32-wide K steps, "
+       "then add into float accumulators (bounded f16 accumulation error, less register energy); 0 = off (default)"},
       {"f16.gemv_nk", "LOKINFER_F16_GEMV_NK", "model",
        "[N, K] / w12 GEMV shape <simdgroups>x<columns per simdgroup>: 4x2 (default), 8x2, 4x4, 2x4, 8x4, 16x2, 16x4"},
       {"f16.lm_head_w12", "LOKINFER_F16_LM_HEAD_W12", "model",

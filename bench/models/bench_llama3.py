@@ -2,6 +2,7 @@
 DEFAULT_META ("prefill T", "decode C=n"), the same timing protocol as the baselines (bench_llama3_baselines.py).
 
   prefill T     one call: a T-token prompt (real text ids) at position 0 into a fresh KV cache, the last row's logits
+  prefill T@P   one call: a T-token chunk at position P over a P-token cache (filled untimed), the last row's logits
   decode C=n    one step at context n: the cache holds n tokens (prefilled in 2048-token chunks, untimed); every timed
                 call writes row n again, so the context stays n
 
@@ -54,7 +55,17 @@ def main():
     pos0 = np.array([0], np.int64)
     for c in cases:
         kind, arg = c.split(" ")
-        if kind == "prefill":
+        if kind == "prefill" and "@" in arg:  # "prefill T@P": a T-token chunk at position P over a P-token cache (E2E
+            # shapes: prompt-xl's later chunks, multiturn's new tokens; 2026-12-01). The cache is filled untimed; every
+            # timed call rewrites rows P..P+T, so the context stays P
+            t, p0 = (int(v) for v in arg.split("@"))
+            ids = _ids(p0 + t)
+            kv = M.kv_cache(a.size, p0 + t, "gpu")
+            for s in range(0, p0, M.PREFILL_CHUNK):
+                gen(np.ascontiguousarray(ids[s:min(p0, s + M.PREFILL_CHUNK)]), np.array([s], np.int64), kv).numpy()
+            chunk, pp = np.ascontiguousarray(ids[p0:p0 + t]), np.array([p0], np.int64)
+            res = timeit(lambda: gen(chunk, pp, kv).numpy())
+        elif kind == "prefill":
             ids = _ids(int(arg))
             kv = M.kv_cache(a.size, len(ids), "gpu")
             res = timeit(lambda: gen(ids, pos0, kv).numpy())

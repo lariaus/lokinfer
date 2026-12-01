@@ -601,7 +601,7 @@ def test_attention_gqa_decode_split_sizes(cap, pos, kps, monkeypatch, device_nam
 
 # gqa2: both q heads of a kv head per simdgroup (I4.60d); v1 / v2 / v3: f16.attn_tensor_variant (pointer advance / lazy
 # rescale / both; v4 folded scale, v7 all, 2026-11-29): lazy rescale keeps P <= 2^8, whose half rounding is still relative, so the same bound holds
-@pytest.mark.parametrize("kb", ["32", "64", "gqa2", "v1", "v2", "v3", "v4", "v7"])
+@pytest.mark.parametrize("kb", ["32", "64", "gqa2", "v1", "v2", "v3", "v4", "v7", "nax"])  # nax: f16.attn_nax (L8.20)
 @pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd",
                          [c for c in GQA_CASES if c[2] > 1] + [pytest.param(*c, marks=pytest.mark.slow)
                                                                for c in GQA_SLOW])
@@ -617,7 +617,8 @@ def test_attention_gqa_tensor_ops(cap, pos, t, q_heads, kv_heads, hd, kb, device
         return lk.ops.to_cpu(F.attention_gqa_opt_f16_gpu(lk.ops.to_gpu(q_), lk.ops.to_gpu(k_), lk.ops.to_gpu(v_), p_,
                                                          q_heads, kv_heads))
     m = lk.compile(fn, input_types=[_type(a) for a in (q, kc, vc, P(pos))],
-                   options={"f16.attn_tensor": "1", **({"f16.attn_tensor_gqa2": "1"} if kb == "gqa2" else
+                   options={"f16.attn_tensor": "1", **({"f16.attn_nax": "1"} if kb == "nax" else
+                                                       {"f16.attn_tensor_gqa2": "1"} if kb == "gqa2" else
                                                        {"f16.attn_tensor_variant": kb[1]} if kb[0] == "v" else
                                                        {"f16.attn_tensor_kb": kb})})
     got = m(C(q), C(kc), C(vc), C(P(pos))).numpy()

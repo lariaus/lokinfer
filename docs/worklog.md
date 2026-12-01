@@ -1799,3 +1799,27 @@ Night (phone back, autonomous):
 - 2026-12-01 05:29 (L8.19): iPhone decode attention wins as chains (single-call loss was overhead); new f16.tensor_tile_swiglu (iPhone default 64x64): gate|up 512 now wins; prefill 512 fwd 107.1 ms. Left: prefill attention T 2048 -8 % (port MLX NAX attention).
 - 2026-12-01 05:34 (L8.19): iPhone kernel scorecard all win (aligned tensor attention -12 % -> beats MLX Swift; SwiGLU 64x64). Forward-pass re-record next.
 - 2026-12-01 05:35 (L8.19): iPhone forward pass re-recorded 8/8 (x1.02-1.15); iPhone E2E re-record (3 rounds, fixed harness) started.
+- 2026-12-01 05:47 (L8.19): iPhone E2E re-record 3 aborted (app/host launches "Invalid argument" in a streak of minutes, then "no records"); harness made patient (wait script 8 console-launch tries 15 s apart, app blocks 6 tries 30 s apart); re-record 4 started (lokinfer, llama.cpp, MLX Swift, 3 rounds).
+- 2026-12-01 05:48 (L8.19): iPhone ceilings: decode ~95 % of the 112 GB/s floor; prefill ~10.4 TF/s exceeds the stale 9.0 TF/s peak -> re-measure the GEMM peak after the E2E run.
+- 2026-12-01 05:59 (L8.17): Mac post-decode prefill: latency-critical activity no effect; command-buffer budget A/B (cool-down per arm) running; iPhone re-record 4 round 2 done (lokinfer leads all cells so far).
+- 2026-12-01 06:11 (L8.17): command-buffer budget / inflight arms: no post-decode TTFT gain (base 1919-1947 vs 1949-2120 ms); Mac post-decode prefill levers left: prefill energy / FLOP (kernel).
+- 2026-12-01 06:14 (L8.19): iPhone re-record 4 recorded (18 rows): lokinfer #1 12/12 vs llama.cpp + MLX Swift (TTFT x1.05-1.58, TPOT x1.17-1.23); Core AI 3-round re-record running.
+- 2026-12-01 06:21 (L8.17): Mac post-decode TTFT tie explained: ~30 W power-limited state, lk ~7 % fewer cycles but ~10 % more W/MHz -> equal J per prefill (57-62 J both). Lever: prefill energy per FLOP.
+- 2026-12-01 06:24 (L8.19): Core AI recorded; iPhone card lokinfer #1 12/12 (TTFT geomean x1.28, TPOT x1.20); Core AI short-scenario rows unresolved -> 3-scenario re-run.
+- 2026-12-01 06:42 (L8.17): steel swizzle cool-Mac post-decode retest: no time / energy change -> stays opt-in. iPhone: Core AI app (same bundle id) left LokiHost uninstalled -> wait script relaunch loop; LokiHost redeployed (fix in harness next).
+- 2026-12-01 06:44 (L8.19): iPhone GEMM peak 9.3-9.95 TF/s (device_peaks 9.0 -> 10.0); prefill + decode at ceilings; Core AI app clobbering LokiHost fixed (restore at worker end).
+- 2026-12-01 06:47 (L8.17): built f16.gemm_frag16 (half A/B fragments, float accum; lk_steel_mix.h, 160 kernel tests pass); per-op energy A/B (gateup / qkv / down 2048, power, cool-down) running.
+- 2026-12-01 06:59 (L8.17): f16.gemm_frag16 A/B: no time / power change on qkv / gate|up / down -> opt-in, lever 2 closed; iPhone M=128 tile sweep starting.
+- 2026-12-01 07:00 (L8.17): user flagged kernel/fwd lead vs E2E tie: cause = scorecards measure an idle GPU, E2E long prompts run post-decode (power-limited); pipeline overhead ruled out (E2E balanced = bare Session post-decode). Todo: post-decode condition in kernel + fwd scorecards.
+- 2026-12-01 07:02 (L8.15d): iPhone M=128 tile sweep: no setting beats current beyond noise; deferred new small-M design.
+- 2026-12-01 07:10 (L8.17): acc16 = real energy lever (-19..-21 % J per GEMM) but lossy; built f16.gemm_acc_chunk (chunked half accumulation, error 7-19x f32's); post-decode kernel scorecard running, chunk energy A/B queued.
+- 2026-12-01 07:30 (L8): user: scorecards must cover EVERY E2E shape + state; slow E2E cell -> race its shapes at kernel level first. Rules written into 7 docs + memory; side experiments stopped; building the shape inventory (both devices).
+- 2026-12-01 07:33 (L8.20): iPhone prompt-xl shapes: lk prefill attention LOSES 11-14 % at cached keys > 0 vs MLX Swift per shape (ahead 5 % in E2E chunking); GEMMs at ceiling; new item L8.20.
+- 2026-12-01 07:36 (L8.17): user rejected the joules-per-op approach; target = time per op at E2E shapes/state.
+- 2026-12-01 07:42: user took the iPhone -> /tmp/lokinfer-phone-disabled; Mac-only work (L8.20 iPhone attention port deferred until the phone is back).
+- 2026-12-01 07:47 (L8.21): Mac every-shape kernels: GEMM 1024 losers fixed (f16.steel_big_min_rows 256, ahead 6-14 %); forward-pass harness gets prefill T@P + every E2E shape; attention cooled re-check running.
+- 2026-12-01 07:55 (L8.20/L8.21): Mac attention 6144 is a win (heat artifact); built iPhone f16.attn_nax (MLX attention_nax port), device test pending (phone away).
+- 2026-12-01 08:27 (L8.21): Mac forward pass every E2E shape recorded: 19/19 (x1.03-1.28); E2E session 8 started.
+- 2026-12-01 08:44 (L8.21): E2E s8 running (first launch deadlocked on the macbench lock: run.py locks itself; documented). Research: fastest f16 GEMM on M2 (beyond MLX steel's ~7.5-9.3 TF/s) running.
+- 2026-12-01 09:14 (L8.21): E2E s8 recorded: Mac 12/12 (TTFT geomean x1.085; long prompts x1.03-1.04 thin); pipeline gaps ~0 -> GEMM speed is the lever; 48x48 tile autotune next.
+- 2026-12-01 09:19 (L8.21): tile autotune: 64x64x32 2x2 stays best; next structural GEMM change (direct loads), research running.

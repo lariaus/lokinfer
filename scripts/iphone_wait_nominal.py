@@ -22,7 +22,7 @@ def restart_host():
     subprocess.run(["scripts/ios_stop_host.sh"], check=False)
     # 2026-12-01: right after a stop (or with the tunnel just back) the launch can fail at once with "Invalid argument"
     # (CoreDeviceError 10002): retry it a few times instead of waiting 60 s for a "listening" that cannot come.
-    for attempt in range(3):
+    for attempt in range(8):  # 2026-12-01: launch failures came in streaks of minutes (phone-side state): be patient
         log = open("build/ios-console.log", "w")
         subprocess.Popen(["xcrun", "devicectl", "device", "process", "launch", "--device", udid, "--console",
                           "--terminate-existing", bundle, "--", "--serve"], stdout=log, stderr=subprocess.STDOUT)
@@ -33,10 +33,10 @@ def restart_host():
                 break
         if "listening" in text:
             break
-        print(f"  host launch failed (attempt {attempt + 1}); retrying in 5 s", flush=True)
+        print(f"  host launch failed (attempt {attempt + 1}); retrying in 15 s", flush=True)
         subprocess.run(["xcrun", "devicectl", "device", "info", "details", "--device", udid],
                        capture_output=True, timeout=60, check=False)  # wakes an idle tunnel
-        time.sleep(5)
+        time.sleep(15)
 
 
 if os.environ.get("LOKINFER_WAIT_NO_RESTART") != "1":

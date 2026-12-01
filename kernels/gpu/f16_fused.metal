@@ -17,6 +17,7 @@
 
 #include "mlx/backend/metal/kernels/utils.h"
 #include "mlx/backend/metal/kernels/steel/gemm/gemm.h"
+#include "lk_steel_mix.h"
 #include "lk_kquant.h"
 #include "lk_mx.h"
 
@@ -96,7 +97,7 @@ template <int BM, int BN, int BK, int WM, int WN, bool TB, typename AT = float>
     device half* D [[buffer(3)]], const device half* R [[buffer(4)]], const constant LkF16oGemmParams* p [[buffer(5)]],
     uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]],
     uint3 tid [[threadgroup_position_in_grid]]) {
-  using gk = GEMMKernel<half, half, BM, BN, BK, WM, WN, false, TB, false, false, AT>;
+  using gk = typename LkGkSel<AT, BM, BN, BK, WM, WN, TB>::type;  // AT = LkMixAcc: half fragments (lk_steel_mix.h)
   threadgroup half As[gk::tgp_mem_size_a];
   threadgroup half Bs[gk::tgp_mem_size_b];
   const int tid_y = ((tid.y) << p->swizzle_log) + ((tid.x) & ((1 << p->swizzle_log) - 1));
@@ -326,6 +327,8 @@ LKO_GEMM_TILE(64, 128, 16, 2, 4)
 // big-M shapes (I4.60d, 2026-11-14: MPSGraph's GEMM is 5-10 % ahead at M = 2048; more simdgroups per B tile)
 LKO_GEMM_TILE(128, 64, 32, 4, 2)
 LKO_GEMM_TILE(128, 64, 16, 4, 2)
+// metal-flash-attention's all-16-bit block (48x48x32, 2x2 simdgroups = 24x24 each; 2026-12-01 research, L8.21)
+LKO_GEMM_TILE(48, 48, 32, 2, 2)
 
 // One-loop SwiGLU tile (2026-11-30, E2E L8.10 K1; research docs/impl-notes/llama3-mac-long-prefill-research.md): each
 // K step stages the A tile once and both B tiles (gate, up) into two threadgroup buffers, then both MMAs. The two-loop
@@ -419,7 +422,7 @@ template <int BM, int BN, int BK, int WM, int WN, bool TB, typename AT = float>
     const device half* A [[buffer(0)]], const device half* B [[buffer(1)]], device half* D [[buffer(2)]],
     const constant LkF16oGemmParams* p [[buffer(3)]], uint lane [[thread_index_in_simdgroup]],
     uint sg [[simdgroup_index_in_threadgroup]], uint3 tid [[threadgroup_position_in_grid]]) {
-  using gk = GEMMKernel<half, half, BM, BN, BK, WM, WN, false, TB, false, false, AT>;
+  using gk = typename LkGkSel<AT, BM, BN, BK, WM, WN, TB>::type;  // AT = LkMixAcc: half fragments (lk_steel_mix.h)
   threadgroup half As[gk::tgp_mem_size_a];
   threadgroup half Bs[gk::tgp_mem_size_b];
   const int tid_y = ((tid.y) << p->swizzle_log) + ((tid.x) & ((1 << p->swizzle_log) - 1));
@@ -462,6 +465,8 @@ LKO_GEMM_SWIGLU("lk_f16o_gemm_swiglu_128x64x32_4x2", 128, 64, 32, 4, 2, false)
 LKO_GEMM_SWIGLU("lk_f16o_gemm_swiglu_128x64x32_4x2_nt", 128, 64, 32, 4, 2, true)
 LKO_GEMM_SWIGLU("lk_f16o_gemm_swiglu_128x64x16_4x2", 128, 64, 16, 4, 2, false)
 LKO_GEMM_SWIGLU("lk_f16o_gemm_swiglu_128x64x16_4x2_nt", 128, 64, 16, 4, 2, true)
+LKO_GEMM_SWIGLU("lk_f16o_gemm_swiglu_48x48x32_2x2", 48, 48, 32, 2, 2, false)
+LKO_GEMM_SWIGLU("lk_f16o_gemm_swiglu_48x48x32_2x2_nt", 48, 48, 32, 2, 2, true)
 #define LKO_GEMM_SWIGLU_A16(name, BM, BN, BK, WM, WN, TB)                                                          \
   template [[host_name(name)]] [[kernel]] void lk_f16o_gemm_swiglu<BM, BN, BK, WM, WN, TB, half>(                  \
       const device half*, const device half*, device half*, const constant LkF16oGemmParams*, uint, uint, uint3);
@@ -469,6 +474,36 @@ LKO_GEMM_SWIGLU_A16("lk_f16o_gemm_swiglu_64x64_a16", 64, 64, 32, 2, 2, false)
 LKO_GEMM_SWIGLU_A16("lk_f16o_gemm_swiglu_32x32_a16", 32, 32, 32, 2, 2, false)
 LKO_GEMM_SWIGLU_A16("lk_f16o_gemm_swiglu_64x64_nt_a16", 64, 64, 32, 2, 2, true)
 LKO_GEMM_SWIGLU_A16("lk_f16o_gemm_swiglu_32x32_nt_a16", 32, 32, 32, 2, 2, true)
+// half A / B register fragments, float accumulators (opt-in f16.gemm_frag16, 2026-12-01: prefill energy per FLOP)
+#define LKO_GEMM_MIX(BM, BN, BK, WM, WN, TB, sfx)                                                                  \
+  template [[host_name("lk_f16o_gemm_" sfx "_mix")]] [[kernel]] void lk_f16o_gemm<BM, BN, BK, WM, WN, TB, LkMixAcc>(\
+      const device half*, const device half*, const device half*, device half*, const device half*,                \
+      const constant LkF16oGemmParams*, uint, uint, uint3);                                                         \
+  template [[host_name("lk_f16o_gemm_swiglu_" sfx "_mix")]] [[kernel]] void                                        \
+  lk_f16o_gemm_swiglu<BM, BN, BK, WM, WN, TB, LkMixAcc>(const device half*, const device half*, device half*,      \
+                                                       const constant LkF16oGemmParams*, uint, uint, uint3);
+LKO_GEMM_MIX(64, 64, 32, 2, 2, false, "64x64")
+LKO_GEMM_MIX(64, 64, 32, 2, 2, true, "64x64_nt")
+LKO_GEMM_MIX(32, 32, 32, 2, 2, false, "32x32")
+LKO_GEMM_MIX(32, 32, 32, 2, 2, true, "32x32_nt")
+// chunked half accumulation (opt-in f16.gemm_acc_chunk = KCH BK-steps: KCH x 32 K per half chunk; 2026-12-01 lever 3)
+#define LKO_GEMM_CH(BM, BN, BK, WM, WN, TB, sfx, KCH)                                                              \
+  template [[host_name("lk_f16o_gemm_" sfx "_c" #KCH)]] [[kernel]] void                                            \
+  lk_f16o_gemm<BM, BN, BK, WM, WN, TB, LkChunkAcc<KCH>>(const device half*, const device half*, const device half*, \
+                                                       device half*, const device half*,                         \
+                                                       const constant LkF16oGemmParams*, uint, uint, uint3);      \
+  template [[host_name("lk_f16o_gemm_swiglu_" sfx "_c" #KCH)]] [[kernel]] void                                     \
+  lk_f16o_gemm_swiglu<BM, BN, BK, WM, WN, TB, LkChunkAcc<KCH>>(const device half*, const device half*, device half*,\
+                                                              const constant LkF16oGemmParams*, uint, uint, uint3);
+#define LKO_GEMM_CH4(KCH)                                                                                           \
+  LKO_GEMM_CH(64, 64, 32, 2, 2, false, "64x64", KCH)                                                                \
+  LKO_GEMM_CH(64, 64, 32, 2, 2, true, "64x64_nt", KCH)                                                              \
+  LKO_GEMM_CH(32, 32, 32, 2, 2, false, "32x32", KCH)                                                                \
+  LKO_GEMM_CH(32, 32, 32, 2, 2, true, "32x32_nt", KCH)
+LKO_GEMM_CH4(2)
+LKO_GEMM_CH4(4)
+LKO_GEMM_CH4(8)
+LKO_GEMM_CH4(16)
 #define LKO_GEMM_SWIGLU_TILE(BM, BN, BK, WM, WN)                                                                   \
   LKO_GEMM_SWIGLU("lk_f16o_gemm_swiglu_" #BM "x" #BN "x" #BK "_" #WM "x" #WN, BM, BN, BK, WM, WN, false)            \
   LKO_GEMM_SWIGLU("lk_f16o_gemm_swiglu_" #BM "x" #BN "x" #BK "_" #WM "x" #WN "_nt", BM, BN, BK, WM, WN, true)

@@ -418,7 +418,7 @@ def main():
                 if not a.no_cooldown:
                     phone.cool_down()
                 t_block = time.time()
-                for attempt in range(3):
+                for attempt in range(6):  # 2026-12-01: app launches failed in streaks of minutes
                     events = (lokinfer_block(phone, a.model, scen, a.repeats) if eng == "lokinfer" else
                               app_block(phone, eng, a.model, scen, a.repeats, base, session, rnd, hash_weights=rnd == 0,
                                         overrides=json.loads(a.knobs or "{}").get(eng)))
@@ -430,7 +430,7 @@ def main():
                         # the kernel releasing its "USB" assertion); an app launch can fail at once ("Invalid
                         # argument", 2026-12-01: app_block raises "no records"): drop the partial round, wake the
                         # tunnel, redo the block (lokinfer: relaunch LokiHost; apps: app_block reinstalls).
-                        if attempt == 2 or (eng != "lokinfer" and not isinstance(e, RuntimeError)):
+                        if attempt == 5 or (eng != "lokinfer" and not isinstance(e, RuntimeError)):
                             raise
                         print(f"  {eng}: {e}; redoing this block", flush=True)
                         for (e2, _), d in data.items():
@@ -438,7 +438,7 @@ def main():
                                 d["ttft"][rnd].clear()
                                 d["tpot"][rnd].clear()
                         phone.dc("device", "info", "details", "--device", phone.udid, check=False)
-                        time.sleep(10)
+                        time.sleep(30)
                         if eng == "lokinfer":
                             phone.deploy_host()
                     finally:  # never release the phone without LokiHost on it (other sessions use it)

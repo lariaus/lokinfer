@@ -815,7 +815,17 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
       base = v == "64x64x32_2x2" ? "64x64" : v == "32x32x32_2x2" ? "32x32" : v;  // the defaults' own names
     }
     // f16.gemm_acc16 = 1: f16 accumulators (default tiles only; lossy, opt-in)
-    const std::string acc = kernelSetting(pc, "f16.gemm_acc16", "0") == "1" ? "_a16" : "";
+    // f16.gemm_frag16 = 1: half A / B register fragments with float accumulators (default tiles only; 2026-12-01)
+    const std::string acc = kernelSetting(pc, "f16.gemm_acc16", "0") == "1"       ? "_a16"
+                            : kernelSetting(pc, "f16.gemm_frag16", "0") == "1" &&
+                                      (base == "64x64" || base == "32x32")
+                                ? "_mix"
+                            // f16.gemm_acc_chunk = 2 / 4 / 8 / 16: half accumulation over that many 32-wide K steps,
+                            // added into float accumulators (default tiles only; 2026-12-01)
+                            : kernelSetting(pc, "f16.gemm_acc_chunk", "0") != "0" &&
+                                      (base == "64x64" || base == "32x32")
+                                ? "_c" + kernelSetting(pc, "f16.gemm_acc_chunk", "0")
+                                : "";
     // f16.swiglu_one_loop = 1: the one-loop SwiGLU (A staged once per K step; default tiles, f32 accumulators only)
     const bool one = kernelSetting(pc, "f16.swiglu_one_loop", "0") == "1" && acc.empty() &&
                      (base == "64x64" || base == "32x32");
@@ -3324,6 +3334,10 @@ struct GqaState {
   MTL::ComputePipelineState* pair[2] = {};         // T > 1: both q heads of a kv head per threadgroup (f16.attn_gqa_pair)
   MTL::ComputePipelineState* tensor[2] = {};       // T > 1: tensor-op flash attention (Apple10+; f16.attn_tensor)
   MTL::ComputePipelineState* tensorA[2] = {};      // its compile-time aligned twin (f16.attn_tensor_aligned, 2026-12-01)
+  // f16.attn_nax = 1 (2026-12-01, L8.20): MLX v0.32.4 steel_attention_nax's structure (f16_attn_nax.metal: 4 simdgroups
+  // x 16 rows, 32-key blocks, K / V straight from device memory) instead of lk_f16t_attn_gqa_nax; [1] = aligned twin
+  MTL::ComputePipelineState* nax[2] = {};
+  MTL::ComputePipelineState* naxA[2] = {};
   MTL::ComputePipelineState* tensor2[2] = {};  // f16.attn_tensor_gqa2: both q heads of a kv head per simdgroup (I4.60d)
   uint32_t tensorSg = 4;                            // simdgroups (16 query rows each) per threadgroup (f16.attn_tensor_sg)
   bool usePair = false;
@@ -3457,6 +3471,11 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       // the compile-time aligned twin (variant 7 only): chosen per call when the key blocks fit the cache
       if (!kb64 && tv == "7" && kernelSetting(pc, "f16.attn_tensor_aligned", "1") == "1")
         s->tensorA[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v7a_hd" + std::string(hds[h]), true);
+    }
+  if (kernelSetting(pc, "f16.attn_nax", "0") == "1" && pc.gpu->device()->supportsFamily(MTL::GPUFamilyApple10))
+    for (int h = 0; h < 2; ++h) {
+      s->nax[h] = pc.gpu->pipeline(std::string("lk_f16t_attn_nax_hd") + hds[h]);
+      s->naxA[h] = pc.gpu->pipeline(std::string("lk_f16t_attn_nax_hd") + hds[h] + "_a", true);
     }
   if (s->tensor[0] && kernelSetting(pc, "f16.attn_tensor_gqa2", "0") == "1")
     for (int h = 0; h < 2; ++h) s->tensor2[h] = pc.gpu->pipeline(std::string("lk_f16t_attn_gqa2_nax_hd") + hds[h]);
@@ -3614,7 +3633,11 @@ void runOptGqa(ExecCtx& ctx, const KernelArgs& a) {
     g.beginDispatch();
     for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
     g.bindParams(5, &p, sizeof p);
-    if (s->tensor2[hi] && (qHeads / kvHeads) % 2 == 0)  // both q heads of a kv head per simdgroup
+    if (s->nax[hi])  // f16.attn_nax: 64-row query blocks, 4 simdgroups; the aligned twin needs whole query blocks AND
+      // keys ending on a 32-key block (rows past pos + t may hold NaN: see the tensor path below)
+      g.dispatchThreadgroups(s->naxA[hi] && t % 64 == 0 && (pos + t) % 32 == 0 ? s->naxA[hi] : s->nax[hi],
+                             (u32(t) + 63) / 64, qHeads, 1, 32, 4, 1);
+    else if (s->tensor2[hi] && (qHeads / kvHeads) % 2 == 0)  // both q heads of a kv head per simdgroup
       g.dispatchThreadgroups(s->tensor2[hi], (u32(t) + 16 * s->tensorSg - 1) / (16 * s->tensorSg), qHeads / 2, 1,
                              32 * s->tensorSg, 1, 1);
     else if (s->tensor[hi])  // f16.attn_tensor_sg simdgroups x 16 query rows

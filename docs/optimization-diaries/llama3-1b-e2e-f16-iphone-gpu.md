@@ -154,3 +154,56 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   Swift 2.05-2.06 -> WIN 4 %. iPhone kernel scorecard: every raced kernel ahead of MLX Swift.
 - Forward pass re-recorded (8 s idle, --token-io; served page): lokinfer #1 8 / 8 -- prefill 16 / 128 / 512 / 2048 x1.11 /
   1.02 / 1.03 / 1.10 vs Core AI, decode C=128 / 1024 / 4096 / 8192 x1.15 / 1.14 / 1.15 / 1.13 vs llama.cpp.
+- 2026-12-01 12:36 re-record 3: the wait script's host launch failed 3x ("Invalid argument") right after the harness's
+  fast deploy had started LokiHost (stop script terminates it, then the console launch fails at once; a launch with
+  no preceding terminate always worked). My manual test launch then got picked up by the harness (client connected,
+  then my timeout killed it -> "connection closed; redoing this block", recovered by the harness). Rule: never launch
+  on the phone by hand while a harness run is active. Fix pending after the run: wait until the terminated app is gone
+  from `devicectl device info processes` before the console launch. Fairness meanwhile: every rep logs the thermal state.
+- Re-record 3 outcome: aborted with no records (every launch after the lokinfer block failed for minutes; plain and
+  stop+console launches worked again by hand afterwards, so the failures were transient phone-side state, not the
+  sequence). Fix: longer, more numerous retries (8 x 15 s host, 6 x 30 s app blocks). Re-record 4 runs with it.
+- Distance to ceilings (revised explode definition, item 2), from the recorded forward pass 2026-12-01 05:35:
+  decode C=128 20.12 ms vs floor 2.14 GB / 112 GB/s = 19.1 ms (~95 %). Prefill 2048: 2 x 973 M non-embedding weights x
+  2048 + causal attention 16 x 2 x 2048^2 x 2048 = ~4.26 TF in 409.7 ms = ~10.4 TF/s (512: ~1.06 TF / 107.2 ms = ~9.9) --
+  ABOVE perf/device_peaks.json's iphone-gpu 9.0 TF/s, which came from the 2026-11-10 tensor GEMMs. That peak is stale:
+  re-measure the sustained f16 tensor-op GEMM peak on the phone (large square GEMM, current kernels) after re-record 4.
+- Re-record 4 (2026-12-01 05:46-06:13, patient-retry harness, cool-down to nominal before each block, rotated, 3 rounds x
+  1 repeat; recorded 18 rows): no launch failure. lokinfer #1 on all 12 cells vs llama.cpp / MLX Swift, round spread
+  ~+-1 %: TTFT chat-short 33.9-34.9 vs 47.7-49.6 ms (x1.41), answer-long 61.0-61.6 vs 81.8-82.6 (x1.33), balanced
+  208-211 vs 265-268 (x1.26), prompt-long 422-425 vs 484-488 (x1.15), prompt-xl 2044-2053 vs 2155-2158 (x1.05),
+  multiturn-warm 28.4-30.3 vs 47.2-53.8 (x1.58); TPOT 19.8-22.7 vs 23.3-27.7 ms (x1.17-1.23). Core AI 3 rounds next.
+- Core AI 3 rounds (06:14-06:30, recorded 6 rows): TTFT chat-short 131.2 +- 171.7 (r0 302.9: first request cold),
+  answer-long 78.9 +- 8.9, balanced 289.1, prompt-long 586.0, prompt-xl 2632.7, multiturn-warm 57.7 +- 6.5; TPOT
+  27.2-32.9 ms. Card from the recorded rows: lokinfer #1 12 / 12 -- TTFT x1.05-1.58 (geomean x1.28; closest prompt-xl
+  x1.05 vs MLX Swift, prompt-long x1.15), TPOT x1.18-1.22 (geomean x1.20). Core AI's chat-short / answer-long /
+  multiturn-warm TTFT rows are "unresolved" (spread > 10 %): re-running those 3 scenarios (3 rounds).
+- Core AI 3-scenario re-run (recorded 3 rows): chat-short 121.2 +- 20.5 (117 / 121 / 138; still > 10 %, Core AI's own
+  variance), answer-long 79.0 +- 3.7, multiturn-warm 57.2 +- 3.3 (resolved). Harness bug found after it: the Core AI app
+  installs over LokiHost (same bundle id), so the next host launch started the Core AI app (killed, signal 9) and
+  iphone_wait_nominal relaunched it for 10+ min. Fix: coreai_iphone.py restores LokiHost (fast deploy) at its end.
+- GEMM ceiling re-measured (device-timed, >= 1 s warm-up): 2048x8192x2048 9.31, 4096^3 9.74, 2048x16384x2048 9.91
+  TF/s; in-model gate|up+SwiGLU 2048 rows 9.95, down 9.59. perf/device_peaks.json iphone-gpu 9.0 -> 10.0 TF/s. Prefill
+  2048 (~4.26 TF in 409.7 ms = ~10.4 effective) and decode (~95 % of the bandwidth floor) are at the ceilings.
+- iPhone status vs the revised definition: kernels lead (all raced kernels ahead of MLX Swift), forward pass 8 / 8
+  (x1.02-1.15), E2E 12 / 12 (TTFT geomean x1.28, TPOT x1.20), and prefill / decode at the measured ceilings.
+- L8.15d M = 128 tile sweep (device-timed, o / qkv / down ms): thin 32x32_ks1 (current) 0.235 / 0.286 / 0.584;
+  32x32_ks2 0.223 / 0.310 / 0.666; 32x32_ks4 0.219 / 0.312 / 0.834; 64x32_ks2 0.276 / 0.351 / 0.842; 32x64_ks2 0.263 /
+  0.313 / 0.717; 64x64_ks2 0.417 / 0.569 / 1.294; 64x32_ks4 0.317 / 0.407 / 0.916; 32x64_ks4 0.280 / 0.347 / 0.828;
+  regular tensor 64x64 0.224 / 0.347 / 0.612, +splitk2 0.277 / 0.299 / 0.600; 64x128 0.283 / 0.298 / 0.645, +splitk2
+  0.245 / 0.352 / 0.614; 128x128 0.272 / 0.317 / 0.800, +splitk2 0.288 / 0.319 / 0.681. No tile beats the current one
+  beyond noise (best o-only gain ~0.26 ms of 32.8 ms per prefill, < 1 %): settings unchanged. Research (impl-notes
+  agent report): MLX NAX default 128x128 bk 512 direct device loads, split-K NAX for K >= 3 max(M, N); Apple MPP guide
+  2x2 simdgroups SM = SN = 32; tzakharko A19: 32x32 per simdgroup best. A faster small-M kernel would need a new design
+  (direct-load NAX with all of M in one tile, stream-K over 6 cores): deferred; lokinfer leads at 128 already (x1.02).
+- prompt-xl shapes at kernel level (user rule: slow E2E cell -> its shapes at kernel level first). Prefill attention
+  per layer, device-timed, lokinfer vs MLX Swift KernelBench: T 2048 at keys 0 / 2048 / 4096 / 6144: lk 1.972 / 6.053 /
+  9.972 / 13.820 ms vs MLX 2.068 / 5.469 / 8.752 / 12.209 -> lokinfer LOSES 11-14 % at every cached-key position > 0
+  (the old scorecard raced pos 0 only). In E2E terms MLX Swift runs 16 chunks of 512 (its knob): 0.328 ... 3.813 ms,
+  total 33.47 vs lokinfer's 4 x 2048 = 31.82 ms (lk ahead 5 %). GEMMs: lk 2048-row ~9.6-9.95 TF/s (ceiling), MLX Swift
+  at 512 rows. Estimate: lk ~1513 GEMM + ~509 attention = ~2022 ms (recorded 2047); MLX ~1622 + ~536 = ~2158. Lever:
+  lokinfer's tensor attention at cached keys > 0 (to MLX's per-shape speed: -53 ms, prompt-xl x1.05 -> ~x1.08).
+- L8.20 port built (phone away, not yet run): f16.attn_nax -> kernels/gpu/f16_attn_nax.metal = MLX v0.32.4
+  attention_nax body (BQ 64, BK 32, 4 simdgroups x 16 rows, no threadgroup memory, K / V fragments from device memory,
+  scale * log2e folded, causal mask math only on diagonal blocks), vendored steel/attn/nax.h unmodified; aligned twin
+  when t % 64 == 0 and (pos + t) % 32 == 0. Next: device tests vs float64, A/B at every E2E attention shape.

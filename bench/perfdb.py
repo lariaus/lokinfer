@@ -33,11 +33,11 @@ DEFAULT_META = {
             "description": "end to end, warm (phase 3, docs/speech-to-text.md): float32 16 kHz PCM in memory -> text in a process with the model loaded: features + encoder + prefill + greedy decode + detokenize + transcription_only (English, max_new_tokens = 128 + 8 s, one pass up to 20 min), f16. lokinfer = SpeechToText (C++); transformers MPS = the reference path (processor + generate + decode); mlx-audio = its own pipeline (Python). Clips: the Qwen3-ASR LibriSpeech clips (bench/speech/bench_e2e.py)",
         },
         "Llama-3.1-8B-Instruct": {
-            "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=16384"],
+            "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=16384", "prefill 256", "prefill 1024", "prefill 48@1202", "prefill 2048@2048", "prefill 2048@4096", "prefill 2048@6144", "decode C=384", "decode C=1280", "decode C=1536", "decode C=2176", "decode C=8320"],
             "description": "LLM forward pass, f16 weights and compute (the bf16 checkpoint rounded to f16; every baseline f16 too). prefill T = a T-token prompt at position 0 in one call, last-row logits; decode C=n = one token at context n (the KV cache holds n tokens). llama.cpp: llama-bench (pp T; tg 16 at depth n, per token). Mac GPU (the 8B is the Mac target; docs/impl-notes/llama3-f16-port-plan.md)",
         },
         "Llama-3.2-1B-Instruct": {
-            "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=8192"],
+            "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=8192", "prefill 256", "prefill 1024", "prefill 48@1199", "prefill 2048@2048", "prefill 2048@4096", "prefill 2048@6144", "decode C=384", "decode C=1280", "decode C=1536", "decode C=2176", "decode C=8320"],
             "description": "LLM forward pass, f16 (as Llama-3.1-8B-Instruct's cases). The iPhone target (iPhone GPU); Mac GPU as a reference point",
         },
         "Llama-3.1-8B-Instruct-8bit": {

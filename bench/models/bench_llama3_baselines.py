@@ -193,7 +193,19 @@ def timeit(fn, after=lambda: None):
 for c in case_list:
     kind, arg = c.split(" ")
     mx.clear_cache()
-    if kind == "prefill":
+    if kind == "prefill" and "@" in arg:  # "prefill T@P": a T-token chunk over a P-token cache (trimmed back after each call)
+        t_, p_ = (int(v) for v in arg.split("@")); y = ids_of(p_ + t_)
+        cache = make_prompt_cache(model)
+        for s in range(0, p_, 2048):
+            model(y[s:min(p_, s + 2048)][None], cache=cache); mx.eval([cc.state for cc in cache])
+        yc = y[p_:p_ + t_]
+        def fn():
+            t = mx.argmax(model(yc[None], cache=cache)[:, -1, :], axis=-1); mx.eval(t)
+        def after():
+            for cc in cache: cc.trim(t_)
+        res = timeit(fn, after)
+        del cache
+    elif kind == "prefill":
         y = ids_of(int(arg))
         def two_pass():  # mlx-lm generate_step: prompt[:-1] cache-only in chunks, then the last token with logits
             cache = make_prompt_cache(model); r = y
@@ -261,18 +273,23 @@ def run_llamacpp(size, case_list, golden):
     if not ok:
         print("   want", want, "\n   got ", got[:400], flush=True)
     out = {}
-    pre = [int(c.split()[1]) for c in case_list if c.startswith("prefill")]
+    pre = [int(c.split()[1]) for c in case_list if c.startswith("prefill") and "@" not in c]
+    at = [tuple(int(v) for v in c.split()[1].split("@")) for c in case_list if c.startswith("prefill") and "@" in c]
     dec = [int(c.split("=")[1]) for c in case_list if c.startswith("decode")]
     runs = []
     if pre:
         runs.append(["-p", ",".join(map(str, pre)), "-n", "0"])
     if dec:
         runs.append(["-p", "0", "-n", "16", "-d", ",".join(map(str, dec))])
+    for t_, p_ in at:  # "prefill T@P": llama-bench pp T at depth P
+        runs.append(["-p", str(t_), "-n", "0", "-d", str(p_)])
     for extra in runs:
         p = subprocess.run([str(bench / "llama-bench"), "-m", str(GGUF[size]), "-o", "json", "-r", "5", "-ngl", "99",
                             *extra], capture_output=True, text=True, timeout=7200)
         for r in json.loads(p.stdout):
-            if r["n_prompt"] > 0:
+            if r["n_prompt"] > 0 and r.get("n_depth", 0) > 0:
+                c, ms = f"prefill {r['n_prompt']}@{r['n_depth']}", r["avg_ns"] / 1e6
+            elif r["n_prompt"] > 0:
                 c, ms = f"prefill {r['n_prompt']}", r["avg_ns"] / 1e6
             else:
                 c, ms = f"decode C={r['n_depth']}", r["avg_ns"] / 1e6 / r["n_gen"]

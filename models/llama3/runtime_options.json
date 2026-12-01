@@ -11,7 +11,7 @@
   "f16.steel_shift_m": "1",
   "f16.steel_splitk": "1024",
   "f16.lm_head_ks": "4x2",
-  "f16.steel_big_min_rows": "1536",
+  "f16.steel_big_min_rows": "256",
   "gpu.early_commit": "0",
   "_why_gpu.early_commit": "2026-11-15 (Llama 3.1 8B decode): early commit (2 + growth, 2 command-buffer slots) left the GPU idle between the step's 5 command buffers while the CPU waited for a free slot; 40-60 % of steps took 180-210 ms instead of ~55 (bimodal, the GPU dropping its clock in the gaps). Off: 41.3 ms median, 0 / 120 slow steps (GPU busy ~41 ms = the whole step). Qwen's ~10 ms steps gain from early commit; a 41 ms step does not (the CPU encodes the whole step long before the GPU finishes it).",
   "gpu.work_budget_gflop": "1000",
@@ -32,7 +32,8 @@
   "model.qk_qkv_fused": "0",
   "_why_model.qk_qkv_fused": "model-level (models/llama3/model.py): the K-quant token-io decode's qkv through one lk_qkv_rmsi_gemv dispatch. Mac 8B (2026-11-28, prof run, 2 rounds): fused 16.32 / 17.85 vs separate 16.35 / 17.26 ms; kernels 2.54 vs 2.44 ms (the fused 4x4 / 16-value kernel reads 184-199 GB/s on the M2 Max) -> off here.",
   "model.qk_cert_head": "0",
-  "_why_model.qk_cert_head": "off on the Mac until measured (8B: 0.86x the head bytes, max 352 candidates; prof numbers in the Q4_K_M Mac diary, 2026-11-28)."
+  "_why_model.qk_cert_head": "off on the Mac until measured (8B: 0.86x the head bytes, max 352 candidates; prof numbers in the Q4_K_M Mac diary, 2026-11-28).",
+  "_why_f16.steel_big_min_rows": "2026-12-01 (E2E L8, every-shape kernel scorecard): was 1536, so the balanced scenario's 1024-row chunk ran the 32x32 tile and LOST gate|up / down to MLX (39.8 vs 38.5 / 21.7 vs 21.0 ms). 64x64 from 256 rows, 2 rounds (3 s steady, lk / MLX interleaved): gate|up 1024 35.7 / 31.3 vs 32x32 41.5 / 37.4 vs MLX 39.9 / 34.9 ms; down 1024 18.5 / 16.2 vs 19.9 / 17.1 vs MLX 21.3 / 18.2; gate|up 256 9.30 / 7.81 vs 9.83 / 8.10 vs MLX 10.55 / 8.74; down 256 4.94 / 4.11 vs 4.78 / 4.21 vs MLX 5.27 / 4.93; qkv / o 1024 5.8-6.3 / 4.0-4.2 vs 6.7-7.0 / 4.35-4.55; qkv / o 256 within noise."
  },
  "mac-cpu": {},
  "iphone-gpu": {

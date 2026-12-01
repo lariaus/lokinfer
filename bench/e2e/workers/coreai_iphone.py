@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import statistics
 import subprocess
 import sys
@@ -200,7 +201,22 @@ def main():
                   f"TPOT {row['tpot']['value']:7.2f} ± {row['tpot']['spread']:.2f} ms")
     if a.record:
         R.record(rows)
+    restore_lokihost()
     sys.exit(0 if rc == 0 else 1)
+
+
+def restore_lokihost():
+    """The Core AI app installs over LokiHost (same bundle id): put LokiHost back so the next lokinfer session's host
+    launch does not start this app (2026-12-01: iphone_wait_nominal then relaunched a killed app for 10+ min)."""
+    env = {**os.environ, "LOKINFER_DEPLOY_FAST": "1", "LOKINFER_PHONE_LOCK_HELD": "1"}
+    for attempt in range(3):
+        r = subprocess.run([str(ROOT / "scripts" / "ios_deploy.sh")], cwd=ROOT, env=env, capture_output=True, text=True,
+                           timeout=900)
+        if r.returncode == 0:
+            print("LokiHost restored", flush=True)
+            return
+        print(f"LokiHost restore failed (attempt {attempt + 1}): {r.stderr[-300:]}", flush=True)
+        time.sleep(10)
 
 
 if __name__ == "__main__":
