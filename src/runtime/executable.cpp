@@ -22,6 +22,8 @@
 #include "lokinfer/runtime/runtime.h"
 
 namespace lk::rt {
+void* gpuNewSharedBuffer(GpuContext* gpu, size_t size);
+void* gpuBufferContents(void* mtlBuffer);
 
 namespace {
 
@@ -53,6 +55,18 @@ std::shared_ptr<Storage> wrapStorage(void* data, size_t bytes, std::shared_ptr<c
   s->size = size;
   s->ownsData = false;
   s->keep = std::move(keep);
+  static const bool metalCopy = [] { const char* e = std::getenv("LOKINFER_EXP_METAL_ALLOC"); return e && *e == '1'; }();
+  if (metalCopy) {  // MEASUREMENT ONLY (2026-12-01): a Metal-allocated COPY (GPU writes do not reach the caller)
+    static bool said = false;
+    if (!said) said = (std::printf("LOKINFER_EXP_METAL_ALLOC active (wrapStorage)\n"), std::fflush(stdout), true);
+    s->mtlBuffer = gpuNewSharedBuffer(gpu, s->size);
+    if (!s->mtlBuffer) return nullptr;
+    void* dst = gpuBufferContents(s->mtlBuffer);
+    std::memcpy(dst, s->data, s->size);
+    s->data = dst;
+    offset = p - base;
+    return s;
+  }
   s->mtlBuffer = gpuWrapNoCopy(gpu, s->data, s->size);
   if (!s->mtlBuffer) return nullptr;
   offset = p - base;
@@ -146,6 +160,17 @@ std::shared_ptr<Storage> allocateStorage(size_t bytes, GpuContext* gpu) {
     }
     auto* s = new Storage();
     s->size = cls;
+    static const bool metalAlloc = [] { const char* e = std::getenv("LOKINFER_EXP_METAL_ALLOC"); return e && *e == '1'; }();
+    if (metalAlloc) {  // MEASUREMENT ONLY (2026-12-01): Metal-allocated storage instead of wrapped host memory
+      s->mtlBuffer = gpuNewSharedBuffer(gpu, s->size);
+      if (!s->mtlBuffer) {
+        delete s;
+        return nullptr;
+      }
+      s->data = gpuBufferContents(s->mtlBuffer);
+      s->ownsData = false;
+      return std::shared_ptr<Storage>(s, returnToPool);
+    }
     void* mem = nullptr;
     if (posix_memalign(&mem, kPage, s->size) != 0) {
       delete s;

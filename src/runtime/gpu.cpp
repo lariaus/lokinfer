@@ -1008,6 +1008,19 @@ void GpuContext::adopt(MTL::Buffer* b) {
 void* GpuContext::contents(void* mtlBuffer) { return static_cast<MTL::Buffer*>(mtlBuffer)->contents(); }
 
 void* gpuWrapNoCopy(GpuContext* gpu, void* data, size_t size) { return gpu->wrapNoCopy(data, size); }
+// MEASUREMENT ONLY (2026-12-01, L8.22): a Metal-allocated shared buffer (MLX allocates this way; lokinfer wraps host
+// memory), added to the residency set like a wrapped one; LOKINFER_EXP_METAL_ALLOC=1 in allocateStorage uses it.
+void* gpuNewSharedBuffer(GpuContext* gpu, size_t size) { return gpu->newSharedBuffer(size); }
+void* gpuBufferContents(void* b) { return static_cast<MTL::Buffer*>(b)->contents(); }
+MTL::Buffer* GpuContext::newSharedBuffer(size_t size) {
+  std::lock_guard<std::recursive_mutex> lock(mu_);
+  MTL::Buffer* b = device_->newBuffer(size, MTL::ResourceStorageModeShared | MTL::ResourceHazardTrackingModeUntracked);
+  if (b) {
+    residency_->addAllocation(b);
+    residencyDirty_ = true;
+  }
+  return b;
+}
 
 void gpuReleaseBuffer(void* mtlBuffer) {
   if (GpuContext* g = GpuContext::existing()) g->releaseBuffer(static_cast<MTL::Buffer*>(mtlBuffer));

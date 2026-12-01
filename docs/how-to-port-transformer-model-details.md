@@ -4814,6 +4814,9 @@ the measured ceilings. What the Llama 3 port learned the hard way:
     waiting core idle down, so the NEXT call's encode + commit runs on a slow core (launch 0.24 vs 0.09 ms) on top of
     the blocking wake-up (0.12 vs 0.03). Keeping the core busy (gpu.wait_spin_ms 10) made qkv 2.72 ms vs MLX Swift's
     2.70-2.80. Spinning costs a core, so the default is the user's call.
+    But a chained measurement (N independent ops per call, both engines) is needed too before blaming per-call cost:
+    chained, MLX still ran the same qkv GEMM ~6 % faster on the GPU; buffer allocation (Metal-allocated vs wrapped),
+    the queue type (classic queue: slower) and app configuration were ruled out; the cause stayed unexplained.
 11. **A reference's numbers drift too.** MLX Swift's qkv 2048 on the phone read 2.70-2.96 ms across launches the same
     day (thermal state, run length): compare only interleaved, cooled, same-protocol runs.
 

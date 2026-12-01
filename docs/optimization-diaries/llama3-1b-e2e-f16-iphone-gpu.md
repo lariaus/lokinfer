@@ -371,3 +371,13 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   wall 2.913 / 2.932 vs 2.957 / 2.960 ms (-1 %), launch 0.217-0.228 vs 0.236-0.258, wake 0.108-0.111 vs 0.111-0.118.
   QoS alone does not keep the core's clock up through a blocking wait; the spin (2.72 ms) remains the only measured fix
   -> still the user's decision.
+- CORRECTION to the spin root cause (evening): chained qkv (new gemmc:M:qkv:N case in both tools, 4 independent rms+qkv
+  GEMMs per call, per-call overhead amortized on both sides, 2 rounds): lokinfer 10.754 / 10.928 ms vs MLX Swift 10.163 /
+  10.235 (x0.94) -> per GEMM 2.69-2.73 vs 2.54-2.56: MLX's process runs the GEMM ~6 % faster on the GPU, so the spin
+  explains the single-call overhead but not all of the gap. Ruled out with measurements: buffer allocation (measurement
+  switch LOKINFER_EXP_METAL_ALLOC: Metal-allocated / copied buffers instead of wrapped host memory, confirmed active:
+  GPU busy 2.606-2.612 vs 2.605-2.608 ms), the submission path (LokiHost --launch-probe runs lokinfer's own
+  lk_f16t_gemm_nax_64x128_nt on a classic MTLCommandQueue: 2.719 / 2.757 ms GPU -- SLOWER than the Metal 4 runtime's
+  2.61), app Info.plist / entitlements (identical), the kernel code and tile (MLX's own kernel at MLX's tile inside
+  lokinfer = lokinfer's speed). Unexplained: MLX's process-level GPU speed for the same kernel (no MLX-side GPU trace:
+  xctrace cannot record the shared-bundle-id app on the device). Open for the user together with the spin decision.

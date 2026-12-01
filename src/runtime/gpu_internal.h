@@ -170,7 +170,8 @@ class GpuContext {
 
   // ---- memory
   bool threadgroupFits(MTL::ComputePipelineState* pso, uint64_t threads);  // else records a GPU error
-  MTL::Buffer* wrapNoCopy(void* data, size_t size);  // retained; added to the residency set
+  MTL::Buffer* wrapNoCopy(void* data, size_t size);
+  MTL::Buffer* newSharedBuffer(size_t size);  // measurement only (LOKINFER_EXP_METAL_ALLOC)  // retained; added to the residency set
   void releaseBuffer(MTL::Buffer* b);
   // Commits the residency set's pending changes now (bug X1): a released allocation is only removed from the set
   // (which keeps it alive, memory included) at the next commit, i.e. the next GPU call. Freeing a big model and

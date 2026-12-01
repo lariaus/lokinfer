@@ -1862,3 +1862,4 @@ Night (phone back, autonomous):
 - 2026-12-01 ~20:45 (L8.23 Mac): own attention short-chunk rule rejected (only T=48 @ long KV wins: block quantization, overfit risk).
 - 2026-12-01 ~21:15 (L8.23 Mac): own attention v3 (MFA-study spec: BK16 double-buffered, 1 barrier/16 keys) 1.17-1.29x steel, slower than v1 (1.04-1.09x). v1 stays best.
 - 2026-12-01 ~21:25 (L1 iPhone): encode QoS user-interactive: qkv -1 % only (2.92 vs 2.96 ms); spin stays the only fix (user decision).
+- 2026-12-01 ~21:50 (L1 iPhone): chained qkv race: MLX ~6 % faster on the GPU per GEMM (2.54 vs 2.69 ms) -> the spin is not the whole story; buffer allocation, classic vs Metal 4 queue (classic slower), app config ruled out; unexplained.
