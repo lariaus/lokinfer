@@ -3509,6 +3509,12 @@ struct GqaState {
   MTL::ComputePipelineState* naxA[2] = {};
   MTL::ComputePipelineState* tensor2[2] = {};  // f16.attn_tensor_gqa2: both q heads of a kv head per simdgroup (I4.60d)
   uint32_t tensorSg = 4;                            // simdgroups (16 query rows each) per threadgroup (f16.attn_tensor_sg)
+  uint32_t tensorXp = 1;                            // f16.attn_tensor_xpack: q heads per threadgroup (1 or 4)
+  // f16.attn_xpack_max_t (2026-12-01, L8.23): chunks of at most this many rows run the 4-head-packed tensor kernel
+  // (iPhone 48 @ 1199: 0.164-0.189 vs the nax port 0.247-0.346 ms; slower than v7 / nax at 2048 rows), before nax
+  MTL::ComputePipelineState* tensorX[2] = {};
+  MTL::ComputePipelineState* tensorXA[2] = {};
+  uint32_t xpackMaxT = 0;
   bool usePair = false;
   bool hdSplit = false;
   bool useFlash2 = false;                                                  // f16.attn_flash2 set
@@ -3680,6 +3686,21 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       s->nax[h] = pc.gpu->pipeline(std::string("lk_f16t_attn_nax_hd") + hds[h] + hm);
       s->naxA[h] = pc.gpu->pipeline(std::string("lk_f16t_attn_nax_hd") + hds[h] + hm + "_a", true);
     }
+  if (std::string v = kernelSetting(pc, "f16.attn_xpack_max_t"); !v.empty() && v != "0" &&
+      pc.gpu->device()->supportsFamily(MTL::GPUFamilyApple10)) {
+    s->xpackMaxT = u32(std::strtoul(v.c_str(), nullptr, 10));
+    for (int h = 0; h < 2; ++h) {
+      s->tensorX[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v7x4_hd" + std::string(hds[h]));
+      s->tensorXA[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v7x4a_hd" + std::string(hds[h]), true);
+    }
+  }
+  // f16.attn_tensor_xpack = 4 (2026-12-01, L8.23): variant 7 with the threadgroup's simdgroups = the 4 q heads of a kv head
+  if (s->tensor[0] && kernelSetting(pc, "f16.attn_tensor_xpack", "1") == "4")
+    for (int h = 0; h < 2; ++h) {
+      s->tensor[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v7x4_hd" + std::string(hds[h]));
+      s->tensorA[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v7x4a_hd" + std::string(hds[h]), true);
+      s->tensorXp = 4;
+    }
   if (s->tensor[0] && kernelSetting(pc, "f16.attn_tensor_gqa2", "0") == "1")
     for (int h = 0; h < 2; ++h) s->tensor2[h] = pc.gpu->pipeline(std::string("lk_f16t_attn_gqa2_nax_hd") + hds[h]);
   if (std::string v = kernelSetting(pc, "f16.attn_tensor_sg"); !v.empty()) {
@@ -3836,7 +3857,11 @@ void runOptGqa(ExecCtx& ctx, const KernelArgs& a) {
     g.beginDispatch();
     for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
     g.bindParams(5, &p, sizeof p);
-    if (s->nax[hi])  // f16.attn_nax: 64-row query blocks, 4 simdgroups; the aligned twin needs whole query blocks AND
+    if (s->tensorX[hi] && u32(t) <= s->xpackMaxT && qHeads % 4 == 0) {  // f16.attn_xpack_max_t: 4 heads packed, 8 sg
+      const uint32_t rows = 16 * 8 / 4;
+      g.dispatchThreadgroups(s->tensorXA[hi] && (pos + t) % 32 == 0 ? s->tensorXA[hi] : s->tensorX[hi], (u32(t) + rows - 1) / rows,
+                             qHeads / 4, 1, 32 * 8, 1, 1);
+    } else if (s->nax[hi])  // f16.attn_nax: 64-row query blocks, 4 simdgroups; the aligned twin needs whole query blocks AND
       // keys ending on a 32-key block (rows past pos + t may hold NaN: see the tensor path below)
       g.dispatchThreadgroups(s->naxA[hi] && t % 64 == 0 && (pos + t) % 32 == 0 ? s->naxA[hi] : s->nax[hi],
                              (u32(t) + 63) / 64, qHeads, 1, 32, 4, 1);
@@ -3846,8 +3871,16 @@ void runOptGqa(ExecCtx& ctx, const KernelArgs& a) {
     else if (s->tensor[hi])  // f16.attn_tensor_sg simdgroups x 16 query rows
       // aligned twin only when the keys end on a block boundary: every loaded row is a written key (rows past pos + t
       // may hold garbage / NaN, and 0 * NaN in P V is NaN even with the score masked; MLX's align_K: kL % bk == 0)
-      g.dispatchThreadgroups(s->tensorA[hi] && (pos + t) % 32 == 0 ? s->tensorA[hi] : s->tensor[hi], (u32(t) + 16 * s->tensorSg - 1) / (16 * s->tensorSg), qHeads, 1,
-                             32 * s->tensorSg, 1, 1);
+    {
+      const uint32_t xp = s->tensorXp > 1 && qHeads % s->tensorXp == 0 && s->tensorSg >= s->tensorXp ? s->tensorXp : 1;
+      if (xp == 1 && s->tensorXp > 1) {  // packed pipelines need whole head groups: fall back is not compiled; refuse
+        ctx.error = "f16.attn_tensor_xpack: q_heads % 4 / attn_tensor_sg >= 4 required";
+        return;
+      }
+      const uint32_t rows = 16 * s->tensorSg / xp;  // query rows per threadgroup per head
+      g.dispatchThreadgroups(s->tensorA[hi] && (pos + t) % 32 == 0 ? s->tensorA[hi] : s->tensor[hi], (u32(t) + rows - 1) / rows,
+                             qHeads / xp, 1, 32 * s->tensorSg, 1, 1);
+    }
     else if (s->usePair && (qHeads / kvHeads) % 2 == 0)  // 2 x nsg simdgroups: both q heads of a kv head
       g.dispatchThreadgroups(s->pair[hi], (u32(t) + rows - 1) / rows, qHeads / 2, 1, 2 * 32 * nsg, 1, 1);
     else if (s->hdSplit && hi == 1)  // 8 simdgroups: 4 blocks of 8 rows x 2 head-dim halves (32 rows per threadgroup)

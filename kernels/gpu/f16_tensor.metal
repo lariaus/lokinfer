@@ -610,7 +610,11 @@ struct LktGqaParams {
 // AL = 1 (2026-12-01, MLX's align_K as a compile-time constant): the host saw (pos + t) % KB == 0, so every key block
 // is loaded unguarded: all its rows are written keys (rows past this simdgroup's causal end are masked by the edge
 // test; rows past pos + t would be unwritten cache, possibly NaN, and 0 * NaN poisons P V); no safe-load path.
-template <int HD, int KB, int G = 1, int V = 0, int AL = 0>
+// XP > 1 (2026-12-01, L8.23; research: FlashInfer head-group fusion / MpFA one KV head per CTA -- mostly for short
+// query lengths): the threadgroup's simdgroups are the XP query heads of one kv head (simdgroup s: head tg.y * XP + s % XP,
+// query block s / XP) instead of nsg query blocks of one head; each simdgroup keeps one head's registers (the in-
+// simdgroup packing G = 2 spilled), the XP heads read the same K / V rows at the same time (L1 hits).
+template <int HD, int KB, int G = 1, int V = 0, int AL = 0, int XP = 1>
 [[kernel]] void lk_f16t_attn_gqa_nax(const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]],
                                      const device half* vc [[buffer(2)]], const device long* pos [[buffer(3)]],
                                      device half* out [[buffer(4)]], constant LktGqaParams& p [[buffer(5)]],
@@ -619,10 +623,10 @@ template <int HD, int KB, int G = 1, int V = 0, int AL = 0>
                                      ushort nsg [[simdgroups_per_threadgroup]]) {
   constexpr int NC = HD / 16, NP = KB / 32;
   const long pos0 = pos[0];
-  const uint h = tg.y * G;  // G = 2 (f16.attn_tensor_gqa2): both q heads of a kv head share every K / V load
+  const uint h = XP > 1 ? tg.y * XP + sg % XP : tg.y * G;  // G = 2 (f16.attn_tensor_gqa2): both q heads share K / V loads
   if (h >= p.q_heads || pos0 < 0 || pos0 + long(p.t) > long(p.cap)) return;
-  const uint bq = 16 * nsg, nqb = (p.t + bq - 1) / bq, q0 = (nqb - 1 - tg.x) * bq;
-  const uint r0 = q0 + sg * 16;
+  const uint bq = 16 * (nsg / XP), nqb = (p.t + bq - 1) / bq, q0 = (nqb - 1 - tg.x) * bq;
+  const uint r0 = q0 + (sg / XP) * 16;
   if (r0 >= p.t) return;
   const int ldq = int(p.q_heads) * HD, ldk = int(p.kv_heads) * HD;
   const uint kvo = h / (p.q_heads / p.kv_heads) * HD, p0 = uint(pos0);
@@ -782,6 +786,10 @@ template [[host_name("lk_f16t_attn_gqa_nax_v6_hd64")]] [[kernel]] decltype(lk_f1
 template [[host_name("lk_f16t_attn_gqa_nax_v6_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 6>) lk_f16t_attn_gqa_nax<128, 32, 1, 6>;
 template [[host_name("lk_f16t_attn_gqa_nax_v7_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 7>) lk_f16t_attn_gqa_nax<64, 32, 1, 7>;
 template [[host_name("lk_f16t_attn_gqa_nax_v7_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 7>) lk_f16t_attn_gqa_nax<128, 32, 1, 7>;
+template [[host_name("lk_f16t_attn_gqa_nax_v7x4_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 7, 0, 4>) lk_f16t_attn_gqa_nax<64, 32, 1, 7, 0, 4>;
+template [[host_name("lk_f16t_attn_gqa_nax_v7x4_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 7, 0, 4>) lk_f16t_attn_gqa_nax<128, 32, 1, 7, 0, 4>;
+template [[host_name("lk_f16t_attn_gqa_nax_v7x4a_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 7, 1, 4>) lk_f16t_attn_gqa_nax<64, 32, 1, 7, 1, 4>;
+template [[host_name("lk_f16t_attn_gqa_nax_v7x4a_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 7, 1, 4>) lk_f16t_attn_gqa_nax<128, 32, 1, 7, 1, 4>;
 template [[host_name("lk_f16t_attn_gqa_nax_v7a_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 7, 1>) lk_f16t_attn_gqa_nax<64, 32, 1, 7, 1>;
 template [[host_name("lk_f16t_attn_gqa_nax_v7a_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 7, 1>) lk_f16t_attn_gqa_nax<128, 32, 1, 7, 1>;
 template [[host_name("lk_f16t_attn_gqa_nax_kb64_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 64>) lk_f16t_attn_gqa_nax<64, 64>;

@@ -349,3 +349,14 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   With the core kept busy, lokinfer's qkv call (2.717) beats MLX Swift's. The 2 ms spin is the user's decision
   (2026-11-18: spinning costs a core) -> the user decides; attention 2048 @ 2048 / 4096 and down 1024 losers have the
   same ~0.3 ms per-call share.
+- L8.23 own tensor-op attention, cross-simdgroup GQA packing (research: FlashInfer head-group fusion / MpFA one kv head
+  per CTA -- helps short query lengths; the in-simdgroup G = 2 packing spilled in 2026-11): v7 with the threadgroup's
+  simdgroups = the 4 q heads of a kv head (XP = 4, opt-in f16.attn_tensor_xpack = 4, or f16.attn_xpack_max_t = N for
+  chunks <= N rows ahead of the nax port); device tests green (22). Kernel race (single calls, too short to trust on
+  the phone: the default read 0.247 / 0.343 ms across rounds): 48 @ 1199 xp4 0.164 / 0.189 vs port 0.247 / 0.346 vs v7
+  0.284 / 0.242; 2048-row chunks xp4 slightly slower than v7 (6.15 vs 6.01 @ 2048). Forward pass (2 alternating rounds,
+  ms): prefill 48 @ 1199 default 27.69 / 27.58 vs xpack_max_t 256 27.46 / 27.46 (-0.5 %), 128 / 256 unchanged. Kept
+  opt-in. New Level 1 data: MLX Swift attn 48 @ 1199 0.201 ms, 128 @ 0 0.156, 256 @ 0 0.241 (single calls); lokinfer
+  needs chained measurements at these sizes before calling winners / losers.
+  Also: a deploy silently kept the OLD app when the Catch2 FetchContent sub-build was killed ("Subprocess killed") --
+  always check the deploy log for "CMake Error" before trusting a phone run.

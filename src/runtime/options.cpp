@@ -287,6 +287,10 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.swiglu_split", "LOKINFER_F16_SWIGLU_SPLIT", "model",
        "w12 gate|up SwiGLU on the direct path (M > 1): fused (default: both K loops in one kernel) or split (one plain "
        "GEMM over the 2N rows + an elementwise SwiGLU), or a rule of them on rows"},
+      {"f16.attn_xpack_max_t", "LOKINFER_F16_ATTN_XPACK_MAX_T", "model",
+       "Apple10+: prefill chunks of at most this many rows run the 4-q-head-packed tensor attention (8 simdgroups); 0 = off"},
+      {"f16.attn_tensor_xpack", "LOKINFER_F16_ATTN_TENSOR_XPACK", "model",
+       "4: the tensor-op prefill attention packs the 4 q heads of a kv head into one threadgroup (one head per simdgroup); 1 = off"},
       {"f16.attn_own", "LOKINFER_F16_ATTN_OWN", "model",
        "lokinfer's own GQA-packed prefill attention (f16_attn_own.metal; q_heads = 4 kv_heads): sg4 | sg8 | sg16 "
        "simdgroups of 8 query rows per kv head; off (default) = the other routes"},
