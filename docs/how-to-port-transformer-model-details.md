@@ -4820,6 +4820,13 @@ host picks when the chunk is aligned) it tied or won; (3) check the race inputs:
 model's runtime options (pass them explicitly), and the reference's layout may differ (we tested a contiguous-rows
 case to rule it out). Then improve on parity.
 
+**Race kernels in dependent chains, not as independent batches (2026-12-01):** a microbench that issues N
+independent kernels per call lets a framework with concurrent encoders (MLX: DispatchTypeConcurrent, barriers only on
+data dependencies) overlap them, while a serial encoder runs them back to back; the "kernel race" then measures
+dispatch concurrency, not the kernel. In a decode step the ops depend on each other, so build the race as a chain
+(each GEMV's input = the previous output; e.g. rms + gate|up + SwiGLU -> down + residual) for both frameworks. The
+lokinfer Llama decode GEMVs "lost" 3-5 % to MLX as an independent batch and tied / won as chains.
+
 **GEMV instruction overhead (same day, decode):** counters showed lokinfer's decode GEMV with 2.5x the load-unit
 utilization and 40 vs 57 % occupancy of MLX's at equal bandwidth; native disassembly (lokinfer.prof.metal.native_regs)
 explained it: the K split left ONE K step per thread at K = 4096 (~4 instructions per MAC, 35-106 GPRs). Halving the
@@ -5243,6 +5250,8 @@ step 6.
 2. forward-pass level: the whole forward pass (prefill chunk, decode step) beats the references' forward pass at every shape of the scenarios;
 3. E2E pipeline level: the recorded E2E scenarios beat the references' pipelines on every scenario (TTFT and TPOT).
 Winning (3) alone is possible without (1) and (2), but is not the goal: a win on each level is required. A tie at any level is not done; the recorded result pages decide.
+**Work the levels in order (user, 2026-12-01: "kernels first to finish, then forward pass, then E2E; do things in order to go faster"):** finish the kernel scorecard (every kernel ahead at every scenario shape), then the forward-pass scorecard, then the E2E scorecard. E2E sessions are long and noisy; a kernel or forward-pass loss shows up there anyway and is far cheaper to find and fix at its own level. Re-record E2E only once levels 1 and 2 are won.
+**A tie is acceptable only at a proven hardware ceiling (user, 2026-12-01):** when a kernel is bound by a hardware limit that the references hit too (e.g. Llama 8B decode gate|up / down GEMVs: every engine streams f16 weights at ~338 GB/s vs a ~357 GB/s pure-read ceiling on the M2 Max), a tie at that level is accepted, but only when it is proven: the limit measured directly (a pure read / pure FMA kernel), the references measured at the same limit, and the best attempts (several structurally different kernels, fusions) giving no improvement beyond ~1 % (which could be noise). Otherwise a tie is not done.
 
 
 **Done means the recorded results meet the goal on every card.** A phase or perf item is complete only when the recorded result pages (perf/e2e.html, perf/results.html) show the goal met on every cell (for a "beat the references" goal: lokinfer #1 on every scenario / case, by a clear margin). Before marking anything done, open the page, quote its #1 counts and compare them with the goal. Side measurements, roofline or "hardware limit" arguments and "no levers left" never substitute; if blocked, say so and ask. (2026-11-30: the Llama 3 E2E phase was closed while perf/e2e.html showed the Mac card at 2 / 6, and had to be reopened.)

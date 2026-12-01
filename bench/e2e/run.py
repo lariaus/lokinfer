@@ -142,6 +142,20 @@ def knobs_for(engine: str, model: str, device: str) -> dict:
     return {a: b for a, b in out.items() if not a.startswith("_")}
 
 
+def pageins_mb() -> float | None:
+    """macOS page-ins so far (MB; vm_stat), to log per timed request: a slow round with page-ins = weight pages read
+    back from the SSD (2026-12-01: lokinfer's round 0 ran 10-20 % slow in several sessions, cause open)."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        out = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=5).stdout
+        page = int(out.split("page size of ")[1].split()[0])
+        n = next(int(l.split(":")[1].strip().rstrip(".")) for l in out.splitlines() if l.startswith("Pageins"))
+        return n * page / 1048576
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def summarize(vals: list[list[float]]) -> dict | None:
     """vals: per round, the timed runs' values -> value (median of round medians), spread (max - min of them)."""
     meds = [statistics.median(v) for v in vals if v]
@@ -263,7 +277,10 @@ def _session(a, scen, session, raw_path, paused):
                 for rep in range(a.repeats):
                     if warm:
                         w.call(cmd="prime", messages=s["messages"][:-1], kwargs=s["kwargs"])
+                    pi0 = pageins_mb()
                     r = w.call(cmd="run", messages=s["messages"], kwargs=s["kwargs"], osl=s["osl"], cold=not warm)
+                    pi1 = pageins_mb()
+                    pagein = round(pi1 - pi0, 1) if pi0 is not None and pi1 is not None else None
                     problems = []
                     if r["n_out"] != s["osl"]:
                         problems.append(f"n_out {r['n_out']} != OSL {s['osl']}")
@@ -287,7 +304,8 @@ def _session(a, scen, session, raw_path, paused):
                            "version": info.get("version"), "scenario": s["id"], "round": rnd, "rep": rep,
                            "ttft_ms": ttft, "tpot_ms": tpot, "n_out": r["n_out"],
                            "cached_tokens": r.get("cached_tokens"), "first_divergence": div,
-                           "problems": problems, "stamps": {k: r[k] for k in ("t_submit", "t_first_emit", "t_last_emit")}}
+                           "problems": problems, "stamps": {k: r[k] for k in ("t_submit", "t_first_emit", "t_last_emit")},
+                           "pagein_mb": pagein}
                     raw.write(json.dumps(rec) + "\n")
                     raw.flush()
                     d = data.setdefault((eng, s["id"]), {"ttft": [[] for _ in range(a.rounds)],

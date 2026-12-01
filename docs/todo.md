@@ -71,6 +71,8 @@ docs/worklog.md.
 2. forward-pass level: the whole forward pass (prefill chunk, decode step) beats the references' forward pass at every shape of the scenarios;
 3. E2E pipeline level: the recorded E2E scenarios beat the references' pipelines on every scenario (TTFT and TPOT).
 Winning (3) alone is possible without (1) and (2), but is not the goal: a win on each level is required. A tie at any level is not done; the recorded result pages decide.
+**Work the levels in order (user, 2026-12-01: "kernels first to finish, then forward pass, then E2E; do things in order to go faster"):** finish the kernel scorecard (every kernel ahead at every scenario shape), then the forward-pass scorecard, then the E2E scorecard. E2E sessions are long and noisy; a kernel or forward-pass loss shows up there anyway and is far cheaper to find and fix at its own level. Re-record E2E only once levels 1 and 2 are won.
+**A tie is acceptable only at a proven hardware ceiling (user, 2026-12-01):** when a kernel is bound by a hardware limit that the references hit too (e.g. Llama 8B decode gate|up / down GEMVs: every engine streams f16 weights at ~338 GB/s vs a ~357 GB/s pure-read ceiling on the M2 Max), a tie at that level is accepted, but only when it is proven: the limit measured directly (a pure read / pure FMA kernel), the references measured at the same limit, and the best attempts (several structurally different kernels, fusions) giving no improvement beyond ~1 % (which could be noise). Otherwise a tie is not done.
  (user, 2026-11-29; NOW, in the `next` worktree; method docs/how-to-port-transformer-model.txt + -details.md; plan docs/impl-notes/llama3-e2e-plan.md)
 
 Goal (user, both): "optimize the hell out of this model and completely explode the fastest reference frameworks, and
@@ -181,15 +183,26 @@ is complete, then resumes on main.
     - decode GEMVs (M = 1, cold weights, 8 s, ~1390 MHz): qkv LOSE 7 %, gate|up LOSE 2 %, lm_head LOSE 1 %, o win 6 %,
       down win 2 %; lokinfer +9-29 % GPU W everywhere (ks8x2 = 1 K iteration per lane at K = 4096) -> MLX-like looped
       GEMV (rows per simdgroup, loop over K, no threadgroup reduction) next
+      - [x] MLP decode GEMV tie ACCEPTED (user, 2026-12-01; proven ceiling: ~338 vs 357 GB/s read, 6 structures within
+        0.5 %, fusion bound <= 0.6 %)
+      - [x] dependent-chain scorecard (2026-12-01; the independent batch was biased by MLX's concurrent encoders):
+        attn-side chain WIN 6 %, MLP chain TIE at the ~338 GB/s bandwidth ceiling; decode attention WIN at every length
+        (16k: 0.24 vs 0.74-0.82 ms). MLP tie -> needs fewer bytes / token (lossless w12 packing: asking the user)
       - [~] root cause (counters + native code): ONE K step per thread at K = 4096 (~4 instr / MAC), 35-106 GPRs vs MLX
         24 -> V = 8 K step (`ks..v8`): ks4x4v8 -13..-15 % J per GEMV, +1-3 % time; hot forward-pass A/B a tie (+-3 %
         noise); sustained decode 42.2 ms at 0.545 J/token vs ks8x2 0.60 (MLX 0.51); slow 8B golden 10 / 10 -> Mac
         Llama default ks4x4v8 (energy gap to MLX: 20 % -> ~7 %)
-  - [~] L8.15b prefill attention vs MLX (kernel scorecard): MLX steel_attention was 7-30 % ahead -> ported (f16.attn_steel,
-    compile-time aligned kernels): wins pos 0 / T 1024 (-4 / -13 %), ties 2048 / 4096, +3-4 % at pos 6144; Mac default
+  - [x] L8.15b prefill attention vs MLX (kernel scorecard): MLX steel_attention was 7-30 % ahead -> ported (f16.attn_steel,
+    compile-time aligned kernels) + _sl (separate V buffer, lazy rescale): ahead of MLX on every shape (-16 / -8 / -5 %
+    at T 1024 / pos 0 / 2048, level-to-ahead at 4096 / 6144); Mac default bk16_h0_sl
     - Search online first: done 2026-11-30 (MLX steel_attention.h / sdpa dispatch, llama.cpp fa kernels; impl notes
       llama3-mac-long-prefill-research.md); next: beat MLX at 6144 (K/V double-buffer, lazy rescale, exp2 folding)
-  - [ ] L8.15c decode attention at 16k keys (forward pass decode C=16384 57.1 vs MLX 55.1 ms): race T = 1 at 8k-16k keys
+  - [~] L8.18 iPhone 1B card is "? unresolved" on every scenario (user, 2026-12-01): Core AI rows are single-round, and
+    lokinfer / llama.cpp long-prompt TTFT spreads are 25-51 % (2 rounds, the phone heats between them) -> re-record:
+    iphone_baselines lokinfer,llamacpp,mlx-swift --rounds 3 --repeats 1 --record + coreai_iphone --rounds 3 --repeats 1
+    --record. 2026-12-01 02:45: first attempt ABORTED (failed launches replayed stale result files: harness fixed);
+    re-record 2 running
+  - [x] L8.15c decode attention at 16k keys (forward pass decode C=16384 57.1 vs MLX 55.1 ms): race T = 1 at 8k-16k keys
     vs MLX sdpa_vector_2pass; GQA K/V sharing across the 4 q heads, split count per key length
     - Search online first: MLX sdpa_vector.h 2-pass (threadgroup (32, gqa), 64 blocks, TK 4 prefetch), llama.cpp
       kernel_flash_attn_ext_vec (nwg / nsg / C), long-context decode comparisons on M-series (research agent running)
@@ -197,17 +210,21 @@ is complete, then resumes on main.
     - Search online first: MLX NAX matmul tile rules (steel_gemm_fused_nax), A19 / M5 neural-accelerator GEMM benchmarks
       (tzakharko), WWDC25 Metal 4 tensor ops (research agent running)
   - [~] L8.16 Scorecard 2, FORWARD PASS (prefill chunk + decode step at every scenario shape), both devices
-    - re-recorded 2026-11-30 (all engines, cool-down before each): Mac 8B prefill 16 / 512 / 2048 WIN x1.20 / 1.02 /
-      1.06, prefill 128 LOSE x0.93 (llama.cpp), decode LOSE 4 / 4 x0.93-0.996 (MLX) because decode runs after the
-      prefill cases (isolated + cool: 40.8 / 41.6 vs MLX 47.2 / 46.7) -> lokinfer degrades more when hot / parked:
-      cut instructions + energy per weight byte (ks4x8 vs ks8x2 on the full sequence running); iPhone 1B 8 / 8 WIN
-      (thin: 512 x1.009, 128 x1.032)
+    - candidate (user, 2026-12-01): prefill gate|up+SwiGLU -> down fusion: the intermediate h is 2048 x 14336 x 2 B = 58 MB
+      per layer per 2048-token chunk (decode: 28 KB, in cache: nothing to gain); prefill GEMMs are compute-bound, so the
+      saving is small but real -> measure after the re-record
+      - Search online first: fused MLP / "fused FFN" kernels (FlashFFN-style, ThunderKittens MLP, MLX / llama.cpp
+        prefill FFN), back-to-back GEMM fusion on Apple GPUs
+    - [x] Mac 8B, recorded 2026-12-01 with the 8 s per-case idle (all engines): lokinfer #1 8 / 8 (prefill 16 / 128 / 512
+      / 2048 x1.18 / 1.08 / 1.05 / 1.05, decode C=128 / 1024 / 4096 / 16384 x1.07 / 1.11 / 1.08 / 1.10)
+    - [ ] iPhone 1B: 8 / 8 recorded 11-17 but thin (prefill 512 x1.009, 128 x1.032 vs Core AI) -> widen (phone with the
+      user since 2026-12-01 02:54)
     - Search online first: llama.cpp small-batch prefill (mul_mm vs mul_mv_ext for 8-128 rows), MLX steel GEMM for
       small M, metal-flash-attention short-sequence attention
-  - [~] L8.17 Scorecard 3, E2E (recorded scenarios): session 3 (2026-11-30 late, OLD package: the new defaults were not
-    baked in): Mac 8B TTFT 4 / 6 (lose answer-long x0.996, prompt-xl x0.97), TPOT 6 / 6 (x1.02-1.04) -> package
-    re-exported 2026-12-01 (steel attention + ks4x4v8 now in-model: prompt-xl -0.6..-0.8 s), session 4 recording;
-    iPhone 1B 6 / 6
+  - [~] L8.17 Scorecard 3, E2E (recorded scenarios): session 5 (2026-12-01, all new defaults in-model): Mac 8B TTFT 3 / 6
+    (LOSE answer-long 646 vs 626, prompt-long 4009 vs 3990, prompt-xl 17496 vs 17297), TPOT 6 / 6 -> lokinfer's round 0
+    is slow in every session (prompt-long +15-20 %, TPOT +10-20 %) while rounds 1-2 win every long cell: find + fix the
+    first-block slowdown (paging sampler from the session start next); iPhone 1B re-record running (L8.18)
   - [~] L8.14 (user, 2026-11-30: "to explode you need to also beat them at the kernel shapes of long prompts; probably
     kernel work first") kernel race at the 8B prefill shapes, sustained under the power cap (each op 8 s, power
     measured), lokinfer vs MLX: qkv / o / gate|up / down at 1024 + 2048 rows, then attention at the 8k chunk shapes;

@@ -1781,3 +1781,12 @@ Night (phone back, autonomous):
 - 2026-11-30 21:56 (L8.15, ~2 h): GEMV root cause (1 K step per thread, 35-106 GPRs) -> v8 K step, Mac default ks4x4v8 (-10 % decode J/token, same speed); prefill attention: MLX steel_attention ported (f16.attn_steel, aligned kernels) -> ties / beats MLX, -15 % per prompt-xl layer vs flash2; slow 8B golden 10/10; fair E2E re-record running.
 - 2026-11-30 23:00 (L8.17): session 2 aborted (looked like a regression); bisect: machine ~9 % background GPU load (user apps), code fine; fair session 3 recording.
 - 2026-12-01 00:02 (L8.17): FOUND: E2E package bakes runtime options -> sessions 2-3 ran stale defaults; re-exported 8B (52 s), steel now in-model (prompt-xl -0.6..-0.8 s); session 4 recording.
+- 2026-12-01 00:43 (L8.17): session 4 recorded (fresh package): TTFT 5/6, TPOT 6/6; committed 25375a6. Next: iPhone redeploy + re-verify, answer-long, lokinfer round-1 variance.
+- 2026-12-01 01:40 (L8.15b/L8.17): attention _sl default (ahead of MLX on every shape); x-load TEMP restored; iPhone re-verified (decode 19.98 with --token-io); answer-long penalty levers null; session 5 recording.
+- 2026-12-01 02:16 (L8.18): user saw the iPhone card unresolved: single-round Core AI + 25-51 % TTFT spreads; re-record queued after Mac session 5.
+- 2026-12-01 02:28 (L8.17/L8.18): session 5 TTFT 3/6 (lokinfer round 0 slow again; rounds 1-2 win); paging normal in a quick run; iPhone re-record starting.
+- 2026-12-01 02:33 (L8.18): iPhone re-record: tunnel idle -> host relaunch 'Invalid argument' x2; devicectl poke restored it, run resumed. run.py now logs page-ins per timed request (pagein_mb).
+- 2026-12-01 02:45 (L8.18): iPhone re-record ABORTED: failed app launches replayed stale result files (harness bug); fixed (empty out file before launch, no-records -> redo, stop script + launch retries + no-route poke); relaunching.
+- 2026-12-01 03:09 (L8.15, kernels first per user): chain races: decode GEMV attn-side win 6 %, MLP tie (bandwidth); decode attention win at every length; independent-batch race was biased by MLX concurrent encoders.
+- 2026-12-01 03:33 (L8.16): forward-pass rows re-recorded today WITHOUT the documented 8 s per-case idle (LOKINFER_BENCH_COOL_S=8, docs/models/llama3.md); re-recording all 3 engines with it.
+- 2026-12-01 03:48 (L8.15/L8.16): Mac kernels done (MLP GEMV tie accepted by user, proven ceiling); Mac forward pass re-recorded with 8 s idle: 8/8 WIN. Next per order: iPhone kernels/forward (phone with user) -> Mac E2E round-0 investigation.

@@ -339,3 +339,75 @@ pipelining, block-not-spin waits.
   after `python -m models.llama3.export_text 8b` (52 s) "steel t=2048 pos=0 aligned=1".
 - Fresh package, in-process prompt-xl TTFT (cool-down before each arm, 2 runs each, interleaved): steel 16213 / 16524,
   16328 / 16920 vs off 17046 / 17552, 16962 / 17491 -> -0.6..-0.8 s (-4 %). Session 4 recording.
+
+## 2026-12-01 · session 4 recorded (fresh package: ks4x4v8 + steel attention in-model) · result
+- TTFT lokinfer vs best: chat-short 268 vs 320 (x1.20), answer-long 636 vs 625 llama.cpp (LOSE x0.98), balanced
+  2060 vs 2178 (x1.06), prompt-long 4055 vs 4205 (x1.04), prompt-xl 18011 vs 18252 MLX (x1.013), multiturn-warm 141 vs
+  152 (x1.08) -> 5 / 6. TPOT 6 / 6 (x1.04-1.06). Not done: answer-long, thin prompt-xl, and lokinfer's round 1 ran
+  slow again (prompt-long 4807, prompt-xl 20023, TPOT +15 %) while MLX stays within +-1 %: lokinfer's spread is a
+  weakness of its own (prompt-xl +-2086 ms). Committed 25375a6.
+
+## 2026-12-01 · answer-long (256-token prompt after a 256-token decode): the post-decode penalty · null results
+- In-process: fresh 416-439 ms vs right after a 256-token decode 612-672 ms (+~200 ms, +48 %). llama.cpp: pp256 546.9
+  tok/s = ~468 ms fresh vs 625 in the session (+~157 ms, +33 %): lokinfer is 9 % ahead fresh, level when parked.
+- Decode clocks (prof-lokinfer power): llama.cpp tg 910 MHz 14.8 W 50.4 ms/token; lokinfer ks4x4v8 1124 MHz 13.05 W
+  42.35 ms/token -> not "llama.cpp keeps the GPU less parked".
+- Null (interleaved, 3 rounds x 4): steel_small 64x32x32 vs 32x32 after-decode 621-672 vs 612-654; 64x64x32 /
+  64x64x16 worse fresh; gpu.encode_qos user-interactive vs keep 628-652 vs 619-652.
+- Open: why lokinfer's small prefill loses more in the low performance state (instruction mix vs llama.cpp mul_mm at
+  low clock?) -> GPU counters of the post-decode prefill, lokinfer vs llama.cpp.
+
+## 2026-12-01 · attention _sl (separate V buffer + lazy rescale): ahead of MLX on every prefill shape · win
+- Race (interleaved, 2 rounds, cool-down per arm; ms, T = 1024 pos 0 / T = 2048 at pos 0, 2048, 4096, 6144): MLX 1.47
+  / 4.95 / 13.8 / 22.8-24.3 / 33.2-35.2; bk16_h0 1.27 / 4.74 / 13.8 / 23.1-25.6 / 35.0-36.0; _s 1.23 / 4.57 / 13.2-13.3
+  / 23.3-25.0 / 34.0-34.6; _l 1.25 / 4.65 / 13.4 / 22.8-23.6 / 34.2-34.8; _sl 1.23 / 4.55 / 13.03 / 21.8-23.2 /
+  33.2-33.7. Mac default bk16_h0_sl; package re-exported; slow 8B golden 10 / 10; 105 kernel tests.
+- Housekeeping: the earlier Mac x-load A/B left the source on the scalar TEMP line (in commit 25375a6, the session-4
+  build and package); restored. A scratch file named bisect.py shadowed the stdlib module and crashed a race run.
+
+## 2026-12-01 · session 5 + the slow first lokinfer block · result + open
+- Session 5 (recorded): TTFT 3 / 6 (lose answer-long 646 vs 626, prompt-long 4009 vs 3990, prompt-xl 17496 vs 17297),
+  TPOT 6 / 6. Per round, lokinfer's round 0 is slow in sessions 4 AND 5 (prompt-long 4807 / 4555, TPOT 55.5 / 55.8,
+  starting ~2 min into the block) while rounds 1-2 beat MLX on every long cell (prompt-long 3828 / 4009 vs 3979-4207,
+  prompt-xl 16922 / 17496 vs 17191-17870). Fix that and the card flips.
+- Paging check (vm_stat every 5 s, quick harness run, purge unavailable without sudo): one ~10 GB page-in at model load,
+  then 0-106 MB per 5 s, 0 page-outs, and a good run (prompt-long 3893): no eviction in the normal case; the slow
+  round itself not yet caught -> run the sampler from the session start next time.
+
+## 2026-12-01 · kernels first (user): decode GEMV structure arms all equal · null
+- Current scorecard (8 cold copies, ~1395 MHz both): qkv 1.383 vs MLX 1.348 (lose 2.6 %), o 0.877 vs 0.965 (win), gate|up
+  5.407 vs 5.240 (lose 3.2 %), down 2.676 vs 2.817 (win), lm_head 6.002 vs 5.923 (lose 1.3 %).
+- Not the folded rmsnorm: qkv / gate|up with rms_gemv_fused 2 / 1 / 0 and ks 4x4v8 / 8x4v8 / 2x4v8 within 1 %.
+- Not the rows-per-threadgroup layout: new nk SGxR v8 kernels (MLX's 32-row threadgroups, no K split, 8 halves per
+  lane) qkv 1.358-1.377, gate|up 5.52-5.56 vs ks4x4v8 1.366 / 5.544. Cross-run drift ~3 % = the gap: interleaved races
+  next. MTLCompilerService peaked at 7 % CPU on the first process after a rebuild (cold-compile hypothesis weak).
+
+## 2026-12-01 · kernel scorecard redone with dependent chains · result + methodology lesson
+- The independent-GEMV microbench (8 GEMVs per call, no dependencies) was biased: MLX encodes into CONCURRENT encoders
+  (device.cpp computeCommandEncoder(DispatchTypeConcurrent), barriers only on data dependencies) so its 8 GEMVs
+  overlapped; lokinfer's serial encoder ran them back to back. Every lokinfer GEMV structure (ks4x4v8, nk 8x4 / 8x8 at
+  V 8 and V 4 = MLX's exact layout + load width) measured the same ~1.40 ms vs MLX 1.31 there.
+- Dependent chains (as in a real decode; chain_race.py, 4 steps, cold weights, Llama runtime options, interleaved):
+  MLP chain (rms + gate|up + SwiGLU, down + residual) 4.166-4.177 vs MLX 4.167-4.177 ms = TIE at ~338 GB/s (both at the
+  practical bandwidth ceiling: 1.41 GB per call); attn-side chain (rms + qkv, 6144 -> 4096 + residual) 1.325-1.326 vs
+  1.404-1.407 = WIN 6 %.
+- Decode attention (T = 1; MLX wall per eval includes ~0.2 ms CPU overhead): keys 256 / 1024 / 2048 / 4096 / 8191 /
+  16383 = lokinfer 0.056 / 0.10 / 0.13 / 0.19 / 0.23 / 0.24 ms vs MLX 0.21 / 0.30-0.32 / 0.34-0.35 / 0.41-0.44 / 0.57 /
+  0.74-0.82 -> large win at every length.
+- Mac kernel scorecard now: prefill GEMMs win (8 / 8, 3-11 %), prefill attention win (all shapes, _sl), decode attention
+  win (all lengths), decode GEMVs win (attn side) / TIE (MLP, bandwidth-bound). The MLP tie can only move with fewer
+  bytes per token (lossless weight packing, e.g. the w12 format: a policy question for the user).
+- 2026-12-01 user decision: Llama scorecards stay on plain f16 weights (no w12 lossless packing), same bytes as the references; the decode MLP GEMVs must win on kernel quality alone.
+- MLP chain across GEMV structures (dependent, Llama options, 2 rounds): ks4x4v8 4.197 / 4.215, ks8x4v8 4.197 / 4.213, nk 8x4v8 4.205 / 4.203, nk 8x8v8 4.201 / 4.215, nk 8x4v4 4.214 / 4.205, ks8x2 4.233 / 4.204 ms: all within 0.5 % at ~338 GB/s vs a 357 GB/s pure-read ceiling (MLX row sum): the decode MLP GEMVs are bandwidth-bound for every engine; with plain f16 (user decision) that cell stays a tie.
+
+## 2026-12-01 · forward pass re-recorded with the 8 s per-case idle: 8 / 8 · result
+- Protocol (benchmarking.md, docs/models/llama3.md): LOKINFER_BENCH_COOL_S=8 for every engine, die-temp cool-down
+  between engines. llama.cpp / MLX / lokinfer: prefill 16 53.6 / 103.7 / 45.4 (x1.18); prefill 128 221.7 / 242.5 /
+  204.8 (x1.08); prefill 512 1013 / 882.8 / 839.7 (x1.05); prefill 2048 4362 / 3958 / 3773 (x1.05); decode C=128 49.8 /
+  45.9 / 42.8 (x1.07); C=1024 55.4 / 46.9 / 42.4 (x1.11); C=4096 62.7 / 48.1 / 44.6 (x1.08); C=16384 68.0 / 53.3 / 48.5
+  (x1.10) -> lokinfer #1 8 / 8 on perf/results.json (quoted from the served page). The rows recorded earlier today
+  without the idle "lost" prefill 128 and decode 4096 / 16384 by case order.
+- MLP decode GEMV tie (gate|up / down, bandwidth ceiling) accepted (user, 2026-12-01, under the proven-ceiling rule):
+  ~338 GB/s for every engine vs ~357 GB/s pure read, six kernel structures within 0.5 %; fusion bound: the gate|up ->
+  down intermediate is 28 KB (cached), the trace shows 0.04 % idle between GPU execution intervals (in-call median gap
+  0.54 us); kernel-boundary drains inside an encoder are at most a few us x 2 per layer of ~1 ms (<= 0.6 %).

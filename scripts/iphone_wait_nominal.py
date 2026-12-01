@@ -20,13 +20,23 @@ def restart_host():
     # never signal it (ios_stop_host.sh terminates the app on the device and the session then exits by itself).
     udid, bundle = localconfig.require("iphone_udid"), localconfig.require("ios_bundle_id")
     subprocess.run(["scripts/ios_stop_host.sh"], check=False)
-    log = open("build/ios-console.log", "w")
-    subprocess.Popen(["xcrun", "devicectl", "device", "process", "launch", "--device", udid, "--console",
-                      "--terminate-existing", bundle, "--", "--serve"], stdout=log, stderr=subprocess.STDOUT)
-    for _ in range(60):  # until the host listens
-        time.sleep(1)
-        if "listening" in open("build/ios-console.log").read():
+    # 2026-12-01: right after a stop (or with the tunnel just back) the launch can fail at once with "Invalid argument"
+    # (CoreDeviceError 10002): retry it a few times instead of waiting 60 s for a "listening" that cannot come.
+    for attempt in range(3):
+        log = open("build/ios-console.log", "w")
+        subprocess.Popen(["xcrun", "devicectl", "device", "process", "launch", "--device", udid, "--console",
+                          "--terminate-existing", bundle, "--", "--serve"], stdout=log, stderr=subprocess.STDOUT)
+        for _ in range(60):  # until the host listens, or the launch failed
+            time.sleep(1)
+            text = open("build/ios-console.log").read()
+            if "listening" in text or "failed to launch" in text:
+                break
+        if "listening" in text:
             break
+        print(f"  host launch failed (attempt {attempt + 1}); retrying in 5 s", flush=True)
+        subprocess.run(["xcrun", "devicectl", "device", "info", "details", "--device", udid],
+                       capture_output=True, timeout=60, check=False)  # wakes an idle tunnel
+        time.sleep(5)
 
 
 if os.environ.get("LOKINFER_WAIT_NO_RESTART") != "1":

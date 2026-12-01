@@ -93,3 +93,33 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
 - run.py --lk-settings arms, 2 alternating passes, chat-short / answer-long / prompt-long TPOT: ks8x1 19.60 / 19.85 /
   20.46 and 19.57 / 19.84 / 20.47 ms; 8x4 fused 19.91 / 20.18 / 20.81 (pass 1), +1.6 %. The phone is not power-capped
   in these runs and its K-split GEMV already reads at the bandwidth limit: no gain to trade for. (Mac: -9..-15 %.)
+
+## 2026-12-01 · re-verify after the Mac GEMV changes (vectorized x loads, V template) · check
+- Deployed (on-device unit tests 89 / 89); GEMV kernel tests on the phone (ks8x1 + the v8 kernels): 384 passed.
+- Forward pass: decode C=128 / 1024 = 19.98 / 20.46 ms with --token-io (recorded 19.89 / 20.30: unchanged); prefill
+  128 / 512 = 32.78 / 109.57 (recorded 32.44 / 109.69). E2E quick: lokinfer chat-short TTFT 33.7 / TPOT 19.75-19.97 vs
+  llama.cpp 44.5-44.7 / 23.55-23.79.
+- Pitfall (cost ~30 min): bench_llama3_iphone.py WITHOUT --token-io times the logits-to-CPU decode graph (22.9 ms) --
+  not the dashboard's decode rows (token-in / token-out, certified head). Mac-side LOKINFER_* env vars do not reach the
+  phone (kernel choice happens at prepare on the device from the shipped options): use --opt key=value.
+
+## 2026-12-01 · why the recorded card shows "? unresolved" everywhere · finding
+- perf/e2e.html flags a row when its spread > 10 % of its value or it has < 2 rounds. Core AI rows (coreai_iphone.py
+  default --rounds 1) are single-round -> every scenario flagged; lokinfer TTFT spreads balanced +-127 / 273 ms,
+  prompt-long +-289 / 568, prompt-xl +-1152 / 2641, multiturn-warm +-10 / 40 (llama.cpp similar on long prompts): the
+  phone heated between the 2 rounds. Ranking still holds on the worse round (prompt-xl ~3.2 s vs MLX Swift 3.32 s).
+- Fix: re-record with 3 balanced rounds (cool-down per block) and Core AI with 3 rounds.
+- 2026-12-01 02:30 re-record incident: after the lokinfer block the cool-down's host relaunch failed twice ("No route to
+  host"; console: launch "Invalid argument", CoreDeviceError 10002 / POSIX 22). devicectl listed the phone as
+  "connected" (CoreDevice tunnel idle), not "available (paired)". `devicectl device info details` brought the tunnel
+  back, a manual `process launch` then succeeded and the harness resumed on its own (~3 min lost). The phone was unlocked
+  and installed the whole time: a tunnel state, not a lock.
+- 2026-12-01 02:45 HARNESS BUG (fixed): when a baseline app's launch failed ("Invalid argument"), app_block still copied
+  the app's <plan>.out.jsonl back and yielded the PREVIOUS run's records as this block's (the aborted re-record showed
+  llama.cpp numbers identical to an earlier quick run and an "mlx-swift block 9 s, 12 timed runs" with 1 repeat
+  requested). Killed before --record; its raw files deleted. Fix: the out file is emptied on the phone before every
+  launch, an empty read-back raises "no records" and the block is redone (now also for the apps: wake the tunnel, redo).
+  Also: ios_stop_host.sh now terminates LlamaE2E.app / MlxE2E.app too; iphone_wait_nominal.py retries a failed host
+  launch 3x (5 s apart) instead of waiting 60 s for a "listening" that cannot come; remote.py treats "No route to host"
+  / "Network unreachable" like a DNS failure (poke CoreDevice every 15 s, up to 3 min).
+- 2026-12-01 audit of the recorded 11-30 session (00-53-14): llamacpp r0 read 26 records with 0 through the console, but its log shows the app launched (BASELINE_DEVICE_STATE) and the console dropped ("connection was invalidated"): the designed console-drop path, a real run -> the recorded card is not affected by the stale-replay bug.

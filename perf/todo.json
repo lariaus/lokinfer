@@ -107,17 +107,23 @@
      "sub": [
       {
        "status": "doing",
-       "title": "L8.15 Scorecard 1 KERNELS: prefill GEMMs 8/8 WIN; decode GEMVs: root cause = 1 K step/thread + 35-106 GPRs; v8 K-step kernels -13..-15 % J (hot A/B running); attention + iPhone shapes to do",
+       "title": "L8.15 Scorecard 1 KERNELS (Mac): all win; MLP decode GEMV tie accepted (proven bandwidth ceiling); iPhone shapes pending (phone with user)",
        "eta_hours": 4
       },
       {
-       "status": "doing",
-       "title": "L8.15b prefill attention: MLX steel ported (f16.attn_steel): wins pos 0 / T 1024, ties 2048-4096, +3-4 % at 6144",
+       "status": "done",
+       "title": "L8.15b prefill attention: MLX steel ported + _sl variant: ahead of MLX on every shape (Mac default)",
        "eta_hours": 3
       },
       {
-       "status": "todo",
-       "title": "L8.15c decode attention at 16k keys (C=16384 57.1 vs MLX 55.1 ms)",
+       "status": "doing",
+       "title": "L8.18 iPhone card unresolved: re-record 3 rounds (attempt 1 aborted: stale-replay harness bug, fixed; attempt 2 running)",
+       "eta_hours": 1.5,
+       "research": "bench/e2e/README protocol; iphone cool-down per block"
+      },
+      {
+       "status": "done",
+       "title": "L8.15c decode attention at 16k: WIN (0.24 vs 0.74-0.82 ms; every length)",
        "eta_hours": 2,
        "research": "MLX sdpa_vector_2pass, llama.cpp flash_attn_ext_vec"
       },
@@ -129,12 +135,12 @@
       },
       {
        "status": "doing",
-       "title": "L8.16 Scorecard 2 FORWARD PASS (re-recorded): Mac 8B prefill 16/512/2048 WIN, 128 LOSE x0.93, decode LOSE 4/4 (hot after prefills; cool 40.8 vs 47.2); iPhone 1B 8/8 (thin)",
+       "title": "L8.16 Scorecard 2 FORWARD PASS: Mac 8B 8/8 WIN (x1.05-1.18, recorded 12-01 w/ 8 s idle); iPhone 1B 8/8 thin (512 x1.009) - phone with user",
        "eta_hours": 3
       },
       {
        "status": "doing",
-       "title": "L8.17 Scorecard 3 E2E: session 3 (stale package) TTFT 4/6, TPOT 6/6; package re-exported (steel + ks4x4v8 in-model, xl -0.7 s); session 4 recording",
+       "title": "L8.17 E2E: session 5 Mac TTFT 3/6, TPOT 6/6; lokinfer round 0 slow every session (rounds 1-2 win all long cells): fix first-block slowdown",
        "eta_hours": 3
       },
       {
@@ -297,8 +303,8 @@
    "phases": [
     "L"
    ],
-   "done": 38,
-   "total": 49
+   "done": 43,
+   "total": 54
   }
  ]
 }

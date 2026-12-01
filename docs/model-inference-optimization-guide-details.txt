@@ -957,3 +957,8 @@ Llama 3 4-bit port (2026-11-18; docs/optimization-diaries/llama3-q4-*.md, kernel
   MAC) found a K-split shape doing one K step per thread; an 8-halves K step cut decode energy 10 % at equal speed.
 - Prefill attention: race the reference kernel directly; porting it (vendored building blocks, compile-time
   specialization of its function constants) beat our re-derived variant by 15 % and tied / beat the reference.
+- Ties at a hardware ceiling (user, 2026-12-01): accepted only when proven: the ceiling measured with a pure read /
+  pure FMA kernel, the references at the same ceiling, and the best attempts (structurally different kernels, fusions)
+  giving no gain beyond ~1 % (noise). Example: Llama 8B decode gate|up / down GEMVs, every engine at ~338 GB/s vs a
+  ~357 GB/s read ceiling, six kernel structures within 0.5 %. Race decode kernels as dependent chains (concurrent
+  encoders overlap independent kernels in a batch microbench).

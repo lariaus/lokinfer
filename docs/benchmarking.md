@@ -31,7 +31,8 @@ How lokinfer measures speed, decides between kernel variants and detects regress
   multi-GB model job, a ~1 s case (Llama 8B prefill 512, 2026-11-16) still swung 780-1270 ms run to run with 8 s idle
   and ranked the engines differently each time; with `LOKINFER_BENCH_COOL_S=30` and 3 interleaved rounds every engine
   repeated within ~1-4 % (lokinfer 778-780 ms). When engines are within ~15 % on a 0.5-2 s case, compare that way and
-  record the median of the rounds. Power is measurable: `sudo -n /usr/bin/powermetrics --samplers gpu_power -i 1000`
+  record the median of the rounds. **Recorded forward-pass rows (bench_llama3*.py --record) always use this protocol for
+  every engine** (2026-12-01: rows re-recorded without the idle ranked decode / prefill 128 by case order). Power is measurable: `sudo -n /usr/bin/powermetrics --samplers gpu_power -i 1000`
   during a 20 s back-to-back loop gives W and MHz per engine (energy per call = W x time). Method for beating a baseline:
   [impl-notes/beating-llama-cpp.md](impl-notes/beating-llama-cpp.md); tools in bench/llama_compare/.
 - **Big-model decode A/Bs: one process per variant (2026-11-17).** `prof-lokinfer tune` keeps every variant's graph in
@@ -306,6 +307,8 @@ lokinfer CPU, transformers MPS / CPU, mlx-audio via `bench/speech/runners/mlx_au
 2. forward-pass level: the whole forward pass (prefill chunk, decode step) beats the references' forward pass at every shape of the scenarios;
 3. E2E pipeline level: the recorded E2E scenarios beat the references' pipelines on every scenario (TTFT and TPOT).
 Winning (3) alone is possible without (1) and (2), but is not the goal: a win on each level is required. A tie at any level is not done; the recorded result pages decide.
+**Work the levels in order (user, 2026-12-01: "kernels first to finish, then forward pass, then E2E; do things in order to go faster"):** finish the kernel scorecard (every kernel ahead at every scenario shape), then the forward-pass scorecard, then the E2E scorecard. E2E sessions are long and noisy; a kernel or forward-pass loss shows up there anyway and is far cheaper to find and fix at its own level. Re-record E2E only once levels 1 and 2 are won.
+**A tie is acceptable only at a proven hardware ceiling (user, 2026-12-01):** when a kernel is bound by a hardware limit that the references hit too (e.g. Llama 8B decode gate|up / down GEMVs: every engine streams f16 weights at ~338 GB/s vs a ~357 GB/s pure-read ceiling on the M2 Max), a tie at that level is accepted, but only when it is proven: the limit measured directly (a pure read / pure FMA kernel), the references measured at the same limit, and the best attempts (several structurally different kernels, fusions) giving no improvement beyond ~1 % (which could be noise). Otherwise a tie is not done.
 
 
 **Done means the recorded results meet the goal on every card.** A phase or perf item is complete only when the recorded result pages (perf/e2e.html, perf/results.html) show the goal met on every cell (for a "beat the references" goal: lokinfer #1 on every scenario / case, by a clear margin). Before marking anything done, open the page, quote its #1 counts and compare them with the goal. Side measurements, roofline or "hardware limit" arguments and "no levers left" never substitute; if blocked, say so and ask. (2026-11-30: the Llama 3 E2E phase was closed while perf/e2e.html showed the Mac card at 2 / 6, and had to be reopened.)
@@ -319,8 +322,18 @@ TPOT = (E2E - TTFT) / (n - 1), greedy, warm process, identical f16 weights, fixe
   that is not a multiple of the engine count: 2026-11-30, 2 rounds x 3 engines ran lokinfer first then last after
   ~50 min of the others' load, +30-50 % TTFT in its late slot. Die temps: scripts/mac_soc_temp.py, IOKit HID, no sudo;
   powermetrics' thermal pressure stays "Nominal" while the package heats).
+- Warm-up, per engine block (every engine, every round): load; every scenario once untimed (per-shape pipelines
+  compile, caches allocate); then the shortest scenario until >= 3 requests and >= 1 s (GPU clock up); then the timed
+  runs. Open (2026-12-01): lokinfer's ROUND 0 still ran 10-20 % slow (TTFT and TPOT, from ~2 min into the block) in
+  sessions 2, 4, 5 while rounds 1-2 led every long cell. Not the die temperature (every block starts at 51-52 C) and
+  no paging seen in a normal run. Hypothesis under test: right after a rebuild of lokinfer.metallib (sessions 4 and 5
+  followed one), the system shader compiler (MTLCompilerService) recompiles / caches the new kernels in the background
+  for the first process, competing for CPU / power; later rounds hit the warm cache. Check: its CPU during the first
+  block; if confirmed, warm the shader cache (one untimed process) before a recorded session.
 - iPhone: `.venv/bin/python -m bench.e2e.iphone_baselines --model llama-3.2-1b-instruct --engines
-  lokinfer,llamacpp,mlx-swift [--record]` (lokinfer in LokiHost, baselines in their harness apps; cool-down per block);
+  lokinfer,llamacpp,mlx-swift [--record]` (lokinfer in LokiHost, baselines in their harness apps; cool-down per block;
+  each app's output file is emptied on the phone before its launch and an empty read-back redoes the block: 2026-12-01, a
+  failed launch had replayed a previous run's records);
   Core AI: bench/e2e/workers/coreai_iphone.py.
 - Results: perf/e2e-results.json (strict schema `lokinfer.e2e.results/1`) -> perf/e2e.html, the same viewer design and
   code as perf/results.html (docs/perf-dashboard.md "One design for both result pages"); raw per-run records in

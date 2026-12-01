@@ -276,6 +276,20 @@ r = rsqrt(sum / K + eps). Replaces the separate rmsnorm dispatch before qkv and 
 to exact math than the two-step path (no half-rounded normalized row). The threadgroup-prologue variant
 (f16.rms_gemv_fused = 1) is +14..+23 % here.
 
+### Decode GEMVs at the bandwidth ceiling; when a tie is acceptable (2026-12-01, Llama 3.1 8B, M2 Max)
+- The `v8` K step (8 halves per lane per step; `ks<SG>x<R>v8`, `<SG>x<R>v8` / `v4` nk kernels): fewer registers
+  (22-39 GPRs vs 35-106), -10..-15 % GPU energy at equal speed; Llama Mac default `ks4x4v8`.
+- Race decode GEMVs as dependent chains (rms + gate|up + SwiGLU -> down + residual), never as a batch of independent
+  GEMVs: MLX's concurrent encoders overlap independent kernels and the batch measures dispatch concurrency.
+- Chained, the gate|up / down GEMVs of every engine run at ~338 GB/s; a pure read (MLX row sum) reaches ~357 GB/s; six
+  structurally different lokinfer kernels (K split 4x4 / 8x4 / 8x2 at V 8 / 16, MLX-layout nk 8x4 / 8x8 at V 8 / 4)
+  all land within 0.5 %. A whole-MLP fusion (gate|up -> down) was measured at 0 % on Qwen decode (phase 2,
+  impl-notes/phase2-fusion-and-io-audit.md: no byte saving, only one dispatch).
+- **Rule (user, 2026-12-01): a tie with the references is acceptable for a kernel only at a proven hardware ceiling**:
+  the limit measured directly (pure read / pure FMA kernel), the references measured at the same limit, and the best
+  attempts (structurally different kernels, fusions) giving no improvement beyond ~1 % (could be noise). Without that
+  proof, a tie is not done.
+
 ### 8-bit weights: MLX affine int8, group 64 (`f16_fused.metal` `lk_q8_*`, `f16_tensor.metal` `lk_f16t_gemm*_q8*_nax`) [built 2026-11-17, Llama 3 8-bit]
 
 Weights q u8 [N, K] + scales / biases f16 [N, K / 64], `w = s * q + b` (docs/models/llama3-8bit.md). Paths:

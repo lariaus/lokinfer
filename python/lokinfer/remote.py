@@ -203,7 +203,10 @@ class RemoteDevice:
                 # The CoreDevice tunnel can drop (thermal event, USB link reset) and take minutes to come back: a name
                 # that does not resolve keeps retrying for up to 3 min, poking CoreDevice every 15 s (2026-11-29: a
                 # recorded iPhone session died on "nodename nor servname provided" right after thermal "serious").
-                dns = isinstance(e, socket.gaierror)
+                # 2026-12-01: an idle tunnel ("connected", not "available (paired)" in devicectl) gave "[Errno 65] No route
+                # to host" instead: the same poke brought it back (the host relaunch failed with "Invalid argument" meanwhile).
+                import errno as _errno
+                dns = isinstance(e, socket.gaierror) or e.errno in (_errno.EHOSTUNREACH, _errno.ENETUNREACH)
                 if attempt >= retries and not (dns and time.monotonic() - t0 < 180):
                     break
                 if dns and host.endswith(".coredevice.local") and time.monotonic() - poked > 15:

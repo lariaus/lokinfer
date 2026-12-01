@@ -207,6 +207,12 @@ def app_block(phone: Phone, engine: str, model: str, scen, repeats, base: Path, 
         json.dump(plan, f)
     phone.copy(Path(f.name), f"e2e/{engine}.plan.json")
     os.unlink(f.name)
+    # 2026-12-01: empty the previous run's output first. A failed launch ("Invalid argument") used to read back an OLD
+    # <plan>.out.jsonl and yield its records as this block's (a re-record replayed earlier numbers in 9 s).
+    with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as f:
+        pass
+    phone.copy(Path(f.name), f"e2e/{engine}.plan.json.out.jsonl")
+    os.unlink(f.name)
     log = RAW / f"{session}_{engine}_r{rnd}.log"
     # The records come from the app's own file (<plan>.out.jsonl, the same lines as the console), read back after the
     # app exits: the console session can drop mid-run (CoreDevice "connection was invalidated") and another stream can
@@ -231,7 +237,10 @@ def app_block(phone: Phone, engine: str, model: str, scen, repeats, base: Path, 
         phone.dc("device", "copy", "from", "--device", phone.udid, "--domain-type", "appDataContainer",
                  "--domain-identifier", phone.bundle, "--source", f"Documents/baselines/e2e/{engine}.plan.json.out.jsonl",
                  "--destination", str(local))
-        lines = local.read_text().splitlines()
+        lines = local.read_text().splitlines() if local.exists() else []
+    if not lines:
+        raise RuntimeError(f"{engine}: no records from the device (the launch failed: connection / launch error; "
+                           f"{n} console events) -> redo the block")
     with open(log, "a") as lf:
         lf.write(f"# records read from the device file: {len(lines)} lines ({n} came through the console)\n")
         lf.writelines(f"E2E {ln}\n" for ln in lines)
@@ -416,18 +425,22 @@ def main():
                     try:
                         n_run, done = consume(eng, rnd, events)
                         break
-                    except (OSError, TimeoutError, RemoteError) as e:
+                    except (OSError, TimeoutError, RemoteError, RuntimeError) as e:
                         # USB link resets drop the CoreDevice tunnel mid-GENERATE (2026-11-30: two in 25 min, seen as
-                        # the kernel releasing its "USB" assertion): drop the partial round, relaunch LokiHost, redo
-                        # the block (run.py does the same).
-                        if eng != "lokinfer" or attempt == 2:
+                        # the kernel releasing its "USB" assertion); an app launch can fail at once ("Invalid
+                        # argument", 2026-12-01: app_block raises "no records"): drop the partial round, wake the
+                        # tunnel, redo the block (lokinfer: relaunch LokiHost; apps: app_block reinstalls).
+                        if attempt == 2 or (eng != "lokinfer" and not isinstance(e, RuntimeError)):
                             raise
-                        print(f"  {eng}: {e}; relaunching LokiHost and redoing this block", flush=True)
+                        print(f"  {eng}: {e}; redoing this block", flush=True)
                         for (e2, _), d in data.items():
                             if e2 == eng:
                                 d["ttft"][rnd].clear()
                                 d["tpot"][rnd].clear()
-                        phone.deploy_host()
+                        phone.dc("device", "info", "details", "--device", phone.udid, check=False)
+                        time.sleep(10)
+                        if eng == "lokinfer":
+                            phone.deploy_host()
                     finally:  # never release the phone without LokiHost on it (other sessions use it)
                         if not phone.host_installed:
                             phone.deploy_host()

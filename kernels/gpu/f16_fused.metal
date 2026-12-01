@@ -679,17 +679,31 @@ METAL_FUNC float4 lko_x4(XP x, uint i) {
 // it). 2026-11-30 (E2E L8.11/L8.15): the GEMVs read x with 4 scalar loads per float4 (16 x loads + 4 w loads per row
 // per iteration); same values and order, so bit-identical.
 METAL_FUNC float4 lko_x4v(const device half* x, uint i) {
-  return float4(x[i], x[i + 1], x[i + 2], x[i + 3]);  // TEMP A/B: scalar
+  return float4(*reinterpret_cast<const device half4*>(x + i));
 }
 METAL_FUNC float4 lko_x4v(const threadgroup half* x, uint i) {
   return float4(*reinterpret_cast<const threadgroup half4*>(x + i));
 }
 
 // acc[r] += sum over this lane's K columns of x[k] * w[rows[r]][k] (K-contiguous rows); x: device or threadgroup.
-template <uint NR, typename XP>
+template <uint NR, typename XP, uint V = 16>
 METAL_FUNC void lko_gemv_nk_rows(XP x, const device half* w, uint k, bool vec, uint lane, thread const uint* rows,
                                  thread float* acc) {
   uint k0 = lane * 16;
+  if ((V == 8 || V == 4) && vec) {  // V halves per lane per step (16 / 8-byte loads; V = 4 = MLX's gemv tn: 2026-12-01)
+    uint j = lane * V;
+    for (; j + V <= k; j += 32 * V) {
+      const float4 x0 = lko_x4v(x, j), x1 = V == 8 ? lko_x4v(x, j + 4) : float4(0.0f);
+      _Pragma("clang loop unroll(full)")
+      for (uint r = 0; r < NR; ++r) {
+        const device half4* wr = reinterpret_cast<const device half4*>(w + size_t(rows[r]) * k + j);
+        acc[r] += V == 8 ? dot(x0, float4(wr[0])) + dot(x1, float4(wr[1])) : dot(x0, float4(wr[0]));
+      }
+    }
+    for (uint e = 0; j < k && e < V && j + e < k; ++e)  // K % V tail
+      for (uint r = 0; r < NR; ++r) acc[r] += float(x[j + e]) * float(w[size_t(rows[r]) * k + j + e]);
+    return;
+  }
   if (!vec) {  // rows not 8-byte aligned (odd K): scalar loads
     for (; k0 < k; k0 += 32 * 16)
       for (uint e = 0; e < 16 && k0 + e < k; ++e)
@@ -710,7 +724,7 @@ METAL_FUNC void lko_gemv_nk_rows(XP x, const device half* w, uint k, bool vec, u
 }
 
 // out[n] = (sum_k x[k] w[n, k]) (+ res[n]); SWIGLU: w [2N, K], out[n] = silu(g_n) * u_n. Rows n >= N are skipped.
-template <uint SG, uint R, bool SWIGLU, typename XP>
+template <uint SG, uint R, bool SWIGLU, typename XP, uint V = 16>
 METAL_FUNC void lko_gemv_nk_body(XP x, const device half* w, device half* out, const device half* res, uint k, uint n,
                                  bool has_res, bool vec, uint tg, uint lane, uint sg) {
   constexpr uint NR = SWIGLU ? 2 * R : R;
@@ -726,7 +740,7 @@ METAL_FUNC void lko_gemv_nk_body(XP x, const device half* w, device half* out, c
   }
   _Pragma("clang loop unroll(full)")
   for (uint r = 0; r < NR; ++r) acc[r] = 0.0f;
-  lko_gemv_nk_rows<NR>(x, w, k, vec, lane, rows, acc);
+  lko_gemv_nk_rows<NR, XP, V>(x, w, k, vec, lane, rows, acc);
   _Pragma("clang loop unroll(full)")
   for (uint r = 0; r < NR; ++r) acc[r] = simd_sum(acc[r]);
   if (lane >= R || row0 + lane >= n) return;
@@ -738,12 +752,12 @@ METAL_FUNC void lko_gemv_nk_body(XP x, const device half* w, device half* out, c
   out[row0 + lane] = half(v);
 }
 
-template <uint SG, uint R, bool SWIGLU>
+template <uint SG, uint R, bool SWIGLU, uint V = 16>
 [[kernel]] void lk_f16o_gemv_nk(const device half* x [[buffer(0)]], const device half* w [[buffer(1)]],
                                 device half* out [[buffer(2)]], const device half* res [[buffer(3)]],
                                 constant LkF16oGemvNkParams& p [[buffer(4)]], uint tg [[threadgroup_position_in_grid]],
                                 uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]]) {
-  lko_gemv_nk_body<SG, R, SWIGLU>(x, w, out, res, p.k, p.n, p.has_res != 0, p.vec != 0, tg, lane, sg);
+  lko_gemv_nk_body<SG, R, SWIGLU, const device half*, V>(x, w, out, res, p.k, p.n, p.has_res != 0, p.vec != 0, tg, lane, sg);
 }
 
 // rmsnorm + [N, K] GEMV: the row normalized into threadgroup memory first (lk_f16o_rms_gemv's prologue, same
@@ -794,6 +808,27 @@ LKO_GEMV_NK(2, 4)
 LKO_GEMV_NK(8, 4)
 LKO_GEMV_NK(16, 2)
 LKO_GEMV_NK(16, 4)
+// V = 8 (8 halves per lane per K step; 2026-12-01: MLX's gemv layout, SG simdgroups x R rows each, no K split)
+#define LKO_GEMV_NK_V8(SG, R)                                                                                      \
+  template [[host_name("lk_f16o_gemv_nk_" #SG "x" #R "_v8")]] [[kernel]] void lk_f16o_gemv_nk<SG, R, false, 8>(    \
+      const device half*, const device half*, device half*, const device half*, constant LkF16oGemvNkParams&, uint, \
+      uint, uint);                                                                                                  \
+  template [[host_name("lk_f16o_gemv_nk_" #SG "x" #R "_swiglu_v8")]] [[kernel]] void                               \
+  lk_f16o_gemv_nk<SG, R, true, 8>(const device half*, const device half*, device half*, const device half*,        \
+                                  constant LkF16oGemvNkParams&, uint, uint, uint);
+LKO_GEMV_NK_V8(8, 4)
+LKO_GEMV_NK_V8(16, 4)
+LKO_GEMV_NK_V8(8, 2)
+LKO_GEMV_NK_V8(8, 8)
+#define LKO_GEMV_NK_V4(SG, R)                                                                                      \
+  template [[host_name("lk_f16o_gemv_nk_" #SG "x" #R "_v4")]] [[kernel]] void lk_f16o_gemv_nk<SG, R, false, 4>(    \
+      const device half*, const device half*, device half*, const device half*, constant LkF16oGemvNkParams&, uint, \
+      uint, uint);                                                                                                  \
+  template [[host_name("lk_f16o_gemv_nk_" #SG "x" #R "_swiglu_v4")]] [[kernel]] void                               \
+  lk_f16o_gemv_nk<SG, R, true, 4>(const device half*, const device half*, device half*, const device half*,        \
+                                  constant LkF16oGemvNkParams&, uint, uint, uint);
+LKO_GEMV_NK_V4(8, 4)
+LKO_GEMV_NK_V4(8, 8)
 
 // [N, K] GEMV with K split across the threadgroup's simdgroups (I4.48, 2026-11-13: the structure of llama.cpp's
 // kernel_mul_mv_f16_f32_4, which beat every lk_f16o_gemv_nk shape by 0-4 % and the [K, N] kernels by 5-27 % on cold

@@ -6,7 +6,7 @@
 cd "$(dirname "$0")/.." || exit 1
 U=$(scripts/lk-config iphone_udid)
 pkill -f lokinfer-ios-watchdog  # the relaunch loop only (a shell), not its devicectl child
-for pid in $(xcrun devicectl device info processes --device "$U" 2>/dev/null | grep -E "LokiHost.app|LlamaAsr.app" | awk '{print $1}'); do
+for pid in $(xcrun devicectl device info processes --device "$U" 2>/dev/null | grep -E "LokiHost.app|LlamaAsr.app|LlamaE2E.app|MlxE2E.app" | awk '{print $1}'); do
   xcrun devicectl device process terminate --device "$U" --pid "$pid" >/dev/null 2>&1
 done
 n=0; while pgrep -f "devicectl device process launch" >/dev/null && [ $n -lt 20 ]; do sleep 1; n=$((n+1)); done

@@ -1249,7 +1249,7 @@ struct NkPsos {
   // I4.48: -3 to -10 % vs its kernel_mul_mv_f16_f32_4 on cold Qwen decode weights); the gemv_nk kernels stay loaded
   // as the fallback for K % 16 != 0 / unaligned rows
   bool ks = false, rks = false;
-  bool v8 = false, rv8 = false;  // "ks...v8": the 8-halves-per-K-step kernels (_v8; 2026-11-30, L8.15)
+  int v8 = 0, rv8 = 0;  // halves per lane per K step of the _v8 / _v4 kernels (0 = the default 16; 2026-11-30 / 12-01)
   MTL::ComputePipelineState* gemvFb[2] = {};
   MTL::ComputePipelineState* rmsGemvFb[2] = {};
   // f16.swiglu_split (per rows): "split" = gate|up as one float-output steel GEMM over the 2N rows + lk_f16o_swiglu_rows
@@ -1272,16 +1272,17 @@ struct NkPsos {
 
 // "SGxR", "ksSGxR" or "ksSGxRv8" (v8: 8 halves per lane per K step, the _v8 kernels; K-split shapes only)
 Status parseGemvShape(PrepareCtx& pc, const char* key, uint32_t& sg, uint32_t& r, bool* ks = nullptr,
-                      bool* v8 = nullptr) {
+                      int* vw = nullptr) {
   if (std::string v = kernelSetting(pc, key); !v.empty()) {
     const bool k = ks && v.rfind("ks", 0) == 0;
     if (k) v = v.substr(2);
-    const bool h8 = k && v8 && v.size() > 2 && v.compare(v.size() - 2, 2, "v8") == 0;
-    if (h8) v = v.substr(0, v.size() - 2);
+    const bool h8 = vw && v.size() > 2 && v.compare(v.size() - 2, 2, "v8") == 0;  // ks..v8 and nk SGxRv8
+    const bool h4 = vw && !k && v.size() > 2 && v.compare(v.size() - 2, 2, "v4") == 0;  // nk SGxRv4 (MLX's 4 halves)
+    if (h8 || h4) v = v.substr(0, v.size() - 2);
     if (std::sscanf(v.c_str(), "%ux%u", &sg, &r) != 2)
       return Status::error(std::string(key) + ": expected SGxR, ksSGxR or ksSGxRv8, got " + v);
     if (ks) *ks = k;
-    if (v8) *v8 = h8;
+    if (vw) *vw = h8 ? 8 : h4 ? 4 : 0;
   }
   return Status::ok();
 }
@@ -1297,19 +1298,19 @@ Status prepareNk(PrepareCtx& pc, const Op&, void** state) {
     s->rmsInline = f == "2";
   }
   if (s->rmsInline) {
-    bool iv8 = false;
+    int iv8 = 0;
     if (s->rks) s->isg = s->rsg, s->ir = s->rr, iv8 = s->rv8;
     else if (s->ks) s->isg = s->sg, s->ir = s->r, iv8 = s->v8;
     for (int sw = 0; sw < 2 && st.isOk(); ++sw) {
       const std::string fn = "lk_f16o_rmsi_gemv_ks_" + std::to_string(s->isg) + "x" + std::to_string(s->ir) +
-                             (sw ? "_swiglu" : "") + (iv8 ? "_v8" : "");
+                             (sw ? "_swiglu" : "") + (iv8 ? "_v" + std::to_string(iv8) : "");
       if (!(s->rmsiGemv[sw] = pc.gpu->pipeline(fn))) st = Status::error("missing " + fn + " (rmsi shapes: 8x1, 4x1, 4x2, 8x2, 8x4, 4x4, 4x8, 2x4, 2x8)");
     }
   }
   for (int sw = 0; sw < 2 && st.isOk(); ++sw) {
     const std::string suf = sw ? "_swiglu" : "";
     const std::string a = std::string(s->ks ? "lk_f16o_gemv_ks_" : "lk_f16o_gemv_nk_") + std::to_string(s->sg) + "x" +
-                          std::to_string(s->r) + suf + (s->v8 ? "_v8" : ""),
+                          std::to_string(s->r) + suf + (s->v8 ? "_v" + std::to_string(s->v8) : ""),
                       b = std::string(s->rks ? "lk_f16o_rms_gemv_ks_" : "lk_f16o_rms_gemv_nk_") + std::to_string(s->rsg) +
                           "x" + std::to_string(s->rr) + suf;
     if (!(s->gemv[sw] = pc.gpu->pipeline(a)))
