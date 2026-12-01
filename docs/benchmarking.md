@@ -264,6 +264,7 @@ measure only lokinfer and compare with the recorded baseline rows (taken at ther
 when its build or the file changes. Gate each run on the phone's own state (`scripts/iphone_wait_nominal.py`: polls
 the host's thermal state until "nominal") instead of fixed sleeps, and redeploy LokiHost after a baseline app with
 `LOKINFER_DEPLOY_FAST=1 scripts/ios_deploy.sh` (install + serve: seconds; the full deploy rebuilds and runs the Catch2
+A failed cmake configure / xcodebuild (or no destination) aborts `scripts/ios_deploy.sh` (2026-12-01: a killed Catch2 sub-build used to install the previous app silently, so phone A/Bs measured the old runtime).
 suite, ~1.5-2 min). Back-to-back phone runs heat this phone to "fair" / "serious" within ~5 min.
 iPhone benches (bench/models/bench_llama3_iphone.py) take only the phone lock: they hold the macbench lock themselves
 during their Mac-heavy setup (weights, graph build, upload) and release it before the device-timed loop, so iPhone and

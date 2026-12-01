@@ -32,21 +32,29 @@ MB="scripts/lk-lock /tmp/lokinfer-macbench.lock"; [ "$LOKINFER_MACBENCH_LOCK_HEL
 # deploy cost ~1.5-2 min per round). Waits for the server's "listening" line instead of the test exit code.
 FAST=0; [ "$LOKINFER_DEPLOY_FAST" = 1 ] && FAST=1 && MB="true"
 [ "$LOKINFER_DEPLOY_BUILT" = 1 ] && MB="true"
+# 2026-12-01: a failed configure / build must abort the deploy (a killed Catch2 FetchContent sub-build left the OLD app
+# to be installed and tested silently: phone A/Bs then measured a runtime without the change under test)
 $MB sh -c "
-cmake -S . -B $BUILD -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=27.0 >/dev/null
+set -e
+built=0
+cmake -S . -B $BUILD -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=27.0 >/dev/null || { echo 'ios_deploy: cmake configure FAILED' >&2; exit 1; }
 # 2026-11-14: with the phone's CoreDevice tunnel idle ('disconnected'), xcodebuild doesn't list it as a destination
 # ('Unable to find a destination'; the 'device was still locked' DDI errors next to it are another paired iPhone).
 # 'devicectl device info details' wakes the tunnel: do it before the build and retry while the destination is missing.
 for try in 1 2 3; do
   xcrun devicectl device info details --device $UDID >/dev/null 2>&1 || true
+  rc=0
   out=\$(xcodebuild -project $BUILD/lokinfer.xcodeproj -scheme LokiHost -configuration Release \
-    -destination 'id=$UDID' -allowProvisioningUpdates -quiet build 2>&1)
+    -destination 'id=$UDID' -allowProvisioningUpdates -quiet build 2>&1) || rc=\$?
   if echo \"\$out\" | grep -q 'Unable to find a destination'; then
     echo \"ios_deploy: the phone is not an xcodebuild destination yet (idle tunnel?), retry \$try\" >&2; sleep 5; continue
   fi
   echo \"\$out\" | grep -E ' error' || true
+  if [ \$rc -ne 0 ]; then echo \"ios_deploy: xcodebuild FAILED (exit \$rc)\" >&2; exit 1; fi
+  built=1
   break
-done"
+done
+[ \$built = 1 ] || { echo 'ios_deploy: the phone never became an xcodebuild destination: nothing built' >&2; exit 1; }"
 if [ -z "$LOKINFER_PHONE_LOCK_HELD" ]; then
   LOKINFER_PHONE_LOCK_HELD=1 LOKINFER_DEPLOY_BUILT=1 exec scripts/lk-lock /tmp/lokinfer-phone.lock "$0" "$@"
 fi
