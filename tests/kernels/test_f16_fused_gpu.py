@@ -677,7 +677,7 @@ def test_attention_gqa_steel(cap, pos, t, q_heads, kv_heads, hd, variant, device
     check(got, ref, _attn_tol(ref, vc[:pos + t], pos + t), f"attention_gqa steel {variant}")
 
 
-@pytest.mark.parametrize("variant", ["sg4", "sg8", "sg16", "g1_sg4", "g2_sg8", "sg8_bk16"])
+@pytest.mark.parametrize("variant", ["sg4", "sg8", "sg16", "g1_sg4", "g2_sg8", "sg8_bk16", "db"])
 @pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd", [c for c in GQA_CASES if c[2] > 1 and c[3] == 4 * c[4]]
                          + [(4096, 2048, 64, 32, 8, 128), (4096, 0, 96, 32, 8, 128), (512, 32, 48, 4, 1, 64),
                             (4096, 1202, 48, 32, 8, 128), (8192, 6144, 200, 32, 8, 128), (256, 7, 5, 8, 2, 128)])

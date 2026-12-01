@@ -637,3 +637,10 @@ pipelining, block-not-spin waits.
   O out of registers per D block): 1.64-1.83x steel time (spills). OSPL 1 kept. The register budget, not chain
   length, is the binding constraint at hd 128; MFA-style D blocking (O per 32-wide D block, re-reading P) is the
   structural option left.
+- Own attention v2 (lk_f16g_attn_db, opt-in f16.attn_own=db; research: MFA's M1/M2 FP16 hd-128 table = 32 rows, 128-key
+  traversal blocks, 32-wide head blocks, only Q cached, O out of registers): GQA-packed 4 heads x 8 tokens, S over 4
+  staged [128 x 32] K tiles, O [8 x 128] per simdgroup in threadgroup memory rescaled per head block. 8 accuracy tests
+  green, but 1.95-2.04x steel at 1024-2048 rows (1.09 at 48 @ 1202): 16 barriers per 128 keys with 8 rows per
+  simdgroup and an O round trip per head block cost more than the freed registers gain. Parked (opt-in); v1 sg8 / sg4
+  stay the best own kernels. Own Mac attention needs a longer dedicated effort (MFA's full design incl. its async
+  K / V loads and 32-row blocks) -- next session.

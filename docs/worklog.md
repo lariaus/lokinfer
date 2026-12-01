@@ -1856,3 +1856,4 @@ Night (phone back, autonomous):
 - 2026-12-01 22:10 (L8.23 Mac): own attention fair A/B (in-process interleaved): sg8 1.04-1.09x steel, sg4 0.88x at 48@1202; committed 11f8f12 (local, next).
 - 2026-12-01 22:40 (L8.23 Mac): own attention 2 O sets = spills (1.64-1.83x), reverted; register budget is the hd-128 limit; next structural option: MFA-style D blocking.
 - 2026-12-01 22:50 (L1 iPhone): ROOT CAUSE found: blocking GPU waits let the core idle -> next launch +0.15 ms + wake +0.1 ms; spin 10 ms: qkv 2.72 ms beats MLX (GPU time unchanged). Needs the user (2 ms spin = their 2026-11-18 decision).
+- 2026-12-01 23:15 (L8.23 Mac): own attention v2 (MFA-style D blocking) 2x slower -> parked opt-in; v1 remains 4-9 % behind steel.

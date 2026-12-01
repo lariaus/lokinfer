@@ -269,3 +269,148 @@ template [[host_name("lk_f16g_attn_gqa_dbg_nopv")]] [[kernel]] void lk_f16g_attn
 template [[host_name("lk_f16g_attn_gqa_dbg_nosm")]] [[kernel]] void lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, true, true, 2>(
     const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
     ushort, ushort, uint3);
+
+// ---- v2: metal-flash-attention-style head-dimension blocking (2026-12-01, L8.23) -----------------------------------
+// Research (MFA AttentionDescriptor+Parameters.swift, FP16 forward on M1 / M2, hd 128: 32 rows per threadgroup, 128 keys
+// per traversal block, 32-wide head blocks, only Q cached in registers, O NOT in registers; README ~85 % ALU on M1;
+// steel and lk_f16g_attn_gqa (v1) sit at ~50-56 % of the M2 Max peak and v1's register budget (102 GPRs) left no room).
+// Here, with lokinfer's GQA packing on top: NSG = G simdgroups = the G query heads of one kv head x 8 tokens.
+//  * per 128-key block: S [8][128] (16 float fragments) accumulated over four 32-dim blocks, each staging one K tile
+//    [128 keys][32 dims] in threadgroup memory (Q in registers as half fragments);
+//  * softmax on S in registers (as v1);
+//  * P V per 32-dim block: stage the V tile, read the simdgroup's O slice [8][32] (float, threadgroup memory), rescale
+//    by alpha, accumulate the 16 key steps into 4 independent fragments, write back;
+//  * O / l stored at the end. Threadgroup memory: K / V tile 128 x 40 halves (10 KB) + O G x 8 x HD floats (16 KB).
+template <int HD, int G>
+[[kernel, max_total_threads_per_threadgroup(32 * G)]] void lk_f16g_attn_db(
+    const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]], const device half* vc [[buffer(2)]],
+    const device long* posp [[buffer(3)]], device half* out [[buffer(4)]], constant LkF16gGqaParams& p [[buffer(5)]],
+    ushort tidx [[thread_index_in_threadgroup]], ushort sg [[simdgroup_index_in_threadgroup]],
+    uint3 tid [[threadgroup_position_in_grid]]) {
+  constexpr short NSG = G, NT = 32 * NSG, BK = 128, DB = 32, LDT = DB + 8, FD = HD / 8, FK = BK / 8, FDB = DB / 8;
+  constexpr short SLOTS = BK * DB / 8;  // 16-byte slots per K / V tile
+  threadgroup half T[BK * LDT];                 // the current K or V tile [key][32 dims]
+  threadgroup float Os[NSG * 8 * HD];           // O per simdgroup [8 rows][HD]
+  threadgroup float* Om = Os + sg * 8 * HD;
+
+  const int pos = int(posp[0]);
+  const uint kvh = tid.y, qh = kvh * G + sg;
+  const int tok0 = int(tid.x) * 8;
+  const int qstride = int(p.q_heads) * HD, kvstride = int(p.kv_heads) * HD;
+  const ushort lane = tidx % 32, qid = lane / 4;
+  const short fr = (qid & 4) + (lane / 2) % 4, fc = (qid & 2) * 2 + (lane % 2) * 2;
+  const int myTok = tok0 + fr;
+  const int nKeys = pos + int(p.t);
+  const float sl2 = p.scale * 1.44269504088896340736f;
+
+  simdgroup_half8x8 Q[FD];
+  {
+    const device half* qr = q + size_t(min(myTok, int(p.t) - 1)) * qstride + qh * HD + fc;
+    _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
+      const half2 v = *(const device half2*)(qr + 8 * d);
+      thread auto& e = Q[d].thread_elements();
+      e[0] = v.x;
+      e[1] = v.y;
+    }
+  }
+  for (short i = lane; i < 8 * HD; i += 32) Om[i] = 0.f;
+  float mrow = -INFINITY, lrow = 0.f;
+
+  const int tgLastTok = min(tok0 + 8, int(p.t)) - 1;
+  const int kEnd = pos + tgLastTok + 1;
+  const int kDiag = pos + tok0;
+  const int rowLast = pos + myTok;
+  auto loadTile = [&](const device half* base, int k0, int d0) {
+    _Pragma("clang loop unroll(full)") for (short i = 0; i < (SLOTS + NT - 1) / NT; i++) {
+      const short slot = tidx + i * NT;
+      if ((SLOTS % NT) != 0 && slot >= SLOTS) break;
+      const short r = slot / (DB / 8), c = (slot % (DB / 8)) * 8;
+      uint4 v = uint4(0);
+      if (k0 + r < nKeys) v = *(const device uint4*)(base + size_t(k0 + r) * kvstride + kvh * HD + d0 + c);
+      *(threadgroup uint4*)(T + r * LDT + c) = v;
+    }
+  };
+  for (int k0 = 0; k0 < kEnd; k0 += BK) {
+    // S = Q K^T over the 4 head blocks
+    simdgroup_float8x8 S[FK];
+    _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) S[j] = make_filled_simdgroup_matrix<float, 8>(0.f);
+    for (short db = 0; db < FD / FDB; db++) {
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      loadTile(kc, k0, db * DB);
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) {
+        _Pragma("clang loop unroll(full)") for (short dd = 0; dd < FDB; dd++) {
+          simdgroup_half8x8 kf;  // (k = dim, n = key), K tile transposed on load
+          simdgroup_load(kf, T + (j * 8) * LDT + dd * 8, LDT, ulong2(0, 0), true);
+          simdgroup_multiply_accumulate(S[j], Q[db * FDB + dd], kf, S[j]);
+        }
+      }
+    }
+    // scale, mask, online softmax (as v1)
+    const bool masked = k0 + BK > kDiag;
+    float bmax = -INFINITY;
+    _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) {
+      thread auto& e = S[j].thread_elements();
+      const int key = k0 + j * 8 + fc;
+      float s0 = float(e[0]) * sl2, s1 = float(e[1]) * sl2;
+      if (masked) {
+        if (key > rowLast) s0 = -INFINITY;
+        if (key + 1 > rowLast) s1 = -INFINITY;
+      }
+      e[0] = s0;
+      e[1] = s1;
+      bmax = max(bmax, max(s0, s1));
+    }
+    bmax = max(bmax, simd_shuffle_xor(bmax, 1));
+    bmax = max(bmax, simd_shuffle_xor(bmax, 8));
+    const float mnew = max(mrow, bmax);
+    const float alpha = mnew == -INFINITY ? 1.f : fast::exp2(mrow - mnew);
+    float bsum = 0.f;
+    _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) {
+      thread auto& e = S[j].thread_elements();
+      const float p0 = mnew == -INFINITY ? 0.f : fast::exp2(float(e[0]) - mnew);
+      const float p1 = mnew == -INFINITY ? 0.f : fast::exp2(float(e[1]) - mnew);
+      e[0] = p0;
+      e[1] = p1;
+      bsum += p0 + p1;
+    }
+    bsum += simd_shuffle_xor(bsum, 1);
+    bsum += simd_shuffle_xor(bsum, 8);
+    lrow = lrow * alpha + bsum;
+    mrow = mnew;
+    // O[:, db] = O[:, db] * alpha + P V[:, db]
+    for (short db = 0; db < FD / FDB; db++) {
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      loadTile(vc, k0, db * DB);
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      simdgroup_float8x8 o[FDB];
+      _Pragma("clang loop unroll(full)") for (short dd = 0; dd < FDB; dd++) {
+        simdgroup_load(o[dd], Om + db * DB + dd * 8, HD);
+        thread auto& e = o[dd].thread_elements();
+        e[0] *= alpha;
+        e[1] *= alpha;
+      }
+      _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) {
+        _Pragma("clang loop unroll(full)") for (short dd = 0; dd < FDB; dd++) {
+          simdgroup_float8x8 vf;  // (k = key, n = dim)
+          thread auto& e = vf.thread_elements();
+          const half2 v = *(const threadgroup half2*)(T + (j * 8 + fr) * LDT + dd * 8 + fc);
+          e[0] = float(v.x);
+          e[1] = float(v.y);
+          simdgroup_multiply_accumulate(o[dd], S[j], vf, o[dd]);
+        }
+      }
+      _Pragma("clang loop unroll(full)") for (short dd = 0; dd < FDB; dd++) simdgroup_store(o[dd], Om + db * DB + dd * 8, HD);
+    }
+  }
+  if (myTok >= int(p.t)) return;
+  const float inv = 1.f / lrow;
+  device half* orow = out + size_t(myTok) * qstride + qh * HD + fc;
+  _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
+    const float2 v = *(const threadgroup float2*)(Om + fr * HD + d * 8 + fc);
+    *(device half2*)(orow + 8 * d) = half2(v.x * inv, v.y * inv);
+  }
+}
+template [[host_name("lk_f16g_attn_db_hd128_g4")]] [[kernel]] void lk_f16g_attn_db<128, 4>(
+    const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
+    ushort, ushort, uint3);

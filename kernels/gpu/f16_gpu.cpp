@@ -3592,6 +3592,12 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
     for (int h = 0; h < 2; ++h)
       s->own[h] = pc.gpu->pipeline(std::string("lk_f16g_attn_gqa_hd") + hds[h] + "_g" + std::to_string(s->ownG) + "_sg" +
                                        std::to_string(s->ownSg) + suffix, true);
+    if (v == "db") {  // v2: MFA-style head-dimension blocking, 4 simdgroups = 4 heads x 8 tokens (hd 128 only)
+      s->own[1] = pc.gpu->pipeline("lk_f16g_attn_db_hd128_g4");
+      s->own[0] = nullptr;
+      s->ownSg = 4;
+      s->ownG = 4;
+    }
     if (v == "dbg_nopv" || v == "dbg_nosm") {  // measurement only (wrong output): time without P V / softmax
       s->own[1] = pc.gpu->pipeline("lk_f16g_attn_gqa_" + v);
       s->ownSg = 8;
