@@ -3592,6 +3592,11 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
     for (int h = 0; h < 2; ++h)
       s->own[h] = pc.gpu->pipeline(std::string("lk_f16g_attn_gqa_hd") + hds[h] + "_g" + std::to_string(s->ownG) + "_sg" +
                                        std::to_string(s->ownSg) + suffix, true);
+    if (v == "dbg_nopv" || v == "dbg_nosm") {  // measurement only (wrong output): time without P V / softmax
+      s->own[1] = pc.gpu->pipeline("lk_f16g_attn_gqa_" + v);
+      s->ownSg = 8;
+      s->ownG = 4;
+    }
     if (!s->own[1]) return Status::error("f16.attn_own: no kernel for '" + v + "' (expected sg4, sg8 or sg16)");
   }
   if (std::string v = kernelSetting(pc, "f16.attn_steel"); !v.empty() && v != "off") {

@@ -623,3 +623,17 @@ pipelining, block-not-spin waits.
   per-fragment address math (precomputed lane offsets / pointer increments) and half fragments for K (fewer converts).
 - Own attention: half Q / K fragments (lossless: f16 inputs, float S accumulation): no change (sg8 2048 @ 0 5.03; the
   compiler already fed half sources to the MMA). Kept (fewer registers).
+- Own attention, fair measurement (new in-process interleaved A/B, scratchpad ab_attn.py: both kernels compiled in one
+  process, alternating 1 s blocks x 8, GPU time medians; the sequential races favoured whichever arm ran first, steel
+  always had): own sg8 / steel time 128 @ 0 1.155, 256 1.080, 1024 1.044, 2048 1.060, 48 @ 1202 1.206, 2048 @ 2048
+  1.083, @ 4096 1.087, @ 6144 1.087; own sg4 128 1.028, 256 1.048, 48 @ 1202 0.881 (max|diff| vs steel <= 2.4e-4).
+  Time split (measurement-only variants, wrong outputs): 2048 @ 2048 full 15.0 ms, without P V 8.1 (P V ~46 %), without
+  softmax 14.3 (softmax ~5 %). Also tried: one fused transposed simdgroup_load per K fragment (no change, kept).
+- Own attention native code (current build: 102 GPRs, 128 static MMAs = fully unrolled): the compiler reorders P V
+  into 4 back-to-back MMAs per O fragment (same destination registers) although the source loops key steps outside;
+  the S loop had the same pattern (2 accumulator sets helped ~1 %). Lead: interleave independent destinations
+  explicitly / split O into 2 sets (register budget: 102 -> ~130 risks the spills seen with 4 S sets).
+- Own attention: 2 O accumulator sets (odd key steps into O2, research: MFA's hd 128 design is register-bound -- it keeps
+  O out of registers per D block): 1.64-1.83x steel time (spills). OSPL 1 kept. The register budget, not chain
+  length, is the binding constraint at hd 128; MFA-style D blocking (O per 32-wide D block, re-reading P) is the
+  structural option left.

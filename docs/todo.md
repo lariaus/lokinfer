@@ -252,8 +252,9 @@ is complete, then resumes on main.
       margin over steel: DONE per op (own 32x32 plain 0.87-0.99, one-loop SwiGLU 0.97-0.98, bit-identical); 8B forward-pass
       A/B running, then default on mac-gpu
     - Mac own GEMM forward A/B #2 (own 64x64 + one-loop SwiGLU): parity (wins <= 512 rows, ~1 % behind at 1024-2048)
-    - Mac own attention lk_f16g_attn_gqa (GQA-packed): sg8 ~7 % behind steel at 2048-row chunks, sg4 wins 128 / 48@1202;
-      next: native instruction comparison of the inner loops
+    - Mac own attention lk_f16g_attn_gqa (GQA-packed), fair in-process A/B: sg8 4-9 % behind steel at 128-2048 rows,
+      sg4 -12 % at 48@1202 (wins), 3-5 % behind at 128 / 256; P V = ~46 % of the time; native code: dependent MMA chains
+      (2 accumulator sets helped a little). Next: P V restructure, then a per-shape own rule
     Search online first: Apple MPP programming guide (GEMM tile / walk order / K-loop sync), llama.cpp ggml-metal mul_mm +
     tensor-API PR #20962, metal-flash-attention (philipturner), MLX steel source only as the reference to beat
   - [~] L8.20 (nax port = iPhone default 2026-12-01: -4..-12 %; 6144 ties MLX Swift, 2048 / 4096 ~5 % behind: KV layout next) iPhone prefill attention at cached keys > 0 (prompt-xl chunks, 2026-12-01): T 2048 at keys 2048 / 4096 /

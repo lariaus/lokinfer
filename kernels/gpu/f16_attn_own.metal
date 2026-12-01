@@ -30,7 +30,7 @@ struct LkF16gGqaParams {  // = LkF16oGqaParams (f16_fused.metal)
   float scale;
 };
 
-template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32, bool SGB = false, int SPL = 2, bool QH = true>
+template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32, bool SGB = false, int SPL = 2, bool QH = true, bool SGL = true, int DBG = 0, int OSPL = 1>
 [[kernel, max_total_threads_per_threadgroup(32 * NSG)]] void lk_f16g_attn_gqa(
     const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]], const device half* vc [[buffer(2)]],
     const device long* posp [[buffer(3)]], device half* out [[buffer(4)]], constant LkF16gGqaParams& p [[buffer(5)]],
@@ -69,8 +69,11 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
       e[1] = v.y;
     }
   }
-  simdgroup_float8x8 O[FD];
-  _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) O[d] = make_filled_simdgroup_matrix<float, 8>(0.f);
+  simdgroup_float8x8 O[FD], O2[OSPL > 1 ? FD : 1];  // OSPL 2: odd key steps accumulate into O2 (independent chains)
+  _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
+    O[d] = make_filled_simdgroup_matrix<float, 8>(0.f);
+    if (OSPL > 1) O2[d] = make_filled_simdgroup_matrix<float, 8>(0.f);
+  }
   float mrow = -INFINITY, lrow = 0.f;  // this lane's row: running max (log2 units) and sum
 
   // keys this threadgroup needs: up to its last valid token's position
@@ -127,7 +130,9 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
       _Pragma("clang loop unroll(full)") for (short jj = 0; jj < FK; jj++) {
         QFrag kf;  // (k = dim, n = key): element (fr, fc / fc + 1) = K[key jj*8 + fc (+1)][dim d*8 + fr]
         thread auto& e = kf.thread_elements();
-        if (KT) {
+        if (SGL && QH) {  // one fused transposed load of the 8 keys x 8 dims block (2 scalar reads + 2 iadds before)
+          simdgroup_load(kf, Ks + (jj * 8) * LD + d * 8, LD, ulong2(0, 0), true);
+        } else if (KT) {
           const half2 kk = *(const threadgroup half2*)(Ks + (d * 8 + fr) * LDT + jj * 8 + fc);
           e[0] = kk.x;
           e[1] = kk.y;
@@ -149,6 +154,8 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
         a[1] = a[1] + b2[1];
       }
     }
+    float alpha = 1.f;
+    if (DBG != 2) {
     // scale, causal mask (only blocks crossing the diagonal), row max
     const bool masked = k0 + BK > kDiag;
     const int rowLast = pos + myTok;  // this row's last key
@@ -168,7 +175,7 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
     bmax = max(bmax, simd_shuffle_xor(bmax, 1));
     bmax = max(bmax, simd_shuffle_xor(bmax, 8));
     const float mnew = max(mrow, bmax);
-    const float alpha = mnew == -INFINITY ? 1.f : fast::exp2(mrow - mnew);  // mrow = -inf at start: exp2(-inf) = 0
+    alpha = mnew == -INFINITY ? 1.f : fast::exp2(mrow - mnew);  // mrow = -inf at start: exp2(-inf) = 0
     float bsum = 0.f;
     _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) {
       thread auto& e = S[j].thread_elements();
@@ -182,12 +189,20 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
     bsum += simd_shuffle_xor(bsum, 8);
     lrow = lrow * alpha + bsum;
     mrow = mnew;
+    }
     // O = O * alpha + P V
     _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
       thread auto& e = O[d].thread_elements();
       e[0] *= alpha;
       e[1] *= alpha;
+      if (OSPL > 1) {
+        thread auto& e2 = O2[d].thread_elements();
+        e2[0] *= alpha;
+        e2[1] *= alpha;
+      }
     }
+    // DBG (measurement only, wrong output): 1 = no P V, 2 = no softmax
+    if (DBG != 1) {
     // P V: per key step, the FD V fragments in groups of VG reads then VG MMAs
     constexpr short VG = 1;  // 8 reads then 8 MMAs (+ fences): 2048 @ 0 5.0 -> 8.0 ms (2026-12-01)
     _Pragma("clang loop unroll(full)") for (short jj = 0; jj < FK; jj++) {
@@ -202,11 +217,23 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
         }
         if (SGB) simdgroup_barrier(mem_flags::mem_none);
         _Pragma("clang loop unroll(full)") for (short d = 0; d < VG; d++)
-          simdgroup_multiply_accumulate(O[d0 + d], S[jj], vf[d], O[d0 + d]);
+          if (OSPL > 1 && (jj & 1))
+            simdgroup_multiply_accumulate(O2[d0 + d], S[jj], vf[d], O2[d0 + d]);
+          else
+            simdgroup_multiply_accumulate(O[d0 + d], S[jj], vf[d], O[d0 + d]);
       }
+    }
     }
   }
   if (myTok >= int(p.t)) return;
+  if (OSPL > 1) {
+    _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
+      thread auto& e = O[d].thread_elements();
+      const thread auto& e2 = O2[d].thread_elements();
+      e[0] = e[0] + e2[0];
+      e[1] = e[1] + e2[1];
+    }
+  }
   const float inv = 1.f / lrow;
   device half* orow = out + size_t(myTok) * qstride + qh * HD + fc;
   _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
@@ -234,5 +261,11 @@ template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_bk16")]] [[kernel]] void lk_
     const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
     ushort, ushort, uint3);
 template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg4_bk16")]] [[kernel]] void lk_f16g_attn_gqa<128, 4, 4, false, true, 16>(
+    const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
+    ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_gqa_dbg_nopv")]] [[kernel]] void lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, true, true, 1>(
+    const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
+    ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_gqa_dbg_nosm")]] [[kernel]] void lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, true, true, 2>(
     const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
     ushort, ushort, uint3);
