@@ -140,7 +140,7 @@
       },
       {
        "status": "doing",
-       "title": "L8.17 E2E: session 5 Mac TTFT 3/6, TPOT 6/6; lokinfer round 0 slow every session (rounds 1-2 win all long cells): fix first-block slowdown",
+       "title": "L8.17 E2E: session 6 Mac 8B TTFT 6/6, TPOT 6/6 (x1.03-1.11, thin); cool-down equalized (90 s + thermal state); iPhone re-record pending",
        "eta_hours": 3
       },
       {

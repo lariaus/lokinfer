@@ -329,7 +329,10 @@ TPOT = (E2E - TTFT) / (n - 1), greedy, warm process, identical f16 weights, fixe
   no paging seen in a normal run. Hypothesis under test: right after a rebuild of lokinfer.metallib (sessions 4 and 5
   followed one), the system shader compiler (MTLCompilerService) recompiles / caches the new kernels in the background
   for the first process, competing for CPU / power; later rounds hit the warm cache. Check: its CPU during the first
-  block; if confirmed, warm the shader cache (one untimed process) before a recorded session.
+  block; if confirmed, warm the shader cache (one untimed process) before a recorded session. Session 6 (2026-12-01):
+  compiler 0 % CPU and page-ins < 10 MB per request (both ruled out); powermetrics showed macOS thermal PRESSURE
+  "Heavy" right after the first lokinfer block while the die read 51 C -> the cool-down also waits for
+  NSProcessInfo.thermalState == 0 (system-wide, chassis / skin) from session 7 on.
 - iPhone: `.venv/bin/python -m bench.e2e.iphone_baselines --model llama-3.2-1b-instruct --engines
   lokinfer,llamacpp,mlx-swift [--record]` (lokinfer in LokiHost, baselines in their harness apps; cool-down per block;
   each app's output file is emptied on the phone before its launch and an empty read-back redoes the block: 2026-12-01, a

@@ -411,3 +411,26 @@ pipelining, block-not-spin waits.
   ~338 GB/s for every engine vs ~357 GB/s pure read, six kernel structures within 0.5 %; fusion bound: the gate|up ->
   down intermediate is 28 KB (cached), the trace shows 0.04 % idle between GPU execution intervals (in-call median gap
   0.54 us); kernel-boundary drains inside an encoder are at most a few us x 2 per layer of ~1 ms (<= 0.6 %).
+
+## 2026-12-01 · round-0 slowdown: compile + paging ruled out · open
+- Session 6 round 0 (lokinfer first block): chat-short 276 / 42.9, answer-long 584 / 43.7, balanced 2125 / 48.0,
+  prompt-long 4406 / 52.7, prompt-xl 18818 / 50.5, multiturn-warm 144 / 45.6 (TTFT / TPOT): slow from ~2 min in, back
+  by the block's end; later rounds' TPOT ~45-46.5 on balanced / prompt-long.
+- MTLCompilerService CPU 0 % throughout (5 s samples): not a cold shader cache. run.py's per-request page-ins 0.8-8.4 MB
+  in every round-0 request: not paging. The Photos daemons are paused once at session start (before any block).
+- Next: GPU MHz / W time series (powermetrics, timestamped) from the first block of the next session.
+- LEAD (session 6, powermetrics thermal sampler): right after lokinfer's round-0 block macOS reported thermal pressure
+  "Heavy" (-> Moderate -> Nominal over ~1 min) while run.py's cool-down only watched the die (51-52 C). A hot chassis
+  lets the first heavy block escalate into throttling after ~2 min. Staged fix (applied after session 6, all engines):
+  mac_wait_cool also waits for NSProcessInfo.thermalState == 0 (no sudo), cap 600 s.
+- Refined (session 6 pressure timeline): Heavy pressure is reached in EVERY engine's block (lokinfer 03:53, llama.cpp
+  03:56, MLX 04:01; likely prompt-xl), so it is not lokinfer-specific. What is specific to round 0: its cool-down lasted
+  20 s (the die read 50.9 C at once after my earlier runs) vs 91-102 s before every later block, so the first block
+  starts with a warmer chassis and escalates sooner (balanced / prompt-long). Staged fix: a 90 s idle floor before every
+  block + die target + thermal state nominal (scripts/mac_wait_cool.py), equal start state for every engine.
+
+## 2026-12-01 · session 6 recorded: Mac 8B #1 on all 12 cells (first time) · result
+- Served page (session 2026-12-01T03-49-16): TTFT 6 / 6 (chat-short 271 vs 301, answer-long 601 vs 624, balanced
+  2039 vs 2112, prompt-long 3928 vs 4117, prompt-xl 17183 vs 17763, multiturn-warm 138 vs 147: x1.034-1.108), TPOT
+  6 / 6 (x1.039-1.063). Not "explode" yet: margins 3-11 %, lokinfer's round 0 still slow (spreads prompt-long +-556,
+  prompt-xl +-1643). Next session on the equalized cool-down (90 s floor + die + thermal state nominal).

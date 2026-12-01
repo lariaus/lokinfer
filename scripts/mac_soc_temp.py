@@ -36,6 +36,20 @@ def read():
     return out
 
 
+def thermal_state() -> int:
+    """NSProcessInfo.thermalState (no sudo): 0 nominal, 1 fair, 2 serious, 3 critical. macOS throttles on this
+    system-wide state (chassis / skin), which can stay raised after the die has cooled (2026-12-01: powermetrics showed
+    "Heavy" pressure after lokinfer's first block while the die read 51 C)."""
+    objc = ctypes.cdll.LoadLibrary(ctypes.util.find_library("objc"))
+    ctypes.cdll.LoadLibrary("/System/Library/Frameworks/Foundation.framework/Foundation")
+    objc.objc_getClass.restype = ctypes.c_void_p
+    objc.sel_registerName.restype = ctypes.c_void_p
+    send = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(("objc_msgSend", objc))
+    send_l = ctypes.CFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p)(("objc_msgSend", objc))
+    pi = send(objc.objc_getClass(b"NSProcessInfo"), objc.sel_registerName(b"processInfo"))
+    return int(send_l(pi, objc.sel_registerName(b"thermalState")))
+
+
 def die_max() -> float:
     return max(v for k, v in read().items() if "tdie" in k)
 

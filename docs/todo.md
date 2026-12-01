@@ -221,10 +221,10 @@ is complete, then resumes on main.
       user since 2026-12-01 02:54)
     - Search online first: llama.cpp small-batch prefill (mul_mm vs mul_mv_ext for 8-128 rows), MLX steel GEMM for
       small M, metal-flash-attention short-sequence attention
-  - [~] L8.17 Scorecard 3, E2E (recorded scenarios): session 5 (2026-12-01, all new defaults in-model): Mac 8B TTFT 3 / 6
-    (LOSE answer-long 646 vs 626, prompt-long 4009 vs 3990, prompt-xl 17496 vs 17297), TPOT 6 / 6 -> lokinfer's round 0
-    is slow in every session (prompt-long +15-20 %, TPOT +10-20 %) while rounds 1-2 win every long cell: find + fix the
-    first-block slowdown (paging sampler from the session start next); iPhone 1B re-record running (L8.18)
+  - [~] L8.17 Scorecard 3, E2E (recorded scenarios): session 6 (2026-12-01): Mac 8B TTFT 6 / 6 (x1.034-1.108), TPOT
+    6 / 6 (x1.039-1.063) -- first all-cells win, margins thin; round-0 slowdown = uneven idle before the first block
+    (20 s vs 91-102 s; thermal pressure Heavy is reached in every engine's block) -> cool-down now 90 s floor + die +
+    thermal state nominal; next session to firm up; iPhone 1B 6 / 6 (re-record pending: phone with the user)
   - [~] L8.14 (user, 2026-11-30: "to explode you need to also beat them at the kernel shapes of long prompts; probably
     kernel work first") kernel race at the 8B prefill shapes, sustained under the power cap (each op 8 s, power
     measured), lokinfer vs MLX: qkv / o / gate|up / down at 1024 + 2048 rows, then attention at the 8k chunk shapes;

@@ -1790,3 +1790,5 @@ Night (phone back, autonomous):
 - 2026-12-01 03:09 (L8.15, kernels first per user): chain races: decode GEMV attn-side win 6 %, MLP tie (bandwidth); decode attention win at every length; independent-batch race was biased by MLX concurrent encoders.
 - 2026-12-01 03:33 (L8.16): forward-pass rows re-recorded today WITHOUT the documented 8 s per-case idle (LOKINFER_BENCH_COOL_S=8, docs/models/llama3.md); re-recording all 3 engines with it.
 - 2026-12-01 03:48 (L8.15/L8.16): Mac kernels done (MLP GEMV tie accepted by user, proven ceiling); Mac forward pass re-recorded with 8 s idle: 8/8 WIN. Next per order: iPhone kernels/forward (phone with user) -> Mac E2E round-0 investigation.
+- 2026-12-01 03:49 (L8.17): Mac E2E session 6 recording (per-request page-ins + MTLCompilerService sampler) to diagnose the slow round 0.
+- 2026-12-01 04:30 (L8.17): session 6 recorded: Mac 8B TTFT 6/6, TPOT 6/6 (first all-cells win, x1.03-1.11); cool-down now 90 s floor + thermal state nominal.
