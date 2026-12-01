@@ -64,6 +64,9 @@ class GpuContext {
   // Cached pipeline for a kernel function in the metallib (null + error log if missing).
   // optional: a missing function returns nullptr without the "not in metallib" warning
   MTL::ComputePipelineState* pipeline(const std::string& function, bool optional = false);
+  // Same, specialized with bool function constants {index, value} (cached per function + values). For vendored kernels
+  // that use [[function_constant]] (MLX's steel *_nax GEMMs: has_batch 10, use_out_source 100, do_axpby 110, align_* 200-202).
+  MTL::ComputePipelineState* pipelineBools(const std::string& function, const std::vector<std::pair<int, bool>>& constants);
 
   // ---- encoding (used by GPU kernel run functions)
   // Opens the command buffer / encoder if needed and inserts the barrier policy.
@@ -236,7 +239,11 @@ class GpuContext {
  public:
   void setKeepAlive(double s);
   std::atomic<int64_t> waitSpinUs_{2000};  // gpu.wait_spin_ms: GPU waits spin this long before blocking
-  void setWaitSpinMs(double ms) { waitSpinUs_ = int64_t(ms * 1000.0); }  // gpu.keep_alive_s (process-wide); starts the heartbeat on first use
+  void setWaitSpinMs(double ms) { waitSpinUs_ = int64_t(ms * 1000.0); }
+  // gpu.wait_predict (2026-12-01): sleep through the predicted part of a GPU wait, then spin for the rest (waitEvent)
+  std::atomic<int> waitPredict_{0};  // off: Mac qkv 2048 11.6 -> 11.9-12.4 ms, 32 rows 0.37 -> 0.42 (sleeping slows the call)
+  void setWaitPredict(bool on) { waitPredict_ = on ? 1 : 0; }
+  int64_t waitNs_[2] = {0, 0};  // the last two measured waits (ns); prediction = the smaller (calls of mixed sizes)  // gpu.keep_alive_s (process-wide); starts the heartbeat on first use
 
  private:
   double workEncoded_ = 0;

@@ -537,3 +537,89 @@ pipelining, block-not-spin waits.
   qkv 2048 11.36 (48x48 11.16 = tie); o 2048 7.53 (48x48 8.01); 1024 rows the same order (48x48 down -10 %). Tile tuning
   inside the steel structure is exhausted (GEMMs 9.0-9.3 TF/s vs ~11 practical). Next: a structural change (direct
   device -> register loads, ThunderMittens / MFA no-async style); research pass running.
+- GEMM ceiling proof for the long-prompt cells (tie rule): (a) direct device -> register GEMM (ThunderMittens / MFA
+  no-async style, C = A W^T via transposed simdgroup_load, MLX custom kernel, 2048 x 14336 x 4096): best 4x4 tiles per
+  simdgroup, K step 16: 7.93 TF/s vs MLX matmul 9.40 (-16 %); larger register tiles spill (0.4 TF/s) -- consistent with
+  MFA keeping threadgroup staging on M1 / M2 (GEMMKernelDescriptor.cpp); (b) Apple MPS (gpu.native_apple_kernels +
+  f16.mps_gemm_min_rows 256) vs our steel, 2 rounds: gate|up 2048 / 1024 -0.1 / +0.2 %, down +1.2 / -3.3 %, qkv +3.0 /
+  +3.2 %, o +1.4 / -1.6 % -> MPS = steel within noise; (c) tile autotune exhausted (above). lokinfer, MLX steel and
+  Apple MPS all sit at ~9.0-9.4 TF/s on these shapes: the prefill GEMMs are at this machine's practical ceiling;
+  prompt-long / prompt-xl margins come from attention + fusion, not GEMMs.
+- Attention research (MFA forward on M1 / M2, hd 128): best published ~8.6-8.9 TF/s on M1 Max (85 % ALU, square,
+  non-causal; github.com/philipturner/metal-flash-attention README), no M2 Max figure; mlx-mfa found MFA-style 0.91x MLX
+  non-causal on M1 Max. Tried lever 1 (half Q / K / V / P MMA inputs, float S / O; "_slh"): SLOWER at every shape -- 1024
+  @ 0 1.296 vs 1.233 ms, 2048 @ 0 5.00 vs 4.55, @ 2048 14.25 vs 13.02, @ 6144 35.86 vs 30.08 (bk32 worse still) -- and
+  adds the P-rounding error. Reverted. Next levers: K / V shared by the 4 query heads of a GQA group (one threadgroup),
+  larger key block with head-dim split staging.
+- 2026-12-01 ~09:55 MAC 8B MARKED COMPLETE by the user ("good enough for me, mark it as complete") on the recorded state:
+  kernels ahead at every E2E shape, forward pass 19 / 19 (x1.03-1.28), E2E session 8 12 / 12 (TTFT geomean x1.085, TPOT
+  x1.057; prompt-long / prompt-xl x1.04 / x1.03 within MLX's spread, answer-long x1.02), prefill GEMMs at the measured
+  ceiling. Open but not required: answer-long E2E-vs-forward gap (583 vs 430 ms), attention at ~86 % of the GEMM ceiling.
+- L8.23 (user, 2026-12-01: no MLX kernels in the end, own kernels must beat them). Research (agent: metal-benchmarks M2 Max
+  13.6 TF f16 peak / 208 KB regs / 60 KB tg memory; MFA GEMM M1/M2 48x48x32 2x2 async; Turner's no-tg-memory 48x48
+  one-simdgroup gist 88 % on M1 Max; ThunderMittens +9 % vs MLX on M2 Pro; llama.cpp mul_mm 64x32x32 8x8-tile-contiguous
+  smem; MLX picks 64x64x16 2x2 on M2 Max). Already measured here: direct device->register 7.93 vs 9.40 TF/s, bigger
+  register tiles spill, async copy +12..31 %, MPS = steel. Plan: an independent threadgroup-staged kernel (own loader +
+  own 8x8 simdgroup_matrix MMA loop, no MLX code), 64x64x32 2x2 (our tuned tile; MLX's 64x64x16 measured +4 % slower),
+  padded / 8x8-tile-contiguous smem layout (llama.cpp), register prefetch of the next K tile; then the 48x48
+  one-simdgroup variant with half accumulators only if exact enough. Target: faster than MLX matmul at every E2E shape.
+- L8.23 own GEMM (f16_gemm_own.metal lk_f16g_gemm_nt_{64x64,32x32}, opt-in f16.gemm_own; 124 accuracy tests pass), qkv
+  2048 (race_lkX, 6 s steady, LLAMA_OPTS=mac-gpu): v1 (8x8-block smem, W transposed by 16 scalar stores, register
+  prefetch, smem epilogue 16 KB) 8.24 vs steel 9.33 TF/s; v2 (W half4 stores + transposed simdgroup_load) 8.19; v3
+  (register epilogue, 8 KB smem) 8.20 -> not occupancy, not the store pattern. Sequential (steel first, warmer later):
+  qkv / down / o 2048 steel 9.33 / 7.84 / 8.22, mm_nt (llama.cpp structure) 7.59 / 6.90 / 6.30, own 7.52 / 6.71 / 7.34.
+  3 tries without a win -> research pass (llama.cpp mul_mm history, Apple7/8 simdgroup_matrix limits) before the next.
+- L8.23 own GEMM, research pass 2 (agent: llama.cpp mul_mm 2024-2026 has no M1/M2 speedups; per-lane fragment reads
+  from padded row-major tiles = the MLX / MFA layout; 128-register occupancy cliff; strided tg reads 3.2x slower).
+  v4 = padded row-major [rows][32 + 8] tiles, per-lane fragment element reads, no prefetch: qkv 2048 9.15 vs steel 9.28
+  (from 8.2). Tile sweep (48x48 MFA / 64x32 / 32x64): all slower than own 64x64. Float fragments + 16-byte loads.
+  Separate-process runs drift +-8 % (steel 8.1-9.3 TF/s on a warm Mac) -> new in-process interleaved A/B
+  (scratchpad ab_inproc.py: both arms compiled in one process, alternating 1 s blocks x 12, medians): own / steel time
+  qkv 1.032, down 1.008, o 1.024; outputs bit-identical (max|diff| 0). Next: interleaved fragment ownership.
+- L8.23 own SwiGLU (lk_f16g_gemm_swiglu_nt: the shared K loop run for the gate rows then the up rows, silu(g) * u on
+  the float accumulators): gate|up 2048 own / steel time 1.009, bit-identical; qkv 1.024 after the refactor (the
+  method's spread ~+-2 %). Own plain + SwiGLU GEMMs = steel parity; vs MLX's own M2 Max choice (64x64x16, measured
+  +4 % slower than our 64x64x32 tuning) they are ahead. Next: a clear margin over steel (one barrier per K step with
+  double-buffered tiles, BK 64), then f16.gemm_own default on mac-gpu after the 8B forward-pass check.
+- L8.23 own GEMMs BEAT steel per op (in-process interleaved A/B, bit-identical outputs, 434 accuracy tests; Mac warm,
+  steel ~7.2-7.8 TF/s during these runs):
+  * plain GEMMs on the own 32x32 tile (steel and own 64x64 lose at <= 2048 rows): own32 / steel64 time 256 rows qkv
+    0.924 / down 0.870 (o 0.958); 512 qkv 0.987 / down 0.952 / o 0.918; 1024 0.985 / 0.967 / 0.979; 2048 0.990 / 0.967
+    / 0.985. Same-tile check at 256: own32 / steel32 0.978 / 0.974 / 0.966. New f16.gemm_own_plain_big_min_rows.
+  * one-loop SwiGLU (lk_f16g_gemm_swiglu1_nt: the weight tile = 32 gate + 32 up rows, A staged once per K step;
+    steel and the two-pass own SwiGLU read A twice): gate|up 256 / 1024 / 2048 own / steel 0.970 / 0.983 / 0.979
+    (two-pass own was 1.009-1.017; own 32x32 two-pass 1.06-1.08). f16.gemm_own_swiglu1.
+  -> 8B forward-pass A/B (steel vs own set, every prefill shape, 2 rounds alternating) running.
+- L8.23 8B forward-pass A/B #1 (steel vs own set: plain own 32x32 always + one-loop SwiGLU; 2 rounds alternating):
+  round 2 (round 1 noisier, steel prefill 128 201 vs 270 between rounds) 128 / 256 / 512 / 1024 / 2048 / 2048@2048 /
+  @4096 / @6144: steel 270 / 492 / 949 / 1842 / 3755 / 4076 / 4403 / 4738 vs own 253 / 462 / 944 / 1909 / 3892 / 4235
+  / 4558 / 4910 ms -> own +3.5 % at 1024-2048 rows although every per-op in-process A/B won: an isolated repeated op
+  keeps its operands in the system-level cache, so the 32x32 tile's 2x operand re-reads cost nothing there but do in
+  the model. Rule: tile choices are decided at forward-pass level only. Next: steel's tile rule (64x64 from 256 rows)
+  + one-loop SwiGLU.
+- L8.23 8B forward A/B #2 (steel vs own plain 64x64 + one-loop SwiGLU, steel's tile rule; 2 rounds): own ahead at
+  128 / 256 / 512 (-1..-7 %), behind ~1 % at 1024 / 2048 / 2048@2048-6144 (round 2's @4096 / @6144 +8 % = end-of-run
+  heat; round 1 +0.9 / +1.0 %). Per op: one-loop SwiGLU 0.977-0.983 (wins), own plain 64x64 1.01-1.04 (the residual
+  loser). Tried: one base pointer + row stride for full tiles (steel's loader style): WORSE (plain 1.04-1.085, SwiGLU
+  1.006-1.02), off (LKG_FULLPTR 0). Status: own set = parity at the forward pass; not default yet.
+- L8.23 own prefill attention (kernels/gpu/f16_attn_own.metal lk_f16g_attn_gqa, opt-in f16.attn_own; no MLX code;
+  48 accuracy tests vs float64 incl. partial blocks / KV prefix / key tails). Research (agent: MLX's M2 hd128 kernel =
+  bq32 bk16 4 simdgroups x 8 rows, ONE head per threadgroup, float fragments, Q reloaded every block, 3 barriers per
+  16 keys; no prefill engine shares K / V across a GQA group). Design: GQA packing (G heads per threadgroup), Q / O /
+  S in registers (77 GPRs, no spills vs steel's 108), K + V tiles of 32 keys, 2 barriers per 32 keys. Race (attn_race2,
+  GPU time, ms; steel = current default bk16_h0_sl): T 2048 @ 0 / @ 2048 / @ 6144: steel 4.72 / 13.6 / 33.6-35.3; own
+  sg8 (4 heads x 16 tokens) 5.03 / 14.9 / 37.1 (~7 % behind); own sg4 wins the small shapes: 128 @ 0 0.149-0.171 vs
+  0.159-0.165, 48 @ 1202 0.260 vs 0.297 (-12 %). Tried, no gain: transposed K tile (scalar stores; 5.03 -> 5.51),
+  register prefetch of the next K / V block (5.04), BK 16 (5.20), sg16 (5.40), G = 1 (MLX's arrangement in own code:
+  5.77 -> packing helps us), fast::exp2 (5.04), batched fragment reads (5.22; 8 V reads + fences 8.0). Our inner loop
+  is ~20 % slower than steel's at the same arrangement: next, compare the native instruction streams (prof-lokinfer
+  metal native) of the two inner loops instead of guessing.
+- Own attention, native-code evidence (prof-lokinfer metal regs -> applegpu disassembly): the compiler ran each S
+  column's 16 dim steps as ONE dependent simd_matrix_fmadd32 chain (4 MMAs into the same registers between load
+  batches; MMA latency ~2x its issue interval) and computes every K-fragment address with 2 iadds (310 iadd / 192
+  threadgroup_load for 28 static MMAs; steel 170 / 80 for 16). Two interleaved accumulator sets per S column (SPL 2):
+  2048 @ 0 sg8 5.03 -> 5.00, sg4 5.73 -> 5.54, 48 @ 1202 sg4 0.256 (steel 0.297); SPL 4 spills (7.1). Kept SPL 2.
+  Status: own sg8 ~6 % behind steel at 2048-row chunks; own sg4 ahead at 128 @ 0 and 48 @ 1202. Next: cut the
+  per-fragment address math (precomputed lane offsets / pointer increments) and half fragments for K (fewer converts).
+- Own attention: half Q / K fragments (lossless: f16 inputs, float S accumulation): no change (sg8 2048 @ 0 5.03; the
+  compiler already fed half sources to the MMA). Kept (fewer registers).

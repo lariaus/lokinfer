@@ -3549,6 +3549,120 @@ LKO_GEMM_FR(4, 1)
 LKO_GEMM_FR(1, 2)
 LKO_GEMM_FR(2, 2)
 LKO_GEMM_FR(4, 2)
+// 2026-12-01 (L8.22): up to 48 rows in one block (weights read once): RT 3-6, NT 1 / 2
+LKO_GEMM_FR(1, 3)
+LKO_GEMM_FR(2, 3)
+LKO_GEMM_FR(1, 4)
+LKO_GEMM_FR(2, 4)
+LKO_GEMM_FR(1, 5)
+LKO_GEMM_FR(2, 5)
+LKO_GEMM_FR(1, 6)
+LKO_GEMM_FR(2, 6)
+
+// ---- few-row GEMM, staged activations (2026-12-01, L8.22: iPhone prefill of 17-48 rows, e.g. a multi-turn chat's 48
+// new tokens; research: weights read once from DRAM, all M rows in one threadgroup, activations staged). Same weight
+// path as lk_f16o_gemm_fr (each lane loads 16 contiguous halves of a W row per 64-wide K chunk straight into registers;
+// MMA step s uses chunk element 8 j + s for fragment column j), but the activation fragments come from threadgroup
+// memory instead of registers: each simdgroup stages its chunk's x[m0 .. m0 + 8 RT, 64] permuted (slot 8 s + j holds
+// k = 8 j + s) so step s is one simdgroup_load per row tile. Registers: RT x NW accumulators + 1 activation fragment.
+// The staging area aliases the reduction buffer (used only after the K loop). NSG simdgroups split K.
+template <uint NT, uint RT, bool SWIGLU>
+[[kernel]] void lk_f16o_gemm_fr2(const device half* x [[buffer(0)]], const device half* w [[buffer(1)]],
+                                 device half* out [[buffer(2)]], const device half* res [[buffer(3)]],
+                                 constant LkF16oFrParams& p [[buffer(4)]], uint2 tg [[threadgroup_position_in_grid]],
+                                 ushort lane [[thread_index_in_simdgroup]], ushort sg [[simdgroup_index_in_threadgroup]]) {
+  constexpr uint NW = SWIGLU ? 2 * NT : NT;
+  constexpr uint XS = 64 * 8 * RT;  // halves per simdgroup staging slot: 64 k x 8 RT rows
+  threadgroup float red[4096];
+  threadgroup half* xs = reinterpret_cast<threadgroup half*>(red) + sg * XS;
+  const short fm = lko_fr_fm(lane), fn = lko_fr_fn(lane);
+  const uint r0 = tg.x * (8 * NT), m0 = tg.y * (8 * RT), k = p.k, n = p.n;
+  const device half* wp[NW];
+  _Pragma("clang loop unroll(full)")
+  for (uint t = 0; t < NT; ++t) {
+    const uint row = min(r0 + 8 * t + fm, n - 1);
+    wp[t] = w + size_t(row) * k + 16 * (fn / 2);
+    if (SWIGLU) wp[NT + t] = w + size_t(n + row) * k + 16 * (fn / 2);
+  }
+  simdgroup_float8x8 mc[RT][NW];
+  _Pragma("clang loop unroll(full)")
+  for (uint rt = 0; rt < RT; ++rt) {
+    _Pragma("clang loop unroll(full)")
+    for (uint t = 0; t < NW; ++t) mc[rt][t] = make_filled_simdgroup_matrix<float, 8>(0.0f);
+  }
+  const uint nch = k / 64;
+  for (uint g = sg; g < nch; g += p.nsg) {
+    // stage x[m0 + r, 64 g + kk] at slot (8 (kk % 8) + kk / 8) * (8 RT) + r (rows past M: zero)
+    for (uint idx = lane; idx < 8 * RT * 16; idx += 32) {
+      const uint r = idx / 16, q = idx % 16;  // row r, 4-wide k group q (kk = 4 q .. 4 q + 3)
+      const uint row = m0 + r;
+      half4 v = row < p.m ? *(const device half4*)(x + size_t(row) * k + 64 * g + 4 * q) : half4(0.0h);
+      _Pragma("clang loop unroll(full)")
+      for (uint e = 0; e < 4; ++e) {
+        const uint kk = 4 * q + e;
+        xs[(8 * (kk % 8) + kk / 8) * (8 * RT) + r] = v[e];
+      }
+    }
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    half4 wv[NW][4];
+    _Pragma("clang loop unroll(full)")
+    for (uint t = 0; t < NW; ++t) {
+      const device half4* wr = (const device half4*)(wp[t] + 64 * g);
+      wv[t][0] = wr[0]; wv[t][1] = wr[1]; wv[t][2] = wr[2]; wv[t][3] = wr[3];
+    }
+    _Pragma("clang loop unroll(full)")
+    for (uint s = 0; s < 8; ++s) {
+      simdgroup_half8x8 mb[RT];
+      _Pragma("clang loop unroll(full)")
+      for (uint rt = 0; rt < RT; ++rt) simdgroup_load(mb[rt], xs + (8 * s) * (8 * RT) + 8 * rt, 8 * RT);
+      _Pragma("clang loop unroll(full)")
+      for (uint t = 0; t < NW; ++t) {
+        simdgroup_half8x8 ma;
+        ma.thread_elements()[0] = s < 4 ? wv[t][0][s % 4] : wv[t][1][s % 4];
+        ma.thread_elements()[1] = s < 4 ? wv[t][2][s % 4] : wv[t][3][s % 4];
+        _Pragma("clang loop unroll(full)")
+        for (uint rt = 0; rt < RT; ++rt) simdgroup_multiply_accumulate(mc[rt][t], ma, mb[rt], mc[rt][t]);
+      }
+    }
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);  // staging done: red is the reduction buffer from here on
+  _Pragma("clang loop unroll(full)")
+  for (uint rt = 0; rt < RT; ++rt) {
+    _Pragma("clang loop unroll(full)")
+    for (uint t = 0; t < NW; ++t) {
+      red[((sg * RT + rt) * NW + t) * 64 + 2 * lane + 0] = mc[rt][t].thread_elements()[0];
+      red[((sg * RT + rt) * NW + t) * 64 + 2 * lane + 1] = mc[rt][t].thread_elements()[1];
+    }
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  for (uint idx = sg * 32 + lane; idx < RT * NT * 64; idx += p.nsg * 32) {
+    const uint rt = idx / (NT * 64), t = (idx / 64) % NT, q = idx % 64;
+    float a = 0.0f, b = 0.0f;
+    for (uint s2 = 0; s2 < p.nsg; ++s2) {
+      a += red[((s2 * RT + rt) * NW + t) * 64 + q];
+      if (SWIGLU) b += red[((s2 * RT + rt) * NW + NT + t) * 64 + q];
+    }
+    const uint row = r0 + 8 * t + lko_fr_fm(q / 2), col = m0 + 8 * rt + lko_fr_fn(q / 2) + q % 2;
+    if (row < n && col < p.m) {
+      float v = SWIGLU ? lko_silu_mul(a, b) : a;
+      if (!SWIGLU && p.has_res) v += float(res[size_t(col) * n + row]);
+      out[size_t(col) * n + row] = half(v);
+    }
+  }
+}
+
+#define LKO_GEMM_FR2(NT, RT)                                                                                         \
+  template [[host_name("lk_f16o_gemm_fr2_" #NT "x" #RT)]] [[kernel]] void lk_f16o_gemm_fr2<NT, RT, false>(           \
+      const device half*, const device half*, device half*, const device half*, constant LkF16oFrParams&, uint2,     \
+      ushort, ushort);                                                                                               \
+  template [[host_name("lk_f16o_gemm_fr2_" #NT "x" #RT "_swiglu")]] [[kernel]] void lk_f16o_gemm_fr2<NT, RT, true>( \
+      const device half*, const device half*, device half*, const device half*, constant LkF16oFrParams&, uint2,     \
+      ushort, ushort);
+LKO_GEMM_FR2(1, 6)
+LKO_GEMM_FR2(2, 6)
+LKO_GEMM_FR2(4, 6)
+LKO_GEMM_FR2(2, 4)
 
 // ---- 8-bit weights: MLX affine int8, group 64 (the Llama 3 8-bit port; docs/impl-notes/llama3-q8-port-plan.md) ----
 // Weights q u8[N, K], scales / biases f16[N, K / 64]: w = s * q + b. Decode (M = 1) GEMV with K split across the

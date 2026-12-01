@@ -811,14 +811,38 @@ class Session {
       v.owner = std::shared_ptr<void>(mem, std::free);
       v.data = mem;
     }
+    // Repeated calls write into the first call's output tensors (caller-provided outputs, bound in place) instead of
+    // allocating and GPU-wrapping fresh ones every call (2026-12-01, L8.22: iPhone qkv 2048 [2048, 3072] f16 = 12 MB
+    // per call; 0.195 ms from the call's start to the GPU's, MLX Swift's buffer cache reuses its output buffers and the
+    // E2E session binds preallocated outputs). The returned tensors hold the last call's results.
+    std::vector<rt::OwnedTensor> kept;
+    std::vector<rt::TensorView> reuse;
     for (uint32_t r = 0; r < warmup + std::max<uint32_t>(iters, 1); ++r) {
       const double h0 = cbRecording_ && r >= warmup ? rt::GpuContext::hostTime() : 0.0;
       auto t0 = std::chrono::steady_clock::now();
-      LK_RETURN_IF_ERROR(e.run(views, outs));
+      LK_RETURN_IF_ERROR(reuse.empty() ? e.run(views, outs) : e.run(views, outs, reuse));
       auto t1 = std::chrono::steady_clock::now();
       if (r >= warmup) times.push_back(std::chrono::duration<double, std::nano>(t1 - t0).count());
       if (cbRecording_ && r >= warmup) cbWindows_.emplace_back(h0, rt::GpuContext::hostTime());
+      if (reuse.empty() && !outs.empty()) {
+        bool ok = true;
+        for (const rt::OwnedTensor& o : outs) ok = ok && o.storage && o.storage->data;
+        if (ok) {
+          kept = outs;
+          for (const rt::OwnedTensor& o : kept) {
+            rt::TensorView v;
+            v.data = o.data();
+            v.dtype = o.dtype;
+            v.shape = o.shape;
+            v.mtlBuffer = o.storage->mtlBuffer;
+            v.mtlOffset = o.byteOffset;
+            v.owner = o.storage;
+            reuse.push_back(std::move(v));
+          }
+        }
+      }
     }
+    if (!reuse.empty()) outs = kept;
     return Status::ok();
   }
 

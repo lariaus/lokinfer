@@ -91,7 +91,11 @@
   "_why_f16.mx8_gemv": "MXFP8 decode C=1024 tune (4 rounds): 8x1 31.80, 4x2 31.86, 8x2 31.89, 2x4 32.51, 3x4 32.77, 4x4 (default) 33.41 ms. MXFP4: every 16-value shape within 0.3 % (4x4 kept)",
   "f16.mx_staged_max_rows": "1024",
   "f16.mx_staged_min_rows": "17",
-  "_why_f16.mx_staged_max_rows": "MX ports (2026-11-28, iPhone 3B, alternating): 17-1024 rows on the staged MX tensor GEMM (lk_f16t_gemm[_gu]_mx*st_nax: the 4-bit port's double-buffered staging, MLX's qmm_t_nax_staged structure, exact decoders): MXFP4 prefill 128 97.4 -> 80.4 ms, 512 358.8 -> 314.6 (MLX Swift 104.7 / 352.0); MXFP8 prefill 128 93.8 -> 85.4 (phone serious), 512 inconclusive while throttled (cool A/B queued)."
+  "_why_f16.mx_staged_max_rows": "MX ports (2026-11-28, iPhone 3B, alternating): 17-1024 rows on the staged MX tensor GEMM (lk_f16t_gemm[_gu]_mx*st_nax: the 4-bit port's double-buffered staging, MLX's qmm_t_nax_staged structure, exact decoders): MXFP4 prefill 128 97.4 -> 80.4 ms, 512 358.8 -> 314.6 (MLX Swift 104.7 / 352.0); MXFP8 prefill 128 93.8 -> 85.4 (phone serious), 512 inconclusive while throttled (cool A/B queued).",
+  "f16.attn_nax": "1",
+  "_why_f16.attn_nax": "2026-12-01 (E2E L8.20): MLX v0.32.4 attention_nax's structure (kernels/gpu/f16_attn_nax.metal) vs lk_f16t_attn_gqa_nax v7, Llama 1B heads, device-timed, 2 rounds: T 2048 at keys 0 / 2048 / 4096 / 6144 1.92 / 5.74-5.79 / 9.20-9.31 / 12.20-12.22 vs 1.98-2.06 / 6.02-6.08 / 9.82-9.96 / 13.79-13.99 ms (-4 / -5 / -6 / -12 %); T 128 / 256 / 1024 unchanged. MLX Swift's kernel: 2.07 / 5.47 / 8.75 / 12.21. Device kernel tests vs float64 green (12).",
+  "f16.attn_decode_nsg": "8",
+  "_why_f16.attn_decode_nsg": "2026-12-01: nsg 4 looked better in decode-attention chains (1280-8320 keys -2..-10 %) and the forward pass (decode C=1280 / 1536 20.42 / 20.53 vs 20.34 / 20.46: a tie), but in E2E (cache capacity 8448, GPU-side split count) multiturn-warm decode timed 388 ms then 4.97 ms per token (impossible: floor ~19 ms) with nsg 4 and 20.1 with nsg 8 -> nsg 8 kept; nsg 4 + pos-free decode is a bug to investigate (L8.22)."
  },
  "iphone-cpu": {}
 }

@@ -962,6 +962,13 @@ Llama 3 4-bit port (2026-11-18; docs/optimization-diaries/llama3-q4-*.md, kernel
   giving no gain beyond ~1 % (noise). Example: Llama 8B decode gate|up / down GEMVs, every engine at ~338 GB/s vs a
   ~357 GB/s read ceiling, six kernel structures within 0.5 %. Race decode kernels as dependent chains (concurrent
   encoders overlap independent kernels in a batch microbench).
+- Every-shape scorecards (Llama 3, 2026-12-01): kernels and forward pass must be raced at every op shape the E2E
+  scenarios run (prefill chunks at their cached-key positions, multiturn new tokens over the prefix, every decode
+  position, the reference's own chunking), measured the standard way (warm-up, steady state). A lead on hand-picked
+  shapes hid an E2E tie (Mac balanced: the 1024-row chunk ran a 32x32 tile -> fixed, x0.99 -> x1.09) and a thin
+  prompt-xl lead (iPhone: attention at cached keys lost 11-14 % -> MLX attention_nax port, -4..-12 %).
+- Ceiling proof for GEMMs: tile autotune + Apple's own kernels (MPS) + an alternative structure (direct-load GEMM) all
+  equal or worse -> at the ceiling (Mac M2 Max prefill GEMMs ~9.0-9.4 TF/s).
 - Power-capped phases (Llama 8B, M2 Max, 2026-12-01): right after a long decode the GPU firmware holds the next prefill
   near ~30 W (1030-1170 MHz instead of 1368 MHz at 46 W from idle). There, wall time = energy / power cap: lokinfer's
   prefill used ~7 % fewer GPU cycles than MLX but drew ~10 % more W per MHz, so both spent ~60 J per 1k prefill and
@@ -970,5 +977,6 @@ Llama 3 4-bit port (2026-11-18; docs/optimization-diaries/llama3-q4-*.md, kernel
   latency-critical activity) and command-buffer queue depth did not change the state (firmware DVFS, no public API).
 
 **What "explode the references" means (user, revised 2026-12-01):** (1) lead the fastest references on all three levels independently -- kernels, forward pass, E2E pipeline -- so the leads compound into a faster E2E; (2) have tried really hard to beat ourselves, not only the references, and be close to the measured hardware ceilings (decode: bytes per token vs practical read bandwidth; prefill: TF/s vs sustained compute peak). A tie only at a proven ceiling.
+**NEVER SKIP AHEAD (user, 2026-12-01, asked many times):** Level 1 kernels at every E2E shape must win before the Level 2 forward pass starts, Level 2 before Level 3 E2E -- no "quick" E2E record with losers open; every step begins with its own online research pass; status updates go level by level with the open losers.
 **Every shape, every state (user, 2026-12-01: "update the doc to mention that explicitly, that it's every shape"):** the kernel and forward-pass scorecards must cover EVERY op shape that ANY E2E scenario executes on that device -- derived from the scenarios, never hand-picked; measured the standard way (warm, steady state, idle GPU; user, 2026-12-01: kernel benches in a post-decode state are "terrible, no one does that"). Per scenario: every prefill chunk (its row count AND its cached-key position: prompt-xl = chunks at keys 0 / 2k / 4k / 6k; multiturn-warm = the new tokens over the cached prefix), every decode position up to isl + osl, every op of the layer (qkv, attention, o, gate|up + SwiGLU, down, norms, LM head, sampling) and each engine's own chunking for the reference side. A level is "led" only when every case on that list wins; a lead on a subset says nothing about E2E (2026-12-01: kernels + forward pass "all ahead" from an idle GPU and 2k-token prefills only, while the Mac long prompts tied after a decode and iPhone prompt-xl led by only x1.05 -- long-context prefill attention and the post-decode state were never raced).
 **Slow E2E cell -> its shapes at kernel level first (user, 2026-12-01: "as soon as you see a slow E2E, test those shapes at kernel level and optimize them first"):** a tie or thin lead on an E2E cell is answered by racing that scenario's op shapes at kernel level against the reference and optimizing the losers there, then the forward pass at those shapes, then re-recording E2E -- never by E2E-level experiments first.

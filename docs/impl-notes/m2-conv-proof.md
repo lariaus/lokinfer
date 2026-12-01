@@ -104,6 +104,9 @@ device memory: 0.4 TF), with/without `-frecord-sources -gline-tables-only` (no c
 bottleneck: MLX's kernel runs *faster* through it than through MLX. The hand-written kernel is. Decision:
 - **vendor MLX's steel kernels** (MIT, © Apple; GEMM loaders/MMA, implicit-GEMM conv) under
   `third_party/mlx_steel/` with the license, and build lokinfer's GPU GEMM/conv on them;
+  **superseded 2026-12-01 (the user's rule):** this was the porter's decision, never the user's; lokinfer ships no MLX
+  kernel in the end. Vendored code stays only for opt-in experiments, and every steel-based default is replaced by
+  lokinfer's own kernel that beats it (todo L8.23; the own f16 GEMM `kernels/gpu/f16_gemm_own.metal` first);
 - **channel-last `[L, C]` layout for the GPU frame-rate path** (MLX and kokoro.cpp both use it; steel's conv
   loaders expect it);
 - lokinfer's fused prologue/epilogue (AdaIN affine + Snake/leaky on load, bias/residual/stats on store) is

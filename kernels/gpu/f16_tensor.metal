@@ -375,7 +375,7 @@ inline void lkt_fkloop(thread lkt_ffrag (&C)[NB][TM][TN], const device half* A, 
   if (tail > 0) lkt_fstep<TM, TN, NB, TB, true, RELAXED>(C, A, B, lda, ldb, boff, sc, sm, sn, tail);
 }
 
-template <int BM, int BN, int WM, int WN, int BK, bool TB, bool RELAXED>
+template <int BM, int BN, int WM, int WN, int BK, bool TB, bool RELAXED, bool FAST = false>
 [[kernel, max_total_threads_per_threadgroup(WM * WN * 32)]] void lk_f16t_gemm_nax(
     const device half* A [[buffer(0)]], const device half* B [[buffer(1)]], const device half* bias [[buffer(2)]],
     device half* D [[buffer(3)]], const device half* R [[buffer(4)]], const constant LkF16tGemmParams* p [[buffer(5)]],
@@ -394,6 +394,37 @@ template <int BM, int BN, int WM, int WN, int BK, bool TB, bool RELAXED>
   for (short mm = 0; mm < TM; mm++) {
     LKT_UNROLL
     for (short nn = 0; nn < TN; nn++) C[0][mm][nn] = 0.0f;
+  }
+  if (FAST) {
+    // 2026-12-01 (L8.22, MLX's align_M / N / K specialization, gemm_nax.h:52-95): the host guarantees full tiles, K % BK
+    // == 0 and no epilogue -> a nested K loop (one barrier per BK, no modulo) and contiguous half4 stores below
+    const int a_step = LKT_SK, b_step = TB ? LKT_SK : LKT_SK * p->ldb;
+    const device half* Ak = Ab;
+    const device half* Bk = Bb;
+    LKT_NO_UNROLL
+    for (int kb = 0; kb < p->K / BK; kb++) {
+      threadgroup_barrier(mem_flags::mem_none);
+      LKT_NO_UNROLL
+      for (int s = 0; s < BK / LKT_SK; s++) {
+        lkt_fstep<TM, TN, 1, TB, false, RELAXED>(C, Ak, Bk, p->lda, p->ldb, 0, sc, sm, sn, LKT_SK);
+        Ak += a_step;
+        Bk += b_step;
+      }
+    }
+    LKT_UNROLL
+    for (short mm = 0; mm < TM; mm++) {
+      LKT_UNROLL
+      for (short nn = 0; nn < TN; nn++) {
+        LKT_UNROLL
+        for (short h = 0; h < 2; h++) {
+          const int row = row0 + mm * 16 + sc.y + h * 8, col = col0 + nn * 16 + sc.x;
+          const lkt_ffrag f = C[0][mm][nn];
+          *reinterpret_cast<device half4*>(D + size_t(row) * p->ldd + col) =
+              h ? half4(f[4], f[5], f[6], f[7]) : half4(f[0], f[1], f[2], f[3]);
+        }
+      }
+    }
+    return;
   }
   if (sm == SM && sn == SN)
     lkt_fkloop<TM, TN, 1, BK, TB, true, RELAXED>(C, Ab, Bb, p->lda, p->ldb, 0, p->K, sc, sm, sn);
@@ -432,6 +463,18 @@ LKT_GEMM_NAX("lk_f16t_gemm_nax_128x128_nt", 128, 128, 4, 4, 512, true, false)
 LKT_GEMM_NAX("lk_f16t_gemm_nax_64x128_nt", 64, 128, 2, 4, 512, true, false)
 LKT_GEMM_NAX("lk_f16t_gemm_nax_64x64_nt", 64, 64, 2, 2, 512, true, false)
 LKT_GEMM_NAX("lk_f16t_gemm_naxr_128x128", 128, 128, 4, 4, 512, false, true)  // relaxed_precision: measurement only
+// 2026-12-01 (L8.22, research: MLX's NAX GEMM passes relaxed_precision = true, nax.h:401-408): transposed-B twins
+LKT_GEMM_NAX("lk_f16t_gemm_naxr_128x128_nt", 128, 128, 4, 4, 512, true, true)
+LKT_GEMM_NAX("lk_f16t_gemm_naxr_64x128_nt", 64, 128, 2, 4, 512, true, true)
+LKT_GEMM_NAX("lk_f16t_gemm_naxr_64x64_nt", 64, 64, 2, 2, 512, true, true)
+// full tiles, K % 512 == 0, no epilogue (f16.tensor_fast, 2026-12-01)
+#define LKT_GEMM_NAXF(name, BM, BN, WM, WN, BK, TB)                                                                \
+  template [[host_name(name)]] [[kernel]] void lk_f16t_gemm_nax<BM, BN, WM, WN, BK, TB, false, true>(              \
+      const device half*, const device half*, const device half*, device half*, const device half*,                \
+      const constant LkF16tGemmParams*, ushort, ushort, uint3);
+LKT_GEMM_NAXF("lk_f16t_gemm_naxf_128x128_nt", 128, 128, 4, 4, 512, true)
+LKT_GEMM_NAXF("lk_f16t_gemm_naxf_64x128_nt", 64, 128, 2, 4, 512, true)
+LKT_GEMM_NAXF("lk_f16t_gemm_naxf_64x64_nt", 64, 64, 2, 2, 512, true)
 // 96 columns (3 simdgroups x 32): N = 480 (audio_cnn's conv GEMMs) without the 512-column round-up of 64 / 128 tiles
 // Split-K (I4.57, MLX's steel_gemm_splitk_nax for K >= 3 max(M, N): Qwen's down projection): threadgroup z takes K
 // columns [z * p->K, (z + 1) * p->K) of A [M, Ktot] (lda) and B [N, Ktot] (ldb, transposed) and writes its float partial

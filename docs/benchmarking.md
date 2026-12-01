@@ -303,6 +303,7 @@ lokinfer CPU, transformers MPS / CPU, mlx-audio via `bench/speech/runners/mlx_au
 ## E2E Text LLM Results (TTFT / TPOT) [built 2026-11-29]
 
 **What "explode the references" means (user, revised 2026-12-01)** - (1) lead the fastest references on all three levels independently: kernels, forward pass, E2E pipeline (the leads compound into a faster E2E); (2) have tried really hard to beat ourselves, not only the references, and be close to the hardware ceilings (measured: bandwidth floor for decode, compute peak for prefill). A tie is acceptable only at a proven ceiling (see below).
+**NEVER SKIP AHEAD (user, 2026-12-01, asked many times):** Level 1 kernels at every E2E shape must win before the Level 2 forward pass starts, Level 2 before Level 3 E2E -- no "quick" E2E record with losers open; every step begins with its own online research pass; status updates go level by level with the open losers.
 **Every shape, every state (user, 2026-12-01: "update the doc to mention that explicitly, that it's every shape"):** the kernel and forward-pass scorecards must cover EVERY op shape that ANY E2E scenario executes on that device -- derived from the scenarios, never hand-picked; measured the standard way (warm, steady state, idle GPU; user, 2026-12-01: kernel benches in a post-decode state are "terrible, no one does that"). Per scenario: every prefill chunk (its row count AND its cached-key position: prompt-xl = chunks at keys 0 / 2k / 4k / 6k; multiturn-warm = the new tokens over the cached prefix), every decode position up to isl + osl, every op of the layer (qkv, attention, o, gate|up + SwiGLU, down, norms, LM head, sampling) and each engine's own chunking for the reference side. A level is "led" only when every case on that list wins; a lead on a subset says nothing about E2E (2026-12-01: kernels + forward pass "all ahead" from an idle GPU and 2k-token prefills only, while the Mac long prompts tied after a decode and iPhone prompt-xl led by only x1.05 -- long-context prefill attention and the post-decode state were never raced).
 **Slow E2E cell -> its shapes at kernel level first (user, 2026-12-01: "as soon as you see a slow E2E, test those shapes at kernel level and optimize them first"):** a tie or thin lead on an E2E cell is answered by racing that scenario's op shapes at kernel level against the reference and optimizing the losers there, then the forward pass at those shapes, then re-recording E2E -- never by E2E-level experiments first.
 Earlier wording (2026-11-30, superseded by the above): **What "explode the references" means (user, 2026-11-30)** - a port beats the fastest reference frameworks at all three levels, each by its own margin, so the wins compound into a much larger overall lead:
@@ -319,9 +320,16 @@ Winning (3) alone is possible without (1) and (2), but is not the goal: a win on
 
 bench/e2e/ (README there) measures whole pipelines: messages in, streamed text out, TTFT = text in -> first text out,
 TPOT = (E2E - TTFT) / (n - 1), greedy, warm process, identical f16 weights, fixed scenarios with stored ids.
+- iPhone baseline apps (MLX Swift / llama.cpp / Core AI forward-pass and kernel benches): ALWAYS through
+  `scripts/ios_run_app.py --app <path>.app [--env K=V] [--log FILE] -- <app args>` (2026-12-01, user: "future proof
+  scripts"): phone lock, install, 30 s settle before the first launch (a console launch ~20 s after an install failed
+  with CoreDeviceError 10002 "Invalid argument" and kept failing for minutes), console streamed live to the log (watch
+  it with a monitor, results per case as they land), 60 s backoff + retries on a failed launch, LokiHost reinstalled at
+  the end even on failure.
 - Mac: `.venv/bin/python -m bench.e2e.run --model <id> --device mac-gpu --engines lokinfer,llamacpp,mlx [--record]`
-  (run.py takes `/tmp/lokinfer-macbench.lock` itself: never wrap it in `scripts/lk-lock` on that file -- the outer
-  holder and run.py's own flock deadlock silently, 2026-12-01)
+  (run.py, bench.e2e.iphone_baselines and scripts/ios_deploy.sh take their lock themselves. Wrapping them in
+  `scripts/lk-lock` on the same file deadlocked twice on 2026-12-01; since then lk-lock is re-entrant: it exports
+  LOKINFER_HELD_LOCKS (+ LOKINFER_PHONE_LOCK_HELD for the phone lock) and these tools skip a lock an ancestor holds.)
   (one worker process per engine, rounds with rotated order, the assertions, Photos ML daemons paused for the session;
   a die-temperature cool-down before EVERY engine block, scripts/mac_wait_cool.py, and --record refuses a round count
   that is not a multiple of the engine count: 2026-11-30, 2 rounds x 3 engines ran lokinfer first then last after

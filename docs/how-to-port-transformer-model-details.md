@@ -17,7 +17,8 @@ User decisions recorded during the guide's review (2026-11-29), so agents don't 
 - Greedy; warm process (warm-up before timing); thinking off in benchmark scenarios; best lossless knobs per engine;
   identical weights or lossless conversions only; same measurement points for every engine.
 - #1 rule with noise: a gap within the measured run-to-run spread is a tie; #1 = ahead or tied everywhere, no clear loss.
-  **Every shape, every state (user, 2026-12-01: "update the doc to mention that explicitly, that it's every shape"):** the kernel and forward-pass scorecards must cover EVERY op shape that ANY E2E scenario executes on that device -- derived from the scenarios, never hand-picked; measured the standard way (warm, steady state, idle GPU; user, 2026-12-01: kernel benches in a post-decode state are "terrible, no one does that"). Per scenario: every prefill chunk (its row count AND its cached-key position: prompt-xl = chunks at keys 0 / 2k / 4k / 6k; multiturn-warm = the new tokens over the cached prefix), every decode position up to isl + osl, every op of the layer (qkv, attention, o, gate|up + SwiGLU, down, norms, LM head, sampling) and each engine's own chunking for the reference side. A level is "led" only when every case on that list wins; a lead on a subset says nothing about E2E (2026-12-01: kernels + forward pass "all ahead" from an idle GPU and 2k-token prefills only, while the Mac long prompts tied after a decode and iPhone prompt-xl led by only x1.05 -- long-context prefill attention and the post-decode state were never raced).
+  **NEVER SKIP AHEAD (user, 2026-12-01, asked many times):** Level 1 kernels at every E2E shape must win before the Level 2 forward pass starts, Level 2 before Level 3 E2E -- no "quick" E2E record with losers open; every step begins with its own online research pass; status updates go level by level with the open losers.
+**Every shape, every state (user, 2026-12-01: "update the doc to mention that explicitly, that it's every shape"):** the kernel and forward-pass scorecards must cover EVERY op shape that ANY E2E scenario executes on that device -- derived from the scenarios, never hand-picked; measured the standard way (warm, steady state, idle GPU; user, 2026-12-01: kernel benches in a post-decode state are "terrible, no one does that"). Per scenario: every prefill chunk (its row count AND its cached-key position: prompt-xl = chunks at keys 0 / 2k / 4k / 6k; multiturn-warm = the new tokens over the cached prefix), every decode position up to isl + osl, every op of the layer (qkv, attention, o, gate|up + SwiGLU, down, norms, LM head, sampling) and each engine's own chunking for the reference side. A level is "led" only when every case on that list wins; a lead on a subset says nothing about E2E (2026-12-01: kernels + forward pass "all ahead" from an idle GPU and 2k-token prefills only, while the Mac long prompts tied after a decode and iPhone prompt-xl led by only x1.05 -- long-context prefill attention and the post-decode state were never raced).
   **Slow E2E cell -> its shapes at kernel level first (user, 2026-12-01: "as soon as you see a slow E2E, test those shapes at kernel level and optimize them first"):** a tie or thin lead on an E2E cell is answered by racing that scenario's op shapes at kernel level against the reference and optimizing the losers there, then the forward pass at those shapes, then re-recording E2E -- never by E2E-level experiments first.
   **This is the dashboard's verdict, NOT the goal: a port's goal ("explode the fastest references") needs a clear lead on
   every cell; a tie is never "done" (2026-11-30).**
@@ -4746,6 +4747,71 @@ The guide asks for continual self-improvement, not just "#1":
 - E2E levers the forward-pass benchmarks cannot see, each tested by the same protocol: pipelined decode; sampler in
   graph; prefix reuse (warm scenario); prefill chunk size vs TTFT; keep-alive across chat pauses; detokenizing token N
   while step N+1 runs.
+
+### The three levels done right: lessons of the Llama 3 port (2026-12-01; Mac 8B marked complete by the user)
+
+The goal ("explode the references") is a lead on kernels, forward pass and E2E, worked in that order, plus being near
+the measured ceilings. What the Llama 3 port learned the hard way:
+
+1. **Derive the kernel and forward-pass scorecards from the E2E scenarios: every shape, never hand-picked** (user:
+   "what's the point of ignoring E2E shape for kernel benchmark"). From each scenario list every op shape it runs on
+   that device:
+   - every prefill chunk with its row count AND its cached-key position (prompt-xl = 2048-row chunks at keys 0 / 2048 /
+     4096 / 6144; multiturn = the new tokens over the cached prefix, e.g. 48 @ 1199);
+   - every decode position up to isl + osl;
+   - every op of the layer (qkv, attention, o, gate|up + SwiGLU, down, norms, LM head, sampling);
+   - the reference's own chunking (MLX Swift prefills in 512-token steps on the phone; mlx-lm in 2048).
+   The Llama scorecards had raced prefill attention only at position 0 and the forward pass only up to 2048 tokens
+   from an empty cache: "all kernels ahead" while the Mac long prompts tied and iPhone prompt-xl led by x1.05. The
+   forward-pass bench now has a `prefill T@P` case (bench_llama3.py, bench_llama3_iphone.py and the three reference
+   apps) and bench/perfdb.py's case lists hold every E2E shape.
+2. **Measure the standard way: warm-up, then steady state.** No exotic benchmark states (a "post-decode" kernel bench
+   was rejected: "no one does that"), no E2E protocol tweaks (think time) and no lossy shortcuts to win a cell ("a
+   normal way to fix it, not a loophole"). The target is time per op; energy readings are diagnostics only.
+3. **A slow E2E cell sends you back to its shapes at kernel level first**, then the forward pass at those shapes, then
+   the E2E re-record. Example: the Mac balanced cell tied MLX; at kernel level gate|up / down at 1024 rows lost 3 %:
+   f16.steel_big_min_rows 1536 had sent the 1024-row chunk to the 32x32 tile. Threshold 256 -> ahead 6-14 % ->
+   forward pass 19 / 19 -> balanced x0.99 -> x1.09.
+4. **Check the pipeline before blaming kernels or after: command-buffer gaps.** prompt-xl through the real Session:
+   117 command buffers, 13-29 ms of gaps in total -> the pipeline adds nothing, TTFT = GPU busy time.
+5. **Prove a ceiling before accepting a thin lead.** For the Mac prefill GEMMs: tile autotune (64x64x32 2x2 best of
+   five shapes incl. MFA's 48x48x32), Apple MPS (= ours within +-3 %), a direct device-to-register GEMM
+   (ThunderMittens / MFA no-async style: -16 % on M2) and MLX steel all land at ~9.0-9.4 TF/s: at the ceiling, so the
+   long-prompt margins come from attention and fusion. Write the evidence next to the number.
+6. **Heat makes losers that aren't.** A block of one engine run after another without a cool-down made MLX's attention
+   look slower and lokinfer's 6144-key chunk look like a 2 % loss; cooled and alternating per shape it was a 5 % win.
+   Alternate engines per shape, or cool down before each.
+7. **Never ship a reference framework's kernel** (the user's rule, 2026-12-01: "you won't be able to use an MLX kernel
+   ... for experimenting it's fine ... replicate or even improve on it ... do better than it"). Compiling the
+   reference's kernel into lokinfer behind an opt-in setting is a legitimate *experiment* (it separates "kernel code"
+   from "runtime"), never a default. Every default that came from MLX (Mac steel GEMM / attention, iPhone
+   attention_nax, Kokoro steel conv) is replaced by lokinfer's own kernel that beats it (todo L8.23). Importing another
+   project's code is the user's decision, never the porter's. Ported earlier (now to be replaced): MLX
+   steel_attention on the Mac (+15 % per prompt-xl layer), MLX attention_nax on the iPhone (-4..-12 %).
+   How the own Mac GEMM reached and passed steel (bit-identical outputs): padded row-major threadgroup tiles with
+   per-lane fragment element reads (not simdgroup_load from 8x8 blocks: 8.2 -> 9.15 TF/s), float fragments, 16-byte
+   loads, interleaved fragment ownership, simdgroup fences around the fragment reads, and a one-loop SwiGLU (32 gate +
+   32 up rows in one weight tile, A staged once per K step: 0.97-0.98 of steel's two-pass time).
+8. **iPhone tooling: one runner, tested, one job at a time.** Reference apps run only through
+   scripts/ios_run_app.py: phone lock, install, 30 s settle before the first console launch (a console launch soon
+   after an install fails with CoreDeviceError 10002 "Invalid argument" and keeps failing for minutes), console
+   streamed live to a log, retries, LokiHost reinstalled at the end without ios_deploy.sh's watchdog (the watchdog
+   relaunched the shared bundle id and raced every launch). scripts/lk-lock is re-entrant, so wrapping a tool that
+   locks itself no longer deadlocks. Long case lists go in several launches (one 20-case MLX launch was jetsam-killed).
+   Plain launches (no console) do not keep the USB tunnel: the remote executor's connection breaks.
+9. **A per-op A/B never decides a tile size.** An isolated op run back to back keeps its operands in the system-level
+   cache, so a smaller tile's extra operand re-reads cost nothing there and the in-process A/B says "win" (own 32x32
+   vs steel 64x64: 0.92-0.99 at 256-2048 rows on the Mac), while the 8B forward pass lost 3.5 % at 1024-2048 rows.
+   Per-op A/Bs pick kernel code at a fixed tile; tile rules are chosen at forward-pass level.
+10. **Before optimizing a kernel that "loses" a per-call race, split the call.** cb_times gives the GPU busy time and
+    the host window per call: on the iPhone qkv 2048 lokinfer's GPU time (2.59 ms) was already below MLX Swift's whole
+    call (2.75); lokinfer's call added 0.195 ms launch + 0.149 ms wake-up. MLX's own kernel compiled into lokinfer ran
+    at lokinfer's speed (2.856 vs 2.858 ms), and MLX's attention_nax port showed the same ~0.27 ms gap: the remaining
+    iPhone kernel-level "losers" are per-call overhead, not kernels. Measured: lokinfer's shared-event wait is already
+    the fastest blocking wait (Mac probe: waitUntilCompleted 0.159 ms, event wait 0.100, listener 0.142, completed
+    handler 0.157, spin 0.03); the per-buffer sentinel costs ~4 us; a predicted-completion sleep made calls slower.
+11. **A reference's numbers drift too.** MLX Swift's qkv 2048 on the phone read 2.70-2.96 ms across launches the same
+    day (thermal state, run length): compare only interleaved, cooled, same-protocol runs.
 
 ### Pitfalls (symptom → cause)
 

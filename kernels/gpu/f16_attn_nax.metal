@@ -45,7 +45,7 @@ struct ExpSubOp {
 };
 }  // namespace lkn
 
-template <int BD, int AL>
+template <int BD, int AL, int HM = 0>
 [[kernel, max_total_threads_per_threadgroup(128)]] void lk_f16t_attn_nax(
     const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]], const device half* vc [[buffer(2)]],
     const device long* pos [[buffer(3)]], device half* out [[buffer(4)]], constant LkF16tNaxParams& p [[buffer(5)]],
@@ -61,13 +61,16 @@ template <int BD, int AL>
   const int NQ_aligned = qL / BQ, NK_aligned = kL / BK;
   const int qL_rem = qL - NQ_aligned * BQ, kL_rem = kL - NK_aligned * BK;
   const bool align_Q = AL || qL_rem == 0, align_K = AL || kL_rem == 0;
-  const int ld = int(p.q_heads) * BD, ldk = int(p.kv_heads) * BD;  // row strides (MLX's Q / O / K / V_strides[2])
+  // HM = 1 (2026-12-01, layout experiment): K / V head-major [kv_heads, cap, BD] (MLX's [B, H, L, D]: a 16-row fragment
+  // spans 16 x 128 B instead of 16 x kv_heads * 128 B)
+  // HM bit 2 (layout experiment): Q / O head-major [q_heads, t, BD] as MLX's queries
+  const int ld = (HM & 2) ? BD : int(p.q_heads) * BD, ldk = (HM & 1) ? BD : int(p.kv_heads) * BD;
   const int kv_head = int(tg.y) / int(p.q_heads / p.kv_heads);
 
-  const device T* Q = q + size_t(tg.y) * BD + size_t(tg.x) * BQ * ld;
-  const device T* K = kc + size_t(kv_head) * BD;
-  const device T* V = vc + size_t(kv_head) * BD;
-  device T* O = out + size_t(tg.y) * BD + size_t(tg.x) * BQ * ld;
+  const device T* Q = q + ((HM & 2) ? size_t(tg.y) * p.t * BD : size_t(tg.y) * BD) + size_t(tg.x) * BQ * ld;
+  const device T* K = kc + ((HM & 1) ? size_t(kv_head) * p.cap * BD : size_t(kv_head) * BD);
+  const device T* V = vc + ((HM & 1) ? size_t(kv_head) * p.cap * BD : size_t(kv_head) * BD);
+  device T* O = out + ((HM & 2) ? size_t(tg.y) * p.t * BD : size_t(tg.y) * BD) + size_t(tg.x) * BQ * ld;
 
   const float scale2 = p.scale * 1.44269504089f;
 
@@ -247,10 +250,17 @@ template <int BD, int AL>
 }
 
 #define LKT_ATTN_NAX(BD, AL, sfx)                                                                                    \
-  template [[host_name("lk_f16t_attn_nax_hd" #BD sfx)]] [[kernel]] void lk_f16t_attn_nax<BD, AL>(                    \
+  LKT_ATTN_NAX_HM(BD, AL, 0, sfx)
+#define LKT_ATTN_NAX_HM(BD, AL, HM, sfx)                                                                             \
+  template [[host_name("lk_f16t_attn_nax_hd" #BD sfx)]] [[kernel]] void lk_f16t_attn_nax<BD, AL, HM>(                \
       const device half*, const device half*, const device half*, const device long*, device half*,                  \
       constant LkF16tNaxParams&, uint, uint2);
 LKT_ATTN_NAX(64, 0, "")
 LKT_ATTN_NAX(64, 1, "_a")
 LKT_ATTN_NAX(128, 0, "")
 LKT_ATTN_NAX(128, 1, "_a")
+// head-major K / V (layout experiment, f16.attn_nax_hm; the KV cache stays token-major in the model)
+LKT_ATTN_NAX_HM(64, 0, 1, "_hm")
+LKT_ATTN_NAX_HM(64, 1, 1, "_hm_a")
+LKT_ATTN_NAX_HM(64, 0, 2, "_hmq")
+LKT_ATTN_NAX_HM(64, 1, 2, "_hmq_a")

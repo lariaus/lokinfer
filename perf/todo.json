@@ -151,13 +151,25 @@
       },
       {
        "status": "doing",
-       "title": "L8.21 Mac E2E s8 12/12; long prompts thin",
+       "title": "L8.21 Mac DONE (user); iPhone every-shape",
        "eta_hours": 1,
        "research": "MLX steel tile per M, llama.cpp mul_mm tiles"
       },
       {
-       "status": "todo",
-       "title": "L8.20 iPhone attn @ cached keys -11..14 %",
+       "status": "doing",
+       "title": "L8.22 iPhone L1: losers = per-call overhead (kernels = MLX's)",
+       "eta_hours": 2,
+       "research": "Apple MPP guide threadgroup walk order (Morton), MLX swizzle TODO, llama.cpp #20962"
+      },
+      {
+       "status": "doing",
+       "title": "L8.23 own kernels > MLX's (Mac GEMM ~parity fwd)",
+       "eta_hours": 12,
+       "research": "Apple MPP guide, llama.cpp ggml-metal mul_mm + PR #20962, metal-flash-attention"
+      },
+      {
+       "status": "doing",
+       "title": "L8.20 iPhone attn: nax -4..-12 %; layout next",
        "eta_hours": 2,
        "research": "MLX steel_attention_nax, MPP matmul2d attention, MFA long-KV tiling"
       },
@@ -322,7 +334,7 @@
     "L"
    ],
    "done": 50,
-   "total": 64
+   "total": 66
   }
  ]
 }

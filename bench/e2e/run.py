@@ -195,8 +195,11 @@ def main():
     session = dt.datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
     RAW.mkdir(parents=True, exist_ok=True)
     raw_path = RAW / f"{session}_{a.model}_{a.device}.jsonl"
-    lock = open("/tmp/lokinfer-phone.lock" if a.device == "iphone-gpu" else "/tmp/lokinfer-macbench.lock", "a")
-    fcntl.flock(lock, fcntl.LOCK_EX)
+    lock_path = "/tmp/lokinfer-phone.lock" if a.device == "iphone-gpu" else "/tmp/lokinfer-macbench.lock"
+    lock = open(lock_path, "a")
+    # skip when an ancestor (scripts/lk-lock) already holds it: a second flock from another fd deadlocks (2026-12-01)
+    if os.path.realpath(lock_path) not in os.environ.get("LOKINFER_HELD_LOCKS", "").split(":"):
+        fcntl.flock(lock, fcntl.LOCK_EX)
     # SIGTERM (timeout, TaskStop, pkill) must still resume the paused daemons: raise SystemExit so `finally` runs
     # (2026-11-29: a killed session left mediaanalysisd / photoanalysisd stopped).
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))

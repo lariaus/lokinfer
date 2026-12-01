@@ -2,13 +2,27 @@
 """lk-lock LOCKFILE COMMAND [ARGS...]: run COMMAND while holding an exclusive lock on LOCKFILE (blocks until free).
 macOS has no flock(1); this is the same thing on top of fcntl.flock. Used to serialize shared resources between
 concurrent sessions: /tmp/lokinfer-build.lock (the shared build dir), /tmp/lokinfer-macbench.lock (Mac timing runs),
-/tmp/lokinfer-phone.lock (iPhone sessions)."""
+/tmp/lokinfer-phone.lock (iPhone sessions).
+
+Re-entrant (2026-12-01: wrapping a tool that takes the same lock itself -- bench.e2e.run, bench.e2e.iphone_baselines,
+scripts/ios_deploy.sh, a nested lk-lock -- deadlocked silently, twice in one day): the held locks are exported in
+LOKINFER_HELD_LOCKS (realpaths, ':'-separated) to the command; when LOCKFILE is already held by an ancestor, the command
+runs without locking again. Holding the phone lock also sets LOKINFER_PHONE_LOCK_HELD=1 (ios_deploy.sh's own check).
+Tools that flock themselves check the same variable (bench/e2e/run.py, bench/e2e/iphone_baselines.py)."""
 import fcntl
+import os
 import subprocess
 import sys
 
 if len(sys.argv) < 3:
     sys.exit(__doc__)
+path = os.path.realpath(sys.argv[1])
+held = [p for p in os.environ.get("LOKINFER_HELD_LOCKS", "").split(":") if p]
+if path in held:  # an ancestor holds it: locking again from another fd would block forever
+    sys.exit(subprocess.call(sys.argv[2:]))
+env = {**os.environ, "LOKINFER_HELD_LOCKS": ":".join(held + [path])}
+if path == os.path.realpath("/tmp/lokinfer-phone.lock"):
+    env["LOKINFER_PHONE_LOCK_HELD"] = "1"
 with open(sys.argv[1], "a") as f:
     fcntl.flock(f, fcntl.LOCK_EX)
-    sys.exit(subprocess.call(sys.argv[2:]))
+    sys.exit(subprocess.call(sys.argv[2:], env=env))

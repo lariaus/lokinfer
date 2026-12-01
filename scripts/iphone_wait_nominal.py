@@ -12,6 +12,15 @@ poll = float(sys.argv[1]) if len(sys.argv) > 1 else 30.0
 # left the server busy, so the next client blocked in recv and the phone kept heating): restart the host first.
 import os
 import subprocess
+def reset_coredevice() -> None:
+    """2026-12-01 ROOT CAUSE of the CoreDeviceError 10002 "Invalid argument" launch windows (minutes of failed console
+    launches after installs): stale state in the Mac's per-user CoreDeviceService (it had run ~3 days). Killing it
+    (launchd respawns it on the next devicectl call) made the very next launch succeed."""
+    subprocess.run(["pkill", "-f", "CoreDeviceService.xpc"], capture_output=True)
+    time.sleep(3)
+    subprocess.run(["xcrun", "devicectl", "list", "devices"], capture_output=True, timeout=60)
+
+
 def restart_host():
     # ROOT CAUSE of the 2026-11-28 tunnel drops (macOS log, remotepairingd): "Canceling connection, errorMessage: 'No
     # active usage assertions'": CoreDevice tears the USB tunnel down ~10-15 s after the last devicectl session holding a
@@ -22,7 +31,7 @@ def restart_host():
     subprocess.run(["scripts/ios_stop_host.sh"], check=False)
     # 2026-12-01: right after a stop (or with the tunnel just back) the launch can fail at once with "Invalid argument"
     # (CoreDeviceError 10002): retry it a few times instead of waiting 60 s for a "listening" that cannot come.
-    for attempt in range(8):  # 2026-12-01: launch failures came in streaks of minutes (phone-side state): be patient
+    for attempt in range(10):  # 2026-12-01: launch failures came in streaks of 5-7 min (phone-side state): outlast them
         log = open("build/ios-console.log", "w")
         subprocess.Popen(["xcrun", "devicectl", "device", "process", "launch", "--device", udid, "--console",
                           "--terminate-existing", bundle, "--", "--serve"], stdout=log, stderr=subprocess.STDOUT)
@@ -33,10 +42,20 @@ def restart_host():
                 break
         if "listening" in text:
             break
-        print(f"  host launch failed (attempt {attempt + 1}); retrying in 15 s", flush=True)
+        print(f"  host launch failed (attempt {attempt + 1}); resetting CoreDeviceService, retrying in 60 s", flush=True)
+        reset_coredevice()
+        # 2026-12-01 15:12-15:19: 4 console launches failed in a row (10002 "Invalid argument"; each left a LokiHost
+        # process on the phone that never listened, despite a CoreDeviceService reset per attempt). A plain launch
+        # (no --console) then succeeded at once, and the console launch right after it listened. So: kick the app with a
+        # plain launch, stop it, and only then retry the console launch (the host itself always runs under --console:
+        # a plain-launched host holds no usage assertion and the tunnel drops, see the comment above).
+        subprocess.run(["xcrun", "devicectl", "device", "process", "launch", "--device", udid, "--terminate-existing",
+                        bundle, "--", "--serve"], capture_output=True, timeout=90, check=False)
+        time.sleep(5)
+        subprocess.run(["scripts/ios_stop_host.sh"], check=False)
         subprocess.run(["xcrun", "devicectl", "device", "info", "details", "--device", udid],
                        capture_output=True, timeout=60, check=False)  # wakes an idle tunnel
-        time.sleep(15)
+        time.sleep(60)
 
 
 if os.environ.get("LOKINFER_WAIT_NO_RESTART") != "1":

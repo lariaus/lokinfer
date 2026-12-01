@@ -69,7 +69,7 @@ loki_add_metallib(lokinfer_metallib
   SOURCES kernels/gpu/elementwise.metal kernels/gpu/gemm.metal kernels/gpu/transpose.metal
           kernels/gpu/kokoro_lc.metal kernels/gpu/kokoro_tok.metal kernels/gpu/vision.metal
           kernels/gpu/gemm_steel.metal kernels/gpu/winograd.metal kernels/gpu/f16_basic.metal
-          kernels/gpu/f16_fused.metal kernels/gpu/f16_tensor.metal kernels/gpu/f16_attn_steel.metal kernels/gpu/f16_attn_nax.metal
+          kernels/gpu/f16_fused.metal kernels/gpu/f16_tensor.metal kernels/gpu/f16_attn_steel.metal kernels/gpu/f16_attn_nax.metal kernels/gpu/f16_gemm_mlxnax.metal kernels/gpu/f16_gemm_own.metal kernels/gpu/f16_attn_own.metal
   INCLUDE_DIRS ${PROJECT_SOURCE_DIR}/third_party/mlx_steel)
 
 add_library(lokinfer_runtime STATIC
@@ -232,7 +232,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   endif()
   set_source_files_properties(${LOKINFER_METALLIB} ${LOKINFER_BENCH_METALLIB} PROPERTIES GENERATED TRUE
     MACOSX_PACKAGE_LOCATION Resources)
-  add_executable(LokiHost MACOSX_BUNDLE ios/TestHost/main.mm ios/TestHost/build_id.mm bench/kernels/persistent_probe.mm ${LOKINFER_UNIT_TEST_SOURCES} ${LOKINFER_METALLIB}
+  add_executable(LokiHost MACOSX_BUNDLE ios/TestHost/main.mm ios/TestHost/build_id.mm bench/kernels/persistent_probe.mm bench/kernels/launch_probe.mm ${LOKINFER_UNIT_TEST_SOURCES} ${LOKINFER_METALLIB}
     ${LOKINFER_BENCH_METALLIB})
   add_dependencies(LokiHost lokinfer_metallib lokinfer_bench_metallib)
   target_link_libraries(LokiHost PRIVATE lokinfer_remote lokinfer_speech lokinfer_bench_lib Catch2::Catch2 "-framework UIKit")

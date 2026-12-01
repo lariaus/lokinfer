@@ -677,6 +677,26 @@ def test_attention_gqa_steel(cap, pos, t, q_heads, kv_heads, hd, variant, device
     check(got, ref, _attn_tol(ref, vc[:pos + t], pos + t), f"attention_gqa steel {variant}")
 
 
+@pytest.mark.parametrize("variant", ["sg4", "sg8", "sg16", "g1_sg4", "g2_sg8", "sg8_bk16"])
+@pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd", [c for c in GQA_CASES if c[2] > 1 and c[3] == 4 * c[4]]
+                         + [(4096, 2048, 64, 32, 8, 128), (4096, 0, 96, 32, 8, 128), (512, 32, 48, 4, 1, 64),
+                            (4096, 1202, 48, 32, 8, 128), (8192, 6144, 200, 32, 8, 128), (256, 7, 5, 8, 2, 128)])
+def test_attention_gqa_own(cap, pos, t, q_heads, kv_heads, hd, variant, device_name):
+    """f16.attn_own (lk_f16g_attn_gqa: lokinfer's own GQA-packed prefill attention, no MLX code, 2026-12-01 L8.23):
+    the default kernel's tolerance vs float64, incl. partial token blocks, chunks over a KV prefix and key tails."""
+    if device_name == "iphone":
+        pytest.skip("the iPhone prefill uses the tensor-op attention")
+    q, kc, vc = _gqa_data(cap, pos, t, q_heads, kv_heads, hd, cap + pos + t + hd + 7)
+
+    def fn(q_, k_, v_, p_):
+        return lk.ops.to_cpu(F.attention_gqa_opt_f16_gpu(lk.ops.to_gpu(q_), lk.ops.to_gpu(k_), lk.ops.to_gpu(v_), p_,
+                                                         q_heads, kv_heads))
+    m = lk.compile(fn, input_types=[_type(a) for a in (q, kc, vc, P(pos))], options={"f16.attn_own": variant})
+    got = m(C(q), C(kc), C(vc), C(P(pos))).numpy()
+    ref = _gqa_ref(q, kc, vc, pos, q_heads, kv_heads)
+    check(got, ref, _attn_tol(ref, vc[:pos + t], pos + t), f"attention_gqa own {variant}")
+
+
 @pytest.mark.parametrize("nsg", ["1", "2", "8", "rows<=64:1; rows<=256:2; *:4"])
 @pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd", [c for c in GQA_CASES if c[2] > 1])
 def test_attention_gqa_prefill_nsg(cap, pos, t, q_heads, kv_heads, hd, nsg, monkeypatch, device_name):

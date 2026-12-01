@@ -207,3 +207,137 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   attention_nax body (BQ 64, BK 32, 4 simdgroups x 16 rows, no threadgroup memory, K / V fragments from device memory,
   scale * log2e folded, causal mask math only on diagonal blocks), vendored steel/attn/nax.h unmodified; aligned twin
   when t % 64 == 0 and (pos + t) % 32 == 0. Next: device tests vs float64, A/B at every E2E attention shape.
+- L8.20 nax attention (phone back, 2026-12-01 ~10:00): device kernel tests vs float64 12 / 12 green; A/B every E2E
+  attention shape, 2 rounds (device-timed): T 2048 at keys 0 / 2048 / 4096 / 6144 1.92 / 5.74-5.79 / 9.20-9.31 /
+  12.20-12.22 vs v7 1.98-2.06 / 6.02-6.08 / 9.82-9.96 / 13.79-13.99 ms (-4 / -5 / -6 / -12 %); T 128 / 256 / 1024 same.
+  MLX Swift 2.07 / 5.47 / 8.75 / 12.21: 6144 now ties, 2048 / 4096 still ~5 % behind with the same kernel structure ->
+  suspect the KV layout (ours token-major [cap, kv_heads * 64]: a 16-row fragment spans rows 1 KB apart; MLX head-major,
+  128 B apart). f16.attn_nax = 1 is now the iPhone default (1B package re-exported); verify short identical, medium
+  first difference at token 8 (documented near-tie).
+- Every-E2E-shape iPhone forward pass (lokinfer, --token-io) running; MLX Swift app gained "prefill:T@P" (one pass or
+  its own 512-token steps, the faster), rebuilt.
+- Order slip (user, 2026-12-01: "are you avoiding that mistake this time?"): the iPhone kernel scorecard did NOT cover
+  every E2E shape (GEMMs only at 128 / 512 / 2048 rows; decode attention only at 1k / 8k keys) before the every-shape
+  forward pass started. Fix: full kernel scorecard vs MLX Swift KernelBench at every E2E shape (GEMMs 48 / 128 / 256 /
+  1024 / 2048 rows x qkv / o / gate|up / down, prefill attention at every chunk, decode attention chains at 384 / 1280 /
+  1536 / 2176 / 8320 keys, MLP / attn decode chains) next; losers fixed before the forward pass / E2E are trusted.
+- Launch reliability (2026-12-01 ~10:00-10:45, the user watched the app restart on the phone): devicectl console
+  launches fail with CoreDeviceError 10002 "Invalid argument" in windows of 5-7 min after an install / restore, then
+  recover by themselves (plain and console launches both fine afterwards; no matching macOS log entries). Fixes: new
+  scripts/ios_run_app.py for every baseline app (30 s settle, live console log, 60 s backoff retries, LokiHost restored
+  at the end); iphone_wait_nominal.py retries 10 x 60 s (was 8 x 15 s) to outlast a window; ios_stop_host.sh also stops
+  MlxLlama3 / CoreAILlama3 / CoreAIE2E; scripts/lk-lock re-entrant. A 20-case MLX Swift launch was jetsam-killed
+  (signal 9) after 6 cases -> long case lists go in several launches.
+- Forward pass, MLX Swift at every E2E shape (recorded): lokinfer #1 on 18 / 19; LOSES prefill 48 @ 1199 (multiturn new
+  tokens) 27.97 vs 26.43 ms (x0.945). Core AI / llama.cpp apps gained prefill:T@P (rebuilt), runs queued.
+- KERNEL SCORECARD at every E2E shape (1 round, lokinfer device-timed via LokiHost vs MLX Swift KernelBench wall per
+  call; ms): lokinfer wins 25 / 35. Losers / ties: gemm down 48 rows 0.495 vs 0.461; gemm o 256 0.353 = 0.353; gemm down
+  1024 3.862 vs 3.816; gemm qkv 2048 3.020 vs 2.818; attention T 256 @ 0 0.211 vs 0.177; T 2048 @ 2048 / 4096 5.831 /
+  9.254 vs 5.566 / 9.082; decode attention chain @ 384 keys 0.384 vs 0.270 (x0.70: chat-short's decode); MLP decode
+  chain 3.916 vs 3.805. Clear wins: GEMMs at 48 / 128 rows x1.27-2.4, attention T 128 x1.86, decode chains 1280-8320
+  x1.13-1.42. Re-race of the losers (2 rounds) + decode-attention settings A/B (split rule / full_gqa / nsg) queued.
+- Forward pass at every E2E shape, all references recorded (Core AI + llama.cpp + MLX Swift ran the new prefill T@P /
+  decode cases through scripts/ios_run_app.py): lokinfer #1 on 18 / 19. LOSES prefill 48 @ 1199 (multiturn-warm new
+  tokens) 27.97 vs MLX Swift 26.43 ms (x0.945); thinnest win prefill 128 x1.03 (Core AI). Kernel-loser re-race (2 rounds)
+  running to find the op behind the 48 @ 1199 loss.
+- Kernel losers confirmed (2 rounds, ms, lk vs MLX Swift): decode attention chain @ 384 keys 0.37-0.38 vs 0.27-0.29;
+  gemm qkv 2048 rows 3.00-3.01 vs 2.79-2.82; attention T 2048 @ 2048 / 4096 5.77-5.82 / 9.29-9.31 vs 5.57-5.59 /
+  9.07-9.08; MLP decode chain 3.95-3.96 vs 3.81-3.85; gemm down 1024 3.86 vs 3.75-3.82. 48-row GEMMs / small attention:
+  win or noise (MLX's per-call sync inflates tiny ops; the forward pass 48 @ 1199 x0.945 is the trustworthy signal).
+- Decode attention settings A/B (chains of 8): f16.attn_decode_nsg 4 = new iPhone default (1280 / 2176 / 8320 keys
+  0.32-0.38 / 0.42 / 1.05 vs nsg 8 0.34-0.35 / 0.47 / 1.07); 384 keys noisy 0.31-0.39 (open, ~10 us per call); split
+  rules (64 / 32 keys per split) and full_gqa 0 worse at longer keys.
+- qkv 2048 tile sweep (2 rounds): 128x128 / 64x128 / 64x64 / tensor_96 all 2.96-3.00 ms vs MLX 2.79-2.82: not the tile.
+- Launch path: plain-launch fallback reverted (no usage assertion -> the USB tunnel dropped: broken pipe after 2 cases);
+  rule kept: no console launch within ~35 s of an install (ios_run_app settles after its LokiHost reinstall too).
+- prefill 48 @ 1199 (forward-pass loser x0.945): isolated small GEMMs on the phone are too noisy to rank (the same
+  qkv 0.147-0.42 ms: a lone tiny kernel never ramps the GPU clock) -> forward-pass A/B instead: thin tile ks1 / ks2 / ks4,
+  few-rows <= 64, thin_max_rows 32 all 27.4-27.9 ms (MLX Swift 26.4). Per-kernel profile of the real call (prof-lokinfer
+  run -d iphone-gpu on a saved .lkm + inputs; NOTE the PATH prof-lokinfer resolves to the main checkout -- use
+  tools/prof-lokinfer of the worktree): gate|up+SwiGLU 13.0 ms at 75 % of the bandwidth SOL, o + down 8.9 ms at 70 %,
+  qkv 2.7 ms at 70 %, LM head 4.7 ms at 100 %, attention 1.2 ms. Lever: a skinny GEMM (M 16-64) streaming W at ~95 %
+  of DRAM bandwidth (~6-7 ms headroom; ~1.5 ms beats MLX Swift). Research running (llama.cpp mul_mv_ext, MLX small-M).
+- Tried: llama.cpp few-row MMA kernel (lk_f16o_gemm_fr) extended to RT 3-6 (all 48 rows in one block, weights read once;
+  f16.gemm_few_max_rows up to 48; 116 kernel tests incl. new 24-48-row cases pass): forward pass prefill 48 @ 1199
+  41.28-41.30 ms vs 27.46-27.48 (few rows <= 16 + thin) -> much SLOWER (6 row tiles x 8 float B fragments per K chunk:
+  register spill). Kept opt-in (the iPhone default stays 16). Waiting on the skinny-GEMM research for the structure.
+- Research (skinny GEMM, M 16-64): MLX Swift runs steel_gemm_thin_nax at M <= 64 (mlx PR #4654) = the structure of our
+  lk_f16t_gemm_thin_nt (M-tile-first order, overlapping last tile: identical); llama.cpp's few-row MMA covers <= 16 rows.
+  Tried a staged-activation few-row MMA (lk_f16o_gemm_fr2, all 48 rows per block, weights read once; f16.gemm_few2_max_rows,
+  58 kernel tests pass): prefill 48 @ 1199 56.4-56.6 ms vs 27.5 -> the simdgroup-MMA path cannot keep up with the tensor-op
+  thin kernel on the A20 (staging + NSG <= 2). Opt-in, off. Open: prefill 48 @ 1199 x0.945 vs MLX Swift with the same
+  thin structure (all thin tiles / splits tie in the forward pass); the multiturn-warm E2E cell itself leads x1.58.
+  Next: iPhone E2E re-record with today's defaults (f16.attn_nax, f16.attn_decode_nsg 4).
+- E2E re-record 5 stopped in round 1: lokinfer prefill cells improved (prompt-xl 2047 -> 1936 ms, prompt-long 425 -> 407,
+  balanced 210 -> 201, answer-long 61 -> 58: the nax attention), but multiturn-warm TPOT 388 ms, then 4.97 ms on reruns
+  (impossible: ~19 ms floor; tokens still identical). Bisect: f16.attn_decode_nsg 8 -> 20.11 ms. nsg 4 misbehaves in the
+  E2E decode configuration (cache capacity 8448, pos-free split count on the GPU) that the forward-pass bench (cache =
+  n + 1) does not exercise -> reverted to 8; bug noted. Lesson: E2E configs (cache capacity, pos-free) belong in the
+  kernel / forward-pass tests too.
+- ROOT CAUSE of the launch-failure windows (proven 2026-12-01 11:50): re-record 6's host launch failed 5 x 60 s; killing
+  the Mac's per-user CoreDeviceService (running ~3 days; launchd respawns it) made the next launch succeed at once. The
+  wait script and ios_run_app.py now reset CoreDeviceService on a failed launch; the wait script also connects first and
+  relaunches the host only when it does not answer (a just-deployed host is left alone).
+- The erratic multiturn-warm decode (TPOT 388 / 4.97 / 119 / 2582 ms with identical tokens, 20 ms in other runs) was
+  the user using the phone (other apps in the foreground take the GPU; the bench app is throttled), NOT a kernel:
+  it happened with f16.attn_nax off too and with decode nsg 8. f16.attn_nax = 1 restored (1B re-exported). The decode
+  nsg 4 "bug" above is therefore unproven (same cause likely); nsg 8 kept anyway (no measured gain in the forward pass).
+  Clean re-record 11 started with the phone left alone. Harness idea: report the app's foreground state per scenario.
+- Level 1, decode attention (research: MLX runs single-pass sdpa_vector below 4096 keys on the iPhone, 32 threadgroups,
+  no combine). Built f16.attn_decode_short_keys (single split + one q head per threadgroup below K keys; off by default).
+  8-call chains are too short to measure on the phone (384 keys: 0.19-0.41 ms bimodal with the setting off too) ->
+  64-call chains on both sides (iphone_kernel_race + MLX KernelBench attnchain:pos:N): lokinfer default WINS every E2E
+  decode position: 384 / 1280 / 1536 / 2176 / 8320 keys 0.79 / 1.84 / 2.10 / 3.02-3.12 / 8.04 vs MLX Swift 1.08 / 2.32
+  / 2.68 / 3.60-3.62 / 8.33-8.38 ms. The "x0.73 loser" was a measurement artifact; short_keys 1024 is worse at 384
+  (0.86) -> stays off. Rule: chain length so a measurement is >= ~1 ms of GPU work on the phone.
+- Level 1, gemm qkv 2048 rows (research: MLX NAX 128x128 bk512 wm4 wn4, swizzle 1, separate rms pass, relaxed_precision,
+  aligned specialization). Measured / tried, device-timed: rms pass cost ~0 (rms+gemm 2.855 / 2.998 = plain gemm 2.843 /
+  2.999 ms); relaxed_precision transposed tiles (naxr_*_nt; 58 accuracy tests pass) no gain (2.96-3.00 vs 2.88-2.97,
+  others equal or slower); compile-time fast path f16.tensor_fast (nested K loop, half4 stores; 62 tests pass incl.
+  full-tile shapes) no gain (2.95-2.97 vs 2.91-3.07). Both opt-in, off. Status: lk ~2.9-3.0 ms (~9.0 TF/s) vs MLX Swift
+  2.79-2.82 (~9.2) vs measured peak ~9.9; the structures match; run-to-run noise +-3 %.
+- Level 1, prefill attention at cached keys -- layout hypotheses (research: MLX [B, H, L, D]) tested with exact-output
+  checks (max|diff| 0): head-major K / V (f16.attn_nax_hm 1) and head-major Q / O (2) are NOT faster (T 2048 @ 0 / 2048 /
+  4096 / 6144: 1.93 / 5.79-5.87 / 9.20 / 12.43-12.49 and 1.88-1.95 / 5.71-5.81 / 9.15-9.21 / 12.10-12.21 vs token-major
+  1.90-1.91 / 5.66-5.83 / 8.83-9.35 / 12.11-12.22 ms). No KV-layout change. Token-major now vs MLX Swift: 4096 8.83-8.84
+  vs 9.07-9.08 (win), 6144 tie, 2048 5.66-5.78 vs 5.47-5.59 (-1..-5 %); run-to-run +-3 % -> interleaved 3-round
+  lk / MLX comparison of every remaining loser next.
+- Level 1, interleaved 3-round lk / MLX Swift race of the remaining losers (2026-12-01 15:20-15:27; each MLX round a fresh
+  launch via ios_run_app; medians ms lk vs MLX): qkv 2048 2.864 vs 2.752 (x0.96, LOSER); down 1024 3.829 vs 3.773
+  (x0.985, loser); attention T 2048 @ 2048 5.712 vs 5.603 (x0.98, loser), @ 4096 8.901 vs 8.757 (x0.98, loser), @ 6144
+  12.101 vs 12.137 (tie); MLP decode chain 3.901 vs 3.937 (WIN). lk drifted up across rounds (qkv 2.848 -> 2.871 ->
+  2.864) while MLX stayed flat. Next: qkv walk order (research: Apple MPP programming guide, "Threadgroup Walk Order":
+  last-level-cache hit rate, Morton order recommended on M5; MLX swizzle has a "TODO device-based tuning"):
+  f16.tensor_swizzle 0-3 sweep first.
+- Level 1 qkv 2048, decisive experiment (user-allowed, experiment only): MLX's own steel_gemm_fused_nax compiled into
+  lokinfer (opt-in f16.tensor_mlx_gemm, vendored unmodified) runs 2.854-2.860 ms vs lokinfer's kernel 2.854-2.858
+  (3 alternating rounds; accuracy equal). The "x0.96 loser" is NOT the kernel: GPU busy per call (cb_times) 2.59 ms <
+  MLX Swift's whole call 2.75; lokinfer's call adds 0.195 ms before the GPU starts + 0.149 ms after it ends. Post: the
+  wait spins 2 ms (gpu.wait_spin_ms, user decision) then blocks (~0.12-0.15 ms wake-up); with a 10 ms spin qkv runs
+  2.716 ms (beats MLX) -- not taken (a benchmark-only spin would be a trick). A predicted-completion wait (sleep, then
+  spin; opt-in gpu.wait_predict) was SLOWER on the M2 Max (11.6 -> 11.9-12.4 ms; sleeping slows the call): off.
+  Reusing run2's output buffers across iterations (server runCalls; MLX's buffer cache does the same): no change.
+  Pre: CPU encode is ~10 us/call (Mac sample: 8 of 2261 samples outside waitEvent) -> the 0.12 (Mac) / 0.195 ms
+  (iPhone) is commit -> GPU-start latency of the Metal 4 queue path. Next: measure that launch latency against a
+  classic MTLCommandQueue (what MLX uses) in a standalone probe.
+- Per-call overhead investigation (qkv 2048; experiments with sources: Apple forum ~0.12 ms per waitUntilCompleted,
+  MLX_METAL_FAST_SYNCH, IREE listener+semaphore): Mac wake probe (classic queue, ~25 ms kernel) GPU end -> thread
+  running: waitUntilCompleted (MLX) 0.159 ms, event waitUntilSignaledValue (lokinfer) 0.100, notifyListener +
+  semaphore 0.142, completed handler 0.157, spin 0.03 -> lokinfer already uses the fastest blocking wait. Launch:
+  classic queue commit -> GPU start 0.07 ms vs lokinfer's Metal 4 path 0.097 ms (tiny op, Mac); the per-buffer
+  sentinel costs ~4 us GPU, no launch latency (measured with a temporary switch, removed). MLX qkv itself varies
+  2.70-2.96 ms across launches (thermal: 2.802 / 2.829 / 2.874 / 2.962 in today's later runs vs 2.70-2.77 in the cool
+  interleaved race). Metal System Trace of the MLX app: attach by name/pid failed (shared bundle id), --launch "device
+  boot" timeout, --all-processes records no GPU intervals on the device -> no MLX-side GPU time. Status: the kernels
+  tie (same code), lokinfer's per-call launch + wake costs ~0.3 ms on the phone; a 10 ms spin (2.716 ms) would win
+  but the 2 ms default is the user's decision (2026-11-18) -> raise with the user; not changed.
+- Launch probe on the phone (LokiHost --launch-probe, bench/kernels/launch_probe.mm, classic MTLCommandQueue = MLX's
+  path): tiny kernel pre 0.067 / post 0.126 (waitUntilCompleted) / 0.115 (event); ~7 ms kernel pre 0.135 / post 0.181
+  / 0.157 ms -> MLX's per-call overhead for a long kernel ~0.32 ms vs lokinfer's 0.34 (launch 0.195 + wake 0.149):
+  NOT the gap. MLX's own GEMM at MLX's own tile (128x128x512 4x4, the bundled mlx-swift 0.33 matmul.cpp choice) inside
+  lokinfer: 2.853 (cool) / 2.952 vs lokinfer 2.965 / 2.956 / 128x128 2.957 / 2.967 -> kernels identical at every tile.
+  Mac: lokinfer's steel pipeline on a classic queue 9.05-9.08 TF/s = lokinfer runtime 8.96 (incl. rms): Metal 4
+  submission does not slow the GPU. Feedback handler per commit: no launch cost (Mac A/B, measured with a temporary
+  switch, removed). LokiHost vs MLX app Info.plist / entitlements: identical except networking keys. Conclusion: same
+  kernel code, same per-call overhead (+0.03 ms), yet MLX Swift's call is ~0.1 ms shorter in the cool state:
+  unexplained process-level effect; MLX's own number spans 2.70-2.96 ms with thermal state.

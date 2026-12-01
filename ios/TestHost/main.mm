@@ -106,6 +106,7 @@ static void run_server() {
 }
 
 namespace lk::bench { void runPersistentProbe(int runs, int coresGuess); }
+namespace lk::bench { void runLaunchProbe(); }
 
 @implementation AppDelegate
 - (BOOL)application:(UIApplication*)app didFinishLaunchingWithOptions:(NSDictionary*)opts {
@@ -116,6 +117,15 @@ namespace lk::bench { void runPersistentProbe(int runs, int coresGuess); }
     [NSThread detachNewThreadWithBlock:^{
       lk::bench::runPersistentProbe(100, 7);
       std::fflush(stdout);
+      if ([args containsObject:@"--serve"]) run_server();
+      exit(0);
+    }];
+    return YES;
+  }
+  if ([args containsObject:@"--launch-probe"]) {
+    // Classic-queue launch / wake latency (bench/kernels/launch_probe.mm; on demand only), then serve if asked.
+    [NSThread detachNewThreadWithBlock:^{
+      lk::bench::runLaunchProbe();
       if ([args containsObject:@"--serve"]) run_server();
       exit(0);
     }];

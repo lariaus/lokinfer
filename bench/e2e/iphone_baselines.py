@@ -42,6 +42,10 @@ RAW = R.RAW
 DEVICE = "iphone-gpu"
 LOCK = "/tmp/lokinfer-phone.lock"
 
+
+def _held(path):  # an ancestor (scripts/lk-lock) holds it: flock from another fd would deadlock (2026-12-01)
+    return os.path.realpath(path) in os.environ.get("LOKINFER_HELD_LOCKS", "").split(":")
+
 # Harness apps under <baselines> (lk-config baselines_dir). files: phone path (under Documents/baselines/) -> local
 # path (under <baselines>); model_arg: the app's model argument (relative to Documents/baselines/).
 APPS = {
@@ -253,7 +257,9 @@ def lokinfer_block(phone: Phone, model: str, scen, repeats):
     from lokinfer.remote import RemoteDevice
     if not phone.host_installed:
         phone.deploy_host()
-    dev = RemoteDevice.connect(f"{phone.udid}.coredevice.local", timeout=900.0)
+    # 180 s per socket wait (2026-12-01: a silently dropped USB tunnel left recv() blocked; a scenario takes <= ~25 s,
+    # the cached model load a few s): the timeout raises and the block is redone
+    dev = RemoteDevice.connect(f"{phone.udid}.coredevice.local", timeout=180.0)
     w = R.DeviceLokinfer(dev)
     try:
         info = w.call(cmd="load", model=model, knobs=R.knobs_for("lokinfer", model, DEVICE))
@@ -414,7 +420,7 @@ def main():
         order = engines[rnd % len(engines):] + engines[:rnd % len(engines)]
         for eng in order:
             with open(LOCK, "a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)  # one block per hold: other phone users interleave between
+                _held(LOCK) or fcntl.flock(lock, fcntl.LOCK_EX)  # one block per hold: other phone users interleave between
                 if not a.no_cooldown:
                     phone.cool_down()
                 t_block = time.time()
@@ -424,6 +430,8 @@ def main():
                                         overrides=json.loads(a.knobs or "{}").get(eng)))
                     try:
                         n_run, done = consume(eng, rnd, events)
+                        if not done:  # 2026-12-01: an app died mid-block (console ended early): redo, don't abort the run
+                            raise RuntimeError("the launch ended without its done line")
                         break
                     except (OSError, TimeoutError, RemoteError, RuntimeError) as e:
                         # USB link resets drop the CoreDevice tunnel mid-GENERATE (2026-11-30: two in 25 min, seen as
@@ -437,6 +445,9 @@ def main():
                             if e2 == eng:
                                 d["ttft"][rnd].clear()
                                 d["tpot"][rnd].clear()
+                        # 2026-12-01 root cause of the failed-launch streaks: stale Mac CoreDeviceService -> reset it
+                        subprocess.run(["pkill", "-f", "CoreDeviceService.xpc"], capture_output=True)
+                        time.sleep(3)
                         phone.dc("device", "info", "details", "--device", phone.udid, check=False)
                         time.sleep(30)
                         if eng == "lokinfer":
@@ -451,7 +462,7 @@ def main():
     if "lokinfer" in engines:
         (RAW / f"{session}_{a.model}_{DEVICE}_ref.json").write_text(json.dumps(ref) + "\n")
     with open(LOCK, "a") as lock:  # leave the phone to lokinfer
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        _held(LOCK) or fcntl.flock(lock, fcntl.LOCK_EX)
         if not phone.host_installed:
             phone.deploy_host()
     print(f"session {session}: {time.time() - t_start:.0f} s; raw {raw_path.relative_to(ROOT)}")

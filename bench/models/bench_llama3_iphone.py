@@ -4,7 +4,8 @@ remote executor, the KV cache a device tensor on the phone.
 1. verify: the golden cases' greedy tokens (prefill chunks + one run per decode step) = the reference sequence, or the
    first difference at a float64 near-tie (the rule of tests/models/test_llama3.py).
 2. time: the dashboard cases, timed on the device (RUN2 warm-up + iterations: no cable in the measurement):
-   prefill T = one call at position 0 (fresh rows every time), decode C=n = one step at position n (the cache holds n
+   prefill T = one call at position 0 (fresh rows every time), prefill T@P = a T-token chunk at position P over a
+   P-token cache (E2E chunk shapes), decode C=n = one step at position n (the cache holds n
    tokens; every iteration rewrites row n).
 
     scripts/lk-lock /tmp/lokinfer-phone.lock .venv/bin/python bench/models/bench_llama3_iphone.py [--verify short medium]
@@ -112,7 +113,14 @@ def main():
     state = {"thermal": dev.state().get("thermal"), "low_power_mode": dev.state().get("low_power_mode")}
     for c in cases:
         kind, arg = c.split(" ")
-        if kind == "prefill":
+        if kind == "prefill" and "@" in arg:  # "prefill T@P": a T-token chunk over a P-token cache (filled untimed)
+            T, p0 = (int(v) for v in arg.split("@"))
+            kvt = kv(p0 + T)
+            allids = _ids(p0 + T)
+            for s in range(0, p0, M.PREFILL_CHUNK):
+                run(allids[s:min(p0, s + M.PREFILL_CHUNK)], s, kvt, return_outputs=False)
+            ids, pos = allids[p0:p0 + T], p0
+        elif kind == "prefill":
             T = int(arg)
             kvt = kv(T)
             ids, pos = _ids(T), 0

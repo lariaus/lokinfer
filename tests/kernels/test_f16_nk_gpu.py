@@ -19,9 +19,14 @@ SHAPES = [(1, 2048, 4096), (1, 2048, 2048), (1, 6144, 2048), (2, 2048, 4096), (4
           (150, 6144, 2048), (401, 1536, 256),  # K >= 3 max(M, N): the tensor split-K (f16.tensor_splitk)
           (1, 64, 96), (1, 40, 7), (3, 17, 5), (1, 5000, 64), (7, 5000, 64), (1, 1, 1), (1, 2048, 9),
           # few rows (f16.gemm_few_max_rows): N not a multiple of 8, M in both RT tilings, K = 64 (one chunk)
-          (9, 4096, 1000), (16, 1024, 6144), (13, 14336, 136), (4, 64, 300)]
+          (9, 4096, 1000), (16, 1024, 6144), (13, 14336, 136), (4, 64, 300),
+          # few rows up to 48 (RT 3-6, 2026-12-01): every RT tiling, partial last block
+          (24, 2048, 3072), (33, 8192, 2048), (48, 2048, 2048), (47, 2048, 300),
+          # full tensor tiles, K % 512 == 0 (f16.tensor_fast, 2026-12-01)
+          (128, 2048, 3072), (256, 8192, 2048)]
 SWIGLU = [(1, 2048, 6144), (44, 2048, 6144), (150, 2048, 640), (1, 64, 48), (1, 33, 7), (5, 31, 9), (1, 5000, 32),
-          (16, 4096, 1000), (3, 512, 72), (11, 2048, 14336)]
+          (16, 4096, 1000), (3, 512, 72), (11, 2048, 14336),
+          (48, 2048, 8192), (29, 2048, 640)]
 VARIANTS = [{}, {"f16.gemm": "tensor"}, {"f16.gemv_nk": "8x2"}, {"f16.gemv_nk": "4x4"}, {"f16.gemv_nk": "2x4"},
             # K split across simdgroups (lk_f16o_gemv_ks, I4.48), plain and with the fused rmsnorm prologue
             {"f16.gemv_nk": "ks8x1"}, {"f16.gemv_nk": "ks4x1"}, {"f16.gemv_nk": "ks4x2"}, {"f16.gemv_nk": "ks2x2"},
@@ -62,7 +67,10 @@ VARIANTS = [{}, {"f16.gemm": "tensor"}, {"f16.gemv_nk": "8x2"}, {"f16.gemv_nk": 
             # Apple10+ tensor-op split-K for K >= 3 max(M, N) (I4.57; ignored without tensor ops)
             {"f16.tensor_splitk": "2"}, {"f16.tensor_splitk": "4"},
             # llama.cpp's few-row MMA structure for 2 <= M <= 16 (lk_f16o_gemm_fr, L14)
-            {"f16.gemm_few_max_rows": "16"}]
+            {"f16.gemm_few_max_rows": "16"}, {"f16.gemm_few_max_rows": "48"}, {"f16.gemm_few2_max_rows": "48"}, {"f16.tensor_kernel": "naxr"}, {"f16.tensor_fast": "1"},
+            {"f16.gemm_own": "1"}, {"f16.gemm_own": "1", "f16.steel_big_min_rows": "256"},
+            {"f16.gemm_own": "1", "f16.gemm_own_tile": "48x48", "f16.steel_big_min_rows": "64"}, {"f16.gemm_own": "1", "f16.gemm_own_tile": "64x32", "f16.steel_big_min_rows": "64"}, {"f16.gemm_own": "1", "f16.gemm_own_tile": "32x64", "f16.steel_big_min_rows": "64"},
+            {"f16.gemm_own": "1", "f16.gemm_own_swiglu1": "1"}, {"f16.gemm_own": "1", "f16.gemm_own_swiglu1": "1", "f16.steel_big_min_rows": "64"}]
 
 
 def _data(m, k, n, seed):

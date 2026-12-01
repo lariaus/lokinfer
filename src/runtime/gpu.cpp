@@ -109,6 +109,7 @@ Expected<std::unique_ptr<GpuContext>> GpuContext::create() {
   if (const char* e = std::getenv("LOKINFER_GPU_WORK_BUDGET_GFLOP")) g->workBudget_ = std::atof(e) * 1e9;
   if (const char* e = std::getenv("LOKINFER_GPU_KEEP_ALIVE_S")) g->keepAliveS_ = std::atof(e);
   if (const char* e = std::getenv("LOKINFER_GPU_WAIT_SPIN_MS")) g->setWaitSpinMs(std::atof(e));
+  if (const char* e = std::getenv("LOKINFER_GPU_WAIT_PREDICT")) g->setWaitPredict(std::atoi(e) != 0);
   if (const char* e = std::getenv("LOKINFER_DEBUG_SKIP_KERNELS"); e && *e) {
     for (std::string v = e; !v.empty();) {
       const size_t c = v.find(',');
@@ -191,6 +192,40 @@ MTL::ComputePipelineState* GpuContext::pipeline(const std::string& function, boo
   pool->release();
   if (pso) {
     pipelines_[function] = pso;
+    psoNames_[pso] = function;
+  }
+  return pso;
+}
+
+MTL::ComputePipelineState* GpuContext::pipelineBools(const std::string& function,
+                                                    const std::vector<std::pair<int, bool>>& constants) {
+  std::string key = function + "#";
+  for (const auto& c : constants) key += std::to_string(c.first) + (c.second ? "t" : "f");
+  std::lock_guard<std::recursive_mutex> lock(mu_);
+  auto it = pipelines_.find(key);
+  if (it != pipelines_.end()) return it->second;
+  NS::AutoreleasePool* pool = NS::AutoreleasePool::alloc()->init();
+  MTL::ComputePipelineState* pso = nullptr;
+  MTL::FunctionConstantValues* fcv = MTL::FunctionConstantValues::alloc()->init();
+  for (const auto& c : constants) {
+    const bool v = c.second;
+    fcv->setConstantValue(&v, MTL::DataTypeBool, NS::UInteger(c.first));
+  }
+  NS::Error* err = nullptr;
+  NS::String* nsName = NS::String::string(function.c_str(), NS::UTF8StringEncoding);
+  MTL::Function* fn = nsName ? library_->newFunction(nsName, fcv, &err) : nullptr;
+  if (fn) {
+    pso = device_->newComputePipelineState(fn, &err);
+    if (!pso && err) std::fprintf(stderr, "lokinfer: pipeline %s: %s\n", key.c_str(), err->localizedDescription()->utf8String());
+    fn->release();
+  } else {
+    std::fprintf(stderr, "lokinfer: kernel function '%s' (constants) not in metallib%s%s\n", function.c_str(),
+                 err ? ": " : "", err ? err->localizedDescription()->utf8String() : "");
+  }
+  fcv->release();
+  pool->release();
+  if (pso) {
+    pipelines_[key] = pso;
     psoNames_[pso] = function;
   }
   return pso;
@@ -463,9 +498,44 @@ void GpuContext::commitAsync() {
 // Spin on the event's value for up to 2 ms before falling back to the blocking wait: the blocking path adds ~100 us of
 // wake-up latency per call (M2 Max: wait 180 -> 75 us for a 1-kernel graph), which dominated small models
 // (MNIST, DCGAN / MobileNetV2 at batch 1).
+//
+// gpu.wait_predict (2026-12-01, L8.22): a wait longer than the spin window ended in the blocking path, whose wake-up
+// costs ~0.1-0.15 ms per call (iPhone qkv 2048: 0.149 ms from GPU end to the call's return; Apple forum: ~0.12 ms per
+// waitUntilCompleted on an M2 Max). With a prediction from the last waits, the thread sleeps until shortly before the
+// expected completion and spins only the remainder: no blocking wake-up, and less spinning than a 2 ms spin. A wait
+// that finds its work already done after the sleep halves the prediction (a shorter call never ratchets it up).
 void GpuContext::waitEvent(uint64_t value) {
   if (value <= skipUpTo_) return;
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(waitSpinUs_.load(std::memory_order_relaxed));
+  const auto t0 = std::chrono::steady_clock::now();
+  bool measured = event_->signaledValue() < value;  // a wait that is already over measures nothing
+  int64_t spinExtra = 0;  // after a predictive sleep, spin at least this long (ns) before blocking
+  if (measured && waitPredict_.load(std::memory_order_relaxed)) {
+    const int64_t pred = std::min(waitNs_[0], waitNs_[1]);
+    // v1 woke 0.4 ms / 12 % early: Mac qkv 2048 got slower (11.5 -> 12.2 ms; sleep_for overshoots: timer slack)
+    const int64_t margin = std::max<int64_t>(1000000, pred / 4);
+    spinExtra = 2 * margin;
+    if (pred > margin + 200000) {
+      std::this_thread::sleep_for(std::chrono::nanoseconds(pred - margin));
+      if (event_->signaledValue() >= value) {  // overslept: the work got shorter
+        waitNs_[1] = waitNs_[0];
+        waitNs_[0] = (pred - margin) / 2;
+        return;
+      }
+    }
+  }
+  struct Record {  // the measured wait feeds the next prediction
+    GpuContext* g;
+    std::chrono::steady_clock::time_point t0;
+    bool on;
+    ~Record() {
+      if (!on) return;
+      g->waitNs_[1] = g->waitNs_[0];
+      g->waitNs_[0] = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+    }
+  } record{this, t0, measured};
+  const auto deadline = std::chrono::steady_clock::now() +
+                        std::max<std::chrono::nanoseconds>(std::chrono::microseconds(waitSpinUs_.load(std::memory_order_relaxed)),
+                                                           std::chrono::nanoseconds(spinExtra));
   while (event_->signaledValue() < value) {
     if (gpuFailed_) {  // a failed command buffer may never signal: don't wait for it (takeGpuError reports it)
       skipUpTo_ = eventValue_;
