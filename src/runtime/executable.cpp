@@ -1055,6 +1055,7 @@ Expected<std::unique_ptr<Executable>> Executable::create(std::shared_ptr<const M
     if (opts.settings.count("gpu.keep_alive_s")) impl->gpu->setKeepAlive(std::atof(opts.get("gpu.keep_alive_s").c_str()));
     if (opts.settings.count("gpu.wait_spin_ms")) impl->gpu->setWaitSpinMs(std::atof(opts.get("gpu.wait_spin_ms").c_str()));
     if (opts.settings.count("gpu.wait_predict")) impl->gpu->setWaitPredict(opts.get("gpu.wait_predict") != "0");
+    if (opts.settings.count("gpu.wait_spin_long")) impl->gpu->setWaitSpinLong(opts.get("gpu.wait_spin_long") != "0");
   }
 
   LK_RETURN_IF_ERROR(impl->lower(model->init, impl->init));

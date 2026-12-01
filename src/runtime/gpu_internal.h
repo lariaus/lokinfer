@@ -244,6 +244,8 @@ class GpuContext {
   // gpu.wait_predict (2026-12-01): sleep through the predicted part of a GPU wait, then spin for the rest (waitEvent)
   std::atomic<int> waitPredict_{0};  // off: Mac qkv 2048 11.6 -> 11.9-12.4 ms, 32 rows 0.37 -> 0.42 (sleeping slows the call)
   void setWaitPredict(bool on) { waitPredict_ = on ? 1 : 0; }
+  std::atomic<int> waitSpinLong_{0};  // gpu.wait_spin_long: 1 = spin the window even for waits predicted longer
+  void setWaitSpinLong(bool on) { waitSpinLong_ = on ? 1 : 0; }
   int64_t waitNs_[2] = {0, 0};  // the last two measured waits (ns); prediction = the smaller (calls of mixed sizes)  // gpu.keep_alive_s (process-wide); starts the heartbeat on first use
 
  private:

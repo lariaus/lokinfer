@@ -395,3 +395,12 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   buffers let independent ops overlap. A real forward pass is a dependent chain (no gain there); the chained case
   measures op overlap, not kernel speed. Kernel GPU speed: equal (2.58-2.60 ms both sides). Single-call Level 1 gap =
   per-call launch / wake (the wait-spin decision).
+- 2026-12-02: iphone-gpu gpu.wait_spin_ms = 10 (user: "do your best" on the trade-off; reversible: remove the key). Busy
+  core during GPU waits <= 10 ms in exchange for the per-call launch (-0.15 ms) and wake (-0.09 ms) cost. 1B package
+  re-exported. Level 1 re-race of the remaining losers vs MLX Swift running (2 rounds, cool-downs, swapped order).
+- Level 1 re-race with spin 10 (2 rounds, swapped order): down 1024 3.46-3.47 vs MLX 3.67-3.73 (win), attn 2048 @ 2048
+  5.44-5.50 vs 5.49-5.55 (win), @ 4096 8.83-8.87 vs 8.93-8.98 (win), qkv 2048 2.72-2.73 vs 2.73 (tie), @ 6144 12.55-12.58
+  vs 12.03-12.05 (LOSER). @ 6144 alone after a cool-down: spin 10 12.03-12.06, spin 2 12.07-12.10 -> in a sustained
+  sequence the 10 ms spin before a 12 ms call only heated the CPU. New gpu.wait_spin_long (default 0): a wait predicted
+  longer than the spin window (the last two waits) blocks at once. Sequence A/B 0 vs 1 (pairs, the phone drifting warmer
+  across pairs): @ 6144 12.14 vs 13.87 and 13.41 vs 15.87, every shape better with 0. Cooled final race vs MLX running.

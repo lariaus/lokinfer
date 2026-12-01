@@ -38,6 +38,9 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"gpu.keep_alive_s", "LOKINFER_GPU_KEEP_ALIVE_S", "process",
        "seconds after the last GPU commit during which a heartbeat re-requests residency every 5 ms (macOS unwires an "
        "idle residency set after ~1 s; llama.cpp's fix); 0 = off (default 180)"},
+      {"gpu.wait_spin_long", "LOKINFER_GPU_WAIT_SPIN_LONG", "process",
+       "0 (default): a GPU wait predicted longer than gpu.wait_spin_ms (the last two waits) blocks at once instead of "
+       "spinning the window first (no CPU heat for long calls); 1 = always spin the window"},
       {"gpu.wait_predict", "LOKINFER_GPU_WAIT_PREDICT", "process",
        "1: a GPU wait sleeps until shortly before the completion predicted from the last waits, then spins "
        "(no ~0.1-0.15 ms blocking wake-up; measured SLOWER on the M2 Max, 2026-12-01); 0 (default) = spin gpu.wait_spin_ms, then block"},

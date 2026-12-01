@@ -110,6 +110,7 @@ Expected<std::unique_ptr<GpuContext>> GpuContext::create() {
   if (const char* e = std::getenv("LOKINFER_GPU_KEEP_ALIVE_S")) g->keepAliveS_ = std::atof(e);
   if (const char* e = std::getenv("LOKINFER_GPU_WAIT_SPIN_MS")) g->setWaitSpinMs(std::atof(e));
   if (const char* e = std::getenv("LOKINFER_GPU_WAIT_PREDICT")) g->setWaitPredict(std::atoi(e) != 0);
+  if (const char* e = std::getenv("LOKINFER_GPU_WAIT_SPIN_LONG")) g->setWaitSpinLong(std::atoi(e) != 0);
   if (const char* e = std::getenv("LOKINFER_DEBUG_SKIP_KERNELS"); e && *e) {
     for (std::string v = e; !v.empty();) {
       const size_t c = v.find(',');
@@ -533,9 +534,16 @@ void GpuContext::waitEvent(uint64_t value) {
       g->waitNs_[0] = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
     }
   } record{this, t0, measured};
+  // gpu.wait_spin_long = 0 (2026-12-02): a wait predicted longer than the spin window (the smaller of the last two)
+  // blocks at once instead of spinning the whole window first: on the iPhone a 10 ms spin before a 12 ms attention
+  // call only heated the CPU (sustained run: 12.55 vs 12.03 ms), while short calls keep the full spin
+  const int64_t spinUs = waitSpinUs_.load(std::memory_order_relaxed);
+  const bool longWait = !waitSpinLong_.load(std::memory_order_relaxed) && spinExtra == 0 && waitNs_[0] > 0 && waitNs_[1] > 0 &&
+                        std::min(waitNs_[0], waitNs_[1]) > spinUs * 1000;
   const auto deadline = std::chrono::steady_clock::now() +
-                        std::max<std::chrono::nanoseconds>(std::chrono::microseconds(waitSpinUs_.load(std::memory_order_relaxed)),
-                                                           std::chrono::nanoseconds(spinExtra));
+                        (longWait ? std::chrono::nanoseconds(0)
+                                  : std::max<std::chrono::nanoseconds>(std::chrono::microseconds(spinUs),
+                                                                       std::chrono::nanoseconds(spinExtra)));
   while (event_->signaledValue() < value) {
     if (gpuFailed_) {  // a failed command buffer may never signal: don't wait for it (takeGpuError reports it)
       skipUpTo_ = eventValue_;

@@ -92,6 +92,8 @@
   "f16.mx_staged_max_rows": "1024",
   "f16.mx_staged_min_rows": "17",
   "_why_f16.mx_staged_max_rows": "MX ports (2026-11-28, iPhone 3B, alternating): 17-1024 rows on the staged MX tensor GEMM (lk_f16t_gemm[_gu]_mx*st_nax: the 4-bit port's double-buffered staging, MLX's qmm_t_nax_staged structure, exact decoders): MXFP4 prefill 128 97.4 -> 80.4 ms, 512 358.8 -> 314.6 (MLX Swift 104.7 / 352.0); MXFP8 prefill 128 93.8 -> 85.4 (phone serious), 512 inconclusive while throttled (cool A/B queued).",
+  "gpu.wait_spin_ms": "10",
+  "_why_gpu.wait_spin_ms": "2026-12-02 (L8.22; user: \"do your best\" on this trade-off): iPhone qkv 2048 cb_times split, spin 2 vs 10 ms: GPU busy identical (2.59-2.60 ms) but a blocking wait lets the core idle down -> launch 0.24 -> 0.09 ms, wake 0.12 -> 0.03, call 2.96 -> 2.72 ms (MLX Swift 2.70-2.80; MLX also spins in its fast-sync mode). Cost: a busy core during GPU waits up to 10 ms. Revert: remove this key (2 ms default).",
   "f16.attn_xpack_max_t": "128",
   "_why_f16.attn_xpack_max_t": "2026-12-01 (L8.23; research: FlashInfer head-group fusion helps short query lengths): prefill chunks of <= 128 rows run lokinfer's own tensor attention with the 4 q heads of a kv head packed in one threadgroup (one head per simdgroup) instead of the nax port. Chained races (N dependent calls, iPhone, 2 rounds, ms): 128 @ 0 x48 0.816-0.817 vs default 0.848-0.849 vs MLX Swift 0.902-0.912; 48 @ 1199 x24 2.150 / 2.207 vs 2.164 / 2.228 vs MLX 2.202 / 2.155 (tie); 256 @ 0 x8 tie with the default (0.440-0.446 vs 0.439-0.442; MLX 0.469-0.544). Forward pass prefill 48 @ 1199 27.46 vs 27.58-27.69 ms. Device tests vs float64 green.",
   "f16.attn_nax": "1",
