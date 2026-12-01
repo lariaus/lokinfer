@@ -294,6 +294,8 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.attn_own", "LOKINFER_F16_ATTN_OWN", "model",
        "lokinfer's own GQA-packed prefill attention (f16_attn_own.metal; q_heads = 4 kv_heads): sg4 | sg8 | sg16 "
        "simdgroups of 8 query rows per kv head; off (default) = the other routes"},
+      {"f16.attn_own_max_t", "LOKINFER_F16_ATTN_OWN_MAX_T", "model",
+       "with f16.attn_own: use the own attention only for prefill chunks of at most this many rows (0 = every chunk)"},
       {"f16.attn_steel", "LOKINFER_F16_ATTN_STEEL", "model",
        "prefill attention (T > 1, simdgroup path; before f16.attn_flash2): lk_f16o_attn_steel, MLX steel_attention's "
        "body on its vendored steel/attn loaders and MMA (K staged transposed, float MMA inputs): off (default), bk16_h0 "

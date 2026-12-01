@@ -644,3 +644,7 @@ pipelining, block-not-spin waits.
   simdgroup and an O round trip per head block cost more than the freed registers gain. Parked (opt-in); v1 sg8 / sg4
   stay the best own kernels. Own Mac attention needs a longer dedicated effort (MFA's full design incl. its async
   K / V loads and 32-row blocks) -- next session.
+- Own attention sg4 as a short-chunk rule (new opt-in f16.attn_own_max_t), fair A/B own / steel: 48 @ 1202 0.879, but
+  48 @ 0 1.094, 48 @ 256 1.012, 48 @ 600 0.963, 32 @ 1202 1.066, 64 @ 1202 1.032, 96 @ 1202 1.101, 64 @ 0 1.083. The
+  48 @ 1202 win is steel's 32-row block quantization at T = 48 (2 blocks, 25 % padding) rather than a short-chunk
+  advantage: a rule picking out the scenario shape would be overfitting -> not made a default (opt-in only).

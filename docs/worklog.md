@@ -1859,3 +1859,4 @@ Night (phone back, autonomous):
 - 2026-12-01 evening (approx.) (L8.23 Mac): own attention v2 (MFA-style D blocking) 2x slower -> parked opt-in; v1 remains 4-9 % behind steel.
 - 2026-12-01 evening (approx.) (L8.23 iPhone): cross-simdgroup GQA packing for the tensor attention (opt-in xpack): forward 48@1199 -0.5 % only; kept opt-in. Deploy pitfall: killed Catch2 sub-build -> old app installed silently.
 - 2026-12-01 ~20:30 (L1 iPhone): short attention shapes measured with chains (attnpc): 48@1199 tie/win, 128@0 and 256@0 win vs MLX Swift; own packed attention default for chunks <= 128 rows (f16.attn_xpack_max_t 128, 1B re-exported, verify OK).
+- 2026-12-01 ~20:45 (L8.23 Mac): own attention short-chunk rule rejected (only T=48 @ long KV wins: block quantization, overfit risk).

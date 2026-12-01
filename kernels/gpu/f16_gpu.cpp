@@ -3526,6 +3526,7 @@ struct GqaState {
   // sg4 / sg8 / sg16 simdgroups (8 rows each) per kv head; needs q_heads / kv_heads == 4; before steel
   MTL::ComputePipelineState* own[2] = {};  // [hd 64 / 128]
   uint32_t ownSg = 8, ownG = 4;  // simdgroups, query heads packed per threadgroup
+  uint32_t ownMaxT = 0;          // f16.attn_own_max_t: the own kernel only for chunks of at most this many rows (0 = all)
   bool useSteel = false;
   TuneRule steelRule;
   std::map<std::string, std::array<MTL::ComputePipelineState*, 2>> steel;  // choice -> [hd 64 / 128]; null = not used
@@ -3610,6 +3611,7 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       s->ownG = 4;
     }
     if (!s->own[1]) return Status::error("f16.attn_own: no kernel for '" + v + "' (expected sg4, sg8 or sg16)");
+    s->ownMaxT = u32(std::strtoul(kernelSetting(pc, "f16.attn_own_max_t", "0").c_str(), nullptr, 10));
   }
   if (std::string v = kernelSetting(pc, "f16.attn_steel"); !v.empty() && v != "off") {
     auto rule = parseTuneRule(v);
@@ -3885,7 +3887,7 @@ void runOptGqa(ExecCtx& ctx, const KernelArgs& a) {
       g.dispatchThreadgroups(s->pair[hi], (u32(t) + rows - 1) / rows, qHeads / 2, 1, 2 * 32 * nsg, 1, 1);
     else if (s->hdSplit && hi == 1)  // 8 simdgroups: 4 blocks of 8 rows x 2 head-dim halves (32 rows per threadgroup)
       g.dispatchThreadgroups(s->split128, (u32(t) + rows - 1) / rows, qHeads, 1, 256, 1, 1);
-    else if (s->own[hi] && qHeads == 4 * kvHeads) {  // f16.attn_own: G query heads x (8 * sg / G) tokens per threadgroup
+    else if (s->own[hi] && qHeads == 4 * kvHeads && (s->ownMaxT == 0 || u32(t) <= s->ownMaxT)) {  // f16.attn_own (+ _max_t)
       const uint32_t tok = 8 * s->ownSg / s->ownG;
       g.dispatchThreadgroups(s->own[hi], (u32(t) + tok - 1) / tok, qHeads / s->ownG, 1, 32 * s->ownSg, 1, 1);
     }
