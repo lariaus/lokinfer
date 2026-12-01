@@ -123,3 +123,34 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   launch 3x (5 s apart) instead of waiting 60 s for a "listening" that cannot come; remote.py treats "No route to host"
   / "Network unreachable" like a DNS failure (poke CoreDevice every 15 s, up to 3 min).
 - 2026-12-01 audit of the recorded 11-30 session (00-53-14): llamacpp r0 read 26 records with 0 through the console, but its log shows the app launched (BASELINE_DEVICE_STATE) and the console dropped ("connection was invalidated"): the designed console-drop path, a real run -> the recorded card is not affected by the stale-replay bug.
+
+## 2026-12-01 · iPhone kernel scorecard (level 1) vs MLX Swift: first measurement · result
+- New MLX Swift kernel cases (lokinfer-baselines/llama3-mlx-swift/App/KernelBench.swift, `--mlx-kernels W R case...`;
+  wall per call incl. eval) vs lokinfer through LokiHost (scratch iphone_kernel_race.py, device-timed run2, iPhone
+  runtime options). 1B shapes, A20 Pro, one round each:
+  decode MLP chain 3.804 vs 4.018 ms (WIN 5.6 %), decode attn-side chain 0.980 vs 1.131 (WIN 15 %), decode attention
+  1k keys 0.133 vs 0.102 (LOSE 30 %), 8k keys 0.453 vs 0.304 (LOSE 49 %), prefill attention T 2048 2.173 vs 2.048 (LOSE
+  6 %), gate|up GEMM 512 rows 3.925 vs 3.787 (LOSE 3.6 %), down GEMM 512 rows 1.952 vs 2.009 (WIN 3 %), gate|up GEMM 2048
+  rows 14.267 vs 16.060 (WIN 12.6 %).
+- The E2E card (TPOT x1.13-1.19) hid a decode-attention loss behind the GEMV wins. Next: decode attention arms on the
+  phone (keys per split, full-GQA decode, nsg), then prefill attention / 512-row gate|up.
+
+## 2026-12-01 · iPhone kernels: decode attention was a per-call-overhead artifact; SwiGLU tile 64x64 · result
+- Decode attention raced as 8-call dependent chains (output -> next query) in both frameworks (single calls are
+  dominated by per-call overhead; lokinfer's time_iphone also warmed for only 5 calls, now >= 1 s like MLX's timeit):
+  1k keys 0.329-0.344 vs MLX 0.353 ms (WIN 4-7 %), 8k keys 1.029-1.030 vs 1.193 (WIN 16 %). Settings (full-GQA decode,
+  ne4, keys per split 256 / 1024) within noise.
+- GEMMs (2 interleaved rounds): f16.tensor_tile 64x64 helps the SwiGLU gate|up (-4 % at 512 rows) and hurts the plain
+  down GEMM (+15 %) -> new setting f16.tensor_tile_swiglu (SwiGLU only), iPhone default 64x64: gate|up 512 3.745-3.765
+  vs MLX 3.79-3.82 (WIN 1-2 %), 2048 13.93-14.44 vs 16.06, 128 1.066-1.073 vs 1.234; qkv 128 0.288 vs 0.362. Greedy verify
+  on the phone OK (short identical, medium near-tie at token 8, gap 0.007); forward pass prefill 512 107.1 ms (recorded
+  109.7, Core AI 110.7).
+- Left at kernel level: prefill attention T = 2048: 2.17-2.26 vs MLX Swift 2.05-2.06 ms (LOSE ~8 %; sg / kb settings
+  within noise) -> port MLX's NAX steel attention (as the Mac port of steel_attention).
+- Prefill attention: compile-time aligned twin of the tensor-op kernel (lk_f16t_attn_gqa_nax_v7a_*, AL = 1: unguarded
+  key-block loads, MLX's align_K; f16.attn_tensor_aligned, default 1) used when (pos + t) % 32 == 0. First condition
+  (ceil to the capacity) produced NaN on a 44-row chunk (unwritten cache rows * P = 0 -> NaN): only exact block
+  multiples. 122 device attention tests pass. T 2048 at pos 0: 1.979 / 1.982 ms vs guarded 2.231 / 2.254 (-12 %) vs MLX
+  Swift 2.05-2.06 -> WIN 4 %. iPhone kernel scorecard: every raced kernel ahead of MLX Swift.
+- Forward pass re-recorded (8 s idle, --token-io; served page): lokinfer #1 8 / 8 -- prefill 16 / 128 / 512 / 2048 x1.11 /
+  1.02 / 1.03 / 1.10 vs Core AI, decode C=128 / 1024 / 4096 / 8192 x1.15 / 1.14 / 1.15 / 1.13 vs llama.cpp.

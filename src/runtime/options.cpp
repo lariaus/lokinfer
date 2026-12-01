@@ -46,6 +46,9 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "f16 GEMMs (M > 1): 'tensor' (Metal 4 tensor ops) or 'steel' (default: tensor on Apple10+, else steel)"},
       {"f16.tensor_kernel", "LOKINFER_F16T_KERNEL", "model", "tensor-op GEMM flavour: nax | generic | naxr"},
       {"f16.tensor_tile", "LOKINFER_F16T_TILE", "model", "tensor-op GEMM tile forced for every shape, e.g. 64x128"},
+      {"f16.tensor_tile_swiglu", "LOKINFER_F16T_TILE_SWIGLU", "model",
+       "tensor-op SwiGLU GEMM (gate|up) tile forced for every shape, e.g. 64x64 (the plain GEMMs keep the automatic tile; "
+       "2026-12-01 iPhone 1B: 64x64 -4 % on gate|up at 512 rows, +15 % if forced on the down GEMM too)"},
       {"f16.attn_decode_pos_free", "LOKINFER_F16_ATTN_DECODE_POS_FREE", "model",
        "decode attention (T = 1): 1 = split count from the cache capacity and split size computed on the GPU from pos, "
        "so the encoding doesn't depend on pos (replay-safe, I4.54); 0 (default) = sized from pos on the host"},
@@ -287,6 +290,9 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "<= 16, as the partials scratch allows) + the combine, on caches of >= 32 T + 1024 keys; 0 = off; default 64 on the Mac, 0 on the iPhone"},
       {"f16.swiglu_one_loop", "LOKINFER_F16_SWIGLU_ONE_LOOP", "model",
        "prefill SwiGLU GEMM (steel, default 64x64 / 32x32 tiles): 1 = one K loop staging A once for both gate and up tiles; 0 = two loops (default)"},
+      {"f16.attn_tensor_aligned", "LOKINFER_F16_ATTN_TENSOR_ALIGNED", "model",
+       "tensor-op prefill attention (variant 7): 1 (default) = the compile-time aligned kernel when (pos + t) % 32 == 0 "
+       "(unguarded key-block loads, MLX's align_K), 0 = always the guarded kernel"},
       {"f16.attn_tensor_variant", "LOKINFER_F16_ATTN_TENSOR_VARIANT", "model",
        "tensor-op prefill attention (KB = 32) variant bits: 1 = block pointer advance (bit-identical), 2 = lazy rescale "
        "(threshold 8, log2 domain), 4 = scale folded into the exponent's fma; bits combine (1..7; default 7); 0 = original"},

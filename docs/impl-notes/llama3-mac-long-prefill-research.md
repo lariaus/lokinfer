@@ -345,3 +345,16 @@ iPhone A19 / A20 small-M prefill (tensor ops):
   on M5 Pro for 1B pp2048. At M = 128 a 128 x 128 tile gives too few threadgroups (q_proj: 16): smaller tiles.
 Sources: github.com/ml-explore/mlx/pull/4077, /pull/4596, /issues/3837; tzakharko.github.io/apple-neural-accelerators-
 benchmark; arxiv.org/abs/2607.19438.
+
+## 2026-12-01 · fused FFN (gate|up -> SwiGLU -> down) for prefill + other prefill levers (research agent)
+- Whole-FFN fusion: CUTLASS b2b GEMM needs the first GEMM's full N tile resident (examples/13_two_tensor_op_fusion);
+  FlashFuser (arXiv 2512.12949) needs cluster DSMEM + reduce-scatter, avg 1.22x kernel at M = 128 and calls large
+  models "primarily compute-bound, limited room"; tile-level SwiGLU fusion reaches parity at M = 4096 (arXiv
+  2607.02521). On M2 (32 KB threadgroup memory) a 64-row block of h is 1.8 MB; split-K over the intermediate means ~7.5
+  GB of fp32 atomics per layer to save 116 MB of h traffic. Ceiling (own arithmetic): 116 MB at 357 GB/s = 0.33 ms vs
+  ~67 ms of MLP FLOPs per 2048-token chunk -> <= 0.5 %, less with overlap. Verdict: not worth building.
+- Other levers, ranked: CPU+GPU row split of GEMMs (FusionML arXiv 2607.22785: 1.12-1.24x full depth on M4 at
+  2048-8192 tokens, 1.16-1.29x after throttling; on M2 Max with a shared power budget expect low single digits);
+  Neural Engine for some GEMMs (BaseRT arXiv 2607.00501: uzu +1-3 % via MPSGraph/ANE; dense prefill converges);
+  rmsnorm / rope / residual fusion (+0.4-2 % reported in llama.cpp PRs 16977, 21983); graph reordering for overlap
+  (attention ~4 % of layer FLOPs at a 2048 chunk); power: measure energy per FLOP under `prof-lokinfer power`.

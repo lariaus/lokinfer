@@ -434,3 +434,14 @@ pipelining, block-not-spin waits.
   2039 vs 2112, prompt-long 3928 vs 4117, prompt-xl 17183 vs 17763, multiturn-warm 138 vs 147: x1.034-1.108), TPOT
   6 / 6 (x1.039-1.063). Not "explode" yet: margins 3-11 %, lokinfer's round 0 still slow (spreads prompt-long +-556,
   prompt-xl +-1643). Next session on the equalized cool-down (90 s floor + die + thermal state nominal).
+- CONFIRMED (session 7, equalized cool-down: 92 s, die 48.1 C, thermal state 0): lokinfer's FIRST block is normal --
+  chat-short 261 / 43.9, answer-long 628 / 44.2, balanced 2037 / 45.9, prompt-long 3901 / 47.0, prompt-xl 17253 / 51.4,
+  multiturn-warm 146 / 46.8 (session 6 round 0: balanced 2125 / 48.0, prompt-long 4406 / 52.7). The slow round 0 was
+  the short (20 s) idle before the session's first block, not lokinfer.
+
+## 2026-12-01 · session 7 recorded (equalized cool-down; MLX gained too) · result
+- Served page now session 7: TTFT chat-short 261 vs 306 (x1.17), answer-long 578 vs 640 (x1.11), balanced 2036 vs
+  MLX 2014 (LOSE x0.99), prompt-long 3901 vs 3916 (x1.004), prompt-xl 17253 vs 17632 (x1.02), multiturn-warm 140 vs 152
+  (x1.08) -> 5 / 6; TPOT 6 / 6 but balanced x1.003 (tie). With every block on an equal thermal start, the long-prompt
+  TTFT cells are TIES with MLX: the E2E prefill (each starting in the parked post-decode clock state) is where the Mac
+  still needs work; the forward pass (cool, 8 s idle) leads by 5 %, the E2E prefill does not.

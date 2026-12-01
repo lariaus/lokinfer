@@ -1792,3 +1792,10 @@ Night (phone back, autonomous):
 - 2026-12-01 03:48 (L8.15/L8.16): Mac kernels done (MLP GEMV tie accepted by user, proven ceiling); Mac forward pass re-recorded with 8 s idle: 8/8 WIN. Next per order: iPhone kernels/forward (phone with user) -> Mac E2E round-0 investigation.
 - 2026-12-01 03:49 (L8.17): Mac E2E session 6 recording (per-request page-ins + MTLCompilerService sampler) to diagnose the slow round 0.
 - 2026-12-01 04:30 (L8.17): session 6 recorded: Mac 8B TTFT 6/6, TPOT 6/6 (first all-cells win, x1.03-1.11); cool-down now 90 s floor + thermal state nominal.
+- 2026-12-01 04:30 (L8.17): session 7 recording on the equalized cool-down.
+- 2026-12-01 04:34 (L8.17): session 7 round 0 normal with the equalized cool-down (prompt-long 3901 vs 4406 in s6): round-0 slowdown solved.
+- 2026-12-01 05:11 (L8.17/L8.19): session 7 recorded (equal cool-down): Mac TTFT 5/6 (long prompts tie MLX), TPOT 6/6; user: same 1-2-3 method for the iPhone; phone back.
+- 2026-12-01 05:17 (L8.19): iPhone kernel scorecard vs MLX Swift built (KernelBench.swift): GEMV chains win; decode attention LOSES 30-49 %, prefill attn 6 %, gate|up 512 3.6 %.
+- 2026-12-01 05:29 (L8.19): iPhone decode attention wins as chains (single-call loss was overhead); new f16.tensor_tile_swiglu (iPhone default 64x64): gate|up 512 now wins; prefill 512 fwd 107.1 ms. Left: prefill attention T 2048 -8 % (port MLX NAX attention).
+- 2026-12-01 05:34 (L8.19): iPhone kernel scorecard all win (aligned tensor attention -12 % -> beats MLX Swift; SwiGLU 64x64). Forward-pass re-record next.
+- 2026-12-01 05:35 (L8.19): iPhone forward pass re-recorded 8/8 (x1.02-1.15); iPhone E2E re-record (3 rounds, fixed harness) started.

@@ -49,6 +49,8 @@
   "f16.attn_tensor_sg": "8",
   "gpu.native_apple_kernels": "1",
   "f16.mps_gemm_min_rows": "1024",
+  "f16.tensor_tile_swiglu": "64x64",
+  "_why_f16.tensor_tile_swiglu": "2026-12-01 (L8.19 iPhone kernel scorecard vs MLX Swift, interleaved 2 rounds): gate|up SwiGLU tensor GEMM at 512 rows 3.745-3.765 ms vs automatic tile 3.79-3.95 (MLX Swift 3.79-3.82, MLX's 64x64 bk256 phone tile for K <= 4096); 2048 rows 13.93-14.44 vs 14.70-15.17 (MLX 16.06); 128 rows 1.066-1.073 vs 1.037-1.066 (MLX 1.234). Forcing 64x64 on the plain down GEMM too was +15 % (f16.tensor_tile): SwiGLU only.",
   "f16.gemm_few_max_rows": "16",
   "_why_f16.gemm_few_max_rows": "2026-11-15 (L14): 1B prefill 16 24.0 -> 23.3 ms (3 interleaved runs; ahead of the thin tensor-API GEMM at 2-16 rows; 17-128 rows stay on it).",
   "f16.q4_swiglu_gu": "1024",

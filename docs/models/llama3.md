@@ -295,3 +295,5 @@ recorded (their fastest single calls, shown, are still slower than lokinfer's me
 
 Where the time goes: Mac decode streams the 16 GB of weights at ~405 GB/s (the M2 Max's bandwidth); the Mac's large
 prefills are 94 % GEMMs at ~7.8 TF/s; iPhone prefill 128 is GEMM-bound with a 4.7 ms LM head (the full logits row).
+
+**What "explode the references" means (user, revised 2026-12-01):** (1) lead the fastest references on all three levels independently -- kernels, forward pass, E2E pipeline -- so the leads compound into a faster E2E; (2) have tried really hard to beat ourselves, not only the references, and be close to the measured hardware ceilings (decode: bytes per token vs practical read bandwidth; prefill: TF/s vs sustained compute peak). A tie only at a proven ceiling.

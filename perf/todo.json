@@ -140,8 +140,14 @@
       },
       {
        "status": "doing",
-       "title": "L8.17 E2E: session 6 Mac 8B TTFT 6/6, TPOT 6/6 (x1.03-1.11, thin); cool-down equalized (90 s + thermal state); iPhone re-record pending",
+       "title": "L8.17 E2E: session 7 (equal cool-down) Mac TTFT 5/6 - long prompts tie MLX (x0.99-1.02), TPOT 6/6; iPhone re-record pending",
        "eta_hours": 3
+      },
+      {
+       "status": "doing",
+       "title": "L8.19 iPhone: kernels ALL WIN vs MLX Swift (aligned tensor attention, SwiGLU 64x64 tile); forward pass re-record next, then E2E",
+       "eta_hours": 4,
+       "research": "MLX Swift MLXFast, NAX tiles on phones, A20 bandwidth"
       },
       {
        "status": "done",
@@ -303,8 +309,8 @@
    "phases": [
     "L"
    ],
-   "done": 43,
-   "total": 54
+   "done": 44,
+   "total": 57
   }
  ]
 }

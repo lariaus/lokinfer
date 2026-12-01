@@ -691,6 +691,7 @@ struct OptGemmPsos {
   MTL::ComputePipelineState* gemvSw[17] = {};
   bool tensor = false;                                             // M > 1 on the tensor-op kernels
   int tensorTile = -1;                                             // forced tile (LOKINFER_F16T_TILE), else -1
+  int tensorTileSw = -1;  // forced tile of the SwiGLU tensor GEMM only (f16.tensor_tile_swiglu; 2026-12-01 iPhone)
   MTL::ComputePipelineState* tgemm[kTensorTiles][2] = {};          // [tile][B transposed]
   MTL::ComputePipelineState* tswiglu[kTensorTiles][2] = {};       // [tile][B transposed]
   MTL::ComputePipelineState* tsk[kTensorTiles] = {};               // split-K, B transposed (f16.tensor_splitk, I4.57)
@@ -843,6 +844,10 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
     for (int t = 0; t < kTensorTiles; ++t)
       if (std::to_string(kTensorTileBm[t]) + "x" + std::to_string(kTensorTileBn[t]) == e) s.tensorTile = t;
   }
+  if (std::string e = kernelSetting(pc, "f16.tensor_tile_swiglu"); !e.empty()) {
+    for (int t = 0; t < kTensorTiles; ++t)
+      if (std::to_string(kTensorTileBm[t]) + "x" + std::to_string(kTensorTileBn[t]) == e) s.tensorTileSw = t;
+  }
   if (flavour == "nax" && kernelSetting(pc, "f16.tensor_96", "0") == "1") {
     s.t96[0] = pc.gpu->pipeline("lk_f16t_gemm_nax_64x96");
     s.t96[1] = pc.gpu->pipeline("lk_f16t_gemm_nax_64x96_nt");
@@ -950,7 +955,8 @@ void encodeTensor(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t
     }
   }
   const bool use96 = !swiglu && s.t96[tb ? 1 : 0] && s.tensorTile < 0 && n % 96 == 0 && n % 128 != 0;
-  const int t = tensorTile(s, m, n), bm = use96 ? 64 : kTensorTileBm[t], bn = use96 ? 96 : kTensorTileBn[t];
+  const int t = swiglu && s.tensorTileSw >= 0 ? s.tensorTileSw : tensorTile(s, m, n),
+            bm = use96 ? 64 : kTensorTileBm[t], bn = use96 ? 96 : kTensorTileBn[t];
   const int tilesM = (m + bm - 1) / bm, tilesN = (n + bn - 1) / bn;
   const int swz = tilesM <= 3 ? 0 : (s.tensorSwz >= 0 ? s.tensorSwz : 1);
   OptGemmParams p{m, n, k, k, tb ? k : (swiglu ? 2 * n : n), n, n, tilesN, tilesM, swz, 0,
@@ -3317,6 +3323,7 @@ struct GqaState {
   MTL::ComputePipelineState* split128 = nullptr;  // T > 1, HD 128: head-dim split (f16.attn_hd_split)
   MTL::ComputePipelineState* pair[2] = {};         // T > 1: both q heads of a kv head per threadgroup (f16.attn_gqa_pair)
   MTL::ComputePipelineState* tensor[2] = {};       // T > 1: tensor-op flash attention (Apple10+; f16.attn_tensor)
+  MTL::ComputePipelineState* tensorA[2] = {};      // its compile-time aligned twin (f16.attn_tensor_aligned, 2026-12-01)
   MTL::ComputePipelineState* tensor2[2] = {};  // f16.attn_tensor_gqa2: both q heads of a kv head per simdgroup (I4.60d)
   uint32_t tensorSg = 4;                            // simdgroups (16 query rows each) per threadgroup (f16.attn_tensor_sg)
   bool usePair = false;
@@ -3447,6 +3454,9 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       std::string name = kb64 ? "lk_f16t_attn_gqa_nax_kb64_hd" : "lk_f16t_attn_gqa_nax_hd";
       if (!kb64 && tv.size() == 1 && tv[0] >= '1' && tv[0] <= '7') name = "lk_f16t_attn_gqa_nax_v" + tv + "_hd";
       s->tensor[h] = pc.gpu->pipeline(name + hds[h]);
+      // the compile-time aligned twin (variant 7 only): chosen per call when the key blocks fit the cache
+      if (!kb64 && tv == "7" && kernelSetting(pc, "f16.attn_tensor_aligned", "1") == "1")
+        s->tensorA[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v7a_hd" + std::string(hds[h]), true);
     }
   if (s->tensor[0] && kernelSetting(pc, "f16.attn_tensor_gqa2", "0") == "1")
     for (int h = 0; h < 2; ++h) s->tensor2[h] = pc.gpu->pipeline(std::string("lk_f16t_attn_gqa2_nax_hd") + hds[h]);
@@ -3608,7 +3618,9 @@ void runOptGqa(ExecCtx& ctx, const KernelArgs& a) {
       g.dispatchThreadgroups(s->tensor2[hi], (u32(t) + 16 * s->tensorSg - 1) / (16 * s->tensorSg), qHeads / 2, 1,
                              32 * s->tensorSg, 1, 1);
     else if (s->tensor[hi])  // f16.attn_tensor_sg simdgroups x 16 query rows
-      g.dispatchThreadgroups(s->tensor[hi], (u32(t) + 16 * s->tensorSg - 1) / (16 * s->tensorSg), qHeads, 1,
+      // aligned twin only when the keys end on a block boundary: every loaded row is a written key (rows past pos + t
+      // may hold garbage / NaN, and 0 * NaN in P V is NaN even with the score masked; MLX's align_K: kL % bk == 0)
+      g.dispatchThreadgroups(s->tensorA[hi] && (pos + t) % 32 == 0 ? s->tensorA[hi] : s->tensor[hi], (u32(t) + 16 * s->tensorSg - 1) / (16 * s->tensorSg), qHeads, 1,
                              32 * s->tensorSg, 1, 1);
     else if (s->usePair && (qHeads / kvHeads) % 2 == 0)  // 2 x nsg simdgroups: both q heads of a kv head
       g.dispatchThreadgroups(s->pair[hi], (u32(t) + rows - 1) / rows, qHeads / 2, 1, 2 * 32 * nsg, 1, 1);
