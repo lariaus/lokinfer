@@ -341,7 +341,7 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   switch, removed). LokiHost vs MLX app Info.plist / entitlements: identical except networking keys. Conclusion: same
   kernel code, same per-call overhead (+0.03 ms), yet MLX Swift's call is ~0.1 ms shorter in the cool state:
   unexplained process-level effect; MLX's own number spans 2.70-2.96 ms with thermal state.
-- ROOT CAUSE of the remaining Level 1 iPhone "losers" (qkv 2048, 2026-12-01 22:50, cb_times split, 2 alternating rounds):
+- ROOT CAUSE of the remaining Level 1 iPhone "losers" (qkv 2048, 2026-12-01 evening, cb_times split, 2 alternating rounds):
   gpu.wait_spin_ms 2 vs 10: GPU busy 2.591-2.603 vs 2.594-2.599 ms (unchanged: not a GPU clock effect); pre (call start
   -> GPU start) 0.237-0.255 vs 0.093 ms; post 0.119-0.131 vs 0.031; wall 2.957-2.974 vs 2.717-2.721 (MLX Swift 2.70-
   2.80). A wait that blocks lets the waiting core idle down: the NEXT call's encode + commit runs on a slow core (+0.15
@@ -360,3 +360,10 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   needs chained measurements at these sizes before calling winners / losers.
   Also: a deploy silently kept the OLD app when the Catch2 FetchContent sub-build was killed ("Subprocess killed") --
   always check the deploy log for "CMake Error" before trusting a phone run.
+- Level 1 short attention shapes, chained (new attnpc:T:pos:N case in both race tools: N dependent prefill attentions,
+  output -> next query; single calls at 0.1-0.3 ms were unmeasurable): 48 @ 1199 x8 lk 0.800 vs MLX Swift 0.890-0.893
+  (win), x24 2.164 / 2.228 vs 2.202 / 2.155 (tie, +-2 %); 128 @ 0 x16 0.432-0.434 vs 0.417-0.420, x48 0.848-0.849 vs
+  0.902-0.912 (win); 256 @ 0 x8 0.439-0.442 vs 0.469-0.544 (win). The packed own kernel (xpack) is ahead of the default
+  at every short shape (128 x48 0.816-0.817, 48 @ 1199 x24 2.150 / 2.207) -> iphone-gpu default f16.attn_xpack_max_t
+  = 128 (own code replaces the nax port at chunks <= 128 rows; 1B package re-exported; verify short identical, medium
+  first difference at token 8 = the documented near-tie; prefill 48 @ 1199 27.40 ms).
