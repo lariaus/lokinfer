@@ -4810,6 +4810,10 @@ the measured ceilings. What the Llama 3 port learned the hard way:
     iPhone kernel-level "losers" are per-call overhead, not kernels. Measured: lokinfer's shared-event wait is already
     the fastest blocking wait (Mac probe: waitUntilCompleted 0.159 ms, event wait 0.100, listener 0.142, completed
     handler 0.157, spin 0.03); the per-buffer sentinel costs ~4 us; a predicted-completion sleep made calls slower.
+    Root cause, found by splitting at two spin settings: GPU busy time is identical, but a wait that blocks lets the
+    waiting core idle down, so the NEXT call's encode + commit runs on a slow core (launch 0.24 vs 0.09 ms) on top of
+    the blocking wake-up (0.12 vs 0.03). Keeping the core busy (gpu.wait_spin_ms 10) made qkv 2.72 ms vs MLX Swift's
+    2.70-2.80. Spinning costs a core, so the default is the user's call.
 11. **A reference's numbers drift too.** MLX Swift's qkv 2048 on the phone read 2.70-2.96 ms across launches the same
     day (thermal state, run length): compare only interleaved, cooled, same-protocol runs.
 

@@ -341,3 +341,11 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   switch, removed). LokiHost vs MLX app Info.plist / entitlements: identical except networking keys. Conclusion: same
   kernel code, same per-call overhead (+0.03 ms), yet MLX Swift's call is ~0.1 ms shorter in the cool state:
   unexplained process-level effect; MLX's own number spans 2.70-2.96 ms with thermal state.
+- ROOT CAUSE of the remaining Level 1 iPhone "losers" (qkv 2048, 2026-12-01 22:50, cb_times split, 2 alternating rounds):
+  gpu.wait_spin_ms 2 vs 10: GPU busy 2.591-2.603 vs 2.594-2.599 ms (unchanged: not a GPU clock effect); pre (call start
+  -> GPU start) 0.237-0.255 vs 0.093 ms; post 0.119-0.131 vs 0.031; wall 2.957-2.974 vs 2.717-2.721 (MLX Swift 2.70-
+  2.80). A wait that blocks lets the waiting core idle down: the NEXT call's encode + commit runs on a slow core (+0.15
+  ms) on top of the blocking wake-up (+0.1 ms) -- the same mechanism runtime.md records for Kokoro's CPU kernels.
+  With the core kept busy, lokinfer's qkv call (2.717) beats MLX Swift's. The 2 ms spin is the user's decision
+  (2026-11-18: spinning costs a core) -> the user decides; attention 2048 @ 2048 / 4096 and down 1024 losers have the
+  same ~0.3 ms per-call share.

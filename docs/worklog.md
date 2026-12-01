@@ -1855,3 +1855,4 @@ Night (phone back, autonomous):
 - 2026-12-01 21:40 status: Mac own GEMM set ~parity at the forward pass (own one-loop SwiGLU wins 2-3 % per op; own plain 64x64 1-4 % behind); Mac own attention sg8 ~6 % behind steel at 2048-row chunks, sg4 -12 % at 48@1202; iPhone L1 losers = process-level per-call effect (kernels identical to MLX's); nothing switched to default.
 - 2026-12-01 22:10 (L8.23 Mac): own attention fair A/B (in-process interleaved): sg8 1.04-1.09x steel, sg4 0.88x at 48@1202; committed 11f8f12 (local, next).
 - 2026-12-01 22:40 (L8.23 Mac): own attention 2 O sets = spills (1.64-1.83x), reverted; register budget is the hd-128 limit; next structural option: MFA-style D blocking.
+- 2026-12-01 22:50 (L1 iPhone): ROOT CAUSE found: blocking GPU waits let the core idle -> next launch +0.15 ms + wake +0.1 ms; spin 10 ms: qkv 2.72 ms beats MLX (GPU time unchanged). Needs the user (2 ms spin = their 2026-11-18 decision).
