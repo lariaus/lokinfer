@@ -381,3 +381,10 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   2.61), app Info.plist / entitlements (identical), the kernel code and tile (MLX's own kernel at MLX's tile inside
   lokinfer = lokinfer's speed). Unexplained: MLX's process-level GPU speed for the same kernel (no MLX-side GPU trace:
   xctrace cannot record the shared-bundle-id app on the device). Open for the user together with the spin decision.
+- Process-effect hunt (same evening), settled: lokinfer's own GEMM kernel on a classic queue in BOTH apps (MLX app
+  KernelBench probegemm / rawprobe loading lokinfer.metallib from the shared app container; LokiHost --launch-probe):
+  the ALU-bound FMA probe 6.956 ms in both apps; the GEMM 2.79-2.81 (LokiHost) vs 2.55-2.59 (MLX app) looked like a
+  process effect, but LokiHost ran it AFTER ~7 s of full-load FMA loops (power-limited). GEMM first: LokiHost 2.579 /
+  2.588 vs MLX app before MLX init 2.583 / 2.585 -> IDENTICAL. No process effect; MLX's init is not a factor either.
+  Kernel GPU speed equal at every check. Open: the chained gemmc result (lk 2.69 vs MLX 2.54 ms per rms + qkv) --
+  the rms passes and the thermal window differ between the two runs; to be re-measured with alternating cool-downs.

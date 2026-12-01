@@ -241,7 +241,8 @@ is complete, then resumes on main.
         2.70-2.80). USER DECISION NEEDED: raise the spin (costs a busy core during GPU waits; 2 ms = the user's
         2026-11-18 decision). CORRECTION (evening): chained (gemmc, overhead amortized on both sides) MLX still runs
         qkv ~6 % faster on the GPU (2.54 vs 2.69 ms per GEMM); buffer allocation, the queue type (classic queue is
-        slower: 2.72-2.76), app config and kernel code ruled out; cause unexplained
+        slower: 2.72-2.76), app config and kernel code ruled out; a "process effect" was a probe artifact (heat): the
+        same GEMM is 2.58 ms in both apps. Open: re-race gemmc with alternating cool-downs (rms passes + thermal window)
       - short attention shapes (chained attnpc case, both tools): 128 @ 0 and 256 @ 0 WIN, 48 @ 1199 tie (+-2 %);
         own 4-head-packed attention now the iphone-gpu default for chunks <= 128 rows (f16.attn_xpack_max_t 128)
     - prefill 48 @ 1199 (fwd x0.945): same thin structure as MLX Swift; tried 48-row few-row MMA (41 ms) and staged-activation

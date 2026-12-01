@@ -25,41 +25,10 @@ void runLaunchProbe() {
     id<MTLBuffer> buf = [dev newBufferWithLength:4 << 20 options:MTLResourceStorageModeShared];
     id<MTLCommandQueue> q = [dev newCommandQueue];
     id<MTLSharedEvent> ev = [dev newSharedEvent];
-    uint64_t val = 0;
-    for (uint32_t iters : {1u, 2000u}) {
-      for (int m = 0; m < 2; m++) {
-        std::vector<double> pre, post, gpu;
-        for (int i = 0; i < 600; i++) {
-          id<MTLCommandBuffer> cb = [q commandBuffer];
-          id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
-          [e setComputePipelineState:pso];
-          [e setBuffer:buf offset:0 atIndex:0];
-          [e setBytes:&iters length:4 atIndex:1];
-          [e dispatchThreads:MTLSizeMake(iters > 1 ? (1 << 20) : 1024, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
-          [e endEncoding];
-          [cb encodeSignalEvent:ev value:++val];
-          const double t0 = CACurrentMediaTime();
-          [cb commit];
-          if (m == 0)
-            [cb waitUntilCompleted];
-          else
-            [ev waitUntilSignaledValue:val timeoutMS:1000];
-          const double t1 = CACurrentMediaTime();
-          [cb waitUntilCompleted];
-          if (i >= 100) {
-            pre.push_back(cb.GPUStartTime - t0);
-            post.push_back(t1 - cb.GPUEndTime);
-            gpu.push_back(cb.GPUEndTime - cb.GPUStartTime);
-          }
-        }
-        std::printf("LAUNCH_PROBE classic queue, %s, kernel %.3f ms: pre %.3f ms, post %.3f ms\n",
-                    m == 0 ? "waitUntilCompleted" : "event wait", med(gpu) * 1e3, med(pre) * 1e3, med(post) * 1e3);
-        std::fflush(stdout);
-      }
-    }
     // lokinfer's own qkv GEMM pipeline (lk_f16t_gemm_nax_64x128_nt, the iPhone default tile) on this classic queue:
     // GPU time to compare with the Metal 4 runtime's command-buffer time for the same kernel (2026-12-01, L8.22: MLX's
-    // process ran the same kernel ~6 % faster)
+    // process ran the same kernel ~6 % faster). Runs FIRST: after the FMA loops below (~7 s at full load) the phone
+    // was power-limited and the GEMM read 2.79-2.81 vs 2.58 in a fresh process (a confounded comparison).
     {
       NSString* path = [[NSBundle mainBundle] pathForResource:@"lokinfer" ofType:@"metallib"];
       id<MTLLibrary> lk = path ? [dev newLibraryWithURL:[NSURL fileURLWithPath:path] error:&err] : nil;
@@ -98,6 +67,38 @@ void runLaunchProbe() {
       }
       std::printf("LAUNCH_PROBE classic queue, lokinfer qkv GEMM 2048x3072x2048 (nax 64x128): GPU median %.3f ms\n", med(gpu) * 1e3);
       std::fflush(stdout);
+    }
+    uint64_t val = 0;
+    for (uint32_t iters : {1u, 2000u}) {
+      for (int m = 0; m < 2; m++) {
+        std::vector<double> pre, post, gpu;
+        for (int i = 0; i < 600; i++) {
+          id<MTLCommandBuffer> cb = [q commandBuffer];
+          id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+          [e setComputePipelineState:pso];
+          [e setBuffer:buf offset:0 atIndex:0];
+          [e setBytes:&iters length:4 atIndex:1];
+          [e dispatchThreads:MTLSizeMake(iters > 1 ? (1 << 20) : 1024, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+          [e endEncoding];
+          [cb encodeSignalEvent:ev value:++val];
+          const double t0 = CACurrentMediaTime();
+          [cb commit];
+          if (m == 0)
+            [cb waitUntilCompleted];
+          else
+            [ev waitUntilSignaledValue:val timeoutMS:1000];
+          const double t1 = CACurrentMediaTime();
+          [cb waitUntilCompleted];
+          if (i >= 100) {
+            pre.push_back(cb.GPUStartTime - t0);
+            post.push_back(t1 - cb.GPUEndTime);
+            gpu.push_back(cb.GPUEndTime - cb.GPUStartTime);
+          }
+        }
+        std::printf("LAUNCH_PROBE classic queue, %s, kernel %.3f ms: pre %.3f ms, post %.3f ms\n",
+                    m == 0 ? "waitUntilCompleted" : "event wait", med(gpu) * 1e3, med(pre) * 1e3, med(post) * 1e3);
+        std::fflush(stdout);
+      }
     }
   }
 }
