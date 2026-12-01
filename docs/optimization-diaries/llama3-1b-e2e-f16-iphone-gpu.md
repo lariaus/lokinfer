@@ -367,3 +367,7 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   at every short shape (128 x48 0.816-0.817, 48 @ 1199 x24 2.150 / 2.207) -> iphone-gpu default f16.attn_xpack_max_t
   = 128 (own code replaces the nax port at chunks <= 128 rows; 1B package re-exported; verify short identical, medium
   first difference at token 8 = the documented near-tie; prefill 48 @ 1199 27.40 ms).
+- Alternative to the spin (no busy core): gpu.encode_qos user-interactive vs keep (qkv 2048, cb_times split, 2 rounds):
+  wall 2.913 / 2.932 vs 2.957 / 2.960 ms (-1 %), launch 0.217-0.228 vs 0.236-0.258, wake 0.108-0.111 vs 0.111-0.118.
+  QoS alone does not keep the core's clock up through a blocking wait; the spin (2.72 ms) remains the only measured fix
+  -> still the user's decision.

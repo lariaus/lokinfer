@@ -1861,3 +1861,4 @@ Night (phone back, autonomous):
 - 2026-12-01 ~20:30 (L1 iPhone): short attention shapes measured with chains (attnpc): 48@1199 tie/win, 128@0 and 256@0 win vs MLX Swift; own packed attention default for chunks <= 128 rows (f16.attn_xpack_max_t 128, 1B re-exported, verify OK).
 - 2026-12-01 ~20:45 (L8.23 Mac): own attention short-chunk rule rejected (only T=48 @ long KV wins: block quantization, overfit risk).
 - 2026-12-01 ~21:15 (L8.23 Mac): own attention v3 (MFA-study spec: BK16 double-buffered, 1 barrier/16 keys) 1.17-1.29x steel, slower than v1 (1.04-1.09x). v1 stays best.
+- 2026-12-01 ~21:25 (L1 iPhone): encode QoS user-interactive: qkv -1 % only (2.92 vs 2.96 ms); spin stays the only fix (user decision).
