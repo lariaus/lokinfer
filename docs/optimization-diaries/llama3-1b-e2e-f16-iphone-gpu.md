@@ -388,3 +388,10 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   2.588 vs MLX app before MLX init 2.583 / 2.585 -> IDENTICAL. No process effect; MLX's init is not a factor either.
   Kernel GPU speed equal at every check. Open: the chained gemmc result (lk 2.69 vs MLX 2.54 ms per rms + qkv) --
   the rms passes and the thermal window differ between the two runs; to be re-measured with alternating cool-downs.
+- Chained qkv re-race with cool-downs and swapped order (lk, MLX, MLX, lk): gemmc x4 lk 10.739 / 10.941 vs MLX 10.200 /
+  10.121 ms (x0.94-0.95, consistent). Explanation: lokinfer's per-op GPU time GROWS in the chain (single 2.60 -> 2.69-
+  2.74 per op) while MLX's shrinks (2.54): the fused rms + qkv op runs 2 dispatches through a REUSED scratch buffer, so
+  op i+1's rms write conflicts with op i's GEMM read -> barrier -> no overlap between independent ops; MLX's fresh
+  buffers let independent ops overlap. A real forward pass is a dependent chain (no gain there); the chained case
+  measures op overlap, not kernel speed. Kernel GPU speed: equal (2.58-2.60 ms both sides). Single-call Level 1 gap =
+  per-call launch / wake (the wait-spin decision).

@@ -1864,3 +1864,4 @@ Night (phone back, autonomous):
 - 2026-12-01 ~21:25 (L1 iPhone): encode QoS user-interactive: qkv -1 % only (2.92 vs 2.96 ms); spin stays the only fix (user decision).
 - 2026-12-01 ~21:50 (L1 iPhone): chained qkv race: MLX ~6 % faster on the GPU per GEMM (2.54 vs 2.69 ms) -> the spin is not the whole story; buffer allocation, classic vs Metal 4 queue (classic slower), app config ruled out; unexplained.
 - 2026-12-01 ~21:35 (L1 iPhone): the MLX-app "process effect" was my probe running the GEMM after 7 s of FMA load: GEMM first = 2.58 ms in both apps. Kernel speed equal; chained gemmc gap to re-measure with cool-downs.
+- 2026-12-01 ~21:45 (L1 iPhone): chained gap = false scratch dependencies (no op overlap) in a synthetic independent chain; kernels equal; single-call gap = spin decision. Thread closed pending the user.
