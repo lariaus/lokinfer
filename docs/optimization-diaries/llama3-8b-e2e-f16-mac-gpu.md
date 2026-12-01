@@ -648,3 +648,10 @@ pipelining, block-not-spin waits.
   48 @ 0 1.094, 48 @ 256 1.012, 48 @ 600 0.963, 32 @ 1202 1.066, 64 @ 1202 1.032, 96 @ 1202 1.101, 64 @ 0 1.083. The
   48 @ 1202 win is steel's 32-row block quantization at T = 48 (2 blocks, 25 % padding) rather than a short-chunk
   advantage: a rule picking out the scenario shape would be overfitting -> not made a default (opt-in only).
+- Own attention v3 (MFA source study by an agent: v2's 2x = 26 KB of threadgroup memory vs MFA's 8 KB (occupancy),
+  unpadded float O rows, a dependent QK order, float S / P; spec = evolve v1: BK 16 double-buffered K / V tiles
+  (17.4 KB), ONE barrier per 16 keys, 4 S accumulator sets, half Q; P / V kept float -- MFA's half P is lossy vs
+  steel's float P, not taken; folding the scale into exp2 left 2 / 819200 outputs past tolerance -> scale-first kept):
+  80 accuracy tests green, fair A/B own / steel 2048 @ 0 / @ 2048: v3_sg8_sa4 1.187 / 1.223, sa2 1.182 / 1.222, sa1
+  1.171 / 1.211, sg4_sa4 1.292 / 1.291 -- all slower than v1 sg8 (1.060 / 1.083): per-16-key-block work (softmax,
+  O rescale, fetch / stash logic) outweighs the saved barriers. v1 remains the best own kernel; v2 / v3 opt-in.

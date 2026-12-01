@@ -3599,6 +3599,12 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
     for (int h = 0; h < 2; ++h)
       s->own[h] = pc.gpu->pipeline(std::string("lk_f16g_attn_gqa_hd") + hds[h] + "_g" + std::to_string(s->ownG) + "_sg" +
                                        std::to_string(s->ownSg) + suffix, true);
+    if (v.rfind("v3_", 0) == 0) {  // v3: v3_sg8_sa4 etc. (hd 128 only): double-buffered 16-key tiles, 1 barrier per block
+      s->own[1] = pc.gpu->pipeline("lk_f16g_attn_v3_hd128_g4_" + v.substr(3));
+      s->own[0] = nullptr;
+      s->ownSg = v.find("sg4") != std::string::npos ? 4 : 8;
+      s->ownG = 4;
+    }
     if (v == "db") {  // v2: MFA-style head-dimension blocking, 4 simdgroups = 4 heads x 8 tokens (hd 128 only)
       s->own[1] = pc.gpu->pipeline("lk_f16g_attn_db_hd128_g4");
       s->own[0] = nullptr;
