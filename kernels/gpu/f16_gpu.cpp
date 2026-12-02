@@ -694,6 +694,7 @@ struct OptGemmPsos {
   // f16.gemm_own_tile = BMxBN (64x64 / 48x48 / 64x32 / 32x64): that own tile for every GEMM with >= bigMinRows rows
   MTL::ComputePipelineState* ownF = nullptr;
   int ownFbm = 0, ownFbn = 0;
+  bool ownFdirect = false;  // direct_<BM>x<BN>_k<KU> (2026-12-02): lk_f16g_gemm_direct_nt, full tiles only
   int bigMinRows = kOptMin64Rows;  // f16.steel_big_min_rows: the big tile only from this many rows (I4.56)
   // f16.mps_gemm_min_rows (> 0): [N, K] GEMMs without epilogue or with a residual run on MPS's NDArray matmul from this
   // many rows (I4.60d)
@@ -888,8 +889,10 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
       if (!(s.ownSw1[1] = pc.gpu->pipeline("lk_f16g_gemm_swiglu1_nt_32x64"))) return Status::error("missing lk_f16g_gemm_swiglu1_nt_32x64");
     }
     if (std::string t = kernelSetting(pc, "f16.gemm_own_tile"); !t.empty()) {
-      if (!(s.ownF = pc.gpu->pipeline("lk_f16g_gemm_nt_" + t))) return Status::error("f16.gemm_own_tile: no tile " + t);
-      std::sscanf(t.c_str(), "%dx%d", &s.ownFbm, &s.ownFbn);
+      s.ownFdirect = t.rfind("direct_", 0) == 0;
+      const std::string fn = s.ownFdirect ? "lk_f16g_gemm_direct_nt_" + t.substr(7) : "lk_f16g_gemm_nt_" + t;
+      if (!(s.ownF = pc.gpu->pipeline(fn))) return Status::error("f16.gemm_own_tile: no tile " + t);
+      std::sscanf(t.c_str() + (s.ownFdirect ? 7 : 0), "%dx%d", &s.ownFbm, &s.ownFbn);
     }
   }
   for (uint32_t cw : {2u, 4u, 8u, 16u}) {
@@ -1190,7 +1193,8 @@ void encodeSteel(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t 
     return;
   }
   if (s.ownF && tb && m >= s.bigMinRows && k % 32 == 0 && n % 4 == 0 && (a.offset + aOff) % 16 == 0 && b.offset % 16 == 0 &&
-      (out.offset + outOff) % 8 == 0) {  // f16.gemm_own_tile
+      (out.offset + outOff) % 8 == 0 &&
+      (!s.ownFdirect || (m % s.ownFbm == 0 && n % s.ownFbn == 0))) {  // f16.gemm_own_tile
     OptGemmParams p{m, n, k, k, k, n, n, (n + s.ownFbn - 1) / s.ownFbn, (m + s.ownFbm - 1) / s.ownFbm, 0, k / 32,
                     e.bias ? 1u : 0u, e.gelu ? 1u : 0u, e.res ? 1u : 0u, e.clamp ? 1u : 0u, e.lim, 0u};
     p.swizzleLog = steelSwizzle(s, p.tilesM, 2.0 * n * k);

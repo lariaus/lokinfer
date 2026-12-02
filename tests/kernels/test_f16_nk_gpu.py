@@ -74,6 +74,9 @@ VARIANTS = [{}, {"f16.gemm": "tensor"}, {"f16.gemv_nk": "8x2"}, {"f16.gemv_nk": 
             {"f16.gemm_few_max_rows": "16"}, {"f16.gemm_few_max_rows": "48"}, {"f16.gemm_few2_max_rows": "48"}, {"f16.tensor_kernel": "naxr"}, {"f16.tensor_fast": "1"},
             {"f16.gemm_own": "1"}, {"f16.gemm_own": "1", "f16.steel_big_min_rows": "256"},
             {"f16.gemm_own": "1", "f16.gemm_own_tile": "48x48", "f16.steel_big_min_rows": "64"}, {"f16.gemm_own": "1", "f16.gemm_own_tile": "64x32", "f16.steel_big_min_rows": "64"}, {"f16.gemm_own": "1", "f16.gemm_own_tile": "32x64", "f16.steel_big_min_rows": "64"},
+            {"f16.gemm_own": "1", "f16.gemm_own_tile": "direct_64x64_k1", "f16.steel_big_min_rows": "64"},
+            {"f16.gemm_own": "1", "f16.gemm_own_tile": "direct_64x128_k1", "f16.steel_big_min_rows": "64"},
+            {"f16.gemm_own": "1", "f16.gemm_own_tile": "direct_32x32_k2", "f16.steel_big_min_rows": "32"},
             {"f16.gemm_own": "1", "f16.gemm_own_swiglu1": "1"}, {"f16.gemm_own": "1", "f16.gemm_own_swiglu1": "1", "f16.steel_big_min_rows": "64"}]
 
 

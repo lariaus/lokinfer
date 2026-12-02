@@ -334,3 +334,66 @@ LKG_GEMM_SWIGLU_NT(32, 32)
       const device half*, const device half*, device half*, const constant LkF16gGemmParams*, ushort, ushort, uint3);
 LKG_GEMM_SWIGLU1_NT(64, 64)
 LKG_GEMM_SWIGLU1_NT(32, 64)
+
+// ---- direct-load GEMM (2026-12-02, L8.23 Mac GEMM gap): no threadgroup memory, no barriers -------------------------
+// Research: ThunderMittens (HazyResearch, blog 2024-11-28 "tk-mlx", matmul_custom.metal): M2 loads A / B fragments
+// straight from device memory into registers, float accumulators, ~9 % faster than MLX's GEMM on an M2 Pro; Philip
+// Turner's register-only M1 Max GEMM (gists 40052a70, 3bda14e8) beat MPS the same way. Re-reads hit L1 / L2 instead of
+// threadgroup memory. Each of the 4 simdgroups owns a contiguous (BM / 2) x (BN / 2) block of the BM x BN tile (the
+// grid / parameter block of lk_f16g_gemm_nt); per 8-wide K step it loads FM A fragments and FN transposed W fragments
+// (simdgroup_load from device), KU steps per loop iteration. Full tiles only (the host checks M % BM, N % BN, K % 8KU).
+template <int BM, int BN, int KU>
+[[kernel, max_total_threads_per_threadgroup(128)]] void lk_f16g_gemm_direct_nt(
+    const device half* A [[buffer(0)]], const device half* W [[buffer(1)]], const device half* bias [[buffer(2)]],
+    device half* D [[buffer(3)]], const device half* R [[buffer(4)]], const constant LkF16gGemmParams* p [[buffer(5)]],
+    ushort tidx [[thread_index_in_threadgroup]], ushort sg [[simdgroup_index_in_threadgroup]],
+    uint3 tid [[threadgroup_position_in_grid]]) {
+  constexpr short SM = BM / 2, SN = BN / 2, FM = SM / 8, FN = SN / 8;
+  const int tx = int(tid.x) >> p->swizzle_log;
+  const int ty = (int(tid.y) << p->swizzle_log) + (int(tid.x) & ((1 << p->swizzle_log) - 1));
+  if (p->tiles_n <= tx || p->tiles_m <= ty) return;
+  const int row0 = ty * BM, col0 = tx * BN;
+  const ushort lane = tidx % 32, qid = lane / 4;
+  const short fr = (qid & 4) + (lane / 2) % 4, fc = (qid & 2) * 2 + (lane % 2) * 2;
+  const short sm0 = (sg / 2) * SM, sn0 = (sg % 2) * SN;
+  const int lda = p->lda, ldb = p->ldb, K = p->K;
+  const device half* Ap = A + size_t(row0 + sm0) * lda;
+  const device half* Wp = W + size_t(col0 + sn0) * ldb;
+  simdgroup_float8x8 C[FM][FN];
+  _Pragma("clang loop unroll(full)") for (short i = 0; i < FM; i++)
+    _Pragma("clang loop unroll(full)") for (short j = 0; j < FN; j++) C[i][j] = make_filled_simdgroup_matrix<float, 8>(0.f);
+  for (int k = 0; k < K; k += 8 * KU) {
+    _Pragma("clang loop unroll(full)") for (short u = 0; u < KU; u++) {
+      simdgroup_half8x8 a[FM], b[FN];
+      _Pragma("clang loop unroll(full)") for (short i = 0; i < FM; i++)
+        simdgroup_load(a[i], Ap + size_t(i * 8) * lda + k + u * 8, ulong(lda));
+      _Pragma("clang loop unroll(full)") for (short j = 0; j < FN; j++)
+        simdgroup_load(b[j], Wp + size_t(j * 8) * ldb + k + u * 8, ulong(ldb), ulong2(0, 0), true);
+      _Pragma("clang loop unroll(full)") for (short i = 0; i < FM; i++)
+        _Pragma("clang loop unroll(full)") for (short j = 0; j < FN; j++)
+          simdgroup_multiply_accumulate(C[i][j], a[i], b[j], C[i][j]);
+    }
+  }
+  _Pragma("clang loop unroll(full)") for (short i = 0; i < FM; i++) {
+    const int row = row0 + sm0 + 8 * i + fr;
+    _Pragma("clang loop unroll(full)") for (short j = 0; j < FN; j++) {
+      const int col = col0 + sn0 + 8 * j + fc;
+      const thread auto& el = C[i][j].thread_elements();
+      float2 v(el[0], el[1]);
+      if (p->has_bias) v += float2(*(const device half2*)(bias + col));
+      if (p->act == 1) v = float2(lkg_gelu(v.x), lkg_gelu(v.y));
+      if (p->has_res) v += float2(*(const device half2*)(R + size_t(row) * p->ldr + col));
+      if (p->has_clamp) v = clamp(v, -p->lim, p->lim);
+      *(device half2*)(D + size_t(row) * p->ldd + col) = half2(v);
+    }
+  }
+}
+#define LKG_DIRECT(BM, BN, KU)                                                                                        \
+  template [[host_name("lk_f16g_gemm_direct_nt_" #BM "x" #BN "_k" #KU)]] [[kernel]] void                              \
+  lk_f16g_gemm_direct_nt<BM, BN, KU>(const device half*, const device half*, const device half*, device half*,      \
+                                     const device half*, const constant LkF16gGemmParams*, ushort, ushort, uint3);
+LKG_DIRECT(64, 64, 1)
+LKG_DIRECT(64, 64, 2)
+LKG_DIRECT(64, 128, 1)
+LKG_DIRECT(128, 64, 1)
+LKG_DIRECT(32, 32, 2)

@@ -682,3 +682,12 @@ pipelining, block-not-spin waits.
   1.336, sg4_qtg_o2 1.791 / 1.668. All slower: the freed Q registers do not make room for more accumulators (spills
   again), and fences serialize our loads. 3 local tries without a win (SKV occupancy, QTG, SGB) -> back online before
   the next attention try (rule). v1 sg8 stays the best own kernel; all variants opt-in.
+- L8.23 own GEMM research pass 3 (2026-12-02, agent: MLX matmul.cpp picks 64x64x16 2x2 for the M2 Max 'g14s', swizzle 0,
+  ~82-86 % of peak on M2 Ultra (PR #1518); MFA 48x48x32 + async copy on Apple7/8; ThunderMittens direct-from-device
+  register GEMM ~9 % over MLX on an M2 Pro). Lever 1 (dispatch order / swizzle) was already measured E2E 2026-11-30: no
+  gain. Tried lever 2: lk_f16g_gemm_direct_nt (no threadgroup memory, no barriers, 4 independent simdgroups, fragments
+  simdgroup_load-ed straight from device; f16.gemm_own_tile=direct_<BM>x<BN>_k<KU>, full tiles only; 186 accuracy tests
+  green): own / steel time at 2048 rows qkv / down: 64x64_k1 1.928 / 1.897, 64x64_k2 1.495 / 1.467, 64x128_k1 1.386 /
+  1.384 -> far slower (operand re-reads from L1 / L2 cost more than threadgroup staging with float accumulators on the
+  M2 Max). Kept opt-in. Next per research: BK 16 with steel's 6 KB tiles (more threadgroups per core), async copy
+  staging (MFA), double-buffered tiles with one barrier per K step.
