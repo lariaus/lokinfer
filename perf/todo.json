@@ -157,7 +157,7 @@
       },
       {
        "status": "doing",
-       "title": "L8.22 iPhone: L1 closed -> L2 forward (48@1199)",
+       "title": "L8.22 iPhone L2: spin fixed; 48-row thin tile, re-record",
        "eta_hours": 2,
        "research": "Apple MPP guide threadgroup walk order (Morton), MLX swizzle TODO, llama.cpp #20962"
       },

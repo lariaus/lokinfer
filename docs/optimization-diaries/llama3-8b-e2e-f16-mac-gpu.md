@@ -655,3 +655,13 @@ pipelining, block-not-spin waits.
   80 accuracy tests green, fair A/B own / steel 2048 @ 0 / @ 2048: v3_sg8_sa4 1.187 / 1.223, sa2 1.182 / 1.222, sa1
   1.171 / 1.211, sg4_sa4 1.292 / 1.291 -- all slower than v1 sg8 (1.060 / 1.083): per-16-key-block work (softmax,
   O rescale, fetch / stash logic) outweighs the saved barriers. v1 remains the best own kernel; v2 / v3 opt-in.
+- L8.23 own attention research (2026-12-02, source read: mlx steel_attention.h / loader.h / mma.h + sdpa.cpp, PRs #1899
+  #3119 #4723; metal-flash-attention AttentionDescriptor+Parameters.swift; llama.cpp fa_common.metal): steel hd 128 =
+  BQ 32, BK 16, 4 simdgroups (8 q rows x 128 d each), ~14.8 KB threadgroup memory (one shared K/V buffer) -> 2
+  threadgroups per core; BOTH matmuls in fp32 (P never converted to half), Q re-read from threadgroup memory each block,
+  V load issued before the softmax, mask only on diagonal blocks, simdgroup_barrier(mem_none) around V frag loads; no
+  GQA packing. MFA on M3/M4: no K/V staging (simdgroup_load straight from device), 16 q rows x 128 keys x D-blocks of 32.
+  Ranked tries for lk_f16g_attn_gqa: (1) 4 simdgroups, 32 rows (8 positions x 4 heads), <= 15 KB tg memory (2 TGs/core,
+  keeps the GQA K/V reuse); (2) fp32 PV with P in float registers; (3) BK 16 single shared K/V buffer, V before softmax;
+  (4) Q from threadgroup memory; (5) diagonal-only masking by position; (6) mem_none barriers around frag loads;
+  (7) M3+: direct device simdgroup_load, no staging.

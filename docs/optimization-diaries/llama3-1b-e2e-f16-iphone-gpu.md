@@ -418,3 +418,12 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   longer than the 10 ms window, so wait_spin_long blocked at once -- worse than the old 2 ms spin. Fix: predicted-long
   waits spin the old 2 ms. These recorded rows are the regressed build; the A/B (spin 2 vs the fixed default) is running
   and the scorecard will be re-recorded after it.
+- Spin fix A/B (2026-12-02, forward pass, 2 rounds, gpu.wait_spin_ms=2 vs the fixed default = 10 ms spin + predicted-long
+  waits spin 2 ms): decode C=128 22.82 / 22.74 vs 22.68 / 22.68, C=4096 24.29 / 24.27 vs 24.25 / 24.23, prefill 128
+  32.64 / 32.64 vs 32.60 / 32.63, 512 106.86 / 106.98 vs 106.87 / 106.92, 48 @ 1199 27.51 / 28.03 vs 27.68 / 27.69 ->
+  regression fixed, default kept (equal or better everywhere). The regressed recorded rows get re-recorded.
+- prefill 48 @ 1199 research (2026-12-02: MLX v0.32.4 matmul.cpp / steel_gemm_thin_nax.h, mlx PRs #4654 #4640 #4961,
+  llama.cpp ggml-metal-ops.cpp, PRs #27441 #29743 #29869): MLX Swift runs every 48-row projection through thin_nax 32x32
+  ks4 with the 2nd m tile overlapping rows 16-47 (B read twice, via L2), k and v as separate 32-threadgroup GEMMs, no
+  epilogue fusion; llama.cpp pads 48 rows to 128 on tensor-API devices. Untried lever: one 48-row block per simdgroup
+  (every weight read once from DRAM, no overlap) -> lk_f16t_gemm_thin_nt 48x32 / 48x64 variants (testing).

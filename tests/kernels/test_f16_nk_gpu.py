@@ -59,7 +59,8 @@ VARIANTS = [{}, {"f16.gemm": "tensor"}, {"f16.gemv_nk": "8x2"}, {"f16.gemv_nk": 
             {"f16.gemm_thin_max_rows": "64"}, {"f16.gemm_thin_max_rows": "64", "f16.swiglu_split": "rows<=64:split; *:fused"},
             # its per-simdgroup block / K split (f16.gemm_thin_tile, L15): every variant, plain and split SwiGLU (float out)
             *[{"f16.gemm_thin_max_rows": "160", "f16.gemm_thin_tile": t, **sw}
-              for t in ("64x32_ks4", "64x32_ks2", "32x64_ks4", "32x64_ks2", "64x64_ks2", "32x32_ks2", "32x32_ks1")
+              for t in ("64x32_ks4", "64x32_ks2", "32x64_ks4", "32x64_ks2", "64x64_ks2", "32x32_ks2", "32x32_ks1",
+                      "48x32_ks4", "48x32_ks2", "48x32_ks1", "48x64_ks2", "48x64_ks1")
               for sw in ({}, {"f16.swiglu_split": "rows<=160:split; *:fused"})],
             # MPS's NDArray matmul for [N, K] GEMMs from 2 rows (plain and residual via its third source; I4.60d)
             {"gpu.native_apple_kernels": "1", "f16.mps_gemm_min_rows": "2"},
