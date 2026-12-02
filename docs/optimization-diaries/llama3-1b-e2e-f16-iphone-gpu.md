@@ -427,3 +427,13 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   ks4 with the 2nd m tile overlapping rows 16-47 (B read twice, via L2), k and v as separate 32-threadgroup GEMMs, no
   epilogue fusion; llama.cpp pads 48 rows to 128 on tensor-API devices. Untried lever: one 48-row block per simdgroup
   (every weight read once from DRAM, no overlap) -> lk_f16t_gemm_thin_nt 48x32 / 48x64 variants (testing).
+- 48-row thin tile A/B (2026-12-02, forward pass prefill 48 @ 1199, 2 rounds, order reversed in round 2; 682 kernel
+  tests green): default (32x32_ks1, overlapping m tiles) 29.71 / 27.48, 48x32_ks4 27.14 / 26.91, 48x32_ks2 27.93 /
+  27.71, 48x64_ks1 35.46 / 34.80 ms (MLX Swift 26.43) -> 48x32_ks4 best (~-1.5 %), not yet enough. (The first test run
+  hung twice: broken pipe, then pytest stuck in sendall with the phone heating -- a stalled host; the verbose rerun of
+  the same tests passed: environmental, not the kernel.)
+- Fused thin SwiGLU GEMM (lk_f16t_gemm_thin_swiglu_nt, f16.gemm_thin_swiglu; research: cuDNN gemm_swiglu /
+  swiglu_fp4_decode = gate + up in one launch with the product never written, llama.cpp CUDA #29948 / SYCL #26779 fused
+  gate-up-GLU, arXiv 2602.11808 = biggest win at small batch): gate and up blocks per simdgroup share each A chunk,
+  SwiGLU in the epilogue with lk_f16o_swiglu_rows' numerics -> no [48 x 16384] float round trip, one dispatch per layer
+  instead of two. 310 phone kernel tests green. A/B vs split running.

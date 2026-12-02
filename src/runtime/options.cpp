@@ -284,6 +284,10 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "thin tensor-API GEMM (f16.gemm_thin_max_rows): a tune rule on rows picking each simdgroup's block and the K "
        "split, <TSM>x<TSN>_ks<KS>: 32x32_ks4 (default), 32x32_ks2, 64x32_ks4, 64x32_ks2, 32x64_ks4, 32x64_ks2, 64x64_ks2 "
        "(e.g. 'rows<=64:32x32_ks4; *:64x32_ks4')"},
+      {"f16.gemm_thin_swiglu", "LOKINFER_F16_GEMM_THIN_SWIGLU", "model",
+       "split SwiGLU on the thin path (f16.swiglu_split + f16.gemm_thin_max_rows): a tune rule on rows picking a fused "
+       "thin SwiGLU GEMM (gate + up per simdgroup, SwiGLU epilogue), <TSM>x<TSN>_ks<KS> in 48x32_ks4, 48x32_ks2, "
+       "32x32_ks4, 32x32_ks2, 32x32_ks1, or off (default: the float gate|up GEMM + a SwiGLU pass)"},
       {"f16.gemm_thin_max_rows", "LOKINFER_F16_GEMM_THIN_MAX_ROWS", "model",
        "[N, K] f16 GEMMs with 1 < M <= this (Apple10+ tensor API): lk_f16t_gemm_thin_nt (MLX's thin GEMM: one 32x32 "
        "block per threadgroup, 4 simdgroups splitting K); 0 = off (default)"},

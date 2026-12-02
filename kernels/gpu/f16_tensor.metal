@@ -2654,3 +2654,109 @@ LKT_THIN(48, 32, 2)
 LKT_THIN(48, 32, 1)
 LKT_THIN(48, 64, 2)
 LKT_THIN(48, 64, 1)
+
+// ---- thin SwiGLU GEMM (2026-12-02, L8.22 prefill 48 @ 1199): out [M, N] half = silu(A W_g^T) * (A W_u^T), W = [gate ;
+// up] [2N, K]. Research: cuDNN gemm_swiglu / swiglu decode (gate + up in one launch, product never written), llama.cpp
+// CUDA #29948 / SYCL #26779 (fused gate-up-GLU, interleaved rows), arXiv 2602.11808 (fused SwiGLU wins most at small
+// batch, bandwidth-bound). The thin structure above (one A chunk in registers, the tensor API reads B straight from
+// device memory) with TWO destinations per simdgroup -- the gate block (rows n_off) and the up block (rows N + n_off) --
+// sharing each A chunk; SwiGLU in the epilogue with lk_f16o_swiglu_rows' numerics (float gate / up, one rounding).
+// Replaces the split path's float [M, 2N] round trip + second dispatch. K partials reduced gate then up through one
+// threadgroup buffer ((KS - 1) blocks).
+template <int KS, int TSM, int TSN>
+[[kernel, max_total_threads_per_threadgroup(KS * 32)]] void lk_f16t_gemm_thin_swiglu_nt(
+    const device half* A [[buffer(0)]], const device half* B [[buffer(1)]], device half* D [[buffer(2)]],
+    constant LktThinParams& p [[buffer(4)]], uint sgid [[simdgroup_index_in_threadgroup]],
+    uint3 tid [[threadgroup_position_in_grid]]) {
+  using extents_t = dextents<int32_t, 2>;
+  using strides_t = array<int32_t, 2>;
+  using tensor_t = tensor<device half, extents_t, tensor_inline>;
+  constexpr int BK = 64;
+  const int M = p.M, N = p.N, K = p.K;  // N = output columns (= gate rows)
+  const int tile_m = int(tid.x) % p.tiles_m, tile_n = int(tid.x) / p.tiles_m;
+  const int k_group = int(sgid);
+  int m_off = tile_m * TSM, n_off = tile_n * TSN;
+  const bool active = m_off < M && n_off < N;
+  if (m_off + TSM > M && M >= TSM) m_off = M - TSM;
+  if (n_off + TSN > N && N >= TSN) n_off = N - TSN;
+  const bool inside = m_off + TSM <= M && n_off + TSN <= N;
+  const int rows = active ? M - m_off : 0, cols = active ? N - n_off : 0;
+  A += int64_t(m_off) * p.lda;
+  const device half* Bg = B + int64_t(n_off) * p.ldb;
+  const device half* Bu = B + int64_t(N + n_off) * p.ldb;
+  tensor_t tA((device half*)A, extents_t(K, rows), strides_t{1, p.lda});
+  tensor_t tG((device half*)Bg, extents_t(K, cols), strides_t{1, p.ldb});
+  tensor_t tU((device half*)Bu, extents_t(K, cols), strides_t{1, p.ldb});
+  constexpr auto desc = mpp::tensor_ops::matmul2d_descriptor(
+      TSM, TSN, BK, false, true, true, mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate);
+  mpp::tensor_ops::matmul2d<desc, execution_simdgroup> op;
+  using a_chunk_t = decltype(tA.template slice<BK, TSM>(0, 0));
+  using b_chunk_t = decltype(tG.template slice<BK, TSN>(0, 0));
+  auto Dg = op.template get_destination_cooperative_tensor<a_chunk_t, b_chunk_t, float>();
+  auto Du = op.template get_destination_cooperative_tensor<a_chunk_t, b_chunk_t, float>();
+  for (uint16_t i = 0; i < Dg.get_capacity(); i++) Dg[i] = 0.0f, Du[i] = 0.0f;
+  auto Areg = op.template get_left_input_cooperative_tensor<half, half, float>();
+  for (int it = 0; it < p.k_iters; it++) {
+    if ((it & 3) == 0) threadgroup_barrier(mem_flags::mem_none);
+    const int k = (it * KS + k_group) * BK;
+    if (!active || k >= K) continue;
+    if (inside && k + BK <= K) {
+      auto a = tA.template slice<BK, TSM>(k, 0);
+      Areg.load(a);
+      auto g = tG.template slice<BK, TSN>(k, 0);
+      op.run(Areg, g, Dg);
+      auto u = tU.template slice<BK, TSN>(k, 0);
+      op.run(Areg, u, Du);
+    } else {
+      const int kk = min(BK, K - k);
+      tensor_t vA((device half*)A + k, extents_t(kk, rows), strides_t{1, p.lda});
+      tensor_t vG((device half*)Bg + k, extents_t(kk, cols), strides_t{1, p.ldb});
+      tensor_t vU((device half*)Bu + k, extents_t(kk, cols), strides_t{1, p.ldb});
+      op.run(vA, vG, Dg);
+      op.run(vA, vU, Du);
+    }
+  }
+  if (KS > 1) {
+    using tg_tensor_t = tensor<threadgroup float, extents_t, tensor_inline>;
+    constexpr int kBlock = TSM * TSN;
+    threadgroup float partials[(KS > 1 ? KS - 1 : 1) * kBlock];
+    for (int h = 0; h < 2; h++) {
+      auto& Dh = h == 0 ? Dg : Du;
+      if (h) threadgroup_barrier(mem_flags::mem_threadgroup);  // group 0 finished reading the gate partials
+      if (active && k_group > 0) {
+        tg_tensor_t tP(partials + (k_group - 1) * kBlock, extents_t(TSN, TSM), strides_t{1, TSN});
+        Dh.store(tP);
+      }
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      if (active && k_group == 0) {
+        for (int gi = 0; gi < KS - 1; gi++) {
+          tg_tensor_t tP(partials + gi * kBlock, extents_t(TSN, TSM), strides_t{1, TSN});
+          auto part = op.template get_destination_cooperative_tensor<a_chunk_t, b_chunk_t, float>();
+          part.load(tP);
+          for (uint16_t i = 0; i < Dh.get_capacity(); i++) Dh[i] += part[i];
+        }
+      }
+    }
+  }
+  if (k_group != 0 || !active) return;
+  auto Dout = op.template get_destination_cooperative_tensor<a_chunk_t, b_chunk_t, half>();
+  for (uint16_t i = 0; i < Dg.get_capacity(); i++) {
+    const float g = Dg[i], u = Du[i];
+    Dout[i] = half(g / (1.0f + exp(-g)) * u);  // = lko_silu_mul (f16_fused.metal), same math mode
+  }
+  tensor_t tD(D + int64_t(m_off) * p.ldd + n_off, extents_t(cols, rows), strides_t{1, p.ldd});
+  if (inside) {
+    auto d = tD.template slice<TSN, TSM>(0, 0);
+    Dout.store(d);
+  } else {
+    Dout.store(tD);
+  }
+}
+#define LKT_THIN_SW(TSM, TSN, KS)                                                                                    \
+  template [[host_name("lk_f16t_gemm_thin_swiglu_nt_" #TSM "x" #TSN "_ks" #KS)]] [[kernel]]                           \
+  decltype(lk_f16t_gemm_thin_swiglu_nt<KS, TSM, TSN>) lk_f16t_gemm_thin_swiglu_nt<KS, TSM, TSN>;
+LKT_THIN_SW(48, 32, 4)
+LKT_THIN_SW(48, 32, 2)
+LKT_THIN_SW(32, 32, 4)
+LKT_THIN_SW(32, 32, 2)
+LKT_THIN_SW(32, 32, 1)

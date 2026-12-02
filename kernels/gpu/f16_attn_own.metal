@@ -30,7 +30,7 @@ struct LkF16gGqaParams {  // = LkF16oGqaParams (f16_fused.metal)
   float scale;
 };
 
-template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32, bool SGB = false, int SPL = 2, bool QH = true, bool SGL = true, int DBG = 0, int OSPL = 1>
+template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32, bool SGB = false, int SPL = 2, bool QH = true, bool SGL = true, int DBG = 0, int OSPL = 1, bool SKV = false>
 [[kernel, max_total_threads_per_threadgroup(32 * NSG)]] void lk_f16g_attn_gqa(
     const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]], const device half* vc [[buffer(2)]],
     const device long* posp [[buffer(3)]], device half* out [[buffer(4)]], constant LkF16gGqaParams& p [[buffer(5)]],
@@ -42,7 +42,11 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
   static_assert(NSG % G == 0, "whole GQA groups per threadgroup");
   constexpr short LDT = BK + 8;  // the transposed K tile's row stride (KT: Kt[dim][key])
   threadgroup half Ks[KT ? HD * LDT : BK * LD];
-  threadgroup half Vs[BK * LD];
+  // SKV (2026-12-02, research: MLX steel_attention shares one K / V tile buffer, PR #1899, ~15 KB -> 2 threadgroups per
+  // core): V is staged into the K buffer after Q K^T (2 more barriers per block), halving threadgroup memory (BK 32:
+  // 17.4 -> 8.7 KB) for more resident threadgroups
+  threadgroup half Vs[SKV ? 1 : BK * LD];
+  threadgroup half* const Vp = SKV ? Ks : Vs;
 
   const int pos = int(posp[0]);
   // G = query heads packed per threadgroup (tid.y = a group of G heads); kv head = qh / (q_heads / kv_heads). G = 4 for
@@ -113,11 +117,12 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
       } else {
         *(threadgroup uint4*)(Ks + r * LD + c) = pk[i];
       }
-      *(threadgroup uint4*)(Vs + r * LD + c) = pv[i];
+      if (!SKV) *(threadgroup uint4*)(Vs + r * LD + c) = pv[i];
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    if (PF && k0 + BK < kEnd) fetch(k0 + BK);  // in flight during this block's math
-    if (k0 > sgLastKey) continue;  // the whole block is in this simdgroup's future (barriers stay uniform)
+    if (!SKV && PF && k0 + BK < kEnd) fetch(k0 + BK);  // in flight during this block's math
+    if (!SKV && k0 > sgLastKey) continue;  // the whole block is in this simdgroup's future (barriers stay uniform)
+    const bool act = SKV ? k0 <= sgLastKey : true;
 
     // S [8 rows][32 keys] = Q K^T, accumulated in SPL independent sets over interleaved dim steps, summed at the end.
     // v1 (one accumulator per key fragment): the compiler ran each S column's 16 dim steps as ONE dependent MMA chain
@@ -126,7 +131,7 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
     simdgroup_float8x8 SA[SPL][FK];
     _Pragma("clang loop unroll(full)") for (short u = 0; u < SPL; u++)
       _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) SA[u][j] = make_filled_simdgroup_matrix<float, 8>(0.f);
-    _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
+    if (act) _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
       _Pragma("clang loop unroll(full)") for (short jj = 0; jj < FK; jj++) {
         QFrag kf;  // (k = dim, n = key): element (fr, fc / fc + 1) = K[key jj*8 + fc (+1)][dim d*8 + fr]
         thread auto& e = kf.thread_elements();
@@ -143,6 +148,18 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
         }
         simdgroup_multiply_accumulate(SA[d % SPL][jj], Q[d], kf, SA[d % SPL][jj]);
       }
+    }
+    if (SKV) {  // stage V into the (now free) K buffer; the next block's fetch overlaps the softmax and P V
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      _Pragma("clang loop unroll(full)") for (short i = 0; i < NS; i++) {
+        const short slot = tidx + i * NT;
+        if ((QV % NT) != 0 && slot >= QV) break;
+        const short r = slot / (HD / 8), c = (slot % (HD / 8)) * 8;
+        *(threadgroup uint4*)(Ks + r * LD + c) = pv[i];
+      }
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      if (PF && k0 + BK < kEnd) fetch(k0 + BK);
+      if (!act) continue;
     }
     simdgroup_float8x8 S[FK];
     _Pragma("clang loop unroll(full)") for (short jj = 0; jj < FK; jj++) {
@@ -211,7 +228,7 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
         if (SGB) simdgroup_barrier(mem_flags::mem_none);
         _Pragma("clang loop unroll(full)") for (short d = 0; d < VG; d++) {
           thread auto& e = vf[d].thread_elements();
-          const half2 v = *(const threadgroup half2*)(Vs + (jj * 8 + fr) * LD + (d0 + d) * 8 + fc);
+          const half2 v = *(const threadgroup half2*)(Vp + (jj * 8 + fr) * LD + (d0 + d) * 8 + fc);
           e[0] = float(v.x);
           e[1] = float(v.y);
         }
@@ -263,6 +280,15 @@ template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_bk16")]] [[kernel]] void lk_
 template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg4_bk16")]] [[kernel]] void lk_f16g_attn_gqa<128, 4, 4, false, true, 16>(
     const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
     ushort, ushort, uint3);
+// SKV: one shared K / V tile buffer (2026-12-02)
+#define LKG_ATTN_SKV(NSG, BKT)                                                                                     \
+  template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg" #NSG "_bk" #BKT "_skv")]] [[kernel]] void                     \
+  lk_f16g_attn_gqa<128, 4, NSG, false, true, BKT, false, 2, true, true, 0, 1, true>(                                 \
+      const device half*, const device half*, const device half*, const device long*, device half*,                 \
+      constant LkF16gGqaParams&, ushort, ushort, uint3);
+LKG_ATTN_SKV(4, 32)
+LKG_ATTN_SKV(8, 32)
+LKG_ATTN_SKV(4, 16)
 template [[host_name("lk_f16g_attn_gqa_dbg_nopv")]] [[kernel]] void lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, true, true, 1>(
     const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
     ushort, ushort, uint3);

@@ -739,6 +739,12 @@ struct OptGemmPsos {
   bool hasThinRule = false;
   TuneRule thinRule;
   std::map<std::string, ThinVariant> thinVariants;
+  // f16.gemm_thin_swiglu (2026-12-02, L8.22): a tune rule on rows picking a fused thin SwiGLU GEMM
+  // (lk_f16t_gemm_thin_swiglu_nt_<TSM>x<TSN>_ks<KS>: gate + up blocks per simdgroup, SwiGLU epilogue) for the split
+  // SwiGLU path; "off" / no match = the float gate|up GEMM + lk_f16o_swiglu_rows
+  bool hasThinSw = false;
+  TuneRule thinSwRule;
+  std::map<std::string, ThinVariant> thinSwVariants;
   // f16.mm_nt_wide: a tune rule on rows ("rows<=96:llama; *:steel") for [N, K] GEMMs with N >= 4096 only (I4.48: at
   // 50 / 90 rows lk_f16o_mm_nt beats steel 32x32 by ~8 % / ~2 % on the qkv shape, loses ~15 % on the narrow ones)
   bool hasWideRule = false;
@@ -794,6 +800,22 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
       tv.f = pc.gpu->pipeline(fn + "_f32", true);
       if (!tv.h || !tv.f) return Status::error("f16.gemm_thin_tile: missing " + fn);
       s.thinVariants[c] = tv;
+    }
+  }
+  if (std::string v = kernelSetting(pc, "f16.gemm_thin_swiglu"); s.thinMax > 1 && !v.empty() && v != "off") {
+    auto r = parseTuneRule(v);
+    if (!r) return Status::error("f16.gemm_thin_swiglu: " + r.status().message());
+    s.thinSwRule = std::move(*r);
+    s.hasThinSw = true;
+    for (int m = 2; m <= s.thinMax; ++m) {
+      const std::string& c = s.thinSwRule.pick(m);
+      if (c.empty() || c == "off" || s.thinSwVariants.count(c)) continue;
+      OptGemmPsos::ThinVariant tv;
+      if (std::sscanf(c.c_str(), "%dx%d_ks%d", &tv.tsm, &tv.tsn, &tv.ks) != 3)
+        return Status::error("f16.gemm_thin_swiglu: expected <TSM>x<TSN>_ks<KS> or off, got " + c);
+      tv.h = pc.gpu->pipeline("lk_f16t_gemm_thin_swiglu_nt_" + c, true);
+      if (!tv.h) return Status::error("f16.gemm_thin_swiglu: missing lk_f16t_gemm_thin_swiglu_nt_" + c);
+      s.thinSwVariants[c] = tv;
     }
   }
   if (std::string v = kernelSetting(pc, "f16.mm_nt_wide"); !v.empty()) {
@@ -1510,6 +1532,24 @@ bool encodeSplitSwigluNt(GpuContext& g, MTL::ComputePipelineState* sk, MTL::Buff
                          int64_t m, int64_t n, int64_t k, bool shiftM = false, const OptGemmPsos* thin = nullptr) {
   const int64_t nw = 2 * n;
   if (!sk || !skBuf || !swRows || k % 32 || n % 4 || size_t(m) * size_t(nw) * 4 > kSkBytes) return false;
+  if (thin && thin->hasThinSw && m >= 2 && m <= thin->thinMax && k % 8 == 0) {  // fused thin SwiGLU (one dispatch)
+    if (auto it = thin->thinSwVariants.find(thin->thinSwRule.pick(int(m))); it != thin->thinSwVariants.end()) {
+      const auto& tv = it->second;
+      struct {
+        int M, N, K, lda, ldb, ldd, ldr, tilesM, tilesN, kIters;
+        uint32_t hasRes;
+      } p{int(m), int(n), int(k), int(k), int(k), int(n), int(n), int((m + tv.tsm - 1) / tv.tsm),
+          int((n + tv.tsn - 1) / tv.tsn), int(((k + 63) / 64 + tv.ks - 1) / tv.ks), 0u};
+      g.beginDispatch();
+      g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
+      g.bind(1, static_cast<MTL::Buffer*>(w.mtlBuffer), w.offset);
+      g.bind(2, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset);
+      g.bindParams(4, &p, sizeof p);
+      g.dispatchThreadgroups(tv.h, u32(p.tilesM * p.tilesN), 1, 1, u32(tv.ks * 32), 1, 1);
+      g.addWork(2.0 * m * nw * k);
+      return true;
+    }
+  }
   if (thin && encodeThin(g, *thin, x, 0, w, nullptr, skBuf, 0, true, int(m), int(nw), int(k))) {
     const uint32_t mn[2] = {u32(m), u32(n)};
     g.beginDispatch();  // reads the GEMM's output: barrier by default

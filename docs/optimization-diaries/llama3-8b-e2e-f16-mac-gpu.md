@@ -665,3 +665,13 @@ pipelining, block-not-spin waits.
   keeps the GQA K/V reuse); (2) fp32 PV with P in float registers; (3) BK 16 single shared K/V buffer, V before softmax;
   (4) Q from threadgroup memory; (5) diagonal-only masking by position; (6) mem_none barriers around frag loads;
   (7) M3+: direct device simdgroup_load, no staging.
+- Own attention SKV (2026-12-02, try (1)+(3) of the research above): v1 with ONE shared K / V tile buffer (V staged into
+  the K buffer after Q K^T, next block's fetch issued after the V stage so it overlaps softmax + P V; 4 barriers per
+  block): BK 32 tile memory 17.4 -> 8.7 KB (sg4_bk32_skv, sg8_bk32_skv, sg4_bk16_skv 4.4 KB) for more resident
+  threadgroups per core. 32 accuracy tests green (incl. sg4_bk16, never timed alone before). Timing (ab_attn.py vs
+  steel) after the phone A/B.
+  SKV timing (ab_attn.py, in-process interleaved vs steel, B/A at 2048 @ 0 / 2048 @ 2048 / 128 @ 0 / 48 @ 1202): sg8 1.063 /
+  1.080 / 1.211 / 1.210; sg8_bk32_skv 1.058 / 1.064 / 1.159 / 1.200; sg4_bk32_skv 1.174 / 1.152 / 1.031 / 0.857; sg4_bk16
+  (4.4 KB per tile, first solo timing) 1.110 / 1.135 / 0.954 / 0.880. Halving tile memory buys ~1 % on big chunks: occupancy
+  is not the lever; the inner loop is (steel's own time drifted 13.4 -> 14.7 ms at 2048 @ 2048 within the run: Mac warm).
+  Next per research: steel's fp32-everything / Q from threadgroup memory / per-frag mem_none barriers in P V.
