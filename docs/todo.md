@@ -245,6 +245,10 @@ is complete, then resumes on main.
         same GEMM is 2.58 ms in both apps. Chained re-race (cool-downs, swapped order): x0.94-0.95 from scratch-buffer false
         dependencies (independent ops cannot overlap; a real forward pass is a dependent chain) -- kernels equal. Only
         the single-call launch / wake cost remains: the wait-spin decision (user)
+      - 2026-12-02: user "do your best" -> iphone-gpu gpu.wait_spin_ms 10 + gpu.wait_spin_long 0 (no spin for waits
+        predicted longer than the window). Re-race: down 1024 / attn @ 2048 / @ 4096 now WIN, qkv tie, @ 6144 lost in a
+        sustained run before wait_spin_long. FINAL cooled race: qkv / down WIN, attn @ 2048 tie, @ 4096 / @ 6144 within
+        the run-to-run spread (no confirmed loser) -> Level 1 iPhone CLOSED (my call); Level 2 next
       - short attention shapes (chained attnpc case, both tools): 128 @ 0 and 256 @ 0 WIN, 48 @ 1199 tie (+-2 %);
         own 4-head-packed attention now the iphone-gpu default for chunks <= 128 rows (f16.attn_xpack_max_t 128)
     - prefill 48 @ 1199 (fwd x0.945): same thin structure as MLX Swift; tried 48-row few-row MMA (41 ms) and staged-activation

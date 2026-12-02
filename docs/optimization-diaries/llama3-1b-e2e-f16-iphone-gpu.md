@@ -404,3 +404,11 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   sequence the 10 ms spin before a 12 ms call only heated the CPU. New gpu.wait_spin_long (default 0): a wait predicted
   longer than the spin window (the last two waits) blocks at once. Sequence A/B 0 vs 1 (pairs, the phone drifting warmer
   across pairs): @ 6144 12.14 vs 13.87 and 13.41 vs 15.87, every shape better with 0. Cooled final race vs MLX running.
+- Level 1 iPhone FINAL (cooled race, 5 min rest + 2 min before every arm, order lk / MLX / MLX / lk; spin 10 +
+  wait_spin_long 0): qkv 2048 2.722 / 2.732 vs MLX 2.794 / 2.753 (WIN), down 1024 3.465 / 3.461 vs 3.715 / 3.746 (WIN
+  x1.08), attn 2048 @ 2048 5.571 / 5.546 vs 5.573 / 5.569 (tie), @ 4096 9.246 / 8.826 vs 8.717 / 9.019 (split rounds),
+  @ 6144 12.229 / 12.233 vs 12.094 / 12.095 (x0.99). Predicted-wake wait (gpu.wait_predict 1) on the long calls: no
+  effect (6144 11.962 / 12.334 vs 11.945 / 12.252; 4096 8.696 / 8.785 vs 8.954 / 8.744). lokinfer's own spread at 6144
+  11.95-12.33 straddles MLX's 12.09, at 4096 8.70-9.25 straddles 8.72-9.02 -> no confirmed loser; the long-KV attention
+  is MLX's own attention_nax code in both engines (L8.23 replaces it). DECISION (mine, per "do your best"): Level 1
+  iPhone closed; Level 2 next (forward pass at every shape; known loser prefill 48 @ 1199 x0.945).

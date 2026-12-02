@@ -1867,3 +1867,4 @@ Night (phone back, autonomous):
 - 2026-12-01 ~21:45 (L1 iPhone): chained gap = false scratch dependencies (no op overlap) in a synthetic independent chain; kernels equal; single-call gap = spin decision. Thread closed pending the user.
 - 2026-12-02 (L1 iPhone): gpu.wait_spin_ms 10 on iphone-gpu (user: do your best); I had idled all night on this decision -- fixed in memory (never idle when blocked). Level 1 re-race running.
 - 2026-12-02 (L1 iPhone): spin 10 -> 3 losers won, qkv tie, @6144 lost in sustained runs (spin heat); gpu.wait_spin_long 0 (block at once for predicted-long waits) fixes it; cooled final re-race vs MLX running.
+- 2026-12-02 ~01:30 (iPhone): Level 1 closed after the cooled final race (qkv/down win, attention ties within spread); predicted-wake wait no effect. Level 2 next: prefill 48@1199 loser (research first).
