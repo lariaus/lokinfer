@@ -675,3 +675,10 @@ pipelining, block-not-spin waits.
   (4.4 KB per tile, first solo timing) 1.110 / 1.135 / 0.954 / 0.880. Halving tile memory buys ~1 % on big chunks: occupancy
   is not the lever; the inner loop is (steel's own time drifted 13.4 -> 14.7 ms at 2048 @ 2048 within the run: Mac warm).
   Next per research: steel's fp32-everything / Q from threadgroup memory / per-frag mem_none barriers in P V.
+- Own attention, steel's other differences (2026-12-02, same research; 48 accuracy tests green; ab_attn.py B/A vs steel at
+  2048 @ 0 / 2048 @ 2048): v1 sg8 1.064 / 1.069; simdgroup_barrier(mem_none) around single V fragment loads (sg8_sgb)
+  1.589 / 1.659; Q re-read from threadgroup memory (sg8_qtg, + shared K / V buffer: Q 17.4 KB + K / V 17.4 KB exceeds
+  the 32 KB limit) 1.086 / 1.085; Q in tg memory + 2 O sets 1.477 / 1.383, + 4 S sets 1.480 / 1.437; sg4_qtg 1.451 /
+  1.336, sg4_qtg_o2 1.791 / 1.668. All slower: the freed Q registers do not make room for more accumulators (spills
+  again), and fences serialize our loads. 3 local tries without a win (SKV occupancy, QTG, SGB) -> back online before
+  the next attention try (rule). v1 sg8 stays the best own kernel; all variants opt-in.

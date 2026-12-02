@@ -4819,6 +4819,21 @@ the measured ceilings. What the Llama 3 port learned the hard way:
     the queue type (classic queue: slower) and app configuration were ruled out; the cause stayed unexplained.
 11. **A reference's numbers drift too.** MLX Swift's qkv 2048 on the phone read 2.70-2.96 ms across launches the same
     day (thermal state, run length): compare only interleaved, cooled, same-protocol runs.
+12. **Few-row (prefill chunk) GEMMs: read each weight once, then cut passes, not FLOPs.** At 48 rows (Llama 3.2 1B
+    multiturn chunk, iPhone A20) the thin tensor-API GEMM with 32-row blocks runs two overlapping m tiles (MLX's
+    `steel_gemm_thin_nax` does too), so every weight is read twice through L2. A 48-row block (48x32, K split 4) read each
+    weight once: -1.5 % on the forward pass. Fusing gate + up + SwiGLU into one dispatch (two 32x32 destinations per
+    simdgroup sharing each activation chunk, SwiGLU in the epilogue; cuDNN gemm_swiglu, llama.cpp CUDA #29948) removed
+    the [48 x 2I] float round trip and a dispatch per layer: -6 %. Two 48x32 destinations per simdgroup were slower
+    (+10 %, register pressure): fused tiles must stay small. 2026-12-02.
+13. **Phone noise: compare arms only inside one run, rotated order.** The same configuration read 26.9-28.2 ms (prefill
+    48 @ 1199) across runs of the same afternoon; an arm's win counts only against arms of the same run, both rounds,
+    order reversed in round 2.
+14. **Register-bound attention: freeing registers does not buy accumulators.** Own Mac attention (hd 128, 8 rows per
+    simdgroup, ~102 GPRs): Q re-read from threadgroup memory (as MLX steel does), shared K / V tile buffer (half the
+    threadgroup memory), fences around single fragment loads, and 2 O / 4 S accumulator sets were all slower (1.09-1.79x
+    of v1). The compiler spills as soon as the live set grows; try a structurally different loop, not more of the same
+    one. 2026-12-02.
 
 ### Pitfalls (symptom → cause)
 

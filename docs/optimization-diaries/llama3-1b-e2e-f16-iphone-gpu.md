@@ -437,3 +437,7 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   gate-up-GLU, arXiv 2602.11808 = biggest win at small batch): gate and up blocks per simdgroup share each A chunk,
   SwiGLU in the epilogue with lk_f16o_swiglu_rows' numerics -> no [48 x 16384] float round trip, one dispatch per layer
   instead of two. 310 phone kernel tests green. A/B vs split running.
+  A/B (2 rounds, reversed order; all arms with the 48x32_ks4 thin tile for the other GEMMs): split 28.22 / 28.77, fused
+  32x32_ks4 26.45 / 27.10 (-6 %), fused 48x32_ks4 31.01 / 33.34, 48x32_ks2 30.73 / 35.46 ms (MLX Swift 26.43). Two
+  48x32 float accumulators per simdgroup are too many registers; 32x32 pairs fit. Next: fused K split ks4 / ks2 / ks1,
+  and the fused kernel with the old 32x32 tile for the other GEMMs (running).

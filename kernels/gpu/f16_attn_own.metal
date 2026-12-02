@@ -30,7 +30,7 @@ struct LkF16gGqaParams {  // = LkF16oGqaParams (f16_fused.metal)
   float scale;
 };
 
-template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32, bool SGB = false, int SPL = 2, bool QH = true, bool SGL = true, int DBG = 0, int OSPL = 1, bool SKV = false>
+template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32, bool SGB = false, int SPL = 2, bool QH = true, bool SGL = true, int DBG = 0, int OSPL = 1, bool SKV = false, bool QTG = false>
 [[kernel, max_total_threads_per_threadgroup(32 * NSG)]] void lk_f16g_attn_gqa(
     const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]], const device half* vc [[buffer(2)]],
     const device long* posp [[buffer(3)]], device half* out [[buffer(4)]], constant LkF16gGqaParams& p [[buffer(5)]],
@@ -63,8 +63,18 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
   // Q fragments (float) of the simdgroup's 8 rows; rows past t clamped (computed, never stored)
   // QH: Q and K fragments in half (lossless: the inputs are f16, the MMA accumulates S in float) -- no per-element
   // converts, half the registers for Q
-  QFrag Q[FD];
-  {
+  // QTG (2026-12-02, research: MLX steel_attention re-reads Q from threadgroup memory every K block -- registers go to O
+  // and S; ours is register-bound at hd 128): Q staged once per simdgroup in threadgroup memory [8][HD + 8], loaded per
+  // fragment in the Q K^T loop; frees FD fragments for OSPL 2 / SPL 4
+  constexpr short LDQ = HD + 8;
+  threadgroup half Qs[QTG ? NSG * 8 * LDQ : 1];
+  threadgroup half* const Qm = Qs + (QTG ? sg * 8 * LDQ : 0);
+  QFrag Q[QTG ? 1 : FD];
+  if (QTG) {
+    const device half* qr = q + size_t(min(myTok, int(p.t) - 1)) * qstride + qh * HD + fc;
+    _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++)
+      *(threadgroup half2*)(Qm + fr * LDQ + 8 * d + fc) = *(const device half2*)(qr + 8 * d);
+  } else {
     const device half* qr = q + size_t(min(myTok, int(p.t) - 1)) * qstride + qh * HD + fc;
     _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
       const half2 v = *(const device half2*)(qr + 8 * d);
@@ -146,7 +156,13 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
           e[0] = kp[0];
           e[1] = kp[LD];
         }
-        simdgroup_multiply_accumulate(SA[d % SPL][jj], Q[d], kf, SA[d % SPL][jj]);
+        if (QTG) {
+          QFrag qf;
+          simdgroup_load(qf, Qm + d * 8, LDQ);
+          simdgroup_multiply_accumulate(SA[d % SPL][jj], qf, kf, SA[d % SPL][jj]);
+        } else {
+          simdgroup_multiply_accumulate(SA[d % SPL][jj], Q[d], kf, SA[d % SPL][jj]);
+        }
       }
     }
     if (SKV) {  // stage V into the (now free) K buffer; the next block's fetch overlaps the softmax and P V
@@ -289,6 +305,19 @@ template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg4_bk16")]] [[kernel]] void lk_
 LKG_ATTN_SKV(4, 32)
 LKG_ATTN_SKV(8, 32)
 LKG_ATTN_SKV(4, 16)
+// QTG / SGB variants (2026-12-02): Q from threadgroup memory (+ 2 O sets / 4 S sets), fences around single V loads
+#define LKG_ATTN_V(NAME, NSG, SGB, SPL, OSPL, QTG, SKV)                                                                \
+  template [[host_name("lk_f16g_attn_gqa_hd128_g4_" NAME)]] [[kernel]] void                                       \
+  lk_f16g_attn_gqa<128, 4, NSG, false, true, 32, SGB, SPL, true, true, 0, OSPL, SKV, QTG>(                       \
+      const device half*, const device half*, const device half*, const device long*, device half*,                 \
+      constant LkF16gGqaParams&, ushort, ushort, uint3);
+// sg8 + QTG needs the shared K / V buffer (Q 17.4 KB + separate K and V 17.4 KB > the 32 KB threadgroup limit)
+LKG_ATTN_V("sg8_sgb", 8, true, 2, 1, false, false)
+LKG_ATTN_V("sg8_qtg", 8, false, 2, 1, true, true)
+LKG_ATTN_V("sg8_qtg_o2", 8, false, 2, 2, true, true)
+LKG_ATTN_V("sg8_qtg_s4", 8, false, 4, 1, true, true)
+LKG_ATTN_V("sg4_qtg", 4, false, 2, 1, true, false)
+LKG_ATTN_V("sg4_qtg_o2", 4, false, 2, 2, true, false)
 template [[host_name("lk_f16g_attn_gqa_dbg_nopv")]] [[kernel]] void lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, true, true, 1>(
     const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
     ushort, ushort, uint3);
