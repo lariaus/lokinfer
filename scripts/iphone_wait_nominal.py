@@ -21,6 +21,24 @@ def reset_coredevice() -> None:
     subprocess.run(["xcrun", "devicectl", "list", "devices"], capture_output=True, timeout=60)
 
 
+# 2026-12-02: the phone was disconnected overnight ("unavailable" in devicectl; launches failed with CoreDeviceError
+# 4016) and this script retried silently for 8.5 h, holding the phone lock. Now: an overall deadline
+# (LOKINFER_WAIT_MAX_S, default 1800 s) and a loud "unavailable" line, then exit 3 so callers stop.
+_T_START = time.time()
+_MAX_S = float(os.environ.get("LOKINFER_WAIT_MAX_S", "1800"))
+
+
+def check_deadline_and_device() -> None:
+    udid = localconfig.require("iphone_udid")
+    r = subprocess.run(["xcrun", "devicectl", "list", "devices"], capture_output=True, text=True, timeout=60)
+    line = next((l for l in r.stdout.splitlines() if udid in l), "")
+    if "unavailable" in line or not line:
+        print(f"{time.strftime('%H:%M:%S')} iPhone {udid} UNAVAILABLE in devicectl (disconnected / taken?)", flush=True)
+    if time.time() - _T_START > _MAX_S:
+        print(f"iphone_wait_nominal: giving up after {_MAX_S:.0f} s (phone not ready) -- exit 3", flush=True)
+        sys.exit(3)
+
+
 def restart_host():
     # ROOT CAUSE of the 2026-11-28 tunnel drops (macOS log, remotepairingd): "Canceling connection, errorMessage: 'No
     # active usage assertions'": CoreDevice tears the USB tunnel down ~10-15 s after the last devicectl session holding a
@@ -43,6 +61,7 @@ def restart_host():
         if "listening" in text:
             break
         print(f"  host launch failed (attempt {attempt + 1}); resetting CoreDeviceService, retrying in 60 s", flush=True)
+        check_deadline_and_device()
         reset_coredevice()
         # 2026-12-01 15:12-15:19: 4 console launches failed in a row (10002 "Invalid argument"; each left a LokiHost
         # process on the phone that never listened, despite a CoreDeviceService reset per attempt). A plain launch
@@ -69,6 +88,7 @@ while True:  # a fresh connection per reading: an idle connection held across th
         st = dev.state()
     except Exception as e:  # noqa: BLE001 - keep polling through a transient tunnel hiccup
         print(f"{time.strftime('%H:%M:%S')} state failed: {e}; relaunching the host", flush=True)
+        check_deadline_and_device()
         restart_host()  # 2026-11-28: iOS killed LokiHost while hot (or a tunnel reset did): bring it back
         continue
     finally:  # always release the host's single client slot (a leaked socket made every later connect reset)

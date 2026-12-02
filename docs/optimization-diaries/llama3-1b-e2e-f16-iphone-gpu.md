@@ -412,3 +412,9 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   11.95-12.33 straddles MLX's 12.09, at 4096 8.70-9.25 straddles 8.72-9.02 -> no confirmed loser; the long-KV attention
   is MLX's own attention_nax code in both engines (L8.23 replaces it). DECISION (mine, per "do your best"): Level 1
   iPhone closed; Level 2 next (forward pass at every shape; known loser prefill 48 @ 1199 x0.945).
+- Level 2 re-record (2026-12-02, --record, all 19 shapes, spin 10 + wait_spin_long blocking at once): 11 / 19 vs the
+  references -- a REGRESSION from 18 / 19: decode C=128 / 1024 / 4096 / 8192 x0.98, prefill 128 x0.993, 512 x0.978,
+  48 @ 1199 29.63 ms x0.89 (27.4 before), 2048 @ 6144 x0.94 (thermal fair at the end). Cause: every forward pass is
+  longer than the 10 ms window, so wait_spin_long blocked at once -- worse than the old 2 ms spin. Fix: predicted-long
+  waits spin the old 2 ms. These recorded rows are the regressed build; the A/B (spin 2 vs the fixed default) is running
+  and the scorecard will be re-recorded after it.

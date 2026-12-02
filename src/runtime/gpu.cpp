@@ -540,8 +540,10 @@ void GpuContext::waitEvent(uint64_t value) {
   const int64_t spinUs = waitSpinUs_.load(std::memory_order_relaxed);
   const bool longWait = !waitSpinLong_.load(std::memory_order_relaxed) && spinExtra == 0 && waitNs_[0] > 0 && waitNs_[1] > 0 &&
                         std::min(waitNs_[0], waitNs_[1]) > spinUs * 1000;
+  // 2026-12-02: a predicted-long wait still spins the old default 2 ms (blocking at once regressed the iPhone forward
+  // pass: decode x0.98, prefill 48 @ 1199 x0.89 vs the references)
   const auto deadline = std::chrono::steady_clock::now() +
-                        (longWait ? std::chrono::nanoseconds(0)
+                        (longWait ? std::chrono::microseconds(std::min<int64_t>(spinUs, 2000))
                                   : std::max<std::chrono::nanoseconds>(std::chrono::microseconds(spinUs),
                                                                        std::chrono::nanoseconds(spinExtra)));
   while (event_->signaledValue() < value) {
