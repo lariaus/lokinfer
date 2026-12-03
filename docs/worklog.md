@@ -1898,3 +1898,4 @@ Night (phone back, autonomous):
 - 2026-12-03 04:18 (tools): autotune Mac runner now times GPU busy (cb times); attention workloads GPU-resident; validated vs A/B. Rule: --base own kernel so no MLX arm.
 - 2026-12-03 04:26 (Mac): ablation counters: non-math ALU sits in the QK half (~11 of 13 points), not P V; next: K staging/transpose (research first).
 - 2026-12-03 04:27 (Mac): lzkt +12-14 % (no).
+- 2026-12-03 04:31 (Mac): disassembly pinned the gap: scalar K tg loads + per-load iadd (steel: xy + immediates via transposed K); lzlb tie; next: simdgroup-op K transpose.

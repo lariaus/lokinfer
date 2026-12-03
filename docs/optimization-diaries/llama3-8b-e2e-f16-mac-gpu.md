@@ -744,3 +744,12 @@ pipelining, block-not-spin waits.
   the scratchpad source copy; search: no public numbers on transposed simdgroup_load vs transposed staging on Apple
   GPUs; 8 tests green): fixed autotuner (GPU time, base = own sg8_lz, no MLX arm) at 2048 @ 0 / 2048 / 6144: +13.9 /
   +13.5 / +12.1 % -> no. Our transposed simdgroup_load of row-major K stays.
+- Instruction-level K-loop comparison (2026-12-03; disassembly saved by `prof-lokinfer lines --out`, main loop = the
+  jmp_exec_any back-edge; per matmul instruction): ours 2.09 integer ops + 1.50 threadgroup loads, steel 1.39 + 1.25.
+  Root cause: our K fragments (transposed simdgroup_load of row-major K) compile to scalar `threadgroup_load i16, x`
+  each after its own `iadd` (uniform offsets u18-u26); steel's are `xy` loads (2 halves) from one base register +
+  immediate offsets (434, 480, ...), possible because steel stores K TRANSPOSED in threadgroup memory. Tried a lane-base
+  + compile-time-offset read on row-major K (sg8_lzlb; 8 tests green): loop integer ops 267 -> 250 but +52 mov_imm, K
+  loads still scalar (a lane's 2 K elements are a row apart); autotune vs sg8_lz -1.5 / +0.2 / +1.8 % = tie. The
+  transposed staging that enables xy loads cost +13 % with per-element stores (lzkt). Next: transpose K ONCE per block
+  with simdgroup ops (simdgroup_load row-major 8x8 -> simdgroup_store transposed into a K^T tile), then xy K reads.
