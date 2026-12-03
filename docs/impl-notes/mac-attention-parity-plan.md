@@ -167,4 +167,11 @@ Gains kept: lazy rescale (-1 %), float fragments (-0.7 %), longest-first (-2.4 %
    @ 2048 0.991, @ 0 1.000 -> no (steel's plain softmax is already cheap in this structure; 4-simdgroup threadgroups
    make the dispatch order matter less).
 
+   **Step 6c (2026-12-03):** replica with 32-key blocks (rep2bk32; mlx-mfa's STEEL V2 uses 32 on M1 / M2) vs rep2hlv:
+   1.035 / 1.023 / 1.039 (2048 @ 6144 / 2048 / 0) -> MLX's 16 is right here. Replica with Q in registers (rep2qr: half
+   fragments loaded once, no Qs tile, threadgroup memory 14.8 -> 6.1 KB; aligned twin only, the host now requires
+   t % 32 == 0 for every aligned twin): 1.036 / 1.039 / 1.039, bit-identical -> no (16 more live registers cost more
+   than the freed threadgroup memory). 416 own-attention tests green. Three beat-tries without a win (rep3, bk32, qr)
+   -> back online for ideas MLX does not use (rule).
+
 Each step's result goes into this file and the Mac diary the same day; the status line reports the gap per shape.

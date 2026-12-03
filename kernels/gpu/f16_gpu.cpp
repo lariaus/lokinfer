@@ -3674,6 +3674,22 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       s->own[0] = nullptr;
       s->ownG = 4;
     }
+    if (v == "rep2qr") {  // replica (hardware loads) + Q in registers in the aligned twin; general = rep2hlv
+      s->own[1] = pc.gpu->pipeline("lk_f16g_attn_rep2hlv_hd128");
+      s->ownA[1] = pc.gpu->pipeline("lk_f16g_attn_rep2qr_hd128_a");
+      s->own[0] = nullptr;
+      s->ownSg = 4;
+      s->ownG = 1;
+      s->ownSd = false;
+    }
+    if (v == "rep2bk32") {  // replica (hardware loads) with 32-key blocks
+      s->own[1] = pc.gpu->pipeline("lk_f16g_attn_rep2bk32_hd128");
+      s->ownA[1] = pc.gpu->pipeline("lk_f16g_attn_rep2bk32_hd128_a", true);
+      s->own[0] = nullptr;
+      s->ownSg = 4;
+      s->ownG = 1;
+      s->ownSd = false;
+    }
     if (v == "rep3") {  // rep2hlv + lazy rescale + longest-first (2026-12-03)
       s->own[1] = pc.gpu->pipeline("lk_f16g_attn_rep3_hd128");
       s->ownA[1] = pc.gpu->pipeline("lk_f16g_attn_rep3_hd128_a", true);
@@ -4063,7 +4079,9 @@ void runOptGqa(ExecCtx& ctx, const KernelArgs& a) {
                }
                if (!ps) return false;
                const uint32_t tok = (sd ? 4 : 8) * sgn / gg;  // split-D: 2 simdgroups per 8 rows
-               g.dispatchThreadgroups(pa && (pos + t) % 32 == 0 ? pa : ps, (u32(t) + tok - 1) / tok, qHeads / gg, 1, 32 * sgn,
+               // aligned twins: keys fill whole blocks AND the chunk fills whole 32-row query tiles (2026-12-03: the QR
+               // replica loads Q as full 8-row hardware tiles)
+               g.dispatchThreadgroups(pa && (pos + t) % 32 == 0 && t % 32 == 0 ? pa : ps, (u32(t) + tok - 1) / tok, qHeads / gg, 1, 32 * sgn,
                                       1, 1);
                return true;
              }()) {

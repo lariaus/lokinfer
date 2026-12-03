@@ -1213,16 +1213,18 @@ template [[host_name("lk_f16g_attn_rep_hd128")]] [[kernel]] void lk_f16g_attn_re
 //      zeroes the rest (straight-line code the scheduler can overlap the V load with the softmax in);
 //  (3) finite -FLT_MAX for the running max and the mask (steel's finite_min): no -inf guards in the softmax. Safe:
 //      the loop starts at key 0 and every row sees key 0, so no row's first block is fully masked.
-template <int HD, bool AL, bool HL = false, bool HV = false, bool LZ = false, bool LF = false>
+template <int HD, bool AL, bool HL = false, bool HV = false, bool LZ = false, bool LF = false, int BKR = 16, bool QR = false>
 [[kernel, max_total_threads_per_threadgroup(128)]] void lk_f16g_attn_rep2(
     const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]], const device half* vc [[buffer(2)]],
     const device long* posp [[buffer(3)]], device half* out [[buffer(4)]], constant LkF16gGqaParams& p [[buffer(5)]],
     ushort tidx [[thread_index_in_threadgroup]], ushort sg [[simdgroup_index_in_threadgroup]],
     uint3 tid [[threadgroup_position_in_grid]]) {
-  constexpr short BQ = 32, BK = 16, NT = 128, LDQ = HD + 8, LDK = BK + 8, LDV = HD + 8, FD = HD / 8, FK = BK / 8;
+  constexpr short BQ = 32, BK = BKR, NT = 128, LDQ = HD + 8, LDK = BK + 8, LDV = HD + 8, FD = HD / 8, FK = BK / 8;
   constexpr short KVBUF = (HD * LDK > BK * LDV) ? HD * LDK : BK * LDV;
-  constexpr short TPR = NT / BK, NR = HD / TPR;  // threads per key row (8), halves per thread (16)
-  threadgroup half Qs[BQ * LDQ];
+  constexpr short TPR = NT / BK, NR = HD / TPR;  // threads per key row (8 / 4 at BK 16 / 32), halves per thread (16 / 32)
+  // QR (2026-12-03): Q as half fragments in registers, loaded once (hardware simdgroup_load from device); no Qs tile
+  // -> threadgroup memory 14.8 -> 6.1 KB (more resident threadgroups). Steel keeps Q in registers in its WN = 2 mode.
+  threadgroup half Qs[QR ? 1 : BQ * LDQ];
   threadgroup half KV[KVBUF];
   const int pos = int(posp[0]);
   const uint qh = tid.y, kvh = qh / (p.q_heads / p.kv_heads);
@@ -1236,7 +1238,13 @@ template <int HD, bool AL, bool HL = false, bool HV = false, bool LZ = false, bo
   const int myTok = q0 + sg * 8 + fr;
   const int nKeys = pos + int(p.t);
   const float sl2 = p.scale * 1.44269504088896340736f;
-  _Pragma("clang loop unroll(full)") for (short i = 0; i < BQ * HD / 8 / NT; i++) {
+  simdgroup_half8x8 Qr[QR ? FD : 1];
+  if (QR) {
+    // aligned twin only: the host dispatches it when t % 32 == 0, so every 8-row Q tile is inside the chunk
+    const device half* qsrc = q + size_t(q0 + sg * 8) * qstride + qh * HD;
+    _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) simdgroup_load(Qr[QR ? d : 0], qsrc + d * 8, qstride);
+  }
+  if (!QR) _Pragma("clang loop unroll(full)") for (short i = 0; i < BQ * HD / 8 / NT; i++) {
     const short s = tidx + i * NT, r = s / (HD / 8), c = (s % (HD / 8)) * 8;
     *(threadgroup uint4*)(Qs + r * LDQ + c) =
         *(const device uint4*)(q + size_t(min(q0 + r, int(p.t) - 1)) * qstride + qh * HD + c);
@@ -1259,18 +1267,15 @@ template <int HD, bool AL, bool HL = false, bool HV = false, bool LZ = false, bo
   for (int k0 = 0; k0 < kEnd; k0 += BK, ksrc += kvstep, vsrc += kvstep) {
     threadgroup_barrier(mem_flags::mem_threadgroup);
     {
-      uint4 a = uint4(0), b = uint4(0);
-      if (AL || k0 + lrow < nKeys) {
-        a = *(const device uint4*)ksrc;
-        b = *(const device uint4*)(ksrc + 8);
-      }
-      // register-only reinterpretation (a pointer cast to thread half* put a / b on the stack: 4 stack_loads per block)
-      const half4 h0 = as_type<half4>(a.xy), h1 = as_type<half4>(a.zw), h2 = as_type<half4>(b.xy), h3 = as_type<half4>(b.zw);
-      _Pragma("clang loop unroll(full)") for (short e = 0; e < 4; e++) {
-        kdst[e * LDK] = h0[e];
-        kdst[(4 + e) * LDK] = h1[e];
-        kdst[(8 + e) * LDK] = h2[e];
-        kdst[(12 + e) * LDK] = h3[e];
+      // NR / 8 16-byte loads; register-only reinterpretation (a pointer cast to thread half* put them on the stack)
+      _Pragma("clang loop unroll(full)") for (short u = 0; u < NR / 8; u++) {
+        uint4 a = uint4(0);
+        if (AL || k0 + lrow < nKeys) a = *(const device uint4*)(ksrc + 8 * u);
+        const half4 h0 = as_type<half4>(a.xy), h1 = as_type<half4>(a.zw);
+        _Pragma("clang loop unroll(full)") for (short e = 0; e < 4; e++) {
+          kdst[(8 * u + e) * LDK] = h0[e];
+          kdst[(8 * u + 4 + e) * LDK] = h1[e];
+        }
       }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -1280,7 +1285,8 @@ template <int HD, bool AL, bool HL = false, bool HV = false, bool LZ = false, bo
       simdgroup_barrier(mem_flags::mem_none);
       if constexpr (HL) {  // hardware fragment loads (one instruction each, no per-lane address math): half Q / K
         simdgroup_half8x8 qh8, kh8[FK];
-        simdgroup_load(qh8, Qs + (sg * 8) * LDQ + dd * 8, LDQ);
+        if (QR) qh8 = Qr[QR ? dd : 0];
+        else simdgroup_load(qh8, Qs + (sg * 8) * LDQ + dd * 8, LDQ);
         _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) simdgroup_load(kh8[j], KV + (dd * 8) * LDK + j * 8, LDK);
         simdgroup_barrier(mem_flags::mem_none);
         _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) simdgroup_multiply_accumulate(S[j], qh8, kh8[j], S[j]);
@@ -1305,13 +1311,11 @@ template <int HD, bool AL, bool HL = false, bool HV = false, bool LZ = false, bo
     // V copy (steel: after the Q K^T barrier, before the softmax), straight-line code around it
     threadgroup_barrier(mem_flags::mem_threadgroup);
     {
-      uint4 a = uint4(0), b = uint4(0);
-      if (AL || k0 + lrow < nKeys) {
-        a = *(const device uint4*)vsrc;
-        b = *(const device uint4*)(vsrc + 8);
+      _Pragma("clang loop unroll(full)") for (short u = 0; u < NR / 8; u++) {
+        uint4 a = uint4(0);
+        if (AL || k0 + lrow < nKeys) a = *(const device uint4*)(vsrc + 8 * u);
+        *(threadgroup uint4*)(vdst + 8 * u) = a;
       }
-      *(threadgroup uint4*)vdst = a;
-      *(threadgroup uint4*)(vdst + 8) = b;
     }
     const bool masked = k0 + BK > kMaskFrom;  // threadgroup-uniform
     float bmax = -FLT_MAX;
@@ -1401,6 +1405,16 @@ template [[host_name("lk_f16g_attn_rep3_hd128")]] [[kernel]] void lk_f16g_attn_r
     const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
     ushort, ushort, uint3);
 template [[host_name("lk_f16g_attn_rep3_hd128_a")]] [[kernel]] void lk_f16g_attn_rep2<128, true, true, true, true, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
+    ushort, ushort, uint3);
+// 32-key blocks (mlx-mfa's STEEL V2 choice on M1 / M2 for hd 128; MLX: 16), 2026-12-03
+template [[host_name("lk_f16g_attn_rep2bk32_hd128")]] [[kernel]] void lk_f16g_attn_rep2<128, false, true, true, false, false, 32>(
+    const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
+    ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_rep2bk32_hd128_a")]] [[kernel]] void lk_f16g_attn_rep2<128, true, true, true, false, false, 32>(
+    const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
+    ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_rep2qr_hd128_a")]] [[kernel]] void lk_f16g_attn_rep2<128, true, true, true, false, false, 16, true>(
     const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
     ushort, ushort, uint3);
 template [[host_name("lk_f16g_attn_rep2hl_hd128")]] [[kernel]] void lk_f16g_attn_rep2<128, false, true>(
