@@ -169,7 +169,7 @@
       },
       {
        "status": "doing",
-       "title": "L8.23 Mac attn PARITY: 2048@6144 ours/MLX 1.046 (only loser); steps 1-3 refuted, step 4 research",
+       "title": "L8.23 Mac attn PARITY (in-process vs MLX): 2048@6144 1.051 open; 2048@2048 1.007, 2048@0 0.968, 512@0 0.825",
        "eta_hours": 12,
        "research": "MFA GEMMKernel + attention, MLX steel gemm/attn loader+mma, tinygrad metal matmul"
       },
