@@ -30,7 +30,7 @@ struct LkF16gGqaParams {  // = LkF16oGqaParams (f16_fused.metal)
   float scale;
 };
 
-template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32, bool SGB = false, int SPL = 2, bool QH = true, bool SGL = true, int DBG = 0, int OSPL = 1, bool SKV = false, bool QTG = false, bool LZ = false, bool PI = false, bool LB = false>
+template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32, bool SGB = false, int SPL = 2, bool QH = true, bool SGL = true, int DBG = 0, int OSPL = 1, bool SKV = false, bool QTG = false, bool LZ = false, bool PI = false, bool LB = false, bool TS = false>
 [[kernel, max_total_threads_per_threadgroup(32 * NSG)]] void lk_f16g_attn_gqa(
     const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]], const device half* vc [[buffer(2)]],
     const device long* posp [[buffer(3)]], device half* out [[buffer(4)]], constant LkF16gGqaParams& p [[buffer(5)]],
@@ -47,6 +47,10 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
   // 17.4 -> 8.7 KB) for more resident threadgroups
   threadgroup half Vs[SKV ? 1 : BK * LD];
   threadgroup half* const Vp = SKV ? Ks : Vs;
+  // TS (2026-12-03; disassembly: our K fragment reads are scalar i16 loads + an iadd each, steel's are xy loads with
+  // immediate offsets from a K^T tile): every block's K tile is transposed ONCE by the simdgroups (8x8 simdgroup_load
+  // + transposed simdgroup_store) into Kt [HD][BK + 8], then the Q K^T loop reads each lane's 2 K elements as one half2
+  threadgroup half Kt[TS ? HD * (BK + 8) : 1];
 
   const int pos = int(posp[0]);
   // G = query heads packed per threadgroup (tid.y = a group of G heads); kv head = qh / (q_heads / kv_heads). G = 4 for
@@ -140,6 +144,7 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
   };
   if (PF) fetch(0);
   const threadgroup half* const klane = Ks + fc * LD + fr;  // LB: this lane's K^T fragment element base
+  const threadgroup half* const ktlane = Kt + (TS ? fr * (BK + 8) + fc : 0);  // TS: this lane's K^T element pair base
   for (int k0 = 0; k0 < kEnd; k0 += BK) {
     threadgroup_barrier(mem_flags::mem_threadgroup);  // the previous block's fragment reads are done
     if (!PF) fetch(k0);
@@ -156,6 +161,16 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
       if (!SKV) *(threadgroup uint4*)(Vs + r * LD + c) = pv[i];
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (TS) {  // transpose the K tile once: (BK / 8) x (HD / 8) 8x8 blocks over the simdgroups
+      constexpr short LT = BK + 8, NBK = BK / 8, NB = NBK * (HD / 8);
+      for (short b = sg; b < NB; b += NSG) {
+        const short kb = b % NBK, db = b / NBK;
+        simdgroup_half8x8 f;
+        simdgroup_load(f, Ks + (kb * 8) * LD + db * 8, LD);
+        simdgroup_store(f, Kt + (db * 8) * LT + kb * 8, LT, ulong2(0, 0), true);
+      }
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
     if (!SKV && PF && k0 + BK < kEnd) fetch(k0 + BK);  // in flight during this block's math
     if (!SKV && k0 > sgLastKey) continue;  // the whole block is in this simdgroup's future (barriers stay uniform)
     const bool act = SKV ? k0 <= sgLastKey : true;
@@ -171,7 +186,11 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
       _Pragma("clang loop unroll(full)") for (short jj = 0; jj < FK; jj++) {
         QFrag kf;  // (k = dim, n = key): element (fr, fc / fc + 1) = K[key jj*8 + fc (+1)][dim d*8 + fr]
         thread auto& e = kf.thread_elements();
-        if (LB) {  // 2026-12-03 (disassembly vs steel: our transposed simdgroup_load = scalar i16 loads each after its
+        if (TS) {
+          const half2 kk = *(const threadgroup half2*)(ktlane + (d * 8) * (BK + 8) + jj * 8);
+          e[0] = kk.x;
+          e[1] = kk.y;
+        } else if (LB) {  // 2026-12-03 (disassembly vs steel: our transposed simdgroup_load = scalar i16 loads each after its
                    // own iadd; steel = base register + immediate offsets): one lane base, compile-time offsets
           e[0] = klane[(jj * 8) * LD + d * 8];
           e[1] = klane[(jj * 8 + 1) * LD + d * 8];
@@ -376,6 +395,11 @@ lk_f16g_attn_gqa<128, 4, 8, true, true, 32, false, 2, true, false, 0, 1, false, 
 // LB + LZ (2026-12-03): lane-base K fragment reads with immediate offsets
 template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzlb")]] [[kernel]] void
 lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, true, false, 0, 1, false, false, true, false, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+// TS + LZ (2026-12-03): simdgroup-op K transpose per block, half2 K reads
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzts")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, true, false, 0, 1, false, false, true, false, false, true>(
     const device half*, const device half*, const device half*, const device long*, device half*,
     constant LkF16gGqaParams&, ushort, ushort, uint3);
 template [[host_name("lk_f16g_attn_gqa_dbg_nopv")]] [[kernel]] void lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, true, true, 1>(

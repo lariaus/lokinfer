@@ -753,3 +753,11 @@ pipelining, block-not-spin waits.
   loads still scalar (a lane's 2 K elements are a row apart); autotune vs sg8_lz -1.5 / +0.2 / +1.8 % = tie. The
   transposed staging that enables xy loads cost +13 % with per-element stores (lzkt). Next: transpose K ONCE per block
   with simdgroup ops (simdgroup_load row-major 8x8 -> simdgroup_store transposed into a K^T tile), then xy K reads.
+- Simdgroup-op K transpose (sg8_lzts: per block, 8x8 simdgroup_load + transposed simdgroup_store into a K^T tile, one
+  extra barrier, 27.6 KB tg memory; then half2 K reads; 8 tests green): the K loop became what steel's looks like --
+  608 instructions (from 777), integer ops 152 (from 267), all 129 threadgroup loads `xy` -- yet autotune vs sg8_lz
+  +13.9 / +13.4 / +13.1 %. Removing the counted overhead did NOT speed it up: the non-math ALU share is not what binds
+  us. Both K-transposed variants (lzkt, lzts) lose the same ~13 %; both add a per-block transpose step (+ for lzts a
+  third barrier and 1 threadgroup per core). Lesson: an instruction-count gap vs the reference is a symptom to check,
+  not proof of the bottleneck -- confirm with a variant that removes it before building on it. Open: latency /
+  occupancy (time per block with 1 vs 2 resident threadgroups; GPU counters on lzts vs lz).
