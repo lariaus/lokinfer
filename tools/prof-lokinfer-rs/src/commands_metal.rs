@@ -257,8 +257,16 @@ fn start_workload(model: &str, device: &str, case: Option<&str>, inputs: Option<
         c.arg(crate::paths::root().join("bench/external/mlx_sdpa_loop.py"));
         c.args(rest.split(':'));
         c
+    } else if let Some(rest) = model.strip_prefix("ext:mlx_matmul:") {
+        // ext:mlx_matmul:M:N:K -> MLX's f16 A @ W^T (bench/external/mlx_matmul_loop.py)
+        let py = std::env::var("LOKINFER_MLX_PYTHON")
+            .map_err(|_| "ext:mlx_matmul needs LOKINFER_MLX_PYTHON (a Python with the mlx package)".to_string())?;
+        let mut c = std::process::Command::new(py);
+        c.arg(crate::paths::root().join("bench/external/mlx_matmul_loop.py"));
+        c.args(rest.split(':'));
+        c
     } else if model.starts_with("ext:") {
-        return Err(format!("unknown external target {model:?} (known: ext:mlx_sdpa:T:POS:QH:KVH:HD)"));
+        return Err(format!("unknown external target {model:?} (known: ext:mlx_sdpa:T:POS:QH:KVH:HD, ext:mlx_matmul:M:N:K)"));
     } else {
         crate::engine::workload_command(model, device, case, inputs)
     };

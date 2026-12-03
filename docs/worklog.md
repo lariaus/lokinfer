@@ -1901,3 +1901,4 @@ Night (phone back, autonomous):
 - 2026-12-03 04:31 (Mac): disassembly pinned the gap: scalar K tg loads + per-load iadd (steel: xy + immediates via transposed K); lzlb tie; next: simdgroup-op K transpose.
 - 2026-12-03 04:33 (Mac): lzts leaner loop (608 instrs, all xy loads) but +13 % -> overhead not the binding constraint.
 - 2026-12-03 04:37 (Mac): lzts counters: utilization drop from the extra barrier/transpose (stalls).
+- 2026-12-03 08:47 (Mac): KT16 attention variants +15-31 % (no); GEMM counters: own qkv ALU efficiency >= MLX.

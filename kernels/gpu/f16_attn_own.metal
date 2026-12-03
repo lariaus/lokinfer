@@ -186,17 +186,17 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
       _Pragma("clang loop unroll(full)") for (short jj = 0; jj < FK; jj++) {
         QFrag kf;  // (k = dim, n = key): element (fr, fc / fc + 1) = K[key jj*8 + fc (+1)][dim d*8 + fr]
         thread auto& e = kf.thread_elements();
-        if (TS) {
+        if constexpr (TS) {
           const half2 kk = *(const threadgroup half2*)(ktlane + (d * 8) * (BK + 8) + jj * 8);
           e[0] = kk.x;
           e[1] = kk.y;
-        } else if (LB) {  // 2026-12-03 (disassembly vs steel: our transposed simdgroup_load = scalar i16 loads each after its
-                   // own iadd; steel = base register + immediate offsets): one lane base, compile-time offsets
+        } else if constexpr (LB) {  // 2026-12-03 (disassembly vs steel: our transposed simdgroup_load = scalar i16 loads each
+                   // after its own iadd; steel = base register + immediate offsets): one lane base, compile-time offsets
           e[0] = klane[(jj * 8) * LD + d * 8];
           e[1] = klane[(jj * 8 + 1) * LD + d * 8];
-        } else if (SGL && QH) {  // one fused transposed load of the 8 keys x 8 dims block (2 scalar reads + 2 iadds before)
+        } else if constexpr (SGL && QH) {  // one fused transposed load of the 8 keys x 8 dims block
           simdgroup_load(kf, Ks + (jj * 8) * LD + d * 8, LD, ulong2(0, 0), true);
-        } else if (KT) {
+        } else if constexpr (KT) {
           const half2 kk = *(const threadgroup half2*)(Ks + (d * 8 + fr) * LDT + jj * 8 + fc);
           e[0] = kk.x;
           e[1] = kk.y;
@@ -205,7 +205,7 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
           e[0] = kp[0];
           e[1] = kp[LD];
         }
-        if (QTG) {
+        if constexpr (QTG) {
           QFrag qf;
           simdgroup_load(qf, Qm + d * 8, LDQ);
           simdgroup_multiply_accumulate(SA[d % SPL][jj], qf, kf, SA[d % SPL][jj]);
@@ -400,6 +400,24 @@ lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, true, false, 0, 1, false,
 // TS + LZ (2026-12-03): simdgroup-op K transpose per block, half2 K reads
 template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzts")]] [[kernel]] void
 lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, true, false, 0, 1, false, false, true, false, false, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+// KT on fetch with steel's 16-key blocks + lazy rescale, sg 8 / 4 (2026-12-03)
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzkt16")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 8, true, true, 16, false, 2, true, false, 0, 1, false, false, true, false, false, false>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg4_lzkt16")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 4, true, true, 16, false, 2, true, false, 0, 1, false, false, true, false, false, false>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+// + float Q / K fragments (steel WN = 1: MMAInType = float), 2026-12-03
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzkt16f")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 8, true, true, 16, false, 2, false, false, 0, 1, false, false, true, false, false, false>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg4_lzkt16f")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 4, true, true, 16, false, 2, false, false, 0, 1, false, false, true, false, false, false>(
     const device half*, const device half*, const device half*, const device long*, device half*,
     constant LkF16gGqaParams&, ushort, ushort, uint3);
 template [[host_name("lk_f16g_attn_gqa_dbg_nopv")]] [[kernel]] void lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, true, true, 1>(

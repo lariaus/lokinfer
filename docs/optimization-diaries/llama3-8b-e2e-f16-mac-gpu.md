@@ -765,3 +765,13 @@ pipelining, block-not-spin waits.
   tg load limiter 8.2 / 12.9 % -> the leaner loop issues LESS per cycle: the transpose step + third barrier stall
   the simdgroups (utilization drop), occupancy unchanged. Steel avoids the extra barrier by transposing during its
   device -> threadgroup copy (its loader writes K^T directly). Our per-element version of that (lzkt) also lost 13 %.
+- MLX steel_attention read end to end (scratchpad source copy): 1 q head x 32 queries per threadgroup, 4 simdgroups,
+  16-key blocks, K written TRANSPOSED during its device -> threadgroup copy (no extra barrier), V row-major, one shared
+  K / V buffer, 4 barriers per block, Q / K / V fragments in float (WN = 1). Built the closest own equivalents on our
+  GQA-packed kernel (KT on fetch + 16-key blocks + lazy rescale, sg 8 / 4, half or float fragments; 32 tests green):
+  autotune vs sg8_lz at 2048 @ 0: +14.6 / +15.1 (sg8 half / float), +25.6 / +31.0 % (sg4); @ 2048 +20 % -> no. Four
+  transposed-K designs have lost (lzkt, lzts, lzkt16, lzkt16f): our row-major K + transposed simdgroup_load stays.
+- GEMM counters (2026-12-03; own via `counters "gemm llama8b qkv M=2048 [4096x6144]"` with LOKINFER_F16_GEMM_OWN=1, MLX
+  via the new `trace ext:mlx_matmul:2048:6144:4096`, outside lokinfer): ALU 92.4 / 91.4 %, F32 90.5 / 88.0 %, occupancy
+  22.8 / 26.4 %, buffer read limiter 27.9 / 38.0 % -> our qkv GEMM is at least as ALU-efficient as MLX's; the 1-4 %
+  forward-pass gap is elsewhere (down / o shapes or the model context) -> counters on down / o next.

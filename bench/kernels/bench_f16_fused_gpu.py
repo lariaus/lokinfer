@@ -161,6 +161,9 @@ def cases(iphone: bool):
     out.append(gqa_case("attention_gqa prefill T=401 pos=3517", 401, 3517))
     for pos in (0, 2048, 6144):
         out.append(gqa8b_case(f"attention_gqa llama8b T=2048 pos={pos}", 2048, pos))
+    # Llama 3.1 8B prefill GEMMs (2026-12-03, Mac own GEMM counters; LOKINFER_F16_GEMM_OWN=1 selects the own kernels)
+    out.append(gemm_case("gemm llama8b qkv M=2048 [4096x6144]", 2048, 4096, 6144, "plain"))
+    out.append(gemm_case("gemm_add llama8b down M=2048 [14336x4096]", 2048, 14336, 4096, "add"))
     if not iphone:
         out.append(gqa_case("attention_gqa prefill T=2048 pos=13570", 2048, 13_570))
     for s in (3900,) + (() if iphone else (15_600,)):
