@@ -781,3 +781,10 @@ pipelining, block-not-spin waits.
   method on a long-loaded Mac) 2048 @ 0 / 2048 / 6144: 1.068 / 1.050 / 1.051 (BK 32), 1.108 / 1.072 / 1.074 (BK 16) ->
   no. FIVE transposed-K designs lost: in our GQA-packed kernel the row-major K tile + transposed simdgroup_load is the
   fastest K path, even though its instruction count is higher. The 6-8 % to steel is not in the K path.
+- Float Q / K fragments on the best kernel (sg8_lzf; our loop issues 24.3 instructions per key vs steel's 27.5 but
+  its F32 pipe runs 69 vs 76 %; steel WN = 1 multiplies float x float): interleaved A/B vs sg8_lz 0.994 / 0.993 /
+  0.993, bit-identical -> kept (small).
+- Longest-first token blocks (sg8_lzflf; research pass 4 lever 5, FA3 tile_scheduler; steel does not): A/B vs sg8_lzf
+  2048 @ 0 0.976, @ 2048 0.996, @ 6144 1.005, 512 @ 0 0.924, bit-identical -> kept: the causal-imbalance shapes gain,
+  long-KV neutral. Best own Mac attention = sg8_lzflf (lazy rescale + float fragments + longest-first). Long-KV gap to
+  steel (~6 %, old numbers) still open.

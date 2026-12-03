@@ -30,7 +30,7 @@ struct LkF16gGqaParams {  // = LkF16oGqaParams (f16_fused.metal)
   float scale;
 };
 
-template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32, bool SGB = false, int SPL = 2, bool QH = true, bool SGL = true, int DBG = 0, int OSPL = 1, bool SKV = false, bool QTG = false, bool LZ = false, bool PI = false, bool LB = false, bool TS = false>
+template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32, bool SGB = false, int SPL = 2, bool QH = true, bool SGL = true, int DBG = 0, int OSPL = 1, bool SKV = false, bool QTG = false, bool LZ = false, bool PI = false, bool LB = false, bool TS = false, bool LF = false>
 [[kernel, max_total_threads_per_threadgroup(32 * NSG)]] void lk_f16g_attn_gqa(
     const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]], const device half* vc [[buffer(2)]],
     const device long* posp [[buffer(3)]], device half* out [[buffer(4)]], constant LkF16gGqaParams& p [[buffer(5)]],
@@ -58,7 +58,10 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
   // kvh: the threadgroup is one GQA group when G == q_heads / kv_heads (the host's G = 4 routes require it): kvh =
   // tid.y, no runtime integer division (2026-12-03, prof-lokinfer lines: 317 of 1107 native instructions on this line)
   const uint qh = tid.y * G + sg % G, kvh = G == 4 ? tid.y : qh / (p.q_heads / p.kv_heads);
-  const int tok0 = int(tid.x) * TOK, tokS = tok0 + (sg / G) * 8;  // this simdgroup's first token
+  // LF (2026-12-03, research pass 4 lever 5: FA3 tile_scheduler longest-first): the last token blocks (most keys under
+  // the causal mask) launch first, so short blocks fill the tail instead of a few long ones finishing alone
+  const int nTB = (int(p.t) + TOK - 1) / TOK;
+  const int tok0 = (LF ? nTB - 1 - int(tid.x) : int(tid.x)) * TOK, tokS = tok0 + (sg / G) * 8;  // this simdgroup's first token
   const int qstride = int(p.q_heads) * HD, kvstride = int(p.kv_heads) * HD;
   const ushort lane = tidx % 32, qid = lane / 4;
   const short fr = (qid & 4) + (lane / 2) % 4, fc = (qid & 2) * 2 + (lane % 2) * 2;  // this lane's fragment row / col
@@ -433,6 +436,16 @@ lk_f16g_attn_gqa<128, 4, 8, true, true, 32, false, 2, true, false, 0, 1, false, 
     constant LkF16gGqaParams&, ushort, ushort, uint3);
 template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzktlb16")]] [[kernel]] void
 lk_f16g_attn_gqa<128, 4, 8, true, true, 16, false, 2, true, false, 0, 1, false, false, true, false, true, false>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+// float Q / K fragments on the best kernel (2026-12-03: our loop issues FEWER instructions per key than steel's but the
+// F32 pipe runs at 69 vs 76 %: steel multiplies float x float (WN = 1), ours half x half -> float)
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzf")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, false, false, 0, 1, false, false, true, false, false, false>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzflf")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, false, false, 0, 1, false, false, true, false, false, false, true>(
     const device half*, const device half*, const device half*, const device long*, device half*,
     constant LkF16gGqaParams&, ushort, ushort, uint3);
 template [[host_name("lk_f16g_attn_gqa_dbg_nopv")]] [[kernel]] void lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, true, true, 1>(
