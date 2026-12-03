@@ -30,7 +30,7 @@ struct LkF16gGqaParams {  // = LkF16oGqaParams (f16_fused.metal)
   float scale;
 };
 
-template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32, bool SGB = false, int SPL = 2, bool QH = true, bool SGL = true, int DBG = 0, int OSPL = 1, bool SKV = false, bool QTG = false, bool LZ = false>
+template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32, bool SGB = false, int SPL = 2, bool QH = true, bool SGL = true, int DBG = 0, int OSPL = 1, bool SKV = false, bool QTG = false, bool LZ = false, bool PI = false>
 [[kernel, max_total_threads_per_threadgroup(32 * NSG)]] void lk_f16g_attn_gqa(
     const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]], const device half* vc [[buffer(2)]],
     const device long* posp [[buffer(3)]], device half* out [[buffer(4)]], constant LkF16gGqaParams& p [[buffer(5)]],
@@ -102,6 +102,20 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
   // together right before the barrier: the load latency was fully exposed)
   constexpr short NS = (QV + NT - 1) / NT;
   uint4 pk[NS], pv[NS];
+  // PI (2026-12-03; GPU counters vs MLX steel: ~8 % of our ALU is non-math; steel's loader advances one pointer per
+  // block instead of a 64-bit row * stride product per slot per block, which Apple GPUs emulate with several 32-bit
+  // ops): per-slot K / V pointers set once, advanced by BK rows after every fetch (fetches run in key order)
+  const device half* kp[PI ? NS : 1];
+  const device half* vp[PI ? NS : 1];
+  if (PI)
+    _Pragma("clang loop unroll(full)") for (short i = 0; i < NS; i++) {
+      const short slot = tidx + i * NT;
+      const short r = slot / (HD / 8), c = (slot % (HD / 8)) * 8;
+      const size_t off = size_t(r) * kvstride + kvh * HD + c;
+      kp[i] = kc + off;
+      vp[i] = vc + off;
+    }
+  const size_t kstep = size_t(BK) * kvstride;
   auto fetch = [&](int kb) {
     _Pragma("clang loop unroll(full)") for (short i = 0; i < NS; i++) {
       const short slot = tidx + i * NT;
@@ -109,9 +123,18 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
       pk[i] = uint4(0);
       pv[i] = uint4(0);
       if (((QV % NT) == 0 || slot < QV) && kb + r < nKeys) {
-        const size_t off = size_t(kb + r) * kvstride + kvh * HD + c;
-        pk[i] = *(const device uint4*)(kc + off);
-        pv[i] = *(const device uint4*)(vc + off);
+        if (PI) {
+          pk[i] = *(const device uint4*)kp[i];
+          pv[i] = *(const device uint4*)vp[i];
+        } else {
+          const size_t off = size_t(kb + r) * kvstride + kvh * HD + c;
+          pk[i] = *(const device uint4*)(kc + off);
+          pv[i] = *(const device uint4*)(vc + off);
+        }
+      }
+      if (PI) {
+        kp[i] += kstep;
+        vp[i] += kstep;
       }
     }
   };
@@ -332,6 +355,11 @@ LKG_ATTN_V("sg4_qtg_o2", 4, false, 2, 2, true, false)
 // LZ: lazy O rescaling (2026-12-03)
 template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lz")]] [[kernel]] void
 lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, true, true, 0, 1, false, false, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+// PI: pointer-increment K / V fetch (+ lazy rescale), 2026-12-03
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzpi")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, true, true, 0, 1, false, false, true, true>(
     const device half*, const device half*, const device half*, const device long*, device half*,
     constant LkF16gGqaParams&, ushort, ushort, uint3);
 template [[host_name("lk_f16g_attn_gqa_dbg_nopv")]] [[kernel]] void lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, true, true, 1>(

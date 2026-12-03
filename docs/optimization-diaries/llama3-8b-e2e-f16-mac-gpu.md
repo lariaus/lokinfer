@@ -727,3 +727,9 @@ pipelining, block-not-spin waits.
   tests green, time unchanged (0.997 / 0.995 / 0.992 vs before: it runs once per thread). Lesson: `lines` counts are
   STATIC; the per-block overhead needs per-execution attribution (next: count instructions inside the K loop only, or
   ablation variants on the Mac like the iPhone ones).
+- Own attention pointer-increment K / V fetch (sg8_lzpi; the steel loader's one-pointer-per-block idea, aimed at the
+  counters' ~8 % non-math ALU): 8 tests green, bit-identical; GPU-time A/B vs sg8_lz 1.013 / 1.006 / 1.011 -> no. The
+  per-slot 64-bit address products are not the overhead either. Also: `prof-lokinfer autotune llama8b_attn_prefill`
+  ranked sg8 / lz / lzpi inconsistently across positions (+-5-9 %): its workload copies the 16 MB output to the CPU
+  every call (to_cpu), so it is NOT a kernel-time workload -- fix it to time the GPU op only before using it again.
+  Open: locate the non-math ALU per execution (an instruction count of the K-loop body only, or per-phase ablations).
