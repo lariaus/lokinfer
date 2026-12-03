@@ -986,3 +986,179 @@ template [[host_name("lk_f16g_attn_sd_hd128_g4_p4")]] [[kernel]] void lk_f16g_at
     const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
     ushort, ushort, uint3);
 // (p8 = 16 simdgroups: 17.4 KB K / V + 16 KB partial S > the 32 KB threadgroup limit)
+
+// The replica compiles with Metal's DEFAULT math (fast, FMA contraction on) like the vendored steel file, which sets no
+// math pragma; this file's other kernels use math_mode(safe) + contract(off) (2026-12-03: suspected codegen difference)
+#pragma METAL fp math_mode(fast)
+#pragma METAL fp contract(fast)
+// ---- steel-structure replica in our own code (2026-12-03, Mac attention parity plan step 5) ----------------------
+// Written from scratch after reading MLX's steel_attention.h (inspiration only, no MLX code): the WHOLE steel design,
+// to learn whether its structure alone reaches MLX's long-KV speed, then bisect against our GQA-packed kernel.
+// One q head x BQ = 32 queries per threadgroup, 4 simdgroups x 8 rows, BK = 16 keys per block, Q staged once in
+// threadgroup memory [32][HD + 8]; per block: barrier, K copied device -> threadgroup TRANSPOSED (Kt [HD][BK + 8]),
+// barrier, S = Q K^T (float fragments, fences around the fragment reads, head-dim outer, 2 S fragments alternating),
+// V fetched into registers before the softmax, plain online softmax (exp2, scale folded), barrier, V stored row-major
+// into the same buffer, barrier, O += P V (output fragment outer, fences around each V read). Float S / P / O.
+template <int HD>
+[[kernel, max_total_threads_per_threadgroup(128)]] void lk_f16g_attn_rep(
+    const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]], const device half* vc [[buffer(2)]],
+    const device long* posp [[buffer(3)]], device half* out [[buffer(4)]], constant LkF16gGqaParams& p [[buffer(5)]],
+    ushort tidx [[thread_index_in_threadgroup]], ushort sg [[simdgroup_index_in_threadgroup]],
+    uint3 tid [[threadgroup_position_in_grid]]) {
+  constexpr short BQ = 32, BK = 16, NT = 128, LDQ = HD + 8, LDK = BK + 8, LDV = HD + 8, FD = HD / 8, FK = BK / 8;
+  constexpr short KVBUF = (HD * LDK > BK * LDV) ? HD * LDK : BK * LDV;
+  threadgroup half Qs[BQ * LDQ];
+  threadgroup half KV[KVBUF];
+  const int pos = int(posp[0]);
+  const uint qh = tid.y, kvh = qh / (p.q_heads / p.kv_heads);
+  const int q0 = int(tid.x) * BQ;
+  const int qstride = int(p.q_heads) * HD, kvstride = int(p.kv_heads) * HD;
+  const ushort lane = tidx % 32, qid = lane / 4;
+  const short fr = (qid & 4) + (lane / 2) % 4, fc = (qid & 2) * 2 + (lane % 2) * 2;
+  const int r0 = q0 + sg * 8;           // this simdgroup's first query row
+  const int myTok = r0 + fr;            // this lane's row
+  const int nKeys = pos + int(p.t);
+  const float sl2 = p.scale * 1.44269504088896340736f;
+  // Q -> threadgroup memory (rows past t clamped: computed, never stored)
+  constexpr short QSL = BQ * HD / 8;    // 16-byte slots
+  _Pragma("clang loop unroll(full)") for (short i = 0; i < QSL / NT; i++) {
+    const short s = tidx + i * NT, r = s / (HD / 8), c = (s % (HD / 8)) * 8;
+    *(threadgroup uint4*)(Qs + r * LDQ + c) =
+        *(const device uint4*)(q + size_t(min(q0 + r, int(p.t) - 1)) * qstride + qh * HD + c);
+  }
+  simdgroup_float8x8 O[FD];
+  _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) O[d] = make_filled_simdgroup_matrix<float, 8>(0.f);
+  float mrow = -INFINITY, lrow = 0.f;
+  // per-lane fragment bases computed once (steel: Qs_offset / Ks_offset / Vs_offset): every fragment read below is
+  // base + a compile-time offset (2026-12-03 disassembly: (dd * 8 + fr) * LDK was recomputed per unrolled step)
+  const threadgroup half* const qlane = Qs + (sg * 8 + fr) * LDQ + fc;
+  const threadgroup half* const klane = KV + fr * LDK + fc;
+  const threadgroup half* const vlane = KV + fr * LDV + fc;
+  const int kEnd = pos + min(q0 + BQ, int(p.t));          // keys of the threadgroup's last row (exclusive)
+  const int sgLastKey = pos + min(r0 + 7, int(p.t) - 1);   // this simdgroup's last key
+  const int kDiag = pos + r0;
+  constexpr short KSL = BK * HD / 8;   // 16-byte slots per K or V block (= 256: 2 per thread)
+  // per-slot K / V source pointers set once and advanced by BK rows per block (steel's loader: src += tile stride;
+  // no per-block 64-bit row * stride products)
+  const device half* ksrc[KSL / NT];
+  const device half* vsrc[KSL / NT];
+  _Pragma("clang loop unroll(full)") for (short i = 0; i < KSL / NT; i++) {
+    const short sl = tidx + i * NT, r = sl / (HD / 8), c = (sl % (HD / 8)) * 8;
+    ksrc[i] = kc + size_t(r) * kvstride + kvh * HD + c;
+    vsrc[i] = vc + size_t(r) * kvstride + kvh * HD + c;
+  }
+  const size_t kvstep = size_t(BK) * kvstride;
+  for (int k0 = 0; k0 < kEnd; k0 += BK) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);  // previous block's V reads done
+    // K block -> Kt [dim][key] (transposed during the copy, element stores)
+    // compile-time trip count per thread (KSL / NT = 2 slots), as steel's loader (n_reads): unrolled, no inner loop
+    _Pragma("clang loop unroll(full)") for (short i = 0; i < KSL / NT; i++) {
+      const short sl = tidx + i * NT, r = sl / (HD / 8), c = (sl % (HD / 8)) * 8;
+      uint4 v = uint4(0);
+      if (k0 + r < nKeys) v = *(const device uint4*)ksrc[i];
+      ksrc[i] += kvstep;
+      const thread half* hv = (const thread half*)&v;
+      threadgroup half* dst = KV + c * LDK + r;
+      _Pragma("clang loop unroll(full)") for (short e = 0; e < 8; e++) dst[e * LDK] = hv[e];
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    const bool act = k0 <= sgLastKey;
+    simdgroup_float8x8 S[FK];
+    _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) S[j] = make_filled_simdgroup_matrix<float, 8>(0.f);
+    if (act) {
+      _Pragma("clang loop unroll(full)") for (short dd = 0; dd < FD; dd++) {
+        simdgroup_barrier(mem_flags::mem_none);
+        simdgroup_float8x8 qf;
+        {
+          thread auto& e = qf.thread_elements();
+          const half2 v = *(const threadgroup half2*)(qlane + dd * 8);
+          e[0] = float(v.x);
+          e[1] = float(v.y);
+        }
+        simdgroup_float8x8 kf[FK];
+        _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) {
+          thread auto& e = kf[j].thread_elements();  // (k = dim dd*8 + fr, n = key j*8 + fc (+1))
+          const half2 v = *(const threadgroup half2*)(klane + (dd * 8) * LDK + j * 8);
+          e[0] = float(v.x);
+          e[1] = float(v.y);
+        }
+        simdgroup_barrier(mem_flags::mem_none);
+        _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) simdgroup_multiply_accumulate(S[j], qf, kf[j], S[j]);
+      }
+    }
+    // steel's order: barrier (everyone done reading Kt), V copied device -> threadgroup directly (no registers held
+    // across the math), then the softmax, then a barrier before P V
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    _Pragma("clang loop unroll(full)") for (short i = 0; i < KSL / NT; i++) {
+      const short sl = tidx + i * NT, r = sl / (HD / 8), c = (sl % (HD / 8)) * 8;
+      uint4 v = uint4(0);
+      if (k0 + r < nKeys) v = *(const device uint4*)vsrc[i];
+      vsrc[i] += kvstep;
+      *(threadgroup uint4*)(KV + r * LDV + c) = v;
+    }
+    float alpha = 1.f;
+    if (act) {
+      const bool masked = k0 + BK > kDiag;
+      const int rowLast = pos + myTok;
+      float bmax = -INFINITY;
+      _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) {
+        thread auto& e = S[j].thread_elements();
+        const int key = k0 + j * 8 + fc;
+        float s0 = e[0] * sl2, s1 = e[1] * sl2;
+        if (masked) {
+          if (key > rowLast) s0 = -INFINITY;
+          if (key + 1 > rowLast) s1 = -INFINITY;
+        }
+        e[0] = s0;
+        e[1] = s1;
+        bmax = max(bmax, max(s0, s1));
+      }
+      bmax = max(bmax, simd_shuffle_xor(bmax, 1));
+      bmax = max(bmax, simd_shuffle_xor(bmax, 8));
+      const float mnew = max(mrow, bmax);
+      alpha = mnew == -INFINITY ? 1.f : fast::exp2(mrow - mnew);
+      float bsum = 0.f;
+      _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) {
+        thread auto& e = S[j].thread_elements();
+        const float p0 = mnew == -INFINITY ? 0.f : fast::exp2(e[0] - mnew);
+        const float p1 = mnew == -INFINITY ? 0.f : fast::exp2(e[1] - mnew);
+        e[0] = p0;
+        e[1] = p1;
+        bsum += p0 + p1;
+      }
+      bsum += simd_shuffle_xor(bsum, 1);
+      bsum += simd_shuffle_xor(bsum, 8);
+      lrow = lrow * alpha + bsum;
+      mrow = mnew;
+      _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
+        thread auto& e = O[d].thread_elements();
+        e[0] *= alpha;
+        e[1] *= alpha;
+      }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);  // V stores visible
+    if (!act) continue;
+    _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
+      _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) {
+        simdgroup_barrier(mem_flags::mem_none);
+        simdgroup_float8x8 vf;
+        thread auto& e = vf.thread_elements();  // (k = key j*8 + fr, n = dim d*8 + fc (+1))
+        const half2 v = *(const threadgroup half2*)(vlane + (j * 8) * LDV + d * 8);
+        e[0] = float(v.x);
+        e[1] = float(v.y);
+        simdgroup_barrier(mem_flags::mem_none);
+        simdgroup_multiply_accumulate(O[d], S[j], vf, O[d]);
+      }
+    }
+  }
+  if (myTok >= int(p.t)) return;
+  const float inv = 1.f / lrow;
+  device half* orow = out + size_t(myTok) * qstride + qh * HD + fc;
+  _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
+    const thread auto& e = O[d].thread_elements();
+    *(device half2*)(orow + 8 * d) = half2(e[0] * inv, e[1] * inv);
+  }
+}
+template [[host_name("lk_f16g_attn_rep_hd128")]] [[kernel]] void lk_f16g_attn_rep<128>(
+    const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
+    ushort, ushort, uint3);

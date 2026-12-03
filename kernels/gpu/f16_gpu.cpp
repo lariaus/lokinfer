@@ -3656,6 +3656,13 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       s->own[0] = nullptr;
       s->ownG = 4;
     }
+    if (v == "rep") {  // steel-structure replica in own code (parity plan step 5): 1 q head x 32 rows, 4 simdgroups
+      s->own[1] = pc.gpu->pipeline("lk_f16g_attn_rep_hd128");
+      s->own[0] = nullptr;
+      s->ownSg = 4;
+      s->ownG = 1;
+      s->ownSd = false;
+    }
     if (v.rfind("sd_p", 0) == 0) {  // split-D (2026-12-03): sd_p4 / sd_p8 = pairs per threadgroup, hd 128
       const int np = std::atoi(v.c_str() + 4);
       s->own[1] = pc.gpu->pipeline("lk_f16g_attn_sd_hd128_g4_p" + std::to_string(np));

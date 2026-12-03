@@ -100,4 +100,12 @@ Gains kept: lazy rescale (-1 %), float fragments (-0.7 %), longest-first (-2.4 %
    code. Exit B: replica slower -> its own code differs in detail; compare its disassembly with steel's. Then bisect
    replica vs sg8_lzflf one difference at a time to find what our kernel misses at long KV.
 
+   **Step 5 progress (2026-12-03):** replica `lk_f16g_attn_rep` (f16.attn_own=rep, 8 accuracy tests green). Ratio to MLX
+   at 2048 @ 6144 (2-round checks): first version 3.47 (loops indexing register arrays not unrolled) -> 1.43 (full
+   unroll) -> 1.35 (compile-time trip counts for the K / Q copies, as steel's loader) -> 1.31 (pointer-advanced K / V
+   sources) -> 1.35 (lane-base fragment reads: integer ops went UP 185 -> 236) -> 1.38 (fast math like the steel file:
+   no effect) -> 1.44 (V copied device -> threadgroup after Q K^T like steel instead of a register prefetch: worse).
+   Counters vs MLX at 2048 @ 6144: ALU 69 / 81 %, F32 54 / 76 %, occupancy 12 / 14 % -> the replica STALLS (lower
+   utilization, lower occupancy), it does not do extra work. Not yet faithful; not usable for bisecting.
+
 Each step's result goes into this file and the Mac diary the same day; the status line reports the gap per shape.

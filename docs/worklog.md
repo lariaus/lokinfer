@@ -1909,3 +1909,4 @@ Night (phone back, autonomous):
 - 2026-12-03 09:10 (Mac attn parity) step 0: 6-round median ours/MLX 512@0 0.829, 2048@0 0.998, 2048@2048 0.980, 2048@6144 1.046 (only loser).
 - 2026-12-03 09:16 (Mac attn parity) steps 1-3 refuted (sg4 +10 %, no-prefetch neutral, SPL 1 neutral); long-KV split PV 48 / QK 44 / softmax 8 %; step 4 research running.
 - 2026-12-03 09:23 (Mac attn parity) step 4: pvo1 neutral, pvo2 +67 %; step 5 = faithful own replica of steel + bisect.
+- 2026-12-03 09:38 (Mac attn parity) step 5: replica 3.47 -> 1.31-1.44x MLX after 6 fidelity fixes; counters: stalls (ALU 69 vs 81 %, occupancy 12 vs 14 %).
