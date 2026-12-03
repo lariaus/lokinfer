@@ -1,0 +1,71 @@
+# Mac own prefill attention: parity plan (2026-12-03)
+
+Goal order (user, 2026-12-03): **first parity with MLX at every shape, then beat it.** Item: Llama 3.1 8B prefill
+attention on the M2 Max (32 q heads, 8 kv heads, head dim 128), our own kernel `lk_f16g_attn_gqa`
+(`kernels/gpu/f16_attn_own.metal`) replacing the vendored MLX steel kernel. No MLX code runs inside lokinfer; MLX's own
+kernel is measured outside lokinfer (its own process). Nothing else is worked on until this item reaches parity.
+
+## 1. Parity criterion
+
+Parity = our median time <= MLX's median time + 1 % at every shape below, measured by the protocol of section 2.
+Shapes (prefill chunks of the E2E scenarios): T = 512 @ 0, 2048 @ 0, 2048 @ 2048, 2048 @ 6144.
+
+## 2. Measurement protocol
+
+- **Reference (MLX vs ours):** MLX's `mx.fast.scaled_dot_product_attention` in its own process
+  (`scratchpad ref_mlx_attn.py`, `$LOKINFER_MLX_PYTHON`) and our kernel (`ref_own_attn.py`), same method: wall time of
+  synced calls, median over 2 s after a 1 s warm-up. Problem found 2026-12-03: the Mac drifts up to 10 % between runs
+  (our own kernel 32.9 vs 36.0 ms at 2048 @ 6144 in two A/Bs minutes apart), so a few sequential rounds can hide or
+  invent the gap. Fix first (step 0): alternate the two processes for >= 6 rounds, report per-round ratios
+  (ours / MLX of the same round) and their median.
+- **Own variant vs own variant:** in-process interleaved A/B (`ab_attn.py`: 1 s alternating blocks, GPU command-buffer
+  times, medians), or `prof-lokinfer autotune llama8b_attn_prefill` (GPU time, base = our own kernel) for >2 variants,
+  then confirm the winner with the interleaved A/B.
+- **Evidence tools:** `prof-lokinfer counters` (ours) vs `prof-lokinfer trace ext:mlx_sdpa:... -t gpu-counters` (MLX),
+  ablation variants (`dbg_nopv`, `dbg_nosm`), `prof-lokinfer lines --out` (disassembly; static counts only).
+
+## 3. Where we are (best own = `sg8_lzflf`: lazy rescale + float Q / K fragments + longest-first)
+
+Same-method rounds (2026-12-03, 2 rounds, before the drift was understood), ms, MLX vs ours:
+
+| shape | MLX | ours | status |
+|---|---|---|---|
+| 512 @ 0 | 0.572 / 0.574 | 0.476 / 0.477 | ahead 17 % |
+| 2048 @ 0 | 4.93 / 5.21 | 4.97 / 4.92 | parity |
+| 2048 @ 2048 | 13.77 / 15.28 | 14.24 / 14.96 | unclear (drift) |
+| 2048 @ 6144 | 31.44 / 34.69 | 35.90 / 36.14 | behind 4-14 % |
+
+The open gap is long KV: the steady per-key-block loop when thousands of prefix keys are unmasked.
+
+## 4. Evidence so far (2026-12-03)
+
+- GPU counters at 2048 @ 6144, ours vs MLX: same ALU total (82 / 81 %), same occupancy (16 / 14 %), F32 pipe 69 / 76 %:
+  ~8 % of our ALU is non-math (integer / address / converts).
+- Ablations: ~11 of our 13 non-math points sit in the Q K^T half; P V is clean; softmax ~2 points.
+- Disassembly: our K fragments are scalar threadgroup loads, each after an iadd; steel's are xy loads with immediate
+  offsets from a transposed K tile. Per key our loop issues FEWER instructions (24.3 vs 27.5).
+- Removing the counted overhead did not speed us up (sg8_lzts: loop 777 -> 608 instructions, all xy loads, +13 %).
+
+Ruled out (each measured, all slower or neutral): transposed K staging in 5 designs (lzkt, lzts, lzkt16, lzkt16f,
+lzktlb32 / 16), pointer-increment fetch, lane-base reads, shared K / V buffer (32: neutral, 64: +40 % spills), Q in
+threadgroup memory, 2 O sets, 4 S sets, split-D, fences around fragment loads, BK 16, double buffering, 4 / 16
+simdgroups (on older bases).
+
+Gains kept: lazy rescale (-1 %), float fragments (-0.7 %), longest-first (-2.4 % at 2048 @ 0, -7.6 % at 512 @ 0).
+
+## 5. Steps to parity (in order; each: research -> variant -> tests -> own-vs-own -> reference check -> diary)
+
+0. **Fix the reference measurement** (section 2): >= 6 alternating rounds, per-round ratios. Re-measure all 4 shapes
+   for the true gap. Exit: a gap number per shape with its spread.
+1. **H1 barrier gating with 8 simdgroups.** Steel runs 4-simdgroup threadgroups, 2 per core, so one threadgroup's
+   barrier wait is covered by the other; ours is one 8-simdgroup threadgroup that waits for its slowest simdgroup twice
+   per block. Test: sg4 variant of the best kernel (G = 4 packing kept, 8 tokens per threadgroup); counters: does ALU
+   utilization rise at 2048 @ 6144? Exit: long-KV time vs sg8_lzflf.
+2. **H2 register prefetch pressure.** We hold the next block's K / V in registers across the math (PF); steel loads
+   after the barrier. Test PF = false on the best kernel at long KV.
+3. **H3 accumulator sets.** SPL = 2 doubles the S accumulators; at long KV the registers may cost more than the
+   chain-length gain. Test SPL = 1 on the best kernel.
+4. If 1-3 leave a gap: new research pass aimed at long-KV FlashAttention steady state on Apple GPUs (MFA's traversal
+   block, llama.cpp's ncpsg), with the counter deltas of 1-3 as input.
+
+Each step's result goes into this file and the Mac diary the same day; the status line reports the gap per shape.
