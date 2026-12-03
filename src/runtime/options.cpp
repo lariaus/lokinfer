@@ -335,6 +335,8 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.attn_tensor_aligned", "LOKINFER_F16_ATTN_TENSOR_ALIGNED", "model",
        "tensor-op prefill attention (variant 7): 1 (default) = the compile-time aligned kernel when (pos + t) % 32 == 0 "
        "(unguarded key-block loads, MLX's align_K), 0 = always the guarded kernel"},
+      {"f16.attn_tensor_qr", "LOKINFER_F16_ATTN_TENSOR_QR", "model",
+       "tensor-op prefill attention: 1 = variant 7 with Q re-read from device per KV block (frees Q registers; 2026-12-03)"},
       {"f16.attn_tensor_variant", "LOKINFER_F16_ATTN_TENSOR_VARIANT", "model",
        "tensor-op prefill attention (KB = 32) variant bits: 1 = block pointer advance (bit-identical), 2 = lazy rescale "
        "(threshold 8, log2 domain), 4 = scale folded into the exponent's fma; bits combine (1..7; default 7); 0 = original"},

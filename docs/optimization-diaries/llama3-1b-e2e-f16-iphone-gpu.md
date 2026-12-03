@@ -441,3 +441,31 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   32x32_ks4 26.45 / 27.10 (-6 %), fused 48x32_ks4 31.01 / 33.34, 48x32_ks2 30.73 / 35.46 ms (MLX Swift 26.43). Two
   48x32 float accumulators per simdgroup are too many registers; 32x32 pairs fit. Next: fused K split ks4 / ks2 / ks1,
   and the fused kernel with the old 32x32 tile for the other GEMMs (running).
+- 2026-12-03 USER: never call MLX kernels from lokinfer (MLX-inspired own code wanted). iPhone Level 1 is NOT closed: the
+  long-chunk attention default (f16.attn_nax 1) is MLX's attention_nax vendored -> needs an own kernel beating MLX Swift
+  at every E2E position. Research (agent, 2026-12-03; mlx steel_attention_nax.h / nax.h / sdpa.cpp, WWDC26 session 330,
+  MPP Programming Guide, llama.cpp fa_tensor.metal PR #29570 + #30645, ccv NAAttentionKernel): MLX nax hd 64 = BQ 64,
+  BK 32, 4 simdgroups x 16 rows, one q head per threadgroup (no GQA sharing; 4 simdgroups re-load the same K / V via
+  L1), Q reloaded from device every KV block, P float into P V, O rescaled every block, ~10 TFLOPS at every KV length
+  (issue-bound, not DRAM). Ranked own levers: (1) 32 rows per simdgroup (each K / V fragment feeds 2 matmuls), (2) one
+  threadgroup per GQA group, 8 simdgroups + mem_none barrier every 2-4 KV blocks (our XP4 packing), (3) lazy rescale
+  (tau 8; llama.cpp), (4) scale * log2e folded into Q, (5) Q loaded once + merged row reductions, (6) BK 64, (7) half P
+  (llama.cpp / Draw Things do it; MLX float) -- validate vs MLX output, (8) heavy-first dispatch order.
+  First step: measure our own XP4 kernel at the long E2E shapes vs MLX Swift (external app), then add (3)-(6).
+- Fused thin SwiGLU K split (2026-12-03, round 1 only; stopped: Level 1 is open again, rule 1): ks4 26.44 (rerun 26.66),
+  ks2 26.88 ms (MLX Swift 26.43). ks4 stays the candidate; Level 2 resumes after Level 1 (own long attention).
+- Level 1 own long attention race (2026-12-03, attn_nax=0: own lk_f16t_attn_gqa_nax only; round 1, single calls,
+  2048 @ 2048 / 4096 / 6144 ms; MLX Swift 5.47-5.55 / 8.9-9.0 / 12.03-12.09): default (KB 32, variant 7 = lazy rescale
+  + folded scale + block pointers) 5.738 / 9.703 / 13.813 (x0.95 / x0.92 / x0.87); XP4 packing for all T 5.891 / GPU
+  TIMEOUT / -; KB 64 6.972 / 14.452 / 23.025 (spills); XP4 + KB 64 5.937 / 10.323 / 14.698. Knobs exhausted: the default
+  is the best own config and loses 5-13 %, growing with KV length. Round 2 skipped (margins > 5 %). The GPU timeout
+  (2nd today) -> open-ended repro loop XP4 vs default at 2048 @ 4096 running.
+  Next structural try (research lever 1 + MLX's Q handling): 2 heads per simdgroup (G = 2: each K / V fragment feeds 2
+  matmuls) with Q re-read from device per KV block instead of held in registers (MLX nax does this; our G = 2 spilled
+  with Q resident).
+- Own long attention structural tries (2026-12-03; 46 phone tests green; round 1, 2048 @ 2048 / 4096 / 6144 ms; default
+  5.780 / 9.785 / 13.884, MLX Swift ~5.5 / 9.0 / 12.1): Q re-read per KV block (qr, MLX's Q handling) 5.741 / 9.815 /
+  13.957 (= default); 2 heads per simdgroup (gqa2 v7, research lever 1) 5.872 / 10.027 / 14.028 (+1-2 %); gqa2 + Q
+  re-read 6.849 at 2048 @ 2048 (+18 %, stopped). 3 more local tries without a win -> back online (rule) before the
+  next: the gap grows with KV length (x0.95 -> x0.87), so look at the per-KV-block cost (softmax ALU, fragment
+  loads, P conversion) -- profile the kernel's instruction mix vs the key-block count first.

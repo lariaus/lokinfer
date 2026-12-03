@@ -601,7 +601,7 @@ def test_attention_gqa_decode_split_sizes(cap, pos, kps, monkeypatch, device_nam
 
 # gqa2: both q heads of a kv head per simdgroup (I4.60d); v1 / v2 / v3: f16.attn_tensor_variant (pointer advance / lazy
 # rescale / both; v4 folded scale, v7 all, 2026-11-29): lazy rescale keeps P <= 2^8, whose half rounding is still relative, so the same bound holds
-@pytest.mark.parametrize("kb", ["32", "64", "gqa2", "v1", "v2", "v3", "v4", "v7", "nax", "xp4"])  # nax: f16.attn_nax (L8.20); xp4: f16.attn_tensor_xpack (L8.23)
+@pytest.mark.parametrize("kb", ["32", "64", "gqa2", "v1", "v2", "v3", "v4", "v7", "nax", "xp4", "qr", "g2r", "g2v7"])  # nax: f16.attn_nax (L8.20); xp4: f16.attn_tensor_xpack (L8.23)
 @pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd",
                          [c for c in GQA_CASES if c[2] > 1] + [pytest.param(*c, marks=pytest.mark.slow)
                                                                for c in GQA_SLOW])
@@ -622,6 +622,9 @@ def test_attention_gqa_tensor_ops(cap, pos, t, q_heads, kv_heads, hd, kb, device
                    options={"f16.attn_tensor": "1", **({"f16.attn_nax": "1"} if kb == "nax" else
                                                        {"f16.attn_tensor_xpack": "4", "f16.attn_tensor_sg": "8"} if kb == "xp4" else
                                                        {"f16.attn_tensor_gqa2": "1"} if kb == "gqa2" else
+                                                       {"f16.attn_tensor_qr": "1"} if kb == "qr" else
+                                                       {"f16.attn_tensor_gqa2": "r"} if kb == "g2r" else
+                                                       {"f16.attn_tensor_gqa2": "v7"} if kb == "g2v7" else
                                                        {"f16.attn_tensor_variant": kb[1]} if kb[0] == "v" else
                                                        {"f16.attn_tensor_kb": kb})})
     got = m(C(q), C(kc), C(vc), C(P(pos))).numpy()
@@ -682,7 +685,7 @@ def test_attention_gqa_steel(cap, pos, t, q_heads, kv_heads, hd, variant, device
 
 @pytest.mark.parametrize("variant", ["sg4", "sg8", "sg16", "g1_sg4", "g2_sg8", "sg8_bk16", "db", "v3_sg8_sa4", "v3_sg8_sa2", "v3_sg4_sa4",
                                      "sg4_bk16", "sg4_bk32_skv", "sg8_bk32_skv", "sg4_bk16_skv",
-                                     "sg8_sgb", "sg8_qtg", "sg8_qtg_o2", "sg8_qtg_s4", "sg4_qtg", "sg4_qtg_o2"])
+                                     "sg8_sgb", "sg8_qtg", "sg8_qtg_o2", "sg8_qtg_s4", "sg4_qtg", "sg4_qtg_o2", "sg8_lz", "sd_p4"])
 @pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd", [c for c in GQA_CASES if c[2] > 1 and c[3] == 4 * c[4]]
                          + [(4096, 2048, 64, 32, 8, 128), (4096, 0, 96, 32, 8, 128), (512, 32, 48, 4, 1, 64),
                             (4096, 1202, 48, 32, 8, 128), (8192, 6144, 200, 32, 8, 128), (256, 7, 5, 8, 2, 128)])

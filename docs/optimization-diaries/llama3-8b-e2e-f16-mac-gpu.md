@@ -691,3 +691,26 @@ pipelining, block-not-spin waits.
   1.384 -> far slower (operand re-reads from L1 / L2 cost more than threadgroup staging with float accumulators on the
   M2 Max). Kept opt-in. Next per research: BK 16 with steel's 6 KB tiles (more threadgroups per core), async copy
   staging (MFA), double-buffered tiles with one barrier per K step.
+- 2026-12-03 USER: Mac 8B is NOT complete -- its defaults call vendored MLX steel GEMM / attention (forbidden: never call
+  MLX kernels from lokinfer; MLX-inspired own code is wanted). Own kernels must replace them and beat the references.
+  No steel kernel runs in-process any more, not even as an A/B baseline: own-vs-own in-process, references (mlx-lm,
+  llama.cpp) only as external processes at forward-pass / E2E level.
+- Own GEMM double-buffered (db_64x64: 2-stage tiles, ONE barrier per K step; research pass 3 "open gap"): own-vs-own
+  B/A time vs single-stage own 64x64 at 2048 rows: qkv 1.065, down 1.078 -> slower (extra tile memory, stage-offset
+  address math). Opt-in.
+- Own attention research pass 4 (agent, 2026-12-03: MLX steel_attention / attention_split PRs #4723 #4505, FA4 arXiv
+  2603.05451, ThunderMittens attn_fwd, llama.cpp fa_common, Apple8 register table (Rosenzweig: <= 104 halves/thread ->
+  1024 threads, 192-208 -> 512), metal-benchmarks: f16 = f32 MMA rate on M1+): ranked (1) split-D (2 simdgroups x 64
+  dims share 8 / 16 rows, S partials exchanged via threadgroup memory, then TQ = 2 rows per simdgroup with the freed
+  registers), (3) lazy O rescale (FA4, tau = 8 log2), (5) longest-first causal tile order, (4) split-KV only for scarce
+  threadgroups (small chunks); half P rejected (MLX / llama.cpp keep P float). Trying (3) first (cheap), then (1).
+- Own attention lazy O rescale (sg8_lz, research lever 3: FA4 tau = 8 log2, simdgroup-uniform skip; 8 accuracy tests
+  green): own-vs-own in-process B/A vs v1 sg8 at 2048 @ 0 / 2048 / 6144: 0.992 / 0.987 / 0.992 (max|diff| <= 6e-5).
+  ~1 % -- kept as the best own variant (opt-in until the own set beats the references). Gap to the earlier steel
+  numbers (no longer run) ~6-7 %. Next: split-D (lever 1), the structural change.
+- Own attention split-D (lk_f16g_attn_sd, f16.attn_own=sd_p4; research pass 4 lever 1: MLX attention_split WN = 2; 2
+  simdgroups per 8 rows, 64 dims each, partial S exchanged through 1 KB threadgroup memory + 1 barrier per block,
+  duplicated softmax, lazy rescale; 8 accuracy tests green; p8 = 16 simdgroups exceeds 32 KB): own-vs-own B/A vs sg8_lz
+  at 2048 @ 0 / 2048 / 6144 / 128 @ 0: 1.296 / 1.293 / 1.349 / 0.925 -> far slower on long chunks (the extra barrier +
+  round trip + duplicated softmax per 32 keys outweigh the halved Q / O registers), faster only at 128 rows. Opt-in.
+  Mac attention: sg8_lz stays the best own kernel (~6-7 % behind the old steel numbers).

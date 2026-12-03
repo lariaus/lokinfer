@@ -614,7 +614,10 @@ struct LktGqaParams {
 // query lengths): the threadgroup's simdgroups are the XP query heads of one kv head (simdgroup s: head tg.y * XP + s % XP,
 // query block s / XP) instead of nsg query blocks of one head; each simdgroup keeps one head's registers (the in-
 // simdgroup packing G = 2 spilled), the XP heads read the same K / V rows at the same time (L1 hits).
-template <int HD, int KB, int G = 1, int V = 0, int AL = 0, int XP = 1>
+// QR (2026-12-03, research: MLX's attention_nax re-reads Q from device memory on every KV block; our G = 2 spilled
+// with Q resident): Q fragments are loaded per KV block (L1 hits) instead of kept in registers, freeing NC * G half
+// fragments so G = 2 (each K / V fragment feeds 2 heads' matmuls; research lever: register-level K / V reuse) fits.
+template <int HD, int KB, int G = 1, int V = 0, int AL = 0, int XP = 1, bool QR = false>
 [[kernel]] void lk_f16t_attn_gqa_nax(const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]],
                                      const device half* vc [[buffer(2)]], const device long* pos [[buffer(3)]],
                                      device half* out [[buffer(4)]], constant LktGqaParams& p [[buffer(5)]],
@@ -636,13 +639,14 @@ template <int HD, int KB, int G = 1, int V = 0, int AL = 0, int XP = 1>
   const device half* kb = kc + kvo;
   const device half* vb = vc + kvo;
   const short qrows = short(min(16u, p.t - r0));
-  lkt_hfrag Qf[G][NC];
+  lkt_hfrag Qf[QR ? 1 : G][QR ? 1 : NC];
   lkt_ffrag Of[G][NC];
+  const device half* qbase = q + size_t(r0) * ldq + h * HD;
   LKT_UNROLL
   for (short g = 0; g < G; g++)
     LKT_UNROLL
     for (short c = 0; c < NC; c++) {
-      lkt_fload_safe(Qf[g][c], q + size_t(r0) * ldq + (h + g) * HD + c * 16, ldq, sc, qrows, short(16));
+      if (!QR) lkt_fload_safe(Qf[g][c], qbase + g * HD + c * 16, ldq, sc, qrows, short(16));
       Of[g][c] = lkt_ffrag(0.0f);
     }
   float m[G][2], l[G][2];
@@ -680,7 +684,15 @@ template <int HD, int KB, int G = 1, int V = 0, int AL = 0, int XP = 1>
           lkt_fload_safe(b1, KBLK(32 * pp + 16) + c * 16, ldk, sc, kr[2 * pp + 1], short(16));
         }
         LKT_UNROLL
-        for (short g = 0; g < G; g++) lkt_fmma<true, false>(S[g][2 * pp], S[g][2 * pp + 1], Qf[g][c], b0, b1);
+        for (short g = 0; g < G; g++) {
+          if (QR) {
+            lkt_hfrag qf;
+            lkt_fload_safe(qf, qbase + g * HD + c * 16, ldq, sc, qrows, short(16));
+            lkt_fmma<true, false>(S[g][2 * pp], S[g][2 * pp + 1], qf, b0, b1);
+          } else {
+            lkt_fmma<true, false>(S[g][2 * pp], S[g][2 * pp + 1], Qf[QR ? 0 : g][QR ? 0 : c], b0, b1);
+          }
+        }
       }
     const bool edge = k0 + KB > k_end || long(k0 + KB) > pos0 + long(r0);
     float corr[G][2];
@@ -792,6 +804,13 @@ template [[host_name("lk_f16t_attn_gqa_nax_v7x4a_hd64")]] [[kernel]] decltype(lk
 template [[host_name("lk_f16t_attn_gqa_nax_v7x4a_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 7, 1, 4>) lk_f16t_attn_gqa_nax<128, 32, 1, 7, 1, 4>;
 template [[host_name("lk_f16t_attn_gqa_nax_v7a_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 7, 1>) lk_f16t_attn_gqa_nax<64, 32, 1, 7, 1>;
 template [[host_name("lk_f16t_attn_gqa_nax_v7a_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 7, 1>) lk_f16t_attn_gqa_nax<128, 32, 1, 7, 1>;
+// QR variants (2026-12-03): v7 + Q re-read per KV block; gqa2r = 2 q heads per simdgroup sharing each K / V fragment
+template [[host_name("lk_f16t_attn_gqa_nax_v7r_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 7, 0, 1, true>) lk_f16t_attn_gqa_nax<64, 32, 1, 7, 0, 1, true>;
+template [[host_name("lk_f16t_attn_gqa_nax_v7r_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 7, 0, 1, true>) lk_f16t_attn_gqa_nax<128, 32, 1, 7, 0, 1, true>;
+template [[host_name("lk_f16t_attn_gqa2r_nax_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 2, 7, 0, 1, true>) lk_f16t_attn_gqa_nax<64, 32, 2, 7, 0, 1, true>;
+template [[host_name("lk_f16t_attn_gqa2r_nax_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 2, 7, 0, 1, true>) lk_f16t_attn_gqa_nax<128, 32, 2, 7, 0, 1, true>;
+template [[host_name("lk_f16t_attn_gqa2v7_nax_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 2, 7>) lk_f16t_attn_gqa_nax<64, 32, 2, 7>;
+template [[host_name("lk_f16t_attn_gqa2v7_nax_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 2, 7>) lk_f16t_attn_gqa_nax<128, 32, 2, 7>;
 template [[host_name("lk_f16t_attn_gqa_nax_kb64_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 64>) lk_f16t_attn_gqa_nax<64, 64>;
 template [[host_name("lk_f16t_attn_gqa_nax_kb64_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 64>) lk_f16t_attn_gqa_nax<128, 64>;
 

@@ -3571,6 +3571,7 @@ struct GqaState {
   // sg4 / sg8 / sg16 simdgroups (8 rows each) per kv head; needs q_heads / kv_heads == 4; before steel
   MTL::ComputePipelineState* own[2] = {};  // [hd 64 / 128]
   uint32_t ownSg = 8, ownG = 4;  // simdgroups, query heads packed per threadgroup
+  bool ownSd = false;            // split-D own attention (lk_f16g_attn_sd: 2 simdgroups per 8 rows, 2026-12-03)
   uint32_t ownMaxT = 0;          // f16.attn_own_max_t: the own kernel only for chunks of at most this many rows (0 = all)
   bool useSteel = false;
   TuneRule steelRule;
@@ -3650,10 +3651,18 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       s->ownSg = v.find("sg4") != std::string::npos ? 4 : 8;
       s->ownG = 4;
     }
-    if (v.find("_qtg") != std::string::npos || v.find("_sgb") != std::string::npos) {  // 2026-12-02 v1 variants, hd 128
+    if (v.find("_qtg") != std::string::npos || v.find("_sgb") != std::string::npos || v.find("_lz") != std::string::npos) {  // 2026-12-02 v1 variants, hd 128
       s->own[1] = pc.gpu->pipeline("lk_f16g_attn_gqa_hd128_g4_" + v);
       s->own[0] = nullptr;
       s->ownG = 4;
+    }
+    if (v.rfind("sd_p", 0) == 0) {  // split-D (2026-12-03): sd_p4 / sd_p8 = pairs per threadgroup, hd 128
+      const int np = std::atoi(v.c_str() + 4);
+      s->own[1] = pc.gpu->pipeline("lk_f16g_attn_sd_hd128_g4_p" + std::to_string(np));
+      s->own[0] = nullptr;
+      s->ownSg = uint32_t(2 * np);
+      s->ownG = 4;
+      s->ownSd = true;
     }
     if (v == "db") {  // v2: MFA-style head-dimension blocking, 4 simdgroups = 4 heads x 8 tokens (hd 128 only)
       s->own[1] = pc.gpu->pipeline("lk_f16g_attn_db_hd128_g4");
@@ -3759,8 +3768,15 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       s->tensorA[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v7x4a_hd" + std::string(hds[h]), true);
       s->tensorXp = 4;
     }
-  if (s->tensor[0] && kernelSetting(pc, "f16.attn_tensor_gqa2", "0") == "1")
-    for (int h = 0; h < 2; ++h) s->tensor2[h] = pc.gpu->pipeline(std::string("lk_f16t_attn_gqa2_nax_hd") + hds[h]);
+  // f16.attn_tensor_gqa2: 1 = 2 q heads per simdgroup (V 0); v7 = with variant 7; r = variant 7 + Q re-read per KV block
+  // (2026-12-03, frees the resident Q registers that made G = 2 spill)
+  if (std::string g2 = kernelSetting(pc, "f16.attn_tensor_gqa2", "0"); s->tensor[0] && g2 != "0") {
+    const std::string nm = g2 == "r" ? "gqa2r" : g2 == "v7" ? "gqa2v7" : "gqa2";
+    for (int h = 0; h < 2; ++h) s->tensor2[h] = pc.gpu->pipeline("lk_f16t_attn_" + nm + "_nax_hd" + hds[h]);
+  }
+  // f16.attn_tensor_qr = 1 (2026-12-03): one q head per simdgroup, variant 7, Q re-read per KV block (lk_..._v7r)
+  if (s->tensor[0] && kernelSetting(pc, "f16.attn_tensor_qr", "0") == "1")
+    for (int h = 0; h < 2; ++h) s->tensor[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v7r_hd" + std::string(hds[h]));
   if (std::string v = kernelSetting(pc, "f16.attn_tensor_sg"); !v.empty()) {
     const long n = std::strtol(v.c_str(), nullptr, 10);
     if (n == 1 || n == 2 || n == 4 || n == 8) s->tensorSg = uint32_t(n);
@@ -3944,7 +3960,7 @@ void runOptGqa(ExecCtx& ctx, const KernelArgs& a) {
     else if (s->hdSplit && hi == 1)  // 8 simdgroups: 4 blocks of 8 rows x 2 head-dim halves (32 rows per threadgroup)
       g.dispatchThreadgroups(s->split128, (u32(t) + rows - 1) / rows, qHeads, 1, 256, 1, 1);
     else if (s->own[hi] && qHeads == 4 * kvHeads && (s->ownMaxT == 0 || u32(t) <= s->ownMaxT)) {  // f16.attn_own (+ _max_t)
-      const uint32_t tok = 8 * s->ownSg / s->ownG;
+      const uint32_t tok = (s->ownSd ? 4 : 8) * s->ownSg / s->ownG;  // split-D: 2 simdgroups per 8 rows
       g.dispatchThreadgroups(s->own[hi], (u32(t) + tok - 1) / tok, qHeads / s->ownG, 1, 32 * s->ownSg, 1, 1);
     }
     else if (MTL::ComputePipelineState* sp = s->useSteel ? s->steel.at(s->steelRule.pick(pos + t))[hi] : nullptr) {
