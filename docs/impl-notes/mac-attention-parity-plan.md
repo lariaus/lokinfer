@@ -151,4 +151,16 @@ Gains kept: lazy rescale (-1 %), float fragments (-0.7 %), longest-first (-2.4 %
    short chunks (512 @ 0: 0.825), rep2hlv / the improved packed kernel for long; (c) make the winner the mac-gpu
    default (f16.attn_own) after the forward-pass check, removing the vendored steel attention from the default path.
 
+   **Step 6a (2026-12-03): codegen fixes into the GQA-packed kernel.** Hardware V loads widened in registers
+   (sg8_lzflfhv): vs MLX 512 @ 0 0.818, 2048 @ 0 0.986, 2048 @ 6144 1.022 (from 1.051). Transposed K with as_type stores
+   + hardware half Q / K loads (sg8_lzlfkthv): 2048 @ 6144 1.039 -> transposed K still loses in the packed kernel
+   (even without the spill). Head-to-head own vs own (rep2hlv / sg8_lzflfhv): 512 @ 0 1.111, 2048 @ 0 1.017, 2048 @ 2048
+   0.997, 2048 @ 6144 0.984 -> packed for short key counts, replica for long. New: `f16.attn_own` accepts a rule on
+   keys (pos + t), one configured variant per choice, picked per call (8 accuracy tests on
+   "keys<=4096:sg8_lzflfhv; *:rep2hlv"). Rule vs MLX: keys<=4096: 0.733 / 0.981 / 1.032 / 1.007 (512@0 / 2048@0 /
+   2048@2048 / 2048@6144); keys<=3072 (2048 @ 2048 -> replica): 2048 @ 2048 1.016, 2048 @ 0 0.985 (24 blocks).
+   **Honest status:** short chunks ahead (0.73-0.82 at 512, ~0.98 at 2048 @ 0); the long shapes sit at 1.00-1.03 =
+   parity within the measurement's resolution (per-block spread +-5 %, median ~+-1.5 %), not reliably below +1 %.
+   To BEAT MLX at long KV the kernels need another 3-5 %.
+
 Each step's result goes into this file and the Mac diary the same day; the status line reports the gap per shape.

@@ -30,7 +30,7 @@ struct LkF16gGqaParams {  // = LkF16oGqaParams (f16_fused.metal)
   float scale;
 };
 
-template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32, bool SGB = false, int SPL = 2, bool QH = true, bool SGL = true, int DBG = 0, int OSPL = 1, bool SKV = false, bool QTG = false, bool LZ = false, bool PI = false, bool LB = false, bool TS = false, bool LF = false, int PVO = 0, bool AL = false>
+template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32, bool SGB = false, int SPL = 2, bool QH = true, bool SGL = true, int DBG = 0, int OSPL = 1, bool SKV = false, bool QTG = false, bool LZ = false, bool PI = false, bool LB = false, bool TS = false, bool LF = false, int PVO = 0, bool AL = false, bool HVM = false, bool HKM = false>
 [[kernel, max_total_threads_per_threadgroup(32 * NSG)]] void lk_f16g_attn_gqa(
     const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]], const device half* vc [[buffer(2)]],
     const device long* posp [[buffer(3)]], device half* out [[buffer(4)]], constant LkF16gGqaParams& p [[buffer(5)]],
@@ -159,8 +159,14 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
       if ((QV % NT) != 0 && slot >= QV) break;
       const short r = slot / (HD / 8), c = (slot % (HD / 8)) * 8;
       if (KT) {  // transposed: Kt[c + e][r] (scalar stores: SLOWER, 2026-12-01: sg8 2048 @ 0 5.03 -> 5.51 ms)
-        const thread half* kh = (const thread half*)&pk[i];
-        _Pragma("clang loop unroll(full)") for (short e = 0; e < 8; e++) Ks[(c + e) * LDT + r] = kh[e];
+        // 2026-12-03: as_type (register-only); the old `(const thread half*)&pk[i]` cast put pk on the STACK -- the
+        // reason the transposed-K variants (lzkt / lzkt16 / lzktlb) measured slower
+        const half4 k0h = as_type<half4>(pk[i].xy), k1h = as_type<half4>(pk[i].zw);
+        threadgroup half* kd = Ks + c * LDT + r;
+        _Pragma("clang loop unroll(full)") for (short e = 0; e < 4; e++) {
+          kd[e * LDT] = k0h[e];
+          kd[(4 + e) * LDT] = k1h[e];
+        }
       } else {
         *(threadgroup uint4*)(Ks + r * LD + c) = pk[i];
       }
@@ -192,7 +198,9 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
       _Pragma("clang loop unroll(full)") for (short jj = 0; jj < FK; jj++) {
         QFrag kf;  // (k = dim, n = key): element (fr, fc / fc + 1) = K[key jj*8 + fc (+1)][dim d*8 + fr]
         thread auto& e = kf.thread_elements();
-        if constexpr (TS) {
+        if constexpr (HKM && KT && QH) {  // 2026-12-03: K^T tile -> hardware simdgroup_load (half), no per-lane math
+          simdgroup_load(kf, Ks + (d * 8) * LDT + jj * 8, LDT);
+        } else if constexpr (TS) {
           const half2 kk = *(const threadgroup half2*)(ktlane + (d * 8) * (BK + 8) + jj * 8);
           e[0] = kk.x;
           e[1] = kk.y;
@@ -331,9 +339,17 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
         if (SGB) simdgroup_barrier(mem_flags::mem_none);
         _Pragma("clang loop unroll(full)") for (short d = 0; d < VG; d++) {
           thread auto& e = vf[d].thread_elements();
+          if constexpr (HVM) {  // 2026-12-03 (parity work, replica HV: -2.5 %): hardware simdgroup_load (half), widened
+            simdgroup_half8x8 vh;  // in registers -- no per-lane address math
+            simdgroup_load(vh, Vp + (jj * 8) * LD + (d0 + d) * 8, LD);
+            const thread auto& eh = vh.thread_elements();
+            e[0] = float(eh[0]);
+            e[1] = float(eh[1]);
+          } else {
           const half2 v = *(const threadgroup half2*)(Vp + (jj * 8 + fr) * LD + (d0 + d) * 8 + fc);
           e[0] = float(v.x);
           e[1] = float(v.y);
+          }
         }
         if (SGB) simdgroup_barrier(mem_flags::mem_none);
         _Pragma("clang loop unroll(full)") for (short d = 0; d < VG; d++)
@@ -511,6 +527,24 @@ lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, false, false, 0, 1, false
 // aligned twin of the best kernel (no per-slot key bounds check), 2026-12-03
 template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzflf_a")]] [[kernel]] void
 lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, false, false, 0, 1, false, false, true, false, false, false, true, 0, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+// best packed kernel + hardware V loads (step 6a), 2026-12-03
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzflfhv")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, false, false, 0, 1, false, false, true, false, false, false, true, 0, false, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzflfhv_a")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, false, false, 0, 1, false, false, true, false, false, false, true, 0, true, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+// packed kernel: K^T tile (as_type stores) + hardware half Q / K loads + hardware V loads (step 6a), 2026-12-03
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzlfkthv")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 8, true, true, 32, false, 2, true, false, 0, 1, false, false, true, false, false, false, true, 0, false, true, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzlfkthv_a")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 8, true, true, 32, false, 2, true, false, 0, 1, false, false, true, false, false, false, true, 0, true, true, true>(
     const device half*, const device half*, const device half*, const device long*, device half*,
     constant LkF16gGqaParams&, ushort, ushort, uint3);
 template [[host_name("lk_f16g_attn_gqa_dbg_nopv")]] [[kernel]] void lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, true, true, 1>(
