@@ -3651,7 +3651,7 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       s->ownSg = v.find("sg4") != std::string::npos ? 4 : 8;
       s->ownG = 4;
     }
-    if (v.find("_qtg") != std::string::npos || v.find("_sgb") != std::string::npos || v.find("_lz") != std::string::npos || v.find("_lzpi") != std::string::npos || v.find("_lzkt") != std::string::npos || v.find("_lzlb") != std::string::npos || v.find("_lzts") != std::string::npos || v.find("_lzkt16") != std::string::npos || v.find("_lzkt16f") != std::string::npos || v.find("_lzktlb") != std::string::npos || v.find("_lzf") != std::string::npos || v.find("_lzflf") != std::string::npos) {  // 2026-12-02 v1 variants, hd 128
+    if (v.find("_qtg") != std::string::npos || v.find("_sgb") != std::string::npos || v.find("_lz") != std::string::npos || v.find("_lzpi") != std::string::npos || v.find("_lzkt") != std::string::npos || v.find("_lzlb") != std::string::npos || v.find("_lzts") != std::string::npos || v.find("_lzkt16") != std::string::npos || v.find("_lzkt16f") != std::string::npos || v.find("_lzktlb") != std::string::npos || v.find("_lzf") != std::string::npos || v.find("_lzflf") != std::string::npos || v.find("_skv64") != std::string::npos) {  // 2026-12-02 v1 variants, hd 128
       s->own[1] = pc.gpu->pipeline("lk_f16g_attn_gqa_hd128_g4_" + v);
       s->own[0] = nullptr;
       s->ownG = 4;
@@ -3742,6 +3742,7 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       if (!kb64 && tv.size() == 1 && tv[0] >= '1' && tv[0] <= '7') name = "lk_f16t_attn_gqa_nax_v" + tv + "_hd";
       if (!kb64 && tv == "15") name = "lk_f16t_attn_gqa_nax_v15_hd";
       if (!kb64 && tv == "23") name = "lk_f16t_attn_gqa_nax_v23_hd";
+      if (!kb64 && tv == "519") name = "lk_f16t_attn_gqa_nax_v519_hd";  // v7 + lockstep barriers (2026-12-03)
       if (!kb64 && (tv == "135" || tv == "263" || tv == "391")) name = "lk_f16t_attn_gqa_nax_v" + tv + "_hd";  // measurement-only time split
       if (!kb64 && (tv == "39" || tv == "103" || tv == "71")) name = "lk_f16t_attn_gqa_nax_v" + tv + "_hd";  // float P / fence  // + vector K / V fragment loads, 2026-12-03  // + relaxed-precision matmuls (MLX nax's), 2026-12-03
       s->tensor[h] = pc.gpu->pipeline(name + hds[h]);

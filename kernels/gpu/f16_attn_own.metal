@@ -448,6 +448,37 @@ template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzflf")]] [[kernel]] void
 lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, false, false, 0, 1, false, false, true, false, false, false, true>(
     const device half*, const device half*, const device half*, const device long*, device half*,
     constant LkF16gGqaParams&, ushort, ushort, uint3);
+// best own (lz + float frags + longest-first) with the shared K / V buffer at 64 / 32 keys (MFA traverses 128-key blocks on
+// M1 / M2: fewer per-block fixed costs at long KV), 2026-12-03
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzflf_skv64")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 8, false, true, 64, false, 2, false, false, 0, 1, true, false, true, false, false, false, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzflf_skv32")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, false, false, 0, 1, true, false, true, false, false, false, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+// parity plan step 1 (H1 barrier gating): 4-simdgroup threadgroups; with the shared K / V buffer (8.7 KB) 2-3 fit per
+// core, as steel's 4-simdgroup ~15 KB threadgroups (2026-12-03)
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg4_lzflf")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 4, false, true, 32, false, 2, false, false, 0, 1, false, false, true, false, false, false, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg4_lzflf_skv32")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 4, false, true, 32, false, 2, false, false, 0, 1, true, false, true, false, false, false, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+// parity plan step 2 (H2 register prefetch pressure): the best kernel with PF = false (K / V loaded after the barrier,
+// as steel), 2026-12-03
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzflf_nopf")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 8, false, false, 32, false, 2, false, false, 0, 1, false, false, true, false, false, false, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+// parity plan step 3 (H3 accumulator sets): the best kernel with SPL = 1 (one S accumulator set), 2026-12-03
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzflf_spl1")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 1, false, false, 0, 1, false, false, true, false, false, false, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
 template [[host_name("lk_f16g_attn_gqa_dbg_nopv")]] [[kernel]] void lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, true, true, 1>(
     const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
     ushort, ushort, uint3);

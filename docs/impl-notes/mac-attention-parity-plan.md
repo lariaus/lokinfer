@@ -37,6 +37,15 @@ Same-method rounds (2026-12-03, 2 rounds, before the drift was understood), ms, 
 
 The open gap is long KV: the steady per-key-block loop when thousands of prefix keys are unmasked.
 
+### Step 0 result: the true gap (6 alternating rounds, order swapped each round; `scratchpad ref_parity.py`)
+
+| shape | median ours / MLX | spread | status |
+|---|---|---|---|
+| 512 @ 0 | 0.829 | 0.825-0.838 | ahead 17 % |
+| 2048 @ 0 | 0.998 | 0.986-1.014 | parity |
+| 2048 @ 2048 | 0.980 | 0.937-1.045 | parity |
+| 2048 @ 6144 | **1.046** | 0.949-1.155 | **behind 4.6 %: the only shape failing parity** |
+
 ## 4. Evidence so far (2026-12-03)
 
 - GPU counters at 2048 @ 6144, ours vs MLX: same ALU total (82 / 81 %), same occupancy (16 / 14 %), F32 pipe 69 / 76 %:
@@ -61,10 +70,19 @@ Gains kept: lazy rescale (-1 %), float fragments (-0.7 %), longest-first (-2.4 %
    barrier wait is covered by the other; ours is one 8-simdgroup threadgroup that waits for its slowest simdgroup twice
    per block. Test: sg4 variant of the best kernel (G = 4 packing kept, 8 tokens per threadgroup); counters: does ALU
    utilization rise at 2048 @ 6144? Exit: long-KV time vs sg8_lzflf.
+   **Result (2026-12-03): refuted.** Interleaved A/B vs sg8_lzflf at 2048 @ 6144: sg4 + shared K / V buffer (8.7 KB)
+   1.108, sg4 1.099 (bit-identical) -> 4-simdgroup threadgroups are 10 % slower for us; the 8-simdgroup GQA-packed
+   threadgroup stays.
 2. **H2 register prefetch pressure.** We hold the next block's K / V in registers across the math (PF); steel loads
    after the barrier. Test PF = false on the best kernel at long KV.
+   **Result (2026-12-03): refuted.** sg8_lzflf_nopf vs sg8_lzflf at 2048 @ 6144: 0.992, then 1.014 in a second run
+   (2048 @ 2048 / @ 0: 0.995 / 0.995), bit-identical -> neutral within noise.
 3. **H3 accumulator sets.** SPL = 2 doubles the S accumulators; at long KV the registers may cost more than the
    chain-length gain. Test SPL = 1 on the best kernel.
+   **Result (2026-12-03): refuted.** sg8_lzflf_spl1 vs sg8_lzflf, 2 runs: 2048 @ 6144 0.998 / 0.993, @ 2048 0.998 / 0.996
+   (max|diff| 1.5e-5) -> neutral.
+   Long-KV time split of the base kernel (sg8 ablations at 2048 @ 6144, interleaved A/B): full 36.7 ms, without P V 19.2
+   (P V ~48 %), without softmax 34.1 (softmax ~8 %) -> Q K^T ~44 %. Both matmul halves carry the gap.
 4. If 1-3 leave a gap: new research pass aimed at long-KV FlashAttention steady state on Apple GPUs (MFA's traversal
    block, llama.cpp's ncpsg), with the counter deltas of 1-3 as input.
 

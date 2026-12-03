@@ -669,7 +669,13 @@ template <int HD, int KB, int G = 1, int V = 0, int AL = 0, int XP = 1, bool QR 
   if (h >= p.q_heads || pos0 < 0 || pos0 + long(p.t) > long(p.cap)) return;
   const uint bq = 16 * (nsg / XP), nqb = (p.t + bq - 1) / bq, q0 = (nqb - 1 - tg.x) * bq;
   const uint r0 = q0 + (sg / XP) * 16;
-  if (r0 >= p.t) return;
+  // V 512 (2026-12-03; Apple MPP guide 2.3.4: a barrier every ~128 along the reduction axis keeps the simdgroups of a
+  // threadgroup in step so their K / V reads share the cache; our loss vs MLX grows with KV length = drift time): every
+  // simdgroup loops to the threadgroup's last key, skips the math past its own causal end, and meets a
+  // threadgroup_barrier(mem_none) every 4 key blocks (uniform trip counts: no early return in this mode)
+  constexpr bool LS = (V & 512) != 0;
+  const bool alive = r0 < p.t;
+  if (!LS && !alive) return;
   const int ldq = int(p.q_heads) * HD, ldk = int(p.kv_heads) * HD;
   const uint kvo = h / (p.q_heads / p.kv_heads) * HD, p0 = uint(pos0);
   const uint k_end = p0 + min(p.t, r0 + 16);  // the keys this simdgroup's rows can see (causal)
@@ -677,7 +683,8 @@ template <int HD, int KB, int G = 1, int V = 0, int AL = 0, int XP = 1, bool QR 
   const float qs = p.scale * M_LOG2E_F;
   const device half* kb = kc + kvo;
   const device half* vb = vc + kvo;
-  const short qrows = short(min(16u, p.t - r0));
+  const short qrows = alive ? short(min(16u, p.t - r0)) : short(0);
+  const uint k_end_tg = p0 + min(p.t, q0 + bq);  // LS: the threadgroup's last visible key + 1
   lkt_hfrag Qf[QR ? 1 : G][QR ? 1 : NC];
   lkt_ffrag Of[G][NC];
   const device half* qbase = q + size_t(r0) * ldq + h * HD;
@@ -700,7 +707,11 @@ template <int HD, int KB, int G = 1, int V = 0, int AL = 0, int XP = 1, bool QR 
 #define KBLK(r) ((V & 1) ? kbp + (r) * ldk : kb + size_t(k0 + (r)) * ldk)
 #define VBLK(r) ((V & 1) ? vbp + (r) * ldk : vb + size_t(k0 + (r)) * ldk)
   LKT_NO_UNROLL
-  for (uint k0 = 0; k0 < k_end; k0 += KB, kbp += kstep, vbp += kstep) {
+  for (uint k0 = 0; k0 < (LS ? k_end_tg : k_end); k0 += KB, kbp += kstep, vbp += kstep) {
+    if (LS) {
+      if (((k0 / KB) & 3) == 0) threadgroup_barrier(mem_flags::mem_none);
+      if (!alive || k0 >= k_end) continue;
+    }
     short kr[2 * NP];
     LKT_UNROLL
     for (short b = 0; b < 2 * NP; b++) kr[b] = AL ? short(16) : short(k_end > k0 + 16 * b ? min(16u, k_end - k0 - 16 * b) : 0u);
@@ -877,6 +888,8 @@ template [[host_name("lk_f16t_attn_gqa_nax_v391_hd64")]] [[kernel]] decltype(lk_
 template [[host_name("lk_f16t_attn_gqa_nax_v135_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 135>) lk_f16t_attn_gqa_nax<128, 32, 1, 135>;
 template [[host_name("lk_f16t_attn_gqa_nax_v263_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 263>) lk_f16t_attn_gqa_nax<128, 32, 1, 263>;
 template [[host_name("lk_f16t_attn_gqa_nax_v391_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 391>) lk_f16t_attn_gqa_nax<128, 32, 1, 391>;
+template [[host_name("lk_f16t_attn_gqa_nax_v519_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 519>) lk_f16t_attn_gqa_nax<64, 32, 1, 519>;
+template [[host_name("lk_f16t_attn_gqa_nax_v519_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 519>) lk_f16t_attn_gqa_nax<128, 32, 1, 519>;
 template [[host_name("lk_f16t_attn_gqa_nax_kb64_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 64>) lk_f16t_attn_gqa_nax<64, 64>;
 template [[host_name("lk_f16t_attn_gqa_nax_kb64_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 64>) lk_f16t_attn_gqa_nax<128, 64>;
 
