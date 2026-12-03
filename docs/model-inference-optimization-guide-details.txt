@@ -1035,6 +1035,15 @@ Llama 3 4-bit port (2026-11-18; docs/optimization-diaries/llama3-q4-*.md, kernel
   tied. Measure W per MHz and J per op (powermetrics gpu_power next to the timing), not only cycles; levers are energy
   per FLOP (memory traffic order, register / threadgroup traffic, accumulation width). OS hints (NSProcessInfo
   latency-critical activity) and command-buffer queue depth did not change the state (firmware DVFS, no public API).
+- Occupancy by peak registers (Mac M2 Max = Apple family 8, 2026-12-04): before family 9 a SIMD-group reserves the
+  kernel's PEAK register count for its whole life, so rarely-run edge-tile code sets the occupancy class (q8 64x64 GEMM:
+  69 GPRs = 704 threads -> 8B prefill +3.3 %). Find the peak by bisecting a standalone `metal -c` of the one source file
+  + `prof-lokinfer metal --metallib X regs` (14 s per variant); fixes: row-only edge loads when K % BK == 0, branchless
+  edge rows (zero scale / bias), and an aligned function-constant variant with no edge code at all (64 GPRs = 832).
+  A kernel with function constants needs newFunction(name, constantValues) even for the generic variant.
+- Decode A/B after a prefill in the same process measures the GPU's post-prefill clock state, not the kernels (8B
+  8-bit: 29-30 ms there vs 22.6 ms warm, and a +2.6 % "regression" that was a tie warm). Race decode on its own, warm,
+  under prof-lokinfer power (clock + W per run), balanced order.
 
 **What "explode the references" means (user, revised 2026-12-01):** (1) lead the fastest references on all three levels independently -- kernels, forward pass, E2E pipeline -- so the leads compound into a faster E2E; (2) have tried really hard to beat ourselves, not only the references, and be close to the measured hardware ceilings (decode: bytes per token vs practical read bandwidth; prefill: TF/s vs sustained compute peak). A tie only at a proven ceiling.
 **NEVER SKIP AHEAD (user, 2026-12-01, asked many times):** Level 1 kernels at every E2E shape must win before the Level 2 forward pass starts, Level 2 before Level 3 E2E -- no "quick" E2E record with losers open; every step begins with its own online research pass; status updates go level by level with the open losers.

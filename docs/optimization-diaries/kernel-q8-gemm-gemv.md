@@ -269,3 +269,16 @@ Every M > 1 path forms `half(fma(s, q, b))` (the `dequant_q8` value), so one ref
   (arXiv 2607.00501) and metalSPARSE (arXiv 2611.14545): decode kernels are short, so launch / encoder overhead per
   token is a first-order term (metalSPARSE: ~13 encoders per layer -> 1 = 1.9-2.5 ms / token); check per-token GPU busy
   vs wall split first (host side: pipeline lookups, encoders), then per-op GPU time, old vs new build.
+- Confirming A/B (cooled, balanced new / old / old / new vs pre-removal ebaca42, 2026-12-04): 8-bit prefill 512
+  838.3 / 839.3 vs 848.3 / 850.0 ms (-1.2 %), 4-bit 850.8 / 849.8 vs 853.4 / 852.5 ms (-0.3 %): prefill regression
+  fixed, now ahead of the pre-removal build. Decode C=128 still slower: 8-bit 30.11 / 30.17 vs 29.45 / 29.29 ms
+  (+2.6 %), 4-bit 20.81 / 17.79 vs 16.45 / 16.47 ms; a single uncooled 4-bit decode run right after gave 13.16 ms ->
+  the 4-bit decode number swings with the GPU clock state; next: decode under prof-lokinfer power (clock per run).
+  Committed ae67ee2.
+- Decode under prof-lokinfer power (warm, decode case alone, balanced new / old / old / new, 2026-12-04): 8-bit
+  22.49 / 22.79 vs 22.58 / 22.59 ms at 1396-1398 MHz, 32.6-33.0 W both = TIE; 4-bit 13.53 / 13.72 vs 14.80 / 14.84 ms
+  at 1380-1396 MHz = new 8 % FASTER, but at 36.8-37.1 vs 29.8-29.9 W busy GPU power (~505 vs ~441 mJ per token).
+  The A/B's "decode +2.6 %" (29-30 ms) was measured right after the prefill-512 case in the same process: the GPU's
+  post-prefill clock / power state, not a kernel regression. Lesson: decode A/Bs run the decode case on its own (warm),
+  with the clock reported by prof-lokinfer power; never read a decode number taken after a heavy prefill in one process.
+  Open (not a regression): why the 4-bit decode draws +24 % power.

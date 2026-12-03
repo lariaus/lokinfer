@@ -89,9 +89,10 @@ docs/impl-notes/mlx-removal.md.
 - [~] quantized 8B (8 / 4-bit) prefill regression after the removal (+3.3 % / +2.6 %, cooled balanced A/B): q GEMMs fell
       from the 768- to the 704-thread register class (69 / 70 GPRs); fixed (lkm::Loader::load_rows, branchless 4-bit
       edge rows) -> 68 / 68, quantized tests 1722 passed; + aligned function-constant variant (lk_q_al, index 40:
-      no edge code when M % BM == N % BN == 0) -> 64 GPRs / 832 threads; tests 1916 passed; confirming A/B running
-      - [ ] quantized decode C=128 +2.2 % vs pre-removal (30.11 vs 29.45 ms; earlier runs +1-2 %): not the GEMM core,
-            cert_k or rope v4 (code read); next: per-op decode profile old vs new (prof-lokinfer) after the A/B
+      no edge code when M % BM == N % BN == 0) -> 64 GPRs / 832 threads; tests 1916 passed; A/B: prefill 512
+      8-bit 838.8 vs 849.1 ms, 4-bit 850.3 vs 853.0 (FIXED, ae67ee2)
+      - [x] quantized decode: NO regression (warm, under prof-lokinfer power, balanced): 8-bit 22.6 vs 22.6 ms (tie),
+            4-bit 13.6 vs 14.8 ms (new faster, +24 % GPU power); the A/B's +2.6 % was the post-prefill clock state
   - Search online first: Apple GPU register / occupancy classes (Apple tech talk 111431, Asahi AGX notes), Metal
     compiler register pressure in tiled GEMMs, llama.cpp mul_mm function-constant specializations (done 2026-12-04)
 - [~] Level 1 Mac scorecard RECORDED: docs/impl-notes/llama3-8b-mac-l1-scorecard.md (2026-12-04) -- awaiting the user's
