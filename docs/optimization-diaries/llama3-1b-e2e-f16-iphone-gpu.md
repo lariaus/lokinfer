@@ -472,3 +472,17 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
 - Relaxed-precision tensor matmuls (variant bit 8, f16.attn_tensor_variant 15; research: MLX attention_nax builds
   matmul2d(16, 32, 16, ..., relaxed_precision = true) for Q K^T and P V; ours used false; Apple's WWDC26 sample also
   passes P as float): 22 phone tests green under the same bound. Race v7 / v15 / v15 + XP4 running.
+  Result (round 1): v7 5.754 / 9.756 / 13.864, v15 (relaxed) 5.986 / 10.162 / 14.166 -> relaxed is 2-4 % SLOWER on the
+  A20 in our kernel. Stopped. Next knob: simdgroups per threadgroup (MLX nax runs 4 = 64 rows; our iPhone default 8):
+  race sg 8 / 4 / 2 running.
+- Simdgroups per threadgroup (round 1, 2048 @ 2048 / 4096 / 6144 ms): sg 8 5.746 / 9.786 / 13.860, sg 4 (MLX nax's 64
+  rows) 5.771 / 9.855 / 13.881, sg 2 5.808 / 9.900 / 14.014 -> not the lever (8 stays). Reference point (2026-12-01
+  note): MLX's nax kernel run INSIDE lokinfer = 5.74 / 9.20 / 12.20 -> our own kernel ties it at 2048 keys and loses
+  +6 / +13.6 % at 4096 / 6144: the per-unmasked-KV-block cost is the gap. Next: vector K / V fragment loads (variant
+  bit 16 -> 23; no public guidance on Apple vector vs scalar device loads, so measure).
+- Vector K / V fragment loads (variant 23, bit-identical; 12 phone tests): 6.044 / 10.783 / 15.790 vs v7 5.752 / 9.810 /
+  13.913 ms -> 5-13 % SLOWER (the compiler's scalar-load schedule is better). Per-1k-keys slope: ours ~1.99 ms vs MLX
+  nax-in-lokinfer ~1.58, MLX Swift ~1.61 -> each unmasked KV block costs us ~26 % more. MLX source diff of the P V
+  step (scratchpad copy of steel_attention_nax.h / nax.h; read-only, inspiration): same 16x32x16 matmul and the same
+  per-call cooperative-tensor copies, but P stays FLOAT as the left operand (relaxed) and a simdgroup_barrier(mem_none)
+  precedes P V. -> variants 39 (float P relaxed), 103 (+ fence), 71 (fence only); 36 phone tests green; race running.

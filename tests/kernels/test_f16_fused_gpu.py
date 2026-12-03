@@ -601,7 +601,7 @@ def test_attention_gqa_decode_split_sizes(cap, pos, kps, monkeypatch, device_nam
 
 # gqa2: both q heads of a kv head per simdgroup (I4.60d); v1 / v2 / v3: f16.attn_tensor_variant (pointer advance / lazy
 # rescale / both; v4 folded scale, v7 all, 2026-11-29): lazy rescale keeps P <= 2^8, whose half rounding is still relative, so the same bound holds
-@pytest.mark.parametrize("kb", ["32", "64", "gqa2", "v1", "v2", "v3", "v4", "v7", "nax", "xp4", "qr", "g2r", "g2v7", "v15", "xp4v15"])  # nax: f16.attn_nax (L8.20); xp4: f16.attn_tensor_xpack (L8.23)
+@pytest.mark.parametrize("kb", ["32", "64", "gqa2", "v1", "v2", "v3", "v4", "v7", "nax", "xp4", "qr", "g2r", "g2v7", "v15", "xp4v15", "v23", "v39", "v103", "v71"])  # nax: f16.attn_nax (L8.20); xp4: f16.attn_tensor_xpack (L8.23)
 @pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd",
                          [c for c in GQA_CASES if c[2] > 1] + [pytest.param(*c, marks=pytest.mark.slow)
                                                                for c in GQA_SLOW])
@@ -623,6 +623,8 @@ def test_attention_gqa_tensor_ops(cap, pos, t, q_heads, kv_heads, hd, kb, device
                                                        {"f16.attn_tensor_xpack": "4", "f16.attn_tensor_sg": "8"} if kb == "xp4" else
                                                        {"f16.attn_tensor_gqa2": "1"} if kb == "gqa2" else
                                                        {"f16.attn_tensor_variant": "15"} if kb == "v15" else
+                                                       {"f16.attn_tensor_variant": "23"} if kb == "v23" else
+                                                       {"f16.attn_tensor_variant": kb[1:]} if kb in ("v39", "v103", "v71") else
                                                        {"f16.attn_tensor_xpack": "4", "f16.attn_tensor_sg": "8", "f16.attn_tensor_variant": "15"} if kb == "xp4v15" else
                                                        {"f16.attn_tensor_qr": "1"} if kb == "qr" else
                                                        {"f16.attn_tensor_gqa2": "r"} if kb == "g2r" else
@@ -630,6 +632,11 @@ def test_attention_gqa_tensor_ops(cap, pos, t, q_heads, kv_heads, hd, kb, device
                                                        {"f16.attn_tensor_variant": kb[1]} if kb[0] == "v" else
                                                        {"f16.attn_tensor_kb": kb})})
     got = m(C(q), C(kc), C(vc), C(P(pos))).numpy()
+    if kb == "v23":  # vector K / V loads: bit-identical to variant 7
+        m7 = lk.compile(fn, input_types=[_type(a) for a in (q, kc, vc, P(pos))],
+                        options={"f16.attn_tensor": "1", "f16.attn_tensor_variant": "7"})
+        b7 = m7(C(q), C(kc), C(vc), C(P(pos))).numpy()
+        assert np.array_equal(got.view(np.uint16), b7.view(np.uint16)), "variant 23 not bit-identical to 7"
     if kb == "v1":  # pointer advance only: bit-identical to the default kernel
         m0 = lk.compile(fn, input_types=[_type(a) for a in (q, kc, vc, P(pos))],
                         options={"f16.attn_tensor": "1", "f16.attn_tensor_variant": "0"})  # the original (default is 7)
