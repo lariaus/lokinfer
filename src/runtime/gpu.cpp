@@ -182,6 +182,15 @@ MTL::ComputePipelineState* GpuContext::pipeline(const std::string& function, boo
   MTL::ComputePipelineState* pso = nullptr;
   NS::String* nsName = NS::String::string(function.c_str(), NS::UTF8StringEncoding);  // nil for invalid UTF-8
   MTL::Function* fn = nsName ? library_->newFunction(nsName) : nullptr;
+  if (fn && fn->functionConstantsDictionary() && fn->functionConstantsDictionary()->count() > 0) {
+    // a kernel with function constants (e.g. lk_q_al, index 40) needs a specialized function: all left undefined here
+    // (is_function_constant_defined() false = the generic variant); pipelineBools sets them
+    fn->release();
+    MTL::FunctionConstantValues* none = MTL::FunctionConstantValues::alloc()->init();
+    NS::Error* ferr = nullptr;
+    fn = library_->newFunction(nsName, none, &ferr);
+    none->release();
+  }
   if (fn) {
     NS::Error* err = nullptr;
     pso = device_->newComputePipelineState(fn, &err);

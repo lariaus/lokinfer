@@ -86,6 +86,14 @@ docs/impl-notes/mlx-removal.md.
 - [x] llama.cpp audit (user question): no copied lines; lk_f16o_mm_nt (llama.cpp's names) deleted with f16.mm_nt(_wide)
 - [x] other models' speed after the removal (A/B vs pre-removal ebaca42): conv regression found + fixed (masks, incremental
       offsets, Ci%16 aligned twins) -> ResNet / MobileNetV2 / DCGAN at or better than before; GPT-2 / Qwen3-ASR / Kokoro OK
+- [~] quantized 8B (8 / 4-bit) prefill regression after the removal (+3.3 % / +2.6 %, cooled balanced A/B): q GEMMs fell
+      from the 768- to the 704-thread register class (69 / 70 GPRs); fixed (lkm::Loader::load_rows, branchless 4-bit
+      edge rows) -> 68 / 68, quantized tests 1722 passed; + aligned function-constant variant (lk_q_al, index 40:
+      no edge code when M % BM == N % BN == 0) -> 64 GPRs / 832 threads; tests 1916 passed; confirming A/B running
+      - [ ] quantized decode C=128 +2.2 % vs pre-removal (30.11 vs 29.45 ms; earlier runs +1-2 %): not the GEMM core,
+            cert_k or rope v4 (code read); next: per-op decode profile old vs new (prof-lokinfer) after the A/B
+  - Search online first: Apple GPU register / occupancy classes (Apple tech talk 111431, Asahi AGX notes), Metal
+    compiler register pressure in tiled GEMMs, llama.cpp mul_mm function-constant specializations (done 2026-12-04)
 - [~] Level 1 Mac scorecard RECORDED: docs/impl-notes/llama3-8b-mac-l1-scorecard.md (2026-12-04) -- awaiting the user's
       check (dense prefill head + RoPE at the DRAM ceiling, the rest ahead)
 - [~] Level 1 Mac after the removal, interleaved GPU time (bench/external/ab_gpu_time.py, ours/MLX): ALL GEMMs ahead:

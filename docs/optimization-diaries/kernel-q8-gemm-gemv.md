@@ -236,3 +236,36 @@ Every M > 1 path forms `half(fma(s, q, b))` (the `dequant_q8` value), so one ref
   chunk) for the MXFP4 prefill-512 gap (358.95 vs MLX Swift 352.04 ms); off by default until the iPhone A/B. Mac rms-fused
   MXFP4 decode tune: fused 1 6.74 vs 7.05 ms (-4.6 %). A missing MX rmsi pipeline now falls back instead of failing.
   test_mx_gpu.py 793 passed (Mac).
+
+## 2026-12-04 · Occupancy regression after the MLX removal (8 / 4-bit 8B prefill +3.3 % / +2.6 %)
+- Cooled, balanced A/B vs the pre-removal build (new old old new, scripts/mac_wait_cool.py before each run): 8-bit
+  prefill 512 878 vs 850 ms, decode C=128 29.9 vs 29.4 ms; 4-bit prefill 874 vs 852 ms (decode noisy).
+- Cause (prof-lokinfer metal regs): lk_q8_gemm_64x64x32_2x2 69 GPRs (704-thread class) vs 67 (768) before;
+  lk_q4_gemm_64x64x32_2x2 70 vs 68. Bisected with a standalone metal -c of f16_fused.metal (14 s per variant):
+  dropping the edge store / residual epilogue: still 69; dropping the A edge load (lkm::Loader::load_safe, per-column
+  zero fill of a 16-wide run): 68; dropping the B loader's edge-row branch: 68. Splitting the K loop into a full-tile
+  and an edge loop: 70 (worse: the allocator keeps both loops' state).
+- Fix: lkm::Loader::load_rows (K % BK == 0 in these GEMMs, so only rows can be partial: one compare per pass, the run
+  or zeros) used for every K tile, and the 4-bit B loader's edge rows made branchless (read the tile's row 0 with
+  scale = bias = 0 -> exact zeros). The same branchless change on the 8-bit loader raised it to 69, so not applied
+  there. Result: q8 68 / q4 68 / q8_hd 67 / q4_hd 66 GPRs, all 768 class again; swiglu variants 101 / 100 (512 class,
+  unchanged). test_q8 / q4 / qk / dequant_q4: 1722 passed.
+- Research (2026-12-04): Apple tech talk 111431 ("Scale compute workloads across Apple GPUs" / M3-M5 material): before
+  Apple family 9 (M2 Max is family 8) a SIMD-group allocates registers equal to the program's MAXIMUM usage at any
+  point, so occupancy is set by the worst point of the kernel (here: the edge-tile code), even if it rarely runs; family
+  9+ dynamic caching allocates by live usage. Apple's Metal Performance Primitives guide: pick tiles by divisibility to
+  avoid partial-tile cost. Next lever if needed: aligned / unaligned compile-time specializations (no edge code at all
+  in the full-tile kernel, chosen host-side when M % BM == 0 and N % BN == 0), not tried yet.
+  Sources: https://developer.apple.com/videos/play/tech-talks/111431/ ,
+  https://developer.apple.com/download/files/Metal-Performance-Primitives-Programming-Guide.pdf
+- Research before the aligned specialization (2026-12-04): llama.cpp's Metal mul_mm family specializes its kernels
+  through function constants (FC_MUL_MM + n indices, e.g. FC_mul_mm_id_map0_ne02), and its tensor-API mat-mat kernel
+  needed a K-extent clamp for partial K tiles (#27450): the same split (shape-selected function-constant variants,
+  edge handling only where the shape needs it). Implemented as function constant 40 (lk_q_al) on lk_q8_gemm, pipelines
+  via GpuContext::pipelineBools, chosen when M % BM == 0 and N % BN == 0.
+  Sources: https://app.semanticdiff.com/gh/ggml-org/llama.cpp/commit/a30273376ef669023334fc20ad02ae4ed8196a65 ,
+  https://newreleases.io/project/github/ggml-org/llama.cpp/release/b11569
+- Research before the quantized-decode diagnosis (+2.2 % at decode C=128 after the removal; 2026-12-04): BaseRT
+  (arXiv 2607.00501) and metalSPARSE (arXiv 2611.14545): decode kernels are short, so launch / encoder overhead per
+  token is a first-order term (metalSPARSE: ~13 encoders per layer -> 1 = 1.9-2.5 ms / token); check per-token GPU busy
+  vs wall split first (host side: pipeline lookups, encoders), then per-op GPU time, old vs new build.

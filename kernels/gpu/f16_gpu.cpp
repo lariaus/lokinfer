@@ -1565,6 +1565,7 @@ struct Q8Psos {
   // M > 1 (B11): lk_q8_gemm (steel + a B loader dequantizing int8 tiles) [small, big tile][swiglu] up to directMax rows;
   // above, dequant_q8 into the f16 scratch + the f16 steel GEMM
   MTL::ComputePipelineState* direct[2][2] = {};
+  MTL::ComputePipelineState* directAl[2][2] = {};  // the same, function constant 40 (lk_q_al): M % BM == N % BN == 0
   int directMax = 1024, bigMin = 64, smallBm = 32, bk = 32;
   int bigBm = 64, bigBn = 64, bigThreads = 128;  // f16.q8_tile_big: 64x64 (2x2 simdgroups), 128x64 (4x2), 128x32 (4x1)  // B11 2026-11-17: 64x64 from 64 rows -14 % at M = 128; dequant + f16 GEMM wins at 2048
   // 2 <= M <= frMax (f16.q8_few_max_rows, default 16): lk_q8_gemm_fr_<NT>x<RT>[_swiglu] [NT 1/2/4][RT 1/2][swiglu]
@@ -1817,6 +1818,7 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
                                (t == 0 ? (s->smallBm == 64 ? "64x32x" : "32x32x") + bk + "_2x2" : big) +
                                (sw ? "_swiglu" : "") + (hd ? "_hd" : "");
         if (!(s->direct[t][sw] = pc.gpu->pipeline(fn))) st = Status::error("missing " + fn);
+        else s->directAl[t][sw] = pc.gpu->pipelineBools(fn, {{40, true}});  // null -> the edge-checked kernel
       }
   }
   if (st.isOk() && !(s->rms = pc.gpu->pipeline("lk_f16_rmsnorm"))) st = Status::error("missing lk_f16_rmsnorm");
@@ -1913,7 +1915,9 @@ void encodeGemmQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, 
   const BufRef& rr = res ? *res : out;
   g.bind(5, static_cast<MTL::Buffer*>(rr.mtlBuffer), rr.offset);
   g.bindParams(6, &p, sizeof p);
-  g.dispatchThreadgroups(s.direct[big ? 1 : 0][swiglu ? 1 : 0], u32(p.tilesN), u32(p.tilesM), 1, big ? s.bigThreads : 128, 1, 1);
+  MTL::ComputePipelineState* pso = s.direct[big ? 1 : 0][swiglu ? 1 : 0];
+  if (m % bm == 0 && n % bn == 0 && s.directAl[big ? 1 : 0][swiglu ? 1 : 0]) pso = s.directAl[big ? 1 : 0][swiglu ? 1 : 0];
+  g.dispatchThreadgroups(pso, u32(p.tilesN), u32(p.tilesM), 1, big ? s.bigThreads : 128, 1, 1);
   g.addWork((swiglu ? 4.0 : 2.0) * m * n * k);
 }
 

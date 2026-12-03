@@ -21,9 +21,9 @@ U = 2.0 ** -11
 SUB = 2.0 ** -25
 SHAPES = [(1, 4096, 4096), (1, 4096, 1000), (1, 14336, 4096), (1, 64, 8), (2, 4096, 512), (16, 1024, 6144),
           (5, 4096, 1024), (12, 14336, 4096), (16, 4096, 28672),
-          (40, 4096, 1024), (300, 2048, 384)]
+          (40, 4096, 1024), (300, 2048, 384), (128, 4096, 1024), (64, 1024, 4096)]  # last two: aligned (function constant 40)
 SWIGLU = [(1, 4096, 2048), (1, 64, 24), (9, 1024, 512), (100, 2048, 640),
-          (640, 1024, 8192)]  # 640 x 2 x 8192 floats > the 36 MB split buffer: the split SwiGLU runs in row chunks
+          (640, 1024, 8192), (128, 1024, 512)]  # 640 x 2 x 8192 floats > the 36 MB split buffer: the split SwiGLU runs in row chunks
 GEMVS = [{}, {"f16.q8_gemv": "4x1"}, {"f16.q8_gemv": "4x2"}, {"f16.q8_gemv": "8x2"}, {"f16.q8_gemv": "2x4"},
          {"f16.q8_gemv": "4x4"}]
 # M > 1: the direct GEMM's tiles (lk_q8_gemm) and the dequant + f16 GEMM path (direct off)

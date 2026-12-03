@@ -138,6 +138,17 @@ struct Loader {
     }
   }
 
+  // all columns valid (K % BK == 0); rows >= valid_rows zero-filled
+  METAL_FUNC void load_rows(short valid_rows) const {
+    LKM_UNROLL
+    for (short r = 0; r < PASSES; ++r) {
+      if (!row_in(r)) continue;
+      threadgroup Run* d = reinterpret_cast<threadgroup Run*>(dst + r * TROWS * DLD);
+      if (bi + r * TROWS < valid_rows) *d = *reinterpret_cast<const device Run*>(src + size_t(r * TROWS) * ld);
+      else *d = Run{};
+    }
+  }
+
   METAL_FUNC void next() thread { src += RED_COLS ? size_t(BCOLS) : size_t(BROWS) * ld; }
 };
 

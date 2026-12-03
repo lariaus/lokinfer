@@ -4874,14 +4874,12 @@ struct LkQ4LoaderB {
     for (short i = 0; i < NROWS; i++) {
       threadgroup half* d = dst + i * TROWS * DLD;
       if (ri + i * TROWS >= BN) continue;
-      if (ri + i * TROWS >= valid_rows) {
-        LKM_UNROLL
-        for (short j = 0; j < NR; j++) d[j] = half(0);
-        continue;
-      }
-      const device uchar* src = q + size_t(i * TROWS) * kb;
+      // rows past the edge: read the tile's row 0 (always in bounds) with scale = bias = 0 -> exact zeros, no branch
+      const bool ok = ri + i * TROWS < valid_rows;
+      const int ro = ok ? i * TROWS : -ri;
+      const device uchar* src = q + long(ro) * kb;
       if (HD) {
-        const half s = sc[size_t(i * TROWS) * g + grp], b = bi[size_t(i * TROWS) * g + grp];
+        const half s = ok ? sc[size_t(i * TROWS) * g + grp] : half(0), b = ok ? bi[size_t(i * TROWS) * g + grp] : half(0);
         LKM_UNROLL
         for (short o = 0; o < NR; o += 8) {
           const uint v = *reinterpret_cast<const device uint*>(src + o / 2);
@@ -4895,7 +4893,7 @@ struct LkQ4LoaderB {
         }
         continue;
       }
-      const float s = float(sc[size_t(i * TROWS) * g + grp]), b = float(bi[size_t(i * TROWS) * g + grp]);
+      const float s = ok ? float(sc[size_t(i * TROWS) * g + grp]) : 0.0f, b = ok ? float(bi[size_t(i * TROWS) * g + grp]) : 0.0f;
       LKM_UNROLL
       for (short o = 0; o < NR; o += 8) {
         const uint v = *reinterpret_cast<const device uint*>(src + o / 2);
@@ -5017,6 +5015,12 @@ struct LkQLoaderSel<80, BN, BK, TGP, HD> {
   using type = LkQ8LoaderB<BN, BK, TGP, HD, true>;
 };
 
+// Aligned specialization (function constant 40, set host-side when M % BM == 0 and N % BN == 0): no edge code at all.
+// M2-class GPUs (before Apple family 9) reserve a SIMD-group's PEAK register count for the whole kernel, so even
+// rarely-run edge code sets the occupancy class (q8 64x64: 68 GPRs / 768 threads with edges, 64 / 832 without).
+constant bool lk_q_aligned_fc [[function_constant(40)]];
+constant bool lk_q_al = is_function_constant_defined(lk_q_aligned_fc) && lk_q_aligned_fc;
+
 template <typename gk, typename LB, int BM, int BK>
 METAL_FUNC void lk_q8_kloop(const device half* A, int lda, const device uchar* q, const device half* sc,
                             const device half* bi, int row0, short tgp_bm, short tgp_bn, int k, int k_iters,
@@ -5024,12 +5028,11 @@ METAL_FUNC void lk_q8_kloop(const device half* A, int lda, const device uchar* q
                             uint lane) {
   thread typename gk::loader_a_t la(A, lda, As, sgi, lane);
   thread LB lb(q, sc, bi, row0, k, Bs, sgi, lane);
-  const short2 dimsA = short2(BK, tgp_bm);
   for (int kk = 0; kk < k_iters; kk++) {
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    if (tgp_bm == BM) la.load_unsafe();
-    else la.load_safe(dimsA);
-    lb.load(tgp_bn);
+    if (lk_q_al) la.load_unsafe();
+    else la.load_rows(tgp_bm);  // K % BK == 0: rows only (load_safe's per-column edge code cost the 768-thread class)
+    lb.load(lk_q_al ? short(32767) : tgp_bn);
     threadgroup_barrier(mem_flags::mem_threadgroup);
     acc.mma(As, Bs);
     la.next();
@@ -5057,7 +5060,7 @@ template <int BM, int BN, int BK, int WM, int WN, bool SWIGLU, bool HD = false, 
   thread typename gk::mma_t acc0(sgi, lane);
   lk_q8_kloop<gk, LB, BM, BK>(Ar, p->lda, q, sc, bi, c_col, tgp_bm, tgp_bn, p->K, p->gemm_k_iterations, As, Bs, acc0,
                                 sgi, lane);
-  const short2 dims(tgp_bn, tgp_bm);
+  const short2 dims = lk_q_al ? short2(BN, BM) : short2(tgp_bn, tgp_bm);
   if (SWIGLU) {
     thread typename gk::mma_t acc1(sgi, lane);
     lk_q8_kloop<gk, LB, BM, BK>(Ar, p->lda, q, sc, bi, p->N + c_col, tgp_bm, tgp_bn, p->K, p->gemm_k_iterations, As,
@@ -5070,7 +5073,8 @@ template <int BM, int BN, int BK, int WM, int WN, bool SWIGLU, bool HD = false, 
     threadgroup_barrier(mem_flags::mem_none);
     if (p->has_res) LkoResEpi<OT>::run(acc0, R + size_t(c_row) * p->ldr + c_col, p->ldr, dims);
   }
-  acc0.store_result_safe(D + size_t(c_row) * p->ldd + c_col, p->ldd, dims);
+  if (lk_q_al) acc0.store_result(D + size_t(c_row) * p->ldd + c_col, p->ldd);
+  else acc0.store_result_safe(D + size_t(c_row) * p->ldd + c_col, p->ldd, dims);
 }
 #define LK_Q8_GEMM(BM, BN, BK, WM, WN)                                                                              \
   template [[host_name("lk_q8_gemm_" #BM "x" #BN "x" #BK "_" #WM "x" #WN)]] [[kernel]] void                          \
