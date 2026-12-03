@@ -810,3 +810,7 @@ pipelining, block-not-spin waits.
 - 2026-12-03 beat tries on the replica (all vs rep2hlv, interleaved, bit-identical or <= 1.5e-5): 2 q heads per
   simdgroup (rep4) 1.36-1.39 (13 stack spills: two float O sets at hd 128 do not fit); V straight from device (rep2vd)
   1.79-1.94; softmax trim (rep2sf) neutral. Research pass 7: no published Apple kernel fairly beats MLX SDPA on M1 / M2.
+- 2026-12-03 DEFAULT SWITCH (reversible, my call after asking once): mac-gpu f16.attn_own = "keys<=3072:sg8_lzflfhv;
+  *:rep2hlv" -> prefill attention on the default path is lokinfer's own code (parity or better at every E2E shape);
+  the vendored MLX steel attention is no longer called for Llama prefill. Revert = remove the key. 8B golden tests
+  (greedy tokens + logit bounds) re-run on the new default.

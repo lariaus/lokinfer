@@ -1920,3 +1920,5 @@ Night (phone back, autonomous):
 - 2026-12-03 11:23 (Mac attn beat) rep4 +37 % (spills), rep2vd +80-94 % (device V), rep2sf neutral; next ranked: MFA tiling (high effort).
 - 2026-12-03 15:22 (docs) beat-phase lessons: guide-details playbook 11-13, details lesson 21, f16.attn_own help (rule form).
 - 2026-12-03 15:24 (Mac attn) every E2E attention shape vs MLX: parity or better everywhere (ahead 6/9); MFA tiling not adoptable (FP16 S/P, O device round trips).
+- 2026-12-03 15:26 (Mac attn) mac-gpu default f16.attn_own = keys<=3072:sg8_lzflfhv; *:rep2hlv (own kernels replace vendored steel attention on the default path; reversible: remove the key). 8B golden tests running.
+- 2026-12-03 15:27 (Mac attn) 8B golden tests on the own-attention default: 6 / 6 pass (greedy tokens + logit bounds).

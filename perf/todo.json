@@ -169,7 +169,7 @@
       },
       {
        "status": "doing",
-       "title": "L8.23 Mac attn: PARITY reached (own rep2hlv vs MLX 0.88/0.99/1.00/1.01); next: beat + make default",
+       "title": "L8.23 Mac attn: own kernels = mac-gpu DEFAULT (parity+ at every E2E shape, 8B goldens 6/6); beat open",
        "eta_hours": 12,
        "research": "MFA GEMMKernel + attention, MLX steel gemm/attn loader+mma, tinygrad metal matmul"
       },
