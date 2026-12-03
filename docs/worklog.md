@@ -1919,3 +1919,4 @@ Night (phone back, autonomous):
 - 2026-12-03 10:15 (tools) ab_vs_mlx_attention BLOCK_S option; 2048@6144 rep2hlv 1.010 (3 s blocks, spread 0.965-1.023).
 - 2026-12-03 11:23 (Mac attn beat) rep4 +37 % (spills), rep2vd +80-94 % (device V), rep2sf neutral; next ranked: MFA tiling (high effort).
 - 2026-12-03 15:22 (docs) beat-phase lessons: guide-details playbook 11-13, details lesson 21, f16.attn_own help (rule form).
+- 2026-12-03 15:24 (Mac attn) every E2E attention shape vs MLX: parity or better everywhere (ahead 6/9); MFA tiling not adoptable (FP16 S/P, O device round trips).

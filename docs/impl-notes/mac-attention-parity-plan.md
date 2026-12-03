@@ -187,4 +187,17 @@ Gains kept: lazy rescale (-1 %), float fragments (-0.7 %), longest-first (-2.4 %
    (as the research predicted: softmax is ~3.5 % of the block). Remaining ranked idea: MFA's M1 / M2 tiling (128-key
    traversal, head dim in 32-wide chunks, O out of registers) -- a new kernel family, high effort.
 
+   **MFA M1 / M2 forward structure (research 2026-12-03, source read: AttentionDescriptor+Parameters.swift forwardMixed,
+   AttentionKernel+OuterProduct / +Accumulate / +Softmax / +Precisions):** R 32, C 128 keys, D-chunk 32, 4 simdgroups,
+   only Q in registers; K / V re-staged per 32-dim chunk by simdgroup 0's async copy (wait right after, no double
+   buffer, ~16 barriers per 128 keys); O read-modify-written in FP32 DEVICE memory every 128 keys; S and P in FP16 on
+   the fast path (lossy: S error 5e-3 -> 5e-2). Not adoptable: half S / P breaks our float-softmax rule, and device
+   round trips measured 1.8-1.9x slower here (rep2vd). -> The best known float design on M2 is MLX steel's, which the
+   replica now matches (parity). Beating it at long KV by 5 %+ has no researched lever left; open.
+
+   **Every E2E prefill-attention shape (2026-12-03, rule "keys<=3072:sg8_lzflfhv; *:rep2hlv", in-process vs MLX):**
+   128 @ 0 0.744, 256 @ 0 1.016 vs MLX's best (MLX is bimodal there: 0.302 / 0.602 ms across runs; ours 0.307-0.309),
+   512 @ 0 0.73-0.82, 1024 @ 0 0.916, 48 @ 1202 0.873, 2048 @ 0 0.98-0.99, 2048 @ 2048 1.00-1.02, 2048 @ 4096 1.003,
+   2048 @ 6144 1.007-1.010. -> parity or better at every shape; ahead at 6 of 9; 256 @ 0 / 2048 @ 2048-6144 at parity.
+
 Each step's result goes into this file and the Mac diary the same day; the status line reports the gap per shape.
