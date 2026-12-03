@@ -27,11 +27,24 @@ class MacRunner:
         return m
 
     def time(self, handle, calls: int) -> list[float]:
+        """Per call: the GPU busy time of its command buffers when the GPU ran any (2026-12-03: host wall time of a
+        GPU op included its input / output copies -- the llama*_attn_prefill workloads ranked kernels +-5-9 % at
+        random), else the host wall time (CPU workloads)."""
+        from lokinfer import _lokinfer as C
+
         ts = []
-        for _ in range(calls):
-            t0 = time.perf_counter()
-            handle(*self.inputs)
-            ts.append(time.perf_counter() - t0)
+        C.gpu_record_cb_times(True)
+        try:
+            for _ in range(calls):
+                C.gpu_take_cb_times()
+                t0 = time.perf_counter()
+                handle(*self.inputs)
+                C.gpu_sync()
+                wall = time.perf_counter() - t0
+                cbs = C.gpu_take_cb_times()
+                ts.append(sum(e - s for s, e in cbs) if cbs else wall)
+        finally:
+            C.gpu_record_cb_times(False)
         return ts
 
     def warm(self, handle, seconds: float) -> None:

@@ -102,7 +102,7 @@ def _qwen_attn_prefill(device: str, t: int, pos: int = 0):
     return make, [q, kc, vc, p]
 
 
-def _gqa_attn_prefill(qh: int, kvh: int, hd: int, t: int, pos: int):
+def _gqa_attn_prefill(qh: int, kvh: int, hd: int, t: int, pos: int, device: str = "mac-gpu"):
     """Causal GQA prefill attention alone: T query rows at cache position pos (shared by the Llama workloads)."""
     import lokinfer as lk
     from lokinfer.ops import f16_gpu as F
@@ -116,11 +116,13 @@ def _gqa_attn_prefill(qh: int, kvh: int, hd: int, t: int, pos: int):
     p = np.array([pos], dtype=np.int64)
 
     def make():
-        def fn(q_, k_, v_, p_):
-            return lk.ops.to_cpu(F.attention_gqa_opt_f16_gpu(lk.ops.to_gpu(q_), lk.ops.to_gpu(k_), lk.ops.to_gpu(v_),
-                                                             p_, qh, kvh))
+        def fn(q_, k_, v_, p_):  # the GPU op alone: inputs resident on the GPU (Mac), output left on the GPU
+            return F.attention_gqa_opt_f16_gpu(q_, k_, v_, p_, qh, kvh)
         types = [lk.TensorType(lk.f16, list(a.shape)) for a in (q, kc, vc)] + [lk.TensorType(lk.i64, [1])]
         return lk.compile(fn, input_types=types)
+    if device.startswith("mac"):  # 2026-12-03: no per-call host <-> GPU copies in the timed call
+        q, kc, vc = (lk.from_numpy(a, device="gpu") for a in (q, kc, vc))
+        p = lk.from_numpy(p)
     return make, [q, kc, vc, p]
 
 
@@ -128,13 +130,13 @@ def _gqa_attn_prefill(qh: int, kvh: int, hd: int, t: int, pos: int):
 def _llama1b_attn_prefill(device: str, t: int, pos: int = 0):
     """Llama 3.2 1B prefill attention (32 q heads, 8 kv heads, head dim 64) at T rows / cache position pos (2026-12-03:
     iPhone Level 1 own attention; E2E chunks 2048 @ 0 / 2048 / 4096 / 6144, 48 @ 1199, 128 / 256 @ 0)."""
-    return _gqa_attn_prefill(32, 8, 64, t, pos)
+    return _gqa_attn_prefill(32, 8, 64, t, pos, device)
 
 
 @workload("llama8b_attn_prefill")
 def _llama8b_attn_prefill(device: str, t: int, pos: int = 0):
     """Llama 3.1 8B prefill attention (32 q heads, 8 kv heads, head dim 128) at T rows / cache position pos (Mac)."""
-    return _gqa_attn_prefill(32, 8, 128, t, pos)
+    return _gqa_attn_prefill(32, 8, 128, t, pos, device)
 
 
 @workload("qwen3asr_w12_op")

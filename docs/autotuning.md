@@ -80,6 +80,18 @@ Pitfalls found in the first runs (2026-11-11, fixed in the code; keep them in mi
 - **Confirm a winner before quoting its size.** A sweep's margins are for ranking; re-measure the chosen rule against
   the incumbent with a dedicated alternating A/B (the iPhone split rule: −3.4 % in the sweep, −0.9 % confirmed).
 
+## Measurement on the Mac: GPU time (2026-12-03)
+
+The Mac runner times each call by its command buffers' GPU busy time (cb times) whenever the GPU ran any, else by host
+wall time (CPU workloads). Before, host wall time of a GPU op included its input / output copies: the
+`llama8b_attn_prefill` workload (then copying 48 MB in and 16 MB out per call) ranked three kernels within 1 % of each
+other at +-5-9 % in random order. GPU workloads keep their inputs on the GPU (`lk.from_numpy(..., device="gpu")`) and
+return GPU tensors. Validated: sg8_lz / sg8 / sg8_lzpi 14.197 / 14.237 / 14.316 ms = the in-process A/B's order.
+
+**No MLX kernel in any arm (user rule):** the implicit `{}` arm is the current defaults; where a default still routes
+to a vendored MLX kernel (Mac steel GEMM / attention, iPhone attn_nax), pass `--base` with our own kernel so the
+baseline arm is ours. MLX's own kernels are measured only outside lokinfer (`prof-lokinfer trace ext:...`).
+
 ## Workloads
 
 `tune/workloads.py`: `model:<target>` (any `prof-lokinfer` target and `--shape case=...`: the real thing, slow) and
