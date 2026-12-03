@@ -6,8 +6,8 @@ Setup (once): a scratch venv with BOTH mlx and our editable build -- `uv venv --
 `uv pip install --python <dir>/bin/python mlx==0.32.5 numpy scikit-build-core`; copy .venv's
 _editable_skbc_lokinfer.{pth,py} into <dir>'s site-packages. MLX stays a separate library: nothing of it runs inside
 lokinfer.  usage: <dir>/bin/python bench/external/ab_vs_mlx_attention.py "512:0,2048:6144" sg8_lzflf [BLOCKS]
-Long shapes (2048 @ 6144: ~28 calls per 1 s block) need more blocks (>= 16) for a tight spread."""
-import sys, time, statistics
+Long shapes (2048 @ 6144: ~28 calls per 1 s block) need longer blocks (BLOCK_S=3) and >= 12 blocks."""
+import os, sys, time, statistics
 import numpy as np
 import mlx.core as mx
 import lokinfer as lk
@@ -15,6 +15,7 @@ from lokinfer import _lokinfer as C
 from lokinfer.ops import f16_gpu as F
 shapes, variant = sys.argv[1], sys.argv[2]
 blocks = int(sys.argv[3]) if len(sys.argv) > 3 else 10
+block_s = float(os.environ.get("BLOCK_S", "1.0"))  # seconds per block (long shapes: 3 s for ~80 calls per block)
 for sh in shapes.split(","):
     t, pos = (int(v) for v in sh.split(":")); cap = pos + t
     rng = np.random.default_rng(0)
@@ -38,7 +39,7 @@ for sh in shapes.split(","):
     for b in range(blocks):
         for who in (("mlx", "own") if b % 2 == 0 else ("own", "mlx")):
             f = f_mlx if who == "mlx" else f_own
-            ts = []; end = time.time() + 1.0
+            ts = []; end = time.time() + block_s
             while time.time() < end:
                 t0 = time.perf_counter(); f(); ts.append(time.perf_counter() - t0)
             res[who].append(statistics.median(ts) * 1e3)
