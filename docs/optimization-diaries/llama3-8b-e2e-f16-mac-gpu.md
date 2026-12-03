@@ -761,3 +761,7 @@ pipelining, block-not-spin waits.
   third barrier and 1 threadgroup per core). Lesson: an instruction-count gap vs the reference is a symptom to check,
   not proof of the bottleneck -- confirm with a variant that removes it before building on it. Open: latency /
   occupancy (time per block with 1 vs 2 resident threadgroups; GPU counters on lzts vs lz).
+  Counters lzts vs lz (2048 @ 6144, mean while active): ALU 77.0 / 82.3 %, F32 62.0 / 69.2 %, occupancy 16.2 / 16.1 %,
+  tg load limiter 8.2 / 12.9 % -> the leaner loop issues LESS per cycle: the transpose step + third barrier stall
+  the simdgroups (utilization drop), occupancy unchanged. Steel avoids the extra barrier by transposing during its
+  device -> threadgroup copy (its loader writes K^T directly). Our per-element version of that (lzkt) also lost 13 %.
