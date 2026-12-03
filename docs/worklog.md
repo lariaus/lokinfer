@@ -1912,3 +1912,4 @@ Night (phone back, autonomous):
 - 2026-12-03 09:38 (Mac attn parity) step 5: replica 3.47 -> 1.31-1.44x MLX after 6 fidelity fixes; counters: stalls (ALU 69 vs 81 %, occupancy 12 vs 14 %).
 - 2026-12-03 09:44 (Mac attn parity): in-process MLX-vs-own reference (ab_vs_mlx.py); aligned twin added; gap: 2048@6144 1.051 (only open shape), 2048@2048 1.007, 2048@0 0.968, 512@0 0.825.
 - 2026-12-03 09:47 (docs): hard-kernel playbook (guide-details), details lessons 17-20, benchmarking.md in-process reference, profiling.md why-slower recipe, A/B scripts moved into bench/.
+- 2026-12-03 09:55 (Mac attn) PARITY with own code: rep2hlv vs MLX in-process 0.879 / 0.990 / 1.004 / 1.010 (512@0, 2048@0/2048/6144). Next: beat (codegen fixes into the GQA-packed kernel, per-shape rule, default).

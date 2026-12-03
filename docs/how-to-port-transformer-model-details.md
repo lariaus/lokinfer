@@ -4856,6 +4856,11 @@ the measured ceilings. What the Llama 3 port learned the hard way:
     (simdgroup_matrix fragments) must be fully unrolled or the array goes to memory; copy loops need compile-time trip
     counts (`for (i = 0; i < SLOTS / THREADS; i++)`, not `for (s = tid; s < SLOTS; s += THREADS)`); advance source
     pointers per block instead of computing 64-bit `row * stride` products per block. 2026-12-03.
+    Two more found the same day: reading the halves of a uint4 through `(const thread half*)&v` puts it on the STACK
+    (4 `stack_load`s per block in the disassembly; use `as_type<half4>(v.xy)`), and per-lane fragment reads
+    (`*(half2*)(base + lane_offset + const)`) cost ~3 integer ops each, while the hardware `simdgroup_load` from
+    threadgroup memory needs none (load half, widen to float in registers if the math is float). These fixes took our
+    own steel-structure attention from 1.43x to parity with MLX (1.007 at 2048 @ 6144).
 20. **Keep the tools in the repo, not the scratchpad.** Comparison scripts that decide a gap belong under bench/
     (bench/external/ for other engines, bench/kernels/ for own-vs-own) with their setup in the docstring; a session's
     scratchpad is wiped. 2026-12-03.

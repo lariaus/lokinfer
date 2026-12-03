@@ -799,3 +799,8 @@ pipelining, block-not-spin waits.
   steel, ~8 % non-math ALU, ~8 % more cost per key in the steady state. Lessons written to the guide-details playbook
   ("Closing a gap to a reference kernel on a HARD kernel"), details doc lessons 17-20, benchmarking.md, profiling.md.
   Next: finish the faithful steel replica (source review running) and bisect it against sg8_lzflf.
+- 2026-12-03 PARITY (Mac prefill attention, own code): replica v2 `rep2hlv` vs MLX in-process, 16 blocks: 512 @ 0 0.879,
+  2048 @ 0 0.990, 2048 @ 2048 1.004, 2048 @ 6144 1.010 (at the +1 % limit). The way there was codegen, found by a
+  line-by-line source review against steel + disassembly: loader mapping, no act branch, finite max, aligned twin
+  (1.43 -> 1.22), removing a stack spill from a `(thread half*)&uint4` cast (-> 1.06), hardware simdgroup_load for
+  Q / K (-> 1.03) and for V widened in registers (-> 1.007). Details: docs/impl-notes/mac-attention-parity-plan.md.

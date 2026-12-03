@@ -3658,6 +3658,30 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       s->own[0] = nullptr;
       s->ownG = 4;
     }
+    if (v == "rep2hlv") {  // + V fragments via simdgroup_load (half) widened in registers
+      s->own[1] = pc.gpu->pipeline("lk_f16g_attn_rep2hlv_hd128");
+      s->ownA[1] = pc.gpu->pipeline("lk_f16g_attn_rep2hlv_hd128_a", true);
+      s->own[0] = nullptr;
+      s->ownSg = 4;
+      s->ownG = 1;
+      s->ownSd = false;
+    }
+    if (v == "rep2hl") {  // replica v2 + hardware simdgroup_load Q / K fragments (half)
+      s->own[1] = pc.gpu->pipeline("lk_f16g_attn_rep2hl_hd128");
+      s->ownA[1] = pc.gpu->pipeline("lk_f16g_attn_rep2hl_hd128_a", true);
+      s->own[0] = nullptr;
+      s->ownSg = 4;
+      s->ownG = 1;
+      s->ownSd = false;
+    }
+    if (v == "rep2") {  // replica v2 (loader mapping, no act branch, finite max; parity plan step 5)
+      s->own[1] = pc.gpu->pipeline("lk_f16g_attn_rep2_hd128");
+      s->ownA[1] = pc.gpu->pipeline("lk_f16g_attn_rep2_hd128_a", true);
+      s->own[0] = nullptr;
+      s->ownSg = 4;
+      s->ownG = 1;
+      s->ownSd = false;
+    }
     if (v == "rep") {  // steel-structure replica in own code (parity plan step 5): 1 q head x 32 rows, 4 simdgroups
       s->own[1] = pc.gpu->pipeline("lk_f16g_attn_rep_hd128");
       s->own[0] = nullptr;

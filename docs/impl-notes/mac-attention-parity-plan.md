@@ -127,4 +127,28 @@ Gains kept: lazy rescale (-1 %), float fragments (-0.7 %), longest-first (-2.4 %
    Counters vs MLX at 2048 @ 6144: ALU 69 / 81 %, F32 54 / 76 %, occupancy 12 / 14 % -> the replica STALLS (lower
    utilization, lower occupancy), it does not do extra work. Not yet faithful; not usable for bisecting.
 
+   **Step 5 result: PARITY REACHED with own code (2026-12-03).** Source review of rep vs steel (agent) -> replica v2
+   `lk_f16g_attn_rep2` (f16.attn_own=rep2*): steel's loader mapping (thread = 16 contiguous halves of one key row, one
+   source pointer per tensor, fixed destinations), no per-simdgroup `act` branch, finite -FLT_MAX (no -inf guards),
+   aligned twin -> 1.22-1.25; NO STACK SPILL in the K transpose (a `(const thread half*)&uint4` cast had put the loads on
+   the stack: 4 stack_loads per block; `as_type<half4>` instead) -> 1.055-1.078; hardware `simdgroup_load` for the half
+   Q / K fragments (HL: no per-lane address math) -> 1.033-1.037; hardware `simdgroup_load` for V (half) widened to
+   float in registers (HV) -> 1.006-1.007. Confirmation, in-process vs MLX, 16 blocks, `rep2hlv` (8 accuracy tests):
+
+   | shape | MLX ms | rep2hlv ms | ours / MLX | per-block |
+   |---|---|---|---|---|
+   | 512 @ 0 | 0.578 | 0.508 | 0.879 | 0.870-0.899 |
+   | 2048 @ 0 | 5.419 | 5.365 | 0.990 | 0.927-1.033 |
+   | 2048 @ 2048 | 15.311 | 15.370 | 1.004 | 0.950-1.050 |
+   | 2048 @ 6144 | 35.139 | 35.478 | 1.010 | 0.944-1.159 (at the limit) |
+
+   Lessons: the replica's gap was CODEGEN, not structure: register arrays in non-unrolled loops (3.47x), runtime trip
+   counts, a stack spill from a pointer cast, per-lane address math (hardware simdgroup_load removes it). The failed
+   transposed-K variants of the GQA-packed kernel (lzkt / lzkt16 / lzktlb) used the same spilling pointer cast ->
+   their losses are suspect; retest with as_type.
+6. **Next (goal 2: beat MLX):** (a) bring the codegen fixes into the GQA-packed kernel (as_type transposed K, hardware
+   Q / K / V loads, no act branch, finite max) and retest the transposed-K designs; (b) per-shape rule: sg8_lzflf for
+   short chunks (512 @ 0: 0.825), rep2hlv / the improved packed kernel for long; (c) make the winner the mac-gpu
+   default (f16.attn_own) after the forward-pass check, removing the vendored steel attention from the default path.
+
 Each step's result goes into this file and the Mac diary the same day; the status line reports the gap per shape.
