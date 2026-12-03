@@ -56,7 +56,7 @@ struct LcScaleOp {
 
 // Slots: 0 x [N, H, W, Ci] (conv1d: [L, Ci]), 1 w [Co, KH, KW, Ci], 2 bias [Co], 3 out [M, Co], 4 residual [M, Co]
 // (bound to out when unused), 5 lkm::ConvParams, 7 LcConvEpilogue.
-template <typename T, int BM, int BN, int BK, int WM, int WN>
+template <typename T, int BM, int BN, int BK, int WM, int WN, bool CA = false>
 [[kernel, max_total_threads_per_threadgroup(WM * WN * 32)]] void lk_conv1d_lc(
     const device T* A [[buffer(0)]], const device T* B [[buffer(1)]], const device T* bias [[buffer(2)]],
     device T* C [[buffer(3)]], const device T* R [[buffer(4)]], const constant lkm::ConvParams* p [[buffer(5)]],
@@ -75,8 +75,8 @@ template <typename T, int BM, int BN, int BK, int WM, int WN>
   const int c_row = tid_y * BM, c_col = tid_x * BN, N = p->O;
   C += static_cast<size_t>(c_row) * N + c_col;
 
-  lkm::ConvLoaderA<T, BM, BK, ld_tgp, tgp_size> loader_a(A, As, c_row, p, simd_gid, simd_lid);
-  lkm::ConvLoaderB<T, BN, BK, ld_tgp, tgp_size> loader_b(B, Bs, c_col, p, simd_gid, simd_lid);
+  lkm::ConvLoaderA<T, BM, BK, ld_tgp, tgp_size, CA> loader_a(A, As, c_row, p, simd_gid, simd_lid);
+  lkm::ConvLoaderB<T, BN, BK, ld_tgp, tgp_size, CA> loader_b(B, Bs, c_col, p, simd_gid, simd_lid);
   mma_t mma_op(simd_gid, simd_lid);
   for (int k = 0; k < p->k_iters; k++) {
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -104,6 +104,14 @@ template [[host_name("lk_conv1d_lc_f32")]] [[kernel]] void lk_conv1d_lc<float, 6
 
 // 32x32 tiles: for small outputs (e.g. ResNet's 7x7x512 at batch 1) where 64x64 tiles leave most GPU cores idle.
 template [[host_name("lk_conv1d_lc_f32_bm32")]] [[kernel]] void lk_conv1d_lc<float, 32, 32, 16, 2, 2>(
+    const device float*, const device float*, const device float*, device float*, const device float*,
+    const constant lkm::ConvParams*, const constant LcConvEpilogue*, uint3, uint, uint);
+
+// channel-aligned twins (Ci % 16 == 0: no per-element channel tail; 2026-12-04)
+template [[host_name("lk_conv1d_lc_f32_ca")]] [[kernel]] void lk_conv1d_lc<float, 64, 64, 16, 2, 2, true>(
+    const device float*, const device float*, const device float*, device float*, const device float*,
+    const constant lkm::ConvParams*, const constant LcConvEpilogue*, uint3, uint, uint);
+template [[host_name("lk_conv1d_lc_f32_bm32_ca")]] [[kernel]] void lk_conv1d_lc<float, 32, 32, 16, 2, 2, true>(
     const device float*, const device float*, const device float*, device float*, const device float*,
     const constant lkm::ConvParams*, const constant LcConvEpilogue*, uint3, uint, uint);
 

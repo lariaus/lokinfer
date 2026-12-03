@@ -94,3 +94,13 @@ ours / MLX (< 1 = lokinfer faster):
 - Attention, chained (CHAIN=32): 128@0 0.686, 256@0 0.790, 512@0 0.833-0.857, 48@1202 0.773 (with the new
   f16.attn_own_rows rule; 1.080 before); long shapes unchained: 2048@0 0.956-0.970, 2048@2048 1.005,
   2048@4096 1.012, 2048@6144 1.016.
+
+## Speed of the other models after the removal (A/B vs the pre-removal commit ebaca42, 2026-12-04)
+Pre-removal build in its own worktree / venv, the same bench scripts, alternating runs on the same machine.
+Found: small-grid NHWC conv regressions (MobileNetV2 N=1 +11 %, DCGAN-D N=1 +20 %, ResNet-18 N=1 +7 %): the own conv
+loader's main loop was 138 instructions vs steel's 68 (per-element channel-tail path + per-load bounds / address math).
+Fixed: bounds as (kh, kw) bit masks, row offsets advanced by additions, and channel-aligned twins (Ci % 16 == 0:
+lk_conv1d_lc_f32[_bm32]_ca, vector loads under the mask only). After (old / new): ResNet-18 N=1 1.41 / 1.37, N=8
+6.37 / 5.93; MobileNetV2 1.09 / 1.04, 2.95 / 2.85; DCGAN-G 0.42 / 0.42, 3.69 / 3.69; DCGAN-D 0.55 / 0.51, 2.88 / 2.42 ms;
+per conv layer 2-7 % faster than steel. GPT-2 within noise; Qwen3-ASR prefill 30 s new <= old in every interleaved pair
+(thermal drift dominates); Kokoro rand510 / real117 269.5 / 93.5 ms vs recorded 289.7 / 96.6. 488 conv accuracy tests.

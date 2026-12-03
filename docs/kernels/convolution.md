@@ -446,3 +446,8 @@ per thread; grid (Ci / 8, rows x 9); default, `f16.im2col_v8`): enc 30 s Mac −
 kernel; it is 1.18 ms of the 30 s encoder now, so an implicit-GEMM conv would net ~0.5 % at best (not built). Chunks
 per batch (`f16.cnn_batch`, default 8 macOS / 4 iOS): 16 / 8 / 4 / 2 = −0.5 / 0 / +1.6 / +4.9 % on the Mac (the
 "fit the im2col matrix in the 48 MB SLC" idea did not hold).
+
+### 2026-12-04: own conv loader (lk_mma.h ConvLoaderA / B)
+(kh, kw) bounds as bit masks precomputed per output pixel, row offsets advanced by additions, and channel-aligned twins
+for Ci % 16 == 0 (lk_conv1d_lc_f32[_bm32]_ca: vector loads under the mask, no per-element channel tail): main loop
+138 -> ~68 instructions; small-grid convs 2-7 % faster than the removed steel conv (docs/impl-notes/mlx-removal.md).

@@ -47,11 +47,15 @@ void dispatch1d(GpuContext& g, const KernelArgs& a, uint64_t n) { g.dispatch(pso
 struct ConvPsos {
   MTL::ComputePipelineState* bm64;
   MTL::ComputePipelineState* bm32;
+  MTL::ComputePipelineState* bm64ca = nullptr;  // Ci % 16 == 0 twins (no channel-tail path; 2026-12-04)
+  MTL::ComputePipelineState* bm32ca = nullptr;
 };
 constexpr int kSmallGrid = 128;  // iPhone A/B with 32 (2026-11-01): no gain on MNIST / ResNet-18 / MobileNetV2
 
 Status prepareConv(PrepareCtx& pc, const Op&, void** state) {
   auto* s = new ConvPsos{pc.gpu->pipeline("lk_conv1d_lc_f32"), pc.gpu->pipeline("lk_conv1d_lc_f32_bm32")};
+  s->bm64ca = pc.gpu->pipeline("lk_conv1d_lc_f32_ca");
+  s->bm32ca = pc.gpu->pipeline("lk_conv1d_lc_f32_bm32_ca");
   if (!s->bm64 || !s->bm32) {
     delete s;
     return Status::error("missing GPU kernel function lk_conv1d_lc_f32[_bm32]");
@@ -95,7 +99,7 @@ void runConvLc(ExecCtx& ctx, const KernelArgs& a) {
   bindArg(g, 4, a, Res ? 3 : outPtr);
   g.bindParams(5, &cp, sizeof cp);
   g.bindParams(7, &epi, sizeof epi);
-  g.dispatchThreadgroups(cps->bm64, tn, tm, 1, 32, 2, 2);
+  g.dispatchThreadgroups(Ci % 16 == 0 && cps->bm64ca ? cps->bm64ca : cps->bm64, tn, tm, 1, 32, 2, 2);
 }
 
 // ptrs: x, w, b, [res], out. ints: x(N, H, W, Ci), w(Co, KH, KW, Ci), b(Co), [res(N, Ho, Wo, Co)],
@@ -124,7 +128,8 @@ void runConv2dNhwc(ExecCtx& ctx, const KernelArgs& a) {
   bindArg(g, 4, a, Res ? 3 : outPtr);
   g.bindParams(5, &cp, sizeof cp);
   g.bindParams(7, &epi, sizeof epi);
-  g.dispatchThreadgroups(small ? psos->bm32 : psos->bm64, tn, tm, 1, 32, 2, 2);
+  const bool ca = Ci % 16 == 0 && psos->bm32ca && psos->bm64ca;
+  g.dispatchThreadgroups(small ? (ca ? psos->bm32ca : psos->bm32) : (ca ? psos->bm64ca : psos->bm64), tn, tm, 1, 32, 2, 2);
 }
 
 // ints: x(N, H, W, C), w(KH, KW, C), b(C), out(N, Ho, Wo, C), padding, stride

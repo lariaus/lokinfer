@@ -332,8 +332,10 @@ struct ConvParams {
   int M, k_iters, tiles_n, tiles_m, swizzle_log;
 };
 
-// A tile [BM rows][BK channels]: thread = one row segment of VW channels
-template <typename T, short BM, short BK, short DLD, short TGP>
+// A tile [BM rows][BK channels]: thread = one row segment of VW channels. CA (2026-12-04): C % BK == 0 (the host checks):
+// vector loads under the (kh, kw) mask only -- the per-element channel tail path doubled the main loop (138 vs 68
+// instructions) and its branches slowed small-grid convs (MobileNetV2 / DCGAN-D / ResNet N = 1) by 7-20 %
+template <typename T, short BM, short BK, short DLD, short TGP, bool CA = false>
 struct ConvLoaderA {
   LKM_CONST short VW = BM * BK / TGP;
   LKM_CONST short TCOLS = BK / VW;
@@ -344,10 +346,13 @@ struct ConvLoaderA {
   const constant ConvParams* p;
   const device T* base;  // in[n] at channel bj
   threadgroup T* dst;
-  int ih0, iw0;
+  // 2026-12-04 (regression after the MLX removal: MobileNetV2 / DCGAN-D N=1 +11-20 %): bounds of every (kh, kw) as
+  // precomputed bit masks and a row offset advanced by additions (research: MLX's small-filter loader keeps per-row
+  // pointers + h / w masks; ours recomputed ih / iw, the bounds and the address multiply on every load). KH, KW <= 32.
+  int rowoff;           // ((ih0 + kh dh) W + iw0 + kw dw) C
+  uint mh = 0, mw = 0;  // bit kh / kw: that filter row / column is inside the image for this output pixel
   short bj, kh = 0, kw = 0;
   int c0 = 0;
-  bool row_ok;
 
   METAL_FUNC ConvLoaderA(const device T* in, threadgroup T* dst_, int row0, const constant ConvParams* p_, ushort sg,
                          ushort lane)
@@ -357,20 +362,37 @@ struct ConvLoaderA {
     bj = short(VW * (tid % TCOLS));
     dst = dst_ + bi * DLD + bj;
     const int m = row0 + bi;
-    row_ok = m < p->M;
+    const bool row_ok = m < p->M;
     const int mm = row_ok ? m : 0;
     const int hw = p->Ho * p->Wo;
     const int n = mm / hw, r = mm - n * hw;
     const int oh = r / p->Wo, ow = r - oh * p->Wo;
-    ih0 = oh * p->sh - p->ph;
-    iw0 = ow * p->sw - p->pw;
+    const int ih0 = oh * p->sh - p->ph, iw0 = ow * p->sw - p->pw;
+    for (int k = 0; k < p->KH; ++k) {
+      const int ih = ih0 + k * p->dh;
+      mh |= uint(row_ok && ih >= 0 && ih < p->H) << k;
+    }
+    for (int k = 0; k < p->KW; ++k) {
+      const int iw = iw0 + k * p->dw;
+      mw |= uint(iw >= 0 && iw < p->W) << k;
+    }
+    rowoff = (ih0 * p->W + iw0) * p->C;
     base = in + size_t(n) * p->H * p->W * p->C + bj;
   }
 
   METAL_FUNC void load() const {
-    const int ih = ih0 + kh * p->dh, iw = iw0 + kw * p->dw;
-    const bool ok = row_ok && ih >= 0 && ih < p->H && iw >= 0 && iw < p->W;
-    const device T* s = base + (size_t(ih) * p->W + iw) * p->C + c0;
+    const bool ok = ((mh >> kh) & (mw >> kw) & 1u) != 0;
+    const device T* s = base + rowoff + c0;
+    if (CA) {
+      Run r;
+      if (ok) r = *reinterpret_cast<const device Run*>(s);
+      else {
+        LKM_UNROLL
+        for (short e = 0; e < VW; ++e) r.v[e] = T(0);
+      }
+      *reinterpret_cast<threadgroup Run*>(dst) = r;
+      return;
+    }
     const int cl = p->C - c0 - bj;  // channels left from this thread's first
     if (ok && cl >= VW) {
       *reinterpret_cast<threadgroup Run*>(dst) = *reinterpret_cast<const device Run*>(s);
@@ -387,13 +409,16 @@ struct ConvLoaderA {
       if (++kw == p->KW) {
         kw = 0;
         ++kh;
+        rowoff += (p->dh * p->W - (p->KW - 1) * p->dw) * p->C;
+      } else {
+        rowoff += p->dw * p->C;
       }
     }
   }
 };
 
 // B tile [BN output channels][BK channels] from w [O, KH, KW, C]
-template <typename T, short BN, short BK, short DLD, short TGP>
+template <typename T, short BN, short BK, short DLD, short TGP, bool CA = false>
 struct ConvLoaderB {
   LKM_CONST short VW = BN * BK / TGP;
   LKM_CONST short TCOLS = BK / VW;
@@ -405,7 +430,7 @@ struct ConvLoaderB {
   const device T* base;  // w[o] at channel bj
   threadgroup T* dst;
   short bj, kh = 0, kw = 0;
-  int c0 = 0;
+  int c0 = 0, koff = 0;  // koff = (kh KW + kw) C, advanced by additions
   bool row_ok;
 
   METAL_FUNC ConvLoaderB(const device T* w, threadgroup T* dst_, int col0, const constant ConvParams* p_, ushort sg,
@@ -421,7 +446,17 @@ struct ConvLoaderB {
   }
 
   METAL_FUNC void load() const {
-    const device T* s = base + (size_t(kh) * p->KW + kw) * p->C + c0;
+    const device T* s = base + koff + c0;
+    if (CA) {
+      Run r;
+      if (row_ok) r = *reinterpret_cast<const device Run*>(s);
+      else {
+        LKM_UNROLL
+        for (short e = 0; e < VW; ++e) r.v[e] = T(0);
+      }
+      *reinterpret_cast<threadgroup Run*>(dst) = r;
+      return;
+    }
     const int cl = p->C - c0 - bj;
     if (row_ok && cl >= VW) {
       *reinterpret_cast<threadgroup Run*>(dst) = *reinterpret_cast<const device Run*>(s);
@@ -435,6 +470,7 @@ struct ConvLoaderB {
     c0 += BK;
     if (c0 >= p->C) {
       c0 = 0;
+      koff += p->C;
       if (++kw == p->KW) {
         kw = 0;
         ++kh;
