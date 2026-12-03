@@ -311,6 +311,9 @@ is complete, then resumes on main.
         512@0 0.829). Steps 1-3 refuted (sg4 +10 %, no-prefetch, SPL 1 neutral); long-KV split PV 48 / QK 44 / sm 8 %;
         steps 4-5 done/parked (P V order neutral; steel replica own code 1.3-1.4x, not yet faithful); in-process
         reference (ab_vs_mlx.py): 2048@6144 1.051 = open, 2048@2048 1.007, 2048@0 0.968, 512@0 0.825
+      - 12-03 PARITY (own code): replica rep2hlv 2048@6144 1.010 (3 s blocks), 2048@2048 1.00-1.02, 2048@0 0.99;
+        packed sg8_lzflfhv short chunks 0.82 @ 512; rule f16.attn_own "keys<=3072:packed; *:replica". Beat phase:
+        rep3 / bk32 / Q-in-registers no; research pass running. Not yet the mac-gpu default.
         Search online first: MLX steel P V order, MFA hd128 steady state, metal-benchmarks MMA issue / latency
       - 12-03: pointer-increment fetch (lzpi) 1.006-1.013 (no). Tooling TODO: tune workloads llama*_attn_prefill copy the
         output to the CPU (noisy; make them GPU-only); per-execution native-instruction attribution of the K loop

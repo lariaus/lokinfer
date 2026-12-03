@@ -804,3 +804,6 @@ pipelining, block-not-spin waits.
   line-by-line source review against steel + disassembly: loader mapping, no act branch, finite max, aligned twin
   (1.43 -> 1.22), removing a stack spill from a `(thread half*)&uint4` cast (-> 1.06), hardware simdgroup_load for
   Q / K (-> 1.03) and for V widened in registers (-> 1.007). Details: docs/impl-notes/mac-attention-parity-plan.md.
+- 2026-12-03 beat phase so far: packed kernel + hardware V loads (sg8_lzflfhv) 2048 @ 6144 1.022 vs MLX; replica
+  variants rep3 (lazy + longest-first) neutral, 32-key blocks +2-4 %, Q in registers +4 %; rule on keys
+  (packed <= 3072 keys, replica above). Measurement: 3 s blocks tighten the long shape (rep2hlv 1.010, 0.965-1.023).
