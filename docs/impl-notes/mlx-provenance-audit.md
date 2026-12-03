@@ -1,0 +1,23 @@
+# MLX-derived code in lokinfer: audit (2026-12-03)
+
+User rule (2026-12-01, tightened 2026-12-03): lokinfer ships NO MLX-derived kernel and runs none, not even in
+experiments or as an in-process baseline. Our own kernels must replace each one AND beat the reference engines (MLX
+Swift / mlx-lm / llama.cpp / Core AI, measured as external processes). Nothing below counts as done while it is the
+default anywhere.
+
+Found by `grep -iE "ported from mlx|vendored|steel|MIT"` over kernels/gpu (2026-12-03):
+
+| File | What | Where it is a default |
+|---|---|---|
+| kernels/gpu/gemm_steel.metal, lk_steel_mix.h, third_party/mlx_steel | GEMMs on vendored MLX steel BlockLoader / BlockMMA | Mac f16 GEMMs (Llama 8B prefill) |
+| kernels/gpu/f16_attn_steel.metal | vendored MLX steel `attention` | Mac prefill attention |
+| kernels/gpu/f16_tensor.metal (head) | tensor-op GEMMs, "structure after MLX's NAX GEMM" | every iPhone prefill GEMM |
+| kernels/gpu/f16_tensor.metal (thin, ~L2520) | port of MLX steel_gemm_thin_nax | iPhone GEMMs with <= 128 rows |
+| kernels/gpu/f16_attn_nax.metal | vendored MLX `attention_nax` | iPhone long-chunk attention (f16.attn_nax 1) |
+| kernels/gpu/f16_gemm_mlxnax.metal | vendored MLX NAX GEMM | experiment only (opt-in) -> delete |
+| kernels/gpu/kokoro_lc.metal | MLX steel_conv body | Kokoro conv (not Llama) |
+| kernels/gpu/f16_fused.metal (~L4714) | steel GEMMs with an int8 loader | Llama 8-bit ports |
+
+Own replacements so far (2026-12-03): Mac own GEMM set (f16_gemm_own.metal) = parity with steel at the forward pass,
+plain 64x64 1-4 % behind per op; Mac own attention v1 (f16_attn_own.metal) 6-8 % behind; iPhone own 4-head-packed short
+attention (xpack, chunks <= 128) is the default for short chunks. Everything else above: no own replacement yet.

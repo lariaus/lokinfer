@@ -78,7 +78,10 @@ struct LkgTile {
 // prefetch -- the layout the fastest M1 / M2 GEMMs use). v1-v3 (8x8-block tiles + simdgroup_load, register prefetch,
 // smem or register epilogue) all ran ~8.2 vs steel's 9.3 TF/s on qkv 2048. Then float fragments, 16-byte loads,
 // interleaved ownership and llama.cpp / steel's simdgroup fences: steel parity (in-process A/B, bit-identical).
-template <int BM, int BN>
+template <int BM, int BN, bool DB = false>
+// DB (2026-12-02, research pass 3: steel and MFA run single-stage 2-barrier K loops on M1 / M2; double buffering is the
+// open gap): As / Bs hold 2 stages; step kt stores into stage kt & 1 and needs ONE barrier (a thread storing stage
+// (kt + 1) & 1 has passed step kt's barrier, so every thread finished reading that stage at step kt - 1).
 // W2 != nullptr (the one-loop SwiGLU): tile rows BN / 2.. come from W2 (the up rows), rows below from W (the gate
 // rows); nrows then counts valid rows per half.
 METAL_FUNC void lkg_kloop(const device half* A, int lda, int mrows, const device half* W, int ldb, int nrows, int K,
@@ -134,18 +137,19 @@ METAL_FUNC void lkg_kloop(const device half* A, int lda, int mrows, const device
       _Pragma("clang loop unroll(full)") for (short i = 0; i < NA; i++) { va[i] = *(const device uint4*)pa[i]; pa[i] += BK; }
       _Pragma("clang loop unroll(full)") for (short i = 0; i < NB; i++) { vb[i] = *(const device uint4*)pw[i]; pw[i] += BK; }
     }
-    threadgroup_barrier(mem_flags::mem_threadgroup);  // the previous step's fragment reads are done
+    const short so = DB ? short((kt & 1) * (BM > BN ? BM : BN) * LD) : short(0);  // this step's stage offset
+    if (!DB) threadgroup_barrier(mem_flags::mem_threadgroup);  // the previous step's fragment reads are done
     _Pragma("clang loop unroll(full)") for (short i = 0; i < NA; i++)
-      if (NA * NT == QA || tidx + i * NT < QA) *(threadgroup uint4*)(As + sa[i]) = va[i];
+      if (NA * NT == QA || tidx + i * NT < QA) *(threadgroup uint4*)(As + so + sa[i]) = va[i];
     _Pragma("clang loop unroll(full)") for (short i = 0; i < NB; i++)
-      if (NB * NT == QB || tidx + i * NT < QB) *(threadgroup uint4*)(Bs + sb[i]) = vb[i];
+      if (NB * NT == QB || tidx + i * NT < QB) *(threadgroup uint4*)(Bs + so + sb[i]) = vb[i];
     threadgroup_barrier(mem_flags::mem_threadgroup);
     _Pragma("clang loop unroll(full)") for (short kk = 0; kk < BK / 8; kk++) {
       LKG_FRAG fa[FM], fb[FN];
       if (LKG_SGB) simdgroup_barrier(mem_flags::mem_none);  // llama.cpp / steel fence placement around the fragment reads
       _Pragma("clang loop unroll(full)") for (short i = 0; i < FM; i++) {
         thread auto& e = fa[i].thread_elements();
-        const threadgroup half* q = fa0 + RS * i * LD + 8 * kk;
+        const threadgroup half* q = fa0 + so + RS * i * LD + 8 * kk;
         const half2 v2 = *(const threadgroup half2*)q;  // one 4-byte read (fc even, LD even); 2 scalar reads before
         e[0] = v2.x;
         e[1] = v2.y;
@@ -153,7 +157,7 @@ METAL_FUNC void lkg_kloop(const device half* A, int lda, int mrows, const device
       if (LKG_SGB) simdgroup_barrier(mem_flags::mem_none);
       _Pragma("clang loop unroll(full)") for (short j = 0; j < FN; j++) {
         thread auto& e = fb[j].thread_elements();
-        const threadgroup half* q = fb0 + RS * j * LD + 8 * kk;
+        const threadgroup half* q = fb0 + so + RS * j * LD + 8 * kk;
         e[0] = q[0];
         e[1] = q[LD];
       }
@@ -168,7 +172,7 @@ METAL_FUNC void lkg_kloop(const device half* A, int lda, int mrows, const device
 }
 
 // D = epilogue(A @ W^T): + bias, GELU, + residual, clamp (the steel kernel's order), one rounding to half.
-template <int BM, int BN>
+template <int BM, int BN, bool DB = false>
 [[kernel, max_total_threads_per_threadgroup(128)]] void lk_f16g_gemm_nt(
     const device half* A [[buffer(0)]], const device half* W [[buffer(1)]], const device half* bias [[buffer(2)]],
     device half* D [[buffer(3)]], const device half* R [[buffer(4)]], const constant LkF16gGemmParams* p [[buffer(5)]],
@@ -176,8 +180,9 @@ template <int BM, int BN>
     uint3 tid [[threadgroup_position_in_grid]]) {
   using T = LkgTile<BM, BN>;
   constexpr short FM = T::FM, FN = T::FN, RS = T::RS;
-  threadgroup half As[BM * T::LD];  // [BM rows][BK k] (+ pad)
-  threadgroup half Bs[BN * T::LD];  // [BN weight rows][BK k] (+ pad)
+  constexpr int STG = (DB ? 2 : 1) * (BM > BN ? BM : BN) * T::LD;  // DB: 2 stages, each sized for the larger side
+  threadgroup half As[DB ? STG : BM * T::LD];  // [BM rows][BK k] (+ pad)
+  threadgroup half Bs[DB ? STG : BN * T::LD];  // [BN weight rows][BK k] (+ pad)
   const int tx = int(tid.x) >> p->swizzle_log;
   const int ty = (int(tid.y) << p->swizzle_log) + (int(tid.x) & ((1 << p->swizzle_log) - 1));
   if (p->tiles_n <= tx || p->tiles_m <= ty) return;
@@ -190,8 +195,8 @@ template <int BM, int BN>
   _Pragma("clang loop unroll(full)") for (short i = 0; i < FM; i++)
     _Pragma("clang loop unroll(full)") for (short j = 0; j < FN; j++) C[i][j] = make_filled_simdgroup_matrix<float, 8>(0.f);
   const short nr = short(min(BM, p->M - row0)), nc = short(min(BN, p->N - col0));
-  lkg_kloop<BM, BN>(A + size_t(row0) * p->lda, p->lda, nr, W + size_t(col0) * p->ldb, p->ldb, nc, p->K, As, Bs, tidx, sm0,
-                    sn0, fr, fc, C);
+  lkg_kloop<BM, BN, DB>(A + size_t(row0) * p->lda, p->lda, nr, W + size_t(col0) * p->ldb, p->ldb, nc, p->K, As, Bs, tidx,
+                        sm0, sn0, fr, fc, C);
   _Pragma("clang loop unroll(full)") for (short i = 0; i < FM; i++) {
     const short r = sm0 + RS * i + fr;
     if (r >= nr) continue;
@@ -397,3 +402,8 @@ LKG_DIRECT(64, 64, 2)
 LKG_DIRECT(64, 128, 1)
 LKG_DIRECT(128, 64, 1)
 LKG_DIRECT(32, 32, 2)
+
+// DB plain GEMM (2026-12-02): 2-stage tiles, one barrier per K step (f16.gemm_own_tile=db_64x64)
+template [[host_name("lk_f16g_gemm_nt_db_64x64")]] [[kernel]] void lk_f16g_gemm_nt<64, 64, true>(
+    const device half*, const device half*, const device half*, device half*, const device half*,
+    const constant LkF16gGemmParams*, ushort, ushort, uint3);

@@ -892,7 +892,8 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
       s.ownFdirect = t.rfind("direct_", 0) == 0;
       const std::string fn = s.ownFdirect ? "lk_f16g_gemm_direct_nt_" + t.substr(7) : "lk_f16g_gemm_nt_" + t;
       if (!(s.ownF = pc.gpu->pipeline(fn))) return Status::error("f16.gemm_own_tile: no tile " + t);
-      std::sscanf(t.c_str() + (s.ownFdirect ? 7 : 0), "%dx%d", &s.ownFbm, &s.ownFbn);
+      std::sscanf(t.c_str() + (s.ownFdirect ? 7 : t.rfind("db_", 0) == 0 ? 3 : 0), "%dx%d", &s.ownFbm, &s.ownFbn);
+      if (s.ownFbm <= 0 || s.ownFbn <= 0) return Status::error("f16.gemm_own_tile: cannot parse " + t);
     }
   }
   for (uint32_t cw : {2u, 4u, 8u, 16u}) {
