@@ -1914,3 +1914,4 @@ Night (phone back, autonomous):
 - 2026-12-03 09:47 (docs): hard-kernel playbook (guide-details), details lessons 17-20, benchmarking.md in-process reference, profiling.md why-slower recipe, A/B scripts moved into bench/.
 - 2026-12-03 09:55 (Mac attn) PARITY with own code: rep2hlv vs MLX in-process 0.879 / 0.990 / 1.004 / 1.010 (512@0, 2048@0/2048/6144). Next: beat (codegen fixes into the GQA-packed kernel, per-shape rule, default).
 - 2026-12-03 10:06 (Mac attn) step 6a: packed+HV 2048@6144 1.022; f16.attn_own rule on keys; rule vs MLX: short ahead, long 1.00-1.03 (parity within noise).
+- 2026-12-03 10:08 (Mac attn) rep3 (lazy + longest-first in the replica): neutral.

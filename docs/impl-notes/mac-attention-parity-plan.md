@@ -163,4 +163,8 @@ Gains kept: lazy rescale (-1 %), float fragments (-0.7 %), longest-first (-2.4 %
    parity within the measurement's resolution (per-block spread +-5 %, median ~+-1.5 %), not reliably below +1 %.
    To BEAT MLX at long KV the kernels need another 3-5 %.
 
+   **Step 6b (2026-12-03):** replica + lazy rescale + longest-first (rep3) vs rep2hlv own-vs-own: 2048 @ 6144 1.017,
+   @ 2048 0.991, @ 0 1.000 -> no (steel's plain softmax is already cheap in this structure; 4-simdgroup threadgroups
+   make the dispatch order matter less).
+
 Each step's result goes into this file and the Mac diary the same day; the status line reports the gap per shape.

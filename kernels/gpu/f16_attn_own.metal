@@ -1213,7 +1213,7 @@ template [[host_name("lk_f16g_attn_rep_hd128")]] [[kernel]] void lk_f16g_attn_re
 //      zeroes the rest (straight-line code the scheduler can overlap the V load with the softmax in);
 //  (3) finite -FLT_MAX for the running max and the mask (steel's finite_min): no -inf guards in the softmax. Safe:
 //      the loop starts at key 0 and every row sees key 0, so no row's first block is fully masked.
-template <int HD, bool AL, bool HL = false, bool HV = false>
+template <int HD, bool AL, bool HL = false, bool HV = false, bool LZ = false, bool LF = false>
 [[kernel, max_total_threads_per_threadgroup(128)]] void lk_f16g_attn_rep2(
     const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]], const device half* vc [[buffer(2)]],
     const device long* posp [[buffer(3)]], device half* out [[buffer(4)]], constant LkF16gGqaParams& p [[buffer(5)]],
@@ -1226,7 +1226,10 @@ template <int HD, bool AL, bool HL = false, bool HV = false>
   threadgroup half KV[KVBUF];
   const int pos = int(posp[0]);
   const uint qh = tid.y, kvh = qh / (p.q_heads / p.kv_heads);
-  const int q0 = int(tid.x) * BQ;
+  // LF (longest-first, FA3 tile scheduler; -2.4 % / -7.6 % on the packed kernel): the last query blocks (most keys)
+  // launch first
+  const int nQB = (int(p.t) + BQ - 1) / BQ;
+  const int q0 = (LF ? nQB - 1 - int(tid.x) : int(tid.x)) * BQ;
   const int qstride = int(p.q_heads) * HD, kvstride = int(p.kv_heads) * HD;
   const ushort lane = tidx % 32, qid = lane / 4;
   const short fr = (qid & 4) + (lane / 2) % 4, fc = (qid & 2) * 2 + (lane % 2) * 2;
@@ -1326,8 +1329,15 @@ template <int HD, bool AL, bool HL = false, bool HV = false>
     }
     bmax = max(bmax, simd_shuffle_xor(bmax, 1));
     bmax = max(bmax, simd_shuffle_xor(bmax, 8));
-    const float mnew = max(mrow, bmax);
-    const float alpha = fast::exp2(mrow - mnew);
+    float mnew = max(mrow, bmax);
+    // LZ (FA4 lazy rescale, tau = 8 log2 units; -1 % on the packed kernel): keep the stale max unless some row of the
+    // simdgroup grew by more than 8 -> P <= 2^8 stays exact in float, the O rescale is skipped (uniform branch)
+    bool resc = true;
+    if (LZ) {
+      resc = simd_any(mnew > mrow + 8.f);
+      if (!resc) mnew = mrow;
+    }
+    const float alpha = resc ? fast::exp2(mrow - mnew) : 1.f;
     float bsum = 0.f;
     _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) {
       thread auto& e = S[j].thread_elements();
@@ -1339,11 +1349,12 @@ template <int HD, bool AL, bool HL = false, bool HV = false>
     bsum += simd_shuffle_xor(bsum, 8);
     lsum = lsum * alpha + bsum;
     mrow = mnew;
-    _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
-      thread auto& e = O[d].thread_elements();
-      e[0] *= alpha;
-      e[1] *= alpha;
-    }
+    if (!LZ || resc)
+      _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
+        thread auto& e = O[d].thread_elements();
+        e[0] *= alpha;
+        e[1] *= alpha;
+      }
     threadgroup_barrier(mem_flags::mem_threadgroup);  // V visible
     _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
       _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) {
@@ -1384,6 +1395,12 @@ template [[host_name("lk_f16g_attn_rep2hlv_hd128")]] [[kernel]] void lk_f16g_att
     const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
     ushort, ushort, uint3);
 template [[host_name("lk_f16g_attn_rep2hlv_hd128_a")]] [[kernel]] void lk_f16g_attn_rep2<128, true, true, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
+    ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_rep3_hd128")]] [[kernel]] void lk_f16g_attn_rep2<128, false, true, true, true, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
+    ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_rep3_hd128_a")]] [[kernel]] void lk_f16g_attn_rep2<128, true, true, true, true, true>(
     const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
     ushort, ushort, uint3);
 template [[host_name("lk_f16g_attn_rep2hl_hd128")]] [[kernel]] void lk_f16g_attn_rep2<128, false, true>(

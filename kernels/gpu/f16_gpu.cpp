@@ -3674,6 +3674,14 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       s->own[0] = nullptr;
       s->ownG = 4;
     }
+    if (v == "rep3") {  // rep2hlv + lazy rescale + longest-first (2026-12-03)
+      s->own[1] = pc.gpu->pipeline("lk_f16g_attn_rep3_hd128");
+      s->ownA[1] = pc.gpu->pipeline("lk_f16g_attn_rep3_hd128_a", true);
+      s->own[0] = nullptr;
+      s->ownSg = 4;
+      s->ownG = 1;
+      s->ownSd = false;
+    }
     if (v == "rep2hlv") {  // + V fragments via simdgroup_load (half) widened in registers
       s->own[1] = pc.gpu->pipeline("lk_f16g_attn_rep2hlv_hd128");
       s->ownA[1] = pc.gpu->pipeline("lk_f16g_attn_rep2hlv_hd128_a", true);
