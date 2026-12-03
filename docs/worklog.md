@@ -1905,3 +1905,4 @@ Night (phone back, autonomous):
 - 2026-12-03 08:50 (Mac): lzktlb32/16 +5-11 % (no); K path ruled out as the gap.
 - 2026-12-03 08:54 (Mac): lzf -0.7 %, + longest-first -2.4 % (2048 @ 0) / -7.6 % (512 @ 0); best own = sg8_lzflf.
 - 2026-12-03 08:55 (Mac): same-method ref vs MLX: own wins 512@0, ties 2048@0, loses 2048@6144 4-14 %.
+- 2026-12-03 09:01 (iPhone): time split QK+sm 1.0 / PV 0.93 ms per 1k keys (MLX 1.58 total); trace drive fixed; A20 counters not reachable from CLI.

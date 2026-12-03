@@ -138,6 +138,18 @@ variants of runtime settings (docs/runtime.md "Runtime options") alternate A B C
 processes, each stable within itself), so never compare separate processes for a small change. `gpu.inflight` is
 process-wide and sticks across variants: give it in `--set` when a variant changes it.
 
+### iPhone traces (2026-12-03)
+
+- `prof-lokinfer trace <x.lkm> -d iphone-gpu --inputs x.npz -t ...`: the drive thread now holds big inputs as device
+  tensors and loops calls on the phone (RUN2); before, every call re-sent its inputs (25 MB for an attention case) and
+  a 15 s recording held ONE GPU interval. Now 710 calls / 91 % GPU busy in 10 s.
+- GPU counters on the A20: the `gpu-counters` template records only `RT Unit Active` on the phone (gpu-counter-info
+  lists one counter); `xctrace --show-recording-options` exposes no counter-set choice for *Metal GPU Counters*, so
+  the limiter counters (ALU / F32 / occupancy) are not reachable from the CLI on iOS 27 [open]. Use ablation variants
+  + `prof-lokinfer autotune` time splits on the phone instead, and the Mac counters for the shared kernel logic.
+- External engines on the Mac: `prof-lokinfer trace ext:mlx_sdpa:T:POS:QH:KVH:HD | ext:mlx_matmul:M:N:K -d mac-gpu -t
+  gpu-counters` (MLX's own kernels in their own process via $LOKINFER_MLX_PYTHON; never inside lokinfer).
+
 ### Per-kernel GPU counters: `prof-lokinfer counters` [built 2026-11-09; Mac GPU]
 
 `prof-lokinfer counters "<case>"` records one op of `bench/kernels/bench_f16_fused_gpu.py`'s case list (e.g.

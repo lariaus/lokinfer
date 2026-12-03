@@ -414,12 +414,28 @@ class Engine:
         dev = RemoteDevice.connect(_iphone_host(udid), retries=8)
         mid = dev.load(model)
         inputs = tgt.remote_inputs(r.get("case") or tgt.default_case)
-        dev.run(mid, inputs, warmup=3, iters=1)
+        # 2026-12-03: big inputs held as device tensors and calls looped on the phone (RUN2), as the tuner's iPhone
+        # runner. Before, every drive call re-sent its inputs (25 MB for an attention case): the recording saw ONE GPU
+        # interval in 15 s and the GPU counters were empty.
+        import numpy as np
+
+        held = []
+        dev_inputs = []
+        for x in inputs:
+            a_ = x if isinstance(x, np.ndarray) else np.asarray(x)
+            if a_.nbytes >= (1 << 20):
+                t = dev.alloc_tensor(a_.dtype, a_.shape)
+                dev.write_tensor(t, a_)
+                held.append(t)
+                a_ = t
+            dev_inputs.append(a_)
+        inputs = dev_inputs
+        dev.run2(mid, inputs, return_outputs=False, warmup=3, iters=1)
         stop = threading.Event()
 
         def drive():
             while not stop.is_set():
-                dev.run(mid, inputs, warmup=0, iters=1)
+                dev.run2(mid, inputs, return_outputs=False, warmup=0, iters=20)
 
         th = threading.Thread(target=drive, daemon=True)
         th.start()

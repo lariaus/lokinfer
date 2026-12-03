@@ -303,6 +303,9 @@ is complete, then resumes on main.
       - 12-03: lazy rescale -1 %; split-D 1.29-1.35x (no). GPU COUNTERS vs MLX (ext: target, outside lokinfer): same ALU
         total / occupancy, ~8 % of ours is non-math ALU = the gap -> cut per-block integer / address work (find it via
         the K-loop's native instructions vs steel's)
+      - 12-03 later: K path ruled out (5 transposed-K designs + lane-base reads all slower); best own = sg8_lzflf (lazy
+        rescale + float fragments + longest-first); same-method vs MLX (outside lokinfer): 512@0 -17 %, 2048@0 tie,
+        2048@6144 +4-14 % = the open loss (long KV, steady per-block loop)
       - 12-03: pointer-increment fetch (lzpi) 1.006-1.013 (no). Tooling TODO: tune workloads llama*_attn_prefill copy the
         output to the CPU (noisy; make them GPU-only); per-execution native-instruction attribution of the K loop
     - Mac own plain GEMM 64x64 1-4 % behind steel at >= 1024 rows (the remaining L8.23 GEMM loser): research running

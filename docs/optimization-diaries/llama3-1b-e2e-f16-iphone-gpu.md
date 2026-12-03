@@ -486,3 +486,9 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   step (scratchpad copy of steel_attention_nax.h / nax.h; read-only, inspiration): same 16x32x16 matmul and the same
   per-call cooperative-tensor copies, but P stays FLOAT as the left operand (relaxed) and a simdgroup_barrier(mem_none)
   precedes P V. -> variants 39 (float P relaxed), 103 (+ fence), 71 (fence only); 36 phone tests green; race running.
+- 2026-12-03 iPhone time split (prof-lokinfer autotune llama1b_attn_prefill, base attn_nax=0; measurement-only variants):
+  2048 @ 2048 / 6144 ms: full v7 6.006 / 13.679; no P V (263) 3.373 / 7.375 -> Q K^T + softmax 1.0 ms per 1k keys, P V
+  0.93 ms per 1k keys (MLX nax total ~1.58): both halves ~20 % heavy. No-softmax (135) is SLOWER than full (6.394 /
+  21.423: raw scores overflow in half -> slow paths) and no-both (391) is dead-code-eliminated (0.1 ms): unusable.
+  iPhone GPU counters: trace drive fixed (inputs on device, RUN2 loop: 91 % busy), but the A20 template records only
+  the RT-unit counter (no CLI counter-set choice) -> limiter counters unavailable on the phone from the CLI.
