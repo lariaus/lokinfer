@@ -5,7 +5,7 @@
   {
    "status": "doing",
    "phase": "L",
-   "title": "Llama 3 E2E: 8B Mac + 1B iPhone (f16) - REOPENED: Mac 8B must EXPLODE the refs (clear lead every cell)",
+   "title": "Llama 3 E2E: 8B Mac NOT COMPLETE (wins rely on MLX-derived kernels: own kernels must replace + beat) + 1B iPhone (f16)",
    "eta_hours": 6,
    "research": "guide + details doc per section; llama.cpp server/chat, mlx-lm generate, vLLM detok, tiktoken, MLX Swift / Core AI runners",
    "sub": [
@@ -157,15 +157,21 @@
       },
       {
        "status": "doing",
-       "title": "L8.22 iPhone L2: spin fixed; 48-row thin tile, re-record",
+       "title": "L8.22 iPhone: LEVEL 1 REOPENED (attn_nax is vendored MLX; own long attn x0.87-0.95 vs MLX Swift)",
        "eta_hours": 2,
-       "research": "Apple MPP guide threadgroup walk order (Morton), MLX swizzle TODO, llama.cpp #20962"
+       "research": "mlx steel_gemm_thin_nax + PR #4654; cuDNN gemm_swiglu; llama.cpp #29948 #26779 #27441"
       },
       {
        "status": "doing",
-       "title": "L8.23 own>MLX: GEMM parity, iPhone short attn own",
+       "title": "L8.24 MLX provenance audit: Mac steel GEMM/attn, iPhone thin port + attn_nax, Kokoro conv, 8-bit steel",
+       "eta_hours": 1,
+       "research": "llama.cpp ggml-metal mul_mm / flash_attn_ext, Apple MPP tensor_ops, MFA"
+      },
+      {
+       "status": "doing",
+       "title": "L8.23 Mac attn PARITY: 2048@6144 ours/MLX 1.046 (only loser); steps 1-3 refuted, step 4 research",
        "eta_hours": 12,
-       "research": "Apple MPP guide, llama.cpp ggml-metal mul_mm + PR #20962, metal-flash-attention"
+       "research": "MFA GEMMKernel + attention, MLX steel gemm/attn loader+mma, tinygrad metal matmul"
       },
       {
        "status": "doing",
