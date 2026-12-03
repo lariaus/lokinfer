@@ -1,7 +1,8 @@
 # MLX-derived code in lokinfer: audit (2026-12-03)
 
-User rule (2026-12-01, tightened 2026-12-03): lokinfer ships NO MLX-derived kernel and runs none, not even in
-experiments or as an in-process baseline. Our own kernels must replace each one AND beat the reference engines (MLX
+User rule (2026-12-01, tightened 2026-12-03): lokinfer ships NO vendored / ported / copied MLX code and runs none, not
+even in experiments or as an in-process baseline. Own code that uses MLX's techniques is allowed and wanted (user,
+2026-12-03: "taking inspiration from MLX is ok, that's exactly what I want you to do"). Our own kernels must replace each one AND beat the reference engines (MLX
 Swift / mlx-lm / llama.cpp / Core AI, measured as external processes). Nothing below counts as done while it is the
 default anywhere.
 
@@ -11,7 +12,7 @@ Found by `grep -iE "ported from mlx|vendored|steel|MIT"` over kernels/gpu (2026-
 |---|---|---|
 | kernels/gpu/gemm_steel.metal, lk_steel_mix.h, third_party/mlx_steel | GEMMs on vendored MLX steel BlockLoader / BlockMMA | Mac f16 GEMMs (Llama 8B prefill) |
 | kernels/gpu/f16_attn_steel.metal | vendored MLX steel `attention` | Mac prefill attention |
-| kernels/gpu/f16_tensor.metal (head) | tensor-op GEMMs, "structure after MLX's NAX GEMM" | every iPhone prefill GEMM |
+| kernels/gpu/f16_tensor.metal (head) | OWN tensor-op GEMMs, structure inspired by MLX's NAX GEMM: ALLOWED (verify no copied code) | every iPhone prefill GEMM |
 | kernels/gpu/f16_tensor.metal (thin, ~L2520) | port of MLX steel_gemm_thin_nax | iPhone GEMMs with <= 128 rows |
 | kernels/gpu/f16_attn_nax.metal | vendored MLX `attention_nax` | iPhone long-chunk attention (f16.attn_nax 1) |
 | kernels/gpu/f16_gemm_mlxnax.metal | vendored MLX NAX GEMM | experiment only (opt-in) -> delete |
