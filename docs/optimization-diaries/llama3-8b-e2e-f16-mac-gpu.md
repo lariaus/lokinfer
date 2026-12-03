@@ -788,3 +788,8 @@ pipelining, block-not-spin waits.
   2048 @ 0 0.976, @ 2048 0.996, @ 6144 1.005, 512 @ 0 0.924, bit-identical -> kept: the causal-imbalance shapes gain,
   long-KV neutral. Best own Mac attention = sg8_lzflf (lazy rescale + float fragments + longest-first). Long-KV gap to
   steel (~6 %, old numbers) still open.
+- Reference check, same method both sides (wall per synced call, median over 2 s, 2 alternating rounds; MLX = its own
+  mx.fast.scaled_dot_product_attention in its own process, outside lokinfer): MLX vs own sg8_lzflf, ms:
+  512 @ 0 0.572 / 0.574 vs 0.476 / 0.477 (own -17 %); 2048 @ 0 4.93 / 5.21 vs 4.97 / 4.92 (tie); 2048 @ 2048 13.77 / 15.28
+  vs 14.24 / 14.96 (mixed); 2048 @ 6144 31.44 / 34.69 vs 35.90 / 36.14 (own +4-14 %; MLX drifted warmer in round 2).
+  -> the open loss is LONG KV only: per-unmasked-block cost at thousands of prefix keys.
