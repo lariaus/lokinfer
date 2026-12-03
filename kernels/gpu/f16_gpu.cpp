@@ -3570,6 +3570,7 @@ struct GqaState {
   // f16.attn_own (2026-12-01, L8.23): lokinfer's own GQA-packed prefill attention (f16_attn_own.metal, no MLX code):
   // sg4 / sg8 / sg16 simdgroups (8 rows each) per kv head; needs q_heads / kv_heads == 4; before steel
   MTL::ComputePipelineState* own[2] = {};  // [hd 64 / 128]
+  MTL::ComputePipelineState* ownA[2] = {};  // the aligned twin (<name>_a, optional): (pos + t) % 32 == 0, 2026-12-03
   uint32_t ownSg = 8, ownG = 4;  // simdgroups, query heads packed per threadgroup
   bool ownSd = false;            // split-D own attention (lk_f16g_attn_sd: 2 simdgroups per 8 rows, 2026-12-03)
   uint32_t ownMaxT = 0;          // f16.attn_own_max_t: the own kernel only for chunks of at most this many rows (0 = all)
@@ -3653,6 +3654,7 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
     }
     if (v.find("_qtg") != std::string::npos || v.find("_sgb") != std::string::npos || v.find("_lz") != std::string::npos || v.find("_lzpi") != std::string::npos || v.find("_lzkt") != std::string::npos || v.find("_lzlb") != std::string::npos || v.find("_lzts") != std::string::npos || v.find("_lzkt16") != std::string::npos || v.find("_lzkt16f") != std::string::npos || v.find("_lzktlb") != std::string::npos || v.find("_lzf") != std::string::npos || v.find("_lzflf") != std::string::npos || v.find("_skv64") != std::string::npos) {  // 2026-12-02 v1 variants, hd 128
       s->own[1] = pc.gpu->pipeline("lk_f16g_attn_gqa_hd128_g4_" + v);
+      s->ownA[1] = pc.gpu->pipeline("lk_f16g_attn_gqa_hd128_g4_" + v + "_a", true);
       s->own[0] = nullptr;
       s->ownG = 4;
     }
@@ -3975,7 +3977,8 @@ void runOptGqa(ExecCtx& ctx, const KernelArgs& a) {
       g.dispatchThreadgroups(s->split128, (u32(t) + rows - 1) / rows, qHeads, 1, 256, 1, 1);
     else if (s->own[hi] && qHeads == 4 * kvHeads && (s->ownMaxT == 0 || u32(t) <= s->ownMaxT)) {  // f16.attn_own (+ _max_t)
       const uint32_t tok = (s->ownSd ? 4 : 8) * s->ownSg / s->ownG;  // split-D: 2 simdgroups per 8 rows
-      g.dispatchThreadgroups(s->own[hi], (u32(t) + tok - 1) / tok, qHeads / s->ownG, 1, 32 * s->ownSg, 1, 1);
+      MTL::ComputePipelineState* op = s->ownA[hi] && (pos + t) % 32 == 0 ? s->ownA[hi] : s->own[hi];
+      g.dispatchThreadgroups(op, (u32(t) + tok - 1) / tok, qHeads / s->ownG, 1, 32 * s->ownSg, 1, 1);
     }
     else if (MTL::ComputePipelineState* sp = s->useSteel ? s->steel.at(s->steelRule.pick(pos + t))[hi] : nullptr) {
       const std::string& c = s->steelRule.pick(pos + t);

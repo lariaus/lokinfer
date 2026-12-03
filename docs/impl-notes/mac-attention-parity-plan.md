@@ -24,6 +24,25 @@ Shapes (prefill chunks of the E2E scenarios): T = 512 @ 0, 2048 @ 0, 2048 @ 2048
 - **Evidence tools:** `prof-lokinfer counters` (ours) vs `prof-lokinfer trace ext:mlx_sdpa:... -t gpu-counters` (MLX),
   ablation variants (`dbg_nopv`, `dbg_nosm`), `prof-lokinfer lines --out` (disassembly; static counts only).
 
+- **Reference v2 (2026-12-03, replaces the alternating-process method for all parity numbers):** MLX and our kernel
+  in ONE Python process (`scratchpad ab_vs_mlx.py`, a scratch venv with mlx 0.32.5 + our editable build; MLX stays
+  a separate library, nothing of it runs inside lokinfer), alternating 1 s blocks after a 2 s warm-up, wall time of
+  synced calls, median per block, ours / MLX per block. Per-block spread at 512 @ 0: 0.805-0.835 (the alternating
+  processes drifted up to +-15 %).
+- MLX's kernel at these shapes (Metal trace, mlx 0.32.5):
+  `steel_attention_float16_bq32_bk16_bd128_bv128_wm4_wn1_..._align_Q_t_align_K_t_..._do_causal_t`: compile-time
+  aligned, no bounds checks -> our best kernel got an aligned twin (`<variant>_a`, AL: no per-slot key check), chosen
+  per call when (pos + t) % 32 == 0 (72 accuracy tests green).
+
+### Current gap (reference v2, 2026-12-03, sg8_lzflf incl. the aligned twin, 10 blocks per shape)
+
+| shape | MLX ms | ours ms | ours / MLX | per-block | status |
+|---|---|---|---|---|---|
+| 512 @ 0 | 0.571 | 0.471 | 0.825 | 0.805-0.835 | ahead |
+| 2048 @ 0 | 5.119 | 4.953 | 0.968 | 0.946-0.997 | ahead |
+| 2048 @ 2048 | 14.852 | 14.961 | 1.007 | 0.955-1.047 | parity (<= +1 %) |
+| 2048 @ 6144 | 35.234 | 37.032 | **1.051** | 0.939-1.113 | **behind 5 %: the open item** |
+
 ## 3. Where we are (best own = `sg8_lzflf`: lazy rescale + float Q / K fragments + longest-first)
 
 Same-method rounds (2026-12-03, 2 rounds, before the drift was understood), ms, MLX vs ours:

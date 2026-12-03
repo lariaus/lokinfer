@@ -30,7 +30,7 @@ struct LkF16gGqaParams {  // = LkF16oGqaParams (f16_fused.metal)
   float scale;
 };
 
-template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32, bool SGB = false, int SPL = 2, bool QH = true, bool SGL = true, int DBG = 0, int OSPL = 1, bool SKV = false, bool QTG = false, bool LZ = false, bool PI = false, bool LB = false, bool TS = false, bool LF = false, int PVO = 0>
+template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32, bool SGB = false, int SPL = 2, bool QH = true, bool SGL = true, int DBG = 0, int OSPL = 1, bool SKV = false, bool QTG = false, bool LZ = false, bool PI = false, bool LB = false, bool TS = false, bool LF = false, int PVO = 0, bool AL = false>
 [[kernel, max_total_threads_per_threadgroup(32 * NSG)]] void lk_f16g_attn_gqa(
     const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]], const device half* vc [[buffer(2)]],
     const device long* posp [[buffer(3)]], device half* out [[buffer(4)]], constant LkF16gGqaParams& p [[buffer(5)]],
@@ -129,7 +129,9 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
       const short r = slot / (HD / 8), c = (slot % (HD / 8)) * 8;
       pk[i] = uint4(0);
       pv[i] = uint4(0);
-      if (((QV % NT) == 0 || slot < QV) && kb + r < nKeys) {
+      // AL (2026-12-03; MLX runs steel_attention ..._align_Q_t_align_K_t: no bounds checks when the keys fill whole
+      // blocks): the host picks this twin only when (pos + t) % BK == 0, so every fetched row is a written key
+      if (((QV % NT) == 0 || slot < QV) && (AL || kb + r < nKeys)) {
         if (PI) {
           pk[i] = *(const device uint4*)kp[i];
           pv[i] = *(const device uint4*)vp[i];
@@ -504,6 +506,11 @@ lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, false, false, 0, 1, false
     constant LkF16gGqaParams&, ushort, ushort, uint3);
 template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzflf_pvo2")]] [[kernel]] void
 lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, false, false, 0, 1, false, false, true, false, false, false, true, 2>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+// aligned twin of the best kernel (no per-slot key bounds check), 2026-12-03
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzflf_a")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, false, false, 0, 1, false, false, true, false, false, false, true, 0, true>(
     const device half*, const device half*, const device half*, const device long*, device half*,
     constant LkF16gGqaParams&, ushort, ushort, uint3);
 template [[host_name("lk_f16g_attn_gqa_dbg_nopv")]] [[kernel]] void lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, true, true, 1>(
