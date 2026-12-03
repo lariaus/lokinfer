@@ -86,4 +86,18 @@ Gains kept: lazy rescale (-1 %), float fragments (-0.7 %), longest-first (-2.4 %
 4. If 1-3 leave a gap: new research pass aimed at long-KV FlashAttention steady state on Apple GPUs (MFA's traversal
    block, llama.cpp's ncpsg), with the counter deltas of 1-3 as input.
 
+   **Step 4 research (2026-12-03; MLX sdpa.cpp: steel on M2 Max hd 128 = BQ 32, BK 16, WM 4, WN 1; steel_attention.h P V
+   = output fragment outer / key inner + simdgroup_barrier pair per V load; metal-benchmarks + dougallj register cache;
+   MFA half Q / K / V on M1 / M2).** Tested: steel's P V order on our best kernel (pvo1) 2048 @ 6144 1.016 / 1.002,
+   @ 2048 0.975 / 0.998 (bit-identical) = neutral -- the compiler already issues our P V as consecutive MMAs per O
+   fragment (2026-12-01 native-code note); + steel's fences (pvo2) 1.665-1.697 = no.
+5. **Faithful own replica of steel's whole structure, then bisect.** Single steel features moved into our GQA-packed
+   kernel have not transferred (K transpose x5, Q in threadgroup memory, fences, P V order, 4 simdgroups): each works
+   inside steel's whole design. Write `lk_f16g_attn_rep` from scratch in our own code with steel's complete structure
+   (1 q head x 32 queries per threadgroup, 4 simdgroups x 8 rows, 16-key blocks, Q staged in threadgroup memory,
+   K written transposed during the device -> threadgroup copy, one shared K / V buffer, 4 barriers per block, V copy
+   issued before the softmax, float fragments, fences as steel). Exit A: replica ~= MLX at 2048 @ 6144 -> parity with own
+   code. Exit B: replica slower -> its own code differs in detail; compare its disassembly with steel's. Then bisect
+   replica vs sg8_lzflf one difference at a time to find what our kernel misses at long KV.
+
 Each step's result goes into this file and the Mac diary the same day; the status line reports the gap per shape.

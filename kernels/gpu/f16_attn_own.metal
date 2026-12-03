@@ -30,7 +30,7 @@ struct LkF16gGqaParams {  // = LkF16oGqaParams (f16_fused.metal)
   float scale;
 };
 
-template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32, bool SGB = false, int SPL = 2, bool QH = true, bool SGL = true, int DBG = 0, int OSPL = 1, bool SKV = false, bool QTG = false, bool LZ = false, bool PI = false, bool LB = false, bool TS = false, bool LF = false>
+template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32, bool SGB = false, int SPL = 2, bool QH = true, bool SGL = true, int DBG = 0, int OSPL = 1, bool SKV = false, bool QTG = false, bool LZ = false, bool PI = false, bool LB = false, bool TS = false, bool LF = false, int PVO = 0>
 [[kernel, max_total_threads_per_threadgroup(32 * NSG)]] void lk_f16g_attn_gqa(
     const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]], const device half* vc [[buffer(2)]],
     const device long* posp [[buffer(3)]], device half* out [[buffer(4)]], constant LkF16gGqaParams& p [[buffer(5)]],
@@ -305,6 +305,24 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
     if (DBG != 1) {
     // P V: per key step, the FD V fragments in groups of VG reads then VG MMAs
     constexpr short VG = 1;  // 8 reads then 8 MMAs (+ fences): 2048 @ 0 5.0 -> 8.0 ms (2026-12-01)
+    // PVO (parity plan step 4, 2026-12-03; research: MLX steel's P V loop is output-fragment OUTER, key-fragment inner,
+    // so each O fragment takes its key steps back to back and stays in the register cache (dougallj applegpu "Register
+    // Cache"; metal-benchmarks: FMA with one changing operand = 2x the issue rate); ours changed O on every MMA):
+    // 1 = d outer / jj inner; 2 = + steel's simdgroup_barrier(mem_none) pair around each V load (BD >= 128)
+    if constexpr (PVO > 0) {
+      _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
+        _Pragma("clang loop unroll(full)") for (short jj = 0; jj < FK; jj++) {
+          simdgroup_float8x8 vf;
+          if (PVO > 1) simdgroup_barrier(mem_flags::mem_none);
+          thread auto& e = vf.thread_elements();
+          const half2 v = *(const threadgroup half2*)(Vp + (jj * 8 + fr) * LD + d * 8 + fc);
+          e[0] = float(v.x);
+          e[1] = float(v.y);
+          if (PVO > 1) simdgroup_barrier(mem_flags::mem_none);
+          simdgroup_multiply_accumulate(O[d], S[jj], vf, O[d]);
+        }
+      }
+    } else
     _Pragma("clang loop unroll(full)") for (short jj = 0; jj < FK; jj++) {
       _Pragma("clang loop unroll(full)") for (short d0 = 0; d0 < FD; d0 += VG) {
         simdgroup_float8x8 vf[VG];  // (k = key, n = dim): element (fr, fc / fc + 1) = V[key jj*8 + fr][dim d*8 + fc (+1)]
@@ -477,6 +495,15 @@ lk_f16g_attn_gqa<128, 4, 8, false, false, 32, false, 2, false, false, 0, 1, fals
 // parity plan step 3 (H3 accumulator sets): the best kernel with SPL = 1 (one S accumulator set), 2026-12-03
 template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzflf_spl1")]] [[kernel]] void
 lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 1, false, false, 0, 1, false, false, true, false, false, false, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+// parity plan step 4: steel's P V order on the best kernel (pvo1), + V-load fences (pvo2), 2026-12-03
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzflf_pvo1")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, false, false, 0, 1, false, false, true, false, false, false, true, 1>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzflf_pvo2")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, false, false, 0, 1, false, false, true, false, false, false, true, 2>(
     const device half*, const device half*, const device half*, const device long*, device half*,
     constant LkF16gGqaParams&, ushort, ushort, uint3);
 template [[host_name("lk_f16g_attn_gqa_dbg_nopv")]] [[kernel]] void lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, true, true, 1>(

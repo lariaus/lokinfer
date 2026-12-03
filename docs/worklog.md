@@ -1908,3 +1908,4 @@ Night (phone back, autonomous):
 - 2026-12-03 09:01 (iPhone): time split QK+sm 1.0 / PV 0.93 ms per 1k keys (MLX 1.58 total); trace drive fixed; A20 counters not reachable from CLI.
 - 2026-12-03 09:10 (Mac attn parity) step 0: 6-round median ours/MLX 512@0 0.829, 2048@0 0.998, 2048@2048 0.980, 2048@6144 1.046 (only loser).
 - 2026-12-03 09:16 (Mac attn parity) steps 1-3 refuted (sg4 +10 %, no-prefetch neutral, SPL 1 neutral); long-KV split PV 48 / QK 44 / softmax 8 %; step 4 research running.
+- 2026-12-03 09:23 (Mac attn parity) step 4: pvo1 neutral, pvo2 +67 %; step 5 = faithful own replica of steel + bisect.
