@@ -1896,3 +1896,5 @@ Night (phone back, autonomous):
 - 2026-12-03 04:14 (Mac): counters side by side (ours vs MLX via the new ext: target): same ALU total + occupancy, ~8 % non-math ALU overhead in ours = the gap; lines tool fixed (static counts). Phone with the user (flag set).
 - 2026-12-03 04:17 (Mac): lzpi no gain; autotune attention workload is noisy (to_cpu copy) -> tooling fix needed.
 - 2026-12-03 04:18 (tools): autotune Mac runner now times GPU busy (cb times); attention workloads GPU-resident; validated vs A/B. Rule: --base own kernel so no MLX arm.
+- 2026-12-03 04:26 (Mac): ablation counters: non-math ALU sits in the QK half (~11 of 13 points), not P V; next: K staging/transpose (research first).
+- 2026-12-03 04:27 (Mac): lzkt +12-14 % (no).

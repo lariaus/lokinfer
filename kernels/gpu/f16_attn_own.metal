@@ -362,6 +362,12 @@ template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzpi")]] [[kernel]] void
 lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, true, true, 0, 1, false, false, true, true>(
     const device half*, const device half*, const device half*, const device long*, device half*,
     constant LkF16gGqaParams&, ushort, ushort, uint3);
+// KT + LZ (2026-12-03): K tile stored transposed (steel's BlockLoaderT: per-element stores), plain per-lane K reads,
+// lazy rescale; counters put ~11 of our 13 non-math ALU points in the Q K^T half
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzkt")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 8, true, true, 32, false, 2, true, false, 0, 1, false, false, true, false>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
 template [[host_name("lk_f16g_attn_gqa_dbg_nopv")]] [[kernel]] void lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, true, true, 1>(
     const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
     ushort, ushort, uint3);

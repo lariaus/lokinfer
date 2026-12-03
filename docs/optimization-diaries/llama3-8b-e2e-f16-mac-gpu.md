@@ -733,3 +733,14 @@ pipelining, block-not-spin waits.
   ranked sg8 / lz / lzpi inconsistently across positions (+-5-9 %): its workload copies the 16 MB output to the CPU
   every call (to_cpu), so it is NOT a kernel-time workload -- fix it to time the GPU op only before using it again.
   Open: locate the non-math ALU per execution (an instruction count of the K-loop body only, or per-phase ablations).
+- Per-phase attribution of the non-math ALU (2026-12-03, `prof-lokinfer counters` on the measurement-only ablations,
+  2048 @ 6144; ALU / F32 / non-math = ALU - F32): full sg8_lz 82.3 / 69.2 / 13.1 %; without P V (dbg_nopv) 82.2 / 66.4 /
+  15.8 %; without softmax (dbg_nosm) 85.0 / 74.0 / 11.0 %; MLX steel 81.4 / 76.2 / 5.2 %. -> P V is not the overhead;
+  the softmax ~2 points; ~11 points live in the Q K^T half (K fetch + staging, transposed simdgroup_load of K
+  fragments, the S loop). Steel stores K transposed once into threadgroup memory (BlockLoaderT) and reads plain
+  fragments; ours reads K row-major with transposed simdgroup_loads. Our KT variant (2026-12-01) was slower but used
+  scalar stores. Next: research Apple transposed simdgroup_load cost + a vector-store transposed K tile.
+- Transposed K tile + lazy rescale (sg8_lzkt; steel's BlockLoaderT stores K transposed element by element -- read in
+  the scratchpad source copy; search: no public numbers on transposed simdgroup_load vs transposed staging on Apple
+  GPUs; 8 tests green): fixed autotuner (GPU time, base = own sg8_lz, no MLX arm) at 2048 @ 0 / 2048 / 6144: +13.9 /
+  +13.5 / +12.1 % -> no. Our transposed simdgroup_load of row-major K stays.

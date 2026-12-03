@@ -3651,7 +3651,7 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       s->ownSg = v.find("sg4") != std::string::npos ? 4 : 8;
       s->ownG = 4;
     }
-    if (v.find("_qtg") != std::string::npos || v.find("_sgb") != std::string::npos || v.find("_lz") != std::string::npos || v.find("_lzpi") != std::string::npos) {  // 2026-12-02 v1 variants, hd 128
+    if (v.find("_qtg") != std::string::npos || v.find("_sgb") != std::string::npos || v.find("_lz") != std::string::npos || v.find("_lzpi") != std::string::npos || v.find("_lzkt") != std::string::npos) {  // 2026-12-02 v1 variants, hd 128
       s->own[1] = pc.gpu->pipeline("lk_f16g_attn_gqa_hd128_g4_" + v);
       s->own[0] = nullptr;
       s->ownG = 4;
