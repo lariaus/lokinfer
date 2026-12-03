@@ -1891,3 +1891,4 @@ Night (phone back, autonomous):
 - 2026-12-03 03:22: Mac own attention lazy rescale -1 % (own vs own); iPhone QR / gqa2 race running (46 phone tests green).
 - 2026-12-03 03:27 (iPhone L1): qr / gqa2 / gqa2r all no win (diary); race stopped after round 1; next: research + per-block profile. Mac split-D build/test now.
 - 2026-12-03 03:28 (Mac): split-D attention 1.29-1.35x own sg8_lz on long chunks (0.925 at 128 rows): no.
+- 2026-12-03 03:30 (iPhone L1): found MLX nax uses relaxed_precision matmuls (ours: precise) -> variant 15; tests green; race running.

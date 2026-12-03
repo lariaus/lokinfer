@@ -601,7 +601,7 @@ def test_attention_gqa_decode_split_sizes(cap, pos, kps, monkeypatch, device_nam
 
 # gqa2: both q heads of a kv head per simdgroup (I4.60d); v1 / v2 / v3: f16.attn_tensor_variant (pointer advance / lazy
 # rescale / both; v4 folded scale, v7 all, 2026-11-29): lazy rescale keeps P <= 2^8, whose half rounding is still relative, so the same bound holds
-@pytest.mark.parametrize("kb", ["32", "64", "gqa2", "v1", "v2", "v3", "v4", "v7", "nax", "xp4", "qr", "g2r", "g2v7"])  # nax: f16.attn_nax (L8.20); xp4: f16.attn_tensor_xpack (L8.23)
+@pytest.mark.parametrize("kb", ["32", "64", "gqa2", "v1", "v2", "v3", "v4", "v7", "nax", "xp4", "qr", "g2r", "g2v7", "v15", "xp4v15"])  # nax: f16.attn_nax (L8.20); xp4: f16.attn_tensor_xpack (L8.23)
 @pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd",
                          [c for c in GQA_CASES if c[2] > 1] + [pytest.param(*c, marks=pytest.mark.slow)
                                                                for c in GQA_SLOW])
@@ -611,7 +611,7 @@ def test_attention_gqa_tensor_ops(cap, pos, t, q_heads, kv_heads, hd, kb, device
     2^-11 max|v| per output (the weights sum to 1 after the division by l)."""
     if device_name != "iphone":
         pytest.skip("tensor-op attention needs an Apple10+ GPU (the setting is ignored elsewhere)")
-    if kb == "xp4" and q_heads % 4:
+    if kb in ("xp4", "xp4v15") and q_heads % 4:
         pytest.skip("f16.attn_tensor_xpack packs 4 q heads per threadgroup")
     q, kc, vc = _gqa_data(cap, pos, t, q_heads, kv_heads, hd, cap + pos + t + hd)
 
@@ -622,6 +622,8 @@ def test_attention_gqa_tensor_ops(cap, pos, t, q_heads, kv_heads, hd, kb, device
                    options={"f16.attn_tensor": "1", **({"f16.attn_nax": "1"} if kb == "nax" else
                                                        {"f16.attn_tensor_xpack": "4", "f16.attn_tensor_sg": "8"} if kb == "xp4" else
                                                        {"f16.attn_tensor_gqa2": "1"} if kb == "gqa2" else
+                                                       {"f16.attn_tensor_variant": "15"} if kb == "v15" else
+                                                       {"f16.attn_tensor_xpack": "4", "f16.attn_tensor_sg": "8", "f16.attn_tensor_variant": "15"} if kb == "xp4v15" else
                                                        {"f16.attn_tensor_qr": "1"} if kb == "qr" else
                                                        {"f16.attn_tensor_gqa2": "r"} if kb == "g2r" else
                                                        {"f16.attn_tensor_gqa2": "v7"} if kb == "g2v7" else

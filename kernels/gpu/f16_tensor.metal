@@ -607,6 +607,8 @@ struct LktGqaParams {
 //   2 = lazy rescale (FlashAttention-4 / llama.cpp fa_tensor): the running max only moves when a row's block max exceeds
 //       it by > 8 (log2 domain, P <= 2^8 stays exact enough in half), and O is rescaled only when some row moved;
 //   4 = scale folded into the exponent (FlashAttention-2: exp2(fma(s, scale, -m)), max over the raw scores).
+//   8 = relaxed_precision matmul2d for Q K^T and P V (2026-12-03, research: MLX's attention_nax builds both matmuls with
+//       relaxed_precision = true; ours used false) -- the reference engine's own numerics.
 // AL = 1 (2026-12-01, MLX's align_K as a compile-time constant): the host saw (pos + t) % KB == 0, so every key block
 // is loaded unguarded: all its rows are written keys (rows past this simdgroup's causal end are masked by the edge
 // test; rows past pos + t would be unwritten cache, possibly NaN, and 0 * NaN poisons P V); no safe-load path.
@@ -688,9 +690,9 @@ template <int HD, int KB, int G = 1, int V = 0, int AL = 0, int XP = 1, bool QR 
           if (QR) {
             lkt_hfrag qf;
             lkt_fload_safe(qf, qbase + g * HD + c * 16, ldq, sc, qrows, short(16));
-            lkt_fmma<true, false>(S[g][2 * pp], S[g][2 * pp + 1], qf, b0, b1);
+            lkt_fmma<true, (V & 8) != 0>(S[g][2 * pp], S[g][2 * pp + 1], qf, b0, b1);
           } else {
-            lkt_fmma<true, false>(S[g][2 * pp], S[g][2 * pp + 1], Qf[QR ? 0 : g][QR ? 0 : c], b0, b1);
+            lkt_fmma<true, (V & 8) != 0>(S[g][2 * pp], S[g][2 * pp + 1], Qf[QR ? 0 : g][QR ? 0 : c], b0, b1);
           }
         }
       }
@@ -756,7 +758,7 @@ template <int HD, int KB, int G = 1, int V = 0, int AL = 0, int XP = 1, bool QR 
           lkt_fload_safe(v1, VBLK(16 * b) + (c2 + 1) * 16, ldk, sc, kr[b], short(16));
         }
         LKT_UNROLL
-        for (short g = 0; g < G; g++) lkt_fmma<false, false>(Of[g][c2], Of[g][c2 + 1], P[g], v0, v1);
+        for (short g = 0; g < G; g++) lkt_fmma<false, (V & 8) != 0>(Of[g][c2], Of[g][c2 + 1], P[g], v0, v1);
       }
     }
   }
@@ -811,6 +813,10 @@ template [[host_name("lk_f16t_attn_gqa2r_nax_hd64")]] [[kernel]] decltype(lk_f16
 template [[host_name("lk_f16t_attn_gqa2r_nax_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 2, 7, 0, 1, true>) lk_f16t_attn_gqa_nax<128, 32, 2, 7, 0, 1, true>;
 template [[host_name("lk_f16t_attn_gqa2v7_nax_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 2, 7>) lk_f16t_attn_gqa_nax<64, 32, 2, 7>;
 template [[host_name("lk_f16t_attn_gqa2v7_nax_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 2, 7>) lk_f16t_attn_gqa_nax<128, 32, 2, 7>;
+template [[host_name("lk_f16t_attn_gqa_nax_v15_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 15>) lk_f16t_attn_gqa_nax<64, 32, 1, 15>;
+template [[host_name("lk_f16t_attn_gqa_nax_v15_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 15>) lk_f16t_attn_gqa_nax<128, 32, 1, 15>;
+template [[host_name("lk_f16t_attn_gqa_nax_v15x4_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 15, 0, 4>) lk_f16t_attn_gqa_nax<64, 32, 1, 15, 0, 4>;
+template [[host_name("lk_f16t_attn_gqa_nax_v15x4_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 15, 0, 4>) lk_f16t_attn_gqa_nax<128, 32, 1, 15, 0, 4>;
 template [[host_name("lk_f16t_attn_gqa_nax_kb64_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 64>) lk_f16t_attn_gqa_nax<64, 64>;
 template [[host_name("lk_f16t_attn_gqa_nax_kb64_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 64>) lk_f16t_attn_gqa_nax<128, 64>;
 

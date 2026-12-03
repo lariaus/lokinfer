@@ -3740,6 +3740,7 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       const bool kb64 = kernelSetting(pc, "f16.attn_tensor_kb", "32") == "64";
       std::string name = kb64 ? "lk_f16t_attn_gqa_nax_kb64_hd" : "lk_f16t_attn_gqa_nax_hd";
       if (!kb64 && tv.size() == 1 && tv[0] >= '1' && tv[0] <= '7') name = "lk_f16t_attn_gqa_nax_v" + tv + "_hd";
+      if (!kb64 && tv == "15") name = "lk_f16t_attn_gqa_nax_v15_hd";  // + relaxed-precision matmuls (MLX nax's), 2026-12-03
       s->tensor[h] = pc.gpu->pipeline(name + hds[h]);
       // the compile-time aligned twin (variant 7 only): chosen per call when the key blocks fit the cache
       if (!kb64 && tv == "7" && kernelSetting(pc, "f16.attn_tensor_aligned", "1") == "1")
@@ -3764,7 +3765,9 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
   // f16.attn_tensor_xpack = 4 (2026-12-01, L8.23): variant 7 with the threadgroup's simdgroups = the 4 q heads of a kv head
   if (s->tensor[0] && kernelSetting(pc, "f16.attn_tensor_xpack", "1") == "4")
     for (int h = 0; h < 2; ++h) {
-      s->tensor[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v7x4_hd" + std::string(hds[h]));
+      s->tensor[h] = pc.gpu->pipeline((kernelSetting(pc, "f16.attn_tensor_variant", "7") == "15" ? "lk_f16t_attn_gqa_nax_v15x4_hd"
+                                                                                                 : "lk_f16t_attn_gqa_nax_v7x4_hd") +
+                                      std::string(hds[h]));
       s->tensorA[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v7x4a_hd" + std::string(hds[h]), true);
       s->tensorXp = 4;
     }

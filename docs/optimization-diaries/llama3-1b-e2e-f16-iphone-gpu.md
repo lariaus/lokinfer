@@ -469,3 +469,6 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   re-read 6.849 at 2048 @ 2048 (+18 %, stopped). 3 more local tries without a win -> back online (rule) before the
   next: the gap grows with KV length (x0.95 -> x0.87), so look at the per-KV-block cost (softmax ALU, fragment
   loads, P conversion) -- profile the kernel's instruction mix vs the key-block count first.
+- Relaxed-precision tensor matmuls (variant bit 8, f16.attn_tensor_variant 15; research: MLX attention_nax builds
+  matmul2d(16, 32, 16, ..., relaxed_precision = true) for Q K^T and P V; ours used false; Apple's WWDC26 sample also
+  passes P as float): 22 phone tests green under the same bound. Race v7 / v15 / v15 + XP4 running.
