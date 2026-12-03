@@ -39,9 +39,9 @@ uint32_t u32(int64_t v) { return static_cast<uint32_t>(v); }
 
 void dispatch1d(GpuContext& g, const KernelArgs& a, uint64_t n) { g.dispatch(psoOf(a), n, 1, 1, 256, 1, 1); }
 
-// ---- conv (steel) -----------------------------------------------------------------------------------------
+// ---- conv (lk_mma.h) --------------------------------------------------------------------------------------
 
-// Two tile configs of the same steel conv: 64x64 (default) and 32x32. The 2-D path (runConv2dNhwc) picks 32x32 per
+// Two tile configs of the same conv: 64x64 (default) and 32x32. The 2-D path (runConv2dNhwc) picks 32x32 per
 // call when the 64x64 grid would have fewer threadgroups than kSmallGrid (too few to fill the GPU's cores); the 1-D
 // Kokoro path (runConvLc) always uses 64x64.
 struct ConvPsos {
@@ -61,15 +61,10 @@ Status prepareConv(PrepareCtx& pc, const Op&, void** state) {
 }
 void destroyConv(void* s) { delete static_cast<ConvPsos*>(s); }
 
-// Mirrors MLXConvParams<2> / ImplicitGemmConv2DParams (third_party/mlx_steel/.../steel/conv/params.h).
-struct MLXConvParams2 {
-  int N, C, O, iS[2], wS[2], oS[2], str[2], pad[2], kdil[2], idil[2];
-  int64_t in_strides[4], wt_strides[4], out_strides[4];
-  int groups;
-  bool flip;
-};
-struct ImplicitGemmConv2DParams {
-  int M, N, K, gemm_k_iterations, inp_jump_w, inp_jump_h, inp_jump_c, tiles_n, tiles_m, swizzle_log;
+// Mirrors lkm::ConvParams (kernels/gpu/lk_mma.h).
+struct LkConvParams {
+  int N, C, O, H, W, KH, KW, Ho, Wo, sh, sw, ph, pw, dh, dw;
+  int M, k_iters, tiles_n, tiles_m, swizzle_log;
 };
 struct LcConvEpilogue {
   float scale;
@@ -85,16 +80,12 @@ void runConvLc(ExecCtx& ctx, const KernelArgs& a) {
   const int L = int(n[0]), Ci = int(n[1]), Co = int(n[2]), K = int(n[3]);
   const int outPtr = Res ? 4 : 3, outInt = Res ? 8 : 6;
   const int lo = int(n[outInt]), d = int(n[outInt + 2]), pad = int(n[outInt + 3]), s = int(n[outInt + 4]);
-  MLXConvParams2 cp{1, Ci, Co, {1, L}, {1, K}, {1, lo}, {1, s}, {0, pad}, {1, d}, {1, 1},
-                    {int64_t(L) * Ci, int64_t(L) * Ci, Ci, 1}, {int64_t(K) * Ci, int64_t(K) * Ci, Ci, 1},
-                    {int64_t(lo) * Co, int64_t(lo) * Co, Co, 1}, 1, false};
   const auto* cps = static_cast<const ConvPsos*>(a.state);
   // 64x64x16 tiles: on Kokoro rand510 (Mac GPU) 64x64x32, 128x64 and 64x128 were 4-8 % slower E2E (prof-lokinfer
   // A/B 2026-11-01), despite the ~22 % occupancy of 64x64x16.
   constexpr int bm = 64, bn = 64, bk = 16;
-  const int tn = (Co + bn - 1) / bn, tm = (lo + bm - 1) / bm, ijw = Ci * d;  // Kokoro shapes: always 64x64 by default
-  ImplicitGemmConv2DParams gp{lo, Co, K * Ci, K * ((Ci + bk - 1) / bk), ijw, L * Ci - (K - 1) * ijw,
-                              bk - (K - 1) * ijw, tn, tm, 0};
+  const int tn = (Co + bn - 1) / bn, tm = (lo + bm - 1) / bm;  // Kokoro shapes: always 64x64 by default
+  LkConvParams cp{1, Ci, Co, 1, L, 1, K, 1, lo, 1, s, 0, pad, 1, d, lo, K * ((Ci + bk - 1) / bk), tn, tm, 0};
   LcConvEpilogue epi{Res ? static_cast<float>(a.floats[0]) : 1.f, 1u, Res ? 1u : 0u, 0u};
   g.beginDispatch();
   bindArg(g, 0, a, 0);
@@ -103,13 +94,12 @@ void runConvLc(ExecCtx& ctx, const KernelArgs& a) {
   bindArg(g, 3, a, outPtr);
   bindArg(g, 4, a, Res ? 3 : outPtr);
   g.bindParams(5, &cp, sizeof cp);
-  g.bindParams(6, &gp, sizeof gp);
   g.bindParams(7, &epi, sizeof epi);
   g.dispatchThreadgroups(cps->bm64, tn, tm, 1, 32, 2, 2);
 }
 
 // ptrs: x, w, b, [res], out. ints: x(N, H, W, Ci), w(Co, KH, KW, Ci), b(Co), [res(N, Ho, Wo, Co)],
-// out(N, Ho, Wo, Co), padding, stride. NHWC conv2d through the same steel kernel (ResNet-18).
+// out(N, Ho, Wo, Co), padding, stride. NHWC conv2d through the same kernel (ResNet-18).
 template <bool Res, uint32_t Act>
 void runConv2dNhwc(ExecCtx& ctx, const KernelArgs& a) {
   GpuContext& g = *ctx.gpu;
@@ -118,17 +108,13 @@ void runConv2dNhwc(ExecCtx& ctx, const KernelArgs& a) {
             KW = int(n[6]);
   const int o = Res ? 13 : 9, outPtr = Res ? 4 : 3;
   const int Ho = int(n[o + 1]), Wo = int(n[o + 2]), pad = int(n[o + 4]), s = int(n[o + 5]);
-  MLXConvParams2 cp{N, Ci, Co, {H, W}, {KH, KW}, {Ho, Wo}, {s, s}, {pad, pad}, {1, 1}, {1, 1},
-                    {int64_t(H) * W * Ci, int64_t(W) * Ci, Ci, 1}, {int64_t(KH) * KW * Ci, int64_t(KW) * Ci, Ci, 1},
-                    {int64_t(Ho) * Wo * Co, int64_t(Wo) * Co, Co, 1}, 1, false};
   constexpr int bk = 16;
   const int M = N * Ho * Wo;
   const auto* psos = static_cast<const ConvPsos*>(a.state);
   const bool small = ((Co + 63) / 64) * ((M + 63) / 64) < kSmallGrid;
   const int bm = small ? 32 : 64, bn = bm;
   const int tn = (Co + bn - 1) / bn, tm = (M + bm - 1) / bm;
-  const int ijw = Ci, ijh = W * Ci - (KW - 1) * ijw, ijc = bk - (KH - 1) * W * Ci - (KW - 1) * ijw;
-  ImplicitGemmConv2DParams gp{M, Co, KH * KW * Ci, KH * KW * ((Ci + bk - 1) / bk), ijw, ijh, ijc, tn, tm, 0};
+  LkConvParams cp{N, Ci, Co, H, W, KH, KW, Ho, Wo, s, s, pad, pad, 1, 1, M, KH * KW * ((Ci + bk - 1) / bk), tn, tm, 0};
   LcConvEpilogue epi{1.f, 1u, Res ? 1u : 0u, Act};
   g.beginDispatch();
   bindArg(g, 0, a, 0);
@@ -137,7 +123,6 @@ void runConv2dNhwc(ExecCtx& ctx, const KernelArgs& a) {
   bindArg(g, 3, a, outPtr);
   bindArg(g, 4, a, Res ? 3 : outPtr);
   g.bindParams(5, &cp, sizeof cp);
-  g.bindParams(6, &gp, sizeof gp);
   g.bindParams(7, &epi, sizeof epi);
   g.dispatchThreadgroups(small ? psos->bm32 : psos->bm64, tn, tm, 1, 32, 2, 2);
 }

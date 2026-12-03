@@ -1,6 +1,6 @@
 // Kokoro frame-rate GPU kernels, channel-last [L, C] (M4; m2-conv-proof.md: the GPU path is channel-last).
 //
-//   lk_conv1d_lc        steel implicit-GEMM conv (MLX v0.32.4 steel_conv.h body, MIT, third_party/mlx_steel)
+//   lk_conv1d_lc        implicit-GEMM conv on lokinfer's tile core (lk_mma.h: ConvLoaderA / B + BlockMMA)
 //                       with a fused epilogue: + bias[Co] [+ residual], * scale, [ReLU / ReLU6 / leaky 0.2]. Despite the name it is the
 //                       general NHWC conv2d (conv1d = H 1); also used by ResNet-18 (kernels/gpu/vision.metal)
 //   lk_act_lc           act((x - mean) * scale + beta) per channel: snake(alpha) or leaky(slope); affine optional
@@ -20,10 +20,7 @@
 // slots are documented on the kernel (dispatch: kernels/gpu/kokoro_lc.cpp).
 #include <metal_stdlib>
 
-#include "mlx/backend/metal/kernels/utils.h"
-#include "mlx/backend/metal/kernels/steel/gemm/mma.h"
-#include "mlx/backend/metal/kernels/steel/conv/conv.h"
-#include "mlx/backend/metal/kernels/steel/conv/params.h"
+#include "lk_mma.h"
 
 using namespace metal;
 
@@ -57,67 +54,41 @@ struct LcScaleOp {
   METAL_FUNC float apply(float a) const { return a * s; }
 };
 
-// Slots: 0 x [L, Ci], 1 w [Co, K, Ci], 2 bias [Co], 3 out [Lo, Co], 4 residual [Lo, Co] (bound to out when
-// unused), 5 MLXConvParams<2>, 6 ImplicitGemmConv2DParams, 7 LcConvEpilogue.
+// Slots: 0 x [N, H, W, Ci] (conv1d: [L, Ci]), 1 w [Co, KH, KW, Ci], 2 bias [Co], 3 out [M, Co], 4 residual [M, Co]
+// (bound to out when unused), 5 lkm::ConvParams, 7 LcConvEpilogue.
 template <typename T, int BM, int BN, int BK, int WM, int WN>
 [[kernel, max_total_threads_per_threadgroup(WM * WN * 32)]] void lk_conv1d_lc(
     const device T* A [[buffer(0)]], const device T* B [[buffer(1)]], const device T* bias [[buffer(2)]],
-    device T* C [[buffer(3)]], const device T* R [[buffer(4)]],
-    const constant MLXConvParams<2>* params [[buffer(5)]],
-    const constant ImplicitGemmConv2DParams* gemm_params [[buffer(6)]],
+    device T* C [[buffer(3)]], const device T* R [[buffer(4)]], const constant lkm::ConvParams* p [[buffer(5)]],
     const constant LcConvEpilogue* epi [[buffer(7)]], uint3 tid [[threadgroup_position_in_grid]],
     uint simd_gid [[simdgroup_index_in_threadgroup]], uint simd_lid [[thread_index_in_simdgroup]]) {
-  using namespace mlx::steel;
-
-  constexpr bool transpose_a = false;
-  constexpr bool transpose_b = true;
-  constexpr short tgp_padding_a = 16 / sizeof(T);
-  constexpr short tgp_padding_b = 16 / sizeof(T);
-  constexpr short shape_a_cols = (transpose_a ? BM : BK) + tgp_padding_a;
-  constexpr short shape_b_cols = (transpose_b ? BK : BN) + tgp_padding_b;
-  constexpr short shape_a_rows = (transpose_a ? BK : BM);
-  constexpr short shape_b_rows = (transpose_b ? BN : BK);
-  constexpr short tgp_mem_size_a = shape_a_cols * shape_a_rows;
-  constexpr short tgp_mem_size_b = shape_b_cols * shape_b_rows;
+  constexpr short pad = 16 / sizeof(T);
+  constexpr short ld_tgp = BK + pad;
   constexpr short tgp_size = WM * WN * 32;
+  using mma_t = lkm::BlockMMA<T, T, BM, BN, BK, WM, WN, false, true, ld_tgp, ld_tgp>;
+  threadgroup T As[BM * ld_tgp];
+  threadgroup T Bs[BN * ld_tgp];
 
-  using loader_a_t = Conv2DInputBlockLoaderSmallFilter<T, BM, BN, BK, tgp_size, tgp_padding_a>;
-  using loader_b_t = Conv2DWeightBlockLoader<T, BM, BN, BK, tgp_size, tgp_padding_b>;
-  using mma_t = BlockMMA<T, T, BM, BN, BK, WM, WN, transpose_a, transpose_b, shape_a_cols, shape_b_cols>;
-
-  threadgroup T As[tgp_mem_size_a];
-  threadgroup T Bs[tgp_mem_size_b];
-
-  const int tid_y = ((tid.y) << gemm_params->swizzle_log) + ((tid.x) & ((1 << gemm_params->swizzle_log) - 1));
-  const int tid_x = (tid.x) >> gemm_params->swizzle_log;
-  if (gemm_params->tiles_n <= tid_x || gemm_params->tiles_m <= tid_y) return;
-
-  const int c_row = tid_y * BM;
-  const int c_col = tid_x * BN;
-  const int K = gemm_params->K;
-  const int N = gemm_params->N;
-
-  B += c_col * K;
+  const int tid_y = ((tid.y) << p->swizzle_log) + ((tid.x) & ((1 << p->swizzle_log) - 1));
+  const int tid_x = (tid.x) >> p->swizzle_log;
+  if (p->tiles_n <= tid_x || p->tiles_m <= tid_y) return;
+  const int c_row = tid_y * BM, c_col = tid_x * BN, N = p->O;
   C += static_cast<size_t>(c_row) * N + c_col;
 
-  const int2 offsets_a(0, c_row);
-  const int2 offsets_b(0, c_col);
-  loader_a_t loader_a(A, As, offsets_a, params, gemm_params, simd_gid, simd_lid);
-  loader_b_t loader_b(B, Bs, offsets_b, params, gemm_params, simd_gid, simd_lid);
+  lkm::ConvLoaderA<T, BM, BK, ld_tgp, tgp_size> loader_a(A, As, c_row, p, simd_gid, simd_lid);
+  lkm::ConvLoaderB<T, BN, BK, ld_tgp, tgp_size> loader_b(B, Bs, c_col, p, simd_gid, simd_lid);
   mma_t mma_op(simd_gid, simd_lid);
-
-  for (int k = 0; k < gemm_params->gemm_k_iterations; k++) {
+  for (int k = 0; k < p->k_iters; k++) {
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    loader_a.load_unsafe();
-    loader_b.load_unsafe();
+    loader_a.load();
+    loader_b.load();
     threadgroup_barrier(mem_flags::mem_threadgroup);
     mma_op.mma(As, Bs);
     loader_a.next();
     loader_b.next();
   }
-  threadgroup_barrier(mem_flags::mem_none);
 
-  const short2 dims(short(min(BN, N - c_col)), short(min(BM, gemm_params->M - c_row)));
+  const short2 dims(short(min(BN, N - c_col)), short(min(BM, p->M - c_row)));
   if (epi->has_bias) mma_op.apply_epilogue_safe(bias + c_col, 0, 1, dims, LcAddOp());
   if (epi->has_res) mma_op.apply_epilogue_safe(R + static_cast<size_t>(c_row) * N + c_col, N, 1, dims, LcAddOp());
   if (epi->scale != 1.0f) mma_op.apply_epilogue(LcScaleOp{epi->scale});
@@ -129,14 +100,12 @@ template <typename T, int BM, int BN, int BK, int WM, int WN>
 
 template [[host_name("lk_conv1d_lc_f32")]] [[kernel]] void lk_conv1d_lc<float, 64, 64, 16, 2, 2>(
     const device float*, const device float*, const device float*, device float*, const device float*,
-    const constant MLXConvParams<2>*, const constant ImplicitGemmConv2DParams*, const constant LcConvEpilogue*,
-    uint3, uint, uint);
+    const constant lkm::ConvParams*, const constant LcConvEpilogue*, uint3, uint, uint);
 
 // 32x32 tiles: for small outputs (e.g. ResNet's 7x7x512 at batch 1) where 64x64 tiles leave most GPU cores idle.
 template [[host_name("lk_conv1d_lc_f32_bm32")]] [[kernel]] void lk_conv1d_lc<float, 32, 32, 16, 2, 2>(
     const device float*, const device float*, const device float*, device float*, const device float*,
-    const constant MLXConvParams<2>*, const constant ImplicitGemmConv2DParams*, const constant LcConvEpilogue*,
-    uint3, uint, uint);
+    const constant lkm::ConvParams*, const constant LcConvEpilogue*, uint3, uint, uint);
 
 // ---- elementwise / reductions ------------------------------------------------------------------------------
 

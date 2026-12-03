@@ -10,8 +10,7 @@
 //   gemm_bias[_relu]_smallm_f32, gemm_bias[_relu]_sk_f32_*: a, b, bias, out, params, split-K scratch
 #include <metal_stdlib>
 
-#include "mlx/backend/metal/kernels/utils.h"
-#include "mlx/backend/metal/kernels/steel/gemm/gemm.h"
+#include "lk_mma.h"
 
 using namespace metal;
 
@@ -188,8 +187,7 @@ kernel void gemm_bias_relu_smallm_f32(device const float* a [[buffer(0)]], devic
   gemm_smallm_body<2>(a, b, bias, out, part, p, red, flag, tg, tid.xy);
 }
 
-// Steel-tile GEMM + bias [+ ReLU] with optional split-K in ONE dispatch (MLX steel BlockLoader / BlockMMA,
-// third_party/mlx_steel): threadgroup (x, y, z) computes tile (y, x) over the K range of split z. splits = 1: the
+// Tiled GEMM + bias [+ ReLU] with optional split-K in ONE dispatch (lokinfer's tile core, lk_mma.h): threadgroup (x, y, z) computes tile (y, x) over the K range of split z. splits = 1: the
 // epilogue runs on the accumulators (a plain steel GEMM, any tile shape below). splits > 1: partials go to the
 // scratch, the last split of each tile sums them and applies the epilogue (medium M: MNIST B=64 784->128 is 8 tiles
 // of 32x32 without the split).
@@ -206,7 +204,7 @@ template <int TBM, int TBN, int TBK, int WM, int WN, int EPI>
     device float* D [[buffer(3)]], constant GemmSkParams& p [[buffer(4)]], device float* part [[buffer(5)]],
     uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]],
     uint3 tid [[threadgroup_position_in_grid]], uint li [[thread_index_in_threadgroup]]) {
-  using gk = mlx::steel::GEMMKernel<float, float, TBM, TBN, TBK, WM, WN, false, false, false, false, float>;
+  using gk = lkm::Gemm<float, float, TBM, TBN, TBK, WM, WN, false, false, float>;
   threadgroup float As[gk::tgp_mem_size_a];
   threadgroup float Bs[gk::tgp_mem_size_b];
   threadgroup uint flag;

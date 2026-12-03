@@ -63,9 +63,6 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "with f16.gemm_own = 1: the one-loop SwiGLU GEMM (gate + up rows in one weight tile, A staged once per K step)"},
       {"f16.gemm_own_tile", "LOKINFER_F16_GEMM_OWN_TILE", "model",
        "with f16.gemm_own = 1: force that own tile (64x64 / 48x48 / 64x32 / 32x64) for GEMMs with >= f16.steel_big_min_rows rows"},
-      {"f16.tensor_mlx_gemm", "LOKINFER_F16T_MLX_GEMM", "model",
-       "1: plain tensor-op [N, K] GEMMs without an epilogue run MLX's own steel_gemm_fused_nax (vendored, "
-       "f16_gemm_mlxnax.metal; same tile / swizzle rule); 0 = lokinfer's kernel (default). Experiment / reference"},
       {"f16.tensor_tile", "LOKINFER_F16T_TILE", "model", "tensor-op GEMM tile forced for every shape, e.g. 64x128"},
       {"f16.tensor_tile_swiglu", "LOKINFER_F16T_TILE_SWIGLU", "model",
        "tensor-op SwiGLU GEMM (gate|up) tile forced for every shape, e.g. 64x64 (the plain GEMMs keep the automatic tile; "
@@ -135,15 +132,9 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.steel_splitk", "LOKINFER_F16_STEEL_SPLITK", "model",
        "steel f16 GEMMs (transposed B, residual or no epilogue): split K into 2 / 4 slices when the 32x32 grid has "
        "fewer threadgroups than this target and K >= max(M, N); 0 (default) = off"},
-      {"f16.mm_nt", "LOKINFER_F16_MM_NT", "model",
-       "f16 GEMMs on [N, K] weights (no GELU / clamp epilogue; K % 32 == 0): steel (default) or llama "
-       "(lk_f16o_mm_nt: llama.cpp mul_mm's tile / layout structure)"},
       {"f16.attn_prefill_nsg", "LOKINFER_F16_ATTN_PREFILL_NSG", "model",
        "prefill attention (T > 1, lko_flash path): simdgroups per threadgroup (8 query rows each: 1 / 2 / 4 / 8), or a "
        "tune rule on rows (\"rows<=64:1; *:4\"); default 4"},
-      {"f16.mm_nt_wide", "LOKINFER_F16_MM_NT_WIDE", "model",
-       "[N, K] GEMMs with N >= 4096: a tune rule on rows choosing llama (lk_f16o_mm_nt) or steel (\"rows<=96:llama; "
-       "*:steel\"); default steel"},
       {"f16.attn_decode_ne4", "LOKINFER_F16_ATTN_DECODE_NE4", "model",
        "decode attention (T = 1, head dim 128): 1 = lk_f16o_attn_decode_ne4 (4 keys per simdgroup step, 8 lanes per "
        "key, 3-level reductions), 0 = one key per simdgroup step (default)"},
@@ -280,17 +271,6 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "[N, K] f16 GEMMs (+ residual / SwiGLU) with 2 <= M <= this (max 16): lk_f16o_gemm_fr (llama.cpp's few-row "
        "8x8 simdgroup-MMA structure: weights straight into registers, K split across the threadgroup's simdgroups); "
        "0 = off (default)"},
-      {"f16.gemm_thin_tile", "LOKINFER_F16_GEMM_THIN_TILE", "model",
-       "thin tensor-API GEMM (f16.gemm_thin_max_rows): a tune rule on rows picking each simdgroup's block and the K "
-       "split, <TSM>x<TSN>_ks<KS>: 32x32_ks4 (default), 32x32_ks2, 64x32_ks4, 64x32_ks2, 32x64_ks4, 32x64_ks2, 64x64_ks2 "
-       "(e.g. 'rows<=64:32x32_ks4; *:64x32_ks4')"},
-      {"f16.gemm_thin_swiglu", "LOKINFER_F16_GEMM_THIN_SWIGLU", "model",
-       "split SwiGLU on the thin path (f16.swiglu_split + f16.gemm_thin_max_rows): a tune rule on rows picking a fused "
-       "thin SwiGLU GEMM (gate + up per simdgroup, SwiGLU epilogue), <TSM>x<TSN>_ks<KS> in 48x32_ks4, 48x32_ks2, "
-       "32x32_ks4, 32x32_ks2, 32x32_ks1, or off (default: the float gate|up GEMM + a SwiGLU pass)"},
-      {"f16.gemm_thin_max_rows", "LOKINFER_F16_GEMM_THIN_MAX_ROWS", "model",
-       "[N, K] f16 GEMMs with 1 < M <= this (Apple10+ tensor API): lk_f16t_gemm_thin_nt (MLX's thin GEMM: one 32x32 "
-       "block per threadgroup, 4 simdgroups splitting K); 0 = off (default)"},
       {"f16.swiglu_split", "LOKINFER_F16_SWIGLU_SPLIT", "model",
        "w12 gate|up SwiGLU on the direct path (M > 1): fused (default: both K loops in one kernel) or split (one plain "
        "GEMM over the 2N rows + an elementwise SwiGLU), or a rule of them on rows"},
@@ -302,13 +282,11 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "lokinfer's own prefill attention (f16_attn_own.metal; q_heads = 4 kv_heads): a variant (GQA-packed sg4 | sg8 | "
        "sg16 | sg8_lzflfhv ...; steel-structure replica rep2hlv ...) or a rule on keys = pos + t picking one per call, "
        "e.g. 'keys<=3072:sg8_lzflfhv; *:rep2hlv' (2026-12-03: parity with MLX); off (default) = the other routes"},
+      {"f16.attn_own_rows", "LOKINFER_F16_ATTN_OWN_ROWS", "model",
+       "with an f16.attn_own keys rule: a rule on rows = T checked first, choosing an own variant or 'keys' (defer to the "
+       "keys rule), e.g. 'rows<=64:sg4_lzflf; *:keys' (2026-12-03: few new rows over a long cache want more threadgroups)"},
       {"f16.attn_own_max_t", "LOKINFER_F16_ATTN_OWN_MAX_T", "model",
        "with f16.attn_own: use the own attention only for prefill chunks of at most this many rows (0 = every chunk)"},
-      {"f16.attn_steel", "LOKINFER_F16_ATTN_STEEL", "model",
-       "prefill attention (T > 1, simdgroup path; before f16.attn_flash2): lk_f16o_attn_steel, MLX steel_attention's "
-       "body on its vendored steel/attn loaders and MMA (K staged transposed, float MMA inputs): off (default), bk16_h0 "
-       "(MLX's query-block order; + _s: V in its own buffer, _l: lazy O rescale, _sl: both), bk16_h1 / bk32_h1 "
-       "(longest blocks first), or a tune rule of them on keys (pos + T)"},
       {"f16.attn_flash2", "LOKINFER_F16_ATTN_FLASH2", "model",
        "prefill attention (T > 1, simdgroup path): lko_flash2 variant bk{8,16,32}_q{0,1}_f{0,1} (bk8: q0_f0, q0_f1, q1_f1) (key tile, Q in "
        "threadgroup memory, load fences); empty / off (default) = lko_flash"},
@@ -317,11 +295,6 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.attn_tensor_gqa2", "LOKINFER_F16_ATTN_TENSOR_GQA2", "model",
        "tensor-op prefill attention (Apple10+): 1 = both q heads of a kv head per simdgroup, sharing every K / V load "
        "(I4.60d); 0 = one head per simdgroup (default)"},
-      {"f16.attn_nax_hm", "LOKINFER_F16_ATTN_NAX_HM", "model",
-       "1: f16.attn_nax reads K / V head-major [kv_heads, cap, hd] (layout experiment for kernel races; hd 64 only)"},
-      {"f16.attn_nax", "LOKINFER_F16_ATTN_NAX", "model",
-       "1: prefill attention on MLX steel_attention_nax's structure (f16_attn_nax.metal; Apple10+ only): 4 simdgroups x 16 "
-       "rows, 32-key blocks, K / V from device memory; 0 = lk_f16t_attn_gqa_nax (default)"},
       {"f16.attn_tensor_sg", "LOKINFER_F16_ATTN_TENSOR_SG", "model",
        "tensor-op prefill attention: simdgroups (16 query rows each) per threadgroup: 1, 2, 4 (default), 8"},
       {"f16.attn_tensor_kb", "LOKINFER_F16_ATTN_TENSOR_KB", "model", "tensor-op prefill attention: keys per block, 32 (default) or 64"},
@@ -360,18 +333,24 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"gpu.resident_at_load", "LOKINFER_GPU_RESIDENT_AT_LOAD", "model",
        "1 (default): commit + request GPU residency of the model's buffers when it is created (load pays ~240 ms per "
        "2.6 GB instead of the first call), 0: on the first call"},
-      {"f16.gemm_acc16", "LOKINFER_F16_GEMM_ACC16", "model",
-       "steel f16 GEMMs (prefill unpack path, encoder): 1 = f16 accumulators (MFA's default; lossy vs the f32 "
-       "reference, opt-in), 0 = f32 (default)"},
       {"f16.gemm_few2_max_rows", "LOKINFER_F16_GEMM_FEW2_MAX_ROWS", "model",
        "17 <= M <= N (up to 48): [N, K] GEMMs on lk_f16o_gemm_fr2 (few-row MMA with staged activations, all rows in one "
        "block: weights read once); 0 = off (default)"},
       {"f16.gemm_frag16", "LOKINFER_F16_GEMM_FRAG16", "model",
-       "1: steel GEMMs (default 64x64 / 32x32 tiles, incl. SwiGLU) keep A / B register fragments in half with float "
-       "accumulators (MLX steel converts them to float; lk_steel_mix.h); 0 = off (default)"},
-      {"f16.gemm_acc_chunk", "LOKINFER_F16_GEMM_ACC_CHUNK", "model",
-       "2 / 4 / 8 / 16: steel GEMMs (default tiles, incl. SwiGLU) accumulate in half over that many 32-wide K steps, "
-       "then add into float accumulators (bounded f16 accumulation error, less register energy); 0 = off (default)"},
+       "1: tiled f16 GEMMs (default 64x64 / 32x32 tiles, plain + SwiGLU) keep A / B register fragments in half with float "
+       "accumulators (exact: half x half fits in float); 0 = float fragments (default)"},
+      {"f16.swiglu_il", "LOKINFER_F16_SWIGLU_IL", "model",
+       "fused SwiGLU GEMMs on [N, K] weights run lk_f16o_gemm_swiglu_il_<tile> (gate / up rows interleaved by the loader: one "
+       "accumulator set): 64x64x16_1x2, 64x64x32_2x2, 32x64x32_2x2, 32x32x32_2x2; empty / off (default) = the two-loop kernel"},
+      {"f16.cert_dense", "LOKINFER_F16_CERT_DENSE", "model",
+       "1: lm_head_argmax_cert_opt runs the dense head (f16.lm_head_ks kernel) + lk_argmax_f32 instead of the 6-bit screen "
+       "(same token bit for bit; faster on the M2 Max); 0 (default) = the certified screen"},
+      {"f16.rope_kv_v4", "LOKINFER_F16_ROPE_KV_V4", "model",
+       "1: rope_kv_opt (head dim 128) runs lk_f16o_rope_kv_v4_hd128 (half4 per thread, 16 threads per head; bit-identical); "
+       "0 (default) = the half2-per-lane kernel"},
+      {"f16.cert_k", "LOKINFER_F16_CERT_K", "model",
+       "lm_head_argmax_cert_opt survivor cap: 256 (default), 16384 or 32768 (rows above the cap fall back to every row; a hard "
+       "token on Llama 8B leaves ~8k survivors)"},
       {"f16.gemv_nk", "LOKINFER_F16_GEMV_NK", "model",
        "[N, K] / w12 GEMV shape <simdgroups>x<columns per simdgroup>: 4x2 (default), 8x2, 4x4, 2x4, 8x4, 16x2, 16x4"},
       {"f16.lm_head_w12", "LOKINFER_F16_LM_HEAD_W12", "model",

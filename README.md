@@ -209,5 +209,5 @@ off unless lokinfer is the top-level project), on macOS and iOS.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). `third_party/mlx_steel` is from [MLX](https://github.com/ml-explore/mlx) (MIT,
-Apple Inc.), license included there.
+MIT, see [LICENSE](LICENSE). lokinfer contains no MLX code (the vendored MLX kernels were removed on 2026-12-03;
+the build fails if MLX sources or includes come back: cmake/LokiMetal.cmake).

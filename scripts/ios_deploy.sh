@@ -20,6 +20,14 @@ UDID=$(scripts/lk-config iphone_udid 2>/dev/null)
 [ -n "$UDID" ] || UDID=$(xcrun devicectl list devices 2>/dev/null | grep physical | grep -v unavailable \
   | grep -oE '[0-9A-F]{8}-[0-9A-F]{16}' | head -1)
 [ -n "$UDID" ] || { echo "no connected physical iPhone" >&2; exit 2; }
+# 2026-12-03: the phone came back on Wi-Fi only (CoreDevice "Transport Type: localNetwork"): the console stream dropped,
+# the tunnel re-addressed and the remote executor's clients stalled for an hour while every probe looked like a server
+# bug. The benches and the remote executor need the USB cable: say so up front.
+TRANSPORT=$(xcrun devicectl device info details --device "$UDID" 2>/dev/null | sed -n 's/.*Transport Type: //p' | head -1)
+if [ "$TRANSPORT" = "localNetwork" ]; then
+  echo "ios_deploy: the iPhone is connected over '$TRANSPORT', not USB: plug in the USB cable (remote executor / benches need it)" >&2
+  [ -n "$LOKINFER_ALLOW_WIRELESS" ] || exit 4
+fi
 BUILD=build/ios-xcode
 BUNDLE=$(scripts/lk-config ios_bundle_id)
 # The build loads every Mac core: hold the Mac bench lock so it never lands inside a Mac timing run (2026-11-02:

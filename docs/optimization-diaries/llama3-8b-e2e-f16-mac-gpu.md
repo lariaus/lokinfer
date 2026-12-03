@@ -814,3 +814,11 @@ pipelining, block-not-spin waits.
   *:rep2hlv" -> prefill attention on the default path is lokinfer's own code (parity or better at every E2E shape);
   the vendored MLX steel attention is no longer called for Llama prefill. Revert = remove the key. 8B golden tests
   (greedy tokens + logit bounds) re-run on the new default.
+
+## 2026-12-03 (late) -- L1 Mac re-race after the MLX removal (interleaved GPU time, bench/external/ab_gpu_time.py)
+Fixed today: gate|up (f16.swiglu_il, 0.958-0.967), long prefill attention (rep2mh, 16-bit offsets, 0.977-0.978),
+48@1202 attention (f16.attn_own_rows, 0.77), dense LM head (lm_head_ks 8x1, at the DRAM ceiling), decode head
+(f16.cert_dense: the 6-bit certified screen lost on the Mac, 4.73 -> 2.81 ms per token, same token), prefill RoPE + KV
+write (f16.rope_kv_v4, 193 -> 143 us at 2048 rows = DRAM ceiling). Decode attention / GEMVs ahead (chained). Open:
+certified head v2 (a clear head lead), sampling race, the scorecard page; MLX's rope + cache update is not like for
+like (whole-cache slice at pos 0 is free for MLX, 388 us at 6144).

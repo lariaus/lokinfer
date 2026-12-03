@@ -121,8 +121,7 @@ def find_source(function: str) -> tuple[Path, int] | None:
 def compile_air_text(source: Path, out: Path, sdk: str = "macosx", opt: str = "-O3") -> Path:
     """Recompiles one .metal to textual AIR (`metal -S`), with the build's flags (cmake/LokiMetal.cmake)."""
     minver = "-mios-version-min=27.0" if sdk == "iphoneos" else "-mmacosx-version-min=27.0"
-    sh(["xcrun", "-sdk", sdk, "metal", "-std=metal4.1", minver, opt, "-S", "-I", str(ROOT / "third_party" / "mlx_steel"),
-        str(source), "-o", str(out)])
+    sh(["xcrun", "-sdk", sdk, "metal", "-std=metal4.1", minver, opt, "-S", str(source), "-o", str(out)])
     return out
 
 

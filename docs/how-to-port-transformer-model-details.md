@@ -4866,6 +4866,48 @@ the measured ceilings. What the Llama 3 port learned the hard way:
     variant changed the number of barriers per block (an extra barrier cost 13 % in one try). A clean variant that is
     still slower says the idea itself does not pay on this GPU (device-memory fragment loads: +80-94 % on the M2).
     Different own kernels can win different shapes: select per call with a shape rule. 2026-12-03.
+22. **Own code means own code, verified by audit (2026-12-03, MLX removal):** a kernel that includes another project's
+    headers, or a file with an `lk_` name whose body is that project's code with a few edits, is NOT lokinfer's kernel,
+    and every "lokinfer beats X" claim built on it is void. Before calling a kernel ours, line-match it against the
+    reference sources (comments stripped, whitespace collapsed, lines >= ~25 chars; boilerplate like barriers excluded)
+    and scan for the reference's own identifiers (llama.cpp: `tiitg`, `sgitg`, `NL0`, `il0`, `loop_k`; MLX: `k_group`,
+    `Dacc`, `BaseMMAFrag`). A shared design is fine; shared code or names is a port. Method + results:
+    docs/impl-notes/mlx-removal.md. The build refuses MLX includes (cmake/LokiMetal.cmake).
+23. **Removing or retuning a runtime option invalidates saved models (2026-12-03):** .lkm files and exported text
+    packages store every device's runtime options at save time. After editing runtime_options.json or deleting an
+    option, re-export the packages (`models.llama3.export_text 1b|8b`: seconds, blobs are reused) and re-push them to
+    the phone; otherwise old files fail to load ("unknown runtime setting", now skipped with a note) or silently run
+    yesterday's routes (the 8B package from 12-01 lacked f16.attn_own and would have run flash2).
+25. **Compare kernels by interleaved GPU time; then registers before loops (2026-12-03):** wall time per call hides
+    ~0.1 ms of host overhead, N independent calls let the reference overlap kernels, separate runs drift with the GPU
+    clock (+-15 %): bench/external/ab_gpu_time.py (one process, alternating blocks, our command-buffer times, the
+    reference's Metal System Trace intervals; self-check 1.000). When a fused kernel loses to an unfused reference,
+    `prof-lokinfer metal regs` first: the fused SwiGLU's two accumulator sets (101 GPRs) cost the race, not its loop;
+    interleaving gate / up rows in the B loader (one accumulator set) turned 1.013-1.043 into 0.958-0.967.
+25. **Compare kernels by interleaved GPU time; then registers before loops (2026-12-03):** wall time per call hides
+    ~0.1 ms of host overhead, N independent calls let the reference overlap kernels, separate runs drift with the GPU
+    clock (+-15 %): bench/external/ab_gpu_time.py (one process, alternating blocks, our command-buffer times, the
+    reference's Metal System Trace intervals; self-check 1.000). When a fused kernel loses to an unfused reference,
+    `prof-lokinfer metal regs` first: the fused SwiGLU's two accumulator sets (101 GPRs) cost the race, not its loop;
+    interleaving gate / up rows in the B loader (one accumulator set) turned 1.013-1.043 into 0.958-0.967.
+26. **Threadgroup offsets must be 16-bit (`short`) to fold (2026-12-03):** threadgroup addresses are 16-bit on Apple
+    GPUs; with `int` lane offsets (or the simdgroup_load intrinsic, which re-derives lane addresses per call) the
+    compiler cannot fold compile-time fragment offsets into the load immediates and spends an iadd per load
+    (attention: 106 iadd / 51 base registers per key block vs MLX's 34 / 18). `short` lane offsets + `short(constant)`
+    indices: 32 / 18, and the kernel went from 1.004-1.010 to 0.977-0.978 vs MLX. Check: count `threadgroup_load` base
+    registers and immediates in `prof-lokinfer lines` output.
+27. **Size screening caps from a hard real input (2026-12-04):** the certified LM head's 256-survivor cap was tuned on
+    Qwen3-ASR; on Llama 8B a hard real token (BOS, top-2 gap 0.72) leaves ~8k rows inside the 6-bit bound, so every
+    token with a small margin paid screen + all-rows fallback (4.73 ms, slower than dense). Model the bound in numpy on
+    real hidden states first (a BOS hidden is cheap: attention over one key = V), then set the cap: 32768 -> 0.704 vs MLX.
+24. **A phone test run that sits in `sock_recv` with ~0 CPU: FIRST check the transport** (`xcrun devicectl device info
+    details --device UDID | grep 'Transport Type'`): `localNetwork` = Wi-Fi only, no USB cable -> plug it in (2026-12-03: an
+    hour of server debugging; scripts/ios_deploy.sh now refuses wireless). Then it is a server-side stall: check the phone
+    console for "client connected" (absent = the session thread never served the handshake), probe with a fresh
+    `RemoteDevice.connect` (reset by peer = the acceptor is alive, the session thread is stuck), then restart the host
+    (`scripts/ios_stop_host.sh` + `scripts/ios_deploy.sh`). Restarting CoreDeviceService moves the tunnel to a new
+    address and kills the console stream: redeploy afterwards to get the console back. Always pass `--device=iphone`
+    (LOKINFER_IPHONE alone only names the phone; the tests then silently run on the Mac).
 20. **Keep the tools in the repo, not the scratchpad.** Comparison scripts that decide a gap belong under bench/
     (bench/external/ for other engines, bench/kernels/ for own-vs-own) with their setup in the docstring; a session's
     scratchpad is wiped. 2026-12-03.

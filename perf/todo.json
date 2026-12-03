@@ -1,7 +1,44 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-01",
+ "updated": "2026-12-04 02:20",
  "items": [
+  {
+   "status": "doing",
+   "phase": "L",
+   "title": "MLX REMOVAL (user 2026-12-03): every MLX-based / copied kernel replaced by lokinfer's own code (docs/impl-notes/mlx-removal.md)",
+   "eta_hours": 4,
+   "research": "Apple GPU simdgroup_matrix GEMM tiling (llama.cpp ggml-metal mul_mm, metal-benchmarks, ThunderMittens tk-mlx); Metal 4 tensor_ops matmul2d few-row GEMMs",
+   "sub": [
+    {
+     "status": "done",
+     "title": "own GEMM core lk_mma.h under every former steel GEMM / conv; MLX attention ports, thin GEMM port, lk_steel_mix.h, third_party/mlx_steel deleted; build check"
+    },
+    {
+     "status": "done",
+     "title": "Mac kernel tests green (8773 passed)"
+    },
+    {
+     "status": "done",
+     "title": "Mac C++ unit tests (87 passed)"
+    },
+    {
+     "status": "done",
+     "title": "Mac fast suite + slow goldens green (per-file; 1B fixture lifetime fix)"
+    },
+    {
+     "status": "done",
+     "title": "llama.cpp audit: no copied lines; lk_f16o_mm_nt (llama.cpp names) deleted"
+    },
+    {
+     "status": "doing",
+     "title": "iPhone device tests: C++ suite green (736482 assertions); Python GEMM / attention kernel tests running"
+    },
+    {
+     "status": "doing",
+     "title": "Level 1 Mac scorecard recorded (docs/impl-notes/llama3-8b-mac-l1-scorecard.md): all ahead except dense prefill head + RoPE at the DRAM ceiling -> user to judge"
+    }
+   ]
+  },
   {
    "status": "doing",
    "phase": "L",
@@ -339,8 +376,8 @@
    "phases": [
     "L"
    ],
-   "done": 50,
-   "total": 66
+   "done": 56,
+   "total": 74
   }
  ]
 }

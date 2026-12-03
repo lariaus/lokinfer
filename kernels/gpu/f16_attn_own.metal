@@ -1213,7 +1213,11 @@ template [[host_name("lk_f16g_attn_rep_hd128")]] [[kernel]] void lk_f16g_attn_re
 //      zeroes the rest (straight-line code the scheduler can overlap the V load with the softmax in);
 //  (3) finite -FLT_MAX for the running max and the mask (steel's finite_min): no -inf guards in the softmax. Safe:
 //      the loop starts at key 0 and every row sees key 0, so no row's first block is fully masked.
-template <int HD, bool AL, bool HL = false, bool HV = false, bool LZ = false, bool LF = false, int BKR = 16, bool QR = false, bool VD = false, bool SF = false>
+// MH (2026-12-03, L1 Mac long attention): with HL / HV, fill the half fragments with ONE per-lane half2 load from the
+// hoisted lane pointers (qlane / klane / vlane) + compile-time offsets instead of the simdgroup_load intrinsic, which
+// recomputes every lane's address per call (disassembly: 80 loads from 51 base registers, 106 iadds per key block vs
+// MLX's 34 with immediates up to 722 from 18 bases). Same lane mapping as simdgroup_load: row fr, columns fc, fc + 1.
+template <int HD, bool AL, bool HL = false, bool HV = false, bool LZ = false, bool LF = false, int BKR = 16, bool QR = false, bool VD = false, bool SF = false, bool MH = false>
 [[kernel, max_total_threads_per_threadgroup(128)]] void lk_f16g_attn_rep2(
     const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]], const device half* vc [[buffer(2)]],
     const device long* posp [[buffer(3)]], device half* out [[buffer(4)]], constant LkF16gGqaParams& p [[buffer(5)]],
@@ -1256,6 +1260,8 @@ template <int HD, bool AL, bool HL = false, bool HV = false, bool LZ = false, bo
   const device half* const vdev = vc + kvh * HD;  // VD: this kv head's V rows
   threadgroup half* const kdst = KV + lcol * LDK + lrow;  // K^T [dim][key]: element e -> kdst[e * LDK]
   threadgroup half* const vdst = KV + lrow * LDV + lcol;  // V [key][dim]
+  // MH: 16-bit lane offsets (threadgroup addresses are 16-bit; short math lets the compiler fold constants)
+  const short qoff = short((sg * 8 + fr) * LDQ + fc), koff = short(fr * LDK + fc), voff = short(fr * LDV + fc);
   const threadgroup half* const qlane = Qs + (sg * 8 + fr) * LDQ + fc;
   const threadgroup half* const klane = KV + fr * LDK + fc;
   const threadgroup half* const vlane = KV + fr * LDV + fc;
@@ -1287,8 +1293,12 @@ template <int HD, bool AL, bool HL = false, bool HV = false, bool LZ = false, bo
       if constexpr (HL) {  // hardware fragment loads (one instruction each, no per-lane address math): half Q / K
         simdgroup_half8x8 qh8, kh8[FK];
         if (QR) qh8 = Qr[QR ? dd : 0];
+        else if (MH) { const half2 v = *(const threadgroup half2*)(&Qs[short(qoff + short(dd * 8))]); qh8.thread_elements()[0] = v.x; qh8.thread_elements()[1] = v.y; }
         else simdgroup_load(qh8, Qs + (sg * 8) * LDQ + dd * 8, LDQ);
-        _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) simdgroup_load(kh8[j], KV + (dd * 8) * LDK + j * 8, LDK);
+        _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) {
+          if (MH) { const half2 v = *(const threadgroup half2*)(&KV[short(koff + short((dd * 8) * LDK + j * 8))]); kh8[j].thread_elements()[0] = v.x; kh8[j].thread_elements()[1] = v.y; }
+          else simdgroup_load(kh8[j], KV + (dd * 8) * LDK + j * 8, LDK);
+        }
         simdgroup_barrier(mem_flags::mem_none);
         _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) simdgroup_multiply_accumulate(S[j], qh8, kh8[j], S[j]);
       } else {
@@ -1379,7 +1389,8 @@ template <int HD, bool AL, bool HL = false, bool HV = false, bool LZ = false, bo
           e[1] = float(eh[1]);
         } else if constexpr (HV) {  // hardware fragment load (half), widened in registers: no per-lane address math
           simdgroup_half8x8 vh;
-          simdgroup_load(vh, KV + (j * 8) * LDV + d * 8, LDV);
+          if (MH) { const half2 v = *(const threadgroup half2*)(&KV[short(voff + short((j * 8) * LDV + d * 8))]); vh.thread_elements()[0] = v.x; vh.thread_elements()[1] = v.y; }
+          else simdgroup_load(vh, KV + (j * 8) * LDV + d * 8, LDV);
           const thread auto& eh = vh.thread_elements();
           e[0] = float(eh[0]);
           e[1] = float(eh[1]);
@@ -1411,6 +1422,12 @@ template [[host_name("lk_f16g_attn_rep2hlv_hd128")]] [[kernel]] void lk_f16g_att
     const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
     ushort, ushort, uint3);
 template [[host_name("lk_f16g_attn_rep2hlv_hd128_a")]] [[kernel]] void lk_f16g_attn_rep2<128, true, true, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
+    ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_rep2mh_hd128")]] [[kernel]] void lk_f16g_attn_rep2<128, false, true, true, false, false, 16, false, false, false, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
+    ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_rep2mh_hd128_a")]] [[kernel]] void lk_f16g_attn_rep2<128, true, true, true, false, false, 16, false, false, false, true>(
     const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
     ushort, ushort, uint3);
 template [[host_name("lk_f16g_attn_rep3_hd128")]] [[kernel]] void lk_f16g_attn_rep2<128, false, true, true, true, true>(

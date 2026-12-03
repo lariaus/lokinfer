@@ -69,8 +69,7 @@ loki_add_metallib(lokinfer_metallib
   SOURCES kernels/gpu/elementwise.metal kernels/gpu/gemm.metal kernels/gpu/transpose.metal
           kernels/gpu/kokoro_lc.metal kernels/gpu/kokoro_tok.metal kernels/gpu/vision.metal
           kernels/gpu/gemm_steel.metal kernels/gpu/winograd.metal kernels/gpu/f16_basic.metal
-          kernels/gpu/f16_fused.metal kernels/gpu/f16_tensor.metal kernels/gpu/f16_attn_steel.metal kernels/gpu/f16_attn_nax.metal kernels/gpu/f16_gemm_mlxnax.metal kernels/gpu/f16_gemm_own.metal kernels/gpu/f16_attn_own.metal
-  INCLUDE_DIRS ${PROJECT_SOURCE_DIR}/third_party/mlx_steel)
+          kernels/gpu/f16_fused.metal kernels/gpu/f16_tensor.metal kernels/gpu/f16_gemm_own.metal kernels/gpu/f16_attn_own.metal)
 
 add_library(lokinfer_runtime STATIC
   src/runtime/executable.cpp
@@ -184,8 +183,7 @@ endif()
 # M2 conv-proof benchmarks shared by the Mac CLI and the iOS host (`--bench conv`).
 set(LOKINFER_BENCH_METALLIB ${PROJECT_BINARY_DIR}/bench.metallib)
 loki_add_metallib(lokinfer_bench_metallib OUTPUT ${LOKINFER_BENCH_METALLIB}
-  SOURCES bench/kernels/conv1d_gpu.metal bench/kernels/conv1d_steel.metal
-  INCLUDE_DIRS ${PROJECT_SOURCE_DIR}/third_party/mlx_steel)
+  SOURCES bench/kernels/conv1d_gpu.metal)
 add_library(lokinfer_bench_lib STATIC bench/kernels/conv_bench.cpp bench/kernels/amx_bench.cpp)
 target_link_libraries(lokinfer_bench_lib PUBLIC lokinfer_runtime)
 add_dependencies(lokinfer_bench_lib lokinfer_bench_metallib)

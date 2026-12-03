@@ -673,6 +673,14 @@ TEST_CASE("runtime options from the model file: this device's entries under the 
   RuntimeOptions off;
   off.modelSettings = false;
   CHECK((*Executable::create(model, {}, off))->setting("gpu.early_commit").empty());
-  model->metadata = {{"runtime_options." + here + ".no.such", "1"}};
-  CHECK_FALSE(Executable::create(model, {}, none).isOk());  // unknown keys are refused like the caller's
+  // A stored key this runtime no longer has (an option removed since the file was saved, e.g. the MLX routes removed
+  // on 2026-12-03) is skipped with a note; an unknown key from the caller is still refused.
+  model->metadata = {{"runtime_options." + here + ".no.such", "1"}, {"runtime_options." + here + ".gpu.early_commit", "5"}};
+  auto stale = Executable::create(model, {}, none);
+  REQUIRE(stale.isOk());
+  CHECK((*stale)->setting("no.such").empty());
+  CHECK((*stale)->setting("gpu.early_commit") == "5");
+  RuntimeOptions bad;
+  bad.settings["no.such"] = "1";
+  CHECK_FALSE(Executable::create(model, {}, bad).isOk());
 }

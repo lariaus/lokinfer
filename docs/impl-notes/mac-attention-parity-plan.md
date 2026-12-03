@@ -199,5 +199,11 @@ Gains kept: lazy rescale (-1 %), float fragments (-0.7 %), longest-first (-2.4 %
    128 @ 0 0.744, 256 @ 0 1.016 vs MLX's best (MLX is bimodal there: 0.302 / 0.602 ms across runs; ours 0.307-0.309),
    512 @ 0 0.73-0.82, 1024 @ 0 0.916, 48 @ 1202 0.873, 2048 @ 0 0.98-0.99, 2048 @ 2048 1.00-1.02, 2048 @ 4096 1.003,
    2048 @ 6144 1.007-1.010. -> parity or better at every shape; ahead at 6 of 9; 256 @ 0 / 2048 @ 2048-6144 at parity.
+   **CORRECTION (2026-12-03 17:55, re-measured after the MLX removal; own kernels and rule unchanged):** 128 @ 0 1.167-1.179
+   (30 blocks, MLX 0.208 ms vs ours 0.244 ms), 48 @ 1202 1.004, 256 @ 0 0.995, 512 @ 0 0.819, 1024 @ 0 0.921, 2048 @ 0 0.970,
+   2048 @ 2048 1.005, 2048 @ 4096 1.012, 2048 @ 6144 1.016. The earlier 128 @ 0 0.744 / 48 @ 1202 0.873 caught MLX in its
+   slow mode (bimodal at short shapes, seen at 256 @ 0 too): our time did not change. -> LOSERS: 128 @ 0 (+17 %),
+   2048 @ 4096 (+1.2 %), 2048 @ 6144 (+1.6 %); ties 256 @ 0, 48 @ 1202, 2048 @ 2048. Lesson: at short shapes report MLX's
+   absolute time next to the ratio and repeat until MLX's mode is stable (>= 30 blocks).
 
 Each step's result goes into this file and the Mac diary the same day; the status line reports the gap per shape.

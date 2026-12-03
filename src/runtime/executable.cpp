@@ -1021,7 +1021,20 @@ Expected<std::unique_ptr<Executable>> Executable::create(std::shared_ptr<const M
   if (opts.modelSettings) {
     const std::string prefix = "runtime_options." + runtimeDeviceKey(needsGpu) + ".";
     for (const auto& [k, v] : model->metadata)
-      if (k.rfind(prefix, 0) == 0) opts.settings.emplace(k.substr(prefix.size()), v);  // emplace: caller's kept
+      if (k.rfind(prefix, 0) == 0) {
+        const std::string key = k.substr(prefix.size());
+        // A setting stored by an older lokinfer that this runtime no longer has (e.g. the MLX-based routes removed on
+        // 2026-12-03: f16.attn_steel, f16.attn_nax, f16.gemm_thin_*) is a stale tuning hint, not an error: skipped
+        // with a note. Unknown settings passed by the caller still fail validation below.
+        const std::string base = key.find(':') == std::string::npos ? key : key.substr(key.find(':') + 1);
+        bool known = false;
+        for (const RuntimeSetting& s : runtimeSettings()) known = known || base == s.key;
+        if (!known) {
+          std::fprintf(stderr, "lokinfer: model file setting '%s' is not used by this runtime (skipped)\n", key.c_str());
+          continue;
+        }
+        opts.settings.emplace(key, v);  // emplace: caller's kept
+      }
   }
   LK_RETURN_IF_ERROR(validateRuntimeOptions(opts));
   auto impl = std::make_unique<Impl>();

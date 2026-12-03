@@ -1,0 +1,316 @@
+"""(bench/external/ab_gpu_time.py, 2026-12-03) lokinfer vs MLX: GPU time per call, interleaved in ONE process.
+
+Why: wall time per call carries ~0.1 ms of host overhead (dominates sub-ms kernels); N independent calls per evaluation
+let MLX overlap kernels (biased to MLX); separate GPU-time runs drift with the GPU clock (+-15 % within minutes). Here
+both engines alternate in blocks (BLOCK_S seconds, GAP_S idle between blocks) inside one process, while xctrace
+(Metal System Trace) records this process: our GPU time comes from lokinfer's command-buffer timestamps, MLX's from the
+trace's metal-gpu-intervals, grouped into blocks by the idle gaps (block order is known). MLX runs as a separate
+library in the same process -- never inside lokinfer.
+
+usage: <venv with mlx + editable lokinfer>/bin/python bench/external/ab_gpu_time.py CASE ROWS[,ROWS...] [BLOCKS]
+  CASE: qkv (rms_norm + [6144, 4096] GEMM), o / down (GEMM + residual), gateup (rms_norm + [28672, 4096] + SwiGLU),
+        attn (ROWS = T:POS,... ; Llama 8B prefill attention, our mac-gpu rule)
+  env: OURS_OPTS='{"key": "value"}' (extra runtime settings for our side), BLOCK_S (default 1.0), GAP_S (default 0.4)
+"""
+import json, os, re, statistics, subprocess, sys, tempfile, time
+from pathlib import Path
+
+import numpy as np
+import mlx.core as mx
+import lokinfer as lk
+from lokinfer import _lokinfer as C
+from lokinfer.ops import f16_gpu as F
+
+case = sys.argv[1]
+rows = [tuple(int(x) for x in v.split(":")) if case in ("attn", "ropekv") else int(v) for v in sys.argv[2].split(",")]
+blocks = int(sys.argv[3]) if len(sys.argv) > 3 else 8
+block_s, gap_s = float(os.environ.get("BLOCK_S", "1.0")), float(os.environ.get("GAP_S", "0.4"))
+# CHAIN > 1 (decode, rows = 1 only): that many DEPENDENT calls per evaluation / compiled graph -- the next call's input is
+# a zero-cost view of the previous output (first 4096 columns; MLX: a slice): a busy GPU as inside a forward pass,
+# times reported per call. CASE mlp = gate|up -> down pairs (down cannot chain alone).
+chain = int(os.environ.get("CHAIN", "1"))
+opts = {k: v for k, v in lk.runtime_options("llama3", "mac-gpu").items() if not k.startswith("model.")}
+opts.update(json.loads(os.environ.get("OURS_OPTS", "{}")))
+D, FF = 4096, 14336
+SHAPES = {"qkv": (6144, D), "o": (D, D), "gateup": (2 * FF, D), "down": (D, FF)}  # mlp (CHAIN) uses gateup + down
+T = lambda a: lk.TensorType(a.dtype, list(a.shape))
+
+
+def make_attn(t, pos):
+    """Llama 3.1 8B prefill attention (32 q heads, 8 kv heads, hd 128), causal, t new rows after pos cached keys."""
+    cap = pos + t
+    rng = np.random.default_rng(t + pos)
+    qn = (rng.standard_normal((t, 4096)) * 0.5).astype(np.float16)
+    kn = (rng.standard_normal((cap, 1024)) * 0.5).astype(np.float16)
+    vn = (rng.standard_normal((cap, 1024)) * 0.5).astype(np.float16)
+    mq = mx.array(qn.reshape(t, 32, 128).transpose(1, 0, 2)[None])
+    mk = mx.array(kn.reshape(cap, 8, 128).transpose(1, 0, 2)[None])
+    mv = mx.array(vn.reshape(cap, 8, 128).transpose(1, 0, 2)[None])
+    mx.eval(mq, mk, mv)
+    f_mlx = lambda: mx.eval(mx.fast.scaled_dot_product_attention(mq, mk, mv, scale=128 ** -0.5, mask="causal"))
+    q, kc, vc = (lk.from_numpy(a, device="gpu") for a in (qn, kn, vn))
+    P = lk.from_numpy(np.array([pos], np.int64))
+    mod = lk.compile(lambda q_, k_, v_, p_: F.attention_gqa_opt_f16_gpu(q_, k_, v_, p_, 32, 8),
+                     input_types=[T(q), T(kc), T(vc), T(P)], options=opts)
+
+    def f_own():
+        mod(q, kc, vc, P)
+        C.gpu_sync()
+    return f_mlx, f_own
+
+
+def make_chain(m):
+    """rows == 1, CHAIN dependent calls (see `chain`)."""
+    assert m == 1, "CHAIN needs rows = 1"
+    rng = np.random.default_rng(7)
+    W = {k_: (rng.standard_normal(SHAPES[k_]) / np.sqrt(SHAPES[k_][1])).astype(np.float16) for k_ in SHAPES}
+    xn = (rng.standard_normal((1, D)) * 0.5).astype(np.float16)
+    gn = (1 + 0.1 * rng.standard_normal(D)).astype(np.float16)
+    mw = {k_: mx.array(v) for k_, v in W.items()}
+    mxx, mg = mx.array(xn), mx.array(gn)
+    mx.eval(mxx, mg, *mw.values())
+    lw = {k_: lk.from_numpy(v, device="gpu") for k_, v in W.items()}
+    lx, lg = lk.from_numpy(xn, device="gpu"), lk.from_numpy(gn, device="gpu")
+    from lokinfer.graph import current_graph
+    view4096 = lambda v: current_graph().view(v, lk.TensorType(lk.f16, [1, D]))
+
+    def mlx_step(o):
+        if case == "qkv":
+            return (mx.fast.rms_norm(o, mg, 1e-5) @ mw["qkv"].T)[:, :D]
+        if case == "o":
+            return o @ mw["o"].T + mxx
+        y = mx.fast.rms_norm(o, mg, 1e-5) @ mw["gateup"].T
+        g_, u_ = y[:, :FF], y[:, FF:]
+        h = g_ * mx.sigmoid(g_) * u_
+        return h[:, :D] if case == "gateup" else h @ mw["down"].T + mxx
+
+    def f_mlx():
+        o = mxx
+        for _ in range(chain):
+            o = mlx_step(o)
+        mx.eval(o)
+
+    def own(x_, g_, wq, wo, wgu, wd):
+        o = x_
+        for _ in range(chain):
+            if case == "qkv":
+                o = view4096(F.rmsnorm_gemm_nk_opt_f16_gpu(o, g_, wq, 1e-5))
+            elif case == "o":
+                o = F.gemm_add_nk_opt_f16_gpu(o, wo, x_)
+            else:
+                h = F.rmsnorm_gemm_swiglu_nk_opt_f16_gpu(o, g_, wgu, 1e-5)
+                o = view4096(h) if case == "gateup" else F.gemm_add_nk_opt_f16_gpu(h, wd, x_)
+        return o
+    a = [lx, lg, lw["qkv"], lw["o"], lw["gateup"], lw["down"]]
+    mod = lk.compile(own, input_types=[T(v) for v in a], options=opts)
+
+    def f_own():
+        mod(*a)
+        C.gpu_sync()
+    return f_mlx, f_own
+
+
+def make_head(m):
+    """Llama 3.1 8B LM head on the last row + argmax: ours lm_head_last_opt + argmax_f32 (the dense path the certified
+    decode head reproduces bit for bit), MLX matmul + argmax."""
+    rng = np.random.default_rng(3)
+    V = 128256
+    xn = (rng.standard_normal((m, D)) * 0.5).astype(np.float16)
+    tn = (rng.standard_normal((V, D)) / 64).astype(np.float16)
+    mxx, mt = mx.array(xn), mx.array(tn)
+    mx.eval(mxx, mt)
+    f_mlx = lambda: mx.eval(mx.argmax(mxx[-1:] @ mt.T, axis=-1))
+    lx, lt = lk.from_numpy(xn, device="gpu"), lk.from_numpy(tn, device="gpu")
+    mod = lk.compile(lambda x_, t_: F.argmax_f32_gpu(F.lm_head_last_opt_f16_gpu(x_, t_)), input_types=[T(lx), T(lt)],
+                     options=opts)
+
+    def f_own():
+        mod(lx, lt)
+        C.gpu_sync()
+    return f_mlx, f_own
+
+
+def make_certhead(m):
+    """The decode LM head as the Llama 3.1 8B token-io graph runs it: lm_head_argmax_cert_opt (6-bit screen + exact
+    rescore = dense + argmax bit for bit) on the REAL folded head + cert tables, vs MLX's dense matmul + argmax on the
+    same table. Input: a random hidden row (near-Gaussian logits with small top gaps: the screen's worst case)."""
+    wd = Path.home() / ".cache/lokinfer/llama3/weights_8b_f16"  # the folded f16 8B (models.llama3.model.load_weights)
+    sd = {k_: np.load(wd / f"{k_}.npy", mmap_mode="r") for k_ in ("head", "head.cert.codes", "head.cert.scales", "head.cert.norms")}
+    rng = np.random.default_rng(5)
+    xn = (rng.standard_normal((m, D))).astype(np.float16)
+    if os.environ.get("HIDDEN"):  # a real final normed hidden row (.npy f16 [1, D]), e.g. Llama 8B's for BOS
+        xn = np.load(os.environ["HIDDEN"]).astype(np.float16)
+    tab = np.ascontiguousarray(sd["head"])
+    mxx, mt = mx.array(xn), mx.array(tab)
+    mx.eval(mxx, mt)
+    f_mlx = lambda: mx.eval(mx.argmax(mxx[-1:] @ mt.T, axis=-1))
+    a = [lk.from_numpy(xn, device="gpu"), lk.from_numpy(tab, device="gpu")] + [
+        lk.from_numpy(np.ascontiguousarray(sd[f"head.cert.{k_}"]), device="gpu") for k_ in ("codes", "scales", "norms")]
+    mod = lk.compile(lambda x_, t_, c_, s_, n_: F.lm_head_argmax_cert_opt_f16_gpu(x_, t_, c_, s_, n_),
+                     input_types=[T(v) for v in a], options=opts)
+
+    def f_own():
+        mod(*a)
+        C.gpu_sync()
+    return f_mlx, f_own
+
+
+def make_ropekv(t, pos):
+    """Prefill RoPE: ours rope_kv_opt (q rotated + K / V rotated-and-written into the cache), MLX mx.fast.rope on q and k
+    only (no cache write: conservative for us). Llama 3.1 8B heads (32 q, 8 kv, hd 128)."""
+    cap = pos + t
+    rng = np.random.default_rng(t)
+    qkv = (rng.standard_normal((t, 6144)) * 0.5).astype(np.float16)
+    inv = (500000.0 ** (-np.arange(0, 128, 2) / 128)).astype(np.float32)
+    mq = mx.array(qkv[:, :4096].reshape(t, 32, 128).transpose(1, 0, 2)[None])
+    mk = mx.array(qkv[:, 4096:5120].reshape(t, 8, 128).transpose(1, 0, 2)[None])
+    mv = mx.array(qkv[:, 5120:].reshape(t, 8, 128).transpose(1, 0, 2)[None])
+    cache = {"k": mx.zeros((1, 8, cap, 128), dtype=mx.float16), "v": mx.zeros((1, 8, cap, 128), dtype=mx.float16)}
+    mx.eval(mq, mk, mv, cache["k"], cache["v"])
+    full = os.environ.get("ROPE_MLX_CACHE", "1") == "1"  # mlx-lm's KVCache update (keys[..., pos:pos+T, :] = k) as in E2E
+
+    def f_mlx():
+        q_ = mx.fast.rope(mq, 128, traditional=False, base=500000.0, scale=1.0, offset=pos)
+        k_ = mx.fast.rope(mk, 128, traditional=False, base=500000.0, scale=1.0, offset=pos)
+        if full:
+            cache["k"][..., pos:pos + t, :] = k_
+            cache["v"][..., pos:pos + t, :] = mv
+            mx.eval(q_, cache["k"], cache["v"])
+        else:
+            mx.eval(q_, k_)
+    lq = lk.from_numpy(qkv, device="gpu")
+    li = lk.from_numpy(inv, device="gpu")
+    kc = lk.from_numpy(np.zeros((cap, 1024), np.float16), device="gpu")
+    vc = lk.from_numpy(np.zeros((cap, 1024), np.float16), device="gpu")
+    P = lk.from_numpy(np.array([pos], np.int64))
+    mod = lk.compile(lambda q_, i_, p_, k_, v_: F.rope_kv_opt_f16_gpu(q_, i_, p_, k_, v_),
+                     input_types=[T(lq), T(li), T(P), lk.MutableType(lk.f16, [cap, 1024]), lk.MutableType(lk.f16, [cap, 1024])],
+                     options=opts)
+
+    def f_own():
+        mod(lq, li, P, kc, vc)
+        C.gpu_sync()
+    return f_mlx, f_own
+
+
+def make(m):
+    if case == "attn":
+        return make_attn(*m)
+    if case == "ropekv":
+        return make_ropekv(*m)
+    if case == "head":
+        return make_head(m)
+    if case == "certhead":
+        return make_certhead(m)
+    if chain > 1:
+        return make_chain(m)
+    n, k = SHAPES[case]
+    rng = np.random.default_rng(m)
+    xn = (rng.standard_normal((m, k)) * 0.5).astype(np.float16)
+    hn = (rng.standard_normal((m, D)) * 0.5).astype(np.float16)
+    gn = (1 + 0.1 * rng.standard_normal(D)).astype(np.float16)
+    wn = (rng.standard_normal((n, k)) / np.sqrt(k)).astype(np.float16)
+    mxx, mh, mg, mw = mx.array(xn), mx.array(hn), mx.array(gn), mx.array(wn)
+    mx.eval(mxx, mh, mg, mw)
+    lx, lh, lg, lw = (lk.from_numpy(a, device="gpu") for a in (xn, hn, gn, wn))
+    if case == "qkv":
+        f_mlx = lambda: mx.eval(mx.fast.rms_norm(mxx, mg, 1e-5) @ mw.T)
+        fn, a = (lambda x_, g_, w_: F.rmsnorm_gemm_nk_opt_f16_gpu(x_, g_, w_, 1e-5)), [lx, lg, lw]
+    elif case == "gateup":
+        def f_mlx():
+            y = mx.fast.rms_norm(mxx, mg, 1e-5) @ mw.T
+            g, u = y[:, :FF], y[:, FF:]
+            mx.eval(g * mx.sigmoid(g) * u)
+        fn, a = (lambda x_, g_, w_: F.rmsnorm_gemm_swiglu_nk_opt_f16_gpu(x_, g_, w_, 1e-5)), [lx, lg, lw]
+    else:
+        f_mlx = lambda: mx.eval(mxx @ mw.T + mh)
+        fn, a = (lambda x_, w_, h_: F.gemm_add_nk_opt_f16_gpu(x_, w_, h_)), [lx, lw, lh]
+    mod = lk.compile(fn, input_types=[T(v) for v in a], options=opts)
+
+    def f_own():
+        mod(*a)
+        C.gpu_sync()
+    return f_mlx, f_own
+
+
+def run_blocks(f_mlx, f_own):
+    """Alternating blocks; returns [(who, calls, our GPU us per call or None)] in time order."""
+    out = []
+    for b in range(blocks):
+        for who in (("mlx", "own") if b % 2 == 0 else ("own", "mlx")):
+            f = f_mlx if who == "mlx" else f_own
+            if who == "own":
+                C.gpu_record_cb_times(True)
+                C.gpu_take_cb_times()
+            n, end = 0, time.time() + block_s
+            while time.time() < end:
+                f()
+                n += 1
+            gpu = None
+            if who == "own":
+                cb = C.gpu_take_cb_times()
+                C.gpu_record_cb_times(False)
+                gpu = sum(e - s for s, e in cb) / n * 1e6
+            out.append((who, n, gpu))
+            time.sleep(gap_s)
+    return out
+
+
+def trace_blocks(xml: str, n_blocks: int):
+    """metal-gpu-intervals -> per-block lists of interval durations (us), blocks split at the n_blocks - 1 largest gaps."""
+    ids = {m.group(1): int(m.group(2)) for m in re.finditer(r'<(?:start-time|duration) id="(\d+)" fmt="[^"]*">(\d+)<', xml)}
+    iv = []
+    for r in re.findall(r"<row>(.*?)</row>", xml, re.S):
+        vals = []
+        for m in re.finditer(r'<(start-time|duration) (?:id="\d+" fmt="[^"]*">(\d+)<|ref="(\d+)"/>)', r):
+            vals.append(int(m.group(2)) if m.group(2) else ids.get(m.group(3), 0))
+        if len(vals) >= 2:
+            iv.append((vals[0], vals[1]))
+    iv.sort()
+    if not iv:
+        return []
+    gaps = sorted(range(1, len(iv)), key=lambda i: iv[i][0] - (iv[i - 1][0] + iv[i - 1][1]), reverse=True)
+    cuts = sorted(gaps[: n_blocks - 1])
+    out, prev = [], 0
+    for c in cuts + [len(iv)]:
+        out.append([d / 1000 for _, d in iv[prev:c]])
+        prev = c
+    return out
+
+
+print(f"{'case':<14}{'ours us':>10}{'MLX us':>10}{'ours/MLX':>10}  per-pair range")
+for m in rows:
+    f_mlx, f_own = make(m)
+    end = time.time() + 2
+    while time.time() < end:  # warm-up, both engines
+        f_mlx()
+        f_own()
+    with tempfile.TemporaryDirectory() as td:
+        tr = Path(td) / "t.trace"
+        rec = subprocess.Popen(["xcrun", "xctrace", "record", "--template", "Metal System Trace", "--attach",
+                                str(os.getpid()), "--output", str(tr)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(4)  # xctrace attach latency
+        time.sleep(gap_s * 3)
+        res = run_blocks(f_mlx, f_own)
+        time.sleep(gap_s)
+        rec.send_signal(2)  # SIGINT: stop and save
+        rec.wait(timeout=180)
+        xml = subprocess.run(["xcrun", "xctrace", "export", "--input", str(tr), "--xpath",
+                              '/trace-toc/run[@number="1"]/data/table[@schema="metal-gpu-intervals"]'],
+                             capture_output=True, text=True).stdout
+    tb = trace_blocks(xml, len(res))
+    if len(tb) != len(res):
+        print(f"{case} {m}: trace has {len(tb)} blocks, expected {len(res)}: increase GAP_S", flush=True)
+        continue
+    mlx_us, own_us, own_tr = [], [], []
+    for (who, n, gpu), durs in zip(res, tb):
+        if who == "mlx":
+            mlx_us.append(sum(durs) / max(n, 1) / chain)  # GPU busy per call (all its intervals in the block)
+        else:
+            own_us.append(gpu / chain)
+            own_tr.append(sum(durs) / max(n, 1) / chain)  # cross-check: our blocks measured by the same trace
+    pairs = sorted(o / x for o, x in zip(own_us, mlx_us))
+    o, x = statistics.median(own_us), statistics.median(mlx_us)
+    label = f"{m[0]}@{m[1]}" if case in ("attn", "ropekv") else str(m)
+    print(f"{case + ' ' + label:<14}{o:>10.1f}{x:>10.1f}{o / x:>10.3f}  {pairs[0]:.3f}..{pairs[-1]:.3f}"
+          f"  (ours by trace {statistics.median(own_tr):.1f} us: trace/ours-cb {statistics.median(own_tr) / o:.3f})", flush=True)

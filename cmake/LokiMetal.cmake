@@ -17,6 +17,22 @@ if(NOT _loki_metal_found EQUAL 0)
   message(FATAL_ERROR "Metal toolchain missing: run `xcodebuild -downloadComponent MetalToolchain`")
 endif()
 
+# lokinfer ships no MLX code (user rule, 2026-12-03): no vendored MLX tree, no kernel including an MLX header.
+function(loki_check_no_mlx file)
+  file(READ ${file} txt)
+  if(txt MATCHES "#include[ \t]*[<\"]mlx/" OR txt MATCHES "mlx::steel")
+    message(FATAL_ERROR "${file}: includes / uses MLX code; lokinfer ships no MLX kernels (docs/impl-notes/mlx-removal.md)")
+  endif()
+endfunction()
+if(EXISTS ${PROJECT_SOURCE_DIR}/third_party/mlx_steel)
+  message(FATAL_ERROR "third_party/mlx_steel exists; lokinfer ships no MLX code (docs/impl-notes/mlx-removal.md)")
+endif()
+file(GLOB_RECURSE _loki_kernel_files ${PROJECT_SOURCE_DIR}/kernels/*.metal ${PROJECT_SOURCE_DIR}/kernels/*.h
+     ${PROJECT_SOURCE_DIR}/bench/kernels/*.metal)
+foreach(f IN LISTS _loki_kernel_files)
+  loki_check_no_mlx(${f})
+endforeach()
+
 function(loki_add_metallib target)
   cmake_parse_arguments(A "" "OUTPUT" "SOURCES;INCLUDE_DIRS" ${ARGN})
   # Always -O3, Debug builds included (2026-11-06): at -O0 the steel f16 GEMMs (lk_f16o_gemm_swiglu_64x64) fail
@@ -35,6 +51,7 @@ function(loki_add_metallib target)
   set(airs)
   foreach(src IN LISTS A_SOURCES)
     get_filename_component(abs ${src} ABSOLUTE)
+    loki_check_no_mlx(${abs})
     get_filename_component(name ${src} NAME_WE)
     set(air ${CMAKE_CURRENT_BINARY_DIR}/metal/${LOKI_METAL_SDK}/${name}.air)
     add_custom_command(OUTPUT ${air}

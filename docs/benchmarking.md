@@ -380,3 +380,21 @@ TPOT = (E2E - TTFT) / (n - 1), greedy, warm process, identical f16 weights, fixe
 - Phone sessions survive USB link resets: iphone_baselines.py / run.py retry a lokinfer block (drop the partial round,
   relaunch LokiHost); RemoteDevice.connect retries name failures for 3 min.
 
+
+### Kernel vs MLX by GPU time, interleaved (2026-12-03, the standard for Level 1 GEMM / short-kernel races)
+`bench/external/ab_gpu_time.py CASE ROWS [BLOCKS]` (venv with mlx + the editable build): both engines in ONE process,
+alternating blocks with idle gaps, while xctrace (Metal System Trace) records the process. Ours = command-buffer GPU
+time per call; MLX = the trace's metal-gpu-intervals per block / calls. Self-check printed per case: our blocks
+measured by the same trace / our command-buffer time (1.000 on the first run). Why not the others:
+wall time per call carries ~0.1 ms host overhead (attention 128@0 read 1.17 by wall, 0.69-0.80 by GPU time);
+N independent calls per evaluation let MLX overlap kernels (biased to MLX); separate runs drift with the GPU clock
+(qkv 128 rows: 768-913 us for the same config within an hour; that drift produced a false "qkv 1.05 loser").
+Attention: bench/external/ab_vs_mlx_attention.py with CHAIN=32 (dependent calls) is also fair.
+- Single-call GPU time vs chained (2026-12-03): a trivial op's command buffer costs 12 us GPU on the M2 Max (MLX ~10:
+  no runtime problem), but a low-occupancy kernel run alone on an idle GPU is latency-bound: attention 128@0 = 116 us
+  alone vs 39 us per call in a chain of 32 dependent calls (MLX 66.5 / 57). In a forward pass the GPU is busy back to
+  back, so for sub-0.2 ms kernels the chained number is the representative kernel metric; Level 2 (forward pass) is the
+  arbiter. ab_gpu_time.py is the GEMM / long-kernel method (ms-scale: these effects vanish).
+- Decode-shape kernels (rows = 1): CHAIN=32 in ab_gpu_time.py (dependent calls through zero-cost views; MLX slices)
+  and ab_vs_mlx_attention.py. Single-call GPU time made decode attention read 1.3-2.2x vs MLX; chained it is
+  0.69-0.96 (2026-12-03).

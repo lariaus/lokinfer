@@ -7,9 +7,9 @@
 namespace lk::bench {
 
 // CPU: time-tiled im2col over N single-threaded Accelerate streams (the M2 CPU winner).
-// GPU: vendored MLX steel implicit-GEMM conv, channel-last. Prints one line per case
-// and checks every result against a direct computation. `metallib`: path of the
-// bench metallib (conv1d_steel.metal).
+// GPU: none since 2026-12-03 (the vendored MLX conv was removed; lokinfer's own conv is
+// timed through prof-lokinfer). Prints one line per case and checks every result against
+// a direct computation. `metallib`: path of the bench metallib.
 void runConvBench(const std::string& metallib, bool cpu, bool gpu);
 
 // CPU tuning sweep: tile x streams (raw threads) and the runtime thread pool.

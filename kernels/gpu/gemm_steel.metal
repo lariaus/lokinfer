@@ -1,15 +1,11 @@
-// lokinfer's GPU GEMM on MLX's steel building blocks (BlockLoader + BlockMMA, MIT, third_party/mlx_steel):
+// lokinfer's f32 GPU GEMM on its own tile core (kernels/gpu/lk_mma.h; MLX code removed 2026-12-03):
 //   D[M, N] = act(A[M, K] @ op(B) + bias [+ residual])     op(B) = B [K, N] or B^T for B [N, K] (TB)
-// The tile loop mirrors steel's GEMMKernel::run (aligned fast path per tile, safe loads at the edges) without its
-// function constants; the epilogue (bias, gelu_tanh, residual) is applied to the accumulators before the store.
-// M2: steel's GEMM measured 8.7 TF through lokinfer's runtime vs ~1.5 TF for the old simple kernel.
+// Aligned fast path per tile, safe loads at the edges; the epilogue (bias, gelu_tanh, residual) is applied to the accumulators before the store.
 #include <metal_stdlib>
 
-#include "mlx/backend/metal/kernels/utils.h"
-#include "mlx/backend/metal/kernels/steel/gemm/gemm.h"
+#include "lk_mma.h"
 
 using namespace metal;
-using namespace mlx::steel;
 
 struct LkGemmParams {
   int M, N, K, lda, ldb, ldd, tiles_n, tiles_m, swizzle_log, gemm_k_iterations;
@@ -36,7 +32,7 @@ template <int BM, int BN, int BK, int WM, int WN, bool TB>
     device float* D [[buffer(3)]], const device float* R [[buffer(4)]], const constant LkGemmParams* p [[buffer(5)]],
     uint simd_lane_id [[thread_index_in_simdgroup]], uint simd_group_id [[simdgroup_index_in_threadgroup]],
     uint3 tid [[threadgroup_position_in_grid]]) {
-  using gk = GEMMKernel<float, float, BM, BN, BK, WM, WN, false, TB, false, false, float>;
+  using gk = lkm::Gemm<float, float, BM, BN, BK, WM, WN, false, TB, float>;
   threadgroup float As[gk::tgp_mem_size_a];
   threadgroup float Bs[gk::tgp_mem_size_b];
 
@@ -99,7 +95,7 @@ template <int BM, int BN, int BK, int WM, int WN>
     const device float* A [[buffer(0)]], const device float* B [[buffer(1)]], device float* D [[buffer(2)]],
     const constant LkSplitKParams* p [[buffer(3)]], uint simd_lane_id [[thread_index_in_simdgroup]],
     uint simd_group_id [[simdgroup_index_in_threadgroup]], uint3 tid [[threadgroup_position_in_grid]]) {
-  using gk = GEMMKernel<float, float, BM, BN, BK, WM, WN, false, false, false, false, float>;
+  using gk = lkm::Gemm<float, float, BM, BN, BK, WM, WN, false, false, float>;
   threadgroup float As[gk::tgp_mem_size_a];
   threadgroup float Bs[gk::tgp_mem_size_b];
   const int tid_y = tid.y, tid_x = tid.x;

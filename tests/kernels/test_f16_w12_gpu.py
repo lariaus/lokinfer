@@ -55,7 +55,6 @@ VARIANTS = [{}, {"f16.gemv_nk": "8x2"}, {"f16.gemv_nk": "4x4"}, {"f16.rms_gemv_f
             {"f16.w12_path": "direct", "f16.w12_corr_after": "1", "f16.w12_tile_small": "64x32"},
             {"f16.w12_path": "direct", "f16.w12_tile_small": "64x32", "f16.w12_bk": "64"},
             {"f16.w12_path": "unpack", "f16.steel_splitk": "256"}, {"f16.w12_path": "unpack", "f16.steel_splitk": "4096"},
-            {"f16.w12_path": "unpack", "f16.mm_nt": "llama"},
             {"f16.w12_path": "direct", "f16.w12_corr_after": "1", "f16.w12_bk": "64", "f16.swiglu_split": "split"},
             {"f16.w12_path": "unpack", "f16.swiglu_split": "split"}]
 

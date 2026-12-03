@@ -30,12 +30,19 @@ def _golden(size, case):
     return dict(np.load(p))
 
 
-@pytest.fixture(scope="module", params=["basic", "opt"])
+# class-scoped (2026-12-03): a module-scoped 1B pair stayed resident under the 8B q8 basic graph (24.6 GB by design)
+# and pushed it past the 26.8 GB GPU working-set limit ("GPU memory exhausted", then init GPU timeouts)
+@pytest.fixture(scope="class", params=["basic", "opt"])
 def gen_1b(request):
     if not Path(M.WEIGHTS_DIR.format(size="1b"), "DONE").exists():
         pytest.skip("no folded 1B weights (models.llama3.model.fold_checkpoint('1b'))")
     sd = M.load_weights("1b")
-    return M.build_generate(sd, "1b", "gpu", variant=request.param, options=M.runtime_options("mac-gpu"))
+    gen = M.build_generate(sd, "1b", "gpu", variant=request.param, options=M.runtime_options("mac-gpu"))
+    del sd
+    yield gen
+    del gen
+    import gc
+    gc.collect()
 
 
 def _check_tokens(toks, g, what):
@@ -47,12 +54,6 @@ def _check_tokens(toks, g, what):
     assert margin < NEAR_TIE, f"{what}: first difference at token {i} where the f64 top-2 gap is {margin:.3f}"
 
 
-@pytest.mark.parametrize("case", ["short", "medium", pytest.param("long", marks=slow), pytest.param("xlong", marks=slow)])
-def test_1b_gpu_greedy(gen_1b, case):
-    g = _golden("1b", case)
-    ids = g["prompt"]
-    toks = M.greedy(gen_1b, ids, len(g["tokens"]), kv=M.kv_cache("1b", len(ids) + len(g["tokens"]), "gpu"))
-    _check_tokens(toks, g, f"1b gpu {case}")
 
 
 @pytest.fixture(scope="class")
@@ -160,9 +161,17 @@ def _check_logit_bounds(gen, size, case):
     assert not bad, "; ".join(bad[:10])
 
 
-@pytest.mark.parametrize("case", ["short", "medium", pytest.param("long", marks=slow)])
-def test_1b_logit_bounds(gen_1b, case):
-    _check_logit_bounds(gen_1b, "1b", case)
+class TestF16_1B:
+    @pytest.mark.parametrize("case", ["short", "medium", pytest.param("long", marks=slow), pytest.param("xlong", marks=slow)])
+    def test_1b_gpu_greedy(self, gen_1b, case):
+        g = _golden("1b", case)
+        ids = g["prompt"]
+        toks = M.greedy(gen_1b, ids, len(g["tokens"]), kv=M.kv_cache("1b", len(ids) + len(g["tokens"]), "gpu"))
+        _check_tokens(toks, g, f"1b gpu {case}")
+
+    @pytest.mark.parametrize("case", ["short", "medium", pytest.param("long", marks=slow)])
+    def test_1b_logit_bounds(self, gen_1b, case):
+        _check_logit_bounds(gen_1b, "1b", case)
 
 
 

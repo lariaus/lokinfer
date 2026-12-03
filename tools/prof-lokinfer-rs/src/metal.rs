@@ -495,8 +495,6 @@ pub fn compile_air_text(root: &Path, source: &Path, out: &Path, sdk: &str, opt: 
         minver.into(),
         opt.into(),
         "-S".into(),
-        "-I".into(),
-        ps(&root.join("third_party").join("mlx_steel")),
         ps(source),
         "-o".into(),
         ps(out),

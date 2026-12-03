@@ -31,8 +31,8 @@ VARIANTS = [{}, {"f16.gemm": "tensor"}, {"f16.gemv_nk": "8x2"}, {"f16.gemv_nk": 
             # K split across simdgroups (lk_f16o_gemv_ks, I4.48), plain and with the fused rmsnorm prologue
             {"f16.gemv_nk": "ks8x1"}, {"f16.gemv_nk": "ks4x1"}, {"f16.gemv_nk": "ks4x2"}, {"f16.gemv_nk": "ks2x2"},
             {"f16.gemv_nk": "ks8x1", "f16.gemv_nk_rms": "ks4x2", "f16.rms_gemv_fused": "1"},
-            # the llama.cpp-structured GEMM for wide N at few rows (f16.mm_nt_wide, I4.48) and the split SwiGLU
-            {"f16.mm_nt_wide": "rows<=96:llama; *:steel"}, {"f16.swiglu_split": "rows<=64:split; *:fused"},
+            # the split SwiGLU
+            {"f16.swiglu_split": "rows<=64:split; *:fused"},
             # rmsnorm folded into one pass of the K-split GEMV (f16.rms_gemv_fused = 2)
             {"f16.gemv_nk": "ks8x1", "f16.rms_gemv_fused": "2"},
             # the Mac Llama 3 f16 default since 2026-11-30 (E2E L8.9): ks8x2, plain and with the folded rmsnorm
@@ -54,17 +54,6 @@ VARIANTS = [{}, {"f16.gemm": "tensor"}, {"f16.gemv_nk": "8x2"}, {"f16.gemv_nk": 
             # the partial last M tile moved up to end at row M (aligned loads, sliced store; f16.steel_shift_m)
             {"f16.steel_shift_m": "1"}, {"f16.steel_shift_m": "1", "f16.swiglu_split": "rows<=64:split; *:fused"},
             {"f16.steel_shift_m": "1", "f16.steel_splitk": "512"},
-            # MLX's thin tensor-API GEMM for few rows (Apple10+; elsewhere the setting is ignored), with the split
-            # SwiGLU on its float variant (I4.50)
-            {"f16.gemm_thin_max_rows": "64"}, {"f16.gemm_thin_max_rows": "64", "f16.swiglu_split": "rows<=64:split; *:fused"},
-            # its per-simdgroup block / K split (f16.gemm_thin_tile, L15): every variant, plain and split SwiGLU (float out)
-            *[{"f16.gemm_thin_max_rows": "160", "f16.gemm_thin_tile": t, **sw}
-              for t in ("64x32_ks4", "64x32_ks2", "32x64_ks4", "32x64_ks2", "64x64_ks2", "32x32_ks2", "32x32_ks1",
-                      "48x32_ks4", "48x32_ks2", "48x32_ks1", "48x64_ks2", "48x64_ks1")
-              for sw in ({}, {"f16.swiglu_split": "rows<=160:split; *:fused"})],
-            # fused thin SwiGLU GEMM (f16.gemm_thin_swiglu, 2026-12-02 L8.22): gate + up per simdgroup, SwiGLU epilogue
-            *[{"f16.gemm_thin_max_rows": "160", "f16.swiglu_split": "rows<=160:split; *:fused", "f16.gemm_thin_swiglu": t}
-              for t in ("48x32_ks4", "48x32_ks2", "32x32_ks4", "32x32_ks2", "32x32_ks1")],
             # MPS's NDArray matmul for [N, K] GEMMs from 2 rows (plain and residual via its third source; I4.60d)
             {"gpu.native_apple_kernels": "1", "f16.mps_gemm_min_rows": "2"},
             {"gpu.native_apple_kernels": "1", "f16.mps_gemm_min_rows": "2", "f16.steel_big_min_rows": "0"},
@@ -73,6 +62,10 @@ VARIANTS = [{}, {"f16.gemm": "tensor"}, {"f16.gemv_nk": "8x2"}, {"f16.gemv_nk": 
             # llama.cpp's few-row MMA structure for 2 <= M <= 16 (lk_f16o_gemm_fr, L14)
             {"f16.gemm_few_max_rows": "16"}, {"f16.gemm_few_max_rows": "48"}, {"f16.gemm_few2_max_rows": "48"}, {"f16.tensor_kernel": "naxr"}, {"f16.tensor_fast": "1"},
             {"f16.gemm_own": "1"}, {"f16.gemm_own": "1", "f16.steel_big_min_rows": "256"},
+            # half A / B fragments, float accumulators (own core lkm::HalfFrag, 2026-12-03)
+            {"f16.gemm_frag16": "1"}, {"f16.gemm_frag16": "1", "f16.steel_big_min_rows": "64"},
+            # fused SwiGLU on the loader-interleaved [gate ; up] view (f16.swiglu_il, 2026-12-03), every tile
+            *[{"f16.swiglu_il": t, "f16.swiglu_split": "off"} for t in ("64x64x16_1x2", "64x64x32_2x2", "32x64x32_2x2", "32x32x32_2x2")],
             {"f16.gemm_own": "1", "f16.gemm_own_tile": "48x48", "f16.steel_big_min_rows": "64"}, {"f16.gemm_own": "1", "f16.gemm_own_tile": "64x32", "f16.steel_big_min_rows": "64"}, {"f16.gemm_own": "1", "f16.gemm_own_tile": "32x64", "f16.steel_big_min_rows": "64"},
             {"f16.gemm_own": "1", "f16.gemm_own_tile": "direct_64x64_k1", "f16.steel_big_min_rows": "64"},
             {"f16.gemm_own": "1", "f16.gemm_own_tile": "db_64x64", "f16.steel_big_min_rows": "64"},

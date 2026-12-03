@@ -149,23 +149,6 @@ def test_gemm_opt(m, k, n, gemm_path):
     triple(opt, orc, y, tol, tol, "gemm_opt")
 
 
-@pytest.mark.parametrize("m,k,n", [(44, 2048, 4096), (401, 2048, 2048), (401, 6144, 2048), (65, 129, 67)])
-def test_gemm_opt_acc16(m, k, n, monkeypatch, device_name):
-    """f16.gemm_acc16 = 1 (opt-in, lossy): the steel GEMM with f16 accumulators. Bound: one rounding + an f16 sum of
-    K products (2^-11 per add, a random walk: ~sqrt(K) roundings of the running |sum|, taken as the products' norm),
-    with a safety factor of 8 (K = 6144: 1 element of 821k exceeded 4x: err 0.16 on 2.78)."""
-    if device_name != "mac":
-        pytest.skip("the setting is read from this process's env (Mac in-process runtime)")
-    _, x, w, y, _ = _gemm_data(m, k, n, m * 7 + k + n)
-    (f32acc,) = pair(lambda x_, w_: (F.gemm_opt_f16_gpu(x_, w_),), x, w)
-    monkeypatch.setenv("LOKINFER_F16_GEMM_ACC16", "1")
-    (opt,) = pair(lambda x_, w_: (F.gemm_opt_f16_gpu(x_, w_),), x, w)
-    assert not np.array_equal(_np(opt), _np(f32acc)), "f16.gemm_acc16 had no effect (f32 kernel ran)"
-    xd, wd = t64(x), t64(w)
-    acc = (8 * 2.0 ** -11 * np.sqrt(k) * torch.sqrt((xd * xd) @ (wd * wd))).numpy()
-    check(opt, y, round_tol(y) + acc, "gemm_opt acc16 vs f64")
-
-
 EPI_SHAPES = [(1, 2048, 2048), (44, 1024, 4096), (401, 4096, 1024), (1, 4096, 1024), (300, 1024, 1024),
               (1, 1, 1), (3, 17, 5), (33, 31, 65), (1, 33, 7)]
 EPI_SLOW = [(2048, 1024, 4096), (15_600, 4096, 1024)]
@@ -601,7 +584,7 @@ def test_attention_gqa_decode_split_sizes(cap, pos, kps, monkeypatch, device_nam
 
 # gqa2: both q heads of a kv head per simdgroup (I4.60d); v1 / v2 / v3: f16.attn_tensor_variant (pointer advance / lazy
 # rescale / both; v4 folded scale, v7 all, 2026-11-29): lazy rescale keeps P <= 2^8, whose half rounding is still relative, so the same bound holds
-@pytest.mark.parametrize("kb", ["32", "64", "gqa2", "v1", "v2", "v3", "v4", "v7", "nax", "xp4", "qr", "g2r", "g2v7", "v15", "xp4v15", "v23", "v39", "v103", "v71", "v519"])  # nax: f16.attn_nax (L8.20); xp4: f16.attn_tensor_xpack (L8.23)
+@pytest.mark.parametrize("kb", ["32", "64", "gqa2", "v1", "v2", "v3", "v4", "v7", "xp4", "qr", "g2r", "g2v7", "v15", "xp4v15", "v23", "v39", "v103", "v71", "v519"])  # xp4: f16.attn_tensor_xpack (L8.23)
 @pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd",
                          [c for c in GQA_CASES if c[2] > 1] + [pytest.param(*c, marks=pytest.mark.slow)
                                                                for c in GQA_SLOW])
@@ -619,8 +602,7 @@ def test_attention_gqa_tensor_ops(cap, pos, t, q_heads, kv_heads, hd, kb, device
         return lk.ops.to_cpu(F.attention_gqa_opt_f16_gpu(lk.ops.to_gpu(q_), lk.ops.to_gpu(k_), lk.ops.to_gpu(v_), p_,
                                                          q_heads, kv_heads))
     m = lk.compile(fn, input_types=[_type(a) for a in (q, kc, vc, P(pos))],
-                   options={"f16.attn_tensor": "1", **({"f16.attn_nax": "1"} if kb == "nax" else
-                                                       {"f16.attn_tensor_xpack": "4", "f16.attn_tensor_sg": "8"} if kb == "xp4" else
+                   options={"f16.attn_tensor": "1", **({"f16.attn_tensor_xpack": "4", "f16.attn_tensor_sg": "8"} if kb == "xp4" else
                                                        {"f16.attn_tensor_gqa2": "1"} if kb == "gqa2" else
                                                        {"f16.attn_tensor_variant": "15"} if kb == "v15" else
                                                        {"f16.attn_tensor_variant": "23"} if kb == "v23" else
@@ -669,32 +651,9 @@ def test_attention_gqa_flash2(cap, pos, t, q_heads, kv_heads, hd, variant, devic
     check(got, ref, _attn_tol(ref, vc[:pos + t], pos + t), f"attention_gqa flash2 {variant}")
 
 
-STEEL = ["bk16_h0", "bk16_h1", "bk32_h1", "keys<=1000:bk16_h1; *:bk16_h0", "bk16_h0_s", "bk16_h0_l", "bk16_h0_sl"]
-
-
-@pytest.mark.parametrize("variant", STEEL)
-@pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd", [c for c in GQA_CASES if c[2] > 1]
-                         + [(4096, 2048, 64, 32, 8, 128), (4096, 0, 96, 32, 8, 128), (512, 32, 48, 4, 1, 64)])
-def test_attention_gqa_steel(cap, pos, t, q_heads, kv_heads, hd, variant, device_name):
-    """f16.attn_steel (lk_f16o_attn_steel: MLX steel_attention's body on the vendored steel/attn loaders and MMA, 2026-11-30
-    L8.15), incl. the compile-time aligned "_a" kernels (t % 32 == 0 and (pos + t) % BK == 0): same tolerance as the
-    default kernel vs float64."""
-    if device_name == "iphone":
-        pytest.skip("the iPhone prefill uses the tensor-op attention")
-    q, kc, vc = _gqa_data(cap, pos, t, q_heads, kv_heads, hd, cap + pos + t + hd)
-
-    def fn(q_, k_, v_, p_):
-        return lk.ops.to_cpu(F.attention_gqa_opt_f16_gpu(lk.ops.to_gpu(q_), lk.ops.to_gpu(k_), lk.ops.to_gpu(v_), p_,
-                                                         q_heads, kv_heads))
-    m = lk.compile(fn, input_types=[_type(a) for a in (q, kc, vc, P(pos))], options={"f16.attn_steel": variant})
-    got = m(C(q), C(kc), C(vc), C(P(pos))).numpy()
-    ref = _gqa_ref(q, kc, vc, pos, q_heads, kv_heads)
-    check(got, ref, _attn_tol(ref, vc[:pos + t], pos + t), f"attention_gqa steel {variant}")
-
-
 @pytest.mark.parametrize("variant", ["sg4", "sg8", "sg16", "g1_sg4", "g2_sg8", "sg8_bk16", "db", "v3_sg8_sa4", "v3_sg8_sa2", "v3_sg4_sa4",
                                      "sg4_bk16", "sg4_bk32_skv", "sg8_bk32_skv", "sg4_bk16_skv",
-                                     "sg8_sgb", "sg8_qtg", "sg8_qtg_o2", "sg8_qtg_s4", "sg4_qtg", "sg4_qtg_o2", "sg8_lz", "sd_p4", "sg8_lzpi", "sg8_lzkt", "sg8_lzlb", "sg8_lzts", "sg8_lzkt16", "sg4_lzkt16", "sg8_lzkt16f", "sg4_lzkt16f", "sg8_lzktlb32", "sg8_lzktlb16", "sg8_lzf", "sg8_lzflf", "sg8_lzflf_skv64", "sg8_lzflf_skv32", "sg4_lzflf", "sg4_lzflf_skv32", "sg8_lzflf_nopf", "sg8_lzflf_spl1", "sg8_lzflf_pvo1", "sg8_lzflf_pvo2", "rep", "rep2", "rep2hl", "rep2hlv", "sg8_lzflfhv", "sg8_lzlfkthv", "keys<=4096:sg8_lzflfhv; *:rep2hlv", "rep3", "rep2bk32", "rep2qr", "rep4", "rep2vd", "rep2sf"])
+                                     "sg8_sgb", "sg8_qtg", "sg8_qtg_o2", "sg8_qtg_s4", "sg4_qtg", "sg4_qtg_o2", "sg8_lz", "sd_p4", "sg8_lzpi", "sg8_lzkt", "sg8_lzlb", "sg8_lzts", "sg8_lzkt16", "sg4_lzkt16", "sg8_lzkt16f", "sg4_lzkt16f", "sg8_lzktlb32", "sg8_lzktlb16", "sg8_lzf", "sg8_lzflf", "sg8_lzflf_skv64", "sg8_lzflf_skv32", "sg4_lzflf", "sg4_lzflf_skv32", "sg8_lzflf_nopf", "sg8_lzflf_spl1", "sg8_lzflf_pvo1", "sg8_lzflf_pvo2", "rep", "rep2", "rep2hl", "rep2hlv", "sg8_lzflfhv", "sg8_lzlfkthv", "keys<=4096:sg8_lzflfhv; *:rep2hlv", "rep3", "rep2bk32", "rep2qr", "rep4", "rep2vd", "rep2sf", "rep2mh"])
 @pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd", [c for c in GQA_CASES if c[2] > 1 and c[3] == 4 * c[4]]
                          + [(4096, 2048, 64, 32, 8, 128), (4096, 0, 96, 32, 8, 128), (512, 32, 48, 4, 1, 64),
                             (4096, 1202, 48, 32, 8, 128), (8192, 6144, 200, 32, 8, 128), (256, 7, 5, 8, 2, 128)])
@@ -712,6 +671,25 @@ def test_attention_gqa_own(cap, pos, t, q_heads, kv_heads, hd, variant, device_n
     got = m(C(q), C(kc), C(vc), C(P(pos))).numpy()
     ref = _gqa_ref(q, kc, vc, pos, q_heads, kv_heads)
     check(got, ref, _attn_tol(ref, vc[:pos + t], pos + t), f"attention_gqa own {variant}")
+
+
+@pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd", [(4096, 1202, 48, 32, 8, 128), (256, 7, 5, 8, 2, 128),
+                                                        (4096, 0, 128, 32, 8, 128), (512, 32, 48, 4, 1, 64),
+                                                        (8192, 6144, 200, 32, 8, 128), (4096, 2048, 64, 32, 8, 128)])
+def test_attention_gqa_own_rows_rule(cap, pos, t, q_heads, kv_heads, hd, device_name):
+    """f16.attn_own_rows (2026-12-03): a rows rule checked before the keys rule (few new rows over a long cache -> sg4)."""
+    if device_name == "iphone":
+        pytest.skip("the iPhone prefill uses the tensor-op attention")
+    q, kc, vc = _gqa_data(cap, pos, t, q_heads, kv_heads, hd, cap + pos + t + hd + 11)
+
+    def fn(q_, k_, v_, p_):
+        return lk.ops.to_cpu(F.attention_gqa_opt_f16_gpu(lk.ops.to_gpu(q_), lk.ops.to_gpu(k_), lk.ops.to_gpu(v_), p_,
+                                                         q_heads, kv_heads))
+    m = lk.compile(fn, input_types=[_type(a) for a in (q, kc, vc, P(pos))],
+                   options={"f16.attn_own": "keys<=3072:sg8_lzflfhv; *:rep2hlv", "f16.attn_own_rows": "rows<=64:sg4_lzflf; *:keys"})
+    got = m(C(q), C(kc), C(vc), C(P(pos))).numpy()
+    ref = _gqa_ref(q, kc, vc, pos, q_heads, kv_heads)
+    check(got, ref, _attn_tol(ref, vc[:pos + t], pos + t), "attention_gqa own rows rule")
 
 
 @pytest.mark.parametrize("nsg", ["1", "2", "8", "rows<=64:1; rows<=256:2; *:4"])

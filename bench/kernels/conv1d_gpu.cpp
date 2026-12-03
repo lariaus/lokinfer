@@ -141,76 +141,6 @@ double runDirect(GpuContext& g, MTL::ComputePipelineState* pso, const Shape& s, 
   return times[times.size() / 2];
 }
 
-// MLX steel implicit-GEMM conv, channel-last: x [L, Ci], w [Co, K, Ci], out [Lo, Co].
-struct MLXConvParams2 {
-  int N, C, O, iS[2], wS[2], oS[2], str[2], pad[2], kdil[2], idil[2];
-  int64_t in_strides[4], wt_strides[4], out_strides[4];
-  int groups;
-  bool flip;
-};
-struct ImplicitGemmConv2DParams {
-  int M, N, K, gemm_k_iterations, inp_jump_w, inp_jump_h, inp_jump_c, tiles_n, tiles_m, swizzle_log;
-};
-
-double runSteel(GpuContext& g, MTL::ComputePipelineState* pso, const Shape& s, int n, int reps) {
-  const int C = int(s.c), L = int(s.l), K = int(s.k), d = int(s.d);
-  const int pad = d * (K - 1) / 2, lo = L + 2 * pad - d * (K - 1);
-  auto x = allocateStorage(size_t(L) * C * 4, &g);
-  auto w = allocateStorage(size_t(C) * K * C * 4, &g);
-  auto o = allocateStorage(size_t(lo) * C * 4, &g);
-  std::mt19937 rng(1);
-  std::uniform_real_distribution<float> u(-1, 1);
-  float* xs = static_cast<float*>(x->data);
-  float* ws = static_cast<float*>(w->data);
-  for (size_t i = 0; i < size_t(L) * C; ++i) xs[i] = u(rng);
-  for (size_t i = 0; i < size_t(C) * K * C; ++i) ws[i] = u(rng);
-  MLXConvParams2 cp{1, C, C, {1, L}, {1, K}, {1, lo}, {1, 1}, {0, pad}, {1, d}, {1, 1},
-                    {int64_t(L) * C, int64_t(L) * C, C, 1}, {int64_t(K) * C, int64_t(K) * C, C, 1},
-                    {int64_t(lo) * C, int64_t(lo) * C, C, 1}, 1, false};
-  const int bm = 64, bn = 64, bk = 16;
-  const int M = lo, N = C, Kg = K * C;
-  const int tn = (N + bn - 1) / bn, tm = (M + bm - 1) / bm;
-  const int gemmK = K * ((C + bk - 1) / bk);
-  const int ijw = int(cp.in_strides[2]) * d, ijh = int(cp.in_strides[1]) * 1;
-  ImplicitGemmConv2DParams gp{M, N, Kg, gemmK, ijw, ijh - (K - 1) * ijw, bk - 0 * ijh - (K - 1) * ijw, tn, tm, 0};
-  std::vector<double> times;
-  auto encode = [&] {
-    g.beginDispatch();
-    g.bind(0, static_cast<MTL::Buffer*>(x->mtlBuffer), 0);
-    g.bind(1, static_cast<MTL::Buffer*>(w->mtlBuffer), 0);
-    g.bind(2, static_cast<MTL::Buffer*>(o->mtlBuffer), 0);
-    g.bindParams(3, &cp, sizeof cp);
-    g.bindParams(4, &gp, sizeof gp);
-    g.dispatchThreadgroups(pso, tn, tm, 1, 32, 2, 2);
-  };
-  for (auto w0 = std::chrono::steady_clock::now(); std::chrono::steady_clock::now() - w0 < std::chrono::seconds(1);) {
-    for (int i = 0; i < n; ++i) encode();
-    g.commitAndWait();
-  }
-  for (int r = 0; r < reps + 1; ++r) {
-    auto t0 = std::chrono::steady_clock::now();
-    for (int i = 0; i < n; ++i) encode();
-    g.commitAndWait();
-    if (r > 0) times.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / n);
-  }
-  const float* os = static_cast<const float*>(o->data);
-  double maxErr = 0;
-  std::mt19937 pick(7);
-  for (int q = 0; q < 200; ++q) {
-    int co = int(pick() % C), t = q == 0 ? 0 : q == 1 ? lo - 1 : int(pick() % lo);
-    double ref = 0;
-    for (int k = 0; k < K; ++k) {
-      int ti = t + k * d - pad;
-      if (ti < 0 || ti >= L) continue;
-      for (int ci = 0; ci < C; ++ci) ref += double(ws[(size_t(co) * K + k) * C + ci]) * xs[size_t(ti) * C + ci];
-    }
-    maxErr = std::max(maxErr, std::abs(ref - os[size_t(t) * C + co]));
-  }
-  if (maxErr > 1e-3) std::printf("  !! max abs error %.3g\n", maxErr);
-  std::sort(times.begin(), times.end());
-  return times.front();
-}
-
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -260,17 +190,6 @@ int main(int argc, char** argv) {
       best3 = std::min(best3, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     }
     std::printf("simdgroup_matrix f32 MMA ceiling (classic queue): %.2f TF\n", flops / best3 * 1e-12);
-  }
-  {
-    MTL::ComputePipelineState* pso = (*g)->pipeline("steel_conv1d_lc_f32_bm64_bn64");
-    if (!pso) return 1;
-    std::printf("steel conv1d, channel-last [L, C] (MLX steel, vendored)\n");
-    for (const Shape& s : shapes) {
-      uint32_t pad = s.d * (s.k - 1) / 2, lo = s.l + 2 * pad - s.d * (s.k - 1);
-      double ms = runSteel(**g, pso, s, 10, reps);
-      double tf = 2.0 * s.c * s.c * s.k * lo / (ms * 1e-3) * 1e-12;
-      std::printf("  (%u, %u, %u, %u)  %8.2f ms  %6.2f TF\n", s.c, s.l, s.k, s.d, ms, tf);
-    }
   }
   {
     MTL::ComputePipelineState* pso = (*g)->pipeline("conv1d_direct_f32");

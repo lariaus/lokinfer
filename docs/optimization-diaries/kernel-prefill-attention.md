@@ -69,3 +69,21 @@ steel 139 us / 2.90 ms (19 / 12 % faster); MFA ~8.6 TF/s per block non-causal. A
 - Decision: I4.58 closed. The removed overhead is not MLX's edge; what's left is structural (Q staged in threadgroup
   memory, BK = 16: change 1 of the note), bounded at <= 0.6 % (prefill 30 s) / ~1.5 % (300 s) of e2e prefill. Retry
   only if prefill attention becomes a larger share (e.g. much longer prompts per chunk).
+
+## 2026-12-03 18:00 -- re-race after the MLX removal (Mac, own kernels only, rule keys<=3072:sg8_lzflfhv; *:rep2hlv)
+ours / MLX in-process: 128@0 1.167-1.179 (30 blocks; MLX 0.208 ms, ours 0.244 ms), 256@0 0.995, 512@0 0.819, 1024@0 0.921,
+48@1202 1.004, 2048@0 0.970, 2048@2048 1.005, 2048@4096 1.012, 2048@6144 1.016. The noon table (128@0 0.744, 48@1202
+0.873) had MLX in its slow mode; our times are unchanged. Variants at 128@0: sg8_lzflfhv 1.167, sg8_lzflf 1.179,
+rep2hlv 1.275, sg4_lzflf 1.294, sg8_lz 1.420 -> every own variant loses there. Hypothesis to check (research agent):
+occupancy -- 16 threadgroups (8 kv heads x 2 blocks of 64 tokens) on 38 cores. Lesson: print MLX's absolute time with
+the ratio and repeat short shapes until MLX's mode is stable.
+
+## 2026-12-03 22:30 -- WIN: rep2mh (16-bit lane offsets), long attention ahead of MLX
+Disassembly of the key-block loop (prof-lokinfer lines; MLX's steel attention compiled OUTSIDE lokinfer with its function
+constants fixed, read-only): rep2hlv 367 instructions / 106 iadd / 80 threadgroup loads from 51 base registers, all with
+immediate -8; MLX 298 / 34 / 18 bases with immediates up to 722. Cause: threadgroup addresses are 16-bit; our lane
+offsets were `int` (and the simdgroup_load intrinsic re-derives lane addresses per call), so the compiler could not fold
+the compile-time fragment offsets into the load immediates (possible 16-bit wrap). rep2mh: per-lane half2 loads at
+`short` lane offsets (koff + short(constant)) -> 286 / 32 / 18 bases. GPU time vs MLX: 2048@2048 / @4096 / @6144
+0.978 / 0.978 / 0.977 (rep2hlv 1.004 / 1.007 / 1.010). Default mac-gpu rule keys<=3072:sg8_lzflfhv; *:rep2mh.
+Lesson: threadgroup indexing in hot loops uses 16-bit (`short`) offsets; check `threadgroup_load` base-register count.
