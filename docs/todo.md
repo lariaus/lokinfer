@@ -274,7 +274,8 @@ is complete, then resumes on main.
     - E2E re-record 6 running (nax prefill attention: prompt-xl 2047 -> 1936 ms in the stopped run 5)
     - Search online first: MLX Swift steel GEMM / sdpa_vector for small M and short keys; llama.cpp mul_mv_ext small batch
   - [ ] L8.24 MLX provenance audit (2026-12-03, docs/impl-notes/mlx-provenance-audit.md): MLX-derived defaults = Mac steel
-    GEMM + steel attention; iPhone tensor GEMMs (NAX structure), thin GEMM port, attn_nax; Kokoro conv; 8-bit steel GEMMs.
+    GEMM + steel attention (vendored), iPhone attn_nax (vendored), Kokoro steel_conv, 8-bit steel GEMMs. Own rewrites of
+    MLX designs (iPhone tensor GEMMs, thin GEMM) are ALLOWED (user 2026-12-03: "inspiration ok, no calling MLX kernels").
     NO Llama item is complete while any of these is a default on its path. No MLX code runs in lokinfer, not even in
     experiments (user, 2026-12-03).
     Search online first: llama.cpp ggml-metal mul_mm / flash_attn_ext (non-MLX designs), Apple MPP tensor_ops docs, MFA
