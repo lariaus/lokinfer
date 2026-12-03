@@ -28,7 +28,14 @@ _T_START = time.time()
 _MAX_S = float(os.environ.get("LOKINFER_WAIT_MAX_S", "1800"))
 
 
-def check_deadline_and_device() -> None:
+def check_deadline_and_device(quiet: bool = False) -> None:
+    # 2026-12-03: the deadline is checked on EVERY wait step (it used to run only after a failed launch / state read,
+    # so a hang elsewhere -- the phone going "unavailable" mid-wait -- blocked the A/B for 6.5 h overnight)
+    if time.time() - _T_START > _MAX_S:
+        print(f"iphone_wait_nominal: giving up after {_MAX_S:.0f} s (phone not ready) -- exit 3", flush=True)
+        sys.exit(3)
+    if quiet:
+        return
     udid = localconfig.require("iphone_udid")
     r = subprocess.run(["xcrun", "devicectl", "list", "devices"], capture_output=True, text=True, timeout=60)
     line = next((l for l in r.stdout.splitlines() if udid in l), "")
@@ -46,7 +53,7 @@ def restart_host():
     # holds one for as long as it runs: launch the host WITH --console, leave it running (log: build/ios-console.log),
     # never signal it (ios_stop_host.sh terminates the app on the device and the session then exits by itself).
     udid, bundle = localconfig.require("iphone_udid"), localconfig.require("ios_bundle_id")
-    subprocess.run(["scripts/ios_stop_host.sh"], check=False)
+    subprocess.run(["scripts/ios_stop_host.sh"], check=False, timeout=120)
     # 2026-12-01: right after a stop (or with the tunnel just back) the launch can fail at once with "Invalid argument"
     # (CoreDeviceError 10002): retry it a few times instead of waiting 60 s for a "listening" that cannot come.
     for attempt in range(10):  # 2026-12-01: launch failures came in streaks of 5-7 min (phone-side state): outlast them
@@ -55,6 +62,7 @@ def restart_host():
                           "--terminate-existing", bundle, "--", "--serve"], stdout=log, stderr=subprocess.STDOUT)
         for _ in range(60):  # until the host listens, or the launch failed
             time.sleep(1)
+            check_deadline_and_device(quiet=True)
             text = open("build/ios-console.log").read()
             if "listening" in text or "failed to launch" in text:
                 break
@@ -71,7 +79,7 @@ def restart_host():
         subprocess.run(["xcrun", "devicectl", "device", "process", "launch", "--device", udid, "--terminate-existing",
                         bundle, "--", "--serve"], capture_output=True, timeout=90, check=False)
         time.sleep(5)
-        subprocess.run(["scripts/ios_stop_host.sh"], check=False)
+        subprocess.run(["scripts/ios_stop_host.sh"], check=False, timeout=120)
         subprocess.run(["xcrun", "devicectl", "device", "info", "details", "--device", udid],
                        capture_output=True, timeout=60, check=False)  # wakes an idle tunnel
         time.sleep(60)
@@ -100,5 +108,6 @@ while True:  # a fresh connection per reading: an idle connection held across th
     print(f"{time.strftime('%H:%M:%S')} thermal {st.get('thermal')}", flush=True)
     if st.get("thermal") == "nominal":
         break
+    check_deadline_and_device(quiet=True)
     time.sleep(poll)
 print(f"nominal after {time.time() - t0:.0f} s", flush=True)
