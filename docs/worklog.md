@@ -1918,3 +1918,4 @@ Night (phone back, autonomous):
 - 2026-12-03 10:13 (Mac attn beat) rep2bk32 +2-4 %, rep2qr +4 % (no); research next.
 - 2026-12-03 10:15 (tools) ab_vs_mlx_attention BLOCK_S option; 2048@6144 rep2hlv 1.010 (3 s blocks, spread 0.965-1.023).
 - 2026-12-03 11:23 (Mac attn beat) rep4 +37 % (spills), rep2vd +80-94 % (device V), rep2sf neutral; next ranked: MFA tiling (high effort).
+- 2026-12-03 15:22 (docs) beat-phase lessons: guide-details playbook 11-13, details lesson 21, f16.attn_own help (rule form).

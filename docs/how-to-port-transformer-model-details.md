@@ -4861,6 +4861,11 @@ the measured ceilings. What the Llama 3 port learned the hard way:
     (`*(half2*)(base + lane_offset + const)`) cost ~3 integer ops each, while the hardware `simdgroup_load` from
     threadgroup memory needs none (load half, widen to float in registers if the math is float). These fixes took our
     own steel-structure attention from 1.43x to parity with MLX (1.007 at 2048 @ 6144).
+21. **After parity, check the cheap failure signatures before believing an idea failed:** `stack_load` / `stack_store`
+    in the disassembly (register spills: two hd-128 float accumulator sets, pointer casts of vectors), and whether the
+    variant changed the number of barriers per block (an extra barrier cost 13 % in one try). A clean variant that is
+    still slower says the idea itself does not pay on this GPU (device-memory fragment loads: +80-94 % on the M2).
+    Different own kernels can win different shapes: select per call with a shape rule. 2026-12-03.
 20. **Keep the tools in the repo, not the scratchpad.** Comparison scripts that decide a gap belong under bench/
     (bench/external/ for other engines, bench/kernels/ for own-vs-own) with their setup in the docstring; a session's
     scratchpad is wiped. 2026-12-03.

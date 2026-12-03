@@ -902,6 +902,19 @@ one-off variants produced ~4 % while the real cause stayed hidden; what finally 
    (-0.7 %), longest-first causal token blocks (FA3 scheduler: -2.4 % at 2048 @ 0, -7.6 % at 512 @ 0).
 10. Write each step's result the same day (plan file with exit criteria per step, diary, worklog, todo); status = gap
     per shape from the trustworthy measurement, losing shapes first.
+11. How parity was finally reached (2026-12-03): a line-by-line source review of the replica against the reference's
+    source (an agent, "every difference that could change codegen, ranked") found what an afternoon of variants had
+    not: a per-simdgroup skip branch that blocked load / math overlap, -inf guards, the reference's loader mapping --
+    and the disassembly then showed a STACK SPILL (a `(thread half*)&uint4` cast) and per-lane fragment address math
+    (fixed by hardware `simdgroup_load`). 1.43x -> 1.007 in five fixes, each confirmed by the in-process reference.
+12. Beat phase (after parity), each measured and logged; reuse these results before retrying: Q in registers (+4 %),
+    32-key blocks (+2-4 %), lazy rescale + longest-first in the reference structure (neutral), 2 q heads per simdgroup
+    sharing K / V fragments (+37 %: two float O sets at hd 128 spill -- check `stack_load` in the disassembly first),
+    V fragments straight from device memory (+80-94 %: device fragment loads are far slower than threadgroup staging
+    on the M2), softmax trim (neutral: softmax is ~3.5 % of a block). When two own kernels win different shapes, pick
+    per call with a rule on the shape (`f16.attn_own` = "keys<=3072:sg8_lzflfhv; *:rep2hlv").
+13. Long shapes need longer measurement blocks (BLOCK_S=3: ~80 calls per block) or the per-block spread (+-5 %) hides
+    1-2 % decisions.
 
 Llama 3 8-bit port (2026-11-17; docs/optimization-diaries/llama3-q8-*.md): the recipe above, per regime and device.
 - Decode GEMV (int8): K-split, 16 bytes per lane, float `s * sum(xq) + b * sum(x)`: 94 % of the Mac's bound from the

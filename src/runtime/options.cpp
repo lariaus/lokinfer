@@ -299,8 +299,9 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.attn_tensor_xpack", "LOKINFER_F16_ATTN_TENSOR_XPACK", "model",
        "4: the tensor-op prefill attention packs the 4 q heads of a kv head into one threadgroup (one head per simdgroup); 1 = off"},
       {"f16.attn_own", "LOKINFER_F16_ATTN_OWN", "model",
-       "lokinfer's own GQA-packed prefill attention (f16_attn_own.metal; q_heads = 4 kv_heads): sg4 | sg8 | sg16 "
-       "simdgroups of 8 query rows per kv head; off (default) = the other routes"},
+       "lokinfer's own prefill attention (f16_attn_own.metal; q_heads = 4 kv_heads): a variant (GQA-packed sg4 | sg8 | "
+       "sg16 | sg8_lzflfhv ...; steel-structure replica rep2hlv ...) or a rule on keys = pos + t picking one per call, "
+       "e.g. 'keys<=3072:sg8_lzflfhv; *:rep2hlv' (2026-12-03: parity with MLX); off (default) = the other routes"},
       {"f16.attn_own_max_t", "LOKINFER_F16_ATTN_OWN_MAX_T", "model",
        "with f16.attn_own: use the own attention only for prefill chunks of at most this many rows (0 = every chunk)"},
       {"f16.attn_steel", "LOKINFER_F16_ATTN_STEEL", "model",
