@@ -100,7 +100,11 @@ docs/impl-notes/mlx-removal.md.
       f16.rope_kv_v4 (half4, bit-identical) 193 -> 143 us at 2048 rows = DRAM ceiling (MLX not like for like: 1.37 at
       pos 0 where its cache slice is free, 0.37 at 6144). Still to race: sampling; then record the scorecard page
   - [~] certified head v2 (Mac): STEP DONE 2026-12-04: survivor cap 32768 (f16.cert_k) -> 1.958 ms vs MLX 2.780 (0.704) on a
-        hard real token. Remaining (more lead): planar 4+2 screen at the DRAM ceiling. Original item: screen + rescore only the
+        hard real token. Screen tries 2026-12-04 (x in tg memory / registers, planar 4+2): no win, reverted. Next try only
+        after reading MLX quantized.metal qmv_fast -- READ 2026-12-04: 4 rows per simdgroup, lanes sweep contiguous K, x in
+        registers across the rows, one simd_sum per row at the end, and qdot multiplies MASKED weight bits by x pre-scaled
+        by powers of two (no shifts; the code offset folded via sum(x)): ~2 ALU ops per value vs our ~5-6. Before a 4th
+        try: GPU counters of lk_f16o_cert_screen (ALU vs memory limiter) to confirm it is compute-bound. Original item: screen + rescore only the
         candidate rows (any count, compacted) instead of all rows
     Search online first: speculative / bounded top-k in quantized LM heads (e.g. "low-precision screening exact
     rescoring vocabulary"), FlashInfer top-k / sampling kernels, MLX argpartition, Metal stream compaction

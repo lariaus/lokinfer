@@ -142,7 +142,8 @@ the 16 slices of row y through threadgroup memory and applies the epilogue.
 
 ### Steel GEMM (`gemm_steel.metal`: `lk_gemm`, `lk_gemm_splitk`)
 
-Built on MLX's steel `BlockLoader` + `BlockMMA` (MIT, vendored in `third_party/mlx_steel`): the tile loop mirrors
+Built on lokinfer's own tile core `kernels/gpu/lk_mma.h` (`lkm::Loader` / `BlockMMA` / `Gemm`, written 2026-12-03 when
+the vendored MLX steel code was removed: docs/impl-notes/mlx-removal.md): the tile loop mirrors
 steel's `GEMMKernel::run` (aligned fast path per tile, safe loads at the edges) without its function constants.
 Configs: 64×64×16 and 32×32×16 tiles, 2×2 simdgroups (128 threads); `TB = true` instantiates the transposed-B
 loader (`lk_gemm_nt_*`). Epilogue on the accumulators before the store: + bias, then gelu_tanh or ReLU, then

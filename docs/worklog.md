@@ -1949,3 +1949,9 @@ Night (phone back, autonomous):
 - 2026-12-04 01:30 full fast suite green (10261 passed); screen x-in-registers experiment slower -> reverted; next: planar 4+2 screening codes.
 - 2026-12-04 02:05 (L1 Mac) LM head: f16.cert_k 32768 (certified head keeps compacted survivors) 1.958 ms vs MLX 2.780 = 0.704 on a hard real token; cert_dense dropped; packages re-exported; 8B head goldens 17 passed, E2E/CLI 20 passed.
 - 2026-12-04 02:20 (L1 Mac) scorecard recorded: docs/impl-notes/llama3-8b-mac-l1-scorecard.md (every op x every E2E shape, method, ratios); gate left to the user.
+- 2026-12-04 02:30 committed locally on next: cdac24a (MLX removal + own GEMM core + L1 Mac fixes + tools); L1 Mac gate (2 bandwidth-ceiling ties) asked to the user; iPhone still unreachable (off the network, no USB).
+- 2026-12-04 03:00 (L1 Mac) planar screen tried: 2.016 vs 1.957 ms -> reverted (3 screen tries without a win; next try only after a new research pass). Decode head stays 0.700 vs MLX.
+- 2026-12-04 03:15 (L1 Mac) research for the next screen try: MLX qmv_fast structure (uint16 qdot masks, 6-bit triplet packing) -> read quantized.metal before a 4th try. Waiting on the user's L1 gate decision; iPhone unavailable.
+- 2026-12-04 03:30 (L1 Mac) read MLX qmv_fast (pre-scaled x, masked bits, no shifts); next screen try gated on counters. Waiting on the user (L1 gate, iPhone cable).
+- 2026-12-04 03:45 (L1 Mac) cert screen counters: read-limited (Buffer Read Limiter 100 % max), not ALU -> MLX's no-shift arithmetic unlikely to help; logged. Waiting on the user.
+- 2026-12-04 04:00 (docs) MLX-removal doc sweep: runtime.md option table (removed attn_steel / attn_nax / gemm_thin_* / mm_nt(_wide) / gemm_acc16; added swiglu_il / attn_own_rows / cert_k / cert_dense / rope_kv_v4; gemm_frag16 = own HalfFrag), kernels/gemm.md + convolution.md (own lk_mma.h core); test_runtime_options 9 passed.

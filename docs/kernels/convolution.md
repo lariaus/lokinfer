@@ -196,7 +196,8 @@ gather: each output pixel sums its ≤ ⌈K/s⌉² contributions (no atomics), a
 
 ### 2.7 GPU steel conv (`lk_conv1d_lc`, `kokoro_lc.metal`)
 
-A lokinfer-owned copy of MLX's steel implicit-GEMM conv body (MLX v0.32.4, MIT, vendored in `third_party/mlx_steel`)
+lokinfer's own implicit-GEMM conv on the `kernels/gpu/lk_mma.h` tile core (`lkm::ConvLoaderA / B` + `BlockMMA`, own
+`lkm::ConvParams`; until 2026-12-03 this was a copy of MLX's steel conv body, removed with every MLX kernel)
 with a fused epilogue. Despite the name it is the general NHWC conv2d; a 1-D conv is H = 1.
 - GEMM view: M = output pixels (N·Ho·Wo, or Lo), N = Co, K = KH·KW·Ci. A loader = `Conv2DInputBlockLoaderSmallFilter`
   (gathers shifted / dilated input rows, needs Ci % 16 == 0 and K ≤ 16), B loader = `Conv2DWeightBlockLoader`
@@ -434,7 +435,7 @@ From [todo.md](../todo.md) and the notes; nothing here is built unless stated.
   `test_dwconv_gpu.py`, `tests/unit/test_sme2_conv.cpp` (runs on the phone in the deploy suite); model tests in
   `tests/models/` (vision models vs torchvision / PyTorch < 1e-4).
 - `bench/kernels/conv1d_cpu.cpp` (Google Benchmark, M2 proof CPU candidates → `results_conv1d_cpu.json`),
-  `conv1d_gpu.{cpp,metal}` (hand-written GPU implicit GEMM, M2), `conv1d_steel.metal` (vendored steel driven as a 1-D
+  `conv1d_gpu.{cpp,metal}` (hand-written GPU implicit GEMM, M2), `conv1d_steel.metal` (removed 2026-12-03 with the vendored MLX code; was steel driven as a 1-D
   conv), `conv_bench.{cpp,h}` (the same shapes through the runtime on Mac and iPhone, `lokinfer-bench-conv`,
   `LokiHost --bench`), `bench_conv_fused.py` (fused vs basic AdaINResBlock1 iteration; `--sweep` = the tile sweep).
 

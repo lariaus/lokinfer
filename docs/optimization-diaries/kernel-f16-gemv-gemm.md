@@ -229,3 +229,17 @@ same command buffers (same clock state); GPU timestamps; median of 7-9 rounds.
   survivors): 1.958 ms vs MLX dense + argmax 2.780 (0.704); was 4.73 ms with the 256 cap (all-rows fallback) and 2.81
   with f16.cert_dense (dropped from the defaults). Lesson: size a screening cap from the measured survivor count on a
   hard real input (numpy model of the bound), not from the easy case.
+- 2026-12-04 03:00 FAILED + reverted (3rd screen try): planar 4 + 2 bit screening codes (llama.cpp Q6_K layout; converted
+  once on the GPU into an op-owned copy): certified head 2.016 ms vs 1.957 with the 6-bit stream. Ruled out as the
+  screen's bottleneck: x reloads (threadgroup / registers), the bit-stream unpack (planar). Remaining suspects: the
+  row-serial structure (8 rows per simdgroup, one simd_sum + scalar scale load per row and group) and the access pattern
+  (48 B per lane per group). Rule: back online before a 4th try. The head already leads (0.700 vs MLX).
+- 2026-12-04 03:30 research (MLX quantized.h qmv_fast_impl / qdot, read for inspiration): 4 rows per simdgroup, lanes
+  sweep contiguous K blocks, x in registers across the rows, one simd_sum per row; qdot avoids shifts by multiplying
+  masked weight bits with x pre-scaled by 2^-4k (exact) and folds the code offset into a sum(x) term. Next screen try:
+  counters first (is it ALU-bound?), then that arithmetic.
+- 2026-12-04 03:45 certified head GPU counters (prof-lokinfer trace -t gpu-counters, real 8B head + BOS hidden; this
+  model had no cert_k so the fallback rescore dominated): Buffer Read Limiter max 100 %, ALU Limiter max 71 %, F32 max
+  20 %; screen 1.18 ms per call in this trace (567 calls) vs 1.76 in the per-dispatch run -> the screen looks memory-read
+  bound, not ALU-bound (consistent with the planar try not helping). Next: a per-kernel counter split with cert_k set
+  before any 4th screen try; the head already leads (0.700).
