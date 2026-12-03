@@ -807,3 +807,6 @@ pipelining, block-not-spin waits.
 - 2026-12-03 beat phase so far: packed kernel + hardware V loads (sg8_lzflfhv) 2048 @ 6144 1.022 vs MLX; replica
   variants rep3 (lazy + longest-first) neutral, 32-key blocks +2-4 %, Q in registers +4 %; rule on keys
   (packed <= 3072 keys, replica above). Measurement: 3 s blocks tighten the long shape (rep2hlv 1.010, 0.965-1.023).
+- 2026-12-03 beat tries on the replica (all vs rep2hlv, interleaved, bit-identical or <= 1.5e-5): 2 q heads per
+  simdgroup (rep4) 1.36-1.39 (13 stack spills: two float O sets at hd 128 do not fit); V straight from device (rep2vd)
+  1.79-1.94; softmax trim (rep2sf) neutral. Research pass 7: no published Apple kernel fairly beats MLX SDPA on M1 / M2.

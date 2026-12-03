@@ -1213,7 +1213,7 @@ template [[host_name("lk_f16g_attn_rep_hd128")]] [[kernel]] void lk_f16g_attn_re
 //      zeroes the rest (straight-line code the scheduler can overlap the V load with the softmax in);
 //  (3) finite -FLT_MAX for the running max and the mask (steel's finite_min): no -inf guards in the softmax. Safe:
 //      the loop starts at key 0 and every row sees key 0, so no row's first block is fully masked.
-template <int HD, bool AL, bool HL = false, bool HV = false, bool LZ = false, bool LF = false, int BKR = 16, bool QR = false>
+template <int HD, bool AL, bool HL = false, bool HV = false, bool LZ = false, bool LF = false, int BKR = 16, bool QR = false, bool VD = false, bool SF = false>
 [[kernel, max_total_threads_per_threadgroup(128)]] void lk_f16g_attn_rep2(
     const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]], const device half* vc [[buffer(2)]],
     const device long* posp [[buffer(3)]], device half* out [[buffer(4)]], constant LkF16gGqaParams& p [[buffer(5)]],
@@ -1253,6 +1253,7 @@ template <int HD, bool AL, bool HL = false, bool HV = false, bool LZ = false, bo
   const device half* ksrc = kc + size_t(lrow) * kvstride + kvh * HD + lcol;
   const device half* vsrc = vc + size_t(lrow) * kvstride + kvh * HD + lcol;
   const int kvstep = BK * kvstride;
+  const device half* const vdev = vc + kvh * HD;  // VD: this kv head's V rows
   threadgroup half* const kdst = KV + lcol * LDK + lrow;  // K^T [dim][key]: element e -> kdst[e * LDK]
   threadgroup half* const vdst = KV + lrow * LDV + lcol;  // V [key][dim]
   const threadgroup half* const qlane = Qs + (sg * 8 + fr) * LDQ + fc;
@@ -1309,8 +1310,11 @@ template <int HD, bool AL, bool HL = false, bool HV = false, bool LZ = false, bo
       }
     }
     // V copy (steel: after the Q K^T barrier, before the softmax), straight-line code around it
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    {
+    // VD (2026-12-03, research idea 3): no V staging at all -- P V reads V fragments straight from device memory (the 4
+    // simdgroups read the same rows: cache hits), 2 barriers per block instead of 4. Aligned twin only (no reads past
+    // the cache); the general kernel stays staged.
+    if (!VD) threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (!VD) {
       _Pragma("clang loop unroll(full)") for (short u = 0; u < NR / 8; u++) {
         uint4 a = uint4(0);
         if (AL || k0 + lrow < nKeys) a = *(const device uint4*)(vsrc + 8 * u);
@@ -1322,7 +1326,9 @@ template <int HD, bool AL, bool HL = false, bool HV = false, bool LZ = false, bo
     _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) {
       thread auto& e = S[j].thread_elements();
       const int key = k0 + j * 8 + fc;
-      float s0 = e[0] * sl2, s1 = e[1] * sl2;
+      // SF (2026-12-03, research #5): the max on the RAW scores (scale > 0) and the scale folded into the exp2's fma --
+      // one op less per score; float throughout
+      float s0 = SF ? e[0] : e[0] * sl2, s1 = SF ? e[1] : e[1] * sl2;
       if (masked) {
         s0 = key > rowLast ? -FLT_MAX : s0;
         s1 = key + 1 > rowLast ? -FLT_MAX : s1;
@@ -1341,12 +1347,12 @@ template <int HD, bool AL, bool HL = false, bool HV = false, bool LZ = false, bo
       resc = simd_any(mnew > mrow + 8.f);
       if (!resc) mnew = mrow;
     }
-    const float alpha = resc ? fast::exp2(mrow - mnew) : 1.f;
+    const float alpha = resc ? fast::exp2(SF ? (mrow - mnew) * sl2 : mrow - mnew) : 1.f;
     float bsum = 0.f;
     _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) {
       thread auto& e = S[j].thread_elements();
-      e[0] = fast::exp2(e[0] - mnew);
-      e[1] = fast::exp2(e[1] - mnew);
+      e[0] = SF ? fast::exp2(fma(e[0], sl2, -mnew * sl2)) : fast::exp2(e[0] - mnew);
+      e[1] = SF ? fast::exp2(fma(e[1], sl2, -mnew * sl2)) : fast::exp2(e[1] - mnew);
       bsum += e[0] + e[1];
     }
     bsum += simd_shuffle_xor(bsum, 1);
@@ -1359,13 +1365,19 @@ template <int HD, bool AL, bool HL = false, bool HV = false, bool LZ = false, bo
         e[0] *= alpha;
         e[1] *= alpha;
       }
-    threadgroup_barrier(mem_flags::mem_threadgroup);  // V visible
+    if (!VD) threadgroup_barrier(mem_flags::mem_threadgroup);  // V visible
     _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
       _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) {
         simdgroup_barrier(mem_flags::mem_none);
         simdgroup_float8x8 vf;
         thread auto& e = vf.thread_elements();
-        if constexpr (HV) {  // hardware fragment load (half), widened in registers: no per-lane address math
+        if constexpr (VD) {  // straight from device: row k0 + 8 j of this kv head, dims 8 d
+          simdgroup_half8x8 vh;
+          simdgroup_load(vh, vdev + size_t(k0 + j * 8) * kvstride + d * 8, ulong(kvstride));
+          const thread auto& eh = vh.thread_elements();
+          e[0] = float(eh[0]);
+          e[1] = float(eh[1]);
+        } else if constexpr (HV) {  // hardware fragment load (half), widened in registers: no per-lane address math
           simdgroup_half8x8 vh;
           simdgroup_load(vh, KV + (j * 8) * LDV + d * 8, LDV);
           const thread auto& eh = vh.thread_elements();
@@ -1417,9 +1429,166 @@ template [[host_name("lk_f16g_attn_rep2bk32_hd128_a")]] [[kernel]] void lk_f16g_
 template [[host_name("lk_f16g_attn_rep2qr_hd128_a")]] [[kernel]] void lk_f16g_attn_rep2<128, true, true, true, false, false, 16, true>(
     const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
     ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_rep2vd_hd128_a")]] [[kernel]] void lk_f16g_attn_rep2<128, true, true, true, false, false, 16, false, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
+    ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_rep2sf_hd128")]] [[kernel]] void lk_f16g_attn_rep2<128, false, true, true, false, false, 16, false, false, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
+    ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_rep2sf_hd128_a")]] [[kernel]] void lk_f16g_attn_rep2<128, true, true, true, false, false, 16, false, false, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
+    ushort, ushort, uint3);
 template [[host_name("lk_f16g_attn_rep2hl_hd128")]] [[kernel]] void lk_f16g_attn_rep2<128, false, true>(
     const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
     ushort, ushort, uint3);
 template [[host_name("lk_f16g_attn_rep2hl_hd128_a")]] [[kernel]] void lk_f16g_attn_rep2<128, true, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
+    ushort, ushort, uint3);
+
+// ---- replica + 2 q heads per simdgroup (2026-12-03, beat phase; research: GQA rows folded per fragment -- MLX's split
+// kernel n_rows = gqa * qL, NVIDIA long-context attention co-design (attention matrix height = ISL x G), fast Apple
+// GEMMs reuse each fragment load ~4x): rep2hlv's structure, but each simdgroup owns the same 8 query rows of 2 q heads
+// of one kv head, so every K / V fragment loaded from threadgroup memory feeds 2 matmuls and the K / V tile is staged
+// once per 2 heads. Threadgroup = 2 q heads x 32 queries, 4 simdgroups; Q tiles of both heads staged (17.4 KB) + the
+// shared K / V buffer (6.1 KB). Aligned twin (AL) as rep2.
+template <int HD, bool AL>
+[[kernel, max_total_threads_per_threadgroup(128)]] void lk_f16g_attn_rep4(
+    const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]], const device half* vc [[buffer(2)]],
+    const device long* posp [[buffer(3)]], device half* out [[buffer(4)]], constant LkF16gGqaParams& p [[buffer(5)]],
+    ushort tidx [[thread_index_in_threadgroup]], ushort sg [[simdgroup_index_in_threadgroup]],
+    uint3 tid [[threadgroup_position_in_grid]]) {
+  constexpr short BQ = 32, BK = 16, NT = 128, LDQ = HD + 8, LDK = BK + 8, LDV = HD + 8, FD = HD / 8, FK = BK / 8, NH = 2;
+  constexpr short KVBUF = (HD * LDK > BK * LDV) ? HD * LDK : BK * LDV;
+  constexpr short TPR = NT / BK, NR = HD / TPR;
+  threadgroup half Qs[NH * BQ * LDQ];
+  threadgroup half KV[KVBUF];
+  const int pos = int(posp[0]);
+  const uint qh0 = tid.y * NH, kvh = qh0 / (p.q_heads / p.kv_heads);  // both heads share the kv head (gqa % 2 == 0)
+  const int q0 = int(tid.x) * BQ;
+  const int qstride = int(p.q_heads) * HD, kvstride = int(p.kv_heads) * HD;
+  const ushort lane = tidx % 32, qid = lane / 4;
+  const short fr = (qid & 4) + (lane / 2) % 4, fc = (qid & 2) * 2 + (lane % 2) * 2;
+  const int myTok = q0 + sg * 8 + fr;
+  const int nKeys = pos + int(p.t);
+  const float sl2 = p.scale * 1.44269504088896340736f;
+  _Pragma("clang loop unroll(full)") for (short h = 0; h < NH; h++)
+    _Pragma("clang loop unroll(full)") for (short i = 0; i < BQ * HD / 8 / NT; i++) {
+      const short s = tidx + i * NT, r = s / (HD / 8), c = (s % (HD / 8)) * 8;
+      *(threadgroup uint4*)(Qs + h * BQ * LDQ + r * LDQ + c) =
+          *(const device uint4*)(q + size_t(min(q0 + r, int(p.t) - 1)) * qstride + (qh0 + h) * HD + c);
+    }
+  const short lrow = tidx / TPR, lcol = (tidx % TPR) * NR;
+  const device half* ksrc = kc + size_t(lrow) * kvstride + kvh * HD + lcol;
+  const device half* vsrc = vc + size_t(lrow) * kvstride + kvh * HD + lcol;
+  const int kvstep = BK * kvstride;
+  threadgroup half* const kdst = KV + lcol * LDK + lrow;
+  threadgroup half* const vdst = KV + lrow * LDV + lcol;
+  simdgroup_float8x8 O[NH][FD];
+  _Pragma("clang loop unroll(full)") for (short h = 0; h < NH; h++)
+    _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) O[h][d] = make_filled_simdgroup_matrix<float, 8>(0.f);
+  float mrow[NH], lsum[NH];
+  _Pragma("clang loop unroll(full)") for (short h = 0; h < NH; h++) mrow[h] = -FLT_MAX, lsum[h] = 0.f;
+  const int kEnd = pos + min(q0 + BQ, int(p.t));
+  const int rowLast = pos + myTok;
+  const int kMaskFrom = pos + q0;
+  for (int k0 = 0; k0 < kEnd; k0 += BK, ksrc += kvstep, vsrc += kvstep) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    _Pragma("clang loop unroll(full)") for (short u = 0; u < NR / 8; u++) {
+      uint4 a = uint4(0);
+      if (AL || k0 + lrow < nKeys) a = *(const device uint4*)(ksrc + 8 * u);
+      const half4 h0 = as_type<half4>(a.xy), h1 = as_type<half4>(a.zw);
+      _Pragma("clang loop unroll(full)") for (short e = 0; e < 4; e++) {
+        kdst[(8 * u + e) * LDK] = h0[e];
+        kdst[(8 * u + 4 + e) * LDK] = h1[e];
+      }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    simdgroup_float8x8 S[NH][FK];
+    _Pragma("clang loop unroll(full)") for (short h = 0; h < NH; h++)
+      _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) S[h][j] = make_filled_simdgroup_matrix<float, 8>(0.f);
+    _Pragma("clang loop unroll(full)") for (short dd = 0; dd < FD; dd++) {
+      simdgroup_barrier(mem_flags::mem_none);
+      simdgroup_half8x8 kh8[FK], qh8[NH];
+      _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) simdgroup_load(kh8[j], KV + (dd * 8) * LDK + j * 8, LDK);
+      _Pragma("clang loop unroll(full)") for (short h = 0; h < NH; h++)
+        simdgroup_load(qh8[h], Qs + h * BQ * LDQ + (sg * 8) * LDQ + dd * 8, LDQ);
+      simdgroup_barrier(mem_flags::mem_none);
+      _Pragma("clang loop unroll(full)") for (short h = 0; h < NH; h++)
+        _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++)
+          simdgroup_multiply_accumulate(S[h][j], qh8[h], kh8[j], S[h][j]);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    _Pragma("clang loop unroll(full)") for (short u = 0; u < NR / 8; u++) {
+      uint4 a = uint4(0);
+      if (AL || k0 + lrow < nKeys) a = *(const device uint4*)(vsrc + 8 * u);
+      *(threadgroup uint4*)(vdst + 8 * u) = a;
+    }
+    const bool masked = k0 + BK > kMaskFrom;
+    _Pragma("clang loop unroll(full)") for (short h = 0; h < NH; h++) {
+      float bmax = -FLT_MAX;
+      _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) {
+        thread auto& e = S[h][j].thread_elements();
+        const int key = k0 + j * 8 + fc;
+        float s0 = e[0] * sl2, s1 = e[1] * sl2;
+        if (masked) {
+          s0 = key > rowLast ? -FLT_MAX : s0;
+          s1 = key + 1 > rowLast ? -FLT_MAX : s1;
+        }
+        e[0] = s0;
+        e[1] = s1;
+        bmax = max(bmax, max(s0, s1));
+      }
+      bmax = max(bmax, simd_shuffle_xor(bmax, 1));
+      bmax = max(bmax, simd_shuffle_xor(bmax, 8));
+      const float mnew = max(mrow[h], bmax);
+      const float alpha = fast::exp2(mrow[h] - mnew);
+      float bsum = 0.f;
+      _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) {
+        thread auto& e = S[h][j].thread_elements();
+        e[0] = fast::exp2(e[0] - mnew);
+        e[1] = fast::exp2(e[1] - mnew);
+        bsum += e[0] + e[1];
+      }
+      bsum += simd_shuffle_xor(bsum, 1);
+      bsum += simd_shuffle_xor(bsum, 8);
+      lsum[h] = lsum[h] * alpha + bsum;
+      mrow[h] = mnew;
+      _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
+        thread auto& e = O[h][d].thread_elements();
+        e[0] *= alpha;
+        e[1] *= alpha;
+      }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
+      _Pragma("clang loop unroll(full)") for (short j = 0; j < FK; j++) {
+        simdgroup_barrier(mem_flags::mem_none);
+        simdgroup_half8x8 vh;
+        simdgroup_load(vh, KV + (j * 8) * LDV + d * 8, LDV);
+        simdgroup_float8x8 vf;
+        thread auto& e = vf.thread_elements();
+        const thread auto& eh = vh.thread_elements();
+        e[0] = float(eh[0]);
+        e[1] = float(eh[1]);
+        simdgroup_barrier(mem_flags::mem_none);
+        _Pragma("clang loop unroll(full)") for (short h = 0; h < NH; h++)
+          simdgroup_multiply_accumulate(O[h][d], S[h][j], vf, O[h][d]);
+      }
+    }
+  }
+  if (myTok >= int(p.t)) return;
+  _Pragma("clang loop unroll(full)") for (short h = 0; h < NH; h++) {
+    const float inv = 1.f / lsum[h];
+    device half* orow = out + size_t(myTok) * qstride + (qh0 + h) * HD + fc;
+    _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
+      const thread auto& e = O[h][d].thread_elements();
+      *(device half2*)(orow + 8 * d) = half2(e[0] * inv, e[1] * inv);
+    }
+  }
+}
+template [[host_name("lk_f16g_attn_rep4_hd128")]] [[kernel]] void lk_f16g_attn_rep4<128, false>(
+    const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
+    ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_rep4_hd128_a")]] [[kernel]] void lk_f16g_attn_rep4<128, true>(
     const device half*, const device half*, const device half*, const device long*, device half*, constant LkF16gGqaParams&,
     ushort, ushort, uint3);

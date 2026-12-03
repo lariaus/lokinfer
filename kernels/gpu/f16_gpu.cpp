@@ -3578,9 +3578,10 @@ struct GqaState {
   struct OwnVariant {
     MTL::ComputePipelineState* pso[2] = {};
     MTL::ComputePipelineState* psoA[2] = {};
-    uint32_t sg = 8, g = 4;
+    uint32_t sg = 8, g = 4, tok = 0, gy = 0;  // tok / gy: explicit tokens per threadgroup / q heads per grid row (0 = derive)
     bool sd = false;
   };
+  uint32_t ownTok = 0, ownGy = 0;  // the same overrides for a single (non-rule) variant
   bool ownHasRule = false;
   TuneRule ownRule;
   std::map<std::string, OwnVariant> ownVariants;
@@ -3650,6 +3651,7 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
     s->ownSg = 8;
     s->ownG = 4;
     s->ownSd = false;
+    s->ownTok = s->ownGy = 0;
     // value: [g1_ | g2_ | g4_]sg4 | sg8 | sg16 [_bk16] (g = query heads packed per threadgroup, default 4)
     std::string w = v;
     if (w.size() > 3 && w[0] == 'g' && w[2] == '_') {
@@ -3689,6 +3691,32 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       s->ownSg = 4;
       s->ownG = 1;
       s->ownSd = false;
+    }
+    if (v == "rep2sf") {  // replica + raw-score max / scale folded into exp2's fma
+      s->own[1] = pc.gpu->pipeline("lk_f16g_attn_rep2sf_hd128");
+      s->ownA[1] = pc.gpu->pipeline("lk_f16g_attn_rep2sf_hd128_a", true);
+      s->own[0] = nullptr;
+      s->ownSg = 4;
+      s->ownG = 1;
+      s->ownSd = false;
+    }
+    if (v == "rep2vd") {  // replica, V straight from device in the aligned twin (general = rep2hlv)
+      s->own[1] = pc.gpu->pipeline("lk_f16g_attn_rep2hlv_hd128");
+      s->ownA[1] = pc.gpu->pipeline("lk_f16g_attn_rep2vd_hd128_a");
+      s->own[0] = nullptr;
+      s->ownSg = 4;
+      s->ownG = 1;
+      s->ownSd = false;
+    }
+    if (v == "rep4") {  // replica + 2 q heads per simdgroup (K / V fragments feed 2 matmuls): 32 tokens x 2 heads
+      s->own[1] = pc.gpu->pipeline("lk_f16g_attn_rep4_hd128");
+      s->ownA[1] = pc.gpu->pipeline("lk_f16g_attn_rep4_hd128_a", true);
+      s->own[0] = nullptr;
+      s->ownSg = 4;
+      s->ownG = 2;
+      s->ownSd = false;
+      s->ownTok = 32;
+      s->ownGy = 2;
     }
     if (v == "rep3") {  // rep2hlv + lazy rescale + longest-first (2026-12-03)
       s->own[1] = pc.gpu->pipeline("lk_f16g_attn_rep3_hd128");
@@ -3769,7 +3797,7 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
         }
         GqaState::OwnVariant ov;
         for (int h = 0; h < 2; ++h) ov.pso[h] = s->own[h], ov.psoA[h] = s->ownA[h];
-        ov.sg = s->ownSg, ov.g = s->ownG, ov.sd = s->ownSd;
+        ov.sg = s->ownSg, ov.g = s->ownG, ov.sd = s->ownSd, ov.tok = s->ownTok, ov.gy = s->ownGy;
         s->ownVariants[c] = ov;
       }
       s->own[0] = s->own[1] = s->ownA[0] = s->ownA[1] = nullptr;  // dispatch goes through the rule
@@ -4070,15 +4098,17 @@ void runOptGqa(ExecCtx& ctx, const KernelArgs& a) {
     else if ((s->own[hi] || s->ownHasRule) && qHeads == 4 * kvHeads && (s->ownMaxT == 0 || u32(t) <= s->ownMaxT) &&
              [&] {  // f16.attn_own (+ _max_t; a rule on keys picks the variant per call, 2026-12-03)
                MTL::ComputePipelineState *ps = s->own[hi], *pa = s->ownA[hi];
-               uint32_t sgn = s->ownSg, gg = s->ownG;
+               uint32_t sgn = s->ownSg, gg = s->ownG, tk = s->ownTok, gy = s->ownGy;
                bool sd = s->ownSd;
                if (s->ownHasRule) {
                  auto it = s->ownVariants.find(s->ownRule.pick(int(pos + t)));
                  if (it == s->ownVariants.end()) return false;  // "off" for these keys: the next path
                  ps = it->second.pso[hi], pa = it->second.psoA[hi], sgn = it->second.sg, gg = it->second.g, sd = it->second.sd;
+                 tk = it->second.tok, gy = it->second.gy;
                }
                if (!ps) return false;
-               const uint32_t tok = (sd ? 4 : 8) * sgn / gg;  // split-D: 2 simdgroups per 8 rows
+               const uint32_t tok = tk ? tk : (sd ? 4 : 8) * sgn / gg;  // split-D: 2 simdgroups per 8 rows
+               if (gy) gg = gy;
                // aligned twins: keys fill whole blocks AND the chunk fills whole 32-row query tiles (2026-12-03: the QR
                // replica loads Q as full 8-row hardware tiles)
                g.dispatchThreadgroups(pa && (pos + t) % 32 == 0 && t % 32 == 0 ? pa : ps, (u32(t) + tok - 1) / tok, qHeads / gg, 1, 32 * sgn,

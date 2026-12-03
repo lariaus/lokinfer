@@ -174,4 +174,17 @@ Gains kept: lazy rescale (-1 %), float fragments (-0.7 %), longest-first (-2.4 %
    than the freed threadgroup memory). 416 own-attention tests green. Three beat-tries without a win (rep3, bk32, qr)
    -> back online for ideas MLX does not use (rule).
 
+   **Step 6d (2026-12-03; research pass 7: no published Apple kernel fairly beats MLX SDPA at causal hd 128 on M1 / M2;
+   ranked: 2 q heads per simdgroup, MFA 128-key / D-32 tiling, V straight from device, async copy, softmax trims).**
+   rep4 (replica, 2 q heads per simdgroup: each K / V fragment feeds 2 matmuls; 8 tests green) vs rep2hlv: 1.388 /
+   1.363 / 1.360 -> no: 13 stack spill instructions (two float O sets at hd 128 do not fit; the replica has 0).
+
+   rep2vd (aligned twin: P V reads V fragments straight from device memory, no V staging, 2 barriers per block) vs
+   rep2hlv: 1.944 / 1.786 / 1.790 -> no (device-memory fragment loads are far slower than staging on the M2, as the
+   direct-load GEMM was).
+
+   rep2sf (max on raw scores, scale folded into the exp2 fma; research #5) vs rep2hlv: 0.994 / 1.002 / 0.999 -> neutral
+   (as the research predicted: softmax is ~3.5 % of the block). Remaining ranked idea: MFA's M1 / M2 tiling (128-key
+   traversal, head dim in 32-wide chunks, O out of registers) -- a new kernel family, high effort.
+
 Each step's result goes into this file and the Mac diary the same day; the status line reports the gap per shape.
