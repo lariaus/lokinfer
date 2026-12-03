@@ -126,6 +126,22 @@ step); the old LPM figure was ~200 ns. A GPU call is dominated by the submit-to-
 buffer. The kernel harness amortizes both by repeating the kernel R times per call (below); its runtime path and
 the direct-call Google Benchmark path agree within 4 % (geometric mean over 64 CPU kernels).
 
+## Kernel vs a reference engine: in-process, interleaved [built 2026-12-03]
+
+Comparing one of our kernels with another engine's (MLX) by running the two in separate processes one after the
+other is NOT reliable on a long-loaded Mac: the same kernel drifted +-10-15 % between runs minutes apart, as large as
+the gaps being chased (2026-12-03, Mac attention parity). Use:
+
+- **Ours vs the reference engine:** `bench/external/ab_vs_mlx_attention.py` (setup in its docstring: a scratch venv
+  with mlx + our editable build). MLX runs as a separate library in the same Python process -- never inside lokinfer
+  (user rule) -- alternating 1 s blocks after a 2 s warm-up, wall time of synced calls, per-block medians, ours / MLX
+  per block. Long shapes (~30 calls per block) need >= 16 blocks.
+- **Ours vs ours:** `bench/kernels/ab_attention_inproc.py` (interleaved, GPU command-buffer times) or
+  `prof-lokinfer autotune <workload>` (GPU time on the Mac since 2026-12-03; confirm its winner with the interleaved
+  A/B). The baseline arm must be one of OUR kernels (`--base` / `ARM_A=`), never a vendored MLX default.
+- What the reference runs: record it with `prof-lokinfer trace ext:mlx_sdpa:... -t gpu-counters` (the shader profiler
+  table names its kernel and specialization, e.g. `..._align_Q_t_align_K_t_..._do_causal_t`).
+
 ## Kernel harness [built]
 
 `tools/kbench` (code in `bench/harness/`; `tools/install-prof-tools.sh` links it). Goal: every registered kernel

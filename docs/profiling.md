@@ -138,6 +138,21 @@ variants of runtime settings (docs/runtime.md "Runtime options") alternate A B C
 processes, each stable within itself), so never compare separate processes for a small change. `gpu.inflight` is
 process-wide and sticks across variants: give it in `--set` when a variant changes it.
 
+### Finding WHY a kernel is slower than a reference (2026-12-03 recipe)
+
+1. Counters side by side at the losing shape: `prof-lokinfer counters "<bench case>"` with the variant selected by its
+   env setting (e.g. `LOKINFER_F16_ATTN_OWN=sg8_lzflf`) vs `prof-lokinfer trace ext:mlx_sdpa:T:POS:QH:KVH:HD -d mac-gpu
+   -t gpu-counters` (MLX's own kernel, its own process). Read ALU utilization (total issue), F32 utilization (math),
+   ALU - F32 (non-math: integer / address / converts), compute occupancy, buffer / threadgroup limiters.
+   Low utilization at similar occupancy = stalls; same utilization but lower F32 = overhead instructions.
+2. Per-phase attribution: the same counters / timings on measurement-only ablation variants (skip a phase).
+3. Native loop: `prof-lokinfer lines FUNC --out DIR` writes `FUNC.dis` (applegpu disassembly). The main loop is the
+   longest `jmp_exec_any` back-edge; count instruction classes in it (integer ops, threadgroup loads `x` vs `xy`,
+   matrix ops) and normalize per matrix op; compare with the reference kernel's disassembly (a vendored copy can be
+   disassembled -- reading, not running). `lines` per-source-line counts are static (not per execution).
+4. Confirm any "cause" with a variant that removes it before building on it (2026-12-03: removing the counted overhead
+   made the kernel slower because the fix added a barrier).
+
 ### iPhone traces (2026-12-03)
 
 - `prof-lokinfer trace <x.lkm> -d iphone-gpu --inputs x.npz -t ...`: the drive thread now holds big inputs as device

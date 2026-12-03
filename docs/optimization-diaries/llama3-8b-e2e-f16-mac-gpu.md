@@ -793,3 +793,9 @@ pipelining, block-not-spin waits.
   512 @ 0 0.572 / 0.574 vs 0.476 / 0.477 (own -17 %); 2048 @ 0 4.93 / 5.21 vs 4.97 / 4.92 (tie); 2048 @ 2048 13.77 / 15.28
   vs 14.24 / 14.96 (mixed); 2048 @ 6144 31.44 / 34.69 vs 35.90 / 36.14 (own +4-14 %; MLX drifted warmer in round 2).
   -> the open loss is LONG KV only: per-unmasked-block cost at thousands of prefix keys.
+- 2026-12-03 SUMMARY (Mac own attention, parity work): gap now measured in-process vs MLX (bench/external/
+  ab_vs_mlx_attention.py): 2048 @ 6144 1.051 (open), 2048 @ 2048 1.007, 2048 @ 0 0.968, 512 @ 0 0.825. Kept: lazy
+  rescale, float fragments, longest-first, aligned twin (best = sg8_lzflf). Cause evidence: same ALU / occupancy as
+  steel, ~8 % non-math ALU, ~8 % more cost per key in the steady state. Lessons written to the guide-details playbook
+  ("Closing a gap to a reference kernel on a HARD kernel"), details doc lessons 17-20, benchmarking.md, profiling.md.
+  Next: finish the faithful steel replica (source review running) and bisect it against sg8_lzflf.

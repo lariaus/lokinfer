@@ -4843,6 +4843,22 @@ the measured ceilings. What the Llama 3 port learned the hard way:
 16. **One explicit autotune run beats a chain of hand races.** `prof-lokinfer autotune <workload> --setting S --choices
     a,b,c --sweep pos=...` measures all candidates alternating, in one process, under a stated budget
     (docs/autotuning.md); workloads llama1b_attn_prefill / llama8b_attn_prefill exist for attention (2026-12-03).
+17. **Hard kernel vs a reference: measurement first, one item, parity then beat.** Full playbook in
+    docs/model-inference-optimization-guide-details.txt ("Closing a gap to a reference kernel on a HARD kernel"). In
+    short: compare against the reference engine IN THE SAME PROCESS (bench/external/ab_vs_mlx_attention.py; separate
+    processes drifted +-15 %); name the reference's exact kernel from a trace; counters side by side
+    (`prof-lokinfer trace ext:mlx_*`); per-phase ablations; native-loop instruction classes (`lines --out`); confirm a
+    cause with a removing variant before building on it. 2026-12-03.
+18. **Single features of a reference kernel rarely transfer into a different kernel design.** Five transposed-K
+    stagings, Q in threadgroup memory, fences, P V order and 4-simdgroup threadgroups each lost or tied inside our
+    GQA-packed attention; replicate the reference's WHOLE structure (own code) and bisect instead. 2026-12-03.
+19. **Metal codegen traps that cost 1.3-3x (found writing a replica):** a loop that indexes a register array
+    (simdgroup_matrix fragments) must be fully unrolled or the array goes to memory; copy loops need compile-time trip
+    counts (`for (i = 0; i < SLOTS / THREADS; i++)`, not `for (s = tid; s < SLOTS; s += THREADS)`); advance source
+    pointers per block instead of computing 64-bit `row * stride` products per block. 2026-12-03.
+20. **Keep the tools in the repo, not the scratchpad.** Comparison scripts that decide a gap belong under bench/
+    (bench/external/ for other engines, bench/kernels/ for own-vs-own) with their setup in the docstring; a session's
+    scratchpad is wiped. 2026-12-03.
 
 ### Pitfalls (symptom → cause)
 

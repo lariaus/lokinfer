@@ -566,6 +566,12 @@ its kernel behind a switch with the failed attempts written next to the default.
   iPhone) allocates registers dynamically. `[[max_total_threads_per_threadgroup(N)]]` is the register budget knob;
   ours already equal the launch size (MLX's pattern): nothing to tune (I4.20).
 
+- 2026-12-03 additions: `trace ext:mlx_sdpa:T:POS:QH:KVH:HD | ext:mlx_matmul:M:N:K -d mac-gpu -t gpu-counters` (MLX's
+  own kernels in their own process, $LOKINFER_MLX_PYTHON; the same counters as ours); `metal`/`lines` no longer abort
+  on function-constant kernels; `lines --out DIR` keeps the disassembly for main-loop instruction-class counts;
+  `autotune` on the Mac times GPU busy (it timed host wall incl. copies); iPhone `trace` drives the phone with device-
+  resident inputs + RUN2 loops (was 1 call per 15 s). Open: iPhone GPU limiter counters (the A20 template records only
+  the RT-unit counter from the CLI).
 Advice: use the profiler routinely, not only for reports: per-kernel GB/s vs the best kernel's GB/s tells where the
 headroom is; `metal regs` before and after a kernel change shows the instruction / register effect even when timing is
 noisy.
@@ -855,6 +861,47 @@ Recipe used for every kernel step in phase 2 (what worked, in order):
    processes, >= 2 pairs; single-layer / single-op wins often vanish in-model.
 7. Keep only what wins; record the numbers either way (docs/todo.md, this file); per-device winners go to
    models/<model>/runtime_options.json with a `_why`.
+
+Closing a gap to a reference kernel on a HARD kernel (Mac prefill attention vs MLX steel, 2026-12-03; full log:
+docs/impl-notes/mac-attention-parity-plan.md, docs/optimization-diaries/llama3-8b-e2e-f16-mac-gpu.md). A day of ~20
+one-off variants produced ~4 % while the real cause stayed hidden; what finally worked was tools + method:
+1. Goal order: PARITY at every shape first, then beat (user). One item until it is closed; never switch items (other
+   device, other kernel) because the current one is hard (user, 2026-12-03: "fucking focus", "parity first").
+2. Make the measurement trustworthy BEFORE judging changes. Two-process comparisons (MLX script, then ours) drifted
+   +-15 % on a long-loaded Mac -- as large as the gap -- and inverted conclusions. The fix: the reference engine as a
+   separate library IN THE SAME PROCESS, alternating 1 s blocks (scratchpad ab_vs_mlx.py: a scratch venv with
+   mlx 0.32.5 + our editable build; MLX never runs inside lokinfer). Per-block spread 0.805-0.835 instead of +-15 %.
+   Own-vs-own: in-process interleaved A/B (ab_attn.py, GPU command-buffer times); `prof-lokinfer autotune` with GPU time
+   (2026-12-03 fix: its Mac runner had timed host wall time including 64 MB of input / output copies per call).
+   Autotune ranks can still invert on a drifting Mac -> confirm winners with the interleaved A/B.
+3. Know exactly what the reference runs: a Metal trace of the reference process names the kernel and its
+   specialization (`steel_attention_float16_bq32_bk16_bd128_..._align_Q_t_align_K_t_..._do_causal_t`: compile-time
+   aligned, no bounds checks -> we added an aligned twin of ours).
+4. Compare counters side by side at the losing shape: `prof-lokinfer counters "<case>"` (ours, LOKINFER_<SETTING>=...)
+   vs `prof-lokinfer trace ext:mlx_sdpa:T:POS:QH:KVH:HD -d mac-gpu -t gpu-counters` (the reference, outside lokinfer).
+   Ours vs steel at 2048 @ 6144: same ALU total (82 / 81 %), same occupancy (16 / 14 %), F32 pipe 69 / 76 % -> ~8 % of
+   our ALU is non-math. That one table ruled out the register / occupancy theories behind a dozen failed redesigns.
+5. Attribute per phase with measurement-only ablation variants (skip P V, skip softmax; wrong outputs) under the same
+   counters / timing. Careful: an ablation can change the work it keeps (no-softmax made raw scores overflow in half
+   -> slow paths; skipping everything lets the compiler delete the kernel).
+6. Read the native loop: `prof-lokinfer lines FUNC --out DIR` saves the disassembly; the main loop is the
+   `jmp_exec_any` back-edge; count instruction classes per matmul instruction (ours 2.09 integer ops / MMA vs steel
+   1.39) and look at the hottest stretch (scalar `threadgroup_load i16, x` each after an `iadd` vs steel's `xy` loads
+   with immediate offsets). `lines` counts are STATIC: a 300-instruction line outside the loop costs nothing.
+7. Removing a measured overhead is not proof it was the bottleneck: the leanest K loop (608 vs 777 instructions, all
+   xy loads) ran 13 % SLOWER because the change added a barrier (counters: utilization fell). Confirm with a variant
+   before building on a symptom.
+8. Single features of the reference rarely transfer: transposed K staging (5 designs), Q in threadgroup memory,
+   fences, P V loop order, 4-simdgroup threadgroups all lost or tied inside our GQA-packed kernel -- each works inside
+   the reference's whole design. The method that isolates the cause is a faithful replica of the WHOLE reference
+   structure in our own code (allowed: inspiration), then bisect replica vs ours. A replica is only usable once it
+   runs near the reference; ours went 3.47x -> 1.31x by fixing codegen (loops indexing register arrays must be fully
+   unrolled -- not unrolled = arrays in memory, 2.4x; copy loops need compile-time trip counts; source pointers
+   advanced per block instead of 64-bit row * stride products) and is still not faithful.
+9. Things that DID help (keep trying these first on attention): lazy O rescale (FA4, -1 %), float Q / K fragments
+   (-0.7 %), longest-first causal token blocks (FA3 scheduler: -2.4 % at 2048 @ 0, -7.6 % at 512 @ 0).
+10. Write each step's result the same day (plan file with exit criteria per step, diary, worklog, todo); status = gap
+    per shape from the trustworthy measurement, losing shapes first.
 
 Llama 3 8-bit port (2026-11-17; docs/optimization-diaries/llama3-q8-*.md): the recipe above, per regime and device.
 - Decode GEMV (int8): K-split, 16 bytes per lane, float `s * sum(xq) + b * sum(x)`: 94 % of the Mac's bound from the
