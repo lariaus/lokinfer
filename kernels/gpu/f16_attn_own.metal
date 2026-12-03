@@ -144,6 +144,7 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
   };
   if (PF) fetch(0);
   const threadgroup half* const klane = Ks + fc * LD + fr;  // LB: this lane's K^T fragment element base
+  const threadgroup half* const ktlaneKT = Ks + (KT ? fr * LDT + fc : 0);  // LB + KT: lane base in the K^T tile
   const threadgroup half* const ktlane = Kt + (TS ? fr * (BK + 8) + fc : 0);  // TS: this lane's K^T element pair base
   for (int k0 = 0; k0 < kEnd; k0 += BK) {
     threadgroup_barrier(mem_flags::mem_threadgroup);  // the previous block's fragment reads are done
@@ -188,6 +189,11 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
         thread auto& e = kf.thread_elements();
         if constexpr (TS) {
           const half2 kk = *(const threadgroup half2*)(ktlane + (d * 8) * (BK + 8) + jj * 8);
+          e[0] = kk.x;
+          e[1] = kk.y;
+        } else if constexpr (LB && KT) {  // 2026-12-03: steel's full pattern -- K stored transposed during the fetch (no
+                                         // extra barrier) + one lane base with compile-time offsets (half2 / xy loads)
+          const half2 kk = *(const threadgroup half2*)(ktlaneKT + (d * 8) * LDT + jj * 8);
           e[0] = kk.x;
           e[1] = kk.y;
         } else if constexpr (LB) {  // 2026-12-03 (disassembly vs steel: our transposed simdgroup_load = scalar i16 loads each
@@ -418,6 +424,15 @@ lk_f16g_attn_gqa<128, 4, 8, true, true, 16, false, 2, false, false, 0, 1, false,
     constant LkF16gGqaParams&, ushort, ushort, uint3);
 template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg4_lzkt16f")]] [[kernel]] void
 lk_f16g_attn_gqa<128, 4, 4, true, true, 16, false, 2, false, false, 0, 1, false, false, true, false, false, false>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+// KT on fetch + lane-base half2 K reads + lazy rescale (2026-12-03: both halves of steel's K pattern)
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzktlb32")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 8, true, true, 32, false, 2, true, false, 0, 1, false, false, true, false, true, false>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzktlb16")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 4, 8, true, true, 16, false, 2, true, false, 0, 1, false, false, true, false, true, false>(
     const device half*, const device half*, const device half*, const device long*, device half*,
     constant LkF16gGqaParams&, ushort, ushort, uint3);
 template [[host_name("lk_f16g_attn_gqa_dbg_nopv")]] [[kernel]] void lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, true, true, 1>(

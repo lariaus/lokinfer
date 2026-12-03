@@ -775,3 +775,9 @@ pipelining, block-not-spin waits.
   via the new `trace ext:mlx_matmul:2048:6144:4096`, outside lokinfer): ALU 92.4 / 91.4 %, F32 90.5 / 88.0 %, occupancy
   22.8 / 26.4 %, buffer read limiter 27.9 / 38.0 % -> our qkv GEMM is at least as ALU-efficient as MLX's; the 1-4 %
   forward-pass gap is elsewhere (down / o shapes or the model context) -> counters on down / o next.
+- Steel's FULL K pattern in our kernel (lzktlb32 / lzktlb16: K transposed during the fetch, no extra barrier, + one
+  lane base with compile-time offsets -> half2 reads; 16 tests green): interleaved in-process A/B vs sg8_lz (the
+  autotune run of this pair read the baseline 15-25 % slow mid-run -- drift; in-process interleaving is the reliable
+  method on a long-loaded Mac) 2048 @ 0 / 2048 / 6144: 1.068 / 1.050 / 1.051 (BK 32), 1.108 / 1.072 / 1.074 (BK 16) ->
+  no. FIVE transposed-K designs lost: in our GQA-packed kernel the row-major K tile + transposed simdgroup_load is the
+  fastest K path, even though its instruction count is higher. The 6-8 % to steel is not in the K path.

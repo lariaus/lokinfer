@@ -1902,3 +1902,4 @@ Night (phone back, autonomous):
 - 2026-12-03 04:33 (Mac): lzts leaner loop (608 instrs, all xy loads) but +13 % -> overhead not the binding constraint.
 - 2026-12-03 04:37 (Mac): lzts counters: utilization drop from the extra barrier/transpose (stalls).
 - 2026-12-03 08:47 (Mac): KT16 attention variants +15-31 % (no); GEMM counters: own qkv ALU efficiency >= MLX.
+- 2026-12-03 08:50 (Mac): lzktlb32/16 +5-11 % (no); K path ruled out as the gap.
