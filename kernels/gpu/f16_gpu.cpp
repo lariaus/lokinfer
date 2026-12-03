@@ -3742,6 +3742,7 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       if (!kb64 && tv.size() == 1 && tv[0] >= '1' && tv[0] <= '7') name = "lk_f16t_attn_gqa_nax_v" + tv + "_hd";
       if (!kb64 && tv == "15") name = "lk_f16t_attn_gqa_nax_v15_hd";
       if (!kb64 && tv == "23") name = "lk_f16t_attn_gqa_nax_v23_hd";
+      if (!kb64 && (tv == "135" || tv == "263" || tv == "391")) name = "lk_f16t_attn_gqa_nax_v" + tv + "_hd";  // measurement-only time split
       if (!kb64 && (tv == "39" || tv == "103" || tv == "71")) name = "lk_f16t_attn_gqa_nax_v" + tv + "_hd";  // float P / fence  // + vector K / V fragment loads, 2026-12-03  // + relaxed-precision matmuls (MLX nax's), 2026-12-03
       s->tensor[h] = pc.gpu->pipeline(name + hds[h]);
       // the compile-time aligned twin (variant 7 only): chosen per call when the key blocks fit the cache

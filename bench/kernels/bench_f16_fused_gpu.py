@@ -111,6 +111,15 @@ def gqa_case(name, t, pos):
     return name, specs, F.attention_gqa_opt_f16_gpu, F.attention_gqa_f16_gpu
 
 
+def gqa8b_case(name, t, pos):
+    """Llama 3.1 8B prefill attention (32 q heads, 8 kv heads, head dim 128): q [t, 4096], caches [cap, 1024]
+    (2026-12-03, Mac own attention counters; run with LOKINFER_F16_ATTN_OWN=<variant> so the own kernel runs)."""
+    cap = pos + t
+    specs = [(f16, (t, 4096), 1.0), (f16, (cap, 1024), 1.0), (f16, (cap, 1024), 1.0), ("pos", pos)]
+    return (name, specs, lambda q, k, v, p: F.attention_gqa_opt_f16_gpu(q, k, v, p, 32, 8),
+            lambda q, k, v, p: F.attention_gqa_f16_gpu(q, k, v, p, 32, 8))
+
+
 def window_case(name, s):
     specs = [(f16, (s, 3072), 1.0), (f16, (s, 1024), 1.0), (f16, (s, 1024), 1.0), (f16, (s, 1024), 1.0)]
     return (name, specs, lambda qkv, q, k, v: F.attention_window_qkv_opt_f16_gpu(qkv),
@@ -150,6 +159,8 @@ def cases(iphone: bool):
         out.append(gqa_case(f"attention_gqa decode pos={pos}", 1, pos))
     out.append(gqa_case("attention_gqa prefill T=2048 pos=0", 2048, 0))
     out.append(gqa_case("attention_gqa prefill T=401 pos=3517", 401, 3517))
+    for pos in (0, 2048, 6144):
+        out.append(gqa8b_case(f"attention_gqa llama8b T=2048 pos={pos}", 2048, pos))
     if not iphone:
         out.append(gqa_case("attention_gqa prefill T=2048 pos=13570", 2048, 13_570))
     for s in (3900,) + (() if iphone else (15_600,)):

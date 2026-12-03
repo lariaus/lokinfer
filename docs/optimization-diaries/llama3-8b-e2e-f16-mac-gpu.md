@@ -714,3 +714,16 @@ pipelining, block-not-spin waits.
   at 2048 @ 0 / 2048 / 6144 / 128 @ 0: 1.296 / 1.293 / 1.349 / 0.925 -> far slower on long chunks (the extra barrier +
   round trip + duplicated softmax per 32 keys outweigh the halved Q / O registers), faster only at 128 rows. Opt-in.
   Mac attention: sg8_lz stays the best own kernel (~6-7 % behind the old steel numbers).
+- Own attention vs MLX, GPU COUNTERS SIDE BY SIDE (2026-12-03; new: `prof-lokinfer trace ext:mlx_sdpa:T:POS:QH:KVH:HD
+  -d mac-gpu -t gpu-counters` runs MLX's own SDPA in its own process -- bench/external/mlx_sdpa_loop.py under
+  $LOKINFER_MLX_PYTHON -- outside lokinfer; our kernel via `prof-lokinfer counters "attention_gqa llama8b T=2048
+  pos=6144"` with LOKINFER_F16_ATTN_OWN=sg8_lz; new llama8b cases in bench_f16_fused_gpu.py). Mean while active, ours vs
+  MLX steel: ALU utilization 82.3 / 81.4 %, F32 (MMA) 69.2 / 76.2 %, so non-F32 ALU (integer / address / converts)
+  ~13 / ~5 %; compute occupancy 16.1 / 14.2 %; buffer read limiter 7 / 19 %; threadgroup load limiter 13 / 20 %. ->
+  both ALU-bound at the same total; ~8 % of our ALU is overhead MLX does not have = the 6-8 % gap. Occupancy is NOT the
+  problem (explains why every register-freeing redesign lost).
+- `prof-lokinfer lines` (fixed: gpu inspect now skips function-constant kernels instead of aborting) on sg8_lz: the kv
+  head division `qh / (q_heads / kv_heads)` = 317 of 1107 native instructions; replaced by tid.y (G = 4 groups): 176
+  tests green, time unchanged (0.997 / 0.995 / 0.992 vs before: it runs once per thread). Lesson: `lines` counts are
+  STATIC; the per-block overhead needs per-execution attribution (next: count instructions inside the K loop only, or
+  ablation variants on the Mac like the iPhone ones).

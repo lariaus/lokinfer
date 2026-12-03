@@ -734,6 +734,7 @@ template <int HD, int KB, int G = 1, int V = 0, int AL = 0, int XP = 1, bool QR 
         }
       }
     const bool edge = k0 + KB > k_end || long(k0 + KB) > pos0 + long(r0);
+    if (!(V & 128)) {  // V 128 (measurement only, wrong output): no softmax / rescale -- the time split
     float corr[G][2];
     LKT_UNROLL
     for (short g = 0; g < G; g++) {
@@ -777,9 +778,10 @@ template <int HD, int KB, int G = 1, int V = 0, int AL = 0, int XP = 1, bool QR 
       LKT_UNROLL
       for (short e = 0; e < 8; e++) Of[g][c][e] *= corr[g][e / 4];
     }
+    }  // V 128
     if (V & 64) simdgroup_barrier(mem_flags::mem_none);  // MLX nax: fence before P V
     LKT_UNROLL
-    for (short b = 0; b < 2 * NP; b++) {
+    for (short b = 0; b < ((V & 256) ? 0 : 2 * NP); b++) {  // V 256 (measurement only): no P V
       lkt_hfrag P[G];
       if (!(V & 32))
         LKT_UNROLL
@@ -869,6 +871,12 @@ template [[host_name("lk_f16t_attn_gqa_nax_v103_hd64")]] [[kernel]] decltype(lk_
 template [[host_name("lk_f16t_attn_gqa_nax_v103_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 103>) lk_f16t_attn_gqa_nax<128, 32, 1, 103>;
 template [[host_name("lk_f16t_attn_gqa_nax_v71_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 71>) lk_f16t_attn_gqa_nax<64, 32, 1, 71>;
 template [[host_name("lk_f16t_attn_gqa_nax_v71_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 71>) lk_f16t_attn_gqa_nax<128, 32, 1, 71>;
+template [[host_name("lk_f16t_attn_gqa_nax_v135_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 135>) lk_f16t_attn_gqa_nax<64, 32, 1, 135>;
+template [[host_name("lk_f16t_attn_gqa_nax_v263_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 263>) lk_f16t_attn_gqa_nax<64, 32, 1, 263>;
+template [[host_name("lk_f16t_attn_gqa_nax_v391_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 391>) lk_f16t_attn_gqa_nax<64, 32, 1, 391>;
+template [[host_name("lk_f16t_attn_gqa_nax_v135_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 135>) lk_f16t_attn_gqa_nax<128, 32, 1, 135>;
+template [[host_name("lk_f16t_attn_gqa_nax_v263_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 263>) lk_f16t_attn_gqa_nax<128, 32, 1, 263>;
+template [[host_name("lk_f16t_attn_gqa_nax_v391_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 391>) lk_f16t_attn_gqa_nax<128, 32, 1, 391>;
 template [[host_name("lk_f16t_attn_gqa_nax_kb64_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 64>) lk_f16t_attn_gqa_nax<64, 64>;
 template [[host_name("lk_f16t_attn_gqa_nax_kb64_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 64>) lk_f16t_attn_gqa_nax<128, 64>;
 

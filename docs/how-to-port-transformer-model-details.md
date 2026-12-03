@@ -4834,6 +4834,15 @@ the measured ceilings. What the Llama 3 port learned the hard way:
     threadgroup memory), fences around single fragment loads, and 2 O / 4 S accumulator sets were all slower (1.09-1.79x
     of v1). The compiler spills as soon as the live set grows; try a structurally different loop, not more of the same
     one. 2026-12-02.
+15. **Profile the reference kernel with the same counters before redesigning yours.** Run the other engine's kernel in
+    its own process (`prof-lokinfer trace ext:mlx_sdpa:... -t gpu-counters`; never inside lokinfer) and compare counter
+    by counter with yours (`prof-lokinfer counters`). Own Mac attention vs MLX steel (2026-12-03): same ALU total, same
+    occupancy, but ~8 % of ours is non-math ALU -> the gap is instruction overhead, not registers; a day of
+    register-freeing redesigns had been aimed at the wrong cause. `prof-lokinfer lines` counts are static (a 300-
+    instruction line outside the loop costs nothing).
+16. **One explicit autotune run beats a chain of hand races.** `prof-lokinfer autotune <workload> --setting S --choices
+    a,b,c --sweep pos=...` measures all candidates alternating, in one process, under a stated budget
+    (docs/autotuning.md); workloads llama1b_attn_prefill / llama8b_attn_prefill exist for attention (2026-12-03).
 
 ### Pitfalls (symptom → cause)
 

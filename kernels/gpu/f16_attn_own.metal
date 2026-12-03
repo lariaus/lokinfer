@@ -51,7 +51,9 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
   const int pos = int(posp[0]);
   // G = query heads packed per threadgroup (tid.y = a group of G heads); kv head = qh / (q_heads / kv_heads). G = 4 for
   // Llama: one kv head's 4 heads share each K / V tile; G = 1: one head per threadgroup (MLX's arrangement)
-  const uint qh = tid.y * G + sg % G, kvh = qh / (p.q_heads / p.kv_heads);
+  // kvh: the threadgroup is one GQA group when G == q_heads / kv_heads (the host's G = 4 routes require it): kvh =
+  // tid.y, no runtime integer division (2026-12-03, prof-lokinfer lines: 317 of 1107 native instructions on this line)
+  const uint qh = tid.y * G + sg % G, kvh = G == 4 ? tid.y : qh / (p.q_heads / p.kv_heads);
   const int tok0 = int(tid.x) * TOK, tokS = tok0 + (sg / G) * 8;  // this simdgroup's first token
   const int qstride = int(p.q_heads) * HD, kvstride = int(p.kv_heads) * HD;
   const ushort lane = tidx % 32, qid = lane / 4;
@@ -503,7 +505,9 @@ template <int HD, int G, int NSG, int SA>
   threadgroup half Vb[2][BK * LD];
 
   const int pos = int(posp[0]);
-  const uint qh = tid.y * G + sg % G, kvh = qh / (p.q_heads / p.kv_heads);
+  // kvh: the threadgroup is one GQA group when G == q_heads / kv_heads (the host's G = 4 routes require it): kvh =
+  // tid.y, no runtime integer division (2026-12-03, prof-lokinfer lines: 317 of 1107 native instructions on this line)
+  const uint qh = tid.y * G + sg % G, kvh = G == 4 ? tid.y : qh / (p.q_heads / p.kv_heads);
   const int tok0 = int(tid.x) * TOK, tokS = tok0 + (sg / G) * 8;
   const int qstride = int(p.q_heads) * HD, kvstride = int(p.kv_heads) * HD;
   const ushort lane = tidx % 32, qid = lane / 4;

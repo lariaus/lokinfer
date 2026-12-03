@@ -945,6 +945,13 @@ std::string GpuContext::inspectJson(const std::vector<std::string>& functions, c
       o += ",\"error\":\"not in metallib\"}";
       continue;
     }
+    // 2026-12-03: a function with function constants cannot build a pipeline without values (Metal's validation
+    // aborts the process): report it instead (prof-lokinfer lines / metal stats inspect every function by default)
+    if (auto* fc = fn->functionConstantsDictionary(); fc && fc->count() > 0) {
+      o += ",\"error\":\"needs function constant values\"}";
+      fn->release();
+      continue;
+    }
     NS::Error* err = nullptr;
     auto t0 = std::chrono::steady_clock::now();
     MTL::ComputePipelineState* pso = device_->newComputePipelineState(fn, &err);

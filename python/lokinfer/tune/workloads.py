@@ -102,6 +102,41 @@ def _qwen_attn_prefill(device: str, t: int, pos: int = 0):
     return make, [q, kc, vc, p]
 
 
+def _gqa_attn_prefill(qh: int, kvh: int, hd: int, t: int, pos: int):
+    """Causal GQA prefill attention alone: T query rows at cache position pos (shared by the Llama workloads)."""
+    import lokinfer as lk
+    from lokinfer.ops import f16_gpu as F
+
+    t, pos = int(t), int(pos)
+    cap = pos + t
+    rng = np.random.default_rng(t + pos)
+    q = (rng.standard_normal((t, qh * hd)) * 0.5).astype(np.float16)
+    kc = (rng.standard_normal((cap, kvh * hd)) * 0.5).astype(np.float16)
+    vc = (rng.standard_normal((cap, kvh * hd)) * 0.5).astype(np.float16)
+    p = np.array([pos], dtype=np.int64)
+
+    def make():
+        def fn(q_, k_, v_, p_):
+            return lk.ops.to_cpu(F.attention_gqa_opt_f16_gpu(lk.ops.to_gpu(q_), lk.ops.to_gpu(k_), lk.ops.to_gpu(v_),
+                                                             p_, qh, kvh))
+        types = [lk.TensorType(lk.f16, list(a.shape)) for a in (q, kc, vc)] + [lk.TensorType(lk.i64, [1])]
+        return lk.compile(fn, input_types=types)
+    return make, [q, kc, vc, p]
+
+
+@workload("llama1b_attn_prefill")
+def _llama1b_attn_prefill(device: str, t: int, pos: int = 0):
+    """Llama 3.2 1B prefill attention (32 q heads, 8 kv heads, head dim 64) at T rows / cache position pos (2026-12-03:
+    iPhone Level 1 own attention; E2E chunks 2048 @ 0 / 2048 / 4096 / 6144, 48 @ 1199, 128 / 256 @ 0)."""
+    return _gqa_attn_prefill(32, 8, 64, t, pos)
+
+
+@workload("llama8b_attn_prefill")
+def _llama8b_attn_prefill(device: str, t: int, pos: int = 0):
+    """Llama 3.1 8B prefill attention (32 q heads, 8 kv heads, head dim 128) at T rows / cache position pos (Mac)."""
+    return _gqa_attn_prefill(32, 8, 128, t, pos)
+
+
 @workload("qwen3asr_w12_op")
 def _qwen_w12_op(device: str, rows: int, op: str = "gateup"):
     """One of the LM layer's w12 GEMM ops alone (op = qkv | o | gateup | down) at T rows on the real layer-0 planes:

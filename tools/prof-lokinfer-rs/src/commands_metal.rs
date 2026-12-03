@@ -247,7 +247,21 @@ fn trace_dir(model: &str, device: &str, what: &str) -> Result<PathBuf, String> {
 
 /// The `workload` loop process (python, so xctrace / sample see the model's own threads); returns once it is warm.
 fn start_workload(model: &str, device: &str, case: Option<&str>, inputs: Option<&str>) -> Result<std::process::Child, String> {
-    let mut c = crate::engine::workload_command(model, device, case, inputs);
+    // ext:<engine>:<args> (2026-12-03): another engine's kernel in its own process, outside lokinfer, for the same
+    // traces / counters as our own (user: external kernels for testing / investigation only, never inside lokinfer).
+    // ext:mlx_sdpa:T:POS:QH:KVH:HD -> bench/external/mlx_sdpa_loop.py under $LOKINFER_MLX_PYTHON (a Python with mlx).
+    let mut c = if let Some(rest) = model.strip_prefix("ext:mlx_sdpa:") {
+        let py = std::env::var("LOKINFER_MLX_PYTHON")
+            .map_err(|_| "ext:mlx_sdpa needs LOKINFER_MLX_PYTHON (a Python with the mlx package)".to_string())?;
+        let mut c = std::process::Command::new(py);
+        c.arg(crate::paths::root().join("bench/external/mlx_sdpa_loop.py"));
+        c.args(rest.split(':'));
+        c
+    } else if model.starts_with("ext:") {
+        return Err(format!("unknown external target {model:?} (known: ext:mlx_sdpa:T:POS:QH:KVH:HD)"));
+    } else {
+        crate::engine::workload_command(model, device, case, inputs)
+    };
     let mut p = c.stdout(std::process::Stdio::piped()).spawn().map_err(|e| format!("workload: {e}"))?;
     let mut lines = std::io::BufReader::new(p.stdout.take().unwrap()).lines();
     while let Some(Ok(line)) = lines.next() {

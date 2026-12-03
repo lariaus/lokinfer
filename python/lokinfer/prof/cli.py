@@ -146,8 +146,24 @@ def _trace_dir(model: str, device: str, what: str) -> Path:
     return new_run_dir(what, model, device, "", runs_dir() / "traces")
 
 
+def _external_cmd(model: str) -> list:
+    """ext:<engine>:<args> (2026-12-03): another engine's kernel in its own process, outside lokinfer, for the same
+    traces / counters as our own (user: external kernels for testing / investigation only). ext:mlx_sdpa:T:POS:QH:KVH:HD
+    runs bench/external/mlx_sdpa_loop.py with $LOKINFER_MLX_PYTHON (an interpreter with the mlx package)."""
+    parts = model.split(":")
+    if parts[1] == "mlx_sdpa":
+        py = os.environ.get("LOKINFER_MLX_PYTHON")
+        if not py:
+            raise SystemExit("ext:mlx_sdpa needs LOKINFER_MLX_PYTHON (a Python with the mlx package)")
+        script = Path(__file__).resolve().parents[3] / "bench" / "external" / "mlx_sdpa_loop.py"
+        return [py, str(script), *parts[2:7]]
+    raise SystemExit(f"unknown external target {model!r} (known: ext:mlx_sdpa:T:POS:QH:KVH:HD)")
+
+
 def _start_workload(a) -> subprocess.Popen:
     cmd = [sys.executable, "-m", "lokinfer.prof.cli", "prof-lokinfer", "_workload", a.model, "--device", a.device]
+    if a.model.startswith("ext:"):
+        cmd = _external_cmd(a.model)
     if a.case:
         cmd += ["--case", a.case]
     if getattr(a, "inputs", None):
