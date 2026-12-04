@@ -287,6 +287,7 @@ for m in rows:
         f_own()
     with tempfile.TemporaryDirectory() as td:
         tr = Path(td) / "t.trace"
+        ktrace_before = set(Path(tempfile.gettempdir()).glob("instruments*.ktrace"))
         rec = subprocess.Popen(["xcrun", "xctrace", "record", "--template", "Metal System Trace", "--attach",
                                 str(os.getpid()), "--output", str(tr)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(4)  # xctrace attach latency
@@ -295,6 +296,11 @@ for m in rows:
         time.sleep(gap_s)
         rec.send_signal(2)  # SIGINT: stop and save
         rec.wait(timeout=180)
+        # xctrace leaves its raw kernel-trace buffer (instruments*.ktrace, ~2 GB per recording) in the user temp dir:
+        # 158 of them filled the disk on 2026-12-04; remove the ones this recording created
+        for f in Path(tempfile.gettempdir()).glob("instruments*.ktrace"):
+            if f not in ktrace_before:
+                f.unlink(missing_ok=True)
         xml = subprocess.run(["xcrun", "xctrace", "export", "--input", str(tr), "--xpath",
                               '/trace-toc/run[@number="1"]/data/table[@schema="metal-gpu-intervals"]'],
                              capture_output=True, text=True).stdout
