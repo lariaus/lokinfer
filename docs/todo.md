@@ -79,14 +79,16 @@ docs/impl-notes/mlx-removal.md.
 - [~] iPhone device tests (attn_nax + thin GEMM gone: own tensor attention / own tensor GEMM there): C++ suite on device
       green 2026-12-03 (89 cases, 736482 assertions); Python GEMM / attention kernel tests BLOCKED: since
       16:21 the phone's server accepts TCP but never serves (local server with the same code: handshake 0.07 s; phone
-      unlocked, screen on; likely LokiHost suspended behind another app) -> retry every 5 min
+      unlocked, screen on; likely LokiHost suspended behind another app) -> retry every 5 min. 2026-12-04: root cause
+      Wi-Fi-only transport (scripts/ios_deploy.sh now refuses localNetwork); phone back on the cable 12:30 (wired) ->
+      DEFERRED: user 2026-12-04 "dont use iphone" (phone off-limits; /tmp/lokinfer-phone-disabled set): Mac-only work
 - [x] C++ unit tests on the Mac (87 passed, 2 skipped)
 - [x] rest of the Mac fast suite: 16 failures = stale model-file options (f16.attn_steel) -> runtime skips unknown
       stored settings; 1B / 8B text packages re-exported (8B had no f16.attn_own); rerun green
 - [x] llama.cpp audit (user question): no copied lines; lk_f16o_mm_nt (llama.cpp's names) deleted with f16.mm_nt(_wide)
 - [x] other models' speed after the removal (A/B vs pre-removal ebaca42): conv regression found + fixed (masks, incremental
       offsets, Ci%16 aligned twins) -> ResNet / MobileNetV2 / DCGAN at or better than before; GPT-2 / Qwen3-ASR / Kokoro OK
-- [~] quantized 8B (8 / 4-bit) prefill regression after the removal (+3.3 % / +2.6 %, cooled balanced A/B): q GEMMs fell
+- [x] quantized 8B (8 / 4-bit) prefill regression after the removal (+3.3 % / +2.6 %, cooled balanced A/B): q GEMMs fell
       from the 768- to the 704-thread register class (69 / 70 GPRs); fixed (lkm::Loader::load_rows, branchless 4-bit
       edge rows) -> 68 / 68, quantized tests 1722 passed; + aligned function-constant variant (lk_q_al, index 40:
       no edge code when M % BM == N % BN == 0) -> 64 GPRs / 832 threads; tests 1916 passed; A/B: prefill 512
@@ -95,8 +97,15 @@ docs/impl-notes/mlx-removal.md.
             4-bit 13.6 vs 14.8 ms (new faster, +24 % GPU power); the A/B's +2.6 % was the post-prefill clock state
   - Search online first: Apple GPU register / occupancy classes (Apple tech talk 111431, Asahi AGX notes), Metal
     compiler register pressure in tiled GEMMs, llama.cpp mul_mm function-constant specializations (done 2026-12-04)
-- [~] Level 1 Mac scorecard RECORDED: docs/impl-notes/llama3-8b-mac-l1-scorecard.md (2026-12-04) -- awaiting the user's
-      check (dense prefill head + RoPE at the DRAM ceiling, the rest ahead)
+- [~] Level 2 Mac forward pass at all 19 E2E shapes (bench_llama3.py / bench_llama3_baselines.py --record, 8 s idle per
+      case): lokinfer recorded 2026-12-04 (preview vs 12-01 baselines: 19 / 19 ahead, decode vs MLX x1.04-1.07);
+      MLX recorded 12-04 (AC): lokinfer 19 / 19 ahead (prefill x1.07-2.30, decode x1.03-1.08). llama.cpp: BLOCKED --
+      two runs invalid (Mac on battery, sleeping every 5-17 min since 12-04 ~15:50: timed reps include sleep; rows
+      removed); rerun needs the Mac on AC and awake
+  - Search online first: mlx-lm vs llama.cpp per-step prefill / decode timing on Apple Silicon (done 2026-12-04:
+    MLX leads decode at short-medium context, llama.cpp prefill; per-step GPU timing must be instrumented)
+- [x] Level 1 Mac scorecard RECORDED: docs/impl-notes/llama3-8b-mac-l1-scorecard.md -- CLOSED by the user 2026-12-04
+      ("ok, good enough"; dense prefill head + RoPE tied at the DRAM ceiling, the rest ahead)
 - [~] Level 1 Mac after the removal, interleaved GPU time (bench/external/ab_gpu_time.py, ours/MLX): ALL GEMMs ahead:
       qkv 0.71-0.997, o 0.77-0.99, down 0.85-0.99, gate|up 0.90 / 0.962 / 0.963 / 0.967 / 0.960 / 0.958 (48 ... 2048 rows;
       fixed 2026-12-03 by f16.swiglu_il, the loader-interleaved one-accumulator SwiGLU). Attention: short shapes ahead

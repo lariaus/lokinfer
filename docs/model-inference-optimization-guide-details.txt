@@ -1041,6 +1041,11 @@ Llama 3 4-bit port (2026-11-18; docs/optimization-diaries/llama3-q4-*.md, kernel
   + `prof-lokinfer metal --metallib X regs` (14 s per variant); fixes: row-only edge loads when K % BK == 0, branchless
   edge rows (zero scale / bias), and an aligned function-constant variant with no edge code at all (64 GPRs = 832).
   A kernel with function constants needs newFunction(name, constantValues) even for the generic variant.
+- Scorecards for the user (2026-12-04, "bro very unreadable. i want simple table with speedup col"): one table, one row
+  per op x shape, one Speedup column = reference time / ours (> 1 = faster); details stay in the impl note.
+- Laptop sleep invalidates timings (2026-12-04): on battery a MacBook with the lid closed sleeps every 5-17 min even
+  under caffeinate (which only blocks idle sleep); a rep spanning a sleep reads minutes. Gate every timed run on
+  `pmset -g batt` = AC and no Sleep entries in `pmset -g log` during the run; drop rows measured otherwise.
 - Decode A/B after a prefill in the same process measures the GPU's post-prefill clock state, not the kernels (8B
   8-bit: 29-30 ms there vs 22.6 ms warm, and a +2.6 % "regression" that was a tie warm). Race decode on its own, warm,
   under prof-lokinfer power (clock + W per run), balanced order.

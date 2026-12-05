@@ -822,3 +822,24 @@ Fixed today: gate|up (f16.swiglu_il, 0.958-0.967), long prefill attention (rep2m
 write (f16.rope_kv_v4, 193 -> 143 us at 2048 rows = DRAM ceiling). Decode attention / GEMVs ahead (chained). Open:
 certified head v2 (a clear head lead), sampling race, the scorecard page; MLX's rope + cache update is not like for
 like (whole-cache slice at pos 0 is free for MLX, 388 us at 6144).
+
+## 2026-12-04 · Level 1 Mac CLOSED (user) after the MLX removal; Level 2 starts
+- Speedup table shown to the user (MLX time / ours, interleaved GPU time, every E2E shape): prefill GEMMs 1.01-1.41x,
+  prefill attention 1.02-1.45x, decode ops 1.01-1.44x, decode certified LM head 1.42x; dense prefill LM head and
+  RoPE + KV write tie at the DRAM ceiling. User: "ok, good enough" -> Level 1 Mac closed; next: Level 2 forward pass
+  at every E2E shape (prefill chunks rows @ keys, decode positions up to isl + osl).
+- Lesson (user, 2026-12-04, "bro very unreadable"): show scorecards as ONE simple table (op | shape | speedup), speedup
+  = reference time / ours; no multi-number cells, no prose between rows.
+- Level 2 Mac forward pass after the MLX removal (2026-12-04, bench_llama3.py --record, 8 s idle per case, 19 E2E
+  shapes): prefill 16 / 128 / 256 / 512 / 1024 / 2048 = 44.7 / 204.9 / 414.0 / 790.0 / 1741.4 / 3574.0 ms; 48@1202 117.4;
+  2048@2048 / 4096 / 6144 3886.0 / 4183.9 / 4478.0; decode C=128 ... 16384 42.5-48.4 ms. Against the 12-01 recorded
+  baselines: ahead of MLX and llama.cpp on 19 / 19 (prefill x1.08-2.30 vs MLX, decode x1.04-1.07 vs MLX: bandwidth-
+  bound). Fresh MLX + llama.cpp rows running (same protocol) for the official table.
+- Fresh MLX forward pass (2026-12-04, same protocol, recorded): lokinfer ahead on 19 / 19 -- prefill x1.07-2.30
+  (16: 44.7 vs 102.6 ms; 2048: 3574 vs 3816; 2048@6144: 4478 vs 5071), decode x1.03-1.08 (C=1024 43.2 vs 44.5 ms,
+  C=16384 48.4 vs 51.0): decode is the thin margin (bandwidth-bound; Level 1 decode ops 1.01-1.44x).
+- llama.cpp forward pass 2026-12-04: two runs INVALID -- the Mac ran on battery with sleep / dark-wake cycles every
+  5-17 min (pmset -g log; caffeinate only blocks idle sleep, not lid-closed / battery sleep): one llama-bench rep that
+  spans a sleep reads 180-730 s (prefill 512 184,633 ms; 2048@P 620-730 s; decode C=16384 11.8 s). Rows removed from
+  perf/results.json. Lesson: before any timed run, check `pmset -g batt` (AC) and `pmset -g log` (no Sleep entries
+  during the run); the recorded state field showed AC for the lokinfer / MLX rows (valid).
