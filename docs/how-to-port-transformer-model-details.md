@@ -5612,6 +5612,9 @@ Perf items (E7 / E8) add:
   (e.g. 2026-12-07, after the vendored-kernel removal) touches every model that uses it: re-race each variant (f16,
   8-bit, 4-bit) against the references with the same fair protocol, and pick the faster reference PER CELL -- for the
   8B 8-bit model llama.cpp is stronger at short / mid prefill, MLX at long-context decode.
+- Deciding a ~1 % decode gap from one run per engine, either way. Re-measure with alternating rounds in separate
+  processes (order flipped each round, cooled before each engine), time the step that matches the reference's loop
+  (token in -> token out), and record the medians (2026-12-07: a single 4-bit run read -1 %, the rounds +1-4 %).
 
 ### Sources
 
