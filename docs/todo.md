@@ -32,6 +32,18 @@ docs/worklog.md.
 5. **(user, 2026-11-19)** Llama 3 Q8_0 and Q4_K_M: "optimize the hell out of this model and beat the fastest
    reference frameworks" (steps 14-15 of how-to-port-model.txt required, both devices).
 
+## Full test + v0.0.3 tag on next (T) (user, 2026-12-06: restart from scratch on top of the latest code; one branch)
+
+Method: docs/how-to-full-lokinfer-test.txt, vs v0.0.2. Starts after L (Mac 8B + iPhone 1B levels 1-3) is complete. The
+old run on main was dropped (too stale after the MLX removal; archived in docs/todo-archive.md).
+- [ ] T1 Step 1: all tests, Mac + iPhone, release tier (--run-long), on next
+- [ ] T2 Step 2: models + baselines automatic compare (no listening wait)
+- [ ] T3 Step 3: key models' perf vs v0.0.2 (perf/tags/v0.0.2.json), fix regressions
+- [ ] T4 Step 4: key models vs the latest tag, re-run what the fixes touch
+- [ ] T5 Commit + tag v0.0.3 on next (next becomes the single line of work) + bundle zip to iCloud my-apps/lokinfer/
+  - Search online first: pytest-xdist / remote-device test sharding, llama.cpp test-backend-ops on device, MLX test
+    layout (for the release-tier runtime)
+
 ## Llama 3 E2E pipeline (L)
 
 **What "explode the references" means (user, revised 2026-12-01)** - (1) lead the fastest references on all three levels independently: kernels, forward pass, E2E pipeline (the leads compound into a faster E2E); (2) have tried really hard to beat ourselves, not only the references, and be close to the hardware ceilings (measured: bandwidth floor for decode, compute peak for prefill). A tie is acceptable only at a proven ceiling (see below).
@@ -145,7 +157,7 @@ Winning (3) alone is possible without (1) and (2), but is not the goal: a win on
 
 Goal (user, both): "optimize the hell out of this model and completely explode the fastest reference frameworks, and
 surpass yourself" (E2E: TTFT + TPOT on the fixed scenarios + the multi-turn one). L1 = Llama-3.1-8B-Instruct f16 on the
-Mac GPU; L2 = Llama-3.2-1B-Instruct f16 on the iPhone GPU (whole pipeline on the phone). the full test + commit process restarts on next after L is
+Mac GPU; L2 = Llama-3.2-1B-Instruct f16 on the iPhone GPU (whole pipeline on the phone). The full test + commit process restarts on next after L is
 complete (T on main dropped 2026-12-06).
 
 - [x] L0 (2026-11-29: plan docs/impl-notes/llama3-e2e-plan.md; 5 research passes in scratchpad, findings merged into the

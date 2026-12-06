@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-06 18:40",
+ "updated": "2026-12-06 18:50",
  "items": [
   {
    "status": "doing",
@@ -64,6 +64,35 @@
     {
      "status": "doing",
      "title": "Mac 8B: widen margins (TTFT gap)"
+    }
+   ]
+  },
+  {
+   "status": "todo",
+   "phase": "T",
+   "title": "Full test + v0.0.3 tag on next (after L)",
+   "eta_hours": 8,
+   "research": "pytest-xdist / remote-device sharding, llama.cpp test-backend-ops, MLX test layout",
+   "sub": [
+    {
+     "status": "todo",
+     "title": "T1 all tests Mac + iPhone (release tier)"
+    },
+    {
+     "status": "todo",
+     "title": "T2 models + baselines compare"
+    },
+    {
+     "status": "todo",
+     "title": "T3 perf vs v0.0.2, fix regressions"
+    },
+    {
+     "status": "todo",
+     "title": "T4 vs latest tag"
+    },
+    {
+     "status": "todo",
+     "title": "T5 commit + tag v0.0.3 + bundle"
     }
    ]
   },
