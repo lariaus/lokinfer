@@ -772,8 +772,12 @@ template <int HD, int KB, int G = 1, int V = 0, int AL = 0, int XP = 1, bool QR 
   constexpr bool LS = (V & 512) != 0;
   const bool alive = r0 < p.t;
   if (!LS && !alive) return;
-  const int ldq = int(p.q_heads) * HD, ldk = int(p.kv_heads) * HD;
-  const uint kvo = h / (p.q_heads / p.kv_heads) * HD, p0 = uint(pos0);
+  // V 1024 (2026-12-07, measurement experiment): HEAD-MAJOR K / V caches [kv_heads, cap, HD] (MLX-style; a 16-row
+  // fragment's rows 128 B apart instead of kv_heads * HD * 2 B) -- tests whether the token-major layout costs the deep
+  // positions; the model's caches stay token-major (this variant reads them as head-major: timing only)
+  const int ldq = int(p.q_heads) * HD, ldk = (V & 1024) ? HD : int(p.kv_heads) * HD;
+  const uint kvo = (V & 1024) ? h / (p.q_heads / p.kv_heads) * p.cap * HD : h / (p.q_heads / p.kv_heads) * HD,
+             p0 = uint(pos0);
   const uint k_end = p0 + min(p.t, r0 + 16);  // the keys this simdgroup's rows can see (causal)
   const short2 sc = lkt_coord(lane);
   const float qs = p.scale * M_LOG2E_F;
@@ -938,6 +942,8 @@ template <int HD, int KB, int G = 1, int V = 0, int AL = 0, int XP = 1, bool QR 
 template [[host_name("lk_f16t_attn_gqa2_nax_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 2>) lk_f16t_attn_gqa_nax<64, 32, 2>;
 template [[host_name("lk_f16t_attn_gqa2_nax_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 2>) lk_f16t_attn_gqa_nax<128, 32, 2>;
 template [[host_name("lk_f16t_attn_gqa_nax_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32>) lk_f16t_attn_gqa_nax<64, 32>;
+template [[host_name("lk_f16t_attn_gqa_nax_v1031_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 1031>) lk_f16t_attn_gqa_nax<64, 32, 1, 1031>;
+template [[host_name("lk_f16t_attn_gqa_nax_v1031_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 1031>) lk_f16t_attn_gqa_nax<128, 32, 1, 1031>;
 template [[host_name("lk_f16t_attn_gqa_nax_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32>) lk_f16t_attn_gqa_nax<128, 32>;
 template [[host_name("lk_f16t_attn_gqa_nax_v1_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 1>) lk_f16t_attn_gqa_nax<64, 32, 1, 1>;
 template [[host_name("lk_f16t_attn_gqa_nax_v1_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 1>) lk_f16t_attn_gqa_nax<128, 32, 1, 1>;

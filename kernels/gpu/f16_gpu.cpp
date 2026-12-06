@@ -3865,7 +3865,8 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       if (!kb64 && tv.size() == 1 && tv[0] >= '1' && tv[0] <= '7') name = "lk_f16t_attn_gqa_nax_v" + tv + "_hd";
       if (!kb64 && tv == "15") name = "lk_f16t_attn_gqa_nax_v15_hd";
       if (!kb64 && tv == "23") name = "lk_f16t_attn_gqa_nax_v23_hd";
-      if (!kb64 && tv == "519") name = "lk_f16t_attn_gqa_nax_v519_hd";  // v7 + lockstep barriers (2026-12-03)
+      if (!kb64 && tv == "519") name = "lk_f16t_attn_gqa_nax_v519_hd";
+      if (!kb64 && tv == "1031") name = "lk_f16t_attn_gqa_nax_v1031_hd";  // head-major KV timing experiment (2026-12-07)  // v7 + lockstep barriers (2026-12-03)
       if (!kb64 && (tv == "135" || tv == "263" || tv == "391")) name = "lk_f16t_attn_gqa_nax_v" + tv + "_hd";  // measurement-only time split
       if (!kb64 && (tv == "39" || tv == "103" || tv == "71")) name = "lk_f16t_attn_gqa_nax_v" + tv + "_hd";  // float P / fence  // + vector K / V fragment loads, 2026-12-03  // + relaxed-precision matmuls (MLX nax's), 2026-12-03
       s->tensor[h] = pc.gpu->pipeline(name + hds[h]);

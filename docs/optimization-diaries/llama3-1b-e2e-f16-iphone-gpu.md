@@ -600,3 +600,16 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   x1.07. GEMMs 1024 / 2048 rows (warm "fair" phone) x1.05-1.23, qkv 2048 x0.99 (re-check cooled).
 - OPEN LOSERS (5): 48-row chains (attn / mlp) and deep-position prefill attention (2048 @ 2048 / 4096 / 6144). Next:
   the 12-03 variants never recorded (39 float-P relaxed, 103 + fence, 71 fence) raced cooled vs v7 (aligned on / off).
+- Deep prefill attention variants, cooled per case (2048 @ 2048 / 4096 / 6144 ms): v7 default (aligned twin) 5.766 /
+  9.662 / 13.813; v7 unaligned 5.970 / 10.109 / 14.241 (the twin is worth 3.5-4.6 %); v39 (float P relaxed) 6.072 /
+  10.136 / 14.266; v103 (+ fence) 6.057 / 10.216 / 14.252; v71 (fence) 5.974 / -- -> none beats unaligned v7: the
+  P-operand / fence differences from MLX's P V step are not the per-KV-block gap. Stopped after v71's first case.
+- Research (KV layout): head-major caches are the norm for per-head streaming (CompactAttention arXiv 2605.16839,
+  mlx-native [n_heads, capacity, head_dim]); DiffKV (arXiv 2412.03131) layout -> coalescing / bandwidth. Experiment:
+  variant 1031 = v7 reading K / V as head-major [kv_heads, cap, 64] (timing only; the model keeps token-major) vs
+  unaligned v7, cooled, balanced -> decides whether a cache-layout change is worth it.
+- Head-major K / V (variant 1031 vs unaligned v7, cooled, balanced v7 / hm / hm / v7; ms at 2048 @ 2048 / 4096 / 6144):
+  v7 5.983 / 10.215 / 14.099 and 5.998 / 10.121 / 14.264; head-major 5.874 / 9.838 / 14.021 and 5.869 / 9.835 /
+  13.851 -> -2.0 / -3.3 / -2.3 %, repeatable. Real but small: with the aligned twin (-3.5..-4.6 %) the cells would reach
+  ~x0.98 / ~x0.97 / ~x0.89 vs MLX Swift -- 6144 still loses ~11 %. A cache-layout change touches every KV writer /
+  attention kernel on every device: worth it only together with a fix for the rest of the per-KV-block cost.
