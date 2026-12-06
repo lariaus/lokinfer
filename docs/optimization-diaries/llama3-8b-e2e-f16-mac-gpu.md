@@ -843,3 +843,7 @@ like (whole-cache slice at pos 0 is free for MLX, 388 us at 6144).
   spans a sleep reads 180-730 s (prefill 512 184,633 ms; 2048@P 620-730 s; decode C=16384 11.8 s). Rows removed from
   perf/results.json. Lesson: before any timed run, check `pmset -g batt` (AC) and `pmset -g log` (no Sleep entries
   during the run); the recorded state field showed AC for the lokinfer / MLX rows (valid).
+- Level 2 Mac forward pass RECORDED (2026-12-06, llama.cpp rerun on AC + caffeinate, no sleep entries during the run):
+  lokinfer #1 on 19 / 19 vs the fastest reference: prefill x1.07-1.26 (16 x1.20 vs llama.cpp; 2048 x1.07 vs MLX;
+  48@1202 x1.26), decode x1.03-1.08 vs MLX (llama.cpp x1.10-1.40). Decode = the thin margin, at the bandwidth floor.
+  Gate left to the user.

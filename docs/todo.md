@@ -99,9 +99,9 @@ docs/impl-notes/mlx-removal.md.
     compiler register pressure in tiled GEMMs, llama.cpp mul_mm function-constant specializations (done 2026-12-04)
 - [~] Level 2 Mac forward pass at all 19 E2E shapes (bench_llama3.py / bench_llama3_baselines.py --record, 8 s idle per
       case): lokinfer recorded 2026-12-04 (preview vs 12-01 baselines: 19 / 19 ahead, decode vs MLX x1.04-1.07);
-      MLX recorded 12-04 (AC): lokinfer 19 / 19 ahead (prefill x1.07-2.30, decode x1.03-1.08). llama.cpp: BLOCKED --
-      two runs invalid (Mac on battery, sleeping every 5-17 min since 12-04 ~15:50: timed reps include sleep; rows
-      removed); rerun needs the Mac on AC and awake
+      MLX recorded 12-04 (AC), llama.cpp 12-06 (AC, caffeinated, no sleep): lokinfer #1 on 19 / 19 vs the fastest
+      reference -- prefill x1.07-1.26, decode x1.03-1.08 (vs MLX; llama.cpp x1.10-1.40); awaiting the user's L2 gate
+      (two earlier llama.cpp runs invalid: Mac asleep on battery; rows removed)
   - Search online first: mlx-lm vs llama.cpp per-step prefill / decode timing on Apple Silicon (done 2026-12-04:
     MLX leads decode at short-medium context, llama.cpp prefill; per-step GPU timing must be instrumented)
 - [x] Level 1 Mac scorecard RECORDED: docs/impl-notes/llama3-8b-mac-l1-scorecard.md -- CLOSED by the user 2026-12-04

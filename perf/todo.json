@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-05 05:30",
+ "updated": "2026-12-06 10:45",
  "items": [
   {
    "status": "doing",
@@ -47,7 +47,7 @@
     },
     {
      "status": "doing",
-     "title": "L2 Mac fwd: MLX 19/19 ahead; llama.cpp needs AC"
+     "title": "L2 Mac fwd: 19/19 #1 recorded; user gate"
     }
    ]
   },
