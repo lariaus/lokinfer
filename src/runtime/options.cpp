@@ -63,6 +63,10 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "with f16.gemm_own = 1: the one-loop SwiGLU GEMM (gate + up rows in one weight tile, A staged once per K step)"},
       {"f16.gemm_own_tile", "LOKINFER_F16_GEMM_OWN_TILE", "model",
        "with f16.gemm_own = 1: force that own tile (64x64 / 48x48 / 64x32 / 32x64) for GEMMs with >= f16.steel_big_min_rows rows"},
+      {"f16.tensor_small_max_rows", "LOKINFER_F16T_SMALL_MAX_ROWS", "model",
+       "> 0: tensor-op GEMMs (plain + SwiGLU) with at most this many rows run a one-simdgroup tile (f16.tensor_small_tile); "
+       "0 (default) = off"},
+      {"f16.tensor_small_tile", "LOKINFER_F16T_SMALL_TILE", "model", "tile of f16.tensor_small_max_rows: 32x32 (default) | 32x64 | 16x64"},
       {"f16.tensor_tile", "LOKINFER_F16T_TILE", "model", "tensor-op GEMM tile forced for every shape, e.g. 64x128"},
       {"f16.tensor_tile_swiglu", "LOKINFER_F16T_TILE_SWIGLU", "model",
        "tensor-op SwiGLU GEMM (gate|up) tile forced for every shape, e.g. 64x64 (the plain GEMMs keep the automatic tile; "

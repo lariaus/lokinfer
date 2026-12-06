@@ -1989,3 +1989,4 @@ Night (phone back, autonomous):
 - 2026-12-06 19:00 Mac TTFT gap = post-decode power cap (prefill x1.6-1.8 after a 1024-token decode; indicative), parked; iPhone device kernel tests 224 passed -> iPhone L1 scorecard next.
 - 2026-12-06 19:20 (iPhone L1) device tests 224 passed; bench/external/iphone_kernel_race.py written (tested on 2 cases); full 35-case lokinfer side running.
 - 2026-12-06 19:50 (iPhone L1) lokinfer side done (35 cases); suspect <= 128-row gate|up path (3.3 ms at 128 vs 1.78 at 256); MLX Swift app profile expired -> rebuilt; KernelBench chunks running; split-vs-fused A/B after (LokiHost restore).
+- 2026-12-06 20:40 user took the iPhone (flag set, phone jobs stopped). iPhone L1 partial: few-row GEMMs lose 9 / 12 vs MLX Swift (thin-GEMM regression); opt-in small tensor tiles written, Mac tests 163 passed; 5-min state cron added. Mac-only work next (margin pass).

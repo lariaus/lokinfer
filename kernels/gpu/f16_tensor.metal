@@ -489,6 +489,15 @@ template <int BM, int BN, int WM, int WN, int BK, bool TB, bool RELAXED, bool FA
       const device half*, const device half*, const device half*, device half*, const device half*,                \
       const constant LkF16tGemmParams*, ushort, ushort, uint3);
 
+// Small tiles, one simdgroup per threadgroup (2026-12-06, iPhone few-row GEMMs after the MLX thin-GEMM port was deleted:
+// 48 / 128-row GEMMs ran 2x behind MLX Swift on the 64x64 tile; research: tessl's skinny rule, more threadgroups for
+// small M): f16.tensor_small_max_rows / f16.tensor_small_tile.
+LKT_GEMM_NAX("lk_f16t_gemm_nax_32x32", 32, 32, 1, 1, 512, false, false)
+LKT_GEMM_NAX("lk_f16t_gemm_nax_32x32_nt", 32, 32, 1, 1, 512, true, false)
+LKT_GEMM_NAX("lk_f16t_gemm_nax_32x64", 32, 64, 1, 1, 512, false, false)
+LKT_GEMM_NAX("lk_f16t_gemm_nax_32x64_nt", 32, 64, 1, 1, 512, true, false)
+LKT_GEMM_NAX("lk_f16t_gemm_nax_16x64", 16, 64, 1, 1, 512, false, false)
+LKT_GEMM_NAX("lk_f16t_gemm_nax_16x64_nt", 16, 64, 1, 1, 512, true, false)
 LKT_GEMM_NAX("lk_f16t_gemm_nax_128x128", 128, 128, 4, 4, 512, false, false)
 LKT_GEMM_NAX("lk_f16t_gemm_nax_64x128", 64, 128, 2, 4, 512, false, false)
 LKT_GEMM_NAX("lk_f16t_gemm_nax_64x64", 64, 64, 2, 2, 512, false, false)
@@ -607,6 +616,12 @@ template <int BM, int BN, int WM, int WN, int BK, bool TB>
   template [[host_name(name)]] [[kernel]] void lk_f16t_gemm_swiglu_nax<BM, BN, WM, WN, BK, TB>(                    \
       const device half*, const device half*, device half*, const constant LkF16tGemmParams*, ushort, ushort, uint3);
 
+LKT_GEMM_SWIGLU_NAX("lk_f16t_gemm_swiglu_nax_32x32", 32, 32, 1, 1, 512, false)
+LKT_GEMM_SWIGLU_NAX("lk_f16t_gemm_swiglu_nax_32x32_nt", 32, 32, 1, 1, 512, true)
+LKT_GEMM_SWIGLU_NAX("lk_f16t_gemm_swiglu_nax_32x64", 32, 64, 1, 1, 512, false)
+LKT_GEMM_SWIGLU_NAX("lk_f16t_gemm_swiglu_nax_32x64_nt", 32, 64, 1, 1, 512, true)
+LKT_GEMM_SWIGLU_NAX("lk_f16t_gemm_swiglu_nax_16x64", 16, 64, 1, 1, 512, false)
+LKT_GEMM_SWIGLU_NAX("lk_f16t_gemm_swiglu_nax_16x64_nt", 16, 64, 1, 1, 512, true)
 LKT_GEMM_SWIGLU_NAX("lk_f16t_gemm_swiglu_nax_128x128", 128, 128, 4, 4, 512, false)
 LKT_GEMM_SWIGLU_NAX("lk_f16t_gemm_swiglu_nax_64x128", 64, 128, 2, 4, 512, false)
 LKT_GEMM_SWIGLU_NAX("lk_f16t_gemm_swiglu_nax_64x64", 64, 64, 2, 2, 512, false)

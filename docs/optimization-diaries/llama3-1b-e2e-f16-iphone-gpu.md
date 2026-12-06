@@ -508,3 +508,12 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   skinny split-K rule (K >= 2048, min(M, N) <= 128), metalSPARSE's two-accumulator gate|up epilogue, a ~0.25 ms host
   submit floor below ~2 GFLOP. MLX Swift baseline app: its profile had expired (install error 13) -> rebuilt with
   -allowProvisioningUpdates (Xcode signed in), KernelBench chunks running.
+- L1 iPhone partial (2026-12-06; MLX Swift KernelBench 12 / 35 cases before the user took the phone), lk / MLX ms:
+  gemm 48 qkv 0.456 / 0.239, o 0.370 / 0.188, gateup 1.702 / 0.875, down 0.718 / 0.469; gemm 128 qkv 0.666 / 0.334,
+  o 0.528 / 0.256, gateup 3.302 / 1.191, down 0.740 / 0.751; gemm 256 qkv 0.666 / 0.437, o 0.692 / 0.355, gateup
+  1.783 / 2.041, down 1.051 / 1.222 -> 9 / 12 LOSE (x0.36-0.66): the few-row GEMMs regressed with the deleted MLX
+  thin-GEMM port (they won x1.27-2.4 on 12-01). The <= 128-row gate|up split path runs lk_f16o_gemm_sk_nt_32x32 (plain
+  simdgroup MMA, no tensor ops); plain GEMMs at 48-256 rows run the 64x64 tensor tile. Fix written (opt-in, untested on
+  the phone): one-simdgroup nax tiles 32x32 / 32x64 / 16x64 for plain + SwiGLU (f16.tensor_small_max_rows /
+  f16.tensor_small_tile); Mac tests 163 passed. Next on the phone: A/B tiles + swiglu_split fused, then the rest of
+  the MLX Swift cases (13-35).
