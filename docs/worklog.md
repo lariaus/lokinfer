@@ -2008,3 +2008,4 @@ Night (phone back, autonomous):
 - 2026-12-07 06:50 (Mac margin) double-buffered K loop: NEGATIVE (qkv x0.884-0.888 at 256-2048 rows), stays off; lesson in the guide details.
 - 2026-12-07 07:10 (Mac margin) BK16 big tile negative (x0.94-0.95); tile / pipelining levers exhausted; summary to the user.
 - 2026-12-07 07:45 (Mac margin) bigger big tiles never win (ties at 2048); tiles exhausted; next: split residual / rmsnorm cost of the plain GEMMs.
+- 2026-12-07 08:20 (Mac margin) split-K threshold negative; Mac GEMM levers exhausted short of a new core design; iOS compile check of the iPhone small-tile kernels next.

@@ -305,3 +305,7 @@ same command buffers (same clock state); GPU timestamps; median of 7-9 rounds.
   class) ~ 228 per wave; o / down at 256 rows on 64x64 tiles = 256 threadgroups = 1.12 waves (12 %-full tail), gate|up
   1792 = 7.9 waves -> the plain GEMMs' gap at small row counts is largely the tail (fits the mid tile's +2.4-2.9 %).
   A/B: f16.steel_splitk 1024 (default) vs 2048 / 4096 at 256 / 512 rows running.
+- Split-K threshold A/B (f16.steel_splitk 1024 default vs 2048 / 4096): o 256 x1.009 / 0.959, o 512 x1.000 / 0.949,
+  down 256 x0.981 / 0.980 -> NEGATIVE / neutral (stopped): the mid tile already doubled the threadgroups at 256 rows;
+  the split's reduction costs more than the remaining tail. Mac prefill GEMM levers explored: tiles (shape / size /
+  BK), aligned variant, mid tile, double buffering, split-K. Remaining room needs a new GEMM-core design (user's call).
