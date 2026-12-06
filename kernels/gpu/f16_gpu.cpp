@@ -3873,6 +3873,8 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       // the compile-time aligned twin (variant 7 only): chosen per call when the key blocks fit the cache
       if (!kb64 && tv == "7" && kernelSetting(pc, "f16.attn_tensor_aligned", "1") == "1")
         s->tensorA[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v7a_hd" + std::string(hds[h]), true);
+      if (!kb64 && tv == "1031" && h == 0 && kernelSetting(pc, "f16.attn_tensor_aligned", "1") == "1")
+        s->tensorA[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v1031a_hd64", true);  // head-major + aligned (timing)
     }
   if (std::string v = kernelSetting(pc, "f16.attn_xpack_max_t"); !v.empty() && v != "0" &&
       pc.gpu->device()->supportsFamily(MTL::GPUFamilyApple10)) {

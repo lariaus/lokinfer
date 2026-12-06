@@ -2025,3 +2025,4 @@ Night (phone back, autonomous):
 - 2026-12-07 20:55 (iPhone L1) full scorecard vs MLX Swift: 19 / 29; 10 losers listed in todo.md; decode attention re-check running.
 - 2026-12-07 21:30 (iPhone L1) race protocol fixed (time-based warm-up / iterations, cool to nominal per case): most 'losers' were protocol artifacts; tr decode attention iPhone default from 1024 keys; cooled per-case re-race running.
 - 2026-12-07 22:30 (iPhone L1) cooled scorecard: 5 losers left (48-row chains, deep prefill attention); variant race running.
+- 2026-12-08 00:10 (iPhone L1) deep prefill attention: variants 39/103/71 no gain; head-major KV + aligned -1..-4 % (x0.91-0.98 vs MLX); 5 losers remain.

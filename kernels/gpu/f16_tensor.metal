@@ -964,6 +964,7 @@ template [[host_name("lk_f16t_attn_gqa_nax_v7x4_hd128")]] [[kernel]] decltype(lk
 template [[host_name("lk_f16t_attn_gqa_nax_v7x4a_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 7, 1, 4>) lk_f16t_attn_gqa_nax<64, 32, 1, 7, 1, 4>;
 template [[host_name("lk_f16t_attn_gqa_nax_v7x4a_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 7, 1, 4>) lk_f16t_attn_gqa_nax<128, 32, 1, 7, 1, 4>;
 template [[host_name("lk_f16t_attn_gqa_nax_v7a_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 7, 1>) lk_f16t_attn_gqa_nax<64, 32, 1, 7, 1>;
+template [[host_name("lk_f16t_attn_gqa_nax_v1031a_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 1031, 1>) lk_f16t_attn_gqa_nax<64, 32, 1, 1031, 1>;
 template [[host_name("lk_f16t_attn_gqa_nax_v7a_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 7, 1>) lk_f16t_attn_gqa_nax<128, 32, 1, 7, 1>;
 // QR variants (2026-12-03): v7 + Q re-read per KV block; gqa2r = 2 q heads per simdgroup sharing each K / V fragment
 template [[host_name("lk_f16t_attn_gqa_nax_v7r_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 7, 0, 1, true>) lk_f16t_attn_gqa_nax<64, 32, 1, 7, 0, 1, true>;

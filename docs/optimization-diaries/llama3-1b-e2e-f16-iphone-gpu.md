@@ -613,3 +613,11 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   13.851 -> -2.0 / -3.3 / -2.3 %, repeatable. Real but small: with the aligned twin (-3.5..-4.6 %) the cells would reach
   ~x0.98 / ~x0.97 / ~x0.89 vs MLX Swift -- 6144 still loses ~11 %. A cache-layout change touches every KV writer /
   attention kernel on every device: worth it only together with a fix for the rest of the per-KV-block cost.
+- Head-major + aligned twin (v1031a) vs the default (v7 + aligned twin), cooled, balanced (ms, 2048 @ 2048 / 4096 /
+  6144): default 5.753 / 9.676 / 13.814 (closing 5.748); hm+aligned 5.689 / 9.441 / 13.222 and 5.678 / 9.503 / 13.395
+  -> -1.2 / -2.1 / -3.6 %; vs MLX Swift 5.564 / 9.016 / 12.110: x0.98 / x0.95 / x0.91. Layout is a real but small part
+  of the per-KV-block gap; a model-wide cache-layout change alone does not win these cells.
+- Research (softmax cost): FlashAttention-4 (arXiv 2603.05451) offloads part of exp2 to FMA units with a cubic
+  polynomial (softmax exps exceed matmul time 25-60 % on Blackwell). On Apple GPUs EXP2 is 4 cycles (metal-benchmarks):
+  a range-reduced cubic is ~6-8 FMA-cycles, so it only pays if exp2's pipe is the saturated one; and it changes
+  values at ~1e-4 relative (the no-lossy-shortcut rule) -> not tried without the user's go.
