@@ -71,7 +71,7 @@
     },
     {
      "status": "doing",
-     "title": "iPhone 1B L1 scorecard 19/29 vs MLX Swift; losers: 48-row chains, attn 1024@0 x0.59, decode attn 384/1280, long prefill attn"
+     "title": "iPhone 1B L1 (fixed protocol): 5 losers left: 48-row chains x0.79/0.83, deep prefill attn x0.88-0.96"
     },
     {
      "status": "doing",

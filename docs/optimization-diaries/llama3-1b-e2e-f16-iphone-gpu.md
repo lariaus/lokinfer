@@ -591,3 +591,12 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   -> iPhone default f16.attn_decode_tr = 1024. 8-call chains were too short (noise as large as the effect).
 - Infra fixes: ios_run_app now STARTS LokiHost after a baseline run (it only reinstalled it: the next lokinfer client
   hung in connect for minutes); the race connects with retries=1 and starts the host itself.
+- Cooled scorecard (fixed protocol, cool to nominal before each case; MLX Swift numbers from its own >= 1 s / >= 30-run
+  timeit at nominal), lk / MLX ms: decode attention 32-call chains 384 0.439 / 0.606 (x1.38), 1280 0.809 / 1.255
+  (x1.55), 1536 0.916 / 1.443 (x1.58), 2176 1.188 / 1.943 (x1.64), 8320 3.068 / 4.254 (x1.39); decode chains mlp 3.714 /
+  3.950 (x1.06), attn 0.826 / 1.075 (x1.30); prefill attention 48@1199 0.194 / 0.282 (x1.45), 1024@0 0.593 / 0.755
+  (x1.27), 2048@2048 5.766 / 5.564 (x0.96), @4096 9.648 / 9.016 (x0.93), @6144 13.740 / 12.110 (x0.88); few-row chains
+  attn 48 1.474 / 1.167 (x0.79), mlp 48 5.181 / 4.296 (x0.83), attn 128 x1.21, mlp 128 x1.08, attn 256 x1.02, mlp 256
+  x1.07. GEMMs 1024 / 2048 rows (warm "fair" phone) x1.05-1.23, qkv 2048 x0.99 (re-check cooled).
+- OPEN LOSERS (5): 48-row chains (attn / mlp) and deep-position prefill attention (2048 @ 2048 / 4096 / 6144). Next:
+  the 12-03 variants never recorded (39 float-P relaxed, 103 + fence, 71 fence) raced cooled vs v7 (aligned on / off).
