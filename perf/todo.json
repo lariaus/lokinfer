@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-06 17:40",
+ "updated": "2026-12-06 18:40",
  "items": [
   {
    "status": "doing",
@@ -58,12 +58,12 @@
      "title": "L3 Mac E2E: 12/12 #1, ACCEPTED (12-06)"
     },
     {
-     "status": "todo",
-     "title": "iPhone 1B L1-L3: blocked (Xcode sign-in)"
+     "status": "doing",
+     "title": "iPhone 1B L1-L3: deploy green, tests"
     },
     {
-     "status": "todo",
-     "title": "Mac 8B: widen margins (later)"
+     "status": "doing",
+     "title": "Mac 8B: widen margins (TTFT gap)"
     }
    ]
   },
@@ -327,48 +327,6 @@
        "title": "L9.4 then: v0.0.3 full test + tag on main, rebase next onto the tag, drop the worktree"
       }
      ]
-    }
-   ]
-  },
-  {
-   "status": "todo",
-   "phase": "T",
-   "title": "Full test + v0.0.3 tag (paused: L reopened)",
-   "eta_hours": 3,
-   "research": "docs/how-to-full-lokinfer-test.txt; pytest remote-device sharding, on-device test oracles",
-   "sub": [
-    {
-     "status": "doing",
-     "title": "T1 all tests: Mac release tier on main running (GPU-release fix + own_process isolation in); iPhone half waits for the phone",
-     "eta_hours": 0.5
-    },
-    {
-     "status": "done",
-     "title": "T2 Kokoro + Qwen-ASR E2E compares passed"
-    },
-    {
-     "status": "todo",
-     "title": "T3 re-record stale lokinfer rows (both devices)",
-     "eta_hours": 1.0
-    },
-    {
-     "status": "todo",
-     "title": "T4 key models vs v0.0.2, fix regressions",
-     "eta_hours": 0.5
-    },
-    {
-     "status": "done",
-     "title": "T4b vendor-neutral sweep"
-    },
-    {
-     "status": "todo",
-     "title": "T5 commit + tag v0.0.3 + iCloud bundle",
-     "eta_hours": 0.3
-    },
-    {
-     "status": "doing",
-     "title": "T6 iPhone tier <= 30 min: put_tensor + kv_on_device written; phone verification pending",
-     "eta_hours": 1.0
     }
    ]
   },

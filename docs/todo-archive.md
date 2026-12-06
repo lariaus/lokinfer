@@ -1696,3 +1696,40 @@ plan, reference, baselines harness and kernels with an FP4 element decode.
 - [x] H16 (17:32: with G16) Final doc sweep: docs/models/llama3-mxfp4.md
 - [x] H17 (17:33: commit 408c0e2 (repo-local identity, private-info scan clean), bundle verified (main + v0.0.1 / v0.0.2), my-apps/lokinfer/lokinfer-bundle.zip; the user pushes from another device) After every todo task: commit + bundle zip to iCloud my-apps/lokinfer/ like before
 
+
+
+## DROPPED 2026-12-06 (user): the v0.0.3 full test on main (T) -- main too stale after the MLX removal; restart on next
+
+## Full test + v0.0.3 tag (T) (user, 2026-11-29; method: docs/how-to-full-lokinfer-test.txt, vs v0.0.2)
+
+- [~] T1 (2026-11-30: main got the runtime GPU-release fix; the 8-bit 8B tests pass alone but time out in init after
+  the f16 8B in the same process -> own_process marker: held back and re-run in a fresh pytest process at the session
+  end via exec (tests/conftest.py; a child process with the parent alive still paged): verified 6 + 8 passed;
+  full Mac release tier on main running 17:22; T docs on main updated: correctness-testing.md, todo.md, worklog) Step 1: all tests, Mac + iPhone, release tier (--run-long)
+  - Mac: unit 80 (+2 skipped), lit 30, pytest 8107 passed / 4 failed / 33 errors (32 min): the 8B Llama memory overlap
+    (fixed: class-scoped f16 8B fixture, certified-head test frees its 16 GB), MNIST dynamic batch (pressure only),
+    prof_runtime remote_gpu_inspect (73 s > 30 s timeout: fixed). To re-run: the 8B Llama files on an idle Mac.
+  - iPhone: on-device C++ 82 passed (x2); pytest 6757 passed / 25 failed / 34 errors in 2 h 12 min (USB-transfer bound,
+    T6): 32 = the 8B overlap, 3 = BrokenPipe in the hangs, 4 MobileNetV2 GPU + ~20 more to identify (re-run queued). Fixed on the way:
+    LokiHost stopped accepting after a client disconnect (re-listen + errno log), Q8_0 shared-B `_hd` kernel names.
+- [x] T2 (03:44: both automatic compares PASS: Kokoro 225 / 225, durations identical, Mac / iPhone vs Python median 0.99700 /
+  0.99702 (baseline 0.99710); Qwen-ASR Mac + iPhone 55 / 55 identical to Python, WER 0; pages e2e-runs/*/2026-11-29/; listening + reading approved by the user) Step 2:
+  Kokoro + Qwen-ASR E2E (automatic compares gate steps 3-4; the user's listening / reading in parallel)
+- [x] RESUMED 14:04 (was paused 2026-11-29 ~10:10 (user: laptop + iPhone unplugged, Mac on battery: no timing; resume later). Left: the
+  iPhone re-run of step 1's failing areas (it reached tests/models/test_kokoro.py: 1 F + 1 E there, then the USB link
+  dropped at 03:50), the 8B Llama files on an idle Mac, then T3-T5. Nothing was recorded after 03:44.
+- [ ] T3 Step 3: re-record every stale lokinfer row (both devices; baselines untouched). PAUSED 2026-11-29 16:52 (user:
+  start L first). Left: iPhone Qwen opt + basic GPU/CPU + 5 Llama benches; Mac Qwen GPU re-record (quiet Mac); the
+  iPhone pytest re-run of the failing areas (scratchpad rerun2.sh); step 4 A/B (ab_step4.sh, 4 rounds).
+- [ ] T4 Step 4: key models vs v0.0.2 (perf/tags/v0.0.2.json), fix regressions, re-run what they touch
+- [x] T4b (2026-11-29: repo swept after the details doc: tracked + untracked text, docs, code, perf data; only this line matched; now vendor-neutral) Vendor-neutral sweep of the whole repo (user)
+- [ ] T5 Commit + tag v0.0.3 + bundle zip to iCloud my-apps/lokinfer/
+- [~] T6 (2026-11-30: analysis done (scratchpad iphone_tier_plan.md): ~50 GB = kernel tests re-sending identical
+  weights per variant, ~20-25 GB = KV caches read back after every Llama call; step 1 (inputs >= 256 KiB via the
+  phone's content-addressed put_tensor + run2, tests/conftest.py on main) and step 2 (kv_on_device marker: Llama
+  KV caches stay on the phone between calls) written; phone verification pending (user took the iPhone 17:09)) iPhone release-tier pytest <= 30 min (user: "30m on iPhone should be the max too"; 2026-11-29: 2 h+, 50+ GB
+  over USB): per-test traffic log (tests/conftest.py LOKINFER_TEST_TRAFFIC), keep outputs on the phone, upload weights
+  once, visible progress
+  - Search online first: pytest-xdist / remote-device test sharding, llama.cpp test-backend-ops on device, MLX test
+    strategy for iOS; transfer-minimizing test oracles (on-device comparison, checksums)
+

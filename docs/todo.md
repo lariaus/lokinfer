@@ -18,8 +18,9 @@ docs/worklog.md.
   in Rust.
 - Done since: Llama 3 Q4_K_M GGUF port (F, 2026-11-28: ahead of llama.cpp on all 16 cases; archive).
 - Llama 3 MXFP8 (G) + MXFP4 (H) done 2026-11-28 (iPhone; archive).
-- **Now: the Llama 3 E2E pipeline (L), in the `next` worktree.** The v0.0.3 full test (T) is paused (2026-11-29 16:52)
-  and resumes on main once L is complete.
+- **Now: the Llama 3 E2E pipeline (L), in the `next` worktree.** The old v0.0.3 full test on main (T) was DROPPED
+  (user, 2026-12-06: main is too stale after the MLX removal; one branch only): when L is done, the full test + commit
+  process restarts from step 1 on top of the latest code (next), and next becomes the single line of work.
 
 ## Goals
 
@@ -30,39 +31,6 @@ docs/worklog.md.
 4. **(user, 2026-11-14)** Qwen GPU always ahead of llama.cpp; GPU is what matters.
 5. **(user, 2026-11-19)** Llama 3 Q8_0 and Q4_K_M: "optimize the hell out of this model and beat the fastest
    reference frameworks" (steps 14-15 of how-to-port-model.txt required, both devices).
-
-## Full test + v0.0.3 tag (T) (user, 2026-11-29; method: docs/how-to-full-lokinfer-test.txt, vs v0.0.2)
-
-- [~] T1 (2026-11-30: main got the runtime GPU-release fix; the 8-bit 8B tests pass alone but time out in init after
-  the f16 8B in the same process -> own_process marker: held back and re-run in a fresh pytest process at the session
-  end via exec (tests/conftest.py; a child process with the parent alive still paged): verified 6 + 8 passed;
-  full Mac release tier on main running 17:22; T docs on main updated: correctness-testing.md, todo.md, worklog) Step 1: all tests, Mac + iPhone, release tier (--run-long)
-  - Mac: unit 80 (+2 skipped), lit 30, pytest 8107 passed / 4 failed / 33 errors (32 min): the 8B Llama memory overlap
-    (fixed: class-scoped f16 8B fixture, certified-head test frees its 16 GB), MNIST dynamic batch (pressure only),
-    prof_runtime remote_gpu_inspect (73 s > 30 s timeout: fixed). To re-run: the 8B Llama files on an idle Mac.
-  - iPhone: on-device C++ 82 passed (x2); pytest 6757 passed / 25 failed / 34 errors in 2 h 12 min (USB-transfer bound,
-    T6): 32 = the 8B overlap, 3 = BrokenPipe in the hangs, 4 MobileNetV2 GPU + ~20 more to identify (re-run queued). Fixed on the way:
-    LokiHost stopped accepting after a client disconnect (re-listen + errno log), Q8_0 shared-B `_hd` kernel names.
-- [x] T2 (03:44: both automatic compares PASS: Kokoro 225 / 225, durations identical, Mac / iPhone vs Python median 0.99700 /
-  0.99702 (baseline 0.99710); Qwen-ASR Mac + iPhone 55 / 55 identical to Python, WER 0; pages e2e-runs/*/2026-11-29/; listening + reading approved by the user) Step 2:
-  Kokoro + Qwen-ASR E2E (automatic compares gate steps 3-4; the user's listening / reading in parallel)
-- [x] RESUMED 14:04 (was paused 2026-11-29 ~10:10 (user: laptop + iPhone unplugged, Mac on battery: no timing; resume later). Left: the
-  iPhone re-run of step 1's failing areas (it reached tests/models/test_kokoro.py: 1 F + 1 E there, then the USB link
-  dropped at 03:50), the 8B Llama files on an idle Mac, then T3-T5. Nothing was recorded after 03:44.
-- [ ] T3 Step 3: re-record every stale lokinfer row (both devices; baselines untouched). PAUSED 2026-11-29 16:52 (user:
-  start L first). Left: iPhone Qwen opt + basic GPU/CPU + 5 Llama benches; Mac Qwen GPU re-record (quiet Mac); the
-  iPhone pytest re-run of the failing areas (scratchpad rerun2.sh); step 4 A/B (ab_step4.sh, 4 rounds).
-- [ ] T4 Step 4: key models vs v0.0.2 (perf/tags/v0.0.2.json), fix regressions, re-run what they touch
-- [x] T4b (2026-11-29: repo swept after the details doc: tracked + untracked text, docs, code, perf data; only this line matched; now vendor-neutral) Vendor-neutral sweep of the whole repo (user)
-- [ ] T5 Commit + tag v0.0.3 + bundle zip to iCloud my-apps/lokinfer/
-- [~] T6 (2026-11-30: analysis done (scratchpad iphone_tier_plan.md): ~50 GB = kernel tests re-sending identical
-  weights per variant, ~20-25 GB = KV caches read back after every Llama call; step 1 (inputs >= 256 KiB via the
-  phone's content-addressed put_tensor + run2, tests/conftest.py on main) and step 2 (kv_on_device marker: Llama
-  KV caches stay on the phone between calls) written; phone verification pending (user took the iPhone 17:09)) iPhone release-tier pytest <= 30 min (user: "30m on iPhone should be the max too"; 2026-11-29: 2 h+, 50+ GB
-  over USB): per-test traffic log (tests/conftest.py LOKINFER_TEST_TRAFFIC), keep outputs on the phone, upload weights
-  once, visible progress
-  - Search online first: pytest-xdist / remote-device test sharding, llama.cpp test-backend-ops on device, MLX test
-    strategy for iOS; transfer-minimizing test oracles (on-device comparison, checksums)
 
 ## Llama 3 E2E pipeline (L)
 
@@ -114,14 +82,18 @@ docs/impl-notes/mlx-removal.md.
       x1.05-1.15, TPOT x1.06-1.07 vs the fastest reference); ACCEPTED by the user 2026-12-06 ("Great, I love it")
   - Search online first: arXiv 2511.05502 (TTFT / inter-token latency in multi-turn chat on Apple Silicon engines),
     arXiv 2601.19139 (vllm-mlx prefix caching distorts TTFT), Rattner's cache-artifact gist (done 2026-12-06)
-- [ ] Mac 8B "good but could be better" (user, 2026-12-06): a later pass to widen the margins at all three levels
+- [~] Mac 8B "good but could be better" (user, 2026-12-06): a later pass to widen the margins at all three levels
       (thinnest: answer-long TTFT x1.05, decode TPOT x1.06-1.07 at the bandwidth floor, L2 decode C=4096 x1.01); after
-      the iPhone 1B levels
+      the iPhone 1B levels. Running in parallel (user OK'd): E2E TTFT vs forward pass (answer-long 579 vs 411 ms,
+      chat-short 263 vs 208): render / tokenize / first emit < 1 ms; idle gap +7 ms (not it); testing prefill right
+      after a 1024-token decode (the documented post-decode power cap)
   - Search online first: MLX / llama.cpp prefill GEMM and attention changes since mlx 0.32.5 / llama.cpp b12845,
     BaseRT (arXiv 2607.00501) decode techniques, Metal 4.1 tensor path on M-series (arXiv 2606.12765)
-- [ ] iPhone 1B levels 1-3 after the MLX removal (user, 2026-12-06: "do iphone now", "same 3 levels"): BLOCKED --
+- [~] iPhone 1B levels 1-3 after the MLX removal (user, 2026-12-06: "do iphone now", "same 3 levels"): BLOCKED --
       iOS build fails at signing (Xcode: "No Accounts"; no provisioning profile for lariaus.lokinfer.testhost; the
-      Apple Development identity is still in the keychain) -> the user signs in to Xcode Accounts
+      Apple Development identity is still in the keychain) -> the user signs in to Xcode Accounts. UNBLOCKED 12-06
+      (signed in + profile trusted): deploy green, device C++ suite 89 cases / 736485 assertions; Python iPhone kernel
+      tests running; then the L1 iPhone scorecard
   - Search online first: Metal 4 tensor_ops matmul2d on A19 / A20 (Apple MPP guide, tech talk 111432), Rigel (arXiv
     2606.12765), BaseRT M5 neural accelerators (arXiv 2607.19438) (done 2026-12-06)
 - [x] Level 1 Mac scorecard RECORDED: docs/impl-notes/llama3-8b-mac-l1-scorecard.md -- CLOSED by the user 2026-12-04
@@ -173,8 +145,8 @@ Winning (3) alone is possible without (1) and (2), but is not the goal: a win on
 
 Goal (user, both): "optimize the hell out of this model and completely explode the fastest reference frameworks, and
 surpass yourself" (E2E: TTFT + TPOT on the fixed scenarios + the multi-turn one). L1 = Llama-3.1-8B-Instruct f16 on the
-Mac GPU; L2 = Llama-3.2-1B-Instruct f16 on the iPhone GPU (whole pipeline on the phone). v0.0.3 (T) is paused until L
-is complete, then resumes on main.
+Mac GPU; L2 = Llama-3.2-1B-Instruct f16 on the iPhone GPU (whole pipeline on the phone). the full test + commit process restarts on next after L is
+complete (T on main dropped 2026-12-06).
 
 - [x] L0 (2026-11-29: plan docs/impl-notes/llama3-e2e-plan.md; 5 research passes in scratchpad, findings merged into the
   details doc) Plan: guide + details doc read, research pass per section, plan doc, todo items
@@ -503,11 +475,11 @@ is complete, then resumes on main.
   - [x] L9.1 Mac release tier: 19 min, 7975 passed + 1 error in the 8-bit 8B tests (not L code). Fixed the runtime bug it
     exposed (src/runtime/gpu.cpp: a dropped graph's buffers stayed allocated while a command buffer was open; the
     working-set check now finishes open work before refusing). The 8-bit 8B tests then hit a GPU timeout in their
-    24.6 GB init under 5.4 GB of swap: rerun after a reboot in the v0.0.3 full test (T)
+    24.6 GB init under 5.4 GB of swap: rerun after a reboot in the full test on next (after L)
   - [x] L9.2 iPhone: targeted set (Llama 3 E2E + attention / fused kernel files touched in L) 169 + 96 passed in
     ~3.5 min after fixing a test reference (variant 7 is the default); the full --run-long tier (~2.5 h) is phase A's job
   - [x] L9.3 final doc sweep (details doc, models/llama3.md, diaries, plan closing)
-  - [x] L9.4 next: v0.0.3 full test + tag on main (T), then rebase next onto the tag, drop the worktree
+  - [x] L9.4 next: (superseded 2026-12-06: T on main dropped; the full test restarts on next after L, one branch)
 ## Side quest: megakernels on Apple GPUs (M) (user, 2026-11-30; not part of L)
 
 User's logic: megakernels (one persistent kernel per forward pass) win for small models at batch 1 decode when dispatch
@@ -535,7 +507,7 @@ async copies, warp specialization, forward-progress guarantees: are there equiva
   fallback; keep only if the fixed cost per op drops >= 2 us with zero hangs / mismatches
   - Search online first: mpk-apple, lithos-metal, scratchy #150 / #118, Apple Metal feature set tables (forward progress)
 
-## Test-suite audit (A) (user, 2026-11-29; after T)
+## Test-suite audit (A) (user, 2026-11-29; after L)
 
 Goal (user): "optimize / simplify / drop tests as much as possible": tests keep being added; some are duplicates or
 not useful, some do extra work and are too slow. Scope (user): the long tiers (--run-slow / --run-long) only; the
