@@ -109,6 +109,11 @@ docs/impl-notes/mlx-removal.md.
       (two earlier llama.cpp runs invalid: Mac asleep on battery; rows removed)
   - Search online first: mlx-lm vs llama.cpp per-step prefill / decode timing on Apple Silicon (done 2026-12-04:
     MLX leads decode at short-medium context, llama.cpp prefill; per-step GPU timing must be instrumented)
+- [~] Level 3 Mac E2E session (6 scenarios x lokinfer / llama.cpp / MLX, 3 rotated rounds x 2 repeats, --record),
+      split in two ~25 min halves (CLAUDE.md wall-time rule): A = chat-short / answer-long / multiturn-warm (running
+      2026-12-06 13:40), B = balanced / prompt-long / prompt-xl
+  - Search online first: arXiv 2511.05502 (TTFT / inter-token latency in multi-turn chat on Apple Silicon engines),
+    arXiv 2601.19139 (vllm-mlx prefix caching distorts TTFT), Rattner's cache-artifact gist (done 2026-12-06)
 - [x] Level 1 Mac scorecard RECORDED: docs/impl-notes/llama3-8b-mac-l1-scorecard.md -- CLOSED by the user 2026-12-04
       ("ok, good enough"; dense prefill head + RoPE tied at the DRAM ceiling, the rest ahead)
 - [~] Level 1 Mac after the removal, interleaved GPU time (bench/external/ab_gpu_time.py, ours/MLX): ALL GEMMs ahead:

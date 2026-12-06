@@ -1975,3 +1975,6 @@ Night (phone back, autonomous):
 - 2026-12-06 12:55 (L1 Mac, beat ourselves) aligned idea on swiglu_il: NEGATIVE (64x64 66 -> 104 GPRs without edge code); not applied, diary entry.
 - 2026-12-06 13:05 (L2 Mac) ACCEPTED by the user; Level 3 Mac E2E starts (research pass first).
 - 2026-12-06 13:30 (docs) tips + tricks sweep: 7 new benchmarking pitfalls (laptop sleep, decode-after-prefill, run drift, system-wide trace intervals, disk-filling ktrace, editable rebuild, reference check divergence) in how-to-port-transformer-model-details.md; register non-monotonicity + own-change A/B harness + lesson index in the guide details.
+- 2026-12-06 13:40 (L3 Mac) E2E session half A started (chat-short / answer-long / multiturn-warm, 3 engines, 3 rounds x 2, AC, media daemons paused).
+- 2026-12-06 14:30 (L3 Mac) half A rounds 1-2: lokinfer leads all cells in round 2 (multiturn-warm 133.1 / 44.1); round 1 = slow first block of the session (multiturn-warm 148.5 / 50.9), diary entry; round 3 running.
+- 2026-12-06 14:55 (L3 Mac) half A recorded (2302 s): lokinfer #1 on 6 / 6 (TTFT x1.05-1.15, TPOT x1.06-1.07); half B starting.

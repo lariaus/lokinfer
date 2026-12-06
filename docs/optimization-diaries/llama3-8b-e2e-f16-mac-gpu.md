@@ -856,3 +856,22 @@ like (whole-cache slice at pos 0 is free for MLX, 388 us at 6144).
   llama.cpp / MPS: TTFT + inter-token latency matter most in multi-turn chat; cache design is part of the benchmark),
   arXiv 2601.19139 (vllm-mlx: prefix caching distorts TTFT), Rattner's gist (identical prompts measure cache lookups:
   defeat caches for cold numbers): our harness already separates cold / warm, flushes and asserts cached_tokens.
+- L3 session half A round 1 (2026-12-06): multiturn-warm TTFT lokinfer 148.5 vs llama.cpp 144.9 ms (loss) although the
+  forward pass of that turn (48 new rows over 1202 cached) is 117 ms -> ~31 ms outside the forward pass (render /
+  tokenize the 1250-token conversation / prefix match / first emit). Research: llama.cpp discussion #13606 (slot KV
+  reuse, prompt_n vs cache_n timings), llama_cpp_ex prefix-caching ADR (4-turn chat 1.23x with reuse), Schmalbach's
+  post (re-rendered templates change early tokens and kill reuse); no published template / tokenize latency numbers
+  -> measure our stamps (submit / rendered / tokenized / prefill_done / first_token / first_emit) after the session.
+- L3 half A rounds 1-2 (2026-12-06): lokinfer's FIRST block of the session is slow again on its last scenario
+  (multiturn-warm 148.5 / 50.9 ms TTFT / TPOT) vs round 2 133.1 / 44.1 (now ahead of llama.cpp 147.1 and MLX 46.7);
+  chat-short / answer-long equal across rounds. Other engines' first-in-round penalty is small (MLX round 3
+  multiturn-warm TPOT 47.15 vs 46.4-46.7; llama.cpp round 2 53.9 vs 53.1). Session 7 had cured this with the equalized
+  cool-down (90 s floor + die + thermal state 0); this session's first block followed hours of Level 2 benches.
+  Research (2026-12-06): MLX issue #3803 (cold file-backed weight pages at the first GPU work), the "demand paging fails
+  on Apple Silicon GPU" write-up (Metal backs every page before a kernel runs), the M1 Max memory-compression post
+  (idle weights compressed between requests). Earlier sessions measured per-request page-ins 0.8-8.4 MB (not paging).
+  Next: per-block powermetrics (GPU MHz / W) in the next session's first block, and a pre-session warm block that is
+  not recorded, applied to every engine equally.
+- L3 half A RECORDED (session 2026-12-06T11-14-50, 3 rounds x 2, medians): lokinfer #1 on 6 / 6 -- TTFT chat-short
+  263.4 vs 301.9 (x1.15), answer-long 579.3 vs 607.1 (x1.05), multiturn-warm 133.1 vs 147.1 (x1.11); TPOT 40.94 vs
+  43.68 (x1.07), 42.84 vs 45.44 (x1.06), 44.08 vs 46.72 (x1.06). Half B (balanced / prompt-long / prompt-xl) next.
