@@ -311,3 +311,5 @@ state compiling (a half-saved kernel broke the shared build that phone benches r
 
 Lessons: microbench extend shapes early; phone test steps load the Mac CPU (never under a Mac recording); log the
 effective settings of every A/B arm.
+- 2026-12-03..06 · MLX removal + re-earning Mac 8B levels 1-3 (own kernels): ~3.5 days wall time; ~1 day of it lost to
+  measurement artefacts (laptop sleep on battery, run drift, WindowServer intervals in traces, disk full from ktrace).

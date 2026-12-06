@@ -4912,6 +4912,14 @@ the measured ceilings. What the Llama 3 port learned the hard way:
     (bench/external/ for other engines, bench/kernels/ for own-vs-own) with their setup in the docstring; a session's
     scratchpad is wiped. 2026-12-03.
 
+### Re-earning the three levels after replacing borrowed kernels (Llama 3 8B, Mac, 2026-12-03..06)
+After every MLX-derived kernel was removed, the levels were redone in order: Level 1 kernel scorecard at every E2E
+shape (interleaved GPU time vs MLX), Level 2 forward pass at 19 shapes vs MLX + llama.cpp, Level 3 E2E 12 cells; all
+three led again (user-accepted). What it took: an own GEMM core with occupancy-aware edge handling (peak registers set
+the class before Apple family 9), per-shape attention rules, a regression A/B of every other model against the
+pre-removal commit, and measurement hygiene (AC + no sleep, own-pid trace filtering, balanced in-process A/Bs). Time:
+~3.5 days of wall time, of which ~1 day was lost to measurement artefacts (sleep, drift, trace pollution, disk).
+
 ### Pitfalls (symptom → cause)
 
 - **lokinfer "wins" `answer-long` by 10 % but `n_out` differs between engines** → forced OSL not enforced

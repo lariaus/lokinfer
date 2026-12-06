@@ -1981,3 +1981,4 @@ Night (phone back, autonomous):
 - 2026-12-06 15:45 (L3 Mac) half B round 1: lokinfer #1 on 6 / 6 (TTFT balanced 1753 vs MLX 1903, prompt-long 3599 vs 3851, prompt-xl 16281 vs 17023; TPOT x1.04-1.05 vs MLX); rounds 2-3 running.
 - 2026-12-06 16:50 (L3 Mac) E2E half B recorded: lokinfer #1 on 12 / 12 cells overall (TTFT x1.05-1.15, TPOT x1.06-1.07); table shown; gate is the user's.
 - 2026-12-06 17:10 (L3 Mac) ACCEPTED by the user ('Great, I love it'): Mac 8B levels 1-3 closed after the MLX removal. Next: iPhone 1B (L2 device) -- phone off-limits by the user's order; v0.0.3 waits on L1 + L2.
+- 2026-12-06 17:20 (docs) sweep for the Mac 8B close: mlx-removal.md outcome, port details 're-earning the three levels', time-accounting entry; diaries / todo / dashboard / worklog already current.

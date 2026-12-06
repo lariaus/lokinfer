@@ -104,3 +104,11 @@ lk_conv1d_lc_f32[_bm32]_ca, vector loads under the mask only). After (old / new)
 6.37 / 5.93; MobileNetV2 1.09 / 1.04, 2.95 / 2.85; DCGAN-G 0.42 / 0.42, 3.69 / 3.69; DCGAN-D 0.55 / 0.51, 2.88 / 2.42 ms;
 per conv layer 2-7 % faster than steel. GPT-2 within noise; Qwen3-ASR prefill 30 s new <= old in every interleaved pair
 (thermal drift dominates); Kokoro rand510 / real117 269.5 / 93.5 ms vs recorded 289.7 / 96.6. 488 conv accuracy tests.
+
+## Outcome on the Mac 8B (2026-12-06)
+With lokinfer's own kernels only, the Mac 8B leads at all three levels, each accepted by the user: Level 1 kernels
+(docs/impl-notes/llama3-8b-mac-l1-scorecard.md), Level 2 forward pass 19 / 19 (prefill x1.09-1.26, decode x1.01-1.07),
+Level 3 E2E 12 / 12 (TTFT x1.05-1.15, TPOT x1.06-1.07). Post-removal regressions found and fixed: small-grid conv
+(masks / incremental offsets / CA twins), quantized GEMM occupancy (load_rows, branchless 4-bit edge rows, aligned
+function-constant variant), plus a further aligned lk_f16o_gemm variant (prefill GEMMs +1.4-3.9 %). Open: iPhone
+validation of the removal (device tests + 1B levels).
