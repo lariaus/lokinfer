@@ -328,6 +328,16 @@ def main():
     for e in engines:
         if e != "lokinfer" and a.model not in APPS.get(e, {}).get("models", {}):
             sys.exit(f"{e}: no iPhone harness for {a.model}")
+    if "lokinfer" in engines:
+        # Re-export the text model folder first (~5 s): the exported graphs carry the tuned runtime options of the
+        # export time, and LOAD_PIPELINE runs those, not models/llama3/runtime_options.json (2026-12-10: a 12-03
+        # export missed every iPhone option adopted since; chat-short TTFT 69 ms instead of 31.5).
+        from models.llama3.export_text import MODEL_IDS
+        size = {v: k for k, v in MODEL_IDS.items()}.get(a.model)
+        if size:
+            subprocess.run([sys.executable, "-m", "models.llama3.export_text", size], check=True,
+                           stdout=subprocess.DEVNULL)
+            print(f"re-exported {a.model} (current runtime options)", flush=True)
     scen = [s for s in S.load(a.model) if (not a.scenarios or s["id"] in a.scenarios.split(","))
             and (s["devices"] == "all" or DEVICE in s["devices"])]
     base = Path(lk("baselines_dir")).expanduser()

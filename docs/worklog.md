@@ -2041,3 +2041,4 @@ Night (phone back, autonomous):
 - 2026-12-10 03:30 (iPhone L2, 2 h) prefill 128 profiled (GPU idle 0; down GEMM ~7.96 TF/s on split-K 64x128) -> f16.tensor_splitk_min_rows 129 (new option, LokiHost redeployed): 32.86 -> 31.03 ms recorded (x1.078 vs Core AI). L2 recorded page 19 / 19 #1; thinnest 48@1199 x1.006.
 - 2026-12-10 05:00 (iPhone L2, 1 h 30) 48@1199 profiled (attention on 16 threadgroups) -> f16.attn_blk_small 17-128:1 (new option, LokiHost redeployed): 26.2 -> 25.85-25.90 ms recorded (x1.02 vs MLX Swift); prof-lokinfer takes "prefill T@P". Thin-GEMM K-split A/B next.
 - 2026-12-10 06:10 (iPhone L2, 1 h) thin-GEMM K split + shifted last block at 48@1199: no gain (rejected). L2 recorded 19 / 19 #1 -> Level 3 next.
+- 2026-12-10 06:45 (iPhone L3, 30 min) E2E trial found a stale 12-03 model export (chat-short TTFT 69 vs 31.5 ms after re-export); iphone_baselines now re-exports before every lokinfer session.

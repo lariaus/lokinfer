@@ -71,7 +71,7 @@
     },
     {
      "status": "doing",
-     "title": "iPhone 1B: L1 CLOSED; L2 forward pass 19 / 19 #1 recorded (prefill 128 x1.078 vs Core AI; 48@1199 x1.02 vs MLX Swift after f16.attn_blk_small) - widening 48@1199 / 512 / 16 margins"
+     "title": "iPhone 1B: L1 CLOSED; L2 19 / 19 #1 recorded; L3 E2E: trial fixed a stale model export (chat-short TTFT 69 -> 31.5 ms), recorded session next"
     },
     {
      "status": "doing",
