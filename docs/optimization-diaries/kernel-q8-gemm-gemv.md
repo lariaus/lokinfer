@@ -282,3 +282,25 @@ Every M > 1 path forms `half(fma(s, q, b))` (the `dequant_q8` value), so one ref
   post-prefill clock / power state, not a kernel regression. Lesson: decode A/Bs run the decode case on its own (warm),
   with the clock reported by prof-lokinfer power; never read a decode number taken after a heavy prefill in one process.
   Open (not a regression): why the 4-bit decode draws +24 % power.
+
+## 2026-12-07 · 8-bit 8B forward pass vs MLX + llama.cpp after the MLX removal (Mac GPU) · 8 / 8 #1
+- Why: the quantized models had not been compared with the other engines since the vendored kernels were removed and
+  llama.cpp's harness was fixed (per-case --delay idle, median of samples_ns instead of the mean).
+- Protocol: bench_llama3.py / bench_llama3_baselines.py --size 8b-q8 --record, LOKINFER_BENCH_COOL_S=8, mac_wait_cool
+  before each engine, caffeinate, AC power (pmset checked), one engine at a time.
+
+| Case | lokinfer ms | MLX ms | llama.cpp ms | Speedup vs best |
+|---|---|---|---|---|
+| prefill 16 | 39.0 | 47.3 | 52.5 | x1.21 |
+| prefill 128 | 226.1 | 254.2 | 241.8 | x1.07 |
+| prefill 512 | 839.2 | 1071.3 | 886.8 | x1.06 |
+| prefill 2048 | 3583.9 | 4500.3 | 4391.8 | x1.23 |
+| decode C=128 | 23.5 | 24.9 | 24.8 | x1.05 |
+| decode C=1024 | 23.6 | 27.2 | 24.7 | x1.05 |
+| decode C=4096 | 24.6 | 25.9 | 41.7 | x1.05 |
+| decode C=16384 | 29.7 | 31.7 | 52.1 | x1.07 |
+
+- Tips: llama.cpp is the stronger reference at short / mid prefill (its Q8_0 mul_mm) and short-context decode; MLX at
+  long-context decode (llama.cpp's Q8_0 KV path loses 1.7x there). The thinnest cells (prefill 512 x1.06, decode x1.05)
+  are where to look first if the 8-bit model is reopened. Decode at ~23.5 ms reads ~8.5 GB per token = ~360 GB/s: the
+  measured DRAM ceiling, so decode can only win further by reading fewer bytes (not allowed: no lossy shortcuts).

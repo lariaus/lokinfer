@@ -2012,3 +2012,4 @@ Night (phone back, autonomous):
 - 2026-12-07 08:50 (Mac margin) dead-epilogue check (no register change); research: we are at the published Apple GEMM state of the art; new async-copy GEMM core proposed to the user.
 - 2026-12-07 09:10 async-copy core not started (undocumented intrinsic, removed on M4) -> user's call; full Mac fast suite running as a regression check of today's defaults.
 - 2026-12-07 09:40 full Mac fast suite with today's defaults (aligned GEMM, mid tile, lm_head 8x1, quantized occupancy fix, small iPhone tiles opt-in): 10458 passed, 3299 skipped, 0 failed (16.5 min).
+- 2026-12-07 10:30 (Mac L2) 8-bit 8B forward pass vs MLX + llama.cpp (fair protocol): lokinfer 8 / 8 #1 (x1.05-1.23); 4-bit re-check started.
