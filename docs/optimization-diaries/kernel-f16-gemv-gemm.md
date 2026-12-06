@@ -309,3 +309,14 @@ same command buffers (same clock state); GPU timestamps; median of 7-9 rounds.
   down 256 x0.981 / 0.980 -> NEGATIVE / neutral (stopped): the mid tile already doubled the threadgroups at 256 rows;
   the split's reduction costs more than the remaining tail. Mac prefill GEMM levers explored: tiles (shape / size /
   BK), aligned variant, mid tile, double buffering, split-K. Remaining room needs a new GEMM-core design (user's call).
+- Dead epilogue check (2026-12-07): lk_f16o_gemm compiles the unused GELU (erfc polynomial) / bias / clamp epilogues
+  into every plain GEMM (64x64 aligned: 1911 instructions, ~20-35 % of them GELU); removing them: 479 instructions but
+  still 62 GPRs (same 832 class); 32x32 35 -> 33, 64x32 50 -> 50 -> not an occupancy lever (dead code never runs).
+  The 84 % -> 93 % gap sits in the core loop: researching the best known Apple GPU GEMMs (metal-flash-attention) before
+  proposing a new core.
+- Research for a new GEMM core (2026-12-07): best published Apple GPU GEMMs ~85-93 % of peak (Turner's amx-benchmarks:
+  M1 Max SGEMM ~87 %; metal-flash-attention README: 90.5 % / 93.3 % ALU on attention; MFA vs MPS ~8.1-8.9 vs 8.0-8.5
+  TF/s on M1 Max). Ours: gate|up 93 %, plain GEMMs 84 % at 256 rows (wave tail) and near the ceiling at 2048 ->
+  already at the published state of the art. The remaining technique: the hardware SIMD async copy (device ->
+  threadgroup tiles; MFA relied on it on M1 / M2, emulated on M3 / M4) = a new GEMM core (multi-day, uncertain few-%
+  gain on the small-row cells) -> proposed to the user, not started.
