@@ -4958,6 +4958,10 @@ pre-removal commit, and measurement hygiene (AC + no sleep, own-pid trace filter
 - **A reference's correctness check says MISMATCH** → read the full output before blaming the harness: llama.cpp's
   f16 greedy text diverges from the reference after ~12 words (summation order), while the captured head was only its
   loading banner; a numeric divergence is not a harness bug.
+- **One reference's small cases look slow only in the sweep** (llama.cpp prefill 256: 499 ms in the L2 sweep, 415 ms
+  alone) → its harness ran every size in one process call with no idle, so the case after the hot 2048 one inherited
+  the heat; every engine needs the same idle before every case (llama-bench --delay) and the same statistic (median,
+  not llama-bench's mean avg_ns).
 - **The benchmark flatters the code** → the scenarios miss a slow path (an unaligned length, a long history, a pause
   between turns, a chunk boundary). Lengths that happen to align with a block or chunk size can hide a loss that
   unaligned lengths show; add a scenario when a real chat pattern has no case. A workload without a case is not

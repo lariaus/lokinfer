@@ -887,3 +887,18 @@ like (whole-cache slice at pos 0 is free for MLX, 388 us at 6144).
   climbing with heat, run concurrent with an iPhone test computing float64 refs on the Mac CPU -> indicative only) =
   the documented post-decode power cap (prefill held near ~30 W after a long decode), which every engine meets in
   answer-long's repeats. Lever = prefill energy per FLOP (W per MHz), not latency tricks; parked behind iPhone L1.
+- Mac margin pass, step 1 (2026-12-06): research (MLX release feed: v0.32.2 decode attention K / V reads for gqa-8,
+  NAX attention unroll (M5 only); llama.cpp: per-chip fa-vec tunings incl. M2 Pro (#28122), sparse vec FA for prefill,
+  mul_mm float-staging variants). Data: E2E TTFT / L2 prefill-256 growth: lokinfer 579 / 412 (+40 %), llama.cpp 607 /
+  499 (+22 %), MLX 721 / 475 (+52 %) -> under the post-decode power cap llama.cpp's prefill degrades least: the lever
+  is prefill energy per token. Measuring GPU W / MHz on prefill 256 / 1024, lokinfer vs llama.cpp (prof-lokinfer
+  power, balanced, cooled).
+- Prefill energy A/B (2026-12-06, prof-lokinfer power, cooled, lk / lcpp / lcpp / lk): lokinfer prefill 256 / 1024
+  410-412 / 1675-1712 ms at 1293-1318 MHz, 36.7-37.9 W (~63 J per 1024); llama.cpp 415 / 2039 ms at 1218-1223 MHz,
+  33.4-33.8 W (~69 J) -> lokinfer already spends ~8 % fewer J per prefill: energy is NOT the lever.
+- PROTOCOL BUG found by it: llama.cpp's L2 rows ran all prefill sizes in ONE llama-bench call (16, 128, 512, 2048, 256,
+  1024, no idle between), while lokinfer / MLX idle 8 s before every case: llama.cpp prefill 256 = 499 ms recorded vs
+  415-425 ms with an idle before it (it ran right after the hot 2048 case). The accepted L2 table overstated lokinfer's
+  lead over llama.cpp on the cases that follow a big one (prefill 256: x1.21 recorded vs ~x1.01-1.03 real; the row's
+  "fastest reference" was MLX 475, now llama.cpp). Fix (bench_llama3_baselines.py): llama-bench --delay =
+  LOKINFER_BENCH_COOL_S, and the median of samples_ns (was the mean, avg_ns). llama.cpp L2 re-record running.

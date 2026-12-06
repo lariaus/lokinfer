@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import statistics
 import subprocess
 import sys
 import time
@@ -284,15 +285,21 @@ def run_llamacpp(size, case_list, golden):
     for t_, p_ in at:  # "prefill T@P": llama-bench pp T at depth P
         runs.append(["-p", str(t_), "-n", "0", "-d", str(p_)])
     for extra in runs:
+        # the same idle before every case as lokinfer / MLX (LOKINFER_BENCH_COOL_S): llama-bench --delay between its
+        # tests (2026-12-06: without it, prefill 256 ran right after the hot 2048 case: 499 vs 415 ms when cooled)
+        cool = float(os.environ.get("LOKINFER_BENCH_COOL_S", "0") or 0)
+        delay = ["--delay", str(int(cool))] if cool > 0 else []
         p = subprocess.run([str(bench / "llama-bench"), "-m", str(GGUF[size]), "-o", "json", "-r", "5", "-ngl", "99",
-                            *extra], capture_output=True, text=True, timeout=7200)
+                            *delay, *extra], capture_output=True, text=True, timeout=7200)
         for r in json.loads(p.stdout):
+            # median of the samples, as the other engines report (avg_ns = the mean)
+            ns = statistics.median(r["samples_ns"]) if r.get("samples_ns") else r["avg_ns"]
             if r["n_prompt"] > 0 and r.get("n_depth", 0) > 0:
-                c, ms = f"prefill {r['n_prompt']}@{r['n_depth']}", r["avg_ns"] / 1e6
+                c, ms = f"prefill {r['n_prompt']}@{r['n_depth']}", ns / 1e6
             elif r["n_prompt"] > 0:
-                c, ms = f"prefill {r['n_prompt']}", r["avg_ns"] / 1e6
+                c, ms = f"prefill {r['n_prompt']}", ns / 1e6
             else:
-                c, ms = f"decode C={r['n_depth']}", r["avg_ns"] / 1e6 / r["n_gen"]
+                c, ms = f"decode C={r['n_depth']}", ns / 1e6 / r["n_gen"]
             out[c] = {"median_ms": ms, "stddev_ms": r["stddev_ns"] / 1e6, "runs": len(r.get("samples_ns", []))}
             print(f"  llama.cpp {c}: {ms:.2f} ms", flush=True)
     return out

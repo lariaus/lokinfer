@@ -1990,3 +1990,5 @@ Night (phone back, autonomous):
 - 2026-12-06 19:20 (iPhone L1) device tests 224 passed; bench/external/iphone_kernel_race.py written (tested on 2 cases); full 35-case lokinfer side running.
 - 2026-12-06 19:50 (iPhone L1) lokinfer side done (35 cases); suspect <= 128-row gate|up path (3.3 ms at 128 vs 1.78 at 256); MLX Swift app profile expired -> rebuilt; KernelBench chunks running; split-vs-fused A/B after (LokiHost restore).
 - 2026-12-06 20:40 user took the iPhone (flag set, phone jobs stopped). iPhone L1 partial: few-row GEMMs lose 9 / 12 vs MLX Swift (thin-GEMM regression); opt-in small tensor tiles written, Mac tests 163 passed; 5-min state cron added. Mac-only work next (margin pass).
+- 2026-12-06 20:55 (Mac margin) research done; prefill energy A/B (lokinfer vs llama.cpp under power) running.
+- 2026-12-06 21:30 (L2 Mac re-verify) prefill energy: lokinfer ~8 % fewer J than llama.cpp (not the lever); found llama.cpp L2 protocol bug (no idle between llama-bench cases; mean vs median) -> fixed (--delay, median), llama.cpp L2 re-record running; the accepted L2 table overstated the llama.cpp margin on some rows.
