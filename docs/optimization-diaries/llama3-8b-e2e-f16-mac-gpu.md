@@ -880,3 +880,4 @@ like (whole-cache slice at pos 0 is free for MLX, 388 us at 6144).
   x1.09, prompt-xl x1.06, multiturn-warm x1.11; TPOT x1.06-1.07 everywhere (vs MLX; llama.cpp x1.20-1.29 behind).
   vs session 8 (12-01, with MLX kernels inside lokinfer): TTFT geomean x1.085 -> ~x1.09 now with our own kernels; the
   thinnest cell is answer-long TTFT x1.05. Gate left to the user.
+- Mac 8B CLOSED at all three levels after the MLX removal (user, 2026-12-06: "Great, I love it" on the 12 / 12 table).
