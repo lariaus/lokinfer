@@ -501,3 +501,10 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   Python device kernel tests 224 passed (own tensor attention / GEMMs). New committed tool bench/external/
   iphone_kernel_race.py (the lost scratch race script, rewritten): lokinfer side of the L1 scorecard, device-timed
   RUN2, same case names as MLX Swift's KernelBench. Full L1 scorecard (35 cases = every E2E shape) running.
+- L1 iPhone lokinfer side recorded (2026-12-06, 35 cases, device-timed RUN2, thermal nominal): flagged gate|up at 48 /
+  128 rows 1.702 / 3.302 ms vs 256 rows 1.783 (the <= 128-row split SwiGLU path, `f16.swiglu_split rows<=128:split`,
+  was tuned while the deleted MLX-derived thin GEMM served it). Long attention 2048 @ 2048 / 4096 / 6144 = 5.736 /
+  9.642 / 13.477 (the known loser vs MLX Swift ~5.5 / 9.0 / 12.1). Research for the split-vs-fused A/B: tessl's
+  skinny split-K rule (K >= 2048, min(M, N) <= 128), metalSPARSE's two-accumulator gate|up epilogue, a ~0.25 ms host
+  submit floor below ~2 GFLOP. MLX Swift baseline app: its profile had expired (install error 13) -> rebuilt with
+  -allowProvisioningUpdates (Xcode signed in), KernelBench chunks running.

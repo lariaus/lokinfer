@@ -15,6 +15,8 @@ iPhone runtime options of models/llama3/runtime_options.json (lokinfer's own ker
 """
 from __future__ import annotations
 
+import json
+import os
 import sys
 from pathlib import Path
 
@@ -31,6 +33,7 @@ from lokinfer.remote import RemoteDevice  # noqa: E402
 D, FF, QKV, QH, KVH, HD = 2048, 8192, 3072, 32, 8, 64
 W = KVH * HD
 OPTS = {k: v for k, v in lk.runtime_options("llama3", "iphone-gpu").items() if not k.startswith("model.")}
+OPTS.update(json.loads(os.environ.get("LK_OPTS", "{}")))  # A/B arms: LK_OPTS='{"key": "value"}' (never a record)
 T = lambda a: lk.TensorType(lk.f16 if a.dtype == np.float16 else lk.i64, list(a.shape))
 rng = np.random.default_rng(0)
 h16 = lambda *s, sc=0.5: (rng.standard_normal(s) * sc).astype(np.float16)

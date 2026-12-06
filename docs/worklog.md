@@ -1988,3 +1988,4 @@ Night (phone back, autonomous):
 - 2026-12-06 18:40 (user) T on main dropped and RE-ADDED as a fresh item on next (18:50): main too stale after the MLX removal; after L the full test + commit process restarts from step 1 on next; one branch only (old branch / worktree removal to confirm with the user before doing it).
 - 2026-12-06 19:00 Mac TTFT gap = post-decode power cap (prefill x1.6-1.8 after a 1024-token decode; indicative), parked; iPhone device kernel tests 224 passed -> iPhone L1 scorecard next.
 - 2026-12-06 19:20 (iPhone L1) device tests 224 passed; bench/external/iphone_kernel_race.py written (tested on 2 cases); full 35-case lokinfer side running.
+- 2026-12-06 19:50 (iPhone L1) lokinfer side done (35 cases); suspect <= 128-row gate|up path (3.3 ms at 128 vs 1.78 at 256); MLX Swift app profile expired -> rebuilt; KernelBench chunks running; split-vs-fused A/B after (LokiHost restore).
