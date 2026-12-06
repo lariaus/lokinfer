@@ -733,3 +733,18 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   8.369-8.376 / 11.867-11.895 ms vs blkpq 5.31 / 8.53 / 12.05-12.12 (-1.8 .. -3.7 %). Float64 errors = v7's.
 - vs MLX Swift (earlier same-day sessions: 5.59-5.60 / 8.73-8.78 / 12.03-12.07): x1.09 / x1.04-1.05 / x1.013.
 - Next: 64-key blocks (one 16 x 64 x 64 Q K^T op, reductions / rescale per 64 keys), then a same-session confirmation.
+
+## 2026-12-10 L2: forward pass, prefill 128 vs Core AI (recorded tie 33.4625 vs 33.459)
+
+- Research (agent, online): Apple MPP guide (grid vs 6 GPU cores, postfix fusion), MLX steel_gemm_fused_nax /
+  splitk_nax / thin_nax (PRs #4640 #3018 #3422), llama.cpp rope+set_rows fusion (PR #16769), FlashNorm (arXiv
+  2407.09577), metalBLAS split-K rules. Ideas only.
+- prof-lokinfer --dispatch-times on the phone (e2e 33.20 ms, GPU idle 0): gate|up+SwiGLU 13.39 ms (~9.6 TF/s), down
+  8.10 ms + reduce 0.25 (64x128 split-K 2 tiles, 64 threadgroups, ~7.96 TF/s), qkv + o 4.76 (~8.8 TF/s), LM head 4.69
+  (at bandwidth), attention + RoPE/KV 0.44, norms 0.28 -> no idle gaps to fuse away; the down GEMM is the lever.
+- In-model A/B, prefill 128, cooled per arm (ms): default 33.10 / 33.18, f16.tensor_splitk=4 33.27, **splitk=0 31.39**
+  (down on the one-simdgroup 32x32 small tile: 256 threadgroups, no reduce pass), sliced-K 2 33.53, sliced-K 4 37.45,
+  sliced-K 2 + K64 38.78, thin GEMM to 128 rows 35.25. Next: splitk=0 at the other prefill shapes before adopting.
+- splitk=0 at 256 rows: 66.92 vs 56.84 (worse), 512: 106.62 vs 106.66 (neutral) -> new f16.tensor_splitk_min_rows
+  (split K only from this many rows), iPhone 129: prefill 128 32.86 / 32.86 -> 31.02 / 31.04 ms, 256 57.09 (unchanged);
+  LokiHost needed a redeploy (the phone validates option names). Recorded 31.03 (x1.078 vs Core AI 33.459). Adopted.

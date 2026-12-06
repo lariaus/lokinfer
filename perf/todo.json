@@ -71,7 +71,7 @@
     },
     {
      "status": "doing",
-     "title": "iPhone 1B: L1 CLOSED (every E2E kernel shape ahead of MLX Swift; attention 8 / 8 after adoption, x1.012-1.84); L2 forward pass (19 shapes) re-record running"
+     "title": "iPhone 1B: L1 CLOSED; L2 forward pass 19 / 19 #1 recorded (prefill 128 x1.078 vs Core AI after f16.tensor_splitk_min_rows 129); thin: 48@1199 x1.006 vs MLX Swift -> widening"
     },
     {
      "status": "doing",

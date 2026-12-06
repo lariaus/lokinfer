@@ -112,6 +112,9 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.tensor_splitk_max_rows", "LOKINFER_F16_TENSOR_SPLITK_MAX_ROWS", "model",
        "with f16.tensor_splitk: also split K for GEMMs of at most this many rows whatever K (few-row prefill chunks "
        "expose too few tiles to hide memory latency; 2026-12-07); 0 = only the K >= 3 max(M, N) rule (default)"},
+      {"f16.tensor_splitk_min_rows", "LOKINFER_F16_TENSOR_SPLITK_MIN_ROWS", "model",
+       "with f16.tensor_splitk: never split K for GEMMs of fewer rows than this (they keep the automatic / small tile; "
+       "2026-12-10 iPhone 1B down GEMM at 128 rows: the 32x32 small tile beats the 64x128 split-K tile); 0 = off (default)"},
       {"f16.tensor_thin", "LOKINFER_F16_TENSOR_THIN", "model",
        "a-b: Apple10+ transposed-B GEMMs (plain / residual / SwiGLU) with a <= rows <= b on lk_f16t_gemm_thin: one "
        "32x32x64 matmul2d per K chunk, weights read by MPP from device tensor views, row blocks first (MLX thin GEMM's "

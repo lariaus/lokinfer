@@ -62,6 +62,8 @@
   "f16.tensor_small_max_rows": "256",
   "f16.tensor_small_tile": "32x32",
   "f16.tensor_splitk": "2",
+  "f16.tensor_splitk_min_rows": "129",
+  "_why_f16.tensor_splitk_min_rows": "2026-12-10 (iPhone L2, prefill 128 vs Core AI): the down GEMM (128 x 2048, K 8192) left the 64x128 split-K 2 tile (64 threadgroups + a reduce pass, ~7.96 TF/s by prof-lokinfer --dispatch-times) for the one-simdgroup 32x32 small tile (256 threadgroups). In-model A/B on the phone, cooled per arm: prefill 128 32.86 / 32.86 -> 31.02 / 31.04 ms (-5.6 %; Core AI 33.46-35.28); 256 rows keep split-K (split-K off there: 56.84 -> 66.92), 512 neutral (106.66 / 106.62). Rejected: split-K 4 (33.27), sliced-K 2 / 4 (33.53 / 37.45), sliced-K 2 + K64 (38.78), thin GEMM to 128 rows (35.25). Output checks: short identical, medium near-tie at token 8 (gap 0.007).",
   "f16.tensor_small_k64": "65-128",
   "f16.attn_decode_tr": "1024",
   "_why_f16.attn_decode_tr": "2026-12-07 (iPhone L1): lokinfer's own transpose-reduce decode attention (Mac default since 962865f) from 1024 keys. 32-call decode attention chains (1B: 32 q / 8 kv heads, hd 64), default / tr / MLX Swift ms: 384 0.820 / 0.854 / 0.606, 1280 0.975 / 0.808 / 1.255, 1536 1.096 / 0.920 / 1.443, 2176 1.501 / 1.174 / 1.943, 8320 3.948 / 3.081 / 4.254 -> tr from 1024 keys (384 is a tie with the plain kernel).",

@@ -725,6 +725,7 @@ struct OptGemmPsos {
   MTL::ComputePipelineState* tsk[kTensorTiles] = {};               // split-K, B transposed (f16.tensor_splitk, I4.57)
   int tskSplits = 0;
   int tskMaxRows = 0;  // f16.tensor_splitk_max_rows: split K at m <= this regardless of the K rule (2026-12-07)
+  int tskMinRows = 0;  // f16.tensor_splitk_min_rows: never split K below this many rows (2026-12-10, iPhone prefill 128)
   int tensorSwz = -1;  // f16.tensor_swizzle: forced swizzle_log for tensor-op GEMMs with > 3 row blocks (-1 = MLX's 1)
   MTL::ComputePipelineState* thin[2] = {};  // f16.tensor_thin: lk_f16t_gemm_thin (plain / SwiGLU), 2026-12-08
   int thinLo = 0, thinHi = -1, thinKs = 4, thinSwKs = 4;
@@ -984,6 +985,7 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
   }
   s.tskSplits = int(std::strtol(kernelSetting(pc, "f16.tensor_splitk", "0").c_str(), nullptr, 10));
   s.tskMaxRows = int(std::strtol(kernelSetting(pc, "f16.tensor_splitk_max_rows", "0").c_str(), nullptr, 10));
+  s.tskMinRows = int(std::strtol(kernelSetting(pc, "f16.tensor_splitk_min_rows", "0").c_str(), nullptr, 10));
   if (s.tskSplits > 1 && flavour == "nax") {
     for (int t = 0; t < kTensorTiles; ++t) {
       const std::string tile = std::to_string(kTensorTileBm[t]) + "x" + std::to_string(kTensorTileBn[t]);
@@ -1061,7 +1063,7 @@ void encodeTensor(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t
     g.addWork((swiglu ? 4.0 : 2.0) * m * n * k);
     return;
   }
-  if (!swiglu && tb && s.tskSplits > 1 && !e.bias && !e.gelu && !e.clamp &&
+  if (!swiglu && tb && s.tskSplits > 1 && !e.bias && !e.gelu && !e.clamp && m >= s.tskMinRows &&
       (k >= 3 * std::max(m, n) || m <= s.tskMaxRows)) {
     const int S = s.tskSplits;
     if (k % (S * 32) == 0 && size_t(S) * m * n * 4 <= kSkBytes) {
