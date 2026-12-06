@@ -260,3 +260,7 @@ same command buffers (same clock state); GPU timestamps; median of 7-9 rounds.
 - Tooling found on the way: ab_gpu_time's trace block split broke with the display awake (WindowServer's vertex /
   fragment intervals in the system-wide metal-gpu-intervals table filled the idle gaps): now filtered by own pid
   (self-check back to 1.000).
+- Negative (2026-12-06): the same aligned-only idea on lk_f16o_gemm_swiglu_il (the default gate|up kernel): standalone
+  compile without the edge loads / epilogue checks -> 64x64x32 66 -> 104 GPRs (768 -> 512 threads), 32x64x32 56 -> 61:
+  the compiler schedules the branch-free loop more aggressively. Not applied; register counts are not monotonic in
+  removed code -- always measure the variant (prof-lokinfer metal regs) before wiring it.
