@@ -637,3 +637,18 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   attention_nax with its nax.h vendored unmodified). That is neither lokinfer's work nor a port (a port = own code
   re-implementing a design, which the user accepts). Call it cheating. lokinfer's own kernels have never won those cells; the 5 open losers are
   the honest state.
+- Investigation tooling (2026-12-08, user: "find ways to investigate why some kernels are slower"): Apple's
+  Performance Limiters counter set is chosen in Instruments' recording options; `xctrace --show-recording-options`
+  exposes no GPU-counter option. Instruments templates are NSKeyedArchiver plists: Xcode's Metal System Trace stores
+  counterprofile = 0, shaderprofiler = False, gpuperformancestate = 0 (object 1202). Wrote variants from code
+  (counterprofile 1 / 2 / 3, shaderprofiler on: scratchpad tt/*.tracetemplate) and recorded the phone with
+  `prof-lokinfer trace -t <template>` on attn 2048 @ 0: profiles 1-3 gave no limiter counters.
+- LEAD from those traces: gpu-performance-state during the attention loop = Medium ~94 % (Maximum ~3 %), thermal
+  nominal; and LokiHost's CPU spends ~92 % in GpuContext::waitEvent -> steady_clock::now (the 10 ms spin: every call
+  shorter than 10 ms spins its whole GPU time on a core). Phone CPU + GPU share one power budget -> hypothesis: the
+  spinning core keeps the GPU at Medium. A/B gpu.wait_spin_ms 0 vs 10 on the losers queued (cooled).
+- Spin-wait hypothesis REJECTED: gpu.wait_spin_ms 0 (block at once) vs 10 (default), cooled, ms: chain attn 48 1.539 vs
+  1.473, chain mlp 48 5.254 vs 5.195, attn 2048 @ 0 2.095 vs 1.966, attn 2048 @ 6144 13.822 vs 13.810 -> blocking is
+  slower or equal everywhere; the GPU's Medium performance state is the phone's normal choice for this load, not caused
+  by the spinning core. Counter templates (counterprofile 1-3, shaderprofiler on) record no limiter / shader data on
+  the A20 from the CLI: dead end. Remaining investigation tool: measurement-only ablation variants (component costs).

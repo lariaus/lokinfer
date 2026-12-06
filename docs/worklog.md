@@ -2028,3 +2028,4 @@ Night (phone back, autonomous):
 - 2026-12-08 00:10 (iPhone L1) deep prefill attention: variants 39/103/71 no gain; head-major KV + aligned -1..-4 % (x0.91-0.98 vs MLX); 5 losers remain.
 - 2026-12-08 00:25 user: keep pushing on the 5 iPhone L1 losers, lossless only (no FA4 exp2 offload); L2 waits.
 - 2026-12-08 00:55 (iPhone L1) FA3-style pipelined Q K^T (v2055): bit-identical but +10 % slower -> rejected.
+- 2026-12-08 02:05 (iPhone L1) counter-template route dead (A20 records no limiters from CLI); spin-wait hypothesis rejected (blocking slower/equal).
