@@ -112,3 +112,13 @@ Level 3 E2E 12 / 12 (TTFT x1.05-1.15, TPOT x1.06-1.07). Post-removal regressions
 (masks / incremental offsets / CA twins), quantized GEMM occupancy (load_rows, branchless 4-bit edge rows, aligned
 function-constant variant), plus a further aligned lk_f16o_gemm variant (prefill GEMMs +1.4-3.9 %). Open: iPhone
 validation of the removal (device tests + 1B levels).
+
+## 2026-12-08 audit 2 (renamed-copy detection) -- user verdict: "still ok-ish, kind of"
+A token-shingle / identifier-mapped audit found code that follows upstream sources closely under renamed identifiers
+(the 12-03 exact-line audit could not see it): kernels/gpu/lk_mma.h (MLX steel GEMM structure: LKM_CONST /
+tgp_mem_size_a / A_m mirror STEEL_CONST / tgp_mem_size_a / A_str_m), lk_f16o_gemm_fr / lk_q8_gemm_fr / _fr2
+(llama.cpp mul_mv_mma: lko_fr_fm == mul_mv_mma_lane_fm), f16_tensor.metal lkt_coord / lkt_fload / lkt_fmma (MLX
+nax.h fragment scheme; lane layout is hardware-defined), q4st / mxst K loops and *_gemv_*_nax skeletons (MLX
+quantized_nax). Clean: metal-flash-attention, KleidiAI / SME2 (CPU kernels own), decode attention incl. _tr, own
+prefill attention bodies, GEMVs. The user judged this acceptable for now (2026-12-08); no rewrite unless asked.
+Evidence + scripts: session scratchpad tools/ and up/ (fresh upstream clones).
