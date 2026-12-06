@@ -634,7 +634,10 @@ template [[host_name("lk_f16t_gemm_nax_64x32_db_nt")]] [[kernel]] void lk_f16t_g
 // Transposed B only ([N, K] weights). Edge blocks use views that stop at the matrix edge (MPP masks the rest).
 // NB = 2: SwiGLU (gate at B, up at B + N rows; D = silu(gate) * up). Exact contract of lk_f16t_gemm_nax: float
 // accumulation, R = relaxed_precision (false = the lossless default), epilogue + bias / GELU / residual / clamp.
-template <short KS, short NB, bool R>
+// SH (2026-12-10, iPhone 48 @ 1199): when M >= 32 the last row block is shifted back to end at row M (e.g. rows 16-47
+// at M = 48), so every block takes the full-tile path (A in the op's cooperative tensor) instead of the edge path (A as
+// a device view on every K step); a shifted block stores only the rows past the previous block.
+template <short KS, short NB, bool R, bool SH = false>
 [[kernel, max_total_threads_per_threadgroup(32 * KS)]] void lk_f16t_gemm_thin(
     const device half* A [[buffer(0)]], const device half* B [[buffer(1)]], const device half* bias [[buffer(2)]],
     device half* D [[buffer(3)]], const device half* Rs [[buffer(4)]], const constant LkF16tGemmParams* p [[buffer(5)]],
@@ -646,7 +649,8 @@ template <short KS, short NB, bool R>
   constexpr int TS = 32, BK = 64;
   const int M = p->M, N = p->N, K = p->K;
   const int tm = int(tid.x) % p->tiles_m, tn = int(tid.x) / p->tiles_m;
-  const int m_off = tm * TS, n_off = tn * TS;
+  const int m_base = tm * TS, n_off = tn * TS;
+  const int m_off = SH && M >= TS ? min(m_base, M - TS) : m_base;
   const short kg = short(sg);
   const int rows = min(TS, M - m_off), cols = min(TS, N - n_off);
   const bool inside = rows == TS && cols == TS;
@@ -716,6 +720,7 @@ template <short KS, short NB, bool R>
     const auto ix = C0.get_multidimensional_index(i);  // [0] = column, [1] = row
     if (ix[1] >= rows || ix[0] >= cols) continue;
     const int row = m_off + ix[1], col = n_off + ix[0];
+    if (SH && row < m_base) continue;  // a shifted block: these rows belong to the previous block
     if (NB > 1) {
       D[size_t(row) * p->ldd + col] = half(lkt_silu_mul(C0[i], C1[i]));
     } else {
@@ -729,7 +734,10 @@ template <short KS, short NB, bool R>
   }
 }
 #define LKT_GEMM_THIN(name, KS, NB, R)                                                                              \
-  template [[host_name(name)]] [[kernel]] void lk_f16t_gemm_thin<KS, NB, R>(                                       \
+  template [[host_name(name)]] [[kernel]] void lk_f16t_gemm_thin<KS, NB, R, false>(                                \
+      const device half*, const device half*, const device half*, device half*, const device half*,                \
+      const constant LkF16tGemmParams*, ushort, ushort, uint3);                                                    \
+  template [[host_name(name "_sh")]] [[kernel]] void lk_f16t_gemm_thin<KS, NB, R, true>(                           \
       const device half*, const device half*, const device half*, device half*, const device half*,                \
       const constant LkF16tGemmParams*, ushort, ushort, uint3);
 LKT_GEMM_THIN("lk_f16t_gemm_thin_ks4", 4, 1, false)

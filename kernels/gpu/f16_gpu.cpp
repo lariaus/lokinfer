@@ -979,8 +979,10 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
     s.thinSwKs = std::atoi(kernelSetting(pc, "f16.tensor_thin_sw_ks", std::to_string(s.thinKs)).c_str());
     for (int v : {s.thinKs, s.thinSwKs})
       if (v != 1 && v != 2 && v != 4) return Status::error("f16.tensor_thin_ks: 1 | 2 | 4");
-    if (!(s.thin[0] = pc.gpu->pipeline("lk_f16t_gemm_thin_ks" + std::to_string(s.thinKs))) ||
-        !(s.thin[1] = pc.gpu->pipeline("lk_f16t_gemm_thin_sw_ks" + std::to_string(s.thinSwKs))))
+    // f16.tensor_thin_shift = 1 (2026-12-10): the last row block shifted back to a full tile (the *_sh pipelines)
+    const std::string sh = kernelSetting(pc, "f16.tensor_thin_shift", "0") == "1" ? "_sh" : "";
+    if (!(s.thin[0] = pc.gpu->pipeline("lk_f16t_gemm_thin_ks" + std::to_string(s.thinKs) + sh)) ||
+        !(s.thin[1] = pc.gpu->pipeline("lk_f16t_gemm_thin_sw_ks" + std::to_string(s.thinSwKs) + sh)))
       return Status::error("missing lk_f16t_gemm_thin_*");
   }
   s.tskSplits = int(std::strtol(kernelSetting(pc, "f16.tensor_splitk", "0").c_str(), nullptr, 10));

@@ -762,3 +762,8 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   32 threadgroups; llama.cpp declines its tensor FA kernel below 8192 (heads x q-blocks x dk) "few heads and small
   batches do not fill the GPU"; A20 Pro = 7 GPU cores, 115.2 GB/s peak (our LM head 112-113 GB/s). Levers: thin K
   split (A/B next), 48-row tiles without the 64-row padding, grid sizing for N = 2048 on 7 cores.
+- Thin GEMM K split at 48 @ 1199 (cooled): default (ks 2) 25.80 / 25.91, ks 4 26.11, ks 4 plain + sw 2 25.89, ks 2 +
+  sw 4 26.09, ks 1 26.73 -> keep ks 2.
+- f16.tensor_thin_shift (new, opt-in): last row block shifted back to a full 32-row tile (rows 16-47 at M = 48) so it
+  takes the full-tile path: 26.19 / 26.18 vs 25.89 / 25.98 (+1.1 %, rejected; output checks pass). The edge path (A
+  as a device view) was not the cost; the extra 16 rows of matrix work are.

@@ -122,6 +122,9 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.tensor_thin_ks", "LOKINFER_F16_TENSOR_THIN_KS", "model", "f16.tensor_thin: simdgroups splitting K, 1 | 2 | 4 (default 4)"},
       {"f16.tensor_thin_sw_ks", "LOKINFER_F16_TENSOR_THIN_SW_KS", "model",
        "f16.tensor_thin SwiGLU (gate|up) GEMMs: simdgroups splitting K, 1 | 2 | 4 (default f16.tensor_thin_ks)"},
+      {"f16.tensor_thin_shift", "LOKINFER_F16_TENSOR_THIN_SHIFT", "model",
+       "1: f16.tensor_thin's last row block is shifted back to a full 32-row tile ending at row M (rows 16-47 at M = 48; "
+       "stores only its new rows), so no block takes the edge path; 0 = off (default; 2026-12-10)"},
       {"f16.tensor_swizzle_few", "LOKINFER_F16_TENSOR_SWIZZLE_FEW", "model",
        "1: tensor-op GEMMs with 2-3 row blocks order the grid row blocks first (the blocks sharing a weight column block "
        "run together: weights streamed once, MLX thin GEMM's order; 2026-12-08); 0 = column blocks first (default)"},
