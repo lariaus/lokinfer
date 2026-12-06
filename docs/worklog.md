@@ -2019,3 +2019,6 @@ Night (phone back, autonomous):
 - 2026-12-07 14:20 (Mac margin) transpose-reduce decode attention adopted on the Mac from 2048 keys: forward pass x1.008-1.012 at C=4096-16384; 948 attention tests; a GPU-timeout flake noted. iPhone back.
 - 2026-12-07 15:05 user accepted the Mac ("ok, mac is good for me"): Mac 8B closed; iPhone L1 continues.
 - 2026-12-07 15:40 (iPhone L1) small-tile A/B: fused SwiGLU fixes gate|up; qkv / o single calls 0.43-0.59x MLX but the race harness adds ~0.1-0.2 ms per call -> chained race (chainm) lokinfer vs MLX Swift running.
+- 2026-12-07 18:25 (iPhone L1) chained GEMM race vs MLX Swift: 128 / 256 rows win x1.05-1.09, 48 rows lose x0.80-0.87; iOS launch root cause fixed; split-K A/B for the 48-row down GEMM running.
+- 2026-12-07 19:05 (iPhone L1) split-K 2 + fused SwiGLU + small 32x32 tile: 128 / 256-row chains win x1.05-1.13; 48 rows x0.82-0.87; 64-row tiles worse; 4-simdgroup 32x128 tile (occupancy) being raced.
+- 2026-12-07 19:55 (iPhone L1) 48-row losers: 32x128, flavours, split-K everywhere, sliced-K (own, correct, KS4 hang) all no gain; 64-deep K steps being raced.

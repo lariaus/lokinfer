@@ -71,7 +71,7 @@
     },
     {
      "status": "doing",
-     "title": "iPhone 1B L1: phone back; deploy green; few-row GEMM small-tile A/B running"
+     "title": "iPhone 1B L1: few-row chains 4/6 win (x1.05-1.13); 48 rows x0.81/x0.89: 64-deep K step racing"
     },
     {
      "status": "doing",

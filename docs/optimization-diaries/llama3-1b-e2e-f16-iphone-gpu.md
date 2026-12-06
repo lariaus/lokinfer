@@ -536,3 +536,31 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
 - The kernel itself still has headroom: 37 % of bandwidth at 48 rows (32 threadgroups, each walking K = 2048 with
   direct device loads: latency-bound). Research: BaseRT (arXiv 2607.19438) direct device loads are best for matmul2d on
   the neural accelerators; Apple MPP guide (edge tiles waste work); tzakharko A19 / M5 accelerator write-up (peak only).
+- Chained race (chainm, ms; lokinfer best arm / MLX Swift): attn 48 1.337 / 1.167, mlp 48 5.357 / 4.296, attn 128
+  1.727 / 1.868, mlp 128 6.114 / 6.658, attn 256 2.853 / 3.000, mlp 256 10.944 / 11.763 -> only 48 rows lose.
+- prof-lokinfer on the phone, chainm:mlp:48 (small 32x32 + fused SwiGLU): fused gate|up 0.835 ms per call at 82 GB/s
+  (73 % of the 112 GB/s floor), down 0.527 at 66 GB/s (59 %; K = 8192); chainm:attn:48: qkv 71 %, o 66 %.
+- f16.tensor_splitk (MLX's split-K rule K >= 3 max(M, N), taken before the small path), mlp chains 48 / 128 / 256:
+  off 5.239 / 6.124 / 13.573, 2 splits 4.936 / 5.877 / 10.840, 4 splits 5.142 / 6.075 / 11.044, off 5.321 / 6.104 /
+  13.573 -> 2 splits.
+- 64-row one-simdgroup tiles (f16.tensor_small_tile_m64, all 48 rows in one tile so every weight is read once): 64x32
+  attn / mlp 48 1.403 / 5.628, 64x16 1.652 / 6.616 vs 32x32 1.422 / 5.032 -> worse: re-reading weights is not the
+  limit. Kept as an opt-in setting.
+- New set (small 256 rows, 32x32, fused SwiGLU everywhere, split-K 2) vs old defaults on the other shapes (decode
+  chains, 1024 / 2048-row GEMMs), balanced old / new / new / old: identical within ~1 % (split-K never triggers at
+  1024+ rows) -> safe.
+- Research for the remaining 48-row gap: Apple MPP guide (matmul2d hides memory latency through occupancy, no software
+  pipelining needed), tessl (split-K for K >= 2048 and M, N <= 384), Rigel / BaseRT. Our small tile runs 1-simdgroup
+  (32-thread) threadgroups -> low occupancy -> new 32x128 tile = 4 simdgroups of 32x32 (1 x 4) being raced.
+- 4-simdgroup 32x128 small tile (occupancy): chains equal to 32x32 within run drift (mlp 48 4.70 vs 4.70-4.84; 128 /
+  256 slightly worse) -> not occupancy. Tensor flavours at 48 rows: nax 1.434 / 4.725, generic 1.672 / 6.378, naxr
+  1.385 / 5.010 -> nax stays. Split-K for every <= 64-row GEMM (new f16.tensor_splitk_max_rows): no gain (1.444 / 4.826).
+- Research (MLX source read for the idea only, no code copied): for M <= 64 with transposed B, MLX runs a thin
+  NAX path: 32x32 output per threadgroup, K split over 4 simdgroups INSIDE the threadgroup (sliced-K), K blocks of 64.
+- Own sliced-K (template KS on lk_f16t_gemm_nax / _swiglu_nax, lkt_kslice_reduce through threadgroup memory;
+  f16.tensor_small_kslice 2 | 4): float64 check on the phone 36 / 36 OK (qkv / o / gate|up / down, 33 / 48 / 128 rows,
+  max rel err 6.1e-4, same as KS 1); chains (ms) KS 1 / 2 / 4: attn 48 1.462 / 1.481 / 1.468, mlp 48 5.234 / 5.122 /
+  5.307, attn 256 2.865 / 3.517 / -- -> no gain. KS 4 HUNG on mlp 128 (LokiHost busy until the next client ended the
+  session; the race's upload timed out): opt-in only, never default; investigate before any use.
+- Next: K steps 64 deep instead of 32 in the small tile (template KK on lkt_fstep / lkt_fkloop; f16.tensor_small_k64):
+  twice the independent fragment loads per step for the latency-bound few-row tiles.

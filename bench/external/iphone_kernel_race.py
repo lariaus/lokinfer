@@ -115,7 +115,14 @@ def build(case):
 
 
 def main():
-    dev = RemoteDevice.connect(f"{localconfig.require('iphone_udid')}.coredevice.local", timeout=900.0)
+    host = f"{localconfig.require('iphone_udid')}.coredevice.local"
+    try:
+        dev = RemoteDevice.connect(host, timeout=20.0)
+    except Exception as e:  # noqa: BLE001 - 2026-12-07: LokiHost not running (ios_run_app reinstalls it WITHOUT a launch):
+        print(f"LokiHost not reachable ({e}); starting it (scripts/iphone_wait_nominal.py)", flush=True)  # start it
+        import subprocess
+        subprocess.run([sys.executable, str(ROOT / "scripts" / "iphone_wait_nominal.py")], cwd=ROOT, check=True)
+        dev = RemoteDevice.connect(host, timeout=60.0)
     print("device:", dev.state(), flush=True)
     for case in sys.argv[1:]:
         fn, a, warm, iters = build(case)

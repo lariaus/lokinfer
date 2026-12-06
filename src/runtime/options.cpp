@@ -66,7 +66,17 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.tensor_small_max_rows", "LOKINFER_F16T_SMALL_MAX_ROWS", "model",
        "> 0: tensor-op GEMMs (plain + SwiGLU) with at most this many rows run a one-simdgroup tile (f16.tensor_small_tile); "
        "0 (default) = off"},
-      {"f16.tensor_small_tile", "LOKINFER_F16T_SMALL_TILE", "model", "tile of f16.tensor_small_max_rows: 32x32 (default) | 32x64 | 16x64"},
+      {"f16.tensor_small_tile", "LOKINFER_F16T_SMALL_TILE", "model", "tile of f16.tensor_small_max_rows: 32x32 (default) | 32x64 | 16x64 | 32x128 (4 simdgroups of 32x32)"},
+      {"f16.tensor_small_tile_m64", "LOKINFER_F16_TENSOR_SMALL_TILE_M64", "model",
+       "with f16.tensor_small_max_rows: GEMMs of <= 64 rows run this one-simdgroup 64-row tile (64x32 | 64x16: all rows "
+       "in one tile, every weight read once); empty = off"},
+      {"f16.tensor_small_kslice", "LOKINFER_F16_TENSOR_SMALL_KSLICE", "model",
+       "with f16.tensor_small_tile 32x32: K split across 2 | 4 simdgroups of one tile (sliced-K, partial sums added in "
+       "threadgroup memory; transposed-B GEMMs with K % (KS * 32) == 0); 1 = off (default)"},
+      {"f16.tensor_small_k64", "LOKINFER_F16_TENSOR_SMALL_K64", "model",
+       "1: the 32x32 small tile (transposed B) steps K 64 deep instead of 32 (twice the independent fragment loads per "
+       "step: the few-row tiles are latency-bound); \"a-b\": only plain (non-SwiGLU) GEMMs with a <= rows <= b; 0 = off "
+       "(default)"},
       {"f16.tensor_tile", "LOKINFER_F16T_TILE", "model", "tensor-op GEMM tile forced for every shape, e.g. 64x128"},
       {"f16.tensor_tile_swiglu", "LOKINFER_F16T_TILE_SWIGLU", "model",
        "tensor-op SwiGLU GEMM (gate|up) tile forced for every shape, e.g. 64x64 (the plain GEMMs keep the automatic tile; "
@@ -94,6 +104,9 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.tensor_splitk", "LOKINFER_F16_TENSOR_SPLITK", "model",
        "Apple10+ tensor-op GEMMs on [N, K] weights with K >= 3 max(M, N) (MLX's split-K NAX rule; Qwen's down "
        "projection): split K into this many slices (2 / 4) of float partials + a reduce; 0 = off (default; I4.57)"},
+      {"f16.tensor_splitk_max_rows", "LOKINFER_F16_TENSOR_SPLITK_MAX_ROWS", "model",
+       "with f16.tensor_splitk: also split K for GEMMs of at most this many rows whatever K (few-row prefill chunks "
+       "expose too few tiles to hide memory latency; 2026-12-07); 0 = only the K >= 3 max(M, N) rule (default)"},
       {"f16.tensor_swizzle", "LOKINFER_F16_TENSOR_SWIZZLE", "model",
        "Apple10+ tensor-op GEMMs: swizzle_log (tile order: 2^s row blocks per column sweep) once the grid has > 3 row "
        "blocks; -1 = 1 (default, MLX's generic rule; MLX uses 2 on its 's' / 'c' device classes)"},

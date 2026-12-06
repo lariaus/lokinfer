@@ -724,11 +724,25 @@ struct OptGemmPsos {
   MTL::ComputePipelineState* tswiglu[kTensorTiles][2] = {};       // [tile][B transposed]
   MTL::ComputePipelineState* tsk[kTensorTiles] = {};               // split-K, B transposed (f16.tensor_splitk, I4.57)
   int tskSplits = 0;
+  int tskMaxRows = 0;  // f16.tensor_splitk_max_rows: split K at m <= this regardless of the K rule (2026-12-07)
   int tensorSwz = -1;  // f16.tensor_swizzle: forced swizzle_log for tensor-op GEMMs with > 3 row blocks (-1 = MLX's 1)
   // f16.tensor_small_max_rows (> 0): GEMMs with m <= this many rows run a one-simdgroup tile (f16.tensor_small_tile:
   // 32x32 | 32x64 | 16x64; 2026-12-06, iPhone few-row GEMMs) [B transposed]
-  int tensorSmallMax = 0, smallBm = 32, smallBn = 32;
+  int tensorSmallMax = 0, smallBm = 32, smallBn = 32, smallThreads = 32;
   MTL::ComputePipelineState* tsmall[2] = {};
+  // f16.tensor_small_tile_m64 (2026-12-07): one-simdgroup 64-row tile for m <= 64 (all rows in one tile)
+  int small64Bn = 0;
+  // f16.tensor_small_kslice (2026-12-07): K split across KS simdgroups of one 32x32 small tile (sliced-K)
+  int smallKs = 1;
+  // f16.tensor_small_k64 (2026-12-07): the 32x32 small tile with 64-deep K steps (more loads in flight per step)
+  MTL::ComputePipelineState* tsmallK64 = nullptr;
+  int k64Lo = 0, k64Hi = 1 << 30;  // "a-b": plain GEMMs with a <= m <= b only (SwiGLU keeps 32-deep steps)
+  bool k64Plain = false;
+  MTL::ComputePipelineState* tswsmallK64 = nullptr;
+  MTL::ComputePipelineState* tsmallKs = nullptr;
+  MTL::ComputePipelineState* tswsmallKs = nullptr;
+  MTL::ComputePipelineState* tsmall64[2] = {};
+  MTL::ComputePipelineState* tswsmall64[2] = {};
   MTL::ComputePipelineState* tswsmall[2] = {};
   MTL::ComputePipelineState* t96[2] = {};  // nax 64x96 [B transposed] for N % 96 == 0, N % 128 != 0 (f16.tensor_96)
   MTL::ComputePipelineState* tgemmF[3] = {};  // f16.tensor_fast: lk_f16t_gemm_naxf_<tile>_nt (full tiles, no epilogue)
@@ -880,14 +894,48 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
     s.tensorSmallMax = std::atoi(kernelSetting(pc, "f16.tensor_small_max_rows", "0").c_str());
     if (s.tensorSmallMax > 0) {
       const std::string st = kernelSetting(pc, "f16.tensor_small_tile", "32x32");
-      if (st != "32x32" && st != "32x64" && st != "16x64") return Status::error("f16.tensor_small_tile: 32x32 | 32x64 | 16x64, got " + st);
+      if (st != "32x32" && st != "32x64" && st != "16x64" && st != "32x128")
+        return Status::error("f16.tensor_small_tile: 32x32 | 32x64 | 16x64 | 32x128, got " + st);
       s.smallBm = st == "16x64" ? 16 : 32;
-      s.smallBn = st == "32x32" ? 32 : 64;
+      s.smallBn = st == "32x32" ? 32 : st == "32x128" ? 128 : 64;
+      s.smallThreads = st == "32x128" ? 128 : 32;  // 32x128: 4 simdgroups (1 x 4) of 32x32
       for (int tb = 0; tb < 2; ++tb) {
         const std::string sfx = st + (tb ? "_nt" : "");
         if (!(s.tsmall[tb] = pc.gpu->pipeline("lk_f16t_gemm_nax_" + sfx))) return Status::error("missing lk_f16t_gemm_nax_" + sfx);
         if (!(s.tswsmall[tb] = pc.gpu->pipeline("lk_f16t_gemm_swiglu_nax_" + sfx)))
           return Status::error("missing lk_f16t_gemm_swiglu_nax_" + sfx);
+      }
+      s.smallKs = std::atoi(kernelSetting(pc, "f16.tensor_small_kslice", "1").c_str());
+      if (s.smallKs > 1) {
+        if (st != "32x32" || (s.smallKs != 2 && s.smallKs != 4))
+          return Status::error("f16.tensor_small_kslice: 2 | 4, with f16.tensor_small_tile 32x32");
+        const std::string ks = "32x32_ks" + std::to_string(s.smallKs) + "_nt";
+        if (!(s.tsmallKs = pc.gpu->pipeline("lk_f16t_gemm_nax_" + ks)) ||
+            !(s.tswsmallKs = pc.gpu->pipeline("lk_f16t_gemm_swiglu_nax_" + ks)))
+          return Status::error("missing lk_f16t_gemm_*nax_" + ks);
+      }
+      const std::string k64 = kernelSetting(pc, "f16.tensor_small_k64", "0");
+      if (k64.find('-') != std::string::npos) {
+        s.k64Lo = std::atoi(k64.c_str());
+        s.k64Hi = std::atoi(k64.c_str() + k64.find('-') + 1);
+        s.k64Plain = true;
+      }
+      if (k64 == "1" || s.k64Plain) {
+        if (st != "32x32") return Status::error("f16.tensor_small_k64 needs f16.tensor_small_tile 32x32");
+        if (!(s.tsmallK64 = pc.gpu->pipeline("lk_f16t_gemm_nax_32x32_k64_nt")) ||
+            !(s.tswsmallK64 = pc.gpu->pipeline("lk_f16t_gemm_swiglu_nax_32x32_k64_nt")))
+          return Status::error("missing lk_f16t_gemm_*nax_32x32_k64_nt");
+      }
+      const std::string s64 = kernelSetting(pc, "f16.tensor_small_tile_m64", "");
+      if (!s64.empty()) {
+        if (s64 != "64x32" && s64 != "64x16") return Status::error("f16.tensor_small_tile_m64: 64x32 | 64x16, got " + s64);
+        s.small64Bn = s64 == "64x32" ? 32 : 16;
+        for (int tb = 0; tb < 2; ++tb) {
+          const std::string sfx = s64 + (tb ? "_nt" : "");
+          if (!(s.tsmall64[tb] = pc.gpu->pipeline("lk_f16t_gemm_nax_" + sfx)) ||
+              !(s.tswsmall64[tb] = pc.gpu->pipeline("lk_f16t_gemm_swiglu_nax_" + sfx)))
+            return Status::error("missing lk_f16t_gemm_*nax_" + sfx);
+        }
       }
     }
   }
@@ -912,6 +960,7 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
   // threadgroup slices of float partials, summed by lk_f16o_sk_reduce (+ residual)
   s.tensorSwz = int(std::strtol(kernelSetting(pc, "f16.tensor_swizzle", "-1").c_str(), nullptr, 10));
   s.tskSplits = int(std::strtol(kernelSetting(pc, "f16.tensor_splitk", "0").c_str(), nullptr, 10));
+  s.tskMaxRows = int(std::strtol(kernelSetting(pc, "f16.tensor_splitk_max_rows", "0").c_str(), nullptr, 10));
   if (s.tskSplits > 1 && flavour == "nax") {
     for (int t = 0; t < kTensorTiles; ++t) {
       const std::string tile = std::to_string(kTensorTileBm[t]) + "x" + std::to_string(kTensorTileBn[t]);
@@ -972,7 +1021,8 @@ int tensorTile(const OptGemmPsos& s, int m, int n) {
 // row blocks.
 void encodeTensor(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t aOff, const BufRef& b, bool tb,
                   const Epi& e, bool swiglu, const BufRef& out, uint64_t outOff, int m, int n, int k) {
-  if (!swiglu && tb && s.tskSplits > 1 && !e.bias && !e.gelu && !e.clamp && k >= 3 * std::max(m, n)) {
+  if (!swiglu && tb && s.tskSplits > 1 && !e.bias && !e.gelu && !e.clamp &&
+      (k >= 3 * std::max(m, n) || m <= s.tskMaxRows)) {
     const int S = s.tskSplits;
     if (k % (S * 32) == 0 && size_t(S) * m * n * 4 <= kSkBytes) {
       const int t = tensorTile(s, m, n), bm = kTensorTileBm[t], bn = kTensorTileBn[t];
@@ -999,9 +1049,14 @@ void encodeTensor(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t
     }
   }
   const bool small = m <= s.tensorSmallMax && s.tsmall[tb ? 1 : 0];
+  const bool small64 = small && m <= 64 && s.tsmall64[tb ? 1 : 0];
+  const bool smallKs = small && !small64 && tb && s.smallKs > 1 && s.tsmallKs && k % (s.smallKs * 32) == 0;
+  const bool smallK64 = small && !small64 && !smallKs && tb && s.tsmallK64 &&
+                        (!s.k64Plain || (!swiglu && m >= s.k64Lo && m <= s.k64Hi));
   const bool use96 = !small && !swiglu && s.t96[tb ? 1 : 0] && s.tensorTile < 0 && n % 96 == 0 && n % 128 != 0;
   const int t = swiglu && s.tensorTileSw >= 0 ? s.tensorTileSw : tensorTile(s, m, n),
-            bm = small ? s.smallBm : use96 ? 64 : kTensorTileBm[t], bn = small ? s.smallBn : use96 ? 96 : kTensorTileBn[t];
+            bm = small64 ? 64 : small ? s.smallBm : use96 ? 64 : kTensorTileBm[t],
+            bn = small64 ? s.small64Bn : small ? s.smallBn : use96 ? 96 : kTensorTileBn[t];
   const int tilesM = (m + bm - 1) / bm, tilesN = (n + bn - 1) / bn;
   const int swz = tilesM <= 3 ? 0 : (s.tensorSwz >= 0 ? s.tensorSwz : 1);
   OptGemmParams p{m, n, k, k, tb ? k : (swiglu ? 2 * n : n), n, n, tilesN, tilesM, swz, 0,
@@ -1027,9 +1082,13 @@ void encodeTensor(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t
                                             (out.offset + outOff) % 8 == 0
                                         ? s.tgemmF[t]
                                         : nullptr;
-  MTL::ComputePipelineState* pso = small ? (swiglu ? s.tswsmall[tb ? 1 : 0] : s.tsmall[tb ? 1 : 0])
+  MTL::ComputePipelineState* pso = smallK64 ? (swiglu ? s.tswsmallK64 : s.tsmallK64)
+                                   : smallKs ? (swiglu ? s.tswsmallKs : s.tsmallKs)
+                                   : small64 ? (swiglu ? s.tswsmall64[tb ? 1 : 0] : s.tsmall64[tb ? 1 : 0])
+                                   : small ? (swiglu ? s.tswsmall[tb ? 1 : 0] : s.tsmall[tb ? 1 : 0])
                                    : fast ? fast : use96 ? s.t96[tb ? 1 : 0] : swiglu ? s.tswiglu[t][tb ? 1 : 0] : s.tgemm[t][tb ? 1 : 0];
-  g.dispatchThreadgroups(pso, gx, gy, 1, small ? 32u : use96 ? 192u : u32(kTensorTileThreads[t]), 1, 1);
+  g.dispatchThreadgroups(pso, gx, gy, 1, smallKs ? u32(32 * s.smallKs) : small64 ? 32u : small ? u32(s.smallThreads)
+                         : use96 ? 192u : u32(kTensorTileThreads[t]), 1, 1);
   g.addWork((swiglu ? 4.0 : 2.0) * m * n * k);
 }
 
