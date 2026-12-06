@@ -914,3 +914,7 @@ like (whole-cache slice at pos 0 is free for MLX, 388 us at 6144).
   winner, then an older "4x2"); JSON loaders keep the last key, so every package / forward pass since 12-03 ran 4x2 for
   the dense prefill head. Duplicate removed (8x1 effective now); all runtime_options.json files scanned: no other
   duplicates. 8B package re-exported; lokinfer L2 rows re-recorded next (every prefill row may move a little).
+- lokinfer L2 re-recorded with the mid tile + the de-duplicated 8x1 head (2026-12-07): 19 / 19 vs the fastest reference
+  (fair llama.cpp); prefill now >= x1.04 everywhere (256: 400.5 vs llama.cpp 416.8, x1.04; 512 x1.05); thin cells =
+  short-context decode vs llama.cpp: C=384 / 1024 / 1536 x1.01 / 1.00 / 1.01 (lokinfer's own run spread 41.6-43.5 ms
+  is as large as the gap; both near the bandwidth floor). Next: per-op decode profile (what beyond the weight reads).
