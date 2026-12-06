@@ -292,3 +292,7 @@ same command buffers (same clock state); GPU timestamps; median of 7-9 rounds.
   -> NEGATIVE (stopped before o / down: same kernel, same trade-off). On the M2 Max the single-buffered loop at higher
   occupancy (62 GPRs, 832 threads, 1x threadgroup memory) hides the load latency better than explicit software
   pipelining (66 GPRs, 768 threads, 2x threadgroup memory). f16.gemm_db stays off (kept as an opt-in for other GPUs).
+- Big tile 64x64x16 (fewer GPRs, more K steps) vs the default 64x64x32 aligned: qkv 512 / 1024 x0.953 / 0.941 ->
+  NEGATIVE (stopped). Tile / pipelining options on the Mac prefill GEMMs are exhausted: default 64x64x32 + aligned
+  (function constant 41) + mid 64x32 at 256-511 rows for n <= 4096 stay; rejected: double buffering, BK 16, small
+  tiles at 512+, gate|up tile variants. Plain GEMMs stay at ~84 % of the measured 10 TF/s peak, SwiGLU at 93 %.

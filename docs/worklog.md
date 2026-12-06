@@ -2006,3 +2006,4 @@ Night (phone back, autonomous):
 - 2026-12-07 05:40 (Mac margin) prefill 256 profile: GEMMs 98.5 %, plain GEMMs at 84 % of peak (SwiGLU 93 %); next lever double-buffered K tiles in lk_mma (research done).
 - 2026-12-07 06:20 (Mac margin) double-buffered K loop (lkm::Gemm::gemm_loop_db, opt-in f16.gemm_db; aligned 64x64 nt only): 66 vs 62 GPRs (768 vs 832 threads), 2x threadgroup memory; bit-identical outputs; tests pass both ways; in-process A/B running.
 - 2026-12-07 06:50 (Mac margin) double-buffered K loop: NEGATIVE (qkv x0.884-0.888 at 256-2048 rows), stays off; lesson in the guide details.
+- 2026-12-07 07:10 (Mac margin) BK16 big tile negative (x0.94-0.95); tile / pipelining levers exhausted; summary to the user.
