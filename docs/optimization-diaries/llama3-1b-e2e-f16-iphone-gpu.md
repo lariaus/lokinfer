@@ -627,3 +627,13 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   2048: next block's Q K^T issued first, Sn register buffer; bit-identical to v7 on the phone at 6 shapes, float64
   check fine) -> 2048 @ 2048 6.284 vs 5.728 ms (+10 %): on the A20 the matmul2d does not overlap the simdgroup's own
   ALU work and the extra registers cost. Stopped; not the lever.
+- 48-row chains, where the time goes: single calls (fixed protocol) o 0.198 / MLX 0.188 (x0.95), gate|up 0.907 / 0.875
+  (x0.96), down 0.510 / 0.469 (x0.92), qkv (rms + GEMM) 0.300 / 0.239 (x0.80). RMSNorm alone (8-call chain, 48 x 2048,
+  prof on the phone): 0.100 ms GPU = 12.5 us per call -> ~0.05 ms of the 1.47 ms attn chain: not the main gap. The GEMMs
+  run at 66-73 % of the 112 GB/s floor vs MLX ~80 %. Next: MLX's thin-path pairing as own code -- sliced-K (KS 2 / 4)
+  TOGETHER with 64-deep K steps (each alone gave nothing): f16.tensor_small_kslice_k64.
+- USER, 2026-12-08: the iPhone "wins" of 2026-12-01..03 at the few-row GEMMs and deep-position prefill attention were
+  CHEATING: lokinfer INCLUDED MLX's kernel source and CALLED MLX's kernels (MLX's steel_gemm_thin_nax, MLX's
+  attention_nax with its nax.h vendored unmodified). That is neither lokinfer's work nor a port (a port = own code
+  re-implementing a design, which the user accepts). Call it cheating. lokinfer's own kernels have never won those cells; the 5 open losers are
+  the honest state.
