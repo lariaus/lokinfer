@@ -1999,3 +1999,4 @@ Night (phone back, autonomous):
 - 2026-12-07 00:30 (L2 Mac widen) llama8b_attn_decode_chain autotune workload added (n dependent decode attentions); lokinfer L2 re-record running (prefill 256 400.55 ms with the mid tile, decode C=4096 43.69).
 - 2026-12-07 00:55 (L2 Mac) lokinfer re-recorded: prefill >= x1.04 everywhere; decode C=384 / 1024 / 1536 x1.01 / 1.00 / 1.01 (thin); 8B goldens running.
 - 2026-12-07 01:10 (L2 Mac) 8B goldens with the mid tile + 8x1 head: 6 passed; measured DRAM ceiling (prof-lokinfer peaks) running.
+- 2026-12-07 01:50 (L3 Mac) half A re-record round 1: lokinfer first block again slow on multiturn-warm (145.6 / 50.31); planned fix (after the session: run.py in use): an unrecorded warm block per engine before round 1.
