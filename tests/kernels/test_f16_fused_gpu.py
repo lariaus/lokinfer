@@ -730,6 +730,33 @@ def test_attention_gqa_decode_nsg(cap, pos, t, q_heads, kv_heads, hd, nsg, kps, 
     triple(opt, orc, ref, tol, tol, f"attention_gqa_opt decode nsg={nsg} kps={kps}")
 
 
+@pytest.mark.parametrize("tr,nsg,kps,pf", [("1", "8", "0", "0"), ("1", "4", "0", "0"), ("1", "8", "7", "0"),
+                                           ("1", "8", "64", "0"), ("1", "8", "1024", "0"), ("1", "8", "0", "1"),
+                                           ("1", "4", "64", "1"), ("2048", "8", "768", "0")])
+@pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd",
+                         [c for c in GQA_CASES if c[2] == 1] + [(8, 0, 1, 32, 8, 128), (16, 9, 1, 24, 8, 128),
+                                                                (20_000, 16_383, 1, 32, 8, 128),
+                                                                (9000, 8319, 1, 32, 8, 64)])
+def test_attention_gqa_decode_tr(cap, pos, t, q_heads, kv_heads, hd, tr, nsg, kps, pf, monkeypatch, device_name):
+    """Decode (T = 1) with the transpose-reduce kernel (f16.attn_decode_tr, 2026-12-07: 8 keys per simdgroup step,
+    shuffle halving instead of a simd_sum per key and head): key counts not a multiple of 8 (masked, clamped rows),
+    odd / tiny splits, 4 / 8 simdgroups, splits from the capacity (pf), and the key threshold (2048): same bound as
+    test_attention_gqa_opt."""
+    if device_name != "mac":
+        pytest.skip("the setting is forced in-process on the Mac")
+    monkeypatch.setenv("LOKINFER_F16_ATTN_DECODE_TR", tr)
+    monkeypatch.setenv("LOKINFER_F16_ATTN_DECODE_NSG", nsg)
+    monkeypatch.setenv("LOKINFER_F16_ATTN_KPS", kps)
+    monkeypatch.setenv("LOKINFER_F16_ATTN_DECODE_POS_FREE", pf)
+    q, kc, vc = _gqa_data(cap, pos, t, q_heads, kv_heads, hd, cap + pos + t + hd)
+    opt, orc = pair(lambda q_, k_, v_, p_: (F.attention_gqa_opt_f16_gpu(q_, k_, v_, p_, q_heads, kv_heads),
+                                            F.attention_gqa_f16_gpu(q_, k_, v_, p_, q_heads, kv_heads)),
+                    q, kc, vc, P(pos))
+    ref = _gqa_ref(q, kc, vc, pos, q_heads, kv_heads)
+    tol = _attn_tol(ref, vc[:pos + t], pos + t)
+    triple(opt, orc, ref, tol, tol, f"attention_gqa_opt decode tr={tr} nsg={nsg} kps={kps} pf={pf}")
+
+
 @pytest.mark.parametrize("pf", ["0", "1"])
 @pytest.mark.parametrize("nsg", ["8", "4"])
 @pytest.mark.parametrize("fuse", ["1", "0"])

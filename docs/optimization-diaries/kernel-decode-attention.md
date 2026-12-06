@@ -148,3 +148,46 @@ K / V held as half in registers; keys per step UN = 4 (8 / 16 measured no gain).
   42.32 / 43.34 / 43.70 / 47.00 -> NEUTRAL (8320 uses the same split in both rules: its 2-3.5 % gap = the noise floor;
   the first arm's 44.29 is an outlier). Attention is too small a share of a decode token at these lengths for the
   chain-level x1.07-1.22 to show. Not adopted. Decode stays at the bandwidth ceiling.
+
+## 2026-12-07 · transpose-reduce decode kernel (f16.attn_decode_tr) · kernel win, forward-pass A/B running
+- Why: Mac margin pass. Decode attention alone (8B: 32 q / 8 kv heads, hd 128, 8 dependent calls, the llama3 mac-gpu
+  rule) ran at 222 GB/s at C=16384 (0.30 ms / layer vs a 0.186 ms DRAM floor: ~3.7 ms of the 4-bit 21.2 ms token),
+  213 GB/s at C=4096.
+- Research: Flash-Decoding parallelism at long context (arXiv 2610.28223: "the kernel does not expose sufficient
+  parallelism"), split-KV on Metal (arXiv 2610.31479), llama.cpp flash_attn_ext_vec (NE / nwg / reduce; ne4 here
+  already copies its layout idea), Apple GPU instruction costs (github.com/philipturner/metal-benchmarks: FFMA32 1,
+  shuffle ~2, EXP2 4, SIMD SUM<F32> ~14.5 cycles per simdgroup).
+- Tooling first: `prof-lokinfer counters 'attention_gqa llama8b decode pos=16384'` (new kernel-bench case; run the
+  worktree's own tools/prof-lokinfer, the ~/.local/bin one points at the main checkout): ALU limiter 79 %, buffer read
+  limiter 33 %, compute occupancy 21 % -> ALU-bound, which is why G = 4 (rows read once) never beat G = 2.
+  `prof-lokinfer lines` + the disassembly: the key loop = 161 instructions per 4 keys (G = 2): 64 FFMA (the math),
+  8 simd_fadd, 10 exp2, 29 integer, 26 others. Weighted by the table: ~300 cycles, 39 % simd_sum, 13 % exp2.
+- Change (own kernel; lko_decode_tr_loop shared by lk_f16o_attn_decode_tr and the fused lk_f16o_attn_decode_rkv_tr):
+  same coalesced loads (lane = PER dims of each key row), 8 contiguous keys per simdgroup step; the 8 partial dots are
+  folded by recursive halving (shuffle xor 16 / 8 / 4, keeping the half picked by the lane bit) + xor 2 / 1 = 9
+  shuffles per 8 keys and head instead of 8 simd_sums; lane l then owns key u(l) = 4 b16 + 2 b8 + b4. Block max over
+  xor 4 / 8 / 16, ONE exp2 per lane, weights broadcast to the P V loop; per-lane l reduced once at the end. Rows past
+  the split end are clamped (min) and masked. Option f16.attn_decode_tr: 0 off / 1 always / N = from N keys on (host
+  picks per call; both decode paths: attention_gqa_opt and attention_rope_kv_opt).
+- Accuracy: float64 reference, 120 cases (hd 64 / 128, G 1-4, pos 0-16383, split sizes, nsg 4): max error 9.7e-4,
+  the same as the plain kernel; the fused rkv tests (bit-identical to rope_kv + gqa) pass with tr off / on / 2048.
+- Kernel result (in-process alternating arms, 8 rounds x 1 s, ms per call, plain vs tr): 1024 keys 0.0431 vs 0.0444
+  (x0.97), 2176 0.0508 vs 0.0422 (x1.20), 4096 0.0807 vs 0.0630 (x1.28), 8320 0.1762 vs 0.1432 (x1.23), 16384 0.3485
+  vs 0.3060 (x1.14). Key-split sizes 512 / 2048 for tr: no better than the current rule.
+- Tips: (1) read the instruction mix weighted by per-instruction cost, not the count: 8 simd_fadd were 5 % of the
+  instructions and ~39 % of the cycles. (2) A "same time at G = 2 and G = 4" result means ALU-bound, not
+  bandwidth-bound. (3) Sequential runs drifted ~10 % with heat within minutes: rank kernel variants only in one
+  process with alternating arms (bench/external-style), never back-to-back processes.
+- Forward pass (8B f16 decode, bench_llama3.py, balanced on (tr = 2048) / off / off / on, mac_wait_cool + 8 s per case,
+  ms per token, on vs off means): C=384 / 1280 / 1536 / 2176 unchanged (42.7 / 42.4 / 43.4 / 43.5), C=4096 43.86 vs
+  44.20 (x1.008, noisy: 43.38 / 44.33 on), C=8320 45.68 vs 46.09 (x1.009), C=16384 48.69 vs 49.28 (x1.012). Small
+  but consistent on both pairs; adopted as the llama3 mac-gpu default (f16.attn_decode_tr = "2048").
+- Why the forward pass gains ~0.6 ms where the chained kernel bench predicts ~1.4 ms at C=16384: the forward pass's
+  attention share is smaller (C=4096 -> 16384 adds ~5.5 ms per token = ~0.17 ms per layer, below the standalone
+  chain's 0.27 ms): in the model the attention overlaps with / waits on the surrounding GEMVs, so the ALU win only
+  shows where attention is on the critical path. Lesson: size a kernel win by the forward-pass delta between two
+  context lengths before expecting the chained-bench ratio.
+- Test note: tests/kernels test_attention_gqa_opt[25600-25536-64] timed out (GPU timeout) 3 times right after an hour
+  of heavy GPU benchmarking, then passed 3 / 3 with the same code after a rebuild (bisect: passes at HEAD and with
+  each half of the patch). Its float reference kernel runs close to the GPU watchdog; a flake to watch, not this change.
+- iPhone: not yet measured (phone back 2026-12-07); the 1B attnchain cases (384-8320 keys) are the A/B to run there.

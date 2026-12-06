@@ -149,6 +149,10 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.attn_decode_ne4", "LOKINFER_F16_ATTN_DECODE_NE4", "model",
        "decode attention (T = 1, head dim 128): 1 = lk_f16o_attn_decode_ne4 (4 keys per simdgroup step, 8 lanes per "
        "key, 3-level reductions), 0 = one key per simdgroup step (default)"},
+      {"f16.attn_decode_tr", "LOKINFER_F16_ATTN_DECODE_TR", "model",
+       "decode attention (T = 1; attention_gqa_opt / attention_rope_kv_opt): the transpose-reduce kernels "
+       "(lk_f16o_attn_decode_tr / _rkv_tr: 8 keys per simdgroup step, shuffle transpose-reduce instead of one simd_sum "
+       "per key and head, one exp2 per lane) from N keys (pos + 1) on; 1 = always, 0 = off (default)"},
       {"f16.steel_swizzle_mb", "LOKINFER_F16_STEEL_SWIZZLE_MB", "model",
        "steel GEMMs (plain + fused SwiGLU) whose weight matrix is at least this many MB walk M tiles fastest "
        "(swizzle_log = ceil(log2(M tiles))): the threadgroups sharing a weight tile run together and the weights stream "

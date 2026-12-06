@@ -2015,3 +2015,5 @@ Night (phone back, autonomous):
 - 2026-12-07 10:30 (Mac L2) 8-bit 8B forward pass vs MLX + llama.cpp (fair protocol): lokinfer 8 / 8 #1 (x1.05-1.23); 4-bit re-check started.
 - 2026-12-07 11:05 (Mac L2) 4-bit 8B single run: prefill 4 / 4 ahead (x1.04-1.18); decode -0.6..-1.1 % vs MLX on 3 cells -> 3 alternating token-io rounds running.
 - 2026-12-07 11:45 (Mac L2) 4-bit 8B: 3 alternating token-io decode rounds vs MLX -> lokinfer 8 / 8 #1 (decode x1.01-1.04, prefill x1.04-1.18); medians recorded. Quantized re-check closed.
+- 2026-12-07 13:10 (Mac margin) decode attention ALU-bound (counters); own transpose-reduce kernel x1.14-1.28 at 2k-16k keys (kernel level, accuracy = plain); forward-pass A/B running.
+- 2026-12-07 14:20 (Mac margin) transpose-reduce decode attention adopted on the Mac from 2048 keys: forward pass x1.008-1.012 at C=4096-16384; 948 attention tests; a GPU-timeout flake noted. iPhone back.

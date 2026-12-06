@@ -3178,9 +3178,86 @@ struct LkF16oDecodeQkrParams {
   uint direct;  // 1 (with splits == 1): write out = half(o / L) here (the combine's arithmetic for one split), no combine
 };
 
+// The transpose-reduce key loop (f16.attn_decode_tr, 2026-12-07; see lk_f16o_attn_decode_tr): 8 contiguous keys per
+// simdgroup step, partial dots folded by recursive-halving shuffles (no simd_sum per key and head), one exp2 per lane.
+// In: qv (pre-scaled by scale * log2 e), acc = 0, m = -inf. Out: m, l (the full sum over this simdgroup's keys, on
+// every lane), acc (unnormalized, the lane's PER dims) -- what the plain loop leaves for the cross-simdgroup merge.
+template <uint HD, uint G>
+METAL_FUNC void lko_decode_tr_loop(const device half* kc, const device half* vc, uint n, uint j_beg, uint j_end,
+                                   uint dkv, uint kvo, uint lane, uint sg, uint nsg, thread float (&qv)[G][HD / 32],
+                                   thread float (&acc)[G][HD / 32], thread float (&m)[G], thread float (&l)[G]) {
+  constexpr uint PER = HD / 32, NK = 8;
+  const bool b16 = (lane & 16u) != 0, b8 = (lane & 8u) != 0, b4 = (lane & 4u) != 0;
+  const uint myu = (b16 ? 4u : 0u) + (b8 ? 2u : 0u) + (b4 ? 1u : 0u);
+  float lp[G];
+  for (uint g = 0; g < G; ++g) lp[g] = 0.0f;
+  for (uint j0 = j_beg + sg * NK; j0 < j_end; j0 += NK * nsg) {
+    half kr[NK][PER], vr[NK][PER];
+    _Pragma("clang loop unroll(full)")
+    for (uint u = 0; u < NK; ++u) {
+      const uint off = min(j0 + u, n - 1) * dkv + kvo;  // rows past the split's end: clamped (masked below)
+      if (PER == 4) {
+        const half4 k4 = *reinterpret_cast<const device half4*>(kc + off);
+        const half4 v4 = *reinterpret_cast<const device half4*>(vc + off);
+        for (uint e = 0; e < 4; ++e) kr[u][e] = k4[e], vr[u][e] = v4[e];
+      } else {
+        const half2 k2 = *reinterpret_cast<const device half2*>(kc + off);
+        const half2 v2 = *reinterpret_cast<const device half2*>(vc + off);
+        for (uint e = 0; e < 2; ++e) kr[u][e] = k2[e], vr[u][e] = v2[e];
+      }
+    }
+    const bool valid = j0 + myu < j_end;
+    _Pragma("clang loop unroll(full)")
+    for (uint g = 0; g < G; ++g) {
+      float d[NK];
+      _Pragma("clang loop unroll(full)")
+      for (uint u = 0; u < NK; ++u) {
+        float t = 0.0f;
+        for (uint e = 0; e < PER; ++e) t = fma(qv[g][e], float(kr[u][e]), t);
+        d[u] = t;
+      }
+      float d4[4], d2[2];
+      _Pragma("clang loop unroll(full)")
+      for (uint i = 0; i < 4; ++i) {
+        const float snd = b16 ? d[i] : d[i + 4], kp = b16 ? d[i + 4] : d[i];
+        d4[i] = kp + simd_shuffle_xor(snd, ushort(16));
+      }
+      _Pragma("clang loop unroll(full)")
+      for (uint i = 0; i < 2; ++i) {
+        const float snd = b8 ? d4[i] : d4[i + 2], kp = b8 ? d4[i + 2] : d4[i];
+        d2[i] = kp + simd_shuffle_xor(snd, ushort(8));
+      }
+      const float snd = b4 ? d2[0] : d2[1], kp = b4 ? d2[1] : d2[0];
+      float sc = kp + simd_shuffle_xor(snd, ushort(4));
+      sc += simd_shuffle_xor(sc, ushort(2));
+      sc += simd_shuffle_xor(sc, ushort(1));
+      sc = valid ? sc : -INFINITY;
+      float bm = max(sc, simd_shuffle_xor(sc, ushort(4)));
+      bm = max(bm, simd_shuffle_xor(bm, ushort(8)));
+      bm = max(bm, simd_shuffle_xor(bm, ushort(16)));  // finite: key j0 is always valid
+      const float mx = max(m[g], bm);
+      const float corr = exp2(m[g] - mx);
+      const float w = exp2(sc - mx);
+      lp[g] = fma(lp[g], corr, w);
+      for (uint e = 0; e < PER; ++e) acc[g][e] *= corr;
+      _Pragma("clang loop unroll(full)")
+      for (uint u = 0; u < NK; ++u) {
+        const float pu = simd_shuffle(w, ushort(((u >> 2) & 1u) * 16u + ((u >> 1) & 1u) * 8u + (u & 1u) * 4u));
+        for (uint e = 0; e < PER; ++e) acc[g][e] = fma(pu, float(vr[u][e]), acc[g][e]);
+      }
+      m[g] = mx;
+    }
+  }
+  for (uint g = 0; g < G; ++g) {  // each key's weight sits on 4 lanes (bits 1, 0): sum over bits 4, 3, 2 only
+    float t = lp[g] + simd_shuffle_xor(lp[g], ushort(4));
+    t += simd_shuffle_xor(t, ushort(8));
+    l[g] = t + simd_shuffle_xor(t, ushort(16));
+  }
+}
+
 // NORM = false (Llama 3, attention_rope_kv_opt; the 4-bit port C12): no QK-norm, the RoPE angles from the f32 inv_freq
 // table in buffer 8 (lk_f16o_rope_kv's arithmetic: bit-identical to rope_kv_opt + attention_gqa_opt).
-template <uint G, bool NORM = true, uint HD = 128>
+template <uint G, bool NORM = true, uint HD = 128, bool TR = false>
 [[kernel]] void lk_f16o_attn_decode_qkr(const device half* qkv [[buffer(0)]], const device half* qg [[buffer(1)]],
                                         const device half* kg [[buffer(2)]], const device long* pos [[buffer(3)]],
                                         device half* kc [[buffer(4)]], device half* vc [[buffer(5)]],
@@ -3274,7 +3351,8 @@ template <uint G, bool NORM = true, uint HD = 128>
     m[g] = -INFINITY;
     l[g] = 0.0f;
   }
-  for (uint j0 = j_beg + sg; j0 < j_end; j0 += UN * nsg) {
+  if (TR) lko_decode_tr_loop<HD, G>(kc, vc, n, j_beg, j_end, dkv, kvo, lane, sg, nsg, qv, acc, m, l);
+  else for (uint j0 = j_beg + sg; j0 < j_end; j0 += UN * nsg) {
     float kr[UN][PER], vr[UN][PER], sc[UN][G];
     _Pragma("clang loop unroll(full)")
     for (uint u = 0; u < UN; ++u) {
@@ -3361,9 +3439,95 @@ template [[host_name("lk_f16o_attn_decode_rkv_hd64_g1")]] [[kernel]] decltype(lk
 template [[host_name("lk_f16o_attn_decode_rkv_hd64_g2")]] [[kernel]] decltype(lk_f16o_attn_decode_qkr<2, false, 64>) lk_f16o_attn_decode_qkr<2, false, 64>;
 template [[host_name("lk_f16o_attn_decode_rkv_hd64_g3")]] [[kernel]] decltype(lk_f16o_attn_decode_qkr<3, false, 64>) lk_f16o_attn_decode_qkr<3, false, 64>;
 template [[host_name("lk_f16o_attn_decode_rkv_hd64_g4")]] [[kernel]] decltype(lk_f16o_attn_decode_qkr<4, false, 64>) lk_f16o_attn_decode_qkr<4, false, 64>;
+template [[host_name("lk_f16o_attn_decode_rkv_tr_hd128_g1")]] [[kernel]] decltype(lk_f16o_attn_decode_qkr<1, false, 128, true>) lk_f16o_attn_decode_qkr<1, false, 128, true>;
+template [[host_name("lk_f16o_attn_decode_rkv_tr_hd128_g2")]] [[kernel]] decltype(lk_f16o_attn_decode_qkr<2, false, 128, true>) lk_f16o_attn_decode_qkr<2, false, 128, true>;
+template [[host_name("lk_f16o_attn_decode_rkv_tr_hd128_g3")]] [[kernel]] decltype(lk_f16o_attn_decode_qkr<3, false, 128, true>) lk_f16o_attn_decode_qkr<3, false, 128, true>;
+template [[host_name("lk_f16o_attn_decode_rkv_tr_hd128_g4")]] [[kernel]] decltype(lk_f16o_attn_decode_qkr<4, false, 128, true>) lk_f16o_attn_decode_qkr<4, false, 128, true>;
+template [[host_name("lk_f16o_attn_decode_rkv_tr_hd64_g1")]] [[kernel]] decltype(lk_f16o_attn_decode_qkr<1, false, 64, true>) lk_f16o_attn_decode_qkr<1, false, 64, true>;
+template [[host_name("lk_f16o_attn_decode_rkv_tr_hd64_g2")]] [[kernel]] decltype(lk_f16o_attn_decode_qkr<2, false, 64, true>) lk_f16o_attn_decode_qkr<2, false, 64, true>;
+template [[host_name("lk_f16o_attn_decode_rkv_tr_hd64_g3")]] [[kernel]] decltype(lk_f16o_attn_decode_qkr<3, false, 64, true>) lk_f16o_attn_decode_qkr<3, false, 64, true>;
+template [[host_name("lk_f16o_attn_decode_rkv_tr_hd64_g4")]] [[kernel]] decltype(lk_f16o_attn_decode_qkr<4, false, 64, true>) lk_f16o_attn_decode_qkr<4, false, 64, true>;
 
 template [[host_name("lk_f16o_attn_decode_ne4_hd128_g1")]] [[kernel]] decltype(lk_f16o_attn_decode_ne4<1>) lk_f16o_attn_decode_ne4<1>;
 template [[host_name("lk_f16o_attn_decode_ne4_hd128_g2")]] [[kernel]] decltype(lk_f16o_attn_decode_ne4<2>) lk_f16o_attn_decode_ne4<2>;
+
+// Decode attention with a shuffle transpose-reduce instead of one simd_sum per key and head (f16.attn_decode_tr = 1;
+// 2026-12-07, Mac 8B decode at C=16384 ALU-bound: GPU counters ALU limiter 79 %, buffer read 33 %; the key loop spent
+// ~39 % of its cycles in simd_sum (SUM<F32> ~14.5 cycles per simdgroup vs ~2 for a shuffle, ~4 for exp2:
+// github.com/philipturner/metal-benchmarks) and ran exp2 for every key on all 32 lanes). Same loads as
+// lk_f16o_attn_decode (lane = PER dims of each key row: coalesced 32-lane rows), but 8 contiguous keys per simdgroup
+// step: each lane's 8 partial dots are folded by recursive halving (xor 16 / 8 / 4, keeping the half chosen by the
+// lane bit) and two plain xor steps (2, 1), 9 shuffles per 8 keys and head; lane l then holds the full score of key
+// u(l) = 4 b16 + 2 b8 + b4 (4 lanes per key). Block max over xor 4 / 8 / 16, ONE exp2 per lane, the weights reach the
+// P V loop by broadcast from lane_of(u). Per-lane l sums only the lane's own key; reduced over xor 4 / 8 / 16 once at
+// the end. Partials / merge as lk_f16o_attn_decode (same combine). Exact float math in a different summation order.
+template <uint HD, uint G>
+[[kernel]] void lk_f16o_attn_decode_tr(const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]],
+                                       const device half* vc [[buffer(2)]], const device long* pos [[buffer(3)]],
+                                       device float* part [[buffer(4)]], constant LkF16oDecodeParams& p [[buffer(5)]],
+                                       uint3 tg [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]],
+                                       uint sg [[simdgroup_index_in_threadgroup]],
+                                       uint nsg [[simdgroups_per_threadgroup]]) {
+  constexpr uint PER = HD / 32, PS = HD + 4;
+  threadgroup float tm[8][G];
+  threadgroup float tl[8][G];
+  threadgroup float tacc[8][G][HD];
+  const uint row = tg.z;
+  const long pos0 = pos[0] + long(row);
+  const uint hq0 = tg.x * G, s = tg.y;
+  if (hq0 >= p.q_heads || s >= p.splits || pos0 < 0 || pos0 >= long(p.cap)) return;
+  q += size_t(row) * p.q_heads * HD;
+  part += size_t(row) * p.q_heads * p.splits * (HD + 4);
+  const uint n = uint(pos0) + 1, chunk = p.chunk ? p.chunk : (n + p.splits - 1) / p.splits;
+  const uint j_beg = min(n, s * chunk), j_end = min(n, j_beg + chunk);
+  const uint dkv = p.kv_heads * HD, kvo = hq0 / (p.q_heads / p.kv_heads) * HD + lane * PER;
+  const float qs = p.scale * M_LOG2E_F;
+  float qv[G][PER], acc[G][PER], m[G], l[G];
+  for (uint g = 0; g < G; ++g) {
+    for (uint e = 0; e < PER; ++e) {
+      qv[g][e] = float(q[(hq0 + g) * HD + lane * PER + e]) * qs;
+      acc[g][e] = 0.0f;
+    }
+    m[g] = -INFINITY;
+    l[g] = 0.0f;
+  }
+  lko_decode_tr_loop<HD, G>(kc, vc, n, j_beg, j_end, dkv, kvo, lane, sg, nsg, qv, acc, m, l);
+  for (uint g = 0; g < G; ++g) {
+    if (lane == 0) {
+      tm[sg][g] = m[g];
+      tl[sg][g] = l[g];
+    }
+    for (uint e = 0; e < PER; ++e) tacc[sg][g][lane * PER + e] = acc[g][e];
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (sg < G) {
+    const uint g = sg;
+    float M = -INFINITY;
+    for (uint k = 0; k < nsg; ++k) M = max(M, tm[k][g]);
+    float L = 0.0f, o[PER];
+    for (uint e = 0; e < PER; ++e) o[e] = 0.0f;
+    if (M != -INFINITY) {
+      for (uint k = 0; k < nsg; ++k) {
+        const float mk = tm[k][g];
+        if (mk == -INFINITY) continue;
+        const float w = exp2(mk - M);
+        L += w * tl[k][g];
+        for (uint e = 0; e < PER; ++e) o[e] = fma(w, tacc[k][g][lane * PER + e], o[e]);
+      }
+    }
+    device float* pp = part + (size_t(hq0 + g) * p.splits + s) * PS;
+    if (lane == 0) {
+      pp[0] = M;
+      pp[1] = L;
+    }
+    for (uint e = 0; e < PER; ++e) pp[4 + lane * PER + e] = o[e];
+  }
+}
+#define LKO_ATTN_DECODE_TR(HD, G)                                                                                   \
+  template [[host_name("lk_f16o_attn_decode_tr_hd" #HD "_g" #G)]] [[kernel]]                                        \
+  decltype(lk_f16o_attn_decode_tr<HD, G>) lk_f16o_attn_decode_tr<HD, G>;
+LKO_ATTN_DECODE_TR(128, 1) LKO_ATTN_DECODE_TR(128, 2) LKO_ATTN_DECODE_TR(128, 3) LKO_ATTN_DECODE_TR(128, 4)
+LKO_ATTN_DECODE_TR(64, 1) LKO_ATTN_DECODE_TR(64, 2) LKO_ATTN_DECODE_TR(64, 3) LKO_ATTN_DECODE_TR(64, 4)
 
 // Merges the splits: one simdgroup per q head, out = sum_s 2^(m_s - M) acc_s / sum_s 2^(m_s - M) l_s (empty splits
 // have m = -inf).

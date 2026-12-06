@@ -25,8 +25,12 @@ def _inv(hd):
 
 @pytest.mark.parametrize("opts", [{}, {"f16.attn_decode_full_gqa": "0"}, {"f16.attn_fuse_qkr": "0"},
                                   {"f16.attn_keys_per_split": "keys<=256:256; *:0"},
-                                  {"f16.attn_keys_per_split": "keys<=256:256; *:0", "f16.attn_decode_full_gqa": "0"}],
-                         ids=["default", "g_half", "unfused", "one_split", "one_split_g_half"])
+                                  {"f16.attn_keys_per_split": "keys<=256:256; *:0", "f16.attn_decode_full_gqa": "0"},
+                                  # the transpose-reduce kernels (f16.attn_decode_tr, 2026-12-07): fused rkv_tr vs gqa tr
+                                  {"f16.attn_decode_tr": "1"}, {"f16.attn_decode_tr": "1", "f16.attn_decode_full_gqa": "0"},
+                                  {"f16.attn_decode_tr": "2048", "f16.attn_keys_per_split": "keys<=256:256; *:768"}],
+                         ids=["default", "g_half", "unfused", "one_split", "one_split_g_half", "tr", "tr_g_half",
+                              "tr_from_2048"])
 @pytest.mark.parametrize("hq,hkv,hd,t,pos,p", CASES)
 def test_attention_rope_kv_bit_exact(hq, hkv, hd, t, pos, p, opts):
     r = np.random.default_rng(hq + hd + t + pos)

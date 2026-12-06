@@ -3458,6 +3458,9 @@ void runOptWindow(ExecCtx& ctx, const KernelArgs& a) {
 struct GqaState {
   MTL::ComputePipelineState* flash[2] = {};      // hd 64 / 128
   MTL::ComputePipelineState* decode[2][4] = {};  // [hd 64 / 128][G 1 .. 4] (G 3 / 4: the plain kernel only)
+  // f16.attn_decode_tr (2026-12-07): the transpose-reduce decode kernel from trMinKeys keys on (0 = off)
+  MTL::ComputePipelineState* decodeTr[2][4] = {};
+  uint32_t trMinKeys = 0;
   bool fullGqa = true;  // f16.attn_decode_full_gqa: G = the whole q-head group (<= 4)
   // f16.attn_decode_short_keys = K (2026-12-01, L8.22): decode with n <= K keys runs one split (no combine on the fused
   // path) and one q head per threadgroup (MLX sdpa_vector's single pass: more threadgroups on a short cache); 0 = off
@@ -3522,6 +3525,8 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
   auto* s = new GqaState();
   const char* hds[2] = {"64", "128"};
   bool ok = true;
+  // f16.attn_decode_tr: 0 = off, 1 = always, N > 1 = from N keys (pos + 1) on
+  s->trMinKeys = uint32_t(std::strtoul(kernelSetting(pc, "f16.attn_decode_tr", "0").c_str(), nullptr, 10));
   for (int h = 0; h < 2; ++h) {
     ok &= (s->flash[h] = pc.gpu->pipeline(std::string("lk_f16o_attn_gqa_hd") + hds[h])) != nullptr;
     ok &= (s->combine[h] = pc.gpu->pipeline(std::string("lk_f16o_attn_combine_hd") + hds[h])) != nullptr;
@@ -3530,8 +3535,12 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
     // f16.attn_decode_un = 8 / 16: the plain kernel with more keys per simdgroup step (more loads in flight; B11)
     const std::string un = kernelSetting(pc, "f16.attn_decode_un", "4");
     const std::string sfx = un == "8" || un == "16" ? "_u" + un : "";
+    const bool tr = s->trMinKeys > 0;
     for (int gi = 0; gi < 4; ++gi) {
       const bool useNe4 = ne4 && gi < 2 && sfx.empty();
+      if (tr)  // f16.attn_decode_tr: shuffle transpose-reduce decode kernel (2026-12-07)
+        ok &= (s->decodeTr[h][gi] = pc.gpu->pipeline(std::string("lk_f16o_attn_decode_tr_hd") + hds[h] + "_g" +
+                                                     std::to_string(gi + 1))) != nullptr;
       ok &= (s->decode[h][gi] = pc.gpu->pipeline(std::string(useNe4 ? "lk_f16o_attn_decode_ne4_hd" : "lk_f16o_attn_decode_hd") +
                                                  hds[h] + "_g" + std::to_string(gi + 1) + (useNe4 ? "" : sfx))) != nullptr;
     }
@@ -4063,7 +4072,9 @@ void runOptGqa(ExecCtx& ctx, const KernelArgs& a) {
   for (uint32_t i = 0; i < 4; ++i) bindArg(g, i, a, i);
   bindArg(g, 4, a, 5);  // the partials (scratch result)
   g.bindParams(5, &p, sizeof p);
-  g.dispatchThreadgroups(s->decode[hi][G - 1], qHeads / G, splits, 1, 32 * s->decodeNsg, 1, 1);
+  const bool tr = s->trMinKeys && n >= s->trMinKeys;
+  g.dispatchThreadgroups(tr ? s->decodeTr[hi][G - 1] : s->decode[hi][G - 1], qHeads / G, splits, 1,
+                         32 * s->decodeNsg, 1, 1);
   g.beginDispatch();  // a later dispatch of the kernel: barrier by default
   bindArg(g, 0, a, 5);
   bindArg(g, 1, a, 4);
@@ -4107,6 +4118,7 @@ struct AttnRkvState {
   void* gqa = nullptr;                       // GqaState (prepareOptGqa)
   MTL::ComputePipelineState* fused[4] = {};    // [G 1 .. 4], head dim 128
   MTL::ComputePipelineState* fused64[4] = {};  // head dim 64 (2026-11-29, the Llama 3.2 1B decode)
+  MTL::ComputePipelineState* fusedTr[2][4] = {};  // [hd 64 / 128]: transpose-reduce loop (f16.attn_decode_tr)
   bool fuse = true;
 };
 Status prepareAttnRkv(PrepareCtx& pc, const Op& op, void** state) {
@@ -4118,6 +4130,12 @@ Status prepareAttnRkv(PrepareCtx& pc, const Op& op, void** state) {
     if (!(s->fused[gi] = pc.gpu->pipeline("lk_f16o_attn_decode_rkv_hd128_g" + std::to_string(gi + 1))) ||
         !(s->fused64[gi] = pc.gpu->pipeline("lk_f16o_attn_decode_rkv_hd64_g" + std::to_string(gi + 1))))
       st = Status::error("missing lk_f16o_attn_decode_rkv_hd{64,128}_g" + std::to_string(gi + 1));
+  if (st.isOk() && static_cast<GqaState*>(s->gqa)->trMinKeys)
+    for (int h = 0; h < 2 && st.isOk(); ++h)
+      for (int gi = 0; gi < 4 && st.isOk(); ++gi)
+        if (!(s->fusedTr[h][gi] = pc.gpu->pipeline(std::string("lk_f16o_attn_decode_rkv_tr_hd") + (h ? "128" : "64") +
+                                                   "_g" + std::to_string(gi + 1))))
+          st = Status::error("missing lk_f16o_attn_decode_rkv_tr kernels");
   if (!st.isOk()) {
     if (s->rkv) destroyRkv(s->rkv);
     if (s->gqa) destroyOptGqa(s->gqa);
@@ -4197,7 +4215,9 @@ void runAttnRkv(ExecCtx& ctx, const KernelArgs& a) {
   g.bindParams(7, &p, sizeof p);
   bindArg(g, 8, a, 1);  // inv_freq
   bindArg(g, 9, a, 5);  // dout
-  g.dispatchThreadgroups(hd == 64 ? s.fused64[G - 1] : s.fused[G - 1], u32(qHeads) / G, splits, 1, 32 * gs->decodeNsg, 1, 1);
+  const bool tr = gs->trMinKeys && n >= gs->trMinKeys;
+  g.dispatchThreadgroups(tr ? s.fusedTr[hd == 64 ? 0 : 1][G - 1] : hd == 64 ? s.fused64[G - 1] : s.fused[G - 1],
+                         u32(qHeads) / G, splits, 1, 32 * gs->decodeNsg, 1, 1);
   if (direct) return;
   struct {
     uint32_t qHeads, kvHeads, cap, splits, chunk;

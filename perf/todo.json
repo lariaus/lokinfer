@@ -47,6 +47,10 @@
     },
     {
      "status": "done",
+     "title": "decode attention transpose-reduce kernel: kernel x1.14-1.28, fwd x1.01 at 4k-16k; Mac default"
+    },
+    {
+     "status": "done",
      "title": "L1 Mac scorecard: CLOSED by the user (12-04)"
     },
     {
@@ -395,8 +399,8 @@
    "phases": [
     "L"
    ],
-   "done": 65,
-   "total": 88
+   "done": 66,
+   "total": 89
   }
  ]
 }
