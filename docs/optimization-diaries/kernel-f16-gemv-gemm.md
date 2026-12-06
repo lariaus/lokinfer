@@ -276,3 +276,10 @@ same command buffers (same clock state); GPU timestamps; median of 7-9 rounds.
   256 x1.029; qkv (n 6144) / every 512-row case unchanged (x0.992-0.999); 48 / 128-row small-tile arms showed o /
   down tie and qkv 48 losing 6.6 % on 64x32 -> the rule leaves the small tile alone. Tests with it on: 1251 passed.
   Forward-pass A/B (prefill 256 / 512, balanced, cooled) running.
+- Prefill 256 per-kernel profile (2026-12-07, prof-lokinfer run llama3_8b_prefill -c "prefill 256"): GPU 100 % busy,
+  e2e 399.2 ms, speed of light 88 %; gate|up + SwiGLU 50.4 % at 9.27 TF/s (93 % of the 10 TF/s peak), o / down 35.8 %
+  at 8.39 TF/s (84 %), qkv 12.3 % at 8.39 (84 %), attention + RoPE 0.9 %, head 0.7 % (391 GB/s). Remaining room = the
+  plain GEMMs' 84 % -> 90 %+ (~5 % of prefill 256 at most). Research: no published M2-class GEMM near this (arXiv
+  2502.05317: MPS 2.24 TF on M2, 63 % of peak at best on M4); ThunderMittens (layout rearrangement), an M4 Pro shader
+  with triple-buffered loads + software pipelining -> next lever: double-buffered threadgroup tiles in lkm::Gemm
+  (load K tile k+1 while multiplying tile k), behind an option + in-process A/B.

@@ -2003,3 +2003,4 @@ Night (phone back, autonomous):
 - 2026-12-07 02:40 (L3 Mac) half A re-recorded with the new defaults: 6 / 6 (TTFT x1.05-1.16, TPOT x1.05-1.06); half B starting (same protocol; warm-block change after the session).
 - 2026-12-07 03:55 (L3 Mac) re-recorded with the new defaults: 12 / 12; table to the user.
 - 2026-12-07 05:10 (Mac margin) decode split rule: forward-pass neutral (noise ~2-3 %) -> not adopted. Next: E2E warm block in run.py (session idle now).
+- 2026-12-07 05:40 (Mac margin) prefill 256 profile: GEMMs 98.5 %, plain GEMMs at 84 % of peak (SwiGLU 93 %); next lever double-buffered K tiles in lk_mma (research done).
