@@ -5608,6 +5608,10 @@ Perf items (E7 / E8) add:
   path without a benchmark case is not protected.
 - Quoting a warm-cache number as cold.
 - Letting `--run-long` creep past 30 min on a device: shrink the corpora, never skip a gate.
+- Re-scoring only the model you are working on after a shared-kernel change. Removing or replacing a kernel family
+  (e.g. 2026-12-07, after the vendored-kernel removal) touches every model that uses it: re-race each variant (f16,
+  8-bit, 4-bit) against the references with the same fair protocol, and pick the faster reference PER CELL -- for the
+  8B 8-bit model llama.cpp is stronger at short / mid prefill, MLX at long-context decode.
 
 ### Sources
 
