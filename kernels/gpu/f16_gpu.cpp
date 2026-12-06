@@ -3586,6 +3586,9 @@ struct GqaState {
   MTL::ComputePipelineState* tensor2[2] = {};  // f16.attn_tensor_gqa2: both q heads of a kv head per simdgroup (I4.60d)
   uint32_t tensorSg = 4;                            // simdgroups (16 query rows each) per threadgroup (f16.attn_tensor_sg)
   uint32_t tensorSgH[2] = {0, 0};                   // per head dim override (f16.attn_blk_sg for the hd-64 blk kernels)
+  // f16.attn_blk_small "a-b:sg" (2026-12-10, iPhone 48 @ 1199): hd-64 chunks of a..b rows skip the 4-head-packed kernel
+  // and run the block-uniform kernel with sg simdgroups (more threadgroups on few-row chunks over long caches)
+  uint32_t blkSmallLo = 1, blkSmallHi = 0, blkSmallSg = 1;
   uint32_t tensorXp = 1;                            // f16.attn_tensor_xpack: q heads per threadgroup (1 or 4)
   // f16.attn_xpack_max_t (2026-12-01, L8.23): chunks of at most this many rows run the 4-head-packed tensor kernel
   // (iPhone 48 @ 1199: 0.164-0.189 vs 0.247-0.346 ms for the removed MLX attention port; slower than v7 at 2048 rows)
@@ -3983,6 +3986,17 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
   if (kernelSetting(pc, "f16.attn_tensor_variant", "7").rfind("blk", 0) == 0) {
     const long n = std::strtol(kernelSetting(pc, "f16.attn_blk_sg", "4").c_str(), nullptr, 10);
     if (n == 1 || n == 2 || n == 4 || n == 8) s->tensorSgH[0] = uint32_t(n);
+    if (std::string v = kernelSetting(pc, "f16.attn_blk_small", ""); !v.empty()) {
+      const size_t d = v.find('-'), c = v.find(':');
+      if (d == std::string::npos || c == std::string::npos || c < d) {
+        delete s;
+        return Status::error("f16.attn_blk_small: expected a-b:sg, got '" + v + "'");
+      }
+      s->blkSmallLo = u32(std::strtoul(v.c_str(), nullptr, 10));
+      s->blkSmallHi = u32(std::strtoul(v.c_str() + d + 1, nullptr, 10));
+      const uint32_t g = u32(std::strtoul(v.c_str() + c + 1, nullptr, 10));
+      s->blkSmallSg = g == 1 || g == 2 || g == 4 || g == 8 ? g : 1;
+    }
   }
   for (int h = 0; h < 2 && s->usePair; ++h)
     if (!(s->pair[h] = pc.gpu->pipeline(std::string("lk_f16o_attn_gqa_pair_hd") + hds[h]))) s->usePair = false;  // opt-in: no Mac gain (2026-11-10), iPhone A/B open
@@ -4134,7 +4148,8 @@ void runOptGqa(ExecCtx& ctx, const KernelArgs& a) {
     g.beginDispatch();
     for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
     g.bindParams(5, &p, sizeof p);
-    if (s->tensorX[hi] && u32(t) <= s->xpackMaxT && qHeads % 4 == 0) {  // f16.attn_xpack_max_t: 4 heads packed, 8 sg
+    const bool blkSmall = hi == 0 && s->tensor[hi] && u32(t) >= s->blkSmallLo && u32(t) <= s->blkSmallHi;
+    if (s->tensorX[hi] && u32(t) <= s->xpackMaxT && qHeads % 4 == 0 && !blkSmall) {  // f16.attn_xpack_max_t: 4 heads packed, 8 sg
       const uint32_t rows = 16 * 8 / 4;
       g.dispatchThreadgroups(s->tensorXA[hi] && (pos + t) % 32 == 0 ? s->tensorXA[hi] : s->tensorX[hi], (u32(t) + rows - 1) / rows,
                              qHeads / 4, 1, 32 * 8, 1, 1);
@@ -4150,7 +4165,7 @@ void runOptGqa(ExecCtx& ctx, const KernelArgs& a) {
         ctx.error = "f16.attn_tensor_xpack: q_heads % 4 / attn_tensor_sg >= 4 required";
         return;
       }
-      const uint32_t sgh = xp == 1 ? s->tensorSgH[hi] : s->tensorSg;
+      const uint32_t sgh = blkSmall ? s->blkSmallSg : xp == 1 ? s->tensorSgH[hi] : s->tensorSg;
       const uint32_t rows = 16 * sgh / xp;  // query rows per threadgroup per head
       g.dispatchThreadgroups(s->tensorA[hi] && (pos + t) % 32 == 0 ? s->tensorA[hi] : s->tensor[hi], (u32(t) + rows - 1) / rows,
                              qHeads / xp, 1, 32 * sgh, 1, 1);

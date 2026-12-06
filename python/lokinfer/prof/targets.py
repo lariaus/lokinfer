@@ -347,17 +347,24 @@ def _llama3(size: str, part: str) -> Target:
         from bench_llama3_baselines import _ids
 
         kind, arg = case.split(" ")
+
+        def filled(cap, c):  # a cache of cap rows, the first c filled with non-zero data
+            kv = M.kv_cache(size, cap, box["device"])
+            a = kv if isinstance(kv, np.ndarray) else kv.numpy()
+            rng = np.random.default_rng(0)  # per layer and K / V in float32: a big model's cache is GBs (no f64 copy)
+            for li in range(a.shape[0]):
+                for j in range(a.shape[1]):
+                    a[li, j, :c] = (rng.standard_normal(a[li, j, :c].shape, dtype=np.float32) * 0.5).astype(np.float16)
+            return kv
+
         if kind == "prefill":
-            t = int(arg)
-            return [np.ascontiguousarray(_ids(t)), np.array([0], np.int64), M.kv_cache(size, t, box["device"])]
+            # "prefill T" (position 0) or "prefill T@P" (a T-id chunk at position P over P filled rows: the E2E
+            # scenarios' later chunks, e.g. 48@1199 / 2048@4096; 2026-12-10)
+            t, p = (int(x) for x in arg.split("@")) if "@" in arg else (int(arg), 0)
+            kv = filled(p + t, p) if p else M.kv_cache(size, t, box["device"])
+            return [np.ascontiguousarray(_ids(t)), np.array([p], np.int64), kv]
         c = int(arg.split("=")[1])
-        kv = M.kv_cache(size, c + 1, box["device"])
-        a = kv if isinstance(kv, np.ndarray) else kv.numpy()
-        rng = np.random.default_rng(0)  # per layer and K / V in float32: a big model's cache is GBs (no f64 copy of it)
-        for li in range(a.shape[0]):
-            for j in range(a.shape[1]):
-                a[li, j, :c] = (rng.standard_normal(a[li, j, :c].shape, dtype=np.float32) * 0.5).astype(np.float16)
-        return [np.array([1234], np.int64), np.array([c], np.int64), kv]
+        return [np.array([1234], np.int64), np.array([c], np.int64), filled(c + 1, c)]
 
     big = size in ("8b", "8b-q8", "8b-q4", "8b-q8_0", "8b-q4_k_m")
     cases = {"prefill": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048"],

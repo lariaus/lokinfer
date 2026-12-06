@@ -748,3 +748,17 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
 - splitk=0 at 256 rows: 66.92 vs 56.84 (worse), 512: 106.62 vs 106.66 (neutral) -> new f16.tensor_splitk_min_rows
   (split K only from this many rows), iPhone 129: prefill 128 32.86 / 32.86 -> 31.02 / 31.04 ms, 256 57.09 (unchanged);
   LokiHost needed a redeploy (the phone validates option names). Recorded 31.03 (x1.078 vs Core AI 33.459). Adopted.
+
+## 2026-12-10 L2: 48 @ 1199 vs MLX Swift (recorded x1.006)
+
+- prof-lokinfer --dispatch-times (new "prefill T@P" cases): e2e 26.34, GPU idle 0; thin GEMMs 96-100 GB/s (plain 8.94,
+  SwiGLU 9.95 ms), LM head 4.66 (113 GB/s), attention 1.36 ms on 2 x 8 = 16 threadgroups (4-head-packed, 34 GB/s).
+- In-model A/B (cooled): xpack off 26.15, xpack off + blk sg 2 26.22, **xpack off + blk sg 1 25.88** vs default
+  26.21-26.24; same knobs at prefill 16 (23.20 all) and 128 (30.98-31.01 all) neutral -> new f16.attn_blk_small
+  "a-b:sg" (chunks of a..b rows skip xpack, run blkpqf with sg simdgroups), iPhone "17-128:1" (LokiHost redeployed):
+  25.90 / 25.97 vs 26.18 / 26.26 (-1.1 %), recorded 25.90 (x1.02). Output checks pass.
+- Research (agent, online): MLX picks steel_gemm_thin_nax at M <= 64 (32x32 per simdgroup, K split 4 ways in a
+  128-thread threadgroup, barrier every 4 K steps, M padded to 64); MLX attention at 48 queries = full NAX kernel on
+  32 threadgroups; llama.cpp declines its tensor FA kernel below 8192 (heads x q-blocks x dk) "few heads and small
+  batches do not fill the GPU"; A20 Pro = 7 GPU cores, 115.2 GB/s peak (our LM head 112-113 GB/s). Levers: thin K
+  split (A/B next), 48-row tiles without the 64-row padding, grid sizing for N = 2048 on 7 cores.

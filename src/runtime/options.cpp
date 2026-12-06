@@ -365,6 +365,9 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "block as ONE matmul2d(16, 32, 64), K as a device view), blkpqf (blkpq + exact softmax savings: max on raw scores, "
        "scale folded into exp2, O rescale skipped when no max moved; iPhone default), blkpqv / blkpqw / blkpqh (one big P V "
        "op: rejected), b64 (64-key blocks: rejected); other head dims keep 7"},
+      {"f16.attn_blk_small", "LOKINFER_F16_ATTN_BLK_SMALL", "model",
+       "\"a-b:sg\": hd-64 prefill chunks of a..b rows skip the 4-head-packed kernel (f16.attn_xpack_max_t) and run the "
+       "block-uniform kernel (f16.attn_tensor_variant blk*) with sg simdgroups per threadgroup (2026-12-10); empty = off"},
       {"f16.attn_blk_sg", "LOKINFER_F16_ATTN_BLK_SG", "model",
        "simdgroups per threadgroup for the hd-64 block-uniform attention kernels (f16.attn_tensor_variant blk*): 1, 2, 4 "
        "(default), 8; other head dims keep f16.attn_tensor_sg"},

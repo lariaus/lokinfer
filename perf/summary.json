@@ -1,6 +1,6 @@
 {
  "measurements": 1256,
- "last_update": "2026-12-07T00:18:01",
+ "last_update": "2026-12-07T00:24:37",
  "total": {
   "won": 298,
   "total": 332
@@ -191,7 +191,7 @@
   "Qwen3-ASR-1.7B speech-to-text|Mac GPU": "2026-11-29T16:14:26",
   "Qwen3-ASR-1.7B speech-to-text|Mac CPU": "2026-11-29T16:15:12",
   "Llama-3.1-8B-Instruct|Mac GPU": "2026-12-06T14:01:32",
-  "Llama-3.2-1B-Instruct|iPhone GPU": "2026-12-07T00:18:01",
+  "Llama-3.2-1B-Instruct|iPhone GPU": "2026-12-07T00:24:37",
   "Llama-3.2-3B-Instruct-8bit|iPhone GPU": "2026-11-17T13:31:04",
   "Llama-3.2-3B-Instruct-4bit|iPhone GPU": "2026-11-19T09:25:53",
   "Llama-3.1-8B-Instruct-4bit|Mac GPU": "2026-12-06T17:01:45",
@@ -3144,11 +3144,11 @@
     "device": "iPhone GPU",
     "case": "prefill 48@1199",
     "unit": "ms",
-    "lokinfer": 26.2762,
+    "lokinfer": 25.8462,
     "lokinfer_impl": "lokinfer",
     "reference": 26.432,
     "reference_impl": "MLX Swift",
-    "speedup_pct": 0.6,
+    "speedup_pct": 2.3,
     "status": "best"
    },
    {

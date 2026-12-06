@@ -21827,21 +21827,6 @@
    "section": "models",
    "model": "Llama-3.2-1B-Instruct",
    "device": "iPhone GPU",
-   "case": "prefill 48@1199",
-   "impl": "lokinfer",
-   "value": 26.2762,
-   "unit": "ms",
-   "measured_at": "2026-12-06T23:58:20",
-   "state": {
-    "thermal": "nominal",
-    "low_power_mode": false
-   },
-   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2)"
-  },
-  {
-   "section": "models",
-   "model": "Llama-3.2-1B-Instruct",
-   "device": "iPhone GPU",
    "case": "prefill 2048@6144",
    "impl": "lokinfer",
    "value": 563.5263,
@@ -21907,6 +21892,21 @@
    "value": 31.0278,
    "unit": "ms",
    "measured_at": "2026-12-07T00:18:01",
+   "state": {
+    "thermal": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_llama3_iphone.py (device-timed RUN2)"
+  },
+  {
+   "section": "models",
+   "model": "Llama-3.2-1B-Instruct",
+   "device": "iPhone GPU",
+   "case": "prefill 48@1199",
+   "impl": "lokinfer",
+   "value": 25.8462,
+   "unit": "ms",
+   "measured_at": "2026-12-07T00:24:37",
    "state": {
     "thermal": "nominal",
     "low_power_mode": false
