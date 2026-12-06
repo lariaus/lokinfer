@@ -902,3 +902,9 @@ like (whole-cache slice at pos 0 is free for MLX, 388 us at 6144).
   lead over llama.cpp on the cases that follow a big one (prefill 256: x1.21 recorded vs ~x1.01-1.03 real; the row's
   "fastest reference" was MLX 475, now llama.cpp). Fix (bench_llama3_baselines.py): llama-bench --delay =
   LOKINFER_BENCH_COOL_S, and the median of samples_ns (was the mean, avg_ns). llama.cpp L2 re-record running.
+- L2 Mac CORRECTED (2026-12-06, llama.cpp re-recorded with the per-case idle + median): lokinfer still #1 on 19 / 19 but
+  thin: prefill 256 x1.01 (412.0 vs llama.cpp 416.8), prefill 512 x1.05 (766.5 vs 807.3), decode C=128 / 1024 / 1536 /
+  4096 x1.01 / 1.02 / 1.02 / 1.01; llama.cpp decode at <= 1536 keys is 43.1-43.9 ms (was recorded 46.9-58.8: heat
+  from the previous llama-bench case) -- both engines at the ~42.7 ms bandwidth floor there; llama.cpp slows past 2048
+  keys (57-71 ms). The L3 E2E table is not affected (its llama.cpp worker is a separate harness). Next: widen prefill
+  256 / 512 (small-M GEMM tiles; research: llama.cpp mul_mm uses 64x32 tiles).

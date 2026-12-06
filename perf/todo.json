@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-06 21:35",
+ "updated": "2026-12-06 22:20",
  "items": [
   {
    "status": "doing",
@@ -63,7 +63,7 @@
     },
     {
      "status": "doing",
-     "title": "Mac 8B: L2 llama.cpp rows re-verify"
+     "title": "Mac 8B: widen prefill 256/512 (thin)"
     }
    ]
   },

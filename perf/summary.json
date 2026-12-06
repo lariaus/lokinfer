@@ -1,6 +1,6 @@
 {
  "measurements": 1256,
- "last_update": "2026-12-06T11:10:32",
+ "last_update": "2026-12-06T13:21:54",
  "total": {
   "won": 277,
   "total": 332
@@ -190,7 +190,7 @@
   "Qwen3-ASR-1.7B|iPhone CPU": "2026-11-29T16:49:36",
   "Qwen3-ASR-1.7B speech-to-text|Mac GPU": "2026-11-29T16:14:26",
   "Qwen3-ASR-1.7B speech-to-text|Mac CPU": "2026-11-29T16:15:12",
-  "Llama-3.1-8B-Instruct|Mac GPU": "2026-12-06T11:10:32",
+  "Llama-3.1-8B-Instruct|Mac GPU": "2026-12-06T13:21:54",
   "Llama-3.2-1B-Instruct|iPhone GPU": "2026-12-02T01:23:10",
   "Llama-3.1-8B-Instruct-8bit|Mac GPU": "2026-11-29T16:20:39",
   "Llama-3.2-3B-Instruct-8bit|iPhone GPU": "2026-11-17T13:31:04",
@@ -2825,9 +2825,9 @@
     "unit": "ms",
     "lokinfer": 44.0794,
     "lokinfer_impl": "lokinfer",
-    "reference": 53.7507,
+    "reference": 53.2248,
     "reference_impl": "llama.cpp",
-    "speedup_pct": 21.9,
+    "speedup_pct": 20.7,
     "status": "best"
    },
    {
@@ -2836,7 +2836,7 @@
     "unit": "ms",
     "lokinfer": 204.0703,
     "lokinfer_impl": "lokinfer",
-    "reference": 222.4597,
+    "reference": 222.4809,
     "reference_impl": "llama.cpp",
     "speedup_pct": 9.0,
     "status": "best"
@@ -2847,9 +2847,9 @@
     "unit": "ms",
     "lokinfer": 766.523,
     "lokinfer_impl": "lokinfer",
-    "reference": 856.7154,
-    "reference_impl": "MLX",
-    "speedup_pct": 11.8,
+    "reference": 807.2673,
+    "reference_impl": "llama.cpp",
+    "speedup_pct": 5.3,
     "status": "best"
    },
    {
@@ -2869,9 +2869,9 @@
     "unit": "ms",
     "lokinfer": 42.8494,
     "lokinfer_impl": "lokinfer",
-    "reference": 45.9892,
-    "reference_impl": "MLX",
-    "speedup_pct": 7.3,
+    "reference": 43.1771,
+    "reference_impl": "llama.cpp",
+    "speedup_pct": 0.8,
     "status": "best"
    },
    {
@@ -2880,9 +2880,9 @@
     "unit": "ms",
     "lokinfer": 42.3956,
     "lokinfer_impl": "lokinfer",
-    "reference": 44.4931,
-    "reference_impl": "MLX",
-    "speedup_pct": 4.9,
+    "reference": 43.4084,
+    "reference_impl": "llama.cpp",
+    "speedup_pct": 2.4,
     "status": "best"
    },
    {
@@ -2913,9 +2913,9 @@
     "unit": "ms",
     "lokinfer": 411.9838,
     "lokinfer_impl": "lokinfer",
-    "reference": 475.0116,
-    "reference_impl": "MLX",
-    "speedup_pct": 15.3,
+    "reference": 416.8133,
+    "reference_impl": "llama.cpp",
+    "speedup_pct": 1.2,
     "status": "best"
    },
    {
@@ -2924,9 +2924,9 @@
     "unit": "ms",
     "lokinfer": 1751.0362,
     "lokinfer_impl": "lokinfer",
-    "reference": 2016.0163,
-    "reference_impl": "MLX",
-    "speedup_pct": 15.1,
+    "reference": 2013.741,
+    "reference_impl": "llama.cpp",
+    "speedup_pct": 15.0,
     "status": "best"
    },
    {
@@ -2935,9 +2935,9 @@
     "unit": "ms",
     "lokinfer": 117.3775,
     "lokinfer_impl": "lokinfer",
-    "reference": 147.9564,
-    "reference_impl": "MLX",
-    "speedup_pct": 26.1,
+    "reference": 125.8646,
+    "reference_impl": "llama.cpp",
+    "speedup_pct": 7.2,
     "status": "best"
    },
    {
@@ -2979,9 +2979,9 @@
     "unit": "ms",
     "lokinfer": 41.9022,
     "lokinfer_impl": "lokinfer",
-    "reference": 44.4366,
-    "reference_impl": "MLX",
-    "speedup_pct": 6.0,
+    "reference": 43.108,
+    "reference_impl": "llama.cpp",
+    "speedup_pct": 2.9,
     "status": "best"
    },
    {
@@ -2990,9 +2990,9 @@
     "unit": "ms",
     "lokinfer": 42.5574,
     "lokinfer_impl": "lokinfer",
-    "reference": 44.9442,
-    "reference_impl": "MLX",
-    "speedup_pct": 5.6,
+    "reference": 43.7706,
+    "reference_impl": "llama.cpp",
+    "speedup_pct": 2.9,
     "status": "best"
    },
    {
@@ -3001,9 +3001,9 @@
     "unit": "ms",
     "lokinfer": 42.9067,
     "lokinfer_impl": "lokinfer",
-    "reference": 45.0107,
-    "reference_impl": "MLX",
-    "speedup_pct": 4.9,
+    "reference": 43.8468,
+    "reference_impl": "llama.cpp",
+    "speedup_pct": 2.2,
     "status": "best"
    },
    {
