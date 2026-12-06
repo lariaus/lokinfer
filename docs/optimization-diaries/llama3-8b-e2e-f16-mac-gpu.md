@@ -928,3 +928,6 @@ like (whole-cache slice at pos 0 is free for MLX, 388 us at 6144).
   reads a 6-bit screen) -> short-context decode is at the hardware ceiling for lokinfer AND llama.cpp (43.1-43.9 ms);
   its x1.00-1.03 cells cannot widen losslessly (w12 / quantized weights excluded from these scorecards). User's call.
   L3 re-record (new L2 defaults: mid tile, 8x1 head) started: half A.
+- L3 half A re-recorded (2026-12-07, new defaults: mid tile + 8x1 head): 6 / 6 -- TTFT chat-short x1.16 (263.2 vs
+  305.7), answer-long x1.05 (572.6 vs 599.4), multiturn-warm x1.11 (132.1 vs 146.4); TPOT x1.06 / 1.06 / 1.05 vs MLX.
+  Half B running.
