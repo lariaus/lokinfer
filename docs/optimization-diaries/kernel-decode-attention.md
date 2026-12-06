@@ -137,3 +137,9 @@ K / V held as half in registers; keys per step UN = 4 (8 / 16 measured no gain).
   so the reference we race on this M2 Max already runs chip-tuned decode attention. MLX v0.32.2 changed how decode
   attention reads K / V for gqa-8. Plan: autotune our own decode-attention knobs (f16.attn_decode_nsg, keys-per-split,
   split count) at the E2E decode key counts with prof-lokinfer autotune (budgeted), lokinfer's own kernels only.
+- Decode-attention grid (2026-12-07, prof-lokinfer autotune llama8b_attn_decode_chain, 8 dependent calls, 3 rounds,
+  base full_gqa 0; current Mac rule keys<=2048:0 / <=8192:768 / *:1024, nsg 8): nsg 8 best vs current: 1280 keys
+  *:512 0.204 vs 0.248 ms (x1.22), 2176 x1.00, 4096 *:2048 0.474 vs 0.506 (x1.07), 8320 x1.00, 16384 *:768 x1.01.
+  nsg 4 wins from 2176 keys (0.285 / 0.466 / 1.148 / 2.212 ms) but has an open E2E bug (multiturn-warm decode timed
+  388 ms then 4.97 ms per token on 12-01) -> not used until reproduced. Candidate rule (nsg 8): keys<=256:256;
+  keys<=2048:512; keys<=3072:768; keys<=6144:2048; *:1024 -> forward-pass A/B (balanced) running.
