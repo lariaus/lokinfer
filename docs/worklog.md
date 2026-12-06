@@ -1982,3 +1982,4 @@ Night (phone back, autonomous):
 - 2026-12-06 16:50 (L3 Mac) E2E half B recorded: lokinfer #1 on 12 / 12 cells overall (TTFT x1.05-1.15, TPOT x1.06-1.07); table shown; gate is the user's.
 - 2026-12-06 17:10 (L3 Mac) ACCEPTED by the user ('Great, I love it'): Mac 8B levels 1-3 closed after the MLX removal. Next: iPhone 1B (L2 device) -- phone off-limits by the user's order; v0.0.3 waits on L1 + L2.
 - 2026-12-06 17:20 (docs) sweep for the Mac 8B close: mlx-removal.md outcome, port details 're-earning the three levels', time-accounting entry; diaries / todo / dashboard / worklog already current.
+- 2026-12-06 17:40 iPhone: phone available again (user); deploy BLOCKED at signing (Xcode 'No Accounts', no provisioning profile; identity present) -> user signs in. Mac 8B 'good but could be better' (user) -> later margin pass, todo item added.

@@ -492,3 +492,8 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   21.423: raw scores overflow in half -> slow paths) and no-both (391) is dead-code-eliminated (0.1 ms): unusable.
   iPhone GPU counters: trace drive fixed (inputs on device, RUN2 loop: 91 % busy), but the A20 template records only
   the RT-unit counter (no CLI counter-set choice) -> limiter counters unavailable on the phone from the CLI.
+- 2026-12-06: iPhone back (user); post-removal redeploy BLOCKED at code signing (Xcode "No Accounts", both provisioning
+  profile dirs empty, Apple Development identity still in the keychain). Level 1 research pass done (Apple MPP guide,
+  Rigel arXiv 2606.12765, BaseRT arXiv 2607.19438: matmul2d reads operands from device memory fastest; no public A19 /
+  A20 attention numbers). Open from 12-03: own long attention loses 5-13 % to MLX Swift at 4096-6144 keys (per-KV-block
+  cost ~26 % heavier).
