@@ -122,6 +122,7 @@ nax.h fragment scheme; lane layout is hardware-defined), q4st / mxst K loops and
 quantized_nax). Clean: metal-flash-attention, KleidiAI / SME2 (CPU kernels own), decode attention incl. _tr, own
 prefill attention bodies, GEMVs. User (2026-12-08): "still ok-ish, kind of" / "I would prefer if it's not too copied":
 then "I would prefer avoiding 100% copy" / "but like inspiration that ends up being similar code is ok". RULE: no
-verbatim (100 %) copies; code inspired by upstream that ends up similar is fine. Low-priority clean-up: re-express the
-few near-verbatim lines in our own words when touching those files.
+verbatim (100 %) copies; code inspired by upstream that ends up similar is fine. Verdict: none of the findings is a 100 %
+copy (own loaders / dequant / structure differences; the identical lines are short hardware- or math-dictated
+formulas) -> nothing to rewrite.
 Evidence + scripts: session scratchpad tools/ and up/ (fresh upstream clones).

@@ -45,9 +45,6 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     layout (for the release-tier runtime)
 
 ## Llama 3 E2E pipeline (L)
-- [ ] (low priority) near-verbatim lines found by audit 2 (impl-notes/mlx-removal.md): user 2026-12-08 "avoid 100% copy;
-      inspiration that ends up being similar code is ok" -> re-express the few near-verbatim lines (lk_mma.h constants /
-      loader formulas, lk_f16o_gemm_fr fill / reduction, q4st / mxst K loop) in own words when next touching those files.
 
 **What "explode the references" means (user, revised 2026-12-01)** - (1) lead the fastest references on all three levels independently: kernels, forward pass, E2E pipeline (the leads compound into a faster E2E); (2) have tried really hard to beat ourselves, not only the references, and be close to the hardware ceilings (measured: bandwidth floor for decode, compute peak for prefill). A tie is acceptable only at a proven ceiling (see below).
 **MLX REMOVAL (user, 2026-12-03: "remove all these mlx calls"; overrides the perf work until done):** lokinfer kernels
