@@ -296,3 +296,7 @@ same command buffers (same clock state); GPU timestamps; median of 7-9 rounds.
   NEGATIVE (stopped). Tile / pipelining options on the Mac prefill GEMMs are exhausted: default 64x64x32 + aligned
   (function constant 41) + mid 64x32 at 256-511 rows for n <= 4096 stay; rejected: double buffering, BK 16, small
   tiles at 512+, gate|up tile variants. Plain GEMMs stay at ~84 % of the measured 10 TF/s peak, SwiGLU at 93 %.
+- Bigger big tiles (2026-12-07; 128x64x32_4x2 / 64x128x32_2x4, both 60 GPRs = 832 class): qkv 512 x0.942 / 0.944,
+  1024 x0.972 / 0.979, 2048 x0.996 / 0.994 -> never win (half the threadgroups at these sizes); stopped. The 84 % vs
+  93 % gap between the plain GEMMs and gate|up may sit partly outside the core: o / down read + add the residual
+  (extra traffic) and qkv's rmsnorm runs as a separate pass; next: split those costs before more core work.

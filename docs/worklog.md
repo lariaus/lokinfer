@@ -2007,3 +2007,4 @@ Night (phone back, autonomous):
 - 2026-12-07 06:20 (Mac margin) double-buffered K loop (lkm::Gemm::gemm_loop_db, opt-in f16.gemm_db; aligned 64x64 nt only): 66 vs 62 GPRs (768 vs 832 threads), 2x threadgroup memory; bit-identical outputs; tests pass both ways; in-process A/B running.
 - 2026-12-07 06:50 (Mac margin) double-buffered K loop: NEGATIVE (qkv x0.884-0.888 at 256-2048 rows), stays off; lesson in the guide details.
 - 2026-12-07 07:10 (Mac margin) BK16 big tile negative (x0.94-0.95); tile / pipelining levers exhausted; summary to the user.
+- 2026-12-07 07:45 (Mac margin) bigger big tiles never win (ties at 2048); tiles exhausted; next: split residual / rmsnorm cost of the plain GEMMs.
