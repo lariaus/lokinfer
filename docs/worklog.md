@@ -1993,3 +1993,4 @@ Night (phone back, autonomous):
 - 2026-12-06 20:55 (Mac margin) research done; prefill energy A/B (lokinfer vs llama.cpp under power) running.
 - 2026-12-06 21:30 (L2 Mac re-verify) prefill energy: lokinfer ~8 % fewer J than llama.cpp (not the lever); found llama.cpp L2 protocol bug (no idle between llama-bench cases; mean vs median) -> fixed (--delay, median), llama.cpp L2 re-record running; the accepted L2 table overstated the llama.cpp margin on some rows.
 - 2026-12-06 22:20 (L2 Mac) llama.cpp re-recorded (fair): 19 / 19 still, thin prefill 256 x1.01 / 512 x1.05 / short-context decode x1.01-1.02 (bandwidth floor); corrected table to the user; next prefill 256 / 512 GEMM tiles.
+- 2026-12-06 22:35 (L2 Mac widen) ab_own_arms.py (in-process setting arms, committed; tiny test o 256: 32x32 small tile x1.09 vs 64x64 big); full tile arms (big / small 32x32 / 64x32 / 32x64) at 256 / 512 rows running.
