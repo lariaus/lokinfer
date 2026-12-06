@@ -320,3 +320,8 @@ same command buffers (same clock state); GPU timestamps; median of 7-9 rounds.
   already at the published state of the art. The remaining technique: the hardware SIMD async copy (device ->
   threadgroup tiles; MFA relied on it on M1 / M2, emulated on M3 / M4) = a new GEMM core (multi-day, uncertain few-%
   gain on the small-row cells) -> proposed to the user, not started.
+- SIMD async copy for a new core: NOT started (2026-12-07). Research: the intrinsic (`__metal_simdgroup_async_copy_2d`)
+  is undocumented, reached through a community-reverse-engineered declaration bound to an AIR intrinsic (Turner's
+  HackingAIR gist); Apple appears to have moved to a threadgroup-level API on M4 (reverse-engineering blog); Modular's
+  docs say their Apple async-copy path falls back to synchronous loads. Shipping kernels on it = depending on
+  undocumented, possibly removed compiler behaviour -> left to the user.

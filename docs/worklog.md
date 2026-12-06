@@ -2010,3 +2010,4 @@ Night (phone back, autonomous):
 - 2026-12-07 07:45 (Mac margin) bigger big tiles never win (ties at 2048); tiles exhausted; next: split residual / rmsnorm cost of the plain GEMMs.
 - 2026-12-07 08:20 (Mac margin) split-K threshold negative; Mac GEMM levers exhausted short of a new core design; iOS compile check of the iPhone small-tile kernels next.
 - 2026-12-07 08:50 (Mac margin) dead-epilogue check (no register change); research: we are at the published Apple GEMM state of the art; new async-copy GEMM core proposed to the user.
+- 2026-12-07 09:10 async-copy core not started (undocumented intrinsic, removed on M4) -> user's call; full Mac fast suite running as a regression check of today's defaults.
