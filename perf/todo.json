@@ -71,7 +71,7 @@
     },
     {
      "status": "doing",
-     "title": "iPhone 1B: L1 CLOSED; L2 19 / 19 #1 recorded; L3 E2E: trial fixed a stale model export (chat-short TTFT 69 -> 31.5 ms), recorded session next"
+     "title": "iPhone 1B: L1 CLOSED; L2 19 / 19 #1 (llama.cpp re-recorded on b13039, x1.07-2.08); L3 E2E recorded session running"
     },
     {
      "status": "doing",

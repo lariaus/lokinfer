@@ -2042,3 +2042,4 @@ Night (phone back, autonomous):
 - 2026-12-10 05:00 (iPhone L2, 1 h 30) 48@1199 profiled (attention on 16 threadgroups) -> f16.attn_blk_small 17-128:1 (new option, LokiHost redeployed): 26.2 -> 25.85-25.90 ms recorded (x1.02 vs MLX Swift); prof-lokinfer takes "prefill T@P". Thin-GEMM K-split A/B next.
 - 2026-12-10 06:10 (iPhone L2, 1 h) thin-GEMM K split + shifted last block at 48@1199: no gain (rejected). L2 recorded 19 / 19 #1 -> Level 3 next.
 - 2026-12-10 06:45 (iPhone L3, 30 min) E2E trial found a stale 12-03 model export (chat-short TTFT 69 vs 31.5 ms after re-export); iphone_baselines now re-exports before every lokinfer session.
+- 2026-12-07 00:55 (iPhone L2 -> L3, 20 min) 19 L2 llama.cpp rows re-recorded on b13039 (no phone gain; L2 stays 19 / 19 #1, x1.07-2.08); two cold-install 10002 launch failures, rerun clean. L3 recorded session started.

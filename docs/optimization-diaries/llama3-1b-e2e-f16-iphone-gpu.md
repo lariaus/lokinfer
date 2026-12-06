@@ -767,3 +767,8 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
 - f16.tensor_thin_shift (new, opt-in): last row block shifted back to a full 32-row tile (rows 16-47 at M = 48) so it
   takes the full-tile path: 26.19 / 26.18 vs 25.89 / 25.98 (+1.1 %, rejected; output checks pass). The edge path (A
   as a device view) was not the cost; the extra 16 rows of matrix work are.
+- llama.cpp b13039 (L2 baseline app rebuilt; release notes promised Metal decode +3-35 % on Macs via chunked command
+  buffers, #32947): on the iPhone forward pass it brings nothing. Cooled re-record, all 19 shapes: decode 23.6-26.6 ms
+  (b12125: 23.1-26.1), prefill within 1 % except 16 / 128 (+10 %, slower). lokinfer stays 19 / 19 #1, x1.07 (decode
+  C=2176) to x2.08 (prefill 2048 @ 6144). The 4.5 % E2E decode gain seen earlier on LlamaE2E is therefore pipeline-side
+  (sampling / command-buffer scheduling between tokens), not the per-token forward pass: watch TPOT in L3.
