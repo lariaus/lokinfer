@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-07 08:50",
+ "updated": "2026-12-09 05:40",
  "items": [
   {
    "status": "doing",
@@ -71,7 +71,7 @@
     },
     {
      "status": "doing",
-     "title": "iPhone 1B L1: thin GEMM wins 48-row chains (x1.03 round 1); blkp attention x1.016 @2048 / x0.997 @6144; confirming + big Q K^T op"
+     "title": "iPhone 1B L1: ALL 5 gate losers at parity or better vs MLX Swift (same session): chains 48 x1.01-1.03 (thin GEMM), attention 2048@2048/4096/6144 x1.09 / x1.03-1.05 / x1.007-1.009 (blkpqf, adopted); re-recording every prefill-attention shape, then L2"
     },
     {
      "status": "doing",

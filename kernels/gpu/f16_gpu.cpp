@@ -3583,6 +3583,7 @@ struct GqaState {
   MTL::ComputePipelineState* tensorA[2] = {};      // its compile-time aligned twin (f16.attn_tensor_aligned, 2026-12-01)
   MTL::ComputePipelineState* tensor2[2] = {};  // f16.attn_tensor_gqa2: both q heads of a kv head per simdgroup (I4.60d)
   uint32_t tensorSg = 4;                            // simdgroups (16 query rows each) per threadgroup (f16.attn_tensor_sg)
+  uint32_t tensorSgH[2] = {0, 0};                   // per head dim override (f16.attn_blk_sg for the hd-64 blk kernels)
   uint32_t tensorXp = 1;                            // f16.attn_tensor_xpack: q heads per threadgroup (1 or 4)
   // f16.attn_xpack_max_t (2026-12-01, L8.23): chunks of at most this many rows run the 4-head-packed tensor kernel
   // (iPhone 48 @ 1199: 0.164-0.189 vs 0.247-0.346 ms for the removed MLX attention port; slower than v7 at 2048 rows)
@@ -3923,11 +3924,18 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
         if (kernelSetting(pc, "f16.attn_tensor_aligned", "1") == "1")
           s->tensorA[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v" + tv + "a_hd64", true);
       }
-      if (!kb64 && (tv == "blk" || tv == "blkp" || tv == "blkq" || tv == "blkpq") && h == 0) {  // block-uniform kernel (MLX attention_nax's loop design), 2026-12-08; q = one big Q K^T op
-        const std::string b = tv == "blk" ? "" : tv == "blkp" ? "p" : tv == "blkq" ? "q" : "pq";
+      if (!kb64 && (tv == "blk" || tv == "blkp" || tv == "blkq" || tv == "blkpq" || tv == "blkpqv" || tv == "blkpqw" || tv == "blkpqh" || tv == "blkpqf") && h == 0) {  // block-uniform kernel (MLX attention_nax's loop design), 2026-12-08; q = one big Q K^T op; v = one big P V op (2026-12-09)
+        const std::string b = tv.substr(3);
         s->tensor[h] = pc.gpu->pipeline("lk_f16t_attn_blk_nax" + (b.empty() ? std::string() : "_" + b) + "_hd64");
         if (kernelSetting(pc, "f16.attn_tensor_aligned", "1") == "1")
           s->tensorA[h] = pc.gpu->pipeline("lk_f16t_attn_blk_nax_" + b + "a_hd64", true);
+      }
+      if (!kb64 && tv == "b64" && h == 0)  // 64-key block-uniform kernel (2026-12-09); no aligned twin (the host's
+        s->tensor[h] = pc.gpu->pipeline("lk_f16t_attn_b64_nax_hd64");  // (pos + t) % 32 rule does not cover 64-key blocks)
+      if (!kb64 && (tv.rfind("blk", 0) == 0 || tv == "b64") && h != 0) {  // the block-uniform kernels are hd 64 only: other head dims keep v7
+        s->tensor[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v7_hd" + std::string(hds[h]));
+        if (kernelSetting(pc, "f16.attn_tensor_aligned", "1") == "1")
+          s->tensorA[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v7a_hd" + std::string(hds[h]), true);
       }
       if (!kb64 && tv == "2055" && h == 0) {  // FA3-style pipelined Q K^T (2026-12-08), hd 64
         s->tensor[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v2055_hd64");
@@ -3966,6 +3974,13 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
   if (std::string v = kernelSetting(pc, "f16.attn_tensor_sg"); !v.empty()) {
     const long n = std::strtol(v.c_str(), nullptr, 10);
     if (n == 1 || n == 2 || n == 4 || n == 8) s->tensorSg = uint32_t(n);
+  }
+  // f16.attn_blk_sg (2026-12-09): simdgroups per threadgroup for the hd-64 block-uniform kernels (f16.attn_tensor_variant
+  // blk*); 4 beat 8 at 2048 @ 2048 / 4096 / 6144 on the iPhone. Other head dims keep f16.attn_tensor_sg (v7).
+  for (int h = 0; h < 2; ++h) s->tensorSgH[h] = s->tensorSg;
+  if (kernelSetting(pc, "f16.attn_tensor_variant", "7").rfind("blk", 0) == 0) {
+    const long n = std::strtol(kernelSetting(pc, "f16.attn_blk_sg", "4").c_str(), nullptr, 10);
+    if (n == 1 || n == 2 || n == 4 || n == 8) s->tensorSgH[0] = uint32_t(n);
   }
   for (int h = 0; h < 2 && s->usePair; ++h)
     if (!(s->pair[h] = pc.gpu->pipeline(std::string("lk_f16o_attn_gqa_pair_hd") + hds[h]))) s->usePair = false;  // opt-in: no Mac gain (2026-11-10), iPhone A/B open
@@ -4133,9 +4148,10 @@ void runOptGqa(ExecCtx& ctx, const KernelArgs& a) {
         ctx.error = "f16.attn_tensor_xpack: q_heads % 4 / attn_tensor_sg >= 4 required";
         return;
       }
-      const uint32_t rows = 16 * s->tensorSg / xp;  // query rows per threadgroup per head
+      const uint32_t sgh = xp == 1 ? s->tensorSgH[hi] : s->tensorSg;
+      const uint32_t rows = 16 * sgh / xp;  // query rows per threadgroup per head
       g.dispatchThreadgroups(s->tensorA[hi] && (pos + t) % 32 == 0 ? s->tensorA[hi] : s->tensor[hi], (u32(t) + rows - 1) / rows,
-                             qHeads / xp, 1, 32 * s->tensorSg, 1, 1);
+                             qHeads / xp, 1, 32 * sgh, 1, 1);
     }
     else if (s->usePair && (qHeads / kvHeads) % 2 == 0)  // 2 x nsg simdgroups: both q heads of a kv head
       g.dispatchThreadgroups(s->pair[hi], (u32(t) + rows - 1) / rows, qHeads / 2, 1, 2 * 32 * nsg, 1, 1);

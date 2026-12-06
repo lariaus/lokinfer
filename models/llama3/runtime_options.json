@@ -51,6 +51,11 @@
  },
  "mac-cpu": {},
  "iphone-gpu": {
+  "f16.tensor_thin": "2-64",
+  "f16.tensor_thin_ks": "2",
+  "_why_f16.tensor_thin": "2026-12-09 (iPhone L1, own thin GEMM lk_f16t_gemm_thin: one matmul2d 32x32x64 per K chunk, weights as MPP device views, K split over 2 simdgroups, after MLX thin's design): chained races vs MLX Swift in the same session, cooled per case: chainm mlp:48 4.17-4.18 vs 4.23-4.28 ms (x1.01-1.02; default 5.00-5.11), attn:48 1.127-1.134 vs 1.157-1.160 (x1.02-1.03; default 1.47). Float64 error identical to the default at 17 / 37 / 48 / 64 rows. Rows >= 65 and decode (GEMV) unchanged.",
+  "f16.attn_tensor_variant": "blkpqf",
+  "_why_f16.attn_tensor_variant": "2026-12-09 (iPhone L1, deep-position prefill attention, own code): blkpqf = block-uniform kernel (every simdgroup walks the threadgroup's key blocks; masking only on diagonal / key-end blocks) + Q K^T of a 32-key block as ONE matmul2d(16, 32, 64) (Q resident in the op's left cooperative tensor, K as an MPP device view) + exact softmax savings (max on raw scores, scale folded into exp2, O rescale skipped when no max moved), non-relaxed matmuls, half P (lossless: float64 error = v7's), 4 simdgroups (f16.attn_blk_sg). Same-session races vs MLX Swift, cooled per case, 3 arms each (ms): 2048 @ 2048 5.111-5.116 vs 5.561-5.596 (x1.09), @ 4096 8.399-8.406 vs 8.676-8.781 (x1.03-1.05), @ 6144 11.960-11.968 vs 12.049-12.069 (x1.007-1.009); v7 was 5.74 / 9.63 / 13.75. Chunks <= 128 rows keep the xpack kernel; other head dims keep v7. Rejected on the way: one big P V op (direct reuse not supported non-relaxed on the A20; threadgroup round trip x2.3; V as device view +16 %), 64-key blocks (+7 %), 8 simdgroups.",
   "f16.attn_keys_per_split": "keys<=4096:0; *:512",
   "f16.swiglu_split": "*:fused",
   "_why_f16.swiglu_split": "2026-12-07 (iPhone L1, chained race vs MLX Swift): with the small one-simdgroup tile (f16.tensor_small_max_rows) the fused SwiGLU path wins at every row count (128-row gate|up chain 15.33 -> 6.11 ms: the split path was the slow one); was rows<=128:split.",

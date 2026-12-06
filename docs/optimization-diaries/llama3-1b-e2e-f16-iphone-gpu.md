@@ -695,3 +695,41 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
     x1.03 / x1.03 vs MLX Swift. FIRST WIN on both 48-row losers. The lever is the big MPP op (one 32x32x64 run instead
     of 8 x (16x32x16) hand-fed runs): the 16x32x16 device-view variant (devb) gained nothing, so it is not the device
     load path alone. Confirmation vs MLX Swift in the same session + float64 check queued.
+
+### 2026-12-09 02:40 -- big Q K^T op in the block-uniform attention (blkq / blkpq)
+
+- Change: in lk_f16t_attn_blk_nax, Q K^T of a whole 32-key block as ONE matmul2d(16, 32, 64) (Q loaded once into the
+  op's left cooperative tensor, the K block handed to MPP as a device view; destination copied into the score
+  fragments). Edge blocks keep the hand-fed 16x32x16 path. Same lesson as the thin GEMM: one big MPP op beats many
+  small hand-fed ones.
+- Correctness: float64 errors equal to v7's on 37 / 64 / 96 / 128 / 300 rows; max |diff| vs v7 <= 1.2e-4 at 2048 rows.
+- One cooled round, ms (default v7 / blkp sg4 / blkpq sg4 / blkpq sg8; MLX Swift from the earlier session):
+  2048 @ 2048 5.74 / 5.316 / 5.305 / 5.435 (5.564); @ 4096 9.63 / 8.721 / 8.531 / 8.794 (9.016);
+  @ 6144 13.75 / 12.147 / 12.112 / 12.160 (12.110). 4 simdgroups beat 8 everywhere.
+- Verdict: blkpq sg4 wins 2048 / 4096 by ~5 %, 6144 is a tie (x0.9998): not parity with margin yet.
+- Next: blkpqv -- P V as ONE matmul2d(16, 64, 32), the softmaxed score cooperative tensor reused as its float left
+  input (Apple WWDC26 session 330 attention pattern), V as a device view; P stays float (no half rounding).
+
+### 2026-12-09 03:30 -- one big P V op: reuse of the score cooperative tensor (blkpqv / blkpqw)
+
+- Search first: Apple WWDC26 session 330 (Metal tensors attention: Q K^T destination reused as the P V left input
+  after `is_compatible_as_left_input<float, half, float>(ct)`, else store + reload through threadgroup memory);
+  mlx-mfa notes on NAX-direct attention; the MPP header (MPPTensorOpsMatMul2dImpl.h: the reuse is a runtime
+  cooperative-tensor copy, valid only when the runtime compatibility check says so).
+- blkpqv (direct reuse, lossless = non-relaxed): WRONG results (max |diff| 4.3 at 2048 rows). A tripwire showed
+  `is_compatible_as_left_input` returns FALSE on the A20 for the non-relaxed (16, 32, 64) float destination -> (16, 64,
+  32) float left. Same root cause as the earlier "non-relaxed float-left layout differs" note. O's row mapping was fine.
+- blkpqw (Apple's fallback: store the scores to threadgroup memory, reload as the left input): correct (float64 error
+  3.0e-5 vs v7's 3.5e-5 at 300 rows: P stays float) but 28.2 ms at 2048 @ 6144 (x2.3 slower). Rejected.
+- Next: blkpqh -- half P filled by hand into the big op's left cooperative tensor (blkp's rounding, no conversion).
+
+### 2026-12-09 04:30 -- big P V op, hand-filled half P (blkpqh) / exact softmax savings (blkpqf)
+
+- blkpqh (half P written by hand into the left cooperative tensor of ONE matmul2d(16, 64, 32), V as a device view):
+  correct (bit-equal to blkpq) but 14.1 ms at 2048 @ 6144 (+16 %), 10.3 @ 4096, 6.3 @ 2048. V as an MPP device view
+  stays slow on the A20 (same as the device-tensor K / V result of 12-08). Rejected.
+- blkpqf (blkpq + FS: row max on the raw scores, softmax scale folded into exp2(fma(s, qs, -m qs)), O rescale skipped
+  when no row max of the simdgroup moved -- exact: a multiply by 1): 2048 @ 2048 / 4096 / 6144 5.114-5.116 /
+  8.369-8.376 / 11.867-11.895 ms vs blkpq 5.31 / 8.53 / 12.05-12.12 (-1.8 .. -3.7 %). Float64 errors = v7's.
+- vs MLX Swift (earlier same-day sessions: 5.59-5.60 / 8.73-8.78 / 12.03-12.07): x1.09 / x1.04-1.05 / x1.013.
+- Next: 64-key blocks (one 16 x 64 x 64 Q K^T op, reductions / rescale per 64 keys), then a same-session confirmation.

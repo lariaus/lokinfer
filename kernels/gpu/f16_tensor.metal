@@ -1290,7 +1290,14 @@ template [[host_name("lk_f16t_attn_gqa_nax_v786439a_hd64")]] [[kernel]] decltype
 // as ONE matmul2d(16, 32, HD) -- Q in the op's left cooperative tensor (loaded once from a device view), the K block
 // handed to MPP as a device view; the destination is copied into the 16x32 score fragments (same lane layout as the
 // (16, 32, 16) op: checked on the phone against v7). Edge blocks keep the hand-fed path.
-template <int HD, int AL, bool R, bool BQ = false>
+// BV (2026-12-09, Apple's WWDC26 Metal-tensors attention pattern): the softmaxed Q K^T destination cooperative tensor
+// is reused as the float left input of ONE matmul2d(16, HD, 32) for P V, the V block handed to MPP as a device view,
+// O kept as that op's destination cooperative tensor (P stays float: no half rounding of P).
+// BV 1: direct reuse (is_compatible path); BV 2: through threadgroup memory (Apple's fallback path).
+// FS (2026-12-09, exact per-block savings): row max on the raw scores, the softmax scale folded into the exp2 argument
+// (exp2(fma(s, qs, -m qs)): no 16 score multiplies), and the O rescale skipped when no row max of the simdgroup moved
+// (fac == 1 exactly: a multiply by 1 is the identity).
+template <int HD, int AL, bool R, bool BQ = false, int BV = 0, bool FS = false>
 [[kernel]] void lk_f16t_attn_blk_nax(const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]],
                                      const device half* vc [[buffer(2)]], const device long* pos [[buffer(3)]],
                                      device half* out [[buffer(4)]], constant LktGqaParams& p [[buffer(5)]],
@@ -1331,6 +1338,26 @@ template <int HD, int AL, bool R, bool BQ = false>
     bq_ten qv(const_cast<device half*>(qb), bq_ext(HD, max(1, int(qrows))), metal::array<int32_t, 2>{1, ldq});
     bq_a.load(qv);
   }
+  auto sc_ = bq_op.template get_destination_cooperative_tensor<remove_addrspace_t<decltype(bq_a)>, bq_ten, float>();
+  constexpr auto sv_desc = mpp::tensor_ops::matmul2d_descriptor(16, HD, 32, false, false, R,
+                                                                 mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate);
+  mpp::tensor_ops::matmul2d<sv_desc, execution_simdgroup> sv_op;
+  using sv_l = remove_addrspace_t<decltype(sv_op.template get_left_input_cooperative_tensor<float, half, float>())>;
+  mpp::tensor_ops::matmul2d<sv_desc, execution_simdgroup> sv_op4;
+  using sv_l4 = remove_addrspace_t<decltype(sv_op4.template get_left_input_cooperative_tensor<half, half, float>())>;
+  using sv_lx = metal::conditional_t<BV == 4, sv_l4, sv_l>;
+  auto Oc = sv_op.template get_destination_cooperative_tensor<sv_lx, bq_ten, float>();
+  threadgroup float ptg[BV == 2 ? 8 * 16 * 32 : 1];
+  ushort ofi[HD / 2];  // which of the lane's two rows each O element is
+  if constexpr (BV) {
+    LKT_UNROLL
+    for (ushort i = 0; i < Oc.get_capacity(); i++) {
+      Oc[i] = 0.0f;
+      const auto ix = Oc.get_multidimensional_index(i);
+      ofi[i] = ix[1] >= 8 ? 1 : 0;
+      if ((ix[1] & 7) != sc.y && Oc.is_valid_element(i)) ofi[i] = 2;  // tripwire: the lane holds a row it has no stats for
+    }
+  }
   LKT_NO_UNROLL
   for (uint kb = 0; kb < nkb; kb++, kp += 32 * ldk, vp += 32 * ldk) {
     const uint k0 = kb * 32;
@@ -1339,7 +1366,6 @@ template <int HD, int AL, bool R, bool BQ = false>
     lkt_ffrag S[2] = {lkt_ffrag(0.0f), lkt_ffrag(0.0f)};
     if (BQ && kfull) {
       bq_ten kv(const_cast<device half*>(kp), bq_ext(HD, 32), metal::array<int32_t, 2>{1, ldk});
-      auto sc_ = bq_op.template get_destination_cooperative_tensor<remove_addrspace_t<decltype(bq_a)>, bq_ten, float>();
       bq_op.run(bq_a, kv, sc_);
       LKT_UNROLL
       for (short i = 0; i < 8; i++) S[0][i] = sc_[i], S[1][i] = sc_[8 + i];
@@ -1358,8 +1384,10 @@ template <int HD, int AL, bool R, bool BQ = false>
       }
       lkt_fmma<true, R>(S[0], S[1], qf, b0, b1);
     }
-    LKT_UNROLL
-    for (short b = 0; b < 2; b++) S[b] *= qs;
+    if (!FS) {
+      LKT_UNROLL
+      for (short b = 0; b < 2; b++) S[b] *= qs;
+    }
     if (kb >= kb_mask || !kfull) {  // the diagonal / the key end: finite-minimum mask
       LKT_UNROLL
       for (short b = 0; b < 2; b++)
@@ -1380,24 +1408,53 @@ template <int HD, int AL, bool R, bool BQ = false>
       m = max(m, simd_shuffle_xor(m, ushort(1)));
       m = max(m, simd_shuffle_xor(m, ushort(8)));
       float ls = 0.0f;
+      const float mq = FS ? m * qs : m;
       LKT_UNROLL
       for (short b = 0; b < 2; b++)
         LKT_UNROLL
         for (short j = 0; j < 4; j++) {
-          const float e = exp2(S[b][i * 4 + j] - m);
+          const float e = FS ? exp2(fma(S[b][i * 4 + j], qs, -mq)) : exp2(S[b][i * 4 + j] - m);
           S[b][i * 4 + j] = e;
           ls += e;
         }
-      fac[i] = exp2(mx[i] - m);
+      fac[i] = FS ? (mx[i] == m ? 1.0f : exp2((mx[i] - m) * qs)) : exp2(mx[i] - m);
       mx[i] = m;
       ls += simd_shuffle_xor(ls, ushort(1));
       ls += simd_shuffle_xor(ls, ushort(8));
       sm[i] = sm[i] * fac[i] + ls;
     }
-    LKT_UNROLL
-    for (short c = 0; c < NC; c++)
+    if constexpr (BV) {
       LKT_UNROLL
-      for (short e = 0; e < 8; e++) O[c][e] *= fac[e >> 2];
+      for (short i = 0; i < 8; i++) sc_[i] = S[0][i], sc_[8 + i] = S[1][i];
+      LKT_UNROLL
+      for (ushort i = 0; i < Oc.get_capacity(); i++) Oc[i] *= ofi[i] == 2 ? NAN : fac[ofi[i]];
+      bq_ten vv(const_cast<device half*>(vp), bq_ext(HD, kfull ? 32 : int(kend - k0)), metal::array<int32_t, 2>{1, ldk});
+      if constexpr (BV == 4) {  // half P filled by hand into the big op's left cooperative tensor (blkp's rounding)
+        auto pin = sv_op4.template get_left_input_cooperative_tensor<half, half, float>();
+        LKT_UNROLL
+        for (short i = 0; i < 8; i++) pin[i] = half(S[0][i]), pin[8 + i] = half(S[1][i]);
+        sv_op4.run(pin, vv, Oc);
+      } else if constexpr (BV == 1) {
+        simdgroup_barrier(mem_flags::mem_none);
+        if (!sv_op.template is_compatible_as_left_input<float, half, float>(sc_)) ofi[0] = 2;  // tripwire: NaN output
+        auto pin = sv_op.template get_left_input_cooperative_tensor<float, half, float>(sc_);
+        sv_op.run(pin, vv, Oc);
+      } else {
+        metal::tensor<threadgroup float, bq_ext, metal::tensor_inline> pt(ptg + sg * 512, bq_ext(32, 16), metal::array<int32_t, 2>{1, 32});
+        sc_.store(pt);
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        auto pin = sv_op.template get_left_input_cooperative_tensor<float, half, float>();
+        pin.load(pt);
+        sv_op.run(pin, vv, Oc);
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+      }
+      continue;
+    }
+    if (!FS || !simd_all(fac[0] == 1.0f && fac[1] == 1.0f))
+      LKT_UNROLL
+      for (short c = 0; c < NC; c++)
+        LKT_UNROLL
+        for (short e = 0; e < 8; e++) O[c][e] *= fac[e >> 2];
     simdgroup_barrier(mem_flags::mem_none);
     LKT_UNROLL
     for (short c2 = 0; c2 < NC; c2 += 2)
@@ -1425,6 +1482,17 @@ template <int HD, int AL, bool R, bool BQ = false>
   }
   threadgroup_barrier(mem_flags::mem_none);
   device half* ob = out + size_t(r0) * ldq + h * HD;
+  if constexpr (BV) {
+    const float inv[2] = {1.0f / sm[0], 1.0f / sm[1]};
+    LKT_UNROLL
+    for (ushort i = 0; i < Oc.get_capacity(); i++) {
+      if (!Oc.is_valid_element(i)) continue;
+      const auto ix = Oc.get_multidimensional_index(i);  // [0] = column, [1] = row
+      if (ix[1] >= qrows) continue;
+      ob[ix[1] * ldq + ix[0]] = half(ofi[i] == 2 ? NAN : Oc[i] * inv[ofi[i]]);
+    }
+    return;
+  }
   LKT_UNROLL
   for (short i = 0; i < 2; i++) {
     const short row = sc.y + 8 * i;
@@ -1444,6 +1512,14 @@ template [[host_name("lk_f16t_attn_blk_nax_q_hd64")]] [[kernel]] decltype(lk_f16
 template [[host_name("lk_f16t_attn_blk_nax_qa_hd64")]] [[kernel]] decltype(lk_f16t_attn_blk_nax<64, 1, true, true>) lk_f16t_attn_blk_nax<64, 1, true, true>;
 template [[host_name("lk_f16t_attn_blk_nax_pq_hd64")]] [[kernel]] decltype(lk_f16t_attn_blk_nax<64, 0, false, true>) lk_f16t_attn_blk_nax<64, 0, false, true>;
 template [[host_name("lk_f16t_attn_blk_nax_pqa_hd64")]] [[kernel]] decltype(lk_f16t_attn_blk_nax<64, 1, false, true>) lk_f16t_attn_blk_nax<64, 1, false, true>;
+template [[host_name("lk_f16t_attn_blk_nax_pqv_hd64")]] [[kernel]] decltype(lk_f16t_attn_blk_nax<64, 0, false, true, 1>) lk_f16t_attn_blk_nax<64, 0, false, true, 1>;
+template [[host_name("lk_f16t_attn_blk_nax_pqva_hd64")]] [[kernel]] decltype(lk_f16t_attn_blk_nax<64, 1, false, true, 1>) lk_f16t_attn_blk_nax<64, 1, false, true, 1>;
+template [[host_name("lk_f16t_attn_blk_nax_pqh_hd64")]] [[kernel]] decltype(lk_f16t_attn_blk_nax<64, 0, false, true, 4>) lk_f16t_attn_blk_nax<64, 0, false, true, 4>;
+template [[host_name("lk_f16t_attn_blk_nax_pqha_hd64")]] [[kernel]] decltype(lk_f16t_attn_blk_nax<64, 1, false, true, 4>) lk_f16t_attn_blk_nax<64, 1, false, true, 4>;
+template [[host_name("lk_f16t_attn_blk_nax_pqf_hd64")]] [[kernel]] decltype(lk_f16t_attn_blk_nax<64, 0, false, true, 0, true>) lk_f16t_attn_blk_nax<64, 0, false, true, 0, true>;
+template [[host_name("lk_f16t_attn_blk_nax_pqfa_hd64")]] [[kernel]] decltype(lk_f16t_attn_blk_nax<64, 1, false, true, 0, true>) lk_f16t_attn_blk_nax<64, 1, false, true, 0, true>;
+template [[host_name("lk_f16t_attn_blk_nax_pqw_hd64")]] [[kernel]] decltype(lk_f16t_attn_blk_nax<64, 0, false, true, 2>) lk_f16t_attn_blk_nax<64, 0, false, true, 2>;
+template [[host_name("lk_f16t_attn_blk_nax_pqwa_hd64")]] [[kernel]] decltype(lk_f16t_attn_blk_nax<64, 1, false, true, 2>) lk_f16t_attn_blk_nax<64, 1, false, true, 2>;
 template [[host_name("lk_f16t_attn_gqa_nax_v7a_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 7, 1>) lk_f16t_attn_gqa_nax<128, 32, 1, 7, 1>;
 // QR variants (2026-12-03): v7 + Q re-read per KV block; gqa2r = 2 q heads per simdgroup sharing each K / V fragment
 template [[host_name("lk_f16t_attn_gqa_nax_v7r_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 7, 0, 1, true>) lk_f16t_attn_gqa_nax<64, 32, 1, 7, 0, 1, true>;
@@ -3196,3 +3272,161 @@ LKT_GEMV_MX("mx8", 88, "_v32", 32)
 LKT_GEMV_MX("mx4", 84, "", 16)
 LKT_GEMV_MX("mx4", 84, "_v32", 32)
 
+
+// ---- 64-key block-uniform prefill attention (2026-12-09, iPhone L1 2048 @ 6144 loser) --------------------------------
+// lk_f16t_attn_blk_nax (blkpq + FS) with 64-key blocks: Q K^T of a whole block as ONE matmul2d(16, 64, HD) (Q in the
+// op's left cooperative tensor, loaded once; K handed to MPP as a device view), so the row max / sum shuffles, the online
+// rescale and the loop overhead run once per 64 keys instead of per 32 (at 2048 @ 6144 our per-key-block cost was ~5 %
+// above MLX Swift's while the fixed cost was lower). Lossless: non-relaxed matmuls, P rounded to half for P V exactly as
+// blkp (hand-fed 16 x 32 x 16 ops; the float-left reuse is not supported non-relaxed on the A20). Edge blocks (key end)
+// hand-fed with guarded loads. FS: max on raw scores, scale folded into exp2, rescale skipped when no max moved.
+template <int HD, int AL>
+[[kernel]] void lk_f16t_attn_b64_nax(const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]],
+                                     const device half* vc [[buffer(2)]], const device long* pos [[buffer(3)]],
+                                     device half* out [[buffer(4)]], constant LktGqaParams& p [[buffer(5)]],
+                                     uint2 tg [[threadgroup_position_in_grid]], ushort lane [[thread_index_in_simdgroup]],
+                                     ushort sg [[simdgroup_index_in_threadgroup]],
+                                     ushort nsg [[simdgroups_per_threadgroup]]) {
+  constexpr int NC = HD / 16, KB = 64, NS = KB / 16;
+  constexpr float kMin = -3.0e38f;
+  const long pos0 = pos[0];
+  const uint h = tg.y;
+  if (h >= p.q_heads || pos0 < 0 || pos0 + long(p.t) > long(p.cap)) return;
+  const uint bq = 16 * nsg, nqb = (p.t + bq - 1) / bq, q0 = (nqb - 1 - tg.x) * bq;
+  const uint r0 = q0 + sg * 16;
+  const int ldq = int(p.q_heads) * HD, ldk = int(p.kv_heads) * HD;
+  const uint kvh = h / (p.q_heads / p.kv_heads), p0 = uint(pos0);
+  const uint kend = p0 + min(p.t, q0 + bq);
+  const uint kdiag = p0 + q0;
+  const uint nkb = (kend + KB - 1) / KB, kb_mask = kdiag / KB;
+  const short2 sc = lkt_coord(lane);
+  const float qs = p.scale * M_LOG2E_F;
+  const short qrows = r0 < p.t ? short(min(16u, p.t - r0)) : short(0);
+  const bool qfull = qrows == 16;
+  const device half* qb = q + size_t(r0) * ldq + h * HD;
+  const device half* kp = kc + kvh * HD;
+  const device half* vp = vc + kvh * HD;
+  lkt_ffrag O[NC];
+  LKT_UNROLL
+  for (short c = 0; c < NC; c++) O[c] = lkt_ffrag(0.0f);
+  float mx[2] = {kMin, kMin}, sm[2] = {0.0f, 0.0f};
+  const long rowpos[2] = {pos0 + long(r0 + sc.y), pos0 + long(r0 + sc.y + 8)};
+  using bq_ext = metal::dextents<int32_t, 2>;
+  using bq_ten = metal::tensor<device half, bq_ext, metal::tensor_inline>;
+  constexpr auto bq_desc = mpp::tensor_ops::matmul2d_descriptor(16, KB, HD, false, true, false,
+                                                                 mpp::tensor_ops::matmul2d_descriptor::mode::multiply);
+  mpp::tensor_ops::matmul2d<bq_desc, execution_simdgroup> bq_op;
+  auto bq_a = bq_op.template get_left_input_cooperative_tensor<half, half, float>();
+  {
+    bq_ten qv(const_cast<device half*>(qb), bq_ext(HD, max(1, int(qrows))), metal::array<int32_t, 2>{1, ldq});
+    bq_a.load(qv);
+  }
+  auto sc_ = bq_op.template get_destination_cooperative_tensor<remove_addrspace_t<decltype(bq_a)>, bq_ten, float>();
+  LKT_NO_UNROLL
+  for (uint kb = 0; kb < nkb; kb++, kp += KB * ldk, vp += KB * ldk) {
+    const uint k0 = kb * KB;
+    const bool kfull = AL || k0 + KB <= kend;
+    short kr[NS];
+    LKT_UNROLL
+    for (short b = 0; b < NS; b++) kr[b] = short(clamp(int(kend) - int(k0) - 16 * b, 0, 16));
+    lkt_ffrag S[NS];
+    if (kfull) {
+      bq_ten kv(const_cast<device half*>(kp), bq_ext(HD, KB), metal::array<int32_t, 2>{1, ldk});
+      bq_op.run(bq_a, kv, sc_);
+      LKT_UNROLL
+      for (short b = 0; b < NS; b++)
+        LKT_UNROLL
+        for (short i = 0; i < 8; i++) S[b][i] = sc_[8 * b + i];
+    } else {
+      LKT_UNROLL
+      for (short b = 0; b < NS; b++) S[b] = lkt_ffrag(0.0f);
+      LKT_NO_UNROLL
+      for (short c = 0; c < NC; c++) {
+        lkt_hfrag qf;
+        if (qfull) lkt_fload(qf, qb + c * 16, ldq, sc);
+        else lkt_fload_safe(qf, qb + c * 16, ldq, sc, qrows, short(16));
+        LKT_UNROLL
+        for (short b = 0; b < NS; b += 2) {
+          lkt_hfrag b0, b1;
+          lkt_fload_safe(b0, kp + (16 * b) * ldk + c * 16, ldk, sc, kr[b], short(16));
+          lkt_fload_safe(b1, kp + (16 * b + 16) * ldk + c * 16, ldk, sc, kr[b + 1], short(16));
+          lkt_fmma<true, false>(S[b], S[b + 1], qf, b0, b1);
+        }
+      }
+    }
+    if (kb >= kb_mask || !kfull) {
+      LKT_UNROLL
+      for (short b = 0; b < NS; b++)
+        LKT_UNROLL
+        for (short e = 0; e < 8; e++) {
+          const long ka = long(k0 + 16 * b + sc.x + (e & 3));
+          if (ka >= long(kend) || ka > rowpos[e >> 2]) S[b][e] = kMin;
+        }
+    }
+    float fac[2];
+    LKT_UNROLL
+    for (short i = 0; i < 2; i++) {
+      float m = mx[i];
+      LKT_UNROLL
+      for (short b = 0; b < NS; b++)
+        LKT_UNROLL
+        for (short j = 0; j < 4; j++) m = max(m, S[b][i * 4 + j]);
+      m = max(m, simd_shuffle_xor(m, ushort(1)));
+      m = max(m, simd_shuffle_xor(m, ushort(8)));
+      const float mq = m * qs;
+      float ls = 0.0f;
+      LKT_UNROLL
+      for (short b = 0; b < NS; b++)
+        LKT_UNROLL
+        for (short j = 0; j < 4; j++) {
+          const float e = exp2(fma(S[b][i * 4 + j], qs, -mq));
+          S[b][i * 4 + j] = e;
+          ls += e;
+        }
+      fac[i] = mx[i] == m ? 1.0f : exp2((mx[i] - m) * qs);
+      mx[i] = m;
+      ls += simd_shuffle_xor(ls, ushort(1));
+      ls += simd_shuffle_xor(ls, ushort(8));
+      sm[i] = sm[i] * fac[i] + ls;
+    }
+    if (!simd_all(fac[0] == 1.0f && fac[1] == 1.0f))
+      LKT_UNROLL
+      for (short c = 0; c < NC; c++)
+        LKT_UNROLL
+        for (short e = 0; e < 8; e++) O[c][e] *= fac[e >> 2];
+    simdgroup_barrier(mem_flags::mem_none);
+    LKT_UNROLL
+    for (short b = 0; b < NS; b++) {
+      lkt_hfrag ph;
+      LKT_UNROLL
+      for (short e = 0; e < 8; e++) ph[e] = half(S[b][e]);
+      LKT_UNROLL
+      for (short c2 = 0; c2 < NC; c2 += 2) {
+        lkt_hfrag v0, v1;
+        const device half* vr = vp + (16 * b) * ldk + c2 * 16;
+        if (kfull) {
+          lkt_fload(v0, vr, ldk, sc);
+          lkt_fload(v1, vr + 16, ldk, sc);
+        } else {
+          lkt_fload_safe(v0, vr, ldk, sc, kr[b], short(16));
+          lkt_fload_safe(v1, vr + 16, ldk, sc, kr[b], short(16));
+        }
+        lkt_fmma<false, false>(O[c2], O[c2 + 1], ph, v0, v1);
+      }
+    }
+  }
+  threadgroup_barrier(mem_flags::mem_none);
+  device half* ob = out + size_t(r0) * ldq + h * HD;
+  LKT_UNROLL
+  for (short i = 0; i < 2; i++) {
+    const short row = sc.y + 8 * i;
+    if (row >= qrows) continue;
+    const float inv = 1.0f / sm[i];
+    LKT_UNROLL
+    for (short c = 0; c < NC; c++)
+      LKT_UNROLL
+      for (short j = 0; j < 4; j++) ob[row * ldq + c * 16 + sc.x + j] = half(O[c][i * 4 + j] * inv);
+  }
+}
+template [[host_name("lk_f16t_attn_b64_nax_hd64")]] [[kernel]] decltype(lk_f16t_attn_b64_nax<64, 0>) lk_f16t_attn_b64_nax<64, 0>;
+template [[host_name("lk_f16t_attn_b64_nax_a_hd64")]] [[kernel]] decltype(lk_f16t_attn_b64_nax<64, 1>) lk_f16t_attn_b64_nax<64, 1>;

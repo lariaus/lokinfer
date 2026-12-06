@@ -357,7 +357,14 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.attn_tensor_variant", "LOKINFER_F16_ATTN_TENSOR_VARIANT", "model",
        "tensor-op prefill attention (KB = 32) variant bits: 1 = block pointer advance (bit-identical), 2 = lazy rescale "
        "(threshold 8, log2 domain), 4 = scale folded into the exponent's fma; bits combine (1..7; default 7); 0 = original; hd-64 experiments (f16_tensor.metal): 262151 / 524295 / 786439 = 7 "
-       "with K / V / both passed to matmul2d as device tensor views (2026-12-08)"},
+       "with K / V / both passed to matmul2d as device tensor views (2026-12-08); hd 64 block-uniform kernels (2026-12-08/09, "
+       "every simdgroup walks the threadgroup's key blocks): blk / blkp (relaxed / lossless), blkq / blkpq (+ Q K^T of a key "
+       "block as ONE matmul2d(16, 32, 64), K as a device view), blkpqf (blkpq + exact softmax savings: max on raw scores, "
+       "scale folded into exp2, O rescale skipped when no max moved; iPhone default), blkpqv / blkpqw / blkpqh (one big P V "
+       "op: rejected), b64 (64-key blocks: rejected); other head dims keep 7"},
+      {"f16.attn_blk_sg", "LOKINFER_F16_ATTN_BLK_SG", "model",
+       "simdgroups per threadgroup for the hd-64 block-uniform attention kernels (f16.attn_tensor_variant blk*): 1, 2, 4 "
+       "(default), 8; other head dims keep f16.attn_tensor_sg"},
       {"f16.w12_tensor", "LOKINFER_F16_W12_TENSOR", "model",
        "w12 GEMMs above f16.w12_direct_max_rows on Apple10+ GPUs: 1 = tensor ops on the 12-bit planes (default), 0 = unpack + f16 GEMM"},
       {"f16.w12_tensor_max_rows", "LOKINFER_F16_W12_TENSOR_ROWS", "model",
