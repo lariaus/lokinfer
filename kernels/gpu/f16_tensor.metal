@@ -321,6 +321,33 @@ inline void lkt_fmma_fa(thread lkt_ffrag& c0, thread lkt_ffrag& c1, thread const
     c1[i] = cc[8 + i];
   }
 }
+// 2026-12-08 (V 262144 / 524288): the right operand passed to matmul2d as a device-memory tensor view (tensor_inline
+// over the KV cache, row stride ld) instead of fragments loaded by hand -- MPP's own load path (MPPTensorOpsMatMul2d.h:
+// "A and B can be tensor_handle, tensor_offset, and tensor_inline"; left / destination stay cooperative). Unmeasured
+// anywhere we found (PyTorch's MPP attention and ours both load fragments by hand); the ablation put K loads at 31-34 %.
+// TB = true: B is 32 rows (keys) x 16 contiguous columns (Q K^T); TB = false: B is 16 rows (keys) x 32 columns (P V).
+template <bool TB, bool RELAXED, typename AT>
+inline void lkt_fmma_dev(thread lkt_ffrag& c0, thread lkt_ffrag& c1, thread const vec<AT, 8>& a, const device half* bp, int ld) {
+  constexpr auto desc = mpp::tensor_ops::matmul2d_descriptor(
+      16, 32, 16, false, TB, RELAXED, mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate);
+  mpp::tensor_ops::matmul2d<desc, execution_simdgroup> op;
+  using BE = metal::conditional_t<TB, metal::extents<int32_t, 16, 32>, metal::extents<int32_t, 32, 16>>;
+  metal::tensor<device half, BE, metal::tensor_inline> bt(const_cast<device half*>(bp), BE(), metal::array<int32_t, 2>{1, ld});
+  auto ca = op.template get_left_input_cooperative_tensor<AT, half, float>();
+  auto cc = op.template get_destination_cooperative_tensor<remove_addrspace_t<decltype(ca)>, decltype(bt), float>();
+  LKT_UNROLL
+  for (short i = 0; i < 8; i++) {
+    ca[i] = a[i];
+    cc[i] = c0[i];
+    cc[8 + i] = c1[i];
+  }
+  op.run(ca, bt, cc);
+  LKT_UNROLL
+  for (short i = 0; i < 8; i++) {
+    c0[i] = cc[i];
+    c1[i] = cc[8 + i];
+  }
+}
 template <bool TB, bool RELAXED>
 inline void lkt_fmma(thread lkt_ffrag& c0, thread lkt_ffrag& c1, thread const lkt_hfrag& a, thread const lkt_hfrag& b0,
                      thread const lkt_hfrag& b1) {
@@ -348,7 +375,7 @@ inline void lkt_fmma(thread lkt_ffrag& c0, thread lkt_ffrag& c1, thread const lk
 }
 
 // One K step (sk <= 32) for an SM x SN block, NB column blocks (B + nb * boff).
-template <short TM, short TN, short NB, bool TB, bool SAFE, bool RELAXED, short KK = 2>
+template <short TM, short TN, short NB, bool TB, bool SAFE, bool RELAXED, short KK = 2, bool DB = false>
 inline void lkt_fstep(thread lkt_ffrag (&C)[NB][TM][TN], const device half* A, const device half* B, int lda, int ldb,
                       int boff, short2 sc, short sm, short sn, short sk) {
   lkt_hfrag af[TM][KK];
@@ -362,6 +389,18 @@ inline void lkt_fstep(thread lkt_ffrag (&C)[NB][TM][TN], const device half* A, c
       else
         lkt_fload(af[mm][kk], p, lda, sc);
     }
+  }
+  if (DB && TB && !SAFE && TN % 2 == 0) {  // DB (2026-12-08): B (weights) read by matmul2d as a device tensor view
+    LKT_UNROLL
+    for (short nb = 0; nb < NB; nb++)
+      LKT_UNROLL
+      for (short mm = 0; mm < TM; mm++)
+        LKT_UNROLL
+        for (short nn = 0; nn < TN; nn += 2)
+          LKT_UNROLL
+          for (short kk = 0; kk < KK; kk++)
+            lkt_fmma_dev<true, RELAXED, half>(C[nb][mm][nn], C[nb][mm][nn + 1], af[mm][kk], B + nb * boff + (nn * 16) * ldb + kk * 16, ldb);
+    return;
   }
   LKT_UNROLL
   for (short nb = 0; nb < NB; nb++) {
@@ -399,7 +438,7 @@ inline void lkt_fstep(thread lkt_ffrag (&C)[NB][TM][TN], const device half* A, c
 
 // KK: 16-wide K fragments per step (2 = 32 deep, the default; 4 = 64 deep: twice the independent loads in flight per
 // step, 2026-12-07 for the latency-bound few-row tiles)
-template <short TM, short TN, short NB, int BK, bool TB, bool ALIGNED, bool RELAXED, short KK = 2>
+template <short TM, short TN, short NB, int BK, bool TB, bool ALIGNED, bool RELAXED, short KK = 2, bool DB = false>
 inline void lkt_fkloop(thread lkt_ffrag (&C)[NB][TM][TN], const device half* A, const device half* B, int lda, int ldb,
                        int boff, int K, short2 sc, short sm, short sn) {
   constexpr short SK = 16 * KK;
@@ -411,7 +450,7 @@ inline void lkt_fkloop(thread lkt_ffrag (&C)[NB][TM][TN], const device half* A, 
   for (int s = 0; s < full; s++) {
     if (s < barrier_steps && s % per_barrier == 0) threadgroup_barrier(mem_flags::mem_none);
     if (!ALIGNED && !has_output) continue;
-    lkt_fstep<TM, TN, NB, TB, !ALIGNED, RELAXED, KK>(C, A, B, lda, ldb, boff, sc, sm, sn, SK);
+    lkt_fstep<TM, TN, NB, TB, !ALIGNED, RELAXED, KK, DB>(C, A, B, lda, ldb, boff, sc, sm, sn, SK);
     A += a_step;
     B += b_step;
   }
@@ -454,7 +493,7 @@ inline bool lkt_kslice_reduce(thread lkt_ffrag (&C)[NB][TM][TN], threadgroup flo
   return true;
 }
 
-template <int BM, int BN, int WM, int WN, int BK, bool TB, bool RELAXED, bool FAST = false, short KS = 1, short KK = 2>
+template <int BM, int BN, int WM, int WN, int BK, bool TB, bool RELAXED, bool FAST = false, short KS = 1, short KK = 2, bool DB = false>
 [[kernel, max_total_threads_per_threadgroup(WM * WN * 32 * KS)]] void lk_f16t_gemm_nax(
     const device half* A [[buffer(0)]], const device half* B [[buffer(1)]], const device half* bias [[buffer(2)]],
     device half* D [[buffer(3)]], const device half* R [[buffer(4)]], const constant LkF16tGemmParams* p [[buffer(5)]],
@@ -508,7 +547,7 @@ template <int BM, int BN, int WM, int WN, int BK, bool TB, bool RELAXED, bool FA
     return;
   }
   if (sm == SM && sn == SN)
-    lkt_fkloop<TM, TN, 1, BK, TB, true, RELAXED, KK>(C, Ab, Bb, p->lda, p->ldb, 0, kc, sc, sm, sn);
+    lkt_fkloop<TM, TN, 1, BK, TB, true, RELAXED, KK, DB>(C, Ab, Bb, p->lda, p->ldb, 0, kc, sc, sm, sn);
   else
     lkt_fkloop<TM, TN, 1, BK, TB, false, RELAXED, KK>(C, Ab, Bb, p->lda, p->ldb, 0, kc, sc, sm, sn);
   if (KS > 1) {
@@ -575,6 +614,130 @@ template [[host_name("lk_f16t_gemm_nax_32x32_ks2_k64_nt")]] [[kernel]] void lk_f
 template [[host_name("lk_f16t_gemm_nax_32x32_k64_nt")]] [[kernel]] void lk_f16t_gemm_nax<32, 32, 1, 1, 512, true, false, false, 1, 4>(
     const device half*, const device half*, const device half*, device half*, const device half*,
     const constant LkF16tGemmParams*, ushort, ushort, uint3);
+// 2026-12-08 (f16.tensor_small_devb): weights read by matmul2d as device tensor views (MPP's own load path)
+template [[host_name("lk_f16t_gemm_nax_32x32_db_nt")]] [[kernel]] void lk_f16t_gemm_nax<32, 32, 1, 1, 512, true, false, false, 1, 2, true>(
+    const device half*, const device half*, const device half*, device half*, const device half*,
+    const constant LkF16tGemmParams*, ushort, ushort, uint3);
+template [[host_name("lk_f16t_gemm_nax_32x32_k64_db_nt")]] [[kernel]] void lk_f16t_gemm_nax<32, 32, 1, 1, 512, true, false, false, 1, 4, true>(
+    const device half*, const device half*, const device half*, device half*, const device half*,
+    const constant LkF16tGemmParams*, ushort, ushort, uint3);
+template [[host_name("lk_f16t_gemm_nax_64x32_db_nt")]] [[kernel]] void lk_f16t_gemm_nax<64, 32, 1, 1, 512, true, false, false, 1, 2, true>(
+    const device half*, const device half*, const device half*, device half*, const device half*,
+    const constant LkF16tGemmParams*, ushort, ushort, uint3);
+
+// ---- thin GEMM for few-row prefill chunks (2026-12-08, iPhone L1 48-row chain losers) --------------------------------
+// Own code after the design of MLX's gemm_thin_nax (MLX matmul.cpp case 2: M <= 64 with transposed B): each simdgroup
+// owns a 32 x 32 output block and runs ONE matmul2d(32, 32, 64) per 64-deep K chunk -- A loaded into the op's left
+// cooperative tensor from a device tensor view, B (the weights) handed to the op as a device tensor view (MPP reads it)
+// -- KS simdgroups split K (partials summed through threadgroup memory), a mem_none barrier every 4 chunks keeps them
+// near each other in K, and the grid walks row blocks first (the blocks that share a weight block run together).
+// Transposed B only ([N, K] weights). Edge blocks use views that stop at the matrix edge (MPP masks the rest).
+// NB = 2: SwiGLU (gate at B, up at B + N rows; D = silu(gate) * up). Exact contract of lk_f16t_gemm_nax: float
+// accumulation, R = relaxed_precision (false = the lossless default), epilogue + bias / GELU / residual / clamp.
+template <short KS, short NB, bool R>
+[[kernel, max_total_threads_per_threadgroup(32 * KS)]] void lk_f16t_gemm_thin(
+    const device half* A [[buffer(0)]], const device half* B [[buffer(1)]], const device half* bias [[buffer(2)]],
+    device half* D [[buffer(3)]], const device half* Rs [[buffer(4)]], const constant LkF16tGemmParams* p [[buffer(5)]],
+    ushort lane [[thread_index_in_simdgroup]], ushort sg [[simdgroup_index_in_threadgroup]],
+    uint3 tid [[threadgroup_position_in_grid]]) {
+  using ext_t = metal::dextents<int32_t, 2>;
+  using str_t = metal::array<int32_t, 2>;
+  using ten_t = metal::tensor<device half, ext_t, metal::tensor_inline>;
+  constexpr int TS = 32, BK = 64;
+  const int M = p->M, N = p->N, K = p->K;
+  const int tm = int(tid.x) % p->tiles_m, tn = int(tid.x) / p->tiles_m;
+  const int m_off = tm * TS, n_off = tn * TS;
+  const short kg = short(sg);
+  const int rows = min(TS, M - m_off), cols = min(TS, N - n_off);
+  const bool inside = rows == TS && cols == TS;
+  const device half* Ab = A + size_t(m_off) * p->lda;
+  const device half* Bb = B + size_t(n_off) * p->ldb;
+  ten_t tA(const_cast<device half*>(Ab), ext_t(K, rows), str_t{1, p->lda});
+  ten_t tB0(const_cast<device half*>(Bb), ext_t(K, cols), str_t{1, p->ldb});
+  ten_t tB1(const_cast<device half*>(Bb + (NB > 1 ? size_t(N) * p->ldb : 0)), ext_t(K, cols), str_t{1, p->ldb});
+  constexpr auto desc = mpp::tensor_ops::matmul2d_descriptor(
+      TS, TS, BK, false, true, R, mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate);
+  mpp::tensor_ops::matmul2d<desc, execution_simdgroup> op;
+  using ach_t = decltype(tA.template slice<BK, TS>(0, 0));
+  using bch_t = decltype(tB0.template slice<BK, TS>(0, 0));
+  auto C0 = op.template get_destination_cooperative_tensor<ach_t, bch_t, float>();
+  auto C1 = op.template get_destination_cooperative_tensor<ach_t, bch_t, float>();
+  LKT_UNROLL
+  for (ushort i = 0; i < C0.get_capacity(); i++) C0[i] = 0.0f, C1[i] = 0.0f;
+  auto Ar = op.template get_left_input_cooperative_tensor<half, half, float>();
+  const int k_iters = ((K + BK - 1) / BK + KS - 1) / KS;
+  LKT_NO_UNROLL
+  for (int it = 0; it < k_iters; it++) {
+    if ((it & 3) == 0) threadgroup_barrier(mem_flags::mem_none);
+    const int k = (it * KS + kg) * BK;
+    if (k >= K) continue;
+    if (inside && k + BK <= K) {
+      auto a = tA.template slice<BK, TS>(k, 0);
+      Ar.load(a);
+      auto b0 = tB0.template slice<BK, TS>(k, 0);
+      op.run(Ar, b0, C0);
+      if (NB > 1) {
+        auto b1 = tB1.template slice<BK, TS>(k, 0);
+        op.run(Ar, b1, C1);
+      }
+    } else {
+      const int kk = min(BK, K - k);
+      ten_t vA(const_cast<device half*>(Ab) + k, ext_t(kk, rows), str_t{1, p->lda});
+      ten_t vB0(const_cast<device half*>(Bb) + k, ext_t(kk, cols), str_t{1, p->ldb});
+      op.run(vA, vB0, C0);
+      if (NB > 1) {
+        ten_t vB1(const_cast<device half*>(Bb + size_t(N) * p->ldb) + k, ext_t(kk, cols), str_t{1, p->ldb});
+        op.run(vA, vB1, C1);
+      }
+    }
+  }
+  if (KS > 1) {  // slices 1.. hand their partials to slice 0 (same layout in every simdgroup: element i of lane l)
+    constexpr int CAP = TS * TS / 32;
+    threadgroup float part[(KS > 1 ? KS - 1 : 1) * NB * CAP * 32];
+    if (kg > 0) {
+      LKT_UNROLL
+      for (ushort i = 0; i < C0.get_capacity(); i++) {
+        part[((kg - 1) * NB * CAP + i) * 32 + lane] = C0[i];
+        if (NB > 1) part[((kg - 1) * NB * CAP + CAP + i) * 32 + lane] = C1[i];
+      }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (kg > 0) return;
+    for (short g = 0; g < KS - 1; g++)
+      LKT_UNROLL
+      for (ushort i = 0; i < C0.get_capacity(); i++) {
+        C0[i] += part[(g * NB * CAP + i) * 32 + lane];
+        if (NB > 1) C1[i] += part[(g * NB * CAP + CAP + i) * 32 + lane];
+      }
+  }
+  LKT_UNROLL
+  for (ushort i = 0; i < C0.get_capacity(); i++) {
+    if (!C0.is_valid_element(i)) continue;
+    const auto ix = C0.get_multidimensional_index(i);  // [0] = column, [1] = row
+    if (ix[1] >= rows || ix[0] >= cols) continue;
+    const int row = m_off + ix[1], col = n_off + ix[0];
+    if (NB > 1) {
+      D[size_t(row) * p->ldd + col] = half(lkt_silu_mul(C0[i], C1[i]));
+    } else {
+      float v = C0[i];
+      if (p->has_bias) v = v + float(bias[col]);
+      if (p->act == 1) v = lkt_gelu(v);
+      if (p->has_res) v = v + float(Rs[size_t(row) * p->ldr + col]);
+      if (p->has_clamp) v = clamp(v, -p->lim, p->lim);
+      D[size_t(row) * p->ldd + col] = half(v);
+    }
+  }
+}
+#define LKT_GEMM_THIN(name, KS, NB, R)                                                                              \
+  template [[host_name(name)]] [[kernel]] void lk_f16t_gemm_thin<KS, NB, R>(                                       \
+      const device half*, const device half*, const device half*, device half*, const device half*,                \
+      const constant LkF16tGemmParams*, ushort, ushort, uint3);
+LKT_GEMM_THIN("lk_f16t_gemm_thin_ks4", 4, 1, false)
+LKT_GEMM_THIN("lk_f16t_gemm_thin_ks2", 2, 1, false)
+LKT_GEMM_THIN("lk_f16t_gemm_thin_ks1", 1, 1, false)
+LKT_GEMM_THIN("lk_f16t_gemm_thin_sw_ks4", 4, 2, false)
+LKT_GEMM_THIN("lk_f16t_gemm_thin_sw_ks2", 2, 2, false)
+LKT_GEMM_THIN("lk_f16t_gemm_thin_sw_ks1", 1, 2, false)
 LKT_GEMM_NAX("lk_f16t_gemm_nax_128x128", 128, 128, 4, 4, 512, false, false)
 LKT_GEMM_NAX("lk_f16t_gemm_nax_64x128", 64, 128, 2, 4, 512, false, false)
 LKT_GEMM_NAX("lk_f16t_gemm_nax_64x64", 64, 64, 2, 2, 512, false, false)
@@ -647,7 +810,7 @@ LKT_GEMM_SK_NAX("lk_f16t_gemm_sk_nax_64x64_nt", 64, 64, 2, 2, 512)
 LKT_GEMM_NAX("lk_f16t_gemm_nax_64x96", 64, 96, 2, 3, 512, false, false)
 LKT_GEMM_NAX("lk_f16t_gemm_nax_64x96_nt", 64, 96, 2, 3, 512, true, false)
 
-template <int BM, int BN, int WM, int WN, int BK, bool TB, short KS = 1, short KK = 2>
+template <int BM, int BN, int WM, int WN, int BK, bool TB, short KS = 1, short KK = 2, bool DB = false>
 [[kernel, max_total_threads_per_threadgroup(WM * WN * 32 * KS)]] void lk_f16t_gemm_swiglu_nax(
     const device half* A [[buffer(0)]], const device half* B [[buffer(1)]], device half* D [[buffer(2)]],
     const constant LkF16tGemmParams* p [[buffer(3)]], ushort lane [[thread_index_in_simdgroup]],
@@ -673,7 +836,7 @@ template <int BM, int BN, int WM, int WN, int BK, bool TB, short KS = 1, short K
     }
   }
   if (sm == SM && sn == SN)
-    lkt_fkloop<TM, TN, 2, BK, TB, true, false, KK>(C, Ab, Bb, p->lda, p->ldb, boff, kc, sc, sm, sn);
+    lkt_fkloop<TM, TN, 2, BK, TB, true, false, KK, DB>(C, Ab, Bb, p->lda, p->ldb, boff, kc, sc, sm, sn);
   else
     lkt_fkloop<TM, TN, 2, BK, TB, false, false, KK>(C, Ab, Bb, p->lda, p->ldb, boff, kc, sc, sm, sn);
   if (KS > 1) {
@@ -707,6 +870,12 @@ LKT_GEMM_SWIGLU_NAX("lk_f16t_gemm_swiglu_nax_16x64", 16, 64, 1, 1, 512, false)
 LKT_GEMM_SWIGLU_NAX("lk_f16t_gemm_swiglu_nax_16x64_nt", 16, 64, 1, 1, 512, true)
 LKT_GEMM_SWIGLU_NAX("lk_f16t_gemm_swiglu_nax_64x32", 64, 32, 1, 1, 512, false)
 LKT_GEMM_SWIGLU_NAX("lk_f16t_gemm_swiglu_nax_64x32_nt", 64, 32, 1, 1, 512, true)
+template [[host_name("lk_f16t_gemm_swiglu_nax_32x32_db_nt")]] [[kernel]] void lk_f16t_gemm_swiglu_nax<32, 32, 1, 1, 512, true, 1, 2, true>(
+    const device half*, const device half*, device half*, const constant LkF16tGemmParams*, ushort, ushort, uint3);
+template [[host_name("lk_f16t_gemm_swiglu_nax_32x32_k64_db_nt")]] [[kernel]] void lk_f16t_gemm_swiglu_nax<32, 32, 1, 1, 512, true, 1, 4, true>(
+    const device half*, const device half*, device half*, const constant LkF16tGemmParams*, ushort, ushort, uint3);
+template [[host_name("lk_f16t_gemm_swiglu_nax_64x32_db_nt")]] [[kernel]] void lk_f16t_gemm_swiglu_nax<64, 32, 1, 1, 512, true, 1, 2, true>(
+    const device half*, const device half*, device half*, const constant LkF16tGemmParams*, ushort, ushort, uint3);
 LKT_GEMM_SWIGLU_NAX("lk_f16t_gemm_swiglu_nax_64x16", 64, 16, 1, 1, 512, false)
 LKT_GEMM_SWIGLU_NAX("lk_f16t_gemm_swiglu_nax_64x16_nt", 64, 16, 1, 1, 512, true)
 LKT_GEMM_SWIGLU_NAX("lk_f16t_gemm_swiglu_nax_32x128", 32, 128, 1, 4, 512, false)
@@ -932,6 +1101,11 @@ template <int HD, int KB, int G = 1, int V = 0, int AL = 0, int XP = 1, bool QR 
           } else if (KTG) {
             lkt_fload_tg(b0, ktg + (32 * pp) * HD + c * 16, HD, sc);
             lkt_fload_tg(b1, ktg + (32 * pp + 16) * HD + c * 16, HD, sc);
+          } else if ((V & 262144) && full) {  // K read by matmul2d from device memory (2026-12-08)
+            LKT_UNROLL
+            for (short g = 0; g < G; g++)
+              lkt_fmma_dev<true, (V & 8) != 0>(S[g][2 * pp], S[g][2 * pp + 1], Qf[QR ? 0 : g][QR ? 0 : c], KBLK(32 * pp) + c * 16, ldk);
+            continue;
           } else if (full) {  // interior block: unguarded vector loads (MLX's aligned path; I4.60d)
             LKT_KVLOAD(b0, KBLK(32 * pp) + c * 16, ldk, sc);
             LKT_KVLOAD(b1, KBLK(32 * pp + 16) + c * 16, ldk, sc);
@@ -1014,6 +1188,10 @@ template <int HD, int KB, int G = 1, int V = 0, int AL = 0, int XP = 1, bool QR 
         if (V & 16384) {  // measurement only (2026-12-08 ablation): no V loads, reuse registers
           v0 = Qf[0][c2];
           v1 = Qf[0][c2 + 1];
+        } else if ((V & 524288) && full && !(V & 32)) {  // V read by matmul2d from device memory (2026-12-08)
+          LKT_UNROLL
+          for (short g = 0; g < G; g++) lkt_fmma_dev<false, (V & 8) != 0>(Of[g][c2], Of[g][c2 + 1], P[g], VBLK(16 * b) + c2 * 16, ldk);
+          continue;
         } else if (full) {
           LKT_KVLOAD(v0, VBLK(16 * b) + c2 * 16, ldk, sc);
           LKT_KVLOAD(v1, VBLK(16 * b) + (c2 + 1) * 16, ldk, sc);
@@ -1093,6 +1271,179 @@ template [[host_name("lk_f16t_attn_gqa_nax_v1047a_hd64")]] [[kernel]] decltype(l
 template [[host_name("lk_f16t_attn_gqa_nax_v2055_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 2055>) lk_f16t_attn_gqa_nax<64, 32, 1, 2055>;
 template [[host_name("lk_f16t_attn_gqa_nax_v2055a_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 2055, 1>) lk_f16t_attn_gqa_nax<64, 32, 1, 2055, 1>;
 template [[host_name("lk_f16t_attn_gqa_nax_v1031a_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 1031, 1>) lk_f16t_attn_gqa_nax<64, 32, 1, 1031, 1>;
+template [[host_name("lk_f16t_attn_gqa_nax_v262151_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 262151, 0>) lk_f16t_attn_gqa_nax<64, 32, 1, 262151, 0>;
+template [[host_name("lk_f16t_attn_gqa_nax_v262151a_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 262151, 1>) lk_f16t_attn_gqa_nax<64, 32, 1, 262151, 1>;
+template [[host_name("lk_f16t_attn_gqa_nax_v524295_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 524295, 0>) lk_f16t_attn_gqa_nax<64, 32, 1, 524295, 0>;
+template [[host_name("lk_f16t_attn_gqa_nax_v524295a_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 524295, 1>) lk_f16t_attn_gqa_nax<64, 32, 1, 524295, 1>;
+template [[host_name("lk_f16t_attn_gqa_nax_v786439_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 786439, 0>) lk_f16t_attn_gqa_nax<64, 32, 1, 786439, 0>;
+template [[host_name("lk_f16t_attn_gqa_nax_v786439a_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 786439, 1>) lk_f16t_attn_gqa_nax<64, 32, 1, 786439, 1>;
+
+// ---- block-uniform prefill attention (2026-12-08, iPhone L1 deep-position losers) ----------------------------------
+// Own code following the loop structure of MLX's attention_nax (a port of its design, user-approved): every simdgroup
+// of the threadgroup walks the SAME key blocks (the threadgroup's causal limit), Q fragments are re-read from device per
+// head-dim chunk (no resident Q registers), masking only on the blocks that cross the diagonal / the key end (a finite
+// minimum, no -inf special cases; precise exp2: lossless rule), an unconditional online rescale, P kept in float for P V, and a simdgroup fence
+// before P V. Measured: MLX's kernel run inside lokinfer was 9.20 / 12.20 ms at 2048 @ 4096 / 6144 vs our v7 9.7 / 13.8.
+// Grid: (query blocks of 16 * nsg rows, q heads); q block order reversed (heaviest first), as lk_f16t_attn_gqa_nax.
+// AL: (pos + t) % 32 == 0 (every key block is whole: no key-end masking / guarded loads). R: relaxed matmuls.
+// BQ (2026-12-08, after the thin GEMM's win: one big MPP op beat 8 hand-fed 16x32x16 runs): Q K^T of a whole key block
+// as ONE matmul2d(16, 32, HD) -- Q in the op's left cooperative tensor (loaded once from a device view), the K block
+// handed to MPP as a device view; the destination is copied into the 16x32 score fragments (same lane layout as the
+// (16, 32, 16) op: checked on the phone against v7). Edge blocks keep the hand-fed path.
+template <int HD, int AL, bool R, bool BQ = false>
+[[kernel]] void lk_f16t_attn_blk_nax(const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]],
+                                     const device half* vc [[buffer(2)]], const device long* pos [[buffer(3)]],
+                                     device half* out [[buffer(4)]], constant LktGqaParams& p [[buffer(5)]],
+                                     uint2 tg [[threadgroup_position_in_grid]], ushort lane [[thread_index_in_simdgroup]],
+                                     ushort sg [[simdgroup_index_in_threadgroup]],
+                                     ushort nsg [[simdgroups_per_threadgroup]]) {
+  constexpr int NC = HD / 16;
+  constexpr float kMin = -3.0e38f;
+  const long pos0 = pos[0];
+  const uint h = tg.y;
+  if (h >= p.q_heads || pos0 < 0 || pos0 + long(p.t) > long(p.cap)) return;
+  const uint bq = 16 * nsg, nqb = (p.t + bq - 1) / bq, q0 = (nqb - 1 - tg.x) * bq;
+  const uint r0 = q0 + sg * 16;
+  const int ldq = int(p.q_heads) * HD, ldk = int(p.kv_heads) * HD;
+  const uint kvh = h / (p.q_heads / p.kv_heads), p0 = uint(pos0);
+  const uint kend = p0 + min(p.t, q0 + bq);   // keys the threadgroup can see (block-uniform trip count)
+  const uint kdiag = p0 + q0;                 // first key that some row of the threadgroup cannot see
+  const uint nkb = (kend + 31) / 32, kb_mask = kdiag / 32;
+  const short2 sc = lkt_coord(lane);
+  const float qs = p.scale * M_LOG2E_F;
+  const short qrows = r0 < p.t ? short(min(16u, p.t - r0)) : short(0);
+  const bool qfull = qrows == 16;
+  const device half* qb = q + size_t(r0) * ldq + h * HD;
+  const device half* kp = kc + kvh * HD;
+  const device half* vp = vc + kvh * HD;
+  lkt_ffrag O[NC];
+  LKT_UNROLL
+  for (short c = 0; c < NC; c++) O[c] = lkt_ffrag(0.0f);
+  float mx[2] = {kMin, kMin}, sm[2] = {0.0f, 0.0f};
+  const long rowpos[2] = {pos0 + long(r0 + sc.y), pos0 + long(r0 + sc.y + 8)};
+  using bq_ext = metal::dextents<int32_t, 2>;
+  using bq_ten = metal::tensor<device half, bq_ext, metal::tensor_inline>;
+  constexpr auto bq_desc = mpp::tensor_ops::matmul2d_descriptor(16, 32, HD, false, true, R,
+                                                                 mpp::tensor_ops::matmul2d_descriptor::mode::multiply);
+  mpp::tensor_ops::matmul2d<bq_desc, execution_simdgroup> bq_op;
+  auto bq_a = bq_op.template get_left_input_cooperative_tensor<half, half, float>();
+  if (BQ) {
+    bq_ten qv(const_cast<device half*>(qb), bq_ext(HD, max(1, int(qrows))), metal::array<int32_t, 2>{1, ldq});
+    bq_a.load(qv);
+  }
+  LKT_NO_UNROLL
+  for (uint kb = 0; kb < nkb; kb++, kp += 32 * ldk, vp += 32 * ldk) {
+    const uint k0 = kb * 32;
+    const bool kfull = AL || k0 + 32 <= kend;
+    const short kr0 = short(min(16u, kend - k0)), kr1 = short(k0 + 16 < kend ? min(16u, kend - k0 - 16) : 0u);
+    lkt_ffrag S[2] = {lkt_ffrag(0.0f), lkt_ffrag(0.0f)};
+    if (BQ && kfull) {
+      bq_ten kv(const_cast<device half*>(kp), bq_ext(HD, 32), metal::array<int32_t, 2>{1, ldk});
+      auto sc_ = bq_op.template get_destination_cooperative_tensor<remove_addrspace_t<decltype(bq_a)>, bq_ten, float>();
+      bq_op.run(bq_a, kv, sc_);
+      LKT_UNROLL
+      for (short i = 0; i < 8; i++) S[0][i] = sc_[i], S[1][i] = sc_[8 + i];
+    } else
+    _Pragma("clang loop unroll_count(4)")
+    for (short c = 0; c < NC; c++) {
+      lkt_hfrag qf, b0, b1;
+      if (qfull) lkt_fload(qf, qb + c * 16, ldq, sc);
+      else lkt_fload_safe(qf, qb + c * 16, ldq, sc, qrows, short(16));
+      if (kfull) {
+        lkt_fload(b0, kp + c * 16, ldk, sc);
+        lkt_fload(b1, kp + 16 * ldk + c * 16, ldk, sc);
+      } else {
+        lkt_fload_safe(b0, kp + c * 16, ldk, sc, kr0, short(16));
+        lkt_fload_safe(b1, kp + 16 * ldk + c * 16, ldk, sc, kr1, short(16));
+      }
+      lkt_fmma<true, R>(S[0], S[1], qf, b0, b1);
+    }
+    LKT_UNROLL
+    for (short b = 0; b < 2; b++) S[b] *= qs;
+    if (kb >= kb_mask || !kfull) {  // the diagonal / the key end: finite-minimum mask
+      LKT_UNROLL
+      for (short b = 0; b < 2; b++)
+        LKT_UNROLL
+        for (short e = 0; e < 8; e++) {
+          const long ka = long(k0 + 16 * b + sc.x + (e & 3));
+          if (ka >= long(kend) || ka > rowpos[e >> 2]) S[b][e] = kMin;
+        }
+    }
+    float fac[2];
+    LKT_UNROLL
+    for (short i = 0; i < 2; i++) {
+      float m = mx[i];
+      LKT_UNROLL
+      for (short b = 0; b < 2; b++)
+        LKT_UNROLL
+        for (short j = 0; j < 4; j++) m = max(m, S[b][i * 4 + j]);
+      m = max(m, simd_shuffle_xor(m, ushort(1)));
+      m = max(m, simd_shuffle_xor(m, ushort(8)));
+      float ls = 0.0f;
+      LKT_UNROLL
+      for (short b = 0; b < 2; b++)
+        LKT_UNROLL
+        for (short j = 0; j < 4; j++) {
+          const float e = exp2(S[b][i * 4 + j] - m);
+          S[b][i * 4 + j] = e;
+          ls += e;
+        }
+      fac[i] = exp2(mx[i] - m);
+      mx[i] = m;
+      ls += simd_shuffle_xor(ls, ushort(1));
+      ls += simd_shuffle_xor(ls, ushort(8));
+      sm[i] = sm[i] * fac[i] + ls;
+    }
+    LKT_UNROLL
+    for (short c = 0; c < NC; c++)
+      LKT_UNROLL
+      for (short e = 0; e < 8; e++) O[c][e] *= fac[e >> 2];
+    simdgroup_barrier(mem_flags::mem_none);
+    LKT_UNROLL
+    for (short c2 = 0; c2 < NC; c2 += 2)
+      LKT_UNROLL
+      for (short b = 0; b < 2; b++) {
+        lkt_hfrag v0, v1;
+        const device half* vr = vp + (16 * b) * ldk + c2 * 16;
+        if (kfull) {
+          lkt_fload(v0, vr, ldk, sc);
+          lkt_fload(v1, vr + 16, ldk, sc);
+        } else {
+          const short kr = b ? kr1 : kr0;
+          lkt_fload_safe(v0, vr, ldk, sc, kr, short(16));
+          lkt_fload_safe(v1, vr + 16, ldk, sc, kr, short(16));
+        }
+        if (R) {
+          lkt_fmma_fa<true>(O[c2], O[c2 + 1], S[b], v0, v1);  // float P (relaxed only: the non-relaxed float-left
+        } else {                                             // layout differs, wrong results on the A20, 2026-12-08)
+          lkt_hfrag ph;
+          LKT_UNROLL
+          for (short e = 0; e < 8; e++) ph[e] = half(S[b][e]);
+          lkt_fmma<false, false>(O[c2], O[c2 + 1], ph, v0, v1);
+        }
+      }
+  }
+  threadgroup_barrier(mem_flags::mem_none);
+  device half* ob = out + size_t(r0) * ldq + h * HD;
+  LKT_UNROLL
+  for (short i = 0; i < 2; i++) {
+    const short row = sc.y + 8 * i;
+    if (row >= qrows) continue;
+    const float inv = 1.0f / sm[i];
+    LKT_UNROLL
+    for (short c = 0; c < NC; c++)
+      LKT_UNROLL
+      for (short j = 0; j < 4; j++) ob[row * ldq + c * 16 + sc.x + j] = half(O[c][i * 4 + j] * inv);
+  }
+}
+template [[host_name("lk_f16t_attn_blk_nax_hd64")]] [[kernel]] decltype(lk_f16t_attn_blk_nax<64, 0, true>) lk_f16t_attn_blk_nax<64, 0, true>;
+template [[host_name("lk_f16t_attn_blk_nax_a_hd64")]] [[kernel]] decltype(lk_f16t_attn_blk_nax<64, 1, true>) lk_f16t_attn_blk_nax<64, 1, true>;
+template [[host_name("lk_f16t_attn_blk_nax_p_hd64")]] [[kernel]] decltype(lk_f16t_attn_blk_nax<64, 0, false>) lk_f16t_attn_blk_nax<64, 0, false>;
+template [[host_name("lk_f16t_attn_blk_nax_pa_hd64")]] [[kernel]] decltype(lk_f16t_attn_blk_nax<64, 1, false>) lk_f16t_attn_blk_nax<64, 1, false>;
+template [[host_name("lk_f16t_attn_blk_nax_q_hd64")]] [[kernel]] decltype(lk_f16t_attn_blk_nax<64, 0, true, true>) lk_f16t_attn_blk_nax<64, 0, true, true>;
+template [[host_name("lk_f16t_attn_blk_nax_qa_hd64")]] [[kernel]] decltype(lk_f16t_attn_blk_nax<64, 1, true, true>) lk_f16t_attn_blk_nax<64, 1, true, true>;
+template [[host_name("lk_f16t_attn_blk_nax_pq_hd64")]] [[kernel]] decltype(lk_f16t_attn_blk_nax<64, 0, false, true>) lk_f16t_attn_blk_nax<64, 0, false, true>;
+template [[host_name("lk_f16t_attn_blk_nax_pqa_hd64")]] [[kernel]] decltype(lk_f16t_attn_blk_nax<64, 1, false, true>) lk_f16t_attn_blk_nax<64, 1, false, true>;
 template [[host_name("lk_f16t_attn_gqa_nax_v7a_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 7, 1>) lk_f16t_attn_gqa_nax<128, 32, 1, 7, 1>;
 // QR variants (2026-12-03): v7 + Q re-read per KV block; gqa2r = 2 q heads per simdgroup sharing each K / V fragment
 template [[host_name("lk_f16t_attn_gqa_nax_v7r_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 7, 0, 1, true>) lk_f16t_attn_gqa_nax<64, 32, 1, 7, 0, 1, true>;

@@ -726,6 +726,9 @@ struct OptGemmPsos {
   int tskSplits = 0;
   int tskMaxRows = 0;  // f16.tensor_splitk_max_rows: split K at m <= this regardless of the K rule (2026-12-07)
   int tensorSwz = -1;  // f16.tensor_swizzle: forced swizzle_log for tensor-op GEMMs with > 3 row blocks (-1 = MLX's 1)
+  MTL::ComputePipelineState* thin[2] = {};  // f16.tensor_thin: lk_f16t_gemm_thin (plain / SwiGLU), 2026-12-08
+  int thinLo = 0, thinHi = -1, thinKs = 4, thinSwKs = 4;
+  bool swzFew = false;  // f16.tensor_swizzle_few: 2-3 row blocks -> row blocks fastest (2026-12-08)
   // f16.tensor_small_max_rows (> 0): GEMMs with m <= this many rows run a one-simdgroup tile (f16.tensor_small_tile:
   // 32x32 | 32x64 | 16x64; 2026-12-06, iPhone few-row GEMMs) [B transposed]
   int tensorSmallMax = 0, smallBm = 32, smallBn = 32, smallThreads = 32;
@@ -899,8 +902,12 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
       s.smallBm = st == "16x64" ? 16 : 32;
       s.smallBn = st == "32x32" ? 32 : st == "32x128" ? 128 : 64;
       s.smallThreads = st == "32x128" ? 128 : 32;  // 32x128: 4 simdgroups (1 x 4) of 32x32
+      // f16.tensor_small_devb = 1 (2026-12-08): transposed-B small tiles pass the weights to matmul2d as device tensor
+      // views (MPP's own load path) instead of hand-loaded fragments; 32x32 / 32x32 k64 / 64x32 only
+      const bool devb = kernelSetting(pc, "f16.tensor_small_devb", "0") == "1";
+      const std::string db = devb ? "_db" : "";
       for (int tb = 0; tb < 2; ++tb) {
-        const std::string sfx = st + (tb ? "_nt" : "");
+        const std::string sfx = st + (tb && st == "32x32" ? db : "") + (tb ? "_nt" : "");
         if (!(s.tsmall[tb] = pc.gpu->pipeline("lk_f16t_gemm_nax_" + sfx))) return Status::error("missing lk_f16t_gemm_nax_" + sfx);
         if (!(s.tswsmall[tb] = pc.gpu->pipeline("lk_f16t_gemm_swiglu_nax_" + sfx)))
           return Status::error("missing lk_f16t_gemm_swiglu_nax_" + sfx);
@@ -924,8 +931,8 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
       }
       if (k64 == "1" || s.k64Plain) {
         if (st != "32x32") return Status::error("f16.tensor_small_k64 needs f16.tensor_small_tile 32x32");
-        if (!(s.tsmallK64 = pc.gpu->pipeline("lk_f16t_gemm_nax_32x32_k64_nt")) ||
-            !(s.tswsmallK64 = pc.gpu->pipeline("lk_f16t_gemm_swiglu_nax_32x32_k64_nt")))
+        if (!(s.tsmallK64 = pc.gpu->pipeline("lk_f16t_gemm_nax_32x32_k64" + db + "_nt")) ||
+            !(s.tswsmallK64 = pc.gpu->pipeline("lk_f16t_gemm_swiglu_nax_32x32_k64" + db + "_nt")))
           return Status::error("missing lk_f16t_gemm_*nax_32x32_k64_nt");
       }
       const std::string s64 = kernelSetting(pc, "f16.tensor_small_tile_m64", "");
@@ -933,7 +940,7 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
         if (s64 != "64x32" && s64 != "64x16") return Status::error("f16.tensor_small_tile_m64: 64x32 | 64x16, got " + s64);
         s.small64Bn = s64 == "64x32" ? 32 : 16;
         for (int tb = 0; tb < 2; ++tb) {
-          const std::string sfx = s64 + (tb ? "_nt" : "");
+          const std::string sfx = s64 + (tb && s64 == "64x32" ? db : "") + (tb ? "_nt" : "");
           if (!(s.tsmall64[tb] = pc.gpu->pipeline("lk_f16t_gemm_nax_" + sfx)) ||
               !(s.tswsmall64[tb] = pc.gpu->pipeline("lk_f16t_gemm_swiglu_nax_" + sfx)))
             return Status::error("missing lk_f16t_gemm_*nax_" + sfx);
@@ -961,6 +968,20 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
   // f16.tensor_splitk = S (2 / 4; 0 = off): [N, K] GEMMs with K >= 3 max(M, N) (MLX's split-K NAX rule) split K into S
   // threadgroup slices of float partials, summed by lk_f16o_sk_reduce (+ residual)
   s.tensorSwz = int(std::strtol(kernelSetting(pc, "f16.tensor_swizzle", "-1").c_str(), nullptr, 10));
+  s.swzFew = kernelSetting(pc, "f16.tensor_swizzle_few", "0") == "1";
+  // f16.tensor_thin = "a-b" (2026-12-08): transposed-B GEMMs with a <= rows <= b on lk_f16t_gemm_thin (one 32x32x64
+  // matmul2d per K chunk, weights read by MPP from device views, K split over f16.tensor_thin_ks simdgroups)
+  if (std::string th = kernelSetting(pc, "f16.tensor_thin", ""); flavour == "nax" && th.find('-') != std::string::npos) {
+    s.thinLo = std::atoi(th.c_str());
+    s.thinHi = std::atoi(th.c_str() + th.find('-') + 1);
+    s.thinKs = std::atoi(kernelSetting(pc, "f16.tensor_thin_ks", "4").c_str());
+    s.thinSwKs = std::atoi(kernelSetting(pc, "f16.tensor_thin_sw_ks", std::to_string(s.thinKs)).c_str());
+    for (int v : {s.thinKs, s.thinSwKs})
+      if (v != 1 && v != 2 && v != 4) return Status::error("f16.tensor_thin_ks: 1 | 2 | 4");
+    if (!(s.thin[0] = pc.gpu->pipeline("lk_f16t_gemm_thin_ks" + std::to_string(s.thinKs))) ||
+        !(s.thin[1] = pc.gpu->pipeline("lk_f16t_gemm_thin_sw_ks" + std::to_string(s.thinSwKs))))
+      return Status::error("missing lk_f16t_gemm_thin_*");
+  }
   s.tskSplits = int(std::strtol(kernelSetting(pc, "f16.tensor_splitk", "0").c_str(), nullptr, 10));
   s.tskMaxRows = int(std::strtol(kernelSetting(pc, "f16.tensor_splitk_max_rows", "0").c_str(), nullptr, 10));
   if (s.tskSplits > 1 && flavour == "nax") {
@@ -1023,6 +1044,23 @@ int tensorTile(const OptGemmPsos& s, int m, int n) {
 // row blocks.
 void encodeTensor(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t aOff, const BufRef& b, bool tb,
                   const Epi& e, bool swiglu, const BufRef& out, uint64_t outOff, int m, int n, int k) {
+  if (tb && s.thin[0] && m >= s.thinLo && m <= s.thinHi) {  // f16.tensor_thin (2026-12-08)
+    const int tilesM = (m + 31) / 32, tilesN = (n + 31) / 32, ks = swiglu ? s.thinSwKs : s.thinKs;
+    OptGemmParams p{m, n, k, k, k, n, n, tilesN, tilesM, 0, 0,
+                    e.bias ? 1u : 0u, e.gelu ? 1u : 0u, e.res ? 1u : 0u, e.clamp ? 1u : 0u, e.lim};
+    g.beginDispatch();
+    g.bind(0, static_cast<MTL::Buffer*>(a.mtlBuffer), a.offset + aOff);
+    g.bind(1, static_cast<MTL::Buffer*>(b.mtlBuffer), b.offset);
+    const BufRef& bb = e.bias ? *e.bias : out;
+    g.bind(2, static_cast<MTL::Buffer*>(bb.mtlBuffer), bb.offset);
+    g.bind(3, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset + outOff);
+    const BufRef& rr = e.res ? *e.res : out;
+    g.bind(4, static_cast<MTL::Buffer*>(rr.mtlBuffer), rr.offset);
+    g.bindParams(5, &p, sizeof p);
+    g.dispatchThreadgroups(s.thin[swiglu ? 1 : 0], u32(tilesM * tilesN), 1, 1, u32(32 * ks), 1, 1);
+    g.addWork((swiglu ? 4.0 : 2.0) * m * n * k);
+    return;
+  }
   if (!swiglu && tb && s.tskSplits > 1 && !e.bias && !e.gelu && !e.clamp &&
       (k >= 3 * std::max(m, n) || m <= s.tskMaxRows)) {
     const int S = s.tskSplits;
@@ -1060,7 +1098,10 @@ void encodeTensor(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t
             bm = small64 ? 64 : small ? s.smallBm : use96 ? 64 : kTensorTileBm[t],
             bn = small64 ? s.small64Bn : small ? s.smallBn : use96 ? 96 : kTensorTileBn[t];
   const int tilesM = (m + bm - 1) / bm, tilesN = (n + bn - 1) / bn;
-  const int swz = tilesM <= 3 ? 0 : (s.tensorSwz >= 0 ? s.tensorSwz : 1);
+  // f16.tensor_swizzle_few (2026-12-08, iPhone 48-row chains; MLX thin GEMM: "Threadgroups go along M first, so groups
+  // that run together share B"): with 2-3 row blocks and swizzle 0 the grid walks N first, so the row blocks sharing a
+  // weight column block run far apart and the weights stream from DRAM once per row block
+  const int swz = tilesM <= 3 ? (s.swzFew && tilesM > 1 ? (tilesM == 2 ? 1 : 2) : 0) : (s.tensorSwz >= 0 ? s.tensorSwz : 1);
   OptGemmParams p{m, n, k, k, tb ? k : (swiglu ? 2 * n : n), n, n, tilesN, tilesM, swz, 0,
                   e.bias ? 1u : 0u, e.gelu ? 1u : 0u, e.res ? 1u : 0u, e.clamp ? 1u : 0u, e.lim};
   g.beginDispatch();
@@ -3877,10 +3918,16 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       // the compile-time aligned twin (variant 7 only): chosen per call when the key blocks fit the cache
       if (!kb64 && tv == "7" && kernelSetting(pc, "f16.attn_tensor_aligned", "1") == "1")
         s->tensorA[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v7a_hd" + std::string(hds[h]), true);
-      if (!kb64 && (tv == "65543" || tv == "66567" || tv == "131591" || tv == "1047") && h == 0) {  // K register prefetch (+ head-major 66567), 2026-12-08
+      if (!kb64 && (tv == "65543" || tv == "66567" || tv == "131591" || tv == "1047" || tv == "262151" || tv == "524295" || tv == "786439") && h == 0) {  // K register prefetch (+ head-major 66567), 2026-12-08
         s->tensor[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v" + tv + "_hd64");
         if (kernelSetting(pc, "f16.attn_tensor_aligned", "1") == "1")
           s->tensorA[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v" + tv + "a_hd64", true);
+      }
+      if (!kb64 && (tv == "blk" || tv == "blkp" || tv == "blkq" || tv == "blkpq") && h == 0) {  // block-uniform kernel (MLX attention_nax's loop design), 2026-12-08; q = one big Q K^T op
+        const std::string b = tv == "blk" ? "" : tv == "blkp" ? "p" : tv == "blkq" ? "q" : "pq";
+        s->tensor[h] = pc.gpu->pipeline("lk_f16t_attn_blk_nax" + (b.empty() ? std::string() : "_" + b) + "_hd64");
+        if (kernelSetting(pc, "f16.attn_tensor_aligned", "1") == "1")
+          s->tensorA[h] = pc.gpu->pipeline("lk_f16t_attn_blk_nax_" + b + "a_hd64", true);
       }
       if (!kb64 && tv == "2055" && h == 0) {  // FA3-style pipelined Q K^T (2026-12-08), hd 64
         s->tensor[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v2055_hd64");

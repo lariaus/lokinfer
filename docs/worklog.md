@@ -2032,3 +2032,4 @@ Night (phone back, autonomous):
 - 2026-12-08 03:20 (iPhone L1) attention ablation profiler: K loads 31-34 %, V 13-15 %, exp2 ~0; K register prefetch 22-38 % slower (rejected); threadgroup K staging racing.
 - 2026-12-08 03:55 (iPhone L1) threadgroup K staging 12-13 % slower (rejected).
 - 2026-12-08 04:40 (iPhone L1) head-major + vector loads = head-major alone (-2..-4 %); deep attention still x0.91-0.99.
+- 2026-12-08 23:40 (iPhone L1, 1 h 10) device-tensor K / V operands for attention: bit-identical, +1..+7 % slower (rejected). Built 4 opt-in candidates for the losers: GEMM weights as device views (f16.tensor_small_devb), row-blocks-first grid for 2-3 row blocks (f16.tensor_swizzle_few), own thin GEMM after MLX's thin design (f16.tensor_thin), block-uniform attention after MLX nax's loop (variant blk / blkp).

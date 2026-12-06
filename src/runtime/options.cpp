@@ -73,6 +73,11 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.tensor_small_kslice", "LOKINFER_F16_TENSOR_SMALL_KSLICE", "model",
        "with f16.tensor_small_tile 32x32: K split across 2 | 4 simdgroups of one tile (sliced-K, partial sums added in "
        "threadgroup memory; transposed-B GEMMs with K % (KS * 32) == 0); 1 = off (default)"},
+      {"f16.tensor_small_kslice_k64", "LOKINFER_F16_TENSOR_SMALL_KSLICE_K64", "model",
+       "1: f16.tensor_small_kslice tiles also step K 64 deep (both together; 2026-12-08); 0 = off (default)"},
+      {"f16.tensor_small_devb", "LOKINFER_F16_TENSOR_SMALL_DEVB", "model",
+       "1: the transposed-B small tiles (32x32, 32x32 k64, 64x32) pass the weights to matmul2d as device tensor views "
+       "(MPP's own load path) instead of hand-loaded fragments (2026-12-08); 0 = off (default)"},
       {"f16.tensor_small_k64", "LOKINFER_F16_TENSOR_SMALL_K64", "model",
        "1: the 32x32 small tile (transposed B) steps K 64 deep instead of 32 (twice the independent fragment loads per "
        "step: the few-row tiles are latency-bound); \"a-b\": only plain (non-SwiGLU) GEMMs with a <= rows <= b; 0 = off "
@@ -107,6 +112,16 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.tensor_splitk_max_rows", "LOKINFER_F16_TENSOR_SPLITK_MAX_ROWS", "model",
        "with f16.tensor_splitk: also split K for GEMMs of at most this many rows whatever K (few-row prefill chunks "
        "expose too few tiles to hide memory latency; 2026-12-07); 0 = only the K >= 3 max(M, N) rule (default)"},
+      {"f16.tensor_thin", "LOKINFER_F16_TENSOR_THIN", "model",
+       "a-b: Apple10+ transposed-B GEMMs (plain / residual / SwiGLU) with a <= rows <= b on lk_f16t_gemm_thin: one "
+       "32x32x64 matmul2d per K chunk, weights read by MPP from device tensor views, row blocks first (MLX thin GEMM's "
+       "design, own code; 2026-12-08); empty = off (default)"},
+      {"f16.tensor_thin_ks", "LOKINFER_F16_TENSOR_THIN_KS", "model", "f16.tensor_thin: simdgroups splitting K, 1 | 2 | 4 (default 4)"},
+      {"f16.tensor_thin_sw_ks", "LOKINFER_F16_TENSOR_THIN_SW_KS", "model",
+       "f16.tensor_thin SwiGLU (gate|up) GEMMs: simdgroups splitting K, 1 | 2 | 4 (default f16.tensor_thin_ks)"},
+      {"f16.tensor_swizzle_few", "LOKINFER_F16_TENSOR_SWIZZLE_FEW", "model",
+       "1: tensor-op GEMMs with 2-3 row blocks order the grid row blocks first (the blocks sharing a weight column block "
+       "run together: weights streamed once, MLX thin GEMM's order; 2026-12-08); 0 = column blocks first (default)"},
       {"f16.tensor_swizzle", "LOKINFER_F16_TENSOR_SWIZZLE", "model",
        "Apple10+ tensor-op GEMMs: swizzle_log (tile order: 2^s row blocks per column sweep) once the grid has > 3 row "
        "blocks; -1 = 1 (default, MLX's generic rule; MLX uses 2 on its 's' / 'c' device classes)"},
@@ -341,7 +356,8 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "tensor-op prefill attention: 1 = variant 7 with Q re-read from device per KV block (frees Q registers; 2026-12-03)"},
       {"f16.attn_tensor_variant", "LOKINFER_F16_ATTN_TENSOR_VARIANT", "model",
        "tensor-op prefill attention (KB = 32) variant bits: 1 = block pointer advance (bit-identical), 2 = lazy rescale "
-       "(threshold 8, log2 domain), 4 = scale folded into the exponent's fma; bits combine (1..7; default 7); 0 = original"},
+       "(threshold 8, log2 domain), 4 = scale folded into the exponent's fma; bits combine (1..7; default 7); 0 = original; hd-64 experiments (f16_tensor.metal): 262151 / 524295 / 786439 = 7 "
+       "with K / V / both passed to matmul2d as device tensor views (2026-12-08)"},
       {"f16.w12_tensor", "LOKINFER_F16_W12_TENSOR", "model",
        "w12 GEMMs above f16.w12_direct_max_rows on Apple10+ GPUs: 1 = tensor ops on the 12-bit planes (default), 0 = unpack + f16 GEMM"},
       {"f16.w12_tensor_max_rows", "LOKINFER_F16_W12_TENSOR_ROWS", "model",

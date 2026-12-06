@@ -71,7 +71,7 @@
     },
     {
      "status": "doing",
-     "title": "iPhone 1B L1: 5 losers; deep attn root cause = K load latency (ablation); head-major+vector x0.99 at 2048@2048"
+     "title": "iPhone 1B L1: thin GEMM wins 48-row chains (x1.03 round 1); blkp attention x1.016 @2048 / x0.997 @6144; confirming + big Q K^T op"
     },
     {
      "status": "doing",

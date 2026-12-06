@@ -674,3 +674,24 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   vs default 5.743 / 9.639 / 13.834 (-1.8 / -1.7 / -4.3 %) = the same as head-major + aligned without vector loads
   (5.68 / 9.44-9.50 / 13.22-13.40). vs MLX Swift x0.99 / x0.95 / x0.91. Vector loads add nothing once rows are
   contiguous. The layout change is worth ~2-4 %; ~9 % at 6144 remains unexplained by load shape, reuse or prefetch.
+- Device-tensor operands (2026-12-08; research: MPPTensorOpsMatMul2d.h "A and B can be tensor_handle, tensor_offset,
+  and tensor_inline", BaseRT / Rigel notes on direct device operands; PyTorch's MPP attention (PR 182256) and ours both
+  load fragments by hand, so MPP's own load path was unmeasured): variants 262151 (K as a tensor_inline view over the
+  cache, row stride ldk, passed straight to matmul2d.run with the cooperative Q / S), 524295 (V the same) and 786439
+  (both); bit-identical to v7 at 8 shapes (incl. 2048 @ 4096, 96 @ 4000). Cooled, ms at 2048 @ 2048 / 6144: v7 5.794 /
+  13.762 (closing 5.824 / 13.824); K 5.967 / 13.932 (+3 / +1 %); K + V 6.023 / 14.248 (+4 / +3 %); V 6.202 / 14.800
+  (+7 / +7 %). MPP's device-operand path is slower than our hand loads on the A20. Rejected.
+- 48-row chains, 2026-12-08 night (research: MLX matmul.cpp case 2 + steel_gemm_thin_nax.h read for the design; Apple
+  MPP header; the "row blocks first" grid comment). Candidates, all opt-in, cooled, round 1 (ms chainm mlp:48 / attn:48;
+  default 5.059 / 1.446, closing 5.137 / -; MLX Swift 4.296 / 1.167):
+  - f16.tensor_swizzle_few (2-3 row blocks walked row-first, bit-identical): 5.217 / 1.629 -> worse. The two 32-row
+    tiles already share the weights through the cache; the double-read hypothesis is wrong. Rejected.
+  - f16.tensor_small_devb (our 32x32 small tile with the weights as 16x32x16 device views, bit-identical): 5.154 /
+    1.458 -> no gain. Rejected.
+  - f16.tensor_thin (NEW own kernel lk_f16t_gemm_thin after MLX thin's design: per simdgroup ONE matmul2d(32, 32, 64)
+    per K chunk, A loaded into the left cooperative tensor from a device view, the weights handed to MPP as a device
+    view, K split over KS simdgroups, partials through threadgroup memory, mem_none barrier every 4 chunks, row blocks
+    first; within ~1 half ulp of the default on 9 GEMM / chain cases): KS 4 4.168 / 1.161, KS 2 4.152 / 1.131 ->
+    x1.03 / x1.03 vs MLX Swift. FIRST WIN on both 48-row losers. The lever is the big MPP op (one 32x32x64 run instead
+    of 8 x (16x32x16) hand-fed runs): the 16x32x16 device-view variant (devb) gained nothing, so it is not the device
+    load path alone. Confirmation vs MLX Swift in the same session + float64 check queued.
