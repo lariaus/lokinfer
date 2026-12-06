@@ -130,3 +130,10 @@ K / V held as half in registers; keys per step UN = 4 (8 / 16 measured no gain).
   (2x slower: per-lane strided K rows and the serial shuffle loop). Removed.
 - Retry the "fewer reductions" idea only with keys spread over a few lanes per key AND coalesced loads (llama.cpp
   fa_vec's NE / 8-lanes layout is what ne4 already is: no gain at these shapes).
+
+## 2026-12-07 · Research before tuning decode attention for the Mac 8B decode C=4096 cell (x1.01 vs MLX)
+- llama.cpp tunes its fa-vec (decode attention) per chip with a `ggml-metal-tuning fa-vec` utility into
+  `fa_vec_tuned_table`: M2 Max via PR #28015 (b10739), M2 Pro via PR #28122 (b10743); our llama.cpp baseline is b12845,
+  so the reference we race on this M2 Max already runs chip-tuned decode attention. MLX v0.32.2 changed how decode
+  attention reads K / V for gqa-8. Plan: autotune our own decode-attention knobs (f16.attn_decode_nsg, keys-per-split,
+  split count) at the E2E decode key counts with prof-lokinfer autotune (budgeted), lokinfer's own kernels only.

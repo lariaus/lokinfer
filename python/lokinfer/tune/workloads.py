@@ -139,6 +139,35 @@ def _llama8b_attn_prefill(device: str, t: int, pos: int = 0):
     return _gqa_attn_prefill(32, 8, 128, t, pos, device)
 
 
+@workload("llama8b_attn_decode_chain")
+def _llama8b_attn_decode_chain(device: str, keys: int, n: int = 8):
+    """Llama 3.1 8B decode attention (1 query row, 32 q / 8 kv heads, head dim 128) at `keys` cached keys, n dependent
+    calls (output -> next query) so the GPU stays busy as in a forward pass (a single ~0.1 ms call measures launch
+    latency); 2026-12-07, the Mac decode C=4096 cell (llama.cpp tunes its fa-vec per chip)."""
+    import lokinfer as lk
+    from lokinfer.ops import f16_gpu as F
+
+    keys, n = int(keys), int(n)
+    rng = np.random.default_rng(keys)
+    q = (rng.standard_normal((1, 32 * 128)) * 0.5).astype(np.float16)
+    kc = (rng.standard_normal((keys + 1, 8 * 128)) * 0.5).astype(np.float16)
+    vc = (rng.standard_normal((keys + 1, 8 * 128)) * 0.5).astype(np.float16)
+    p = np.array([keys], dtype=np.int64)
+
+    def make():
+        def fn(q_, k_, v_, p_):
+            o = q_
+            for _ in range(n):
+                o = F.attention_gqa_opt_f16_gpu(o, k_, v_, p_, 32, 8)
+            return o
+        types = [lk.TensorType(lk.f16, list(a.shape)) for a in (q, kc, vc)] + [lk.TensorType(lk.i64, [1])]
+        return lk.compile(fn, input_types=types)
+    if device.startswith("mac"):
+        q, kc, vc = (lk.from_numpy(a, device="gpu") for a in (q, kc, vc))
+        p = lk.from_numpy(p)
+    return make, [q, kc, vc, p]
+
+
 @workload("qwen3asr_w12_op")
 def _qwen_w12_op(device: str, rows: int, op: str = "gateup"):
     """One of the LM layer's w12 GEMM ops alone (op = qkv | o | gateup | down) at T rows on the real layer-0 planes:
