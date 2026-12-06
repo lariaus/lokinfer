@@ -621,3 +621,9 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   polynomial (softmax exps exceed matmul time 25-60 % on Blackwell). On Apple GPUs EXP2 is 4 cycles (metal-benchmarks):
   a range-reduced cubic is ~6-8 FMA-cycles, so it only pays if exp2's pipe is the saturated one; and it changes
   values at ~1e-4 relative (the no-lossy-shortcut rule) -> not tried without the user's go.
+- 2026-12-08: attention runs at ~8.8 TF/s at 2048 @ 6144 vs MLX Swift ~9.9 (the measured GEMM peak): MLX keeps the
+  tensor unit busy, ours loses ~12 % to gaps. Research: FlashAttention-3 two-stage pipelining (arXiv 2407.08608: issue
+  the next block's Q K^T before this block's softmax; 620 -> 640-670 TFLOPS on H100). Built variant 2055 (v7 + bit
+  2048: next block's Q K^T issued first, Sn register buffer; bit-identical to v7 on the phone at 6 shapes, float64
+  check fine) -> 2048 @ 2048 6.284 vs 5.728 ms (+10 %): on the A20 the matmul2d does not overlap the simdgroup's own
+  ALU work and the extra registers cost. Stopped; not the lever.

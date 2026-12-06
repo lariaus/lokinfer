@@ -806,44 +806,81 @@ template <int HD, int KB, int G = 1, int V = 0, int AL = 0, int XP = 1, bool QR 
   const size_t kstep = size_t(KB) * ldk;
 #define KBLK(r) ((V & 1) ? kbp + (r) * ldk : kb + size_t(k0 + (r)) * ldk)
 #define VBLK(r) ((V & 1) ? vbp + (r) * ldk : vb + size_t(k0 + (r)) * ldk)
+  // V 2048 (2026-12-08, FlashAttention-3 two-stage pipelining; arXiv 2407.08608): the next key block's Q K^T is issued
+  // before this block's softmax + P V, so the tensor unit can work while the ALU runs the softmax (lossless: same math,
+  // same order per block). Sn holds the next block's raw scores.
+  constexpr bool PIPE = (V & 2048) != 0;
+  lkt_ffrag Sn[G][2 * NP];
+#define LKT_QK_BLOCK(K0, DST)                                                                                          \
+  {                                                                                                                    \
+    const uint kq0 = (K0);                                                                                             \
+    short krq[2 * NP];                                                                                                 \
+    LKT_UNROLL for (short b = 0; b < 2 * NP; b++)                                                                      \
+      krq[b] = AL ? short(16) : short(k_end > kq0 + 16 * b ? min(16u, k_end - kq0 - 16 * b) : 0u);                    \
+    const bool fq = AL || kq0 + KB <= k_end;                                                                           \
+    LKT_UNROLL for (short g = 0; g < G; g++) LKT_UNROLL for (short b = 0; b < 2 * NP; b++) DST[g][b] = lkt_ffrag(0.0f);\
+    LKT_UNROLL for (short c = 0; c < NC; c++) LKT_UNROLL for (short pp = 0; pp < NP; pp++) {                         \
+      lkt_hfrag b0, b1;                                                                                                \
+      const device half* kq = kb + size_t(kq0 + 32 * pp) * ldk + c * 16;                                             \
+      if (fq) {                                                                                                        \
+        LKT_KVLOAD(b0, kq, ldk, sc);                                                                                   \
+        LKT_KVLOAD(b1, kq + 16 * ldk, ldk, sc);                                                                        \
+      } else {                                                                                                         \
+        lkt_fload_safe(b0, kq, ldk, sc, krq[2 * pp], short(16));                                                       \
+        lkt_fload_safe(b1, kq + 16 * ldk, ldk, sc, krq[2 * pp + 1], short(16));                                        \
+      }                                                                                                                \
+      LKT_UNROLL for (short g = 0; g < G; g++)                                                                         \
+        lkt_fmma<true, (V & 8) != 0>(DST[g][2 * pp], DST[g][2 * pp + 1], Qf[0][c], b0, b1);                          \
+    }                                                                                                                  \
+  }
+  static_assert(!PIPE || (G == 1 && !QR && !LS), "V 2048: one head per simdgroup, Q in registers, no lockstep");
+  if (PIPE && k_end > 0) LKT_QK_BLOCK(0u, Sn)
   LKT_NO_UNROLL
   for (uint k0 = 0; k0 < (LS ? k_end_tg : k_end); k0 += KB, kbp += kstep, vbp += kstep) {
     if (LS) {
       if (((k0 / KB) & 3) == 0) threadgroup_barrier(mem_flags::mem_none);
       if (!alive || k0 >= k_end) continue;
     }
+    lkt_ffrag S[G][2 * NP];
     short kr[2 * NP];
     LKT_UNROLL
     for (short b = 0; b < 2 * NP; b++) kr[b] = AL ? short(16) : short(k_end > k0 + 16 * b ? min(16u, k_end - k0 - 16 * b) : 0u);
     const bool full = AL || k0 + KB <= k_end;
-    lkt_ffrag S[G][2 * NP];
-    LKT_UNROLL
-    for (short g = 0; g < G; g++)
+    if (PIPE) {
       LKT_UNROLL
-      for (short b = 0; b < 2 * NP; b++) S[g][b] = lkt_ffrag(0.0f);
-    LKT_UNROLL
-    for (short c = 0; c < NC; c++)
-      LKT_UNROLL
-      for (short pp = 0; pp < NP; pp++) {
-        lkt_hfrag b0, b1;
-        if (full) {  // interior block: unguarded vector loads (MLX's aligned path; I4.60d)
-          LKT_KVLOAD(b0, KBLK(32 * pp) + c * 16, ldk, sc);
-          LKT_KVLOAD(b1, KBLK(32 * pp + 16) + c * 16, ldk, sc);
-        } else {
-          lkt_fload_safe(b0, KBLK(32 * pp) + c * 16, ldk, sc, kr[2 * pp], short(16));
-          lkt_fload_safe(b1, KBLK(32 * pp + 16) + c * 16, ldk, sc, kr[2 * pp + 1], short(16));
-        }
+      for (short g = 0; g < G; g++)
         LKT_UNROLL
-        for (short g = 0; g < G; g++) {
-          if (QR) {
-            lkt_hfrag qf;
-            lkt_fload_safe(qf, qbase + g * HD + c * 16, ldq, sc, qrows, short(16));
-            lkt_fmma<true, (V & 8) != 0>(S[g][2 * pp], S[g][2 * pp + 1], qf, b0, b1);
+        for (short b = 0; b < 2 * NP; b++) S[g][b] = Sn[g][b];
+      if (k0 + KB < k_end) LKT_QK_BLOCK(k0 + KB, Sn)
+    } else {
+      LKT_UNROLL
+      for (short g = 0; g < G; g++)
+        LKT_UNROLL
+        for (short b = 0; b < 2 * NP; b++) S[g][b] = lkt_ffrag(0.0f);
+      LKT_UNROLL
+      for (short c = 0; c < NC; c++)
+        LKT_UNROLL
+        for (short pp = 0; pp < NP; pp++) {
+          lkt_hfrag b0, b1;
+          if (full) {  // interior block: unguarded vector loads (MLX's aligned path; I4.60d)
+            LKT_KVLOAD(b0, KBLK(32 * pp) + c * 16, ldk, sc);
+            LKT_KVLOAD(b1, KBLK(32 * pp + 16) + c * 16, ldk, sc);
           } else {
-            lkt_fmma<true, (V & 8) != 0>(S[g][2 * pp], S[g][2 * pp + 1], Qf[QR ? 0 : g][QR ? 0 : c], b0, b1);
+            lkt_fload_safe(b0, KBLK(32 * pp) + c * 16, ldk, sc, kr[2 * pp], short(16));
+            lkt_fload_safe(b1, KBLK(32 * pp + 16) + c * 16, ldk, sc, kr[2 * pp + 1], short(16));
+          }
+          LKT_UNROLL
+          for (short g = 0; g < G; g++) {
+            if (QR) {
+              lkt_hfrag qf;
+              lkt_fload_safe(qf, qbase + g * HD + c * 16, ldq, sc, qrows, short(16));
+              lkt_fmma<true, (V & 8) != 0>(S[g][2 * pp], S[g][2 * pp + 1], qf, b0, b1);
+            } else {
+              lkt_fmma<true, (V & 8) != 0>(S[g][2 * pp], S[g][2 * pp + 1], Qf[QR ? 0 : g][QR ? 0 : c], b0, b1);
+            }
           }
         }
-      }
+    }
     const bool edge = k0 + KB > k_end || long(k0 + KB) > pos0 + long(r0);
     if (!(V & 128)) {  // V 128 (measurement only, wrong output): no softmax / rescale -- the time split
     float corr[G][2];
@@ -938,6 +975,7 @@ template <int HD, int KB, int G = 1, int V = 0, int AL = 0, int XP = 1, bool QR 
 }
 #undef KBLK
 #undef VBLK
+#undef LKT_QK_BLOCK
 
 template [[host_name("lk_f16t_attn_gqa2_nax_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 2>) lk_f16t_attn_gqa_nax<64, 32, 2>;
 template [[host_name("lk_f16t_attn_gqa2_nax_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 2>) lk_f16t_attn_gqa_nax<128, 32, 2>;
@@ -964,6 +1002,8 @@ template [[host_name("lk_f16t_attn_gqa_nax_v7x4_hd128")]] [[kernel]] decltype(lk
 template [[host_name("lk_f16t_attn_gqa_nax_v7x4a_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 7, 1, 4>) lk_f16t_attn_gqa_nax<64, 32, 1, 7, 1, 4>;
 template [[host_name("lk_f16t_attn_gqa_nax_v7x4a_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 7, 1, 4>) lk_f16t_attn_gqa_nax<128, 32, 1, 7, 1, 4>;
 template [[host_name("lk_f16t_attn_gqa_nax_v7a_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 7, 1>) lk_f16t_attn_gqa_nax<64, 32, 1, 7, 1>;
+template [[host_name("lk_f16t_attn_gqa_nax_v2055_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 2055>) lk_f16t_attn_gqa_nax<64, 32, 1, 2055>;
+template [[host_name("lk_f16t_attn_gqa_nax_v2055a_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 2055, 1>) lk_f16t_attn_gqa_nax<64, 32, 1, 2055, 1>;
 template [[host_name("lk_f16t_attn_gqa_nax_v1031a_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 1031, 1>) lk_f16t_attn_gqa_nax<64, 32, 1, 1031, 1>;
 template [[host_name("lk_f16t_attn_gqa_nax_v7a_hd128")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<128, 32, 1, 7, 1>) lk_f16t_attn_gqa_nax<128, 32, 1, 7, 1>;
 // QR variants (2026-12-03): v7 + Q re-read per KV block; gqa2r = 2 q heads per simdgroup sharing each K / V fragment

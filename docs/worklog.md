@@ -2026,3 +2026,5 @@ Night (phone back, autonomous):
 - 2026-12-07 21:30 (iPhone L1) race protocol fixed (time-based warm-up / iterations, cool to nominal per case): most 'losers' were protocol artifacts; tr decode attention iPhone default from 1024 keys; cooled per-case re-race running.
 - 2026-12-07 22:30 (iPhone L1) cooled scorecard: 5 losers left (48-row chains, deep prefill attention); variant race running.
 - 2026-12-08 00:10 (iPhone L1) deep prefill attention: variants 39/103/71 no gain; head-major KV + aligned -1..-4 % (x0.91-0.98 vs MLX); 5 losers remain.
+- 2026-12-08 00:25 user: keep pushing on the 5 iPhone L1 losers, lossless only (no FA4 exp2 offload); L2 waits.
+- 2026-12-08 00:55 (iPhone L1) FA3-style pipelined Q K^T (v2055): bit-identical but +10 % slower -> rejected.

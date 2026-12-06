@@ -3873,6 +3873,11 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       // the compile-time aligned twin (variant 7 only): chosen per call when the key blocks fit the cache
       if (!kb64 && tv == "7" && kernelSetting(pc, "f16.attn_tensor_aligned", "1") == "1")
         s->tensorA[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v7a_hd" + std::string(hds[h]), true);
+      if (!kb64 && tv == "2055" && h == 0) {  // FA3-style pipelined Q K^T (2026-12-08), hd 64
+        s->tensor[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v2055_hd64");
+        if (kernelSetting(pc, "f16.attn_tensor_aligned", "1") == "1")
+          s->tensorA[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v2055a_hd64", true);
+      }
       if (!kb64 && tv == "1031" && h == 0 && kernelSetting(pc, "f16.attn_tensor_aligned", "1") == "1")
         s->tensorA[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v1031a_hd64", true);  // head-major + aligned (timing)
     }
