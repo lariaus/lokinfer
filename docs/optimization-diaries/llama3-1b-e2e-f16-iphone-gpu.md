@@ -652,3 +652,21 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   slower or equal everywhere; the GPU's Medium performance state is the phone's normal choice for this load, not caused
   by the spinning core. Counter templates (counterprofile 1-3, shaderprofiler on) record no limiter / shader data on
   the A20 from the CLI: dead end. Remaining investigation tool: measurement-only ablation variants (component costs).
+- ABLATION PROFILER (2026-12-08; measurement-only variants of unaligned v7, cooled, ms at 2048 @ 2048 / 6144; baseline
+  5.956-5.975 / 14.194): no K loads (4103) 4.081 / 9.379 -> K costs 1.9 / 4.8 ms (31-34 %); no V loads (16391) 5.152 /
+  12.028 -> V costs 0.8 / 2.2 ms (13-15 %); no exp2 (8199) 5.945 / 14.104 -> ~0; no K and no V (20487) 3.538 / 8.061
+  -> loads = 40-43 % of the kernel. K and V have the same load count: K's loads sit right before the Q K^T that needs
+  them (latency exposed), V's overlap the softmax. Without load cost we would beat MLX Swift (8.06 vs 12.11 ms).
+- K register prefetch (65543: next block's K loaded right after this block's Q K^T; bit-identical to v7 at 6 shapes):
+  2048 @ 2048 / 4096 / 6144 7.002 / 12.834 / 19.044 vs v7 5.727 / 9.643 / 13.783 ms -> 22-38 % SLOWER (the extra live
+  fragments cost occupancy). Rejected.
+- Next: K staged once per threadgroup in threadgroup memory (131591 = v7 + lockstep + bit 131072), the 8 simdgroups
+  reading fragments from there (research: BaseRT / an M5 report found direct loads better on newer GPUs; unmeasured on
+  the A20).
+- Threadgroup K staging (131591 = v7 + lockstep + bit 131072: each K block copied once per threadgroup, coalesced, then
+  fragments read from threadgroup memory; bit-identical to v7 at 6 shapes): 2048 @ 2048 / 4096 6.418 / 10.908 vs v7
+  5.741 / 9.636 ms -> 12-13 % SLOWER (two barriers per block + the copy outweigh the shared reads), as BaseRT / the M5
+  report predicted for direct loads. Rejected. So K's cost is not cross-simdgroup reuse and not hideable by register
+  prefetch (occupancy): it is the per-simdgroup load path itself (8 scalar half reads per lane per fragment, 1 KB row
+  stride). Next levers: fewer, wider K reads per fragment WITH head-major rows (vector loads were slower with the
+  1 KB stride; with 128 B rows the 4 half reads of a lane are contiguous) and the aligned twin.

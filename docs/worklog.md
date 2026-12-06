@@ -2029,3 +2029,5 @@ Night (phone back, autonomous):
 - 2026-12-08 00:25 user: keep pushing on the 5 iPhone L1 losers, lossless only (no FA4 exp2 offload); L2 waits.
 - 2026-12-08 00:55 (iPhone L1) FA3-style pipelined Q K^T (v2055): bit-identical but +10 % slower -> rejected.
 - 2026-12-08 02:05 (iPhone L1) counter-template route dead (A20 records no limiters from CLI); spin-wait hypothesis rejected (blocking slower/equal).
+- 2026-12-08 03:20 (iPhone L1) attention ablation profiler: K loads 31-34 %, V 13-15 %, exp2 ~0; K register prefetch 22-38 % slower (rejected); threadgroup K staging racing.
+- 2026-12-08 03:55 (iPhone L1) threadgroup K staging 12-13 % slower (rejected).

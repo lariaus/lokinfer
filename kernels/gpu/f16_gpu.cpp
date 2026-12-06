@@ -909,7 +909,9 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
       if (s.smallKs > 1) {
         if (st != "32x32" || (s.smallKs != 2 && s.smallKs != 4))
           return Status::error("f16.tensor_small_kslice: 2 | 4, with f16.tensor_small_tile 32x32");
-        const std::string ks = "32x32_ks" + std::to_string(s.smallKs) + "_nt";
+        // f16.tensor_small_kslice_k64 = 1 (2026-12-08): sliced-K together with 64-deep K steps (MLX's thin-path pairing)
+        const bool kk64 = kernelSetting(pc, "f16.tensor_small_kslice_k64", "0") == "1";
+        const std::string ks = "32x32_ks" + std::to_string(s.smallKs) + (kk64 ? "_k64" : "") + "_nt";
         if (!(s.tsmallKs = pc.gpu->pipeline("lk_f16t_gemm_nax_" + ks)) ||
             !(s.tswsmallKs = pc.gpu->pipeline("lk_f16t_gemm_swiglu_nax_" + ks)))
           return Status::error("missing lk_f16t_gemm_*nax_" + ks);
@@ -3866,13 +3868,20 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       if (!kb64 && tv == "15") name = "lk_f16t_attn_gqa_nax_v15_hd";
       if (!kb64 && tv == "23") name = "lk_f16t_attn_gqa_nax_v23_hd";
       if (!kb64 && tv == "519") name = "lk_f16t_attn_gqa_nax_v519_hd";
-      if (!kb64 && tv == "1031") name = "lk_f16t_attn_gqa_nax_v1031_hd";  // head-major KV timing experiment (2026-12-07)  // v7 + lockstep barriers (2026-12-03)
+      if (!kb64 && tv == "1031") name = "lk_f16t_attn_gqa_nax_v1031_hd";
+      if (!kb64 && (tv == "4103" || tv == "8199" || tv == "16391" || tv == "20487") && h == 0)  // ablations (2026-12-08)
+        name = "lk_f16t_attn_gqa_nax_v" + tv + "_hd";  // head-major KV timing experiment (2026-12-07)  // v7 + lockstep barriers (2026-12-03)
       if (!kb64 && (tv == "135" || tv == "263" || tv == "391")) name = "lk_f16t_attn_gqa_nax_v" + tv + "_hd";  // measurement-only time split
       if (!kb64 && (tv == "39" || tv == "103" || tv == "71")) name = "lk_f16t_attn_gqa_nax_v" + tv + "_hd";  // float P / fence  // + vector K / V fragment loads, 2026-12-03  // + relaxed-precision matmuls (MLX nax's), 2026-12-03
       s->tensor[h] = pc.gpu->pipeline(name + hds[h]);
       // the compile-time aligned twin (variant 7 only): chosen per call when the key blocks fit the cache
       if (!kb64 && tv == "7" && kernelSetting(pc, "f16.attn_tensor_aligned", "1") == "1")
         s->tensorA[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v7a_hd" + std::string(hds[h]), true);
+      if (!kb64 && (tv == "65543" || tv == "66567" || tv == "131591") && h == 0) {  // K register prefetch (+ head-major 66567), 2026-12-08
+        s->tensor[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v" + tv + "_hd64");
+        if (kernelSetting(pc, "f16.attn_tensor_aligned", "1") == "1")
+          s->tensorA[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v" + tv + "a_hd64", true);
+      }
       if (!kb64 && tv == "2055" && h == 0) {  // FA3-style pipelined Q K^T (2026-12-08), hd 64
         s->tensor[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v2055_hd64");
         if (kernelSetting(pc, "f16.attn_tensor_aligned", "1") == "1")
