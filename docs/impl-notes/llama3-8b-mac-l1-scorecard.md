@@ -57,6 +57,6 @@ gate|up from 128 rows: f16.swiglu_il (loader-interleaved one-accumulator SwiGLU,
 | RoPE + KV write (prefill, rope_kv_v4) | ~350 GB/s = DRAM ceiling for its ~50 MB at 2048 rows; MLX not like for like (q / k rope only: 107 us; with mlx-lm's cache update 105 us at pos 0 / 388 us at pos 6144 -> ours 1.37 / 0.37) |
 | sampling | benches decode greedily (`*/bench` sampler.temperature 0): the argmax above |
 
-## Open / not decided by me
-- Dense prefill LM head and RoPE are at the DRAM ceiling, not a clear lead (the user decides whether that closes them).
-- The Level 1 gate is the user's: this page is the record to check against "lead at every shape".
+## Gate
+- CLOSED by the user 2026-12-04 ("ok, good enough") after reviewing the speedup table: every op ahead of MLX at every
+  E2E shape except the dense prefill LM head and RoPE + KV write, both tied at the DRAM ceiling.

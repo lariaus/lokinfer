@@ -102,7 +102,7 @@ docs/impl-notes/mlx-removal.md.
       below; 4925 f16 tests; committed e18fdee. lokinfer forward pass being re-recorded with it
   - Search online first: Apple tech talk 111431 (peak-register allocation before family 9), llama.cpp FC_MUL_MM
     function-constant variants (done: kernel-q8-gemm-gemv.md 2026-12-04)
-- [~] Level 2 Mac forward pass at all 19 E2E shapes (bench_llama3.py / bench_llama3_baselines.py --record, 8 s idle per
+- [x] Level 2 Mac forward pass at all 19 E2E shapes (ACCEPTED by the user 2026-12-06: "accepteed") (bench_llama3.py / bench_llama3_baselines.py --record, 8 s idle per
       case): lokinfer recorded 2026-12-04 (preview vs 12-01 baselines: 19 / 19 ahead, decode vs MLX x1.04-1.07);
       MLX recorded 12-04 (AC), llama.cpp 12-06 (AC, caffeinated, no sleep): lokinfer #1 on 19 / 19 vs the fastest
       reference -- prefill x1.07-1.26, decode x1.03-1.08 (vs MLX; llama.cpp x1.10-1.40); awaiting the user's L2 gate

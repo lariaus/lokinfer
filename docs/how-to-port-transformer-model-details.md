@@ -4927,6 +4927,29 @@ the measured ceilings. What the Llama 3 port learned the hard way:
   `LOKINFER_BENCH_DIST=1` and `cb_times` (docs/benchmarking.md).
 - **Several engines in one process rank differently than one per process** → shared GPU / allocator state; one
   engine per process (Harness adapters).
+- **A reference engine's row is 100-10,000x too slow on some cases only** (llama.cpp prefill 512 = 184 s, 2048@P =
+  10 min, 2026-12-04) → the Mac slept mid-rep: on battery with the lid closed it sleeps every 5-17 min even under
+  `caffeinate` (idle sleep only). Gate every timed run on `pmset -g batt` = AC and no Sleep entries in `pmset -g log`
+  during the run; drop rows measured otherwise (`perfdb._write_json` keeps the file's format when removing rows).
+- **A decode A/B shows +2-3 % "regression" that vanishes warm** → decode was timed right after a prefill case in the
+  same process: the GPU's post-prefill clock / power state, not the kernels (8B 8-bit: 29-30 ms there vs 22.6 ms warm).
+  Race decode on its own, warm, under `prof-lokinfer power` (clock + W per run), balanced order (new old old new).
+- **Separate-run numbers drift 5-10 % for the same code** (8B prefill 2048@6144: 4350-4820 ms across four runs on
+  one afternoon; display awake, `duetexpertd` busy) → for an own change, A/B it in-process or with a balanced env
+  toggle (`LOKINFER_F16_GEMM_ALIGNED=1/0`, new old old new); separate engine runs only rank engines, and a thin cell
+  (x1.01) is within that drift.
+- **A trace-based GPU-time A/B prints nonsense (reference 1 µs, self-check 0.04-0.5)** → Metal System Trace's
+  `metal-gpu-intervals` table is system-wide: with the display awake WindowServer's vertex / fragment intervals fill
+  the idle gaps the block split relies on. Keep only the bench process's intervals (filter by pid; both engines run
+  in it); the self-check (trace / command-buffer time = 1.000) is what catches it.
+- **The disk fills overnight** → every `xctrace record --attach` leaves its raw buffer (`instruments*.ktrace`, ~2 GB)
+  in the user temp dir (158 = 69 GB) and `prof-lokinfer metal regs` leaves its disassembly dir: delete them after the
+  export / per chunk; check `df` before long runs.
+- **A bench "ran the old code" or crashed halfway** → the editable package rebuilds on import: editing a kernel while
+  a multi-run A/B is going hands the next run half-edited code. No source edits while a bench sequence runs.
+- **A reference's correctness check says MISMATCH** → read the full output before blaming the harness: llama.cpp's
+  f16 greedy text diverges from the reference after ~12 words (summation order), while the captured head was only its
+  loading banner; a numeric divergence is not a harness bug.
 - **The benchmark flatters the code** → the scenarios miss a slow path (an unaligned length, a long history, a pause
   between turns, a chunk boundary). Lengths that happen to align with a block or chunk size can hide a loss that
   unaligned lengths show; add a scenario when a real chat pattern has no case. A workload without a case is not

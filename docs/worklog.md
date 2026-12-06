@@ -1973,3 +1973,5 @@ Night (phone back, autonomous):
 - 2026-12-06 11:30 (L1 Mac, beat ourselves) aligned lk_f16o_gemm variant (function constant 41, f16.gemm_aligned default 1): 64x64 nt 69 -> 62 GPRs (832 threads); in-process A/B prefill GEMMs x1.014-1.039 from 512 rows, neutral below; f16 tests 4925 passed; ab_gpu_time trace split fixed (own-pid filter).
 - 2026-12-06 12:40 (L2 Mac) lokinfer re-recorded with the aligned GEMM: 19 / 19 #1 (prefill x1.09-1.26, decode x1.01-1.07); thinnest decode C=4096 x1.01 (drift: 43.7-45.2 ms across runs). Gate is the user's.
 - 2026-12-06 12:55 (L1 Mac, beat ourselves) aligned idea on swiglu_il: NEGATIVE (64x64 66 -> 104 GPRs without edge code); not applied, diary entry.
+- 2026-12-06 13:05 (L2 Mac) ACCEPTED by the user; Level 3 Mac E2E starts (research pass first).
+- 2026-12-06 13:30 (docs) tips + tricks sweep: 7 new benchmarking pitfalls (laptop sleep, decode-after-prefill, run drift, system-wide trace intervals, disk-filling ktrace, editable rebuild, reference check divergence) in how-to-port-transformer-model-details.md; register non-monotonicity + own-change A/B harness + lesson index in the guide details.

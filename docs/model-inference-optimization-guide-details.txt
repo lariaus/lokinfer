@@ -1046,6 +1046,17 @@ Llama 3 4-bit port (2026-11-18; docs/optimization-diaries/llama3-q4-*.md, kernel
 - Laptop sleep invalidates timings (2026-12-04): on battery a MacBook with the lid closed sleeps every 5-17 min even
   under caffeinate (which only blocks idle sleep); a rep spanning a sleep reads minutes. Gate every timed run on
   `pmset -g batt` = AC and no Sleep entries in `pmset -g log` during the run; drop rows measured otherwise.
+- Register counts are not monotonic in removed code (2026-12-06): dropping the edge code of lk_f16o_gemm cut 69 -> 62
+  GPRs (+1.4-3.9 % prefill GEMMs), but the same on swiglu_il raised 66 -> 104 (the compiler schedules a branch-free
+  loop more aggressively). Measure every variant with a standalone `metal -c` + `prof-lokinfer metal regs` (14 s)
+  before wiring it; keep a runtime switch (f16.gemm_aligned) for the in-process A/B and as the revert.
+- Own-change A/B harness (2026-12-06): compile the same op twice with the setting on / off and alternate 1 s blocks
+  in one process (median per call): both sides share host overhead, so wall time is a fair comparison between two
+  lokinfer variants (not against another engine).
+- Index of this session's other lessons (MLX removal, 2026-12-03..06): lessons 22-27 above; occupancy by peak
+  registers + function constants; laptop sleep; decode-after-prefill clock state; simple speedup tables;
+  measurement pitfalls in docs/how-to-port-transformer-model-details.md "General guidelines for benchmarking /
+  Pitfalls"; per-kernel detail in docs/optimization-diaries/kernel-q8-gemm-gemv.md and kernel-f16-gemv-gemm.md.
 - Decode A/B after a prefill in the same process measures the GPU's post-prefill clock state, not the kernels (8B
   8-bit: 29-30 ms there vs 22.6 ms warm, and a +2.6 % "regression" that was a tie warm). Race decode on its own, warm,
   under prof-lokinfer power (clock + W per run), balanced order.

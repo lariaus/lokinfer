@@ -852,3 +852,7 @@ like (whole-cache slice at pos 0 is free for MLX, 388 us at 6144).
   large today (2048@6144: 4350-4820 ms across 4 runs; display awake, duetexpertd busy); balanced recheck: aligned on
   4350 / 4390 vs off 4436 / 4419 ms (x1.013), decode unchanged. decode C=4096's recorded row 45.2 vs MLX 45.8 (x1.01)
   is the thinnest cell (other runs 43.7-44.0).
+- Level 2 Mac ACCEPTED by the user (2026-12-06). Level 3 research pass: arXiv 2511.05502 (MLX / MLC / Ollama /
+  llama.cpp / MPS: TTFT + inter-token latency matter most in multi-turn chat; cache design is part of the benchmark),
+  arXiv 2601.19139 (vllm-mlx: prefix caching distorts TTFT), Rattner's gist (identical prompts measure cache lookups:
+  defeat caches for cold numbers): our harness already separates cold / warm, flushes and asserts cached_tokens.
