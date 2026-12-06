@@ -143,3 +143,8 @@ K / V held as half in registers; keys per step UN = 4 (8 / 16 measured no gain).
   nsg 4 wins from 2176 keys (0.285 / 0.466 / 1.148 / 2.212 ms) but has an open E2E bug (multiturn-warm decode timed
   388 ms then 4.97 ms per token on 12-01) -> not used until reproduced. Candidate rule (nsg 8): keys<=256:256;
   keys<=2048:512; keys<=3072:768; keys<=6144:2048; *:1024 -> forward-pass A/B (balanced) running.
+- Forward-pass A/B of the candidate split rule (balanced new / old / old / new, cooled, decode C=1280 / 1536 / 4096 /
+  8320 ms): new 44.29 / 43.30 / 44.50 / 45.28 and 42.36 / 42.53 / 44.56 / 45.30; old 42.31 / 42.55 / 44.60 / 46.21 and
+  42.32 / 43.34 / 43.70 / 47.00 -> NEUTRAL (8320 uses the same split in both rules: its 2-3.5 % gap = the noise floor;
+  the first arm's 44.29 is an outlier). Attention is too small a share of a decode token at these lengths for the
+  chain-level x1.07-1.22 to show. Not adopted. Decode stays at the bandwidth ceiling.
