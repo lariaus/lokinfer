@@ -256,11 +256,19 @@ def run_blocks(f_mlx, f_own):
     return out
 
 
-def trace_blocks(xml: str, n_blocks: int):
-    """metal-gpu-intervals -> per-block lists of interval durations (us), blocks split at the n_blocks - 1 largest gaps."""
+def trace_blocks(xml: str, n_blocks: int, pid: int | None = None):
+    """metal-gpu-intervals -> per-block lists of interval durations (us), blocks split at the n_blocks - 1 largest gaps.
+    pid: keep only that process's intervals (the table is system-wide: with the display awake, WindowServer's
+    vertex / fragment intervals filled the idle gaps and broke the block split, 2026-12-06; both engines run here)."""
     ids = {m.group(1): int(m.group(2)) for m in re.finditer(r'<(?:start-time|duration) id="(\d+)" fmt="[^"]*">(\d+)<', xml)}
+    procs = {m.group(1): m.group(2) for m in re.finditer(r'<process id="(\d+)" fmt="([^"]*)"', xml)}
     iv = []
     for r in re.findall(r"<row>(.*?)</row>", xml, re.S):
+        if pid is not None:
+            m = re.search(r'<process (?:id="\d+" fmt="([^"]*)"|ref="(\d+)")', r)
+            name = (m.group(1) or procs.get(m.group(2), "")) if m else ""
+            if f"({pid})" not in name:
+                continue
         vals = []
         for m in re.finditer(r'<(start-time|duration) (?:id="\d+" fmt="[^"]*">(\d+)<|ref="(\d+)"/>)', r):
             vals.append(int(m.group(2)) if m.group(2) else ids.get(m.group(3), 0))
@@ -296,15 +304,16 @@ for m in rows:
         time.sleep(gap_s)
         rec.send_signal(2)  # SIGINT: stop and save
         rec.wait(timeout=180)
-        # xctrace leaves its raw kernel-trace buffer (instruments*.ktrace, ~2 GB per recording) in the user temp dir:
-        # 158 of them filled the disk on 2026-12-04; remove the ones this recording created
-        for f in Path(tempfile.gettempdir()).glob("instruments*.ktrace"):
-            if f not in ktrace_before:
-                f.unlink(missing_ok=True)
         xml = subprocess.run(["xcrun", "xctrace", "export", "--input", str(tr), "--xpath",
                               '/trace-toc/run[@number="1"]/data/table[@schema="metal-gpu-intervals"]'],
                              capture_output=True, text=True).stdout
-    tb = trace_blocks(xml, len(res))
+        # xctrace leaves its raw kernel-trace buffer (instruments*.ktrace, ~2 GB per recording) in the user temp dir:
+        # 158 of them filled the disk on 2026-12-04; remove the ones this recording created, AFTER the export (removing
+        # them before it broke the trace's block split, 2026-12-06)
+        for f in Path(tempfile.gettempdir()).glob("instruments*.ktrace"):
+            if f not in ktrace_before:
+                f.unlink(missing_ok=True)
+    tb = trace_blocks(xml, len(res), os.getpid())
     if len(tb) != len(res):
         print(f"{case} {m}: trace has {len(tb)} blocks, expected {len(res)}: increase GAP_S", flush=True)
         continue
