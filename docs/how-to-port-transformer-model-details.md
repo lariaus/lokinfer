@@ -5615,6 +5615,11 @@ Perf items (E7 / E8) add:
 - Deciding a ~1 % decode gap from one run per engine, either way. Re-measure with alternating rounds in separate
   processes (order flipped each round, cooled before each engine), time the step that matches the reference's loop
   (token in -> token out), and record the medians (2026-12-07: a single 4-bit run read -1 %, the rounds +1-4 %).
+- Fixed iteration counts in a device race tool. Small counts never clock the GPU up (iPhone 2026-12-07: 20 + 4 calls
+  made a 0.58 ms attention read 1.27 ms, half the "losses" of the day). Probe, then warm up >= 1 s and time >= max(30
+  runs, 2 s) -- and cool the phone to nominal before EACH case, or the long loops throttle it (thermal serious).
+- Grep-filtered pipes in tracked background jobs: `grep` without --line-buffered holds the output until the job
+  ends, so a live log / stall alarm sees nothing. Always --line-buffered (and PYTHONUNBUFFERED=1).
 
 ### Sources
 

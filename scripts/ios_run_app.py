@@ -147,8 +147,12 @@ def main() -> int:
             log("LokiHost reinstalled" if r.returncode == 0 else f"LokiHost reinstall FAILED: {r.stderr[-300:]}", out)
             # the same settle as before a launch: the next tool launches LokiHost at once, and a launch too soon after an
             # install failed (10002 "Invalid argument") and kept failing for minutes (2026-12-01)
-            time.sleep(a.settle + 5)
-            log("settled after the reinstall", out)
+            # 2026-12-07: then START it (warm plain launch + console launch, scripts/iphone_wait_nominal.py): leaving the
+            # phone without a running host made the next LokiHost client hang in connect (user: "iphone must be running")
+            log("starting LokiHost (scripts/iphone_wait_nominal.py)", out)
+            r = subprocess.run([sys.executable, str(ROOT / "scripts" / "iphone_wait_nominal.py")], cwd=ROOT,
+                               capture_output=True, text=True)
+            log("LokiHost running" if r.returncode == 0 else f"LokiHost start FAILED: {(r.stdout + r.stderr)[-300:]}", out)
         if out:
             out.close()
 

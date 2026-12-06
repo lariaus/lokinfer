@@ -2022,3 +2022,5 @@ Night (phone back, autonomous):
 - 2026-12-07 18:25 (iPhone L1) chained GEMM race vs MLX Swift: 128 / 256 rows win x1.05-1.09, 48 rows lose x0.80-0.87; iOS launch root cause fixed; split-K A/B for the 48-row down GEMM running.
 - 2026-12-07 19:05 (iPhone L1) split-K 2 + fused SwiGLU + small 32x32 tile: 128 / 256-row chains win x1.05-1.13; 48 rows x0.82-0.87; 64-row tiles worse; 4-simdgroup 32x128 tile (occupancy) being raced.
 - 2026-12-07 19:55 (iPhone L1) 48-row losers: 32x128, flavours, split-K everywhere, sliced-K (own, correct, KS4 hang) all no gain; 64-deep K steps being raced.
+- 2026-12-07 20:55 (iPhone L1) full scorecard vs MLX Swift: 19 / 29; 10 losers listed in todo.md; decode attention re-check running.
+- 2026-12-07 21:30 (iPhone L1) race protocol fixed (time-based warm-up / iterations, cool to nominal per case): most 'losers' were protocol artifacts; tr decode attention iPhone default from 1024 keys; cooled per-case re-race running.

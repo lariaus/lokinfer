@@ -71,7 +71,7 @@
     },
     {
      "status": "doing",
-     "title": "iPhone 1B L1: few-row chains 4/6 win (x1.05-1.13); 48 rows x0.81/x0.89: 64-deep K step racing"
+     "title": "iPhone 1B L1 scorecard 19/29 vs MLX Swift; losers: 48-row chains, attn 1024@0 x0.59, decode attn 384/1280, long prefill attn"
     },
     {
      "status": "doing",

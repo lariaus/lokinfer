@@ -564,3 +564,30 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   session; the race's upload timed out): opt-in only, never default; investigate before any use.
 - Next: K steps 64 deep instead of 32 in the small tile (template KK on lkt_fstep / lkt_fkloop; f16.tensor_small_k64):
   twice the independent fragment loads per step for the latency-bound few-row tiles.
+
+## 2026-12-07 · iPhone L1 scorecard after the MLX removal + new few-row defaults (lokinfer vs MLX Swift) · 19 / 29
+- One run each (lokinfer: iphone_kernel_race.py, device-timed run2; MLX Swift: KernelBench via ios_run_app, wall per
+  call incl. eval; few-row GEMMs and decode attention as dependent chains in both). ms, lokinfer / MLX Swift:
+  chains attn 48 1.461 / 1.167 (x0.80), mlp 48 5.095 / 4.296 (x0.84), attn 128 1.523 / 1.868 (x1.23), mlp 128 5.985 /
+  6.658 (x1.11), attn 256 2.858 / 3.000 (x1.05), mlp 256 10.934 / 11.763 (x1.08); GEMM 1024 qkv / o / gate|up / down
+  x1.11 / x0.96 / x1.16 / x1.09, 2048 x1.03 / x1.17 / x1.21 / x1.13; prefill attention 48@1199 x0.85, 128@0 x1.97,
+  256@0 x1.06, 1024@0 1.274 / 0.755 (x0.59), 2048@0 x1.04, 2048@2048 x0.98, @4096 x0.94, @6144 x0.88; decode attention
+  chains (8 calls) 384 0.488 / 0.336 (x0.69), 1280 0.619 / 0.455 (x0.74), 1536 x1.06, 2176 x1.10, 8320 x1.14; decode
+  chains mlp x1.07, attn x1.33.
+- Losers (10): few-row chains at 48 rows, o 1024, prefill attention 48@1199 / 1024@0 / 2048 @ 2048-6144, decode
+  attention 384 / 1280. Decode attention 384 was 0.272 ms on 2026-12-06 with the same iPhone attention settings ->
+  re-checked first (with the transpose-reduce decode kernel as a second arm).
+- PROTOCOL BUG found 2026-12-07 (playbook: profile before redesigning): prof-lokinfer on the phone put attn 1024@0 at
+  0.480 ms GPU (90 % of the compute ceiling) / 0.581 ms e2e, while the race reported 1.27 ms. Cause:
+  iphone_kernel_race.py used fixed counts (20 warm-up + 4 timed calls for >= 1024 rows; 60 + 10 below), so the GPU
+  never clocked up. Fixed: probe 3 calls, then >= 1 s warm-up and >= max(30 runs, 2 s) (the standard protocol MLX
+  Swift's timeit already used). With it: gemm 48 qkv 0.56 -> 0.30, o 48 0.44 -> 0.198 (MLX 0.188), attn 1024@0 1.27 ->
+  0.593 (MLX 0.755: x1.27), o 1024 x0.96 -> x1.23. Earlier "losses" today were largely this.
+- Second trap: the longer timed loops heat the phone (41 back-to-back cases -> thermal fair -> serious; attn
+  2048@2048 5.7 -> 9.9 ms). Fair protocol: iphone_wait_nominal.py (LOKINFER_WAIT_NO_RESTART=1) before EACH case.
+- Device-resident inputs (LK_DEVICE_INPUTS=1) change nothing measurable (not a harness cost).
+- Transpose-reduce decode attention on the phone (32-call chains, default / tr / MLX Swift, ms): 384 0.820 / 0.854 /
+  0.606, 1280 0.975 / 0.808 / 1.255, 1536 1.096 / 0.920 / 1.443, 2176 1.501 / 1.174 / 1.943, 8320 3.948 / 3.081 / 4.254
+  -> iPhone default f16.attn_decode_tr = 1024. 8-call chains were too short (noise as large as the effect).
+- Infra fixes: ios_run_app now STARTS LokiHost after a baseline run (it only reinstalled it: the next lokinfer client
+  hung in connect for minutes); the race connects with retries=1 and starts the host itself.

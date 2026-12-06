@@ -117,7 +117,7 @@ def build(case):
 def main():
     host = f"{localconfig.require('iphone_udid')}.coredevice.local"
     try:
-        dev = RemoteDevice.connect(host, timeout=20.0)
+        dev = RemoteDevice.connect(host, timeout=10.0, retries=1)  # fail fast: start the host below
     except Exception as e:  # noqa: BLE001 - 2026-12-07: LokiHost not running (ios_run_app reinstalls it WITHOUT a launch):
         print(f"LokiHost not reachable ({e}); starting it (scripts/iphone_wait_nominal.py)", flush=True)  # start it
         import subprocess
@@ -136,6 +136,13 @@ def main():
                 dev.write_tensor(t, v)
                 dts.append(t)
             ins = dts
+        # 2026-12-07: time-based warm-up + iterations (the standard protocol: >= 1 s warm-up, >= 30 runs and >= 2 s);
+        # the fixed counts (e.g. 20 + 4 calls for 1024-row attention) timed a GPU that had not clocked up (attn 1024@0
+        # 1.27 ms here vs 0.58 ms under prof-lokinfer). warm / iters from build() are now only the probe.
+        _, _, probe = dev.run2(mid, ins, return_outputs=False, warmup=2, iters=3)
+        t = max(float(np.median(np.asarray(probe) / 1e9)), 1e-5)
+        warm, iters = max(warm, int(np.ceil(1.0 / t))), max(30, int(np.ceil(2.0 / t)))
+        print(f"  probe {t * 1e3:.4f} ms -> warm-up {warm}, iters {iters}", flush=True)
         _, _, times = dev.run2(mid, ins, return_outputs=False, warmup=warm, iters=iters)
         for t in dts:
             dev.free_tensor(t)
