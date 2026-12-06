@@ -847,3 +847,8 @@ like (whole-cache slice at pos 0 is free for MLX, 388 us at 6144).
   lokinfer #1 on 19 / 19 vs the fastest reference: prefill x1.07-1.26 (16 x1.20 vs llama.cpp; 2048 x1.07 vs MLX;
   48@1202 x1.26), decode x1.03-1.08 vs MLX (llama.cpp x1.10-1.40). Decode = the thin margin, at the bandwidth floor.
   Gate left to the user.
+- lokinfer forward pass re-recorded with the aligned GEMM (2026-12-06): prefill 512 / 2048 766.5 / 3411.9 ms (were
+  790.0 / 3574.0); 19 / 19 #1 vs the fastest reference (prefill x1.09-1.26, decode x1.01-1.07). Run-to-run drift is
+  large today (2048@6144: 4350-4820 ms across 4 runs; display awake, duetexpertd busy); balanced recheck: aligned on
+  4350 / 4390 vs off 4436 / 4419 ms (x1.013), decode unchanged. decode C=4096's recorded row 45.2 vs MLX 45.8 (x1.01)
+  is the thinnest cell (other runs 43.7-44.0).

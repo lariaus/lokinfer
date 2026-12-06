@@ -1971,3 +1971,4 @@ Night (phone back, autonomous):
 - 2026-12-05 05:30 (L2 Mac) BLOCKED: Mac on battery (88 %) and sleeping every 5-17 min since 12-04 ~15:50 -> llama.cpp forward pass invalid twice; needs AC + awake. lokinfer / MLX rows (AC) valid: 19 / 19 ahead of MLX.
 - 2026-12-06 10:45 (L2 Mac) llama.cpp forward pass recorded (AC, no sleep): lokinfer #1 on 19 / 19 (prefill x1.07-1.26, decode x1.03-1.08 vs MLX); table shown to the user; L2 gate is theirs.
 - 2026-12-06 11:30 (L1 Mac, beat ourselves) aligned lk_f16o_gemm variant (function constant 41, f16.gemm_aligned default 1): 64x64 nt 69 -> 62 GPRs (832 threads); in-process A/B prefill GEMMs x1.014-1.039 from 512 rows, neutral below; f16 tests 4925 passed; ab_gpu_time trace split fixed (own-pid filter).
+- 2026-12-06 12:40 (L2 Mac) lokinfer re-recorded with the aligned GEMM: 19 / 19 #1 (prefill x1.09-1.26, decode x1.01-1.07); thinnest decode C=4096 x1.01 (drift: 43.7-45.2 ms across runs). Gate is the user's.
