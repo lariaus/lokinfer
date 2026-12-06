@@ -923,3 +923,8 @@ like (whole-cache slice at pos 0 is free for MLX, 388 us at 6144).
   92-97 % of spec -> at most 4-8 % left even at the spec ceiling. Next: the MEASURED ceiling (prof-lokinfer peaks) and
   the per-token time beyond weight reads (attention / norms / RoPE / head / gaps). arXiv 2508.08531 profiles Apple
   Silicon LLM inference at the hardware-metric level (to read).
+- Measured DRAM read ceiling (prof-lokinfer peaks, 2026-12-07): 361 GB/s median (device_peaks.json 375). Decode moves
+  ~16 GB per token in 41.6-43.5 ms = 370-387 GB/s, i.e. AT / above the streaming peak (SLC hits; the certified head
+  reads a 6-bit screen) -> short-context decode is at the hardware ceiling for lokinfer AND llama.cpp (43.1-43.9 ms);
+  its x1.00-1.03 cells cannot widen losslessly (w12 / quantized weights excluded from these scorecards). User's call.
+  L3 re-record (new L2 defaults: mid tile, 8x1 head) started: half A.
