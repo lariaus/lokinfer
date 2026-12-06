@@ -11,6 +11,10 @@
    "sub": [
     {
      "status": "done",
+     "title": "Mac 8B margin pass ACCEPTED by the user (12-07): Mac closed"
+    },
+    {
+     "status": "done",
      "title": "own GEMM core lk_mma.h under every former steel GEMM / conv; MLX attention ports, thin GEMM port, lk_steel_mix.h, third_party/mlx_steel deleted; build check"
     },
     {
@@ -67,7 +71,7 @@
     },
     {
      "status": "doing",
-     "title": "iPhone 1B L1: few-row GEMM losers; phone away"
+     "title": "iPhone 1B L1: phone back; deploy green; few-row GEMM small-tile A/B running"
     },
     {
      "status": "doing",
@@ -399,8 +403,8 @@
    "phases": [
     "L"
    ],
-   "done": 66,
-   "total": 89
+   "done": 67,
+   "total": 90
   }
  ]
 }
