@@ -283,3 +283,8 @@ same command buffers (same clock state); GPU timestamps; median of 7-9 rounds.
   2502.05317: MPS 2.24 TF on M2, 63 % of peak at best on M4); ThunderMittens (layout rearrangement), an M4 Pro shader
   with triple-buffered loads + software pipelining -> next lever: double-buffered threadgroup tiles in lkm::Gemm
   (load K tile k+1 while multiplying tile k), behind an option + in-process A/B.
+- Double-buffered K loop (2026-12-07, lkm::Gemm::gemm_loop_db, own code; opt-in f16.gemm_db = lk_f16o_gemm_64x64_nt_db
+  with function constant 41, used only for aligned 64x64 big-tile GEMMs): one barrier per K step, tile k + 1 loaded
+  into the other threadgroup buffer while tile k is multiplied. 66 vs 62 GPRs (768 vs 832 threads), 2x threadgroup
+  memory; outputs bit-identical to the single-buffered loop (512 x 4096 x 4096, 256 x 6144 x 4096, 1024 x 4096 x
+  14336); f16 GEMM tests pass with it on. In-process A/B (qkv / o / down, 256-2048 rows) running.

@@ -687,6 +687,7 @@ struct OptGemmPsos {
   int midMaxRows = 0, midMaxN = 0;
   MTL::ComputePipelineState* gemmMid[2] = {};
   MTL::ComputePipelineState* gemmMidAl[2] = {};
+  MTL::ComputePipelineState* gemmDb = nullptr;  // f16.gemm_db: double-buffered aligned 64x64 nt (function constant 41)
   // f16.gemm_own = 1 (2026-12-01, L8.23): lokinfer's own non-MLX GEMM (f16_gemm_own.metal) for [N, K] weights on the
   // default 64x64x32 / 32x32x32 2x2 tiles; [big / small]
   MTL::ComputePipelineState* own[2] = {};
@@ -803,6 +804,7 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
       if (kernelSetting(pc, "f16.gemm_aligned", "1") != "0") s.gemmMidAl[tb] = pc.gpu->pipelineBools(g, {{41, true}});
     }
   }
+  if (kernelSetting(pc, "f16.gemm_db", "0") == "1") s.gemmDb = pc.gpu->pipelineBools("lk_f16o_gemm_64x64_nt_db", {{41, true}});
   const char* key[2] = {"f16.steel_big", "f16.steel_small"};
   for (int t = 0; t < 2; ++t) {
     std::string base = t == 0 ? "64x64" : "32x32";
@@ -1128,6 +1130,8 @@ void encodeSteel(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t 
   MTL::ComputePipelineState* pso = mid ? s.gemmMid[tb ? 1 : 0] : s.gemm[big ? 0 : 1][tb ? 1 : 0];
   MTL::ComputePipelineState* al = mid ? s.gemmMidAl[tb ? 1 : 0] : s.gemmAl[big ? 0 : 1][tb ? 1 : 0];
   if (m % tl.bm == 0 && n % tl.bn == 0 && k % tl.bk == 0 && al) pso = al;
+  if (pso == al && al && big && !mid && tb && s.gemmDb && tl.bm == 64 && tl.bn == 64 && tl.bk == 32 && tl.wm == 2 && tl.wn == 2)
+    pso = s.gemmDb;
   g.dispatchThreadgroups(own ? own : pso, u32(p.tilesN << swz),
                          u32((p.tilesM + (1 << swz) - 1) >> swz), 1, u32(tl.wm * tl.wn * 32), 1, 1);
   g.addWork(2.0 * m * n * k);

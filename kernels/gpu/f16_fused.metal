@@ -95,15 +95,15 @@ constant bool lk_gemm_al = is_function_constant_defined(lk_gemm_al_fc) && lk_gem
 
 // D[M, N] = epilogue(A[M, K] @ op(B)), op(B) = B [K, N] or B^T for B [N, K] (TB). Epilogue on the float accumulators:
 // + bias[col], GELU(erf), + R[row, col], clamp(+-lim); stored rounded once to half.
-template <int BM, int BN, int BK, int WM, int WN, bool TB, typename AT = float>
+template <int BM, int BN, int BK, int WM, int WN, bool TB, typename AT = float, bool DB = false>
 [[kernel, max_total_threads_per_threadgroup(WM * WN * 32)]] void lk_f16o_gemm(
     const device half* A [[buffer(0)]], const device half* B [[buffer(1)]], const device half* bias [[buffer(2)]],
     device half* D [[buffer(3)]], const device half* R [[buffer(4)]], const constant LkF16oGemmParams* p [[buffer(5)]],
     uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]],
     uint3 tid [[threadgroup_position_in_grid]]) {
   using gk = lkm::Gemm<half, half, BM, BN, BK, WM, WN, false, TB, AT>;
-  threadgroup half As[gk::tgp_mem_size_a];
-  threadgroup half Bs[gk::tgp_mem_size_b];
+  threadgroup half As[(DB ? 2 : 1) * gk::tgp_mem_size_a];  // DB: two K tiles (gemm_loop_db)
+  threadgroup half Bs[(DB ? 2 : 1) * gk::tgp_mem_size_b];
   const int tid_y = ((tid.y) << p->swizzle_log) + ((tid.x) & ((1 << p->swizzle_log) - 1));
   const int tid_x = (tid.x) >> p->swizzle_log;
   if (p->tiles_n <= tid_x || p->tiles_m <= tid_y) return;
@@ -118,7 +118,10 @@ template <int BM, int BN, int BK, int WM, int WN, bool TB, typename AT = float>
   if (lk_gemm_al) {
     thread typename gk::loader_a_t loader_a(A + size_t(c_row) * p->lda, p->lda, As, sg, lane);
     thread typename gk::loader_b_t loader_b(B + (TB ? size_t(c_col) * p->ldb : size_t(c_col)), p->ldb, Bs, sg, lane);
-    gk::template gemm_loop<true, true, true>(As, Bs, p->gemm_k_iterations, loader_a, loader_b, mma_op, BM, BN, 0);
+    if (DB)
+      gk::gemm_loop_db(As, Bs, p->gemm_k_iterations, loader_a, loader_b, mma_op);
+    else
+      gk::template gemm_loop<true, true, true>(As, Bs, p->gemm_k_iterations, loader_a, loader_b, mma_op, BM, BN, 0);
   } else {
     lko_gemm_tile<gk, BM, BN>(A + size_t(c_row) * p->lda, B + (TB ? size_t(c_col) * p->ldb : size_t(c_col)), p->lda,
                               p->ldb, As, Bs, mma_op, tgp_bm, tgp_bn, p->gemm_k_iterations, lbk, sg, lane);
@@ -213,6 +216,10 @@ kernel void lk_f16o_sk_reduce(const device float* D [[buffer(0)]], const device 
 LKO_GEMM("lk_f16o_gemm_64x64", 64, 64, 32, 2, 2, false)
 LKO_GEMM("lk_f16o_gemm_32x32", 32, 32, 32, 2, 2, false)
 LKO_GEMM("lk_f16o_gemm_64x64_nt", 64, 64, 32, 2, 2, true)
+// double-buffered aligned variant (used only with function constant 41 = lk_gemm_al: full tiles; f16.gemm_db)
+template [[host_name("lk_f16o_gemm_64x64_nt_db")]] [[kernel]] void lk_f16o_gemm<64, 64, 32, 2, 2, true, float, true>(
+    const device half*, const device half*, const device half*, device half*, const device half*,
+    const constant LkF16oGemmParams*, uint, uint, uint3);
 LKO_GEMM("lk_f16o_gemm_32x32_nt", 32, 32, 32, 2, 2, true)
 // Tile variants for tuning (RuntimeOptions f16.steel_small / f16.steel_big = "BMxBNxBK_WMxWN"; 2026-11-09). MLX picks
 // 64x64x16 (2x2) for half GEMMs on M2 Pro / Max-class GPUs and 64x32x32 for transposed B on other classes.

@@ -105,6 +105,8 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.mps_gemm_min_rows", "LOKINFER_F16_MPS_GEMM_MIN_ROWS", "model",
        "f16 GEMMs on [N, K] weights (no epilogue or a residual add) with at least this many rows run on MPS's "
        "MPSNDArrayMatrixMultiplication instead of our kernel (needs gpu.native_apple_kernels = 1); 0 = off (default; I4.60d)"},
+      {"f16.gemm_db", "LOKINFER_F16_GEMM_DB", "model",
+       "1: aligned 64x64 big-tile f16 GEMMs (B transposed) run the double-buffered K loop (lk_f16o_gemm_64x64_nt_db); 0 (default) = off"},
       {"f16.steel_mid", "LOKINFER_F16_STEEL_MID", "model", "tile for f16.steel_mid_max_rows (same values as f16.steel_small; default 64x32x32_2x2)"},
       {"f16.steel_mid_max_rows", "LOKINFER_F16_STEEL_MID_MAX_ROWS", "model",
        "> 0: plain steel GEMMs that would take the big tile with m < this and n <= f16.steel_mid_max_n run f16.steel_mid; "

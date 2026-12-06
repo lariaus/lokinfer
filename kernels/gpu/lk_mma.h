@@ -333,6 +333,29 @@ struct Gemm {
       mma.mma(As, Bs);
     }
   }
+
+  // Double-buffered K loop (full tiles, K % BK == 0; As / Bs hold TWO tiles each): the loads of tile k + 1 go to the
+  // other buffer while tile k is multiplied, one barrier per K step (gemm_loop: two). 2026-12-07, research: software
+  // pipelining with multi-buffered threadgroup tiles (ThunderMittens, an M4 Pro Metal GEMM shader); lokinfer's own code.
+  static METAL_FUNC void gemm_loop_db(threadgroup T* As, threadgroup T* Bs, const int k_iters, thread loader_a_t& la,
+                                      thread loader_b_t& lb, thread mma_t& mma) {
+    la.load_unsafe();
+    lb.load_unsafe();
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (int k = 0; k < k_iters; ++k) {
+      const bool odd = k & 1;
+      if (k + 1 < k_iters) {
+        la.next();
+        lb.next();
+        la.dst += odd ? -tgp_mem_size_a : tgp_mem_size_a;
+        lb.dst += odd ? -tgp_mem_size_b : tgp_mem_size_b;
+        la.load_unsafe();
+        lb.load_unsafe();
+      }
+      mma.mma(As + (odd ? tgp_mem_size_a : 0), Bs + (odd ? tgp_mem_size_b : 0));
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+  }
 };
 
 // ---- implicit-GEMM NHWC conv ------------------------------------------------------------------------------------
