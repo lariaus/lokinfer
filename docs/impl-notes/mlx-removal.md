@@ -120,5 +120,6 @@ tgp_mem_size_a / A_m mirror STEEL_CONST / tgp_mem_size_a / A_str_m), lk_f16o_gem
 (llama.cpp mul_mv_mma: lko_fr_fm == mul_mv_mma_lane_fm), f16_tensor.metal lkt_coord / lkt_fload / lkt_fmma (MLX
 nax.h fragment scheme; lane layout is hardware-defined), q4st / mxst K loops and *_gemv_*_nax skeletons (MLX
 quantized_nax). Clean: metal-flash-attention, KleidiAI / SME2 (CPU kernels own), decode attention incl. _tr, own
-prefill attention bodies, GEMVs. The user judged this acceptable for now (2026-12-08); no rewrite unless asked.
+prefill attention bodies, GEMVs. User (2026-12-08): "still ok-ish, kind of" / "I would prefer if it's not too copied":
+tolerated for now, but each piece is to be rewritten as lokinfer's own design (own structure, not renamed upstream code).
 Evidence + scripts: session scratchpad tools/ and up/ (fresh upstream clones).
