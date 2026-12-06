@@ -1050,6 +1050,10 @@ Llama 3 4-bit port (2026-11-18; docs/optimization-diaries/llama3-q4-*.md, kernel
   GPRs (+1.4-3.9 % prefill GEMMs), but the same on swiglu_il raised 66 -> 104 (the compiler schedules a branch-free
   loop more aggressively). Measure every variant with a standalone `metal -c` + `prof-lokinfer metal regs` (14 s)
   before wiring it; keep a runtime switch (f16.gemm_aligned) for the in-process A/B and as the revert.
+- Software pipelining is not free on Apple GPUs before family 9 (2026-12-07): a double-buffered threadgroup K loop (one
+  barrier per step) lost 11-12 % on every 8B prefill GEMM size on the M2 Max -- it cost one occupancy class (+4 GPRs)
+  and 2x threadgroup memory, and the GPU already hides load latency with resident simdgroups. Check the register class
+  and the threadgroup-memory footprint before assuming a CUDA-style pipelining win transfers.
 - Own-change A/B harness (2026-12-06): compile the same op twice with the setting on / off and alternate 1 s blocks
   in one process (median per call): both sides share host overhead, so wall time is a fair comparison between two
   lokinfer variants (not against another engine).

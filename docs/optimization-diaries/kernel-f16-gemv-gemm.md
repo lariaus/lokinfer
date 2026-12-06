@@ -288,3 +288,7 @@ same command buffers (same clock state); GPU timestamps; median of 7-9 rounds.
   into the other threadgroup buffer while tile k is multiplied. 66 vs 62 GPRs (768 vs 832 threads), 2x threadgroup
   memory; outputs bit-identical to the single-buffered loop (512 x 4096 x 4096, 256 x 6144 x 4096, 1024 x 4096 x
   14336); f16 GEMM tests pass with it on. In-process A/B (qkv / o / down, 256-2048 rows) running.
+- Double-buffered K loop A/B (in-process, 8 rounds): qkv 256 / 512 / 1024 / 2048 rows x0.887 / 0.888 / 0.884 / 0.885
+  -> NEGATIVE (stopped before o / down: same kernel, same trade-off). On the M2 Max the single-buffered loop at higher
+  occupancy (62 GPRs, 832 threads, 1x threadgroup memory) hides the load latency better than explicit software
+  pipelining (66 GPRs, 768 threads, 2x threadgroup memory). f16.gemm_db stays off (kept as an opt-in for other GPUs).
