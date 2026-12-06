@@ -2001,3 +2001,4 @@ Night (phone back, autonomous):
 - 2026-12-07 01:10 (L2 Mac) 8B goldens with the mid tile + 8x1 head: 6 passed; measured DRAM ceiling (prof-lokinfer peaks) running.
 - 2026-12-07 01:50 (L3 Mac) half A re-record round 1: lokinfer first block again slow on multiturn-warm (145.6 / 50.31); planned fix (after the session: run.py in use): an unrecorded warm block per engine before round 1.
 - 2026-12-07 02:40 (L3 Mac) half A re-recorded with the new defaults: 6 / 6 (TTFT x1.05-1.16, TPOT x1.05-1.06); half B starting (same protocol; warm-block change after the session).
+- 2026-12-07 03:55 (L3 Mac) re-recorded with the new defaults: 12 / 12; table to the user.

@@ -931,3 +931,6 @@ like (whole-cache slice at pos 0 is free for MLX, 388 us at 6144).
 - L3 half A re-recorded (2026-12-07, new defaults: mid tile + 8x1 head): 6 / 6 -- TTFT chat-short x1.16 (263.2 vs
   305.7), answer-long x1.05 (572.6 vs 599.4), multiturn-warm x1.11 (132.1 vs 146.4); TPOT x1.06 / 1.06 / 1.05 vs MLX.
   Half B running.
+- L3 Mac RE-RECORDED with the new defaults (2026-12-07, half A + half B, 3 rounds x 2, AC): lokinfer #1 on 12 / 12;
+  half B TTFT balanced 1755 vs MLX 1958 (x1.12), prompt-long 3577 vs 3896 (x1.09), prompt-xl 16085 vs 17091 (x1.06);
+  TPOT x1.06 / 1.06 / 1.07 vs MLX.
