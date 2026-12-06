@@ -121,5 +121,7 @@ tgp_mem_size_a / A_m mirror STEEL_CONST / tgp_mem_size_a / A_str_m), lk_f16o_gem
 nax.h fragment scheme; lane layout is hardware-defined), q4st / mxst K loops and *_gemv_*_nax skeletons (MLX
 quantized_nax). Clean: metal-flash-attention, KleidiAI / SME2 (CPU kernels own), decode attention incl. _tr, own
 prefill attention bodies, GEMVs. User (2026-12-08): "still ok-ish, kind of" / "I would prefer if it's not too copied":
-tolerated for now, but each piece is to be rewritten as lokinfer's own design (own structure, not renamed upstream code).
+then "I would prefer avoiding 100% copy" / "but like inspiration that ends up being similar code is ok". RULE: no
+verbatim (100 %) copies; code inspired by upstream that ends up similar is fine. Low-priority clean-up: re-express the
+few near-verbatim lines in our own words when touching those files.
 Evidence + scripts: session scratchpad tools/ and up/ (fresh upstream clones).
