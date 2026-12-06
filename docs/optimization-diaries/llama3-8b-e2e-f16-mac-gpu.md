@@ -875,3 +875,8 @@ like (whole-cache slice at pos 0 is free for MLX, 388 us at 6144).
 - L3 half A RECORDED (session 2026-12-06T11-14-50, 3 rounds x 2, medians): lokinfer #1 on 6 / 6 -- TTFT chat-short
   263.4 vs 301.9 (x1.15), answer-long 579.3 vs 607.1 (x1.05), multiturn-warm 133.1 vs 147.1 (x1.11); TPOT 40.94 vs
   43.68 (x1.07), 42.84 vs 45.44 (x1.06), 44.08 vs 46.72 (x1.06). Half B (balanced / prompt-long / prompt-xl) next.
+- L3 Mac E2E RECORDED (2026-12-06, sessions 11-14-50 (half A) + half B, 3 rounds x 2, AC, equalized cool-downs, own
+  kernels only): lokinfer #1 on 12 / 12 cells -- TTFT chat-short x1.15, answer-long x1.05, balanced x1.11, prompt-long
+  x1.09, prompt-xl x1.06, multiturn-warm x1.11; TPOT x1.06-1.07 everywhere (vs MLX; llama.cpp x1.20-1.29 behind).
+  vs session 8 (12-01, with MLX kernels inside lokinfer): TTFT geomean x1.085 -> ~x1.09 now with our own kernels; the
+  thinnest cell is answer-long TTFT x1.05. Gate left to the user.

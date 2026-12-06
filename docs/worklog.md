@@ -1978,3 +1978,5 @@ Night (phone back, autonomous):
 - 2026-12-06 13:40 (L3 Mac) E2E session half A started (chat-short / answer-long / multiturn-warm, 3 engines, 3 rounds x 2, AC, media daemons paused).
 - 2026-12-06 14:30 (L3 Mac) half A rounds 1-2: lokinfer leads all cells in round 2 (multiturn-warm 133.1 / 44.1); round 1 = slow first block of the session (multiturn-warm 148.5 / 50.9), diary entry; round 3 running.
 - 2026-12-06 14:55 (L3 Mac) half A recorded (2302 s): lokinfer #1 on 6 / 6 (TTFT x1.05-1.15, TPOT x1.06-1.07); half B starting.
+- 2026-12-06 15:45 (L3 Mac) half B round 1: lokinfer #1 on 6 / 6 (TTFT balanced 1753 vs MLX 1903, prompt-long 3599 vs 3851, prompt-xl 16281 vs 17023; TPOT x1.04-1.05 vs MLX); rounds 2-3 running.
+- 2026-12-06 16:50 (L3 Mac) E2E half B recorded: lokinfer #1 on 12 / 12 cells overall (TTFT x1.05-1.15, TPOT x1.06-1.07); table shown; gate is the user's.
