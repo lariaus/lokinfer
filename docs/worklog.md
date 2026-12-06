@@ -1995,3 +1995,4 @@ Night (phone back, autonomous):
 - 2026-12-06 22:20 (L2 Mac) llama.cpp re-recorded (fair): 19 / 19 still, thin prefill 256 x1.01 / 512 x1.05 / short-context decode x1.01-1.02 (bandwidth floor); corrected table to the user; next prefill 256 / 512 GEMM tiles.
 - 2026-12-06 22:35 (L2 Mac widen) ab_own_arms.py (in-process setting arms, committed; tiny test o 256: 32x32 small tile x1.09 vs 64x64 big); full tile arms (big / small 32x32 / 64x32 / 32x64) at 256 / 512 rows running.
 - 2026-12-06 23:20 (L2 Mac widen) opt-in f16.steel_mid (64x32 for o / down at 256-511 rows): GEMM check o x1.024 / down x1.029, rest unchanged; tests 1251 passed; forward-pass A/B running.
+- 2026-12-06 23:55 (L2 Mac widen) mid tile default on Mac (prefill 256 x1.028, 512 x1.005, balanced); found + removed a duplicate f16.lm_head_ks (4x2 shadowed the measured 8x1 since 12-03); 8B package re-export running, then lokinfer L2 re-record + goldens.

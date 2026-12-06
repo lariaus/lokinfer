@@ -908,3 +908,9 @@ like (whole-cache slice at pos 0 is free for MLX, 388 us at 6144).
   from the previous llama-bench case) -- both engines at the ~42.7 ms bandwidth floor there; llama.cpp slows past 2048
   keys (57-71 ms). The L3 E2E table is not affected (its llama.cpp worker is a separate harness). Next: widen prefill
   256 / 512 (small-M GEMM tiles; research: llama.cpp mul_mm uses 64x32 tiles).
+- Mid tile forward-pass A/B (balanced on / off / off / on, cooled): prefill 256 399.15 / 399.08 vs 410.31 / 410.37 ms
+  (x1.028), prefill 512 764.26 / 764.18 vs 769.17 / 767.37 (x1.005) -> f16.steel_mid_max_rows 512 is the Mac default.
+- BUG found while editing runtime_options.json: the mac-gpu block held f16.lm_head_ks TWICE ("8x1", the L1-measured
+  winner, then an older "4x2"); JSON loaders keep the last key, so every package / forward pass since 12-03 ran 4x2 for
+  the dense prefill head. Duplicate removed (8x1 effective now); all runtime_options.json files scanned: no other
+  duplicates. 8B package re-exported; lokinfer L2 rows re-recorded next (every prefill row may move a little).
