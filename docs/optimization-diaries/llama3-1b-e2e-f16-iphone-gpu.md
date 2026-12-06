@@ -670,3 +670,7 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   prefetch (occupancy): it is the per-simdgroup load path itself (8 scalar half reads per lane per fragment, 1 KB row
   stride). Next levers: fewer, wider K reads per fragment WITH head-major rows (vector loads were slower with the
   1 KB stride; with 128 B rows the 4 half reads of a lane are contiguous) and the aligned twin.
+- Head-major + vector K / V loads + aligned twin (1047a; timing only): 2048 @ 2048 / 4096 / 6144 5.642 / 9.473 / 13.243
+  vs default 5.743 / 9.639 / 13.834 (-1.8 / -1.7 / -4.3 %) = the same as head-major + aligned without vector loads
+  (5.68 / 9.44-9.50 / 13.22-13.40). vs MLX Swift x0.99 / x0.95 / x0.91. Vector loads add nothing once rows are
+  contiguous. The layout change is worth ~2-4 %; ~9 % at 6144 remains unexplained by load shape, reuse or prefetch.

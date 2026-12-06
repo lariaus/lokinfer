@@ -71,7 +71,7 @@
     },
     {
      "status": "doing",
-     "title": "iPhone 1B L1 (fixed protocol): 5 losers left: 48-row chains x0.79/0.83, deep prefill attn x0.88-0.96"
+     "title": "iPhone 1B L1: 5 losers; deep attn root cause = K load latency (ablation); head-major+vector x0.99 at 2048@2048"
     },
     {
      "status": "doing",

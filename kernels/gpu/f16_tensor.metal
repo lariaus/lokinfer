@@ -1088,6 +1088,8 @@ template [[host_name("lk_f16t_attn_gqa_nax_v66567_hd64")]] [[kernel]] decltype(l
 template [[host_name("lk_f16t_attn_gqa_nax_v66567a_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 66567, 1>) lk_f16t_attn_gqa_nax<64, 32, 1, 66567, 1>;
 template [[host_name("lk_f16t_attn_gqa_nax_v131591_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 131591, 0>) lk_f16t_attn_gqa_nax<64, 32, 1, 131591, 0>;
 template [[host_name("lk_f16t_attn_gqa_nax_v131591a_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 131591, 1>) lk_f16t_attn_gqa_nax<64, 32, 1, 131591, 1>;
+template [[host_name("lk_f16t_attn_gqa_nax_v1047_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 1047, 0>) lk_f16t_attn_gqa_nax<64, 32, 1, 1047, 0>;
+template [[host_name("lk_f16t_attn_gqa_nax_v1047a_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 1047, 1>) lk_f16t_attn_gqa_nax<64, 32, 1, 1047, 1>;
 template [[host_name("lk_f16t_attn_gqa_nax_v2055_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 2055>) lk_f16t_attn_gqa_nax<64, 32, 1, 2055>;
 template [[host_name("lk_f16t_attn_gqa_nax_v2055a_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 2055, 1>) lk_f16t_attn_gqa_nax<64, 32, 1, 2055, 1>;
 template [[host_name("lk_f16t_attn_gqa_nax_v1031a_hd64")]] [[kernel]] decltype(lk_f16t_attn_gqa_nax<64, 32, 1, 1031, 1>) lk_f16t_attn_gqa_nax<64, 32, 1, 1031, 1>;

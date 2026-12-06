@@ -2031,3 +2031,4 @@ Night (phone back, autonomous):
 - 2026-12-08 02:05 (iPhone L1) counter-template route dead (A20 records no limiters from CLI); spin-wait hypothesis rejected (blocking slower/equal).
 - 2026-12-08 03:20 (iPhone L1) attention ablation profiler: K loads 31-34 %, V 13-15 %, exp2 ~0; K register prefetch 22-38 % slower (rejected); threadgroup K staging racing.
 - 2026-12-08 03:55 (iPhone L1) threadgroup K staging 12-13 % slower (rejected).
+- 2026-12-08 04:40 (iPhone L1) head-major + vector loads = head-major alone (-2..-4 %); deep attention still x0.91-0.99.
