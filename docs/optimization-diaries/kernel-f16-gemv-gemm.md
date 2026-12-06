@@ -264,3 +264,10 @@ same command buffers (same clock state); GPU timestamps; median of 7-9 rounds.
   compile without the edge loads / epilogue checks -> 64x64x32 66 -> 104 GPRs (768 -> 512 threads), 32x64x32 56 -> 61:
   the compiler schedules the branch-free loop more aggressively. Not applied; register counts are not monotonic in
   removed code -- always measure the variant (prof-lokinfer metal regs) before wiring it.
+- Tile arms at 256 / 512 rows (2026-12-06, ab_own_arms.py, 8 rounds; arm0 = default 64x64x32 big tile; arms 1-3 =
+  small 32x32 / 64x32 / 32x64 via steel_big_min_rows 1024): qkv 256 x0.955 / 0.983 / 0.986, qkv 512 x0.980 / 0.997 /
+  0.998; o 256 x1.007 / 1.026 / 1.037, o 512 x0.939 / 0.977 / 0.981; down 256 x1.017 / 1.023 / 1.012, down 512 x0.960
+  / 0.984 / 0.978 -> 512 rows keep the big tile; at 256 rows N = 4096 GEMMs (o, down) gain 2-4 % on 64x32 / 32x64,
+  N = 6144 (qkv) loses: a width-aware rule would give ~1 % on prefill 256. Research: MLX PR #3863 (BM 16 tile for
+  small M, 2.7x at M = 16 on M3 Max), Modular's fixed 64x64 Apple tile. gate|up (swiglu_il tiles) arms running first.
+- gate|up tile arms (swiglu_il 64x64x16_1x2 / 32x64x32 / 32x32 vs default 64x64x32_2x2): 256 rows x0.955 / 0.975 / 0.939, 512 rows x0.952 / 0.967 / 0.930 -> the default stays (no gate|up tile lever).
