@@ -105,6 +105,11 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.mps_gemm_min_rows", "LOKINFER_F16_MPS_GEMM_MIN_ROWS", "model",
        "f16 GEMMs on [N, K] weights (no epilogue or a residual add) with at least this many rows run on MPS's "
        "MPSNDArrayMatrixMultiplication instead of our kernel (needs gpu.native_apple_kernels = 1); 0 = off (default; I4.60d)"},
+      {"f16.steel_mid", "LOKINFER_F16_STEEL_MID", "model", "tile for f16.steel_mid_max_rows (same values as f16.steel_small; default 64x32x32_2x2)"},
+      {"f16.steel_mid_max_rows", "LOKINFER_F16_STEEL_MID_MAX_ROWS", "model",
+       "> 0: plain steel GEMMs that would take the big tile with m < this and n <= f16.steel_mid_max_n run f16.steel_mid; "
+       "0 (default) = off"},
+      {"f16.steel_mid_max_n", "LOKINFER_F16_STEEL_MID_MAX_N", "model", "column limit of f16.steel_mid_max_rows (default 4096)"},
       {"f16.steel_big", "LOKINFER_F16_STEEL_BIG", "model", "steel GEMM tile for big grids (same values; default 64x64x32_2x2)"},
       {"f16.cnn_batch", "LOKINFER_F16_CNN_BATCH", "model", "audio_cnn chunks per batch (default 8 macOS, 4 iOS)"},
       {"f16.attn_gqa_pair", "LOKINFER_F16_ATTN_GQA_PAIR", "model",

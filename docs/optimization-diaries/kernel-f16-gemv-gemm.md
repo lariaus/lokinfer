@@ -271,3 +271,8 @@ same command buffers (same clock state); GPU timestamps; median of 7-9 rounds.
   N = 6144 (qkv) loses: a width-aware rule would give ~1 % on prefill 256. Research: MLX PR #3863 (BM 16 tile for
   small M, 2.7x at M = 16 on M3 Max), Modular's fixed 64x64 Apple tile. gate|up (swiglu_il tiles) arms running first.
 - gate|up tile arms (swiglu_il 64x64x16_1x2 / 32x64x32 / 32x32 vs default 64x64x32_2x2): 256 rows x0.955 / 0.975 / 0.939, 512 rows x0.952 / 0.967 / 0.930 -> the default stays (no gate|up tile lever).
+- f16.steel_mid (2026-12-06, opt-in; plain steel GEMMs that would take the big tile with m < steel_mid_max_rows and
+  n <= steel_mid_max_n (4096) run steel_mid, default 64x32x32_2x2): in-process check vs default: o 256 x1.024, down
+  256 x1.029; qkv (n 6144) / every 512-row case unchanged (x0.992-0.999); 48 / 128-row small-tile arms showed o /
+  down tie and qkv 48 losing 6.6 % on 64x32 -> the rule leaves the small tile alone. Tests with it on: 1251 passed.
+  Forward-pass A/B (prefill 256 / 512, balanced, cooled) running.

@@ -164,6 +164,7 @@ them (`runtimeSettings()` in C++):
 | `f16.attn_own_rows` | `LOKINFER_F16_ATTN_OWN_ROWS` | model | with an `f16.attn_own` keys rule: a rule on rows checked first, choosing an own variant or `keys` (defer); Llama mac-gpu `rows<=64:sg4_lzflf; *:keys` (2026-12-03) |
 | `f16.cert_k` | `LOKINFER_F16_CERT_K` | model | certified LM head (lm_head_argmax_cert_opt) survivor cap: 256 (default), 16384, 32768; Llama mac-gpu 32768 (2026-12-04: ~8k survivors on a hard 8B token) |
 | `f16.cert_dense` | `LOKINFER_F16_CERT_DENSE` | model | `1`: lm_head_argmax_cert_opt runs the dense head + lk_argmax_f32 (same token); default `0` |
+| `f16.steel_mid` / `f16.steel_mid_max_rows` / `f16.steel_mid_max_n` | `LOKINFER_F16_STEEL_MID*` | model | a third steel tile (default 64x32x32_2x2) for plain GEMMs that would take the big tile with m < max_rows and n <= max_n (4096); 0 rows (default) = off (2026-12-06: o / down at 256 rows +2.4-2.9 %) |
 | `f16.gemm_aligned` | `LOKINFER_F16_GEMM_ALIGNED` | model | `1` (default): lk_f16o_gemm with M, N, K tile multiples runs the aligned variant (function constant 41, no edge code: 64x64 nt 69 -> 62 GPRs; prefill GEMMs 1.4-3.9 % faster from 512 rows, 2026-12-06); `0` = always the edge-checked kernel |
 | `f16.rope_kv_v4` | `LOKINFER_F16_ROPE_KV_V4` | model | `1`: rope_kv_opt (head dim 128) with half4 per thread, 16 threads per head (bit-identical); Llama mac-gpu `1` (2026-12-04) |
 

@@ -680,6 +680,13 @@ struct SteelTile {
 };
 struct OptGemmPsos {
   SteelTile tile[2] = {{64, 64, 32, 2, 2}, {32, 32, 32, 2, 2}};  // [big / small] (f16.steel_big / f16.steel_small)
+  // f16.steel_mid (2026-12-06, Mac Llama prefill 256): plain GEMMs that would take the big tile but have
+  // m < f16.steel_mid_max_rows and n <= f16.steel_mid_max_n run this tile instead (in-process arms: o / down at 256 rows
+  // x1.026 / 1.023 on 64x32; qkv (n 6144) and every 512-row case keep the big tile)
+  SteelTile midTile{64, 32, 32, 2, 2};
+  int midMaxRows = 0, midMaxN = 0;
+  MTL::ComputePipelineState* gemmMid[2] = {};
+  MTL::ComputePipelineState* gemmMidAl[2] = {};
   // f16.gemm_own = 1 (2026-12-01, L8.23): lokinfer's own non-MLX GEMM (f16_gemm_own.metal) for [N, K] weights on the
   // default 64x64x32 / 32x32x32 2x2 tiles; [big / small]
   MTL::ComputePipelineState* own[2] = {};
@@ -782,6 +789,19 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
     const long r = std::strtol(v.c_str(), &end, 10);
     if (!end || *end || r < 0) return Status::error("f16.steel_big_min_rows: expected a row count, got '" + v + "'");
     s.bigMinRows = int(r);
+  }
+  s.midMaxRows = std::atoi(kernelSetting(pc, "f16.steel_mid_max_rows", "0").c_str());
+  s.midMaxN = std::atoi(kernelSetting(pc, "f16.steel_mid_max_n", "4096").c_str());
+  if (s.midMaxRows > 0) {
+    std::string v = kernelSetting(pc, "f16.steel_mid", "64x32x32_2x2");
+    if (std::sscanf(v.c_str(), "%dx%dx%d_%dx%d", &s.midTile.bm, &s.midTile.bn, &s.midTile.bk, &s.midTile.wm, &s.midTile.wn) != 5)
+      return Status::error("f16.steel_mid: expected BMxBNxBK_WMxWN, got '" + v + "'");
+    const std::string base = v == "64x64x32_2x2" ? "64x64" : v == "32x32x32_2x2" ? "32x32" : v;
+    for (int tb = 0; tb < 2; ++tb) {
+      const std::string g = "lk_f16o_gemm_" + base + (tb ? "_nt" : "");
+      if (!(s.gemmMid[tb] = pc.gpu->pipeline(g))) return Status::error("missing " + g + " (f16.steel_mid)");
+      if (kernelSetting(pc, "f16.gemm_aligned", "1") != "0") s.gemmMidAl[tb] = pc.gpu->pipelineBools(g, {{41, true}});
+    }
   }
   const char* key[2] = {"f16.steel_big", "f16.steel_small"};
   for (int t = 0; t < 2; ++t) {
@@ -1083,7 +1103,8 @@ void encodeSteel(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t 
   if (tb && encodeSteelSk(g, s, a, aOff, b, e, out, outOff, m, n, k)) return;
   const int bigMin = s.own[0] && tb ? std::max(s.bigMinRows, s.ownPlainBigMin) : s.bigMinRows;
   const bool big = m >= bigMin && uint64_t((m + 63) / 64) * uint64_t((n + 63) / 64) >= kOptMinTiles64;
-  const SteelTile& tl = s.tile[big ? 0 : 1];
+  const bool mid = big && s.gemmMid[tb ? 1 : 0] && m < s.midMaxRows && n <= s.midMaxN;
+  const SteelTile& tl = mid ? s.midTile : s.tile[big ? 0 : 1];
   OptGemmParams p{m, n, k, k, tb ? k : n, n, n, (n + tl.bn - 1) / tl.bn, (m + tl.bm - 1) / tl.bm, 0, k / tl.bk,
                   e.bias ? 1u : 0u, e.gelu ? 1u : 0u, e.res ? 1u : 0u, e.clamp ? 1u : 0u, e.lim, s.shiftM ? 1u : 0u};
   g.beginDispatch();
@@ -1104,9 +1125,9 @@ void encodeSteel(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t 
                                            (a.offset + aOff) % 16 == 0 && b.offset % 16 == 0 && (out.offset + outOff) % 8 == 0
                                        ? s.own[tl.bm == 64 ? 0 : 1]
                                        : nullptr;
-  MTL::ComputePipelineState* pso = s.gemm[big ? 0 : 1][tb ? 1 : 0];
-  if (m % tl.bm == 0 && n % tl.bn == 0 && k % tl.bk == 0 && s.gemmAl[big ? 0 : 1][tb ? 1 : 0])
-    pso = s.gemmAl[big ? 0 : 1][tb ? 1 : 0];
+  MTL::ComputePipelineState* pso = mid ? s.gemmMid[tb ? 1 : 0] : s.gemm[big ? 0 : 1][tb ? 1 : 0];
+  MTL::ComputePipelineState* al = mid ? s.gemmMidAl[tb ? 1 : 0] : s.gemmAl[big ? 0 : 1][tb ? 1 : 0];
+  if (m % tl.bm == 0 && n % tl.bn == 0 && k % tl.bk == 0 && al) pso = al;
   g.dispatchThreadgroups(own ? own : pso, u32(p.tilesN << swz),
                          u32((p.tilesM + (1 << swz) - 1) >> swz), 1, u32(tl.wm * tl.wn * 32), 1, 1);
   g.addWork(2.0 * m * n * k);
