@@ -8,6 +8,8 @@ scripts/ios_run_app.py ... -- --mlx-kernels W R case...); the case names here ar
     attnchain:pos:N  N dependent decode attentions at pos cached keys (output -> next query)
     chain:mlp        4 dependent decode steps rms + gate|up + SwiGLU -> down + res (distinct weights per step)
     chain:attn       4 dependent decode steps rms + qkv -> o + res (distinct weights per step)
+    chainm:op:M      the chain on M prefill rows (op mlp | attn; attn's o step has K = 3072 as MLX KernelBench's chain):
+                     per-call overhead amortized over 8 GEMMs (2026-12-07: single few-row GEMM calls were overhead-bound)
 Timing: the phone's own clock (RUN2: warm-up + iterations, no cable in the measurement), median ms per call; the
 iPhone runtime options of models/llama3/runtime_options.json (lokinfer's own kernels only).
 
@@ -71,6 +73,22 @@ def build(case):
                 o = F.attention_gqa_opt_f16_gpu(o, kc, vc, ps, QH, KVH)
             return o
         return fn, [h16(1, QH * HD), h16(pos + 1, W), h16(pos + 1, W), np.array([pos], np.int64)], 80, 20
+    if p[0] == "chainm":  # chainm:mlp|attn:M (2026-12-07): MLX KernelBench's chain on M rows (o step K = 3072, as MLX's)
+        steps, m = 4, int(p[2])
+        if p[1] == "mlp":
+            ws = [w for _ in range(steps) for w in (weights(2 * FF, D), weights(D, FF))]
+        else:
+            ws = [w for _ in range(steps) for w in (weights(QKV, D), weights(D, QKV))]
+        sw = p[1] == "mlp"
+
+        def fn(x, g_, *w):
+            o = x
+            for s in range(steps):
+                h = (F.rmsnorm_gemm_swiglu_nk_opt_f16_gpu if sw else F.rmsnorm_gemm_nk_opt_f16_gpu)(o, g_, w[2 * s], 1e-5)
+                o = F.gemm_add_nk_opt_f16_gpu(h, w[2 * s + 1], o)
+            return o
+        it = (20, 4) if m >= 1024 else (40, 8)
+        return fn, [h16(m, D), g, *ws], *it
     if p[0] == "chain":
         steps = 4
         view = lambda v: current_graph().view(v, lk.TensorType(lk.f16, [1, D]))
@@ -103,7 +121,17 @@ def main():
         fn, a, warm, iters = build(case)
         mod = lk.compile(fn, input_types=[T(v) for v in a], options=OPTS)
         mid = dev.load(mod)
-        _, _, times = dev.run2(mid, [np.ascontiguousarray(v) for v in a], return_outputs=False, warmup=warm, iters=iters)
+        ins = [np.ascontiguousarray(v) for v in a]
+        dts = []
+        if os.environ.get("LK_DEVICE_INPUTS") == "1":  # inputs resident on the phone (as MLX's arrays), not sent per call
+            for v in ins:
+                t = dev.alloc_tensor(v.dtype, v.shape)
+                dev.write_tensor(t, v)
+                dts.append(t)
+            ins = dts
+        _, _, times = dev.run2(mid, ins, return_outputs=False, warmup=warm, iters=iters)
+        for t in dts:
+            dev.free_tensor(t)
         ms = float(np.median(np.asarray(times) / 1e6))
         print(f"lokinfer {case:22s} {ms:8.3f} ms  (thermal {dev.state().get('thermal')})", flush=True)
         dev.free_model(mid)

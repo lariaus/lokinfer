@@ -57,6 +57,11 @@ def restart_host():
     # 2026-12-01: right after a stop (or with the tunnel just back) the launch can fail at once with "Invalid argument"
     # (CoreDeviceError 10002): retry it a few times instead of waiting 60 s for a "listening" that cannot come.
     for attempt in range(10):  # 2026-12-01: launch failures came in streaks of 5-7 min (phone-side state): outlast them
+        # 2026-12-07 ROOT CAUSE (reproduced by hand): the console launch fails with 10002 "Invalid argument" when the
+        # bundle is not running (cold: right after the stop above); a plain launch first makes it succeed every time
+        subprocess.run(["xcrun", "devicectl", "device", "process", "launch", "--device", udid, "--terminate-existing",
+                        bundle, "--", "--serve"], capture_output=True, timeout=90, check=False)
+        time.sleep(3)
         log = open("build/ios-console.log", "w")
         subprocess.Popen(["xcrun", "devicectl", "device", "process", "launch", "--device", udid, "--console",
                           "--terminate-existing", bundle, "--", "--serve"], stdout=log, stderr=subprocess.STDOUT)
@@ -76,10 +81,8 @@ def restart_host():
         # (no --console) then succeeded at once, and the console launch right after it listened. So: kick the app with a
         # plain launch, stop it, and only then retry the console launch (the host itself always runs under --console:
         # a plain-launched host holds no usage assertion and the tunnel drops, see the comment above).
-        subprocess.run(["xcrun", "devicectl", "device", "process", "launch", "--device", udid, "--terminate-existing",
-                        bundle, "--", "--serve"], capture_output=True, timeout=90, check=False)
-        time.sleep(5)
-        subprocess.run(["scripts/ios_stop_host.sh"], check=False, timeout=120)
+        # (2026-12-07: the plain warm launch now runs before every attempt; never stop the app between: a stop made the
+        # next attempt cold again)
         subprocess.run(["xcrun", "devicectl", "device", "info", "details", "--device", udid],
                        capture_output=True, timeout=60, check=False)  # wakes an idle tunnel
         time.sleep(60)

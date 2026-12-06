@@ -2018,3 +2018,4 @@ Night (phone back, autonomous):
 - 2026-12-07 13:10 (Mac margin) decode attention ALU-bound (counters); own transpose-reduce kernel x1.14-1.28 at 2k-16k keys (kernel level, accuracy = plain); forward-pass A/B running.
 - 2026-12-07 14:20 (Mac margin) transpose-reduce decode attention adopted on the Mac from 2048 keys: forward pass x1.008-1.012 at C=4096-16384; 948 attention tests; a GPU-timeout flake noted. iPhone back.
 - 2026-12-07 15:05 user accepted the Mac ("ok, mac is good for me"): Mac 8B closed; iPhone L1 continues.
+- 2026-12-07 15:40 (iPhone L1) small-tile A/B: fused SwiGLU fixes gate|up; qkv / o single calls 0.43-0.59x MLX but the race harness adds ~0.1-0.2 ms per call -> chained race (chainm) lokinfer vs MLX Swift running.

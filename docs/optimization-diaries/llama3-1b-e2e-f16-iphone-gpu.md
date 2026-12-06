@@ -517,3 +517,22 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   the phone): one-simdgroup nax tiles 32x32 / 32x64 / 16x64 for plain + SwiGLU (f16.tensor_small_max_rows /
   f16.tensor_small_tile); Mac tests 163 passed. Next on the phone: A/B tiles + swiglu_split fused, then the rest of
   the MLX Swift cases (13-35).
+
+## 2026-12-07 · iPhone L1 few-row GEMMs after the MLX removal: small-tile A/B, then a harness check · in progress
+- Phone back; deploy green (89 cases / 736485 assertions) with today's kernels.
+- Small one-simdgroup tensor tiles (f16.tensor_small_max_rows = 256 + f16.tensor_small_tile + f16.swiglu_split
+  "*:fused"), balanced default / 32x32 / 32x64 / 16x64 / default, single calls (ms): the fused SwiGLU path fixes
+  gate|up (48 rows 1.70 -> 0.87, 128 rows 3.26 -> 0.99: the split SwiGLU path was the 128-row anomaly); 32x32 helps
+  down 48 (0.69 -> 0.60) and o / qkv 128 a little, hurts down 256 (1.04 -> 1.73); 32x64 / 16x64 worse overall.
+- vs MLX Swift single calls (ms): gate|up 48 / 128 / 256 tie / x1.20 / x1.17, down 128 / 256 x1.08 / x1.18 with the
+  best arm; qkv x0.43-0.59 and o x0.43-0.49 at every row count.
+- Harness check before redesigning qkv / o: device-resident inputs (new LK_DEVICE_INPUTS=1 in iphone_kernel_race.py)
+  change nothing (o 48: 0.40 vs 0.46). prof-lokinfer on the same o 48 (.lkm + inputs): e2e 0.319 ms, GPU kernel 0.218 ms
+  (lk_f16t_gemm_nax_64x64_nt, 32 threadgroups, 41 GB/s = 37 % of the 112 GB/s floor), while the race harness reports
+  0.40-0.46: its per-call overhead (~0.1-0.2 ms) is the size of the whole gap to MLX Swift (0.188 ms wall). Same trap
+  as decode attention on 2026-12-01 -> race the few-row GEMMs as dependent chains in both frameworks: new
+  `chainm:mlp|attn:M` in iphone_kernel_race.py and MLX Swift KernelBench (4 steps of rms + qkv -> o + res, o with K = 3072
+  as MLX's existing chain; or rms + gate|up + SwiGLU -> down + res).
+- The kernel itself still has headroom: 37 % of bandwidth at 48 rows (32 threadgroups, each walking K = 2048 with
+  direct device loads: latency-bound). Research: BaseRT (arXiv 2607.19438) direct device loads are best for matmul2d on
+  the neural accelerators; Apple MPP guide (edge tiles waste work); tzakharko A19 / M5 accelerator write-up (peak only).

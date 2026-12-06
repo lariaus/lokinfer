@@ -100,6 +100,13 @@ def main() -> int:
             cmd += ["--environment-variables", json.dumps(dict(e.split("=", 1) for e in a.env))]
         cmd += [bundle, "--", *app_args]
         for attempt in range(1, a.retries + 1):
+            # 2026-12-07 ROOT CAUSE (reproduced by hand): `launch --console --terminate-existing` fails with CoreDeviceError
+            # 10002 "Invalid argument" when the bundle is NOT running (cold, e.g. right after an install or a stop),
+            # and succeeds every time when a plain launch has started it first. Always warm the app with a plain launch
+            # (no --console), let it come up, then the console launch replaces the live process.
+            subprocess.run(["xcrun", "devicectl", "device", "process", "launch", "--device", udid, "--terminate-existing",
+                            bundle], capture_output=True, timeout=90)
+            time.sleep(3)
             log(f"launch attempt {attempt}: {' '.join(app_args)[:200]}", out)
             p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
             launched, failed = False, False
@@ -120,15 +127,11 @@ def main() -> int:
             if launched and not failed:
                 log(f"app finished (exit code {rc})", out)
                 return rc
+            # the warm-up above handles the cold-app case; a failure here is something else: reset the Mac's
+            # CoreDeviceService (2026-12-01: ~3-day-old service state) and back off. Never stop the app here (that made
+            # the next attempt cold again: the 2026-12-07 repeated-failure loop)
             log(f"launch failed; resetting CoreDeviceService, backing off {a.backoff:.0f} s", out)
             reset_coredevice()
-            # 2026-12-01 15:12-15:19: console launches kept failing (10002) through CoreDeviceService resets; a plain
-            # launch (no --console) worked at once and the console launch right after it too (iphone_wait_nominal.py
-            # does the same): kick the app with a plain launch, terminate it, then retry the console launch
-            subprocess.run(["xcrun", "devicectl", "device", "process", "launch", "--device", udid, "--terminate-existing",
-                            bundle], capture_output=True, timeout=90)
-            time.sleep(5)
-            subprocess.run([str(ROOT / "scripts" / "ios_stop_host.sh")], capture_output=True)
             subprocess.run(["xcrun", "devicectl", "device", "info", "details", "--device", udid], capture_output=True)
             time.sleep(a.backoff)
         log(f"no launch succeeded after {a.retries} attempts", out)
