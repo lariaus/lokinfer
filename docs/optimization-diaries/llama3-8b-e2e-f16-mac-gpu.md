@@ -918,3 +918,8 @@ like (whole-cache slice at pos 0 is free for MLX, 388 us at 6144).
   (fair llama.cpp); prefill now >= x1.04 everywhere (256: 400.5 vs llama.cpp 416.8, x1.04; 512 x1.05); thin cells =
   short-context decode vs llama.cpp: C=384 / 1024 / 1536 x1.01 / 1.00 / 1.01 (lokinfer's own run spread 41.6-43.5 ms
   is as large as the gap; both near the bandwidth floor). Next: per-op decode profile (what beyond the weight reads).
+- Research before the short-context decode step (2026-12-07): M2 Max spec 400 GB/s; no published achieved-GB/s for 8B
+  f16 decode on it (one table: M1 Max 66 % utilization; blogs 50-80 %). Ours: 16 GB / 41.6-43.5 ms = 370-387 GB/s =
+  92-97 % of spec -> at most 4-8 % left even at the spec ceiling. Next: the MEASURED ceiling (prof-lokinfer peaks) and
+  the per-token time beyond weight reads (attention / norms / RoPE / head / gaps). arXiv 2508.08531 profiles Apple
+  Silicon LLM inference at the hardware-metric level (to read).

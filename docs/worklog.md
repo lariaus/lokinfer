@@ -1998,3 +1998,4 @@ Night (phone back, autonomous):
 - 2026-12-06 23:55 (L2 Mac widen) mid tile default on Mac (prefill 256 x1.028, 512 x1.005, balanced); found + removed a duplicate f16.lm_head_ks (4x2 shadowed the measured 8x1 since 12-03); 8B package re-export running, then lokinfer L2 re-record + goldens.
 - 2026-12-07 00:30 (L2 Mac widen) llama8b_attn_decode_chain autotune workload added (n dependent decode attentions); lokinfer L2 re-record running (prefill 256 400.55 ms with the mid tile, decode C=4096 43.69).
 - 2026-12-07 00:55 (L2 Mac) lokinfer re-recorded: prefill >= x1.04 everywhere; decode C=384 / 1024 / 1536 x1.01 / 1.00 / 1.01 (thin); 8B goldens running.
+- 2026-12-07 01:10 (L2 Mac) 8B goldens with the mid tile + 8x1 head: 6 passed; measured DRAM ceiling (prof-lokinfer peaks) running.
