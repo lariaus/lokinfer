@@ -705,6 +705,7 @@ struct OptGemmPsos {
   int mpsMinRows = 0;
   std::shared_ptr<void> mps;
   MTL::ComputePipelineState* gemm[2][2] = {};  // [tile 64 / 32][B transposed]
+  MTL::ComputePipelineState* gemmAl[2][2] = {};  // the same, aligned variant (function constant 41)
   MTL::ComputePipelineState* swiglu[2][2] = {};  // [tile 64 / 32][B transposed]
   MTL::ComputePipelineState* gemv[17] = {};    // by cw
   MTL::ComputePipelineState* gemvSw[17] = {};
@@ -799,6 +800,8 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
       const std::string g = "lk_f16o_gemm_" + base + (tb ? "_nt" : "") + acc,
                         w = std::string(one ? "lk_f16o_gemm_swiglu1_" : "lk_f16o_gemm_swiglu_") + base + (tb ? "_nt" : "") + acc;
       if (!(s.gemm[t][tb] = pc.gpu->pipeline(g))) return Status::error("missing " + g + " (" + key[t] + ")");
+      if (kernelSetting(pc, "f16.gemm_aligned", "1") != "0")
+        s.gemmAl[t][tb] = pc.gpu->pipelineBools(g, {{41, true}});  // lk_gemm_al: M % BM == N % BN == K % BK == 0
       if (!(s.swiglu[t][tb] = pc.gpu->pipeline(w))) return Status::error("missing " + w + " (" + key[t] + ")");
     }
   }
@@ -1079,7 +1082,10 @@ void encodeSteel(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t 
                                            (a.offset + aOff) % 16 == 0 && b.offset % 16 == 0 && (out.offset + outOff) % 8 == 0
                                        ? s.own[tl.bm == 64 ? 0 : 1]
                                        : nullptr;
-  g.dispatchThreadgroups(own ? own : s.gemm[big ? 0 : 1][tb ? 1 : 0], u32(p.tilesN << swz),
+  MTL::ComputePipelineState* pso = s.gemm[big ? 0 : 1][tb ? 1 : 0];
+  if (m % tl.bm == 0 && n % tl.bn == 0 && k % tl.bk == 0 && s.gemmAl[big ? 0 : 1][tb ? 1 : 0])
+    pso = s.gemmAl[big ? 0 : 1][tb ? 1 : 0];
+  g.dispatchThreadgroups(own ? own : pso, u32(p.tilesN << swz),
                          u32((p.tilesM + (1 << swz) - 1) >> swz), 1, u32(tl.wm * tl.wn * 32), 1, 1);
   g.addWork(2.0 * m * n * k);
 }

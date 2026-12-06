@@ -345,6 +345,9 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.cert_dense", "LOKINFER_F16_CERT_DENSE", "model",
        "1: lm_head_argmax_cert_opt runs the dense head (f16.lm_head_ks kernel) + lk_argmax_f32 instead of the 6-bit screen "
        "(same token bit for bit; faster on the M2 Max); 0 (default) = the certified screen"},
+      {"f16.gemm_aligned", "LOKINFER_F16_GEMM_ALIGNED", "model",
+       "1 (default): tiled f16 GEMMs (lk_f16o_gemm) whose M, N, K are tile multiples run the aligned variant (function "
+       "constant 41: no edge code, fewer registers); 0 = always the edge-checked kernel"},
       {"f16.rope_kv_v4", "LOKINFER_F16_ROPE_KV_V4", "model",
        "1: rope_kv_opt (head dim 128) runs lk_f16o_rope_kv_v4_hd128 (half4 per thread, 16 threads per head; bit-identical); "
        "0 (default) = the half2-per-lane kernel"},

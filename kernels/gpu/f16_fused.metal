@@ -86,6 +86,13 @@ METAL_FUNC void lko_gemm_tile(const device half* A, const device half* B, int ld
     gk::template gemm_loop<false, false, false>(As, Bs, k_iters, loader_a, loader_b, mma_op, tgp_bm, tgp_bn, lbk);
 }
 
+// Aligned variant of lk_f16o_gemm (function constant 41, set host-side when M % BM == N % BN == K % BK == 0): only the
+// full-tile K loop and unchecked epilogue / store are compiled. M2-class GPUs (before Apple family 9) reserve the
+// kernel's PEAK registers, so the three edge loops otherwise set the occupancy (64x64 nt: 69 GPRs / 704 threads ->
+// 62 / 832; 2026-12-06, the q8 GEMMs' lk_q_al lesson).
+constant bool lk_gemm_al_fc [[function_constant(41)]];
+constant bool lk_gemm_al = is_function_constant_defined(lk_gemm_al_fc) && lk_gemm_al_fc;
+
 // D[M, N] = epilogue(A[M, K] @ op(B)), op(B) = B [K, N] or B^T for B [N, K] (TB). Epilogue on the float accumulators:
 // + bias[col], GELU(erf), + R[row, col], clamp(+-lim); stored rounded once to half.
 template <int BM, int BN, int BK, int WM, int WN, bool TB, typename AT = float>
@@ -108,15 +115,23 @@ template <int BM, int BN, int BK, int WM, int WN, bool TB, typename AT = float>
   const short tgp_bm = min(BM, p->M - c_row), tgp_bn = min(BN, p->N - c_col);
   const short lbk = p->K - p->gemm_k_iterations * BK;
   thread typename gk::mma_t mma_op(sg, lane);
-  lko_gemm_tile<gk, BM, BN>(A + size_t(c_row) * p->lda, B + (TB ? size_t(c_col) * p->ldb : size_t(c_col)), p->lda, p->ldb, As,
-                    Bs, mma_op, tgp_bm, tgp_bn, p->gemm_k_iterations, lbk, sg, lane);
+  if (lk_gemm_al) {
+    thread typename gk::loader_a_t loader_a(A + size_t(c_row) * p->lda, p->lda, As, sg, lane);
+    thread typename gk::loader_b_t loader_b(B + (TB ? size_t(c_col) * p->ldb : size_t(c_col)), p->ldb, Bs, sg, lane);
+    gk::template gemm_loop<true, true, true>(As, Bs, p->gemm_k_iterations, loader_a, loader_b, mma_op, BM, BN, 0);
+  } else {
+    lko_gemm_tile<gk, BM, BN>(A + size_t(c_row) * p->lda, B + (TB ? size_t(c_col) * p->ldb : size_t(c_col)), p->lda,
+                              p->ldb, As, Bs, mma_op, tgp_bm, tgp_bn, p->gemm_k_iterations, lbk, sg, lane);
+  }
   threadgroup_barrier(mem_flags::mem_none);
-  const short2 dims(tgp_bn, tgp_bm);
+  const short2 dims = lk_gemm_al ? short2(BN, BM) : short2(tgp_bn, tgp_bm);
   if (p->has_bias) mma_op.apply_epilogue_safe(bias + c_col, 0, 1, dims, LkoAdd());
   if (p->act == 1) mma_op.apply_epilogue(LkoGelu());
   if (p->has_res) mma_op.apply_epilogue_safe(R + size_t(c_row) * p->ldr + c_col, p->ldr, 1, dims, LkoAdd());
   if (p->has_clamp) mma_op.apply_epilogue(LkoClamp{p->lim});
-  if (skip > 0)
+  if (lk_gemm_al)
+    mma_op.store_result(D + size_t(c_row) * p->ldd + c_col, p->ldd);
+  else if (skip > 0)
     mma_op.store_result_slice(D + size_t(c_row) * p->ldd + c_col, p->ldd, short2(0, skip), dims);
   else
     mma_op.store_result_safe(D + size_t(c_row) * p->ldd + c_col, p->ldd, dims);

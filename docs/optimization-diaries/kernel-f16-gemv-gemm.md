@@ -243,3 +243,20 @@ same command buffers (same clock state); GPU timestamps; median of 7-9 rounds.
   20 %; screen 1.18 ms per call in this trace (567 calls) vs 1.76 in the per-dispatch run -> the screen looks memory-read
   bound, not ALU-bound (consistent with the planar try not helping). Next: a per-kernel counter split with cert_k set
   before any 4th screen try; the head already leads (0.700).
+
+## 2026-12-06 · Aligned lk_f16o_gemm variant (function constant 41)
+- Register sweep old vs new (prof-lokinfer metal regs, 287 GEMM / conv kernels): 23 lost an occupancy class after the
+  MLX removal, none on a default path (tuning tiles 32x64 / 48x48 / 32x128 / 64x64x16, opt-in w12, split-K *_sk).
+- The default path's own peak: lk_f16o_gemm compiles four K loops (full / M-edge / N-edge / both, lko_gemm_tile) in one
+  kernel; before Apple family 9 the SIMD-group reserves the peak of all of them. Aligned-only variant (lk_gemm_al,
+  function constant 41, chosen host-side when M % BM == N % BN == K % BK == 0): 64x64 nt 69 -> 62 GPRs (704 -> 832
+  threads), instructions 5201 -> 1911; 32x32 nt 44 -> 35; 32x64 nt 64 -> 50; 64x64x16 nt 65 -> 56.
+  Research: the q8 lk_q_al entry (kernel-q8-gemm-gemv.md: Apple tech talk 111431, llama.cpp FC_MUL_MM variants).
+- Tests: f16 fused / nk / steel tiles / rms gemm / bias / basic: 4925 passed. Speed A/B vs MLX (ab_gpu_time) running.
+- In-process A/B (scratch ab_aligned.py: the same fused op compiled with f16.gemm_aligned 1 / 0, interleaved 1 s
+  blocks, 8 rounds, median per call): qkv 128 / 256 / 512 / 1024 / 2048 x0.993 / 1.012 / 1.014 / 1.014 / 1.022;
+  o x1.007 / 1.004 / 1.029 / 1.015 / 1.026; down x0.997 / 1.001 / 1.039 / 1.034 / 1.029 -> kept, default on
+  (revert: f16.gemm_aligned = 0). The two < 1 cells are within noise (small grids, 32x32 tiles).
+- Tooling found on the way: ab_gpu_time's trace block split broke with the display awake (WindowServer's vertex /
+  fragment intervals in the system-wide metal-gpu-intervals table filled the idle gaps): now filtered by own pid
+  (self-check back to 1.000).
