@@ -881,3 +881,9 @@ like (whole-cache slice at pos 0 is free for MLX, 388 us at 6144).
   vs session 8 (12-01, with MLX kernels inside lokinfer): TTFT geomean x1.085 -> ~x1.09 now with our own kernels; the
   thinnest cell is answer-long TTFT x1.05. Gate left to the user.
 - Mac 8B CLOSED at all three levels after the MLX removal (user, 2026-12-06: "Great, I love it" on the 12 / 12 table).
+- Mac margin pass, TTFT gap (2026-12-06): E2E answer-long TTFT 579 vs 411 ms back to back. Phase stamps: render /
+  tokenize / first emit < 1 ms (all prefill). Idle gap before the request: +7 ms at 0.3-3 s (not it; keep-alive is on
+  by default). Prefill right after a 1024-token decode: 660-1154 vs 414-709 ms after a short request (x1.6-1.8; both
+  climbing with heat, run concurrent with an iPhone test computing float64 refs on the Mac CPU -> indicative only) =
+  the documented post-decode power cap (prefill held near ~30 W after a long decode), which every engine meets in
+  answer-long's repeats. Lever = prefill energy per FLOP (W per MHz), not latency tricks; parked behind iPhone L1.

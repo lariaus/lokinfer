@@ -1,0 +1,110 @@
+"""lokinfer side of the iPhone Level 1 kernel scorecard (Llama 3.2 1B shapes), device-timed through LokiHost.
+
+The reference side is MLX Swift's KernelBench (lokinfer-baselines/llama3-mlx-swift/App/KernelBench.swift, run with
+scripts/ios_run_app.py ... -- --mlx-kernels W R case...); the case names here are the same, so the two outputs line up:
+    gemm:M:op        one prefill GEMM with M rows: op = qkv (rms + GEMM) | o (+ res) | gateup (rms + GEMM + SwiGLU) |
+                     down (+ res)
+    attn:T:pos       causal attention, T new rows after pos cached keys (32 q heads, 8 kv heads, head dim 64)
+    attnchain:pos:N  N dependent decode attentions at pos cached keys (output -> next query)
+    chain:mlp        4 dependent decode steps rms + gate|up + SwiGLU -> down + res (distinct weights per step)
+    chain:attn       4 dependent decode steps rms + qkv -> o + res (distinct weights per step)
+Timing: the phone's own clock (RUN2: warm-up + iterations, no cable in the measurement), median ms per call; the
+iPhone runtime options of models/llama3/runtime_options.json (lokinfer's own kernels only).
+
+    scripts/lk-lock /tmp/lokinfer-phone.lock .venv/bin/python bench/external/iphone_kernel_race.py case [case ...]
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from lokinfer import localconfig  # noqa: E402
+import lokinfer as lk  # noqa: E402,F811
+from lokinfer.graph import current_graph  # noqa: E402
+from lokinfer.ops import f16_gpu as F  # noqa: E402
+from lokinfer.remote import RemoteDevice  # noqa: E402
+
+D, FF, QKV, QH, KVH, HD = 2048, 8192, 3072, 32, 8, 64
+W = KVH * HD
+OPTS = {k: v for k, v in lk.runtime_options("llama3", "iphone-gpu").items() if not k.startswith("model.")}
+T = lambda a: lk.TensorType(lk.f16 if a.dtype == np.float16 else lk.i64, list(a.shape))
+rng = np.random.default_rng(0)
+h16 = lambda *s, sc=0.5: (rng.standard_normal(s) * sc).astype(np.float16)
+
+
+def weights(n, k):
+    return (rng.standard_normal((n, k)) / np.sqrt(k)).astype(np.float16)
+
+
+def build(case):
+    """-> (fn, numpy inputs, warmup, iters)"""
+    p = case.split(":")
+    g = (1 + 0.1 * rng.standard_normal(D)).astype(np.float16)
+    if p[0] == "gemm":
+        m, op = int(p[1]), p[2]
+        it = (30, 5) if m >= 1024 else (60, 10)
+        if op == "qkv":
+            return (lambda x, g_, w: F.rmsnorm_gemm_nk_opt_f16_gpu(x, g_, w, 1e-5)), [h16(m, D), g, weights(QKV, D)], *it
+        if op == "gateup":
+            return (lambda x, g_, w: F.rmsnorm_gemm_swiglu_nk_opt_f16_gpu(x, g_, w, 1e-5)), [h16(m, D), g, weights(2 * FF, D)], *it
+        k = FF if op == "down" else D
+        return (lambda x, w, r: F.gemm_add_nk_opt_f16_gpu(x, w, r)), [h16(m, k), weights(D, k), h16(m, D)], *it
+    if p[0] == "attn":
+        t, pos = int(p[1]), int(p[2])
+        it = (20, 4) if t >= 1024 else (60, 10)
+        return (lambda q, kc, vc, ps: F.attention_gqa_opt_f16_gpu(q, kc, vc, ps, QH, KVH)), \
+            [h16(t, QH * HD), h16(pos + t, W), h16(pos + t, W), np.array([pos], np.int64)], *it
+
+    if p[0] == "attnchain":
+        pos, n = int(p[1]), int(p[2]) if len(p) > 2 else 8
+
+        def fn(q, kc, vc, ps):
+            o = q
+            for _ in range(n):
+                o = F.attention_gqa_opt_f16_gpu(o, kc, vc, ps, QH, KVH)
+            return o
+        return fn, [h16(1, QH * HD), h16(pos + 1, W), h16(pos + 1, W), np.array([pos], np.int64)], 80, 20
+    if p[0] == "chain":
+        steps = 4
+        view = lambda v: current_graph().view(v, lk.TensorType(lk.f16, [1, D]))
+        if p[1] == "mlp":
+            ws = [w for _ in range(steps) for w in (weights(2 * FF, D), weights(D, FF))]
+
+            def fn(x, g_, *w):
+                o = x
+                for s in range(steps):
+                    h = F.rmsnorm_gemm_swiglu_nk_opt_f16_gpu(o, g_, w[2 * s], 1e-5)
+                    o = F.gemm_add_nk_opt_f16_gpu(h, w[2 * s + 1], o)
+                return o
+        else:
+            ws = [w for _ in range(steps) for w in (weights(QKV, D), weights(D, D))]
+
+            def fn(x, g_, *w):
+                o = x
+                for s in range(steps):
+                    q = view(F.rmsnorm_gemm_nk_opt_f16_gpu(o, g_, w[2 * s], 1e-5))  # the first D columns (q) feed o
+                    o = F.gemm_add_nk_opt_f16_gpu(q, w[2 * s + 1], o)
+                return o
+        return fn, [h16(1, D), g, *ws], 80, 20
+    raise SystemExit(f"unknown case {case}")
+
+
+def main():
+    dev = RemoteDevice.connect(f"{localconfig.require('iphone_udid')}.coredevice.local", timeout=900.0)
+    print("device:", dev.state(), flush=True)
+    for case in sys.argv[1:]:
+        fn, a, warm, iters = build(case)
+        mod = lk.compile(fn, input_types=[T(v) for v in a], options=OPTS)
+        mid = dev.load(mod)
+        _, _, times = dev.run2(mid, [np.ascontiguousarray(v) for v in a], return_outputs=False, warmup=warm, iters=iters)
+        ms = float(np.median(np.asarray(times) / 1e6))
+        print(f"lokinfer {case:22s} {ms:8.3f} ms  (thermal {dev.state().get('thermal')})", flush=True)
+        dev.free_model(mid)
+
+
+if __name__ == "__main__":
+    main()

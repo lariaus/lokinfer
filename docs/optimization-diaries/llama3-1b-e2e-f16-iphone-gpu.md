@@ -497,3 +497,7 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   Rigel arXiv 2606.12765, BaseRT arXiv 2607.19438: matmul2d reads operands from device memory fastest; no public A19 /
   A20 attention numbers). Open from 12-03: own long attention loses 5-13 % to MLX Swift at 4096-6144 keys (per-KV-block
   cost ~26 % heavier).
+- 2026-12-06 iPhone back (Xcode signed in + profile trusted): deploy green (device C++ 89 cases / 736485 assertions),
+  Python device kernel tests 224 passed (own tensor attention / GEMMs). New committed tool bench/external/
+  iphone_kernel_race.py (the lost scratch race script, rewritten): lokinfer side of the L1 scorecard, device-timed
+  RUN2, same case names as MLX Swift's KernelBench. Full L1 scorecard (35 cases = every E2E shape) running.
