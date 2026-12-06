@@ -28,6 +28,7 @@ import fcntl
 import hashlib
 import json
 import os
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -328,6 +329,20 @@ def main():
     for e in engines:
         if e != "lokinfer" and a.model not in APPS.get(e, {}).get("models", {}):
             sys.exit(f"{e}: no iPhone harness for {a.model}")
+    # Pre-flight (2026-12-07): an app whose embedded provisioning profile expires before the session ends fails to
+    # install mid-session (0xe8008011) and throws away every round already run. Free-account profiles last 7 days:
+    # rebuild with -allowProvisioningUpdates (docs/impl-notes/iphone-baselines.md).
+    pre_base = Path(lk("baselines_dir")).expanduser()
+    for e in engines:
+        if e == "lokinfer":
+            continue
+        app = pre_base / APPS[e]["project"] / APPS[e]["app"]
+        plist = subprocess.run(["security", "cms", "-D", "-i", str(app / "embedded.mobileprovision")],
+                               capture_output=True).stdout
+        exp = plistlib.loads(plist)["ExpirationDate"] if plist else None
+        if exp is None or exp.replace(tzinfo=dt.timezone.utc) < dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=2):
+            sys.exit(f"{e}: provisioning profile of {app.name} expires {exp} (< 2 h): rebuild it with "
+                     f"-allowProvisioningUpdates first")
     if "lokinfer" in engines:
         # Re-export the text model folder first (~5 s): the exported graphs carry the tuned runtime options of the
         # export time, and LOAD_PIPELINE runs those, not models/llama3/runtime_options.json (2026-12-10: a 12-03

@@ -506,3 +506,5 @@ conversion of `Llama-3.2-3B-Instruct-Q8_0.gguf` (affine 8-bit group 32, the same
 C=8192 killed (signal 9, memory). llama.cpp: § 9b's 3B Q8_0 rows carried over (the bartowski file is byte-identical
 to the GGUF they used). The run script stops the LokiHost watchdog, installs the app, copies the data + model dir,
 runs, then redeploys LokiHost (`scripts/ios_deploy.sh` under the held phone lock).
+
+**Provisioning profiles (2026-12-07).** The baseline apps are signed with 7-day free-account profiles. An expired one fails at `devicectl device install` (0xe8008011 "This provisioning profile has expired"), which killed an L3 session after a full round. `bench.e2e.iphone_baselines` now refuses to start when any engine app expires within 2 h. Fix: rebuild with `-allowProvisioningUpdates` into the same `build/dd` (MlxE2E: also `-clonedSourcePackagesDirPath build/spm -skipMacroValidation`). Check them all at once: `for A in <baselines>/*/build/dd/Build/Products/Release-iphoneos/*.app; do security cms -D -i $A/embedded.mobileprovision | plutil -extract ExpirationDate raw -; done`.
