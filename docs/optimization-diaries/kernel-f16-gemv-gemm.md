@@ -300,3 +300,8 @@ same command buffers (same clock state); GPU timestamps; median of 7-9 rounds.
   1024 x0.972 / 0.979, 2048 x0.996 / 0.994 -> never win (half the threadgroups at these sizes); stopped. The 84 % vs
   93 % gap between the plain GEMMs and gate|up may sit partly outside the core: o / down read + add the residual
   (extra traffic) and qkv's rmsnorm runs as a separate pass; next: split those costs before more core work.
+- Wave quantization (2026-12-07; research: Stream-K arXiv 2301.03598, CUTLASS persistent kernels / Stream-K tutorial,
+  Triton SplitK arXiv 2402.00025, HyTiS smaller tail tiles): M2 Max 38 cores x 6 threadgroups of 128 threads (832
+  class) ~ 228 per wave; o / down at 256 rows on 64x64 tiles = 256 threadgroups = 1.12 waves (12 %-full tail), gate|up
+  1792 = 7.9 waves -> the plain GEMMs' gap at small row counts is largely the tail (fits the mid tile's +2.4-2.9 %).
+  A/B: f16.steel_splitk 1024 (default) vs 2048 / 4096 at 256 / 512 rows running.
