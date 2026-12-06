@@ -42,8 +42,8 @@
      "title": "q8/q4 8B regressions fixed (prefill/decode)"
     },
     {
-     "status": "in_progress",
-     "title": "quantized 8B L2 re-check: 8-bit 8/8 #1 (x1.05-1.23); 4-bit running"
+     "status": "done",
+     "title": "quantized 8B L2 re-check: 8-bit 8/8 #1 (x1.05-1.23), 4-bit 8/8 #1 (x1.01-1.18)"
     },
     {
      "status": "done",
@@ -395,7 +395,7 @@
    "phases": [
     "L"
    ],
-   "done": 64,
+   "done": 65,
    "total": 88
   }
  ]

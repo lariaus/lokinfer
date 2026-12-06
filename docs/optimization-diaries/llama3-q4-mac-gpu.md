@@ -87,3 +87,34 @@ details: kernel-q8-gemm-gemv.md (the 4-bit entries).
   (16.53) vs 16.81 / 16.88 / 16.43 / 16.48 / 16.93 (16.81). Recorded: Mac 8 / 8 vs MLX main. Open: our rounds swing
   more under desktop load (14.4-20.1 vs 15.2-16.7 ms).
 
+
+## 2026-12-07 · forward pass vs MLX + llama.cpp after the MLX removal · 8 / 8 #1
+- Why: first re-race of the 4-bit model since the vendored kernels were removed and llama.cpp's harness was fixed.
+- Single run per engine (bench_llama3*.py --record, LOKINFER_BENCH_COOL_S=8, mac_wait_cool before each engine, AC):
+  prefill ahead; decode read 0.6-1.1 % BEHIND MLX on 3 cells. That single run timed lokinfer's generic step, not the
+  token-in / token-out step that matches MLX's decode loop, and the gap sat inside the documented +-1 % spread, so it
+  was re-measured with the protocol of the earlier 4-bit records: 3 rounds alternating lokinfer (--token-io) / MLX in
+  separate processes, order flipped in round 2, cooled before each engine; medians recorded.
+
+| Case | lokinfer ms | MLX ms | llama.cpp ms | Speedup vs best |
+|---|---|---|---|---|
+| prefill 16 | 35.7 | 45.0 | 40.3 | x1.13 |
+| prefill 128 | 228.6 | 254.1 | 248.4 | x1.09 |
+| prefill 512 | 848.9 | 971.5 | 885.3 | x1.04 |
+| prefill 2048 | 3588.6 | 4435.9 | 4221.6 | x1.18 |
+| decode C=128 | 13.71 | 14.30 | 14.72 | x1.04 |
+| decode C=1024 | 14.53 | 14.98 | 15.18 | x1.03 |
+| decode C=4096 | 15.99 | 16.27 | 24.67 | x1.02 |
+| decode C=16384 | 21.19 | 21.34 | 35.37 | x1.01 |
+
+- Rounds (lokinfer / MLX): C=128 13.82 13.69 13.71 / 14.27 14.34 14.30; C=1024 14.64 14.06 14.53 / 14.98 15.04 14.98;
+  C=4096 15.99 15.96 16.32 / 16.27 16.23 16.37; C=16384 21.18 21.19 21.32 / 21.40 21.34 21.32. lokinfer won every
+  round at C <= 1024; C=4096 / 16384 each had one round inside MLX's range.
+- Tips: (1) never call a 1 % decode loss from one run, and never call it noise either: re-measure with alternating
+  rounds and record the medians. (2) Compare like for like: MLX's decode loop is token in -> token out; time
+  lokinfer's matching step (--token-io), not the generic prefill-capable graph. (3) Decode at ~14 ms reads ~4.6 GB
+  per token = ~330 GB/s, near the measured 361 GB/s: the remaining lever is long-context attention (C=16384 x1.01).
+- Open item answered (the +24 % GPU power of the 4-bit decode, kernel-q8-gemm-gemv.md 2026-12-04): most likely the
+  nibble unpack + scale / bias arithmetic done per byte at the same ~bandwidth-bound rate as 8-bit (published Metal
+  4-bit GEMVs fuse the unpack into the dot product the same way; the unpack / sign-conversion cost is documented for
+  Arm CPUs, arXiv 2501.00032). Not a timing loss; a counter-based check would confirm it.
