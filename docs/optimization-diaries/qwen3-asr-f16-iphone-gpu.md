@@ -251,3 +251,18 @@ The phone is a scarce resource (user's): only when granted; /tmp/lokinfer-phone-
   -> 5s 48.7 (small tile needed); old split SwiGLU -> 54.4 / 77.8 (fused needed); tensor_splitk=1 -> no change;
   tensor_small_k64=0 -> 5s 45.77 / 45.79 (-1.9 %), 2s unchanged. k64 off fixes about half of 5s; 2s unexplained.
 - Next: per-kernel profiles of the v0.0.2 build vs next on the phone (prefill 2s / 5s), k64 scope A/B (encoder 5 / 10 s).
+
+## 2026-12-07 16:37 · v0.0.3 gate: prefill 2s / 5s x1.018 / x1.022 vs v0.0.2 · in progress
+- Serialized per-kernel profiles (prof-lokinfer, iPhone GPU), v002 / next: prefill 2s e2e 34.69 / 35.60 ms, 5s 45.20 /
+  46.19. Prefill 2s per kernel: rmsnorm_gemm_swiglu 13.51 / 14.12 ms (95 / 91 % mem SOL), gemm_add 10.05 / 10.21,
+  rmsnorm_gemm (qkv) 4.67 / 4.84, lm_head 5.68 / 5.58, attention 0.53 / 0.51. Cause: v0.0.3 replaced the MLX-derived
+  thin GEMM (rule: own code only) by our own lk_f16t_gemm_thin (2-64 rows) / small 32x32 tile (65-128 rows).
+- Research basis (the thin GEMM's own sources, 12-08..12-10): MLX matmul.cpp case 2 (thin for M <= 64, row blocks
+  first), the 48-row lesson: shift the last row block to a full tile (A in the cooperative tensor instead of a device
+  view every K step). At 50 rows the 2nd block has 18 rows -> edge path. A/B (process-level, 2 rounds): base / shift /
+  shift + SwiGLU K split 4 / thin up to 128 rows + shift, on prefill 2 / 5 / 10 s.
+- A/B result (2 rounds, medians): base 35.66 / 46.37 / 61.86 ms; shift 35.28 (-1.1 %) / +0.1 / +0.2 %; shift + SwiGLU
+  K split 4 +2.1 / +0.4 / +0.3 %; thin up to 128 rows + shift 35.30 (-1.0 %) / 41.59 (-10.3 %) / +0.4 %. WIN for 5 s:
+  the 90-row GEMMs on the thin kernel instead of the 32x32 small tile. Adopted for the LM (f16.tensor_thin 2-128,
+  shift 1), encoder pinned to its old 2-64 / no shift (encoder: scoped keys). Prefill 2s still ~x1.018 -> needs a
+  kernel change; research pass running (MLX gemm_thin_nax / llama.cpp small-batch / Metal 4 tensor-op GEMM shapes).

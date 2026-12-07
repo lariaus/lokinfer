@@ -326,3 +326,9 @@ runtime-gpu.md.
   attention 39 ms both. The swing is audio_cnn_opt (one 0.55-0.84 s dispatch): 555 / 839 / 703 / 687 ms = 95 % ->
   63 % of its compute SOL as the GPU heats over back-to-back runs, same kernel on both builds. No code regression;
   the row needs a cool-GPU re-record (tag protocol) or a faster encoder.
+- 2026-12-07 16:33 cool re-record (180 s idle, COOL_S=8): decode 10s 9.916 ms (x1.0045 vs the tag 9.872: CLEARED),
+  enc 1200s 2184.5 (x1.0135: still > 1 %; min 1787, p10 1987, p90 2194 = the GPU slows within the 7 runs). Next: a
+  real encoder speedup. The encoder runs every GEMM on the 32x32 tile (encoder:f16.steel_big_min_rows = 1000000, set
+  before v0.0.2, no recorded reason), 7-7.7 TF/s at enc 1200s (M ~ 15.6k rows). Research (this afternoon's pass): MLX's
+  steel default on M2 Max is 64x64x16 with 4x4 fragments per simdgroup; bigger tiles = fewer loads per MMA. A/B:
+  encoder big tile from 1536 rows vs never, enc 30 / 300 / 1200 s, ABBA x2 cooled, queued after the 8B tests.
