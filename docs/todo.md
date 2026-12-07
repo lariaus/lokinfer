@@ -31,7 +31,24 @@ docs/worklog.md.
   13:30: Qwen Mac fused ABBA showed a REAL gap (enc 2 s / e2e 5 s +4 %, decode 1200 s +6 %): N = 1024 residual GEMMs
   after the MLX removal; fixed in lkm::BlockMMA (simdgroup_barrier fences, -6.5 % on them); enc 2 s now +1.8 %;
   13:50 ABBA re-run: PARITY (+0.3 / +0.1 / +0.4 %); encoder split-K with epilogue (f16.steel_splitk_epi) enc 2s -24 %,
-  enc 5s -6 %, rest neutral -> Mac encoder default. Then: cooled re-record of the affected rows, Mac correctness suite, iPhone resume (123 tests
+  enc 5s -6 %, rest neutral -> Mac encoder default. 14:10 phone back: LokiHost redeployed (C++ 89 / 89), 123 iPhone model
+  tests resuming, then the iPhone GEMM kernel tests again; Mac correctness suite running; Mac benches gated after both.
+  14:45 OPEN REGRESSIONS (recorded vs v0.0.2; user gate (full-test doc step 4): noise tolerance ~1 % max,
+  only after multiple runs; > 1 % slower = regression to fix; tag blocked), 21 flagged: Qwen Mac GPU decode 1200s x1.256, decode 2s-300s
+  x1.014-1.029 (all 8 lengths), enc 2s x1.067 + e2e 5s x1.048 (fixed, re-record pending), e2e 30s x1.041, e2e 1200s
+  x1.033, prefill 300s x1.032, e2e 30min / enc 1200s x1.023, prefill 10s x1.018, prefill 2s x1.011; Kokoro Mac GPU
+  app47m x1.025, app59f x1.021; Qwen iPhone GPU prefill 2s x1.018, prefill 5s x1.022. iPhone tests: models 113 / 0
+  failed, GEMM kernel tests 5457 / 0 failed (new GEMM core).
+  14:59 decode 1200s: split-KV knobs do not help (base 19.34, kps 512 20.18, kps 1024 19.55, decode_tr 19.22, nsg 4
+  19.62, kps 512 + tr 20.23 ms). Serialized profile at C=15600: v002 vs next per kernel within 1-2 % (attention 5.82 vs
+  5.87 ms, 86 % SOL; GEMVs 93-106 % SOL), e2e 15.70 vs 15.71 ms. ROOT CAUSE of the Mac Qwen rows: PROTOCOL - every v0.0.2
+  Mac Qwen GPU row was recorded with LOKINFER_BENCH_COOL_S=8 (8 s idle before the timed calls, after the untimed cache
+  prefill; the M2 Max GPU slows 15-40 % under sustained load), today's re-record ran without it. Next: decode 1200s
+  next/v002 ABBA with COOL_S=8, then re-record every flagged Mac Qwen row with the tag's protocol; any row still > 1 % =
+  code fix. Kokoro (same protocol both sides): v002 vs next ABBA running (round 1: 46.21/48.48 v002, 45.50/47.84 and
+  46.21/48.45 next).
+    Search online first (done): split-KV flash decoding + LSE merge (mlx-mfa Flash Decoding; arXiv 2610.31479)
+  Then: cooled re-record of the affected rows, Mac correctness suite, iPhone resume (123 tests
   + kernel GEMM tests again: lk_mma.h changed) when the phone is back.
 - **L (Llama 3 E2E pipeline) COMPLETE, user-approved**: Mac 8B accepted 2026-12-06/07; iPhone 1B E2E approved
   2026-12-07 ("iphone 1B end to end approved complete": L1 closed, L2 19 / 19 #1, L3 12 / 12 #1). Archived off the dashboard. The old v0.0.3 full test on main (T) was DROPPED

@@ -243,3 +243,11 @@ The phone is a scarce resource (user's): only when granted; /tmp/lokinfer-phone-
   kernels by batch size).
 - A/B8 (iphone_setting_ab.py, 3 rounds, process-level): encoder:f16.tensor_small_min_rows=65 enc 2 / 5 / 10 / 30 s
   10.07 -> 9.25 (-8.1 %) / -0.2 / +0.1 / +0.1 %. Made the iphone-gpu default; recorded enc 2 s 9.285 ms (v0.0.2 9.292).
+
+### 2026-12-07 14:45: prefill 2 s / 5 s still +2.9 / +3.2 % vs v0.0.2 (gate: > 1 % = regression)
+
+- Re-measured 3 rounds (iphone_setting_ab.py, cooled): prefill 2s 35.68 ms (v0.0.2 34.66), 5s 46.50 (45.06).
+- A/B of the GEMM paths added since v0.0.2 (2 rounds each): tensor_thin=0 -> 2s 43.1 (thin needed); tensor_small_max_rows=0
+  -> 5s 48.7 (small tile needed); old split SwiGLU -> 54.4 / 77.8 (fused needed); tensor_splitk=1 -> no change;
+  tensor_small_k64=0 -> 5s 45.77 / 45.79 (-1.9 %), 2s unchanged. k64 off fixes about half of 5s; 2s unexplained.
+- Next: per-kernel profiles of the v0.0.2 build vs next on the phone (prefill 2s / 5s), k64 scope A/B (encoder 5 / 10 s).

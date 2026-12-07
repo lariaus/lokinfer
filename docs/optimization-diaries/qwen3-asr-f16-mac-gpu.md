@@ -302,3 +302,17 @@ runtime-gpu.md.
 - ABAB, 20 s idle, target 128 (S = 4 at 2 s): enc 2s 8.75 -> 6.67 ms (-24 %), enc 5s 13.68 -> 12.84 (-6 %);
   enc 10 / 30 s, prefill 2 / 10 s, decode 2 / 30 s, e2e 5 / 30 s within +-1 %. Default for the Mac encoder only
   (encoder:f16.steel_splitk 128 + _epi 1); the LM keeps f16.steel_splitk 1024 on [N, K] weights.
+
+## 2026-12-07 15:00 - decode 1200s vs v0.0.2: knobs, profile, protocol
+
+- Research first: llama.cpp Metal flash_attn_ext_vec (nwg 32, nsg up to 4, interleaved chunks), MLX sdpa_vector 2-pass
+  (64 blocks on M2 Max; PR 4077 GQA bundling, PR 4596 4-key unroll), FlashInfer decode (16 B per lane, GQA group per
+  KV read). Our kernel already bundles the 2 q heads per KV head (each K / V byte read once) and unrolls 4 keys.
+- Split-KV knobs, decode 1200s (C = 19583), one round: base 19.34, kps 512 20.18, kps 1024 19.55, decode_tr 19.22,
+  nsg 4 19.62, kps 512 + tr 20.23 ms. No lever (FAILED as a fix).
+- Serialized per-kernel profile, decode C = 15600, v002 vs next: attention 5.815 vs 5.873 ms (86 % SOL), swiglu GEMV
+  3.678 / 3.724, gemm_add 2.658 / 2.686, lm_head 1.562 / 1.598; e2e 15.70 vs 15.71 ms. The graph did not regress.
+- Root cause of the recorded gap: the v0.0.2 rows used LOKINFER_BENCH_COOL_S=8 (8 s idle after the 19.6k-token
+  untimed prefill that builds the cache); today's rows did not, so the timed decode ran on a GPU slowed by the
+  prefill (bench docstring: M2 Max -15-40 % under sustained load, recovers after ~8 s). Lesson: compare a row only
+  with the same protocol as the tag's notes.
