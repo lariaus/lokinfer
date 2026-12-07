@@ -51,7 +51,14 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
   - 2026-12-07 Mac halves done alongside the iPhone pytest: Kokoro run 2026-12-07 (inputs byte-identical to 2026-11-29 -> Python refs
     reused; mac_gpu OK), Qwen-ASR run 2026-12-07 (prepare + python + python_b + mac_gpu OK, same 5 recordings). iPhone halves
     + compare.py / page.py after the iPhone pytest (one phone job at a time)
-- [ ] T3 Step 3: key models' perf vs v0.0.2 (perf/tags/v0.0.2.json), fix regressions
+- [~] T3 Step 3: key models' perf vs v0.0.2 (perf/tags/v0.0.2.json), fix regressions
+  - 2026-12-07 Mac GPU (iPhone pytest running alongside): Kokoro 16 cases x0.94-1.04 vs v0.0.2 (real117 / s28f +3 % to
+    recheck idle). Qwen3-ASR fused REGRESSED x1.01-1.43 (enc 30s x1.40, prefill 2s x1.43, decode x1.15-1.39, e2e 30s x1.17);
+    mlx-removal.md says prefill 30s was not slower right after cdac24a -> a later change (Llama-driven defaults, or the
+    runtime dropping stale options of the saved Qwen model). Next: interleaved A/B main vs next (prefill / decode / enc),
+    then prof-lokinfer per op. One intermittent 'GPU timeout' in e2e 111s (alone: passed, 6145 ms vs 5929)
+  - iPhone pytest run 3: test_attention_gqa_opt[25600-20000-64-16-8-128] FAILED (case from 2026-11-09, passed before):
+    traceback at chunk end
 - [ ] T4 Step 4: key models vs the latest tag, re-run what the fixes touch
 - [ ] T5 Commit + tag v0.0.3 on next (next becomes the single line of work) + bundle zip to iCloud my-apps/lokinfer/
   - Search online first: pytest-xdist / remote-device test sharding, llama.cpp test-backend-ops on device, MLX test

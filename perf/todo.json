@@ -95,8 +95,8 @@
      "title": "T2 models + baselines compare"
     },
     {
-     "status": "todo",
-     "title": "T3 perf vs v0.0.2, fix regressions"
+     "status": "doing",
+     "title": "T3 key models vs v0.0.2: Kokoro Mac OK; Qwen-ASR Mac GPU regressed x1.0-1.4 (investigating)"
     },
     {
      "status": "todo",
