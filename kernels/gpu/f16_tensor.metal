@@ -637,8 +637,14 @@ template [[host_name("lk_f16t_gemm_nax_64x32_db_nt")]] [[kernel]] void lk_f16t_g
 // SH (2026-12-10, iPhone 48 @ 1199): when M >= 32 the last row block is shifted back to end at row M (e.g. rows 16-47
 // at M = 48), so every block takes the full-tile path (A in the op's cooperative tensor) instead of the edge path (A as
 // a device view on every K step); a shifted block stores only the rows past the previous block.
-template <short KS, short NB, bool R, bool SH = false>
-[[kernel, max_total_threads_per_threadgroup(32 * KS)]] void lk_f16t_gemm_thin(
+// BK_ (2026-12-07, v0.0.3 T4 iPhone prefill 2s; Apple MPP guide 2.3.4 "BK == 128 is a good starting point"): K per
+// matmul2d chunk, 64 | 128. RB (same day): row blocks per threadgroup (RB simdgroup groups of KS, each its own 32-row
+// block of the SAME 32 output columns walking the same K chunks together, so the second block's weight reads hit the
+// cache the first block just filled, instead of relying on two threadgroups running close together).
+// OF (2026-12-07): float output, no epilogue (NB = 1): the split SwiGLU's gate|up GEMM over the 2N rows into a float
+// scratch, then lk_f16o_swiglu_rows (v0.0.2's few-row SwiGLU shape: one GEMM, 2x the column blocks of the fused one).
+template <short KS, short NB, bool R, bool SH = false, short BK_ = 64, short RB = 1, bool OF = false>
+[[kernel, max_total_threads_per_threadgroup(32 * KS * RB)]] void lk_f16t_gemm_thin(
     const device half* A [[buffer(0)]], const device half* B [[buffer(1)]], const device half* bias [[buffer(2)]],
     device half* D [[buffer(3)]], const device half* Rs [[buffer(4)]], const constant LkF16tGemmParams* p [[buffer(5)]],
     ushort lane [[thread_index_in_simdgroup]], ushort sg [[simdgroup_index_in_threadgroup]],
@@ -646,12 +652,14 @@ template <short KS, short NB, bool R, bool SH = false>
   using ext_t = metal::dextents<int32_t, 2>;
   using str_t = metal::array<int32_t, 2>;
   using ten_t = metal::tensor<device half, ext_t, metal::tensor_inline>;
-  constexpr int TS = 32, BK = 64;
+  constexpr int TS = 32, BK = BK_;
   const int M = p->M, N = p->N, K = p->K;
-  const int tm = int(tid.x) % p->tiles_m, tn = int(tid.x) / p->tiles_m;
-  const int m_base = tm * TS, n_off = tn * TS;
+  const int tmg = (p->tiles_m + RB - 1) / RB;  // threadgroup rows (RB row blocks each)
+  const short rb = short(sg / KS), kg = short(sg % KS);
+  const int tm = (int(tid.x) % tmg) * RB + rb, tn = int(tid.x) / tmg;
+  const bool active = tm < p->tiles_m;  // the last threadgroup row may hold fewer than RB blocks (still in barriers)
+  const int m_base = min(tm, p->tiles_m - 1) * TS, n_off = tn * TS;
   const int m_off = SH && M >= TS ? min(m_base, M - TS) : m_base;
-  const short kg = short(sg);
   const int rows = min(TS, M - m_off), cols = min(TS, N - n_off);
   const bool inside = rows == TS && cols == TS;
   const device half* Ab = A + size_t(m_off) * p->lda;
@@ -674,7 +682,7 @@ template <short KS, short NB, bool R, bool SH = false>
   for (int it = 0; it < k_iters; it++) {
     if ((it & 3) == 0) threadgroup_barrier(mem_flags::mem_none);
     const int k = (it * KS + kg) * BK;
-    if (k >= K) continue;
+    if (k >= K || !active) continue;
     if (inside && k + BK <= K) {
       auto a = tA.template slice<BK, TS>(k, 0);
       Ar.load(a);
@@ -697,12 +705,14 @@ template <short KS, short NB, bool R, bool SH = false>
   }
   if (KS > 1) {  // slices 1.. hand their partials to slice 0 (same layout in every simdgroup: element i of lane l)
     constexpr int CAP = TS * TS / 32;
-    threadgroup float part[(KS > 1 ? KS - 1 : 1) * NB * CAP * 32];
+    constexpr int PS = (KS > 1 ? KS - 1 : 1) * NB * CAP * 32;  // partials per row block
+    threadgroup float part[RB * PS];
+    threadgroup float* pp = part + rb * PS;
     if (kg > 0) {
       LKT_UNROLL
       for (ushort i = 0; i < C0.get_capacity(); i++) {
-        part[((kg - 1) * NB * CAP + i) * 32 + lane] = C0[i];
-        if (NB > 1) part[((kg - 1) * NB * CAP + CAP + i) * 32 + lane] = C1[i];
+        pp[((kg - 1) * NB * CAP + i) * 32 + lane] = C0[i];
+        if (NB > 1) pp[((kg - 1) * NB * CAP + CAP + i) * 32 + lane] = C1[i];
       }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -710,10 +720,11 @@ template <short KS, short NB, bool R, bool SH = false>
     for (short g = 0; g < KS - 1; g++)
       LKT_UNROLL
       for (ushort i = 0; i < C0.get_capacity(); i++) {
-        C0[i] += part[(g * NB * CAP + i) * 32 + lane];
-        if (NB > 1) C1[i] += part[(g * NB * CAP + CAP + i) * 32 + lane];
+        C0[i] += pp[(g * NB * CAP + i) * 32 + lane];
+        if (NB > 1) C1[i] += pp[(g * NB * CAP + CAP + i) * 32 + lane];
       }
   }
+  if (!active) return;
   LKT_UNROLL
   for (ushort i = 0; i < C0.get_capacity(); i++) {
     if (!C0.is_valid_element(i)) continue;
@@ -721,7 +732,9 @@ template <short KS, short NB, bool R, bool SH = false>
     if (ix[1] >= rows || ix[0] >= cols) continue;
     const int row = m_off + ix[1], col = n_off + ix[0];
     if (SH && row < m_base) continue;  // a shifted block: these rows belong to the previous block
-    if (NB > 1) {
+    if (OF) {
+      reinterpret_cast<device float*>(D)[size_t(row) * p->ldd + col] = C0[i];
+    } else if (NB > 1) {
       D[size_t(row) * p->ldd + col] = half(lkt_silu_mul(C0[i], C1[i]));
     } else {
       float v = C0[i];
@@ -746,6 +759,32 @@ LKT_GEMM_THIN("lk_f16t_gemm_thin_ks1", 1, 1, false)
 LKT_GEMM_THIN("lk_f16t_gemm_thin_sw_ks4", 4, 2, false)
 LKT_GEMM_THIN("lk_f16t_gemm_thin_sw_ks2", 2, 2, false)
 LKT_GEMM_THIN("lk_f16t_gemm_thin_sw_ks1", 1, 2, false)
+// opt-in f16.tensor_thin_bk = 128 / f16.tensor_thin_rb = 2 (2026-12-07): "_bk128" / "_rb2" / "_bk128_rb2" suffixes
+#define LKT_GEMM_THIN_X(name, KS, NB, BK, RB)                                                                       \
+  template [[host_name(name)]] [[kernel]] void lk_f16t_gemm_thin<KS, NB, false, false, BK, RB>(                    \
+      const device half*, const device half*, const device half*, device half*, const device half*,                \
+      const constant LkF16tGemmParams*, ushort, ushort, uint3);                                                    \
+  template [[host_name(name "_sh")]] [[kernel]] void lk_f16t_gemm_thin<KS, NB, false, true, BK, RB>(               \
+      const device half*, const device half*, const device half*, device half*, const device half*,                \
+      const constant LkF16tGemmParams*, ushort, ushort, uint3);
+#define LKT_GEMM_THIN_XS(base, KS, NB)                                                                              \
+  LKT_GEMM_THIN_X(base "_bk128", KS, NB, 128, 1)                                                                     \
+  LKT_GEMM_THIN_X(base "_rb2", KS, NB, 64, 2)                                                                        \
+  LKT_GEMM_THIN_X(base "_bk128_rb2", KS, NB, 128, 2)
+#define LKT_GEMM_THIN_F32(name, KS)                                                                                 \
+  template [[host_name(name)]] [[kernel]] void lk_f16t_gemm_thin<KS, 1, false, false, 64, 1, true>(                \
+      const device half*, const device half*, const device half*, device half*, const device half*,                \
+      const constant LkF16tGemmParams*, ushort, ushort, uint3);                                                    \
+  template [[host_name(name "_sh")]] [[kernel]] void lk_f16t_gemm_thin<KS, 1, false, true, 64, 1, true>(           \
+      const device half*, const device half*, const device half*, device half*, const device half*,                \
+      const constant LkF16tGemmParams*, ushort, ushort, uint3);
+LKT_GEMM_THIN_F32("lk_f16t_gemm_thin_ks1_f32", 1)
+LKT_GEMM_THIN_F32("lk_f16t_gemm_thin_ks2_f32", 2)
+LKT_GEMM_THIN_F32("lk_f16t_gemm_thin_ks4_f32", 4)
+LKT_GEMM_THIN_XS("lk_f16t_gemm_thin_ks2", 2, 1)
+LKT_GEMM_THIN_XS("lk_f16t_gemm_thin_ks1", 1, 1)
+LKT_GEMM_THIN_XS("lk_f16t_gemm_thin_sw_ks2", 2, 2)
+LKT_GEMM_THIN_XS("lk_f16t_gemm_thin_sw_ks1", 1, 2)
 LKT_GEMM_NAX("lk_f16t_gemm_nax_128x128", 128, 128, 4, 4, 512, false, false)
 LKT_GEMM_NAX("lk_f16t_gemm_nax_64x128", 64, 128, 2, 4, 512, false, false)
 LKT_GEMM_NAX("lk_f16t_gemm_nax_64x64", 64, 64, 2, 2, 512, false, false)

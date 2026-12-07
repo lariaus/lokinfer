@@ -337,3 +337,18 @@ runtime-gpu.md.
   vs big 507 / 456 / 456 (+2 %); enc 30s base 51.7 (cold) / 47.5 / 47.9 vs big 49.1 / 49.4 / 49.3 (+3 %). The big tile
   wins only on the largest GEMMs (enc 1200s, M ~ 15.6k rows) since the own GEMM core replaced the borrowed one (the
   32x32-everywhere rule dates from 2026-11-14 on the old core). Next: big tile from 8192 rows only, A/B on enc 300s / 1200s.
+- 16:54 big tile from 8192 rows (ABBA, COOL_S=8): enc 1200s base 2248 / 2262 / 2306 vs 8192 2052 / 2054 / 2074 ms (-9 %),
+  but enc 300s base 446.9 / 446.7 / 446.4 vs 8192 456.8 / 457.1 / 456.9 (+2.3 %, every arm) although its layer GEMMs
+  have only ~3900 rows. Cause: the CNN front end's conv2 GEMM (f16.cnn_batch 16 chunks x 25 x 32 = 12800 rows, N = 480,
+  K = 4320) crosses 8192 and takes the 64x64 tile; N = 480 is 7.5 64-wide tiles (6 % padding waste), and the conv cost
+  scales with audio length just like the layers. Next: threshold 13000 (above conv2, below the 1200 s layers' ~15600);
+  every recorded case up to 300 s then keeps exactly the base kernels. Online: Apple MPP guide and the NVIDIA GEMM guide
+  both say large tiles pay only once the grid fills the GPU, and tile quantization on a non-multiple N costs extra.
+- 17:01 threshold 13000 (ABBA, stopped after 2 arms): enc 300s 447.6 / 465.7 (noisy, min 446.4) = base, but enc 1200s
+  2159 / 2185 vs base 2234 ms: misses the gate (tag 2155.5 x 1.01 = 2177); 8192 gave 2052-2079. Part of the 1200 s win
+  sits in GEMMs of 8192-13000 rows. New rule instead: f16.steel_big_min_n (big tile only for N >= that), encoder 8192
+  rows + N >= 1024 = every encoder layer GEMM (N 1024..4096) but not conv2 (N = 480). A/B running (minn_chain).
+- 17:11 f16.steel_big_min_n A/B (ABBA x2, COOL_S=8, a video call running = every arm ~ +1-12 % slower, balanced by the
+  order): enc 1200s base 2568 / 2592 / 2567 vs 8192 rows + N >= 1024: 2351 / 2357 / 2312 / 2320 ms (-9..-10 %); enc 300s
+  base 451.8 / 450.7 vs 451.2 / 451.0 / 451.0 / 451.4 (same kernels, as designed). WIN -> mac-gpu
+  encoder:f16.steel_big_min_rows 8192 + encoder:f16.steel_big_min_n 1024. Tests + re-record (waits for a quiet GPU).

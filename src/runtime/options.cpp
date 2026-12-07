@@ -122,6 +122,11 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "a-b: Apple10+ transposed-B GEMMs (plain / residual / SwiGLU) with a <= rows <= b on lk_f16t_gemm_thin: one "
        "32x32x64 matmul2d per K chunk, weights read by MPP from device tensor views, row blocks first (MLX thin GEMM's "
        "design, own code; 2026-12-08); empty = off (default)"},
+      {"f16.tensor_thin_bk", "LOKINFER_F16_TENSOR_THIN_BK", "model",
+       "f16.tensor_thin: K per matmul2d chunk, 64 (default) | 128 (ks 1 | 2 only)"},
+      {"f16.tensor_thin_rb", "LOKINFER_F16_TENSOR_THIN_RB", "model",
+       "f16.tensor_thin: 32-row blocks per threadgroup, 1 (default) | 2 (both blocks of a 64-row band read each weight "
+       "chunk together; ks 1 | 2 only)"},
       {"f16.tensor_thin_ks", "LOKINFER_F16_TENSOR_THIN_KS", "model", "f16.tensor_thin: simdgroups splitting K, 1 | 2 | 4 (default 4)"},
       {"f16.tensor_thin_sw_ks", "LOKINFER_F16_TENSOR_THIN_SW_KS", "model",
        "f16.tensor_thin SwiGLU (gate|up) GEMMs: simdgroups splitting K, 1 | 2 | 4 (default f16.tensor_thin_ks)"},
@@ -136,6 +141,8 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "blocks; -1 = 1 (default, MLX's generic rule; MLX uses 2 on its 's' / 'c' device classes)"},
       {"f16.steel_big_min_rows", "LOKINFER_F16_STEEL_BIG_MIN_ROWS", "model",
        "steel f16 GEMMs: the big tile (f16.steel_big) only from this many rows (default 1024 macOS, 0 iOS; I4.56)"},
+      {"f16.steel_big_min_n", "LOKINFER_F16_STEEL_BIG_MIN_N", "model",
+       "steel f16 GEMMs: the big tile only for N >= this many columns as well (default 0)"},
       {"gpu.native_apple_kernels", "LOKINFER_GPU_NATIVE_APPLE_KERNELS", "model",
        "1 = allow Apple-library GPU kernels (MPS) where a per-op setting asks for them (f16.mps_gemm_min_rows); 0 = "
        "lokinfer's own kernels only (default). Policy: only for ops where we tried and failed to beat Apple's kernel"},

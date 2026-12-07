@@ -276,3 +276,14 @@ The phone is a scarce resource (user's): only when granted; /tmp/lokinfer-phone-
   FAILED (MLX's ks 4 does not transfer: our 2 is right on the A20). Next (code, opt-in): thin BK 128 (Apple MPP guide)
   and RB 2 (both 32-row blocks of a 64-row band in one threadgroup, reading each weight chunk together) - deploy + A/B
   queued after the Mac encoder A/B.
+- Thin BK 128 / RB 2 (round 1, stopped early): base 35.36 / 41.58 ms; BK 128 45.03 / 57.63 (+27 / +39 %); RB 2 35.82 /
+  45.08 (+1.3 / +8 %). FAILED both (BK 128: the 32x32x128 op on the A20 is far slower than two 64-deep ones; RB 2:
+  half the threadgroups, the second block's reads gain nothing). 3 tries without a win on 2s -> compared with what
+  v0.0.2 ran (own reading of our old dispatch, ideas only): at <= 128 rows the SwiGLU was SPLIT: one thin GEMM over the
+  2N [gate ; up] rows (ks 4, float output) + lk_f16o_swiglu_rows, i.e. 2x the column blocks with one accumulator each.
+  Try 4: our thin kernel with float output (OF) for the split path (f16.swiglu_split rows rule; lossless: float
+  intermediate). Deploy + A/B (split up to 64 / 128 rows) queued after the Mac encoder A/B.
+- 17:01 Try 4 result (iphone_setting_ab.py, 2 rounds, cooled): prefill 2s base 35.34 | split64 35.00 (-1.0 %) | split128
+  35.00 (-0.9 %); prefill 5s base 41.63 | split64 41.68 (+0.1 %) | split128 40.35 (-3.1 %). WIN: iphone-gpu
+  f16.swiglu_split = "rows<=128:split; *:fused" (2s vs tag 34.66: x1.010, at the edge; record pending). New kernel-test
+  variant (thin 2-128 + shift + split128) + shapes 128x1024x3072 / 97x1024x1000; iPhone kernel test running.
