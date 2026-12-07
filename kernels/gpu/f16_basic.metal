@@ -462,6 +462,8 @@ struct LkF16AttnParams {
   uint window;    // attention_window
   uint cap;       // attention_gqa: cache rows
   float scale;
+  uint k0, k1;    // attention_gqa: this dispatch's key range [k0, k1) (key chunks, 2026-12-07)
+  uint first, last;  // attention_gqa: first chunk (start the state) / last chunk (write out)
 };
 
 // Encoder self-attention, non-causal within windows: row i attends to rows [floor(i / w) * w, min(t, that + w)).
@@ -481,18 +483,57 @@ kernel void lk_f16_attention_window(const device half* q [[buffer(0)]], const de
 // Causal GQA over the caches: query row i (position pos + i) of q-head h attends to cache rows 0 .. pos + i of kv-head
 // h / (q_heads / kv_heads). q, out [t, q_heads * head_dim]; kc, vc [cap, kv_heads * head_dim]. pos + t <= cap is
 // checked on the CPU (ctx.error); here an invalid pos writes nothing. Grid as lk_f16_attention_window.
+// Key chunks (2026-12-07): one dispatch covers the keys [p.k0, p.k1) only; the online softmax state of each (row, head)
+// (running max m, sum l, accumulator acc[head_dim], float) lives in st [t, q_heads, head_dim + 2] between dispatches.
+// One dispatch over all ~15k keys kept each simdgroup in a serial key loop long enough for macOS to stop the command
+// buffer ('GPU timeout', Qwen3-ASR basic prefill 1200s) even with short command buffers; MLX splits SDPA's keys for
+// the same reason (ml-explore/mlx issue 3302, PR 3307).
 kernel void lk_f16_attention_gqa(const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]],
                                  const device half* vc [[buffer(2)]], const device long* pos [[buffer(3)]],
-                                 device half* out [[buffer(4)]], constant LkF16AttnParams& p [[buffer(5)]],
-                                 uint2 tg [[threadgroup_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]],
-                                 uint lane [[thread_index_in_simdgroup]]) {
+                                 device half* out [[buffer(4)]], device float* st [[buffer(5)]],
+                                 constant LkF16AttnParams& p [[buffer(6)]], uint2 tg [[threadgroup_position_in_grid]],
+                                 uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
   const uint i = tg.x * 4 + sg, h = tg.y;
   const long pos0 = pos[0];
   if (i >= p.t || h >= p.q_heads || pos0 < 0 || pos0 + long(p.t) > long(p.cap)) return;
-  const uint dq = p.q_heads * p.head_dim, dkv = p.kv_heads * p.head_dim;
+  const uint dq = p.q_heads * p.head_dim, dkv = p.kv_heads * p.head_dim, per = p.head_dim / 32;
   const uint kvo = h / (p.q_heads / p.kv_heads) * p.head_dim;
-  lk_f16_attend_row(q + size_t(i) * dq + h * p.head_dim, kc + kvo, vc + kvo, dkv, 0, uint(pos0) + i + 1,
-                    p.head_dim / 32, p.scale, out + size_t(i) * dq + h * p.head_dim, lane);
+  const device half* qrow = q + size_t(i) * dq + h * p.head_dim;
+  device float* s = st + (size_t(i) * p.q_heads + h) * (p.head_dim + 2);
+  float qv[4], acc[4], m, l;
+  for (uint e = 0; e < 4; ++e) {
+    qv[e] = e < per ? float(qrow[lane + 32 * e]) * p.scale : 0.0f;
+    acc[e] = (!p.first && e < per) ? s[2 + lane + 32 * e] : 0.0f;
+  }
+  m = p.first ? -INFINITY : s[0];
+  l = p.first ? 0.0f : s[1];
+  const uint j1 = min(p.k1, uint(pos0) + i + 1);
+  for (uint j = p.k0; j < j1; ++j) {
+    const device half* kr = kc + kvo + size_t(j) * dkv;
+    const device half* vr = vc + kvo + size_t(j) * dkv;
+    float sc = 0.0f;
+    for (uint e = 0; e < 4; ++e)
+      if (e < per) sc += qv[e] * float(kr[lane + 32 * e]);
+    sc = simd_sum(sc);
+    const float m_new = max(m, sc);
+    const float corr = exp(m - m_new), w = exp(sc - m_new);
+    l = l * corr + w;
+    for (uint e = 0; e < 4; ++e)
+      if (e < per) acc[e] = acc[e] * corr + w * float(vr[lane + 32 * e]);
+    m = m_new;
+  }
+  if (p.last) {
+    device half* orow = out + size_t(i) * dq + h * p.head_dim;
+    for (uint e = 0; e < 4; ++e)
+      if (e < per) orow[lane + 32 * e] = half(acc[e] / l);
+    return;
+  }
+  for (uint e = 0; e < 4; ++e)
+    if (e < per) s[2 + lane + 32 * e] = acc[e];
+  if (lane == 0) {
+    s[0] = m;
+    s[1] = l;
+  }
 }
 
 // kc[pos + i] = k[i], vc[pos + i] = v[i]. Grid (d, t); rows outside the cache are skipped (the CPU flags them).

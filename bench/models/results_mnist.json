@@ -6,21 +6,21 @@
   "rows": [
     {
       "B": 1,
-      "lokinfer-cpu": 1.0060174111534601e-05,
-      "lokinfer-cpu-accelerate": 4.0147484113600596e-06,
-      "lokinfer-gpu": 0.00018721509551831552
+      "lokinfer-cpu": 1.0035843350927643e-05,
+      "lokinfer-cpu-accelerate": 4.038692051965202e-06,
+      "lokinfer-gpu": 0.00018710349611503866
     },
     {
       "B": 64,
-      "lokinfer-cpu": 5.165752982025112e-05,
-      "lokinfer-cpu-accelerate": 2.0842771231053204e-05,
-      "lokinfer-gpu": 0.00022979235536670287
+      "lokinfer-cpu": 4.8357757906990956e-05,
+      "lokinfer-cpu-accelerate": 2.082062376240943e-05,
+      "lokinfer-gpu": 0.00024320577551629775
     },
     {
       "B": 1024,
-      "lokinfer-cpu": 0.0006236490627019605,
-      "lokinfer-cpu-accelerate": 0.00022083870967559485,
-      "lokinfer-gpu": 0.0002035133179613386
+      "lokinfer-cpu": 0.0005755728179850755,
+      "lokinfer-cpu-accelerate": 0.00026120133333218593,
+      "lokinfer-gpu": 0.0003108022257822148
     }
   ]
 }

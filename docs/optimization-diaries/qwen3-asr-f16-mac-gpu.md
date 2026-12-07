@@ -252,3 +252,19 @@ runtime-gpu.md.
   is larger (prefill 30s 141-185 ms); round 1 of both builds sits at the tag value (141 / 147 vs 137) -> the Mac now
   slows under sustained load; no code regression to fix. Sources read first: metalSPARSE arXiv 2611.14545 (residency /
   working set), Apple residency-set docs, 'The Gap Is the Loop' (NeurIPS 2026, background bandwidth contention).
+
+### 2026-12-07 (later): basic prefill 1200s GPU timeout, measured
+
+- One basic GQA attention dispatch (16 q / 8 kv heads, hd 128, 14k keys): 38 ms at 64 rows, 104 ms at 256, 851 ms at
+  2048. No single dispatch is near a watchdog limit once attention is split into 256-row blocks.
+- Chunk by chunk (no budget, display on, user active): all 8 chunks passed, 7.6 -> 29.5 s each. Each chunk is ONE
+  command buffer on the Mac (budget 0), so a 29 s buffer is what macOS times out now and then (MTL error 1 = timeout,
+  not MLX #3267's "Impacting Interactivity" code 0xe). Lesson: a pass is not proof here; bound the command buffer.
+- Next: the remaining basic cases with LOKINFER_GPU_WORK_BUDGET_GFLOP=100 (~0.3 s buffers at basic speed).
+- Budget 100 GFLOP run: STILL 'GPU timeout' in prefill 1200s -> neither short dispatches (row blocks) nor short
+  command buffers help. MLX hit the same on long-context SDPA (ml-explore/mlx issue 3302; draft fix PR 3307 = split the
+  KEYS and merge partial softmaxes); the AGX_RELAX_CDM_CTXSTORE_TIMEOUT=1 workaround from issue 3267 points at the
+  GPU's context store on preemption, i.e. at how long each simdgroup runs, not at buffer length.
+- Fix: the basic GQA attention now walks the keys in chunks of 2048, one dispatch per chunk, the online softmax state
+  (m, l, acc) per (row, head) in a float scratch [T, Hq * (hd + 2)] (compiler-planned, scratch=1). Row blocks reverted.
+  Basic tests 166 / 166. Speed: 2048 rows at 14k keys 851 -> 627 ms (36 / 91 ms at 64 / 256 rows).

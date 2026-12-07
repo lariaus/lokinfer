@@ -479,6 +479,7 @@ void runScatterAudio(ExecCtx& ctx, const KernelArgs& a) {
 struct AttnParams {
   uint32_t t, qHeads, kvHeads, headDim, window, cap;
   float scale;
+  uint32_t k0 = 0, k1 = 0, first = 1, last = 1;  // attention_gqa: key chunk [k0, k1) and its place
 };
 
 // ptrs: q, k, v, out. ints: q(S, C), k(S, C), v(S, C), out(S, C), heads, window
@@ -494,8 +495,8 @@ void runAttentionWindow(ExecCtx& ctx, const KernelArgs& a) {
   g.dispatchThreadgroups(psoOf(a), (s + 3) / 4, heads, 1, 128, 1, 1);
 }
 
-// ptrs: q, kc, vc, pos, out. ints: q(T, Hq*hd), kc(cap, Hkv*hd), vc(cap, Hkv*hd), pos(1), out(T, Hq*hd), kv_heads,
-// q_heads
+// ptrs: q, kc, vc, pos, out, st. ints: q(T, Hq*hd), kc(cap, Hkv*hd), vc(cap, Hkv*hd), pos(1), out(T, Hq*hd),
+// st(T, Hq*(hd+2)) (f32 scratch), kv_heads, q_heads
 void runAttentionGqa(ExecCtx& ctx, const KernelArgs& a) {
   const int64_t t = a.ints[0], cap = a.ints[2], pos = readI64(a, 3);
   if (pos < 0 || pos + t > cap) {
@@ -504,14 +505,29 @@ void runAttentionGqa(ExecCtx& ctx, const KernelArgs& a) {
   }
   if (t == 0) return;
   GpuContext& g = *ctx.gpu;
-  const uint32_t kvHeads = u32(a.ints[9]), qHeads = u32(a.ints[10]), hd = u32(a.ints[1]) / qHeads;
+  const uint32_t kvHeads = u32(a.ints[11]), qHeads = u32(a.ints[12]), hd = u32(a.ints[1]) / qHeads;
   AttnParams p{u32(t), qHeads, kvHeads, hd, 0, u32(cap), 1.0f / std::sqrt(static_cast<float>(hd))};
-  g.beginDispatch();
-  for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
-  g.bindParams(5, &p, sizeof p);
-  g.dispatchThreadgroups(psoOf(a), u32((t + 3) / 4), qHeads, 1, 128, 1, 1);
-  // causal: row i attends pos + i + 1 keys; QK^T + PV = 4 * head_dim FLOPs per (row, key, head) (see runGemm)
-  g.addWork(4.0 * hd * qHeads * double(t) * (double(pos) + 0.5 * double(t + 1)));
+  // Key chunks of <= 2048 keys, one dispatch each, the softmax state carried in the scratch (2026-12-07): see
+  // lk_f16_attention_gqa. Each chunk reports its own work so a work budget can commit between them.
+  constexpr int64_t kKeys = 2048;
+  const int64_t keys = pos + t;
+  for (int64_t k0 = 0; k0 < keys; k0 += kKeys) {
+    const int64_t k1 = std::min(keys, k0 + kKeys);
+    p.k0 = u32(k0);
+    p.k1 = u32(k1);
+    p.first = k0 == 0;
+    p.last = k1 == keys;
+    g.beginDispatch();
+    for (uint32_t i = 0; i < 6; ++i) bindArg(g, i, a, i);
+    g.bindParams(6, &p, sizeof p);
+    g.dispatchThreadgroups(psoOf(a), u32((t + 3) / 4), qHeads, 1, 128, 1, 1);
+    // causal: row i attends keys < pos + i + 1; QK^T + PV = 4 * head_dim FLOPs per (row, key, head) (see runGemm)
+    // rows i >= r0 see min(k1, pos + i + 1) - k0 keys of this chunk; rows < rFull see only part of it
+    const int64_t r0 = std::max<int64_t>(k0 - pos, 0), rFull = std::clamp<int64_t>(k1 - pos - 1, r0, t);
+    const double pairs =
+        double(rFull - r0) * (double(pos - k0) + 0.5 * double(r0 + rFull + 1)) + double(t - rFull) * double(k1 - k0);
+    g.addWork(4.0 * hd * qHeads * pairs);
+  }
 }
 
 // ptrs: kc, vc, k, v, pos. ints: kc(cap, D), vc(cap, D), k(T, D), v(T, D), pos(1)
@@ -738,6 +754,10 @@ struct OptGemmPsos {
   // f16.tensor_small_max_rows (> 0): GEMMs with m <= this many rows run a one-simdgroup tile (f16.tensor_small_tile:
   // 32x32 | 32x64 | 16x64; 2026-12-06, iPhone few-row GEMMs) [B transposed]
   int tensorSmallMax = 0, smallBm = 32, smallBn = 32, smallThreads = 32;
+  // f16.tensor_small_min_rows (2026-12-07): the small tile runs only for m >= this (0 = no floor). The Qwen
+  // encoder at 2 s (<= 64-row GEMMs) is 3.5-5.5 % faster on the regular tiles while its > 64-row GEMMs at 5 s
+  // need the small tile (iPhone A/B6-7); batch-size bands as in llama.cpp's Metal dispatch (PR #20250, #22711)
+  int tensorSmallMin = 0;
   MTL::ComputePipelineState* tsmall[2] = {};
   // f16.tensor_small_tile_m64 (2026-12-07): one-simdgroup 64-row tile for m <= 64 (all rows in one tile)
   int small64Bn = 0;
@@ -901,6 +921,7 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
                                      std::to_string(kTensorTileBn[t]) + "_nt", true);
   if (flavour == "nax") {
     s.tensorSmallMax = std::atoi(kernelSetting(pc, "f16.tensor_small_max_rows", "0").c_str());
+    s.tensorSmallMin = std::atoi(kernelSetting(pc, "f16.tensor_small_min_rows", "0").c_str());
     if (s.tensorSmallMax > 0) {
       const std::string st = kernelSetting(pc, "f16.tensor_small_tile", "32x32");
       if (st != "32x32" && st != "32x64" && st != "16x64" && st != "32x128")
@@ -1097,7 +1118,7 @@ void encodeTensor(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t
       return;
     }
   }
-  const bool small = m <= s.tensorSmallMax && s.tsmall[tb ? 1 : 0];
+  const bool small = m <= s.tensorSmallMax && m >= s.tensorSmallMin && s.tsmall[tb ? 1 : 0];
   const bool small64 = small && m <= 64 && s.tsmall64[tb ? 1 : 0];
   const bool smallKs = small && !small64 && tb && s.smallKs > 1 && s.tsmallKs && k % (s.smallKs * 32) == 0;
   const bool smallK64 = small && !small64 && !smallKs && tb && s.tsmallK64 &&

@@ -43,7 +43,7 @@
     {
      "status": "doing",
      "eta_hours": 2.5,
-     "title": "T3f full-test step 3 (every stale lokinfer row): DONE Mac M6 / MNIST / Kokoro CPU / 8B Q8_0 + Q4_K_M / Qwen CPU opt + basic / STT (11 rows imported) / Qwen GPU basic enc + prefill <= 300s; iPhone M6 / MNIST / Kokoro CPU / 3B q8 / q4 / q8_0 / q4_k_m / mxfp8 / Qwen CPU (all cooled). Bugs found: rope decorator (fixed 02f284c); 3B MXFP4 prefill 512 GPU timeout (not reproduced in 3 tries, no host leak: footprint 60 MB / gpu 153 MB flat) -> RUNNING cooled MXFP4 re-record; Mac Qwen GPU basic prefill 1200s GPU timeout = the naive basic attention (macOS display watchdog, MLX issue 3267) -> RUNNING row blocks + 100 GFLOP budget test"
+     "title": "T3f full-test step 3 (every stale lokinfer row): DONE Mac M6 / MNIST / Kokoro CPU / 8B Q8_0 + Q4_K_M / Qwen CPU opt + basic / STT (11 rows imported) / Qwen GPU basic enc + prefill <= 300s; iPhone M6 / MNIST / Kokoro CPU / 3B q8 / q4 / q8_0 / q4_k_m / mxfp8 / Qwen CPU (all cooled). Bugs found: rope decorator (fixed 02f284c); 3B MXFP4 prefill 512 GPU timeout (not reproduced in 3 tries, no host leak: footprint 60 MB / gpu 153 MB flat) -> RUNNING cooled MXFP4 re-record; Mac Qwen GPU basic prefill 1200s GPU timeout = one 2048-row chunk per command buffer (up to 29 s; one 256-row attention block is only 104 ms) ; a 100 GFLOP budget still timed out -> fix: basic attention in 2048-key chunks (softmax state in a scratch, like MLX PR 3307), tests pass -> all 13 remaining basic cases RECORDED (prefill 1200s 127.5 -> 119.7 s); RUNNING same-session A/B of short decode (+9-14 % vs stored rows)"
     },
     {
      "status": "doing",

@@ -66,6 +66,9 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.tensor_small_max_rows", "LOKINFER_F16T_SMALL_MAX_ROWS", "model",
        "> 0: tensor-op GEMMs (plain + SwiGLU) with at most this many rows run a one-simdgroup tile (f16.tensor_small_tile); "
        "0 (default) = off"},
+      {"f16.tensor_small_min_rows", "LOKINFER_F16T_SMALL_MIN_ROWS", "model",
+       "with f16.tensor_small_max_rows: the small tile runs only for GEMMs with at least this many rows "
+       "(0 = no floor, default; 2026-12-07)"},
       {"f16.tensor_small_tile", "LOKINFER_F16T_SMALL_TILE", "model", "tile of f16.tensor_small_max_rows: 32x32 (default) | 32x64 | 16x64 | 32x128 (4 simdgroups of 32x32)"},
       {"f16.tensor_small_tile_m64", "LOKINFER_F16_TENSOR_SMALL_TILE_M64", "model",
        "with f16.tensor_small_max_rows: GEMMs of <= 64 rows run this one-simdgroup 64-row tile (64x32 | 64x16: all rows "

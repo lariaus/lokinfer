@@ -364,7 +364,7 @@ def kv_write_f16_gpu(kc, vc, k, v, pos):
     return ()
 
 
-@kernel_op("attention_gqa_f16_gpu")
+@kernel_op("attention_gqa_f16_gpu", scratch=1)
 def _attention_gqa(q, kc, vc, pos, *, kv_heads, q_heads):
     _f16(q, kc, vc, rank=2)
     _same(kc, vc, "vc")
@@ -372,7 +372,8 @@ def _attention_gqa(q, kc, vc, pos, *, kv_heads, q_heads):
     check(kv_heads >= 1 and q_heads % kv_heads == 0, "q_heads must be a multiple of kv_heads")
     hd = _head_dim(q.shape[1], q_heads)
     check(as_dim(kc.shape[1]) == as_dim(kv_heads * hd), "caches must be f16[cap, kv_heads * head_dim]")
-    return TensorType(f16, q.shape)
+    # scratch: the online softmax state (m, l, acc[hd]) per (row, head) between key-chunk dispatches (2026-12-07)
+    return TensorType(f16, q.shape), TensorType(f32, [q.shape[0], q_heads * (hd + 2)])
 
 
 def attention_gqa_f16_gpu(q, kc, vc, pos, q_heads=16, kv_heads=8):

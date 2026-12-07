@@ -21,7 +21,12 @@ docs/worklog.md.
 - **Now (2026-12-07): the v0.0.3 full test (T) on `next`.** T1 all tests + T2 E2E compares done; T3 perf vs v0.0.2:
   iPhone Qwen prefill 2 / 5 s regression fixed (runtime options); Kokoro Mac + iPhone at parity. Step 3 (every stale
   row) done except 3B MXFP4 iPhone (prefill 512 GPU timeout, not reproduced, cooled re-record running) and Mac Qwen
-  GPU basic prefill 1200s + decode / e2e (basic attention GPU timeout, fix under test). Found + fixed: rope_f16_gpu
+  GPU basic prefill 1200s + decode / e2e (GPU timeout = MTL error 1: each 2048-row prefill chunk was ONE
+  command buffer of up to 29 s; one 256-row attention block is only 104 ms at 14k keys, and a chunk-by-chunk run passed
+  once, so it is intermittent; a 100 GFLOP command-buffer budget still timed out -> fix = key chunks of 2048
+  per dispatch with the softmax state in a scratch, as MLX PR 3307: all 13 remaining basic cases RECORDED, no
+  timeout; prefill 1200s 127.5 -> 119.7 s; e2e 300s differs at token 48 as before (known f16 near-tie); decode 2-10s
+  +9-14 % vs stored rows -> same-session ABAB A/B running). Found + fixed: rope_f16_gpu
   decorator (Qwen GPU basic). T4: Kokoro OK, Qwen Mac = parity (same-session + ABBA); open: Qwen iPhone enc 2 s +5 %
   (f16.tensor_small_min_rows ready). Then T5 tag + bundle.
 - **L (Llama 3 E2E pipeline) COMPLETE, user-approved**: Mac 8B accepted 2026-12-06/07; iPhone 1B E2E approved
