@@ -20,15 +20,14 @@ docs/worklog.md.
 - Llama 3 MXFP8 (G) + MXFP4 (H) done 2026-11-28 (iPhone; archive).
 - **Now (2026-12-07): the v0.0.3 full test (T) on `next`.** T1 all tests + T2 E2E compares done; T3 perf vs v0.0.2:
   iPhone Qwen prefill 2 / 5 s regression fixed (runtime options); Kokoro Mac + iPhone at parity. Step 3 (every stale
-  row) done except 3B MXFP4 iPhone (prefill 512 GPU timeout, not reproduced, cooled re-record running) and Mac Qwen
-  GPU basic prefill 1200s + decode / e2e (GPU timeout = MTL error 1: each 2048-row prefill chunk was ONE
-  command buffer of up to 29 s; one 256-row attention block is only 104 ms at 14k keys, and a chunk-by-chunk run passed
-  once, so it is intermittent; a 100 GFLOP command-buffer budget still timed out -> fix = key chunks of 2048
-  per dispatch with the softmax state in a scratch, as MLX PR 3307: all 13 remaining basic cases RECORDED, no
-  timeout; prefill 1200s 127.5 -> 119.7 s; e2e 300s differs at token 48 as before (known f16 near-tie); decode 2-10s
-  +9-14 % vs stored rows -> same-session ABAB A/B running). Found + fixed: rope_f16_gpu
-  decorator (Qwen GPU basic). T4: Kokoro OK, Qwen Mac = parity (same-session + ABBA); open: Qwen iPhone enc 2 s +5 %
-  (f16.tensor_small_min_rows ready). Then T5 tag + bundle.
+  row) DONE: 3B MXFP4 iPhone re-recorded cooled (the prefill 512 timeout never reproduced); Mac Qwen GPU basic
+  'GPU timeout' at long context fixed in 4e1ef54 (basic attention in 2048-key chunks, softmax state in a scratch, as
+  MLX PR 3307; row blocks / a 100 GFLOP budget did not help): all 13 remaining basic cases recorded, prefill 1200s
+  127.5 -> 119.7 s, decode at parity in a same-session ABAB A/B (the first +9-14 % was machine state after 4 long
+  prefills; re-recorded), e2e 300s differs at token 48 as before (known f16 near-tie). Found + fixed: rope_f16_gpu
+  decorator (Qwen GPU basic). T4: Kokoro OK, Qwen Mac = parity (same-session + ABBA); Qwen iPhone enc 2 s FIXED
+  (encoder f16.tensor_small_min_rows=65: -8.1 %, recorded 9.285 vs v0.0.2 9.292). Next: Qwen Mac GPU fused re-record
+  (quiet Mac), full correctness re-run (T1 again: code changed since), then T5 tag + bundle.
 - **L (Llama 3 E2E pipeline) COMPLETE, user-approved**: Mac 8B accepted 2026-12-06/07; iPhone 1B E2E approved
   2026-12-07 ("iphone 1B end to end approved complete": L1 closed, L2 19 / 19 #1, L3 12 / 12 #1). Archived off the dashboard. The old v0.0.3 full test on main (T) was DROPPED
   (user, 2026-12-06: main is too stale after the MLX removal; one branch only): when L is done, the full test + commit
@@ -188,8 +187,11 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     decode x0.77-1.09 (noise), e2e x0.95-1.05, enc x0.94-1.10, prefill 2-300 s all slower x1.03-1.14 (60 s x1.14)
     -> ABBA A/B (4 rounds): prefill 10 / 30 / 60 s x1.015 / 0.966 / 0.989, enc 30 / 300 s x1.017 / 1.037 (within-build
     spread up to 30 %, round 1 of both at the tag values) -> Qwen Mac GPU = PARITY with v0.0.2; the gap to the tag
-    numbers is the machine under sustained load (diary qwen3-asr-f16-mac-gpu 2026-12-07). Kokoro OK. T4 open: Qwen
-    iPhone enc 2 s +5 % (f16.tensor_small_min_rows fix) + the MXFP4 iPhone timeout.
+    numbers is the machine under sustained load (diary qwen3-asr-f16-mac-gpu 2026-12-07). Kokoro OK.
+    iPhone enc 2 s FIXED 2026-12-07 10:40: A/B8 (3 rounds, process-level) encoder f16.tensor_small_min_rows=65 enc 2 / 5 /
+    10 / 30 s -8.1 / -0.2 / +0.1 / +0.1 % -> iphone-gpu default; recorded enc 2 s 9.285 (v0.0.2 9.292), e2e 5 s 702.5
+    (703.7, golden). MXFP4 iPhone timeout: not reproduced, re-recorded. vs_tag: no iPhone / Kokoro row flagged; Qwen
+    Mac GPU fused rows (recorded 05:37 under load) flagged x1.06-1.33 -> re-recording with the Mac quiet.
   - 2026-12-07 step-3 sweep FAILURE: iPhone 3B MXFP4 prefill 512 'GPU timeout: a kernel ran too long' (2026-11-28: 314 ms;
     prefill 16 / 128 fine today, the 5 other 3B formats incl. MXFP8 fine at 512). Suspect: the staged MX4 GEMM
     (lk_f16t_gemm[_gu]_mx4st_nax, f16.mx_staged rows 17-1024) at > 128 rows, or the MX4 path vs changes since 11-28.

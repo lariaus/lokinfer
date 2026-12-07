@@ -1,8 +1,8 @@
 {
  "measurements": 1257,
- "last_update": "2026-12-07T10:17:18",
+ "last_update": "2026-12-07T10:23:21",
  "total": {
-  "won": 296,
+  "won": 297,
   "total": 332
  },
  "devices": [
@@ -13,7 +13,7 @@
   },
   {
    "device": "Mac GPU",
-   "won": 90,
+   "won": 91,
    "total": 109
   },
   {
@@ -73,7 +73,7 @@
   {
    "section": "models",
    "model": "Qwen3-ASR-1.7B",
-   "won": 67,
+   "won": 68,
    "total": 84
   },
   {
@@ -184,9 +184,9 @@
   "MNIST MLP|iPhone GPU": "2026-12-07T06:49:51",
   "MNIST MLP|Mac CPU": "2026-12-07T06:47:12",
   "MNIST MLP|Mac GPU": "2026-12-07T06:47:12",
-  "Qwen3-ASR-1.7B|Mac GPU": "2026-12-07T10:17:18",
+  "Qwen3-ASR-1.7B|Mac GPU": "2026-12-07T10:23:21",
   "Qwen3-ASR-1.7B|Mac CPU": "2026-12-07T07:32:39",
-  "Qwen3-ASR-1.7B|iPhone GPU": "2026-12-07T06:32:49",
+  "Qwen3-ASR-1.7B|iPhone GPU": "2026-12-07T10:22:18",
   "Qwen3-ASR-1.7B|iPhone CPU": "2026-12-07T09:01:05",
   "Qwen3-ASR-1.7B speech-to-text|Mac GPU": "2026-12-07T07:38:54",
   "Qwen3-ASR-1.7B speech-to-text|Mac CPU": "2026-12-07T07:38:54",
@@ -1818,51 +1818,51 @@
     "device": "Mac GPU",
     "case": "enc 2s",
     "unit": "ms",
-    "lokinfer": 8.9625,
+    "lokinfer": 9.0303,
     "lokinfer_impl": "lokinfer fused",
     "reference": 12.263,
     "reference_impl": "MLX Swift",
-    "speedup_pct": 36.8,
+    "speedup_pct": 35.8,
     "status": "best"
    },
    {
     "device": "Mac GPU",
     "case": "enc 5s",
     "unit": "ms",
-    "lokinfer": 14.0022,
+    "lokinfer": 14.0069,
     "lokinfer_impl": "lokinfer fused",
     "reference": 20.4972,
     "reference_impl": "MLX",
-    "speedup_pct": 46.4,
+    "speedup_pct": 46.3,
     "status": "best"
    },
    {
     "device": "Mac GPU",
     "case": "enc 10s",
     "unit": "ms",
-    "lokinfer": 24.4673,
+    "lokinfer": 21.6923,
     "lokinfer_impl": "lokinfer fused",
     "reference": 29.5824,
     "reference_impl": "MLX",
-    "speedup_pct": 20.9,
+    "speedup_pct": 36.4,
     "status": "best"
    },
    {
     "device": "Mac GPU",
     "case": "enc 30s",
     "unit": "ms",
-    "lokinfer": 59.8384,
+    "lokinfer": 48.0357,
     "lokinfer_impl": "lokinfer fused",
     "reference": 59.4509,
     "reference_impl": "MLX",
-    "speedup_pct": -0.6,
-    "status": "near"
+    "speedup_pct": 23.8,
+    "status": "best"
    },
    {
     "device": "Mac GPU",
     "case": "enc 60s",
     "unit": "ms",
-    "lokinfer": 114.1015,
+    "lokinfer": 104.7511,
     "lokinfer_impl": "lokinfer fused",
     "reference": null,
     "reference_impl": null,
@@ -1873,7 +1873,7 @@
     "device": "Mac GPU",
     "case": "enc 111s",
     "unit": "ms",
-    "lokinfer": 212.8509,
+    "lokinfer": 203.8173,
     "lokinfer_impl": "lokinfer fused",
     "reference": null,
     "reference_impl": null,
@@ -1884,7 +1884,7 @@
     "device": "Mac GPU",
     "case": "enc 300s",
     "unit": "ms",
-    "lokinfer": 560.9023,
+    "lokinfer": 549.5285,
     "lokinfer_impl": "lokinfer fused",
     "reference": null,
     "reference_impl": null,
@@ -2423,11 +2423,11 @@
     "device": "iPhone GPU",
     "case": "enc 2s",
     "unit": "ms",
-    "lokinfer": 9.7781,
+    "lokinfer": 9.2849,
     "lokinfer_impl": "lokinfer fused",
     "reference": 17.025,
     "reference_impl": "MLX Swift",
-    "speedup_pct": 74.1,
+    "speedup_pct": 83.4,
     "status": "best"
    },
    {
@@ -2654,11 +2654,11 @@
     "device": "iPhone GPU",
     "case": "e2e 5s",
     "unit": "ms",
-    "lokinfer": 696.1368,
+    "lokinfer": 702.5409,
     "lokinfer_impl": "lokinfer fused",
     "reference": 749.808,
     "reference_impl": "MLX Swift",
-    "speedup_pct": 7.7,
+    "speedup_pct": 6.7,
     "status": "best"
    },
    {

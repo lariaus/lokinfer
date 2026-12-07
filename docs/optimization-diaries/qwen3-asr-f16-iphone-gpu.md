@@ -234,3 +234,12 @@ The phone is a scarce resource (user's): only when granted; /tmp/lokinfer-phone-
 - Lesson: per-model runtime options tuned against a kernel must be re-tuned when that kernel goes; the 149-row case
   (10 s) is slow on the one-simdgroup small tile, so its row cap matters per model.
 - Tool fix: iphone_setting_ab.py dropped stderr (a variant came back "no result" with no reason): now kept + exit code.
+
+### 2026-12-07: encoder 2 s +5 % vs v0.0.2 -> f16.tensor_small_min_rows
+
+- A/B6 had shown the encoder at 2 s is faster WITHOUT the small one-simdgroup tile (-3.5 %) while 5 s needs it
+  (+7.9 % without). The 2 s GEMMs are all <= 64 rows, 5 s has > 64-row ones -> new option f16.tensor_small_min_rows: the
+  small tile runs only for min <= m <= max rows (row bands per GEMM size, as llama.cpp's Metal matmul dispatch picks
+  kernels by batch size).
+- A/B8 (iphone_setting_ab.py, 3 rounds, process-level): encoder:f16.tensor_small_min_rows=65 enc 2 / 5 / 10 / 30 s
+  10.07 -> 9.25 (-8.1 %) / -0.2 / +0.1 / +0.1 %. Made the iphone-gpu default; recorded enc 2 s 9.285 ms (v0.0.2 9.292).

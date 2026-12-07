@@ -57,6 +57,8 @@
   "_why_f16.mps_gemm_min_rows": "2026-11-14 (I4.60a / d / f): MPS NDArray matmul for [N, K] GEMMs >= 1024 rows (qkv / o / down): 4 in-model A/Bs on the phone, prefill 111 / 300 s -0.9..-1.5 / -1.4..-2.1 % (last: 473.4 vs 480.5, 1491.1 vs 1522.8 ms; Core AI 1512); 401 rows +4 % (hence >= 1024)",
   "encoder:f16.mps_gemm_min_rows": "0",
   "_why_encoder:f16.mps_gemm_min_rows": "2026-11-14: encoder A/B (2 rounds) enc 30 / 111 / 300 s +0.1 / +0.3 / +0.3 % with MPS: off for the encoder graph",
+  "encoder:f16.tensor_small_min_rows": "65",
+  "_why_encoder:f16.tensor_small_min_rows": "2026-12-07 v0.0.3 T4 (iphone_setting_ab.py, process-level, 3 rounds): the encoder's <= 64-row GEMMs (enc 2 s) go back to the regular tiles, > 64 rows keep the small tile (enc 5 s needs it: without it +7.9 %, A/B6): enc 2 / 5 / 10 / 30 s 10.07 -> 9.25 (-8.1 %) / -0.2 / +0.1 / +0.1 %. Fixes enc 2 s +5 % vs v0.0.2. Row bands per GEMM size as in llama.cpp's Metal matmul dispatch",
   "f16.tensor_tile_swiglu": "64x64",
   "_why_f16.tensor_tile_swiglu": "2026-12-07 v0.0.3 T3 (iphone_setting_ab.py, process-level, cooled, 2 rounds x 3 A/Bs): after the MLX removal prefill 2 / 5 s ran x1.7 vs v0.0.2 (57.3 / 79.2 vs 34.7 / 45.1 ms): rows<=128:split was tuned for the removed MLX-derived thin GEMM. Fused SwiGLU (+ 64x64 SwiGLU tile) + Llama 1B's own few-row keys, small tile capped at 128 rows (256: 10 s 149 rows +15 %; without split-K +25 %): prefill 2 / 5 / 10 / 30 s 35.3 / 46.0 / 62.1 / 138.0 ms (v0.0.2 34.7 / 45.1 / 63.0 / 141.5)",
   "f16.tensor_thin": "2-64",

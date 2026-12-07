@@ -14901,125 +14901,6 @@
    "section": "models",
    "model": "Qwen3-ASR-1.7B",
    "device": "Mac GPU",
-   "case": "enc 2s",
-   "impl": "lokinfer fused",
-   "value": 8.9625,
-   "unit": "ms",
-   "measured_at": "2026-12-07T05:37:25",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.14
-   },
-   "notes": "bench/models/bench_qwen3asr.py (opt graphs, f16): median of 30 runs after 112 warm-up"
-  },
-  {
-   "section": "models",
-   "model": "Qwen3-ASR-1.7B",
-   "device": "Mac GPU",
-   "case": "enc 5s",
-   "impl": "lokinfer fused",
-   "value": 14.0022,
-   "unit": "ms",
-   "measured_at": "2026-12-07T05:37:26",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.14
-   },
-   "notes": "bench/models/bench_qwen3asr.py (opt graphs, f16): median of 30 runs after 73 warm-up"
-  },
-  {
-   "section": "models",
-   "model": "Qwen3-ASR-1.7B",
-   "device": "Mac GPU",
-   "case": "enc 10s",
-   "impl": "lokinfer fused",
-   "value": 24.4673,
-   "unit": "ms",
-   "measured_at": "2026-12-07T05:37:28",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.14
-   },
-   "notes": "bench/models/bench_qwen3asr.py (opt graphs, f16): median of 30 runs after 46 warm-up"
-  },
-  {
-   "section": "models",
-   "model": "Qwen3-ASR-1.7B",
-   "device": "Mac GPU",
-   "case": "enc 30s",
-   "impl": "lokinfer fused",
-   "value": 59.8384,
-   "unit": "ms",
-   "measured_at": "2026-12-07T05:37:31",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.14
-   },
-   "notes": "bench/models/bench_qwen3asr.py (opt graphs, f16): median of 30 runs after 19 warm-up"
-  },
-  {
-   "section": "models",
-   "model": "Qwen3-ASR-1.7B",
-   "device": "Mac GPU",
-   "case": "enc 60s",
-   "impl": "lokinfer fused",
-   "value": 114.1015,
-   "unit": "ms",
-   "measured_at": "2026-12-07T05:37:35",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.14
-   },
-   "notes": "bench/models/bench_qwen3asr.py (opt graphs, f16): median of 18 runs after 10 warm-up"
-  },
-  {
-   "section": "models",
-   "model": "Qwen3-ASR-1.7B",
-   "device": "Mac GPU",
-   "case": "enc 111s",
-   "impl": "lokinfer fused",
-   "value": 212.8509,
-   "unit": "ms",
-   "measured_at": "2026-12-07T05:37:38",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.14
-   },
-   "notes": "bench/models/bench_qwen3asr.py (opt graphs, f16): median of 10 runs after 6 warm-up"
-  },
-  {
-   "section": "models",
-   "model": "Qwen3-ASR-1.7B",
-   "device": "Mac GPU",
-   "case": "enc 300s",
-   "impl": "lokinfer fused",
-   "value": 560.9023,
-   "unit": "ms",
-   "measured_at": "2026-12-07T05:37:44",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.14
-   },
-   "notes": "bench/models/bench_qwen3asr.py (opt graphs, f16): median of 7 runs after 3 warm-up"
-  },
-  {
-   "section": "models",
-   "model": "Qwen3-ASR-1.7B",
-   "device": "Mac GPU",
    "case": "enc 1200s",
    "impl": "lokinfer fused",
    "value": 2276.1059,
@@ -15941,22 +15822,6 @@
    "section": "models",
    "model": "Qwen3-ASR-1.7B",
    "device": "iPhone GPU",
-   "case": "enc 2s",
-   "impl": "lokinfer fused",
-   "value": 9.7781,
-   "unit": "ms",
-   "measured_at": "2026-12-07T06:24:17",
-   "state": {
-    "thermal": "nominal",
-    "thermal_start": "nominal",
-    "low_power_mode": false
-   },
-   "notes": "bench/models/bench_qwen3asr_iphone.py: on-device times (RUN2), optimized f16 graphs, median of 30 runs"
-  },
-  {
-   "section": "models",
-   "model": "Qwen3-ASR-1.7B",
-   "device": "iPhone GPU",
    "case": "enc 5s",
    "impl": "lokinfer fused",
    "value": 13.0522,
@@ -16272,22 +16137,6 @@
     "low_power_mode": false
    },
    "notes": "bench/models/bench_qwen3asr_iphone.py: on-device times (RUN2), optimized f16 graphs, median of 30 runs"
-  },
-  {
-   "section": "models",
-   "model": "Qwen3-ASR-1.7B",
-   "device": "iPhone GPU",
-   "case": "e2e 5s",
-   "impl": "lokinfer fused",
-   "value": 696.1368,
-   "unit": "ms",
-   "measured_at": "2026-12-07T06:27:45",
-   "state": {
-    "thermal": "nominal",
-    "thermal_start": "nominal",
-    "low_power_mode": false
-   },
-   "notes": "bench/models/bench_qwen3asr_iphone.py: on-device times (RUN2), optimized f16 graphs, median of 3 runs (sum of the calls' device times)"
   },
   {
    "section": "models",
@@ -23015,6 +22864,157 @@
     "load1": 1.14
    },
    "notes": "bench/models/bench_qwen3asr.py (basic graphs, f16): median of 7 runs after 2 warm-up"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B",
+   "device": "iPhone GPU",
+   "case": "enc 2s",
+   "impl": "lokinfer fused",
+   "value": 9.2849,
+   "unit": "ms",
+   "measured_at": "2026-12-07T10:22:15",
+   "state": {
+    "thermal": "nominal",
+    "thermal_start": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_qwen3asr_iphone.py: on-device times (RUN2), optimized f16 graphs, median of 30 runs"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B",
+   "device": "iPhone GPU",
+   "case": "e2e 5s",
+   "impl": "lokinfer fused",
+   "value": 702.5409,
+   "unit": "ms",
+   "measured_at": "2026-12-07T10:22:18",
+   "state": {
+    "thermal": "nominal",
+    "thermal_start": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_qwen3asr_iphone.py: on-device times (RUN2), optimized f16 graphs, median of 3 runs (sum of the calls' device times)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B",
+   "device": "Mac GPU",
+   "case": "enc 2s",
+   "impl": "lokinfer fused",
+   "value": 9.0303,
+   "unit": "ms",
+   "measured_at": "2026-12-07T10:23:02",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.7
+   },
+   "notes": "bench/models/bench_qwen3asr.py (opt graphs, f16): median of 30 runs after 112 warm-up"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B",
+   "device": "Mac GPU",
+   "case": "enc 5s",
+   "impl": "lokinfer fused",
+   "value": 14.0069,
+   "unit": "ms",
+   "measured_at": "2026-12-07T10:23:04",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.7
+   },
+   "notes": "bench/models/bench_qwen3asr.py (opt graphs, f16): median of 30 runs after 72 warm-up"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B",
+   "device": "Mac GPU",
+   "case": "enc 10s",
+   "impl": "lokinfer fused",
+   "value": 21.6923,
+   "unit": "ms",
+   "measured_at": "2026-12-07T10:23:06",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.7
+   },
+   "notes": "bench/models/bench_qwen3asr.py (opt graphs, f16): median of 30 runs after 48 warm-up"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B",
+   "device": "Mac GPU",
+   "case": "enc 30s",
+   "impl": "lokinfer fused",
+   "value": 48.0357,
+   "unit": "ms",
+   "measured_at": "2026-12-07T10:23:08",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.7
+   },
+   "notes": "bench/models/bench_qwen3asr.py (opt graphs, f16): median of 30 runs after 22 warm-up"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B",
+   "device": "Mac GPU",
+   "case": "enc 60s",
+   "impl": "lokinfer fused",
+   "value": 104.7511,
+   "unit": "ms",
+   "measured_at": "2026-12-07T10:23:12",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.7
+   },
+   "notes": "bench/models/bench_qwen3asr.py (opt graphs, f16): median of 20 runs after 12 warm-up"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B",
+   "device": "Mac GPU",
+   "case": "enc 111s",
+   "impl": "lokinfer fused",
+   "value": 203.8173,
+   "unit": "ms",
+   "measured_at": "2026-12-07T10:23:15",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.7
+   },
+   "notes": "bench/models/bench_qwen3asr.py (opt graphs, f16): median of 10 runs after 7 warm-up"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B",
+   "device": "Mac GPU",
+   "case": "enc 300s",
+   "impl": "lokinfer fused",
+   "value": 549.5285,
+   "unit": "ms",
+   "measured_at": "2026-12-07T10:23:21",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.7
+   },
+   "notes": "bench/models/bench_qwen3asr.py (opt graphs, f16): median of 7 runs after 3 warm-up"
   }
  ]
 }

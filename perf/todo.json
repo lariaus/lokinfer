@@ -41,17 +41,14 @@
      "title": "T3e Kokoro iPhone cooled recheck (one session per case): real117 / s9f / s9m / s20f / s28f / rand510 all at v0.0.2 parity (-0.1..+0.75 %)"
     },
     {
-     "status": "doing",
+     "status": "done",
      "eta_hours": 2.5,
-     "title": "T3f full-test step 3 (every stale lokinfer row): DONE Mac M6 / MNIST / Kokoro CPU / 8B Q8_0 + Q4_K_M / Qwen CPU opt + basic / STT (11 rows imported) / Qwen GPU basic enc + prefill <= 300s; iPhone M6 / MNIST / Kokoro CPU / 3B q8 / q4 / q8_0 / q4_k_m / mxfp8 / Qwen CPU (all cooled). Bugs found: rope decorator (fixed 02f284c); 3B MXFP4 prefill 512 GPU timeout (not reproduced in 3 tries, no host leak: footprint 60 MB / gpu 153 MB flat) -> RUNNING cooled MXFP4 re-record; Mac Qwen GPU basic prefill 1200s GPU timeout = one 2048-row chunk per command buffer (up to 29 s; one 256-row attention block is only 104 ms) ; a 100 GFLOP budget still timed out -> fix: basic attention in 2048-key chunks (softmax state in a scratch, like MLX PR 3307), tests pass -> all 13 remaining basic cases RECORDED (prefill 1200s 127.5 -> 119.7 s); RUNNING same-session A/B of short decode (+9-14 % vs stored rows)"
+     "title": "T3f full-test step 3 (every stale lokinfer row): DONE, all rows re-run on Mac + iPhone. Bugs found + fixed: rope decorator (02f284c); Mac Qwen GPU basic 'GPU timeout' at long context -> basic attention in 2048-key chunks, softmax state in a scratch (4e1ef54; prefill 1200s 127.5 -> 119.7 s, decode parity in an ABAB A/B). 3B MXFP4 iPhone prefill 512 timeout: not reproduced in 4 tries, re-recorded cooled."
     },
     {
      "status": "doing",
      "eta_hours": 1,
-     "title": "T4 vs v0.0.2 (Kokoro + Qwen, Mac / iPhone GPU): Kokoro OK; Qwen Mac GPU = PARITY (same-session full bench geomean x0.999; ABBA prefill / enc x0.97-1.04; gap to the tag numbers = Mac under sustained load); open: Qwen iPhone enc 2s +5 % (fix f16.tensor_small_min_rows ready, apply after the timeout work)"
-    },
-    {
-     "status": "todo",
+     "title": "T4 vs v0.0.2 (Kokoro + Qwen, Mac / iPhone GPU): Kokoro OK; Qwen iPhone enc 2s FIXED (encoder f16.tensor_small_min_rows=65, -8.1 %, 9.285 vs 9.292 ms); Qwen Mac GPU = PARITY in same-session A/Bs, but the recorded rows (05:37, under load) are x1.06-1.33 vs the tag -> RUNNING a quiet-Mac re-record",
      "eta_hours": 1,
      "title": "T5 commit + tag v0.0.3 + bundle zip to iCloud"
     }
