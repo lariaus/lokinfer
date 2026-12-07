@@ -172,6 +172,10 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     Search online first (done): metalSPARSE arXiv 2611.14545 (residency cost ~ buffer count; working set > 2/3 RAM
     pages), Apple residency-set docs (per-command-buffer residency cost), 'The Gap Is the Loop' NeurIPS 2026
     (bandwidth contention slows decode).
+    Result 1 (v0.0.2 tag build, full bench today, unrecorded): x1.05-1.42 vs its own tag values (enc 10s 28.9 vs 21.6,
+    decode 60s 13.3 vs 10.3, e2e 30min 140.4 s vs 114.4) = as slow as next's recorded rows -> NOT a code regression;
+    a full-bench condition (sustained back-to-back GPU load; bench_qwen3asr_baselines.timeit notes the M2 Max GPU
+    slows 15-40 % under sustained load). next full bench running for the like-for-like table.
 - [ ] T5 Commit + tag v0.0.3 on next (next becomes the single line of work) + bundle zip to iCloud my-apps/lokinfer/
   - Search online first: pytest-xdist / remote-device test sharding, llama.cpp test-backend-ops on device, MLX test
     layout (for the release-tier runtime)
