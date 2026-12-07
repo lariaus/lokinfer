@@ -35,3 +35,11 @@ experiment, wins and failures, newest last.
 - rms-fused decode GEMV tune (C=1024, after the redeploy that carries the kernels; phone warm): off 23.04, fused 1
   23.37 (+1.4 %), 2 (qkv only) 25.48 (+10.6 %) ms -> off. MXFP8's qkv-only gain was 1 % (34.14 vs 34.49): within noise,
   so f16.mx_rms_gemv_fused stays 0 (one shared key; the 16-value-per-lane fused kernel loses MXFP4's shape advantage).
+
+## 2026-12-07 · v0.0.3 step-3 sweep: one prefill 512 'GPU timeout' (not reproduced)
+- Sweep (cooled each case, host had served 3B q8 / q4 / q8_0 / q4_k_m / mxfp8 before): prefill 16 20.65, 128 80.00 ms,
+  then prefill 512 'GPU timeout: a kernel ran too long' (11-28: 314.24 ms).
+- Fresh host: 512 312.68 / 2048 1301.98 ms (nominal). f16.mx_staged_max_rows=128: 512 356.51 (slower: keep 1024).
+- Same host after 3B q8 -> q4: 313.80 ms; host memory flat (footprint 60 MB, gpu 153 MB, available 6084 MB, pressure
+  normal) -> no per-model leak. Research: MLX issue 3803 (page-in stretching a command buffer past the watchdog),
+  Apple MTLCommandBufferError.timeout docs. Cooled full re-record running.
