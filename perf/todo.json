@@ -80,14 +80,14 @@
    ]
   },
   {
-   "status": "todo",
+   "status": "doing",
    "phase": "T",
    "title": "Full test + v0.0.3 tag on next (after L)",
    "eta_hours": 8,
    "research": "pytest-xdist / remote-device sharding, llama.cpp test-backend-ops, MLX test layout",
    "sub": [
     {
-     "status": "todo",
+     "status": "doing",
      "title": "T1 all tests Mac + iPhone (release tier)"
     },
     {

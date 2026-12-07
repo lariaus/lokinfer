@@ -104,9 +104,12 @@ def main() -> int:
             # 10002 "Invalid argument" when the bundle is NOT running (cold, e.g. right after an install or a stop),
             # and succeeds every time when a plain launch has started it first. Always warm the app with a plain launch
             # (no --console), let it come up, then the console launch replaces the live process.
-            subprocess.run(["xcrun", "devicectl", "device", "process", "launch", "--device", udid, "--terminate-existing",
-                            bundle], capture_output=True, timeout=90)
-            time.sleep(3)
+            # 2026-12-07: the warm-up itself broke the console launch (2 / 2 failed with it, cold console launches
+            # worked): warm up only before a retry.
+            if attempt > 1:
+                subprocess.run(["xcrun", "devicectl", "device", "process", "launch", "--device", udid,
+                                "--terminate-existing", bundle], capture_output=True, timeout=90)
+                time.sleep(3)
             log(f"launch attempt {attempt}: {' '.join(app_args)[:200]}", out)
             p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
             launched, failed = False, False

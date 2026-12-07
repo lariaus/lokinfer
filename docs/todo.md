@@ -36,7 +36,9 @@ docs/worklog.md.
 
 Method: docs/how-to-full-lokinfer-test.txt, vs v0.0.2. Starts after L (Mac 8B + iPhone 1B levels 1-3) is complete. The
 old run on main was dropped (too stale after the MLX removal; archived in docs/todo-archive.md).
-- [ ] T1 Step 1: all tests, Mac + iPhone, release tier (--run-long), on next
+- [~] T1 Step 1: all tests, Mac + iPhone, release tier (--run-long), on next
+  - 2026-12-07 01:39 started: Mac unit 87 passed / 2 skipped, lit 30 / 30; iPhone C++ on device 89 cases / 736485
+    assertions all passed; Mac pytest (2 chunks) + iPhone pytest chunk A (all but tests/models) running
 - [ ] T2 Step 2: models + baselines automatic compare (no listening wait)
 - [ ] T3 Step 3: key models' perf vs v0.0.2 (perf/tags/v0.0.2.json), fix regressions
 - [ ] T4 Step 4: key models vs the latest tag, re-run what the fixes touch

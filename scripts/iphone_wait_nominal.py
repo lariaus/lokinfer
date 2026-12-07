@@ -59,9 +59,13 @@ def restart_host():
     for attempt in range(10):  # 2026-12-01: launch failures came in streaks of 5-7 min (phone-side state): outlast them
         # 2026-12-07 ROOT CAUSE (reproduced by hand): the console launch fails with 10002 "Invalid argument" when the
         # bundle is not running (cold: right after the stop above); a plain launch first makes it succeed every time
-        subprocess.run(["xcrun", "devicectl", "device", "process", "launch", "--device", udid, "--terminate-existing",
-                        bundle, "--", "--serve"], capture_output=True, timeout=90, check=False)
-        time.sleep(3)
+        # 2026-12-07 02:20 (reproduced): the reverse also happens. With the plain warm-up first, 3 console launches in a
+        # row failed; a cold console launch right after ios_stop_host.sh listened at once. So try the console launch
+        # first and warm up only before a retry.
+        if attempt > 0:
+            subprocess.run(["xcrun", "devicectl", "device", "process", "launch", "--device", udid, "--terminate-existing",
+                            bundle, "--", "--serve"], capture_output=True, timeout=90, check=False)
+            time.sleep(3)
         log = open("build/ios-console.log", "w")
         subprocess.Popen(["xcrun", "devicectl", "device", "process", "launch", "--device", udid, "--console",
                           "--terminate-existing", bundle, "--", "--serve"], stdout=log, stderr=subprocess.STDOUT)
