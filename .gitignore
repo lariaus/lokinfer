@@ -4,6 +4,13 @@
 compile_commands.json
 *.metallib
 *.air
+target/
+DerivedData/
+*.o
+*.a
+*.dylib
+*.ipa
+*.xcarchive/
 
 # Python
 .venv/
