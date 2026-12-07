@@ -122,6 +122,10 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "a-b: Apple10+ transposed-B GEMMs (plain / residual / SwiGLU) with a <= rows <= b on lk_f16t_gemm_thin: one "
        "32x32x64 matmul2d per K chunk, weights read by MPP from device tensor views, row blocks first (MLX thin GEMM's "
        "design, own code; 2026-12-08); empty = off (default)"},
+      {"f16.tensor_thin_f32_ks", "LOKINFER_F16_TENSOR_THIN_F32_KS", "model",
+       "K split (1 | 2 | 4 simdgroups) of the float-output thin GEMM of the split SwiGLU, one value or per rows (\"rows<=64:4; *:1\"; default f16.tensor_thin_ks)"},
+      {"f16.tensor_thin_ks_n", "LOKINFER_F16_TENSOR_THIN_KS_N", "model",
+       "K split (1 | 2 | 4, or off = no thin GEMM) of the plain thin GEMM per N (\"n<=2048:2; *:4\"); unset = f16.tensor_thin_ks"},
       {"f16.tensor_thin_bk", "LOKINFER_F16_TENSOR_THIN_BK", "model",
        "f16.tensor_thin: K per matmul2d chunk, 64 (default) | 128 (ks 1 | 2 only)"},
       {"f16.tensor_thin_rb", "LOKINFER_F16_TENSOR_THIN_RB", "model",

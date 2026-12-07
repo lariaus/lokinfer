@@ -36,6 +36,11 @@ VARIANTS = [{}, {"f16.gemm": "tensor"}, {"f16.gemv_nk": "8x2"}, {"f16.gemv_nk": 
             # the Qwen3-ASR iphone-gpu default (v0.0.3 T4): split SwiGLU to 128 rows on the thin tensor GEMM, float output
             {"f16.gemm": "tensor", "f16.tensor_thin": "2-128", "f16.tensor_thin_shift": "1",
              "f16.swiglu_split": "rows<=128:split; *:fused"},
+            *[{"f16.gemm": "tensor", "f16.tensor_thin": "2-128", "f16.tensor_thin_shift": "1", "f16.tensor_thin_f32_ks": ks,
+               "f16.swiglu_split": "rows<=128:split; *:fused"} for ks in ("1", "4", "rows<=64:4; *:1")],
+            {"f16.gemm": "tensor", "f16.tensor_thin": "2-128", "f16.tensor_thin_shift": "1", "f16.tensor_thin_ks_n": "n<=2048:2; *:4"},
+            {"f16.gemm": "tensor", "f16.tensor_thin": "2-128", "f16.tensor_thin_shift": "1", "f16.tensor_thin_ks_n": "n<=2048:4; *:1"},
+            {"f16.gemm": "tensor", "f16.tensor_thin": "2-128", "f16.tensor_thin_shift": "1", "f16.tensor_thin_ks_n": "n<=2048:2; *:off"},
             # rmsnorm folded into one pass of the K-split GEMV (f16.rms_gemv_fused = 2)
             {"f16.gemv_nk": "ks8x1", "f16.rms_gemv_fused": "2"},
             # the Mac Llama 3 f16 default since 2026-11-30 (E2E L8.9): ks8x2, plain and with the folded rmsnorm

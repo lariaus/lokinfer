@@ -751,8 +751,13 @@ struct OptGemmPsos {
   int tensorSwz = -1;  // f16.tensor_swizzle: forced swizzle_log for tensor-op GEMMs with > 3 row blocks (-1 = MLX's 1)
   MTL::ComputePipelineState* thin[2] = {};  // f16.tensor_thin: lk_f16t_gemm_thin (plain / SwiGLU), 2026-12-08
   int thinLo = 0, thinHi = -1, thinKs = 4, thinSwKs = 4;
+  MTL::ComputePipelineState* thinKsPso[3] = {};  // plain thin per K split 1 / 2 / 4 (f16.tensor_thin_ks_n)
+  TuneRule thinNRule;  // f16.tensor_thin_ks_n: plain thin K split per N
+  bool thinByN = false;
   int thinRb = 1;  // f16.tensor_thin_rb: 32-row blocks per threadgroup (2026-12-07)
   MTL::ComputePipelineState* thinF32 = nullptr;  // float-output plain thin GEMM (split SwiGLU, 2026-12-07)
+  MTL::ComputePipelineState* thinF32Ks[3] = {};  // per K split 1 / 2 / 4
+  TuneRule thinF32Rule;  // f16.tensor_thin_f32_ks: K split per rows ("rows<=64:4; *:1" or one value)
   bool swzFew = false;  // f16.tensor_swizzle_few: 2-3 row blocks -> row blocks fastest (2026-12-08)
   // f16.tensor_small_max_rows (> 0): GEMMs with m <= this many rows run a one-simdgroup tile (f16.tensor_small_tile:
   // 32x32 | 32x64 | 16x64; 2026-12-06, iPhone few-row GEMMs) [B transposed]
@@ -1032,7 +1037,33 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
     s.thinRb = rb == "2" ? 2 : 1;
     const std::string x = (bk == "128" ? std::string("_bk128") : "") + (s.thinRb == 2 ? "_rb2" : "");
     if (!x.empty() && (s.thinKs > 2 || s.thinSwKs > 2)) return Status::error("f16.tensor_thin_bk / _rb need ks 1 | 2");
-    if (x.empty()) s.thinF32 = pc.gpu->pipeline("lk_f16t_gemm_thin_ks" + std::to_string(s.thinKs) + "_f32" + sh);
+    auto fr = parseTuneRule(kernelSetting(pc, "f16.tensor_thin_f32_ks", std::to_string(s.thinKs)));
+    if (!fr) return Status::error("f16.tensor_thin_f32_ks: " + fr.status().message());
+    s.thinF32Rule = std::move(*fr);
+    for (size_t i = 0; x.empty() && i <= s.thinF32Rule.steps.size(); ++i) {
+      const std::string& c = i < s.thinF32Rule.steps.size() ? s.thinF32Rule.steps[i].second : s.thinF32Rule.otherwise;
+      const int ks = std::atoi(c.c_str()), ix = ks == 1 ? 0 : ks == 2 ? 1 : ks == 4 ? 2 : -1;
+      if (ix < 0 || std::to_string(ks) != c) return Status::error("f16.tensor_thin_f32_ks: choices 1 | 2 | 4, got '" + c + "'");
+      if (!s.thinF32Ks[ix] && !(s.thinF32Ks[ix] = pc.gpu->pipeline("lk_f16t_gemm_thin_ks" + c + "_f32" + sh)))
+        return Status::error("missing lk_f16t_gemm_thin_ks" + c + "_f32" + sh);
+      s.thinF32 = s.thinF32Ks[ix];
+    }
+    if (std::string nr = kernelSetting(pc, "f16.tensor_thin_ks_n"); !nr.empty()) {
+      auto r = parseTuneRule(nr);
+      if (!r) return Status::error("f16.tensor_thin_ks_n: " + r.status().message());
+      if (!x.empty()) return Status::error("f16.tensor_thin_ks_n: not with f16.tensor_thin_bk / _rb");
+      if (!r->constant() && r->var != "n") return Status::error("f16.tensor_thin_ks_n: a rule over n");
+      s.thinNRule = std::move(*r);
+      s.thinByN = true;
+      for (size_t i = 0; i <= s.thinNRule.steps.size(); ++i) {
+        const std::string& c = i < s.thinNRule.steps.size() ? s.thinNRule.steps[i].second : s.thinNRule.otherwise;
+        if (c == "off") continue;
+        const int ks = std::atoi(c.c_str()), ix = ks == 1 ? 0 : ks == 2 ? 1 : ks == 4 ? 2 : -1;
+        if (ix < 0 || std::to_string(ks) != c) return Status::error("f16.tensor_thin_ks_n: choices 1 | 2 | 4 | off, got '" + c + "'");
+        if (!s.thinKsPso[ix] && !(s.thinKsPso[ix] = pc.gpu->pipeline("lk_f16t_gemm_thin_ks" + c + sh)))
+          return Status::error("missing lk_f16t_gemm_thin_ks" + c + sh);
+      }
+    }
     if (!(s.thin[0] = pc.gpu->pipeline("lk_f16t_gemm_thin_ks" + std::to_string(s.thinKs) + x + sh)) ||
         !(s.thin[1] = pc.gpu->pipeline("lk_f16t_gemm_thin_sw_ks" + std::to_string(s.thinSwKs) + x + sh)))
       return Status::error("missing lk_f16t_gemm_thin_*" + x);
@@ -1100,8 +1131,15 @@ int tensorTile(const OptGemmPsos& s, int m, int n) {
 // row blocks.
 void encodeTensor(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t aOff, const BufRef& b, bool tb,
                   const Epi& e, bool swiglu, const BufRef& out, uint64_t outOff, int m, int n, int k) {
-  if (tb && s.thin[0] && m >= s.thinLo && m <= s.thinHi) {  // f16.tensor_thin (2026-12-08)
-    const int tilesM = (m + 31) / 32, tilesN = (n + 31) / 32, ks = swiglu ? s.thinSwKs : s.thinKs;
+  if (tb && s.thin[0] && m >= s.thinLo && m <= s.thinHi &&
+      (swiglu || !s.thinByN || s.thinNRule.pick(n) != "off")) {  // f16.tensor_thin (2026-12-08)
+    const int tilesM = (m + 31) / 32, tilesN = (n + 31) / 32;
+    int ks = swiglu ? s.thinSwKs : s.thinKs;
+    MTL::ComputePipelineState* tpso = s.thin[swiglu ? 1 : 0];
+    if (!swiglu && s.thinByN) {
+      ks = std::atoi(s.thinNRule.pick(n).c_str());
+      tpso = s.thinKsPso[ks == 1 ? 0 : ks == 2 ? 1 : 2];
+    }
     OptGemmParams p{m, n, k, k, k, n, n, tilesN, tilesM, 0, 0,
                     e.bias ? 1u : 0u, e.gelu ? 1u : 0u, e.res ? 1u : 0u, e.clamp ? 1u : 0u, e.lim};
     g.beginDispatch();
@@ -1114,7 +1152,7 @@ void encodeTensor(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t
     g.bind(4, static_cast<MTL::Buffer*>(rr.mtlBuffer), rr.offset);
     g.bindParams(5, &p, sizeof p);
     const int tmg = (tilesM + s.thinRb - 1) / s.thinRb;  // threadgroup rows (f16.tensor_thin_rb blocks each)
-    g.dispatchThreadgroups(s.thin[swiglu ? 1 : 0], u32(tmg * tilesN), 1, 1, u32(32 * ks * s.thinRb), 1, 1);
+    g.dispatchThreadgroups(tpso, u32(tmg * tilesN), 1, 1, u32(32 * ks * s.thinRb), 1, 1);
     g.addWork((swiglu ? 4.0 : 2.0) * m * n * k);
     return;
   }
@@ -1627,6 +1665,8 @@ bool encodeSplitSwigluNt(GpuContext& g, MTL::ComputePipelineState* sk, MTL::Buff
   if (opt && opt->thinF32 && swRows && skBuf && m >= opt->thinLo && m <= opt->thinHi && n % 4 == 0 &&
       size_t(m) * size_t(nw) * 4 <= kSkBytes) {
     const int tilesM = int((m + 31) / 32), tilesN = int((nw + 31) / 32);
+    const int fks = std::atoi(opt->thinF32Rule.pick(m).c_str());
+    MTL::ComputePipelineState* fpso = opt->thinF32Ks[fks == 1 ? 0 : fks == 2 ? 1 : 2];
     OptGemmParams tp{int(m), int(nw), int(k), int(k), int(k), int(nw), int(nw), tilesN, tilesM, 0, 0, 0u, 0u, 0u, 0u, 0.f};
     g.beginDispatch();
     g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
@@ -1635,7 +1675,7 @@ bool encodeSplitSwigluNt(GpuContext& g, MTL::ComputePipelineState* sk, MTL::Buff
     g.bind(3, skBuf, 0);
     g.bind(4, skBuf, 0);
     g.bindParams(5, &tp, sizeof tp);
-    g.dispatchThreadgroups(opt->thinF32, u32(tilesM * tilesN), 1, 1, u32(32 * opt->thinKs), 1, 1);
+    g.dispatchThreadgroups(fpso, u32(tilesM * tilesN), 1, 1, u32(32 * fks), 1, 1);
     g.addWork(2.0 * m * nw * k);
     const uint32_t mn[2] = {u32(m), u32(n)};
     g.beginDispatch();  // reads the GEMM's output: barrier by default

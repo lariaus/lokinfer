@@ -287,3 +287,18 @@ The phone is a scarce resource (user's): only when granted; /tmp/lokinfer-phone-
   35.00 (-0.9 %); prefill 5s base 41.63 | split64 41.68 (+0.1 %) | split128 40.35 (-3.1 %). WIN: iphone-gpu
   f16.swiglu_split = "rows<=128:split; *:fused" (2s vs tag 34.66: x1.010, at the edge; record pending). New kernel-test
   variant (thin 2-128 + shift + split128) + shapes 128x1024x3072 / 97x1024x1000; iPhone kernel test running.
+- 17:22 prefill 2s confirm (3 processes): 35.00 / 35.02 / 35.03 ms = x1.010-1.011, still open. Try 5: K split of the
+  split's float thin GEMM (f16.tensor_thin_f32_ks; v0.0.2's split ran ks 4, ours inherited ks 2). A/B 2 rounds: prefill 2s
+  base 35.08 | ks4 34.94 (-0.4 %) | ks1 35.53 (+1.3 %); 5s base 40.07 | ks4 41.91 (+4.6 %) | ks1 39.34 (-1.8 %). Fewer
+  output tiles (T = 50) want more K split, more tiles (T = 90) want none (the usual split-K rule: MLX / CUTLASS pick it
+  from the tile count) -> the option takes a rows rule; "rows<=64:4; *:1" build + tests + A/B running.
+- 17:41 K-split rule A/B (2 rounds): prefill 2s 35.07 -> 34.95 (-0.4 %), 5s 40.19 -> 39.36 (-2.1 %) -> iphone-gpu
+  f16.tensor_thin_f32_ks = "rows<=64:4; *:1". Profile prefill 2s (next): e2e 34.72 vs v0.0.2 34.69; SwiGLU 13.66 (v002
+  13.51), gemm_add 9.91 (10.05, now faster), rmsnorm + qkv GEMM 5.00 (4.67, 87 vs 93 % SOL) = the last gap. v0.0.2 had
+  the same rms + GEMM structure; its qkv ran the removed MLX-derived thin GEMM. Try 6: plain thin K split per N
+  (f16.tensor_thin_ks_n, qkv N = 4096): qkv ks 4 2s +0.2 % / 5s +3.0 %, ks 1 +1.0 / +0.3 % -> FAILED (base 2s 34.92 =
+  x1.008). Try 7: qkv off the thin GEMM ("n<=2048:2; *:off" -> regular tensor GEMM) building.
+- 17:44 Try 7 (qkv off the thin GEMM, regular tensor GEMM): 2s +2.5 %, 5s +4.5 % -> FAILED; the thin GEMM stays for every
+  N. Both opt-in options stay (tested, documented): f16.tensor_thin_ks_n (per-N K split or off). RECORDED with the
+  defaults (split SwiGLU <= 128 rows + K-split rule): prefill 2s 34.87 ms (x1.006 vs v0.0.2 34.66; 8 runs today
+  34.87-34.96), 5s 39.36 (x0.874). No iPhone row flagged at the 1 % gate.

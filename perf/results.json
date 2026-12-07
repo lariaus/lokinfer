@@ -22648,23 +22648,6 @@
    "section": "models",
    "model": "Qwen3-ASR-1.7B",
    "device": "Mac GPU",
-   "case": "e2e 1200s",
-   "impl": "lokinfer fused",
-   "value": 91246.4798,
-   "unit": "ms",
-   "measured_at": "2026-12-07T15:48:11",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.63
-   },
-   "notes": "bench/models/bench_qwen3asr.py (opt graphs, f16): median of 3 runs after 1 warm-up; transcript differs from the golden one from token 763 (3971 vs 3969 tokens); idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
-  },
-  {
-   "section": "models",
-   "model": "Qwen3-ASR-1.7B",
-   "device": "Mac GPU",
    "case": "e2e 30min",
    "impl": "lokinfer fused",
    "value": 114116.6611,
@@ -22973,16 +22956,33 @@
    "device": "Mac GPU",
    "case": "enc 1200s",
    "impl": "lokinfer fused",
-   "value": 2184.521,
+   "value": 2239.4401,
    "unit": "ms",
-   "measured_at": "2026-12-07T16:32:13",
+   "measured_at": "2026-12-07T17:25:37",
    "state": {
     "low_power_mode": false,
     "power": "AC",
     "thermal": "nominal",
-    "load1": 2.99
+    "load1": 3.64
    },
    "notes": "bench/models/bench_qwen3asr.py (opt graphs, f16): median of 7 runs after 2 warm-up; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B",
+   "device": "Mac GPU",
+   "case": "e2e 1200s",
+   "impl": "lokinfer fused",
+   "value": 116546.4241,
+   "unit": "ms",
+   "measured_at": "2026-12-07T17:34:15",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 3.63
+   },
+   "notes": "bench/models/bench_qwen3asr.py (opt graphs, f16): median of 3 runs after 1 warm-up; transcript differs from the golden one from token 763 (3971 vs 3969 tokens); idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
   },
   {
    "section": "models",
@@ -22990,9 +22990,9 @@
    "device": "iPhone GPU",
    "case": "prefill 2s",
    "impl": "lokinfer fused",
-   "value": 34.9951,
+   "value": 34.8707,
    "unit": "ms",
-   "measured_at": "2026-12-07T17:02:41",
+   "measured_at": "2026-12-07T17:44:01",
    "state": {
     "thermal": "nominal",
     "thermal_start": "nominal",
@@ -23006,9 +23006,9 @@
    "device": "iPhone GPU",
    "case": "prefill 5s",
    "impl": "lokinfer fused",
-   "value": 40.0827,
+   "value": 39.3623,
    "unit": "ms",
-   "measured_at": "2026-12-07T17:02:44",
+   "measured_at": "2026-12-07T17:44:04",
    "state": {
     "thermal": "nominal",
     "thermal_start": "nominal",
