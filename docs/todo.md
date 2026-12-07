@@ -76,6 +76,18 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     0.99702, baseline Py-vs-Py 0.99710; Mac<->iPhone median 0.99998; iPhone 35.6 s for 1842 s of audio); Qwen-ASR PASS
     (Mac + iPhone 55 / 55 identical to Python, WER 0). Pages: e2e-runs/kokoro/2026-12-07, e2e-runs/qwen_asr/2026-12-07
 - [~] T3 Step 3: key models' perf vs v0.0.2 (perf/tags/v0.0.2.json), fix regressions
+  - 2026-12-07 06:10 re-record with the Mac idle + iPhone rows. Kokoro Mac GPU x0.95-1.03 (s28f +3.5 %); Kokoro
+    iPhone GPU at or below v0.0.2 except real117 / s9f / s9m / s20f / s28f / rand510, measured with the phone at 'fair'
+    or during a Mac build -> cooled recheck. Qwen Mac GPU: the full bench showed decode / prefill / enc +10-40 % with
+    the Mac idle, but an interleaved A/B of the v0.0.2 TAG build vs next (separate worktree, same bench script) is at
+    parity: decode 10 / 60 / 300 s ABBA 4 rounds within 1 % (both ~ the tag values 9.9 / 10.3 / 11.6 ms), prefill
+    2 / 30 s with next first 27.1 / 137.9 vs 26.6 / 136.9, enc 30 / 111 s +0.7 % -> no code regression; the full
+    bench's decode after its encoder / prefill cases runs ~10.2 -> 12-14 ms in the same process (harness effect, open).
+    Qwen iPhone GPU: REAL regression prefill 2 / 5 s x1.66 / x1.76 (57.3 / 78.9 ms vs 34.7 / 45.1): v0.0.2 ran
+    M <= 128 on the MLX-derived thin GEMM (f16.gemm_thin_max_rows, removed with every MLX kernel); Qwen's iphone-gpu
+    has none of Llama 1B's own few-row settings. Search online first: MLX issue 3661 (skinny-M fp16 GEMM gap), MLX PR
+    3863 (qmm BM=16), tessl split-K thin dispatch (K >= 2048, min(M, N) <= 128). A/B running: base vs Llama's few-row
+    set (tensor_thin / small / splitk / few) vs + fused SwiGLU (bench/llama_compare/iphone_setting_ab.py, 2 rounds).
   - 2026-12-07 Mac GPU (iPhone pytest running alongside): Kokoro 16 cases x0.94-1.04 vs v0.0.2 (real117 / s28f +3 % to
     recheck idle). Qwen3-ASR fused REGRESSED x1.01-1.43 (enc 30s x1.40, prefill 2s x1.43, decode x1.15-1.39, e2e 30s x1.17);
     mlx-removal.md says prefill 30s was not slower right after cdac24a -> a later change (Llama-driven defaults, or the

@@ -96,7 +96,7 @@
     },
     {
      "status": "doing",
-     "title": "T3 key models vs v0.0.2: Qwen A/B next <= main (no code regression); re-record with the Mac idle"
+     "title": "T3 vs v0.0.2: Mac Qwen = parity (tag A/B); iPhone Qwen prefill 2 / 5 s x1.7 -> few-row settings A/B"
     },
     {
      "status": "todo",

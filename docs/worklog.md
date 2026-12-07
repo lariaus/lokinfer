@@ -2059,3 +2059,4 @@ Night (phone back, autonomous):
 - 2026-12-07 05:20 (T1, 10 min) iOS deploy with the basic work reporting (C++ 89 / 89); rerun 3: Llama 1B basic long + xlong PASS on the iPhone (were GPU timeouts).
 - 2026-12-07 05:45 (T1, 40 min) rerun 3 on the fresh deploy: Llama 1B basic 7 / 7, Qwen-ASR + MobileNetV2 122 passed (one host) -> T1 DONE (phone: only Kokoro app47m, known + accepted). kv_on_device port broke decode on serve (wrong tokens) -> reverted, not needed.
 - 2026-12-07 05:50 (T2, 20 min) iPhone halves: Kokoro 3 parts (15 s each) + Qwen-ASR; compare: Kokoro PASS (Mac 0.99700 / iPhone 0.99702 vs Py-Py 0.99710), Qwen-ASR PASS (55 / 55 identical on both) -> T2 done.
+- 2026-12-07 06:10 (T3, 40 min) re-record Mac idle + iPhone; Qwen Mac 'regression' = harness / conditions (v0.0.2 tag build A/B at parity, decode ABBA within 1 %); real: iPhone Qwen prefill 2 / 5 s x1.7 (MLX thin GEMM removed, Qwen lacks Llama's own few-row settings) -> settings A/B running.
