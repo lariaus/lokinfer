@@ -144,6 +144,9 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     new bench_llama3_iphone.py --cool-each (idle until 'nominal', <= 300 s, before every case). Its setup takes the
     macbench lock (by design, released before the device loop), so it waits while a Mac bench step runs; iPhone chain
     reordered: Kokoro CPU leftovers (no Mac lock) first, then 3B x6 --cool-each, then Qwen iPhone CPU.
+    Progress 2026-12-07 11:15: Kokoro CPU leftovers re-recorded cooled; Qwen Mac CPU opt + basic done; 3B Q8 done
+    (--cool-each verified). Qwen Mac GPU basic FAILED (TypeError: float operand): 2026-11-18 Llama port moved
+    @kernel_op('rope_f16_gpu') onto the public wrapper -> fixed + regression test (02f284c), re-run queued after STT.
   - 2026-12-07 Mac GPU (iPhone pytest running alongside): Kokoro 16 cases x0.94-1.04 vs v0.0.2 (real117 / s28f +3 % to
     recheck idle). Qwen3-ASR fused REGRESSED x1.01-1.43 (enc 30s x1.40, prefill 2s x1.43, decode x1.15-1.39, e2e 30s x1.17);
     mlx-removal.md says prefill 30s was not slower right after cdac24a -> a later change (Llama-driven defaults, or the

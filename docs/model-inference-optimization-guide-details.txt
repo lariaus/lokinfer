@@ -817,6 +817,12 @@ Lesson: when a kernel goes, grep every model's runtime_options.json for keys tha
 model (row caps do not transfer between models); a release's perf compare vs the previous tag catches what per-model
 tests do not.
 
+Basic variants rot silently (v0.0.3 T3, 2026-12-07): the Qwen3-ASR Mac GPU basic graph had not compiled since
+2026-11-18: a Llama-port edit moved an op's kernel_op decorator from its rule onto the public wrapper, so a
+positional float attribute was traced as an operand. Kernel tests passed it by keyword; the opt graphs never call
+that op. Lesson: kernel tests must use the call forms the model graphs use (positional attributes too), and a
+release sweep that re-runs every variant (basic included) is what catches the rest.
+
 # General kernel performance optimization
 
 What worked / didn't (Qwen, 2026-11-09 .. 13), beyond the sections above:

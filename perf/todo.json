@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-07 06:46",
+ "updated": "2026-12-07 07:23",
  "items": [
   {
    "status": "doing",
@@ -33,7 +33,7 @@
     {
      "status": "todo",
      "eta_hours": 0.5,
-     "title": "T3d Qwen iPhone re-recorded (cooled) + E2E with shipped options PASS 55/55: vs v0.0.2 x0.97-0.998 except prefill 2 / 5 s +1.8 / +2.2 %, enc 2 s +5.2 % -> encoder-scoped A/B4 running"
+     "title": "T3d Qwen iPhone re-recorded + E2E PASS 55/55; left: enc 2 s +3 % = the small tile at <= 64 rows (A/B6/7) -> fix after the sweep: f16.tensor_small_min_rows (encoder 65)"
     },
     {
      "status": "done",
@@ -42,8 +42,8 @@
     },
     {
      "status": "doing",
-     "eta_hours": 4,
-     "title": "T3f full-test step 3: re-run every stale lokinfer row (pre-MLX-removal): M6 + MNIST (4 devices), Kokoro / Qwen CPU, Qwen leftovers, 8B GGUF Mac, 3B quant iPhone x6 -- Mac batch 1 running"
+     "eta_hours": 2.5,
+     "title": "T3f full-test step 3 (every stale lokinfer row): DONE Mac M6 / MNIST / Kokoro CPU / 8B Q8_0 + Q4_K_M / Qwen CPU opt, iPhone M6 / MNIST / Kokoro CPU (cooled leftovers); Mac Qwen CPU basic; iPhone 3B q8 (cooled). Qwen GPU basic failed (rope decorator regression from the Llama port) -> fixed 02f284c, re-run after STT. RUNNING Mac STT -> Qwen GPU basic; iPhone 3B q4 / q8_0 / q4_k_m / mxfp8 / mxfp4 -> Qwen CPU"
     },
     {
      "status": "todo",
