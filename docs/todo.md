@@ -109,6 +109,10 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     iphone-gpu runtime options (the exported model folder ships them), so no tuned-option change was ever checked end
     to end; now it applies them. Queued: Qwen iPhone cooled re-record (running) -> Qwen E2E ios_gpu --redo + compare ->
     Kokoro iPhone cases one session each (cool-down first).
+    2026-12-07 08:35 Qwen iPhone GPU re-recorded (cooled, new defaults), vs v0.0.2: decode 2-300 s x0.992-0.995, e2e
+    5-300 s x0.984-0.994 (transcripts = golden), prefill 10 / 30 / 60 / 111 / 300 s x0.988 / 0.980 / 0.976 / 0.970 /
+    0.991, enc 5-300 s x0.917-0.998; left: prefill 2 / 5 s +1.8 / +2.2 % (35.29 / 46.04 vs 34.66 / 45.06), enc 2 s
+    +5.2 % (9.78 vs 9.29) -> A/B4: the few-row keys switched off for the encoder graph only (encoder: scope), 3 rounds.
   - 2026-12-07 Mac GPU (iPhone pytest running alongside): Kokoro 16 cases x0.94-1.04 vs v0.0.2 (real117 / s28f +3 % to
     recheck idle). Qwen3-ASR fused REGRESSED x1.01-1.43 (enc 30s x1.40, prefill 2s x1.43, decode x1.15-1.39, e2e 30s x1.17);
     mlx-removal.md says prefill 30s was not slower right after cdac24a -> a later change (Llama-driven defaults, or the

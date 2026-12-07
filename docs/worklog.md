@@ -2064,3 +2064,4 @@ Night (phone back, autonomous):
 - 2026-12-07 07:25 (T3, 20 min) A/B3: few-row keys' 10 s cost = small tile at 149 rows (cap 128 -> 62.0 ms; no split-K 78.4); fix = fused SwiGLU + 64x64 + few-row keys + small <= 128: 35.2 / 45.9 / 62.0 / 137.8 vs v0.0.2 34.7 / 45.1 / 63.0 / 141.5. Dashboard T3 split into T3a-e.
 - 2026-12-07 07:45 L COMPLETE: user approved iPhone 1B E2E ("iphone 1B end to end approved complete"); Mac 8B accepted earlier; L items archived off the dashboard (perf/todo-llama3-e2e-archive.json).
 - 2026-12-07 07:55 (T3, 15 min) Qwen iPhone defaults applied; Kokoro Mac s28f 255.9 (v0.0.2 261.9) OK; Qwen E2E ios_gpu now applies the shipped iphone-gpu options (it ran defaults); T3d/T3e chain queued.
+- 2026-12-07 08:35 (T3d, 12 min) Qwen iPhone re-record: all rows at or ahead of v0.0.2 except prefill 2 / 5 s +2 % and enc 2 s +5 %; encoder-scoped A/B4 queued.
