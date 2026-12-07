@@ -54,6 +54,7 @@ def restart_host():
     # never signal it (ios_stop_host.sh terminates the app on the device and the session then exits by itself).
     udid, bundle = localconfig.require("iphone_udid"), localconfig.require("ios_bundle_id")
     subprocess.run(["scripts/ios_stop_host.sh"], check=False, timeout=120)
+    time.sleep(5)  # 2026-12-07 02:58: a console launch right after the stop failed 10002 x3; 5 s later, by hand: listening
     # 2026-12-01: right after a stop (or with the tunnel just back) the launch can fail at once with "Invalid argument"
     # (CoreDeviceError 10002): retry it a few times instead of waiting 60 s for a "listening" that cannot come.
     for attempt in range(10):  # 2026-12-01: launch failures came in streaks of 5-7 min (phone-side state): outlast them
@@ -62,10 +63,13 @@ def restart_host():
         # 2026-12-07 02:20 (reproduced): the reverse also happens. With the plain warm-up first, 3 console launches in a
         # row failed; a cold console launch right after ios_stop_host.sh listened at once. So try the console launch
         # first and warm up only before a retry.
-        if attempt > 0:
+        if attempt > 0 and attempt % 2 == 0:  # alternate: cold (stop + 5 s) on odd retries, plain warm-up on even ones
             subprocess.run(["xcrun", "devicectl", "device", "process", "launch", "--device", udid, "--terminate-existing",
                             bundle, "--", "--serve"], capture_output=True, timeout=90, check=False)
             time.sleep(3)
+        elif attempt > 0:
+            subprocess.run(["scripts/ios_stop_host.sh"], check=False, timeout=120)
+            time.sleep(5)
         log = open("build/ios-console.log", "w")
         subprocess.Popen(["xcrun", "devicectl", "device", "process", "launch", "--device", udid, "--console",
                           "--terminate-existing", bundle, "--", "--serve"], stdout=log, stderr=subprocess.STDOUT)
