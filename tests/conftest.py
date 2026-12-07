@@ -230,6 +230,37 @@ def _mirror_synced(t, v: np.ndarray):
             e[1] = _digest(v)
 
 
+def _put_test_tensor(dev, x: np.ndarray):
+    """put_tensor that remembers which blobs this session newly stored, so the module-end fixture removes them again:
+    the phone keeps blobs across sessions and a release tier of kernel test data filled its storage (2026-12-07: 63 GB
+    of blobs, 'cannot store blob' from test_q80_gpu on). Blobs already on the device (cached model weights) are kept."""
+    import hashlib
+
+    from lokinfer.remote import Blob, _encode_tensor
+
+    data = _encode_tensor(x)
+    sha = hashlib.sha256(data).hexdigest()
+    known = dev.__dict__.setdefault("_known_blobs", set())
+    if sha not in known:
+        if not dev.has_blob(sha):
+            dev.put_blob(data, sha)
+            _state.setdefault("test_blobs", set()).add(sha)
+        known.add(sha)
+    return Blob(sha)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _remove_test_blobs():
+    """Module end: remove the blobs the module's remote calls stored (reused across the module's variants / shapes)."""
+    yield
+    dev, shas = _state.get("device"), sorted(_state.pop("test_blobs", set()))
+    if not shas or dev is None or dev.broken or not dev.supports("blobs"):
+        return
+    for i in range(0, len(shas), 100):
+        dev.remove_blobs(shas[i:i + 100])
+    dev.__dict__.get("_known_blobs", set()).difference_update(shas)
+
+
 def _install_remote_call():
     from lokinfer import compiler
     from lokinfer.tensor import Tensor, from_numpy
@@ -271,7 +302,7 @@ def _install_remote_call():
         # test_real_lm_head re-sent the 600 MB Qwen3-ASR table 24 times).
         def _inp(a):
             x = _to_array(a)
-            return dev.put_tensor(x) if isinstance(x, np.ndarray) and x.nbytes >= (256 << 10) else x
+            return _put_test_tensor(dev, x) if isinstance(x, np.ndarray) and x.nbytes >= (256 << 10) else x
         if not mut:
             outs, _, _ = dev.run2(mid, [_inp(a) for a in args])
         else:  # mutable inputs: written in place on the device (a device tensor each), then copied back
