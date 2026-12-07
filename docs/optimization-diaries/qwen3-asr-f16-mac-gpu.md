@@ -352,3 +352,6 @@ runtime-gpu.md.
   order): enc 1200s base 2568 / 2592 / 2567 vs 8192 rows + N >= 1024: 2351 / 2357 / 2312 / 2320 ms (-9..-10 %); enc 300s
   base 451.8 / 450.7 vs 451.2 / 451.0 / 451.0 / 451.4 (same kernels, as designed). WIN -> mac-gpu
   encoder:f16.steel_big_min_rows 8192 + encoder:f16.steel_big_min_n 1024. Tests + re-record (waits for a quiet GPU).
+- 18:20 quiet re-record (after a video call ended; 120 s idle per case, phone + mac locks, COOL_S=8): enc 1200s 2057 ms
+  (x0.954 vs v0.0.2, FIXED), e2e 1200s 96.37 s (x1.002), e2e 30min 117.84 s (x1.030, runs 113.3-117.8 s: OPEN; 15:56
+  record before the encoder rule: 114.1 s). Same-session A/B e2e 30min with / without the encoder rule (ABBA) running.

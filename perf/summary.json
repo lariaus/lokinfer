@@ -1,6 +1,6 @@
 {
  "measurements": 1257,
- "last_update": "2026-12-07T17:44:04",
+ "last_update": "2026-12-07T18:19:50",
  "total": {
   "won": 310,
   "total": 332
@@ -184,7 +184,7 @@
   "MNIST MLP|iPhone GPU": "2026-12-07T06:49:51",
   "MNIST MLP|Mac CPU": "2026-12-07T06:47:12",
   "MNIST MLP|Mac GPU": "2026-12-07T06:47:12",
-  "Qwen3-ASR-1.7B|Mac GPU": "2026-12-07T17:34:15",
+  "Qwen3-ASR-1.7B|Mac GPU": "2026-12-07T18:19:50",
   "Qwen3-ASR-1.7B|Mac CPU": "2026-12-07T07:32:39",
   "Qwen3-ASR-1.7B|iPhone GPU": "2026-12-07T17:44:04",
   "Qwen3-ASR-1.7B|iPhone CPU": "2026-12-07T09:01:05",
@@ -1895,7 +1895,7 @@
     "device": "Mac GPU",
     "case": "enc 1200s",
     "unit": "ms",
-    "lokinfer": 2239.4401,
+    "lokinfer": 2057.2248,
     "lokinfer_impl": "lokinfer fused",
     "reference": null,
     "reference_impl": null,
@@ -2126,7 +2126,7 @@
     "device": "Mac GPU",
     "case": "e2e 1200s",
     "unit": "ms",
-    "lokinfer": 116546.4241,
+    "lokinfer": 96373.353,
     "lokinfer_impl": "lokinfer fused",
     "reference": null,
     "reference_impl": null,
@@ -2137,7 +2137,7 @@
     "device": "Mac GPU",
     "case": "e2e 30min",
     "unit": "ms",
-    "lokinfer": 114116.6611,
+    "lokinfer": 117838.0657,
     "lokinfer_impl": "lokinfer fused",
     "reference": null,
     "reference_impl": null,
