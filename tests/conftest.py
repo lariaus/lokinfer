@@ -24,6 +24,7 @@ import json
 import os
 import socket
 import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -310,6 +311,8 @@ def _install_remote_call():
 def pytest_configure(config):
     config.addinivalue_line("markers", "local_only: never runs on --device=iphone / serve (Mac-only tooling)")
     config.addinivalue_line("markers", "long: very long (minutes to an hour); runs only with --run-long")
+    config.addinivalue_line("markers", "own_process: needs (nearly) the whole GPU working set: in a mixed run it is held "
+                                       "back and re-run at the session end, one fresh pytest process per test group")
     dev = config.getoption("--device")
     if dev not in REMOTE:
         return
@@ -331,6 +334,11 @@ def pytest_configure(config):
 
 
 def pytest_unconfigure(config):
+    _stop_local_server()
+    _exec_own_process(config)
+
+
+def _stop_local_server():
     if _state["proc"] is not None:
         try:
             _state["device"].shutdown()
@@ -343,7 +351,19 @@ def pytest_unconfigure(config):
             _state["proc"] = None
 
 
+_OWN_PROCESS = []  # node ids held back for fresh processes (own_process marker)
+
+
 def pytest_collection_modifyitems(config, items):
+    # own_process (2026-11-30 on main, ported 2026-12-07): the 8-bit 8B graphs need ~24.6 GB of the Mac's 26.8 GB GPU
+    # working set. After other big models in the same process (another 8B fixture still alive, or memory the OS has
+    # not reclaimed yet) their init dequant pages and hits the GPU watchdog ("GPU timeout"); alone they pass. In a
+    # mixed run they are held back and re-run at the end, each group (class / module functions) in its own process.
+    own = [it for it in items if it.get_closest_marker("own_process")]
+    if own and len(own) < len(items) and not os.environ.get("LOKINFER_OWN_PROCESS_CHILD"):
+        _OWN_PROCESS[:] = [it.nodeid for it in own]
+        config.hook.pytest_deselected(items=own)
+        items[:] = [it for it in items if not it.get_closest_marker("own_process")]
     run_long = config.getoption("--run-long")
     run_slow = config.getoption("--run-slow") or run_long
     skip_slow = pytest.mark.skip(reason="slow tier: pass --run-slow (milestone runs)")
@@ -376,3 +396,45 @@ def pytest_runtest_makereport(item, call):
             and _state["remote_runs"] == 0 and "remote_device" not in item.fixturenames):
         rep.outcome = "skipped"
         rep.longrepr = (str(item.fspath), item.location[1] or 0, "Skipped: ran no graph on the remote device")
+
+
+def pytest_sessionfinish(session, exitstatus):
+    _state["session_status"] = int(exitstatus)
+
+
+def _own_process_group(nodeid: str) -> str:
+    """file::Class for class tests, file for module-level functions (they share module-scoped fixtures)."""
+    parts = nodeid.split("::")
+    return "::".join(parts[:2]) if len(parts) > 2 else parts[0]
+
+
+def _exec_own_process(config):
+    """Replace this process (exec: a living parent's GPU memory, even freed, made them page, 2026-11-30) with a small
+    driver that runs every held-back group in its own fresh pytest process, one after the other. Exit status: the
+    worst of the parent and the groups."""
+    if not _OWN_PROCESS or os.environ.get("LOKINFER_OWN_PROCESS_CHILD"):
+        return
+    groups: dict[str, list[str]] = {}
+    for n in _OWN_PROCESS:
+        groups.setdefault(_own_process_group(n), []).append(n)
+    base = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rfE",
+            f"--device={config.getoption('--device')}"]
+    if config.getoption("--run-long"):
+        base.append("--run-long")
+    elif config.getoption("--run-slow"):
+        base.append("--run-slow")
+    driver = (
+        "import json, os, subprocess, sys\n"
+        "base, groups, status = json.loads(sys.argv[1]), json.loads(sys.argv[2]), int(sys.argv[3])\n"
+        "env = {**os.environ, 'LOKINFER_OWN_PROCESS_CHILD': '1'}\n"
+        "for name, ids in groups.items():\n"
+        "    print(f'[own_process] {name}: {len(ids)} tests in a fresh process', flush=True)\n"
+        "    rc = subprocess.run(base + ids, env=env).returncode\n"
+        "    if rc not in (0, 5) and status in (0, 5):\n"
+        "        status = rc\n"
+        "sys.exit(status)\n")
+    print(f"\n[own_process] exec: {len(_OWN_PROCESS)} held-back tests in {len(groups)} fresh processes", flush=True)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.execv(sys.executable, [sys.executable, "-c", driver, json.dumps(base), json.dumps(groups),
+                              str(_state.get("session_status", 0))])

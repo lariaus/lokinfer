@@ -38,7 +38,11 @@ Method: docs/how-to-full-lokinfer-test.txt, vs v0.0.2. Starts after L (Mac 8B + 
 old run on main was dropped (too stale after the MLX removal; archived in docs/todo-archive.md).
 - [~] T1 Step 1: all tests, Mac + iPhone, release tier (--run-long), on next
   - 2026-12-07 01:39 started: Mac unit 87 passed / 2 skipped, lit 30 / 30; iPhone C++ on device 89 cases / 736485
-    assertions all passed; Mac pytest (2 chunks) + iPhone pytest chunk A (all but tests/models) running
+    assertions all passed; Mac pytest release tier (39 min, whole suite: --ignore does not drop testpaths): 10834
+    passed / 1 failed / 11 errors, all 12 = 8B Q8 / Q8_0 'GPU timeout' while the iPhone suite ran alongside (Mac
+    free memory 9 %); alone, opt passed but basic init still timed out after the opt fixture (paging). FIX: own_process
+    ported from main's uncommitted conftest, one fresh process PER GROUP (class / module functions): mixed run 27 passed +
+    4 groups 16 / 16 passed, exit 0. iPhone pytest release tier next (Mac idle, no parallel 8B)
 - [ ] T2 Step 2: models + baselines automatic compare (no listening wait)
 - [ ] T3 Step 3: key models' perf vs v0.0.2 (perf/tags/v0.0.2.json), fix regressions
 - [ ] T4 Step 4: key models vs the latest tag, re-run what the fixes touch

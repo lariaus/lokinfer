@@ -25,6 +25,7 @@ def gen_basic():
     gc.collect()
 
 
+@pytest.mark.own_process
 class TestQ80Basic:
     @pytest.mark.parametrize("case", [pytest.param(c, marks=slow) for c in ("short", "medium")])
     def test_8b_q80_basic_greedy(self, gen_basic, case):
@@ -56,6 +57,7 @@ def dec_opt(sd_opt):
     return M.build_generate(sd_opt, SIZE, "gpu", "opt", options=M.runtime_options("mac-gpu"), token_io=True)
 
 
+@pytest.mark.own_process
 @pytest.mark.parametrize("case", [pytest.param(c, marks=slow) for c in ("short", "medium")])
 def test_8b_q80_opt_greedy(gen_opt, case):
     g = _golden(SIZE, case)
@@ -64,11 +66,13 @@ def test_8b_q80_opt_greedy(gen_opt, case):
     _check_tokens(toks, g, f"{SIZE} opt {case}")
 
 
+@pytest.mark.own_process
 @pytest.mark.parametrize("case", [pytest.param("short", marks=slow)])
 def test_8b_q80_opt_logit_bounds(gen_opt, case):
     _check_logit_bounds(gen_opt, SIZE, case)
 
 
+@pytest.mark.own_process
 @pytest.mark.parametrize("case", [pytest.param(c, marks=slow) for c in ("short", "medium")])
 def test_8b_q80_token_io_decode(gen_opt, dec_opt, case):
     # the token-in / token-out decode graph: dense Q8_0 head + argmax (LLAMA3_Q80_CERT_HEAD=1: the certified head)

@@ -196,6 +196,7 @@ def gen_8b_q8_basic():
     gc.collect()
 
 
+@pytest.mark.own_process
 class TestQ8Basic:
     @pytest.mark.parametrize("case", [pytest.param(c, marks=slow) for c in ("short", "medium")])
     def test_8b_q8_basic_greedy(self, gen_8b_q8_basic, case):
@@ -231,6 +232,7 @@ def dec_8b_q8_opt(sd_8b_q8_opt):
     return M.build_generate(sd_8b_q8_opt, "8b-q8", "gpu", "opt", options=M.runtime_options("mac-gpu"), token_io=True)
 
 
+@pytest.mark.own_process
 @pytest.mark.parametrize("case", [pytest.param(c, marks=slow) for c in ("short", "medium")])
 def test_8b_q8_opt_greedy(gen_8b_q8_opt, case):
     g = _golden("8b-q8", case)
@@ -239,11 +241,13 @@ def test_8b_q8_opt_greedy(gen_8b_q8_opt, case):
     _check_tokens(toks, g, f"8b-q8 opt {case}")
 
 
+@pytest.mark.own_process
 @pytest.mark.parametrize("case", [pytest.param("short", marks=slow)])
 def test_8b_q8_opt_logit_bounds(gen_8b_q8_opt, case):
     _check_logit_bounds(gen_8b_q8_opt, "8b-q8", case)
 
 
+@pytest.mark.own_process
 @pytest.mark.parametrize("case", [pytest.param(c, marks=slow) for c in ("short", "medium")])
 def test_8b_q8_certified_head_decode(gen_8b_q8_opt, dec_8b_q8_opt, case):
     # the 8-bit token-in / token-out decode graph (lm_head_argmax_cert_q8_opt, B12): the golden tokens
