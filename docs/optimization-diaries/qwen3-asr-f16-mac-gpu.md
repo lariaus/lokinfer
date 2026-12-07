@@ -357,3 +357,5 @@ runtime-gpu.md.
   record before the encoder rule: 114.1 s). Same-session A/B e2e 30min with / without the encoder rule (ABBA) running.
 - 19:49 e2e 30min A/B arm 1 (encoder rule on): 111.87 s (runs 111.6-111.9, x0.978 vs v0.0.2) vs the 117.84 s
   record; run stopped by the user after arm 1, resumed now (old, old, new) + a quiet re-record.
+- 20:14 e2e 30min A/B done: rule on 111.87 / 112.03 s, rule off 112.15 / 111.90 s -> the encoder rule is neutral at
+  30 min (both ~112 s = x0.978 vs v0.0.2). The 117.84 s record was a slow machine state, not code. Quiet re-record running.

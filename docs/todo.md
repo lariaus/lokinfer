@@ -122,7 +122,7 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
   - 2026-12-07 05:50 DONE: Kokoro PASS (225 / 225 durations identical; median similarity vs Python Mac 0.99700 / iPhone
     0.99702, baseline Py-vs-Py 0.99710; Mac<->iPhone median 0.99998; iPhone 35.6 s for 1842 s of audio); Qwen-ASR PASS
     (Mac + iPhone 55 / 55 identical to Python, WER 0). Pages: e2e-runs/kokoro/2026-12-07, e2e-runs/qwen_asr/2026-12-07
-- [~] T3 Step 3: key models' perf vs v0.0.2 (perf/tags/v0.0.2.json), fix regressions
+- [x] T3 Step 3: key models' perf vs v0.0.2 (perf/tags/v0.0.2.json), fix regressions (closed 2026-12-07 20:23 with T4: iPhone enc 2s x0.999, all rows <= x1.009)
   - 2026-12-07 06:10 re-record with the Mac idle + iPhone rows. Kokoro Mac GPU x0.95-1.03 (s28f +3.5 %); Kokoro
     iPhone GPU at or below v0.0.2 except real117 / s9f / s9m / s20f / s28f / rand510, measured with the phone at 'fair'
     or during a Mac build -> cooled recheck. Qwen Mac GPU: the full bench showed decode / prefill / enc +10-40 % with
@@ -206,7 +206,7 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
   - Run 4: kernel chunk EXIT 0 (q4 lm_head_argmax_cert + gqa 25600/20000/64 now pass: the storage problem). Models chunk:
     Kokoro app47m (known, accepted) + Llama 1B BASIC variant greedy long / xlong + logit_bounds long FAILED (traceback at the
     chunk end; opt variant running)
-- [ ] T4 Step 4: key models vs the latest tag, re-run what the fixes touch
+- [x] T4 Step 4: key models vs the latest tag, re-run what the fixes touch (DONE 2026-12-07 20:23: every Kokoro + Qwen-ASR Mac / iPhone GPU row <= x1.009 vs v0.0.2)
   - Important models (full-test doc): Kokoro + Qwen-ASR Mac / iPhone GPU (Llama 3 not in v0.0.2 -> skipped). Preview
     2026-12-07: Kokoro all within 3 %; Qwen iPhone GPU only enc 2 s +5 % (fix queued: f16.tensor_small_min_rows);
     Qwen Mac GPU fused EVERY row +5-33 % in the full bench (idle Mac), while interleaved per-case A/Bs tag vs next were
@@ -244,6 +244,7 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
   - 2026-12-07 17:14: Mac enc 1200s FIX: f16.steel_big_min_n (big tile for >= 8192 rows AND N >= 1024; not the N = 480 conv2) -> enc 1200s -9..-10 % ABBA x2, enc 300s unchanged; mac-gpu encoder default; Qwen Mac tests + quiet re-record running. iPhone prefill 2s 3 processes 35.00 / 35.02 / 35.03 (x1.010-1.011) = still open -> split GEMM K-split width (f16.tensor_thin_f32_ks 1 / 4 vs 2) A/B next
   - 2026-12-07 17:44: iPhone CLEAN: prefill 2s 34.87 (x1.006, 8 runs 34.87-34.96), 5s 39.36 (x0.874) with split SwiGLU + K-split rule (rows<=64:4; *:1); per-N thin K split / qkv off failed. Open: Mac enc 1200s + e2e 1200s were recorded during a video call (x1.04 / x1.21; quiet A/B: enc 1200s -9..-10 % with the new rule) -> quiet re-record of enc 1200s, e2e 1200s, e2e 30min queued (waits for the call to end)
   - 2026-12-07 18:20: quiet Mac re-record: enc 1200s 2057 (x0.954) FIXED, e2e 1200s x1.002; e2e 30min 117.84 s x1.030 = the ONLY open row (runs 113.3-117.8 s; 114.1 s at 15:56 before the encoder rule) -> same-session A/B encoder rule on / off running. Also: main working tree cleaned (old state on wip/main-2026-11-30, main = next), v002 / prerem worktrees removed (user OK)
+  - 2026-12-07 20:23: T4 DONE. e2e 30min A/B (ABBA, quiet): encoder rule on 111.87 / 112.03 s, off 112.15 / 111.90 s = neutral; the 117.84 s record was a slow machine state. Quiet re-record 113.00 s (x0.988). vs_tag: 0 rows over 1 % (Kokoro + Qwen-ASR, Mac + iPhone GPU; max x1.009 Mac prefill 2s / 5s, 3 runs+ each). Next: T5
   - 2026-12-07 step-3 sweep FAILURE: iPhone 3B MXFP4 prefill 512 'GPU timeout: a kernel ran too long' (2026-11-28: 314 ms;
     prefill 16 / 128 fine today, the 5 other 3B formats incl. MXFP8 fine at 512). Suspect: the staged MX4 GEMM
     (lk_f16t_gemm[_gu]_mx4st_nax, f16.mx_staged rows 17-1024) at > 128 rows, or the MX4 path vs changes since 11-28.
@@ -258,6 +259,7 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     after q8 379.04 / q4 311.44). Capped staged rows (128): 512 356.51 ms (slower: keep 1024). Not reproduced in 3
     tries -> full cooled MXFP4 re-record (--record --cool-each) running; if it recurs, replay the sweep's exact
     order (q8_0 / q4_k_m GGUF + mxfp8 before).
+    RESOLVED: the cooled re-record (09:14) passed all 8 rows (prefill 512 313.81 ms, 2048 1303.07 ms); not reproduced in 4 tries.
   - 2026-12-07 Mac Qwen GPU BASIC prefill 1200s: 'GPU timeout' too (11-06: 127 s, passed). macOS work budget default
     0 (no split; iOS 200 GFLOP) -> a 2048-row basic chunk lands in a few command buffers of tens of seconds; since
     T1 the basic GEMM / GQA attention report work, so a budget now splits them. Test: LOKINFER_GPU_WORK_BUDGET_GFLOP=200.

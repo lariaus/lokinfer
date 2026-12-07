@@ -1,96 +1,96 @@
 {
- "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-07 16:44",
- "items": [
-  {
-   "status": "doing",
-   "phase": "T",
-   "title": "Full test + v0.0.3 tag on next: T1 + T2 done, T3 (perf vs v0.0.2) in progress",
-   "eta_hours": 8,
-   "research": "pytest-xdist / remote-device sharding, llama.cpp test-backend-ops, MLX test layout",
-   "sub": [
+  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
+  "updated": "2026-12-07T20:24",
+  "items": [
     {
-     "status": "done",
-     "title": "T1 all tests: Mac green; iPhone green (Llama basic long fixed, Qwen / MX basic iPhone-safe; only known Kokoro app47m)"
+      "status": "doing",
+      "phase": "T",
+      "title": "Full test + v0.0.3 tag on next: T1-T4 done, T5 (commit + tag + bundle) next",
+      "eta_hours": 8,
+      "research": "pytest-xdist / remote-device sharding, llama.cpp test-backend-ops, MLX test layout",
+      "sub": [
+        {
+          "status": "done",
+          "title": "T1 all tests: Mac green; iPhone green (Llama basic long fixed, Qwen / MX basic iPhone-safe; only known Kokoro app47m)"
+        },
+        {
+          "status": "done",
+          "title": "T2 Kokoro + Qwen-ASR E2E: PASS Mac + iPhone (Kokoro sim 0.997 vs Python 0.997; Qwen 55/55 identical, WER 0)"
+        },
+        {
+          "status": "done",
+          "title": "T3a Kokoro Mac GPU vs v0.0.2: x0.95-1.03; s28f recheck 255.9 vs 261.9 ms (no regression)"
+        },
+        {
+          "status": "done",
+          "title": "T3b Qwen Mac GPU vs v0.0.2: parity (tag-build A/B: decode within 1 %, prefill / enc within 1-2 %)"
+        },
+        {
+          "status": "done",
+          "eta_hours": 0.5,
+          "title": "T3c Qwen iPhone prefill 2 / 5 s regression x1.7: fixed (fused SwiGLU + few-row keys, small tile <= 128 rows): 35.3 / 46.0 / 62.1 / 138.0 ms vs v0.0.2 34.7 / 45.1 / 63.0 / 141.5"
+        },
+        {
+          "status": "done",
+          "eta_hours": 0.5,
+          "title": "T3d Qwen iPhone re-recorded + E2E PASS 55/55; enc 2s now x0.999 vs v0.0.2 (fixed)"
+        },
+        {
+          "status": "done",
+          "eta_hours": 0.75,
+          "title": "T3e Kokoro iPhone cooled recheck (one session per case): real117 / s9f / s9m / s20f / s28f / rand510 all at v0.0.2 parity (-0.1..+0.75 %)"
+        },
+        {
+          "status": "done",
+          "eta_hours": 2.5,
+          "title": "T3f full-test step 3 (every stale lokinfer row): DONE, all rows re-run on Mac + iPhone. Bugs found + fixed: rope decorator (02f284c); Mac Qwen GPU basic 'GPU timeout' at long context -> basic attention in 2048-key chunks, softmax state in a scratch (4e1ef54; prefill 1200s 127.5 -> 119.7 s, decode parity in an ABAB A/B). 3B MXFP4 iPhone prefill 512 timeout: not reproduced in 4 tries, re-recorded cooled."
+        },
+        {
+          "status": "done",
+          "eta_hours": 2,
+          "title": "T4 vs v0.0.2 (Kokoro + Qwen, Mac / iPhone GPU): DONE 2026-12-07 20:23, every row <= x1.009 (iPhone prefill 2s x1.006 / 5s x0.874, Mac enc 1200s x0.954, e2e 1200s x1.002, e2e 30min x0.988)"
+        },
+        {
+          "status": "doing",
+          "eta_hours": 1,
+          "title": "T5 commit + tag v0.0.3 + bundle zip to iCloud"
+        }
+      ]
     },
     {
-     "status": "done",
-     "title": "T2 Kokoro + Qwen-ASR E2E: PASS Mac + iPhone (Kokoro sim 0.997 vs Python 0.997; Qwen 55/55 identical, WER 0)"
-    },
-    {
-     "status": "done",
-     "title": "T3a Kokoro Mac GPU vs v0.0.2: x0.95-1.03; s28f recheck 255.9 vs 261.9 ms (no regression)"
-    },
-    {
-     "status": "done",
-     "title": "T3b Qwen Mac GPU vs v0.0.2: parity (tag-build A/B: decode within 1 %, prefill / enc within 1-2 %)"
-    },
-    {
-     "status": "done",
-     "eta_hours": 0.5,
-     "title": "T3c Qwen iPhone prefill 2 / 5 s regression x1.7: fixed (fused SwiGLU + few-row keys, small tile <= 128 rows): 35.3 / 46.0 / 62.1 / 138.0 ms vs v0.0.2 34.7 / 45.1 / 63.0 / 141.5"
-    },
-    {
-     "status": "todo",
-     "eta_hours": 0.5,
-     "title": "T3d Qwen iPhone re-recorded + E2E PASS 55/55; left: enc 2 s +3 % = the small tile at <= 64 rows (A/B6/7) -> fix after the sweep: f16.tensor_small_min_rows (encoder 65)"
-    },
-    {
-     "status": "done",
-     "eta_hours": 0.75,
-     "title": "T3e Kokoro iPhone cooled recheck (one session per case): real117 / s9f / s9m / s20f / s28f / rand510 all at v0.0.2 parity (-0.1..+0.75 %)"
-    },
-    {
-     "status": "done",
-     "eta_hours": 2.5,
-     "title": "T3f full-test step 3 (every stale lokinfer row): DONE, all rows re-run on Mac + iPhone. Bugs found + fixed: rope decorator (02f284c); Mac Qwen GPU basic 'GPU timeout' at long context -> basic attention in 2048-key chunks, softmax state in a scratch (4e1ef54; prefill 1200s 127.5 -> 119.7 s, decode parity in an ABAB A/B). 3B MXFP4 iPhone prefill 512 timeout: not reproduced in 4 tries, re-recorded cooled."
-    },
-    {
-     "status": "doing",
-     "eta_hours": 2,
-     "title": "T4 vs v0.0.2 (Kokoro + Qwen, Mac / iPhone GPU): 14:45 OPEN REGRESSIONS (gate: > 1 % slower = regression to fix; ~1 % noise only after multiple runs), tag blocked, 21 flagged: Qwen Mac GPU decode 1200s x1.256, decode 2-300s x1.014-1.029, enc 2s x1.067 / e2e 5s x1.048, e2e 30s / 1200s / 30min, prefill 2s / 10s / 300s, enc 1200s; Kokoro Mac app47m x1.025 / app59f x1.021; Qwen iPhone prefill 2s / 5s x1.018 / x1.022 | 14:59 ROOT CAUSE (Mac Qwen rows): protocol - every v0.0.2 Mac Qwen row was recorded with an 8 s cool-down before the timed calls (LOKINFER_BENCH_COOL_S=8), today's re-record without it; serialized per-kernel profile v002 vs next within 1-2 % (decode C=15600 15.70 vs 15.71 ms); split-KV knobs no help. Next: decode 1200s ABBA with the cool-down, then re-record the flagged Mac Qwen rows with the tag's protocol (any row still > 1 % = code fix); Kokoro v002/next ABBA running; iPhone prefill 2s / 5s per-kernel v002 vs next profiles queued | 15:18 decode 1200s FIX: own transpose-reduce decode kernel for Qwen Mac from 8192 keys, cooled ABBA 16.23 vs 16.45 ms (x0.989 vs tag); tests queued, then cooled re-record. Kokoro: per-kernel parity with v002 (machine ~2 % slower than at the tag) -> Winograd MMA fences try, ABBA running. | 15:44 Kokoro tries 1-3 no win (fences neutral, LSTM at Accelerate speed, transform RT 2 +3 %); research: async-copy double-buffered GEMM tiles (MFA, +18 % on M1/M2) -> try 4 in lk_wino_mm. Qwen cooled re-record of the flagged rows running. | 15:53 cooled re-record: flags 21 -> 7 (decode 1200s x0.994 fixed); open: Mac decode 10s x1.014, enc 1200s x1.027 (ABBA queued), e2e 30min (recording), Kokoro x2, iPhone prefill 2s / 5s. | 16:09 flags 6 (Mac decode 10s x1.014, enc 1200s x1.027, Kokoro app47m x1.025 / app59f x1.021, iPhone prefill 2s / 5s x1.018 / x1.022). Mac decode 10s / enc 1200s: next = v002 in a cooled ABBA (no code regression), enc profiles running, re-record with more runs next. Kokoro: tries 1-4 failed (fences, CPU LSTM, transform RT 2, B per group); try 5 TextEncoder overlapped with the GPU ALBERT and try 6 Winograd weights straight from device memory (research pass) queued | 16:19 Kokoro FIX found: Winograd GEMM without threadgroup memory (wino.mm_bd=2, Mac default; bit-identical): -7 % vs bd 1, bd 1 -1.6 % vs staged; tries 5 (TextEncoder overlap) / 4 failed. Build + tests + Kokoro re-record queued, then the cool Qwen decode 10s / enc 1200s re-record (both at parity with v002 per kernel), then 8B tests + iPhone prefill profiles | 16:28 Kokoro FIXED + re-recorded (app47m 41.66 x0.921, app59f 43.71 x0.915; no Kokoro row flagged). Flags 4: Mac decode 10s x1.014 / enc 1200s x1.027 (cool re-record running), iPhone prefill 2s / 5s x1.018 / x1.022 (v002-vs-next iPhone profiles next) | 16:44 flags 2 left: Mac enc 1200s x1.013 (encoder 64x64 tile wins enc 1200s -3..-11 %, loses 1-3 % at 30 / 300 s -> big tile from 8192 rows A/B queued), iPhone prefill 2s x1.017 (5s FIXED x0.922: LM thin GEMM up to 128 rows + shift; K split no win; thin BK 128 / RB 2 kernel variants deploy + A/B queued). Decode 10s cleared (x1.0045), Kokoro fixed, 8B tests pass (step 1 done) | 17:03 iPhone prefill 2s: split SwiGLU (one float-output thin tensor GEMM over [gate ; up] + swiglu_rows) up to 128 rows -> iphone-gpu default (A/B 2 rounds: 2s -0.9 %, 5s -3.1 %; iPhone kernel test 14 / 14, Mac 798 passed); recorded 2s 34.995 (x1.010, at the edge -> split K-width try next), 5s 40.08 (x0.890). BK 128 / RB 2 failed. Mac enc 1200s: big tile from 8192 rows -9 % at 1200s but +2.3 % at 300s (conv2 GEMM, 12800 rows, N = 480); 13000 rows misses the gate (2159 / 2185); new rule f16.steel_big_min_n (8192 rows + N >= 1024) A/B running | 17:14 Mac enc 1200s FIX: f16.steel_big_min_n (big tile for >= 8192 rows AND N >= 1024; not the N = 480 conv2) -> enc 1200s -9..-10 % ABBA x2, enc 300s unchanged; mac-gpu encoder default; Qwen Mac tests + quiet re-record running. iPhone prefill 2s 3 processes 35.00 / 35.02 / 35.03 (x1.010-1.011) = still open -> split GEMM K-split width (f16.tensor_thin_f32_ks 1 / 4 vs 2) A/B next | 17:44 iPhone CLEAN: prefill 2s 34.87 (x1.006, 8 runs 34.87-34.96), 5s 39.36 (x0.874) with split SwiGLU + K-split rule (rows<=64:4; *:1); per-N thin K split / qkv off failed. Open: Mac enc 1200s + e2e 1200s were recorded during a video call (x1.04 / x1.21; quiet A/B: enc 1200s -9..-10 % with the new rule) -> quiet re-record of enc 1200s, e2e 1200s, e2e 30min queued (waits for the call to end) | 18:20 quiet Mac re-record: enc 1200s 2057 (x0.954) FIXED, e2e 1200s x1.002; e2e 30min 117.84 s x1.030 = the ONLY open row (runs 113.3-117.8 s; 114.1 s at 15:56 before the encoder rule) -> same-session A/B encoder rule on / off running. Also: main working tree cleaned (old state on wip/main-2026-11-30, main = next), v002 / prerem worktrees removed (user OK)"
-    },
-    {
-     "status": "todo",
-     "eta_hours": 1,
-     "title": "T5 commit + tag v0.0.3 + bundle zip to iCloud"
+      "status": "todo",
+      "phase": "A",
+      "title": "Trim the long test tier to <= 30 min",
+      "eta_hours": 6,
+      "research": "pytest --durations, pairwise shape-sweep reduction, llama.cpp test-backend-ops case selection",
+      "sub": [
+        {
+          "status": "todo",
+          "title": "A1 measure durations + USB traffic"
+        },
+        {
+          "status": "todo",
+          "title": "A2 duplicates / low value"
+        },
+        {
+          "status": "todo",
+          "title": "A3 make the slow ones cheap"
+        },
+        {
+          "status": "todo",
+          "title": "A4 drop / merge / re-tier"
+        }
+      ]
     }
-   ]
-  },
-  {
-   "status": "todo",
-   "phase": "A",
-   "title": "Trim the long test tier to <= 30 min",
-   "eta_hours": 6,
-   "research": "pytest --durations, pairwise shape-sweep reduction, llama.cpp test-backend-ops case selection",
-   "sub": [
+  ],
+  "progress": [
     {
-     "status": "todo",
-     "title": "A1 measure durations + USB traffic"
-    },
-    {
-     "status": "todo",
-     "title": "A2 duplicates / low value"
-    },
-    {
-     "status": "todo",
-     "title": "A3 make the slow ones cheap"
-    },
-    {
-     "status": "todo",
-     "title": "A4 drop / merge / re-tier"
+      "label": "Full test + v0.0.3 tag (T)",
+      "phases": [
+        "T"
+      ],
+      "done": 4,
+      "total": 5
     }
-   ]
-  }
- ],
- "progress": [
-  {
-   "label": "Full test + v0.0.3 tag (T)",
-   "phases": [
-    "T"
-   ],
-   "done": 2,
-   "total": 5
-  }
- ]
+  ]
 }
