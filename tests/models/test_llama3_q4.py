@@ -7,6 +7,9 @@ import pytest
 
 from test_llama3 import M, _check_logit_bounds, _check_tokens, _golden, slow
 
+# the 8B is the Mac target (the phone holds the 1B; 2026-12-07 phone release tier: TestF16_8B hit the GPU watchdog)
+pytestmark = pytest.mark.local_only
+
 SIZE = "8b-q4"
 
 

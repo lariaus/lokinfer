@@ -70,6 +70,7 @@ def gen_8b():
     gc.collect()
 
 
+@pytest.mark.local_only  # the 8B is the Mac target (the phone holds the 1B; 2026-12-07 phone release tier: TestF16_8B hit the GPU watchdog)
 class TestF16_8B:
     @pytest.mark.parametrize("case", [pytest.param(c, marks=slow) for c in ("short", "medium", "long", "xlong")])
     def test_8b_gpu_greedy(self, gen_8b, case):
@@ -84,7 +85,8 @@ class TestF16_8B:
 
 
 @pytest.mark.parametrize("size,case", [("1b", "short"), ("1b", "medium"), pytest.param("1b", "xlong", marks=slow),
-                                       pytest.param("8b", "short", marks=slow), pytest.param("8b", "medium", marks=slow)])
+                                       pytest.param("8b", "short", marks=[slow, pytest.mark.local_only]),
+                                       pytest.param("8b", "medium", marks=[slow, pytest.mark.local_only])])
 def test_certified_head_decode(size, case):
     # decode steps on the token-in / token-out graph (the certified LM head, P11 of Qwen3-ASR): the same tokens
     if not Path(M.WEIGHTS_DIR.format(size=size), "DONE").exists():
@@ -197,6 +199,7 @@ def gen_8b_q8_basic():
 
 
 @pytest.mark.own_process
+@pytest.mark.local_only  # the 8B is the Mac target
 class TestQ8Basic:
     @pytest.mark.parametrize("case", [pytest.param(c, marks=slow) for c in ("short", "medium")])
     def test_8b_q8_basic_greedy(self, gen_8b_q8_basic, case):
@@ -232,6 +235,7 @@ def dec_8b_q8_opt(sd_8b_q8_opt):
     return M.build_generate(sd_8b_q8_opt, "8b-q8", "gpu", "opt", options=M.runtime_options("mac-gpu"), token_io=True)
 
 
+@pytest.mark.local_only  # the 8B is the Mac target
 @pytest.mark.own_process
 @pytest.mark.parametrize("case", [pytest.param(c, marks=slow) for c in ("short", "medium")])
 def test_8b_q8_opt_greedy(gen_8b_q8_opt, case):
@@ -241,12 +245,14 @@ def test_8b_q8_opt_greedy(gen_8b_q8_opt, case):
     _check_tokens(toks, g, f"8b-q8 opt {case}")
 
 
+@pytest.mark.local_only  # the 8B is the Mac target
 @pytest.mark.own_process
 @pytest.mark.parametrize("case", [pytest.param("short", marks=slow)])
 def test_8b_q8_opt_logit_bounds(gen_8b_q8_opt, case):
     _check_logit_bounds(gen_8b_q8_opt, "8b-q8", case)
 
 
+@pytest.mark.local_only  # the 8B is the Mac target
 @pytest.mark.own_process
 @pytest.mark.parametrize("case", [pytest.param(c, marks=slow) for c in ("short", "medium")])
 def test_8b_q8_certified_head_decode(gen_8b_q8_opt, dec_8b_q8_opt, case):

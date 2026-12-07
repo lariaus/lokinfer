@@ -412,7 +412,8 @@ def _exec_own_process(config):
     """Replace this process (exec: a living parent's GPU memory, even freed, made them page, 2026-11-30) with a small
     driver that runs every held-back group in its own fresh pytest process, one after the other. Exit status: the
     worst of the parent and the groups."""
-    if not _OWN_PROCESS or os.environ.get("LOKINFER_OWN_PROCESS_CHILD"):
+    if (not _OWN_PROCESS or os.environ.get("LOKINFER_OWN_PROCESS_CHILD") or config.getoption("collectonly")
+            or _state.get("session_status", 0) in (2, 3, 4)):  # collect-only / interrupted / internal / usage error
         return
     groups: dict[str, list[str]] = {}
     for n in _OWN_PROCESS:

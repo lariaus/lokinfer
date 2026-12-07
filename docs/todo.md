@@ -43,6 +43,10 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     free memory 9 %); alone, opt passed but basic init still timed out after the opt fixture (paging). FIX: own_process
     ported from main's uncommitted conftest, one fresh process PER GROUP (class / module functions): mixed run 27 passed +
     4 groups 16 / 16 passed, exit 0. iPhone pytest release tier next (Mac idle, no parallel 8B)
+  - 2026-12-07 iPhone pytest release tier, run 1: segfault at ~3 % = TestF16_8B sent the 8B (16 GB) to the phone (GPU
+    watchdog, then a crash). FIX: every 8B test local_only (f16 / Q8 / Q8_0 / Q4 / Q4_K_M; the phone holds the 1B, as
+    test_llama3_e2e already did); own_process no longer execs on --collect-only. Kokoro app47m 36.7 dB = the known,
+    accepted phone failure (user 2026-11-07, same value). Run 2 (chunks tests/python+kernels, then tests/models) running
 - [ ] T2 Step 2: models + baselines automatic compare (no listening wait)
 - [ ] T3 Step 3: key models' perf vs v0.0.2 (perf/tags/v0.0.2.json), fix regressions
 - [ ] T4 Step 4: key models vs the latest tag, re-run what the fixes touch
