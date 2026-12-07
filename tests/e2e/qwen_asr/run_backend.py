@@ -78,9 +78,12 @@ def ios_gpu_backend():
     tok = C.speech.Tokenizer.load(str(MODEL / "tokenizer.lktok"))
     t0 = time.time()
     sd = M.load_weights_opt()
-    enc = M.build_encoder(sd, "gpu", variant="opt")
-    gen = M.build_generate(sd, "gpu", variant="opt")
-    dec = M.build_generate(sd, "gpu", variant="opt", token_io=True)  # the shipped decode step (certified head, P11)
+    # the iPhone's tuned runtime options, as the exported model folder ships them (models/qwen3_asr/export.py; before
+    # 2026-12-07 this backend ran the built-in defaults, so a tuned-option change was never checked end to end)
+    opts = M.runtime_options("iphone-gpu")
+    enc = M.build_encoder(sd, "gpu", variant="opt", options=opts)
+    gen = M.build_generate(sd, "gpu", variant="opt", options=opts)
+    dec = M.build_generate(sd, "gpu", variant="opt", token_io=True, options=opts)  # the shipped decode step (P11)
     del sd
     print(f"graphs built ({time.time() - t0:.0f} s)", flush=True)
     dev = RemoteDevice.connect(f"{iphone_udid()}.coredevice.local", timeout=900.0)

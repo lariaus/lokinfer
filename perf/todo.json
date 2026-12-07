@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-07 06:26",
+ "updated": "2026-12-07 06:29",
  "items": [
   {
    "status": "doing",
@@ -19,26 +19,26 @@
     },
     {
      "status": "done",
-     "title": "T3a Kokoro Mac GPU vs v0.0.2: x0.95-1.03 (no regression)"
+     "title": "T3a Kokoro Mac GPU vs v0.0.2: x0.95-1.03; s28f recheck 255.9 vs 261.9 ms (no regression)"
     },
     {
      "status": "done",
      "title": "T3b Qwen Mac GPU vs v0.0.2: parity (tag-build A/B: decode within 1 %, prefill / enc within 1-2 %)"
     },
     {
-     "status": "doing",
+     "status": "done",
      "eta_hours": 0.5,
-     "title": "T3c Qwen iPhone prefill 2 / 5 s regression x1.7 (57 / 79 ms vs 35 / 45): fix found = fused SwiGLU + few-row keys + small tile <= 128 rows -> 35.2 / 45.9 / 62.0 / 137.8 ms (v0.0.2 34.7 / 45.1 / 63.0 / 141.5); A/B3 round 2 running"
+     "title": "T3c Qwen iPhone prefill 2 / 5 s regression x1.7: fixed (fused SwiGLU + few-row keys, small tile <= 128 rows): 35.3 / 46.0 / 62.1 / 138.0 ms vs v0.0.2 34.7 / 45.1 / 63.0 / 141.5"
     },
     {
      "status": "todo",
      "eta_hours": 0.5,
-     "title": "T3d apply the winner to models/qwen3_asr iphone-gpu + Qwen iPhone tests + cooled re-record of the prefill rows"
+     "title": "T3d Qwen iPhone: cooled re-record with the new defaults (running) + Qwen E2E ios_gpu with the shipped options (harness fix: it ran defaults) -> 55/55 check"
     },
     {
      "status": "todo",
      "eta_hours": 0.75,
-     "title": "T3e Kokoro iPhone cooled recheck: real117 / s9f / s9m / s20f / s28f / rand510 (measured warm) + Mac s28f"
+     "title": "T3e Kokoro iPhone cooled recheck, one session per case: real117 / s9f / s9m / s20f / s28f / rand510 (queued after T3d)"
     },
     {
      "status": "todo",

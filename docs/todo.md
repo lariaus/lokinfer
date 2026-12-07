@@ -103,6 +103,12 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     <= 128 rows 35.2 / 45.9 / 62.0 / 137.8; no split-K 35.2 / 46.0 / 78.4 / 137.9 -> the 149-row case is slow on the
     one-simdgroup small tile (split-K helps it); winner = small128 (10 / 30 s now ahead of v0.0.2, 2 / 5 s within
     1.5-1.8 %). Round 2 running, then apply + tests + cooled re-record.
+    2026-12-07 07:50 APPLIED to models/qwen3_asr/runtime_options.json iphone-gpu (A/B3 final, 2 rounds: small128 35.22 /
+    45.98 / 62.02 / 137.91 vs 256-row cap 72.03 at 10 s, no split-K 78.30). Kokoro Mac s28f recheck 255.92 ms (v0.0.2
+    261.92): no regression. Harness gap fixed: tests/e2e/qwen_asr/run_backend.py ios_gpu built its graphs WITHOUT the
+    iphone-gpu runtime options (the exported model folder ships them), so no tuned-option change was ever checked end
+    to end; now it applies them. Queued: Qwen iPhone cooled re-record (running) -> Qwen E2E ios_gpu --redo + compare ->
+    Kokoro iPhone cases one session each (cool-down first).
   - 2026-12-07 Mac GPU (iPhone pytest running alongside): Kokoro 16 cases x0.94-1.04 vs v0.0.2 (real117 / s28f +3 % to
     recheck idle). Qwen3-ASR fused REGRESSED x1.01-1.43 (enc 30s x1.40, prefill 2s x1.43, decode x1.15-1.39, e2e 30s x1.17);
     mlx-removal.md says prefill 30s was not slower right after cdac24a -> a later change (Llama-driven defaults, or the
