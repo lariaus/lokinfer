@@ -57,8 +57,14 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     mlx-removal.md says prefill 30s was not slower right after cdac24a -> a later change (Llama-driven defaults, or the
     runtime dropping stale options of the saved Qwen model). Next: interleaved A/B main vs next (prefill / decode / enc),
     then prof-lokinfer per op. One intermittent 'GPU timeout' in e2e 111s (alone: passed, 6145 ms vs 5929)
-  - iPhone pytest run 3: test_attention_gqa_opt[25600-20000-64-16-8-128] FAILED (case from 2026-11-09, passed before):
-    traceback at chunk end
+  - Qwen A/B main (pre-MLX-removal) vs next, interleaved, 3 rounds (prefill 2s / 30s, decode 60s, enc 30s): next <= main in
+    every pair, round 3 next 27.2 / 157.0 / 10.22 / 54.0 ms (v0.0.2 26.7 / 136.9 / 10.3 / 47.6). NO code regression: the T3
+    numbers were taken with the iPhone pytest on the Mac and drifted round to round -> re-record Qwen + Kokoro Mac GPU with
+    the Mac idle (after T1). e2e 30min recorded 143.7 s (v0.0.2 114.4) under the same load
+  - iPhone pytest run 3: 147 q80 failures = 'cannot store blob' (phone storage full: 63 GB of blobs, the put_tensor port kept
+    every test input) -> 822 run blobs removed (8.95 GB), conftest removes each module's test blobs at module end (88a32ef,
+    verified: count unchanged after a q80 run, 14 / 14 pass). Run 4: q80 onward + models + rerun of q4 lm_head_argmax_cert /
+    test_attention_gqa_opt (25600/20000/64 failed in run 3, cause unknown, maybe the same storage problem)
 - [ ] T4 Step 4: key models vs the latest tag, re-run what the fixes touch
 - [ ] T5 Commit + tag v0.0.3 on next (next becomes the single line of work) + bundle zip to iCloud my-apps/lokinfer/
   - Search online first: pytest-xdist / remote-device test sharding, llama.cpp test-backend-ops on device, MLX test

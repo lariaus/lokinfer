@@ -88,7 +88,7 @@
    "sub": [
     {
      "status": "doing",
-     "title": "T1 all tests: Mac green (own_process fix); iPhone C++ green; iPhone pytest run 2 (8B tests now Mac-only)"
+     "title": "T1 all tests: Mac green; iPhone run 4 (phone blob storage fixed)"
     },
     {
      "status": "doing",
@@ -96,7 +96,7 @@
     },
     {
      "status": "doing",
-     "title": "T3 key models vs v0.0.2: Kokoro Mac OK; Qwen-ASR Mac GPU regressed x1.0-1.4 (investigating)"
+     "title": "T3 key models vs v0.0.2: Qwen A/B next <= main (no code regression); re-record with the Mac idle"
     },
     {
      "status": "todo",
