@@ -30,7 +30,8 @@ docs/worklog.md.
   (quiet Mac), full correctness re-run (T1 again: code changed since), then T5 tag + bundle.
   13:30: Qwen Mac fused ABBA showed a REAL gap (enc 2 s / e2e 5 s +4 %, decode 1200 s +6 %): N = 1024 residual GEMMs
   after the MLX removal; fixed in lkm::BlockMMA (simdgroup_barrier fences, -6.5 % on them); enc 2 s now +1.8 %;
-  ABBA re-run running. Then: cooled re-record of the affected rows, Mac correctness suite, iPhone resume (123 tests
+  13:50 ABBA re-run: PARITY (+0.3 / +0.1 / +0.4 %); encoder split-K with epilogue (f16.steel_splitk_epi) enc 2s -24 %,
+  enc 5s -6 %, rest neutral -> Mac encoder default. Then: cooled re-record of the affected rows, Mac correctness suite, iPhone resume (123 tests
   + kernel GEMM tests again: lk_mma.h changed) when the phone is back.
 - **L (Llama 3 E2E pipeline) COMPLETE, user-approved**: Mac 8B accepted 2026-12-06/07; iPhone 1B E2E approved
   2026-12-07 ("iphone 1B end to end approved complete": L1 closed, L2 19 / 19 #1, L3 12 / 12 #1). Archived off the dashboard. The old v0.0.3 full test on main (T) was DROPPED

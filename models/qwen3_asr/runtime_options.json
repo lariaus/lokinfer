@@ -25,6 +25,9 @@
   "_why_f16.steel_big_min_rows": "2026-11-14 I4.56 (case A/B, cooled, 3 rounds): the LM prefill uses the 32x32 tile below 1536 rows: prefill 111 s (1473 rows) -5.0 % (median and best); the 1872 / 2048-row chunks of prefill 300 s stay on 64x64 (32x32 there: best call -2 % but median +5 % under sustained load)",
   "encoder:f16.steel_big_min_rows": "1000000",
   "encoder:f16.cnn_batch": "16",
+  "encoder:f16.steel_splitk": "128",
+  "encoder:f16.steel_splitk_epi": "1",
+  "_why_encoder:f16.steel_splitk_epi": "2026-12-07 (v0.0.3 T4): the encoder's N = 1024 bias + residual (+ clamp) GEMMs run 32 threadgroups x 128 K steps at 2 s on a 38-core GPU; split K 4 ways, epilogue in the reduce: ABAB (20 s idle) enc 2s 8.75 -> 6.67 ms (-24 %), enc 5s 13.68 -> 12.84 (-6 %), enc 10 / 30 s, e2e 5 / 30 s neutral (+-1 %)",
   "_why_encoder": "2026-11-14 I4.56: graph-scoped keys (models/qwen3_asr/model.py graph_options): the encoder's GEMMs are faster on the 32x32 tile at every size (enc 2..111 s -2.5..-5.1 %) and with 16 CNN chunks per batch (-0..-1.6 % more)"
  },
  "mac-cpu": {},

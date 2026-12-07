@@ -293,3 +293,12 @@ runtime-gpu.md.
   (v0.0.2 0.83), encoder 2 s serialized e2e 8.77 -> 8.48 ms (v0.0.2 8.33). GEMM-family tests 3333 passed.
 - Left: fc2 still +3.5 % (2.81 vs 2.71). Next lever if needed: split-K for the few-threadgroup non-transposed GEMMs
   with bias / residual / clamp in the reduce (32 threadgroups on a 38-core GPU).
+
+### 2026-12-07 13:45: split-K for the encoder's few-threadgroup epilogue GEMMs (f16.steel_splitk_epi)
+
+- The fc2 / out_proj GEMMs at 2 s (M = 26, N = 1024) launch 32 threadgroups on a 38-core GPU. The split-K path existed
+  only for [N, K] weights without bias. New: [K, N] weights (lk_f16o_gemm_sk_32x32x32_2x2) and bias / GELU / residual /
+  clamp applied in the reduce (lk_f16o_sk_reduce_epi), opt-in f16.steel_splitk_epi.
+- ABAB, 20 s idle, target 128 (S = 4 at 2 s): enc 2s 8.75 -> 6.67 ms (-24 %), enc 5s 13.68 -> 12.84 (-6 %);
+  enc 10 / 30 s, prefill 2 / 10 s, decode 2 / 30 s, e2e 5 / 30 s within +-1 %. Default for the Mac encoder only
+  (encoder:f16.steel_splitk 128 + _epi 1); the LM keeps f16.steel_splitk 1024 on [N, K] weights.
