@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-07 02:45",
+ "updated": "2026-12-07 05:45",
  "items": [
   {
    "status": "doing",
@@ -87,8 +87,8 @@
    "research": "pytest-xdist / remote-device sharding, llama.cpp test-backend-ops, MLX test layout",
    "sub": [
     {
-     "status": "doing",
-     "title": "T1 all tests: Mac green; iPhone: Llama basic long / xlong fixed (work budget), MX basic Mac-only; rerun 3 (Qwen-ASR + MobileNet) running"
+     "status": "done",
+     "title": "T1 all tests: Mac green; iPhone green (Llama basic long fixed, Qwen / MobileNet pass on one host; Kokoro app47m = known, accepted)"
     },
     {
      "status": "doing",
@@ -405,6 +405,14 @@
    ],
    "done": 70,
    "total": 92
+  },
+  {
+   "label": "Full test + v0.0.3 tag (T)",
+   "phases": [
+    "T"
+   ],
+   "done": 1,
+   "total": 5
   }
  ]
 }

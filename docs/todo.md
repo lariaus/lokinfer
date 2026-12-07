@@ -36,7 +36,7 @@ docs/worklog.md.
 
 Method: docs/how-to-full-lokinfer-test.txt, vs v0.0.2. Starts after L (Mac 8B + iPhone 1B levels 1-3) is complete. The
 old run on main was dropped (too stale after the MLX removal; archived in docs/todo-archive.md).
-- [~] T1 Step 1: all tests, Mac + iPhone, release tier (--run-long), on next
+- [x] T1 Step 1: all tests, Mac + iPhone, release tier (--run-long), on next
   - 2026-12-07 01:39 started: Mac unit 87 passed / 2 skipped, lit 30 / 30; iPhone C++ on device 89 cases / 736485
     assertions all passed; Mac pytest release tier (39 min, whole suite: --ignore does not drop testpaths): 10834
     passed / 1 failed / 11 errors, all 12 = 8B Q8 / Q8_0 'GPU timeout' while the iPhone suite ran alongside (Mac
@@ -58,7 +58,15 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     report their work, so the iPhone's 200 GFLOP-per-command-buffer budget never split a 2048-row basic prefill (~5
     TFLOP) -> they now call addWork; the MX basic graph dequantizes the whole 3B to f16 at init (~6.4 GB > the phone's
     ~6.1 GB) -> test_basic_matches_goldens local_only (Mac passes). Deployed (iPhone C++ 89 / 89): basic long +
-    xlong now PASS on the phone; rerun 3 continues (logit bounds, then Qwen-ASR + MobileNetV2 on one host). Open: host memory growth over
+    xlong now PASS on the phone; rerun 3 continues (logit bounds, then Qwen-ASR + MobileNetV2 on one host).
+  - 2026-12-07 05:45 DONE. iPhone record: run 4 kernels 1731 passed (exit 0); models: everything outside the failures
+    below passed; rerun 3 (fresh deploy, one host): Llama 1B basic 7 / 7 (long / xlong were GPU timeouts), Qwen-ASR +
+    MobileNetV2 122 passed / 10 skipped (exit 0; run 4's 16 Qwen GPU failures = the jetsam-killed host, MobileNet 224
+    passes); rerun 2: Llama 1B opt 8 / 8. Remaining phone failure: Kokoro app47m 36.7 dB (known, accepted by the user
+    2026-11-07). MX basic Mac-only (passes on the Mac). Not ported: main's kv_on_device (the port broke decode on
+    --device=serve: wrong tokens from step 1; it only saves test traffic) -> reverted. Open, low: one LokiHost jetsam
+    kill after ~30 min of model tests (not reproduced in rerun 3); lokinfer-serve MX basic 'init: GPU timeout' on the
+    Mac (in-process passes; serve keeps weights as file-backed blobs). Open: host memory growth over
     a long session (jetsam at Qwen s111); lokinfer-serve MX basic init timeout on the Mac (in-process passes)
 - [~] T2 Step 2: models + baselines automatic compare (no listening wait)
   - 2026-12-07 Mac halves done alongside the iPhone pytest: Kokoro run 2026-12-07 (inputs byte-identical to 2026-11-29 -> Python refs
