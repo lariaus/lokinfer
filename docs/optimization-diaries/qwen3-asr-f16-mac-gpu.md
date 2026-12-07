@@ -355,3 +355,5 @@ runtime-gpu.md.
 - 18:20 quiet re-record (after a video call ended; 120 s idle per case, phone + mac locks, COOL_S=8): enc 1200s 2057 ms
   (x0.954 vs v0.0.2, FIXED), e2e 1200s 96.37 s (x1.002), e2e 30min 117.84 s (x1.030, runs 113.3-117.8 s: OPEN; 15:56
   record before the encoder rule: 114.1 s). Same-session A/B e2e 30min with / without the encoder rule (ABBA) running.
+- 19:49 e2e 30min A/B arm 1 (encoder rule on): 111.87 s (runs 111.6-111.9, x0.978 vs v0.0.2) vs the 117.84 s
+  record; run stopped by the user after arm 1, resumed now (old, old, new) + a quiet re-record.
