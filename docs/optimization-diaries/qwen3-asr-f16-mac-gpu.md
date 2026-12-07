@@ -242,3 +242,13 @@ runtime-gpu.md.
   1.24 / 1.68 ms, after 6 s of sustained load 1.74 / 1.33 / 1.78 ms. 8-bit no better than dense (33 % more bytes than
   6-bit, the int8 -> float conversions cost about what the 6-bit unpack does): dropped, code removed. Note the 6-bit
   screen won under sustained load in this run (earlier run: neutral): the clock state varies between runs.
+
+## 2026-12-07 · v0.0.3 full test step 4: "regression" vs v0.0.2 = machine state, not code
+- Recorded rows (idle Mac, full bench) were x1.05-1.33 vs the v0.0.2 tag on every row.
+- Full bench of the v0.0.2 TAG build today (same script, unrecorded): x1.05-1.42 vs its own tag values -> as slow.
+- Same session, next right after: next / v0.0.2 geomean x0.999 over 30 rows (decode x0.77-1.09 noise; prefill x1.03-1.14).
+- Interleaved ABBA, 4 rounds (medians, ms): prefill 10s 57.80 / 58.65 (x1.015), 30s 176.36 / 170.33 (x0.966), 60s
+  330.50 / 326.92 (x0.989), enc 30s 59.87 / 60.88 (x1.017), enc 300s 584.49 / 606.23 (x1.037). Spread within one build
+  is larger (prefill 30s 141-185 ms); round 1 of both builds sits at the tag value (141 / 147 vs 137) -> the Mac now
+  slows under sustained load; no code regression to fix. Sources read first: metalSPARSE arXiv 2611.14545 (residency /
+  working set), Apple residency-set docs, 'The Gap Is the Loop' (NeurIPS 2026, background bandwidth contention).

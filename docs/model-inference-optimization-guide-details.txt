@@ -823,6 +823,11 @@ positional float attribute was traced as an operand. Kernel tests passed it by k
 that op. Lesson: kernel tests must use the call forms the model graphs use (positional attributes too), and a
 release sweep that re-runs every variant (basic included) is what catches the rest.
 
+Compare against the previous tag in the same session (v0.0.3 T4, 2026-12-07): every Qwen3-ASR Mac GPU row was 5-33 %
+behind the v0.0.2 tag numbers, yet the v0.0.2 build itself, benched the same day, was just as slow; interleaved ABBA
+rounds put the two builds within 4 % (spread inside one build up to 30 % under sustained load). Lesson: a stored
+number from weeks ago is not a baseline; re-run the old build next to the new one before calling a regression.
+
 # General kernel performance optimization
 
 What worked / didn't (Qwen, 2026-11-09 .. 13), beyond the sections above:

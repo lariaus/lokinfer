@@ -178,8 +178,10 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     slows 15-40 % under sustained load).
     Result 2 (same session, next full bench right after the v0.0.2 one): next / v0.0.2 geomean x0.999 over 30 rows;
     decode x0.77-1.09 (noise), e2e x0.95-1.05, enc x0.94-1.10, prefill 2-300 s all slower x1.03-1.14 (60 s x1.14)
-    -> interleaved cooled ABBA A/B on prefill 10 / 30 / 60 s + enc 30 / 300 s running (qwen_ab8), then the Qwen GPU
-    basic rest.
+    -> ABBA A/B (4 rounds): prefill 10 / 30 / 60 s x1.015 / 0.966 / 0.989, enc 30 / 300 s x1.017 / 1.037 (within-build
+    spread up to 30 %, round 1 of both at the tag values) -> Qwen Mac GPU = PARITY with v0.0.2; the gap to the tag
+    numbers is the machine under sustained load (diary qwen3-asr-f16-mac-gpu 2026-12-07). Kokoro OK. T4 open: Qwen
+    iPhone enc 2 s +5 % (f16.tensor_small_min_rows fix) + the MXFP4 iPhone timeout.
   - 2026-12-07 step-3 sweep FAILURE: iPhone 3B MXFP4 prefill 512 'GPU timeout: a kernel ran too long' (2026-11-28: 314 ms;
     prefill 16 / 128 fine today, the 5 other 3B formats incl. MXFP8 fine at 512). Suspect: the staged MX4 GEMM
     (lk_f16t_gemm[_gu]_mx4st_nax, f16.mx_staged rows 17-1024) at > 128 rows, or the MX4 path vs changes since 11-28.

@@ -48,7 +48,7 @@
     {
      "status": "doing",
      "eta_hours": 1,
-     "title": "T4 vs v0.0.2 (Kokoro + Qwen, Mac / iPhone GPU): Kokoro OK; Qwen iPhone enc 2s +5 % (fix queued); Qwen Mac GPU full bench +5-33 % every row: the v0.0.2 tag build in today's full bench is equally slow (x1.05-1.42 vs its tag) -> not a code regression; RUNNING next's full bench for the like-for-like table"
+     "title": "T4 vs v0.0.2 (Kokoro + Qwen, Mac / iPhone GPU): Kokoro OK; Qwen iPhone enc 2s +5 % (fix queued); Qwen Mac GPU = PARITY with v0.0.2 (same-session full bench geomean x0.999; ABBA prefill/enc x0.97-1.04): the gap to the tag numbers is the Mac under sustained load. Open: Qwen iPhone enc 2s (fix ready), MXFP4 iPhone timeout"
     },
     {
      "status": "todo",
