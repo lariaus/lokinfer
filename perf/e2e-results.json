@@ -904,27 +904,27 @@
    "impl": "coreai",
    "unit": "ms",
    "ttft": {
-    "value": 79.008916,
-    "spread": 3.6964169999999967,
+    "value": 85.03025,
+    "spread": 3.612208999999993,
     "round_medians": [
-     75.82725,
-     79.008916,
-     79.523667
+     81.427666,
+     85.03025,
+     85.039875
     ],
-    "p10": 75.82725,
-    "p90": 79.008916,
+    "p10": 81.427666,
+    "p90": 85.03025,
     "n": 3
    },
    "tpot": {
-    "value": 27.619537064516127,
-    "spread": 0.12075704594330006,
+    "value": 27.421443262952103,
+    "spread": 0.024212446725318415,
     "round_medians": [
-     27.685972099706742,
-     27.619537064516127,
-     27.565215053763442
+     27.420742343108504,
+     27.444954789833822,
+     27.421443262952103
     ],
-    "p10": 27.565215053763442,
-    "p90": 27.619537064516127,
+    "p10": 27.420742343108504,
+    "p90": 27.421443262952103,
     "n": 3
    },
    "isl": 256,
@@ -933,15 +933,15 @@
    "first_divergence_index": 83,
    "engine_version": "coreai-models ca2aecf, iOS 27.2.1 coreai-pipelined",
    "knobs": {
-    "kv_cache_strategy": "auto",
-    "variant": "coreai-pipelined"
+    "variant": "coreai-pipelined",
+    "kv_cache_strategy": "auto"
    },
    "rounds": 3,
    "repeats": 1,
    "order": "single engine",
-   "session": "2026-12-01T06-24-32",
-   "measured_at": "2026-12-01T06:31:28",
-   "raw": "perf/e2e-raw/2026-12-01T06-24-32_llama-3.2-1b-instruct_iphone-gpu_coreai.jsonl"
+   "session": "2026-12-07T01-26-27",
+   "measured_at": "2026-12-07T01:37:20",
+   "raw": "perf/e2e-raw/2026-12-07T01-26-27_llama-3.2-1b-instruct_iphone-gpu_coreai.jsonl"
   },
   {
    "section": "e2e",
@@ -1102,27 +1102,27 @@
    "impl": "coreai",
    "unit": "ms",
    "ttft": {
-    "value": 289.0655,
-    "spread": 12.389957999999979,
+    "value": 293.313584,
+    "spread": 3.9927079999999933,
     "round_medians": [
-     282.516042,
-     289.0655,
-     294.906
+     293.313584,
+     294.364833,
+     290.372125
     ],
-    "p10": 282.516042,
-    "p90": 289.0655,
+    "p10": 290.372125,
+    "p90": 293.313584,
     "n": 3
    },
    "tpot": {
-    "value": 27.693841160469667,
-    "spread": 0.0080957260273955,
+    "value": 27.768783430528376,
+    "spread": 0.013991031311149982,
     "round_medians": [
-     27.695281718199606,
-     27.693841160469667,
-     27.68718599217221
+     27.768783430528376,
+     27.77898312133072,
+     27.76499209001957
     ],
-    "p10": 27.68718599217221,
-    "p90": 27.693841160469667,
+    "p10": 27.76499209001957,
+    "p90": 27.768783430528376,
     "n": 3
    },
    "isl": 1024,
@@ -1131,15 +1131,15 @@
    "first_divergence_index": 348,
    "engine_version": "coreai-models ca2aecf, iOS 27.2.1 coreai-pipelined",
    "knobs": {
-    "kv_cache_strategy": "auto",
-    "variant": "coreai-pipelined"
+    "variant": "coreai-pipelined",
+    "kv_cache_strategy": "auto"
    },
    "rounds": 3,
    "repeats": 1,
    "order": "single engine",
-   "session": "2026-12-01T06-13-22",
-   "measured_at": "2026-12-01T06:23:58",
-   "raw": "perf/e2e-raw/2026-12-01T06-13-22_llama-3.2-1b-instruct_iphone-gpu_coreai.jsonl"
+   "session": "2026-12-07T01-26-27",
+   "measured_at": "2026-12-07T01:37:20",
+   "raw": "perf/e2e-raw/2026-12-07T01-26-27_llama-3.2-1b-instruct_iphone-gpu_coreai.jsonl"
   },
   {
    "section": "e2e",
@@ -1300,27 +1300,27 @@
    "impl": "coreai",
    "unit": "ms",
    "ttft": {
-    "value": 121.163,
-    "spread": 20.52820899999999,
+    "value": 136.127417,
+    "spread": 14.525875000000013,
     "round_medians": [
-     117.424041,
-     121.163,
-     137.95225
+     126.03725,
+     136.127417,
+     140.563125
     ],
-    "p10": 117.424041,
-    "p90": 121.163,
+    "p10": 126.03725,
+    "p90": 136.127417,
     "n": 3
    },
    "tpot": {
-    "value": 27.382423854901962,
-    "spread": 0.17584836470588172,
+    "value": 27.241513890196078,
+    "spread": 0.05469264705882182,
     "round_medians": [
-     27.541740360784313,
-     27.36589199607843,
-     27.382423854901962
+     27.20831454117647,
+     27.263007188235292,
+     27.241513890196078
     ],
-    "p10": 27.36589199607843,
-    "p90": 27.382423854901962,
+    "p10": 27.20831454117647,
+    "p90": 27.241513890196078,
     "n": 3
    },
    "isl": 128,
@@ -1329,15 +1329,15 @@
    "first_divergence_index": null,
    "engine_version": "coreai-models ca2aecf, iOS 27.2.1 coreai-pipelined",
    "knobs": {
-    "kv_cache_strategy": "auto",
-    "variant": "coreai-pipelined"
+    "variant": "coreai-pipelined",
+    "kv_cache_strategy": "auto"
    },
    "rounds": 3,
    "repeats": 1,
    "order": "single engine",
-   "session": "2026-12-01T06-24-32",
-   "measured_at": "2026-12-01T06:31:28",
-   "raw": "perf/e2e-raw/2026-12-01T06-24-32_llama-3.2-1b-instruct_iphone-gpu_coreai.jsonl"
+   "session": "2026-12-07T01-26-27",
+   "measured_at": "2026-12-07T01:37:20",
+   "raw": "perf/e2e-raw/2026-12-07T01-26-27_llama-3.2-1b-instruct_iphone-gpu_coreai.jsonl"
   },
   {
    "section": "e2e",
@@ -1498,27 +1498,27 @@
    "impl": "coreai",
    "unit": "ms",
    "ttft": {
-    "value": 57.175416,
-    "spread": 3.297416999999996,
+    "value": 56.137375,
+    "spread": 8.881957999999997,
     "round_medians": [
-     57.175416,
-     57.370917,
-     54.0735
+     56.137375,
+     58.460958,
+     49.579
     ],
-    "p10": 54.0735,
-    "p90": 57.175416,
+    "p10": 49.579,
+    "p90": 56.137375,
     "n": 3
    },
    "tpot": {
-    "value": 28.070071078431372,
-    "spread": 0.09557042745097988,
+    "value": 27.932608984313724,
+    "spread": 0.025508494117644887,
     "round_medians": [
-     28.154618466666665,
-     28.070071078431372,
-     28.059048039215686
+     27.954447549019605,
+     27.92893905490196,
+     27.932608984313724
     ],
-    "p10": 28.059048039215686,
-    "p90": 28.070071078431372,
+    "p10": 27.92893905490196,
+    "p90": 27.932608984313724,
     "n": 3
    },
    "isl": 1247,
@@ -1527,15 +1527,15 @@
    "first_divergence_index": null,
    "engine_version": "coreai-models ca2aecf, iOS 27.2.1 coreai-pipelined",
    "knobs": {
-    "kv_cache_strategy": "auto",
-    "variant": "coreai-pipelined"
+    "variant": "coreai-pipelined",
+    "kv_cache_strategy": "auto"
    },
    "rounds": 3,
    "repeats": 1,
    "order": "single engine",
-   "session": "2026-12-01T06-24-32",
-   "measured_at": "2026-12-01T06:31:28",
-   "raw": "perf/e2e-raw/2026-12-01T06-24-32_llama-3.2-1b-instruct_iphone-gpu_coreai.jsonl"
+   "session": "2026-12-07T01-26-27",
+   "measured_at": "2026-12-07T01:37:20",
+   "raw": "perf/e2e-raw/2026-12-07T01-26-27_llama-3.2-1b-instruct_iphone-gpu_coreai.jsonl"
   },
   {
    "section": "e2e",
@@ -1696,27 +1696,27 @@
    "impl": "coreai",
    "unit": "ms",
    "ttft": {
-    "value": 586.049792,
-    "spread": 29.490542000000005,
+    "value": 595.782,
+    "spread": 89.27045799999996,
     "round_medians": [
-     586.049792,
-     577.584792,
-     607.075334
+     581.259209,
+     595.782,
+     670.529667
     ],
-    "p10": 577.584792,
-    "p90": 586.049792,
+    "p10": 581.259209,
+    "p90": 595.782,
     "n": 3
    },
    "tpot": {
-    "value": 28.482981622047244,
-    "spread": 0.03362204724409423,
+    "value": 28.56449245669291,
+    "spread": 0.04514107874015494,
     "round_medians": [
-     28.471192913385828,
-     28.482981622047244,
-     28.504814960629922
+     28.56241961417323,
+     28.56449245669291,
+     28.607560692913385
     ],
-    "p10": 28.471192913385828,
-    "p90": 28.482981622047244,
+    "p10": 28.56241961417323,
+    "p90": 28.56449245669291,
     "n": 3
    },
    "isl": 2048,
@@ -1725,15 +1725,15 @@
    "first_divergence_index": null,
    "engine_version": "coreai-models ca2aecf, iOS 27.2.1 coreai-pipelined",
    "knobs": {
-    "kv_cache_strategy": "auto",
-    "variant": "coreai-pipelined"
+    "variant": "coreai-pipelined",
+    "kv_cache_strategy": "auto"
    },
    "rounds": 3,
    "repeats": 1,
    "order": "single engine",
-   "session": "2026-12-01T06-13-22",
-   "measured_at": "2026-12-01T06:23:58",
-   "raw": "perf/e2e-raw/2026-12-01T06-13-22_llama-3.2-1b-instruct_iphone-gpu_coreai.jsonl"
+   "session": "2026-12-07T01-26-27",
+   "measured_at": "2026-12-07T01:37:20",
+   "raw": "perf/e2e-raw/2026-12-07T01-26-27_llama-3.2-1b-instruct_iphone-gpu_coreai.jsonl"
   },
   {
    "section": "e2e",
@@ -1894,27 +1894,27 @@
    "impl": "coreai",
    "unit": "ms",
    "ttft": {
-    "value": 2632.736708,
-    "spread": 8.399791999999707,
+    "value": 2659.204584,
+    "spread": 128.8106670000002,
     "round_medians": [
-     2641.103792,
-     2632.704,
-     2632.736708
+     2623.28475,
+     2659.204584,
+     2752.095417
     ],
-    "p10": 2632.704,
-    "p90": 2632.736708,
+    "p10": 2623.28475,
+    "p90": 2659.204584,
     "n": 3
    },
    "tpot": {
-    "value": 32.93931135433071,
-    "spread": 0.4003103622047206,
+    "value": 33.00229724409449,
+    "spread": 0.05597407874016369,
     "round_medians": [
-     33.31321817322834,
-     32.93931135433071,
-     32.91290781102362
+     33.00229724409449,
+     32.99801771653543,
+     33.05399179527559
     ],
-    "p10": 32.91290781102362,
-    "p90": 32.93931135433071,
+    "p10": 32.99801771653543,
+    "p90": 33.00229724409449,
     "n": 3
    },
    "isl": 8192,
@@ -1923,15 +1923,15 @@
    "first_divergence_index": 47,
    "engine_version": "coreai-models ca2aecf, iOS 27.2.1 coreai-pipelined",
    "knobs": {
-    "kv_cache_strategy": "auto",
-    "variant": "coreai-pipelined"
+    "variant": "coreai-pipelined",
+    "kv_cache_strategy": "auto"
    },
    "rounds": 3,
    "repeats": 1,
    "order": "single engine",
-   "session": "2026-12-01T06-13-22",
-   "measured_at": "2026-12-01T06:23:58",
-   "raw": "perf/e2e-raw/2026-12-01T06-13-22_llama-3.2-1b-instruct_iphone-gpu_coreai.jsonl"
+   "session": "2026-12-07T01-26-27",
+   "measured_at": "2026-12-07T01:37:20",
+   "raw": "perf/e2e-raw/2026-12-07T01-26-27_llama-3.2-1b-instruct_iphone-gpu_coreai.jsonl"
   },
   {
    "section": "e2e",
@@ -2084,5 +2084,5 @@
    "raw": "perf/e2e-raw/2026-12-07T00-57-29_llama-3.2-1b-instruct_iphone-gpu.jsonl"
   }
  ],
- "updated": "2026-12-07T01:26:01"
+ "updated": "2026-12-07T01:37:20"
 }

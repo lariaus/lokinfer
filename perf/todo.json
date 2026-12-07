@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-09 06:30",
+ "updated": "2026-12-07 01:50",
  "items": [
   {
    "status": "doing",
@@ -70,11 +70,11 @@
      "title": "L3 Mac E2E: 12/12 #1, ACCEPTED (12-06)"
     },
     {
-     "status": "doing",
-     "title": "iPhone 1B: L1 CLOSED; L2 19 / 19 #1; L3 recorded 12 / 12 #1 vs llama.cpp b13039 + MLX Swift (TTFT x1.11-1.83, TPOT x1.17-1.24 vs the best reference); Core AI rows running"
+     "status": "done",
+     "title": "iPhone 1B: L1 CLOSED; L2 19 / 19 #1; L3 RECORDED 12 / 12 #1 vs llama.cpp b13039 / MLX Swift / Core AI (TTFT x1.11-1.83, TPOT x1.19-1.24 vs the best reference)"
     },
     {
-     "status": "doing",
+     "status": "done",
      "title": "Mac 8B: levers done; new core = user call"
     }
    ]
@@ -403,8 +403,8 @@
    "phases": [
     "L"
    ],
-   "done": 67,
-   "total": 90
+   "done": 70,
+   "total": 92
   }
  ]
 }

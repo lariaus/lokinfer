@@ -2045,3 +2045,4 @@ Night (phone back, autonomous):
 - 2026-12-07 00:55 (iPhone L2 -> L3, 20 min) 19 L2 llama.cpp rows re-recorded on b13039 (no phone gain; L2 stays 19 / 19 #1, x1.07-2.08); two cold-install 10002 launch failures, rerun clean. L3 recorded session started.
 - 2026-12-07 01:15 (iPhone L3, 20 min) L3 run 1 died at MLX Swift install (MlxE2E + CoreAIE2E profiles expired 12-05); both re-signed, harness pre-flight added (0bd6ec6), session relaunched 00:58: round 1 lokinfer #1 on all 6 scenarios vs llama.cpp b13039 + MLX Swift.
 - 2026-12-07 01:26 (iPhone L3, 30 min) L3 recorded: lokinfer #1 on 12 / 12 cells vs llama.cpp b13039 + MLX Swift (TTFT x1.11-1.83, TPOT x1.17-1.24); Core AI rows started.
+- 2026-12-07 01:50 (iPhone L3, 25 min) Core AI E2E recorded; recorded gate: lokinfer #1 on 12 / 12 iPhone 1B cells vs llama.cpp / MLX Swift / Core AI -> L done; T (full test) next.
