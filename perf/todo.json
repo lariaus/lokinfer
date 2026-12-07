@@ -91,7 +91,7 @@
      "title": "T1 all tests: Mac green (own_process fix); iPhone C++ green; iPhone pytest run 2 (8B tests now Mac-only)"
     },
     {
-     "status": "todo",
+     "status": "doing",
      "title": "T2 models + baselines compare"
     },
     {

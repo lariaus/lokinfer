@@ -47,7 +47,10 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     watchdog, then a crash). FIX: every 8B test local_only (f16 / Q8 / Q8_0 / Q4 / Q4_K_M; the phone holds the 1B, as
     test_llama3_e2e already did); own_process no longer execs on --collect-only. Kokoro app47m 36.7 dB = the known,
     accepted phone failure (user 2026-11-07, same value). Run 2 (chunks tests/python+kernels, then tests/models) running
-- [ ] T2 Step 2: models + baselines automatic compare (no listening wait)
+- [~] T2 Step 2: models + baselines automatic compare (no listening wait)
+  - 2026-12-07 Mac halves done alongside the iPhone pytest: Kokoro run 2026-12-07 (inputs byte-identical to 2026-11-29 -> Python refs
+    reused; mac_gpu OK), Qwen-ASR run 2026-12-07 (prepare + python + python_b + mac_gpu OK, same 5 recordings). iPhone halves
+    + compare.py / page.py after the iPhone pytest (one phone job at a time)
 - [ ] T3 Step 3: key models' perf vs v0.0.2 (perf/tags/v0.0.2.json), fix regressions
 - [ ] T4 Step 4: key models vs the latest tag, re-run what the fixes touch
 - [ ] T5 Commit + tag v0.0.3 on next (next becomes the single line of work) + bundle zip to iCloud my-apps/lokinfer/
