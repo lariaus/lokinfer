@@ -175,7 +175,15 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     Result 1 (v0.0.2 tag build, full bench today, unrecorded): x1.05-1.42 vs its own tag values (enc 10s 28.9 vs 21.6,
     decode 60s 13.3 vs 10.3, e2e 30min 140.4 s vs 114.4) = as slow as next's recorded rows -> NOT a code regression;
     a full-bench condition (sustained back-to-back GPU load; bench_qwen3asr_baselines.timeit notes the M2 Max GPU
-    slows 15-40 % under sustained load). next full bench running for the like-for-like table.
+    slows 15-40 % under sustained load).
+    Result 2 (same session, next full bench right after the v0.0.2 one): next / v0.0.2 geomean x0.999 over 30 rows;
+    decode x0.77-1.09 (noise), e2e x0.95-1.05, enc x0.94-1.10, prefill 2-300 s all slower x1.03-1.14 (60 s x1.14)
+    -> interleaved cooled ABBA A/B on prefill 10 / 30 / 60 s + enc 30 / 300 s running (qwen_ab8), then the Qwen GPU
+    basic rest.
+  - 2026-12-07 step-3 sweep FAILURE: iPhone 3B MXFP4 prefill 512 'GPU timeout: a kernel ran too long' (2026-11-28: 314 ms;
+    prefill 16 / 128 fine today, the 5 other 3B formats incl. MXFP8 fine at 512). Suspect: the staged MX4 GEMM
+    (lk_f16t_gemm[_gu]_mx4st_nax, f16.mx_staged rows 17-1024) at > 128 rows, or the MX4 path vs changes since 11-28.
+    Repro queued after the iPhone chain: prefill 512 / 2048 alone, then f16.mx_staged_max_rows=128.
 - [ ] T5 Commit + tag v0.0.3 on next (next becomes the single line of work) + bundle zip to iCloud my-apps/lokinfer/
   - Search online first: pytest-xdist / remote-device test sharding, llama.cpp test-backend-ops on device, MLX test
     layout (for the release-tier runtime)
