@@ -265,12 +265,19 @@ def _install_remote_call():
         from lokinfer.types import BufferType
 
         mut = [i for i, t in enumerate(self.input_types) if isinstance(t, BufferType) and i < len(args)]
+        # Inputs >= 256 KiB go through the phone's content-addressed tensor store (put_tensor: uploaded only when the
+        # phone lacks that sha256; the store persists across sessions) instead of inline every call (T6 on main,
+        # 2026-11-30: kernel tests re-sent the same weights per variant, ~50 GB per iPhone tier; ported 2026-12-07 after
+        # test_real_lm_head re-sent the 600 MB Qwen3-ASR table 24 times).
+        def _inp(a):
+            x = _to_array(a)
+            return dev.put_tensor(x) if isinstance(x, np.ndarray) and x.nbytes >= (256 << 10) else x
         if not mut:
-            outs, _ = dev.run(mid, [_to_array(a) for a in args])
+            outs, _, _ = dev.run2(mid, [_inp(a) for a in args])
         else:  # mutable inputs: written in place on the device (a device tensor each), then copied back
             views = {i: _mutable_view(args[i]) for i in mut}
             dts = {i: _mirror(dev, v, i) for i, v in views.items()}
-            outs, _, _ = dev.run2(mid, [dts[i] if i in dts else _to_array(a) for i, a in enumerate(args)])
+            outs, _, _ = dev.run2(mid, [dts[i] if i in dts else _inp(a) for i, a in enumerate(args)])
             for i, v in views.items():
                 np.copyto(v, dev.read_tensor(dts[i]))
                 _mirror_synced(dts[i], v)
