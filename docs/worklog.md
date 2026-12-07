@@ -2053,3 +2053,4 @@ Night (phone back, autonomous):
 - 2026-12-07 03:15 (T2, 15 min, Mac) Kokoro + Qwen-ASR E2E Mac halves done in parallel with the iPhone pytest; put_tensor test inputs ported from main (test_real_lm_head re-sent a 600 MB table 24x).
 - 2026-12-07 03:45 (T3, 25 min) Mac GPU re-record: Kokoro within x0.94-1.04 of v0.0.2; Qwen3-ASR fused regressed x1.01-1.43 (enc / prefill / decode / e2e) -> T3 investigation (A/B main vs next). iPhone run 3: 1 failure (gqa_opt 25600/20000/64).
 - 2026-12-07 04:00 (T1/T3, 40 min) Qwen A/B main vs next: next <= main in every pair -> no regression, conditions; iPhone run 3 hit 'cannot store blob' (phone storage full of test blobs) -> per-module blob cleanup (88a32ef), run 4 started.
+- 2026-12-07 04:30 (T1) iPhone run 4: kernels green after the blob-storage fix; models: Llama 1B basic long / xlong failures under investigation.

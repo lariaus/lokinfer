@@ -65,6 +65,9 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     every test input) -> 822 run blobs removed (8.95 GB), conftest removes each module's test blobs at module end (88a32ef,
     verified: count unchanged after a q80 run, 14 / 14 pass). Run 4: q80 onward + models + rerun of q4 lm_head_argmax_cert /
     test_attention_gqa_opt (25600/20000/64 failed in run 3, cause unknown, maybe the same storage problem)
+  - Run 4: kernel chunk EXIT 0 (q4 lm_head_argmax_cert + gqa 25600/20000/64 now pass: the storage problem). Models chunk:
+    Kokoro app47m (known, accepted) + Llama 1B BASIC variant greedy long / xlong + logit_bounds long FAILED (traceback at the
+    chunk end; opt variant running)
 - [ ] T4 Step 4: key models vs the latest tag, re-run what the fixes touch
 - [ ] T5 Commit + tag v0.0.3 on next (next becomes the single line of work) + bundle zip to iCloud my-apps/lokinfer/
   - Search online first: pytest-xdist / remote-device test sharding, llama.cpp test-backend-ops on device, MLX test
