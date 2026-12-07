@@ -22990,9 +22990,9 @@
    "device": "iPhone GPU",
    "case": "prefill 2s",
    "impl": "lokinfer fused",
-   "value": 35.2504,
+   "value": 34.9951,
    "unit": "ms",
-   "measured_at": "2026-12-07T16:40:42",
+   "measured_at": "2026-12-07T17:02:41",
    "state": {
     "thermal": "nominal",
     "thermal_start": "nominal",
@@ -23006,9 +23006,9 @@
    "device": "iPhone GPU",
    "case": "prefill 5s",
    "impl": "lokinfer fused",
-   "value": 41.5296,
+   "value": 40.0827,
    "unit": "ms",
-   "measured_at": "2026-12-07T16:40:44",
+   "measured_at": "2026-12-07T17:02:44",
    "state": {
     "thermal": "nominal",
     "thermal_start": "nominal",
