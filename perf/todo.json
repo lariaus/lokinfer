@@ -43,12 +43,12 @@
     {
      "status": "doing",
      "eta_hours": 2.5,
-     "title": "T3f full-test step 3 (every stale lokinfer row): DONE Mac M6 / MNIST / Kokoro CPU / 8B Q8_0 + Q4_K_M / Qwen CPU opt, iPhone M6 / MNIST / Kokoro CPU (cooled leftovers); Mac Qwen CPU basic; iPhone 3B q8 (cooled). Qwen GPU basic failed (rope decorator regression from the Llama port) -> fixed 02f284c, re-run after STT. STT imported (11 rows), Qwen GPU basic enc + prefill <= 300s, 3B q4. iPhone 3B q8_0 / q4_k_m / mxfp8 done; 3B MXFP4 prefill 512 FAILED (GPU timeout, was 314 ms) -> repro queued. RUNNING iPhone Qwen CPU; Mac T4 full bench v0.0.2 vs next -> Qwen GPU basic rest (prefill 1200s, decode, e2e: split off to free the Mac lock for the iPhone)"
+     "title": "T3f full-test step 3 (every stale lokinfer row): DONE Mac M6 / MNIST / Kokoro CPU / 8B Q8_0 + Q4_K_M / Qwen CPU opt + basic / STT (11 rows imported) / Qwen GPU basic enc + prefill <= 300s; iPhone M6 / MNIST / Kokoro CPU / 3B q8 / q4 / q8_0 / q4_k_m / mxfp8 / Qwen CPU (all cooled). Bugs found: rope decorator (fixed 02f284c); 3B MXFP4 prefill 512 GPU timeout (not reproduced in 3 tries, no host leak: footprint 60 MB / gpu 153 MB flat) -> RUNNING cooled MXFP4 re-record; Mac Qwen GPU basic prefill 1200s GPU timeout = the naive basic attention (macOS display watchdog, MLX issue 3267) -> RUNNING row blocks + 100 GFLOP budget test"
     },
     {
      "status": "doing",
      "eta_hours": 1,
-     "title": "T4 vs v0.0.2 (Kokoro + Qwen, Mac / iPhone GPU): Kokoro OK; Qwen iPhone enc 2s +5 % (fix queued); Qwen Mac GPU = PARITY with v0.0.2 (same-session full bench geomean x0.999; ABBA prefill/enc x0.97-1.04): the gap to the tag numbers is the Mac under sustained load. Open: Qwen iPhone enc 2s (fix ready), MXFP4 iPhone timeout"
+     "title": "T4 vs v0.0.2 (Kokoro + Qwen, Mac / iPhone GPU): Kokoro OK; Qwen Mac GPU = PARITY (same-session full bench geomean x0.999; ABBA prefill / enc x0.97-1.04; gap to the tag numbers = Mac under sustained load); open: Qwen iPhone enc 2s +5 % (fix f16.tensor_small_min_rows ready, apply after the timeout work)"
     },
     {
      "status": "todo",

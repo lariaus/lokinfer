@@ -6954,22 +6954,6 @@
   {
    "section": "models",
    "model": "Qwen3-ASR-1.7B",
-   "device": "iPhone CPU",
-   "case": "decode 300s",
-   "impl": "lokinfer fused",
-   "value": 63.9893,
-   "unit": "ms",
-   "measured_at": "2026-11-07T22:42:18",
-   "state": {
-    "thermal": "fair",
-    "thermal_start": "nominal",
-    "low_power_mode": false
-   },
-   "notes": "bench/models/bench_qwen3asr_iphone.py: on-device times (RUN2), optimized f16 graphs, median of 30 runs"
-  },
-  {
-   "section": "models",
-   "model": "Qwen3-ASR-1.7B",
    "device": "Mac GPU",
    "case": "enc 2s",
    "impl": "llama.cpp",
@@ -8402,70 +8386,6 @@
     ]
    },
    "notes": "lokinfer via the remote executor; median of 371 runs after ~1 s warm-up; thermal at start nominal, at end nominal; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
-  },
-  {
-   "section": "models",
-   "model": "Qwen3-ASR-1.7B",
-   "device": "iPhone CPU",
-   "case": "e2e 5s",
-   "impl": "lokinfer fused",
-   "value": 1174.0358,
-   "unit": "ms",
-   "measured_at": "2026-11-14T19:23:49",
-   "state": {
-    "thermal": "fair",
-    "thermal_start": "fair",
-    "low_power_mode": false
-   },
-   "notes": "bench/models/bench_qwen3asr_iphone.py: on-device times (RUN2), optimized f16 graphs, median of 3 runs (sum of the calls' device times); idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
-  },
-  {
-   "section": "models",
-   "model": "Qwen3-ASR-1.7B",
-   "device": "iPhone CPU",
-   "case": "e2e 30s",
-   "impl": "lokinfer fused",
-   "value": 4753.2903,
-   "unit": "ms",
-   "measured_at": "2026-11-14T19:24:12",
-   "state": {
-    "thermal": "fair",
-    "thermal_start": "fair",
-    "low_power_mode": false
-   },
-   "notes": "bench/models/bench_qwen3asr_iphone.py: on-device times (RUN2), optimized f16 graphs, median of 3 runs (sum of the calls' device times); idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
-  },
-  {
-   "section": "models",
-   "model": "Qwen3-ASR-1.7B",
-   "device": "iPhone CPU",
-   "case": "e2e 111s",
-   "impl": "lokinfer fused",
-   "value": 38597.1155,
-   "unit": "ms",
-   "measured_at": "2026-11-14T19:26:40",
-   "state": {
-    "thermal": "serious",
-    "thermal_start": "fair",
-    "low_power_mode": false
-   },
-   "notes": "bench/models/bench_qwen3asr_iphone.py: on-device times (RUN2), optimized f16 graphs, median of 3 runs (sum of the calls' device times); idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
-  },
-  {
-   "section": "models",
-   "model": "Qwen3-ASR-1.7B",
-   "device": "iPhone CPU",
-   "case": "e2e 300s",
-   "impl": "lokinfer fused",
-   "value": 107618.8329,
-   "unit": "ms",
-   "measured_at": "2026-11-14T19:33:51",
-   "state": {
-    "thermal": "serious",
-    "thermal_start": "fair",
-    "low_power_mode": false
-   },
-   "notes": "bench/models/bench_qwen3asr_iphone.py: on-device times (RUN2), optimized f16 graphs, median of 3 runs (sum of the calls' device times); idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
   },
   {
    "section": "models",
@@ -22996,6 +22916,86 @@
     "low_power_mode": false
    },
    "notes": "bench/models/bench_qwen3asr_iphone.py: on-device times (RUN2), optimized f16 graphs, median of 30 runs"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B",
+   "device": "iPhone CPU",
+   "case": "decode 300s",
+   "impl": "lokinfer fused",
+   "value": 65.1194,
+   "unit": "ms",
+   "measured_at": "2026-12-07T08:48:21",
+   "state": {
+    "thermal": "fair",
+    "thermal_start": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_qwen3asr_iphone.py: on-device times (RUN2), optimized f16 graphs, median of 30 runs"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B",
+   "device": "iPhone CPU",
+   "case": "e2e 5s",
+   "impl": "lokinfer fused",
+   "value": 1170.0005,
+   "unit": "ms",
+   "measured_at": "2026-12-07T08:49:56",
+   "state": {
+    "thermal": "nominal",
+    "thermal_start": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_qwen3asr_iphone.py: on-device times (RUN2), optimized f16 graphs, median of 3 runs (sum of the calls' device times)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B",
+   "device": "iPhone CPU",
+   "case": "e2e 30s",
+   "impl": "lokinfer fused",
+   "value": 4928.0641,
+   "unit": "ms",
+   "measured_at": "2026-12-07T08:50:11",
+   "state": {
+    "thermal": "nominal",
+    "thermal_start": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_qwen3asr_iphone.py: on-device times (RUN2), optimized f16 graphs, median of 3 runs (sum of the calls' device times)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B",
+   "device": "iPhone CPU",
+   "case": "e2e 111s",
+   "impl": "lokinfer fused",
+   "value": 36908.4522,
+   "unit": "ms",
+   "measured_at": "2026-12-07T08:51:58",
+   "state": {
+    "thermal": "serious",
+    "thermal_start": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_qwen3asr_iphone.py: on-device times (RUN2), optimized f16 graphs, median of 3 runs (sum of the calls' device times)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3-ASR-1.7B",
+   "device": "iPhone CPU",
+   "case": "e2e 300s",
+   "impl": "lokinfer fused",
+   "value": 104137.0112,
+   "unit": "ms",
+   "measured_at": "2026-12-07T09:01:05",
+   "state": {
+    "thermal": "serious",
+    "thermal_start": "nominal",
+    "low_power_mode": false
+   },
+   "notes": "bench/models/bench_qwen3asr_iphone.py: on-device times (RUN2), optimized f16 graphs, median of 3 runs (sum of the calls' device times)"
   }
  ]
 }

@@ -19,8 +19,11 @@ docs/worklog.md.
 - Done since: Llama 3 Q4_K_M GGUF port (F, 2026-11-28: ahead of llama.cpp on all 16 cases; archive).
 - Llama 3 MXFP8 (G) + MXFP4 (H) done 2026-11-28 (iPhone; archive).
 - **Now (2026-12-07): the v0.0.3 full test (T) on `next`.** T1 all tests + T2 E2E compares done; T3 perf vs v0.0.2:
-  Kokoro Mac + Qwen Mac no regression; iPhone Qwen prefill 2 / 5 s regression (x1.7) root-caused + fix found by A/B
-  (applying next); Kokoro iPhone cooled recheck pending; then T4 vs latest tag, T5 tag + bundle.
+  iPhone Qwen prefill 2 / 5 s regression fixed (runtime options); Kokoro Mac + iPhone at parity. Step 3 (every stale
+  row) done except 3B MXFP4 iPhone (prefill 512 GPU timeout, not reproduced, cooled re-record running) and Mac Qwen
+  GPU basic prefill 1200s + decode / e2e (basic attention GPU timeout, fix under test). Found + fixed: rope_f16_gpu
+  decorator (Qwen GPU basic). T4: Kokoro OK, Qwen Mac = parity (same-session + ABBA); open: Qwen iPhone enc 2 s +5 %
+  (f16.tensor_small_min_rows ready). Then T5 tag + bundle.
 - **L (Llama 3 E2E pipeline) COMPLETE, user-approved**: Mac 8B accepted 2026-12-06/07; iPhone 1B E2E approved
   2026-12-07 ("iphone 1B end to end approved complete": L1 closed, L2 19 / 19 #1, L3 12 / 12 #1). Archived off the dashboard. The old v0.0.3 full test on main (T) was DROPPED
   (user, 2026-12-06: main is too stale after the MLX removal; one branch only): when L is done, the full test + commit
@@ -186,6 +189,22 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     prefill 16 / 128 fine today, the 5 other 3B formats incl. MXFP8 fine at 512). Suspect: the staged MX4 GEMM
     (lk_f16t_gemm[_gu]_mx4st_nax, f16.mx_staged rows 17-1024) at > 128 rows, or the MX4 path vs changes since 11-28.
     Repro queued after the iPhone chain: prefill 512 / 2048 alone, then f16.mx_staged_max_rows=128.
+    Repro on a FRESH host (iphone_wait_nominal restarts LokiHost): prefill 512 312.68 ms / 2048 1301.98 ms, nominal,
+    PASS (11-28: 314.24 / 1361.14) -> not the staged MX4 kernel; the failing host had loaded 3B q8 / q4 / q8_0 /
+    q4_k_m / mxfp8 before. Hypothesis: host memory growth -> weights re-read from flash mid command buffer (MLX issue
+    3803: page-in pushed a command buffer past the watchdog). Probe queued: same host, 3B q8 -> q4 -> mxfp4 prefill
+    512 with dev.memory() (footprint / available / pageins / weights_resident) between them.
+    Probe (MB): fresh footprint 13 / gpu 2 / available 6131; after 3B q8 59 / 153 / 6085; after q4 60 / 153 / 6084;
+    after mxfp4 60 / 153 / 6084 (no growth per model, pressure normal) and MXFP4 prefill 512 PASSED there (313.80 ms,
+    after q8 379.04 / q4 311.44). Capped staged rows (128): 512 356.51 ms (slower: keep 1024). Not reproduced in 3
+    tries -> full cooled MXFP4 re-record (--record --cool-each) running; if it recurs, replay the sweep's exact
+    order (q8_0 / q4_k_m GGUF + mxfp8 before).
+  - 2026-12-07 Mac Qwen GPU BASIC prefill 1200s: 'GPU timeout' too (11-06: 127 s, passed). macOS work budget default
+    0 (no split; iOS 200 GFLOP) -> a 2048-row basic chunk lands in a few command buffers of tens of seconds; since
+    T1 the basic GEMM / GQA attention report work, so a budget now splits them. Test: LOKINFER_GPU_WORK_BUDGET_GFLOP=200.
+    Results: budget 200 alone FAILS; LOKINFER_DEBUG_SKIP_KERNELS=lk_f16_attention_gqa PASSES (59.7 s / call) -> the
+    basic attention. MLX issue 3267: macOS GPU watchdog ('Impacting Interactivity') kills long GPU work while the
+    display is on. Row blocks of 256 (one dispatch each, row0 param) alone: FAILS; + budget 100 GFLOP: running.
 - [ ] T5 Commit + tag v0.0.3 on next (next becomes the single line of work) + bundle zip to iCloud my-apps/lokinfer/
   - Search online first: pytest-xdist / remote-device test sharding, llama.cpp test-backend-ops on device, MLX test
     layout (for the release-tier runtime)

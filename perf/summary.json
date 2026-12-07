@@ -1,6 +1,6 @@
 {
  "measurements": 1256,
- "last_update": "2026-12-07T08:46:03",
+ "last_update": "2026-12-07T09:01:05",
  "total": {
   "won": 296,
   "total": 332
@@ -187,7 +187,7 @@
   "Qwen3-ASR-1.7B|Mac GPU": "2026-12-07T07:44:46",
   "Qwen3-ASR-1.7B|Mac CPU": "2026-12-07T07:32:39",
   "Qwen3-ASR-1.7B|iPhone GPU": "2026-12-07T06:32:49",
-  "Qwen3-ASR-1.7B|iPhone CPU": "2026-12-07T08:46:03",
+  "Qwen3-ASR-1.7B|iPhone CPU": "2026-12-07T09:01:05",
   "Qwen3-ASR-1.7B speech-to-text|Mac GPU": "2026-12-07T07:38:54",
   "Qwen3-ASR-1.7B speech-to-text|Mac CPU": "2026-12-07T07:38:54",
   "Llama-3.1-8B-Instruct|Mac GPU": "2026-12-06T14:01:32",
@@ -2368,55 +2368,55 @@
     "device": "iPhone CPU",
     "case": "decode 300s",
     "unit": "ms",
-    "lokinfer": 63.9893,
+    "lokinfer": 65.1194,
     "lokinfer_impl": "lokinfer fused",
     "reference": 177.625,
     "reference_impl": "llama.cpp",
-    "speedup_pct": 177.6,
+    "speedup_pct": 172.8,
     "status": "best"
    },
    {
     "device": "iPhone CPU",
     "case": "e2e 5s",
     "unit": "ms",
-    "lokinfer": 1174.0358,
+    "lokinfer": 1170.0005,
     "lokinfer_impl": "lokinfer fused",
     "reference": 2815.96,
     "reference_impl": "llama.cpp",
-    "speedup_pct": 139.9,
+    "speedup_pct": 140.7,
     "status": "best"
    },
    {
     "device": "iPhone CPU",
     "case": "e2e 30s",
     "unit": "ms",
-    "lokinfer": 4753.2903,
+    "lokinfer": 4928.0641,
     "lokinfer_impl": "lokinfer fused",
     "reference": 12406.239,
     "reference_impl": "llama.cpp",
-    "speedup_pct": 161.0,
+    "speedup_pct": 151.7,
     "status": "best"
    },
    {
     "device": "iPhone CPU",
     "case": "e2e 111s",
     "unit": "ms",
-    "lokinfer": 38597.1155,
+    "lokinfer": 36908.4522,
     "lokinfer_impl": "lokinfer fused",
     "reference": 61770.633,
     "reference_impl": "llama.cpp",
-    "speedup_pct": 60.0,
+    "speedup_pct": 67.4,
     "status": "best"
    },
    {
     "device": "iPhone CPU",
     "case": "e2e 300s",
     "unit": "ms",
-    "lokinfer": 107618.8329,
+    "lokinfer": 104137.0112,
     "lokinfer_impl": "lokinfer fused",
     "reference": 221474.057,
     "reference_impl": "llama.cpp",
-    "speedup_pct": 105.8,
+    "speedup_pct": 112.7,
     "status": "best"
    },
    {
