@@ -88,7 +88,7 @@
    "sub": [
     {
      "status": "doing",
-     "title": "T1 all tests: Mac green; iPhone: opt all pass; basic kernels now report work (watchdog split), MX basic Mac-only; deploy + rerun"
+     "title": "T1 all tests: Mac green; iPhone: Llama basic long / xlong fixed (work budget), MX basic Mac-only; rerun 3 (Qwen-ASR + MobileNet) running"
     },
     {
      "status": "doing",

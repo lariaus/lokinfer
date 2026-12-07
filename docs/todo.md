@@ -57,7 +57,8 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     basic long / xlong 'GPU timeout' and MX basic 'init: GPU timeout'. Causes: the basic GEMM / GQA attention did not
     report their work, so the iPhone's 200 GFLOP-per-command-buffer budget never split a 2048-row basic prefill (~5
     TFLOP) -> they now call addWork; the MX basic graph dequantizes the whole 3B to f16 at init (~6.4 GB > the phone's
-    ~6.1 GB) -> test_basic_matches_goldens local_only (Mac passes). Deploy + rerun next. Open: host memory growth over
+    ~6.1 GB) -> test_basic_matches_goldens local_only (Mac passes). Deployed (iPhone C++ 89 / 89): basic long +
+    xlong now PASS on the phone; rerun 3 continues (logit bounds, then Qwen-ASR + MobileNetV2 on one host). Open: host memory growth over
     a long session (jetsam at Qwen s111); lokinfer-serve MX basic init timeout on the Mac (in-process passes)
 - [~] T2 Step 2: models + baselines automatic compare (no listening wait)
   - 2026-12-07 Mac halves done alongside the iPhone pytest: Kokoro run 2026-12-07 (inputs byte-identical to 2026-11-29 -> Python refs
