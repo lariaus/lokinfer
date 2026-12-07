@@ -216,3 +216,21 @@ The phone is a scarce resource (user's): only when granted; /tmp/lokinfer-phone-
   GREEDY) / decode graph (certified head) depth 0 / depth 1: s5 32.42 / 29.08 / 28.89, s30 33.40 / 29.54 / 29.44,
   s111 34.74 / 30.85 / 30.64. Tokens identical. P11 = -10.3..-11.6 % per step in-model; queuing ahead (P5) only
   -0.2..-0.7 % more (the step gap is already mostly hidden by early commit): P5 stays opt-in.
+
+## 2026-12-07 · v0.0.3 T3: prefill 2 / 5 s regression x1.7 after the MLX removal · root-caused, fix found (applying)
+- Symptom: re-record vs perf/tags/v0.0.2.json: prefill 2 / 5 s 57.3 / 79.0 ms vs 34.7 / 45.1 (10 / 30 s unchanged).
+- Cause: iphone-gpu still had `f16.swiglu_split rows<=128:split`, tuned (I4.50) for the MLX-derived thin GEMM that the
+  MLX removal deleted; on our own kernels the split path is the slow one (Llama 1B L1 race 2026-12-07: 128-row gate|up
+  chain 15.33 -> 6.11 ms fused). Qwen also lacked Llama's own few-row GEMM keys.
+- Search online first: MLX issue 3661 (skinny-M fp16 GEMM gap), MLX PR 3863 (qmm BM = 16 for small M), tessl split-K
+  thin dispatch rule (K >= 2048, min(M, N) <= 128), Apple Metal performance primitives guide, BaseRT paper.
+- Method: bench/llama_compare/iphone_setting_ab.py, process-level interleaved A/B, 2 rounds, phone cooled per case.
+- Results (ms, prefill 2 / 5 / 10 / 30 s; v0.0.2 34.7 / 45.1 / 63.0 / 141.5):
+  - base 57.3 / 79.2 / 62.7 / 141.5
+  - fused SwiGLU only 39.7 / 48.5 / 62.8 / 142.0; + tensor_tile_swiglu 64x64 39.6 / 47.6 / 61.8 / 138.0
+  - + Llama's few-row keys (thin 2-64, small tile <= 256, split-K >= 129, k64 65-128, few <= 16) 35.2 / 45.9 / 72.1 / 137.9
+  - same with small tile <= 128 rows 35.2 / 45.9 / 62.0 / 137.8 (A/B3 round 1)  <- winner
+  - same without split-K 35.2 / 46.0 / 78.4 / 137.9
+- Lesson: per-model runtime options tuned against a kernel must be re-tuned when that kernel goes; the 149-row case
+  (10 s) is slow on the one-simdgroup small tile, so its row cap matters per model.
+- Tool fix: iphone_setting_ab.py dropped stderr (a variant came back "no result" with no reason): now kept + exit code.

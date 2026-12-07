@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-07 05:50",
+ "updated": "2026-12-07 06:22",
  "items": [
   {
    "status": "doing",
@@ -82,29 +82,50 @@
   {
    "status": "doing",
    "phase": "T",
-   "title": "Full test + v0.0.3 tag on next (after L)",
+   "title": "Full test + v0.0.3 tag on next: T1 + T2 done, T3 (perf vs v0.0.2) in progress",
    "eta_hours": 8,
    "research": "pytest-xdist / remote-device sharding, llama.cpp test-backend-ops, MLX test layout",
    "sub": [
     {
      "status": "done",
-     "title": "T1 all tests: Mac green; iPhone green (Llama basic long fixed, Qwen / MobileNet pass on one host; Kokoro app47m = known, accepted)"
+     "title": "T1 all tests: Mac green; iPhone green (Llama basic long fixed, Qwen / MX basic iPhone-safe; only known Kokoro app47m)"
     },
     {
      "status": "done",
-     "title": "T2 Kokoro + Qwen-ASR E2E: PASS Mac + iPhone"
+     "title": "T2 Kokoro + Qwen-ASR E2E: PASS Mac + iPhone (Kokoro sim 0.997 vs Python 0.997; Qwen 55/55 identical, WER 0)"
+    },
+    {
+     "status": "done",
+     "title": "T3a Kokoro Mac GPU vs v0.0.2: x0.95-1.03 (no regression)"
+    },
+    {
+     "status": "done",
+     "title": "T3b Qwen Mac GPU vs v0.0.2: parity (tag-build A/B: decode within 1 %, prefill / enc within 1-2 %)"
     },
     {
      "status": "doing",
-     "title": "T3 vs v0.0.2: Mac Qwen = parity (tag A/B); iPhone Qwen prefill 2 / 5 s x1.7 -> few-row settings A/B"
+     "eta_hours": 0.5,
+     "title": "T3c Qwen iPhone prefill 2 / 5 s regression x1.7 (57 / 79 ms vs 35 / 45): fix found = fused SwiGLU + few-row keys + small tile <= 128 rows -> 35.2 / 45.9 / 62.0 / 137.8 ms (v0.0.2 34.7 / 45.1 / 63.0 / 141.5); A/B3 round 2 running"
     },
     {
      "status": "todo",
+     "eta_hours": 0.5,
+     "title": "T3d apply the winner to models/qwen3_asr iphone-gpu + Qwen iPhone tests + cooled re-record of the prefill rows"
+    },
+    {
+     "status": "todo",
+     "eta_hours": 0.75,
+     "title": "T3e Kokoro iPhone cooled recheck: real117 / s9f / s9m / s20f / s28f / rand510 (measured warm) + Mac s28f"
+    },
+    {
+     "status": "todo",
+     "eta_hours": 1,
      "title": "T4 vs latest tag"
     },
     {
      "status": "todo",
-     "title": "T5 commit + tag v0.0.3 + bundle"
+     "eta_hours": 1,
+     "title": "T5 commit + tag v0.0.3 + bundle zip to iCloud"
     }
    ]
   },

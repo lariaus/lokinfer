@@ -809,6 +809,14 @@ nsg / commit growth all confirmed as they were; the encoder is 2.5-5.1 % faster 
 (new `f16.steel_big_min_rows`) and a further ~1-2 % with 8 -> 16 CNN chunks per batch (in-model A/B running for the
 defaults). Lesson: re-run old tile choices per graph (encoder vs LM prefill disagree at >= 1024 rows).
 
+Settings tied to a removed kernel (v0.0.3 T3, 2026-12-07): after the MLX removal, Qwen3-ASR iPhone prefill 2 / 5 s ran
+x1.7 slower than v0.0.2 with no code bug: its runtime options still routed <= 128-row SwiGLU to the split path, tuned
+for the deleted MLX-derived thin GEMM. Fused SwiGLU + Llama's few-row keys recovered it, but the small one-simdgroup
+tile (Llama: <= 256 rows) cost +15 % at Qwen's 149-row 10 s case; capped at 128 rows it is ahead of v0.0.2 at 10 / 30 s.
+Lesson: when a kernel goes, grep every model's runtime_options.json for keys that targeted it and re-A/B them per
+model (row caps do not transfer between models); a release's perf compare vs the previous tag catches what per-model
+tests do not.
+
 # General kernel performance optimization
 
 What worked / didn't (Qwen, 2026-11-09 .. 13), beyond the sections above:

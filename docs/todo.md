@@ -18,7 +18,10 @@ docs/worklog.md.
   in Rust.
 - Done since: Llama 3 Q4_K_M GGUF port (F, 2026-11-28: ahead of llama.cpp on all 16 cases; archive).
 - Llama 3 MXFP8 (G) + MXFP4 (H) done 2026-11-28 (iPhone; archive).
-- **Now: the Llama 3 E2E pipeline (L), in the `next` worktree.** The old v0.0.3 full test on main (T) was DROPPED
+- **Now (2026-12-07): the v0.0.3 full test (T) on `next`.** T1 all tests + T2 E2E compares done; T3 perf vs v0.0.2:
+  Kokoro Mac + Qwen Mac no regression; iPhone Qwen prefill 2 / 5 s regression (x1.7) root-caused + fix found by A/B
+  (applying next); Kokoro iPhone cooled recheck pending; then T4 vs latest tag, T5 tag + bundle.
+- Before (L): the Llama 3 E2E pipeline, in the `next` worktree. The old v0.0.3 full test on main (T) was DROPPED
   (user, 2026-12-06: main is too stale after the MLX removal; one branch only): when L is done, the full test + commit
   process restarts from step 1 on top of the latest code (next), and next becomes the single line of work.
 
@@ -88,6 +91,17 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     has none of Llama 1B's own few-row settings. Search online first: MLX issue 3661 (skinny-M fp16 GEMM gap), MLX PR
     3863 (qmm BM=16), tessl split-K thin dispatch (K >= 2048, min(M, N) <= 128). A/B running: base vs Llama's few-row
     set (tensor_thin / small / splitk / few) vs + fused SwiGLU (bench/llama_compare/iphone_setting_ab.py, 2 rounds).
+    A/B results (medians of 2 rounds, ms, prefill 2 / 5 / 10 / 30 s): base 57.3 / 79.2 / 62.7 / 141.5; Llama few-row
+    keys 54.3 / 77.8 / 72.1 / 141.2; + fused SwiGLU 35.2 / 45.9 / 72.1 / 137.9; fused SwiGLU alone 39.7 / 48.5 / 62.8 /
+    142.0; fused + f16.tensor_tile_swiglu 64x64 39.6 / 47.6 / 61.8 / 138.0. Cause #1: Qwen iphone-gpu still had
+    f16.swiglu_split rows<=128:split (tuned for the removed MLX thin GEMM; Llama's 2026-12-07 L1 race found split is
+    now the slow path). The few-row keys cost +15 % at 10 s (149 rows: small tile <= 256 or split-K >= 129) -> A/B3:
+    small tile capped at 128 rows vs no split-K (all with fused + 64x64). Tool fix: iphone_setting_ab.py now keeps
+    stderr / exit code (a variant run returned no result with no reason; rerun alone was fine).
+    A/B3 round 1 (all with fused + 64x64 + few-row keys): small tile <= 256 rows 35.2 / 45.8 / 71.9 / 137.4; small tile
+    <= 128 rows 35.2 / 45.9 / 62.0 / 137.8; no split-K 35.2 / 46.0 / 78.4 / 137.9 -> the 149-row case is slow on the
+    one-simdgroup small tile (split-K helps it); winner = small128 (10 / 30 s now ahead of v0.0.2, 2 / 5 s within
+    1.5-1.8 %). Round 2 running, then apply + tests + cooled re-record.
   - 2026-12-07 Mac GPU (iPhone pytest running alongside): Kokoro 16 cases x0.94-1.04 vs v0.0.2 (real117 / s28f +3 % to
     recheck idle). Qwen3-ASR fused REGRESSED x1.01-1.43 (enc 30s x1.40, prefill 2s x1.43, decode x1.15-1.39, e2e 30s x1.17);
     mlx-removal.md says prefill 30s was not slower right after cdac24a -> a later change (Llama-driven defaults, or the

@@ -16,7 +16,9 @@ for r in range(rounds):
                ".venv/bin/python", "-u", "bench/models/bench_qwen3asr_iphone.py", "--device", "gpu", "--case", *cases]
         if spec:
             cmd += ["--set", *spec.split(",")]
-        out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True).stdout
+        # stderr kept (2026-12-07: a variant's run came back with no result and no reason)
+        p = subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        out = p.stdout + (f"\n[exit {p.returncode}]" if p.returncode else "")
         got = re.findall(r"iPhone GPU (\w+ \d+s): ([0-9.]+) ms", out)
         if not got:
             print(f"{name}: no result\n{out[-800:]}", flush=True)
