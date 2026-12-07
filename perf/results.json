@@ -14510,70 +14510,6 @@
   },
   {
    "section": "models",
-   "model": "Kokoro-82M",
-   "device": "Mac CPU",
-   "case": "word",
-   "impl": "lokinfer basic",
-   "value": 155.0954,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:06:48",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.99
-   }
-  },
-  {
-   "section": "models",
-   "model": "Kokoro-82M",
-   "device": "Mac CPU",
-   "case": "word",
-   "impl": "lokinfer fused",
-   "value": 62.6955,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:06:48",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.99
-   }
-  },
-  {
-   "section": "models",
-   "model": "Kokoro-82M",
-   "device": "Mac CPU",
-   "case": "real28",
-   "impl": "lokinfer basic",
-   "value": 245.0803,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:06:54",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.99
-   }
-  },
-  {
-   "section": "models",
-   "model": "Kokoro-82M",
-   "device": "Mac CPU",
-   "case": "real28",
-   "impl": "lokinfer fused",
-   "value": 77.5103,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:06:54",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.99
-   }
-  },
-  {
-   "section": "models",
    "model": "MNIST MLP",
    "device": "iPhone GPU",
    "case": "B=1",
@@ -14756,38 +14692,6 @@
     ]
    },
    "notes": "lokinfer via the remote executor; median of 5000 runs after ~1 s warm-up; thermal at start nominal, at end nominal"
-  },
-  {
-   "section": "models",
-   "model": "Kokoro-82M",
-   "device": "Mac CPU",
-   "case": "app47f",
-   "impl": "lokinfer basic",
-   "value": 311.6134,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:07:01",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.99
-   }
-  },
-  {
-   "section": "models",
-   "model": "Kokoro-82M",
-   "device": "Mac CPU",
-   "case": "app47f",
-   "impl": "lokinfer fused",
-   "value": 93.4274,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:07:01",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.99
-   }
   },
   {
    "section": "models",
@@ -15352,524 +15256,6 @@
     "thermal": "nominal",
     "load1": 1.99
    }
-  },
-  {
-   "section": "models",
-   "model": "MNIST MLP",
-   "device": "Mac CPU",
-   "case": "B=1",
-   "impl": "lokinfer",
-   "value": 0.0101,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:11:49",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.7
-   }
-  },
-  {
-   "section": "models",
-   "model": "MNIST MLP",
-   "device": "Mac CPU",
-   "case": "B=1",
-   "impl": "lokinfer accelerate",
-   "value": 0.004,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:11:49",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.7
-   }
-  },
-  {
-   "section": "models",
-   "model": "MNIST MLP",
-   "device": "Mac GPU",
-   "case": "B=1",
-   "impl": "lokinfer GPU",
-   "value": 0.1872,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:11:49",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.7
-   }
-  },
-  {
-   "section": "models",
-   "model": "MNIST MLP",
-   "device": "Mac CPU",
-   "case": "B=64",
-   "impl": "lokinfer",
-   "value": 0.0517,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:11:53",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.7
-   }
-  },
-  {
-   "section": "models",
-   "model": "MNIST MLP",
-   "device": "Mac CPU",
-   "case": "B=64",
-   "impl": "lokinfer accelerate",
-   "value": 0.0208,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:11:53",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.7
-   }
-  },
-  {
-   "section": "models",
-   "model": "MNIST MLP",
-   "device": "Mac GPU",
-   "case": "B=64",
-   "impl": "lokinfer GPU",
-   "value": 0.2298,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:11:53",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.7
-   }
-  },
-  {
-   "section": "models",
-   "model": "MNIST MLP",
-   "device": "Mac CPU",
-   "case": "B=1024",
-   "impl": "lokinfer",
-   "value": 0.6236,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:11:56",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.7
-   }
-  },
-  {
-   "section": "models",
-   "model": "MNIST MLP",
-   "device": "Mac CPU",
-   "case": "B=1024",
-   "impl": "lokinfer accelerate",
-   "value": 0.2208,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:11:56",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.7
-   }
-  },
-  {
-   "section": "models",
-   "model": "MNIST MLP",
-   "device": "Mac GPU",
-   "case": "B=1024",
-   "impl": "lokinfer GPU",
-   "value": 0.2035,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:11:56",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.7
-   }
-  },
-  {
-   "section": "models",
-   "model": "ResNet-18",
-   "device": "Mac CPU",
-   "case": "N=1 224x224",
-   "impl": "lokinfer",
-   "value": 4.3064,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:12:01",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.98
-   },
-   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
-  },
-  {
-   "section": "models",
-   "model": "ResNet-18",
-   "device": "Mac GPU",
-   "case": "N=1 224x224",
-   "impl": "lokinfer GPU",
-   "value": 1.5159,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:12:04",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.98
-   },
-   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
-  },
-  {
-   "section": "models",
-   "model": "ResNet-18",
-   "device": "Mac CPU",
-   "case": "N=8 224x224",
-   "impl": "lokinfer",
-   "value": 21.6879,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:12:07",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.98
-   },
-   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
-  },
-  {
-   "section": "models",
-   "model": "ResNet-18",
-   "device": "Mac GPU",
-   "case": "N=8 224x224",
-   "impl": "lokinfer GPU",
-   "value": 7.3915,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:12:10",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.98
-   },
-   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
-  },
-  {
-   "section": "models",
-   "model": "MobileNetV2",
-   "device": "Mac CPU",
-   "case": "N=1 224x224",
-   "impl": "lokinfer",
-   "value": 1.4192,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:12:13",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.98
-   },
-   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
-  },
-  {
-   "section": "models",
-   "model": "MobileNetV2",
-   "device": "Mac GPU",
-   "case": "N=1 224x224",
-   "impl": "lokinfer GPU",
-   "value": 1.0872,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:12:16",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.98
-   },
-   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
-  },
-  {
-   "section": "models",
-   "model": "MobileNetV2",
-   "device": "Mac CPU",
-   "case": "N=8 224x224",
-   "impl": "lokinfer",
-   "value": 6.6699,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:12:19",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.98
-   },
-   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
-  },
-  {
-   "section": "models",
-   "model": "MobileNetV2",
-   "device": "Mac GPU",
-   "case": "N=8 224x224",
-   "impl": "lokinfer GPU",
-   "value": 3.1751,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:12:22",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.98
-   },
-   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
-  },
-  {
-   "section": "models",
-   "model": "DCGAN G",
-   "device": "Mac CPU",
-   "case": "N=1",
-   "impl": "lokinfer",
-   "value": 0.5356,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:12:25",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.98
-   },
-   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
-  },
-  {
-   "section": "models",
-   "model": "DCGAN G",
-   "device": "Mac GPU",
-   "case": "N=1",
-   "impl": "lokinfer GPU",
-   "value": 0.4134,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:12:28",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.98
-   },
-   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
-  },
-  {
-   "section": "models",
-   "model": "DCGAN G",
-   "device": "Mac CPU",
-   "case": "N=64",
-   "impl": "lokinfer",
-   "value": 11.3077,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:12:31",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.98
-   },
-   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
-  },
-  {
-   "section": "models",
-   "model": "DCGAN G",
-   "device": "Mac GPU",
-   "case": "N=64",
-   "impl": "lokinfer GPU",
-   "value": 3.691,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:12:34",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.98
-   },
-   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
-  },
-  {
-   "section": "models",
-   "model": "DCGAN D",
-   "device": "Mac CPU",
-   "case": "N=1",
-   "impl": "lokinfer",
-   "value": 0.3456,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:12:37",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.98
-   },
-   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
-  },
-  {
-   "section": "models",
-   "model": "DCGAN D",
-   "device": "Mac GPU",
-   "case": "N=1",
-   "impl": "lokinfer GPU",
-   "value": 0.5502,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:12:40",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.98
-   },
-   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
-  },
-  {
-   "section": "models",
-   "model": "DCGAN D",
-   "device": "Mac CPU",
-   "case": "N=64",
-   "impl": "lokinfer",
-   "value": 7.9809,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:12:43",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.98
-   },
-   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
-  },
-  {
-   "section": "models",
-   "model": "DCGAN D",
-   "device": "Mac GPU",
-   "case": "N=64",
-   "impl": "lokinfer GPU",
-   "value": 2.869,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:12:46",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.98
-   },
-   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
-  },
-  {
-   "section": "models",
-   "model": "GPT-2 124M",
-   "device": "Mac CPU",
-   "case": "decode P=512",
-   "impl": "lokinfer",
-   "value": 8.112,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:12:55",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.98
-   },
-   "notes": "one decode step at position 512 (512 cached tokens), persistent KV cache"
-  },
-  {
-   "section": "models",
-   "model": "GPT-2 124M",
-   "device": "Mac GPU",
-   "case": "decode P=512",
-   "impl": "lokinfer GPU",
-   "value": 2.0063,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:12:59",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.98
-   },
-   "notes": "one decode step at position 512 (512 cached tokens), persistent KV cache"
-  },
-  {
-   "section": "models",
-   "model": "GPT-2 124M",
-   "device": "Mac CPU",
-   "case": "prefill T=128",
-   "impl": "lokinfer",
-   "value": 27.0281,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:13:02",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.98
-   },
-   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
-  },
-  {
-   "section": "models",
-   "model": "GPT-2 124M",
-   "device": "Mac GPU",
-   "case": "prefill T=128",
-   "impl": "lokinfer GPU",
-   "value": 4.9557,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:13:05",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.98
-   },
-   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
-  },
-  {
-   "section": "models",
-   "model": "GPT-2 124M",
-   "device": "Mac CPU",
-   "case": "prefill T=512",
-   "impl": "lokinfer",
-   "value": 70.6379,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:13:09",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.98
-   },
-   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
-  },
-  {
-   "section": "models",
-   "model": "GPT-2 124M",
-   "device": "Mac GPU",
-   "case": "prefill T=512",
-   "impl": "lokinfer GPU",
-   "value": 14.951,
-   "unit": "ms",
-   "measured_at": "2026-11-29T15:13:12",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.98
-   },
-   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
   },
   {
    "section": "models",
@@ -22225,6 +21611,620 @@
     ]
    },
    "notes": "lokinfer via the remote executor; median of 30 runs after ~1 s warm-up; thermal at start nominal, at end nominal"
+  },
+  {
+   "section": "models",
+   "model": "ResNet-18",
+   "device": "Mac CPU",
+   "case": "N=1 224x224",
+   "impl": "lokinfer",
+   "value": 4.4525,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:45:48",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.04
+   },
+   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "ResNet-18",
+   "device": "Mac GPU",
+   "case": "N=1 224x224",
+   "impl": "lokinfer GPU",
+   "value": 1.3751,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:45:51",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.04
+   },
+   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "ResNet-18",
+   "device": "Mac CPU",
+   "case": "N=8 224x224",
+   "impl": "lokinfer",
+   "value": 21.3107,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:45:54",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.04
+   },
+   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "ResNet-18",
+   "device": "Mac GPU",
+   "case": "N=8 224x224",
+   "impl": "lokinfer GPU",
+   "value": 5.9284,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:45:57",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.04
+   },
+   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "MobileNetV2",
+   "device": "Mac CPU",
+   "case": "N=1 224x224",
+   "impl": "lokinfer",
+   "value": 1.6032,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:46:00",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.04
+   },
+   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "MobileNetV2",
+   "device": "Mac GPU",
+   "case": "N=1 224x224",
+   "impl": "lokinfer GPU",
+   "value": 1.0497,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:46:03",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.04
+   },
+   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "MobileNetV2",
+   "device": "Mac CPU",
+   "case": "N=8 224x224",
+   "impl": "lokinfer",
+   "value": 7.7329,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:46:06",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.04
+   },
+   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "MobileNetV2",
+   "device": "Mac GPU",
+   "case": "N=8 224x224",
+   "impl": "lokinfer GPU",
+   "value": 2.9121,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:46:10",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.04
+   },
+   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "DCGAN G",
+   "device": "Mac CPU",
+   "case": "N=1",
+   "impl": "lokinfer",
+   "value": 0.5385,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:46:13",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.04
+   },
+   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "DCGAN G",
+   "device": "Mac GPU",
+   "case": "N=1",
+   "impl": "lokinfer GPU",
+   "value": 0.414,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:46:16",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.04
+   },
+   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "DCGAN G",
+   "device": "Mac CPU",
+   "case": "N=64",
+   "impl": "lokinfer",
+   "value": 10.7932,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:46:19",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.04
+   },
+   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "DCGAN G",
+   "device": "Mac GPU",
+   "case": "N=64",
+   "impl": "lokinfer GPU",
+   "value": 3.657,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:46:22",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.04
+   },
+   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "DCGAN D",
+   "device": "Mac CPU",
+   "case": "N=1",
+   "impl": "lokinfer",
+   "value": 0.335,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:46:25",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.04
+   },
+   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "DCGAN D",
+   "device": "Mac GPU",
+   "case": "N=1",
+   "impl": "lokinfer GPU",
+   "value": 0.5101,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:46:28",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.04
+   },
+   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "DCGAN D",
+   "device": "Mac CPU",
+   "case": "N=64",
+   "impl": "lokinfer",
+   "value": 8.1423,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:46:31",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.04
+   },
+   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "DCGAN D",
+   "device": "Mac GPU",
+   "case": "N=64",
+   "impl": "lokinfer GPU",
+   "value": 2.4523,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:46:34",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.04
+   },
+   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "GPT-2 124M",
+   "device": "Mac CPU",
+   "case": "decode P=512",
+   "impl": "lokinfer",
+   "value": 8.2431,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:46:43",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.04
+   },
+   "notes": "one decode step at position 512 (512 cached tokens), persistent KV cache"
+  },
+  {
+   "section": "models",
+   "model": "GPT-2 124M",
+   "device": "Mac GPU",
+   "case": "decode P=512",
+   "impl": "lokinfer GPU",
+   "value": 2.0043,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:46:48",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.04
+   },
+   "notes": "one decode step at position 512 (512 cached tokens), persistent KV cache"
+  },
+  {
+   "section": "models",
+   "model": "GPT-2 124M",
+   "device": "Mac CPU",
+   "case": "prefill T=128",
+   "impl": "lokinfer",
+   "value": 28.1986,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:46:51",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.04
+   },
+   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "GPT-2 124M",
+   "device": "Mac GPU",
+   "case": "prefill T=128",
+   "impl": "lokinfer GPU",
+   "value": 5.09,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:46:54",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.04
+   },
+   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "GPT-2 124M",
+   "device": "Mac CPU",
+   "case": "prefill T=512",
+   "impl": "lokinfer",
+   "value": 71.2931,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:46:57",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.04
+   },
+   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "GPT-2 124M",
+   "device": "Mac GPU",
+   "case": "prefill T=512",
+   "impl": "lokinfer GPU",
+   "value": 14.9338,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:47:00",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.04
+   },
+   "notes": "lokinfer, f32; inputs/weights as bench_other_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "MNIST MLP",
+   "device": "Mac CPU",
+   "case": "B=1",
+   "impl": "lokinfer",
+   "value": 0.01,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:47:05",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 3.35
+   }
+  },
+  {
+   "section": "models",
+   "model": "MNIST MLP",
+   "device": "Mac CPU",
+   "case": "B=1",
+   "impl": "lokinfer accelerate",
+   "value": 0.004,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:47:05",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 3.35
+   }
+  },
+  {
+   "section": "models",
+   "model": "MNIST MLP",
+   "device": "Mac GPU",
+   "case": "B=1",
+   "impl": "lokinfer GPU",
+   "value": 0.1871,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:47:05",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 3.35
+   }
+  },
+  {
+   "section": "models",
+   "model": "MNIST MLP",
+   "device": "Mac CPU",
+   "case": "B=64",
+   "impl": "lokinfer",
+   "value": 0.0484,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:47:08",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 3.35
+   }
+  },
+  {
+   "section": "models",
+   "model": "MNIST MLP",
+   "device": "Mac CPU",
+   "case": "B=64",
+   "impl": "lokinfer accelerate",
+   "value": 0.0208,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:47:08",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 3.35
+   }
+  },
+  {
+   "section": "models",
+   "model": "MNIST MLP",
+   "device": "Mac GPU",
+   "case": "B=64",
+   "impl": "lokinfer GPU",
+   "value": 0.2432,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:47:08",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 3.35
+   }
+  },
+  {
+   "section": "models",
+   "model": "MNIST MLP",
+   "device": "Mac CPU",
+   "case": "B=1024",
+   "impl": "lokinfer",
+   "value": 0.5756,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:47:12",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 3.35
+   }
+  },
+  {
+   "section": "models",
+   "model": "MNIST MLP",
+   "device": "Mac CPU",
+   "case": "B=1024",
+   "impl": "lokinfer accelerate",
+   "value": 0.2612,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:47:12",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 3.35
+   }
+  },
+  {
+   "section": "models",
+   "model": "MNIST MLP",
+   "device": "Mac GPU",
+   "case": "B=1024",
+   "impl": "lokinfer GPU",
+   "value": 0.3108,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:47:12",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 3.35
+   }
+  },
+  {
+   "section": "models",
+   "model": "Kokoro-82M",
+   "device": "Mac CPU",
+   "case": "word",
+   "impl": "lokinfer basic",
+   "value": 156.7785,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:47:23",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 3.81
+   }
+  },
+  {
+   "section": "models",
+   "model": "Kokoro-82M",
+   "device": "Mac CPU",
+   "case": "word",
+   "impl": "lokinfer fused",
+   "value": 61.7472,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:47:23",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 3.81
+   }
+  },
+  {
+   "section": "models",
+   "model": "Kokoro-82M",
+   "device": "Mac CPU",
+   "case": "real28",
+   "impl": "lokinfer basic",
+   "value": 258.6982,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:47:30",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 3.81
+   }
+  },
+  {
+   "section": "models",
+   "model": "Kokoro-82M",
+   "device": "Mac CPU",
+   "case": "real28",
+   "impl": "lokinfer fused",
+   "value": 76.9751,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:47:30",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 3.81
+   }
+  },
+  {
+   "section": "models",
+   "model": "Kokoro-82M",
+   "device": "Mac CPU",
+   "case": "app47f",
+   "impl": "lokinfer basic",
+   "value": 318.1436,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:47:36",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 3.81
+   }
+  },
+  {
+   "section": "models",
+   "model": "Kokoro-82M",
+   "device": "Mac CPU",
+   "case": "app47f",
+   "impl": "lokinfer fused",
+   "value": 101.6543,
+   "unit": "ms",
+   "measured_at": "2026-12-07T06:47:36",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 3.81
+   }
   }
  ]
 }

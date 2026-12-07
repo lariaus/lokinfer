@@ -117,6 +117,16 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     Kokoro iPhone GPU recheck, one session per case after a cool-down to nominal (ms, vs v0.0.2): real117 150.67 / 150.32,
     s9f 138.08 / 137.89, s9m 133.13 / 132.52, s20f 328.56 / 328.38, s28f 439.28 / 435.99 (+0.75 %): all at parity; the
     morning's s9f 149 / s9m 196 were warm-phone runs (perfdb kept the cooler rows); rand510 456.35 / 455.50. T3e DONE.
+    A/B4 (3 rounds, enc 2 / 5 / 10 s, prefill 2 s): few-row keys off for the encoder graph only: enc 2 s 9.71 -> 9.18
+    (-5.5 %, v0.0.2 9.29), enc 5 s 13.06 -> 14.03 (+7.4 %), 10 s / prefill 2 s unchanged -> one key helps 5 s (~65 rows),
+    another costs 2 s (~26 rows). A/B5 round 1: thin off 9.73, few off 9.62 (neither) -> stopped; A/B6: encoder small
+    tile off / split-K off / k64 off.
+  - Step 3 as the full-test doc defines it (re-read 2026-12-07): re-run EVERY stale lokinfer row of results.html, all
+    devices (references not re-run). Stale = measured before the MLX removal (2026-12-03): M6 models (ResNet-18,
+    MobileNetV2, DCGAN G / D, GPT-2) + MNIST on Mac CPU / GPU + iPhone CPU / GPU, Kokoro Mac CPU (32) + iPhone CPU (16),
+    Qwen Mac CPU (50) / Mac GPU (27 old) / iPhone CPU (45) / iPhone GPU (14 old) / STT Mac (11), Llama 8B Q4_K_M + Q8_0
+    Mac GPU (16), Llama 3.2 3B 4bit / 8bit / MXFP4 / MXFP8 / Q4_K_M / Q8_0 iPhone GPU (48). Batches <= ~30 min, Mac and
+    iPhone in parallel: Mac batch 1 (M6 + MNIST + Kokoro CPU) running.
   - 2026-12-07 Mac GPU (iPhone pytest running alongside): Kokoro 16 cases x0.94-1.04 vs v0.0.2 (real117 / s28f +3 % to
     recheck idle). Qwen3-ASR fused REGRESSED x1.01-1.43 (enc 30s x1.40, prefill 2s x1.43, decode x1.15-1.39, e2e 30s x1.17);
     mlx-removal.md says prefill 30s was not slower right after cdac24a -> a later change (Llama-driven defaults, or the
