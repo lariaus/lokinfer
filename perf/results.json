@@ -14645,261 +14645,6 @@
   {
    "section": "models",
    "model": "Kokoro-82M",
-   "device": "Mac GPU",
-   "case": "word",
-   "impl": "lokinfer GPU",
-   "value": 26.0954,
-   "unit": "ms",
-   "measured_at": "2026-12-07T05:37:21",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.38
-   },
-   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
-  },
-  {
-   "section": "models",
-   "model": "Kokoro-82M",
-   "device": "Mac GPU",
-   "case": "real28",
-   "impl": "lokinfer GPU",
-   "value": 38.3978,
-   "unit": "ms",
-   "measured_at": "2026-12-07T05:37:21",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.38
-   },
-   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
-  },
-  {
-   "section": "models",
-   "model": "Kokoro-82M",
-   "device": "Mac GPU",
-   "case": "app47f",
-   "impl": "lokinfer GPU",
-   "value": 41.6005,
-   "unit": "ms",
-   "measured_at": "2026-12-07T05:37:21",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.38
-   },
-   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
-  },
-  {
-   "section": "models",
-   "model": "Kokoro-82M",
-   "device": "Mac GPU",
-   "case": "app47m",
-   "impl": "lokinfer GPU",
-   "value": 46.3554,
-   "unit": "ms",
-   "measured_at": "2026-12-07T05:37:21",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.38
-   },
-   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
-  },
-  {
-   "section": "models",
-   "model": "Kokoro-82M",
-   "device": "Mac GPU",
-   "case": "app59f",
-   "impl": "lokinfer GPU",
-   "value": 48.7328,
-   "unit": "ms",
-   "measured_at": "2026-12-07T05:37:21",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.38
-   },
-   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
-  },
-  {
-   "section": "models",
-   "model": "Kokoro-82M",
-   "device": "Mac GPU",
-   "case": "app59m",
-   "impl": "lokinfer GPU",
-   "value": 51.0101,
-   "unit": "ms",
-   "measured_at": "2026-12-07T05:37:21",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.38
-   },
-   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
-  },
-  {
-   "section": "models",
-   "model": "Kokoro-82M",
-   "device": "Mac GPU",
-   "case": "app71f",
-   "impl": "lokinfer GPU",
-   "value": 54.1282,
-   "unit": "ms",
-   "measured_at": "2026-12-07T05:37:21",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.38
-   },
-   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
-  },
-  {
-   "section": "models",
-   "model": "Kokoro-82M",
-   "device": "Mac GPU",
-   "case": "app71m",
-   "impl": "lokinfer GPU",
-   "value": 58.3203,
-   "unit": "ms",
-   "measured_at": "2026-12-07T05:37:21",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.38
-   },
-   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
-  },
-  {
-   "section": "models",
-   "model": "Kokoro-82M",
-   "device": "Mac GPU",
-   "case": "s6f",
-   "impl": "lokinfer GPU",
-   "value": 66.7175,
-   "unit": "ms",
-   "measured_at": "2026-12-07T05:37:21",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.38
-   },
-   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
-  },
-  {
-   "section": "models",
-   "model": "Kokoro-82M",
-   "device": "Mac GPU",
-   "case": "s6m",
-   "impl": "lokinfer GPU",
-   "value": 66.6028,
-   "unit": "ms",
-   "measured_at": "2026-12-07T05:37:21",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.38
-   },
-   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
-  },
-  {
-   "section": "models",
-   "model": "Kokoro-82M",
-   "device": "Mac GPU",
-   "case": "s9f",
-   "impl": "lokinfer GPU",
-   "value": 88.4097,
-   "unit": "ms",
-   "measured_at": "2026-12-07T05:37:21",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.38
-   },
-   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
-  },
-  {
-   "section": "models",
-   "model": "Kokoro-82M",
-   "device": "Mac GPU",
-   "case": "s9m",
-   "impl": "lokinfer GPU",
-   "value": 87.1411,
-   "unit": "ms",
-   "measured_at": "2026-12-07T05:37:21",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.38
-   },
-   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
-  },
-  {
-   "section": "models",
-   "model": "Kokoro-82M",
-   "device": "Mac GPU",
-   "case": "real117",
-   "impl": "lokinfer GPU",
-   "value": 94.3652,
-   "unit": "ms",
-   "measured_at": "2026-12-07T05:37:21",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.38
-   },
-   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
-  },
-  {
-   "section": "models",
-   "model": "Kokoro-82M",
-   "device": "Mac GPU",
-   "case": "s20f",
-   "impl": "lokinfer GPU",
-   "value": 199.3856,
-   "unit": "ms",
-   "measured_at": "2026-12-07T05:37:21",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.38
-   },
-   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
-  },
-  {
-   "section": "models",
-   "model": "Kokoro-82M",
-   "device": "Mac GPU",
-   "case": "rand510",
-   "impl": "lokinfer GPU",
-   "value": 280.5413,
-   "unit": "ms",
-   "measured_at": "2026-12-07T05:37:21",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.38
-   },
-   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
-  },
-  {
-   "section": "models",
-   "model": "Kokoro-82M",
    "device": "iPhone GPU",
    "case": "word",
    "impl": "lokinfer GPU",
@@ -15762,23 +15507,6 @@
     "low_power_mode": false
    },
    "notes": "bench/models/bench_qwen3asr_iphone.py: on-device times (RUN2), optimized f16 graphs, median of 3 runs (sum of the calls' device times)"
-  },
-  {
-   "section": "models",
-   "model": "Kokoro-82M",
-   "device": "Mac GPU",
-   "case": "s28f",
-   "impl": "lokinfer GPU",
-   "value": 255.916,
-   "unit": "ms",
-   "measured_at": "2026-12-07T06:28:28",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.81
-   },
-   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
   },
   {
    "section": "models",
@@ -23015,6 +22743,278 @@
     "load1": 1.63
    },
    "notes": "bench/models/bench_qwen3asr.py (opt graphs, f16): median of 3 runs after 1 warm-up; idle cool-down 8 s before each case (LOKINFER_BENCH_COOL_S)"
+  },
+  {
+   "section": "models",
+   "model": "Kokoro-82M",
+   "device": "Mac GPU",
+   "case": "word",
+   "impl": "lokinfer GPU",
+   "value": 23.0088,
+   "unit": "ms",
+   "measured_at": "2026-12-07T16:28:20",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.64
+   },
+   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
+  },
+  {
+   "section": "models",
+   "model": "Kokoro-82M",
+   "device": "Mac GPU",
+   "case": "real28",
+   "impl": "lokinfer GPU",
+   "value": 32.9722,
+   "unit": "ms",
+   "measured_at": "2026-12-07T16:28:20",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.64
+   },
+   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
+  },
+  {
+   "section": "models",
+   "model": "Kokoro-82M",
+   "device": "Mac GPU",
+   "case": "app47f",
+   "impl": "lokinfer GPU",
+   "value": 37.6763,
+   "unit": "ms",
+   "measured_at": "2026-12-07T16:28:20",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.64
+   },
+   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
+  },
+  {
+   "section": "models",
+   "model": "Kokoro-82M",
+   "device": "Mac GPU",
+   "case": "app47m",
+   "impl": "lokinfer GPU",
+   "value": 41.659,
+   "unit": "ms",
+   "measured_at": "2026-12-07T16:28:20",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.64
+   },
+   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
+  },
+  {
+   "section": "models",
+   "model": "Kokoro-82M",
+   "device": "Mac GPU",
+   "case": "app59f",
+   "impl": "lokinfer GPU",
+   "value": 43.7133,
+   "unit": "ms",
+   "measured_at": "2026-12-07T16:28:20",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.64
+   },
+   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
+  },
+  {
+   "section": "models",
+   "model": "Kokoro-82M",
+   "device": "Mac GPU",
+   "case": "app59m",
+   "impl": "lokinfer GPU",
+   "value": 45.7215,
+   "unit": "ms",
+   "measured_at": "2026-12-07T16:28:20",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.64
+   },
+   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
+  },
+  {
+   "section": "models",
+   "model": "Kokoro-82M",
+   "device": "Mac GPU",
+   "case": "app71f",
+   "impl": "lokinfer GPU",
+   "value": 48.989,
+   "unit": "ms",
+   "measured_at": "2026-12-07T16:28:20",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.64
+   },
+   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
+  },
+  {
+   "section": "models",
+   "model": "Kokoro-82M",
+   "device": "Mac GPU",
+   "case": "app71m",
+   "impl": "lokinfer GPU",
+   "value": 53.4637,
+   "unit": "ms",
+   "measured_at": "2026-12-07T16:28:20",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.64
+   },
+   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
+  },
+  {
+   "section": "models",
+   "model": "Kokoro-82M",
+   "device": "Mac GPU",
+   "case": "s6f",
+   "impl": "lokinfer GPU",
+   "value": 62.4539,
+   "unit": "ms",
+   "measured_at": "2026-12-07T16:28:20",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.64
+   },
+   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
+  },
+  {
+   "section": "models",
+   "model": "Kokoro-82M",
+   "device": "Mac GPU",
+   "case": "s6m",
+   "impl": "lokinfer GPU",
+   "value": 61.1495,
+   "unit": "ms",
+   "measured_at": "2026-12-07T16:28:20",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.64
+   },
+   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
+  },
+  {
+   "section": "models",
+   "model": "Kokoro-82M",
+   "device": "Mac GPU",
+   "case": "s9f",
+   "impl": "lokinfer GPU",
+   "value": 77.7891,
+   "unit": "ms",
+   "measured_at": "2026-12-07T16:28:20",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.64
+   },
+   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
+  },
+  {
+   "section": "models",
+   "model": "Kokoro-82M",
+   "device": "Mac GPU",
+   "case": "s9m",
+   "impl": "lokinfer GPU",
+   "value": 78.8577,
+   "unit": "ms",
+   "measured_at": "2026-12-07T16:28:20",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.64
+   },
+   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
+  },
+  {
+   "section": "models",
+   "model": "Kokoro-82M",
+   "device": "Mac GPU",
+   "case": "real117",
+   "impl": "lokinfer GPU",
+   "value": 88.2045,
+   "unit": "ms",
+   "measured_at": "2026-12-07T16:28:20",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.64
+   },
+   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
+  },
+  {
+   "section": "models",
+   "model": "Kokoro-82M",
+   "device": "Mac GPU",
+   "case": "s20f",
+   "impl": "lokinfer GPU",
+   "value": 192.226,
+   "unit": "ms",
+   "measured_at": "2026-12-07T16:28:20",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.64
+   },
+   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
+  },
+  {
+   "section": "models",
+   "model": "Kokoro-82M",
+   "device": "Mac GPU",
+   "case": "s28f",
+   "impl": "lokinfer GPU",
+   "value": 254.6788,
+   "unit": "ms",
+   "measured_at": "2026-12-07T16:28:20",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.64
+   },
+   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
+  },
+  {
+   "section": "models",
+   "model": "Kokoro-82M",
+   "device": "Mac GPU",
+   "case": "rand510",
+   "impl": "lokinfer GPU",
+   "value": 268.5508,
+   "unit": "ms",
+   "measured_at": "2026-12-07T16:28:20",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.64
+   },
+   "notes": "ALBERT, F0/N, decoder, generator (Winograd convs), iSTFT on the GPU; bench/models/bench_kokoro_gpu.py: median after ~1 s warm-up, >= 30 runs / >= 2 s, lower of two full sweeps"
   }
  ]
 }

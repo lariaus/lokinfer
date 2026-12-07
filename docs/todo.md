@@ -233,6 +233,13 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     v0.0.2; outliers enc 2s +6.7 %, e2e 5s / 30s +4-5 %, decode 1200s x1.26 -> same-session ABBA vs v0.0.2 next; then Mac: one case per process
     after 60 s idle (run alongside the iPhone suite it was contaminated: enc 5s 49.6 ms + memory-guard skips), then the
     Mac correctness re-run, then T5.
+  - 2026-12-07 16:23 status at the 1 % gate (user): 6 rows flagged after the cooled re-record. Mac decode 10s x1.014 /
+    enc 1200s x1.027: next = v002 in a cooled ABBA and per kernel (enc spread = audio_cnn throttling on both builds)
+    -> cool re-record queued (still > 1 % = code fix). Kokoro app47m x1.025 / app59f x1.021: FIX committed 1cbb070,
+    Winograd GEMM without threadgroup memory (wino.mm_bd=2 Mac default, bit-identical, -1.6 % then -7 % in same-build
+    ABBAs; tests 81 + 27 passed) -> re-record running. iPhone prefill 2s / 5s x1.018 / x1.022: v002-vs-next per-kernel
+    iPhone profiles queued after the Mac re-records. Failed tries (diaries): MMA fences, transform RT 2, B per group,
+    TextEncoder during ALBERT. 16:28 Kokoro re-recorded: app47m 41.66 (x0.921), app59f 43.71 (x0.915); vs_tag: 4 flags left (Mac decode 10s, enc 1200s; iPhone prefill 2s, 5s).
   - 2026-12-07 step-3 sweep FAILURE: iPhone 3B MXFP4 prefill 512 'GPU timeout: a kernel ran too long' (2026-11-28: 314 ms;
     prefill 16 / 128 fine today, the 5 other 3B formats incl. MXFP8 fine at 512). Suspect: the staged MX4 GEMM
     (lk_f16t_gemm[_gu]_mx4st_nax, f16.mx_staged rows 17-1024) at > 128 rows, or the MX4 path vs changes since 11-28.
