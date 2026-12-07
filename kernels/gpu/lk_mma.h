@@ -22,6 +22,7 @@
 
 #define LKM_UNROLL _Pragma("clang loop unroll(full)")
 #define LKM_CONST static constant constexpr const
+#define LKM_MMA_HINT() simdgroup_barrier(mem_flags::mem_none)
 
 namespace lkm {
 
@@ -189,12 +190,15 @@ struct BlockMMA {
     LKM_UNROLL
     for (short kk = 0; kk < BK; kk += 8) {
       vec<FragT, 2> a[TM], b[TN];
+      LKM_MMA_HINT();
       LKM_UNROLL
       for (short i = 0; i < TM; ++i)
         a[i] = vec<FragT, 2>(FragT(As[i * TM_stride * A_m]), FragT(As[i * TM_stride * A_m + A_k]));
+      LKM_MMA_HINT();
       LKM_UNROLL
       for (short j = 0; j < TN; ++j)
         b[j] = vec<FragT, 2>(FragT(Bs[j * TN_stride * B_n]), FragT(Bs[j * TN_stride * B_n + B_n]));
+      LKM_MMA_HINT();
       LKM_UNROLL
       for (short i = 0; i < TM; ++i) {
         LKM_UNROLL
@@ -219,14 +223,23 @@ struct BlockMMA {
   template <typename CT, typename Op>
   METAL_FUNC void apply_epilogue(const device CT* C, const int ldc, const int fdc, const thread Op& op) thread {
     C += sm * ldc + sn * fdc;
+    CT cv[TM][TN][2];  // all reads issued before any is used (see apply_epilogue_safe)
+    LKM_UNROLL
+    for (short i = 0; i < TM; ++i) {
+      LKM_UNROLL
+      for (short j = 0; j < TN; ++j) {
+        const int o = i * TM_stride * ldc + j * TN_stride * fdc;
+        cv[i][j][0] = C[o];
+        cv[i][j][1] = C[o + fdc];
+      }
+    }
     LKM_UNROLL
     for (short i = 0; i < TM; ++i) {
       LKM_UNROLL
       for (short j = 0; j < TN; ++j) {
         thread auto& f = Ctile.frag_at(i, j);
-        const int o = i * TM_stride * ldc + j * TN_stride * fdc;
-        f.x = op.apply(f.x, C[o]);
-        f.y = op.apply(f.y, C[o + fdc]);
+        f.x = op.apply(f.x, cv[i][j][0]);
+        f.y = op.apply(f.y, cv[i][j][1]);
       }
     }
   }
@@ -237,16 +250,32 @@ struct BlockMMA {
                                       const thread Op& op) thread {
     C += sm * ldc + sn * fdc;
     dims -= short2(sn, sm);
+    if (dims.x <= 0 || dims.y <= 0) return;
+    // All of this thread's C reads are issued before any is used, and a thread whose fragments are all in range takes
+    // no per-element branch (2026-12-07: the interleaved read / apply with a branch per element made the residual
+    // GEMMs of the Qwen3-ASR encoder 9-13 % slower on the M2 Max than the earlier load-all-then-apply epilogue)
+    const bool full = dims.x > (TN - 1) * TN_stride + 1 && dims.y > (TM - 1) * TM_stride;
+    CT cv[TM][TN][2];
     LKM_UNROLL
     for (short i = 0; i < TM; ++i) {
-      if (i * TM_stride >= dims.y) continue;
+      LKM_UNROLL
+      for (short j = 0; j < TN; ++j) {
+        const int o = i * TM_stride * ldc + j * TN_stride * fdc;
+        const short c0 = j * TN_stride;
+        const bool row = full || i * TM_stride < dims.y;
+        cv[i][j][0] = (row && (full || c0 < dims.x)) ? C[o] : CT(0);
+        cv[i][j][1] = (row && (full || c0 + 1 < dims.x)) ? C[o + fdc] : CT(0);
+      }
+    }
+    LKM_UNROLL
+    for (short i = 0; i < TM; ++i) {
       LKM_UNROLL
       for (short j = 0; j < TN; ++j) {
         thread auto& f = Ctile.frag_at(i, j);
-        const int o = i * TM_stride * ldc + j * TN_stride * fdc;
         const short c0 = j * TN_stride;
-        if (c0 < dims.x) f.x = op.apply(f.x, C[o]);
-        if (c0 + 1 < dims.x) f.y = op.apply(f.y, C[o + fdc]);
+        const bool row = full || i * TM_stride < dims.y;
+        if (row && (full || c0 < dims.x)) f.x = op.apply(f.x, cv[i][j][0]);
+        if (row && (full || c0 + 1 < dims.x)) f.y = op.apply(f.y, cv[i][j][1]);
       }
     }
   }

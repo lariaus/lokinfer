@@ -268,3 +268,28 @@ runtime-gpu.md.
 - Fix: the basic GQA attention now walks the keys in chunks of 2048, one dispatch per chunk, the online softmax state
   (m, l, acc) per (row, head) in a float scratch [T, Hq * (hd + 2)] (compiler-planned, scratch=1). Row blocks reverted.
   Basic tests 166 / 166. Speed: 2048 rows at 14k keys 851 -> 627 ms (36 / 91 ms at 64 / 256 rows).
+
+### 2026-12-07 11:00: the Mac GPU rows vs v0.0.2 = sustained load, measured
+
+- Full back-to-back fused bench (Mac otherwise quiet, display on): enc 2-30 s at the tag values, then drifting up:
+  enc 60 / 111 s x1.16 / 1.19, prefill 2 / 10 / 60 s x1.28 / 1.34 / 1.39 (worse than the 05:37 rows).
+- After 60 s idle, alone: prefill 10 s 58.6 ms (tag 56.4, x1.04), prefill 60 s 276 ms (tag 261, x1.06).
+- So the gap is the GPU slowing under minutes of back-to-back load at thermal 'nominal', not lokinfer (same-session
+  ABBA already gave parity). Protocol for the v0.0.3 rows: one case per process after 60 s idle (as the iPhone's
+  cool-down protocol). The v0.0.2 values are each case's best ever recorded in that tag.
+
+### 2026-12-07 13:30: encoder residual GEMMs regressed after the MLX removal; MMA scheduling hints fix most of it
+
+- Same-session ABBA vs the v0.0.2 build: enc 2 s +4 %, e2e 5 s +4 %, decode 1200 s +6 % (real, not machine state).
+- Serialized per-kernel profiles (prof-lokinfer --serialize; the unserialized tables overlap kernels, GPU busy 113 %):
+  only the two residual GEMMs moved (fc2 + clamp 2.71 -> 3.08 ms x24, out_proj + res 0.83 -> 0.90 ms); GELU / bias
+  GEMMs on the same lk_f16o_gemm_32x32 kernel at parity. The residual GEMMs are the N = 1024 ones: 32 threadgroups,
+  128 (fc2) K steps each, so the per-step latency of the K loop is exposed; the 96-128-threadgroup GEMMs hide it.
+- Tried, no or small effect: load-all-then-apply residual epilogue (-2 %, kept), unchecked epilogue on aligned tiles,
+  f16.gemm_aligned 0/1, f16.gemm_own 0/1, f16.gemm_frag16 0/1 (all +-0.5 %), clamped A rows instead of load_safe in
+  the K loop (-2 % alone, 0 % with the hints, removed), half2 fragment reads from threadgroup memory (0 %, removed).
+- Win: simdgroup_barrier(mem_none) between the A fragment reads, the B fragment reads and the MMAs of each 8-wide K
+  step (the scheduling fence MLX's steel MMA also has; own code): fc2 3.01 -> 2.81 ms, out_proj 0.876 -> 0.82 ms
+  (v0.0.2 0.83), encoder 2 s serialized e2e 8.77 -> 8.48 ms (v0.0.2 8.33). GEMM-family tests 3333 passed.
+- Left: fc2 still +3.5 % (2.81 vs 2.71). Next lever if needed: split-K for the few-threadgroup non-transposed GEMMs
+  with bias / residual / clamp in the reduce (32 threadgroups on a 38-core GPU).

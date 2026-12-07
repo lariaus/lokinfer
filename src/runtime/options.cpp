@@ -180,6 +180,9 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.steel_splitk", "LOKINFER_F16_STEEL_SPLITK", "model",
        "steel f16 GEMMs (transposed B, residual or no epilogue): split K into 2 / 4 slices when the 32x32 grid has "
        "fewer threadgroups than this target and K >= max(M, N); 0 (default) = off"},
+      {"f16.steel_splitk_epi", "LOKINFER_F16_STEEL_SPLITK_EPI", "model",
+       "with f16.steel_splitk: split K also for non-transposed B and for bias / GELU / clamp epilogues (applied in the "
+       "reduce); 0 (default) = off (2026-12-07)"},
       {"f16.attn_prefill_nsg", "LOKINFER_F16_ATTN_PREFILL_NSG", "model",
        "prefill attention (T > 1, lko_flash path): simdgroups per threadgroup (8 query rows each: 1 / 2 / 4 / 8), or a "
        "tune rule on rows (\"rows<=64:1; *:4\"); default 4"},

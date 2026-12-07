@@ -105,14 +105,18 @@ def P(p):
     return np.array([p], np.int64)
 
 
-@pytest.fixture(params=["auto", "tensor"])
+@pytest.fixture(params=["auto", "tensor", "splitk_epi"])
 def gemm_path(request, monkeypatch, device_name):
     """The M > 1 GEMM kernels: the device's own choice, or (Mac in-process only: the env is read by this process's
-    runtime) the tensor-op kernels forced."""
+    runtime) the tensor-op kernels forced, or the steel split-K for [K, N] weights with the epilogue in the reduce
+    (f16.steel_splitk_epi, 2026-12-07)."""
+    if request.param != "auto" and device_name != "mac":
+        pytest.skip("forcing the GEMM kernels needs the in-process runtime (the phone runs tensor ops anyway)")
     if request.param == "tensor":
-        if device_name != "mac":
-            pytest.skip("forcing the GEMM kernels needs the in-process runtime (the phone runs tensor ops anyway)")
         monkeypatch.setenv("LOKINFER_F16_GEMM", "tensor")
+    if request.param == "splitk_epi":
+        monkeypatch.setenv("LOKINFER_F16_STEEL_SPLITK", "512")
+        monkeypatch.setenv("LOKINFER_F16_STEEL_SPLITK_EPI", "1")
     return request.param
 
 
@@ -150,6 +154,7 @@ def test_gemm_opt(m, k, n, gemm_path):
 
 
 EPI_SHAPES = [(1, 2048, 2048), (44, 1024, 4096), (401, 4096, 1024), (1, 4096, 1024), (300, 1024, 1024),
+              (26, 4096, 1024), (26, 1024, 1024), (70, 2048, 520),  # Qwen encoder 2 s fc2 / out_proj; split-K tails
               (1, 1, 1), (3, 17, 5), (33, 31, 65), (1, 33, 7)]
 EPI_SLOW = [(2048, 1024, 4096), (15_600, 4096, 1024)]
 

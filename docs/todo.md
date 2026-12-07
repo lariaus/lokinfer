@@ -28,6 +28,10 @@ docs/worklog.md.
   decorator (Qwen GPU basic). T4: Kokoro OK, Qwen Mac = parity (same-session + ABBA); Qwen iPhone enc 2 s FIXED
   (encoder f16.tensor_small_min_rows=65: -8.1 %, recorded 9.285 vs v0.0.2 9.292). Next: Qwen Mac GPU fused re-record
   (quiet Mac), full correctness re-run (T1 again: code changed since), then T5 tag + bundle.
+  13:30: Qwen Mac fused ABBA showed a REAL gap (enc 2 s / e2e 5 s +4 %, decode 1200 s +6 %): N = 1024 residual GEMMs
+  after the MLX removal; fixed in lkm::BlockMMA (simdgroup_barrier fences, -6.5 % on them); enc 2 s now +1.8 %;
+  ABBA re-run running. Then: cooled re-record of the affected rows, Mac correctness suite, iPhone resume (123 tests
+  + kernel GEMM tests again: lk_mma.h changed) when the phone is back.
 - **L (Llama 3 E2E pipeline) COMPLETE, user-approved**: Mac 8B accepted 2026-12-06/07; iPhone 1B E2E approved
   2026-12-07 ("iphone 1B end to end approved complete": L1 closed, L2 19 / 19 #1, L3 12 / 12 #1). Archived off the dashboard. The old v0.0.3 full test on main (T) was DROPPED
   (user, 2026-12-06: main is too stale after the MLX removal; one branch only): when L is done, the full test + commit
@@ -191,7 +195,12 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     iPhone enc 2 s FIXED 2026-12-07 10:40: A/B8 (3 rounds, process-level) encoder f16.tensor_small_min_rows=65 enc 2 / 5 /
     10 / 30 s -8.1 / -0.2 / +0.1 / +0.1 % -> iphone-gpu default; recorded enc 2 s 9.285 (v0.0.2 9.292), e2e 5 s 702.5
     (703.7, golden). MXFP4 iPhone timeout: not reproduced, re-recorded. vs_tag: no iPhone / Kokoro row flagged; Qwen
-    Mac GPU fused rows (recorded 05:37 under load) flagged x1.06-1.33 -> re-recording with the Mac quiet.
+    Mac GPU fused rows (recorded 05:37 under load) flagged x1.06-1.33; a quiet back-to-back re-record drifted to
+    x1.3-1.4 while cooled single cases are x1.04-1.06 -> iPhone correctness re-run: kernels 8720 passed / 0 failed, models 196 / 319 (only Kokoro
+    app47m, accepted), PAUSED 11:34 (user took the phone; resume: scratchpad t1ios_resume.sh, 123 tests left). Mac cooled re-record: enc / prefill / decode within ~1-3 % of
+    v0.0.2; outliers enc 2s +6.7 %, e2e 5s / 30s +4-5 %, decode 1200s x1.26 -> same-session ABBA vs v0.0.2 next; then Mac: one case per process
+    after 60 s idle (run alongside the iPhone suite it was contaminated: enc 5s 49.6 ms + memory-guard skips), then the
+    Mac correctness re-run, then T5.
   - 2026-12-07 step-3 sweep FAILURE: iPhone 3B MXFP4 prefill 512 'GPU timeout: a kernel ran too long' (2026-11-28: 314 ms;
     prefill 16 / 128 fine today, the 5 other 3B formats incl. MXFP8 fine at 512). Suspect: the staged MX4 GEMM
     (lk_f16t_gemm[_gu]_mx4st_nax, f16.mx_staged rows 17-1024) at > 128 rows, or the MX4 path vs changes since 11-28.

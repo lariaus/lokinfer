@@ -784,6 +784,10 @@ struct OptGemmPsos {
   int steelSwzMb = 0;
   MTL::ComputePipelineState* sk = nullptr;
   MTL::ComputePipelineState* skReduce = nullptr;
+  // f16.steel_splitk_epi = 1 (2026-12-07): split-K also for B = [K, N] (skNn) and for bias / GELU / clamp epilogues
+  // (skReduceEpi), e.g. the Qwen encoder's N = 1024 residual GEMMs (32 threadgroups x 128 K steps on a 38-core GPU)
+  MTL::ComputePipelineState* skNn = nullptr;
+  MTL::ComputePipelineState* skReduceEpi = nullptr;
   MTL::Buffer* skBuf = nullptr;  // shared by every op (dependent dispatches never overlap): kSkBytes of float partials
 };
 constexpr size_t kSkBytes = size_t(36) << 20;  // 2026-11-14: 36 MB (2 planes of 2048 x 2048 floats for the tensor split-K)
@@ -819,6 +823,11 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
     s.skReduce = pc.gpu->pipeline("lk_f16o_sk_reduce");
     s.skBuf = sharedSkBuffer(pc);
     if (!s.sk || !s.skReduce || !s.skBuf) s.skTarget = 0;
+    if (s.skTarget > 0 && kernelSetting(pc, "f16.steel_splitk_epi", "0") == "1") {
+      s.skNn = pc.gpu->pipeline("lk_f16o_gemm_sk_32x32x32_2x2");
+      s.skReduceEpi = pc.gpu->pipeline("lk_f16o_sk_reduce_epi");
+      if (!s.skNn || !s.skReduceEpi) return Status::error("f16.steel_splitk_epi: missing split-K kernels");
+    }
   }
   // Steel tiles: the defaults, or "BMxBNxBK_WMxWN" from f16.steel_big / f16.steel_small (instantiated variants only:
   // f16_fused.metal LKO_GEMM_TILE).
@@ -1171,8 +1180,9 @@ void encodeTensor(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t
 // K >= max(M, N) (MLX's rule), S = 2 / 4 slices of K into float partials, then one reduce (+ residual). False = not
 // applicable (the caller runs the plain GEMM).
 bool encodeSteelSk(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t aOff, const BufRef& b, const Epi& e,
-                   const BufRef& out, uint64_t outOff, int m, int n, int k) {
-  if (s.skTarget <= 0 || e.bias || e.gelu || e.clamp || n % 4) return false;
+                   const BufRef& out, uint64_t outOff, int m, int n, int k, bool tb = true) {
+  const bool epi = e.bias || e.gelu || e.clamp;
+  if (s.skTarget <= 0 || n % 4 || (epi && !s.skReduceEpi) || (!tb && !s.skNn)) return false;
   const int tm = (m + 31) / 32, tn = (n + 31) / 32;
   if (tm * tn >= s.skTarget || k < std::max(m, n)) return false;
   int S = s.skTarget / (tm * tn) >= 4 ? 4 : 2;  // tiles * S ~ the target (MLX: at most a few partitions here)
@@ -1180,14 +1190,31 @@ bool encodeSteelSk(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_
   if (S < 2) return false;
   struct {
     int M, N, K, lda, ldb, tiles_n, tiles_m, k_iters, kc, shift_m;
-  } p{m, n, k, k, k, tn, tm, k / S / 32, k / S, s.shiftM ? 1 : 0};
+  } p{m, n, k, k, tb ? k : n, tn, tm, k / S / 32, k / S, s.shiftM ? 1 : 0};
   g.beginDispatch();
   g.bind(0, static_cast<MTL::Buffer*>(a.mtlBuffer), a.offset + aOff);
   g.bind(1, static_cast<MTL::Buffer*>(b.mtlBuffer), b.offset);
   g.bind(2, s.skBuf, 0);
   g.bindParams(3, &p, sizeof p);
-  g.dispatchThreadgroups(s.sk, u32(tn), u32(tm), u32(S), 128, 1, 1);
+  g.dispatchThreadgroups(tb ? s.sk : s.skNn, u32(tn), u32(tm), u32(S), 128, 1, 1);
   g.addWork(2.0 * m * n * k);
+  if (epi) {
+    struct {
+      uint32_t mn, S, n, flags;
+      float lim;
+    } q{u32(m) * u32(n), u32(S), u32(n),
+        (e.bias ? 1u : 0u) | (e.gelu ? 2u : 0u) | (e.res ? 4u : 0u) | (e.clamp ? 8u : 0u), e.lim};
+    g.beginDispatch();
+    g.bind(0, s.skBuf, 0);
+    const BufRef& rr = e.res ? *e.res : out;
+    g.bind(1, static_cast<MTL::Buffer*>(rr.mtlBuffer), rr.offset);
+    g.bind(2, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset + outOff);
+    const BufRef& bb = e.bias ? *e.bias : out;
+    g.bind(3, static_cast<MTL::Buffer*>(bb.mtlBuffer), bb.offset);
+    g.bindParams(4, &q, sizeof q);
+    g.dispatch(s.skReduceEpi, (uint64_t(m) * n / 4), 1, 1, 256, 1, 1);
+    return true;
+  }
   const uint32_t q[4] = {u32(m) * u32(n), u32(S), e.res ? 1u : 0u, 0u};
   g.beginDispatch();  // a later dispatch reading the partials: barrier by default
   g.bind(0, s.skBuf, 0);
@@ -1234,7 +1261,7 @@ void encodeSteel(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t 
     g.addWork(2.0 * m * n * k);
     return;
   }
-  if (tb && encodeSteelSk(g, s, a, aOff, b, e, out, outOff, m, n, k)) return;
+  if ((tb || s.skNn) && encodeSteelSk(g, s, a, aOff, b, e, out, outOff, m, n, k, tb)) return;
   const int bigMin = s.own[0] && tb ? std::max(s.bigMinRows, s.ownPlainBigMin) : s.bigMinRows;
   const bool big = m >= bigMin && uint64_t((m + 63) / 64) * uint64_t((n + 63) / 64) >= kOptMinTiles64;
   const bool mid = big && s.gemmMid[tb ? 1 : 0] && m < s.midMaxRows && n <= s.midMaxN;

@@ -130,7 +130,12 @@ template <int BM, int BN, int BK, int WM, int WN, bool TB, typename AT = float, 
   const short2 dims = lk_gemm_al ? short2(BN, BM) : short2(tgp_bn, tgp_bm);
   if (p->has_bias) mma_op.apply_epilogue_safe(bias + c_col, 0, 1, dims, LkoAdd());
   if (p->act == 1) mma_op.apply_epilogue(LkoGelu());
-  if (p->has_res) mma_op.apply_epilogue_safe(R + size_t(c_row) * p->ldr + c_col, p->ldr, 1, dims, LkoAdd());
+  if (p->has_res) {  // aligned tile: unchecked residual reads (2026-12-07, Qwen encoder residual GEMMs +9-13 %)
+    if (lk_gemm_al)
+      mma_op.apply_epilogue(R + size_t(c_row) * p->ldr + c_col, p->ldr, 1, LkoAdd());
+    else
+      mma_op.apply_epilogue_safe(R + size_t(c_row) * p->ldr + c_col, p->ldr, 1, dims, LkoAdd());
+  }
   if (p->has_clamp) mma_op.apply_epilogue(LkoClamp{p->lim});
   if (lk_gemm_al)
     mma_op.store_result(D + size_t(c_row) * p->ldd + c_col, p->ldd);
@@ -167,12 +172,13 @@ struct LkF16oSkParams {
   int shift_m;  // as LkF16oGemmParams::shift_m (f16.steel_shift_m)
 };
 
-template <int BM, int BN, int BK, int WM, int WN>
+// TB = false (2026-12-07, f16.steel_splitk_epi): B = [K, N], the slice is B[s*kc:(s+1)*kc, :]
+template <int BM, int BN, int BK, int WM, int WN, bool TB = true>
 [[kernel, max_total_threads_per_threadgroup(WM * WN * 32)]] void lk_f16o_gemm_sk_nt(
     const device half* A [[buffer(0)]], const device half* B [[buffer(1)]], device float* D [[buffer(2)]],
     const constant LkF16oSkParams* p [[buffer(3)]], uint lane [[thread_index_in_simdgroup]],
     uint sg [[simdgroup_index_in_threadgroup]], uint3 tid [[threadgroup_position_in_grid]]) {
-  using gk = lkm::Gemm<half, float, BM, BN, BK, WM, WN, false, true, float>;
+  using gk = lkm::Gemm<half, float, BM, BN, BK, WM, WN, false, TB, float>;
   threadgroup half As[gk::tgp_mem_size_a];
   threadgroup half Bs[gk::tgp_mem_size_b];
   const int tid_y = tid.y, tid_x = tid.x;
@@ -183,8 +189,9 @@ template <int BM, int BN, int BK, int WM, int WN>
   const short skip = short(c_row0 - c_row);
   const short tgp_bm = min(BM, p->M - c_row), tgp_bn = min(BN, p->N - c_col);
   thread typename gk::mma_t mma_op(sg, lane);
-  lko_gemm_tile<gk, BM, BN>(A + size_t(c_row) * p->lda + k0, B + size_t(c_col) * p->ldb + k0, p->lda, p->ldb, As, Bs,
-                            mma_op, tgp_bm, tgp_bn, p->k_iters, 0, sg, lane);
+  const device half* Bt = TB ? B + size_t(c_col) * p->ldb + k0 : B + size_t(k0) * p->ldb + c_col;
+  lko_gemm_tile<gk, BM, BN>(A + size_t(c_row) * p->lda + k0, Bt, p->lda, p->ldb, As, Bs, mma_op, tgp_bm, tgp_bn,
+                            p->k_iters, 0, sg, lane);
   threadgroup_barrier(mem_flags::mem_none);
   device float* Dt = D + size_t(tid.z) * size_t(p->M) * p->N + size_t(c_row) * p->N + c_col;
   if (skip > 0)
@@ -198,6 +205,31 @@ template <int BM, int BN, int BK, int WM, int WN>
                                          const constant LkF16oSkParams*, uint, uint, uint3);
 LKO_GEMM_SK(32, 32, 32, 2, 2)
 #undef LKO_GEMM_SK
+template [[host_name("lk_f16o_gemm_sk_32x32x32_2x2")]] [[kernel]] void lk_f16o_gemm_sk_nt<32, 32, 32, 2, 2, false>(
+    const device half*, const device half*, device float*, const constant LkF16oSkParams*, uint, uint, uint3);
+
+// lk_f16o_sk_reduce with lk_f16o_gemm's full epilogue (2026-12-07, f16.steel_splitk_epi): out = half(clamp(gelu(sum_s
+// D[s] + bias[col]) + res)), each step per flag (1 bias, 2 gelu, 4 res, 8 clamp), in lk_f16o_gemm's order
+struct LkF16oSkEpi {
+  uint mn, S, n, flags;
+  float lim;
+};
+kernel void lk_f16o_sk_reduce_epi(const device float* D [[buffer(0)]], const device half* R [[buffer(1)]],
+                                  device half* out [[buffer(2)]], const device half* bias [[buffer(3)]],
+                                  constant LkF16oSkEpi& p [[buffer(4)]], uint gid [[thread_position_in_grid]]) {
+  const uint i = gid * 4;
+  if (i >= p.mn) return;
+  float4 a = *reinterpret_cast<const device float4*>(D + i);
+  for (uint s = 1; s < p.S; ++s) a += *reinterpret_cast<const device float4*>(D + size_t(s) * p.mn + i);
+  if (p.flags & 1u) {
+    const uint c = i % p.n;  // n % 4 == 0: the 4 elements share a row
+    a += float4(float(bias[c]), float(bias[c + 1]), float(bias[c + 2]), float(bias[c + 3]));
+  }
+  if (p.flags & 2u) a = float4(lko_gelu(a.x), lko_gelu(a.y), lko_gelu(a.z), lko_gelu(a.w));
+  if (p.flags & 4u) a += float4(*reinterpret_cast<const device half4*>(R + i));
+  if (p.flags & 8u) a = clamp(a, -p.lim, p.lim);
+  *reinterpret_cast<device half4*>(out + i) = half4(a);
+}
 
 // out[i] = half(sum_s D[s][i] (+ res[i])) over M * N elements, 4 per thread (N % 4 == 0)
 kernel void lk_f16o_sk_reduce(const device float* D [[buffer(0)]], const device half* R [[buffer(1)]],

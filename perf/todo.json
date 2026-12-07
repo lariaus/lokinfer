@@ -48,7 +48,7 @@
     {
      "status": "doing",
      "eta_hours": 1,
-     "title": "T4 vs v0.0.2 (Kokoro + Qwen, Mac / iPhone GPU): Kokoro OK; Qwen iPhone enc 2s FIXED (encoder f16.tensor_small_min_rows=65, -8.1 %, 9.285 vs 9.292 ms); Qwen Mac GPU = PARITY in same-session A/Bs, but the recorded rows (05:37, under load) are x1.06-1.33 vs the tag -> RUNNING a quiet-Mac re-record",
+     "title": "T4 vs v0.0.2 (Kokoro + Qwen, Mac / iPhone GPU): 13:30 Qwen Mac fused ABBA = REAL gap (enc 2s / e2e 5s +4 %, decode 1200s +6 %): N=1024 residual GEMMs after the MLX removal, fixed with MMA scheduling fences (-6.5 % on them, enc 2s now +1.8 %), ABBA re-run running; earlier: Kokoro OK; Qwen iPhone enc 2s FIXED (encoder f16.tensor_small_min_rows=65, -8.1 %, 9.285 vs 9.292 ms); Qwen Mac GPU = PARITY in same-session A/Bs, but the recorded rows (05:37, under load) are x1.06-1.33 vs the tag ; back-to-back rows drift to x1.3-1.4, cooled single cases x1.04-1.06 (GPU under sustained load) -> iPhone correctness re-run: kernels 8720 passed / 0 failed; models 196 / 319 done (only Kokoro app47m, accepted) then PAUSED 11:34 (user took the phone; resume = 123 remaining tests); Mac cooled re-record (60 s idle per case): enc / prefill / decode within ~1-3 % of v0.0.2 (prefill 300s +3 %), outliers enc 2s +6.7 %, e2e 5s / 30s +4-5 %, decode 1200s x1.26 -> same-session ABBA vs the v0.0.2 build queued; then (Mac) the cooled re-record (60 s idle per case; alongside the iPhone suite it was contaminated: enc 5s 49.6 ms, memory-guard skips), then the Mac correctness re-run",
      "eta_hours": 1,
      "title": "T5 commit + tag v0.0.3 + bundle zip to iCloud"
     }
