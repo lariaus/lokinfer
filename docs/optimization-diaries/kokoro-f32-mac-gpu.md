@@ -48,3 +48,9 @@ kernels/cpu/kokoro_lstm.cpp header (LSTM split per direction: tried 2026-11-01, 
   Microbench (dependent steps, H = 256): Accelerate sgemv NoTrans 8.5-10.4 us / step vs the NEON transposed gemvT4
   26.5-27.2 us -> Accelerate (AMX) is already the fast path; no cheap LSTM win. Search: no published M2 sgemv
   small-shape numbers (ruvllm notes NEON for small dims, not true here).
+- Try 3: Winograd input transform with 2 tiles per thread (lk_wino_tf_lc RT = 2: 10 loads + snake activations for 2
+  tiles instead of 12), opt-in wino.tf_rt. Same-build A/B: RT 1 46.52 / 48.68 ms, RT 2 48.02 / 49.89 and 47.98 /
+  50.05 (+3 %). FAILED (occupancy, as RT 4 in round 1), reverted. Search: Winograd transform tuning papers (Yan PPoPP'20,
+  Im2col-Winograd, WinRS) give no tiles-per-thread numbers for this kernel.
+- Also measured: 120 s idle before a run does not restore the tag speed (v002 46.48, next 46.27 ms).
+- Three local tries without a win -> back online before the next try (rule).

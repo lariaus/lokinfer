@@ -54,6 +54,13 @@ docs/worklog.md.
   ABBA x2 16.23 vs 16.45 ms (-1.3 %, x0.989 vs tag); decode-tr tests gained the Qwen 1200s shape; tests + Qwen model tests
   queued, then the cooled re-record of the flagged Mac Qwen rows. Kokoro: profiles show parity per kernel (code unchanged);
   fix try 1 = MMA scheduling fences in the Winograd GEMM loop, build OK, Kokoro ABBA vs v002 running.
+  15:44 Kokoro: try 1 fences NEUTRAL (reverted); try 2 CPU LSTM: Accelerate sgemv already 3x NEON, no AMX contention
+  (no win); try 3 Winograd transform 2 tiles / thread +3 % (reverted); 120 s idle does not restore the tag speed.
+  Research (f32 GEMM on Apple GPUs): MFA reaches ~80 % of f32 peak on M1 Max with simdgroup_async_copy double-buffered
+  tiles (+18 % on M1 / M2), 48x48x24 tiles, 6 threadgroups / core -> try 4: async-copy loads in lk_wino_mm (same tile
+  and BK = bit-identical). Qwen: cooled re-record of the 17 flagged Mac rows running (decode-tr default committed).
+  15:53 cooled re-record: flags 21 -> 7 (decode 1200s x0.994 fixed). Open: Mac decode 10s x1.014, enc 1200s x1.027 (noisy, ABBA
+  queued), e2e 30min (recording), Kokoro app47m / app59f, iPhone prefill 2s / 5s.
     Search online first (done): split-KV flash decoding + LSE merge (mlx-mfa Flash Decoding; arXiv 2610.31479)
   Then: cooled re-record of the affected rows, Mac correctness suite, iPhone resume (123 tests
   + kernel GEMM tests again: lk_mma.h changed) when the phone is back.
