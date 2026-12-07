@@ -332,3 +332,8 @@ runtime-gpu.md.
   before v0.0.2, no recorded reason), 7-7.7 TF/s at enc 1200s (M ~ 15.6k rows). Research (this afternoon's pass): MLX's
   steel default on M2 Max is 64x64x16 with 4x4 fragments per simdgroup; bigger tiles = fewer loads per MMA. A/B:
   encoder big tile from 1536 rows vs never, enc 30 / 300 / 1200 s, ABBA x2 cooled, queued after the 8B tests.
+- 16:44 encoder 64x64 tile from 1536 rows (ABBA x2, COOL_S=8; arms in order base / big / big / base / base / big ...):
+  enc 1200s base 2257 / 2218 / 2241 vs big 1991 / 2006 / 2178 ms (-3..-11 %); enc 300s base 567 (cold first) / 447 / 447
+  vs big 507 / 456 / 456 (+2 %); enc 30s base 51.7 (cold) / 47.5 / 47.9 vs big 49.1 / 49.4 / 49.3 (+3 %). The big tile
+  wins only on the largest GEMMs (enc 1200s, M ~ 15.6k rows) since the own GEMM core replaced the borrowed one (the
+  32x32-everywhere rule dates from 2026-11-14 on the old core). Next: big tile from 8192 rows only, A/B on enc 300s / 1200s.

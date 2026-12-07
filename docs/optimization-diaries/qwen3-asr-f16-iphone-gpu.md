@@ -266,3 +266,13 @@ The phone is a scarce resource (user's): only when granted; /tmp/lokinfer-phone-
   the 90-row GEMMs on the thin kernel instead of the 32x32 small tile. Adopted for the LM (f16.tensor_thin 2-128,
   shift 1), encoder pinned to its old 2-64 / no shift (encoder: scoped keys). Prefill 2s still ~x1.018 -> needs a
   kernel change; research pass running (MLX gemm_thin_nax / llama.cpp small-batch / Metal 4 tensor-op GEMM shapes).
+- Recorded with the new default: prefill 2s 35.25 ms (x1.017), 5s 41.53 (x0.922); enc 2s / 5s 9.31 / 13.12 (unchanged).
+- Research pass (agent; MLX matmul.cpp case 2 + steel_gemm_thin_nax.h + PRs 4640 / 4654, Apple MPP Programming Guide
+  2.3.x, llama.cpp mul_mm_tensor.metal, metalBLAS flipt.h): our thin kernel = MLX's design except K split: MLX ks = 4
+  (128 threads) at M < 2048, ours 2 (T3 tuning). Ranked levers: K split 4; BK 128 (Apple guide: "BK == 128 is a good
+  starting point" on M5); one threadgroup over all rows; software prefetch only if under-occupied. A/B: plain ks 4,
+  SwiGLU ks 1, both (2 rounds).
+- K-split A/B (2 rounds): base 35.26 / 41.48 ms; plain ks 4 +0.8 / +8.3 %; SwiGLU ks 1 +2.4 / -1.2 %; both +3.0 / +7.0 %.
+  FAILED (MLX's ks 4 does not transfer: our 2 is right on the A20). Next (code, opt-in): thin BK 128 (Apple MPP guide)
+  and RB 2 (both 32-row blocks of a 64-row band in one threadgroup, reading each weight chunk together) - deploy + A/B
+  queued after the Mac encoder A/B.
