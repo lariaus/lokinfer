@@ -4,6 +4,7 @@ docs/impl-notes/llama3-f16-port-plan.md, the rules of docs/correctness-testing.m
 Tokens: lokinfer's greedy tokens equal the reference sequence (torch f16) or the first difference is at a position
 where the float64 reference's top-2 gap is < 0.05 (a near-tie: any correct f16 implementation may take either).
 Needs the golden files (~/.cache/lokinfer/llama3/ref) and the folded weights (models.llama3.model.load_weights)."""
+import os
 import sys
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from models.llama3 import model as M  # noqa: E402
 REF = Path.home() / ".cache" / "lokinfer" / "llama3" / "ref"
 NEAR_TIE = 0.05
 slow = pytest.mark.slow
+GPU_TARGET = os.environ.get("LOKINFER_TEST_GPU_TARGET", "mac-gpu")  # conftest: the device under test
 
 
 def _golden(size, case):
@@ -37,7 +39,7 @@ def gen_1b(request):
     if not Path(M.WEIGHTS_DIR.format(size="1b"), "DONE").exists():
         pytest.skip("no folded 1B weights (models.llama3.model.fold_checkpoint('1b'))")
     sd = M.load_weights("1b")
-    gen = M.build_generate(sd, "1b", "gpu", variant=request.param, options=M.runtime_options("mac-gpu"))
+    gen = M.build_generate(sd, "1b", "gpu", variant=request.param, options=M.runtime_options(GPU_TARGET))
     del sd
     yield gen
     del gen
@@ -63,7 +65,7 @@ def gen_8b():
     # loaded its own copy and the 8-bit tests theirs (2026-11-29 full test: pytest at 30 GB, 14.6 GB of swap)
     if not Path(M.WEIGHTS_DIR.format(size="8b"), "DONE").exists():
         pytest.skip("no folded 8B weights (models.llama3.model.fold_checkpoint('8b'))")
-    gen = M.build_generate(M.load_weights("8b"), "8b", "gpu", variant="opt", options=M.runtime_options("mac-gpu"))
+    gen = M.build_generate(M.load_weights("8b"), "8b", "gpu", variant="opt", options=M.runtime_options(GPU_TARGET))
     yield gen
     del gen
     import gc
@@ -92,7 +94,7 @@ def test_certified_head_decode(size, case):
     if not Path(M.WEIGHTS_DIR.format(size=size), "DONE").exists():
         pytest.skip(f"no folded {size} weights")
     sd = M.load_weights(size)
-    o = M.runtime_options("mac-gpu")
+    o = M.runtime_options(GPU_TARGET)
     try:
         gen = M.build_generate(sd, size, "gpu", "opt", options=o)
         dec = M.build_generate(sd, size, "gpu", "opt", options=o, token_io=True)
@@ -191,7 +193,7 @@ def gen_8b_q8_basic():
         sd = M.load_weights_q8("8b-q8")
     except Exception as e:  # no checkpoint in the HF cache
         pytest.skip(f"no 8-bit checkpoint: {e}")
-    gen = M.build_generate(sd, "8b-q8", "gpu", "basic", options=M.runtime_options("mac-gpu"))
+    gen = M.build_generate(sd, "8b-q8", "gpu", "basic", options=M.runtime_options(GPU_TARGET))
     yield gen
     del gen, sd
     import gc
@@ -227,12 +229,12 @@ def sd_8b_q8_opt():
 
 @pytest.fixture(scope="module")
 def gen_8b_q8_opt(sd_8b_q8_opt):
-    return M.build_generate(sd_8b_q8_opt, "8b-q8", "gpu", "opt", options=M.runtime_options("mac-gpu"))
+    return M.build_generate(sd_8b_q8_opt, "8b-q8", "gpu", "opt", options=M.runtime_options(GPU_TARGET))
 
 
 @pytest.fixture(scope="module")
 def dec_8b_q8_opt(sd_8b_q8_opt):
-    return M.build_generate(sd_8b_q8_opt, "8b-q8", "gpu", "opt", options=M.runtime_options("mac-gpu"), token_io=True)
+    return M.build_generate(sd_8b_q8_opt, "8b-q8", "gpu", "opt", options=M.runtime_options(GPU_TARGET), token_io=True)
 
 
 @pytest.mark.local_only  # the 8B is the Mac target

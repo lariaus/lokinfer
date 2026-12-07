@@ -128,6 +128,9 @@ void runGemm(ExecCtx& ctx, const KernelArgs& a) {
   if (m == 0 || n == 0) return;
   encodeGemm(*ctx.gpu, psoOf(a), a.bufs[0], 0, a.bufs[1], Bias ? &a.bufs[2] : nullptr, a.bufs[Bias ? 3 : 2], 0, m, n,
              k);
+  // the work budget (gpu.work_budget_gflop) splits long prefills into short command buffers: the basic kernels report
+  // their work too (2026-12-07: iPhone 1B basic, a 2048-row chunk tripped the GPU watchdog)
+  ctx.gpu->addWork(2.0 * m * n * k);
 }
 
 // ptrs: x, table, out. ints: x(T, D), table(V, D), out(1, V)
@@ -507,6 +510,8 @@ void runAttentionGqa(ExecCtx& ctx, const KernelArgs& a) {
   for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
   g.bindParams(5, &p, sizeof p);
   g.dispatchThreadgroups(psoOf(a), u32((t + 3) / 4), qHeads, 1, 128, 1, 1);
+  // causal: row i attends pos + i + 1 keys; QK^T + PV = 4 * head_dim FLOPs per (row, key, head) (see runGemm)
+  g.addWork(4.0 * hd * qHeads * double(t) * (double(pos) + 0.5 * double(t + 1)));
 }
 
 // ptrs: kc, vc, k, v, pos. ints: kc(cap, D), vc(cap, D), k(T, D), v(T, D), pos(1)

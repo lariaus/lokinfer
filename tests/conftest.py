@@ -347,6 +347,10 @@ def _install_remote_call():
 
 
 def pytest_configure(config):
+    # the runtime-options target of the device under test (models/*/runtime_options.json): the iPhone's GPU is several
+    # times slower than the Mac's, so the Mac's settings (one command buffer per 1000 GFLOP of work, no early commit)
+    # trip the iPhone GPU watchdog on the basic variants' long prefills (2026-12-07, v0.0.3 T1)
+    os.environ["LOKINFER_TEST_GPU_TARGET"] = "iphone-gpu" if config.getoption("--device") == "iphone" else "mac-gpu"
     config.addinivalue_line("markers", "local_only: never runs on --device=iphone / serve (Mac-only tooling)")
     config.addinivalue_line("markers", "long: very long (minutes to an hour); runs only with --run-long")
     config.addinivalue_line("markers", "own_process: needs (nearly) the whole GPU working set: in a mixed run it is held "

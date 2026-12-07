@@ -5,7 +5,7 @@ own module so two 8B weight sets are never alive together (module-scoped fixture
 through dequant_q4k / dequant_q6k; opt: the fused *_q4k_opt / *_q6k_opt (per matrix) ops on the folded file; the token-io decode graph (certified head)."""
 import pytest
 
-from test_llama3 import M, _check_logit_bounds, _check_tokens, _golden, slow
+from test_llama3 import GPU_TARGET, M, _check_logit_bounds, _check_tokens, _golden, slow
 
 # the 8B is the Mac target (the phone holds the 1B; 2026-12-07 phone release tier: TestF16_8B hit the GPU watchdog)
 pytestmark = pytest.mark.local_only
@@ -21,7 +21,7 @@ def gen_basic():
         sd = M.load_weights_gguf(SIZE)
     except Exception as e:  # no checkpoint in the HF cache
         pytest.skip(f"no Q4_K_M GGUF fold: {e}")
-    gen = M.build_generate(sd, SIZE, "gpu", "basic", options=M.runtime_options("mac-gpu"))
+    gen = M.build_generate(sd, SIZE, "gpu", "basic", options=M.runtime_options(GPU_TARGET))
     yield gen
     del gen, sd
     import gc
@@ -51,12 +51,12 @@ def sd_opt():
 
 @pytest.fixture(scope="module")
 def gen_opt(sd_opt):
-    return M.build_generate(sd_opt, SIZE, "gpu", "opt", options=M.runtime_options("mac-gpu"))
+    return M.build_generate(sd_opt, SIZE, "gpu", "opt", options=M.runtime_options(GPU_TARGET))
 
 
 @pytest.fixture(scope="module")
 def dec_opt(sd_opt):
-    return M.build_generate(sd_opt, SIZE, "gpu", "opt", options=M.runtime_options("mac-gpu"), token_io=True)
+    return M.build_generate(sd_opt, SIZE, "gpu", "opt", options=M.runtime_options(GPU_TARGET), token_io=True)
 
 
 @pytest.mark.parametrize("case", [pytest.param(c, marks=slow) for c in ("short", "medium")])

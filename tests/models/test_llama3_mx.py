@@ -3,6 +3,7 @@ graphs (prefill + the token-io decode) on the Mac GPU against the float64-checke
 --format mxfp8 / mxfp4). The iPhone runs the same graphs through bench/models/bench_llama3_iphone.py's verify.
 
 Slow tier (--run-slow): folds the checkpoint once (~3 / 1.6 GB) and builds 3B graphs."""
+import os
 import sys
 from pathlib import Path
 
@@ -15,6 +16,7 @@ sys.path.insert(0, str(ROOT / "bench"))
 sys.path.insert(0, str(ROOT / "bench" / "models"))
 
 pytestmark = pytest.mark.slow  # conftest: runs with --run-slow
+GPU_TARGET = os.environ.get("LOKINFER_TEST_GPU_TARGET", "mac-gpu")  # conftest: the device under test
 NEAR_TIE = 0.05  # a first difference is accepted only where the float64 top-2 margin is below this
 
 
@@ -41,19 +43,22 @@ def test_opt_token_io_matches_goldens(size_sd, case):
     import bench_llama3_baselines as B
     size, sd = size_sd
     g = B.golden_of(size, case)
-    opts = M.runtime_options("mac-gpu")
+    opts = M.runtime_options(GPU_TARGET)
     gen = M.build_generate(sd, size, "gpu", "opt", options=opts)
     dec = M.build_generate(sd, size, "gpu", "opt", options=opts, token_io=True)
     toks = M.greedy_dec(gen, dec, g["prompt"], len(g["tokens"]), kv=M.kv_cache(size, len(g["prompt"]) + len(g["tokens"]), "gpu"))
     _check(toks, g, f"{size} opt {case}")
 
 
+# Mac only: the basic graph dequantizes every weight to f16 at init (~6.4 GB for the 3B), more than the iPhone's
+# ~6.1 GB process budget (2026-12-07 v0.0.3 T1: 'init: GPU timeout' there); the iPhone runs the opt graph's tests
+@pytest.mark.local_only
 def test_basic_matches_goldens(size_sd):
     from models.llama3 import model as M
     import bench_llama3_baselines as B
     size, sd = size_sd
     g = B.golden_of(size, "short")
-    gen = M.build_generate(sd, size, "gpu", "basic", options=M.runtime_options("mac-gpu"))
+    gen = M.build_generate(sd, size, "gpu", "basic", options=M.runtime_options(GPU_TARGET))
     toks = M.greedy(gen, g["prompt"], len(g["tokens"]), kv=M.kv_cache(size, len(g["prompt"]) + len(g["tokens"]), "gpu"))
     _check(toks, g, f"{size} basic short")
 

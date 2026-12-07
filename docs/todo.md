@@ -47,6 +47,18 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     watchdog, then a crash). FIX: every 8B test local_only (f16 / Q8 / Q8_0 / Q4 / Q4_K_M; the phone holds the 1B, as
     test_llama3_e2e already did); own_process no longer execs on --collect-only. Kokoro app47m 36.7 dB = the known,
     accepted phone failure (user 2026-11-07, same value). Run 2 (chunks tests/python+kernels, then tests/models) running
+  - 2026-12-07 runs 3 / 4: phone storage filled with test blobs ('cannot store blob', 147 failures) -> conftest removes
+    each module's test blobs. Run 4: kernels green (1731 passed); models 251 passed / 23 failed / 1 error. Fresh-host
+    reruns pass MobileNetV2 gpu-1-224-224 and Qwen-ASR gpu s111 / s300 (in the long run the host was jetsam-killed
+    at s111 -> 16 Qwen GPU failures are host-death fallout). Real: Llama 1B basic long / xlong 'GPU timeout' and
+    Llama 3B mxfp8 / mxfp4 basic all-zero tokens: the tests compiled with the MAC runtime options (1000 GFLOP per
+    command buffer, no early commit) on the iPhone -> FIX: conftest sets LOKINFER_TEST_GPU_TARGET (iphone-gpu on
+    --device=iphone), the Llama tests use it. Rerun 2 (iPhone target): opt 8 / 8, basic short / medium pass, still
+    basic long / xlong 'GPU timeout' and MX basic 'init: GPU timeout'. Causes: the basic GEMM / GQA attention did not
+    report their work, so the iPhone's 200 GFLOP-per-command-buffer budget never split a 2048-row basic prefill (~5
+    TFLOP) -> they now call addWork; the MX basic graph dequantizes the whole 3B to f16 at init (~6.4 GB > the phone's
+    ~6.1 GB) -> test_basic_matches_goldens local_only (Mac passes). Deploy + rerun next. Open: host memory growth over
+    a long session (jetsam at Qwen s111); lokinfer-serve MX basic init timeout on the Mac (in-process passes)
 - [~] T2 Step 2: models + baselines automatic compare (no listening wait)
   - 2026-12-07 Mac halves done alongside the iPhone pytest: Kokoro run 2026-12-07 (inputs byte-identical to 2026-11-29 -> Python refs
     reused; mac_gpu OK), Qwen-ASR run 2026-12-07 (prepare + python + python_b + mac_gpu OK, same 5 recordings). iPhone halves
