@@ -164,6 +164,14 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     Kokoro app47m (known, accepted) + Llama 1B BASIC variant greedy long / xlong + logit_bounds long FAILED (traceback at the
     chunk end; opt variant running)
 - [ ] T4 Step 4: key models vs the latest tag, re-run what the fixes touch
+  - Important models (full-test doc): Kokoro + Qwen-ASR Mac / iPhone GPU (Llama 3 not in v0.0.2 -> skipped). Preview
+    2026-12-07: Kokoro all within 3 %; Qwen iPhone GPU only enc 2 s +5 % (fix queued: f16.tensor_small_min_rows);
+    Qwen Mac GPU fused EVERY row +5-33 % in the full bench (idle Mac), while interleaved per-case A/Bs tag vs next were
+    at parity -> running the full bench of the v0.0.2 tag build then next back to back, unrecorded, to split
+    environment vs in-process harness effect.
+    Search online first (done): metalSPARSE arXiv 2611.14545 (residency cost ~ buffer count; working set > 2/3 RAM
+    pages), Apple residency-set docs (per-command-buffer residency cost), 'The Gap Is the Loop' NeurIPS 2026
+    (bandwidth contention slows decode).
 - [ ] T5 Commit + tag v0.0.3 on next (next becomes the single line of work) + bundle zip to iCloud my-apps/lokinfer/
   - Search online first: pytest-xdist / remote-device test sharding, llama.cpp test-backend-ops on device, MLX test
     layout (for the release-tier runtime)

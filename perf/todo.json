@@ -46,9 +46,9 @@
      "title": "T3f full-test step 3 (every stale lokinfer row): DONE Mac M6 / MNIST / Kokoro CPU / 8B Q8_0 + Q4_K_M / Qwen CPU opt, iPhone M6 / MNIST / Kokoro CPU (cooled leftovers); Mac Qwen CPU basic; iPhone 3B q8 (cooled). Qwen GPU basic failed (rope decorator regression from the Llama port) -> fixed 02f284c, re-run after STT. RUNNING Mac STT -> Qwen GPU basic; iPhone 3B q4 / q8_0 / q4_k_m / mxfp8 / mxfp4 -> Qwen CPU"
     },
     {
-     "status": "todo",
+     "status": "doing",
      "eta_hours": 1,
-     "title": "T4 vs latest tag"
+     "title": "T4 vs v0.0.2 (Kokoro + Qwen, Mac / iPhone GPU): Kokoro OK; Qwen iPhone enc 2s +5 % (fix queued); Qwen Mac GPU full bench +5-33 % every row vs per-case A/B parity -> RUNNING full bench v0.0.2 build vs next, unrecorded"
     },
     {
      "status": "todo",
