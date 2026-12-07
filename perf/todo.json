@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-07 06:33",
+ "updated": "2026-12-07 06:41",
  "items": [
   {
    "status": "doing",
@@ -33,12 +33,12 @@
     {
      "status": "todo",
      "eta_hours": 0.5,
-     "title": "T3d Qwen iPhone re-recorded (cooled): vs v0.0.2 decode / e2e / prefill 10-300 s x0.97-0.998, prefill 2 / 5 s +1.8 / +2.2 %, enc 2 s +5.2 % -> encoder-scoped A/B queued; Qwen E2E ios_gpu with shipped options running"
+     "title": "T3d Qwen iPhone re-recorded (cooled) + E2E with shipped options PASS 55/55: vs v0.0.2 x0.97-0.998 except prefill 2 / 5 s +1.8 / +2.2 %, enc 2 s +5.2 % -> encoder-scoped A/B4 running"
     },
     {
-     "status": "todo",
+     "status": "done",
      "eta_hours": 0.75,
-     "title": "T3e Kokoro iPhone cooled recheck, one session per case: real117 / s9f / s9m / s20f / s28f / rand510 (queued after T3d)"
+     "title": "T3e Kokoro iPhone cooled recheck (one session per case): real117 / s9f / s9m / s20f / s28f / rand510 all at v0.0.2 parity (-0.1..+0.75 %)"
     },
     {
      "status": "todo",

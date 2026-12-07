@@ -114,6 +114,9 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     0.991, enc 5-300 s x0.917-0.998; left: prefill 2 / 5 s +1.8 / +2.2 % (35.29 / 46.04 vs 34.66 / 45.06), enc 2 s
     +5.2 % (9.78 vs 9.29) -> A/B4: the few-row keys switched off for the encoder graph only (encoder: scope), 3 rounds.
     Qwen E2E ios_gpu with the shipped options: PASS, 55 / 55 identical to Python, WER 0 (docs/qwen-asr-e2e-test.md).
+    Kokoro iPhone GPU recheck, one session per case after a cool-down to nominal (ms, vs v0.0.2): real117 150.67 / 150.32,
+    s9f 138.08 / 137.89, s9m 133.13 / 132.52, s20f 328.56 / 328.38, s28f 439.28 / 435.99 (+0.75 %): all at parity; the
+    morning's s9f 149 / s9m 196 were warm-phone runs (perfdb kept the cooler rows); rand510 456.35 / 455.50. T3e DONE.
   - 2026-12-07 Mac GPU (iPhone pytest running alongside): Kokoro 16 cases x0.94-1.04 vs v0.0.2 (real117 / s28f +3 % to
     recheck idle). Qwen3-ASR fused REGRESSED x1.01-1.43 (enc 30s x1.40, prefill 2s x1.43, decode x1.15-1.39, e2e 30s x1.17);
     mlx-removal.md says prefill 30s was not slower right after cdac24a -> a later change (Llama-driven defaults, or the

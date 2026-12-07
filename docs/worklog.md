@@ -2065,3 +2065,4 @@ Night (phone back, autonomous):
 - 2026-12-07 07:45 L COMPLETE: user approved iPhone 1B E2E ("iphone 1B end to end approved complete"); Mac 8B accepted earlier; L items archived off the dashboard (perf/todo-llama3-e2e-archive.json).
 - 2026-12-07 07:55 (T3, 15 min) Qwen iPhone defaults applied; Kokoro Mac s28f 255.9 (v0.0.2 261.9) OK; Qwen E2E ios_gpu now applies the shipped iphone-gpu options (it ran defaults); T3d/T3e chain queued.
 - 2026-12-07 08:35 (T3d, 12 min) Qwen iPhone re-record: all rows at or ahead of v0.0.2 except prefill 2 / 5 s +2 % and enc 2 s +5 %; encoder-scoped A/B4 queued.
+- 2026-12-07 09:05 (T3e, 25 min) Kokoro iPhone GPU recheck, one cooled session per case: all 6 at v0.0.2 parity (morning outliers were warm-phone runs). Qwen E2E ios_gpu with shipped options PASS 55/55. A/B4 (encoder-scoped few-row keys off) running.

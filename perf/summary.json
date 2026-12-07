@@ -1,6 +1,6 @@
 {
  "measurements": 1256,
- "last_update": "2026-12-07T06:32:49",
+ "last_update": "2026-12-07T06:40:57",
  "total": {
   "won": 299,
   "total": 332
@@ -157,7 +157,7 @@
  ],
  "card_updated": {
   "Kokoro-82M|iPhone CPU": "2026-11-14T20:58:22",
-  "Kokoro-82M|iPhone GPU": "2026-12-07T05:57:21",
+  "Kokoro-82M|iPhone GPU": "2026-12-07T06:40:57",
   "GPT-2 124M|Mac CPU": "2026-11-29T15:13:09",
   "GPT-2 124M|Mac GPU": "2026-11-29T15:13:12",
   "ResNet-18|Mac GPU": "2026-11-29T15:12:10",
@@ -847,66 +847,66 @@
     "device": "iPhone GPU",
     "case": "s9f",
     "unit": "ms",
-    "lokinfer": 149.1413,
+    "lokinfer": 138.0779,
     "lokinfer_impl": "lokinfer GPU",
     "reference": 494.6189,
     "reference_impl": "MLX Swift",
-    "speedup_pct": 231.6,
+    "speedup_pct": 258.2,
     "status": "best"
    },
    {
     "device": "iPhone GPU",
     "case": "s9m",
     "unit": "ms",
-    "lokinfer": 196.2739,
+    "lokinfer": 133.1276,
     "lokinfer_impl": "lokinfer GPU",
     "reference": 480.3488,
     "reference_impl": "MLX Swift",
-    "speedup_pct": 144.7,
+    "speedup_pct": 260.8,
     "status": "best"
    },
    {
     "device": "iPhone GPU",
     "case": "real117",
     "unit": "ms",
-    "lokinfer": 229.4984,
+    "lokinfer": 150.6678,
     "lokinfer_impl": "lokinfer GPU",
     "reference": 535.6955,
     "reference_impl": "MLX Swift",
-    "speedup_pct": 133.4,
+    "speedup_pct": 255.5,
     "status": "best"
    },
    {
     "device": "iPhone GPU",
     "case": "s20f",
     "unit": "ms",
-    "lokinfer": 328.3835,
+    "lokinfer": 328.5609,
     "lokinfer_impl": "lokinfer GPU",
     "reference": 1218.9102,
     "reference_impl": "MLX Swift",
-    "speedup_pct": 271.2,
+    "speedup_pct": 271.0,
     "status": "best"
    },
    {
     "device": "iPhone GPU",
     "case": "s28f",
     "unit": "ms",
-    "lokinfer": 435.9925,
+    "lokinfer": 439.2784,
     "lokinfer_impl": "lokinfer GPU",
     "reference": 1632.8327,
     "reference_impl": "MLX Swift",
-    "speedup_pct": 274.5,
+    "speedup_pct": 271.7,
     "status": "best"
    },
    {
     "device": "iPhone GPU",
     "case": "rand510",
     "unit": "ms",
-    "lokinfer": 455.497,
+    "lokinfer": 456.3506,
     "lokinfer_impl": "lokinfer GPU",
     "reference": 1705.0287,
     "reference_impl": "MLX Swift",
-    "speedup_pct": 274.3,
+    "speedup_pct": 273.6,
     "status": "best"
    }
   ],
