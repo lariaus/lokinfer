@@ -46,6 +46,9 @@ We shouldn't really need to rerun anything at this stage first, all numbers shou
 If we're missing some numbers here something is very off, and you should ask the human.
 
 If any of them regress, we need to investigate and fix the regressions.
+Do not skip any regression or trying to explain them away.
+Any regression must be addressed and fixed, otherwise the step can't be marked as done.
+Small noise tolerance can be accepted (~1% max), but only after multiple runs to confirm this is really noise !
 
 Btw, when we need to fix some stuff / update code because we encounter a bug / perf regression at some step, we might need to go back and rerun partially (or entirely) some of the previous steps. 
 Only when all of this is done and pass can we commit and tag.

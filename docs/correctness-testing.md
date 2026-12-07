@@ -195,6 +195,18 @@ first run (method: docs/how-to-port-transformer-model-details.md "General guidel
 - GPU memory: the working-set check finishes open / in-flight GPU work before refusing an allocation (a dropped
   graph's buffers were held while a command buffer stayed open); `tests/python/test_gpu_working_set.py`.
 
+## Process isolation and phone transfers (2026-11-30)
+
+- `@pytest.mark.own_process`: tests that need (nearly) the whole GPU working set (the 8-bit 8B graphs: 24.6 GB of the
+  M2 Max's 26.8 GB). Alone they pass; after other big models in the same process the freed memory is not reclaimed
+  yet, the init dequant pages and hits the GPU watchdog. In a mixed run conftest holds them back and, at the end,
+  replaces the pytest process with a fresh one that runs them (exec: a child process with the parent alive still
+  paged); the exit status is the worse of the two runs.
+- Runtime: the GPU working-set check finishes open / in-flight GPU work before refusing an allocation (freed buffers
+  are released only when the command buffer that may use them completes).
+- `--device=iphone` / `serve` transfers: inputs >= 256 KiB go through the device's content-addressed tensor store
+  (uploaded once per distinct tensor, kept across sessions; the blobs a test module stored are removed at its end).
+
 ## Where things are
 
 | what | where |
