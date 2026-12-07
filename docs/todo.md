@@ -121,12 +121,29 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     (-5.5 %, v0.0.2 9.29), enc 5 s 13.06 -> 14.03 (+7.4 %), 10 s / prefill 2 s unchanged -> one key helps 5 s (~65 rows),
     another costs 2 s (~26 rows). A/B5 round 1: thin off 9.73, few off 9.62 (neither) -> stopped; A/B6: encoder small
     tile off / split-K off / k64 off.
+    A/B6 (2 rounds): small tile off enc 2 / 5 / 10 s 9.25 / 14.06 / 20.82 vs base 9.59 / 13.04 / 20.79; split-K off and
+    k64 off no effect -> the one-simdgroup small tile costs the 2 s encoder GEMMs (<= 64 rows: cap 64 keeps the cost,
+    9.75) and wins at 5 s (> 64 rows: cap 64 loses it, 14.04). Fix PENDING (after the stale sweep: the benches rebuild
+    from source, LokiHost needs a redeploy): new f16.tensor_small_min_rows (small = min <= m <= max; default 0 = no
+    change), encoder:f16.tensor_small_min_rows = 65 on iphone-gpu, then A/B + Qwen tests.
+    Search online first (done 2026-12-07): llama.cpp Metal gates kernels by batch-size RANGES (mul_mv_ext for batch
+    2-8, mul_mm above ne11_mm_min, mul_mv_id below 32; ggml-metal-ops.cpp, PR #20250 / #22711); metalBLAS dispatch
+    routes by dimension band + per-shape autotune; MLX issue 3661 (llama.cpp's multi-row weight sweep stays flat to
+    B = 4-8). -> a [min, max] row band for the small tile is the standard shape of this rule.
   - Step 3 as the full-test doc defines it (re-read 2026-12-07): re-run EVERY stale lokinfer row of results.html, all
     devices (references not re-run). Stale = measured before the MLX removal (2026-12-03): M6 models (ResNet-18,
     MobileNetV2, DCGAN G / D, GPT-2) + MNIST on Mac CPU / GPU + iPhone CPU / GPU, Kokoro Mac CPU (32) + iPhone CPU (16),
     Qwen Mac CPU (50) / Mac GPU (27 old) / iPhone CPU (45) / iPhone GPU (14 old) / STT Mac (11), Llama 8B Q4_K_M + Q8_0
     Mac GPU (16), Llama 3.2 3B 4bit / 8bit / MXFP4 / MXFP8 / Q4_K_M / Q8_0 iPhone GPU (48). Batches <= ~30 min, Mac and
     iPhone in parallel: Mac batch 1 (M6 + MNIST + Kokoro CPU) running.
+    Progress 2026-12-07 10:10: Mac M6 / MNIST / Kokoro CPU / 8B Q8_0 + Q4_K_M re-recorded, Qwen Mac CPU running; iPhone
+    M6 + MNIST + Kokoro CPU done but the phone reached 'serious' (12 / 16 Kokoro CPU rows replaced; app71f / app71m /
+    s6m / s9f kept their older faster rows). bench_llama3_iphone.py has NO cool-down of its own -> iPhone chain restarted
+    with scripts/iphone_wait_nominal.py before every 3B variant, Qwen CPU and each leftover Kokoro case.
+    The 3B bench still heated the phone within a variant (fair after ~3 cases -> perfdb kept the older nominal rows):
+    new bench_llama3_iphone.py --cool-each (idle until 'nominal', <= 300 s, before every case). Its setup takes the
+    macbench lock (by design, released before the device loop), so it waits while a Mac bench step runs; iPhone chain
+    reordered: Kokoro CPU leftovers (no Mac lock) first, then 3B x6 --cool-each, then Qwen iPhone CPU.
   - 2026-12-07 Mac GPU (iPhone pytest running alongside): Kokoro 16 cases x0.94-1.04 vs v0.0.2 (real117 / s28f +3 % to
     recheck idle). Qwen3-ASR fused REGRESSED x1.01-1.43 (enc 30s x1.40, prefill 2s x1.43, decode x1.15-1.39, e2e 30s x1.17);
     mlx-removal.md says prefill 30s was not slower right after cdac24a -> a later change (Llama-driven defaults, or the

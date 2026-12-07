@@ -42,6 +42,9 @@ def main():
     ap.add_argument("--record", action="store_true")
     ap.add_argument("--token-io", action="store_true")
     ap.add_argument("--opt", nargs="*", default=[], help="runtime option overrides key=value (A/B runs)")
+    ap.add_argument("--cool-each", action="store_true",
+                    help="wait (idle, <= 300 s) until the phone is at thermal 'nominal' before EVERY case (2026-12-07: "
+                         "without it the 3B sweeps reached 'fair' after ~3 cases and perfdb kept the older nominal rows)")
     a = ap.parse_args()
     if os.path.exists("/tmp/lokinfer-phone-disabled"):
         raise SystemExit("iPhone disabled by the user: " + open("/tmp/lokinfer-phone-disabled").read().strip())
@@ -112,6 +115,12 @@ def main():
     cases = a.case or perfdb.DEFAULT_META["models"][MODELS[size]]["cases"]
     state = {"thermal": dev.state().get("thermal"), "low_power_mode": dev.state().get("low_power_mode")}
     for c in cases:
+        if a.cool_each:
+            t0 = time.time()
+            while dev.state().get("thermal") != "nominal" and time.time() - t0 < 300:
+                time.sleep(15)
+            state = {"thermal": dev.state().get("thermal"), "low_power_mode": dev.state().get("low_power_mode")}
+            print(f"  cooled {time.time() - t0:.0f} s -> {state['thermal']}", flush=True)
         kind, arg = c.split(" ")
         if kind == "prefill" and "@" in arg:  # "prefill T@P": a T-token chunk over a P-token cache (filled untimed)
             T, p0 = (int(v) for v in arg.split("@"))
