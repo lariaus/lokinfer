@@ -741,6 +741,7 @@ def test_attention_gqa_decode_nsg(cap, pos, t, q_heads, kv_heads, hd, nsg, kps, 
 @pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd",
                          [c for c in GQA_CASES if c[2] == 1] + [(8, 0, 1, 32, 8, 128), (16, 9, 1, 24, 8, 128),
                                                                 (20_000, 16_383, 1, 32, 8, 128),
+                                                                (20_480, 19_582, 1, 16, 8, 128),  # Qwen3-ASR 1200s
                                                                 (9000, 8319, 1, 32, 8, 64)])
 def test_attention_gqa_decode_tr(cap, pos, t, q_heads, kv_heads, hd, tr, nsg, kps, pf, monkeypatch, device_name):
     """Decode (T = 1) with the transpose-reduce kernel (f16.attn_decode_tr, 2026-12-07: 8 keys per simdgroup step,

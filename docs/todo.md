@@ -47,6 +47,13 @@ docs/worklog.md.
   next/v002 ABBA with COOL_S=8, then re-record every flagged Mac Qwen row with the tag's protocol; any row still > 1 % =
   code fix. Kokoro (same protocol both sides): v002 vs next ABBA running (round 1: 46.21/48.48 v002, 45.50/47.84 and
   46.21/48.45 next).
+  15:05 decode 1200s cooled ABBA: next ~16.60 ms (x1.011 vs tag) vs v002 ~16.44 -> still OPEN; fix attempt: f16.attn_decode_tr
+  for Qwen (cooled ABBA queued). Kokoro ABBA (4 runs each): next 46.19 / 48.55 vs v002 46.22 / 48.70 (parity), both ~2 %
+  above the tag -> still OPEN; serialized per-kernel profiles running to find a speedup.
+  15:18 decode 1200s FIX: own transpose-reduce decode kernel for Qwen Mac from 8192 keys (f16.attn_decode_tr 8192): cooled
+  ABBA x2 16.23 vs 16.45 ms (-1.3 %, x0.989 vs tag); decode-tr tests gained the Qwen 1200s shape; tests + Qwen model tests
+  queued, then the cooled re-record of the flagged Mac Qwen rows. Kokoro: profiles show parity per kernel (code unchanged);
+  fix try 1 = MMA scheduling fences in the Winograd GEMM loop, build OK, Kokoro ABBA vs v002 running.
     Search online first (done): split-KV flash decoding + LSE merge (mlx-mfa Flash Decoding; arXiv 2610.31479)
   Then: cooled re-record of the affected rows, Mac correctness suite, iPhone resume (123 tests
   + kernel GEMM tests again: lk_mma.h changed) when the phone is back.

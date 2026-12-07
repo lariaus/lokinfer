@@ -32,3 +32,19 @@ kernels/cpu/kokoro_lstm.cpp header (LSTM split per direction: tried 2026-11-01, 
 ## 2026-11-13 · fusion audit (I4.38) · nothing left to fuse
 - wino_tf_snake 4.6 ms x48 (can't fuse: needs whole-output stats), channel_stats 0.68 ms x41 (fused into the producer
   was 8-24 % slower). Details: guide-details "General kernel fusion optimization".
+
+## 2026-12-07 · v0.0.3 gate (app47m / app59f x1.025 / x1.021 vs v0.0.2) · in progress
+
+- ABBA x4 today: next 46.19 / 48.55 ms vs the v0.0.2 build 46.22 / 48.70 (parity); both ~2 % above the tag values
+  (45.21 / 47.75, recorded 2026-11-14). Serialized profile app47m: every kernel within 0.5 % between the builds.
+- Gate (> 1 % = regression to fix) -> needs a real speedup. Biggest kernels: wino_mm_res / _stats / plain /
+  _res_stats = 29.4 of 46 ms. Try 1: simdgroup_barrier(mem_none) scheduling fences around the fragment loads and the
+  MMAs (the fix that recovered the Qwen encoder GEMMs in lkm::BlockMMA today). Result: NEUTRAL, reverted. ABBA vs
+  v002 (same session): next+fences 47.89 / 50.51, 48.00 / 50.38, 47.84 / 50.38 ms vs v002 48.23 / 50.75, 47.99 / 50.14.
+  The whole session ran ~4 % slower than the morning (both builds ~48 vs ~46.2 ms after hours of back-to-back GPU
+  benches). Next: both builds after 120 s idle per run (the tag's conditions), then a real speedup if still > 1 %.
+- Try 2 (analysis, no change): CPU sample of app47m (prof-lokinfer sample, 20 s): inside the LSTM recurrence
+  cblas_sgemv ~1805 samples vs vvtanhf / vvexpf / memmove ~100 each -> the per-step w_hh GEMV is the LSTM cost.
+  Microbench (dependent steps, H = 256): Accelerate sgemv NoTrans 8.5-10.4 us / step vs the NEON transposed gemvT4
+  26.5-27.2 us -> Accelerate (AMX) is already the fast path; no cheap LSTM win. Search: no published M2 sgemv
+  small-shape numbers (ruvllm notes NEON for small dims, not true here).
