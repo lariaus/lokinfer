@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "lokinfer"
-version = "0.0.2"
+version = "0.0.3"
 description = "ML inference framework for macOS/iOS (CPU + Metal GPU)"
 requires-python = ">=3.14"
 dependencies = ["numpy"]

@@ -266,7 +266,7 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     Results: budget 200 alone FAILS; LOKINFER_DEBUG_SKIP_KERNELS=lk_f16_attention_gqa PASSES (59.7 s / call) -> the
     basic attention. MLX issue 3267: macOS GPU watchdog ('Impacting Interactivity') kills long GPU work while the
     display is on. Row blocks of 256 (one dispatch each, row0 param) alone: FAILS; + budget 100 GFLOP: running.
-- [ ] T5 Commit + tag v0.0.3 on next (next becomes the single line of work) + bundle zip to iCloud my-apps/lokinfer/
+- [x] T5 Commit + tag v0.0.3 on next (next becomes the single line of work) + bundle zip to iCloud my-apps/lokinfer/ (2026-12-07 20:30: tagged; bundle in iCloud, the user pushes)
   - 2026-12-07 20:28: build output in history (tools/prof-lokinfer-rs/target/, unpushed) removed from every commit since v0.0.2; docs/git-hygiene.md + .gitignore + tests/python/test_repo_hygiene.py so it cannot recur
   - Search online first: pytest-xdist / remote-device test sharding, llama.cpp test-backend-ops on device, MLX test
     layout (for the release-tier runtime)

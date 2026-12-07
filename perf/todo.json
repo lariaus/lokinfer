@@ -1,11 +1,11 @@
 {
   "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
-  "updated": "2026-12-07T20:24",
+  "updated": "2026-12-07T20:29",
   "items": [
     {
-      "status": "doing",
+      "status": "done",
       "phase": "T",
-      "title": "Full test + v0.0.3 tag on next: T1-T4 done, T5 (commit + tag + bundle) next",
+      "title": "Full test + v0.0.3 tag on next: DONE (T1-T5), tag v0.0.3",
       "eta_hours": 8,
       "research": "pytest-xdist / remote-device sharding, llama.cpp test-backend-ops, MLX test layout",
       "sub": [
@@ -51,9 +51,9 @@
           "title": "T4 vs v0.0.2 (Kokoro + Qwen, Mac / iPhone GPU): DONE 2026-12-07 20:23, every row <= x1.009 (iPhone prefill 2s x1.006 / 5s x0.874, Mac enc 1200s x0.954, e2e 1200s x1.002, e2e 30min x0.988)"
         },
         {
-          "status": "doing",
+          "status": "done",
           "eta_hours": 1,
-          "title": "T5 commit + tag v0.0.3 + bundle zip to iCloud"
+          "title": "T5 commit + tag v0.0.3 + bundle zip to iCloud: done 2026-12-07 (build output removed from history first)"
         }
       ]
     },
@@ -89,7 +89,7 @@
       "phases": [
         "T"
       ],
-      "done": 4,
+      "done": 5,
       "total": 5
     }
   ]
