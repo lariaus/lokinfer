@@ -196,6 +196,10 @@ def test_rope_theta():
     x = h16(rng(9), 5, 256)
     ref, extra = _rope_ref(x, 3, theta=10000.0)
     check_f16(F.rope_f16_gpu(G(x), P(3), theta=10000.0), ref, extra=extra, what="rope theta")
+    # positional theta / eps (the Qwen basic graph's call form; 2026-12-07: the kernel_op decorator had moved onto the
+    # public wrapper, which then rejected the float as an operand)
+    check_f16(F.rope_f16_gpu(G(x), P(3), 10000.0), ref, extra=extra, what="rope theta positional")
+    F.rmsnorm_heads_f16_gpu(G(x), G(h16(rng(10), 128)), 1e-6)
 
 
 # --- GEMM -----------------------------------------------------------------------------------------------------------

@@ -170,13 +170,12 @@ def rmsnorm_heads_f16_gpu(x, g, eps=1e-6):
     return _rmsnorm_heads(x, g, eps=_float(eps, "eps"))
 
 
+@kernel_op("rope_f16_gpu")
 def _rope(x, pos, *, theta):
     _f16(x, rank=2)
     _pos(pos)
     check(_static(x.shape[1], "C") % 128 == 0, "x must be f16[T, H * 128]")
     return TensorType(f16, x.shape)
-
-
 
 
 def _rope_tab(x, pos, inv_freq):
@@ -235,7 +234,6 @@ def rope_tab_f16_gpu(x, pos, inv_freq):
     return _rope_tab(x, pos, inv_freq)
 
 
-@kernel_op("rope_f16_gpu")
 def rope_f16_gpu(x, pos, theta=1e6):
     """rotate_half RoPE per 128-wide head of x f16[T, H * 128] at positions pos[0] + i: inv_freq[j] = theta^(-2j/128),
     angle = (pos + i) * inv_freq[j] rounded to f32, cos / sin evaluated accurately."""
