@@ -316,3 +316,13 @@ runtime-gpu.md.
   untimed prefill that builds the cache); today's rows did not, so the timed decode ran on a GPU slowed by the
   prefill (bench docstring: M2 Max -15-40 % under sustained load, recovers after ~8 s). Lesson: compare a row only
   with the same protocol as the tag's notes.
+- 2026-12-07 16:03 (v0.0.3 T4) decode 10s + enc 1200s, next / v002 ABBA x2 with the tag protocol (COOL_S=8):
+  decode 10s next 9.99 / 9.93 / 9.85 / 9.99 vs v002 9.98 / 9.93 / 9.97 / 9.96 ms (parity, both ~x1.009 vs the tag 9.872);
+  enc 1200s next 2160 / 2170 / 2190 / 2215 vs v002 2110 / 2159 / 2195 / 2204 ms (parity; both drift up over the run,
+  intra-run min ~1780 vs median ~2200 = GPU clock throttling inside the 1200 s encoder). No code regression; enc 1200s
+  per-kernel profile queued, then a re-record with more runs.
+- 2026-12-07 16:10 enc 1200s serialized per-kernel profile (--iters 5), v002 / next / v002 / next: e2e 2247 / 2274 /
+  2330 / 2286 ms. GEMMs within run noise (gelu 448-470, add_clamp 408-428, bias 327-348 ms, same TF/s on both),
+  attention 39 ms both. The swing is audio_cnn_opt (one 0.55-0.84 s dispatch): 555 / 839 / 703 / 687 ms = 95 % ->
+  63 % of its compute SOL as the GPU heats over back-to-back runs, same kernel on both builds. No code regression;
+  the row needs a cool-GPU re-record (tag protocol) or a faster encoder.

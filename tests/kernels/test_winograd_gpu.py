@@ -66,6 +66,29 @@ def test_wino_conv1d_lc(ci, co, l, k, d, res):
     np.testing.assert_allclose(out.numpy(), ref.numpy(), atol=1e-4, rtol=1e-4)
 
 
+@pytest.mark.parametrize("ci,co,l,k,d", [(128, 128, 1000, 11, 5), (128, 128, 777, 7, 3), (256, 256, 300, 3, 1),
+                                         (128, 128, 37, 11, 3), (128, 128, 16441, 11, 1), (16, 64, 40, 4, 1)])
+@pytest.mark.parametrize("res", [False, True])
+def test_wino_mm_bd_bit_identical(ci, co, l, k, d, res, monkeypatch):
+    """wino.mm_bd 0 (operands staged in threadgroup memory) / 1 (U from device memory) / 2 (U and V from device
+    memory): same MMA order, so the outputs are bit-identical (32- and 16-tile threadgroups)."""
+    r = np.random.default_rng(ci + l + k + d + 7)
+    x = r.standard_normal((l, ci)).astype(np.float32)
+    w = (r.standard_normal((co, ci, k)) / math.sqrt(ci * k)).astype(np.float32)
+    b = r.standard_normal(co).astype(np.float32)
+    pad = d * (k - 1) // 2 if k % 2 else d * (k // 2)
+    u, tr = W.wino_weights(w)
+    lo = l + 2 * pad - d * (k - 1)
+    rr = r.standard_normal((lo, co)).astype(np.float32)
+    outs = []
+    for bd in ("0", "1", "2"):
+        monkeypatch.setenv("LOKINFER_WINO_MM_BD", bd)
+        kw = dict(residual=G(rr), out_scale=0.5) if res else {}
+        outs.append(ops.conv1d_wino_lc_f32_gpu(G(x), G(u), G(b), G(tr), k, padding=pad, dilation=d, **kw).numpy())
+    np.testing.assert_array_equal(outs[0], outs[1])
+    np.testing.assert_array_equal(outs[0], outs[2])
+
+
 def test_wino_rejects_bad_shapes():
     w = np.zeros((64, 16, 13), np.float32)
     with pytest.raises(lk.ops.OpError):

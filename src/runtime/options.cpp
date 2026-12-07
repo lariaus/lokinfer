@@ -189,6 +189,10 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.attn_decode_ne4", "LOKINFER_F16_ATTN_DECODE_NE4", "model",
        "decode attention (T = 1, head dim 128): 1 = lk_f16o_attn_decode_ne4 (4 keys per simdgroup step, 8 lanes per "
        "key, 3-level reductions), 0 = one key per simdgroup step (default)"},
+      {"wino.mm_bd", "LOKINFER_WINO_MM_BD", "model",
+       "1-D Winograd GEMMs (lk_wino_mm_lc, 32-tile threadgroups): 1 = read the transformed weights U straight from "
+       "device memory instead of staging them in threadgroup memory (bit-identical); 2 = the transformed input too (no "
+       "threadgroup memory; default on macOS); 0 = staged (default on iOS)"},
       {"f16.attn_decode_tr", "LOKINFER_F16_ATTN_DECODE_TR", "model",
        "decode attention (T = 1; attention_gqa_opt / attention_rope_kv_opt): the transpose-reduce kernels "
        "(lk_f16o_attn_decode_tr / _rkv_tr: 8 keys per simdgroup step, shuffle transpose-reduce instead of one simd_sum "

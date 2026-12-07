@@ -1,6 +1,7 @@
 // Dispatch for the Winograd 1-D conv (kernels/gpu/winograd.metal, docs/impl-notes/winograd-conv.md):
 // wino_tf[_snake]_lc_f32_gpu (input transform) + wino_mm[_res]_lc_f32_gpu (GEMMs + output transform + epilogue).
 #include <Metal/Metal.hpp>
+#include <TargetConditionals.h>
 
 #include <cstdlib>
 #include <string>
@@ -62,6 +63,27 @@ Status prepareTf(PrepareCtx& pc, const Op&, void** state) {
 Status prepareMm(PrepareCtx& pc, const Op&, void** state) {
   LK_RETURN_IF_ERROR(makePsos(pc, state, "lk_wino_mm_lc_m4a6n1", "lk_wino_mm_lc_m4a7n2", "lk_wino_mm_lc_m4a7n3"));
   auto* s = static_cast<Psos*>(*state);
+  // wino.mm_bd = 1: the 1-D GEMMs (32- and 16-tile) read U straight from device memory (A/B 2026-12-07, v0.0.3 Kokoro)
+  // wino.mm_bd = 2: the transformed input V too (no threadgroup memory)
+  // Default: 2 on the Mac (v0.0.3 T4, Kokoro app47m / app59f -7 % vs 1, -1.6 % 1 vs 0; bit-identical), 0 on the
+  // iPhone (not measured there yet).
+#if TARGET_OS_IPHONE
+  constexpr const char* kBdDefault = "0";
+#else
+  constexpr const char* kBdDefault = "2";
+#endif
+  if (const std::string bd = kernelSetting(pc, "wino.mm_bd", kBdDefault); bd == "1" || bd == "2") {
+    const std::string sfx = bd == "1" ? "_bd" : "_bd2";
+    const char* names[3] = {"lk_wino_mm_lc_m4a6n1", "lk_wino_mm_lc_m4a7n2", "lk_wino_mm_lc_m4a7n3"};
+    for (int i = 0; i < 3; ++i) {
+      s->pso[i] = pc.gpu->pipeline(std::string(names[i]) + sfx);
+      s->stats[i] = pc.gpu->pipeline(std::string(names[i]) + "_stats" + sfx);
+      s->small[i] = pc.gpu->pipeline(std::string(names[i]) + "_bt16" + sfx);
+      if (!s->pso[i] || !s->stats[i] || !s->small[i]) return Status::error(std::string("missing GPU kernel function ") + names[i] + sfx);
+    }
+  } else if (bd != "0") {
+    return Status::error("wino.mm_bd: expected 0, 1 or 2, got '" + bd + "'");
+  }
   s->pso[3] = pc.gpu->pipeline("lk_wino_mm_lc_m2a4n1");
   s->small[3] = pc.gpu->pipeline("lk_wino_mm_lc_m2a4n1_bt32");
   s->stats[3] = pc.gpu->pipeline("lk_wino_mm_lc_m2a4n1_stats");

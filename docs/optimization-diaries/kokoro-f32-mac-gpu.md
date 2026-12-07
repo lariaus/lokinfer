@@ -54,3 +54,35 @@ kernels/cpu/kokoro_lstm.cpp header (LSTM split per direction: tried 2026-11-01, 
   Im2col-Winograd, WinRS) give no tiles-per-thread numbers for this kernel.
 - Also measured: 120 s idle before a run does not restore the tag speed (v002 46.48, next 46.27 ms).
 - Three local tries without a win -> back online before the next try (rule).
+- Research (after 3 tries): MFA GEMM (48x48x24 tiles, ~6 threadgroups per core), threadgroup memory as the occupancy
+  limit. Try 4: stage only the current Winograd group's B tile in threadgroup memory (13 KB -> 4.4 KB, opt-in
+  wino.mm_bg; 2 extra barriers per group). Same-build A/B: off 46.67 / 48.76 ms, on 48.07 / 50.28 and 47.59 / 50.36
+  (+2-3 %). FAILED: the extra barriers cost more than the occupancy gained. Reverted.
+- Try 5 (structural, lossless): on the GPU build the TextEncoder (CNN + BiLSTM, ids only) ran on the CPU after the
+  duration encoder, overlapped with F0 / N; moved before ALBERT's sync so it runs on the CPU while the GPU runs
+  ALBERT (the runtime commits GPU work asynchronously before a CPU kernel). Opt-in LOKINFER_KOKORO_TE_EARLY;
+  bit-identity check + ABBA x2 queued. Parallel online research pass on Metal GEMM tiling for the Winograd GEMMs.
+- Research pass (agent, sources read): Turner's M1 Max sgemm gist (no threadgroup memory, direct simdgroup loads
+  48x48x8: 7523 GFLOPS vs 6966 with async copy 48x48x24), tinygrad extra/gemm/metal_matmul.py (no threadgroup
+  memory, 4x4 accumulators per simdgroup), MLX steel default for M2 Max (64x64x16, 2x2 simdgroups, 4x4 fragments),
+  llama.cpp mul_mm (fragment-contiguous threadgroup layout), MFA (6 threadgroups / core with 32-bit operands),
+  Apple forum 780112 (32 KB vs 8 KB threadgroup memory: 250 vs 400 GFLOPS on M1 Max). Ranked lever 1: read the
+  weights straight from device memory, stage only the transformed input.
+- Try 6: wino.mm_bd (opt-in): U fragments loaded from device memory (row-major U: a simdgroup's 4 fragments of one
+  k row = 128 contiguous bytes), Bs dropped (threadgroup memory 15.7 -> 2.7 KB), same MMA order (bit-identical).
+  Build + bit-identity + ABBA x2 queued after try 5.
+- Try 5 result: bit-identical audio (word / app47m / app59f), but slower: off 46.68 / 49.18 ms, on 47.49 / 50.06 and
+  47.49 / 49.63 (+1-2 %). The CPU TextEncoder is longer than the GPU ALBERT, so it delays ALBERT's sync and the
+  duration encoder, and the later F0 / N GPU work loses the CPU work it was hiding. FAILED, reverted.
+- Try 6 result: bit-identical (word / app47m / app59f). ABBA so far: off 46.50 / 48.62 ms, on 45.69 / 47.89 and
+  45.57 / 47.98 (-1.6 to -2.0 %). WIN in progress (the first lever that moves these kernels). Try 7 queued:
+  wino.mm_bd = 2, the transformed input V read from device memory too (no threadgroup memory, no barriers; Turner's
+  no-threadgroup M1 sgemm was the fastest), A/B vs bd = 1.
+- Try 6 full ABBA x2 (same build): bd 0 app47m 46.50 / 46.39 / 46.29 / 46.40, app59f 48.62 / 48.61 / 48.49 / 48.46;
+  bd 1 app47m 45.69 / 45.57 / 45.80 / 45.65, app59f 47.89 / 47.98 / 48.10 / 48.17 ms -> medians -1.6 % / -1.0 %.
+  vs the tag gate (45.66 / 48.23): app59f clears, app47m on the line -> more needed.
+- Try 7 (wino.mm_bd = 2: V fragments from device memory too; no threadgroup memory, no barriers in the K loop):
+  bit-identical. Same-build A/B vs bd 1: bd 1 44.56 / 47.17 ms, bd 2 41.51 / 44.03 and 41.37 / 43.29 (-7 %).
+  WIN: the staging round trip + 2 barriers per 16-wide K step were the bottleneck, not DRAM (U 64 KB per point and
+  the V rows stay in cache). Default on the Mac (bd 2, compile-time per device as kokoro_lc's GEMM defaults), 0 on
+  the iPhone (unmeasured). 16-tile (small grid) variants added. New test test_wino_mm_bd_bit_identical (0 / 1 / 2).

@@ -106,7 +106,10 @@ constant constexpr int kBPad = 4;
 // Buffers: 0 V [d, A, rmax, Ci], 1 U [A, N Ci, Co], 2 bias [Co], 3 res [Lo, Co] (bound to out when unused),
 // 4 out [Lo, Co], 5 tr, 6 WinoMmParams. Grid (Co / BN, ceil(T_0 / BT), d), 128 threads (2 x 2 simdgroups).
 // rmax >= ceil(T_0 / BT) BT + N - 1 (rows past a class's tiles are zero), so the A loader needs no bounds checks.
-template <int M, int A, int N, int BT, int BN, int BK, bool D2 = false, bool STATS = false>
+// BD: the U fragments are read straight from device memory (row-major U: a simdgroup's FC fragments of one k row
+// are FC x 32 contiguous bytes) instead of staged in threadgroup memory; As is the only staged operand.
+// BD = 2: the V fragments too (no threadgroup memory, no barriers in the K loop).
+template <int M, int A, int N, int BT, int BN, int BK, bool D2 = false, bool STATS = false, int BD = 0>
 [[kernel, max_total_threads_per_threadgroup(128)]] void lk_wino_mm_lc(
     const device float* v [[buffer(0)]], const device float* u [[buffer(1)]], const device float* bias [[buffer(2)]],
     const device float* res [[buffer(3)]], device float* out [[buffer(4)]], const device float* tr [[buffer(5)]],
@@ -120,8 +123,8 @@ template <int M, int A, int N, int BT, int BN, int BK, bool D2 = false, bool STA
   constexpr int BS = BN + kBPad;
   constexpr int ATASKS = ROWS * (BK / 4);
   constexpr int BTASKS = N * BK * (BN / 4);
-  threadgroup float As[ROWS * AS];
-  threadgroup float Bs[N * BK * BS];
+  threadgroup float As[BD >= 2 ? 1 : ROWS * AS];
+  threadgroup float Bs[BD ? 1 : N * BK * BS];
 
   const uint rho = D2 ? 0 : tg.z, d = p.d, ci = p.ci, co = p.co;
   const int xi0 = D2 ? int(tg.z) * A / int(p.splits) : 0, xi1 = D2 ? (int(tg.z) + 1) * A / int(p.splits) : A;
@@ -149,8 +152,8 @@ template <int M, int A, int N, int BT, int BN, int BK, bool D2 = false, bool STA
     const device float* vx = v + ((size_t(rho) * A + xi) * p.rmax + t0) * ci;
     const device float* ux = u + size_t(xi) * nci * co + c0;
     for (int kb = 0; kb < ksteps; ++kb) {
-      threadgroup_barrier(mem_flags::mem_threadgroup);
-      LK_UNROLL for (int t = 0; t < (ATASKS + 127) / 128; ++t) {
+      if (BD < 2) threadgroup_barrier(mem_flags::mem_threadgroup);
+      LK_UNROLL for (int t = 0; t < (BD >= 2 ? 0 : (ATASKS + 127) / 128); ++t) {
         const int task = int(lid) + t * 128;
         if (ATASKS % 128 == 0 || task < ATASKS) {
           const int r = task / (BK / 4), c4 = task % (BK / 4);
@@ -158,7 +161,7 @@ template <int M, int A, int N, int BT, int BN, int BK, bool D2 = false, bool STA
               *reinterpret_cast<const device float4*>(vx + size_t(r) * ci + kb * BK + c4 * 4);
         }
       }
-      LK_UNROLL for (int t = 0; t < (BTASKS + 127) / 128; ++t) {
+      LK_UNROLL for (int t = 0; t < (BD ? 0 : (BTASKS + 127) / 128); ++t) {
         const int task = int(lid) + t * 128;
         if (BTASKS % 128 == 0 || task < BTASKS) {
           const int c4 = task % (BN / 4), gk = task / (BN / 4), g = gk / BK, k = gk % BK;
@@ -166,17 +169,27 @@ template <int M, int A, int N, int BT, int BN, int BK, bool D2 = false, bool STA
               *reinterpret_cast<const device float4*>(ux + size_t(g * int(ci) + kb * BK + k) * co + c4 * 4);
         }
       }
-      threadgroup_barrier(mem_flags::mem_threadgroup);
+      if (BD < 2) threadgroup_barrier(mem_flags::mem_threadgroup);
       LK_UNROLL for (int g = 0; g < N; ++g) {
         LK_UNROLL for (int kk = 0; kk < BK; kk += 8) {
           float2 a[FR], b[FC];
           LK_UNROLL for (int i = 0; i < FR; ++i) {
-            const threadgroup float* ap = As + (sr * (BT / 2) + i * 8 + g + fm) * AS + kk + fn;
-            a[i] = float2(ap[0], ap[1]);
+            if (BD >= 2) {
+              a[i] = *reinterpret_cast<const device float2*>(vx + size_t(sr * (BT / 2) + i * 8 + g + fm) * ci + kb * BK +
+                                                             kk + fn);
+            } else {
+              const threadgroup float* ap = As + (sr * (BT / 2) + i * 8 + g + fm) * AS + kk + fn;
+              a[i] = float2(ap[0], ap[1]);
+            }
           }
-          LK_UNROLL for (int k = 0; k < FC; ++k) {
-            const threadgroup float* bp = Bs + (g * BK + kk + fm) * BS + sc * (BN / 2) + k * 8 + fn;
-            b[k] = float2(bp[0], bp[1]);
+          if (BD) {
+            const device float* bd = ux + size_t(g * int(ci) + kb * BK + kk + fm) * co + sc * (BN / 2) + fn;
+            LK_UNROLL for (int k = 0; k < FC; ++k) b[k] = *reinterpret_cast<const device float2*>(bd + k * 8);
+          } else {
+            LK_UNROLL for (int k = 0; k < FC; ++k) {
+              const threadgroup float* bp = Bs + (g * BK + kk + fm) * BS + sc * (BN / 2) + k * 8 + fn;
+              b[k] = float2(bp[0], bp[1]);
+            }
           }
           LK_UNROLL for (int i = 0; i < FR; ++i) LK_UNROLL for (int k = 0; k < FC; ++k) {
             simdgroup_float8x8 ma, mb, mc;
@@ -343,6 +356,37 @@ kernel void lk_wino_tf2d_nhwc(const device float* x [[buffer(0)]], const device 
 LK_WINO_MMS("lk_wino_mm_lc_m4a6n1_stats", 4, 6, 1)
 LK_WINO_MMS("lk_wino_mm_lc_m4a7n2_stats", 4, 7, 2)
 LK_WINO_MMS("lk_wino_mm_lc_m4a7n3_stats", 4, 7, 3)
+// BD variants (opt-in wino.mm_bd): U fragments straight from device memory
+#define LK_WINO_MMBD(NAME, M, A, N, ST)                                                                             \
+  template [[host_name(NAME)]] [[kernel]] void lk_wino_mm_lc<M, A, N, 32, 64, 16, false, ST, 1>(                \
+      const device float*, const device float*, const device float*, const device float*, device float*,          \
+      const device float*, constant WinoMmParams&, device float*, uint3, uint, uint, uint);
+LK_WINO_MMBD("lk_wino_mm_lc_m4a6n1_bd", 4, 6, 1, false)
+LK_WINO_MMBD("lk_wino_mm_lc_m4a7n2_bd", 4, 7, 2, false)
+LK_WINO_MMBD("lk_wino_mm_lc_m4a7n3_bd", 4, 7, 3, false)
+LK_WINO_MMBD("lk_wino_mm_lc_m4a6n1_stats_bd", 4, 6, 1, true)
+LK_WINO_MMBD("lk_wino_mm_lc_m4a7n2_stats_bd", 4, 7, 2, true)
+LK_WINO_MMBD("lk_wino_mm_lc_m4a7n3_stats_bd", 4, 7, 3, true)
+#define LK_WINO_MMBD2(NAME, M, A, N, ST)                                                                            \
+  template [[host_name(NAME)]] [[kernel]] void lk_wino_mm_lc<M, A, N, 32, 64, 16, false, ST, 2>(                   \
+      const device float*, const device float*, const device float*, const device float*, device float*,          \
+      const device float*, constant WinoMmParams&, device float*, uint3, uint, uint, uint);
+LK_WINO_MMBD2("lk_wino_mm_lc_m4a6n1_bd2", 4, 6, 1, false)
+LK_WINO_MMBD2("lk_wino_mm_lc_m4a7n2_bd2", 4, 7, 2, false)
+LK_WINO_MMBD2("lk_wino_mm_lc_m4a7n3_bd2", 4, 7, 3, false)
+LK_WINO_MMBD2("lk_wino_mm_lc_m4a6n1_stats_bd2", 4, 6, 1, true)
+LK_WINO_MMBD2("lk_wino_mm_lc_m4a7n2_stats_bd2", 4, 7, 2, true)
+LK_WINO_MMBD2("lk_wino_mm_lc_m4a7n3_stats_bd2", 4, 7, 3, true)
+#define LK_WINO_MMBDS(NAME, M, A, N, BD)                                                                            \
+  template [[host_name(NAME)]] [[kernel]] void lk_wino_mm_lc<M, A, N, 16, 64, 16, false, false, BD>(                \
+      const device float*, const device float*, const device float*, const device float*, device float*,          \
+      const device float*, constant WinoMmParams&, device float*, uint3, uint, uint, uint);
+LK_WINO_MMBDS("lk_wino_mm_lc_m4a6n1_bt16_bd", 4, 6, 1, 1)
+LK_WINO_MMBDS("lk_wino_mm_lc_m4a7n2_bt16_bd", 4, 7, 2, 1)
+LK_WINO_MMBDS("lk_wino_mm_lc_m4a7n3_bt16_bd", 4, 7, 3, 1)
+LK_WINO_MMBDS("lk_wino_mm_lc_m4a6n1_bt16_bd2", 4, 6, 1, 2)
+LK_WINO_MMBDS("lk_wino_mm_lc_m4a7n2_bt16_bd2", 4, 7, 2, 2)
+LK_WINO_MMBDS("lk_wino_mm_lc_m4a7n3_bt16_bd2", 4, 7, 3, 2)
 template [[host_name("lk_wino_mm_lc_m2a4n1_stats")]] [[kernel]] void lk_wino_mm_lc<2, 4, 1, 64, 64, 16, false, true>(
     const device float*, const device float*, const device float*, const device float*, device float*,
     const device float*, constant WinoMmParams&, device float*, uint3, uint, uint, uint);
