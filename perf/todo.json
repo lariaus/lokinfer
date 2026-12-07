@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-07 05:45",
+ "updated": "2026-12-07 05:50",
  "items": [
   {
    "status": "doing",
@@ -91,8 +91,8 @@
      "title": "T1 all tests: Mac green; iPhone green (Llama basic long fixed, Qwen / MobileNet pass on one host; Kokoro app47m = known, accepted)"
     },
     {
-     "status": "doing",
-     "title": "T2 models + baselines compare"
+     "status": "done",
+     "title": "T2 Kokoro + Qwen-ASR E2E: PASS Mac + iPhone"
     },
     {
      "status": "doing",
@@ -411,7 +411,7 @@
    "phases": [
     "T"
    ],
-   "done": 1,
+   "done": 2,
    "total": 5
   }
  ]

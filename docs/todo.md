@@ -68,10 +68,13 @@ old run on main was dropped (too stale after the MLX removal; archived in docs/t
     kill after ~30 min of model tests (not reproduced in rerun 3); lokinfer-serve MX basic 'init: GPU timeout' on the
     Mac (in-process passes; serve keeps weights as file-backed blobs). Open: host memory growth over
     a long session (jetsam at Qwen s111); lokinfer-serve MX basic init timeout on the Mac (in-process passes)
-- [~] T2 Step 2: models + baselines automatic compare (no listening wait)
+- [x] T2 Step 2: models + baselines automatic compare (no listening wait)
   - 2026-12-07 Mac halves done alongside the iPhone pytest: Kokoro run 2026-12-07 (inputs byte-identical to 2026-11-29 -> Python refs
     reused; mac_gpu OK), Qwen-ASR run 2026-12-07 (prepare + python + python_b + mac_gpu OK, same 5 recordings). iPhone halves
     + compare.py / page.py after the iPhone pytest (one phone job at a time)
+  - 2026-12-07 05:50 DONE: Kokoro PASS (225 / 225 durations identical; median similarity vs Python Mac 0.99700 / iPhone
+    0.99702, baseline Py-vs-Py 0.99710; Mac<->iPhone median 0.99998; iPhone 35.6 s for 1842 s of audio); Qwen-ASR PASS
+    (Mac + iPhone 55 / 55 identical to Python, WER 0). Pages: e2e-runs/kokoro/2026-12-07, e2e-runs/qwen_asr/2026-12-07
 - [~] T3 Step 3: key models' perf vs v0.0.2 (perf/tags/v0.0.2.json), fix regressions
   - 2026-12-07 Mac GPU (iPhone pytest running alongside): Kokoro 16 cases x0.94-1.04 vs v0.0.2 (real117 / s28f +3 % to
     recheck idle). Qwen3-ASR fused REGRESSED x1.01-1.43 (enc 30s x1.40, prefill 2s x1.43, decode x1.15-1.39, e2e 30s x1.17);
