@@ -772,3 +772,9 @@ attention, prefill attention at long prompts (~37 % of an 8k prefill), check bac
   (b12125: 23.1-26.1), prefill within 1 % except 16 / 128 (+10 %, slower). lokinfer stays 19 / 19 #1, x1.07 (decode
   C=2176) to x2.08 (prefill 2048 @ 6144). The 4.5 % E2E decode gain seen earlier on LlamaE2E is therefore pipeline-side
   (sampling / command-buffer scheduling between tokens), not the per-token forward pass: watch TPOT in L3.
+- L3 recorded (2026-12-07 00:57-01:26, 3 rotated rounds, cooled to nominal per block, fresh export): lokinfer #1 on
+  every TTFT and TPOT cell vs llama.cpp b13039 and MLX Swift 3.33.0. TTFT margins vs the best reference: chat-short
+  x1.44, answer-long x1.40, balanced x1.32, prompt-long x1.20, prompt-xl x1.11 (MLX 2151 ms), multiturn-warm x1.83.
+  TPOT 19.65-22.05 ms vs best 23.34-27.26 (x1.17-1.24). The E2E TTFT tracks the L2 forward pass closely (prompt-xl
+  1932 ms = 4 chunks of 2048 at 0 / 2k / 4k / 6k: 406.5 + 455.5 + 510 + 563.5 = 1935.5), so the pipeline adds
+  ~nothing on top of the kernels. Core AI rows follow.

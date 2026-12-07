@@ -71,7 +71,7 @@
     },
     {
      "status": "doing",
-     "title": "iPhone 1B: L1 CLOSED; L2 19 / 19 #1 (llama.cpp re-recorded on b13039, x1.07-2.08); L3 E2E recorded session running"
+     "title": "iPhone 1B: L1 CLOSED; L2 19 / 19 #1; L3 recorded 12 / 12 #1 vs llama.cpp b13039 + MLX Swift (TTFT x1.11-2.2, TPOT x1.17-1.25); Core AI rows running"
     },
     {
      "status": "doing",
