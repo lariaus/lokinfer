@@ -13,6 +13,7 @@
 
 #include "lokinfer/text/json.h"
 #include "lokinfer/text/pipeline.h"
+#include "lokinfer/text/postprocess.h"
 #include "lokinfer/text/sampler.h"
 #include "lokinfer/text/stop.h"
 #include <nanobind/stl/pair.h>
@@ -107,8 +108,18 @@ void bindText(nb::module_& parent) {
                           double presence_penalty, double frequency_penalty, uint64_t seed,
                           const std::vector<std::string>& stop,
                           const std::vector<std::pair<int32_t, float>>& logit_bias, int top_logprobs,
-                          int cancel_after_deltas) {
+                          int cancel_after_deltas, const std::vector<std::vector<float>>& audio,
+                          const std::vector<int>& audio_rates, const std::string& assistant_prefix, bool media_cache) {
         text::GenerateRequest r;
+        r.mediaCache = media_cache;
+        r.assistantPrefix = assistant_prefix;
+        for (size_t i = 0; i < audio.size(); ++i) {  // mono PCM per item (rate: audio_rates[i], default 16 kHz)
+          text::Media md;
+          md.pcm = audio[i].data();
+          md.frames = audio[i].size();
+          md.sampleRate = i < audio_rates.size() ? audio_rates[i] : 16000;
+          r.media.push_back(md);
+        }
         r.sampling.temperature = temperature;
         r.sampling.topK = top_k;
         r.sampling.topP = top_p;
@@ -151,13 +162,18 @@ void bindText(nb::module_& parent) {
         stats["ttft_ms"] = st.ttftMs();
         stats["tpot_ms"] = st.tpotMs();
         stats["prefill_tok_s"] = st.prefillTokPerS();
+        stats["media_tokens"] = st.mediaTokens;
+        stats["encoded_media"] = st.encodedMedia;
         nb::dict t;
         t["submit"] = st.t.submit; t["rendered"] = st.t.rendered; t["tokenized"] = st.t.tokenized;
+        t["features"] = st.t.features; t["encoded"] = st.t.encoded;
         t["prefill_done"] = st.t.prefillDone; t["first_token"] = st.t.firstToken; t["first_emit"] = st.t.firstEmit;
         t["last_emit"] = st.t.lastEmit; t["done"] = st.t.done;
         stats["stamps_ns"] = t;
         nb::dict d;
         d["text"] = res.text;
+        d["output"] = res.output;
+        d["language"] = res.language;
         d["prompt"] = res.prompt;
         d["prompt_ids"] = res.promptIds;
         d["output_ids"] = res.outputIds;
@@ -176,8 +192,13 @@ void bindText(nb::module_& parent) {
          nb::arg("presence_penalty") = 0.0, nb::arg("frequency_penalty") = 0.0, nb::arg("seed") = 0,
          nb::arg("stop") = std::vector<std::string>{},
          nb::arg("logit_bias") = std::vector<std::pair<int32_t, float>>{}, nb::arg("top_logprobs") = 0,
-         nb::arg("cancel_after_deltas") = 0);
+         nb::arg("cancel_after_deltas") = 0, nb::arg("audio") = std::vector<std::vector<float>>{},
+         nb::arg("audio_rates") = std::vector<int>{}, nb::arg("assistant_prefix") = "", nb::arg("media_cache") = true);
 
+  m.def("post_process", [](const std::string& name, const std::string& prefix, const std::string& output) {
+    auto r = take(text::postProcess(name, prefix, output));
+    return std::make_pair(r.text, r.language);
+  }, nb::arg("name"), nb::arg("assistant_prefix"), nb::arg("output"));
   m.def("sample_token", [](const std::vector<float>& logits, double temperature, int top_k, double top_p, double min_p,
                            double repetition_penalty, uint64_t seed, int64_t position, const std::vector<int32_t>& history) {
     text::SamplingParams p;

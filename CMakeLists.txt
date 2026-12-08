@@ -151,7 +151,7 @@ add_dependencies(lokinfer_runtime lokinfer_metallib)
 if(LOKINFER_BUILD_SPEECH)
 # Phase 3 model package (models/qwen3_asr/package, written by models/qwen3_asr/export.py), embedded so the
 # speech-to-text binary can rebuild a model folder from the Hugging Face checkpoint on its own (F7).
-set(LOKINFER_QWEN3ASR_PACKAGE_FILES package.json encoder.gpu.skel generate.gpu.skel decode.gpu.skel encoder.cpu.skel generate.cpu.skel enc_pos.f16)
+set(LOKINFER_QWEN3ASR_PACKAGE_FILES package.json encoder.gpu.skel generate.gpu.skel decode.gpu.skel encoder.cpu.skel generate.cpu.skel enc_pos.f16 chat_template.jinja)
 set(LOKINFER_QWEN3ASR_PACKAGE_DEPS "")
 foreach(f ${LOKINFER_QWEN3ASR_PACKAGE_FILES})
   list(APPEND LOKINFER_QWEN3ASR_PACKAGE_DEPS ${PROJECT_SOURCE_DIR}/models/qwen3_asr/package/${f})
@@ -180,29 +180,30 @@ add_library(lokinfer_text STATIC
   src/text/sampler.cpp
   src/text/stop.cpp
   src/text/options.cpp
-)
-target_include_directories(lokinfer_text PUBLIC ${PROJECT_SOURCE_DIR}/include)
-target_link_libraries(lokinfer_text PUBLIC lokinfer_runtime "-framework Accelerate" "-framework CoreFoundation")
-target_compile_options(lokinfer_text PRIVATE ${LOKI_CORE_FLAGS})
-endif()
-
-if(LOKINFER_BUILD_SPEECH)
-# Speech front end (phase 3: docs/impl-notes/phase3-plan.md): audio -> features -> text (uses the text layer).
-add_library(lokinfer_speech STATIC
+  src/text/postprocess.cpp
+  # media input (S2-S3, docs/impl-notes/qwen3-asr-e2e-plan.md): the audio front end the pipeline runs for audio models
   src/audio/wav.cpp
   src/audio/decode.cpp
   src/audio/resample.cpp
   src/audio/mel.cpp
   src/audio/spec.cpp
   src/audio/split.cpp
-  src/speech/asr_text.cpp
+)
+target_include_directories(lokinfer_text PUBLIC ${PROJECT_SOURCE_DIR}/include)
+target_link_libraries(lokinfer_text PUBLIC lokinfer_runtime "-framework Accelerate" "-framework AudioToolbox" "-framework CoreFoundation")
+target_compile_options(lokinfer_text PRIVATE ${LOKI_CORE_FLAGS})
+endif()
+
+if(LOKINFER_BUILD_SPEECH)
+# Speech front end (phase 3: docs/impl-notes/phase3-plan.md): audio -> features -> text (uses the text layer).
+add_library(lokinfer_speech STATIC
   src/speech/speech_to_text.cpp
   src/speech/model_store.cpp
   src/speech/download.mm
   ${PROJECT_BINARY_DIR}/qwen3asr_package.cpp
 )
 target_include_directories(lokinfer_speech PUBLIC ${PROJECT_SOURCE_DIR}/include)
-target_link_libraries(lokinfer_speech PUBLIC lokinfer_text lokinfer_runtime "-framework Accelerate" "-framework AudioToolbox" "-framework CoreFoundation" "-framework Foundation")
+target_link_libraries(lokinfer_speech PUBLIC lokinfer_text lokinfer_runtime "-framework Accelerate" "-framework CoreFoundation" "-framework Foundation")
 set_source_files_properties(src/speech/download.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 target_compile_options(lokinfer_speech PRIVATE ${LOKI_CORE_FLAGS})
 endif()

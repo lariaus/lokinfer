@@ -19,7 +19,7 @@ docs/worklog.md.
 - Done since: Llama 3 Q4_K_M GGUF port (F, 2026-11-28: ahead of llama.cpp on all 16 cases; archive).
 - Llama 3 MXFP8 (G) + MXFP4 (H) done 2026-11-28 (iPhone; archive).
 - Done since: v0.0.3 full test + tag (T, 2026-12-08) and the embedding options (E, 2026-12-08: LOKINFER_MODELS, next tag); both archived.
-- **Now (2026-12-08): Qwen3-ASR E2E audio pipeline (S)**, plan docs/impl-notes/qwen3-asr-e2e-plan.md. S0-S2 done; S3 (pipeline integration: audio segments in lk::text) next.
+- **Now (2026-12-08): Qwen3-ASR E2E audio pipeline (S)**, plan docs/impl-notes/qwen3-asr-e2e-plan.md. S0-S3 done; S4 (lokinfer-transcribe CLI + whole pipeline on iPhone) next.
 - **L (Llama 3 E2E pipeline) COMPLETE, user-approved**: Mac 8B accepted 2026-12-06/07; iPhone 1B E2E approved
   2026-12-07 ("iphone 1B end to end approved complete": L1 closed, L2 19 / 19 #1, L3 12 / 12 #1). Archived off the dashboard. The old v0.0.3 full test on main (T) was DROPPED
   (user, 2026-12-06: main is too stale after the MLX removal; one branch only): when L is done, the full test + commit
@@ -710,16 +710,16 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
   - [x] ExtAudioFile decoder readAudioFile (wav / flac / m4a / mp3, mono + stereo) vs ffmpeg PCM (mp3 LAME delay / padding trim; ffmpeg AAC with -aac_pns 0)
   - [x] features in a shared MTLBuffer (zero copy): moved to S3 (the buffer belongs to the MediaEncoder stage)
   - [x] unit tests (Mac + iPhone): tests/unit/test_audio.cpp (3307 assertions with [speech], green on Mac + iPhone after the aligned fixed-shape GEMM blocks) + tests/python/test_audio_frontend.py (54)
-- [ ] S3 Pipeline integration: audio segments in lk::text (Mac) (~10 h)
+- [x] S3 Pipeline integration: audio segments in lk::text (Mac) (~10 h; took ~2.5 h)
   - Search online first: vLLM multimodal processors (placeholder ranges, PromptUpdate), llama.cpp mtmd chunk API (ideas), HF Qwen3ASR processor + chat template
   - gate: offline goldens ids == reference (near-tie rule); old test_speech_* green unchanged
-  - [ ] prompt segments (text | media placeholder) + token-count formula before the encoder
-  - [ ] MediaEncoder stage: encoder graph per window, splice embeddings
-  - [ ] manifest inputs.audio; Qwen3-ASR model folder export update
-  - [ ] prompt builder: context = system message, forced / detected language
-  - [ ] output post-processor (transcription_only + repetition fix) from the model folder
-  - [ ] SpeechToText re-based on lk::text (same API)
-  - [ ] A/B vs today on clip-2s / 30s / 5min (no regression)
+  - [x] prompt segments (text | media placeholder) + token-count formula before the encoder (chat parts {"type": "audio"} -> one placeholder each, expanded to N_k before any GPU work; N == 0 and rows != N rejected)
+  - [x] media encoder stage: the encoder graph over the item (windows inside the graph), rows passed per prefill chunk (splice in-graph), encoder-output cache by content key, media-keyed prefix reuse. Per-window encoding for reuse -> S8; features in a shared MTLBuffer (from S2) -> measure at S10/S12 (front end ~0.1 % of E2E)
+  - [x] manifest inputs.audio + inputs.audio_encoder + per-graph inputs; Qwen3-ASR folder = lokinfer-text/1 (export.py + --text-only, C++ ModelStore writes the same manifest + chat_template.jinja)
+  - [x] prompt builder: the model's own chat template (rendered == HF, 10/10), context = system message, assistant_prefix for the forced language
+  - [x] output post-processor: manifest post_process "qwen3_asr" (src/text/postprocess.cpp; == HF parser + 3000-string fuzz)
+  - [x] SpeechToText re-based on lk::text (same API; GPU passes; CPU + old folders keep the own loop; LOKINFER_STT_LEGACY=1 for A/B); test_speech_* green unchanged incl. s1200
+  - [x] A/B vs today on clip-2s / 30s / 5min (no regression): ABBA bench_e2e.py s2 109.7-110.5 vs 109.8-109.9 ms, s30 min 935-961 vs 937-952 ms, s300 13.85 vs 13.82 s (+0.2 %); KV capacity 6656 vs 25600 neutral
 - [ ] S4 lokinfer-transcribe CLI + whole pipeline on iPhone (~6 h)
   - Search online first: whisper.cpp / transcribe.cpp / CrispASR / mlx-audio CLI flags, our lokinfer-decode stats section, our remote GENERATE
   - gate: iPhone ids == reference; no weights held twice

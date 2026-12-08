@@ -6526,5 +6526,86 @@
   },
   "context_prefix": "<|im_start|>system\n",
   "context_suffix": "<|im_end|>\n<|im_start|>user\n<|audio_start|>"
+ },
+ "text": {
+  "chat_template": "chat_template.jinja",
+  "special_tokens": {
+   "bos_token": null,
+   "eos_token": "<|im_end|>"
+  },
+  "stop_ids": [
+   151643,
+   151645
+  ],
+  "vocab": 151936,
+  "max_positions": 65536,
+  "prefill_chunk": 2048,
+  "kv": {
+   "layers": 28,
+   "kv_heads": 8,
+   "head_dim": 128,
+   "dtype": "f16",
+   "layout": "[layers, 2, P, kv_heads*head_dim]"
+  },
+  "inputs": {
+   "audio": {
+    "channels": "mean",
+    "encoder_window_frames": 800,
+    "features": "log_mel",
+    "mel": {
+     "center": true,
+     "drop_last_frame": true,
+     "dynamic_range": 8,
+     "f_max": 0,
+     "f_min": 0,
+     "floor_mode": "clamp",
+     "hop_length": 160,
+     "log": "log10",
+     "log_floor": 1.000000013351432e-10,
+     "mel_norm": "slaney",
+     "mel_scale": "slaney",
+     "min_samples": 8000,
+     "n_fft": 400,
+     "n_mels": 128,
+     "normalize": "whisper",
+     "offset": 4,
+     "pad_frames": 100,
+     "pad_mode": "reflect",
+     "pad_value": 0,
+     "periodic": true,
+     "power": 2,
+     "scale": 0.25,
+     "window": "hann"
+    },
+    "resample": "kaiser_best",
+    "sample_rate": 16000,
+    "tokens": "qwen3_asr"
+   },
+   "audio_encoder": {
+    "graph": "encoder.gpu",
+    "placeholder_id": 151676,
+    "rows_dim": 2048
+   }
+  },
+  "graph_aliases": {
+   "prefill.gpu": {
+    "graph": "generate.gpu",
+    "inputs": [
+     "ids",
+     "media",
+     "pos",
+     "kv"
+    ]
+   },
+   "decode.gpu": {
+    "graph": "decode.gpu",
+    "inputs": [
+     "ids",
+     "pos",
+     "kv"
+    ]
+   }
+  },
+  "post_process": "qwen3_asr"
  }
 }

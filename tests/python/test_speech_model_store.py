@@ -1,6 +1,7 @@
 """Phase 3 F7: the C++ model cache (src/speech/model_store.cpp, download.mm): convert from the HF checkpoint ==
 models/qwen3_asr/export.py byte for byte, folder reuse, offline errors, resumable sha256-checked downloads."""
 import hashlib
+import json
 import http.server
 import os
 import sys
@@ -32,8 +33,11 @@ def test_convert_matches_python_export(tmp_path):
         pytest.skip("no Python export to compare with")
     out = tmp_path / "m"
     S.model_convert("qwen3-asr-1.7b", str(snap / "model.safetensors"), str(snap / "tokenizer.json"), str(out))
-    for f in ("tokenizer.lktok", "encoder.gpu.skel", "generate.gpu.skel", "encoder.cpu.skel", "generate.cpu.skel"):
+    for f in ("tokenizer.lktok", "encoder.gpu.skel", "generate.gpu.skel", "encoder.cpu.skel", "generate.cpu.skel",
+              "chat_template.jinja"):
         assert (out / f).read_bytes() == (EXPORTED / f).read_bytes(), f
+    # S3: the same lokinfer-text/1 manifest (text keys, graph aliases, recipe) as the Python export
+    assert json.loads((out / "manifest.json").read_text()) == json.loads((EXPORTED / "manifest.json").read_text())
     assert sorted(os.listdir(out / "blobs")) == sorted(os.listdir(EXPORTED / "blobs"))
     # the converter checks every blob's sha256 against the package; spot-check two by content here
     for b in sorted(os.listdir(out / "blobs"))[:2]:

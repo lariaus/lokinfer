@@ -169,6 +169,34 @@ Order: S1 -> S2 -> S3 -> S4 -> S5 -> S6 -> S7 (correct + measured on both device
 happen inside S8 / S12 only after S7 has baseline rows. The app (S9) comes before the perf levels because it is a
 user-facing deliverable that only needs correctness; its latency improves for free as S10-S12 land.
 
+## S3 design (2026-12-08; research: research-asr-e2e/s3-pipeline.md)
+
+Facts from our code: the Qwen3-ASR `generate` graph already takes (ids, audio rows f16[A, 2048], pos, kv) and splices
+the rows into the `<|audio_pad|>` ids in order inside the graph; its pipelined `decode` graph is (token, pos, kv) ->
+token, the same contract as lk::text's `decode.gpu`. So the text layer needs a media-rows input, not a new graph kind.
+
+1. Manifest (`lokinfer-text/1`, backward compatible): `inputs.audio` = AudioSpec JSON (S2) + `placeholder_id`
+   (the pad id the template emits once per audio) + `encoder` (graph name); a graph entry may list `inputs`
+   (default `["ids", "pos", "kv"]`; Qwen3-ASR prefill: `["ids", "media", "pos", "kv"]`); `post_process`
+   (`"qwen3_asr"`: transcription parsing + repetition fix) applied to the result text, the raw text kept.
+2. Request: `GenerateRequest.media` = audio items (PCM any rate / channels, or precomputed features), in prompt order;
+   chat content parts `{"type": "audio"}` render through the model's own chat template (one placeholder each);
+   `assistantPrefix` (text after the generation prompt: Qwen3-ASR's `language English<asr_text>`).
+3. Tokenize, then expand placeholder k to N_k copies (AudioSpec token formula on the frame count: known before the
+   encoder runs, so the KV capacity check and the prompt length are exact before any GPU work).
+4. MediaEncoder stage: front end (resample + log-mel, S2) -> encoder graph -> rows on the GPU (the features written
+   into a shared MTLBuffer); encoder outputs cached per session by media hash (S8 reuses it per window).
+5. Prefix cache: kvIds plus a parallel media key per position (0 for text, hash for audio rows): the LCP compares
+   both, so the same pad ids with different audio never reuse K/V.
+6. Chunked prefill: each chunk gets the rows its pad ids take (k0..k1), as SpeechToText does today; the sampled path
+   and prefill_kv pass a dummy 1-row media input when the graph lists `media`.
+6b. Checks (vLLM / HF raise on these): N == 0 rejected (too short); encoder rows == sum N before the prefill.
+6c. Positions are plain 1-D (Qwen3-ASR's mrope rows are identical); the audio span is causal in the LM, so any chunk
+   split is valid. Media prefix reuse only for whole spans with the same hash (vLLM #51374 class of bug otherwise).
+7. Stamps: `frontEnd`, `encoded` between `tokenized` and `prefillDone` (TTFT still from submit).
+8. SpeechToText keeps its API and becomes a client of lk::text (quiet-point passes, max_new rule, callbacks).
+9. Export: models/qwen3_asr/export_text.py (lokinfer-text/1 folder, HF chat template + tokenizer, the same graphs).
+
 ## Tests (follow the details doc "General guidelines for writing tests")
 
 - **Unit** (`tests/unit/test_audio_*.cpp`, Catch2, also on the phone): spec parsing, window / filterbank vs closed
@@ -190,7 +218,8 @@ user-facing deliverable that only needs correctness; its latency improves for fr
 | S0 | done | 2026-12-08: research (4 reports), this plan, details doc "Audio input models", todo items |
 | S1 | done (2026-12-08) | models/qwen3_asr/pipeline_reference.py (offline with context / language; qwen-asr 0.0.6 streaming loop ported line for line); goldens tests/data/audio/qwen3_asr/ (4 offline variants, 8 streaming traces: s10 / s30 / s111 x 2 s (2, 5) and 1 s (4, 5), + s10 auto-lang and context; 1.7 MB, manifest); tests/python/test_audio_reference.py (8, no model); self-check: reruns identical, default request == the existing s10 golden. Short context = 76 tokens, long = 1018. The tts-dictation clip's golden moves to S7 (scenario audio) |
 | S2 | done (2026-12-08) | include/lokinfer/audio/ (lk::audio): AudioSpec JSON (unknown keys fail), MelSpec knobs (6 recipes vs transformers), StreamingLogMel + ResamplerStream == batch bit for bit on Mac and iPhone (mel GEMMs in 64-frame blocks aligned to absolute frames: the iPhone's sgemm row bits depend on M), readAudioFile (ExtAudioFile; mp3 LAME delay trim) vs ffmpeg. Shared MTLBuffer moved to S3. Tests: tests/unit/test_audio.cpp, tests/python/test_audio_frontend.py. scripts/ios_test.sh now reads the device JUnit report |
-| S3-S13 | todo | |
+| S3 | done (2026-12-08) | audio through lk::text: manifest inputs.audio / inputs.audio_encoder / per-graph inputs / post_process; chat parts {"type": "audio"} rendered by the model's template (== HF), placeholders expanded before the encoder, rows per prefill chunk, media-keyed prefix reuse, encoder cache; Qwen3-ASR folder = lokinfer-text/1 (export + ModelStore identical); post_process qwen3_asr (== HF parser, fuzz); SpeechToText = client of lk::text (GPU). Gates: every S1 offline golden + every clip golden 2 s - 20 min exact or near-tie; test_speech_* unchanged; A/B s2 / s30 / s300 neutral (+0.2 % s300). Research: research-asr-e2e/s3-pipeline.md |
+| S4-S13 | todo | |
 
 ## Ladder (S12): one row per rung
 

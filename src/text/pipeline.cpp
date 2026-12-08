@@ -26,6 +26,7 @@
 #include "lokinfer/ir/binary.h"
 #include "lokinfer/runtime/runtime.h"
 #include "lokinfer/text/jinja.h"
+#include "lokinfer/text/postprocess.h"
 #include "lokinfer/text/stop.h"
 
 namespace lk::text {
@@ -103,6 +104,27 @@ rt::GpuContext* gpu() {
   return sh ? *sh : nullptr;
 }
 
+// Content key of a media item (prefix reuse + encoder cache): 64-bit multiply-rotate over the words, plus the format.
+uint64_t mediaKey(const void* data, size_t bytes, uint64_t seed) {
+  uint64_t h = 0x243F6A8885A308D3ULL ^ seed ^ (bytes * 0x9E3779B97F4A7C15ULL);
+  const auto* p = static_cast<const unsigned char*>(data);
+  size_t i = 0;
+  for (; i + 8 <= bytes; i += 8) {
+    uint64_t w;
+    std::memcpy(&w, p + i, 8);
+    h = ((h ^ w) * 0x9E3779B97F4A7C15ULL);
+    h ^= h >> 29;
+  }
+  for (; i < bytes; ++i) h = (h ^ p[i]) * 0x100000001B3ULL;
+  return h ? h : 1;  // 0 means "text"
+}
+
+bool graphTakesMedia(const json::Value& g) {
+  for (const auto& v : g["inputs"].array)
+    if (v.asString() == "media") return true;
+  return false;
+}
+
 }  // namespace
 
 struct TextModel::Impl {
@@ -119,6 +141,19 @@ struct TextModel::Impl {
   int layers = 0, kvWidth = 0, chunk = 2048, ctx = 8192, maxPos = 131072, depth = 1;
   int64_t vocab = 0;
   std::string bos, eos, tmplError;
+  // Audio input (manifest inputs.audio + inputs.audio_encoder; docs/impl-notes/qwen3-asr-e2e-plan.md "S3 design").
+  struct Audio {
+    audio::AudioSpec spec;
+    std::shared_ptr<const audio::MelExtractor> mel;
+    std::shared_ptr<rt::Executable> encoder;  // features f32[chunks, n_mels, pad_frames] + N i64[1] -> rows f16[N, dim]
+    int32_t placeholder = -1;                 // the id the chat template emits once per audio item
+    int dim = 0;
+  };
+  std::unique_ptr<Audio> audio;
+  bool prefillMedia = false, prefillKvMedia = false;  // the graph's inputs are (ids, media rows, pos, kv)
+  std::shared_ptr<rt::Storage> dummyRow;              // the 1-row media input of chunks without placeholders
+  std::string postProcess;  // manifest "post_process" (lokinfer/text/postprocess.h); "" = none
+  int mediaDim = 0;                                   // its width (the storage may be rounded up)
   int faultPosShift = 0;  // LOKINFER_TEXT_FAULT=pos+1 (tests only: "break it on purpose", details doc): RoPE positions
                           // shifted by one in the prefill, the gates must catch it
   double loadMs = 0;
@@ -132,6 +167,11 @@ const std::vector<int32_t>& TextModel::stopIds() const { return impl_->stop; }
 int TextModel::ctxSize() const { return impl_->ctx; }
 int TextModel::pipelineDepth() const { return impl_->depth; }
 double TextModel::loadMs() const { return impl_->loadMs; }
+const audio::AudioSpec* TextModel::audioSpec() const { return impl_->audio ? &impl_->audio->spec : nullptr; }
+Expected<int> TextModel::audioTokens(size_t samples16k) const {
+  if (!impl_->audio) return Status::error("this model takes no audio input");
+  return audio::audioTokens(impl_->audio->spec.tokens, impl_->audio->mel->frameCount(samples16k));
+}
 
 Expected<std::shared_ptr<TextModel>> TextModel::load(const std::string& dir, const LoadOptions& opts) {
   const uint64_t t0 = nowNs();
@@ -179,6 +219,36 @@ Expected<std::shared_ptr<TextModel>> TextModel::load(const std::string& dir, con
     auto pk = loadGraph(dir, m.man["graphs"]["prefill_kv.gpu"], opts.settings);
     if (!pk) return Status::error("prefill_kv graph: " + pk.status().message());
     m.prefillKv = *pk;
+  }
+  m.postProcess = m.man["post_process"].asString();
+  if (!m.postProcess.empty())
+    if (auto t = text::postProcess(m.postProcess, "", ""); !t) return Status::error(dir + ": " + t.status().message());
+  m.prefillMedia = graphTakesMedia(m.man["graphs"]["prefill.gpu"]);
+  m.prefillKvMedia = m.prefillKv && graphTakesMedia(m.man["graphs"]["prefill_kv.gpu"]);
+  if (!m.man["inputs"]["audio"].isNull()) {
+    auto spec = audio::AudioSpec::fromJson(m.man["inputs"]["audio"]);
+    if (!spec) return Status::error(dir + ": " + spec.status().message());
+    const json::Value& ae = m.man["inputs"]["audio_encoder"];
+    if (ae.isNull() || !m.prefillMedia)
+      return Status::error(dir + ": inputs.audio needs inputs.audio_encoder and a prefill graph with a media input");
+    m.audio = std::make_unique<Impl::Audio>();
+    m.audio->spec = *spec;
+    m.audio->mel = std::make_shared<const audio::MelExtractor>(spec->mel);
+    m.audio->placeholder = static_cast<int32_t>(ae["placeholder_id"].asInt(-1));
+    m.audio->dim = static_cast<int>(ae["rows_dim"].asInt(0));
+    if (m.audio->placeholder < 0 || m.audio->dim <= 0)
+      return Status::error(dir + ": inputs.audio_encoder needs placeholder_id and rows_dim");
+    auto enc = loadGraph(dir, m.man["graphs"][ae["graph"].isString() ? ae["graph"].asString() : std::string("encoder.gpu")], opts.settings);
+    if (!enc) return Status::error("audio encoder graph: " + enc.status().message());
+    m.audio->encoder = *enc;
+  }
+  if (m.prefillMedia) {
+    const int dim = m.audio ? m.audio->dim : static_cast<int>(m.man["inputs"]["audio_encoder"]["rows_dim"].asInt(0));
+    if (dim <= 0) return Status::error(dir + ": a prefill graph with a media input needs inputs.audio_encoder.rows_dim");
+    m.dummyRow = rt::allocateStorage(static_cast<size_t>(dim) * 2, gpu());
+    if (!m.dummyRow || !m.dummyRow->mtlBuffer) return Status::error("out of GPU memory for the media dummy row");
+    std::memset(m.dummyRow->data, 0, static_cast<size_t>(dim) * 2);
+    m.mediaDim = dim;
   }
   auto dc = loadGraph(dir, m.man["graphs"]["decode.gpu"], opts.settings);
   if (!dc) return Status::error("decode graph: " + dc.status().message());
@@ -259,7 +329,11 @@ Expected<std::vector<int32_t>> TextModel::renderIds(const json::Value&, const js
 struct Session::Impl {
   std::shared_ptr<TextModel> model;
   std::vector<int32_t> kvIds;
+  std::vector<uint64_t> kvKeys;  // media key per cached position (0 / absent = text): prefix reuse compares both
   std::shared_ptr<rt::Storage> kv, logits, ring;
+  // encoder outputs of recent media items by content key (a repeated clip / the next real-time update skips the encoder)
+  std::vector<std::pair<uint64_t, rt::OwnedTensor>> encCache;
+  static constexpr size_t kEncCache = 4;
   static constexpr int kRing = 4;
   std::shared_ptr<rt::Executable> pendingExec;
   uint64_t pendingTicket = 0;
@@ -301,6 +375,7 @@ Session::~Session() = default;
 void Session::reset() {
   impl_->drain();
   impl_->kvIds.clear();
+  impl_->kvKeys.clear();
 }
 const std::vector<int32_t>& Session::cachedIds() const { return impl_->kvIds; }
 
@@ -330,6 +405,113 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
     if (!ids) return ids.status();
     res.promptIds = std::move(*ids);
   }
+  if (!req.assistantPrefix.empty() && req.promptIds.empty()) {
+    res.prompt += req.assistantPrefix;
+    const auto pre = m.tok->encode(req.assistantPrefix, true);
+    res.promptIds.insert(res.promptIds.end(), pre.begin(), pre.end());
+  }
+
+  // 1b. media: one placeholder per item -> N_k copies (the formula on the feature frames, known before the encoder),
+  // front end + encoder (or the session's encoder cache), one rows tensor whose row r is the r-th placeholder's
+  std::vector<uint64_t> keys;  // per prompt position: the media key (0 = text); empty without media
+  rt::OwnedTensor rows;        // f16[sum N_k, dim]
+  int nRows = 0;
+  {
+    const int32_t ph = m.audio ? m.audio->placeholder : -1;
+    const size_t nPh = ph < 0 ? 0 : static_cast<size_t>(std::count(res.promptIds.begin(), res.promptIds.end(), ph));
+    if (!req.media.empty() && !m.audio) return Status::error("this model takes no media input");
+    if (nPh != req.media.size())
+      return Status::error("the prompt has " + std::to_string(nPh) + " audio placeholder(s) for " +
+                           std::to_string(req.media.size()) + " media item(s)");
+    if (nPh) {
+      const audio::AudioSpec& spec = m.audio->spec;
+      const int M = spec.mel.nMels, PF = std::max(spec.mel.padFrames, 1);
+      std::vector<rt::OwnedTensor> parts;
+      std::vector<int> counts;
+      std::vector<uint64_t> itemKeys;
+      for (const Media& md : req.media) {
+        audio::Features own;
+        const audio::Features* f = md.features;
+        uint64_t key = md.key;
+        if (!f) {
+          if (!md.pcm || !md.frames) return Status::error("a media item has no audio");
+          if (!key)
+            key = mediaKey(md.pcm, md.frames * static_cast<size_t>(std::max(md.channels, 1)) * sizeof(float),
+                           static_cast<uint64_t>(md.sampleRate) * 64 + static_cast<uint64_t>(md.channels));
+        } else if (!key) {
+          key = mediaKey(f->data.data(), f->data.size() * sizeof(float), 0xFEA7ULL + static_cast<uint64_t>(f->frames));
+        }
+        const rt::OwnedTensor* hit = nullptr;
+        if (req.mediaCache)
+          for (const auto& [k, t] : s.encCache)
+            if (k == key) hit = &t;
+        if (hit) {
+          parts.push_back(*hit);
+          counts.push_back(static_cast<int>(hit->shape.at(0)));
+          itemKeys.push_back(key);
+          continue;
+        }
+        if (!f) {
+          auto x = audio::toModelInput(md.pcm, md.frames, md.sampleRate, md.channels);
+          if (!x) return x.status();
+          own = m.audio->mel->extract(x->data(), x->size());
+          f = &own;
+        }
+        auto n = audio::audioTokens(spec.tokens, f->frames);
+        if (!n) return n.status();
+        if (*n <= 0) return Status::error("a media item is too short (0 audio tokens)");
+        st.t.features = nowNs();
+        int64_t n64 = *n;
+        const std::array<rt::TensorView, 2> ein{
+            view(const_cast<float*>(f->data.data()), DType::F32, {f->chunks, M, PF}), view(&n64, DType::I64, {1})};
+        std::vector<rt::OwnedTensor> eo;
+        LK_RETURN_IF_ERROR(m.audio->encoder->run(ein, eo));
+        if (eo.empty() || eo[0].shape.size() != 2 || eo[0].shape[0] != *n || eo[0].shape[1] != m.audio->dim)
+          return Status::error("audio encoder: expected " + std::to_string(*n) + " rows of " +
+                               std::to_string(m.audio->dim));
+        ++st.encodedMedia;
+        if (req.mediaCache) {
+          s.encCache.emplace_back(key, eo[0]);
+          if (s.encCache.size() > Impl::kEncCache) s.encCache.erase(s.encCache.begin());
+        }
+        parts.push_back(eo[0]);
+        counts.push_back(*n);
+        itemKeys.push_back(key);
+      }
+      // expand the placeholders
+      std::vector<int32_t> ids;
+      ids.reserve(res.promptIds.size());
+      size_t item = 0;
+      for (int32_t id : res.promptIds) {
+        if (id != ph) {
+          ids.push_back(id);
+          keys.push_back(0);
+          continue;
+        }
+        ids.insert(ids.end(), static_cast<size_t>(counts[item]), ph);
+        keys.insert(keys.end(), static_cast<size_t>(counts[item]), itemKeys[item]);
+        nRows += counts[item++];
+      }
+      res.promptIds = std::move(ids);
+      st.mediaTokens = nRows;
+      if (parts.size() == 1) {
+        rows = parts[0];
+      } else {  // one contiguous rows tensor (shared memory: a host copy)
+        const size_t rb = static_cast<size_t>(m.audio->dim) * 2;
+        rows.storage = rt::allocateStorage(static_cast<size_t>(nRows) * rb, gpu());
+        if (!rows.storage || !rows.storage->mtlBuffer) return Status::error("out of GPU memory for the media rows");
+        rows.dtype = DType::F16;
+        rows.shape = {nRows, m.audio->dim};
+        size_t off = 0;
+        for (const auto& t : parts) {
+          const size_t b = static_cast<size_t>(t.shape[0]) * rb;
+          std::memcpy(static_cast<char*>(rows.storage->data) + off, t.data(), b);
+          off += b;
+        }
+      }
+      st.t.encoded = nowNs();
+    }
+  }
   const auto& prompt = res.promptIds;
   const int P = static_cast<int>(prompt.size());
   st.promptTokens = P;
@@ -342,9 +524,11 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
   size_t lcp = 0;
   if (req.keepCache) {
     const size_t n = std::min(s.kvIds.size(), prompt.size() - 1);
-    while (lcp < n && s.kvIds[lcp] == prompt[lcp]) ++lcp;
+    const auto keyAt = [](const std::vector<uint64_t>& k, size_t i) { return i < k.size() ? k[i] : 0; };
+    while (lcp < n && s.kvIds[lcp] == prompt[lcp] && keyAt(s.kvKeys, lcp) == keyAt(keys, lcp)) ++lcp;
   }
   s.kvIds.resize(lcp);
+  s.kvKeys.resize(std::min(s.kvKeys.size(), lcp));
   st.cachedTokens = static_cast<int>(lcp);
   st.prefilledTokens = P - static_cast<int>(lcp);
   st.t.tokenized = nowNs();
@@ -354,24 +538,50 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
   rt::TensorView lv = storageView(s.logits, 0, DType::F32, {1, m.vocab});
   std::vector<int64_t> ids64(prompt.begin(), prompt.end());
   std::vector<rt::OwnedTensor> out;
+  const rt::TensorView dummyRows =
+      m.dummyRow ? storageView(m.dummyRow, 0, DType::F16, {1, m.mediaDim}) : rt::TensorView{};
+  // the rows tensor input of a graph that takes media: placeholder rows [k0, k1) of `rows`, else the dummy row
+  const auto rowsView = [&](int k0, int k1) -> rt::TensorView {
+    if (k1 <= k0) return dummyRows;
+    const size_t rb = static_cast<size_t>(rows.shape[1]) * 2;
+    rt::TensorView v;
+    v.data = static_cast<char*>(rows.data()) + static_cast<size_t>(k0) * rb;
+    v.dtype = DType::F16;
+    v.shape = {k1 - k0, rows.shape[1]};
+    v.mtlBuffer = rows.storage->mtlBuffer;
+    v.mtlOffset = rows.byteOffset + static_cast<uint64_t>(k0) * rb;
+    v.owner = rows.storage;
+    return v;
+  };
+  const auto syncKeys = [&] {
+    s.kvKeys.resize(s.kvIds.size(), 0);
+    for (size_t i = 0; i < s.kvIds.size() && i < keys.size(); ++i) s.kvKeys[i] = keys[i];
+  };
+  const int32_t phId = m.audio ? m.audio->placeholder : -1;
+  int k = nRows ? static_cast<int>(std::count(prompt.begin(), prompt.begin() + static_cast<std::ptrdiff_t>(lcp), phId)) : 0;
   for (int b = static_cast<int>(lcp); b < P; b += m.chunk) {
     if (req.cancel && req.cancel->load()) {
       res.finish = Finish::Interrupt;
+      syncKeys();
       st.t.done = nowNs();
       return res;
     }
     const int e = std::min(P, b + m.chunk);
     int64_t pos = b + m.faultPosShift;
-    const std::array<rt::TensorView, 3> in{view(ids64.data() + b, DType::I64, {e - b}),
-                                           view(&pos, DType::I64, {1}), kvv};
+    const int nk = nRows ? static_cast<int>(std::count(prompt.begin() + b, prompt.begin() + e, phId)) : 0;
+    const bool kvOnly = e < P && m.prefillKv;  // a non-final chunk: KV writes only (no LM head, no logits copy)
+    std::vector<rt::TensorView> in{view(ids64.data() + b, DType::I64, {e - b}), view(&pos, DType::I64, {1}), kvv};
+    if (kvOnly ? m.prefillKvMedia : m.prefillMedia) in.insert(in.begin() + 1, rowsView(k, k + nk));
     out.clear();
-    if (e < P && m.prefillKv)  // a non-final chunk: KV writes only (no LM head, no logits copy)
+    if (kvOnly)
       LK_RETURN_IF_ERROR(m.prefillKv->run(in, out));
     else
       LK_RETURN_IF_ERROR(m.prefill->run(in, out, std::span<const rt::TensorView>(&lv, 1)));
+    k += nk;
     s.kvIds.insert(s.kvIds.end(), prompt.begin() + b, prompt.begin() + e);
     ++st.prefillChunks;
   }
+  syncKeys();
   st.t.prefillDone = nowNs();
   if (req.topLogprobs > 0) {  // the prefill's last-row logits: log-softmax over the full row, top k
     const auto* lg = static_cast<const float*>(s.logits->data);
@@ -421,10 +631,15 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
   auto commit = [&](int32_t tok) -> bool {
     res.outputIds.push_back(tok);
     st.outputTokens = static_cast<int>(res.outputIds.size());
+    const bool cancelled = req.onToken && !req.onToken(tok);  // every token, the stop id included
     const bool stop = !req.ignoreEos && tok >= 0 && static_cast<size_t>(tok) < m.isStop.size() && m.isStop[tok];
     if (stop) {
       res.finish = Finish::Eos;
       res.stopId = tok;
+      return true;
+    }
+    if (cancelled) {
+      res.finish = Finish::Interrupt;
       return true;
     }
     emit(stops.feed(stream.push(tok)));
@@ -455,7 +670,8 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
     int32_t tok = tok0;
     for (bool finished = commit(tok); !finished; finished = commit(tok)) {
       int64_t id64 = tok, pos = P + st.outputTokens - 1;
-      const std::array<rt::TensorView, 3> in{view(&id64, DType::I64, {1}), view(&pos, DType::I64, {1}), kvv};
+      std::vector<rt::TensorView> in{view(&id64, DType::I64, {1}), view(&pos, DType::I64, {1}), kvv};
+      if (m.prefillMedia) in.insert(in.begin() + 1, dummyRows);
       out.clear();
       LK_RETURN_IF_ERROR(m.prefill->run(in, out, std::span<const rt::TensorView>(&lv, 1)));
       s.kvIds.push_back(tok);
@@ -510,6 +726,13 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
   emit(stops.feed(stream.flush(false)));
   if (res.finish != Finish::Stop) emit(stops.finish());
   if (!st.t.lastEmit) st.t.lastEmit = st.t.firstEmit;
+  res.output = res.text;
+  if (!m.postProcess.empty()) {
+    auto pp = text::postProcess(m.postProcess, req.promptIds.empty() ? req.assistantPrefix : "", res.text);
+    if (!pp) return pp.status();
+    res.output = std::move(pp->text);
+    res.language = std::move(pp->language);
+  }
   st.t.done = nowNs();
   return res;
 }

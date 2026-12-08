@@ -359,3 +359,16 @@ runtime-gpu.md.
   record; run stopped by the user after arm 1, resumed now (old, old, new) + a quiet re-record.
 - 20:14 e2e 30min A/B done: rule on 111.87 / 112.03 s, rule off 112.15 / 111.90 s -> the encoder rule is neutral at
   30 min (both ~112 s = x0.978 vs v0.0.2). The 117.84 s record was a slow machine state, not code. Quiet re-record running.
+
+## 2026-12-08 · S3: SpeechToText through the generic text pipeline (lk::text) · kept (neutral)
+- Idea: one generation loop for text and audio models (docs/impl-notes/qwen3-asr-e2e-plan.md S3); SpeechToText's GPU
+  passes become lk::text requests (chat template, media placeholder, same encoder / generate / decode graphs).
+- Method: bench/speech/bench_e2e.py (warm, 7 / 7 / 1 calls, median) in alternating processes, LOKINFER_STT_LEGACY=1
+  (the old loop) vs default; two rounds (ABBA, then BABA with s300 first). KV capacity checked separately: lk::text
+  at ctx 6656 vs 25600 on s300, 3 runs each, twice.
+- Result: s2 109.7 / 110.5 vs 109.8 / 109.9 ms; s30 min 935 / 954 / 961 vs 937 / 942 / 945 ms; s300 13.70 / 14.00 vs
+  13.74 / 13.89 s (avg +0.2 %). A first-round s300 of 16.39 s did not reproduce (the warm-up call is always the
+  fastest: 12.8-13.2 s, then 13.7-14.0 s: power state). KV capacity: 13.97 s at both 6656 and 25600 (no effect;
+  attention kernels are bounded by pos).
+- Decision: kept (no regression). Same tokens on every golden clip (2 s - 20 min).
+- Refs: tests/python/test_text_audio.py, src/speech/speech_to_text.cpp runPassText, docs/text-pipeline.md.

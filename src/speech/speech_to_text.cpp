@@ -21,6 +21,7 @@
 #include "lokinfer/speech/audio.h"
 #include "lokinfer/speech/json.h"
 #include "lokinfer/speech/tokenizer.h"
+#include "lokinfer/text/pipeline.h"
 
 namespace lk::speech {
 namespace {
@@ -59,6 +60,11 @@ Expected<std::shared_ptr<rt::Executable>> loadGraph(const std::string& dir, cons
 struct SpeechToText::Impl {
   std::string dir;
   bool gpu = false;
+  // S3 (docs/impl-notes/qwen3-asr-e2e-plan.md): on the GPU with a lokinfer-text/1 folder, every pass is a request to the
+  // generic text pipeline (chat template, media placeholder, encoder, prefill, decode); the graphs below then stay
+  // unloaded. The CPU device and older lokinfer-speech/1 folders keep this file's own loop.
+  std::shared_ptr<text::TextModel> tm;
+  mutable std::unique_ptr<text::Session> ts;
   std::shared_ptr<const Tokenizer> tok;
   std::shared_ptr<rt::Executable> enc, gen;
   std::unique_ptr<MelExtractor> mel;
@@ -152,8 +158,79 @@ struct SpeechToText::Impl {
   }
 
   // One pass over one piece's features.
+  // One pass through lk::text: same prompt ids, same graphs, same greedy tokens (tests/python/test_text_audio.py).
+  Expected<Pass> runPassText(const Features& f, double seconds, const TranscribeOptions& o, int passIdx, int passes,
+                             Timings& t) const {
+    Pass p;
+    p.seconds = seconds;
+    json::Value msgs;
+    msgs.kind = json::Value::Kind::Array;
+    auto msg = [](const char* role, json::Value content) {
+      json::Value m, r;
+      m.kind = json::Value::Kind::Object;
+      r.kind = json::Value::Kind::String;
+      r.string = role;
+      m.object["role"] = r;
+      m.object["content"] = std::move(content);
+      return m;
+    };
+    if (!o.context.empty()) {
+      json::Value c;
+      c.kind = json::Value::Kind::String;
+      c.string = o.context;
+      msgs.array.push_back(msg("system", c));
+    }
+    {
+      json::Value part, type, parts;
+      part.kind = json::Value::Kind::Object;
+      type.kind = json::Value::Kind::String;
+      type.string = "audio";
+      part.object["type"] = type;
+      parts.kind = json::Value::Kind::Array;
+      parts.array.push_back(part);
+      msgs.array.push_back(msg("user", parts));
+    }
+    text::GenerateRequest r;
+    r.messages = std::move(msgs);
+    r.assistantPrefix = "language " + o.language + "<asr_text>";
+    text::Media md;
+    md.features = &f;
+    r.media.push_back(md);
+    const int mx = maxNew(seconds, o);
+    r.maxOutputTokens = mx;
+    r.keepCache = false;   // every pass from position 0, every pass through the encoder: the behavior (and the timing)
+    r.mediaCache = false;  // of this class before S3
+    r.cancel = o.cancel;
+    int generated = 0;
+    r.onToken = [&](int32_t) {
+      ++generated;
+      return !(o.onProgress && !o.onProgress(Progress{passIdx, passes, seconds, generated}));
+    };
+    if (o.onText) r.onDelta = [&](std::string_view d) { o.onText(std::string(d)); };
+    auto res = ts->generate(r);
+    if (!res) return res.status();
+    const text::Stamps& s = res->stats.t;
+    const auto d = [](uint64_t a, uint64_t b) { return a && b && b > a ? (b - a) / 1e6 : 0.0; };
+    t.encoder += d(s.rendered, s.encoded);
+    t.prefill += d(s.encoded ? s.encoded : s.tokenized, s.prefillDone);
+    t.decode += d(s.prefillDone, s.done);
+    t.decodeSteps += std::max(0, res->stats.outputTokens - 1);
+    p.promptTokens = res->stats.promptTokens;
+    p.tokens = res->outputIds;
+    p.generated = static_cast<int>(p.tokens.size());
+    switch (res->finish) {
+      case text::Finish::Eos: p.stop = "eos"; break;
+      case text::Finish::Interrupt: p.stop = "cancelled"; break;
+      default: p.stop = "max_new_tokens"; break;
+    }
+    p.text = transcriptionOnly(tok->decode(p.tokens), o.fixRepetitions);
+    if (!o.keepTokenIds) p.tokens.clear();
+    return p;
+  }
+
   Expected<Pass> runPass(const Features& f, double seconds, const TranscribeOptions& o, int passIdx, int passes,
                          Timings& t) const {
+    if (tm) return runPassText(f, seconds, o, passIdx, passes, t);
     waitPending();  // a step queued by the previous call must finish before the KV cache / ring are reused
     Pass p;
     p.seconds = seconds;
@@ -347,8 +424,10 @@ Expected<std::unique_ptr<SpeechToText>> SpeechToText::load(const std::string& di
   auto man = json::parseFile(dir + "/manifest.json");
   if (!man) return man.status();
   const json::Value& m = *man;
-  if (m["format"].asString() != "lokinfer-speech/1")
-    return Status::error(dir + ": not a lokinfer speech model folder (manifest format '" + m["format"].asString() + "')");
+  // lokinfer-text/1 with a speech recipe (S3: one folder serves lk::text and this class) or the older lokinfer-speech/1
+  const std::string fmt = m["format"].asString();
+  if (!(fmt == "lokinfer-speech/1" || (fmt == "lokinfer-text/1" && m["recipe"].isObject())))
+    return Status::error(dir + ": not a lokinfer speech model folder (manifest format '" + fmt + "')");
   auto impl = std::make_unique<Impl>();
   impl->dir = dir;
   const bool haveGpu = m["graphs"].object.count("encoder.gpu") && m["graphs"].object.count("generate.gpu");
@@ -373,23 +452,28 @@ Expected<std::unique_ptr<SpeechToText>> SpeechToText::load(const std::string& di
     }
   }
   stage("manifest + tokenizer");
-  auto enc = loadGraph(dir, m["graphs"]["encoder." + dev], impl->gpu);
-  stage("encoder graph");
-  if (!enc) return enc.status();
-  auto gen = loadGraph(dir, m["graphs"]["generate." + dev], impl->gpu);
-  stage("generate graph");
-  if (!gen) return gen.status();
-  impl->enc = *enc;
-  impl->gen = *gen;
+  const char* dg0 = std::getenv("LOKINFER_STT_DECODE_GRAPH");
+  const char* legacy = std::getenv("LOKINFER_STT_LEGACY");  // 1: this file's own loop on the GPU too (A/B runs)
+  const bool useText = impl->gpu && fmt == "lokinfer-text/1" && !(dg0 && std::string(dg0) == "0") &&
+                       !(legacy && std::string(legacy) == "1");
+  if (!useText) {
+    auto enc = loadGraph(dir, m["graphs"]["encoder." + dev], impl->gpu);
+    stage("encoder graph");
+    if (!enc) return enc.status();
+    auto gen = loadGraph(dir, m["graphs"]["generate." + dev], impl->gpu);
+    stage("generate graph");
+    if (!gen) return gen.status();
+    impl->enc = *enc;
+    impl->gen = *gen;
+  }
   // The decode-step graph (token in, token out; its head is the certified 6-bit screen, P11): used for every GPU
   // decode step. Queuing a step ahead (P5) is OPT-IN (LOKINFER_STT_PIPELINE=1), 2026-11-15 A/B on the Mac M2 Max
   // (optimization diary qwen3-asr-f16-mac-gpu.md "P5"): same tokens, decode -1..-3 % per step, but an idle-free decode
   // spends the GPU's power budget sooner (the next compute-bound stages slow down). LOKINFER_STT_DECODE_GRAPH=0: the
   // generate graph's logits + host argmax (A/B runs).
   const char* pipe = std::getenv("LOKINFER_STT_PIPELINE");
-  const char* dg0 = std::getenv("LOKINFER_STT_DECODE_GRAPH");
   impl->pipelined = pipe && std::string(pipe) == "1";
-  if (impl->gpu && m["graphs"].object.count("decode.gpu") && !(dg0 && std::string(dg0) == "0")) {
+  if (!useText && impl->gpu && m["graphs"].object.count("decode.gpu") && !(dg0 && std::string(dg0) == "0")) {
     auto dg = loadGraph(dir, m["graphs"]["decode.gpu"], true);
     stage("decode graph");
     if (!dg) return dg.status();
@@ -425,6 +509,17 @@ Expected<std::unique_ptr<SpeechToText>> SpeechToText::load(const std::string& di
   if (impl->prefix.empty() || impl->suffix.empty() || impl->eos.empty() || !impl->audioPad)
     return Status::error(dir + ": manifest recipe incomplete");
   stage("recipe");
+  if (useText) {
+    text::LoadOptions lo;
+    lo.ctxSize = impl->maxPos;
+    lo.pipelineDepth = impl->pipelined ? 1 : 0;
+    lo.warmup = false;  // the speech warm-up below (a 0.5 s pass) covers the encoder too
+    auto tm = text::TextModel::load(dir, lo);
+    if (!tm) return Status::error("text pipeline: " + tm.status().message());
+    impl->tm = *tm;
+    impl->ts = std::make_unique<text::Session>(impl->tm);
+    stage("text pipeline (encoder + prefill + decode graphs)");
+  }
   if (opts.warmup) {
     std::vector<float> silence(static_cast<size_t>(ms.minSamples), 0.0f);
     Features f = impl->mel->extract(silence.data(), silence.size());

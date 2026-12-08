@@ -8,3 +8,8 @@ Four parallel online passes behind docs/impl-notes/qwen3-asr-e2e-plan.md (source
 - [engines.md](engines.md): engines that run Qwen3-ASR on Mac / iPhone GPUs (the E2E competitors).
 
 Each build step still starts with its own fresh research pass (user rule, 2026-12-08); these are the starting point only.
+
+Per-step passes:
+
+- [s3-pipeline.md](s3-pipeline.md) (S3): audio in a text pipeline (vLLM processors, llama.cpp mtmd, HF Qwen3-ASR).
+- [s4-transcribe-cli.md](s4-transcribe-cli.md) (S4): transcription CLI conventions (whisper.cpp, OpenAI, mlx, qwen-asr).

@@ -458,12 +458,23 @@ Status ModelStore::convert(const std::string& name, const std::string& safetenso
     v.string = s;
     return v;
   };
-  manifest.object["format"] = str("lokinfer-speech/1");
+  // lokinfer-text/1 (S3; the same manifest models/qwen3_asr/export.py text_manifest writes): the package's text
+  // section + the speech recipe; graph aliases (prefill.gpu = generate.gpu with a media input) added below
+  const json::Value& text = (*pkg)["text"];
+  if (!text.isObject()) return Status::error("package has no text section (re-export models/qwen3_asr)");
+  for (const auto& [k, v] : text.object)
+    if (k != "graph_aliases") manifest.object[k] = v;
+  manifest.object["format"] = str("lokinfer-text/1");
   manifest.object["model"] = str(name);
   manifest.object["hf"] = (*pkg)["hf"];
   manifest.object["hf"].object.erase("files");
   manifest.object["tokenizer"] = str("tokenizer.lktok");
   manifest.object["recipe"] = (*pkg)["recipe"];
+  {
+    auto ct = qwen3asrPackageFile(text["chat_template"].asString());
+    if (ct.empty()) return Status::error("package has no " + text["chat_template"].asString());
+    LK_RETURN_IF_ERROR(writeAtomic(outDir + "/" + text["chat_template"].asString(), ct.data(), ct.size()));
+  }
   json::Value graphs;
   graphs.kind = json::Value::Kind::Object;
   size_t total = 0, done = 0;
@@ -507,6 +518,13 @@ Status ModelStore::convert(const std::string& name, const std::string& safetenso
     entry.object["skeleton"] = str(skel);
     entry.object["constants"] = consts;
     graphs.object[g] = entry;
+  }
+  for (const auto& [alias, a] : text["graph_aliases"].object) {
+    const auto it = graphs.object.find(a["graph"].asString());
+    if (it == graphs.object.end()) continue;
+    json::Value e = it->second;
+    e.object["inputs"] = a["inputs"];
+    graphs.object[alias] = e;
   }
   manifest.object["graphs"] = graphs;
   const std::string m = json::dump(manifest);

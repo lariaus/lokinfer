@@ -2,9 +2,9 @@
 // qwen-asr's utils), ported on Unicode code points (Python str semantics), phase 3 F2.
 #include <algorithm>
 
-#include "lokinfer/speech/tokenizer.h"
+#include "lokinfer/text/postprocess.h"
 
-namespace lk::speech {
+namespace lk::text {
 namespace {
 
 using U32 = std::u32string;
@@ -130,4 +130,53 @@ std::string transcriptionOnly(std::string_view text, bool fixRep) {
   return toUtf8(pyStrip(t));
 }
 
-}  // namespace lk::speech
+// _parse_single_output's language: the first non-empty line of the text before the marker ("language X" -> X; "language
+// none" -> none).
+std::string asrLanguage(const U32& prefix) {
+  U32 p = pyStrip(prefix);
+  U32 low;
+  for (char32_t c : p) low.push_back(c < 128 ? static_cast<char32_t>(std::tolower(static_cast<int>(c))) : c);
+  if (low == U"language none") return {};
+  size_t i = 0;
+  while (i <= p.size()) {
+    const size_t e = std::min(p.find(U'\n', i), p.size());
+    U32 line = pyStrip(p.substr(i, e - i));
+    i = e + 1;
+    if (line.empty()) {
+      if (e >= p.size()) break;
+      continue;
+    }
+    static const U32 kLang = U"language ";
+    U32 l2;
+    for (char32_t c : line.substr(0, kLang.size())) l2.push_back(c < 128 ? static_cast<char32_t>(std::tolower(static_cast<int>(c))) : c);
+    if (l2 == kLang) return toUtf8(pyStrip(line.substr(kLang.size())));
+    return toUtf8(line);
+  }
+  return {};
+}
+
+Expected<PostProcessed> postProcess(const std::string& name, std::string_view assistantPrefix, std::string_view output) {
+  if (name != "qwen3_asr") return Status::error("unknown post_process '" + name + "'");
+  PostProcessed r;
+  const U32 pre = toU32(assistantPrefix);
+  if (size_t m = pre.find(kMarker); m != U32::npos) {  // forced language: the marker is in the prompt
+    r.language = asrLanguage(pre.substr(0, m));
+    const U32 t = pyStrip(toU32(output));  // qwen-asr parse_asr_output, forced language: strip + repetition fix only
+    if (!t.empty()) r.text = toUtf8(fixPatternRepeats(fixCharRepeats(t, 20), 20));
+    return r;
+  }
+  U32 t = pyStrip(toU32(output));
+  if (t.empty()) return r;
+  if (size_t p = t.find(kAssistant); p != U32::npos) t = t.substr(p + kAssistant.size());
+  t = fixPatternRepeats(fixCharRepeats(t, 20), 20);
+  const size_t m = t.find(kMarker);
+  if (m == U32::npos) {
+    r.text = toUtf8(pyStrip(t));
+    return r;
+  }
+  r.language = asrLanguage(t.substr(0, m));
+  r.text = toUtf8(pyStrip(t.substr(m + kMarker.size())));
+  return r;
+}
+
+}  // namespace lk::text

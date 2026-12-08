@@ -1,12 +1,12 @@
 {
   "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
-  "updated": "2026-12-08T17:56",
+  "updated": "2026-12-08T18:27",
   "items": [
     {
       "status": "doing",
       "phase": "S",
       "title": "Qwen3-ASR E2E: audio pipeline, real time, app",
-      "eta_hours": 61,
+      "eta_hours": 53,
       "research": "per item (todo.md); upfront: docs/impl-notes/research-asr-e2e/",
       "sub": [
         {
@@ -22,11 +22,11 @@
           "title": "S2 Generic audio front end (spec, incremental mel, decoder) (6/6)"
         },
         {
-          "status": "doing",
-          "title": "S3 Pipeline integration: audio segments in lk::text (Mac) (0/7)"
+          "status": "done",
+          "title": "S3 Pipeline integration: audio segments in lk::text (Mac) (7/7)"
         },
         {
-          "status": "todo",
+          "status": "doing",
           "title": "S4 lokinfer-transcribe CLI + whole pipeline on iPhone (0/5)"
         },
         {
@@ -74,7 +74,7 @@
       "phases": [
         "S"
       ],
-      "done": 19,
+      "done": 27,
       "total": 86
     }
   ]

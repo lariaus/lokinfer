@@ -14,6 +14,8 @@ in, streamed text out, on the Mac GPU and fully on the iPhone. Method and design
 | sampler | `include/lokinfer/text/sampler.h` | bias, penalties, temperature, top-k, top-p, min-p, Gumbel-max with a counter RNG keyed by (seed, position, token) |
 | stop strings | `include/lokinfer/text/stop.h` | byte KMP with hold-back on the streamed text |
 | pipeline | `include/lokinfer/text/pipeline.h`, `src/text/pipeline.cpp` | `TextModel::load(dir)`, `Session::generate(request)`: render, tokenize, longest-common-prefix KV reuse, chunked prefill, the pipelined decode loop (token in / token out on the GPU, one step in flight), stop ids / strings, stamps |
+| media input | `include/lokinfer/audio/audio.h`, `src/audio/*.cpp`, `pipeline.cpp` | audio items of a request (S3): decode / resample / log-mel (streaming == batch), the model's encoder graph, placeholder expansion, rows spliced in the prefill, media-keyed prefix reuse, encoder-output cache |
+| post-processors | `include/lokinfer/text/postprocess.h` | the manifest's `post_process` on the output (`qwen3_asr`: language + transcription, repetition fix) |
 | config | `include/lokinfer/text/options.h` | knob registry, model defaults (`e2e_options.json`), precedence built-in < model < `--config` < `LOKINFER_E2E_*` < CLI with override warnings, bench-mode constraints, config hash |
 | CLIs | `tools/lokinfer_decode.cpp`, `tools/lokinfer_chat.cpp` | `lokinfer-decode` (one request), `lokinfer-chat` (interactive) |
 | device | `src/remote/server.cpp` | LokiHost messages `LOAD_PIPELINE` / `GENERATE` / `FREE_PIPELINE`: the whole pipeline on the phone, device stamps |
@@ -29,6 +31,27 @@ in, streamed text out, on the Mac GPU and fully on the iPhone. Method and design
 ```
 .venv/bin/python -m models.llama3.export_text 1b     # llama-3.2-1b-instruct (~1 min, 2.5 GB)
 .venv/bin/python -m models.llama3.export_text 8b     # llama-3.1-8b-instruct (~4 min, 15 GB)
+```
+
+### Media input (audio models; S3, docs/impl-notes/qwen3-asr-e2e-plan.md)
+
+Extra manifest keys: `inputs.audio` (the front-end recipe, `lk::audio::AudioSpec` JSON: sample rate, resampler, log-mel
+knobs, token formula, encoder window; unknown keys fail), `inputs.audio_encoder` (`graph`, `placeholder_id`,
+`rows_dim`), per graph `inputs` (default `["ids", "pos", "kv"]`; a graph that splices media: `["ids", "media", "pos",
+"kv"]`), `post_process`. Qwen3-ASR's folder (`python -m models.qwen3_asr.export`, `--text-only` rewrites the manifest
+without rebuilding graphs; the C++ `ModelStore` writes the same manifest) is `lokinfer-text/1` and still carries the
+speech `recipe` for `lk::speech::SpeechToText`, which runs every GPU pass through this pipeline
+(`LOKINFER_STT_LEGACY=1`: its own loop, for A/B runs).
+
+Request: chat content parts `{"type": "audio"}` (one placeholder each, the model's chat template), `media` (PCM at
+any rate / channel count, or precomputed features), `assistant_prefix` (e.g. `language English<asr_text>`),
+`media_cache`. Result: `output` / `language` (post-processed), `stats.media_tokens`, stamps `features` / `encoded`.
+
+```python
+r = s.generate(json.dumps([{"role": "system", "content": "Glossary: ..."},
+                           {"role": "user", "content": [{"type": "audio"}]}]),
+               audio=[pcm.tolist()], audio_rates=[16000], assistant_prefix="language English<asr_text>")
+r["output"], r["language"], r["stats"]["media_tokens"]
 ```
 
 ## CLIs
@@ -71,6 +94,9 @@ phone lacks), `dev.generate(pid, messages=[...], ...)` (same fields; every stamp
 | `tests/python/test_text_sampler.py` | llama.cpp / HF sampler tables, chi-square, seeds, stop matcher |
 | `tests/models/test_llama3_e2e.py` | greedy goldens with teacher-forced near-tie continuation (O1), pipelined == sync, warm == cold, stop / context, chat templates + sanitized ids, sampled seeds, logits-path == GPU greedy, stop strings, teacher-forced KL gate (O5), injected-fault check; `--device=iphone` runs them on the phone |
 | `tests/python/test_text_cli.py`, `tests/python/test_text_config.py` | CLI I/O contract, exit codes, pty Ctrl+C, config precedence |
+| `tests/python/test_text_audio.py` | audio through the pipeline (Qwen3-ASR): S1 offline goldens (context / detected language) + every clip golden (2 s - 20 min, near-tie rule), media-keyed prefix reuse, encoder cache, two items, 48 kHz input, errors |
+| `tests/python/test_text_postprocess.py` | `qwen3_asr` post-processor vs transformers' parser (cases + 3000-string fuzz) |
+| `tests/python/test_audio_frontend.py`, `tests/unit/test_audio.cpp` | the audio front end (S2): recipes vs transformers, streaming == batch (Mac + iPhone), decoder vs ffmpeg |
 
 ## Benchmarks
 

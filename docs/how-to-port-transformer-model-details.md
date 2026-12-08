@@ -5476,6 +5476,22 @@ PCM (any rate / channels) -> condition (downmix, gain) -> resample (16 kHz) -> f
   prompt, last 224 tokens). The language can be forced (Qwen3-ASR appends `language English<asr_text>` to the
   assistant prefix, so the first generated token is transcript text) or detected (the model emits the tag first: TTFT
   should then be reported to the first transcript token too).
+- **How lokinfer does it** (S3, 2026-12-08; docs/text-pipeline.md "Media input"): the model folder's manifest declares
+  `inputs.audio` (the front-end recipe) + `inputs.audio_encoder` (graph, placeholder id, row width) and lists the
+  prefill graph's inputs (`ids, media, pos, kv`); the chat template (the model's own, rendered by our Jinja engine
+  identically to HF) emits one placeholder per `{"type": "audio"}` part; the pipeline expands each to its N, runs the
+  front end + encoder, and passes each prefill chunk the rows its placeholders take (the splice is inside the graph).
+  One loop for text and audio models; the speech API (`SpeechToText`) is a thin client of it.
+- Checks the reference stacks also make: N == 0 rejected (too short); encoder rows == N before the prefill
+  ("Audio features and audio tokens do not match" in HF, "Attempted to assign ... placeholders" in vLLM).
+- **Prefix (KV) reuse must be keyed by the media content**, not by the placeholder ids (every audio of the same length
+  has the same ids): keep a media key per cached position and compare it in the longest-common-prefix (vLLM hashes
+  `("mm", hash, offset)` into each KV block; llama.cpp's server matches whole media chunks by id). Unkeyed reuse
+  reproduces the previous transcript (vLLM #51374 / #51376, realtime Qwen3-ASR).
+- An encoder-output cache keyed by the same content key skips the encoder for a repeated clip (and the real-time
+  re-feeds of S8); benchmarks that repeat one clip must turn it off (lokinfer: `GenerateRequest::mediaCache`).
+- Qwen3-ASR's thinker declares 3-D interleaved mrope, but its position rows are identical (`cumsum(mask) - 1` on all
+  three): plain 1-D RoPE positions over text + audio rows, no rope delta.
 
 ### Front end (features)
 

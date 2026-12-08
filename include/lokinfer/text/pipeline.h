@@ -12,6 +12,7 @@
 #include <string_view>
 #include <vector>
 
+#include "lokinfer/audio/audio.h"
 #include "lokinfer/ir/status.h"
 #include "lokinfer/text/json.h"
 #include "lokinfer/text/sampler.h"
@@ -38,17 +39,30 @@ struct LoadOptions {
 // Stamps of one request (ns, nowNs()); 0 = not reached. TTFT = firstEmit - submit, TPOT = (lastEmit - firstEmit) /
 // (outputTokens - 1) (details doc "CLI Tool: Decode", "Stats: the measurement points").
 struct Stamps {
-  uint64_t submit = 0, rendered = 0, tokenized = 0, prefillDone = 0, firstToken = 0, firstEmit = 0, lastEmit = 0,
-           done = 0;
+  uint64_t submit = 0, rendered = 0, tokenized = 0, features = 0, encoded = 0, prefillDone = 0, firstToken = 0,
+           firstEmit = 0, lastEmit = 0, done = 0;  // features / encoded: media requests only (front end, encoder done)
 };
 
 struct GenerateStats {
   int promptTokens = 0, cachedTokens = 0, prefilledTokens = 0, outputTokens = 0;
+  int mediaTokens = 0, encodedMedia = 0;  // placeholder rows in the prompt; media items run through the encoder (not
+                                          // served from the session's encoder cache)
   int prefillChunks = 0, pipelinedSteps = 0, syncSteps = 0, sampledSteps = 0;
   Stamps t;
   double ttftMs() const;   // -1 when no text was emitted
   double tpotMs() const;   // -1 when outputTokens <= 1 or no emission
   double prefillTokPerS() const;
+};
+
+// One media item of a request (audio models: the manifest's inputs.audio). The chat template renders one placeholder
+// per item (content part {"type": "audio"}); the pipeline expands it to the item's token count (the model's formula on
+// the feature frames), runs the front end + encoder and splices the rows. Data is borrowed for the call.
+struct Media {
+  const float* pcm = nullptr;  // interleaved float32 PCM, any rate / channel count (downmixed + resampled)
+  size_t frames = 0;
+  int sampleRate = audio::kModelRate, channels = 1;
+  const audio::Features* features = nullptr;  // precomputed features instead of PCM (golden tests)
+  uint64_t key = 0;  // content key (prefix + encoder cache); 0 = a hash of the data
 };
 
 struct GenerateRequest {
@@ -63,6 +77,11 @@ struct GenerateRequest {
   json::Value templateKwargs;      // object: date_string, enable_thinking, ...
   bool addGenerationPrompt = true;
   bool allowSpecialInUser = false;
+  std::string assistantPrefix;     // text after the generation prompt (special tokens allowed), e.g. Qwen3-ASR's
+                                   // "language English<asr_text>"; part of the prompt, not of the output
+  std::vector<Media> media;        // one per placeholder, in prompt order
+  bool mediaCache = true;          // reuse / keep encoder outputs by media key (off: every item runs the encoder;
+                                   // benchmarks that repeat one clip)
   int maxOutputTokens = -1;        // -1: unlimited (the context still bounds it)
   bool ignoreEos = false;          // don't stop on stop ids (they are generated and kept; "don't stop" semantics)
   bool keepCache = true;           // reuse the session's KV by longest common token prefix
@@ -70,11 +89,15 @@ struct GenerateRequest {
   std::vector<std::string> stopStrings;  // matched on the streamed text; the match is not emitted (finish "stop")
   int topLogprobs = 0;             // > 0: return the first generated position's top-k log-probabilities (tests: O5)
   std::function<void(std::string_view delta)> onDelta;  // non-empty UTF-8 text deltas, on the calling thread
+  std::function<bool(int32_t id)> onToken;  // every generated id (stop ids included), on the calling thread; false =
+                                            // stop the request (finish Interrupt, unless the id was a stop id)
   const std::atomic<bool>* cancel = nullptr;           // checked once per token and between prefill chunks
 };
 
 struct GenerateResult {
   std::string text;                // the streamed content (stop id text excluded)
+  std::string output;              // `text` after the model folder's post_process (= text when it has none)
+  std::string language;            // post_process "qwen3_asr": the detected / forced language
   std::string prompt;              // the rendered prompt (chat mode) or the raw text
   std::vector<int32_t> promptIds, outputIds;
   Finish finish = Finish::None;
@@ -92,6 +115,9 @@ class TextModel {
 
   const std::shared_ptr<const Tokenizer>& tokenizer() const;
   const json::Value& manifest() const;
+  // Audio models: the manifest's inputs.audio (null otherwise) and the token count of a 16 kHz mono input of n samples.
+  const audio::AudioSpec* audioSpec() const;
+  Expected<int> audioTokens(size_t samples16k) const;
   const std::vector<int32_t>& stopIds() const;
   int ctxSize() const;
   int pipelineDepth() const;

@@ -51,6 +51,73 @@ def _write_graph(model, graph: str, device: str, out: Path, name: str | None = N
     return {"skeleton": skel, "constants": blobs}
 
 
+# The prefill graph of the text pipeline is the generate graph (ids, audio rows, pos, kv): lk::text feeds the rows the
+# chunk's <|audio_pad|> ids take (docs/impl-notes/qwen3-asr-e2e-plan.md "S3 design").
+TEXT_GRAPH_ALIASES = {"prefill.gpu": {"graph": "generate.gpu", "inputs": ["ids", "media", "pos", "kv"]},
+                      "decode.gpu": {"graph": "decode.gpu", "inputs": ["ids", "pos", "kv"]}}
+
+
+def text_section() -> dict:
+    """The lokinfer-text/1 fields of the folder's manifest (besides format / graphs), also stored in the package so the
+    C++ ModelStore writes the same manifest: chat template, stop ids, KV shape, the audio input (AudioSpec JSON of
+    lk::audio, normalized by the C++ parser) and its encoder, the output post-processor."""
+    from lokinfer import _lokinfer as C
+    from models.qwen3_asr import model as M
+    from models.qwen3_asr import reference as R
+    return {
+        "chat_template": "chat_template.jinja",
+        "special_tokens": {"bos_token": None, "eos_token": "<|im_end|>"},
+        "stop_ids": list(R.EOS),
+        "vocab": M.VOCAB,
+        "max_positions": 65536,  # config.json text_config.max_position_embeddings; the device's capacity is ctx_size
+        "prefill_chunk": R.PREFILL_CHUNK,
+        "kv": {"layers": M.LM_LAYERS, "kv_heads": M.LM_KVH, "head_dim": M.LM_HD, "dtype": "f16",
+               "layout": "[layers, 2, P, kv_heads*head_dim]"},
+        "inputs": {"audio": json.loads(C.audio.spec_normalize("{}")),
+                   "audio_encoder": {"graph": "encoder.gpu", "placeholder_id": R.AUDIO_PAD, "rows_dim": M.LM_D}},
+        "graph_aliases": TEXT_GRAPH_ALIASES,
+        "post_process": "qwen3_asr",
+    }
+
+
+def text_manifest(base: dict, graphs: dict, text: dict) -> dict:
+    """base (model, hf, tokenizer, recipe) + text fields + graphs with the aliases resolved (same skeleton / blobs)."""
+    m = {**base, **{k: v for k, v in text.items() if k != "graph_aliases"}, "format": "lokinfer-text/1"}
+    g = dict(graphs)
+    for alias, a in text["graph_aliases"].items():
+        if a["graph"] in graphs:
+            g[alias] = {**graphs[a["graph"]], "inputs": a["inputs"]}
+    m["graphs"] = g
+    return m
+
+
+def write_text_files(out: Path) -> dict:
+    """chat_template.jinja (pinned HF file) into the folder and the package; returns the text section."""
+    from huggingface_hub import hf_hub_download
+    from models.qwen3_asr import reference as R
+    src = Path(hf_hub_download(R.HF_ID, "chat_template.jinja", revision=R.HF_REV)).read_bytes()
+    (out / "chat_template.jinja").write_bytes(src)
+    PACKAGE.mkdir(parents=True, exist_ok=True)
+    (PACKAGE / "chat_template.jinja").write_bytes(src)
+    return text_section()
+
+
+def update_text_only(out: Path = DEFAULT_OUT) -> Path:
+    """Rewrites an exported folder's manifest + the package's text section without rebuilding any graph."""
+    out = Path(out)
+    man = json.loads((out / "manifest.json").read_text())
+    text = write_text_files(out)
+    graphs = {k: {kk: vv for kk, vv in v.items() if kk != "inputs"} for k, v in man["graphs"].items()
+              if k not in TEXT_GRAPH_ALIASES or k == "decode.gpu"}
+    base = {k: man[k] for k in ("model", "hf", "tokenizer", "recipe")}
+    (out / "manifest.json").write_text(json.dumps(text_manifest(base, graphs, text), indent=1))
+    pkg = json.loads((PACKAGE / "package.json").read_text())
+    pkg["text"] = text
+    (PACKAGE / "package.json").write_text(json.dumps(pkg, indent=1))
+    (out / ".complete").write_text(f"package {_sha256_file(PACKAGE / 'package.json')}\n")
+    return out
+
+
 def export(out: Path = DEFAULT_OUT, devices=("gpu", "cpu")) -> Path:
     from huggingface_hub import hf_hub_download
     from lokinfer.speech import convert_tokenizer
@@ -74,6 +141,7 @@ def export(out: Path = DEFAULT_OUT, devices=("gpu", "cpu")) -> Path:
             dec = M.build_generate(sd, dev, variant="opt", token_io=True)
             graphs[f"decode.{dev}"] = _write_graph(dec, "generate", dev, out, name="decode")  # tuned like generate
             del dec
+    text = write_text_files(out)
     manifest = {
         "format": "lokinfer-speech/1",
         "model": "qwen3-asr-1.7b",
@@ -89,9 +157,10 @@ def export(out: Path = DEFAULT_OUT, devices=("gpu", "cpu")) -> Path:
             "context_prefix": "<|im_start|>system\n", "context_suffix": "<|im_end|>\n<|im_start|>user\n<|audio_start|>",
         },
     }
+    manifest = text_manifest({k: manifest[k] for k in ("model", "hf", "tokenizer", "recipe")}, graphs, text)
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
     if set(devices) >= {"gpu", "cpu"}:  # the shipped package needs every device's graphs: never write a partial one
-        _write_package(out, graphs, sd, manifest["recipe"])
+        _write_package(out, graphs, sd, manifest["recipe"], text)
     # the C++ ModelStore::ensure's marker: the sha256 of the package the folder matches (a newer package rebuilds it)
     (out / ".complete").write_text(f"package {_sha256_file(PACKAGE / 'package.json')}\n")
     if set(devices) >= {"gpu", "cpu"}:  # only a full export knows every blob still referenced
@@ -110,7 +179,7 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def _write_package(out: Path, graphs: dict, sd: dict, recipe: dict) -> None:
+def _write_package(out: Path, graphs: dict, sd: dict, recipe: dict, text: dict) -> None:
     """models/qwen3_asr/package/: what the C++ model cache (src/speech/model_store.cpp) needs to rebuild this folder from
     the HF checkpoint: the pinned source files (size + sha256), each graph's skeleton and, per constant, the folded weight
     it holds (by name; the C++ fold rules produce it) with its byte size and sha256 (checked after folding), and the one
@@ -137,13 +206,13 @@ def _write_package(out: Path, graphs: dict, sd: dict, recipe: dict) -> None:
     pos = np.ascontiguousarray(sd["enc.pos"], np.float16)
     (PACKAGE / "enc_pos.f16").write_bytes(pos.tobytes())
     files = {}
-    for f in ("model.safetensors", "tokenizer.json"):
+    for f in ("model.safetensors", "tokenizer.json"):  # (chat_template.jinja is embedded in the package itself)
         p = Path(hf_hub_download(R.HF_ID, f, revision=R.HF_REV))
         files[f] = {"size": p.stat().st_size, "sha256": _sha256_file(p)}
     pkg = {"format": "lokinfer-speech-package/1", "model": "qwen3-asr-1.7b",
            "hf": {"id": R.HF_ID, "revision": R.HF_REV, "files": files},
            "literals": {"enc.pos": {"file": "enc_pos.f16", "shape": list(pos.shape)}},
-           "graphs": pkg_graphs, "recipe": recipe}
+           "graphs": pkg_graphs, "recipe": recipe, "text": text}
     (PACKAGE / "package.json").write_text(json.dumps(pkg, indent=1))
 
 
@@ -151,5 +220,6 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("out", nargs="?", default=str(DEFAULT_OUT))
     ap.add_argument("--devices", default="gpu,cpu")
+    ap.add_argument("--text-only", action="store_true", help="rewrite the manifest + package text section only")
     a = ap.parse_args()
-    print(export(Path(a.out), tuple(a.devices.split(","))))
+    print(update_text_only(Path(a.out)) if a.text_only else export(Path(a.out), tuple(a.devices.split(","))))

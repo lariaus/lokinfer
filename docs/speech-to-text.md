@@ -42,11 +42,19 @@ deltas as tokens arrive), `onProgress` (returns false to cancel), `cancel` (atom
 `truncated`, `cancelled`. `LoadOptions`: `device`, `warmup` (macOS: one 0.5 s pass at load so the first real call
 runs at warm speed). Calls on one `SpeechToText` are serialized.
 
+Since S3 (2026-12-08) every GPU pass is a request to the generic text pipeline (`lk::text`, docs/text-pipeline.md
+"Media input"): the model's chat template with the context as the system message and one audio part, the assistant
+prefix `language English<asr_text>`, the features as the media item, no KV prefix reuse and no encoder cache between
+calls (the class's timing semantics). Same prompt ids, graphs and tokens as before (tests/python/test_speech_stt.py
+unchanged). The CPU device and older `lokinfer-speech/1` folders use this class's own loop; `LOKINFER_STT_LEGACY=1`
+forces it on the GPU too (A/B runs).
+
 Lower layers (same library): `lokinfer/audio/audio.h`, namespace `lk::audio` (since 2026-12-08; `lokinfer/speech/audio.h`
 re-exports it into `lk::speech`): WAV reader, `readAudioFile` (ExtAudioFile: wav / flac / m4a / mp3), downmix, the
 torchaudio kaiser_best resampler + `ResamplerStream`, the log-mel with its `MelSpec` knobs + `StreamingLogMel` (== batch
 bit for bit after every push), `AudioSpec` (the manifest's `inputs.audio` JSON), the audio-token formula, quiet-point
-split; `tokenizer.h` (byte-level BPE decode / encode, streaming decoder, transcription parsing),
+split; `tokenizer.h` (byte-level BPE decode / encode, streaming decoder; the transcription parsing moved to
+`lokinfer/text/postprocess.h`),
 `model_store.h` (model folders, download), `json.h`.
 
 Python mirror: `lokinfer._lokinfer.speech` (`SpeechToText.load(dir, device)`, `.transcribe(pcm, rate, channels, ...)`,
@@ -55,7 +63,9 @@ Python mirror: `lokinfer._lokinfer.speech` (`SpeechToText.load(dir, device)`, `.
 
 ## Model folders
 
-`manifest.json` (format `lokinfer-speech/1`: the HF id / revision, the graphs, the recipe constants), `tokenizer.lktok`,
+`manifest.json` (format `lokinfer-text/1` since S3: the text pipeline's keys incl. `inputs.audio`, the graph alias
+`prefill.gpu` = `generate.gpu` with a media input, `post_process: qwen3_asr`, plus the speech `recipe`; older folders:
+`lokinfer-speech/1`), `chat_template.jinja` (the pinned HF file), `tokenizer.lktok`,
 `<graph>.<device>.skel` (the lokinfer graph skeletons with every target's tuned runtime options), `blobs/<sha256>`
 (the weights, one file per constant, shared across graphs), `.complete`. Built by the C++ `ModelStore` from the
 checkpoint (fold rules + the package in `models/qwen3_asr/package/`, embedded at build time; every constant checked
