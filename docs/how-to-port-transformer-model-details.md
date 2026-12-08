@@ -9,7 +9,8 @@ two AI-generated reference books treated as leads only). Claims marked UNVERIFIE
 Maintenance: this doc is living. Every port updates it while the port runs, not at the end: see "Keep this doc and the
 optimization diaries alive" in the last section (the user's rule). Keep it vendor-neutral and cite public sources.
 
-Scope: text LLMs only (as the guide); image / video / audio pipelines come later.
+Scope: text LLMs (as the guide), plus audio-input models since 2026-12-08 (section "Audio input models"); image /
+video pipelines come later. The three levels (kernels -> forward pass -> E2E, every shape) apply to every transformer.
 
 User decisions recorded during the guide's review (2026-11-29), so agents don't re-open them:
 - Dashboard metrics: TTFT (text in -> first text out) and TPOT ((E2E - TTFT) / (n - 1)) only.
@@ -5443,6 +5444,128 @@ step 6.
 
 ---
 
+## Audio input models (speech to text, audio LLMs)
+
+Added 2026-12-08 for the Qwen3-ASR E2E port (plan: docs/impl-notes/qwen3-asr-e2e-plan.md; the four research reports
+with all sources: docs/impl-notes/research-asr-e2e/). The guide was written for text models; everything above still
+applies once the audio has become prompt embeddings. This section is what differs. Update it during every audio port.
+
+### The three levels apply to every transformer, audio included
+
+Level 1 kernels at every E2E shape -> Level 2 forward pass at every shape -> Level 3 E2E, in that order, per device
+(sections "The three levels done right" and the user decisions at the top). For an audio model the shape list is
+derived from the audio scenarios: the encoder at every clip length (conv stem + GEMMs + window attention), the LM
+prefill at audio tokens + prompt (+ context) rows, every decode position up to prefill + output, and, for real time,
+the per-update tail prefills on a cached KV and the per-update encoder window. Streaming shapes are part of every level.
+
+### Pipeline shape
+
+```
+PCM (any rate / channels) -> condition (downmix, gain) -> resample (16 kHz) -> features (log-mel | fbank | raw)
+  -> length / padding rule + token count -> audio encoder (graph, per window) -> embeddings
+  -> spliced at the audio placeholders of the templated prompt -> LM prefill -> the text generation loop
+  -> model-specific output parsing (e.g. Qwen3-ASR's "language X<asr_text>" prefix, repetition clean-up)
+```
+
+- Build the prompt (and its placeholder count) **before** the encoder runs: the token count is a closed formula of the
+  sample count (Qwen3-ASR: 13 tokens per 100-frame chunk + c(c(c(r))) for the remainder, c(x) = (x - 1) // 2 + 1).
+  vLLM's multimodal processors and llama.cpp's mtmd both do this (placeholder ranges, then splice).
+- Everything after the splice is the text pipeline: tokenizer, template, sampler, stop set, streaming detokenizer, KV,
+  stats, the phone's GENERATE. Do not write a second generation loop per modality.
+- Optional text input of an ASR model is its **context** (Qwen3-ASR: the system message; Whisper: the previous-text
+  prompt, last 224 tokens). The language can be forced (Qwen3-ASR appends `language English<asr_text>` to the
+  assistant prefix, so the first generated token is transcript text) or detected (the model emits the tag first: TTFT
+  should then be reported to the first transcript token too).
+
+### Front end (features)
+
+- The model-specific recipe is a small parameter set; a JSON spec covers HF (Whisper, Qwen3-ASR, Parakeet, Gemma 3n,
+  Phi-4), NeMo and Kaldi fbank: sample rate, downmix, gain / peak limit, dither, DC removal, pre-emphasis, n_fft /
+  win / hop, window (hann / hamming / povey, periodic or symmetric), framing (center + reflect | snip_edges), power vs
+  magnitude, mel (n, f range, slaney / htk / kaldi scale, slaney norm), log (base, floor clamp vs add), normalization
+  (whisper max-clamp | per-feature CMVN | fixed stats), length rules (min samples, pad to a frame multiple, pad value),
+  the token formula. Some models take raw waveform (Moonshine, Mimi).
+- Validate every recipe against the HF feature extractor (<= 3e-5) on real clips and edge lengths (shorter than the
+  minimum, exactly one window, one frame past a window).
+- Keep it on the CPU on Apple: n_fft = 400 is not a power of two (vDSP's FFT rejects it); the DFT as one GEMM
+  (window folded into the basis) on Accelerate is exact and ~1.5 ms per 30 s on an M2 Max (~0.1-0.4 % of E2E). Write
+  the output into a shared MTLBuffer (no copy). A GPU mel elsewhere (whisper.cpp CUDA) broke on long audio and was
+  disabled. Revisit only if a profile shows the front end on the critical path.
+- **Whisper-style normalization is global**: `max(L, max(L) - 8)` uses the max over the whole input, so features of
+  old frames change when a louder frame arrives. For streaming, cache the raw log-mel and apply the clamp lazily; a
+  cached encoder window stays valid while the clamp floor does not cross any of its values (else recompute it).
+  Per-utterance CMVN models cannot stream this way (fixed stats or no incremental mode).
+- Resampling differs by stack (qwen-asr / librosa: soxr HQ; HF pipeline / vLLM: torchaudio defaults; ffmpeg swr;
+  lokinfer: torchaudio kaiser_best). Differences are ~-100 dB; feed 16 kHz in parity tests and say which resampler a
+  baseline used.
+- File decoding: ExtAudioFile (AudioToolbox, callable from C++) decodes m4a / mp3 / flac / wav to float on Mac and
+  iPhone. Microphone capture stays in the app (AVAudioEngine tap ~100 ms floor; RemoteIO / AUHAL for less); the
+  library takes PCM pushes at any rate.
+
+### Encoder
+
+- Audio encoders often attend in windows (Qwen3-ASR: 1 s conv chunks of 13 tokens, block-diagonal attention over 8 s =
+  104-token windows). Engines differ: llama.cpp encodes per window, mlx-audio-swift batches windows without a mask,
+  mlx-audio / CrispASR use a dense block mask, transcribe.cpp uses full attention (different math). The official
+  qwen-asr package does not apply the window mask on sdpa / eager attention (issue #213): check which semantics a
+  reference has before comparing ids.
+- Finished windows never change: the basis of exact streaming (cache them).
+
+### Benchmark: scenarios and metrics for audio input
+
+- Inputs: real audio stored in the repo (open licenses: LibriSpeech test-clean CC BY 4.0, Common Voice / VoxPopuli CC0,
+  FLEURS / AMI CC BY 4.0, Earnings-21/22 CC BY-SA for long form; avoid TED-LIUM / CORAAL: non-commercial). Lengths
+  bucketed for what they stress: 2-10 s (dictation, ranked on time to final), 30 s, 2 min, 5-10 min, 20 min (file
+  transcription, ranked on RTFx); plus context variants (~100 and ~1000 tokens) and a detected-language variant.
+- Output length is not fixed: natural EOS with a generous cap identical for every engine (Qwen3-ASR's reference rule:
+  128 + 8 tokens per second), output ids compared with the reference (near-tie rule).
+- Metrics: TTFT (PCM in memory -> first text out: features + encoder + prefill + first token; report the sub-times),
+  TPOT, time to final (= E2E), RTFx = audio seconds / E2E seconds (RTF = its inverse), n_out, WER gate, peak memory.
+  File decoding / resampling is reported once, separately (not in TTFT).
+- Real time: per-update latency (chunk in -> text out, p50 / p90), finalization latency (end of audio -> final text),
+  real-time margin (every update shorter than the chunk), first-partial latency, flicker (normalized erasure: suffix
+  deleted per revision / final tokens; UPWR), streaming WER vs offline. Push audio at 1x for latency, as fast as
+  possible for throughput.
+
+### Real time (streaming input)
+
+- Families: (1) re-decode everything and wait for agreement (whisper_streaming LocalAgreement, Qwen3-ASR's official
+  mode), (2) emit without revision (cache-aware streaming encoders: NeMo, Kyutai, Voxtral Realtime, R2T2), (3) draft
+  and verify (DEVL: the previous hypothesis checked in one pass; lossless; deferred by the user 2026-12-08).
+- Qwen3-ASR official (`qwen_asr` `streaming_transcribe`, vLLM only): every 2 s chunk re-feeds all audio; prefix =
+  previous text minus its last 5 tokens (an extra token dropped while the cut splits a UTF-8 character), none for the
+  first 2 chunks; greedy, max 32 new tokens; the last update is the final text. Streaming WER 3.33 vs 2.69 offline
+  (report); it collapses below ~1 s chunks.
+- Verified in the qwen-asr 0.0.6 source (S1, 2026-12-08): the prefix is the previous *raw* output (with the
+  `language X<asr_text>` tag when the language is detected) re-encoded and decoded with special tokens kept; the
+  per-chunk rollback grows k while the cut leaves U+FFFD; `finish` keeps >= 1 token and has no UTF-8 loop, and runs
+  only when a tail shorter than one chunk is left (audio of exactly N chunks: the last per-chunk update is final);
+  the library's streaming cap is vLLM `max_tokens` 4096 (the browser demo: 32, 1 s chunks, 4 unfixed chunks). The
+  result depends only on the audio and the chunk size, never on how pushes are cut. A transformers port of the loop
+  (lokinfer `models/qwen3_asr/pipeline_reference.py`) is the reference where vLLM does not run (Apple GPUs).
+- Make the reference algorithm incremental without changing its output: incremental mel + lazy clamp, encoder window
+  cache, KV reuse of prompt head + finished windows' audio tokens (prefix cache by token LCP), prefill only the tail
+  (current window + suffix + fixed prefix text), decode only the new tokens. Every update must still equal the
+  reference's update (tested trace by trace).
+- API shape that apps already know (Apple SpeechAnalyzer): push audio, receive `final` (append) and `volatile`
+  (replace the tail) results, `finish()` returns the final text, `cancel()`.
+- VAD / endpointing (Silero-class, ~2 MB, 32 ms windows, < 1 ms on a CPU thread; 300-800 ms silence to end a turn)
+  matters for hands-free apps; push-to-talk apps can skip it.
+
+### Pitfalls (symptom -> cause)
+
+- Ids differ from a baseline from the first token -> different prompt mode (forced vs detected language) or the
+  context dropped by the engine (mlx-audio ignores `--context`).
+- Ids differ mid-transcript on one engine only -> different encoder attention (full vs windowed) or a resampler
+  difference on non-16 kHz input.
+- Streaming output drifts from the reference after a loud word -> the global max clamp moved and cached features /
+  windows were not invalidated.
+- A reference run on a Mac transcribes with or without the encoder windows depending on the stack: transformers'
+  native Qwen3-ASR splits attention by window on every path (sdpa / eager / flash), qwen-asr's bundled model only on
+  flash attention (issue #213): use the transformers model as the reference on Apple machines.
+- Long audio hangs in a baseline -> its default chunking (mlx-audio-swift 1200 s: issue #249; use 60 s).
+- "tok/s" from a baseline is total-time based (mlx-audio), not a decode rate: time it with our own stamps.
+
 ## Overall planning / implementation process
 
 ### Principles
@@ -5567,7 +5690,17 @@ finishes.
 
 ### How it maps to implementation-instructions.txt
 
-Each row's items are features. The 7 steps:
+**The cycle runs per feature / sub-part, never once for the whole plan** (user, 2026-12-08, said twice: "it's
+something you do for every feature / subpart of the big plan you implement ... please don't forget that"). Writing
+the plan is planning; each item and sub-item of the plan (e.g. "incremental mel", "encoder window cache", "the
+CLI") then gets its own full cycle below, reported per item ("S2 step 3: verified against the code").
+
+**Online research at every step of the cycle, during implementation too** (user, 2026-12-08: "at every step of the
+way ... also during implem at each step"): the upfront research pass of the plan does not cover the build steps.
+Step 1 of every item is a fresh targeted search (source code, issues, papers) for that item, and a new sub-problem
+met mid-implementation gets its own search before more local trial and error. Every plan step names what to read.
+
+The 7 steps:
 1. read the guide section + sources;
 2. a plan with file-by-file detail and the todo items;
 3. verify the plan against the code;

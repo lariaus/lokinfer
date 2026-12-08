@@ -5,6 +5,210 @@ was then, unchanged below this line; the open items it held were carried over to
 
 ---
 
+## Full test + v0.0.3 tag on next (T) (user, 2026-12-06: restart from scratch on top of the latest code; one branch)
+
+Method: docs/how-to-full-lokinfer-test.txt, vs v0.0.2. Starts after L (Mac 8B + iPhone 1B levels 1-3) is complete. The
+old run on main was dropped (too stale after the MLX removal; archived in docs/todo-archive.md).
+- [x] T1 Step 1: all tests, Mac + iPhone, release tier (--run-long), on next
+  - 2026-12-07 01:39 started: Mac unit 87 passed / 2 skipped, lit 30 / 30; iPhone C++ on device 89 cases / 736485
+    assertions all passed; Mac pytest release tier (39 min, whole suite: --ignore does not drop testpaths): 10834
+    passed / 1 failed / 11 errors, all 12 = 8B Q8 / Q8_0 'GPU timeout' while the iPhone suite ran alongside (Mac
+    free memory 9 %); alone, opt passed but basic init still timed out after the opt fixture (paging). FIX: own_process
+    ported from main's uncommitted conftest, one fresh process PER GROUP (class / module functions): mixed run 27 passed +
+    4 groups 16 / 16 passed, exit 0. iPhone pytest release tier next (Mac idle, no parallel 8B)
+  - 2026-12-07 iPhone pytest release tier, run 1: segfault at ~3 % = TestF16_8B sent the 8B (16 GB) to the phone (GPU
+    watchdog, then a crash). FIX: every 8B test local_only (f16 / Q8 / Q8_0 / Q4 / Q4_K_M; the phone holds the 1B, as
+    test_llama3_e2e already did); own_process no longer execs on --collect-only. Kokoro app47m 36.7 dB = the known,
+    accepted phone failure (user 2026-11-07, same value). Run 2 (chunks tests/python+kernels, then tests/models) running
+  - 2026-12-07 runs 3 / 4: phone storage filled with test blobs ('cannot store blob', 147 failures) -> conftest removes
+    each module's test blobs. Run 4: kernels green (1731 passed); models 251 passed / 23 failed / 1 error. Fresh-host
+    reruns pass MobileNetV2 gpu-1-224-224 and Qwen-ASR gpu s111 / s300 (in the long run the host was jetsam-killed
+    at s111 -> 16 Qwen GPU failures are host-death fallout). Real: Llama 1B basic long / xlong 'GPU timeout' and
+    Llama 3B mxfp8 / mxfp4 basic all-zero tokens: the tests compiled with the MAC runtime options (1000 GFLOP per
+    command buffer, no early commit) on the iPhone -> FIX: conftest sets LOKINFER_TEST_GPU_TARGET (iphone-gpu on
+    --device=iphone), the Llama tests use it. Rerun 2 (iPhone target): opt 8 / 8, basic short / medium pass, still
+    basic long / xlong 'GPU timeout' and MX basic 'init: GPU timeout'. Causes: the basic GEMM / GQA attention did not
+    report their work, so the iPhone's 200 GFLOP-per-command-buffer budget never split a 2048-row basic prefill (~5
+    TFLOP) -> they now call addWork; the MX basic graph dequantizes the whole 3B to f16 at init (~6.4 GB > the phone's
+    ~6.1 GB) -> test_basic_matches_goldens local_only (Mac passes). Deployed (iPhone C++ 89 / 89): basic long +
+    xlong now PASS on the phone; rerun 3 continues (logit bounds, then Qwen-ASR + MobileNetV2 on one host).
+  - 2026-12-07 05:45 DONE. iPhone record: run 4 kernels 1731 passed (exit 0); models: everything outside the failures
+    below passed; rerun 3 (fresh deploy, one host): Llama 1B basic 7 / 7 (long / xlong were GPU timeouts), Qwen-ASR +
+    MobileNetV2 122 passed / 10 skipped (exit 0; run 4's 16 Qwen GPU failures = the jetsam-killed host, MobileNet 224
+    passes); rerun 2: Llama 1B opt 8 / 8. Remaining phone failure: Kokoro app47m 36.7 dB (known, accepted by the user
+    2026-11-07). MX basic Mac-only (passes on the Mac). Not ported: main's kv_on_device (the port broke decode on
+    --device=serve: wrong tokens from step 1; it only saves test traffic) -> reverted. Open, low: one LokiHost jetsam
+    kill after ~30 min of model tests (not reproduced in rerun 3); lokinfer-serve MX basic 'init: GPU timeout' on the
+    Mac (in-process passes; serve keeps weights as file-backed blobs). Open: host memory growth over
+    a long session (jetsam at Qwen s111); lokinfer-serve MX basic init timeout on the Mac (in-process passes)
+- [x] T2 Step 2: models + baselines automatic compare (no listening wait)
+  - 2026-12-07 Mac halves done alongside the iPhone pytest: Kokoro run 2026-12-07 (inputs byte-identical to 2026-11-29 -> Python refs
+    reused; mac_gpu OK), Qwen-ASR run 2026-12-07 (prepare + python + python_b + mac_gpu OK, same 5 recordings). iPhone halves
+    + compare.py / page.py after the iPhone pytest (one phone job at a time)
+  - 2026-12-07 05:50 DONE: Kokoro PASS (225 / 225 durations identical; median similarity vs Python Mac 0.99700 / iPhone
+    0.99702, baseline Py-vs-Py 0.99710; Mac<->iPhone median 0.99998; iPhone 35.6 s for 1842 s of audio); Qwen-ASR PASS
+    (Mac + iPhone 55 / 55 identical to Python, WER 0). Pages: e2e-runs/kokoro/2026-12-07, e2e-runs/qwen_asr/2026-12-07
+- [x] T3 Step 3: key models' perf vs v0.0.2 (perf/tags/v0.0.2.json), fix regressions (closed 2026-12-07 20:23 with T4: iPhone enc 2s x0.999, all rows <= x1.009)
+  - 2026-12-07 06:10 re-record with the Mac idle + iPhone rows. Kokoro Mac GPU x0.95-1.03 (s28f +3.5 %); Kokoro
+    iPhone GPU at or below v0.0.2 except real117 / s9f / s9m / s20f / s28f / rand510, measured with the phone at 'fair'
+    or during a Mac build -> cooled recheck. Qwen Mac GPU: the full bench showed decode / prefill / enc +10-40 % with
+    the Mac idle, but an interleaved A/B of the v0.0.2 TAG build vs next (separate worktree, same bench script) is at
+    parity: decode 10 / 60 / 300 s ABBA 4 rounds within 1 % (both ~ the tag values 9.9 / 10.3 / 11.6 ms), prefill
+    2 / 30 s with next first 27.1 / 137.9 vs 26.6 / 136.9, enc 30 / 111 s +0.7 % -> no code regression; the full
+    bench's decode after its encoder / prefill cases runs ~10.2 -> 12-14 ms in the same process (harness effect, open).
+    Qwen iPhone GPU: REAL regression prefill 2 / 5 s x1.66 / x1.76 (57.3 / 78.9 ms vs 34.7 / 45.1): v0.0.2 ran
+    M <= 128 on the MLX-derived thin GEMM (f16.gemm_thin_max_rows, removed with every MLX kernel); Qwen's iphone-gpu
+    has none of Llama 1B's own few-row settings. Search online first: MLX issue 3661 (skinny-M fp16 GEMM gap), MLX PR
+    3863 (qmm BM=16), tessl split-K thin dispatch (K >= 2048, min(M, N) <= 128). A/B running: base vs Llama's few-row
+    set (tensor_thin / small / splitk / few) vs + fused SwiGLU (bench/llama_compare/iphone_setting_ab.py, 2 rounds).
+    A/B results (medians of 2 rounds, ms, prefill 2 / 5 / 10 / 30 s): base 57.3 / 79.2 / 62.7 / 141.5; Llama few-row
+    keys 54.3 / 77.8 / 72.1 / 141.2; + fused SwiGLU 35.2 / 45.9 / 72.1 / 137.9; fused SwiGLU alone 39.7 / 48.5 / 62.8 /
+    142.0; fused + f16.tensor_tile_swiglu 64x64 39.6 / 47.6 / 61.8 / 138.0. Cause #1: Qwen iphone-gpu still had
+    f16.swiglu_split rows<=128:split (tuned for the removed MLX thin GEMM; Llama's 2026-12-07 L1 race found split is
+    now the slow path). The few-row keys cost +15 % at 10 s (149 rows: small tile <= 256 or split-K >= 129) -> A/B3:
+    small tile capped at 128 rows vs no split-K (all with fused + 64x64). Tool fix: iphone_setting_ab.py now keeps
+    stderr / exit code (a variant run returned no result with no reason; rerun alone was fine).
+    A/B3 round 1 (all with fused + 64x64 + few-row keys): small tile <= 256 rows 35.2 / 45.8 / 71.9 / 137.4; small tile
+    <= 128 rows 35.2 / 45.9 / 62.0 / 137.8; no split-K 35.2 / 46.0 / 78.4 / 137.9 -> the 149-row case is slow on the
+    one-simdgroup small tile (split-K helps it); winner = small128 (10 / 30 s now ahead of v0.0.2, 2 / 5 s within
+    1.5-1.8 %). Round 2 running, then apply + tests + cooled re-record.
+    2026-12-07 07:50 APPLIED to models/qwen3_asr/runtime_options.json iphone-gpu (A/B3 final, 2 rounds: small128 35.22 /
+    45.98 / 62.02 / 137.91 vs 256-row cap 72.03 at 10 s, no split-K 78.30). Kokoro Mac s28f recheck 255.92 ms (v0.0.2
+    261.92): no regression. Harness gap fixed: tests/e2e/qwen_asr/run_backend.py ios_gpu built its graphs WITHOUT the
+    iphone-gpu runtime options (the exported model folder ships them), so no tuned-option change was ever checked end
+    to end; now it applies them. Queued: Qwen iPhone cooled re-record (running) -> Qwen E2E ios_gpu --redo + compare ->
+    Kokoro iPhone cases one session each (cool-down first).
+    2026-12-07 08:35 Qwen iPhone GPU re-recorded (cooled, new defaults), vs v0.0.2: decode 2-300 s x0.992-0.995, e2e
+    5-300 s x0.984-0.994 (transcripts = golden), prefill 10 / 30 / 60 / 111 / 300 s x0.988 / 0.980 / 0.976 / 0.970 /
+    0.991, enc 5-300 s x0.917-0.998; left: prefill 2 / 5 s +1.8 / +2.2 % (35.29 / 46.04 vs 34.66 / 45.06), enc 2 s
+    +5.2 % (9.78 vs 9.29) -> A/B4: the few-row keys switched off for the encoder graph only (encoder: scope), 3 rounds.
+    Qwen E2E ios_gpu with the shipped options: PASS, 55 / 55 identical to Python, WER 0 (docs/qwen-asr-e2e-test.md).
+    Kokoro iPhone GPU recheck, one session per case after a cool-down to nominal (ms, vs v0.0.2): real117 150.67 / 150.32,
+    s9f 138.08 / 137.89, s9m 133.13 / 132.52, s20f 328.56 / 328.38, s28f 439.28 / 435.99 (+0.75 %): all at parity; the
+    morning's s9f 149 / s9m 196 were warm-phone runs (perfdb kept the cooler rows); rand510 456.35 / 455.50. T3e DONE.
+    A/B4 (3 rounds, enc 2 / 5 / 10 s, prefill 2 s): few-row keys off for the encoder graph only: enc 2 s 9.71 -> 9.18
+    (-5.5 %, v0.0.2 9.29), enc 5 s 13.06 -> 14.03 (+7.4 %), 10 s / prefill 2 s unchanged -> one key helps 5 s (~65 rows),
+    another costs 2 s (~26 rows). A/B5 round 1: thin off 9.73, few off 9.62 (neither) -> stopped; A/B6: encoder small
+    tile off / split-K off / k64 off.
+    A/B6 (2 rounds): small tile off enc 2 / 5 / 10 s 9.25 / 14.06 / 20.82 vs base 9.59 / 13.04 / 20.79; split-K off and
+    k64 off no effect -> the one-simdgroup small tile costs the 2 s encoder GEMMs (<= 64 rows: cap 64 keeps the cost,
+    9.75) and wins at 5 s (> 64 rows: cap 64 loses it, 14.04). Fix PENDING (after the stale sweep: the benches rebuild
+    from source, LokiHost needs a redeploy): new f16.tensor_small_min_rows (small = min <= m <= max; default 0 = no
+    change), encoder:f16.tensor_small_min_rows = 65 on iphone-gpu, then A/B + Qwen tests.
+    Search online first (done 2026-12-07): llama.cpp Metal gates kernels by batch-size RANGES (mul_mv_ext for batch
+    2-8, mul_mm above ne11_mm_min, mul_mv_id below 32; ggml-metal-ops.cpp, PR #20250 / #22711); metalBLAS dispatch
+    routes by dimension band + per-shape autotune; MLX issue 3661 (llama.cpp's multi-row weight sweep stays flat to
+    B = 4-8). -> a [min, max] row band for the small tile is the standard shape of this rule.
+  - Step 3 as the full-test doc defines it (re-read 2026-12-07): re-run EVERY stale lokinfer row of results.html, all
+    devices (references not re-run). Stale = measured before the MLX removal (2026-12-03): M6 models (ResNet-18,
+    MobileNetV2, DCGAN G / D, GPT-2) + MNIST on Mac CPU / GPU + iPhone CPU / GPU, Kokoro Mac CPU (32) + iPhone CPU (16),
+    Qwen Mac CPU (50) / Mac GPU (27 old) / iPhone CPU (45) / iPhone GPU (14 old) / STT Mac (11), Llama 8B Q4_K_M + Q8_0
+    Mac GPU (16), Llama 3.2 3B 4bit / 8bit / MXFP4 / MXFP8 / Q4_K_M / Q8_0 iPhone GPU (48). Batches <= ~30 min, Mac and
+    iPhone in parallel: Mac batch 1 (M6 + MNIST + Kokoro CPU) running.
+    Progress 2026-12-07 10:10: Mac M6 / MNIST / Kokoro CPU / 8B Q8_0 + Q4_K_M re-recorded, Qwen Mac CPU running; iPhone
+    M6 + MNIST + Kokoro CPU done but the phone reached 'serious' (12 / 16 Kokoro CPU rows replaced; app71f / app71m /
+    s6m / s9f kept their older faster rows). bench_llama3_iphone.py has NO cool-down of its own -> iPhone chain restarted
+    with scripts/iphone_wait_nominal.py before every 3B variant, Qwen CPU and each leftover Kokoro case.
+    The 3B bench still heated the phone within a variant (fair after ~3 cases -> perfdb kept the older nominal rows):
+    new bench_llama3_iphone.py --cool-each (idle until 'nominal', <= 300 s, before every case). Its setup takes the
+    macbench lock (by design, released before the device loop), so it waits while a Mac bench step runs; iPhone chain
+    reordered: Kokoro CPU leftovers (no Mac lock) first, then 3B x6 --cool-each, then Qwen iPhone CPU.
+    Progress 2026-12-07 11:15: Kokoro CPU leftovers re-recorded cooled; Qwen Mac CPU opt + basic done; 3B Q8 done
+    (--cool-each verified). Qwen Mac GPU basic FAILED (TypeError: float operand): 2026-11-18 Llama port moved
+    @kernel_op('rope_f16_gpu') onto the public wrapper -> fixed + regression test (02f284c), re-run queued after STT.
+  - 2026-12-07 Mac GPU (iPhone pytest running alongside): Kokoro 16 cases x0.94-1.04 vs v0.0.2 (real117 / s28f +3 % to
+    recheck idle). Qwen3-ASR fused REGRESSED x1.01-1.43 (enc 30s x1.40, prefill 2s x1.43, decode x1.15-1.39, e2e 30s x1.17);
+    mlx-removal.md says prefill 30s was not slower right after cdac24a -> a later change (Llama-driven defaults, or the
+    runtime dropping stale options of the saved Qwen model). Next: interleaved A/B main vs next (prefill / decode / enc),
+    then prof-lokinfer per op. One intermittent 'GPU timeout' in e2e 111s (alone: passed, 6145 ms vs 5929)
+  - Qwen A/B main (pre-MLX-removal) vs next, interleaved, 3 rounds (prefill 2s / 30s, decode 60s, enc 30s): next <= main in
+    every pair, round 3 next 27.2 / 157.0 / 10.22 / 54.0 ms (v0.0.2 26.7 / 136.9 / 10.3 / 47.6). NO code regression: the T3
+    numbers were taken with the iPhone pytest on the Mac and drifted round to round -> re-record Qwen + Kokoro Mac GPU with
+    the Mac idle (after T1). e2e 30min recorded 143.7 s (v0.0.2 114.4) under the same load
+  - iPhone pytest run 3: 147 q80 failures = 'cannot store blob' (phone storage full: 63 GB of blobs, the put_tensor port kept
+    every test input) -> 822 run blobs removed (8.95 GB), conftest removes each module's test blobs at module end (88a32ef,
+    verified: count unchanged after a q80 run, 14 / 14 pass). Run 4: q80 onward + models + rerun of q4 lm_head_argmax_cert /
+    test_attention_gqa_opt (25600/20000/64 failed in run 3, cause unknown, maybe the same storage problem)
+  - Run 4: kernel chunk EXIT 0 (q4 lm_head_argmax_cert + gqa 25600/20000/64 now pass: the storage problem). Models chunk:
+    Kokoro app47m (known, accepted) + Llama 1B BASIC variant greedy long / xlong + logit_bounds long FAILED (traceback at the
+    chunk end; opt variant running)
+- [x] T4 Step 4: key models vs the latest tag, re-run what the fixes touch (DONE 2026-12-07 20:23: every Kokoro + Qwen-ASR Mac / iPhone GPU row <= x1.009 vs v0.0.2)
+  - Important models (full-test doc): Kokoro + Qwen-ASR Mac / iPhone GPU (Llama 3 not in v0.0.2 -> skipped). Preview
+    2026-12-07: Kokoro all within 3 %; Qwen iPhone GPU only enc 2 s +5 % (fix queued: f16.tensor_small_min_rows);
+    Qwen Mac GPU fused EVERY row +5-33 % in the full bench (idle Mac), while interleaved per-case A/Bs tag vs next were
+    at parity -> running the full bench of the v0.0.2 tag build then next back to back, unrecorded, to split
+    environment vs in-process harness effect.
+    Search online first (done): metalSPARSE arXiv 2611.14545 (residency cost ~ buffer count; working set > 2/3 RAM
+    pages), Apple residency-set docs (per-command-buffer residency cost), 'The Gap Is the Loop' NeurIPS 2026
+    (bandwidth contention slows decode).
+    Result 1 (v0.0.2 tag build, full bench today, unrecorded): x1.05-1.42 vs its own tag values (enc 10s 28.9 vs 21.6,
+    decode 60s 13.3 vs 10.3, e2e 30min 140.4 s vs 114.4) = as slow as next's recorded rows -> NOT a code regression;
+    a full-bench condition (sustained back-to-back GPU load; bench_qwen3asr_baselines.timeit notes the M2 Max GPU
+    slows 15-40 % under sustained load).
+    Result 2 (same session, next full bench right after the v0.0.2 one): next / v0.0.2 geomean x0.999 over 30 rows;
+    decode x0.77-1.09 (noise), e2e x0.95-1.05, enc x0.94-1.10, prefill 2-300 s all slower x1.03-1.14 (60 s x1.14)
+    -> ABBA A/B (4 rounds): prefill 10 / 30 / 60 s x1.015 / 0.966 / 0.989, enc 30 / 300 s x1.017 / 1.037 (within-build
+    spread up to 30 %, round 1 of both at the tag values) -> Qwen Mac GPU = PARITY with v0.0.2; the gap to the tag
+    numbers is the machine under sustained load (diary qwen3-asr-f16-mac-gpu 2026-12-07). Kokoro OK.
+    iPhone enc 2 s FIXED 2026-12-07 10:40: A/B8 (3 rounds, process-level) encoder f16.tensor_small_min_rows=65 enc 2 / 5 /
+    10 / 30 s -8.1 / -0.2 / +0.1 / +0.1 % -> iphone-gpu default; recorded enc 2 s 9.285 (v0.0.2 9.292), e2e 5 s 702.5
+    (703.7, golden). MXFP4 iPhone timeout: not reproduced, re-recorded. vs_tag: no iPhone / Kokoro row flagged; Qwen
+    Mac GPU fused rows (recorded 05:37 under load) flagged x1.06-1.33; a quiet back-to-back re-record drifted to
+    x1.3-1.4 while cooled single cases are x1.04-1.06 -> iPhone correctness re-run: kernels 8720 passed / 0 failed, models 196 / 319 (only Kokoro
+    app47m, accepted), PAUSED 11:34 (user took the phone; resume: scratchpad t1ios_resume.sh, 123 tests left). Mac cooled re-record: enc / prefill / decode within ~1-3 % of
+    v0.0.2; outliers enc 2s +6.7 %, e2e 5s / 30s +4-5 %, decode 1200s x1.26 -> same-session ABBA vs v0.0.2 next; then Mac: one case per process
+    after 60 s idle (run alongside the iPhone suite it was contaminated: enc 5s 49.6 ms + memory-guard skips), then the
+    Mac correctness re-run, then T5.
+  - 2026-12-07 16:23 status at the 1 % gate (user): 6 rows flagged after the cooled re-record. Mac decode 10s x1.014 /
+    enc 1200s x1.027: next = v002 in a cooled ABBA and per kernel (enc spread = audio_cnn throttling on both builds)
+    -> cool re-record queued (still > 1 % = code fix). Kokoro app47m x1.025 / app59f x1.021: FIX committed 1cbb070,
+    Winograd GEMM without threadgroup memory (wino.mm_bd=2 Mac default, bit-identical, -1.6 % then -7 % in same-build
+    ABBAs; tests 81 + 27 passed) -> re-record running. iPhone prefill 2s / 5s x1.018 / x1.022: v002-vs-next per-kernel
+    iPhone profiles queued after the Mac re-records. Failed tries (diaries): MMA fences, transform RT 2, B per group,
+    TextEncoder during ALBERT. 16:28 Kokoro re-recorded: app47m 41.66 (x0.921), app59f 43.71 (x0.915); vs_tag: 4 flags left (Mac decode 10s, enc 1200s; iPhone prefill 2s, 5s). 16:44: decode 10s cleared by the cool re-record (x1.0045); iPhone prefill 5s FIXED (LM thin GEMM 2-128 + shift, d9c097f; recorded x0.922); 8B q4 / q4km tests pass per file (step 1 done). Open: Mac enc 1200s x1.013 (encoder big tile from 8192 rows A/B queued), iPhone prefill 2s x1.017 (thin BK 128 / RB 2 variants A/B queued; K split 4 failed).
+  - 2026-12-07 17:03: iPhone prefill 2s: split SwiGLU (one float-output thin tensor GEMM over [gate ; up] + swiglu_rows) up to 128 rows -> iphone-gpu default (A/B 2 rounds: 2s -0.9 %, 5s -3.1 %; iPhone kernel test 14 / 14, Mac 798 passed); recorded 2s 34.995 (x1.010, at the edge -> split K-width try next), 5s 40.08 (x0.890). BK 128 / RB 2 failed. Mac enc 1200s: big tile from 8192 rows -9 % at 1200s but +2.3 % at 300s (conv2 GEMM, 12800 rows, N = 480); 13000 rows misses the gate (2159 / 2185); new rule f16.steel_big_min_n (8192 rows + N >= 1024) A/B running
+  - 2026-12-07 17:14: Mac enc 1200s FIX: f16.steel_big_min_n (big tile for >= 8192 rows AND N >= 1024; not the N = 480 conv2) -> enc 1200s -9..-10 % ABBA x2, enc 300s unchanged; mac-gpu encoder default; Qwen Mac tests + quiet re-record running. iPhone prefill 2s 3 processes 35.00 / 35.02 / 35.03 (x1.010-1.011) = still open -> split GEMM K-split width (f16.tensor_thin_f32_ks 1 / 4 vs 2) A/B next
+  - 2026-12-07 17:44: iPhone CLEAN: prefill 2s 34.87 (x1.006, 8 runs 34.87-34.96), 5s 39.36 (x0.874) with split SwiGLU + K-split rule (rows<=64:4; *:1); per-N thin K split / qkv off failed. Open: Mac enc 1200s + e2e 1200s were recorded during a video call (x1.04 / x1.21; quiet A/B: enc 1200s -9..-10 % with the new rule) -> quiet re-record of enc 1200s, e2e 1200s, e2e 30min queued (waits for the call to end)
+  - 2026-12-07 18:20: quiet Mac re-record: enc 1200s 2057 (x0.954) FIXED, e2e 1200s x1.002; e2e 30min 117.84 s x1.030 = the ONLY open row (runs 113.3-117.8 s; 114.1 s at 15:56 before the encoder rule) -> same-session A/B encoder rule on / off running. Also: main working tree cleaned (old state on wip/main-2026-11-30, main = next), v002 / prerem worktrees removed (user OK)
+  - 2026-12-07 20:23: T4 DONE. e2e 30min A/B (ABBA, quiet): encoder rule on 111.87 / 112.03 s, off 112.15 / 111.90 s = neutral; the 117.84 s record was a slow machine state. Quiet re-record 113.00 s (x0.988). vs_tag: 0 rows over 1 % (Kokoro + Qwen-ASR, Mac + iPhone GPU; max x1.009 Mac prefill 2s / 5s, 3 runs+ each). Next: T5
+  - 2026-12-07 step-3 sweep FAILURE: iPhone 3B MXFP4 prefill 512 'GPU timeout: a kernel ran too long' (2026-11-28: 314 ms;
+    prefill 16 / 128 fine today, the 5 other 3B formats incl. MXFP8 fine at 512). Suspect: the staged MX4 GEMM
+    (lk_f16t_gemm[_gu]_mx4st_nax, f16.mx_staged rows 17-1024) at > 128 rows, or the MX4 path vs changes since 11-28.
+    Repro queued after the iPhone chain: prefill 512 / 2048 alone, then f16.mx_staged_max_rows=128.
+    Repro on a FRESH host (iphone_wait_nominal restarts LokiHost): prefill 512 312.68 ms / 2048 1301.98 ms, nominal,
+    PASS (11-28: 314.24 / 1361.14) -> not the staged MX4 kernel; the failing host had loaded 3B q8 / q4 / q8_0 /
+    q4_k_m / mxfp8 before. Hypothesis: host memory growth -> weights re-read from flash mid command buffer (MLX issue
+    3803: page-in pushed a command buffer past the watchdog). Probe queued: same host, 3B q8 -> q4 -> mxfp4 prefill
+    512 with dev.memory() (footprint / available / pageins / weights_resident) between them.
+    Probe (MB): fresh footprint 13 / gpu 2 / available 6131; after 3B q8 59 / 153 / 6085; after q4 60 / 153 / 6084;
+    after mxfp4 60 / 153 / 6084 (no growth per model, pressure normal) and MXFP4 prefill 512 PASSED there (313.80 ms,
+    after q8 379.04 / q4 311.44). Capped staged rows (128): 512 356.51 ms (slower: keep 1024). Not reproduced in 3
+    tries -> full cooled MXFP4 re-record (--record --cool-each) running; if it recurs, replay the sweep's exact
+    order (q8_0 / q4_k_m GGUF + mxfp8 before).
+    RESOLVED: the cooled re-record (09:14) passed all 8 rows (prefill 512 313.81 ms, 2048 1303.07 ms); not reproduced in 4 tries.
+  - 2026-12-07 Mac Qwen GPU BASIC prefill 1200s: 'GPU timeout' too (11-06: 127 s, passed). macOS work budget default
+    0 (no split; iOS 200 GFLOP) -> a 2048-row basic chunk lands in a few command buffers of tens of seconds; since
+    T1 the basic GEMM / GQA attention report work, so a budget now splits them. Test: LOKINFER_GPU_WORK_BUDGET_GFLOP=200.
+    Results: budget 200 alone FAILS; LOKINFER_DEBUG_SKIP_KERNELS=lk_f16_attention_gqa PASSES (59.7 s / call) -> the
+    basic attention. MLX issue 3267: macOS GPU watchdog ('Impacting Interactivity') kills long GPU work while the
+    display is on. Row blocks of 256 (one dispatch each, row0 param) alone: FAILS; + budget 100 GFLOP: running.
+- [x] T5 Commit + tag v0.0.3 on next (next becomes the single line of work) + bundle zip to iCloud my-apps/lokinfer/ (2026-12-07 20:30: tagged; bundle in iCloud, the user pushes)
+  - 2026-12-07 20:28: build output in history (tools/prof-lokinfer-rs/target/, unpushed) removed from every commit since v0.0.2; docs/git-hygiene.md + .gitignore + tests/python/test_repo_hygiene.py so it cannot recur
+  - Search online first: pytest-xdist / remote-device test sharding, llama.cpp test-backend-ops on device, MLX test
+    layout (for the release-tier runtime)
+
+
+## Embedding options (E) (english-practice request, 2026-12-08; ships in the next tag)
+
+- [x] E1 `LOKINFER_MODELS` (default all; kernel lists in models/kernels.cmake, kokoro = 8 files): Kokoro-only metallib
+  1.09 MB vs 16.4 MB (macOS / iOS, Debug / Release, debug info off); a missing kernel fails naming LOKINFER_MODELS
+  (marker kernels lk_build_model_<name> in the metallib); `LOKINFER_BUILD_TEXT / _SPEECH / _REMOTE` options; the
+  runtime needs lokinfer_ir + one compiler object (planOffsets), documented in the README; Makefiles .air directory
+  fixed; Python honors LOKINFER_METALLIB. Test: tests/python/test_models_subset.py (Kokoro audio byte-identical to
+  the all-models build, clear error). Not yet run on the iPhone with the Kokoro-only metallib.
+
+
+
 
 **Every change here is mirrored the same turn in perf/todo.json** (the dashboard's TODO column at
 http://127.0.0.1:8766/: statuses, sub-items, eta, progress = this file's checkboxes of the current phase only).

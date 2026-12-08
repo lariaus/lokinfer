@@ -1,0 +1,96 @@
+{
+ "cases": {
+  "off_s10_ctx_short": {
+   "kind": "offline",
+   "clip": "s10",
+   "audio_sha256": "38657eb78831220cae4bd5254c42d8bb0cb0db915554524e3fdd8ab94d4855ea",
+   "sha256": "d9dd4ad74106372961d44a85beb73f4c8306279748488b909c19051ea99c2a92",
+   "seconds": 1.3
+  },
+  "off_s10_ctx_long": {
+   "kind": "offline",
+   "clip": "s10",
+   "audio_sha256": "38657eb78831220cae4bd5254c42d8bb0cb0db915554524e3fdd8ab94d4855ea",
+   "sha256": "bf58e4f535507086e7de7cfd38f7d1c4a45a10548344959860b03e235432eebb",
+   "seconds": 1.1
+  },
+  "off_s10_auto_lang": {
+   "kind": "offline",
+   "clip": "s10",
+   "audio_sha256": "38657eb78831220cae4bd5254c42d8bb0cb0db915554524e3fdd8ab94d4855ea",
+   "sha256": "4f52bed12884109735772be203c2c33be50fb0c79b5e89fb947ff5a7a74e2c63",
+   "seconds": 0.8
+  },
+  "off_s2_auto_lang": {
+   "kind": "offline",
+   "clip": "s2",
+   "audio_sha256": "0a657651529867f135c9db9d94c80ae7486e27afcaf47a74f625c9eed2977621",
+   "sha256": "ecbd13c0c615a0d85b5a7e06d5eddfb39e8175d5680796ed156448bb55870e5c",
+   "seconds": 0.4
+  },
+  "st_s10_2s": {
+   "kind": "stream",
+   "clip": "s10",
+   "audio_sha256": "38657eb78831220cae4bd5254c42d8bb0cb0db915554524e3fdd8ab94d4855ea",
+   "sha256": "50801aeb30e8ebaef825d4fc8a7446bc87e5d2393f54fed49578e9c205b2c5bd",
+   "seconds": 2.0
+  },
+  "st_s10_1s": {
+   "kind": "stream",
+   "clip": "s10",
+   "audio_sha256": "38657eb78831220cae4bd5254c42d8bb0cb0db915554524e3fdd8ab94d4855ea",
+   "sha256": "43e7248f73575e17ed1b1e6df6b723a7bfc5cf94c1329e736c9f203b285cdf3a",
+   "seconds": 3.2
+  },
+  "st_s30_2s": {
+   "kind": "stream",
+   "clip": "s30",
+   "audio_sha256": "49d6f9ca6a46713360ae27724c613057313c2653cc12fb8d6ffd8f79f1d2f543",
+   "sha256": "0085b529bfc990c73ce7865abbf865acd6a77c9e92eac5a051bf813ad5bfe46c",
+   "seconds": 7.2
+  },
+  "st_s30_1s": {
+   "kind": "stream",
+   "clip": "s30",
+   "audio_sha256": "49d6f9ca6a46713360ae27724c613057313c2653cc12fb8d6ffd8f79f1d2f543",
+   "sha256": "57d3e7926d7de99d3ea2910da164820385fbfd9a1fcdb9332c37e753515ea0f7",
+   "seconds": 12.5
+  },
+  "st_s111_2s": {
+   "kind": "stream",
+   "clip": "s111",
+   "audio_sha256": "3f7c21026edddd30aac90745437f83d73776dfe0d4e03dd6dc1bb49881a273d9",
+   "sha256": "d079e9960d036b3a6844adfee8e0fcf4784c295ed2b75ae29d5f5fa992f1eb7c",
+   "seconds": 52.3
+  },
+  "st_s111_1s": {
+   "kind": "stream",
+   "clip": "s111",
+   "audio_sha256": "3f7c21026edddd30aac90745437f83d73776dfe0d4e03dd6dc1bb49881a273d9",
+   "sha256": "11b5be8fd3a6844c74185a2c836cc1676048938a7cc0bd80551404824c2dc6a1",
+   "seconds": 95.4
+  },
+  "st_s10_2s_auto_lang": {
+   "kind": "stream",
+   "clip": "s10",
+   "audio_sha256": "38657eb78831220cae4bd5254c42d8bb0cb0db915554524e3fdd8ab94d4855ea",
+   "sha256": "04a4c4b9acc9621f3a70008193fb00ee70abaad48c5b8c6e3dac3cfc5fcc1c0a",
+   "seconds": 2.2
+  },
+  "st_s10_2s_ctx_short": {
+   "kind": "stream",
+   "clip": "s10",
+   "audio_sha256": "38657eb78831220cae4bd5254c42d8bb0cb0db915554524e3fdd8ab94d4855ea",
+   "sha256": "95c452c7cb6351432fb81671b544d5daecce71b1628b2ef5de35f63569906877",
+   "seconds": 2.3
+  }
+ },
+ "precision": "f16 mps",
+ "versions": {
+  "transformers": "5.20.2",
+  "torch": "2.14.1",
+  "qwen_asr_algorithm": "0.0.6",
+  "model": "Qwen/Qwen3-ASR-1.7B-hf@bcd2b5b7f32b480ab5790554cfa8347f246a14f3"
+ },
+ "contexts_sha256": "6f17c2e7e8df06a65d62096721bb0b3258005f3916edb1daf169f8d2da0bc93b"
+}
