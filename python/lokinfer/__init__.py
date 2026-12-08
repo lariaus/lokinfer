@@ -2,6 +2,7 @@
 
 See docs/impl-notes/design-python-api.md.
 """
+import os as _os
 from pathlib import Path as _Path
 
 from . import _lokinfer as _C
@@ -11,7 +12,7 @@ __version__: str = _C.__version__
 # In editable (redirect) installs the .py files come from the source tree while
 # the extension and metallib live in site-packages: resolve next to the .so.
 _metallib = _Path(_C.__file__).with_name("lokinfer.metallib")
-if _metallib.exists():
+if _metallib.exists() and not _os.environ.get("LOKINFER_METALLIB"):  # the env var wins (it was silently ignored)
     _C.set_metallib_path(str(_metallib))
 
 from .dtypes import DType, f32, f16, bf16, i8, u8, i16, i32, i64, bool_  # noqa: E402

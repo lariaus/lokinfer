@@ -913,6 +913,15 @@ async copies, warp specialization, forward-progress guarantees: are there equiva
   fallback; keep only if the fixed cost per op drops >= 2 us with zero hangs / mismatches
   - Search online first: mpk-apple, lithos-metal, scratchy #150 / #118, Apple Metal feature set tables (forward progress)
 
+## Embedding options (E) (english-practice request, 2026-12-08; ships in the next tag)
+
+- [x] E1 `LOKINFER_MODELS` (default all; kernel lists in models/kernels.cmake, kokoro = 8 files): Kokoro-only metallib
+  1.09 MB vs 16.4 MB (macOS / iOS, Debug / Release, debug info off); a missing kernel fails naming LOKINFER_MODELS
+  (marker kernels lk_build_model_<name> in the metallib); `LOKINFER_BUILD_TEXT / _SPEECH / _REMOTE` options; the
+  runtime needs lokinfer_ir + one compiler object (planOffsets), documented in the README; Makefiles .air directory
+  fixed; Python honors LOKINFER_METALLIB. Test: tests/python/test_models_subset.py (Kokoro audio byte-identical to
+  the all-models build, clear error). Not yet run on the iPhone with the Kokoro-only metallib.
+
 ## Test-suite audit (A) (user, 2026-11-29; after L) — DROPPED by the user 2026-12-08: "not worth it"
 
 Goal (user): "optimize / simplify / drop tests as much as possible": tests keep being added; some are duplicates or

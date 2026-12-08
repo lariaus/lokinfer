@@ -64,6 +64,9 @@ class GpuContext {
   // Cached pipeline for a kernel function in the metallib (null + error log if missing).
   // optional: a missing function returns nullptr without the "not in metallib" warning
   MTL::ComputePipelineState* pipeline(const std::string& function, bool optional = false);
+  // The models a LOKINFER_MODELS build's metallib was built for ("kokoro", comma-separated; from its empty marker
+  // kernels lk_build_model_<name>), "" for an all-models metallib.
+  std::string builtModels();
   // Same, specialized with bool function constants {index, value} (cached per function + values). For vendored kernels
   // that use [[function_constant]] (MLX's steel *_nax GEMMs: has_batch 10, use_out_source 100, do_axpby 110, align_* 200-202).
   MTL::ComputePipelineState* pipelineBools(const std::string& function, const std::vector<std::pair<int, bool>>& constants);

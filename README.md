@@ -209,6 +209,40 @@ C++ code sees the version as the `LOKINFER_VERSION` macro, Python as `lokinfer._
 As a dependency, lokinfer builds only its libraries and `lokinfer.metallib` (`LOKINFER_BUILD_DEV_TOOLS` defaults to
 off unless lokinfer is the top-level project), on macOS and iOS.
 
+### Building only what an app uses
+
+| CMake option | Default | Effect |
+|---|---|---|
+| `LOKINFER_MODELS` | `all` | the models whose GPU kernels `lokinfer.metallib` holds, e.g. `kokoro` (lists in [models/kernels.cmake](models/kernels.cmake)) |
+| `LOKINFER_BUILD_TEXT` | `ON` | `lokinfer_text`, the text LLM pipeline |
+| `LOKINFER_BUILD_SPEECH` | `ON` | `lokinfer_speech`, speech-to-text (needs text) |
+| `LOKINFER_BUILD_REMOTE` | `ON` | `lokinfer_remote`, the remote device server (needs text) |
+| `LOKI_METAL_DEBUG_INFO` | `ON` | kernel sources and line tables in the metallib (for shader profiling) |
+
+Kokoro only, before `FetchContent_MakeAvailable(lokinfer)`:
+
+```cmake
+set(LOKINFER_MODELS kokoro CACHE STRING "" FORCE)
+set(LOKINFER_BUILD_TEXT OFF CACHE BOOL "" FORCE)
+set(LOKINFER_BUILD_SPEECH OFF CACHE BOOL "" FORCE)
+set(LOKINFER_BUILD_REMOTE OFF CACHE BOOL "" FORCE)
+set(LOKI_METAL_DEBUG_INFO OFF CACHE BOOL "" FORCE)
+```
+
+`lokinfer.metallib` size with debug info off (measured 2026-12-08; the kernels are always compiled at `-O3`, so Debug
+and Release builds give the same file):
+
+| | macOS Debug | macOS Release | iOS Debug | iOS Release |
+|---|---|---|---|---|
+| `LOKINFER_MODELS=kokoro` | 1.09 MB | 1.09 MB | 1.09 MB | 1.09 MB |
+| `LOKINFER_MODELS=all` | 16.4 MB | 16.4 MB | 16.4 MB | 16.4 MB |
+
+A model run on a metallib built without its kernels fails with an error naming the missing
+kernel and `LOKINFER_MODELS`; it never falls back to another kernel. Running a saved `.lkm` needs only
+`lokinfer_runtime`: link that target alone. It pulls in `lokinfer_ir` (a `.lkm` is IR: parsing, verification, shapes)
+and `lokinfer_compiler`, of which the app's binary keeps only the buffer placement used at load (`planOffsets`,
+one object file); the rest of the compiler is never linked in.
+
 ## License
 
 MIT, see [LICENSE](LICENSE). lokinfer contains no MLX code (the vendored MLX kernels were removed on 2026-12-03;

@@ -28,6 +28,19 @@ option(LOKINFER_BUILD_PYTHON "Build the nanobind extension" OFF)
 # lokinfer's own dev targets: tools, bench library, the iOS test host (LokiHost). Off when lokinfer is a dependency
 # (FetchContent / add_subdirectory): a consumer builds only the libraries and lokinfer.metallib.
 option(LOKINFER_BUILD_DEV_TOOLS "Build tools, bench lib and the iOS test host" ${PROJECT_IS_TOP_LEVEL})
+# Optional layers an embedding app may not need (each on by default): the text pipeline (LLM chat / generation), the
+# speech front end (speech-to-text, needs text) and the remote server (needs text). Kokoro alone needs none of them.
+option(LOKINFER_BUILD_TEXT "Build lokinfer_text (text LLM pipeline)" ON)
+option(LOKINFER_BUILD_SPEECH "Build lokinfer_speech (speech-to-text; needs LOKINFER_BUILD_TEXT)" ON)
+option(LOKINFER_BUILD_REMOTE "Build lokinfer_remote (remote device server; needs LOKINFER_BUILD_TEXT)" ON)
+foreach(_lk_need SPEECH REMOTE)
+  if(LOKINFER_BUILD_${_lk_need} AND NOT LOKINFER_BUILD_TEXT)
+    message(FATAL_ERROR "LOKINFER_BUILD_${_lk_need}=ON needs LOKINFER_BUILD_TEXT=ON")
+  endif()
+endforeach()
+if((LOKINFER_BUILD_DEV_TOOLS OR LOKINFER_BUILD_PYTHON) AND NOT (LOKINFER_BUILD_TEXT AND LOKINFER_BUILD_SPEECH AND LOKINFER_BUILD_REMOTE))
+  message(FATAL_ERROR "LOKINFER_BUILD_DEV_TOOLS / LOKINFER_BUILD_PYTHON need LOKINFER_BUILD_TEXT, _SPEECH and _REMOTE")
+endif()
 
 include(cmake/Deps.cmake)
 include(cmake/LokiMetal.cmake)
@@ -62,14 +75,39 @@ add_library(lokinfer_compiler STATIC
 target_link_libraries(lokinfer_compiler PUBLIC lokinfer_ir)
 target_compile_options(lokinfer_compiler PRIVATE ${LOKI_CORE_FLAGS})
 
-# Kernel metallib (one per platform).
+# Kernel metallib (one per platform). LOKINFER_MODELS: "all", or the models an embedding app runs (e.g. "kokoro"):
+# the metallib then holds only their kernels (models/kernels.cmake), 1.8 MB instead of 28 MB for Kokoro alone. A
+# kernel left out fails with a clear error naming LOKINFER_MODELS, never a fallback.
+set(LOKINFER_MODELS "all" CACHE STRING "Models whose GPU kernels the metallib holds: all, or a list (e.g. kokoro)")
+include(models/kernels.cmake)
+set(_lk_all_kernels elementwise gemm transpose kokoro_lc kokoro_tok vision gemm_steel winograd f16_basic
+    f16_fused f16_tensor f16_gemm_own f16_attn_own)
+if(LOKINFER_MODELS STREQUAL "all")
+  set(_lk_kernels ${_lk_all_kernels})
+else()
+  set(_lk_kernels)
+  foreach(m IN LISTS LOKINFER_MODELS)
+    if(NOT DEFINED LOKINFER_KERNELS_${m})
+      message(FATAL_ERROR "LOKINFER_MODELS: no kernel list for '${m}' in models/kernels.cmake (use all, or add one)")
+    endif()
+    list(APPEND _lk_kernels ${LOKINFER_KERNELS_${m}})
+  endforeach()
+  list(REMOVE_DUPLICATES _lk_kernels)
+  message(STATUS "lokinfer: LOKINFER_MODELS=${LOKINFER_MODELS}, kernels: ${_lk_kernels}")
+endif()
+list(TRANSFORM _lk_kernels PREPEND kernels/gpu/)
+list(TRANSFORM _lk_kernels APPEND .metal)
+if(NOT LOKINFER_MODELS STREQUAL "all")
+  # One empty marker kernel per selected model: the runtime reads them to name LOKINFER_MODELS in a missing-kernel error.
+  set(_lk_marker "// Generated (CMakeLists.txt): the models this metallib was built for.\n#include <metal_stdlib>\n")
+  foreach(m IN LISTS LOKINFER_MODELS)
+    string(APPEND _lk_marker "kernel void lk_build_model_${m}() {}\n")
+  endforeach()
+  file(CONFIGURE OUTPUT ${PROJECT_BINARY_DIR}/lokinfer_models.metal CONTENT "${_lk_marker}")
+  list(APPEND _lk_kernels ${PROJECT_BINARY_DIR}/lokinfer_models.metal)
+endif()
 set(LOKINFER_METALLIB ${PROJECT_BINARY_DIR}/lokinfer.metallib)
-loki_add_metallib(lokinfer_metallib
-  OUTPUT ${LOKINFER_METALLIB}
-  SOURCES kernels/gpu/elementwise.metal kernels/gpu/gemm.metal kernels/gpu/transpose.metal
-          kernels/gpu/kokoro_lc.metal kernels/gpu/kokoro_tok.metal kernels/gpu/vision.metal
-          kernels/gpu/gemm_steel.metal kernels/gpu/winograd.metal kernels/gpu/f16_basic.metal
-          kernels/gpu/f16_fused.metal kernels/gpu/f16_tensor.metal kernels/gpu/f16_gemm_own.metal kernels/gpu/f16_attn_own.metal)
+loki_add_metallib(lokinfer_metallib OUTPUT ${LOKINFER_METALLIB} SOURCES ${_lk_kernels})
 
 add_library(lokinfer_runtime STATIC
   src/runtime/executable.cpp
@@ -110,6 +148,7 @@ target_compile_options(lokinfer_runtime PRIVATE ${LOKI_CORE_FLAGS})
 target_compile_definitions(lokinfer_runtime PRIVATE LOKINFER_DEFAULT_METALLIB="${LOKINFER_METALLIB}")
 add_dependencies(lokinfer_runtime lokinfer_metallib)
 
+if(LOKINFER_BUILD_SPEECH)
 # Phase 3 model package (models/qwen3_asr/package, written by models/qwen3_asr/export.py), embedded so the
 # speech-to-text binary can rebuild a model folder from the Hugging Face checkpoint on its own (F7).
 set(LOKINFER_QWEN3ASR_PACKAGE_FILES package.json encoder.gpu.skel generate.gpu.skel decode.gpu.skel encoder.cpu.skel generate.cpu.skel enc_pos.f16)
@@ -125,7 +164,9 @@ add_custom_command(
           -P ${PROJECT_SOURCE_DIR}/cmake/embed_files.cmake
   DEPENDS ${LOKINFER_QWEN3ASR_PACKAGE_DEPS} ${PROJECT_SOURCE_DIR}/cmake/embed_files.cmake
   COMMENT "Embedding the Qwen3-ASR model package")
+endif()
 
+if(LOKINFER_BUILD_TEXT)
 # Text layer (the E2E text pipeline: docs/impl-notes/llama3-e2e-plan.md): tokens <-> text, chat templates, generation.
 add_library(lokinfer_text STATIC
   src/text/json.cpp
@@ -143,7 +184,9 @@ add_library(lokinfer_text STATIC
 target_include_directories(lokinfer_text PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(lokinfer_text PUBLIC lokinfer_runtime "-framework Accelerate" "-framework CoreFoundation")
 target_compile_options(lokinfer_text PRIVATE ${LOKI_CORE_FLAGS})
+endif()
 
+if(LOKINFER_BUILD_SPEECH)
 # Speech front end (phase 3: docs/impl-notes/phase3-plan.md): audio -> features -> text (uses the text layer).
 add_library(lokinfer_speech STATIC
   src/speech/wav.cpp
@@ -160,6 +203,7 @@ target_include_directories(lokinfer_speech PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(lokinfer_speech PUBLIC lokinfer_text lokinfer_runtime "-framework Accelerate" "-framework CoreFoundation" "-framework Foundation")
 set_source_files_properties(src/speech/download.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 target_compile_options(lokinfer_speech PRIVATE ${LOKI_CORE_FLAGS})
+endif()
 
 if(LOKINFER_BUILD_PYTHON)
   find_package(Python 3.14 REQUIRED COMPONENTS Interpreter Development.Module)
@@ -172,9 +216,11 @@ if(LOKINFER_BUILD_PYTHON)
   install(FILES ${LOKINFER_METALLIB} DESTINATION lokinfer)
 endif()
 
+if(LOKINFER_BUILD_REMOTE)
 add_library(lokinfer_remote STATIC src/remote/server.cpp)
 target_link_libraries(lokinfer_remote PUBLIC lokinfer_text lokinfer_runtime)
 target_compile_options(lokinfer_remote PRIVATE ${LOKI_CORE_FLAGS})
+endif()
 
 if(NOT LOKINFER_BUILD_DEV_TOOLS)
   return()  # a dependency: libraries + lokinfer.metallib only (unit tests need the dev targets too)

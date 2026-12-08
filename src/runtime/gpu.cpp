@@ -207,6 +207,20 @@ MTL::ComputePipelineState* GpuContext::pipeline(const std::string& function, boo
   return pso;
 }
 
+std::string GpuContext::builtModels() {
+  std::lock_guard<std::recursive_mutex> lock(mu_);
+  NS::AutoreleasePool* pool = NS::AutoreleasePool::alloc()->init();
+  std::string out;
+  NS::Array* all = library_->functionNames();
+  static constexpr std::string_view kMarker = "lk_build_model_";
+  for (NS::UInteger i = 0; i < all->count(); ++i) {
+    std::string_view n = all->object<NS::String>(i)->utf8String();
+    if (n.starts_with(kMarker)) out += (out.empty() ? "" : ",") + std::string(n.substr(kMarker.size()));
+  }
+  pool->release();
+  return out;
+}
+
 MTL::ComputePipelineState* GpuContext::pipelineBools(const std::string& function,
                                                     const std::vector<std::pair<int, bool>>& constants) {
   std::string key = function + "#";

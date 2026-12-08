@@ -522,7 +522,16 @@ Status Executable::Impl::lower(const Region& r, std::vector<Instr>& out) {
         if (in.kernel->device == Device::Gpu && !gpu) return Status::error("GPU kernel '" + op.name + "' but no GPU context");
         if (in.kernel->prepare) {
           PrepareCtx pc{model.get(), gpu, &opts};
-          LK_RETURN_IF_ERROR(in.kernel->prepare(pc, op, &in.state));
+          if (Status st = in.kernel->prepare(pc, op, &in.state); !st.isOk()) {
+            // A metallib with only some models' kernels (CMake LOKINFER_MODELS, models/kernels.cmake): say why the
+            // kernel is missing and what to set, never fall back to another kernel.
+            if (gpu && st.message().find("missing GPU kernel function") != std::string::npos)
+              if (std::string models = gpu->builtModels(); !models.empty())
+                return Status::error(st.message() + " (op " + op.name + "): this lokinfer was built with LOKINFER_MODELS=" +
+                                     models + ", whose metallib holds only those models' kernels; rebuild with "
+                                     "LOKINFER_MODELS including this model (or LOKINFER_MODELS=all)");
+            return st;
+          }
         }
         in.ptrs.resize(in.args.size());
         in.bufs.resize(in.args.size());
