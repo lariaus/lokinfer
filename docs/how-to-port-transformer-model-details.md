@@ -5553,6 +5553,21 @@ PCM (any rate / channels) -> condition (downmix, gain) -> resample (16 kHz) -> f
   reference has before comparing ids.
 - Finished windows never change: the basis of exact streaming (cache them).
 
+### Correctness end to end (S5, 2026-12-08; research-asr-e2e/s5-tests.md)
+
+- Compare generated ids, not only text: equal, or the first difference at a reference near-tie (top-1 - top-2 logit
+  < 0.05), continuation free after it (a stricter form of vLLM's `check_logprobs_close` first-divergence rule). The
+  reference must record its margins per step (models/qwen3_asr/pipeline_reference.py).
+- Text gates on top: corpus WER (total errors / total reference words, Whisper's EnglishTextNormalizer) vs the
+  reference, judged against a bf16 run of the reference (the legitimate-noise yardstick), and vs the original text
+  (TTS texts, LibriSpeech transcripts) no worse than the reference.
+- Inputs: TTS texts (known text), real speech of every scenario length, edge clips (padding, window boundaries,
+  silence / noise / tone: no runaway output), and the request variants the product sends (context, detected language).
+- Every device runs the whole shipped pipeline; a gate that was never seen failing is not a gate: inject one fault per
+  gate (`compare.py --inject`) and keep a test of the checks themselves on a synthetic run.
+- Equivalent paths must give the same ids: encoder cache hit / off, KV prefix reuse, a forced split vs each segment
+  alone, pipelined vs synchronous decode.
+
 ### Benchmark: scenarios and metrics for audio input
 
 - Inputs: real audio stored in the repo (open licenses: LibriSpeech test-clean CC BY 4.0, Common Voice / VoxPopuli CC0,

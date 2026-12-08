@@ -3,22 +3,23 @@
     .venv/bin/python tests/e2e/qwen_asr/run_backend.py BACKEND [--run NAME] [--ids=ID,ID...] [--redo]
 
 BACKEND:
-  python    english-practice's exact path: qwen_asr_model.py (a verbatim copy of the app's
-            native-server/speech_to_text/lib/qwen_asr_model.py) load("Qwen/Qwen3-ASR-1.7B-hf") + transcribe(pcm bytes,
-            seconds, "") = transformers on MPS in f16, greedy, max_new_tokens 128 + 8 s, transcription_only;
-  python_b  the same code with the model in bf16 (the checkpoint's own precision) instead of f16: the baseline of
-            how much a legitimate numeric difference changes the text;
-  mac_gpu   lokinfer SpeechToText (the C++ API: front end, encoder, prefill, decode, tokenizer, text parsing) on the
-            exported model folder ~/.cache/lokinfer/models/qwen3-asr-1.7b, Mac GPU;
-  ios_gpu   the same model graphs (models/qwen3_asr build_encoder / build_generate for the prefill, the decode-step graph
-            token_io=True with the certified LM head for every decode step, as the model folder ships them) run on the
-            iPhone through LokiHost's remote executor, the KV cache a device tensor on the phone; the greedy loop,
-            features (lokinfer's log-mel) and detokenization (lokinfer's tokenizer + transcription_only) run on the Mac.
-            (SpeechToText itself has no iPhone binding yet: docs/impl-notes/phase3-plan.md.)
-Results: <run>/results/BACKEND.json (per item: text, ms; informational only). Done items are skipped unless --redo;
---ids=a,b redoes only those. Locks: python / python_b / mac_gpu under /tmp/lokinfer-bigmodel.lock (one big model at a
-time); ios_gpu under /tmp/lokinfer-phone.lock (its Mac side holds the weights while building: take the bigmodel lock
-too when nothing else runs, never the other way round).
+  python      the reference: transformers native Qwen3-ASR on MPS in f16, greedy, max_new_tokens 128 + 8 s, through
+              models/qwen3_asr/pipeline_reference.py offline() (the processor's request for the item's context /
+              language, == HF generate; S1): text, language, generated ids and the top-1 - top-2 logit margin of every
+              step (the near-tie rule of the ids gate);
+  python_b    the same in bf16 (the checkpoint's own precision): how far a legitimate numeric difference moves the
+              text (the agreement yardstick);
+  python_app  english-practice's exact code (qwen_asr_model.py, a verbatim copy of the app's
+              native-server/speech_to_text/lib/qwen_asr_model.py): default-request items only, text only
+              (informational: the app path == the reference);
+  mac_gpu     lokinfer SpeechToText (C++: front end, encoder, prefill, decode, tokenizer, post-processing) on the
+              exported model folder ~/.cache/lokinfer/models/qwen3-asr-1.7b, Mac GPU, with the item's context / language;
+  ios_gpu     the WHOLE lokinfer pipeline on the iPhone (S4): the model folder loaded as an lk::text pipeline in
+              LokiHost, each request a GENERATE with the 16 kHz PCM as a blob (front end, encoder, prefill, decode,
+              post-processing on the phone; server feature "text_media").
+Results: <run>/results/BACKEND.json (per item: text, language, tokens, ms; ms is informational only). Done items are
+skipped unless --redo; --ids=a,b redoes only those. Locks: python* / mac_gpu under /tmp/lokinfer-bigmodel.lock (one big
+model at a time); ios_gpu under /tmp/lokinfer-phone.lock.
 """
 import importlib.util
 import os
@@ -43,16 +44,37 @@ def _app_module():
     return m
 
 
+def _language(it):
+    """None = detected (the processor's / qwen-asr's convention), else the forced name."""
+    lang = it.get("language", "English")
+    return None if lang in ("auto", "", None) else lang
+
+
+def _max_new(x):
+    return int(128 + 8 * len(x) / 16000)
+
+
 def python_backend(bf16: bool):
+    import torch
+    from models.qwen3_asr import pipeline_reference as PR
+    from models.qwen3_asr import reference as R
+    R.memory_guard(5.0, "qwen_asr e2e python backend")
+    engine = PR.hf_engine(R.load_model(torch.bfloat16 if bf16 else torch.float16, "mps"))
+
+    def run(x, it):
+        o = PR.offline(engine, x, it.get("context", ""), _language(it))
+        return {"text": o["text"], "language": o["language"], "tokens": o["tokens"],
+                "margins": [round(float(m), 4) for m in o["margins"]], "prompt_tokens": len(o["prompt_ids"])}
+    return run, None
+
+
+def python_app_backend():
     app = _app_module()
     app.load(APP_MODEL_ID)
-    if bf16:
-        import torch
-        app._model = app._model.to(torch.bfloat16)  # reloading in bf16 would round f16 -> bf16; from the checkpoint:
-        from transformers import AutoModelForMultimodalLM
-        app._model = AutoModelForMultimodalLM.from_pretrained(APP_MODEL_ID, dtype=torch.bfloat16).to("mps").eval()
 
-    def run(x):
+    def run(x, it):
+        if it.get("context") or it.get("language"):
+            return {"skipped": "the app path forces English with no context"}
         return {"text": app.transcribe(x.astype(np.float32).tobytes(), len(x) / 16000, "")}
     return run, None
 
@@ -61,79 +83,43 @@ def mac_gpu_backend():
     from lokinfer import _lokinfer as C
     stt = C.speech.SpeechToText.load(str(MODEL), "gpu")
 
-    def run(x):
-        out = stt.transcribe(x, keep_token_ids=True)
-        return {"text": out.text, "tokens": [t for p in out.passes for t in p.tokens], "passes": len(out.passes),
-                "truncated": bool(out.truncated)}
+    def run(x, it):
+        out = stt.transcribe(x, keep_token_ids=True, context=it.get("context", ""),
+                             language=it.get("language", "English"))
+        return {"text": out.text, "language": out.language, "tokens": [t for p in out.passes for t in p.tokens],
+                "passes": len(out.passes), "truncated": bool(out.truncated)}
     return run, None
 
 
 def ios_gpu_backend():
-    from lokinfer import _lokinfer as C
     from lokinfer.remote import RemoteDevice
     from models.qwen3_asr import model as M
-    from models.qwen3_asr import reference as R
     if os.path.exists("/tmp/lokinfer-phone-disabled"):
         raise SystemExit("iPhone disabled by the user: " + open("/tmp/lokinfer-phone-disabled").read().strip())
-    tok = C.speech.Tokenizer.load(str(MODEL / "tokenizer.lktok"))
-    t0 = time.time()
-    sd = M.load_weights_opt()
-    # the iPhone's tuned runtime options, as the exported model folder ships them (models/qwen3_asr/export.py; before
-    # 2026-12-07 this backend ran the built-in defaults, so a tuned-option change was never checked end to end)
-    opts = M.runtime_options("iphone-gpu")
-    enc = M.build_encoder(sd, "gpu", variant="opt", options=opts)
-    gen = M.build_generate(sd, "gpu", variant="opt", options=opts)
-    dec = M.build_generate(sd, "gpu", variant="opt", token_io=True, options=opts)  # the shipped decode step (P11)
-    del sd
-    print(f"graphs built ({time.time() - t0:.0f} s)", flush=True)
     dev = RemoteDevice.connect(f"{iphone_udid()}.coredevice.local", timeout=900.0)
     print("device:", dev.state(), flush=True)
+    if not dev.supports("text_media"):
+        raise SystemExit("LokiHost predates audio requests (text_media): scripts/ios_deploy.sh")
     t0 = time.time()
-    emid, gmid, dmid = dev.load(enc), dev.load(gen), dev.load(dec)
-    del enc, gen, dec
-    print(f"models loaded on the phone ({time.time() - t0:.0f} s)", flush=True)
-    live = []
-    dummy = np.zeros((1, M.LM_D), np.float16)
+    pid, ms = dev.load_pipeline(MODEL, ctx_size=M.MAX_CAP["iphone"], pipeline_depth=1, warmup=False,
+                                progress=lambda rel, size: print(f"  upload {rel} ({size / 2**20:.0f} MiB)", flush=True))
+    print(f"pipeline loaded on the phone ({time.time() - t0:.0f} s, device load {ms:.0f} ms)", flush=True)
 
-    def run(x):
-        F, feats = C.speech.log_mel(x)
-        n_audio = C.speech.qwen_audio_tokens(F)
-        ids = np.array(R.PREFIX + [R.AUDIO_PAD] * n_audio + R.SUFFIX, np.int64)
-        max_new = int(128 + 8 * len(x) / 16000)
-        cap = len(ids) + max_new
-        if cap > M.MAX_CAP["iphone"]:
-            raise RuntimeError(f"KV capacity {cap} > the iPhone's {M.MAX_CAP['iphone']}")
-        for t in live:
-            dev.free_tensor(t)
-        live.clear()
-        live.append(dev.alloc_tensor(np.float16, (M.LM_LAYERS, 2, cap, M.LM_KVH * M.LM_HD)))
-        kv = live[0]
-        audio = np.asarray(dev.run2(emid, [np.ascontiguousarray(feats), np.array([n_audio], np.int64)])[0][0])
-        T = len(ids)
-        for s in range(0, T, 2048):  # the caller contract (model.transcribe), chunked prefill
-            e = min(T, s + 2048)
-            k0, k1 = (min(max(v - M.AUDIO_START, 0), n_audio) for v in (s, e))
-            rows = audio[k0:k1] if k1 > k0 else dummy
-            logits = np.asarray(dev.run2(gmid, [np.ascontiguousarray(ids[s:e]), np.ascontiguousarray(rows),
-                                                np.array([s], np.int64), kv])[0][0])
-        toks, pos = [], T
-        t = int(logits.reshape(-1).argmax())  # token 0: the prefill's last row (as SpeechToText)
-        while True:
-            toks.append(t)
-            if t in M.EOS or len(toks) >= max_new:
-                break
-            # decode step = the model folder's decode.gpu graph: token in, token out (certified LM head)
-            t = int(np.asarray(dev.run2(dmid, [np.array([t], np.int64), np.array([pos], np.int64), kv])[0][0]).reshape(-1)[0])
-            pos += 1
-        raw = tok.decode(toks, True)
-        return {"text": C.speech.transcription_only(raw, True), "tokens": toks}
+    def run(x, it):
+        if it.get("mac_only"):
+            return {"skipped": "beyond the iPhone's one-pass capacity (Mac only)"}
+        lang = _language(it)
+        msgs = ([{"role": "system", "content": it["context"]}] if it.get("context") else []) + \
+            [{"role": "user", "content": [{"type": "audio"}]}]
+        r = dev.generate(pid, messages=msgs, audio=[(x, 16000, 1)],
+                         assistant_prefix=f"language {lang}<asr_text>" if lang else "",
+                         max_output_tokens=_max_new(x), keep_cache=False, reset=True)
+        st = r.get("stats", {})
+        return {"text": r["output"], "language": r["language"] or (lang or ""), "tokens": r["output_ids"],
+                "finish": r.get("finish"), "device_ttft_ms": st.get("ttft_ms"), "device_tpot_ms": st.get("tpot_ms")}
 
     def close():
-        for t in live:
-            dev.free_tensor(t)
-        dev.free_model(dmid)
-        dev.free_model(gmid)
-        dev.free_model(emid)
+        dev.free_pipeline(pid)
         dev.close()
     return run, close
 
@@ -151,17 +137,18 @@ def main():
     if not todo:
         return
     make = {"python": lambda: python_backend(False), "python_b": lambda: python_backend(True),
-            "mac_gpu": mac_gpu_backend, "ios_gpu": ios_gpu_backend}[backend]
+            "python_app": python_app_backend, "mac_gpu": mac_gpu_backend, "ios_gpu": ios_gpu_backend}[backend]
     t_setup = time.time()
     infer, close = make()
-    infer(read_audio16(run, min(items, key=lambda i: i["seconds"])["id"]))  # warm-up (not timed)
+    w = min((i for i in items if not i.get("context") and not i.get("language")), key=lambda i: i["seconds"])
+    infer(read_audio16(run, w), w)  # warm-up (not timed)
     res["setup_s"] = round(time.time() - t_setup, 1)
     t_all = time.time()
     for n, it in enumerate(todo):
-        x = read_audio16(run, it["id"])
+        x = read_audio16(run, it)
         t0 = time.perf_counter()
         try:
-            rec = infer(x)
+            rec = infer(x, it)
         except Exception as e:  # report precisely, keep going
             rec = {"error": f"{type(e).__name__}: {e}"}
             print(f"  {it['id']} ERROR {e}", flush=True)

@@ -12,15 +12,16 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 KOKORO = HERE.parent / "kokoro"  # the Kokoro e2e harness (its corpus, its copy of the app's TTS model code)
-RUNS = ROOT / "e2e-runs" / "qwen_asr"  # git-ignored (the recordings are private: never committed)
+RUNS = Path(os.environ.get("LOKINFER_E2E_RUNS", ROOT / "e2e-runs" / "qwen_asr"))  # git-ignored (recordings are private)
 SR = 16000  # every backend gets the same 16 kHz mono float32 PCM (audio16/<id>.wav)
 
 # backend key -> label
 BACKENDS = {
-    "python": "Python reference (english-practice qwen_asr_model.transcribe: transformers, MPS, f16)",
+    "python": "Python reference (transformers native Qwen3-ASR, MPS, f16, greedy; pipeline_reference.offline)",
     "python_b": "Python baseline (the same, bf16 = the checkpoint's own precision)",
+    "python_app": "english-practice's code (qwen_asr_model.transcribe; default requests only, informational)",
     "mac_gpu": "lokinfer Mac GPU (SpeechToText, the shipped model folder)",
-    "ios_gpu": "lokinfer iPhone GPU (the model graphs on the phone via LokiHost)",
+    "ios_gpu": "lokinfer iPhone GPU (the whole lk::text pipeline in LokiHost: audio in, text out on the phone)",
 }
 
 
@@ -46,8 +47,9 @@ def run_dir(name: str | None) -> Path:
 
 
 def load_items(run: Path) -> list[dict]:
-    """items.json: one entry per audio item: {id, kind: "tts" | "recording", text (tts: the original), cls, voice,
-    seconds, ...}."""
+    """items.json: one entry per request: {id, kind: "tts" | "clip" | "edge" | "recording", text (tts / clip: the
+    original), cls, voice, seconds, [audio: the audio16 id when not the id (variants)], [context], [language: "auto"],
+    [mac_only], ...}."""
     return json.loads((run / "items.json").read_text())["items"]
 
 
@@ -70,10 +72,11 @@ def write_wav(path: Path, audio: np.ndarray, rate: int, f32: bool = False) -> No
     path.write_bytes(hdr + data)
 
 
-def read_audio16(run: Path, item_id: str) -> np.ndarray:
-    """The shared model input of an item: 16 kHz mono float32."""
+def read_audio16(run: Path, item) -> np.ndarray:
+    """The shared model input of an item (an item dict, or an audio id): 16 kHz mono float32."""
     from lokinfer import _lokinfer as C
-    rate, pcm = C.speech.read_wav_file(str(run / "audio16" / f"{item_id}.wav"))
+    aid = item.get("audio", item["id"]) if isinstance(item, dict) else item
+    rate, pcm = C.speech.read_wav_file(str(run / "audio16" / f"{aid}.wav"))
     assert rate == SR and pcm.shape[1] == 1, (rate, pcm.shape)
     return np.ascontiguousarray(pcm[:, 0], np.float32)
 

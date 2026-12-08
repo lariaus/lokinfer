@@ -165,9 +165,11 @@ needs no transfer either.
 
 - Kokoro TTS: [kokoro-e2e-test.md](kokoro-e2e-test.md) (audio similarity vs the Python reference, Mac + iPhone GPU,
   listening page).
-- Qwen3-ASR speech-to-text: [qwen-asr-e2e-test.md](qwen-asr-e2e-test.md) (transcripts vs english-practice's Python
-  path on Kokoro-synthesized texts + the user's recordings, word error rate judged against a bf16 Python baseline,
-  Mac + iPhone GPU both required, reading page).
+- Qwen3-ASR speech-to-text: [qwen-asr-e2e-test.md](qwen-asr-e2e-test.md) (fully native and automatic since S5,
+  2026-12-08: the whole pipeline on the Mac and on the iPhone vs the transformers reference on Kokoro-synthesized
+  texts, LibriSpeech clips 2 s - 5 min, edge clips, context / detected-language variants and the user's recordings;
+  gates: WER agreement vs a bf16 baseline, accuracy, sanity, generated ids with the near-tie rule, language; each
+  gate broken on purpose by `compare.py --inject`).
 
 ## Text pipeline (E2E) rules [built 2026-11-29]
 

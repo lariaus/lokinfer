@@ -19,7 +19,7 @@ docs/worklog.md.
 - Done since: Llama 3 Q4_K_M GGUF port (F, 2026-11-28: ahead of llama.cpp on all 16 cases; archive).
 - Llama 3 MXFP8 (G) + MXFP4 (H) done 2026-11-28 (iPhone; archive).
 - Done since: v0.0.3 full test + tag (T, 2026-12-08) and the embedding options (E, 2026-12-08: LOKINFER_MODELS, next tag); both archived.
-- **Now (2026-12-08): Qwen3-ASR E2E audio pipeline (S)**, plan docs/impl-notes/qwen3-asr-e2e-plan.md. S0-S4 done; S5 (correctness breadth + automatic native E2E test) next.
+- **Now (2026-12-08): Qwen3-ASR E2E audio pipeline (S)**, plan docs/impl-notes/qwen3-asr-e2e-plan.md. S0-S5 done; S6 (E2E configuration knobs + per-device defaults) next.
 - **L (Llama 3 E2E pipeline) COMPLETE, user-approved**: Mac 8B accepted 2026-12-06/07; iPhone 1B E2E approved
   2026-12-07 ("iphone 1B end to end approved complete": L1 closed, L2 19 / 19 #1, L3 12 / 12 #1). Archived off the dashboard. The old v0.0.3 full test on main (T) was DROPPED
   (user, 2026-12-06: main is too stale after the MLX removal; one branch only): when L is done, the full test + commit
@@ -729,15 +729,15 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
   - [x] Python bindings: RemoteDevice.generate(audio=[(pcm, rate, ch)], assistant_prefix, media_cache)
   - [x] CLI tests: tests/python/test_transcribe_cli.py 10/10 (clip + offline goldens, context file / alias, stdin, m4a, stats, errors); test_speech_cli unchanged
   - [x] iPhone offline goldens on device: test_remote_audio.py --device iphone 11/11 (offline + clip goldens, 48 kHz stereo; whole pipeline in LokiHost); deploy unit suite 94/94; no weights twice: pipeline load = GPU +4.1 GB, footprint +3 MB (weights mapped once)
-- [ ] S5 Correctness breadth + automatic native E2E test (~8 h)
+- [x] S5 Correctness breadth + automatic native E2E test (~8 h; done 2026-12-08)
   - Search online first: Open ASR Leaderboard normalizer + eval scripts, vLLM / transformers ASR tests, whisper_streaming / WhisperLive test setups
   - gate: agreement + accuracy gates of today's test, on both devices
-  - [ ] unit tests: spec, filterbank, resampler, N_a on edge lengths, prompt segments, streaming state machine, parsing
-  - [ ] small correctness: mel vs HF, cached == recomputed encoder windows, short offline + live goldens, context / auto-lang ids
-  - [ ] equivalent paths: one pass vs split, cached vs uncached streaming, pipelined vs sync
-  - [ ] tests/e2e/qwen_asr native mode: Mac + iPhone full pipeline; TTS texts + LibriSpeech lengths + edge + recordings + context subset; automatic compare only
-  - [ ] break-it-on-purpose per gate
-  - [ ] docs/qwen-asr-e2e-test.md rewritten (user then moves it to full-test step 5)
+  - [x] unit tests: spec, filterbank, resampler (tests/unit/test_audio.cpp, test_audio_frontend.py, S2), N_a on edge lengths + prompt segments + errors (test_text_audio.py edge clips, S3), parsing (test_text_postprocess.py, S3); streaming state machine -> S8 (with the streaming code)
+  - [x] small correctness: mel vs HF (S2), cached == recomputed encoder (test_cached_and_uncached_paths_same_ids), short offline goldens + context / auto-lang ids (S1 goldens on Mac, serve and iPhone); live goldens -> S8
+  - [x] equivalent paths: split passes == each segment alone (8 s / 12 s), encoder cache hit / off / KV prefix reuse == fresh, pipelined == sync (test_speech_stt); cached vs uncached STREAMING -> S8
+  - [x] tests/e2e/qwen_asr native mode (run_all.py): 75 requests (50 TTS, 7 LibriSpeech 2 s - 5 min, 7 edge, 11 context / auto-lang variants; --recordings, --long); run 2026-12-08-s5 PASS: Mac 74 equal + 1 near-tie, iPhone 75/75 equal, WER vs reference 0 on both
+  - [x] break-it-on-purpose per gate: compare.py --inject word / ids / empty / missing / language / accuracy each FAIL on the real run (each caught by its own check) + test_qwen_asr_e2e_compare.py (8: clean PASS, 6 faults, missing device)
+  - [x] docs/qwen-asr-e2e-test.md rewritten (native + automatic; the user moves it into how-to-full-lokinfer-test.txt step 5: line 17 still says "automatic + manual (human) compare")
 - [ ] S6 E2E configuration knobs + per-device defaults (~2 h)
   - Search online first: details doc 'E2E Pipeline Configurable', qwen-asr / vLLM option names
   - [ ] knobs: chunk s, unfixed chunks / tokens, max_new rule, pass split s, window batching, pipeline depth

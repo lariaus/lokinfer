@@ -24,7 +24,7 @@ def main():
     for r in rows:  # 16-bit copies to play (every browser plays them; audio16 is float32)
         p = run / "audio_play" / f"{r['id']}.wav"
         if not p.exists():
-            write_wav(p, np.clip(read_audio16(run, r["id"]), -1.0, 1.0), SR)
+            write_wav(p, np.clip(read_audio16(run, r), -1.0, 1.0), SR)
     labels = {b: BACKENDS[b] for b in BACKENDS}
     page = (PAGE.replace("__DATA__", json.dumps({"rows": rows, "summary": summary, "labels": labels}, ensure_ascii=False)
                          .replace("</", "<\\/"))
@@ -60,7 +60,9 @@ PAGE = r'''<!doctype html>
   <label><input type="checkbox" id="onlyDiff"> only items where lokinfer differs from Python</label><span id="count" class="meta"></span></div>
 <h2>1. Text &rarr; Kokoro TTS (Python) &rarr; speech-to-text</h2>
 <table class="items" id="tts"></table>
-<h2>2. Recordings</h2>
+<h2>2. LibriSpeech clips, edge clips, request variants</h2>
+<table class="items" id="clip"></table>
+<h2>3. Recordings</h2>
 <table class="items" id="rec"></table>
 <script>
 const D = __DATA__, S = D.summary;
@@ -102,14 +104,16 @@ const differs = r => ['mac_gpu', 'ios_gpu'].some(b => r.out[b] && !r.out[b].exac
 function render() {
   const q = document.getElementById('filter').value.toLowerCase(), only = document.getElementById('onlyDiff').checked;
   let n = 0;
-  for (const [kind, el] of [['tts', 'tts'], ['recording', 'rec']]) {
+  for (const [kind, el] of [['tts', 'tts'], ['clip', 'clip'], ['recording', 'rec']]) {
     const head = '<tr><th style="width:' + (kind === 'tts' ? '22%' : '12%') + '">' + (kind === 'tts' ? 'Original text' : 'Recording') +
       '</th>' + BK.map(b => `<th>${SHORT[b]}</th>`).join('') + '</tr>';
-    const body = D.rows.filter(r => r.kind === kind).filter(r => !only || differs(r))
+    const body = D.rows.filter(r => kind === 'clip' ? (r.kind === 'clip' || r.kind === 'edge' || (r.variant && r.kind === 'tts'))
+                                                     : r.kind === kind && !(kind === 'tts' && r.variant)).filter(r => !only || differs(r))
       .filter(r => !q || JSON.stringify(r).toLowerCase().includes(q)).map(r => {
         n++;
-        const info = kind === 'tts'
-          ? `<div class="orig">${esc(r.text)}</div><div class="meta">${r.id} · ${r.cls} · ${r.voice} · ${r.seconds} s</div>`
+        const info = kind !== 'recording'
+          ? `<div class="orig">${esc(r.text || '(no text)')}</div><div class="meta">${r.id} · ${r.cls} · ${r.voice} · ${r.seconds} s` +
+            `${r.context ? ' · context ' + r.context.length + ' chars' : ''}${r.language ? ' · language ' + r.language : ''}</div>`
           : `<div class="orig">${esc(r.id)}</div><div class="meta">${r.seconds} s · ${r.src_rate} Hz</div>`;
         return `<tr class="${differs(r) ? 'diff' : ''}"><td>${info}<button onclick="play(this, '${r.id}')">&#9654; play</button></td>` +
           BK.map(b => cell(r, b)).join('') + '</tr>';

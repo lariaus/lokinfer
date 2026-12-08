@@ -116,5 +116,7 @@ give byte-identical folders.
 `test_speech_cli.py`, `test_speech_model_store.py`, `test_transcribe_cli.py` (lokinfer-transcribe: clip and S1 offline
 goldens through the CLI, context / detected language, stdin, m4a, stats, exit codes), `test_remote_audio.py` (S4:
 `GENERATE` with audio blobs, the whole pipeline on the device: `--device iphone` / `serve`); C++: `tests/unit/test_speech.cpp` (also on the iPhone).
-End to end against english-practice's Python path on TTS texts + real recordings, Mac and iPhone:
-[qwen-asr-e2e-test.md](qwen-asr-e2e-test.md) (run 2026-11-15: identical on 55 / 55, approved by the user).
+End to end against the Python reference on TTS texts, LibriSpeech clips, edge clips, context / language variants and
+real recordings, the whole pipeline on the Mac and on the iPhone, automatic verdict:
+[qwen-asr-e2e-test.md](qwen-asr-e2e-test.md) (run 2026-12-08-s5: PASS, ids equal on 74 / 75 + 1 near-tie on the Mac,
+75 / 75 on the iPhone).

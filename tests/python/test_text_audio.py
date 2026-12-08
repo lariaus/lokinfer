@@ -154,3 +154,38 @@ def test_text_only_request_still_works(session):
     r = session.generate(raw_text="<|im_start|>user\nhello<|im_end|>\n<|im_start|>assistant\n", raw=True,
                          max_output_tokens=4, keep_cache=False)
     assert r["stats"]["media_tokens"] == 0 and len(r["output_ids"]) >= 1
+
+
+# ---- S5: equivalent paths give the same ids ---------------------------------------------------------------------------
+
+def test_cached_and_uncached_paths_same_ids(session):
+    """Encoder cache hit, encoder cache off, KV prefix reuse (same audio, after another request) and a fresh session:
+    every path gives the same generated ids."""
+    x, other = _audio("s10"), _audio("s5")
+    session.reset()
+    base = _request(session, x, keep_cache=False, media_cache=False)["output_ids"]
+    r_hit = _request(session, x, keep_cache=False)          # fills the encoder cache
+    r_hit2 = _request(session, x, keep_cache=False)         # encoder cache hit
+    assert r_hit2["stats"]["encoded_media"] == 0
+    _request(session, other, keep_cache=True)                # a different clip in the KV cache first
+    r_kv1 = _request(session, x, keep_cache=True)            # same clip: prefix up to the audio start only
+    r_kv2 = _request(session, x, keep_cache=True)            # same clip again: whole prompt from the KV cache
+    assert r_kv2["stats"]["cached_tokens"] == len(r_kv2["prompt_ids"]) - 1
+    for r in (r_hit, r_hit2, r_kv1, r_kv2):
+        assert r["output_ids"] == base
+
+
+@pytest.mark.parametrize("pass_seconds", [8.0, 12.0])
+def test_split_passes_equal_one_pass_per_segment(pass_seconds):
+    """A forced split (max_pass_seconds) is N independent one-pass requests: each pass's ids == that segment alone."""
+    from models.qwen3_asr import clips  # noqa: F401  (skip early without the data)
+    S = C.speech
+    stt = S.SpeechToText.load(str(MODEL), "gpu")
+    x = _audio("s30")
+    t = stt.transcribe(x, max_pass_seconds=pass_seconds, keep_token_ids=True)
+    assert len(t.passes) >= 3
+    for p in t.passes:
+        a = int(round(p.start_seconds * 16000))
+        seg = x[a: a + int(round(p.seconds * 16000))]
+        one = stt.transcribe(np.ascontiguousarray(seg), keep_token_ids=True)
+        assert len(one.passes) == 1 and list(one.passes[0].tokens) == list(p.tokens), p.start_seconds

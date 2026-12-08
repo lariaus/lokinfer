@@ -1,6 +1,6 @@
-"""Step 1: the audio items of a run, as the shared 16 kHz mono float32 model input (<run>/audio16/<id>.wav).
+"""Step 1: the audio items of a run, as the shared 16 kHz mono float32 model input (<run>/audio16/<audio>.wav).
 
-    .venv/bin/python tests/e2e/qwen_asr/prepare.py --run NAME [--recordings DIR] [--n 50]
+    .venv/bin/python tests/e2e/qwen_asr/prepare.py --run NAME [--recordings DIR] [--n 50] [--long]
 
 1. TTS items (kind "tts"): N texts sampled from the Kokoro e2e corpus (tests/e2e/kokoro/texts.json) with fixed per-class
    quotas and a fixed seed (the same texts every run), voices cycled over all 10 corpus voices; synthesized with the
@@ -11,9 +11,18 @@
    checked against DIR/SHA256SUMS when it exists (a mismatch stops the run), decoded by ffmpeg to float32 at the file's
    own rate and channel count, converted to 16 kHz mono by lokinfer's front end. They are the user's private
    recordings: they stay in the git-ignored run directory.
+3. Clip items (kind "clip", S5): the LibriSpeech test-clean clips of every scenario length (models/qwen3_asr/clips.py:
+   s2 s5 s10 s30 s60 s111 s300; --long adds s1200 = one 20 min pass on the Mac, beyond the iPhone's one-pass capacity:
+   Mac only), their text LibriSpeech's transcript (the last utterance may be cut by the pause cut: accuracy is judged
+   relative to the reference, as for TTS).
+4. Edge items (kind "edge"): clips.EDGE (0.3 s, 1 s, exactly one / one + 1 encoder window, silence, noise, a tone).
+5. Request variants (S5; an item's "context" / "language" fields, the same audio as its base item): the S1 golden
+   contexts (tests/data/audio/qwen3_asr/contexts.json) on s10 (short glossary, long ~1000-token prose), the long prose
+   as an unrelated context on 3 TTS sentences, and the detected language ("language": "auto") on s2, s10 and 4 TTS
+   items. Everything else is the default request (English forced, no context).
 Every backend then transcribes the same audio16 PCM, so the comparison tests the model, not two different resamplers
 (the resampler is checked separately: tests/python/test_speech_frontend.py).
-Writes <run>/items.json.
+Writes <run>/items.json. Audio already in the run (audio16/<id>.wav) is reused, so a rerun is quick.
 """
 import hashlib
 import importlib.util
@@ -140,17 +149,75 @@ def recordings(src: Path, run: Path) -> list[dict]:
     return items
 
 
+CLIPS = ("s2", "s5", "s10", "s30", "s60", "s111", "s300")
+
+
+def clip_items(run: Path, long: bool) -> list[dict]:
+    from models.qwen3_asr import clips
+    items = []
+    for name in CLIPS + (("s1200",) if long else ()):
+        p = run / "audio16" / f"{name}.wav"
+        x = None if p.exists() else clips.load(name).astype(np.float32)
+        if x is not None:
+            write_wav(p, x, SR, f32=True)
+        secs = (p.stat().st_size - 44) / 4 / SR
+        items.append({"id": name, "kind": "clip", "text": clips.text(name), "cls": "clip", "voice": "",
+                      "seconds": round(secs, 3), **({"mac_only": True} if name == "s1200" else {})})
+    for name in clips.EDGE:
+        p = run / "audio16" / f"{name}.wav"
+        if not p.exists():
+            write_wav(p, clips.edge(name).astype(np.float32), SR, f32=True)
+        items.append({"id": name, "kind": "edge", "text": "", "cls": "edge", "voice": "",
+                      "seconds": round((p.stat().st_size - 44) / 4 / SR, 3)})
+    return items
+
+
+def variants(items: list[dict]) -> list[dict]:
+    """Request variants over existing audio (fixed picks: the same every run)."""
+    ctx = json.loads((ROOT / "tests" / "data" / "audio" / "qwen3_asr" / "contexts.json").read_text())
+    by = {i["id"]: i for i in items}
+    out = []
+
+    def add(base, suffix, **kw):
+        if base in by:
+            b = by[base]
+            out.append({**b, "id": f"{base}@{suffix}", "audio": b.get("audio", base), "variant": suffix, **kw})
+    add("s10", "ctx_short", context=ctx["short"])
+    add("s10", "ctx_long", context=ctx["long"])
+    add("s10", "auto", language="auto")
+    add("s2", "auto", language="auto")
+    tts = [i["id"] for i in items if i["kind"] == "tts" and i["cls"] in ("sentence", "long_sentence")]
+    for t in tts[:3]:
+        add(t, "ctx_long", context=ctx["long"])
+    for t in tts[3:7]:
+        add(t, "auto", language="auto")
+    return out
+
+
 def main():
     argv = sys.argv[1:]
     run = run_dir(arg(argv, "--run"))
     n = int(arg(argv, "--n", 50))
     rec = arg(argv, "--recordings")
     t0 = time.time()
-    items = synthesize(sample_texts(n), run)
-    tts_audio16(items, run)
-    print(f"TTS: {len(items)} items, {sum(i['seconds'] for i in items):.0f} s of audio ({time.time() - t0:.0f} s)")
+    old = {i["id"]: i for i in json.loads((run / "items.json").read_text())["items"]} if (run / "items.json").exists() else {}
+    texts = sample_texts(n)
+    have = [t for t in texts if t["id"] in old and (run / "audio16" / f"{t['id']}.wav").exists()]
+    items = [old[t["id"]] for t in have]
+    todo = [t for t in texts if t not in have]
+    if todo:
+        new = synthesize(todo, run)
+        tts_audio16(new, run)
+        items += new
+    order = {t["id"]: k for k, t in enumerate(texts)}
+    items.sort(key=lambda i: order[i["id"]])
+    print(f"TTS: {len(items)} items ({len(todo)} synthesized), {sum(i['seconds'] for i in items):.0f} s of audio "
+          f"({time.time() - t0:.0f} s)")
+    if "--no-clips" not in argv:
+        items += clip_items(run, "--long" in argv)
     if rec:
         items += recordings(Path(rec).expanduser(), run)
+    items += variants(items)
     (run / "items.json").write_text(json.dumps({"items": items}, indent=1, ensure_ascii=False))
     print(f"{run}: {len(items)} items ({sum(i['kind'] == 'recording' for i in items)} recordings)")
 
