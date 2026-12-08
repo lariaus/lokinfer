@@ -47,6 +47,19 @@ const std::vector<KnobSpec>& knobRegistry() {
       {"gen.max_output_tokens", "-n, --max-output-tokens", "int", S::Request, T::None, "-1", "-1 = unlimited"},
       {"stop.ignore_eos", "--ignore-eos", "bool", S::Request, T::None, "false", "don't stop on stop ids"},
       {"out.stream", "--no-stream", "bool", S::Ux, T::Ux, "true", "stream text as it is generated"},
+      // media input (S3 / S6) and speech to text (lokinfer-transcribe, SpeechToText)
+      {"media.cache", "--no-media-cache", "bool", S::Load, T::Exact, "true",
+       "encoder-output cache keyed by the audio content (a repeated clip skips the encoder)"},
+      {"asr.language", "--language", "string", S::Session, T::None, "English",
+       "forced language name (Qwen3-ASR: English, French, ...) or auto (detected)"},
+      {"asr.context", "--context", "string", S::Session, T::None, "", "context / system prompt (names, domain words)"},
+      {"asr.max_new_base", "--max-new-base", "int", S::Request, T::None, "128",
+       "per pass output cap = base + per_second * audio seconds (the reference rule; -n overrides)"},
+      {"asr.max_new_per_second", "--max-new-per-second", "int", S::Request, T::None, "8", "see asr.max_new_base"},
+      {"asr.pass_seconds", "--max-pass-seconds", "float", S::Request, T::Lossy, "0",
+       "split longer audio at quiet points (0 = one pass unless beyond the device's capacity): changes the output"},
+      {"asr.fix_repetitions", "--no-fix-repetitions", "bool", S::Request, T::None, "true",
+       "the reference's repetition clean-up of the transcript"},
   };
   return r;
 }
@@ -59,8 +72,9 @@ const KnobSpec* spec(const std::string& key) {
   return nullptr;
 }
 
-// bench mode (details doc "Modes"): forced values
-const std::map<std::string, std::string>& benchForced() {
+// bench mode (details doc "Modes"): forced values; a model may change / extend them (e2e_options.json
+// "_bench_forced": e.g. speech to text runs to EOS like the reference and turns the encoder cache off)
+const std::map<std::string, std::string>& benchForcedDefault() {
   static const std::map<std::string, std::string> f = {
       {"sampler.temperature", "0"}, {"stop.ignore_eos", "true"}, {"template.thinking", "off"}};
   return f;
@@ -116,12 +130,22 @@ std::string envName(const std::string& key) {
 
 }  // namespace
 
-E2EConfig::E2EConfig(std::string device, std::string mode) : device_(std::move(device)), mode_(std::move(mode)) {
+E2EConfig::E2EConfig(std::string device, std::string mode)
+    : device_(std::move(device)), mode_(std::move(mode)), benchForced_(benchForcedDefault()) {
   for (const auto& k : knobRegistry()) layers_[k.key][Source::Builtin] = {k.builtin, Source::Builtin, "builtin"};
 }
 
 Status E2EConfig::applyModelDefaults(const json::Value& o) {
   // sections from least to most specific: "*" < "*/<mode>" < "<device>" < "<device>/<mode>"
+  if (const json::Value& bf = o["_bench_forced"]; bf.isObject()) {
+    for (const auto& [k, v] : bf.object) {
+      const KnobSpec* sp = spec(k);
+      if (!sp) return Status::error("e2e_options.json [_bench_forced]: unknown knob " + k);
+      const std::string val = jsonScalar(v);
+      LK_RETURN_IF_ERROR(checkValue(*sp, val));
+      benchForced_[k] = val;
+    }
+  }
   for (const std::string& sec : {std::string("*"), "*/" + mode_, device_, device_ + "/" + mode_}) {
     const json::Value& s = o[sec];
     if (!s.isObject()) continue;
@@ -181,8 +205,8 @@ Status E2EConfig::resolve(std::vector<std::string>& warnings) {
       warnings.push_back(line);
     }
     if (mode_ == "bench") {
-      auto f = benchForced().find(key);
-      if (f != benchForced().end()) {
+      auto f = benchForced_.find(key);
+      if (f != benchForced_.end()) {
         const bool userSet = top.source == Source::File || top.source == Source::Env || top.source == Source::Cli;
         if (userSet && !sameValue(*sp, top.value, f->second))
           errors += "  " + key + " = " + top.value + " (" + top.from + ") is not allowed in mode bench (forced " +
@@ -251,6 +275,7 @@ void E2EConfig::applyTo(GenerateRequest& r) const {
   r.maxOutputTokens = static_cast<int>(num("gen.max_output_tokens"));
   r.ignoreEos = flag("stop.ignore_eos");
   r.keepCache = flag("kv.prefix_reuse");
+  r.mediaCache = flag("media.cache");
   if (!str("template.date").empty()) {
     if (!r.templateKwargs.isObject()) r.templateKwargs.kind = json::Value::Kind::Object;
     json::Value v;

@@ -19,7 +19,7 @@ docs/worklog.md.
 - Done since: Llama 3 Q4_K_M GGUF port (F, 2026-11-28: ahead of llama.cpp on all 16 cases; archive).
 - Llama 3 MXFP8 (G) + MXFP4 (H) done 2026-11-28 (iPhone; archive).
 - Done since: v0.0.3 full test + tag (T, 2026-12-08) and the embedding options (E, 2026-12-08: LOKINFER_MODELS, next tag); both archived.
-- **Now (2026-12-08): Qwen3-ASR E2E audio pipeline (S)**, plan docs/impl-notes/qwen3-asr-e2e-plan.md. S0-S5 done; S6 (E2E configuration knobs + per-device defaults) next.
+- **Now (2026-12-08): Qwen3-ASR E2E audio pipeline (S)**, plan docs/impl-notes/qwen3-asr-e2e-plan.md. S0-S6 done; S7 (benchmarking: audio scenarios on e2e.html, all engines) next.
 - **L (Llama 3 E2E pipeline) COMPLETE, user-approved**: Mac 8B accepted 2026-12-06/07; iPhone 1B E2E approved
   2026-12-07 ("iphone 1B end to end approved complete": L1 closed, L2 19 / 19 #1, L3 12 / 12 #1). Archived off the dashboard. The old v0.0.3 full test on main (T) was DROPPED
   (user, 2026-12-06: main is too stale after the MLX removal; one branch only): when L is done, the full test + commit
@@ -738,11 +738,11 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
   - [x] tests/e2e/qwen_asr native mode (run_all.py): 75 requests (50 TTS, 7 LibriSpeech 2 s - 5 min, 7 edge, 11 context / auto-lang variants; --recordings, --long); run 2026-12-08-s5 PASS: Mac 74 equal + 1 near-tie, iPhone 75/75 equal, WER vs reference 0 on both
   - [x] break-it-on-purpose per gate: compare.py --inject word / ids / empty / missing / language / accuracy each FAIL on the real run (each caught by its own check) + test_qwen_asr_e2e_compare.py (8: clean PASS, 6 faults, missing device)
   - [x] docs/qwen-asr-e2e-test.md rewritten (native + automatic; the user moves it into how-to-full-lokinfer-test.txt step 5: line 17 still says "automatic + manual (human) compare")
-- [ ] S6 E2E configuration knobs + per-device defaults (~2 h)
+- [x] S6 E2E configuration knobs + per-device defaults (~2 h; done 2026-12-08)
   - Search online first: details doc 'E2E Pipeline Configurable', qwen-asr / vLLM option names
-  - [ ] knobs: chunk s, unfixed chunks / tokens, max_new rule, pass split s, window batching, pipeline depth
-  - [ ] models/qwen3_asr/e2e_options.json per device; bench rejects lossy knobs
-  - [ ] config tests
+  - [x] knobs in the E2E registry: asr.language / context / max_new_base / max_new_per_second / pass_seconds (lossy) / fix_repetitions, media.cache, + ctx.size / decode.pipeline_depth reaching SpeechToText (C++, Python, CLI, file, env). Streaming knobs (chunk s, unfixed chunks / tokens) land with S8 (the guide: add knobs with the feature); encoder window batching: no such lever yet (S10 if one lands)
+  - [x] models/qwen3_asr/e2e_options.json (per device ctx.size, _why per value, "_bench_forced": to EOS, no encoder cache, greedy) shipped by export.py and the C++ ModelStore (identical); --mode bench rejects lossy / forced overrides (exit 2)
+  - [x] config tests: tests/python/test_transcribe_config.py 17 (10 layer pairs, flag mapping, bench constraints, invalid values, hash, knobs reach SpeechToText, every key documented in docs/text-pipeline.md "Knobs")
 - [ ] S7 Benchmarking: audio scenarios on e2e.html, all engines (~10 h)
   - Search online first: research-asr-e2e/engines.md (transcribe.cpp --batch-jsonl, llama.cpp mtmd perf, CrispASR -v, mlx-qwen3-asr, mlx-audio-swift), NVIDIA AIPerf / vLLM audio bench code
   - gate: every engine verified (same f16 values, same prompt mode, ids) before timing

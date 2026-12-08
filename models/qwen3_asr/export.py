@@ -66,6 +66,7 @@ def text_section() -> dict:
     from models.qwen3_asr import reference as R
     return {
         "chat_template": "chat_template.jinja",
+        "e2e_options": "e2e_options.json",  # S6 knob defaults (models/qwen3_asr/e2e_options.json, copied as is)
         "special_tokens": {"bos_token": None, "eos_token": "<|im_end|>"},
         "stop_ids": list(R.EOS),
         "vocab": M.VOCAB,
@@ -92,13 +93,17 @@ def text_manifest(base: dict, graphs: dict, text: dict) -> dict:
 
 
 def write_text_files(out: Path) -> dict:
-    """chat_template.jinja (pinned HF file) into the folder and the package; returns the text section."""
+    """chat_template.jinja (pinned HF file) and e2e_options.json into the folder and the package; returns the text
+    section."""
     from huggingface_hub import hf_hub_download
     from models.qwen3_asr import reference as R
     src = Path(hf_hub_download(R.HF_ID, "chat_template.jinja", revision=R.HF_REV)).read_bytes()
     (out / "chat_template.jinja").write_bytes(src)
     PACKAGE.mkdir(parents=True, exist_ok=True)
     (PACKAGE / "chat_template.jinja").write_bytes(src)
+    opts = (Path(__file__).resolve().parent / "e2e_options.json").read_bytes()
+    (out / "e2e_options.json").write_bytes(opts)
+    (PACKAGE / "e2e_options.json").write_bytes(opts)
     return text_section()
 
 

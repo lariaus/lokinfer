@@ -155,7 +155,8 @@ struct SpeechToText::Impl {
   }
 
   int maxNew(double seconds, const TranscribeOptions& o) const {
-    return o.maxNewTokens > 0 ? o.maxNewTokens : static_cast<int>(newBase + newPerSec * seconds);
+    const int base = o.maxNewBase >= 0 ? o.maxNewBase : newBase, perSec = o.maxNewPerSecond >= 0 ? o.maxNewPerSecond : newPerSec;
+    return o.maxNewTokens > 0 ? o.maxNewTokens : static_cast<int>(base + perSec * seconds);
   }
 
   // One pass over one piece's features.
@@ -200,8 +201,8 @@ struct SpeechToText::Impl {
     r.media.push_back(md);
     const int mx = maxNew(seconds, o);
     r.maxOutputTokens = mx;
-    r.keepCache = false;   // every pass from position 0, every pass through the encoder: the behavior (and the timing)
-    r.mediaCache = false;  // of this class before S3
+    r.keepCache = false;          // every pass from position 0 (the behavior and timing of this class before S3)
+    r.mediaCache = o.mediaCache;  // off by default: every pass through the encoder
     r.cancel = o.cancel;
     int generated = 0;
     r.onToken = [&](int32_t) {
@@ -482,7 +483,7 @@ Expected<std::unique_ptr<SpeechToText>> SpeechToText::load(const std::string& di
   // spends the GPU's power budget sooner (the next compute-bound stages slow down). LOKINFER_STT_DECODE_GRAPH=0: the
   // generate graph's logits + host argmax (A/B runs).
   const char* pipe = std::getenv("LOKINFER_STT_PIPELINE");
-  impl->pipelined = pipe && std::string(pipe) == "1";
+  impl->pipelined = opts.pipelineDepth >= 0 ? opts.pipelineDepth > 0 : pipe && std::string(pipe) == "1";
   if (!useText && impl->gpu && m["graphs"].object.count("decode.gpu") && !(dg0 && std::string(dg0) == "0")) {
     auto dg = loadGraph(dir, m["graphs"]["decode.gpu"], true);
     stage("decode graph");
@@ -512,6 +513,7 @@ Expected<std::unique_ptr<SpeechToText>> SpeechToText::load(const std::string& di
 #else
   impl->maxPos = static_cast<int>(r["max_positions"]["mac"].asInt(25600));
 #endif
+  if (opts.ctxSize > 0) impl->maxPos = opts.ctxSize;
   impl->newBase = static_cast<int>(r["max_new_tokens"]["base"].asInt(128));
   impl->newPerSec = static_cast<int>(r["max_new_tokens"]["per_second"].asInt(8));
   impl->ctxPrefix = r["context_prefix"].asString();

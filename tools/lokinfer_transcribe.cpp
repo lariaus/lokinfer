@@ -8,8 +8,11 @@
 //
 // Transcripts on stdout (or --output), logs / --timings / --progress on stderr, machine-readable stats with
 // --stats-json FILE|-. Exit codes: 0 ok, 1 runtime error (any input failed), 2 invalid arguments, 130 interrupted.
+#include <TargetConditionals.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -24,6 +27,8 @@
 #include "lokinfer/speech/audio.h"
 #include "lokinfer/speech/model_store.h"
 #include "lokinfer/speech/speech_to_text.h"
+#include "lokinfer/text/json.h"
+#include "lokinfer/text/options.h"
 
 using namespace lk::speech;
 
@@ -43,9 +48,16 @@ const char* kUsage = R"(usage: lokinfer-transcribe [options] INPUT...
                            the reference's), or auto: detected by the model
   --context TEXT           context for the model (names, domain words); --prompt is an alias
   --context-file FILE      the context, read from a file
-  --max-new-tokens N       per pass (default 128 + 8 * seconds)
-  --max-pass-seconds S     split longer audio at quiet points (default: only beyond the device's capacity)
+  --max-new-tokens N       per pass (default asr.max_new_base + asr.max_new_per_second * seconds = 128 + 8 s)
+  --max-pass-seconds S     split longer audio at quiet points (default: only beyond the device's capacity; lossy)
   --no-fix-repetitions     skip the reference's repetition clean-up
+  -c, --ctx-size N         KV capacity = the longest one pass (default: the model's per-device value)
+  --pipeline-depth 0|1     queue one decode step ahead (P5)
+  --no-media-cache         (the default) / --media-cache: reuse the encoder output of an identical clip
+  --mode decode|bench      bench: the model's bench constraints (greedy, to EOS, no encoder cache, no lossy knob)
+  --config FILE            JSON config layer {knob: value}; --opt KNOB=VALUE sets any knob; precedence built-in <
+                           the model folder's e2e_options.json < --config < LOKINFER_E2E_<KNOB> < flags
+  --print-config           the resolved configuration (value + source per knob) and its hash, then exit
   --format txt|json|verbose_json
                            txt: one line per input; json: {"text"} per input; verbose_json: {task, language,
                            duration, text, segments[{id, start, end, text}]} per input (OpenAI's shape)
@@ -145,6 +157,12 @@ int main(int argc, char** argv) {
   std::vector<std::string> inputs;
   std::string model = "qwen3-asr-1.7b", device = "auto", format = "txt", output, statsPath, contextFile;
   bool raw = false, timings = false, progress = false, quiet = false;
+  std::string mode = "decode", configFile;
+  bool printConfig = false;
+  std::vector<std::array<std::string, 3>> knobs;  // key, value, flag (the CLI layer)
+  auto knob = [&](const std::string& key, const std::string& value, const std::string& flag) {
+    knobs.push_back({key, value, flag});
+  };
   StoreOptions store;
   int rate = 0, channels = 0;
   TranscribeOptions opts;
@@ -162,12 +180,27 @@ int main(int argc, char** argv) {
     else if (a == "--cache-dir") store.cacheDir = next();
     else if (a == "--offline") store.offline = true;
     else if (a == "--device") device = next();
-    else if (a == "--language") opts.language = next();
-    else if (a == "--context" || a == "--prompt") opts.context = next();
+    else if (a == "--language") knob("asr.language", next(), a);
+    else if (a == "--context" || a == "--prompt") knob("asr.context", next(), a);
     else if (a == "--context-file") contextFile = next();
-    else if (a == "--max-new-tokens") opts.maxNewTokens = std::atoi(next());
-    else if (a == "--max-pass-seconds") opts.maxPassSeconds = std::atof(next());
-    else if (a == "--no-fix-repetitions") opts.fixRepetitions = false;
+    else if (a == "--max-new-tokens") knob("gen.max_output_tokens", next(), a);
+    else if (a == "--max-new-base") knob("asr.max_new_base", next(), a);
+    else if (a == "--max-new-per-second") knob("asr.max_new_per_second", next(), a);
+    else if (a == "--max-pass-seconds") knob("asr.pass_seconds", next(), a);
+    else if (a == "--no-fix-repetitions") knob("asr.fix_repetitions", "false", a);
+    else if (a == "-c" || a == "--ctx-size") knob("ctx.size", next(), a);
+    else if (a == "--pipeline-depth") knob("decode.pipeline_depth", next(), a);
+    else if (a == "--no-media-cache") knob("media.cache", "false", a);
+    else if (a == "--media-cache") knob("media.cache", "true", a);
+    else if (a == "--mode") mode = next();
+    else if (a == "--config") configFile = next();
+    else if (a == "--opt") {
+      const std::string kv = next();
+      const size_t eq = kv.find('=');
+      if (eq == std::string::npos) usageError("--opt needs KNOB=VALUE");
+      knob(kv.substr(0, eq), kv.substr(eq + 1), "--opt " + kv.substr(0, eq));
+    }
+    else if (a == "--print-config") printConfig = true;
     else if (a == "--format") format = next();
     else if (a == "--output") output = next();
     else if (a == "--stats-json") statsPath = next();
@@ -177,18 +210,17 @@ int main(int argc, char** argv) {
     else if (a.size() > 1 && a[0] == '-') usageError("unknown option " + a);
     else inputs.push_back(a);
   }
-  if (inputs.empty()) usageError("no input");
+  if (inputs.empty() && !printConfig) usageError("no input");
+  if (mode != "decode" && mode != "bench") usageError("--mode must be decode or bench");
   if (format != "txt" && format != "json" && format != "verbose_json")
     usageError("--format must be txt, json or verbose_json");
   if (raw && (rate <= 0 || channels <= 0)) usageError("--raw-f32 needs --rate and --channels");
   if (device != "auto" && device != "gpu" && device != "cpu") usageError("--device must be auto, gpu or cpu");
-  if (opts.maxNewTokens < 0 || opts.maxPassSeconds < 0) usageError("negative --max-new-tokens / --max-pass-seconds");
   if (!contextFile.empty()) {
     std::vector<uint8_t> b;
     if (!readAll(contextFile, b)) usageError("cannot read " + contextFile);
-    opts.context.assign(b.begin(), b.end());
+    knob("asr.context", std::string(b.begin(), b.end()), "--context-file");
   }
-  if (opts.language == "auto") opts.language.clear();
 
   std::signal(SIGINT, onSigint);
   opts.cancel = &gCancel;
@@ -209,10 +241,55 @@ int main(int argc, char** argv) {
     if (!d) return fail(d.status().message());
     dir = *d;
   }
+  // The E2E configuration (details doc "E2E Pipeline Configurable"; plan S6)
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+  const std::string devKey = device == "cpu" ? "iphone-cpu" : "iphone-gpu";
+#else
+  const std::string devKey = device == "cpu" ? "mac-cpu" : "mac-gpu";
+#endif
+  lk::text::E2EConfig cfg(devKey, mode);
+  if (std::filesystem::exists(dir + "/e2e_options.json")) {
+    auto o = lk::json::parseFile(dir + "/e2e_options.json");
+    if (!o) usageError(o.status().message());
+    if (lk::Status st = cfg.applyModelDefaults(*o); !st) usageError(st.message());
+  }
+  if (!configFile.empty())
+    if (lk::Status st = cfg.applyFile(configFile); !st) usageError(st.message());
+  cfg.applyEnv();
+  for (const auto& [k, v, f] : knobs)
+    if (lk::Status st = cfg.setCli(k, v, f); !st) usageError(st.message());
+  std::vector<std::string> warnings;
+  if (lk::Status st = cfg.resolve(warnings); !st) {
+    std::fprintf(stderr, "lokinfer-transcribe: %s", st.message().c_str());
+    return 2;
+  }
+  for (const auto& w : warnings) std::fprintf(stderr, "%s\n", w.c_str());
+  std::string modelSha;
+  if (auto man = lk::json::parseFile(dir + "/manifest.json"))
+    for (const auto& [n, h] : (*man)["sha256"].object) modelSha += n + ":" + h.asString() + ";";
+  const std::string cfgHash = cfg.hash(modelSha);
+  if (printConfig) {
+    std::printf("{\"config\": %s, \"hash\": \"%s\"}\n", cfg.toJson(true).c_str(), cfgHash.c_str());
+    return 0;
+  }
+  opts.language = cfg.str("asr.language");
+  if (opts.language == "auto") opts.language.clear();
+  opts.context = cfg.str("asr.context");
+  opts.maxNewTokens = std::max(0, static_cast<int>(cfg.num("gen.max_output_tokens")));
+  opts.maxNewBase = static_cast<int>(cfg.num("asr.max_new_base"));
+  opts.maxNewPerSecond = static_cast<int>(cfg.num("asr.max_new_per_second"));
+  opts.maxPassSeconds = cfg.num("asr.pass_seconds");
+  opts.fixRepetitions = cfg.flag("asr.fix_repetitions");
+  opts.mediaCache = cfg.flag("media.cache");
+  if (opts.maxPassSeconds < 0 || opts.maxNewBase < 0 || opts.maxNewPerSecond < 0) usageError("negative asr.* knob");
+  lo.ctxSize = static_cast<int>(cfg.num("ctx.size"));
+  lo.pipelineDepth = static_cast<int>(cfg.num("decode.pipeline_depth"));
   auto stt = SpeechToText::load(dir, lo);
   if (!stt) return fail(stt.status().message());
   const double loadMs = msSince(t0);
-  if (!quiet) std::fprintf(stderr, "loaded %s (%s) in %.0f ms\n", dir.c_str(), (*stt)->usesGpu() ? "gpu" : "cpu", loadMs);
+  if (!quiet)
+    std::fprintf(stderr, "loaded %s (%s) in %.0f ms | ctx %d | config %s\n", dir.c_str(), (*stt)->usesGpu() ? "gpu" : "cpu",
+                 loadMs, (*stt)->maxPositions(), cfgHash.substr(0, 12).c_str());
 
   // TTFT: from the transcribe() call to the first generated token (the front end, encoder and prefill included).
   std::chrono::steady_clock::time_point callStart;
@@ -284,7 +361,7 @@ int main(int argc, char** argv) {
              ", \"stages_ms\": {\"front_end\": " + num(m.frontEnd) + ", \"encoder\": " + num(m.encoder) +
              ", \"prefill\": " + num(m.prefill) + ", \"decode\": " + num(m.decode) + "}, \"decode_steps\": " +
              std::to_string(m.decodeSteps) + ", \"truncated\": " + (t->truncated ? "true" : "false") +
-             ", \"language\": \"" + jsonEscape(t->language) + "\"}";
+             ", \"language\": \"" + jsonEscape(t->language) + "\", \"config_hash\": \"" + cfgHash + "\"}";
     ++done;
   }
   stats += "\n]\n";

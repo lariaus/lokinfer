@@ -6529,6 +6529,7 @@
  },
  "text": {
   "chat_template": "chat_template.jinja",
+  "e2e_options": "e2e_options.json",
   "special_tokens": {
    "bos_token": null,
    "eos_token": "<|im_end|>"

@@ -3,7 +3,8 @@
 // "*" < "*/<mode>" < "<device>" < "<device>/<mode>"), and the precedence
 //   built-in < model default < config file < environment (LOKINFER_E2E_<KEY>) < CLI
 // with a warning on every override of a value a lower non-built-in layer set. Bench mode forces greedy / thinking off /
-// ignore-EOS and rejects any user override of a forced knob (and any lossy knob). The resolved config has a hash
+// ignore-EOS and rejects any user override of a forced knob (and any lossy knob); a model can change / extend the forced
+// set (e2e_options.json "_bench_forced": speech to text runs to EOS as its reference and turns the encoder cache off). The resolved config has a hash
 // (canonical JSON of every non-ux knob + the model's files): two rows with the same hash are comparable.
 #pragma once
 #include <cstdint>
@@ -63,6 +64,7 @@ class E2EConfig {
 
  private:
   std::string device_, mode_;
+  std::map<std::string, std::string> benchForced_;  // built-in, then the model's "_bench_forced"
   std::map<std::string, std::map<Source, Resolved>> layers_;  // key -> source -> value
   std::map<std::string, Resolved> resolved_;
 };

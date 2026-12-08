@@ -34,7 +34,7 @@ def test_convert_matches_python_export(tmp_path):
     out = tmp_path / "m"
     S.model_convert("qwen3-asr-1.7b", str(snap / "model.safetensors"), str(snap / "tokenizer.json"), str(out))
     for f in ("tokenizer.lktok", "encoder.gpu.skel", "generate.gpu.skel", "encoder.cpu.skel", "generate.cpu.skel",
-              "chat_template.jinja"):
+              "chat_template.jinja", "e2e_options.json"):
         assert (out / f).read_bytes() == (EXPORTED / f).read_bytes(), f
     # S3: the same lokinfer-text/1 manifest (text keys, graph aliases, recipe) as the Python export
     assert json.loads((out / "manifest.json").read_text()) == json.loads((EXPORTED / "manifest.json").read_text())

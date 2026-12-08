@@ -3213,6 +3213,15 @@ by command line argument <flag>`). Rules for lokinfer:
 - The model layer comes from `e2e_options.json` in the model folder, generated at export from `generation_config.json`
   (Llama 3.x: temperature 0.6, top-p 0.9), with `_why_` lines for per-device values.
 
+**Speech to text (Qwen3-ASR, S6, 2026-12-08; models/qwen3_asr/e2e_options.json, tests/python/test_transcribe_config.py):**
+- The bench constraints belong to the model, not the binary: the text LLM bench forces ignore-EOS (a fixed output
+  length), an ASR bench must run to EOS like its reference (the output length IS the transcript) and must turn the
+  encoder-output cache off (a repeated clip would skip the encoder). `e2e_options.json` "_bench_forced" changes /
+  extends the forced set.
+- The ASR request knobs (language, context, the `128 + 8 s` output cap rule, pass split, repetition fix) live in the
+  same registry; the pass split is tagged lossy (it changes the transcript), so a bench config with it is refused.
+- One test per pair of layers (10) on one knob, plus a test that every registry key is in the docs table.
+
 ### The knob table format
 
 All knobs live in one registry: C++ (`include/lokinfer/e2e/options.h`), mirrored in Python; a test checks that the two

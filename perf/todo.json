@@ -6,7 +6,7 @@
       "status": "doing",
       "phase": "S",
       "title": "Qwen3-ASR E2E: audio pipeline, real time, app",
-      "eta_hours": 38,
+      "eta_hours": 36,
       "research": "per item (todo.md); upfront: docs/impl-notes/research-asr-e2e/",
       "sub": [
         {
@@ -34,11 +34,11 @@
           "title": "S5 Correctness breadth + automatic native E2E test (6/6)"
         },
         {
-          "status": "doing",
-          "title": "S6 E2E configuration knobs + per-device defaults (0/3)"
+          "status": "done",
+          "title": "S6 E2E configuration knobs + per-device defaults (3/3)"
         },
         {
-          "status": "todo",
+          "status": "doing",
           "title": "S7 Benchmarking: audio scenarios on e2e.html, all engines (0/8)"
         },
         {
@@ -74,7 +74,7 @@
       "phases": [
         "S"
       ],
-      "done": 41,
+      "done": 45,
       "total": 87
     }
   ]

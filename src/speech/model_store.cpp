@@ -474,6 +474,11 @@ Status ModelStore::convert(const std::string& name, const std::string& safetenso
     auto ct = qwen3asrPackageFile(text["chat_template"].asString());
     if (ct.empty()) return Status::error("package has no " + text["chat_template"].asString());
     LK_RETURN_IF_ERROR(writeAtomic(outDir + "/" + text["chat_template"].asString(), ct.data(), ct.size()));
+    if (text["e2e_options"].isString()) {  // S6: the E2E knob defaults
+      auto eo = qwen3asrPackageFile(text["e2e_options"].asString());
+      if (eo.empty()) return Status::error("package has no " + text["e2e_options"].asString());
+      LK_RETURN_IF_ERROR(writeAtomic(outDir + "/" + text["e2e_options"].asString(), eo.data(), eo.size()));
+    }
   }
   json::Value graphs;
   graphs.kind = json::Value::Kind::Object;

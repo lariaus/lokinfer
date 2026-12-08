@@ -32,6 +32,13 @@ build/lokinfer-transcribe --raw-f32 --rate 48000 --channels 2 - < audio.f32
   prompt / generated tokens, language. `--timings`: the same on stderr for humans. `--progress`, `--quiet`.
 - `--model NAME|DIR` (default `qwen3-asr-1.7b`, built on first use; `--offline`, `--cache-dir`), `--device
   auto|gpu|cpu`, `--max-new-tokens`, `--max-pass-seconds`, `--no-fix-repetitions`.
+- Configuration (S6): every option is a knob of the E2E registry (docs/text-pipeline.md "Knobs"): defaults from the
+  model folder's `e2e_options.json` per device (`ctx.size` mac-gpu 25600 / iphone-gpu 6656, `decode.pipeline_depth` 0,
+  `media.cache` off, `asr.language` English, `asr.max_new_*` 128 + 8 s), then `--config FILE`, `LOKINFER_E2E_<KNOB>`,
+  flags (`-c`, `--pipeline-depth`, `--media-cache`, `--max-new-base`, `--max-new-per-second`, `--opt KNOB=VALUE`); an
+  override of a file / env value prints a warning. `--print-config` shows each value and its source + the config hash
+  (also in `--stats-json`). `--mode bench`: the model's bench constraints (greedy, to EOS, no encoder cache) and no lossy
+  knob (`--max-pass-seconds`): exit 2 otherwise.
 - Exit codes: 0 ok, 1 runtime error (any input failed; each on stderr), 2 invalid arguments, 130 interrupted (^C stops
   the current pass; a second ^C leaves at once).
 

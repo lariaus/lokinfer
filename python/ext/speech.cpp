@@ -184,22 +184,28 @@ void bindSpeech(nb::module_& parent) {
     return o;
   };
   nb::class_<speech::SpeechToText>(m, "SpeechToText")
-      .def_static("load", [](const std::string& dir, const std::string& device, int warmup) {
+      .def_static("load", [](const std::string& dir, const std::string& device, int warmup, int ctx_size,
+                             int pipeline_depth) {
         speech::LoadOptions lo;
         if (warmup >= 0) lo.warmup = warmup != 0;
+        lo.ctxSize = ctx_size, lo.pipelineDepth = pipeline_depth;
         lo.device = device == "gpu" ? speech::Device::Gpu : device == "cpu" ? speech::Device::Cpu : speech::Device::Auto;
         return take(speech::SpeechToText::load(dir, lo));
-      }, nb::arg("dir"), nb::arg("device") = "auto", nb::arg("warmup") = -1)
+      }, nb::arg("dir"), nb::arg("device") = "auto", nb::arg("warmup") = -1, nb::arg("ctx_size") = 0,
+         nb::arg("pipeline_depth") = -1, "ctx_size / pipeline_depth: the S6 knobs ctx.size / decode.pipeline_depth (0 / -1 = defaults)")
       .def("transcribe", [mkOpts](const speech::SpeechToText& s, F32In pcm, int rate, int channels,
                                   const std::string& context, int max_new_tokens, double max_pass_seconds, bool fix,
-                                  bool keep, nb::object on_text, const std::string& language) {
+                                  bool keep, nb::object on_text, const std::string& language, int max_new_base,
+                                  int max_new_per_second, bool media_cache) {
         requireChannels(channels);
         auto o = mkOpts(context, max_new_tokens, max_pass_seconds, fix, keep, on_text, language);
+        o.maxNewBase = max_new_base, o.maxNewPerSecond = max_new_per_second, o.mediaCache = media_cache;
         nb::gil_scoped_release r;
         return take(s.transcribe(pcm.data(), pcm.size() / static_cast<size_t>(channels), rate, channels, o));
       }, nb::arg("pcm"), nb::arg("rate") = 16000, nb::arg("channels") = 1, nb::arg("context") = "",
          nb::arg("max_new_tokens") = 0, nb::arg("max_pass_seconds") = 0.0, nb::arg("fix_repetitions") = true,
          nb::arg("keep_token_ids") = false, nb::arg("on_text") = nb::none(), nb::arg("language") = "English",
+         nb::arg("max_new_base") = -1, nb::arg("max_new_per_second") = -1, nb::arg("media_cache") = false,
          "language: a name as the model writes it (English, French, ...) or \"auto\" (detected; GPU path)")
       .def("transcribe_features", [mkOpts](const speech::SpeechToText& s, F32In feats, int frames, double seconds,
                                            int max_new_tokens) {

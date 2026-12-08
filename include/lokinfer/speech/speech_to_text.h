@@ -27,6 +27,9 @@ struct LoadOptions {
 #else
   bool warmup = true;
 #endif
+  // S6 knobs (lk::text::E2EConfig: ctx.size, decode.pipeline_depth; defaults in the folder's e2e_options.json):
+  int ctxSize = 0;         // KV capacity in positions = the longest one pass; 0 = the manifest's per-device value
+  int pipelineDepth = -1;  // 0 / 1 (queue one decode step ahead, P5); -1 = LOKINFER_STT_PIPELINE=1, else 0
 };
 
 struct Progress {
@@ -39,7 +42,9 @@ struct TranscribeOptions {
   std::string language = "English";  // forced language (a name as Qwen3-ASR writes it: "English", "French", ...);
                                      // "auto" (or ""): detected by the model (S4; GPU text-pipeline path only)
   std::string context;               // optional system prompt (hotwords / domain words), as the reference's `prompt`
-  int maxNewTokens = 0;              // per pass; 0 = 128 + 8 * seconds (the reference rule)
+  int maxNewTokens = 0;              // per pass; 0 = maxNewBase + maxNewPerSecond * seconds (the reference rule)
+  int maxNewBase = -1, maxNewPerSecond = -1;  // the rule's terms; -1 = the manifest's (128, 8)
+  bool mediaCache = false;           // reuse the encoder output of an identical clip (S6 knob media.cache)
   double maxPassSeconds = 0;         // 0 = the device's capacity; otherwise split longer audio at quiet points
   bool fixRepetitions = true;        // the reference's transcription_only post-processing
   bool keepTokenIds = false;         // fill Pass::tokens

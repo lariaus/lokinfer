@@ -54,6 +54,36 @@ r = s.generate(json.dumps([{"role": "system", "content": "Glossary: ..."},
 r["output"], r["language"], r["stats"]["media_tokens"]
 ```
 
+## Knobs (the registry of `src/text/options.cpp`; tests/python/test_transcribe_config.py checks every key is here)
+
+Scope: load (at creation) / session / request / ux. Tag: exact (same tokens), lossless (same math up to reassociation),
+lossy (changes the output: refused in bench mode), - (an input of the request, not a pipeline change). Env:
+`LOKINFER_E2E_<KEY>` (upper case, `.` -> `_`).
+
+| key | flag | scope | type | built-in | tag | what |
+|---|---|---|---|---|---|---|
+| `ctx.size` | `-c, --ctx-size` | load | int | 8192 | exact | KV capacity in positions (Qwen3-ASR: the longest one pass; mac-gpu 25600, iphone-gpu 6656) |
+| `decode.pipeline_depth` | `--pipeline-depth` | load | 0 / 1 | 1 | exact | decode steps launched before the previous token is read (Qwen3-ASR default 0: P5) |
+| `kv.prefix_reuse` | `--no-prefix-reuse` | load | bool | true | exact | reuse the KV cache up to the longest common prefix |
+| `media.cache` | `--no-media-cache` / `--media-cache` | load | bool | true | exact | encoder-output cache keyed by the audio content (Qwen3-ASR default false; bench: forced false) |
+| `template.date` | `--date` | session | string | today | - | the chat template's date |
+| `template.thinking` | `--think` | session | auto / on / off | auto | - | thinking switch |
+| `asr.language` | `--language` | session | string | English | - | forced language name, or `auto` (detected) |
+| `asr.context` | `--context`, `--context-file`, `--prompt` | session | string | "" | - | context (system message) |
+| `sampler.temperature` | `--temp` | request | float | 0 | - | 0 = greedy |
+| `sampler.top_k` / `top_p` / `min_p` | `--top-k` / `--top-p` / `--min-p` | request | | 0 / 1 / 0 | - | off at the built-in values |
+| `sampler.repeat_penalty` / `presence_penalty` / `frequency_penalty` | `--repeat-penalty` / ... | request | float | 1 / 0 / 0 | - | |
+| `sampler.seed` | `-s, --seed` | request | int | 0 | - | counter RNG seed |
+| `gen.max_output_tokens` | `-n, --max-output-tokens` (`--max-new-tokens` in lokinfer-transcribe) | request | int | -1 | - | -1 = unlimited (transcribe: the asr rule) |
+| `asr.max_new_base` / `asr.max_new_per_second` | `--max-new-base` / `--max-new-per-second` | request | int | 128 / 8 | - | per pass output cap = base + per_second x seconds |
+| `asr.pass_seconds` | `--max-pass-seconds` | request | float | 0 | lossy | split longer audio at quiet points (0 = one pass unless beyond ctx.size) |
+| `asr.fix_repetitions` | `--no-fix-repetitions` | request | bool | true | - | the reference's repetition clean-up |
+| `stop.ignore_eos` | `--ignore-eos` | request | bool | false | - | text bench: forced true; Qwen3-ASR bench: forced false (to EOS) |
+| `out.stream` | `--no-stream` | ux | bool | true | ux | stream text as it is generated |
+
+A model changes or extends bench mode's forced values with `"_bench_forced"` in its `e2e_options.json` (Qwen3-ASR:
+`stop.ignore_eos` false, `media.cache` false, greedy): its benchmark protocol is the model's, not the text LLMs'.
+
 ## CLIs
 
 ```
