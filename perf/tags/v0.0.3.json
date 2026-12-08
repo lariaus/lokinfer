@@ -395,5 +395,60 @@
   "iPhone CPU N=8 224x224": 19.38,
   "iPhone GPU N=1 224x224": 2.2489,
   "iPhone GPU N=8 224x224": 12.7945
+ },
+ "e2e": {
+  "_comment": "E2E Text LLM results (perf/e2e.html) of tag v0.0.3, lokinfer rows only, as recorded in that tag's perf/e2e-results.json: {model: {\"<device> <case>\": {ttft_ms, tpot_ms}}} (medians). Baseline of the full test's step 6 (docs/how-to-full-lokinfer-test.txt).",
+  "Llama-3.1-8B-Instruct f16": {
+   "Mac GPU answer-long": {
+    "ttft_ms": 572.57,
+    "tpot_ms": 42.724
+   },
+   "Mac GPU balanced": {
+    "ttft_ms": 1754.96,
+    "tpot_ms": 42.657
+   },
+   "Mac GPU chat-short": {
+    "ttft_ms": 263.22,
+    "tpot_ms": 40.968
+   },
+   "Mac GPU multiturn-warm": {
+    "ttft_ms": 132.05,
+    "tpot_ms": 44.052
+   },
+   "Mac GPU prompt-long": {
+    "ttft_ms": 3577.42,
+    "tpot_ms": 44.214
+   },
+   "Mac GPU prompt-xl": {
+    "ttft_ms": 16084.78,
+    "tpot_ms": 48.923
+   }
+  },
+  "Llama-3.2-1B-Instruct f16": {
+   "iPhone GPU answer-long": {
+    "ttft_ms": 58.08,
+    "tpot_ms": 19.845
+   },
+   "iPhone GPU balanced": {
+    "ttft_ms": 201.08,
+    "tpot_ms": 19.964
+   },
+   "iPhone GPU chat-short": {
+    "ttft_ms": 32.27,
+    "tpot_ms": 19.652
+   },
+   "iPhone GPU multiturn-warm": {
+    "ttft_ms": 28.67,
+    "tpot_ms": 20.237
+   },
+   "iPhone GPU prompt-long": {
+    "ttft_ms": 406.34,
+    "tpot_ms": 20.284
+   },
+   "iPhone GPU prompt-xl": {
+    "ttft_ms": 1932.0,
+    "tpot_ms": 22.05
+   }
+  }
  }
 }

@@ -1,6 +1,6 @@
 {
   "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
-  "updated": "2026-12-07T20:29",
+  "updated": "2026-12-08T07:02",
   "items": [
     {
       "status": "done",
@@ -54,31 +54,6 @@
           "status": "done",
           "eta_hours": 1,
           "title": "T5 commit + tag v0.0.3 + bundle zip to iCloud: done 2026-12-07 (build output removed from history first)"
-        }
-      ]
-    },
-    {
-      "status": "todo",
-      "phase": "A",
-      "title": "Trim the long test tier to <= 30 min",
-      "eta_hours": 6,
-      "research": "pytest --durations, pairwise shape-sweep reduction, llama.cpp test-backend-ops case selection",
-      "sub": [
-        {
-          "status": "todo",
-          "title": "A1 measure durations + USB traffic"
-        },
-        {
-          "status": "todo",
-          "title": "A2 duplicates / low value"
-        },
-        {
-          "status": "todo",
-          "title": "A3 make the slow ones cheap"
-        },
-        {
-          "status": "todo",
-          "title": "A4 drop / merge / re-tier"
         }
       ]
     }

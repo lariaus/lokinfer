@@ -913,7 +913,7 @@ async copies, warp specialization, forward-progress guarantees: are there equiva
   fallback; keep only if the fixed cost per op drops >= 2 us with zero hangs / mismatches
   - Search online first: mpk-apple, lithos-metal, scratchy #150 / #118, Apple Metal feature set tables (forward progress)
 
-## Test-suite audit (A) (user, 2026-11-29; after L)
+## Test-suite audit (A) (user, 2026-11-29; after L) — DROPPED by the user 2026-12-08: "not worth it"
 
 Goal (user): "optimize / simplify / drop tests as much as possible": tests keep being added; some are duplicates or
 not useful, some do extra work and are too slow. Scope (user): the long tiers (--run-slow / --run-long) only; the
@@ -921,17 +921,17 @@ default iPhone suite is fine as it is. Targets: the release tier (--run-long) <=
 iPhone (2 h+ on 2026-11-29), never more. Coverage that must stay: every kernel code path, every model's
 golden check, the regression guards (goals, dashboard).
 
-- [ ] A1 Measure: per-test durations (Mac + iPhone, `--durations=0`), per-test USB traffic (LOKINFER_TEST_TRAFFIC),
+- [x] A1 (dropped by the user 2026-12-08) Measure: per-test durations (Mac + iPhone, `--durations=0`), per-test USB traffic (LOKINFER_TEST_TRAFFIC),
   test counts per file / parametrization (11 k kernel tests: nk 1824, q4 1953, mx 1496, q80 1279, q8 764, fused 647,
   w12 602)
   - Search online first: pytest --durations / pytest-profiling, test-impact analysis, combinatorial (pairwise) test
     reduction for shape sweeps, llama.cpp test-backend-ops case selection, MLX / PyTorch kernel-test sweep sizes
-- [ ] A2 Find duplicates / low-value tests: same code path at many near-identical shapes, tests superseded by a newer
+- [x] A2 (dropped by the user 2026-12-08) Find duplicates / low-value tests: same code path at many near-identical shapes, tests superseded by a newer
   one, basic-vs-opt pairs where an op test already covers the kernel, the same golden run at several tiers
-- [ ] A3 Make the expensive ones cheap: share model loads / graph builds across tests (fixtures), compare on the device
+- [x] A3 (dropped by the user 2026-12-08) Make the expensive ones cheap: share model loads / graph builds across tests (fixtures), compare on the device
   (checksums / max error) instead of pulling full outputs back, smaller shapes that hit the same code paths, move long
   sweeps to --run-long only
-- [ ] A4 Drop / merge / re-tier (with a written reason per change in docs/correctness-testing.md), then re-time both
+- [x] A4 (dropped by the user 2026-12-08) Drop / merge / re-tier (with a written reason per change in docs/correctness-testing.md), then re-time both
   devices and record the before / after
 
 ## Open / deferred items (carried over 2026-11-19)

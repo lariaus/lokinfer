@@ -254,7 +254,7 @@ visible (`document.visibilityState`; a hidden dashboard re-parsing results every
 
 **Compare switch** (2026-11-11): next to the GPU / CPU filters, `pages.json` `compare` lists what the table compares
 lokinfer's latest numbers with: "Reference" (the fastest baseline, default) or "lokinfer <version>" (the latest tag:
-`v0.0.2` since 2026-11-14, was `v0.0.1`): its snapshot `perf/tags/<tag>.json` = `{model: {"<device> <case>": value}}`; columns latest / 0.0.1 /
+`v0.0.3` since 2026-12-08, was `v0.0.2` from 2026-11-14 and `v0.0.1` before): its snapshot `perf/tags/<tag>.json` = `{model: {"<device> <case>": value}}` (from v0.0.3 also an `e2e` section: the tag's lokinfer E2E rows, `{model: {"<device> <case>": {ttft_ms, tpot_ms}}}`, baseline of the full test's step 6); columns latest / 0.0.1 /
 speedup (0.0.1 / latest − 1), same colour code; a missing file or value shows N.A (the snapshot is not created yet).
 On the results page, the main model's Mac GPU and iPhone GPU cards also draw the latest stable release (the last
 tagged `compare` entry only; older releases are not kept) as an extra bar series ("lokinfer 0.0.1", light green),
