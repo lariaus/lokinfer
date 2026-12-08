@@ -19,7 +19,7 @@ docs/worklog.md.
 - Done since: Llama 3 Q4_K_M GGUF port (F, 2026-11-28: ahead of llama.cpp on all 16 cases; archive).
 - Llama 3 MXFP8 (G) + MXFP4 (H) done 2026-11-28 (iPhone; archive).
 - Done since: v0.0.3 full test + tag (T, 2026-12-08) and the embedding options (E, 2026-12-08: LOKINFER_MODELS, next tag); both archived.
-- **Now (2026-12-08): Qwen3-ASR E2E audio pipeline (S)**, plan docs/impl-notes/qwen3-asr-e2e-plan.md. S0-S3 done; S4 (lokinfer-transcribe CLI + whole pipeline on iPhone) next.
+- **Now (2026-12-08): Qwen3-ASR E2E audio pipeline (S)**, plan docs/impl-notes/qwen3-asr-e2e-plan.md. S0-S4 done; S5 (correctness breadth + automatic native E2E test) next.
 - **L (Llama 3 E2E pipeline) COMPLETE, user-approved**: Mac 8B accepted 2026-12-06/07; iPhone 1B E2E approved
   2026-12-07 ("iphone 1B end to end approved complete": L1 closed, L2 19 / 19 #1, L3 12 / 12 #1). Archived off the dashboard. The old v0.0.3 full test on main (T) was DROPPED
   (user, 2026-12-06: main is too stale after the MLX removal; one branch only): when L is done, the full test + commit
@@ -720,14 +720,15 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
   - [x] output post-processor: manifest post_process "qwen3_asr" (src/text/postprocess.cpp; == HF parser + 3000-string fuzz)
   - [x] SpeechToText re-based on lk::text (same API; GPU passes; CPU + old folders keep the own loop; LOKINFER_STT_LEGACY=1 for A/B); test_speech_* green unchanged incl. s1200
   - [x] A/B vs today on clip-2s / 30s / 5min (no regression): ABBA bench_e2e.py s2 109.7-110.5 vs 109.8-109.9 ms, s30 min 935-961 vs 937-952 ms, s300 13.85 vs 13.82 s (+0.2 %); KV capacity 6656 vs 25600 neutral
-- [ ] S4 lokinfer-transcribe CLI + whole pipeline on iPhone (~6 h)
+- [x] S4 lokinfer-transcribe CLI + whole pipeline on iPhone (~6 h; done 2026-12-08)
   - Search online first: whisper.cpp / transcribe.cpp / CrispASR / mlx-audio CLI flags, our lokinfer-decode stats section, our remote GENERATE
   - gate: iPhone ids == reference; no weights held twice
-  - [ ] tools/lokinfer_transcribe.cpp (--model --audio FILE|- --context --language --max-new-tokens --device --format --dump-stats --verbose --live + knobs)
-  - [ ] speech-to-text kept as an alias for one release
-  - [ ] remote GENERATE with an audio blob (whole pipeline on the phone, device stamps)
-  - [ ] Python bindings
-  - [ ] CLI tests; iPhone offline goldens on device
+  - [x] tools/lokinfer_transcribe.cpp: positional inputs (any format, - = stdin), --language auto|NAME (SpeechToText: detected language; forced names beyond English on the GPU path), --context / --context-file / --prompt, --format txt|json|verbose_json (OpenAI shape), --stats-json (TTFT / TPOT / stages / RTFx), --timings, exit 0/1/2/130 (^C cancels). `--live` -> S8 (needs the real-time library)
+  - [x] speech-to-text kept as the old name for one release (docs/speech-to-text.md)
+  - [x] remote GENERATE with audio blobs (feature "text_media"; device stamps features / encoded); local lokinfer-serve: 11/11 (offline + clip goldens, 48 kHz stereo)
+  - [x] Python bindings: RemoteDevice.generate(audio=[(pcm, rate, ch)], assistant_prefix, media_cache)
+  - [x] CLI tests: tests/python/test_transcribe_cli.py 10/10 (clip + offline goldens, context file / alias, stdin, m4a, stats, errors); test_speech_cli unchanged
+  - [x] iPhone offline goldens on device: test_remote_audio.py --device iphone 11/11 (offline + clip goldens, 48 kHz stereo; whole pipeline in LokiHost); deploy unit suite 94/94; no weights twice: pipeline load = GPU +4.1 GB, footprint +3 MB (weights mapped once)
 - [ ] S5 Correctness breadth + automatic native E2E test (~8 h)
   - Search online first: Open ASR Leaderboard normalizer + eval scripts, vLLM / transformers ASR tests, whisper_streaming / WhisperLive test setups
   - gate: agreement + accuracy gates of today's test, on both devices

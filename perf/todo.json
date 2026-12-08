@@ -6,7 +6,7 @@
       "status": "doing",
       "phase": "S",
       "title": "Qwen3-ASR E2E: audio pipeline, real time, app",
-      "eta_hours": 53,
+      "eta_hours": 46,
       "research": "per item (todo.md); upfront: docs/impl-notes/research-asr-e2e/",
       "sub": [
         {
@@ -26,11 +26,11 @@
           "title": "S3 Pipeline integration: audio segments in lk::text (Mac) (7/7)"
         },
         {
-          "status": "doing",
-          "title": "S4 lokinfer-transcribe CLI + whole pipeline on iPhone (0/5)"
+          "status": "done",
+          "title": "S4 lokinfer-transcribe CLI + whole pipeline on iPhone (6/6)"
         },
         {
-          "status": "todo",
+          "status": "doing",
           "title": "S5 Correctness breadth + automatic native E2E test (0/6)"
         },
         {
@@ -74,8 +74,8 @@
       "phases": [
         "S"
       ],
-      "done": 27,
-      "total": 86
+      "done": 34,
+      "total": 87
     }
   ]
 }

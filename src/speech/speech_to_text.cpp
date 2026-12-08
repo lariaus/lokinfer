@@ -22,6 +22,7 @@
 #include "lokinfer/speech/json.h"
 #include "lokinfer/speech/tokenizer.h"
 #include "lokinfer/text/pipeline.h"
+#include "lokinfer/text/postprocess.h"
 
 namespace lk::speech {
 namespace {
@@ -192,7 +193,8 @@ struct SpeechToText::Impl {
     }
     text::GenerateRequest r;
     r.messages = std::move(msgs);
-    r.assistantPrefix = "language " + o.language + "<asr_text>";
+    const bool detect = o.language.empty() || o.language == "auto";
+    r.assistantPrefix = detect ? std::string() : "language " + o.language + "<asr_text>";
     text::Media md;
     md.features = &f;
     r.media.push_back(md);
@@ -223,7 +225,15 @@ struct SpeechToText::Impl {
       case text::Finish::Interrupt: p.stop = "cancelled"; break;
       default: p.stop = "max_new_tokens"; break;
     }
-    p.text = transcriptionOnly(tok->decode(p.tokens), o.fixRepetitions);
+    const std::string raw = tok->decode(p.tokens);
+    p.text = transcriptionOnly(raw, o.fixRepetitions);  // detected: splits at the model's "<asr_text>" too
+    if (detect) {
+      auto pp = text::postProcess("qwen3_asr", "", raw);
+      if (!pp) return pp.status();
+      p.language = pp->language;
+    } else {
+      p.language = o.language;
+    }
     if (!o.keepTokenIds) p.tokens.clear();
     return p;
   }
@@ -550,7 +560,8 @@ Expected<Pass> SpeechToText::transcribeFeatures(const float* features, int chunk
 Expected<Transcription> SpeechToText::transcribe(const float* pcm, size_t frames, int sampleRate, int channels,
                                                  const TranscribeOptions& opts) const {
   std::lock_guard<std::mutex> lock(impl_->mu);
-  if (opts.language != "English") return Status::error("only language=\"English\" is supported in this version");
+  if (!impl_->tm && opts.language != "English")  // the own loop (CPU, old folders): the reference prompt only
+    return Status::error("language \"" + opts.language + "\" needs the GPU text pipeline (this path: English only)");
   const auto t0 = Clock::now();
   Transcription out;
   auto x = toModelInput(pcm, frames, sampleRate, channels);
@@ -600,6 +611,7 @@ Expected<Transcription> SpeechToText::transcribe(const float* pcm, size_t frames
       if (!out.text.empty()) out.text += ' ';
       out.text += p->text;
     }
+    if (out.passes.empty()) out.language = p->language;
     out.passes.push_back(p.take());
     if (out.cancelled) break;
   }

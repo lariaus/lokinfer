@@ -36,7 +36,8 @@ struct Progress {
 };
 
 struct TranscribeOptions {
-  std::string language = "English";  // the only one in v1
+  std::string language = "English";  // forced language (a name as Qwen3-ASR writes it: "English", "French", ...);
+                                     // "auto" (or ""): detected by the model (S4; GPU text-pipeline path only)
   std::string context;               // optional system prompt (hotwords / domain words), as the reference's `prompt`
   int maxNewTokens = 0;              // per pass; 0 = 128 + 8 * seconds (the reference rule)
   double maxPassSeconds = 0;         // 0 = the device's capacity; otherwise split longer audio at quiet points
@@ -58,11 +59,13 @@ struct Pass {
   int promptTokens = 0, generated = 0;
   std::string stop;  // "eos", "max_new_tokens", "cancelled"
   std::string text;  // this pass's transcription
+  std::string language;  // forced, or detected (language "auto")
   std::vector<int32_t> tokens;
 };
 
 struct Transcription {
   std::string text;  // passes joined with a space
+  std::string language;  // the first pass's (forced or detected)
   std::vector<Pass> passes;
   Timings timings;
   bool truncated = false;  // a pass hit max_new_tokens

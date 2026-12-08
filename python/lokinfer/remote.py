@@ -337,11 +337,23 @@ class RemoteDevice:
                  kwargs: dict | None = None, max_output_tokens: int = -1, ignore_eos: bool = False,
                  keep_cache: bool = True, reset: bool = False, session: int = 0,
                  add_generation_prompt: bool = True, sampling: dict | None = None, stop=(),
-                 top_logprobs: int = 0) -> dict:
-        """One request through the whole pipeline on the device; every stamp in the reply is the device's clock."""
+                 top_logprobs: int = 0, audio=(), assistant_prefix: str = "", media_cache: bool = True) -> dict:
+        """One request through the whole pipeline on the device; every stamp in the reply is the device's clock.
+        audio (feature "text_media"): items (pcm, rate[, channels]) of interleaved float32 PCM, stored as blobs first
+        (once per content) so the device runs the whole audio pipeline; assistant_prefix / media_cache as
+        lk::text::GenerateRequest."""
         req = {"session": session, "reset": reset, "max_output_tokens": max_output_tokens, "ignore_eos": ignore_eos,
                "keep_cache": keep_cache, "kwargs": kwargs or {}, "add_generation_prompt": add_generation_prompt,
                "sampling": sampling or {}, "stop": list(stop), "top_logprobs": top_logprobs}
+        if audio or assistant_prefix or not media_cache:
+            if not self.supports("text_media"):
+                raise RuntimeError("the device's server predates audio requests (text_media): redeploy it")
+            items = []
+            for it in audio:
+                pcm, rate, ch = (tuple(it) + (1,))[:3]
+                buf = np.ascontiguousarray(pcm, dtype=np.float32).tobytes()
+                items.append({"blob": self.put_blob(buf), "rate": int(rate), "channels": int(ch)})
+            req.update({"audio": items, "assistant_prefix": assistant_prefix, "media_cache": media_cache})
         if prompt_ids is not None:
             req["prompt_ids"] = [int(x) for x in prompt_ids]
         elif raw_text is not None:

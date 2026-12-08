@@ -1,4 +1,5 @@
 // speech-to-text: audio file (WAV) or raw float32 PCM in, text out (phase 3 F5; docs/impl-notes/phase3-plan.md).
+// Superseded by lokinfer-transcribe (S4: any audio format, language auto, verbose_json, --stats-json); kept one release.
 //
 //   speech-to-text [options] FILE.wav [FILE2.wav ...]
 //   speech-to-text --raw-f32 --rate 48000 --channels 2 - < audio.f32

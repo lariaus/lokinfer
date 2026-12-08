@@ -164,7 +164,8 @@ void bindSpeech(nb::module_& parent) {
   nb::class_<speech::Pass>(m, "Pass")
       .def_ro("start_seconds", &speech::Pass::startSeconds).def_ro("seconds", &speech::Pass::seconds)
       .def_ro("prompt_tokens", &speech::Pass::promptTokens).def_ro("generated", &speech::Pass::generated)
-      .def_ro("stop", &speech::Pass::stop).def_ro("text", &speech::Pass::text).def_ro("tokens", &speech::Pass::tokens);
+      .def_ro("stop", &speech::Pass::stop).def_ro("text", &speech::Pass::text).def_ro("tokens", &speech::Pass::tokens)
+      .def_ro("language", &speech::Pass::language);
   nb::class_<speech::Timings>(m, "Timings")
       .def_ro("front_end", &speech::Timings::frontEnd).def_ro("encoder", &speech::Timings::encoder)
       .def_ro("prefill", &speech::Timings::prefill).def_ro("decode", &speech::Timings::decode)
@@ -172,10 +173,11 @@ void bindSpeech(nb::module_& parent) {
   nb::class_<speech::Transcription>(m, "Transcription")
       .def_ro("text", &speech::Transcription::text).def_ro("passes", &speech::Transcription::passes)
       .def_ro("timings", &speech::Transcription::timings).def_ro("truncated", &speech::Transcription::truncated)
-      .def_ro("cancelled", &speech::Transcription::cancelled);
+      .def_ro("cancelled", &speech::Transcription::cancelled).def_ro("language", &speech::Transcription::language);
   auto mkOpts = [](const std::string& context, int max_new_tokens, double max_pass_seconds, bool fix, bool keep,
-                   nb::object on_text) {
+                   nb::object on_text, const std::string& language = "English") {
     speech::TranscribeOptions o;
+    o.language = language;
     o.context = context, o.maxNewTokens = max_new_tokens, o.maxPassSeconds = max_pass_seconds;
     o.fixRepetitions = fix, o.keepTokenIds = keep;
     if (!on_text.is_none()) o.onText = [on_text](const std::string& d) { nb::gil_scoped_acquire g; on_text(d); };
@@ -190,14 +192,15 @@ void bindSpeech(nb::module_& parent) {
       }, nb::arg("dir"), nb::arg("device") = "auto", nb::arg("warmup") = -1)
       .def("transcribe", [mkOpts](const speech::SpeechToText& s, F32In pcm, int rate, int channels,
                                   const std::string& context, int max_new_tokens, double max_pass_seconds, bool fix,
-                                  bool keep, nb::object on_text) {
+                                  bool keep, nb::object on_text, const std::string& language) {
         requireChannels(channels);
-        auto o = mkOpts(context, max_new_tokens, max_pass_seconds, fix, keep, on_text);
+        auto o = mkOpts(context, max_new_tokens, max_pass_seconds, fix, keep, on_text, language);
         nb::gil_scoped_release r;
         return take(s.transcribe(pcm.data(), pcm.size() / static_cast<size_t>(channels), rate, channels, o));
       }, nb::arg("pcm"), nb::arg("rate") = 16000, nb::arg("channels") = 1, nb::arg("context") = "",
          nb::arg("max_new_tokens") = 0, nb::arg("max_pass_seconds") = 0.0, nb::arg("fix_repetitions") = true,
-         nb::arg("keep_token_ids") = false, nb::arg("on_text") = nb::none())
+         nb::arg("keep_token_ids") = false, nb::arg("on_text") = nb::none(), nb::arg("language") = "English",
+         "language: a name as the model writes it (English, French, ...) or \"auto\" (detected; GPU path)")
       .def("transcribe_features", [mkOpts](const speech::SpeechToText& s, F32In feats, int frames, double seconds,
                                            int max_new_tokens) {
         auto o = mkOpts("", max_new_tokens, 0, true, true, nb::none());

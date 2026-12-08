@@ -22,6 +22,7 @@
 #include <cerrno>
 #include <chrono>
 #include <ctime>
+#include <fstream>
 #include <cmath>
 #include <csignal>
 #include <span>
@@ -424,6 +425,27 @@ class Session {
     r.maxOutputTokens = static_cast<int>(q["max_output_tokens"].asInt(-1));
     r.ignoreEos = q["ignore_eos"].kind == json::Value::Kind::Bool && q["ignore_eos"].boolean;
     r.keepCache = q["keep_cache"].kind != json::Value::Kind::Bool || q["keep_cache"].boolean;
+    // feature "text_media" (S4): audio items as blobs of float32 PCM (put with PUT_BLOB), the assistant prefix, the
+    // encoder cache switch; the whole audio pipeline (front end, encoder, prefill, decode) runs here
+    if (q["assistant_prefix"].isString()) r.assistantPrefix = q["assistant_prefix"].asString();
+    if (q["media_cache"].kind == json::Value::Kind::Bool) r.mediaCache = q["media_cache"].boolean;
+    std::vector<std::vector<float>> pcm;
+    for (const auto& a : q["audio"].array) {
+      const std::string sha = a["blob"].asString();
+      if (!validSha(sha)) return Status::error("GENERATE: bad audio blob sha");
+      std::ifstream f(blobPath(sha), std::ios::binary | std::ios::ate);
+      if (!f) return Status::error("GENERATE: audio blob missing (PUT_BLOB it first)");
+      const auto bytes = static_cast<size_t>(f.tellg());
+      f.seekg(0);
+      pcm.emplace_back(bytes / sizeof(float));
+      f.read(reinterpret_cast<char*>(pcm.back().data()), static_cast<std::streamsize>(pcm.back().size() * sizeof(float)));
+      text::Media md;
+      md.sampleRate = static_cast<int>(a["rate"].asInt(16000));
+      md.channels = static_cast<int>(a["channels"].asInt(1));
+      md.pcm = pcm.back().data();
+      md.frames = pcm.back().size() / static_cast<size_t>(std::max(md.channels, 1));
+      r.media.push_back(md);
+    }
     std::vector<std::pair<uint64_t, std::string>> deltas;
     r.onDelta = [&](std::string_view d) { deltas.emplace_back(text::nowNs(), std::string(d)); };
     // CANCEL while generating: a watcher reads the connection (only CANCEL frames are allowed until the reply); a
@@ -463,6 +485,8 @@ class Session {
     json::Value o; o.kind = json::Value::Kind::Object;
     const auto& st = res->stats;
     o.object["text"] = str(res->text);
+    o.object["output"] = str(res->output);
+    o.object["language"] = str(res->language);
     o.object["prompt_ids"] = ids(res->promptIds);
     o.object["output_ids"] = ids(res->outputIds);
     o.object["finish"] = str(text::finishName(res->finish));
@@ -489,10 +513,13 @@ class Session {
     s.object["ttft_ms"] = num(st.ttftMs());
     s.object["tpot_ms"] = num(st.tpotMs());
     s.object["prefill_tok_s"] = num(st.prefillTokPerS());
+    s.object["media_tokens"] = num(st.mediaTokens);
+    s.object["encoded_media"] = num(st.encodedMedia);
     o.object["stats"] = s;
     json::Value t; t.kind = json::Value::Kind::Object;
     const std::pair<const char*, uint64_t> stamps[] = {
-        {"submit", st.t.submit}, {"rendered", st.t.rendered}, {"tokenized", st.t.tokenized},
+        {"submit", st.t.submit}, {"rendered", st.t.rendered}, {"features", st.t.features}, {"encoded", st.t.encoded},
+        {"tokenized", st.t.tokenized},
         {"prefill_done", st.t.prefillDone}, {"first_token", st.t.firstToken}, {"first_emit", st.t.firstEmit},
         {"last_emit", st.t.lastEmit}, {"done", st.t.done}};
     for (const auto& [k, v] : stamps) t.object[k] = num(static_cast<double>(v));
@@ -531,7 +558,7 @@ class Session {
             empty = false;
             close = info.rfind('}');
           }
-          info.insert(close, std::string(empty ? "" : ",") + "\"features\":[\"profile\",\"gpu_inspect\",\"memory\",\"run2\",\"device_tensors\",\"split_models\",\"blobs\",\"blobs_query\",\"free_model\",\"memory_pressure\",\"pin_model\",\"runtime_options\",\"entries\",\"cb_times\",\"greedy\",\"greedy_tok\",\"text_pipeline\"]");
+          info.insert(close, std::string(empty ? "" : ",") + "\"features\":[\"profile\",\"gpu_inspect\",\"memory\",\"run2\",\"device_tensors\",\"split_models\",\"blobs\",\"blobs_query\",\"free_model\",\"memory_pressure\",\"pin_model\",\"runtime_options\",\"entries\",\"cb_times\",\"greedy\",\"greedy_tok\",\"text_pipeline\",\"text_media\"]");
         }
         out.bytes(info.data(), info.size());
         return Status::ok();

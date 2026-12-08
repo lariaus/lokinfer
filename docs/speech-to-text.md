@@ -7,23 +7,36 @@ status per feature: [impl-notes/phase3-plan.md](impl-notes/phase3-plan.md).
 
 ## Command line
 
+`lokinfer-transcribe` (S4, 2026-12-08; conventions from whisper-cli, OpenAI transcriptions, mlx-qwen3-asr and
+llama-bench: [impl-notes/research-asr-e2e/s4-transcribe-cli.md](impl-notes/research-asr-e2e/s4-transcribe-cli.md)):
+
 ```sh
-cmake --build build --target speech-to-text
-build/speech-to-text recording.wav                      # text on stdout
-build/speech-to-text --timings --format json a.wav b.wav
-build/speech-to-text --raw-f32 --rate 48000 --channels 2 - < audio.f32
-build/speech-to-text --context "Kubernetes, kubectl, etcd" talk.wav
+cmake --build build --target lokinfer-transcribe
+build/lokinfer-transcribe recording.m4a                          # text on stdout
+build/lokinfer-transcribe --language auto --format verbose_json talk.mp3
+build/lokinfer-transcribe --context "Kubernetes, kubectl, etcd" --stats-json stats.json talk.wav
+cat clip.wav | build/lokinfer-transcribe -
+build/lokinfer-transcribe --raw-f32 --rate 48000 --channels 2 - < audio.f32
 ```
 
-- Input: WAV (PCM 8 / 16 / 24 / 32-bit, float 32 / 64, WAVE_FORMAT_EXTENSIBLE, RF64; any rate and channel count), or
-  raw interleaved float32 (`--raw-f32` with `--rate` and `--channels`). Other formats: convert first
-  (`afconvert -f WAVE -d LEI16@16000 in.m4a out.wav`, `ffmpeg -i in.mp3 -ar 16000 -ac 1 out.wav`).
-- `--model NAME|DIR`: a name (default `qwen3-asr-1.7b`) is built on first use from the pinned Hugging Face checkpoint
-  into `~/.cache/lokinfer/models/<name>` (reusing the Hugging Face cache when it has the files, else downloading ~4 GB;
-  `--offline`, `--cache-dir`, `--download-only`); a path is a model folder used as is.
-- `--device auto|gpu|cpu`, `--max-new-tokens`, `--max-pass-seconds` (split longer audio at quiet points; default: only
-  when the device can't hold the input in one pass), `--no-fix-repetitions`, `--format txt|json`, `--output`,
-  `--timings` (stage breakdown + real-time factor), `--progress`, `--quiet`.
+- Input: any file the platform decodes (WAV through lokinfer's own reader; m4a / AAC, mp3, flac, aiff, caf through
+  ExtAudioFile), any rate and channel count; `-` = stdin (WAV in memory, other formats through a temporary file); raw
+  interleaved float32 with `--raw-f32 --rate --channels`.
+- `--language auto|NAME`: forced language as Qwen3-ASR names it (default English, the reference's) or `auto` (the model
+  detects it; the detected name is in `verbose_json` / `--stats-json`). `--context TEXT` / `--context-file FILE`
+  (`--prompt` = `--context`): the system message, names / domain words (qwen-asr's `context`).
+- `--format txt|json|verbose_json`: one line per input; `{"text"}`; OpenAI's verbose shape `{task, language, duration,
+  text, segments[{id, start, end, text}]}` (one segment per pass). `--output FILE` instead of stdout.
+- `--stats-json FILE|-` (`-` = stderr): per input `audio_seconds`, `load_ms`, `ttft_ms` (call to first generated token:
+  front end + encoder + prefill + first step), `tpot_ms` (decode ms per step), `total_ms`, `rtfx`, `stages_ms`,
+  prompt / generated tokens, language. `--timings`: the same on stderr for humans. `--progress`, `--quiet`.
+- `--model NAME|DIR` (default `qwen3-asr-1.7b`, built on first use; `--offline`, `--cache-dir`), `--device
+  auto|gpu|cpu`, `--max-new-tokens`, `--max-pass-seconds`, `--no-fix-repetitions`.
+- Exit codes: 0 ok, 1 runtime error (any input failed; each on stderr), 2 invalid arguments, 130 interrupted (^C stops
+  the current pass; a second ^C leaves at once).
+
+`speech-to-text` (phase 3 F5: WAV / raw PCM only, English only, `--format txt|json`) stays for one release as the old
+name; new scripts use `lokinfer-transcribe`.
 
 ## C++ API
 
@@ -100,6 +113,8 @@ give byte-identical folders.
 ## Tests
 
 `tests/python/test_speech_frontend.py`, `test_speech_tokenizer.py`, `test_speech_stt.py` (needs the model folder),
-`test_speech_cli.py`, `test_speech_model_store.py`; C++: `tests/unit/test_speech.cpp` (also on the iPhone).
+`test_speech_cli.py`, `test_speech_model_store.py`, `test_transcribe_cli.py` (lokinfer-transcribe: clip and S1 offline
+goldens through the CLI, context / detected language, stdin, m4a, stats, exit codes), `test_remote_audio.py` (S4:
+`GENERATE` with audio blobs, the whole pipeline on the device: `--device iphone` / `serve`); C++: `tests/unit/test_speech.cpp` (also on the iPhone).
 End to end against english-practice's Python path on TTS texts + real recordings, Mac and iPhone:
 [qwen-asr-e2e-test.md](qwen-asr-e2e-test.md) (run 2026-11-15: identical on 55 / 55, approved by the user).

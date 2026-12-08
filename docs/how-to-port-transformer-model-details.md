@@ -5490,6 +5490,14 @@ PCM (any rate / channels) -> condition (downmix, gain) -> resample (16 kHz) -> f
   reproduces the previous transcript (vLLM #51374 / #51376, realtime Qwen3-ASR).
 - An encoder-output cache keyed by the same content key skips the encoder for a repeated clip (and the real-time
   re-feeds of S8); benchmarks that repeat one clip must turn it off (lokinfer: `GenerateRequest::mediaCache`).
+- **On-device runs send the audio, not features or rows** (S4, 2026-12-08): the remote request carries the PCM as a
+  content-addressed blob + rate / channels, and the device runs the whole pipeline (front end, encoder, prefill,
+  decode, post-processing) on the same model folder the Mac uses. One code path on both devices; the old hybrid
+  (graphs on the phone, loop / features / detokenizer on the Mac) tested less than ships. Check memory after the load:
+  weights must be mapped once (lokinfer iPhone: GPU +4.1 GB, process footprint +3 MB).
+- A CLI for an ASR model follows whisper-cli / OpenAI conventions (research-asr-e2e/s4-transcribe-cli.md): any audio
+  format in, `--language auto|NAME`, `--context`, `txt | json | verbose_json` (OpenAI's `{task, language, duration,
+  text, segments}`), machine stats (TTFT / TPOT / RTFx) to a separate file or stream, transcripts alone on stdout.
 - Qwen3-ASR's thinker declares 3-D interleaved mrope, but its position rows are identical (`cumsum(mask) - 1` on all
   three): plain 1-D RoPE positions over text + audio rows, no rope delta.
 
