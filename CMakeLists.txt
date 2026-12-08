@@ -189,10 +189,12 @@ endif()
 if(LOKINFER_BUILD_SPEECH)
 # Speech front end (phase 3: docs/impl-notes/phase3-plan.md): audio -> features -> text (uses the text layer).
 add_library(lokinfer_speech STATIC
-  src/speech/wav.cpp
-  src/speech/resample.cpp
-  src/speech/mel.cpp
-  src/speech/split.cpp
+  src/audio/wav.cpp
+  src/audio/decode.cpp
+  src/audio/resample.cpp
+  src/audio/mel.cpp
+  src/audio/spec.cpp
+  src/audio/split.cpp
   src/speech/asr_text.cpp
   src/speech/speech_to_text.cpp
   src/speech/model_store.cpp
@@ -200,7 +202,7 @@ add_library(lokinfer_speech STATIC
   ${PROJECT_BINARY_DIR}/qwen3asr_package.cpp
 )
 target_include_directories(lokinfer_speech PUBLIC ${PROJECT_SOURCE_DIR}/include)
-target_link_libraries(lokinfer_speech PUBLIC lokinfer_text lokinfer_runtime "-framework Accelerate" "-framework CoreFoundation" "-framework Foundation")
+target_link_libraries(lokinfer_speech PUBLIC lokinfer_text lokinfer_runtime "-framework Accelerate" "-framework AudioToolbox" "-framework CoreFoundation" "-framework Foundation")
 set_source_files_properties(src/speech/download.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 target_compile_options(lokinfer_speech PRIVATE ${LOKI_CORE_FLAGS})
 endif()
@@ -244,6 +246,7 @@ set(LOKINFER_UNIT_TEST_SOURCES
   tests/unit/test_sme2_gemm.cpp
   tests/unit/test_text.cpp
   tests/unit/test_text_jinja.cpp
+  tests/unit/test_audio.cpp
   tests/unit/test_speech.cpp
 )
 

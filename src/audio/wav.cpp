@@ -2,9 +2,9 @@
 #include <cstring>
 #include <fstream>
 
-#include "lokinfer/speech/audio.h"
+#include "lokinfer/audio/audio.h"
 
-namespace lk::speech {
+namespace lk::audio {
 namespace {
 
 uint16_t u16(const uint8_t* p) { return static_cast<uint16_t>(p[0] | (p[1] << 8)); }
@@ -129,4 +129,4 @@ Expected<Wav> readWavFile(const std::string& path) {
   return w;
 }
 
-}  // namespace lk::speech
+}  // namespace lk::audio

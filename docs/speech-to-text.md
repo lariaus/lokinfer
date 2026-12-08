@@ -42,12 +42,16 @@ deltas as tokens arrive), `onProgress` (returns false to cancel), `cancel` (atom
 `truncated`, `cancelled`. `LoadOptions`: `device`, `warmup` (macOS: one 0.5 s pass at load so the first real call
 runs at warm speed). Calls on one `SpeechToText` are serialized.
 
-Lower layers (same library): `audio.h` (WAV reader, downmix, the torchaudio kaiser_best resampler, Qwen / Whisper
-log-mel, quiet-point split), `tokenizer.h` (byte-level BPE decode / encode, streaming decoder, transcription parsing),
+Lower layers (same library): `lokinfer/audio/audio.h`, namespace `lk::audio` (since 2026-12-08; `lokinfer/speech/audio.h`
+re-exports it into `lk::speech`): WAV reader, `readAudioFile` (ExtAudioFile: wav / flac / m4a / mp3), downmix, the
+torchaudio kaiser_best resampler + `ResamplerStream`, the log-mel with its `MelSpec` knobs + `StreamingLogMel` (== batch
+bit for bit after every push), `AudioSpec` (the manifest's `inputs.audio` JSON), the audio-token formula, quiet-point
+split; `tokenizer.h` (byte-level BPE decode / encode, streaming decoder, transcription parsing),
 `model_store.h` (model folders, download), `json.h`.
 
 Python mirror: `lokinfer._lokinfer.speech` (`SpeechToText.load(dir, device)`, `.transcribe(pcm, rate, channels, ...)`,
-`read_wav`, `resample`, `log_mel`, `Tokenizer`, `model_ensure`, ...).
+`read_wav`, `read_audio_file`, `resample`, `log_mel`, `Tokenizer`, `model_ensure`, ...; `lokinfer._lokinfer.audio`: `spec_normalize`,
+`log_mel(x, spec)`, `log_mel_stream`, `resample_stream`).
 
 ## Model folders
 

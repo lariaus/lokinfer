@@ -3,9 +3,9 @@
 #include <algorithm>
 #include <cmath>
 
-#include "lokinfer/speech/audio.h"
+#include "lokinfer/audio/audio.h"
 
-namespace lk::speech {
+namespace lk::audio {
 
 std::vector<size_t> splitQuiet(const float* x, size_t n, size_t maxSamples, size_t searchSamples, size_t window) {
   std::vector<size_t> cuts{0};
@@ -41,4 +41,4 @@ std::vector<size_t> splitQuiet(const float* x, size_t n, size_t maxSamples, size
   return cuts;
 }
 
-}  // namespace lk::speech
+}  // namespace lk::audio

@@ -189,7 +189,8 @@ user-facing deliverable that only needs correctness; its latency improves for fr
 |---|---|---|
 | S0 | done | 2026-12-08: research (4 reports), this plan, details doc "Audio input models", todo items |
 | S1 | done (2026-12-08) | models/qwen3_asr/pipeline_reference.py (offline with context / language; qwen-asr 0.0.6 streaming loop ported line for line); goldens tests/data/audio/qwen3_asr/ (4 offline variants, 8 streaming traces: s10 / s30 / s111 x 2 s (2, 5) and 1 s (4, 5), + s10 auto-lang and context; 1.7 MB, manifest); tests/python/test_audio_reference.py (8, no model); self-check: reruns identical, default request == the existing s10 golden. Short context = 76 tokens, long = 1018. The tts-dictation clip's golden moves to S7 (scenario audio) |
-| S2-S13 | todo | |
+| S2 | done (2026-12-08) | include/lokinfer/audio/ (lk::audio): AudioSpec JSON (unknown keys fail), MelSpec knobs (6 recipes vs transformers), StreamingLogMel + ResamplerStream == batch bit for bit on Mac and iPhone (mel GEMMs in 64-frame blocks aligned to absolute frames: the iPhone's sgemm row bits depend on M), readAudioFile (ExtAudioFile; mp3 LAME delay trim) vs ffmpeg. Shared MTLBuffer moved to S3. Tests: tests/unit/test_audio.cpp, tests/python/test_audio_frontend.py. scripts/ios_test.sh now reads the device JUnit report |
+| S3-S13 | todo | |
 
 ## Ladder (S12): one row per rung
 

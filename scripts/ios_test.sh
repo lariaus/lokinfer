@@ -15,5 +15,24 @@ xcodebuild -project $BUILD/lokinfer.xcodeproj -scheme LokiHost -configuration Re
   -destination "id=$UDID" -allowProvisioningUpdates -quiet build
 APP=$(find $BUILD -path "*Release-iphoneos/LokiHost.app" -maxdepth 4 | head -1)
 xcrun devicectl device install app --device "$UDID" "$APP" >/dev/null
+START=$(date -u +%s)
 xcrun devicectl device process launch --device "$UDID" --console --terminate-existing \
   "$BUNDLE" -- --run-tests "$@"
+# The verdict comes from the JUnit report the host writes, not the console: the console stream can stop early
+# (2026-12-08: it ended at a failing test's header and the script exited 0 with 2 failures on the phone).
+JUNIT=$(mktemp -t lokinfer_junit).xml
+xcrun devicectl device copy from --device "$UDID" --domain-type appDataContainer --domain-identifier "$BUNDLE" \
+  --source Documents/lokinfer_tests.junit.xml --destination "$JUNIT" >/dev/null
+python3 - "$JUNIT" "$START" <<'PY'
+import sys, xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+s = ET.parse(sys.argv[1]).getroot().find("testsuite")
+ts = datetime.strptime(s.get("timestamp"), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+if ts < int(sys.argv[2]) - 120:  # device and Mac clocks agree to well under that
+    sys.exit(f"JUnit report on the device is from {s.get('timestamp')}, before this launch: the run crashed or never started")
+bad = [(c.get("name"), (f.text or "").strip()) for c in s.iter("testcase") for f in list(c.iter("failure")) + list(c.iter("error"))]
+print(f"JUnit (device): {s.get('tests')} assertions / tests, {s.get('failures')} failures, {s.get('errors')} errors")
+for name, text in bad:
+    print(f"FAILED: {name}\n{text}\n")
+sys.exit(1 if bad or s.get("failures") not in ("0", None) or s.get("errors") not in ("0", None) else 0)
+PY

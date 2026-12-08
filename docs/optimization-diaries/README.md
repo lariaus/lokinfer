@@ -78,5 +78,6 @@ exists. An entry is written right after the experiment's decision, not at the en
 | [llama3-mxfp8-iphone-gpu.md](llama3-mxfp8-iphone-gpu.md) | Llama 3.2 3B MXFP8 (MLX microscaling), iPhone GPU (port 2026-11-28) |
 | [llama3-mxfp4-iphone-gpu.md](llama3-mxfp4-iphone-gpu.md) | Llama 3.2 3B MXFP4 (MLX microscaling), iPhone GPU (port 2026-11-28) |
 | [pipeline-tokenizer.md](pipeline-tokenizer.md) | E2E pipeline: the tokenizer (shared across models) |
+| [pipeline-audio-frontend.md](pipeline-audio-frontend.md) | E2E pipeline: the audio front end (decode, resample, log-mel, streaming) |
 | [llama3-8b-e2e-f16-mac-gpu.md](llama3-8b-e2e-f16-mac-gpu.md) | Llama 3.1 8B f16 E2E pipeline, Mac GPU |
 | [llama3-1b-e2e-f16-iphone-gpu.md](llama3-1b-e2e-f16-iphone-gpu.md) | Llama 3.2 1B f16 E2E pipeline, iPhone GPU |

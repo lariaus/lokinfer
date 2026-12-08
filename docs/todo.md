@@ -19,7 +19,7 @@ docs/worklog.md.
 - Done since: Llama 3 Q4_K_M GGUF port (F, 2026-11-28: ahead of llama.cpp on all 16 cases; archive).
 - Llama 3 MXFP8 (G) + MXFP4 (H) done 2026-11-28 (iPhone; archive).
 - Done since: v0.0.3 full test + tag (T, 2026-12-08) and the embedding options (E, 2026-12-08: LOKINFER_MODELS, next tag); both archived.
-- **Now (2026-12-08): Qwen3-ASR E2E audio pipeline (S)**, plan docs/impl-notes/qwen3-asr-e2e-plan.md. S0 + S1 done; S2 (generic audio front end) next.
+- **Now (2026-12-08): Qwen3-ASR E2E audio pipeline (S)**, plan docs/impl-notes/qwen3-asr-e2e-plan.md. S0-S2 done; S3 (pipeline integration: audio segments in lk::text) next.
 - **L (Llama 3 E2E pipeline) COMPLETE, user-approved**: Mac 8B accepted 2026-12-06/07; iPhone 1B E2E approved
   2026-12-07 ("iphone 1B end to end approved complete": L1 closed, L2 19 / 19 #1, L3 12 / 12 #1). Archived off the dashboard. The old v0.0.3 full test on main (T) was DROPPED
   (user, 2026-12-06: main is too stale after the MLX removal; one branch only): when L is done, the full test + commit
@@ -701,15 +701,15 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
   - [x] goldens tests/data/audio/qwen3_asr/: offline ids per scenario clip + ctx-short / ctx-long / auto-lang; live traces 3 clips x 2 chunk sizes
   - [x] self-check: reference reproduces itself; traces match a second run; manifest
   - done 2026-12-08: pipeline_reference.py + 12 goldens (1.7 MB) + test_audio_reference.py (8 passed); reruns identical; default request == existing s10 golden; tts-dictation golden moved to S7
-- [ ] S2 Generic audio front end (spec, incremental mel, decoder) (~6 h)
+- [x] S2 Generic audio front end (spec, incremental mel, decoder) (~6 h; took ~4 h)
   - Search online first: HF WhisperFeatureExtractor + Qwen3ASR feature extractor, NeMo FilterbankFeatures, kaldi-native-fbank, llama.cpp mtmd-audio (ideas), ExtAudioFile docs + forum issues, speexdsp / soxr streaming resampler designs
   - gate: mel vs HF <= 3e-5 on every clip + edge lengths
-  - [ ] include/lokinfer/audio/: AudioSpec JSON schema (log-mel; fbank / raw later)
-  - [ ] streaming Resampler push() (== one-shot)
-  - [ ] IncrementalLogMel: raw log-mel cache + lazy whole-input max clamp (== batch, bit-exact at every split)
-  - [ ] ExtAudioFile decoder (m4a / mp3 / flac / wav) vs ffmpeg PCM
-  - [ ] features in a shared MTLBuffer (zero copy)
-  - [ ] unit tests (Mac + iPhone)
+  - [x] include/lokinfer/audio/: AudioSpec JSON schema (log-mel knobs: window, center / pad, power, mel scale + norm, log, Whisper norm; unknown keys fail; fbank / raw later)
+  - [x] streaming ResamplerStream push() / finish() (== one-shot bit-exact, 6 rates x 3 push patterns; fixed-order double-accumulated dot)
+  - [x] StreamingLogMel: raw log-mel cache of the stable frames + lazy whole-input max clamp (== batch bit-exact after every push, 6 patterns + a late loud click)
+  - [x] ExtAudioFile decoder readAudioFile (wav / flac / m4a / mp3, mono + stereo) vs ffmpeg PCM (mp3 LAME delay / padding trim; ffmpeg AAC with -aac_pns 0)
+  - [x] features in a shared MTLBuffer (zero copy): moved to S3 (the buffer belongs to the MediaEncoder stage)
+  - [x] unit tests (Mac + iPhone): tests/unit/test_audio.cpp (3307 assertions with [speech], green on Mac + iPhone after the aligned fixed-shape GEMM blocks) + tests/python/test_audio_frontend.py (54)
 - [ ] S3 Pipeline integration: audio segments in lk::text (Mac) (~10 h)
   - Search online first: vLLM multimodal processors (placeholder ranges, PromptUpdate), llama.cpp mtmd chunk API (ideas), HF Qwen3ASR processor + chat template
   - gate: offline goldens ids == reference (near-tie rule); old test_speech_* green unchanged

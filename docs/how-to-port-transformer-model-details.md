@@ -5501,6 +5501,24 @@ PCM (any rate / channels) -> condition (downmix, gain) -> resample (16 kHz) -> f
 - File decoding: ExtAudioFile (AudioToolbox, callable from C++) decodes m4a / mp3 / flac / wav to float on Mac and
   iPhone. Microphone capture stays in the app (AVAudioEngine tap ~100 ms floor; RemoteIO / AUHAL for less); the
   library takes PCM pushes at any rate.
+- **Streaming features equal to batch, bit for bit** (lokinfer S2, 2026-12-08: `StreamingLogMel`, `ResamplerStream`;
+  tests/unit/test_audio.cpp runs it on Mac and iPhone): (1) a frame is final once its whole window lies inside the
+  samples so far *and* the input is past the minimum-length pad: `f * hop + n_fft - n_fft/2 <= n` and
+  `n >= min_samples` (the center reflect pad of the right edge changes the last frames; the zero pad to min_samples
+  changes all of them). Cache those raw rows, recompute only the edge rows per update, apply the max clamp last.
+  (2) The per-frame DFT and mel GEMMs must give the same bits for a row whatever call it is in. Accelerate's sgemm
+  did on the M2 Max, **not on the iPhone** (same row, different M -> different bits; caught by the on-device unit
+  test). Robust on any BLAS: run every GEMM at one fixed shape (64-row blocks aligned to absolute frame indices,
+  unused rows zero) and the elementwise vForce log on the whole block; costs +5..19 % on a ~2 ms step. (3) A polyphase resampler stream equals one-shot only if each output's dot product has a fixed summation
+  order (no vectorized reduction whose split depends on the call's length): lokinfer sums 4 interleaved double
+  accumulators `(a0 + a1) + (a2 + a3)`, which also keeps the error vs torchaudio under 2e-7 (a fixed-order float sum gave 2.2e-7). Emit an output
+  once all its taps have arrived; keep only the input still needed.
+- Decoder gotchas (ExtAudioFile vs ffmpeg PCM): mp3 written by LAME / ffmpeg carries its encoder delay and padding in
+  the LAME / "Lavc" Xing tag (12-bit delay + 12-bit padding, 21 bytes after the tag); Core Audio ignores it for these
+  files (PacketTableInfo fails), so parse it and trim, else the PCM is shifted by the encoder delay (typically 1105 samples). ffmpeg's AAC encoder
+  uses perceptual noise substitution by default: decoders fill those bands with different random noise, so ffmpeg-
+  encoded m4a never matches across decoders (encode test files with `-aac_pns 0`, or with afconvert); the first
+  ~0.4 s also differs (priming handling). With those, wav / flac match ffmpeg exactly, m4a <= 1e-6, mp3 <= 1e-4.
 
 ### Encoder
 
@@ -5565,6 +5583,11 @@ PCM (any rate / channels) -> condition (downmix, gain) -> resample (16 kHz) -> f
   flash attention (issue #213): use the transformers model as the reference on Apple machines.
 - Long audio hangs in a baseline -> its default chunking (mlx-audio-swift 1200 s: issue #249; use 60 s).
 - "tok/s" from a baseline is total-time based (mlx-audio), not a decode rate: time it with our own stamps.
+- Streaming features differ from batch only in the last few frames -> a frame was cached before its window (or the
+  min-length pad) was complete. Differ by 1 ulp at random rows, on one device only -> the BLAS or the resampler
+  reduction order depends on the call's shape (iPhone Accelerate sgemm: yes; M2 Max: no).
+- A decoded mp3 is shifted by about a thousand samples vs ffmpeg -> the LAME gapless tag was ignored. m4a differs everywhere
+  between decoders -> the file was encoded with ffmpeg's default PNS.
 
 ## Overall planning / implementation process
 

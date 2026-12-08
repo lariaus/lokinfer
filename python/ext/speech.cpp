@@ -6,9 +6,11 @@
 #include <nanobind/stl/vector.h>
 #include <nanobind/stl/shared_ptr.h>
 
+#include <cstring>
 #include <stdexcept>
 
 #include "lokinfer/speech/audio.h"
+#include "lokinfer/text/json.h"
 #include "lokinfer/speech/tokenizer.h"
 #include "lokinfer/speech/speech_to_text.h"
 #include "lokinfer/speech/model_store.h"
@@ -97,6 +99,60 @@ void bindSpeech(nb::module_& parent) {
      "16 kHz mono float32 -> (valid frames F, features float32 [chunks, n_mels, pad_frames])");
 
   m.def("qwen_audio_tokens", &speech::qwenAudioTokens);
+  m.def("read_audio_file", [](const std::string& path) { return wavTuple(take(audio::readAudioFile(path))); },
+        "any file the platform decodes -> (rate, float32 [frames, channels])");
+
+  // ---- generic audio front end (lk::audio, Qwen3-ASR E2E plan S2) -----------------------------------------------------
+  nb::module_ a = parent.def_submodule("audio", "generic audio front end: AudioSpec, log-mel (batch + streaming), "
+                                                "streaming resampler, file decoding");
+  auto specFrom = [](const std::string& js) {
+    auto v = take(json::parse(js));
+    return take(audio::AudioSpec::fromJson(v));
+  };
+  a.def("spec_normalize", [specFrom](const std::string& js) { return json::dump(specFrom(js).toJson(), -1); },
+        "AudioSpec JSON -> the full spec with every default filled in (fails on unknown keys / unsupported values)");
+  a.def("log_mel", [specFrom](F32In x, const std::string& spec) {
+    audio::AudioSpec sp = specFrom(spec);
+    audio::MelExtractor ex(sp.mel);
+    audio::Features f = ex.extract(x.data(), x.size());
+    const int frames = f.frames, chunks = f.chunks, M = sp.mel.nMels, P = sp.mel.padFrames;
+    return nb::make_tuple(frames, toNumpy(std::move(f.data), {static_cast<size_t>(chunks), static_cast<size_t>(M),
+                                                              static_cast<size_t>(P)}));
+  }, nb::arg("x"), nb::arg("spec") = "{}");
+  a.def("log_mel_stream", [specFrom](F32In x, const std::vector<size_t>& pushes, const std::string& spec) {
+    // pushes x in the given sizes (the rest at the end) and returns the features after the last push plus, for every
+    // push, whether its features equal a batch extract of the samples so far bit for bit (and the cached row count)
+    audio::AudioSpec sp = specFrom(spec);
+    auto ex = std::make_shared<audio::MelExtractor>(sp.mel);
+    audio::StreamingLogMel st(ex);
+    nb::list checks;
+    size_t at = 0;
+    auto step = [&](size_t n) {
+      st.push(x.data() + at, n);
+      at += n;
+      audio::Features a1 = st.features(), b1 = ex->extract(x.data(), at);
+      const bool same = a1.frames == b1.frames && a1.data.size() == b1.data.size() &&
+                        std::memcmp(a1.data.data(), b1.data.data(), a1.data.size() * sizeof(float)) == 0;
+      checks.append(nb::make_tuple(at, same, st.cachedFrames()));
+    };
+    for (size_t n : pushes) step(std::min(n, x.size() - at));
+    if (at < x.size()) step(x.size() - at);
+    return checks;
+  }, nb::arg("x"), nb::arg("pushes"), nb::arg("spec") = "{}");
+  a.def("resample_stream", [](F32In x, int fromRate, int toRate, const std::vector<size_t>& pushes) {
+    audio::ResamplerStream rs(take(audio::Resampler::create(fromRate, toRate)));
+    std::vector<float> out;
+    size_t at = 0;
+    for (size_t n : pushes) {
+      n = std::min(n, x.size() - at);
+      rs.push(x.data() + at, n, out);
+      at += n;
+    }
+    if (at < x.size()) rs.push(x.data() + at, x.size() - at, out);
+    rs.finish(out);
+    const size_t n = out.size();
+    return toNumpy(std::move(out), {n});
+  }, "pushes x in the given sizes, then finish(): the stream's whole output");
 
   m.attr("Tokenizer") = parent.attr("text").attr("Tokenizer");  // moved to the text layer (same class)
   m.def("transcription_only", [](const std::string& text, bool fix) { return speech::transcriptionOnly(text, fix); },

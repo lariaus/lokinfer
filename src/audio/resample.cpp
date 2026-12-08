@@ -11,9 +11,9 @@
 #include <mutex>
 #include <numeric>
 
-#include "lokinfer/speech/audio.h"
+#include "lokinfer/audio/audio.h"
 
-namespace lk::speech {
+namespace lk::audio {
 namespace {
 
 // Modified Bessel function of the first kind, order 0 (power series; converges fast for the |x| <= ~15 used here).
@@ -94,26 +94,40 @@ size_t Resampler::taps() const {
   return n;
 }
 
+float Resampler::output(const float* x, int64_t base, size_t n, size_t m) const {
+  // torchaudio: pad (width, width + orig), conv1d with stride orig -> outputs [n_out_periods, new]. Output
+  // m = q * new + j reads padded input q * orig + k for the kept k of phase j, i.e. input index q * orig + k - width.
+  // x holds input samples [base, n).
+  const size_t q = m / static_cast<size_t>(new_), j = m % static_cast<size_t>(new_);
+  const Phase& p = phases_[j];
+  const int64_t s0 = static_cast<int64_t>(q) * orig_ + p.first - width_;
+  const int64_t len = static_cast<int64_t>(p.taps.size());
+  const int64_t skip = s0 < 0 ? -s0 : 0;
+  const int64_t end = std::min<int64_t>(len, static_cast<int64_t>(n) - s0);  // past the input: zero padding
+  if (end <= skip) return 0.0f;
+  const float* xs = x + (s0 + skip - base);
+  const float* t = p.taps.data() + skip;
+  const int64_t cnt = end - skip;
+  // four interleaved partial sums, then a fixed combine (the order never depends on where x lives or on the length)
+  double a0 = 0, a1 = 0, a2 = 0, a3 = 0;  // double sums: closer to torchaudio's f64 result than vDSP_dotpr was
+  int64_t i = 0;
+  for (; i + 4 <= cnt; i += 4) {
+    a0 += static_cast<double>(xs[i]) * t[i];
+    a1 += static_cast<double>(xs[i + 1]) * t[i + 1];
+    a2 += static_cast<double>(xs[i + 2]) * t[i + 2];
+    a3 += static_cast<double>(xs[i + 3]) * t[i + 3];
+  }
+  for (; i < cnt; ++i) a0 += static_cast<double>(xs[i]) * t[i];
+  return static_cast<float>((a0 + a1) + (a2 + a3));
+}
+
 std::vector<float> Resampler::process(const float* x, size_t n) const {
   if (from_ == to_) return std::vector<float>(x, x + n);
-  // torchaudio: pad (width, width + orig), conv1d with stride orig -> outputs [n_out_periods, new], truncated to
-  // ceil(new * n / orig). Output m = q * new + j reads padded input q * orig + k for the kept k of phase j.
   const size_t outLen = static_cast<size_t>(std::ceil(static_cast<double>(new_) * static_cast<double>(n) / orig_));
   std::vector<float> y(outLen);
-  const int64_t W = width_;
+  float* yp = y.data();
   auto range = [&](size_t m0, size_t m1) {
-    for (size_t m = m0; m < m1; ++m) {
-      const size_t q = m / static_cast<size_t>(new_), j = m % static_cast<size_t>(new_);
-      const Phase& p = phases_[j];
-      // padded index s = q * orig + first + i  ->  input index s - W
-      const int64_t s0 = static_cast<int64_t>(q) * orig_ + p.first - W;
-      const int64_t len = static_cast<int64_t>(p.taps.size());
-      const int64_t skip = s0 < 0 ? -s0 : 0;
-      const int64_t end = std::min<int64_t>(len, static_cast<int64_t>(n) - s0);  // past the input: zero padding
-      float acc = 0.0f;
-      if (end > skip) vDSP_dotpr(x + s0 + skip, 1, p.taps.data() + skip, 1, &acc, static_cast<vDSP_Length>(end - skip));
-      y[m] = acc;
-    }
+    for (size_t m = m0; m < m1; ++m) yp[m] = output(x, 0, n, m);
   };
   // Independent outputs: blocks of 1 s (16k outputs) across the cores for long inputs (44.1 kHz costs ~2 ms per
   // second of audio on one core).
@@ -126,6 +140,43 @@ std::vector<float> Resampler::process(const float* x, size_t n) const {
                    ^(size_t b) { range(b * kBlock, std::min(outLen, (b + 1) * kBlock)); });
   }
   return y;
+}
+
+ResamplerStream::ResamplerStream(std::shared_ptr<const Resampler> r) : r_(std::move(r)) {}
+
+void ResamplerStream::push(const float* x, size_t n, std::vector<float>& out) {
+  if (r_->from_ == r_->to_) {
+    out.insert(out.end(), x, x + n);
+    n_ += n;
+    return;
+  }
+  buf_.insert(buf_.end(), x, x + n);
+  n_ += n;
+  const Resampler& r = *r_;
+  for (;; ++next_) {
+    const size_t q = next_ / static_cast<size_t>(r.new_), j = next_ % static_cast<size_t>(r.new_);
+    const Resampler::Phase& p = r.phases_[j];
+    const int64_t s0 = static_cast<int64_t>(q) * r.orig_ + p.first - r.width_;
+    if (s0 + static_cast<int64_t>(p.taps.size()) > static_cast<int64_t>(n_)) break;  // taps not all here yet
+    out.push_back(r.output(buf_.data(), base_, n_, next_));
+  }
+  // drop input no future output reads: outputs >= next_ start at or after period q's first sample - width
+  const int64_t keep = static_cast<int64_t>(next_ / static_cast<size_t>(r.new_)) * r.orig_ - r.width_;
+  if (keep - base_ > 65536) {
+    buf_.erase(buf_.begin(), buf_.begin() + (keep - base_));
+    base_ = keep;
+  }
+}
+
+void ResamplerStream::finish(std::vector<float>& out) {
+  if (r_->from_ != r_->to_) {
+    const Resampler& r = *r_;
+    const size_t outLen = static_cast<size_t>(std::ceil(static_cast<double>(r.new_) * static_cast<double>(n_) / r.orig_));
+    for (; next_ < outLen; ++next_) out.push_back(r.output(buf_.data(), base_, n_, next_));
+  }
+  buf_.clear();
+  base_ = 0;
+  n_ = next_ = 0;
 }
 
 Expected<std::vector<float>> toModelInput(const float* pcm, size_t frames, int rate, int channels) {
@@ -150,4 +201,4 @@ Expected<std::vector<float>> toModelInput(const float* pcm, size_t frames, int r
   return r->process(mono.data(), mono.size());
 }
 
-}  // namespace lk::speech
+}  // namespace lk::audio
