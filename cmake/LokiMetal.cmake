@@ -49,6 +49,10 @@ function(loki_add_metallib target)
     list(APPEND flags -I${d})
   endforeach()
   set(airs)
+  # Created at configure time: Ninja makes output directories itself, the Makefile generator does not (a consumer
+  # building with Unix Makefiles failed with "unable to open output file .../metal/macosx/*.air", 2026-12-08).
+  # Guarded by tests/python/test_cmake_makefiles.py.
+  file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/metal/${LOKI_METAL_SDK})
   foreach(src IN LISTS A_SOURCES)
     get_filename_component(abs ${src} ABSOLUTE)
     loki_check_no_mlx(${abs})
