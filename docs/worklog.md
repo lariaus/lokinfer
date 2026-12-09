@@ -2291,3 +2291,10 @@ Night (phone back, autonomous):
 - 2026-12-09 22:25 S10: tiered attention rule set (g2 packed wins 150-1167); prefill rerun queued.
 - 2026-12-09 22:28 S10: attention rerun under the tiered rule running (batch 1: 44-92 rows 0.74-0.90).
 - 2026-12-09 22:39 S10: 784 / 793 (attention band cleared).
+- 2026-12-09 22:46 S10: fused norm + dense head kernel staged (cert group).
+- 2026-12-09 22:49 S10: verify pass queued (gated on verify.go after the arm decisions).
+- 2026-12-09 22:59 S10: encoder BK16 big tile set.
+- 2026-12-09 23:06 S10: tile arms done; qkv 1872 needs kernel work if verify keeps it > 1.
+- 2026-12-09 23:16 S10: qkv 1872 root cause found; config arm queued.
+- 2026-12-09 23:23 S10: dense head v2 staged; enc profile flagged for S11.
+- 2026-12-09 23:31 S10: qkv 1872 flipped (min rows 1900); options committed.

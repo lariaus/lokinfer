@@ -1,6 +1,8 @@
 {
  "_comment": "Tuned runtime settings per device (docs/runtime.md 'Runtime options'; keys: lokinfer.runtime_settings()). Empty = the built-in defaults. Each entry says why with a '_why' key.",
  "mac-gpu": {
+  "encoder:f16.steel_big": "64x64x16_2x2",
+  "_why_encoder:f16.steel_big": "2026-12-09 (S10 L1 Mac; MLX picks 64x64x16 2x2 for big GEMMs on the M2 Max): the encoder's big tile (>= 8192 rows: only the 20-min offline call, 15597 rows; 1024-8191 rows keep the 64x32x32 mid tile) on BK 16. Row-major arms, kernel / kernel vs mlx-qwen3-asr at 15597 rows: fc2 0.985 -> 0.974, o 1.005 -> 0.993, proj2 1.025 -> 1.013; 1455 rows unchanged.",
   "f16.swiglu_il": "64x64x32_2x2",
   "_why_f16.swiglu_il": "2026-12-09 (S10 L1 Mac): Qwen still ran the two-loop fused gate|up kernel (A read twice) above its 160-row split; gate|up lost at 1872 / 2048 rows (1.017 / 1.008 vs MLX). Llama's interleaved loader (one accumulator set, A read once; models/llama3 _why_f16.swiglu_il) moved Llama 2048 rows 1.013 -> 0.958. Same LM width (N 2 x 6144 vs 2 x 14336, K 2048 vs 4096). Scored by the L1 sweep (bench/l1/run_cells.py).",
   "f16.attn_own": "keys<=128:rep2mh; keys<=230:g2_sg4_lzflfhv; keys<=420:g2_sg8_lzflfhv; keys<=1536:g2_sg4_lzflfhv; *:rep2mh",
@@ -27,8 +29,8 @@
   "_why_f16.steel_splitk": "2026-11-13 (I4.48, after f16.steel_shift_m): split K into 2 / 4 float slices + reduce (MLX's rule) when the 32x32 grid has fewer than 1024 threadgroups and K >= max(M, N) (o / down at small M): prefill T = 50 / 90 / 149 / 401 -4.2 / -1.2 / -2.4 / -1.2 % median (process-level A/B, cooled, 2 rounds; 512: -3.9 / +0.4 / -2.2 / 0.0 %); before the shift it showed no gain",
   "f16.lm_head_ks": "4x2",
   "_why_f16.lm_head_ks": "2026-11-13 (I4.48): K-split LM head (lk_f16o_lm_head_ks, the gemv_ks structure with float logits) vs lk_f16o_lm_head (4 rows per simdgroup over all of D): decode C = 480 / 1882 -0.8 / -0.9 % median (process-level A/B, cooled, 2 rounds; 8x1 the same)",
-  "f16.steel_big_min_rows": "1536",
-  "_why_f16.steel_big_min_rows": "2026-11-14 I4.56 (case A/B, cooled, 3 rounds): the LM prefill uses the 32x32 tile below 1536 rows: prefill 111 s (1473 rows) -5.0 % (median and best); the 1872 / 2048-row chunks of prefill 300 s stay on 64x64 (32x32 there: best call -2 % but median +5 % under sustained load)",
+  "f16.steel_big_min_rows": "1900",
+  "_why_f16.steel_big_min_rows": "2026-12-09 (S10 L1 Mac; was 1536): LM rows 1536-1899 (only 1872 among the traced shapes) back on the 32x32 tile: at 1872 the 64x64 tile ran the unaligned steel build (M % 64 != 0; 69 vs 62 GPRs: 704 vs 832 threads per core) in every threadgroup although shift_m makes each tile full. Row-major arms, kernel / kernel vs mlx-qwen3-asr at 1872 rows: qkv 1.010 -> 0.971, o 0.985 -> 0.926, down 0.983 -> 0.923, gate|up 0.970 -> 0.972 (its own path). Earlier history: 1536 from the 2026-11 Llama-derived tuning.",
   "encoder:f16.steel_big_min_rows": "1024",
   "encoder:f16.steel_mid_max_rows": "8192",
   "_why_encoder:f16.steel_mid_max_rows": "2026-12-09 S10 Mac L1 scorecard (chained GPU time vs MLX 0.32.5, ab_gpu_time.py CHAIN 16): encoder GEMMs with 1024..8191 rows and N >= 1024 run the 64x32x32 mid tile (was the 32x32 tile below 8192 rows): at 1455 / 3902 rows qkv 1.023 / 0.525 -> 0.992 / 0.506, fc1 1.011 / 1.035 -> 0.975 / 0.994, proj2 1.007 -> 0.957 / 0.988, o 0.946 / 0.961, fc2 0.938 / 0.942, proj1 0.971 / 0.966 (every op wins); arms raced: 64x64x32 from 1024 rows (qkv 1455 1.001), 64x64x16 (1.010), small 64x64x16 (1.015); >= 8192 rows keep the 64x64 tile below",

@@ -978,6 +978,16 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
       - 2026-12-09 22:25 prefill attention: tuned g2 packed kernels win 150-1167 rows (0.84-0.95 kernel / kernel); tiered f16.attn_own rule set; all 87 prefill cells rerun under it (queued)
       - [ ] encoder window attention 3902 (1.010, self-check 0.29): verify first (median pass); if real: single-pass window kernel or RB = 2 (research 22:35; attention is ~11 % of the pair at 3902)
       - 2026-12-09 22:39 784 / 793: LM attention 95 / 95 under the tiered rule (24 flipped); 9 left
+      - [ ] 2026-12-09 22:46 cert head + final norm: profile 3.16 ms (screen + rescore) vs MLX dense ~2.5 ms; cert_dense alone 0.96-1.07 and it would break the fused-norm graph -> staged lk_f16o_lm_head_ks_rms (dense head with the norm folded in, same rounding) + test + race on real rows (dense_rms_apply.sh)
+        - Search online first: done (Llama 2026-12-03 cert_dense finding, MLX gemv.h layout for the head shapes)
+      - 2026-12-09 22:52 LM qkv big rows: swizzle / 128x64 no gain (1872 1.006-1.13); BK16 + 48x48 racing; then median verify pass (gated)
+      - 2026-12-09 22:59 encoder 15597 rows: encoder:f16.steel_big 64x64x16_2x2 set (BK16, MLX's choice: fc2 0.974, o 0.993, proj2 1.013 kernel / kernel); verify pass decides proj2
+      - 2026-12-09 23:06 LM qkv 1872: no tile option fixes the ~1 % tie (swizzle, 128x64, BK16, 48x48 all equal or worse); kernel-side candidates queued behind the verify median
+      - 2026-12-09 23:16 LM qkv 1872: root cause = unaligned steel build at 1872 (69 vs 62 GPRs) though shift_m makes tiles full; config arm steel_big_min_rows 1900 queued; kernel fix (aligned twin under shift_m) in reserve
+        - Search online first: done (research agent: MLX matmul.cpp align_M function constants, our f16_fused.metal:71-145)
+      - 2026-12-09 23:23 cert group: dense head 8x2 0.989 (plain op); fused norm + dense v1 correct but 2.4-8.5x (norm re-summed per simdgroup) -> v2 (norm row once, then dense head) staged + raced next; decode GEMVs both win (qkv 0.826, gate|up 0.867)
+      - [ ] S11 first item: enc 300s profile shows 5.3 s e2e vs 144 ms GPU busy (harness or real)
+      - 2026-12-09 23:31 LM qkv 1872 flipped: f16.steel_big_min_rows 1900 (qkv 0.971, o 0.926, down 0.923); encoder BK16 big tile set; committed
       - [ ] 2026-12-09 21:20 fix the 47 losers by group: Llama-vs-Qwen option diff candidates + staged kernels, one multi-arm recording per group (ARMS mode), kernel patches applied between recordings (emb vectorized staged)
         - Search online first: done for attention (19:35) and GEMM tiles (research agents); emb / addpos: MLX gather / binary vectorized loads
       - [ ] staged (apply after the sweep: scratchpad patch2/apply_and_rerun.sh): addpos vectorized 8 halves / thread (loser 1.2-3.2x at 30-1200 chunks: scalar kernel ~106 GB/s); Qwen decode attention one split -> direct write, no combine dispatch (loser 1@64 1.51, 1@256 1.32; Llama's rope_kv op already does it)
