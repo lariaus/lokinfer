@@ -5474,6 +5474,26 @@ perf/qwen3-asr-shapes.json). Hand-derived lists miss the encoder windowing, chun
 prefills; a trace cannot. Live scenarios can be traced without 1x pacing when each push computes its update
 synchronously (same chunk schedule, minutes instead of the clip length).
 
+Racing that list against the reference (Qwen3-ASR S10, 2026-12-09):
+- Write the reference side of each race from the reference engine's own model code, not from a generic matmul: e.g.
+  mlx-qwen3-asr runs the encoder's q / k / v as three separate biased Linears (addmm), erf GELU, fc2 + residual + an
+  f16 clip, and runs ALL windows in one dense block-masked call below 20 windows but per-window segments above. Our
+  fused / batched kernels race that exact work at our traced M.
+- Score by GPU time, not wall time: both engines interleaved in one process, ours from command-buffer timestamps, the
+  reference's from a Metal System Trace of the same process (bench/external/ab_gpu_time.py; self-check: our blocks in
+  the trace / our own timestamps = 1.000). Wall time carries ~0.1 ms of host overhead per call, and N independent calls
+  per evaluation let MLX overlap kernels: both bias short calls (qkv at 50 rows read 1.08 by wall time with 8
+  independent calls, 0.85 by GPU time). Decode-size calls: CHAIN dependent calls in one graph.
+- Short calls (< ~0.5 ms) must be chained (16 dependent calls in one graph / one evaluation): with a sync after every
+  call the GPU never leaves its low clock state and the time stops scaling with the work (Qwen3-ASR encoder qkv: 306 us
+  at 104 rows, 316 us at 383; "losing" x1.31 single, winning 0.66 chained). Check: time ~ work across rows, per-pair
+  spread < ~5 %; else chain. Dependencies without shape tricks: residual ops chain through the residual input, others
+  through a zero-cost view of the output's first M x K elements (both engines the same way).
+- Before writing a new race tool, open the previous model's scorecard doc (e.g. llama3-8b-mac-l1-scorecard.md) and
+  reuse its tool and method section; generalize the tool (MODEL env) instead of starting over.
+- Model runtime options can be scoped per graph ("encoder:f16.x"); a single-op race compiles one graph, so drop the
+  scoped keys (or apply the matching scope) before passing the options.
+
 ### Pipeline shape
 
 ```

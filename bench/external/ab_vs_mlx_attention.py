@@ -6,6 +6,7 @@ Setup (once): a scratch venv with BOTH mlx and our editable build -- `uv venv --
 `uv pip install --python <dir>/bin/python mlx==0.32.5 numpy scikit-build-core`; copy .venv's
 _editable_skbc_lokinfer.{pth,py} into <dir>'s site-packages. MLX stays a separate library: nothing of it runs inside
 lokinfer.  usage: <dir>/bin/python bench/external/ab_vs_mlx_attention.py "512:0,2048:6144" sg8_lzflf [BLOCKS]
+Qwen3-ASR LM (16 q / 8 kv heads, shipped options): MODEL=qwen3_asr HQ=16 HKV=8 ... "247:0,1:2000" model
 Long shapes (2048 @ 6144: ~28 calls per 1 s block) need longer blocks (BLOCK_S=3) and >= 12 blocks.
 Short shapes (<= 256 rows): CHAIN=32 (dependent calls in one evaluation / one compiled graph) so per-call host overhead
 (~0.1 ms) does not dominate the kernel time; reported times are per call."""
@@ -18,17 +19,21 @@ from lokinfer.ops import f16_gpu as F
 shapes, variant = sys.argv[1], sys.argv[2]
 blocks = int(sys.argv[3]) if len(sys.argv) > 3 else 10
 block_s = float(os.environ.get("BLOCK_S", "1.0"))
+HQ, HKV = int(os.environ.get("HQ", "32")), int(os.environ.get("HKV", "8"))  # heads (Llama 3 8B 32/8; Qwen3-ASR LM 16/8), head dim 128
+# variant "model": the model's shipped runtime options (MODEL=qwen3_asr | llama3; scoped "encoder:" keys and model.* dropped)
+model_opts = {k: v for k, v in lk.runtime_options(os.environ.get("MODEL", "llama3"), "mac-gpu").items()
+              if not k.startswith("model.") and ":" not in k} if variant == "model" else {}
 chain = int(os.environ.get("CHAIN", "1"))  # dependent calls per timed call (host overhead amortized; times are per call)  # seconds per block (long shapes: 3 s for ~80 calls per block)
 for sh in shapes.split(","):
     t, pos = (int(v) for v in sh.split(":")); cap = pos + t
     rng = np.random.default_rng(0)
-    qn = (rng.standard_normal((t, 4096)) * 0.5).astype(np.float16)
-    kn = (rng.standard_normal((cap, 1024)) * 0.5).astype(np.float16)
-    vn = (rng.standard_normal((cap, 1024)) * 0.5).astype(np.float16)
+    qn = (rng.standard_normal((t, HQ * 128)) * 0.5).astype(np.float16)
+    kn = (rng.standard_normal((cap, HKV * 128)) * 0.5).astype(np.float16)
+    vn = (rng.standard_normal((cap, HKV * 128)) * 0.5).astype(np.float16)
     # MLX layout [1, heads, seq, hd]
-    mq = mx.array(qn.reshape(t, 32, 128).transpose(1, 0, 2)[None])
-    mk = mx.array(kn.reshape(cap, 8, 128).transpose(1, 0, 2)[None])
-    mv = mx.array(vn.reshape(cap, 8, 128).transpose(1, 0, 2)[None]); mx.eval(mq, mk, mv)
+    mq = mx.array(qn.reshape(t, HQ, 128).transpose(1, 0, 2)[None])
+    mk = mx.array(kn.reshape(cap, HKV, 128).transpose(1, 0, 2)[None])
+    mv = mx.array(vn.reshape(cap, HKV, 128).transpose(1, 0, 2)[None]); mx.eval(mq, mk, mv)
     def f_mlx():
         o = mq
         for _ in range(chain):  # CHAIN > 1: dependent calls (out -> next q) in one evaluation: per-call kernel time
@@ -39,10 +44,10 @@ for sh in shapes.split(","):
     def chained(q_, k_, v_, p_):
         o = q_
         for _ in range(chain):
-            o = F.attention_gqa_opt_f16_gpu(o, k_, v_, p_, 32, 8)
+            o = F.attention_gqa_opt_f16_gpu(o, k_, v_, p_, HQ, HKV)
         return o
     m = lk.compile(chained,
-                   input_types=[T(q), T(kc), T(vc), T(P)], options={"f16.attn_own": variant, **({"f16.attn_own_rows": os.environ["OWN_ROWS"]} if os.environ.get("OWN_ROWS") else {})})
+                   input_types=[T(q), T(kc), T(vc), T(P)], options=(model_opts if variant == "model" else {"f16.attn_own": variant, **({"f16.attn_own_rows": os.environ["OWN_ROWS"]} if os.environ.get("OWN_ROWS") else {})}))
     def f_own():
         m(q, kc, vc, P); C.gpu_sync()
     end = time.time() + 2

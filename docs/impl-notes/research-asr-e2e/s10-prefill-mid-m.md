@@ -104,3 +104,18 @@ these sizes ('nosplitk' is the control).
 - Our case is the other direction: a power-limited sag after hot work (38 W prefill, ~300 ms filter), not a slow ramp.
   Levers left: less energy per prefill (fewer bytes / FLOPs, better reuse), or spreading the hot work. The queued
   idle-gap + burn measurement separates ramp-down (idle) from sag (burn) before choosing.
+
+## Research pass 7 (2026-12-09 13:35): small-M prefill GEMMs (rows 44..70) for the L1 scorecard
+
+Scorecard (ab_vs_mlx_gemm.py, REPS 8): qkv / gate|up tie MLX at 44..50 rows (1.01..1.08) while o / down win
+(0.58..0.89). Both losers have N >= 4096: with 32-row tiles the [N, K] weight (16.8 / 50 MB) is read once per 32-row
+block = twice at 50 rows; MLX's 64x64 tile reads it once. Published small-M designs all keep the weight read once and
+reuse it across the activation rows:
+- llama.cpp kernel_mul_mm: 64 weight rows x 32 activation rows per threadgroup, K chunk 32, simdgroup 8x8 (as quoted
+  in a ported kernel's source: docs.rs ferrum-kernels q4_k_gemm.metal).
+- BaseRT (arXiv 2607.00501): stock MLX's tiled GEMM costs ~5x the M = 1 time at M = 8 for the same weight traffic;
+  reusing each weight block across the rows in registers brings it to 4.1-4.5x (+9..20 % on Qwen3 shapes).
+- "Evaluating the Applicability of LLM Inference Optimizations on Apple Silicon" (arXiv 2610.31479), metalSPARSE
+  (arXiv 2611.14545): above ~8 rows a GEMM beats the GEMV tiers; small batches transpose the activations once.
+Next try: our 64x32x32_2x2 steel_small tile (64 activation rows: weight read once up to 64 rows, 128 threadgroups at
+N 4096) vs the default, raced against MLX at 44 / 50 / 70 rows.

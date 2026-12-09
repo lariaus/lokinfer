@@ -530,3 +530,46 @@ runtime-gpu.md.
   beyond the reads (ALU, extra passes, cert / argmax kernels?) or extra traffic: next, decode energy per kernel
   (per-kernel time x power by variant) to find the joules that buy no time. Published context: MLX and llama.cpp
   decode at ~24.5 W package power on an M4 Max, ~0.24 J / token (markaicode M4 Max benchmark), i.e. like us.
+- 2026-12-09 12:59 the cap's mechanics (scratch burst_stages.py variants + prof-lokinfer run --power): encoder + prefill
+  only (1 output token, 37 W busy): ~4-5 s before a mild +14 %; 20-token decode: +20-30 % after ~3 s; 80-token decode
+  (the real clip-30s request): 2x after ~3 s. Decode alone for 12 s: 1052 MHz / 16.9 W (vs 1398 MHz / 22.6 W short) at
+  only +5 % time (memory-bound). Reading: a sustained GPU power limit (~17-19 W) is enforced once ~3 s of energy above it
+  have accumulated; memory-bound decode barely notices (-25 % W, +5 % time) but compute-bound prefill / encoder (44 W at
+  full clock) must drop far lower and run ~2x slower = the TTFT loss. mlx-qwen3-asr averages 13.6 W and never reaches
+  it. Levers to evaluate: (1) less prefill / encoder energy (they are the victims and the hottest phases), (2) less
+  decode energy per token (decode fills the budget: 70 % of the joules). No clock API (research pass 5); no protocol
+  pauses (rule). Next: mlx-qwen3-asr's own per-phase power for a like-for-like J comparison.
+- 2026-12-09 13:26 back to the Llama 3 method for the 2 TTFT cells (time per kernel at every E2E shape vs the fastest
+  reference; power stays a diagnostic). Tools: ab_vs_mlx_gemm.py now loads Qwen's runtime options (drop keys with a
+  graph scope like "encoder:", they belong to another graph and the LM compile rejects them) and has an encoder mode
+  that mirrors mlx-qwen3-asr exactly (3 separate q / k / v Linears = addmm, nn.gelu erf, fc2 + residual + clip).
+  Tip: read the reference's model code before writing its side of a race. mlx-qwen3-asr runs the encoder DENSE (all
+  windows in one call, block mask) below 20 windows and per-window segments above, while ours batches every window of
+  an offline request into one call (clip-30s: M = 383) and only live requests run 104-row windows; so the reference
+  shapes differ from ours: race at OUR traced M but know which MLX path the E2E really takes. First LM rows: 247: qkv
+  0.81, o 0.81, gateup 1.04 / 0.98 / 1.03 (tie), down 0.88; 401: 0.94 / 0.94 / 0.92 / 0.90. Rows <= 226 need REPS = 8
+  (one call ~0.3 ms, host overhead ~0.1 ms flattens the ratio toward 1: o 44 read 1.14 at REPS 1).
+- 2026-12-09 13:40 MEASUREMENT CORRECTION: the 13:26 REPS races were the wrong tool. llama3-8b-mac-l1-scorecard.md's
+  method section already says it: wall time per call carries ~0.1 ms of host overhead and N independent calls per
+  evaluation let MLX overlap kernels; use ab_gpu_time.py (both engines interleaved in one process, our command-buffer
+  GPU time vs MLX's Metal System Trace intervals; self-check trace / ours = 1.000). qkv at 50 rows: wall REPS 8 1.079,
+  GPU time 0.848. Lesson: before racing, open the previous model's scorecard doc and reuse its tool, do not reach for
+  the first race script found. ab_gpu_time.py now takes MODEL=qwen3-asr (LM, 16 / 8 heads) and MODEL=qwen3-asr-enc
+  (encoder + projector, the encoder graph's scoped options, mlx-qwen3-asr's Linears).
+- 2026-12-09 13:40 first real loser: encoder fc2 (gemm_bias_add_clamp, K 4096 -> N 1024) at 104 rows (the live
+  window) 1.31x MLX by GPU time (314 vs 240 us). Not split-K settings (target 1024 / 512, LM options: 1.29..1.34; the
+  dispatch counter shows split-K does run: 2 dispatches), not MLX's 64x64x16 tile (1.51), not the weight layout
+  ([N, K] probe 1.31). MLX v0.32.5 source (matmul.cpp, read by an agent): AddMM on a non-NAX Max takes split-K when
+  16x16 tiles <= 2048, K / 16 >= 8 and K >= max(M, N), with a 32x32x16 2x2 tile and partitions min(max(2,
+  next_pow2((K / 16) / (32x32 tiles))), 32) = 2 here. Ours with S = 2 (target 256): 1.19. New option
+  f16.steel_splitk_rule own | mlx16 | mlx32 (MLX routing + partitions, BK 16 / 32 split kernels) to race next.
+- 2026-12-09 13:52 SECOND MEASUREMENT CORRECTION (the fc2 "loser" was the clock): single calls of 0.1-0.3 ms with a
+  sync after each never lift the GPU off its low DVFS state; encoder qkv took 306 us at 104 rows and 316 us at 383
+  rows (3.7x the work), per-pair spread 0.74..1.41. Chained (CHAIN = 16 dependent calls in one graph / one evaluation,
+  as the 24 encoder layers run in one command buffer): fc2 104 0.655, qkv 104 0.535, LM qkv 50 0.658, down 50 0.855,
+  per-pair spread < 2 %. The split-K rule experiment (MLX's non-NAX routing + partitions, BK 16 / 32 split kernels:
+  f16.steel_splitk_rule) gave nothing chained (fc2 104: 0.646 / 0.637 / 0.638; 26: 0.771 / 0.753 / 0.764) and was
+  reverted. Rule for every race: if the row time does not scale with the work (or pairs spread > 10 %), it is the
+  clock: chain. ab_gpu_time.py: CHAIN now works at M > 1 for the LM GEMMs (o / down through the residual, qkv / gate|up
+  through a zero-cost view of the output) and for every encoder case; new cases wattn (window attention, mlx-qwen3-asr's
+  dense-mask / segmented paths) and ln (LayerNorm).
