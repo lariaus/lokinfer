@@ -2285,3 +2285,5 @@ Night (phone back, autonomous):
 - 2026-12-09 21:55 S10: no-trace cb numbers implausible (harness state); S11 item unresolved, L1 scoring unaffected.
 - 2026-12-09 21:57 S10: cb idle explained (scales with live allocations, not inside our kernel chain); S11 lead recorded.
 - 2026-12-09 22:01 S10: decode GEMV research done, shape arms queued.
+- 2026-12-09 22:08 S10: emb flipped (3); 761 / 793; committed 7a1155c.
+- 2026-12-09 22:14 S10: gemv_nk ks4x4v8 set for Qwen mac (decode GEMVs).
