@@ -32,7 +32,7 @@ option(LOKINFER_BUILD_DEV_TOOLS "Build tools, bench lib and the iOS test host" $
 # speech front end (speech-to-text, needs text) and the remote server (needs text). Kokoro alone needs none of them.
 option(LOKINFER_BUILD_TEXT "Build lokinfer_text (text LLM pipeline)" ON)
 option(LOKINFER_BUILD_SPEECH "Build lokinfer_speech (speech-to-text; needs LOKINFER_BUILD_TEXT)" ON)
-option(LOKINFER_BUILD_REMOTE "Build lokinfer_remote (remote device server; needs LOKINFER_BUILD_TEXT)" ON)
+option(LOKINFER_BUILD_REMOTE "Build lokinfer_remote (remote device server; needs LOKINFER_BUILD_TEXT and LOKINFER_BUILD_SPEECH)" ON)
 foreach(_lk_need SPEECH REMOTE)
   if(LOKINFER_BUILD_${_lk_need} AND NOT LOKINFER_BUILD_TEXT)
     message(FATAL_ERROR "LOKINFER_BUILD_${_lk_need}=ON needs LOKINFER_BUILD_TEXT=ON")
@@ -198,6 +198,7 @@ if(LOKINFER_BUILD_SPEECH)
 # Speech front end (phase 3: docs/impl-notes/phase3-plan.md): audio -> features -> text (uses the text layer).
 add_library(lokinfer_speech STATIC
   src/speech/speech_to_text.cpp
+  src/speech/streaming.cpp
   src/speech/model_store.cpp
   src/speech/download.mm
   ${PROJECT_BINARY_DIR}/qwen3asr_package.cpp
@@ -206,6 +207,11 @@ target_include_directories(lokinfer_speech PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(lokinfer_speech PUBLIC lokinfer_text lokinfer_runtime "-framework Accelerate" "-framework CoreFoundation" "-framework Foundation")
 set_source_files_properties(src/speech/download.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 target_compile_options(lokinfer_speech PRIVATE ${LOKI_CORE_FLAGS})
+# C API for apps (Swift: apps/voice-dictation through a SwiftPM C target; docs/voice-dictation.md).
+add_library(lokinfer_capi STATIC src/capi/stt_c.cpp)
+target_include_directories(lokinfer_capi PUBLIC ${PROJECT_SOURCE_DIR}/include)
+target_link_libraries(lokinfer_capi PUBLIC lokinfer_speech)
+target_compile_options(lokinfer_capi PRIVATE ${LOKI_CORE_FLAGS})
 endif()
 
 if(LOKINFER_BUILD_PYTHON)
@@ -221,7 +227,7 @@ endif()
 
 if(LOKINFER_BUILD_REMOTE)
 add_library(lokinfer_remote STATIC src/remote/server.cpp)
-target_link_libraries(lokinfer_remote PUBLIC lokinfer_text lokinfer_runtime)
+target_link_libraries(lokinfer_remote PUBLIC lokinfer_speech lokinfer_text lokinfer_runtime)
 target_compile_options(lokinfer_remote PRIVATE ${LOKI_CORE_FLAGS})
 endif()
 
@@ -249,6 +255,7 @@ set(LOKINFER_UNIT_TEST_SOURCES
   tests/unit/test_text_jinja.cpp
   tests/unit/test_audio.cpp
   tests/unit/test_speech.cpp
+  tests/unit/test_capi_stt.cpp
 )
 
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
@@ -283,7 +290,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   add_executable(LokiHost MACOSX_BUNDLE ios/TestHost/main.mm ios/TestHost/build_id.mm bench/kernels/persistent_probe.mm bench/kernels/launch_probe.mm ${LOKINFER_UNIT_TEST_SOURCES} ${LOKINFER_METALLIB}
     ${LOKINFER_BENCH_METALLIB})
   add_dependencies(LokiHost lokinfer_metallib lokinfer_bench_metallib)
-  target_link_libraries(LokiHost PRIVATE lokinfer_remote lokinfer_speech lokinfer_bench_lib Catch2::Catch2 "-framework UIKit")
+  target_link_libraries(LokiHost PRIVATE lokinfer_remote lokinfer_capi lokinfer_speech lokinfer_bench_lib Catch2::Catch2 "-framework UIKit")
   target_compile_options(LokiHost PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
   set_target_properties(LokiHost PROPERTIES
     MACOSX_BUNDLE_INFO_PLIST ${PROJECT_SOURCE_DIR}/ios/TestHost/Info.plist.in
@@ -302,8 +309,12 @@ add_executable(lokinfer-opt tools/lokinfer_opt.cpp)
 target_link_libraries(lokinfer-opt PRIVATE lokinfer_compiler)
 add_executable(speech-to-text tools/speech_to_text.cpp)
 target_link_libraries(speech-to-text PRIVATE lokinfer_speech)
-add_executable(lokinfer-transcribe tools/lokinfer_transcribe.cpp)
-target_link_libraries(lokinfer-transcribe PRIVATE lokinfer_speech)
+add_executable(lokinfer-transcribe tools/lokinfer_transcribe.cpp tools/mic_capture.mm)
+target_link_libraries(lokinfer-transcribe PRIVATE lokinfer_speech "-framework AVFoundation")
+set_source_files_properties(tools/mic_capture.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+# --mic: the Info.plist in __TEXT,__info_plist carries NSMicrophoneUsageDescription (TCC asks through the terminal)
+target_link_options(lokinfer-transcribe PRIVATE -sectcreate __TEXT __info_plist
+  ${PROJECT_SOURCE_DIR}/tools/lokinfer_transcribe-Info.plist)
 add_executable(lokinfer-decode tools/lokinfer_decode.cpp)
 target_link_libraries(lokinfer-decode PRIVATE lokinfer_text)
 target_compile_options(lokinfer-decode PRIVATE ${LOKI_CORE_FLAGS})
@@ -331,7 +342,7 @@ endif()
 if(LOKINFER_BUILD_TESTS)
   enable_testing()
   add_executable(lokinfer_unit_tests ${LOKINFER_UNIT_TEST_SOURCES})
-  target_link_libraries(lokinfer_unit_tests PRIVATE lokinfer_runtime lokinfer_remote lokinfer_speech Catch2::Catch2WithMain)
+  target_link_libraries(lokinfer_unit_tests PRIVATE lokinfer_runtime lokinfer_remote lokinfer_capi lokinfer_speech Catch2::Catch2WithMain)
   include(Catch)
   catch_discover_tests(lokinfer_unit_tests)
 endif()

@@ -45,6 +45,7 @@ struct Stamps {
 
 struct GenerateStats {
   int promptTokens = 0, cachedTokens = 0, prefilledTokens = 0, outputTokens = 0;
+  int cachedMedia = 0;                    // media items whose encoder rows came from the session's cache (S8)
   int mediaTokens = 0, encodedMedia = 0;  // placeholder rows in the prompt; media items run through the encoder (not
                                           // served from the session's encoder cache)
   int prefillChunks = 0, pipelinedSteps = 0, syncSteps = 0, sampledSteps = 0;

@@ -60,6 +60,13 @@ const std::vector<KnobSpec>& knobRegistry() {
        "split longer audio at quiet points (0 = one pass unless beyond the device's capacity): changes the output"},
       {"asr.fix_repetitions", "--no-fix-repetitions", "bool", S::Request, T::None, "true",
        "the reference's repetition clean-up of the transcript"},
+      // real-time transcription (S8, StreamingTranscriber; qwen-asr's streaming defaults; the demo uses 1 / 4 / 5)
+      {"asr.stream_chunk_s", "--chunk-s", "float", S::Session, T::None, "2",
+       "live: seconds of audio per update (each update re-reads all audio so far)"},
+      {"asr.stream_unfixed_chunks", "--unfixed-chunks", "int", S::Session, T::None, "2",
+       "live: updates before the previous output is fed back as a fixed prefix"},
+      {"asr.stream_unfixed_tokens", "--unfixed-tokens", "int", S::Session, T::None, "5",
+       "live: tokens at the end of the previous output that each update may still revise"},
   };
   return r;
 }

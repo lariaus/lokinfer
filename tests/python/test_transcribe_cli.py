@@ -141,3 +141,51 @@ def test_errors(tmp):
     bad.write_bytes(b"not audio at all")
     r = _run("--quiet", bad, tmp / "missing.wav")
     assert r.returncode == 1 and r.stderr.decode().count("lokinfer-transcribe:") == 2
+
+
+# --- S8: --live (StreamingTranscriber) ---------------------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def s10_f32(tmp):
+    from models.qwen3_asr import clips
+    p = tmp / "s10.f32"
+    p.write_bytes(np.ascontiguousarray(clips.load("s10"), dtype="<f4").tobytes())
+    return p
+
+
+def test_live_equals_streaming_reference(s10_f32, tmp):
+    """Unpaced (--live-speed 0): one JSON line per update; the texts are the S1 streaming trace's."""
+    g = json.loads((GOLD / "st_s10_2s.json").read_text())
+    stats = tmp / "live_stats.json"
+    r = _run("--quiet", "--live", "--live-speed", "0", "--format", "json", "--raw-f32", "--rate", "16000",
+             "--channels", "1", "--stats-json", stats, s10_f32)
+    assert r.returncode == 0, r.stderr.decode()
+    ups = [json.loads(line) for line in r.stdout.decode().splitlines()]
+    assert [u["text"] for u in ups] == [u["text"] for u in g["updates"]]
+    assert ups[-1]["final"] and not any(u["final"] for u in ups[:-1])
+    assert all(u["text"] == u["stable"] + u["volatile"] for u in ups)
+    st = json.loads(stats.read_text())[0]
+    assert st["live"] and st["updates"] == len(ups) and st["update_max_ms"] > 0
+
+
+def test_live_paced_and_stdin_stream(s10_f32):
+    """Played at 4x (2.5 s) and piped raw through stdin: same final text as the unpaced run."""
+    g = json.loads((GOLD / "st_s10_2s.json").read_text())
+    r = _run("--quiet", "--live", "--live-speed", "4", "--timings", "--raw-f32", "--rate", "16000", "--channels", "1",
+             s10_f32)
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode() == g["text"] + "\n"
+    assert b"max lag" in r.stderr
+    r = _run("--quiet", "--live", "--raw-f32", "--rate", "16000", "--channels", "1", "-", stdin=s10_f32.read_bytes())
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode() == g["text"] + "\n"
+
+
+def test_live_options(s10_f32):
+    r = _run("--quiet", "--live", "--chunk-s", "1", "--unfixed-chunks", "4", "--format", "json", "--live-speed", "0",
+             "--raw-f32", "--rate", "16000", "--channels", "1", s10_f32)
+    assert r.returncode == 0, r.stderr.decode()
+    g = json.loads((GOLD / "st_s10_1s.json").read_text())
+    assert [json.loads(x)["text"] for x in r.stdout.decode().splitlines()] == [u["text"] for u in g["updates"]]
+    assert _run("--live", "--format", "verbose_json", s10_f32).returncode == 2
+    assert _run("--live", "--chunk-s", "0", "--raw-f32", "--rate", "16000", "--channels", "1", s10_f32).returncode == 2

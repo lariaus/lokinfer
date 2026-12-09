@@ -372,3 +372,88 @@ runtime-gpu.md.
   attention kernels are bounded by pos).
 - Decision: kept (no regression). Same tokens on every golden clip (2 s - 20 min).
 - Refs: tests/python/test_text_audio.py, src/speech/speech_to_text.cpp runPassText, docs/text-pipeline.md.
+
+## 2026-12-08 · S7 first E2E audio rows: lokinfer vs transformers (MPS f16) · measurement only
+- Idea: get the first E2E audio rows on the bench harness (cold request to EOS, encoder cache off, forced English)
+  before adding the faster engines (llama.cpp mtmd, transcribe.cpp, MLX ports).
+- Method: `bench.e2e.run --model qwen3-asr-1.7b --device mac-gpu --engines lokinfer,transformers --quick`
+  (1 round, smoke only), ids gate against the S1 / S5 goldens (both engines pass).
+- Result (lokinfer / transformers): clip-2s TTFT 36.6 / 93.8 ms, TPOT 8.39 / 12.34 ms, final 113 / 227 ms;
+  clip-10s TTFT 79.6 / 157.8, final 278 / 467 ms (RTFx 36.3 / 21.6); ctx-short final 314 / 507; auto-lang 309 / 509.
+- Decision: harness works; transformers is the slow baseline (expected). Real competitors next (engines.md ranking).
+- Refs: perf/e2e-raw/2026-12-08T18-59-17_qwen3-asr-1.7b_mac-gpu.jsonl, bench/e2e/workers/transformers_asr_worker.py.
+
+## 2026-12-08 · S7 llama.cpp mtmd (b13039) E2E rows · measurement only
+- Method: in-process libmtmd worker (bench/e2e/workers/llamacpp/worker.cpp), F16 GGUF + F16 mmproj, flash attention,
+  ids gates pass (output ids equal to the reference on all 5 scenarios). Quick run, 1 round, a build ran alongside
+  (correctness smoke, not a ranking).
+- Result (llama.cpp / lokinfer, ms): clip-2s TTFT 65.0 / 37.1, TPOT 10.5 / 8.5, final 161 / 115; clip-10s TTFT 138 /
+  80, final 389 / 285; ctx-short 159 / 112, final 410 / 316; tts-dictation TTFT 217 / 123, final 974 / 726.
+  llama.cpp stages (ctx-short): mel + encoder 118 ms (one encode + prefill per 8 s window), prefill 27 ms; lokinfer:
+  front end 1.2, encoder 21.9, prefill 88.5 ms (prefill = the whole prompt incl. 130 audio rows + context).
+- Decision: lokinfer's encoder is 5x faster; its prefill row (88 ms for ~225 tokens incl. context) is the stage to
+  look at in L1 / L2 (llama.cpp's text-only prefill is 27 ms there, but its audio rows are prefilled inside "encoder").
+
+## 2026-12-08 · S7 transcribe.cpp + mlx-qwen3-asr E2E rows · measurement only
+- Method: quick gate run (1 round, builds ran alongside: smoke, not a ranking), both pass ids gates on 5 scenarios.
+- Result TTFT / TPOT / final (ms): transcribe.cpp clip-2s 83.6 / 13.2 / 189, clip-10s 150 / 12.4 / 411, ctx-short
+  199 / 12.6 / 464, tts-dictation 266 / 12.7 / 1052; mlx-qwen3-asr clip-2s 50.6 / 13.7 / 160, clip-10s 109 / 13.9 /
+  400, ctx-short 134 / 13.7 / 422, tts-dictation 148 / 14.6 / 1053. lokinfer: 37.1 / 8.5 / 115, 80 / 9.3 / 285,
+  112 / 9.3 / 316, 123 / 9.6 / 726.
+- Decision: no competitor reaches lokinfer's TPOT (9 ms vs 10.5-14.6); the closest TTFT is mlx-qwen3-asr (GPU mel +
+  windowed encoder) at 1.36x on clip-2s, 1.20x on tts-dictation: TTFT on longer clips is where the margin is thinnest.
+
+### 2026-12-08 20:45 S7 mlx-audio (Python) baseline
+- mlx-audio 0.6.4 gates pass on 4 / 5 scenarios; ctx-short rejected (prompt template differs: "{ctx}\n"). Decode is MLX's best TPOT so far (9.9-11.2 ms) but still behind lokinfer (8.5 ms); its TTFT (97-206 ms) is 2-2.6x ours. Lesson: the strongest decode competitor on Mac is mlx-audio, the strongest TTFT competitor is mlx-qwen3-asr: both targets for S12.
+
+### 2026-12-08 21:15 S7 CrispASR baseline
+- CrispASR (ggml, F16) passes the gates but is the slowest engine: TPOT 17-27 ms vs lokinfer 8.5 ms. Its per-step cost grows with the output because every step returns the full 152k-vocab F32 logits to the host (argmax + softmax on the CPU). Lesson for us: keep argmax on the GPU (we do); nothing to adopt.
+
+### 2026-12-08 21:45 S7 long clips + memory
+- Two engines with full-attention encoders (transcribe.cpp, CrispASR default) produce different transcripts from clip-30s on (first diff at token 48, margin 0.21): full attention over > 8 s is not the reference model. Fast-looking long-clip numbers from such engines are for a different computation; only gate-passing rows go on the page.
+- Memory (orchestrator-sampled phys_footprint): lokinfer 132 MB at clip-30s vs CrispASR 5.1 GB, transcribe.cpp 0.63 GB. lokinfer's weights are file-mapped (clean pages, resident only), so the resident column is the comparable one for weights; footprint is the iOS jetsam number.
+
+### 2026-12-08 22:45 S7 record lead: long-context decode
+- llama.cpp clip-20min TPOT 20.5-23.7 ms vs ours 23.1 ms (round 1); TTFT we lead (14.9 vs 22.3 s). Our TPOT 8.5 ms at C ~ 60 -> 15.4 ms at C ~ 4.9k -> 23 ms at C ~ 19k. Attention alone (kernel-decode-attention.md: 204 us / layer at C = 15600) explains ~ 5.7 ms of the ~ 14.5 ms growth: the rest is O(context) work outside that kernel. Next (S10/S11, quiet Mac): prof-lokinfer on a decode step at C = 19k.
+
+### 2026-12-08 21:13 S7 record vs mlx-qwen3-asr: TTFT gap is mid-size prefill
+- Session 20-54-37 (2 x 3, quiet Mac apart from one editable-install rebuild at a round-2 load): lokinfer leads TPOT on 11 / 11 (clip-2s 8.20 vs 12.99 ms) and time-to-final on 11 / 11, but TTFT only on 6 / 11. Losses: clip-30s 301.8 vs 248.2 ms, tts-dictation 216.2 vs 173.1, clip-2min 853.6 vs 840.2. Ties: ctx-long 556.8 vs 554.2, ctx-short 164.6 vs 165.9.
+- Stage split: prefill is most of the gap (clip-30s 216 vs 175 ms for ~400 rows; tts-dictation 151 vs 120 ms for ~250 rows; at 1150 rows (ctx-long) we are level at 542 vs 538 ms). The encoder is second (clip-30s 79.5 vs 67.4 ms over 4 windows). Our prefill runs ~0.5 ms / row flat from 150 to 400 rows. A 1.4 TFLOP prefill at the f16 rate is ~0.1 s, so the mid-M GEMMs are underused: profile clip-30s's prefill and encoder in S10 before touching any kernel.
+- Lesson: the bench imports the editable install, so C++ edits during a record chain recompile inside it. No C++ edits until the chain ends.
+
+### 2026-12-08 21:31 S7 record vs mlx-audio: ahead everywhere, clip-30s TTFT thin
+- Session 21-13-16: lokinfer #1 on final 9 / 9 and TTFT 9 / 9 of the comparable cards, TPOT 8 / 9 + a tie at clip-5min
+  (12.86 vs 12.87 ms). ctx-short / ctx-long rejected by the prompt-ids gate (mlx-audio renders its own context prompt).
+- Thin: clip-30s TTFT 308 vs 314 ms (+-9): the same mid-size prefill + 4-window encoder as the mlx-qwen3-asr gap
+  (S10 leads), so the S10 work covers both.
+- Run-to-run: our clip-30s TTFT 302 (20-54-37) vs 308 ms here, clip-20min 13.1 vs 12.9 s: stable within the spread.
+
+### 2026-12-08 21:48 S7 record vs mlx-audio-swift: #1 on every card
+- Session 2026-12-08T21-30-41: lokinfer #1 on TTFT, TPOT and final, 11 / 11 each. Thinnest: clip-30s TTFT 311 vs 329 ms (+-5);
+  clip-20min final 82.2 vs 97.1 s, TPOT 17.6 vs 20.9 ms. Our clip-30s TTFT across the three sessions: 302 / 308 / 312 ms.
+
+### 2026-12-08 22:07 S7 record vs transformers (MPS f16): #1 on every card
+- Session 2026-12-08T21-47-48: lokinfer #1 on TTFT, TPOT and final, 11 / 11 each. Closest: clip-2min TTFT 829 vs 1014 ms;
+  clip-20min final 81.5 vs 149.7 s (TPOT 17.5 vs 33.8 ms). Our clip-30s TTFT this session: 288 ms (+-32).
+
+### 2026-12-08 22:14 S7 record vs transcribe.cpp: #1 on every card; a state effect on TTFT
+- Session 2026-12-08T22-07-14 (7 scenarios <= 17.6 s): lokinfer #1 on TTFT, TPOT and final, 7 / 7 each (clip-2s TTFT 39.6 vs 59.5 ms).
+- Same requests, different sessions: tts-dictation TTFT 127 ms here vs 194-216 ms in the sessions that also run
+  clip-2min / 5min / 20min; ctx-short 115 vs 134-141 ms. Nothing changed in lokinfer between them, so ~70 ms of the
+  tts-dictation TTFT is machine / GPU state left by the long clips (heat, clocks), the S10 per-request-cost lead.
+  The mlx-qwen3-asr comparison (where we lost tts-dictation 216 vs 173) was in a long-clip session: S10 measures this
+  first (idle-gap / overhead / --power), before any kernel change.
+
+### 2026-12-08 22:35 S7 record vs CrispASR: #1 on every comparable card
+- Session 2026-12-08T22-14-24: lokinfer #1 on TTFT, TPOT and final, 9 / 9 each (ctx-long rejected: CrispASR's prompt differs at
+  token 10 with a context; no clip-20min). CrispASR TPOT grows 16.8 -> 228 ms with the clip (host logits copy +
+  argmax per step), clip-5min final 218.7 vs our 13.4 s.
+
+### 2026-12-08 22:52 S7 re-record vs llama.cpp: #1 on 11 / 11 cards
+- Session 2026-12-08T22-34-56: lokinfer #1 on TTFT, TPOT and final on all 11 scenarios. Tightest margin is long-context decode
+  (clip-20min TPOT 17.6 vs 19.8 ms, -11 %); TTFT 1.5-1.9x everywhere. tts-dictation TTFT spread is ours
+  (178 +- 57 ms, rounds 206 / 149): the per-request GPU-state cost tracked in S10.
+
+### 2026-12-09 02:22 S8 streaming lever A/B (run.py live, 1x)
+- Window reuse is the lever: live-2min update p50 551 -> 276 ms, finalize 1018 -> 405 ms; incremental mel and
+  pipeline_depth 1 neutral. Max update 821 ms = the mel-clamp-raise update: S10 lead.

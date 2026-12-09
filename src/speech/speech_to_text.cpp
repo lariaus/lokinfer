@@ -68,7 +68,7 @@ struct SpeechToText::Impl {
   mutable std::unique_ptr<text::Session> ts;
   std::shared_ptr<const Tokenizer> tok;
   std::shared_ptr<rt::Executable> enc, gen;
-  std::unique_ptr<MelExtractor> mel;
+  std::shared_ptr<MelExtractor> mel;
   // recipe (manifest)
   std::vector<int32_t> prefix, suffix, eos;
   int32_t audioPad = 0;
@@ -163,6 +163,13 @@ struct SpeechToText::Impl {
   // One pass through lk::text: same prompt ids, same graphs, same greedy tokens (tests/python/test_text_audio.py).
   Expected<Pass> runPassText(const Features& f, double seconds, const TranscribeOptions& o, int passIdx, int passes,
                              Timings& t) const {
+    return runPassText(&f, nullptr, seconds, o, passIdx, passes, t);
+  }
+  // `windows` (S8 levers): the audio as one media item per encoder window, each with its content key; the prompt then
+  // holds one placeholder per window (the same ids once expanded) and the session's KV is kept, so finished windows
+  // (same key) reuse their encoder rows and their KV, and only the tail is prefilled.
+  Expected<Pass> runPassText(const Features* f, const std::vector<AudioWindow>* windows, double seconds,
+                             const TranscribeOptions& o, int passIdx, int passes, Timings& t) const {
     Pass p;
     p.seconds = seconds;
     json::Value msgs;
@@ -193,16 +200,37 @@ struct SpeechToText::Impl {
       msgs.array.push_back(msg("user", parts));
     }
     text::GenerateRequest r;
-    r.messages = std::move(msgs);
     const bool detect = o.language.empty() || o.language == "auto";
-    r.assistantPrefix = detect ? std::string() : "language " + o.language + "<asr_text>";
-    text::Media md;
-    md.features = &f;
-    r.media.push_back(md);
+    r.assistantPrefix = (detect ? std::string() : "language " + o.language + "<asr_text>") + o.assistantPrefix;
+    if (!windows) {
+      r.messages = std::move(msgs);
+      text::Media md;
+      md.features = f;
+      r.media.push_back(md);
+      r.keepCache = false;          // every pass from position 0 (the behavior and timing of this class before S3)
+      r.mediaCache = o.mediaCache;  // off by default: every pass through the encoder
+    } else {
+      if (windows->empty()) return Status::error("no audio windows");
+      auto ids = tm->renderIds(msgs, json::Value(), true, false);
+      if (!ids) return ids.status();
+      const auto at = std::find(ids->begin(), ids->end(), audioPad);
+      if (at == ids->end() || std::count(ids->begin(), ids->end(), audioPad) != 1)
+        return Status::error("the rendered prompt must hold exactly one audio placeholder");
+      ids->insert(at, windows->size() - 1, audioPad);
+      tok->encodeAppend(r.assistantPrefix, true, *ids);  // as the pipeline appends it (allowSpecial)
+      r.assistantPrefix.clear();
+      r.promptIds = std::move(*ids);
+      for (const AudioWindow& w : *windows) {
+        text::Media md;
+        md.features = w.features;
+        md.key = w.key;
+        r.media.push_back(md);
+      }
+      r.keepCache = true;
+      r.mediaCache = true;
+    }
     const int mx = maxNew(seconds, o);
     r.maxOutputTokens = mx;
-    r.keepCache = false;          // every pass from position 0 (the behavior and timing of this class before S3)
-    r.mediaCache = o.mediaCache;  // off by default: every pass through the encoder
     r.cancel = o.cancel;
     int generated = 0;
     r.onToken = [&](int32_t) {
@@ -219,6 +247,8 @@ struct SpeechToText::Impl {
     t.decode += d(s.prefillDone, s.done);
     t.decodeSteps += std::max(0, res->stats.outputTokens - 1);
     p.promptTokens = res->stats.promptTokens;
+    p.cachedTokens = res->stats.cachedTokens;
+    p.encodedMedia = res->stats.encodedMedia, p.cachedMedia = res->stats.cachedMedia;
     p.tokens = res->outputIds;
     p.generated = static_cast<int>(p.tokens.size());
     switch (res->finish) {
@@ -227,6 +257,8 @@ struct SpeechToText::Impl {
       default: p.stop = "max_new_tokens"; break;
     }
     const std::string raw = tok->decode(p.tokens);
+    p.raw = raw;
+    if (o.keepTokenIds) p.promptIds = res->promptIds;
     p.text = transcriptionOnly(raw, o.fixRepetitions);  // detected: splits at the model's "<asr_text>" too
     if (detect) {
       auto pp = text::postProcess("qwen3_asr", "", raw);
@@ -242,6 +274,7 @@ struct SpeechToText::Impl {
   Expected<Pass> runPass(const Features& f, double seconds, const TranscribeOptions& o, int passIdx, int passes,
                          Timings& t) const {
     if (tm) return runPassText(f, seconds, o, passIdx, passes, t);
+    if (!o.assistantPrefix.empty()) return Status::error("assistantPrefix needs the GPU text pipeline");
     waitPending();  // a step queued by the previous call must finish before the KV cache / ring are reused
     Pass p;
     p.seconds = seconds;
@@ -377,7 +410,8 @@ struct SpeechToText::Impl {
         if (!d.empty()) o.onText(d);
       }
       t.decode += ms(t2, Clock::now());
-      p.text = transcriptionOnly(tok->decode(p.tokens), o.fixRepetitions);
+      p.raw = tok->decode(p.tokens);
+      p.text = transcriptionOnly(p.raw, o.fixRepetitions);
       if (!o.keepTokenIds) p.tokens.clear();
       return p;
     }
@@ -410,7 +444,8 @@ struct SpeechToText::Impl {
       if (!d.empty()) o.onText(d);
     }
     t.decode += ms(t2, Clock::now());
-    p.text = transcriptionOnly(tok->decode(p.tokens), o.fixRepetitions);
+    p.raw = tok->decode(p.tokens);
+    p.text = transcriptionOnly(p.raw, o.fixRepetitions);
     if (!o.keepTokenIds) p.tokens.clear();
     return p;
   }
@@ -419,6 +454,8 @@ struct SpeechToText::Impl {
 SpeechToText::SpeechToText(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 SpeechToText::~SpeechToText() = default;
 bool SpeechToText::usesGpu() const { return impl_->gpu; }
+std::shared_ptr<const text::Tokenizer> SpeechToText::tokenizer() const { return impl_->tok; }
+std::shared_ptr<const audio::MelExtractor> SpeechToText::melExtractor() const { return impl_->mel; }
 int SpeechToText::maxPositions() const { return impl_->maxPos; }
 
 Expected<std::unique_ptr<SpeechToText>> SpeechToText::load(const std::string& dir, const LoadOptions& opts) {
@@ -498,7 +535,7 @@ Expected<std::unique_ptr<SpeechToText>> SpeechToText::load(const std::string& di
   ms.hop = static_cast<int>(r["hop"].asInt(160));
   ms.minSamples = static_cast<int>(r["min_samples"].asInt(8000));
   ms.padFrames = static_cast<int>(r["pad_frames"].asInt(100));
-  impl->mel = std::make_unique<MelExtractor>(ms);
+  impl->mel = std::make_shared<MelExtractor>(ms);
   impl->prefix = intList(r["prefix"]);
   impl->suffix = intList(r["suffix"]);
   impl->eos = intList(r["eos"]);
@@ -526,9 +563,14 @@ Expected<std::unique_ptr<SpeechToText>> SpeechToText::load(const std::string& di
     lo.ctxSize = impl->maxPos;
     lo.pipelineDepth = impl->pipelined ? 1 : 0;
     lo.warmup = false;  // the speech warm-up below (a 0.5 s pass) covers the encoder too
-    auto tm = text::TextModel::load(dir, lo);
-    if (!tm) return Status::error("text pipeline: " + tm.status().message());
-    impl->tm = *tm;
+    if (opts.textModel) {
+      impl->tm = opts.textModel;
+      impl->maxPos = std::min(impl->maxPos, impl->tm->ctxSize());
+    } else {
+      auto tm = text::TextModel::load(dir, lo);
+      if (!tm) return Status::error("text pipeline: " + tm.status().message());
+      impl->tm = *tm;
+    }
     impl->ts = std::make_unique<text::Session>(impl->tm);
     stage("text pipeline (encoder + prefill + decode graphs)");
   }
@@ -557,6 +599,26 @@ Expected<Pass> SpeechToText::transcribeFeatures(const float* features, int chunk
   f.data.assign(features, features + static_cast<size_t>(chunks) * 128 * 100);
   Timings t;
   return impl_->runPass(f, seconds, opts, 0, 1, t);
+}
+
+Expected<Pass> SpeechToText::transcribePass(const float* pcm16k, size_t samples, const TranscribeOptions& opts) const {
+  if (!samples) return Status::error("transcribePass: no audio");
+  std::lock_guard<std::mutex> lock(impl_->mu);
+  if (!impl_->tm && opts.language != "English")
+    return Status::error("language \"" + opts.language + "\" needs the GPU text pipeline (this path: English only)");
+  Timings t;
+  Features f = impl_->mel->extract(pcm16k, samples);
+  return impl_->runPass(f, static_cast<double>(samples) / kModelRate, opts, 0, 1, t);
+}
+
+Expected<Pass> SpeechToText::transcribeWindows(const std::vector<AudioWindow>& windows, double seconds,
+                                               const TranscribeOptions& opts) const {
+  std::lock_guard<std::mutex> lock(impl_->mu);
+  if (!impl_->tm) return Status::error("transcribeWindows needs the GPU text pipeline");
+  for (const AudioWindow& w : windows)
+    if (!w.features || w.features->frames <= 0 || !w.key) return Status::error("transcribeWindows: bad window");
+  Timings t;
+  return impl_->runPassText(nullptr, &windows, seconds, opts, 0, 1, t);
 }
 
 Expected<Transcription> SpeechToText::transcribe(const float* pcm, size_t frames, int sampleRate, int channels,

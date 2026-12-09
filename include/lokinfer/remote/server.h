@@ -113,6 +113,13 @@ enum class MsgType : uint16_t {
   Cancel = 27,          // (empty) sent while a GENERATE runs: it stops at the next token boundary (finish "interrupt";
                         // the in-flight token is kept). No reply of its own: the GENERATE reply follows. A client that
                         // disconnects during a GENERATE cancels it too. Only CANCEL may be sent while GENERATE runs.
+  SttStream = 28,       // feature "stt_stream" (S8): u32 pipeline id (a Qwen3-ASR folder loaded with LOAD_PIPELINE),
+                        // UTF-8 JSON {"blob": sha of f32 PCM, "rate", "channels", "speed" (x real time, 0 = unpaced),
+                        // "block_ms", "chunk_s", "unfixed_chunks", "unfixed_tokens", "language", "context",
+                        // "max_new_tokens", "keep_token_ids", "incremental_mel", "window_reuse"} -> UTF-8 JSON
+                        // {updates: [{chunk, samples, final, prefix, raw, text, stable, volatile, language, ms, mel_ms,
+                        // windows, encoded_windows, cached_tokens, arrived_ms, done_ms, lag_ms, ...}], text, language,
+                        // wall_ms, audio_ms}: the whole stream runs on the device (speech::StreamingTranscriber)
 };
 
 constexpr uint32_t kMagic = 0x494B4F4C;  // "LOKI"

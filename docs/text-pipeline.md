@@ -78,6 +78,9 @@ lossy (changes the output: refused in bench mode), - (an input of the request, n
 | `asr.max_new_base` / `asr.max_new_per_second` | `--max-new-base` / `--max-new-per-second` | request | int | 128 / 8 | - | per pass output cap = base + per_second x seconds |
 | `asr.pass_seconds` | `--max-pass-seconds` | request | float | 0 | lossy | split longer audio at quiet points (0 = one pass unless beyond ctx.size) |
 | `asr.fix_repetitions` | `--no-fix-repetitions` | request | bool | true | - | the reference's repetition clean-up |
+| `asr.stream_chunk_s` | `--chunk-s` | session | float | 2 | - | live (S8): audio seconds per update; each update re-reads all audio so far |
+| `asr.stream_unfixed_chunks` | `--unfixed-chunks` | session | int | 2 | - | live: updates before the previous output is fed back as a fixed prefix |
+| `asr.stream_unfixed_tokens` | `--unfixed-tokens` | session | int | 5 | - | live: tokens at the end of the previous output each update may revise |
 | `stop.ignore_eos` | `--ignore-eos` | request | bool | false | - | text bench: forced true; Qwen3-ASR bench: forced false (to EOS) |
 | `out.stream` | `--no-stream` | ux | bool | true | ux | stream text as it is generated |
 

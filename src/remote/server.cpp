@@ -1,4 +1,5 @@
 #include "lokinfer/remote/server.h"
+#include "lokinfer/speech/speech_to_text.h"
 
 #include <CommonCrypto/CommonDigest.h>
 #include <arpa/inet.h>
@@ -378,6 +379,7 @@ class Session {
     if (!m) return m.status();
     const uint32_t id = nextId_++;
     pipelines_[id].model = *m;
+    pipelines_[id].dir = dir;
     out.put<uint32_t>(id);
     out.put<double>((*m)->loadMs());
     return Status::ok();
@@ -537,6 +539,119 @@ class Session {
     return Status::ok();
   }
 
+  // STT_STREAM (S8): one whole real-time stream on the device through speech::StreamingTranscriber: the audio blob is
+  // pushed in block_ms blocks paced at `speed` x real time (0 = unpaced), as a live source would deliver it; the reply
+  // carries every update with the device's timings (arrival of its audio, end, lag).
+  Status sttStream(In& in, Out& out) {
+    const uint32_t id = in.get<uint32_t>();
+    if (!in.ok) return Status::error("bad STT_STREAM");
+    auto it = pipelines_.find(id);
+    if (it == pipelines_.end()) return Status::error("unknown pipeline");
+    auto req = json::parse(std::string_view(reinterpret_cast<const char*>(in.p), static_cast<size_t>(in.end - in.p)));
+    if (!req) return Status::error("STT_STREAM: " + req.status().message());
+    const json::Value& q = *req;
+    Pipeline& pl = it->second;
+    if (!pl.stt) {
+      speech::LoadOptions lo;
+      lo.device = speech::Device::Gpu;
+      lo.warmup = false;
+      lo.textModel = pl.model;
+      auto st = speech::SpeechToText::load(pl.dir, lo);
+      if (!st) return Status::error("STT_STREAM: " + st.status().message());
+      pl.stt = st.take();
+    }
+    const std::string sha = q["blob"].asString();
+    if (!validSha(sha)) return Status::error("STT_STREAM: bad audio blob sha");
+    std::ifstream f(blobPath(sha), std::ios::binary | std::ios::ate);
+    if (!f) return Status::error("STT_STREAM: audio blob missing (PUT_BLOB it first)");
+    std::vector<float> pcm(static_cast<size_t>(f.tellg()) / sizeof(float));
+    f.seekg(0);
+    f.read(reinterpret_cast<char*>(pcm.data()), static_cast<std::streamsize>(pcm.size() * sizeof(float)));
+    const int rate = static_cast<int>(q["rate"].asInt(16000)), channels = static_cast<int>(q["channels"].asInt(1));
+    if (rate <= 0 || channels <= 0) return Status::error("STT_STREAM: bad rate / channels");
+    const double speed = q["speed"].asDouble(1.0), blockMs = q["block_ms"].asDouble(100.0);
+    if (speed < 0 || blockMs <= 0) return Status::error("STT_STREAM: bad speed / block_ms");
+    speech::StreamOptions so;
+    so.chunkSeconds = q["chunk_s"].asDouble(2.0);
+    so.unfixedChunks = static_cast<int>(q["unfixed_chunks"].asInt(2));
+    so.unfixedTokens = static_cast<int>(q["unfixed_tokens"].asInt(5));
+    if (q["language"].isString()) so.language = q["language"].asString();
+    if (q["context"].isString()) so.context = q["context"].asString();
+    so.maxNewTokens = static_cast<int>(q["max_new_tokens"].asInt(4096));
+    const auto flag = [&](const char* k, bool d) { return q[k].kind == json::Value::Kind::Bool ? q[k].boolean : d; };
+    so.keepTokenIds = flag("keep_token_ids", false);
+    so.incrementalMel = flag("incremental_mel", true);
+    so.windowReuse = flag("window_reuse", true);
+    if (so.chunkSeconds <= 0) return Status::error("STT_STREAM: chunk_s must be > 0");
+    auto num = [](double x) { json::Value v; v.kind = json::Value::Kind::Number; v.number = x; return v; };
+    auto str = [](std::string x) { json::Value v; v.kind = json::Value::Kind::String; v.string = std::move(x); return v; };
+    auto ids = [&](const std::vector<int32_t>& a) {
+      json::Value v; v.kind = json::Value::Kind::Array;
+      for (int32_t x : a) v.array.push_back(num(x));
+      return v;
+    };
+    json::Value ups; ups.kind = json::Value::Kind::Array;
+    speech::StreamingTranscriber tr(*pl.stt, so);
+    const uint64_t t0 = text::nowNs();
+    const auto msNow = [&] { return static_cast<double>(text::nowNs() - t0) / 1e6; };
+    const auto record = [&](std::vector<speech::StreamUpdate>& us, double fallbackArrived) {
+      for (auto& u : us) {
+        const double done = msNow();
+        const double arrived = speed > 0 ? static_cast<double>(u.samples) / 16.0 / speed : fallbackArrived;
+        json::Value e; e.kind = json::Value::Kind::Object;
+        e.object["chunk"] = num(u.chunk);
+        e.object["samples"] = num(static_cast<double>(u.samples));
+        json::Value b; b.kind = json::Value::Kind::Bool; b.boolean = u.final;
+        e.object["final"] = b;
+        e.object["prefix"] = str(u.prefix);
+        e.object["raw"] = str(u.raw);
+        e.object["text"] = str(u.text);
+        e.object["stable"] = str(u.stableText);
+        e.object["volatile"] = str(u.volatileText);
+        e.object["language"] = str(u.language);
+        e.object["prompt_tokens"] = num(u.promptTokens);
+        e.object["generated"] = num(u.generated);
+        e.object["stop"] = str(u.stop);
+        if (so.keepTokenIds) e.object["prompt_ids"] = ids(u.promptIds), e.object["tokens"] = ids(u.tokens);
+        e.object["ms"] = num(u.ms);
+        e.object["mel_ms"] = num(u.melMs);
+        e.object["windows"] = num(u.windows);
+        e.object["encoded_windows"] = num(u.encodedWindows);
+        e.object["cached_tokens"] = num(u.cachedTokens);
+        e.object["arrived_ms"] = num(arrived);
+        e.object["done_ms"] = num(done);
+        e.object["lag_ms"] = num(std::max(0.0, done - arrived));
+        ups.array.push_back(std::move(e));
+      }
+    };
+    const size_t block = std::max<size_t>(1, static_cast<size_t>(rate * blockMs / 1000.0)) * static_cast<size_t>(channels);
+    for (size_t at = 0; at < pcm.size(); at += block) {
+      const size_t n = std::min(block, pcm.size() - at);
+      if (speed > 0) {  // this block's audio "arrives" at its end time
+        const double due = static_cast<double>((at + n) / static_cast<size_t>(channels)) * 1000.0 / rate / speed;
+        const double now = msNow();
+        if (due > now) std::this_thread::sleep_for(std::chrono::microseconds(static_cast<int64_t>((due - now) * 1000)));
+      }
+      const double arrived = msNow();
+      auto us = tr.push(pcm.data() + at, n / static_cast<size_t>(channels), rate, channels);
+      if (!us) return us.status();
+      record(*us, arrived);
+    }
+    const double endArrived = msNow();
+    auto fin = tr.finish();
+    if (!fin) return fin.status();
+    record(*fin, endArrived);
+    json::Value o; o.kind = json::Value::Kind::Object;
+    o.object["updates"] = ups;
+    o.object["text"] = str(tr.text());
+    o.object["language"] = str(tr.language());
+    o.object["wall_ms"] = num(msNow());
+    o.object["audio_ms"] = num(static_cast<double>(pcm.size() / static_cast<size_t>(channels)) * 1000.0 / rate);
+    const std::string js = json::dump(o, -1);
+    out.bytes(js.data(), js.size());
+    return Status::ok();
+  }
+
   Status handle(MsgType t, const std::vector<uint8_t>& payload, Out& out) {
     In in{payload.data(), payload.data() + payload.size()};
     switch (t) {
@@ -558,7 +673,7 @@ class Session {
             empty = false;
             close = info.rfind('}');
           }
-          info.insert(close, std::string(empty ? "" : ",") + "\"features\":[\"profile\",\"gpu_inspect\",\"memory\",\"run2\",\"device_tensors\",\"split_models\",\"blobs\",\"blobs_query\",\"free_model\",\"memory_pressure\",\"pin_model\",\"runtime_options\",\"entries\",\"cb_times\",\"greedy\",\"greedy_tok\",\"text_pipeline\",\"text_media\"]");
+          info.insert(close, std::string(empty ? "" : ",") + "\"features\":[\"profile\",\"gpu_inspect\",\"memory\",\"run2\",\"device_tensors\",\"split_models\",\"blobs\",\"blobs_query\",\"free_model\",\"memory_pressure\",\"pin_model\",\"runtime_options\",\"entries\",\"cb_times\",\"greedy\",\"greedy_tok\",\"text_pipeline\",\"text_media\",\"stt_stream\"]");
         }
         out.bytes(info.data(), info.size());
         return Status::ok();
@@ -732,6 +847,7 @@ class Session {
       case MsgType::GreedyTok: return greedyTok(in, out);
       case MsgType::LoadPipeline: return loadPipeline(payload, out);
       case MsgType::Generate: return generate(in, out);
+      case MsgType::SttStream: return sttStream(in, out);
       case MsgType::FreePipeline: {
         const uint32_t id = in.get<uint32_t>();
         if (!in.ok || !pipelines_.erase(id)) return Status::error("unknown pipeline");
@@ -1626,6 +1742,8 @@ class Session {
   struct Pipeline {
     std::shared_ptr<text::TextModel> model;
     std::unordered_map<uint32_t, std::unique_ptr<text::Session>> sessions;
+    std::string dir;                             // the model folder (links to the blobs)
+    std::unique_ptr<speech::SpeechToText> stt;   // STT_STREAM: on the same TextModel, made on first use
   };
   std::unordered_map<uint32_t, Pipeline> pipelines_;
   int fd_ = -1;  // the connection being served (GENERATE watches it for CANCEL / disconnect)

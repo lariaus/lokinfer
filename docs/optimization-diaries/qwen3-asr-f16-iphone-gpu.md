@@ -302,3 +302,37 @@ The phone is a scarce resource (user's): only when granted; /tmp/lokinfer-phone-
   N. Both opt-in options stay (tested, documented): f16.tensor_thin_ks_n (per-N K split or off). RECORDED with the
   defaults (split SwiGLU <= 128 rows + K-split rule): prefill 2s 34.87 ms (x1.006 vs v0.0.2 34.66; 8 runs today
   34.87-34.96), 5s 39.36 (x0.874). No iPhone row flagged at the 1 % gate.
+
+## 2026-12-08 · S7 first E2E audio rows on the iPhone: lokinfer vs mlx-audio-swift · measurement only
+- Method: bench/e2e/iphone_baselines.py --quick (1 round x 2 repeats, cool-down per block), lokinfer through LokiHost
+  (GENERATE with the PCM blob), mlx-audio-swift in its harness app (--asr-e2e: the library's generateSingleChunk
+  steps, asyncEval decode). Prompt ids + output-id gates pass for both on 5 scenarios.
+- Result TTFT / TPOT (ms), lokinfer vs mlx-audio-swift: clip-2s 69.6 / 25.0 vs 121.0 / 29.6; clip-10s 90.1 / 27.3 vs
+  213.0 / 32.3; ctx-short 117.1 / 27.4 vs 230.3 / 32.4; auto-lang 89.2 / 27.6 vs 217.0 / 32.6; tts-dictation 133.0 /
+  28.4 vs 270.0 / 33.6 (finals 1920 vs 2385 ms).
+- Decision: TTFT 1.7-2.4x ahead, TPOT only 1.18x ahead: decode is where the iPhone margin is thin (L1 / L2 later).
+  clip-2s TTFT (70 ms) is high relative to clip-10s (90 ms): look at the fixed cost of a short request in L2.
+
+### 2026-12-08 21:15 S7 mlx-audio-swift long clips on the phone
+- MLX's default buffer cache (up to the memory limit) made mlx-audio-swift peak at 7.9 GB on clip-2min (4 GB weights) and the phone SIGKILLed it without a jetsam report. Cache limit 512 MB (upstream's own iOS example value) gives 5.2 GB at the same speed. (Our pipeline load: GPU +4.1 GB, S4; our long-clip peak still to be measured.) Lesson: on the phone memory is a real E2E constraint; record peak footprint per engine in S7's memory column.
+
+### 2026-12-08 22:30 S7 first iPhone record (vs mlx-audio-swift)
+- lokinfer #1 on all 10 scenarios. TTFT lead is largest on mid clips (clip-10s 84.8 vs 211.8 ms, 2.5x) and smallest on ctx-long (501 vs 733 ms, 1.46x: text prefill dominates there). TPOT lead 1.16-1.22x, shrinking with context: 25.0 ms (clip-2s) -> 33.3 ms (clip-5min), mlx 29.8 -> 40.8. Both engines' TPOT grows ~33 % from 50 to 4k tokens of context: decode attention at long KV is the next iPhone lever (S10 L1 at the clip-5min shape).
+
+### 2026-12-08 23:49 S7 record vs llama.cpp (iPhone): #1 on 10 / 10 cards
+- Session 2026-12-08T23-10-42 (2 x 3): lokinfer #1 on TTFT, TPOT and final, 10 / 10 each. TTFT 2-3.7x (clip-2min 659 vs
+  2043 ms), TPOT 15-30 % lower. Caveat: the phone reached thermal serious after round 1's llama.cpp block (llama.cpp
+  r2 TPOT ~38 vs r1 ~32 ms); round-1-only numbers keep the same order (clip-2s TPOT 25 vs 29 ms).
+- Incident: LokiHost got SIGTERM during the 300 s cool-down and its watchdog stopped; the bench sat 14 min in a 180 s
+  TCP connect to a stale tunnel address. Fixed: 20 s handshake timeout + host redeploy on connect failure.
+
+### 2026-12-09 00:37 S7 record vs transcribe.cpp (iPhone): #1 on 7 / 7 cards
+- Session 2026-12-09T00-21-00 (2 x 3, weights sha256 checked): lokinfer #1 on TTFT, TPOT and final, 7 / 7 each.
+  transcribe.cpp's decode is flat ~32.6-33.9 ms (ours 24.9-28.4); closest TTFT clip-5s 94 vs 105 ms.
+- Tooling: the transcribe.cpp app sent no weights hash and the bench skipped assertion 6 silently (now a rejection);
+  cold --console launches failed CoreDeviceError 10002 three blocks in a row (plain-launch kick + retry added).
+
+### 2026-12-09 02:22 S8 streaming lever A/B (STT_STREAM, 1x)
+- Window reuse (window cache + KV prefix reuse + tail-only prefill) is the lever: live-2min update p50 760 -> 511 ms,
+  finalize 1282 -> 686 ms. Incremental mel and pipeline_depth 1 are neutral. Max update 1036 ms = the mel-clamp-raise
+  update (all windows re-encoded): S10 lead.

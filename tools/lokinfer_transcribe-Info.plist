@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Embedded in lokinfer-transcribe's __TEXT,__info_plist (CMake -sectcreate) so `--mic` can ask for the Microphone
+     permission: TCC attributes a terminal-launched tool to its responsible process (the terminal app), which asks once. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>org.lokinfer.transcribe</string>
+	<key>CFBundleName</key>
+	<string>lokinfer-transcribe</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>lokinfer-transcribe --mic transcribes what the microphone hears, on this Mac.</string>
+</dict>
+</plist>

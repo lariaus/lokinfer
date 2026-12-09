@@ -15,6 +15,7 @@ Raw records: perf/e2e-raw/<session>.jsonl; with --record the aggregated rows go 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import fcntl
 import json
@@ -32,7 +33,11 @@ HERE = Path(__file__).resolve().parent
 RAW = ROOT / "perf" / "e2e-raw"
 RESULTS = ROOT / "perf" / "e2e-results.json"
 DEVICE_NAMES = {"mac-gpu": "Mac GPU", "iphone-gpu": "iPhone GPU"}
-MODEL_NAMES = {"llama-3.1-8b-instruct": "Llama-3.1-8B-Instruct f16", "llama-3.2-1b-instruct": "Llama-3.2-1B-Instruct f16"}
+MODEL_NAMES = {"llama-3.1-8b-instruct": "Llama-3.1-8B-Instruct f16", "llama-3.2-1b-instruct": "Llama-3.2-1B-Instruct f16",
+               "qwen3-asr-1.7b": "Qwen3-ASR-1.7B f16"}
+NEAR_TIE = 0.05  # audio scenarios: ids equal to the reference's or first differing at a reference near-tie (S5 rule)
+
+from bench.e2e.footprint import PeakSampler  # noqa: E402
 
 
 def now_ns() -> int:
@@ -84,6 +89,35 @@ class DeviceLokinfer:
                                                   settings=k.get("settings"))
             return {"ok": True, "engine": "lokinfer", "version": _git_version(), "knobs": k, "load_ms": ms,
                     "total_ms": (time.perf_counter() - t0) * 1e3}
+        if cmd == "ids" and q.get("audio"):
+            r = self.dev.generate(self.pid, messages=q["messages"], audio=[(_pcm(q["audio"]), 16000, 1)],
+                                  assistant_prefix=q.get("assistant_prefix", ""), max_output_tokens=0, reset=True,
+                                  keep_cache=False, media_cache=False)
+            return {"ids": r["prompt_ids"]}
+        if cmd == "run" and q.get("audio"):  # the PCM blob is stored on the device first (untimed: put_blob)
+            r = self.dev.generate(self.pid, messages=q["messages"], audio=[(_pcm(q["audio"]), 16000, 1)],
+                                  assistant_prefix=q.get("assistant_prefix", ""), max_output_tokens=int(q["max_new"]),
+                                  reset=True, keep_cache=False, media_cache=False)
+            st, t = r["stats"], r["stamps_ns"]
+            return {"t_submit": t["submit"], "t_first_emit": t["first_emit"], "t_last_emit": t["last_emit"],
+                    "t_done": t["done"], "stages": {k: t[k] for k in ("features", "encoded", "prefill_done",
+                                                                       "first_token")},
+                    "n_out": st["output_tokens"], "output_ids": r["output_ids"], "cached_tokens": st["cached_tokens"],
+                    "prefilled_tokens": st["prefilled_tokens"], "text": r["output"], "language": r["language"],
+                    "finish": r["finish"]}
+        if cmd == "live":  # S8 live scenarios on the device: STT_STREAM paces the PCM there (device timings)
+            speed = float(q.get("speed", 1.0))
+            r = self.dev.stt_stream(self.pid, _pcm(q["audio"]), speed=speed, block_ms=float(q.get("block_ms", 100)),
+                                    chunk_s=float(q["chunk_s"]), unfixed_chunks=int(q["unfixed_chunks"]),
+                                    unfixed_tokens=int(q["unfixed_tokens"]), language=q.get("language") or "auto",
+                                    context=q.get("context", ""), max_new_tokens=int(q.get("max_new", 4096)),
+                                    keep_token_ids=True, incremental_mel=bool(q.get("incremental_mel", True)),
+                                    window_reuse=bool(q.get("window_reuse", True)))
+            for u in r["updates"]:
+                u["ids"] = u.pop("tokens", [])
+            # the last block's due time = the end of the audio (paced); unpaced: when the last block was pushed
+            end = r["audio_ms"] / speed if speed > 0 else r["updates"][-1]["arrived_ms"]
+            return {"updates": r["updates"], "text": r["text"], "language": r["language"], "audio_end_ms": end}
         if cmd == "ids":
             r = self.dev.generate(self.pid, messages=q["messages"], kwargs=q.get("kwargs"), max_output_tokens=0,
                                   reset=True)
@@ -104,6 +138,17 @@ class DeviceLokinfer:
     def close(self):
         if self.pid is not None:
             self.dev.free_pipeline(self.pid)
+
+
+_PCM_CACHE = {}
+
+
+def _pcm(path):
+    if path not in _PCM_CACHE:
+        import numpy as np
+        _PCM_CACHE.clear()
+        _PCM_CACHE[path] = np.fromfile(path, "<f4")
+    return _PCM_CACHE[path]
 
 
 def _git_version() -> str:
@@ -129,6 +174,80 @@ def start_worker(engine: str, device: str, dev=None):
     reg = engines_registry()[engine]
     cmd = [c.replace("{python}", sys.executable) for c in reg["cmd"]]
     return ProcWorker(engine, cmd, reg.get("env"))
+
+
+def audio_problems(s: dict, r: dict) -> tuple[list[str], int | None]:
+    """Audio scenario gates on one timed run (shared with iphone_baselines.py): output ids equal to the reference's or
+    first different at a reference near-tie (S5 rule); cold = no cached tokens. -> (problems, first divergence)."""
+    problems = []
+    ids, gold, m = r["output_ids"], s["ref_output_ids"], s["ref_margins"]
+    div = None
+    if ids != gold:
+        div = next((k for k, (x, y) in enumerate(zip(ids, gold)) if x != y), min(len(ids), len(gold)))
+        if not (div < len(m) and m[div] < NEAR_TIE):
+            problems.append(f"ids diverge from the reference at {div} (margin "
+                            f"{m[div] if div < len(m) else 'n/a'} >= {NEAR_TIE})")
+    if r.get("cached_tokens"):
+        problems.append(f"cold run reused {r['cached_tokens']} cached tokens")
+    if not r.get("t_first_emit"):
+        problems.append("no non-empty text emitted")
+    return problems, div
+
+
+def live_problems(s: dict, r: dict) -> tuple[list[str], int | None]:
+    """Live scenario gates (S8): the update count and, per update, the fed-back prefix, the prompt ids and the output
+    ids (near-tie rule) equal to the S1 trace; after a near-tie divergence the later updates depend on the tied token
+    and are not compared. -> (problems, index of the first update that diverged at a near-tie)."""
+    import hashlib
+    problems, ref = [], s["ref_updates"]
+    ups = r.get("updates") or []
+    if len(ups) != len(ref):
+        return [f"{len(ups)} updates, the trace has {len(ref)}"], None
+    for i, (u, g) in enumerate(zip(ups, ref)):
+        if (u["samples"], u["final"]) != (g["samples"], g["final"]):
+            return [f"update {i}: audio {u['samples']} / final {u['final']} differ from the trace"], None
+        if u["prefix"] != g["prefix"]:
+            return [f"update {i}: fed-back prefix differs from the trace"], None
+        if hashlib.sha256(json.dumps(u["prompt_ids"]).encode()).hexdigest() != g["prompt_ids_sha256"]:
+            return [f"update {i}: prompt ids differ from the trace ({len(u['prompt_ids'])} vs {g['isl']})"], None
+        if u["ids"] != g["ids"]:
+            k = next((j for j, (x, y) in enumerate(zip(u["ids"], g["ids"])) if x != y), min(len(u["ids"]), len(g["ids"])))
+            if not (k < len(g["margins"]) and g["margins"][k] < NEAR_TIE):
+                problems.append(f"update {i}: ids diverge at {k} (margin {g['margins'][k] if k < len(g['margins']) else 'n/a'})")
+            return problems, i
+    if not r.get("text"):
+        problems.append("empty final text")
+    return problems, None
+
+
+def live_metrics(s: dict, r: dict) -> dict:
+    """Per run: update latency p50 / p90 / max (device ms of one update: chunk in -> text out), the real-time margin
+    (max update / chunk duration: < 1 keeps up), the worst lag (update end - arrival of its audio) and the
+    finalization latency (end of the audio -> final text)."""
+    ms = sorted(u["ms"] for u in r["updates"])
+    q = lambda p: ms[min(len(ms) - 1, int(p * (len(ms) - 1) + 0.5))]  # noqa: E731
+    fin = [u for u in r["updates"] if u["final"]]
+    return {"update_p50": q(0.5), "update_p90": q(0.9), "update_max": ms[-1],
+            "rt_margin": ms[-1] / (s["chunk_s"] * 1000.0),
+            "lag_max": max(max(0.0, u["done_ms"] - u["arrived_ms"]) for u in r["updates"]),
+            "finalize": (fin[-1]["done_ms"] - r["audio_end_ms"]) if fin else r["updates"][-1]["done_ms"] - r["audio_end_ms"]}
+
+
+def audio_metrics(s: dict, r: dict):
+    """-> (ttft_ms, tpot_ms, final_ms, rtfx, stages_ms) from a run reply's device stamps (shared with the iPhone)."""
+    t0 = r["t_submit"]
+    ttft = (r["t_first_emit"] - t0) / 1e6 if r.get("t_first_emit") else None
+    tpot = ((r["t_last_emit"] - r["t_first_emit"]) / 1e6 / (r["n_out"] - 1)
+            if r["n_out"] > 1 and r.get("t_first_emit") else None)
+    final = (r.get("t_done") or r["t_last_emit"]) - t0
+    final = final / 1e6 if final > 0 else None
+    rtfx = s["seconds"] * 1000.0 / final if final else None
+    st = r.get("stages") or {}
+    stages = {}
+    if st.get("features") and st.get("encoded") and st.get("prefill_done"):
+        stages = {"front_end": (st["features"] - t0) / 1e6, "encoder": (st["encoded"] - st["features"]) / 1e6,
+                  "prefill": (st["prefill_done"] - st["encoded"]) / 1e6}
+    return ttft, tpot, final, rtfx, stages
 
 
 def knobs_for(engine: str, model: str, device: str) -> dict:
@@ -243,17 +362,161 @@ def _session(a, scen, session, raw_path, paused):
     meta = {}
     ref_ids = {}  # scenario -> lokinfer's output ids (token sanity)
     t_start = time.time()
+    audio = any(s.get("kind") in ("audio", "live") for s in scen)
+    if audio:
+        for s in scen:
+            from bench.e2e import scenarios as S
+            s["_audio_path"] = str(S.audio_file(a.model, s))
+
+    bad_audio_ids = {}
+
+    def live_block(w, eng, rnd, info, lscen):
+        """Live scenarios (S8): the clip pushed at 1x through the engine's streaming API, gated update by update."""
+        for s in lscen:
+            reps = a.repeats if s["seconds"] <= 60 else 1
+            for rep in range(reps):
+                r = w.call(cmd="live", audio=s["_audio_path"], chunk_s=s["chunk_s"], unfixed_chunks=s["unfixed_chunks"],
+                           unfixed_tokens=s["unfixed_tokens"], language=s["language"], context=s["context"],
+                           max_new=s["max_new"], block_ms=s["block_ms"], speed=1.0, **live_opts)
+                d = data.setdefault((eng, s["id"]), {k: [[] for _ in range(a.rounds)] for k in
+                                                     ("ttft", "tpot", "final", "update_p90", "update_max", "rt_margin",
+                                                      "lag_max")} | {"problems": [], "div": []})
+                if "error" in r:
+                    d["problems"].append(f"no live API: {r['error'][:80]}")
+                    print(f"  {eng} {s['id']}: no live run ({r['error'][:80]})", flush=True)
+                    return
+                problems, div = live_problems(s, r)
+                lm = live_metrics(s, r) if r.get("updates") else {}
+                raw.write(json.dumps({"session": session, "model": a.model, "device": a.device, "engine": eng,
+                                      "version": info.get("version"), "scenario": s["id"], "round": rnd, "rep": rep,
+                                      "kind": "live", **lm, "first_divergence": div, "problems": problems,
+                                      "text": r.get("text"),
+                                      "updates": [{k: u[k] for k in ("samples", "final", "ms", "mel_ms", "windows",
+                                                                     "encoded_windows", "cached_tokens", "arrived_ms",
+                                                                     "done_ms")} for u in r.get("updates", [])]}) + "\n")
+                raw.flush()
+                if problems:
+                    d["problems"] += problems
+                    print(f"  {eng} {s['id']}: REJECTED ({'; '.join(problems)})", flush=True)
+                    continue
+                # chart fields: "ttft" = median update latency, "final" = finalization latency
+                d["ttft"][rnd].append(lm["update_p50"])
+                d["final"][rnd].append(lm["finalize"])
+                for k in ("update_p90", "update_max", "rt_margin", "lag_max"):
+                    d[k][rnd].append(lm[k])
+                d["div"].append(div)
+            dd = data.get((eng, s["id"]))
+            if dd and dd["ttft"][rnd]:
+                print(f"  {eng:10s} {s['id']:14s} update p50 {statistics.median(dd['ttft'][rnd]):7.1f} ms  "
+                      f"max {max(dd['update_max'][rnd]):7.1f} ms  margin {max(dd['rt_margin'][rnd]):.2f}  "
+                      f"finalize {statistics.median(dd['final'][rnd]):7.1f} ms", flush=True)
+
+    def audio_block(w, eng, rnd, info):
+        """Audio scenarios (S7): cold requests to EOS, ids checked against the reference (near-tie rule)."""
+        lscen = [s for s in scen if s.get("kind") == "live"]
+        if lscen:
+            live_block(w, eng, rnd, info, lscen)
+        offline = [s for s in scen if s.get("kind") != "live"]
+        if not offline:
+            return
+        audio_offline(w, eng, rnd, info, offline)
+
+    def audio_offline(w, eng, rnd, info, scen):
+        def run(s, max_new=None):
+            return w.call(cmd="run", audio=s["_audio_path"], messages=s["messages"],
+                          assistant_prefix=s["assistant_prefix"], max_new=max_new or s["max_new"], cold=True)
+        if rnd == 0:  # assertion 1: identical prompt ids (template + audio placeholders expanded)
+            for s in scen:
+                ids = w.call(cmd="ids", audio=s["_audio_path"], messages=s["messages"],
+                             assistant_prefix=s["assistant_prefix"])["ids"]
+                if ids != s["prompt_ids"]:
+                    k = next((i for i, (x, y) in enumerate(zip(ids, s["prompt_ids"])) if x != y),
+                             min(len(ids), len(s["prompt_ids"])))
+                    bad_audio_ids[(eng, s["id"])] = (f"prompt ids differ from the scenario ({len(ids)} vs "
+                                                     f"{len(s['prompt_ids'])} tokens, first at {k})")
+                    print(f"  {eng} {s['id']}: {bad_audio_ids[(eng, s['id'])]} -> not timed", flush=True)
+        todo = [s for s in scen if (eng, s["id"]) not in bad_audio_ids]
+        for s in scen:  # a scenario with other prompt ids is a different request: listed, never timed
+            if (eng, s["id"]) in bad_audio_ids:
+                d = data.setdefault((eng, s["id"]), {k: [[] for _ in range(a.rounds)] for k in
+                                                     ("ttft", "tpot", "final", "rtfx", "front_end", "encoder", "prefill")}
+                                     | {"problems": [], "div": []})
+                if bad_audio_ids[(eng, s["id"])] not in d["problems"]:
+                    d["problems"].append(bad_audio_ids[(eng, s["id"])])
+        if not todo:
+            return
+        warm_t0, n_warm = time.perf_counter(), 0
+        for s in todo:  # every shape once (short output)
+            run(s, 8)
+            n_warm += 1
+        short = min(todo, key=lambda s: s["seconds"])
+        while n_warm < 3 or time.perf_counter() - warm_t0 < 1.0:
+            run(short)
+            n_warm += 1
+        for s in todo:
+            reps = a.repeats if s["seconds"] <= 300 else 1
+            for rep in range(reps):
+                pi0 = pageins_mb()
+                with PeakSampler(w.p.pid) if isinstance(w, ProcWorker) else contextlib.nullcontext() as ps:
+                    r = run(s)
+                pi1 = pageins_mb()
+                peak_mb = ps.peak_mb if ps else r.get("peak_footprint_mb")
+                peak_res = ps.peak_resident_mb if ps else r.get("peak_resident_mb")
+                problems, div = audio_problems(s, r)
+                ttft, tpot, final, rtfx, stages = audio_metrics(s, r)
+                rec = {"session": session, "model": a.model, "device": a.device, "engine": eng,
+                       "version": info.get("version"), "scenario": s["id"], "round": rnd, "rep": rep,
+                       "ttft_ms": ttft, "tpot_ms": tpot, "final_ms": final, "rtfx": rtfx, "stages_ms": stages,
+                       "n_out": r["n_out"], "first_divergence": div, "problems": problems,
+                       "text": r.get("text"), "peak_footprint_mb": peak_mb,
+                       "peak_resident_mb": peak_res,
+                       "pagein_mb": round(pi1 - pi0, 1) if pi0 is not None and pi1 is not None else None}
+                raw.write(json.dumps(rec) + "\n")
+                raw.flush()
+                d = data.setdefault((eng, s["id"]), {k: [[] for _ in range(a.rounds)] for k in
+                                                     ("ttft", "tpot", "final", "rtfx", "front_end", "encoder", "prefill")}
+                                     | {"problems": [], "div": []})
+                if problems:
+                    d["problems"] += problems
+                    print(f"  {eng} {s['id']}: REJECTED ({'; '.join(problems)})", flush=True)
+                    continue
+                for k, v in (("ttft", ttft), ("tpot", tpot), ("final", final), ("rtfx", rtfx), *stages.items()):
+                    if v is not None:
+                        d[k][rnd].append(v)
+                if peak_mb is not None:
+                    d.setdefault("mem", []).append(peak_mb)
+                if peak_res is not None:
+                    d.setdefault("res", []).append(peak_res)
+                d["div"].append(div)
+            dd = data.get((eng, s["id"]))
+            if dd and dd["final"][rnd]:
+                print(f"  {eng:10s} {s['id']:14s} TTFT {statistics.median(dd['ttft'][rnd]):8.1f} ms  "
+                      f"TPOT {statistics.median(dd['tpot'][rnd]) if dd['tpot'][rnd] else float('nan'):6.2f} ms  "
+                      f"final {statistics.median(dd['final'][rnd]):8.1f} ms  "
+                      f"RTFx {statistics.median(dd['rtfx'][rnd]):6.1f}", flush=True)
+
+    live_opts: dict = {}  # S8 lever arms: incremental_mel / window_reuse for the live calls (--lk-settings stream.*)
+
     def run_engine_block(eng, rnd, attempt):
         w = start_worker(eng, a.device, dev)
         try:
             kn = knobs_for(eng, a.model, a.device)
             if eng == "lokinfer" and a.lk_settings:  # A/B arms (2026-11-30: were parsed but never applied)
-                kn = {**kn, "settings": {**kn.get("settings", {}), **dict(
-                    kv.split("=", 1) for kv in a.lk_settings.split(",") if kv)}}
+                arm = dict(kv.split("=", 1) for kv in a.lk_settings.split(",") if kv)
+                # S8 lever arms (2026-12-09): bench-level keys, not model settings: pipeline_depth = the load knob,
+                # stream.* = StreamingTranscriber options of the live calls
+                if "pipeline_depth" in arm:
+                    kn = {**kn, "pipeline_depth": int(arm.pop("pipeline_depth"))}
+                live_opts.update({k[len("stream."):]: arm.pop(k) not in ("0", "false", "off")
+                                  for k in [k for k in arm if k.startswith("stream.")]})
+                kn = {**kn, "settings": {**kn.get("settings", {}), **arm}}
             info = w.call(cmd="load", model=a.model, knobs=kn)
             meta[eng] = info
             print(f"[round {rnd + 1}/{a.rounds}] {eng} {info.get('version')} loaded "
                   f"({info.get('load_ms', 0):.0f} ms) knobs {kn}", flush=True)
+            if audio:
+                audio_block(w, eng, rnd, info)
+                return
             if rnd == 0:  # assertion 1: identical input ids
                 for s in scen:
                     ids = w.call(cmd="ids", messages=s["messages"], kwargs=s["kwargs"])["ids"]
@@ -350,6 +613,9 @@ def _session(a, scen, session, raw_path, paused):
                             if e == eng:
                                 d["ttft"][rnd].clear()
                                 d["tpot"][rnd].clear()
+                                for k in ("final", "rtfx", "front_end", "encoder", "prefill"):
+                                    if k in d:
+                                        d[k][rnd].clear()
                         subprocess.run([str(ROOT / "scripts" / "ios_deploy.sh")], cwd=ROOT,
                                        env={**os.environ, "LOKINFER_DEPLOY_FAST": "1", "LOKINFER_PHONE_LOCK_HELD": "1"})
                         dev.reconnect()
@@ -360,6 +626,18 @@ def _session(a, scen, session, raw_path, paused):
         row = {"section": "e2e", "model": MODEL_NAMES.get(a.model, a.model), "model_id": a.model,
                "device": DEVICE_NAMES[a.device], "case": sid, "impl": eng, "unit": "ms",
                "ttft": summarize(d["ttft"]), "tpot": summarize(d["tpot"]), "isl": s["isl"], "osl": s["osl"],
+               **({"kind": "live", "model": MODEL_NAMES.get(a.model, a.model) + " (live)",
+                   "audio_seconds": s["seconds"], "chunk_s": s["chunk_s"],
+                   "final": summarize(d["final"]),
+                   **{k: summarize(d[k]) for k in ("update_p90", "update_max", "rt_margin", "lag_max")}}
+                  if s.get("kind") == "live" else {}),
+               **({"kind": "audio", "audio_seconds": s["seconds"], "final": summarize(d["final"]),
+                   "rtfx": summarize(d["rtfx"]),
+                   "stages_ms": {k: statistics.median([x for v in d[k] for x in v]) for k in ("front_end", "encoder", "prefill")
+                                 if any(d[k])},
+                   # max over the timed runs of the worker tree's sampled phys_footprint (incl. GPU memory; footprint.py)
+                   "peak_footprint_mb": max(d["mem"]) if d.get("mem") else None,
+                   "peak_resident_mb": max(d["res"]) if d.get("res") else None} if s.get("kind") == "audio" else {}),
                "problems": sorted(set(d["problems"])), "first_divergence_index": min((x for x in d["div"] if x is not None), default=None),
                "engine_version": meta.get(eng, {}).get("version"), "knobs": meta.get(eng, {}).get("knobs"),
                "rounds": a.rounds, "repeats": a.repeats, "order": "rotated" if a.device != "mac-gpu" else "rotated, cool-down per block", "session": session,
@@ -367,7 +645,11 @@ def _session(a, scen, session, raw_path, paused):
         rows.append(row)
         if row["ttft"]:
             print(f"{eng:10s} {sid:15s} TTFT {row['ttft']['value']:8.1f} ± {row['ttft']['spread']:.1f} ms   "
-                  f"TPOT {row['tpot']['value']:7.2f} ± {row['tpot']['spread']:.2f} ms")
+                  + (f"TPOT {row['tpot']['value']:7.2f} ± {row['tpot']['spread']:.2f} ms" if row["tpot"] else "")
+                  + (f"   final {row['final']['value']:8.1f} ms" if row.get("final") else "")
+                  + (f"  RTFx {row['rtfx']['value']:.1f}" if row.get("rtfx") else ""))
+        else:
+            print(f"{eng:10s} {sid:15s} REJECTED: {'; '.join(row['problems']) or 'no timed run'}")
     if a.record:
         record(rows)
 

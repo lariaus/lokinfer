@@ -45,6 +45,49 @@ build/lokinfer-transcribe --raw-f32 --rate 48000 --channels 2 - < audio.f32
 `speech-to-text` (phase 3 F5: WAV / raw PCM only, English only, `--format txt|json`) stays for one release as the old
 name; new scripts use `lokinfer-transcribe`.
 
+## Real-time streaming (S8, built + verified 2026-12-09 on Mac and iPhone)
+
+Algorithm: qwen-asr 0.0.6's streaming (ported in `models/qwen3_asr/pipeline_reference.py`, design and research in
+[impl-notes/research-asr-e2e/s8-streaming.md](impl-notes/research-asr-e2e/s8-streaming.md)): every `chunk_s` of new
+audio, one pass over ALL the audio so far with the previous text minus its last `unfixed_tokens` tokens as the assistant
+prefix (no prefix for the first `unfixed_chunks` chunks; the cut grows while it would split a UTF-8 character).
+Output per update = the reference's, token for token (tests/python/test_speech_streaming.py, the `st_*` traces).
+
+Measured (live scenarios paced at 1x, every update gated against the trace; perf/e2e.html "(live)" cards; finalize = end of
+the audio -> final text):
+
+| device | live-10s update p50 / finalize | live-30s | live-2min (ms) |
+|---|---|---|---|
+| Mac (M-series GPU) | 156 / 190 | 187 / 188 | 279 / 402 |
+| iPhone 18 Pro Max (STT_STREAM) | 364 / 492 | 382 / 358 | 512 / 692 |
+
+The 2 s chunk is never overrun: the slowest live-2min update is ~0.8 s on the Mac and ~1.0 s on the iPhone (the update
+after a louder frame raises the mel clamp: every window is re-encoded). Window reuse is the lever that matters
+(live-2min p50 551 -> 276 ms Mac, 760 -> 511 ms iPhone); incremental mel and pipelined decode are neutral at these
+lengths (A/B tables in s8-streaming.md).
+
+Exact reuse that keeps those outputs (each lever has a switch for A/B runs):
+- `incrementalMel`: `StreamingLogMel` (bit-identical to the batch log-mel after every push).
+- `windowReuse`: the audio goes in as one media item per 8 s encoder window (800 mel frames = 104 tokens, the encoder's
+  own window), keyed by (stream, window, mel max) once finished: unchanged windows hit the pipeline's encoder cache
+  (LRU, 256 MB) and the KV prefix match re-prefills only the tail.
+
+```sh
+build/lokinfer-transcribe --live talk.wav                    # paced at 1x, the line updates in place (revisable part dimmed)
+build/lokinfer-transcribe --live --live-speed 0 --format json talk.wav   # unpaced, one JSON line per update
+build/lokinfer-transcribe --mic                         # the default microphone (macOS); ^C ends the take
+sox -d -q -t raw -e floating-point -b 32 -c 1 -r 48000 - | build/lokinfer-transcribe --live --raw-f32 --rate 48000 -  # mic via stdin
+```
+
+Knobs `asr.stream_chunk_s` (`--chunk-s`, 2), `asr.stream_unfixed_chunks` (`--unfixed-chunks`, 2),
+`asr.stream_unfixed_tokens` (`--unfixed-tokens`, 5). `--stats-json` adds per-update mean / max and the lag behind the
+audio. C++: `lk::speech::StreamingTranscriber(stt, StreamOptions)` with `push(pcm, frames, rate, channels)` (runs an
+update when a chunk is complete; any rate / channel count, resampled exactly by `ResamplerStream`), `finish()`,
+`text()`; every `StreamUpdate` carries `stableText` / `volatileText` and its timings. C API for apps:
+`include/lokinfer/c/stt.h` (`lk_stt_load`, `lk_stt_stream_new / push / finish / latest / cancel`), used by
+[voice-dictation.md](voice-dictation.md). iPhone: the remote `STT_STREAM` message runs a paced stream on the device
+(`RemoteDevice.stt_stream`, tests/python/test_remote_stt_stream.py).
+
 ## C++ API
 
 `include/lokinfer/speech/speech_to_text.h` (library `lokinfer_speech`):

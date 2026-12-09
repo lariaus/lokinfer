@@ -5,10 +5,12 @@
 //   lokinfer-transcribe [options] FILE [FILE ...]
 //   lokinfer-transcribe --language auto --format verbose_json talk.m4a
 //   cat clip.wav | lokinfer-transcribe -
+//   lokinfer-transcribe --live talk.m4a          (real time: the file played at 1x through StreamingTranscriber, S8)
 //
 // Transcripts on stdout (or --output), logs / --timings / --progress on stderr, machine-readable stats with
 // --stats-json FILE|-. Exit codes: 0 ok, 1 runtime error (any input failed), 2 invalid arguments, 130 interrupted.
 #include <TargetConditionals.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -21,7 +23,9 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "lokinfer/speech/audio.h"
@@ -29,6 +33,7 @@
 #include "lokinfer/speech/speech_to_text.h"
 #include "lokinfer/text/json.h"
 #include "lokinfer/text/options.h"
+#include "mic_capture.h"
 
 using namespace lk::speech;
 
@@ -65,13 +70,25 @@ const char* kUsage = R"(usage: lokinfer-transcribe [options] INPUT...
   --stats-json FILE|-      (- = stderr) per input: audio seconds, load / TTFT / TPOT / total ms, stage times, RTFx
   --timings                human-readable stage breakdown on stderr
   --progress               tokens per pass on stderr while decoding
+  --live                   real-time transcription (StreamingTranscriber): each input is played at --live-speed
+                           in 100 ms blocks and transcribed as it arrives; a terminal shows the running text (the
+                           part still open to revision dimmed), --format json writes one JSON line per update.
+                           With - and --raw-f32, stdin is read as it arrives (e.g. a live capture piped in)
+  --mic                    live from the default microphone (macOS; implies --live, no INPUT): ^C ends the
+                           take and prints the final text (a second ^C leaves at once)
+  --live-speed X           playback speed of file inputs (default 1 = real time; 0 = as fast as possible)
+  --chunk-s S              live: audio seconds per update (default 2)
+  --unfixed-chunks N       live: updates before the output is fed back as a fixed prefix (default 2)
+  --unfixed-tokens N       live: trailing tokens each update may revise (default 5)
   --quiet                  no load messages
   -h, --help
 )";
 
 std::atomic<bool> gCancel{false};
+std::atomic<bool> gMic{false}, gMicStop{false};  // --mic: the first ^C ends the take
 
 void onSigint(int) {
+  if (gMic.load() && !gMicStop.exchange(true)) return;
   if (gCancel.exchange(true)) std::_Exit(130);  // second ^C: leave now
 }
 
@@ -151,6 +168,94 @@ double msSince(std::chrono::steady_clock::time_point t) {
   return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
 }
 
+// --live (S8): one input through StreamingTranscriber. `next(block)` fills the next block of interleaved PCM and returns
+// false at the end; `paced`: the source is a file played at `speed` (else it arrives at its own pace).
+struct LiveResult {
+  std::string text, language;
+  int updates = 0;
+  double audioSeconds = 0, wallMs = 0, maxUpdateMs = 0, sumUpdateMs = 0, maxLagMs = 0, finalLagMs = 0;
+  bool cancelled = false;
+};
+
+lk::Expected<LiveResult> runLive(const SpeechToText& stt, const StreamOptions& so, int rate, int channels,
+                                 const std::function<bool(std::vector<float>&)>& next, double speed, bool paced,
+                                 const std::string& format, bool tty, std::string& jsonl) {
+  StreamingTranscriber st(stt, so);
+  LiveResult r;
+  const auto t0 = std::chrono::steady_clock::now();
+  size_t frames = 0;  // input frames pushed
+  int cols = 100;
+  if (tty) {
+    winsize ws{};
+    if (::ioctl(1, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 8) cols = ws.ws_col;
+  }
+  // when the last sample of the audio an update covers arrived (wall ms from t0): the lag is measured from there
+  const auto arrivedMs = [&](size_t samples16k) {
+    const double s = static_cast<double>(samples16k) / 16000.0;
+    return paced && speed > 0 ? s * 1000.0 / speed : -1.0;
+  };
+  std::vector<float> block;
+  auto show = [&](const std::vector<StreamUpdate>& ups, double pushEndMs, double arrivedFallbackMs) {
+    for (const StreamUpdate& u : ups) {
+      ++r.updates;
+      r.maxUpdateMs = std::max(r.maxUpdateMs, u.ms);
+      r.sumUpdateMs += u.ms;
+      double arrived = arrivedMs(u.samples);
+      if (arrived < 0) arrived = arrivedFallbackMs;
+      const double lag = std::max(0.0, pushEndMs - arrived);
+      r.maxLagMs = std::max(r.maxLagMs, lag);
+      if (u.final) r.finalLagMs = lag;
+      if (format == "json") {
+        jsonl += "{\"update\": " + std::to_string(u.chunk) + ", \"audio_seconds\": " + num(u.samples / 16000.0) +
+                 ", \"final\": " + (u.final ? "true" : "false") + ", \"text\": \"" + jsonEscape(u.text) +
+                 "\", \"stable\": \"" + jsonEscape(u.stableText) + "\", \"volatile\": \"" + jsonEscape(u.volatileText) +
+                 "\", \"language\": \"" + jsonEscape(u.language) + "\", \"update_ms\": " + num(u.ms) + ", \"lag_ms\": " +
+                 num(lag) + ", \"generated\": " + std::to_string(u.generated) + "}\n";
+        if (tty) std::fputs(jsonl.c_str(), stdout), std::fflush(stdout), jsonl.clear();
+      } else if (tty) {  // one rewritten line: the tail of the text that fits, the revisable part dimmed
+        std::string stable = u.stableText, vol = u.volatileText;
+        const size_t width = static_cast<size_t>(cols - 1);
+        if (stable.size() + vol.size() > width) {  // keep the end (byte-based; a cut UTF-8 character is skipped)
+          const size_t drop = stable.size() + vol.size() - width;
+          if (drop >= stable.size()) vol = vol.substr(drop - stable.size()), stable.clear();
+          else stable = stable.substr(drop);
+          std::string& h = stable.empty() ? vol : stable;
+          while (!h.empty() && (static_cast<unsigned char>(h[0]) & 0xC0) == 0x80) h.erase(0, 1);
+        }
+        std::fprintf(stdout, "\r\033[K%s\033[2m%s\033[0m", stable.c_str(), vol.c_str());
+        std::fflush(stdout);
+      }
+    }
+  };
+  while (!gCancel.load()) {
+    block.clear();
+    if (!next(block)) break;
+    const size_t n = block.size() / static_cast<size_t>(channels);
+    frames += n;
+    if (paced && speed > 0) {  // wait until this block's audio has "arrived"
+      const auto due = t0 + std::chrono::microseconds(static_cast<int64_t>(frames * 1e6 / rate / speed));
+      std::this_thread::sleep_until(due);
+    }
+    const double arrived = msSince(t0);
+    auto ups = st.push(block.data(), n, rate, channels);
+    if (!ups) return ups.status();
+    show(*ups, msSince(t0), arrived);
+  }
+  if (gCancel.load()) {
+    r.cancelled = true;
+    return r;
+  }
+  const double endArrived = msSince(t0);
+  auto fin = st.finish();
+  if (!fin) return fin.status();
+  show(*fin, msSince(t0), endArrived);
+  r.wallMs = msSince(t0);
+  r.audioSeconds = static_cast<double>(frames) / rate;
+  r.text = st.text(), r.language = st.language();
+  if (tty && format != "json") std::fputs("\r\033[K", stdout), std::fflush(stdout);
+  return r;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -159,6 +264,8 @@ int main(int argc, char** argv) {
   bool raw = false, timings = false, progress = false, quiet = false;
   std::string mode = "decode", configFile;
   bool printConfig = false;
+  bool live = false, mic = false;
+  double liveSpeed = 1.0;
   std::vector<std::array<std::string, 3>> knobs;  // key, value, flag (the CLI layer)
   auto knob = [&](const std::string& key, const std::string& value, const std::string& flag) {
     knobs.push_back({key, value, flag});
@@ -207,14 +314,24 @@ int main(int argc, char** argv) {
     else if (a == "--timings") timings = true;
     else if (a == "--progress") progress = true;
     else if (a == "--quiet") quiet = true;
+    else if (a == "--live") live = true;
+    else if (a == "--mic") mic = true, live = true;
+    else if (a == "--live-speed") liveSpeed = std::atof(next());
+    else if (a == "--chunk-s") knob("asr.stream_chunk_s", next(), a);
+    else if (a == "--unfixed-chunks") knob("asr.stream_unfixed_chunks", next(), a);
+    else if (a == "--unfixed-tokens") knob("asr.stream_unfixed_tokens", next(), a);
     else if (a.size() > 1 && a[0] == '-') usageError("unknown option " + a);
     else inputs.push_back(a);
   }
+  if (mic && !inputs.empty()) usageError("--mic takes no INPUT");
+  if (mic) inputs.push_back("mic"), gMic = true;
   if (inputs.empty() && !printConfig) usageError("no input");
   if (mode != "decode" && mode != "bench") usageError("--mode must be decode or bench");
   if (format != "txt" && format != "json" && format != "verbose_json")
     usageError("--format must be txt, json or verbose_json");
   if (raw && (rate <= 0 || channels <= 0)) usageError("--raw-f32 needs --rate and --channels");
+  if (live && format == "verbose_json") usageError("--live: --format txt or json");
+  if (liveSpeed < 0) usageError("--live-speed must be >= 0");
   if (device != "auto" && device != "gpu" && device != "cpu") usageError("--device must be auto, gpu or cpu");
   if (!contextFile.empty()) {
     std::vector<uint8_t> b;
@@ -302,8 +419,96 @@ int main(int argc, char** argv) {
 
   std::string out, stats = "[";
   int failures = 0, done = 0;
+  StreamOptions so;
+  so.language = opts.language.empty() ? "auto" : opts.language;
+  so.context = opts.context;
+  so.chunkSeconds = cfg.num("asr.stream_chunk_s");
+  so.unfixedChunks = static_cast<int>(cfg.num("asr.stream_unfixed_chunks"));
+  so.unfixedTokens = static_cast<int>(cfg.num("asr.stream_unfixed_tokens"));
+  so.cancel = &gCancel;
+  if (live && (so.chunkSeconds <= 0 || so.unfixedChunks < 0 || so.unfixedTokens < 0)) usageError("bad asr.stream_* knob");
+  const bool tty = ::isatty(1) && output.empty();
   for (size_t k = 0; k < inputs.size() && !gCancel.load(); ++k) {
     const std::string& in = inputs[k];
+    if (live) {  // S8: real time through StreamingTranscriber
+      std::function<bool(std::vector<float>&)> next;
+      int lr = rate, lc = channels;
+      bool paced = true;
+      Wav whole;
+      size_t at = 0;
+      lk::tools::MicCapture capture;
+      if (mic) {  // arrives at its own pace; ^C (gMicStop) ends the take, then finish() runs as for a file
+        if (std::string e = capture.start(); !e.empty()) { failures += fail("--mic: " + e); continue; }
+        paced = false;
+        lr = capture.sampleRate(), lc = 1;
+        if (!quiet) std::fprintf(stderr, "listening (%d Hz); ^C ends the take\n", lr);
+        next = [&capture](std::vector<float>& b) {
+          while (!gMicStop.load())
+            if (capture.pop(b, 100) && !b.empty()) return true;
+          capture.stop();
+          return capture.pop(b, 0) && !b.empty();  // the tail captured before the stop
+        };
+      } else if (raw && in == "-") {  // arrives at its own pace: 100 ms reads
+        paced = false;
+        next = [lr, lc](std::vector<float>& b) {
+          const size_t want = static_cast<size_t>(lr / 10) * static_cast<size_t>(lc) * 4;
+          std::vector<uint8_t> bytes(want);
+          size_t got = 0;
+          while (got < want) {
+            const ssize_t n = ::read(0, bytes.data() + got, want - got);
+            if (n <= 0) break;
+            got += static_cast<size_t>(n);
+          }
+          const size_t frames = got / 4 / static_cast<size_t>(lc);
+          b.resize(frames * static_cast<size_t>(lc));
+          std::memcpy(b.data(), bytes.data(), b.size() * 4);
+          return frames > 0;
+        };
+      } else {
+        lk::Expected<Wav> w = lk::Status::error("unread");
+        if (raw) {
+          std::vector<uint8_t> bytes;
+          if (!readAll(in, bytes)) { failures += fail("cannot read " + in); continue; }
+          Wav r;
+          r.rate = rate, r.channels = channels;
+          r.samples.resize(bytes.size() / 4 / static_cast<size_t>(channels) * static_cast<size_t>(channels));
+          std::memcpy(r.samples.data(), bytes.data(), r.samples.size() * 4);
+          w = std::move(r);
+        } else {
+          w = in == "-" ? readStdin() : readAudioFile(in);
+        }
+        if (!w) { failures += fail(in + ": " + w.status().message()); continue; }
+        whole = w.take();
+        lr = whole.rate, lc = whole.channels;
+        next = [&whole, &at, lr, lc](std::vector<float>& b) {
+          const size_t blk = static_cast<size_t>(lr / 10) * static_cast<size_t>(lc), end = std::min(whole.samples.size(), at + blk);
+          b.assign(whole.samples.begin() + static_cast<long>(at), whole.samples.begin() + static_cast<long>(end));
+          at = end;
+          return !b.empty();
+        };
+      }
+      std::string jsonl;
+      auto lr2 = runLive(**stt, so, lr, lc, next, liveSpeed, paced, format, tty, jsonl);
+      if (!lr2) { failures += fail(in + ": " + lr2.status().message()); continue; }
+      if (lr2->cancelled) break;
+      if (format == "json") out += jsonl;
+      else out += lr2->text + "\n";
+      if (tty) std::fwrite(out.data(), 1, out.size(), stdout), std::fflush(stdout), out.clear();
+      if (timings)
+        std::fprintf(stderr, "%s: %.2f s audio live (chunk %.2f s): %d updates, update mean %.0f / max %.0f ms, max lag %.0f ms, "
+                     "final %.0f ms after the end of the audio\n", in.c_str(), lr2->audioSeconds, so.chunkSeconds,
+                     lr2->updates, lr2->updates ? lr2->sumUpdateMs / lr2->updates : 0.0, lr2->maxUpdateMs, lr2->maxLagMs,
+                     lr2->finalLagMs);
+      stats += std::string(done ? "," : "") + "\n {\"input\": \"" + jsonEscape(in) + "\", \"live\": true, \"audio_seconds\": " +
+               num(lr2->audioSeconds) + ", \"chunk_s\": " + num(so.chunkSeconds) + ", \"updates\": " +
+               std::to_string(lr2->updates) + ", \"load_ms\": " + num(loadMs) + ", \"update_mean_ms\": " +
+               num(lr2->updates ? lr2->sumUpdateMs / lr2->updates : 0.0) + ", \"update_max_ms\": " + num(lr2->maxUpdateMs) +
+               ", \"lag_max_ms\": " + num(lr2->maxLagMs) + ", \"final_lag_ms\": " + num(lr2->finalLagMs) +
+               ", \"total_ms\": " + num(lr2->wallMs) + ", \"language\": \"" + jsonEscape(lr2->language) +
+               "\", \"config_hash\": \"" + cfgHash + "\"}";
+      ++done;
+      continue;
+    }
     lk::Expected<Wav> w = lk::Status::error("unread");
     if (raw) {
       std::vector<uint8_t> bytes;

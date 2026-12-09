@@ -332,8 +332,10 @@ struct Session::Impl {
   std::vector<uint64_t> kvKeys;  // media key per cached position (0 / absent = text): prefix reuse compares both
   std::shared_ptr<rt::Storage> kv, logits, ring;
   // encoder outputs of recent media items by content key (a repeated clip / the next real-time update skips the encoder)
+  // (LRU, most recent last; S8: a real-time stream hits every finished window at every update, so it is bounded by
+  // bytes, not by a count of items)
   std::vector<std::pair<uint64_t, rt::OwnedTensor>> encCache;
-  static constexpr size_t kEncCache = 4;
+  static constexpr size_t kEncCacheBytes = size_t{256} << 20;
   static constexpr int kRing = 4;
   std::shared_ptr<rt::Executable> pendingExec;
   uint64_t pendingTicket = 0;
@@ -441,15 +443,17 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
         } else if (!key) {
           key = mediaKey(f->data.data(), f->data.size() * sizeof(float), 0xFEA7ULL + static_cast<uint64_t>(f->frames));
         }
-        const rt::OwnedTensor* hit = nullptr;
-        if (req.mediaCache)
-          for (const auto& [k, t] : s.encCache)
-            if (k == key) hit = &t;
-        if (hit) {
-          parts.push_back(*hit);
-          counts.push_back(static_cast<int>(hit->shape.at(0)));
-          itemKeys.push_back(key);
-          continue;
+        if (req.mediaCache) {
+          auto it = std::find_if(s.encCache.begin(), s.encCache.end(), [&](const auto& e) { return e.first == key; });
+          if (it != s.encCache.end()) {
+            std::rotate(it, it + 1, s.encCache.end());  // most recently used last
+            const rt::OwnedTensor& hit = s.encCache.back().second;
+            parts.push_back(hit);
+            counts.push_back(static_cast<int>(hit.shape.at(0)));
+            itemKeys.push_back(key);
+            ++st.cachedMedia;
+            continue;
+          }
         }
         if (!f) {
           auto x = audio::toModelInput(md.pcm, md.frames, md.sampleRate, md.channels);
@@ -472,7 +476,12 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
         ++st.encodedMedia;
         if (req.mediaCache) {
           s.encCache.emplace_back(key, eo[0]);
-          if (s.encCache.size() > Impl::kEncCache) s.encCache.erase(s.encCache.begin());
+          size_t bytes = 0;
+          for (const auto& e : s.encCache) bytes += e.second.storage ? e.second.storage->size : 0;
+          while (s.encCache.size() > 1 && bytes > Impl::kEncCacheBytes) {
+            bytes -= s.encCache.front().second.storage ? s.encCache.front().second.storage->size : 0;
+            s.encCache.erase(s.encCache.begin());
+          }
         }
         parts.push_back(eo[0]);
         counts.push_back(*n);

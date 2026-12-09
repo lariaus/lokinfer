@@ -13,6 +13,7 @@
 #include "lokinfer/text/json.h"
 #include "lokinfer/speech/tokenizer.h"
 #include "lokinfer/speech/speech_to_text.h"
+#include "lokinfer/text/pipeline.h"
 #include "lokinfer/speech/model_store.h"
 #include <nanobind/stl/function.h>
 #include <nanobind/stl/unique_ptr.h>
@@ -139,6 +140,24 @@ void bindSpeech(nb::module_& parent) {
     if (at < x.size()) step(x.size() - at);
     return checks;
   }, nb::arg("x"), nb::arg("pushes"), nb::arg("spec") = "{}");
+  a.def("log_mel_stream_run", [specFrom](F32In x, size_t push, size_t every, const std::string& spec) {
+    // timing-only (S7 component bench): x in `push`-sample blocks, features() every `every` samples and at the end
+    audio::AudioSpec sp = specFrom(spec);
+    audio::StreamingLogMel st(std::make_shared<audio::MelExtractor>(sp.mel));
+    audio::Features f;
+    size_t at = 0, next = every ? every : x.size();
+    push = std::max<size_t>(1, push);
+    while (at < x.size()) {
+      const size_t n = std::min(push, x.size() - at);
+      st.push(x.data() + at, n);
+      at += n;
+      if (at >= next) f = st.features(), next += every ? every : x.size();
+    }
+    f = st.features();
+    const int frames = f.frames, chunks = f.chunks, M = sp.mel.nMels, P = sp.mel.padFrames;
+    return nb::make_tuple(frames, toNumpy(std::move(f.data), {static_cast<size_t>(chunks), static_cast<size_t>(M),
+                                                              static_cast<size_t>(P)}));
+  }, nb::arg("x"), nb::arg("push") = 1600, nb::arg("every") = 32000, nb::arg("spec") = "{}");
   a.def("resample_stream", [](F32In x, int fromRate, int toRate, const std::vector<size_t>& pushes) {
     audio::ResamplerStream rs(take(audio::Resampler::create(fromRate, toRate)));
     std::vector<float> out;
@@ -165,7 +184,8 @@ void bindSpeech(nb::module_& parent) {
       .def_ro("start_seconds", &speech::Pass::startSeconds).def_ro("seconds", &speech::Pass::seconds)
       .def_ro("prompt_tokens", &speech::Pass::promptTokens).def_ro("generated", &speech::Pass::generated)
       .def_ro("stop", &speech::Pass::stop).def_ro("text", &speech::Pass::text).def_ro("tokens", &speech::Pass::tokens)
-      .def_ro("language", &speech::Pass::language);
+      .def_ro("language", &speech::Pass::language).def_ro("raw", &speech::Pass::raw)
+      .def_ro("prompt_ids", &speech::Pass::promptIds).def_ro("cached_tokens", &speech::Pass::cachedTokens);
   nb::class_<speech::Timings>(m, "Timings")
       .def_ro("front_end", &speech::Timings::frontEnd).def_ro("encoder", &speech::Timings::encoder)
       .def_ro("prefill", &speech::Timings::prefill).def_ro("decode", &speech::Timings::decode)
@@ -185,14 +205,15 @@ void bindSpeech(nb::module_& parent) {
   };
   nb::class_<speech::SpeechToText>(m, "SpeechToText")
       .def_static("load", [](const std::string& dir, const std::string& device, int warmup, int ctx_size,
-                             int pipeline_depth) {
+                             int pipeline_depth, std::shared_ptr<lk::text::TextModel> text_model) {
         speech::LoadOptions lo;
+        lo.textModel = std::move(text_model);
         if (warmup >= 0) lo.warmup = warmup != 0;
         lo.ctxSize = ctx_size, lo.pipelineDepth = pipeline_depth;
         lo.device = device == "gpu" ? speech::Device::Gpu : device == "cpu" ? speech::Device::Cpu : speech::Device::Auto;
         return take(speech::SpeechToText::load(dir, lo));
       }, nb::arg("dir"), nb::arg("device") = "auto", nb::arg("warmup") = -1, nb::arg("ctx_size") = 0,
-         nb::arg("pipeline_depth") = -1, "ctx_size / pipeline_depth: the S6 knobs ctx.size / decode.pipeline_depth (0 / -1 = defaults)")
+         nb::arg("pipeline_depth") = -1, nb::arg("text_model").none() = nb::none(), "ctx_size / pipeline_depth: the S6 knobs ctx.size / decode.pipeline_depth (0 / -1 = defaults)")
       .def("transcribe", [mkOpts](const speech::SpeechToText& s, F32In pcm, int rate, int channels,
                                   const std::string& context, int max_new_tokens, double max_pass_seconds, bool fix,
                                   bool keep, nb::object on_text, const std::string& language, int max_new_base,
@@ -215,8 +236,56 @@ void bindSpeech(nb::module_& parent) {
         nb::gil_scoped_release r;
         return take(s.transcribeFeatures(feats.data(), chunks, frames, seconds, o));
       }, nb::arg("features"), nb::arg("frames"), nb::arg("seconds"), nb::arg("max_new_tokens") = 0)
+      .def("transcribe_pass", [mkOpts](const speech::SpeechToText& s, F32In pcm, const std::string& language,
+                                       const std::string& context, const std::string& assistant_prefix,
+                                       int max_new_tokens) {
+        auto o = mkOpts(context, max_new_tokens, 0, true, true, nb::none(), language);
+        o.assistantPrefix = assistant_prefix;
+        nb::gil_scoped_release r;
+        return take(s.transcribePass(pcm.data(), pcm.size(), o));
+      }, nb::arg("pcm"), nb::arg("language") = "English", nb::arg("context") = "", nb::arg("assistant_prefix") = "",
+         nb::arg("max_new_tokens") = 0, "exactly one pass over 16 kHz mono PCM (the streaming updates' engine)")
       .def_prop_ro("uses_gpu", &speech::SpeechToText::usesGpu)
       .def_prop_ro("max_positions", &speech::SpeechToText::maxPositions);
+
+  nb::class_<speech::StreamUpdate>(m, "StreamUpdate")
+      .def_ro("chunk", &speech::StreamUpdate::chunk).def_ro("samples", &speech::StreamUpdate::samples)
+      .def_ro("final", &speech::StreamUpdate::final).def_ro("prefix", &speech::StreamUpdate::prefix)
+      .def_ro("raw", &speech::StreamUpdate::raw).def_ro("text", &speech::StreamUpdate::text)
+      .def_ro("language", &speech::StreamUpdate::language).def_ro("stable_text", &speech::StreamUpdate::stableText)
+      .def_ro("volatile_text", &speech::StreamUpdate::volatileText)
+      .def_ro("prompt_tokens", &speech::StreamUpdate::promptTokens).def_ro("generated", &speech::StreamUpdate::generated)
+      .def_ro("stop", &speech::StreamUpdate::stop).def_ro("prompt_ids", &speech::StreamUpdate::promptIds)
+      .def_ro("tokens", &speech::StreamUpdate::tokens).def_ro("ms", &speech::StreamUpdate::ms)
+      .def_ro("mel_ms", &speech::StreamUpdate::melMs).def_ro("windows", &speech::StreamUpdate::windows)
+      .def_ro("encoded_windows", &speech::StreamUpdate::encodedWindows)
+      .def_ro("cached_tokens", &speech::StreamUpdate::cachedTokens);
+  // keep_alive<1, 2>: the transcriber holds a reference to the SpeechToText
+  nb::class_<speech::StreamingTranscriber>(m, "StreamingTranscriber")
+      .def("__init__", [](speech::StreamingTranscriber* self, const speech::SpeechToText& stt, double chunk_s,
+                          int unfixed_chunks, int unfixed_tokens, const std::string& language, const std::string& context,
+                          int max_new_tokens, bool keep_token_ids, bool incremental_mel, bool window_reuse) {
+        speech::StreamOptions o;
+        o.incrementalMel = incremental_mel, o.windowReuse = window_reuse;
+        o.chunkSeconds = chunk_s, o.unfixedChunks = unfixed_chunks, o.unfixedTokens = unfixed_tokens;
+        o.language = language, o.context = context, o.maxNewTokens = max_new_tokens, o.keepTokenIds = keep_token_ids;
+        new (self) speech::StreamingTranscriber(stt, o);
+      }, nb::keep_alive<1, 2>(), nb::arg("stt"), nb::arg("chunk_s") = 2.0, nb::arg("unfixed_chunks") = 2,
+         nb::arg("unfixed_tokens") = 5, nb::arg("language") = "English", nb::arg("context") = "",
+         nb::arg("max_new_tokens") = 4096, nb::arg("keep_token_ids") = false, nb::arg("incremental_mel") = true,
+         nb::arg("window_reuse") = true)
+      .def("push", [](speech::StreamingTranscriber& t, F32In pcm, int rate, int channels) {
+        requireChannels(channels);
+        nb::gil_scoped_release r;
+        return take(t.push(pcm.data(), pcm.size() / static_cast<size_t>(channels), rate, channels));
+      }, nb::arg("pcm"), nb::arg("rate") = 16000, nb::arg("channels") = 1)
+      .def("finish", [](speech::StreamingTranscriber& t) {
+        nb::gil_scoped_release r;
+        return take(t.finish());
+      })
+      .def_prop_ro("text", &speech::StreamingTranscriber::text)
+      .def_prop_ro("language", &speech::StreamingTranscriber::language)
+      .def_prop_ro("samples", &speech::StreamingTranscriber::samples);
 
   m.def("model_convert", [](const std::string& name, const std::string& safetensors, const std::string& tokenizer_json,
                             const std::string& out_dir) {
