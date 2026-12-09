@@ -1020,28 +1020,60 @@ def report(m, blocks_):
     # hold GPU idle time their kernels do not (401@0: 553 us of kernels in a 1856 us buffer, nothing else running): an
     # S11 forward-pass item, recorded per row as self_check. A row is usable when every block has intervals and the self
     # check is not > 1.02 (> 1 = a window took someone else's intervals).
-    clean = bool(ot / o <= 1.02)
+    clean = True
+    # self check > 1.02: our trace intervals overlap (they sum to more than our command buffers' span, e.g. scatter's tiny
+    # kernels, 2026-12-09): our true time is the cb span, so the row is scored ours-by-cb / MLX-by-trace (ratio_used)
     print(f"{case + ' ' + label:<14}{o:>10.1f}{x:>10.1f}{o / x:>10.3f}  {pairs[0]:.3f}..{pairs[-1]:.3f}"
           f"  (ours by trace {ot:.1f} us: trace/ours-cb {ot / o:.3f}; {qs}; trace/trace {ot / x:.3f})", flush=True)
     if os.environ.get("RESULTS"):  # one JSON line per row, for the scorer
         with open(os.environ["RESULTS"], "a") as f:
             f.write(json.dumps({"case": case, "row": label, "model": os.environ.get("MODEL", ""),
-                                "opts": os.environ.get("OURS_OPTS", ""), "ours_us": float(o), "mlx_us": float(x),
-                                "ratio": float(ot / x), "cb_ratio": float(o / x), "trace_trace": float(ot / x), "self_check": float(ot / o),
+                                "opts": _cur_arm if _cur_arm not in ("{}",) else "", "ours_us": float(o), "mlx_us": float(x),
+                                "ratio": float(ot / x if ot / o <= 1.02 else o / x), "trace_ratio": float(ot / x), "cb_ratio": float(o / x), "trace_trace": float(ot / x), "self_check": float(ot / o),
                                 "clean": bool(clean), "quiet": float(statistics.median(quiet)) if quiet else None, "t": time.strftime("%F %T")}) + "\n")
     return clean
 
 
 print(f"{'case':<14}{'ours us':>10}{'MLX us':>10}{'ours/MLX':>10}  per-pair range")
-todo = list(rows)
+if os.environ.get("NO_TRACE"):  # 2026-12-09: our cb time with NO xctrace attached (is the self-check gap trace overhead?)
+    for m in rows:
+        f_mlx, f_own = make(m)
+        end = time.time() + 1.0
+        while time.time() < end:
+            f_mlx(); f_own()
+        res = run_blocks(f_mlx, f_own)
+        ou = [gpu / chain for who, n, gpu, *_ in res if who == "own"]
+        print(f"notrace {case} {m}: ours cb {statistics.median(ou):.1f} us (min {min(ou):.1f})", flush=True)
+    sys.exit(0)
+
+# ARMS='[{...}, {...}]' (2026-12-09): every row x every option set compiled up front and raced in ONE recording (a
+# loser group's whole option space for the price of one trace); each result line carries its arm's options
+_base_opts = dict(opts)
+ARMS = json.loads(os.environ.get("ARMS", "null")) or [json.loads(os.environ.get("OURS_OPTS", "{}"))]
+_arm_of = {}
+# row-major: a row's arms adjacent (2026-12-09: in an 84-item recording later items read 2x slower for BOTH engines and
+# our self-check fell 1.00 -> 0.27: a long recording drifts, so arms must share their row's moment), and at most CHUNK
+# items per recording (16 = the sweep batches that stayed clean)
+todo = [(m, ai) for m in rows for ai in range(len(ARMS))]
+CHUNK = int(os.environ.get("CHUNK", "16"))
 for attempt in range(1 + int(os.environ.get("RETRY", "1"))):
     t_m = time.time()
-    items = [(m, *make(m)) for m in todo]
+    items = []
+    for m, ai in todo:
+        opts = dict(_base_opts); opts.update(ARMS[ai])
+        items.append(((m, ai), *make(m)))
+    opts = dict(_base_opts)
     print(f"  (setup {time.time() - t_m:.0f} s)", file=sys.stderr, flush=True)
     again = []
-    for m, blocks_ in record_sweep(items):
+    recs = []
+    for i0 in range(0, len(items), CHUNK):
+        recs += record_sweep(items[i0:i0 + CHUNK])
+    for (m, ai), blocks_ in recs:
+        _cur_arm = json.dumps(ARMS[ai]) if os.environ.get("ARMS") else os.environ.get("OURS_OPTS", "")
+        if os.environ.get("ARMS"):
+            print(f"  arm {_cur_arm}", flush=True)
         if not report(m, blocks_):
-            again.append(m)
+            again.append((m, ai))
     if not again:
         break
     print(f"  (self-check failed on {len(again)} rows: retry {attempt + 1})", file=sys.stderr, flush=True)

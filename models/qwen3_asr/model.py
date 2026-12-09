@@ -361,6 +361,10 @@ def build_generate(sd: dict, device: str = "cpu", variant: str = "basic", debug_
             h = O.add(h, O.gemm(att, c(p + "o.w")))
             a = O.rmsnorm(h, c(p + "ln2.g"), RMS_EPS)
             h = O.add(h, O.gemm(O.silu_mul(O.gemm(a, c(p + "gate.w")), O.gemm(a, c(p + "up.w"))), c(p + "down.w")))
+        if token_io and cert and not head_w12 and "embed.cert.codes" in sd and not debug_norm:
+            # P11 + S10 (2026-12-09): final RMSNorm folded into the certified head's screen (one dispatch fewer per token)
+            return lk.ops.f16_gpu.rmsnorm_lm_head_argmax_cert_opt_f16_gpu(
+                h, c("lm.norm.g"), c("embed"), c("embed.cert.codes"), c("embed.cert.scales"), c("embed.cert.norms"), RMS_EPS)
         normed = O.rmsnorm(h, c("lm.norm.g"), RMS_EPS)
         if head_w12:
             logits = to_cpu(O.lm_head_last_w12_opt(normed, *[c(f"embed.w12.{pl}") for pl in W12_PLANES]))

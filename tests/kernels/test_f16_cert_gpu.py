@@ -99,3 +99,32 @@ def test_real_lm_head(ks):
         logits = dense(C(x), C(table)).numpy()
         want = int(torch.argmax(torch.from_numpy(logits.reshape(-1))))
         assert int(cert(C(x), C(table), C(codes), C(scales), C(norms)).numpy()[0]) == want
+
+
+@pytest.mark.parametrize("ks", KS)
+def test_rmsnorm_cert_equals_rmsnorm_then_cert(ks):
+    """rmsnorm_lm_head_argmax_cert_opt (S10, 2026-12-09) == rmsnorm_f16_gpu + the dense head's argmax, on hidden rows
+    at the model's scale (|x| ~ 160 before the norm), incl. the last of several rows and a near-tie."""
+    V, D = 4099, 2048
+    r = np.random.default_rng(11)
+    table = (r.standard_normal((V, D)) * 0.02).astype(np.float16)
+    g = (1 + 0.2 * r.standard_normal(D)).astype(np.float16)
+    opts = {"f16.lm_head_ks": ks} if ks else None
+    gpu = lk.ops.to_gpu
+    ref = lk.compile(lambda x, g_, t: lk.ops.to_cpu(F.lm_head_last_opt_f16_gpu(F.rmsnorm_f16_gpu(gpu(x), gpu(g_), 1e-6), gpu(t))),
+                     input_types=[lk.TensorType(lk.f16, [3, D]), lk.TensorType(lk.f16, [D]), lk.TensorType(lk.f16, [V, D])],
+                     options=opts)
+    fused = lk.compile(lambda x, g_, t, c, s, n: lk.ops.to_cpu(F.rmsnorm_lm_head_argmax_cert_opt_f16_gpu(
+        gpu(x), gpu(g_), gpu(t), gpu(c), gpu(s), gpu(n), 1e-6)),
+        input_types=[lk.TensorType(lk.f16, [3, D]), lk.TensorType(lk.f16, [D]), lk.TensorType(lk.f16, [V, D]),
+                     lk.TensorType(lk.i32, [V, D * 3 // 16]), lk.TensorType(lk.f16, [V, D // 64]),
+                     lk.TensorType(lk.f32, [V, 2])], options=opts)
+    codes, scales, norms = cert_tables(table)
+    for i in range(6):
+        x = (r.standard_normal((3, D)) * 3.5).astype(np.float16)
+        if i >= 3:  # a clear winner: the hidden row close to a table row (the real decode regime)
+            x[-1] = (table[17 * i] * 300 + r.standard_normal(D) * 0.5).astype(np.float16)
+        logits = ref(C(x), C(g), C(table)).numpy().reshape(-1)
+        want = int(torch.argmax(torch.from_numpy(logits)))
+        got = int(fused(C(x), C(g), C(table), C(codes), C(scales), C(norms)).numpy()[0])
+        assert got == want, (i, got, want, logits[[got, want]])

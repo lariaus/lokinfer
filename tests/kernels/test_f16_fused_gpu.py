@@ -661,7 +661,8 @@ def test_attention_gqa_flash2(cap, pos, t, q_heads, kv_heads, hd, variant, devic
                                      "sg8_sgb", "sg8_qtg", "sg8_qtg_o2", "sg8_qtg_s4", "sg4_qtg", "sg4_qtg_o2", "sg8_lz", "sd_p4", "sg8_lzpi", "sg8_lzkt", "sg8_lzlb", "sg8_lzts", "sg8_lzkt16", "sg4_lzkt16", "sg8_lzkt16f", "sg4_lzkt16f", "sg8_lzktlb32", "sg8_lzktlb16", "sg8_lzf", "sg8_lzflf", "sg8_lzflf_skv64", "sg8_lzflf_skv32", "sg4_lzflf", "sg4_lzflf_skv32", "sg8_lzflf_nopf", "sg8_lzflf_spl1", "sg8_lzflf_pvo1", "sg8_lzflf_pvo2", "rep", "rep2", "rep2hl", "rep2hlv", "sg8_lzflfhv", "sg8_lzlfkthv", "keys<=4096:sg8_lzflfhv; *:rep2hlv", "rep3", "rep2bk32", "rep2qr", "rep4", "rep2vd", "rep2sf", "rep2mh"])
 @pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd", [c for c in GQA_CASES if c[2] > 1 and c[3] == 4 * c[4]]
                          + [(4096, 2048, 64, 32, 8, 128), (4096, 0, 96, 32, 8, 128), (512, 32, 48, 4, 1, 64),
-                            (4096, 1202, 48, 32, 8, 128), (8192, 6144, 200, 32, 8, 128), (256, 7, 5, 8, 2, 128)])
+                            (4096, 1202, 48, 32, 8, 128), (8192, 6144, 200, 32, 8, 128), (256, 7, 5, 8, 2, 128),
+                            (2048, 0, 104, 16, 8, 128), (2048, 1049, 131, 16, 8, 128), (512, 32, 48, 4, 2, 128)])
 def test_attention_gqa_own(cap, pos, t, q_heads, kv_heads, hd, variant, device_name):
     """f16.attn_own (lk_f16g_attn_gqa: lokinfer's own GQA-packed prefill attention, no MLX code, 2026-12-01 L8.23):
     the default kernel's tolerance vs float64, incl. partial token blocks, chunks over a KV prefix and key tails."""

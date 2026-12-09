@@ -294,6 +294,25 @@ def lm_head_argmax_cert_opt_f16_gpu(x, table, codes, scales, norms):
     return TensorType(i64, [1])
 
 
+@kernel_op("rmsnorm_lm_head_argmax_cert_opt_f16_gpu")
+def _rmsnorm_lm_head_argmax_cert_opt(x, g, table, codes, scales, norms, *, eps):
+    _f16(x, table, rank=2)
+    _f16(g, rank=1)
+    V, D = table.shape
+    check(as_dim(x.shape[1]) == as_dim(D) and as_dim(g.shape[0]) == as_dim(D), "x f16[T, D], g f16[D], table f16[V, D]")
+    check(isinstance(codes.type, TensorType) and codes.dtype is i32 and codes.rank == 2, "codes must be i32[V, D*3/16]")
+    check(isinstance(scales.type, TensorType) and scales.dtype is f16 and scales.rank == 2, "scales must be f16[V, D/64]")
+    check(isinstance(norms.type, TensorType) and norms.dtype is f32 and norms.rank == 2, "norms must be f32[V, 2]")
+    return TensorType(i64, [1])
+
+
+def rmsnorm_lm_head_argmax_cert_opt_f16_gpu(x, g, table, codes, scales, norms, eps=1e-6):
+    """lm_head_argmax_cert_opt_f16_gpu(rmsnorm_f16_gpu(x[T-1:], g, eps), ...) as one op (2026-12-09, Qwen3-ASR S10: the
+    decode's final norm as a dispatch of its own lost 12.7 vs 5.4 us to MLX): the screen normalizes the last row in
+    every threadgroup (same rounding as rmsnorm_f16_gpu) and hands it to the rescore. D = 2048."""
+    return _rmsnorm_lm_head_argmax_cert_opt(x, g, table, codes, scales, norms, eps=_float(eps, "eps"))
+
+
 @kernel_op("argmax_f32_gpu")
 def argmax_f32_gpu(x):
     """torch.argmax of x f32[1, N] -> i64[1] (NaN is the maximum; ties: the first index), on the GPU."""

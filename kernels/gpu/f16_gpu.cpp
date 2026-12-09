@@ -93,12 +93,12 @@ void runAddPosPrefix(ExecCtx& ctx, const KernelArgs& a) {
   if (rows == 0) return;
   GpuContext& g = *ctx.gpu;
   struct {
-    uint32_t rows, d, period;
-  } p{u32(rows), u32(d), u32(period)};
+    uint32_t rows, d, period, vec;
+  } p{u32(rows), u32(d), u32(period), d % 8 == 0 ? 8u : 1u};
   g.beginDispatch();
   for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
   g.bindParams(3, &p, sizeof p);
-  g.dispatch(psoOf(a), p.d, p.rows, 1, 256, 1, 1);
+  g.dispatch(psoOf(a), p.d / p.vec, p.rows, 1, p.vec == 8 ? 128 : 256, p.vec == 8 ? 2 : 1, 1);
 }
 
 // ---- GEMM -------------------------------------------------------------------------------------------------------
@@ -393,12 +393,12 @@ void runEmbedding(ExecCtx& ctx, const KernelArgs& a) {
   if (t == 0) return;
   GpuContext& g = *ctx.gpu;
   struct {
-    uint32_t t, d, v;
-  } p{u32(t), u32(a.ints[2]), u32(v)};
+    uint32_t t, d, v, vec;
+  } p{u32(t), u32(a.ints[2]), u32(v), a.ints[2] % 8 == 0 ? 8u : 1u};
   g.beginDispatch();
   for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
   g.bindParams(3, &p, sizeof p);
-  g.dispatch(psoOf(a), p.d, p.t, 1, 256, 1, 1);
+  g.dispatch(psoOf(a), p.d / p.vec, p.t, 1, p.vec == 8 ? 128 : 256, p.vec == 8 ? 2 : 1, 1);
 }
 
 // embedding_dev: the same gather with ids the GPU writes (the previous decode step's argmax): never read on the CPU
@@ -408,12 +408,12 @@ void runEmbeddingDev(ExecCtx& ctx, const KernelArgs& a) {
   if (t == 0) return;
   GpuContext& g = *ctx.gpu;
   struct {
-    uint32_t t, d, v;
-  } p{u32(t), u32(a.ints[2]), u32(v)};
+    uint32_t t, d, v, vec;
+  } p{u32(t), u32(a.ints[2]), u32(v), a.ints[2] % 8 == 0 ? 8u : 1u};
   g.beginDispatch();
   for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
   g.bindParams(3, &p, sizeof p);
-  g.dispatch(psoOf(a), p.d, p.t, 1, 256, 1, 1);
+  g.dispatch(psoOf(a), p.d / p.vec, p.t, 1, p.vec == 8 ? 128 : 256, p.vec == 8 ? 2 : 1, 1);
 }
 
 // argmax: ptrs x f32[1, N], out i64[1]. ints: x(1, N), out(1). One threadgroup of 1024 threads.
@@ -3337,6 +3337,7 @@ void runOptLmHead(ExecCtx& ctx, const KernelArgs& a) {
 constexpr uint32_t kCertK = 256;
 struct CertState {
   MTL::ComputePipelineState *screen = nullptr, *select = nullptr, *rescore = nullptr, *argmax = nullptr;
+  MTL::ComputePipelineState* screenRms = nullptr;  // rmsnorm_lm_head_argmax_cert_opt: lk_f16o_cert_screen_rms
   uint32_t nsg = 0, nr = 0;  // 0: lk_f16o_cert_rescore (the non-K-split dense head)
   // f16.cert_dense = 1 (2026-12-03, Mac): the dense head (lm_head_last_opt's kernel) into the scratch + lk_argmax_f32:
   // the same token bit for bit; on the M2 Max the screen + fallback cost more than the dense pass (8B: 4.73 vs 2.71 ms)
@@ -3349,6 +3350,7 @@ struct CertState {
 Status prepareCert(PrepareCtx& pc, const Op&, void** state) {
   auto* s = new CertState();
   s->screen = pc.gpu->pipeline("lk_f16o_cert_screen");
+  s->screenRms = pc.gpu->pipeline("lk_f16o_cert_screen_rms", true);
   if (const std::string ck = kernelSetting(pc, "f16.cert_k", "256"); ck == "16384" || ck == "32768") {
     s->k = ck == "16384" ? 16384 : 32768;
     s->select = pc.gpu->pipeline(ck == "16384" ? "lk_f16o_cert_select_16k" : "lk_f16o_cert_select_32k");
@@ -3390,16 +3392,25 @@ void destroyCert(void* p) {
   free(s->mem);
   delete s;
 }
-void runCert(ExecCtx& ctx, const KernelArgs& a) {
+// rms = rmsnorm_lm_head_argmax_cert_opt_f16_gpu (2026-12-09): ptrs x, g, table, codes, scales, norms, out; ints x(T, D),
+// g(D), table(V, D), codes, scales, norms, out; floats eps. The screen normalizes x[T-1] itself (lk_f16o_cert_screen_rms)
+// and leaves y in the scratch; the rescore reads y. A(i) = this op's buffer index of the plain op's argument i.
+void runCertImpl(ExecCtx& ctx, const KernelArgs& a, bool rms) {
   GpuContext& g = *ctx.gpu;
   auto* s = const_cast<CertState*>(static_cast<const CertState*>(a.state));
-  const uint32_t t = u32(a.ints[0]), d = u32(a.ints[1]), v = u32(a.ints[2]);
+  auto A = [rms](uint32_t i) { return rms && i > 0 ? i + 1 : i; };
+  const int io = rms ? 1 : 0;  // ints shift: g(D) after x(T, D)
+  const uint32_t t = u32(a.ints[0]), d = u32(a.ints[1]), v = u32(a.ints[2 + io]);
   if (t == 0 || v == 0) return;
-  if (d % 64 != 0 || u32(a.ints[5]) != d / 64 * 12 || u32(a.ints[7]) != d / 64 || u32(a.ints[9]) != 2) {
+  if (d % 64 != 0 || u32(a.ints[5 + io]) != d / 64 * 12 || u32(a.ints[7 + io]) != d / 64 || u32(a.ints[9 + io]) != 2) {
     ctx.error = "lm_head_argmax_cert_opt_f16_gpu: screening tables don't match the table";
     return;
   }
-  const bool ks = s->nsg && d % 16 == 0 && a.bufs[0].offset % 8 == 0 && a.bufs[1].offset % 8 == 0;
+  if (rms && (d != 2048 || !s->screenRms || s->dense)) {
+    ctx.error = "rmsnorm_lm_head_argmax_cert_opt_f16_gpu: needs D = 2048, lk_f16o_cert_screen_rms and f16.cert_dense = 0";
+    return;
+  }
+  const bool ks = s->nsg && d % 16 == 0 && (rms || a.bufs[0].offset % 8 == 0) && a.bufs[A(1)].offset % 8 == 0;
   if (!ks && d % 8 != 0) {
     ctx.error = "lm_head_argmax_cert_opt_f16_gpu: D must be a multiple of 8";
     return;
@@ -3407,7 +3418,8 @@ void runCert(ExecCtx& ctx, const KernelArgs& a) {
   const uint32_t ntg = (v + 63) / 64;  // screen: 8 simdgroups x 8 rows
   auto al = [](size_t n) { return (n + 255) / 256 * 256; };
   const size_t oUp = 0, oTg = al(4ull * v), oIdx = oTg + al(4ull * ntg), oCtrl = oIdx + al(4ull * s->k),
-               oVals = oCtrl + 256, oRows = oVals + al(4ull * v), need = (oRows + al(4ull * v) + 16383) / 16384 * 16384;
+               oVals = oCtrl + 256, oRows = oVals + al(4ull * v), oXn = oRows + al(4ull * v),
+               need = (oXn + al(2ull * d) + 16383) / 16384 * 16384;
   if (s->bytes < need) {
     if (s->scratch) {
       g.commitAndWait();
@@ -3428,13 +3440,13 @@ void runCert(ExecCtx& ctx, const KernelArgs& a) {
   } cp{t, d, v, ntg};
   struct {
     uint32_t t, d, v;
-  } hp{t, d, v};
+  } hp{rms ? 1u : t, d, v};  // rms: the rescore reads the one normalized row in the scratch
   MTL::Buffer* sc = s->scratch;
   if (s->dense) {  // f16.cert_dense: dense logits f32[V] into the scratch, then argmax over all rows
     g.setNextBarrier(true);
     g.beginDispatch();
     bindArg(g, 0, a, 0);
-    bindArg(g, 1, a, 1);
+    bindArg(g, 1, a, A(1));
     g.bind(2, sc, oVals);
     g.bindParams(3, &hp, sizeof hp);
     if (ks) g.dispatchThreadgroups(s->dense, (v + s->nr - 1) / s->nr, 1, 1, s->nsg * 32, 1, 1);
@@ -3444,7 +3456,7 @@ void runCert(ExecCtx& ctx, const KernelArgs& a) {
     } ap{v};
     g.beginDispatch();
     g.bind(0, sc, oVals);
-    bindArg(g, 1, a, 5);
+    bindArg(g, 1, a, A(5));
     g.bindParams(2, &ap, sizeof ap);
     g.dispatch(s->argmaxAll, 1024, 1, 1, 1024, 1, 1);
     return;
@@ -3453,11 +3465,17 @@ void runCert(ExecCtx& ctx, const KernelArgs& a) {
   g.setNextBarrier(true);  // the scratch may still be read by this op's previous call in the same segment
   g.beginDispatch();
   bindArg(g, 0, a, 0);
-  for (uint32_t i = 1; i < 4; ++i) bindArg(g, i, a, i + 1);  // codes, scales, norms
+  for (uint32_t i = 1; i < 4; ++i) bindArg(g, i, a, A(i + 1));  // codes, scales, norms
   g.bind(4, sc, oUp);
   g.bind(5, sc, oTg);
   g.bindParams(6, &cp, sizeof cp);
-  g.dispatchThreadgroups(s->screen, ntg, 1, 1, 256, 1, 1);
+  if (rms) {
+    const float eps = static_cast<float>(a.floats[0]);
+    bindArg(g, 7, a, 1);
+    g.bind(8, sc, oXn);
+    g.bindParams(9, &eps, sizeof eps);
+  }
+  g.dispatchThreadgroups(rms ? s->screenRms : s->screen, ntg, 1, 1, 256, 1, 1);
   // select
   g.beginDispatch();
   g.bind(0, sc, oUp);
@@ -3468,8 +3486,9 @@ void runCert(ExecCtx& ctx, const KernelArgs& a) {
   g.dispatchThreadgroups(s->select, 1, 1, 1, 1024, 1, 1);
   // rescore (the dense head's arithmetic on the survivors; every row in the fallback)
   g.beginDispatch();
-  bindArg(g, 0, a, 0);
-  bindArg(g, 1, a, 1);
+  if (rms) g.bind(0, sc, oXn);
+  else bindArg(g, 0, a, 0);
+  bindArg(g, 1, a, A(1));
   g.bind(2, sc, oIdx);
   g.bind(3, sc, oCtrl);
   g.bind(4, sc, oVals);
@@ -3485,9 +3504,11 @@ void runCert(ExecCtx& ctx, const KernelArgs& a) {
   g.bind(0, sc, oVals);
   g.bind(1, sc, oRows);
   g.bind(2, sc, oCtrl);
-  bindArg(g, 3, a, 5);
+  bindArg(g, 3, a, A(5));
   g.dispatchThreadgroups(s->argmax, 1, 1, 1, 1024, 1, 1);
 }
+void runCert(ExecCtx& ctx, const KernelArgs& a) { runCertImpl(ctx, a, false); }
+void runCertRms(ExecCtx& ctx, const KernelArgs& a) { runCertImpl(ctx, a, true); }
 
 // lm_head_argmax_cert_q8_opt (B12): lm_head_argmax_cert_opt for an 8-bit head (q u8[V, D], scales / biases f16[V, D/64]):
 // the same 6-bit screen / select / argmax (tables built from the exactly dequantized head) and lk_q8_cert_rescore_ks<8>
@@ -3954,10 +3975,11 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       s->ownG = 4;
     }
     if (v.find("_qtg") != std::string::npos || v.find("_sgb") != std::string::npos || v.find("_lz") != std::string::npos || v.find("_lzpi") != std::string::npos || v.find("_lzkt") != std::string::npos || v.find("_lzlb") != std::string::npos || v.find("_lzts") != std::string::npos || v.find("_lzkt16") != std::string::npos || v.find("_lzkt16f") != std::string::npos || v.find("_lzktlb") != std::string::npos || v.find("_lzf") != std::string::npos || v.find("_lzflf") != std::string::npos || v.find("_skv64") != std::string::npos || v.find("_lzflfhv") != std::string::npos || v.find("_lzlfkthv") != std::string::npos) {  // 2026-12-02 v1 variants, hd 128
-      s->own[1] = pc.gpu->pipeline("lk_f16g_attn_gqa_hd128_g4_" + v);
-      s->ownA[1] = pc.gpu->pipeline("lk_f16g_attn_gqa_hd128_g4_" + v + "_a", true);
+      // [gN_] prefix = query heads per threadgroup (default 4; g2 = GQA ratio 2, 2026-12-09)
+      const std::string nm = "lk_f16g_attn_gqa_hd128_g" + std::to_string(s->ownG) + "_" + w;
+      s->own[1] = pc.gpu->pipeline(nm);
+      s->ownA[1] = pc.gpu->pipeline(nm + "_a", true);
       s->own[0] = nullptr;
-      s->ownG = 4;
     }
     if (v == "rep2qr") {  // replica (hardware loads) + Q in registers in the aligned twin; general = rep2hlv
       s->own[1] = pc.gpu->pipeline("lk_f16g_attn_rep2hlv_hd128");
@@ -4418,7 +4440,7 @@ void runOptGqa(ExecCtx& ctx, const KernelArgs& a) {
       g.dispatchThreadgroups(s->pair[hi], (u32(t) + rows - 1) / rows, qHeads / 2, 1, 2 * 32 * nsg, 1, 1);
     else if (s->hdSplit && hi == 1)  // 8 simdgroups: 4 blocks of 8 rows x 2 head-dim halves (32 rows per threadgroup)
       g.dispatchThreadgroups(s->split128, (u32(t) + rows - 1) / rows, qHeads, 1, 256, 1, 1);
-    else if ((s->own[hi] || s->ownHasRule) && qHeads == 4 * kvHeads && (s->ownMaxT == 0 || u32(t) <= s->ownMaxT) &&
+    else if ((s->own[hi] || s->ownHasRule) && qHeads % kvHeads == 0 && (s->ownMaxT == 0 || u32(t) <= s->ownMaxT) &&
              [&] {  // f16.attn_own (+ _max_t; a rule on keys picks the variant per call, 2026-12-03)
                MTL::ComputePipelineState *ps = s->own[hi], *pa = s->ownA[hi];
                uint32_t sgn = s->ownSg, gg = s->ownG, tk = s->ownTok, gy = s->ownGy;
@@ -4432,6 +4454,10 @@ void runOptGqa(ExecCtx& ctx, const KernelArgs& a) {
                  tk = it->second.tok, gy = it->second.gy;
                }
                if (!ps) return false;
+               // 2026-12-09 (Qwen3-ASR 16 / 8 heads): the gate is per variant. g4 kernels take the kv head from the
+               // threadgroup (kvh = tid.y: one GQA group of 4 per threadgroup), so they need q_heads == 4 * kv_heads;
+               // the others index kvh = qh / (q_heads / kv_heads) and need only whole head groups per grid row
+               if (gg == 4 ? qHeads != 4 * kvHeads : qHeads % (gy ? gy : gg) != 0) return false;
                const uint32_t tok = tk ? tk : (sd ? 4 : 8) * sgn / gg;  // split-D: 2 simdgroups per 8 rows
                if (gy) gg = gy;
                // aligned twins: keys fill whole blocks AND the chunk fills whole 32-row query tiles (2026-12-03: the QR
@@ -4675,13 +4701,16 @@ void runAttnQkv(ExecCtx& ctx, const KernelArgs& a) {
     ctx.error = "attention_qkv_opt_f16_gpu: partials scratch too small";
     return;
   }
+  // one split: the fused kernel writes the output itself, no combine dispatch (as attention_rope_kv_opt; 2026-12-09 S10:
+  // decode 1@64 / 1@256 lost 1.51 / 1.32 vs MLX, ~2 us per dependent dispatch)
+  const bool direct = splits == 1 && !gs->posFree;
   struct {
     uint32_t qHeads, kvHeads, cap, splits, chunk;
     float scale, eps, twoPiHi, twoPiLo;
     float invFreq[64];
     uint32_t direct;
   } p{u32(qHeads), u32(kvHeads), u32(cap), splits, chunk, 1.0f / std::sqrt(128.0f), static_cast<float>(a.floats[0]),
-      0.f, 0.f, {}, 0u};
+      0.f, 0.f, {}, direct ? 1u : 0u};
   const double theta = a.floats[1], twoPi = 2.0 * M_PI;
   p.twoPiHi = static_cast<float>(twoPi);
   p.twoPiLo = static_cast<float>(twoPi - double(p.twoPiHi));
@@ -4692,8 +4721,9 @@ void runAttnQkv(ExecCtx& ctx, const KernelArgs& a) {
   bindArg(g, 6, a, 8);  // the partials
   g.bindParams(7, &p, sizeof p);
   bindArg(g, 8, a, 0);  // invf: unused with the QK-norm (inv_freq from the params)
-  bindArg(g, 9, a, 6);  // dout: unused (direct = 0)
+  bindArg(g, 9, a, 6);  // dout (direct)
   g.dispatchThreadgroups(s.fused[G - 1], u32(qHeads) / G, splits, 1, 32 * gs->decodeNsg, 1, 1);
+  if (direct) return;
   struct {
     uint32_t qHeads, kvHeads, cap, splits, chunk;
     float scale;
@@ -4976,6 +5006,7 @@ void registerGpuF16Kernels() {
   registerKernel({"embedding_w12_opt_f16_gpu", Device::Gpu, prepareW12Head, runEmbeddingW12, destroyW12Head});
   registerKernel({"lm_head_last_opt_f16_gpu", Device::Gpu, prepareOptLmHead, runOptLmHead, destroyOptLmHead});
   registerKernel({"lm_head_argmax_cert_opt_f16_gpu", Device::Gpu, prepareCert, runCert, destroyCert});
+  registerKernel({"rmsnorm_lm_head_argmax_cert_opt_f16_gpu", Device::Gpu, prepareCert, runCertRms, destroyCert});
   registerKernel({"lm_head_argmax_cert_q8_opt_f16_gpu", Device::Gpu, prepareCertQ8, runCertQ8, destroyCert});
   registerKernel({"lm_head_argmax_cert_q4_opt_f16_gpu", Device::Gpu, prepareCertQ4, runCertQ8, destroyCert});
   registerKernel({"lm_head_argmax_cert_q80_opt_f16_gpu", Device::Gpu, prepareCertQ80, runCertQ8, destroyCert});

@@ -100,12 +100,26 @@ kernel void lk_f16_gelu_erf(const device half* x [[buffer(0)]], device half* out
 // x [n, period, d] viewed as [n * period, d], pos [period, d]: out[r, c] = x[r, c] + pos[r % period, c] for the
 // first `rows` rows. Grid (d, rows).
 struct LkF16PosParams {
-  uint rows, d, period;
+  uint rows, d, period, vec;
 };
+// vec = 8 (d % 8 == 0): 8 halves per thread as two half4 loads (2026-12-09 S10: one half per thread ran at ~106 GB/s,
+// 2.5-3.2x MLX's vectorized binary add at 112-1200 chunks); same per-element arithmetic (float add, round to half).
 kernel void lk_f16_add_pos_prefix(const device half* x [[buffer(0)]], const device half* pos [[buffer(1)]],
                                   device half* out [[buffer(2)]], constant LkF16PosParams& p [[buffer(3)]],
                                   uint2 gid [[thread_position_in_grid]]) {
-  const uint c = gid.x, r = gid.y;
+  const uint r = gid.y;
+  if (p.vec == 8) {
+    const uint c = gid.x * 8;
+    if (c >= p.d || r >= p.rows) return;
+    const size_t i = size_t(r) * p.d + c, j = size_t(r % p.period) * p.d + c;
+    const device half4* xv = (const device half4*)(x + i);
+    const device half4* pv = (const device half4*)(pos + j);
+    device half4* ov = (device half4*)(out + i);
+    ov[0] = half4(float4(xv[0]) + float4(pv[0]));
+    ov[1] = half4(float4(xv[1]) + float4(pv[1]));
+    return;
+  }
+  const uint c = gid.x;
   if (c >= p.d || r >= p.rows) return;
   const size_t i = size_t(r) * p.d + c;
   out[i] = half(float(x[i]) + float(pos[size_t(r % p.period) * p.d + c]));
@@ -392,12 +406,30 @@ kernel void lk_f16_dequant_q80(const device char* q [[buffer(0)]], const device 
 // out[i] = table[ids[i]]. Ids are validated on the CPU before the dispatch (ctx.error); an out-of-range id still
 // never reads outside the table here (its row is zero-filled). Grid (d, t).
 struct LkF16EmbParams {
-  uint t, d, v;
+  uint t, d, v, vec;
 };
+// vec = 8 (d % 8 == 0): 8 halves per thread as two half4 copies, one id read per 8 elements (2026-12-09 S10: one half
+// per thread lost 1.13-1.63 to MLX's gather at 1167-2048 prompt rows); same values (a copy)
 kernel void lk_f16_embedding(const device long* ids [[buffer(0)]], const device half* table [[buffer(1)]],
                              device half* out [[buffer(2)]], constant LkF16EmbParams& p [[buffer(3)]],
                              uint2 gid [[thread_position_in_grid]]) {
-  const uint c = gid.x, i = gid.y;
+  const uint i = gid.y;
+  if (p.vec == 8) {
+    const uint c = gid.x * 8;
+    if (c >= p.d || i >= p.t) return;
+    const long id = ids[i];
+    device half4* o = (device half4*)(out + size_t(i) * p.d + c);
+    if (id >= 0 && id < long(p.v)) {
+      const device half4* src = (const device half4*)(table + size_t(id) * p.d + c);
+      o[0] = src[0];
+      o[1] = src[1];
+    } else {
+      o[0] = half4(0.0h);
+      o[1] = half4(0.0h);
+    }
+    return;
+  }
+  const uint c = gid.x;
   if (c >= p.d || i >= p.t) return;
   const long id = ids[i];
   out[size_t(i) * p.d + c] = (id >= 0 && id < long(p.v)) ? table[size_t(id) * p.d + c] : half(0.0h);

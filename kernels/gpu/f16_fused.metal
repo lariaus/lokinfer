@@ -1962,6 +1962,76 @@ kernel void lk_f16o_cert_screen(const device half* x [[buffer(0)]], const device
   }
 }
 
+// lk_f16o_cert_screen_rms (2026-12-09, Qwen3-ASR S10: the decode's final RMSNorm was a dispatch of its own, 12.7 vs
+// MLX's 5.4 us): the screen on y = rmsnorm(x) * g, computed in every threadgroup from the raw last row (HF Qwen3RMSNorm
+// rounding as lk_f16_rmsnorm: h = f16(x * rsqrt(mean(x^2) + eps)), y = f16(g * h)); every threadgroup reduces in the same
+// order, so all see the same y. Threadgroup 0 also stores y (xout [D]) for the rescore, which then reads that row (the
+// host passes t = 1 there). D = 2048 only (the register fast path).
+kernel void lk_f16o_cert_screen_rms(const device half* x [[buffer(0)]], const device uint* codes [[buffer(1)]],
+                                    const device half* scales [[buffer(2)]], const device float* norms [[buffer(3)]],
+                                    device float* up [[buffer(4)]], device float* tgmax [[buffer(5)]],
+                                    constant LkCertParams& p [[buffer(6)]], const device half* gam [[buffer(7)]],
+                                    device half* xout [[buffer(8)]], constant float& eps [[buffer(9)]],
+                                    uint tg [[threadgroup_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]],
+                                    uint lane [[thread_index_in_simdgroup]]) {
+  constexpr uint R = 8, NG = 32, WORDS = NG * 12;
+  threadgroup float red[8];
+  const device half* xr = x + size_t(p.t - 1) * p.d;
+  float ss = 0.0f;
+  for (uint c = lane; c < p.d; c += 32) { const float xv = float(xr[c]); ss += xv * xv; }
+  const float r = rsqrt(simd_sum(ss) / float(p.d) + eps);
+  half4 xh[16];
+  float s2 = 0.0f;
+  const device half4* xg4 = reinterpret_cast<const device half4*>(xr + lane * 64);
+  const device half4* gg4 = reinterpret_cast<const device half4*>(gam + lane * 64);
+  _Pragma("clang loop unroll(full)")
+  for (uint i = 0; i < 16; ++i) {
+    const half4 h = half4(float4(xg4[i]) * r);
+    const half4 y = half4(float4(gg4[i]) * float4(h));
+    xh[i] = y;
+    const float4 yf = float4(y);
+    s2 += dot(yf, yf);
+  }
+  if (tg == 0 && sg == 0) {
+    device half4* o4 = reinterpret_cast<device half4*>(xout + lane * 64);
+    _Pragma("clang loop unroll(full)")
+    for (uint i = 0; i < 16; ++i) o4[i] = xh[i];
+  }
+  const float xn = sqrt(simd_sum(s2)) * (1.0f + 1.0f / 65536.0f);
+  float best = -INFINITY;
+  const uint v0 = (tg * 8 + sg) * R;
+  for (uint rr = 0; rr < R; ++rr) {
+    const uint v = v0 + rr;
+    if (v >= p.v) break;
+    const device uint4* w4 = reinterpret_cast<const device uint4*>(codes + size_t(v) * WORDS + lane * 12);
+    const uint4 a0 = w4[0], a1 = w4[1], a2 = w4[2];
+    const uint wv[12] = {a0.x, a0.y, a0.z, a0.w, a1.x, a1.y, a1.z, a1.w, a2.x, a2.y, a2.z, a2.w};
+    float a = 0.0f;
+    _Pragma("clang loop unroll(full)")
+    for (uint k = 0; k < 64; ++k) {
+      const uint bit = 6 * k, wi = bit >> 5, off = bit & 31;
+      uint u = wv[wi] >> off;
+      if (off > 26) u |= wv[wi + 1] << (32 - off);
+      a += float(int(u & 63u) - 32) * float(xh[k >> 2][k & 3]);
+    }
+    const float c = simd_sum(a * float(scales[size_t(v) * NG + lane]));
+    if (lane == 0) {
+      const float wn = norms[2 * size_t(v)], en = norms[2 * size_t(v) + 1];
+      const float slack = (xn * en + 128.0f * 5.9604645e-8f * xn * (wn + en)) * (1.0f + 1.0f / 262144.0f) +
+                          fabs(c) * (1.0f / 1048576.0f);
+      up[v] = c + slack;
+      best = fmax(best, c - slack);
+    }
+  }
+  if (lane == 0) red[sg] = best;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (sg == 0 && lane == 0) {
+    float m = red[0];
+    for (uint i = 1; i < 8; ++i) m = fmax(m, red[i]);
+    tgmax[tg] = m;
+  }
+}
+
 // ctrl[0] = rows to rescore, ctrl[1] = 1 for the fallback (every row; the list unused). One threadgroup of 1024.
 // CK = the survivor cap: LK_CERT_K (256; lk_f16o_cert_select) or 512 (lk_f16o_cert_select_512: the Q6_K head, whose
 // 5-bit screen keeps up to 352 rows on the 8B, F11 2026-11-28).

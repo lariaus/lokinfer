@@ -2265,3 +2265,23 @@ Night (phone back, autonomous):
 - 2026-12-09 20:42 S10 sweep 540 / 793.
 - 2026-12-09 20:47 S10 sweep 572 / 793 (gate|up 64/64 so far).
 - 2026-12-09 20:51 S10 sweep 588 / 793.
+- 2026-12-09 20:59 S10 sweep 617 / 793; gate|up losers flipped (swiglu_il); tooling committed (bcf57c7).
+- 2026-12-09 21:01 S10 sweep 665 / 793.
+- 2026-12-09 21:05 S10 sweep 710 / 793 (scatter 93/93).
+- 2026-12-09 21:10 S10 sweep 737 / 793 (12 unmeasured).
+- 2026-12-09 21:12 S10 full sweep 746 / 793 (47 losers); fixes applied, tests running.
+- 2026-12-09 21:20 S10: patch2 applied (931 tests passed), reruns running; ARMS mode + loser-group recordings queued; emb vectorized staged.
+- 2026-12-09 21:16 S10: addpos flipped (10); 750 / 793.
+- 2026-12-09 21:17 S10: decode 1@64 / 1@256 flipped (direct write); 758 / 793.
+- 2026-12-09 21:24 S10: decode flips unconfirmed (tiny-op samples too short); long-sample rerun queued.
+- 2026-12-09 21:28 S10: generated scorecard section; plan Mac L1 -> iPhone L1 -> S11 -> S12.
+- 2026-12-09 21:31 S10: long-recording drift found; arms row-major + 16-item chunks; G2 requeued.
+- 2026-12-09 21:36 S10: cert head loses on real rows (1.07-1.37); per-dispatch profile queued.
+- 2026-12-09 21:38 S10: cert_dense lead queued; groups 5-6 running.
+- 2026-12-09 21:42 S10: no-trace check prioritized (our cb 2x kernel time on big GEMMs: trace overhead or real?).
+- 2026-12-09 21:48 S10: G5/G6 no option wins; median-of-runs scoring.
+- 2026-12-09 21:50 S10: big-row tile arms queued.
+- 2026-12-09 21:52 S10: our cb idle confirmed real (no-trace); gap analysis queued.
+- 2026-12-09 21:55 S10: no-trace cb numbers implausible (harness state); S11 item unresolved, L1 scoring unaffected.
+- 2026-12-09 21:57 S10: cb idle explained (scales with live allocations, not inside our kernel chain); S11 lead recorded.
+- 2026-12-09 22:01 S10: decode GEMV research done, shape arms queued.

@@ -63,7 +63,7 @@
       },
       {
        "status": "doing",
-       "title": "Mac L1: 588 / 793 won (632 measured, 44 losers: prefill attention 161-515 rows ~1.0-1.13, addpos, decode 1@64/256); sweep running; staged: addpos vectorized, decode direct write, tuned g2 packed attention; queued: attention arms"
+       "title": "Mac L1: 756 / 793 confirmed (addpos 10 flipped; decode 1@64 / 1@256 unconfirmed; arm races now row-major in <= 16-row recordings after a long-recording drift finding; done: groups 1-6, no-trace + gap analysis (cb idle scales with live allocations; one row alone is clean: S11 lead); running: emb vectorized rerun; queue: tiny long-sample rerun, prefill attention rerun, enc profile, no-trace check, cert profile + cert_dense arm, qkv / encoder big-row tile arms: swizzle, 128x64, BK16, 48x48; inline-norm GEMV shapes for decode qkv); full sweep was 746 / 793 (47 losers: 26 LM attention, 10 addpos, 3 emb 1167-2048, 4 encoder marginal, 2 LM qkv, cert head + final norm); fixes applied 21:12 (addpos vectorized, decode direct write, tuned g2 packed attention; 931 tests passed), reruns running; one multi-arm recording per loser group (Llama-diff options) queued; emb vectorized staged"
       },
       {
        "status": "todo",

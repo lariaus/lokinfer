@@ -5031,6 +5031,8 @@ the measured ceilings. What the Llama 3 port learned the hard way:
     traced only other processes for three arms ("0 blocks"); wait for its "Ctrl-C to stop" line. Long command buffers
     can read above their own trace intervals (trace/cb 0.5-0.8 on big rows only): the script also prints trace/trace
     (both engines by trace intervals, the symmetric ratio), but a row counts only after a clean rerun.
+    Keep recordings short (<= 16 rows): a long recording drifts (later rows ~2x slower for both engines, self-check
+    1.00 -> 0.27 in an 84-row trace); race option arms row-major so a row's arms share the same moment (2026-12-09).
 24. **A phone test run that sits in `sock_recv` with ~0 CPU: FIRST check the transport** (`xcrun devicectl device info
     details --device UDID | grep 'Transport Type'`): `localNetwork` = Wi-Fi only, no USB cable -> plug it in (2026-12-03: an
     hour of server debugging; scripts/ios_deploy.sh now refuses wireless). Then it is a server-side stall: check the phone

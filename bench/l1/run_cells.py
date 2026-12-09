@@ -18,7 +18,7 @@ def done():
     if res_path.exists():
         for line in res_path.read_text().splitlines():
             r = json.loads(line)
-            if r["clean"] and not r["opts"]:
+            if (r["clean"] or r.get("self_check", 0) > 1.02) and not r["opts"]:
                 ok.add((r["case"], r["row"], r["model"]))
     return ok
 

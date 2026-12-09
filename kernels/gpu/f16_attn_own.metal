@@ -57,7 +57,9 @@ template <int HD, int G, int NSG, bool KT = false, bool PF = true, int BKT = 32,
   // Llama: one kv head's 4 heads share each K / V tile; G = 1: one head per threadgroup (MLX's arrangement)
   // kvh: the threadgroup is one GQA group when G == q_heads / kv_heads (the host's G = 4 routes require it): kvh =
   // tid.y, no runtime integer division (2026-12-03, prof-lokinfer lines: 317 of 1107 native instructions on this line)
-  const uint qh = tid.y * G + sg % G, kvh = G == 4 ? tid.y : qh / (p.q_heads / p.kv_heads);
+  // G == 2 on a ratio-2 model (Qwen 16 / 8, 2026-12-09) takes the same division-free path
+  const uint qh = tid.y * G + sg % G,
+             kvh = G == 4 || (G == 2 && p.q_heads == 2 * p.kv_heads) ? tid.y : qh / (p.q_heads / p.kv_heads);
   // LF (2026-12-03, research pass 4 lever 5: FA3 tile_scheduler longest-first): the last token blocks (most keys under
   // the causal mask) launch first, so short blocks fill the tail instead of a few long ones finishing alone
   const int nTB = (int(p.t) + TOK - 1) / TOK;
@@ -538,6 +540,23 @@ template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzflfhv_a")]] [[kernel]] voi
 lk_f16g_attn_gqa<128, 4, 8, false, true, 32, false, 2, false, false, 0, 1, false, false, true, false, false, false, true, 0, true, true>(
     const device half*, const device half*, const device half*, const device long*, device half*,
     constant LkF16gGqaParams&, ushort, ushort, uint3);
+// the best packed kernel for GQA ratio 2 (Qwen3-ASR LM 16 / 8; S10 2026-12-09: rep2mh only tied MLX at 161-515 rows)
+template [[host_name("lk_f16g_attn_gqa_hd128_g2_sg8_lzflfhv")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 2, 8, false, true, 32, false, 2, false, false, 0, 1, false, false, true, false, false, false, true, 0, false, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_gqa_hd128_g2_sg8_lzflfhv_a")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 2, 8, false, true, 32, false, 2, false, false, 0, 1, false, false, true, false, false, false, true, 0, true, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_gqa_hd128_g2_sg4_lzflfhv")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 2, 4, false, true, 32, false, 2, false, false, 0, 1, false, false, true, false, false, false, true, 0, false, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
+template [[host_name("lk_f16g_attn_gqa_hd128_g2_sg4_lzflfhv_a")]] [[kernel]] void
+lk_f16g_attn_gqa<128, 2, 4, false, true, 32, false, 2, false, false, 0, 1, false, false, true, false, false, false, true, 0, true, true>(
+    const device half*, const device half*, const device half*, const device long*, device half*,
+    constant LkF16gGqaParams&, ushort, ushort, uint3);
 // packed kernel: K^T tile (as_type stores) + hardware half Q / K loads + hardware V loads (step 6a), 2026-12-03
 template [[host_name("lk_f16g_attn_gqa_hd128_g4_sg8_lzlfkthv")]] [[kernel]] void
 lk_f16g_attn_gqa<128, 4, 8, true, true, 32, false, 2, true, false, 0, 1, false, false, true, false, false, false, true, 0, false, true, true>(
@@ -720,7 +739,9 @@ template <int HD, int G, int NSG, int SA>
   const int pos = int(posp[0]);
   // kvh: the threadgroup is one GQA group when G == q_heads / kv_heads (the host's G = 4 routes require it): kvh =
   // tid.y, no runtime integer division (2026-12-03, prof-lokinfer lines: 317 of 1107 native instructions on this line)
-  const uint qh = tid.y * G + sg % G, kvh = G == 4 ? tid.y : qh / (p.q_heads / p.kv_heads);
+  // G == 2 on a ratio-2 model (Qwen 16 / 8, 2026-12-09) takes the same division-free path
+  const uint qh = tid.y * G + sg % G,
+             kvh = G == 4 || (G == 2 && p.q_heads == 2 * p.kv_heads) ? tid.y : qh / (p.q_heads / p.kv_heads);
   const int tok0 = int(tid.x) * TOK, tokS = tok0 + (sg / G) * 8;
   const int qstride = int(p.q_heads) * HD, kvstride = int(p.kv_heads) * HD;
   const ushort lane = tidx % 32, qid = lane / 4;
