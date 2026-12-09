@@ -2299,3 +2299,7 @@ Night (phone back, autonomous):
 - 2026-12-09 23:23 S10: dense head v2 staged; enc profile flagged for S11.
 - 2026-12-09 23:31 S10: qkv 1872 flipped (min rows 1900); options committed.
 - 2026-12-09 23:41 S10: dense head set + committed; verify pass started.
+- 2026-12-09 23:40 S10: verify pass running; shapes re-trace queued after it.
+- 2026-12-09 23:42 S10: head v8 staged; verify rep 0 in.
+- 2026-12-09 23:48 S10: 787 / 793.
+- 2026-12-09 23:54 S10: 790 / 793 after verify rep 0.

@@ -10,13 +10,24 @@ from qwen_cells import cells
 # (2026-12-09: marginal cells moved +-5 % between runs, e.g. encoder fc2 1455 1.028 then 0.932)
 import statistics
 allr = {}
-for fn in sys.argv[1].split(","):
+files = sys.argv[1].split(",")
+# a cell present in the LAST file is scored from that file only (e.g. the verify pass, run under the current options:
+# earlier rows of a cell whose options changed since must not enter its median, 2026-12-09)
+last_cells = set()
+if len(files) > 1 and Path(files[-1]).exists():
+    for line in Path(files[-1]).read_text().splitlines():
+        r = json.loads(line)
+        last_cells.add((r["case"], r["row"], r["model"]))
+for fi, fn in enumerate(files):
     for line in Path(fn).read_text().splitlines() if Path(fn).exists() else []:
         r = json.loads(line)
         if not r["clean"] and r.get("self_check", 0) > 1.02 and "cb_ratio" in r:  # rows written before 2026-12-09 21:00
             r["clean"], r["ratio"] = True, r["cb_ratio"]  # overlapping intervals: ours by cb span (see ab_gpu_time.py)
+        key = (r["case"], r["row"], r["model"])
+        if key in last_cells and fi < len(files) - 1:
+            continue
         if r["clean"] and r["opts"] in ("", "{}"):
-            allr.setdefault((r["case"], r["row"], r["model"]), []).append(r)
+            allr.setdefault(key, []).append(r)
 res = {k: dict(v[-1], ratio=statistics.median(x["ratio"] for x in v), n=len(v)) for k, v in allr.items()}
 cs = cells()
 lab = lambda c: c["row"].replace(":", "@") if c["case"] in ("lmattn", "scatter") else c["row"]
