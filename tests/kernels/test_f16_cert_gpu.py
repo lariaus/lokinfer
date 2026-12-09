@@ -128,3 +128,32 @@ def test_rmsnorm_cert_equals_rmsnorm_then_cert(ks):
         want = int(torch.argmax(torch.from_numpy(logits)))
         got = int(fused(C(x), C(g), C(table), C(codes), C(scales), C(norms)).numpy()[0])
         assert got == want, (i, got, want, logits[[got, want]])
+
+
+@pytest.mark.parametrize("ks", ["4x1", "4x2", "4x4", "8x1", "8x2"])
+def test_rmsnorm_dense_head_equals_rmsnorm_then_dense(ks):
+    """f16.cert_dense on the fused rmsnorm + head op (lk_f16o_lm_head_ks_rms, 2026-12-09): the same token as
+    rmsnorm_f16_gpu + the dense head's argmax, for every K-split shape with NSG * 512 >= D."""
+    V, D = 4099, 2048
+    r = np.random.default_rng(13)
+    table = (r.standard_normal((V, D)) * 0.02).astype(np.float16)
+    g = (1 + 0.2 * r.standard_normal(D)).astype(np.float16)
+    opts = {"f16.lm_head_ks": ks, "f16.cert_dense": "1"}
+    gpu = lk.ops.to_gpu
+    ref = lk.compile(lambda x, g_, t: lk.ops.to_cpu(F.lm_head_last_opt_f16_gpu(F.rmsnorm_f16_gpu(gpu(x), gpu(g_), 1e-6), gpu(t))),
+                     input_types=[lk.TensorType(lk.f16, [3, D]), lk.TensorType(lk.f16, [D]), lk.TensorType(lk.f16, [V, D])],
+                     options={"f16.lm_head_ks": ks})
+    fused = lk.compile(lambda x, g_, t, c, s, n: lk.ops.to_cpu(F.rmsnorm_lm_head_argmax_cert_opt_f16_gpu(
+        gpu(x), gpu(g_), gpu(t), gpu(c), gpu(s), gpu(n), 1e-6)),
+        input_types=[lk.TensorType(lk.f16, [3, D]), lk.TensorType(lk.f16, [D]), lk.TensorType(lk.f16, [V, D]),
+                     lk.TensorType(lk.i32, [V, D * 3 // 16]), lk.TensorType(lk.f16, [V, D // 64]),
+                     lk.TensorType(lk.f32, [V, 2])], options=opts)
+    codes, scales, norms = cert_tables(table)
+    for i in range(6):
+        x = (r.standard_normal((3, D)) * 3.5).astype(np.float16)
+        if i >= 3:
+            x[-1] = (table[17 * i] * 300 + r.standard_normal(D) * 0.5).astype(np.float16)
+        logits = ref(C(x), C(g), C(table)).numpy().reshape(-1)
+        want = int(torch.argmax(torch.from_numpy(logits)))
+        got = int(fused(C(x), C(g), C(table), C(codes), C(scales), C(norms)).numpy()[0])
+        assert got == want, (ks, i, got, want, logits[[got, want]])

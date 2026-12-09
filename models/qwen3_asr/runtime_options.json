@@ -1,6 +1,8 @@
 {
  "_comment": "Tuned runtime settings per device (docs/runtime.md 'Runtime options'; keys: lokinfer.runtime_settings()). Empty = the built-in defaults. Each entry says why with a '_why' key.",
  "mac-gpu": {
+  "f16.cert_dense": "1",
+  "_why_f16.cert_dense": "2026-12-09 (S10 L1 Mac): the decode head as a dense pass (cert screen + rescore: 3.16 ms per head at 275 GB/s vs MLX dense ~2.5 ms; Llama 8B found the same on the M2 Max, 2026-12-03). The fused final RMSNorm runs as one simdgroup writing the normalized row (lk_f16o_rms_row, the screen's order and rounding), then the dense K-split head 8x2 + argmax. Real decode rows s10 / s30 / s300, kernel / kernel vs MLX rms_norm + matmul + argmax: 0.986 / 0.980 / 1.069 (cert screen 1.005 / 1.108 / 1.030; dense 4x4 0.980 / 1.015 / 1.044). Tests: rmsnorm + dense parity for every K-split shape.",
   "encoder:f16.steel_big": "64x64x16_2x2",
   "_why_encoder:f16.steel_big": "2026-12-09 (S10 L1 Mac; MLX picks 64x64x16 2x2 for big GEMMs on the M2 Max): the encoder's big tile (>= 8192 rows: only the 20-min offline call, 15597 rows; 1024-8191 rows keep the 64x32x32 mid tile) on BK 16. Row-major arms, kernel / kernel vs mlx-qwen3-asr at 15597 rows: fc2 0.985 -> 0.974, o 1.005 -> 0.993, proj2 1.025 -> 1.013; 1455 rows unchanged.",
   "f16.swiglu_il": "64x64x32_2x2",
@@ -27,8 +29,8 @@
   "_why_f16.steel_shift_m": "2026-11-13 (I4.48): the partial last M tile of lk_f16o_gemm moved up to end at row M (aligned unsafe loads instead of load_safe every K step; recomputes the overlap rows, stores only its own via store_result_slice): prefill T = 50 / 90 / 149 / 401 -4.1 / -3.6 / -1.0 / -0.4 % median (process-level A/B, 2 rounds, cooled)",
   "f16.steel_splitk": "1024",
   "_why_f16.steel_splitk": "2026-11-13 (I4.48, after f16.steel_shift_m): split K into 2 / 4 float slices + reduce (MLX's rule) when the 32x32 grid has fewer than 1024 threadgroups and K >= max(M, N) (o / down at small M): prefill T = 50 / 90 / 149 / 401 -4.2 / -1.2 / -2.4 / -1.2 % median (process-level A/B, cooled, 2 rounds; 512: -3.9 / +0.4 / -2.2 / 0.0 %); before the shift it showed no gain",
-  "f16.lm_head_ks": "4x2",
-  "_why_f16.lm_head_ks": "2026-11-13 (I4.48): K-split LM head (lk_f16o_lm_head_ks, the gemv_ks structure with float logits) vs lk_f16o_lm_head (4 rows per simdgroup over all of D): decode C = 480 / 1882 -0.8 / -0.9 % median (process-level A/B, cooled, 2 rounds; 8x1 the same)",
+  "f16.lm_head_ks": "8x2",
+  "_why_f16.lm_head_ks": "8x2 for the dense head (see _why_f16.cert_dense; 2026-12-09). Was 4x2 (I4.48, the cert rescore / plain head).",
   "f16.steel_big_min_rows": "1900",
   "_why_f16.steel_big_min_rows": "2026-12-09 (S10 L1 Mac; was 1536): LM rows 1536-1899 (only 1872 among the traced shapes) back on the 32x32 tile: at 1872 the 64x64 tile ran the unaligned steel build (M % 64 != 0; 69 vs 62 GPRs: 704 vs 832 threads per core) in every threadgroup although shift_m makes each tile full. Row-major arms, kernel / kernel vs mlx-qwen3-asr at 1872 rows: qkv 1.010 -> 0.971, o 0.985 -> 0.926, down 0.983 -> 0.923, gate|up 0.970 -> 0.972 (its own path). Earlier history: 1536 from the 2026-11 Llama-derived tuning.",
   "encoder:f16.steel_big_min_rows": "1024",

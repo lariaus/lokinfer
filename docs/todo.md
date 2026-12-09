@@ -988,6 +988,7 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
       - 2026-12-09 23:23 cert group: dense head 8x2 0.989 (plain op); fused norm + dense v1 correct but 2.4-8.5x (norm re-summed per simdgroup) -> v2 (norm row once, then dense head) staged + raced next; decode GEMVs both win (qkv 0.826, gate|up 0.867)
       - [ ] S11 first item: enc 300s profile shows 5.3 s e2e vs 144 ms GPU busy (harness or real)
       - 2026-12-09 23:31 LM qkv 1872 flipped: f16.steel_big_min_rows 1900 (qkv 0.971, o 0.926, down 0.923); encoder BK16 big tile set; committed
+      - 2026-12-09 23:41 cert group: f16.cert_dense 1 + lm_head_ks 8x2 set (fused norm row once + dense head: median 0.986 over 3 real rows vs cert 1.030); transcripts pass; verify pass started
       - [ ] 2026-12-09 21:20 fix the 47 losers by group: Llama-vs-Qwen option diff candidates + staged kernels, one multi-arm recording per group (ARMS mode), kernel patches applied between recordings (emb vectorized staged)
         - Search online first: done for attention (19:35) and GEMM tiles (research agents); emb / addpos: MLX gather / binary vectorized loads
       - [ ] staged (apply after the sweep: scratchpad patch2/apply_and_rerun.sh): addpos vectorized 8 halves / thread (loser 1.2-3.2x at 30-1200 chunks: scalar kernel ~106 GB/s); Qwen decode attention one split -> direct write, no combine dispatch (loser 1@64 1.51, 1@256 1.32; Llama's rope_kv op already does it)

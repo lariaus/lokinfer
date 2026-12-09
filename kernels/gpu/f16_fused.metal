@@ -1881,6 +1881,23 @@ LKO_LM_HEAD_KS(4, 2)
 LKO_LM_HEAD_KS(8, 2)
 LKO_LM_HEAD_KS(4, 4)
 
+// The decode's final RMSNorm for the dense head (f16.cert_dense on rmsnorm_lm_head_argmax_cert_opt, 2026-12-09): ONE
+// simdgroup normalizes row t - 1 in lk_f16o_cert_screen_rms's order (lane-strided sum of squares, simd_sum) and rounding
+// (y = half(g * half(x * r))) into y; the dense head then reads y. (A version folding the norm into every simdgroup of the
+// head re-summed the row ~300k times: 2.4-8.5x slower.)
+kernel void lk_f16o_rms_row(const device half* x [[buffer(0)]], const device half* gam [[buffer(1)]],
+                            device half* y [[buffer(2)]], constant LkF16oLmHeadParams& p [[buffer(3)]],
+                            constant float& eps [[buffer(4)]], uint lane [[thread_index_in_simdgroup]]) {
+  const device half* xr = x + size_t(p.t - 1) * p.d;
+  float ss = 0.0f;
+  for (uint c = lane; c < p.d; c += 32) { const float xv = float(xr[c]); ss += xv * xv; }
+  const float r = rsqrt(simd_sum(ss) / float(p.d) + eps);
+  for (uint c = lane * 4; c < p.d; c += 128) {
+    const half4 h = half4(float4(*reinterpret_cast<const device half4*>(xr + c)) * r);
+    *reinterpret_cast<device half4*>(y + c) = half4(float4(*reinterpret_cast<const device half4*>(gam + c)) * float4(h));
+  }
+}
+
 // ---- certified LM-head argmax (phase 3 P11, docs/impl-notes/phase3-perf-ideas.md) -----------------------------------
 // The decode token = argmax over V rows of x . table[v], computed exactly as lk_f16o_lm_head(_ks) + torch.argmax, but
 // reading a 6-bit screening copy of the table first: rows whose score provably can't reach the best one are skipped.

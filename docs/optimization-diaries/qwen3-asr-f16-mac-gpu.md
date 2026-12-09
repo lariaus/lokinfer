@@ -810,3 +810,4 @@ runtime-gpu.md.
 - enc 300s GPU profile (prof-lokinfer run -d mac-gpu): e2e 5.3 s per call with 144 ms GPU busy (2.7 % utilized),
   27 us encode per kernel: profiler-harness (input upload / host features?) or a real S11 problem -> S11 first item.
 - 23:31 steel_big_min_rows 1900 (LM): 1872 rows on the 32x32 tile: qkv 1.010 -> 0.971, o 0.985 -> 0.926, down 0.983 -> 0.923, gate|up unchanged 0.972 (kernel / kernel): set; reserve fix A (aligned twin under shift_m) not needed now.
+- 23:41 dense head decision (3 real rows, kernel / kernel): dense 8x2 0.986 / 0.980 / 1.069 (median 0.986) vs cert screen 1.005 / 1.108 / 1.030: set f16.cert_dense 1 + lm_head_ks 8x2 (dense cost is row independent: the spread is run noise, true ratio ~1.0; verify median decides; next lever if needed: an MLX-like 4-rows-per-thread vocab GEMV). Transcript tests (gpu s2 / s10 / edge cases + slow s30 / s60) pass through the dense path. Verify pass opened.

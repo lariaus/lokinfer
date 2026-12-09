@@ -2298,3 +2298,4 @@ Night (phone back, autonomous):
 - 2026-12-09 23:16 S10: qkv 1872 root cause found; config arm queued.
 - 2026-12-09 23:23 S10: dense head v2 staged; enc profile flagged for S11.
 - 2026-12-09 23:31 S10: qkv 1872 flipped (min rows 1900); options committed.
+- 2026-12-09 23:41 S10: dense head set + committed; verify pass started.

@@ -3342,6 +3342,7 @@ struct CertState {
   // f16.cert_dense = 1 (2026-12-03, Mac): the dense head (lm_head_last_opt's kernel) into the scratch + lk_argmax_f32:
   // the same token bit for bit; on the M2 Max the screen + fallback cost more than the dense pass (8B: 4.73 vs 2.71 ms)
   MTL::ComputePipelineState *dense = nullptr, *argmaxAll = nullptr;
+  MTL::ComputePipelineState* rmsRow = nullptr;  // lk_f16o_rms_row: cert_dense on the fused rmsnorm + head op
   uint32_t k = kCertK;  // f16.cert_k: survivor cap (256 default; 16384 = lk_f16o_cert_select_16k)
   void* mem = nullptr;
   MTL::Buffer* scratch = nullptr;
@@ -3370,6 +3371,7 @@ Status prepareCert(PrepareCtx& pc, const Op&, void** state) {
     s->dense = pc.gpu->pipeline(s->nsg ? "lk_f16o_lm_head_ks_" + std::to_string(s->nsg) + "x" + std::to_string(s->nr)
                                        : std::string("lk_f16o_lm_head"));
     s->argmaxAll = pc.gpu->pipeline("lk_argmax_f32");
+    s->rmsRow = pc.gpu->pipeline("lk_f16o_rms_row", true);
     if (!s->dense || !s->argmaxAll) {
       delete s;
       return Status::error("f16.cert_dense: missing the dense LM head / lk_argmax_f32 kernel");
@@ -3406,8 +3408,9 @@ void runCertImpl(ExecCtx& ctx, const KernelArgs& a, bool rms) {
     ctx.error = "lm_head_argmax_cert_opt_f16_gpu: screening tables don't match the table";
     return;
   }
-  if (rms && (d != 2048 || !s->screenRms || s->dense)) {
-    ctx.error = "rmsnorm_lm_head_argmax_cert_opt_f16_gpu: needs D = 2048, lk_f16o_cert_screen_rms and f16.cert_dense = 0";
+  if (rms && (d != 2048 || !s->screenRms || (s->dense && !s->rmsRow))) {
+    ctx.error = "rmsnorm_lm_head_argmax_cert_opt_f16_gpu: needs D = 2048, lk_f16o_cert_screen_rms (and lk_f16o_rms_row "
+                "with f16.cert_dense)";
     return;
   }
   const bool ks = s->nsg && d % 16 == 0 && (rms || a.bufs[0].offset % 8 == 0) && a.bufs[A(1)].offset % 8 == 0;
@@ -3443,9 +3446,24 @@ void runCertImpl(ExecCtx& ctx, const KernelArgs& a, bool rms) {
   } hp{rms ? 1u : t, d, v};  // rms: the rescore reads the one normalized row in the scratch
   MTL::Buffer* sc = s->scratch;
   if (s->dense) {  // f16.cert_dense: dense logits f32[V] into the scratch, then argmax over all rows
+    if (rms) {  // the final RMSNorm: one simdgroup writes y (row t - 1 normalized) into the scratch, the head reads y
+      const struct {
+        uint32_t t, d, v;
+      } hr{t, d, v};
+      const float eps = static_cast<float>(a.floats[0]);
+      g.setNextBarrier(true);
+      g.beginDispatch();
+      bindArg(g, 0, a, 0);
+      bindArg(g, 1, a, 1);
+      g.bind(2, sc, oXn);
+      g.bindParams(3, &hr, sizeof hr);
+      g.bindParams(4, &eps, sizeof eps);
+      g.dispatchThreadgroups(s->rmsRow, 1, 1, 1, 32, 1, 1);
+    }
     g.setNextBarrier(true);
     g.beginDispatch();
-    bindArg(g, 0, a, 0);
+    if (rms) g.bind(0, sc, oXn);
+    else bindArg(g, 0, a, 0);
     bindArg(g, 1, a, A(1));
     g.bind(2, sc, oVals);
     g.bindParams(3, &hp, sizeof hp);

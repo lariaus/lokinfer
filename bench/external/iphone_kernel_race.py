@@ -8,6 +8,8 @@ scripts/ios_run_app.py ... -- --mlx-kernels W R case...); the case names here ar
     attnchain:pos:N  N dependent decode attentions at pos cached keys (output -> next query)
     chain:mlp        4 dependent decode steps rms + gate|up + SwiGLU -> down + res (distinct weights per step)
     chain:attn       4 dependent decode steps rms + qkv -> o + res (distinct weights per step)
+    qlm:M:op / qenc:M:op / qattn:T:pos:N / qwattn:M:N   Qwen3-ASR-1.7B LM / encoder GEMMs (8 dependent calls), LM
+                     attention (N dependent), encoder window attention (N repeats): see build_qwen
     chainm:op:M      the chain on M prefill rows (op mlp | attn; attn's o step has K = 3072 as MLX KernelBench's chain):
                      per-call overhead amortized over 8 GEMMs (2026-12-07: single few-row GEMM calls were overhead-bound)
 Timing: the phone's own clock (RUN2: warm-up + iterations, no cable in the measurement), median ms per call; the
@@ -111,7 +113,88 @@ def build(case):
                     o = F.gemm_add_nk_opt_f16_gpu(q, w[2 * s + 1], o)
                 return o
         return fn, [h16(1, D), g, *ws], 80, 20
+    if p[0] in ("qlm", "qenc"):  # Qwen3-ASR-1.7B (2026-12-09, S10 iPhone L1), 8 dependent calls (KernelBench: same)
+        return build_qwen(p)
+    if p[0] == "qattn":  # qattn:T:pos:N LM attention 16 q / 8 kv heads x 128, N dependent calls (output -> next q)
+        t, pos, n = int(p[1]), int(p[2]), int(p[3])
+
+        def fn(q, kc, vc, ps):
+            o = q
+            for _ in range(n):
+                o = F.attention_gqa_opt_f16_gpu(o, kc, vc, ps, 16, 8)
+            return o
+        return fn, [h16(t, 2048), h16(pos + t, 1024), h16(pos + t, 1024), np.array([pos], np.int64)], 20, 4
+    if p[0] == "qwattn":  # qwattn:M:N encoder window attention (16 heads x 64, 104-row windows), N repeats
+        m, n = int(p[1]), int(p[2])
+        return (lambda q: tuple(F.attention_window_qkv_opt_f16_gpu(q, 16, 104) for _ in range(n))), [h16(m, 3072)], 20, 4
     raise SystemExit(f"unknown case {case}")
+
+
+def build_qwen(p):
+    """qlm:M:op (LM: D 2048, FF 6144, qkv 4096; op qkv | o | gateup | down) / qenc:M:op (encoder: D 1024, FF 4096; op
+    qkv | o | fc1 | fc2 | proj1 | proj2, LayerNorm merged into qkv / fc1 / proj1 as in the encoder graph): 8 dependent
+    calls, o / down / fc2 feed their output back as the next residual, the others a zero-cost view of their output's
+    first M x K elements as the next input."""
+    m, op, enc, nch = int(p[1]), p[2], p[0] == "qenc", 8
+    d, ff = (1024, 4096) if enc else (2048, 6144)
+    n, k = ({"qkv": (3 * d, d), "o": (d, d), "fc1": (ff, d), "fc2": (d, ff), "proj1": (d, d), "proj2": (2048, d)} if enc
+            else {"qkv": (4096, d), "o": (d, d), "gateup": (2 * ff, d), "down": (d, ff)})[op]
+    view = lambda v: current_graph().view(v, lk.TensorType(lk.f16, [m, k]))
+    res = op in ("o", "down", "fc2")
+    x, h = h16(m, k), h16(m, n)
+    gk = (1 + 0.1 * rng.standard_normal(k)).astype(np.float16)
+    if not enc:
+        wnk = weights(n, k)
+        if res:
+            def fn(x_, w_, h_):
+                for _ in range(nch):
+                    h_ = F.gemm_add_nk_opt_f16_gpu(x_, w_, h_)
+                return h_
+            return fn, [x, wnk, h], 20, 4
+        f = F.rmsnorm_gemm_nk_opt_f16_gpu if op == "qkv" else F.rmsnorm_gemm_swiglu_nk_opt_f16_gpu
+
+        def fn(x_, g_, w_):
+            for _ in range(nch):
+                x_ = view(f(x_, g_, w_, 1e-6))
+            return x_
+        return fn, [x, gk, wnk], 20, 4
+    wkn = np.ascontiguousarray(weights(n, k).T)
+    b = (0.1 * rng.standard_normal(n)).astype(np.float16)
+    be = (0.1 * rng.standard_normal(k)).astype(np.float16)
+    if res:
+        f = F.gemm_bias_add_opt_f16_gpu if op == "o" else F.gemm_bias_add_clamp_opt_f16_gpu
+
+        def fn(x_, w_, b_, h_):
+            for _ in range(nch):
+                h_ = f(x_, w_, b_, h_)
+            return h_
+        return fn, [x, wkn, b, h], 20, 4
+    if op in ("qkv", "fc1", "proj1"):
+        f = F.layernorm_gemm_bias_opt_f16_gpu if op == "qkv" else F.layernorm_gemm_bias_gelu_opt_f16_gpu
+
+        def fn(x_, g_, be_, w_, b_):
+            for _ in range(nch):
+                x_ = view(f(x_, g_, be_, w_, b_, 1e-5))
+            return x_
+        return fn, [x, gk, be, wkn, b], 20, 4
+
+    def fn(x_, w_, b_):
+        for _ in range(nch):
+            x_ = view(F.gemm_bias_opt_f16_gpu(x_, w_, b_))
+        return x_
+    return fn, [x, wkn, b], 20, 4
+
+
+def options_for(case):
+    """llama3 cases: OPTS; Qwen cases: qwen3_asr iphone-gpu options (encoder cases with the encoder graph's scoped keys)."""
+    if not case.startswith("q"):
+        return OPTS
+    allo = lk.runtime_options("qwen3_asr", "iphone-gpu")
+    o = {k: v for k, v in allo.items() if not k.startswith("model.") and ":" not in k}
+    if case.startswith(("qenc", "qwattn")):
+        o.update({k.split(":", 1)[1]: v for k, v in allo.items() if k.startswith("encoder:")})
+    o.update(json.loads(os.environ.get("LK_OPTS", "{}")))
+    return o
 
 
 def main():
@@ -126,7 +209,7 @@ def main():
     print("device:", dev.state(), flush=True)
     for case in sys.argv[1:]:
         fn, a, warm, iters = build(case)
-        mod = lk.compile(fn, input_types=[T(v) for v in a], options=OPTS)
+        mod = lk.compile(fn, input_types=[T(v) for v in a], options=options_for(case))
         mid = dev.load(mod)
         ins = [np.ascontiguousarray(v) for v in a]
         dts = []
