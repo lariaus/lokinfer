@@ -68,6 +68,18 @@ class Resampler {
     std::vector<float> taps;  // the kept taps
   };
   std::vector<Phase> phases_;  // new_ phases
+  // GEMM path (new_ >= kGemmMinNew, e.g. 44.1 -> 16 kHz = 441 / 160): the dense kernel [chunks_ * orig_, new_] and
+  // outputs in blocks of kPeriods periods aligned to absolute period indices, each block = chunks_ sgemms of fixed shape
+  // [kPeriods, orig_] x [orig_, new_] reading the padded input in place (lda = orig_). Fixed shape + alignment = the
+  // same bits for an output whatever the call or push pattern (the iPhone's sgemm differs by M).
+  static constexpr int kGemmMinNew = 16;
+  static constexpr int kPeriods = 16;
+  bool gemm_ = false;
+  int chunks_ = 0;
+  std::vector<float> dense_;
+  // periods [q0, q0 + kPeriods) of an input of n samples, x holding samples [base, ...) (all samples the block reads
+  // that are < n must be present); writes kPeriods * new_ outputs to y. scratch: (kPeriods + chunks_) * orig_ floats.
+  void block(const float* x, int64_t base, size_t n, size_t q0, float* scratch, float* y) const;
   friend class ResamplerStream;
   // Output m of an input of n samples (n = the input's total length: past it the taps read zeros). A fixed summation
   // order (not vDSP_dotpr, whose order may depend on length / alignment), so the stream gives the same bits.
@@ -90,7 +102,8 @@ class ResamplerStream {
   std::vector<float> buf_;  // input samples [base_, n_)
   int64_t base_ = 0;
   size_t n_ = 0;            // input samples pushed
-  size_t next_ = 0;         // next output index
+  size_t next_ = 0;         // next output index (GEMM path: a multiple of new_ * kPeriods until finish)
+  std::vector<float> scratch_, ybuf_;
 };
 
 // downmix + resample to kModelRate (16 kHz mono passes through bit-exact). The resampler is cached per rate.
@@ -141,7 +154,9 @@ class MelExtractor {
  public:
   explicit MelExtractor(const MelSpec& spec);
   ~MelExtractor();
-  Features extract(const float* x, size_t n) const;
+  // threads: 0 = all cores for long inputs (>= 32 blocks of 64 frames, ~20 s), 1 = the calling thread only. The bits
+  // never depend on it (every 64-frame block is computed alone at a fixed shape).
+  Features extract(const float* x, size_t n, int threads = 0) const;
   const MelSpec& spec() const { return spec_; }
 
   // The building blocks (extract = frameCount + rawFrames over all frames + normalize; StreamingLogMel reuses them so
@@ -149,7 +164,7 @@ class MelExtractor {
   int frameCount(size_t n) const;  // F for n input samples (after the minSamples pad)
   // Log-mel rows [f1 - f0, nMels] (before the whole-input normalization) of frames [f0, f1) of x[0, n) (n already
   // >= minSamples). Every row depends only on its own samples: any split of the frame range gives the same bits.
-  void rawFrames(const float* x, size_t n, int f0, int f1, float* out) const;
+  void rawFrames(const float* x, size_t n, int f0, int f1, float* out, int threads = 0) const;
   // The features of raw rows [F, nMels] whose maximum is `maxLog` (normalization + layout + time pad).
   Features normalize(const float* raw, int F, float maxLog) const;
   // The last frame index + 1 whose window lies inside x[0, n): later samples never change frames below it.

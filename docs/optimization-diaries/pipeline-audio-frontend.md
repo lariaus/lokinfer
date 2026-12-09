@@ -60,3 +60,25 @@ recipe) / rtol 1e-4 (6 other recipes). Batch log-mel on the M2 Max: 10 s 1.25 ms
   160 phases x 815 taps of Bessel evaluations, 2.7 ms); the pipeline caches it per rate. Bindings now cache per
   (from, to). 44.1k 2 s 4.68 -> 1.91 ms. 48 kHz #1 everywhere; 44.1 kHz still loses 2 s / 30 s (1 thread) and up to
   5 min (8 threads) to torchaudio.Resample: real, S10 (the strided-sgemm prototype above).
+- 2026-12-09 05:41 follow-up (scratch): row bits vs block size, Mac, 30 s at 44.1k: 2..1000 periods per call ==
+  one call; 1 period (M = 1, Accelerate's GEMV path) differs on 41 % of outputs. Integration plan: fixed aligned
+  period blocks (as the mel extractor), re-checked on the iPhone (its sgemm varies with M).
+
+## 2026-12-09 09:08: S10 resampler GEMM + NEON paths (in lokinfer)
+- Built from the scratch prototype: ratios with new >= 16 (44.1 / 22.05 / 11.025 kHz -> 16k) run fixed 16-period blocks,
+  each = chunks in-place strided sgemms [16, orig] x [orig, new] over a zero-padded copy of the block's input window;
+  blocks aligned to absolute period indices, the same code in process() and ResamplerStream (stream == batch bit-exact,
+  unit [audio] 3264 assertions). Other ratios: per-output NEON f32 dot (16 lanes, fixed order by tap count).
+- 1 thread, Python binding (cached filter): 44.1k 2 s 1.91 -> 0.10 ms (torchaudio.Resample 0.25), 30 s 7.2 -> 0.73 ms;
+  48k 2 s 2.0 -> 0.43 ms, 30 s 7.8 -> 1.66 ms.
+- Accuracy vs the f64 torchaudio reference: max |diff| / peak <= 5.8e-7 (torchaudio's own f32: 4.4e-7 .. 2.3e-5); the
+  parity tolerance moved from 3e-7 to 1e-6 x peak, documented in the test.
+- Still to do: iPhone unit run (sgemm bits vary with M there; the fixed 16-period shape should hold), component rows.
+
+## 2026-12-09 09:26: S10 log-mel across cores
+- rawFrames splits its 64-frame blocks over dispatch_apply workers (>= 16 blocks per worker); each block is computed
+  alone at the fixed [64, 400] x [400, 402] / [64, 201] x [201, 128] shapes, so the bits equal the single-thread
+  path (unit test: 25 / 61 / 130 s x threads 0 / 2 / 3 / 8).
+- Binding timing (cached extractor): 30 s 1.82 -> 1.15 ms, 5 min 18.0 -> 7.4 ms, 20 min 75.5 -> 31.0 ms; the S7
+  8-thread references: torchaudio 5 min 16.7 ms, 20 min 63.7 ms -> now behind us. 2 s unchanged (one block).
+- Resampler GEMM path: iPhone [audio] 3264 assertions pass (fixed 16-period blocks give stream == batch there too).

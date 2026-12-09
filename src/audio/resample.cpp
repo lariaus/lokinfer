@@ -3,6 +3,7 @@
 #define ACCELERATE_NEW_LAPACK
 #include <Accelerate/Accelerate.h>
 
+#include <arm_neon.h>
 #include <dispatch/dispatch.h>
 
 #include <algorithm>
@@ -85,7 +86,39 @@ Expected<std::shared_ptr<const Resampler>> Resampler::create(int fromRate, int t
     p.first = first;
     p.taps.assign(row.begin() + first, row.begin() + last + 1);
   }
+  // GEMM path (S10, docs/optimization-diaries/pipeline-audio-frontend.md): torchaudio runs this ratio as one conv1d that
+  // Accelerate lowers to a GEMM; here the kernel rows k = 0..K-1 (input offset within an output period) are split in
+  // chunks of orig so each chunk reads the padded input in place as a [periods, orig] matrix with lda = orig.
+  const int chunks = (K + r->orig_ - 1) / r->orig_;
+  if (r->new_ >= kGemmMinNew && static_cast<double>(chunks) * r->orig_ * r->new_ <= 8e6) {
+    r->gemm_ = true;
+    r->chunks_ = chunks;
+    r->dense_.assign(static_cast<size_t>(chunks) * r->orig_ * r->new_, 0.0f);
+    for (int j = 0; j < r->new_; ++j) {
+      const Phase& p = r->phases_[static_cast<size_t>(j)];
+      for (size_t i = 0; i < p.taps.size(); ++i)
+        r->dense_[(static_cast<size_t>(p.first) + i) * r->new_ + static_cast<size_t>(j)] = p.taps[i];
+    }
+  }
   return std::shared_ptr<const Resampler>(r);
+}
+
+void Resampler::block(const float* x, int64_t base, size_t n, size_t q0, float* scratch, float* y) const {
+  // padded input index i (torchaudio pads `width` zeros on the left) = input sample i - width_
+  const int64_t rows = static_cast<int64_t>(kPeriods + chunks_) * orig_;
+  const int64_t start = static_cast<int64_t>(q0) * orig_ - width_;  // input sample of scratch[0]
+  const int64_t lo = std::max<int64_t>(start, 0), hi = std::min<int64_t>(start + rows, static_cast<int64_t>(n));
+  if (hi <= lo) {
+    std::fill(scratch, scratch + rows, 0.0f);
+  } else {
+    std::fill(scratch, scratch + (lo - start), 0.0f);
+    std::copy(x + (lo - base), x + (hi - base), scratch + (lo - start));
+    std::fill(scratch + (hi - start), scratch + rows, 0.0f);
+  }
+  for (int c = 0; c < chunks_; ++c)
+    cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, kPeriods, new_, orig_, 1.0f,
+                scratch + static_cast<size_t>(c) * orig_, orig_, dense_.data() + static_cast<size_t>(c) * orig_ * new_,
+                new_, c ? 1.0f : 0.0f, y, new_);
 }
 
 size_t Resampler::taps() const {
@@ -108,17 +141,20 @@ float Resampler::output(const float* x, int64_t base, size_t n, size_t m) const 
   const float* xs = x + (s0 + skip - base);
   const float* t = p.taps.data() + skip;
   const int64_t cnt = end - skip;
-  // four interleaved partial sums, then a fixed combine (the order never depends on where x lives or on the length)
-  double a0 = 0, a1 = 0, a2 = 0, a3 = 0;  // double sums: closer to torchaudio's f64 result than vDSP_dotpr was
+  // 16 f32 lanes (4 NEON accumulators), then a fixed combine: the order depends only on cnt, never on where x lives
+  // (S10: 3.9x over the former scalar f64 sums; |diff| <= 5e-8 vs f64)
+  float32x4_t a0 = vdupq_n_f32(0.0f), a1 = a0, a2 = a0, a3 = a0;
   int64_t i = 0;
-  for (; i + 4 <= cnt; i += 4) {
-    a0 += static_cast<double>(xs[i]) * t[i];
-    a1 += static_cast<double>(xs[i + 1]) * t[i + 1];
-    a2 += static_cast<double>(xs[i + 2]) * t[i + 2];
-    a3 += static_cast<double>(xs[i + 3]) * t[i + 3];
+  for (; i + 16 <= cnt; i += 16) {
+    a0 = vfmaq_f32(a0, vld1q_f32(xs + i), vld1q_f32(t + i));
+    a1 = vfmaq_f32(a1, vld1q_f32(xs + i + 4), vld1q_f32(t + i + 4));
+    a2 = vfmaq_f32(a2, vld1q_f32(xs + i + 8), vld1q_f32(t + i + 8));
+    a3 = vfmaq_f32(a3, vld1q_f32(xs + i + 12), vld1q_f32(t + i + 12));
   }
-  for (; i < cnt; ++i) a0 += static_cast<double>(xs[i]) * t[i];
-  return static_cast<float>((a0 + a1) + (a2 + a3));
+  for (; i + 4 <= cnt; i += 4) a0 = vfmaq_f32(a0, vld1q_f32(xs + i), vld1q_f32(t + i));
+  float tail = 0.0f;
+  for (; i < cnt; ++i) tail += xs[i] * t[i];
+  return vaddvq_f32(vaddq_f32(vaddq_f32(a0, a1), vaddq_f32(a2, a3))) + tail;
 }
 
 std::vector<float> Resampler::process(const float* x, size_t n) const {
@@ -126,6 +162,26 @@ std::vector<float> Resampler::process(const float* x, size_t n) const {
   const size_t outLen = static_cast<size_t>(std::ceil(static_cast<double>(new_) * static_cast<double>(n) / orig_));
   std::vector<float> y(outLen);
   float* yp = y.data();
+  if (gemm_) {
+    const size_t per = static_cast<size_t>(kPeriods) * new_;
+    const size_t nblocks = (outLen + per - 1) / per;
+    const size_t scratchN = static_cast<size_t>(kPeriods + chunks_) * orig_;
+    auto blocks = [&](size_t b0, size_t b1) {
+      std::vector<float> scratch(scratchN), yb(per);
+      for (size_t b = b0; b < b1; ++b) {
+        block(x, 0, n, b * kPeriods, scratch.data(), yb.data());
+        const size_t m0 = b * per, cnt = std::min(per, outLen - m0);
+        std::copy(yb.begin(), yb.begin() + static_cast<int64_t>(cnt), yp + m0);
+      }
+    };
+    constexpr size_t kGroup = 64;  // blocks per worker (~1 M outputs... ~10 s of 44.1 kHz input per group)
+    const size_t groups = (nblocks + kGroup - 1) / kGroup;
+    if (groups <= 1) blocks(0, nblocks);
+    else
+      dispatch_apply(groups, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+                     ^(size_t g) { blocks(g * kGroup, std::min(nblocks, (g + 1) * kGroup)); });
+    return y;
+  }
   auto range = [&](size_t m0, size_t m1) {
     for (size_t m = m0; m < m1; ++m) yp[m] = output(x, 0, n, m);
   };
@@ -153,6 +209,25 @@ void ResamplerStream::push(const float* x, size_t n, std::vector<float>& out) {
   buf_.insert(buf_.end(), x, x + n);
   n_ += n;
   const Resampler& r = *r_;
+  if (r.gemm_) {
+    const size_t per = static_cast<size_t>(Resampler::kPeriods) * r.new_;
+    scratch_.resize(static_cast<size_t>(Resampler::kPeriods + r.chunks_) * r.orig_);
+    ybuf_.resize(per);
+    for (;;) {  // a block is final once every input sample it reads exists
+      const size_t q0 = next_ / static_cast<size_t>(r.new_);
+      const int64_t need = static_cast<int64_t>(q0 + Resampler::kPeriods + r.chunks_) * r.orig_ - r.width_;
+      if (need > static_cast<int64_t>(n_)) break;
+      r.block(buf_.data(), base_, n_, q0, scratch_.data(), ybuf_.data());
+      out.insert(out.end(), ybuf_.begin(), ybuf_.end());
+      next_ += per;
+    }
+    const int64_t keep = static_cast<int64_t>(next_ / static_cast<size_t>(r.new_)) * r.orig_ - r.width_;
+    if (keep - base_ > 65536) {
+      buf_.erase(buf_.begin(), buf_.begin() + (keep - base_));
+      base_ = keep;
+    }
+    return;
+  }
   for (;; ++next_) {
     const size_t q = next_ / static_cast<size_t>(r.new_), j = next_ % static_cast<size_t>(r.new_);
     const Resampler::Phase& p = r.phases_[j];
@@ -172,7 +247,17 @@ void ResamplerStream::finish(std::vector<float>& out) {
   if (r_->from_ != r_->to_) {
     const Resampler& r = *r_;
     const size_t outLen = static_cast<size_t>(std::ceil(static_cast<double>(r.new_) * static_cast<double>(n_) / r.orig_));
-    for (; next_ < outLen; ++next_) out.push_back(r.output(buf_.data(), base_, n_, next_));
+    if (r.gemm_) {
+      const size_t per = static_cast<size_t>(Resampler::kPeriods) * r.new_;
+      scratch_.resize(static_cast<size_t>(Resampler::kPeriods + r.chunks_) * r.orig_);
+      ybuf_.resize(per);
+      for (; next_ < outLen; next_ += per) {
+        r.block(buf_.data(), base_, n_, next_ / static_cast<size_t>(r.new_), scratch_.data(), ybuf_.data());
+        out.insert(out.end(), ybuf_.begin(), ybuf_.begin() + static_cast<int64_t>(std::min(per, outLen - next_)));
+      }
+    } else {
+      for (; next_ < outLen; ++next_) out.push_back(r.output(buf_.data(), base_, n_, next_));
+    }
   }
   buf_.clear();
   base_ = 0;

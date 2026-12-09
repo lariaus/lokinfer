@@ -2192,3 +2192,5 @@ Night (phone back, autonomous):
 - 2026-12-09 09:10 S10 TTFT losers vs mlx: raw data says variance (our calls 223 .. 309 ms on clip-30s, mlx steady 248): GPU clock / submission-gap hypothesis; power + overhead profiling next.
 - 2026-12-09 09:13 S7 DONE: SpeechAnalyzer live rows recorded (no prompt). All engines recorded on e2e.html (Mac + iPhone, offline + live). Open perf losers (2 Mac TTFT cells vs mlx-qwen3-asr) are S10.
 - 2026-12-09 09:16 S8 DONE: real --mic run; found + fixed the engine stopping on an audio configuration change (playback start) in tools/mic_capture.mm; 21.3 s captured, final 147 ms after the audio.
+- 2026-12-09 09:18 S10 TTFT: mlx warm calls steady 241-248 ms (rep 0 = shape compile, hidden by medians); ours slow down on later reps: power / clock hypothesis.
+- 2026-12-09 09:26 S10 log-mel threaded (bit-identical): 20 min 75.5 -> 31.0 ms (torchaudio 8 threads 63.7); resampler GEMM verified on iPhone; both committed. Component rows to re-record in one quiet pass.

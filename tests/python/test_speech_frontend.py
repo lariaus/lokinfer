@@ -38,8 +38,9 @@ def test_resample_matches_torchaudio(sr, n):
     ref = _torch_resample64(x, sr)
     y = S.resample(x, sr, 16000)
     assert y.shape == ref.shape
-    # f32 accumulation of up to ~400 taps: error scales with the signal (measured 2.8e-7 at peak 1.38)
-    assert np.abs(y - ref).max() <= 3e-7 * max(1.0, float(np.abs(x).max())), np.abs(y - ref).max()
+    # f32 sums (NEON dot / GEMM over the dense kernel): error scales with the signal. Measured 2026-12-09 at 1.5 s,
+    # max |diff| / peak: ours <= 5.8e-7, torchaudio's own f32 path 4.4e-7 .. 2.3e-5 (11.025 kHz) vs the same f64 reference
+    assert np.abs(y - ref).max() <= 1e-6 * max(1.0, float(np.abs(x).max())), np.abs(y - ref).max()
 
 
 def test_resample_long_input_threads_match():
@@ -47,7 +48,7 @@ def test_resample_long_input_threads_match():
     rng = np.random.default_rng(1)
     x = (rng.standard_normal(44100 * 5 + 17) * 0.3).astype(np.float32)
     ref = _torch_resample64(x, 44100)
-    assert np.abs(S.resample(x, 44100, 16000) - ref).max() <= 2e-7
+    assert np.abs(S.resample(x, 44100, 16000) - ref).max() <= 1e-6 * float(np.abs(x).max())
 
 
 def test_16k_mono_passes_through_bit_exact():
@@ -61,7 +62,7 @@ def test_downmix_then_resample():
     mono = st.mean(axis=1, dtype=np.float32)
     assert np.allclose(S.downmix(st.reshape(-1), 2), mono, atol=1e-7)
     y = S.to_model_input(st.reshape(-1), 48000, 2)
-    assert np.abs(y - _torch_resample64(mono, 48000)).max() <= 2e-7
+    assert np.abs(y - _torch_resample64(mono, 48000)).max() <= 1e-6 * max(1.0, float(np.abs(mono).max()))
 
 
 def test_bad_rates_fail_cleanly():

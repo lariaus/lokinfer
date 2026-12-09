@@ -9,8 +9,11 @@
 #define ACCELERATE_NEW_LAPACK
 #include <Accelerate/Accelerate.h>
 
+#include <dispatch/dispatch.h>
+
 #include <algorithm>
 #include <cmath>
+#include <thread>
 
 #include "lokinfer/audio/audio.h"
 
@@ -97,7 +100,7 @@ int MelExtractor::stableFrames(size_t n) const {
   return static_cast<int>(std::min<int64_t>(s, frameCount(n)));
 }
 
-void MelExtractor::rawFrames(const float* x, size_t n, int f0, int f1, float* out) const {
+void MelExtractor::rawFrames(const float* x, size_t n, int f0, int f1, float* out, int threads) const {
   const int N = spec_.nFft, hop = spec_.hop, nb = t_->bins, M = spec_.nMels;
   const int half = spec_.center ? N / 2 : 0;
   const bool reflect = spec_.reflectPad;
@@ -114,9 +117,11 @@ void MelExtractor::rawFrames(const float* x, size_t n, int f0, int f1, float* ou
     }
     return x[s];
   };
+  // blocks [bA, bB) (indices of 64-frame blocks overlapping [f0, f1)), each with its own buffers
+  auto run = [&](int bA, int bB) {
   std::vector<float> frames(static_cast<size_t>(kBlock) * N), spec(static_cast<size_t>(kBlock) * 2 * nb),
       power(static_cast<size_t>(kBlock) * nb), mel(static_cast<size_t>(kBlock) * M);
-  for (int b0 = f0 - f0 % kBlock; b0 < f1; b0 += kBlock) {
+  for (int b0 = bA * kBlock; b0 < bB * kBlock; b0 += kBlock) {
     const int lo = std::max(f0, b0) - b0, hi = std::min(f1, b0 + kBlock) - b0;  // requested rows of this block
     for (int f = 0; f < kBlock; ++f) {
       float* row = frames.data() + static_cast<size_t>(f) * N;
@@ -158,6 +163,24 @@ void MelExtractor::rawFrames(const float* x, size_t n, int f0, int f1, float* ou
     std::copy(mel.begin() + static_cast<ptrdiff_t>(lo) * M, mel.begin() + static_cast<ptrdiff_t>(hi) * M,
               out + static_cast<size_t>(b0 + lo - f0) * M);
   }
+  };
+  if (f1 <= f0) return;
+  const int b0 = f0 / kBlock, b1 = (f1 + kBlock - 1) / kBlock, nblocks = b1 - b0;
+  // S10: blocks across the cores for long inputs (each block is independent and runs at the same shape, so the bits
+  // are those of the single-thread path). 8 threads at 20 min: single-threaded we lost to torchaudio (79.7 vs 63.7 ms).
+  constexpr int kMinBlocksPerWorker = 16;
+  const int cores = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
+  const int want = threads <= 0 ? cores : threads;
+  const int workers = std::min(want, nblocks / kMinBlocksPerWorker);
+  if (workers <= 1) {
+    run(b0, b1);
+    return;
+  }
+  const int per = (nblocks + workers - 1) / workers;
+  dispatch_apply(static_cast<size_t>(workers), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t w) {
+    const int a = b0 + static_cast<int>(w) * per;
+    if (a < b1) run(a, std::min(b1, a + per));
+  });
 }
 
 Features MelExtractor::normalize(const float* raw, int F, float maxLog) const {
@@ -190,7 +213,7 @@ float maxOf(const float* v, size_t n, float init) {
 }
 }  // namespace
 
-Features MelExtractor::extract(const float* x, size_t n) const {
+Features MelExtractor::extract(const float* x, size_t n, int threads) const {
   // zero-pad short inputs (the padding counts as valid frames, as in the reference)
   std::vector<float> padded;
   if (n < static_cast<size_t>(spec_.minSamples)) {
@@ -201,7 +224,7 @@ Features MelExtractor::extract(const float* x, size_t n) const {
   }
   const int F = frameCount(n);
   std::vector<float> raw(static_cast<size_t>(F) * spec_.nMels);
-  rawFrames(x, n, 0, F, raw.data());
+  rawFrames(x, n, 0, F, raw.data(), threads);
   return normalize(raw.data(), F, maxOf(raw.data(), raw.size(), -1e30f));
 }
 

@@ -78,6 +78,19 @@ TEST_CASE("audio: streaming log-mel caches the stable rows and resets", "[audio]
   CHECK(same(s.features().data, ex->extract(x.data(), 16000).data));
 }
 
+TEST_CASE("audio: multi-threaded log-mel equals the single-thread path bit for bit", "[audio]") {
+  auto ex = std::make_shared<MelExtractor>(AudioSpec::qwen3Asr().mel);
+  for (size_t seconds : {size_t(25), size_t(61), size_t(130)}) {  // 25 s: 2..3 workers; 130 s: all cores
+    const size_t n = 16000 * seconds + 123;
+    const auto x = signal(n, 16000, n / 3);
+    const auto one = ex->extract(x.data(), n, 1);
+    for (int threads : {0, 2, 3, 8}) {
+      INFO("seconds " << seconds << " threads " << threads);
+      REQUIRE(same(ex->extract(x.data(), n, threads).data, one.data));
+    }
+  }
+}
+
 TEST_CASE("audio: streaming resampler equals one-shot for every push pattern", "[audio]") {
   for (int rate : {8000, 22050, 24000, 44100, 48000}) {
     auto r = Resampler::create(rate, 16000);

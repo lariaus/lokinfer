@@ -46,6 +46,7 @@ MODEL = "qwen3-asr-1.7b"
 CLIPS = ["clip-2s", "clip-30s", "clip-5min", "clip-20min"]
 
 
+THREADS = 1  # --threads: cores the lokinfer mel may use (same as the references' thread env)
 CHECK_ONLY = False  # --check: outputs + equality checks only, no timing (smoke runs while a GPU record runs)
 
 
@@ -95,7 +96,7 @@ def bench_mel(audio: dict, rows: list):
         return (m + 4.0) / 4.0
 
     def lokinfer_mel(x):
-        F, a = C.audio.log_mel(x)  # the pipeline's spec: [chunks, 128, 100] chunks
+        F, a = C.audio.log_mel(x, threads=THREADS)  # the pipeline's spec: [chunks, 128, 100] chunks; --threads cores
         return np.concatenate(list(a), axis=1)[:, :F]
 
     def lokinfer_stream_mel(x):  # StreamingLogMel: 100 ms pushes, features every 2 s (the live update cadence)
@@ -284,6 +285,8 @@ def main():
     CHECK_ONLY = a.check
     import torch
     torch.set_num_threads(a.threads)
+    global THREADS
+    THREADS = a.threads
     audio, rows = {k: v for k, v in clips().items() if k in a.clips.split(",")}, []
     only = a.only.split(",")
     if "mel" in only:

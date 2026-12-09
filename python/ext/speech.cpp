@@ -144,13 +144,13 @@ void bindSpeech(nb::module_& parent) {
   };
   a.def("spec_normalize", [specFrom](const std::string& js) { return json::dump(specFrom(js).toJson(), -1); },
         "AudioSpec JSON -> the full spec with every default filled in (fails on unknown keys / unsupported values)");
-  a.def("log_mel", [melFor](F32In x, const std::string& spec) {
+  a.def("log_mel", [melFor](F32In x, const std::string& spec, int threads) {
     auto [sp, ex] = melFor(spec);
-    audio::Features f = ex->extract(x.data(), x.size());
+    audio::Features f = ex->extract(x.data(), x.size(), threads);
     const int frames = f.frames, chunks = f.chunks, M = sp.mel.nMels, P = sp.mel.padFrames;
     return nb::make_tuple(frames, toNumpy(std::move(f.data), {static_cast<size_t>(chunks), static_cast<size_t>(M),
                                                               static_cast<size_t>(P)}));
-  }, nb::arg("x"), nb::arg("spec") = "{}");
+  }, nb::arg("x"), nb::arg("spec") = "{}", nb::arg("threads") = 0);
   a.def("log_mel_stream", [specFrom](F32In x, const std::vector<size_t>& pushes, const std::string& spec) {
     // pushes x in the given sizes (the rest at the end) and returns the features after the last push plus, for every
     // push, whether its features equal a batch extract of the samples so far bit for bit (and the cached row count)
