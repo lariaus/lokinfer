@@ -824,3 +824,58 @@ def test_rope_kv_opt_equals_basic(hd, qh, kvh, t, pos, cap):
     for a, b in ((q_o, q_r), (k_o, k_r), (v_o, v_r)):
         np.testing.assert_array_equal(a.view(np.uint16), b.view(np.uint16))
     np.testing.assert_array_equal(v_o.view(np.uint16), vp.view(np.uint16))
+
+
+# --- LayerNorm fused into the following GEMM (Qwen3-ASR encoder ln1 -> qkv, ln2 -> fc1; 2026-12-09) ------------------
+# Shapes: the fused tiles 32x32 / 64x32 / 64x64 (picked by rows and the tile options), partial M / N tiles, K = 1024
+# (the encoder) and K = 64 with f16.ln_gemm_fused = 1; the default (and the fused op's fallback: GEMV at M = 1, K % 32 != 0)
+# runs the standalone LayerNorm + the GEMM.
+LN_GEMM_SHAPES = [(26, 1024, 3072), (104, 1024, 4096), (383, 1024, 3072), (130, 1024, 3072), (33, 64, 96),
+                  (1, 1024, 3072), (5, 48, 40)]
+LN_GEMM_SLOW = [(1455, 1024, 4096), (3902, 1024, 3072)]
+LN_GEMM_ENVS = {"default": {}, "fused": {"LOKINFER_F16_LN_GEMM_FUSED": "1"},
+                "fused_big64": {"LOKINFER_F16_LN_GEMM_FUSED": "1", "LOKINFER_F16_STEEL_BIG_MIN_ROWS": "64"},
+                "fused_mid": {"LOKINFER_F16_LN_GEMM_FUSED": "1", "LOKINFER_F16_STEEL_BIG_MIN_ROWS": "64",
+                              "LOKINFER_F16_STEEL_MID_MAX_ROWS": "8192"}}
+
+
+def _ln_gemm_data(m, k, n, seed):
+    """x with a per-row offset (the residual stream's mean is not 0), gamma / beta like trained LayerNorms. The float64
+    reference rounds the normalized rows to f16 like the model (the LayerNorm output is an f16 tensor)."""
+    r = rng(seed)
+    x = (h16(r, m, k, scale=3).astype(np.float32) + 20 * r.standard_normal((m, 1)).astype(np.float32)).astype(np.float16)
+    g = (1 + 0.2 * r.standard_normal(k)).astype(np.float16)
+    be = (0.1 * r.standard_normal(k)).astype(np.float16)
+    w, bias = h16(r, k, n, scale=1 / np.sqrt(k)), h16(r, n)
+    xd = t64(x)
+    mu = xd.mean(1, keepdim=True)
+    var = ((xd - mu) ** 2).mean(1, keepdim=True)
+    a = r16((xd - mu) / torch.sqrt(var + 1e-5) * t64(g) + t64(be))
+    wd = t64(w)
+    z = a @ wd + t64(bias)
+    # float terms: the GEMM's float32 sum + one f16 ulp flip of any normalized element (float vs float64 statistics may
+    # round a_k the other way): 2^-10 sum_k |a_k| |w_kn|
+    ft = (2.0 ** -22 * np.sqrt(k) * torch.sqrt((a * a) @ (wd * wd))).numpy() + 2.0 ** -10 * (a.abs() @ wd.abs()).numpy()
+    return x, g, be, w, bias, z, ft
+
+
+@pytest.mark.parametrize("env", list(LN_GEMM_ENVS))
+@pytest.mark.parametrize("gelu", [False, True], ids=["bias", "gelu"])
+@pytest.mark.parametrize("m,k,n", _gemm_cases(LN_GEMM_SHAPES, LN_GEMM_SLOW))
+def test_layernorm_gemm_bias_opt(m, k, n, gelu, env, monkeypatch, device_name):
+    if env != "default" and device_name != "mac":
+        pytest.skip("the tile options are read from this process's environment")
+    for key, v in LN_GEMM_ENVS[env].items():
+        monkeypatch.setenv(key, v)
+    x, g, be, w, bias, z, ft = _ln_gemm_data(m, k, n, m + 11 * k + n + gelu)
+    fused = F.layernorm_gemm_bias_gelu_opt_f16_gpu if gelu else F.layernorm_gemm_bias_opt_f16_gpu
+    plain = F.gemm_bias_gelu_opt_f16_gpu if gelu else F.gemm_bias_opt_f16_gpu
+    opt, orc = pair(lambda x_, g_, b_, w_, c_: (fused(x_, g_, b_, w_, c_, 1e-5),
+                                                plain(F.layernorm_f16_gpu(x_, g_, b_, 1e-5), w_, c_)), x, g, be, w, bias)
+    if gelu:
+        ref = torch.nn.functional.gelu(z)
+        tol = round_tol(ref) + 1.13 * (ft + 2.0 ** -23 * z.abs().numpy()) + 2.0 ** -20 * ref.abs().numpy()
+    else:
+        ref = z
+        tol = round_tol(ref) + ft + 2.0 ** -23 * ref.abs().numpy()
+    triple(opt, orc, ref, tol, tol, "layernorm_gemm_bias" + ("_gelu" if gelu else "") + "_opt")

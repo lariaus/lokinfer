@@ -27,6 +27,68 @@ User decisions recorded during the guide's review (2026-11-29), so agents don't 
 - On iPhone, the whole E2E pipeline runs on the phone; the Mac only sends requests and collects device-side timings.
 - Speculative decoding: deferred (explore later). Open: whether a separate draft model counts as a lossless knob.
 
+## Profiling and optimization: tools and docs to use FIRST (read before EVERY measurement, race or profile)
+
+User, 2026-12-09: "for profiling / opti use all the tools and docs you have at your disposal". Agents keep re-deriving
+methods that are already written down and get them wrong (2026-12-09, Qwen3-ASR S10: a fresh session raced kernels with
+wall time, then independent calls, then single calls on an idle GPU: three false losers, ~1 h lost, while every one of
+these pitfalls was already in the docs below). So, literally, before the first measurement of a step, and again after
+any context reset or summary (a summary keeps the "what", never the "how"):
+
+1. Open and read (do not rely on recall):
+   - the previous model's scorecard doc for the same level and device, method section first:
+     `docs/impl-notes/llama3-8b-mac-l1-scorecard.md`, `docs/impl-notes/qwen3-asr-mac-l1-scorecard.md`;
+   - `docs/benchmarking.md` ("Kernel vs a reference engine: in-process, interleaved", "Kernel vs MLX by GPU time",
+     "Iteration protocol", "Long runs: watch them", "Shared-resource locks");
+   - `docs/profiling.md` + `docs/prof-lokinfer.md` (every profiler command, the clocks lesson);
+   - `docs/autotuning.md` (explicit / grid / local / random under a budget, per-shape `--sweep` -> rule);
+   - `docs/kernels/*.md` (gemm, attention, reductions, elementwise, convolution: kernel designs and their history);
+   - the optimization diaries `docs/optimization-diaries/*.md` of the same kernel family and device;
+   - `docs/big-models.md` (GB-size models: transport, device-resident state, machine-state gotchas);
+   - `docs/model-inference-optimization-guide-details.txt` and this doc's sections "General guidelines for
+     profiling / benchmarking" and "Racing that list against the reference".
+2. Pick the existing tool for the job (extend it with a MODEL / case switch rather than writing a new script):
+
+| job | tool |
+|---|---|
+| E2E shape list (every scenario, call counts) | `bench/e2e/asr_shapes.py` (trace with `LOKINFER_PROFILE=2`) |
+| kernel vs MLX, Mac (THE Level 1 tool) | `bench/external/ab_gpu_time.py CASE ROWS BLOCKS` (GPU time, interleaved in one process; `MODEL=llama3 / qwen3-asr / qwen3-asr-enc`; `CHAIN=16` for every call < ~0.5 ms; `OURS_OPTS` arms) |
+| attention vs MLX (decode, chained) | `bench/external/ab_vs_mlx_attention.py` (`CHAIN=32`, `HQ / HKV`, variant `model`) |
+| our own variants against each other | `bench/external/ab_own_arms.py` (alternating 1 s blocks, rotated) |
+| kernel vs MLX Swift, iPhone | `bench/external/iphone_kernel_race.py` + the baseline app's KernelBench (`scripts/ios_run_app.py`) |
+| why is a kernel slow | `prof-lokinfer counters '<case>'` (ALU vs buffer-read limiter vs occupancy; case in `bench/kernels/bench_f16_fused_gpu.py`), `prof-lokinfer lines --top N` + disassembly weighted by cycle cost, `prof-lokinfer metal regs` (GPRs -> occupancy class), `prof-lokinfer peaks` / `access-pattern` (bandwidth ceilings) |
+| per-kernel table of a model / forward pass | `prof-lokinfer run` (+ `-d iphone-gpu --inputs x.npz model.lkm` for any op on the phone), `compare`, `report`, `viewer` |
+| runtime overhead, setting A/B, tuning | `prof-lokinfer overhead --ab`, `tune`, `autotune` |
+| clocks / power of any framework's benchmark | `prof-lokinfer power -- <command>` (never compare clocks across different workloads) |
+| idle / ramp effects | `prof-lokinfer idle-gap`, `scripts/mac_wait_cool.py` |
+| instruments | `prof-lokinfer trace` (xctrace), `sample` (CPU stacks) |
+
+3. Measurement rules that keep being relearned (all already in the docs above):
+   - GPU time, both engines interleaved in one process; never wall time per call (~0.1 ms host overhead).
+   - Calls shorter than ~0.5 ms: DEPENDENT chains (16-32 calls in one graph / one evaluation, residual or zero-cost
+     output view as the dependency). Never N independent calls per evaluation (MLX overlaps them) and never single
+     calls with a sync each (the GPU stays at a low clock).
+   - Sanity check every row: time must scale with the work across rows, and per-pair spread must stay under ~5 %;
+     otherwise the clock or the method is wrong, not the kernel.
+   - The reference side mirrors the reference engine's own model code (read it first).
+   - A kernel whose output cannot feed its own input (e.g. attention: out [M, C], in qkv [M, 3C]): chain it with the op
+     that feeds it in the model and subtract that op's chained row; independent repeats let MLX overlap tiny kernels.
+   - Small kernel slower than the reference: `prof-lokinfer counters` first. Low occupancy with every limiter low = a
+     serial latency chain: count barriers and dependent memory round trips and cut them (one fused reduction, loads
+     hoisted before the reduction), rather than adding threads.
+   - Suspect the runtime's per-dispatch cost? Separate it from the kernel: a chained trivial kernel (`ab_gpu_time.py
+     add`) with and without the barrier, then a raw-Metal microbench of the same launch shape at full power (Low Power
+     Mode off; an earlier table taken in Low Power Mode with 1-threadgroup kernels was misleading). On the M2 Max every
+     dependency form costs the same (classic concurrent + memoryBarrier, serial encoder, MTL4 encoder barrier: ~6 us at
+     104 threadgroups, 2026-12-09), so the barrier API is not a lever there. Check each engine's GPU clock on its
+     own loop (`prof-lokinfer power -- <loop>`): tiny dependent chains sit at the lowest DVFS states.
+   - Prologue fusion of a full-row reduction (LayerNorm / RMSNorm statistics in the next GEMM): every column tile
+     re-reads its rows for the statistics (N / BN times), so it lost to norm + GEMM at every Qwen3-ASR encoder row
+     (2026-12-09). It pays for GEMVs (one row, rms_gemv) or when the producer's epilogue emits the statistics
+     (CUTLASS example 37). Race the fused kernel against the two-dispatch op before switching.
+   - Forward pass: balanced on / off / off / on with `mac_wait_cool`; check the forward-pass delta before trusting a
+     kernel ratio.
+
 ## The Tokenizer
 
 ### What "correct" means here
@@ -466,6 +528,12 @@ oracle only (Python, Mac side).
 
 ### Performance: budget, numbers, optimization
 
+Tools and docs (start at "Profiling and optimization: tools and docs to use FIRST" at the top of this doc): the
+component bench `bench/components/asr_frontend.py` (tokenizer / detokenizer / front-end rows vs the references, timed
+policy: warm-up + >= 30 runs), CPU hot spots `prof-lokinfer sample` (call stacks of a Mac run), the reference numbers
+below as the bar; component rules in `docs/benchmarking.md` ("Principles", "Iteration protocol").
+
+
 Reference numbers: HF `tokenizers` 0.23.3, one thread, M2 Max, 1 MB of English prose, measured 2026-11-29.
 
 | tokenizer | load `tokenizer.json` | encode 1 MB | bytes/token | encode a 9-word prompt (median) | decode 1 MB of ids | template render (jinja2, 1 turn) |
@@ -662,6 +730,14 @@ Generate goldens offline into the repo (ids + text), and run the C++ tests witho
 
 ## The model forward pass
 
+Tools and docs for making it fast (start at "Profiling and optimization: tools and docs to use FIRST" at the top of
+this doc): kernel vs MLX `bench/external/ab_gpu_time.py` (GPU time, CHAIN for short calls), why a kernel is slow
+`prof-lokinfer counters` / `lines` / `metal regs` / `peaks`, the per-kernel table of a forward pass `prof-lokinfer run`
+/ `compare`, forward-pass A/B `bench/models/bench_<model>.py` + `scripts/mac_wait_cool.py`, settings
+`prof-lokinfer autotune` (`docs/autotuning.md`); kernel designs `docs/kernels/gemm.md` / `attention.md` /
+`reductions.md` / `elementwise.md` / `convolution.md`, history `docs/optimization-diaries/kernel-*.md` and the model
+diaries, scorecards `docs/impl-notes/*-l1-scorecard.md`, GB-size models `docs/big-models.md`.
+
 The forward pass is already ported and tuned per model (how-to-port-model). This section covers only what changes once
 the forward runs inside a chat pipeline: memory peaks, the rows that actually need logits, prefill on top of an existing
 cache, host gaps between steps, and budgeting from measured memory.
@@ -732,6 +808,11 @@ non-GEMM overheads, not GEMM tiling. Sources: https://tzakharko.github.io/apple-
 https://forums.macrumors.com/threads/apple-silicon-deep-learning-performance.2319673/page-14
 
 ### Chunked prefill: for memory, not speed
+
+Tools and docs (start at "Profiling and optimization: tools and docs to use FIRST" at the top of this doc): memory `bench/models/measure_memory.py` / `measure_qwen3asr_memory.py`, `docs/big-models.md`
+(GB-size models: transport, device-resident state); chunk-size effects on time: `prof-lokinfer run` per chunk shape,
+`prof-lokinfer autotune --sweep` -> a per-shape rule (`docs/autotuning.md`).
+
 
 - **Why chunk.** One pass over N prompt tokens allocates activations proportional to N: QKV, gate/up (N × ffn), the
   attention scratch, and the logits rows if the head is not restricted. Chunking caps the activation peak at roughly
@@ -1278,6 +1359,12 @@ Rules the API encodes:
   Llama-3-8B-Instruct LongBench: 45.21 full, 45.31 KIVI-4, 44.37 KIVI-2. Still lossy: opt-in only.
 
 ### Decode attention kernels: split-K, in-kernel KV write
+
+Tools and docs (start at "Profiling and optimization: tools and docs to use FIRST" at the top of this doc): `docs/kernels/attention.md`, diaries `docs/optimization-diaries/kernel-decode-attention.md` /
+`kernel-prefill-attention.md`; vs MLX `bench/external/ab_vs_mlx_attention.py` (`CHAIN=32` decode, `HQ / HKV`),
+prefill `ab_gpu_time.py attn T:POS`; own variants `bench/kernels/ab_attention_inproc.py`; per-context split rules
+`prof-lokinfer autotune --sweep C=...`; inner-loop cost `prof-lokinfer lines` (weigh by cycle cost: simd_sum ~14.5).
+
 
 - **Split-K (flash-decoding).** At batch 1 the only parallel axes are heads × key splits. Each split runs an online
   softmax and writes `(o, m, l)`; a combine merges them in fp32 (Flash-Decoding blog: FlashAttention-2 used < 1 % of
@@ -1943,6 +2030,10 @@ list adds what is specific to the GPU design above:
 
 ### 9. Benchmarking the sampler
 
+Tools and docs (start at "Profiling and optimization: tools and docs to use FIRST" at the top of this doc): per-kernel time of the head / sampler kernels `prof-lokinfer run`; head vs MLX
+`bench/external/ab_gpu_time.py head | certhead`; host-side cost `prof-lokinfer overhead` and `sample` (CPU stacks).
+
+
 - **Microbench**, per V ∈ {128,256; 151,552; 201,088; 248,320; 262,144} and settings {greedy, T only, top-k 40,
   top-p 0.95 (no top-k), top-k + top-p + min-p, penalties on}:
   - GPU time from `MTLCommandBuffer.gpuStartTime/gpuEndTime`, or counter sample buffers;
@@ -2493,6 +2584,11 @@ guidelines for writing tests → Streaming, stop and interrupt tests". Loop-spec
   command buffers, no deadlock, invariant (§1) holds.
 
 ### 15. Benchmark and profiling notes
+
+Tools and docs (start at "Profiling and optimization: tools and docs to use FIRST" at the top of this doc): runtime overhead / gaps between command buffers `prof-lokinfer overhead` (`--ab` for settings),
+first-call latency after idle `prof-lokinfer idle-gap`, per-kernel table `prof-lokinfer run`, E2E scenarios
+`bench/e2e/run.py` (`docs/benchmarking.md` "E2E Text LLM Results"), clocks `prof-lokinfer power -- <command>`.
+
 
 - E2E dashboard scenarios use greedy, thinking off, warm process, fixed real prompts (guide). Report TTFT p50, TPOT
   p50, tok/s, `decode.gpu_gap` share, wasted-step time.
@@ -3156,6 +3252,10 @@ benchmark forces greedy):
   `--max-tokens 100` (`mlx_lm.chat`: 256).
 
 ### Modes: chat, decode, bench
+
+Tools and docs (start at "Profiling and optimization: tools and docs to use FIRST" at the top of this doc): the recorded E2E protocol is `bench/e2e/run.py` (+ `bench/e2e/README.md`); bench mode numbers
+are diagnostics, the dashboard reads `perf/e2e-results.json`.
+
 
 `mode` is a session-scoped knob. It picks the `*/<mode>` defaults section and adds **constraints**:
 
@@ -4501,6 +4601,9 @@ Shrink the corpora rather than exceed the budget. Never run another big model's 
 
 ## General guidelines for profiling
 
+First: the section "Profiling and optimization: tools and docs to use FIRST" at the top of this doc (the docs to open
+and the tool for each job), before any measurement.
+
 The guide's order applies: profile the parts first (tokenizer, template render, sampler, detokenizer, KV ops), then
 E2E. docs/profiling.md and prof-lokinfer already cover kernels; this section adds what is specific to the pipeline.
 
@@ -4575,6 +4678,10 @@ per token … +4 ms per token. Check the loop, not only the kernels." (docs/impl
 
 ### Profiling the small parts first
 
+Tools and docs (start at "Profiling and optimization: tools and docs to use FIRST" at the top of this doc): component bench `bench/components/` (e.g. `asr_frontend.py`), kernel harness
+`bench/harness/kbench.py` + `bench/kernels/bench_f16_fused_gpu.py` cases (also the input of `prof-lokinfer counters`).
+
+
 - **Tokenizer / template / detokenizer**: microbenchmarks on the dashboard's real scenario prompts; µs per call and per
   1k tokens, compared with HF `tokenizers` (Rust) and llama.cpp's tokenizer on the same text.
 - **Sampler**: µs per call at the real vocabulary size (128k for Llama 3) for each sampler chain, compared with
@@ -4606,6 +4713,11 @@ first (the guide).
 - lokinfer: docs/profiling.md ("xctrace details"), docs/runtime.md (keep-alive, wait spin, early commit), docs/impl-notes/beating-llama-cpp.md
 
 ## General guidelines for benchmarking
+
+Tools and docs (start at "Profiling and optimization: tools and docs to use FIRST" at the top of this doc): `docs/benchmarking.md` (protocols, locks, long runs), Level 1 `bench/external/ab_gpu_time.py`,
+Level 2 `bench/models/bench_<model>.py` (balanced on / off / off / on, `scripts/mac_wait_cool.py`), Level 3
+`bench/e2e/run.py`; settings A/B `prof-lokinfer overhead --ab` / `tune` / `autotune`; iPhone
+`bench/llama_compare/iphone_setting_ab.py`, `bench/external/iphone_kernel_race.py`, `scripts/ios_run_app.py`.
 
 The guide's order: benchmark and beat the references on single parts first (tokenizer, sampler, detokenizer, KV ops),
 then E2E. The dashboard is the E2E instrument. This section covers the iPhone design, the thermal protocol and the
@@ -5611,6 +5723,11 @@ PCM (any rate / channels) -> condition (downmix, gain) -> resample (16 kHz) -> f
   alone, pipelined vs synchronous decode.
 
 ### Benchmark: scenarios and metrics for audio input
+
+Tools and docs (start at "Profiling and optimization: tools and docs to use FIRST" at the top of this doc): E2E `bench/e2e/run.py` + `bench/e2e/scenarios/`, live `bench/e2e/live.py`, the shape list
+`bench/e2e/asr_shapes.py` -> `perf/qwen3-asr-shapes.json`, components `bench/components/asr_frontend.py`, model
+bench `bench/models/bench_qwen3asr.py` (+ `_iphone`, `_baselines`), scorecard `docs/impl-notes/qwen3-asr-mac-l1-scorecard.md`.
+
 
 - Inputs: real audio stored in the repo (open licenses: LibriSpeech test-clean CC BY 4.0, Common Voice / VoxPopuli CC0,
   FLEURS / AMI CC BY 4.0, Earnings-21/22 CC BY-SA for long form; avoid TED-LIUM / CORAAL: non-commercial). Lengths

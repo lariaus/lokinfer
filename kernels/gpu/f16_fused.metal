@@ -273,6 +273,100 @@ LKO_GEMM_TILE(64, 128, 16, 2, 4)
 // big-M shapes (I4.60d, 2026-11-14: MPSGraph's GEMM is 5-10 % ahead at M = 2048; more simdgroups per B tile)
 LKO_GEMM_TILE(128, 64, 32, 4, 2)
 LKO_GEMM_TILE(128, 64, 16, 4, 2)
+
+// ---- LayerNorm fused into the following GEMM (prologue fusion) ------------------------------------------------------
+// D[M, N] = epilogue(LN(A)[M, K] @ B[K, N]), LN(a) = half((a - mean) * rstd * gamma + beta) per row, exactly the
+// standalone lk_f16_layernorm_v4_1p formula (one shifted float2 reduction). Each threadgroup first computes the row
+// statistics of its BM rows over the whole K (the rows are re-read from cache by every column tile: K = 1024 x BM rows
+// = 64 KB at 32 rows), then runs the K loop with the A tile normalized in threadgroup memory right after its load (each
+// thread transforms only the elements it wrote, so no extra barrier). Encoder ln1 -> qkv and ln2 -> fc1 of Qwen3-ASR
+// (2026-12-09, S10: the standalone LayerNorm lost to mx.fast.layer_norm at <= 383 rows; PyTorch "towards free
+// normalization" / CUTLASS example 37 apply the normalization in the next GEMM's operand load). K % BK == 0, K % 4 == 0.
+struct LkF16oLnParams {
+  float eps;
+};
+
+template <int BM, int BN, int BK, int WM, int WN>
+[[kernel, max_total_threads_per_threadgroup(WM * WN * 32)]] void lk_f16o_gemm_ln(
+    const device half* A [[buffer(0)]], const device half* B [[buffer(1)]], const device half* bias [[buffer(2)]],
+    device half* D [[buffer(3)]], const device half* gam [[buffer(4)]], const constant LkF16oGemmParams* p [[buffer(5)]],
+    const device half* bet [[buffer(6)]], const constant LkF16oLnParams* lp [[buffer(7)]],
+    uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]],
+    uint3 tid [[threadgroup_position_in_grid]]) {
+  using gk = lkm::Gemm<half, half, BM, BN, BK, WM, WN, false, false, float>;
+  threadgroup half As[gk::tgp_mem_size_a];
+  threadgroup half Bs[gk::tgp_mem_size_b];
+  threadgroup float mu[BM], rs[BM];
+  const int tid_y = ((tid.y) << p->swizzle_log) + ((tid.x) & ((1 << p->swizzle_log) - 1));
+  const int tid_x = (tid.x) >> p->swizzle_log;
+  if (p->tiles_n <= tid_x || p->tiles_m <= tid_y) return;
+  const int c_row = tid_y * BM, c_col = tid_x * BN;
+  const short tgp_bm = min(BM, p->M - c_row), tgp_bn = min(BN, p->N - c_col);
+  const int K = p->K;
+  // row statistics: one simdgroup per row, half4 loads
+  for (short r = short(sg); r < tgp_bm; r += WM * WN) {
+    const device half* xr = A + size_t(c_row + r) * p->lda;
+    const float shift = float(xr[0]);
+    float2 acc = float2(0.0f);
+    for (int c = int(lane) * 4; c < K; c += 128) {
+      const float4 d = float4(*reinterpret_cast<const device half4*>(xr + c)) - shift;
+      acc += float2((d.x + d.y) + (d.z + d.w), dot(d, d));
+    }
+    acc = simd_sum(acc);
+    if (lane == 0) {
+      const float md = acc.x / float(K);
+      mu[r] = shift + md;
+      rs[r] = rsqrt(max(acc.y / float(K) - md * md, 0.0f) + lp->eps);
+    }
+  }
+  thread typename gk::mma_t mma_op(sg, lane);
+  thread typename gk::loader_a_t la(A + size_t(c_row) * p->lda, p->lda, As, sg, lane);
+  thread typename gk::loader_b_t lb(B + size_t(c_col), p->ldb, Bs, sg, lane);
+  using LA = typename gk::loader_a_t;
+  const short2 da = short2(BK, tgp_bm), db = short2(tgp_bn, BK);
+  for (int k = 0; k < p->gemm_k_iterations; ++k) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);  // also orders the statistics before their first use
+    if (tgp_bm == BM) la.load_unsafe();
+    else la.load_safe(da);
+    // normalize this thread's own runs of the staged A tile
+    const int k0 = k * BK + la.bj;
+    float g[LA::VW], b[LA::VW];
+    LKM_UNROLL
+    for (short e = 0; e < LA::VW; ++e) {
+      g[e] = float(gam[k0 + e]);
+      b[e] = float(bet[k0 + e]);
+    }
+    LKM_UNROLL
+    for (short r = 0; r < LA::PASSES; ++r) {
+      const short row = la.bi + r * LA::TROWS;
+      if (!la.row_in(r) || row >= tgp_bm) continue;
+      threadgroup half* d = la.dst + r * LA::TROWS * gk::lda_tgp;
+      const float m = mu[row], s = rs[row];
+      LKM_UNROLL
+      for (short e = 0; e < LA::VW; ++e) d[e] = half((float(d[e]) - m) * s * g[e] + b[e]);
+    }
+    if (tgp_bn == BN) lb.load_unsafe();
+    else lb.load_safe(db);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    mma_op.mma(As, Bs);
+    la.next();
+    lb.next();
+  }
+  threadgroup_barrier(mem_flags::mem_none);
+  const short2 dims = short2(tgp_bn, tgp_bm);
+  if (p->has_bias) mma_op.apply_epilogue_safe(bias + c_col, 0, 1, dims, LkoAdd());
+  if (p->act == 1) mma_op.apply_epilogue(LkoGelu());
+  mma_op.store_result_safe(D + size_t(c_row) * p->ldd + c_col, p->ldd, dims);
+}
+
+#define LKO_GEMM_LN(BM, BN, BK, WM, WN)                                                                             \
+  template [[host_name("lk_f16o_gemm_ln_" #BM "x" #BN "x" #BK "_" #WM "x" #WN)]] [[kernel]] void                    \
+  lk_f16o_gemm_ln<BM, BN, BK, WM, WN>(const device half*, const device half*, const device half*, device half*,     \
+                                       const device half*, const constant LkF16oGemmParams*, const device half*,     \
+                                       const constant LkF16oLnParams*, uint, uint, uint3);
+LKO_GEMM_LN(32, 32, 32, 2, 2)
+LKO_GEMM_LN(64, 32, 32, 2, 2)
+LKO_GEMM_LN(64, 64, 32, 2, 2)
 // metal-flash-attention's all-16-bit block (48x48x32, 2x2 simdgroups = 24x24 each; 2026-12-01 research, L8.21)
 LKO_GEMM_TILE(48, 48, 32, 2, 2)
 

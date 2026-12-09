@@ -496,6 +496,16 @@ def gemm_bias_opt(x, w, b):
     return _gemm_rule(x, w, b)
 
 
+def layernorm_gemm_bias_opt(x, g, b, w, bias, eps=1e-5):
+    """layernorm then gemm_bias_opt (the GPU op fuses them into one kernel; the CPU runs the two ops)."""
+    return gemm_bias_opt(layernorm(x, g, b, eps), w, bias)
+
+
+def layernorm_gemm_bias_gelu_opt(x, g, b, w, bias, eps=1e-5):
+    """layernorm then gemm_bias_gelu_opt (fused on the GPU, two ops on the CPU)."""
+    return gemm_bias_gelu_opt(layernorm(x, g, b, eps), w, bias)
+
+
 @kernel_op("gemm_bias_gelu_opt_f16_cpu")
 def gemm_bias_gelu_opt(x, w, b):
     """gelu_erf(x @ w + b) (encoder fc1, projector 1)."""

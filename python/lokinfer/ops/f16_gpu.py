@@ -412,6 +412,35 @@ def gemm_bias_gelu_opt_f16_gpu(x, w, b):
     return _gemm_rule(x, w, b)
 
 
+def _ln_gemm_rule(x, g, b, w, bias):
+    _f16(g, b, rank=1)
+    t = _gemm_rule(x, w, bias)
+    check(as_dim(g.shape[0]) == as_dim(x.shape[1]) and as_dim(b.shape[0]) == as_dim(x.shape[1]), "g, b must be f16[K]")
+    return t, TensorType(f16, list(x.shape))
+
+
+@kernel_op("layernorm_gemm_bias_opt_f16_gpu", scratch=1)
+def _layernorm_gemm_bias_opt(x, g, b, w, bias, *, eps):
+    return _ln_gemm_rule(x, g, b, w, bias)
+
+
+def layernorm_gemm_bias_opt_f16_gpu(x, g, b, w, bias, eps=1e-5):
+    """layernorm(x, g, b) @ w + bias in one op: the LayerNorm is applied while the GEMM loads its A tiles (one dispatch;
+    the normalized rows are rounded to f16 like layernorm_f16_gpu's output). Fallback (GEMV, tensor-op or split-K GEMMs,
+    f16.ln_gemm_fused = 0): the LayerNorm into the scratch f16[M, K], then the GEMM."""
+    return _layernorm_gemm_bias_opt(x, g, b, w, bias, eps=_float(eps, "eps"))
+
+
+@kernel_op("layernorm_gemm_bias_gelu_opt_f16_gpu", scratch=1)
+def _layernorm_gemm_bias_gelu_opt(x, g, b, w, bias, *, eps):
+    return _ln_gemm_rule(x, g, b, w, bias)
+
+
+def layernorm_gemm_bias_gelu_opt_f16_gpu(x, g, b, w, bias, eps=1e-5):
+    """gelu_erf(layernorm(x, g, b) @ w + bias), as layernorm_gemm_bias_opt_f16_gpu (encoder ln2 -> fc1)."""
+    return _layernorm_gemm_bias_gelu_opt(x, g, b, w, bias, eps=_float(eps, "eps"))
+
+
 @kernel_op("gemm_add_opt_f16_gpu")
 def gemm_add_opt_f16_gpu(x, w, res):
     """res + x @ w (res f16[M, N]; LM o_proj / down_proj + residual)."""

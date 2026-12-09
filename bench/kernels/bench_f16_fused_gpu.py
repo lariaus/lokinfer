@@ -126,6 +126,13 @@ def window_case(name, s):
             lambda qkv, q, k, v: F.attention_window_f16_gpu(q, k, v))
 
 
+def layernorm_case(name, m):
+    """Encoder LayerNorm (D 1024): the opt and the basic op are the same kernel (layernorm_f16_gpu)."""
+    specs = [(f16, (m, 1024), 1.0), (f16, (1024,), 0.1), (f16, (1024,), 0.1)]
+    fn = lambda x, g, b: F.layernorm_f16_gpu(x, g, b, 1e-5)
+    return name, specs, fn, fn
+
+
 def lm_head_case(name):
     specs = [(f16, (1, 2048), 1.0), (f16, (151_936, 2048), 0.05)]
     return name, specs, F.lm_head_last_opt_f16_gpu, F.lm_head_last_f16_gpu
@@ -174,6 +181,8 @@ def cases(iphone: bool):
         out.append(window_case(f"attention_window S={s}", s))
     for n in (5, 30):
         out.append(cnn_case(f"audio_cnn n={n}", n))
+    for m in (104, 1455):  # S10 L1: encoder LayerNorm loses to MLX at <= 383 rows (latency)
+        out.append(layernorm_case(f"layernorm enc M={m} [1024]", m))
     return out
 
 

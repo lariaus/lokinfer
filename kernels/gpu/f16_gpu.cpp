@@ -159,10 +159,12 @@ uint32_t normThreads(uint32_t cols) { return std::min<uint32_t>(256, std::max<ui
 // rows are 8-byte aligned; else the strided lk_f16_layernorm.
 struct LayerNormPsos {
   MTL::ComputePipelineState* basic = nullptr;
-  MTL::ComputePipelineState* v4 = nullptr;
+  MTL::ComputePipelineState* v4 = nullptr;  // lk_f16_layernorm_v4_1p (default), or _v4 with f16.layernorm_1pass = 0
 };
 Status prepareLayerNorm(PrepareCtx& pc, const Op&, void** state) {
-  auto* s = new LayerNormPsos{pc.gpu->pipeline("lk_f16_layernorm"), pc.gpu->pipeline("lk_f16_layernorm_v4")};
+  const bool onePass = kernelSetting(pc, "f16.layernorm_1pass", "1") != "0";
+  auto* s = new LayerNormPsos{pc.gpu->pipeline("lk_f16_layernorm"),
+                              pc.gpu->pipeline(onePass ? "lk_f16_layernorm_v4_1p" : "lk_f16_layernorm_v4")};
   if (!s->basic || !s->v4) {
     delete s;
     return Status::error("missing lk_f16_layernorm / lk_f16_layernorm_v4");
@@ -1453,6 +1455,113 @@ void runOptGemm(ExecCtx& ctx, const KernelArgs& a) {
   if (m == 1) return encodeGemv(g, s, a.bufs[0], a.bufs[1], e, Swiglu, a.bufs[oi], u32(n), u32(k));
   if (Swiglu) return encodeSteelSwiglu(g, s, a.bufs[0], a.bufs[1], a.bufs[oi], int(m), int(n), int(k));
   encodeSteel(g, s, a.bufs[0], 0, a.bufs[1], false, e, a.bufs[oi], 0, int(m), int(n), int(k));
+}
+
+// ---- layernorm_gemm_bias[_gelu]_opt: ptrs x, g, b, w, bias, out, ws. ints x(M, K), g(K), b(K), w(K, N), bias(N),
+// out(M, N), ws(M, K); floats eps. LayerNorm fused into the GEMM's A load (lk_f16o_gemm_ln_<tile>: per-threadgroup row
+// statistics + normalize the staged A tile; f16.ln_gemm_fused = 1, off by default) when the GEMM would run a plain steel
+// tile; else (default; GEMV, tensor-op GEMMs, split-K) the standalone LayerNorm into the scratch ws + the same GEMM as
+// gemm_bias[_gelu]_opt. 2026-12-09 race vs MLX (layer_norm + Linears, chained): the fused kernel lost to the two
+// dispatches at every encoder row (LN+qkv 26 rows 0.649 vs ~0.62, 383: 1.058, 1455: 1.643; LN+fc1 104: 1.288): every
+// column tile re-reads its rows for the statistics (N / BN times) and the A-tile transform slows the K loop.
+struct LnGemmPsos {
+  OptGemmPsos gemm;
+  LayerNormPsos ln;
+  MTL::ComputePipelineState* fused[3] = {};  // 32x32x32_2x2, 64x32x32_2x2, 64x64x32_2x2
+  bool on = true;
+};
+Status prepareLnGemm(PrepareCtx& pc, const Op& op, void** state) {
+  auto* s = new LnGemmPsos();
+  Status st = loadGemmPsos(pc, s->gemm);
+  void* lnState = nullptr;
+  if (st.isOk()) st = prepareLayerNorm(pc, op, &lnState);
+  if (lnState) {
+    s->ln = *static_cast<LayerNormPsos*>(lnState);
+    destroyLayerNorm(lnState);
+  }
+  s->on = kernelSetting(pc, "f16.ln_gemm_fused", "0") == "1";
+  const char* names[3] = {"lk_f16o_gemm_ln_32x32x32_2x2", "lk_f16o_gemm_ln_64x32x32_2x2", "lk_f16o_gemm_ln_64x64x32_2x2"};
+  for (int i = 0; i < 3 && st.isOk(); ++i)
+    if (!(s->fused[i] = pc.gpu->pipeline(names[i]))) st = Status::error(std::string("missing ") + names[i]);
+  if (!st.isOk()) {
+    delete s;
+    return st;
+  }
+  *state = s;
+  return Status::ok();
+}
+void destroyLnGemm(void* s) { delete static_cast<LnGemmPsos*>(s); }
+
+// The fused kernel for the tile encodeSteel would pick for B = [K, N] with a bias (+ GELU) epilogue, or nullptr when
+// encodeSteel would take another path (tensor ops, split-K) or the tile has no fused instance.
+MTL::ComputePipelineState* lnGemmPick(const LnGemmPsos& s, int m, int n, int k, SteelTile* tl) {
+  const OptGemmPsos& g = s.gemm;
+  if (!s.on || g.tensor || m < 2 || k % 32 || k % 4) return nullptr;
+  if (g.skTarget > 0 && g.skNn && g.skReduceEpi && n % 4 == 0) {  // encodeSteelSk's own test (B = [K, N])
+    const int tm = (m + 31) / 32, tn = (n + 31) / 32;
+    if (tm * tn < g.skTarget && k >= std::max(m, n)) return nullptr;
+  }
+  const bool big = m >= g.bigMinRows && n >= g.bigMinN && uint64_t((m + 63) / 64) * uint64_t((n + 63) / 64) >= kOptMinTiles64;
+  const bool mid = big && g.gemmMid[0] && m < g.midMaxRows && n <= g.midMaxN;
+  *tl = mid ? g.midTile : g.tile[big ? 0 : 1];
+  if (tl->bk != 32 || tl->wm != 2 || tl->wn != 2) return nullptr;
+  if (tl->bm == 32 && tl->bn == 32) return s.fused[0];
+  if (tl->bm == 64 && tl->bn == 32) return s.fused[1];
+  if (tl->bm == 64 && tl->bn == 64) return s.fused[2];
+  return nullptr;
+}
+
+template <bool Gelu>
+void runLnGemm(ExecCtx& ctx, const KernelArgs& a) {
+  GpuContext& g = *ctx.gpu;
+  const auto& s = *static_cast<const LnGemmPsos*>(a.state);
+  const int64_t m = a.ints[0], k = a.ints[1], n = a.ints[5];
+  if (m == 0 || n == 0) return;
+  const float eps = static_cast<float>(a.floats[0]);
+  const BufRef &x = a.bufs[0], &gam = a.bufs[1], &bet = a.bufs[2], &w = a.bufs[3], &bias = a.bufs[4], &out = a.bufs[5],
+               &ws = a.bufs[6];
+  Epi e;
+  e.bias = &bias;
+  e.gelu = Gelu;
+  SteelTile tl{};
+  MTL::ComputePipelineState* pso = lnGemmPick(s, int(m), int(n), int(k), &tl);
+  for (const BufRef* r : {&x, &gam, &bet, &w}) pso = r->offset % 8 == 0 ? pso : nullptr;
+  if (pso) {
+    OptGemmParams p{int(m), int(n), int(k), int(k), int(n), int(n), int(n), (int(n) + tl.bn - 1) / tl.bn,
+                    (int(m) + tl.bm - 1) / tl.bm, 0, int(k) / tl.bk, 1u, Gelu ? 1u : 0u, 0u, 0u, 0.f, 0u};
+    p.swizzleLog = steelSwizzle(s.gemm, p.tilesM, 2.0 * n * k);
+    const float lp[1] = {eps};
+    g.beginDispatch();
+    g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
+    g.bind(1, static_cast<MTL::Buffer*>(w.mtlBuffer), w.offset);
+    g.bind(2, static_cast<MTL::Buffer*>(bias.mtlBuffer), bias.offset);
+    g.bind(3, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset);
+    g.bind(4, static_cast<MTL::Buffer*>(gam.mtlBuffer), gam.offset);
+    g.bindParams(5, &p, sizeof p);
+    g.bind(6, static_cast<MTL::Buffer*>(bet.mtlBuffer), bet.offset);
+    g.bindParams(7, lp, sizeof lp);
+    const int swz = p.swizzleLog;
+    g.dispatchThreadgroups(pso, u32(p.tilesN << swz), u32((p.tilesM + (1 << swz) - 1) >> swz), 1, 128, 1, 1);
+    g.addWork(2.0 * m * n * k);
+    return;
+  }
+  // fallback: LayerNorm into ws, then the GEMM
+  NormParams np{u32(m), u32(k), eps};
+  bool aligned = np.cols % 4 == 0 && np.cols <= 4096 && x.offset % 8 == 0 && gam.offset % 8 == 0 &&
+                 bet.offset % 8 == 0 && ws.offset % 8 == 0;
+  g.beginDispatch();
+  g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
+  g.bind(1, static_cast<MTL::Buffer*>(gam.mtlBuffer), gam.offset);
+  g.bind(2, static_cast<MTL::Buffer*>(bet.mtlBuffer), bet.offset);
+  g.bind(3, static_cast<MTL::Buffer*>(ws.mtlBuffer), ws.offset);
+  g.bindParams(4, &np, sizeof np);
+  if (aligned)
+    g.dispatchThreadgroups(s.ln.v4, np.rows, 1, 1,
+                           std::min<uint32_t>(256, std::max<uint32_t>(32, (np.cols / 16 + 31) / 32 * 32)), 1, 1);
+  else
+    g.dispatchThreadgroups(s.ln.basic, np.rows, 1, 1, normThreads(np.cols), 1, 1);
+  if (m == 1) return encodeGemv(g, s.gemm, ws, w, e, false, out, u32(n), u32(k));
+  encodeSteel(g, s.gemm, ws, 0, w, false, e, out, 0, int(m), int(n), int(k));
 }
 
 // rmsnorm_gemm[_swiglu]_opt: ptrs x, g, w, out, ws. ints x(M, K), g(K), w(K, Nw), out(M, N), ws(M, K); floats eps.
@@ -4785,6 +4894,8 @@ void registerGpuF16Kernels() {
                   destroyOptGemm});
   registerKernel({"gemm_bias_opt_f16_gpu", Device::Gpu, prepareOptGemm, runOptGemm<true, false, false, false, false>,
                   destroyOptGemm});
+  registerKernel({"layernorm_gemm_bias_opt_f16_gpu", Device::Gpu, prepareLnGemm, runLnGemm<false>, destroyLnGemm});
+  registerKernel({"layernorm_gemm_bias_gelu_opt_f16_gpu", Device::Gpu, prepareLnGemm, runLnGemm<true>, destroyLnGemm});
   registerKernel({"gemm_bias_gelu_opt_f16_gpu", Device::Gpu, prepareOptGemm,
                   runOptGemm<true, true, false, false, false>, destroyOptGemm});
   registerKernel({"gemm_add_opt_f16_gpu", Device::Gpu, prepareOptGemm, runOptGemm<false, false, true, false, false>,

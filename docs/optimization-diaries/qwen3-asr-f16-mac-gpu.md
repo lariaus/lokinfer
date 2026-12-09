@@ -573,3 +573,64 @@ runtime-gpu.md.
   clock: chain. ab_gpu_time.py: CHAIN now works at M > 1 for the LM GEMMs (o / down through the residual, qkv / gate|up
   through a zero-cost view of the output) and for every encoder case; new cases wattn (window attention, mlx-qwen3-asr's
   dense-mask / segmented paths) and ln (LayerNorm).
+- 2026-12-09 14:30 encoder window attention: the independent-repeat rows lost at 26 / 52 rows (2.94 / 1.79) because
+  MLX runs 16 independent tiny SDPAs concurrently; as a DEPENDENT qkv -> attention pair (ab_gpu_time.py qkvattn; the
+  layer's real dependency) we win every row (26: 0.317 .. 131: 0.658), attention alone ~8 vs ~87 us at 26 rows.
+  Tip: when a kernel's output cannot feed its own input, chain it with the op that feeds it and subtract that op's
+  chained row.
+- 2026-12-09 15:05 encoder LayerNorm loses at <= 383 rows (26: 2.07, 104: 1.61, 383: 1.3-1.4) and wins above (0.52-0.61).
+  Tools used: prof-lokinfer run --dispatch-times (16 us per kernel at 104 rows, 26 GB/s = 7 % SOL), prof-lokinfer
+  counters on a new kernel-bench case 'layernorm enc M=104 [1024]' (compute occupancy 4.5 % while busy, every limiter
+  < 7 %): a serial latency chain (load -> 2 threadgroup reductions with 4 barriers -> gamma / beta load -> store), not
+  throughput. MLX v0.32.5's layer_norm (read via an agent): same two-reduction design at 128 threads x 8 elements;
+  thread-count arms on ours (64 / 128 / 256 threads per row) gave nothing (reverted). Try: one reduction (float2 of
+  shifted sum / sum of squares) + gamma / beta loaded up front = 2 barriers + one memory round trip fewer
+  (f16.layernorm_1pass). Larger lever recorded: LayerNorm fused into the next GEMM (PyTorch "towards free
+  normalization": Lazy Pre-Norm accumulates the square sum in the K loop, RMSNorm only; LayerNorm needs the mean term).
+  Dispatch probe (chained adds) was confounded by memory planning (our chained outputs are fresh buffers, MLX donates):
+  research-metal-runtime.md 2.4 already measured our MTL4 barrier cheaper than MLX's.
+- 2026-12-09 15:40 one-pass LayerNorm (f16.layernorm_1pass = 1, lk_f16_layernorm_v4_1p: one float2 reduction of the
+  row-shifted sum / sum of squares, gamma / beta loaded before it, 2 barriers instead of 4). Accuracy equals the
+  two-pass kernel (max |err| vs float64 0.0078 at 104 / 383 rows, 0.0156 at 1455 rows and at row offset 3000). Chained
+  vs MLX (CHAIN 16): 26 rows 1.906 -> 1.615, 104: 1.660 -> 1.492, 383: 1.328 -> 1.085, 1455: 0.417 -> 0.566 (MLX
+  noisier there). Faster at every row, still losing at <= 383 rows. The chained add probe at 26 rows (106 KB, so not
+  the memory confound of 1455 rows) still costs us ~5.6 vs ~3.4 us per op. Our add matches MLX's below 65536 elements
+  (one element per thread; MLX binary.cpp get_work_per_thread). The only difference is threadgroups of 256 vs 1024.
+  So ~2 us per dependent dispatch is in the runtime or the launch shape, not the LayerNorm math. Next: probe that
+  (threadgroup size; our barrier vs the research-metal-runtime 2.4 microbench, which ran 1-threadgroup kernels in
+  Low Power Mode), then LayerNorm -> GEMM fusion if still losing.
+- 2026-12-09 15:58 dispatch probe (chained adds, ab_gpu_time.py add, CHAIN 16, temporary env arms in runElt,
+  reverted): default ours 5.6 / 6.8 us vs MLX 3.6 / 4.3 at 26 / 104 rows; threadgroups of 1024 instead of 256: no
+  change (5.8 / 6.8); NO barrier between the dependent dispatches: 3.0 / 4.1 = MLX's time WITH its barriers. So our
+  dependency barrier (MTL4 barrierAfterEncoderStages Dispatch -> Dispatch, visibility None) costs ~2.5 us per
+  dependent dispatch at full power, more than MLX's Metal 3 concurrent encoder + memoryBarrier(buffers). The
+  research-metal-runtime 2.4 table (MTL4 2.05 vs classic 3.89 us) was Low Power Mode with 1-threadgroup kernels; Low
+  Power Mode is off now. No published comparison (Apple docs for barrier(afterEncoderStages:...), WWDC25 254: nothing
+  quantified). Next: bench/research-style microbench (scratch bench_barrier.cpp: 1 / 104 / 416 / 1664 threadgroups,
+  classic concurrent + memoryBarrier(buffers / resource), classic serial, MTL4 None / Device, independent) at full
+  power, then decide the runtime's barrier form. Encoder tiles: f16.steel_big_min_rows 1024 + f16.steel_mid_max_rows
+  8192 (64x32x32 mid tile) wins qkv 1455 / 3902 0.992 / 0.506, fc1 0.975 / 0.994 (the other ops running).
+- 2026-12-09 16:20 barrier microbench at full power (Low Power Mode off; scratch bench_barrier.cpp, in-place half
+  adds, 40 command buffers x 200 dependent dispatches): every dependency form costs the same. At 104 threadgroups: classic
+  concurrent + memoryBarrier(buffers) 6.4-7.8 us, classic serial 5.9-6.9, MTL4 barrierAfterEncoderStages (None / Device)
+  5.9-6.9; params read from a fresh params-ring line per dispatch +0.0. Independent: 0.5-0.9 us. At 1 threadgroup:
+  all 1.55-1.60. So the barrier API is not the gap: our runtime's 5.6 us per chained add sits inside the raw-Metal
+  range, and MLX's 3.6 us is below it. prof-lokinfer power on each engine's add loop (26 rows, 8 s): GPU 488 MHz (MLX)
+  vs 444 MHz (ours) at 100 % active: tiny dependent chains keep the GPU at its lowest clocks for both, and MLX gets
+  +10 %. Our wall time per call is lower (235 vs 255 us). Open (forward-pass level, S11): why MLX's dependent dispatches
+  are cheaper than raw Metal in the trace (clock? its trace intervals?). For LayerNorm: fuse it into the next GEMM, no
+  standalone dispatch left. Encoder tile rule set: encoder:f16.steel_big_min_rows 1024 + encoder:f16.steel_mid_max_rows
+  8192 (all 6 encoder GEMMs win at 1455 / 3902 rows: o 0.946 / 0.961, fc2 0.938 / 0.942, proj1 0.971 / 0.966, proj2
+  0.957 / 0.988, qkv 0.992 / 0.506, fc1 0.975 / 0.994).
+- 2026-12-09 16:55 fused LayerNorm -> GEMM (lk_f16o_gemm_ln: per-threadgroup row statistics over the whole K, then the
+  staged A tile normalized in threadgroup memory right after its load; ops layernorm_gemm_bias[_gelu]_opt; ideas:
+  CUTLASS example 37 gemm_layernorm_gemm_fusion, PyTorch "towards free normalization"). Correct (72 kernel tests incl.
+  slow), one dispatch, but SLOWER than the two dispatches at every encoder row vs MLX layer_norm + Linears (chained):
+  LN+qkv 26 / 104 / 383 / 1455 rows 0.649 / 0.837 / 1.058 / 1.643 (two dispatches ~0.62 / ~0.60 / ~0.79 / ~0.98), LN+fc1
+  104 / 1455: 1.288 / 1.558, LN+proj1 104+: 1.09-1.52. Why: every column tile re-reads its BM rows for the statistics
+  (N / BN = 96-128 times: ~290 MB of cache reads at 1455 rows), and the per-K-step gamma / beta loads + transform slow
+  the loop (no aligned / double-buffered variant either). Kept opt-in (f16.ln_gemm_fused = 1); the op's default = the
+  standalone LayerNorm + the GEMM inside one op (as rmsnorm_gemm_nk_opt does for the LM), so the encoder graph
+  calls one op per LayerNorm + GEMM pair. Lesson: prologue fusion of a full-row reduction pays only when the GEMM has
+  few column tiles (decode-like GEMV, where rms_gemv already fuses it) or when the statistics come from the producer
+  (CUTLASS 37 computes them in the previous GEMM's epilogue).

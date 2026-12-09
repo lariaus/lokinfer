@@ -191,6 +191,14 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.steel_splitk", "LOKINFER_F16_STEEL_SPLITK", "model",
        "steel f16 GEMMs (transposed B, residual or no epilogue): split K into 2 / 4 slices when the 32x32 grid has "
        "fewer threadgroups than this target and K >= max(M, N); 0 (default) = off"},
+      {"f16.ln_gemm_fused", "LOKINFER_F16_LN_GEMM_FUSED", "model",
+       "layernorm_gemm_bias[_gelu]_opt: 1 = LayerNorm applied in the GEMM's A load (lk_f16o_gemm_ln, one dispatch) when the "
+       "GEMM runs a plain steel tile; 0 (default) = the standalone LayerNorm + the GEMM (the fused kernel lost at every "
+       "Qwen3-ASR encoder row, 2026-12-09)"},
+      {"f16.layernorm_1pass", "LOKINFER_F16_LAYERNORM_1PASS", "model",
+       "1 (default): layernorm_f16_gpu's row-in-registers kernel with one threadgroup reduction (shifted sum + sum of "
+       "squares) and gamma / beta loaded up front (2 barriers instead of 4; chained vs MLX at 26 / 104 / 383 / 1455 rows "
+       "1.615 / 1.492 / 1.085 / 0.566 vs 1.906 / 1.660 / 1.328 / 0.417, same accuracy); 0 = the two-pass kernel (2026-12-09)"},
       {"f16.steel_splitk_epi", "LOKINFER_F16_STEEL_SPLITK_EPI", "model",
        "with f16.steel_splitk: split K also for non-transposed B and for bias / GELU / clamp epilogues (applied in the "
        "reduce); 0 (default) = off (2026-12-07)"},

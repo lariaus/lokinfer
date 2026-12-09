@@ -1,5 +1,9 @@
 # Benchmarking and profiling
 
+> Before any measurement: read docs/how-to-port-transformer-model-details.md, section "Profiling and optimization:
+> tools and docs to use FIRST" (which doc to open, which tool for which job, the measurement rules that keep being
+> relearned: GPU time, dependent chains for sub-0.5 ms calls, time must scale with work).
+
 > Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](profiling.md) "Two profilers".
 
 How lokinfer measures speed, decides between kernel variants and detects regressions. How to *explain* a number

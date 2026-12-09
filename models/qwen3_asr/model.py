@@ -642,15 +642,13 @@ def _encoder_opt(O, c, features, A):
     h = O.add_pos_prefix(x, c("enc.pos"), A)
     for i in range(ENC_LAYERS):
         p = f"enc.{i}."
-        a = O.layernorm(h, c(p + "ln1.g"), c(p + "ln1.b"), LN_EPS)
-        att = O.attention_window_qkv_opt(O.gemm_bias_opt(a, c(p + "qkv.w"), c(p + "qkv.b")),
-                                          heads=ENC_HEADS, window=ENC_WINDOW)
+        # LayerNorm fused into the GEMM that follows it (GPU: applied in the GEMM's A load, one dispatch; 2026-12-09)
+        qkv = O.layernorm_gemm_bias_opt(h, c(p + "ln1.g"), c(p + "ln1.b"), c(p + "qkv.w"), c(p + "qkv.b"), LN_EPS)
+        att = O.attention_window_qkv_opt(qkv, heads=ENC_HEADS, window=ENC_WINDOW)
         h = O.gemm_bias_add_opt(att, c(p + "o.w"), c(p + "o.b"), h)
-        a = O.layernorm(h, c(p + "ln2.g"), c(p + "ln2.b"), LN_EPS)
-        f = O.gemm_bias_gelu_opt(a, c(p + "fc1.w"), c(p + "fc1.b"))
+        f = O.layernorm_gemm_bias_gelu_opt(h, c(p + "ln2.g"), c(p + "ln2.b"), c(p + "fc1.w"), c(p + "fc1.b"), LN_EPS)
         h = O.gemm_bias_add_clamp_opt(f, c(p + "fc2.w"), c(p + "fc2.b"), h, ENC_CLAMP)
-    h = O.layernorm(h, c("enc.ln_post.g"), c("enc.ln_post.b"), LN_EPS)
-    h = O.gemm_bias_gelu_opt(h, c("proj1.w"), c("proj1.b"))
+    h = O.layernorm_gemm_bias_gelu_opt(h, c("enc.ln_post.g"), c("enc.ln_post.b"), c("proj1.w"), c("proj1.b"), LN_EPS)
     return O.gemm_bias_opt(h, c("proj2.w"), c("proj2.b"))
 
 

@@ -64,11 +64,24 @@ def make_attn(t, pos):
     mk = mx.array(kn.reshape(cap, HKV, 128).transpose(1, 0, 2)[None])
     mv = mx.array(vn.reshape(cap, HKV, 128).transpose(1, 0, 2)[None])
     mx.eval(mq, mk, mv)
-    f_mlx = lambda: mx.eval(mx.fast.scaled_dot_product_attention(mq, mk, mv, scale=128 ** -0.5, mask="causal"))
+    # CHAIN > 1: dependent calls, the output (same shape as q) is the next call's q (single sub-0.5 ms calls on an idle
+    # GPU stay at a low clock; 2026-12-09)
+    mask = "causal" if t > 1 else None
+
+    def f_mlx():
+        o = mq
+        for _ in range(chain):
+            o = mx.fast.scaled_dot_product_attention(o, mk, mv, scale=128 ** -0.5, mask=mask)
+        mx.eval(o)
     q, kc, vc = (lk.from_numpy(a, device="gpu") for a in (qn, kn, vn))
     P = lk.from_numpy(np.array([pos], np.int64))
-    mod = lk.compile(lambda q_, k_, v_, p_: F.attention_gqa_opt_f16_gpu(q_, k_, v_, p_, HQ, HKV),
-                     input_types=[T(q), T(kc), T(vc), T(P)], options=opts)
+
+    def own(q_, k_, v_, p_):
+        o = q_
+        for _ in range(chain):
+            o = F.attention_gqa_opt_f16_gpu(o, k_, v_, p_, HQ, HKV)
+        return o
+    mod = lk.compile(own, input_types=[T(q), T(kc), T(vc), T(P)], options=opts)
 
     def f_own():
         mod(q, kc, vc, P)
@@ -301,6 +314,84 @@ def make_wattn(m):
     return f_mlx, f_own
 
 
+def make_qkvattn(m):
+    """Encoder qkv projection -> window attention as a DEPENDENT pair chain (the attention output f16[m, 1024] is the
+    next pair's input, as in the layer), CHAIN pairs per call: isolates window attention at few rows, where independent
+    repeats let MLX run its tiny SDPAs concurrently. Window attention = this pair minus the chained qkv row. MLX as
+    mlx-qwen3-asr (3 Linears, SDPA with the block mask / segmented above 20 windows)."""
+    C_, H_, W_ = 1024, 16, 104
+    rng = np.random.default_rng(m)
+    wn = (rng.standard_normal((3 * C_, C_)) / 32).astype(np.float16)
+    bn = (0.1 * rng.standard_normal(3 * C_)).astype(np.float16)
+    xn = (rng.standard_normal((m, C_)) * 0.5).astype(np.float16)
+    mw, mb, mxx = mx.array(wn), mx.array(bn), mx.array(xn)
+    cu = list(range(0, m, W_)) + [m]
+    nw = len(cu) - 1
+    mask = None
+    if 1 < nw < 20:
+        wid = np.repeat(np.arange(nw), np.diff(cu))
+        mask = mx.array(np.where(wid[:, None] == wid[None, :], 0.0, np.finfo(np.float16).min).astype(np.float16))[None, None]
+    mx.eval(mw, mb, mxx, *([mask] if mask is not None else []))
+    hd = lambda a: a.reshape(1, a.shape[0], H_, 64).transpose(0, 2, 1, 3)
+
+    def mlx_pair(x):
+        q, k_, v = (mx.addmm(mb[i * C_:(i + 1) * C_], x, mw[i * C_:(i + 1) * C_].T) for i in range(3))
+        if nw < 20:
+            o = mx.fast.scaled_dot_product_attention(hd(q), hd(k_), hd(v), scale=0.125, mask=mask)
+            return o.transpose(0, 2, 1, 3).reshape(m, C_)
+        parts = []
+        for a, b in zip(cu[:-1], cu[1:]):
+            o = mx.fast.scaled_dot_product_attention(hd(q[a:b]), hd(k_[a:b]), hd(v[a:b]), scale=0.125)
+            parts.append(o.transpose(0, 2, 1, 3).reshape(b - a, C_))
+        return mx.concatenate(parts, axis=0)
+
+    def f_mlx():
+        x = mxx
+        for _ in range(chain):
+            x = mlx_pair(x)
+        mx.eval(x)
+    a = [lk.from_numpy(xn, device="gpu"), lk.from_numpy(np.ascontiguousarray(wn.T), device="gpu"), lk.from_numpy(bn, device="gpu")]
+
+    def own(x_, w_, b_):
+        for _ in range(chain):
+            x_ = F.attention_window_qkv_opt_f16_gpu(F.gemm_bias_opt_f16_gpu(x_, w_, b_), H_, W_)
+        return x_
+    mod = lk.compile(own, input_types=[T(v) for v in a], options=opts)
+
+    def f_own():
+        mod(*a)
+        C.gpu_sync()
+    return f_mlx, f_own
+
+
+def make_add(m):
+    """Dispatch-overhead probe: CHAIN dependent elementwise adds of f16[m, 1024] (ours add_f16_gpu, MLX +): separates a
+    kernel's own latency from the per-dependent-dispatch cost of the runtime."""
+    rng = np.random.default_rng(m)
+    xn = (rng.standard_normal((m, 1024)) * 0.01).astype(np.float16)
+    mxx = mx.array(xn)
+    mx.eval(mxx)
+
+    def f_mlx():
+        o = mxx
+        for _ in range(chain):
+            o = o + mxx
+        mx.eval(o)
+    lx = lk.from_numpy(xn, device="gpu")
+
+    def own(x_):
+        o = x_
+        for _ in range(chain):
+            o = F.add_f16_gpu(o, x_)
+        return o
+    mod = lk.compile(own, input_types=[T(lx)], options=opts)
+
+    def f_own():
+        mod(lx)
+        C.gpu_sync()
+    return f_mlx, f_own
+
+
 def make_ln(m):
     """Qwen3-ASR encoder LayerNorm (D 1024, eps 1e-5, weight + bias) at m rows: ours layernorm_f16_gpu, MLX
     mx.fast.layer_norm (nn.LayerNorm's fast path)."""
@@ -341,8 +432,16 @@ def make_enc(m):
     mxx, mh, mw, mb = mx.array(xn), mx.array(hn), mx.array(wn), mx.array(bn)
     mx.eval(mxx, mh, mw, mb)
     res_case = case in ("o", "fc2")
+    # LN=1 (qkv / fc1 / proj1): the LayerNorm before the GEMM is part of the case (MLX: mx.fast.layer_norm + the
+    # Linears; ours: layernorm_gemm_bias[_gelu]_opt, the LayerNorm applied in the GEMM's A load)
+    ln = os.environ.get("LN") == "1" and case in ("qkv", "fc1", "proj1")
+    gn = (1 + 0.1 * rng.standard_normal(k)).astype(np.float16)
+    ben = (0.1 * rng.standard_normal(k)).astype(np.float16)
+    mg, mbe = mx.array(gn), mx.array(ben)
 
     def mlx_step(x, h):
+        if ln:
+            x = mx.fast.layer_norm(x, mg, mbe, 1e-5)
         if case == "qkv":  # 3 separate Linears (q, k, v); the chain feeds q (m x 1024 = K) to the next call
             return [mx.addmm(mb[i * D:(i + 1) * D], x, mw[i * D:(i + 1) * D].T) for i in range(3)]
         if case in ("fc1", "proj1"):
@@ -374,6 +473,10 @@ def make_enc(m):
     fn = {"qkv": F.gemm_bias_opt_f16_gpu, "proj2": F.gemm_bias_opt_f16_gpu, "fc1": F.gemm_bias_gelu_opt_f16_gpu,
           "proj1": F.gemm_bias_gelu_opt_f16_gpu, "o": F.gemm_bias_add_opt_f16_gpu, "fc2": F.gemm_bias_add_clamp_opt_f16_gpu}[case]
     a = [lx, lw, lb] + ([lh] if case in ("o", "fc2") else [])
+    if ln:
+        lfn = F.layernorm_gemm_bias_opt_f16_gpu if case == "qkv" else F.layernorm_gemm_bias_gelu_opt_f16_gpu
+        fn = lambda x_, w_, b_, g_, be_: lfn(x_, g_, be_, w_, b_, 1e-5)
+        a += [lk.from_numpy(gn, device="gpu"), lk.from_numpy(ben, device="gpu")]
     if os.environ.get("NK_PROBE") == "1" and case in ("o", "fc2"):  # layout probe: the [N, K] GEMM + residual, no bias / clamp
         fn, a = F.gemm_add_nk_opt_f16_gpu, [lx, lk.from_numpy(wn, device="gpu"), lh]
     from lokinfer.graph import current_graph
@@ -408,6 +511,10 @@ def make(m):
         return make_wattn(m)
     if case == "ln":
         return make_ln(m)
+    if case == "add":
+        return make_add(m)
+    if case == "qkvattn":
+        return make_qkvattn(m)
     if ENC:
         return make_enc(m)
     if chain > 1:

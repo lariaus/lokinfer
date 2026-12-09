@@ -222,6 +222,49 @@ kernel void lk_f16_layernorm_v4(const device half* x [[buffer(0)]], const device
   }
 }
 
+// lk_f16_layernorm_v4 with ONE threadgroup reduction (2026-12-09, S10 L1: the encoder LayerNorm lost to MLX at <= 383
+// rows, latency-bound at ~4 % occupancy): float2 (sum, sum of squares) of d = x - x[row, 0] (shifted-data variance:
+// var = E[d^2] - E[d]^2 with the shift near the row's values keeps the cancellation small), gamma / beta loaded before
+// the reduction so their latency overlaps it. 2 barriers instead of 4. f16.layernorm_1pass = 1.
+kernel void lk_f16_layernorm_v4_1p(const device half* x [[buffer(0)]], const device half* g [[buffer(1)]],
+                                   const device half* b [[buffer(2)]], device half* out [[buffer(3)]],
+                                   constant LkF16NormParams& p [[buffer(4)]], uint row [[threadgroup_position_in_grid]],
+                                   uint lid [[thread_position_in_threadgroup]],
+                                   uint nthreads [[threads_per_threadgroup]]) {
+  threadgroup float2 sh[32];
+  const uint nv = p.cols / 4;
+  const device half4* xr = reinterpret_cast<const device half4*>(x + size_t(row) * p.cols);
+  const device half4* g4 = reinterpret_cast<const device half4*>(g);
+  const device half4* b4 = reinterpret_cast<const device half4*>(b);
+  const float shift = float(x[size_t(row) * p.cols]);
+  float4 v[4], gv[4], bv[4];
+  float2 acc = float2(0.0f);
+  for (uint i = 0; i < 4; ++i) {
+    const uint c = lid + i * nthreads;
+    const bool in = c < nv;
+    v[i] = in ? float4(xr[c]) : float4(0.0f);
+    gv[i] = in ? float4(g4[c]) : float4(0.0f);
+    bv[i] = in ? float4(b4[c]) : float4(0.0f);
+    if (in) {
+      const float4 d = v[i] - shift;
+      acc += float2((d.x + d.y) + (d.z + d.w), dot(d, d));
+    }
+  }
+  acc = simd_sum(acc);
+  if (lid % 32 == 0) sh[lid / 32] = acc;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float2 t = float2(0.0f);
+  for (uint s = 0; s < (nthreads + 31) / 32; ++s) t += sh[s];
+  const float md = t.x / float(p.cols);
+  const float mean = shift + md;
+  const float rstd = rsqrt(max(t.y / float(p.cols) - md * md, 0.0f) + p.eps);
+  device half4* o4 = reinterpret_cast<device half4*>(out + size_t(row) * p.cols);
+  for (uint i = 0; i < 4; ++i) {
+    const uint c = lid + i * nthreads;
+    if (c < nv) o4[c] = half4((v[i] - mean) * rstd * gv[i] + bv[i]);
+  }
+}
+
 // HF Qwen3RMSNorm over rows of `cols` (the whole row, or one 128-wide head for the QK-norm): h = half(x * rsqrt(mean(x^2)
 // + eps)), out = half(g * h).
 kernel void lk_f16_rmsnorm(const device half* x [[buffer(0)]], const device half* g [[buffer(1)]],

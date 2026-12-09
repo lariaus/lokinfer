@@ -1,5 +1,9 @@
 # Profiling and debugging
 
+> Before any measurement: read docs/how-to-port-transformer-model-details.md, section "Profiling and optimization:
+> tools and docs to use FIRST" (which doc to open, which tool for which job, the measurement rules that keep being
+> relearned: GPU time, dependent chains for sub-0.5 ms calls, time must scale with work).
+
 How to find out where a lokinfer model spends its time, on each of the four devices (Mac CPU, Mac GPU, iPhone CPU,
 iPhone GPU), and how to compare it with the PyTorch reference. Sections are marked **[built]** (implemented and
 tested) or **[planned]**. Measurement rules (timing protocol, power state) are in [benchmarking.md](benchmarking.md)
