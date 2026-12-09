@@ -634,3 +634,122 @@ runtime-gpu.md.
   calls one op per LayerNorm + GEMM pair. Lesson: prologue fusion of a full-row reduction pays only when the GEMM has
   few column tiles (decode-like GEMV, where rms_gemv already fuses it) or when the statistics come from the producer
   (CUTLASS 37 computes them in the previous GEMM's epilogue).
+
+## 2026-12-09 16:53 S10 LM gate|up (rms + GEMM + SwiGLU) chained GPU time, 20 traced rows
+- Wins 44..1473 (0.729 .. 0.994), loses 1872 1.017 / 2048 1.008: exactly the rows on the 64x64 tile (LM
+  f16.steel_big_min_rows 1536). MLX = rms_norm + one 64x64x16 steel GEMM over [gate ; up] + elementwise SwiGLU.
+- Arms queued (q8, after the remaining races): swiglu_il 64x64x32 / 32x64x32 (interleaved [gate ; up], cuDNN's
+  GEMM+SwiGLU pairs 32-column blocks the same way), one-loop SwiGLU, steel_big 128x64x32 / 128x64x16, half fragments,
+  32x32 (steel_big_min_rows 4096).
+- Race tool gap found: the queued LM attention races timed attention_gqa_opt alone, while the model runs
+  attention_qkv_opt (QK-norm + RoPE + KV write [+ the decode kernel's fused prologue at T = 1]). New case lmattn = that
+  op vs mlx-qwen3-asr's sequence (rms_norm q / k, mx.fast.rope theta 1e6, preallocated cache slice writes, SDPA);
+  the attention-only runs are cut. Also new: rms (decode final norm), embdev (decode embedding, ids on the GPU).
+
+## 2026-12-09 17:01 S10 LM down (+res) chained GPU time
+- 44..174 rows win (0.693 .. 0.883). From ~16:57 (row 200 on) the run was disturbed for BOTH engines: our down 200
+  took 2306 us by trace vs 586 at 174, MLX 1686 vs 664; at 1167+ our command buffers ran 5-7x their own trace time
+  (trace/ours-cb 0.15-0.20) and MLX's down 1872 (20.7 ms) exceeded its own gate|up at the same rows (10.9 ms, 2x the
+  FLOPs). Not a kernel result: rows 200..2048 rerun queued (q11). Lesson: always read trace/ours-cb and the MLX number's
+  plausibility before scoring a row.
+- 17:05: the cnn smoke row shows it again (ours cb 17.8 ms vs 228 us by trace, trace/ours-cb 0.013; MLX 411 us);
+  ioreg at that moment: renderer 12 % / tiler 11 % graphics load next to our compute. Rule kept: every row whose
+  trace/ours-cb < 0.98 is rerun, never scored.
+
+## 2026-12-09 17:12 S10 heads + conv stem first rows
+- certhead 1 (random Gaussian hidden): ours 3296 vs MLX 1771 us (1.861, trace/cb 1.000). Not representative: the case's
+  own doc calls a random row the screen's worst case (|x| ~45, flat top -> the 6-bit bound keeps > the cap -> screen +
+  all-rows fallback). Real rows: the S1 captures' final-normed LM states (lm_norm, last prefill row = token 0's input):
+  argmax == the reference token on all 8 clips, top-2 gaps 7.6 / 7.7 / 9.9 / 12.6 / 14.8 / 15.8 / 16.7 / 18.1, |x|
+  158..178. Raced next on s5 / s10 (hardest) and s30 (details doc rule 27: size screening from hard REAL inputs).
+- cnn: ours command buffers 17.8 ms against 0.23 ms of kernels by trace (2 chunks, two runs; MLX 0.41 ms): a gap
+  inside our call, not GPU contention. Next: prof-lokinfer run qwen3asr_enc (per-kernel timestamps vs host windows).
+- 17:18: an ORPHANED xctrace (Metal System Trace) was still recording, attached to the dead pid of the cnn run that
+  crashed at 17:18 (a second system-wide GPU trace next to the live one): head 44 / 401 / 2048 (trace/cb 0.48 / 0.22 /
+  0.19) ran under it -> rerun. Killed; ab_gpu_time.py now refuses to start next to another recording and stops its own
+  in a finally block. Does not explain the cnn smoke (17:09, after the 17:08 pkill) or down 200+ (16:57): those reruns
+  stay queued.
+
+## 2026-12-09 17:14 S10 full LM attention op + decode norm, first rows
+- lmattn 104@0 (attention_qkv_opt vs rms_norm q / k + mx.fast.rope + cache writes + SDPA): 130.8 vs 104.5 us = 1.252,
+  clean. Cause found in code: f16.attn_own (lokinfer's own prefill attention; Llama 0.69 at 128@0) is gated on
+  q_heads == 4 * kv_heads; Qwen's LM is 16 / 8 -> it runs the older flash path. The rep2* kernels index kvh =
+  qh / (q_heads / kv_heads) (GQA-generic); only the g4 variants (kvh = tid.y) need ratio 4. Fix = per-variant gate.
+- rms 1 (decode final norm, chained 32): 12.7 vs 5.4 us = 2.363. Fix = fold the norm into the cert head's screen
+  (it already reduces x^2 per simdgroup) and hand the normed row to the rescore: the dispatch disappears.
+
+## 2026-12-09 17:35 S10 decode attention (full op, CHAIN 32) + the contention pattern
+- 1@64 / 256 / 1024 win (0.672 / 0.586 / 0.790, clean). 1@2048 .. 19583: self-check failed (trace/ours-cb 0.82 ..
+  0.28) and MLX is implausible (316 us at 4096 keys = ~7x the 16 MB cache read): the GPU was disturbed. Not paging (850
+  page-ins / 10 s, no swap-ins), AC power, Low Power Mode off, one xctrace. The per-pair ranges show it is
+  intermittent (4096: 0.601 .. 2.028 inside one run) -> ab_gpu_time.py now also prints a QUIET ratio (pairs whose own
+  block passes trace/cb >= 0.98 and both engines within 5 % of their fastest block: prof-lokinfer's kernel-table rule);
+  disturbed rows rerun at the end of the queue (q15).
+
+## 2026-12-09 17:40 loser-first (user: "3 flips after hours, is that a joke"): prefill sweep on the old attention cut
+- Old-kernel full-op rows before the cut (baseline for the fix): 44@0 1.209, 50@0 1.099, 70@0 1.411, 90@0 0.892,
+  96@0 1.249 (+ 104@0 1.252): the prefill attention loses at most offline shapes. Fixes applied 17:37 (attention
+  per-variant gate, fused-norm cert head), build + tests, then the GQA-2 own-attention arms on the same shapes.
+- 17:50 arm attn_own=rep2hlv (GQA-2 own kernels now reachable): 44@0 0.805, 104@0 0.659 (both clean, trace/cb 1.000:
+  2 losers flipped). Big rows: trace/cb 0.53..0.78 (memory 70 % free, swap = old residue: not paging) -> fair = our
+  trace vs MLX trace: 247@0 1.054, 401@0 0.865, 1167@0 1.053, 2048@0 0.514, 131@1465 1.068. Next arms rep2mh / rep3 /
+  rep4 / rep2sf / g2_sg8 / g1_sg4 decide the per-shape rule.
+- 17:55 ab_gpu_time.py prints trace/trace (our trace intervals / MLX trace intervals): MLX is always timed by its trace
+  intervals, ours by cb GPU start..end, which also counts preemption by another process on long buffers (hypothesis:
+  only big rows fail the self-check, memory not under pressure; to verify: a kept trace of a big row, WindowServer
+  intervals inside our blocks). Used for rows whose self-check fails; not a substitute for a clean rerun at the gate.
+- 17:58 arm rep2mh (Llama's big-row choice): by trace/trace 44 0.734, 104 0.805, 247 0.914, 401 0.972, 1167 0.983,
+  2048 0.485, 131@1465 1.036; quiet pairs 247 0.850, 401 0.909, 1167 0.933, 131@1465 0.990. Leading candidate for
+  rows > 104; 131@1465 (live tail, long cache) marginal. rep3 / rep4 / rep2sf / g2_sg8 / g1_sg4 next.
+- 18:02 arm rep3: 44 0.733, 104 0.574 (clean); big rows trace/trace 247 0.906, 401 0.982, 1167 1.376, 2048 0.497,
+  131@1465 1.031. MLX's own trace time at 1167@0 moved 3213 -> 3102 -> 2291 us between arms: contention inflates kernel
+  durations too, so big rows need a clean rerun of the chosen rule (not counted until then).
+- 18:06 arm rep4: loses everywhere (44 1.333, 104 1.479, 247 1.990 clean, 131@1465 2.320): out.
+- 18:10 arm rep2sf: trace export empty on 6 / 7 rows (0 blocks; 44@0 one absurd pair) -> rerun rep2sf after the arms; 9 stale instruments*.ktrace (Dec 6-9, 2.9 GB) removed.
+- 18:25 ROOT CAUSE of the empty traces (rep2sf, g2_sg8, g1_sg4 arms 18:05-18:12): xctrace's attach latency grew from
+  < 4 s to 18.8 s; ab_gpu_time.py slept a fixed 4 s, so every block ran before the recording started and the trace held
+  only Chrome / Slack / WindowServer intervals (the pid filter left 0 blocks). Fix: wait for xctrace's "Ctrl-C to stop"
+  line (+1 s), print the attach time, print the export's stderr when it holds no rows. Lost arms requeued (q7c).
+- 18:33 arm rep2sf (rerun, traces OK): 44 0.817, 104 0.930, 247 0.913, 401 1.059, 1167 1.095, 2048 0.510, 131@1465 1.098 (trace/trace): behind rep2mh above 247. Contention heavier (trace/cb 0.33 at 131@1465); the traces show Chrome's GPU helper (Aperitif) active: user activity, left alone.
+
+## 2026-12-09 ~19:00 S10 rebuilt for throughput (user: "2 hours, 122 -> 122"; "think how to go 10x faster")
+- Root causes: one xctrace per row (attach up to 25 s + a save at ~1.5-2x the recording, whatever the instruments:
+  GPU-only instrument 20 s vs full template 22 s for an 8 s recording); 1 s blocks; variants explored before scoring;
+  results read / judged / transcribed / recounted by hand; a 290-cell hand-picked subset of the traced shapes.
+- New: bench/l1/qwen_cells.py = every traced mac-gpu op shape (perf/qwen3-asr-shapes.json) -> its race: 793 cells.
+  ab_gpu_time.py: ONE recording per invocation (blocks found by their CPU windows, jittered gaps, offset fitted to the
+  trace), 0.3 s blocks / 0.15 s gaps, >= 3 calls per block, one recording at a time (flock) so parallel race processes
+  overlap the save / export / setup, orphan xctrace killed, automatic retry of rows failing the self-check, one JSON line
+  per row. bench/l1/run_cells.py runs every cell not yet clean (3 processes); bench/l1/score.py prints wins / 793.
+- Qwen mac-gpu f16.attn_own = "keys<=128:rep3; *:rep2mh" set (runtime_options.json).
+- With VS Code closed (terminal only): xctrace attach 3.5 s; 247@0 rep2mh clean 0.811 on short blocks.
+- 19:10 sweep tuning: (1) two live xctrace processes corrupt each other's documents ("Document Missing Template
+  Error" / "Unexpected internal error"): the flock covers record + save + export, runner = 1 process; (2) save time scales
+  with the number of GPU intervals, not seconds (addpos batch: 150 k dispatches -> 107 s save): MAX_CALLS 10 per block
+  (16-call chains = 160 dependent dispatches per sample); (3) short capped blocks made the CPU-window fit ambiguous (an
+  MLX block empty): score = non-empty windows, then busy time inside minus 4 x inside the gaps; empty block -> retry.
+  16-row batch: 124 s (blocks 63, save 52, export 8): ~7.8 s / cell -> ~1.7 h for 793; warm-up 0.5 s, gaps 0.1 s now.
+- f16.swiglu_il = 64x64x32_2x2 set for Qwen mac-gpu (research agent: Qwen still ran the two-loop fused gate|up kernel,
+  A read twice; MLX's choice for M 2048 N 12288 K 2048 on M2 Max = 64x64x16 2x2, swizzle 0, separate silu*mul pass).
+  Next ideas from the same pass: L2 rasterization (f16.steel_swizzle_mb), a 48-row tile at 1872 (= 39 x 48), coalesced
+  epilogue stores (sources: mlx matmul.cpp GEMM_TPARAM_MACRO, metal-flash-attention GEMMKernelDescriptor.cpp, llama.cpp
+  mul_mm.metal).
+- First sweep losers: lmattn 127 / 132 / 150 / 165 @0 (1.115 / 1.366 / 1.090 / 1.117: the rep3 / rep2mh boundary band),
+  decode 1@64 / 1@256 (1.023 / 1.251; were 0.672 / 0.586 on 1 s blocks): arms queued.
+- 19:17 METHOD (read the playbook again: "time must scale with the work, per-pair spread < ~5 %"): the 20 / 50 ms window
+  padding reached the next block once gaps were short (self-check 1.25): results so far discarded (results_padbug.jsonl).
+  Idle gaps (0.1-0.4 s) let the GPU clock drop between blocks: per-call time depended on block length (10 vs 150 calls:
+  ours 104@0 52 vs 95 us). Gaps are now 6-14 ms of jitter (blocks are found by CPU windows; the GPU stays loaded, both
+  engines alternate at one steady clock: 104@0 32.7 / 37.0 us, quiet 4-5 / 6 on mid rows), 0.2 s blocks, <= 60 calls,
+  1 ms window padding. Score = kernel time / kernel time from the same trace; our cb idle on big rows (401@0: 553 us of
+  kernels in a 1856 us buffer with nothing else running) is recorded per row (self_check, cb_ratio) as an S11 item.
+- 19:35 prefill attention band (161-515 rows, rep2mh 1.00-1.13 = MLX steel replica ties MLX). Research pass (our parity
+  plan + Llama diary, MLX sdpa.cpp:553-559 BQ32/BK16/WM4 on M1/M2, metal-flash-attention, llama.cpp flash_attn_ext /
+  PR #16372 masked-block skip = 1.00 at pp512): a g2_sg8 threadgroup still serves 64 query rows per K/V tile load (as
+  g4_sg8); the existing g2_sg8 / g1_sg4 builds are the untuned base template (no lazy rescale, longest-first (7.6 % at
+  Llama 512@0), float fragments, hardware V loads, aligned twin; kv head by runtime division: 317 / 1107 instructions in
+  Llama). Staged (patch2/g2_packed.py): g2_sg8 / g2_sg4 _lzflfhv (+ _a) instantiations, kvh = tid.y when G == 2 on a
+  ratio-2 model, host gN_ prefix for the tuned names. Dead ends per the notes: BK 32, Q in registers, 2 q heads per
+  simdgroup, V from device, transposed K in the packed kernel.
+- encoder window attention 3902 rows 1.010 (self-check 0.29): marginal loser, after the band.
+- 19:46 sweep: emb rows shared one 622 MB table per process (per-row tables held 19 GB per batch, swap 10 -> 14 GB; that batch killed, rows retried); tiny ops (emb / scatter / addpos / embdev / rms) capped at 20 calls per block (save time = dispatch count).

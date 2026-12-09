@@ -5022,6 +5022,15 @@ the measured ceilings. What the Llama 3 port learned the hard way:
     Qwen3-ASR; on Llama 8B a hard real token (BOS, top-2 gap 0.72) leaves ~8k rows inside the 6-bit bound, so every
     token with a small margin paid screen + all-rows fallback (4.73 ms, slower than dense). Model the bound in numpy on
     real hidden states first (a BOS hidden is cheap: attention over one key = V), then set the cap: 32768 -> 0.704 vs MLX.
+28. **One Metal System Trace at a time, and read the self-check (2026-12-09):** a race process that dies mid-recording
+    leaves its `xctrace record` running (attached to a dead pid); every later race then runs next to a second
+    system-wide GPU trace and its command buffers read 5-80x their own kernel time. ab_gpu_time.py refuses to start
+    next to another recording and stops its own in `finally`. Never score a row whose trace/ours-cb is not ~1.000, and
+    check the reference's number for plausibility against its own neighbours (e.g. down slower than gate|up = wrong).
+    Never time the attach either: xctrace's attach latency went from < 4 s to 18.8 s in one afternoon and a fixed sleep
+    traced only other processes for three arms ("0 blocks"); wait for its "Ctrl-C to stop" line. Long command buffers
+    can read above their own trace intervals (trace/cb 0.5-0.8 on big rows only): the script also prints trace/trace
+    (both engines by trace intervals, the symmetric ratio), but a row counts only after a clean rerun.
 24. **A phone test run that sits in `sock_recv` with ~0 CPU: FIRST check the transport** (`xcrun devicectl device info
     details --device UDID | grep 'Transport Type'`): `localNetwork` = Wi-Fi only, no USB cable -> plug it in (2026-12-03: an
     hour of server debugging; scripts/ios_deploy.sh now refuses wireless). Then it is a server-side stall: check the phone

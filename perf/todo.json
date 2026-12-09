@@ -1,81 +1,99 @@
 {
-  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
-  "updated": "2026-12-09T16:38",
-  "items": [
+ "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
+ "updated": "2026-12-09T17:35",
+ "items": [
+  {
+   "status": "doing",
+   "phase": "S",
+   "title": "Qwen3-ASR E2E: audio pipeline, real time, app",
+   "eta_hours": 36,
+   "research": "per item (todo.md); upfront: docs/impl-notes/research-asr-e2e/",
+   "sub": [
     {
-      "status": "doing",
-      "phase": "S",
-      "title": "Qwen3-ASR E2E: audio pipeline, real time, app",
-      "eta_hours": 36,
-      "research": "per item (todo.md); upfront: docs/impl-notes/research-asr-e2e/",
-      "sub": [
-        {
-          "status": "done",
-          "title": "S0 Plan, research, details doc audio section, todo (4/4)"
-        },
-        {
-          "status": "done",
-          "title": "S1 Reference artifacts: offline + streaming reference, goldens (6/6)"
-        },
-        {
-          "status": "done",
-          "title": "S2 Generic audio front end (spec, incremental mel, decoder) (6/6)"
-        },
-        {
-          "status": "done",
-          "title": "S3 Pipeline integration: audio segments in lk::text (Mac) (7/7)"
-        },
-        {
-          "status": "done",
-          "title": "S4 lokinfer-transcribe CLI + whole pipeline on iPhone (6/6)"
-        },
-        {
-          "status": "done",
-          "title": "S5 Correctness breadth + automatic native E2E test (6/6)"
-        },
-        {
-          "status": "done",
-          "title": "S6 E2E configuration knobs + per-device defaults (3/3)"
-        },
-        {
-          "status": "done",
-          "title": "S7 Benchmarking: audio scenarios on e2e.html, all engines (58/58)"
-        },
-        {
-          "status": "done",
-          "title": "S8 Real-time STT: reference algorithm, then exact reuse (45/45)"
-        },
-        {
-          "status": "done",
-          "title": "S9 VoiceDictation app in lokinfer (macOS) (18/18)"
-        },
-        {
-          "status": "doing",
-          "title": "S10 L1 kernels at every E2E shape (offline + live) (48/61)"
-        },
-        {
-          "status": "todo",
-          "title": "S11 L2 forward pass at every shape (0/2)"
-        },
-        {
-          "status": "todo",
-          "title": "S12 L3 E2E record + beat ourselves (ladder) (0/3)"
-        },
-        {
-          "status": "todo",
-          "title": "S13 Release + doc sweep (0/3)"
-        }
-      ]
-    }
-  ],
-  "progress": [
+     "status": "done",
+     "title": "S0 Plan, research, details doc audio section, todo (4/4)"
+    },
     {
-      "label": "Qwen3-ASR E2E (S)",
-      "phases": [
-        "S"
-      ],
-      "done": 207,
-      "total": 228
+     "status": "done",
+     "title": "S1 Reference artifacts: offline + streaming reference, goldens (6/6)"
+    },
+    {
+     "status": "done",
+     "title": "S2 Generic audio front end (spec, incremental mel, decoder) (6/6)"
+    },
+    {
+     "status": "done",
+     "title": "S3 Pipeline integration: audio segments in lk::text (Mac) (7/7)"
+    },
+    {
+     "status": "done",
+     "title": "S4 lokinfer-transcribe CLI + whole pipeline on iPhone (6/6)"
+    },
+    {
+     "status": "done",
+     "title": "S5 Correctness breadth + automatic native E2E test (6/6)"
+    },
+    {
+     "status": "done",
+     "title": "S6 E2E configuration knobs + per-device defaults (3/3)"
+    },
+    {
+     "status": "done",
+     "title": "S7 Benchmarking: audio scenarios on e2e.html, all engines (58/58)"
+    },
+    {
+     "status": "done",
+     "title": "S8 Real-time STT: reference algorithm, then exact reuse (45/45)"
+    },
+    {
+     "status": "done",
+     "title": "S9 VoiceDictation app in lokinfer (macOS) (18/18)"
+    },
+    {
+     "status": "doing",
+     "title": "S10 L1 kernels at every E2E shape (offline + live) (49/66)",
+     "sub": [
+      {
+       "status": "done",
+       "title": "Front end: resampler GEMM path, threaded + incremental log-mel (recorded #1 every row)"
+      },
+      {
+       "status": "done",
+       "title": "Shape list traced from all 15 scenarios (perf/qwen3-asr-shapes.json, 811 shapes)"
+      },
+      {
+       "status": "doing",
+       "title": "Mac L1: 588 / 793 won (632 measured, 44 losers: prefill attention 161-515 rows ~1.0-1.13, addpos, decode 1@64/256); sweep running; staged: addpos vectorized, decode direct write, tuned g2 packed attention; queued: attention arms"
+      },
+      {
+       "status": "todo",
+       "title": "iPhone L1 scorecard: Qwen cases written; waits for the Mac L1 scorecard (user: finish with Mac first)"
+      }
+     ]
+    },
+    {
+     "status": "todo",
+     "title": "S11 L2 forward pass at every shape (0/2)"
+    },
+    {
+     "status": "todo",
+     "title": "S12 L3 E2E record + beat ourselves (ladder) (0/3)"
+    },
+    {
+     "status": "todo",
+     "title": "S13 Release + doc sweep (0/3)"
     }
-  ]
+   ]
+  }
+ ],
+ "progress": [
+  {
+   "label": "Qwen3-ASR E2E (S)",
+   "phases": [
+    "S"
+   ],
+   "done": 208,
+   "total": 233
+  }
+ ]
 }

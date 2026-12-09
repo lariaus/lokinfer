@@ -2231,3 +2231,37 @@ Night (phone back, autonomous):
 - 2026-12-09 14:58 (~65 min) S10 encoder scorecard chained: GEMMs win 26..383, 1455 rows qkv / fc1 / proj2 lose by 0.7-2.5 %; window attention wins everywhere (dependent pair); LayerNorm loses <= 383 rows (latency), thread arms no gain -> fusion item. User: use all tools + docs -> CLAUDE.md rule, details doc "tools and docs to use FIRST" + per-section pointers, profiling / benchmarking doc headers, playbook memory + MEMORY.md (READ FIRST, index under its limit). LM half 1 (qkv / o) running 14:56.
 - 2026-12-09 15:41 (~40 min) S10 LayerNorm one-pass kernel (f16.layernorm_1pass): faster at every row (26: 1.906 -> 1.615), still losing <= 383; chained add probe at 26 rows shows ~2 us more per dependent dispatch than MLX (runtime / launch shape) -> probe next. Encoder tile race at 1455 / 3902: steel_big_min_rows 1024 wins fc1 (0.985 / 0.993), ties qkv 1455 (1.001); remaining arms running.
 - 2026-12-09 16:36 (~55 min) S10 encoder 1455 / 3902 losers fixed (mid-tile rule, all 6 GEMMs win); qkv 70 0.667; dispatch probe + barrier microbench: barrier API not the gap (all forms ~equal raw), MLX +10 % clock on tiny chains; fused LayerNorm -> GEMM op built + tested (72 pass), encoder graph switched; race vs MLX running.
+- 2026-12-09 16:52 (~20 min) S10 merged LayerNorm+GEMM ops win every encoder row (proj1 0.59-0.92 too); one-pass LayerNorm default; tests green (kernel 90 + slow, encoder model tests, C++ unit 739818); committed dcc80ef. Queue: LM gate|up / down, then chained LM attention (prefill, live tails, decode); conv-stem case (cnn) written, smoke test after.
+- 2026-12-09 16:48 (15 min) S10: small-op race cases (scatter / emb / addpos) in ab_gpu_time.py, queued after the cnn / head races; iPhone L1 tooling: Qwen3-ASR cases qlm / qenc / qattn / qwattn in KernelBench.swift (MLX Swift reference) + iphone_kernel_race.py (ours compile-checked); dashboard S10 step sub-items added
+- 2026-12-09 16:53 (10 min) S10 LM gate|up 20 rows: loses 1872 / 2048 only (64x64 rows), arms queued; race-tool gap fixed (lmattn = the in-model attention_qkv_opt op; rms, embdev cases)
+- 2026-12-09 17:01 (5 min) S10 down 44..174 win; 200..2048 disturbed (both engines, trace/cb 0.15-0.2), rerun queued q11
+- 2026-12-09 17:13 (15 min) S10 certhead: random-hidden row unrepresentative, real hidden rows extracted from S1 captures, races queued; cnn in-call gap found, profile queued
+- 2026-12-09 17:19 (10 min) S10: orphaned xctrace found + killed (corrupted head rows); ab_gpu_time.py guard (refuse overlapping recordings, finally-stop); details doc rule 28
+- 2026-12-09 17:23 (15 min) S10 lmattn 104 1.252 (own attention gated on GQA 4, Qwen is 2) + rms 1 2.363 (fold into cert head): fixes designed, build after the queue
+- 2026-12-09 17:28 (5 min) S10 attention gate + fused-norm cert head written (staged, apply after the queue)
+- 2026-12-09 17:32 (8 min) S10 queue reorganized: fixes applied after q7 (q7b), GQA-2 own attention arms, decode-row capture script (teacher forcing) + cert head races (q14)
+- 2026-12-09 17:35 (10 min) S10 decode attention 64..1024 win; 2048+ disturbed (intermittent): quiet-pairs column added to ab_gpu_time.py, reruns queued (q15)
+- 2026-12-09 17:42 S10 loser-first: GQA-2 attention gate + fused-norm cert head applied, build OK, cert tests 11 passed; gqa_own tests + attention arms running (q7b).
+- 2026-12-09 17:50 S10: rep2hlv flips lmattn 44@0 (0.805) + 104@0 (0.659); remaining arms racing.
+- 2026-12-09 18:25 S10: ab_gpu_time.py waits for xctrace's start line (attach 18.8 s had emptied 3 arms' traces); arms requeued.
+- 2026-12-09 19:05 S10 rebuilt: 793 cells from the traced shapes, one recording per sweep, pipelined runner + scorer; full sweep running.
+- 2026-12-09 19:10 S10 sweep: 21 / 793; tool fixes (serial xctrace, call cap, block fit); swiglu_il for Qwen; attention band arms queued.
+- 2026-12-09 19:17 S10: race method fixed (padding bug, idle-gap clock drops); sweep restarted.
+- 2026-12-09 19:22 S10: staged loser fixes (addpos vectorized, Qwen decode direct write); sweep at batch 3 / 62.
+- 2026-12-09 19:30 S10 sweep 90 / 793 (126 measured).
+- 2026-12-09 19:36 S10: research pass on prefill attention band; tuned g2 packed kernel staged + arms queued.
+- 2026-12-09 19:41 S10 sweep 107 / 793 (cnn 15/15).
+- 2026-12-09 19:51 S10 sweep 135 / 793 (emb 27/27 so far); runner fix (failed batch without message), pass 2 running.
+- 2026-12-09 19:55 S10 sweep 199 / 793.
+- 2026-12-09 19:59 S10 sweep 239 / 793 (LM o 88/88).
+- 2026-12-09 20:03 S10 sweep 271 / 793.
+- 2026-12-09 20:09 S10 sweep 303 / 793.
+- 2026-12-09 20:14 S10 sweep 327 / 793 (down 88/88).
+- 2026-12-09 20:19 S10 sweep 347 / 793; encoder fc2 1455 / o 15597 marginal losers.
+- 2026-12-09 20:23 S10 sweep 382 / 793 (39 losers: 26 LM attention, 10 addpos, 3 encoder marginal; fixes staged for 36).
+- 2026-12-09 20:28 S10 sweep 419 / 793; encoder proj2 15597 1.014 (3rd marginal big-row encoder GEMM).
+- 2026-12-09 20:33 S10 sweep 453 / 793; decode qkv / cert / norm losers triaged, arms queued.
+- 2026-12-09 20:38 S10 sweep 501 / 793.
+- 2026-12-09 20:42 S10 sweep 540 / 793.
+- 2026-12-09 20:47 S10 sweep 572 / 793 (gate|up 64/64 so far).
+- 2026-12-09 20:51 S10 sweep 588 / 793.

@@ -85,23 +85,40 @@ The LayerNorm kernel alone still loses at <= 383 rows (one-pass kernel f16.layer
 ### LM prefill GEMMs (chained GPU time, 2026-12-09 14:56-, 6 blocks)
 | rows | qkv (rms + GEMM) | o (+res) | gate\|up + SwiGLU | down (+res) |
 |---|---|---|---|---|
-| 44 | 0.660 | 0.528 | | |
-| 50 | 0.663 | 0.551 | | |
-| 70 | 0.667 | 0.750 | | |
-| 90 | 0.664 | 0.690 | | |
-| 96 | 0.663 | 0.697 | | |
-| 122 | 0.865 | 0.807 | | |
-| 146 | 0.809 | 0.810 | | |
-| 148 | 0.757 | 0.821 | | |
-| 149 | 0.755 | 0.819 | | |
-| 174 | 0.875 | 0.865 | | |
-| 200 | 0.747 | 0.887 | | |
-| 225 | 0.852 | 0.913 | | |
-| 226 | 0.850 | 0.898 | | |
-| 247 | 0.845 | 0.902 | | |
-| 401 | 0.881 | 0.706 | | |
-| 1167 | 0.966 | 0.926 | | |
-| 1279 | 0.991 | 0.947 | | |
-| 1473 | 0.992 | 0.927 | | |
-| 1872 | 0.994 | 0.969 | | |
-| 2048 | 0.944 | 0.928 | | |
+| 44 | 0.660 | 0.528 | 0.838 | 0.844 |
+| 50 | 0.663 | 0.551 | 0.840 | 0.847 |
+| 70 | 0.667 | 0.750 | 0.733 | 0.760 |
+| 90 | 0.664 | 0.690 | 0.735 | 0.693 |
+| 96 | 0.663 | 0.697 | 0.729 | 0.735 |
+| 122 | 0.865 | 0.807 | 0.936 | 0.801 |
+| 146 | 0.809 | 0.810 | 0.753 | 0.832 |
+| 148 | 0.757 | 0.821 | 0.755 | 0.834 |
+| 149 | 0.755 | 0.819 | 0.756 | 0.831 |
+| 174 | 0.875 | 0.865 | 0.886 | 0.883 |
+| 200 | 0.747 | 0.887 | 0.850 | rerun (16:57 run disturbed) |
+| 225 | 0.852 | 0.913 | 0.968 | rerun (16:57 run disturbed) |
+| 226 | 0.850 | 0.898 | 0.972 | rerun (16:57 run disturbed) |
+| 247 | 0.845 | 0.902 | 0.967 | rerun (16:57 run disturbed) |
+| 401 | 0.881 | 0.706 | 0.914 | rerun (16:57 run disturbed) |
+| 1167 | 0.966 | 0.926 | 0.973 | rerun (16:57 run disturbed) |
+| 1279 | 0.991 | 0.947 | 0.994 | rerun (16:57 run disturbed) |
+| 1473 | 0.992 | 0.927 | 0.983 | rerun (16:57 run disturbed) |
+| 1872 | 0.994 | 0.969 | **1.017** | rerun (16:57 run disturbed) |
+| 2048 | 0.944 | 0.928 | **1.008** | rerun (16:57 run disturbed) |
+
+### LM attention op as the model runs it (attention_qkv_opt: QK-norm + RoPE + KV write + attention; chained)
+MLX = mlx-qwen3-asr's decoder attention with mx.fast.rope (rms_norm q / k, rope theta 1e6, preallocated-cache slice
+writes, SDPA). Calls depend through the cache.
+| shape (rows @ cached keys) | ratio | note |
+|---|---|---|
+| 104 @ 0 | **1.252** | Qwen 16 / 8 heads miss f16.attn_own (gated on GQA 4): fix pending |
+| 1 @ 64 / 256 / 1024 (decode, CHAIN 32) | 0.672 / 0.586 / 0.790 | |
+| 1 @ 2048 .. 19583 (decode) | rerun | self-check failed (trace/ours-cb 0.82 .. 0.28; MLX implausibly slow too): intermittent contention, rerun with the quiet-pairs column |
+
+### Decode / small ops (chained GPU time)
+| op | rows | ratio | note |
+|---|---|---|---|
+| final RMSNorm (rmsnorm_f16_gpu) | 1 | **2.363** | 12.7 vs 5.4 us: fold into the cert head (pending) |
+| embedding, ids on the GPU (embedding_dev_f16_gpu) | 1 | 0.272 | independent repeats |
+| scatter_audio (chained) | 103 @ 52 audio | 0.979 | smoke row; full sweep requeued |
+| cert head + argmax (random hidden) | 1 | (1.861) | not scored: random row = the screen's fallback case; real rows queued |
