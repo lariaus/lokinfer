@@ -797,7 +797,7 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
     - [x] Mac CrispASR recorded 2026-12-08T22-14-24 (no clip-20min; ctx-long rejected by the ids gate: 1169 vs 1167 tokens, first diff at 10): lokinfer #1 on TTFT / TPOT / final 9 / 9 each (closest: clip-2s TTFT 41.3 vs 79.6 ms; clip-5min final 13.4 vs 218.7 s)
     - [x] Mac llama.cpp re-recorded 2026-12-08T22-34-56 (all 11 scenarios incl. clip-20min): lokinfer #1 on TTFT / TPOT / final 11 / 11 each (closest: TPOT clip-20min 17.6 vs 19.8 ms; tts-dictation TTFT 178 vs 297 ms)
     - [x] Mac mlx-qwen3-asr (restarted ~20:50 after the disk incident: 216 MiB free, swap full; 41 GB of quantized Llama caches deleted, user-approved), mlx-audio, mlx-audio-swift, transformers, transcribecpp (<= 17.6 s scenarios), crispasr (no clip-20min), then the llama.cpp re-record (~2 h total)
-- [ ] S8 Real-time STT: reference algorithm, then exact reuse (~12 h)
+- [x] S8 Real-time STT: reference algorithm, then exact reuse (~12 h)
   - Search online first: research-asr-e2e/streaming.md + per lever: NeMo cache-aware encoder, Voxtral realtime, vLLM realtime anchor requests (PR 28973), prefix-cache invalidation, Apple SpeechAnalyzer API
   - gate: every update == reference trace on Mac + iPhone; every live-2min update < chunk duration
   - [x] StreamingTranscriber API (push / final + volatile / finish / cancel)
@@ -827,11 +827,12 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
     - [x] 2026-12-09 02:22 iPhone A/B (pipeline_depth=1 vs 0): neutral (live-2min p50 510 vs 511, finalize 683 vs 686) -> iPhone default 0 kept
     - [x] 2026-12-09 02:09 Mac A/B (pipeline_depth=1 vs 0): neutral (live-2min p50 284 vs 276 ms, finalize 400 vs 405) -> Mac default 0 kept
     - [x] research 21:27 (s8-streaming.md): no code, P5 = load knob decode.pipeline_depth; A/B --pipeline-depth 0 / 1 on live-10s / 30s / 2min Mac + iPhone; expect a few ms per update (P5: -1.8..-4.9 % after idle)
-  - [ ] lokinfer-transcribe --live (file at 1x, stdin, mic)
+  - [x] lokinfer-transcribe --live (file at 1x, stdin, mic)
     - [x] 2026-12-09 02:22 built; test_transcribe_cli --live tests pass (unpaced == S1 trace, paced 4x, stdin stream, options, verbose_json refused)
     - [x] written 2026-12-08 21:05 (build after the records): --live / --live-speed (files paced in 100 ms blocks; --raw-f32 - = stdin as it arrives), knobs asr.stream_chunk_s / _unfixed_chunks / _unfixed_tokens (--chunk-s / --unfixed-chunks / --unfixed-tokens, docs/text-pipeline.md table), tty line with the revisable part dimmed, --format json = JSON line per update, stats update mean / max + lag; tests in test_transcribe_cli.py (S1 trace texts 2 s / 1 s, paced 4x, stdin). Research: whisper-stream --step / --length, dg listen -, qwen-asr-cli --stdin, pv -L pacing (s8-streaming.md)
-    - [ ] mic input (macOS AVAudioEngine; shares the S9 app's recorder)
+    - [x] mic input (macOS AVAudioEngine; shares the S9 app's recorder)
       - [x] 2026-12-09 02:22 --mic built (tap API updated for macOS 27: installTapOnBus:...error:block:), Info.plist embedded (otool __TEXT,__info_plist OK); a real --mic run waits for the user (microphone prompt / audio)
+      - [x] 2026-12-09 09:16 real --mic run (tts-dictation.wav played on the MacBook speakers, built-in mic): BUG found + fixed: AVAudioEngine stops on a configuration change (playback starting on the output device) and the take silently stopped receiving audio (2.3 s captured of ~20 s); mic_capture.mm now observes AVAudioEngineConfigurationChangeNotification, re-taps and restarts. After: 21.3 s captured, 11 updates (mean 220 / max 664 ms: the restart spike), final text 147 ms after the end of the audio; the text matches the clip except the first sentence (audio lost during the restart at playback start)
       - [x] tools/mic_capture.{h,mm} written: input-node tap in the hardware format (a tap can't resample: Apple forums 768684 / 88144), mono float32 queue; the stream's resampler does 16 kHz. CLI wiring after ALLDONE
       - [x] --mic wiring staged 21:38 (patch script, applied after ALLDONE): --mic implies --live, first ^C ends the take and finalizes, second leaves; tools/lokinfer_transcribe-Info.plist embedded via -sectcreate __TEXT __info_plist (NSMicrophoneUsageDescription; TCC asks through the terminal = responsible process). Research: Apple forums 771601 / 678838, steipete's CLI TCC guide, mjtsai 'responsible process'
   - [x] live bench scenarios live-10s / live-30s / live-2min (plan "E2E scenarios": push at 1x, per-update gates, update p50 / p90 / max, real-time margin, finalization latency)
