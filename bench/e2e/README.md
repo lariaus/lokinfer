@@ -99,5 +99,5 @@ Derived by the orchestrator, identically for every engine: `ttft_ms = (t_first_e
 
 `asr_shapes.py` runs every Qwen3-ASR scenario once through the lokinfer worker with `LOKINFER_PROFILE=2` and writes
 every kernel name + shape args with its call count per scenario (and the union) to `perf/qwen3-asr-shapes.json`; raw
-profile logs go to `perf/e2e-raw/shapes/`. It uses the GPU (serialized profile): never during a recorded run. The
+profile logs go to `perf/e2e-raw/shapes/` (gitignored, regenerated). It uses the GPU (serialized profile): never during a recorded run. The
 kernel and forward-pass scorecards take their shapes from this file, never from a hand-picked list.
