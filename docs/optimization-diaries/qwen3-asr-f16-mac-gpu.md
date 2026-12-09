@@ -489,3 +489,44 @@ runtime-gpu.md.
 - 2026-12-09 11:25 quiet re-record lokinfer vs mlx-qwen3-asr (dictation-growing, 2 x 3): round medians lokinfer 90.7 / 78.6 ms,
   mlx-qwen3-asr 106.2 / 131.6 (it drifts too on a quiet Mac). Both cells exceed the 10 % spread rule ('?'); our slowest round
   still beats its fastest. The drift stays the S10 energy-per-prefill lead.
+- 2026-12-09 12:08 stage split of the 2 Mac TTFT losers (recorded medians, e2e-results.json stages_ms): front end ours
+  faster (2.7 vs 4.4 / 1.7 vs 2.7 ms); encoder tie at clip-30s (68.7 vs 67.4), ours faster at tts-dictation (47.7 vs
+  55.4); LM PREFILL loses: clip-30s 184.6 vs 175.1 ms (+5 %), tts-dictation 133.5 vs 119.8 (+11 %). Our prefill at
+  401 rows is 123 ms steady (diary 09:38) but 184.6 in-request: ~50 % of the in-request prefill is the clock sag after
+  the hot encoder / previous requests, not GEMM work. The M 247 race agrees: no tile beats base on time (qkv, o, gu
+  all within noise or slower; per-cycle base is best). Next: measure the in-request clock across encoder -> prefill
+  (prof-lokinfer power trace of one request after an idle gap and inside a burst) before any kernel change.
+- 2026-12-09 12:14 race M 247 (qkv / o / gu / down x 8 arms): no tile beats base on time. qkv: base best per cycle
+  (raw ms favours arms that drew a higher clock: compare ms x MHz too); o: every arm within 1 %; gu: base 1.679 ms,
+  MLX's 64x64x16 +19 %, cooler 64x64x32 -1.3 % mJ but +8 % ms; down: nosplitk 0.845 vs base 0.869 ms (-2.7 %, same
+  clock). Pitfall found: on down (K 6144 >= the split-K threshold) the f16.steel_small tile is ignored, so the 4 tile
+  arms measured base's kernel (all 0.869 ms): a tile race must turn split-K off to test tiles on large-K GEMMs (arms
+  nsk_* added; follow-up queued).
+- 2026-12-09 12:28 race M 247 / 401 complete (perf/s10-prefill-gemm-race.json, 64 cells): no tile arm beats base on time
+  anywhere (gu: base wins by 6-21 %). Noise floor: on gu nosplitk runs the same kernel as base (no split) and read +3.5 %,
+  so +-3.5 % is noise. One gain beyond it: o at M 401 nosplitk -6.6 % (-5.5 % per cycle) = 0.034 ms x 28 layers ~ 0.9 ms
+  per prefill, vs a ~23 ms TTFT gap at clip-30s: GEMM tuning cannot close the 2 losing cells. Split-K threshold race
+  (1024 vs 512 vs off, o / down, M 50..401) queued to pick up the small gain; the main lever is the in-request clock.
+- 2026-12-09 12:41 nsk follow-up (o / down at M 247 / 401, split-K off + each tile; perf/s10-prefill-gemm-race-nsk.json):
+  the default 32x32x32 without split-K is the fastest arm everywhere, but only -1.4..-2.5 % vs base (re-measured o @ 401:
+  -2.5 %, the first race's -6.6 % was partly noise): inside the +-3.5 % noise. Bigger tiles save 4-7 % energy at
+  M 247 but cost 6-16 % time; MLX's 64x64x16 is 12-16 % slower on our kernels. Conclusion: the prefill GEMMs are not
+  the lever for the 2 TTFT cells; split-K threshold race cancelled (< 0.5 ms / prefill at stake). Next: in-request
+  clock (idle-gap + burn running).
+- 2026-12-09 12:53 ROOT CAUSE of the 2 Mac TTFT losers: a sustained-load GPU power cap. clip-30s cold requests back to
+  back in one process (scratch burst_stages.py): requests 1-3 prefill 139 ms / encoder 48 ms, then from request 4 on
+  prefill ~255-270 ms and encoder ~90-110 ms (~2x) and it stays there until a pause; with 1 s (or 3 s) between requests
+  every prefill is 139 ms. powermetrics: burst avg 1065 MHz / 18.8 W GPU, paused 1396 MHz / 27.3 W busy. The slowdown
+  (~2x) exceeds the clock ratio (1.31x): the capped state also slows memory / fabric. Not the CPU spin-wait
+  (LOKINFER_GPU_WAIT_SPIN_MS=0: same). Harness check (run.py, 1 engine, clip-30s, 1 x 9, quiet, under power):
+  lokinfer TTFT 193.5 / TPOT 9.44 ms vs mlx-qwen3-asr 242.3 / 13.68 -> we WIN this cell alone; busy GPU power ours
+  25.1 W vs mlx 13.6 W, energy per request ~24 J vs ~18 J. The recorded loss (271.5 vs 248.2) is the cap triggered by
+  the record's long scenario sequence; mlx never reaches it. Lever: energy per request (J), not speed: find the
+  power-hungry phases (decode at 9.4 ms / token keeps the GPU ~99 % busy at 25 W) and cut joules without losing time.
+- 2026-12-09 12:56 energy per phase (prof-lokinfer run --power, steady, clip-30s shapes): encoder 41.7 W x 47.7 ms = 2.0 J;
+  prefill 43.9 W x 137.8 ms = 6.1 J; decode C=480 22.6 W x 10.44 ms = 0.236 J / token x ~80 = 18.9 J (~70 % of the
+  request). Harness (busy samples): ours 25.1 W x 9.44 ms = 0.237 J / token, mlx-qwen3-asr 13.6 W x 13.68 ms = 0.186 J
+  / token (-21 % J at +45 % time). Same weight bytes per token (memory-bound), so the extra ~50 mJ / token is GPU work
+  beyond the reads (ALU, extra passes, cert / argmax kernels?) or extra traffic: next, decode energy per kernel
+  (per-kernel time x power by variant) to find the joules that buy no time. Published context: MLX and llama.cpp
+  decode at ~24.5 W package power on an M4 Max, ~0.24 J / token (markaicode M4 Max benchmark), i.e. like us.

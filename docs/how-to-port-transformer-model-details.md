@@ -5622,6 +5622,12 @@ PCM (any rate / channels) -> condition (downmix, gain) -> resample (16 kHz) -> f
   number, but anything else on the machine amplifies it: a video call (zoom.us ~47 % CPU + WindowServer) inflated our
   rows by ~50 %. Before a recorded run check `ps` for calls / browsers playing video; after it, compare the run's
   window with the user's activity only from facts (process list), never by guessing.
+- **Sustained-load power cap (Apple GPU, measured on an M2 Max laptop, 2026-12-09)**: after ~3 s of near-100 % GPU
+  activity at ~25 W, the firmware caps GPU power (~19 W, ~1065 MHz avg) and work runs ~2x slower (more than the clock
+  ratio: memory / fabric slow too) until the GPU idles ~1 s. A faster but hungrier engine hits it in a long benchmark
+  sequence while a slower, cooler one (13.6 W) never does, and the ranking flips. Diagnose with a burst of identical
+  cold requests in one process, printing per-request stage times, vs the same with 1 s pauses; run it under
+  powermetrics. The fix is energy per request (J), not speed; never insert pauses into the benchmark protocol.
 - A noisy cell ('?' = spread > 10 % of the value) with a clear lead (gap larger than both spreads, our slowest round
   faster than the reference's fastest round) does not need a re-run; a re-run will not fix drift-driven spread. When a
   record overlapped noise, re-record only the closest competitor pair; engines that lose by > 2x cannot change rank.

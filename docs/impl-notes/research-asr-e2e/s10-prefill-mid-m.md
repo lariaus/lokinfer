@@ -80,3 +80,27 @@ Sources: github.com/ml-explore/mlx (mlx/backend/metal/matmul.cpp, steel/gemm/gem
 - Consequence for the race: score each arm on (a) time, (b) energy, (c) the time of an identical second call issued
   right after (the burst effect). An arm that is slower alone but cooler can still win a burst; the E2E cells that
   lose are bursts of cold requests (dictation-growing, the reps of a timed block).
+
+## Research pass 4 (2026-12-09 12:02): MLX steel tile rule at the traced shapes (mlx/backend/metal/matmul.cpp)
+
+GEMM_TPARAM_MACRO keys on the last letter of the GPU architecture: 'g'/'p' -> 64x64x16 wm 1 wn 2 (nt: 64x32x32);
+'d' -> 64x64x16 wm 1 wn 2 when batch x M x N >= 2^20 and 2 max(M, N) > K, else 64x32x32 (nt) / 64x64x16 (nn); every
+other letter -> 64x64x16 wm 2 wn 2; M <= 32 -> 32x32x16. SIMD split-K only when ceil(M/16) x ceil(N/16) <= 2048 ('d' /
+'s', else 1024), K >= max(M, N), K/16 >= 8. At the traced sizes (encoder 383 x 3072 x 1024, LM qkv 401 x 4096 x 2048,
+down 401 x 2048 x 6144) no split-K applies: MLX runs 64x64x16 (or 64x32x32 for down on 'd'). Our race arms
+small_64x64x16 / small_64x32x32 cover both; so the MLX lead at these cells is not a tile choice we lack.
+Correction (same pass): at M <= 256 the down GEMM (N 2048, K 6144) has ceil(M/16) x 128 <= 2048 tiles and K >= max(M, N),
+so MLX does split it (partitions = clamp(next_pow2((K/16) / tiles), 2, 32) = 2): consistent with pass 2 (split-K 2x
+at M <= 250). tts-dictation (247 rows) is in that range, clip-30s (401) is not. Our 'base' arm already splits K at
+these sizes ('nosplitk' is the control).
+
+## Research pass 5 (2026-12-09 12:17): can an app hold the Apple GPU clock?
+
+- No public API: Apple (developer forums thread 702651, 2022) "no way to hint the GPU to ramp up"; the Metal debugger /
+  Instruments "Performance State: Maximum" only applies while profiling. Feedback for a latency-sensitive hint was
+  "under investigation" and still open in 2025 (thread 768160, real-time audio DSP on Metal: same symptom).
+- Ramp-up: ~10 ms from the medium to the high state once a kernel runs (M1 Max measurement in 702651): kernels shorter
+  than that never see peak clock. Community workaround: keep one SIMD group busy-spinning ("horrible but effective").
+- Our case is the other direction: a power-limited sag after hot work (38 W prefill, ~300 ms filter), not a slow ramp.
+  Levers left: less energy per prefill (fewer bytes / FLOPs, better reuse), or spreading the hot work. The queued
+  idle-gap + burn measurement separates ramp-down (idle) from sag (burn) before choosing.
