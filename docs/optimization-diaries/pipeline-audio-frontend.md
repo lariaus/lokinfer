@@ -31,3 +31,26 @@ recipe) / rtol 1e-4 (6 other recipes). Batch log-mel on the M2 Max: 10 s 1.25 ms
   exited 0 with 2 failures; it now reads the device JUnit report (and rejects a report older than the launch).
 - Refs: docs/impl-notes/qwen3-asr-e2e-plan.md S2, docs/how-to-port-transformer-model-details.md "Front end (features)",
   src/audio/mel.cpp, src/audio/resample.cpp, src/audio/decode.cpp.
+
+## 2026-12-09 03:34: S10 prep, resampler prototype (scratch, not integrated)
+- Why: the S7 component bench loses 44.1 kHz -> 16 kHz to torchaudio.Resample (2 s: 4.68 vs 0.25 ms).
+- Research (docs/impl-notes/research-asr-e2e/s10-frontend.md): torchaudio reduces the ratio to 441 / 160 and runs one conv1d
+  that Accelerate lowers to a GEMM on the matrix unit; ours did 2.2x fewer MACs but scalar f64 with a div / mod per output.
+- Measured (standalone copy of our kaiser_best filter, 1 thread, median of >= 30 runs):
+  | 44.1k -> 16k | current | NEON f32 polyphase | 2 x strided sgemm |
+  |---|---|---|---|
+  | 2 s | 3.47 ms | 0.90 ms (maxdiff 4.5e-8) | 0.052 ms (maxdiff 1.9e-7) |
+  | 30 s | 52.3 ms | 13.7 ms | 0.41 ms (maxdiff 2.4e-7) |
+  The sgemm form reads the input in place: K = 2 width + orig split into chunks of orig, each chunk a row-major
+  [Q x orig] view with lda = orig (rows overlap legally), times the dense [orig x new] slice of the filter.
+- 48 kHz -> 16 kHz (new = 1) is a GEMV: sgemm 2.39 ms, worse; NEON f32 0.75 vs 3.74 ms there.
+- Open before integrating: streaming must equal offline bit for bit (the GEMM sum order may depend on the block
+  size: feed whole periods in fixed-size blocks), and the torchaudio parity tests with f32 sums.
+
+## 2026-12-09 03:45: S7 log-mel bench artifact (fixed)
+- The S7 component row "log-mel clip-2s 0.76 ms vs torch.stft 0.31" was not the features: the log_mel binding built
+  a new MelExtractor (f64 400 x 201 DFT basis + mel filters) and parsed the spec JSON on every call (0.65 ms at 20 ms
+  of audio). The pipeline builds the extractor once at load; torchaudio's MelSpectrogram module keeps its tables.
+- Fix: the bindings cache the extractor per spec string. Re-measured: 1 thread #1 at every length (2 s 0.158 vs
+  0.304 ms, 20 min 79.6 vs 144.0 ms); 8 threads #1 at 2 s / 30 s, loses 5 min (19.5 vs 16.7) and 20 min (79.7 vs
+  63.7): ours runs one thread. Lesson: check a component row's fixed cost against a near-empty input first.

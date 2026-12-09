@@ -2175,3 +2175,11 @@ Night (phone back, autonomous):
 - 2026-12-09 02:22 S8 iPhone lever A/B: window reuse live-2min p50 760 -> 511 ms, finalize 1282 -> 686; others neutral; live-2min gate holds (max 1036 ms).
 - 2026-12-09 02:35 S8 Mac live record (02-22-44): update p50 156 / 187 / 279 ms, finalize 190 / 188 / 402 ms; iPhone live path added (run.py DeviceLokinfer live -> STT_STREAM), record running.
 - 2026-12-09 02:43 S8 iPhone live record (02-35-02): update p50 364 / 382 / 512 ms, finalize 492 / 358 / 692 ms; e2e.html live cards on both devices.
+- 2026-12-09 02:52 S9 LokiDictation builds (Swift 6 fixes, archive-selection fix, macOS 27 target); Core tests 10 / 10; headless --self-test-file: stop -> text 195 / 210 / 433 ms (10 s / 17.6 s / 2 min). User test pending.
+- 2026-12-09 02:54 S9 LokiDictation installed signed to ~/Applications (not launched); waiting for the user's real-machine test.
+- 2026-12-09 02:56 S9 AudioRecorder: input-device selection on withAudioUnit (macOS 27); block tap kept (the Swift error variant is unfinished in SDK 27.2); reinstalled; tests 10 / 10; self-test 207 ms unchanged.
+- 2026-12-09 03:13 S9 waits for the user's test; S10 frontend research started (agent, research only, no code).
+- 2026-12-09 03:18 S10 frontend research done (docs/impl-notes/research-asr-e2e/s10-frontend.md): ranked resampler + log-mel experiments; held until S9 is confirmed.
+- 2026-12-09 03:34 S10 prep (scratch only): resampler prototype: strided 2 x sgemm 44.1k 2 s 0.052 ms (x66 vs ours, 5x under torchaudio); NEON f32 for new = 1 ratios (48k x5). Integration held until S9 is confirmed.
+- 2026-12-09 03:38 S7 component bench fix: log-mel bindings rebuilt the extractor tables per call (the pipeline does it once): cached; 2 s 0.74 -> 0.157 ms on 1 thread; mel rows re-running (1 + 8 threads).
+- 2026-12-09 03:45 S7 log-mel rows re-measured with the cached extractor: 1 thread #1 at every length (1.8-1.9x); 8 threads #1 at 2 s / 30 s, loses 5 / 20 min (single-threaded mel -> S10).

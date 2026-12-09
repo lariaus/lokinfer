@@ -305,8 +305,18 @@ def main():
                          "soxr": soxr.__version__, "tokenizers": tokenizers.__version__}}
     out = ROOT / a.out
     old = json.loads(out.read_text()) if out.exists() else {"schema": "lokinfer.asr-components/1", "runs": []}
-    old["runs"] = [r for r in old["runs"] if r["meta"]["threads"] != a.threads or
-                   not set(r["meta"].get("only", [])) & set(only)] + [{"meta": {**meta, "only": only}, "rows": rows}]
+    # replace only the re-measured components of the same thread count; other components keep their run
+    comp = {"mel": "log-mel", "resample": "resample", "detok": "detokenizer"}
+    redone = {comp[o] for o in only}
+    kept = []
+    for r in old["runs"]:
+        if r["meta"]["threads"] == a.threads:
+            r["rows"] = [x for x in r["rows"] if x["component"] not in redone]
+            r["meta"]["only"] = [o for o in r["meta"].get("only", []) if comp[o] not in redone]
+            if not r["rows"]:
+                continue
+        kept.append(r)
+    old["runs"] = kept + [{"meta": {**meta, "only": only}, "rows": rows}]
     out.write_text(json.dumps(old, indent=1) + "\n")
     print(f"wrote {out.relative_to(ROOT)} ({len(rows)} rows)")
 

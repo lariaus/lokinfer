@@ -7,6 +7,9 @@
 #include <nanobind/stl/shared_ptr.h>
 
 #include <cstring>
+#include <map>
+#include <mutex>
+#include <utility>
 #include <stdexcept>
 
 #include "lokinfer/speech/audio.h"
@@ -110,12 +113,26 @@ void bindSpeech(nb::module_& parent) {
     auto v = take(json::parse(js));
     return take(audio::AudioSpec::fromJson(v));
   };
+  // The pipeline builds its MelExtractor once at load (tables: window, DFT basis, filters). The batch / stream bindings
+  // keep one per spec string the same way, so a timed call measures the features, not the table setup (S7 bench).
+  auto melFor = [specFrom](const std::string& js) -> std::pair<audio::AudioSpec, std::shared_ptr<const audio::MelExtractor>> {
+    static std::mutex mu;
+    static std::map<std::string, std::pair<audio::AudioSpec, std::shared_ptr<const audio::MelExtractor>>> cache;
+    std::lock_guard<std::mutex> lock(mu);
+    auto it = cache.find(js);
+    if (it == cache.end()) {
+      if (cache.size() >= 16) cache.clear();
+      audio::AudioSpec sp = specFrom(js);
+      auto ex = std::make_shared<const audio::MelExtractor>(sp.mel);
+      it = cache.emplace(js, std::make_pair(sp, ex)).first;
+    }
+    return it->second;
+  };
   a.def("spec_normalize", [specFrom](const std::string& js) { return json::dump(specFrom(js).toJson(), -1); },
         "AudioSpec JSON -> the full spec with every default filled in (fails on unknown keys / unsupported values)");
-  a.def("log_mel", [specFrom](F32In x, const std::string& spec) {
-    audio::AudioSpec sp = specFrom(spec);
-    audio::MelExtractor ex(sp.mel);
-    audio::Features f = ex.extract(x.data(), x.size());
+  a.def("log_mel", [melFor](F32In x, const std::string& spec) {
+    auto [sp, ex] = melFor(spec);
+    audio::Features f = ex->extract(x.data(), x.size());
     const int frames = f.frames, chunks = f.chunks, M = sp.mel.nMels, P = sp.mel.padFrames;
     return nb::make_tuple(frames, toNumpy(std::move(f.data), {static_cast<size_t>(chunks), static_cast<size_t>(M),
                                                               static_cast<size_t>(P)}));
@@ -140,10 +157,10 @@ void bindSpeech(nb::module_& parent) {
     if (at < x.size()) step(x.size() - at);
     return checks;
   }, nb::arg("x"), nb::arg("pushes"), nb::arg("spec") = "{}");
-  a.def("log_mel_stream_run", [specFrom](F32In x, size_t push, size_t every, const std::string& spec) {
+  a.def("log_mel_stream_run", [melFor](F32In x, size_t push, size_t every, const std::string& spec) {
     // timing-only (S7 component bench): x in `push`-sample blocks, features() every `every` samples and at the end
-    audio::AudioSpec sp = specFrom(spec);
-    audio::StreamingLogMel st(std::make_shared<audio::MelExtractor>(sp.mel));
+    auto [sp, ex] = melFor(spec);
+    audio::StreamingLogMel st(ex);
     audio::Features f;
     size_t at = 0, next = every ? every : x.size();
     push = std::max<size_t>(1, push);

@@ -61,10 +61,10 @@ references were not run (linear in length, > 1 h single-thread: the clip-5min ro
 
 | component | case | lokinfer (ms) | best same-recipe reference (ms) | |
 |---|---|---|---|---|
-| log-mel | clip-2s | lokinfer 0.760 | torch.stft 0.314 | LOSS |
-| log-mel | clip-30s | lokinfer 2.446 | torchaudio 3.492 | #1 |
-| log-mel | clip-5min | lokinfer 19.950 | torchaudio 36.583 | #1 |
-| log-mel | clip-20min | lokinfer 80.024 | torchaudio 143.856 | #1 |
+| log-mel | clip-2s | lokinfer 0.158 | torch.stft 0.304 | #1 |
+| log-mel | clip-30s | lokinfer 1.809 | torchaudio 3.406 | #1 |
+| log-mel | clip-5min | lokinfer 19.264 | torchaudio 36.556 | #1 |
+| log-mel | clip-20min | lokinfer 79.563 | torchaudio 143.975 | #1 |
 | resample | clip-2s@48000 | lokinfer 2.061 | torchaudio.Resample 14.462 | #1 |
 | resample | clip-30s@48000 | lokinfer 7.837 | torchaudio.Resample 192.477 | #1 |
 | resample | clip-5min@48000 | lokinfer 67.495 | torchaudio.functional 2481.088 | #1 |
@@ -82,10 +82,10 @@ P-cores (8 threads):
 
 | component | case | lokinfer (ms) | best same-recipe reference (ms) | |
 |---|---|---|---|---|
-| log-mel | clip-2s | lokinfer 0.761 | torch.stft 0.404 | LOSS |
-| log-mel | clip-30s | lokinfer 2.433 | torchaudio 2.091 | LOSS |
-| log-mel | clip-5min | lokinfer 20.017 | torchaudio 16.744 | LOSS |
-| log-mel | clip-20min | lokinfer 79.010 | torchaudio 63.992 | LOSS |
+| log-mel | clip-2s | lokinfer 0.166 | torch.stft 0.402 | #1 |
+| log-mel | clip-30s | lokinfer 1.843 | torchaudio 2.061 | #1 |
+| log-mel | clip-5min | lokinfer 19.509 | torchaudio 16.657 | LOSS |
+| log-mel | clip-20min | lokinfer 79.681 | torchaudio 63.683 | LOSS |
 | resample | clip-2s@48000 | lokinfer 2.069 | torchaudio.Resample 3.546 | #1 |
 | resample | clip-30s@48000 | lokinfer 7.842 | torchaudio.Resample 56.199 | #1 |
 | resample | clip-5min@48000 | lokinfer 66.876 | torchaudio.Resample 783.703 | #1 |
@@ -99,5 +99,10 @@ P-cores (8 threads):
 | detokenizer | 32k | lokinfer StreamDecoder 2.128 | tokenizers DecodeStream 24.674 | #1 |
 | detokenizer | mixed-utf8 | lokinfer StreamDecoder 0.091 | tokenizers DecodeStream 1.069 | #1 |
 
-Losers -> S10 leads: log-mel fixed per-call cost (clip-2s) and no multi-threading (torchaudio 8 threads wins every
-length); resampler at 44.1 kHz (torchaudio.Resample: conv1d with the cached kernel, stride = orig).
+Log-mel rows re-measured 2026-12-09 03:45: the clip-2s "fixed per-call cost" was the bench binding rebuilding the extractor
+tables (f64 DFT basis) and parsing the spec on every call; the pipeline builds them once at load, like torchaudio's
+module. The bindings now cache the extractor per spec (python/ext/speech.cpp), so the rows time the features only.
+
+Losers -> S10 leads: log-mel is single-threaded (8 threads: torchaudio wins 5 min and 20 min by 1.2-1.25x);
+resampler at 44.1 kHz (torchaudio.Resample: conv1d with the cached kernel, stride = orig; scratch prototype of 2
+strided sgemms: 2 s 0.052 ms, see docs/optimization-diaries/pipeline-audio-frontend.md).
