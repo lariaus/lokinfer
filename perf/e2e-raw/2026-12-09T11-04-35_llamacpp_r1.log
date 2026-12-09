@@ -1,0 +1,1018 @@
+Launched application with lariaus.lokinfer.testhost bundle identifier.
+Waiting for the application to terminate…
+BASELINE_DEVICE_STATE {"device": "iPhone19,3", "os": "27.2.1", "thermal": "nominal", "low_power_mode": false, "power": "AC", "available_mb": 6139}
+mtmd_model_loader: model name:   Bcd2B5B7F32B480Ab5790554Cfa8347F246A14F3
+mtmd_model_loader: description:  
+mtmd_model_loader: GGUF version: 3
+mtmd_model_loader: alignment:    32
+mtmd_model_loader: n_tensors:    398
+mtmd_model_loader: n_kv:         15
+
+mtmd_model_loader: has audio encoder
+mtmd_model_loader: tensor[0]: n_dims = 2, name = a.position_embd.weight, tensor_size=6144000, offset=0, shape:[1024, 1500, 1, 1], type = f32
+mtmd_model_loader: tensor[1]: n_dims = 3, name = a.conv2d.1.bias, tensor_size=1920, offset=6144000, shape:[1, 1, 480, 1], type = f32
+mtmd_model_loader: tensor[2]: n_dims = 4, name = a.conv2d.1.weight, tensor_size=8640, offset=6145920, shape:[3, 3, 1, 480], type = f16
+mtmd_model_loader: tensor[3]: n_dims = 3, name = a.conv2d.2.bias, tensor_size=1920, offset=6154560, shape:[1, 1, 480, 1], type = f32
+mtmd_model_loader: tensor[4]: n_dims = 4, name = a.conv2d.2.weight, tensor_size=4147200, offset=6156480, shape:[3, 3, 480, 480], type = f16
+mtmd_model_loader: tensor[5]: n_dims = mtmd_model_loader: tensor[85]: n_dims = 2, name = a.blk.12.attn_v.weight, tensor_size=2097152, offset=154171456, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[86]: n_dims = 1, name = a.blk.12.ln1.bias, tensor_size=4096, offset=156268608, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[87]: n_dims = 1, name = a.blk.12.ln1.weight, tensor_size=4096, offset=156272704, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[88]: n_dims = 1, name = a.blk.13.ffn_up.bias, tensor_size=16384, offset=156276800, shape:[4096, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[89]: n_dims = 2, name = a.blk.13.ffn_up.weight, tensor_size=8388608, offset=156293184, shape:[1024, 4096, 1, 1], type = f16
+mtmd_model_loader: tensor[90]: n_dims = 1, name = a.blk.13.ffn_down.bias, tensor_size=4096, offset=164681792, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[91]: n_dims = 2, name = a.blk.13.ffn_down.weight, tensor_size=8388608, offset=164685888, shape:[4096, 1024, 1, 1], type = f16mtmd_model_loader: tensor[170]: n_dims = 1, name = a.blk.18.ffn_down.bias, tensor_size=4096, offset=290777152, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[171]: n_dims = 2, name = a.blk.18.ffn_down.weight, tensor_size=8388608, offset=290781248, shape:[4096, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[172]: n_dims = 1, name = a.blk.18.ln2.bias, tensor_size=4096, offset=299169856, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[173]: n_dims = 1, name = a.blk.18.ln2.weight, tensor_size=4096, offset=299173952, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[174]: n_dims = 1, name = a.blk.18.attn_k.bias, tensor_size=4096, offset=299178048, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[175]: n_dims = 2, name = a.blk.18.attn_k.weight, tensor_size=2097152, offset=299182144, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[176]: n_dims = 1, name = a.blk.18.attn_out.bias, tensor_size=4096, offset=301279296, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[177]: n_dims = 2, name = a.blk.18.attn_out.weight, tensor_size=2097152, offset=301283392, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[178]: n_dims = 1, name = a.blk.18.attn_q.bias, tensor_size=4096, offset=303380544, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[179]: n_dims = 2, name = a.blk.18.attn_q.weight, tensor_size=2097152, offset=303384640, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[180]: n_dims = 1, name = a.blk.18.attn_v.bias, tensor_size=4096, offset=305481792, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[181]: n_dims = 2, name = a.blk.18.attn_v.weight, tensor_size=2097152, offset=305485888, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[182]: n_dims = 1, name = a.blk.18.ln1.bias, tensor_size=4096, offset=307583040, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[183]: n_dims = 1, name = a.blk.18.ln1.weight, tensor_size=4096, offset=307587136, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[184]: n_dims = 1, name = a.blk.19.ffn_up.bias, tensor_size=16384, offset=307591232, shape:[4096, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[185]: n_dims = 2, name = a.blk.19.ffn_up.weight, tensor_size=8388608, offset=307607616, shape:[1024, 4096, 1, 1], type = f16
+mtmd_model_loader: tensor[186]: n_dims = 1, name = a.blk.19.ffn_down.bias, tensor_size=4096, offset=315996224, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[187]: n_dims = 2, name = a.blk.19.ffn_down.weight, tensor_size=8388608, offset=316000320, shape:[4096, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[188]: n_dims = 1, name = a.blk.19.ln2.bias, tensor_size=4096, offset=324388928, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[189]: n_dims = 1, name = a.blk.19.ln2.weight, tensor_size=4096, offset=324393024, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[194]: n_dims = 1, name = a.blk.19.attn_q.bias, tensor_size=4096, offset=328599616, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[195]: n_dims = 2, name = a.blk.19.attn_q.weight, tensor_size=2097152, offset=328603712, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[196]: n_dims = 1, name = a.blk.19.attn_v.bias, tensor_size=4096, offset=330700864, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[197]: n_dims = 2, name = a.blk.19.attn_v.weight, tensor_size=2097152, offset=330704960, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[198]: n_dims = 1, name = a.blk.19.ln1.bias, tensor_size=4096, offset=332802112, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[199]: n_dims = 1, name = a.blk.19.ln1.weight, tensor_size=4096, offset=332806208, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[200]: n_dims = 1, name = a.blk.2.ffn_up.bias, tensor_size=16384, offset=332810304, shape:[4096, 1, 1, 1], type = f32
+mtmdmtmd_model_loader: tensor[207]: n_dims = 2, name = a.blk.2.attn_k.weight, tensor_size=2097152, offset=349620288, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[208]: n_dims = 1, name = a.blk.2.attn_out.bias, tensor_size=4096, offset=351717440, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[209]: n_dims = 2, name = a.blk.2.attn_out.weight, tensor_size=2097152, offset=351721536, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[210]: n_dims = 1, name = a.blk.2.attn_q.bias, tensor_size=4096, offset=353818688, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[211]: n_dims = 2, name = a.blk.2.attn_q.weight, tensor_size=2097152, offset=353822784, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[212]: n_dims = 1, name = a.blk.2.attn_v.bias, tensor_size=4096, offset=355919936, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[213]: n_dims = 2, name = a.blk.2.attn_v.weight, tensor_size=2097152, offset=355924032, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[214]: n_dims = 1, name = a.blk.2.ln1.bias, tensor_size=4096, offset=358021184, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[215]: n_dims = 1, name = a.blk.2.ln1.weight, tensor_size=4096, offset=358025280, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[216]: n_dims = 1, name = a.blk.20.ffn_up.bias, tensor_size=16384, offset=358029376, shape:[4096, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[217]: n_dims = 2, name = a.blk.20.ffn_up.weight, tensor_size=8388608, offset=358045760, shape:[1024, 4096, 1, 1], type = f16
+mtmd_model_loader: tensor[218]: n_dims = 1, name = a.blk.20.ffn_down.bias, tensor_size=4096, offset=366434368, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[219]: n_dims = 2, name = a.blk.20.ffn_down.weight, tensor_size=8388608, offset=366438464, shape:[4096, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[220]: n_dims = 1, name = a.blk.20.ln2.bias, tensor_size=4096, offset=374827072, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[221]: n_dims = 1, name = a.blk.20.ln2.weight, tensor_size=4096, offset=374831168, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[222]: n_dims = 1, name = a.blk.20.attn_k.bias, tensor_size=4096, offset=374835264, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[223]: n_dims = 2, name = a.blk.20.attn_k.weight, tensor_size=2097152, offset=374839360, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[224]: n_dims = 1, name = a.blk.20.attn_out.bias, tensor_size=4096, offset=376936512, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[225]: n_dims = 2, name = a.blk.20.attn_out.weight, tensor_size=2097152, offset=376940608, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[226]: n_dims = 1, name = a.blk.20.attn_q.bias, tensor_size=4096, offset=379037760, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[227]: n_dims = 2, name = a.blk.20.attn_q.weight, tensor_size=2097152, offset=379041856, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[228]: n_dims = 1, name = a.blk.20.attn_v.bias, tensor_size=4096, offset=381139008, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[229]: n_dims = 2, name = a.blk.20.attn_v.weight, tensor_size=2097152, offset=381143104, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[230]: n_dims = 1, name = a.blk.20.ln1.bias, tensor_size=4096, offset=383240256, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[231]: n_dims = 1, name = a.blk.20.ln1.weight, tensor_size=4096, offset=383244352, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[232]: n_dims = 1, name = a.blk.21.ffn_up.bias, tensor_size=16384, offset=383248448, shape:[4096, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[233]: n_dims = 2, name = a.blk.21.ffn_up.weight, tensor_size=8388608, offset=383264832, shape:[1024, 4096, 1, 1], type = f16
+mtmd_model_loader: tensor[234]: n_dims = 1, name = a.blk.21.ffn_down.bias, tensor_size=4096, offset=391653440, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[235]: n_dims = 2, name = a.blk.21.ffn_down.weight, tensor_size=8388608, offset=391657536, shape:[4096, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[236]: n_dims = 1, name = a.blk.21.ln2.bias, tensor_size=4096, offset=400046144, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[237]: n_dims = 1, name = a.blk.21.ln2.weight, tensor_size=4096, offset=400050240, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[238]: n_dims = 1, name = a.blk.21.attn_k.bias, tensor_size=4096, offset=400054336, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[239]: n_dims = 2, name = a.blk.21.attn_k.weight, tensor_size=2097152, offset=400058432, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[240]: n_dims = 1, name = a.blk.21.attn_out.bias, tensor_size=4096, offset=402155584, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[241]: n_dims = 2, name = a.blk.21.attn_out.weight, tensor_size=2097152, offset=402159680, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[242]: n_dims = 1, name = a.blk.21.attn_q.bias, tensor_size=4096, offset=404256832, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[243]: n_dims = 2, name = a.blk.21.attn_q.weight, tensor_size=2097152, offset=404260928, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[244]: n_dims = 1, name = a.blk.21.attn_v.bias, tensor_size=4096, offset=406358080, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[245]: n_dims = 2, name = a.blk.21.attn_v.weight, tensor_size=2097152, offset=406362176, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[246]: n_dims = 1, name = a.blk.21.ln1.bias, tensor_size=4096, offset=408459328, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[247]: n_dims = 1, name = a.blk.21.ln1.weight, tensor_size=4096, offset=408463424, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[248]: n_dims = 1, name = a.blk.22.ffn_up.bias, tensor_size=16384, offset=408467520, shape:[4096, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[249]: n_dims = 2, name = a.blk.22.ffn_up.weight, tensor_size=8388608, offset=408483904, shape:[1024, 4096, 1, 1], type = f16
+mtmd_model_loader: tensor[250]: n_dims = 1, name = a.blk.22.ffn_down.bias, tensor_size=4096, offset=416872512, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[251]: n_dims = 2, name = a.blk.22.ffn_down.weight, tensor_size=8388608, offset=416876608, shape:[4096, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[252]: n_dims = 1, name = a.blk.22.ln2.bias, tensor_size=4096, offset=425265216, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[253]: n_dims = 1, name = a.blk.22.ln2.weight, tensor_size=4096, offset=425269312, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[254]: n_dims = 1, name = a.blk.22.attn_k.bias, tensor_size=4096, offset=425273408, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[255]: n_dims = 2, name = a.blk.22.attn_k.weight, tensor_size=2097152, offset=425277504, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[256]: n_dims = 1, name = a.blk.22.attn_out.bias, tensor_size=4096, offset=427374656, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[257]: n_dims = 2, name = a.blk.22.attn_out.weight, tensor_size=2097152, offset=427378752, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[258]: n_dims = 1, name = a.blk.22.attn_q.bias, tensor_size=4096, offset=429475904, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[259]: n_dims = 2, name = a.blk.22.attn_q.weight, tensor_size=2097152, offset=429480000, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[260]: n_dims = 1, name = a.blk.22.attn_v.bias, tensor_size=4096, offset=431577152, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[261]: n_dims = 2, name = a.blk.22.attn_v.weight, tensor_size=2097152, offset=431581248, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[262]: n_dims = 1, name = a.blk.22.ln1.bias, tensor_size=4096, offset=433678400, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[263]: n_dims = 1, name = a.blk.22.ln1.weight, tensor_size=4096, offset=433682496, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[264]: n_dims = 1, name = a.blk.23.ffn_up.bias, tensor_size=16384, offset=433686592, shape:[4096, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[265]: n_dims = 2, name = a.blk.23.ffn_up.weight, tensor_size=8388608, offset=433702976, shape:[1024, 4096, 1, 1], type = f16
+mtmd_model_loader: tensor[266]: n_dims = 1, name = a.blk.23.ffn_down.bias, tensor_size=4096, offset=442091584, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[267]: n_dims = 2, name = a.blk.23.ffn_down.weight, tensor_size=8388608, offset=442095680, shape:[4096, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[268]: n_dims = 1, name = a.blk.23.ln2.bias, tensor_size=4096, offset=450484288, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[269]: n_dims = 1, name = a.blk.23.ln2.weight, tensor_size=4096, offset=450488384, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[270]: n_dims = 1, name = a.blk.23.attn_k.bias, tensor_size=4096, offset=450492480, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[271]: n_dims = 2, name = a.blk.23.attn_k.weight, tensor_size=2097152, offset=450496576, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[272]: n_dims = 1, name = a.blk.23.attn_out.bias, tensor_size=4096, offset=452593728, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[273]: n_dims = 2, name = a.blk.23.attn_out.weight, tensor_size=2097152, offset=452597824, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[274]: n_dims = 1, name = a.blk.23.attn_q.bias, tensor_size=4096, offset=454694976, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[275]: n_dims = 2, name = a.blk.23.attn_q.weight, tensor_size=2097152, offset=454699072, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[276]: n_dims = 1, name = a.blk.23.attn_v.bias, tensor_size=4096, offset=456796224, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[277]: n_dims = 2, name = a.blk.23.attn_v.weight, tensor_size=2097152, offset=456800320, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[278]: n_dims = 1, name = a.blk.23.ln1.bias, tensor_size=4096, offset=458897472, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[279]: n_dims = 1, name = a.blk.23.ln1.weight, tensor_size=4096, offset=458901568, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[280]: n_dims = 1, name = a.blk.3.ffn_up.bias, tensor_size=16384, offset=458905664, shape:[4096, 1, 1, 1], type = f32
+mtmdmtmd_model_loader: tensor[302]: n_dims = 1, name = a.blk.4.attn_k.bias, tensor_size=4096, offset=500930624, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[303]: n_dims = 2, name = a.blk.4.attn_k.weight, tensor_size=2097152, offset=500934720, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[304]: n_dims = 1, name = a.blk.4.attn_out.bias, tensor_size=4096, offset=503031872, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[305]: n_dims = 2, name = a.blk.4.attn_out.weight, tensor_size=2097152, offset=503035968, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[306]: n_dims = 1, name = a.blk.4.attn_q.bias, tensor_size=4096, offset=505133120, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[307]: n_dims = 2, name = a.blk.4.attn_q.weight, tensor_size=2097152, offset=505137216, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[308]: n_dims = 1, name = a.blk.4.attn_v.bias, tensor_size=4096, offset=507234368, shape:[1024, 1, 1, 1], type = mtmd_model_loader: tensor[314]: n_dims = 1, name = a.blk.5.ffn_down.bias, tensor_size=4096, offset=517748800, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[315]: n_dims = 2, name = a.blk.5.ffn_down.weight, tensor_size=8388608, offset=517752896, shape:[4096, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[316]: n_dims = 1, name = a.blk.5.ln2.bias, tensor_size=4096, offset=526141504, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[317]: n_dims = 1, name = a.blk.5.ln2.weight, tensor_size=4096, offset=526145600, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[318]: n_dims = 1, name = a.blk.5.attn_k.bias, tensor_size=4096, offset=526149696, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[319]: n_dims = 2, name = a.blk.5.attn_k.weight, tensor_size=2097152, offset=526153792, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[320]: n_dims = 1, name = a.blk.5.attn_out.bias, tensor_size=4096, offset=528250944, shape:[1024, 1, 1, 1], type = f32
+mtmd_mtmd_model_loader: tensor[333]: n_dims = 1, name = a.blk.6.ln2.weight, tensor_size=4096, offset=551364672, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[334]: n_dims = 1, name = a.blk.6.attn_k.bias, tensor_size=4096, offset=551368768, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[335]: n_dims = 2, name = a.blk.6.attn_k.weight, tensor_size=2097152, offset=551372864, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[336]: n_dims = 1, name = a.blk.6.attn_out.bias, tensor_size=4096, offset=553470016, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[337]: n_dims = 2, name = a.blk.6.attn_out.weight, tensor_size=2097152, offset=553474112, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[338]: n_dims = 1, name = a.blk.6.attn_q.bias, tensor_size=4096, offset=555571264, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[339]: n_dims = 2, name = a.blk.6.attn_q.weight, tensor_size=2097152, offset=555575360, shape:[1024, 1024, 1, 1], type = fmtmd_model_loader: tensor[352]: n_dims = 1, name = a.blk.7.attn_out.bias, tensor_size=4096, offset=578689088, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[353]: n_dims = 2, name = a.blk.7.attn_out.weight, tensor_size=2097152, offset=578693184, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[354]: n_dims = 1, name = a.blk.7.attn_q.bias, tensor_size=4096, offset=580790336, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[355]: n_dims = 2, name = a.blk.7.attn_q.weight, tensor_size=2097152, offset=580794432, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[356]: n_dims = 1, name = a.blk.7.attn_v.bias, tensor_size=4096, offset=582891584, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[357]: n_dims = 2, name = a.blk.7.attn_v.weight, tensor_size=2097152, offset=582895680, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[358]: n_dims = 1, name = a.blk.7.ln1.bias, tensor_size=4096, offset=584992832, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[359]: n_dims = 1, name = a.blk.7.ln1.weight, tensor_size=4096, offset=584996928, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[360]: n_dims = 1, name = a.blk.8.ffn_up.bias, tensor_size=16384, offset=585001024, shape:[4096, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[361]: n_dims = 2, name = a.blk.8.ffn_up.weight, tensor_size=8388608, offset=585017408, shape:[1024, 4096, 1, 1], type = f16
+mtmd_model_loader: tensor[362]: n_dims = 1, name = a.blk.8.ffn_down.bias, tensor_size=4096, offset=593406016, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[363]: n_dims = 2, name = a.blk.8.ffn_down.weight, tensor_size=8388608, offset=593410112, shape:[4096, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[364]: n_dims = 1, name = a.blk.8.ln2.bias, tensor_size=4096, offset=601798720, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[365]: n_dims = 1, name = a.blk.8.ln2.weight, tensor_size=4096, offset=601802816, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[366]: n_dims = 1, name = a.blk.8.attn_k.bias, tensor_size=4096, offset=601806912, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[367]: n_dims = 2, name = a.blk.8.attn_k.weight, tensor_size=2097152, offset=601811008, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[368]: n_dims = 1, name = a.blk.8.attn_out.bias, tensor_size=4096, offset=603908160, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[369]: n_dims = 2, name = a.blk.8.attn_out.weight, tensor_size=2097152, offset=603912256, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[370]: n_dims = 1, name = a.blk.8.attn_q.bias, tensor_size=4096, offset=606009408, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[371]: n_dims = 2, name = a.blk.8.attn_q.weight, tensor_size=2097152, offset=606013504, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[372]: n_dims = 1, name = a.blk.8.attn_v.bias, tensor_size=4096, offset=608110656, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[373]: n_dims = 2, name = a.blk.8.attn_v.weight, tensor_size=2097152, offset=608114752, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[374]: n_dims = 1, name = a.blk.8.ln1.bias, tensor_size=4096, offset=610211904, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[375]: n_dims = 1, name = a.blk.8.ln1.weight, tensor_size=4096, offset=610216000, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[376]: n_dims = 1, name = a.blk.9.ffn_up.bias, tensor_size=16384, offset=610220096, shape:[4096, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[377]: n_dims = 2, name = a.blk.9.ffn_up.weight, tensor_size=8388608, offset=610236480, shape:[1024, 4096, 1, 1], type = f16
+mtmd_model_loader: tensor[378]: n_dims = 1, name = a.blk.9.ffn_down.bias, tensor_size=4096, offset=618625088, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[379]: n_dims = 2, name = a.blk.9.ffn_down.weight, tensor_size=8388608, offset=618629184, shape:[4096, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[380]: n_dims = 1, name = a.blk.9.ln2.bias, tensor_size=4096, offset=627017792, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[381]: n_dims = 1, name = a.blk.9.ln2.weight, tensor_size=4096, offset=627021888, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[382]: n_dims = 1, name = a.blk.9.attn_k.bias, tensor_size=4096, offset=627025984, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[383]: n_dims = 2, name = a.blk.9.attn_k.weight, tensor_size=2097152, offset=627030080, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[384]: n_dims = 1, name = a.blk.9.attn_out.bias, tensor_size=4096, offset=629127232, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[385]: n_dims = 2, name = a.blk.9.attn_out.weight, tensor_size=2097152, offset=629131328, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[386]: n_dims = 1, name = a.blk.9.attn_q.bias, tensor_size=4096, offset=631228480, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[387]: n_dims = 2, name = a.blk.9.attn_q.weight, tensor_size=2097152, offset=631232576, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[388]: n_dims = 1, name = a.blk.9.attn_v.bias, tensor_size=4096, offset=633329728, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[389]: n_dims = 2, name = a.blk.9.attn_v.weight, tensor_size=2097152, offset=633333824, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[390]: n_dims = 1, name = a.blk.9.ln1.bias, tensor_size=4096, offset=635430976, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[391]: n_dims = 1, name = a.blk.9.ln1.weight, tensor_size=4096, offset=635435072, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[392]: n_dims = 1, name = a.post_ln.bias, tensor_size=4096, offset=635439168, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[393]: n_dims = 1, name = a.post_ln.weight, tensor_size=4096, offset=635443264, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[394]: n_dims = 1, name = mm.a.mlp.1.bias, tensor_size=4096, offset=635447360, shape:[1024, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[395]: n_dims = 2, name = mm.a.mlp.1.weight, tensor_size=2097152, offset=635451456, shape:[1024, 1024, 1, 1], type = f16
+mtmd_model_loader: tensor[396]: n_dims = 1, name = mm.a.mlp.2.bias, tensor_size=8192, offset=637548608, shape:[2048, 1, 1, 1], type = f32
+mtmd_model_loader: tensor[397]: n_dims = 2, name = mm.a.mlp.2.weight, tensor_size=4194304, offset=637556800, shape:[1024, 2048, 1, 1], type = f16
+load_hparams: projector:          qwen3a
+load_hparams: n_embd:             1024
+load_hparams: n_head:             16
+load_hparams: n_ff:               4096
+load_hparams: n_layer:            24
+load_hparams: ffn_op:             gelu_erf
+load_hparams: projection_dim:     2048
+
+--- audio hparams ---
+load_hparams: n_mel_bins:         128
+load_hparams: proj_stack_factor:  0
+load_hparams: audio_chunk_len:    30
+load_hparams: audio_sample_rate:  16000
+load_hparams: audio_n_fft:        400
+load_hparams: audio_window_len:   400
+load_hparams: audio_hop_len:      160
+
+load_hparams: model size:         612.02 MiB
+load_hparams: metadata size:      0.14 MiB
+load_tensors: loaded 398 tensors from /var/mobile/Containers/Data/Application/3CB2B56E-6823-4892-B53B-5957680FA43C/Documents/baselines/qwen3asr/mmproj-Qwen3-ASR-1.7B-F16.gguf
+mtmd_backends: using MTL0 backend
+get_dummy_batch: warmup with audio size = 3000
+reserve_compute_meta: graph splits = 1, nodes = 794
+warmup: flash attention is enabled
+mtmd_context:       MTL0 compute buffer size =   553.89 MiB
+mtmd_context:        CPU compute buffer size =     1.46 MiB
+init_audio: audio input is in experimental stage and may have reduced quality:
+    https://github.com/ggml-org/llama.cpp/discussions/13759
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 26
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+E2E {"type":"load","engine":"llamacpp","version":"llama.cpp b13039 (e07f2c6c)","load_ms":2402.643209,"knobs":{"n_gpu_layers":999,"n_ctx":6656,"n_batch":2048,"n_ubatch":512,"flash_attn":"on","kv_type":"f16","n_threads":4,"backend_sampling":false},"n_ctx":6656,"n_batch":2048,"n_ubatch":512,"system_info":"MTL : EMBED_LIBRARY = 1 | CPU : NEON = 1 | ARM_FMA = 1 | FP16_VA = 1 | LLAMAFILE = 1 | ACCELERATE = 1 | REPACK = 1 | ","state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4662}}
+E2E {"type":"ids","scenario":"dictation-growing@2.0","n":44,"ok":true}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 52
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+E2E {"type":"ids","scenario":"dictation-growing@4.0","n":70,"ok":true}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 78
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+E2E {"type":"ids","scenario":"dictation-growing@6.0","n":96,"ok":true}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+E2E {"type":"ids","scenario":"dictation-growing@8.0","n":122,"ok":true}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 26
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+E2E {"type":"ids","scenario":"dictation-growing@10.0","n":148,"ok":true}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 52
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+E2E {"type":"ids","scenario":"dictation-growing@12.0","n":174,"ok":true}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 78
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+E2E {"type":"ids","scenario":"dictation-growing@14.0","n":200,"ok":true}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 104
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+E2E {"type":"ids","scenario":"dictation-growing@16.0","n":226,"ok":true}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 21
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+E2E {"type":"ids","scenario":"dictation-growing@17.6","n":247,"ok":true}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 26
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 26, 1]
+decoding audio batch 1/1, n_tokens_batch = 26
+audio decoded (batch 1/1) in 1 ms
+E2E {"t_submit":682021769489791,"t_first_emit":682021906421958,"t_last_emit":682022138719291,"t_done":682022138719500,"stages":{"features":682021769513333,"encoded":682021824261250,"prefill_done":682021871773749,"first_token":682021906419666},"n_out":8,"output_ids":[7981,2083,702,1012,3238,389,419,2390],"cached_tokens":0,"prefilled_tokens":44,"text":"Our team has been working on this project","finish":"length","type":"warmup","scenario":"dictation-growing@2.0","rep":0}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 52
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 52, 1]
+decoding audio batch 1/1, n_tokens_batch = 52
+audio decoded (batch 1/1) in 1 ms
+E2E {"t_submit":682022147155875,"t_first_emit":682022288977041,"t_last_emit":682022521373625,"t_done":682022521374125,"stages":{"features":682022147333625,"encoded":682022205230042,"prefill_done":682022253908375,"first_token":682022288975875},"n_out":8,"output_ids":[7981,2083,702,1012,3238,389,419,1985],"cached_tokens":0,"prefilled_tokens":70,"text":"Our team has been working on this product","finish":"length","type":"warmup","scenario":"dictation-growing@4.0","rep":1}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 78
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 78, 1]
+decoding audio batch 1/1, n_tokens_batch = 78
+audio decoded (batch 1/1) in 1 ms
+E2E {"t_submit":682022529888375,"t_first_emit":682022682760958,"t_last_emit":682022910343666,"t_done":682022910343875,"stages":{"features":682022530113500,"encoded":682022597744459,"prefill_done":682022648379877,"first_token":682022682760791},"n_out":8,"output_ids":[7981,2083,702,1012,3238,389,419,1985],"cached_tokens":0,"prefilled_tokens":96,"text":"Our team has been working on this product","finish":"length","type":"warmup","scenario":"dictation-growing@6.0","rep":2}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 1 ms
+E2E {"t_submit":682022917904958,"t_first_emit":682023078864500,"t_last_emit":682023306951916,"t_done":682023306951958,"stages":{"features":682022918182000,"encoded":682022990300208,"prefill_done":682023045140166,"first_token":682023078864333},"n_out":8,"output_ids":[7981,2083,702,1012,3238,389,419,1985],"cached_tokens":0,"prefilled_tokens":122,"text":"Our team has been working on this product","finish":"length","type":"warmup","scenario":"dictation-growing@8.0","rep":3}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 26
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 1 ms
+encode: output embedding shape [2048, 26, 1]
+decoding audio batch 1/1, n_tokens_batch = 26
+audio decoded (batch 1/1) in 3 ms
+E2E {"t_submit":682023314528833,"t_first_emit":682023529399125,"t_last_emit":682023758184458,"t_done":682023758184708,"stages":{"features":682023314636291,"encoded":682023448137416,"prefill_done":682023494838208,"first_token":682023529397666},"n_out":8,"output_ids":[7981,2083,702,1012,3238,389,419,1985],"cached_tokens":0,"prefilled_tokens":148,"text":"Our team has been working on this product","finish":"length","type":"warmup","scenario":"dictation-growing@10.0","rep":4}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 52
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 1 ms
+encode: output embedding shape [2048, 52, 1]
+decoding audio batch 1/1, n_tokens_batch = 52
+audio decoded (batch 1/1) in 3 ms
+E2E {"t_submit":682023766447041,"t_first_emit":682023990971041,"t_last_emit":682024225809541,"t_done":682024225809541,"stages":{"features":682023766555541,"encoded":682023905293332,"prefill_done":682023955205249,"first_token":682023990968916},"n_out":8,"output_ids":[7981,2083,702,1012,3238,389,419,1985],"cached_tokens":0,"prefilled_tokens":174,"text":"Our team has been working on this product","finish":"length","type":"warmup","scenario":"dictation-growing@12.0","rep":5}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 78
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 1 ms
+encode: output embedding shape [2048, 78, 1]
+decoding audio batch 1/1, n_tokens_batch = 78
+audio decoded (batch 1/1) in 4 ms
+E2E {"t_submit":682024233015583,"t_first_emit":682024467106916,"t_last_emit":682024702830791,"t_done":682024702831375,"stages":{"features":682024233141208,"encoded":682024377854416,"prefill_done":682024432125792,"first_token":682024467104791},"n_out":8,"output_ids":[7981,2083,702,1012,3238,389,419,1985],"cached_tokens":0,"prefilled_tokens":200,"text":"Our team has been working on this product","finish":"length","type":"warmup","scenario":"dictation-growing@14.0","rep":6}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 104
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 1 ms
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 3 ms
+E2E {"t_submit":682024712789166,"t_first_emit":682024954851708,"t_last_emit":682025189795750,"t_done":682025189795750,"stages":{"features":682024712932791,"encoded":682024864685625,"prefill_done":682024919699124,"first_token":682024954849750},"n_out":8,"output_ids":[7981,2083,702,1012,3238,389,419,1985],"cached_tokens":0,"prefilled_tokens":226,"text":"Our team has been working on this product","finish":"length","type":"warmup","scenario":"dictation-growing@16.0","rep":7}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 21
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 1 ms
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 4 ms
+encode: output embedding shape [2048, 21, 1]
+decoding audio batch 1/1, n_tokens_batch = 21
+audio decoded (batch 1/1) in 6 ms
+E2E {"t_submit":682025196939166,"t_first_emit":682025497689458,"t_last_emit":682025728003125,"t_done":682025728003541,"stages":{"features":682025197090875,"encoded":682025410481458,"prefill_done":682025463198876,"first_token":682025497689250},"n_out":8,"output_ids":[7981,2083,702,1012,3238,389,419,1985],"cached_tokens":0,"prefilled_tokens":247,"text":"Our team has been working on this product","finish":"length","type":"warmup","scenario":"dictation-growing@17.6","rep":8}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 26
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 26, 1]
+decoding audio batch 1/1, n_tokens_batch = 26
+audio decoded (batch 1/1) in 0 ms
+E2E {"t_submit":682025737160500,"t_first_emit":682025864754083,"t_last_emit":682026128779041,"t_done":682026162009750,"stages":{"features":682025737200541,"encoded":682025786486916,"prefill_done":682025830146374,"first_token":682025864752208},"n_out":10,"output_ids":[7981,2083,702,1012,3238,389,419,2390,13,151645],"cached_tokens":0,"prefilled_tokens":44,"text":"Our team has been working on this project.","finish":"stop","type":"run","scenario":"dictation-growing@2.0","rep":0,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4647}}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 26
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 26, 1]
+decoding audio batch 1/1, n_tokens_batch = 26
+audio decoded (batch 1/1) in 1 ms
+E2E {"t_submit":682026169478333,"t_first_emit":682026297370000,"t_last_emit":682026562877125,"t_done":682026595393125,"stages":{"features":682026169517125,"encoded":682026218934208,"prefill_done":682026262657376,"first_token":682026297367416},"n_out":10,"output_ids":[7981,2083,702,1012,3238,389,419,2390,13,151645],"cached_tokens":0,"prefilled_tokens":44,"text":"Our team has been working on this project.","finish":"stop","type":"run","scenario":"dictation-growing@2.0","rep":1,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4647}}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 26
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 26, 1]
+decoding audio batch 1/1, n_tokens_batch = 26
+audio decoded (batch 1/1) in 1 ms
+E2E {"t_submit":682026606711958,"t_first_emit":682026735238208,"t_last_emit":682027000870666,"t_done":682027033420833,"stages":{"features":682026606853500,"encoded":682026656109500,"prefill_done":682026700636292,"first_token":682026735236125},"n_out":10,"output_ids":[7981,2083,702,1012,3238,389,419,2390,13,151645],"cached_tokens":0,"prefilled_tokens":44,"text":"Our team has been working on this project.","finish":"stop","type":"run","scenario":"dictation-growing@2.0","rep":2,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4649}}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 52
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 52, 1]
+decoding audio batch 1/1, n_tokens_batch = 52
+audio decoded (batch 1/1) in 0 ms
+E2E {"t_submit":682027044094000,"t_first_emit":682027182367500,"t_last_emit":682027581072500,"t_done":682027614476666,"stages":{"features":682027044148041,"encoded":682027100545832,"prefill_done":682027147136166,"first_token":682027182364875},"n_out":14,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,151645],"cached_tokens":0,"prefilled_tokens":70,"text":"Our team has been working on this product for almost two years.","finish":"stop","type":"run","scenario":"dictation-growing@4.0","rep":0,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4647}}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 52
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 52, 1]
+decoding audio batch 1/1, n_tokens_batch = 52
+audio decoded (batch 1/1) in 0 ms
+E2E {"t_submit":682027621805625,"t_first_emit":682027760304625,"t_last_emit":682028155135500,"t_done":682028188903375,"stages":{"features":682027621858166,"encoded":682027678644833,"prefill_done":682027727626166,"first_token":682027760304541},"n_out":14,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,151645],"cached_tokens":0,"prefilled_tokens":70,"text":"Our team has been working on this product for almost two years.","finish":"stop","type":"run","scenario":"dictation-growing@4.0","rep":1,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4649}}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 52
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 52, 1]
+decoding audio batch 1/1, n_tokens_batch = 52
+audio decoded (batch 1/1) in 1 ms
+E2E {"t_submit":682028201039875,"t_first_emit":682028341528416,"t_last_emit":682028738066833,"t_done":682028771147166,"stages":{"features":682028201263750,"encoded":682028257340250,"prefill_done":682028306601042,"first_token":682028341525833},"n_out":14,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,151645],"cached_tokens":0,"prefilled_tokens":70,"text":"Our team has been working on this product for almost two years.","finish":"stop","type":"run","scenario":"dictation-growing@4.0","rep":2,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4649}}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 78
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 78, 1]
+decoding audio batch 1/1, n_tokens_batch = 78
+audio decoded (batch 1/1) in 1 ms
+E2E {"t_submit":682028778523500,"t_first_emit":682028927159708,"t_last_emit":682029551919791,"t_done":682029584888666,"stages":{"features":682028778590333,"encoded":682028843824041,"prefill_done":682028894506583,"first_token":682028927159500},"n_out":21,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,13,151645],"cached_tokens":0,"prefilled_tokens":96,"text":"Our team has been working on this product for almost two years. We started with a simple idea.","finish":"stop","type":"run","scenario":"dictation-growing@6.0","rep":0,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4647}}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 78
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 78, 1]
+decoding audio batch 1/1, n_tokens_batch = 78
+audio decoded (batch 1/1) in 0 ms
+E2E {"t_submit":682029592229250,"t_first_emit":682029741072666,"t_last_emit":682030364560916,"t_done":682030397848833,"stages":{"features":682029592293958,"encoded":682029657679583,"prefill_done":682029708272124,"first_token":682029741072625},"n_out":21,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,13,151645],"cached_tokens":0,"prefilled_tokens":96,"text":"Our team has been working on this product for almost two years. We started with a simple idea.","finish":"stop","type":"run","scenario":"dictation-growing@6.0","rep":1,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4649}}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 78
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 78, 1]
+decoding audio batch 1/1, n_tokens_batch = 78
+audio decoded (batch 1/1) in 1 ms
+E2E {"t_submit":682030405009583,"t_first_emit":682030553717958,"t_last_emit":682031175958333,"t_done":682031209178333,"stages":{"features":682030405073958,"encoded":682030470274125,"prefill_done":682030520906708,"first_token":682030553717833},"n_out":21,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,13,151645],"cached_tokens":0,"prefilled_tokens":96,"text":"Our team has been working on this product for almost two years. We started with a simple idea.","finish":"stop","type":"run","scenario":"dictation-growing@6.0","rep":2,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4649}}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 1 ms
+E2E {"t_submit":682031219765458,"t_first_emit":682031379197041,"t_last_emit":682032296512416,"t_done":682032329085625,"stages":{"features":682031220029000,"encoded":682031290322000,"prefill_done":682031346436541,"first_token":682031379196958},"n_out":30,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,13,151645],"cached_tokens":0,"prefilled_tokens":122,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking.","finish":"stop","type":"run","scenario":"dictation-growing@8.0","rep":0,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4650}}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 1 ms
+E2E {"t_submit":682032340119666,"t_first_emit":682032498144416,"t_last_emit":682033418005083,"t_done":682033451041000,"stages":{"features":682032340402541,"encoded":682032411296749,"prefill_done":682032465349541,"first_token":682032498144291},"n_out":30,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,13,151645],"cached_tokens":0,"prefilled_tokens":122,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking.","finish":"stop","type":"run","scenario":"dictation-growing@8.0","rep":1,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4649}}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 1 ms
+E2E {"t_submit":682033458276666,"t_first_emit":682033615454000,"t_last_emit":682034537533083,"t_done":682034570114916,"stages":{"features":682033458364583,"encoded":682033529031416,"prefill_done":682033582694791,"first_token":682033615453833},"n_out":30,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,13,151645],"cached_tokens":0,"prefilled_tokens":122,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking.","finish":"stop","type":"run","scenario":"dictation-growing@8.0","rep":2,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4649}}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 26
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 1 ms
+encode: output embedding shape [2048, 26, 1]
+decoding audio batch 1/1, n_tokens_batch = 26
+audio decoded (batch 1/1) in 6 ms
+E2E {"t_submit":682034581149833,"t_first_emit":682034798579291,"t_last_emit":682035886630041,"t_done":682035919332083,"stages":{"features":682034581241750,"encoded":682034714201875,"prefill_done":682034764314166,"first_token":682034798579166},"n_out":35,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,13,151645],"cached_tokens":0,"prefilled_tokens":148,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then.","finish":"stop","type":"run","scenario":"dictation-growing@10.0","rep":0,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4652}}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 26
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 1 ms
+encode: output embedding shape [2048, 26, 1]
+decoding audio batch 1/1, n_tokens_batch = 26
+audio decoded (batch 1/1) in 6 ms
+E2E {"t_submit":682035929500333,"t_first_emit":682036147396083,"t_last_emit":682037233044708,"t_done":682037266125750,"stages":{"features":682035929592000,"encoded":682036062948958,"prefill_done":682036112425542,"first_token":682036147395916},"n_out":35,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,13,151645],"cached_tokens":0,"prefilled_tokens":148,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then.","finish":"stop","type":"run","scenario":"dictation-growing@10.0","rep":1,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4649}}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 26
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 1 ms
+encode: output embedding shape [2048, 26, 1]
+decoding audio batch 1/1, n_tokens_batch = 26
+audio decoded (batch 1/1) in 5 ms
+E2E {"t_submit":682037273224041,"t_first_emit":682037490347458,"t_last_emit":682038574698833,"t_done":682038607495583,"stages":{"features":682037273318750,"encoded":682037406455417,"prefill_done":682037456097668,"first_token":682037490347375},"n_out":35,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,13,151645],"cached_tokens":0,"prefilled_tokens":148,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then.","finish":"stop","type":"run","scenario":"dictation-growing@10.0","rep":2,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4649}}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 52
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 1 ms
+encode: output embedding shape [2048, 52, 1]
+decoding audio batch 1/1, n_tokens_batch = 52
+audio decoded (batch 1/1) in 6 ms
+E2E {"t_submit":682038618340500,"t_first_emit":682038843954583,"t_last_emit":682040195786208,"t_done":682040228481583,"stages":{"features":682038618447250,"encoded":682038756931083,"prefill_done":682038809612457,"first_token":682038843954541},"n_out":43,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,13,151645],"cached_tokens":0,"prefilled_tokens":174,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, we've talked to hundreds of learners.","finish":"stop","type":"run","scenario":"dictation-growing@12.0","rep":0,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4652}}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 52
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 1 ms
+encode: output embedding shape [2048, 52, 1]
+decoding audio batch 1/1, n_tokens_batch = 52
+audio decoded (batch 1/1) in 6 ms
+E2E {"t_submit":682040239666916,"t_first_emit":682040466440416,"t_last_emit":682041821268083,"t_done":682041854608083,"stages":{"features":682040239776041,"encoded":682040378657082,"prefill_done":682040431594666,"first_token":682040466438500},"n_out":43,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,13,151645],"cached_tokens":0,"prefilled_tokens":174,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, we've talked to hundreds of learners.","finish":"stop","type":"run","scenario":"dictation-growing@12.0","rep":1,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4652}}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 52
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 1 ms
+encode: output embedding shape [2048, 52, 1]
+decoding audio batch 1/1, n_tokens_batch = 52
+audio decoded (batch 1/1) in 2 ms
+E2E {"t_submit":682041861833333,"t_first_emit":682042085892458,"t_last_emit":682043441795875,"t_done":682043474506291,"stages":{"features":682041861947541,"encoded":682042001016541,"prefill_done":682042050939374,"first_token":682042085890708},"n_out":43,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,13,151645],"cached_tokens":0,"prefilled_tokens":174,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, we've talked to hundreds of learners.","finish":"stop","type":"run","scenario":"dictation-growing@12.0","rep":2,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4649}}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 78
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 1 ms
+encode: output embedding shape [2048, 78, 1]
+decoding audio batch 1/1, n_tokens_batch = 78
+audio decoded (batch 1/1) in 6 ms
+E2E {"t_submit":682043485270791,"t_first_emit":682043720903083,"t_last_emit":682045408896125,"t_done":682045442247541,"stages":{"features":682043485395125,"encoded":682043630390749,"prefill_done":682043685365333,"first_token":682043720901000},"n_out":53,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,11,58524,279,906,10917,11,323,9498,429,279,1429,151645],"cached_tokens":0,"prefilled_tokens":200,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, we've talked to hundreds of learners, rewritten the app twice, and learned that the most","finish":"stop","type":"run","scenario":"dictation-growing@14.0","rep":0,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4652}}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 78
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 1 ms
+encode: output embedding shape [2048, 78, 1]
+decoding audio batch 1/1, n_tokens_batch = 78
+audio decoded (batch 1/1) in 7 ms
+E2E {"t_submit":682045449363583,"t_first_emit":682045684593000,"t_last_emit":682047368502125,"t_done":682047401783625,"stages":{"features":682045449491958,"encoded":682045594349583,"prefill_done":682045649964124,"first_token":682045684592916},"n_out":53,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,11,58524,279,906,10917,11,323,9498,429,279,1429,151645],"cached_tokens":0,"prefilled_tokens":200,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, we've talked to hundreds of learners, rewritten the app twice, and learned that the most","finish":"stop","type":"run","scenario":"dictation-growing@14.0","rep":1,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4652}}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 78
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 1 ms
+encode: output embedding shape [2048, 78, 1]
+decoding audio batch 1/1, n_tokens_batch = 78
+audio decoded (batch 1/1) in 7 ms
+E2E {"t_submit":682047408897166,"t_first_emit":682047644137166,"t_last_emit":682049331397333,"t_done":682049364628291,"stages":{"features":682047409019875,"encoded":682047553658000,"prefill_done":682047609248291,"first_token":682047644135291},"n_out":53,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,11,58524,279,906,10917,11,323,9498,429,279,1429,151645],"cached_tokens":0,"prefilled_tokens":200,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, we've talked to hundreds of learners, rewritten the app twice, and learned that the most","finish":"stop","type":"run","scenario":"dictation-growing@14.0","rep":2,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4652}}
+mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 104
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 0 ms
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 2 ms
+E2E {"t_submit":682049371728250,"t_first_emit":682049612575333,"t_last_emit":682051499433375,"t_done":682051532835625,"stages":{"features":682049371869166,"encoded":682049524240748,"prefill_done":682049578442166,"first_token":682049612574208},"n_out":59,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,11,58524,279,906,10917,11,323,9498,429,279,1429,2989,4565,374,4936,3709,13,151645],"cached_tokens":0,"prefilled_tokens":226,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, we've talked to hundreds of learners, rewritten the app twice, and learned that the most important feature is simply getting.","finish":"stop","type":"run","scenario":"dictation-growing@16.0","rep":0,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 104
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 1 ms
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 3 ms
+power_mode":false,"power":"AC","available_mb":4652}}
+E2E {"t_submit":682051539923416,"t_first_emit":682051783803250,"t_last_emit":682053671815083,"t_done":682053704564708,"stages":{"features":682051540063791,"encoded":682051691834708,"prefill_done":682051749244458,"first_token":682051783803166},"n_out":59,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,11,58524,279,906,10917,11,323,9498,429,279,1429,2989,4565,374,4936,3709,13,151645],"cached_tokens":0,"prefilled_tokens":226,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, we've talked to hundreds of learners, rewritten the app twice, and learned that the most important feature is simply getting.","finish":"stop","type":"run","scenario":"dictation-growing@16.0","rep":1,"state":{"devicemtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 104
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 1 ms
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 4 ms
+":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4652}}
+E2E {"t_submit":682053717571208,"t_first_emit":682053959163291,"t_last_emit":682055848399375,"t_done":682055881917750,"stages":{"features":682053717716041,"encoded":682053869032250,"prefill_done":682053924059001,"first_token":682053959161500},"n_out":59,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,11,58524,279,906,10917,11,323,9498,429,279,1429,2989,4565,374,4936,3709,13,151645],"cached_tokens":0,"prefilled_tokens":226,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, we've talked to hundreds of learners, rewritten the app twice, and learned that the most important feature is simply getting.","finish":"stop","type":"run","scenamtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 21
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 1 ms
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 3 ms
+encode: output embedding shape [2048, 21, 1]
+decoding audio batch 1/1, n_tokens_batch = 21
+audio decoded (batch 1/1) in 5 ms
+rio":"dictation-growing@16.0","rep":2,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4652}}
+E2E {"t_submit":682055889120833,"t_first_emit":682056190037541,"t_last_emit":682058213574750,"t_done":682058245953500,"stages":{"features":682055889273000,"encoded":682056102498708,"prefill_done":682056155488083,"first_token":682056190037500},"n_out":63,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,11,58524,279,906,10917,11,323,9498,429,279,1429,2989,4565,374,4936,3709,1251,311,1787,432,13,151645],"cached_tokens":0,"prefilled_tokens":247,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, we've talked to hundreds of learners, rewritten the app twice, and learned that the most imtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 21
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 1 ms
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 4 ms
+encode: output embedding shape [2048, 21, 1]
+decoding audio batch 1/1, n_tokens_batch = 21
+audio decoded (batch 1/1) in 5 ms
+mportant feature is simply getting people to open it.","finish":"stop","type":"run","scenario":"dictation-growing@17.6","rep":0,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4652}}
+E2E {"t_submit":682058253345916,"t_first_emit":682058554993208,"t_last_emit":682060573848375,"t_done":682060607075541,"stages":{"features":682058253501750,"encoded":682058467259124,"prefill_done":682058520451250,"first_token":682058554993041},"n_out":63,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,11,58524,279,906,10917,11,323,9498,429,279,1429,2989,4565,374,4936,3709,1251,311,1787,432,13,151645],"cached_tokens":0,"prefilled_tokens":247,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, mtmd_group_mergeable_bitmaps: no merging for part index 1
+add_text: <|im_start|>system
+<|im_end|>
+<|im_start|>user
+
+add_text: <|audio_start|>
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 104
+audio_tokens->n_tokens = 21
+add_text: <|audio_end|>
+add_text: <|im_end|>
+<|im_start|>assistant
+language English<asr_text>
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 1 ms
+encode: output embedding shape [2048, 104, 1]
+decoding audio batch 1/1, n_tokens_batch = 104
+audio decoded (batch 1/1) in 3 ms
+encode: output embedding shape [2048, 21, 1]
+decoding audio batch 1/1, n_tokens_batch = 21
+audio decoded (batch 1/1) in 5 ms
+we've talked to hundreds of learners, rewritten the app twice, and learned that the most important feature is simply getting people to open it.","finish":"stop","type":"run","scenario":"dictation-growing@17.6","rep":1,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4652}}
+E2E {"t_submit":682060614278583,"t_first_emit":682060915190166,"t_last_emit":682062934624791,"t_done":682062967869291,"stages":{"features":682060614429750,"encoded":682060827409499,"prefill_done":682060880596957,"first_token":682060915190041},"n_out":63,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,11,58524,279,906,10917,11,323,9498,429,279,1429,2989,4565,374,4936,3709,1251,311,1787,432,13,151645],"cached_tokens":0,"prefilled_tokens":247,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, we've talked to hundreds of learners, rewritten the app twice, and learned that the most important feature is simply getting people to open it.","finish":"stop","type":"run","scenario":"dictation-growing@17.6","rep":2,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4652}}
+E2E {"type":"done"}
+BASELINE_EXIT_CODE=0
+The app terminated with the exit code 0.
+# records read from the device file: 47 lines (47 came through the console)
+E2E {"type":"load","engine":"llamacpp","version":"llama.cpp b13039 (e07f2c6c)","load_ms":2402.643209,"knobs":{"n_gpu_layers":999,"n_ctx":6656,"n_batch":2048,"n_ubatch":512,"flash_attn":"on","kv_type":"f16","n_threads":4,"backend_sampling":false},"n_ctx":6656,"n_batch":2048,"n_ubatch":512,"system_info":"MTL : EMBED_LIBRARY = 1 | CPU : NEON = 1 | ARM_FMA = 1 | FP16_VA = 1 | LLAMAFILE = 1 | ACCELERATE = 1 | REPACK = 1 | ","state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4662}}
+E2E {"type":"ids","scenario":"dictation-growing@2.0","n":44,"ok":true}
+E2E {"type":"ids","scenario":"dictation-growing@4.0","n":70,"ok":true}
+E2E {"type":"ids","scenario":"dictation-growing@6.0","n":96,"ok":true}
+E2E {"type":"ids","scenario":"dictation-growing@8.0","n":122,"ok":true}
+E2E {"type":"ids","scenario":"dictation-growing@10.0","n":148,"ok":true}
+E2E {"type":"ids","scenario":"dictation-growing@12.0","n":174,"ok":true}
+E2E {"type":"ids","scenario":"dictation-growing@14.0","n":200,"ok":true}
+E2E {"type":"ids","scenario":"dictation-growing@16.0","n":226,"ok":true}
+E2E {"type":"ids","scenario":"dictation-growing@17.6","n":247,"ok":true}
+E2E {"t_submit":682021769489791,"t_first_emit":682021906421958,"t_last_emit":682022138719291,"t_done":682022138719500,"stages":{"features":682021769513333,"encoded":682021824261250,"prefill_done":682021871773749,"first_token":682021906419666},"n_out":8,"output_ids":[7981,2083,702,1012,3238,389,419,2390],"cached_tokens":0,"prefilled_tokens":44,"text":"Our team has been working on this project","finish":"length","type":"warmup","scenario":"dictation-growing@2.0","rep":0}
+E2E {"t_submit":682022147155875,"t_first_emit":682022288977041,"t_last_emit":682022521373625,"t_done":682022521374125,"stages":{"features":682022147333625,"encoded":682022205230042,"prefill_done":682022253908375,"first_token":682022288975875},"n_out":8,"output_ids":[7981,2083,702,1012,3238,389,419,1985],"cached_tokens":0,"prefilled_tokens":70,"text":"Our team has been working on this product","finish":"length","type":"warmup","scenario":"dictation-growing@4.0","rep":1}
+E2E {"t_submit":682022529888375,"t_first_emit":682022682760958,"t_last_emit":682022910343666,"t_done":682022910343875,"stages":{"features":682022530113500,"encoded":682022597744459,"prefill_done":682022648379877,"first_token":682022682760791},"n_out":8,"output_ids":[7981,2083,702,1012,3238,389,419,1985],"cached_tokens":0,"prefilled_tokens":96,"text":"Our team has been working on this product","finish":"length","type":"warmup","scenario":"dictation-growing@6.0","rep":2}
+E2E {"t_submit":682022917904958,"t_first_emit":682023078864500,"t_last_emit":682023306951916,"t_done":682023306951958,"stages":{"features":682022918182000,"encoded":682022990300208,"prefill_done":682023045140166,"first_token":682023078864333},"n_out":8,"output_ids":[7981,2083,702,1012,3238,389,419,1985],"cached_tokens":0,"prefilled_tokens":122,"text":"Our team has been working on this product","finish":"length","type":"warmup","scenario":"dictation-growing@8.0","rep":3}
+E2E {"t_submit":682023314528833,"t_first_emit":682023529399125,"t_last_emit":682023758184458,"t_done":682023758184708,"stages":{"features":682023314636291,"encoded":682023448137416,"prefill_done":682023494838208,"first_token":682023529397666},"n_out":8,"output_ids":[7981,2083,702,1012,3238,389,419,1985],"cached_tokens":0,"prefilled_tokens":148,"text":"Our team has been working on this product","finish":"length","type":"warmup","scenario":"dictation-growing@10.0","rep":4}
+E2E {"t_submit":682023766447041,"t_first_emit":682023990971041,"t_last_emit":682024225809541,"t_done":682024225809541,"stages":{"features":682023766555541,"encoded":682023905293332,"prefill_done":682023955205249,"first_token":682023990968916},"n_out":8,"output_ids":[7981,2083,702,1012,3238,389,419,1985],"cached_tokens":0,"prefilled_tokens":174,"text":"Our team has been working on this product","finish":"length","type":"warmup","scenario":"dictation-growing@12.0","rep":5}
+E2E {"t_submit":682024233015583,"t_first_emit":682024467106916,"t_last_emit":682024702830791,"t_done":682024702831375,"stages":{"features":682024233141208,"encoded":682024377854416,"prefill_done":682024432125792,"first_token":682024467104791},"n_out":8,"output_ids":[7981,2083,702,1012,3238,389,419,1985],"cached_tokens":0,"prefilled_tokens":200,"text":"Our team has been working on this product","finish":"length","type":"warmup","scenario":"dictation-growing@14.0","rep":6}
+E2E {"t_submit":682024712789166,"t_first_emit":682024954851708,"t_last_emit":682025189795750,"t_done":682025189795750,"stages":{"features":682024712932791,"encoded":682024864685625,"prefill_done":682024919699124,"first_token":682024954849750},"n_out":8,"output_ids":[7981,2083,702,1012,3238,389,419,1985],"cached_tokens":0,"prefilled_tokens":226,"text":"Our team has been working on this product","finish":"length","type":"warmup","scenario":"dictation-growing@16.0","rep":7}
+E2E {"t_submit":682025196939166,"t_first_emit":682025497689458,"t_last_emit":682025728003125,"t_done":682025728003541,"stages":{"features":682025197090875,"encoded":682025410481458,"prefill_done":682025463198876,"first_token":682025497689250},"n_out":8,"output_ids":[7981,2083,702,1012,3238,389,419,1985],"cached_tokens":0,"prefilled_tokens":247,"text":"Our team has been working on this product","finish":"length","type":"warmup","scenario":"dictation-growing@17.6","rep":8}
+E2E {"t_submit":682025737160500,"t_first_emit":682025864754083,"t_last_emit":682026128779041,"t_done":682026162009750,"stages":{"features":682025737200541,"encoded":682025786486916,"prefill_done":682025830146374,"first_token":682025864752208},"n_out":10,"output_ids":[7981,2083,702,1012,3238,389,419,2390,13,151645],"cached_tokens":0,"prefilled_tokens":44,"text":"Our team has been working on this project.","finish":"stop","type":"run","scenario":"dictation-growing@2.0","rep":0,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4647}}
+E2E {"t_submit":682026169478333,"t_first_emit":682026297370000,"t_last_emit":682026562877125,"t_done":682026595393125,"stages":{"features":682026169517125,"encoded":682026218934208,"prefill_done":682026262657376,"first_token":682026297367416},"n_out":10,"output_ids":[7981,2083,702,1012,3238,389,419,2390,13,151645],"cached_tokens":0,"prefilled_tokens":44,"text":"Our team has been working on this project.","finish":"stop","type":"run","scenario":"dictation-growing@2.0","rep":1,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4647}}
+E2E {"t_submit":682026606711958,"t_first_emit":682026735238208,"t_last_emit":682027000870666,"t_done":682027033420833,"stages":{"features":682026606853500,"encoded":682026656109500,"prefill_done":682026700636292,"first_token":682026735236125},"n_out":10,"output_ids":[7981,2083,702,1012,3238,389,419,2390,13,151645],"cached_tokens":0,"prefilled_tokens":44,"text":"Our team has been working on this project.","finish":"stop","type":"run","scenario":"dictation-growing@2.0","rep":2,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4649}}
+E2E {"t_submit":682027044094000,"t_first_emit":682027182367500,"t_last_emit":682027581072500,"t_done":682027614476666,"stages":{"features":682027044148041,"encoded":682027100545832,"prefill_done":682027147136166,"first_token":682027182364875},"n_out":14,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,151645],"cached_tokens":0,"prefilled_tokens":70,"text":"Our team has been working on this product for almost two years.","finish":"stop","type":"run","scenario":"dictation-growing@4.0","rep":0,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4647}}
+E2E {"t_submit":682027621805625,"t_first_emit":682027760304625,"t_last_emit":682028155135500,"t_done":682028188903375,"stages":{"features":682027621858166,"encoded":682027678644833,"prefill_done":682027727626166,"first_token":682027760304541},"n_out":14,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,151645],"cached_tokens":0,"prefilled_tokens":70,"text":"Our team has been working on this product for almost two years.","finish":"stop","type":"run","scenario":"dictation-growing@4.0","rep":1,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4649}}
+E2E {"t_submit":682028201039875,"t_first_emit":682028341528416,"t_last_emit":682028738066833,"t_done":682028771147166,"stages":{"features":682028201263750,"encoded":682028257340250,"prefill_done":682028306601042,"first_token":682028341525833},"n_out":14,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,151645],"cached_tokens":0,"prefilled_tokens":70,"text":"Our team has been working on this product for almost two years.","finish":"stop","type":"run","scenario":"dictation-growing@4.0","rep":2,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4649}}
+E2E {"t_submit":682028778523500,"t_first_emit":682028927159708,"t_last_emit":682029551919791,"t_done":682029584888666,"stages":{"features":682028778590333,"encoded":682028843824041,"prefill_done":682028894506583,"first_token":682028927159500},"n_out":21,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,13,151645],"cached_tokens":0,"prefilled_tokens":96,"text":"Our team has been working on this product for almost two years. We started with a simple idea.","finish":"stop","type":"run","scenario":"dictation-growing@6.0","rep":0,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4647}}
+E2E {"t_submit":682029592229250,"t_first_emit":682029741072666,"t_last_emit":682030364560916,"t_done":682030397848833,"stages":{"features":682029592293958,"encoded":682029657679583,"prefill_done":682029708272124,"first_token":682029741072625},"n_out":21,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,13,151645],"cached_tokens":0,"prefilled_tokens":96,"text":"Our team has been working on this product for almost two years. We started with a simple idea.","finish":"stop","type":"run","scenario":"dictation-growing@6.0","rep":1,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4649}}
+E2E {"t_submit":682030405009583,"t_first_emit":682030553717958,"t_last_emit":682031175958333,"t_done":682031209178333,"stages":{"features":682030405073958,"encoded":682030470274125,"prefill_done":682030520906708,"first_token":682030553717833},"n_out":21,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,13,151645],"cached_tokens":0,"prefilled_tokens":96,"text":"Our team has been working on this product for almost two years. We started with a simple idea.","finish":"stop","type":"run","scenario":"dictation-growing@6.0","rep":2,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4649}}
+E2E {"t_submit":682031219765458,"t_first_emit":682031379197041,"t_last_emit":682032296512416,"t_done":682032329085625,"stages":{"features":682031220029000,"encoded":682031290322000,"prefill_done":682031346436541,"first_token":682031379196958},"n_out":30,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,13,151645],"cached_tokens":0,"prefilled_tokens":122,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking.","finish":"stop","type":"run","scenario":"dictation-growing@8.0","rep":0,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4650}}
+E2E {"t_submit":682032340119666,"t_first_emit":682032498144416,"t_last_emit":682033418005083,"t_done":682033451041000,"stages":{"features":682032340402541,"encoded":682032411296749,"prefill_done":682032465349541,"first_token":682032498144291},"n_out":30,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,13,151645],"cached_tokens":0,"prefilled_tokens":122,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking.","finish":"stop","type":"run","scenario":"dictation-growing@8.0","rep":1,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4649}}
+E2E {"t_submit":682033458276666,"t_first_emit":682033615454000,"t_last_emit":682034537533083,"t_done":682034570114916,"stages":{"features":682033458364583,"encoded":682033529031416,"prefill_done":682033582694791,"first_token":682033615453833},"n_out":30,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,13,151645],"cached_tokens":0,"prefilled_tokens":122,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking.","finish":"stop","type":"run","scenario":"dictation-growing@8.0","rep":2,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4649}}
+E2E {"t_submit":682034581149833,"t_first_emit":682034798579291,"t_last_emit":682035886630041,"t_done":682035919332083,"stages":{"features":682034581241750,"encoded":682034714201875,"prefill_done":682034764314166,"first_token":682034798579166},"n_out":35,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,13,151645],"cached_tokens":0,"prefilled_tokens":148,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then.","finish":"stop","type":"run","scenario":"dictation-growing@10.0","rep":0,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4652}}
+E2E {"t_submit":682035929500333,"t_first_emit":682036147396083,"t_last_emit":682037233044708,"t_done":682037266125750,"stages":{"features":682035929592000,"encoded":682036062948958,"prefill_done":682036112425542,"first_token":682036147395916},"n_out":35,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,13,151645],"cached_tokens":0,"prefilled_tokens":148,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then.","finish":"stop","type":"run","scenario":"dictation-growing@10.0","rep":1,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4649}}
+E2E {"t_submit":682037273224041,"t_first_emit":682037490347458,"t_last_emit":682038574698833,"t_done":682038607495583,"stages":{"features":682037273318750,"encoded":682037406455417,"prefill_done":682037456097668,"first_token":682037490347375},"n_out":35,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,13,151645],"cached_tokens":0,"prefilled_tokens":148,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then.","finish":"stop","type":"run","scenario":"dictation-growing@10.0","rep":2,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4649}}
+E2E {"t_submit":682038618340500,"t_first_emit":682038843954583,"t_last_emit":682040195786208,"t_done":682040228481583,"stages":{"features":682038618447250,"encoded":682038756931083,"prefill_done":682038809612457,"first_token":682038843954541},"n_out":43,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,13,151645],"cached_tokens":0,"prefilled_tokens":174,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, we've talked to hundreds of learners.","finish":"stop","type":"run","scenario":"dictation-growing@12.0","rep":0,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4652}}
+E2E {"t_submit":682040239666916,"t_first_emit":682040466440416,"t_last_emit":682041821268083,"t_done":682041854608083,"stages":{"features":682040239776041,"encoded":682040378657082,"prefill_done":682040431594666,"first_token":682040466438500},"n_out":43,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,13,151645],"cached_tokens":0,"prefilled_tokens":174,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, we've talked to hundreds of learners.","finish":"stop","type":"run","scenario":"dictation-growing@12.0","rep":1,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4652}}
+E2E {"t_submit":682041861833333,"t_first_emit":682042085892458,"t_last_emit":682043441795875,"t_done":682043474506291,"stages":{"features":682041861947541,"encoded":682042001016541,"prefill_done":682042050939374,"first_token":682042085890708},"n_out":43,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,13,151645],"cached_tokens":0,"prefilled_tokens":174,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, we've talked to hundreds of learners.","finish":"stop","type":"run","scenario":"dictation-growing@12.0","rep":2,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4649}}
+E2E {"t_submit":682043485270791,"t_first_emit":682043720903083,"t_last_emit":682045408896125,"t_done":682045442247541,"stages":{"features":682043485395125,"encoded":682043630390749,"prefill_done":682043685365333,"first_token":682043720901000},"n_out":53,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,11,58524,279,906,10917,11,323,9498,429,279,1429,151645],"cached_tokens":0,"prefilled_tokens":200,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, we've talked to hundreds of learners, rewritten the app twice, and learned that the most","finish":"stop","type":"run","scenario":"dictation-growing@14.0","rep":0,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4652}}
+E2E {"t_submit":682045449363583,"t_first_emit":682045684593000,"t_last_emit":682047368502125,"t_done":682047401783625,"stages":{"features":682045449491958,"encoded":682045594349583,"prefill_done":682045649964124,"first_token":682045684592916},"n_out":53,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,11,58524,279,906,10917,11,323,9498,429,279,1429,151645],"cached_tokens":0,"prefilled_tokens":200,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, we've talked to hundreds of learners, rewritten the app twice, and learned that the most","finish":"stop","type":"run","scenario":"dictation-growing@14.0","rep":1,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4652}}
+E2E {"t_submit":682047408897166,"t_first_emit":682047644137166,"t_last_emit":682049331397333,"t_done":682049364628291,"stages":{"features":682047409019875,"encoded":682047553658000,"prefill_done":682047609248291,"first_token":682047644135291},"n_out":53,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,11,58524,279,906,10917,11,323,9498,429,279,1429,151645],"cached_tokens":0,"prefilled_tokens":200,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, we've talked to hundreds of learners, rewritten the app twice, and learned that the most","finish":"stop","type":"run","scenario":"dictation-growing@14.0","rep":2,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4652}}
+E2E {"t_submit":682049371728250,"t_first_emit":682049612575333,"t_last_emit":682051499433375,"t_done":682051532835625,"stages":{"features":682049371869166,"encoded":682049524240748,"prefill_done":682049578442166,"first_token":682049612574208},"n_out":59,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,11,58524,279,906,10917,11,323,9498,429,279,1429,2989,4565,374,4936,3709,13,151645],"cached_tokens":0,"prefilled_tokens":226,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, we've talked to hundreds of learners, rewritten the app twice, and learned that the most important feature is simply getting.","finish":"stop","type":"run","scenario":"dictation-growing@16.0","rep":0,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4652}}
+E2E {"t_submit":682051539923416,"t_first_emit":682051783803250,"t_last_emit":682053671815083,"t_done":682053704564708,"stages":{"features":682051540063791,"encoded":682051691834708,"prefill_done":682051749244458,"first_token":682051783803166},"n_out":59,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,11,58524,279,906,10917,11,323,9498,429,279,1429,2989,4565,374,4936,3709,13,151645],"cached_tokens":0,"prefilled_tokens":226,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, we've talked to hundreds of learners, rewritten the app twice, and learned that the most important feature is simply getting.","finish":"stop","type":"run","scenario":"dictation-growing@16.0","rep":1,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4652}}
+E2E {"t_submit":682053717571208,"t_first_emit":682053959163291,"t_last_emit":682055848399375,"t_done":682055881917750,"stages":{"features":682053717716041,"encoded":682053869032250,"prefill_done":682053924059001,"first_token":682053959161500},"n_out":59,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,11,58524,279,906,10917,11,323,9498,429,279,1429,2989,4565,374,4936,3709,13,151645],"cached_tokens":0,"prefilled_tokens":226,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, we've talked to hundreds of learners, rewritten the app twice, and learned that the most important feature is simply getting.","finish":"stop","type":"run","scenario":"dictation-growing@16.0","rep":2,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4652}}
+E2E {"t_submit":682055889120833,"t_first_emit":682056190037541,"t_last_emit":682058213574750,"t_done":682058245953500,"stages":{"features":682055889273000,"encoded":682056102498708,"prefill_done":682056155488083,"first_token":682056190037500},"n_out":63,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,11,58524,279,906,10917,11,323,9498,429,279,1429,2989,4565,374,4936,3709,1251,311,1787,432,13,151645],"cached_tokens":0,"prefilled_tokens":247,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, we've talked to hundreds of learners, rewritten the app twice, and learned that the most important feature is simply getting people to open it.","finish":"stop","type":"run","scenario":"dictation-growing@17.6","rep":0,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4652}}
+E2E {"t_submit":682058253345916,"t_first_emit":682058554993208,"t_last_emit":682060573848375,"t_done":682060607075541,"stages":{"features":682058253501750,"encoded":682058467259124,"prefill_done":682058520451250,"first_token":682058554993041},"n_out":63,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,11,58524,279,906,10917,11,323,9498,429,279,1429,2989,4565,374,4936,3709,1251,311,1787,432,13,151645],"cached_tokens":0,"prefilled_tokens":247,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, we've talked to hundreds of learners, rewritten the app twice, and learned that the most important feature is simply getting people to open it.","finish":"stop","type":"run","scenario":"dictation-growing@17.6","rep":1,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4652}}
+E2E {"t_submit":682060614278583,"t_first_emit":682060915190166,"t_last_emit":682062934624791,"t_done":682062967869291,"stages":{"features":682060614429750,"encoded":682060827409499,"prefill_done":682060880596957,"first_token":682060915190041},"n_out":63,"output_ids":[7981,2083,702,1012,3238,389,419,1985,369,4558,1378,1635,13,1205,3855,448,264,4285,4522,25,1281,432,8661,369,1251,311,6588,12094,1449,1899,13,8704,1221,11,582,3003,14897,311,11499,315,52143,11,58524,279,906,10917,11,323,9498,429,279,1429,2989,4565,374,4936,3709,1251,311,1787,432,13,151645],"cached_tokens":0,"prefilled_tokens":247,"text":"Our team has been working on this product for almost two years. We started with a simple idea: make it easier for people to practice speaking every day. Since then, we've talked to hundreds of learners, rewritten the app twice, and learned that the most important feature is simply getting people to open it.","finish":"stop","type":"run","scenario":"dictation-growing@17.6","rep":2,"state":{"device":"iPhone19,3","os":"27.2.1","thermal":"nominal","low_power_mode":false,"power":"AC","available_mb":4652}}
+E2E {"type":"done"}

@@ -457,3 +457,35 @@ runtime-gpu.md.
 ### 2026-12-09 02:22 S8 streaming lever A/B (run.py live, 1x)
 - Window reuse is the lever: live-2min update p50 551 -> 276 ms, finalize 1018 -> 405 ms; incremental mel and
   pipeline_depth 1 neutral. Max update 821 ms = the mel-clamp-raise update: S10 lead.
+
+## 2026-12-09 09:38: S10 TTFT vs mlx-qwen3-asr is a power-budget effect
+- Record losses (clip-30s 271.5 vs 248.2, tts-dictation 177.6 vs 173.1 ms) are round medians over noisy calls: ours
+  222-309 ms on identical input, mlx 241-249 (its rep 0 = shape compile, hidden by the median).
+- prof-lokinfer power, 10 back-to-back clip-30s: ours 188-195 ms for calls 1-6 then 228-274; mlx steady 238-249.
+  Busy GPU: ours 26.5 W / 1356 MHz, mlx 13.3 W / 1381 MHz.
+- Per stage (tts-dictation x 25): prefill-only 123 ms steady at 37 W / 1396 MHz; full requests (decode-dominated)
+  22 W, clock 1396 -> 1237 MHz, request 700 -> 770 ms. Decode J / token ~ mlx's (0.20 vs 0.18): faster, not wasteful.
+- Conclusion: a prefill that follows our fast decode runs at a sagged clock. Lever = prefill energy per request (GEMMs
+  at M 250-400, encoder windows); score kernel candidates in J as well as ms.
+
+## 2026-12-09 09:52-10:01: prefill tile screen + mid-M research
+- Runtime-option screen (prefill-only, 25 calls under prof-lokinfer power): base 126 ms / 38.8 W; steel_big_min_rows=256
+  124 / 38.3; + swiglu_il 64x64x32_2x2 125 / 37.4; il only 122 / 38.1. Noise-level: no option fixes the TTFT losers.
+- Research (s10-prefill-mid-m.md pass 2): MLX uses split-K 2x with 32x32 tiles for down / q / o / k / v at M <= 250 and
+  64x64x16 elsewhere; the firmware averages GPU power over ~300 ms, so a hot 38 W prefill lowers the clock of a request
+  that follows within that window (1398 -> 1236 MHz = two DVFS states). Next: L1 race scored in ms, J and the clock of a
+  back-to-back second call.
+- 2026-12-09 10:12 dictation-growing record (9 cold requests back to back per rep): lokinfer rep 0 of each round
+  38 / 48 / 52 / 65 / 79 / 91 / 104 / 118 / 124 ms (2 .. 17.6 s), reps 1-2 drift to 47-50 / 65-71 / ... / 204-221 ms
+  (+70 % on the late steps), every round, both sessions; mlx-qwen3-asr steady (107 ± 1 ms median step). The cost
+  accumulates over a burst of requests: the GPU power filter (~300 ms) + our 38 W prefill. Strongest evidence so far
+  that the S10 lever is energy per prefill, not peak speed. Recorded row = the last pair's (116.9 ms) vs mlx 107.0:
+  a TTFT loser on the page until the race lands.
+- 2026-12-09 11:17 correction: pairs 2-4 (10:02-10:28) ran during the user's Zoom call (zoom.us ~47 % CPU +
+  WindowServer ~41 %): lokinfer rows 116.9-124.3 ms. On the quiet Mac (11:04 pair) lokinfer = 79.0 ± 0.8 ms median step,
+  TPOT 9.13. The burst drift is still there without Zoom (reps 1-2: 17.6 s step 162-204 vs 124 ms in rep 0), smaller;
+  the card's median step (the 10 s step) hides it. So the energy lever stands; the large drift of pairs 2-4 was mostly
+  the call. The 4 pairs measured during the call are re-recorded quietly.
+- 2026-12-09 11:25 quiet re-record lokinfer vs mlx-qwen3-asr (dictation-growing, 2 x 3): round medians lokinfer 90.7 / 78.6 ms,
+  mlx-qwen3-asr 106.2 / 131.6 (it drifts too on a quiet Mac). Both cells exceed the 10 % spread rule ('?'); our slowest round
+  still beats its fastest. The drift stays the S10 energy-per-prefill lead.

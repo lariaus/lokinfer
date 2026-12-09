@@ -1,0 +1,570 @@
+{
+ "schema": "lokinfer.e2e.live/1",
+ "note": "live streaming profiles (bench/e2e/live.py); not ranked on e2e.html",
+ "rows": [
+  {
+   "section": "e2e",
+   "model": "Qwen3-ASR-1.7B f16 (live)",
+   "model_id": "qwen3-asr-1.7b",
+   "device": "Mac GPU",
+   "case": "live-10s",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 155.466271,
+    "spread": 4.613375999999988,
+    "round_medians": [
+     157.772959,
+     153.159583
+    ],
+    "p10": 153.060833,
+    "p90": 159.616208,
+    "n": 6
+   },
+   "tpot": null,
+   "isl": 165,
+   "osl": 6,
+   "kind": "live",
+   "audio_seconds": 10.09,
+   "chunk_s": 2.0,
+   "final": {
+    "value": 190.23335448931903,
+    "spread": 11.625958955846727,
+    "round_medians": [
+     196.0463339672424,
+     184.42037501139566
+    ],
+    "p10": 174.9630000302568,
+    "p90": 196.0463339672424,
+    "n": 6
+   },
+   "update_p90": {
+    "value": 189.806979,
+    "spread": 6.641207999999978,
+    "round_medians": [
+     193.127583,
+     186.486375
+    ],
+    "p10": 180.941334,
+    "p90": 193.127583,
+    "n": 6
+   },
+   "update_max": {
+    "value": 189.806979,
+    "spread": 6.641207999999978,
+    "round_medians": [
+     193.127583,
+     186.486375
+    ],
+    "p10": 180.941334,
+    "p90": 193.127583,
+    "n": 6
+   },
+   "rt_margin": {
+    "value": 0.0949034895,
+    "spread": 0.003320603999999991,
+    "round_medians": [
+     0.0965637915,
+     0.0932431875
+    ],
+    "p10": 0.090470667,
+    "p90": 0.0965637915,
+    "n": 6
+   },
+   "lag_max": {
+    "value": 197.49643799150363,
+    "spread": 6.907957955263555,
+    "round_medians": [
+     200.9504169691354,
+     194.04245901387185
+    ],
+    "p10": 186.5782500244677,
+    "p90": 200.9504169691354,
+    "n": 6
+   },
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "5809ecc+dirty",
+   "knobs": {
+    "pipeline_depth": 0,
+    "ctx_size": 25600
+   },
+   "rounds": 2,
+   "repeats": 3,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-09T02-22-44",
+   "measured_at": "2026-12-09T02:33:35",
+   "raw": "perf/e2e-raw/2026-12-09T02-22-44_qwen3-asr-1.7b_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Qwen3-ASR-1.7B f16 (live)",
+   "model_id": "qwen3-asr-1.7b",
+   "device": "Mac GPU",
+   "case": "live-2min",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 279.063354,
+    "spread": 5.005291999999997,
+    "round_medians": [
+     276.560708,
+     281.566
+    ],
+    "p10": 276.560708,
+    "p90": 276.560708,
+    "n": 2
+   },
+   "tpot": null,
+   "isl": 1869,
+   "osl": 56,
+   "kind": "live",
+   "audio_seconds": 111.946,
+   "chunk_s": 2.0,
+   "final": {
+    "value": 401.4533955191728,
+    "spread": 7.136541011277586,
+    "round_medians": [
+     405.02166602481157,
+     397.885125013534
+    ],
+    "p10": 397.885125013534,
+    "p90": 397.885125013534,
+    "n": 2
+   },
+   "update_p90": {
+    "value": 376.013042,
+    "spread": 1.9005839999999807,
+    "round_medians": [
+     376.963334,
+     375.06275
+    ],
+    "p10": 375.06275,
+    "p90": 375.06275,
+    "n": 2
+   },
+   "update_max": {
+    "value": 833.0624585,
+    "spread": 2.453916999999933,
+    "round_medians": [
+     834.289417,
+     831.8355
+    ],
+    "p10": 831.8355,
+    "p90": 831.8355,
+    "n": 2
+   },
+   "rt_margin": {
+    "value": 0.41653122924999997,
+    "spread": 0.0012269584999999306,
+    "round_medians": [
+     0.41714470849999996,
+     0.41591775000000003
+    ],
+    "p10": 0.41591775000000003,
+    "p90": 0.41591775000000003,
+    "n": 2
+   },
+   "lag_max": {
+    "value": 837.600166501943,
+    "spread": 6.913083023391664,
+    "round_medians": [
+     841.0567080136389,
+     834.1436249902472
+    ],
+    "p10": 834.1436249902472,
+    "p90": 834.1436249902472,
+    "n": 2
+   },
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "5809ecc+dirty",
+   "knobs": {
+    "pipeline_depth": 0,
+    "ctx_size": 25600
+   },
+   "rounds": 2,
+   "repeats": 3,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-09T02-22-44",
+   "measured_at": "2026-12-09T02:33:35",
+   "raw": "perf/e2e-raw/2026-12-09T02-22-44_qwen3-asr-1.7b_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Qwen3-ASR-1.7B f16 (live)",
+   "model_id": "qwen3-asr-1.7b",
+   "device": "Mac GPU",
+   "case": "live-30s",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 187.1431045,
+    "spread": 1.524374999999992,
+    "round_medians": [
+     187.905292,
+     186.380917
+    ],
+    "p10": 185.181208,
+    "p90": 187.905292,
+    "n": 6
+   },
+   "tpot": null,
+   "isl": 471,
+   "osl": 15,
+   "kind": "live",
+   "audio_seconds": 29.48,
+   "chunk_s": 2.0,
+   "final": {
+    "value": 187.60220799944364,
+    "spread": 0.4036659956909716,
+    "round_medians": [
+     187.40037500159815,
+     187.80404099728912
+    ],
+    "p10": 183.40895799687132,
+    "p90": 189.60058296564966,
+    "n": 6
+   },
+   "update_p90": {
+    "value": 213.45193749999999,
+    "spread": 1.742874999999998,
+    "round_medians": [
+     212.5805,
+     214.323375
+    ],
+    "p10": 210.364208,
+    "p90": 216.942958,
+    "n": 6
+   },
+   "update_max": {
+    "value": 244.814854,
+    "spread": 9.924124000000006,
+    "round_medians": [
+     239.852792,
+     249.776916
+    ],
+    "p10": 233.844125,
+    "p90": 249.776916,
+    "n": 6
+   },
+   "rt_margin": {
+    "value": 0.12240742699999999,
+    "spread": 0.004962062000000003,
+    "round_medians": [
+     0.11992639599999999,
+     0.124888458
+    ],
+    "p10": 0.11692206249999999,
+    "p90": 0.124888458,
+    "n": 6
+   },
+   "lag_max": {
+    "value": 252.99722896306776,
+    "spread": 12.346123985480517,
+    "round_medians": [
+     246.8241669703275,
+     259.170290955808
+    ],
+    "p10": 242.766292009037,
+    "p90": 259.170290955808,
+    "n": 6
+   },
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "5809ecc+dirty",
+   "knobs": {
+    "pipeline_depth": 0,
+    "ctx_size": 25600
+   },
+   "rounds": 2,
+   "repeats": 3,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-09T02-22-44",
+   "measured_at": "2026-12-09T02:33:35",
+   "raw": "perf/e2e-raw/2026-12-09T02-22-44_qwen3-asr-1.7b_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Qwen3-ASR-1.7B f16 (live)",
+   "model_id": "qwen3-asr-1.7b",
+   "device": "iPhone GPU",
+   "case": "live-10s",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 364.09687499999995,
+    "spread": 1.8998339999999985,
+    "round_medians": [
+     363.146958,
+     365.046792
+    ],
+    "p10": 362.146375,
+    "p90": 365.046792,
+    "n": 6
+   },
+   "tpot": null,
+   "isl": 165,
+   "osl": 6,
+   "kind": "live",
+   "audio_seconds": 10.09,
+   "chunk_s": 2.0,
+   "final": {
+    "value": 492.4143334999999,
+    "spread": 1.2764169999991282,
+    "round_medians": [
+     491.7761250000003,
+     493.05254199999945
+    ],
+    "p10": 488.0879590000004,
+    "p90": 493.05254199999945,
+    "n": 6
+   },
+   "update_p90": {
+    "value": 416.82220800000005,
+    "spread": 2.001416000000006,
+    "round_medians": [
+     415.8215,
+     417.822916
+    ],
+    "p10": 413.703375,
+    "p90": 417.822916,
+    "n": 6
+   },
+   "update_max": {
+    "value": 416.82220800000005,
+    "spread": 2.001416000000006,
+    "round_medians": [
+     415.8215,
+     417.822916
+    ],
+    "p10": 413.703375,
+    "p90": 417.822916,
+    "n": 6
+   },
+   "rt_margin": {
+    "value": 0.208411104,
+    "spread": 0.0010007080000000168,
+    "round_medians": [
+     0.20791075,
+     0.20891145800000002
+    ],
+    "p10": 0.2068516875,
+    "p90": 0.20891145800000002,
+    "n": 6
+   },
+   "lag_max": {
+    "value": 492.4143334999999,
+    "spread": 1.2764169999991282,
+    "round_medians": [
+     491.7761250000003,
+     493.05254199999945
+    ],
+    "p10": 488.0879590000004,
+    "p90": 493.05254199999945,
+    "n": 6
+   },
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "5809ecc+dirty",
+   "knobs": {
+    "pipeline_depth": 0,
+    "ctx_size": 6656
+   },
+   "rounds": 2,
+   "repeats": 3,
+   "order": "rotated",
+   "session": "2026-12-09T02-35-02",
+   "measured_at": "2026-12-09T02:43:33",
+   "raw": "perf/e2e-raw/2026-12-09T02-35-02_qwen3-asr-1.7b_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Qwen3-ASR-1.7B f16 (live)",
+   "model_id": "qwen3-asr-1.7b",
+   "device": "iPhone GPU",
+   "case": "live-2min",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 512.391,
+    "spread": 0.9999179999999797,
+    "round_medians": [
+     511.891041,
+     512.890959
+    ],
+    "p10": 511.891041,
+    "p90": 511.891041,
+    "n": 2
+   },
+   "tpot": null,
+   "isl": 1869,
+   "osl": 56,
+   "kind": "live",
+   "audio_seconds": 111.946,
+   "chunk_s": 2.0,
+   "final": {
+    "value": 691.9250419999953,
+    "spread": 3.111166000002413,
+    "round_medians": [
+     693.4806249999965,
+     690.3694589999941
+    ],
+    "p10": 690.3694589999941,
+    "p90": 690.3694589999941,
+    "n": 2
+   },
+   "update_p90": {
+    "value": 667.1200835,
+    "spread": 0.5552490000000034,
+    "round_medians": [
+     667.397708,
+     666.842459
+    ],
+    "p10": 666.842459,
+    "p90": 666.842459,
+    "n": 2
+   },
+   "update_max": {
+    "value": 1064.513604,
+    "spread": 11.664541999999983,
+    "round_medians": [
+     1070.345875,
+     1058.681333
+    ],
+    "p10": 1058.681333,
+    "p90": 1058.681333,
+    "n": 2
+   },
+   "rt_margin": {
+    "value": 0.532256802,
+    "spread": 0.0058322709999999445,
+    "round_medians": [
+     0.5351729375,
+     0.5293406665
+    ],
+    "p10": 0.5293406665,
+    "p90": 0.5293406665,
+    "n": 2
+   },
+   "lag_max": {
+    "value": 1066.9021460000004,
+    "spread": 14.418373999986215,
+    "round_medians": [
+     1074.1113329999935,
+     1059.6929590000072
+    ],
+    "p10": 1059.6929590000072,
+    "p90": 1059.6929590000072,
+    "n": 2
+   },
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "5809ecc+dirty",
+   "knobs": {
+    "pipeline_depth": 0,
+    "ctx_size": 6656
+   },
+   "rounds": 2,
+   "repeats": 3,
+   "order": "rotated",
+   "session": "2026-12-09T02-35-02",
+   "measured_at": "2026-12-09T02:43:33",
+   "raw": "perf/e2e-raw/2026-12-09T02-35-02_qwen3-asr-1.7b_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Qwen3-ASR-1.7B f16 (live)",
+   "model_id": "qwen3-asr-1.7b",
+   "device": "iPhone GPU",
+   "case": "live-30s",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 381.9419795,
+    "spread": 0.9237910000000511,
+    "round_medians": [
+     382.403875,
+     381.480084
+    ],
+    "p10": 381.450125,
+    "p90": 382.732708,
+    "n": 6
+   },
+   "tpot": null,
+   "isl": 471,
+   "osl": 15,
+   "kind": "live",
+   "audio_seconds": 29.48,
+   "chunk_s": 2.0,
+   "final": {
+    "value": 358.24843800000053,
+    "spread": 1.4767919999976584,
+    "round_medians": [
+     357.5100420000017,
+     358.98683399999936
+    ],
+    "p10": 355.38337500000125,
+    "p90": 359.54604200000176,
+    "n": 6
+   },
+   "update_p90": {
+    "value": 510.931833,
+    "spread": 1.0492499999999723,
+    "round_medians": [
+     511.456458,
+     510.407208
+    ],
+    "p10": 509.95625,
+    "p90": 511.456458,
+    "n": 6
+   },
+   "update_max": {
+    "value": 542.752604,
+    "spread": 0.6225420000000668,
+    "round_medians": [
+     542.441333,
+     543.063875
+    ],
+    "p10": 541.859125,
+    "p90": 543.373958,
+    "n": 6
+   },
+   "rt_margin": {
+    "value": 0.271376302,
+    "spread": 0.00031127100000005736,
+    "round_medians": [
+     0.2712206665,
+     0.27153193750000004
+    ],
+    "p10": 0.2709295625,
+    "p90": 0.271686979,
+    "n": 6
+   },
+   "lag_max": {
+    "value": 547.6962085,
+    "spread": 2.9006670000007944,
+    "round_medians": [
+     546.2458749999996,
+     549.1465420000004
+    ],
+    "p10": 545.5361249999996,
+    "p90": 549.1465420000004,
+    "n": 6
+   },
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "5809ecc+dirty",
+   "knobs": {
+    "pipeline_depth": 0,
+    "ctx_size": 6656
+   },
+   "rounds": 2,
+   "repeats": 3,
+   "order": "rotated",
+   "session": "2026-12-09T02-35-02",
+   "measured_at": "2026-12-09T02:43:33",
+   "raw": "perf/e2e-raw/2026-12-09T02-35-02_qwen3-asr-1.7b_iphone-gpu.jsonl"
+  }
+ ]
+}

@@ -3,6 +3,17 @@
 Starting point: [engines.md](engines.md) (ranking), [metrics.md](metrics.md) (protocol). One pass per adapter, before
 its code (user rule: research at every step).
 
+## Mac reference set: 5 engines (user decision 2026-12-09)
+
+Ranked on the Mac GPU: mlx-qwen3-asr, mlx-audio, transcribe.cpp, llama.cpp, mlx-audio-swift. Analysis of the recorded
+cells (22 TTFT / TPOT cells, 2026-12-09): the best reference per cell was mlx-audio 9 (TPOT), mlx-qwen3-asr 6 (short-clip
+TTFT), transcribe.cpp 3, llama.cpp 2 (ctx-* TPOT: mlx-audio cannot run the context scenarios), mlx-audio-swift 1
+(clip-20min TTFT 14.2 s vs 19.7 s for the next one; transcribe.cpp stops at 17.6 s), transformers 1 (clip-5min TTFT,
+a 0.6 % tie with mlx-audio-swift), CrispASR 0. Top 3 only would loosen the bar by 38 % (clip-20min TTFT), 9 %
+(clip-5min) and 2-3 % (ctx TPOT). Dropped from the page: transformers (stays the correctness reference: goldens, S5
+tests) and CrispASR (never best, slowest). Their adapters stay in bench/e2e/workers for spot checks; their 20 Mac rows
+were removed from perf/e2e-results.json (raw files kept). iPhone keeps all 3 (each is the best reference somewhere).
+
 ## Protocol (all engines)
 
 - Input: the scenario's raw 16 kHz mono f32 PCM file, read before the request (untimed). Each engine runs its own

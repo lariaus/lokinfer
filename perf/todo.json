@@ -1,6 +1,6 @@
 {
   "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
-  "updated": "2026-12-09T09:26",
+  "updated": "2026-12-09T11:29",
   "items": [
     {
       "status": "doing",
@@ -39,7 +39,7 @@
         },
         {
           "status": "done",
-          "title": "S7 Benchmarking: audio scenarios on e2e.html, all engines (50/50)"
+          "title": "S7 Benchmarking: audio scenarios on e2e.html, all engines (58/58)"
         },
         {
           "status": "done",
@@ -47,11 +47,11 @@
         },
         {
           "status": "doing",
-          "title": "S9 VoiceDictation app in lokinfer (macOS) (14/16)"
+          "title": "S9 VoiceDictation app in lokinfer (macOS) (15/17)"
         },
         {
           "status": "doing",
-          "title": "S10 L1 kernels at every E2E shape (offline + live) (19/29)"
+          "title": "S10 L1 kernels at every E2E shape (offline + live) (24/36)"
         },
         {
           "status": "todo",
@@ -74,8 +74,8 @@
       "phases": [
         "S"
       ],
-      "done": 166,
-      "total": 186
+      "done": 180,
+      "total": 202
     }
   ]
 }

@@ -53,8 +53,11 @@ audio, one pass over ALL the audio so far with the previous text minus its last 
 prefix (no prefix for the first `unfixed_chunks` chunks; the cut grows while it would split a UTF-8 character).
 Output per update = the reference's, token for token (tests/python/test_speech_streaming.py, the `st_*` traces).
 
-Measured (live scenarios paced at 1x, every update gated against the trace; perf/e2e.html "(live)" cards; finalize = end of
-the audio -> final text):
+Measured with `bench/e2e/live.py` (live scenarios paced at 1x, every update gated against the trace; finalize = end of
+the audio -> final text). Live mode is profiled with that script, not on the ranked results page perf/e2e.html (user,
+2026-12-09): the page compares engines on identical requests (TTFT / TPOT), live numbers depend on pacing and the
+streaming algorithm. Its live-like ranked scenario is `dictation-growing` (one take re-sent as it grows). How to run it
+and the other live tools: bench/e2e/README.md "Live streaming: a profiling script".
 
 | device | live-10s update p50 / finalize | live-30s | live-2min (ms) |
 |---|---|---|---|

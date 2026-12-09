@@ -32,6 +32,8 @@ sys.path.insert(0, str(ROOT))
 HERE = Path(__file__).resolve().parent
 RAW = ROOT / "perf" / "e2e-raw"
 RESULTS = ROOT / "perf" / "e2e-results.json"
+# live streaming profiles (bench/e2e/live.py = run.py --live): their own file, never on the ranked results page
+LIVE_RESULTS = ROOT / "perf" / "e2e-live.json"
 DEVICE_NAMES = {"mac-gpu": "Mac GPU", "iphone-gpu": "iPhone GPU"}
 MODEL_NAMES = {"llama-3.1-8b-instruct": "Llama-3.1-8B-Instruct f16", "llama-3.2-1b-instruct": "Llama-3.2-1B-Instruct f16",
                "qwen3-asr-1.7b": "Qwen3-ASR-1.7B f16"}
@@ -296,6 +298,8 @@ def main():
     ap.add_argument("--repeats", type=int, default=3)
     ap.add_argument("--quick", action="store_true", help="1 round x 2 repeats (iteration runs; never --record)")
     ap.add_argument("--record", action="store_true")
+    ap.add_argument("--live", action="store_true", help="live streaming scenarios only (profiling; --record writes "
+                    "perf/e2e-live.json, not the results page). Use bench/e2e/live.py")
     ap.add_argument("--lk-settings", default="", help="runtime settings for lokinfer, k=v,k=v (A/B arms; never recorded)")
     a = ap.parse_args()
     if a.lk_settings and a.record:
@@ -310,7 +314,7 @@ def main():
         # engines put lokinfer first then last, after ~50 min of the others' load)
         sys.exit(f"--record needs --rounds as a multiple of the {len(engines)} engines (balanced rotation)")
     scen = [s for s in S.load(a.model) if (not a.scenarios or s["id"] in a.scenarios.split(","))
-            and (s["devices"] == "all" or a.device in s["devices"])]
+            and (s["devices"] == "all" or a.device in s["devices"]) and (s.get("kind") == "live") == a.live]
     session = dt.datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
     RAW.mkdir(parents=True, exist_ok=True)
     raw_path = RAW / f"{session}_{a.model}_{a.device}.jsonl"
@@ -367,6 +371,8 @@ def _session(a, scen, session, raw_path, paused):
         for s in scen:
             from bench.e2e import scenarios as S
             s["_audio_path"] = str(S.audio_file(a.model, s))
+            for st in s.get("steps", []):  # dictation-growing: one cached f32 file per prefix
+                st["_audio_path"] = str(S.audio_file(a.model, {"id": s["id"], "audio": s["audio"], **st}))
 
     bad_audio_ids = {}
 
@@ -425,16 +431,21 @@ def _session(a, scen, session, raw_path, paused):
         def run(s, max_new=None):
             return w.call(cmd="run", audio=s["_audio_path"], messages=s["messages"],
                           assistant_prefix=s["assistant_prefix"], max_new=max_new or s["max_new"], cold=True)
+
+        def steps_of(s):  # a growing scenario's steps as full requests; a plain scenario is its own one step
+            return [{**s, **st} for st in s["steps"]] if s.get("steps") else [s]
         if rnd == 0:  # assertion 1: identical prompt ids (template + audio placeholders expanded)
             for s in scen:
-                ids = w.call(cmd="ids", audio=s["_audio_path"], messages=s["messages"],
-                             assistant_prefix=s["assistant_prefix"])["ids"]
-                if ids != s["prompt_ids"]:
-                    k = next((i for i, (x, y) in enumerate(zip(ids, s["prompt_ids"])) if x != y),
-                             min(len(ids), len(s["prompt_ids"])))
-                    bad_audio_ids[(eng, s["id"])] = (f"prompt ids differ from the scenario ({len(ids)} vs "
-                                                     f"{len(s['prompt_ids'])} tokens, first at {k})")
-                    print(f"  {eng} {s['id']}: {bad_audio_ids[(eng, s['id'])]} -> not timed", flush=True)
+                for q in steps_of(s):
+                    ids = w.call(cmd="ids", audio=q["_audio_path"], messages=q["messages"],
+                                 assistant_prefix=q["assistant_prefix"])["ids"]
+                    if ids != q["prompt_ids"]:
+                        k = next((i for i, (x, y) in enumerate(zip(ids, q["prompt_ids"])) if x != y),
+                                 min(len(ids), len(q["prompt_ids"])))
+                        bad_audio_ids[(eng, s["id"])] = (f"prompt ids differ from the scenario at {q['seconds']} s "
+                                                         f"({len(ids)} vs {len(q['prompt_ids'])} tokens, first at {k})")
+                        print(f"  {eng} {s['id']}: {bad_audio_ids[(eng, s['id'])]} -> not timed", flush=True)
+                        break
         todo = [s for s in scen if (eng, s["id"]) not in bad_audio_ids]
         for s in scen:  # a scenario with other prompt ids is a different request: listed, never timed
             if (eng, s["id"]) in bad_audio_ids:
@@ -447,8 +458,9 @@ def _session(a, scen, session, raw_path, paused):
             return
         warm_t0, n_warm = time.perf_counter(), 0
         for s in todo:  # every shape once (short output)
-            run(s, 8)
-            n_warm += 1
+            for q in steps_of(s):
+                run(q, 8)
+                n_warm += 1
         short = min(todo, key=lambda s: s["seconds"])
         while n_warm < 3 or time.perf_counter() - warm_t0 < 1.0:
             run(short)
@@ -457,20 +469,35 @@ def _session(a, scen, session, raw_path, paused):
             reps = a.repeats if s["seconds"] <= 300 else 1
             for rep in range(reps):
                 pi0 = pageins_mb()
+                per = []  # (step, reply): growing scenarios send every prefix back to back, cold, in order
                 with PeakSampler(w.p.pid) if isinstance(w, ProcWorker) else contextlib.nullcontext() as ps:
-                    r = run(s)
+                    for q in steps_of(s):
+                        per.append((q, run(q)))
                 pi1 = pageins_mb()
-                peak_mb = ps.peak_mb if ps else r.get("peak_footprint_mb")
-                peak_res = ps.peak_resident_mb if ps else r.get("peak_resident_mb")
-                problems, div = audio_problems(s, r)
-                ttft, tpot, final, rtfx, stages = audio_metrics(s, r)
+                q, r = per[-1]
+                peak_mb = ps.peak_mb if ps else max((x.get("peak_footprint_mb") or 0 for _, x in per), default=None)
+                peak_res = ps.peak_resident_mb if ps else max((x.get("peak_resident_mb") or 0 for _, x in per),
+                                                              default=None)
+                problems, div, sm = [], None, []
+                for q, x in per:
+                    pq, dq = audio_problems(q, x)
+                    problems += [f"{q['seconds']} s: {m}" for m in pq] if s.get("steps") else pq
+                    div = dq if div is None else div
+                    sm.append(audio_metrics(q, x))
+                ttft, tpot, final, rtfx, stages = sm[-1]
+                if s.get("steps"):  # card: median step TTFT / TPOT; time to final and RTFx of the last (whole) step
+                    ttft = statistics.median([m[0] for m in sm if m[0] is not None]) if all(m[0] for m in sm) else None
+                    tps = [m[1] for m in sm if m[1] is not None]
+                    tpot = statistics.median(tps) if tps else None
                 rec = {"session": session, "model": a.model, "device": a.device, "engine": eng,
                        "version": info.get("version"), "scenario": s["id"], "round": rnd, "rep": rep,
                        "ttft_ms": ttft, "tpot_ms": tpot, "final_ms": final, "rtfx": rtfx, "stages_ms": stages,
                        "n_out": r["n_out"], "first_divergence": div, "problems": problems,
                        "text": r.get("text"), "peak_footprint_mb": peak_mb,
                        "peak_resident_mb": peak_res,
-                       "pagein_mb": round(pi1 - pi0, 1) if pi0 is not None and pi1 is not None else None}
+                       "pagein_mb": round(pi1 - pi0, 1) if pi0 is not None and pi1 is not None else None,
+                       **({"steps": [{"seconds": q["seconds"], "ttft_ms": m[0], "tpot_ms": m[1], "final_ms": m[2],
+                                      "n_out": x["n_out"]} for (q, x), m in zip(per, sm)]} if s.get("steps") else {})}
                 raw.write(json.dumps(rec) + "\n")
                 raw.flush()
                 d = data.setdefault((eng, s["id"]), {k: [[] for _ in range(a.rounds)] for k in
@@ -627,11 +654,11 @@ def _session(a, scen, session, raw_path, paused):
                "device": DEVICE_NAMES[a.device], "case": sid, "impl": eng, "unit": "ms",
                "ttft": summarize(d["ttft"]), "tpot": summarize(d["tpot"]), "isl": s["isl"], "osl": s["osl"],
                **({"kind": "live", "model": MODEL_NAMES.get(a.model, a.model) + " (live)",
-                   "audio_seconds": s["seconds"], "chunk_s": s["chunk_s"],
-                   "final": summarize(d["final"]),
+                   "audio_seconds": s["seconds"], "chunk_s": s["chunk_s"], "finalize": summarize(d["final"]),
+                   
                    **{k: summarize(d[k]) for k in ("update_p90", "update_max", "rt_margin", "lag_max")}}
                   if s.get("kind") == "live" else {}),
-               **({"kind": "audio", "audio_seconds": s["seconds"], "final": summarize(d["final"]),
+               **({"kind": "audio", "audio_seconds": s["seconds"],
                    "rtfx": summarize(d["rtfx"]),
                    "stages_ms": {k: statistics.median([x for v in d[k] for x in v]) for k in ("front_end", "encoder", "prefill")
                                  if any(d[k])},
@@ -651,11 +678,13 @@ def _session(a, scen, session, raw_path, paused):
         else:
             print(f"{eng:10s} {sid:15s} REJECTED: {'; '.join(row['problems']) or 'no timed run'}")
     if a.record:
-        record(rows)
+        record(rows, LIVE_RESULTS if a.live else RESULTS)
 
 
-def record(rows: list[dict]) -> None:
-    """Merge rows into perf/e2e-results.json (same key replaces; the perfdb lock serializes writers)."""
+def record(rows: list[dict], path: Path = RESULTS) -> None:
+    """Merge rows into perf/e2e-results.json, or perf/e2e-live.json for --live (same key replaces; the perfdb lock
+    serializes writers)."""
+    RESULTS = path  # noqa: N806
     with open("/tmp/lokinfer-perfdb.lock", "a") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         db = json.loads(RESULTS.read_text()) if RESULTS.exists() else {"schema": "lokinfer.e2e.results/1", "rows": []}

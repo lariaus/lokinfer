@@ -47,18 +47,39 @@ are one JSON object per line. Timestamps are nanoseconds of `CLOCK_UPTIME_RAW` t
 | `{"cmd": "ids", "audio": PATH, "messages", "assistant_prefix"}` | `{"ids": [...]}` | `audio` = raw 16 kHz mono f32 file; ids with every audio embedding row as `<\|audio_pad\|>` |
 | `{"cmd": "run", "audio": PATH, "messages", "assistant_prefix", "max_new", "cold": true}` | `{"t_submit", "t_first_emit", "t_last_emit", "t_done", "stages": {"features", "encoded", "prefill_done", "first_token"}, "n_out", "output_ids", "cached_tokens", "text"}` | the PCM file is read before `t_submit` (untimed, every engine); the engine's own mel, encoder, prefill and greedy decode run **to EOS** (EOS included in `output_ids`) inside the span; `stages` optional (engine-exposed stage ends; llama.cpp: summed over its per-window encode / prefill calls) |
 
-The orchestrator adds `final_ms = (t_done or t_last_emit) - t_submit`, RTFx = audio seconds / final, and the stage
-times `front_end` / `encoder` / `prefill`. Gates: prompt ids equal; output ids equal to the reference's or first
+The results page ranks audio rows on TTFT and TPOT only, like text rows (the guide's two metrics; user, 2026-12-09:
+no Final / E2E-latency chart, it equals TTFT + TPOT x (n_out - 1) here). The raw records also keep
+`final_ms = (t_done or t_last_emit) - t_submit`, RTFx and the stage times `front_end` / `encoder` / `prefill`
+(tooltip / profiling only). Growing scenarios (`dictation-growing`: one take re-sent as it grows, prefixes 2, 4 .. 16 s
+and the whole 17.6 s, each a cold request with its own reference) carry `steps`; a timed run sends every step in
+order, gates each, and counts the median step TTFT / TPOT (the iPhone harness apps get each step as its own scenario
+`<id>@<seconds>`, merged into one row on the host). Gates: prompt ids equal; output ids equal to the reference's or first
 different at a reference near-tie (top-2 margin < 0.05); cold = `cached_tokens` 0. Audio workers: lokinfer
-(`lokinfer_worker.py`), llama.cpp (`llamacpp/worker.cpp` with libmtmd, `files.mmproj`), transformers MPS f16
+(`lokinfer_worker.py`; ranked Mac set since 2026-12-09: mlx-qwen3-asr, mlx-audio, transcribe.cpp, llama.cpp,
+mlx-audio-swift; transformers and CrispASR adapters kept for spot checks, not recorded: s7-bench.md), llama.cpp (`llamacpp/worker.cpp` with libmtmd, `files.mmproj`), transformers MPS f16
 (`transformers_asr_worker.py`), transcribe.cpp (`transcribecpp/`, C API + a trace patch for ids / stamps),
 CrispASR (`crispasr/`, its CLI's qwen3 sequence over the C API), mlx-qwen3-asr (`mlx_qwen3_asr_worker.py`),
 mlx-audio (`mlx_audio_worker.py`), mlx-audio-swift (harness `--worker`; iPhone: `iphone_baselines.py`, plan mode
 `--asr-e2e`); iPhone harness apps for llama.cpp (`llamacpp-e2e-ios`, mtmd) and transcribe.cpp
-(`transcribecpp-e2e-ios`, `--transcribe-e2e`); Apple SpeechAnalyzer live rows for information only
+(`transcribecpp-e2e-ios`, `--transcribe-e2e`); Apple SpeechAnalyzer for information only
 (`speechanalyzer_live.py`, never ranked). A prompt-ids mismatch rejects only that scenario (listed with the reason,
 never timed). Research +
 decisions per adapter: docs/impl-notes/research-asr-e2e/s7-bench.md.
+
+### Live streaming: a profiling script, not on the results page
+
+Live streaming (audio pushed at 1x, per-update latency, finalization latency, real-time margin) is not ranked on
+perf/e2e.html (user, 2026-12-09): the page compares engines on identical requests, while live numbers depend on pacing,
+chunk size and the streaming algorithm, and most engines have no streaming API. The live-like request pattern that is
+ranked is `dictation-growing`. To benchmark / profile live mode:
+
+- `bench/e2e/live.py --model qwen3-asr-1.7b [--device iphone-gpu] [--lk-settings stream.window_reuse=0] [--record]`:
+  the live-* scenarios (`run.py --live`), every update gated against the reference trace; prints update p50 / p90 /
+  max, real-time margin, worst lag, finalize; `--record` writes perf/e2e-live.json (its own file).
+- `bench/e2e/speechanalyzer_live.py`: Apple SpeechAnalyzer on the same pacing (information only,
+  perf/e2e-live-info.json).
+- `build/lokinfer-transcribe --live [--format json] file.wav` (per-update timings) or `--mic` (real microphone).
+- Mic and loopback testing strategies: docs/how-to-port-transformer-model-details.md, "Testing with a real microphone".
 
 Errors: `{"error": "message"}` on the reply line; the orchestrator records nothing for that engine x scenario.
 

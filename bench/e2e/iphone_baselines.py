@@ -197,6 +197,24 @@ class Phone:
         self.dc("device", "install", "app", "--device", self.udid, str(app))
         self.host_installed = False
 
+    def stop_bundle(self):
+        """SIGTERM the installed bundle's process (whichever harness app holds the bundle id now), if running."""
+        with tempfile.TemporaryDirectory() as td:
+            ja, jp = Path(td) / "a.json", Path(td) / "p.json"
+            self.dc("device", "info", "apps", "--device", self.udid, "--bundle-id", self.bundle, "--json-output",
+                    str(ja), check=False, timeout=120)
+            self.dc("device", "info", "processes", "--device", self.udid, "--json-output", str(jp), check=False,
+                    timeout=120)
+            try:
+                url = json.loads(ja.read_text())["result"]["apps"][0]["url"].removeprefix("file://").rstrip("/")
+                procs = json.loads(jp.read_text())["result"]["runningProcesses"]
+            except (OSError, KeyError, IndexError, ValueError):
+                return
+            for pr in procs:
+                if str(pr.get("executable", "")).removeprefix("file://").startswith(url + "/"):
+                    self.dc("device", "process", "signal", "--device", self.udid, "--pid", str(pr["processIdentifier"]),
+                            "--signal", "SIGTERM", check=False, timeout=60)
+
     def launch(self, args: list[str], log: Path, timeout: float = 3600):
         """Run the installed app with --console; yields the parsed `E2E {json}` lines (the log keeps everything)."""
         cmd = ["xcrun", "devicectl", "device", "process", "launch", "--device", self.udid, "--console",
@@ -231,6 +249,11 @@ class Phone:
                 p.wait()
             if not (cold and events == 0):
                 return
+          # 2026-12-09 11:05: every console launch failed 10002 and the last kick had plain-launched the app WITHOUT the
+          # plan arguments: it idled on its home screen, app_block then waited up to 1 h for it to exit (a record
+          # stalled 25 min). Stop the idle app and fail the block so the caller redoes it.
+          self.stop_bundle()
+          raise RuntimeError("console launch failed (CoreDeviceError 10002) on every attempt")
 
 
 def copy_audio(phone: "Phone", scen: list[dict]):
@@ -453,7 +476,13 @@ def main():
             print(f"re-exported {a.model} (current runtime options)", flush=True)
     scen = [s for s in S.load(a.model) if (not a.scenarios or s["id"] in a.scenarios.split(","))
             and (s["devices"] == "all" or DEVICE in s["devices"])]
+    # dictation-growing: the apps' plan protocol knows plain audio requests only, so each prefix is sent as its own
+    # scenario "<id>@<seconds>" (cold, every rep of a step before the next step) and merged into one card below
+    growing = {s["id"]: s for s in scen if s.get("steps")}
+    scen = [x for s in scen for x in ([{**s, **st, "id": f"{s['id']}@{st['seconds']}", "_parent": s["id"]}
+                                       for st in s["steps"]] if s.get("steps") else [s])]
     for s in scen:
+        s.pop("steps", None)
         if s.get("kind") == "audio":
             s["_audio_path"] = str(S.audio_file(a.model, s))
     base = Path(lk("baselines_dir")).expanduser()
@@ -626,6 +655,27 @@ def main():
         if not phone.host_installed:
             phone.deploy_host()
     print(f"session {session}: {time.time() - t_start:.0f} s; raw {raw_path.relative_to(ROOT)}")
+    for gid, g in growing.items():  # merge the steps: per rep, the median step TTFT / TPOT; final / RTFx of the last step
+        subs = [x["id"] for x in scen if x.get("_parent") == gid]
+        for eng in engines:
+            ds = [data.pop((eng, sid)) for sid in subs if (eng, sid) in data]
+            if not ds:
+                continue
+            m = {"problems": [p for d in ds for p in d["problems"]], "div": [x for d in ds for x in d["div"]]}
+            for k in ("ttft", "tpot", "final", "rtfx", "front_end", "encoder", "prefill"):
+                m[k] = []
+                for rnd in range(a.rounds):
+                    if len(ds) < len(subs) or not all(d[k][rnd] for d in ds):
+                        m[k].append([])
+                    elif k in ("ttft", "tpot"):
+                        n = min(len(d[k][rnd]) for d in ds)
+                        m[k].append([R.statistics.median([d[k][rnd][i] for d in ds]) for i in range(n)])
+                    else:
+                        m[k].append(list(ds[-1][k][rnd]))
+            if len(ds) < len(subs):
+                m["problems"].append(f"{len(subs) - len(ds)} of {len(subs)} steps not timed")
+            data[(eng, gid)] = m
+    scen = [s for s in scen if not s.get("_parent")] + list(growing.values())
     rows = []
     for (eng, sid), d in data.items():
         s = next(x for x in scen if x["id"] == sid)
@@ -633,7 +683,7 @@ def main():
         row = {"section": "e2e", "model": R.MODEL_NAMES.get(a.model, a.model), "model_id": a.model,
                "device": R.DEVICE_NAMES[DEVICE], "case": sid, "impl": eng, "unit": "ms",
                "ttft": R.summarize(d["ttft"]), "tpot": R.summarize(d["tpot"]), "isl": s["isl"], "osl": s["osl"],
-               **({"kind": "audio", "audio_seconds": s["seconds"], "final": R.summarize(d["final"]),
+               **({"kind": "audio", "audio_seconds": s["seconds"], 
                    "rtfx": R.summarize(d["rtfx"]),
                    "stages_ms": {k: R.statistics.median([x for v in d[k] for x in v])
                                  for k in ("front_end", "encoder", "prefill") if any(d[k])}}

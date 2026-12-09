@@ -5581,14 +5581,25 @@ PCM (any rate / channels) -> condition (downmix, gain) -> resample (16 kHz) -> f
 
 - Inputs: real audio stored in the repo (open licenses: LibriSpeech test-clean CC BY 4.0, Common Voice / VoxPopuli CC0,
   FLEURS / AMI CC BY 4.0, Earnings-21/22 CC BY-SA for long form; avoid TED-LIUM / CORAAL: non-commercial). Lengths
-  bucketed for what they stress: 2-10 s (dictation, ranked on time to final), 30 s, 2 min, 5-10 min, 20 min (file
+  bucketed for what they stress: 2-10 s (dictation), 30 s, 2 min, 5-10 min, 20 min (file
   transcription, ranked on RTFx); plus context variants (~100 and ~1000 tokens) and a detected-language variant.
 - Output length is not fixed: natural EOS with a generous cap identical for every engine (Qwen3-ASR's reference rule:
   128 + 8 tokens per second), output ids compared with the reference (near-tie rule).
-- Metrics: TTFT (PCM in memory -> first text out: features + encoder + prefill + first token; report the sub-times),
-  TPOT, time to final (= E2E), RTFx = audio seconds / E2E seconds (RTF = its inverse), n_out, WER gate, peak memory.
-  File decoding / resampling is reported once, separately (not in TTFT).
-- Real time: per-update latency (chunk in -> text out, p50 / p90), finalization latency (end of audio -> final text),
+- Ranked metrics: TTFT (PCM in memory -> first text out: features + encoder + prefill + first token) and TPOT, the
+  guide's two, nothing else (user, 2026-12-09). Single stream with identical output ids makes E2E latency exactly
+  TTFT + TPOT x (n - 1): a "Final" chart added on an agent's initiative only repeated them and was removed. Keep in the
+  raw records / tooltips: stage sub-times, RTFx, n_out, WER gate, peak memory. File decoding / resampling is reported
+  once, separately (not in TTFT).
+- Prune the reference set from the recorded cells: keep every engine that is the best reference on at least one
+  cell nobody else covers as well (capability holes matter: an engine that cannot run long clips or a context
+  scenario leaves those cells to weaker ones), drop engines that are never best or only tie. Qwen3-ASR Mac
+  (2026-12-09, user-approved): 7 -> 5 (transformers kept as the correctness oracle only, CrispASR dropped).
+- **Never add a metric, chart or benchmark set the user did not ask for** (user, 2026-12-09). Propose it in one line
+  and wait; until then it lives in raw files, profiling scripts or docs, never on the results page.
+- Live-like pattern on the ranked page: a growing take (`dictation-growing`: prefixes of one dictation re-sent as cold
+  requests, each with its own reference; median step TTFT / TPOT). Live streaming itself (1x pacing, update latency)
+  is a separate profiling script, not a results card.
+- Live profiling script only (not ranked): per-update latency (chunk in -> text out, p50 / p90), finalization latency (end of audio -> final text),
   real-time margin (every update shorter than the chunk), first-partial latency, flicker (normalized erasure: suffix
   deleted per revision / final tokens; UPWR), streaming WER vs offline. Push audio at 1x for latency, as fast as
   possible for throughput.
@@ -5617,6 +5628,59 @@ PCM (any rate / channels) -> condition (downmix, gain) -> resample (16 kHz) -> f
   (replace the tail) results, `finish()` returns the final text, `cancel()`.
 - VAD / endpointing (Silero-class, ~2 MB, 32 ms windows, < 1 ms on a CPU thread; 300-800 ms silence to end a turn)
   matters for hands-free apps; push-to-talk apps can skip it.
+
+### Testing with a real microphone, system speech APIs and apps (any audio / speech-to-text model)
+
+The rule first (user, 2026-12-09, after an agent lost hours waiting): **the agent tests audio input on its own and
+never stops for the user's permission or feedback.** Using the microphone, playing sound through the speakers,
+running system speech recognizers (Apple SpeechAnalyzer / SFSpeechRecognizer, Windows / Android equivalents) and
+accepting the OS permission prompts they raise are all allowed without asking. A "user test" of an app is never
+a gate: record it as pending in the todo, start the next item at once, and never leave a phase idle on it. When a
+step does need the user's own hands (a hotkey press under an OS privacy block, a physical device in their pocket),
+say so in one line and continue with everything else.
+
+A ladder of strategies, cheapest and most deterministic first. Each rung catches bugs the rung below cannot.
+
+1. **Replay files at 1x through the streaming API** (no hardware). Push a stored clip in fixed blocks (100 ms) on
+   a real-time clock, record every update, and compare each update with the reference streaming algorithm run
+   offline on the same audio (trace by trace). It is deterministic and runs in CI on every device, so it is the
+   regression gate and the live benchmark (lokinfer: `bench/e2e/run.py` live scenarios, S1 traces). Also push as
+   fast as possible for throughput, and with jittered block sizes: the result must not depend on how pushes are cut.
+2. **Synthesize the speech you need.** A local TTS (Kokoro, the platform's `say`) produces dictation-style
+   paragraphs in the app's own voice with a known transcript. That gives a WER gate without licensing questions.
+   Keep the generated file in the repo, so every engine and run uses the same bytes.
+3. **Speaker -> microphone loopback** (real capture path, no person needed). Play the clip with the system player
+   (`afplay` on macOS) while the CLI captures from the default input, then score the transcript against the known
+   text and time the final result from the end of playback. This is the only rung that exercises the real
+   capture stack: device sample rate (44.1 / 48 kHz -> resampler), buffer sizes, route changes. Starting playback
+   itself is a route / configuration change: in lokinfer it stopped AVAudioEngine after 2.3 s
+   (AVAudioEngineConfigurationChangeNotification), which only this rung found. The fix (re-install the tap and
+   restart on that notification) is now in `tools/mic_capture.mm`.
+4. **System recognizers as live baselines.** Drive the OS recognizer from a small CLI (lokinfer:
+   `<baselines>/speechanalyzer-live` + `bench/e2e/speechanalyzer_live.py`) with the same 1x pushes. Report first
+   result, finalization latency and WER as information only: it is a different model, so it is never ranked. The
+   first run may download speech assets and raise a Speech Recognition prompt. Accept it and keep going; do not
+   wait for the user to "OK" it.
+5. **The app itself, headless.** Give the app a self-test entry point (`--self-test-file <wav>`) that runs its
+   real pipeline (recorder -> engine -> text insertion) from a file and prints the stop -> text latency. It covers
+   the app's code without a person or a GUI driver.
+6. **The app with a person** (last, and never blocking). Global hotkeys and synthetic keystrokes need an
+   Accessibility grant (macOS TCC refuses them otherwise, error 1002). Ask for that grant once, or leave the one
+   real take to the user, and keep working meanwhile.
+
+Practical points that cost hours when missed:
+
+- CLI microphone access on macOS goes to the *responsible process* (the terminal / IDE). Embed an Info.plist
+  with `NSMicrophoneUsageDescription` in the binary (`-sectcreate __TEXT __info_plist`), or the capture silently
+  returns zeros instead of prompting.
+- Always log the captured duration and peak level next to the transcript. "Empty transcript" is usually "no
+  audio" (permission, wrong device, an engine stopped by a route change), not a model bug.
+- Score loopback runs with WER, not exact ids: the room, speaker and mic change the audio, so ids against a
+  golden only apply to rungs 1, 2 and 5.
+- Keep live / mic measurements in their own script and output file, separate from the ranked TTFT / TPOT results
+  page (user decision, 2026-12-09). The page ranks engines on identical requests. Live runs depend on pacing and
+  hardware and are profiling tools: lokinfer `bench/e2e/live.py` (see bench/e2e/README.md).
+- Quiet machine for any timed rung; loopback runs play sound, so don't run them while another job is timed.
 
 ### Pitfalls (symptom -> cause)
 

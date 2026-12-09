@@ -156,6 +156,15 @@ AUDIO_SCENARIOS = {
 # Real time (S8; plan "E2E scenarios"): the clip pushed at 1x in 100 ms blocks through the engine's streaming API (2 s
 # updates, qwen-asr's rollback), every update gated against the S1 streaming trace (prefix, prompt ids, ids up to a
 # near-tie). id: (audio source, trace, devices, what it stresses)
+# Growing dictation (user, 2026-12-09: "add dictation-growing"): an app that re-transcribes the whole recording as it
+# grows sends ordinary cold requests on prefixes of one take. Each step is a normal audio request with its own
+# reference; the card shows the median step TTFT / TPOT and the last step's time to final. Live streaming (pacing,
+# per-update latency) is profiled separately with bench/e2e/live.py, never on the results page.
+GROWING_SCENARIOS = {
+    "dictation-growing": ("file:audio/tts-dictation.wav", (2, 4, 6, 8, 10, 12, 14, 16, None), "English", "all",
+                          "the tts-dictation take re-sent as it grows: 2, 4 .. 16 s, then all 17.6 s"),
+}
+
 LIVE_SCENARIOS = {
     "live-10s": ("s10", "st_s10_2s", "all", "one dictation turn live: 5 updates + finish"),
     "live-30s": ("s30", "st_s30_2s", "all", "15 updates: the first encoder windows finish"),
@@ -184,6 +193,8 @@ def audio_file(model: str, sc: dict):
     p = d / f"{sc['audio_sha256']}.f32"
     if not p.exists():
         x = audio_pcm(model, sc["audio"])
+        if sc.get("audio_samples"):
+            x = x[:sc["audio_samples"]]
         assert hashlib.sha256(x.tobytes()).hexdigest() == sc["audio_sha256"], sc["id"]
         p.write_bytes(x.astype("<f4").tobytes())
     return p
@@ -235,6 +246,43 @@ def build_audio(model: str, only=None) -> None:
         print(f"{model} {sid}: {rec['seconds']} s, prompt {rec['isl']} tokens, reference {rec['osl']} out: {text[:70]!r}")
 
 
+def build_growing(model: str, only=None) -> None:
+    """dictation-growing: per step, the prefix's PCM and the reference's offline output (PR.offline, like tts-dictation)."""
+    import numpy as np
+    import torch
+    from models.qwen3_asr import pipeline_reference as PR
+    from models.qwen3_asr import reference as R
+    out = OUT / model
+    out.mkdir(parents=True, exist_ok=True)
+    engine = None
+    for sid, (src, cuts, lang, devices, why) in GROWING_SCENARIOS.items():
+        if only and sid not in only:
+            continue
+        full = audio_pcm(model, src)
+        if engine is None:
+            engine = PR.hf_engine(R.load_model(torch.float16, "mps"))
+        steps = []
+        for c in cuts:
+            n = len(full) if c is None else int(c * 16000)
+            x = np.ascontiguousarray(full[:n], dtype=np.float32)
+            o = PR.offline(engine, x, "", lang)
+            steps.append({"seconds": round(n / 16000, 3), "audio_samples": n,
+                          "audio_sha256": hashlib.sha256(x.tobytes()).hexdigest(),
+                          "max_new": int(128 + 8 * n / 16000), "prompt_ids": o["prompt_ids"],
+                          "isl": len(o["prompt_ids"]), "osl": len(o["tokens"]), "ref_output_ids": o["tokens"],
+                          "ref_margins": [round(float(m), 4) for m in o["margins"]], "ref_text": o["text"]})
+            print(f"  {sid} {steps[-1]['seconds']:5.1f} s: prompt {steps[-1]['isl']}, out {steps[-1]['osl']}: "
+                  f"{o['text'][:60]!r}")
+        last = steps[-1]
+        rec = {"id": sid, "model": model, "kind": "audio", "devices": devices, "stresses": why, "audio": src,
+               "messages": [{"role": "user", "content": [{"type": "audio"}]}], "kwargs": {}, "language": lang,
+               "context_key": "", "assistant_prefix": f"language {lang}<asr_text>" if lang else "",
+               **last, "audio_samples": last["audio_samples"], "prompt_ids_sha256": _sha(last["prompt_ids"]),
+               "ref_language": lang or "", "reference": "compute", "steps": steps}
+        (out / f"{sid}.json").write_text(json.dumps(rec, ensure_ascii=False) + "\n")
+        print(f"{model} {sid}: {len(steps)} steps, last {last['seconds']} s")
+
+
 def build_live(model: str, only=None) -> None:
     """The live-* records: audio + the S1 trace (per update: samples, final, prefix, prompt ids, ids, margins, text)."""
     import numpy as np
@@ -265,7 +313,8 @@ def build_live(model: str, only=None) -> None:
 def load(model: str) -> list[dict]:
     """Every scenario of a model, in dashboard order."""
     if model in AUDIO_MODELS:
-        return [json.loads((OUT / model / f"{sid}.json").read_text()) for sid in (*AUDIO_SCENARIOS, *LIVE_SCENARIOS)
+        return [json.loads((OUT / model / f"{sid}.json").read_text()) for sid in
+                (*AUDIO_SCENARIOS, *GROWING_SCENARIOS, *LIVE_SCENARIOS)
                 if (OUT / model / f"{sid}.json").exists()]
     order = list(SCENARIOS) + [MULTITURN["id"]]
     return [json.loads((OUT / model / f"{sid}.json").read_text()) for sid in order]
@@ -277,6 +326,7 @@ if __name__ == "__main__":
     for m in sys.argv[2:]:
         if m in AUDIO_MODELS:
             build_audio(m)
+            build_growing(m)
             build_live(m)
         else:
             build([m])
