@@ -40,6 +40,26 @@ are one JSON object per line. Timestamps are nanoseconds of `CLOCK_UPTIME_RAW` t
 | `{"cmd": "run", "messages", "kwargs", "osl", "cold": bool}` | `{"t_submit", "t_first_emit", "t_last_emit", "n_out", "output_ids", "cached_tokens", "prefilled_tokens", "text"}` | the timed request: `cold` flushes the engine's cache first (untimed); `t_submit` is stamped right before handing the **messages** to the engine (template + tokenize inside TTFT); `t_first_emit` / `t_last_emit` at the first / last **non-empty** decoded text the engine hands over; greedy; exactly `osl` tokens (EOS ignored with "don't stop" semantics where the engine allows it); `cached_tokens` = the engine's own report (null if it has none) |
 | `{"cmd": "quit"}` | (exit 0) | |
 
+### Audio requests (speech-to-text models, kind "audio"; Qwen3-ASR E2E plan S7)
+
+| request | reply | notes |
+|---|---|---|
+| `{"cmd": "ids", "audio": PATH, "messages", "assistant_prefix"}` | `{"ids": [...]}` | `audio` = raw 16 kHz mono f32 file; ids with every audio embedding row as `<\|audio_pad\|>` |
+| `{"cmd": "run", "audio": PATH, "messages", "assistant_prefix", "max_new", "cold": true}` | `{"t_submit", "t_first_emit", "t_last_emit", "t_done", "stages": {"features", "encoded", "prefill_done", "first_token"}, "n_out", "output_ids", "cached_tokens", "text"}` | the PCM file is read before `t_submit` (untimed, every engine); the engine's own mel, encoder, prefill and greedy decode run **to EOS** (EOS included in `output_ids`) inside the span; `stages` optional (engine-exposed stage ends; llama.cpp: summed over its per-window encode / prefill calls) |
+
+The orchestrator adds `final_ms = (t_done or t_last_emit) - t_submit`, RTFx = audio seconds / final, and the stage
+times `front_end` / `encoder` / `prefill`. Gates: prompt ids equal; output ids equal to the reference's or first
+different at a reference near-tie (top-2 margin < 0.05); cold = `cached_tokens` 0. Audio workers: lokinfer
+(`lokinfer_worker.py`), llama.cpp (`llamacpp/worker.cpp` with libmtmd, `files.mmproj`), transformers MPS f16
+(`transformers_asr_worker.py`), transcribe.cpp (`transcribecpp/`, C API + a trace patch for ids / stamps),
+CrispASR (`crispasr/`, its CLI's qwen3 sequence over the C API), mlx-qwen3-asr (`mlx_qwen3_asr_worker.py`),
+mlx-audio (`mlx_audio_worker.py`), mlx-audio-swift (harness `--worker`; iPhone: `iphone_baselines.py`, plan mode
+`--asr-e2e`); iPhone harness apps for llama.cpp (`llamacpp-e2e-ios`, mtmd) and transcribe.cpp
+(`transcribecpp-e2e-ios`, `--transcribe-e2e`); Apple SpeechAnalyzer live rows for information only
+(`speechanalyzer_live.py`, never ranked). A prompt-ids mismatch rejects only that scenario (listed with the reason,
+never timed). Research +
+decisions per adapter: docs/impl-notes/research-asr-e2e/s7-bench.md.
+
 Errors: `{"error": "message"}` on the reply line; the orchestrator records nothing for that engine x scenario.
 
 Derived by the orchestrator, identically for every engine: `ttft_ms = (t_first_emit - t_submit) / 1e6`,

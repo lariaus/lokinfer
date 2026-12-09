@@ -1,0 +1,10 @@
+{
+ "_comment": "CrispASR E2E knobs (bench/e2e/workers/crispasr/worker.cpp).",
+ "*": {
+  "_why": "library defaults: flash attention + F16 KV, full-attention encoder (CRISP_AUDIO_WINDOWED_ATTN unset), use_gpu"
+ },
+ "mac-gpu/qwen3-asr-1.7b": {
+  "windowed_attn": true,
+  "_why": "CRISP_AUDIO_WINDOWED_ATTN=1 = the reference's 8 s encoder windows: the default full attention fails the ids gate from clip-30s on (first diff at 48, margin 0.21; 2026-12-08), windowed passes clip-2s .. clip-2min + ctx + tts-dictation"
+ }
+}

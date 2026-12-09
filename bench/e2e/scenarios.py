@@ -2,6 +2,7 @@
 "Scenarios"; plan docs/impl-notes/llama3-e2e-plan.md L6).
 
     .venv/bin/python -m bench.e2e.scenarios build llama-3.2-1b-instruct llama-3.1-8b-instruct
+    .venv/bin/python -m bench.e2e.scenarios build qwen3-asr-1.7b      # audio scenarios (S7)
 
 A handful of fixed ISL / OSL pairs, each chosen for what it stresses, plus one warm multi-turn scenario. ISL counts the
 full rendered prompt (template included: that is what every engine prefills), with the date pinned. Prompts are real
@@ -131,8 +132,141 @@ def build(models: list[str]) -> None:
               f"{rec['isl'] - mt['expected_cached']}) OSL {rec['osl']}")
 
 
+# ---- audio input (Qwen3-ASR E2E plan S7; scenario table: docs/impl-notes/qwen3-asr-e2e-plan.md "E2E scenarios") ------
+# One request per run: PCM 16 kHz f32 in memory -> text; forced English unless "language" is None (auto), the context
+# as the system message, greedy, natural EOS, max_new = 128 + 8 s (the reference rule, every engine). The reference
+# (transformers native Qwen3-ASR) output ids + top-2 margins are stored: an engine's ids must equal them or first
+# differ at a near-tie (< 0.05), as the E2E correctness test (S5).
+AUDIO_MODELS = ("qwen3-asr-1.7b",)
+# id: (audio source, context key, language, devices, what it stresses, reference golden)
+AUDIO_SCENARIOS = {
+    "clip-2s": ("s2", "", "English", "all", "latency floor: front end + tiny encoder + short decode", "clip:s2"),
+    "clip-5s": ("s5", "", "English", "all", "short dictation", "clip:s5"),
+    "clip-10s": ("s10", "", "English", "all", "one dictation turn (1 encoder window + a bit)", "clip:s10"),
+    "clip-30s": ("s30", "", "English", "all", "encoder windows x 4, ~90 tokens out", "clip:s30"),
+    "clip-2min": ("s111", "", "English", "all", "long prefill (1455 audio rows), ~350 tokens", "clip:s111"),
+    "clip-5min": ("s300", "", "English", "all", "the iPhone's one-pass limit: deep KV decode", "clip:s300"),
+    "clip-20min": ("s1200", "", "English", "mac-gpu", "one 20 min pass (qwen-asr's split limit)", "clip:s1200"),
+    "ctx-short": ("s10", "short", "English", "all", "+76-token context in the prefill", "golden:off_s10_ctx_short"),
+    "ctx-long": ("s10", "long", "English", "all", "+1018-token context in the prefill", "golden:off_s10_ctx_long"),
+    "auto-lang": ("s10", "", None, "all", "language detected (the tag is generated)", "golden:off_s10_auto_lang"),
+    "tts-dictation": ("file:audio/tts-dictation.wav", "", "English", "all",
+                      "17.6 s Kokoro dictation paragraph (the app's own TTS voice)", "compute"),
+}
+# Real time (S8; plan "E2E scenarios"): the clip pushed at 1x in 100 ms blocks through the engine's streaming API (2 s
+# updates, qwen-asr's rollback), every update gated against the S1 streaming trace (prefix, prompt ids, ids up to a
+# near-tie). id: (audio source, trace, devices, what it stresses)
+LIVE_SCENARIOS = {
+    "live-10s": ("s10", "st_s10_2s", "all", "one dictation turn live: 5 updates + finish"),
+    "live-30s": ("s30", "st_s30_2s", "all", "15 updates: the first encoder windows finish"),
+    "live-2min": ("s111", "st_s111_2s", "all", "56 updates: every update must stay under the 2 s chunk"),
+}
+GOLD = ROOT / "tests" / "data" / "audio" / "qwen3_asr"
+
+
+def audio_pcm(model: str, src: str):
+    """The scenario's 16 kHz mono float32 PCM."""
+    import numpy as np
+    if src.startswith("file:"):
+        import wave
+        with wave.open(str(OUT / model / src[5:])) as w:
+            assert w.getframerate() == 16000 and w.getnchannels() == 1 and w.getsampwidth() == 2
+            return np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(np.float32) / 32768
+    from models.qwen3_asr import clips
+    return np.ascontiguousarray(clips.load(src), dtype=np.float32)
+
+
+def audio_file(model: str, sc: dict):
+    """A cached raw f32 copy of the scenario's PCM (what workers read, untimed): ~/.cache/lokinfer/bench-audio/."""
+    import numpy as np
+    d = Path.home() / ".cache" / "lokinfer" / "bench-audio"
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / f"{sc['audio_sha256']}.f32"
+    if not p.exists():
+        x = audio_pcm(model, sc["audio"])
+        assert hashlib.sha256(x.tobytes()).hexdigest() == sc["audio_sha256"], sc["id"]
+        p.write_bytes(x.astype("<f4").tobytes())
+    return p
+
+
+def build_audio(model: str, only=None) -> None:
+    import numpy as np
+    from models.qwen3_asr import pipeline_reference as PR
+    from models.qwen3_asr import reference as R
+    out = OUT / model
+    out.mkdir(parents=True, exist_ok=True)
+    ctx = json.loads((GOLD / "contexts.json").read_text())
+    engine = None
+    for sid, (src, ckey, lang, devices, why, gold) in AUDIO_SCENARIOS.items():
+        if only and sid not in only:
+            continue
+        x = audio_pcm(model, src)
+        context = ctx[ckey] if ckey else ""
+        if gold.startswith("clip:"):
+            ref = R.load_ref(gold[5:])
+            prompt_ids = [int(i) for i in ref["inputs/ids"]]
+            toks = [int(t) for t in ref["tokens"]]
+            margins = [round(float(m), 4) for m in ref["g_true/margin"]]
+            text = R.processor().decode(np.array([toks]), return_format="transcription_only")[0]
+            language = "English"
+        elif gold.startswith("golden:"):
+            g = json.loads((GOLD / f"{gold[7:]}.json").read_text())
+            prompt_ids, toks = g["prompt_ids"], [int(t) for t in g["tokens"]]
+            margins, text, language = [round(float(m), 4) for m in g["margins"]], g["text"], g["language"]
+        else:
+            if engine is None:
+                import torch
+                engine = PR.hf_engine(R.load_model(torch.float16, "mps"))
+            o = PR.offline(engine, x, context, lang)
+            prompt_ids, toks, text, language = o["prompt_ids"], o["tokens"], o["text"], o["language"]
+            margins = [round(float(m), 4) for m in o["margins"]]
+        msgs = ([{"role": "system", "content": context}] if context else []) + \
+            [{"role": "user", "content": [{"type": "audio"}]}]
+        rec = {"id": sid, "model": model, "kind": "audio", "devices": devices, "stresses": why,
+               "audio": src, "seconds": round(len(x) / 16000, 3),
+               "audio_sha256": hashlib.sha256(x.astype(np.float32).tobytes()).hexdigest(),
+               "messages": msgs, "kwargs": {}, "language": lang, "context_key": ckey,
+               "assistant_prefix": f"language {lang}<asr_text>" if lang else "",
+               "max_new": int(128 + 8 * len(x) / 16000),
+               "isl": len(prompt_ids), "osl": len(toks), "prompt_ids": prompt_ids,
+               "prompt_ids_sha256": _sha(prompt_ids), "ref_output_ids": toks, "ref_margins": margins,
+               "ref_text": text, "ref_language": language or "", "reference": gold}
+        (out / f"{sid}.json").write_text(json.dumps(rec, ensure_ascii=False) + "\n")
+        print(f"{model} {sid}: {rec['seconds']} s, prompt {rec['isl']} tokens, reference {rec['osl']} out: {text[:70]!r}")
+
+
+def build_live(model: str, only=None) -> None:
+    """The live-* records: audio + the S1 trace (per update: samples, final, prefix, prompt ids, ids, margins, text)."""
+    import numpy as np
+    out = OUT / model
+    out.mkdir(parents=True, exist_ok=True)
+    for sid, (src, trace, devices, why) in LIVE_SCENARIOS.items():
+        if only and sid not in only:
+            continue
+        x = audio_pcm(model, src)
+        g = json.loads((GOLD / f"{trace}.json").read_text())
+        kw = g["kwargs"]
+        ups = [{"chunk": u["chunk"], "samples": u["samples"], "final": u["final"], "prefix": u["prefix"],
+                "prompt_ids_sha256": _sha(u["prompt_ids"]), "isl": len(u["prompt_ids"]),
+                "ids": [int(t) for t in u["tokens"]], "margins": [round(float(m), 4) for m in u["margins"]],
+                "text": u["text"]} for u in g["updates"]]
+        rec = {"id": sid, "model": model, "kind": "live", "devices": devices, "stresses": why, "audio": src,
+               "seconds": round(len(x) / 16000, 3),
+               "audio_sha256": hashlib.sha256(x.astype(np.float32).tobytes()).hexdigest(),
+               "chunk_s": kw["chunk_s"], "unfixed_chunks": kw["unfixed_chunks"],
+               "unfixed_tokens": kw["unfixed_tokens"], "language": kw.get("language", "English"),
+               "context": kw.get("context", ""), "max_new": 4096, "block_ms": 100,
+               "isl": ups[-1]["isl"], "osl": len(ups),  # the page's ISL / OSL: last prompt length / update count
+               "ref_updates": ups, "ref_text": g["text"], "ref_language": g["language"], "reference": f"trace:{trace}"}
+        (out / f"{sid}.json").write_text(json.dumps(rec, ensure_ascii=False) + "\n")
+        print(f"{model} {sid}: {rec['seconds']} s, {len(ups)} updates, final {g['text'][:70]!r}")
+
+
 def load(model: str) -> list[dict]:
     """Every scenario of a model, in dashboard order."""
+    if model in AUDIO_MODELS:
+        return [json.loads((OUT / model / f"{sid}.json").read_text()) for sid in (*AUDIO_SCENARIOS, *LIVE_SCENARIOS)
+                if (OUT / model / f"{sid}.json").exists()]
     order = list(SCENARIOS) + [MULTITURN["id"]]
     return [json.loads((OUT / model / f"{sid}.json").read_text()) for sid in order]
 
@@ -140,4 +274,9 @@ def load(model: str) -> list[dict]:
 if __name__ == "__main__":
     if len(sys.argv) < 3 or sys.argv[1] != "build":
         sys.exit(__doc__)
-    build(sys.argv[2:])
+    for m in sys.argv[2:]:
+        if m in AUDIO_MODELS:
+            build_audio(m)
+            build_live(m)
+        else:
+            build([m])

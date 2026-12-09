@@ -6,7 +6,8 @@ gemm_add_nk_opt, rmsnorm_gemm_swiglu_nk_opt) with the model's mac-gpu runtime op
 Method as ab_vs_mlx_attention.py: 2 s warm-up, alternating blocks (BLOCK_S seconds), per block the median call time
 (until the result is synced), reports the median over blocks and ours / MLX.
 Setup: the scratch venv with mlx + our editable build (see ab_vs_mlx_attention.py).
-usage: <venv>/bin/python bench/external/ab_vs_mlx_gemm.py "2048,1024,256,48" [qkv,o,gateup,down] [BLOCKS]"""
+usage: <venv>/bin/python bench/external/ab_vs_mlx_gemm.py "2048,1024,256,48" [qkv,o,gateup,down] [BLOCKS]
+       MODEL=qwen3-asr ... "250,400" (Qwen3-ASR-1.7B LM: D 2048, FF 6144, qkv 4096)"""
 import json, os, sys, time, statistics
 from pathlib import Path
 import numpy as np
@@ -20,11 +21,14 @@ ops = sys.argv[2].split(",") if len(sys.argv) > 2 and sys.argv[2] else ["qkv", "
 blocks = int(sys.argv[3]) if len(sys.argv) > 3 else 10
 block_s = float(os.environ.get("BLOCK_S", "1.0"))
 reps = int(os.environ.get("REPS", "1"))  # REPS > 1: that many independent calls per evaluation / compiled graph (host overhead amortized; times per call)
-opts = {k: v for k, v in lk.runtime_options("llama3", "mac-gpu").items() if not k.startswith("model.")}  # model.* = Python-side
+# MODEL=qwen3-asr: Qwen3-ASR-1.7B's LM shapes (S10 prefill lead, docs/impl-notes/research-asr-e2e/s10-prefill-mid-m.md)
+MODEL = os.environ.get("MODEL", "llama3-8b")
+opts = {k: v for k, v in lk.runtime_options("qwen3_asr" if MODEL == "qwen3-asr" else "llama3", "mac-gpu").items()
+        if not k.startswith("model.")}  # model.* = Python-side
 opts.update(json.loads(os.environ.get("OURS_OPTS", "{}")))  # arm overrides for tuning, e.g. OURS_OPTS='{"f16.steel_big_min_rows": "128"}'
-D, FF = 4096, 14336
+D, FF, QKV, QO = (2048, 6144, 4096, 2048) if MODEL == "qwen3-asr" else (4096, 14336, 6144, 4096)  # QO: q / o width
 rng = np.random.default_rng(0)
-W = {"qkv": (6144, D), "o": (D, D), "gateup": (2 * FF, D), "down": (D, FF)}
+W = {"qkv": (QKV, D), "o": (D, QO), "gateup": (2 * FF, D), "down": (D, FF)}
 wn = {k: (rng.standard_normal(s) / np.sqrt(s[1])).astype(np.float16) for k, s in W.items()}
 gn = (1 + 0.1 * rng.standard_normal(D)).astype(np.float16)
 mw = {k: mx.array(v) for k, v in wn.items()}

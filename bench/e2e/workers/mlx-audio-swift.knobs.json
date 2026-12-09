@@ -1,0 +1,10 @@
+{
+ "_comment": "mlx-audio-swift E2E knobs (harness App/E2EWorker.swift).",
+ "*": {
+  "_why": "the library's own generateSingleChunk path: prefill step 2048, asyncEval pipelining, no repetition penalty; MLX default cache limits"
+ },
+ "iphone-gpu/qwen3-asr-1.7b": {
+  "cache_mb": 512,
+  "_why": "MLX cache limit 512 MB as mlx-audio-swift's own iOS example (VoicesApp TTSViewModel); the default (cache up to the memory limit) peaks at 7.9 GB on clip-2min (Mac footprint) and the phone kills it (SIGKILL, 2026-12-08); 512 MB: 5.2 GB, same speed"
+ }
+}

@@ -135,16 +135,28 @@ const isTarget = impl => impl === "target";
 const DEFAULT_DEVICES = ["Mac GPU", "iPhone GPU"];
 // E2E: the two metrics of every row (results.json rows have one value) and the fixed scenario order (the X axis).
 const METRICS = [{ key: "ttft", name: "TTFT" }, { key: "tpot", name: "TPOT" }];
-const SCENARIOS = ["chat-short", "answer-long", "balanced", "prompt-long", "prompt-xl", "multiturn-warm"];
-const ENGINES = ["lokinfer", "llamacpp", "mlx", "mlx-swift", "coreai"];
+// Audio rows (kind "audio", speech-to-text) add the time to the final transcript (call -> last token).
+const AUDIO_METRICS = [...METRICS, { key: "final", name: "Final" }];
+const isAudio = r => r.kind === "audio";
+// Live rows (kind "live", S8 real time; their own "(live)" card): "ttft" holds the median update latency (one chunk in
+// -> text out), "final" the finalization latency (end of the audio -> final text); p90 / max / real-time margin / lag
+// in the tooltip.
+const LIVE_METRICS = [{ key: "ttft", name: "Update p50" }, { key: "final", name: "Finalize" }];
+const isLive = r => r.kind === "live";
+const metricsOf = rows => rows.some(isLive) ? LIVE_METRICS : rows.some(isAudio) ? AUDIO_METRICS : METRICS;
+const SCENARIOS = ["chat-short", "answer-long", "balanced", "prompt-long", "prompt-xl", "multiturn-warm",
+                   "clip-2s", "clip-5s", "clip-10s", "clip-30s", "clip-2min", "clip-5min", "clip-20min",
+                   "ctx-short", "ctx-long", "auto-lang", "tts-dictation", "live-10s", "live-30s", "live-2min"];
+const ENGINES = ["lokinfer", "llamacpp", "mlx", "mlx-swift", "coreai", "transformers", "mlx-qwen3-asr", "transcribecpp", "mlx-audio-swift", "mlx-audio"];
 const ENGINE_NAMES = { lokinfer: "lokinfer", llamacpp: "llama.cpp", mlx: "MLX", "mlx-swift": "MLX Swift",
-                       coreai: "Core AI", executorch: "ExecuTorch", basert: "BaseRT" };
+                       coreai: "Core AI", executorch: "ExecuTorch", basert: "BaseRT", transformers: "Transformers", "mlx-audio-swift": "mlx-audio-swift", "mlx-audio": "mlx-audio",
+                       "mlx-qwen3-asr": "mlx-qwen3-asr", transcribecpp: "transcribe.cpp" };
 const nameOf = impl => ENGINE_NAMES[impl] || impl;
 const SCHEMA = "lokinfer.e2e.results/1";
 
 const IMPL_COLORS = {
   "lokinfer": "#16a34a", "llama.cpp": "#2563eb", "MLX": "#3b82f6", "MLX Swift": "#c026d3", "Core AI": "#8b5cf6",
-  "ExecuTorch": "#0891b2", "BaseRT": "#64748b",
+  "ExecuTorch": "#0891b2", "BaseRT": "#64748b", "Transformers": "#f59e0b", "mlx-qwen3-asr": "#0ea5e9", "transcribe.cpp": "#e11d48", "mlx-audio-swift": "#c026d3", "mlx-audio": "#a16207",
 };
 const FALLBACK = ["#a16207", "#7c3aed", "#0891b2", "#be185d", "#4d7c0f", "#c2410c"];
 let fallbackIdx = 0;
@@ -212,7 +224,10 @@ function checkRow(r) {
   for (const k of ["section", "model", "device", "case", "impl", "unit", "measured_at"])
     if (typeof r[k] !== "string" || !r[k]) return `${k} missing or not a string`;
   for (const k of ["isl", "osl"]) if (!Number.isInteger(r[k]) || r[k] <= 0) return `${k} not a positive integer`;
-  for (const m of METRICS) { const e = checkMetric(r[m.key], m.key); if (e) return e; }
+  for (const m of metricsOf([r])) { const e = checkMetric(r[m.key], m.key); if (e) return e; }
+  if ((isAudio(r) || isLive(r)) && !(typeof r.audio_seconds === "number" && r.audio_seconds > 0))
+    return "audio_seconds not a positive number";
+  if (r.stages_ms != null && (typeof r.stages_ms !== "object" || Array.isArray(r.stages_ms))) return "stages_ms not an object";
   if (!Array.isArray(r.problems)) return "problems not a list";
   if (r.knobs != null && (typeof r.knobs !== "object" || Array.isArray(r.knobs))) return "knobs not an object";
   for (const k of ["engine_version", "session", "order", "raw"])
@@ -263,7 +278,7 @@ function index(rows) {
                                                                      e.device === device) }))
                          .filter(g => g.group.length);
       const st = groups.length
-        ? worst(groups.flatMap(g => METRICS.map(m => analyze(entriesOf(g.group, m.key), MMETA).st)))
+        ? worst(groups.flatMap(g => metricsOf(g.group).map(m => analyze(entriesOf(g.group, m.key), MMETA).st)))
         : "missing";
       versions[device] = { st, hasData: groups.length > 0 };
     }
@@ -281,9 +296,10 @@ function wins(rows) {
   for (const e of rows) {
     if (e.impl === "target") continue;
     const k = [e.section, e.model, e.device, e.case].join("\u0001");
-    const r = by[k] || (by[k] = METRICS.map(() => [Infinity, Infinity]));
+    const ms = metricsOf([e]);
+    const r = by[k] || (by[k] = ms.map(() => [Infinity, Infinity]));
     const i = isLk(e.impl) ? 0 : 1;
-    METRICS.forEach((m, j) => { r[j][i] = Math.min(r[j][i], e[m.key].value); });
+    ms.forEach((m, j) => { if (r[j]) r[j][i] = Math.min(r[j][i], e[m.key].value); });
   }
   const both = Object.values(by).filter(r => r.every(([lk, base]) => lk !== Infinity && base !== Infinity));
   return { won: both.filter(r => r.every(([lk, base]) => lk <= base)).length, total: both.length };
@@ -436,15 +452,32 @@ const knobsText = k => k ? Object.entries(k).filter(([n]) => !n.startsWith("_"))
 
 // The card's data, once per metric (results.html's analyze() on that metric's entries).
 function cardData(group, mmeta) {
-  const per = METRICS.map(m => ({ ...m, ...analyze(entriesOf(group, m.key), mmeta) }));
+  const per = metricsOf(group).map(m => ({ ...m, ...analyze(entriesOf(group, m.key), mmeta) }));
   const cases = per[0].cases;
   const io = {};
   for (const c of cases) {
     const rs = group.filter(e => e.case === c);
     const ref = rs.find(e => isLk(e.impl)) || rs[0];
-    io[c] = { isl: ref.isl, osl: ref.osl, mismatch: rs.some(e => e.isl !== ref.isl || e.osl !== ref.osl) };
+    io[c] = { isl: ref.isl, osl: ref.osl, mismatch: rs.some(e => e.isl !== ref.isl || e.osl !== ref.osl),
+              label: isLive(ref) ? `${+ref.audio_seconds.toPrecision(3)} s / ${ref.osl} updates`
+                   : isAudio(ref) ? `${+ref.audio_seconds.toPrecision(3)} s / ${ref.osl}` : `${ref.isl} / ${ref.osl}` };
   }
   return { per, cases, io, st: worst(per.map(p => p.st)) };
+}
+
+// Apple SpeechAnalyzer on the live scenarios (perf/e2e-live-info.json, bench/e2e/speechanalyzer_live.py): a different
+// model, so an information line under the live cards, never a ranked row.
+let liveInfo = null;
+function liveInfoLine(group, device) {
+  if (!liveInfo || !group.some(isLive) || !/mac/i.test(device)) return "";
+  const ids = [...new Set(group.filter(isLive).map(e => e.case))];
+  const parts = ids.filter(id => liveInfo.scenarios && liveInfo.scenarios[id]).map(id => {
+    const x = liveInfo.scenarios[id];
+    return `${id}: first result ${Math.round(x.first_result_ms)} ms, finalize ${x.finalize_ms == null ? "n/a" :
+      Math.round(x.finalize_ms) + " ms"}, WER vs reference ${(100 * x.wer_vs_ref).toFixed(1)} %`;
+  });
+  return parts.length ? `<div class="desc">For information (not ranked, a different model): Apple SpeechAnalyzer ` +
+    `(${esc(liveInfo.date || "")}) — ${esc(parts.join(" · "))}</div>` : "";
 }
 
 function card(model, device, group, mmeta) {
@@ -453,7 +486,8 @@ function card(model, device, group, mmeta) {
   const { per, cases, io, st } = cardData(group, mmeta);
   el.classList.add("st-" + st);
   const sessions = [...new Set(group.map(e => e.session).filter(Boolean))];
-  const desc = [`${cases.length} scenarios (ISL / OSL under each)`,
+  const desc = [`${cases.length} scenarios (${group.some(isLive) ? "audio seconds / updates, pushed at 1x"
+                : group.some(isAudio) ? "audio seconds / OSL" : "ISL / OSL"} under each)`,
                 sessions.length ? `session ${sessions.join(", ")}` : "",
                 [...new Set(group.map(e => e.rounds != null ? `${e.rounds} × ${e.repeats} runs` : ""))].filter(Boolean).join(" / ")]
     .filter(Boolean).join(" · ");
@@ -461,7 +495,7 @@ function card(model, device, group, mmeta) {
   // then the per-scenario verdict lines below. The "#1 in N / M scenarios" count is in the model header, as there.
   el.innerHTML = `<h3>${esc(model)} — ${esc(device)}${lastUpdated(model, device)}</h3>` +
                  per.map(p => overall(p.cases, p.impls, p.at, p.name)).join("") +
-                 `<div class="desc">${esc(desc)}</div>` +
+                 `<div class="desc">${esc(desc)}</div>` + liveInfoLine(group, device) +
                  `<div class="charts">` + per.map(() => `<div class="chart"><canvas></canvas></div>`).join("") + `</div>` +
                  `<div class="summary"></div>`;
   const canv = el.querySelectorAll("canvas");
@@ -482,7 +516,7 @@ function chartFor(canvas, p, io) {
   });
   return new Chart(canvas, {
     type: "bar",
-    data: { labels: cases.map(c => [c, `${io[c].isl} / ${io[c].osl}`]), datasets },
+    data: { labels: cases.map(c => [c, io[c].label]), datasets },
     options: {
       responsive: true, maintainAspectRatio: false, animation: false,
       scales: {
@@ -515,6 +549,17 @@ function chartFor(canvas, p, io) {
                 out.push(`round medians ${s.round_medians.map(x => fmtShort(x, unit)).join(", ")}` +
                          (s.p10 != null ? ` · p10 ${fmtShort(s.p10, unit)} · p90 ${fmtShort(s.p90, unit)}` : "") +
                          (s.n != null ? ` · n ${s.n}` : ""));
+              if (isLive(e)) {
+                const v = k => e[k] ? +(e[k].value ?? e[k]) : null;
+                out.push(`audio ${e.audio_seconds} s in ${e.chunk_s} s chunks · update p90 ${fmtShort(v("update_p90"), "ms")}` +
+                         ` · max ${fmtShort(v("update_max"), "ms")} · real-time margin ${v("rt_margin")?.toFixed(2)}` +
+                         ` (< 1 keeps up) · worst lag ${fmtShort(v("lag_max"), "ms")}`);
+              }
+              if (isAudio(e))
+                out.push(`audio ${e.audio_seconds} s` + (e.rtfx ? ` · RTFx ${(+(e.rtfx.value ?? e.rtfx)).toFixed(1)}` : "") +
+                         (e.stages_ms ? " · " + Object.entries(e.stages_ms).map(([k, v]) => `${k} ${fmtShort(v, "ms")}`).join(", ") : ""));
+                if (e.peak_footprint_mb != null || e.peak_resident_mb != null)  // bench/e2e/footprint.py (Mac workers)
+                  out.push(`peak memory: footprint ${e.peak_footprint_mb ?? "?"} MB, resident ${e.peak_resident_mb ?? "?"} MB`);
               out.push(`ISL ${e.isl} / OSL ${e.osl}` + (e.rounds != null ? ` · ${e.rounds} rounds × ${e.repeats} runs${e.order ? ", " + e.order : ""}` : ""));
               if (e.engine_version) out.push(`engine ${e.engine_version}`);
               const kt = knobsText(e.knobs);
@@ -666,6 +711,10 @@ let lastSummary = {};
 let lastIx = index([]);
 async function poll() {
   try {
+    if (liveInfo === null) {  // optional: absent until speechanalyzer_live.py has run
+      try { const li = await fetch("e2e-live-info.json", { cache: "no-store" }); liveInfo = li.ok ? await li.json() : false; }
+      catch (e) { liveInfo = false; }
+    }
     const r = await fetch("e2e-results.json", { cache: "no-store" });
     if (r.ok) {
       const text = await r.text();

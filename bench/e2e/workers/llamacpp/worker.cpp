@@ -15,10 +15,23 @@
 //
 // Model files: {"cmd": "load", "model": ID, "files": {"gguf": ..., "chat_template": ...}} or, without files, the
 // entry for ID in the local config file given by --config (machine-local, under the baselines checkout).
+//
+// Audio models (Qwen3-ASR E2E plan S7; files.mmproj set): libmtmd, as llama-server / llama-mtmd-cli run it.
+//   "audio" = a raw 16 kHz mono f32 file, read before the request (untimed, as for every engine). Timed span:
+//   prompt text (ChatML with mtmd's media marker where the audio part is: the model's template renders
+//   "<|im_start|>system\n{context}<|im_end|>\n<|im_start|>user\n{audio}<|im_end|>\n<|im_start|>assistant\n" +
+//   assistant_prefix; mtmd adds <|audio_start|> / <|audio_end|> around the audio embeddings)
+//   -> mtmd_bitmap_init_from_audio -> mtmd_tokenize (mel in the qwen3a preprocessor) -> per chunk: text = decode,
+//   audio = mtmd_encode_chunk + mtmd_helper_decode_image_chunk (mtmd_helper_eval_chunk_single's steps)
+//   -> greedy decode until EOS (stops at EOS: a transcription request) or max_new.
+//   Stages (summed over chunks): features = after mtmd_tokenize, encoded = + encode time, prefill_done = + decode time.
+//   "ids" = the prompt ids with each audio embedding row as <|audio_pad|> (the reference's placeholder id).
 
 #include "chat.h"
 #include "common.h"
 #include "llama.h"
+#include "mtmd.h"
+#include "mtmd-helper.h"
 
 #include <nlohmann/json.hpp>
 
@@ -27,6 +40,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -86,11 +100,13 @@ struct Engine {
     llama_sampler *           smpl  = nullptr;
     llama_batch_ext *         batch = nullptr;
     common_chat_templates_ptr tmpls;
+    mtmd_context *            mctx = nullptr;  // audio models only
     std::vector<llama_token>  cached;  // tokens whose K/V are in the memory (seq 0), in order
     int32_t                   n_batch = 0;
 
     ~Engine() {
         tmpls.reset();
+        if (mctx) mtmd_free(mctx);
         if (batch) llama_batch_ext_free(batch);
         if (ctx) llama_free(ctx);  // before the chain: a backend sampler config points at it
         if (smpl) llama_sampler_free(smpl);
@@ -233,6 +249,22 @@ static json do_load(Engine & e, const json & q, const json & config, const std::
     }
     e.tmpls = common_chat_templates_init(e.model, tmpl);
 
+    if (files.contains("mmproj")) {
+        const std::string mp_path = expand_path(files.at("mmproj").get<std::string>(), config_dir);
+        mtmd_context_params mcp = mtmd_context_params_default();
+        mcp.use_gpu             = knobs.value("mmproj_gpu", true);
+        mcp.print_timings       = false;
+        mcp.warmup              = true;
+        mcp.flash_attn_type     = cp.flash_attn_type;
+        if (knobs.contains("n_threads")) mcp.n_threads = knobs.at("n_threads").get<int>();
+        e.mctx = mtmd_init_from_file(mp_path.c_str(), e.model, mcp);
+        if (!e.mctx || !mtmd_support_audio(e.mctx)) {
+            throw std::runtime_error("cannot load audio projector " + mp_path);
+        }
+        // Qwen3-ASR's LM declares M-RoPE: text tokens take one position each (llama.h llama_batch_ext_set_pos), the
+        // audio embedding rows get theirs from mtmd_helper_decode_image_chunk; new_n_past keeps them contiguous.
+    }
+
     // Untimed warm-up decode (common_init_from_params does the same: BOS + EOS, then clear).
     {
         std::vector<llama_token> w = {llama_vocab_bos(e.vocab), llama_vocab_eos(e.vocab)};
@@ -251,6 +283,152 @@ static json do_load(Engine & e, const json & q, const json & config, const std::
             {"load_ms", (now_ns() - t0) / 1e6},
             {"knobs", k2},
             {"gguf", gguf}};
+}
+
+static std::vector<float> read_pcm(const std::string & path) {
+    const std::string b = read_file(path);
+    std::vector<float> x(b.size() / sizeof(float));
+    memcpy(x.data(), b.data(), x.size() * sizeof(float));
+    return x;
+}
+
+static std::string audio_prompt(const json & q) {
+    std::string sys, user;
+    for (const auto & m : q.at("messages")) {
+        const std::string role = m.at("role").get<std::string>();
+        const json & c = m.at("content");
+        std::string text;
+        if (c.is_string()) {
+            text = c.get<std::string>();
+        } else {
+            for (const auto & part : c) {
+                if (part.value("type", "") == "audio") text += mtmd_default_marker();
+                else if (part.value("type", "") == "text") text += part.value("text", "");
+            }
+        }
+        if (role == "system") sys += text;
+        else if (role == "user") user += text;
+        else throw std::runtime_error("audio requests take system + user messages only");
+    }
+    return "<|im_start|>system\n" + sys + "<|im_end|>\n<|im_start|>user\n" + user +
+           "<|im_end|>\n<|im_start|>assistant\n" + q.value("assistant_prefix", std::string());
+}
+
+struct ChunksPtr {
+    mtmd_input_chunks * p = mtmd_input_chunks_init();
+    ~ChunksPtr() { mtmd_input_chunks_free(p); }
+};
+
+static void audio_tokenize(Engine & e, const json & q, const std::vector<float> & pcm, ChunksPtr & chunks) {
+    const std::string prompt = audio_prompt(q);
+    mtmd_bitmap * bmp = mtmd_bitmap_init_from_audio(pcm.size(), pcm.data());
+    mtmd_input_text txt{prompt.c_str(), prompt.size(), /*add_special=*/true, /*parse_special=*/true};
+    const mtmd_bitmap * bmps[1] = {bmp};
+    const int32_t rc = mtmd_tokenize(e.mctx, chunks.p, &txt, bmps, 1);
+    mtmd_bitmap_free(bmp);
+    if (rc != 0) throw std::runtime_error("mtmd_tokenize failed: " + std::to_string(rc));
+}
+
+static json do_audio_ids(Engine & e, const json & q) {
+    if (!e.mctx) throw std::runtime_error("not an audio model (no mmproj)");
+    const std::vector<float> pcm = read_pcm(q.at("audio").get<std::string>());
+    ChunksPtr chunks;
+    audio_tokenize(e, q, pcm, chunks);
+    const llama_token pad = 151676;  // <|audio_pad|>
+    std::vector<llama_token> ids;
+    for (size_t i = 0; i < mtmd_input_chunks_size(chunks.p); ++i) {
+        const mtmd_input_chunk * c = mtmd_input_chunks_get(chunks.p, i);
+        if (mtmd_input_chunk_get_type(c) == MTMD_INPUT_CHUNK_TYPE_TEXT) {
+            size_t n = 0;
+            const llama_token * t = mtmd_input_chunk_get_tokens_text(c, &n);
+            ids.insert(ids.end(), t, t + n);
+        } else {
+            ids.insert(ids.end(), mtmd_input_chunk_get_n_tokens(c), pad);
+        }
+    }
+    return {{"ids", ids}, {"n_chunks", mtmd_input_chunks_size(chunks.p)}};
+}
+
+static json do_audio_run(Engine & e, const json & q) {
+    if (!e.mctx) throw std::runtime_error("not an audio model (no mmproj)");
+    const std::vector<float> pcm = read_pcm(q.at("audio").get<std::string>());  // untimed (every engine)
+    const int max_new = q.at("max_new").get<int>();
+    e.clear_memory();  // untimed: cold
+    const uint64_t t_submit = now_ns();
+    ChunksPtr chunks;
+    audio_tokenize(e, q, pcm, chunks);
+    const uint64_t t_features = now_ns();
+    uint64_t enc_ns = 0, dec_ns = 0;
+    const size_t nc = mtmd_input_chunks_size(chunks.p);
+    const llama_token pad = 151676;
+    for (size_t i = 0; i < nc; ++i) {
+        const mtmd_input_chunk * c = mtmd_input_chunks_get(chunks.p, i);
+        const bool last = i + 1 == nc;
+        if (mtmd_input_chunk_get_type(c) == MTMD_INPUT_CHUNK_TYPE_TEXT) {
+            size_t n = 0;
+            const llama_token * t = mtmd_input_chunk_get_tokens_text(c, &n);
+            const uint64_t t0 = now_ns();
+            e.decode(t, n, last);
+            dec_ns += now_ns() - t0;
+        } else {
+            if (last) throw std::runtime_error("the prompt must end with text after the audio");
+            const uint64_t t0 = now_ns();
+            if (mtmd_encode_chunk(e.mctx, c) != 0) throw std::runtime_error("mtmd_encode_chunk failed");
+            float * embd = mtmd_get_output_embd(e.mctx);
+            const uint64_t t1 = now_ns();
+            llama_pos np = 0;
+            const llama_pos n_past = (llama_pos) e.cached.size();
+            if (mtmd_helper_decode_image_chunk(e.mctx, e.ctx, c, embd, n_past, 0, e.n_batch, &np, nullptr, nullptr) != 0)
+                throw std::runtime_error("mtmd_helper_decode_image_chunk failed");
+            e.cached.insert(e.cached.end(), (size_t) (np - n_past), pad);
+            enc_ns += t1 - t0;
+            dec_ns += now_ns() - t1;
+        }
+    }
+    const uint64_t t_prefill_done = now_ns();
+    const size_t   n_prompt       = e.cached.size();
+
+    uint64_t t_first = 0, t_last = 0, t_first_token = 0;
+    std::vector<llama_token> out;
+    std::string text, pending;
+    for (int i = 0; i < max_new; ++i) {
+        const llama_token tok = llama_sampler_sample(e.smpl, e.ctx, -1);
+        if (!t_first_token) t_first_token = now_ns();
+        out.push_back(tok);  // EOS included in output_ids (the reference's ids end with it), never in the text
+        if (llama_vocab_is_eog(e.vocab, tok)) break;
+        pending += common_token_to_piece(e.vocab, tok, /*special=*/false);
+        const size_t n = utf8_complete_len(pending);
+        if (n > 0) {
+            const uint64_t t = now_ns();
+            if (!t_first) t_first = t;
+            t_last = t;
+            text.append(pending, 0, n);
+            pending.erase(0, n);
+        }
+        if (i + 1 == max_new) break;
+        e.decode(&tok, 1, true);
+    }
+    if (!pending.empty()) {
+        const uint64_t t = now_ns();
+        if (!t_first) t_first = t;
+        t_last = t;
+        text += pending;
+    }
+    const uint64_t t_done = now_ns();
+    return {{"t_submit", t_submit},
+            {"t_first_emit", t_first},
+            {"t_last_emit", t_last},
+            {"t_done", t_done},
+            {"stages", {{"features", t_features}, {"encoded", t_features + enc_ns},
+                        {"prefill_done", t_features + enc_ns + dec_ns}, {"first_token", t_first_token}}},
+            {"prefill_wall_ns", t_prefill_done - t_features},
+            {"n_out", out.size()},
+            {"output_ids", out},
+            {"cached_tokens", 0},
+            {"prefilled_tokens", n_prompt},
+            {"n_chunks", nc},
+            {"text", text},
+            {"finish", !out.empty() && llama_vocab_is_eog(e.vocab, out.back()) ? "stop" : "length"}};
 }
 
 static json do_run(Engine & e, const json & q, bool prime) {
@@ -335,6 +513,10 @@ int main(int argc, char ** argv) {
                 break;
             } else if (cmd == "load") {
                 out = do_load(e, q, config, config_dir);
+            } else if (cmd == "ids" && q.contains("audio")) {
+                out = do_audio_ids(e, q);
+            } else if (cmd == "run" && q.contains("audio")) {
+                out = do_audio_run(e, q);
             } else if (cmd == "ids") {
                 out = {{"ids", e.render_ids(q.at("messages"), q.value("kwargs", json::object()),
                                             q.value("add_generation_prompt", true))}};

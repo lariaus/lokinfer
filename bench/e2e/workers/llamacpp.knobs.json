@@ -12,5 +12,10 @@
  "iphone-gpu/llama-3.2-1b-instruct": {"n_ubatch": 512,
        "_why_n_ubatch": "iPhone 18 Pro Max, 1B, n_batch 2048, harness <baselines>/llamacpp-e2e-ios (bench/e2e/iphone_baselines.py --quick): ub 512 / 1024 / 2048 -> prompt-long TTFT 634 / 675 / 682 ms, prompt-xl 3573 / 3710 / 3731 ms, chat-short 45 / 46 / 44 ms; TPOT equal (23.4 ms)"},
  "mac-gpu/llama-3.1-8b-instruct": {"n_ubatch": 512,
-       "_why_n_ubatch": "8B, n_batch 2048: ub 512 / 1024 / 2048 -> prompt-long TTFT 4137 / 6319 (outlier) / 4147 ms, prompt-xl 19669 / 19963 / 20299 ms, TPOT 50.1 / 53.3 / 53.9 ms: 512 (llama.cpp's default) is best or tied"}
+       "_why_n_ubatch": "8B, n_batch 2048: ub 512 / 1024 / 2048 -> prompt-long TTFT 4137 / 6319 (outlier) / 4147 ms, prompt-xl 19669 / 19963 / 20299 ms, TPOT 50.1 / 53.3 / 53.9 ms: 512 (llama.cpp's default) is best or tied"},
+ "mac-gpu/qwen3-asr-1.7b": {"n_ctx": 25600, "n_ubatch": 512,
+       "_why_n_ctx": "clip-20min = 15.6 k audio rows + prompt + 8 tokens/s output (lokinfer's mac-gpu ctx.size)",
+       "_why_n_ubatch": "llama.cpp's default; sweep pending (S7)"},
+ "iphone-gpu/qwen3-asr-1.7b": {"n_ctx": 6656, "n_ubatch": 512,
+       "_why": "the context lokinfer runs the phone scenarios with (clip-5min: 3920 prompt + 941 out); n_ubatch as on the Mac"}
 }

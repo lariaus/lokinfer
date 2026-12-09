@@ -1,0 +1,7 @@
+{
+ "_comment": "mlx-qwen3-asr E2E knobs (bench/e2e/workers/mlx_qwen3_asr_worker.py).",
+ "*": {
+  "async_eval": false,
+  "_why_async_eval": "the released 0.4.4 loop (sync .item() per step); PR #32's async pattern is a sweep candidate (kept only if ids stay equal)"
+ }
+}

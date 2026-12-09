@@ -1,0 +1,9 @@
+{
+ "_comment": "mlx-audio E2E knobs (bench/e2e/workers/mlx_audio_worker.py).",
+ "*": {
+  "model_dir": "{baselines}/models/qwen3-asr-mlx-f16",
+  "_why_model_dir": "the f16 dir in mlx-audio's key layout (lokinfer's f16 values; mlx-community ships bf16 only)",
+  "prefill_step_size": 2048,
+  "_why_prefill_step_size": "the library default"
+ }
+}

@@ -44,6 +44,7 @@ LOAD_PIPELINE = 24  # optional: feature "text_pipeline" (the E2E text pipeline o
 GENERATE = 25
 FREE_PIPELINE = 26
 CANCEL = 27
+STT_STREAM = 28
 PROFILE, TAKE_PROFILE, GPU_INSPECT = 7, 8, 9  # optional: advertised in HELLO's "features"
 MEMORY, RUN2 = 10, 11
 ALLOC_TENSOR, WRITE_TENSOR, READ_TENSOR, FREE_TENSOR = 12, 13, 14, 15  # feature "device_tensors"
@@ -185,7 +186,11 @@ class RemoteDevice:
         attempt = 0
         while True:
             try:
-                s = socket.create_connection((host, port), timeout=timeout)
+                # The TCP handshake gets its own short timeout: the tunnel can come back under a new address, and
+                # a SYN to the dead one otherwise waits the whole `timeout` per attempt (2026-12-08: a 180 s
+                # socket wait made one dead LokiHost park a recorded iPhone session for 14 min).
+                s = socket.create_connection((host, port), timeout=min(timeout, 20.0))
+                s.settimeout(timeout)
                 s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 # Keepalive: a connection whose peer silently vanished (USB link reset: the phone's tunnel comes back
                 # under a new address, the old TCP stream is dead) fails in ~25 s instead of waiting out `timeout`
@@ -361,6 +366,24 @@ class RemoteDevice:
         else:
             req["messages"] = messages
         body = self._call(GENERATE, struct.pack("<I", pipeline_id) + json.dumps(req).encode())
+        return json.loads(body.decode())
+
+    def stt_stream(self, pipeline_id: int, pcm, rate: int = 16000, channels: int = 1, *, speed: float = 1.0,
+                   block_ms: float = 100.0, chunk_s: float = 2.0, unfixed_chunks: int = 2, unfixed_tokens: int = 5,
+                   language: str = "English", context: str = "", max_new_tokens: int = 4096,
+                   keep_token_ids: bool = False, incremental_mel: bool = True, window_reuse: bool = True) -> dict:
+        """S8: one whole real-time stream on the device (feature "stt_stream"; a Qwen3-ASR folder loaded with
+        load_pipeline): the PCM is pushed in block_ms blocks at `speed` x real time (0 = unpaced) through
+        speech::StreamingTranscriber; the reply lists every update with the device's timings (ms, lag_ms...)."""
+        if not self.supports("stt_stream"):
+            raise RuntimeError("the device's server predates STT_STREAM: redeploy it")
+        blob = self.put_blob(np.ascontiguousarray(pcm, dtype=np.float32).tobytes())
+        req = {"blob": blob, "rate": int(rate), "channels": int(channels), "speed": float(speed),
+               "block_ms": float(block_ms), "chunk_s": float(chunk_s), "unfixed_chunks": int(unfixed_chunks),
+               "unfixed_tokens": int(unfixed_tokens), "language": language, "context": context,
+               "max_new_tokens": int(max_new_tokens), "keep_token_ids": keep_token_ids,
+               "incremental_mel": incremental_mel, "window_reuse": window_reuse}
+        body = self._call(STT_STREAM, struct.pack("<I", pipeline_id) + json.dumps(req).encode())
         return json.loads(body.decode())
 
     def send_cancel(self) -> None:

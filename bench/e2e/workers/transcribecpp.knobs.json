@@ -1,0 +1,6 @@
+{
+ "_comment": "transcribe.cpp E2E knobs (bench/e2e/workers/transcribecpp/worker.cpp).",
+ "*": {
+  "_why": "library defaults: f16 KV for F16 weights (kv_type AUTO), flash attention on, n_ctx = the model maximum"
+ }
+}

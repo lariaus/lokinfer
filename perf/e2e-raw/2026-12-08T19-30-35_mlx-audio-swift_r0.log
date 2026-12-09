@@ -1,0 +1,34 @@
+Launched application with lariaus.lokinfer.testhost bundle identifier.
+Waiting for the application to terminate…
+E2E {"version":"mlx-audio-swift 927d4e3 (mlx-swift 0.33.0)","type":"load","load_ms":1750.9737909999999,"weights":"{\"n_tensors\": 707, \"n_f16\": 707, \"n_params\": 2038052480, \"all_f16\": true}","knobs":{}}
+E2E {"type":"ids","ok":true,"scenario":"clip-2s","n":50}
+E2E {"type":"ids","ok":true,"scenario":"clip-5s","n":90}
+E2E {"type":"ids","ok":true,"scenario":"clip-10s","n":149}
+E2E {"type":"ids","ok":true,"scenario":"clip-30s","n":401}
+E2E {"type":"ids","ok":true,"scenario":"clip-2min","n":1473}
+E2E {"type":"ids","ok":true,"scenario":"clip-5min","n":3920}
+E2E {"type":"ids","ok":true,"scenario":"ctx-short","n":225}
+E2E {"type":"ids","ok":true,"scenario":"ctx-long","n":1167}
+E2E {"type":"ids","ok":true,"scenario":"auto-lang","n":146}
+E2E {"type":"ids","ok":true,"scenario":"tts-dictation","n":247}
+E2E {"stages":{"encoded":626578322133500,"prefill_done":626578418168458,"first_token":626578418168458,"features":626578265998541},"t_done":626578656520875,"prefilled_tokens":50,"cached_tokens":0,"t_submit":626578262088458,"t_last_emit":626578656486625,"n_out":8,"output_ids":[3983,279,803,10667,30414,1030,1221,13],"text":"But the more forgetfulness had then.","type":"warmup","finish":"length","t_first_emit":626578418218291,"rep":0,"scenario":"clip-2s"}
+E2E {"stages":{"prefill_done":626578797226708,"encoded":626578712064458,"first_token":626578797226708,"features":626578657759833},"t_done":626579033519833,"prefilled_tokens":90,"cached_tokens":0,"t_submit":626578656640208,"t_last_emit":626579033424625,"n_out":8,"output_ids":[88634,769,323,28003,19353,2627,504,11629],"text":"Kenneth and Beth refrained from telling","type":"warmup","finish":"length","t_first_emit":626578797241125,"rep":1,"scenario":"clip-5s"}
+E2E {"stages":{"features":626579038170541,"encoded":626579142681416,"prefill_done":626579256490291,"first_token":626579256490291},"t_done":626579491477333,"prefilled_tokens":149,"cached_tokens":0,"t_submit":626579033933791,"t_last_emit":626579491444375,"n_out":8,"output_ids":[26733,14989,1119,9343,369,419,20179,323],"text":"Though thrown into prison for this enterprise and","type":"warmup","finish":"length","t_first_emit":626579256494791,"rep":2,"scenario":"clip-10s"}
+E2E {"stages":{"features":626579493725791,"first_token":626579866976875,"encoded":626579661047333,"prefill_done":626579866976875},"t_done":626580103287541,"prefilled_tokens":401,"cached_tokens":0,"t_submit":626579491864000,"t_last_emit":626580103190291,"n_out":8,"output_ids":[785,6358,315,6540,686,47578,601,3080],"text":"The analysis of knowledge will occupy us until","type":"warmup","finish":"length","t_first_emit":626579866985458,"rep":3,"scenario":"clip-30s"}
+App terminated due to signal 9.
+# records read from the device file: 15 lines (15 came through the console)
+E2E {"version":"mlx-audio-swift 927d4e3 (mlx-swift 0.33.0)","type":"load","load_ms":1750.9737909999999,"weights":"{\"n_tensors\": 707, \"n_f16\": 707, \"n_params\": 2038052480, \"all_f16\": true}","knobs":{}}
+E2E {"type":"ids","ok":true,"scenario":"clip-2s","n":50}
+E2E {"type":"ids","ok":true,"scenario":"clip-5s","n":90}
+E2E {"type":"ids","ok":true,"scenario":"clip-10s","n":149}
+E2E {"type":"ids","ok":true,"scenario":"clip-30s","n":401}
+E2E {"type":"ids","ok":true,"scenario":"clip-2min","n":1473}
+E2E {"type":"ids","ok":true,"scenario":"clip-5min","n":3920}
+E2E {"type":"ids","ok":true,"scenario":"ctx-short","n":225}
+E2E {"type":"ids","ok":true,"scenario":"ctx-long","n":1167}
+E2E {"type":"ids","ok":true,"scenario":"auto-lang","n":146}
+E2E {"type":"ids","ok":true,"scenario":"tts-dictation","n":247}
+E2E {"stages":{"encoded":626578322133500,"prefill_done":626578418168458,"first_token":626578418168458,"features":626578265998541},"t_done":626578656520875,"prefilled_tokens":50,"cached_tokens":0,"t_submit":626578262088458,"t_last_emit":626578656486625,"n_out":8,"output_ids":[3983,279,803,10667,30414,1030,1221,13],"text":"But the more forgetfulness had then.","type":"warmup","finish":"length","t_first_emit":626578418218291,"rep":0,"scenario":"clip-2s"}
+E2E {"stages":{"prefill_done":626578797226708,"encoded":626578712064458,"first_token":626578797226708,"features":626578657759833},"t_done":626579033519833,"prefilled_tokens":90,"cached_tokens":0,"t_submit":626578656640208,"t_last_emit":626579033424625,"n_out":8,"output_ids":[88634,769,323,28003,19353,2627,504,11629],"text":"Kenneth and Beth refrained from telling","type":"warmup","finish":"length","t_first_emit":626578797241125,"rep":1,"scenario":"clip-5s"}
+E2E {"stages":{"features":626579038170541,"encoded":626579142681416,"prefill_done":626579256490291,"first_token":626579256490291},"t_done":626579491477333,"prefilled_tokens":149,"cached_tokens":0,"t_submit":626579033933791,"t_last_emit":626579491444375,"n_out":8,"output_ids":[26733,14989,1119,9343,369,419,20179,323],"text":"Though thrown into prison for this enterprise and","type":"warmup","finish":"length","t_first_emit":626579256494791,"rep":2,"scenario":"clip-10s"}
+E2E {"stages":{"features":626579493725791,"first_token":626579866976875,"encoded":626579661047333,"prefill_done":626579866976875},"t_done":626580103287541,"prefilled_tokens":401,"cached_tokens":0,"t_submit":626579491864000,"t_last_emit":626580103190291,"n_out":8,"output_ids":[785,6358,315,6540,686,47578,601,3080],"text":"The analysis of knowledge will occupy us until","type":"warmup","finish":"length","t_first_emit":626579866985458,"rep":3,"scenario":"clip-30s"}

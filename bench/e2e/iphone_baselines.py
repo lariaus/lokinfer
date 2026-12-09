@@ -55,7 +55,12 @@ APPS = {
         "flag": "--llama-e2e",
         "models": {"llama-3.2-1b-instruct": {
             "model_arg": "llama3", "model_file": "Llama-3.2-1B-Instruct-f16.gguf",
-            "files": {"llama3/Llama-3.2-1B-Instruct-f16.gguf": "models/llama3/Llama-3.2-1B-Instruct-f16.gguf"}}},
+            "files": {"llama3/Llama-3.2-1B-Instruct-f16.gguf": "models/llama3/Llama-3.2-1B-Instruct-f16.gguf"}},
+            "qwen3-asr-1.7b": {  # S7: libmtmd audio path in the harness (core/e2e_llama.cpp), F16 GGUF + F16 mmproj
+                "model_arg": "qwen3asr", "model_file": "Qwen3-ASR-1.7B-F16.gguf",
+                "mmproj_file": "mmproj-Qwen3-ASR-1.7B-F16.gguf",
+                "files": {"qwen3asr/Qwen3-ASR-1.7B-F16.gguf": "models/qwen3-asr/Qwen3-ASR-1.7B-F16.gguf",
+                          "qwen3asr/mmproj-Qwen3-ASR-1.7B-F16.gguf": "models/qwen3-asr/mmproj-Qwen3-ASR-1.7B-F16.gguf"}}},
         "knobs": {"n_gpu_layers": 999, "n_ctx": 8448, "n_batch": 2048, "n_ubatch": 512, "flash_attn": "on"},  # defaults; workers/llamacpp.knobs.json wins
     },
     "mlx-swift": {
@@ -68,6 +73,29 @@ APPS = {
                                 "model.safetensors.index.json", "tokenizer.json", "tokenizer_config.json",
                                 "chat_template.jinja")}}},
         "knobs": {"prefill_step_size": 512, "prefill_chunking": "balanced"},
+    },
+    # transcribe.cpp (S7): <baselines>/transcribecpp-e2e-ios (core/e2e_transcribe.cpp = the Mac worker's transcribe_run
+    # request in this plan protocol; static iOS libs of the same pinned, trace-patched checkout); its own F16 GGUF
+    # (handy-computer/Qwen3-ASR-1.7B-gguf, the Mac rows' file, linked under <baselines>/models/qwen3-asr-transcribecpp).
+    # Run it on the <= 17.6 s scenarios only (full-attention encoder: longer clips fail the ids gate on the Mac too).
+    "transcribecpp": {
+        "project": "transcribecpp-e2e-ios", "app": "build/dd/Build/Products/Release-iphoneos/TranscribeE2E.app",
+        "flag": "--transcribe-e2e",
+        "models": {"qwen3-asr-1.7b": {
+            "model_arg": "qwen3asr-tcpp", "model_file": "Qwen3-ASR-1.7B-F16.gguf",
+            "files": {"qwen3asr-tcpp/Qwen3-ASR-1.7B-F16.gguf": "models/qwen3-asr-transcribecpp/Qwen3-ASR-1.7B-F16.gguf"}}},
+        "knobs": {},
+    },
+    # Audio models (Qwen3-ASR E2E plan S7): the harness <baselines>/qwen3asr-mlx-swift in --asr-e2e plan mode
+    # (App/E2EWorker.swift: mlx-audio-swift's generateSingleChunk steps with stamps); f16 weights = lokinfer's values.
+    "mlx-audio-swift": {
+        "project": "qwen3asr-mlx-swift", "app": "build/dd/Build/Products/Release-iphoneos/MlxQwen3Asr.app",
+        "flag": "--asr-e2e",
+        "models": {"qwen3-asr-1.7b": {
+            "model_arg": "qwen3asr-mlx", "model_file": "model.safetensors",
+            "files": {f"qwen3asr-mlx/{f}": f"models/qwen3-asr-mlx-f16/{f}"
+                      for f in ("config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json")}}},
+        "knobs": {},
     },
 }
 
@@ -98,6 +126,13 @@ def engine_version(engine: str, base: Path) -> str:
     if engine == "llamacpp":
         pin = (base / "llama.cpp-e2e" / "LOKINFER_PIN.txt").read_text().split()
         return f"llama.cpp {pin[2]} ({pin[4][:8]})"  # "llama.cpp release bNNNNN commit <sha> ..."
+    if engine == "transcribecpp":
+        pin = (base / "transcribe.cpp" / "LOKINFER_PIN.txt").read_text().split()
+        return f"transcribe.cpp {pin[3]} (lk-trace patch)"  # "transcribe.cpp main commit <sha> ..."
+    if engine == "mlx-audio-swift":
+        import re
+        sha = re.search(r"\b[0-9a-f]{40}\b", (base / "mlx-audio-swift" / "LOKINFER_PIN.txt").read_text())
+        return f"mlx-audio-swift {sha.group(0)[:7] if sha else '?'} (mlx-swift 0.33.0)"
     ws = base / APPS[engine]["project"] / "build" / "spm" / "workspace-state.json"
     deps = {d["packageRef"]["identity"]: d["state"].get("checkoutState", {}).get("version")
             for d in json.loads(ws.read_text())["object"]["dependencies"]}
@@ -168,11 +203,21 @@ class Phone:
                "--terminate-existing", self.bundle, "--", *args]
         t_end = time.time() + timeout
         with open(log, "w") as lf:
+          for attempt in range(3):
+            # 2026-12-09: cold console launches failed CoreDeviceError 10002 "Invalid argument" 3 blocks in a row
+            # (a record aborted); a plain launch (no --console) first is the known kick, then the console launch.
+            if attempt:
+                print(f"  console launch failed (10002); plain-launch kick, retry {attempt}", flush=True)
+                self.dc("device", "process", "launch", "--device", self.udid, self.bundle, check=False, timeout=120)
+                time.sleep(5)
             p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+            events, cold = 0, False
             try:
                 for line in p.stdout:
                     lf.write(line)
                     lf.flush()
+                    cold |= "error 10002" in line
+                    events += line.startswith("E2E ")
                     if line.startswith("E2E "):
                         try:
                             yield json.loads(line[4:])
@@ -184,14 +229,34 @@ class Phone:
                 if p.poll() is None:
                     p.kill()
                 p.wait()
+            if not (cold and events == 0):
+                return
+
+
+def copy_audio(phone: "Phone", scen: list[dict]):
+    """Audio scenarios: their raw 16 kHz f32 PCM to Documents/baselines/e2e-audio/<sha>.f32 (once; read untimed)."""
+    from bench.e2e import scenarios as S
+    have = None
+    for s in scen:
+        if s.get("kind") != "audio":
+            continue
+        local = Path(s["_audio_path"])
+        s["audio"] = f"e2e-audio/{local.name}"
+        have = phone.files("e2e-audio") if have is None else have
+        if local.name not in have:
+            print(f"  copying {local.name} -> phone e2e-audio/", flush=True)
+            phone.copy(local, s["audio"])
+            have.add(local.name)
 
 
 def plan_for(engine: str, model: str, scen: list[dict], repeats: int, knobs: dict, version: str,
              hash_weights: bool) -> dict:
-    keep = ("id", "isl", "osl", "messages", "kwargs", "prompt_ids", "history_ids", "expected_cached")
+    keep = ("id", "isl", "osl", "messages", "kwargs", "prompt_ids", "history_ids", "expected_cached",
+            "audio", "assistant_prefix", "max_new", "seconds", "kind")  # audio: the phone path of its f32 PCM
     return {"engine": engine, "version": version, "model": model, "knobs": knobs, "repeats": repeats,
             "warmup": True, "check_ids": True, "hash_weights": hash_weights,
             "model_file": APPS[engine]["models"][model].get("model_file", ""),
+            "mmproj_file": APPS[engine]["models"][model].get("mmproj_file", ""),
             "scenarios": [{k: s[k] for k in keep if k in s} for s in scen]}
 
 
@@ -206,7 +271,8 @@ def app_block(phone: Phone, engine: str, model: str, scen, repeats, base: Path, 
         sub, name = dst.rsplit("/", 1)
         if name not in phone.files(sub):
             print(f"  copying {src} -> phone {dst}", flush=True)
-            phone.copy(base / src, dst)
+            phone.copy((base / src).resolve(), dst)  # a symlink (e.g. into the HF cache): copy its target
+    copy_audio(phone, scen)
     plan = plan_for(engine, model, scen, repeats, knobs, version, hash_weights)
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
         json.dump(plan, f)
@@ -260,11 +326,20 @@ def lokinfer_block(phone: Phone, model: str, scen, repeats):
         phone.deploy_host()
     # 180 s per socket wait (2026-12-01: a silently dropped USB tunnel left recv() blocked; a scenario takes <= ~25 s,
     # the cached model load a few s): the timeout raises and the block is redone
-    dev = RemoteDevice.connect(f"{phone.udid}.coredevice.local", timeout=180.0)
+    try:
+        dev = RemoteDevice.connect(f"{phone.udid}.coredevice.local", timeout=180.0, retries=6)
+    except Exception as e:  # noqa: BLE001 - 2026-12-08: LokiHost got SIGTERM during a thermal cool-down (and its
+        # watchdog stopped): nothing listened and the block waited. Redeploy the host once, then connect again.
+        print(f"  LokiHost unreachable ({e}): redeploying", flush=True)
+        phone.deploy_host()
+        dev = RemoteDevice.connect(f"{phone.udid}.coredevice.local", timeout=180.0)
     w = R.DeviceLokinfer(dev)
     try:
         info = w.call(cmd="load", model=model, knobs=R.knobs_for("lokinfer", model, DEVICE))
         yield {"type": "load", **info}
+        if any(s.get("kind") == "audio" for s in scen):
+            yield from lokinfer_audio(w, dev, scen, repeats)
+            return
         for s in scen:
             ids = w.call(cmd="ids", messages=s["messages"], kwargs=s["kwargs"])["ids"]
             yield {"type": "ids", "scenario": s["id"], "ok": ids == s["prompt_ids"], "n": len(ids)}
@@ -296,6 +371,29 @@ def lokinfer_block(phone: Phone, model: str, scen, repeats):
                 f()
             except Exception:  # noqa: BLE001
                 pass
+
+
+def lokinfer_audio(w, dev, scen, repeats):
+    """Audio scenarios through LokiHost (GENERATE with the PCM blob): the apps' plan protocol."""
+    def run(s, max_new):
+        return w.call(cmd="run", audio=s["_audio_path"], messages=s["messages"], assistant_prefix=s["assistant_prefix"],
+                      max_new=max_new, cold=True)
+    for s in scen:
+        ids = w.call(cmd="ids", audio=s["_audio_path"], messages=s["messages"], assistant_prefix=s["assistant_prefix"])["ids"]
+        yield {"type": "ids", "scenario": s["id"], "ok": ids == s["prompt_ids"], "n": len(ids)}
+    w0, n = time.perf_counter(), 0
+    for s in scen:
+        yield {"type": "warmup", "scenario": s["id"], "rep": n, **run(s, 8)}
+        n += 1
+    short = min(scen, key=lambda s: s["seconds"])
+    while n < 3 or time.perf_counter() - w0 < 1.0:
+        yield {"type": "warmup", "scenario": short["id"], "rep": n, **run(short, short["max_new"])}
+        n += 1
+    for s in scen:
+        for rep in range(repeats if s["seconds"] <= 300 else 1):
+            yield {"type": "run", "scenario": s["id"], "rep": rep, "state": {"thermal": dev.state().get("thermal")},
+                   **run(s, s["max_new"])}
+    yield {"type": "done"}
 
 
 def latest_ref(model: str) -> dict:
@@ -355,6 +453,9 @@ def main():
             print(f"re-exported {a.model} (current runtime options)", flush=True)
     scen = [s for s in S.load(a.model) if (not a.scenarios or s["id"] in a.scenarios.split(","))
             and (s["devices"] == "all" or DEVICE in s["devices"])]
+    for s in scen:
+        if s.get("kind") == "audio":
+            s["_audio_path"] = str(S.audio_file(a.model, s))
     base = Path(lk("baselines_dir")).expanduser()
     want_sha = {e: {dst.rsplit("/", 1)[1]: sha256(base / src) for dst, src in APPS[e]["models"][a.model]["files"].items()
                     if src.endswith((".gguf", ".safetensors"))} for e in engines if e != "lokinfer"}
@@ -385,11 +486,44 @@ def main():
                         bad_weights[eng] = f"weights sha256 on the phone {got} != local {want_sha[eng]}"
                     print(f"  weights sha256 {'OK' if eng not in bad_weights else 'MISMATCH'} "
                           f"({ev.get('hash_ms', 0):.0f} ms)", flush=True)
+                elif rnd == 0 and eng != "lokinfer":  # 2026-12-09: an app without hashing skipped assertion 6 silently
+                    bad_weights[eng] = "the device sent no weights sha256 (assertion 6 not checked)"
+                    print("  weights sha256 MISSING", flush=True)
             elif t == "ids":
                 ok = ev["ok"] and ev.get("prime_ok", True)
                 if not ok:
                     bad_ids[(eng, ev["scenario"])] = ev
                 print(f"  ids {ev['scenario']}: {'OK' if ok else 'DIFFER ' + json.dumps(ev)}", flush=True)
+            elif t == "run" and next(x for x in scen if x["id"] == ev["scenario"]).get("kind") == "audio":
+                s = next(x for x in scen if x["id"] == ev["scenario"])
+                problems, div = R.audio_problems(s, ev)
+                if (eng, s["id"]) in bad_ids:
+                    problems.append("prompt ids differ from the scenario")
+                if eng in bad_weights:
+                    problems.append(bad_weights[eng])
+                ttft, tpot, final, rtfx, stages = R.audio_metrics(s, ev)
+                rec = {"session": session, "model": a.model, "device": DEVICE, "engine": eng,
+                       "version": meta.get(eng, {}).get("version"), "scenario": s["id"], "round": rnd,
+                       "rep": ev["rep"], "ttft_ms": ttft, "tpot_ms": tpot, "final_ms": final, "rtfx": rtfx,
+                       "stages_ms": stages, "n_out": ev["n_out"], "first_divergence": div, "problems": problems,
+                       "text": ev.get("text"), "state": ev.get("state")}
+                raw.write(json.dumps(rec) + "\n")
+                raw.flush()
+                n_run += 1
+                d = data.setdefault((eng, s["id"]), {k: [[] for _ in range(a.rounds)] for k in
+                                                     ("ttft", "tpot", "final", "rtfx", "front_end", "encoder", "prefill")}
+                                     | {"problems": [], "div": []})
+                if problems:
+                    d["problems"] += problems
+                    print(f"  {eng} {s['id']}: REJECTED ({'; '.join(problems)})", flush=True)
+                    continue
+                for k, v in (("ttft", ttft), ("tpot", tpot), ("final", final), ("rtfx", rtfx), *stages.items()):
+                    if v is not None:
+                        d[k][rnd].append(v)
+                d["div"].append(div)
+                print(f"  {eng:15s} {s['id']:14s} rep {ev['rep']} TTFT {ttft:8.1f} ms  TPOT {tpot or float('nan'):6.2f} ms"
+                      f"  final {final:8.1f} ms  RTFx {rtfx:5.1f}  thermal {(ev.get('state') or {}).get('thermal')}",
+                      flush=True)
             elif t == "run":
                 s = next(x for x in scen if x["id"] == ev["scenario"])
                 warm = "history_ids" in s
@@ -468,8 +602,9 @@ def main():
                         print(f"  {eng}: {e}; redoing this block", flush=True)
                         for (e2, _), d in data.items():
                             if e2 == eng:
-                                d["ttft"][rnd].clear()
-                                d["tpot"][rnd].clear()
+                                for k in ("ttft", "tpot", "final", "rtfx", "front_end", "encoder", "prefill"):
+                                    if k in d:
+                                        d[k][rnd].clear()
                         # 2026-12-01 root cause of the failed-launch streaks: stale Mac CoreDeviceService -> reset it
                         subprocess.run(["pkill", "-f", "CoreDeviceService.xpc"], capture_output=True)
                         time.sleep(3)
@@ -498,6 +633,11 @@ def main():
         row = {"section": "e2e", "model": R.MODEL_NAMES.get(a.model, a.model), "model_id": a.model,
                "device": R.DEVICE_NAMES[DEVICE], "case": sid, "impl": eng, "unit": "ms",
                "ttft": R.summarize(d["ttft"]), "tpot": R.summarize(d["tpot"]), "isl": s["isl"], "osl": s["osl"],
+               **({"kind": "audio", "audio_seconds": s["seconds"], "final": R.summarize(d["final"]),
+                   "rtfx": R.summarize(d["rtfx"]),
+                   "stages_ms": {k: R.statistics.median([x for v in d[k] for x in v])
+                                 for k in ("front_end", "encoder", "prefill") if any(d[k])}}
+                  if s.get("kind") == "audio" else {}),
                "problems": sorted(set(d["problems"])),
                "first_divergence_index": min((x for x in d["div"] if x is not None), default=None),
                "engine_version": m.get("version"), "knobs": m.get("knobs"), "rounds": a.rounds,

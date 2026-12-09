@@ -13,3 +13,5 @@ Per-step passes:
 
 - [s3-pipeline.md](s3-pipeline.md) (S3): audio in a text pipeline (vLLM processors, llama.cpp mtmd, HF Qwen3-ASR).
 - [s4-transcribe-cli.md](s4-transcribe-cli.md) (S4): transcription CLI conventions (whisper.cpp, OpenAI, mlx, qwen-asr).
+- [s5-tests.md](s5-tests.md) (S5): ASR correctness testing.
+- [s7-bench.md](s7-bench.md) (S7): per-adapter benchmark research and decisions.
