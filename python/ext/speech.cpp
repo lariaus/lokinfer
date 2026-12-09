@@ -45,6 +45,20 @@ T take(Expected<T> e) {
   return e.take();
 }
 
+// The pipeline keeps one Resampler per rate (audio::toModelInput); the bindings do the same, so a timed call measures
+// the resampling and not the filter build (2.7 ms at 44.1 kHz), like torchaudio.transforms.Resample's cached kernel.
+std::shared_ptr<const audio::Resampler> cachedResampler(int fromRate, int toRate) {
+  static std::mutex mu;
+  static std::map<std::pair<int, int>, std::shared_ptr<const audio::Resampler>> cache;
+  std::lock_guard<std::mutex> lock(mu);
+  auto it = cache.find({fromRate, toRate});
+  if (it == cache.end()) {
+    if (cache.size() >= 8) cache.clear();  // odd rates can hold tens of MB of taps each
+    it = cache.emplace(std::make_pair(fromRate, toRate), take(audio::Resampler::create(fromRate, toRate))).first;
+  }
+  return it->second;
+}
+
 nb::tuple wavTuple(speech::Wav w) {
   const size_t frames = w.frames();
   const size_t ch = static_cast<size_t>(w.channels);
@@ -71,7 +85,7 @@ void bindSpeech(nb::module_& parent) {
   }, "interleaved float32 PCM -> mean of the channels");
 
   m.def("resample", [](F32In x, int fromRate, int toRate) {
-    auto r = take(speech::Resampler::create(fromRate, toRate));
+    auto r = cachedResampler(fromRate, toRate);
     auto v = r->process(x.data(), x.size());
     const size_t n = v.size();
     return toNumpy(std::move(v), {n});
@@ -176,7 +190,7 @@ void bindSpeech(nb::module_& parent) {
                                                               static_cast<size_t>(P)}));
   }, nb::arg("x"), nb::arg("push") = 1600, nb::arg("every") = 32000, nb::arg("spec") = "{}");
   a.def("resample_stream", [](F32In x, int fromRate, int toRate, const std::vector<size_t>& pushes) {
-    audio::ResamplerStream rs(take(audio::Resampler::create(fromRate, toRate)));
+    audio::ResamplerStream rs(cachedResampler(fromRate, toRate));
     std::vector<float> out;
     size_t at = 0;
     for (size_t n : pushes) {

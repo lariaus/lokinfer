@@ -2183,3 +2183,5 @@ Night (phone back, autonomous):
 - 2026-12-09 03:34 S10 prep (scratch only): resampler prototype: strided 2 x sgemm 44.1k 2 s 0.052 ms (x66 vs ours, 5x under torchaudio); NEON f32 for new = 1 ratios (48k x5). Integration held until S9 is confirmed.
 - 2026-12-09 03:38 S7 component bench fix: log-mel bindings rebuilt the extractor tables per call (the pipeline does it once): cached; 2 s 0.74 -> 0.157 ms on 1 thread; mel rows re-running (1 + 8 threads).
 - 2026-12-09 03:45 S7 log-mel rows re-measured with the cached extractor: 1 thread #1 at every length (1.8-1.9x); 8 threads #1 at 2 s / 30 s, loses 5 / 20 min (single-threaded mel -> S10).
+- 2026-12-09 03:47 S7 resampler bindings cached the filter per rate (it was built per call: 2.7 ms at 44.1 kHz); 44.1k 2 s 4.56 -> 2.0 ms (real loss remains); resample rows re-running.
+- 2026-12-09 04:07 S7 resampler rows re-measured with the cached filter: 48 kHz #1 everywhere; 44.1 kHz loses 2 s / 30 s (1 thread) and up to 5 min (8 threads) -> S10.

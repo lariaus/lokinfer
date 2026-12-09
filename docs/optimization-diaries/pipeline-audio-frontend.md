@@ -54,3 +54,9 @@ recipe) / rtol 1e-4 (6 other recipes). Batch log-mel on the M2 Max: 10 s 1.25 ms
 - Fix: the bindings cache the extractor per spec string. Re-measured: 1 thread #1 at every length (2 s 0.158 vs
   0.304 ms, 20 min 79.6 vs 144.0 ms); 8 threads #1 at 2 s / 30 s, loses 5 min (19.5 vs 16.7) and 20 min (79.7 vs
   63.7): ours runs one thread. Lesson: check a component row's fixed cost against a near-empty input first.
+
+## 2026-12-09 04:08: S7 resampler bench artifact (fixed)
+- Same pattern as the log-mel row: the resample / resample_stream bindings built the kaiser filter per call (44.1 kHz:
+  160 phases x 815 taps of Bessel evaluations, 2.7 ms); the pipeline caches it per rate. Bindings now cache per
+  (from, to). 44.1k 2 s 4.68 -> 1.91 ms. 48 kHz #1 everywhere; 44.1 kHz still loses 2 s / 30 s (1 thread) and up to
+  5 min (8 threads) to torchaudio.Resample: real, S10 (the strided-sgemm prototype above).

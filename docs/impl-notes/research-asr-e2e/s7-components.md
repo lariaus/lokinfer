@@ -65,14 +65,14 @@ references were not run (linear in length, > 1 h single-thread: the clip-5min ro
 | log-mel | clip-30s | lokinfer 1.809 | torchaudio 3.406 | #1 |
 | log-mel | clip-5min | lokinfer 19.264 | torchaudio 36.556 | #1 |
 | log-mel | clip-20min | lokinfer 79.563 | torchaudio 143.975 | #1 |
-| resample | clip-2s@48000 | lokinfer 2.061 | torchaudio.Resample 14.462 | #1 |
-| resample | clip-30s@48000 | lokinfer 7.837 | torchaudio.Resample 192.477 | #1 |
-| resample | clip-5min@48000 | lokinfer 67.495 | torchaudio.functional 2481.088 | #1 |
-| resample | clip-20min@48000 | lokinfer 265.958 | - 0.000 | #1 |
-| resample | clip-2s@44100 | lokinfer 4.681 | torchaudio.Resample 0.254 | LOSS |
-| resample | clip-30s@44100 | lokinfer 10.600 | torchaudio.Resample 3.884 | LOSS |
-| resample | clip-5min@44100 | lokinfer 65.848 | torchaudio.Resample 91.781 | #1 |
-| resample | clip-20min@44100 | lokinfer 252.222 | - 0.000 | #1 |
+| resample | clip-2s@48000 | lokinfer 2.048 | torchaudio.Resample 14.381 | #1 |
+| resample | clip-30s@48000 | lokinfer 7.823 | torchaudio.functional 193.823 | #1 |
+| resample | clip-5min@48000 | lokinfer 66.968 | torchaudio.Resample 2514.233 | #1 |
+| resample | clip-20min@48000 | lokinfer 266.099 | - (not run) | #1 |
+| resample | clip-2s@44100 | lokinfer 1.906 | torchaudio.Resample 0.254 | LOSS |
+| resample | clip-30s@44100 | lokinfer 7.219 | torchaudio.Resample 4.052 | LOSS |
+| resample | clip-5min@44100 | lokinfer 61.810 | torchaudio.Resample 89.771 | #1 |
+| resample | clip-20min@44100 | lokinfer 245.433 | - (not run) | #1 |
 | detokenizer | clip-5min | lokinfer StreamDecoder 0.057 | tokenizers DecodeStream 0.703 | #1 |
 | detokenizer | clip-20min | lokinfer StreamDecoder 0.259 | tokenizers DecodeStream 2.976 | #1 |
 | detokenizer | 32k | lokinfer StreamDecoder 2.127 | tokenizers DecodeStream 24.503 | #1 |
@@ -86,14 +86,14 @@ P-cores (8 threads):
 | log-mel | clip-30s | lokinfer 1.843 | torchaudio 2.061 | #1 |
 | log-mel | clip-5min | lokinfer 19.509 | torchaudio 16.657 | LOSS |
 | log-mel | clip-20min | lokinfer 79.681 | torchaudio 63.683 | LOSS |
-| resample | clip-2s@48000 | lokinfer 2.069 | torchaudio.Resample 3.546 | #1 |
-| resample | clip-30s@48000 | lokinfer 7.842 | torchaudio.Resample 56.199 | #1 |
-| resample | clip-5min@48000 | lokinfer 66.876 | torchaudio.Resample 783.703 | #1 |
-| resample | clip-20min@48000 | lokinfer 268.463 | - 0.000 | #1 |
-| resample | clip-2s@44100 | lokinfer 4.676 | torchaudio.Resample 0.305 | LOSS |
-| resample | clip-30s@44100 | lokinfer 10.559 | torchaudio.Resample 1.448 | LOSS |
-| resample | clip-5min@44100 | lokinfer 65.576 | torchaudio.Resample 19.517 | LOSS |
-| resample | clip-20min@44100 | lokinfer 250.239 | - 0.000 | #1 |
+| resample | clip-2s@48000 | lokinfer 2.042 | torchaudio.Resample 3.532 | #1 |
+| resample | clip-30s@48000 | lokinfer 7.811 | torchaudio.functional 47.694 | #1 |
+| resample | clip-5min@48000 | lokinfer 66.955 | torchaudio.functional 788.662 | #1 |
+| resample | clip-20min@48000 | lokinfer 265.497 | - (not run) | #1 |
+| resample | clip-2s@44100 | lokinfer 1.927 | torchaudio.Resample 0.308 | LOSS |
+| resample | clip-30s@44100 | lokinfer 7.280 | torchaudio.Resample 1.445 | LOSS |
+| resample | clip-5min@44100 | lokinfer 62.276 | torchaudio.Resample 20.862 | LOSS |
+| resample | clip-20min@44100 | lokinfer 246.796 | - (not run) | #1 |
 | detokenizer | clip-5min | lokinfer StreamDecoder 0.058 | tokenizers DecodeStream 0.711 | #1 |
 | detokenizer | clip-20min | lokinfer StreamDecoder 0.261 | tokenizers DecodeStream 2.996 | #1 |
 | detokenizer | 32k | lokinfer StreamDecoder 2.128 | tokenizers DecodeStream 24.674 | #1 |
@@ -102,6 +102,8 @@ P-cores (8 threads):
 Log-mel rows re-measured 2026-12-09 03:45: the clip-2s "fixed per-call cost" was the bench binding rebuilding the extractor
 tables (f64 DFT basis) and parsing the spec on every call; the pipeline builds them once at load, like torchaudio's
 module. The bindings now cache the extractor per spec (python/ext/speech.cpp), so the rows time the features only.
+Resampler rows re-measured 2026-12-09 04:07: same artifact, the bindings built the kaiser filter per call (44.1 kHz: 2.7 ms);
+now cached per rate as the pipeline does (44.1k 2 s 4.68 -> 1.91 ms; real loss to torchaudio.Resample remains).
 
 Losers -> S10 leads: log-mel is single-threaded (8 threads: torchaudio wins 5 min and 20 min by 1.2-1.25x);
 resampler at 44.1 kHz (torchaudio.Resample: conv1d with the cached kernel, stride = orig; scratch prototype of 2
