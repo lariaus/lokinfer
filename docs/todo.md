@@ -974,6 +974,10 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
         - Search online first: MLX Swift kernel timing on iOS (MTLCommandBuffer GPU times), our iPhone playbook (one phone job at a time, run_in_background, devicectl console)
       - 2026-12-09 22:08 emb 87 / 87 after the vectorized gather (1167 0.333, 1872 0.865, 2048 0.461): 761 / 793 by the scorer (759 confirmed: decode 1@64 / 1@256 pending the long-sample rerun); kernel fixes committed 7a1155c
       - 2026-12-09 22:14 decode GEMVs: f16.gemv_nk ks4x4v8 set (qkv 1 row 0.624, gate|up 0.815, o 0.870, down 0.828 kernel / kernel); decode attention <= 1024 keys wins on long samples (0.53-0.78)
+      - 2026-12-09 22:16 cert head: fused norm + cert 1.099, cert 1.05-1.22 on real rows; queued cert_dense (Llama's Mac finding) then the dense head x lm_head_ks 4x2 / 8x1 / 4x4 / 8x2 (cert_dense2.sh)
+      - 2026-12-09 22:25 prefill attention: tuned g2 packed kernels win 150-1167 rows (0.84-0.95 kernel / kernel); tiered f16.attn_own rule set; all 87 prefill cells rerun under it (queued)
+      - [ ] encoder window attention 3902 (1.010, self-check 0.29): verify first (median pass); if real: single-pass window kernel or RB = 2 (research 22:35; attention is ~11 % of the pair at 3902)
+      - 2026-12-09 22:39 784 / 793: LM attention 95 / 95 under the tiered rule (24 flipped); 9 left
       - [ ] 2026-12-09 21:20 fix the 47 losers by group: Llama-vs-Qwen option diff candidates + staged kernels, one multi-arm recording per group (ARMS mode), kernel patches applied between recordings (emb vectorized staged)
         - Search online first: done for attention (19:35) and GEMM tiles (research agents); emb / addpos: MLX gather / binary vectorized loads
       - [ ] staged (apply after the sweep: scratchpad patch2/apply_and_rerun.sh): addpos vectorized 8 halves / thread (loser 1.2-3.2x at 30-1200 chunks: scalar kernel ~106 GB/s); Qwen decode attention one split -> direct write, no combine dispatch (loser 1@64 1.51, 1@256 1.32; Llama's rope_kv op already does it)

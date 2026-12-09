@@ -3,8 +3,8 @@
  "mac-gpu": {
   "f16.swiglu_il": "64x64x32_2x2",
   "_why_f16.swiglu_il": "2026-12-09 (S10 L1 Mac): Qwen still ran the two-loop fused gate|up kernel (A read twice) above its 160-row split; gate|up lost at 1872 / 2048 rows (1.017 / 1.008 vs MLX). Llama's interleaved loader (one accumulator set, A read once; models/llama3 _why_f16.swiglu_il) moved Llama 2048 rows 1.013 -> 0.958. Same LM width (N 2 x 6144 vs 2 x 14336, K 2048 vs 4096). Scored by the L1 sweep (bench/l1/run_cells.py).",
-  "f16.attn_own": "keys<=128:rep3; *:rep2mh",
-  "_why_f16.attn_own": "2026-12-09 (S10 L1 Mac; Qwen LM 16 q / 8 kv heads: GQA-generic own kernels reachable via the per-variant gate). LM attention op chained vs mlx-qwen3-asr (ab_gpu_time.py lmattn, trace/trace): rep3 44@0 0.733, 104@0 0.574 (clean); rep2mh 247@0 0.914, 401@0 0.972, 1167@0 0.983, 2048@0 0.485, 131@1465 1.036; rep2hlv / rep2sf / rep4 behind.",
+  "f16.attn_own": "keys<=128:rep2mh; keys<=230:g2_sg4_lzflfhv; keys<=420:g2_sg8_lzflfhv; keys<=1536:g2_sg4_lzflfhv; *:rep2mh",
+  "_why_f16.attn_own": "2026-12-09 22:25 (S10 L1 Mac; Qwen LM 16 q / 8 kv heads): the GQA-packed kernel tuned for ratio 2 (g2_sg4 / g2_sg8 _lzflfhv: one K / V tile load serves 2 heads x 32 / 16 tokens, lazy rescale, float fragments, longest-first, hardware V loads, division-free kv head) vs rep2mh (MLX steel replica, tied MLX at 161-515 rows). Row-major arms, kernel / kernel vs mlx-qwen3-asr: 104@0 rep2mh 0.882; 150 g2_sg4 0.935; 161 0.868; 174 0.844; 200 0.887; 246 g2_sg8 0.904; 272 g2_sg4 0.984; 312 g2_sg8 0.896; 401 0.906; 452 g2_sg4 0.902; 515 0.899; 1167 0.948; 2048 rep2mh 0.491 (rep2mh at 161-312: 0.976-1.059).",
   "f16.attn_flash2": "keys<=2048:off; *:bk16_q0_f0",
   "_why_f16.attn_flash2": "lko_flash2 16-key tiles on prefill chunks past 2048 keys, 2026-11-11: prefill 1200 s alternating processes, 4 pairs: -0.3 / -4.7 / -4.8 / -3.8 %; op sweeps -4..-11 % on attention at pos >= 2048; whole model at <= 2048 keys within +-1 % (off there)",
   "f16.w12_corr_after": "1",

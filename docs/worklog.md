@@ -2287,3 +2287,7 @@ Night (phone back, autonomous):
 - 2026-12-09 22:01 S10: decode GEMV research done, shape arms queued.
 - 2026-12-09 22:08 S10: emb flipped (3); 761 / 793; committed 7a1155c.
 - 2026-12-09 22:14 S10: gemv_nk ks4x4v8 set for Qwen mac (decode GEMVs).
+- 2026-12-09 22:17 S10: cert plan B queued; prefill attention arms recording.
+- 2026-12-09 22:25 S10: tiered attention rule set (g2 packed wins 150-1167); prefill rerun queued.
+- 2026-12-09 22:28 S10: attention rerun under the tiered rule running (batch 1: 44-92 rows 0.74-0.90).
+- 2026-12-09 22:39 S10: 784 / 793 (attention band cleared).
