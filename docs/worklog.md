@@ -2185,3 +2185,9 @@ Night (phone back, autonomous):
 - 2026-12-09 03:45 S7 log-mel rows re-measured with the cached extractor: 1 thread #1 at every length (1.8-1.9x); 8 threads #1 at 2 s / 30 s, loses 5 / 20 min (single-threaded mel -> S10).
 - 2026-12-09 03:47 S7 resampler bindings cached the filter per rate (it was built per call: 2.7 ms at 44.1 kHz); 44.1k 2 s 4.56 -> 2.0 ms (real loss remains); resample rows re-running.
 - 2026-12-09 04:07 S7 resampler rows re-measured with the cached filter: 48 kHz #1 everywhere; 44.1 kHz loses 2 s / 30 s (1 thread) and up to 5 min (8 threads) -> S10.
+- 2026-12-09 04:10 S10 lead noted: StreamingLogMel features() cost grows with the take (20 min: 3.64 s over 600 reads).
+- 2026-12-09 05:41 S10 prep (scratch): sgemm resampler rows bit-stable for M >= 2 on Mac (M = 1 differs): use fixed aligned period blocks.
+- 2026-12-09 09:08 S10 started (user: don't wait on the S9 test). Resampler GEMM + NEON paths built: 44.1k 2 s 1.91 -> 0.10 ms (torchaudio 0.25), stream == batch bit-exact, unit suite green. S7 SpeechAnalyzer rows running; S7 Mac TTFT losers (2 cells vs mlx) reopened as S7 work.
+- correction: S7 = benchmarking (all engines recorded); the 2 Mac TTFT losers vs mlx-qwen3-asr stay S10 leads (S10 = beat them). S7 open item = SpeechAnalyzer live rows only.
+- 2026-12-09 09:10 S10 TTFT losers vs mlx: raw data says variance (our calls 223 .. 309 ms on clip-30s, mlx steady 248): GPU clock / submission-gap hypothesis; power + overhead profiling next.
+- 2026-12-09 09:13 S7 DONE: SpeechAnalyzer live rows recorded (no prompt). All engines recorded on e2e.html (Mac + iPhone, offline + live). Open perf losers (2 Mac TTFT cells vs mlx-qwen3-asr) are S10.

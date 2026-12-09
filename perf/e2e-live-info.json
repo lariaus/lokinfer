@@ -1,0 +1,127 @@
+{
+ "engine": "apple-speechanalyzer",
+ "note": "information only: a different model, never ranked",
+ "date": "2026-12-09T09-05-08",
+ "scenarios": {
+  "live-10s": {
+   "seconds": 10.09,
+   "first_result_ms": 4039.608708,
+   "finalize_ms": 157.90962500000023,
+   "results": 29,
+   "wer_vs_ref": 0.0,
+   "text": "Though thrown into prison for this enterprise and detained some time, he was not discouraged, but still continued.",
+   "runs": [
+    {
+     "first_result_ms": 4051.319792,
+     "finalize_ms": 214.65904099999898,
+     "results": 29,
+     "finals": 1,
+     "text": "Though thrown into prison for this enterprise and detained some time, he was not discouraged, but still continued.",
+     "wall_ms": 10312.318792,
+     "audio_end_ms": 10095.242167,
+     "wer": 0.0
+    },
+    {
+     "first_result_ms": 4039.608708,
+     "finalize_ms": 123.31508399999984,
+     "results": 29,
+     "finals": 1,
+     "text": "Though thrown into prison for this enterprise and detained some time, he was not discouraged, but still continued.",
+     "wall_ms": 10221.501542,
+     "audio_end_ms": 10095.330833,
+     "wer": 0.0
+    },
+    {
+     "first_result_ms": 4023.820875,
+     "finalize_ms": 157.90962500000023,
+     "results": 29,
+     "finals": 1,
+     "text": "Though thrown into prison for this enterprise and detained some time, he was not discouraged, but still continued.",
+     "wall_ms": 10254.252542,
+     "audio_end_ms": 10093.637708,
+     "wer": 0.0
+    }
+   ]
+  },
+  "live-30s": {
+   "seconds": 29.48,
+   "first_result_ms": 4021.474375,
+   "finalize_ms": 406.02662500000224,
+   "results": 106,
+   "wer_vs_ref": 0.029850746268656716,
+   "text": "The analysis of knowledge will occupy us until the end of the 13th lecture and is the most difficult part of our whole enterprise. What is called perception differs from sensation by the fact that the sensational ingredients bring up habitual associates, images and expectations of their usual correlates, all of which are subjectively indistinguishable from the sensation, whether or not this principle is liable to exception.",
+   "runs": [
+    {
+     "first_result_ms": 4021.474375,
+     "finalize_ms": 406.02662500000224,
+     "results": 106,
+     "finals": 2,
+     "text": "The analysis of knowledge will occupy us until the end of the 13th lecture and is the most difficult part of our whole enterprise. What is called perception differs from sensation by the fact that the sensational ingredients bring up habitual associates, images and expectations of their usual correlates, all of which are subjectively indistinguishable from the sensation, whether or not this principle is liable to exception.",
+     "wall_ms": 29907.66275,
+     "audio_end_ms": 29483.648916,
+     "wer": 0.029850746268656716
+    },
+    {
+     "first_result_ms": 4024.020459,
+     "finalize_ms": 433.2034160000003,
+     "results": 106,
+     "finals": 2,
+     "text": "The analysis of knowledge will occupy us until the end of the 13th lecture and is the most difficult part of our whole enterprise. What is called perception differs from sensation by the fact that the sensational ingredients bring up habitual associates, images and expectations of their usual correlates, all of which are subjectively indistinguishable from the sensation, whether or not this principle is liable to exception.",
+     "wall_ms": 29937.944417,
+     "audio_end_ms": 29483.221959,
+     "wer": 0.029850746268656716
+    },
+    {
+     "first_result_ms": 4020.648333,
+     "finalize_ms": 387.04349999999977,
+     "results": 106,
+     "finals": 2,
+     "text": "The analysis of knowledge will occupy us until the end of the 13th lecture and is the most difficult part of our whole enterprise. What is called perception differs from sensation by the fact that the sensational ingredients bring up habitual associates, images and expectations of their usual correlates, all of which are subjectively indistinguishable from the sensation, whether or not this principle is liable to exception.",
+     "wall_ms": 29890.215708,
+     "audio_end_ms": 29485.293625,
+     "wer": 0.029850746268656716
+    }
+   ]
+  },
+  "live-2min": {
+   "seconds": 111.946,
+   "first_result_ms": 4026.816292,
+   "finalize_ms": 96.5847919999942,
+   "results": 499,
+   "wer_vs_ref": 0.0379746835443038,
+   "text": "11 o'clock had struck. It was a fine clear night. They were the only persons on the road, and they sauntered leisurely along to avoid paying the price of fatigue for the recreation provided for the Toledans in the valley or on the banks of their river, secure as he thought, and the careful administration of justice in that city, and the character of its well disposed inhabitants. The good hidalgo was far from thinking that any disaster could befall his family, Rodolpho and his companions, with their faces muffled in their cloaks, stared rudely and insolently at the mother, the daughter, and the servant maid. In a moment, he communicated his thoughts to his companions, and in the next moment, they resolved to turn back and carry her off to please Rudolpho. For the rich, who are open handed, always find parricides ready to encourage their bad propensities, and thus to conceive this wicked design, to communicate it, resolve on ravishing Leocadia, and to carry that design into effect, was the work of a moment. They drew their swords, hid their faces in the flaps of their cloaks, turned back, and soon came in front of the little party, who had not yet done, giving thanks to god for their escape from those audacious men. Finally, the one party went off exulting, and the other was left in desolation and woe. Rodolpho arrived at his own house, without any impediment, and Leocadia's parents reached theirs, heart broken and despairing. Meanwhile, Rudolpho had Leocadia safe in his custody, and in his own apartment. Who touches me? Am I in bed? Mother, dear father, do you hear me? It is the only amends I ask of you for the wrong you have done me. She found the door, but it was locked outside. She succeeded in opening the window, and the moonlight shone in so brightly.",
+   "runs": [
+    {
+     "first_result_ms": 4026.816292,
+     "finalize_ms": 90.56970900000306,
+     "results": 499,
+     "finals": 15,
+     "text": "11 o'clock had struck. It was a fine clear night. They were the only persons on the road, and they sauntered leisurely along to avoid paying the price of fatigue for the recreation provided for the Toledans in the valley or on the banks of their river, secure as he thought, and the careful administration of justice in that city, and the character of its well disposed inhabitants. The good hidalgo was far from thinking that any disaster could befall his family, Rodolpho and his companions, with their faces muffled in their cloaks, stared rudely and insolently at the mother, the daughter, and the servant maid. In a moment, he communicated his thoughts to his companions, and in the next moment, they resolved to turn back and carry her off to please Rudolpho. For the rich, who are open handed, always find parricides ready to encourage their bad propensities, and thus to conceive this wicked design, to communicate it, resolve on ravishing Leocadia, and to carry that design into effect, was the work of a moment. They drew their swords, hid their faces in the flaps of their cloaks, turned back, and soon came in front of the little party, who had not yet done, giving thanks to god for their escape from those audacious men. Finally, the one party went off exulting, and the other was left in desolation and woe. Rodolpho arrived at his own house, without any impediment, and Leocadia's parents reached theirs, heart broken and despairing. Meanwhile, Rudolpho had Leocadia safe in his custody, and in his own apartment. Who touches me? Am I in bed? Mother, dear father, do you hear me? It is the only amends I ask of you for the wrong you have done me. She found the door, but it was locked outside. She succeeded in opening the window, and the moonlight shone in so brightly.",
+     "wall_ms": 112101.607167,
+     "audio_end_ms": 111950.9515,
+     "wer": 0.0379746835443038
+    },
+    {
+     "first_result_ms": 4025.239084,
+     "finalize_ms": 109.41158400000131,
+     "results": 499,
+     "finals": 15,
+     "text": "11 o'clock had struck. It was a fine clear night. They were the only persons on the road, and they sauntered leisurely along to avoid paying the price of fatigue for the recreation provided for the Toledans in the valley or on the banks of their river, secure as he thought, and the careful administration of justice in that city, and the character of its well disposed inhabitants. The good hidalgo was far from thinking that any disaster could befall his family, Rodolpho and his companions, with their faces muffled in their cloaks, stared rudely and insolently at the mother, the daughter, and the servant maid. In a moment, he communicated his thoughts to his companions, and in the next moment, they resolved to turn back and carry her off to please Rudolpho. For the rich, who are open handed, always find parricides ready to encourage their bad propensities, and thus to conceive this wicked design, to communicate it, resolve on ravishing Leocadia, and to carry that design into effect, was the work of a moment. They drew their swords, hid their faces in the flaps of their cloaks, turned back, and soon came in front of the little party, who had not yet done, giving thanks to god for their escape from those audacious men. Finally, the one party went off exulting, and the other was left in desolation and woe. Rodolpho arrived at his own house, without any impediment, and Leocadia's parents reached theirs, heart broken and despairing. Meanwhile, Rudolpho had Leocadia safe in his custody, and in his own apartment. Who touches me? Am I in bed? Mother, dear father, do you hear me? It is the only amends I ask of you for the wrong you have done me. She found the door, but it was locked outside. She succeeded in opening the window, and the moonlight shone in so brightly.",
+     "wall_ms": 112114.088292,
+     "audio_end_ms": 111948.516,
+     "wer": 0.0379746835443038
+    },
+    {
+     "first_result_ms": 4038.214583,
+     "finalize_ms": 96.5847919999942,
+     "results": 499,
+     "finals": 15,
+     "text": "11 o'clock had struck. It was a fine clear night. They were the only persons on the road, and they sauntered leisurely along to avoid paying the price of fatigue for the recreation provided for the Toledans in the valley or on the banks of their river, secure as he thought, and the careful administration of justice in that city, and the character of its well disposed inhabitants. The good hidalgo was far from thinking that any disaster could befall his family, Rodolpho and his companions, with their faces muffled in their cloaks, stared rudely and insolently at the mother, the daughter, and the servant maid. In a moment, he communicated his thoughts to his companions, and in the next moment, they resolved to turn back and carry her off to please Rudolpho. For the rich, who are open handed, always find parricides ready to encourage their bad propensities, and thus to conceive this wicked design, to communicate it, resolve on ravishing Leocadia, and to carry that design into effect, was the work of a moment. They drew their swords, hid their faces in the flaps of their cloaks, turned back, and soon came in front of the little party, who had not yet done, giving thanks to god for their escape from those audacious men. Finally, the one party went off exulting, and the other was left in desolation and woe. Rodolpho arrived at his own house, without any impediment, and Leocadia's parents reached theirs, heart broken and despairing. Meanwhile, Rudolpho had Leocadia safe in his custody, and in his own apartment. Who touches me? Am I in bed? Mother, dear father, do you hear me? It is the only amends I ask of you for the wrong you have done me. She found the door, but it was locked outside. She succeeded in opening the window, and the moonlight shone in so brightly.",
+     "wall_ms": 112102.805375,
+     "audio_end_ms": 111948.369875,
+     "wer": 0.0379746835443038
+    }
+   ]
+  }
+ }
+}
