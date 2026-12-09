@@ -94,3 +94,10 @@ Derived by the orchestrator, identically for every engine: `ttft_ms = (t_first_e
 4. Cold means cold: `cached_tokens` is 0 (or null) on cold runs.
 5. Warm means warm: `cached_tokens >= expected_cached - 4` on the warm scenario.
 6. Same weights: every engine runs the same f16 values (a one-time weight check per engine's converted files).
+
+## Kernel shape list from the scenarios (S10 / S11 scorecards)
+
+`asr_shapes.py` runs every Qwen3-ASR scenario once through the lokinfer worker with `LOKINFER_PROFILE=2` and writes
+every kernel name + shape args with its call count per scenario (and the union) to `perf/qwen3-asr-shapes.json`; raw
+profile logs go to `perf/e2e-raw/shapes/`. It uses the GPU (serialized profile): never during a recorded run. The
+kernel and forward-pass scorecards take their shapes from this file, never from a hand-picked list.

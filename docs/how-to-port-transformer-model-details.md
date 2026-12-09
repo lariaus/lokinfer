@@ -5467,6 +5467,13 @@ derived from the audio scenarios: the encoder at every clip length (conv stem + 
 prefill at audio tokens + prompt (+ context) rows, every decode position up to prefill + output, and, for real time,
 the per-update tail prefills on a cached KV and the per-update encoder window. Streaming shapes are part of every level.
 
+Get that list from a trace, not by hand: run every scenario once through the real E2E worker with the runtime's
+per-kernel profile keyed by shape (lokinfer: `LOKINFER_PROFILE=2` prints one row per kernel name + int args per exec
+call) and sum the rows per scenario, keeping call counts as weights (bench/e2e/asr_shapes.py ->
+perf/qwen3-asr-shapes.json). Hand-derived lists miss the encoder windowing, chunked prefills and the live tail
+prefills; a trace cannot. Live scenarios can be traced without 1x pacing when each push computes its update
+synchronously (same chunk schedule, minutes instead of the clip length).
+
 ### Pipeline shape
 
 ```
@@ -5552,6 +5559,12 @@ PCM (any rate / channels) -> condition (downmix, gain) -> resample (16 kHz) -> f
   uses perceptual noise substitution by default: decoders fill those bands with different random noise, so ffmpeg-
   encoded m4a never matches across decoders (encode test files with `-aac_pns 0`, or with afconvert); the first
   ~0.4 s also differs (priming handling). With those, wav / flac match ffmpeg exactly, m4a <= 1e-6, mp3 <= 1e-4.
+- **Reading streaming features must cost O(new rows), not O(take)** (lokinfer S10, 2026-12-09): returning a fresh
+  normalized copy of every row on each read makes a take O(n^2) (20 min take read every 2 s: 3.64 s of mel work vs
+  80 ms batch). Keep the normalized buffer, renormalize only from the last stable row unless the global max rose (then
+  all rows: the clamp floor moved), and hand out a const reference. Result: 20 min 3.64 s -> 138 ms, 5 min 178 -> 35 ms,
+  still bit-equal to batch. Benchmark the streaming path at the longest take you support, not only at 2-30 s: the
+  quadratic term is invisible on short clips.
 
 ### Encoder
 
@@ -5603,6 +5616,15 @@ PCM (any rate / channels) -> condition (downmix, gain) -> resample (16 kHz) -> f
   real-time margin (every update shorter than the chunk), first-partial latency, flicker (normalized erasure: suffix
   deleted per revision / final tokens; UPWR), streaming WER vs offline. Push audio at 1x for latency, as fast as
   possible for throughput.
+- **Back-to-back cold requests drift on Apple GPUs** (lokinfer S7, 2026-12-09): a growing-take scenario sends 9
+  requests in a burst; later requests got +30..70 % TTFT because a hot prefill (~38 W) plus the firmware's ~300 ms
+  power filter lowers the clock for what follows. It is real (it shows on a quiet machine), so it belongs in the
+  number, but anything else on the machine amplifies it: a video call (zoom.us ~47 % CPU + WindowServer) inflated our
+  rows by ~50 %. Before a recorded run check `ps` for calls / browsers playing video; after it, compare the run's
+  window with the user's activity only from facts (process list), never by guessing.
+- A noisy cell ('?' = spread > 10 % of the value) with a clear lead (gap larger than both spreads, our slowest round
+  faster than the reference's fastest round) does not need a re-run; a re-run will not fix drift-driven spread. When a
+  record overlapped noise, re-record only the closest competitor pair; engines that lose by > 2x cannot change rank.
 
 ### Real time (streaming input)
 
@@ -5700,6 +5722,17 @@ Practical points that cost hours when missed:
   reduction order depends on the call's shape (iPhone Accelerate sgemm: yes; M2 Max: no).
 - A decoded mp3 is shifted by about a thousand samples vs ffmpeg -> the LAME gapless tag was ignored. m4a differs everywhere
   between decoders -> the file was encoded with ffmpeg's default PNS.
+- An iOS harness app dies at launch with signal 9 and no crash report after adding a weights hash -> Swift `Data`
+  chunks read in a loop are autoreleased only at the end of the loop: 4 GB of weights stay live and jetsam kills the
+  app. Wrap each read in `autoreleasepool { }` (16 MB chunks: flat memory, ~2 s for 4 GB on an iPhone).
+- A phone record stalls for an hour with the app idle -> the launcher fell back to a plain launch (no plan arguments)
+  after repeated CoreDeviceError 10002 console launches and then waited for results. Fail loudly instead: stop the
+  bundle's process and raise, so the retry logic or a human sees it at once.
+- A macOS dictation / helper app transcribes but never pastes after the user granted Accessibility -> the running
+  process keeps its old event-posting state (`CGPreflightPostEventAccess` false until relaunch): relaunch the app
+  after the grant, and log the paste outcome per take (posted to <app> / clipboard only) so it is visible at once.
+- A baseline row is silently missing the weights-identity check -> the harness app never sent its hash; make the bench
+  reject a baseline without a hash rather than skip the assertion.
 
 ## Overall planning / implementation process
 

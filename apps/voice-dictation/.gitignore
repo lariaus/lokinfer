@@ -1,0 +1,4 @@
+# SwiftPM build products and resolved dependency checkouts
+.build/
+# build.sh's assembled VoiceDictation.app staging folder
+build/
