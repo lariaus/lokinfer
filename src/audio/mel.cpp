@@ -204,6 +204,27 @@ Features MelExtractor::normalize(const float* raw, int F, float maxLog) const {
   return out;
 }
 
+void MelExtractor::normalizeRows(const float* raw, int from, int F, float maxLog, Features& out) const {
+  const int M = spec_.nMels, P = std::max(spec_.padFrames, 1);
+  const bool whisper = spec_.norm == MelSpec::Norm::Whisper;
+  const float floor = maxLog - spec_.dynamicRange, off = spec_.normOffset, sc = spec_.normScale;
+  from = std::clamp(from, 0, std::min(F, out.frames));
+  const int chunks = (F + P - 1) / P;
+  out.data.resize(static_cast<size_t>(chunks) * M * P, spec_.padValue);  // new chunks start as the time pad
+  out.frames = F;
+  out.chunks = chunks;
+  for (int f = from; f < F; ++f) {
+    const float* src = raw + static_cast<size_t>(f) * M;
+    const int c = f / P, t = f % P;
+    float* dst = out.data.data() + static_cast<size_t>(c) * M * P + t;
+    if (whisper) {
+      for (int m = 0; m < M; ++m) dst[static_cast<size_t>(m) * P] = (std::max(src[m], floor) + off) * sc;
+    } else {
+      for (int m = 0; m < M; ++m) dst[static_cast<size_t>(m) * P] = src[m];
+    }
+  }
+}
+
 namespace {
 float maxOf(const float* v, size_t n, float init) {
   if (!n) return init;
@@ -239,9 +260,12 @@ void StreamingLogMel::reset() {
   raw_.clear();
   stable_ = 0;
   stableMax_ = max_ = -1e30f;
+  norm_ = Features();
+  normDone_ = 0;
+  normMax_ = -1e30f;
 }
 
-Features StreamingLogMel::features() {
+const Features& StreamingLogMel::features() {
   const MelSpec& s = ex_->spec();
   const size_t M = static_cast<size_t>(s.nMels);
   const float* x = pcm_.data();
@@ -265,7 +289,13 @@ Features StreamingLogMel::features() {
   raw_.resize(static_cast<size_t>(F) * M);  // the edge rows: recomputed against the current end
   if (F > stable_) ex_->rawFrames(x, n, stable_, F, raw_.data() + static_cast<size_t>(stable_) * M);
   max_ = maxOf(raw_.data() + static_cast<size_t>(stable_) * M, static_cast<size_t>(F - stable_) * M, stableMax_);
-  return ex_->normalize(raw_.data(), F, max_);
+  // rows normalized at the last call stay valid while the clamp is unchanged and the row was stable then (edge rows
+  // were recomputed against the new end); a louder frame moves the clamp and renormalizes everything
+  const int from = max_ == normMax_ ? std::min(normDone_, F) : 0;
+  ex_->normalizeRows(raw_.data(), from, F, max_, norm_);
+  normMax_ = max_;
+  normDone_ = stable_;
+  return norm_;
 }
 
 // ---- token formulas ------------------------------------------------------------------------------------------------------

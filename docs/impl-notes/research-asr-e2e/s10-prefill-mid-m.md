@@ -37,3 +37,46 @@ Own numbers re-read (21:32): isolated prefill 30 s on the Mac = 137-185 ms (diar
 185) vs 216 ms in the E2E record stage, and the encoder 47.5-49 vs 79.5 ms (s10-encoder.md). Both stages lose ~30+ ms
 inside the E2E request, outside the GEMM efficiency question: measure kernel time vs stage wall in the worker FIRST,
 before racing tiles; the GEMM races still run (L1 must win at every shape regardless).
+
+## Research pass 2 (2026-12-09 10:01): mid-M f16 GEMM tiles and power on M2 Max (ideas only, no external code)
+
+- MLX steel (matmul.cpp GEMM_TPARAM_MACRO, M2 Max = 's' "medium" class): always bm 64 / bn 64 / bk 16 / wm 2 / wn 2
+  (128 threads, 32x32 per simdgroup), one threadgroup buffer (16 B row pad), 2 barriers per bk step, no double buffer.
+  Split-K when ceil(M/16)*ceil(N/16) <= 2048, K/16 >= 8, K >= max(M, N): 32x32 tiles, 2 partitions (f32 partials +
+  accumulate). mlx-qwen3-asr keeps q / k / v / gate / up / down separate. At M 150 / 250: down, q / o, k / v use split-K
+  2x; gate / up 64x64. At M 400: 64x64 except k / v (split-K).
+- llama.cpp kernel_mul_mm: > 8 rows and K >= 32; 64 weight rows x 32 tokens per threadgroup, NK 32, 4 simdgroups,
+  6144 B shared, activations converted to half in threadgroup memory.
+- metal-flash-attention GEMM (Apple7/8): 48x48x32 for all-f16 (2x2 simdgroups of 24x24, async loads); 32x32x32 when
+  cores x 9 >= the number of 48x48 blocks (38 cores: 342); keeps the variant with the highest
+  maxTotalThreadsPerThreadgroup (least register pressure).
+- Power: Asahi t602x device tree, GPU states 1236 / 1338 / 1398 MHz at 843 / 887 / 918 mV (template values): our
+  1396 -> 1237 sag is two states down; the top state costs ~+19 % energy per op (V^2 f). Firmware power filter
+  avg-power-filter-tc-ms = 300: a 123 ms 38 W burst is still in the window when the next request lands.
+  philipturner/metal-benchmarks: ~208 KB registers + ~60 KB threadgroup memory per core; "Apple vs. Oranges"
+  (arXiv 2502.05317): MPS GEMM 0.2-0.46 TFLOPS/W, energy dominated by data movement.
+- Our prefill at 250 rows: ~705 GFLOP in 123 ms = 5.7 TFLOPS (peak ~10.9 at 1398 MHz), ~4.7 J.
+
+Experiments for the L1 race (M 150 / 250 / 400, every Qwen LM GEMM; score ms AND J AND the clock of a back-to-back
+second call):
+1. tile sweep per shape: 64x64x16, 64x32 NK 32, 48x48x32, 32x32x32, plus ours;
+2. split-K 2x vs none for down, q / o, k / v at M 150 / 250;
+3. register-pressure gate (maxTotalThreadsPerThreadgroup) vs J per FLOP;
+4. power pacing: a prefill holding ~25-28 W average vs 38 W, scored as two calls 0-300 ms apart;
+5. single vs double-buffered threadgroup memory, bk 16 vs 32 (fewer barriers / threadgroup round trips -> J).
+
+Sources: github.com/ml-explore/mlx (mlx/backend/metal/matmul.cpp, steel/gemm/gemm.h), github.com/ggml-org/llama.cpp
+(ggml/src/ggml-metal: ggml-metal-common.cpp, kernels/mul_mm.metal), github.com/philipturner/metal-flash-attention
+(Sources/FlashAttention/GEMM), github.com/philipturner/metal-benchmarks, github.com/AsahiLinux/linux
+(arch/arm64/boot/dts/apple/t602x-common.dtsi, t6021.dtsi), arxiv.org/abs/2502.05317.
+
+## Research pass 3 (2026-12-09 11:49): back-to-back requests and GPU DVFS
+
+- Apple GPU DVFS is more conservative than Adreno and degrades more under sustained load (iPad LLM study,
+  arXiv 2410.03613); no public measurement of Apple GPU clocks across back-to-back prefill-heavy requests was found:
+  our own counters stay the only evidence (diary 2026-12-09: 1398 -> 1236 MHz after a 38 W prefill).
+- Prefill is the clock-sensitive phase, decode much less (arXiv 2603.23640; GreenLLM arXiv 2508.16449); mobile
+  governors pick suboptimal clocks for LLM phases (arXiv 2507.02135).
+- Consequence for the race: score each arm on (a) time, (b) energy, (c) the time of an identical second call issued
+  right after (the burst effect). An arm that is slower alone but cooler can still win a burst; the E2E cells that
+  lose are bursts of cold requests (dictation-growing, the reps of a timed block).

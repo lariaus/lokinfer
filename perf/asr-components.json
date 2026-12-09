@@ -264,7 +264,7 @@
   {
    "meta": {
     "threads": 1,
-    "measured_at": "2026-12-09T03:41:45",
+    "measured_at": "2026-12-09T11:42:20",
     "versions": {
      "numpy": "2.5.4",
      "torch": "2.14.1",
@@ -275,7 +275,8 @@
      "tokenizers": "0.23.3"
     },
     "only": [
-     "mel"
+     "mel",
+     "resample"
     ]
    },
    "rows": [
@@ -286,9 +287,9 @@
      "seconds": 2.45,
      "max_abs_diff_vs_hf_numpy": 9.5367431640625e-06,
      "tier": "whisper",
-     "median_ms": 0.1578,
-     "min_ms": 0.155,
-     "calls": 12411
+     "median_ms": 0.1675,
+     "min_ms": 0.1592,
+     "calls": 11741
     },
     {
      "component": "log-mel",
@@ -297,9 +298,9 @@
      "seconds": 2.45,
      "max_abs_diff_vs_hf_numpy": 9.5367431640625e-06,
      "tier": "whisper",
-     "median_ms": 0.2548,
-     "min_ms": 0.2511,
-     "calls": 7677
+     "median_ms": 0.2575,
+     "min_ms": 0.2423,
+     "calls": 7682
     },
     {
      "component": "log-mel",
@@ -308,9 +309,9 @@
      "seconds": 2.45,
      "max_abs_diff_vs_hf_numpy": 0.0,
      "tier": "whisper",
-     "median_ms": 1.4551,
-     "min_ms": 1.4291,
-     "calls": 1363
+     "median_ms": 1.4835,
+     "min_ms": 1.4573,
+     "calls": 1338
     },
     {
      "component": "log-mel",
@@ -319,9 +320,9 @@
      "seconds": 2.45,
      "max_abs_diff_vs_hf_numpy": 7.62939453125e-06,
      "tier": "whisper",
-     "median_ms": 0.3483,
-     "min_ms": 0.3407,
-     "calls": 5629
+     "median_ms": 0.356,
+     "min_ms": 0.344,
+     "calls": 5546
     },
     {
      "component": "log-mel",
@@ -330,9 +331,9 @@
      "seconds": 2.45,
      "max_abs_diff_vs_hf_numpy": 8.635393111688927e-08,
      "tier": "whisper",
-     "median_ms": 0.5398,
-     "min_ms": 0.5318,
-     "calls": 3659
+     "median_ms": 0.5536,
+     "min_ms": 0.5414,
+     "calls": 3567
     },
     {
      "component": "log-mel",
@@ -341,9 +342,9 @@
      "seconds": 2.45,
      "max_abs_diff_vs_hf_numpy": 7.62939453125e-06,
      "tier": "whisper",
-     "median_ms": 0.3043,
-     "min_ms": 0.3011,
-     "calls": 6467
+     "median_ms": 0.313,
+     "min_ms": 0.3028,
+     "calls": 6305
     },
     {
      "component": "log-mel",
@@ -352,9 +353,9 @@
      "seconds": 2.45,
      "max_abs_diff_vs_hf_numpy": 3.135204315185547e-05,
      "tier": "whisper",
-     "median_ms": 0.3126,
-     "min_ms": 0.3091,
-     "calls": 6320
+     "median_ms": 0.3224,
+     "min_ms": 0.3107,
+     "calls": 6116
     },
     {
      "component": "log-mel",
@@ -363,9 +364,9 @@
      "seconds": 2.45,
      "max_abs_diff_vs_hf_numpy": 0.8824540972709656,
      "tier": "other recipe (speed reference only)",
-     "median_ms": 9.65,
-     "min_ms": 9.5175,
-     "calls": 207
+     "median_ms": 10.1672,
+     "min_ms": 9.7729,
+     "calls": 196
     },
     {
      "component": "log-mel",
@@ -374,9 +375,9 @@
      "seconds": 29.48,
      "max_abs_diff_vs_hf_numpy": 1.895427703857422e-05,
      "tier": "whisper",
-     "median_ms": 1.8093,
-     "min_ms": 1.7785,
-     "calls": 1096
+     "median_ms": 1.848,
+     "min_ms": 1.7922,
+     "calls": 1054
     },
     {
      "component": "log-mel",
@@ -385,9 +386,9 @@
      "seconds": 29.48,
      "max_abs_diff_vs_hf_numpy": 1.895427703857422e-05,
      "tier": "whisper",
-     "median_ms": 4.1309,
-     "min_ms": 4.0695,
-     "calls": 482
+     "median_ms": 3.1911,
+     "min_ms": 3.1077,
+     "calls": 621
     },
     {
      "component": "log-mel",
@@ -396,9 +397,9 @@
      "seconds": 29.48,
      "max_abs_diff_vs_hf_numpy": 0.0,
      "tier": "whisper",
-     "median_ms": 17.3993,
-     "min_ms": 17.0992,
-     "calls": 115
+     "median_ms": 18.0468,
+     "min_ms": 17.5734,
+     "calls": 111
     },
     {
      "component": "log-mel",
@@ -407,9 +408,9 @@
      "seconds": 29.48,
      "max_abs_diff_vs_hf_numpy": 1.1086463928222656e-05,
      "tier": "whisper",
-     "median_ms": 3.827,
-     "min_ms": 3.7416,
-     "calls": 521
+     "median_ms": 3.9475,
+     "min_ms": 3.839,
+     "calls": 505
     },
     {
      "component": "log-mel",
@@ -418,9 +419,9 @@
      "seconds": 29.48,
      "max_abs_diff_vs_hf_numpy": 8.944831209056758e-08,
      "tier": "whisper",
-     "median_ms": 6.0077,
-     "min_ms": 5.8385,
-     "calls": 331
+     "median_ms": 6.1457,
+     "min_ms": 5.9654,
+     "calls": 324
     },
     {
      "component": "log-mel",
@@ -429,9 +430,9 @@
      "seconds": 29.48,
      "max_abs_diff_vs_hf_numpy": 1.1086463928222656e-05,
      "tier": "whisper",
-     "median_ms": 3.4218,
-     "min_ms": 3.3475,
-     "calls": 582
+     "median_ms": 3.5433,
+     "min_ms": 3.4325,
+     "calls": 561
     },
     {
      "component": "log-mel",
@@ -440,9 +441,9 @@
      "seconds": 29.48,
      "max_abs_diff_vs_hf_numpy": 3.218650817871094e-05,
      "tier": "whisper",
-     "median_ms": 3.4061,
-     "min_ms": 3.3331,
-     "calls": 585
+     "median_ms": 3.626,
+     "min_ms": 3.4401,
+     "calls": 549
     },
     {
      "component": "log-mel",
@@ -451,8 +452,8 @@
      "seconds": 29.48,
      "max_abs_diff_vs_hf_numpy": 1.2807904481887817,
      "tier": "other recipe (speed reference only)",
-     "median_ms": 116.7503,
-     "min_ms": 115.4898,
+     "median_ms": 121.0117,
+     "min_ms": 119.6048,
      "calls": 30
     },
     {
@@ -462,380 +463,8 @@
      "seconds": 300.16,
      "max_abs_diff_vs_hf_numpy": 2.2172927856445312e-05,
      "tier": "whisper",
-     "median_ms": 19.2636,
-     "min_ms": 18.8702,
-     "calls": 104
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-5min",
-     "impl": "lokinfer-stream-100ms",
-     "seconds": 300.16,
-     "max_abs_diff_vs_hf_numpy": 2.2172927856445312e-05,
-     "tier": "whisper",
-     "median_ms": 177.64,
-     "min_ms": 176.7747,
-     "calls": 30
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-5min",
-     "impl": "hf-numpy",
-     "seconds": 300.16,
-     "max_abs_diff_vs_hf_numpy": 0.0,
-     "tier": "whisper",
-     "median_ms": 184.8484,
-     "min_ms": 182.5685,
-     "calls": 30
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-5min",
-     "impl": "hf-torch",
-     "seconds": 300.16,
-     "max_abs_diff_vs_hf_numpy": 1.1920928955078125e-05,
-     "tier": "whisper",
-     "median_ms": 41.6591,
-     "min_ms": 40.6264,
-     "calls": 49
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-5min",
-     "impl": "librosa",
-     "seconds": 300.16,
-     "max_abs_diff_vs_hf_numpy": 9.180288285115523e-08,
-     "tier": "whisper",
-     "median_ms": 64.4178,
-     "min_ms": 63.4793,
-     "calls": 32
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-5min",
-     "impl": "torch.stft",
-     "seconds": 300.16,
-     "max_abs_diff_vs_hf_numpy": 1.1920928955078125e-05,
-     "tier": "whisper",
-     "median_ms": 36.6927,
-     "min_ms": 36.3002,
-     "calls": 55
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-5min",
-     "impl": "torchaudio",
-     "seconds": 300.16,
-     "max_abs_diff_vs_hf_numpy": 3.2901763916015625e-05,
-     "tier": "whisper",
-     "median_ms": 36.5555,
-     "min_ms": 36.0833,
-     "calls": 55
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-5min",
-     "impl": "kaldi-native-fbank",
-     "seconds": 300.16,
-     "max_abs_diff_vs_hf_numpy": 1.263141393661499,
-     "tier": "other recipe (speed reference only)",
-     "median_ms": 1204.2346,
-     "min_ms": 1199.6474,
-     "calls": 9
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-20min",
-     "impl": "lokinfer",
-     "seconds": 1199.8,
-     "max_abs_diff_vs_hf_numpy": 3.0517578125e-05,
-     "tier": "whisper",
-     "median_ms": 79.5633,
-     "min_ms": 78.9796,
-     "calls": 30
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-20min",
-     "impl": "lokinfer-stream-100ms",
-     "seconds": 1199.8,
-     "max_abs_diff_vs_hf_numpy": 3.0517578125e-05,
-     "tier": "whisper",
-     "median_ms": 3642.3018,
-     "min_ms": 3629.3129,
-     "calls": 3
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-20min",
-     "impl": "hf-numpy",
-     "seconds": 1199.8,
-     "max_abs_diff_vs_hf_numpy": 0.0,
-     "tier": "whisper",
-     "median_ms": 746.4932,
-     "min_ms": 742.1318,
-     "calls": 14
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-20min",
-     "impl": "hf-torch",
-     "seconds": 1199.8,
-     "max_abs_diff_vs_hf_numpy": 2.47955322265625e-05,
-     "tier": "whisper",
-     "median_ms": 176.8588,
-     "min_ms": 175.1668,
-     "calls": 30
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-20min",
-     "impl": "librosa",
-     "seconds": 1199.8,
-     "max_abs_diff_vs_hf_numpy": 9.067973194554213e-08,
-     "tier": "whisper",
-     "median_ms": 276.8367,
-     "min_ms": 273.757,
-     "calls": 30
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-20min",
-     "impl": "torch.stft",
-     "seconds": 1199.8,
-     "max_abs_diff_vs_hf_numpy": 2.47955322265625e-05,
-     "tier": "whisper",
-     "median_ms": 146.336,
-     "min_ms": 145.4643,
-     "calls": 30
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-20min",
-     "impl": "torchaudio",
-     "seconds": 1199.8,
-     "max_abs_diff_vs_hf_numpy": 7.236003875732422e-05,
-     "tier": "whisper",
-     "median_ms": 143.9754,
-     "min_ms": 142.4735,
-     "calls": 30
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-20min",
-     "impl": "kaldi-native-fbank",
-     "seconds": 1199.8,
-     "max_abs_diff_vs_hf_numpy": 1.304779052734375,
-     "tier": "other recipe (speed reference only)",
-     "median_ms": 4847.9134,
-     "min_ms": 4846.4399,
-     "calls": 3
-    }
-   ]
-  },
-  {
-   "meta": {
-    "threads": 8,
-    "measured_at": "2026-12-09T03:44:36",
-    "versions": {
-     "numpy": "2.5.4",
-     "torch": "2.14.1",
-     "torchaudio": "2.11.1",
-     "transformers": "5.20.2",
-     "librosa": "1.0.1",
-     "soxr": "1.2.0",
-     "tokenizers": "0.23.3"
-    },
-    "only": [
-     "mel"
-    ]
-   },
-   "rows": [
-    {
-     "component": "log-mel",
-     "case": "clip-2s",
-     "impl": "lokinfer",
-     "seconds": 2.45,
-     "max_abs_diff_vs_hf_numpy": 9.5367431640625e-06,
-     "tier": "whisper",
-     "median_ms": 0.1655,
-     "min_ms": 0.1582,
-     "calls": 11936
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-2s",
-     "impl": "lokinfer-stream-100ms",
-     "seconds": 2.45,
-     "max_abs_diff_vs_hf_numpy": 9.5367431640625e-06,
-     "tier": "whisper",
-     "median_ms": 0.2617,
-     "min_ms": 0.2486,
-     "calls": 7590
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-2s",
-     "impl": "hf-numpy",
-     "seconds": 2.45,
-     "max_abs_diff_vs_hf_numpy": 0.0,
-     "tier": "whisper",
-     "median_ms": 1.4975,
-     "min_ms": 1.4316,
-     "calls": 1328
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-2s",
-     "impl": "hf-torch",
-     "seconds": 2.45,
-     "max_abs_diff_vs_hf_numpy": 7.62939453125e-06,
-     "tier": "whisper",
-     "median_ms": 0.5018,
-     "min_ms": 0.3744,
-     "calls": 3971
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-2s",
-     "impl": "librosa",
-     "seconds": 2.45,
-     "max_abs_diff_vs_hf_numpy": 8.635393111688927e-08,
-     "tier": "whisper",
-     "median_ms": 0.5567,
-     "min_ms": 0.5395,
-     "calls": 3556
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-2s",
-     "impl": "torch.stft",
-     "seconds": 2.45,
-     "max_abs_diff_vs_hf_numpy": 7.62939453125e-06,
-     "tier": "whisper",
-     "median_ms": 0.4017,
-     "min_ms": 0.3241,
-     "calls": 4954
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-2s",
-     "impl": "torchaudio",
-     "seconds": 2.45,
-     "max_abs_diff_vs_hf_numpy": 3.135204315185547e-05,
-     "tier": "whisper",
-     "median_ms": 0.4178,
-     "min_ms": 0.3298,
-     "calls": 4769
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-2s",
-     "impl": "kaldi-native-fbank",
-     "seconds": 2.45,
-     "max_abs_diff_vs_hf_numpy": 0.8824540972709656,
-     "tier": "other recipe (speed reference only)",
-     "median_ms": 9.9952,
-     "min_ms": 9.8192,
-     "calls": 200
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-30s",
-     "impl": "lokinfer",
-     "seconds": 29.48,
-     "max_abs_diff_vs_hf_numpy": 1.895427703857422e-05,
-     "tier": "whisper",
-     "median_ms": 1.843,
-     "min_ms": 1.7831,
-     "calls": 1073
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-30s",
-     "impl": "lokinfer-stream-100ms",
-     "seconds": 29.48,
-     "max_abs_diff_vs_hf_numpy": 1.895427703857422e-05,
-     "tier": "whisper",
-     "median_ms": 4.2918,
-     "min_ms": 4.1565,
-     "calls": 463
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-30s",
-     "impl": "hf-numpy",
-     "seconds": 29.48,
-     "max_abs_diff_vs_hf_numpy": 0.0,
-     "tier": "whisper",
-     "median_ms": 18.2843,
-     "min_ms": 17.7814,
-     "calls": 110
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-30s",
-     "impl": "hf-torch",
-     "seconds": 29.48,
-     "max_abs_diff_vs_hf_numpy": 1.1086463928222656e-05,
-     "tier": "whisper",
-     "median_ms": 2.1685,
-     "min_ms": 1.9433,
-     "calls": 920
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-30s",
-     "impl": "librosa",
-     "seconds": 29.48,
-     "max_abs_diff_vs_hf_numpy": 8.944831209056758e-08,
-     "tier": "whisper",
-     "median_ms": 6.0953,
-     "min_ms": 5.8323,
-     "calls": 328
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-30s",
-     "impl": "torch.stft",
-     "seconds": 29.48,
-     "max_abs_diff_vs_hf_numpy": 1.1086463928222656e-05,
-     "tier": "whisper",
-     "median_ms": 2.0856,
-     "min_ms": 1.8861,
-     "calls": 950
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-30s",
-     "impl": "torchaudio",
-     "seconds": 29.48,
-     "max_abs_diff_vs_hf_numpy": 3.218650817871094e-05,
-     "tier": "whisper",
-     "median_ms": 2.061,
-     "min_ms": 1.852,
-     "calls": 970
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-30s",
-     "impl": "kaldi-native-fbank",
-     "seconds": 29.48,
-     "max_abs_diff_vs_hf_numpy": 1.2807904481887817,
-     "tier": "other recipe (speed reference only)",
-     "median_ms": 120.7841,
-     "min_ms": 119.6038,
-     "calls": 30
-    },
-    {
-     "component": "log-mel",
-     "case": "clip-5min",
-     "impl": "lokinfer",
-     "seconds": 300.16,
-     "max_abs_diff_vs_hf_numpy": 2.2172927856445312e-05,
-     "tier": "whisper",
-     "median_ms": 19.5094,
-     "min_ms": 19.0001,
+     "median_ms": 19.606,
+     "min_ms": 19.2008,
      "calls": 102
     },
     {
@@ -845,9 +474,9 @@
      "seconds": 300.16,
      "max_abs_diff_vs_hf_numpy": 2.2172927856445312e-05,
      "tier": "whisper",
-     "median_ms": 181.3141,
-     "min_ms": 180.2552,
-     "calls": 30
+     "median_ms": 37.0453,
+     "min_ms": 36.5867,
+     "calls": 54
     },
     {
      "component": "log-mel",
@@ -856,8 +485,8 @@
      "seconds": 300.16,
      "max_abs_diff_vs_hf_numpy": 0.0,
      "tier": "whisper",
-     "median_ms": 184.3766,
-     "min_ms": 182.1317,
+     "median_ms": 183.8362,
+     "min_ms": 182.218,
      "calls": 30
     },
     {
@@ -867,9 +496,9 @@
      "seconds": 300.16,
      "max_abs_diff_vs_hf_numpy": 1.1920928955078125e-05,
      "tier": "whisper",
-     "median_ms": 16.7408,
-     "min_ms": 16.4872,
-     "calls": 120
+     "median_ms": 42.4125,
+     "min_ms": 41.4342,
+     "calls": 48
     },
     {
      "component": "log-mel",
@@ -878,9 +507,9 @@
      "seconds": 300.16,
      "max_abs_diff_vs_hf_numpy": 9.180288285115523e-08,
      "tier": "whisper",
-     "median_ms": 60.7958,
-     "min_ms": 60.4215,
-     "calls": 33
+     "median_ms": 65.1914,
+     "min_ms": 64.3249,
+     "calls": 31
     },
     {
      "component": "log-mel",
@@ -889,9 +518,9 @@
      "seconds": 300.16,
      "max_abs_diff_vs_hf_numpy": 1.1920928955078125e-05,
      "tier": "whisper",
-     "median_ms": 16.7839,
-     "min_ms": 16.4203,
-     "calls": 120
+     "median_ms": 36.592,
+     "min_ms": 36.2621,
+     "calls": 55
     },
     {
      "component": "log-mel",
@@ -900,9 +529,9 @@
      "seconds": 300.16,
      "max_abs_diff_vs_hf_numpy": 3.2901763916015625e-05,
      "tier": "whisper",
-     "median_ms": 16.6575,
-     "min_ms": 16.4024,
-     "calls": 121
+     "median_ms": 36.2419,
+     "min_ms": 35.9844,
+     "calls": 56
     },
     {
      "component": "log-mel",
@@ -911,8 +540,8 @@
      "seconds": 300.16,
      "max_abs_diff_vs_hf_numpy": 1.263141393661499,
      "tier": "other recipe (speed reference only)",
-     "median_ms": 1218.0133,
-     "min_ms": 1216.9324,
+     "median_ms": 1207.937,
+     "min_ms": 1200.9941,
      "calls": 9
     },
     {
@@ -922,8 +551,8 @@
      "seconds": 1199.8,
      "max_abs_diff_vs_hf_numpy": 3.0517578125e-05,
      "tier": "whisper",
-     "median_ms": 79.6813,
-     "min_ms": 79.1946,
+     "median_ms": 79.2862,
+     "min_ms": 78.517,
      "calls": 30
     },
     {
@@ -933,9 +562,9 @@
      "seconds": 1199.8,
      "max_abs_diff_vs_hf_numpy": 3.0517578125e-05,
      "tier": "whisper",
-     "median_ms": 3698.2642,
-     "min_ms": 3683.228,
-     "calls": 3
+     "median_ms": 141.957,
+     "min_ms": 141.3819,
+     "calls": 30
     },
     {
      "component": "log-mel",
@@ -944,8 +573,8 @@
      "seconds": 1199.8,
      "max_abs_diff_vs_hf_numpy": 0.0,
      "tier": "whisper",
-     "median_ms": 735.648,
-     "min_ms": 731.8788,
+     "median_ms": 744.9151,
+     "min_ms": 735.59,
      "calls": 14
     },
     {
@@ -955,8 +584,8 @@
      "seconds": 1199.8,
      "max_abs_diff_vs_hf_numpy": 2.47955322265625e-05,
      "tier": "whisper",
-     "median_ms": 83.1629,
-     "min_ms": 81.9996,
+     "median_ms": 176.6636,
+     "min_ms": 172.538,
      "calls": 30
     },
     {
@@ -966,8 +595,8 @@
      "seconds": 1199.8,
      "max_abs_diff_vs_hf_numpy": 9.067973194554213e-08,
      "tier": "whisper",
-     "median_ms": 260.6277,
-     "min_ms": 256.6104,
+     "median_ms": 275.5097,
+     "min_ms": 273.6781,
      "calls": 30
     },
     {
@@ -977,9 +606,9 @@
      "seconds": 1199.8,
      "max_abs_diff_vs_hf_numpy": 2.47955322265625e-05,
      "tier": "whisper",
-     "median_ms": 64.5313,
-     "min_ms": 63.8755,
-     "calls": 31
+     "median_ms": 146.1657,
+     "min_ms": 144.7215,
+     "calls": 30
     },
     {
      "component": "log-mel",
@@ -988,9 +617,9 @@
      "seconds": 1199.8,
      "max_abs_diff_vs_hf_numpy": 7.236003875732422e-05,
      "tier": "whisper",
-     "median_ms": 63.6828,
-     "min_ms": 62.7273,
-     "calls": 32
+     "median_ms": 143.2773,
+     "min_ms": 141.9384,
+     "calls": 30
     },
     {
      "component": "log-mel",
@@ -999,30 +628,10 @@
      "seconds": 1199.8,
      "max_abs_diff_vs_hf_numpy": 1.304779052734375,
      "tier": "other recipe (speed reference only)",
-     "median_ms": 4869.591,
-     "min_ms": 4853.3398,
+     "median_ms": 4910.211,
+     "min_ms": 4891.434,
      "calls": 3
-    }
-   ]
-  },
-  {
-   "meta": {
-    "threads": 1,
-    "measured_at": "2026-12-09T03:57:34",
-    "versions": {
-     "numpy": "2.5.4",
-     "torch": "2.14.1",
-     "torchaudio": "2.11.1",
-     "transformers": "5.20.2",
-     "librosa": "1.0.1",
-     "soxr": "1.2.0",
-     "tokenizers": "0.23.3"
     },
-    "only": [
-     "resample"
-    ]
-   },
-   "rows": [
     {
      "component": "resample",
      "case": "clip-2s@48000",
@@ -1030,872 +639,12 @@
      "seconds": 2.45,
      "out_len": 39140,
      "ref_len": 39140,
-     "max_abs_diff_vs_kaiser_best": 4.470348358154297e-07,
-     "tier": "kaiser_best",
-     "want_len": 39140,
-     "median_ms": 2.0476,
-     "min_ms": 1.9773,
-     "calls": 971
-    },
-    {
-     "component": "resample",
-     "case": "clip-2s@48000",
-     "impl": "lokinfer-1-thread",
-     "seconds": 2.45,
-     "out_len": 39140,
-     "ref_len": 39140,
-     "max_abs_diff_vs_kaiser_best": 4.470348358154297e-07,
-     "tier": "kaiser_best",
-     "want_len": 39140,
-     "median_ms": 4.6705,
-     "min_ms": 4.6232,
-     "calls": 427
-    },
-    {
-     "component": "resample",
-     "case": "clip-2s@48000",
-     "impl": "lokinfer-stream-10ms",
-     "seconds": 2.45,
-     "out_len": 39140,
-     "ref_len": 39140,
-     "max_abs_diff_vs_kaiser_best": 4.470348358154297e-07,
-     "tier": "kaiser_best",
-     "want_len": 39140,
-     "median_ms": 4.7199,
-     "min_ms": 4.6525,
-     "calls": 420
-    },
-    {
-     "component": "resample",
-     "case": "clip-2s@48000",
-     "impl": "torchaudio.functional",
-     "seconds": 2.45,
-     "out_len": 39140,
-     "ref_len": 39140,
-     "max_abs_diff_vs_kaiser_best": 0.0,
-     "tier": "kaiser_best",
-     "want_len": 39140,
-     "median_ms": 14.4413,
-     "min_ms": 14.0788,
-     "calls": 139
-    },
-    {
-     "component": "resample",
-     "case": "clip-2s@48000",
-     "impl": "torchaudio.Resample",
-     "seconds": 2.45,
-     "out_len": 39140,
-     "ref_len": 39140,
-     "max_abs_diff_vs_kaiser_best": 2.086162567138672e-07,
-     "tier": "kaiser_best",
-     "want_len": 39140,
-     "median_ms": 14.3809,
-     "min_ms": 13.9845,
-     "calls": 140
-    },
-    {
-     "component": "resample",
-     "case": "clip-2s@48000",
-     "impl": "resampy-kaiser_best",
-     "seconds": 2.45,
-     "out_len": 39140,
-     "ref_len": 39140,
-     "max_abs_diff_vs_kaiser_best": 0.004247751086950302,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 39140,
-     "median_ms": 29.7242,
-     "min_ms": 29.3468,
-     "calls": 67
-    },
-    {
-     "component": "resample",
-     "case": "clip-2s@48000",
-     "impl": "soxr-HQ",
-     "seconds": 2.45,
-     "out_len": 39140,
-     "ref_len": 39140,
-     "max_abs_diff_vs_kaiser_best": 0.0014795958995819092,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 39140,
-     "median_ms": 0.236,
-     "min_ms": 0.2281,
-     "calls": 8388
-    },
-    {
-     "component": "resample",
-     "case": "clip-2s@48000",
-     "impl": "soxr-VHQ",
-     "seconds": 2.45,
-     "out_len": 39140,
-     "ref_len": 39140,
-     "max_abs_diff_vs_kaiser_best": 0.0014804378151893616,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 39140,
-     "median_ms": 0.7533,
-     "min_ms": 0.7282,
-     "calls": 2635
-    },
-    {
-     "component": "resample",
-     "case": "clip-2s@48000",
-     "impl": "libsamplerate-sinc_best",
-     "seconds": 2.45,
-     "out_len": 39140,
-     "ref_len": 39140,
-     "max_abs_diff_vs_kaiser_best": 0.0022765789180994034,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 39140,
-     "median_ms": 37.8954,
-     "min_ms": 37.4568,
-     "calls": 53
-    },
-    {
-     "component": "resample",
-     "case": "clip-30s@48000",
-     "impl": "lokinfer",
-     "seconds": 29.48,
-     "out_len": 471685,
-     "ref_len": 471685,
-     "max_abs_diff_vs_kaiser_best": 9.5367431640625e-07,
-     "tier": "kaiser_best",
-     "want_len": 471685,
-     "median_ms": 7.8233,
-     "min_ms": 7.6375,
-     "calls": 256
-    },
-    {
-     "component": "resample",
-     "case": "clip-30s@48000",
-     "impl": "lokinfer-1-thread",
-     "seconds": 29.48,
-     "out_len": 471685,
-     "ref_len": 471685,
-     "max_abs_diff_vs_kaiser_best": 9.5367431640625e-07,
-     "tier": "kaiser_best",
-     "want_len": 471685,
-     "median_ms": 57.3096,
-     "min_ms": 56.4429,
-     "calls": 35
-    },
-    {
-     "component": "resample",
-     "case": "clip-30s@48000",
-     "impl": "lokinfer-stream-10ms",
-     "seconds": 29.48,
-     "out_len": 471685,
-     "ref_len": 471685,
-     "max_abs_diff_vs_kaiser_best": 9.5367431640625e-07,
-     "tier": "kaiser_best",
-     "want_len": 471685,
-     "median_ms": 57.3914,
-     "min_ms": 56.7759,
-     "calls": 35
-    },
-    {
-     "component": "resample",
-     "case": "clip-30s@48000",
-     "impl": "torchaudio.functional",
-     "seconds": 29.48,
-     "out_len": 471685,
-     "ref_len": 471685,
-     "max_abs_diff_vs_kaiser_best": 0.0,
-     "tier": "kaiser_best",
-     "want_len": 471685,
-     "median_ms": 193.8226,
-     "min_ms": 186.4545,
-     "calls": 30
-    },
-    {
-     "component": "resample",
-     "case": "clip-30s@48000",
-     "impl": "torchaudio.Resample",
-     "seconds": 29.48,
-     "out_len": 471685,
-     "ref_len": 471685,
      "max_abs_diff_vs_kaiser_best": 4.76837158203125e-07,
      "tier": "kaiser_best",
-     "want_len": 471685,
-     "median_ms": 194.2469,
-     "min_ms": 192.7044,
-     "calls": 30
-    },
-    {
-     "component": "resample",
-     "case": "clip-30s@48000",
-     "impl": "resampy-kaiser_best",
-     "seconds": 29.48,
-     "out_len": 471685,
-     "ref_len": 471685,
-     "max_abs_diff_vs_kaiser_best": 0.01894744113087654,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 471685,
-     "median_ms": 355.24,
-     "min_ms": 354.1122,
-     "calls": 29
-    },
-    {
-     "component": "resample",
-     "case": "clip-30s@48000",
-     "impl": "soxr-HQ",
-     "seconds": 29.48,
-     "out_len": 471685,
-     "ref_len": 471685,
-     "max_abs_diff_vs_kaiser_best": 0.00671936571598053,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 471685,
-     "median_ms": 2.667,
-     "min_ms": 2.5745,
-     "calls": 747
-    },
-    {
-     "component": "resample",
-     "case": "clip-30s@48000",
-     "impl": "soxr-VHQ",
-     "seconds": 29.48,
-     "out_len": 471685,
-     "ref_len": 471685,
-     "max_abs_diff_vs_kaiser_best": 0.006573013961315155,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 471685,
-     "median_ms": 8.8165,
-     "min_ms": 8.6391,
-     "calls": 227
-    },
-    {
-     "component": "resample",
-     "case": "clip-30s@48000",
-     "impl": "libsamplerate-sinc_best",
-     "seconds": 29.48,
-     "out_len": 471685,
-     "ref_len": 471685,
-     "max_abs_diff_vs_kaiser_best": 0.011243551969528198,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 471685,
-     "median_ms": 456.6845,
-     "min_ms": 454.6894,
-     "calls": 22
-    },
-    {
-     "component": "resample",
-     "case": "clip-5min@48000",
-     "impl": "lokinfer",
-     "seconds": 300.16,
-     "out_len": 4802537,
-     "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 8.344650268554688e-07,
-     "tier": "kaiser_best",
-     "want_len": 4802537,
-     "median_ms": 66.9681,
-     "min_ms": 66.1898,
-     "calls": 30
-    },
-    {
-     "component": "resample",
-     "case": "clip-5min@48000",
-     "impl": "lokinfer-1-thread",
-     "seconds": 300.16,
-     "out_len": 4802537,
-     "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 8.344650268554688e-07,
-     "tier": "kaiser_best",
-     "want_len": 4802537,
-     "median_ms": 588.1669,
-     "min_ms": 585.5847,
-     "calls": 17
-    },
-    {
-     "component": "resample",
-     "case": "clip-5min@48000",
-     "impl": "lokinfer-stream-10ms",
-     "seconds": 300.16,
-     "out_len": 4802537,
-     "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 8.344650268554688e-07,
-     "tier": "kaiser_best",
-     "want_len": 4802537,
-     "median_ms": 589.2161,
-     "min_ms": 585.1404,
-     "calls": 17
-    },
-    {
-     "component": "resample",
-     "case": "clip-5min@48000",
-     "impl": "torchaudio.functional",
-     "seconds": 300.16,
-     "out_len": 4802537,
-     "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 0.0,
-     "tier": "kaiser_best",
-     "want_len": 4802537,
-     "median_ms": 2520.3711,
-     "min_ms": 2489.7961,
-     "calls": 4
-    },
-    {
-     "component": "resample",
-     "case": "clip-5min@48000",
-     "impl": "torchaudio.Resample",
-     "seconds": 300.16,
-     "out_len": 4802537,
-     "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 3.5762786865234375e-07,
-     "tier": "kaiser_best",
-     "want_len": 4802537,
-     "median_ms": 2514.2327,
-     "min_ms": 2489.4114,
-     "calls": 4
-    },
-    {
-     "component": "resample",
-     "case": "clip-5min@48000",
-     "impl": "resampy-kaiser_best",
-     "seconds": 300.16,
-     "out_len": 4802537,
-     "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 0.015959959477186203,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 4802537,
-     "median_ms": 3671.686,
-     "min_ms": 3632.2208,
-     "calls": 3
-    },
-    {
-     "component": "resample",
-     "case": "clip-5min@48000",
-     "impl": "soxr-HQ",
-     "seconds": 300.16,
-     "out_len": 4802537,
-     "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 0.006251978687942028,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 4802537,
-     "median_ms": 27.1344,
-     "min_ms": 26.8219,
-     "calls": 74
-    },
-    {
-     "component": "resample",
-     "case": "clip-5min@48000",
-     "impl": "soxr-VHQ",
-     "seconds": 300.16,
-     "out_len": 4802537,
-     "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 0.006253709550946951,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 4802537,
-     "median_ms": 90.6085,
-     "min_ms": 90.0086,
-     "calls": 30
-    },
-    {
-     "component": "resample",
-     "case": "clip-5min@48000",
-     "impl": "libsamplerate-sinc_best",
-     "seconds": 300.16,
-     "out_len": 4802537,
-     "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 0.00908720213919878,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 4802537,
-     "median_ms": 4666.3,
-     "min_ms": 4652.0412,
-     "calls": 3
-    },
-    {
-     "component": "resample",
-     "case": "clip-20min@48000",
-     "impl": "lokinfer",
-     "seconds": 1199.8,
-     "out_len": 19196840,
-     "ref_len": 19196840,
-     "max_abs_diff_vs_kaiser_best": 8.940696716308594e-07,
-     "tier": "kaiser_best",
-     "want_len": 19196840,
-     "median_ms": 266.0985,
-     "min_ms": 263.0208,
-     "calls": 30
-    },
-    {
-     "component": "resample",
-     "case": "clip-20min@48000",
-     "impl": "lokinfer-1-thread",
-     "seconds": 1199.8,
-     "out_len": 19196840,
-     "ref_len": 19196840,
-     "max_abs_diff_vs_kaiser_best": 8.940696716308594e-07,
-     "tier": "kaiser_best",
-     "want_len": 19196840,
-     "median_ms": 2365.9199,
-     "min_ms": 2361.2991,
-     "calls": 5
-    },
-    {
-     "component": "resample",
-     "case": "clip-20min@48000",
-     "impl": "lokinfer-stream-10ms",
-     "seconds": 1199.8,
-     "out_len": 19196840,
-     "ref_len": 19196840,
-     "max_abs_diff_vs_kaiser_best": 8.940696716308594e-07,
-     "tier": "kaiser_best",
-     "want_len": 19196840,
-     "median_ms": 2366.7455,
-     "min_ms": 2361.9057,
-     "calls": 5
-    },
-    {
-     "component": "resample",
-     "case": "clip-2s@44100",
-     "impl": "lokinfer",
-     "seconds": 2.45,
-     "out_len": 39141,
-     "ref_len": 39141,
-     "max_abs_diff_vs_kaiser_best": 1.8775463104248047e-06,
-     "tier": "kaiser_best",
-     "want_len": 39141,
-     "median_ms": 1.9063,
-     "min_ms": 1.8744,
-     "calls": 1042
-    },
-    {
-     "component": "resample",
-     "case": "clip-2s@44100",
-     "impl": "lokinfer-1-thread",
-     "seconds": 2.45,
-     "out_len": 39141,
-     "ref_len": 39141,
-     "max_abs_diff_vs_kaiser_best": 1.8775463104248047e-06,
-     "tier": "kaiser_best",
-     "want_len": 39141,
-     "median_ms": 4.4842,
-     "min_ms": 4.3285,
-     "calls": 445
-    },
-    {
-     "component": "resample",
-     "case": "clip-2s@44100",
-     "impl": "lokinfer-stream-10ms",
-     "seconds": 2.45,
-     "out_len": 39141,
-     "ref_len": 39141,
-     "max_abs_diff_vs_kaiser_best": 1.8775463104248047e-06,
-     "tier": "kaiser_best",
-     "want_len": 39141,
-     "median_ms": 4.5016,
-     "min_ms": 4.3498,
-     "calls": 445
-    },
-    {
-     "component": "resample",
-     "case": "clip-2s@44100",
-     "impl": "torchaudio.functional",
-     "seconds": 2.45,
-     "out_len": 39141,
-     "ref_len": 39141,
-     "max_abs_diff_vs_kaiser_best": 0.0,
-     "tier": "kaiser_best",
-     "want_len": 39141,
-     "median_ms": 3.3801,
-     "min_ms": 3.2652,
-     "calls": 584
-    },
-    {
-     "component": "resample",
-     "case": "clip-2s@44100",
-     "impl": "torchaudio.Resample",
-     "seconds": 2.45,
-     "out_len": 39141,
-     "ref_len": 39141,
-     "max_abs_diff_vs_kaiser_best": 1.6093254089355469e-06,
-     "tier": "kaiser_best",
-     "want_len": 39141,
-     "median_ms": 0.254,
-     "min_ms": 0.2455,
-     "calls": 7765
-    },
-    {
-     "component": "resample",
-     "case": "clip-2s@44100",
-     "impl": "resampy-kaiser_best",
-     "seconds": 2.45,
-     "out_len": 39140,
-     "ref_len": 39141,
-     "max_abs_diff_vs_kaiser_best": 0.004227135330438614,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 39141,
-     "median_ms": 27.9217,
-     "min_ms": 27.6304,
-     "calls": 72
-    },
-    {
-     "component": "resample",
-     "case": "clip-2s@44100",
-     "impl": "soxr-HQ",
-     "seconds": 2.45,
-     "out_len": 39140,
-     "ref_len": 39141,
-     "max_abs_diff_vs_kaiser_best": 0.0014897938817739487,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 39141,
-     "median_ms": 0.289,
-     "min_ms": 0.2793,
-     "calls": 6822
-    },
-    {
-     "component": "resample",
-     "case": "clip-2s@44100",
-     "impl": "soxr-VHQ",
-     "seconds": 2.45,
-     "out_len": 39140,
-     "ref_len": 39141,
-     "max_abs_diff_vs_kaiser_best": 0.0014869347214698792,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 39141,
-     "median_ms": 0.927,
-     "min_ms": 0.896,
-     "calls": 2137
-    },
-    {
-     "component": "resample",
-     "case": "clip-2s@44100",
-     "impl": "libsamplerate-sinc_best",
-     "seconds": 2.45,
-     "out_len": 39140,
-     "ref_len": 39141,
-     "max_abs_diff_vs_kaiser_best": 0.002285545691847801,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 39141,
-     "median_ms": 36.1977,
-     "min_ms": 35.8609,
-     "calls": 56
-    },
-    {
-     "component": "resample",
-     "case": "clip-30s@44100",
-     "impl": "lokinfer",
-     "seconds": 29.48,
-     "out_len": 471686,
-     "ref_len": 471686,
-     "max_abs_diff_vs_kaiser_best": 2.771615982055664e-06,
-     "tier": "kaiser_best",
-     "want_len": 471686,
-     "median_ms": 7.219,
-     "min_ms": 6.8463,
-     "calls": 277
-    },
-    {
-     "component": "resample",
-     "case": "clip-30s@44100",
-     "impl": "lokinfer-1-thread",
-     "seconds": 29.48,
-     "out_len": 471686,
-     "ref_len": 471686,
-     "max_abs_diff_vs_kaiser_best": 2.771615982055664e-06,
-     "tier": "kaiser_best",
-     "want_len": 471686,
-     "median_ms": 54.2255,
-     "min_ms": 54.028,
-     "calls": 37
-    },
-    {
-     "component": "resample",
-     "case": "clip-30s@44100",
-     "impl": "lokinfer-stream-10ms",
-     "seconds": 29.48,
-     "out_len": 471686,
-     "ref_len": 471686,
-     "max_abs_diff_vs_kaiser_best": 2.771615982055664e-06,
-     "tier": "kaiser_best",
-     "want_len": 471686,
-     "median_ms": 54.5053,
-     "min_ms": 54.0856,
-     "calls": 37
-    },
-    {
-     "component": "resample",
-     "case": "clip-30s@44100",
-     "impl": "torchaudio.functional",
-     "seconds": 29.48,
-     "out_len": 471686,
-     "ref_len": 471686,
-     "max_abs_diff_vs_kaiser_best": 0.0,
-     "tier": "kaiser_best",
-     "want_len": 471686,
-     "median_ms": 7.3398,
-     "min_ms": 7.1465,
-     "calls": 272
-    },
-    {
-     "component": "resample",
-     "case": "clip-30s@44100",
-     "impl": "torchaudio.Resample",
-     "seconds": 29.48,
-     "out_len": 471686,
-     "ref_len": 471686,
-     "max_abs_diff_vs_kaiser_best": 2.7418136596679688e-06,
-     "tier": "kaiser_best",
-     "want_len": 471686,
-     "median_ms": 4.0519,
-     "min_ms": 3.9562,
-     "calls": 490
-    },
-    {
-     "component": "resample",
-     "case": "clip-30s@44100",
-     "impl": "resampy-kaiser_best",
-     "seconds": 29.48,
-     "out_len": 471685,
-     "ref_len": 471686,
-     "max_abs_diff_vs_kaiser_best": 0.018850252032279968,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 471686,
-     "median_ms": 337.0757,
-     "min_ms": 334.9116,
-     "calls": 30
-    },
-    {
-     "component": "resample",
-     "case": "clip-30s@44100",
-     "impl": "soxr-HQ",
-     "seconds": 29.48,
-     "out_len": 471685,
-     "ref_len": 471686,
-     "max_abs_diff_vs_kaiser_best": 0.006784394383430481,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 471686,
-     "median_ms": 2.9444,
-     "min_ms": 2.9083,
-     "calls": 676
-    },
-    {
-     "component": "resample",
-     "case": "clip-30s@44100",
-     "impl": "soxr-VHQ",
-     "seconds": 29.48,
-     "out_len": 471685,
-     "ref_len": 471686,
-     "max_abs_diff_vs_kaiser_best": 0.00661902129650116,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 471686,
-     "median_ms": 9.9702,
-     "min_ms": 9.8217,
-     "calls": 201
-    },
-    {
-     "component": "resample",
-     "case": "clip-30s@44100",
-     "impl": "libsamplerate-sinc_best",
-     "seconds": 29.48,
-     "out_len": 471685,
-     "ref_len": 471686,
-     "max_abs_diff_vs_kaiser_best": 0.011270157992839813,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 471686,
-     "median_ms": 438.3007,
-     "min_ms": 435.9681,
-     "calls": 23
-    },
-    {
-     "component": "resample",
-     "case": "clip-5min@44100",
-     "impl": "lokinfer",
-     "seconds": 300.16,
-     "out_len": 4802538,
-     "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 3.2186508178710938e-06,
-     "tier": "kaiser_best",
-     "want_len": 4802538,
-     "median_ms": 61.8098,
-     "min_ms": 61.1938,
-     "calls": 33
-    },
-    {
-     "component": "resample",
-     "case": "clip-5min@44100",
-     "impl": "lokinfer-1-thread",
-     "seconds": 300.16,
-     "out_len": 4802538,
-     "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 3.2186508178710938e-06,
-     "tier": "kaiser_best",
-     "want_len": 4802538,
-     "median_ms": 552.773,
-     "min_ms": 551.5263,
-     "calls": 19
-    },
-    {
-     "component": "resample",
-     "case": "clip-5min@44100",
-     "impl": "lokinfer-stream-10ms",
-     "seconds": 300.16,
-     "out_len": 4802538,
-     "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 3.2186508178710938e-06,
-     "tier": "kaiser_best",
-     "want_len": 4802538,
-     "median_ms": 553.9078,
-     "min_ms": 550.83,
-     "calls": 19
-    },
-    {
-     "component": "resample",
-     "case": "clip-5min@44100",
-     "impl": "torchaudio.functional",
-     "seconds": 300.16,
-     "out_len": 4802537,
-     "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 0.0,
-     "tier": "kaiser_best",
-     "want_len": 4802538,
-     "median_ms": 93.2127,
-     "min_ms": 89.1493,
-     "calls": 30
-    },
-    {
-     "component": "resample",
-     "case": "clip-5min@44100",
-     "impl": "torchaudio.Resample",
-     "seconds": 300.16,
-     "out_len": 4802537,
-     "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 2.205371856689453e-06,
-     "tier": "kaiser_best",
-     "want_len": 4802538,
-     "median_ms": 89.7709,
-     "min_ms": 83.8403,
-     "calls": 30
-    },
-    {
-     "component": "resample",
-     "case": "clip-5min@44100",
-     "impl": "resampy-kaiser_best",
-     "seconds": 300.16,
-     "out_len": 4802537,
-     "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 0.015907300636172295,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 4802538,
-     "median_ms": 3472.2045,
-     "min_ms": 3468.8259,
-     "calls": 3
-    },
-    {
-     "component": "resample",
-     "case": "clip-5min@44100",
-     "impl": "soxr-HQ",
-     "seconds": 300.16,
-     "out_len": 4802537,
-     "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 0.006301986053586006,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 4802538,
-     "median_ms": 29.5709,
-     "min_ms": 29.346,
-     "calls": 68
-    },
-    {
-     "component": "resample",
-     "case": "clip-5min@44100",
-     "impl": "soxr-VHQ",
-     "seconds": 300.16,
-     "out_len": 4802537,
-     "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 0.006286743562668562,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 4802538,
-     "median_ms": 101.4962,
-     "min_ms": 101.0125,
-     "calls": 30
-    },
-    {
-     "component": "resample",
-     "case": "clip-5min@44100",
-     "impl": "libsamplerate-sinc_best",
-     "seconds": 300.16,
-     "out_len": 4802537,
-     "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 0.009103154763579369,
-     "tier": "other recipe (speed reference only)",
-     "want_len": 4802538,
-     "median_ms": 4457.2953,
-     "min_ms": 4452.8983,
-     "calls": 3
-    },
-    {
-     "component": "resample",
-     "case": "clip-20min@44100",
-     "impl": "lokinfer",
-     "seconds": 1199.8,
-     "out_len": 19196840,
-     "ref_len": 19196840,
-     "max_abs_diff_vs_kaiser_best": 7.808208465576172e-06,
-     "tier": "kaiser_best",
-     "want_len": 19196840,
-     "median_ms": 245.433,
-     "min_ms": 243.977,
-     "calls": 30
-    },
-    {
-     "component": "resample",
-     "case": "clip-20min@44100",
-     "impl": "lokinfer-1-thread",
-     "seconds": 1199.8,
-     "out_len": 19196840,
-     "ref_len": 19196840,
-     "max_abs_diff_vs_kaiser_best": 7.808208465576172e-06,
-     "tier": "kaiser_best",
-     "want_len": 19196840,
-     "median_ms": 2210.9399,
-     "min_ms": 2209.4427,
-     "calls": 5
-    },
-    {
-     "component": "resample",
-     "case": "clip-20min@44100",
-     "impl": "lokinfer-stream-10ms",
-     "seconds": 1199.8,
-     "out_len": 19196840,
-     "ref_len": 19196840,
-     "max_abs_diff_vs_kaiser_best": 7.808208465576172e-06,
-     "tier": "kaiser_best",
-     "want_len": 19196840,
-     "median_ms": 2215.9615,
-     "min_ms": 2212.1385,
-     "calls": 5
-    }
-   ]
-  },
-  {
-   "meta": {
-    "threads": 8,
-    "measured_at": "2026-12-09T04:07:17",
-    "versions": {
-     "numpy": "2.5.4",
-     "torch": "2.14.1",
-     "torchaudio": "2.11.1",
-     "transformers": "5.20.2",
-     "librosa": "1.0.1",
-     "soxr": "1.2.0",
-     "tokenizers": "0.23.3"
-    },
-    "only": [
-     "resample"
-    ]
-   },
-   "rows": [
-    {
-     "component": "resample",
-     "case": "clip-2s@48000",
-     "impl": "lokinfer",
-     "seconds": 2.45,
-     "out_len": 39140,
-     "ref_len": 39140,
-     "max_abs_diff_vs_kaiser_best": 4.470348358154297e-07,
-     "tier": "kaiser_best",
      "want_len": 39140,
-     "median_ms": 2.0423,
-     "min_ms": 2.0094,
-     "calls": 974
+     "median_ms": 0.4456,
+     "min_ms": 0.4324,
+     "calls": 4445
     },
     {
      "component": "resample",
@@ -1904,12 +653,12 @@
      "seconds": 2.45,
      "out_len": 39140,
      "ref_len": 39140,
-     "max_abs_diff_vs_kaiser_best": 4.470348358154297e-07,
+     "max_abs_diff_vs_kaiser_best": 4.76837158203125e-07,
      "tier": "kaiser_best",
      "want_len": 39140,
-     "median_ms": 4.8135,
-     "min_ms": 4.7561,
-     "calls": 415
+     "median_ms": 1.1827,
+     "min_ms": 1.1604,
+     "calls": 1675
     },
     {
      "component": "resample",
@@ -1918,12 +667,12 @@
      "seconds": 2.45,
      "out_len": 39140,
      "ref_len": 39140,
-     "max_abs_diff_vs_kaiser_best": 4.470348358154297e-07,
+     "max_abs_diff_vs_kaiser_best": 4.76837158203125e-07,
      "tier": "kaiser_best",
      "want_len": 39140,
-     "median_ms": 4.8195,
-     "min_ms": 4.768,
-     "calls": 413
+     "median_ms": 1.1934,
+     "min_ms": 1.179,
+     "calls": 1660
     },
     {
      "component": "resample",
@@ -1935,9 +684,9 @@
      "max_abs_diff_vs_kaiser_best": 0.0,
      "tier": "kaiser_best",
      "want_len": 39140,
-     "median_ms": 3.6146,
-     "min_ms": 3.4959,
-     "calls": 550
+     "median_ms": 15.3393,
+     "min_ms": 14.521,
+     "calls": 131
     },
     {
      "component": "resample",
@@ -1949,9 +698,9 @@
      "max_abs_diff_vs_kaiser_best": 2.086162567138672e-07,
      "tier": "kaiser_best",
      "want_len": 39140,
-     "median_ms": 3.5323,
-     "min_ms": 3.4171,
-     "calls": 555
+     "median_ms": 15.3002,
+     "min_ms": 14.073,
+     "calls": 128
     },
     {
      "component": "resample",
@@ -1963,8 +712,8 @@
      "max_abs_diff_vs_kaiser_best": 0.004247751086950302,
      "tier": "other recipe (speed reference only)",
      "want_len": 39140,
-     "median_ms": 30.5544,
-     "min_ms": 30.1651,
+     "median_ms": 30.3407,
+     "min_ms": 30.1454,
      "calls": 66
     },
     {
@@ -1977,9 +726,9 @@
      "max_abs_diff_vs_kaiser_best": 0.0014795958995819092,
      "tier": "other recipe (speed reference only)",
      "want_len": 39140,
-     "median_ms": 0.2361,
-     "min_ms": 0.2326,
-     "calls": 8389
+     "median_ms": 0.2357,
+     "min_ms": 0.2348,
+     "calls": 8390
     },
     {
      "component": "resample",
@@ -1991,9 +740,9 @@
      "max_abs_diff_vs_kaiser_best": 0.0014804378151893616,
      "tier": "other recipe (speed reference only)",
      "want_len": 39140,
-     "median_ms": 0.7511,
-     "min_ms": 0.741,
-     "calls": 2640
+     "median_ms": 0.7559,
+     "min_ms": 0.747,
+     "calls": 2620
     },
     {
      "component": "resample",
@@ -2005,9 +754,9 @@
      "max_abs_diff_vs_kaiser_best": 0.0022765789180994034,
      "tier": "other recipe (speed reference only)",
      "want_len": 39140,
-     "median_ms": 38.9595,
-     "min_ms": 38.5716,
-     "calls": 52
+     "median_ms": 39.3451,
+     "min_ms": 38.6835,
+     "calls": 51
     },
     {
      "component": "resample",
@@ -2019,9 +768,9 @@
      "max_abs_diff_vs_kaiser_best": 9.5367431640625e-07,
      "tier": "kaiser_best",
      "want_len": 471685,
-     "median_ms": 7.8109,
-     "min_ms": 7.3262,
-     "calls": 256
+     "median_ms": 1.6857,
+     "min_ms": 1.4755,
+     "calls": 1164
     },
     {
      "component": "resample",
@@ -2033,9 +782,9 @@
      "max_abs_diff_vs_kaiser_best": 9.5367431640625e-07,
      "tier": "kaiser_best",
      "want_len": 471685,
-     "median_ms": 58.1107,
-     "min_ms": 57.6634,
-     "calls": 35
+     "median_ms": 14.3768,
+     "min_ms": 14.0677,
+     "calls": 139
     },
     {
      "component": "resample",
@@ -2047,9 +796,9 @@
      "max_abs_diff_vs_kaiser_best": 9.5367431640625e-07,
      "tier": "kaiser_best",
      "want_len": 471685,
-     "median_ms": 58.1904,
-     "min_ms": 57.6408,
-     "calls": 35
+     "median_ms": 14.3439,
+     "min_ms": 14.1255,
+     "calls": 139
     },
     {
      "component": "resample",
@@ -2061,9 +810,9 @@
      "max_abs_diff_vs_kaiser_best": 0.0,
      "tier": "kaiser_best",
      "want_len": 471685,
-     "median_ms": 47.6939,
-     "min_ms": 43.8471,
-     "calls": 41
+     "median_ms": 192.2222,
+     "min_ms": 190.9826,
+     "calls": 30
     },
     {
      "component": "resample",
@@ -2075,9 +824,9 @@
      "max_abs_diff_vs_kaiser_best": 4.76837158203125e-07,
      "tier": "kaiser_best",
      "want_len": 471685,
-     "median_ms": 60.5943,
-     "min_ms": 53.5168,
-     "calls": 34
+     "median_ms": 191.674,
+     "min_ms": 182.8035,
+     "calls": 30
     },
     {
      "component": "resample",
@@ -2089,8 +838,8 @@
      "max_abs_diff_vs_kaiser_best": 0.01894744113087654,
      "tier": "other recipe (speed reference only)",
      "want_len": 471685,
-     "median_ms": 365.7173,
-     "min_ms": 364.5175,
+     "median_ms": 363.7436,
+     "min_ms": 362.7892,
      "calls": 28
     },
     {
@@ -2103,9 +852,9 @@
      "max_abs_diff_vs_kaiser_best": 0.00671936571598053,
      "tier": "other recipe (speed reference only)",
      "want_len": 471685,
-     "median_ms": 2.675,
-     "min_ms": 2.6359,
-     "calls": 743
+     "median_ms": 2.6521,
+     "min_ms": 2.6346,
+     "calls": 753
     },
     {
      "component": "resample",
@@ -2117,9 +866,9 @@
      "max_abs_diff_vs_kaiser_best": 0.006573013961315155,
      "tier": "other recipe (speed reference only)",
      "want_len": 471685,
-     "median_ms": 8.7845,
-     "min_ms": 8.6794,
-     "calls": 228
+     "median_ms": 8.8604,
+     "min_ms": 8.7069,
+     "calls": 224
     },
     {
      "component": "resample",
@@ -2131,8 +880,8 @@
      "max_abs_diff_vs_kaiser_best": 0.011243551969528198,
      "tier": "other recipe (speed reference only)",
      "want_len": 471685,
-     "median_ms": 468.7692,
-     "min_ms": 467.2403,
+     "median_ms": 469.4365,
+     "min_ms": 464.5196,
      "calls": 22
     },
     {
@@ -2142,12 +891,12 @@
      "seconds": 300.16,
      "out_len": 4802537,
      "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 8.344650268554688e-07,
+     "max_abs_diff_vs_kaiser_best": 8.940696716308594e-07,
      "tier": "kaiser_best",
      "want_len": 4802537,
-     "median_ms": 66.9549,
-     "min_ms": 65.405,
-     "calls": 30
+     "median_ms": 13.906,
+     "min_ms": 13.4962,
+     "calls": 143
     },
     {
      "component": "resample",
@@ -2156,12 +905,12 @@
      "seconds": 300.16,
      "out_len": 4802537,
      "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 8.344650268554688e-07,
+     "max_abs_diff_vs_kaiser_best": 8.940696716308594e-07,
      "tier": "kaiser_best",
      "want_len": 4802537,
-     "median_ms": 591.7683,
-     "min_ms": 590.0511,
-     "calls": 17
+     "median_ms": 145.0844,
+     "min_ms": 143.747,
+     "calls": 30
     },
     {
      "component": "resample",
@@ -2170,12 +919,12 @@
      "seconds": 300.16,
      "out_len": 4802537,
      "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 8.344650268554688e-07,
+     "max_abs_diff_vs_kaiser_best": 8.940696716308594e-07,
      "tier": "kaiser_best",
      "want_len": 4802537,
-     "median_ms": 593.0887,
-     "min_ms": 591.07,
-     "calls": 17
+     "median_ms": 145.8678,
+     "min_ms": 144.5692,
+     "calls": 30
     },
     {
      "component": "resample",
@@ -2187,9 +936,9 @@
      "max_abs_diff_vs_kaiser_best": 0.0,
      "tier": "kaiser_best",
      "want_len": 4802537,
-     "median_ms": 788.662,
-     "min_ms": 735.8872,
-     "calls": 13
+     "median_ms": 2497.8469,
+     "min_ms": 2479.4442,
+     "calls": 4
     },
     {
      "component": "resample",
@@ -2201,9 +950,9 @@
      "max_abs_diff_vs_kaiser_best": 3.5762786865234375e-07,
      "tier": "kaiser_best",
      "want_len": 4802537,
-     "median_ms": 794.3216,
-     "min_ms": 758.4461,
-     "calls": 13
+     "median_ms": 2584.9357,
+     "min_ms": 2558.498,
+     "calls": 4
     },
     {
      "component": "resample",
@@ -2215,8 +964,8 @@
      "max_abs_diff_vs_kaiser_best": 0.015959959477186203,
      "tier": "other recipe (speed reference only)",
      "want_len": 4802537,
-     "median_ms": 3714.2316,
-     "min_ms": 3708.7647,
+     "median_ms": 3746.1823,
+     "min_ms": 3692.7067,
      "calls": 3
     },
     {
@@ -2229,9 +978,9 @@
      "max_abs_diff_vs_kaiser_best": 0.006251978687942028,
      "tier": "other recipe (speed reference only)",
      "want_len": 4802537,
-     "median_ms": 27.2168,
-     "min_ms": 26.7727,
-     "calls": 74
+     "median_ms": 27.5971,
+     "min_ms": 26.7408,
+     "calls": 72
     },
     {
      "component": "resample",
@@ -2243,8 +992,8 @@
      "max_abs_diff_vs_kaiser_best": 0.006253709550946951,
      "tier": "other recipe (speed reference only)",
      "want_len": 4802537,
-     "median_ms": 90.2736,
-     "min_ms": 88.864,
+     "median_ms": 92.3917,
+     "min_ms": 89.438,
      "calls": 30
     },
     {
@@ -2257,8 +1006,8 @@
      "max_abs_diff_vs_kaiser_best": 0.00908720213919878,
      "tier": "other recipe (speed reference only)",
      "want_len": 4802537,
-     "median_ms": 4777.8111,
-     "min_ms": 4772.652,
+     "median_ms": 4793.2912,
+     "min_ms": 4792.0117,
      "calls": 3
     },
     {
@@ -2268,12 +1017,12 @@
      "seconds": 1199.8,
      "out_len": 19196840,
      "ref_len": 19196840,
-     "max_abs_diff_vs_kaiser_best": 8.940696716308594e-07,
+     "max_abs_diff_vs_kaiser_best": 9.5367431640625e-07,
      "tier": "kaiser_best",
      "want_len": 19196840,
-     "median_ms": 265.4971,
-     "min_ms": 262.6187,
-     "calls": 30
+     "median_ms": 61.3955,
+     "min_ms": 57.8659,
+     "calls": 33
     },
     {
      "component": "resample",
@@ -2282,12 +1031,12 @@
      "seconds": 1199.8,
      "out_len": 19196840,
      "ref_len": 19196840,
-     "max_abs_diff_vs_kaiser_best": 8.940696716308594e-07,
+     "max_abs_diff_vs_kaiser_best": 9.5367431640625e-07,
      "tier": "kaiser_best",
      "want_len": 19196840,
-     "median_ms": 2366.5437,
-     "min_ms": 2357.6256,
-     "calls": 5
+     "median_ms": 583.4421,
+     "min_ms": 576.4882,
+     "calls": 18
     },
     {
      "component": "resample",
@@ -2296,12 +1045,12 @@
      "seconds": 1199.8,
      "out_len": 19196840,
      "ref_len": 19196840,
-     "max_abs_diff_vs_kaiser_best": 8.940696716308594e-07,
+     "max_abs_diff_vs_kaiser_best": 9.5367431640625e-07,
      "tier": "kaiser_best",
      "want_len": 19196840,
-     "median_ms": 2369.8167,
-     "min_ms": 2368.2727,
-     "calls": 5
+     "median_ms": 586.8953,
+     "min_ms": 577.8565,
+     "calls": 17
     },
     {
      "component": "resample",
@@ -2310,12 +1059,12 @@
      "seconds": 2.45,
      "out_len": 39141,
      "ref_len": 39141,
-     "max_abs_diff_vs_kaiser_best": 1.8775463104248047e-06,
+     "max_abs_diff_vs_kaiser_best": 1.7285346984863281e-06,
      "tier": "kaiser_best",
      "want_len": 39141,
-     "median_ms": 1.9267,
-     "min_ms": 1.8985,
-     "calls": 1031
+     "median_ms": 0.1181,
+     "min_ms": 0.1126,
+     "calls": 16453
     },
     {
      "component": "resample",
@@ -2324,12 +1073,12 @@
      "seconds": 2.45,
      "out_len": 39141,
      "ref_len": 39141,
-     "max_abs_diff_vs_kaiser_best": 1.8775463104248047e-06,
+     "max_abs_diff_vs_kaiser_best": 1.7285346984863281e-06,
      "tier": "kaiser_best",
      "want_len": 39141,
-     "median_ms": 4.5082,
-     "min_ms": 4.4656,
-     "calls": 443
+     "median_ms": 0.1306,
+     "min_ms": 0.1232,
+     "calls": 15097
     },
     {
      "component": "resample",
@@ -2338,12 +1087,12 @@
      "seconds": 2.45,
      "out_len": 39141,
      "ref_len": 39141,
-     "max_abs_diff_vs_kaiser_best": 1.8775463104248047e-06,
+     "max_abs_diff_vs_kaiser_best": 1.7285346984863281e-06,
      "tier": "kaiser_best",
      "want_len": 39141,
-     "median_ms": 4.505,
-     "min_ms": 4.4724,
-     "calls": 443
+     "median_ms": 0.1434,
+     "min_ms": 0.1381,
+     "calls": 13380
     },
     {
      "component": "resample",
@@ -2355,9 +1104,9 @@
      "max_abs_diff_vs_kaiser_best": 0.0,
      "tier": "kaiser_best",
      "want_len": 39141,
-     "median_ms": 1.3741,
-     "min_ms": 1.148,
-     "calls": 1450
+     "median_ms": 3.3987,
+     "min_ms": 3.3529,
+     "calls": 583
     },
     {
      "component": "resample",
@@ -2369,9 +1118,9 @@
      "max_abs_diff_vs_kaiser_best": 1.6093254089355469e-06,
      "tier": "kaiser_best",
      "want_len": 39141,
-     "median_ms": 0.3076,
-     "min_ms": 0.2373,
-     "calls": 6471
+     "median_ms": 0.2528,
+     "min_ms": 0.2493,
+     "calls": 7802
     },
     {
      "component": "resample",
@@ -2383,9 +1132,9 @@
      "max_abs_diff_vs_kaiser_best": 0.004227135330438614,
      "tier": "other recipe (speed reference only)",
      "want_len": 39141,
-     "median_ms": 28.1109,
-     "min_ms": 27.7794,
-     "calls": 71
+     "median_ms": 28.8227,
+     "min_ms": 27.728,
+     "calls": 69
     },
     {
      "component": "resample",
@@ -2397,9 +1146,9 @@
      "max_abs_diff_vs_kaiser_best": 0.0014897938817739487,
      "tier": "other recipe (speed reference only)",
      "want_len": 39141,
-     "median_ms": 0.2894,
-     "min_ms": 0.282,
-     "calls": 6831
+     "median_ms": 0.2947,
+     "min_ms": 0.288,
+     "calls": 6686
     },
     {
      "component": "resample",
@@ -2411,9 +1160,9 @@
      "max_abs_diff_vs_kaiser_best": 0.0014869347214698792,
      "tier": "other recipe (speed reference only)",
      "want_len": 39141,
-     "median_ms": 0.93,
-     "min_ms": 0.9235,
-     "calls": 2131
+     "median_ms": 0.9338,
+     "min_ms": 0.9163,
+     "calls": 2107
     },
     {
      "component": "resample",
@@ -2425,9 +1174,9 @@
      "max_abs_diff_vs_kaiser_best": 0.002285545691847801,
      "tier": "other recipe (speed reference only)",
      "want_len": 39141,
-     "median_ms": 36.4605,
-     "min_ms": 36.2065,
-     "calls": 55
+     "median_ms": 36.2944,
+     "min_ms": 36.039,
+     "calls": 56
     },
     {
      "component": "resample",
@@ -2436,12 +1185,12 @@
      "seconds": 29.48,
      "out_len": 471686,
      "ref_len": 471686,
-     "max_abs_diff_vs_kaiser_best": 2.771615982055664e-06,
+     "max_abs_diff_vs_kaiser_best": 2.9206275939941406e-06,
      "tier": "kaiser_best",
      "want_len": 471686,
-     "median_ms": 7.28,
-     "min_ms": 6.9847,
-     "calls": 275
+     "median_ms": 0.7395,
+     "min_ms": 0.6679,
+     "calls": 2664
     },
     {
      "component": "resample",
@@ -2450,12 +1199,12 @@
      "seconds": 29.48,
      "out_len": 471686,
      "ref_len": 471686,
-     "max_abs_diff_vs_kaiser_best": 2.771615982055664e-06,
+     "max_abs_diff_vs_kaiser_best": 2.9206275939941406e-06,
      "tier": "kaiser_best",
      "want_len": 471686,
-     "median_ms": 54.5145,
-     "min_ms": 54.23,
-     "calls": 37
+     "median_ms": 1.4886,
+     "min_ms": 1.4578,
+     "calls": 1325
     },
     {
      "component": "resample",
@@ -2464,12 +1213,12 @@
      "seconds": 29.48,
      "out_len": 471686,
      "ref_len": 471686,
-     "max_abs_diff_vs_kaiser_best": 2.771615982055664e-06,
+     "max_abs_diff_vs_kaiser_best": 2.9206275939941406e-06,
      "tier": "kaiser_best",
      "want_len": 471686,
-     "median_ms": 54.5465,
-     "min_ms": 54.2555,
-     "calls": 37
+     "median_ms": 1.5477,
+     "min_ms": 1.5138,
+     "calls": 1281
     },
     {
      "component": "resample",
@@ -2481,9 +1230,9 @@
      "max_abs_diff_vs_kaiser_best": 0.0,
      "tier": "kaiser_best",
      "want_len": 471686,
-     "median_ms": 2.5414,
-     "min_ms": 2.4297,
-     "calls": 782
+     "median_ms": 7.2715,
+     "min_ms": 6.9799,
+     "calls": 269
     },
     {
      "component": "resample",
@@ -2495,9 +1244,9 @@
      "max_abs_diff_vs_kaiser_best": 2.7418136596679688e-06,
      "tier": "kaiser_best",
      "want_len": 471686,
-     "median_ms": 1.4447,
-     "min_ms": 1.3474,
-     "calls": 1370
+     "median_ms": 3.9262,
+     "min_ms": 3.7585,
+     "calls": 498
     },
     {
      "component": "resample",
@@ -2509,8 +1258,8 @@
      "max_abs_diff_vs_kaiser_best": 0.018850252032279968,
      "tier": "other recipe (speed reference only)",
      "want_len": 471686,
-     "median_ms": 336.7448,
-     "min_ms": 335.449,
+     "median_ms": 341.1411,
+     "min_ms": 336.9351,
      "calls": 30
     },
     {
@@ -2523,9 +1272,9 @@
      "max_abs_diff_vs_kaiser_best": 0.006784394383430481,
      "tier": "other recipe (speed reference only)",
      "want_len": 471686,
-     "median_ms": 2.9472,
-     "min_ms": 2.9097,
-     "calls": 677
+     "median_ms": 2.972,
+     "min_ms": 2.9301,
+     "calls": 666
     },
     {
      "component": "resample",
@@ -2537,9 +1286,9 @@
      "max_abs_diff_vs_kaiser_best": 0.00661902129650116,
      "tier": "other recipe (speed reference only)",
      "want_len": 471686,
-     "median_ms": 9.9424,
-     "min_ms": 9.8365,
-     "calls": 201
+     "median_ms": 9.9791,
+     "min_ms": 9.8443,
+     "calls": 198
     },
     {
      "component": "resample",
@@ -2551,8 +1300,8 @@
      "max_abs_diff_vs_kaiser_best": 0.011270157992839813,
      "tier": "other recipe (speed reference only)",
      "want_len": 471686,
-     "median_ms": 439.314,
-     "min_ms": 437.7559,
+     "median_ms": 439.6807,
+     "min_ms": 436.1015,
      "calls": 23
     },
     {
@@ -2562,12 +1311,12 @@
      "seconds": 300.16,
      "out_len": 4802538,
      "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 3.2186508178710938e-06,
+     "max_abs_diff_vs_kaiser_best": 3.0100345611572266e-06,
      "tier": "kaiser_best",
      "want_len": 4802538,
-     "median_ms": 62.2756,
-     "min_ms": 61.6356,
-     "calls": 32
+     "median_ms": 7.0668,
+     "min_ms": 6.4809,
+     "calls": 282
     },
     {
      "component": "resample",
@@ -2576,12 +1325,12 @@
      "seconds": 300.16,
      "out_len": 4802538,
      "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 3.2186508178710938e-06,
+     "max_abs_diff_vs_kaiser_best": 3.0100345611572266e-06,
      "tier": "kaiser_best",
      "want_len": 4802538,
-     "median_ms": 556.041,
-     "min_ms": 553.8913,
-     "calls": 18
+     "median_ms": 14.9151,
+     "min_ms": 14.7627,
+     "calls": 133
     },
     {
      "component": "resample",
@@ -2590,12 +1339,12 @@
      "seconds": 300.16,
      "out_len": 4802538,
      "ref_len": 4802537,
-     "max_abs_diff_vs_kaiser_best": 3.2186508178710938e-06,
+     "max_abs_diff_vs_kaiser_best": 3.0100345611572266e-06,
      "tier": "kaiser_best",
      "want_len": 4802538,
-     "median_ms": 556.395,
-     "min_ms": 555.714,
-     "calls": 18
+     "median_ms": 16.1893,
+     "min_ms": 15.9645,
+     "calls": 123
     },
     {
      "component": "resample",
@@ -2607,9 +1356,9 @@
      "max_abs_diff_vs_kaiser_best": 0.0,
      "tier": "kaiser_best",
      "want_len": 4802538,
-     "median_ms": 22.0827,
-     "min_ms": 20.4176,
-     "calls": 89
+     "median_ms": 101.2055,
+     "min_ms": 96.4991,
+     "calls": 30
     },
     {
      "component": "resample",
@@ -2621,9 +1370,9 @@
      "max_abs_diff_vs_kaiser_best": 2.205371856689453e-06,
      "tier": "kaiser_best",
      "want_len": 4802538,
-     "median_ms": 20.8617,
-     "min_ms": 19.3675,
-     "calls": 95
+     "median_ms": 93.6892,
+     "min_ms": 91.7805,
+     "calls": 30
     },
     {
      "component": "resample",
@@ -2635,8 +1384,8 @@
      "max_abs_diff_vs_kaiser_best": 0.015907300636172295,
      "tier": "other recipe (speed reference only)",
      "want_len": 4802538,
-     "median_ms": 3465.9389,
-     "min_ms": 3461.0121,
+     "median_ms": 3433.683,
+     "min_ms": 3424.3348,
      "calls": 3
     },
     {
@@ -2649,9 +1398,9 @@
      "max_abs_diff_vs_kaiser_best": 0.006301986053586006,
      "tier": "other recipe (speed reference only)",
      "want_len": 4802538,
-     "median_ms": 29.6574,
-     "min_ms": 29.1746,
-     "calls": 67
+     "median_ms": 29.5555,
+     "min_ms": 29.4051,
+     "calls": 68
     },
     {
      "component": "resample",
@@ -2663,8 +1412,8 @@
      "max_abs_diff_vs_kaiser_best": 0.006286743562668562,
      "tier": "other recipe (speed reference only)",
      "want_len": 4802538,
-     "median_ms": 101.8498,
-     "min_ms": 100.4693,
+     "median_ms": 100.7889,
+     "min_ms": 100.1858,
      "calls": 30
     },
     {
@@ -2677,8 +1426,8 @@
      "max_abs_diff_vs_kaiser_best": 0.009103154763579369,
      "tier": "other recipe (speed reference only)",
      "want_len": 4802538,
-     "median_ms": 4465.0657,
-     "min_ms": 4442.1917,
+     "median_ms": 4479.7817,
+     "min_ms": 4442.0169,
      "calls": 3
     },
     {
@@ -2691,9 +1440,9 @@
      "max_abs_diff_vs_kaiser_best": 7.808208465576172e-06,
      "tier": "kaiser_best",
      "want_len": 19196840,
-     "median_ms": 246.7956,
-     "min_ms": 244.9651,
-     "calls": 30
+     "median_ms": 28.023,
+     "min_ms": 25.8601,
+     "calls": 72
     },
     {
      "component": "resample",
@@ -2705,9 +1454,9 @@
      "max_abs_diff_vs_kaiser_best": 7.808208465576172e-06,
      "tier": "kaiser_best",
      "want_len": 19196840,
-     "median_ms": 2219.7501,
-     "min_ms": 2218.249,
-     "calls": 5
+     "median_ms": 60.5426,
+     "min_ms": 59.6928,
+     "calls": 34
     },
     {
      "component": "resample",
@@ -2719,9 +1468,1222 @@
      "max_abs_diff_vs_kaiser_best": 7.808208465576172e-06,
      "tier": "kaiser_best",
      "want_len": 19196840,
-     "median_ms": 2222.1778,
-     "min_ms": 2218.0311,
-     "calls": 5
+     "median_ms": 63.7304,
+     "min_ms": 63.4964,
+     "calls": 32
+    }
+   ]
+  },
+  {
+   "meta": {
+    "threads": 8,
+    "measured_at": "2026-12-09T11:54:04",
+    "versions": {
+     "numpy": "2.5.4",
+     "torch": "2.14.1",
+     "torchaudio": "2.11.1",
+     "transformers": "5.20.2",
+     "librosa": "1.0.1",
+     "soxr": "1.2.0",
+     "tokenizers": "0.23.3"
+    },
+    "only": [
+     "mel",
+     "resample"
+    ]
+   },
+   "rows": [
+    {
+     "component": "log-mel",
+     "case": "clip-2s",
+     "impl": "lokinfer",
+     "seconds": 2.45,
+     "max_abs_diff_vs_hf_numpy": 9.5367431640625e-06,
+     "tier": "whisper",
+     "median_ms": 0.1669,
+     "min_ms": 0.1603,
+     "calls": 11816
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-2s",
+     "impl": "lokinfer-stream-100ms",
+     "seconds": 2.45,
+     "max_abs_diff_vs_hf_numpy": 9.5367431640625e-06,
+     "tier": "whisper",
+     "median_ms": 0.2588,
+     "min_ms": 0.2503,
+     "calls": 7679
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-2s",
+     "impl": "hf-numpy",
+     "seconds": 2.45,
+     "max_abs_diff_vs_hf_numpy": 0.0,
+     "tier": "whisper",
+     "median_ms": 1.4967,
+     "min_ms": 1.487,
+     "calls": 1335
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-2s",
+     "impl": "hf-torch",
+     "seconds": 2.45,
+     "max_abs_diff_vs_hf_numpy": 7.62939453125e-06,
+     "tier": "whisper",
+     "median_ms": 0.5059,
+     "min_ms": 0.3536,
+     "calls": 3951
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-2s",
+     "impl": "librosa",
+     "seconds": 2.45,
+     "max_abs_diff_vs_hf_numpy": 8.635393111688927e-08,
+     "tier": "whisper",
+     "median_ms": 0.5526,
+     "min_ms": 0.547,
+     "calls": 3593
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-2s",
+     "impl": "torch.stft",
+     "seconds": 2.45,
+     "max_abs_diff_vs_hf_numpy": 7.62939453125e-06,
+     "tier": "whisper",
+     "median_ms": 0.403,
+     "min_ms": 0.3015,
+     "calls": 4967
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-2s",
+     "impl": "torchaudio",
+     "seconds": 2.45,
+     "max_abs_diff_vs_hf_numpy": 3.135204315185547e-05,
+     "tier": "whisper",
+     "median_ms": 0.409,
+     "min_ms": 0.3118,
+     "calls": 4874
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-2s",
+     "impl": "kaldi-native-fbank",
+     "seconds": 2.45,
+     "max_abs_diff_vs_hf_numpy": 0.8824540972709656,
+     "tier": "other recipe (speed reference only)",
+     "median_ms": 10.0941,
+     "min_ms": 9.905,
+     "calls": 197
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-30s",
+     "impl": "lokinfer",
+     "seconds": 29.48,
+     "max_abs_diff_vs_hf_numpy": 1.895427703857422e-05,
+     "tier": "whisper",
+     "median_ms": 1.2017,
+     "min_ms": 1.1299,
+     "calls": 1588
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-30s",
+     "impl": "lokinfer-stream-100ms",
+     "seconds": 29.48,
+     "max_abs_diff_vs_hf_numpy": 1.895427703857422e-05,
+     "tier": "whisper",
+     "median_ms": 3.1973,
+     "min_ms": 3.137,
+     "calls": 617
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-30s",
+     "impl": "hf-numpy",
+     "seconds": 29.48,
+     "max_abs_diff_vs_hf_numpy": 0.0,
+     "tier": "whisper",
+     "median_ms": 18.4022,
+     "min_ms": 17.7805,
+     "calls": 109
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-30s",
+     "impl": "hf-torch",
+     "seconds": 29.48,
+     "max_abs_diff_vs_hf_numpy": 1.1086463928222656e-05,
+     "tier": "whisper",
+     "median_ms": 2.1841,
+     "min_ms": 1.9356,
+     "calls": 904
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-30s",
+     "impl": "librosa",
+     "seconds": 29.48,
+     "max_abs_diff_vs_hf_numpy": 8.944831209056758e-08,
+     "tier": "whisper",
+     "median_ms": 6.0847,
+     "min_ms": 5.856,
+     "calls": 323
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-30s",
+     "impl": "torch.stft",
+     "seconds": 29.48,
+     "max_abs_diff_vs_hf_numpy": 1.1086463928222656e-05,
+     "tier": "whisper",
+     "median_ms": 2.0165,
+     "min_ms": 1.8366,
+     "calls": 979
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-30s",
+     "impl": "torchaudio",
+     "seconds": 29.48,
+     "max_abs_diff_vs_hf_numpy": 3.218650817871094e-05,
+     "tier": "whisper",
+     "median_ms": 1.9473,
+     "min_ms": 1.7705,
+     "calls": 998
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-30s",
+     "impl": "kaldi-native-fbank",
+     "seconds": 29.48,
+     "max_abs_diff_vs_hf_numpy": 1.2807904481887817,
+     "tier": "other recipe (speed reference only)",
+     "median_ms": 120.3906,
+     "min_ms": 119.6993,
+     "calls": 30
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-5min",
+     "impl": "lokinfer",
+     "seconds": 300.16,
+     "max_abs_diff_vs_hf_numpy": 2.2172927856445312e-05,
+     "tier": "whisper",
+     "median_ms": 8.9402,
+     "min_ms": 8.2279,
+     "calls": 221
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-5min",
+     "impl": "lokinfer-stream-100ms",
+     "seconds": 300.16,
+     "max_abs_diff_vs_hf_numpy": 2.2172927856445312e-05,
+     "tier": "whisper",
+     "median_ms": 37.0755,
+     "min_ms": 36.3868,
+     "calls": 54
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-5min",
+     "impl": "hf-numpy",
+     "seconds": 300.16,
+     "max_abs_diff_vs_hf_numpy": 0.0,
+     "tier": "whisper",
+     "median_ms": 184.3097,
+     "min_ms": 182.0227,
+     "calls": 30
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-5min",
+     "impl": "hf-torch",
+     "seconds": 300.16,
+     "max_abs_diff_vs_hf_numpy": 1.1920928955078125e-05,
+     "tier": "whisper",
+     "median_ms": 16.6308,
+     "min_ms": 16.2727,
+     "calls": 120
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-5min",
+     "impl": "librosa",
+     "seconds": 300.16,
+     "max_abs_diff_vs_hf_numpy": 9.180288285115523e-08,
+     "tier": "whisper",
+     "median_ms": 61.6591,
+     "min_ms": 60.6385,
+     "calls": 33
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-5min",
+     "impl": "torch.stft",
+     "seconds": 300.16,
+     "max_abs_diff_vs_hf_numpy": 1.1920928955078125e-05,
+     "tier": "whisper",
+     "median_ms": 16.9941,
+     "min_ms": 16.5298,
+     "calls": 117
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-5min",
+     "impl": "torchaudio",
+     "seconds": 300.16,
+     "max_abs_diff_vs_hf_numpy": 3.2901763916015625e-05,
+     "tier": "whisper",
+     "median_ms": 16.7843,
+     "min_ms": 16.3781,
+     "calls": 118
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-5min",
+     "impl": "kaldi-native-fbank",
+     "seconds": 300.16,
+     "max_abs_diff_vs_hf_numpy": 1.263141393661499,
+     "tier": "other recipe (speed reference only)",
+     "median_ms": 1226.8462,
+     "min_ms": 1218.3813,
+     "calls": 9
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-20min",
+     "impl": "lokinfer",
+     "seconds": 1199.8,
+     "max_abs_diff_vs_hf_numpy": 3.0517578125e-05,
+     "tier": "whisper",
+     "median_ms": 36.8107,
+     "min_ms": 35.5318,
+     "calls": 55
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-20min",
+     "impl": "lokinfer-stream-100ms",
+     "seconds": 1199.8,
+     "max_abs_diff_vs_hf_numpy": 3.0517578125e-05,
+     "tier": "whisper",
+     "median_ms": 142.846,
+     "min_ms": 141.9372,
+     "calls": 30
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-20min",
+     "impl": "hf-numpy",
+     "seconds": 1199.8,
+     "max_abs_diff_vs_hf_numpy": 0.0,
+     "tier": "whisper",
+     "median_ms": 740.273,
+     "min_ms": 732.1593,
+     "calls": 14
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-20min",
+     "impl": "hf-torch",
+     "seconds": 1199.8,
+     "max_abs_diff_vs_hf_numpy": 2.47955322265625e-05,
+     "tier": "whisper",
+     "median_ms": 82.3959,
+     "min_ms": 81.2032,
+     "calls": 30
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-20min",
+     "impl": "librosa",
+     "seconds": 1199.8,
+     "max_abs_diff_vs_hf_numpy": 9.067973194554213e-08,
+     "tier": "whisper",
+     "median_ms": 257.5184,
+     "min_ms": 256.2007,
+     "calls": 30
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-20min",
+     "impl": "torch.stft",
+     "seconds": 1199.8,
+     "max_abs_diff_vs_hf_numpy": 2.47955322265625e-05,
+     "tier": "whisper",
+     "median_ms": 64.0964,
+     "min_ms": 63.435,
+     "calls": 32
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-20min",
+     "impl": "torchaudio",
+     "seconds": 1199.8,
+     "max_abs_diff_vs_hf_numpy": 7.236003875732422e-05,
+     "tier": "whisper",
+     "median_ms": 63.7975,
+     "min_ms": 63.0166,
+     "calls": 32
+    },
+    {
+     "component": "log-mel",
+     "case": "clip-20min",
+     "impl": "kaldi-native-fbank",
+     "seconds": 1199.8,
+     "max_abs_diff_vs_hf_numpy": 1.304779052734375,
+     "tier": "other recipe (speed reference only)",
+     "median_ms": 4850.5191,
+     "min_ms": 4846.0755,
+     "calls": 3
+    },
+    {
+     "component": "resample",
+     "case": "clip-2s@48000",
+     "impl": "lokinfer",
+     "seconds": 2.45,
+     "out_len": 39140,
+     "ref_len": 39140,
+     "max_abs_diff_vs_kaiser_best": 4.76837158203125e-07,
+     "tier": "kaiser_best",
+     "want_len": 39140,
+     "median_ms": 0.4425,
+     "min_ms": 0.4315,
+     "calls": 4506
+    },
+    {
+     "component": "resample",
+     "case": "clip-2s@48000",
+     "impl": "lokinfer-1-thread",
+     "seconds": 2.45,
+     "out_len": 39140,
+     "ref_len": 39140,
+     "max_abs_diff_vs_kaiser_best": 4.76837158203125e-07,
+     "tier": "kaiser_best",
+     "want_len": 39140,
+     "median_ms": 1.1686,
+     "min_ms": 1.1615,
+     "calls": 1702
+    },
+    {
+     "component": "resample",
+     "case": "clip-2s@48000",
+     "impl": "lokinfer-stream-10ms",
+     "seconds": 2.45,
+     "out_len": 39140,
+     "ref_len": 39140,
+     "max_abs_diff_vs_kaiser_best": 4.76837158203125e-07,
+     "tier": "kaiser_best",
+     "want_len": 39140,
+     "median_ms": 1.1861,
+     "min_ms": 1.178,
+     "calls": 1680
+    },
+    {
+     "component": "resample",
+     "case": "clip-2s@48000",
+     "impl": "torchaudio.functional",
+     "seconds": 2.45,
+     "out_len": 39140,
+     "ref_len": 39140,
+     "max_abs_diff_vs_kaiser_best": 0.0,
+     "tier": "kaiser_best",
+     "want_len": 39140,
+     "median_ms": 3.6353,
+     "min_ms": 3.5157,
+     "calls": 545
+    },
+    {
+     "component": "resample",
+     "case": "clip-2s@48000",
+     "impl": "torchaudio.Resample",
+     "seconds": 2.45,
+     "out_len": 39140,
+     "ref_len": 39140,
+     "max_abs_diff_vs_kaiser_best": 2.086162567138672e-07,
+     "tier": "kaiser_best",
+     "want_len": 39140,
+     "median_ms": 3.5786,
+     "min_ms": 3.3252,
+     "calls": 543
+    },
+    {
+     "component": "resample",
+     "case": "clip-2s@48000",
+     "impl": "resampy-kaiser_best",
+     "seconds": 2.45,
+     "out_len": 39140,
+     "ref_len": 39140,
+     "max_abs_diff_vs_kaiser_best": 0.004247751086950302,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 39140,
+     "median_ms": 30.3794,
+     "min_ms": 30.161,
+     "calls": 66
+    },
+    {
+     "component": "resample",
+     "case": "clip-2s@48000",
+     "impl": "soxr-HQ",
+     "seconds": 2.45,
+     "out_len": 39140,
+     "ref_len": 39140,
+     "max_abs_diff_vs_kaiser_best": 0.0014795958995819092,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 39140,
+     "median_ms": 0.2362,
+     "min_ms": 0.2341,
+     "calls": 8406
+    },
+    {
+     "component": "resample",
+     "case": "clip-2s@48000",
+     "impl": "soxr-VHQ",
+     "seconds": 2.45,
+     "out_len": 39140,
+     "ref_len": 39140,
+     "max_abs_diff_vs_kaiser_best": 0.0014804378151893616,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 39140,
+     "median_ms": 0.7522,
+     "min_ms": 0.7475,
+     "calls": 2647
+    },
+    {
+     "component": "resample",
+     "case": "clip-2s@48000",
+     "impl": "libsamplerate-sinc_best",
+     "seconds": 2.45,
+     "out_len": 39140,
+     "ref_len": 39140,
+     "max_abs_diff_vs_kaiser_best": 0.0022765789180994034,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 39140,
+     "median_ms": 38.5526,
+     "min_ms": 38.4408,
+     "calls": 52
+    },
+    {
+     "component": "resample",
+     "case": "clip-30s@48000",
+     "impl": "lokinfer",
+     "seconds": 29.48,
+     "out_len": 471685,
+     "ref_len": 471685,
+     "max_abs_diff_vs_kaiser_best": 9.5367431640625e-07,
+     "tier": "kaiser_best",
+     "want_len": 471685,
+     "median_ms": 1.672,
+     "min_ms": 1.541,
+     "calls": 1187
+    },
+    {
+     "component": "resample",
+     "case": "clip-30s@48000",
+     "impl": "lokinfer-1-thread",
+     "seconds": 29.48,
+     "out_len": 471685,
+     "ref_len": 471685,
+     "max_abs_diff_vs_kaiser_best": 9.5367431640625e-07,
+     "tier": "kaiser_best",
+     "want_len": 471685,
+     "median_ms": 14.1054,
+     "min_ms": 14.0175,
+     "calls": 142
+    },
+    {
+     "component": "resample",
+     "case": "clip-30s@48000",
+     "impl": "lokinfer-stream-10ms",
+     "seconds": 29.48,
+     "out_len": 471685,
+     "ref_len": 471685,
+     "max_abs_diff_vs_kaiser_best": 9.5367431640625e-07,
+     "tier": "kaiser_best",
+     "want_len": 471685,
+     "median_ms": 14.3404,
+     "min_ms": 14.12,
+     "calls": 139
+    },
+    {
+     "component": "resample",
+     "case": "clip-30s@48000",
+     "impl": "torchaudio.functional",
+     "seconds": 29.48,
+     "out_len": 471685,
+     "ref_len": 471685,
+     "max_abs_diff_vs_kaiser_best": 0.0,
+     "tier": "kaiser_best",
+     "want_len": 471685,
+     "median_ms": 55.6175,
+     "min_ms": 46.6681,
+     "calls": 37
+    },
+    {
+     "component": "resample",
+     "case": "clip-30s@48000",
+     "impl": "torchaudio.Resample",
+     "seconds": 29.48,
+     "out_len": 471685,
+     "ref_len": 471685,
+     "max_abs_diff_vs_kaiser_best": 4.76837158203125e-07,
+     "tier": "kaiser_best",
+     "want_len": 471685,
+     "median_ms": 56.9791,
+     "min_ms": 41.6641,
+     "calls": 36
+    },
+    {
+     "component": "resample",
+     "case": "clip-30s@48000",
+     "impl": "resampy-kaiser_best",
+     "seconds": 29.48,
+     "out_len": 471685,
+     "ref_len": 471685,
+     "max_abs_diff_vs_kaiser_best": 0.01894744113087654,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 471685,
+     "median_ms": 363.7406,
+     "min_ms": 362.2263,
+     "calls": 28
+    },
+    {
+     "component": "resample",
+     "case": "clip-30s@48000",
+     "impl": "soxr-HQ",
+     "seconds": 29.48,
+     "out_len": 471685,
+     "ref_len": 471685,
+     "max_abs_diff_vs_kaiser_best": 0.00671936571598053,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 471685,
+     "median_ms": 2.6554,
+     "min_ms": 2.6318,
+     "calls": 752
+    },
+    {
+     "component": "resample",
+     "case": "clip-30s@48000",
+     "impl": "soxr-VHQ",
+     "seconds": 29.48,
+     "out_len": 471685,
+     "ref_len": 471685,
+     "max_abs_diff_vs_kaiser_best": 0.006573013961315155,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 471685,
+     "median_ms": 8.7314,
+     "min_ms": 8.6964,
+     "calls": 229
+    },
+    {
+     "component": "resample",
+     "case": "clip-30s@48000",
+     "impl": "libsamplerate-sinc_best",
+     "seconds": 29.48,
+     "out_len": 471685,
+     "ref_len": 471685,
+     "max_abs_diff_vs_kaiser_best": 0.011243551969528198,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 471685,
+     "median_ms": 464.7714,
+     "min_ms": 464.055,
+     "calls": 22
+    },
+    {
+     "component": "resample",
+     "case": "clip-5min@48000",
+     "impl": "lokinfer",
+     "seconds": 300.16,
+     "out_len": 4802537,
+     "ref_len": 4802537,
+     "max_abs_diff_vs_kaiser_best": 8.940696716308594e-07,
+     "tier": "kaiser_best",
+     "want_len": 4802537,
+     "median_ms": 14.2574,
+     "min_ms": 13.6561,
+     "calls": 139
+    },
+    {
+     "component": "resample",
+     "case": "clip-5min@48000",
+     "impl": "lokinfer-1-thread",
+     "seconds": 300.16,
+     "out_len": 4802537,
+     "ref_len": 4802537,
+     "max_abs_diff_vs_kaiser_best": 8.940696716308594e-07,
+     "tier": "kaiser_best",
+     "want_len": 4802537,
+     "median_ms": 145.1017,
+     "min_ms": 143.6589,
+     "calls": 30
+    },
+    {
+     "component": "resample",
+     "case": "clip-5min@48000",
+     "impl": "lokinfer-stream-10ms",
+     "seconds": 300.16,
+     "out_len": 4802537,
+     "ref_len": 4802537,
+     "max_abs_diff_vs_kaiser_best": 8.940696716308594e-07,
+     "tier": "kaiser_best",
+     "want_len": 4802537,
+     "median_ms": 144.7701,
+     "min_ms": 144.1005,
+     "calls": 30
+    },
+    {
+     "component": "resample",
+     "case": "clip-5min@48000",
+     "impl": "torchaudio.functional",
+     "seconds": 300.16,
+     "out_len": 4802537,
+     "ref_len": 4802537,
+     "max_abs_diff_vs_kaiser_best": 0.0,
+     "tier": "kaiser_best",
+     "want_len": 4802537,
+     "median_ms": 871.9628,
+     "min_ms": 799.9305,
+     "calls": 12
+    },
+    {
+     "component": "resample",
+     "case": "clip-5min@48000",
+     "impl": "torchaudio.Resample",
+     "seconds": 300.16,
+     "out_len": 4802537,
+     "ref_len": 4802537,
+     "max_abs_diff_vs_kaiser_best": 3.5762786865234375e-07,
+     "tier": "kaiser_best",
+     "want_len": 4802537,
+     "median_ms": 805.7058,
+     "min_ms": 785.0934,
+     "calls": 13
+    },
+    {
+     "component": "resample",
+     "case": "clip-5min@48000",
+     "impl": "resampy-kaiser_best",
+     "seconds": 300.16,
+     "out_len": 4802537,
+     "ref_len": 4802537,
+     "max_abs_diff_vs_kaiser_best": 0.015959959477186203,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 4802537,
+     "median_ms": 3728.155,
+     "min_ms": 3702.0031,
+     "calls": 3
+    },
+    {
+     "component": "resample",
+     "case": "clip-5min@48000",
+     "impl": "soxr-HQ",
+     "seconds": 300.16,
+     "out_len": 4802537,
+     "ref_len": 4802537,
+     "max_abs_diff_vs_kaiser_best": 0.006251978687942028,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 4802537,
+     "median_ms": 27.3223,
+     "min_ms": 26.7646,
+     "calls": 74
+    },
+    {
+     "component": "resample",
+     "case": "clip-5min@48000",
+     "impl": "soxr-VHQ",
+     "seconds": 300.16,
+     "out_len": 4802537,
+     "ref_len": 4802537,
+     "max_abs_diff_vs_kaiser_best": 0.006253709550946951,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 4802537,
+     "median_ms": 89.796,
+     "min_ms": 89.1273,
+     "calls": 30
+    },
+    {
+     "component": "resample",
+     "case": "clip-5min@48000",
+     "impl": "libsamplerate-sinc_best",
+     "seconds": 300.16,
+     "out_len": 4802537,
+     "ref_len": 4802537,
+     "max_abs_diff_vs_kaiser_best": 0.00908720213919878,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 4802537,
+     "median_ms": 4763.7279,
+     "min_ms": 4761.5649,
+     "calls": 3
+    },
+    {
+     "component": "resample",
+     "case": "clip-20min@48000",
+     "impl": "lokinfer",
+     "seconds": 1199.8,
+     "out_len": 19196840,
+     "ref_len": 19196840,
+     "max_abs_diff_vs_kaiser_best": 9.5367431640625e-07,
+     "tier": "kaiser_best",
+     "want_len": 19196840,
+     "median_ms": 57.7353,
+     "min_ms": 55.0798,
+     "calls": 35
+    },
+    {
+     "component": "resample",
+     "case": "clip-20min@48000",
+     "impl": "lokinfer-1-thread",
+     "seconds": 1199.8,
+     "out_len": 19196840,
+     "ref_len": 19196840,
+     "max_abs_diff_vs_kaiser_best": 9.5367431640625e-07,
+     "tier": "kaiser_best",
+     "want_len": 19196840,
+     "median_ms": 579.3164,
+     "min_ms": 577.4525,
+     "calls": 18
+    },
+    {
+     "component": "resample",
+     "case": "clip-20min@48000",
+     "impl": "lokinfer-stream-10ms",
+     "seconds": 1199.8,
+     "out_len": 19196840,
+     "ref_len": 19196840,
+     "max_abs_diff_vs_kaiser_best": 9.5367431640625e-07,
+     "tier": "kaiser_best",
+     "want_len": 19196840,
+     "median_ms": 582.0212,
+     "min_ms": 579.6233,
+     "calls": 18
+    },
+    {
+     "component": "resample",
+     "case": "clip-2s@44100",
+     "impl": "lokinfer",
+     "seconds": 2.45,
+     "out_len": 39141,
+     "ref_len": 39141,
+     "max_abs_diff_vs_kaiser_best": 1.7285346984863281e-06,
+     "tier": "kaiser_best",
+     "want_len": 39141,
+     "median_ms": 0.1162,
+     "min_ms": 0.1125,
+     "calls": 16940
+    },
+    {
+     "component": "resample",
+     "case": "clip-2s@44100",
+     "impl": "lokinfer-1-thread",
+     "seconds": 2.45,
+     "out_len": 39141,
+     "ref_len": 39141,
+     "max_abs_diff_vs_kaiser_best": 1.7285346984863281e-06,
+     "tier": "kaiser_best",
+     "want_len": 39141,
+     "median_ms": 0.1302,
+     "min_ms": 0.1241,
+     "calls": 15257
+    },
+    {
+     "component": "resample",
+     "case": "clip-2s@44100",
+     "impl": "lokinfer-stream-10ms",
+     "seconds": 2.45,
+     "out_len": 39141,
+     "ref_len": 39141,
+     "max_abs_diff_vs_kaiser_best": 1.7285346984863281e-06,
+     "tier": "kaiser_best",
+     "want_len": 39141,
+     "median_ms": 0.1432,
+     "min_ms": 0.1389,
+     "calls": 13830
+    },
+    {
+     "component": "resample",
+     "case": "clip-2s@44100",
+     "impl": "torchaudio.functional",
+     "seconds": 2.45,
+     "out_len": 39141,
+     "ref_len": 39141,
+     "max_abs_diff_vs_kaiser_best": 0.0,
+     "tier": "kaiser_best",
+     "want_len": 39141,
+     "median_ms": 1.5889,
+     "min_ms": 1.0889,
+     "calls": 1290
+    },
+    {
+     "component": "resample",
+     "case": "clip-2s@44100",
+     "impl": "torchaudio.Resample",
+     "seconds": 2.45,
+     "out_len": 39141,
+     "ref_len": 39141,
+     "max_abs_diff_vs_kaiser_best": 1.6093254089355469e-06,
+     "tier": "kaiser_best",
+     "want_len": 39141,
+     "median_ms": 0.2931,
+     "min_ms": 0.2161,
+     "calls": 6792
+    },
+    {
+     "component": "resample",
+     "case": "clip-2s@44100",
+     "impl": "resampy-kaiser_best",
+     "seconds": 2.45,
+     "out_len": 39140,
+     "ref_len": 39141,
+     "max_abs_diff_vs_kaiser_best": 0.004227135330438614,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 39141,
+     "median_ms": 28.0967,
+     "min_ms": 27.7192,
+     "calls": 72
+    },
+    {
+     "component": "resample",
+     "case": "clip-2s@44100",
+     "impl": "soxr-HQ",
+     "seconds": 2.45,
+     "out_len": 39140,
+     "ref_len": 39141,
+     "max_abs_diff_vs_kaiser_best": 0.0014897938817739487,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 39141,
+     "median_ms": 0.2928,
+     "min_ms": 0.287,
+     "calls": 6711
+    },
+    {
+     "component": "resample",
+     "case": "clip-2s@44100",
+     "impl": "soxr-VHQ",
+     "seconds": 2.45,
+     "out_len": 39140,
+     "ref_len": 39141,
+     "max_abs_diff_vs_kaiser_best": 0.0014869347214698792,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 39141,
+     "median_ms": 0.9305,
+     "min_ms": 0.9216,
+     "calls": 2135
+    },
+    {
+     "component": "resample",
+     "case": "clip-2s@44100",
+     "impl": "libsamplerate-sinc_best",
+     "seconds": 2.45,
+     "out_len": 39140,
+     "ref_len": 39141,
+     "max_abs_diff_vs_kaiser_best": 0.002285545691847801,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 39141,
+     "median_ms": 36.5951,
+     "min_ms": 36.333,
+     "calls": 55
+    },
+    {
+     "component": "resample",
+     "case": "clip-30s@44100",
+     "impl": "lokinfer",
+     "seconds": 29.48,
+     "out_len": 471686,
+     "ref_len": 471686,
+     "max_abs_diff_vs_kaiser_best": 2.9206275939941406e-06,
+     "tier": "kaiser_best",
+     "want_len": 471686,
+     "median_ms": 0.7051,
+     "min_ms": 0.664,
+     "calls": 2824
+    },
+    {
+     "component": "resample",
+     "case": "clip-30s@44100",
+     "impl": "lokinfer-1-thread",
+     "seconds": 29.48,
+     "out_len": 471686,
+     "ref_len": 471686,
+     "max_abs_diff_vs_kaiser_best": 2.9206275939941406e-06,
+     "tier": "kaiser_best",
+     "want_len": 471686,
+     "median_ms": 1.5096,
+     "min_ms": 1.4668,
+     "calls": 1319
+    },
+    {
+     "component": "resample",
+     "case": "clip-30s@44100",
+     "impl": "lokinfer-stream-10ms",
+     "seconds": 29.48,
+     "out_len": 471686,
+     "ref_len": 471686,
+     "max_abs_diff_vs_kaiser_best": 2.9206275939941406e-06,
+     "tier": "kaiser_best",
+     "want_len": 471686,
+     "median_ms": 1.5485,
+     "min_ms": 1.5166,
+     "calls": 1282
+    },
+    {
+     "component": "resample",
+     "case": "clip-30s@44100",
+     "impl": "torchaudio.functional",
+     "seconds": 29.48,
+     "out_len": 471686,
+     "ref_len": 471686,
+     "max_abs_diff_vs_kaiser_best": 0.0,
+     "tier": "kaiser_best",
+     "want_len": 471686,
+     "median_ms": 2.8943,
+     "min_ms": 2.364,
+     "calls": 700
+    },
+    {
+     "component": "resample",
+     "case": "clip-30s@44100",
+     "impl": "torchaudio.Resample",
+     "seconds": 29.48,
+     "out_len": 471686,
+     "ref_len": 471686,
+     "max_abs_diff_vs_kaiser_best": 2.7418136596679688e-06,
+     "tier": "kaiser_best",
+     "want_len": 471686,
+     "median_ms": 1.5521,
+     "min_ms": 1.2724,
+     "calls": 1299
+    },
+    {
+     "component": "resample",
+     "case": "clip-30s@44100",
+     "impl": "resampy-kaiser_best",
+     "seconds": 29.48,
+     "out_len": 471685,
+     "ref_len": 471686,
+     "max_abs_diff_vs_kaiser_best": 0.018850252032279968,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 471686,
+     "median_ms": 340.1654,
+     "min_ms": 337.0239,
+     "calls": 30
+    },
+    {
+     "component": "resample",
+     "case": "clip-30s@44100",
+     "impl": "soxr-HQ",
+     "seconds": 29.48,
+     "out_len": 471685,
+     "ref_len": 471686,
+     "max_abs_diff_vs_kaiser_best": 0.006784394383430481,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 471686,
+     "median_ms": 3.0018,
+     "min_ms": 2.9172,
+     "calls": 659
+    },
+    {
+     "component": "resample",
+     "case": "clip-30s@44100",
+     "impl": "soxr-VHQ",
+     "seconds": 29.48,
+     "out_len": 471685,
+     "ref_len": 471686,
+     "max_abs_diff_vs_kaiser_best": 0.00661902129650116,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 471686,
+     "median_ms": 9.9863,
+     "min_ms": 9.8123,
+     "calls": 199
+    },
+    {
+     "component": "resample",
+     "case": "clip-30s@44100",
+     "impl": "libsamplerate-sinc_best",
+     "seconds": 29.48,
+     "out_len": 471685,
+     "ref_len": 471686,
+     "max_abs_diff_vs_kaiser_best": 0.011270157992839813,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 471686,
+     "median_ms": 441.381,
+     "min_ms": 438.6994,
+     "calls": 23
+    },
+    {
+     "component": "resample",
+     "case": "clip-5min@44100",
+     "impl": "lokinfer",
+     "seconds": 300.16,
+     "out_len": 4802538,
+     "ref_len": 4802537,
+     "max_abs_diff_vs_kaiser_best": 3.0100345611572266e-06,
+     "tier": "kaiser_best",
+     "want_len": 4802538,
+     "median_ms": 7.2081,
+     "min_ms": 6.611,
+     "calls": 278
+    },
+    {
+     "component": "resample",
+     "case": "clip-5min@44100",
+     "impl": "lokinfer-1-thread",
+     "seconds": 300.16,
+     "out_len": 4802538,
+     "ref_len": 4802537,
+     "max_abs_diff_vs_kaiser_best": 3.0100345611572266e-06,
+     "tier": "kaiser_best",
+     "want_len": 4802538,
+     "median_ms": 15.1422,
+     "min_ms": 14.8794,
+     "calls": 132
+    },
+    {
+     "component": "resample",
+     "case": "clip-5min@44100",
+     "impl": "lokinfer-stream-10ms",
+     "seconds": 300.16,
+     "out_len": 4802538,
+     "ref_len": 4802537,
+     "max_abs_diff_vs_kaiser_best": 3.0100345611572266e-06,
+     "tier": "kaiser_best",
+     "want_len": 4802538,
+     "median_ms": 16.1585,
+     "min_ms": 15.9482,
+     "calls": 123
+    },
+    {
+     "component": "resample",
+     "case": "clip-5min@44100",
+     "impl": "torchaudio.functional",
+     "seconds": 300.16,
+     "out_len": 4802537,
+     "ref_len": 4802537,
+     "max_abs_diff_vs_kaiser_best": 0.0,
+     "tier": "kaiser_best",
+     "want_len": 4802538,
+     "median_ms": 21.3579,
+     "min_ms": 19.815,
+     "calls": 93
+    },
+    {
+     "component": "resample",
+     "case": "clip-5min@44100",
+     "impl": "torchaudio.Resample",
+     "seconds": 300.16,
+     "out_len": 4802537,
+     "ref_len": 4802537,
+     "max_abs_diff_vs_kaiser_best": 2.205371856689453e-06,
+     "tier": "kaiser_best",
+     "want_len": 4802538,
+     "median_ms": 19.7356,
+     "min_ms": 18.606,
+     "calls": 100
+    },
+    {
+     "component": "resample",
+     "case": "clip-5min@44100",
+     "impl": "resampy-kaiser_best",
+     "seconds": 300.16,
+     "out_len": 4802537,
+     "ref_len": 4802537,
+     "max_abs_diff_vs_kaiser_best": 0.015907300636172295,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 4802538,
+     "median_ms": 3441.7979,
+     "min_ms": 3430.6531,
+     "calls": 3
+    },
+    {
+     "component": "resample",
+     "case": "clip-5min@44100",
+     "impl": "soxr-HQ",
+     "seconds": 300.16,
+     "out_len": 4802537,
+     "ref_len": 4802537,
+     "max_abs_diff_vs_kaiser_best": 0.006301986053586006,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 4802538,
+     "median_ms": 29.57,
+     "min_ms": 29.2542,
+     "calls": 68
+    },
+    {
+     "component": "resample",
+     "case": "clip-5min@44100",
+     "impl": "soxr-VHQ",
+     "seconds": 300.16,
+     "out_len": 4802537,
+     "ref_len": 4802537,
+     "max_abs_diff_vs_kaiser_best": 0.006286743562668562,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 4802538,
+     "median_ms": 100.6899,
+     "min_ms": 100.2047,
+     "calls": 30
+    },
+    {
+     "component": "resample",
+     "case": "clip-5min@44100",
+     "impl": "libsamplerate-sinc_best",
+     "seconds": 300.16,
+     "out_len": 4802537,
+     "ref_len": 4802537,
+     "max_abs_diff_vs_kaiser_best": 0.009103154763579369,
+     "tier": "other recipe (speed reference only)",
+     "want_len": 4802538,
+     "median_ms": 4503.0907,
+     "min_ms": 4497.7832,
+     "calls": 3
+    },
+    {
+     "component": "resample",
+     "case": "clip-20min@44100",
+     "impl": "lokinfer",
+     "seconds": 1199.8,
+     "out_len": 19196840,
+     "ref_len": 19196840,
+     "max_abs_diff_vs_kaiser_best": 7.808208465576172e-06,
+     "tier": "kaiser_best",
+     "want_len": 19196840,
+     "median_ms": 28.4029,
+     "min_ms": 27.4342,
+     "calls": 71
+    },
+    {
+     "component": "resample",
+     "case": "clip-20min@44100",
+     "impl": "lokinfer-1-thread",
+     "seconds": 1199.8,
+     "out_len": 19196840,
+     "ref_len": 19196840,
+     "max_abs_diff_vs_kaiser_best": 7.808208465576172e-06,
+     "tier": "kaiser_best",
+     "want_len": 19196840,
+     "median_ms": 60.907,
+     "min_ms": 60.0464,
+     "calls": 33
+    },
+    {
+     "component": "resample",
+     "case": "clip-20min@44100",
+     "impl": "lokinfer-stream-10ms",
+     "seconds": 1199.8,
+     "out_len": 19196840,
+     "ref_len": 19196840,
+     "max_abs_diff_vs_kaiser_best": 7.808208465576172e-06,
+     "tier": "kaiser_best",
+     "want_len": 19196840,
+     "median_ms": 64.7372,
+     "min_ms": 63.4618,
+     "calls": 31
     }
    ]
   }

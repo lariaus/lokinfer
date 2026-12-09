@@ -82,3 +82,13 @@ recipe) / rtol 1e-4 (6 other recipes). Batch log-mel on the M2 Max: 10 s 1.25 ms
 - Binding timing (cached extractor): 30 s 1.82 -> 1.15 ms, 5 min 18.0 -> 7.4 ms, 20 min 75.5 -> 31.0 ms; the S7
   8-thread references: torchaudio 5 min 16.7 ms, 20 min 63.7 ms -> now behind us. 2 s unchanged (one block).
 - Resampler GEMM path: iPhone [audio] 3264 assertions pass (fixed 16-period blocks give stream == batch there too).
+- 2026-12-09 11:30 StreamingLogMel features(): kept normalized buffer; only rows from the last stable count are renormalized
+  unless the global max (Whisper clamp max - 8) rose, then all. Exact vs batch (unit test incl. a loud event = clamp move;
+  --check stream vs hf-numpy <= 3.1e-5). 100 ms pushes, read every 2 s, 1 thread: 5 min 178 -> 35.3 ms, 20 min 3.64 s ->
+  138 ms (O(n^2) -> O(n) per take). Sources: kaldi-native-fbank OnlineFeature (frames kept, only new ones served);
+  TensorRT-Edge-LLM melSpectrogram docs (whisper max-clamp drift at boundaries without care).
+- 2026-12-09 11:54 component record (1 + 8 threads, perf/asr-components.json): #1 on all 20 mel / resampler rows. 44.1k
+  resampler (GEMM path) 2 s 0.118 vs torchaudio.Resample 0.253 ms (was 4.68 at the S7 record); threaded mel 8 threads
+  20 min 36.8 vs torchaudio 63.8 (was 79.7). Tip: re-record both thread counts in one background script right after
+  the change lands (~23 min total here; the slow references (libsamplerate sinc_best, torchaudio.functional at 48 kHz)
+  dominate the wall time, ours is < 1 %).

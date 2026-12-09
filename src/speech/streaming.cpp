@@ -158,7 +158,7 @@ struct StreamingTranscriber::Impl {
     const double seconds = static_cast<double>(accum.size()) / kModelRate;
     if (mel) {
       const auto m0 = std::chrono::steady_clock::now();
-      const Features f = mel->features();
+      const Features& f = mel->features();
       u.melMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - m0).count();
       if (o.windowReuse && stt.usesGpu()) {
         int changed = 0;

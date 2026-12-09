@@ -182,7 +182,7 @@ void bindSpeech(nb::module_& parent) {
       const size_t n = std::min(push, x.size() - at);
       st.push(x.data() + at, n);
       at += n;
-      if (at >= next) f = st.features(), next += every ? every : x.size();
+      if (at >= next) (void)st.features(), next += every ? every : x.size();  // timed: no copy of the result
     }
     f = st.features();
     const int frames = f.frames, chunks = f.chunks, M = sp.mel.nMels, P = sp.mel.padFrames;

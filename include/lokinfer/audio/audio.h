@@ -167,6 +167,9 @@ class MelExtractor {
   void rawFrames(const float* x, size_t n, int f0, int f1, float* out, int threads = 0) const;
   // The features of raw rows [F, nMels] whose maximum is `maxLog` (normalization + layout + time pad).
   Features normalize(const float* raw, int F, float maxLog) const;
+  // normalize() of rows [from, F) into `out`, which already holds rows [0, from) normalized with the same maxLog
+  // (out grows to F frames; new chunk space is padValue). Bit-identical to normalize() of all F rows.
+  void normalizeRows(const float* raw, int from, int F, float maxLog, Features& out) const;
   // The last frame index + 1 whose window lies inside x[0, n): later samples never change frames below it.
   int stableFrames(size_t n) const;
 
@@ -186,7 +189,10 @@ class StreamingLogMel {
   void push(const float* x, size_t n);
   void reset();
   size_t samples() const { return pcm_.size(); }
-  Features features();
+  // The features of all samples so far (= MelExtractor::extract of them, bit for bit). Incremental: only rows that are
+  // new, or edge rows recomputed against the current end, are normalized again, unless the clamp (maxLog) moved; the
+  // reference stays valid until the next push / reset.
+  const Features& features();
   // Raw (pre-normalization) rows of all frames so far, [frames, nMels], and their maximum (after features()).
   const std::vector<float>& raw() const { return raw_; }
   float maxLog() const { return max_; }
@@ -198,6 +204,9 @@ class StreamingLogMel {
   std::vector<float> raw_;  // [frames, nMels]: stable rows then the edge rows of the last features() call
   int stable_ = 0;          // rows of raw_ that no future sample changes
   float stableMax_ = -1e30f, max_ = -1e30f;
+  Features norm_;               // normalized output of the last features() call
+  int normDone_ = 0;            // rows of norm_ final for normMax_ (the stable rows at that call)
+  float normMax_ = -1e30f;
 };
 
 // Audio-token count of an audio-input model for F valid frames, by formula name ("qwen3_asr": Qwen3-ASR's
