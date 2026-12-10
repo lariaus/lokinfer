@@ -38,7 +38,7 @@ D, FF, QKV, QH, KVH, HD = 2048, 8192, 3072, 32, 8, 64
 W = KVH * HD
 OPTS = {k: v for k, v in lk.runtime_options("llama3", "iphone-gpu").items() if not k.startswith("model.")}
 OPTS.update(json.loads(os.environ.get("LK_OPTS", "{}")))  # A/B arms: LK_OPTS='{"key": "value"}' (never a record)
-T = lambda a: lk.TensorType(lk.f16 if a.dtype == np.float16 else lk.i64, list(a.shape))
+T = lambda a: lk.TensorType({np.dtype(np.float16): lk.f16, np.dtype(np.float32): lk.f32, np.dtype(np.int32): lk.i32}.get(a.dtype, lk.i64), list(a.shape))
 rng = np.random.default_rng(0)
 h16 = lambda *s, sc=0.5: (rng.standard_normal(s) * sc).astype(np.float16)
 
@@ -127,6 +127,77 @@ def build(case):
     if p[0] == "qwattn":  # qwattn:M:N encoder window attention (16 heads x 64, 104-row windows), N repeats
         m, n = int(p[1]), int(p[2])
         return (lambda q: tuple(F.attention_window_qkv_opt_f16_gpu(q, 16, 104) for _ in range(n))), [h16(m, 3072)], 20, 4
+    if p[0] == "qlmattn":  # qlmattn:T:pos:N (2026-12-10) the LM attention op the graph runs: attention_qkv_opt (QK-norm +
+        # RoPE + K / V written at pos.. + GQA attention), N calls through the cache (KernelBench: mlx-qwen3-asr's)
+        t, pos, n = int(p[1]), int(p[2]), int(p[3])
+        cap = pos + t
+        fn = lambda q, qg, kg, ps, kc, vc: tuple(F.attention_qkv_opt_f16_gpu(q, qg, kg, ps, kc, vc) for _ in range(n))
+        a = [h16(t, 4096), (1 + 0.1 * rng.standard_normal(128)).astype(np.float16),
+             (1 + 0.1 * rng.standard_normal(128)).astype(np.float16), np.array([pos], np.int64), h16(cap, 1024), h16(cap, 1024)]
+        return fn, a, 20, 4, [None, None, None, None, lk.MutableType(lk.f16, [cap, 1024]), lk.MutableType(lk.f16, [cap, 1024])]
+    if p[0] in ("qemb", "qembdev"):  # qemb:T:N N independent lookups in the 151936 x 2048 table (KernelBench: tab[ids])
+        t, n = int(p[1]), int(p[2])
+        f = F.embedding_f16_gpu if p[0] == "qemb" else F.embedding_dev_f16_gpu
+        global _qtab
+        if "_qtab" not in globals():  # one table per run (fixed seed): resident on the phone once (main's _resident)
+            _qtab = (np.random.default_rng(0).standard_normal((151936, 2048)) * 0.02).astype(np.float16)
+        tab = _qtab
+        return (lambda i_, t_: tuple(f(i_, t_) for _ in range(n))), [rng.integers(0, 151936, t).astype(np.int64), tab], 20, 4
+    if p[0] == "qscatter":  # qscatter:T:NA:N audio rows into the prompt embeddings, N dependent calls
+        t, na, n = int(p[1]), int(p[2]), int(p[3])
+        ids = np.full(t, 100, np.int64)
+        ids[3:3 + na] = 151676
+
+        def fn(x_, i_, a_):
+            for _ in range(n):
+                x_ = F.scatter_audio_f16_gpu(x_, i_, a_, 151676)
+            return x_
+        return fn, [h16(t, 2048), ids, h16(na, 2048)], 20, 4
+    if p[0] == "qaddpos":  # qaddpos:n:N encoder positional add (n chunks x 13 tokens), N dependent calls through a view
+        n, nc = int(p[1]), int(p[2])
+
+        def fn(x_, p_):
+            for _ in range(nc):
+                y = F.add_pos_prefix_f16_gpu(x_, p_, n * 13)
+                x_ = current_graph().view(y, lk.TensorType(lk.f16, [n, 13, 1024]))
+            return y
+        return fn, [h16(n, 13, 1024), h16(13, 1024)], 20, 4
+    if p[0] == "qcnn":  # qcnn:n conv stem on n 100-frame chunks (features f32[n, 128, 100])
+        n, co = int(p[1]), 480
+        a = [rng.standard_normal((n, 128, 100)).astype(np.float32), (rng.standard_normal((co, 3, 3, 1)) / 3).astype(np.float16),
+             (0.1 * rng.standard_normal(co)).astype(np.float16)]
+        for _ in range(2):
+            a += [(rng.standard_normal((co, 3, 3, co)) / np.sqrt(9 * co)).astype(np.float16), (0.1 * rng.standard_normal(co)).astype(np.float16)]
+        a.append((rng.standard_normal((16 * co, 1024)) / np.sqrt(16 * co)).astype(np.float16))
+        return (lambda *xs: F.audio_cnn_opt_f16_gpu(*xs)), a, 20, 4
+    if p[0] == "qrms":  # qrms:M:N standalone RMSNorm (LM width), N dependent calls (1 row: the graph's rmsnorm_row_opt)
+        m, n = int(p[1]), int(p[2])
+        norm = F.rmsnorm_row_opt_f16_gpu if m == 1 else F.rmsnorm_f16_gpu
+
+        def fn(x_, g_):
+            for _ in range(n):
+                x_ = norm(x_, g_, 1e-6)
+            return x_
+        return fn, [h16(m, 2048), (1 + 0.1 * rng.standard_normal(2048)).astype(np.float16)], 20, 4
+    if p[0] in ("qhead", "qrmshead"):  # qhead:N / qrmshead:N the LM head on one row + argmax, N independent calls, on the
+        # REAL tied head + cert tables and a real final hidden row (s30's last prompt row; the certified screen's cost
+        # depends on the data): qhead = the prefill head lm_head_last_opt + argmax_f32, qrmshead = the decode's fused
+        # rmsnorm_lm_head_argmax_cert_opt fed the raw row (normed row / gamma: same direction), as the Mac race
+        n = int(p[1])
+        qd = Path.home() / ".cache/lokinfer/qwen3asr"
+        global _qhead
+        if "_qhead" not in globals():
+            _qhead = [np.ascontiguousarray(np.load(qd / "weights_f16/embed.npy"))] + [
+                np.ascontiguousarray(np.load(qd / f"weights_f16_cert/embed.cert.{k}.npy")) for k in ("codes", "scales", "norms")]
+        tab, codes, scales, norms = _qhead
+        xn = np.load(qd / "bench/hidden/s30_last.npy").astype(np.float16).reshape(1, 2048)
+        if p[0] == "qhead":
+            return (lambda x_, t_: tuple(F.argmax_f32_gpu(F.lm_head_last_opt_f16_gpu(x_, t_)) for _ in range(n))), [xn, tab], 20, 4
+        g = np.load(qd / "weights_f16/lm.norm.g.npy").astype(np.float16)
+        xr = (xn.astype(np.float32) / np.where(g == 0, 1, g).astype(np.float32)).astype(np.float16)
+        fn = lambda x_, g_, t_, c_, s_, n_: tuple(F.rmsnorm_lm_head_argmax_cert_opt_f16_gpu(x_, g_, t_, c_, s_, n_, eps=1e-6)
+                                                  for _ in range(n))
+        return fn, [xr, g, tab, codes, scales, norms], 20, 4
     raise SystemExit(f"unknown case {case}")
 
 
@@ -153,10 +224,11 @@ def build_qwen(p):
             return fn, [x, wnk, h], 20, 4
         f = F.rmsnorm_gemm_nk_opt_f16_gpu if op == "qkv" else F.rmsnorm_gemm_swiglu_nk_opt_f16_gpu
 
-        def fn(x_, g_, w_):
+        def fn(x_, g_, w_):  # the graph returns the last call's own output (a view cannot be a remote output)
             for _ in range(nch):
-                x_ = view(f(x_, g_, w_, 1e-6))
-            return x_
+                y = f(x_, g_, w_, 1e-6)
+                x_ = view(y)
+            return y
         return fn, [x, gk, wnk], 20, 4
     wkn = np.ascontiguousarray(weights(n, k).T)
     b = (0.1 * rng.standard_normal(n)).astype(np.float16)
@@ -174,14 +246,16 @@ def build_qwen(p):
 
         def fn(x_, g_, be_, w_, b_):
             for _ in range(nch):
-                x_ = view(f(x_, g_, be_, w_, b_, 1e-5))
-            return x_
+                y = f(x_, g_, be_, w_, b_, 1e-5)
+                x_ = view(y)
+            return y
         return fn, [x, gk, be, wkn, b], 20, 4
 
     def fn(x_, w_, b_):
         for _ in range(nch):
-            x_ = view(F.gemm_bias_opt_f16_gpu(x_, w_, b_))
-        return x_
+            y = F.gemm_bias_opt_f16_gpu(x_, w_, b_)
+            x_ = view(y)
+        return y
     return fn, [x, wkn, b], 20, 4
 
 
@@ -207,11 +281,39 @@ def main():
         subprocess.run([sys.executable, str(ROOT / "scripts" / "iphone_wait_nominal.py")], cwd=ROOT, check=True)
         dev = RemoteDevice.connect(host, timeout=600.0)
     print("device:", dev.state(), flush=True)
-    for case in sys.argv[1:]:
-        fn, a, warm, iters = build(case)
-        mod = lk.compile(fn, input_types=[T(v) for v in a], options=options_for(case))
+    for case in sys.argv[1:]:  # 2026-12-10: one failing case (e.g. a kernel the installed LokiHost lacks) no longer ends the run
+        try:
+            race_one(dev, case)
+        except Exception as e:  # noqa: BLE001
+            print(f"lokinfer-error {case} {type(e).__name__}: {str(e)[:200]}", flush=True)
+
+
+_resident = {}  # big inputs (>= 64 MB, e.g. the 622 MB Qwen embedding table) uploaded once, shared by every case of a run
+
+
+def race_one(dev, case):
+    if True:
+        fn, a, warm, iters, *ty = build(case)  # optional 5th: per-input type overrides (mutable caches), None = T(v)
+        ty = ty[0] if ty else [None] * len(a)
+        mod = lk.compile(fn, input_types=[t_ or T(v) for v, t_ in zip(a, ty)], options=options_for(case))
         mid = dev.load(mod)
         ins = [np.ascontiguousarray(v) for v in a]
+        muts = []  # mutable inputs (KV caches) must be device tensors on the remote
+        for j, (v, t_) in enumerate(zip(list(ins), ty)):
+            if isinstance(t_, lk.MutableType):
+                dt = dev.alloc_tensor(v.dtype, v.shape)
+                dev.write_tensor(dt, v)
+                ins[j] = dt
+                muts.append(dt)
+        for j, v in enumerate(ins):
+            if not isinstance(v, np.ndarray):
+                continue
+            if v.nbytes >= 64 << 20 and not os.environ.get("LK_DEVICE_INPUTS"):
+                key = (v.dtype.str, v.shape, hash(v[:4].tobytes()))
+                if key not in _resident:
+                    _resident[key] = dev.alloc_tensor(v.dtype, v.shape)
+                    dev.write_tensor(_resident[key], v)
+                ins[j] = _resident[key]
         dts = []
         if os.environ.get("LK_DEVICE_INPUTS") == "1":  # inputs resident on the phone (as MLX's arrays), not sent per call
             for v in ins:
@@ -227,7 +329,7 @@ def main():
         warm, iters = max(warm, int(np.ceil(1.0 / t))), max(30, int(np.ceil(2.0 / t)))
         print(f"  probe {t * 1e3:.4f} ms -> warm-up {warm}, iters {iters}", flush=True)
         _, _, times = dev.run2(mid, ins, return_outputs=False, warmup=warm, iters=iters)
-        for t in dts:
+        for t in dts + muts:
             dev.free_tensor(t)
         ms = float(np.median(np.asarray(times) / 1e6))
         print(f"lokinfer {case:22s} {ms:8.3f} ms  (thermal {dev.state().get('thermal')})", flush=True)

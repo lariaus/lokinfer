@@ -336,3 +336,28 @@ The phone is a scarce resource (user's): only when granted; /tmp/lokinfer-phone-
 - Window reuse (window cache + KV prefix reuse + tail-only prefill) is the lever: live-2min update p50 760 -> 511 ms,
   finalize 1282 -> 686 ms. Incremental mel and pipeline_depth 1 are neutral. Max update 1036 ms = the mel-clamp-raise
   update (all windows re-encoded): S10 lead.
+
+### 2026-12-10 02:30 S10 iPhone L1: sweep tooling (prep while the Mac L1 finishes)
+- Cells: the Mac E2E trace minus clip-20min (the only mac-gpu-only scenario); op shapes are device independent (same
+  graph, iPhone options only pick kernels) -> 777 cells, 775 with a race case (bench/l1/iphone_cells.py).
+- Found: the old `qattn` case raced plain GQA attention, but the E2E runs attention_qkv_opt (QK-norm + RoPE + cache
+  write + attention). New `qlmattn` mirrors the Mac lmattn race (MLX side = mlx-qwen3-asr's decoder attention).
+- New small-op cases both sides (KernelBench.swift + iphone_kernel_race.py): qemb / qembdev / qscatter / qaddpos / qcnn /
+  qrms. The 622 MB embedding table stays resident on the phone across cases (not re-sent per case).
+- Runner bench/l1/run_iphone.py: per chunk one MLX app launch + one lokinfer run back to back, order alternating
+  (on-device timings drift across sessions), resumable, --score. Smoke: embdev 1 = 0.33.
+- Gotcha: the installed LokiHost lacked the new rmsnorm_row_opt kernel ("unknown kernel") -> redeploy before a sweep
+  whenever kernels were added since the last deploy.
+- Gotcha (02:35): `until ! pgrep -f "scripts/x.sh"` inside a shell whose own command line contains that string never
+  ends (pgrep matches the waiter itself). Wait on a log line or a recorded pid.
+- 02:50 sweep chunk 0: race-tool bugs found on the phone (compile checks pass, remote run fails): mutable inputs (KV
+  caches) must be device tensors; a graph ending in a view cannot return it as a remote output (return the op's own
+  output). First losers: small-M encoder GEMMs (o(enc) 32 1.67, proj1(enc) 32 1.18), down 90 1.06. Single-pass noise:
+  rms 1 0.79 vs 1.11 -> score from >= 2 passes.
+- 03:12 thermal gating (sweep restarted): a 40-case chunk took the phone to "serious" on BOTH sides mid-chunk, and
+  only our side waited for "nominal" first (iphone_wait_nominal inside ios_run_app's LokiHost restart) -> a bias in
+  our favour plus throttling noise. Now every side starts cool, chunks of 10, each row records [ours, mlx] thermal and
+  counts only when both are nominal / fair. Lesson: on the phone, gate every timed row on its recorded thermal state.
+- 03:26 sweep throughput: a 10-case chunk took 400 s, 300 of them in ios_run_app's LokiHost restart waiting for
+  "nominal" on a charging phone (it sat at "fair"). Since each row is gated on its own recorded thermal state, the
+  waits accept "fair" (LOKINFER_WAIT_ACCEPT) and chunks are 25 cases (~1 min of app swap per chunk).

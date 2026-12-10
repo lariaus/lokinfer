@@ -117,8 +117,10 @@ while True:  # a fresh connection per reading: an idle connection held across th
             except Exception:  # noqa: BLE001
                 pass
     print(f"{time.strftime('%H:%M:%S')} thermal {st.get('thermal')}", flush=True)
-    if st.get("thermal") == "nominal":
+    # LOKINFER_WAIT_ACCEPT (2026-12-10): states that count as cool enough (default "nominal"); the L1 sweep
+    # (bench/l1/run_iphone.py) accepts "nominal,fair" and gates each timed row on its own recorded state instead
+    if st.get("thermal") in os.environ.get("LOKINFER_WAIT_ACCEPT", "nominal").split(","):
         break
     check_deadline_and_device(quiet=True)
     time.sleep(poll)
-print(f"nominal after {time.time() - t0:.0f} s", flush=True)
+print(f"{st.get('thermal')} after {time.time() - t0:.0f} s", flush=True)

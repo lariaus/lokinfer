@@ -9,13 +9,14 @@ ROOT = Path(__file__).resolve().parents[2]
 DECODE_POS = [64, 256, 1024, 2048, 4096, 8192, 16384, 19583]
 
 
-def cells():
+def cells(exclude=()):
+    """exclude: scenario ids to leave out (the iPhone runs every scenario but clip-20min, bench/l1/iphone_cells.py)."""
     d = json.loads((ROOT / "perf/qwen3-asr-shapes.json").read_text())
     out = {}
     def add(case, row, model, env=""):
         out[(case, str(row), model, env)] = True
-    for sc in d["scenarios"].values():
-        if sc.get("device") != "mac-gpu":
+    for sid, sc in d["scenarios"].items():
+        if sc.get("device") != "mac-gpu" or sid in exclude:
             continue
         for k in sc["ops"]:
             m = re.match(r"(\S+) \[(.*)\]", k)
@@ -63,7 +64,7 @@ def cells():
                 add("addpos", t, "qwen3-asr-enc")
             elif op == "embedding_dev_f16_gpu":
                 add("embdev", 1, "qwen3-asr")
-            elif op == "rmsnorm_f16_gpu":
+            elif op in ("rmsnorm_f16_gpu", "rmsnorm_row_opt_f16_gpu"):
                 add("rms", t, "qwen3-asr")
             elif op in ("lm_head_argmax_cert_opt_f16_gpu", "lm_head_last_opt_f16_gpu"):  # the prefill's head (+ host argmax)
                 add("certhead", 1, "qwen3-asr", "HIDDEN=" + str(Path.home() / ".cache/lokinfer/qwen3asr/bench/hidden/s30_last.npy"))

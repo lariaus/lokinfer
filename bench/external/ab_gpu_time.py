@@ -714,9 +714,11 @@ def make_rms(m):
         mx.eval(o)
     lx, lg = lk.from_numpy(xn, device="gpu"), lk.from_numpy(gn, device="gpu")
 
+    norm = F.rmsnorm_row_opt_f16_gpu if m == 1 else F.rmsnorm_f16_gpu  # 1 row: the graph's op since 2026-12-10
+
     def own(x_, g_):
         for _ in range(chain):
-            x_ = F.rmsnorm_f16_gpu(x_, g_, EPS)
+            x_ = norm(x_, g_, EPS)
         return x_
     mod = lk.compile(own, input_types=[T(lx), T(lg)], options=opts)
 

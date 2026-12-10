@@ -14,9 +14,12 @@ PY = os.environ.get("MLX_PY", sys.executable)
 
 
 def done():
+    """clean default-options rows of RESULTS + of DONE_FROM (comma-separated earlier result files, 2026-12-10)"""
     ok = set()
-    if res_path.exists():
-        for line in res_path.read_text().splitlines():
+    for f in [res_path] + [Path(x) for x in filter(None, os.environ.get("DONE_FROM", "").split(","))]:
+        if not f.exists():
+            continue
+        for line in f.read_text().splitlines():
             r = json.loads(line)
             if (r["clean"] or r.get("self_check", 0) > 1.02) and not r["opts"]:
                 ok.add((r["case"], r["row"], r["model"]))
@@ -48,8 +51,13 @@ def run(job):
     for kv in filter(None, env.split()):
         k, v = kv.split("="); e[k] = v
     t = time.time()
-    p = subprocess.run([PY, "-u", "bench/external/ab_gpu_time.py", case, ",".join(rows), "6"], cwd=ROOT, env=e,
-                       capture_output=True, text=True)
+    try:  # 2026-12-10: a hung xctrace left a batch asleep for 10 min (no timeout): kill after BATCH_TIMEOUT_S (900)
+        p = subprocess.run([PY, "-u", "bench/external/ab_gpu_time.py", case, ",".join(rows), "6"], cwd=ROOT, env=e,
+                           capture_output=True, text=True, timeout=float(os.environ.get("BATCH_TIMEOUT_S", "900")))
+    except subprocess.TimeoutExpired as te:
+        subprocess.run(["pkill", "-f", "xctrace record --template Metal System Trace"])  # its attached xctrace too
+        p = subprocess.CompletedProcess(te.cmd, -9, (te.stdout or b"").decode() if isinstance(te.stdout, bytes) else (te.stdout or ""),
+                                        "TIMEOUT " + ((te.stderr or b"").decode() if isinstance(te.stderr, bytes) else (te.stderr or "")))
     logd = res_path.parent / "batches"; logd.mkdir(exist_ok=True)
     (logd / f"{time.strftime('%H%M%S')}_{case}_{model}_{rows[0]}.log").write_text(p.stdout + p.stderr)
     tim = " ".join(l.strip() for l in p.stderr.splitlines() if l.strip().startswith("(") and "s" in l)[:160]
