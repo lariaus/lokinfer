@@ -365,7 +365,13 @@ def build_generate(sd: dict, device: str = "cpu", variant: str = "basic", debug_
             # P11 + S10 (2026-12-09): final RMSNorm folded into the certified head's screen (one dispatch fewer per token)
             return lk.ops.f16_gpu.rmsnorm_lm_head_argmax_cert_opt_f16_gpu(
                 h, c("lm.norm.g"), c("embed"), c("embed.cert.codes"), c("embed.cert.scales"), c("embed.cert.norms"), RMS_EPS)
-        normed = O.rmsnorm(h, c("lm.norm.g"), RMS_EPS)
+        if (device == "gpu" and variant == "opt" and prune_last and not (debug_layers or debug_norm) and not head_w12
+                and wfmt not in ("w12", "w12u")):  # the f16 path prunes the last layer to one row
+            # S10 (2026-12-10): the pruned last row's final norm on the 256-thread one-row kernel (the tree kernel: 16 us
+            # vs MLX 8.5 once per request)
+            normed = lk.ops.f16_gpu.rmsnorm_row_opt_f16_gpu(h, c("lm.norm.g"), RMS_EPS)
+        else:
+            normed = O.rmsnorm(h, c("lm.norm.g"), RMS_EPS)
         if head_w12:
             logits = to_cpu(O.lm_head_last_w12_opt(normed, *[c(f"embed.w12.{pl}") for pl in W12_PLANES]))
         else:

@@ -2310,4 +2310,32 @@ Night (phone back, autonomous):
 - 2026-12-10 00:50 S10: re-trace 6 / 15 scenarios on the re-exported package.
 - 2026-12-10 01:00 S10: re-trace on clip-20min (profiled: ~10x clip-2min's 108 s).
 - 2026-12-10 01:10 S10: re-trace 12 / 15 (live scenarios left).
-- 2026-12-10 01:20 S10: package re-exported + shapes re-traced (794 cells); norm + head fixes queued.
+- 2026-12-10 01:16 S10: package re-exported + shapes re-traced (794 cells); norm + head fixes queued.
+- 2026-12-10 01:21 S10: fix A + GEMM rerun queued.
+- 2026-12-10 01:33 S10: 272@0 tier arms: current rule wins (0.990 median); kept.
+- 2026-12-10 01:34 S10: 1-row norm rewrite staged (256 threads).
+- 2026-12-10 01:38 S10: head v8 noisy, x6 race queued.
+- 2026-12-10 01:43 S10: 1-row norm 10.6 us (MLX 8.5); register version queued; fix A + GEMM rerun running.
+- 2026-12-10 01:46 S10: rmsnorm_row_opt op added; fix A re-applied; chain2 running.
+- 2026-12-10 01:51 S10: norm folded into the dense head staged (fold.sh).
+- 2026-12-10 01:55 S10: rows-layout vocab head staged (rows.sh).
+- 2026-12-10 01:57 S10: head x6 at run 3-4 (decode head 4x4v8 leads).
+- 2026-12-10 02:03 S10: head x6 medians in (decode head 4x4v8 0.895; plain head ~1.01-1.04); GEMM rerun under fix A running.
+- 2026-12-10 02:09 S10: GEMM rerun under fix A at 64 cells, no losers.
+- 2026-12-10 02:12 S10: fix A GEMM rerun: LM o 88/88 (none >= 0.97).
+- 2026-12-10 02:30 S10 iPhone prep: iphone_cells.py (777 cells, 775 with a case), 7 new KernelBench + race cases (qlmattn = the graph's attention op), run_iphone.py; smoke OK (embdev 0.33); LokiHost redeploy (~10 min). Mac GEMM rerun under fix A: 168 rows, all clean, max 0.94.
+- 2026-12-10 02:35 S10 iPhone: LokiHost deployed (96/96 phone tests); sweep chain started 02:35 (its first waiter used `pgrep -f <script>`, which matched the waiter's own command line -> looped 4 min; wait on a log line or a pid instead).
+- 2026-12-10 02:46 S10: certhead (Mac 1.06, iPhone 1.42) fix staged = token-out prefill graph (cert fused head, 8-byte token readback); post.sh queued after rows.sh (apply, tests, re-export once head options set, pipeline tests both paths, re-trace). iPhone smoke: cnn 0.36, rms 0.79, rmshead 0.54.
+- 2026-12-10 02:47 S10: fix A flips proj2(enc) 15597 1.012 -> 0.979 (3902 0.972, 1455 0.947; thin: re-verify x3 at the end). Mac 791 / 794 (rms 1 + certhead -> prefill_tok; rmshead unmeasured -> rows.sh {} arm).
+- 2026-12-10 02:50 S10 iPhone sweep chunk 0: 17 / 23 measured won; fixed 2 race-tool bugs live (mutable KV inputs need device tensors; a view cannot be a remote output) + runner re-runs failed rows; first losers o(enc) 32 1.67, proj1(enc) 32 1.18, down 90 1.06; rms 1 0.79 smoke vs 1.11 sweep -> a second reverse-order pass needed.
+- 2026-12-10 02:54 S10 iPhone: thin-path option A/B for the small-M GEMM losers queued after the sweep (8 arms, balanced).
+- 2026-12-10 03:00 S10 Mac: final pass queued after post.sh (shapes swap, new cells, verify x3, score); run_cells DONE_FROM + verify multi-file.
+- 2026-12-10 03:02 S10 iPhone sweep: chunk 2 lokinfer side waits for thermal nominal after the MLX run (iphone_wait_nominal, by design: cool phone per side); sweep ETA grows (~3-4 h).
+- 2026-12-10 03:05 S11 prep: cb-idle lead researched (residency set already single; next = allocation-count micro-experiment).
+- 2026-12-10 03:12 S10 iPhone sweep restarted thermal-gated: chunk 2 ran half its cases at 'serious' on both sides (40-case chunks heat the phone; ours always started cool, MLX not -> biased + noisy). Now: chunks of 10, wait_nominal before EACH side, per-row thermal [ours, mlx], rows count only when both nominal/fair; second pass re-runs the rest. Race-tool fixes confirmed (chunk 2: ours 40/40).
+- 2026-12-10 03:10 S10 Mac: a fix A gate batch (LM qkv 174..251) hung 10 min asleep after xctrace attached (main thread sleeping, reader blocked on xctrace output): killed; run_cells now has BATCH_TIMEOUT_S (900 s, also kills its xctrace); the 16 rows re-race after chain2 (qkv_fill.sh).
+- 2026-12-10 03:14 S11 prep: bench/kernels/cb_residency.py written (reuses prof overhead measure).
+- 2026-12-10 03:18 S10 iPhone sweep: cooldown now polls LokiHost until nominal OR fair (the charging phone sat at 'fair' 7 min waiting for nominal; rows count at fair); restarted.
+- 2026-12-10 03:26 S10 iPhone sweep: chunk 0 (10 cases) took 400 s, 5 min of it ios_run_app's LokiHost restart waiting for 'nominal' (all rows were nominal/fair). iphone_wait_nominal gets LOKINFER_WAIT_ACCEPT (default nominal; the sweep sets nominal,fair); chunks of 25; restarted (chunk 0 rows kept).
+- 2026-12-10 03:30 S10 iPhone: sweep at ~4 min per 25 cases (all rows nominal/fair, ETA ~2 h); attn_tensor_sg A/B for short prefill attention queued after the thin A/B.
+- 2026-12-10 03:40 S10 Mac: chain re-sequenced: commit_then_fold.sh (chain2 done -> fix A gate -> commit unit 1 kernels/op/tests + unit 2 L1 tooling -> fold.sh -> rows.sh); qkv_fill re-gated to post.sh's idle point (no C++ patch / rebuild under a race); opts_set only after the fill.

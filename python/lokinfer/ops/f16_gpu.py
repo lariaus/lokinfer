@@ -156,6 +156,21 @@ def rmsnorm_f16_gpu(x, g, eps=1e-6):
     return _rmsnorm(x, g, eps=_float(eps, "eps"))
 
 
+@kernel_op("rmsnorm_row_opt_f16_gpu")
+def _rmsnorm_row_opt(x, g, *, eps):
+    _f16(x, rank=2)
+    _f16(g, rank=1)
+    check(as_dim(x.shape[0]) == as_dim(1), "x must be f16[1, C] (one row)")
+    check(as_dim(g.shape[0]) == as_dim(x.shape[1]), "g must be f16[C]")
+    return TensorType(f16, x.shape)
+
+
+def rmsnorm_row_opt_f16_gpu(x, g, eps=1e-6):
+    """rmsnorm_f16_gpu on ONE row (the prefill head's pruned last row) on a 256-thread kernel (2026-12-10 S10): the same
+    rounding y = f16(g * f16(x * r)) with its own sum order (within 1 f16 ulp of rmsnorm_f16_gpu, not bit-equal)."""
+    return _rmsnorm_row_opt(x, g, eps=_float(eps, "eps"))
+
+
 @kernel_op("rmsnorm_heads_f16_gpu")
 def _rmsnorm_heads(x, g, *, eps):
     _f16(x, rank=2)

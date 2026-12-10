@@ -989,13 +989,21 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
       - [ ] S11 first item: enc 300s profile shows 5.3 s e2e vs 144 ms GPU busy (harness or real)
       - 2026-12-09 23:31 LM qkv 1872 flipped: f16.steel_big_min_rows 1900 (qkv 0.971, o 0.926, down 0.923); encoder BK16 big tile set; committed
       - 2026-12-09 23:41 cert group: f16.cert_dense 1 + lm_head_ks 8x2 set (fused norm row once + dense head: median 0.986 over 3 real rows vs cert 1.030); transcripts pass; verify pass started
-      - [x] 2026-12-10 01:20 package re-exported + shapes re-traced (792 op shapes -> 794 cells; prefill still runs a 1-row rmsnorm + lm_head_last per request)
+      - [x] 2026-12-10 01:16 package re-exported + shapes re-traced (792 op shapes -> 794 cells; prefill still runs a 1-row rmsnorm + lm_head_last per request)
       - [ ] 2026-12-10 00:39 the E2E worker runs the EXPORTED package (graph + tuned options as metadata, exported before today's changes): re-export running, then the re-trace; afterwards every S11 / S12 run uses it
       - [ ] 2026-12-09 23:40 re-trace the E2E shapes with the current graph (bench/e2e/asr_shapes.py) after the verify pass: the trace predates the fused LN + GEMM encoder ops and the fused norm + head (the standalone final-norm cell is gone from the graph); map new op names in bench/l1/qwen_cells.py, sweep any new cells
       - [ ] 2026-12-09 23:42 cert head dense 8x2 verifies at 1.027 (s30): v8 dense head shapes staged (half the simdgroups idle at D 2048 with V 16), race queued after the re-trace
       - 2026-12-09 23:48 787 / 793 (verify in progress): left = cert head (v8 staged), final norm (re-trace), encoder fc2 1455 / o + proj2 15597 / window attention 3902 (verify pending)
       - 2026-12-09 23:54 verify rep 0: 790 / 793 (cert head 1.027, encoder proj2 15597 1.012, standalone final norm (obsolete op))
       - 2026-12-10 00:35 verify pass: 789 / 793 confirmed (medians of 3); 4 left with fixes queued (proj2 15597 mid tile, 272@0 tier, cert head v8, re-trace for the obsolete final-norm cell)
+      - [ ] 2026-12-10 01:21 encoder proj2 15597 (1.013, no tile option helps): fix A (aligned steel twin under shift_m) + full GEMM cell rerun queued
+      - 2026-12-10 01:33 272@0: current rule wins on 3-run medians (0.990; g2_sg4 0.992, rep2mh 1.028); re-verify in the final pass
+      - [ ] 2026-12-10 01:34 1-row norm: one-simdgroup kernel 40 us (worse) -> 256-thread half4 rewrite staged + race queued
+      - 2026-12-10 01:43 1-row norm 40 -> 10.6 us (256 threads; MLX 8.5); register-resident version staged at the chain end
+      - 2026-12-10 01:46 1-row norm as its own opt op (rmsnorm_row_opt_f16_gpu; the basic op stays the bit-exact reference); fix A re-applied (its test failures were the fast path's); chain2 (tests gate, races, GEMM rerun) running; package re-export after it
+      - [ ] 2026-12-10 01:51 1-row norm 9.3 us vs MLX 8.0 = dispatch overhead -> norm folded into the dense head (prefill op + decode path, one dispatch) staged, test-gated after chain2
+      - [ ] 2026-12-10 01:55 vocab head: MLX-gemv-like rows layout (no barrier, folded norm per simdgroup) staged after the fold (rows.sh)
+        - Search online first: done (research 2026-12-09 22:00: MLX gemv.h / matmul.cpp gemv_axbpy layout)
       - [ ] 2026-12-09 21:20 fix the 47 losers by group: Llama-vs-Qwen option diff candidates + staged kernels, one multi-arm recording per group (ARMS mode), kernel patches applied between recordings (emb vectorized staged)
         - Search online first: done for attention (19:35) and GEMM tiles (research agents); emb / addpos: MLX gather / binary vectorized loads
       - [ ] staged (apply after the sweep: scratchpad patch2/apply_and_rerun.sh): addpos vectorized 8 halves / thread (loser 1.2-3.2x at 30-1200 chunks: scalar kernel ~106 GB/s); Qwen decode attention one split -> direct write, no combine dispatch (loser 1@64 1.51, 1@256 1.32; Llama's rope_kv op already does it)
@@ -1044,9 +1052,64 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
     - Search online first: done 16:44 (MLX Swift exposes no command-buffer GPU time -> phone-clock wall time over dependent chains, the Llama iPhone L1 method; mlx-audio-swift Qwen3ASR.swift: windows stacked by length, unmasked SDPA, LayerNorm + Linears, erf gelu)
     - [ ] 2026-12-09 16:48 tools written: KernelBench.swift (lokinfer-baselines llama3-mlx-swift) + bench/external/iphone_kernel_race.py cases qlm:M:op / qenc:M:op (8 dependent calls) / qattn:T:pos:N / qwattn:M:N; ours compile-checked (12 cases); Swift build after the Mac races (quiet Mac)
       - 2026-12-09 16:50 user: iPhone busy, "finish with mac first" -> phone run stopped (no rows); iPhone L1 starts only after the Mac L1 scorecard has no loser
+    - [ ] 2026-12-10 02:30 iPhone sweep tooling (while the Mac GEMM rerun runs; prep only, Mac still first):
+      - Search online first: done 02:18 (no public mlx-swift per-shape harness; on-device timings drift across sessions,
+        john-rocky/apple-silicon-llm-bench -> MLX and ours back to back per chunk, order alternating) + mlx-swift sources
+        (MLXFast.RoPE offset, conv2d, which, slice assignment)
+      - bench/l1/iphone_cells.py: 777 iPhone cells = the Mac trace minus clip-20min (mac-gpu only); 775 have a case
+        (rmshead / certhead need the real head + cert tables on the phone: to write)
+      - new cases both sides: qlmattn (the graph's attention_qkv_opt: the old qattn raced plain GQA attention, not the
+        E2E op), qemb / qembdev, qscatter, qaddpos, qcnn, qrms; race tool: per-case errors, resident >= 64 MB inputs
+      - bench/l1/run_iphone.py: chunked MLX app launch + lokinfer run, alternating order, resumable, --score
+      - smoke 02:26: embdev 1 = 0.33 (win); qrms failed: installed LokiHost predates rmsnorm_row_opt -> redeploy 02:30
+      - 02:31 LokiHost deployed (96 / 96 phone tests); head cases qhead / qrmshead added (real tables, s30 hidden):
+        777 / 777 cells have a case. Smoke 02:38: cnn 3 0.36, rms 1 0.79, rmshead 0.54, certhead (plain prefill head) 1.42
+    - 2026-12-10 02:47 fix A GEMM gate: proj2(enc) 15597 1.012 -> 0.979 (3902 0.972, 1455 0.947: re-verify x3); no GEMM
+      regression so far (249 rows); Mac 791 / 794
+    - 2026-12-10 03:10 a fix A gate batch (LM qkv 174..251) hung 10 min after xctrace attached: killed; run_cells
+      BATCH_TIMEOUT_S 900 s (+ kills its xctrace); the 16 rows re-race after chain2 (qkv_fill.sh)
+    - 2026-12-10 03:40 sequencing: commit_then_fold.sh (gate -> 2 commits -> fold -> rows), qkv_fill at post.sh's idle
+      point (waiting for head options), then opts_set -> re-export (no C++ edit or rebuild under any running race)
+    - [ ] 2026-12-10 03:00 Mac final pass queued (final.sh, after post.sh): re-traced shapes -> perf/qwen3-asr-shapes.json,
+      new cells race (run_cells DONE_FROM = earlier files), verify.py x3 on losers + >= 0.97 (now reads several
+      result files, rmshead gets long samples), score
+    - 2026-12-10 03:12 sweep restarted thermal-gated (chunk 2: half the cases "serious" on both sides; only ours waited
+      for nominal): chunks of 10, cooldown to nominal / fair before each side, per-row thermal, rows count only nominal / fair
+    - 2026-12-10 03:26 sweep throughput: ios_run_app's LokiHost restart waited 5 min for "nominal" per chunk ->
+      LOKINFER_WAIT_ACCEPT=nominal,fair for the sweep; chunks of 25. Chunk 0: decode attention 0.25-0.44, prefill attn 50 1.11
+    - [ ] iPhone small-M GEMM losers (sweep chunk 0: o(enc) 32 1.67, proj1(enc) 32 1.18, down 90 1.06): thin-path A/B
+      queued after the sweep (iph_ab_thin.sh: thin off / ks 1, 4 / bk 128 / rb 2 / small tile <= 128, balanced)
+      - Search online first: done 02:53 (MLX dense split-K only at M*N >= 2048^2, K >= 10240 (mlx #3584 quote): at
+        M = 32 MLX runs a plain steel tile; our thin path = one 32x32x64 matmul2d per K chunk, K split 2)
+    - [ ] iPhone short prefill attention losers (qlmattn 50 1.11, 90 1.16): attn_tensor_sg A/B (8 = 128 query rows / TG
+      -> 16 TGs at T 50; 4 / 2 / 1) queued after the thin A/B (iph_ab_attn.sh)
+      - Search online first: done 03:30 (Modular Apple fa_prefill: simdgroups per TG set occupancy; FA3 low-occupancy
+        paper: few work tiles -> split more; Metal FA tutorial Br = Bc = 32)
+    - [ ] 2026-12-10 02:45 certhead (Mac 1.06, iPhone 1.42) -> token-out prefill graph: a greedy request without logprobs
+      runs its final prefill chunk through the certified fused head (the decode op: Mac 0.895, iPhone 0.54) and reads
+      token 0 (8 bytes) instead of the logits row + host argmax; certhead / rms 1 leave the E2E graph
+      - Search online first: done 02:42 (llama.cpp backend greedy sampler PR 17004: only the token leaves the device;
+        mlx-native argmax: 8-byte readback instead of the logits row)
+      - staged patch3/prefill_tok.py (model tok_out, export prefill_tok graph + alias, lk::text prefillTok; env
+        LOKINFER_NO_PREFILL_TOK=1 = the logits path); dry-run applies cleanly; post.sh: after rows.sh -> apply + tests
+        -> (head options set) re-export -> pipeline tests both paths -> re-trace
 - [ ] S11 L2 forward pass at every shape
   - Search online first: references' forward passes per engine (engines.md), our phase-2 notes
   - [ ] Mac L2 scorecard N / N
+    - 2026-12-10 03:05 cb-idle lead (our command buffers on big rows hold GPU idle their kernels do not; grows with the
+      process's live allocations): lokinfer already keeps ONE residency set on the queue (gpu.cpp), allocations added
+      per buffer. Hypothesis: commit-time residency work grows with the set's allocation count. First experiment:
+      one small kernel's cb time with 10 / 1k / 10k dummy allocations in the set; if it tracks the count -> weights
+      suballocated from a few arenas / heaps.
+      - 03:14 tool written: bench/kernels/cb_residency.py (prof overhead measure() while holding 0..4000 extra
+        allocations, up and back down); runs when the Mac GPU is free
+      - Search online first: done 03:05 (Apple "Simplifying GPU resource management with residency sets": residency
+        work at commit can delay the GPU start; per-resource overhead scales with count; UE forum: one set for every
+        allocation fixed residency stalls; mlx-native: arena buffer pool + one residency set). No direct benchmark.
+    - 2026-12-10 02:31 shapes (from perf/qwen3-asr-shapes.json): encoder n chunks {2..18, 30, 112, 301, 1200}; prefill
+      T per scenario (offline 44..1473 at pos 0; clip-5min / clip-20min = 2048-row chunks + a tail at pos 2048; live =
+      tail prefills at pos > 0: pos not in the trace -> add it to asr_shapes rows first); decode C = each scenario's
+      [first, last] range. Tools: bench/models/bench_qwen3asr.py (+ _baselines.py MLX) cases enc / prefill / decode.
   - [ ] iPhone L2 scorecard N / N
 - [ ] S12 L3 E2E record + beat ourselves (ladder)
   - Search online first: details doc 'Beating yourself', per lever: pipelining / overlap / window batching sources

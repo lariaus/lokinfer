@@ -130,7 +130,7 @@ def test_rmsnorm_cert_equals_rmsnorm_then_cert(ks):
         assert got == want, (i, got, want, logits[[got, want]])
 
 
-@pytest.mark.parametrize("ks", ["4x1", "4x2", "4x4", "8x1", "8x2"])
+@pytest.mark.parametrize("ks", ["4x1", "4x2", "4x4", "8x1", "8x2", "4x4v8", "8x2v8", "4x8v8"])
 def test_rmsnorm_dense_head_equals_rmsnorm_then_dense(ks):
     """f16.cert_dense on the fused rmsnorm + head op (lk_f16o_lm_head_ks_rms, 2026-12-09): the same token as
     rmsnorm_f16_gpu + the dense head's argmax, for every K-split shape with NSG * 512 >= D."""

@@ -204,6 +204,27 @@ void runRmsNorm(ExecCtx& ctx, const KernelArgs& a) {
   g.dispatchThreadgroups(psoOf(a), p.rows, 1, 1, normThreads(p.cols), 1, 1);
 }
 
+// ---- rmsnorm_row_opt: rmsnorm_f16_gpu's math on ONE row (the prefill head's pruned last row) on lk_f16o_rms_row (256
+// threads, half4 loads): 2026-12-10 S10, the tree kernel took 16 us vs MLX's 8.5. Same rounding y = half(g * half(x * r)),
+// its own sum order (so not bit-equal to rmsnorm_f16_gpu, which the fused ops' tests hold as their exact reference).
+void runRmsRowOpt(ExecCtx& ctx, const KernelArgs& a) {
+  GpuContext& g = *ctx.gpu;
+  const uint32_t w = u32(a.ints[2]), rows = u32(a.ints[0] * a.ints[1] / w);
+  if (rows != 1 || w % 4 != 0) {
+    ctx.error = "rmsnorm_row_opt_f16_gpu: one row with C % 4 == 0";
+    return;
+  }
+  const struct {
+    uint32_t t, d, v;
+  } hr{1u, w, 0u};
+  const float eps = static_cast<float>(a.floats[0]);
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
+  g.bindParams(3, &hr, sizeof hr);
+  g.bindParams(4, &eps, sizeof eps);
+  g.dispatchThreadgroups(psoOf(a), 1, 1, 1, 256, 1, 1);
+}
+
 // ---- RoPE: ptrs x, pos, out. ints x(T, H*128), pos(1), out(T, H*128); floats theta ------------------------------
 
 struct RopeParams {
@@ -1346,7 +1367,9 @@ void encodeSteel(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t 
                                        : nullptr;
   MTL::ComputePipelineState* pso = mid ? s.gemmMid[tb ? 1 : 0] : s.gemm[big ? 0 : 1][tb ? 1 : 0];
   MTL::ComputePipelineState* al = mid ? s.gemmMidAl[tb ? 1 : 0] : s.gemmAl[big ? 0 : 1][tb ? 1 : 0];
-  if (m % tl.bm == 0 && n % tl.bn == 0 && k % tl.bk == 0 && al) pso = al;
+  // shift_m makes every M tile full (the last one moved up to end at row M): the aligned twin serves it too (2026-12-09
+  // S10: at M = 1872 the generic build's 69 GPRs (704 threads / core vs 832) cost LM qkv ~3 % vs M = 2048)
+  if ((m % tl.bm == 0 || (s.shiftM && m >= tl.bm)) && n % tl.bn == 0 && k % tl.bk == 0 && al) pso = al;
   if (pso == al && al && big && !mid && tb && s.gemmDb && tl.bm == 64 && tl.bn == 64 && tl.bk == 32 && tl.wm == 2 && tl.wn == 2)
     pso = s.gemmDb;
   g.dispatchThreadgroups(own ? own : pso, u32(p.tilesN << swz),
@@ -3301,10 +3324,11 @@ Status prepareOptLmHead(PrepareCtx& pc, const Op&, void** state) {
     return Status::error("missing GPU kernel function lk_f16o_lm_head");
   }
   if (std::string v = kernelSetting(pc, "f16.lm_head_ks"); !v.empty() && v != "0") {
+    const std::string v8 = v.size() > 2 && v.compare(v.size() - 2, 2, "v8") == 0 ? "_v8" : "";  // "<NSG>x<NR>v8"
     if (std::sscanf(v.c_str(), "%ux%u", &s->nsg, &s->nr) != 2 ||
-        !(s->ks = pc.gpu->pipeline("lk_f16o_lm_head_ks_" + std::to_string(s->nsg) + "x" + std::to_string(s->nr)))) {
+        !(s->ks = pc.gpu->pipeline("lk_f16o_lm_head_ks_" + std::to_string(s->nsg) + "x" + std::to_string(s->nr) + v8))) {
       delete s;
-      return Status::error("f16.lm_head_ks: expected one of 8x1, 4x1, 4x2, 8x2, 4x4, got " + v);
+      return Status::error("f16.lm_head_ks: expected one of 8x1, 4x1, 4x2, 8x2, 4x4, 4x4v8, 4x2v8, 8x2v8, 4x8v8, 2x8v8, got " + v);
     }
   }
   *state = s;
@@ -3366,9 +3390,12 @@ Status prepareCert(PrepareCtx& pc, const Op&, void** state) {
     }
     name = "lk_f16o_cert_rescore_ks_" + std::to_string(s->nsg) + "x" + std::to_string(s->nr);
   }
-  s->rescore = pc.gpu->pipeline(name);
-  if (kernelSetting(pc, "f16.cert_dense", "0") == "1") {
-    s->dense = pc.gpu->pipeline(s->nsg ? "lk_f16o_lm_head_ks_" + std::to_string(s->nsg) + "x" + std::to_string(s->nr)
+  const bool certDense = kernelSetting(pc, "f16.cert_dense", "0") == "1";
+  s->rescore = pc.gpu->pipeline(name, certDense);  // unused on the dense path
+  if (certDense) {
+    const std::string lv = kernelSetting(pc, "f16.lm_head_ks");
+    const std::string v8 = lv.size() > 2 && lv.compare(lv.size() - 2, 2, "v8") == 0 ? "_v8" : "";
+    s->dense = pc.gpu->pipeline(s->nsg ? "lk_f16o_lm_head_ks_" + std::to_string(s->nsg) + "x" + std::to_string(s->nr) + v8
                                        : std::string("lk_f16o_lm_head"));
     s->argmaxAll = pc.gpu->pipeline("lk_argmax_f32");
     s->rmsRow = pc.gpu->pipeline("lk_f16o_rms_row", true);
@@ -3377,7 +3404,7 @@ Status prepareCert(PrepareCtx& pc, const Op&, void** state) {
       return Status::error("f16.cert_dense: missing the dense LM head / lk_argmax_f32 kernel");
     }
   }
-  if (!s->screen || !s->select || !s->argmax || !s->rescore) {
+  if (!s->screen || !s->select || !s->argmax || (!s->rescore && !s->dense)) {
     delete s;
     return Status::error("missing GPU kernel function for lm_head_argmax_cert_opt (" + name + ")");
   }
@@ -3458,7 +3485,7 @@ void runCertImpl(ExecCtx& ctx, const KernelArgs& a, bool rms) {
       g.bind(2, sc, oXn);
       g.bindParams(3, &hr, sizeof hr);
       g.bindParams(4, &eps, sizeof eps);
-      g.dispatchThreadgroups(s->rmsRow, 1, 1, 1, 32, 1, 1);
+      g.dispatchThreadgroups(s->rmsRow, 1, 1, 1, 256, 1, 1);
     }
     g.setNextBarrier(true);
     g.beginDispatch();
@@ -4875,6 +4902,7 @@ constexpr char kAddPos[] = "lk_f16_add_pos_prefix";
 constexpr char kGemm[] = "lk_f16_gemm";
 constexpr char kLmHead[] = "lk_f16_lm_head_last";
 constexpr char kRmsNorm[] = "lk_f16_rmsnorm";
+constexpr char kRmsRow[] = "lk_f16o_rms_row";
 constexpr char kRope[] = "lk_f16_rope";
 constexpr char kEmbedding[] = "lk_f16_embedding";
 constexpr char kArgmax[] = "lk_argmax_f32";
@@ -4919,6 +4947,7 @@ void registerGpuF16Kernels() {
   registerKernel({"gelu_erf_f16_gpu", Device::Gpu, preparePso<kGelu>, runElt<1>, destroyPso});
   registerKernel({"layernorm_f16_gpu", Device::Gpu, prepareLayerNorm, runLayerNorm, destroyLayerNorm});
   registerKernel({"rmsnorm_f16_gpu", Device::Gpu, preparePso<kRmsNorm>, runRmsNorm, destroyPso});
+  registerKernel({"rmsnorm_row_opt_f16_gpu", Device::Gpu, preparePso<kRmsRow>, runRmsRowOpt, destroyPso});
   registerKernel({"rmsnorm_heads_f16_gpu", Device::Gpu, preparePso<kRmsNorm>, runRmsNorm, destroyPso});
   registerKernel({"rope_f16_gpu", Device::Gpu, preparePso<kRope>, runRope, destroyPso});
   registerKernel({"rope_tab_f16_gpu", Device::Gpu, preparePso<kRopeTab>, runRopeTab, destroyPso});

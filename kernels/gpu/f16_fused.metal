@@ -137,7 +137,9 @@ template <int BM, int BN, int BK, int WM, int WN, bool TB, typename AT = float, 
       mma_op.apply_epilogue_safe(R + size_t(c_row) * p->ldr + c_col, p->ldr, 1, dims, LkoAdd());
   }
   if (p->has_clamp) mma_op.apply_epilogue(LkoClamp{p->lim});
-  if (lk_gemm_al)
+  if (lk_gemm_al && skip > 0)  // shift_m on the aligned twin (2026-12-09): the shifted tile stores its own rows only
+    mma_op.store_result_slice(D + size_t(c_row) * p->ldd + c_col, p->ldd, short2(0, skip), short2(BN, BM));
+  else if (lk_gemm_al)
     mma_op.store_result(D + size_t(c_row) * p->ldd + c_col, p->ldd);
   else if (skip > 0)
     mma_op.store_result_slice(D + size_t(c_row) * p->ldd + c_col, p->ldd, short2(0, skip), dims);
@@ -1838,7 +1840,7 @@ kernel void lk_f16o_lm_head(const device half* x [[buffer(0)]], const device hal
 // K-split LM head (I4.48, f16.lm_head_ks = <NSG>x<NR>): the structure of lk_f16o_gemv_ks (K split across NSG
 // simdgroups, NR rows per threadgroup, each lane 16 contiguous halves per row) with float logits; x = row t - 1.
 // Needs d % 16 == 0 (the host checks; else lk_f16o_lm_head).
-template <uint NSG, uint NR>
+template <uint NSG, uint NR, uint V = 16>
 [[kernel]] void lk_f16o_lm_head_ks(const device half* x [[buffer(0)]], const device half* table [[buffer(1)]],
                                    device float* out [[buffer(2)]], constant LkF16oLmHeadParams& p [[buffer(3)]],
                                    uint tg [[threadgroup_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]],
@@ -1850,14 +1852,24 @@ template <uint NSG, uint NR>
   float acc[NR];
   _Pragma("clang loop unroll(full)")
   for (uint r = 0; r < NR; ++r) rows[r] = min(row0 + r, p.v - 1), acc[r] = 0.0f;
-  for (uint k0 = (sg * 32 + lane) * 16; k0 < p.d; k0 += NSG * 512) {
-    float4 xv[4];
-    _Pragma("clang loop unroll(full)")
-    for (uint i = 0; i < 4; ++i) xv[i] = float4(*reinterpret_cast<const device half4*>(xr + k0 + 4 * i));
-    _Pragma("clang loop unroll(full)")
-    for (uint r = 0; r < NR; ++r) {
-      const device half4* wr = reinterpret_cast<const device half4*>(table + size_t(rows[r]) * p.d + k0);
-      acc[r] += (dot(xv[0], float4(wr[0])) + dot(xv[1], float4(wr[1]))) + (dot(xv[2], float4(wr[2])) + dot(xv[3], float4(wr[3])));
+  for (uint k0 = (sg * 32 + lane) * V; k0 < p.d; k0 += NSG * 32 * V) {
+    if (V == 16) {
+      float4 xv[4];
+      _Pragma("clang loop unroll(full)")
+      for (uint i = 0; i < 4; ++i) xv[i] = float4(*reinterpret_cast<const device half4*>(xr + k0 + 4 * i));
+      _Pragma("clang loop unroll(full)")
+      for (uint r = 0; r < NR; ++r) {
+        const device half4* wr = reinterpret_cast<const device half4*>(table + size_t(rows[r]) * p.d + k0);
+        acc[r] += (dot(xv[0], float4(wr[0])) + dot(xv[1], float4(wr[1]))) + (dot(xv[2], float4(wr[2])) + dot(xv[3], float4(wr[3])));
+      }
+    } else {  // V = 8 (2026-12-09): two K steps per lane at D = 2048 with NSG = 4
+      const float4 x0 = float4(*reinterpret_cast<const device half4*>(xr + k0)),
+                   x1 = float4(*reinterpret_cast<const device half4*>(xr + k0 + 4));
+      _Pragma("clang loop unroll(full)")
+      for (uint r = 0; r < NR; ++r) {
+        const device half4* wr = reinterpret_cast<const device half4*>(table + size_t(rows[r]) * p.d + k0);
+        acc[r] += dot(x0, float4(wr[0])) + dot(x1, float4(wr[1]));
+      }
     }
   }
   _Pragma("clang loop unroll(full)")
@@ -1880,6 +1892,14 @@ LKO_LM_HEAD_KS(4, 1)
 LKO_LM_HEAD_KS(4, 2)
 LKO_LM_HEAD_KS(8, 2)
 LKO_LM_HEAD_KS(4, 4)
+#define LKO_LM_HEAD_KS_V8(NSG, NR)                                                                                 \
+  template [[host_name("lk_f16o_lm_head_ks_" #NSG "x" #NR "_v8")]] [[kernel]] void lk_f16o_lm_head_ks<NSG, NR, 8>(  \
+      const device half*, const device half*, device float*, constant LkF16oLmHeadParams&, uint, uint, uint);
+LKO_LM_HEAD_KS_V8(4, 4)
+LKO_LM_HEAD_KS_V8(4, 2)
+LKO_LM_HEAD_KS_V8(8, 2)
+LKO_LM_HEAD_KS_V8(4, 8)
+LKO_LM_HEAD_KS_V8(2, 8)
 
 // The decode's final RMSNorm for the dense head (f16.cert_dense on rmsnorm_lm_head_argmax_cert_opt, 2026-12-09): ONE
 // simdgroup normalizes row t - 1 in lk_f16o_cert_screen_rms's order (lane-strided sum of squares, simd_sum) and rounding
@@ -1887,12 +1907,41 @@ LKO_LM_HEAD_KS(4, 4)
 // head re-summed the row ~300k times: 2.4-8.5x slower.)
 kernel void lk_f16o_rms_row(const device half* x [[buffer(0)]], const device half* gam [[buffer(1)]],
                             device half* y [[buffer(2)]], constant LkF16oLmHeadParams& p [[buffer(3)]],
-                            constant float& eps [[buffer(4)]], uint lane [[thread_index_in_simdgroup]]) {
+                            constant float& eps [[buffer(4)]], uint tid [[thread_index_in_threadgroup]],
+                            uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]],
+                            uint nt [[threads_per_threadgroup]]) {
+  // 256 threads, half4 loads (2026-12-10: one simdgroup with lane-strided 2-byte loads took 40 us vs MLX's 8.6)
+  threadgroup float part[32];
   const device half* xr = x + size_t(p.t - 1) * p.d;
   float ss = 0.0f;
-  for (uint c = lane; c < p.d; c += 32) { const float xv = float(xr[c]); ss += xv * xv; }
-  const float r = rsqrt(simd_sum(ss) / float(p.d) + eps);
-  for (uint c = lane * 4; c < p.d; c += 128) {
+  const uint c0 = tid * 8;
+  const bool one = p.d == nt * 8;  // one 8-half chunk per thread: keep x in registers for the write
+  float4 a0 = 0.0f, a1 = 0.0f, g0 = 0.0f, g1 = 0.0f;
+  if (one) {
+    a0 = float4(*reinterpret_cast<const device half4*>(xr + c0));
+    a1 = float4(*reinterpret_cast<const device half4*>(xr + c0 + 4));
+    g0 = float4(*reinterpret_cast<const device half4*>(gam + c0));  // gamma before the barrier: its load overlaps the reduction
+    g1 = float4(*reinterpret_cast<const device half4*>(gam + c0 + 4));
+    ss = dot(a0, a0) + dot(a1, a1);
+  } else {
+    for (uint c = tid * 4; c < p.d; c += nt * 4) {
+      const float4 v = float4(*reinterpret_cast<const device half4*>(xr + c));
+      ss += dot(v, v);
+    }
+  }
+  ss = simd_sum(ss);
+  if (lane == 0) part[sg] = ss;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float tot = 0.0f;
+  for (uint i = 0; i < (nt + 31) / 32; ++i) tot += part[i];
+  const float r = rsqrt(tot / float(p.d) + eps);
+  if (one) {
+    const half4 h0 = half4(a0 * r), h1 = half4(a1 * r);
+    *reinterpret_cast<device half4*>(y + c0) = half4(g0 * float4(h0));
+    *reinterpret_cast<device half4*>(y + c0 + 4) = half4(g1 * float4(h1));
+    return;
+  }
+  for (uint c = tid * 4; c < p.d; c += nt * 4) {
     const half4 h = half4(float4(*reinterpret_cast<const device half4*>(xr + c)) * r);
     *reinterpret_cast<device half4*>(y + c) = half4(float4(*reinterpret_cast<const device half4*>(gam + c)) * float4(h));
   }
