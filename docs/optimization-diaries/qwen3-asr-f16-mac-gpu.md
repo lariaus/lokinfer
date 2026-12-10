@@ -844,3 +844,9 @@ runtime-gpu.md.
 - The last losers fell to graph changes, not kernels: the plain prefill head and its 1-row norm left the E2E (token-out
   prefill: the decode's certified fused head + an 8-byte readback, also on non-final chunks); fix A flipped
   proj2(enc) 15597 (0.979 x3). Tightest wins left: o(enc) 0.989, fc1(enc) 0.987, lmattn 0.986 (S12 margin watch).
+
+### 2026-12-10 06:40 S11 start: cb idle is not residency-set size
+- bench/kernels/cb_residency.py (prof-lokinfer overhead's measure(), one rmsnorm call at 1 / 1455 rows, 0..4000 extra
+  64 KB allocations up and back down): GPU start latency 83-95 / 101-103 us and busy time flat; 0 residency commits per
+  call. Rejected; the idle must come from inside the command buffer (dependent-dispatch gaps) -> measure on the forward
+  pass (prof-lokinfer overhead / run).

@@ -361,3 +361,9 @@ The phone is a scarce resource (user's): only when granted; /tmp/lokinfer-phone-
 - 03:26 sweep throughput: a 10-case chunk took 400 s, 300 of them in ios_run_app's LokiHost restart waiting for
   "nominal" on a charging phone (it sat at "fair"). Since each row is gated on its own recorded thermal state, the
   waits accept "fair" (LOKINFER_WAIT_ACCEPT) and chunks are 25 cases (~1 min of app swap per chunk).
+
+### 2026-12-10 06:02 S10 iPhone L1 is the focus (Mac L1 done 792 / 792)
+- Interim 89 / 142 measured won; losers = encoder GEMMs incl. LN-fused at many M, window + short prefill attention,
+  LM GEMMs. Read MLX's GEMM routing (matmul.cpp): thin NAX ks 4 at M <= 64, NAX split-K when K >= 3 max(M, N), regular
+  NAX tiles BK 256 on 's' / 'c' devices. Ours: thin ks 2 on the encoder, BK 512 everywhere -> A/Bs queued (thin, attn
+  simdgroups, encoder tiles, split-K) + BK 256 twins written (f16.tensor_bk), phone-tested after a deploy.

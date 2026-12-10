@@ -1101,8 +1101,19 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
         ks 4 arm is MLX's), (2) NAX split-K when K >= 3 max(M, N) or (max(M, N) <= 1024 and K > 2 max) (encoder fc2
         K 4096 at small / medium M: our f16.tensor_splitk* -> add arms), (3) regular NAX tiles 64x128 (or 128x128),
         BK 256, swizzle 2 (ours: 64x128 tile in the A/B; our BK is smaller -> candidate kernel change)
+      - 06:02 NAX tiles' BK 256 twins written (f16.tensor_bk; ours BK 512 vs MLX's 256 on 's' / 'c'); Mac tests pass
+        (no NAX on the M2: fallback); iph_bk.sh after the split-K A/B: deploy -> phone tests -> BK A/B
+      - 06:09 window attention A/B queued (iph_ab_win.sh after the BK step): f16.attn_tensor_window 1 (tensor-op,
+        default) vs 0 (SIMD kernel) at 32..1455 rows; Search online first: 2026-12-09 (mlx-audio-swift Qwen3ASR.swift:
+        windows stacked by length + unmasked SDPA)
       - 04:30 split-K A/B queued (iph_ab_sk.sh, after the encoder-tile A/B): tensor_splitk 2 / 4 up to 512 / 1024 rows
         on fc2 (K 4096) M 32..1455 + LM down 90..401
+    - 2026-12-10 06:25 interim 326 / 775 won (498 measured, 172 losers). Losers by family: LM down 32 (median 1.12; MLX
+      runs these as NAX split-K: K 6144 >= 3 max(M, N)), LM prefill attention 31 (1.22), emb 18 (1.03), LM qkv 13 (1.13),
+      LM o 12 (1.34), enc fc2 12 (1.28), LM gateup 9, window attention 8, enc proj2 7, scatter 7, enc o 6, addpos 6,
+      enc qkv 4 (1.72), enc fc1 4, enc proj1 3. Next after the queued A/Bs: LM o / qkv tiles + BK on LM shapes.
+      - 06:27 LM GEMM A/B queued (iph_ab_lm.sh, 7th step): tiles 64x64 / 64x128, BK 256, split-K 4, small tile on
+        o / qkv / down / gateup at 44..1167 rows; Search online first: mlx matmul.cpp routing (read 04:28)
     - [ ] iPhone small-M GEMM losers (sweep chunk 0: o(enc) 32 1.67, proj1(enc) 32 1.18, down 90 1.06): thin-path A/B
       queued after the sweep (iph_ab_thin.sh: thin off / ks 1, 4 / bk 128 / rb 2 / small tile <= 128, balanced)
       - Search online first: done 02:53 (MLX dense split-K only at M*N >= 2048^2, K >= 10240 (mlx #3584 quote): at
@@ -1128,6 +1139,11 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
       one small kernel's cb time with 10 / 1k / 10k dummy allocations in the set
       (2026-12-10 04:05 data point: LM qkv 174..251 under CHAIN 16: cb span ~3.7x kernel time, 4.6 vs 1.26 ms); if it tracks the count -> weights
       suballocated from a few arenas / heaps.
+      - 06:40 RESULT: rejected. bench/kernels/cb_residency.py (prof overhead measure(), rmsnorm 1 / 1455 rows, 0 -> 100 ->
+        1000 -> 4000 -> back to 0 extra 64 KB allocations): GPU start 83-95 / 101-103 us, busy 27.3 / 97.3 us, flat;
+        0 residency commits per call. The race-harness cb idle (span ~3.7x kernel at CHAIN 16) is not residency-set
+        size -> next: gaps inside a command buffer between dependent dispatches, measured on the forward pass itself
+        (prof-lokinfer overhead / run on the L2 cases)
       - 03:14 tool written: bench/kernels/cb_residency.py (prof overhead measure() while holding 0..4000 extra
         allocations, up and back down); runs when the Mac GPU is free
       - Search online first: done 03:05 (Apple "Simplifying GPU resource management with residency sets": residency
