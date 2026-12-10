@@ -26,34 +26,32 @@ call; live: 104-row windows).
 - Not used (biased): wall time per call (~0.1 ms host overhead), N independent calls per evaluation (MLX overlaps them),
   single calls on an idle GPU (clock).
 
-## Current scorecard (generated: bench/l1/score.py RESULTS --md; 2026-12-10 00:35, after the 3-repeat verify pass)
-Method: bench/l1 sweep (one Metal System Trace per batch, blocks found by CPU windows, 6-14 ms jittered gaps, kernel /
-kernel time from the same trace; overlapping-interval rows by our cb span). Decode cells of 10-20 us per call are being
-re-measured with long samples (1 ms samples gave per-pair spread 0.8-1.8). The tables below this section are the earlier
-hand-picked subset (290 cells), kept for history.
+## Current scorecard (generated: bench/l1/score.py RESULTS --md; 2026-12-10 05:33, after the token-out prefill re-trace + the 3-repeat verify)
 
-### Full sweep (bench/l1, every traced shape): 789 / 793 won
+S10 Mac: 792 / 792 cells won (792 measured, 0 losers, 0 unmeasured)
+  addpos(enc) 15/15, cnn(enc) 15/15, down 88/88, emb 87/87, embdev 1/1, fc1(enc) 19/19, fc2(enc) 19/19, gateup 88/88, lmattn 95/95, o 88/88, o(enc) 19/19, proj1(enc) 19/19, proj2(enc) 19/19, qkv 88/88, qkv(enc) 19/19, qkvattn(enc) 19/19, rmshead 1/1, scatter 93/93
+
+### Full sweep (bench/l1, every traced shape): 792 / 792 won
 
 | op | won / cells | ratio range (ours / MLX) | losers (shape ratio) |
 |---|---|---|---|
 | addpos (encoder) | 15 / 15 | 0.596 .. 0.895 | - |
-| certhead | 0 / 1 | 1.023 .. 1.023 | 1 1.023 |
 | cnn (encoder) | 15 / 15 | 0.705 .. 0.827 | - |
-| down | 88 / 88 | 0.524 .. 0.951 | - |
+| down | 88 / 88 | 0.508 .. 0.948 | - |
 | emb | 87 / 87 | 0.247 .. 0.934 | - |
 | embdev | 1 / 1 | 0.305 .. 0.305 | - |
-| fc1 (encoder) | 19 / 19 | 0.388 .. 0.987 | - |
+| fc1 (encoder) | 19 / 19 | 0.390 .. 0.987 | - |
 | fc2 (encoder) | 19 / 19 | 0.405 .. 0.974 | - |
-| gateup | 88 / 88 | 0.729 .. 0.966 | - |
-| lmattn | 94 / 95 | 0.317 .. 1.003 | 272@0 1.003 |
-| o | 88 / 88 | 0.524 .. 0.955 | - |
-| o (encoder) | 19 / 19 | 0.458 .. 0.989 | - |
-| proj1 (encoder) | 19 / 19 | 0.721 .. 0.970 | - |
-| proj2 (encoder) | 18 / 19 | 0.350 .. 1.012 | 15597 1.012 |
-| qkv | 88 / 88 | 0.666 .. 0.989 | - |
-| qkv (encoder) | 19 / 19 | 0.527 .. 0.992 | - |
-| qkvattn (encoder) | 19 / 19 | 0.479 .. 0.992 | - |
-| rms | 0 / 1 | 1.919 .. 1.919 | 1 1.919 |
+| gateup | 88 / 88 | 0.730 .. 0.976 | - |
+| lmattn | 95 / 95 | 0.317 .. 0.986 | - |
+| o | 88 / 88 | 0.525 .. 0.943 | - |
+| o (encoder) | 19 / 19 | 0.454 .. 0.989 | - |
+| proj1 (encoder) | 19 / 19 | 0.736 .. 0.963 | - |
+| proj2 (encoder) | 19 / 19 | 0.348 .. 0.979 | - |
+| qkv | 88 / 88 | 0.652 .. 0.984 | - |
+| qkv (encoder) | 19 / 19 | 0.525 .. 0.973 | - |
+| qkvattn (encoder) | 19 / 19 | 0.479 .. 0.975 | - |
+| rmshead | 1 / 1 | 0.836 .. 0.836 | - |
 | scatter | 93 / 93 | 0.392 .. 0.848 | - |
 
 ## Results

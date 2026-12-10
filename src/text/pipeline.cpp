@@ -594,7 +594,9 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
     int64_t pos = b + m.faultPosShift;
     const int nk = nRows ? static_cast<int>(std::count(prompt.begin() + b, prompt.begin() + e, phId)) : 0;
     const bool kvOnly = e < P && m.prefillKv;  // a non-final chunk: KV writes only (no LM head, no logits copy)
-    const bool tokChunk = e == P && tokOut;
+    // the final chunk of a greedy request, and (no prefill_kv graph) its non-final chunks too: their token is
+    // overwritten by the next chunk's (2026-12-10: they ran the logits head and discarded it)
+    const bool tokChunk = tokOut && (e == P || !kvOnly);
     std::vector<rt::TensorView> in{view(ids64.data() + b, DType::I64, {e - b}), view(&pos, DType::I64, {1}), kvv};
     if (kvOnly ? m.prefillKvMedia : tokChunk ? m.prefillTokMedia : m.prefillMedia) in.insert(in.begin() + 1, rowsView(k, k + nk));
     out.clear();

@@ -1076,13 +1076,33 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
       opt-in f16.lm_head_rmsf (fold_gate.py in rows.sh); rows layout races next against the two-dispatch baseline
     - 2026-12-10 04:00 rows layout failed its tests -> dropped (revert_rows.sh after the qkv fill); f16.lm_head_ks
       -> 4x4v8 (_why: 0.895 vs 8x2 0.947); prefill_tok applied by post.sh, tests passing; then opts_set -> re-export
-    - [ ] 2026-12-10 03:00 Mac final pass queued (final.sh, after post.sh): re-traced shapes -> perf/qwen3-asr-shapes.json,
+    - [x] 2026-12-10 04:06 token-out prefill landed: tests green both paths; committed ace9fec + d0cd91e; re-trace running
+    - 2026-12-10 04:44 re-trace: 792 cells, certhead + rms 1 gone; non-final prefill chunks (clip-5min / 20min) still
+      ran the logits head -> prefill_tok for them too (staged, chunks.sh after final.sh)
+    - [x] 2026-12-10 06:00 Mac L1 COMPLETE (recorded, docs/impl-notes/qwen3-asr-mac-l1-scorecard.md): 792 / 792 won vs
+      MLX, 0 losers / unmeasured / unmapped (prefill_tok for non-final chunks removed the last unscored op)
+    - 2026-12-10 05:28 RECORDED Mac L1: 792 / 792 won (0 losers, 0 unmeasured, verify x3); open: the unscored
+      non-final-chunk logits head (chunks.sh removing it), then scorecard page + commit
+    - [x] 2026-12-10 03:00 Mac final pass queued (final.sh, after post.sh): re-traced shapes -> perf/qwen3-asr-shapes.json,
       new cells race (run_cells DONE_FROM = earlier files), verify.py x3 on losers + >= 0.97 (now reads several
       result files, rmshead gets long samples), score
     - 2026-12-10 03:12 sweep restarted thermal-gated (chunk 2: half the cases "serious" on both sides; only ours waited
       for nominal): chunks of 10, cooldown to nominal / fair before each side, per-row thermal, rows count only nominal / fair
     - 2026-12-10 03:26 sweep throughput: ios_run_app's LokiHost restart waited 5 min for "nominal" per chunk ->
       LOKINFER_WAIT_ACCEPT=nominal,fair for the sweep; chunks of 25. Chunk 0: decode attention 0.25-0.44, prefill attn 50 1.11
+    - 2026-12-10 04:22 interim iPhone score 89 / 142 measured (53 losers): families = encoder GEMMs incl. LN-fused at
+      many M (proj2 131 1.67, fc1 1455 1.48, qkv 383 1.43), window attention (104 / 229 1.25), short prefill attention
+      (122 1.50), LM GEMMs (gateup 247 1.18). Encoder tile A/B queued (iph_ab_enc.sh: tensor_tile 64x64 / 64x128 /
+      128x128, tensor_fast, swizzle, small tile <= 512) after the attn A/B
+      - Search online first: done 04:24 (MLX steel GEMM: BM / BN / BK + WM x WN simdgroups, bounds-checked edge tiles;
+        a Rust port of it runs 32x32x16 2x2 at small shapes; smallest valid BM 16; Modular M5: 64x64 BK 16 per TG.
+        MLX's host tile picker read 04:28 (mlx/backend/metal/matmul.cpp): NAX devices route (1) thin NAX when
+        M <= 64 with transposed B (K split ks = 4, sn = 1 below 2048 rows: ours = encoder thin ks 2 -> the thin A/B's
+        ks 4 arm is MLX's), (2) NAX split-K when K >= 3 max(M, N) or (max(M, N) <= 1024 and K > 2 max) (encoder fc2
+        K 4096 at small / medium M: our f16.tensor_splitk* -> add arms), (3) regular NAX tiles 64x128 (or 128x128),
+        BK 256, swizzle 2 (ours: 64x128 tile in the A/B; our BK is smaller -> candidate kernel change)
+      - 04:30 split-K A/B queued (iph_ab_sk.sh, after the encoder-tile A/B): tensor_splitk 2 / 4 up to 512 / 1024 rows
+        on fc2 (K 4096) M 32..1455 + LM down 90..401
     - [ ] iPhone small-M GEMM losers (sweep chunk 0: o(enc) 32 1.67, proj1(enc) 32 1.18, down 90 1.06): thin-path A/B
       queued after the sweep (iph_ab_thin.sh: thin off / ks 1, 4 / bk 128 / rb 2 / small tile <= 128, balanced)
       - Search online first: done 02:53 (MLX dense split-K only at M*N >= 2048^2, K >= 10240 (mlx #3584 quote): at
@@ -1091,7 +1111,7 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
       -> 16 TGs at T 50; 4 / 2 / 1) queued after the thin A/B (iph_ab_attn.sh)
       - Search online first: done 03:30 (Modular Apple fa_prefill: simdgroups per TG set occupancy; FA3 low-occupancy
         paper: few work tiles -> split more; Metal FA tutorial Br = Bc = 32)
-    - [ ] 2026-12-10 02:45 certhead (Mac 1.06, iPhone 1.42) -> token-out prefill graph: a greedy request without logprobs
+    - [x] 2026-12-10 02:45 certhead (Mac 1.06, iPhone 1.42) -> token-out prefill graph: a greedy request without logprobs
       runs its final prefill chunk through the certified fused head (the decode op: Mac 0.895, iPhone 0.54) and reads
       token 0 (8 bytes) instead of the logits row + host argmax; certhead / rms 1 leave the E2E graph
       - Search online first: done 02:42 (llama.cpp backend greedy sampler PR 17004: only the token leaves the device;

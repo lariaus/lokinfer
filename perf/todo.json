@@ -62,12 +62,12 @@
        "title": "Shape list traced from all 15 scenarios (perf/qwen3-asr-shapes.json, 811 shapes)"
       },
       {
-       "status": "doing",
-       "title": "Mac L1: 791 / 794; fix A gate complete (466 cells, no regression); rows dropped + reverted; lm_head_ks 4x4v8; now kernel tests -> re-export (prefill_tok) -> pipeline tests -> re-trace -> final.sh"
+       "status": "done",
+       "title": "Mac L1: 792 / 792 cells won vs MLX (recorded scorecard, verify x3; 0 losers / unmeasured / unmapped)"
       },
       {
        "status": "in_progress",
-       "title": "iPhone L1 scorecard: sweep running (25-case chunks, ~2 h, all rows nominal/fair); losers so far: enc M=32 GEMMs, short prefill attn, certhead/rms (-> prefill_tok); thin-path + attn_tensor_sg A/Bs queued after"
+       "title": "iPhone L1 scorecard: sweep running; interim 89 / 142 measured; 4 A/Bs queued after (thin / attn_sg / encoder tiles / split-K), MLX matmul routing read for the fixes"
       }
      ]
     },

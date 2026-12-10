@@ -839,3 +839,8 @@ runtime-gpu.md.
   makes EVERY threadgroup (~38k at NR 4) reduce the row's sum of squares behind a barrier: trace/trace 0.98-1.12 vs
   0.895 for the two-dispatch decode (lk_f16o_rms_row + dense). Lesson: a fold pays only when its per-threadgroup
   cost is below the saved dispatch (~1.5-2 us) divided by the threadgroup waves. Kept as opt-in f16.lm_head_rmsf.
+
+### 2026-12-10 06:00 S10 Mac L1 complete: 792 / 792
+- The last losers fell to graph changes, not kernels: the plain prefill head and its 1-row norm left the E2E (token-out
+  prefill: the decode's certified fused head + an 8-byte readback, also on non-final chunks); fix A flipped
+  proj2(enc) 15597 (0.979 x3). Tightest wins left: o(enc) 0.989, fc1(enc) 0.987, lmattn 0.986 (S12 margin watch).
