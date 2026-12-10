@@ -324,6 +324,12 @@ def race_one(dev, case):
         # 2026-12-07: time-based warm-up + iterations (the standard protocol: >= 1 s warm-up, >= 30 runs and >= 2 s);
         # the fixed counts (e.g. 20 + 4 calls for 1024-row attention) timed a GPU that had not clocked up (attn 1024@0
         # 1.27 ms here vs 0.58 ms under prof-lokinfer). warm / iters from build() are now only the probe.
+        # 2026-12-10 (Qwen L1 sweep): heavy cases heated the phone to "serious" mid-run (throttled rows): wait (max 300 s)
+        # for nominal / fair before timing each case; KernelBench waits the same way (ProcessInfo.thermalState)
+        import time as _t
+        tw = _t.time()
+        while dev.state().get("thermal") not in ("nominal", "fair") and _t.time() - tw < 300:
+            _t.sleep(5)
         _, _, probe = dev.run2(mid, ins, return_outputs=False, warmup=2, iters=3)
         t = max(float(np.median(np.asarray(probe) / 1e9)), 1e-5)
         warm, iters = max(warm, int(np.ceil(1.0 / t))), max(30, int(np.ceil(2.0 / t)))
