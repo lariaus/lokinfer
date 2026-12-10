@@ -73,7 +73,7 @@
     },
     {
      "status": "doing",
-     "title": "S11 L2 forward pass: Mac 42 / 42 run, 31 won; 14 ctx / live cells need a re-measure on a rebooted Mac (GPU stuck at ~680 MHz, swap full)"
+     "title": "S11 L2 forward pass: Mac 42 / 42 won (1.005 / 1.27 / 2.56x); s1200 decode margin thin (1.005-1.02x); cb-idle CLOSED: big rows span = kernels (1.00); gaps = OS throttle pauses. S12 Mac: 12 / 12 #1 (TTFT 1.06-1.56x, TPOT 1.06-1.25x); clip-20min = 12-08 cool-Mac rows (Mac throttles today)"
     },
     {
      "status": "todo",

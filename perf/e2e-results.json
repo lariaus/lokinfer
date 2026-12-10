@@ -2164,62 +2164,62 @@
    "impl": "lokinfer",
    "unit": "ms",
    "ttft": {
-    "value": 88.937979,
-    "spread": 2.507958000000002,
+    "value": 81.63502075,
+    "spread": 1.9522495000000077,
     "round_medians": [
-     87.684,
-     90.191958
+     80.658896,
+     82.6111455
     ],
-    "p10": 87.0795,
-    "p90": 91.378,
-    "n": 6
+    "p10": 79.077959,
+    "p90": 82.239833,
+    "n": 4
    },
    "tpot": {
-    "value": 9.250401895833333,
-    "spread": 0.18172745833333437,
+    "value": 8.893631083333332,
+    "spread": 0.006897583333334012,
     "round_medians": [
-     9.341265625,
-     9.159538166666666
+     8.890182291666665,
+     8.897079875
     ],
-    "p10": 9.110723958333333,
-    "p90": 9.373394124999999,
-    "n": 6
+    "p10": 8.883979166666666,
+    "p90": 8.896519125,
+    "n": 4
    },
    "isl": 146,
    "osl": 25,
    "kind": "audio",
    "audio_seconds": 10.09,
    "rtfx": {
-    "value": 31.519821075723208,
-    "spread": 0.15800878998907208,
+    "value": 33.15050034522403,
+    "spread": 0.23576611933570746,
     "round_medians": [
-     31.44081668072867,
-     31.598825470717742
+     33.268383404891885,
+     33.03261728555618
     ],
-    "p10": 29.730349589162664,
-    "p90": 31.598825470717742,
-    "n": 6
+    "p10": 32.91240541397914,
+    "p90": 33.15282915713322,
+    "n": 4
    },
    "stages_ms": {
-    "front_end": 0.9900415,
-    "encoder": 25.4126665,
-    "prefill": 63.8421465
+    "front_end": 0.983479,
+    "encoder": 24.997208,
+    "prefill": 55.930541500000004
    },
-   "peak_footprint_mb": 1194.2,
-   "peak_resident_mb": 1239.1,
+   "peak_footprint_mb": 122.4,
+   "peak_resident_mb": 138.2,
    "problems": [],
    "first_divergence_index": null,
-   "engine_version": "5809ecc+dirty",
+   "engine_version": "afa3de7+dirty",
    "knobs": {
     "pipeline_depth": 0,
     "ctx_size": 25600
    },
    "rounds": 2,
-   "repeats": 3,
+   "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-08T22-34-56",
-   "measured_at": "2026-12-08T22:52:42",
-   "raw": "perf/e2e-raw/2026-12-08T22-34-56_qwen3-asr-1.7b_mac-gpu.jsonl"
+   "session": "2026-12-10T13-53-13",
+   "measured_at": "2026-12-10T13:53:40",
+   "raw": "perf/e2e-raw/2026-12-10T13-53-13_qwen3-asr-1.7b_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -2559,62 +2559,62 @@
    "impl": "lokinfer",
    "unit": "ms",
    "ttft": {
-    "value": 84.383625,
-    "spread": 7.161749999999998,
+    "value": 80.3085625,
+    "spread": 0.7247909999999962,
     "round_medians": [
-     87.9645,
-     80.80275
+     80.670958,
+     79.946167
     ],
-    "p10": 80.388,
-    "p90": 87.9645,
-    "n": 6
+    "p10": 78.47075,
+    "p90": 81.421584,
+    "n": 4
    },
    "tpot": {
-    "value": 9.010141857142857,
-    "spread": 0.16729961904761836,
+    "value": 8.864185023809524,
+    "spread": 0.003883904761902812,
     "round_medians": [
-     9.093791666666666,
-     8.926492047619048
+     8.862243071428573,
+     8.866126976190476
     ],
-    "p10": 8.907728190476192,
-    "p90": 9.113341285714286,
-    "n": 6
+    "p10": 8.859043666666667,
+    "p90": 8.865442476190477,
+    "n": 4
    },
    "isl": 149,
    "osl": 22,
    "kind": "audio",
    "audio_seconds": 10.09,
    "rtfx": {
-    "value": 35.70992806604845,
-    "spread": 1.3608923140314104,
+    "value": 36.574104521809986,
+    "spread": 0.07643094836110009,
     "round_medians": [
-     35.02948190903275,
-     36.39037422306416
+     36.53588904762943,
+     36.61231999599053
     ],
-    "p10": 34.729432781590724,
-    "p90": 36.39037422306416,
-    "n": 6
+    "p10": 36.22724969560044,
+    "p90": 36.77862611419143,
+    "n": 4
    },
    "stages_ms": {
-    "front_end": 0.9718545000000001,
-    "encoder": 22.6855625,
-    "prefill": 59.7473545
+    "front_end": 1.0232295,
+    "encoder": 23.043833,
+    "prefill": 55.957479500000005
    },
-   "peak_footprint_mb": 1147.7,
-   "peak_resident_mb": 1162.8,
+   "peak_footprint_mb": 125.0,
+   "peak_resident_mb": 140.8,
    "problems": [],
    "first_divergence_index": null,
-   "engine_version": "5809ecc+dirty",
+   "engine_version": "afa3de7+dirty",
    "knobs": {
     "pipeline_depth": 0,
     "ctx_size": 25600
    },
    "rounds": 2,
-   "repeats": 3,
+   "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-08T22-34-56",
-   "measured_at": "2026-12-08T22:52:42",
-   "raw": "perf/e2e-raw/2026-12-08T22-34-56_qwen3-asr-1.7b_mac-gpu.jsonl"
+   "session": "2026-12-10T13-52-15",
+   "measured_at": "2026-12-10T13:52:41",
+   "raw": "perf/e2e-raw/2026-12-10T13-52-15_qwen3-asr-1.7b_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -3286,62 +3286,62 @@
    "impl": "lokinfer",
    "unit": "ms",
    "ttft": {
-    "value": 828.919125,
-    "spread": 34.781999999999925,
+    "value": 792.626969,
+    "spread": 22.363771000000042,
     "round_medians": [
-     846.310125,
-     811.528125
+     781.4450835,
+     803.8088545
     ],
-    "p10": 802.847292,
-    "p90": 846.310125,
-    "n": 6
+    "p10": 778.81,
+    "p90": 797.952542,
+    "n": 4
    },
    "tpot": {
-    "value": 11.185174001222492,
-    "spread": 0.35401874572127134,
+    "value": 10.97115754828851,
+    "spread": 0.23434362224939065,
     "round_medians": [
-     11.362183374083129,
-     11.008164628361857
+     10.853985737163814,
+     11.088329359413205
     ],
-    "p10": 10.992628464547678,
-    "p90": 11.362183374083129,
-    "n": 6
+    "p10": 10.809555623471883,
+    "p90": 11.035115625916871,
+    "n": 4
    },
    "isl": 1473,
    "osl": 410,
    "kind": "audio",
    "audio_seconds": 111.946,
    "rtfx": {
-    "value": 20.67299418099514,
-    "spread": 0.6972354123426605,
+    "value": 21.16028865005509,
+    "spread": 0.4742220926837959,
     "round_medians": [
-     20.32437647482381,
-     21.021611887166472
+     21.397399696396988,
+     20.923177603713192
     ],
-    "p10": 20.159247538878958,
-    "p90": 21.021611887166472,
-    "n": 6
+    "p10": 20.860485392159436,
+    "p90": 21.312053303129396,
+    "n": 4
    },
    "stages_ms": {
-    "front_end": 9.214583000000001,
-    "encoder": 227.12258350000002,
-    "prefill": 597.844917
+    "front_end": 4.946604499999999,
+    "encoder": 222.788896,
+    "prefill": 565.8083545
    },
-   "peak_footprint_mb": 1003.1,
-   "peak_resident_mb": 1030.0,
+   "peak_footprint_mb": 275.1,
+   "peak_resident_mb": 290.8,
    "problems": [],
    "first_divergence_index": null,
-   "engine_version": "5809ecc+dirty",
+   "engine_version": "afa3de7+dirty",
    "knobs": {
     "pipeline_depth": 0,
     "ctx_size": 25600
    },
    "rounds": 2,
-   "repeats": 3,
+   "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-08T22-34-56",
-   "measured_at": "2026-12-08T22:52:42",
-   "raw": "perf/e2e-raw/2026-12-08T22-34-56_qwen3-asr-1.7b_mac-gpu.jsonl"
+   "session": "2026-12-10T14-12-48",
+   "measured_at": "2026-12-10T14:13:55",
+   "raw": "perf/e2e-raw/2026-12-10T14-12-48_qwen3-asr-1.7b_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -3618,62 +3618,62 @@
    "impl": "lokinfer",
    "unit": "ms",
    "ttft": {
-    "value": 38.746542,
-    "spread": 2.068083999999999,
+    "value": 39.69080175,
+    "spread": 5.127062500000008,
     "round_medians": [
-     37.7125,
-     39.780584
+     42.254333,
+     37.127270499999995
     ],
-    "p10": 37.413375,
-    "p90": 39.780584,
-    "n": 6
+    "p10": 36.695083,
+    "p90": 39.080708,
+    "n": 4
    },
    "tpot": {
-    "value": 8.189096374999998,
-    "spread": 0.16013024999999992,
+    "value": 8.26905209375,
+    "spread": 0.17129168749999835,
     "round_medians": [
-     8.2691615,
-     8.10903125
+     8.18340625,
+     8.3546979375
     ],
-    "p10": 8.107447875,
-    "p90": 8.2691615,
-    "n": 6
+    "p10": 8.097494875,
+    "p90": 8.18628125,
+    "n": 4
    },
    "isl": 50,
    "osl": 9,
    "kind": "audio",
    "audio_seconds": 2.446,
    "rtfx": {
-    "value": 21.499193804917482,
-    "spread": 0.08436587869016776,
+    "value": 21.251665622437727,
+    "spread": 0.6998149682312409,
     "round_medians": [
-     21.541376744262564,
-     21.457010865572396
+     20.90175813832211,
+     21.60157310655335
     ],
-    "p10": 21.042330915601628,
-    "p90": 21.735130001002606,
-    "n": 6
+    "p10": 20.33288946785254,
+    "p90": 21.470626808791682,
+    "n": 4
    },
    "stages_ms": {
-    "front_end": 0.315417,
-    "encoder": 9.598333,
-    "prefill": 27.677333
+    "front_end": 0.3140415,
+    "encoder": 9.508562000000001,
+    "prefill": 28.460521
    },
-   "peak_footprint_mb": 1145.9,
-   "peak_resident_mb": 1161.0,
+   "peak_footprint_mb": 112.7,
+   "peak_resident_mb": 128.5,
    "problems": [],
    "first_divergence_index": null,
-   "engine_version": "5809ecc+dirty",
+   "engine_version": "afa3de7+dirty",
    "knobs": {
     "pipeline_depth": 0,
     "ctx_size": 25600
    },
    "rounds": 2,
-   "repeats": 3,
+   "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-08T22-34-56",
-   "measured_at": "2026-12-08T22:52:42",
-   "raw": "perf/e2e-raw/2026-12-08T22-34-56_qwen3-asr-1.7b_mac-gpu.jsonl"
+   "session": "2026-12-10T12-58-56",
+   "measured_at": "2026-12-10T13:02:05",
+   "raw": "perf/e2e-raw/2026-12-10T12-58-56_qwen3-asr-1.7b_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -4013,62 +4013,62 @@
    "impl": "lokinfer",
    "unit": "ms",
    "ttft": {
-    "value": 271.52493749999996,
-    "spread": 45.935541,
+    "value": 188.18326075,
+    "spread": 4.376854500000007,
     "round_medians": [
-     294.492708,
-     248.557167
+     185.9948335,
+     190.371688
     ],
-    "p10": 222.56725,
-    "p90": 294.492708,
-    "n": 6
+    "p10": 185.924542,
+    "p90": 186.624917,
+    "n": 4
    },
    "tpot": {
-    "value": 9.589240506329114,
-    "spread": 0.2825263797468338,
+    "value": 9.30565440506329,
+    "spread": 0.0018847594936719503,
     "round_medians": [
-     9.73050369620253,
-     9.447977316455697
+     9.306596784810127,
+     9.304712025316455
     ],
-    "p10": 9.389064341772151,
-    "p90": 9.73050369620253,
-    "n": 6
+    "p10": 9.264800632911394,
+    "p90": 9.328617088607594,
+    "n": 4
    },
    "isl": 401,
    "osl": 80,
    "kind": "audio",
    "audio_seconds": 29.48,
    "rtfx": {
-    "value": 28.462763424297602,
-    "spread": 2.047036784306272,
+    "value": 31.604458854919844,
+    "spread": 0.1445366386529301,
     "round_medians": [
-     27.439245032144466,
-     29.486281816450738
+     31.67672717424631,
+     31.53219053559338
     ],
-    "p10": 27.154975192654398,
-    "p90": 29.486281816450738,
-    "n": 6
+    "p10": 31.467811118080213,
+    "p90": 31.596569953106542,
+    "n": 4
    },
    "stages_ms": {
-    "front_end": 2.730625,
-    "encoder": 68.669708,
-    "prefill": 184.585625
+    "front_end": 2.0937505,
+    "encoder": 47.3835415,
+    "prefill": 136.75072899999998
    },
-   "peak_footprint_mb": 1155.5,
-   "peak_resident_mb": 1170.5,
+   "peak_footprint_mb": 135.9,
+   "peak_resident_mb": 151.7,
    "problems": [],
    "first_divergence_index": null,
-   "engine_version": "5809ecc+dirty",
+   "engine_version": "afa3de7+dirty",
    "knobs": {
     "pipeline_depth": 0,
     "ctx_size": 25600
    },
    "rounds": 2,
-   "repeats": 3,
+   "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-08T22-34-56",
-   "measured_at": "2026-12-08T22:52:42",
-   "raw": "perf/e2e-raw/2026-12-08T22-34-56_qwen3-asr-1.7b_mac-gpu.jsonl"
+   "session": "2026-12-10T13-52-41",
+   "measured_at": "2026-12-10T13:53:13",
+   "raw": "perf/e2e-raw/2026-12-10T13-52-41_qwen3-asr-1.7b_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -4345,25 +4345,25 @@
    "impl": "lokinfer",
    "unit": "ms",
    "ttft": {
-    "value": 2160.992875,
-    "spread": 50.3364160000001,
+    "value": 1962.1674790000002,
+    "spread": 33.932207999999946,
     "round_medians": [
-     2186.161083,
-     2135.824667
+     1979.133583,
+     1945.201375
     ],
-    "p10": 2135.824667,
-    "p90": 2135.824667,
+    "p10": 1945.201375,
+    "p90": 1945.201375,
     "n": 2
    },
    "tpot": {
-    "value": 12.312846543085106,
-    "spread": 0.47619512446808443,
+    "value": 11.951799379787234,
+    "spread": 0.39801622340425524,
     "round_medians": [
-     12.550944105319148,
-     12.074748980851064
+     11.752791268085106,
+     12.150807491489362
     ],
-    "p10": 12.074748980851064,
-    "p90": 12.074748980851064,
+    "p10": 11.752791268085106,
+    "p90": 11.752791268085106,
     "n": 2
    },
    "isl": 3920,
@@ -4371,36 +4371,36 @@
    "kind": "audio",
    "audio_seconds": 300.159,
    "rtfx": {
-    "value": 21.84025186578052,
-    "spread": 0.7920751585729562,
+    "value": 22.72715194831907,
+    "spread": 0.5861735092646612,
     "round_medians": [
-     21.44421428649404,
-     22.236289445066998
+     23.0202387029514,
+     22.434065193686738
     ],
-    "p10": 21.44421428649404,
-    "p90": 21.44421428649404,
+    "p10": 22.434065193686738,
+    "p90": 22.434065193686738,
     "n": 2
    },
    "stages_ms": {
-    "front_end": 25.015041500000002,
-    "encoder": 531.180167,
-    "prefill": 1604.7797085000002
+    "front_end": 12.9018125,
+    "encoder": 458.2594165,
+    "prefill": 1490.9890420000002
    },
-   "peak_footprint_mb": 870.3,
-   "peak_resident_mb": 897.3,
+   "peak_footprint_mb": 651.2,
+   "peak_resident_mb": 666.7,
    "problems": [],
    "first_divergence_index": null,
-   "engine_version": "5809ecc+dirty",
+   "engine_version": "afa3de7+dirty",
    "knobs": {
     "pipeline_depth": 0,
     "ctx_size": 25600
    },
    "rounds": 2,
-   "repeats": 3,
+   "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-08T22-34-56",
-   "measured_at": "2026-12-08T22:52:42",
-   "raw": "perf/e2e-raw/2026-12-08T22-34-56_qwen3-asr-1.7b_mac-gpu.jsonl"
+   "session": "2026-12-10T15-03-52",
+   "measured_at": "2026-12-10T15:05:10",
+   "raw": "perf/e2e-raw/2026-12-10T15-03-52_qwen3-asr-1.7b_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -4677,62 +4677,62 @@
    "impl": "lokinfer",
    "unit": "ms",
    "ttft": {
-    "value": 53.206582999999995,
-    "spread": 1.1030840000000026,
+    "value": 54.0097915,
+    "spread": 6.4915419999999955,
     "round_medians": [
-     53.758125,
-     52.655041
+     50.7640205,
+     57.255562499999996
     ],
-    "p10": 52.620208,
-    "p90": 53.758125,
-    "n": 6
+    "p10": 50.540916,
+    "p90": 56.8775,
+    "n": 4
    },
    "tpot": {
-    "value": 8.949241675,
-    "spread": 0.16037914999999892,
+    "value": 8.931674999999998,
+    "spread": 0.06127290000000052,
     "round_medians": [
-     9.02943125,
-     8.869052100000001
+     8.96231145,
+     8.901038549999999
     ],
-    "p10": 8.859427100000001,
-    "p90": 9.02943125,
-    "n": 6
+    "p10": 8.798866649999999,
+    "p90": 9.0010625,
+    "n": 4
    },
    "isl": 90,
    "osl": 21,
    "kind": "audio",
    "audio_seconds": 5.531,
    "rtfx": {
-    "value": 22.86232537937288,
-    "spread": 0.4905935455554271,
+    "value": 22.850477159780795,
+    "spread": 0.46546227301384135,
     "round_medians": [
-     22.617028606595166,
-     23.107622152150594
+     23.083208296287715,
+     22.617746023273874
     ],
-    "p10": 22.276620872066836,
-    "p90": 23.107622152150594,
-    "n": 6
+    "p10": 22.46443731529463,
+    "p90": 23.043816999345893,
+    "n": 4
    },
    "stages_ms": {
-    "front_end": 0.5897705,
-    "encoder": 14.532375,
-    "prefill": 37.932479
+    "front_end": 0.5948960000000001,
+    "encoder": 17.047667,
+    "prefill": 36.2615205
    },
-   "peak_footprint_mb": 1146.0,
-   "peak_resident_mb": 1161.1,
+   "peak_footprint_mb": 117.4,
+   "peak_resident_mb": 133.2,
    "problems": [],
    "first_divergence_index": null,
-   "engine_version": "5809ecc+dirty",
+   "engine_version": "afa3de7+dirty",
    "knobs": {
     "pipeline_depth": 0,
     "ctx_size": 25600
    },
    "rounds": 2,
-   "repeats": 3,
+   "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-08T22-34-56",
-   "measured_at": "2026-12-08T22:52:42",
-   "raw": "perf/e2e-raw/2026-12-08T22-34-56_qwen3-asr-1.7b_mac-gpu.jsonl"
+   "session": "2026-12-10T13-43-58",
+   "measured_at": "2026-12-10T13:47:20",
+   "raw": "perf/e2e-raw/2026-12-10T13-43-58_qwen3-asr-1.7b_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -5072,62 +5072,62 @@
    "impl": "lokinfer",
    "unit": "ms",
    "ttft": {
-    "value": 501.55387499999995,
-    "spread": 53.079499999999996,
+    "value": 416.9954375,
+    "spread": 5.95675099999994,
     "round_medians": [
-     528.093625,
-     475.014125
+     414.017062,
+     419.97381299999995
     ],
-    "p10": 457.298167,
-    "p90": 528.093625,
-    "n": 6
+    "p10": 413.610458,
+    "p90": 417.831667,
+    "n": 4
    },
    "tpot": {
-    "value": 9.476903761904762,
-    "spread": 0.14871628571428452,
+    "value": 9.261163678571428,
+    "spread": 0.07945830952380817,
     "round_medians": [
-     9.551261904761905,
-     9.40254561904762
+     9.221434523809524,
+     9.300892833333332
     ],
-    "p10": 9.293932523809524,
-    "p90": 9.555962285714285,
-    "n": 6
+    "p10": 9.218089285714285,
+    "p90": 9.242531714285715,
+    "n": 4
    },
    "isl": 1167,
    "osl": 22,
    "kind": "audio",
    "audio_seconds": 10.09,
    "rtfx": {
-    "value": 14.246543490698972,
-    "spread": 1.1802326493904385,
+    "value": 16.24218860687867,
+    "spread": 0.20402578690539386,
     "round_medians": [
-     13.656427166003752,
-     14.83665981539419
+     16.34420150033137,
+     16.140175713425975
     ],
-    "p10": 13.006448380547777,
-    "p90": 14.83665981539419,
-    "n": 6
+    "p10": 16.112106613435802,
+    "p90": 16.334942408805002,
+    "n": 4
    },
    "stages_ms": {
-    "front_end": 1.8946875,
-    "encoder": 26.5219795,
-    "prefill": 474.374771
+    "front_end": 1.8638745,
+    "encoder": 27.3604375,
+    "prefill": 386.97143800000003
    },
-   "peak_footprint_mb": 1194.2,
-   "peak_resident_mb": 1239.1,
+   "peak_footprint_mb": 121.4,
+   "peak_resident_mb": 137.2,
    "problems": [],
    "first_divergence_index": null,
-   "engine_version": "5809ecc+dirty",
+   "engine_version": "afa3de7+dirty",
    "knobs": {
     "pipeline_depth": 0,
     "ctx_size": 25600
    },
    "rounds": 2,
-   "repeats": 3,
+   "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-08T22-34-56",
-   "measured_at": "2026-12-08T22:52:42",
-   "raw": "perf/e2e-raw/2026-12-08T22-34-56_qwen3-asr-1.7b_mac-gpu.jsonl"
+   "session": "2026-12-10T14-12-18",
+   "measured_at": "2026-12-10T14:12:48",
+   "raw": "perf/e2e-raw/2026-12-10T14-12-18_qwen3-asr-1.7b_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -5401,62 +5401,62 @@
    "impl": "lokinfer",
    "unit": "ms",
    "ttft": {
-    "value": 139.52499999999998,
-    "spread": 13.457750000000004,
+    "value": 116.29567675000001,
+    "spread": 0.5859374999999858,
     "round_medians": [
-     132.796125,
-     146.253875
+     116.00270800000001,
+     116.5886455
     ],
-    "p10": 122.602625,
-    "p90": 168.845917,
-    "n": 6
+    "p10": 115.284541,
+    "p90": 116.720875,
+    "n": 4
    },
    "tpot": {
-    "value": 9.145364095238095,
-    "spread": 0.3725258095238111,
+    "value": 8.860215797619048,
+    "spread": 0.0316656904761885,
     "round_medians": [
-     9.331627000000001,
-     8.95910119047619
+     8.876048642857143,
+     8.844382952380954
     ],
-    "p10": 8.949591285714286,
-    "p90": 9.331627000000001,
-    "n": 6
+    "p10": 8.824599238095239,
+    "p90": 8.865218285714285,
+    "n": 4
    },
    "isl": 225,
    "osl": 22,
    "kind": "audio",
    "audio_seconds": 10.09,
    "rtfx": {
-    "value": 29.59653682530365,
-    "spread": 0.4510638883955451,
+    "value": 32.37947815874918,
+    "spread": 0.014956444224473842,
     "round_medians": [
-     29.822068769501424,
-     29.37100488110588
+     32.37199993663694,
+     32.38695638086141
     ],
-    "p10": 26.09178265267841,
-    "p90": 30.085941759884406,
-    "n": 6
+    "p10": 32.27209197570521,
+    "p90": 32.47190789756867,
+    "n": 4
    },
    "stages_ms": {
-    "front_end": 1.1318540000000001,
-    "encoder": 28.525062499999997,
-    "prefill": 109.9595625
+    "front_end": 1.080646,
+    "encoder": 27.1245415,
+    "prefill": 87.781667
    },
-   "peak_footprint_mb": 1194.2,
-   "peak_resident_mb": 1239.0,
+   "peak_footprint_mb": 120.7,
+   "peak_resident_mb": 136.6,
    "problems": [],
    "first_divergence_index": null,
-   "engine_version": "5809ecc+dirty",
+   "engine_version": "afa3de7+dirty",
    "knobs": {
     "pipeline_depth": 0,
     "ctx_size": 25600
    },
    "rounds": 2,
-   "repeats": 3,
+   "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-08T22-34-56",
-   "measured_at": "2026-12-08T22:52:42",
-   "raw": "perf/e2e-raw/2026-12-08T22-34-56_qwen3-asr-1.7b_mac-gpu.jsonl"
+   "session": "2026-12-10T14-11-41",
+   "measured_at": "2026-12-10T14:12:18",
+   "raw": "perf/e2e-raw/2026-12-10T14-11-41_qwen3-asr-1.7b_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -5730,62 +5730,62 @@
    "impl": "lokinfer",
    "unit": "ms",
    "ttft": {
-    "value": 84.6458955,
-    "spread": 12.035040999999993,
+    "value": 77.91870825000001,
+    "spread": 0.2273335000000003,
     "round_medians": [
-     90.663416,
-     78.628375
+     77.8050415,
+     78.032375
     ],
-    "p10": 78.519416,
-    "p90": 101.569125,
-    "n": 6
+    "p10": 77.7105,
+    "p90": 77.995917,
+    "n": 4
    },
    "tpot": {
-    "value": 9.304229962981744,
-    "spread": 0.35888813286003973,
+    "value": 9.061961692226891,
+    "spread": 0.05888353291316406,
     "round_medians": [
-     9.483674029411764,
-     9.124785896551725
+     9.032519925770309,
+     9.091403458683473
     ],
-    "p10": 9.058837029411764,
-    "p90": 9.484340705882353,
-    "n": 6
+    "p10": 9.030137880952381,
+    "p90": 9.037928941176471,
+    "n": 4
    },
    "isl": 247,
    "osl": 63,
    "kind": "audio",
    "audio_seconds": 17.6,
    "rtfx": {
-    "value": 22.628777669241572,
-    "spread": 0.7731667214184448,
+    "value": 24.028909787133877,
+    "spread": 0.19374924149101957,
     "round_medians": [
-     22.24219430853235,
-     23.015361029950796
+     24.125784407879387,
+     23.932035166388367
     ],
-    "p10": 20.327641738019143,
-    "p90": 24.77084909730466,
-    "n": 6
+    "p10": 22.935094895961953,
+    "p90": 24.928975436814785,
+    "n": 4
    },
    "stages_ms": {
-    "front_end": 1.69325,
-    "encoder": 43.111104,
-    "prefill": 125.857209
+    "front_end": 1.6616665,
+    "encoder": 35.6820415,
+    "prefill": 103.6777295
    },
-   "peak_footprint_mb": 144.9,
+   "peak_footprint_mb": 144.7,
    "peak_resident_mb": 160.5,
    "problems": [],
    "first_divergence_index": null,
-   "engine_version": "111ccaf+dirty",
+   "engine_version": "afa3de7+dirty",
    "knobs": {
     "pipeline_depth": 0,
     "ctx_size": 25600
    },
    "rounds": 2,
-   "repeats": 3,
+   "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-09T11-18-03",
-   "measured_at": "2026-12-09T11:26:45",
-   "raw": "perf/e2e-raw/2026-12-09T11-18-03_qwen3-asr-1.7b_mac-gpu.jsonl"
+   "session": "2026-12-10T13-54-10",
+   "measured_at": "2026-12-10T13:54:52",
+   "raw": "perf/e2e-raw/2026-12-10T13-54-10_qwen3-asr-1.7b_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -6125,62 +6125,62 @@
    "impl": "lokinfer",
    "unit": "ms",
    "ttft": {
-    "value": 177.64241700000002,
-    "spread": 56.833584,
+    "value": 124.55669775000001,
+    "spread": 4.68027050000002,
     "round_medians": [
-     206.059209,
-     149.225625
+     122.2165625,
+     126.89683300000002
     ],
-    "p10": 142.976166,
-    "p90": 206.059209,
-    "n": 6
+    "p10": 121.273791,
+    "p90": 122.46475,
+    "n": 4
    },
    "tpot": {
-    "value": 9.786035282258066,
-    "spread": 0.3678931451612879,
+    "value": 9.272401717741936,
+    "spread": 0.1280574516129036,
     "round_medians": [
-     9.969981854838709,
-     9.602088709677421
+     9.336430443548387,
+     9.208372991935484
     ],
-    "p10": 9.379688177419355,
-    "p90": 9.969981854838709,
-    "n": 6
+    "p10": 9.183407935483872,
+    "p90": 9.312043677419355,
+    "n": 4
    },
    "isl": 247,
    "osl": 63,
    "kind": "audio",
    "audio_seconds": 17.6,
    "rtfx": {
-    "value": 22.205438015017904,
-    "spread": 2.215055088318447,
+    "value": 24.82901253639732,
+    "spread": 0.12225694763425565,
     "round_medians": [
-     21.097910470858682,
-     23.31296555917713
+     24.767884062580194,
+     24.89014101021445
     ],
-    "p10": 21.055357945571302,
-    "p90": 23.31296555917713,
-    "n": 6
+    "p10": 24.63785589059112,
+    "p90": 24.82907964879549,
+    "n": 4
    },
    "stages_ms": {
-    "front_end": 1.679313,
-    "encoder": 47.675604,
-    "prefill": 133.452125
+    "front_end": 1.6255625,
+    "encoder": 32.148125,
+    "prefill": 88.087604
    },
-   "peak_footprint_mb": 1198.8,
-   "peak_resident_mb": 1241.0,
+   "peak_footprint_mb": 130.5,
+   "peak_resident_mb": 146.3,
    "problems": [],
    "first_divergence_index": null,
-   "engine_version": "5809ecc+dirty",
+   "engine_version": "afa3de7+dirty",
    "knobs": {
     "pipeline_depth": 0,
     "ctx_size": 25600
    },
    "rounds": 2,
-   "repeats": 3,
+   "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-08T22-34-56",
-   "measured_at": "2026-12-08T22:52:42",
-   "raw": "perf/e2e-raw/2026-12-08T22-34-56_qwen3-asr-1.7b_mac-gpu.jsonl"
+   "session": "2026-12-10T13-53-40",
+   "measured_at": "2026-12-10T13:54:09",
+   "raw": "perf/e2e-raw/2026-12-10T13-53-40_qwen3-asr-1.7b_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -9095,5 +9095,5 @@
    "raw": "perf/e2e-raw/2026-12-09T00-21-00_qwen3-asr-1.7b_iphone-gpu.jsonl"
   }
  ],
- "updated": "2026-12-09T11:29:18"
+ "updated": "2026-12-10T16:31:02"
 }

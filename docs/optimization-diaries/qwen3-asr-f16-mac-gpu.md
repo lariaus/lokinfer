@@ -860,3 +860,18 @@ runtime-gpu.md.
 - Process lesson (S11, 2026-12-10): ~2 h lost relaunching L2 runs (cool-down schemes, quiet-machine waiters, mid-run
   fixes). Estimate the wall time, launch one run, let it finish, analyse afterwards; record machine state per row
   (thermal, other processes' CPU) instead of waiting on it.
+
+### 2026-12-10 14:53 S12 E2E Mac record: 10 cards ahead, machine sick again on the long cards
+- Recorded today (one card per session, 10 s cool floor + pressure 0): clip-2s 1.46x, clip-5s 1.56x, clip-10s 1.41x,
+  clip-30s 1.32x, auto-lang 1.52x, tts-dictation 1.39x, dictation-growing 1.53x, ctx-short 1.42x, ctx-long 1.27x,
+  clip-2min 1.06x (TTFT vs best reference; TPOT 1.08-1.25x).
+- clip-2min record 779-810 ms vs pilot 678-743 ms on the same build: encoder, prefill and decode all ~8-10 % slower ->
+  GPU clock state, not code.
+- clip-5min round 2 throttled (4256 vs 2086 ms) -> recorded 0.89x; clip-20min round 1 ran 11x slow (TTFT 139 s) and
+  was stopped before writing. Health check: GPU 444 MHz at 24 % active, prefill:s10 226 vs 55 ms. The unhealthy state
+  (11 d uptime, swap 14.4 / 15 GB) returned after ~3 h of records; a reboot fixes it.
+- Harness: a > 300 s card ran 2 full warm-up decodes per round (`while n_warm < 3`) -> 4 x 20-min transcriptions per
+  round, heating the Mac before the timed run. Long-card warm-up now decodes 64 tokens with the full prefill.
+
+### 2026-12-10 15:38 S11 cb-idle item closed
+- S11 cb-idle item CLOSED 15:38 (bench/kernels/cb_idle_fwd.py, real LM graphs, pressure 0 at start, GPU slow-clocked): big rows have NO hidden idle -- prefill:s111 (T=1473) span / kernel sum 1.00 (1 gap > 100 us, <= 1.0 ms), decode:s111 1.03-1.04; small s10 calls span / sum 1.42-1.61 with 3-26 gaps of 0.1-4.8 ms while the host queued the next kernel 0.2-0.9 us earlier = OS GPU duty-cycling (throttled clocks: prefill:s10 kernels 142 ms vs ~50 healthy), not the runtime. No-timestamp busy / kernel sum: 1.17 (s10 prefill), 1.13 (s10 decode). No runtime fix needed.
