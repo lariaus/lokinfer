@@ -184,6 +184,13 @@ for kind, c, C in jobs:
     res = {"kind": kind, "clip": c, "audio_dtype": str(audio.dtype)}
     if kind == "enc":
         res.update(timeit(lambda: encoder(feats, mask)))
+    elif kind == "prefill" and C:  # S11 (2026-12-10): tail prefill at position C (the first C ids cached, untimed)
+        e = embed_prompt(ids, a0, na, audio)
+        cache = model.make_cache()
+        mx.eval(lm(inputs_embeds=e[:, :C], cache=cache))
+        tail = int(e.shape[1]) - C
+        res.update(timeit(lambda: prefill_embeds(e[:, C:], cache), lambda: [kc.trim(tail) for kc in cache]))
+        res["context"] = C
     elif kind == "prefill":
         res.update(timeit(lambda: prefill(ids, a0, na, audio)))
     elif kind == "decode":

@@ -88,6 +88,10 @@ any context reset or summary (a summary keeps the "what", never the "how"):
      (CUTLASS example 37). Race the fused kernel against the two-dispatch op before switching.
    - Forward pass: balanced on / off / off / on with `mac_wait_cool`; check the forward-pass delta before trusting a
      kernel ratio.
+   - Fast and right (2026-12-10, docs/benchmarking.md "Benchmark fast without losing the answer"): sample shapes
+     (min / max / even points / kernel-switch and alignment edges), fastest reference only, one pass + repeat the
+     marginal cells, cross-check each reference number with its recorded E2E, read the thermal PRESSURE level (pmset
+     says nothing while the GPU throttles to ~440 MHz), cool only before blocks that heat.
 
 ## The Tokenizer
 

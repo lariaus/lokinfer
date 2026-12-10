@@ -67,13 +67,13 @@
       },
       {
        "status": "blocked",
-       "title": "iPhone L1 scorecard: BLOCKED (user took the iPhone 06:33; all phone jobs stopped, /tmp/lokinfer-phone-disabled); interim 326 / 775 won, sweep resumable at ~22 / 31 chunks; 7 A/B steps + BK twins ready"
+       "title": "iPhone L1 scorecard: BLOCKED (no phone); resume with sampled shapes (~120 cells instead of 775); interim 326 / 775 won"
       }
      ]
     },
     {
      "status": "doing",
-     "title": "S11 L2 forward pass (Mac started 06:34 while the iPhone is unavailable; per-device order: Mac L1 done): residency-size hypothesis rejected (flat 0..4000 allocations); next forward-pass gaps + L2 cells"
+     "title": "S11 L2 forward pass: Mac 42 / 42 run, 31 won; 14 ctx / live cells need a re-measure on a rebooted Mac (GPU stuck at ~680 MHz, swap full)"
     },
     {
      "status": "todo",

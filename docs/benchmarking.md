@@ -248,6 +248,86 @@ of a piece of work.
 - Decide by the profile's headroom (docs/profiling.md "Speed of light") before writing code: an item whose bound is
   < 2 % of its stage is closed with the number, not implemented.
 
+## How Mac GPU benchmarks are done for real (research 2026-12-10; the method for every engine-vs-engine comparison)
+
+What trusted projects do (sources read, not recalled):
+- llama.cpp `llama-bench`: warm-up run on by default (discarded), `-r` 5 repetitions, mean +- sample stddev,
+  `--delay` cool-off exists but defaults to 0 (README / tools/llama-bench/llama-bench.cpp).
+- `mlx_lm.benchmark`: 1 untimed warm-up, 5 trials, no cool-down; MLX kernel benchmarks: 5-10 warm-up + 40-100 timed
+  iterations with `mx.eval` in the loop, small ops as dependent chains of 8 calls (benchmarks/python/time_utils.py,
+  sdpa_bench.py).
+- Apple: GPU time from `MTLCommandBuffer` gpuStartTime / gpuEndTime; the GPU ramps up slowly (short loads read
+  underclocked) and there is intentionally no API to lock a performance / thermal state (forum 702651, "Analyzing the
+  performance of your Metal app").
+- arXiv 2511.05502 (MLX vs llama.cpp / Ollama / MLC / MPS on Apple Silicon): one warm-up per load, N = 10 trials,
+  mean +- std + percentiles, background services off, power-state sensitivity handled by INTERLEAVING trials.
+- Geekbench 6: a 2-5 s pause between workloads, not minutes. Google Benchmark: randomized interleaving of the
+  compared benchmarks cuts run-to-run variance ~40 %.
+
+The recipe (no idle cool-downs; user 2026-12-10: "people that run benchmarks on GPU never wait 10 minutes"):
+1. Warm up each engine (>= 1 run; kernels: time-based warm-up).
+2. Alternate the engines in randomized / rotated order, >= 5 repetitions per engine (our timeit: >= 30 runs / 2 s per
+   block), dependent chains for calls < ~0.5 ms; GPU timestamps or a sync per call.
+3. At most a 2-5 s pause between runs; never wait minutes.
+4. Report median (or mean +- std) with percentiles; record the thermal state per row (mac_soc_temp.thermal_state),
+   flag warm rows instead of waiting. (2026-12-10 10:57, user: run, record, finish -> the pressure gate below is opt-in only, --gate; engines alternate so both see the same machine; a moderate-pressure decode measured clean, the throttle theory was wrong.) Kernel pressure level: `notifyutil -g
+   com.apple.system.thermalpressurelevel` (mac_soc_temp.pressure_level(); 0 nominal, 1 moderate, 2 heavy) can read
+   2 = heavy while NSProcessInfo.thermalState says only 1 "fair" and the die is a cool 47 C (chassis / skin heat after
+   hours of runs). 2026-12-10 10:30-10:52: heavy pressure made BOTH engines 6-10x slow (decode 50-140 ms vs 9-10 ms
+   clean, prefill 8-10x) and --accept-thermal 1 let it through; the ratios were noise (0.2x to 1.6x). Moderate (1) throttles
+   too (10:53: an s10 151-row tail prefill 665 ms vs 55-80 ms clean): every clean row was nominal, so qwen_fwd.py
+   starts each block at level 0 and voids short blocks that end at >= 1 (long clips: >= 2). After hours of
+   back-to-back runs the chassis stays warm and the level flips 1 <-> 2 with a cool die: short blocks still fit
+   between drops to nominal. Sanity check
+   every block against a known clean number (decode ~9-10 ms on s10): a 5x jump on both sides = the machine, not code.
+5. Quiet machine: AC power, background apps / Spotlight / iCloud off, one GPU job at a time. Measure it, don't
+   assume it: 2026-12-10 the 'machine-wide slowdowns' were the Mac in use (Chrome 112 % CPU + audio, WindowServer 29 %:
+   both engines 5-15x slow while thermals read nominal). bench/l2/qwen_fwd.py samples other processes' CPU around each
+   block and voids blocks above 50 %; long runs start only after 60 s under 30 %.
+6. Cross-check reference numbers against that engine's recorded E2E.
+8. One engine per process for memory-bound work (2026-12-10: lokinfer + mlx-audio loaded in ONE process made the
+   decode step 5-6x slow on BOTH engines -- 57-68 vs 10.5 ms standalone -- while prefill ratios stayed sane; that is
+   why llama-bench / mlx_lm.benchmark each run alone). Alternate short per-engine process blocks instead.
+7. PILOT FIRST, then ONE full run (2026-12-10: ~2 h lost relaunching a full L2 run ~10 times to try method ideas).
+   Prove the method on a few cells / a few minutes (catches throttling, result-key mismatches, shell bugs, a busy
+   machine); then launch the full run once and let it finish; judge clean rows afterwards from the recorded state.
+   Restart only for a real bug, never to try an idea mid-run.
+
+## Before a record: is the machine healthy? (2026-12-10)
+
+Check in 10 s, before launching: `prof-lokinfer power -- <one known cell>` (GPU MHz near the chip's max when 98 %
+active; M2 Max ~1.4 GHz), `uptime` load average ~ CPU use, `sysctl vm.swapusage` (not near full), no Spotlight
+indexing (`corespotlightd` at ~0 %). 2026-12-10 after 11 days up: GPU 682 MHz at 98 % active / 11.8 W, load 10-13
+with idle CPUs, 15 / 16 GB swap, Spotlight 110 %: every engine 3-10x slow, ratios noise. Fix the machine (reboot),
+then run once; do not gate, wait or re-run on it.
+
+## Benchmark fast without losing the answer (user, 2026-12-10: "running too much is crazy")
+
+Every level (kernel, forward pass, E2E) answers one question: do we beat the fastest reference at the E2E shapes.
+These rules cut runs 5-10x while keeping that answer:
+
+- **Sample shapes, don't enumerate.** Cost is smooth in rows / context. Per op family: min, max, a few evenly spaced
+  points, every kernel-switch threshold (tile / option rule boundaries) and alignment edge (e.g. M % 64, where an
+  unaligned tile can cost 1-3 %: Qwen3-ASR proj2 at M = 15597). Add points only where the margin is thin (< ~1.10x).
+  Still derived from the scenarios (cover each scenario's range; no convenient hand-picks).
+- **Race only the fastest reference.** Pick it from the recorded E2E (perf/e2e-results.json), confirm on one cell, drop
+  the rest (Qwen3-ASR Mac: mlx-audio beat mlx-qwen3-asr on every prefill / decode cell).
+- **One pass by default;** repeat only cells within +-5 % of 1.0x. Score repeats by the per-side minimum over clean
+  blocks (slowdowns only ever add time, symmetric for both engines).
+- **Cross-check every reference number against its recorded E2E** before trusting a ratio (2026-12-10: MLX decode read
+  25-60 ms in a forward-pass sweep vs its recorded 10.3 ms TPOT: the Mac was throttled, the ratios were 2-5x wrong).
+- **Thermals: read the real state, cool only when needed.** `pmset -g therm` reported nothing while
+  `com.apple.system.thermalpressurelevel` was 2 (heavy) and the GPU sat at 444 MHz / 2.4 W (prof-lokinfer power).
+  Use scripts/mac_soc_temp.py thermal_state(); record it at each block end and FLAG warm rows. Do NOT idle-wait for
+  cool-downs (user, 2026-12-10: "people that run benchmarks on GPU never wait 10 minutes doing nothing"): warm up, then
+  alternate the engines back to back so heat hits both equally (bench/l2/qwen_fwd.py --no-cool).
+- **Separate processes per engine, short blocks, rotated order** for forward passes (each engine in its own process
+  at different times is only fair from the same start state; L1 kernel races interleave in one process instead).
+- **Cheap setup:** build teacher-forced caches with batched forwards, never one step at a time (mlx-qwen3-asr's
+  20 min clip: ~10 min per block step-wise); time a tail prefill at position P by caching the prefix untimed.
+- **Smoke one cell on every engine before a long run** (a renamed result key or a /bin/sh-only script silently lost
+  runs twice on 2026-12-10).
+
 ## Long runs: watch them
 
 Large models (GBs of weights): see [big-models.md](big-models.md) for the full playbook (estimates, machine state, moving weights to the

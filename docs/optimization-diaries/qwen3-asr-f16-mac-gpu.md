@@ -845,8 +845,18 @@ runtime-gpu.md.
   prefill: the decode's certified fused head + an 8-byte readback, also on non-final chunks); fix A flipped
   proj2(enc) 15597 (0.979 x3). Tightest wins left: o(enc) 0.989, fc1(enc) 0.987, lmattn 0.986 (S12 margin watch).
 
-### 2026-12-10 06:40 S11 start: cb idle is not residency-set size
+### 2026-12-10 06:34 S11 start: cb idle is not residency-set size
 - bench/kernels/cb_residency.py (prof-lokinfer overhead's measure(), one rmsnorm call at 1 / 1455 rows, 0..4000 extra
   64 KB allocations up and back down): GPU start latency 83-95 / 101-103 us and busy time flat; 0 residency commits per
   call. Rejected; the idle must come from inside the command buffer (dependent-dispatch gaps) -> measure on the forward
   pass (prof-lokinfer overhead / run).
+- S11 measurement lesson: for ~35 min the whole Mac ran 4-7x slower (both engines, fresh processes, GPU idle 0 %
+  between runs, no thermal / power / backup signal). A forward-pass sweep needs a canary per round (a cell with a
+  known stable time: enc:s10) and must drop rounds that miss it, or the ratios silently swing either way.
+- Correction (same day): the "machine-wide slowdown" was THERMAL THROTTLING: com.apple.system.thermalpressurelevel = 2
+  (heavy) while pmset -g therm reported nothing; GPU 444 MHz / 2.4 W in prof-lokinfer power. The 28-cell rounds heated
+  the Mac. I had skipped the documented forward-pass protocol (mac_wait_cool before every block). Read the thermal
+  pressure level (mac_soc_temp.thermal_state), not pmset, and cool before every engine block.
+- Process lesson (S11, 2026-12-10): ~2 h lost relaunching L2 runs (cool-down schemes, quiet-machine waiters, mid-run
+  fixes). Estimate the wall time, launch one run, let it finish, analyse afterwards; record machine state per row
+  (thermal, other processes' CPU) instead of waiting on it.

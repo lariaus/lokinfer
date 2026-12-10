@@ -60,8 +60,27 @@ OUT = Path.home() / ".cache" / "lokinfer" / "qwen3asr" / "bench" / "lokinfer.jso
 
 
 def parse(case: str) -> tuple[str, str]:
+    """'prefill 30s' (dashboard) or 'prefill:s30' / 'decode:s30@480' (S11 L2 cells, the MLX runner's syntax; the @C
+    context is read by run_case through parse_at)."""
+    if ":" in case:
+        kind, rest = case.split(":", 1)
+        return kind, rest.partition("@")[0]
     kind, n = case.split()
     return kind, ("s1800" if n == "30min" else "s" + n.rstrip("s"))
+
+
+CTX_FILLER = 279  # " the": the system-prompt context the ctx-* scenarios add (any text token costs the same)
+
+
+def pad_ids(ids: np.ndarray, T: int) -> np.ndarray:
+    """'clip~T' cells (S11): the clip's prompt with T - len(ids) context tokens after '<|im_start|>system\\n' (index
+    3), i.e. the shape of the E2E ctx-* scenarios (same audio, a longer system context)."""
+    assert T >= len(ids), (T, len(ids))
+    return np.concatenate([ids[:3], np.full(T - len(ids), CTX_FILLER, ids.dtype), ids[3:]])
+
+
+def parse_at(case: str) -> int | None:
+    return int(case.split("@", 1)[1]) if ":" in case and "@" in case else None
 
 
 class Clip:
@@ -92,6 +111,15 @@ def prefill(gen, seq, audio, n_audio, kv, upto=None):
     return out
 
 
+def prefill_from(gen, seq, audio, n_audio, kv, start):
+    """prefill() from position `start` (its chunks start there; the KV rows before it are the caller's cache)."""
+    out = None
+    for s in range(start, len(seq), R.PREFILL_CHUNK):
+        e = min(len(seq), s + R.PREFILL_CHUNK)
+        out = gen(np.ascontiguousarray(seq[s:e]), _rows(audio, s, e, n_audio), np.array([s], np.int64), kv).numpy()
+    return out
+
+
 LM_WEIGHTS = None  # --lm-weights: the GPU LM's weight format (None: the model's default, nk on the GPU since 2026-11-13; w12 opt-in)
 
 
@@ -103,6 +131,12 @@ class Lk:
         self.enc = M.build_encoder(sd, device, variant=variant, options=opts)
         lw = LM_WEIGHTS if (device == "gpu" and variant == "opt") else None
         self.gen = M.build_generate(sd, device, variant=variant, options=opts, lm_weights=lw)
+        # S11 (2026-12-10): the graphs the E2E pipeline runs on the GPU: token-out decode step (token_io) and the
+        # token-out prefill (prefill_tok); the L2 cells time these, not the logits graph
+        self.dec = self.ptok = None
+        if device == "gpu" and variant == "opt" and lw is None:
+            self.dec = M.build_generate(sd, device, variant=variant, options=opts, token_io=True)
+            self.ptok = M.build_generate(sd, device, variant=variant, options=opts, tok_out=True)
         self._kv = {}
 
     def kv(self, capacity: int):
@@ -141,7 +175,10 @@ def run_case(lk: Lk, case: str, clip_cache: dict) -> dict | None:
         res["passes"] = [int(p.ids.shape[0]) for p in passes]
         return res
     if name not in clip_cache:
-        clip_cache[name] = Clip(name)
+        base, _, tlen = name.partition("~")
+        clip_cache[name] = Clip(base)
+        if tlen:  # 'clip~T': the clip's prompt padded with system context to T ids (ctx-* scenario shapes)
+            clip_cache[name].ids = pad_ids(clip_cache[name].ids, int(tlen))
     c = clip_cache[name]
     if kind == "e2e" and lk.variant == "basic" and c.seconds > BASIC_E2E_MAX_S + 1:
         return None
@@ -150,12 +187,21 @@ def run_case(lk: Lk, case: str, clip_cache: dict) -> dict | None:
     audio = lk.encode(c)
     if kind == "prefill":
         kv = lk.kv(len(c.ids))
-        return {**timeit(lambda: prefill(lk.gen, c.ids, audio, c.n_audio, kv)), "T": len(c.ids)}
+        g = lk.ptok if (lk.ptok is not None and ":" in case) else lk.gen  # L2 cells: the E2E's token-out prefill
+        at = parse_at(case)
+        if at:  # 'prefill:clip~T@P' (S11 live / dictation shapes): the first P ids cached (untimed), the tail timed at P
+            prefill(lk.gen, c.ids, audio, c.n_audio, kv, upto=at)
+            return {**timeit(lambda: prefill_from(g, c.ids, audio, c.n_audio, kv, at)), "T": len(c.ids) - at, "pos": at}
+        return {**timeit(lambda: prefill(g, c.ids, audio, c.n_audio, kv)), "T": len(c.ids)}
     if kind == "decode":
-        seq = np.concatenate([c.ids, np.array(c.tokens[:-1], np.int64)])
+        full = np.concatenate([c.ids, np.array(c.tokens[:-1], np.int64)])
+        at = parse_at(case)
+        seq = full if at is None else full[:at]  # context C = keys attended (C - 1 cached + the new token)
         kv = lk.kv(len(seq))
         prefill(lk.gen, seq, audio, c.n_audio, kv, upto=len(seq) - 1)
         tok, pos = seq[-1:].copy(), np.array([len(seq) - 1], np.int64)
+        if lk.dec is not None and ":" in case:  # L2 cells: the E2E's token-in / token-out decode step
+            return {**timeit(lambda: lk.dec(tok, pos, kv).numpy()), "context": len(seq)}
         dummy = np.zeros((1, M.LM_D), np.float16)
         return {**timeit(lambda: lk.gen(tok, dummy, pos, kv).numpy()), "context": len(seq)}
     got = {}
@@ -197,8 +243,9 @@ def main():
         assert not a.record, "--quick numbers are never recorded"
         import bench_qwen3asr_baselines
         bench_qwen3asr_baselines.QUICK = True
-    bad = [c for c in a.case if c not in CASES]
+    bad = [c for c in a.case if c not in CASES and ":" not in c]  # "kind:clip[@C]": S11 L2 cells (never recorded)
     assert not bad, f"unknown cases {bad} (the dashboard's: {CASES})"
+    assert not (a.record and any(":" in c for c in a.case)), "L2 cells (kind:clip) are never recorded to the dashboard"
     state = perfdb.machine_state()
     print(f"machine: {state}", flush=True)
     OUT.parent.mkdir(parents=True, exist_ok=True)
@@ -211,7 +258,7 @@ def main():
             print(f"   built in {time.perf_counter() - t:.1f} s", flush=True)
             clip_cache: dict = {}
             for case in a.case:
-                if device == "cpu" and case_seconds(case) > CPU_MAX_S:
+                if device == "cpu" and ":" not in case and case_seconds(case) > CPU_MAX_S:
                     print(f"   {case}: skipped on the CPU (> {CPU_MAX_S} s clips are GPU-only)", flush=True)
                     continue
                 res = run_case(lk, case, clip_cache)

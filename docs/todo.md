@@ -1011,6 +1011,14 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
       - [ ] prefill attention band 161-515 rows (rep2mh ties MLX): tuned GQA-packed kernel for ratio 2 staged (patch2/g2_packed.py: g2_sg8 / g2_sg4 _lzflfhv + aligned twins, division-free kv head); arms queued after the sweep
         - Search online first: done 19:35 (MLX sdpa.cpp BQ32/BK16 on M1/M2, metal-flash-attention tiles, llama.cpp flash_attn_ext + PR #16372, our parity plan)
       - [ ] S11 item: our command buffers on big rows hold GPU idle time their kernels do not (401@0 attention: 553 us of kernels in a 1856 us buffer, idle machine)
+        - Search online first: done 10:58 (Apple counter-sampling docs: Apple GPUs sample only at stage boundaries;
+          Metal 4 writeTimestamp precise granularity; forum 702651 no clock hint; forum 721349 tracked hazards serialize;
+          MLX device.cpp: Untracked + unretained cbs + barrier only on real buffer conflict, 20-50 ops / 40-50 MB per cb;
+          ggml-metal: few big buffers, barrier only on overlapping byte ranges, graph reorder for concurrency). Ours is
+          already Untracked (gpu.cpp) but barriers EVERY dispatch (nextBarrier_ default true).
+        - Next (after the L2 run, GPU free): (1) N vs N-1 dispatch chain cb-time difference = true in-chain cost per kernel
+          (rules out per-dispatch timestamp artifacts); (2) chain with barriers removed vs with (barrier drain + tail wave);
+          (3) GPU perf-state max vs normal (clock ramp); then fix the dominant cause
       - Search online first: xctrace record / export options (instrument subsets: GPU-only saves as slowly as the full template), MLX steel GEMM tile choice for M~2048 N 12288 (research agent running)
     - [ ] LM attention LOSER lmattn 104@0 1.252 (17:15, clean): Qwen's 16 / 8 heads never reach lokinfer's own prefill kernels (f16.attn_own, Llama's wins 0.69 at 128@0): runAttnGqa gates the whole own branch on q_heads == 4 * kv_heads, while the rep2* / g1 kernels are GQA-generic (kvh = qh / (q_heads / kv_heads)) -> per-variant gate (g4 variants need ratio 4, others q_heads % g == 0), then race rep2hlv / rep2mh / rep3 / rep4 on Qwen (build after the race queue drains: no C++ edits mid-race)
       - Search online first: done (Llama diary sources: MLX steel_attention GQA indexing, metal-flash-attention; our own rep2 notes)
@@ -1121,6 +1129,10 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
     - [ ] iPhone short prefill attention losers (qlmattn 50 1.11, 90 1.16): attn_tensor_sg A/B (8 = 128 query rows / TG
       -> 16 TGs at T 50; 4 / 2 / 1) queued after the thin A/B (iph_ab_attn.sh)
       - Search online first: done 03:30 (Modular Apple fa_prefill: simdgroups per TG set occupancy; FA3 low-occupancy
+      - 06:35 MLX SDPA dispatch read (mlx/backend/metal/scaled_dot_product_attention.cpp): NAX full attention for
+        D 128 = bq 64, bk 32, wm 4 (4 simdgroups x 16 rows), grid (ceil(qL / 64), H, B); ours on the iPhone = sg 8 (128
+        query rows / TG) -> the A/B's sg 4 arm IS MLX's tile. Queries <= 8 rows: vector / split-KV paths (NAX split:
+        bq 16, target 320 TGs)
         paper: few work tiles -> split more; Metal FA tutorial Br = Bc = 32)
     - [x] 2026-12-10 02:45 certhead (Mac 1.06, iPhone 1.42) -> token-out prefill graph: a greedy request without logprobs
       runs its final prefill chunk through the certified fused head (the decode op: Mac 0.895, iPhone 0.54) and reads
@@ -1133,13 +1145,90 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
 - [ ] S11 L2 forward pass at every shape
   - Search online first: references' forward passes per engine (engines.md), our phase-2 notes
   - [ ] Mac L2 scorecard N / N
+    - 09:43 METHOD CHANGE (user: running too much is crazy): sampled shapes (min / max / even points / kernel-switch and
+      alignment edges), fastest reference only (mlx-audio for prefill / decode), one pass + marginal repeats, cool only
+      before heating blocks (docs/benchmarking.md 'Benchmark fast without losing the answer'). Live cells 77 -> 8; long
+      clips ours vs mlx-audio only. Remaining S11 Mac ~35 min. Also for the iPhone L1 resume (775 -> ~120 cells)
+    - 09:57 25 / 42 run, 25 won (min 1.05 / avg 1.25 / max 1.72x); prefill lead shrinks with length (s300 1.05x) ->
+      s1200 prefill at risk; if it loses: profile the chunked prefill (prof-lokinfer run) first
+    - 10:03 user: "people that run benchmarks on GPU never wait 10 minutes doing nothing", "do benchmark the right way":
+      idle cool-downs removed (--no-cool: engines alternated back to back, warm rows flagged); final run started
+      (s1200 3 cells per cell + ctx / live 14 cells one block per engine); online research on real Mac benchmark
+      practice (llama-bench, MLX benchmarks, Apple Metal guidance) running -> method doc update
+      - 10:08 done: docs/benchmarking.md 'How Mac GPU benchmarks are done for real' (warm-up, alternate engines in
+        randomized order, >= 5 reps, <= 2-5 s pauses, median / mean +- std, thermal recorded not waited on)
+    - 10:24 s1200 prefill 1.42x (conservative); s1200 decode cells VOIDED (inconsistent readings) -> controlled re-measure;
+      ctx + live 14 cells running (one block per engine, alternated)
+    - 10:37 ROOT CAUSE of the slowdowns = Mac in use (Chrome 112 % CPU + audio): ctx / live run voided; busy-machine check
+      per block added; the 14 ctx / live cells + s1200 decode (C 15616 / 16384 / 17500 / 19583) wait for a quiet Mac
+    - 10:42 faster tool: bench/l2/qwen_l2_ab.py (one process, both engines, alternated calls); ctx / live 1 pair kept;
+      s1200 decode via the in-process tool (pilot); S11 Mac 26 / 42 won so far (1.05 / 1.30 / 2.56x)
+    - 10:49 in-process tool failed its pilot for decode (both runtimes in one process: decode 5-6x slow on both) ->
+      separate processes, short per-clip blocks alternated, no cool waits: last 16 cells running (~11 min)
+    - 10:52 10:30-10:52 rows VOIDED: heavy KERNEL thermal pressure (notifyutil level 2) while thermalState said 1 and
+      die 47 C -> both engines 6-10x slow (decode 50-140 vs 9-10 ms); the 10:49 in-process verdict was this too.
+      mac_soc_temp.pressure_level() + qwen_fwd.py pressure gate (wait < heavy, void heavy blocks); last 16 cells
+      relaunched 10:52 (~12 min)
+    - 10:54 moderate pressure throttles too -> blocks start at nominal only; relaunched 10:54 with mlx-qwen3-asr added
+      on ctx / live (fastest-reference rule; the 'mlx-audio s2 slow path' was a throttled row, clean 33 ms); command-buffer idle research running
+    - 10:57 user: run, record, finish. Gates opt-in; final run of the 16 cells started 10:57 (~12 min), no interruptions
+    - 11:07 S11 Mac 40 / 42 run, 29 won. The 14 ctx / live cells were measured with the GPU throttled (decode 50-70 ms on all 3 engines vs 10 ms clean; thermal pressure moderate / heavy for 40 min at die 46 C): their ratios scatter 0.38-2.5x, 11 'losses' unconfirmed -> one re-run of those 14 when pressure reads nominal; s1200 decode 2 cells running
+    - 11:15 S11 Mac 42 / 42 RUN, 31 won (s1200 decode @15616 1.02x, @19583 1.005x). 11 losses all among the 14 ctx / live cells measured on the throttled GPU: one re-run of those 14 running now (best per side kept)
+    - 11:25 S11 re-run of the 14 ctx / live cells also throttled (3-10x slow, ratios flip between runs: noise > signal), BUT two losers repeat in both runs: tail prefill at offset 9 (s10~160 / 209 / 272: ours 1.4-2.5x slower) and ctx decode (s10~225@226 / @246: 1.1-1.4x) -> real slow path when prefill starts at a non-zero position; next: research + prof-lokinfer tail vs full prefill
+    - 11:27 S11: tail-prefill 'slow path' DISPROVEN (ours full s10~160 510-666 ms vs tail @9 517-635 ms, back to back). The machine is the problem: prof-lokinfer power on prefill:s10 = GPU 682 MHz at 98 % active, 11.8 W (M2 Max full clock ~1.4 GHz); prefill 3-10x slower than this morning (55 ms); load average 10-13 with ~idle CPU (I/O waits), 15 GB of 16 GB swap used on 32 GB RAM, Spotlight indexing 110 % CPU, uptime 11 days. Recommendation: reboot before the 14 ctx / live cells are re-measured (~8 min after)
+    - [ ] S11 Mac: re-measure the 14 ctx / live cells on a rebooted Mac (tail-prefill slow path disproven 11:27)
+      - Search online first: MLX sdpa with a KV cache offset (mlx/backend/metal/scaled_dot_product_attention.cpp, steel attention causal + offset), llama.cpp flash-attn with n_kv > n_q
+    - [ ] S11 Mac loser: ctx decode after a padded prefix (s10~225@226 / @246) 1.1-1.4x
+      - Search online first: done 09:57 (prefill compute-bound + linear in context: arXiv 2511.05502 / 2610.31479; chunking
+        is a memory bound in BaseRT (arXiv 2607.00501); no public numbers for chunked prefill over a cached prefix -> own
+        per-op profile is the evidence)
+    - [ ] 2026-12-10 06:36 started (user: "since iphone is idle start S11"): bench/l2/qwen_fwd.py = 28 cells (s2..s1200:
+      enc, prefill (token-out graph), decode at C = T + 1 and the last C) vs MLX (mlx-audio runner), balanced rounds
+      ours / MLX / MLX / ours; bench_qwen3asr.py got the E2E graphs (token_io decode, prefill_tok) + kind:clip@C cells.
+      First s10 rows: enc 21.0 vs 28.9 ms (0.72), prefill 55.8 vs 75.5 (0.74), decode 10.2 ms. Still to add: ctx /
+      dictation / live shapes (custom prompts: the MLX runner takes clips only)
+      - Search online first: done 06:37 (no public per-stage MLX Qwen3-ASR numbers; mlx-qwen3-asr (moona3k) ships
+        docs/BENCHMARKS.md + claims 4.2x PyTorch; soniqo / OminiX-MLX are E2E RTF only). Check whether mlx-qwen3-asr's
+        forward pass beats mlx-audio's (the reference must be the fastest MLX port)
+      - 06:40 second MLX reference wired: bench/models/runners/qwen3asr_mlxq.py (mlx-qwen3-asr's own audio_tower /
+        prefill / step + argmax, MRoPE positions, teacher-forced cache) + qwen_fwd.py --sides ours,mlxq,mlxq,ours; a
+        cell's reference = the faster MLX port; queued after the mlx-audio pass
+      - 06:58 round 1 (mlx-audio) INVALID: the MLX process swapped (swap 10.2 -> 16.2 GB; s10 enc 94.6 vs 28.9 ms
+        standalone) -> rows dropped; swap sampled per round from now on; 7 last-context decode cells lost to the harness's
+        'decode:<clip>' renaming -> parser fixed, fill pass queued (l2_fill.sh)
+      - 07:09 round 2 (no swap) MLX still 3-10x slower than standalone (enc s10 275.6 vs 28.9 ms): MLX numbers not
+        trusted; check a fresh-process rerun of the small cells, else one MLX process per clip
+      - 07:21 cause = a machine-wide slowdown ~06:43-07:20 (ours 4-7x slower too; fresh MLX process as slow; cleared
+        by 07:20, unknown origin) -> rounds 1-3 dropped; canary added (enc:s10 > 1.15x best = round dropped); rerun
+        mlx, mlxq, ours, mlxq, mlx running
+      - 07:59 MLX L2 numbers 2.5-5x above the recorded S7 E2E (mlx-audio clip-10s TPOT 10.3 ms vs L2 decode 25-60;
+        TTFT 155 vs L2 enc + prefill ~370) -> wrong; rule: every L2 reference number cross-checked against its E2E
+      - 08:07 ROOT CAUSE thermal: thermalpressurelevel 2 (heavy) while pmset said nominal; GPU 444 MHz / 2.4 W. Missed
+        the documented mac_wait_cool protocol. qwen_fwd.py now = clip x engine blocks, mac_wait_cool before each, rotated,
+        invalid if thermal > 0 at block end; cooled pass running (~1 h)
+        - Search online first: done 08:08 (eclecticlight: powermetrics GPU MHz / residency per run to prove throttling;
+          rtings: loop-and-compare protocol; community: up to 30 % run-to-run GPU variance from DVFS / thermal; no doc maps
+          thermalState levels to clocks -> our own reading: level 2 = GPU ~444 MHz)
+      - 08:15 slowdowns also hit at thermal 0 (intermittent, machine-wide); scoring = per-side min over >= 2 cooled
+        blocks; 2 passes running (~1 h)
+      - 08:49 long clips: s1200 block hit thermal 3; s300 / s1200 rerun one cell per block, warm (<= 2) rows accepted and
+        flagged (every engine from the same cool start); interim 20 / 20 won on s2..s111
+      - 09:08 ctx-short / ctx-long cells added ('s10~T': s10's prompt + system context to 225 / 1167 ids = the scenario
+        shapes; decode C from the trace ranges); mlx-audio now runs its runner directly on our inputs (custom prompts);
+        queued after the long clips. Still to cover: tts-dictation / dictation-growing / live tail prefills
+      - 09:10 live / dictation shapes mined from the recorded E2E raw (perf/e2e-raw/2026-12-09T01-54-20_*mac-gpu.jsonl:
+        per-update cached_tokens 0 / 9 / 113) + the trace's tail rows (live-10s 44..151, live-30s 44..131, live-2min
+        44..151, dictation-growing 44..226): cells = tail prefill of T rows at pos P (P = 9 or 113). Needs a
+        'prefill-at-P' case in all 3 runners (cache filled to P untimed, the tail timed, trimmed after) -> next
+        - 09:14 done: prefill-at-P in the 3 runners, 77 live / dictation tail cells; smoke + 2 passes queued after ctx
+        - 09:38 ctx / live runs: ours vs mlx-audio only (mlx-audio = the faster MLX port on all 16 prefill / decode cells)
     - 2026-12-10 03:05 cb-idle lead (our command buffers on big rows hold GPU idle their kernels do not; grows with the
       process's live allocations): lokinfer already keeps ONE residency set on the queue (gpu.cpp), allocations added
       per buffer. Hypothesis: commit-time residency work grows with the set's allocation count. First experiment:
       one small kernel's cb time with 10 / 1k / 10k dummy allocations in the set
       (2026-12-10 04:05 data point: LM qkv 174..251 under CHAIN 16: cb span ~3.7x kernel time, 4.6 vs 1.26 ms); if it tracks the count -> weights
       suballocated from a few arenas / heaps.
-      - 06:40 RESULT: rejected. bench/kernels/cb_residency.py (prof overhead measure(), rmsnorm 1 / 1455 rows, 0 -> 100 ->
+      - 06:34 RESULT: rejected. bench/kernels/cb_residency.py (prof overhead measure(), rmsnorm 1 / 1455 rows, 0 -> 100 ->
         1000 -> 4000 -> back to 0 extra 64 KB allocations): GPU start 83-95 / 101-103 us, busy 27.3 / 97.3 us, flat;
         0 residency commits per call. The race-harness cb idle (span ~3.7x kernel at CHAIN 16) is not residency-set
         size -> next: gaps inside a command buffer between dependent dispatches, measured on the forward pass itself

@@ -50,6 +50,15 @@ def thermal_state() -> int:
     return int(send_l(pi, objc.sel_registerName(b"thermalState")))
 
 
+def pressure_level() -> int:
+    """Kernel thermal pressure (notifyutil com.apple.system.thermalpressurelevel, no sudo): 0 nominal, 1 moderate,
+    2 heavy, 3 trapping, 4 sleeping. 2026-12-10: NSProcessInfo.thermalState read 1 ("fair") while this read 2 (heavy)
+    and both engines ran 6-10x slow (decode 50-140 ms vs 9-10 ms) with the die at 47 C: gate on this, not thermalState."""
+    import subprocess
+    out = subprocess.run(["notifyutil", "-g", "com.apple.system.thermalpressurelevel"], capture_output=True, text=True).stdout
+    return int(out.split()[-1])
+
+
 def die_max() -> float:
     return max(v for k, v in read().items() if "tdie" in k)
 
