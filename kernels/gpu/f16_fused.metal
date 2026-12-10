@@ -1892,6 +1892,91 @@ LKO_LM_HEAD_KS(4, 1)
 LKO_LM_HEAD_KS(4, 2)
 LKO_LM_HEAD_KS(8, 2)
 LKO_LM_HEAD_KS(4, 4)
+// The dense K-split LM head with the final RMSNorm folded in (2026-12-10 S10): D = 2048 = NSG * 32 * PER; each lane holds
+// its PER elements of x (V-wide steps, the layout of lk_f16o_lm_head_ks<NSG, NR, V>), the sum of squares is reduced once
+// per threadgroup (one barrier), y = half(g * half(x * r)) in registers, then the head's dots. One dispatch, no re-reads.
+template <uint NSG, uint NR, uint V>
+[[kernel]] void lk_f16o_lm_head_ks_rmsf(const device half* x [[buffer(0)]], const device half* table [[buffer(1)]],
+                                        device float* out [[buffer(2)]], constant LkF16oLmHeadParams& p [[buffer(3)]],
+                                        const device half* gam [[buffer(4)]], constant float& eps [[buffer(5)]],
+                                        uint tg [[threadgroup_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]],
+                                        uint lane [[thread_index_in_simdgroup]]) {
+  constexpr uint D = 2048, PER = D / (NSG * 32), STEPS = PER / V;
+  static_assert(PER % V == 0, "PER must be a multiple of V");
+  threadgroup float red[NR * NSG];
+  threadgroup float ssr[NSG];
+  const uint row0 = tg * NR;
+  const device half* xr = x + size_t(p.t - 1) * D;
+  float4 y[PER / 4];
+  float ss = 0.0f;
+  _Pragma("clang loop unroll(full)")
+  for (uint st = 0; st < STEPS; ++st) {
+    const uint k0 = (sg * 32 + lane) * V + st * NSG * 32 * V;
+    _Pragma("clang loop unroll(full)")
+    for (uint i = 0; i < V / 4; ++i) {
+      const float4 v = float4(*reinterpret_cast<const device half4*>(xr + k0 + 4 * i));
+      y[st * (V / 4) + i] = v;
+      ss += dot(v, v);
+    }
+  }
+  ss = simd_sum(ss);
+  if (lane == 0) ssr[sg] = ss;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float tot = 0.0f;
+  _Pragma("clang loop unroll(full)")
+  for (uint i = 0; i < NSG; ++i) tot += ssr[i];
+  const float r = rsqrt(tot / float(D) + eps);
+  _Pragma("clang loop unroll(full)")
+  for (uint st = 0; st < STEPS; ++st) {
+    const uint k0 = (sg * 32 + lane) * V + st * NSG * 32 * V;
+    _Pragma("clang loop unroll(full)")
+    for (uint i = 0; i < V / 4; ++i) {
+      const half4 h = half4(y[st * (V / 4) + i] * r);
+      y[st * (V / 4) + i] = float4(half4(float4(*reinterpret_cast<const device half4*>(gam + k0 + 4 * i)) * float4(h)));
+    }
+  }
+  uint rows[NR];
+  float acc[NR];
+  _Pragma("clang loop unroll(full)")
+  for (uint q = 0; q < NR; ++q) rows[q] = min(row0 + q, p.v - 1), acc[q] = 0.0f;
+  _Pragma("clang loop unroll(full)")
+  for (uint st = 0; st < STEPS; ++st) {
+    const uint k0 = (sg * 32 + lane) * V + st * NSG * 32 * V;
+    _Pragma("clang loop unroll(full)")
+    for (uint q = 0; q < NR; ++q) {
+      const device half4* wr = reinterpret_cast<const device half4*>(table + size_t(rows[q]) * D + k0);
+      float d = 0.0f;
+      _Pragma("clang loop unroll(full)")
+      for (uint i = 0; i < V / 4; ++i) d += dot(y[st * (V / 4) + i], float4(wr[i]));
+      acc[q] += d;
+    }
+  }
+  _Pragma("clang loop unroll(full)")
+  for (uint q = 0; q < NR; ++q) acc[q] = simd_sum(acc[q]);
+  if (lane == 0) {
+    _Pragma("clang loop unroll(full)")
+    for (uint q = 0; q < NR; ++q) red[q * NSG + sg] = acc[q];
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (sg != 0 || lane >= NR || row0 + lane >= p.v) return;
+  float a = 0.0f;
+  for (uint i = 0; i < NSG; ++i) a += red[lane * NSG + i];
+  out[row0 + lane] = a;
+}
+#define LKO_LM_HEAD_KS_RMSF(NSG, NR, V, SUF)                                                                        \
+  template [[host_name("lk_f16o_lm_head_ks_rmsf_" #NSG "x" #NR SUF)]] [[kernel]] void                                \
+  lk_f16o_lm_head_ks_rmsf<NSG, NR, V>(const device half*, const device half*, device float*,                          \
+                                       constant LkF16oLmHeadParams&, const device half*, constant float&, uint, uint, uint);
+LKO_LM_HEAD_KS_RMSF(4, 2, 16, "")
+LKO_LM_HEAD_KS_RMSF(4, 4, 16, "")
+LKO_LM_HEAD_KS_RMSF(4, 2, 8, "_v8")
+LKO_LM_HEAD_KS_RMSF(4, 4, 8, "_v8")
+LKO_LM_HEAD_KS_RMSF(4, 8, 8, "_v8")
+LKO_LM_HEAD_KS_RMSF(8, 1, 8, "_v8")
+LKO_LM_HEAD_KS_RMSF(8, 2, 8, "_v8")
+LKO_LM_HEAD_KS_RMSF(2, 8, 8, "_v8")
+LKO_LM_HEAD_KS_RMSF(2, 8, 16, "")
+
 #define LKO_LM_HEAD_KS_V8(NSG, NR)                                                                                 \
   template [[host_name("lk_f16o_lm_head_ks_" #NSG "x" #NR "_v8")]] [[kernel]] void lk_f16o_lm_head_ks<NSG, NR, 8>(  \
       const device half*, const device half*, device float*, constant LkF16oLmHeadParams&, uint, uint, uint);

@@ -136,6 +136,9 @@ struct TextModel::Impl {
 #endif
   std::shared_ptr<rt::Executable> prefill, decode;
   std::shared_ptr<rt::Executable> prefillKv;  // optional: non-final prefill chunks without the LM head
+  // optional (S10, 2026-12-10): the final prefill chunk of a greedy request without logprobs, token 0 (i64[1]) out of
+  // the GPU instead of the logits row (the certified fused head; 8 bytes back instead of vocab x 4)
+  std::shared_ptr<rt::Executable> prefillTok;
   std::vector<int32_t> stop;
   std::vector<uint8_t> isStop;  // by id
   int layers = 0, kvWidth = 0, chunk = 2048, ctx = 8192, maxPos = 131072, depth = 1;
@@ -150,7 +153,7 @@ struct TextModel::Impl {
     int dim = 0;
   };
   std::unique_ptr<Audio> audio;
-  bool prefillMedia = false, prefillKvMedia = false;  // the graph's inputs are (ids, media rows, pos, kv)
+  bool prefillMedia = false, prefillKvMedia = false, prefillTokMedia = false;  // inputs (ids, media rows, pos, kv)
   std::shared_ptr<rt::Storage> dummyRow;              // the 1-row media input of chunks without placeholders
   std::string postProcess;  // manifest "post_process" (lokinfer/text/postprocess.h); "" = none
   int mediaDim = 0;                                   // its width (the storage may be rounded up)
@@ -220,11 +223,17 @@ Expected<std::shared_ptr<TextModel>> TextModel::load(const std::string& dir, con
     if (!pk) return Status::error("prefill_kv graph: " + pk.status().message());
     m.prefillKv = *pk;
   }
+  if (!m.man["graphs"]["prefill_tok.gpu"].isNull() && !std::getenv("LOKINFER_NO_PREFILL_TOK")) {
+    auto pt = loadGraph(dir, m.man["graphs"]["prefill_tok.gpu"], opts.settings);
+    if (!pt) return Status::error("prefill_tok graph: " + pt.status().message());
+    m.prefillTok = *pt;
+  }
   m.postProcess = m.man["post_process"].asString();
   if (!m.postProcess.empty())
     if (auto t = text::postProcess(m.postProcess, "", ""); !t) return Status::error(dir + ": " + t.status().message());
   m.prefillMedia = graphTakesMedia(m.man["graphs"]["prefill.gpu"]);
   m.prefillKvMedia = m.prefillKv && graphTakesMedia(m.man["graphs"]["prefill_kv.gpu"]);
+  m.prefillTokMedia = m.prefillTok && graphTakesMedia(m.man["graphs"]["prefill_tok.gpu"]);
   if (!m.man["inputs"]["audio"].isNull()) {
     auto spec = audio::AudioSpec::fromJson(m.man["inputs"]["audio"]);
     if (!spec) return Status::error(dir + ": " + spec.status().message());
@@ -568,6 +577,12 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
   };
   const int32_t phId = m.audio ? m.audio->placeholder : -1;
   int k = nRows ? static_cast<int>(std::count(prompt.begin(), prompt.begin() + static_cast<std::ptrdiff_t>(lcp), phId)) : 0;
+  SamplingParams sp = req.sampling;
+  sp.noPenalty.insert(sp.noPenalty.end(), m.stop.begin(), m.stop.end());  // a penalized stop id can make a model unable to stop
+  const bool sampled = sp.needsLogits();
+  const bool tokOut = m.prefillTok && !sampled && req.topLogprobs <= 0;  // token 0 straight from the GPU
+  int64_t tok64 = -1;
+  const rt::TensorView tokView = view(&tok64, DType::I64, {1});
   for (int b = static_cast<int>(lcp); b < P; b += m.chunk) {
     if (req.cancel && req.cancel->load()) {
       res.finish = Finish::Interrupt;
@@ -579,11 +594,14 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
     int64_t pos = b + m.faultPosShift;
     const int nk = nRows ? static_cast<int>(std::count(prompt.begin() + b, prompt.begin() + e, phId)) : 0;
     const bool kvOnly = e < P && m.prefillKv;  // a non-final chunk: KV writes only (no LM head, no logits copy)
+    const bool tokChunk = e == P && tokOut;
     std::vector<rt::TensorView> in{view(ids64.data() + b, DType::I64, {e - b}), view(&pos, DType::I64, {1}), kvv};
-    if (kvOnly ? m.prefillKvMedia : m.prefillMedia) in.insert(in.begin() + 1, rowsView(k, k + nk));
+    if (kvOnly ? m.prefillKvMedia : tokChunk ? m.prefillTokMedia : m.prefillMedia) in.insert(in.begin() + 1, rowsView(k, k + nk));
     out.clear();
     if (kvOnly)
       LK_RETURN_IF_ERROR(m.prefillKv->run(in, out));
+    else if (tokChunk)
+      LK_RETURN_IF_ERROR(m.prefillTok->run(in, out, std::span<const rt::TensorView>(&tokView, 1)));
     else
       LK_RETURN_IF_ERROR(m.prefill->run(in, out, std::span<const rt::TensorView>(&lv, 1)));
     k += nk;
@@ -607,15 +625,14 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
     for (size_t i = 0; i < k; ++i)
       res.topLogprobs.emplace_back(idx[i], static_cast<float>(lg[idx[i]] - res.logsumexp));
   }
-  SamplingParams sp = req.sampling;
-  sp.noPenalty.insert(sp.noPenalty.end(), m.stop.begin(), m.stop.end());  // a penalized stop id can make a model unable to stop
-  const bool sampled = sp.needsLogits();
   std::vector<int32_t> history;  // what the penalties look at (prompt + output), only kept when they are on
   if (sampled) history = prompt;
   int32_t tok0;
   if (sampled) {
     tok0 = sampleToken(static_cast<const float*>(s.logits->data), m.vocab, sp, P, history);
     if (tok0 < 0) return Status::error("sampling: every token is banned");
+  } else if (tokOut) {
+    tok0 = static_cast<int32_t>(tok64);
   } else {
     float mxv;
     vDSP_Length mi = 0;

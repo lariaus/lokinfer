@@ -835,3 +835,7 @@ runtime-gpu.md.
   mlx-native's argmax do the same: an 8-byte readback). The plain head and the 1-row norm leave the E2E graph.
 - 03:10 tooling: a race batch hung 10 min after xctrace attached (both processes asleep, no timeout anywhere). Every
   long-running race needs a wall-clock timeout that also kills its xctrace: run_cells BATCH_TIMEOUT_S (900 s).
+- 03:58 fold result: folding the final norm into the dense head's single dispatch saves one dependent dispatch but
+  makes EVERY threadgroup (~38k at NR 4) reduce the row's sum of squares behind a barrier: trace/trace 0.98-1.12 vs
+  0.895 for the two-dispatch decode (lk_f16o_rms_row + dense). Lesson: a fold pays only when its per-threadgroup
+  cost is below the saved dispatch (~1.5-2 us) divided by the threadgroup waves. Kept as opt-in f16.lm_head_rmsf.

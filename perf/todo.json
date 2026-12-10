@@ -63,7 +63,7 @@
       },
       {
        "status": "doing",
-       "title": "Mac L1: 791 / 794; queue: fix A gate -> commit (kernels + tooling) -> fold -> rows -> post.sh (token-out prefill + tests) -> qkv fill -> head options -> re-export + re-trace -> final.sh (verify x3, score)"
+       "title": "Mac L1: 791 / 794; fix A gate complete (466 cells, no regression); rows dropped + reverted; lm_head_ks 4x4v8; now kernel tests -> re-export (prefill_tok) -> pipeline tests -> re-trace -> final.sh"
       },
       {
        "status": "in_progress",

@@ -1367,6 +1367,21 @@ def lm_head_last_opt_f16_gpu(x, table):
     return TensorType(f32, [1, table.shape[0]])
 
 
+@kernel_op("rmsnorm_lm_head_last_opt_f16_gpu")
+def _rmsnorm_lm_head_last_opt(x, g, table, *, eps):
+    _f16(x, table, rank=2)
+    _f16(g, rank=1)
+    check(as_dim(x.shape[1]) == as_dim(table.shape[1]) and as_dim(g.shape[0]) == as_dim(x.shape[1]),
+          "x f16[T, D], g f16[D], table f16[V, D]")
+    return TensorType(f32, [1, table.shape[0]])
+
+
+def rmsnorm_lm_head_last_opt_f16_gpu(x, g, table, eps=1e-6):
+    """lm_head_last_opt(rmsnorm(x[T-1])) as one dispatch (2026-12-10 S10): the norm folded into the K-split head
+    (D = 2048). The norm's rounding y = f16(g * f16(x * r)) with its own sum order."""
+    return _rmsnorm_lm_head_last_opt(x, g, table, eps=_float(eps, "eps"))
+
+
 @kernel_op("lm_head_last_w12_opt_f16_gpu")
 def lm_head_last_w12_opt_f16_gpu(x, hi, lo, rowptr, cols, delta):
     """lm_head_last_opt with the tied table [V, D] as w12 planes: x[T-1] @ table^T in f32 -> f32[1, V] (25 % fewer

@@ -1070,6 +1070,12 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
       BATCH_TIMEOUT_S 900 s (+ kills its xctrace); the 16 rows re-race after chain2 (qkv_fill.sh)
     - 2026-12-10 03:40 sequencing: commit_then_fold.sh (gate -> 2 commits -> fold -> rows), qkv_fill at post.sh's idle
       point (waiting for head options), then opts_set -> re-export (no C++ edit or rebuild under any running race)
+    - [x] 2026-12-10 03:45 fix A gate clean (0 regression rows / 450 cells; 16 qkv rows re-race later): committed 07263f2
+      + 0c6a0fc; fold step running
+    - 2026-12-10 03:58 fold (norm in the dense head's single dispatch) LOSES: 0.98-1.12 vs two-dispatch 0.895 ->
+      opt-in f16.lm_head_rmsf (fold_gate.py in rows.sh); rows layout races next against the two-dispatch baseline
+    - 2026-12-10 04:00 rows layout failed its tests -> dropped (revert_rows.sh after the qkv fill); f16.lm_head_ks
+      -> 4x4v8 (_why: 0.895 vs 8x2 0.947); prefill_tok applied by post.sh, tests passing; then opts_set -> re-export
     - [ ] 2026-12-10 03:00 Mac final pass queued (final.sh, after post.sh): re-traced shapes -> perf/qwen3-asr-shapes.json,
       new cells race (run_cells DONE_FROM = earlier files), verify.py x3 on losers + >= 0.97 (now reads several
       result files, rmshead gets long samples), score
@@ -1099,7 +1105,8 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
     - 2026-12-10 03:05 cb-idle lead (our command buffers on big rows hold GPU idle their kernels do not; grows with the
       process's live allocations): lokinfer already keeps ONE residency set on the queue (gpu.cpp), allocations added
       per buffer. Hypothesis: commit-time residency work grows with the set's allocation count. First experiment:
-      one small kernel's cb time with 10 / 1k / 10k dummy allocations in the set; if it tracks the count -> weights
+      one small kernel's cb time with 10 / 1k / 10k dummy allocations in the set
+      (2026-12-10 04:05 data point: LM qkv 174..251 under CHAIN 16: cb span ~3.7x kernel time, 4.6 vs 1.26 ms); if it tracks the count -> weights
       suballocated from a few arenas / heaps.
       - 03:14 tool written: bench/kernels/cb_residency.py (prof overhead measure() while holding 0..4000 extra
         allocations, up and back down); runs when the Mac GPU is free

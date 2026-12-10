@@ -54,7 +54,8 @@ def _write_graph(model, graph: str, device: str, out: Path, name: str | None = N
 # The prefill graph of the text pipeline is the generate graph (ids, audio rows, pos, kv): lk::text feeds the rows the
 # chunk's <|audio_pad|> ids take (docs/impl-notes/qwen3-asr-e2e-plan.md "S3 design").
 TEXT_GRAPH_ALIASES = {"prefill.gpu": {"graph": "generate.gpu", "inputs": ["ids", "media", "pos", "kv"]},
-                      "decode.gpu": {"graph": "decode.gpu", "inputs": ["ids", "pos", "kv"]}}
+                      "decode.gpu": {"graph": "decode.gpu", "inputs": ["ids", "pos", "kv"]},
+                      "prefill_tok.gpu": {"graph": "prefill_tok.gpu", "inputs": ["ids", "media", "pos", "kv"]}}
 
 
 def text_section() -> dict:
@@ -113,7 +114,7 @@ def update_text_only(out: Path = DEFAULT_OUT) -> Path:
     man = json.loads((out / "manifest.json").read_text())
     text = write_text_files(out)
     graphs = {k: {kk: vv for kk, vv in v.items() if kk != "inputs"} for k, v in man["graphs"].items()
-              if k not in TEXT_GRAPH_ALIASES or k == "decode.gpu"}
+              if k not in TEXT_GRAPH_ALIASES or k in ("decode.gpu", "prefill_tok.gpu")}
     base = {k: man[k] for k in ("model", "hf", "tokenizer", "recipe")}
     (out / "manifest.json").write_text(json.dumps(text_manifest(base, graphs, text), indent=1))
     pkg = json.loads((PACKAGE / "package.json").read_text())
@@ -146,6 +147,10 @@ def export(out: Path = DEFAULT_OUT, devices=("gpu", "cpu")) -> Path:
             dec = M.build_generate(sd, dev, variant="opt", token_io=True)
             graphs[f"decode.{dev}"] = _write_graph(dec, "generate", dev, out, name="decode")  # tuned like generate
             del dec
+            # S10 (2026-12-10): the final prefill chunk of a greedy request: token 0 from the certified fused head
+            ptok = M.build_generate(sd, dev, variant="opt", tok_out=True)
+            graphs[f"prefill_tok.{dev}"] = _write_graph(ptok, "generate", dev, out, name="prefill_tok")
+            del ptok
     text = write_text_files(out)
     manifest = {
         "format": "lokinfer-speech/1",

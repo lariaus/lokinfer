@@ -3336,6 +3336,52 @@ Status prepareOptLmHead(PrepareCtx& pc, const Op&, void** state) {
 }
 void destroyOptLmHead(void* s) { delete static_cast<LmHeadState*>(s); }
 
+// rmsnorm_lm_head_last_opt (2026-12-10 S10): the prefill head with the final RMSNorm folded in (lk_f16o_lm_head_ks_rmsf,
+// D = 2048, f16.lm_head_ks shape with a folded twin). ptrs x, g, table, out; ints x(T, D), g(D), table(V, D), out(1, V);
+// floats eps.
+struct RmsLmHeadState {
+  MTL::ComputePipelineState* pso = nullptr;
+  uint32_t nsg = 0, nr = 0;
+};
+Status prepareRmsLmHead(PrepareCtx& pc, const Op&, void** state) {
+  auto* s = new RmsLmHeadState();
+  std::string v = kernelSetting(pc, "f16.lm_head_ks", "4x2");
+  const std::string v8 = v.size() > 2 && v.compare(v.size() - 2, 2, "v8") == 0 ? "_v8" : "";
+  if (std::sscanf(v.c_str(), "%ux%u", &s->nsg, &s->nr) != 2 ||
+      !(s->pso = pc.gpu->pipeline("lk_f16o_lm_head_ks_rmsf_" + std::to_string(s->nsg) + "x" + std::to_string(s->nr) + v8, true))) {
+    s->nsg = 4, s->nr = 2;  // no folded twin for this shape: the default one
+    s->pso = pc.gpu->pipeline("lk_f16o_lm_head_ks_rmsf_4x2");
+  }
+  if (!s->pso) {
+    delete s;
+    return Status::error("missing lk_f16o_lm_head_ks_rmsf_*");
+  }
+  *state = s;
+  return Status::ok();
+}
+void destroyRmsLmHead(void* p) { delete static_cast<RmsLmHeadState*>(p); }
+void runRmsLmHead(ExecCtx& ctx, const KernelArgs& a) {
+  GpuContext& g = *ctx.gpu;
+  const auto& s = *static_cast<const RmsLmHeadState*>(a.state);
+  struct {
+    uint32_t t, d, v;
+  } p{u32(a.ints[0]), u32(a.ints[1]), u32(a.ints[3])};
+  if (p.t == 0 || p.v == 0) return;
+  if (p.d != 2048) {
+    ctx.error = "rmsnorm_lm_head_last_opt_f16_gpu: D = 2048 only";
+    return;
+  }
+  const float eps = static_cast<float>(a.floats[0]);
+  g.beginDispatch();
+  bindArg(g, 0, a, 0);
+  bindArg(g, 1, a, 2);
+  bindArg(g, 2, a, 3);
+  g.bindParams(3, &p, sizeof p);
+  bindArg(g, 4, a, 1);
+  g.bindParams(5, &eps, sizeof eps);
+  g.dispatchThreadgroups(s.pso, (p.v + s.nr - 1) / s.nr, 1, 1, s.nsg * 32, 1, 1);
+}
+
 void runOptLmHead(ExecCtx& ctx, const KernelArgs& a) {
   GpuContext& g = *ctx.gpu;
   const auto& s = *static_cast<const LmHeadState*>(a.state);
@@ -3367,6 +3413,7 @@ struct CertState {
   // the same token bit for bit; on the M2 Max the screen + fallback cost more than the dense pass (8B: 4.73 vs 2.71 ms)
   MTL::ComputePipelineState *dense = nullptr, *argmaxAll = nullptr;
   MTL::ComputePipelineState* rmsRow = nullptr;  // lk_f16o_rms_row: cert_dense on the fused rmsnorm + head op
+  MTL::ComputePipelineState* denseRmsf = nullptr;  // lk_f16o_lm_head_ks_rmsf: the norm folded into the dense head
   uint32_t k = kCertK;  // f16.cert_k: survivor cap (256 default; 16384 = lk_f16o_cert_select_16k)
   void* mem = nullptr;
   MTL::Buffer* scratch = nullptr;
@@ -3399,6 +3446,10 @@ Status prepareCert(PrepareCtx& pc, const Op&, void** state) {
                                        : std::string("lk_f16o_lm_head"));
     s->argmaxAll = pc.gpu->pipeline("lk_argmax_f32");
     s->rmsRow = pc.gpu->pipeline("lk_f16o_rms_row", true);
+    // f16.lm_head_rmsf = 1: the norm folded into the dense head (one dispatch). Off by default (2026-12-10 S10: every
+    // threadgroup re-reduces the row's sum of squares: trace/trace 0.98..1.12 vs the two-dispatch 0.895 at decode)
+    if (s->nsg && kernelSetting(pc, "f16.lm_head_rmsf", "0") == "1")
+      s->denseRmsf = pc.gpu->pipeline("lk_f16o_lm_head_ks_rmsf_" + std::to_string(s->nsg) + "x" + std::to_string(s->nr) + v8, true);
     if (!s->dense || !s->argmaxAll) {
       delete s;
       return Status::error("f16.cert_dense: missing the dense LM head / lk_argmax_f32 kernel");
@@ -3473,6 +3524,30 @@ void runCertImpl(ExecCtx& ctx, const KernelArgs& a, bool rms) {
   } hp{rms ? 1u : t, d, v};  // rms: the rescore reads the one normalized row in the scratch
   MTL::Buffer* sc = s->scratch;
   if (s->dense) {  // f16.cert_dense: dense logits f32[V] into the scratch, then argmax over all rows
+    if (rms && s->denseRmsf && d == 2048 && ks) {  // the norm folded into the dense head: one dispatch (2026-12-10)
+      const struct {
+        uint32_t t, d, v;
+      } hr{t, d, v};
+      const float eps = static_cast<float>(a.floats[0]);
+      g.setNextBarrier(true);
+      g.beginDispatch();
+      bindArg(g, 0, a, 0);
+      bindArg(g, 1, a, A(1));
+      g.bind(2, sc, oVals);
+      g.bindParams(3, &hr, sizeof hr);
+      bindArg(g, 4, a, 1);
+      g.bindParams(5, &eps, sizeof eps);
+      g.dispatchThreadgroups(s->denseRmsf, (v + s->nr - 1) / s->nr, 1, 1, s->nsg * 32, 1, 1);
+      struct {
+        uint32_t n;
+      } ap{v};
+      g.beginDispatch();
+      g.bind(0, sc, oVals);
+      bindArg(g, 1, a, A(5));
+      g.bindParams(2, &ap, sizeof ap);
+      g.dispatch(s->argmaxAll, 1024, 1, 1, 1024, 1, 1);
+      return;
+    }
     if (rms) {  // the final RMSNorm: one simdgroup writes y (row t - 1 normalized) into the scratch, the head reads y
       const struct {
         uint32_t t, d, v;
@@ -5052,6 +5127,7 @@ void registerGpuF16Kernels() {
   registerKernel({"lm_head_last_w12_opt_f16_gpu", Device::Gpu, prepareW12Head, runLmHeadW12, destroyW12Head});
   registerKernel({"embedding_w12_opt_f16_gpu", Device::Gpu, prepareW12Head, runEmbeddingW12, destroyW12Head});
   registerKernel({"lm_head_last_opt_f16_gpu", Device::Gpu, prepareOptLmHead, runOptLmHead, destroyOptLmHead});
+  registerKernel({"rmsnorm_lm_head_last_opt_f16_gpu", Device::Gpu, prepareRmsLmHead, runRmsLmHead, destroyRmsLmHead});
   registerKernel({"lm_head_argmax_cert_opt_f16_gpu", Device::Gpu, prepareCert, runCert, destroyCert});
   registerKernel({"rmsnorm_lm_head_argmax_cert_opt_f16_gpu", Device::Gpu, prepareCert, runCertRms, destroyCert});
   registerKernel({"lm_head_argmax_cert_q8_opt_f16_gpu", Device::Gpu, prepareCertQ8, runCertQ8, destroyCert});

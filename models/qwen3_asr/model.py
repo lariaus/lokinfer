@@ -252,7 +252,7 @@ def build_encoder(sd: dict, device: str = "cpu", variant: str = "basic", options
 def build_generate(sd: dict, device: str = "cpu", variant: str = "basic", debug_layers: bool = False,
                    debug_norm: bool = False, options: dict | None = None, nk: bool | None = None,
                    lm_weights: str | None = None, rms_ss: bool = True, prune_last: bool = True, token_io: bool = False,
-                   cert: bool = True):
+                   cert: bool = True, tok_out: bool = False):
     """Prefill chunks and decode steps of the LM, the KV cache being a caller-owned MUTABLE input:
     ids i64[T] (T <= 2048 new tokens), audio f16[A, 2048] (the rows the chunk's <|audio_pad|> ids take, in order; any
     1-row tensor when there are none), pos i64[1] (tokens already in the cache), kv f16[28, 2, P, 1024] (layers x K/V
@@ -303,6 +303,10 @@ def build_generate(sd: dict, device: str = "cpu", variant: str = "basic", debug_
     # runs no rmsnorm dispatch inside the LM (2026-11-11, I3.7; docs/kernels/gemm.md) when runtime f16.rms_ss = 1 / 2;
     # the default 0 runs the plain kernels (no gain resolvable yet), so the graph is ready for a quiet-machine A/B
     use_ss = rms_ss and wfmt == "w12"
+    # tok_out (S10, 2026-12-10): the prefill graph (ids, audio rows, pos, kv) with the decode's certified fused head:
+    # token 0 as i64[1] on the GPU (greedy requests without logprobs; lk::text's prefill_tok graph)
+    assert not tok_out or (device == "gpu" and variant == "opt" and not token_io and cert and "embed.cert.codes" in sd), \
+        "tok_out: GPU opt prefill graph with the cert tables"
     assert not token_io or (device == "gpu" and variant == "opt" and not head_w12 and not debug_layers
                             and not debug_norm), "token_io: GPU opt graph, f16 head, no debug outputs"
     T, A, P = (1 if token_io else lk.Sym("T")), lk.Sym("A"), lk.Sym("P")
@@ -361,7 +365,7 @@ def build_generate(sd: dict, device: str = "cpu", variant: str = "basic", debug_
             h = O.add(h, O.gemm(att, c(p + "o.w")))
             a = O.rmsnorm(h, c(p + "ln2.g"), RMS_EPS)
             h = O.add(h, O.gemm(O.silu_mul(O.gemm(a, c(p + "gate.w")), O.gemm(a, c(p + "up.w"))), c(p + "down.w")))
-        if token_io and cert and not head_w12 and "embed.cert.codes" in sd and not debug_norm:
+        if (token_io or tok_out) and cert and not head_w12 and "embed.cert.codes" in sd and not debug_norm:
             # P11 + S10 (2026-12-09): final RMSNorm folded into the certified head's screen (one dispatch fewer per token)
             return lk.ops.f16_gpu.rmsnorm_lm_head_argmax_cert_opt_f16_gpu(
                 h, c("lm.norm.g"), c("embed"), c("embed.cert.codes"), c("embed.cert.scales"), c("embed.cert.norms"), RMS_EPS)
@@ -369,6 +373,8 @@ def build_generate(sd: dict, device: str = "cpu", variant: str = "basic", debug_
                 and wfmt not in ("w12", "w12u")):  # the f16 path prunes the last layer to one row
             # S10 (2026-12-10): the pruned last row's final norm on the 256-thread one-row kernel (the tree kernel: 16 us
             # vs MLX 8.5 once per request)
+            if not token_io:  # the prefill head: the norm folded into the K-split head, one dispatch (2026-12-10)
+                return to_cpu(lk.ops.f16_gpu.rmsnorm_lm_head_last_opt_f16_gpu(h, c("lm.norm.g"), c("embed"), RMS_EPS))
             normed = lk.ops.f16_gpu.rmsnorm_row_opt_f16_gpu(h, c("lm.norm.g"), RMS_EPS)
         else:
             normed = O.rmsnorm(h, c("lm.norm.g"), RMS_EPS)
