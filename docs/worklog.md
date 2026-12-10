@@ -2303,3 +2303,11 @@ Night (phone back, autonomous):
 - 2026-12-09 23:42 S10: head v8 staged; verify rep 0 in.
 - 2026-12-09 23:48 S10: 787 / 793.
 - 2026-12-09 23:54 S10: 790 / 793 after verify rep 0.
+- 2026-12-10 00:03 S10: verify rep 1 running; 789 / 793 mid-verify.
+- 2026-12-10 00:20 S10: verify rep 2 running (789 / 793; 272@0 median 1.013 -> tier arm queued).
+- 2026-12-10 00:35 S10: verify done, 789 / 793 confirmed; re-trace running.
+- 2026-12-10 00:39 S10: Qwen package re-export + re-trace running (E2E used the pre-S10 export).
+- 2026-12-10 00:50 S10: re-trace 6 / 15 scenarios on the re-exported package.
+- 2026-12-10 01:00 S10: re-trace on clip-20min (profiled: ~10x clip-2min's 108 s).
+- 2026-12-10 01:10 S10: re-trace 12 / 15 (live scenarios left).
+- 2026-12-10 01:20 S10: package re-exported + shapes re-traced (794 cells); norm + head fixes queued.

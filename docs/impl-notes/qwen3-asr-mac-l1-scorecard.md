@@ -26,35 +26,35 @@ call; live: 104-row windows).
 - Not used (biased): wall time per call (~0.1 ms host overhead), N independent calls per evaluation (MLX overlaps them),
   single calls on an idle GPU (clock).
 
-## Current scorecard (generated: bench/l1/score.py RESULTS --md; 2026-12-09 21:28)
+## Current scorecard (generated: bench/l1/score.py RESULTS --md; 2026-12-10 00:35, after the 3-repeat verify pass)
 Method: bench/l1 sweep (one Metal System Trace per batch, blocks found by CPU windows, 6-14 ms jittered gaps, kernel /
 kernel time from the same trace; overlapping-interval rows by our cb span). Decode cells of 10-20 us per call are being
 re-measured with long samples (1 ms samples gave per-pair spread 0.8-1.8). The tables below this section are the earlier
 hand-picked subset (290 cells), kept for history.
 
-### Full sweep (bench/l1, every traced shape): 758 / 793 won
+### Full sweep (bench/l1, every traced shape): 789 / 793 won
 
 | op | won / cells | ratio range (ours / MLX) | losers (shape ratio) |
 |---|---|---|---|
 | addpos (encoder) | 15 / 15 | 0.596 .. 0.895 | - |
-| certhead | 0 / 1 | 2.026 .. 2.026 | 1 2.026 |
+| certhead | 0 / 1 | 1.023 .. 1.023 | 1 1.023 |
 | cnn (encoder) | 15 / 15 | 0.705 .. 0.827 | - |
-| down | 88 / 88 | 0.524 .. 0.982 | - |
-| emb | 84 / 87 | 0.454 .. 1.630 | 2048 1.630, 1872 1.217, 1167 1.130 |
-| embdev | 1 / 1 | 0.269 .. 0.269 | - |
+| down | 88 / 88 | 0.524 .. 0.951 | - |
+| emb | 87 / 87 | 0.247 .. 0.934 | - |
+| embdev | 1 / 1 | 0.305 .. 0.305 | - |
 | fc1 (encoder) | 19 / 19 | 0.388 .. 0.987 | - |
-| fc2 (encoder) | 18 / 19 | 0.405 .. 1.028 | 1455 1.028 |
+| fc2 (encoder) | 19 / 19 | 0.405 .. 0.974 | - |
 | gateup | 88 / 88 | 0.729 .. 0.966 | - |
-| lmattn | 71 / 95 | 0.317 .. 1.127 | 179@0 1.127, 424@0 1.091, 442@0 1.089, 181@0 1.087, 444@0 1.083, 174@0 1.077, 161@0 1.073, 165@0 1.065, 167@0 1.055, 162@0 1.053, 188@0 1.052, 448@0 1.045, 452@0 1.028, 476@0 1.026, 272@0 1.025, 478@0 1.025, 312@0 1.019, 295@0 1.018, 1167@0 1.013, 515@0 1.009, 508@0 1.007, 246@0 1.005, 303@0 1.005, 210@0 1.001 |
-| o | 88 / 88 | 0.524 .. 0.991 | - |
-| o (encoder) | 18 / 19 | 0.458 .. 1.012 | 15597 1.012 |
-| proj1 (encoder) | 19 / 19 | 0.721 .. 0.972 | - |
-| proj2 (encoder) | 18 / 19 | 0.350 .. 1.014 | 15597 1.014 |
-| qkv | 86 / 88 | 0.666 .. 1.249 | 1 1.249, 1872 1.001 |
-| qkv (encoder) | 19 / 19 | 0.527 .. 0.991 | - |
-| qkvattn (encoder) | 18 / 19 | 0.479 .. 1.010 | 3902 1.010 |
-| rms | 0 / 1 | 1.884 .. 1.884 | 1 1.884 |
-| scatter | 93 / 93 | 0.392 .. 0.926 | - |
+| lmattn | 94 / 95 | 0.317 .. 1.003 | 272@0 1.003 |
+| o | 88 / 88 | 0.524 .. 0.955 | - |
+| o (encoder) | 19 / 19 | 0.458 .. 0.989 | - |
+| proj1 (encoder) | 19 / 19 | 0.721 .. 0.970 | - |
+| proj2 (encoder) | 18 / 19 | 0.350 .. 1.012 | 15597 1.012 |
+| qkv | 88 / 88 | 0.666 .. 0.989 | - |
+| qkv (encoder) | 19 / 19 | 0.527 .. 0.992 | - |
+| qkvattn (encoder) | 19 / 19 | 0.479 .. 0.992 | - |
+| rms | 0 / 1 | 1.919 .. 1.919 | 1 1.919 |
+| scatter | 93 / 93 | 0.392 .. 0.848 | - |
 
 ## Results
 Filled per run below (raw logs: the scratch queue outputs quoted in the diary qwen3-asr-f16-mac-gpu.md).

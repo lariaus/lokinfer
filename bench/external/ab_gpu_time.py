@@ -746,6 +746,9 @@ def make_embdev(t):
 
 
 def make(m):
+    if case == "rmshead":  # 2026-12-10: the decode's fused final norm + head as its own L1 cell (certhead = the plain head)
+        os.environ["RMS"] = "1"
+        return make_certhead(m)
     if case == "lmattn":
         return make_lmattn(*m)
     if case == "rms":

@@ -47,6 +47,12 @@ def cells():
                 add("qkvattn", t, "qwen3-asr-enc")
             elif op == "layernorm_f16_gpu":
                 pass  # runs inside layernorm_gemm_*: scored by the LN=1 qkv / fc1 / proj1 rows (scorecard)
+            elif op == "layernorm_gemm_bias_opt_f16_gpu":  # 2026-12-09 graph: LayerNorm + qkv as one op (scored LN=1)
+                add("qkv", t, "qwen3-asr-enc", "LN=1")
+            elif op == "layernorm_gemm_bias_gelu_opt_f16_gpu":  # LayerNorm + fc1 (N 4096) / proj1 (N 1024) + GELU
+                add("fc1" if 4096 in a[1:] else "proj1", t, "qwen3-asr-enc", "LN=1")
+            elif op == "rmsnorm_lm_head_argmax_cert_opt_f16_gpu":  # the decode's final norm + head (one op since 2026-12-09)
+                add("rmshead", 1, "qwen3-asr", "HIDDEN=" + str(Path.home() / ".cache/lokinfer/qwen3asr/bench/hidden/s30_last.npy"))
             elif op == "audio_cnn_opt_f16_gpu":
                 add("cnn", t, "qwen3-asr-enc")
             elif op == "scatter_audio_f16_gpu":
@@ -59,8 +65,8 @@ def cells():
                 add("embdev", 1, "qwen3-asr")
             elif op == "rmsnorm_f16_gpu":
                 add("rms", t, "qwen3-asr")
-            elif op in ("lm_head_argmax_cert_opt_f16_gpu", "lm_head_last_opt_f16_gpu"):
-                add("certhead", 1, "qwen3-asr")
+            elif op in ("lm_head_argmax_cert_opt_f16_gpu", "lm_head_last_opt_f16_gpu"):  # the prefill's head (+ host argmax)
+                add("certhead", 1, "qwen3-asr", "HIDDEN=" + str(Path.home() / ".cache/lokinfer/qwen3asr/bench/hidden/s30_last.npy"))
             else:
                 print("unmapped op:", op, file=sys.stderr)
     return [dict(case=c, row=r, model=m, env=e) for (c, r, m, e) in out]
