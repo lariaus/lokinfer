@@ -300,6 +300,19 @@ active; M2 Max ~1.4 GHz), `uptime` load average ~ CPU use, `sysctl vm.swapusage`
 indexing (`corespotlightd` at ~0 %). 2026-12-10 after 11 days up: GPU 682 MHz at 98 % active / 11.8 W, load 10-13
 with idle CPUs, 15 / 16 GB swap, Spotlight 110 %: every engine 3-10x slow, ratios noise. Fix the machine (reboot),
 then run once; do not gate, wait or re-run on it.
+This Mac heats fast: the 4-min healthy 14-cell run took kernel pressure 0 -> 4 (die 42 -> 62 C). Throttled, the
+GPU is duty-cycled: per-kernel timestamps show ~6 ms all-idle gaps between consecutive kernels (7 in one 60 ms decode
+call, host queue 1-3 us ahead) -- the OS pausing the GPU. A cb span >> kernel sum is the first thing to check against
+the pressure level before calling it runtime overhead (bench/kernels/cb_idle_fwd.py).
+E2E records: a long card (clip-20min, ~2 min per run) heat-soaks this Mac for the cards after it (2026-12-10: TPOT
+17-24 ms vs 9 on the next five cards). Record long cards in their own session, last.
+Warm-up for cards > 60 s decodes 64 tokens (full prefill) -- two full 20-min decodes per round only heated the Mac.
+2026-12-10 14:51: the unhealthy state came back after ~3 h of records (GPU 444 MHz at 24 % active, prefill:s10 226 ms):
+clip-20min ran 11x slow; stop, health-check, reboot, re-run.
+When the Mac throttles within a minute (2026-12-10 afternoon), record one card per session with scripts/mac_wait_cool.py
+(pressure 0) before each: a per-test delay, as llama-bench --delay does.
+Keep that delay short: gate on pressure 0 with a 10 s floor (LOKINFER_COOL_MIN_S=10), never a fixed 90 s at a cool die
+(2026-12-10: 3 x 92 s idle per 20 s card).
 
 ## Benchmark fast without losing the answer (user, 2026-12-10: "running too much is crazy")
 

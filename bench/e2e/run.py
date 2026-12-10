@@ -462,8 +462,9 @@ def _session(a, scen, session, raw_path, paused):
                 run(q, 8)
                 n_warm += 1
         short = min(todo, key=lambda s: s["seconds"])
-        while n_warm < 3 or time.perf_counter() - warm_t0 < 1.0:
-            run(short)
+        warm_new = 64 if short["seconds"] > 60 else None  # long cards: full prefill, short decode (2026-12-10: two full
+        while n_warm < 3 or time.perf_counter() - warm_t0 < 1.0:  # 20-min decodes per round only heated the Mac)
+            run(short, warm_new)
             n_warm += 1
         for s in todo:
             reps = a.repeats if s["seconds"] <= 300 else 1
