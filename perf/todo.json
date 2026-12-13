@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-13",
+ "updated": "2026-12-14",
  "items": [
   {
    "status": "doing",
@@ -49,9 +49,23 @@
      "note": "recorded x0.976/0.983/0.981, committed 7b73cfd"
     },
     {
-     "status": "doing",
+     "status": "done",
      "title": "K6 v3 weight prefetch across barriers, fine-grained counters",
-     "note": "x0.983/0.989/0.988 (preload 114); tuning idle rows"
+     "note": "x0.985/0.989/0.986 committed a91b1e9"
+    },
+    {
+     "status": "done",
+     "title": "K6 v4 lean GEMV rows (probe layout)",
+     "note": "dropped: lean/direct-x/G=7 lost"
+    },
+    {
+     "status": "done",
+     "title": "K6 v5 feature-ladder probe (find 0.3 ms)",
+     "note": "staging costs; in-place K2 layout -0.4 ms/8 layers"
+    },
+    {
+     "status": "doing",
+     "title": "K6 v6 in-place K2-layout GEMVs"
     }
    ]
   }
@@ -62,8 +76,8 @@
    "phases": [
     "K"
    ],
-   "done": 10,
-   "total": 13
+   "done": 13,
+   "total": 16
   }
  ]
 }

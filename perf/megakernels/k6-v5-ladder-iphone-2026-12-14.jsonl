@@ -1,0 +1,42 @@
+{"what": "device", "gpu": "Apple A20 Pro GPU", "runs": 100}
+{"what": "set", "layers": 8, "ops": 32, "bytes": 973078528}
+{"what": "pipeline", "variant": "L0_k2_stage", "ok": true, "max_threads": 1024, "recommended_tgs_256": 35, "error": ""}
+{"what": "pipeline", "variant": "L1_row1", "ok": true, "max_threads": 1024, "recommended_tgs_256": 77, "error": ""}
+{"what": "pipeline", "variant": "L2_swi", "ok": true, "max_threads": 1024, "recommended_tgs_256": 77, "error": ""}
+{"what": "pipeline", "variant": "L3_slice", "ok": true, "max_threads": 1024, "recommended_tgs_256": 56, "error": ""}
+{"what": "pipeline", "variant": "L4_rms", "ok": true, "max_threads": 1024, "recommended_tgs_256": 42, "error": ""}
+{"what": "pipeline", "variant": "L5_extra2", "ok": true, "max_threads": 1024, "recommended_tgs_256": 42, "error": ""}
+{"what": "pipeline", "variant": "X_row2", "ok": true, "max_threads": 1024, "recommended_tgs_256": 42, "error": ""}
+{"what": "pipeline", "variant": "X_row4", "ok": true, "max_threads": 1024, "recommended_tgs_256": 42, "error": ""}
+{"what": "ladder", "variant": "L0_k2_stage", "pass": 0, "G": 7, "runs": 100, "ms_med": 9.6032, "ms_p10": 9.5772, "ms_p90": 9.8426, "ms_16_layers": 19.206, "GBps": 101.3, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "L1_row1", "pass": 0, "G": 7, "runs": 100, "ms_med": 10.2917, "ms_p10": 10.2758, "ms_p90": 10.3808, "ms_16_layers": 20.583, "GBps": 94.5, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "L2_swi", "pass": 0, "G": 7, "runs": 100, "ms_med": 10.2772, "ms_p10": 10.2670, "ms_p90": 10.2978, "ms_16_layers": 20.554, "GBps": 94.7, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "L3_slice", "pass": 0, "G": 7, "runs": 100, "ms_med": 9.4707, "ms_p10": 9.4563, "ms_p90": 9.5010, "ms_16_layers": 18.941, "GBps": 102.7, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "L4_rms", "pass": 0, "G": 7, "runs": 100, "ms_med": 9.5709, "ms_p10": 9.5582, "ms_p90": 9.6298, "ms_16_layers": 19.142, "GBps": 101.7, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "L5_extra2", "pass": 0, "G": 7, "runs": 100, "ms_med": 9.4854, "ms_p10": 9.4747, "ms_p90": 9.5167, "ms_16_layers": 18.971, "GBps": 102.6, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "X_row2", "pass": 0, "G": 7, "runs": 100, "ms_med": 10.7655, "ms_p10": 10.7532, "ms_p90": 10.7807, "ms_16_layers": 21.531, "GBps": 90.4, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "X_row4", "pass": 0, "G": 7, "runs": 100, "ms_med": 11.0114, "ms_p10": 10.7655, "ms_p90": 11.1820, "ms_16_layers": 22.023, "GBps": 88.4, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "L0_k2_stage", "pass": 0, "G": 14, "runs": 100, "ms_med": 9.6310, "ms_p10": 9.6231, "ms_p90": 9.6522, "ms_16_layers": 19.262, "GBps": 101.0, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "L1_row1", "pass": 0, "G": 14, "runs": 100, "ms_med": 9.6999, "ms_p10": 9.6895, "ms_p90": 9.7180, "ms_16_layers": 19.400, "GBps": 100.3, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "L2_swi", "pass": 0, "G": 14, "runs": 100, "ms_med": 9.6949, "ms_p10": 9.6885, "ms_p90": 9.7160, "ms_16_layers": 19.390, "GBps": 100.4, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "L3_slice", "pass": 0, "G": 14, "runs": 100, "ms_med": 9.5796, "ms_p10": 9.5725, "ms_p90": 9.6038, "ms_16_layers": 19.159, "GBps": 101.6, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "L4_rms", "pass": 0, "G": 14, "runs": 100, "ms_med": 9.6178, "ms_p10": 9.6105, "ms_p90": 9.6569, "ms_16_layers": 19.236, "GBps": 101.2, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "L5_extra2", "pass": 0, "G": 14, "runs": 100, "ms_med": 9.3951, "ms_p10": 9.3884, "ms_p90": 9.4152, "ms_16_layers": 18.790, "GBps": 103.6, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "X_row2", "pass": 0, "G": 14, "runs": 100, "ms_med": 9.5077, "ms_p10": 9.4835, "ms_p90": 9.5664, "ms_16_layers": 19.015, "GBps": 102.3, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "X_row4", "pass": 0, "G": 14, "runs": 100, "ms_med": 9.4517, "ms_p10": 9.4345, "ms_p90": 9.4765, "ms_16_layers": 18.903, "GBps": 103.0, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "X_row4", "pass": 1, "G": 7, "runs": 100, "ms_med": 11.0130, "ms_p10": 10.7719, "ms_p90": 11.1972, "ms_16_layers": 22.026, "GBps": 88.4, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "X_row2", "pass": 1, "G": 7, "runs": 100, "ms_med": 10.7641, "ms_p10": 10.7515, "ms_p90": 10.7896, "ms_16_layers": 21.528, "GBps": 90.4, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "L5_extra2", "pass": 1, "G": 7, "runs": 100, "ms_med": 9.5024, "ms_p10": 9.4843, "ms_p90": 9.5171, "ms_16_layers": 19.005, "GBps": 102.4, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "L4_rms", "pass": 1, "G": 7, "runs": 100, "ms_med": 9.5891, "ms_p10": 9.5781, "ms_p90": 9.6061, "ms_16_layers": 19.178, "GBps": 101.5, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "L3_slice", "pass": 1, "G": 7, "runs": 100, "ms_med": 9.4866, "ms_p10": 9.4752, "ms_p90": 9.5047, "ms_16_layers": 18.973, "GBps": 102.6, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "L2_swi", "pass": 1, "G": 7, "runs": 100, "ms_med": 10.2970, "ms_p10": 10.2881, "ms_p90": 10.3117, "ms_16_layers": 20.594, "GBps": 94.5, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "L1_row1", "pass": 1, "G": 7, "runs": 100, "ms_med": 10.3045, "ms_p10": 10.2953, "ms_p90": 10.3388, "ms_16_layers": 20.609, "GBps": 94.4, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "L0_k2_stage", "pass": 1, "G": 7, "runs": 100, "ms_med": 9.5967, "ms_p10": 9.5904, "ms_p90": 9.6127, "ms_16_layers": 19.193, "GBps": 101.4, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "X_row4", "pass": 1, "G": 14, "runs": 100, "ms_med": 9.4622, "ms_p10": 9.4459, "ms_p90": 9.4826, "ms_16_layers": 18.924, "GBps": 102.8, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "X_row2", "pass": 1, "G": 14, "runs": 100, "ms_med": 9.5115, "ms_p10": 9.4918, "ms_p90": 9.5315, "ms_16_layers": 19.023, "GBps": 102.3, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "L5_extra2", "pass": 1, "G": 14, "runs": 100, "ms_med": 9.4082, "ms_p10": 9.4020, "ms_p90": 9.4250, "ms_16_layers": 18.816, "GBps": 103.4, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "L4_rms", "pass": 1, "G": 14, "runs": 100, "ms_med": 9.6310, "ms_p10": 9.6253, "ms_p90": 9.6465, "ms_16_layers": 19.262, "GBps": 101.0, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "L3_slice", "pass": 1, "G": 14, "runs": 100, "ms_med": 9.5927, "ms_p10": 9.5869, "ms_p90": 9.6077, "ms_16_layers": 19.185, "GBps": 101.4, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "L2_swi", "pass": 1, "G": 14, "runs": 100, "ms_med": 9.7101, "ms_p10": 9.7020, "ms_p90": 9.7361, "ms_16_layers": 19.420, "GBps": 100.2, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "L1_row1", "pass": 1, "G": 14, "runs": 100, "ms_med": 9.7147, "ms_p10": 9.7052, "ms_p90": 9.7276, "ms_16_layers": 19.429, "GBps": 100.2, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"what": "ladder", "variant": "L0_k2_stage", "pass": 1, "G": 14, "runs": 100, "ms_med": 9.6447, "ms_p10": 9.6368, "ms_p90": 9.6683, "ms_16_layers": 19.289, "GBps": 100.9, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}

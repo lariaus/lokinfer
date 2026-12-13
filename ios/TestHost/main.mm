@@ -135,6 +135,7 @@ static void run_server() {
 
 namespace lk::bench { void runPersistentProbe(int runs, int coresGuess); }
 namespace lk::bench { void runLaunchProbe(); }
+namespace lk::bench { void runMkLadderProbe(int runs, const std::string& only); }
 
 @implementation AppDelegate
 - (BOOL)application:(UIApplication*)app didFinishLaunchingWithOptions:(NSDictionary*)opts {
@@ -144,6 +145,19 @@ namespace lk::bench { void runLaunchProbe(); }
     // Persistent-kernel / forward-progress probe (bench/kernels/persistent_probe.mm; on demand only), then serve.
     [NSThread detachNewThreadWithBlock:^{
       lk::bench::runPersistentProbe(100, 7);
+      std::fflush(stdout);
+      if ([args containsObject:@"--serve"]) run_server();
+      exit(0);
+    }];
+    return YES;
+  }
+  if ([args containsObject:@"--run-mk-ladder"]) {
+    // Megakernel feature ladder (bench/kernels/mk_ladder_probe.mm; on demand only), then serve if asked.
+    [NSThread detachNewThreadWithBlock:^{
+      std::string only;  // --ladder-only=A,B
+      for (NSString* a in args)
+        if ([a hasPrefix:@"--ladder-only="]) only = [a substringFromIndex:14].UTF8String;
+      lk::bench::runMkLadderProbe(100, only);
       std::fflush(stdout);
       if ([args containsObject:@"--serve"]) run_server();
       exit(0);

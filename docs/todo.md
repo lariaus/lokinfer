@@ -115,7 +115,7 @@ Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimiza
     same (20.73 / 20.77 / 20.75 ms): the empty-dispatch quirk does not bind; committed 7b73cfd)
     - Search online first: Apple tech talks 111375 / 111431 (dynamic caching, occupancy), Hazy attention_partial,
       metal-megakernels ops_attn, lokinfer docs/kernels/attention.md
-  - [ ] v3 weight prefetch across grid barriers / dispatch boundaries, fine-grained counters instead of full barriers
+  - [x] v3 weight prefetch across grid barriers / dispatch boundaries, fine-grained counters instead of full barriers
     (in progress 2026-12-13: per-phase costs with work at their floors (diary); grid barriers with work cost 0.32 ms
     per step (18.39 vs 18.07 ms normed C = 128): the whole remaining gap. Dropped, neutral: 16 groups (worse),
     split merge in O staging, plain staging loads, 4 KB/group prefetch. Next deploy: mk.barrier_flag (the earlier
@@ -126,8 +126,32 @@ Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimiza
     diagnosis: gate/up +0.21 ms, fixed barrier cost +0.32 ms vs the graph's idle; mk.rms_sg + mk.barrier_ar (acq/rel): neutral, dropped; mk.gu2 (2 rows per pass): gate/up slower, dropped; a grid barrier ~ a kernel boundary (~3 us) on the A20;
     exit preload (next layer qkv rows touched before a dispatch exits): -0.04 ms, default 50; idle-group
     O touches in the attention / combine phases: x0.983 / 0.989 / 0.988, default 114 -> 12 idle rows
-    (3186) -0.03 ms; 1 attention split still loses)
+    (3186) -0.03 ms; 1 attention split still loses. Committed a91b1e9: x0.985 / 0.989 / 0.986 at C = 128 / 1536 /
+    8320; per-phase skip costs redone (layers 18.16 vs the graph ~17.87);
+    longer dispatches slower (12 / 18 phases +0.2 / +0.35 ms), shorter the same (2 / 3) or worse (1))
+  - [x] v4 lean GEMV rows (DROPPED, code reverted; mk.gemv_lean: R rows per simdgroup, one accumulator per row, the K2 probe's 111 GB/s layout;
+    not bit-exact: tolerance + greedy-golden tests): race R per phase, then record. 2026-12-14: lean rows alone = the
+    bit-exact rows (2222) or slower; mk.direct_x (x read in the K loop / held in registers) much slower; G = 7 slower:
+    v4 dropped (code reverted). Next: grow the K2 probe toward the layer one feature at a time to find the 0.3 ms
+    - Search online first: llama.cpp kernel_mul_mv_f16 N_R0, MLX gemv rows per simdgroup, K2 persistent_probe
     - Search online first: Hazy "no bubbles" loader warps, MPK cross-task pipelining, mpk-apple prefetch probes
+  - [x] v5 tooling: megakernel feature ladder probe (bench/kernels/mk_ladder_probe.mm, LokiHost --run-mk-ladder): the
+    K2 chain at 8 real layers, features added one at a time (1 row / simdgroup, SwiGLU pairs, slice arithmetic,
+    threadgroup staging, rmsnorm, 2 extra barriers / layer) at G = 7 / 14 -> the step that costs, then fix it in the
+    megakernel
+    2026-12-14: staging x (+ its threadgroup barrier) is the cost: +0.9 ms per 8 layers vs K2's in-place float reads;
+    other features ~free. In-place coherent reads are 7x slower when the GEMV is written inline in the op loop and
+    full speed (8.72) when it is a called function (bisected: K2m72). Next: in-place rows at 1 row / simdgroup and
+    with the slice arithmetic, then x as floats in place in the megakernel (no staging, bit-exact)
+    Result: one row per simdgroup in place hangs the GPU; the K2 layout with every feature (KF) runs 8.74 / 8.79 vs
+    staged 9.51 / 9.41 per 8 layers -> v6 = the megakernel's GEMVs in the KF form
+  - [ ] v6 in-place K2-layout GEMVs (x as floats in place, 8 weight rows / simdgroup, called functions, rmsnorm per
+    simdgroup, SwiGLU 4 + 4, preload touches kept; tolerance + greedy-golden tests): implement, test pyramid, race
+    vs v3 at C = 128 / 1536 / 8320, record
+    - Search online first: llama.cpp kernel_mul_mv_f16_f32 (N_R0 rows per simdgroup, float x), MLX gemv
+      (rows per simdgroup / threadgroup, x in registers), Metal coherent(device) loads + compiler scheduling
+    - Search online first: arXiv 2610.31479 (megakernel probe on M-series: register footprint vs residency), Apple
+      WWDC "occupancy / register" talks, metalSPARSE GEMV (no threadgroup memory, near-ceiling GEMV)
 
 ## Llama 3 E2E pipeline (L)
 

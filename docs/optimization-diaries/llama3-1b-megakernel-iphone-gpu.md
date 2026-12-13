@@ -267,3 +267,116 @@ fix-up) instead of a combine phase; 56 attention tasks for 56 simdgroups.
   rows). Phone tests 21/21 at 114.
 - attn_splits 1 vs 3 again, now that idle groups touch O rows (1 split leaves 6 of 14 groups idle in attention):
   x0.979 / 0.978 vs x0.983 / 0.984 (C = 128 / 512, ABAB agrees) -> 3 stays.
+- Committed a91b1e9 at x0.985 / 0.989 / 0.986.
+- Fresh per-phase skip costs (normed C = 128, 18.157 ms): qkv 1.773 (graph 1.835), attention 0.046 (0.175), O 0.969
+  (1.238), gate/up 9.831 (9.663), down 4.601 (4.823); skipping combine makes the step SLOWER (18.327: its idle groups
+  prefetch O). Per-phase numbers now move cost between phases (a phase's early finishers prefetch the next one): the
+  honest number is the layers total, 18.157 vs the graph's ~17.87 (layers + idle) -> 0.29 ms; the weights alone need
+  17.42 ms at 111.7 GB/s.
+- GPRs (prof-lokinfer metal regs, Mac arch): whole kernel 126 (reg thr 384 -> 2 groups per core = the recommended 14),
+  attention alone (p02) 119, qkv (p01) 112, gate/up (p10) 81, O / down 76. gu2 left the kernel at 126 (gate/up alone
+  107), so its loss was not an occupancy drop. The K2 probe's lean GEMV keeps R = 8 rows per simdgroup in flight
+  (111 GB/s); our bit-exact rows keep per-slice accumulators, so more rows per pass costs registers + issue.
+- Next: phases per dispatch 6 / 12 / 18 again (the v1 choice predates the barrier work).
+- Phases per dispatch, with the touches (normed C = 128, ABA): 6 -> 18.110 / 18.163, 12 -> 18.373 / 18.364, 18 ->
+  18.512 / 18.518 ms: longer dispatches cost ~0.2 ms per doubling even with real work now (v2's "2 / 3 / 6 the same"
+  predates the touches). Racing 1 / 2 / 3 / 6: if a dispatch boundary + exit touch beats an in-kernel grid barrier,
+  shorter dispatches win.
+- Phases per dispatch 1 / 2 / 3 / 6 (ABAB): 18.306-18.323 / 18.141-18.149 / 18.145-18.154 / 18.147-18.160 ms: 2-6 equal,
+  1 worse: on the A20 a dispatch boundary + exit touch costs about what a grid barrier + touch costs. 6 stays.
+
+## 2026-12-14 · K6 v4 (in progress) · lean GEMV rows (tolerance-tested)
+- Why: K2's lean persistent GEMV chain (bench/kernels/persistent_probe.mm: R = 8 rows per simdgroup, 16 B per row per
+  lane in flight, one accumulator per row) ran dependent GEMVs WITH grid barriers at 111.3 GB/s on this phone; the
+  megakernel's layers run at 1.946 GB / 18.157 ms = 107.2 GB/s, the graph's ~108.9. Barriers are not the problem;
+  the bit-exact rows are (they replay the graph kernel's 8-slice reduction: per-slice accumulators, 126 GPRs ->
+  2 groups per core, one row pair in flight per simdgroup). Bit equality with the graph was my test convenience, not a
+  requirement (the method asks for correctness first; lokinfer tests against tolerances elsewhere).
+- mk.gemv_lean: 4 hex digits = rows per simdgroup block (1 / 2 / 4) for qkv / O / gate-up / down (0 = the bit-exact
+  rows, kept as the default until the lean rows win; specialize, never regress). Research: the probe's layout;
+  llama.cpp's f16 mat-vec N_R0 = 4 rows per simdgroup, MLX-style dense GEMVs 4 rows per simdgroup.
+- Tests: test_step_lean (C = 128 / 1536 / 8320: normed row rel L2 1.7e-3 .. 2.4e-3, KV row rel L2 5-7e-4 on the
+  Mac, bounds 2e-2 / 1e-2; other KV rows bit for bit) + test_greedy_golden on the lean rows (golden sequence or a
+  float64 near-tie): Mac 56/56.
+- Lean rows result (normed C = 128, 2 rounds; phone tests 26/26 incl. lean: normed rel L2 1.8-2.6e-3, KV 6e-4):
+  bit-exact 18.156 / 18.165, 4242 18.172 / 18.175, 4444 18.282 / 18.284, 2222 18.174 / 18.166, 4141 18.235 / 18.239,
+  1111 18.264 / 18.267 ms -> the row design is NOT the bottleneck (2222 = bit-exact, the rest slower).
+- What still differs from the K2 probe (barriers ~free at 111.3 GB/s): after each grid barrier a group stages x from
+  coherent memory into threadgroup memory (a full load latency), threadgroup-barriers, and for rmsnorm phases runs a
+  2-barrier reduction BEFORE its first weight load; the probe reads x inside its K loop next to the weight loads.
+  ~64 such chains per step. Next: mk.direct_x (lean rows only): x read in the K loop, rs per simdgroup from x^2 summed
+  in its first block (no threadgroup barrier), residual loaded before the K loop. Mac 56/56 + lean tests with it on.
+- mk.direct_x v1 (x via coherent(device) loads inside every block's K loop): 2222 27.7, 4242 20.0, 4444 19.0 ms vs
+  18.14-18.17 -> coherent loads are not cached: every block re-reads all of x from the coherence point (down at R = 2:
+  ~16 MB extra per layer). Dropped.
+- mk.direct_x v2: K = 2048 phases only (qkv, O, gate/up); each simdgroup loads its lanes' 64 halves of x ONCE into
+  registers (4 KB per simdgroup), rs from them with one simd_sum: no staging, no threadgroup barrier. GPRs: R = 4
+  spilled 801 instructions (the fully unrolled K loop hoists every weight load) -> R <= 2: 128 GPRs, 241 spill
+  instructions (qkv 65, gate/up 120, O 0). Racing 2220 / 1110 / 0200 (O only, no spills) vs the bit-exact rows.
+- mk.direct_x v2 result (normed C = 128, 2 rounds): bit-exact 18.204 / 18.157, 2220 19.263 / 19.257, 1110 22.000 /
+  22.001, 0200 (O only, no spills) 18.850 / 18.859 ms -> holding x per simdgroup is far slower than staging it once
+  per group (even O alone +0.7 ms). Dropped. Racing G = 7 (one group per core, as the K2 probe that reached 111.3 GB/s
+  with barriers; v1's sweep started at 14) with bit-exact / lean 4444 / 4242 rows.
+- G = 7 (normed C = 128, 2 rounds): 14 -> 18.159 / 18.160, 7 -> 18.441 / 18.441, 7 + lean 4444 -> 18.406 / 18.399,
+  7 + lean 4242 -> 18.487 / 18.484 ms: worse. **v4 dropped entirely** (lean rows, direct x, G = 7; code + tests
+  reverted to a91b1e9): the row layout, the staging and the group count are not where the 0.3 ms goes.
+- Next (tooling first): grow the K2 probe (bench/kernels/persistent_probe.mm, 111.3 GB/s dependent GEMVs WITH grid
+  barriers) toward the megakernel's layer one feature at a time (threadgroup staging, rmsnorm reduction, 2 groups per
+  core / 126 GPRs, the 6-phase layer with attention-sized latency, the real matrix sizes) to find which one costs.
+
+## 2026-12-14 · K6 v5 tooling: the megakernel feature ladder probe
+
+- Why: the megakernel layers are 18.16 ms (normed C = 128) vs the graph's ~17.87 and the K2 probe chain's 17.50 (8.75 ms
+  per 8 layers at G = 7, 111.3 GB/s). Single-lever races (v3 / v4) stopped finding the gap, so measure it instead.
+- Research: arXiv 2610.31479 (megakernel probe on M-series: a variant with a larger per-thread register footprint,
+  otherwise identical, stopped converging: residency depends on registers the compiler never reports); Apple's
+  occupancy talk (max register use per simdgroup sets occupancy); metalSPARSE's near-ceiling GEMV uses one simdgroup
+  per row and no threadgroup memory.
+- Tool: bench/kernels/mk_ladder_probe.mm (LokiHost `--run-mk-ladder`, Mac CLI with -DLK_LADDER_MAIN and
+  LK_LADDER_G=1 since the M2 Max gives multi-group spin grids no forward progress). One kernel source, macro sets:
+  L0 K2 layout (8 rows / simdgroup) -> L1 one row / simdgroup -> L2 SwiGLU pairs -> L3 the megakernel's slice
+  arithmetic -> L4 threadgroup staging -> L5 rmsnorm -> L6 + 2 barriers / layer (attention + combine), plus controls
+  (K2 + staging; 2 rows + all features). 8 real layers (973 MB), G = 7 and 14, 100 runs, two passes in opposite
+  orders, the megakernel's split counter barrier, nondeterminism / timeout counts.
+- Run 1 (x read in place through coherent(device) half loads, like K2 but half activations): L0 (K2 layout) 64.8 ms
+  per 8 layers = 15 GB/s, twice, and L1 (one row per simdgroup) hung the GPU (kIOGPUCommandBufferCallbackErrorHang; the
+  process's later submissions are then "ignored"). The K2 probe rerun right after: p_spin G = 7 8.716 ms (111.6 GB/s),
+  so the phone was fine (raw perf/megakernels/k6-v5-k2-control-iphone-2026-12-14.jsonl). Lesson (same as direct_x):
+  in-place coherent x reads re-read x from the coherence point per row group; every ladder variant now stages x (as
+  the megakernel does), and the harness stops at the first GPU error.
+- Run 2, every variant staged (ms per 8 layers, G = 7 / 14, two passes agree within 0.02; 0 nondeterministic /
+  timeouts / errors; raw perf/megakernels/k6-v5-ladder-iphone-2026-12-14.jsonl): K2 in place 8.72 / 8.79 ->
+  L0 K2 layout + staging 9.60 / 9.64 (**staging +0.9 ms**) -> L1 one row / simdgroup 10.30 / 9.71 -> L2 SwiGLU pairs
+  10.29 / 9.70 -> L3 slice arithmetic 9.48 / 9.59 -> L4 rmsnorm 9.58 / 9.62 -> L5 + 2 barriers / layer 9.49 / 9.40;
+  2 / 4 rows per simdgroup 10.76 / 9.51 and 11.01 / 9.46. The megakernel's layers (~9.08 per 8) are already below every
+  staged probe row (its preload touches hide part of the bubble). The cost is the staging step itself: stage x, then a
+  threadgroup barrier before the first weight load, every phase, every group. Next: x read in place as FLOATS (K2's
+  coherent float4 loads, which ran at 111.6 GB/s where coherent half loads ran at 15 GB/s): F0 = K2 reproduced, then
+  4 / 2 / 1 rows per simdgroup with SwiGLU + rmsnorm + 6 phases.
+- Run 3 (x as floats read in place, ms per 8 layers, G = 7 / 14): F0 (= K2's layout) 64.8 / 33.7, 4 rows + all
+  features 222 / 103, 2 rows 264 / 124, slice rows 346 / 165: in-place reads are latency-bound per group in this
+  kernel (time halves from G = 7 to 14). Yet a verbatim copy of K2's GEMV + barrier in the same harness (K2copy):
+  8.715 / 8.782, as the K2 probe. So a code difference between F0 and K2's text, not the harness or the load type,
+  costs 7x. Bisecting toward F0 (K2MOD bits: % ACT store index, gbar helper, inline row loop).
+- Bisect (G = 7, ms per 8 layers): K2copy 8.72-8.74 (3 runs); + `% ACT` store index 8.73; + the gbar helper 8.72;
+  K2's GEMV inlined into the kernel's op loop (F0's row loop) 64.8; inlined with K2's block loop 64.8; inlined with
+  K2's addressing 64.8; inlined with both 64.8. So the same GEMV text is fast as a called function and 7x slower when
+  written inside the persistent op loop. 64.8 ms = ~150 us per 8-row block per simdgroup = 8 K iterations x 18 loads
+  x ~1 us: the loads look fully serialized (each coherent x load ordered behind the previous memory operations).
+  Testing: F0's loop calling K2's function (K2m72).
+- K2m72 (F0's row loop calling K2's function): 8.72 / 8.75 (2 runs) -> confirmed: written as a called function the
+  in-place GEMV runs at full bandwidth, inline it is 7x slower (a compiler effect on the A20; same arithmetic).
+- K2r1 (one row per simdgroup, x in place, function form): GPU hang. In-place x only works when one x load serves many
+  rows (K2: 8). The megakernel's bit-exact path (one slice row per simdgroup) therefore needs the staging.
+- Candidate (not bit-exact, tolerance tests as v4's lean rows): K2 layout for every GEMV, x as floats in place, the
+  rmsnorm scale per simdgroup from x in place (no threadgroup barrier), SwiGLU as 4 gate + 4 up rows: probe variants
+  KF / KF_x2 (+ 2 barriers per layer) vs K2m72 and the staged L5.
+- KF result (2 passes, ms per 8 layers, G = 7 / 14; raw perf/megakernels/k6-v5-ladder-bisect-iphone-2026-12-14.jsonl):
+  K2m72 8.75-8.76 / 8.79-8.82; **KF 8.74-8.76 / 8.79-8.82** (rmsnorm per simdgroup + SwiGLU pairs are free in this
+  form); KF_x2 (+ 2 barriers per layer) 8.96-8.97 / 9.02-9.03; staged L5 9.51-9.53 / 9.41-9.45. The in-place K2-layout
+  design is 0.39-0.55 ms per 8 layers faster than the staged design at the same features. The real megakernel took the
+  staged design from 9.41 to 9.08 per 8 layers (preload touches in the barrier / attention windows); the same tuning
+  on KF_x2 would land near 17.6 ms of layers per step vs the graph's ~17.87.
+- Decision: v5 = rework the megakernel's GEMV phases to the KF form (x as floats in place, 8 weight rows per
+  simdgroup in K2's lane map, written as called functions, rmsnorm scale per simdgroup, SwiGLU 4 + 4), keeping the
+  preload touches. Not bit-exact vs the graph (different reduction order): tolerance + greedy-golden tests as v4.
