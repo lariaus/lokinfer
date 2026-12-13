@@ -13,6 +13,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+# Mac-local (in-process lk::speech / Mac binaries, no remote graph): never run in a --device=iphone / serve run, where
+# it only duplicates Mac GPU work and, next to a parallel Mac suite, hit GPU timeouts (2026-12-12).
+pytestmark = pytest.mark.local_only
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 BIN = Path(os.environ.get("LOKINFER_BUILD_DIR", ROOT / "build")) / "lokinfer-transcribe"
