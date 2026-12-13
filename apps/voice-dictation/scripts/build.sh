@@ -8,8 +8,8 @@
 # This script never launches the app.
 #
 # Usage: scripts/build.sh [--no-install]
-#   SIGN_IDENTITY=<sha1 or name>  signing certificate (default "-": ad-hoc; set your Apple Development certificate's
-#                                 SHA-1 to keep permissions across rebuilds: security find-identity -v -p codesigning)
+#   SIGN_IDENTITY=<sha1 or name>  signing certificate (default: the first Apple Development certificate, else "-" = ad-hoc,
+#                                 which loses the Accessibility grant on every rebuild)
 #   LOKINFER_BUILD_DIR=<dir>      lokinfer's CMake build directory (default <repo>/build)
 set -euo pipefail
 
@@ -17,7 +17,12 @@ cd "$(dirname "$0")/.."
 APPDIR="$(pwd)"
 REPO="$(cd ../.. && pwd)"
 
-SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+# Default: the first Apple Development certificate in the keychain (a stable signature keeps the Accessibility /
+# Microphone grants across rebuilds; an ad-hoc signature changes on every build and macOS drops the grants), else ad-hoc.
+if [ -z "${SIGN_IDENTITY:-}" ]; then
+	SIGN_IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null | awk '/"Apple Development/ {print $2; exit}')
+	SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+fi
 BUNDLE_ID="org.lokinfer.LokiDictation"
 NAME="LokiDictation"
 INSTALL_DIR="$HOME/Applications"

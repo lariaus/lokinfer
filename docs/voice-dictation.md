@@ -32,6 +32,13 @@ Hugging Face checkpoint, the same as `lokinfer-transcribe`. `LOKI_DICTATION_MODE
   stays false until relaunch), so takes keep landing on the clipboard only. The log says
   `paste: no event-posting (Accessibility) permission` in that case and `paste: posted ⌘V to <app>` once it works.
 - **Storage:** takes are kept 3 days (starred: forever) in `~/Library/Application Support/LokiDictation/takes/`.
+- **Review export:** after the paste, every take longer than 60 s is also copied to
+  `~/i/ai-review-exp/entries/record<N>/`. N is the highest existing `record<N>` + 1. The folder holds `audio.m4a` and
+  `entry.json` only. The `entry.json` fields are: source id / createdAt (ms) / path / origin "LokiDictation", and
+  recorddb with name "LokiDictation <N>", the duration and a fixed howToReview
+  (`Sources/VoiceDictationCore/ReviewExporter.swift`). The export runs in the background and never blocks or changes
+  the paste. On failure it removes the partial folder and logs `review export failed: ...`; on success it logs
+  `review export: <folder>`.
 - **Log:** `~/Library/Logs/LokiDictation.log`.
 - **Self-test:** `open -n ~/Applications/LokiDictation.app --args --self-test-recorder` records 2 s and logs PASS / FAIL.
 
