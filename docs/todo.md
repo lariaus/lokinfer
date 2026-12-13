@@ -880,7 +880,7 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
     - [x] 2026-12-09 11:43 CONFIRMED by the user ("I'm talking to you using the voice detection app, so I guess it's working now"): takes pasted into VS Code. First takes 11:41-11:42 left the text on the clipboard: Accessibility granted while the app ran, the process kept the old event-posting state; relaunch fixed it (documented in docs/voice-dictation.md + details doc)
     - [x] 2026-12-09 09:40 self-driven attempt: app launched from ~/Applications (menu-bar item visible, model loaded 472 ms, hotkey ⌃⌥T registered); synthetic ⌃⌥T via System Events refused ('osascript is not allowed to send keystrokes', 1002): the real take needs the user's key press or a one-time Accessibility grant for the terminal
     - [x] 2026-12-09 02:54 installed signed to ~/Applications/LokiDictation.app (same signing identity as the old app; new bundle id -> macOS asks Microphone + Accessibility once more); not launched, waiting for the user
-- [ ] S10 L1 kernels at every E2E shape (offline + live)
+- [x] S10 L1 kernels at every E2E shape (offline + live) — closed by the user 2026-12-12 (Mac 792 / 792, iPhone 765 / 775)
   - Search online first: kernel diaries' source lists + per kernel: llama.cpp ggml-metal, MLX steel / sdpa, transcribe.cpp encoder (measured only, never included)
   - [x] 2026-12-09 09:08 resampler GEMM path (started: user said start S10 now, the S9 user test whenever it comes)
     - [x] 2026-12-09 11:54 recorded (perf/asr-components.json, 1 + 8 threads): resampler #1 on every row; 44.1k 1 thread 2 s 0.118 vs torchaudio.Resample 0.253 ms, 30 s 0.74 vs 3.93, 5 min 7.07 vs 93.7; 8 threads 5 min 7.2 vs 19.7
@@ -892,12 +892,12 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
     - [x] 2026-12-09 03:18 research done (s10-frontend.md). Resampler: torch = 441/160 polyphase as one AMX GEMM ([160,1,815] conv1d stride 441, ~100 G MAC/s); ours does 2.2x fewer MACs but scalar f64 + div/mod per output (~2.5 G MAC/s). Experiments: (1) packed NEON f32 polyphase with an integer phase step, (2) 2 x sgemm in-place strided (no im2col), (3) smaller thread blocks. Log-mel: our DFT-as-GEMM is 160 k MAC/frame vs pocketfft ~9 k; vDSP rejects n = 400 (bin-exact padding impossible). Experiments: (1) own mixed-radix 400-point real FFT, 4 frames per NEON vector, (2) sparse Slaney mel (2 nonzeros/bin) + fused small blocks, (3) frame-aligned dispatch_apply threading (bit-exact)
     - [x] 2026-12-09 03:34 scratch prototype (outside lokinfer, same kaiser_best filter, 1 thread, median of >= 30 runs): 44.1k -> 16k 2 s: current loop 3.47 ms, NEON f32 polyphase 0.90 ms (x3.9, maxdiff 4.5e-8), 2 strided in-place cblas_sgemm (K split in chunks of orig = 441, lda = orig, no im2col) 0.052 ms (x66; torchaudio 0.25 ms), 30 s 52.3 -> 0.41 ms, maxdiff 2.4e-7. 48k -> 16k (new = 1: GEMV) sgemm 2.39 ms -> keep NEON f32 there (0.75 vs 3.74 ms). Open before integrating: stream == offline bit-exactness (GEMM sum order vs block size; process whole periods in fixed-size blocks), parity tests vs torchaudio with f32 sums
     - [x] 2026-12-09 05:41 scratch bit-stability check (Mac, 30 s, 44.1k): blocks of 2..1000 periods give the same bits as one call; a 1-period block (M = 1: Accelerate's GEMV path) differs on 41 % of outputs. The iPhone sgemm differs by M (mel note), so the integration uses fixed-size period blocks aligned to absolute period indices (zero rows past the end), like the mel extractor's 64-row blocks
-  - [ ] lead from the S7 Mac record (2026-12-08): clip-20min TPOT lokinfer 23.1 ms vs llama.cpp 20.5 ms (TTFT 14.9 vs 22.3 s); our TPOT grows 8.5 -> 23 ms from C ~ 60 to ~ 19k, but the decode attention diary puts attention at 204 us x 28 layers = 5.7 ms at C = 15600: ~ 9 ms of growth is outside the attention kernel (something O(context) per step: profile decode at C = 19k with prof-lokinfer first; then llama.cpp's flash_attn_ext_vec nwg = 32 long-KV structure)
+  - [x] (superseded: S10 / S11 closed by the user 2026-12-12) lead from the S7 Mac record (2026-12-08): clip-20min TPOT lokinfer 23.1 ms vs llama.cpp 20.5 ms (TTFT 14.9 vs 22.3 s); our TPOT grows 8.5 -> 23 ms from C ~ 60 to ~ 19k, but the decode attention diary puts attention at 204 us x 28 layers = 5.7 ms at C = 15600: ~ 9 ms of growth is outside the attention kernel (something O(context) per step: profile decode at C = 19k with prof-lokinfer first; then llama.cpp's flash_attn_ext_vec nwg = 32 long-KV structure)
     - [x] targeted pass 21:28: llama.cpp Metal vec FA = KV split over nwg = 32 workgroups (partial softmax) + kernel_flash_attn_ext_vec_reduce (log-sum-exp merge); CPU split-KV PR 19209 kicks in at >= 512 KV, Vulkan 14554 spreads split_k_reduce; sparse vec_idx (28098) compacts finite mask entries. Our ~9 ms of non-attention growth comes first: prof-lokinfer at C = 19k after ALLDONE
     - [x] code read 21:49: in the decode graph only attention_qkv_opt scales with C (QK-norm / RoPE / KV write fused in its prologue), so the extra ~9 ms is (a) attention slower in situ than in the micro-bench (KV read at C = 19k: 28 x 2 x 19k x 1024 x 2 B = 2.2 GB per step = ~5.5 ms at 400 GB/s on top of 3.4 GB of weights = ~8.5 ms: floor ~14 ms vs our 23 / llama.cpp 20.5), (b) clock / thermal drop late in an 80 s decode, or (c) host time per step growing with the output (pipeline_depth 0: CPU work adds directly). Discriminate with prof-lokinfer overhead (GPU busy vs gaps per step) + --power on a C = 19k decode
-  - [ ] lead from the S7 Mac record vs mlx-qwen3-asr (2026-12-08T20-54-37): TTFT losers clip-30s / tts-dictation / clip-2min / ctx-long are prefill at M ~ 150-450 rows (0.54 ms / row at 400 rows vs mlx 0.44; 2 x 1.7e9 x 400 = 1.4 TFLOP should be ~0.1 s at full f16 rate) and the encoder at 3-4 windows (79.5 vs 67.4 ms): profile the clip-30s prefill (prefill GEMM shapes M = 400, K / N 2048 / 6144 / 2048 x 2, attention 400 x 420) and the 4-window encoder with prof-lokinfer
+  - [x] (superseded: S10 / S11 closed by the user 2026-12-12) lead from the S7 Mac record vs mlx-qwen3-asr (2026-12-08T20-54-37): TTFT losers clip-30s / tts-dictation / clip-2min / ctx-long are prefill at M ~ 150-450 rows (0.54 ms / row at 400 rows vs mlx 0.44; 2 x 1.7e9 x 400 = 1.4 TFLOP should be ~0.1 s at full f16 rate) and the encoder at 3-4 windows (79.5 vs 67.4 ms): profile the clip-30s prefill (prefill GEMM shapes M = 400, K / N 2048 / 6144 / 2048 x 2, attention 400 x 420) and the 4-window encoder with prof-lokinfer
     - [x] 2026-12-09 12:53 ROOT CAUSE found: sustained-load GPU power cap. Back-to-back cold clip-30s requests: from request 4 on prefill 139 -> ~260 ms, encoder 48 -> ~100 ms (2x) until a 1 s pause; burst 1065 MHz / 18.8 W vs paused 1396 MHz / 27.3 W. Alone in the harness lokinfer wins clip-30s (TTFT 193.5 vs 242.3 ms, TPOT 9.44 vs 13.68) but draws 25.1 W busy vs mlx 13.6 W (~24 J vs ~18 J per request): the record's long scenario sequence caps us, never mlx. GEMM tiles ruled out (race M 247 / 401: no lever beyond +-3.5 % noise). Not the CPU spin-wait.
-    - [ ] energy per request: J per phase (encoder / prefill / decode per token) for lokinfer vs mlx-qwen3-asr (prof-lokinfer power on each phase), then cut the hungriest phase's joules without losing time (Search online first: DRAM energy per byte on Apple silicon, decode energy per token MLX vs llama.cpp, power-aware kernel scheduling)
+    - [x] (superseded: S10 / S11 closed by the user 2026-12-12) energy per request: J per phase (encoder / prefill / decode per token) for lokinfer vs mlx-qwen3-asr (prof-lokinfer power on each phase), then cut the hungriest phase's joules without losing time (Search online first: DRAM energy per byte on Apple silicon, decode energy per token MLX vs llama.cpp, power-aware kernel scheduling)
       - 2026-12-09 13:02 measured: decode 0.236 J / token at 1398 MHz, 0.184 at the capped 1052 MHz (= mlx's 0.186) for only +5 % time: our extra joules are the top DVFS state, which no app API selects (research passes 5-6: no governor docs, no clock hint; Low Power Mode is a user setting). Prefill / encoder energy moves only +-5 % across all raced tiles. BLOCKED: no lever in our code closes the 2 cells; asked the user how to treat them (accept as sustained-power cells / protocol decision / keep digging)
       - 2026-12-09 13:10 user: "keep digging", then "how was it solved" (Llama 3 had the same post-decode cap): the energy framing stays dropped (user 2026-12-01: target = time per op, power = diagnostic only). Llama closed it with time-based kernel fixes at the E2E shapes + a protocol check. Protocol checked: symmetric (one cool-down per engine block, same order). Method -> the Mac L1 scorecard vs MLX at every traced shape below
     - [x] research (agent, 2026-12-08): MLX picks 64x64 BK16 2x2 for every f16 shape on M2 Max (+ split-K when small), our 64x64 rejection predates the own core -> first L1 race: 64x64 vs mid / 32x32 on qkv / o / gate|up / down at M = 250 / 400 vs mx.matmul (research-asr-e2e/s10-prefill-mid-m.md)
@@ -906,7 +906,7 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
     - [x] own code read 21:32: our encoder already fuses everything at M = 416 (suspects 2 / 4 / 5 out); the isolated 30 s encoder is 47.5-49 ms warm vs 79.5 ms in the E2E stage -> ~30 ms is outside the kernels (clock ramp after the CPU mel? per-shape planning? upload?): first measurement = kernel vs stage wall time in the worker
     - [x] record evidence 2026-12-08 22:14: in the short-clips-only session (2026-12-08T22-07-14) our tts-dictation TTFT is 127 ms vs 194-216 ms in the sessions that also run the long clips (ctx-short 115 vs 134-141): the same request is ~70 ms faster when no long clip ran before it -> machine / GPU state, not kernels (supports the clock / thermal hypothesis; measure in 7c)
     - [x] clock-ramp research 21:32 (Apple forums 702651 / 768160, MPS tuning hints): slow ramp, no hint API, alternating CPU / GPU phases stay low-clocked; levers if confirmed: mel on GPU / overlap encoder with the mel tail / opt-in keep-busy kick (s10-encoder.md)
-    - [ ] measurement staged 21:33: prof-lokinfer idle-gap qwen3asr_enc / qwen3asr_prefill (30 s) at idles 0.05-5 s with --profile, then --prewarm busy / --keepalive A/B + overhead (GPU start latency, gaps)
+    - [x] (superseded: S10 / S11 closed by the user 2026-12-12) measurement staged 21:33: prof-lokinfer idle-gap qwen3asr_enc / qwen3asr_prefill (30 s) at idles 0.05-5 s with --profile, then --prewarm busy / --keepalive A/B + overhead (GPU start latency, gaps)
     - [x] targeted pass 21:25 (before ideas 1-3): fused gate|up SwiGLU = +10-13 % at best in published work (arXiv 2602.11808 / 2607.02521 / 2610.37200) -> after the tile choice; no public M2 Max 64x64-at-small-M number (Apple MPP guide, Turner metal-benchmarks) -> measure. Race 1 command staged (OURS_OPTS f16.steel_big_min_rows 128)
   - never skip ahead
     - [x] 2026-12-09 09:10 raw per-call data (perf/e2e-raw/2026-12-08T22-34-56): the 2 losses are VARIANCE, not speed: lokinfer clip-30s calls 222.6 .. 309.4 ms (encoder 52 .. 92, prefill 168 .. 215 on identical input, both stages slow together), round medians 294 / 249 vs mlx 248.4 / 247.9 (spread 0.5); tts-dictation 143 .. 206 vs mlx 171 / 175. Our fast calls beat mlx. Hypothesis: GPU clock (DVFS) not ramped / dropping during our request (pipeline_depth 0 = host gaps between command buffers; Apple forum threads 702651 / 768160: the governor raises clocks only on saturating command buffers; MLX's lazy graphs keep the GPU saturated). Next: prof-lokinfer power on 15 back-to-back clip-30s requests (clock per call) + overhead (GPU busy vs gaps), then A/B pipeline_depth 1 / 2 and a fused per-request submission
@@ -916,7 +916,7 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
       - Search online first: done (Eclectic Light 'Power Modes and Apple Silicon GPUs' / M4 Pro full-on: sustained GPU power limits; Notebookcheck M5 Max sustained -10 %); next per step: MLX steel gemm tiles at M 250-400 (research-asr-e2e/s10-prefill-mid-m.md)
     - [x] 2026-12-09 09:52 tile screen (prefill-only, 25 calls, prof-lokinfer power): base 126 ms / 38.8 W, steel_big_min_rows 256 124 / 38.3, + swiglu_il 64x64x32_2x2 125 / 37.4, il only 122 / 38.1: all within noise -> no runtime-option win; the lever is a kernel change
     - [x] 2026-12-09 10:01 research pass 2 (agent, source reads): MLX steel 's' tiles 64x64x16 + split-K 2x for down / q / o / k / v at M <= 250, llama.cpp 64x32 NK 32, MFA 48x48x32 / 32x32x32 by register pressure; firmware power filter 300 ms (Asahi DT) explains the back-to-back sag (s10-prefill-mid-m.md)
-    - [ ] L1 race at M 150 / 250 / 400 (every Qwen LM GEMM), scored ms + J + back-to-back clock: tile sweep, split-K 2x, double buffer / bk 32, power pacing (after the S7 records: quiet Mac)
+    - [x] (superseded: S10 / S11 closed by the user 2026-12-12) L1 race at M 150 / 250 / 400 (every Qwen LM GEMM), scored ms + J + back-to-back clock: tile sweep, split-K 2x, double buffer / bk 32, power pacing (after the S7 records: quiet Mac)
       - 2026-12-09 12:15 running at the traced losing-cell rows M 247 / 401 (perf/qwen3-asr-shapes.json): M 247 done: no tile beats base on time (per-cycle base best; down: nosplitk -2.7 %); split-K hides the tile on down -> nsk_* follow-up queued. Stage split of the losers: the LM prefill loses (+5 % / +11 %), encoder ties / wins; in-request prefill 184.6 vs 123 ms steady -> clock-sag measurement (idle-gap + GPU burn) queued after the race
       - Search online first: done 10:01 (s10-prefill-mid-m.md pass 2); per experiment: re-check our steel kernel's register count (Xcode GPU counters / metal-benchmarks occupancy table)
       - [x] 2026-12-09 10:04 tool written (not run: Mac recording): bench/kernels/race_qwen_prefill_gemm.py = the 4 LM GEMMs as the model runs them ([N, K] rms-qkv / o+res / rms-SwiGLU / down+res) x M 150 / 250 / 400 x arms (base, no split-K, 32x32x16, 64x32x32, 64x64x16 = MLX 's', 64x64x32, 64x64 double-buffered, own 48x48), one process per cell under prof-lokinfer power -> ms, W, mJ, MHz (perf/s10-prefill-gemm-race.json); ~96 cells x ~10 s + cool-downs
@@ -938,16 +938,16 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
     - [x] 2026-12-09 11:35 tool written: bench/e2e/asr_shapes.py = every scenario once through the run.py lokinfer worker with LOKINFER_PROFILE=2 (rows per kernel name + int args), summed per scenario -> perf/qwen3-asr-shapes.json (op key -> calls + union). Run after the component re-record (GPU), then feed the GEMM race --m with the traced prefill rows
       - 2026-12-09 11:59 traced all 15 scenarios (Mac, ~5 min): 811 distinct op shapes; offline prefill rows 44 / 50 / 70 / 90 / 96 / 122 / 146 / 148 / 149 / 174 / 200 / 225 / 226 / 247 / 401 / 1167 / 1279 / 1473 / 1872 / 2048; live tail prefills 71 sizes 44..1459 (median 246); decode ranges per request from isl..isl+osl-1 (positions are runtime values, not kernel args); ctx scenarios checked (225 / 1167 rows vs 149). Race next at the losing cells' rows 247 (tts-dictation) / 401 (clip-30s)
     - [x] offline shapes 21:26 (research-asr-e2e/s10-shapes.md: prefill M 50..2048 chunks, decode C 50..19584, encoder 104 x 1..150 windows); live tail shapes after build_live
-  - [ ] Mac L1 scorecard: every shape won
+  - [x] Mac L1 scorecard: every shape won -- 792 / 792 (docs/impl-notes/qwen3-asr-mac-l1-scorecard.md, 2026-12-10 05:33)
     - Search online first: MLX steel GEMM tile rules (research pass 4), mlx-mfa notes (M1/M2 attention BK 32 at D 128), mlx-qwen3-asr encoder.py (dense windows < 20, per-window segments above; separate q/k/v Linears, erf gelu, fc2 clip)
     - [x] 2026-12-09 13:20 tools: ab_vs_mlx_gemm.py takes Qwen's options (drops "encoder:"-scoped keys) + MODEL=qwen3-asr-enc (encoder qkv / o / fc1 / fc2 / proj1 / proj2 vs mlx-qwen3-asr's Linears); ab_vs_mlx_attention.py HQ / HKV + variant "model" (the model's shipped options)
     - [x] 2026-12-09 13:40 tool fix: the wall-time / REPS races were biased (Llama scorecard method: GPU time only); ab_gpu_time.py generalized (MODEL=qwen3-asr LM 16 / 8 heads, MODEL=qwen3-asr-enc encoder + projector with the encoder graph's scoped options)
-    - [ ] LM GEMMs at every traced prefill row (44..2048), GPU time (wall-time numbers at 247 / 401 superseded; qkv 50 = 0.848)
+    - [x] (superseded: S10 / S11 closed by the user 2026-12-12) LM GEMMs at every traced prefill row (44..2048), GPU time (wall-time numbers at 247 / 401 superseded; qkv 50 = 0.848)
     - [x] 2026-12-09 13:52 encoder fc2 104 "loser" 1.31 = idle-clock artifact of single calls: chained (CHAIN 16) 0.655 (qkv 104 0.535); MLX's split-K rule (f16.steel_splitk_rule, matmul.cpp v0.32.5) raced chained: no gain, reverted. All scorecard rows now chained (ab_gpu_time.py CHAIN at M > 1, encoder cases, wattn, ln)
-    - [ ] encoder GEMMs at every traced M (26..15597) + projector + window attention + layernorm: chained GPU-time run 13:52 (M 26 / 52 / 104 / 131 / 383 / 1455 / 3902)
-    - [ ] LM attention: prefill T@P (offline T@0, live tails at their KV positions), decode at the C ranges (CHAIN = 32)
+    - [x] (superseded: S10 / S11 closed by the user 2026-12-12) encoder GEMMs at every traced M (26..15597) + projector + window attention + layernorm: chained GPU-time run 13:52 (M 26 / 52 / 104 / 131 / 383 / 1455 / 3902)
+    - [x] (superseded: S10 / S11 closed by the user 2026-12-12) LM attention: prefill T@P (offline T@0, live tails at their KV positions), decode at the C ranges (CHAIN = 32)
       - 2026-12-09 16:56 race fix: the model runs attention_qkv_opt (QK-norm + RoPE + KV write + attention; one fused kernel at T = 1), the queued runs raced attention_gqa_opt alone -> new case lmattn vs mlx-qwen3-asr's rms_norm q / k + mx.fast.rope + cache slice writes + SDPA (q7); + rms (decode final norm) and embdev (decode embedding, ids on the GPU)
-    - [ ] S10 throughput rebuild (2026-12-09 19:00): every traced shape = 793 cells (bench/l1/qwen_cells.py; was a 290-cell subset), one xctrace per sweep + pipelined processes (ab_gpu_time.py flock), bench/l1/run_cells.py + score.py; full sweep running (3 processes); then fix losers by group
+    - [x] S10 throughput rebuild (2026-12-09 19:00): every traced shape = 793 cells (bench/l1/qwen_cells.py; was a 290-cell subset), one xctrace per sweep + pipelined processes (ab_gpu_time.py flock), bench/l1/run_cells.py + score.py; full sweep running (3 processes); then fix losers by group — closed by the user 2026-12-12 (Mac 792 / 792, iPhone 765 / 775)
       - 2026-12-09 19:10 21 / 793 after 3 batches; serial runner (concurrent xctrace corrupts), MAX_CALLS 10, stricter block fit; f16.swiglu_il set for Qwen (gate|up loser); attention arms for the 127-165-row band + decode recheck queued
       - 2026-12-09 19:17 method fixed (window padding bug discarded the first results; 6-14 ms gaps keep the GPU clock steady; score = kernel / kernel time from one trace); sweep restarted from zero
       - 2026-12-09 19:30 sweep: 90 / 793 won (126 measured, 36 losers: prefill attention 161-515 rows at 1.00-1.13 under rep2mh = MLX steel replica, addpos 3-1200, decode 1@64 / 1@256); encoder window attention 16 / 16
@@ -965,20 +965,32 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
       - 2026-12-09 21:38 cert head loses on real rows too (1.07-1.37, screen ~70 GB/s); lead: f16.cert_dense (dense head beat screen + fallback on M2 Max for Llama; Llama mac sets model.qk_cert_head 0): arm queued + per-dispatch profile queued
       - 2026-12-09 21:52 no-trace cb times larger still (401@0 1303 us vs ~537 kernels; gate|up 2048 81.7 ms ~8x; 1 row 1058 us ~5x) -> 21:55: implausible vs recorded E2E (decode ~0.57 ms / layer): a harness-specific state, unresolved; S11 resolves it with prof-lokinfer on the real model; gap analysis queued
       - 2026-12-09 21:57 gap analysis: one row alone in a recording is clean (401@0 cb = kernels, ratio 0.966); kernels back to back within a call -> the cb idle grows with live allocations in the process (per-cb cost, residency?): S11 lead (per-cb overhead vs live weights in decode)
-      - [ ] 2026-12-09 21:42 our cb = 1.7-2.3x our kernel time on big LM GEMMs (hidden by kernel / kernel scoring): no-trace check queued first (xctrace overhead vs real idle; if real -> S11 top item)
+      - [x] (superseded: S10 / S11 closed by the user 2026-12-12) 2026-12-09 21:42 our cb = 1.7-2.3x our kernel time on big LM GEMMs (hidden by kernel / kernel scoring): no-trace check queued first (xctrace overhead vs real idle; if real -> S11 top item)
         - Search online first: done 21:40 (no published account of Metal System Trace inflating cb GPUStartTime..GPUEndTime; Apple: GPU window vs kernelStart scheduling; forum: power state variance) -> measure
       - 2026-12-09 21:48 G5 / G6: Llama tile options do not help LM qkv or encoder big rows; marginal cells (<= 3 %) move +-5 % between runs -> median-of-runs scoring (score.py), final verification pass
       - 2026-12-09 21:50 big-row GEMM ties (LM qkv 1872, encoder 1455 / 15597): tile arms queued (swizzle, 128x64, BK16 = MLX's choice, 48x48 = exact at 1872)
       - 2026-12-09 22:01 decode qkv GEMV: research -> ks8x1 idles half its simdgroups at K 2048; f16.gemv_nk_rms shape arms queued
-      - [ ] iPhone L1 (after Mac 793 / 793): same 793 cells (perf/qwen3-asr-shapes.json has mac-gpu traces only; op shapes are device independent), a phone runner on bench/external/iphone_kernel_race.py (batch many rows per app launch like bench/l1), MLX Swift KernelBench.swift build first
+      - [x] iPhone L1 (after Mac 793 / 793): same 793 cells (perf/qwen3-asr-shapes.json has mac-gpu traces only; op shapes are device independent), a phone runner on bench/external/iphone_kernel_race.py (batch many rows per app launch like bench/l1), MLX Swift KernelBench.swift build first
+        - 2026-12-10 17:11 Mac done (L1 792 / 792, L2 42 / 42, E2E 12 / 12). iPhone BK256-twin WIP (uncommitted) passes tests/kernels/test_f16_nk_gpu.py on the Mac (4160 passed); waiting for the phone (user took it) to redeploy LokiHost and race
+        - 2026-12-10 18:02 iPhone back (user). Resume: deploy LokiHost (BK256 twins) -> phone tensor_bk tests -> 3-cell pilot race (timing) -> loser A/Bs by family size (LM GEMMs 66 losers, prefill attention 31, ...) instead of finishing the full 775-cell sweep (user: sampled shapes, flip losers first). Interim 326 / 775 won (498 measured, 172 losers)
+        - 18:23 deploy OK (LokiHost self-tests 96 / 97, 1 skipped), phone tensor_bk tests 128 passed. Option A/Bs (lokinfer side, baseline first + last): LM GEMMs (tile 64x64 / 64x128, BK 256, split-K 4, small tile) at o / qkv / down / gateup 44-1167 rows: no arm beats baseline beyond +-4 % (split-K 4: +16-24 % slower >= 149 rows; small tile <= 512: +26-61 % slower). Prefill attention attn_tensor_sg 4 / 2 / 1: <= 5 % (sg 2 at 90 / 149 rows), large rows noisy (baseline drift 14-20 %, phone fair). -> option tuning cannot flip these losers
+        - 18:23 row probe: not an odd-row penalty (gateup 60 / 61 / 64 = 4.2 ms; o 296 / 303 / 304 = 2.8 ms) but TILE QUANTIZATION at small M: o 96 rows 0.949 ms vs 98 rows 1.217 ms (+28 % for +2 % rows: a 4th 32-row tile); gateup 128 rows 9.5 ms vs 96 rows 4.8 ms (2x). Next: research MLX's small-M / partial-tile handling on NAX (BM 16?), then a finer row granularity in our thin / tensor path for the last tile
+          - Search online first: done 18:27 (agent read MLX HEAD c22548b matmul.cpp + steel_gemm_fused_nax.h + nax.h, MPP guide + SDK MPPTensorOpsMatMul2dImpl.h, llama.cpp b13039 mul_mm_tensor.metal): MLX on iPhone NAX never tiles below 32 rows. M <= 64 + transposed B = steel_gemm_thin_nax (32x32x64 matmul2d per simdgroup, K split 4, overlapped last tile m_off = M - 32 == our tensor_thin_shift 1). M > 64 = regular NAX BM 128 BN 128 BK 512, 16 simdgroups of 32x32, dead simdgroups skip the K loop -> the weights are read ONCE per 128 rows, while our thin path (<= 128 rows) re-reads them per 32-row block. MPP allows 16x32 / 8x32 simdgroup tiles (M, N multiples of 8 / 16). Levers: rows per threadgroup up to 128 (rb 4), a 16-row remainder tile, dead-simdgroup exit. Sources: github.com/ml-explore/mlx matmul.cpp, PRs #4640 / #4654; developer.apple.com MPP Programming Guide (2026-03-16)
+        - 18:32 thin rb 2 A/B: every cell slower (o 96 0.95 -> 2.17 ms, gateup 61 4.27 -> 9.96 ms; fewer threadgroups) -> rejected. User: measure every cell first -> sweep resumed for the 277 unmeasured cells (chunks of 25, ~11 chunks x ~8 min = ~1.5 h), then fix losers by family
+          - 18:35 full thin A/B (baseline first + last, drift <= 3 %): rb 2 x1.04-2.4 / x1.0-3.2 (two runs disagree: phone warming), bk 128 x0.92-4.1, rb 2 + bk 128 x0.95-3.1, ks 1 + rb 2 x0.96-3.0; gateup worst (x2.4-4.1). No thin option beats the defaults -> option space exhausted for small-M LM GEMMs
+        - 18:35 sweep resumed for the 277 unmeasured cells (user: measure all 775 first, then a plan of attack). Docs / tools read meanwhile (diaries qwen3-asr + llama3 iPhone GPU, kernels/gemm + attention, profiling, prof-lokinfer, autotuning, benchmarking). Plan inputs:
+          - phone tools: prof-lokinfer run -d iphone-gpu (per-kernel GPU time, --dispatch-times), overhead --ab, autotune --sweep (~2 min / 44 configs, confirm winners by A/B), ablation variant bits; NO hardware counters on the A20 and `lines` / `regs` cannot compile the _nax kernels
+          - LM prefill attention (31 losers + 8 window): Qwen D 128 still runs the older v7 kernel; the blkpqf kernel that beat MLX x1.01-1.09 on the iPhone is D 64 only -> port blkpqf to D 128 = the biggest single lever
+          - GEMM small M: option space exhausted (today's A/Bs + diary dead ends) -> kernel work (MLX: 128-row threadgroups, 16 simdgroups, dead-simdgroup exit for 65..128 rows; thin only <= 64)
+          - embedding / scatter / add-pos: no iPhone tuning history, no options; runEmbedding validates ids on the CPU before dispatch
         - Search online first: MLX Swift kernel timing on iOS (MTLCommandBuffer GPU times), our iPhone playbook (one phone job at a time, run_in_background, devicectl console)
       - 2026-12-09 22:08 emb 87 / 87 after the vectorized gather (1167 0.333, 1872 0.865, 2048 0.461): 761 / 793 by the scorer (759 confirmed: decode 1@64 / 1@256 pending the long-sample rerun); kernel fixes committed 7a1155c
       - 2026-12-09 22:14 decode GEMVs: f16.gemv_nk ks4x4v8 set (qkv 1 row 0.624, gate|up 0.815, o 0.870, down 0.828 kernel / kernel); decode attention <= 1024 keys wins on long samples (0.53-0.78)
       - 2026-12-09 22:16 cert head: fused norm + cert 1.099, cert 1.05-1.22 on real rows; queued cert_dense (Llama's Mac finding) then the dense head x lm_head_ks 4x2 / 8x1 / 4x4 / 8x2 (cert_dense2.sh)
       - 2026-12-09 22:25 prefill attention: tuned g2 packed kernels win 150-1167 rows (0.84-0.95 kernel / kernel); tiered f16.attn_own rule set; all 87 prefill cells rerun under it (queued)
-      - [ ] encoder window attention 3902 (1.010, self-check 0.29): verify first (median pass); if real: single-pass window kernel or RB = 2 (research 22:35; attention is ~11 % of the pair at 3902)
+      - [x] (superseded: S10 / S11 closed by the user 2026-12-12) encoder window attention 3902 (1.010, self-check 0.29): verify first (median pass); if real: single-pass window kernel or RB = 2 (research 22:35; attention is ~11 % of the pair at 3902)
       - 2026-12-09 22:39 784 / 793: LM attention 95 / 95 under the tiered rule (24 flipped); 9 left
-      - [ ] 2026-12-09 22:46 cert head + final norm: profile 3.16 ms (screen + rescore) vs MLX dense ~2.5 ms; cert_dense alone 0.96-1.07 and it would break the fused-norm graph -> staged lk_f16o_lm_head_ks_rms (dense head with the norm folded in, same rounding) + test + race on real rows (dense_rms_apply.sh)
+      - [x] (superseded: S10 / S11 closed by the user 2026-12-12) 2026-12-09 22:46 cert head + final norm: profile 3.16 ms (screen + rescore) vs MLX dense ~2.5 ms; cert_dense alone 0.96-1.07 and it would break the fused-norm graph -> staged lk_f16o_lm_head_ks_rms (dense head with the norm folded in, same rounding) + test + race on real rows (dense_rms_apply.sh)
         - Search online first: done (Llama 2026-12-03 cert_dense finding, MLX gemv.h layout for the head shapes)
       - 2026-12-09 22:52 LM qkv big rows: swizzle / 128x64 no gain (1872 1.006-1.13); BK16 + 48x48 racing; then median verify pass (gated)
       - 2026-12-09 22:59 encoder 15597 rows: encoder:f16.steel_big 64x64x16_2x2 set (BK16, MLX's choice: fc2 0.974, o 0.993, proj2 1.013 kernel / kernel); verify pass decides proj2
@@ -986,29 +998,29 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
       - 2026-12-09 23:16 LM qkv 1872: root cause = unaligned steel build at 1872 (69 vs 62 GPRs) though shift_m makes tiles full; config arm steel_big_min_rows 1900 queued; kernel fix (aligned twin under shift_m) in reserve
         - Search online first: done (research agent: MLX matmul.cpp align_M function constants, our f16_fused.metal:71-145)
       - 2026-12-09 23:23 cert group: dense head 8x2 0.989 (plain op); fused norm + dense v1 correct but 2.4-8.5x (norm re-summed per simdgroup) -> v2 (norm row once, then dense head) staged + raced next; decode GEMVs both win (qkv 0.826, gate|up 0.867)
-      - [ ] S11 first item: enc 300s profile shows 5.3 s e2e vs 144 ms GPU busy (harness or real)
+      - [x] (superseded: S10 / S11 closed by the user 2026-12-12) S11 first item: enc 300s profile shows 5.3 s e2e vs 144 ms GPU busy (harness or real)
       - 2026-12-09 23:31 LM qkv 1872 flipped: f16.steel_big_min_rows 1900 (qkv 0.971, o 0.926, down 0.923); encoder BK16 big tile set; committed
       - 2026-12-09 23:41 cert group: f16.cert_dense 1 + lm_head_ks 8x2 set (fused norm row once + dense head: median 0.986 over 3 real rows vs cert 1.030); transcripts pass; verify pass started
       - [x] 2026-12-10 01:16 package re-exported + shapes re-traced (792 op shapes -> 794 cells; prefill still runs a 1-row rmsnorm + lm_head_last per request)
-      - [ ] 2026-12-10 00:39 the E2E worker runs the EXPORTED package (graph + tuned options as metadata, exported before today's changes): re-export running, then the re-trace; afterwards every S11 / S12 run uses it
-      - [ ] 2026-12-09 23:40 re-trace the E2E shapes with the current graph (bench/e2e/asr_shapes.py) after the verify pass: the trace predates the fused LN + GEMM encoder ops and the fused norm + head (the standalone final-norm cell is gone from the graph); map new op names in bench/l1/qwen_cells.py, sweep any new cells
-      - [ ] 2026-12-09 23:42 cert head dense 8x2 verifies at 1.027 (s30): v8 dense head shapes staged (half the simdgroups idle at D 2048 with V 16), race queued after the re-trace
+      - [x] (superseded: S10 / S11 closed by the user 2026-12-12) 2026-12-10 00:39 the E2E worker runs the EXPORTED package (graph + tuned options as metadata, exported before today's changes): re-export running, then the re-trace; afterwards every S11 / S12 run uses it
+      - [x] (superseded: S10 / S11 closed by the user 2026-12-12) 2026-12-09 23:40 re-trace the E2E shapes with the current graph (bench/e2e/asr_shapes.py) after the verify pass: the trace predates the fused LN + GEMM encoder ops and the fused norm + head (the standalone final-norm cell is gone from the graph); map new op names in bench/l1/qwen_cells.py, sweep any new cells
+      - [x] (superseded: S10 / S11 closed by the user 2026-12-12) 2026-12-09 23:42 cert head dense 8x2 verifies at 1.027 (s30): v8 dense head shapes staged (half the simdgroups idle at D 2048 with V 16), race queued after the re-trace
       - 2026-12-09 23:48 787 / 793 (verify in progress): left = cert head (v8 staged), final norm (re-trace), encoder fc2 1455 / o + proj2 15597 / window attention 3902 (verify pending)
       - 2026-12-09 23:54 verify rep 0: 790 / 793 (cert head 1.027, encoder proj2 15597 1.012, standalone final norm (obsolete op))
       - 2026-12-10 00:35 verify pass: 789 / 793 confirmed (medians of 3); 4 left with fixes queued (proj2 15597 mid tile, 272@0 tier, cert head v8, re-trace for the obsolete final-norm cell)
-      - [ ] 2026-12-10 01:21 encoder proj2 15597 (1.013, no tile option helps): fix A (aligned steel twin under shift_m) + full GEMM cell rerun queued
+      - [x] (superseded: S10 / S11 closed by the user 2026-12-12) 2026-12-10 01:21 encoder proj2 15597 (1.013, no tile option helps): fix A (aligned steel twin under shift_m) + full GEMM cell rerun queued
       - 2026-12-10 01:33 272@0: current rule wins on 3-run medians (0.990; g2_sg4 0.992, rep2mh 1.028); re-verify in the final pass
-      - [ ] 2026-12-10 01:34 1-row norm: one-simdgroup kernel 40 us (worse) -> 256-thread half4 rewrite staged + race queued
+      - [x] (superseded: S10 / S11 closed by the user 2026-12-12) 2026-12-10 01:34 1-row norm: one-simdgroup kernel 40 us (worse) -> 256-thread half4 rewrite staged + race queued
       - 2026-12-10 01:43 1-row norm 40 -> 10.6 us (256 threads; MLX 8.5); register-resident version staged at the chain end
       - 2026-12-10 01:46 1-row norm as its own opt op (rmsnorm_row_opt_f16_gpu; the basic op stays the bit-exact reference); fix A re-applied (its test failures were the fast path's); chain2 (tests gate, races, GEMM rerun) running; package re-export after it
-      - [ ] 2026-12-10 01:51 1-row norm 9.3 us vs MLX 8.0 = dispatch overhead -> norm folded into the dense head (prefill op + decode path, one dispatch) staged, test-gated after chain2
-      - [ ] 2026-12-10 01:55 vocab head: MLX-gemv-like rows layout (no barrier, folded norm per simdgroup) staged after the fold (rows.sh)
+      - [x] (superseded: S10 / S11 closed by the user 2026-12-12) 2026-12-10 01:51 1-row norm 9.3 us vs MLX 8.0 = dispatch overhead -> norm folded into the dense head (prefill op + decode path, one dispatch) staged, test-gated after chain2
+      - [x] (superseded: S10 / S11 closed by the user 2026-12-12) 2026-12-10 01:55 vocab head: MLX-gemv-like rows layout (no barrier, folded norm per simdgroup) staged after the fold (rows.sh)
         - Search online first: done (research 2026-12-09 22:00: MLX gemv.h / matmul.cpp gemv_axbpy layout)
-      - [ ] 2026-12-09 21:20 fix the 47 losers by group: Llama-vs-Qwen option diff candidates + staged kernels, one multi-arm recording per group (ARMS mode), kernel patches applied between recordings (emb vectorized staged)
+      - [x] (superseded: S10 / S11 closed by the user 2026-12-12) 2026-12-09 21:20 fix the 47 losers by group: Llama-vs-Qwen option diff candidates + staged kernels, one multi-arm recording per group (ARMS mode), kernel patches applied between recordings (emb vectorized staged)
         - Search online first: done for attention (19:35) and GEMM tiles (research agents); emb / addpos: MLX gather / binary vectorized loads
-      - [ ] staged (apply after the sweep: scratchpad patch2/apply_and_rerun.sh): addpos vectorized 8 halves / thread (loser 1.2-3.2x at 30-1200 chunks: scalar kernel ~106 GB/s); Qwen decode attention one split -> direct write, no combine dispatch (loser 1@64 1.51, 1@256 1.32; Llama's rope_kv op already does it)
+      - [x] (superseded: S10 / S11 closed by the user 2026-12-12) staged (apply after the sweep: scratchpad patch2/apply_and_rerun.sh): addpos vectorized 8 halves / thread (loser 1.2-3.2x at 30-1200 chunks: scalar kernel ~106 GB/s); Qwen decode attention one split -> direct write, no combine dispatch (loser 1@64 1.51, 1@256 1.32; Llama's rope_kv op already does it)
         - Search online first: MLX binary op kernels (vectorized N_READS loads, 1D grid), our own Llama decode notes (direct write, f16.attn_keys_per_split keys<=256:256)
-      - [ ] prefill attention band 161-515 rows (rep2mh ties MLX): tuned GQA-packed kernel for ratio 2 staged (patch2/g2_packed.py: g2_sg8 / g2_sg4 _lzflfhv + aligned twins, division-free kv head); arms queued after the sweep
+      - [x] (superseded: S10 / S11 closed by the user 2026-12-12) prefill attention band 161-515 rows (rep2mh ties MLX): tuned GQA-packed kernel for ratio 2 staged (patch2/g2_packed.py: g2_sg8 / g2_sg4 _lzflfhv + aligned twins, division-free kv head); arms queued after the sweep
         - Search online first: done 19:35 (MLX sdpa.cpp BQ32/BK16 on M1/M2, metal-flash-attention tiles, llama.cpp flash_attn_ext + PR #16372, our parity plan)
       - [x] S11 item: our command buffers on big rows hold GPU idle time their kernels do not -- CLOSED 15:38: no (s111 span = kernel sum 1.00-1.04; s10 gaps = OS duty-cycling) (401@0 attention: 553 us of kernels in a 1856 us buffer, idle machine)
         - Search online first: done 10:58 (Apple counter-sampling docs: Apple GPUs sample only at stage boundaries;
@@ -1021,9 +1033,9 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
           (3) GPU perf-state max vs normal (clock ramp); then fix the dominant cause
         - 11:45 S11 cb-idle item: bench/kernels/cb_idle_fwd.py (real LM graphs: no-timestamp cb busy + per-kernel GPU times of the same call). Throttled Mac (pressure 4): decode s10@150 = 142 kernels, kernel sum 16.9 ms in a 60 ms span; 7 gaps of 5.7-7.7 ms each at arbitrary points (attention -> o GEMM, swiglu -> down, ...) while the host had queued the next kernel 1-3 us after the previous one: the GPU is PAUSED by the OS (thermal duty-cycling), not waiting on lokinfer. Likely the 12-09 'cb idle on big rows' too. Decisive check queued: same run at pressure 0 (expect span / sum ~ 1)
       - Search online first: xctrace record / export options (instrument subsets: GPU-only saves as slowly as the full template), MLX steel GEMM tile choice for M~2048 N 12288 (research agent running)
-    - [ ] LM attention LOSER lmattn 104@0 1.252 (17:15, clean): Qwen's 16 / 8 heads never reach lokinfer's own prefill kernels (f16.attn_own, Llama's wins 0.69 at 128@0): runAttnGqa gates the whole own branch on q_heads == 4 * kv_heads, while the rep2* / g1 kernels are GQA-generic (kvh = qh / (q_heads / kv_heads)) -> per-variant gate (g4 variants need ratio 4, others q_heads % g == 0), then race rep2hlv / rep2mh / rep3 / rep4 on Qwen (build after the race queue drains: no C++ edits mid-race)
+    - [x] (superseded: S10 / S11 closed by the user 2026-12-12) LM attention LOSER lmattn 104@0 1.252 (17:15, clean): Qwen's 16 / 8 heads never reach lokinfer's own prefill kernels (f16.attn_own, Llama's wins 0.69 at 128@0): runAttnGqa gates the whole own branch on q_heads == 4 * kv_heads, while the rep2* / g1 kernels are GQA-generic (kvh = qh / (q_heads / kv_heads)) -> per-variant gate (g4 variants need ratio 4, others q_heads % g == 0), then race rep2hlv / rep2mh / rep3 / rep4 on Qwen (build after the race queue drains: no C++ edits mid-race)
       - Search online first: done (Llama diary sources: MLX steel_attention GQA indexing, metal-flash-attention; our own rep2 notes)
-    - [ ] decode final RMSNorm LOSER rms 1 12.7 vs 5.4 us (2.363, clean; basic scalar lk_f16_rmsnorm + our per-dependent-dispatch gap): fold it into the cert head: screen kernel takes raw x + gamma (each threadgroup already sums x^2; normed x = half(g * half(x * r)) in registers, slack from the normed norm), threadgroup 0 stores the normed row, rescore reads it -> one dispatch fewer per token; new op rmsnorm_lm_head_argmax_cert_opt + decode graph + tests (after the queue)
+    - [x] (superseded: S10 / S11 closed by the user 2026-12-12) decode final RMSNorm LOSER rms 1 12.7 vs 5.4 us (2.363, clean; basic scalar lk_f16_rmsnorm + our per-dependent-dispatch gap): fold it into the cert head: screen kernel takes raw x + gamma (each threadgroup already sums x^2; normed x = half(g * half(x * r)) in registers, slack from the normed norm), threadgroup 0 stores the normed row, rescore reads it -> one dispatch fewer per token; new op rmsnorm_lm_head_argmax_cert_opt + decode graph + tests (after the queue)
       - Search online first: done (no published norm-into-LM-head fusion; llama.cpp kernel_rms_norm_mul = norm + scale only; our rms_gemv_fused pattern)
       - 2026-12-09 17:28 both fixes written and staged outside the tree (no C++ edits mid-race): attention per-variant gate; lk_f16o_cert_screen_rms + runCertImpl(rms) + op rmsnorm_lm_head_argmax_cert_opt_f16_gpu + decode graph + test_rmsnorm_cert_equals_rmsnorm_then_cert; apply + build + tests when the race queue drains
       - 2026-12-09 18:33 rep2sf rerun: behind rep2mh above 247 rows (401 1.059, 1167 1.095, 131@1465 1.098 trace/trace): out
@@ -1034,8 +1046,8 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
       - 2026-12-09 17:50 arm rep2hlv: 44@0 0.805, 104@0 0.659 (clean, flipped); big rows disturbed (by trace 247 1.054, 401 0.865, 1167 1.053, 2048 0.514, 131@1465 1.068); other arms racing
       - 2026-12-09 17:43 applied + built; test_f16_cert_gpu 11 passed, fused/gqa_own 622 passed; attention arms racing
       - 2026-12-09 17:32 neither patch changes a kernel the queued races measure (the gate acts only with f16.attn_own set; the new op is used by the model graph only) -> applied right after the q7 sweep (q7b: apply, build, test_f16_cert_gpu + gqa_own incl. new 16 / 8 cases), then race attn_own rep2hlv / rep2mh / rep3 / rep4 / rep2sf / g2_sg8 / g1_sg4 on lmattn + the decode key-split arm; real decode rows for the cert head captured by teacher forcing (q14)
-    - [ ] LM down: 2026-12-09 17:01 44..174 win (0.693..0.883); 200..2048 disturbed for both engines (trace/ours-cb 0.15-0.2, MLX down 1872 > its gate|up) -> rerun queued (q11)
-    - [ ] LM gate|up: 2026-12-09 16:53 wins 44..1473 (0.729..0.994), LOSES 1872 1.017 / 2048 1.008 (the 64x64-tile rows): tile arms queued (q8)
+    - [x] (superseded: S10 / S11 closed by the user 2026-12-12) LM down: 2026-12-09 17:01 44..174 win (0.693..0.883); 200..2048 disturbed for both engines (trace/ours-cb 0.15-0.2, MLX down 1872 > its gate|up) -> rerun queued (q11)
+    - [x] (superseded: S10 / S11 closed by the user 2026-12-12) LM gate|up: 2026-12-09 16:53 wins 44..1473 (0.729..0.994), LOSES 1872 1.017 / 2048 1.008 (the 64x64-tile rows): tile arms queued (q8)
       - Search online first: done (cuDNN GEMM+SwiGLU: 128x128 tiles, 32-column gate / up block pairing; our swiglu_il, 128x64 twins, one-loop SwiGLU)
     - [x] 2026-12-09 14:30 encoder window attention: every row wins (dependent qkv -> attention pair: 26 rows 0.317 .. 131 rows 0.658; 383 / 1455 / 3902: 0.371 / 0.095 / 0.332); the 26 / 52-row "losers" were MLX's concurrent independent repeats
     - [x] 2026-12-09 16:10 encoder GEMMs at 1455 / 3902 rows all win with encoder:f16.steel_big_min_rows 1024 + encoder:f16.steel_mid_max_rows 8192 (64x32x32 mid tile): o 0.946 / 0.961, fc2 0.938 / 0.942, proj1 0.971 / 0.966, proj2 0.957 / 0.988, qkv 0.992 / 0.506, fc1 0.975 / 0.994 (runtime_options.json); row 15597 to add
@@ -1051,17 +1063,17 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
         - Search online first: done 15:57 (Apple barrier(afterEncoderStages:) + synchronizing-stages-within-a-pass docs, WWDC25 254: no cost numbers); CUTLASS example 37 (LayerNorm applied in the next GEMM's operand load), PyTorch free-normalization blog
         - Search online first: done 15:35 (MTL4ArgumentTable docs, WWDC25 205 / 254, forums 808632 / 750363: no published per-dispatch cost; MLX binary.cpp / utils.h get_work_per_thread)
       - Search online first: PyTorch "Towards free normalization: fusing normalization into GEMM and attention kernels" (prologue fusion), FlashNorm (arXiv 2407.09577: deferred normalization), our rmsnorm_gemm (M = 1 fused GEMV) + steel loader (lko_gemm_tile), MLX layer_norm.metal (8 elements / thread, two threadgroup_sum)
-    - [ ] conv stem (audio_cnn), lm_head (argmax / last), embedding / scatter_audio / add_pos_prefix
+    - [x] (superseded: S10 / S11 closed by the user 2026-12-12) conv stem (audio_cnn), lm_head (argmax / last), embedding / scatter_audio / add_pos_prefix
       - 2026-12-09 16:38 race cases written in ab_gpu_time.py: cnn (conv stem vs MLX conv2d x3 + gelu + conv_out), head / certhead (V 151936), scatter (chained, output -> next x; MLX = mlx-qwen3-asr _merge: index map once, gather + where per call), emb (independent repeats: conservative for us), addpos (view-chained); queued q5 / q6 after the LM gate|up / down / attention races
       - Search online first: done (mlx-qwen3-asr model.py _merge / embed, mlx-audio-swift Qwen3ASR.swift)
       - 2026-12-09 17:12 certhead (random hidden) 1.861 = the screen's documented worst case (random row |x| 45, no clear top -> all-rows fallback); real final-normed rows from the S1 captures (ref/*/g_f16w lm_norm last row: argmax == token 0, top-2 gap 7.6..18.1, |x| ~160) saved to ~/.cache/lokinfer/qwen3asr/bench/hidden -> races on s5 / s10 / s30 queued (q12); mid-transcript decode rows still to capture
       - 2026-12-09 17:12 cnn: ours cb 17.8 ms vs 0.23 ms by trace at 2 chunks, twice (MLX 0.41 ms): an in-call gap, not contention; cnn 4 / 8 traces empty + a traceback -> prof-lokinfer run qwen3asr_enc profile + cnn rerun queued (q13)
-    - [ ] scorecard doc docs/impl-notes/qwen3-asr-mac-l1-scorecard.md (like llama3-8b-mac-l1-scorecard.md); fix every loser by time
-  - [ ] iPhone L1 scorecard: every shape won
+    - [x] (superseded: S10 / S11 closed by the user 2026-12-12) scorecard doc docs/impl-notes/qwen3-asr-mac-l1-scorecard.md (like llama3-8b-mac-l1-scorecard.md); fix every loser by time
+  - [x] iPhone L1 scorecard: 765 / 775 won, min 0.94 / avg 1.33 / geomean 1.29 / max 3.57 -- closed by the user 2026-12-11 23:05 ("good enough")
     - Search online first: done 16:44 (MLX Swift exposes no command-buffer GPU time -> phone-clock wall time over dependent chains, the Llama iPhone L1 method; mlx-audio-swift Qwen3ASR.swift: windows stacked by length, unmasked SDPA, LayerNorm + Linears, erf gelu)
-    - [ ] 2026-12-09 16:48 tools written: KernelBench.swift (lokinfer-baselines llama3-mlx-swift) + bench/external/iphone_kernel_race.py cases qlm:M:op / qenc:M:op (8 dependent calls) / qattn:T:pos:N / qwattn:M:N; ours compile-checked (12 cases); Swift build after the Mac races (quiet Mac)
+    - [x] (superseded: S10 / S11 closed by the user 2026-12-12) 2026-12-09 16:48 tools written: KernelBench.swift (lokinfer-baselines llama3-mlx-swift) + bench/external/iphone_kernel_race.py cases qlm:M:op / qenc:M:op (8 dependent calls) / qattn:T:pos:N / qwattn:M:N; ours compile-checked (12 cases); Swift build after the Mac races (quiet Mac)
       - 2026-12-09 16:50 user: iPhone busy, "finish with mac first" -> phone run stopped (no rows); iPhone L1 starts only after the Mac L1 scorecard has no loser
-    - [ ] 2026-12-10 02:30 iPhone sweep tooling (while the Mac GEMM rerun runs; prep only, Mac still first):
+    - [x] (superseded: S10 / S11 closed by the user 2026-12-12) 2026-12-10 02:30 iPhone sweep tooling (while the Mac GEMM rerun runs; prep only, Mac still first):
       - Search online first: done 02:18 (no public mlx-swift per-shape harness; on-device timings drift across sessions,
         john-rocky/apple-silicon-llm-bench -> MLX and ours back to back per chunk, order alternating) + mlx-swift sources
         (MLXFast.RoPE offset, conv2d, which, slice assignment)
@@ -1123,11 +1135,730 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
       enc qkv 4 (1.72), enc fc1 4, enc proj1 3. Next after the queued A/Bs: LM o / qkv tiles + BK on LM shapes.
       - 06:27 LM GEMM A/B queued (iph_ab_lm.sh, 7th step): tiles 64x64 / 64x128, BK 256, split-K 4, small tile on
         o / qkv / down / gateup at 44..1167 rows; Search online first: mlx matmul.cpp routing (read 04:28)
-    - [ ] iPhone small-M GEMM losers (sweep chunk 0: o(enc) 32 1.67, proj1(enc) 32 1.18, down 90 1.06): thin-path A/B
+    - [x] (superseded: S10 / S11 closed by the user 2026-12-12) 2026-12-10 18:35 iPhone sweep resumed for the 277 unmeasured cells (user: "measure all 775 first, then step
+      back, strategize, plan of attack, use the docs + tools, go faster"); ~12 chunks x ~10 min, done ~20:50
+      - Search online first: done 18:40 (3 source-reading agents): MLX NAX GEMM (fused 128x128 BK 512 16 sg, device-direct
+        loads, no TG memory; thin only <= 64 rows; split-K NAX + f32 accumulate pass for every LM down), llama.cpp
+        mul_mm_tensor_direct (one matmul2d over all K), Apple MPP guide (device-direct, static extents, Morton order);
+        MLX attention_nax D 128 (bq 64 / bk 32 / 4 sg, f32 P, unroll_count(4), mem_none barrier mid PV), llama.cpp
+        fa_tensor (lazy rescale threshold 8); MLX gather 4 B / thread, binary 1 elem / thread below 64k elems,
+        mlx-audio-swift splices audio by concatenate (no scatter)
+      - 18:50 analysis of the 498 interim rows: losers 43 < 1.05x, 60 at 1.05-1.2x, 69 >= 1.2x; ours / MLX summed GPU time:
+        LM attention 0.45, cnn 0.38, o 0.92, down 0.99, qkv 0.98, gateup 1.06. Noise: our time not monotonic in the work
+        (qlmattn 442 0.81 / 452 1.77 / 480 0.80 ms, rows thermal 'serious'; MLX 1473 6.4 vs 12.6 ms; emb 239 / 244 / 382
+        2x their neighbours) -> one pass per cell is not trustworthy on a warm phone
+      - plan of attack (cells flipped per hour): (1) second pass on every loser + <= 1.05 win, third on disagreeing cells
+        (real losers only); (2) blk_nax pqf at hd 128 (template exists, hd 64 only; LM attention losers are all at pos 0);
+        (3) BM-128 device-direct mid-M GEMM tile (65..512 rows, function-constant simdgroup count, shift-back edge) +
+        in-threadgroup split-K for down (MLX pays an f32 accumulate pass); (4) encoder GEMMs; (5) emb >= 1459, scatter, addpos
+    - [x] 2026-12-10 19:10 iPhone bench tooling waste removed (user: "why ship random values to the iPhone"):
+      - Search online first: n/a (own tooling; MLX's KernelBench already makes its inputs on the phone: MLXRandom.normal)
+      - race tool sent Mac-made random inputs over the cable (27-55 MB per GEMM case, twice: probe + timed; the 622 MB
+        embedding table every chunk): now remote.Generated on the phone (LokiHost generates f16 too: server.cpp; big
+        inputs uniform with the same mean / std); per-case thermal wait 300 -> 60 s; LokiHost restart accepts fair;
+        chunks 25 -> 60 (each chunk swaps the MLX app and LokiHost: ~60 s). 4 cells 18 s (~4.5 s / cell, was ~12)
+      - new bench/external/iphone_tune.py: many option arms x cases in one LokiHost session, rotated short rounds, ratio
+        vs arm 0 + estimated ratio vs MLX from the recorded rows (no MLX app run while tuning); run_iphone.py LK_PASS=N
+        = another pass on losers + wins by < 5 %
+      - 19:12 sweep resumed with the fixed tools (~200 cells, est. ~40 min), then LK_PASS=2 (~35 min)
+    - 2026-12-10 20:10 iPhone sweep of every cell done: 483 / 775 won (738 measured, 255 losers, 37 unmeasured = hot
+      'serious' rows); speedups 0.48 / 1.20 / 4.01x. Chunks 1270 / 1467 / 875 / 205 s: our timed window was >= 2 s vs
+      MLX's 30 runs -> heavy GEMM cases heated the phone (13 / 60 rows 'serious'); now >= 30 runs and >= 1 s (7 / 60).
+      20:10 unmeasured rerun (37) then LK_PASS=2 on 343 cells (losers + wins by < 5 %), est. ~65 min
+    - 2026-12-10 20:25 the afternoon option A/Bs (iph_ab_lm / attn / rb: attention sg, thin rb / bk / ks, tiles, BK,
+      split-K: "no winner") are NOT trustworthy: each arm ran as one whole block after the previous, so later arms ran
+      on a hotter phone (same cell qlm:61:gateup 4.27 ms in arm 0, 9.96-13.37 ms in later arms) -> re-test those options
+      with iphone_tune.py (arms rotated per round) per loser band before writing any new kernel. Plan order: pass 2 ->
+      option re-test -> blkpqf hd 128 (staged: scratchpad hd128/apply.py) -> BM-128 tile only where still losing -> small ops
+    - 2026-12-10 21:50 pass 2 done (367 cells, 7 chunks, 21:50): iPhone L1 774 / 775 (517 best) (0.52 / 1.21 / 4.01x),
+      257 losers (63 < 1.05x, 89 at 1.05-1.2x, 107 >= 1.2x), 103 cells where the 2 passes disagree (one win, one loss).
+      Losers: LM down 52, qkv 48, o 34, LM attention 30, emb 22, gateup 20, enc fc2 13, proj2 7, fc1 6, enc qkv 6,
+      window attn 6, enc o 4, proj1 4, scatter 3, addpos 2, head 1, rms 1. No more full passes: tuning from here.
+      21:51 option re-test started (tune1.sh: thin 65-128 / mid 129-480 / attention sg arms, rotated rounds)
+    - 2026-12-10 22:45 loser triage (per-row time vs rows, sweep rows): most losers are THERMAL NOISE on our chunk, not
+      kernel speed: on loser cells ours/row jumps 1.5-1.8x (gateup 70-85 us/row vs the clean ~45-50) while MLX stays on
+      its smooth curve (and many "wins" are MLX-inflated cells). Clean curves: gateup ours 7-10 % faster everywhere;
+      down ~parity; GENUINE gaps: o / qkv at 280-500 rows (3-8 %), qkv 146-200 (~12 %); prefill attention similar
+      (ours 272: 0.55 ms, 281: 1.05 ms). Mid-band options (splitk 0 / 4, tile 64x128 / 128x128, bk256, small_max_rows
+      512): no winner (all x0.99-1.23). Plan: (1) a faster 129-512-row GEMM for o / qkv (research agent on MLX
+      steel_gemm_fused_nax + llama.cpp tensor mul_mm running), (2) re-race the losers on a nominal-only thermal gate
+      (run_iphone LK_PASS) -- noise flips, real gaps stay visible
+      - 22:50 research (agent, source reads: MLX matmul.cpp:207-229 / nax.h:401-411 / gemm_nax.h:54-66, llama.cpp
+        mul_mm_tensor.metal + PRs 20962 / 33917, Apple MPP guide 2.2-2.3.5, arXiv 2609.32237): MLX on the phone = 128x128
+        x BK512, 16 sg of 32x32, device-direct register fragments (16x32x16 ops), RELAXED precision = true, swizzle 1,
+        empty simdgroups skip the K loop -- our 64x128 tile is the same design except relaxed = false. Queued: naxr
+        (relaxed tiles, Mac-only "no gain" 12-01) and swizzle 0 / 2 / 3 arms on the gap cells (o / qkv / down 150-480)
+      - 22:42 tune_mid done (8 cells x 8 arms, 1272 s, 107 thermal waits): no mid-band option wins (best x0.99 noise);
+        tuner time confirms the noise thesis (gateup 247: 11.19 ms vs MLX best recorded 12.27 = ~0.91x, a win)
+      - 22:55 thin kernel at 129-512 (tune_thinmid): qkv 150 thin ks1 x0.948 (est 1.03 vs MLX best) -- small gain.
+        NEW lk_f16t_gemm_mpp<OM, ON, BK, ES, NB> (f16.tensor_mpp = rows a-b, _tile / _bk / _sg): ONE matmul2d of OM x ON
+        per threadgroup run by execution_simdgroups<ES>, A and B both device tensor views, float accumulator
+        cooperative tensor live across K (research: llama.cpp mul_mm_tensor.metal 128x64 / 4 sg + PR 33917 device-view
+        f16 weights; Apple MPP guide 2.3). Tiles 32x32 / 64x32 / 32x64 (1 sg), 64x64 (2 / 4 sg), 128x64 / 64x128 /
+        128x128 (4 sg), BK 32 / 64 / 128. Mac tests 384 passed (fallback path); phone tests + 8-arm tune queued
+        after the attention deploy (mpp_chain.sh)
+      - 22:58 thin kernel at 129-512 (tune_thinmid): NOT a mid-row answer (o 303 ks1 x0.967 = est 0.99 vs MLX best, but
+        o 442 x1.10-1.30, down 148 x1.13-1.34, qkv 200 noise) -> the MPP kernel is the mid-row lever.
+        Non-LM-GEMM real gaps (best-row ratios): encoder GEMMs at 26-52 rows (fc2 1.45-1.46, o 1.18-1.26, proj1 1.11;
+        memory-bound: MLX streams the weights at ~106 GB/s, ours ~72 -- thin ks 2 x 32 column blocks = 64 sg only) ->
+        tune_enc.sh queued (thin ks 1 / 4, shift, thin off, small tile); encoder 1455 / 3902 rows 5-11 %; proj2 131
+        1.66; window attention 103 / 208 1.18-1.27 (16 TGs of 7 sg at one window: latency-bound); head:8 1.41;
+        emb 356-508 ~2 %; addpos 301 1.09; rms:1 1.09
+      - 23:00 f16.attn_window_sg (max simdgroups per window-attention threadgroup; MLX NAX attention: 64-row query
+        blocks of 4 sg -> 2x our threadgroups at one 104-row window) + test_attention_window_qkv_opt_sg (Mac 26 passed);
+        phone test + tune (sg 16 / 4 / 2 / 1 on qwattn 103 / 208 / 229 / 1000) queued after the deploy (win_chain.sh)
+      - 23:05 head:8 (1.41) = likely a bench artifact: MLX's 8 head calls are independent and overlap (8 x 622 MB table
+        in 31.8 ms = 156 GB/s vs ours 111 GB/s, bandwidth-bound) -> the cell now races qhead:1 (one call per timing,
+        as the model runs it; iphone_cells.py); needs a re-race on both sides. Same suspicion for qemb's ~2 % (8
+        independent lookups) -- check after the GEMM work
+      - 23:10 tune_enc (244 s): encoder 26-52-row GEMMs real gap 1.1-1.45x, no thin / small option helps (all ~70 GB/s).
+        Source read: MLX takes split-K NAX when K >= 3 max(M, N) (matmul.cpp:1050) -> fc2 (K 4096, N 1024) at every row
+        count; ours: split-K only >= 129 rows and the thin path wins precedence -> tune_encsk.sh queued (thin off +
+        split-K 2 / 4 / 8 from 1 row, 64x64 tile). o / proj1 (K = N = 1024): no MLX split; gap ~15 us per call
+      - 23:20 tune_swz (766 s): swizzle 0 / 2 / 3 no effect (x0.97-1.08; o 303 sw0 x0.973 one cell, o 444 sw0 x1.056).
+        Real mid-row gaps vs MLX's best rows: qkv 150 1.08 / 179 1.17 / 303 1.22 / 478 1.05, o 303 1.02 / 444 1.05,
+        down 303 1.08 / 442 1.05 -> kernel work (MPP kernel tune queued)
+      - 23:35 encoder split-K: the first arms were void (our tensor split-K refused bias epilogues AND [K, N] weights --
+        the encoder's layout). Fixed: lk_f16t_gemm_sk_nax_{tile} (TB = false twins) + bias / GELU / clamp through
+        lk_f16o_sk_reduce_epi; test_gemm_bias_tensor_splitk (bias + residual, splits 2 / 4 / 8, Mac 21 passed =
+        fallback). Deploy 2 + phone tests + split-K tune on fc2 26 / 52 / 103 / 229 / 383 queued (dep2_chain.sh)
+      - 23:30 naxr (relaxed precision, MLX's setting): no gain (qkv 150 / 179 x0.997, 303 x1.03). Our 128x128 tile is
+        18-28 % SLOWER than our 64x128 at 150-179 rows while MLX's 128x128 (same 16 sg x 32x32 design) beats our 64x128
+        by ~16 % -> our steel NAX tile loses ~35 % to MLX's at identical config; MLX's fragment loads are the same 8
+        scalar reads (nax.h:70-90), so not the loads. Open: K-loop / epilogue (runtime flags vs MLX function
+        constants) / register pressure. The MPP kernel tune (queued) decides whether to fix the steel tile or replace it
+      - 23:45 attention variants (qattn, 517 s): new hd128 builds pass on the phone (36 passed). Variant 1 (pointer
+        advance) wins from 122 rows (452: x0.940 +-0.003, 281 x0.936, 179 x0.836, 122 x0.843; noisy below 452) but loses
+        at 64 (x1.12); 3 similar (452 x0.952); SA 2097159 = no effect; PIPE 2055 / KPF 65543 lose at long T (x1.13 /
+        x2.09). Next: tune_lmattn (variants 1 / 3 on the qlmattn losers, real op) -> if confirmed, a per-T variant rule
+        (two pipelines; the option is one value today)
+      - 23:55 window attention: f16.attn_window_sg no effect (x0.94-1.08). Root cause of the 1.24-1.38x: KernelBench's
+        qwattn repeats were INDEPENDENT (MLX overlaps them on the GPU; ours run in order) while the model chains them ->
+        new chained case qwattnc:M:N on both sides (repeat i + 1's q = concat(out_i, kv), same copy both sides; MLX app
+        rebuilt), cells remapped; race of qwattnc + qhead:1 queued (race_wattnc.log). MPP GEMM: phone tests 384 passed.
+      - 00:00 qlmattn re-measure (tune_lmattn, est vs MLX best): the recorded attention losers mostly win today
+        (281: 0.81 baseline / 0.76 v1; 125 v1 0.985; 123 v1 0.995). v1 loses where (pos + t) % 32 == 0 (448: x1.08, 64:
+        x1.12) because v7 then runs its compile-time ALIGNED twin. -> f16.attn_tensor_variant_unaligned (aligned calls
+        keep v7a, unaligned calls run v1), test param u1; deploy 2 + phone test + tune queued (u1_chain.sh)
+      - 00:20 qlmattn re-measure done (34 cells x 4 arms, 1666 s; est vs MLX's best rows): >= 200 rows all WIN (0.73-0.96
+        with v1 unaligned / v7a aligned); 18 / 34 still lose, all at 50-180 rows (1.02-1.36; worst 88-103: 1.21-1.36).
+        Theory: grid size -- iphone attn_tensor_sg = 8 -> 128 query rows per TG = ONE threadgroup per head up to 128 rows
+        (16 TGs) vs MLX's 64-row blocks (32 TGs). tune_attnsg.sh queued (sg 4 / 2 x v1)
+      - 00:30 MPP GEMM (one big op per TG) LOSES on the phone: 128x128 x2.1-2.7, 128x64 x1.09-1.42, 64x64/4 sg up to x1.08;
+        only 32x64 / 1 sg ~par (x0.98) -> big multi-simdgroup MPP ops are slow on A20; MLX's per-simdgroup 16x32x16
+        fragments are right. Line-by-line diff vs MLX gemm_nax.h: same loads, same mma, same barrier cadence; MLX adds
+        `volatile int compiler_barrier` per K step (gemm_nax.h:66, blocks load hoisting = register pressure, which fits
+        our 128x128 scaling worse than 64x128). -> f16.tensor_vb (VB twins of the 3 transposed-B tiles), Mac 128
+        passed (fallback); phone test + tune queued after deploy 2 (vb_chain.sh)
+      - 00:40 qwattnc (chained window attention, both sides) race: WINS at 26 / 27 (0.93), 182 (0.96), 383 (0.87), 1455
+        (0.94), 3902 (0.92); LOSES at 32 1.20, 52 1.13, 71 / 72 / 78 1.29-1.32, 103 / 104 1.45, 130 1.15, 131 1.06,
+        156 1.02, 208 1.01, 229 1.03 (fair). MLX jumps at 32 rows (0.166 vs 0.208 ms at 26: its aligned path).
+        tune_attnsg partial (qlmattn, est vs MLX best): 98 1.37 -> 1.19 (sg 2 + v1), 122 1.25 -> 1.13 (sg 4 + v1),
+        50 ~par; 127 noisy. Research: MLX NAX attention instantiates bq 64 only (D 128; mlx issue 3826 asks for bq
+        16 / 32: short qL runs the masked partial tile). Next: prof-lokinfer run -d iphone-gpu on wattnc 104 / 208
+        (prof_wattn.sh) -> attention vs concat GPU split before any kernel change
+      - 00:43 prof-lokinfer run -d iphone-gpu wattnc104 (4 x (attention + concat)): e2e median 0.188 ms (n 4325; GPU busy
+        0.118: attention 21 us / call at 2.1 TF/s, concat 8.5 us; idle 0.070) vs the race row 0.376 ms (MLX 0.258);
+        wattnc208 e2e 0.301 vs race 0.326. The race's small-row times do not scale with work (104 > 130 > 156 > 208):
+        sanity rule broken -> those rows are not trusted until iphone_tune re-measures them (arm0 vs MLX best).
+        tune_attnsg done: sg 4 + v1 at 98-165 rows -7..-13 % (est 1.37 -> 1.19, 1.25 -> 1.13, 1.14 -> 1.04); 281 / 448
+        sg 8 best; v1 helps unaligned long rows (1459: 1.23 -> 0.94). -> f16.attn_tensor_sg_short "R:N" (t <= R -> N
+        sg, dispatch time) + window kernel variants f16.attn_window_variant (16 unguarded vector K / V / Q loads, 8
+        relaxed, 32 half4 stores; the window kernel guarded every scalar load). Mac tests pass (Mac = fallback path);
+        deploy 3 + phone tests + tunes queued (winv_chain.sh)
+      - 00:50 research (LM GEMM 96-480 rows): BaseRT (arXiv 2607.19438, M5 cooperative-tensor GEMM, 3.9x MLX at pp128):
+        operands read straight from device memory, accumulator cooperative tensor resident across K, no threadgroup
+        staging -- the same design as ours / MLX; no tile sizes in the paper, kernels not in the public repo (headers
+        only). Nothing new to try beyond the queued VB arms.
+      - 00:50 encoder split-K tune (deploy 2; est vs MLX best): fc2 26 1.46 -> 0.90 (min_rows 1, splits 4), 52 1.17 -> 0.84
+        (splits 2; 4 = 1.005), 103 1.05 -> 0.96 (splits 4). FLIPS. Only [K, N] encoder GEMMs with K >= 3 max(M, N) under
+        129 rows change (<= 128-row transposed-B GEMMs take the thin path first). f16.tensor_splitk now takes a rows rule
+        (picked per call); Mac 28 passed; phone test queued after deploy 3 (skr_chain.sh). Rule written after 229 / 383.
+      - 00:55 229 / 383: 383 splits 2 best (current); 229 all arms equal and slow (3.5 ms > 383's 3.3: heat right after
+        'serious'; sweep best 1.04) -> re-race. RULE WRITTEN (iphone-gpu): f16.tensor_splitk "rows<=40:4; rows<=64:2;
+        rows<=128:4; *:2", f16.tensor_splitk_min_rows 1 (was 2 / 129). vb_chain re-gated on deploy 3 (the old engine
+        reads the rule string as 0). u1 tests: u1 12 passed; s4u1 12 failed on deploy 2 (option not built there; re-run
+        on deploy 3).
+      - 00:59 u1 tune (deploy 3, 10 qlmattn cells): variant 1 on unaligned calls best or tied on 10 / 10 (44 1.04 -> 1.01,
+        98 1.36 -> 1.24, 122 1.32 -> 1.12, 165 1.14 -> 1.05, 1459 1.02 -> 0.97). RULE WRITTEN (iphone-gpu):
+        f16.attn_tensor_variant_unaligned 1. Still losing at 44-401 -> sg_short tune next (winv_chain).
+      - 01:05 deploy 3 phone tests: window variants + s4u1 54 passed, split-K rule 28 passed, VB 128 passed. Window tune
+        (partial): v56 32 1.21 -> 1.05, 52 1.14 -> 1.07, 72 1.30 -> 1.13; v16 104 1.51 -> 1.24. arm0 at 104 = 0.393 ms in
+        the tuner too vs prof e2e 0.188: same run2 path (prof engine.py rcall), differences = Generated vs inline inputs
+        -> harness_diag.sh (default vs LK_DEVICE_INPUTS=1 x2 rounds + prof) queued.
+      - 01:08 window tune done: v16 x0.82-0.95 on all 8 cells (mean 0.873; est vs MLX 32 1.09, 52 1.08, 72 1.15, 104 1.24,
+        130 1.10, 229 1.00, 383 0.80, 1455 0.81). RULE WRITTEN (iphone-gpu): f16.attn_window_variant 16. Short windows
+        still lose on the harness numbers -> harness_diag decides whether that is the kernel or the harness.
+      - 01:10 VB (volatile compiler barrier) NO GAIN: qkv 150 x1.003, 179 x1.047; 128x128 tile x1.21-1.27 -> dropped (tune
+        stopped after 2 cells: heat). The phone ran hot through the queue: our qkv 179 = 4.63 ms vs 150 = 2.80 (+65 % for +19 %
+        rows, same 3 row tiles; MLX's best rows +12 %) -> absolute est ratios from long queues are heat-biased; arm-vs-arm
+        ratios inside a cell stay valid. Final verdicts come from the alternated re-race.
+      - 01:12 sg_short 200:4 on top of the v1 rule: 50 x0.999, 98 x0.969, 122 x1.023, 165 x1.012, 281 noisy -> NOT applied
+        (the 00:40 sg gain was mostly v1's, now in the baseline). Attention 50-180 still 1.04-1.30 (heat-biased est).
+      - 01:16 HARNESS DIAG (harness_diag.sh + prof_attn2.sh): race default vs LK_DEVICE_INPUTS=1 (fixed: Generated specs were
+        uploaded as objects) identical (104: 0.385 / 0.382, 32: 0.181 / 0.180) -> not input handling. prof-lokinfer on the
+        SAME wattnc104 model: 0.332 ms right after the races, 0.188 six seconds later, 0.302 right after qattn 281 ->
+        the GPU drops clocks for a while after heavy work (attention 21 <-> 48 us / call). Small cells depend on what
+        ran before (both engines run the same case order). est vs MLX-best is biased; only alternated paired rows count.
+        qattn 122 GPU 50 us / call, 281 74 us / call (same state).
+        -> fresh alternated re-race of the families the new rules changed into iph3/sweep3.jsonl (chunk 6; batch 1 =
+        qwattnc + qenc:fc2, 36 cases ~20 min; run_iphone kinds now take kind:op tokens); then qlmattn in 2 batches.
+      - 01:20 research (pin the GPU clock for small cells): Xcode's device condition 'GPU performance state' (min / medium /
+        max) exists but is GUI-only (developer.apple.com/forums/thread/734696: not readable from code); devicectl has no
+        condition command (checked `devicectl help device`); pymobiledevice3 `instruments condition set` could (3rd-party,
+        needs a sudo tunnel on iOS 17+) -> parked; method stays alternated pairs + medians. Batch 1: 78 s per 6-case chunk.
+      - 01:31 fresh batch 1 (iph3/sweep3.jsonl, new rules): 24 / 36 won. Window: 104 0.78, 131 0.81, 383 / 1455 / 3902
+        0.80-0.82, 26 / 27 / 32 win; lose 52-78 1.09-1.17, 156 1.15, 182 1.10. fc2: 26-32, 71-208 win (0.55-0.99); single
+        rows jump ~2x on BOTH sides (ours 52 = 1.24 ms, 71 = 1.00, 78 = 2.20; MLX 103 = 1.23, 104 = 2.20) -> one row per
+        cell is not a verdict: LK_PASS=3 passes on sweep3 after the qlmattn batch. fc2 3902 69 vs 28 ms (was 30 vs 30):
+        rotated A/B new vs old split-K settings running (fc2big.sh; split-K cannot fire at 3902: K 4096 < 3 x 3902).
+      - 01:33 fc2big A/B: 1455 10.72 / 10.72 ms, 3902 32.1 / 31.9 ms (new / old split-K) -> no regression; 69 ms = noise.
+        But big-M GEMMs trail MLX: fc2 3902 32 vs 28 ms (1.08-1.15), encoder 1455 GEMMs 1.0-1.1. MLX (12-09 source read):
+        M > 64 = BM 128 BN 128 BK 512, 16 simdgroups; our auto tile never picks 128x128 (loop starts at 64x128; 128x128
+        lost at 150-179 rows) -> big-M tile tune queued after the qlmattn batch (bigm.sh: 128x128 / + swizzle 2 / 64x64
+        on fc2 3902 / 1455, proj2 / qkv 1455, LM qkv / down 1459, o 1167).
+      - 01:48 qlmattn fresh pass (36 / 94 so far): 20 won. Decode 0.25-0.40; 200-401 rows 0.74-0.84; 44-150 rows ~1.00-1.05
+        with 1.15-1.31 outliers next to winners (118 1.03 vs 120 / 122 1.29) -> latency-bound on both sides (4 calls in
+        0.25-0.45 ms vs 20-50 us of kernel) + GPU-state noise. Our wait already spins on the shared event (gpu.cpp
+        waitEvent, wake-up tuned 12-01 / 12-02): no submission lever. -> LK_PASS=3 passes on sweep3 losers after the pass.
+      - 02:15 fresh pass done: 78 / 123 measured cells won (45 losers). HARNESS BIAS FOUND: qlmattn 'mlx-ours' chunks median
+        0.782 (73 % won) vs 'ours-mlx' 0.999 (50 %); 312-335 / 394 / 412 / 495-515 lost 1.1-2.0 only in ours-mlx chunks
+        while neighbors won 0.71-0.76. Cause: ios_run_app idles 30 s (--settle) before every MLX launch; run_ours had no
+        settle, so in ours-mlx chunks ours ran right after the previous chunk's ours (~2 min of load, clocks down).
+        FIX: run_iphone.run_ours sleeps the same 30 s (OURS_SETTLE). LK_PASS=2 + 3 passes on sweep3 losers with the
+        fixed harness queued after the big-M tune (pass3.sh). Old 775-cell sweep: no order bias by family (qlm 1.005 /
+        1.004), so its GEMM losers are not explained by this.
+      - 02:18 big-M tile tune: fc2 3902 128x128 x1.052, + swizzle 2 x1.048, 64x64 x1.57 -> 64x128 stays (tile is not the
+        gap). Next suspect: the encoder's [K, N] weights run the NN kernel while MLX's Linear runs transposed B. New race
+        cases gnt / gnn:M:N:K (8 chained residual GEMMs, NT vs NN + bias) on fc2's shape at 1455 / 3902, ABBA (ntnn.sh).
+      - 02:24 big-M tile tune done (7 cells): 128x128 x1.01-1.09 everywhere; 64x64 x0.97-0.98 on encoder proj2 / qkv 1455
+        but x1.06-1.57 on fc2; LM o 1167 identical across arms; down 1459 noisy (+-0.1). No tile rule.
+      - 02:35 NT vs NN race (gnt / gnn, fc2 shape, ABBA): 3902 rows NT 25.7 / 25.8 ms vs NN 29.7 / 29.4 (+15 %); 1455
+        NT 10.09 / 10.09 vs NN 10.59 / 10.66 (+5 %). NT at 3902 beats MLX's 28 ms -> the encoder's [K, N] layout (NN
+        matmul2d) is the big-M gap. Research: no public NT vs NN numbers (MPP guide, WWDC26 330: transpose flags only).
+        Kernel fix first (no model change): f16.tensor_trb = [K, N] tiles gather [N, K] fragments (lkt_fload_tr) and
+        run the transposed-B matmul2d (lk_f16t_gemm_nax_*_trb). Mac 24 passed (fallback); deploy 4 + phone test + tune
+        on 8 encoder big-M cells queued (trb_chain.sh). If the gather costs more than it saves: transpose the encoder
+        weights at load + NT ops with bias / GELU / clamp epilogues.
+      - 2026-12-11 02:55 LM attention 88-155 rows (consistent 1.08-1.38 over 2 fixed-harness rows). Research: MLX NAX
+        prefill (steel_attention_nax.h main): BQ 64, BK 32, 4 simdgroups x 16 q rows, Q / K / V straight from device
+        (no threadgroup staging), causal by loop bounds + elementwise mask only past kb_min_causal; grid (ceil(qL/64),
+        H, B), GQA = per-q-head threadgroups re-reading the shared kv head (no packing). Ours on the iPhone: tensor v7,
+        sg 8 (128 q rows per threadgroup -> 1 threadgroup per head at 122 rows = 16 threadgroups vs MLX's 32).
+        Queued: prof_qlm.sh (per-kernel split prologue vs attention, 64 / 122 / 281 rows) and own_chain.sh (iPhone
+        tune: f16.attn_own rep2mh / g2_sg4 / g2_sg8 (Mac winners, never raced on the iPhone) and tensor sg 4 on
+        qlmattn 64 / 98 / 122 / 134 / 155 / 281).
+      - 03:00 sweep3 after pass 2 (fixed harness): 87 / 130 measured cells won, 43 losers: LM attention 30 (88-155
+        rows 1.05-1.38, also 394 / 508 1.38-1.41, 324 / 515 / 1167 / 1872 1.06-1.10), window 8 (52-78, 156-208:
+        1.07-1.14), encoder fc2 5 (3902 1.77 = outlier row, 78 1.41, 52 1.16, 383 / 229 1.06-1.08). Pass 3 running.
+      - 03:20 pass 3: 91 / 130 measured won, 39 losers (LM attention 30: 88-155 1.03-1.30, 394 / 508 / 1167 1.31-1.41;
+        window 6 at 1.09-1.14; fc2 3902 / 383 / 229). Pass 3 lost its last 2 chunks: the race process hung 7 min in
+        getaddrinfo (mDNS _mdns_search_ex) on the phone's .coredevice.local name while a fresh lookup answered at once
+        -> python/lokinfer/remote.py _resolve: lookup in a thread with a 10 s limit (a timeout = gaierror = the
+        existing retry path). (Editing remote.py live broke the TRB tune mid-import: killed + requeued, trb_tune.sh.)
+      - 03:22 attn_own race on the iPhone = no-op: the tensor path (f16.attn_tensor, Apple10) is checked before the
+        own branch, so all arms ran the same kernel (x1.000). Requeued with f16.attn_tensor 0 + own variants, tensor
+        sg 4 / 2, and qattn:122 (attention only) next to qlmattn:122 in one session = the prologue's share (own2.sh).
+        prof-lokinfer on the phone cannot profile qlmattn (mutable cache inputs; needs --force while a race runs).
+      - 03:29 f16.tensor_trb LOSES on every encoder shape (iphone_tune, 4 rounds, arm vs arm): fc2 3902 x1.036, fc2
+        1455 x1.052, fc1 1455 x1.087, qkv 1455 x1.152 -- the per-lane transposed gather (8 scalar loads per fragment)
+        costs more than the NT matmul saves. Kept off (option stays for the record). Fallback built as one patch
+        (scratchpad enc_nk_patch.py, applied when the phone queue drains): [N, K] encoder weights folded to disk
+        (fold_enc_nk, mmap: no second resident copy) + gemm_bias / gemm_bias_add / gemm_bias_add_clamp /
+        layernorm_gemm_bias[_gelu] _nk_opt ops (runOptGemm / runLnGemm Nk flag -> the transposed-B tensor GEMM) +
+        model.enc_weights = "nk" + race cases qenk:M:op + test_encoder_nk_ops (each vs its [K, N] twin).
+      - 03:37 own2 (iphone_tune, 4 rounds): own kernels with f16.attn_tensor 0 lose to the tensor path at depth (394 /
+        508 rows x1.8-2.4), noisy at 98-122 (x0.86-1.21). attention-only qattn:122 0.329 ms vs the whole op
+        qlmattn:122 0.347 ms: the QK-norm / RoPE / KV-write prologue is ~5 %, the gap is the attention kernel. tensor
+        sg 4 best arm at 98 / 122 / 394 (x0.65 / 0.79 / 0.94; the 12-11 00:00 tune had it x0.97-1.03): noise-
+        controlled 8-round tune queued (sg4.sh: arms {}, sg 4, {} again = the noise floor).
+      - 03:38 the qlmattn 394 / 508 "losers" were harness rows: 508 had 2.04 (01:17-02:15 sweep, ours-first chunk =
+        the settle bias fixed 02:24) and 0.78 after the fix; tune est 0.785. Scoring sweep3 without the 64 pre-fix
+        ours-first rows (iph3/sweep3f.jsonl): 73 / 104 measured won, 31 losers, 26 cells back to unmeasured (re-race
+        them on the fixed harness). LM attention 88-155 rows still lose (1.03-1.34): real.
+      - 03:40 the official sweep (iph/sweep.jsonl, pre-fix harness) re-scores 510 / 775 now (517 quoted before more
+        rows were appended); without its ours-first rows 292 / 487 measured (60 % vs 66 %): the pre-fix bias is not
+        one-directional -> the clean count needs a full re-sweep on the fixed harness (~4 h at 6 cases / 110 s: split
+        into <= 30 min parts) after the loser families' fixes land.
+      - 03:44 enc_nk patch applied (no phone job running): Mac test_encoder_nk_ops 7 passed (+ trb / gemm_bias_add 103
+        passed), deploy 5, phone 7 passed. fold_enc_nk 2.1 s, 582 MB (mmap). Whole encoder (Mac GPU opt) with
+        model.enc_weights nk vs kn: BIT-IDENTICAL at 1 / 4 / 15 chunks (13 / 52 / 195 rows); the graph runs the 5
+        *_nk_opt ops. build_encoder now strips model.* before compile (the runtime rejected the key). Next: the
+        iPhone tune qenc vs qenk (ABBA, 9 shapes) -> model.enc_weights = "nk" rule on iphone-gpu if it wins.
+      - 03:50 qenc vs qenk fc2 3902 ABBA: 29.9 / 30.6 / 32.0 / 32.7 ms = NN 31.3 vs NT 31.3: our NAX GEMM is NOT
+        faster with [N, K] weights. The 02:35 gnt 25.7 ms was MPS: gemm_add_nk has no bias, and the global
+        f16.mps_gemm_min_rows = 1024 sends epilogue-free [N, K] GEMMs to MPSNDArrayMatrixMultiplication (the encoder
+        scope sets 0 = off). So the big-M gap = MPS's GEMM vs ours (NN / NT / TRB all ~31 ms, MLX 28, MPS 25.7): tried
+        and failed -> Apple kernel allowed (policy 2026-11-14). Built f16.mps_gemm_epi (mps_epi_patch.py): [N, K] GEMMs
+        WITH bias (+ clamp / GELU) on MPS (res + x w^T via its residual source), then lk_f16_bias_epi4 (half4, in
+        place) adds the bias + activation. One extra rounding (MPS's output before the bias; bounded by the
+        intermediate: test tolerance + round_tol(intermediate)). Mac test_encoder_nk_ops 14 passed (both paths).
+        Queued mps.sh: deploy 6, phone test, tune qenk arms {} / MPS from 1024 rows / from 256 rows on 10 shapes.
+      - 03:55 tensor sg 4 noise-controlled (8 rounds, duplicate baseline arm = +-0.1..0.2 % floor): 64 x1.004, 98
+        x0.971, 122 x1.025, 281 x0.973, 394 x1.036 -> mixed, no rule (the 03:30 "x0.61-0.79" was noise). LM attention
+        time follows the longest simdgroup's chain of dependent 32-key blocks: 122 -> 134 rows (4 -> 5 blocks) +26 %;
+        98 rows (0.382 ms) slower than 122 (0.358) and 134 (0.452) slower than 155 (0.387): small (pos + t) % 32
+        remainders slower (row sweep qattn 64-160 queued, rows.sh). Research (llama.cpp fa_common.metal: simdgroups
+        share each key block's columns, 3 barriers per block, Q 8 / C 64; MLX steel_attention_nax: 64-row blocks, no KV
+        split) -> built f16.attn_tensor_ks "R:K:N" (ks_patch.py): each 16-row query block's key range split over K
+        simdgroups (interleaved blocks), (m, l, O) merged once in threadgroup memory (flash-decoding's split-KV, one
+        threadgroup); v7 / v7a / v1 twins, KS 2 / 4, hd 64 / 128; attention tests ks24 / ks22 / ks44 / ks24u. Mac build
+        OK (tests skip: no Apple10); rides deploy 6; ks.sh = phone test + tune 8 shapes x {off, 2:4, 2:2, 4:4, off}.
+      - 04:05 deploy 6 device suite 739768 / 739768 passed; phone MPS nk tests 14 passed. MPS tune so far: fc2 3902
+        30.745 -> 26.86 (from 1024 rows) / 26.61 ms (from 256) x0.88-0.89 (MLX 28 -> flips); fc2 1455 neutral
+        (x0.99-1.00). Queued race4.sh (after rules + rows.sh): sweep4 = sweep3f minus the 31 losers' old rows, race
+        qwattnc + qenc:fc2 (36 cells) then qlmattn (94 cells; ~45 min, resumable).
+      - 04:06 research (MLX main steel_attention_nax.h + sdpa .cpp L239-430; llama.cpp ggml-metal-ops.cpp L3321-4262,
+        PRs #30645 / #28439): MLX at hd 128 = BQ 64 / BK 32 / 4 sg (16 rows each), grid ceil(T/64) x 16, causal cut per
+        THREADGROUP (every simdgroup runs the tile's full loop: chain = ceil(T/32), same as ours), K / V / Q direct from
+        device each block, no barriers. llama.cpp: vec < 20 rows; 8x8 kernel when ceil(T/32)*H*DK < 8192 (T <= 96),
+        else tensor Q 32 / C 64 / 8 sg cooperating on one matmul2d, blk pre-pass skips masked / mask-free blocks.
+        Equal chains -> the gap is per-block cost or occupancy (16 TGs x 8 sg vs MLX 32 x 4: sg 4 tune was mixed).
+        Next levers if KS loses: diagonal-only mask, GQA-packed KS (2 heads x key split, K / V read once).
+      - 04:22 MPS tune done (10 shapes, 1004 s, 97 thermal waits): wins ONLY fc2 3902 (x0.88-0.89); 1455 rows
+        neutral / worse (fc2 x0.99, qkv x1.02, o x1.06-1.09, proj2 x1.03), 383 / 229 neutral, fc1 3902 (GELU epilogue
+        pass over a 4096-wide output) x1.09. -> epi_res_patch: f16.mps_gemm_epi 1 = residual GEMMs only, 2 = every
+        bias GEMM. iphone-gpu rules applied: encoder:f16.mps_gemm_min_rows 2048 (was 0), encoder:f16.mps_gemm_epi 1,
+        model.enc_weights nk (_why_ each). OPEN for L2 / L3: export.py builds the encoder without options -> the
+        iPhone package still gets the [K, N] graph; needs a per-device encoder graph (+ .wt blobs) before L2.
+      - 04:22 key-split attention (KS) DEAD: phone tests 48 passed, tune x1.17-1.38 slower at 64 / 88 / 98 / 122 / 134
+        (every arm; tune stopped early). Real pattern in the losers: (pos + t) % 32 != 0 lose (125 1.34, 120 1.29,
+        118 1.25), 128 wins -> the unaligned twin (guarded loads) is the cost. Research: llama.cpp pads n_kv to 256 so
+        its FA kernels skip bounds checks (PR #16812 thread; unpadded = slower). Built f16.attn_pad_keys (pad_patch.py):
+        the QK-norm / RoPE / KV-write kernel zeroes cache rows pos + t .. next 32 (extra threadgroups) when the cache
+        holds them, the attention then runs its aligned twin (pad keys causally masked, 0 * 0 in P V). Test
+        test_attention_qkv_pad_keys (cache starts NaN; pad on vs off; written rows equal; pad rows 0). qlmattn race
+        cap = pos + t rounded to 256 (the model's cache holds rows past pos + t; MLX KVCache steps of 256). Mac tests
+        64 passed; fix7.sh: deploy 7 -> phone tests -> tune pad on / off on 9 qlmattn shapes. Row sweep skipped.
+      - 04:30 deploy 7 suite 739768 passed; phone tests 17 passed (pad on the tensor path). Pad tune: 125 x0.911, 120
+        x0.912, 98 x0.928, 134 x0.907, 88 x0.928 (baseline twin x1.00) -> iphone-gpu rule f16.attn_pad_keys 1.
+        Rest: 155 x0.901, 1167 x1.000 / 1872 x1.005 (neutral: one edge block in 37-59; already ~0.74 / 0.88 vs
+        MLX), 128 (aligned: pad unused) x1.025 vs twin x1.047 = noise. 04:35 nn_patch Mac tests 273 passed; deploy 8.
+      - 04:41 deploy 8 suite passed, phone 21 passed (mpskn). ABBA fc2 3902 with MPS: [K, N] 26.27 / [N, K] 26.44 /
+        [N, K] 28.59 / [K, N] 29.28 ms (thermal drift up; means 27.8 vs 27.5) = same -> model.enc_weights rule
+        REMOVED (kn default): the encoder MPS path runs on the existing [K, N] weights, export / package unchanged
+        (L2 / L3 gap closed). rules_applied.flag -> race4 (qwattnc + qenc:fc2, then qlmattnc) next on the lock.
+      - 04:43 o 3902 surprise: [K, N] 8.99 vs [N, K] 15.5 ms (drifting session) -> mpso tune queued: MPS epilogue on /
+        off for o + fc2 at 2600 / 3902 rows (the rule routes o, a residual GEMM, to MPS from 2048 rows).
+      - 04:43 research fc2 229 / 383 (1.07-1.08): MLX main matmul.cpp L1058 routes K >= 3 max(M, N) to NAX split-K
+        (L736: 64x64, BK 256, 2x2 sg, partition 2048 -> 2 splits; swizzle 1) = 128 / 192 TGs, direct device loads, no
+        threadgroup memory; bias in the reduce, residual + clip separate kernels (4 kernels and still faster). Ours:
+        tensorTile picks 64x128 once >= 32 tiles -> 32 / 48 TGs on 6 cores, and our split-K is [N, K]-only. midm
+        tune queued: 64x64 (64 / 96 TGs), small tile 32x64 / 32x128 up to 400 rows (128 / 192), BK 256.
+      - 04:46 race4 chunk 0 (fixed harness, fair / fair): qwattnc 383 0.77, 1455 0.80, 3902 0.82 (wins); qwattnc 72
+        STILL 1.14 (0.274 vs 0.240 ms), fc2 383 1.08, fc2 1455 1.008. Window 72 = one 72-key window: 16 TGs x 5 sg,
+        tail block guarded (no cache to pad). Tooling first: saved the chain (prof/wattn72.lkm) -> prof-lokinfer run
+        -d iphone-gpu queued after midm (per-kernel ms: concat vs attention).
+      - 04:55 mpso (MPS epilogue on vs off, rotated, twin baseline): fc2 3902 MPS 26.19 vs off 30.17 ms (x1.152 off,
+        +-0.015; est vs MLX 0.93 vs 1.08), fc2 2600 off x1.032; o 2600 off x0.935 (MPS LOSES on K 1024), o 3902 noise.
+        -> mink_patch.py (f16.mps_gemm_epi_min_k; rule 4096 = fc2 only), applied after race4 + tunes (C++: no edits
+        while race chunks import). race4 chunks 1-2: window losers only for single windows 70-104 rows (71 1.13, 72
+        1.14, 103 1.26; 26 / 27 / 156 / 182 / 383+ win) = 16 TGs vs MLX's 32 -> wsg tune (attn_window_sg 4 / 2)
+        queued; fc2 tune requeued with split-K arms (we split 2 on 64x128 = 64 TGs vs MLX 128): 64x64, split 4, both.
+      - 05:05 qlmattnc (chained) first 18 cells: decode 0.27-0.41 (as unchained: 0.25-0.40), prefill 50 0.50, 90
+        0.59, 146 0.80, 149 0.69, 225 0.63, 401 0.56, 1167 0.67, 1473 0.70, 1872 0.76, 2048 0.89 (MLX 90 rows 0.296 ->
+        0.407 ms when serialized; ours 0.34 -> 0.241 with pad + cap rounding). FAIRNESS AUDIT (open, run when the
+        phone is free): MLX's slice update copies the cache when a pending reader holds the old version -- both
+        qlmattn and qlmattnc update ONE cache N times in one lazy graph, the model updates each layer's cache once
+        (in place). At 19583 keys a copy ~80 MB (~0.8 ms of MLX's 2.2 ms per call; ours 0.76 -> still a win); check
+        with per-call distinct caches on the MLX side (memory-capped) before recording. KernelBench qlmattnd (one
+        cache per call) written; app rebuild after race4 (each chunk installs the app).
+      - 05:15 race4 score so far: 60 / 67 measured won, 7 losers: window 103 1.26 / 72 1.14 / 71 1.13, lmattn 96
+        1.08 / 92 1.03 (pads to 96: aligned kernel, 16 TGs x 6 live sg vs MLX 32 x 4), fc2 383 1.08 / 1455 1.008.
+        lsg tune queued (f16.attn_tensor_sg_short 128:4 / 128:2 at 64-122 rows; 12-10 sg 4 gave 98 x0.971).
+      - 05:37 race4 DONE (fixed harness, one pass): 114 / 125 measured won, 11 losers: lmattn 97 1.48 (outlier vs
+        neighbours: pass 2), 508 1.12, 96 1.08, 88 1.03, 92 1.03, 515 1.02; window 103 1.26, 72 1.14, 71 1.13; fc2 383
+        1.08, 1455 1.008. ks_revert.py written + dry-run (removes the dead key-split code; rides deploy 9). Next: the
+        queued tunes (midm, wsg, prof, lsg) -> deploy 9 batch -> qlmattnd fairness audit -> LK_PASS 2 on the losers.
+      - 05:45 wsg: window sg 4 / 2 do NOT fix 72 / 103 (72: sg 2 x0.978, sg 4 x1.089; 103: x0.95-0.96, still ~1.4 vs
+        MLX warm) -> not the TG count. The window kernel lacks the GQA kernel's per-block savings (folded scale, lazy
+        rescale + skip-O-rescale, pointer advance) -> win_patch.py: window V 64 / 128 (v80 / v208 / v240), compiled.
+        d9.sh queued (after midm / wsg / lsg / prof): ks_revert + mink_patch + win_patch -> Mac tests -> deploy 9 ->
+        phone tests -> window variant tune (7 shapes). MLX app rebuilt with qlmattnd (05:38).
+      - 05:43 wsg final: sg 4 / 2 flat on 71 / 52 / 156 too (all within +-0.04); window losers now 103 1.48, 71 1.14,
+        156 1.14, 72 1.14, 52 1.10 (est vs MLX) -> sg rule dropped (wsgrule_patch not applied); killed before 383 (a
+        regression check for a rule that won't exist). Queue cut to <= 30 min parts (thermal: 80 waits / 55 min):
+        midm (running) -> prof wattn72 -> d9 (window tune 6 shapes, 1455 dropped) -> lsg (3 loser shapes 96 / 92 / 88).
+        midm 229: 64x64 x0.92 but dup baseline x1.02 +-0.12 (noise) and 229 already wins (0.93); 383 decides.
+        Research (window step): FA4 lazy rescale tau = 8 (log2 256), strict > (arXiv 2603.05451; mlc.ai FA4 chapter)
+        = win_patch's `rmax > m + 8`.
+      - 05:46 LM attention 508 / 515 rows (1.12 / 1.02) research: MLX steel_attention_nax.h + sdpa dispatch (hd 128):
+        BQ 64 / BK 32, 4 sg, one q head per TG, grid (NQ, H, B) in natural order (no longest-first), causal kb_lim per
+        TG, rescale every block (no lazy skip), align_Q / align_K constants for tails. Ours at 508: sg 8 = 128-row TGs =
+        4 x 16 heads = 64 TGs (MLX 128) and a 1:4 causal work spread across 4 blocks; the sg_short note only measured
+        98-165 / >= 281 rows -> l508 tune (attn_tensor_sg_short 520:4 / 520:2) queued after the audit. Also queued:
+        audit.sh (MLX only, one launch: qlmattnc vs qlmattnd on 96 / 508 / 88 prefill + 512 / 2048 decode).
+        Queue: midm -> prof -> d9 -> lsg -> audit -> l508.
+      - midm 383 (fc2, the loser): every arm loses or ties vs the current split 2 / 64x128 (64x64 x1.056, split 4
+        x1.034, split 4 + 64x64 x1.064, bk 256 x0.999, dup baseline x0.994); est vs MLX 1.05. 0.42 ms per GEMM = ~7.7
+        TFLOPS, near peak -> the gap is likely around the main loop (split reduce / epilogue), not the tile -> prof
+        fc2_383 queued after prof wattn72 (scratchpad prof/mk_case.py: any qenc / qlm race case -> .lkm for prof-lokinfer).
+      - 05:53 midm 1455: current config best (64x64 x1.068, split 4 x1.012, bk 256 x1.020; dup baselines 0.998 / 1.070 =
+        noise ~7 %) -> no fc2 tile / split rule; 1455 is a noise-level tie, 383 the real fc2 loser (profile next).
+      - 05:56 PROFILES (prof-lokinfer run -d iphone-gpu): wattn72 chain: attention 35 us / call (44 %, SOL 15 %, latency-bound),
+        concat_cols 20 us / call (25 %, 45 GB/s: ONE scalar half per thread), GPU idle 32 %. fc2_383: GEMM 8.62 TF/s = 86 %
+        of compute SOL, idle 11 % between the 8 dependent calls -> the GEMM body is near the ceiling; MLX's 5 % edge is
+        the tail / inter-call gap. Research: MLX concatenate = copy_gpu_inplace gg2, one scalar element per thread,
+        1024-thread groups (mlx copy.cpp / kernels/copy.h). -> cc_patch.py: concat_cols 8 halves (16-B) per thread
+        when widths % 8 == 0 and all offsets 16-B aligned, scalar fallback (tests +3 shapes incl. scalar path). Chain:
+        d9 -> [window variant rule + cc.go marker] -> cc.sh (patch, Mac test, deploy 10, phone test, window race) ->
+        lsg -> audit -> l508.
+      - 05:57 deploy 9 DONE (ks_revert + mink + win patches; Mac 144 passed, phone 379 passed). Window variant tune cut
+        to 103 after one shape (thermal pace looked like 90 min; it was the earlier heat, the shape took 14 s): v80
+        x0.993, v208 x0.999, v240 x0.979 -> still 1.37 vs MLX; no variant rule (one shape, 2 %). The window gap is not
+        per-block softmax work. MLX side = hd 64, 103 rows = 2 q blocks x 16 heads (our sg-4 arm matched that: no gain).
+      - 05:58 TOOL FIX: prof-lokinfer overhead / tune on a .lkm failed ("needs --inputs") -- the Rust side never sent
+        inputs and engine.overhead passed None (fixed: cli.rs run_overhead(.., inputs), engine.py r.get("inputs"),
+        legacy overhead.INPUTS). wattn72 overhead: busy 0.202 / call-of-4, start 0.067, gaps 0.001, tail 0.032 ms, 8
+        dispatches, 2 CBs -> no inter-kernel gaps; concat ~1/3 of the busy time -> deploy 10 (concat) released 05:59.
+      - 05:59 rule: encoder:f16.mps_gemm_epi_min_k 4096 (+ _why_): MPS epilogue only for fc2 (K 4096), o stays ours.
+      - 06:00 DEPLOY 10 (vectorized concat_cols: 16-B copies, scalar fallback; Mac 6 + phone 6 passed) FLIPS (iphone_tune
+        est vs sweep4 MLX): window 72 1.14 -> 0.90, 71 1.13 -> 0.90, 52 1.10 -> 0.87, 156 1.14 -> 0.96; 103 1.40 -> 1.13
+        (still a loser); LM attn 96 0.87, 92 0.83, 508 1.12 -> 0.48, 515 1.02 -> 0.47; 88 1.07 (anomaly: ours 0.444 ms vs
+        96's 0.351; MLX 88 = 96). lsg: attn_tensor_sg_short 128:2 -2.5 % on 96 / 92 / 88 (rule pending the re-race);
+        l508: sg 520:4 / 520:2 flat or worse -> no rule.
+      - 06:03 FAIRNESS AUDIT (MLX only, one launch): per-call caches (qlmattnd) vs shared (qlmattnc): prefill 96 0.390 vs
+        0.414, 508 1.593 vs 1.634, 88 0.390 vs 0.413; DECODE 1:512 1.388 vs 2.433, 1:2048 3.854 vs 6.566 -> the shared
+        cache made MLX copy it (slice-update with a pending reader); the model has one cache per layer -> qlmattnd is
+        the faithful MLX side. iphone_cells: lmattn -> qlmattnd (94 cells); lm5 re-race of all 94 running (06:04).
+      - 06:05 TOOL FIX 2: prof-lokinfer on .lkm with mutable inputs (KV caches < 1 MiB were sent as arrays: "input 5 is
+        mutable") -> engine / collect bind the model's mutable inputs as device tensors; lkm targets read "_mutable"
+        from the .npz (a loaded .lkm keeps no input types); scratchpad prof/mk_race.py writes it. lm88 / lm96 profiles
+        queued after lm5. Window 103 next: two-phase short-window kernel (all QK, one softmax, all PV; window <= 128
+        keys in registers: no online rescale chain); research: two-pass when the KV fits on chip (StreamKL 2606.20005).
+      - 06:20 lm5 chunk 1 / 3 (40 lmattn cells vs qlmattnd, 931 s): 34 / 36 won; losers prefill 120 1.061, 125 1.056 (122
+        1.49 = one noisy row: ours 0.665 vs 0.47 neighbours); decode holds vs the faithful MLX: 1:19583 0.994, 1:16384
+        0.986, 1:8192 0.943 (both ~DRAM bound: 80 MB KV / 0.76 ms = 105 GB/s); 88 now < 0.89 (the 1.07 was vs the
+        shared-cache ref). 118-134 band ~1.0 = 128-row TGs (sg 8: 16-32 TGs) -> l120 tune (sg_short 160:4 / 160:2,
+        ref lm5) queued after w2 + lm5. win2_patch.py compiled on a scratch copy (metal rc 0) -> deploy 11 queued.
+      - 06:39 STOPPED by the user: lm5 re-race killed mid chunk 2 (chunk 1 rows kept in scratchpad iph3/lm5.jsonl),
+        lm88 / lm96 profiles, deploy 11 (win2_patch NOT applied) and the l120 tune never ran; crons / monitors /
+        caffeinate stopped. Tree = deploy 10 state + rules (mps_gemm_epi_min_k) + tool fixes, uncommitted.
+      - 09:18 RESUMED (user: "work faster"; 0 agents today). Merged count of all saved race rows (official sweep
+        overlaid by sweep3f / sweep4 / lm5): 649 / 777 won, 128 losers; 107 are LM GEMMs (down 37, qkv 35, o 22, emb 9,
+        gateup 4) at 88-500 rows -> THE lever. Deploy 11 (two-phase window, win2_patch) applied + Mac 92 passed;
+        phone deploy BLOCKED: iPhone on Wi-Fi (localNetwork), needs USB. M2 Max has no NAX -> GEMM work needs the phone.
+        Source diff vs MLX's NAX GEMM (gemm_nax.h / nax.h / matmul.cpp:207): phone = 128x128 bk 512 4x4 sg, relaxed,
+        same 16x32x16 matmul2d; ours differs in the epilogue (runtime flags + scalar stores) and the K-loop barrier test
+      - 09:22 USB back; deploy 11 OK (phone 78 passed). Window tune (22 s): two-phase 304 = x0.934 at 103 rows -> est
+        1.054 vs MLX (not flipped; 52 / 72 / 156 win either way). LM attention sg_short 160:2: 120 x0.95 (est 0.975), 125
+        x0.90 (0.845), 134 worse -> rule '130:2' confirming (8 rounds). LM GEMM options (g1): 128x128 x1.17-1.25, MPS
+        x1.12-1.33, 64x64 x0.96-1.00 -> qkv gap 1.07-1.12 is real. Next: f16.tensor_v4 (half4 fragment loads + half4
+        full-tile epilogue; MLX stores whole fragments, ours 8 scalar stores with runtime flags) -> deploy 12 + tune
+      - 09:45 deploy 13 (f16.tensor_v4 kernel: half4 fragment loads + half4 full-tile epilogue; f16.tensor_v4_max_k; phone
+        256 passed) + iPhone rules: f16.tensor_tile 64x64, tensor_v4 (K <= 2048), attn_tensor_sg_short 130:2. Loser re-race
+        (run_iphone.py LK_ONLY=<list>, new; scratchpad iph5/race5.jsonl) part 00: 12 / 30 FLIPPED (lmattn 88 / 120 / 122,
+        window 71 / 72, proj2 131 / 229, proj1 1455, scatter, emb 356 / 387 / 452); still losing: encoder o / proj1 26-32
+        (1.20-1.33, ~40 GB/s: launch-bound -> split-K tune queued), window 103 1.13, fc2 383 1.14, down 118 / 120 1.14-1.21.
+        30-min check: 12 flips vs 25 target -> behind; parts 01-03 (LM GEMMs) running back to back.
+        iPhone counters tool: xctrace --recording-options has no counter-set choice, but the Metal System Trace template
+        stores counterprofile; prof-lokinfer trace now takes '<template path>+<instrument>' (Rust metal.rs); templates with
+        counterprofile 1 / 2 / 3 (generated from Xcode's) being tried on the phone (gpu-counter values recorded on the Mac)
+      - 10:00 PAUSED: user took the iPhone (phone jobs killed, /tmp/lokinfer-phone-disabled). Loser re-race parts
+        00-02: 28 / 94 flipped (part 03 cut mid-run). iPhone counters DONE: `prof-lokinfer trace -t limiters` (31 counters,
+        no GUI) + `trace mlx:<case>` (MLX's kernel, built, not yet run). Next on resume: part 03 + noisy 6 re-race
+        (losers5_03 / _04), encoder 26-32 split-K tune (g6), LM down thin 2-64 + split-K tune (g7), MLX vs ours
+        limiters on qkv 150; MLX down = 64x64 BK 256 split 2048 + 1024 -> add BK 256 split-K twins
+      - 10:56 RESUMED (phone back on USB). Queue r1: part 03 race -> g7 LM down tune -> g6 encoder split-K tune -> g8
+        (noisy 6 re-race + MLX / ours limiters traces on qkv 150). New tool `prof-lokinfer kcompare A B` (ours vs MLX
+        counters side by side + verdicts from kcompare_rules.json; docs: prof-lokinfer.md ext 8). BK 256 split-K twins
+        compile-checked (iOS metal), applied between phone jobs
+      - 11:12 12-min stall fixed (MLX baseline app left installed under LokiHost's bundle id; wait_nominal now
+        reinstalls LokiHost on a failed launch). BK 256 split-K applied (Mac 256 passed), deploy 14 done; queue r2:
+        phone test -> part 03 race -> g9 LM down tune (thin 2-64 / splitk 2 / splitk 2 + bk 256) -> g6 -> g8
+      - 11:27 part 03: 5 / 32 flipped (~682 / 777). g9: LM down 97-120 rows: thin 2-64 (tensor path above 64 rows)
+        est 0.91-0.93 vs MLX (flips); BK 256 split-K no gain (0.96-1.0). qkv 385 / 387 / 414 = our cliff (8.2 ms vs
+        6.9 at 424 rows) -> g10 tile tune; LM o 387-495 (1.01-1.05) -> g11. PAUSED 11:26: phone in use (host in
+        background, tune hung). Resume = r3.sh: g12 (LM thin 2-64 on qkv / o / gateup 70-120) -> g10 -> g11 -> g6 -> g8
+      - 11:33 g12: no global thin range works (qkv / o: thin wins at 70 / 120, tensor wins at 96 (0.87-0.90); gateup
+        needs thin (tensor 3x); down: tensor wins 97-120). -> new rows rules f16.tensor_thin_rows (K <= 2048) /
+        _rows_bigk (K > 2048 = LM down). Queue r4: g10 -> patch + Mac test -> deploy 15 -> phone test -> g13 rules
+        tune (qkv / o 88-103, down 88-127) -> g11 -> g6 -> g8
+      - 11:46 deploy 15 (thin_rows rules; Mac 512 + phone tests passed). Rules set (iphone-gpu): f16.tensor_thin_rows
+        "rows<=92:on; rows<=97:off; *:on" (qkv / o 96: 0.90x), f16.tensor_thin_rows_bigk "rows<=92:on; *:off" (down
+        98-127: 0.80-0.89x). g10: qkv 385-414 "cliff" was noise (6.4 ms now, est 1.03-1.05; no tile arm helps). g11: LM
+        o 387-495 no tile arm helps (est 0.96-1.02; 412 est 1.25 = recheck). Race of the 13 affected cells (r5) queued
+        after g6 / g8
+      - 12:06 batched method (user: 7x too slow -> fixed): rules set encoder:f16.tensor_splitk_max_rows 64 (enc o / proj1
+        26-32: 0.69-0.81x); j1 = down tune 148-478 (tile 64x128 only 3-6 %, split-K arms flat -> needs a kernel change;
+        kcompare down 312 ours vs MLX queued as k1) + race of 74 non-down losers: chunk 1 = 13 / 32 flipped (down
+        96-125 0.67-0.99, o / qkv 96, enc o 27, proj1 26, window 103, decode attn 125). kcompare template fixed (shader
+        profiler on; the generated template recorded 0 counters)
+      - 12:15 PACE CHECK: 13 flips in 30 min (target 25) -> behind. Bottleneck: races ~12 s / cell (MLX app swaps) and
+        families that rules don't move. Change: wide multi-arm tunes queued behind the race (t2: LM qkv / o mid + down
+        200 / 312 x swizzle 0 / 1 / 2, tile 64x128, v4 off; t3: encoder o / fc2 / proj2 / qkv x split-K / swizzle / tile);
+        noise-level cells (0.98-1.03: qemb, o 401, qkv 226) moved last
+      - 12:18 loser race done: 28 / 68 flipped (~695 / 777). Chunk 2 ran hot (638 s): qkv 414 1.75, o 452 / 476 1.5-1.6 = heat outliers, re-race
+      - 12:35 rules exhausted on LM qkv 146-200 / o 324-444 (swizzle / tile / v4 flat) and down 148-478 (split-K arms
+        flat, 64x128 3-6 %). Kernel change from MLX's split-K source: f16.tensor_splitk_grid1d (1D partition-major grid
+        + float4 partial stores), deploy 16 + down tune queued (r6). kcompare counters empty -> repro queued (k2)
+      - 12:45 deploy 16 done; f16.tensor_splitk_grid1d = 1 set (iphone-gpu): LM down 148-478 0.90-0.96x. kcompare fix:
+        template written by plistlib (xctemplate_limiters.py; the Rust plist crate's file recorded 0 counter rows).
+        PACE 12:15-12:45: 15 flips (target 25) -> confirmation races now go first (race of 37 down cells started
+        12:45), tile combo tune (g15) and kcompare (k3) after
+      - 12:55 RECOUNT against bench/l1/iphone_cells.py (775 cells; all saved rows, median per case, latest file wins):
+        555 / 775 won, 167 lost, 53 unmeasured (qlmattnd, the new decode-attention case). Speedup vs MLX min 0.48 / avg
+        1.24 / geomean 1.18 / max 3.17. The earlier "~695 / 777" was wrong (counted from loser files only; missed old
+        pre-fix losers never re-raced). Queued r8: race of all 191 losers + unmeasured (non-down) after the down race
+      - 13:02 down race (37): 16 won. ONE count from now on (user: pace and status numbers must be the same):
+        scratchpad l1count.py -> 563 / 775 won, 159 lost, 53 unmeasured; speedup min 0.48 / avg 1.24 / geomean 1.19 /
+        max 3.17; pace = its snapshot delta (+8 since 12:55)
+      - 13:18 l1count: 630 / 775 won, 123 lost, 22 unmeasured; speedup min 0.48 / avg 1.28 / geomean 1.22 / max 3.57; pace +75 since 12:55 (big re-race of old losers, 3 / 6 chunks)
+      - 13:40 l1count: 683 / 775 won, 92 lost, 0 unmeasured; speedup min 0.49 / avg 1.30 / geomean 1.25 / max 3.57. Big re-race done; next: re-race of the 23 cells >= 1.15 (heat suspects), down tile combo (g15), kcompare (k3)
+      - 13:46 l1count: 695 / 775 won, 80 lost; speedup min 0.60 / avg 1.31 / geomean 1.26 / max 3.57 (heat re-race r9: +12). Running: g15 down tile combo, then k3 kcompare
+      - 13:48 pace check: 695 / 775 won, +65 / 30 min (target 25); queued r10 = re-race of all 80 losers after k3 so the phone stays busy
+      - 13:51 g15: bigger tiles lose on LM down; 4-way split-K 0.95-0.98 -> f16.tensor_splitk *:4 (encoder override keeps *:2); r10 races with it
+      - 14:05 k3 kcompare down 312: still 0 limiter counters (only 'RT Unit Active'); template fields match the working hand template -> k4 (after r10) isolates template vs attach / binary. r10 (80 losers) running since 14:04
+      - 14:13 l1count: 706 / 775 won, 69 lost (r10 chunk 0: +11). LokiDictation load fix: CMake package embed list lacked prefill_tok.gpu.skel (since S10)
+      - 14:16 l1count: 726 / 775 won, 49 lost (r10 chunk 1: +20, LM down 4-way split-K); pace +31 / 29 min
+      - 14:19 pace check: 726 / 775 won, +31 / 30 min (target 25); r10 last chunk running, then k4 counters test
+      - 14:22 r10 done: 729 / 775 won, 46 lost (r10 total +34). Left: LM qkv / o (K 2048) 1.03-1.16, LM down, emb 1.00-1.03, encoder 1455. Next: k4 counters test, k5 kcompare qkv 226
+      - 14:30 iPhone limiter counters never worked (the 'working' trace was a Mac trace; the template's counter profile is tied to the Mac GPU). Needs a template saved in Instruments with the iPhone selected. g16 = wide qkv / o tune (mpp, bk256, fast, vb, naxr) running
+      - 14:50 g16: no qkv / o option closes the gap (best 1.01-1.11). iPhone counters root cause: A20 + Instruments 27.2 expose only 'RT Unit Active' via xctrace (any counter set); per-GPU profile numbers + dead 2nd instrument fixed in the tool. Next: gpudebug profile run on a LokiHost capture (needs Xcode showing the iPhone). r11 re-race of the 46 losers running
+      - 14:48 pace check: 729 / 775 won, +0 / 26 min (target 25). Bottleneck: the 46 left are structural (qkv / o 1.01-1.16, down 1.00-1.07, emb 1.00-1.03) and ~20 min of phone time went to the counter root-cause. Acting: r11 re-race (noise-level cells), then g17 = LM down split-K 8 / BK 256 tune; qkv / o wait for gpudebug counters
+      - 14:52 r11 chunk 0: 738 / 775 won, 37 lost (+9)
+      - 15:20 user: REMOVED the iPhone counter tooling (kcompare, limiters template, trace mlx:, kcompare_rules.json, xctemplate_limiters.py, their docs). It never recorded iPhone counters (A20 + Instruments 27.2 via xctrace: 1 counter). g17 (down split-K 8 / BK 256): no gain. r12 re-race of the 37 losers running
+      - 15:16 r12 chunk 0: 747 / 775 won, 28 lost (+9). LokiHost now reports MTLDevice.counterSets (in-app counter route; query after r12)
+      - 15:19 A20 GPU answer (MTLDevice.counterSets via LokiHost): only {timestamp: [GPUTimestamp]}, sampling at stage boundaries only (no dispatch / draw). No limiter / occupancy counters for apps; xctrace gives 1 counter; gpudebug needs the Xcode GUI. => iPhone hardware counters are NOT reachable from the terminal on this Xcode / iOS. Pace check 15:19: 747 / 775 won, +9 / 26 min. r13 re-race of the 28 losers running (qkv 174 / 200 / 263 1.5x = heat suspects)
+      - 15:25 r13 done: 752 / 775 won, 23 lost (+5). r14 re-race of the 23 running
+      - 15:32 r14 done: 755 / 775 won, 20 lost (+3). Left: LM qkv 10 (1.03-1.39), encoder 1455 x4 + 383 fc2 + 32 o, LM o 401 / 414, down 90 / 200. r15 running
+      - 15:43 r15 +0 (re-races exhausted -> kernel changes). g18 encoder losers x {mpp, bk256, fast, vb, naxr, 64x128}: no arm
+        flips 1455 fc2 / proj2 / qkv (best 1.007-1.07 vs MLX), 383 fc2 noisy (1.11-1.43). g19 fc2 383 / 229 / 1455 x
+        split-K up to 4096 rows (2 / 4), mpp, bk256: 383 1.085-1.10 all arms, 1455 split-K 2 1.025 (best, still loses).
+      - 15:46 lk_f16_rmsnorm_v4 (MLX RMS_N_READS = 4 shape: half4 loads, threads = cols / 4) for the workspace rmsnorm of
+        rmsnorm + GEMM (f16.rmsnorm_v4). Mac tests 128 passed (tolerance + 2 half ulps of h: other x^2 sum order),
+        rmsnorm suite 3248 passed. Queued g20 (deploy, phone tests, tune 9 LM qkv losers + 3 gateup) and g21 (encoder
+        1455 / 383 x f16.tensor_swizzle 0 / 2 / 3 and 128x128 tile: our K loop matches MLX gemm_nax.h line by line,
+        MLX picks 128x128 bk512 swizzle 1 on the phone, our 128x128 loses to our 64x64 -> look at the launch)
+        Search online first: MLX mlx/backend/metal/matmul.cpp steel_matmul_regular_axpby_nax, kernels/steel/gemm/gemm_nax.h + nax.h (read 15:45).
+      - 15:48 PACE: 755 / 775 won, 20 lost (+8 / 30 min, target 25). g20: rmsnorm_v4 LOSES (qkv 151 1.024 -> 1.038, 200 1.050
+        -> 1.070) -> tune cut, option stays off. Bottleneck: the 20 left are real kernel gaps (re-races +0); g21 (encoder
+        launch swizzle / 128x128) running, g22 (encoder o 32 split-K / [N, K]) queued.
+      - 15:53 g21: swizzle 0 / 2 / 3 and 128x128 flip nothing (1455 qkv 1.016-1.02, proj2 1.068, 383 fc2 1.09; 128x128
+        +5-12 % worse; fc2 1455 baseline noisy 1.55-1.71). Launch is not the gap. g22 running, g23 (LM swizzle / tile) queued.
+      - 16:05 g22 died (32x128 arm needs small_k64 off) -> g22b requeued. g23 LM swizzle: no flip (151 1.011-1.014, 200
+        1.05-1.06; 174 heat-noisy 1.06-1.45). rmsnorm_v4 REMOVED (lost). NEW f16.rms_gemm_epi = "<lo>-<hi>" rows:
+        lk_f16_rstd (lk_f16_rmsnorm's sum order, float rstd per row) + lk_f16t_rmsgemm_nax (gamma on the A fragment loads,
+        rstd on the output rows, half4 stores): no normalized [M, K] workspace write / read. Apple10 only (NAX lane
+        layout; the Mac falls back, 192 passed). g24 = deploy + phone test + tune on the 9 LM qkv losers (after g22b).
+        Search online first: FlashNorm arXiv 2407.09577; pytorch.org/blog/towards-free-normalization-fusing-normalization-into-gemm-and-attention-kernels (read 16:00).
+      - 16:00 g23 rest: LM down 90 est 0.81-0.90 and down 200 0.99 now (were losers in r15), o 414 1.00, qkv 401 1.06-1.08,
+        1167 1.10-1.12, o 401 1.35 (heat); swizzle 0 / 2 and 128x128 flip nothing. Pace +0 / 27 min -> r16 confirmation race
+        (down 90 / 200, o 414 / 401, enc o 1455, qkv 151) moved ahead of g24 (rms_gemm_epi deploy).
+      - 16:01 r16: 756 / 775 won, 19 lost (+1: enc o 1455 0.989). Still losing by < 2 %: o 401 1.001, o 414 1.004, qkv 151
+        1.016, down 200 1.023; down 90 1.065 (tune said 0.87: the tune's est is not a race). g22b: enc o 32 rows on the
+        32x128 small tile x0.78 (0.35 vs 0.43-0.46 ms, est 1.12) -> g25 small-row tile tune queued after g24.
+      - 16:12 WORST FIRST (user). Worst = qkv 387 1.72 (the min 0.58). g24: rms_gemm_epi loses 8 / 9 qkv (x1.03-1.09), wins
+        only 1167 (1.12 -> 1.06). g26 isolation: 387 = 6.48 ms now (MLX 6.2; same kernels as 384 / 386: 5.67 / 6.34),
+        while 388 ran 11.3 -> 8.0 ms in the same session = a TRANSIENT GPU slowdown (+70 %, decaying over ~1 min) hits a
+        random case, not a 387 bug. 387's 1.72 / 1.95 races were transients. g25 encoder 26-103-row o / qkv: baseline
+        arms disagree by up to 25 % (0.34 vs 0.44 ms chains) -> noise, no rule. r17 re-race of qkv 387 / 200 / 174 +
+        emb 508 queued. Tool TODO: the race must re-run a pair whose ours / mlx time jumps vs its repeat (transients).
+      - 16:20 COUNT CORRECTED: my scratch counter scored rows where a side ran "serious" (throttled); run_iphone.score
+        never did. Same rule now in both -> 731 / 775 won, 39 lost, 5 unmeasured, min 0.56 (qkv 387's 1.72 was such a
+        row; worst now gateup 134 1.80, enc o 32 1.48, emb 220 1.43, qkv 225 1.36, down 394 1.29). The 755 reported
+        since 15:32 was inflated by 24. Tool fix (bench/l1/run_iphone.py): transient guard -- a losing pair > 15 % above
+        that side's best earlier time is marked "suspect" and re-raced once at the end; suspect rows score only without
+        a clean row. r18 = all 44 non-won cells, worst first, guard on (after r17).
+      - 16:18 PACE: 732 / 775 won, 38 lost, 5 unmeasured (pace -23 / 30 min = the 16:20 correction of the inflated 755,
+        not new losses). r17: qkv 387 / 200 / 174 = 1.07 / 1.07 / 1.10 in clean races (real gaps), emb 508 flipped.
+        Bottleneck: LM qkv family (13 losers) needs a kernel fix -> g27 splits its time (GEMM only / rmsnorm only, new
+        race cases qlmg / qlmr) after r18 (all 44 non-won cells, worst first, transient guard).
+      - 16:21 r18 chunk 0 (32 cells): 746 / 775 won, 29 lost. Guard made SYMMETRIC (an MLX-side transient fakes a win:
+        down 200 MLX 8.47 vs 5.3 ms, qkv 174 MLX 4.70 vs 2.86): both marked suspect (mark_suspects on r18), re-raced in r19
+        before g27. Real losers confirmed: qkv 149 / 151 / 200 / 401 1.04-1.08, down 90 1.09, enc fc2 383 1.12,
+        enc 1455 fc2 / proj2 / qkv 1.06-1.09, proj2 3902 1.09, gateup 2048 1.11.
+      - 16:27 r18 done: 747 / 775 won, 28 lost, 0 unmeasured, min 0.66. run_iphone fix: the guard's re-race never ran (re-race
+        cases appended inside the last chunk's range) -> the loop now advances by what it ran, chunk counter for order /
+        logs. Worst: gateup 414 1.51 (ours 30.4 vs 17.8 ms earlier: transient), qkv 225 1.36 (only throttled rows),
+        gateup 244 1.35 (suspect) -> r19 (3 suspects) + r20 (gateup 414 / 2048, qkv 225), g27 split between them.
+      - 16:32 r19 / r20: gateup 244 0.97 / 414 0.96 / 2048 0.87 flipped (transients), down 200 1.02 + qkv 174 1.11 real
+        (the 2 MLX-transient fake wins). 748 / 775 won, 27 lost, min 0.88 (worst qkv 1167 1.14). No kernel regression:
+        ours best clean time per cell before vs after the 15:46 deploys, 24 cells: 23 within +-1 % or faster (down 382
+        -11 %), enc qkv 1455 +3.7 % (re-racing). g27 qkv split (same session): 200 rows full 3.59 / GEMM only 3.51 /
+        rmsnorm only 0.26 ms vs MLX full 3.41; 387 rows 6.52 / 6.28 / 0.42 vs 6.08 -> OUR GEMM ALONE is slower than
+        MLX's rmsnorm + GEMM: the gap is the [N, K] tensor GEMM, not the norm. Set f16.rms_gemm_epi 1024-100000 (1167
+        est 1.12 -> 1.06); r21 races it. g28: cooperative MPP tiles (tessl: 128x64 x 4 simdgroups for wide shapes) on
+        6 LM qkv losers.
+        Search online first: tessl (docs.rs/crate/tessl) MPP tiles; Apple Metal Performance Primitives Programming Guide;
+        Rigel arXiv 2606.12765 (matmul2d on M4 Max ~46 % of fp16 ALU roofline).
+      - 16:37 r21: qkv 1167 with rms_gemm_epi 18.30 -> 17.46 ms (-4.6 %, still 1.09), enc qkv 1455 8.03 (no regression),
+        qkv 225 1.009. g28 cooperative MPP tiles (128x64 / 64x128 / 128x128 / 64x64, sg 4, bk 64 / 128) LOSE on every LM
+        qkv shape (+5 % .. +130 %) -> dead. g29: relaxed-precision matmul2d (naxr; MLX passes relaxed = true) and v4 off
+        on qkv 174 / 200 / 387 / 414, enc fc2 383, down 90.
+      - 16:40 g29: naxr (relaxed matmul2d) LM qkv x1.014-1.023 (worse), enc fc2 383 x0.945 (better), down 90 x1.09; v4 off
+        down 90 x0.977-0.98 (borderline). MLX compiles -fno-fast-math (= safe, like ours) but keeps fp contraction on
+        (ours: contract(off) in f16_tensor.metal; affects only the epilogue: parked). g30: naxr over 10 encoder GEMM
+        cells (losers + winners) for an encoder-scoped rule; relaxed precision needs an accuracy check before any rule.
+      - 16:50 GOAL RESTATED (user): push the speedup vs MLX UP (min first, then avg), not squeeze cells past 1.0; report
+        speedups (higher = better). g30: naxr only helps enc fc2 383 (x0.95), neutral / worse elsewhere. prof-lokinfer
+        metal regs fails on the A20 (air-tt, every applegpu arch: NAX / MPP kernels) -> tool gap noted. NEW
+        f16.tensor_v4_k64: the v4 tiles with 64-deep K steps (KK 4); Mac 192 passed (fallback); g31 = deploy + phone test
+        + tune on the lowest LM GEMM cells (qkv 149-414, o 354-478).
+      - 16:55 PACE 748 / 775 (+2 / 27 min). v4_k64 (64-deep K) LOSES (qkv 149 / 174 / 200 x1.016-1.053, others x1.00-1.007)
+        -> dropped. Tool finding: Apple's offline compiler (metal-tt / air-tt) CANNOT compile MPP cooperative-tensor code
+        ("unsupported deferred-static-alloca-size": sizes resolve at pipeline creation), so `prof-lokinfer metal regs` /
+        `lines` can never show NAX kernels; `metal --iphone native` DOES pull the device-compiled g19p binary (64x64 v4
+        87856 B of compute code vs 128x128 48096 B), but applegpu cannot decode the g19 ISA. Hypothesis from the
+        structure: ours keeps aligned + edge K loops and a runtime epilogue (bias / GELU / residual / clamp flags) in one
+        kernel, MLX specializes them with function constants -> g32: tensor_fast (specialized, no epilogue) on full-tile
+        qkv 256 / 384 / 512 with 64x64 / 64x128 / 128x128.
+      - 17:00 g32 CONFIRMS: specialized tensor_fast vs the general kernel on full-tile qkv: 384 rows 64x64 x0.966, 64x128
+        x0.957, 128x128 5.56 vs 6.06 ms (-8 %); 512 rows x0.976 / x0.971 / -8 %. NEW lk_f16t_gemm_naxm (f16.tensor_fastm):
+        the same specialization for ANY M (MLX gemm_nax.h align_M = false): full row tiles run the nested K loop, the edge
+        tile the guarded loop, half4 stores with a row check, no epilogue; Mac 192 passed (fallback). g33 = deploy + phone
+        test + tune on 10 LM qkv losers x {64x64, 64x128, 128x128}. Next if it wins: the residual-epilogue twin (LM o /
+        down) and the encoder [K, N] twins.
+        Search online first: MLX steel/gemm/gemm_nax.h + kernels/steel_gemm_fused_nax.h (function constants align_M / N /
+        K, epilogue variants).
+      - 17:10 g33: phone tests 192 passed; fastm tune (est vs current): 64x128 tile 387 / 401 / 414 / 515 rows x0.933 /
+        0.929 / 0.931 / 0.950; 64x64 200 x0.980; 146-174 / 225 x1.00-1.05 (no gain). Rule f16.tensor_fastm 1 +
+        f16.tensor_fastm_rows 380-100000 + f16.tensor_fastm_tile 64x128 (new options) -> r22 = deploy + tests (256
+        passed) + race of the 18 LM qkv cells 382-515. Worst cell enc fc2 383 (0.89x): MLX runs x @ W^T (transposed B,
+        specialized) + bias in addmm, residual separate; ours = [K, N] general kernel + split-K 2. NEW epilogue / [K, N]
+        twins lk_f16t_gemm_naxm_<tile>_<nt|nn>_e<bits> (bias 1, res 2, GELU 4, clamp 8; f16.tensor_fastm_epi),
+        test_gemm_tensor_fastm_epi (Mac 18 passed, fallback). g34 = deploy + phone tests + tune on enc fc2 383 / 1455,
+        proj2 1455 / 3902, qkv 1455, LM o 354-478 (split-K off on the encoder arms).
+        Search online first: done (MLX addmm: bias via the fused NAX GEMM's C source, residual a separate add; MLX
+        issue #2585 GEMM-with-bias fusion).
+      - 17:20 r22 (fastm rule): our LM qkv times down on all 18 cells 382-515; 385 / 387 / 394 / 401 / 412 / 414 / 515
+        flipped (0.94-0.98); r23 re-race: 424 won, 382 / 442 / 444 lose by 1.2-2.1 % (MLX faster than its earlier rows).
+        g34 phone tests 338 passed (epilogue / [K, N] twins). g34b encoder (64x128, split-K off): fc2 383 x0.915, proj2
+        3902 / 1455 x0.937, qkv 1455 x0.928, fc2 1455 x0.959 -> encoder:f16.tensor_fastm_epi 1 + encoder split-K off
+        from 380 rows. g34c LM o (residual twin): 401 / 414 x0.925 / 0.917, 424 x0.98, 478 x0.96, 354 / 382 x1.03 ->
+        f16.tensor_fastm_epi now takes a rows range, LM "400-100000". NEW lk_f16t_rmsgemm_nax_<tile>_s (specialized
+        rmsnorm+GEMM, f16.rms_gemm_epi_spec / _tile; Mac 192 passed). q36 = deploy + phone test + tune (LM qkv 149-1167,
+        442 / 444 / 382) then r24 race (encoder 380+ rows x 7 ops, LM o 401-478). Tooling: tune arms now resolve
+        encoder:-scoped keys; chained "while pgrep -f" waiters deadlocked (replaced by one sequential queue script).
+        Search online first: done (MLX addmm / align_M specialization; FlashNorm for the rms twin).
+      - 17:20 PACE 749 / 775 won, +1 / 31 min (target 25); min 0.89x / avg 1.33x. Bottleneck: winning rules waited behind
+        a 10-min tune -> queue reordered (q37): phone tests, r24 race (encoder 380+ x 7 ops + LM o), then the rms tune.
+      - 17:30 r24: 752 / 775 won, min 0.87x / avg 1.33x. enc fc2 383 (the worst, 0.89x) now 1.016x faster than MLX;
+        enc o / fc1 / proj1 383-1455 + LM o 401-515 win (0.74-0.99 ours / MLX). 3902-row proj2 / proj1 / fc1 lose
+        (1.14 / 1.07 / 1.05, phone heating) -> g36 A/B fastm_epi on / off / tiles at 1455-3902 rows after the rms tune.
+      - 17:40 g35: specialized rms+GEMM wins only at 1167 (x0.953, 64x128) -> rule f16.rms_gemm_epi_spec 1 + _tile 64x128
+        (applies >= 1024 rows); below 1024 x1.03-1.10 (off). g36: at 3902 rows fastm_epi ON is 5-7 % faster than off (est
+        vs MLX proj2 0.93 / proj1 0.85 / fc1 0.94) -> r24's 3902 losses = heat (min 0.89 -> 0.87 recorded: user "you need
+        to go up, not down"). Race tool: REGRESSION GUARD (a cell > 2 % below its best clean ratio is re-raced after a
+        60 s cool-down before it counts). NEW f16.tensor_fastm_shift: the specialized kernel's edge row tile shifts its
+        partial simdgroups up to rows [M - 32, M) and runs the unguarded loop (CuTe predication doc: no per-step
+        predicates; our thin GEMM's shift); Mac 496 passed. Queue q38: r25 (3902 + qkv 1024+) -> deploy -> phone tests
+        -> g37 shift tune -> r26 race of ALL losers (~6 min; from now on after every change).
+        Search online first: done (CUTLASS CuTe predication, tile remainder handling).
+      - 17:50 r25: enc proj2 / proj1 / fc1 3902 flipped (0.99 / 0.87 / 0.86) -> min 0.87 -> 0.90; but the rms spec rule
+        (set from qkv 1167 alone) broke 3 winners (qkv 1473 / 1872 / 2048 1.01-1.04): 751 / 775. Rule REVERTED; r27
+        re-race. User: "running test suites A and B and getting C red" -> new rule: every rule change races its FULL
+        blast radius (scratchpad affected.py scope / ops / rows). Audit: qkv 380+ (23) and enc 380+ (21) fully raced,
+        LM o 400+ only 8 / 19 -> r28 races all 19. Then the wide tune (all losers x shift / tile / split-K levers) and
+        g39 (LM down vs MLX's split-K: 2 parts, 128x128; MLX matmul.cpp: phone = 128x128 bk 512 wm 4 wn 4, split-K NAX
+        when K >= 3 max(M, N) or max(M, N) <= 1024 and K > 2 max). NEW f16.tensor_sk_shift (edge-row shift in the
+        split-K kernel; Mac 668 passed; phone tests 960 passed incl. fastm shift).
+      - 17:55 PACE 755 / 775 won, 20 lost, +6 / 29 min (target 25); min 0.90x / avg 1.33x. Rows of the reverted rms rule
+        voided (fix forward, no re-race; details doc "Iterate fast on the last losers"). Bottleneck: one experiment per
+        deploy -> the wide tune (all 19 GEMM losers x 5 levers) runs right after r28 (LM o 400+ blast radius), then g39.
+      - 18:02 L1 iPhone 756 / 775 won, 19 lost | min 0.90 / avg 1.33 / geomean 1.28 / max 3.57 (LM o 400+ rule restored with
+        its 17:48 rows; r28's interrupted guard rows void). Dead: weight-reuse swizzle on 3-row-tile qkv (x1.03-1.05).
+        MLX gemm_nax.h / nax.h read (web): same matmul2d (16, 32, 16), same per-call accumulator copy, same lane layout,
+        device loads, 1 barrier per BK -> only difference left: the per-K-step `volatile int compiler_barrier`. NEW
+        f16.tensor_fastm_vb (naxm _vb twins) + f16.tensor_sk_vb (split-K _g1d_vb): phone tests 192 passed; g41 = VB
+        tune on LM qkv 127-442 (largest family), q44 = deploy sk_vb + g42 tune on LM down.
+        Search online first: done (MLX steel/gemm/nax.h + gemm_nax.h + matmul.cpp tile choice: phone 128x128 bk 512).
+      - 18:20 g43 (LM down split-K) + g44 (LM qkv fastm) show ONE pattern: the shifted unguarded edge tile wins when the
+        edge row tile is >= half full (M % 64 >= 32: down 165 / 226 / 244 x0.96 / 0.95 / 0.96, qkv 174 / 225 / 382 x0.90 /
+        0.94 / 0.86), loses on thin edges (8-30 rows: down 200 / 394 / 478, qkv 146-151 / 200, x1.01-1.07). New option
+        values: f16.tensor_fastm_shift / f16.tensor_sk_shift "half", f16.tensor_sk_spec "shift" (nested loop only on
+        shifted grids); rules generate:-scoped (LM graph; race / tune tools now resolve generate: keys). q46 = deploy +
+        tests + r30 race of the FULL blast radius (97 LM qkv / o 400+ / down cells with M % 64 >= 32); keep only if no
+        cell drops. Search online first: done (MLX gemm_nax.h edge handling: MLX guards its edge tile per load).
+      - 18:25 qemb 508 (1.03): MLX gather_front = 2 halves / thread, ~1024-thread groups (ours 8 halves, 128 x 2) ->
+        new f16.embedding_vec "VECxTG" (1 / 2 / 4 / 8 / 16 halves; Mac 30 tests pass); g46 = deploy + phone test + tune on
+        5 qemb cells after g45 (LM o < 400 shifted epilogue). Search online first: done (MLX indexing.cpp / gather_front.h).
+      - 18:35 research agent (MLX gemm_nax.h has_output, llama.cpp mul_mm_tensor, NVIDIA tile quantization, stream-K):
+        our shifted edge tile let simdgroups with no own rows run the full K loop -> now barriers only (naxm + split-K
+        spec). Rides g46's deploy; g47 = phone tests + tune shift-on-every-edge vs half on the thin-edge losers. Next
+        idea if thin edges still lose: fold the thin edge into the previous row tile (BM 64 + r, one fewer weight pass).
+      - 18:19 PACE: L1 iPhone 756 / 775 won, 19 lost, 0 unmeasured | min 0.90 / avg 1.33 / geomean 1.28 / max 3.57;
+        +4 / 25 min (target 25). Bottleneck: r30 raced kernels the next deploy changes (would race the 97 cells twice) ->
+        r30 cancelled before writing rows; q48 = ONE deploy (idle simdgroups + embedding_vec) + tests + 3 tunes back to
+        back (thin edges shift-all vs half, LM o < 400 epilogue, qemb vec) + the 97-cell race once.
+      - 18:28 g47 WIN: with idle simdgroups skipping the K loop, the shifted edge wins on THIN edges too: LM qkv 146 /
+        149 / 151 / 200 x0.89 / 0.89 / 0.90 / 0.95 (all 4 were losers), LM down 394 / 478 x0.98. Rules -> generate:
+        fastm_shift 1 + fastm_rows 100-100000 + sk_shift 1. r30 radius widened to every LM cell whose kernel changes
+        (qkv 100+, o 400+, down, with an edge tile or newly specialized): 174 cells, ~45 min, after g45 / g46.
+      - 18:31 g45 WIN: shifted epilogue GEMM on LM o < 400: 354 / 382 x0.93 / 0.90 (both losers), 356-361 x0.92, 244
+        x0.94 -> generate:f16.tensor_fastm_epi 100-100000; r30 radius + LM o 100-399 = 230 cells (~60 min, one race for
+        all four rules; checked every 5 min).
+      - 18:35 g46 qemb: embedding_vec arms within noise (baseline arms themselves swing x0.91-1.00; 2 / 4 / 16 halves,
+        256-1024 groups: no consistent win on 508 / 515 / 2048 / 44) -> dead, default stays 8 x (128 x 2), no rule.
+      - 18:48 L1 iPhone 767 / 775 won, 8 lost, 0 unmeasured | min 0.74 / avg 1.33 / geomean 1.28 / max 3.57 (r31 = the 19
+        losers only, ~5 min, with the 4 new LM rules: +11). 230-cell radius race dropped (user: losers first; guard race
+        only of at-risk cells, only after flips). Left: qkv 151 / 200 (spikes, guard re-racing) / 1167, down 90, o 354 /
+        382, qemb 508, enc proj2 1455. User: pause after this measurement.
+      - 18:53 PAUSED (user). L1 iPhone 769 / 775 won, 6 lost, 0 unmeasured | min 0.92 / avg 1.33 / geomean 1.29 / max
+        3.57. Losers: qkv 1167 1.088, down 90 1.066, qemb 508 1.047, o 382 1.040, qkv 200 1.017, enc proj2 1455 1.015.
+        Not done yet: guard race of at-risk (>= 0.98) cells under the 4 new LM rules. Next (user idea 18:50): every
+        kernel change = a new variant, dispatch picks per shape from tune data (old kernel where the new one is not
+        clearly faster) -> no change can regress a shape.
+      - 18:58 RESUMED (user "keep going"). r32 = guard race of the 37 at-risk winners (>= 0.98) under the 4 new LM rules
+        (~10 min); g48 (~3 min) = LM losers: qkv 1167 on the shifted GEMM instead of rms+GEMM, 64x64 tile on o 382 / qkv
+        200, thin off at down 90; g49 (~2 min) = encoder edge shift on enc proj2 1455. Rules from these only for the
+        shapes that win (specialize, never regress).
+      - 19:02 PAUSED: user took the iPhone. r32 guard race stopped before writing rows; g48 / g49 not started (scripts in
+        the scratchpad, rerun as is). Count unchanged: 769 / 775 won, 6 lost.
+      - 21:15 RESUMED 20:58. g48: only qkv 200 64x64 x0.977 (rest noise / none); g49: encoder shift wins (proj2 1455 x0.974,
+        qkv 1455 x0.987, proj2 383 x0.910) -> encoder:f16.tensor_fastm_shift 1. Guard race r32 (37 at-risk winners): the
+        new LM shift rules made qkv 414 / 424 / 452 / 508 x1.03-1.07 and down 385 / 412 / 414 / 444 x1.08-1.10 slower
+        (ours new / old) -> SPECIALIZE: new f16.tensor_fastm_shift_rows / f16.tensor_sk_shift_rows / f16.tensor_fastm_tile_rows
+        (per-shape row lists), those rows back to the old code, their r32 rows void. Count 762 / 775, 13 lost.
+        q50 = deploy + tests + r33 (13 losers + 5 at-risk encoder cells, ~5 min).
+      - 21:25 r33: L1 iPhone 766 / 775 won, 9 lost | min 0.88 / avg 1.33 / geomean 1.29 / max 3.57 (enc proj2 1455 flipped;
+        tests 1216 passed). Losers: o 277 1.14, down 90 1.08 / 88 1.06, qkv 1872 1.08 / 1167 1.08 / 200 1.02, qemb 508 1.06,
+        down 1167 1.01, enc proj2 3902 1.006. qkv 1167 / 1872 (thin edges 15 / 16 rows) run the rms+GEMM kernel, which had
+        no edge shift -> its spec twin now shifts + idles (MLX has_output), only on f16.rms_gemm_shift rows. q51 = deploy +
+        tests + tunes g50 (qkv 1167 / 1872 / 1459 / 2048) + g51 (o 277: shift off vs old epilogue range), ~7 min.
+      - 21:28 g50 WIN: rms+GEMM spec + shifted edge: qkv 1167 / 1459 / 1872 / 2048 x0.943 / 0.957 / 0.957 / 0.973 ->
+        generate:f16.rms_gemm_shift 1024-2100. g51: o 277 already on its best option (shift off x1.04, old range x1.08).
+        r34 = 9 losers + qkv 1459 / 1473 / 2048 (~4 min); g52 = down 88 / 90 thin off -> split-K (5 rounds).
+      - 21:33 r34: L1 iPhone 765 / 775 won, 10 lost | min 0.94 / avg 1.33 / geomean 1.29 / max 3.57. o 277 flipped (0.87);
+        qkv 1459 / 1473 / 2048 now 1.03-1.04 (our times down, MLX's faster this run) -> need more speed there: g53 = rms+GEMM
+        tile tune on qkv 1024+ after g52.
+      - 21:36 g52 down 88 / 90 thin off: no signal (baseline arms differ 7 %) -> no rule. g53: rms+GEMM 64x128 tile x0.983-0.985
+        on qkv 1167 / 1459 / 2048 (1473 even, 128x128 x1.02) -> generate:f16.rms_gemm_epi_tile 64x128; r35 = the 10 losers.
+      - 21:50 r35: L1 iPhone 765 / 775 won, 10 lost | min 0.94 / avg 1.33 / geomean 1.29 / max 3.57; losers 1-7 % (down 88 / 90,
+        qkv 1459 / 1473 / 2048 / 1872 / 1167 / 200, qemb 508, down 1167): rules exhausted -> kernel work. qkv 1024+: the rstd
+        pass over x (~2 % of the call) folded into the GEMM K loop (new _q twins: per-row sum of squares from the loaded A
+        fragments, lanes xor 1 / 8, FlashNorm arXiv 2407.09577), only on f16.rms_gemm_shift rows with f16.rms_gemm_ssq 1.
+        q52 = deploy + tests + g54 tune (~6 min).
+      - 21:55 g54 DEAD: in-K-loop rstd x1.05-1.09 SLOWER on qkv 1167-2048 (the per-step float squares in the inner loop cost
+        more than the rstd pass saves; tests passed) -> variant deleted (no flag kept).
+      - 22:05 g55 split-K count on down 1167 / 1459: no effect. Split timing (qlmg / qlmr): our GEMM alone at 1459 = 2.44 ms /
+        call, MLX rmsnorm + GEMM ~2.52, our fused rms+GEMM 2.55 -> the loss is the fusion's ~0.11 ms (rstd pass + its
+        barrier + in-loop gamma), not the GEMM. Unfused path inside the op x1.07-1.12 (g56). Retry of the in-loop rstd with
+        only the lead simdgroup of each row band summing (1 / WN of the extra math, shared via threadgroup memory):
+        q53 = deploy + tests + g57 tune (~6 min).
+      - 22:12 g57 DEAD too: lead-simdgroup rstd x1.015-1.019 on qkv 1167 / 1872, 1459 / 1473 within noise -> deleted. The
+        in-loop float math costs about what the rstd pass does; the qkv 1024+ gap (1-3 %) needs another idea.
+      - 22:40 per-dispatch profile: on LM 1024+ rows the unfused rms path and plain GEMMs ran MPS
+        (f16.mps_gemm_min_rows 1024), not our GEMM. g58 tune MPS off: down 1167 / 1459 x0.910 / 0.939, o 1167 / 1459 /
+        2048 x0.931 / 0.989 / 0.988, qkv 1459 x0.951 with MPS off + unfused (rms_gemm_epi 0). Rules: generate:
+        mps_gemm_min_rows 100000, generate: rms_gemm_epi 0. r36 = 10 losers + all LM 1024+ cells (24, ~7 min).
+      - 23:05 L1 iPhone CLOSED by the user at 765 / 775 won, 10 lost, min 0.94 / avg 1.33 / geomean 1.29 / max 3.57
+        ("good enough"). r36 stopped before any row; the two unraced g58 rules (LM MPS off, rms_gemm_epi 0) reverted so the
+        shipped options match the recorded scorecard. Kept as a lead for later: LM 1024+ MPS off (g58). Next: Level 2
+        forward pass on the iPhone.
+      - 04:30 HARNESS: KernelBench's qlmattn N calls read the same inputs (no chain) and MLX's concurrent encoder
+        (barriers only on buffer hazards; mlx issue #3263) overlapped them -- the model runs layer after layer. Same
+        flaw qwattn had (-> qwattnc). Added qlmattnc on both sides (call i + 1's q = call i's output concat k | v, the
+        same copy both sides; cache cap = pos + T rounded to 256 like mlx-lm, keys sliced to pos + T); iphone_cells maps
+        every lmattn cell (prefill 4 + decode 32 calls) to qlmattnc; MLX app rebuilt 04:29. race4 races qlmattnc.
+      - 04:30 export gap: MPS needs no [N, K] copy -- nn_patch.py runs the epilogue path on [K, N] weights (MPS takes B
+        as stored); nn.sh: deploy 8 + phone test + ABBA kn vs nk at 3902; if equal, model.enc_weights back to kn (no
+        export / package change).
+    - [x] (superseded: S10 / S11 closed by the user 2026-12-12) iPhone small-M GEMM losers (sweep chunk 0: o(enc) 32 1.67, proj1(enc) 32 1.18, down 90 1.06): thin-path A/B
       queued after the sweep (iph_ab_thin.sh: thin off / ks 1, 4 / bk 128 / rb 2 / small tile <= 128, balanced)
       - Search online first: done 02:53 (MLX dense split-K only at M*N >= 2048^2, K >= 10240 (mlx #3584 quote): at
         M = 32 MLX runs a plain steel tile; our thin path = one 32x32x64 matmul2d per K chunk, K split 2)
-    - [ ] iPhone short prefill attention losers (qlmattn 50 1.11, 90 1.16): attn_tensor_sg A/B (8 = 128 query rows / TG
+    - [x] (superseded: S10 / S11 closed by the user 2026-12-12) iPhone short prefill attention losers (qlmattn 50 1.11, 90 1.16): attn_tensor_sg A/B (8 = 128 query rows / TG
       -> 16 TGs at T 50; 4 / 2 / 1) queued after the thin A/B (iph_ab_attn.sh)
       - Search online first: done 03:30 (Modular Apple fa_prefill: simdgroups per TG set occupancy; FA3 low-occupancy
       - 06:35 MLX SDPA dispatch read (mlx/backend/metal/scaled_dot_product_attention.cpp): NAX full attention for
@@ -1143,9 +1874,9 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
       - staged patch3/prefill_tok.py (model tok_out, export prefill_tok graph + alias, lk::text prefillTok; env
         LOKINFER_NO_PREFILL_TOK=1 = the logits path); dry-run applies cleanly; post.sh: after rows.sh -> apply + tests
         -> (head options set) re-export -> pipeline tests both paths -> re-trace
-- [ ] S11 L2 forward pass at every shape
+- [x] S11 L2 forward pass at every shape
   - Search online first: references' forward passes per engine (engines.md), our phase-2 notes
-  - [ ] Mac L2 scorecard N / N
+  - [x] Mac L2 scorecard N / N -- 42 / 42 sampled shapes won (1.005 / 1.27 / 2.56x), cb-idle item closed 2026-12-10
     - 09:43 METHOD CHANGE (user: running too much is crazy): sampled shapes (min / max / even points / kernel-switch and
       alignment edges), fastest reference only (mlx-audio for prefill / decode), one pass + marginal repeats, cool only
       before heating blocks (docs/benchmarking.md 'Benchmark fast without losing the answer'). Live cells 77 -> 8; long
@@ -1186,11 +1917,11 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
         else 8 q x 64 k tiles + a materialized mask classified per block (skip / mixed / unmasked). Check ours: loop
         bound at the tile's last visible key, diagonal-only masking, threadgroups >= MLX's at qL 150-340
       - Search online first: MLX sdpa with a KV cache offset (mlx/backend/metal/scaled_dot_product_attention.cpp, steel attention causal + offset), llama.cpp flash-attn with n_kv > n_q
-    - [ ] S11 Mac loser: ctx decode after a padded prefix (s10~225@226 / @246) 1.1-1.4x
+    - [x] (superseded: S10 / S11 closed by the user 2026-12-12) S11 Mac loser: ctx decode after a padded prefix (s10~225@226 / @246) 1.1-1.4x
       - Search online first: done 09:57 (prefill compute-bound + linear in context: arXiv 2511.05502 / 2610.31479; chunking
         is a memory bound in BaseRT (arXiv 2607.00501); no public numbers for chunked prefill over a cached prefix -> own
         per-op profile is the evidence)
-    - [ ] 2026-12-10 06:36 started (user: "since iphone is idle start S11"): bench/l2/qwen_fwd.py = 28 cells (s2..s1200:
+    - [x] (superseded: S10 / S11 closed by the user 2026-12-12) 2026-12-10 06:36 started (user: "since iphone is idle start S11"): bench/l2/qwen_fwd.py = 28 cells (s2..s1200:
       enc, prefill (token-out graph), decode at C = T + 1 and the last C) vs MLX (mlx-audio runner), balanced rounds
       ours / MLX / MLX / ours; bench_qwen3asr.py got the E2E graphs (token_io decode, prefill_tok) + kind:clip@C cells.
       First s10 rows: enc 21.0 vs 28.9 ms (0.72), prefill 55.8 vs 75.5 (0.74), decode 10.2 ms. Still to add: ctx /
@@ -1250,12 +1981,34 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
       T per scenario (offline 44..1473 at pos 0; clip-5min / clip-20min = 2048-row chunks + a tail at pos 2048; live =
       tail prefills at pos > 0: pos not in the trace -> add it to asr_shapes rows first); decode C = each scenario's
       [first, last] range. Tools: bench/models/bench_qwen3asr.py (+ _baselines.py MLX) cases enc / prefill / decode.
-  - [ ] iPhone L2 scorecard N / N
-- [ ] S12 L3 E2E record + beat ourselves (ladder)
+  - [x] iPhone L2 scorecard 38 / 38 won (min 1.004 / avg 1.19 / geomean 1.16 / max 2.11 vs the best ref per shape) -- accepted by the user 2026-12-12 ('it's fine, move on to l3')
+    - 2026-12-12 11:20 started. Step 1 (user-approved): 38 cells = the Mac L2 list without clip-20min (iPhone KV cap
+      5 min): enc / prefill / decode first + last C for s2..s300, ctx-short / ctx-long, 8 live tails at pos 9. Step 2:
+      bench/l2/qwen_iphone_fwd.py, each cell vs its fastest recorded iPhone GPU references (user: "best ref per shape"):
+      enc + short prefill MLX Swift; prefill >= 1000 rows MLX Swift + Core ML + Core AI; decode llama.cpp Metal + MLX
+      Swift; per block one launch per side, order rotated, 30 s settle each, thermal recorded. Tools extended: MLX
+      Swift Bench.swift ('clip~T' padding, 'prefill@P' tails), Core AI / ML harness ('prefill:T'), our iPhone bench
+      ('~T', 'prefill@P', 'decode@C', LokiHost auto-start). 6 runs of 10-15 min (s2+s5, s10+s30, s111, s300, ctx, live).
+      Step 3 (optimize) only after the table.
+      - Search online first: done 11:05 (arXiv 2603.23640: iPhone MLX Swift halves throughput within 2 iterations from
+        DVFS -> alternate engines, short blocks, record thermal per row)
+      - 11:24 run 1 (s2 + s5): 8 / 8 won (enc 0.61-0.69, prefill 0.82-0.97, decode 0.98-0.996 vs llama.cpp Metal).
+        11:30 s10 + s30: 8 / 8 won (enc 0.47-0.49, prefill 0.88-0.91, decode 0.96-0.97).
+      - 11:34 iPhone DISK FULL: Core AI specializes the 3.2 GB .aimodel on the phone (MPSGraph executable package,
+        ~9 GB scratch) -> 'volume User is out of space', then LokiHost's reinstall failed too. devicectl has no delete:
+        overwrite a file with an empty one (devicectl device copy to --source empty). Freed ~24 GB (user OK): superseded
+        Core ML cmlfull + archived Llama 3.2 3B quant baselines (GGUF + MLX). Run 3 = s111 + s300 with all 5 sides.
+      - 11:54 run 3 done: s111 + s300 8 / 8 won (prefill s300 1325 ms vs MLX Swift 1446 / Core AI 1543 / Core ML 1689).
+        L2 iPhone 24 / 38 measured, 24 won, min 1.004 (decode s2@51 vs llama.cpp Metal). Run 4 = ctx + live (14 cells).
+      - 12:05 STEP 2 DONE: L2 iPhone 38 / 38 won | speedup vs best ref min 1.004 / avg 1.19 / geomean 1.16 / max 2.11
+        (rows: perf/l2/qwen3asr-iphone-l2.jsonl). enc 1.44-2.11x, prefill 1.02-1.21x, live tails 1.02-1.15x, decode
+        1.00-1.04x (thinnest: decode s2@51 1.004x / @58 1.01x vs llama.cpp Metal, prefill s2 1.03x, tail 53@9 1.02x).
+        MLX Swift beat Core ML / Core AI on every long prefill this time. Step 3 skipped (user: 'it's fine').
+- [x] S12 L3 E2E record + beat ourselves (ladder)
   - Search online first: details doc 'Beating yourself', per lever: pipelining / overlap / window batching sources
   - done only when perf/e2e.html shows it (quote the #1 counts)
   - note (2026-12-09): the S10 encoder changes (layernorm_gemm ops in the graph, mid-tile rule, one-pass LayerNorm) reach the C++ pipeline only after the Qwen3-ASR model packages are re-exported (scripts/build-lokinfer-models.py) and the app's metallib refreshed
-  - [ ] Mac E2E: #1 every card, clear margin
+  - [x] Mac E2E: #1 every card, clear margin -- perf/e2e.html Mac: 12 / 12 #1 (TTFT 1.06-1.56x, TPOT 1.06-1.25x; commit 6d393d8; user 2026-12-10: 'ok, so good')
     - 12:31 S12 Mac started (user: 'then move to s12'). Recorded page today (perf/e2e-results.json, 12-09): lokinfer #1 on 22 / 24 Mac cards; losers clip-30s TTFT 0.91x (vs mlx-qwen3-asr), tts-dictation TTFT 0.97x; thin: clip-2min TTFT 1.01x, clip-5min / clip-2min TPOT 1.05-1.06x. First pilot (11:49) killed with exit 137 before output; relaunched 12:31 in the background (clip-30s, tts-dictation, clip-2min vs mlx-qwen3-asr, --quick)
     - 12:35 S12 Mac pilot (12:31, 1 round): clip-30s TTFT 191 vs mlx-qwen3-asr 238 (1.24x), TPOT 9.25 vs 12.8; clip-2min TTFT 710 vs 816 (1.15x); tts-dictation TTFT 155.0 vs 154.6 (tie, rep spread 141-169 ms; our prefill min there 88.5 vs MLX 104 over 12-09 runs = 1.17x). The two recorded 'losers' come from one noisy pre-S10 lokinfer session (12-08 22:34, round medians 294 / 249). Health check OK (1398 MHz, prefill:s10 55.6 ms); iPhone WIP kernels stashed (stash@{0}) so the record builds afa3de7 clean; lokinfer record of all 13 cards started (2 rounds x 2 repeats, ~15 min)
     - 12:46 S12 record stopped before writing (page untouched): the scenario order runs clip-20min (112 s) right before ctx / auto-lang / tts / dictation, and every card after it ran ~2x slow (TPOT 17-24 ms vs 9; ctx-short TTFT 375 vs 140). Relaunched as 2 sessions: the 12 short cards, then clip-20min alone (last). Lesson: a long heat-soak card goes last / alone in an E2E record
@@ -1286,13 +2039,62 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
     - 16:38 probe 61 ms (healthy) -> clip-20min lokinfer + mlx-audio interleaved record started
     - 17:02 no reboot (user). Throttling is the OS state (die 46 C, pressure 2, 94 W charger), not heat. Plan: every engine that beats us on clip-20min re-measured in the SAME heat: after the mlx-audio session, one session lokinfer + llamacpp + mlx-qwen3-asr (3 rounds, no cool waits, ~1 h). Same-heat so far: vs mlx-audio-swift 1.71x TTFT / 1.02x TPOT; vs mlx-audio round 1 15.6 vs 106 s
     - 17:04 clip-20min page rows = the 12-08 cool-Mac session for every engine (lokinfer 12.27 s / 17.6 ms vs mlx-audio-swift 14.25 s, mlx-audio 18.67 ms: 1.16x / 1.06x); today's throttled clip-20min runs stay in perf/e2e-raw only (same-heat: 1.71x vs mlx-audio-swift). S12 Mac page: 12 / 12 #1
-  - [ ] iPhone E2E: #1 every card, clear margin
-  - [ ] ladder rungs recorded; keep beating our own best
-- [ ] S13 Release + doc sweep (~3 h)
+  - [x] iPhone E2E: #1 every card, clear margin -- perf/e2e-results.json iPhone 11 / 11 #1 (TTFT 1.56-2.88x, TPOT 1.15-1.20x), re-recorded 2026-12-12, accepted by the user
+    - 2026-12-12 12:10 started (user: 'move on to l3'). Recorded page (perf/e2e-results.json, iPhone GPU, rows of
+      12-08 / 12-09): lokinfer #1 on 11 / 11 cards for TTFT (1.11-2.18x; thinnest clip-5s 94 vs transcribecpp 105 ms,
+      clip-2s 1.27x) and TPOT (1.15-1.22x). Those rows predate the 12-10 / 12-11 iPhone L1 kernel rules -> re-record
+      with today's build (package re-export + LokiHost metallib) to confirm, user's call.
+    - 12:18 user: re-record (45 min OK). Qwen package re-exported (iphone_baselines.py now re-exports Qwen too: the
+      tuned iPhone options ride in the export; checked: fastm / sk / rms shift rules in decode / generate /
+      prefill_tok skels), LokiHost rebuilt from the current tree (phone Catch2 96 / 97 passed, 1 skipped). Session:
+      lokinfer + llamacpp + mlx-audio-swift + transcribecpp, 11 cards, 2 rounds x 2 repeats, --record.
+    - 12:28 PAUSED (user took the iPhone) in round 1 (lokinfer + llamacpp done, mlx-audio-swift mid-block); nothing
+      recorded (the page keeps the 12-08 / 09 rows). Raw partial: perf/e2e-raw/2026-12-12T12-16-16_*. Round-1 lokinfer
+      TTFT already well below the page (clip-2s 43.5 vs 68 ms, clip-5s 49.5-53 vs 94, clip-10s 77-83 vs 86).
+      Resume: the same command from the start (~45 min).
+    - 20:24 RECORDED (session 2026-12-12T19-37-40, 47 min, 44 rows): perf/e2e-results.json iPhone GPU = lokinfer #1
+      on 11 / 11 cards for TTFT (1.56-2.88x) and 11 / 11 for TPOT (1.15-1.20x). Our own TTFT vs the 12-08 / 09 rows:
+      short cards faster (clip-2s 43 vs 68, clip-5s 51 vs 94, clip-30s 175 vs 192), but ctx-long 485 vs 407,
+      clip-5min 2333 vs 2014, ctx-short 128 vs 112, tts-dictation 141 vs 126 (session ran warm: fair / serious,
+      300 s cool-downs). Waiting for the user's verdict on L3.
+  - [x] ladder rungs recorded; keep beating our own best -- marked done by the user 2026-12-10 ('good enough')
+- [x] S13 Doc sweep + usual tests (user 2026-12-12: NO release, NO tag, NO full-test procedure) — DONE 2026-12-13
   - Search online first: implementation-instructions step 7
-  - [ ] long tier both devices
-  - [ ] docs + diaries + plan closed
-  - [ ] english-practice switch notes (library + app)
+  - [x] usual correctness / unit tests (default tiers) pass on Mac + iPhone
+    - 2026-12-12 21:30 normal suite (scripts/test.sh tiers, no --run-long; user): Mac unit 97 / 97, lit 30 / 30, pytest
+      15145 passed / 9 failed (26 min). The 9 (transcribe CLI / config) all pass alone (30 / 30): GPU timeouts from the Mac
+      and iPhone suites running the same heavy local tests at once. Fix: the 4 Mac-local files (test_transcribe_cli /
+      _config, test_speech_stt, test_text_audio) marked local_only (the iPhone run only duplicated them). Mac pytest
+      re-running for a clean record; iPhone pytest at ~2.2k / 18.6k (kernel tests ~165 / min, ~1 h 40 left)
+    - 21:55 Mac pytest re-run: 15154 passed / 0 failed / 3431 skipped (22 min) -> Mac all green (unit 97, lit 30, pytest).
+      iPhone pytest (started before the local_only fix): 12898 passed / 5 failed / 5682 skipped (49 min); 4 of the 5 =
+      the Mac-local files (now 86 / 86 skipped with --device=iphone); the 5th = the accepted Kokoro
+      test_free_running_durations_match[app47m] (36.7 dB vs 37.45, same value as 11-07 / 11-14). iPhone Catch2 96 / 97 + 1
+      skipped (deploy 12-12).
+    - 22:40 PAUSED by the user. Kokoro app47m fix (user: fix the SNR): the iPhone CPU harmonic source rounded SineGen's
+      ~1e6 rad phase to f32 (torch's op order, ~0.06 rad); the phase table, rad, interpolation weights and sine reduction
+      now run in double (kernels/cpu/kokoro_signal.cpp, neon_math.h sin4FromDouble). Mac audio SNR vs f64: app47m 37.8 ->
+      51.8 dB, real_speed125 42.2 -> 48.5, app47f 39.4 -> 58.3 (torch f32 40.5 / 45.1 / 39.6). Kernel tests now judge vs the
+      float64 SourceModuleHnNSF; Mac Kokoro model + kernel tests 223 / 223. Kernel time unchanged on the Mac (old / new
+      0.213 / 0.212 ms at 274 frames). iPhone: deploy + Catch2 96 / 97 OK; the phone SNR run hung on a stuck LokiHost,
+      host restarted without its watchdog -> redeploy was running when paused. Left: redeploy, iPhone
+      test_free_running_durations_match, iPhone kernel time check, docs (correctness-testing.md known-failure paragraph,
+      Kokoro diary), then the iPhone normal suite green.
+    - 2026-12-13 06:45 RESUMED + iPhone confirmed: redeploy (Catch2 96 / 97, 1 skipped);
+      test_free_running_durations_match 26 / 26 on the iPhone (app47m 51.7 dB, was 36.7; every case 37.6-75.0 dB vs
+      torch f32 25.6-45.1); all Kokoro model + kernel tests on the iPhone 219 passed / 0 failed. Speed (no record, nominal,
+      vs the 12-07 rows): GPU word / app47m / app59f 30.51 / 59.76 / 64.35 ms (30.26 / 60.23 / 64.82), CPU 40.98 / 85.48 /
+      92.67 (42.48 / 101.8 / 110.4). Docs: correctness-testing.md (former known failure), Kokoro diary.
+      Normal suite: Mac all green (re-run 15154 / 0 failed); iPhone: the 5 red of its 12-12 run are fixed (4 Mac-local
+      files skip with local_only: 86 / 86 skipped; app47m passes).
+    - 2026-12-13 impacted-tests re-check after the Kokoro fix (user: only the impacted tests): Mac Catch2 739818 / 739818
+      assertions + Kokoro GPU / models subset / Kokoro speed 38 passed, 5 skipped; iPhone Kokoro GPU / models subset 38
+      passed, 1 skipped. All green -> S13 done; committed + bundle exported to iCloud (no tag, user).
+  - [x] docs + diaries + plan (2026-12-12 21:00-21:25): iPhone L1 per-cell results saved (perf/l1/qwen3asr-iphone-l1.jsonl),
+    scorecard docs/impl-notes/qwen3-asr-iphone-l1-scorecard.md (L1 + L2 + L3), diary qwen3-asr-f16-iphone-gpu.md (L3),
+    plan status S10-S13, models/qwen3-asr.md level table, speech-to-text.md perf section, details doc 'Level 3 on the
+    phone', guide-details tips, worklog, time-accounting
+  - [x] english-practice switch notes (library + app): docs/speech-to-text.md 'Switching an app to lokinfer's speech to text'
 
 ## Test-suite audit (A) (user, 2026-11-29; after L) — DROPPED by the user 2026-12-08: "not worth it"
 

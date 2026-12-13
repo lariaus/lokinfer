@@ -112,6 +112,7 @@ This is a first step of optimization, don't sweet it too much, don't spend too m
 These are just ideas, but follow the guidelines from the other docs mentioned below about kernel optimization.
 
 Make sure all the corresponding kernels tests and the model E2E tests still pass of course.
+Before any kernel work, read docs/how-to-optimize-kernels.txt.
 
 Step 12: Optimize the model.
 

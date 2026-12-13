@@ -108,6 +108,12 @@ the test harness's conveniences) costs minutes to hours at 4 GB. Read this befor
   `pageins` around timed regions (the Qwen iPhone bench does), close other apps, and see PIN_MODEL
   ([runtime.md](runtime.md), "Memory pressure"). Reproduce it on purpose with `pressure_qwen3asr_iphone.py`.
 
+- **Phone disk fills silently.** Baseline apps share LokiHost's container (`Documents/baselines/`), and Core AI
+  specializes a 3.2 GB `.aimodel` into a ~9 GB MPSGraph package on the phone: with < ~10 GB free the app aborts with
+  "volume User is out of space" and the LokiHost reinstall after it fails too. `devicectl` cannot delete files:
+  overwrite them with an empty file (`devicectl device copy to --source <empty file> --destination <path>`). Check
+  the big files first (`devicectl device info files ... | grep GB`) and wipe archived baselines (2026-12-12: 24 GB).
+
 ## Benchmarks
 
 - `bench/models/bench_qwen3asr.py` (Mac) / `bench_qwen3asr_iphone.py` (phone) are the templates: golden inputs,

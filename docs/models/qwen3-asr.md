@@ -21,6 +21,16 @@ impl-notes/phase2-gpu-forward-pass.md; section "Phase 2" below): e2e 30 s iPhone
 ~1255 -> ~1083 ms vs the phase-1 f16 path; then phase 3,
 speech-to-text (impl-notes/speech-to-text-design.md).
 
+**E2E audio pipeline (S, 2026-12-08 -> 12-12; plan impl-notes/qwen3-asr-e2e-plan.md)**: the whole pipeline (front
+end, encoder, prompt, generation loop, real time) runs in lokinfer on both devices. All three levels are done, against
+the fastest reference per shape:
+
+| level | Mac GPU | iPhone GPU |
+|---|---|---|
+| L1 kernels at every E2E shape | 792 / 792 won vs MLX ([scorecard](../impl-notes/qwen3-asr-mac-l1-scorecard.md)) | 765 / 775 won vs MLX Swift, min 0.94 / avg 1.33x (closed by the user; [scorecard](../impl-notes/qwen3-asr-iphone-l1-scorecard.md)) |
+| L2 forward pass | 42 / 42 won, 1.005 - 2.56x | 38 / 38 won, 1.004 - 2.11x |
+| L3 E2E (perf/e2e.html) | #1 on 12 / 12 cards: TTFT 1.06 - 1.56x, TPOT 1.06 - 1.25x | #1 on 11 / 11 cards: TTFT 1.56 - 2.88x, TPOT 1.15 - 1.20x |
+
 HF `Qwen/Qwen3-ASR-1.7B-hf` (pinned revision `bcd2b5b7`), **f16 on every device**. lokinfer runs only the neural
 model: the audio encoder (mel features → audio embeddings) and the LM (prefill + one-token decode with a KV cache);
 feature extraction, prompt ids, the greedy loop, detokenization and the splitting of long audio stay in the caller

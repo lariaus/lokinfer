@@ -163,6 +163,50 @@ give byte-identical folders.
   encoder and prefill then take up to ~1.5x longer, decode (memory-bound) does not change. The first call after an
   idle second pays a short ramp (encoder ~+15 ms at 30 s).
 
+## Performance vs other engines (S12, recorded on perf/e2e.html)
+
+On the E2E page, lokinfer is #1 on every Qwen3-ASR card on both devices. Each ratio compares lokinfer with the fastest
+other engine on that card.
+
+| device | cards | TTFT | TPOT | session |
+|---|---|---|---|---|
+| Mac GPU (M2 Max) | 12 / 12 #1 | 1.06 - 1.56x | 1.06 - 1.25x | 2026-12-10 (clip-20min: 2026-12-08) |
+| iPhone GPU (iPhone 18 Pro Max) | 11 / 11 #1 | 1.56 - 2.88x | 1.15 - 1.20x | 2026-12-12T19-37-40 |
+
+The engines are mlx-audio-swift, mlx-audio, mlx-qwen3-asr, llama.cpp, and transcribe.cpp. Per-level scorecards:
+docs/models/qwen3-asr.md.
+
+## Switching an app to lokinfer's speech to text (notes for english-practice, S13)
+
+english-practice runs Qwen3-ASR through embedded Python (native-server/speech_to_text/qwen_transcriber.cpp, Mac CLI
+build only). It pins lokinfer v0.0.3, which predates this pipeline. To switch to lokinfer:
+
+**Library**
+
+1. **Dependency.** No release is tagged after v0.0.3 (user, 2026-12-12). Pin the FetchContent `GIT_TAG` to the
+   main-branch commit that closes S13. Link `lokinfer_speech`. `LOKINFER_BUILD_TEXT` and `LOKINFER_BUILD_SPEECH` are on
+   by default; `LOKINFER_BUILD_REMOTE` can be turned off. The headers need C++20 (same as kokoro_lokinfer today).
+2. **Model folder.** `lk::speech::ModelStore::ensure("qwen3-asr-1.7b")` returns the folder. It builds the folder in
+   `~/.cache/lokinfer` from the pinned Hugging Face checkpoint on first use. For the iPhone app, ship a folder built
+   by `python -m models.qwen3_asr.export`. Re-export after every lokinfer update: the tuned kernel options ride in the
+   folder's .skel files.
+3. **Offline.** `SpeechToText::load(dir)` once, then `transcribe(pcm, frames, sampleRate, channels, {language,
+   context})`. It takes any rate and channel count, splits long audio, and returns text, language, and timings. It
+   replaces the Python call one for one.
+4. **Live.** `StreamingTranscriber(stt).push(pcm, frames, rate, channels)` returns an update every 2 s of audio.
+   `finish()` returns the final update. Show `stableText` + `volatileText`; the final update's `text` is the
+   transcript.
+5. **GPU file.** Bundle the `lokinfer.metallib` of the same lokinfer build. build-xcode.sh already refreshes it on
+   every build for Kokoro.
+6. **iPhone budget.** The f16 weights are ~3.4 GB. One pass holds 6,656 positions (~5 min of audio); longer audio is
+   split automatically. Check the app's memory with Kokoro loaded too, and never hold the weights twice.
+
+**App**
+
+The macOS VoiceDictation app now lives in lokinfer as LokiDictation (`apps/voice-dictation/`, docs/voice-dictation.md):
+same behavior, running on `StreamingTranscriber`. The copy in english-practice (`voice-dictation-app/`) can retire
+once LokiDictation is the installed one.
+
 ## Tests
 
 `tests/python/test_speech_frontend.py`, `test_speech_tokenizer.py`, `test_speech_stt.py` (needs the model folder),

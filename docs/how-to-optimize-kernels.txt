@@ -1,0 +1,65 @@
+Kernel Optimization advices
+
+
+Here is a full list of optimization advices I recommend you in general to optimize kernel better, faster, and in less time.
+You don’t have to apply everything all at once, these are guidelines.
+But don’t jump ahead and ignore any of them, for any reason. Take your time to read all of them, and consider each of them before deciding.
+I want to avoid the pitfall of “oh I read this file 5 hours ago, it should be on my context, so I don’t read it again”. This is a grave mistake you did in the past, costing us lots of time and efforts for no reason, but this doc have some x10 techniques that you decided to ignore.
+
+Also, this isn't an exhaustive list, it's only what I judged very important. But refer to the other docs mentioned below for a lot more information about kernel optimization.
+
+
+Organization Techniques:
+- Read the docs about kernel optimizations, profiling, finetuning etc, they hold very valuable information.
+- Update continuously the kernel / model optimization diaries and also the docs to mention new tricks, techniques, advices you came up with and you think would be valuable for optimizing future kernel too.
+- Optimize the right shapes: you want to select shapes / kernel that correspond to real and important use cases for E2E model pipelines (unless I ask you to specifically optimize some shapes). Eg take the most common input / output prompt sizes for prefill / decode and optimize the corresponding kernel shapes. These shapes should be decided even before the start.
+- Don’t rerun all tests / benchmarks at every single code change, it’ll take way too much time. Use a pyramid of testing. Focus more on the actual shapes you want to optimize only. Run more shapes less often. Same logic for correctness tests. Be wary of very long runs that just wastes time, especially when another shorter run would tell you exactly what you need to know first to make progress.
+- Focus on closing the gap / reaching parity first, then beating the reference kernels.
+- When you have a long list of kernels, better to measure everything first, then summarize all to know what you should work on first and in which order to be more efficient.
+- Stay consistent with the process, metrics, measurements. When you have a large list of kernels and it may take hours, it's great to have clear metrics and goals so you can really see the progress over time, and know clearly what helps and what doesn't.
+- When a variant doesn't pays off, drop it, delete all code variants and options that lost, don't keep code around. Also don't waste time running tests / benchmark again to make sure you have the same results than before. (using git here to easily revert one change without mistake would be very useful).
+
+Kernel Optimization Techniques:
+- Use all the tools you have at your disposal for profiling, finetuning, benchmarking (lokinfer-prof, etc).
+- Consider kernel fusion: If you can fuse automatically 2 or more kernels together, you might end up with even better performance than optimizing these kernels independently (but be careful, fusing more doesn’t always lead to better performance).
+- Look at source code, take inspiration, benchmark, profile, compare from other kernel libraries (MLX, Llama.cpp, Core AI etc). Eg profile and compare both MLX and your kernel to know why yours is slower and how to improve it.
+- You can get inspiration from the source code of these reference for your own implementation, you can even replicate the logic in some situations where you can't come up with something better, but NEVER NEVER just include the reference code or copy/paste it directly. Do your own implementation, your own analysis and optimization.
+- Also take inspiration from kernel libraries of non-apple frameworks, not everything applies but they might have interesting ideas (SGLang, vLLM, TRT-LLM, etc).
+- Instead of trying to have 1 kernel that optimize and generalize well to all shapes, don’t hesitate to have a few different kernels, and / or kernel parameters, and have a list of if / else to dispatch on a specific kernel or with specific kernel parameters depending on I/O shapes, types, etc. this makes it easier to optimize kernel. Also, this avoid the case of “I fine tuned the kernel for 10 shapes, but regressed other 20 shapes”, since you can just use an if / else to select the parameter for those 10 shapes, without regressing others.
+- Be wary of cool down. It's difficult because it seems to be the #1 difficulty that slows down the whole optimization process, but without it you get very noisy numbers. Don't use too little or too much cool down time.
+- Sanity-check every number, repeated runs should agree within a few percent, Cross-check against a known number. When a result is surprising, suspect the measurement before the kernel.
+- Diagnose first instead of guessing / randomly grid searching. Find out whether the kernel is limited by memory bandwidth, compute, or latency/occupancy. That helps decide what to try next and how much headroom is left.
+- Autotune kernel parameters per shape within a time budget, and turn the results into if/else dispatch rules.
+
+
+List of important docs:
+- docs/how-to-port-transformer-model-details.md: section "Profiling and optimization: tools and docs to use FIRST".
+- docs/benchmarking.md: measuring fairly.
+- docs/profiling.md: finding why a kernel is slow.
+- docs/prof-lokinfer.md: profiler commands.
+- docs/autotuning.md: per-shape parameter tuning.
+- docs/optimization-diaries/*.md: what was tried, what won.
+- docs/kernels/*.md: kernel designs and history.
+- docs/impl-notes/*-l1-scorecard.md: how past kernel scorecards were won.
+
+List of other kernel libraries for inspiration:
+- MLX (Apple)
+- llama.cpp / ggml (Apple, Nvidia, AMD, CPU)
+- Core ML / Core AI (Apple)
+- MPS / MPSGraph (Apple)
+- metal-flash-attention (Apple)
+- vLLM (Nvidia, AMD)
+- SGLang (Nvidia, AMD)
+- TensorRT-LLM (Nvidia)
+- FlashInfer (Nvidia)
+- FlashAttention (Nvidia, AMD)
+- ThunderKittens (Nvidia)
+- CUTLASS / CuTe (Nvidia)
+
+
+List of useful tools:
+- tools/prof-lokinfer: profiler (counters, per-line cost, registers, traces, power, autotune).
+- bench/external/ab_gpu_time.py: kernel vs MLX on the Mac, GPU time, interleaved.
+- bench/external/iphone_tune.py: fast A/B of kernel options on the iPhone.
+- bench/external/iphone_kernel_race.py: kernel vs MLX Swift on the iPhone.
+- bench/external/ab_own_arms.py: our kernel variants against each other.

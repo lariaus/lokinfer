@@ -313,3 +313,20 @@ Lessons: microbench extend shapes early; phone test steps load the Mac CPU (neve
 effective settings of every A/B arm.
 - 2026-12-03..06 · MLX removal + re-earning Mac 8B levels 1-3 (own kernels): ~3.5 days wall time; ~1 day of it lost to
   measurement artefacts (laptop sleep on battery, run drift, WindowServer intervals in traces, disk full from ktrace).
+
+### Qwen3-ASR E2E audio pipeline (S), 2026-12-08 -> 12-12
+
+| Step | Wall time | Notes |
+|---|---|---|
+| S0-S9: plan, reference, front end, pipeline, CLI, tests, config, benchmarks, real time, VoiceDictation | 2026-12-08 -> 12-09 (~1.5 days) | the features came in under their estimates (S2 4 h vs 6, S3 2.5 h vs 10) |
+| S10 Mac L1 (792 cells) | 2026-12-09 -> 12-10 morning | the throughput rebuild (one xctrace per sweep, pipelined processes) made full sweeps practical |
+| S11 Mac L2 (42 cells) | ~1.5 h | ~1 h lost to a throttled / unhealthy Mac (GPU duty-cycling, 15 GB swap) |
+| S12 Mac L3 | ~4.5 h | per-card cooled record; clip-20min throttled all afternoon |
+| S10 iPhone L1 (775 cells) | 2026-12-10 18:35 -> 12-11 23:05 (~1.2 days incl. pauses) | 2.6 cells / h at the slowest stretch; the user wanted ~20x: parallel fixes, batched deploys, phone never idle |
+| S11 iPhone L2 (38 cells) | ~2.5 h | 4 runs; the phone's disk filled (Core AI scratch) |
+| S12 iPhone L3 | 47 min record + ~10 min setup | 7 h paused while the user had the phone; ~25 min idle afterwards waiting for a verdict |
+
+Lessons:
+- On the phone the time goes to deploys and thermal waits, not to kernel code. Batch deploys, and generate the race
+  inputs on the phone.
+- Never wait idle for a verdict. Start the next step as soon as a record lands.

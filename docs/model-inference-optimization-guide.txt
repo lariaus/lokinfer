@@ -358,6 +358,8 @@ This requires lots of profiling anyway to figure out and fix those issues.
 
 This doesn’t just apply to qwen, the question is in general how we can profile / optimize / fine tune some kernels on some specific shapes to get the best possible performance for that kernel.
 
+First of all, before any kernel work, read docs/how-to-optimize-kernels.txt, it has a lot more details.
+
 Again I’m really not an expert for this, but here are some suggestions I can give you:
 - Really optimize a kernel when it’s really gonna help the performance E2E. It’s a mix of how much of the total % exec time this kernel corresponds to, and how much improvement you think you can get. It’s not worth optimizing a kernel taking 0.01% of total exec time, even if you make it 100 times faster. Also a kernel taking 1% but that could only again 5% perf max isn’t going to help that much either (these are just random numbers, don’t take them as rules).
 - Optimize the kernel first on the most relevant / important shapes. Having E2E testing and / or real life input / usage would help you get those actual real shapes.

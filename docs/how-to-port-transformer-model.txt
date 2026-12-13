@@ -15,6 +15,7 @@ When porting a model E2E, I might ask you to optimize the model out of it (and b
 The first step is always to get everything working correctly.
 Then second step is to optimize a bit things to get more perf, easy wins, without spending much time either.
 And finally the third optional step is to profile, benchmark, optimize every part until you beat reference and get amazing performance. Don’t give up until the goals are reached.
+Before any kernel work, read docs/how-to-optimize-kernels.txt.
 
 Scope: For now this doc focuses solely on text LLMs only, but it'll be updated in the future for image / video / audio etc.
 

@@ -1,5 +1,7 @@
 # How to port a model: details
 
+> **Before any kernel work, read [how-to-optimize-kernels.txt](how-to-optimize-kernels.txt)** (the user's kernel optimization checklist).
+
 > Profiling tools: `tools/prof-lokinfer` (Rust) is the profiler; `tools/prof-lokinfer-legacy` is the Python tool it replaced (the same commands and run format, kept as the reference of the parity tests); see [docs/profiling.md](profiling.md) "Two profilers".
 
 The detailed companion of [how-to-port-model.txt](how-to-port-model.txt): the same steps, in the same order, each

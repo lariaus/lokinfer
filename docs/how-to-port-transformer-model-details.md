@@ -1,5 +1,7 @@
 # How to port a transformer / LLM model pipeline E2E: details
 
+> **Before any kernel work, read [how-to-optimize-kernels.txt](how-to-optimize-kernels.txt)** (the user's kernel optimization checklist).
+
 Agent-facing companion of [how-to-port-transformer-model.txt](how-to-port-transformer-model.txt) (the user's guide:
 read it first; never edit it). Same sections, same order, in much more depth: mechanisms, per-model facts verified from
 the checkpoints' files, design recommendations for lokinfer, pitfalls (symptom -> cause), test recipes, benchmark and
@@ -36,6 +38,7 @@ these pitfalls was already in the docs below). So, literally, before the first m
 any context reset or summary (a summary keeps the "what", never the "how"):
 
 1. Open and read (do not rely on recall):
+   - `docs/how-to-optimize-kernels.txt` (the user's kernel optimization checklist), first;
    - the previous model's scorecard doc for the same level and device, method section first:
      `docs/impl-notes/llama3-8b-mac-l1-scorecard.md`, `docs/impl-notes/qwen3-asr-mac-l1-scorecard.md`;
    - `docs/benchmarking.md` ("Kernel vs a reference engine: in-process, interleaved", "Kernel vs MLX by GPU time",
@@ -62,6 +65,8 @@ any context reset or summary (a summary keeps the "what", never the "how"):
 | clocks / power of any framework's benchmark | `prof-lokinfer power -- <command>` (never compare clocks across different workloads) |
 | idle / ramp effects | `prof-lokinfer idle-gap`, `scripts/mac_wait_cool.py` |
 | instruments | `prof-lokinfer trace` (xctrace), `sample` (CPU stacks) |
+| option A/B on the phone (fastest loop) | `bench/external/iphone_tune.py --ref <race jsonl> --arms '[...]' cases` (rotated arms, 20-60 s per run; "est vs MLX" drifts with the phone's heat between sessions: trust the arm ratios, confirm flips with a race) |
+| race only some cells, iPhone | `LK_ONLY=<file of icases> bench/l1/run_iphone.py OUT 32` (e.g. the current losers; 30 cells ~3-7 min) |
 
 3. Measurement rules that keep being relearned (all already in the docs above):
    - GPU time, both engines interleaved in one process; never wall time per call (~0.1 ms host overhead).
@@ -92,6 +97,32 @@ any context reset or summary (a summary keeps the "what", never the "how"):
      (min / max / even points / kernel-switch and alignment edges), fastest reference only, one pass + repeat the
      marginal cells, cross-check each reference number with its recorded E2E, read the thermal PRESSURE level (pmset
      says nothing while the GPU throttles to ~440 MHz), cool only before blocks that heat.
+
+   - Iterate fast on the last losers (user, 2026-12-11 iPhone L1: "go faster", "fix forward"):
+     - Specialize, never regress (user, 2026-12-11): a change applies ONLY to the shapes where it is faster. If it
+       wins on 5 shapes and loses on 20, keep the old kernel / parameters for the 20 and pick per shape (dispatch
+       code, a runtime rule, template parameters or an if / else in the kernel). Never look for one kernel that fits
+       every shape, never accept "wins N, loses M". So every kernel change lands as a NEW variant next to the old
+       one (no in-place rewrite); the tune decides per shape, or by a condition that held on every measured shape
+       (e.g. edge tile >= half full); unmeasured shapes keep the old path.
+     - Few kernels, many parameters (user, 2026-12-11): 4-5 templated kernels per complex op (GEMM: specialized tile
+       GEMM, split-K, thin rows, ...) with compile-time parameters (tile, K depth, epilogue, edge handling), and ONE
+       per-op dispatch (a big switch on the shape is fine) that calls kernel X with parameters Y -- what MLX's
+       matmul.cpp does. Build on the existing kernels and dispatch (no rewrite): each new optimization is one more
+       case / parameter set for the shapes it wins, every other shape keeps its code, so nothing regresses.
+     - Losers first: race ONLY the losers with a new rule (~5 min for ~20 cells). Only if some flip, run a short guard
+       race (<= ~15 min) of the cells the rule touches that are at risk (ratio >= ~0.98 of the reference) -- a rule set
+       from qkv 1167 alone flipped 3 near-1.0 winners (1473 / 1872 / 2048). Never the guard race first, never a
+       100+-cell race (a 230-cell / 1 h radius race before knowing any loser flipped was pure waste).
+     - Before launching any race / tune, state its cell count and wall time (~16 s per iPhone cell); cut anything
+       over ~15 min.
+     - A bad rule: revert it and mark the rows it produced `"void"` (the count skips them, the cells score from their
+       earlier rows of the same code). Never re-race code that is identical to what earlier rows measured.
+     - The race tool re-races (after a cool-down) any cell more than 2 % below its best clean ratio before it can lower
+       the scorecard: a heating phone recorded enc proj2 3902 at 1.14 while the A/B of the same minute said 0.93.
+     - One deploy carries several kernel ideas; one wide tune runs every lever as an arm over ALL losers (rotated
+       rounds); then rules restricted to the shapes that won; then the losers race, then the short guard race. No per-idea
+       deploy / test / tune / race cycles, and never let the phone idle between steps (queue the next step behind).
 
 ## The Tokenizer
 
@@ -4801,6 +4832,13 @@ Mac bench lock (one hung build blocked every Mac timing job for 34 min). A run s
 session start (the fast deploy), because another user may have backgrounded it or replaced its console session (the
 CoreDevice tunnel then drops: "nodename nor servname provided").
 
+**Hung name lookup (2026-12-11):** `getaddrinfo` on `<udid>.coredevice.local` can block forever inside mDNS
+(`_mdns_search_ex` in a `sample <pid>` stack) while a fresh lookup answers at once; no socket timeout covers it.
+`RemoteDevice.connect` therefore resolves in a thread with a 10 s limit (a timeout counts as an unresolved name and
+takes the normal retry path). A harness chunk that runs 3x its usual time: `sample` the process before waiting more.
+Never edit `python/lokinfer/remote.py` (or anything the harness imports) while phone jobs are queued: a job that starts
+between two edits imports the half-edited module and loops on the error for its whole run.
+
 ### Thermal protocol
 
 - **Mac**: an idle cool-down before each engine × scenario block (`LOKINFER_BENCH_COOL_S`: 8 s; 30 s after a multi-GB
@@ -5600,6 +5638,29 @@ call) and sum the rows per scenario, keeping call counts as weights (bench/e2e/a
 perf/qwen3-asr-shapes.json). Hand-derived lists miss the encoder windowing, chunked prefills and the live tail
 prefills; a trace cannot. Live scenarios can be traced without 1x pacing when each push computes its update
 synchronously (same chunk schedule, minutes instead of the clip length).
+
+Level 2 on the phone (Qwen3-ASR S11 iPhone, 2026-12-12, 38 / 38 won in ~45 min of phone time):
+- Order (user): 1) list the important shapes (reuse the Mac list: bench/l2/qwen_fwd.py cells(), minus shapes past
+  the phone's caps), 2) measure lokinfer vs the references and give the table, 3) optimize. No measurement first.
+- Race every cell against the FASTEST reference for that cell, not one engine: pick candidates from the recorded
+  dashboard rows per case (perf/results.json), race the top 2-3 where they are within ~10 %. Here the records said
+  Core ML / Core AI led long prefills, the race showed MLX Swift ahead of both: old rows only pick candidates.
+- One launch per engine per block (clip), engines rotated per block, the same 30 s settle before each launch,
+  thermal recorded, no cool-down waits (LOKINFER_WAIT_ACCEPT=nominal,fair for LokiHost restarts). Blocks of
+  ~1-4 min; 4 runs of 6-15 min instead of one long run. Tool: bench/l2/qwen_iphone_fwd.py (--score).
+- Cells a reference harness cannot express exactly: race the same work (a ctx decode at C = the clip's decode at C;
+  a tail of R rows at position P vs a prefill of R rows: the cheaper work for the reference).
+- Check the phone's free disk before reference runs: Core AI specializes models on the device (~9 GB scratch for a
+  3.2 GB model) and a full disk also breaks the LokiHost reinstall (docs/big-models.md).
+
+Level 3 on the phone (Qwen3-ASR S12 iPhone, 2026-12-12, 11 / 11 #1 in a 47 min record):
+- Re-export the model package and rebuild LokiHost before the record. Tuned kernel options ride in the export's .skel
+  metadata, so rules added after the last export never reach the E2E run (bench/e2e/iphone_baselines.py re-exports).
+- Re-record when the page's rows predate the kernel work: the 12-08 rows understated short-card TTFT by up to 1.8x
+  (clip-5s 94 -> 51 ms).
+- A whole-session record runs warm on the phone (fair / serious). Rounds alternate engines, so the ranking holds, but
+  our own long-card times can come out above an earlier cool session.
+- When the record lands, report it and move to the next step at once. Don't wait for the verdict.
 
 Racing that list against the reference (Qwen3-ASR S10, 2026-12-09):
 - Write the reference side of each race from the reference engine's own model code, not from a generic matmul: e.g.
