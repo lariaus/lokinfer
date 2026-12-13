@@ -268,6 +268,9 @@ def golden_audio(case: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
             F0_pred, N_pred = self.predictor.F0Ntrain(en, s)
             t_en = self.text_encoder(input_ids, input_lengths, text_mask)
             asr = t_en @ aln
+            # f64 intermediates too: per-stage error vs f64 tells which stage loses SNR (2026-12-12 app47m)
+            out["F0_pred"], out["N_pred"] = F0_pred.squeeze(0).numpy().copy(), N_pred.squeeze(0).numpy().copy()
+            out["asr"] = asr.squeeze(0).numpy().copy()
             out["audio"] = self.decoder(asr, F0_pred, N_pred, ref[:, :128]).squeeze().numpy()
     finally:
         torch.randn_like = real_randn_like

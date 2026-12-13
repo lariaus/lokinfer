@@ -139,11 +139,12 @@ References stay on the Mac (PyTorch, float64 numpy, `~/.cache/lokinfer/<model>/r
 (CPU + GPU stages, free-running durations, SNR) 5 passed. `--device=serve` runs the same remote path against a local
 `lokinfer-serve`, to validate it without the phone.
 
-**Known failure on the phone (accepted, user 2026-11-07):** `tests/models/test_kokoro.py::
-test_free_running_durations_match[app47m]` fails on the iPhone CPU path only: durations exact, audio SNR vs the f64
-golden 36.7 dB vs the 37.45 dB limit (torch f32 40.45 - 3); the Mac gives 37.8. The iPhone's summation order costs ~1 dB
-on this one voice / text (worklog 2026-11-07 01:16; `LOKINFER_KOKORO_LSTM_T=1` passes it but fails real_speed125). User:
-drop it, test unchanged. Same value on 2026-11-14's full run: a different number would be news.
+**Former known failure on the phone, fixed 2026-12-12:** `tests/models/test_kokoro.py::
+test_free_running_durations_match[app47m]` failed on the iPhone CPU path (36.7 dB vs the 37.45 dB limit; accepted by the
+user 2026-11-07). Cause: the CPU harmonic source copied torch's f32 op order and rounded SineGen's ~1e6 rad phase to f32
+(~0.06 rad), so the audio SNR vs the f64 golden moved with every summation-order change upstream. The phase now runs in
+double (kernels/cpu/kokoro_signal.cpp); app47m 51.7 dB on the iPhone (Mac 51.8), every case well above torch f32. The
+harmonic-source kernel tests judge it against the float64 SourceModuleHnNSF.
 
 **On-device reference sweeps** (`tests/python/test_device_sweeps.py`, 26 cases): one graph computes an optimized
 kernel and its oracle side by side — the fused MobileNetV2 block vs conv 1×1 → depthwise 3×3 → conv 1×1 (CPU), the

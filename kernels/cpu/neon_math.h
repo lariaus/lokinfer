@@ -125,12 +125,11 @@ inline float32x4_t cos4(float32x4_t x) {
   return signByParity4(sinPoly4(r), vaddq_f32(j, vdupq_n_f32(1.f)));
 }
 
-// sin(x) of the exact f32 argument for |x| < 1.6e7: the reduction by pi runs in double (two lanes at a time), so huge
-// phases (Kokoro's SineGen reaches ~1e6 rad) keep full accuracy.
-inline float32x4_t sin4Wide(float32x4_t x) {
+// sin of 4 double arguments (lanes x0 = 0, 1 and x1 = 2, 3), |x| < ~1e15: reduction by pi in double, the f32
+// polynomial on the reduced value. For phases kept in double end to end (Kokoro's SineGen, 2026-12-12).
+inline float32x4_t sin4FromDouble(float64x2_t x0, float64x2_t x1) {
   const float64x2_t invPi = vdupq_n_f64(0.318309886183790671537767526745);
   const float64x2_t piHi = vdupq_n_f64(3.141592653589793116), piLo = vdupq_n_f64(1.2246467991473532e-16);
-  const float64x2_t x0 = vcvt_f64_f32(vget_low_f32(x)), x1 = vcvt_high_f64_f32(x);
   const float64x2_t j0 = vrndnq_f64(vmulq_f64(x0, invPi)), j1 = vrndnq_f64(vmulq_f64(x1, invPi));
   const float64x2_t r0 = vfmsq_f64(vfmsq_f64(x0, j0, piHi), j0, piLo);
   const float64x2_t r1 = vfmsq_f64(vfmsq_f64(x1, j1, piHi), j1, piLo);
@@ -138,6 +137,12 @@ inline float32x4_t sin4Wide(float32x4_t x) {
   const uint32x4_t odd = vshlq_n_u32(
       vuzp1q_u32(vreinterpretq_u32_s64(vcvtq_s64_f64(j0)), vreinterpretq_u32_s64(vcvtq_s64_f64(j1))), 31);
   return vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(sinPoly4(r)), odd));
+}
+
+// sin(x) of the exact f32 argument for |x| < 1.6e7: the reduction by pi runs in double (two lanes at a time), so huge
+// phases (Kokoro's SineGen reaches ~1e6 rad) keep full accuracy.
+inline float32x4_t sin4Wide(float32x4_t x) {
+  return sin4FromDouble(vcvt_f64_f32(vget_low_f32(x)), vcvt_high_f64_f32(x));
 }
 
 // ln(x) for x > 0 (Cephes logf: x = 2^e·m, m in [sqrt(1/2), sqrt(2)), degree-8 polynomial; finite inputs only).

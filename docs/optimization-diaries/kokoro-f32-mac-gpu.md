@@ -86,3 +86,22 @@ kernels/cpu/kokoro_lstm.cpp header (LSTM split per direction: tried 2026-11-01, 
   WIN: the staging round trip + 2 barriers per 16-wide K step were the bottleneck, not DRAM (U 64 KB per point and
   the V rows stay in cache). Default on the Mac (bd 2, compile-time per device as kokoro_lc's GEMM defaults), 0 on
   the iPhone (unmeasured). 16-tile (small grid) variants added. New test test_wino_mm_bd_bit_identical (0 / 1 / 2).
+
+## 2026-12-12 · harmonic source phase in double (accuracy fix, iPhone app47m)
+
+- The last red test of the normal suite on the iPhone was `test_free_running_durations_match[app47m]`: 36.7 dB vs the
+  f64 golden (limit 37.45; accepted since 11-07). The user asked to fix it.
+- Per-stage diagnostic vs the f64 model (golden_audio now also returns F0 / N / asr): every input to the decoder was as
+  accurate as torch f32's (F0 122.8 vs 122.7 dB), but the audio lost 3 dB inside the generator. The STFT phase of the
+  harmonic source had ~100 bins flipped by 2 pi vs f64, in torch f32 as well.
+- Torch experiment (f32 model, only m_source in f64): audio 40.5 -> 52.9 dB (app47m), 43.6 -> 66.7 (real_speed125).
+  The f64 phase cumsum is the usual NSF fix (Amphion sine_excitation.py, SingingVocoders nsfunivnet.py).
+- Kernel change: phase table, rad (f0 * h / sr mod 1), x300 interpolation weights and the sine's reduction by pi all in
+  double (`sin4FromDouble`); only the reduced argument goes to the f32 polynomial. Each piece mattered: the double table
+  alone gave 37.8 -> 41.6 dB; the double weights (l0 + l1 missed 1 by ~6e-8, x 1e6 rad) took it to 51.8.
+- Audio SNR vs f64, iPhone CPU path: app47m 51.7 dB (torch f32 40.5), real_speed125 48.7 (45.1), real28 75.0 (36.3),
+  rand510 39.7 (26.8). Mac: app47m 51.8, app47f 58.3. Kernel time unchanged on the Mac (0.213 -> 0.212 ms at 274
+  frames, 3 s of runs each, new / old / new).
+- The kernel was bit-exact with torch f32 before; its tests now compare with the float64 module (same 2e-6 bound).
+- Open lead: LOKINFER_KOKORO_LSTM_T (faster LSTM GEMVs) was rejected on 11-07 for moving app47m below the limit; that
+  sensitivity came mostly from this phase, so it can be re-measured.

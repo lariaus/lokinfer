@@ -489,18 +489,22 @@ def f0_curve(n, seed):
 
 
 def torch_harmonic_source(f0, noise, w, b, monkeypatch):
-    m = istftnet.SourceModuleHnNSF(sampling_rate=24000, upsample_scale=300, harmonic_num=8, voiced_threshod=10)
+    """The SourceModuleHnNSF math in float64 (the reference the kernel is judged against since 2026-12-12: the kernel
+    keeps SineGen's ~1e6 rad phase in double, torch f32 rounds it to f32, ~0.06 rad). Like reference.golden_audio:
+    .double() plus SineGen's torch.FloatTensor harmonic multipliers forced to f64."""
+    m = istftnet.SourceModuleHnNSF(sampling_rate=24000, upsample_scale=300, harmonic_num=8, voiced_threshod=10).double()
     with torch.no_grad():
-        m.l_linear.weight.copy_(torch.from_numpy(w)[None])
-        m.l_linear.bias.copy_(torch.from_numpy(b))
-    draws = iter([torch.from_numpy(noise)[None], None])
+        m.l_linear.weight.copy_(torch.from_numpy(w.astype(np.float64))[None])
+        m.l_linear.bias.copy_(torch.from_numpy(b.astype(np.float64)))
+    draws = iter([torch.from_numpy(noise.astype(np.float64))[None], None])
 
     def fake_randn_like(x, *a, **k):
         v = next(draws)
         return v if v is not None else torch.zeros_like(x)
 
     monkeypatch.setattr(torch, "randn_like", fake_randn_like)
-    f0u = torch.nn.Upsample(scale_factor=300)(torch.from_numpy(f0)[None, None]).transpose(1, 2)
+    monkeypatch.setattr(torch, "FloatTensor", torch.DoubleTensor)
+    f0u = torch.nn.Upsample(scale_factor=300)(torch.from_numpy(f0.astype(np.float64))[None, None]).transpose(1, 2)
     with torch.no_grad():
         har, _, _ = m(f0u)
     monkeypatch.undo()

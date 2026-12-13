@@ -1,6 +1,6 @@
-// Kokoro signal kernels: hn-NSF harmonic source (torch-exact op order), STFT -> (mag, phase), iSTFT from logits.
-// FP contraction is off in this file: every fused multiply-add below is an explicit std::fma that mirrors
-// one PyTorch performs (verified bit-exact against torch 2.14 CPU for the phase interpolation).
+// Kokoro signal kernels: hn-NSF harmonic source, STFT -> (mag, phase), iSTFT from logits.
+// FP contraction is off in this file: fused multiply-adds are explicit. The harmonic source's phase runs in double
+// (2026-12-12; was torch's f32 op order, bit-exact vs torch 2.14): judged against the float64 model, not torch f32.
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -21,13 +21,6 @@ constexpr float kSampleRate = 24000.f;
 constexpr float kVoicedThreshold = 10.f;
 constexpr float kSineAmp = 0.1f;
 constexpr float kNoiseStd = 0.003f;
-
-// torch.remainder for floats.
-inline float torchRemainder(float a, float b) {
-  float m = std::fmod(a, b);
-  if (m != 0.f && ((b < 0.f) != (m < 0.f))) m += b;
-  return m;
-}
 
 // Periodic hann window of length n (scipy get_window('hann', n, fftbins=True)), computed in double.
 void hannPeriodic(float* w, int64_t n) {
@@ -100,23 +93,23 @@ void harmonicSource(const float* f0, Noise4 noise4, const float* w, const float*
   //   rad_d[j,h] = linear 1/300 downsample = rad at s = 300j+149/150 (same frame) * 0.5 each = rad of frame j, exactly
   //   phase      = cumsum(rad_d) (torch accumulates float cumsum in double) * 2 * pi
   //   up         = linear x300 upsample of (phase * 300)
-  float* p300 = detail::scratch(static_cast<size_t>(n * kHarmonics), 0);
-  const float twoPi[2] = {2.f, static_cast<float>(M_PI)};
+  // The phase stays in double from the cumsum to the sine's reduction (2026-12-12). torch rounds it to f32 at
+  // ~1e6 rad (ulp ~0.06 rad); that rounding dominated the audio error vs the float64 model: the iPhone CPU app47m case
+  // sat at 36.7 dB (limit 37.45). A double phase gives ~53-67 dB in a torch experiment (f64 m_source only), above
+  // torch f32 itself; the f64 phase cumsum is the usual NSF fix (Amphion sine_excitation.py, SingingVocoders).
+  double* p300 = reinterpret_cast<double*>(detail::scratch(static_cast<size_t>(2 * n * kHarmonics), 0));
   double acc[kHarmonics] = {};
   for (int64_t j = 0; j < n; ++j)
     for (int h = 0; h < kHarmonics; ++h) {
-      float fn = f0[j] * static_cast<float>(h + 1);
-      float rad = torchRemainder(fn / kSampleRate, 1.f);
-      acc[h] += static_cast<double>(rad);
-      float phase = (static_cast<float>(acc[h]) * twoPi[0]) * twoPi[1];
-      p300[j * kHarmonics + h] = phase * static_cast<float>(kUp);
+      const double fn = static_cast<double>(f0[j]) * static_cast<double>(h + 1) / static_cast<double>(kSampleRate);
+      acc[h] += fn - std::floor(fn);  // torch's float remainder(x, 1), in double
+      p300[j * kHarmonics + h] = acc[h] * (2.0 * M_PI) * static_cast<double>(kUp);
     }
 
-  // upsample_linear1d (align_corners=False, scale_factor=300): torch's area_pixel_compute_source_index is
-  // fma(scale, dst + 0.5, -0.5) in float and the interpolation is fma(t0, w0, t1 * w1). 4 samples per step (NEON):
-  // the 4 samples share their frame (300 is a multiple of 4), sin by the double-reduced polynomial (the phase
-  // reaches ~1e6 rad), tanh by the NEON polynomial.
-  const float scale = static_cast<float>(1.0 / static_cast<double>(kUp));
+  // upsample_linear1d (align_corners=False, scale_factor=300), source index, weights and interpolation in double
+  // (the float64 model's math). 4 samples per step (NEON): the 4 samples share their frame (300 is a multiple of 4),
+  // sin of the double phase reduced by pi in double (sin4FromDouble), tanh by the NEON polynomial.
+  const double dscale = 1.0 / static_cast<double>(kUp);
   const float ampV = kNoiseStd;            // uv * 0.003 + (1 - uv) * 0.1 / 3 with uv = 1
   const float ampU = (1.f * kSineAmp) / 3.f;  //                                  with uv = 0
   const float32x4_t vb = vdupq_n_f32(b[0]);
@@ -126,24 +119,25 @@ void harmonicSource(const float* f0, Noise4 noise4, const float* w, const float*
   constexpr int64_t kBlock = 4096;
   auto block = [&](int64_t blk) {
     const int64_t iEnd = std::min(s, (blk + 1) * kBlock);
-    const float lane[4] = {0.5f, 1.5f, 2.5f, 3.5f};
-    const float32x4_t vlane = vld1q_f32(lane), zero = vdupq_n_f32(0.f), one = vdupq_n_f32(1.f);
-    const int32x4_t last = vdupq_n_s32(static_cast<int32_t>(n - 1));
+    const float32x4_t zero = vdupq_n_f32(0.f);
     for (int64_t i = blk * kBlock; i < iEnd; i += 4) {
-      float32x4_t real = vfmaq_f32(vdupq_n_f32(-0.5f), vdupq_n_f32(scale),
-                                   vaddq_f32(vdupq_n_f32(static_cast<float>(i)), vlane));
-      real = vmaxq_f32(real, zero);
-      const int32x4_t i0 = vminq_s32(vcvtmq_s32_f32(real), last);
-      const float32x4_t l1 = vminq_f32(vmaxq_f32(vsubq_f32(real, vcvtq_f32_s32(i0)), zero), one);
-      const float32x4_t l0 = vsubq_f32(one, l1);
-      const int32x4_t i1 = vsubq_s32(i0, vreinterpretq_s32_u32(vcltq_s32(i0, last)));  // + 1 below the last frame
+      // Source index and weights in double too: in f32, l0 + l1 misses 1 by up to ~6e-8, x a ~1e6 rad phase.
       int32_t a0[4], a1[4];
-      vst1q_s32(a0, i0);
-      vst1q_s32(a1, i1);
-      const float* r0[4] = {p300 + a0[0] * kHarmonics, p300 + a0[1] * kHarmonics, p300 + a0[2] * kHarmonics,
-                            p300 + a0[3] * kHarmonics};
-      const float* r1[4] = {p300 + a1[0] * kHarmonics, p300 + a1[1] * kHarmonics, p300 + a1[2] * kHarmonics,
-                            p300 + a1[3] * kHarmonics};
+      double w0[4], w1[4];
+      for (int q = 0; q < 4; ++q) {
+        const double real = std::max(dscale * (static_cast<double>(i + q) + 0.5) - 0.5, 0.0);
+        const int64_t j0 = std::min(static_cast<int64_t>(real), n - 1);
+        w1[q] = std::min(std::max(real - static_cast<double>(j0), 0.0), 1.0);
+        w0[q] = 1.0 - w1[q];
+        a0[q] = static_cast<int32_t>(j0);
+        a1[q] = static_cast<int32_t>(j0 < n - 1 ? j0 + 1 : j0);
+      }
+      const double* r0[4] = {p300 + a0[0] * kHarmonics, p300 + a0[1] * kHarmonics, p300 + a0[2] * kHarmonics,
+                             p300 + a0[3] * kHarmonics};
+      const double* r1[4] = {p300 + a1[0] * kHarmonics, p300 + a1[1] * kHarmonics, p300 + a1[2] * kHarmonics,
+                             p300 + a1[3] * kHarmonics};
+      const float64x2_t l0a = vld1q_f64(w0), l0b = vld1q_f64(w0 + 2);
+      const float64x2_t l1a = vld1q_f64(w1), l1b = vld1q_f64(w1 + 2);
       const float f = f0[i / kUp];
       const bool voiced = f > kVoicedThreshold;
       const float32x4_t uv = vdupq_n_f32(voiced ? 1.f : 0.f), amp = vdupq_n_f32(voiced ? ampV : ampU);
@@ -151,15 +145,11 @@ void harmonicSource(const float* f0, Noise4 noise4, const float* w, const float*
       noise4(i, nz);
       float32x4_t y = zero;
       for (int h = 0; h < kHarmonics; ++h) {
-        float32x4_t t0 = vdupq_n_f32(r0[0][h]), t1 = vdupq_n_f32(r1[0][h]);
-        t0 = vld1q_lane_f32(r0[1] + h, t0, 1);
-        t0 = vld1q_lane_f32(r0[2] + h, t0, 2);
-        t0 = vld1q_lane_f32(r0[3] + h, t0, 3);
-        t1 = vld1q_lane_f32(r1[1] + h, t1, 1);
-        t1 = vld1q_lane_f32(r1[2] + h, t1, 2);
-        t1 = vld1q_lane_f32(r1[3] + h, t1, 3);
-        const float32x4_t phase = vfmaq_f32(vmulq_f32(t1, l1), t0, l0);
-        const float32x4_t sine = vmulq_f32(detail::sin4Wide(phase), vdupq_n_f32(kSineAmp));
+        const double t0a[2] = {r0[0][h], r0[1][h]}, t0b[2] = {r0[2][h], r0[3][h]};
+        const double t1a[2] = {r1[0][h], r1[1][h]}, t1b[2] = {r1[2][h], r1[3][h]};
+        const float64x2_t pa = vfmaq_f64(vmulq_f64(vld1q_f64(t1a), l1a), vld1q_f64(t0a), l0a);
+        const float64x2_t pb = vfmaq_f64(vmulq_f64(vld1q_f64(t1b), l1b), vld1q_f64(t0b), l0b);
+        const float32x4_t sine = vmulq_f32(detail::sin4FromDouble(pa, pb), vdupq_n_f32(kSineAmp));
         const float32x4_t v = vaddq_f32(vmulq_f32(sine, uv), vmulq_f32(amp, nz[h]));
         y = vaddq_f32(y, vmulq_f32(v, vdupq_n_f32(w[h])));
       }

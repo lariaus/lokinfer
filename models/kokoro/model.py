@@ -590,6 +590,8 @@ def _token_type_row(w: W):
 # BiLSTMs with w_hh^T (lstm_bidir_t_f32_cpu: the step GEMV on SME2 where available): iPhone T = 59 0.51 -> 0.39 ms, Mac
 # 0.74 -> 0.52 ms, but OFF by default (LOKINFER_KOKORO_LSTM_T=1 opts in): the reordered GEMV sums move app47m's audio SNR
 # 37.8 -> 36.1 dB vs the f64 golden (test limit 37.5; word 32.5 -> 32.6), an ulp-level chaotic effect via F0 / phase.
+# (2026-12-12: that sensitivity was mostly the harmonic source's f32 phase, now double: app47m 51.8 dB on the Mac; the
+# LSTM_T trade-off was measured before that fix and could be re-checked.)
 LSTM_T = os.environ.get("LOKINFER_KOKORO_LSTM_T", "0") == "1"
 
 
