@@ -38,6 +38,8 @@ struct MkL1bParams {
   uint kps_val[4];             // 0 = auto: min(16, ceil(n / 128)) splits
   float scale, two_pi_hi, two_pi_lo;
   uint phase_begin, phase_end;
+  uint preload;                 // mk.preload: rows per simdgroup of the next GEMV phase touched between a grid barrier's
+                                // arrive and wait (0 off; + 16: not simdgroup 0, the one that spins)
   uint fixed_splits;            // mk.attn_splits: the decode attention's split count (0 = the kps rule above)
   uint skip_mask;               // diagnosis (mk.skip_phases): phases whose work is skipped, barriers kept (WRONG outputs)  // this dispatch's phases, flat (layer * 6 + phase): a step = several dispatches
 };
@@ -105,12 +107,45 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
   // ---- embedding row (embedding_dev: an id outside the table gives a zero row): the step's first dispatch
   const bool first = p.phase_begin == 0;
   const uint total = p.layers * 6;
-  if (first && ok && tg == 0) {
+  if (((PARTS >> 8) & 1u) == 0u && first && ok && tg == 0) {  // PARTS bit 8: no embedding (diagnosis)
     const bool in = id >= 0 && id < long(p.vocab);
     const device half* row = mk_addr<const half>(addr, MK_A_EMBED) + size_t(in ? id : 0) * MK_D;
     for (uint c = tid; c < MK_D; c += 256) h[c] = in ? row[c] : half(0.0h);
   }
-  if (first && !mk_grid_barrier(sync, k++, G, p.spin_limit, tid, &tg_ok)) ok = false;
+  float pf = 0.0f;  // mk.preload's loaded values (kept alive below)
+  // grid barrier after phase `ph` of layer L (ph = -1: none, e.g. after the embedding): with mk.preload, between the
+  // arrive and the wait every simdgroup loads one half per 128-byte line of its first rows of the next GEMV phase's
+  // weights (they never depend on this step's activations), so DRAM keeps streaming through the phase's tail + the wait.
+  // mk.preload: one half per 128-byte line of this simdgroup's first rows of the GEMV phase after phase `ph` of layer
+  // L (its weights never depend on this step's activations), so DRAM keeps streaming through waits.
+  auto touch = [&](uint L, uint ph, uint i0 = 0, uint np = 0) {
+    if (np == 0) np = p.preload & 15u;
+    if ((p.preload & 16u) && sg == 0) return;  // the simdgroup that spins
+    // next GEMV: ph 0..2 -> O (rows D, K D), 3 -> gate/up (rows FF and FF + row, K D), 4 -> down (K FF), 5 -> next QKV
+    const uint nl = ph == 5 ? L + 1 : L;
+    if (nl >= p.layers) return;
+    const uint b = MK_A_LAYER0 + nl * MK_A_PER_LAYER;
+    const uint slot = ph <= 2 ? 2u : ph == 3 ? 4u : ph == 4 ? 5u : 1u;
+    const uint rows = ph <= 2 ? MK_D : ph == 3 ? MK_FF : ph == 4 ? MK_D : MK_QKV;
+    const uint kk = ph == 4 ? MK_FF : MK_D;
+    const device half* w = mk_addr<const half>(addr, b + slot);
+    for (uint i = i0, r = w0 + i0 * W; i < i0 + np && r < rows; ++i, r += W) {
+      for (uint c = lane * 64u; c < kk; c += 32u * 64u) {
+        pf += float(w[size_t(r) * kk + c]);
+        if (ph == 3) pf += float(w[size_t(rows + r) * kk + c]);
+      }
+    }
+  };
+  // grid barrier after phase `ph` of layer L (ph = -1: none, e.g. after the embedding): with mk.preload, the barrier is
+  // split (arrive, touch, wait)
+  auto gbar = [&](uint L, int ph) {
+    if ((p.preload & 15u) == 0u || ph < 0) return mk_grid_barrier(sync, k++, G, p.spin_limit, tid, &tg_ok);
+    mk_grid_arrive(sync, tid);
+    touch(L, uint(ph));
+    return mk_grid_wait(sync, k++, G, p.spin_limit, tid, &tg_ok);
+  };
+
+  if (first && !gbar(0, -1)) ok = false;
   if (first && ok && p.stop_phase == MK_PHASE_EMBED) {
     dump();
     ok = false;
@@ -150,10 +185,14 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
             if (tr) mk_attn_unit<MK_G, true>(qkv, pos0, kc, vc, part, aa, invf, att, hx, s, lane, sg, ash);
             else mk_attn_unit<MK_G, false>(qkv, pos0, kc, vc, part, aa, invf, att, hx, s, lane, sg, ash);
           }
+          // mk.preload + 64: a group with fewer units than the busiest touches O rows past the barrier's prefix
+          if ((p.preload & 64u) && (attn_units + G - 1 - tg) / G < (attn_units + G - 1) / G)
+            touch(L, 1, p.preload & 15u, ((p.preload >> 8) & 15u) ? ((p.preload >> 8) & 15u) : 4u);
           break;
         case 2:
           if ((PARTS >> 2) & 1u)
           for (uint u = tg; u < MK_QH / MK_NSG; u += G) mk_attn_combine_head(part, att, aa.splits, u * MK_NSG + sg, lane);
+          if ((p.preload & 64u) && tg >= MK_QH / MK_NSG) touch(L, 2, (p.preload & 15u) + (((p.preload >> 8) & 15u) ? ((p.preload >> 8) & 15u) : 4u), 4);
           break;
         case 3:
           if ((PARTS >> 3) & 1u)
@@ -181,7 +220,7 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
       // the dispatch's last phase needs no grid barrier (the dispatch boundary orders it), unless the final norm or
       // a debug dump follows in this dispatch
       const bool stop = L == p.stop_layer && ph == p.stop_phase;
-      if (((PARTS >> 6) & 1u) && (f + 1 < p.phase_end || f + 1 == total || stop) && (p.skip_mask & 64u) == 0u && !mk_grid_barrier(sync, k++, G, p.spin_limit, tid, &tg_ok))
+      if (((PARTS >> 6) & 1u) && (f + 1 < p.phase_end || f + 1 == total || stop) && (p.skip_mask & 64u) == 0u && !gbar(L, int(ph)))
         ok = false;
       if (((PARTS >> 7) & 1u) && ok && stop) {
         dump();
@@ -189,8 +228,14 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
       }
     }
   }
+  // mk.preload + 32: a dispatch that ends inside the step touches the next phase's first rows before it exits (its
+  // early-finishing groups would idle until the slowest one ends; the next dispatch finds those lines cached)
+  if ((p.preload & 32u) && ok && p.phase_end < total && p.phase_end > p.phase_begin)
+    touch((p.phase_end - 1) / 6, (p.phase_end - 1) % 6);
+  if (pf == -1.0f && p.skip_mask == 0xdeadu) out[0] = half(pf);  // keeps mk.preload's loads (never taken)
   // ---- final RMSNorm (a full step's last dispatch only)
-  if (ok && p.phase_end == total && tg == 0) mk_rmsnorm_row(h, mk_addr<const half>(addr, MK_A_NORM), out, MK_D, p.eps, tid, red);
+  if (((PARTS >> 9) & 1u) == 0u && ok && p.phase_end == total && tg == 0) mk_rmsnorm_row(  // bit 9: no norm
+      h, mk_addr<const half>(addr, MK_A_NORM), out, MK_D, p.eps, tid, red);
 
   if (tid == 0 && mk_grid_exit(sync, G)) {
     if (atomic_load_explicit(&sync[kMkTimeout], memory_order_relaxed) != 0u)
@@ -232,3 +277,7 @@ MK_L1B_ENTRY_A(mk_llama3_1b_p10, true, 0x10u, MK_ATTR_PERSISTENT)
 MK_L1B_ENTRY_A(mk_llama3_1b_p20, true, 0x20u, MK_ATTR_PERSISTENT)
 MK_L1B_ENTRY_A(mk_llama3_1b_p40, true, 0x40u, MK_ATTR_PERSISTENT)
 MK_L1B_ENTRY_A(mk_llama3_1b_p80, true, 0x80u, MK_ATTR_PERSISTENT)
+// bit 8 = without the embedding, bit 9 = without the final norm
+MK_L1B_ENTRY_A(mk_llama3_1b_p180, true, 0x180u, MK_ATTR_PERSISTENT)
+MK_L1B_ENTRY_A(mk_llama3_1b_p280, true, 0x280u, MK_ATTR_PERSISTENT)
+MK_L1B_ENTRY_A(mk_llama3_1b_p380, true, 0x380u, MK_ATTR_PERSISTENT)

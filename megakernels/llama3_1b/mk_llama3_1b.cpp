@@ -37,10 +37,11 @@ struct Params {  // MkL1bParams
   uint32_t cap, vocab, trMinKeys, kpsSteps, kpsMax[4], kpsVal[4];
   float scale, twoPiHi, twoPiLo;
   uint32_t phaseBegin, phaseEnd;
+  uint32_t preload;
   uint32_t fixedSplits;
   uint32_t skipMask;
 };
-constexpr uint32_t kSyncWords = 32, kSyncTimeouts = 16;  // MK_SYNC_TIMEOUTS (mk_llama3_1b.metal) = kMkSlots
+constexpr uint32_t kSyncWords = 64, kSyncTimeouts = 16;  // MK_SYNC_TIMEOUTS (mk_llama3_1b.metal) = kMkSlots
 constexpr uint32_t kPhaseEmbed = 6;
 
 struct State {
@@ -68,7 +69,7 @@ bool attrFloat(const Op& op, const char* name, double* v) {
 Status prepare(rt::PrepareCtx& pc, const Op& op, void** state, bool debug) {
   const std::string variant = rt::kernelSetting(pc, "mk.variant", "");
   if (!variant.empty() && variant != "noattn" && variant != "plain" && variant != "minimal" &&
-      !(variant.size() == 3 && variant[0] == 'p'))
+      !(variant.size() >= 3 && variant.size() <= 4 && variant[0] == 'p'))
     return Status::error("llama3_1b megakernel: unknown mk.variant " + variant);
   auto pp = persistentPipeline(pc, variant.empty() ? "mk_llama3_1b" : "mk_llama3_1b_" + variant, kThreads, kFallbackGroups);
   if (!pp) return pp.status();
@@ -110,6 +111,7 @@ Status prepare(rt::PrepareCtx& pc, const Op& op, void** state, bool debug) {
   // partials); 2 splits: 8320 23.40, 4: every context slower
   p.fixedSplits = static_cast<uint32_t>(std::strtoul(rt::kernelSetting(pc, "mk.attn_splits", "3").c_str(), nullptr, 10));
   if (p.fixedSplits > 32) return Status::error("llama3_1b megakernel: mk.attn_splits > 32");
+  p.preload = static_cast<uint32_t>(std::strtoul(rt::kernelSetting(pc, "mk.preload", "3186").c_str(), nullptr, 10));
   rt::GpuContext& g = *pc.gpu;
   MTL::Buffer* sync = newZeroedBuffer(g, kSyncWords * 4);
   MTL::Buffer* scratch = newZeroedBuffer(g, kScratchHalves * 2);

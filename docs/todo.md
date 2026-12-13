@@ -104,16 +104,29 @@ Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimiza
     ~1.3 vs the graph's 0.74 ms, ~96 grid syncs ~0.6 ms vs the graph's ~0.25 ms of gaps. 18/18 device tests bit for bit.)
     - Search online first: Apple recommendedPersistentThreadgroupsPerGrid docs + forum threads, Hazy SM-count grid,
       AutoMegaKernel block-size search, K2 persistent_probe (64 rows per 256-thread block = 111 GB/s)
-  - [ ] v2 attention (1.3 vs the graph's 0.74 ms at C = 1536) + fewer grid syncs (~96 per step, 0.6 ms); attention body registers: lean body (fewer live accumulators) or attention as its own persistent pipeline
+  - [x] v2 attention (1.3 vs the graph's 0.74 ms at C = 1536) + fewer grid syncs (~96 per step, 0.6 ms); attention body registers: lean body (fewer live accumulators) or attention as its own persistent pipeline
     between GEMV dispatches; measure GPRs (prof-lokinfer metal regs) + recommended groups + step time
     (in progress 2026-12-13: an empty dispatch of n phases costs ~0.63 us * n^2 of GPU time on the A20 (Mac flat), not
     the barriers / groups / attributes / loop shape (diary); dropped, no gain: unrolled phases, last-arriver split merge,
     counter-only spin; open, <= ~0.3 ms; attention: 3 splits instead of the graph's 12 / 17 -> mk.attn_splits:
     recorded x0.976 / 0.983 / 0.981 at C = 128 / 1536 / 8320 (was x0.97 / 0.94 / 0.95); the dispatch cost
-    ~0.63 us * n^2 comes from any surviving phase loop (bisect): standalone loop probe next)
+    ~0.63 us * n^2 comes from any surviving phase loop (bisect); a standalone loop probe is flat, also with a
+    barrier / coherent load / store / ok in it. Closed 2026-12-13: with real work 2 / 3 / 6 phases per dispatch time the
+    same (20.73 / 20.77 / 20.75 ms): the empty-dispatch quirk does not bind; committed 7b73cfd)
     - Search online first: Apple tech talks 111375 / 111431 (dynamic caching, occupancy), Hazy attention_partial,
       metal-megakernels ops_attn, lokinfer docs/kernels/attention.md
   - [ ] v3 weight prefetch across grid barriers / dispatch boundaries, fine-grained counters instead of full barriers
+    (in progress 2026-12-13: per-phase costs with work at their floors (diary); grid barriers with work cost 0.32 ms
+    per step (18.39 vs 18.07 ms normed C = 128): the whole remaining gap. Dropped, neutral: 16 groups (worse),
+    split merge in O staging, plain staging loads, 4 KB/group prefetch. Next deploy: mk.barrier_flag (the earlier
+    A/B never set it: host bug; valid A/B: neutral) + mk.preload (split arrive / wait, next phase's first rows per
+    simdgroup): default 18 (2 rows, not the spinning simdgroup 0): x0.979 / 0.985 / 0.984 vs x0.975 / 0.980 / 0.980;
+    mk.wpre (register prefetch of the first row before staging): noise, dropped; mk.coop_tail (leftover rows by
+    whole threadgroups): bit for bit, slower, dropped; 1 / 2 attention splits at short contexts: same. Graph per-kernel
+    diagnosis: gate/up +0.21 ms, fixed barrier cost +0.32 ms vs the graph's idle; mk.rms_sg + mk.barrier_ar (acq/rel): neutral, dropped; mk.gu2 (2 rows per pass): gate/up slower, dropped; a grid barrier ~ a kernel boundary (~3 us) on the A20;
+    exit preload (next layer qkv rows touched before a dispatch exits): -0.04 ms, default 50; idle-group
+    O touches in the attention / combine phases: x0.983 / 0.989 / 0.988, default 114 -> 12 idle rows
+    (3186) -0.03 ms; 1 attention split still loses)
     - Search online first: Hazy "no bubbles" loader warps, MPK cross-task pipelining, mpk-apple prefetch probes
 
 ## Llama 3 E2E pipeline (L)

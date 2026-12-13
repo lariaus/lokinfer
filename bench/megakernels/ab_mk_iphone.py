@@ -33,7 +33,7 @@ def main():
     ap.add_argument("--rounds", type=int, default=5)
     ap.add_argument("--iters", type=int, default=40)
     ap.add_argument("--warm", type=int, default=20)
-    ap.add_argument("--opt", nargs="*", default=[], help="runtime option overrides for the megakernel arm key=value")
+    ap.add_argument("--opt", nargs="*", action="extend", default=[], help="runtime option overrides for the megakernel arm key=value")
     ap.add_argument("--out", default=None)
     ap.add_argument("--label", default="v0")
     ap.add_argument("--no-check", action="store_true", help="skip the token check (diagnosis settings, e.g. mk.skip_phases)")

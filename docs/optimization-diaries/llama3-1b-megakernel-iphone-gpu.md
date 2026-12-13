@@ -161,3 +161,109 @@ fix-up) instead of a combine phase; 56 attention tasks for 56 simdgroups.
   one dispatch): qkv 5.86, attention 5.86, combine 5.85, O 5.85, gate/up 5.86, down 5.96, grid barrier only 5.87, debug
   stop only 5.87 ms; nothing (the loop deleted by the compiler) 0.27. So any surviving phase loop costs ~0.63 us *
   n^2 on the A20, whatever its body; the K2 probe's 100-op loop did not. Next: a standalone loop probe.
+- Phases per dispatch with v2's bodies (C = 1536, 3 rounds): 2 -> 20.73, 3 -> 20.77, 6 -> 20.75 ms (noise): 6 stays.
+- Loop probe (mk.variant lp0 / lp1: the same params and buffers, the phase loop with a trivial body): 96 phases in one
+  dispatch 0.257 ms (lp1, with the kernel's threadgroup arrays: 0.271), 24 -> 0.168 / 0.288: flat. So neither the
+  loop nor threadgroup memory: something in the real loop body, even never executed. Next probes (never-taken paths
+  in the trivial loop): a grid barrier, a coherent(device) load / store, a plain device load, `ok` from a barrier.
+- Prologue / epilogue bisect: the real kernel with only the debug-stop tail compiled into the loop and without the
+  embedding / final norm / both: 5.86 / 5.87 / 5.86 / 5.87 ms (no change). Probe ladder on the trivial loop (pos0
+  range check, the prologue's never-taken dump, the real loop tail, timeout accounting, all together): 0.28 / 0.29 /
+  0.32 / 0.16 / 0.32 ms, flat. So the empty-loop cost needs the whole real kernel (size / 127 GPRs), not one construct.
+  **Closed as an A20 quirk that does not bind the real step**: with real work, 2 / 3 / 6 phases per dispatch time the
+  same (20.73 / 20.77 / 20.75 ms), where the n^2 model predicts -0.24 ms for 2. The empty-step "sync overhead" read of
+  v1 was therefore wrong; the real overhead is measured with work in place next (per-phase skips at C = 128).
+
+## 2026-12-13 · K6 v3 (in progress) · real per-phase costs, coherent staging
+- Per-phase skips with work (normed, C = 128, layers only 18.36 ms): qkv 1.83 (floor 1.81), attention 0.13, O 1.13
+  (1.20), gate/up 9.87 (9.63), down 4.81 (4.82), all skipped 0.57. The graph's layers ~17.9 ms.
+- 16 groups (128 simdgroups: every phase's rows divide evenly): 24.98 vs 20.79 ms: past the recommended 14 the grid
+  falls apart; 14 is a hard cap.
+- Tried, dropped: the 3-split merge done by every threadgroup while staging O's input (no combine phase / barrier, same
+  bits): x0.965 / 0.973 / 0.973 vs x0.975 / 0.981 / 0.981 -- 16 barriers fewer gain nothing, ~26 KB more coherent
+  loads per group per layer cost ~12 us per layer. With work in place, **coherent(device) loads, not barriers, are the
+  overhead**: the GEMV staging itself reads ~36 KB per group per layer coherently (h, att, h2, mlp + residuals).
+- Next (one deploy): mk.stage_plain (the staging through plain cached loads: sound for one-layer dispatches, every
+  staged address is first read after its writer phase; forced off for longer dispatches) and mk.prefetch (one load
+  per 128-byte line of the next GEMV phase's first row before each grid barrier).
+- Result: mk.stage_plain x0.974 / 0.981 / 0.980, mk.prefetch x0.974 / 0.981 / 0.981, both x0.974 / 0.981 / 0.981 vs
+  x0.975 / 0.981 / 0.981: neutral, both dropped (code removed). The coherent-staging hypothesis is wrong.
+- Barrier cost measured directly (normed C = 128, layers only, real work): with grid barriers 18.39 ms, without
+  (racy, timing only) 18.07 ms. **0.32 ms per step = ~2.7 us per barrier** (~120 barriers); without them the
+  megakernel's layers are at parity with the graph. This is the remaining gap.
+- Next: mk.barrier_flag: a flag-release barrier (sense-reversal style). Arrivals only add to the counter; the last
+  arriver fences and stores the generation to a flag on its own 128-byte line; everyone else polls only that flag, so
+  arriving atomics never compete with pollers on one line. First A/B (x0.975 / 0.982 / 0.981 both ways) was VOID: the
+  host never copied the option into the params (field declared, never set), so both arms ran the counter barrier.
+  Lesson: an option that shows no effect at all -> first check that it reaches the kernel (grep the host reader).
+- mk.preload (split barrier): mk_grid_arrive, then every simdgroup loads one half per 128-byte line of its first N rows
+  of the next GEMV phase's weights (they never depend on the step's activations), then mk_grid_wait. The earlier 4 KB
+  per group prefetch ran BEFORE the barrier's threadgroup_barrier(mem_device) (likely drained there) and covered
+  ~57 KB in all vs ~300 KB of DRAM time one ~2.7 us barrier wastes; N = 2 covers ~0.9-3.7 MB.
+  Prior evidence against (apple-gpus.md section 5, K2 toy GEMV chain: next-op prefetch before the wait no gain at
+  G = 7, -1.5 to -15 % at G = 14-28; metal-megakernels: SLC touch-prefetch slower); for: Hazy "no bubbles" (weights of
+  the next instruction loaded while the previous one finishes), Cohere (QKV weights prefetched in the O-proj tail),
+  LMSYS (L2 asked for the qkv weights while the norm is pending). The toy had no phase-tail imbalance; the real kernel
+  has a measured 0.32 ms barrier gap, so one deploy races N = 1 / 2 / 4 / 18 (not simdgroup 0).
+- Results (normed C = 128, layers only; same session): off 18.373, mk.barrier_flag 18.393 (neutral: contention is not
+  the cost; dropped from consideration, option kept off), preload N = 1 / 2 / 4 = 18.345 / 18.320 / 18.365, not
+  simdgroup 0 (+16): N = 1 / 2 / 3 / 4 = 18.344 / 18.292 / 18.288 / 18.323. The spinning simdgroup must not load (its
+  load stall delays the wait). Full step, preload 18 vs 0: x0.979 / 0.985 / 0.984 vs x0.975 / 0.980 / 0.980 (C = 128 /
+  1536 / 8320) -> **mk.preload default 18**. Gains ~0.08 ms of the 0.32 ms barrier gap.
+- Next: mk.wpre: register prefetch of each simdgroup's FIRST row (all of a K = 2048 row, slices 0-1 of a K = 8192 row)
+  before the phase's staging, so the loads overlap the staging + rmsnorm reduction (fully unrolled row variants at
+  compile-time K, same arithmetic). Mac 51/51 with it on.
+- mk.wpre result: normed 18.286 vs 18.347; full 20.285 / 20.733 / 22.801 vs 20.323 / 20.754 / 22.800 ms (ratios
+  identical, -0.04 / -0.02 / 0 ms = noise) -> dropped, code removed (row variants at compile-time K = more code for
+  nothing; preload already warms those lines).
+- Next: mk.coop_tail (tail balance, Stream-K's wave-quantization idea at row granularity): R rows over W = 112
+  simdgroups leave 48 (qkv) / 32 (O, down) / 16 (gate/up) rows for a last round where few simdgroups stream (down:
+  ~16 us per layer with 32 of 112 streaming). Now every simdgroup takes floor(R / W) rows and the leftovers go to whole
+  threadgroups (simdgroup s = slice s, the graph kernel's own split, partials summed in index order = same bits): a
+  group's tail is <= 3/8 of a row instead of 1 row. The Mac cannot exercise it (multi-group grids time out there;
+  1 group: every R divides by 8), so the phone tests run with it on by default before the A/B.
+- mk.coop_tail result: phone tests 21/21 bit for bit with it on (G = 14); normed 18.320 vs 18.291, full x0.977 / 0.985 /
+  0.984 vs x0.979 / 0.986 / 0.985 off -> dropped, code removed. With preload filling the wait, the per-simdgroup
+  tail is not idle DRAM time; the cooperative rows' 2 threadgroup barriers + slower single-slice streaming cost more.
+- mk.attn_splits at short contexts (FlashAttention-3 keeps 1 split up to ~512 keys): 1 / 2 / 3 splits at C = 128:
+  x0.978 / 0.979 / 0.978, at 512: x0.976 / 0.978 / 0.980 -> 3 stays (1 split drops the combine phase + 16 barriers,
+  but 8 longer attention units cost the same).
+- Diagnosis against the graph's own per-kernel GPU times on the phone (prof-lokinfer run, C = 128, today's
+  20261213-102400 run): graph gate/up 9.663, down 4.823, qkv 1.835, O 1.238, attention 0.175, head 1.991 ms, GPU idle
+  0.25 ms. Megakernel per-phase (skip ablation): gate/up 9.87 (+0.21), down 4.81 (=), qkv 1.83 (=), O 1.13 (-0.11),
+  attention 0.13 (-0.05), fixed 0.57 (all phases skipped: ~3 us per grid barrier) vs the graph's 0.25 idle (+0.32).
+  The two targets: the grid-barrier latency and gate/up's streaming (109 vs 111 GB/s).
+- Next deploy: mk.rms_sg (each simdgroup computes the rmsnorm scale itself: same bits, 2 threadgroup barriers fewer
+  in each of the 32 rmsnorm phases) and mk.barrier_ar (MSL acquire / release atomics: release fetch_add, relaxed
+  spin, one acquire load, instead of two seq_cst device fences). Both on in the phone tests first.
+- mk.rms_sg x mk.barrier_ar (normed C = 128, phone tests 21/21 with both on): 1/1 18.305, 0/0 18.299, 1/0 18.296,
+  0/1 18.310 ms -> both neutral, dropped. Neither the fence type nor the rmsnorm reduction's threadgroup barriers
+  are where the fixed cost goes.
+- Next: mk.gu2 (Little's law: ~111 GB/s x ~1.5 us DRAM latency ~ 166 KB must be in flight; 112 simdgroups with 2
+  weight streams each keep only a few KB each; llama.cpp's f16 mat-vec keeps N_R0 = 4 rows per simdgroup, MLX-style
+  GEMVs 4): the rmsnorm GEMV phases compute two output rows per pass (bit 1 qkv, bit 2 gate/up), same bits.
+- mk.gu2 result (normed C = 128, phone tests 21/21 with it on): 1 row 18.295, qkv x2 18.273, gate/up x2 18.353, both
+  18.324 ms -> the bytes-in-flight theory is wrong for gate/up (2 rows per pass is slower); qkv's -0.02 ms is not
+  worth the code: dropped. The flag barrier code is removed too (valid A/B neutral).
+- Takeaway: the graph's own idle time is 0.25 ms over 83 kernel boundaries (~3 us each): on the A20 a grid barrier
+  costs about what a kernel boundary costs, so removing syncs cannot win by itself; the megakernel has to keep DRAM
+  busy where the graph idles.
+- Next: mk.preload + 32 (exit preload): one layer per dispatch, and the last phase (down) has no grid barrier, so its
+  early-finishing groups idle until the slowest ends; they now touch the next layer's first qkv rows before exiting.
+  The analog on NVIDIA: programmatic dependent launch (CUTLASS docs: weights prefetched in the prologue, only
+  activations wait). FlashRT-PAI: a 2-3 tile prefix works best, whole next-layer prefetch slowed every variant ->
+  the same 2-row prefix as preload 18.
+- Exit preload result (normed C = 128, ABAB): 18 -> 18.309 / 18.282, 50 (= 18 + 32) -> 18.254 / 18.249 ms: -0.04 ms
+  -> **mk.preload default 50**.
+- Next: + 64 (idle-window touch): at C = 128 the 24 attention units leave groups 10-13 with one unit while the others
+  run two, and the combine phase's 4 head groups leave 10 groups idle, with DRAM mostly idle at short contexts; those
+  groups touch O rows past the barrier's prefix (rows 2-5 in attention, 6-9 in combine). Only groups with less work
+  touch, so the critical path is not delayed.
+- Idle-window touch result: normed C = 128 ABAB 50 -> 18.231 / 18.265, 114 -> 18.196 / 18.198 ms; full step 114:
+  x0.983 / 0.989 / 0.988 vs 50: x0.980 / 0.987 / 0.987 -> **default 114**. Racing the idle rows (4 / 8 / 12, bits 8-11).
+  The loop-probe diagnosis entries (closed empty-dispatch investigation) are removed.
+- Idle rows (normed C = 128, ABAB): 4 -> 18.190 / 18.187, 8 -> 18.171 / 18.159, 12 -> 18.160 / 18.152 ms -> default
+  3186 (12 rows: the idle groups touch O rows 2-13 in attention, 14-17 in combine = nearly all of a simdgroup's ~18 O
+  rows). Phone tests 21/21 at 114.
+- attn_splits 1 vs 3 again, now that idle groups touch O rows (1 split leaves 6 of 14 groups idle in attention):
+  x0.979 / 0.978 vs x0.983 / 0.984 (C = 128 / 512, ABAB agrees) -> 3 stays.

@@ -528,12 +528,18 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"mk.variant", "LOKINFER_MK_VARIANT", "model",
        "Llama-3.2-1B decode megakernel diagnosis: '' (the kernel), noattn (no attention body: WRONG outputs, timing "
        "only), plain (no persistent / forward-progress attributes: timing only) minimal (the phase loop compiled "
-       "empty) or pXX (only the loop parts of hex mask XX compiled in: bits 0-5 phases, 6 barrier, 7 debug stop): "
-       "timing only"},
+       "empty) or pXX (only the loop parts of hex mask XX compiled in: bits 0-5 phases, 6 barrier, 7 debug stop; bit 8 no embedding, 9 no "
+       "final norm): timing only"},
       {"mk.skip_phases", "LOKINFER_MK_SKIP_PHASES", "model",
        "Llama-3.2-1B decode megakernel diagnosis: bitmask of phases (1 qkv, 2 attention, 4 combine, 8 O, 16 gate/up, "
        "32 down) whose work is skipped, barriers kept; 64 = no grid barriers between phases, 128 = the bare phase loop: WRONG outputs, timing only "
        "(default 0)"},
+      {"mk.preload", "LOKINFER_MK_PRELOAD", "model",
+       "Llama-3.2-1B decode megakernel: rows per simdgroup (1-15) of the next GEMV phase's weights touched between each "
+       "grid barrier's arrive and wait, so DRAM keeps streaming through the wait; + 16 = not the spinning simdgroup 0; "
+       "+ 32 = also before a dispatch that ends inside the step exits; + 64 = groups with less attention / combine "
+       "work than others touch further O rows meanwhile (bits 8-11: rows, 0 = 4); 0 = off (default 3186 = 2 rows + 16 + "
+       "32 + 64 + 12 idle rows: K6 v3 iPhone A/B x0.983 / 0.989 / 0.988 at 114 vs x0.975 / 0.980 / 0.980 off; 12 rows -0.03 ms)"},
       {"mk.attn_splits", "LOKINFER_MK_ATTN_SPLITS", "model",
        "Llama-3.2-1B decode megakernel: the decode attention's split count (each split one unit per kv head; chunk = "
        "ceil(keys / splits)); 0 = the graph's f16.attn_keys_per_split rule (default 3: fewer, longer units win in the "

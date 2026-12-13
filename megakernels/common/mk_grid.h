@@ -37,6 +37,37 @@ static inline bool mk_grid_barrier(device atomic_uint* sync, uint k, uint G, uin
   return *tg_ok != 0u;
 }
 
+// The same barrier split in two (K6 v3): mk_grid_arrive (all threads; the threadgroup's stores, then its arrival), then
+// independent work that touches no other threadgroup's output (e.g. loads of the next phase's weights, mk.preload),
+// then mk_grid_wait (all threads). mk_grid_barrier == arrive + wait.
+static inline void mk_grid_arrive(device atomic_uint* sync, uint tid) {
+  threadgroup_barrier(mem_flags::mem_device);
+  if (tid == 0) {
+    atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device);
+    atomic_fetch_add_explicit(&sync[kMkArrive], 1u, memory_order_relaxed);
+  }
+}
+
+static inline bool mk_grid_wait(device atomic_uint* sync, uint k, uint G, uint spin_limit, uint tid,
+                                threadgroup uint* tg_ok) {
+  if (tid == 0) {
+    const uint target = (k + 1u) * G;
+    uint n = 0;
+    bool ok = true;
+    while (atomic_load_explicit(&sync[kMkArrive], memory_order_relaxed) < target) {
+      if (++n > spin_limit || atomic_load_explicit(&sync[kMkTimeout], memory_order_relaxed) != 0u) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) atomic_store_explicit(&sync[kMkTimeout], 1u, memory_order_relaxed);
+    atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device);
+    *tg_ok = ok ? 1u : 0u;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  return *tg_ok != 0u;
+}
+
 // Thread 0 of every threadgroup calls it once, last thing. Returns true in the last threadgroup to leave (all others
 // are done with the sync buffer); that one reads the counters, then calls mk_grid_reset.
 static inline bool mk_grid_exit(device atomic_uint* sync, uint G) {
