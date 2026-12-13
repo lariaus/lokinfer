@@ -79,16 +79,31 @@ Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimiza
   v0 keeps the certified head as a graph op after the megakernel)
   - Search online first: Hazy matvec / attention_partial / rms_lm_head ops, metal-megakernels ops_q4.py / ops_attn.py,
     AMK validate(), lokinfer's own decode kernels (rms-inline GEMV, attention_rope_kv, cert head)
-- [ ] K4 megakernel v0 (phase program, one dispatch per step): pyramid levels 1-7 at every plan context; first speed
+- [x] K4 megakernel v0 (phase program, one dispatch per step): pyramid levels 1-7 at every plan context; first speed
+  (done 2026-12-13: levels 5-7 bit for bit on the real weights, iPhone + Mac (token, normed row, KV, poisoned KV,
+  repeats, alternating inputs, golden greedy); first speed x0.50-0.53 of the graph (37.2 / 40.4 / 42.4 vs 19.9 / 20.4 /
+  22.4 ms at C = 128 / 1536 / 8320). Found: iOS kills long persistent dispatches (-> 2 layers per dispatch); graph-style
+  one-row-per-threadgroup units cost ~90 us per row when persistent (-> one simdgroup per row, same bits: 138 -> 2.7 ms
+  per layer); 128 GPRs from the attention body cap the grid at 14 groups. Plan "K4 results".)
   - Search online first: metal-megakernels barrier + interpreter, saurabhghatnekar chained persistent + certify,
     Hazy latency scheduler, MPK static_schedule deadlock check
-- [ ] K5 E2E: megakernel model folder, greedy E2E on the 6 scenarios + long run + soak; results.html + e2e.html rows
+- [ ] K5 E2E (AFTER K6 versions beat the graph: never record E2E behind a losing forward pass): megakernel model folder, greedy E2E on the 6 scenarios + long run + soak; results.html + e2e.html rows
   "Llama-3.2-1B-Instruct f16 MegaKernel" recorded (version v0)
   - Search online first: Hazy generate.py / bench_engines.py timing, MPK CI token gate, Forge slope timing
 - [ ] K6+ optimization versions (split barrier, fine-grained counters, stream shape, DRAM-idle windows, context
   buckets, head in-kernel, option-D control), each: research -> change -> pyramid -> record -> diary
   - Search online first (per lever): Hazy "no bubbles" weight prefetch, Zoo split barrier, Cohere waves, mpk-apple lane
     interleave, metal-megakernels GEMV row policy, FlashFormer, Event Tensor (arXiv 2604.13327)
+  - [ ] v1 grid + threadgroup shape: mk.groups (14 recommended .. 56), 1024-thread groups holding 4x the rows,
+    layers per dispatch 1-4; A/B on C = 128 / 1536 / 8320
+    - Search online first: Apple recommendedPersistentThreadgroupsPerGrid docs + forum threads, Hazy SM-count grid,
+      AutoMegaKernel block-size search, K2 persistent_probe (64 rows per 256-thread block = 111 GB/s)
+  - [ ] v2 attention body registers: lean body (fewer live accumulators) or attention as its own persistent pipeline
+    between GEMV dispatches; measure GPRs (prof-lokinfer metal regs) + recommended groups + step time
+    - Search online first: Apple tech talks 111375 / 111431 (dynamic caching, occupancy), Hazy attention_partial,
+      metal-megakernels ops_attn, lokinfer docs/kernels/attention.md
+  - [ ] v3 weight prefetch across grid barriers / dispatch boundaries, fine-grained counters instead of full barriers
+    - Search online first: Hazy "no bubbles" loader warps, MPK cross-task pipelining, mpk-apple prefetch probes
 
 ## Llama 3 E2E pipeline (L)
 

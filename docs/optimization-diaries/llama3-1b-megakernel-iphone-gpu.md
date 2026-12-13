@@ -54,3 +54,38 @@ per token (docs/megakernels/llama3-1b-iphone-plan.md section 1). Docs: docs/mega
   sanity check confirmed the data is real (outputs non-zero, context-dependent where they should be).
 - Decision: v0 keeps the certified head as the graph's op after the megakernel (its remaining loss is ~0.14 ms; moving
   it inside is lever 6).
+
+## 2026-12-13 · K4 megakernel v0, the full step · done (correct; x0.50-0.53 of the graph)
+- Research: an agent read the public megakernels on grid sizing, first-step losses, validation and timing (Hazy "No
+  Bubbles" / TP follow-up, MPK paper, Cohere's post, AutoMegaKernel, lithos-metal's Apple design doc, Apple forums);
+  searches on iOS GPU timeouts for persistent work (GPU progress-model paper arXiv 2109.06132: iOS has an undocumented
+  watchdog; embla-metal issue #12: iPhone "progress timeout" on one long command buffer) and on dynamic caching (Apple
+  tech talks 111375 / 111431: many live registers + stack spills thrash, the GPU lowers occupancy).
+- Built: python/lokinfer/megakernels/llama3_1b.py (the decode graph: megakernel + the certified head), level 5-7 tests
+  on the real weights (token, normed row, KV, poisoned KV, repeats, alternating inputs, golden greedy), the A/B tool
+  bench/megakernels/ab_mk_iphone.py, runtime settings mk.groups / mk.spin / mk.layers_per_dispatch / mk.variant, the
+  pipeline's group counts on stderr, a barrier-timeout counter reported as an op error.
+- Mac: everything bit for bit at once (1 threadgroup, correctness only). iPhone: GPU timeout on every full step.
+  Diagnosis, in order:
+  1. Replay suspected (the address table is params data, frozen by gpu.replay) -> guard added, but replay is off by
+     default: not the cause.
+  2. Bisect by layer count on a fresh LokiHost each time: 2 layers ran, 3+ timed out, with distinct or repeated weights
+     -> not data / addresses. Timing the 2-layer run: 317 ms. One layer was 138 ms: a step needed ~2 s and iOS killed
+     it. (A failed run leaves LokiHost's queue broken: relaunch the app before the next probe, or every later probe
+     fails too -- the first bisect misread "1 layer fails" that way.)
+  3. Per-phase stops: every GEMV row cost ~90 us per resident group whatever its bytes (down = 4x O's bytes, same time).
+     metal regs: 128 GPRs + spills (the attention body); without it 69 GPRs, recommended grid 28 instead of 14, 2-4x
+     faster but still ~55 us per row. 56 groups: 2.7x faster than 28; 112: deadlock. The GPU stayed at its maximum
+     performance state (xctrace) -> latency, not clocks: the graph's one-row-per-threadgroup unit hides its latency chain
+     (stage x, 2 threadgroup barriers, cross-simdgroup join) only with thousands of threadgroups in flight.
+  4. Rewrite: one SIMDGROUP per row, replaying the graph kernel's 8 slices (same lane mapping and per-thread order,
+     simd_sum per slice, slices summed in index order) = the same bits with no barrier; the activation staged once per
+     phase in threadgroup memory, the RMS scale once per group per phase. One layer 138 -> ~2.7 ms; all tests bit for
+     bit on the phone.
+- Result: correct everywhere; 37.2 / 40.4 / 42.4 ms vs the graph's 19.9 / 20.4 / 22.4 at C = 128 / 1536 / 8320 (x0.50 -
+  0.53, spread <= 1.7 %). ~66 GB/s effective.
+- Decision: no E2E record (K5) until a version beats the graph. Next levers by evidence: grid size / threadgroup shape
+  (the recommended 14 x 256 is far below the 56 that ran), the attention body's registers (128 -> 69 GPRs without it),
+  layers per dispatch, then weight prefetch.
+- Lesson (general): a task body copied from a high-occupancy kernel is NOT a good persistent task; persistent tasks
+  need many independent loads in flight per resident simdgroup and no intra-task threadgroup barriers.

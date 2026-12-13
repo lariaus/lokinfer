@@ -124,7 +124,7 @@ tests/megakernels/                    pytest category "megakernels" (pyramid lev
 | **K2** | device microbenchmarks on the A20 Pro (extend bench/kernels/persistent_probe.mm, run in LokiHost): stream bandwidth (shapes / thread counts / lane interleave), dependent vs independent GEMV chain at model shapes, counter barrier + handoff cost idle and under load, co-resident TG count for a register-heavy pipeline, staleness stress (with / without `coherent(device)` + fences), register prefetch before wait | numbers in apple-gpus.md + the floor and the target in this plan | 4 h |
 | **K3** | task bodies + per-task tests: rms+GEMV slice (plain, +residual, +SwiGLU), attention work item + merge, RoPE + KV write, head screen + rescore + argmax, embedding row; static schedule + validator (Python) | each task == lokinfer's kernel output (bitwise where same arithmetic, else tolerance); validator rejects injected faults | 8 h |
 | **K4** | megakernel v0 (phase program), one decode step | pyramid levels 1-7 green at every plan context (token, KV rows, poisoned KV, bitwise repeat); first speed number vs lokinfer | 8 h |
-| **K5** | E2E: megakernel model folder, greedy E2E correctness on the 6 scenarios (+ long free run, soak), result entries recorded (results.html decode rows, e2e.html TPOT) = version v0 | E2E tokens == lokinfer's / reference; rows recorded; diary | 4 h |
+| **K5** | (after K6+: E2E is recorded only once the forward pass beats the graph) E2E: megakernel model folder, greedy E2E correctness on the 6 scenarios (+ long free run, soak), result entries recorded (results.html decode rows, e2e.html TPOT) = version v0 | E2E tokens == lokinfer's / reference; rows recorded; diary | 4 h |
 | **K6+** | versions v1, v2, ...: levers of 3.3 in K2-measured order, each: research -> change -> pyramid (cheap levels each change, full at the version) -> record -> diary + docs | every version: correct; records only go up | until >= 90 % of floor or stuck (the user decides done) |
 
 ## 5. Tests (pyramid; all in the `megakernels` category; same shapes at every level)
@@ -164,6 +164,41 @@ and the reference goldens (near-tie rule); 8. long free run (1,000+ tokens) + so
 | K1 | done 2026-12-13 | see "K1 results" below |
 | K2 | done 2026-12-13 | see "K2 results" below; co-resident count of the real pipeline moves to K4 (read at build) |
 | K3 | done 2026-12-13 | bodies.h + mk_llama3_1b.{metal,cpp} (v0 phase program incl. the debug stop), schedule model + validator; tests: 5 contexts x every task bit for bit vs the graph + a 2-layer full step (Mac 1 group, iPhone persistent grid), 30 validator tests incl. 8 fault injections |
+| K4 | done 2026-12-13 | see "K4 results" below: levels 5-7 bit for bit on the iPhone + Mac; first speed x0.50-0.53 of the graph (correct, not yet fast); E2E (K5) moved after the optimization versions (never record E2E behind a losing forward pass) |
+
+### K4 results (2026-12-13)
+
+- **Correct**: the whole decode step (embedding, 16 layers, final norm in the megakernel; the graph's certified head
+  after it) equals the per-op decode graph BIT FOR BIT on the real weights, iPhone and Mac
+  (tests/megakernels/test_mk_llama3_1b_step.py, 10 tests): token + final normed row + every KV row at C = 128 / 1024 /
+  1536 / 4096 / 8320, the same with the rows past C poisoned (NaN), 30 repeats, one model on alternating caches /
+  positions / ids, greedy golden short + medium == the per-op decode's tokens.
+- **First speed** (bench/megakernels/ab_mk_iphone.py, one LokiHost session, 5 rotated rounds x (20 warm + 40 timed),
+  token-in / token-out, synthetic KV; perf/megakernels/k4-ab-iphone-2026-12-13.jsonl; per-round spread <= 1.7 %):
+
+  | C | per-op graph | megakernel v0 | speedup |
+  |---|---|---|---|
+  | 128 | 19.86 ms | 37.19 ms | x0.53 |
+  | 1536 | 20.39 ms | 40.38 ms | x0.50 |
+  | 8320 | 22.41 ms | 42.38 ms | x0.53 |
+
+  The graph rows match K2's profile (19.97 / 20.53 / 22.49 ms). v0 reads ~66 GB/s vs the graph's ~110.
+- **What K4 found** (each measured on the A20 Pro; details in the diary):
+  1. *iOS kills a long persistent dispatch*: one dispatch of 3+ layers (then ~0.4 s) ended in "GPU timeout"; a step is
+     now `mk.layers_per_dispatch` (default 2) persistent dispatches; boundaries cost about a grid barrier (K2).
+  2. *The graph's units do not survive persistence*: a unit = one row per 256-thread threadgroup (K split over 8
+     simdgroups, joined through threadgroup memory + barriers) is built for thousands of short threadgroups in flight;
+     run back to back by 14-56 resident groups it cost ~90 us per row whatever its bytes (one layer 138 ms). Fix: one
+     SIMDGROUP per row replaying the 8 slices itself (same lane mapping, simd_sum per slice, slices summed in index
+     order -> the same bits), activation staged once per phase in threadgroup memory, RMS scale once per group per
+     phase: one layer 138 -> ~2.7 ms.
+  3. *Registers decide the grid*: the one kernel holds every body's registers (128 GPRs + spills, set by the
+     attention body; 69 without it). The driver recommends 14 groups x 256 (28 without attention); 56 groups ran,
+     112 deadlocked (not co-resident). Dynamic caching (Apple 9+) thrashes with many live registers (Apple tech talk 111375).
+  4. Record / replay (gpu.replay, off by default) would freeze the operand addresses kept in the params block: the
+     megakernel turns it off for its executable (GpuContext::disableReplay).
+- Next (versions, section 3.3 + these findings): grid size + threadgroup shape (1024-thread groups, `mk.groups`), the
+  attention body's registers (lean body or its own pipeline), layers per dispatch, weight prefetch across barriers.
 
 ### K2 results (2026-12-13)
 

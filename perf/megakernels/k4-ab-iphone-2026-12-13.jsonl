@@ -1,0 +1,3 @@
+{"label": "v0-k4a", "context": 128, "graph_ms": 19.857229, "mk_ms": 37.193811999999994, "ratio_mk_over_graph": 1.8730615434812175, "spread": 0.017060651991513742, "rounds": 5, "iters": 40, "thermal": "nominal", "opts": [], "time": "2026-12-13 13:35:26"}
+{"label": "v0-k4a", "context": 1536, "graph_ms": 20.3877915, "mk_ms": 40.378395499999996, "ratio_mk_over_graph": 1.9788385473940744, "spread": 0.004957706921093541, "rounds": 5, "iters": 40, "thermal": "nominal", "opts": [], "time": "2026-12-13 13:35:46"}
+{"label": "v0-k4a", "context": 8320, "graph_ms": 22.406375500000003, "mk_ms": 42.3802295, "ratio_mk_over_graph": 1.8903465125113341, "spread": 0.003456493831558438, "rounds": 5, "iters": 40, "thermal": "nominal", "opts": [], "time": "2026-12-13 13:36:14"}

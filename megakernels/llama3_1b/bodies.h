@@ -17,101 +17,103 @@ constant constexpr uint MK_NSG = 8;  // simdgroups per unit (256 threads), the g
 
 inline float mk_silu_mul(float g, float u) { return g / (1.0f + exp(-g)) * u; }  // lko_silu_mul
 
-// ---- rmsnorm + K-split GEMV, norm folded in (lk_f16o_rmsi_gemv_ks<8, 1, SWIGLU>, f16.rms_gemv_fused = 2): unit = one
-// output row (SWIGLU: rows n + row of w hold the up projection). x: the residual stream (K = 2048).
-template <bool SWIGLU>
-METAL_FUNC void mk_rmsi_gemv_row(const chalf* x, const device half* gam, const device half* w, chalf* out, uint k,
-                                 uint n, float eps, uint unit, uint lane, uint sg, threadgroup float* red) {
-  constexpr uint NSG = MK_NSG, NR = 1, NA = SWIGLU ? 2 * NR : NR, V = 16;
-  const uint row0 = unit * NR;
-  uint rows[NA];
-  float acc[NA];
-  _Pragma("clang loop unroll(full)")
-  for (uint r = 0; r < NR; ++r) {
-    const uint rr = min(row0 + r, n - 1);
-    rows[r] = rr;
-    if (SWIGLU) rows[NR + r] = n + rr;
-  }
-  _Pragma("clang loop unroll(full)")
-  for (uint r = 0; r < NA; ++r) acc[r] = 0.0f;
+// ---- GEMV rows, one SIMDGROUP per output row (K4, 2026-12-13). The graph kernels give a row to a whole 256-thread
+// threadgroup (K split over 8 simdgroups, partials joined through threadgroup memory + barriers): built for thousands of
+// short threadgroups in flight. In a persistent grid (14-56 resident groups on the A20 Pro) that unit runs back to back
+// with its full latency chain: ~55 us per row per group, 20-70x over the bandwidth floor (K4 measurements). Here a
+// simdgroup replays the 8 slices of its row itself -- slice s = what simdgroup s of the graph kernel computed, same lane
+// mapping, same per-thread accumulation, simd_sum per slice, slices added in index order from 0 -- so a row has the
+// graph kernel's exact arithmetic (same bits) with no threadgroup barrier, and every simdgroup has its own rows.
+// The activation vector is staged once per phase in threadgroup memory as halves (float(half) is exact).
+
+constant constexpr uint MK_V = 16;  // halves per thread per K step (the graph kernels' V)
+
+// All 256 threads: x (k halves, written by other threadgroups) -> xs. The caller barriers before reading xs.
+METAL_FUNC void mk_stage(const chalf* x, threadgroup half* xs, uint k, uint tid) {
+  for (uint i = tid * 4; i < k; i += 256 * 4)
+    *reinterpret_cast<threadgroup half4*>(xs + i) = *reinterpret_cast<const device coherent(device) half4*>(x + i);
+}
+
+// All 256 threads, after the staging barrier: the rmsnorm scale with lk_f16o_rmsi_gemv_ks's prologue order (thread t =
+// sg * 32 + lane sums its chunks, simd_sum, the 8 partials in index order).
+METAL_FUNC float mk_rms_scale(threadgroup const half* xs, uint k, float eps, uint lane, uint sg, threadgroup float* red) {
   float ss = 0.0f;
-  for (uint k0 = (sg * 32 + lane) * V; k0 < k; k0 += NSG * 32 * V) {
-    float4 xg[V / 4];
+  for (uint k0 = (sg * 32 + lane) * MK_V; k0 < k; k0 += MK_NSG * 32 * MK_V) {
     _Pragma("clang loop unroll(full)")
-    for (uint i = 0; i < V / 4; ++i) {
-      const float4 xv = float4(*reinterpret_cast<const device coherent(device) half4*>(x + k0 + 4 * i));
+    for (uint i = 0; i < MK_V / 4; ++i) {
+      const float4 xv = float4(*reinterpret_cast<threadgroup const half4*>(xs + k0 + 4 * i));
       ss += dot(xv, xv);
-      xg[i] = xv * float4(*reinterpret_cast<const device half4*>(gam + k0 + 4 * i));
-    }
-    _Pragma("clang loop unroll(full)")
-    for (uint r = 0; r < NA; ++r) {
-      const device half4* wr = reinterpret_cast<const device half4*>(w + size_t(rows[r]) * k + k0);
-      float d = dot(xg[0], float4(wr[0])) + dot(xg[1], float4(wr[1]));
-      _Pragma("clang loop unroll(full)")
-      for (uint i = 2; i < V / 4; i += 2) d += dot(xg[i], float4(wr[i])) + dot(xg[i + 1], float4(wr[i + 1]));
-      acc[r] += d;
     }
   }
   ss = simd_sum(ss);
-  _Pragma("clang loop unroll(full)")
-  for (uint r = 0; r < NA; ++r) acc[r] = simd_sum(acc[r]);
-  if (lane == 0) {
-    _Pragma("clang loop unroll(full)")
-    for (uint r = 0; r < NA; ++r) red[r * NSG + sg] = acc[r];
-    red[NA * NSG + sg] = ss;
-  }
+  if (lane == 0) red[sg] = ss;
   threadgroup_barrier(mem_flags::mem_threadgroup);
-  if (sg == 0 && lane < NR && row0 + lane < n) {
-    float a = 0.0f, b = 0.0f, t = 0.0f;
-    _Pragma("clang loop unroll(full)")
-    for (uint i = 0; i < NSG; ++i) {
-      a += red[lane * NSG + i];
-      if (SWIGLU) b += red[(NR + lane) * NSG + i];
-      t += red[NA * NSG + i];
-    }
-    const float rs = rsqrt(t / float(k) + eps);
-    out[row0 + lane] = half(SWIGLU ? mk_silu_mul(a * rs, b * rs) : a * rs);
-  }
-  threadgroup_barrier(mem_flags::mem_threadgroup);  // red is reused by the next unit
+  float t = 0.0f;
+  _Pragma("clang loop unroll(full)")
+  for (uint i = 0; i < MK_NSG; ++i) t += red[i];
+  threadgroup_barrier(mem_flags::mem_threadgroup);  // red is reused
+  return rsqrt(t / float(k) + eps);
 }
 
-// ---- K-split GEMV + residual (lk_f16o_gemv_ks<8, 1, false>, f16.gemv_nk = ks8x1; gemm_add_nk_opt): unit = one output
-// row, out[row] = half(x . w[row] + res[row]). out may alias res (each row reads its own residual first).
-METAL_FUNC void mk_gemv_res_row(const chalf* x, const device half* w, chalf* out, const chalf* res, uint k, uint n,
-                                uint unit, uint lane, uint sg, threadgroup float* red) {
-  constexpr uint NSG = MK_NSG, NR = 1, NA = NR, V = 16;
-  const uint row0 = unit * NR;
-  uint rows[NA];
-  float acc[NA];
+// rmsnorm + GEMV row (lk_f16o_rmsi_gemv_ks<8, 1, SWIGLU>): out[row] = half(x . w[row] * rs), SWIGLU: half(silu(g * rs)
+// * (u * rs)) with u from row n + row. One simdgroup; K <= 2048 (registers: one accumulator per slice).
+template <bool SWIGLU>
+METAL_FUNC void mk_rmsi_row(threadgroup const half* xs, const device half* gam, const device half* w, chalf* out,
+                            uint k, uint n, float rs, uint row, uint lane) {
+  constexpr uint NA = SWIGLU ? 2 : 1;
+  const uint rows[2] = {row, n + row};
+  float acc[MK_NSG][NA];
   _Pragma("clang loop unroll(full)")
-  for (uint r = 0; r < NR; ++r) rows[r] = min(row0 + r, n - 1);
-  _Pragma("clang loop unroll(full)")
-  for (uint r = 0; r < NA; ++r) acc[r] = 0.0f;
-  for (uint k0 = (sg * 32 + lane) * V; k0 < k; k0 += NSG * 32 * V) {
-    const float4 x0 = float4(*reinterpret_cast<const device coherent(device) half4*>(x + k0));
-    const float4 x1 = float4(*reinterpret_cast<const device coherent(device) half4*>(x + k0 + 4));
-    const float4 x2 = float4(*reinterpret_cast<const device coherent(device) half4*>(x + k0 + 8));
-    const float4 x3 = float4(*reinterpret_cast<const device coherent(device) half4*>(x + k0 + 12));
+  for (uint s = 0; s < MK_NSG; ++s) {
     _Pragma("clang loop unroll(full)")
-    for (uint r = 0; r < NA; ++r) {
-      const device half4* wr = reinterpret_cast<const device half4*>(w + size_t(rows[r]) * k + k0);
-      acc[r] += (dot(x0, float4(wr[0])) + dot(x1, float4(wr[1]))) + (dot(x2, float4(wr[2])) + dot(x3, float4(wr[3])));
+    for (uint r = 0; r < NA; ++r) acc[s][r] = 0.0f;
+    for (uint k0 = (s * 32 + lane) * MK_V; k0 < k; k0 += MK_NSG * 32 * MK_V) {
+      float4 xg[MK_V / 4];
+      _Pragma("clang loop unroll(full)")
+      for (uint i = 0; i < MK_V / 4; ++i)
+        xg[i] = float4(*reinterpret_cast<threadgroup const half4*>(xs + k0 + 4 * i)) *
+                float4(*reinterpret_cast<const device half4*>(gam + k0 + 4 * i));
+      _Pragma("clang loop unroll(full)")
+      for (uint r = 0; r < NA; ++r) {
+        const device half4* wr = reinterpret_cast<const device half4*>(w + size_t(rows[r]) * k + k0);
+        float d = dot(xg[0], float4(wr[0])) + dot(xg[1], float4(wr[1]));
+        _Pragma("clang loop unroll(full)")
+        for (uint i = 2; i < MK_V / 4; i += 2) d += dot(xg[i], float4(wr[i])) + dot(xg[i + 1], float4(wr[i + 1]));
+        acc[s][r] += d;
+      }
     }
   }
+  float a[NA];
   _Pragma("clang loop unroll(full)")
-  for (uint r = 0; r < NA; ++r) acc[r] = simd_sum(acc[r]);
-  if (lane == 0) {
+  for (uint r = 0; r < NA; ++r) a[r] = 0.0f;
+  _Pragma("clang loop unroll(full)")
+  for (uint s = 0; s < MK_NSG; ++s) {
     _Pragma("clang loop unroll(full)")
-    for (uint r = 0; r < NA; ++r) red[r * NSG + sg] = acc[r];
+    for (uint r = 0; r < NA; ++r) a[r] += simd_sum(acc[s][r]);
   }
-  threadgroup_barrier(mem_flags::mem_threadgroup);
-  if (sg == 0 && lane < NR && row0 + lane < n) {
-    float a = 0.0f;
-    _Pragma("clang loop unroll(full)")
-    for (uint i = 0; i < NSG; ++i) a += red[lane * NSG + i];
-    out[row0 + lane] = half(a + float(res[row0 + lane]));
+  if (lane == 0) out[row] = half(SWIGLU ? mk_silu_mul(a[0] * rs, a[NA - 1] * rs) : a[0] * rs);
+}
+
+// GEMV + residual row (lk_f16o_gemv_ks<8, 1, false>): out[row] = half(x . w[row] + res[row]); out may alias res.
+METAL_FUNC void mk_gemv_res_row(threadgroup const half* xs, const device half* w, chalf* out, const chalf* res, uint k,
+                                uint row, uint lane) {
+  float acc[MK_NSG];
+  _Pragma("clang loop unroll(full)")
+  for (uint s = 0; s < MK_NSG; ++s) {
+    acc[s] = 0.0f;
+    for (uint k0 = (s * 32 + lane) * MK_V; k0 < k; k0 += MK_NSG * 32 * MK_V) {
+      const float4 x0 = float4(*reinterpret_cast<threadgroup const half4*>(xs + k0));
+      const float4 x1 = float4(*reinterpret_cast<threadgroup const half4*>(xs + k0 + 4));
+      const float4 x2 = float4(*reinterpret_cast<threadgroup const half4*>(xs + k0 + 8));
+      const float4 x3 = float4(*reinterpret_cast<threadgroup const half4*>(xs + k0 + 12));
+      const device half4* wr = reinterpret_cast<const device half4*>(w + size_t(row) * k + k0);
+      acc[s] += (dot(x0, float4(wr[0])) + dot(x1, float4(wr[1]))) + (dot(x2, float4(wr[2])) + dot(x3, float4(wr[3])));
+    }
   }
-  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float a = 0.0f;
+  _Pragma("clang loop unroll(full)")
+  for (uint s = 0; s < MK_NSG; ++s) a += simd_sum(acc[s]);
+  if (lane == 0) out[row] = half(a + float(res[row]));
 }
 
 // ---- decode attention + RoPE + KV write at head dim 64 (lk_f16o_attn_decode_qkr<G, false, 64, TR>,

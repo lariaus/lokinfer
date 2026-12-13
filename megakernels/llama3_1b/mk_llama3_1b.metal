@@ -33,7 +33,11 @@ struct MkL1bParams {
   uint kps_max[4];
   uint kps_val[4];             // 0 = auto: min(16, ceil(n / 128)) splits
   float scale, two_pi_hi, two_pi_lo;
+  uint layer_begin, layer_end;  // this dispatch's layers (a step = several dispatches: iOS kills long persistent ones)
 };
+
+// sync[MK_SYNC_TIMEOUTS]: barrier timeouts so far (outside the words mk_grid_reset clears; the host reports new ones)
+constant constexpr uint MK_SYNC_TIMEOUTS = kMkSlots;
 
 constant constexpr uint MK_PHASE_EMBED = 6;
 
@@ -53,15 +57,14 @@ static inline device T* mk_addr(constant ulong* a, uint i) {
   return reinterpret_cast<device T*>(a[i]);
 }
 
-[[kernel, persistent, forward_progress_usage(simdgroup_parallel)]] void mk_llama3_1b(
-    constant ulong* addr [[buffer(0)]], device atomic_uint* sync [[buffer(1)]],
-    device coherent(device) half* scr [[buffer(2)]], device coherent(device) float* part [[buffer(3)]],
-    constant MkL1bParams& p [[buffer(4)]], uint tg [[threadgroup_position_in_grid]],
-    uint G [[threadgroups_per_grid]], uint tid [[thread_index_in_threadgroup]],
-    uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]]) {
-  threadgroup float red[(2 + 1) * MK_NSG];
-  threadgroup MkAttnShared ash;
-  threadgroup uint tg_ok;
+// ATTN = false: a timing-only variant without the attention body (mk.variant = noattn; WRONG outputs): how much the
+// attention body's registers cost the other phases (K4 diagnosis, 2026-12-13).
+template <bool ATTN>
+static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, device coherent(device) half* scr,
+                               device coherent(device) float* part, constant MkL1bParams& p, uint tg, uint G, uint tid,
+                               uint lane, uint sg, threadgroup float* red, threadgroup MkAttnShared& ash,
+                               threadgroup half* xs, threadgroup uint& tg_ok) {
+  const uint W = G * MK_NSG, w0 = tg * MK_NSG + sg;  // GEMV rows: one per simdgroup, round robin over the grid
   const long pos0 = mk_addr<const long>(addr, MK_A_POS)[0];
   const long id = mk_addr<const long>(addr, MK_A_IDS)[0];
   device half* out = mk_addr<half>(addr, MK_A_OUT);
@@ -91,21 +94,22 @@ static inline device T* mk_addr(constant ulong* a, uint i) {
     for (uint i = tg * 256 + tid; i < MK_S_HALVES; i += G * 256) out[i] = scr[i];
   };
 
-  // ---- embedding row (embedding_dev: an id outside the table gives a zero row)
-  if (ok && tg == 0) {
+  // ---- embedding row (embedding_dev: an id outside the table gives a zero row): the step's first dispatch
+  const bool first = p.layer_begin == 0;
+  if (first && ok && tg == 0) {
     const bool in = id >= 0 && id < long(p.vocab);
     const device half* row = mk_addr<const half>(addr, MK_A_EMBED) + size_t(in ? id : 0) * MK_D;
     for (uint c = tid; c < MK_D; c += 256) h[c] = in ? row[c] : half(0.0h);
   }
-  if (!mk_grid_barrier(sync, k++, G, p.spin_limit, tid, &tg_ok)) ok = false;
-  if (ok && p.stop_phase == MK_PHASE_EMBED) {
+  if (first && !mk_grid_barrier(sync, k++, G, p.spin_limit, tid, &tg_ok)) ok = false;
+  if (first && ok && p.stop_phase == MK_PHASE_EMBED) {
     dump();
     ok = false;
   }
 
   device half* kv = mk_addr<half>(addr, MK_A_KV);
   const device float* invf = mk_addr<const float>(addr, MK_A_INVF);
-  for (uint L = 0; ok && L < p.layers; ++L) {
+  for (uint L = p.layer_begin; ok && L < p.layer_end; ++L) {
     const uint b = MK_A_LAYER0 + L * MK_A_PER_LAYER;
     const device half* ln1 = mk_addr<const half>(addr, b + 0);
     const device half* wqkv = mk_addr<const half>(addr, b + 1);
@@ -118,10 +122,15 @@ static inline device T* mk_addr(constant ulong* a, uint i) {
     for (uint ph = 0; ph < 6 && ok; ++ph) {
       if (ph == 2 && aa.direct) continue;  // one split: the attention units wrote the output themselves
       switch (ph) {
-        case 0:
-          for (uint u = tg; u < MK_QKV; u += G) mk_rmsi_gemv_row<false>(h, ln1, wqkv, qkv, MK_D, MK_QKV, p.eps, u, lane, sg, red);
+        case 0: {
+          mk_stage(h, xs, MK_D, tid);
+          threadgroup_barrier(mem_flags::mem_threadgroup);
+          const float rs = mk_rms_scale(xs, MK_D, p.eps, lane, sg, red);
+          for (uint u = w0; u < MK_QKV; u += W) mk_rmsi_row<false>(xs, ln1, wqkv, qkv, MK_D, MK_QKV, rs, u, lane);
           break;
+        }
         case 1:
+          if (ATTN)
           for (uint u = tg; u < attn_units; u += G) {
             const uint hx = u % (MK_QH / MK_G), s = u / (MK_QH / MK_G);
             if (tr) mk_attn_unit<MK_G, true>(qkv, pos0, kc, vc, part, aa, invf, att, hx, s, lane, sg, ash);
@@ -132,13 +141,21 @@ static inline device T* mk_addr(constant ulong* a, uint i) {
           for (uint u = tg; u < MK_QH / MK_NSG; u += G) mk_attn_combine_head(part, att, aa.splits, u * MK_NSG + sg, lane);
           break;
         case 3:
-          for (uint u = tg; u < MK_D; u += G) mk_gemv_res_row(att, wo, h, h, MK_D, MK_D, u, lane, sg, red);
+          mk_stage(att, xs, MK_D, tid);
+          threadgroup_barrier(mem_flags::mem_threadgroup);
+          for (uint u = w0; u < MK_D; u += W) mk_gemv_res_row(xs, wo, h, h, MK_D, u, lane);
           break;
-        case 4:
-          for (uint u = tg; u < MK_FF; u += G) mk_rmsi_gemv_row<true>(h, ln2, wgu, mlp, MK_D, MK_FF, p.eps, u, lane, sg, red);
+        case 4: {
+          mk_stage(h, xs, MK_D, tid);
+          threadgroup_barrier(mem_flags::mem_threadgroup);
+          const float rs = mk_rms_scale(xs, MK_D, p.eps, lane, sg, red);
+          for (uint u = w0; u < MK_FF; u += W) mk_rmsi_row<true>(xs, ln2, wgu, mlp, MK_D, MK_FF, rs, u, lane);
           break;
+        }
         case 5:
-          for (uint u = tg; u < MK_D; u += G) mk_gemv_res_row(mlp, wd, h, h, MK_FF, MK_D, u, lane, sg, red);
+          mk_stage(mlp, xs, MK_FF, tid);
+          threadgroup_barrier(mem_flags::mem_threadgroup);
+          for (uint u = w0; u < MK_D; u += W) mk_gemv_res_row(xs, wd, h, h, MK_FF, u, lane);
           break;
       }
       if (!mk_grid_barrier(sync, k++, G, p.spin_limit, tid, &tg_ok)) ok = false;
@@ -148,8 +165,28 @@ static inline device T* mk_addr(constant ulong* a, uint i) {
       }
     }
   }
-  // ---- final RMSNorm (a full step only)
-  if (ok && tg == 0) mk_rmsnorm_row(h, mk_addr<const half>(addr, MK_A_NORM), out, MK_D, p.eps, tid, red);
+  // ---- final RMSNorm (a full step's last dispatch only)
+  if (ok && p.layer_end == p.layers && tg == 0) mk_rmsnorm_row(h, mk_addr<const half>(addr, MK_A_NORM), out, MK_D, p.eps, tid, red);
 
-  if (tid == 0 && mk_grid_exit(sync, G)) mk_grid_reset(sync);
+  if (tid == 0 && mk_grid_exit(sync, G)) {
+    if (atomic_load_explicit(&sync[kMkTimeout], memory_order_relaxed) != 0u)
+      atomic_fetch_add_explicit(&sync[MK_SYNC_TIMEOUTS], 1u, memory_order_relaxed);
+    mk_grid_reset(sync);
+  }
 }
+
+#define MK_L1B_ENTRY(NAME, ATTN)                                                                                       \
+  [[kernel, persistent, forward_progress_usage(simdgroup_parallel)]] void NAME(                                        \
+      constant ulong* addr [[buffer(0)]], device atomic_uint* sync [[buffer(1)]],                                     \
+      device coherent(device) half* scr [[buffer(2)]], device coherent(device) float* part [[buffer(3)]],             \
+      constant MkL1bParams& p [[buffer(4)]], uint tg [[threadgroup_position_in_grid]],                                \
+      uint G [[threadgroups_per_grid]], uint tid [[thread_index_in_threadgroup]],                                     \
+      uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]]) {                          \
+    threadgroup float red[(2 + 1) * MK_NSG];                                                                           \
+    threadgroup MkAttnShared ash;                                                                                      \
+    threadgroup half xs[MK_FF]; /* the staged activation vector of a GEMV phase */                                    \
+    threadgroup uint tg_ok;                                                                                            \
+    mk_l1b_body<ATTN>(addr, sync, scr, part, p, tg, G, tid, lane, sg, red, ash, xs, tg_ok);                            \
+  }
+MK_L1B_ENTRY(mk_llama3_1b, true)
+MK_L1B_ENTRY(mk_llama3_1b_noattn, false)

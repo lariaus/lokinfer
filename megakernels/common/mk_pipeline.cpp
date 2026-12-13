@@ -1,3 +1,4 @@
+#include <cstdio>
 #include "mk_pipeline.h"
 
 #include <Metal/Metal.hpp>
@@ -95,12 +96,13 @@ Expected<PersistentPipeline> persistentPipeline(rt::PrepareCtx& pc, const std::s
     pp.recommended = static_cast<uint32_t>(pp.pso->recommendedPersistentThreadgroupsPerGrid(MTL::Size(threads, 1, 1)));
     c.pipelines[{function, threads}] = pp;
   }
-  const char* env = std::getenv("LOKINFER_MK_GROUPS");
-  const std::string forced = env && *env ? std::string(env) : rt::kernelSetting(pc, "mk_groups");
+  const std::string forced = rt::kernelSetting(pc, "mk.groups");  // env LOKINFER_MK_GROUPS (options.cpp)
   pp.groups = !forced.empty() ? static_cast<uint32_t>(std::atoi(forced.c_str()))
               : pp.recommended ? pp.recommended
                                : fallbackGroups;
   if (pp.groups == 0) return Status::error("megakernel " + function + ": grid of 0 threadgroups");
+  std::fprintf(stderr, "megakernel %s: %u threads/group, recommended %u groups, using %u\n", function.c_str(),
+               pp.threads, pp.recommended, pp.groups);
   return pp;
 }
 

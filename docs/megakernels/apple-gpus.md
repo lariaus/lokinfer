@@ -150,3 +150,18 @@ certified head) [lk].
   scratchy #118 / #150; diku-dk/futhark PR 2577; MLX issues #3267, #3313, #4475, #4521, #5021; llama.cpp discussion
   #4508 and PRs #2358, #15929, #32947.
 - A20 Pro: notebookcheck, 9to5mac, wccftech articles (2026-09).
+
+## Measured in K4 (A20 Pro, iOS 27.2, 2026-12-13)
+
+- **Long persistent dispatches are killed.** A persistent dispatch that ran ~0.4 s ended in a GPU timeout
+  (MTL4CommandQueueErrorDomain error 1); the undocumented iOS watchdog (also seen by the GPU progress-model study, arXiv
+  2109.06132, and embla-metal issue #12) applies. After it, LokiHost's queue fails every later command buffer until the
+  app is relaunched. Keep each persistent dispatch short (lokinfer: `mk.layers_per_dispatch`, a few ms each).
+- **The recommended grid follows registers + threadgroup memory**: `recommendedPersistentThreadgroupsPerGrid(256)` =
+  14 for a kernel at 128 GPRs (+ spills), 28 at 69 GPRs, 21 x 1024 for the tiny smoke kernel. 56 x 256 of the 69-GPR
+  kernel still ran (2.7x faster than 28); 112 deadlocked: the recommendation is conservative, the hard limit is real.
+- **Persistent tasks must carry their own memory parallelism.** A task that is one row per 256-thread threadgroup with
+  threadgroup barriers inside (fine in a normal kernel with thousands of groups in flight) cost ~90 us per row per
+  resident group; one simdgroup per row without barriers: ~50x faster. The GPU stayed at its maximum performance state.
+- One kernel = the union of its bodies' registers: one heavy body (attention: 128 GPRs) lowers the grid of every phase.
+

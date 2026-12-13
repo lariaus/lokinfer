@@ -29,7 +29,7 @@ struct PersistentPipeline {
   uint32_t recommended = 0;
 };
 
-// Cached per function + threads. `groups`: kernel setting `mk_groups` (env LOKINFER_MK_GROUPS) if set, else
+// Cached per function + threads. `groups`: kernel setting `mk.groups` (env LOKINFER_MK_GROUPS) if set, else
 // recommendedPersistentThreadgroupsPerGrid (7 at 1024 threads on the A20 Pro), else `fallbackGroups` (GPUs without
 // persistent support report 0, e.g. the M2 Max: functional runs only, no co-residency guarantee).
 Expected<PersistentPipeline> persistentPipeline(rt::PrepareCtx& pc, const std::string& function, uint32_t threads,

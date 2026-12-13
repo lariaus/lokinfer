@@ -8,7 +8,9 @@
 //                           qkv | attention out | mlp) after one phase (tests compare it with the graph kernels)
 #include <Metal/Metal.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -33,13 +35,18 @@ struct Params {  // MkL1bParams
   float eps;
   uint32_t cap, vocab, trMinKeys, kpsSteps, kpsMax[4], kpsVal[4];
   float scale, twoPiHi, twoPiLo;
+  uint32_t layerBegin, layerEnd;
 };
+constexpr uint32_t kSyncWords = 32, kSyncTimeouts = 16;  // MK_SYNC_TIMEOUTS (mk_llama3_1b.metal) = kMkSlots
+constexpr uint32_t kPhaseEmbed = 6;
 
 struct State {
   rt::GpuContext* gpu;
   PersistentPipeline pp;
   MTL::Buffer *sync, *scratch, *part;
   Params p;
+  uint32_t layersPerDispatch;
+  mutable uint32_t timeoutsSeen = 0;
 };
 
 bool attrInt(const Op& op, const char* name, int64_t* v) {
@@ -56,7 +63,9 @@ bool attrFloat(const Op& op, const char* name, double* v) {
 }
 
 Status prepare(rt::PrepareCtx& pc, const Op& op, void** state, bool debug) {
-  auto pp = persistentPipeline(pc, "mk_llama3_1b", kThreads, kFallbackGroups);
+  const std::string variant = rt::kernelSetting(pc, "mk.variant", "");
+  if (!variant.empty() && variant != "noattn") return Status::error("llama3_1b megakernel: unknown mk.variant " + variant);
+  auto pp = persistentPipeline(pc, variant == "noattn" ? "mk_llama3_1b_noattn" : "mk_llama3_1b", kThreads, kFallbackGroups);
   if (!pp) return pp.status();
   Params p{};
   double eps = 1e-5;
@@ -69,8 +78,9 @@ Status prepare(rt::PrepareCtx& pc, const Op& op, void** state, bool debug) {
   p.layers = static_cast<uint32_t>(layers);
   p.stopLayer = stopLayer < 0 ? 0xffffffffu : static_cast<uint32_t>(stopLayer);
   p.stopPhase = static_cast<uint32_t>(stopPhase);
-  const char* spin = std::getenv("LOKINFER_MK_SPIN");
-  p.spinLimit = spin && *spin ? static_cast<uint32_t>(std::atol(spin)) : 1u << 22;
+  p.spinLimit = static_cast<uint32_t>(std::strtoul(rt::kernelSetting(pc, "mk.spin", "4194304").c_str(), nullptr, 10));
+  const uint32_t lpd = static_cast<uint32_t>(std::strtoul(rt::kernelSetting(pc, "mk.layers_per_dispatch", "2").c_str(), nullptr, 10));
+  if (lpd == 0) return Status::error("llama3_1b megakernel: mk.layers_per_dispatch must be >= 1");
   p.scale = 1.0f / std::sqrt(64.0f);
   const double twoPi = 2.0 * M_PI;
   p.twoPiHi = static_cast<float>(twoPi);
@@ -90,11 +100,11 @@ Status prepare(rt::PrepareCtx& pc, const Op& op, void** state, bool debug) {
   }
   p.kpsVal[p.kpsSteps++] = uint32_t(std::strtoul((rule->constant() ? rule->pick(0) : rule->otherwise).c_str(), nullptr, 10));
   rt::GpuContext& g = *pc.gpu;
-  MTL::Buffer* sync = newZeroedBuffer(g, 64);
+  MTL::Buffer* sync = newZeroedBuffer(g, kSyncWords * 4);
   MTL::Buffer* scratch = newZeroedBuffer(g, kScratchHalves * 2);
   MTL::Buffer* part = newZeroedBuffer(g, kPartFloats * 4);
   if (!sync || !scratch || !part) return Status::error("llama3_1b megakernel: scratch allocation failed");
-  *state = new State{pc.gpu, *pp, sync, scratch, part, p};
+  *state = new State{pc.gpu, *pp, sync, scratch, part, p, lpd};
   return Status::ok();
 }
 Status prepareStep(rt::PrepareCtx& pc, const Op& op, void** state) { return prepare(pc, op, state, false); }
@@ -131,14 +141,40 @@ void run(rt::ExecCtx& ctx, const rt::KernelArgs& a) {
   addr[5] = addrOf(a, 5);  // norm_g
   addr[6] = addrOf(a, kOperands);  // out
   for (uint32_t i = 0; i < kLayers * kPerLayer; ++i) addr[8 + i] = addrOf(a, kFixed + i);
+  // A barrier timeout of an earlier call (the kernel counts them in the sync buffer; that call's outputs are garbage)
+  const uint32_t timeouts = static_cast<const uint32_t*>(st->sync->contents())[kSyncTimeouts];
+  if (timeouts != st->timeoutsSeen) {
+    st->timeoutsSeen = timeouts;
+    std::fprintf(stderr, "llama3_1b megakernel: %u grid barrier timeouts so far\n", timeouts);
+    ctx.error = "llama3_1b megakernel: a grid barrier timed out in an earlier call: its outputs are invalid";
+    return;
+  }
   rt::GpuContext& g = *ctx.gpu;
-  g.beginDispatch();
-  g.bindParams(0, addr.data(), addr.size() * sizeof(uint64_t));
-  g.bind(1, st->sync, 0);
-  g.bind(2, st->scratch, 0);
-  g.bind(3, st->part, 0);
-  g.bindParams(4, &p, sizeof p);
-  g.dispatchThreadgroups(st->pp.pso, st->pp.groups, 1, 1, st->pp.threads, 1, 1);
+  // Guard: the address table is params data, which a record / replay (gpu.replay, off by default) would freeze at the
+  // recorded call's ids / pos / kv / out addresses (and cap), and a replay runs the persistent pipeline from an
+  // indirect command buffer it isn't built for.
+  g.disableReplay("megakernel: operand addresses in a params block");
+  // The step as several persistent dispatches of mk.layers_per_dispatch layers (2026-12-13, K4: one dispatch of 3+
+  // layers, ~3.7 ms, was killed by iOS as a GPU timeout on the A20 Pro; 2 layers ran). The first one also runs the
+  // embedding, the last one the final RMSNorm; a debug stop ends the list at its layer.
+  const uint32_t last = p.stopPhase == kPhaseEmbed ? 0
+                        : p.stopLayer == 0xffffffffu ? p.layers
+                                                     : std::min(p.layers, p.stopLayer + 1);
+  uint32_t b = 0;
+  do {
+    const uint32_t e = std::min(last, b + st->layersPerDispatch);
+    Params q = p;
+    q.layerBegin = b;
+    q.layerEnd = e;
+    g.beginDispatch();
+    g.bindParams(0, addr.data(), addr.size() * sizeof(uint64_t));
+    g.bind(1, st->sync, 0);
+    g.bind(2, st->scratch, 0);
+    g.bind(3, st->part, 0);
+    g.bindParams(4, &q, sizeof q);
+    g.dispatchThreadgroups(st->pp.pso, st->pp.groups, 1, 1, st->pp.threads, 1, 1);
+    b = e;
+  } while (b < last);
 }
 
 [[maybe_unused]] const bool registered = [] {

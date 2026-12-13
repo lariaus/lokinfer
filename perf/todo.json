@@ -6,7 +6,7 @@
    "status": "doing",
    "phase": "K",
    "title": "iPhone 1B f16 decode megakernel",
-   "eta_hours": 16,
+   "eta_hours": 14,
    "research": "Hazy Megakernels, ThunderKittens, MPK, Cohere, Forge / Auto MK, Zoo, mpk-apple, lithos-metal, scratchy, Metal 4.1 persistent",
    "sub": [
     {
@@ -26,16 +26,29 @@
      "title": "K3 task bodies + validator"
     },
     {
+     "status": "done",
+     "title": "K4 megakernel v0 correct",
+     "note": "bit for bit on iPhone + Mac; first speed x0.50-0.53 of the graph"
+    },
+    {
+     "status": "todo",
+     "title": "K5 E2E + results rows (v0) (after K6 versions beat the graph)"
+    },
+    {
      "status": "doing",
-     "title": "K4 megakernel v0 correct"
-    },
-    {
-     "status": "todo",
-     "title": "K5 E2E + results rows (v0)"
-    },
-    {
-     "status": "todo",
      "title": "K6+ optimization versions"
+    },
+    {
+     "status": "doing",
+     "title": "K6 v1 grid + threadgroup shape (groups, 1024-thread groups, layers/dispatch)"
+    },
+    {
+     "status": "todo",
+     "title": "K6 v2 attention body registers (lean body / own pipeline)"
+    },
+    {
+     "status": "todo",
+     "title": "K6 v3 weight prefetch across barriers, fine-grained counters"
     }
    ]
   }
@@ -46,8 +59,8 @@
    "phases": [
     "K"
    ],
-   "done": 7,
-   "total": 10
+   "done": 8,
+   "total": 13
   }
  ]
 }

@@ -520,6 +520,17 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "[K, N] decode rmsnorm_gemm ops: 1 = rmsnorm inside each GEMV threadgroup (default), 0 = a separate dispatch"},
       {"f16.gemv_nk_rms", "LOKINFER_F16_GEMV_NK_RMS", "model",
        "the same for the rmsnorm-prologue GEMVs (bigger threadgroups amortize the prologue): default 16x4"},
+      // megakernels (megakernels/, built with LOKINFER_BUILD_MEGAKERNELS=ON; docs/megakernels/)
+      {"mk.groups", "LOKINFER_MK_GROUPS", "model",
+       "persistent megakernels: threadgroups in the grid (default: the pipeline's recommendedPersistentThreadgroupsPerGrid)"},
+      {"mk.spin", "LOKINFER_MK_SPIN", "model",
+       "persistent megakernels: polls before a grid barrier gives up (sets the timeout flag; default 4194304)"},
+      {"mk.variant", "LOKINFER_MK_VARIANT", "model",
+       "Llama-3.2-1B decode megakernel diagnosis: '' (the kernel) or noattn (no attention body: WRONG outputs, timing "
+       "only)"},
+      {"mk.layers_per_dispatch", "LOKINFER_MK_LAYERS_PER_DISPATCH", "model",
+       "Llama-3.2-1B decode megakernel: decoder layers per persistent dispatch (iOS kills a persistent dispatch that "
+       "runs too long: 3 layers ~3.7 ms timed out on the A20 Pro, 2026-12-13; default 2)"},
   };
   return k;
 }

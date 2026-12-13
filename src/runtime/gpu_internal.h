@@ -105,6 +105,12 @@ class GpuContext {
   }
 
   // ---- record/replay (gpu_replay.h). While a recorder is set, every dispatch is also teed into it.
+  // A kernel the replay can't reproduce calls this during its run (e.g. the megakernels: raw GPU addresses of their
+  // operands inside a params block, which the replay would freeze at the recorded call's buffers; a persistent
+  // pipeline not built for indirect command buffers): record/replay turns off for that executable.
+  void disableReplay(const char* why) {
+    if (recorder_) recorderFail(why);
+  }
   void setRecorder(GpuReplay* r) { recorder_ = r; }
   GpuReplay* recorder() const { return recorder_; }
   // The hazard tracker's decision for the next kernel (the executable sets it before each GPU kernel).
