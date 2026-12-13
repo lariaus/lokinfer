@@ -280,14 +280,23 @@ TEMPLATES = {"metal": ("Metal System Trace", []), "gpu-counters": ("Metal System
              "time": ("Time Profiler", []), "cpu-counters": ("CPU Counters", []), "system": ("System Trace", [])}
 
 
+def _template(name: str) -> tuple[str, list[str]]:
+    """A short name, a template name / path, or "<template>+<instrument>[+...]" (2026-12-11: a .tracetemplate path with
+    the GPU counter profile preselected + the Metal GPU Counters instrument, the CLI route to iPhone limiter counters)."""
+    if name in TEMPLATES:
+        return TEMPLATES[name]
+    parts = name.split("+")
+    return parts[0], parts[1:]
+
+
 def template_label(name: str) -> str:
-    t, extra = TEMPLATES.get(name, (name, []))
+    t, extra = _template(name)
     return t + "".join(f" + {i}" for i in extra)
 
 
 def xctrace_record(template: str, output: Path, *, launch: list[str] | None = None, attach: str | None = None,
                    device: str | None = None, time_limit: str = "10s", env: dict | None = None) -> subprocess.CompletedProcess:
-    tmpl, instruments = TEMPLATES.get(template, (template, []))
+    tmpl, instruments = _template(template)
     cmd = ["xcrun", "xctrace", "record", "--template", tmpl, "--output", str(output),
            "--time-limit", time_limit, "--no-prompt"]
     for i in instruments:

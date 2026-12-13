@@ -153,9 +153,12 @@ def profile_lokinfer(model_name: str, device: str, case: str | None = None, *, i
             # re-sent every argument on each call (a 117 MB KV cache per call for Qwen3-ASR decode), and a mutable
             # input must be a device tensor anyway. Zeroed ones are not even sent (alloc_tensor zeroes).
             held = []
+            from ..types import BufferType
+
+            tys = list(getattr(model, "input_types", None) or [])  # mutable inputs: device tensors at any size
             if dev.supports("run2") and dev.supports("device_tensors"):
                 for i, a in enumerate(inputs):
-                    if isinstance(a, np.ndarray) and a.nbytes >= (1 << 20):
+                    if isinstance(a, np.ndarray) and (a.nbytes >= (1 << 20) or (i < len(tys) and isinstance(tys[i], BufferType))):
                         t = dev.alloc_tensor(a.dtype, a.shape)
                         held.append(t)
                         if a.any():

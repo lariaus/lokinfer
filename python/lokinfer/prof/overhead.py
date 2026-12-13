@@ -8,6 +8,9 @@ import statistics
 import time
 
 
+
+INPUTS = None  # --inputs .npz of a .lkm target (set by cli.cmd_overhead; was dropped: 2026-12-11)
+
 def call_breakdown(windows: list[tuple[float, float]], cbs: list[tuple[float, float]]) -> list[dict]:
     """Per call window (t0, t1) (host seconds): the command buffers that started inside it -> e2e, start (first GPU
     start - t0), busy (union of the buffers' intervals), gaps (GPU span - busy), tail (t1 - last GPU end), buffers."""
@@ -78,7 +81,7 @@ def run_overhead(model_name: str, device: str, case: str | None, *, calls: int, 
     if target_kind != "mac":
         return _run_overhead_remote(model_name, case, calls=calls, rounds=rounds, base=base, variants=variants,
                                     warm_time=warm_time, log=log, label=label)
-    tgt = target_for(model_name, None)
+    tgt = target_for(model_name, INPUTS)
     case = case or tgt.default_case
     _targets.HOST = target_kind
     model = tgt.build(backend)
@@ -134,7 +137,7 @@ def _run_overhead_remote(model_name, case, *, calls, rounds, base, variants, war
     from .targets import target_for
 
     _targets.HOST = "iphone"
-    tgt = target_for(model_name, None)
+    tgt = target_for(model_name, INPUTS)
     case = case or tgt.default_case
     model = tgt.build("gpu")
     tuned = model.options

@@ -1,5 +1,7 @@
 # Benchmarking and profiling
 
+> **Before any kernel work, read [how-to-optimize-kernels.txt](how-to-optimize-kernels.txt)** (the user's kernel optimization checklist).
+
 > Before any measurement: read docs/how-to-port-transformer-model-details.md, section "Profiling and optimization:
 > tools and docs to use FIRST" (which doc to open, which tool for which job, the measurement rules that keep being
 > relearned: GPU time, dependent chains for sub-0.5 ms calls, time must scale with work).

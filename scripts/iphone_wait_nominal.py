@@ -82,6 +82,11 @@ def restart_host():
         if "listening" in text:
             break
         print(f"  host launch failed (attempt {attempt + 1}); resetting CoreDeviceService, retrying in 60 s", flush=True)
+        # 2026-12-11: a killed baseline run (scripts/ios_run_app.py stopped before its finally) left the MLX app installed
+        # under LokiHost's shared bundle id: every launch "succeeded" but started MlxLlama3, which never listens (8 min
+        # stall). Reinstalling LokiHost fixed it at once, so do it on every failed attempt (install is ~10 s).
+        subprocess.run(["xcrun", "devicectl", "device", "install", "app", "--device", udid,
+                        "build/ios-xcode/Release-iphoneos/LokiHost.app"], capture_output=True, timeout=180, check=False)
         check_deadline_and_device()
         reset_coredevice()
         # 2026-12-01 15:12-15:19: 4 console launches failed in a row (10002 "Invalid argument"; each left a LokiHost

@@ -343,9 +343,11 @@ fn pairs_to_value(p: &[(String, String)]) -> Value {
 
 /// overhead.run_overhead: the engine measures, this summarizes and prints. Returns the `out` dict.
 pub fn run_overhead(eng: &mut Engine, model: &str, device: &str, case: Option<&str>, calls: i64, rounds: i64, base: &Value,
-                    variants: &[Value], udid: Option<&str>) -> Result<Value, String> {
+                    variants: &[Value], udid: Option<&str>, inputs: Option<&str>) -> Result<Value, String> {
+    // inputs: a .lkm target's --inputs .npz (2026-12-11: was not forwarded, so .lkm overhead / tune always failed)
     let r = eng.call("overhead", json!({"model": model, "device": device, "case": case, "calls": calls, "rounds": rounds,
-                                        "base": base, "variants": variants, "warm_time": 1.0, "udid": udid}))?;
+                                        "base": base, "variants": variants, "warm_time": 1.0, "udid": udid,
+                                        "inputs": inputs}))?;
     let mut vars = Map::new();
     let names: Vec<String> = r["names"].as_array().into_iter().flatten().map(py_str).collect();
     for (i, n) in names.iter().enumerate() {
@@ -369,7 +371,7 @@ fn cmd_overhead(a: &Args) -> CmdResult {
     let sampler = start_power(a.flag("power"), a.s("device").starts_with("mac"))?;
     let mut eng = Engine::start()?;
     let out = run_overhead(&mut eng, &a.s("model"), &a.s("device"), case, a.i("calls"), a.i("rounds"), &base, &variants,
-                           a.get("udid"))?;
+                           a.get("udid"), a.get("inputs"))?;
     finish_power(sampler, &out);
     Ok(())
 }
@@ -391,7 +393,7 @@ fn cmd_tune(a: &Args) -> CmdResult {
     let sampler = start_power(a.flag("power"), a.s("device").starts_with("mac"))?;
     let mut eng = Engine::start()?;
     let out = run_overhead(&mut eng, &a.s("model"), &a.s("device"), case, a.i("calls"), a.i("rounds"),
-                           &Value::Object(base), &variants, a.get("udid"))?;
+                           &Value::Object(base), &variants, a.get("udid"), a.get("inputs"))?;
     for l in crate::overhead::tune_ranking(&out, &axes)? {
         println!("{l}");
     }

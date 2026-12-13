@@ -1,6 +1,7 @@
 // Minimal iOS test host: UIKit shell + worker thread running Catch2.
 // Launch args (devicectl ... -- <args>) are forwarded to Catch2.
 #import <UIKit/UIKit.h>
+#import <Metal/Metal.h>
 #include <catch2/catch_session.hpp>
 #include <sys/utsname.h>
 
@@ -77,6 +78,33 @@ static std::string runtime_env() {
   return r;
 }
 
+// The GPU's own performance counters as Metal exposes them to apps (MTLDevice.counterSets, 2026-12-11): every set with
+// its counter names, plus the sampling points the device supports. Instruments 27.2 records one counter on the A20
+// through xctrace, so this is the in-app route to hardware counters (MTLCounterSampleBuffer per dispatch / stage).
+static std::string gpu_counter_sets_json() {
+  id<MTLDevice> d = MTLCreateSystemDefaultDevice();
+  std::string r = "{\"sets\": {";
+  bool first = true;
+  for (id<MTLCounterSet> cs in d.counterSets) {
+    r += std::string(first ? "" : ", ") + "\"" + cs.name.UTF8String + "\": [";
+    first = false;
+    bool f2 = true;
+    for (id<MTLCounter> c in cs.counters) {
+      r += std::string(f2 ? "" : ", ") + "\"" + c.name.UTF8String + "\"";
+      f2 = false;
+    }
+    r += "]";
+  }
+  r += "}, \"sample_at\": {";
+  const struct { MTLCounterSamplingPoint p; const char* n; } pts[] = {
+      {MTLCounterSamplingPointAtStageBoundary, "stage"}, {MTLCounterSamplingPointAtDrawBoundary, "draw"},
+      {MTLCounterSamplingPointAtDispatchBoundary, "dispatch"}, {MTLCounterSamplingPointAtTileDispatchBoundary, "tile"},
+      {MTLCounterSamplingPointAtBlitBoundary, "blit"}};
+  for (size_t i = 0; i < sizeof pts / sizeof pts[0]; ++i)
+    r += std::string(i ? ", " : "") + "\"" + pts[i].n + "\": " + ([d supportsCounterSampling:pts[i].p] ? "true" : "false");
+  return r + "}}";
+}
+
 // Live device state for benchmark records (CLAUDE.md: every benchmark records LPM + thermal state).
 static std::string device_state_json() {
   static const char* kThermal[] = {"nominal", "fair", "serious", "critical"};
@@ -88,7 +116,7 @@ static std::string device_state_json() {
          UIDevice.currentDevice.systemVersion.UTF8String + "\", \"thermal\": \"" +
          (t >= 0 && t < 4 ? kThermal[t] : "unknown") + "\", \"low_power_mode\": " +
          (pi.lowPowerModeEnabled ? "true" : "false") + ", \"build\": \"" + lokihost_build_id() +
-         "\", \"runtime_env\": \"" + runtime_env() + "\"}";
+         "\", \"runtime_env\": \"" + runtime_env() + "\", \"gpu_counters\": " + gpu_counter_sets_json() + "}";
 }
 
 // --serve: remote executor (pytest on the Mac sends models + inputs over the

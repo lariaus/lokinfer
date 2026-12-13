@@ -1,5 +1,7 @@
 # prof-lokinfer: the profiler in Rust
 
+> **Before any kernel work, read [how-to-optimize-kernels.txt](how-to-optimize-kernels.txt)** (the user's kernel optimization checklist).
+
 Status (2026-11-19): **the profiler** (`tools/prof-lokinfer`; named `prof-lokinfer-v2` while it was ported, renamed
 2026-11-19 by the user's decision). The Python tool it reproduces is now `tools/prof-lokinfer-legacy`
 (`python/lokinfer/prof/`), kept as the reference of the parity tests. Parity port complete and reviewed (every command;

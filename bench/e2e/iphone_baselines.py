@@ -474,8 +474,13 @@ def main():
             subprocess.run([sys.executable, "-m", "models.llama3.export_text", size], check=True,
                            stdout=subprocess.DEVNULL)
             print(f"re-exported {a.model} (current runtime options)", flush=True)
+        elif a.model == "qwen3-asr-1.7b":  # same reason (2026-12-12): the tuned iPhone options ride in the export
+            subprocess.run([sys.executable, "-m", "models.qwen3_asr.export"], check=True, stdout=subprocess.DEVNULL,
+                           env={**os.environ, "PYTHONPATH": f"{ROOT / 'python'}:{ROOT}"})
+            print(f"re-exported {a.model} (current runtime options)", flush=True)
     scen = [s for s in S.load(a.model) if (not a.scenarios or s["id"] in a.scenarios.split(","))
-            and (s["devices"] == "all" or DEVICE in s["devices"])]
+            and (s["devices"] == "all" or DEVICE in s["devices"])
+            and s.get("kind") != "live"]  # live-* cards: no iPhone harness mode (2026-12-12 crash on '_audio_path')
     # dictation-growing: the apps' plan protocol knows plain audio requests only, so each prefix is sent as its own
     # scenario "<id>@<seconds>" (cold, every rep of a step before the next step) and merged into one card below
     growing = {s["id"]: s for s in scen if s.get("steps")}

@@ -124,10 +124,16 @@ def main():
     QUICK = a.quick
     assert not (a.quick and a.record), "--quick numbers are never recorded"
     assert not (a.set and a.record), "--set runs are A/Bs: never recorded"
-    bad = [c for c in a.case if c not in CASES]
+    bad = [c for c in a.case if c.split("@")[0].split("~")[0] not in CASES]  # "decode 10s@C": one step at context C (S11 L2)
     assert not bad, f"not an iPhone case: {bad} (cases: {CASES})"
     udid = localconfig.require("iphone_udid")
-    dev = RemoteDevice.connect(f"{udid}.coredevice.local", timeout=900.0)
+    try:  # 2026-12-12: after a baseline app run LokiHost is reinstalled WITHOUT a launch -> start it (as the L1 race)
+        dev = RemoteDevice.connect(f"{udid}.coredevice.local", timeout=900.0, retries=1)
+    except Exception as e:  # noqa: BLE001
+        print(f"LokiHost not reachable ({e}); starting it (scripts/iphone_wait_nominal.py)", flush=True)
+        import subprocess
+        subprocess.run([sys.executable, str(ROOT / "scripts" / "iphone_wait_nominal.py")], cwd=ROOT, check=True)
+        dev = RemoteDevice.connect(f"{udid}.coredevice.local", timeout=900.0)
     st = dev.state()
     print("device:", st, flush=True)
     if st.get("low_power_mode"):
@@ -152,10 +158,15 @@ def main():
         dummy = np.zeros((1, M.LM_D), np.float16)
         for case in a.case:
             kind, n = case.split()
+            n, _, at_c = n.partition("@")  # decode: context C; prefill: the first P ids cached untimed (S11 live tails)
+            n, _, pad_t = n.partition("~")  # "10s~225": the prompt padded with system context to 225 ids (ctx-*)
             name = "s" + n.rstrip("s")
-            if name not in clips:
-                clips[name] = Clip(name)
-            c = clips[name]
+            if name + pad_t not in clips:
+                clips[name + pad_t] = Clip(name)
+                if pad_t:
+                    from bench_qwen3asr import pad_ids
+                    clips[name + pad_t].ids = pad_ids(clips[name + pad_t].ids, int(pad_t))
+            c = clips[name + pad_t]
             th, waited = cool_down(dev, a.cool_to, a.cool_max_wait)
             if float(os.environ.get("LOKINFER_BENCH_COOL_S", "0") or 0) > 0:  # a fixed idle on top (A/B protocol)
                 time.sleep(float(os.environ["LOKINFER_BENCH_COOL_S"]))
@@ -169,11 +180,23 @@ def main():
             enc_in = [c.features, np.array([c.n_audio], np.int64)]
             (audio,), _, _ = dev.run2(mid_e, enc_in)
             seq = np.concatenate([c.ids, np.array(c.tokens[:-1], np.int64)])
+            if at_c:  # context C = C - 1 cached ids + this step (teacher-forced, tokens cycled as the MLX Swift harness)
+                tf = [c.tokens[i % len(c.tokens)] for i in range(int(at_c) - len(c.ids))]
+                seq = np.concatenate([c.ids, np.array(tf, np.int64)])
             cap = min(M.MAX_CAP["iphone"], -(-(len(c.ids) + max(c.max_new, len(c.tokens))) // 1024) * 1024)
             kv = dev.alloc_tensor(np.float16, (M.LM_LAYERS, 2, cap, M.LM_KVH * M.LM_HD))
             try:
                 if kind == "enc":
                     ms, runs = timed(dev, mid_e, enc_in)
+                elif kind == "prefill" and at_c:
+                    p0 = int(at_c)
+                    dev.run2(mid_g, [c.ids[:p0], rows(audio, 0, p0, c.n_audio), np.array([0], np.int64), kv],
+                             return_outputs=False)
+                    ms, runs = 0.0, 0
+                    for s in range(p0, len(c.ids), CHUNK):
+                        e = min(len(c.ids), s + CHUNK)
+                        t, r = timed(dev, mid_g, [c.ids[s:e], rows(audio, s, e, c.n_audio), np.array([s], np.int64), kv])
+                        ms, runs = ms + t, r
                 elif kind == "prefill":
                     ms, runs = 0.0, 0
                     for s, e in chunks(len(c.ids)):

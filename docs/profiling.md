@@ -1,5 +1,7 @@
 # Profiling and debugging
 
+> **Before any kernel work, read [how-to-optimize-kernels.txt](how-to-optimize-kernels.txt)** (the user's kernel optimization checklist).
+
 > Before any measurement: read docs/how-to-port-transformer-model-details.md, section "Profiling and optimization:
 > tools and docs to use FIRST" (which doc to open, which tool for which job, the measurement rules that keep being
 > relearned: GPU time, dependent chains for sub-0.5 ms calls, time must scale with work).
@@ -166,6 +168,12 @@ process-wide and sticks across variants: give it in `--set` when a variant chang
   lists one counter); `xctrace --show-recording-options` exposes no counter-set choice for *Metal GPU Counters*, so
   the limiter counters (ALU / F32 / occupancy) are not reachable from the CLI on iOS 27 [open]. Use ablation variants
   + `prof-lokinfer autotune` time splits on the phone instead, and the Mac counters for the shared kernel logic.
+- 2026-12-11, asked the A20 itself: LokiHost's device state now includes `gpu_counters` (MTLDevice.counterSets).
+  The answer is `{"timestamp": ["GPUTimestamp"]}`, sampling at stage boundaries only (not per dispatch). Apps get no
+  limiter / occupancy counters. With Instruments 27.2 (`xctrace`, any counter set: 1 counter) and `gpudebug` (remote
+  replay needs the Xcode GUI), the iPhone has NO hardware-counter route from the terminal. Re-check on each new
+  Xcode / iOS: `RemoteDevice.state()["gpu_counters"]`, and `xcrun xctrace export --toc` ("Counter Set:" + the
+  number of `gpu-counter-info` rows).
 - External engines on the Mac: `prof-lokinfer trace ext:mlx_sdpa:T:POS:QH:KVH:HD | ext:mlx_matmul:M:N:K -d mac-gpu -t
   gpu-counters` (MLX's own kernels in their own process via $LOKINFER_MLX_PYTHON; never inside lokinfer).
 

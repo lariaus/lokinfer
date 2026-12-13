@@ -27,6 +27,29 @@ from pathlib import Path
 
 import numpy as np
 
+
+def _resolve(host: str, port: int, limit_s: float = 10.0) -> str:
+    """The host's address, with a time limit: getaddrinfo on a .coredevice.local name can block forever in mDNS
+    (2026-12-11 03:19: a race process sat 7 min in _mdns_search_ex while a fresh lookup answered at once); a lookup
+    past the limit raises socket.gaierror, which connect() retries like any unresolved name."""
+    import threading
+    box: list = []
+
+    def run():
+        try:
+            box.append(socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)[0][4][0])
+        except OSError as e:
+            box.append(e)
+
+    th = threading.Thread(target=run, daemon=True)
+    th.start()
+    th.join(limit_s)
+    if not box:
+        raise socket.gaierror(f"lookup of {host} took over {limit_s:.0f} s")
+    if isinstance(box[0], OSError):
+        raise box[0]
+    return box[0]
+
 from . import dtypes as _dt
 
 MAGIC = 0x494B4F4C
@@ -189,7 +212,7 @@ class RemoteDevice:
                 # The TCP handshake gets its own short timeout: the tunnel can come back under a new address, and
                 # a SYN to the dead one otherwise waits the whole `timeout` per attempt (2026-12-08: a 180 s
                 # socket wait made one dead LokiHost park a recorded iPhone session for 14 min).
-                s = socket.create_connection((host, port), timeout=min(timeout, 20.0))
+                s = socket.create_connection((_resolve(host, port), port), timeout=min(timeout, 20.0))
                 s.settimeout(timeout)
                 s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 # Keepalive: a connection whose peer silently vanished (USB link reset: the phone's tunnel comes back

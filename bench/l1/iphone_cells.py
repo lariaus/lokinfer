@@ -28,9 +28,12 @@ def iphone_case(c: dict) -> str | None:
         return f"{'qenc' if enc else 'qlm'}:{row}:{case}"
     if case == "lmattn":  # the graph's attention_qkv_opt (QK-norm + RoPE + cache write + attention), not plain qattn
         t, pos = row.split(":")
-        return f"qlmattn:{t}:{pos}:{32 if t == '1' else 4}"
+        # 2026-12-11: chained (qlmattn's calls overlapped on MLX); qlmattnd = MLX with one cache per call, as the model
+        # has one cache per layer (audit: a shared cache made MLX copy it: decode 1.7x, prefill 6 % slower). Ours: the
+        # same in-place cache in both
+        return f"qlmattnd:{t}:{pos}:{32 if t == '1' else 4}"
     if case == "qkvattn":
-        return f"qwattn:{row}:4"
+        return f"qwattnc:{row}:4"  # 2026-12-10: chained (was qwattn: independent repeats, overlapped by MLX)
     if case in ("emb", "embdev"):
         return f"q{case}:{row}:8"
     if case == "scatter":
@@ -44,7 +47,10 @@ def iphone_case(c: dict) -> str | None:
     if case == "rmshead":  # the decode's fused final norm + certified head (real tables + hidden row on the phone)
         return "qrmshead:8"
     if case == "certhead":  # the prefill's head on the last row (+ argmax)
-        return "qhead:8"
+        # 2026-12-10: 1 call per timing (was 8): MLX's 8 calls are independent and overlap on the GPU, sharing the
+        # 622 MB table reads in the system cache (8 x 622 MB in 31.8 ms = 156 GB/s, above one stream's DRAM rate;
+        # ours 111 GB/s); the model runs the head once per prefill
+        return "qhead:1"
     return None
 
 

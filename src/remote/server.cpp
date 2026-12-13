@@ -1321,9 +1321,9 @@ class Session {
     const uint32_t dist = in.get<uint32_t>();
     const double a = in.get<double>(), b = in.get<double>();
     if (!in.ok) return Status::error("truncated generated tensor");
-    if (rawDt != static_cast<uint32_t>(DType::F32) && rawDt != static_cast<uint32_t>(DType::I32) &&
-        rawDt != static_cast<uint32_t>(DType::I64))
-      return Status::error("generated tensors are f32, i32 or i64");
+    if (rawDt != static_cast<uint32_t>(DType::F32) && rawDt != static_cast<uint32_t>(DType::F16) &&
+        rawDt != static_cast<uint32_t>(DType::I32) && rawDt != static_cast<uint32_t>(DType::I64))
+      return Status::error("generated tensors are f32, f16, i32 or i64");
     if (dist > 2 || !std::isfinite(a) || !std::isfinite(b)) return Status::error("bad generated distribution");
     const auto dt = static_cast<DType>(rawDt);
     uint64_t bytes = 0;
@@ -1351,6 +1351,7 @@ class Session {
         x = std::floor(a) + std::floor(u1 * (std::floor(b) - std::floor(a)));
       }
       if (dt == DType::F32) reinterpret_cast<float*>(p)[i] = static_cast<float>(x);
+      else if (dt == DType::F16) reinterpret_cast<__fp16*>(p)[i] = static_cast<__fp16>(static_cast<float>(x));  // kernel benches: random f16 weights made on the device (2026-12-10)
       else if (dt == DType::I32) reinterpret_cast<int32_t*>(p)[i] = static_cast<int32_t>(x);
       else reinterpret_cast<int64_t*>(p)[i] = static_cast<int64_t>(x);
     }

@@ -561,6 +561,9 @@ def _kv(items: list[str]) -> dict:
 
 def cmd_overhead(a) -> None:
     from .overhead import run_overhead
+    from . import overhead as _ov
+
+    _ov.INPUTS = getattr(a, "inputs", None)
 
     print(f"[prof-lokinfer] overhead {a.model} case={a.case or '(default)'} on {a.device}: {a.rounds} rounds x "
           f"{a.calls} calls per variant")

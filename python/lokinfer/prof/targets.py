@@ -426,18 +426,28 @@ REGISTRY: dict[str, Callable[[], Target]] = {
 
 
 def lkm_target(path: str, inputs_npz: str | None) -> Target:
-    """A saved .lkm: inputs from an .npz (arrays in argument order: arr_0, arr_1, ... or sorted keys)."""
+    """A saved .lkm: inputs from an .npz (arrays in argument order: arr_0, arr_1, ... or sorted keys). Keys starting
+    with "_" are metadata, not arguments: "_mutable" = indices of the mutable inputs (lk.MutableType, e.g. KV caches;
+    a loaded .lkm does not keep its input types, and the phone takes mutable inputs only as device tensors)."""
     def inputs(case):
         if not inputs_npz:
             raise SystemExit("an .lkm target needs --inputs file.npz (its arguments, in order)")
         with np.load(inputs_npz) as z:
-            keys = sorted(z.files, key=lambda k: (len(k), k))
+            keys = sorted((k for k in z.files if not k.startswith("_")), key=lambda k: (len(k), k))
             return [z[k][()] if z[k].ndim == 0 else z[k] for k in keys]
 
     def build(device):
         import lokinfer as lk
 
-        return lk.load(path)
+        m = lk.load(path)
+        if inputs_npz:
+            with np.load(inputs_npz) as z:
+                mut = {int(i) for i in z["_mutable"]} if "_mutable" in z.files else set()
+            if mut:
+                args = inputs(None)
+                m.input_types = [lk.MutableType(lk.f16 if a.dtype == np.float16 else lk.f32, list(a.shape)) if i in mut
+                                 else None for i, a in enumerate(args)]
+        return m
 
     return Target(path, Path(path).stem, ["inputs"], "inputs", inputs, build, None, {"lkm": True})
 

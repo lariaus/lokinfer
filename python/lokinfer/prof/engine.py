@@ -60,14 +60,19 @@ def _scratch_table(raw: dict) -> dict:
     return {n: k for n in sorted(names) if (k := _scratch_results(n))}
 
 
-def _remote_inputs_held(dev, inputs):
-    """Big inputs (>= 1 MiB: KV caches) as device tensors bound in place, as collect.profile_lokinfer does."""
+def _remote_inputs_held(dev, inputs, model=None):
+    """Big inputs (>= 1 MiB: KV caches) and the model's mutable inputs (lk.MutableType, any size: the phone rejects
+    them as arrays; 2026-12-11) as device tensors bound in place, as collect.profile_lokinfer does."""
     import numpy as np
 
+    from ..types import BufferType
+
+    tys = list(getattr(model, "input_types", None) or [])
     held = []
     if dev.supports("run2") and dev.supports("device_tensors"):
         for i, a in enumerate(inputs):
-            if isinstance(a, np.ndarray) and a.nbytes >= (1 << 20):
+            mut = i < len(tys) and isinstance(tys[i], BufferType)
+            if isinstance(a, np.ndarray) and (a.nbytes >= (1 << 20) or mut):
                 t = dev.alloc_tensor(a.dtype, a.shape)
                 held.append(t)
                 if a.any():
@@ -174,7 +179,7 @@ class Engine:
                 state0 = dev.state()
                 mid = dev.load(model)
                 inputs = tgt.remote_inputs(case)
-                held = _remote_inputs_held(dev, inputs)
+                held = _remote_inputs_held(dev, inputs, model)
                 if dev.supports("run2") and dev.supports("device_tensors"):
                     def rcall(warmup, n):
                         return [x * 1e-6 for x in dev.run2(mid, inputs, return_outputs=False, warmup=warmup,
@@ -240,7 +245,7 @@ class Engine:
         if backend != "gpu":
             raise SystemExit("overhead: GPU devices only (command-buffer times)")
         _host(target_kind)
-        tgt = target_for(r["model"], None)
+        tgt = target_for(r["model"], r.get("inputs"))  # .lkm: --inputs .npz (2026-12-11: was dropped)
         case = r.get("case") or tgt.default_case
         model = tgt.build("gpu")
         tuned = model.options
@@ -278,7 +283,7 @@ class Engine:
                     model.set_options(c)
                     mids.append(dev.load(model, options=c))
                 inputs = tgt.remote_inputs(case)
-                held = _remote_inputs_held(dev, inputs)
+                held = _remote_inputs_held(dev, inputs, model)
                 for _ in range(rounds):
                     for n, mid in zip(names, mids):
                         t = dev.run2(mid, inputs, return_outputs=False, warmup=0, iters=3)[2]
@@ -626,7 +631,7 @@ class Engine:
             mid = dev.load(model)
             wmid = dev.load(warm_m)
             inputs = tgt.remote_inputs(case)
-            held = _remote_inputs_held(dev, inputs)
+            held = _remote_inputs_held(dev, inputs, model)
 
             def once():
                 return dev.run2(mid, inputs, return_outputs=False, warmup=0, iters=1)[2][0] * 1e-9

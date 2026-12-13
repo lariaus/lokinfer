@@ -32,7 +32,7 @@ from lokinfer import localconfig  # noqa: E402
 import lokinfer as lk  # noqa: E402,F811
 from lokinfer.graph import current_graph  # noqa: E402
 from lokinfer.ops import f16_gpu as F  # noqa: E402
-from lokinfer.remote import RemoteDevice  # noqa: E402
+from lokinfer.remote import Generated, RemoteDevice  # noqa: E402
 
 D, FF, QKV, QH, KVH, HD = 2048, 8192, 3072, 32, 8, 64
 W = KVH * HD
@@ -113,8 +113,26 @@ def build(case):
                     o = F.gemm_add_nk_opt_f16_gpu(q, w[2 * s + 1], o)
                 return o
         return fn, [h16(1, D), g, *ws], 80, 20
-    if p[0] in ("qlm", "qenc"):  # Qwen3-ASR-1.7B (2026-12-09, S10 iPhone L1), 8 dependent calls (KernelBench: same)
+    if p[0] in ("qlm", "qenc", "qenk"):  # Qwen3-ASR-1.7B (2026-12-09, S10 iPhone L1), 8 dependent calls (KernelBench: same)
         return build_qwen(p)
+    if p[0] in ("qlmg", "qlmr"):  # 2026-12-11 split of qlm:M:qkv (ours only, for iphone_tune): qlmg:M = its GEMM alone
+        m, d = int(p[1]), 2048  # (zero bias, no rmsnorm), qlmr:M = its rmsnorm alone; 8 dependent calls like qlm
+        view = lambda v: current_graph().view(v, lk.TensorType(lk.f16, [m, d]))
+        gk = (1 + 0.1 * rng.standard_normal(d)).astype(np.float16)
+        if p[0] == "qlmr":
+            def fn(x_, g_):
+                for _ in range(8):
+                    x_ = F.rmsnorm_f16_gpu(x_, g_, 1e-6)
+                return x_
+            return fn, [h16(m, d), gk], 20, 4
+        b0 = np.zeros(4096, np.float16)
+
+        def fn(x_, w_, b_):
+            for _ in range(8):
+                y = F.gemm_bias_nk_opt_f16_gpu(x_, w_, b_)
+                x_ = view(y)
+            return y
+        return fn, [h16(m, d), weights(4096, d), b0], 20, 4
     if p[0] == "qattn":  # qattn:T:pos:N LM attention 16 q / 8 kv heads x 128, N dependent calls (output -> next q)
         t, pos, n = int(p[1]), int(p[2]), int(p[3])
 
@@ -124,13 +142,62 @@ def build(case):
                 o = F.attention_gqa_opt_f16_gpu(o, kc, vc, ps, 16, 8)
             return o
         return fn, [h16(t, 2048), h16(pos + t, 1024), h16(pos + t, 1024), np.array([pos], np.int64)], 20, 4
+    if p[0] in ("gnt", "gnn"):  # gnt|gnn:M:N:K (2026-12-11) 8 chained residual GEMMs, B [N, K] (nt) vs [K, N] (nn, + bias):
+        # is the encoder's [K, N] weight layout slower than the transposed-B path at big M? (ours only, no MLX twin)
+        m, n, k = int(p[1]), int(p[2]), int(p[3])
+        x, h = h16(m, k), h16(m, n)
+        if p[0] == "gnt":
+            def fn(x_, w_, h_):
+                for _ in range(8):
+                    h_ = F.gemm_add_nk_opt_f16_gpu(x_, w_, h_)
+                return h_
+            return fn, [x, weights(n, k), h], 20, 4
+        b_ = np.zeros(n, np.float16)
+
+        def fn(x_, w_, b2, h_):
+            for _ in range(8):
+                h_ = F.gemm_bias_add_opt_f16_gpu(x_, w_, b2, h_)
+            return h_
+        return fn, [x, np.ascontiguousarray(weights(n, k).T), b_, h], 20, 4
+    if p[0] == "qwattnc":  # qwattnc:M:N (2026-12-10) the window attention as a CHAIN: repeat i + 1's q = repeat i's output
+        # (concat(out, kv) -- the same copy on both sides; KernelBench's qwattn repeats were independent and MLX overlaps
+        # them on the GPU, while the model runs them layer after layer)
+        m, n = int(p[1]), int(p[2])
+
+        def fn(q_, kv_):
+            x = F.concat_cols_f16_gpu(q_, kv_)
+            for i in range(n):
+                y = F.attention_window_qkv_opt_f16_gpu(x, 16, 104)
+                if i + 1 < n:  # MLX evaluates y only: no trailing concat
+                    x = F.concat_cols_f16_gpu(y, kv_)
+            return y
+        return fn, [h16(m, 1024), h16(m, 2048)], 20, 4
     if p[0] == "qwattn":  # qwattn:M:N encoder window attention (16 heads x 64, 104-row windows), N repeats
         m, n = int(p[1]), int(p[2])
         return (lambda q: tuple(F.attention_window_qkv_opt_f16_gpu(q, 16, 104) for _ in range(n))), [h16(m, 3072)], 20, 4
+    if p[0] in ("qlmattnc", "qlmattnd"):  # qlmattnd = the MLX side with one cache per call (fairness audit); ours: one
+        # in-place cache either way (the model's per-layer caches are written in place too)
+        # qlmattnc:T:pos:N (2026-12-11) qlmattn as a CHAIN (call i + 1's q = call i's output,
+        # concatenated with k | v: the same copy on both sides; KernelBench's qlmattn calls were independent and MLX's
+        # concurrent encoder overlapped them). Cache rows to pos + T rounded to 256 (the model's cache / mlx-lm steps)
+        t, pos, n = int(p[1]), int(p[2]), int(p[3])
+        cap = (pos + t + 255) // 256 * 256
+
+        def fn(q_, kv_, qg, kg, ps, kc, vc):
+            x = F.concat_cols_f16_gpu(q_, kv_)
+            for i in range(n):
+                y = F.attention_qkv_opt_f16_gpu(x, qg, kg, ps, kc, vc)
+                if i + 1 < n:
+                    x = F.concat_cols_f16_gpu(y, kv_)
+            return y
+        a = [h16(t, 2048), h16(t, 2048), (1 + 0.1 * rng.standard_normal(128)).astype(np.float16),
+             (1 + 0.1 * rng.standard_normal(128)).astype(np.float16), np.array([pos], np.int64), h16(cap, 1024),
+             h16(cap, 1024)]
+        return fn, a, 20, 4, [None] * 5 + [lk.MutableType(lk.f16, [cap, 1024]), lk.MutableType(lk.f16, [cap, 1024])]
     if p[0] == "qlmattn":  # qlmattn:T:pos:N (2026-12-10) the LM attention op the graph runs: attention_qkv_opt (QK-norm +
         # RoPE + K / V written at pos.. + GQA attention), N calls through the cache (KernelBench: mlx-qwen3-asr's)
         t, pos, n = int(p[1]), int(p[2]), int(p[3])
-        cap = pos + t
+        cap = (pos + t + 255) // 256 * 256  # the model's cache holds rows past pos + t (MLX KVCache: steps of 256)
         fn = lambda q, qg, kg, ps, kc, vc: tuple(F.attention_qkv_opt_f16_gpu(q, qg, kg, ps, kc, vc) for _ in range(n))
         a = [h16(t, 4096), (1 + 0.1 * rng.standard_normal(128)).astype(np.float16),
              (1 + 0.1 * rng.standard_normal(128)).astype(np.float16), np.array([pos], np.int64), h16(cap, 1024), h16(cap, 1024)]
@@ -206,7 +273,10 @@ def build_qwen(p):
     qkv | o | fc1 | fc2 | proj1 | proj2, LayerNorm merged into qkv / fc1 / proj1 as in the encoder graph): 8 dependent
     calls, o / down / fc2 feed their output back as the next residual, the others a zero-cost view of their output's
     first M x K elements as the next input."""
-    m, op, enc, nch = int(p[1]), p[2], p[0] == "qenc", 8
+    m, op, enc, nch = int(p[1]), p[2], p[0] in ("qenc", "qenk"), 8
+    # [N, K] encoder weights + *_nk_opt ops (2026-12-11): qenk always, qenc when the model runs them (model.enc_weights)
+    enk = p[0] == "qenk" or (enc and dict(lk.runtime_options("qwen3_asr", "iphone-gpu"),
+                                          **json.loads(os.environ.get("LK_OPTS", "{}"))).get("model.enc_weights") == "nk")
     d, ff = (1024, 4096) if enc else (2048, 6144)
     n, k = ({"qkv": (3 * d, d), "o": (d, d), "fc1": (ff, d), "fc2": (d, ff), "proj1": (d, d), "proj2": (2048, d)} if enc
             else {"qkv": (4096, d), "o": (d, d), "gateup": (2 * ff, d), "down": (d, ff)})[op]
@@ -230,11 +300,12 @@ def build_qwen(p):
                 x_ = view(y)
             return y
         return fn, [x, gk, wnk], 20, 4
-    wkn = np.ascontiguousarray(weights(n, k).T)
+    wkn = weights(n, k) if enk else np.ascontiguousarray(weights(n, k).T)
+    sx = "_nk" if enk else ""
     b = (0.1 * rng.standard_normal(n)).astype(np.float16)
     be = (0.1 * rng.standard_normal(k)).astype(np.float16)
     if res:
-        f = F.gemm_bias_add_opt_f16_gpu if op == "o" else F.gemm_bias_add_clamp_opt_f16_gpu
+        f = getattr(F, f"gemm_bias_add{sx}_opt_f16_gpu" if op == "o" else f"gemm_bias_add_clamp{sx}_opt_f16_gpu")
 
         def fn(x_, w_, b_, h_):
             for _ in range(nch):
@@ -242,7 +313,7 @@ def build_qwen(p):
             return h_
         return fn, [x, wkn, b, h], 20, 4
     if op in ("qkv", "fc1", "proj1"):
-        f = F.layernorm_gemm_bias_opt_f16_gpu if op == "qkv" else F.layernorm_gemm_bias_gelu_opt_f16_gpu
+        f = getattr(F, f"layernorm_gemm_bias{sx}_opt_f16_gpu" if op == "qkv" else f"layernorm_gemm_bias_gelu{sx}_opt_f16_gpu")
 
         def fn(x_, g_, be_, w_, b_):
             for _ in range(nch):
@@ -253,22 +324,22 @@ def build_qwen(p):
 
     def fn(x_, w_, b_):
         for _ in range(nch):
-            y = F.gemm_bias_opt_f16_gpu(x_, w_, b_)
+            y = getattr(F, f"gemm_bias{sx}_opt_f16_gpu")(x_, w_, b_)
             x_ = view(y)
         return y
     return fn, [x, wkn, b], 20, 4
 
 
 def options_for(case):
-    """llama3 cases: OPTS; Qwen cases: qwen3_asr iphone-gpu options (encoder cases with the encoder graph's scoped keys)."""
+    """llama3 cases: OPTS; Qwen cases: qwen3_asr iphone-gpu options (each case with its graph's scoped keys)."""
     if not case.startswith("q"):
         return OPTS
     allo = lk.runtime_options("qwen3_asr", "iphone-gpu")
     o = {k: v for k, v in allo.items() if not k.startswith("model.") and ":" not in k}
-    if case.startswith(("qenc", "qwattn")):
-        o.update({k.split(":", 1)[1]: v for k, v in allo.items() if k.startswith("encoder:")})
+    g = "encoder:" if case.startswith(("qenc", "qenk", "qwattn")) else "generate:"  # the LM graph's scope (model.py)
+    o.update({k.split(":", 1)[1]: v for k, v in allo.items() if k.startswith(g)})
     o.update(json.loads(os.environ.get("LK_OPTS", "{}")))
-    return o
+    return {k: v for k, v in o.items() if not k.startswith("model.")}  # model.* = graph-build choices (LK_OPTS too)
 
 
 def main():
@@ -288,6 +359,16 @@ def main():
             print(f"lokinfer-error {case} {type(e).__name__}: {str(e)[:200]}", flush=True)
 
 
+def gen_input(v, j):
+    """random float input -> made ON the phone (remote.Generated): normal with v's mean / std; big ones (weights,
+    tables) uniform with the same mean / std (one hash per element: cheap on the phone CPU) (2026-12-10)"""
+    x = v.astype(np.float32)
+    m, sd = float(x.mean()), float(x.std())
+    if v.size < (1 << 22):
+        return Generated(v.shape, seed=1000 + j, dtype=v.dtype, dist="normal", a=m, b=sd)
+    return Generated(v.shape, seed=1000 + j, dtype=v.dtype, dist="uniform", a=m - 1.7320508 * sd, b=m + 1.7320508 * sd)
+
+
 _resident = {}  # big inputs (>= 64 MB, e.g. the 622 MB Qwen embedding table) uploaded once, shared by every case of a run
 
 
@@ -305,8 +386,16 @@ def race_one(dev, case):
                 dev.write_tensor(dt, v)
                 ins[j] = dt
                 muts.append(dt)
+        # 2026-12-10: float inputs are random data -> generate them ON the phone from a seed (remote.Generated, same
+        # mean / std as the Mac-side array): nothing crosses the cable (was 27-55 MB per GEMM case sent twice, and the
+        # 622 MB embedding table re-sent every chunk). Ints (ids, positions) stay as sent (tiny, must be valid).
+        # LK_UPLOAD_INPUTS=1 = the old upload path.
         for j, v in enumerate(ins):
             if not isinstance(v, np.ndarray):
+                continue
+            if v.dtype.kind == "f" and v.size >= 4096 and not os.environ.get("LK_UPLOAD_INPUTS") and not os.environ.get("LK_DEVICE_INPUTS"):
+                x = v.astype(np.float32)
+                ins[j] = gen_input(v, j)
                 continue
             if v.nbytes >= 64 << 20 and not os.environ.get("LK_DEVICE_INPUTS"):
                 key = (v.dtype.str, v.shape, hash(v[:4].tobytes()))
@@ -328,11 +417,13 @@ def race_one(dev, case):
         # for nominal / fair before timing each case; KernelBench waits the same way (ProcessInfo.thermalState)
         import time as _t
         tw = _t.time()
-        while dev.state().get("thermal") not in ("nominal", "fair") and _t.time() - tw < 300:
-            _t.sleep(5)
+        while dev.state().get("thermal") not in ("nominal", "fair") and _t.time() - tw < 60:  # was 300 s (2026-12-10)
+            _t.sleep(2)
         _, _, probe = dev.run2(mid, ins, return_outputs=False, warmup=2, iters=3)
         t = max(float(np.median(np.asarray(probe) / 1e9)), 1e-5)
-        warm, iters = max(warm, int(np.ceil(1.0 / t))), max(30, int(np.ceil(2.0 / t)))
+        # 2026-12-10: >= 30 runs and >= 1 s timed (was >= 2 s): MLX's KernelBench timeit stops at 30 runs, so heavy cases
+        # (20 ms GEMM chains) ran ~3x the GPU work on our side and heated the phone to 'serious' (13 / 60 rows rejected)
+        warm, iters = max(warm, int(np.ceil(1.0 / t))), max(30, int(np.ceil(1.0 / t)))
         print(f"  probe {t * 1e3:.4f} ms -> warm-up {warm}, iters {iters}", flush=True)
         _, _, times = dev.run2(mid, ins, return_outputs=False, warmup=warm, iters=iters)
         for t in dts + muts:
