@@ -204,7 +204,7 @@ def test_lm_head_last_qk(fmt, t, v, d):
     _check(got.astype(np.float64), ref, 2.0 ** -23 * np.abs(ref) + SUB + term, f"lm_head_{fmt} {t}x{d}x{v}")
 
 
-@pytest.mark.parametrize("t,n1,n2", [(1, 4096, 1024), (7, 3072, 2048), (2048, 64, 8)])
+@pytest.mark.parametrize("t,n1,n2", [(1, 4096, 1024), (7, 3072, 2048), (2048, 64, 8), (72, 1024, 2048), (5, 12, 4), (3, 8, 6)])
 def test_concat_cols(t, n1, n2):
     r = np.random.default_rng(t)
     a, b = (r.standard_normal((t, n)).astype(np.float16) for n in (n1, n2))

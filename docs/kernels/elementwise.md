@@ -1,5 +1,7 @@
 # Elementwise, activation, layout and signal kernels
 
+> **Before any kernel work, read [how-to-optimize-kernels.txt](../how-to-optimize-kernels.txt)** (the user's kernel optimization checklist).
+
 Kernel docs: [convolution](convolution.md) · [gemm](gemm.md) · [elementwise](elementwise.md) ·
 [reductions](reductions.md) · [attention](attention.md)
 

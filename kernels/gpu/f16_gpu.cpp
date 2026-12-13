@@ -29,8 +29,9 @@ namespace lk::rt {
 // kernels/gpu/mps.mm (Objective-C++): f16 GEMM through MPSNDArrayMatrixMultiplication (f16.mps_gemm_min_rows)
 void* mpsF16GemmCreate(GpuContext& g);
 void mpsF16GemmDestroy(void* s);
+// wt: w stored [N, K] (default) or [K, N] (false: B as stored, 2026-12-11)
 void encodeMpsF16GemmNt(GpuContext& g, void* state, const BufRef& a, uint64_t aOff, const BufRef& w, const BufRef* res,
-                        const BufRef& out, uint64_t outOff, int64_t m, int64_t n, int64_t k);
+                        const BufRef& out, uint64_t outOff, int64_t m, int64_t n, int64_t k, bool wt = true);
 
 namespace {
 
@@ -307,11 +308,14 @@ void runConcatCols(ExecCtx& ctx, const KernelArgs& a) {
   const int64_t t = a.ints[0], n1 = a.ints[1], n2 = a.ints[3];
   if (t == 0 || n1 + n2 == 0) return;
   GpuContext& gc = *ctx.gpu;
-  const uint32_t p[3] = {u32(t), u32(n1), u32(n2)};
+  // 16-byte copies when both widths are multiples of 8 halves and every operand starts 16-byte aligned (views may not)
+  const bool vec = n1 % 8 == 0 && n2 % 8 == 0 && a.bufs[0].offset % 16 == 0 && a.bufs[1].offset % 16 == 0 &&
+                   a.bufs[2].offset % 16 == 0;
+  const uint32_t p[4] = {u32(t), u32(n1), u32(n2), vec ? 1u : 0u};
   gc.beginDispatch();
   for (uint32_t i = 0; i < 3; ++i) bindArg(gc, i, a, i);
   gc.bindParams(3, p, sizeof p);
-  gc.dispatch(psoOf(a), uint64_t(n1 + n2), uint64_t(t), 1, 256, 1, 1);
+  gc.dispatch(psoOf(a), uint64_t(vec ? (n1 + n2) / 8 : n1 + n2), uint64_t(t), 1, 256, 1, 1);
 }
 
 // rmsnorm_gemv_qkv_q4k[_q4k|_q6k]_opt (F11 2026-11-28): the decode qkv of the K-quant ports in one dispatch
@@ -401,6 +405,39 @@ void runDequantQ4(ExecCtx& ctx, const KernelArgs& a) {
 
 // ---- gathers ----------------------------------------------------------------------------------------------------
 
+// f16.embedding_vec "VEC" or "VECxTG" (2026-12-11, iPhone qemb 508 rows 1.03 vs MLX's gather_front: 2 halves per
+// thread, ~1024-thread groups): halves per thread (1 / 2 / 4 / 8 / 16) and threads per group along the row
+struct EmbPsos {
+  MTL::ComputePipelineState* pso;  // first: psoOf() reads it
+  uint32_t vec = 8, tg = 128;
+};
+Status prepareEmbedding(PrepareCtx& pc, const Op&, void** state) {
+  auto* s = new EmbPsos{pc.gpu->pipeline("lk_f16_embedding")};
+  if (!s->pso) {
+    delete s;
+    return Status::error("missing lk_f16_embedding");
+  }
+  const std::string v = kernelSetting(pc, "f16.embedding_vec", "8");
+  s->vec = uint32_t(std::strtoul(v.c_str(), nullptr, 10));
+  if (const auto x = v.find('x'); x != std::string::npos) s->tg = uint32_t(std::strtoul(v.c_str() + x + 1, nullptr, 10));
+  if (s->vec != 1 && s->vec != 2 && s->vec != 4 && s->vec != 8 && s->vec != 16) s->vec = 8;
+  *state = s;
+  return Status::ok();
+}
+void destroyEmb(void* s) { delete static_cast<EmbPsos*>(s); }
+void dispatchEmbedding(GpuContext& g, const KernelArgs& a, int64_t t, int64_t v) {
+  const auto& st = *static_cast<const EmbPsos*>(a.state);
+  const uint32_t d = u32(a.ints[2]), vec = d % st.vec == 0 ? st.vec : 1;
+  struct {
+    uint32_t t, d, v, vec;
+  } p{u32(t), d, u32(v), vec};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
+  g.bindParams(3, &p, sizeof p);
+  const uint32_t tg = vec == 8 && st.vec == 8 && st.tg == 128 ? 128 : vec == 1 ? 256 : st.tg;  // default: the 8 x (128 x 2) shape
+  g.dispatch(st.pso, d / vec, p.t, 1, tg, vec == 8 && tg == 128 ? 2 : 1, 1);
+}
+
 // ptrs: ids, table, out. ints: ids(T), table(V, D), out(T, D)
 void runEmbedding(ExecCtx& ctx, const KernelArgs& a) {
   const int64_t t = a.ints[0], v = a.ints[1];
@@ -412,14 +449,7 @@ void runEmbedding(ExecCtx& ctx, const KernelArgs& a) {
     }
   }
   if (t == 0) return;
-  GpuContext& g = *ctx.gpu;
-  struct {
-    uint32_t t, d, v, vec;
-  } p{u32(t), u32(a.ints[2]), u32(v), a.ints[2] % 8 == 0 ? 8u : 1u};
-  g.beginDispatch();
-  for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
-  g.bindParams(3, &p, sizeof p);
-  g.dispatch(psoOf(a), p.d / p.vec, p.t, 1, p.vec == 8 ? 128 : 256, p.vec == 8 ? 2 : 1, 1);
+  dispatchEmbedding(*ctx.gpu, a, t, v);
 }
 
 // embedding_dev: the same gather with ids the GPU writes (the previous decode step's argmax): never read on the CPU
@@ -427,14 +457,7 @@ void runEmbedding(ExecCtx& ctx, const KernelArgs& a) {
 void runEmbeddingDev(ExecCtx& ctx, const KernelArgs& a) {
   const int64_t t = a.ints[0], v = a.ints[1];
   if (t == 0) return;
-  GpuContext& g = *ctx.gpu;
-  struct {
-    uint32_t t, d, v, vec;
-  } p{u32(t), u32(a.ints[2]), u32(v), a.ints[2] % 8 == 0 ? 8u : 1u};
-  g.beginDispatch();
-  for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
-  g.bindParams(3, &p, sizeof p);
-  g.dispatch(psoOf(a), p.d / p.vec, p.t, 1, p.vec == 8 ? 128 : 256, p.vec == 8 ? 2 : 1, 1);
+  dispatchEmbedding(*ctx.gpu, a, t, v);
 }
 
 // argmax: ptrs x f32[1, N], out i64[1]. ints: x(1, N), out(1). One threadgroup of 1024 threads.
@@ -757,6 +780,12 @@ struct OptGemmPsos {
   // many rows (I4.60d)
   int mpsMinRows = 0;
   std::shared_ptr<void> mps;
+  // f16.mps_gemm_epi (2026-12-11): ... and those WITH a bias (+ clamp / GELU) epilogue: MPS (res + x w^T), then
+  // lk_f16_bias_epi4 in place (N % 4 == 0). 1 = only GEMMs with a residual (the extra pass is over a narrow output:
+  // iPhone fc2 3902 rows x0.88, fc1 GELU 4096 wide x1.09), 2 = every bias GEMM
+  MTL::ComputePipelineState* mpsEpi = nullptr;
+  bool mpsEpiAll = false;
+  int mpsEpiMinK = 0;  // f16.mps_gemm_epi_min_k: the MPS epilogue path only for K >= this
   MTL::ComputePipelineState* gemm[2][2] = {};  // [tile 64 / 32][B transposed]
   MTL::ComputePipelineState* gemmAl[2][2] = {};  // the same, aligned variant (function constant 41)
   MTL::ComputePipelineState* swiglu[2][2] = {};  // [tile 64 / 32][B transposed]
@@ -765,15 +794,24 @@ struct OptGemmPsos {
   bool tensor = false;                                             // M > 1 on the tensor-op kernels
   int tensorTile = -1;                                             // forced tile (LOKINFER_F16T_TILE), else -1
   int tensorTileSw = -1;  // forced tile of the SwiGLU tensor GEMM only (f16.tensor_tile_swiglu; 2026-12-01 iPhone)
-  MTL::ComputePipelineState* tgemm[kTensorTiles][2] = {};          // [tile][B transposed]
+  MTL::ComputePipelineState* tgemm[kTensorTiles][2] = {};
+  MTL::ComputePipelineState* tgemmV4[kTensorTiles] = {};  // f16.tensor_v4: lk_f16t_gemm_nax_<tile>_v4_nt
+  int tensorV4MaxK = 0;  // f16.tensor_v4_max_k: v4 tiles only for K <= this (0 = any K)          // [tile][B transposed]
   MTL::ComputePipelineState* tswiglu[kTensorTiles][2] = {};       // [tile][B transposed]
-  MTL::ComputePipelineState* tsk[kTensorTiles] = {};               // split-K, B transposed (f16.tensor_splitk, I4.57)
+  MTL::ComputePipelineState* tsk[kTensorTiles] = {};
+  MTL::ComputePipelineState* tskS[kTensorTiles] = {};  // f16.tensor_sk_spec: nested-loop twins (partition K % 512 == 0)               // split-K, B transposed (f16.tensor_splitk, I4.57)
+  bool tskG1d = false;  // f16.tensor_splitk_grid1d: transposed-B split-K on a 1D partition-major grid (2026-12-11)
+  MTL::ComputePipelineState* tskNn[kTensorTiles] = {};  // split-K, B = [K, N] (2026-12-10, the Qwen encoder's weights)
   int tskSplits = 0;
+  TuneRule tskRule;  // f16.tensor_splitk as a rows rule ("rows<=40:4; rows<=64:2; *:4"; 0 = no split) (2026-12-11)
+  bool tskHasRule = false;
   int tskMaxRows = 0;  // f16.tensor_splitk_max_rows: split K at m <= this regardless of the K rule (2026-12-07)
   int tskMinRows = 0;  // f16.tensor_splitk_min_rows: never split K below this many rows (2026-12-10, iPhone prefill 128)
   int tensorSwz = -1;  // f16.tensor_swizzle: forced swizzle_log for tensor-op GEMMs with > 3 row blocks (-1 = MLX's 1)
   MTL::ComputePipelineState* thin[2] = {};  // f16.tensor_thin: lk_f16t_gemm_thin (plain / SwiGLU), 2026-12-08
   int thinLo = 0, thinHi = -1, thinKs = 4, thinSwKs = 4;
+  MTL::ComputePipelineState* mpp[2] = {};  // f16.tensor_mpp: lk_f16t_gemm_mpp (plain / SwiGLU), 2026-12-10
+  int mppLo = 0, mppHi = -1, mppOm = 64, mppOn = 64, mppEs = 4;
   MTL::ComputePipelineState* thinKsPso[3] = {};  // plain thin per K split 1 / 2 / 4 (f16.tensor_thin_ks_n)
   TuneRule thinNRule;  // f16.tensor_thin_ks_n: plain thin K split per N
   bool thinByN = false;
@@ -781,6 +819,10 @@ struct OptGemmPsos {
   MTL::ComputePipelineState* thinF32 = nullptr;  // float-output plain thin GEMM (split SwiGLU, 2026-12-07)
   MTL::ComputePipelineState* thinF32Ks[3] = {};  // per K split 1 / 2 / 4
   TuneRule thinF32Rule;  // f16.tensor_thin_f32_ks: K split per rows ("rows<=64:4; *:1" or one value)
+  // f16.tensor_thin_rows / _rows_bigk (2026-12-11, iPhone LM: the thin GEMM wins at 70 / 120 rows but loses at 96 on
+  // qkv / o, and loses on down (K 3072) above 64 rows): rows rules "on" / "off" for plain thin GEMMs, K <= 2048 / K > 2048
+  TuneRule thinRowsRule, thinRowsBigKRule;
+  bool thinByRows = false, thinByRowsBigK = false;
   bool swzFew = false;  // f16.tensor_swizzle_few: 2-3 row blocks -> row blocks fastest (2026-12-08)
   // f16.tensor_small_max_rows (> 0): GEMMs with m <= this many rows run a one-simdgroup tile (f16.tensor_small_tile:
   // 32x32 | 32x64 | 16x64; 2026-12-06, iPhone few-row GEMMs) [B transposed]
@@ -806,6 +848,20 @@ struct OptGemmPsos {
   MTL::ComputePipelineState* tswsmall[2] = {};
   MTL::ComputePipelineState* t96[2] = {};  // nax 64x96 [B transposed] for N % 96 == 0, N % 128 != 0 (f16.tensor_96)
   MTL::ComputePipelineState* tgemmF[3] = {};  // f16.tensor_fast: lk_f16t_gemm_naxf_<tile>_nt (full tiles, no epilogue)
+  MTL::ComputePipelineState* tgemmM[3] = {};  // f16.tensor_fastm: lk_f16t_gemm_naxm_<tile>_nt (any M, no epilogue)
+  int fastmLo = 1, fastmHi = 1 << 30, fastmTile = -1;  // f16.tensor_fastm_rows "lo-hi", f16.tensor_fastm_tile
+  struct TileRange {
+    int lo, hi, t;
+  };
+  std::vector<TileRange> fastmTileRows;
+  // f16.tensor_fastm_shift_rows / f16.tensor_sk_shift_rows "lo-hi; lo-hi": the shift only on the rows a race measured
+  // faster (empty = every row)
+  std::vector<std::pair<int, int>> fastmShiftRows, skShiftRows;  // f16.tensor_fastm_tile_rows "lo-hi:TILE; ...": per-shape tile overrides
+  MTL::ComputePipelineState* tgemmME[3][2][16] = {};  // f16.tensor_fastm_epi: [tile][tb][EPI bits] twins
+  int fastmShift = 0;  // f16.tensor_fastm_shift: 0 off, 1 always, 2 ("half") on edge tiles >= half full, below the rows range too
+  bool skSpecShiftOnly = false;  // f16.tensor_sk_spec "shift": the nested-loop twin only on shifted (all-full) grids
+  int skShift = 0;  // f16.tensor_sk_shift: 0 off, 1 always, 2 ("half") only when the edge tile holds >= half a tile of rows
+  int fastmEpiLo = 1, fastmEpiHi = 1 << 30;  // f16.tensor_fastm_epi as "lo-hi": rows range of the epilogue twins
   // split-K for small grids (f16.steel_splitk = target threadgroups, 0 = off; transposed B, residual / no epilogue)
   int skTarget = 0;
   bool shiftM = false;  // f16.steel_shift_m = 1: lk_f16o_gemm's partial last M tile moved up (aligned loads; I4.48)
@@ -819,6 +875,7 @@ struct OptGemmPsos {
   // (skReduceEpi), e.g. the Qwen encoder's N = 1024 residual GEMMs (32 threadgroups x 128 K steps on a 38-core GPU)
   MTL::ComputePipelineState* skNn = nullptr;
   MTL::ComputePipelineState* skReduceEpi = nullptr;
+  MTL::ComputePipelineState* tskReduceEpi = nullptr;  // tensor split-K with a bias / GELU / clamp epilogue
   MTL::Buffer* skBuf = nullptr;  // shared by every op (dependent dispatches never overlap): kSkBytes of float partials
 };
 constexpr size_t kSkBytes = size_t(36) << 20;  // 2026-11-14: 36 MB (2 planes of 2048 x 2048 floats for the tensor split-K)
@@ -868,6 +925,11 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
                      ? int(std::strtol(kernelSetting(pc, "f16.mps_gemm_min_rows", "0").c_str(), nullptr, 10))
                      : 0;
   if (s.mpsMinRows > 0) s.mps = std::shared_ptr<void>(mpsF16GemmCreate(*pc.gpu), mpsF16GemmDestroy);
+  if (const std::string ev = kernelSetting(pc, "f16.mps_gemm_epi", "0"); s.mps && (ev == "1" || ev == "2")) {
+    if (!(s.mpsEpi = pc.gpu->pipeline("lk_f16_bias_epi4"))) return Status::error("missing lk_f16_bias_epi4");
+    s.mpsEpiAll = ev == "2";
+    s.mpsEpiMinK = std::atoi(kernelSetting(pc, "f16.mps_gemm_epi_min_k", "0").c_str());
+  }
   if (std::string v = kernelSetting(pc, "f16.steel_big_min_rows"); !v.empty()) {
     char* end = nullptr;
     const long r = std::strtol(v.c_str(), &end, 10);
@@ -965,6 +1027,79 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
     for (int t = 0; t < kTensorTiles; ++t)
       s.tgemmF[t] = pc.gpu->pipeline("lk_f16t_gemm_naxf_" + std::to_string(kTensorTileBm[t]) + "x" +
                                      std::to_string(kTensorTileBn[t]) + "_nt", true);
+  if (flavour == "nax" && kernelSetting(pc, "f16.tensor_fastm", "0") == "1")  // 2026-12-11 (iPhone L1 LM qkv)
+    for (int t = 0; t < kTensorTiles; ++t)
+      if (!(s.tgemmM[t] = pc.gpu->pipeline("lk_f16t_gemm_naxm_" + std::to_string(kTensorTileBm[t]) + "x" +
+                                           std::to_string(kTensorTileBn[t]) +
+                                           (kernelSetting(pc, "f16.tensor_fastm_vb", "0") == "1" ? "_nt_vb" : "_nt"))))
+        return Status::error("missing lk_f16t_gemm_naxm (f16.tensor_fastm)");
+  {
+    const std::string v = kernelSetting(pc, "f16.tensor_fastm_shift", "0");
+    s.fastmShift = v == "1" ? 1 : v == "half" ? 2 : 0;
+  }
+  {
+    const std::string v = kernelSetting(pc, "f16.tensor_sk_shift", "0");
+    s.skShift = v == "1" ? 1 : v == "half" ? 2 : 0;
+    s.skSpecShiftOnly = kernelSetting(pc, "f16.tensor_sk_spec", "0") == "shift";
+  }
+  const std::string fmEpiOpt = kernelSetting(pc, "f16.tensor_fastm_epi", "0");
+  if (const auto d = fmEpiOpt.find('-'); d != std::string::npos) {
+    s.fastmEpiLo = std::atoi(fmEpiOpt.substr(0, d).c_str());
+    s.fastmEpiHi = std::atoi(fmEpiOpt.substr(d + 1).c_str());
+  }
+  if (s.tgemmM[0] && fmEpiOpt != "0" && !fmEpiOpt.empty())  // 2026-12-11 (iPhone L1 enc fc2 / LM o)
+    for (int t = 0; t < kTensorTiles; ++t)
+      for (int tb = 0; tb < 2; ++tb)
+        for (int ep : {0, 1, 2, 3, 5, 9, 11}) {
+          if (tb && (ep == 0 || ep > 5)) continue;  // nt e0 = tgemmM; nt has no clamp twins
+          const std::string nm = "lk_f16t_gemm_naxm_" + std::to_string(kTensorTileBm[t]) + "x" +
+                                 std::to_string(kTensorTileBn[t]) + (tb ? "_nt_e" : "_nn_e") + std::to_string(ep);
+          if (!(s.tgemmME[t][tb][ep] = pc.gpu->pipeline(nm))) return Status::error("missing " + nm);
+        }
+  if (std::string e = kernelSetting(pc, "f16.tensor_fastm_rows"); !e.empty()) {
+    const auto d = e.find('-');
+    if (d == std::string::npos) return Status::error("f16.tensor_fastm_rows: lo-hi, got " + e);
+    s.fastmLo = std::atoi(e.substr(0, d).c_str());
+    s.fastmHi = std::atoi(e.substr(d + 1).c_str());
+  }
+  if (std::string e = kernelSetting(pc, "f16.tensor_fastm_tile"); !e.empty()) {
+    for (int t = 0; t < kTensorTiles; ++t)
+      if (std::to_string(kTensorTileBm[t]) + "x" + std::to_string(kTensorTileBn[t]) == e) s.fastmTile = t;
+    if (s.fastmTile < 0) return Status::error("f16.tensor_fastm_tile: unknown tile " + e);
+  }
+  for (auto [key, dst] : {std::pair<const char*, std::vector<std::pair<int, int>>*>{"f16.tensor_fastm_shift_rows", &s.fastmShiftRows},
+                          {"f16.tensor_sk_shift_rows", &s.skShiftRows}}) {
+    const std::string e = kernelSetting(pc, key);
+    size_t p0 = 0;
+    while (!e.empty() && p0 < e.size()) {
+      size_t p1 = e.find(';', p0);
+      if (p1 == std::string::npos) p1 = e.size();
+      const std::string item = e.substr(p0, p1 - p0);
+      const auto d = item.find('-');
+      if (d == std::string::npos) return Status::error(std::string(key) + ": lo-hi; lo-hi, got " + e);
+      dst->push_back({std::atoi(item.c_str()), std::atoi(item.c_str() + d + 1)});
+      p0 = p1 + 1;
+    }
+  }
+  // 2026-12-11 (specialize, never regress): the tile only for the rows where a tune measured it faster
+  if (std::string e = kernelSetting(pc, "f16.tensor_fastm_tile_rows"); !e.empty()) {
+    size_t p0 = 0;
+    while (p0 < e.size()) {
+      size_t p1 = e.find(';', p0);
+      if (p1 == std::string::npos) p1 = e.size();
+      std::string item = e.substr(p0, p1 - p0);
+      item.erase(0, item.find_first_not_of(' '));
+      const auto d = item.find('-'), c = item.find(':');
+      if (d == std::string::npos || c == std::string::npos || c < d)
+        return Status::error("f16.tensor_fastm_tile_rows: lo-hi:TILE; ..., got " + e);
+      int tt = -1;
+      for (int t = 0; t < kTensorTiles; ++t)
+        if (std::to_string(kTensorTileBm[t]) + "x" + std::to_string(kTensorTileBn[t]) == item.substr(c + 1)) tt = t;
+      if (tt < 0) return Status::error("f16.tensor_fastm_tile_rows: unknown tile in " + item);
+      s.fastmTileRows.push_back({std::atoi(item.c_str()), std::atoi(item.c_str() + d + 1), tt});
+      p0 = p1 + 1;
+    }
+  }
   if (flavour == "nax") {
     s.tensorSmallMax = std::atoi(kernelSetting(pc, "f16.tensor_small_max_rows", "0").c_str());
     s.tensorSmallMin = std::atoi(kernelSetting(pc, "f16.tensor_small_min_rows", "0").c_str());
@@ -1027,8 +1162,23 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
   }
   for (int t = 0; t < kTensorTiles; ++t) {
     const std::string tile = std::to_string(kTensorTileBm[t]) + "x" + std::to_string(kTensorTileBn[t]);
+    // f16.tensor_v4 = 1 (2026-12-11, iPhone LM GEMM losers 88-500 rows): transposed-B NAX tiles with half4 fragment
+    // loads in the K loop and a half4 epilogue on full tiles; taken at encode when k, n % 4 == 0 and rows 8-byte aligned
+    // f16.tensor_v4_k64 = 1 (2026-12-11): the v4 tiles with 64-deep K steps (KK 4)
+    const std::string v4n = kernelSetting(pc, "f16.tensor_v4_k64", "0") == "1" ? "_v4k64_nt" : "_v4_nt";
+    if (flavour == "nax" && kernelSetting(pc, "f16.tensor_v4", "0") == "1" &&
+        !(s.tgemmV4[t] = pc.gpu->pipeline("lk_f16t_gemm_nax_" + tile + v4n)))
+      return Status::error("missing lk_f16t_gemm_nax_" + tile + v4n);
+    s.tensorV4MaxK = std::atoi(kernelSetting(pc, "f16.tensor_v4_max_k", "0").c_str());
     for (int tb = 0; tb < 2; ++tb) {
-      std::string fn = "lk_f16t_gemm_" + pre + tile + (tb ? "_nt" : "");
+      // f16.tensor_bk = 256 (2026-12-10): the NAX tiles' BK 256 twins (MLX's 's' / 'c' devices; default BK 512)
+      const std::string bk = flavour == "nax" && kernelSetting(pc, "f16.tensor_bk", "512") == "256" ? "_bk256" : "";
+      std::string fn = "lk_f16t_gemm_" + pre + tile + bk + (tb ? "_nt" : "");
+      // f16.tensor_vb = 1 (2026-12-10): the transposed-B NAX tiles with MLX's per-K-step volatile compiler barrier
+      if (flavour == "nax" && tb && bk.empty() && kernelSetting(pc, "f16.tensor_vb", "0") == "1") fn = "lk_f16t_gemm_nax_" + tile + "_vb_nt";
+      // f16.tensor_trb = 1 (2026-12-11): [K, N] B tiles gather [N, K] fragments and run the transposed-B matmul2d (iPhone:
+      // the non-transposed matmul2d was 5-15 % slower at 1455 / 3902 rows, gnt / gnn race)
+      if (flavour == "nax" && !tb && bk.empty() && kernelSetting(pc, "f16.tensor_trb", "0") == "1") fn = "lk_f16t_gemm_nax_" + tile + "_trb";
       if (flavour == "naxr" && t == kT128x128 && !tb) fn = "lk_f16t_gemm_naxr_128x128";
       if (flavour == "naxr" && tb) fn = "lk_f16t_gemm_naxr_" + tile + "_nt";  // 2026-12-01: relaxed transposed-B tiles
       if (!(s.tgemm[t][tb] = pc.gpu->pipeline(fn))) return Status::error("missing " + fn);
@@ -1071,6 +1221,20 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
         return Status::error("missing lk_f16t_gemm_thin_ks" + c + "_f32" + sh);
       s.thinF32 = s.thinF32Ks[ix];
     }
+    for (int big = 0; big < 2; ++big) {
+      const char* key = big ? "f16.tensor_thin_rows_bigk" : "f16.tensor_thin_rows";
+      if (std::string rr = kernelSetting(pc, key); !rr.empty()) {
+        auto r = parseTuneRule(rr);
+        if (!r) return Status::error(std::string(key) + ": " + r.status().message());
+        if (!r->constant() && r->var != "rows") return Status::error(std::string(key) + ": a rule over rows");
+        for (size_t i = 0; i <= r->steps.size(); ++i) {
+          const std::string& c = i < r->steps.size() ? r->steps[i].second : r->otherwise;
+          if (c != "on" && c != "off") return Status::error(std::string(key) + ": values on | off");
+        }
+        (big ? s.thinRowsBigKRule : s.thinRowsRule) = std::move(*r);
+        (big ? s.thinByRowsBigK : s.thinByRows) = true;
+      }
+    }
     if (std::string nr = kernelSetting(pc, "f16.tensor_thin_ks_n"); !nr.empty()) {
       auto r = parseTuneRule(nr);
       if (!r) return Status::error("f16.tensor_thin_ks_n: " + r.status().message());
@@ -1091,15 +1255,61 @@ Status loadGemmPsos(PrepareCtx& pc, OptGemmPsos& s) {
         !(s.thin[1] = pc.gpu->pipeline("lk_f16t_gemm_thin_sw_ks" + std::to_string(s.thinSwKs) + x + sh)))
       return Status::error("missing lk_f16t_gemm_thin_*" + x);
   }
-  s.tskSplits = int(std::strtol(kernelSetting(pc, "f16.tensor_splitk", "0").c_str(), nullptr, 10));
+  // f16.tensor_mpp = "a-b" (2026-12-10, S10 iPhone mid-row GEMMs): transposed-B GEMMs with a <= rows <= b on
+  // lk_f16t_gemm_mpp (one matmul2d of f16.tensor_mpp_tile per threadgroup, K chunks of f16.tensor_mpp_bk, run by
+  // f16.tensor_mpp_sg simdgroups; A and B read by MPP from device views). Takes precedence over f16.tensor_thin.
+  if (std::string mr = kernelSetting(pc, "f16.tensor_mpp", ""); flavour == "nax" && mr.find('-') != std::string::npos) {
+    s.mppLo = std::atoi(mr.c_str());
+    s.mppHi = std::atoi(mr.c_str() + mr.find('-') + 1);
+    const std::string tile = kernelSetting(pc, "f16.tensor_mpp_tile", "64x64"), bk = kernelSetting(pc, "f16.tensor_mpp_bk", "64"),
+                      sg = kernelSetting(pc, "f16.tensor_mpp_sg", "4");
+    s.mppOm = std::atoi(tile.c_str());
+    s.mppOn = tile.find('x') != std::string::npos ? std::atoi(tile.c_str() + tile.find('x') + 1) : 0;
+    s.mppEs = std::atoi(sg.c_str());
+    const std::string suf = tile + "_k" + bk + "_s" + sg;
+    if (!(s.mpp[0] = pc.gpu->pipeline("lk_f16t_gemm_mpp_" + suf)) || !(s.mpp[1] = pc.gpu->pipeline("lk_f16t_gemm_mpp_sw_" + suf)))
+      return Status::error("missing lk_f16t_gemm_mpp_" + suf + " (f16.tensor_mpp_tile / _bk / _sg)");
+  }
+  // 2026-12-11 (iPhone encoder fc2: splits 4 best at 26 / 103 rows, 2 at 52): a rows rule picks S per call; tskSplits =
+  // the largest choice (setup + enable test)
+  {
+    const std::string v = kernelSetting(pc, "f16.tensor_splitk", "0");
+    if (v.find(':') != std::string::npos) {
+      auto r = parseTuneRule(v);
+      if (!r) return Status::error("f16.tensor_splitk: " + r.status().message());
+      s.tskRule = std::move(*r);
+      s.tskHasRule = true;
+      s.tskSplits = 0;
+      for (size_t i = 0; i <= s.tskRule.steps.size(); ++i) {
+        const std::string& c = i < s.tskRule.steps.size() ? s.tskRule.steps[i].second : s.tskRule.otherwise;
+        const int x = std::atoi(c.c_str());
+        if (std::to_string(x) != c || (x != 0 && x != 1 && x != 2 && x != 4 && x != 8))
+          return Status::error("f16.tensor_splitk: choices 0 | 1 | 2 | 4 | 8, got '" + c + "'");
+        s.tskSplits = std::max(s.tskSplits, x);
+      }
+    } else {
+      s.tskSplits = int(std::strtol(v.c_str(), nullptr, 10));
+    }
+  }
   s.tskMaxRows = int(std::strtol(kernelSetting(pc, "f16.tensor_splitk_max_rows", "0").c_str(), nullptr, 10));
   s.tskMinRows = int(std::strtol(kernelSetting(pc, "f16.tensor_splitk_min_rows", "0").c_str(), nullptr, 10));
   if (s.tskSplits > 1 && flavour == "nax") {
     for (int t = 0; t < kTensorTiles; ++t) {
       const std::string tile = std::to_string(kTensorTileBm[t]) + "x" + std::to_string(kTensorTileBn[t]);
-      if (!(s.tsk[t] = pc.gpu->pipeline("lk_f16t_gemm_sk_nax_" + tile + "_nt"))) return Status::error("missing tensor split-K " + tile);
+      // f16.tensor_splitk_bk = 256 (2026-12-11): the transposed-B split-K tiles' BK 256 twins (MLX's split-K NAX K step)
+      const std::string skbk = kernelSetting(pc, "f16.tensor_splitk_bk", "512") == "256" ? "_bk256" : "";
+      // f16.tensor_splitk_grid1d = 1 (2026-12-11): MLX's 1D partition-major grid + float4 partial stores (B transposed)
+      s.tskG1d = kernelSetting(pc, "f16.tensor_splitk_grid1d", "0") == "1";
+      const std::string g1d = s.tskG1d ? "_g1d" : "";
+      const std::string skvb = !g1d.empty() && skbk.empty() && kernelSetting(pc, "f16.tensor_sk_vb", "0") == "1" ? "_vb" : "";
+      if (!(s.tsk[t] = pc.gpu->pipeline("lk_f16t_gemm_sk_nax_" + tile + skbk + g1d + skvb + "_nt"))) return Status::error("missing tensor split-K " + tile);
+      if (!g1d.empty() && kernelSetting(pc, "f16.tensor_sk_spec", "0") != "0" &&
+          !(s.tskS[t] = pc.gpu->pipeline("lk_f16t_gemm_sk_nax_" + tile + "_g1d_s_nt")))
+        return Status::error("missing lk_f16t_gemm_sk_nax_" + tile + "_g1d_s_nt");
+      s.tskNn[t] = pc.gpu->pipeline("lk_f16t_gemm_sk_nax_" + tile);
     }
     if (!s.skReduce) s.skReduce = pc.gpu->pipeline("lk_f16o_sk_reduce");
+    s.tskReduceEpi = pc.gpu->pipeline("lk_f16o_sk_reduce_epi");  // bias / GELU / clamp epilogues (2026-12-10)
     if (!s.skBuf) s.skBuf = sharedSkBuffer(pc);
     if (!s.skReduce || !s.skBuf) s.tskSplits = 0;
   } else {
@@ -1139,6 +1349,13 @@ struct Epi {
 // started at 128x128): prefill 30 s 150.6 vs 165.3 ms, 300 s 1922 vs 2064, enc 30 s 59.9 vs 62.0, enc 300 s 565 vs
 // 590 with 64x128.
 constexpr uint64_t kTensorMinTiles = 32;
+bool inRows(const std::vector<std::pair<int, int>>& v, int m) {
+  if (v.empty()) return true;
+  for (const auto& [lo, hi] : v)
+    if (m >= lo && m <= hi) return true;
+  return false;
+}
+
 int tensorTile(const OptGemmPsos& s, int m, int n) {
   if (s.tensorTile >= 0) return s.tensorTile;
   for (int t = kT64x128; t < kTensorTiles - 1; ++t) {
@@ -1154,8 +1371,27 @@ int tensorTile(const OptGemmPsos& s, int m, int n) {
 // row blocks.
 void encodeTensor(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t aOff, const BufRef& b, bool tb,
                   const Epi& e, bool swiglu, const BufRef& out, uint64_t outOff, int m, int n, int k) {
+  if (tb && s.mpp[0] && m >= s.mppLo && m <= s.mppHi) {  // f16.tensor_mpp (2026-12-10)
+    const int tilesM = (m + s.mppOm - 1) / s.mppOm, tilesN = (n + s.mppOn - 1) / s.mppOn;
+    OptGemmParams p{m, n, k, k, k, n, n, tilesN, tilesM, 0, 0,
+                    e.bias ? 1u : 0u, e.gelu ? 1u : 0u, e.res ? 1u : 0u, e.clamp ? 1u : 0u, e.lim};
+    g.beginDispatch();
+    g.bind(0, static_cast<MTL::Buffer*>(a.mtlBuffer), a.offset + aOff);
+    g.bind(1, static_cast<MTL::Buffer*>(b.mtlBuffer), b.offset);
+    const BufRef& bb = e.bias ? *e.bias : out;
+    g.bind(2, static_cast<MTL::Buffer*>(bb.mtlBuffer), bb.offset);
+    g.bind(3, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset + outOff);
+    const BufRef& rr = e.res ? *e.res : out;
+    g.bind(4, static_cast<MTL::Buffer*>(rr.mtlBuffer), rr.offset);
+    g.bindParams(5, &p, sizeof p);
+    g.dispatchThreadgroups(s.mpp[swiglu ? 1 : 0], u32(tilesM * tilesN), 1, 1, u32(32 * s.mppEs), 1, 1);
+    g.addWork((swiglu ? 4.0 : 2.0) * m * n * k);
+    return;
+  }
   if (tb && s.thin[0] && m >= s.thinLo && m <= s.thinHi &&
-      (swiglu || !s.thinByN || s.thinNRule.pick(n) != "off")) {  // f16.tensor_thin (2026-12-08)
+      (swiglu || !s.thinByN || s.thinNRule.pick(n) != "off") &&
+      (swiglu || !(k > 2048 ? s.thinByRowsBigK : s.thinByRows) ||
+       (k > 2048 ? s.thinRowsBigKRule : s.thinRowsRule).pick(m) != "off")) {  // f16.tensor_thin (2026-12-08)
     const int tilesM = (m + 31) / 32, tilesN = (n + 31) / 32;
     int ks = swiglu ? s.thinSwKs : s.thinKs;
     MTL::ComputePipelineState* tpso = s.thin[swiglu ? 1 : 0];
@@ -1179,22 +1415,49 @@ void encodeTensor(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t
     g.addWork((swiglu ? 4.0 : 2.0) * m * n * k);
     return;
   }
-  if (!swiglu && tb && s.tskSplits > 1 && !e.bias && !e.gelu && !e.clamp && m >= s.tskMinRows &&
+  // 2026-12-10 (S10 iPhone encoder fc2 26-52 rows 1.45x: MLX's split-K NAX takes every K >= 3 max(M, N) GEMM incl.
+  // its bias, matmul.cpp:1050): bias / GELU / clamp epilogues through lk_f16o_sk_reduce_epi when N % 4 == 0
+  const bool tskEpi = e.bias || e.gelu || e.clamp;
+  if (!swiglu && (tb || s.tskNn[0]) && s.tskSplits > 1 && (!tskEpi || (s.tskReduceEpi && n % 4 == 0)) && m >= s.tskMinRows &&
       (k >= 3 * std::max(m, n) || m <= s.tskMaxRows)) {
-    const int S = s.tskSplits;
-    if (k % (S * 32) == 0 && size_t(S) * m * n * 4 <= kSkBytes) {
+    const int S = s.tskHasRule ? std::atoi(s.tskRule.pick(m).c_str()) : s.tskSplits;
+    if (S > 1 && k % (S * 32) == 0 && size_t(S) * m * n * 4 <= kSkBytes) {
       const int t = tensorTile(s, m, n), bm = kTensorTileBm[t], bn = kTensorTileBn[t];
       const int tilesM = (m + bm - 1) / bm, tilesN = (n + bn - 1) / bn;
-      OptGemmParams p{m, n, k / S, k, k, n, n, tilesN, tilesM, tilesM <= 3 ? 0 : 1, 0, 0, 0, 0, 0, 0.f};
+      OptGemmParams p{m, n, k / S, k, tb ? k : n, n, n, tilesN, tilesM, tilesM <= 3 ? 0 : 1, 0, 0, 0, 0, 0, 0.f};
+      // 2026-12-11 g43 (LM down): the shifted edge tile wins x0.95-0.96 when m % BM >= BM / 2 (165 / 226 / 244 rows), loses
+      // x1.01-1.07 on a thin edge (200 / 394 / 478 rows: 8-30 edge rows)
+      p.shiftM = (s.skShift == 1 || (s.skShift == 2 && m % bm >= bm / 2)) && inRows(s.skShiftRows, m) ? 1u : 0u;
       g.beginDispatch();
       g.bind(0, static_cast<MTL::Buffer*>(a.mtlBuffer), a.offset + aOff);
       g.bind(1, static_cast<MTL::Buffer*>(b.mtlBuffer), b.offset);
       g.bind(2, s.skBuf, 0);
       g.bindParams(3, &p, sizeof p);
       const int swz = p.swizzleLog;
-      g.dispatchThreadgroups(s.tsk[t], u32(tilesN << swz), u32((tilesM + (1 << swz) - 1) >> swz), u32(S),
-                             u32(kTensorTileThreads[t]), 1, 1);
+      if (tb && s.tskG1d)
+        g.dispatchThreadgroups(tb && s.tskS[t] && (k / S) % 512 == 0 && (!s.skSpecShiftOnly || p.shiftM) ? s.tskS[t] : s.tsk[t], u32((tilesN << swz) * ((tilesM + (1 << swz) - 1) >> swz) * S), 1, 1,
+                               u32(kTensorTileThreads[t]), 1, 1);
+      else
+        g.dispatchThreadgroups(tb ? s.tsk[t] : s.tskNn[t], u32(tilesN << swz), u32((tilesM + (1 << swz) - 1) >> swz), u32(S),
+                               u32(kTensorTileThreads[t]), 1, 1);
       g.addWork(2.0 * m * n * k);
+      if (tskEpi) {
+        struct {
+          uint32_t mn, S, n, flags;
+          float lim;
+        } qe{u32(m) * u32(n), u32(S), u32(n),
+             (e.bias ? 1u : 0u) | (e.gelu ? 2u : 0u) | (e.res ? 4u : 0u) | (e.clamp ? 8u : 0u), e.lim};
+        g.beginDispatch();  // reads the partials: barrier by default
+        g.bind(0, s.skBuf, 0);
+        const BufRef& rr = e.res ? *e.res : out;
+        g.bind(1, static_cast<MTL::Buffer*>(rr.mtlBuffer), rr.offset);
+        g.bind(2, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset + outOff);
+        const BufRef& bb = e.bias ? *e.bias : out;
+        g.bind(3, static_cast<MTL::Buffer*>(bb.mtlBuffer), bb.offset);
+        g.bindParams(4, &qe, sizeof qe);
+        g.dispatch(s.tskReduceEpi, (uint64_t(m) * n / 4), 1, 1, 256, 1, 1);
+        return;
+      }
       const uint32_t q[4] = {u32(m) * u32(n), u32(S), e.res ? 1u : 0u, 0u};
       g.beginDispatch();  // reads the partials: barrier by default
       g.bind(0, s.skBuf, 0);
@@ -1211,8 +1474,26 @@ void encodeTensor(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t
   const bool smallKs = small && !small64 && tb && s.smallKs > 1 && s.tsmallKs && k % (s.smallKs * 32) == 0;
   const bool smallK64 = small && !small64 && !smallKs && tb && s.tsmallK64 &&
                         (!s.k64Plain || (!swiglu && m >= s.k64Lo && m <= s.k64Hi));
-  const bool use96 = !small && !swiglu && s.t96[tb ? 1 : 0] && s.tensorTile < 0 && n % 96 == 0 && n % 128 != 0;
-  const int t = swiglu && s.tensorTileSw >= 0 ? s.tensorTileSw : tensorTile(s, m, n),
+  // f16.tensor_fastm_rows / _tile (2026-12-11, iPhone L1 LM qkv tune): rows in range -> the any-M specialized kernel on
+  // its own tile (64x128 at >= 380 rows: -5..-7 %)
+  const int epiBits = (e.bias ? 1 : 0) | (e.res ? 2 : 0) | (e.gelu ? 4 : 0) | (e.clamp ? 8 : 0);
+  MTL::ComputePipelineState* fmTwin = nullptr;  // f16.tensor_fastm_epi: the tile is fixed below, so look up per tile
+  const bool fmEpi = s.tgemmME[0][0][0] != nullptr;
+  // 2026-12-11 g44 (LM qkv): the specialized kernel with the shifted edge tile wins below the rows range too when the
+  // edge tile is >= half full (174 / 225 / 382 rows x0.90 / 0.93 / 0.86), loses on a thin edge (146-151 / 200 rows)
+  int fmTile = s.fastmTile;
+  for (const auto& r : s.fastmTileRows)
+    if (m >= r.lo && m <= r.hi) fmTile = r.t;
+  const int fmBm = kTensorTileBm[fmTile >= 0 ? fmTile : 1];
+  const bool fmHalf = s.fastmShift == 2 && m >= 32 && m % fmBm >= fmBm / 2;
+  const bool fm = s.tgemmM[0] && !small && !swiglu && ((m >= s.fastmLo && m <= s.fastmHi) || fmHalf) && k % 512 == 0 && n % 4 == 0 &&
+                  (out.offset + outOff) % 8 == 0 &&
+                  (fmEpi ? (s.tgemmME[0][tb ? 1 : 0][epiBits] || (tb && epiBits == 0)) &&
+                               (tb && epiBits == 0 || (m >= s.fastmEpiLo && m <= s.fastmEpiHi)) &&
+                               (!e.bias || e.bias->offset % 8 == 0) && (!e.res || e.res->offset % 8 == 0)
+                         : (tb && epiBits == 0));
+  const bool use96 = !fm && !small && !swiglu && s.t96[tb ? 1 : 0] && s.tensorTile < 0 && n % 96 == 0 && n % 128 != 0;
+  const int t = fm && fmTile >= 0 ? fmTile : swiglu && s.tensorTileSw >= 0 ? s.tensorTileSw : tensorTile(s, m, n),
             bm = small64 ? 64 : small ? s.smallBm : use96 ? 64 : kTensorTileBm[t],
             bn = small64 ? s.small64Bn : small ? s.smallBn : use96 ? 96 : kTensorTileBn[t];
   const int tilesM = (m + bm - 1) / bm, tilesN = (n + bn - 1) / bn;
@@ -1222,6 +1503,7 @@ void encodeTensor(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t
   const int swz = tilesM <= 3 ? (s.swzFew && tilesM > 1 ? (tilesM == 2 ? 1 : 2) : 0) : (s.tensorSwz >= 0 ? s.tensorSwz : 1);
   OptGemmParams p{m, n, k, k, tb ? k : (swiglu ? 2 * n : n), n, n, tilesN, tilesM, swz, 0,
                   e.bias ? 1u : 0u, e.gelu ? 1u : 0u, e.res ? 1u : 0u, e.clamp ? 1u : 0u, e.lim};
+  p.shiftM = fm && (s.fastmShift == 1 ? m >= 32 : fmHalf) && inRows(s.fastmShiftRows, m) ? 1u : 0u;  // f16.tensor_fastm_shift (naxm reads it; SM = 32 on every tile)
   g.beginDispatch();
   g.bind(0, static_cast<MTL::Buffer*>(a.mtlBuffer), a.offset + aOff);
   g.bind(1, static_cast<MTL::Buffer*>(b.mtlBuffer), b.offset);
@@ -1243,11 +1525,20 @@ void encodeTensor(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t
                                             (out.offset + outOff) % 8 == 0
                                         ? s.tgemmF[t]
                                         : nullptr;
+  // f16.tensor_fastm: the same specialization for any M (edge row tile guarded), when only m % bm rules tensor_fast out
+  if (!fast && fm && n % bn == 0) {
+    fmTwin = tb && epiBits == 0 ? s.tgemmM[t] : s.tgemmME[t][tb ? 1 : 0][epiBits];
+    if (fmTwin) fast = fmTwin;
+  }
   MTL::ComputePipelineState* pso = smallK64 ? (swiglu ? s.tswsmallK64 : s.tsmallK64)
                                    : smallKs ? (swiglu ? s.tswsmallKs : s.tsmallKs)
                                    : small64 ? (swiglu ? s.tswsmall64[tb ? 1 : 0] : s.tsmall64[tb ? 1 : 0])
                                    : small ? (swiglu ? s.tswsmall[tb ? 1 : 0] : s.tsmall[tb ? 1 : 0])
-                                   : fast ? fast : use96 ? s.t96[tb ? 1 : 0] : swiglu ? s.tswiglu[t][tb ? 1 : 0] : s.tgemm[t][tb ? 1 : 0];
+                                   : fast ? fast : use96 ? s.t96[tb ? 1 : 0] : swiglu ? s.tswiglu[t][tb ? 1 : 0]
+                                   : (tb && s.tgemmV4[t] && n % 4 == 0 && k % 4 == 0 && (s.tensorV4MaxK == 0 || k <= s.tensorV4MaxK) && (a.offset + aOff) % 8 == 0 &&
+                                      (out.offset + outOff) % 8 == 0 && b.offset % 8 == 0)
+                                       ? s.tgemmV4[t]
+                                       : s.tgemm[t][tb ? 1 : 0];
   g.dispatchThreadgroups(pso, gx, gy, 1, smallKs ? u32(32 * s.smallKs) : small64 ? 32u : small ? u32(s.smallThreads)
                          : use96 ? 192u : u32(kTensorTileThreads[t]), 1, 1);
   g.addWork((swiglu ? 4.0 : 2.0) * m * n * k);
@@ -1317,6 +1608,20 @@ void encodeSteel(GpuContext& g, const OptGemmPsos& s, const BufRef& a, uint64_t 
                  const Epi& e, const BufRef& out, uint64_t outOff, int m, int n, int k) {
   if (tb && s.mps && m >= s.mpsMinRows && !e.bias && !e.gelu && !e.clamp) {  // f16.mps_gemm_min_rows (I4.60d)
     encodeMpsF16GemmNt(g, s.mps.get(), a, aOff, b, e.res, out, outOff, m, n, k);
+    return;
+  }
+  if (s.mpsEpi && (s.mpsEpiAll || e.res) && m >= s.mpsMinRows && k >= s.mpsEpiMinK && e.bias && n % 4 == 0 && e.bias->offset % 8 == 0 &&
+      (out.offset + outOff) % 8 == 0) {  // f16.mps_gemm_epi: MPS (res + x w (^T)), then bias + act in place
+    encodeMpsF16GemmNt(g, s.mps.get(), a, aOff, b, e.res, out, outOff, m, n, k, tb);
+    struct {
+      uint32_t n4, cols4, mode;
+      float lim;
+    } p{u32(int64_t(m) * n / 4), u32(n / 4), e.clamp ? 1u : e.gelu ? 2u : 0u, e.lim};
+    g.beginDispatch();
+    g.bind(0, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset + outOff);
+    g.bind(1, static_cast<MTL::Buffer*>(e.bias->mtlBuffer), e.bias->offset);
+    g.bindParams(2, &p, sizeof p);
+    g.dispatch(s.mpsEpi, p.n4, 1, 1, 256, 1, 1);
     return;
   }
   if (s.tensor) return encodeTensor(g, s, a, aOff, b, tb, e, false, out, outOff, m, n, k);
@@ -1462,11 +1767,15 @@ void encodeGemv(GpuContext& g, const OptGemmPsos& s, const BufRef& x, const BufR
 
 // gemm*_opt: ptrs x, w, [b], [res], out. ints x(M, K), w(K, Nw), [b(N)], [res(M, N)], out(M, N); floats [lim].
 // SwiGLU: Nw = 2N.
-template <bool Bias, bool Gelu, bool Res, bool Clamp, bool Swiglu>
+// Nk (2026-12-11, *_nk_opt encoder ops): w f16[N, K] (HF Linear's layout; ints x(M, K), w(N, K)) through the same
+// GEMM paths with the transposed-B flag: on the A20 the NN matmul2d ([K, N] B) ran 5-15 % slower than NT at the
+// encoder's big M (gnt / gnn race, 3902 rows 25.7 vs 29.5 ms). M = 1 takes the GEMM path too (the encoder has no GEMV).
+template <bool Bias, bool Gelu, bool Res, bool Clamp, bool Swiglu, bool Nk = false>
 void runOptGemm(ExecCtx& ctx, const KernelArgs& a) {
+  static_assert(!(Nk && Swiglu), "no [N, K] SwiGLU here (rmsnorm_gemm_swiglu_nk_opt)");
   GpuContext& g = *ctx.gpu;
   const auto& s = *static_cast<const OptGemmPsos*>(a.state);
-  const int64_t m = a.ints[0], k = a.ints[1], nw = a.ints[3], n = Swiglu ? nw / 2 : nw;
+  const int64_t m = a.ints[0], k = a.ints[1], nw = Nk ? a.ints[2] : a.ints[3], n = Swiglu ? nw / 2 : nw;
   if (m == 0 || n == 0) return;
   constexpr uint32_t bi = 2, ri = 2 + (Bias ? 1 : 0), oi = ri + (Res ? 1 : 0);
   Epi e;
@@ -1475,9 +1784,9 @@ void runOptGemm(ExecCtx& ctx, const KernelArgs& a) {
   e.gelu = Gelu;
   e.clamp = Clamp;
   e.lim = Clamp ? static_cast<float>(a.floats[0]) : 0.f;
-  if (m == 1) return encodeGemv(g, s, a.bufs[0], a.bufs[1], e, Swiglu, a.bufs[oi], u32(n), u32(k));
+  if (m == 1 && !Nk) return encodeGemv(g, s, a.bufs[0], a.bufs[1], e, Swiglu, a.bufs[oi], u32(n), u32(k));
   if (Swiglu) return encodeSteelSwiglu(g, s, a.bufs[0], a.bufs[1], a.bufs[oi], int(m), int(n), int(k));
-  encodeSteel(g, s, a.bufs[0], 0, a.bufs[1], false, e, a.bufs[oi], 0, int(m), int(n), int(k));
+  encodeSteel(g, s, a.bufs[0], 0, a.bufs[1], Nk, e, a.bufs[oi], 0, int(m), int(n), int(k));
 }
 
 // ---- layernorm_gemm_bias[_gelu]_opt: ptrs x, g, b, w, bias, out, ws. ints x(M, K), g(K), b(K), w(K, N), bias(N),
@@ -1534,11 +1843,13 @@ MTL::ComputePipelineState* lnGemmPick(const LnGemmPsos& s, int m, int n, int k, 
   return nullptr;
 }
 
-template <bool Gelu>
+// Nk: w f16[N, K] (ints x(M, K), g(K), b(K), w(N, K)): the standalone LayerNorm + the transposed-B GEMM (the fused
+// LN-in-A-load kernels are [K, N] only and lost to the two dispatches anyway, 2026-12-09).
+template <bool Gelu, bool Nk = false>
 void runLnGemm(ExecCtx& ctx, const KernelArgs& a) {
   GpuContext& g = *ctx.gpu;
   const auto& s = *static_cast<const LnGemmPsos*>(a.state);
-  const int64_t m = a.ints[0], k = a.ints[1], n = a.ints[5];
+  const int64_t m = a.ints[0], k = a.ints[1], n = Nk ? a.ints[4] : a.ints[5];
   if (m == 0 || n == 0) return;
   const float eps = static_cast<float>(a.floats[0]);
   const BufRef &x = a.bufs[0], &gam = a.bufs[1], &bet = a.bufs[2], &w = a.bufs[3], &bias = a.bufs[4], &out = a.bufs[5],
@@ -1547,7 +1858,7 @@ void runLnGemm(ExecCtx& ctx, const KernelArgs& a) {
   e.bias = &bias;
   e.gelu = Gelu;
   SteelTile tl{};
-  MTL::ComputePipelineState* pso = lnGemmPick(s, int(m), int(n), int(k), &tl);
+  MTL::ComputePipelineState* pso = Nk ? nullptr : lnGemmPick(s, int(m), int(n), int(k), &tl);
   for (const BufRef* r : {&x, &gam, &bet, &w}) pso = r->offset % 8 == 0 ? pso : nullptr;
   if (pso) {
     OptGemmParams p{int(m), int(n), int(k), int(k), int(n), int(n), int(n), (int(n) + tl.bn - 1) / tl.bn,
@@ -1583,8 +1894,8 @@ void runLnGemm(ExecCtx& ctx, const KernelArgs& a) {
                            std::min<uint32_t>(256, std::max<uint32_t>(32, (np.cols / 16 + 31) / 32 * 32)), 1, 1);
   else
     g.dispatchThreadgroups(s.ln.basic, np.rows, 1, 1, normThreads(np.cols), 1, 1);
-  if (m == 1) return encodeGemv(g, s.gemm, ws, w, e, false, out, u32(n), u32(k));
-  encodeSteel(g, s.gemm, ws, 0, w, false, e, out, 0, int(m), int(n), int(k));
+  if (m == 1 && !Nk) return encodeGemv(g, s.gemm, ws, w, e, false, out, u32(n), u32(k));
+  encodeSteel(g, s.gemm, ws, 0, w, Nk, e, out, 0, int(m), int(n), int(k));
 }
 
 // rmsnorm_gemm[_swiglu]_opt: ptrs x, g, w, out, ws. ints x(M, K), g(K), w(K, Nw), out(M, N), ws(M, K); floats eps.
@@ -1665,6 +1976,15 @@ void runRmsGemm(ExecCtx& ctx, const KernelArgs& a) {
 struct NkPsos {
   OptGemmPsos gemm;
   MTL::ComputePipelineState* rms = nullptr;  // rmsnorm into ws (M > 1)
+  // f16.rms_gemm_epi = "<lo>-<hi>" rows (2026-12-11): rstd per row (lk_f16_rstd) + lk_f16t_rmsgemm_nax (gamma on the A
+  // loads, rstd on the output rows): no normalized [M, K] workspace. Non-SwiGLU, regular tensor tiles only.
+  MTL::ComputePipelineState* rstd = nullptr;
+  MTL::ComputePipelineState* rmsGemm[kTensorTiles] = {};
+  MTL::ComputePipelineState* rmsGemmS[kTensorTiles] = {};  // f16.rms_gemm_epi_spec (N % BN, K % 512 == 0)
+  int rmsTile = -1;  // f16.rms_gemm_epi_tile
+  bool rmsSpecAll = false;  // f16.rms_gemm_epi_spec 1
+  std::vector<std::pair<int, int>> rmsShiftRows;  // f16.rms_gemm_shift "lo-hi; ...": spec twin + shifted edge tile there only
+  int rmsEpiLo = 0, rmsEpiHi = -1;
   MTL::ComputePipelineState* gemv[2] = {};   // [swiglu]
   MTL::ComputePipelineState* rmsGemv[2] = {};
   uint32_t sg = 4, r = 2;        // plain GEMV shape (f16.gemv_nk)
@@ -1749,6 +2069,44 @@ Status prepareNk(PrepareCtx& pc, const Op&, void** state) {
     else if (!(s->rmsGemvFb[sw] = pc.gpu->pipeline("lk_f16o_rms_gemv_nk_16x4" + suf))) st = Status::error("missing lk_f16o_rms_gemv_nk_16x4");
   }
   if (st.isOk() && !(s->rms = pc.gpu->pipeline("lk_f16_rmsnorm"))) st = Status::error("missing lk_f16_rmsnorm");
+  if (st.isOk()) {
+    const std::string re = kernelSetting(pc, "f16.rms_gemm_epi", "");
+    // NAX lane layout: Apple10+ only (elsewhere the option is ignored: the workspace path runs)
+    if (!re.empty() && re != "0" && pc.gpu->device()->supportsFamily(MTL::GPUFamilyApple10)) {
+      const size_t d = re.find('-');
+      if (d == std::string::npos) st = Status::error("f16.rms_gemm_epi: <lo>-<hi> rows, got " + re);
+      else {
+        s->rmsEpiLo = std::atoi(re.c_str());
+        s->rmsEpiHi = std::atoi(re.c_str() + d + 1);
+        if (!(s->rstd = pc.gpu->pipeline("lk_f16_rstd"))) st = Status::error("missing lk_f16_rstd");
+        s->rmsSpecAll = kernelSetting(pc, "f16.rms_gemm_epi_spec", "0") == "1";
+        {
+          const std::string e = kernelSetting(pc, "f16.rms_gemm_shift", "");
+          size_t p0 = 0;
+          while (!e.empty() && p0 < e.size()) {
+            size_t p1 = e.find(';', p0);
+            if (p1 == std::string::npos) p1 = e.size();
+            const std::string item = e.substr(p0, p1 - p0);
+            const auto dd = item.find('-');
+            if (dd == std::string::npos) {
+              st = Status::error("f16.rms_gemm_shift: lo-hi; lo-hi, got " + e);
+              break;
+            }
+            s->rmsShiftRows.push_back({std::atoi(item.c_str()), std::atoi(item.c_str() + dd + 1)});
+            p0 = p1 + 1;
+          }
+        }
+        for (int t = 0; st.isOk() && t < kTensorTiles; ++t) {
+          const std::string fn = "lk_f16t_rmsgemm_nax_" + std::to_string(kTensorTileBm[t]) + "x" + std::to_string(kTensorTileBn[t]);
+          if (!(s->rmsGemm[t] = pc.gpu->pipeline(fn))) st = Status::error("missing " + fn);
+          if (st.isOk() && (s->rmsSpecAll || !s->rmsShiftRows.empty()) && !(s->rmsGemmS[t] = pc.gpu->pipeline(fn + "_s")))
+            st = Status::error("missing " + fn + "_s");
+          if (kernelSetting(pc, "f16.rms_gemm_epi_tile", "") == std::to_string(kTensorTileBm[t]) + "x" + std::to_string(kTensorTileBn[t]))
+            s->rmsTile = t;
+        }
+      }
+    }
+  }
   // up to 48 rows (2026-12-01, L8.22: the iPhone multiturn prefill of 48 new tokens; RT 3-6 keep all rows in one
   // block, so each weight row is read once instead of once per 16-row block)
   s->frMax = std::min(48, int(std::strtol(kernelSetting(pc, "f16.gemm_few_max_rows", "0").c_str(), nullptr, 10)));
@@ -1960,6 +2318,34 @@ void runRmsGemmNk(ExecCtx& ctx, const KernelArgs& a) {
   if (m == 1 && k <= kRmsGemvMaxK && s.fusedRms)
     return encodeGemvNk(g, s, true, Swiglu, x, &gam, w, out, nullptr, u32(n), u32(k), eps);
   NormParams np{u32(m), u32(k), eps};
+  if (!Swiglu && s.rstd && m >= s.rmsEpiLo && m <= s.rmsEpiHi && s.gemm.tensor && k % 32 == 0 && n % 4 == 0 &&
+      x.offset % 8 == 0 && gam.offset % 8 == 0 && w.offset % 8 == 0 && out.offset % 8 == 0 && ws.offset % 4 == 0) {
+    const int t = s.rmsTile >= 0 ? s.rmsTile : tensorTile(s.gemm, int(m), int(n)), bm = kTensorTileBm[t], bn = kTensorTileBn[t];
+    const int tilesM = int((m + bm - 1) / bm), tilesN = int((n + bn - 1) / bn);
+    const int swz = tilesM <= 3 ? 0 : (s.gemm.tensorSwz >= 0 ? s.gemm.tensorSwz : 1);
+    OptGemmParams p{int(m), int(n), int(k), int(k), int(k), int(n), int(n), tilesN, tilesM, swz, 0, 0u, 0u, 0u, 0u, 0.f};
+    // 2026-12-11 (specialize, never regress): the spec twin with the shifted edge tile only on f16.rms_gemm_shift's rows
+    const bool rshift = !s.rmsShiftRows.empty() && inRows(s.rmsShiftRows, int(m));
+    MTL::ComputePipelineState* rpso =
+        s.rmsGemmS[t] && n % bn == 0 && k % 512 == 0 && (s.rmsSpecAll || rshift) ? s.rmsGemmS[t] : s.rmsGemm[t];
+    p.shiftM = rpso == s.rmsGemmS[t] && rshift ? 1u : 0u;
+    g.beginDispatch();
+    g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
+    g.bind(1, static_cast<MTL::Buffer*>(ws.mtlBuffer), ws.offset);
+    g.bindParams(2, &np, sizeof np);
+    g.dispatchThreadgroups(s.rstd, np.rows, 1, 1, normThreads(np.cols), 1, 1);
+    g.beginDispatch();  // reads rstd: barrier by default
+    g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
+    g.bind(1, static_cast<MTL::Buffer*>(w.mtlBuffer), w.offset);
+    g.bind(2, static_cast<MTL::Buffer*>(gam.mtlBuffer), gam.offset);
+    g.bind(3, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset);
+    g.bind(4, static_cast<MTL::Buffer*>(ws.mtlBuffer), ws.offset);
+    g.bindParams(5, &p, sizeof p);
+    g.dispatchThreadgroups(rpso, u32(tilesN) << swz, u32((tilesM + (1 << swz) - 1) >> swz), 1,
+                           u32(kTensorTileThreads[t]), 1, 1);
+    g.addWork(2.0 * m * n * k);
+    return;
+  }
   g.beginDispatch();
   g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
   g.bind(1, static_cast<MTL::Buffer*>(gam.mtlBuffer), gam.offset);
@@ -3815,7 +4201,7 @@ void runCertQ6h(ExecCtx& ctx, const KernelArgs& a) {
 
 // qknorm_rope_kv_opt: ptrs qkv, qg, kg, pos, kc, vc, out. ints qkv(T, C), qg(128), kg(128), pos(1), kc(P, W),
 // vc(P, W), out(T, Cq); floats eps, theta.
-void runOptQkr(ExecCtx& ctx, const KernelArgs& a) {
+void runOptQkrPad(ExecCtx& ctx, const KernelArgs& a, uint32_t pad) {
   const int64_t t = a.ints[0], c = a.ints[1], cap = a.ints[5], w = a.ints[6], pos = readI64(a, 3);
   if (pos < 0 || pos + t > cap) {
     ctx.error = "qknorm_rope_kv_opt_f16_gpu: pos + T exceeds the cache";
@@ -3827,7 +4213,8 @@ void runOptQkr(ExecCtx& ctx, const KernelArgs& a) {
     uint32_t t, qHeads, kvHeads, cap;
     float eps, twoPiHi, twoPiLo;
     float invFreq[64];
-  } p{u32(t), u32((c - 2 * w) / 128), u32(w / 128), u32(cap), static_cast<float>(a.floats[0]), 0.f, 0.f, {}};
+    uint32_t pad;
+  } p{u32(t), u32((c - 2 * w) / 128), u32(w / 128), u32(cap), static_cast<float>(a.floats[0]), 0.f, 0.f, {}, pad};
   const double theta = a.floats[1], twoPi = 2.0 * M_PI;
   p.twoPiHi = static_cast<float>(twoPi);
   p.twoPiLo = static_cast<float>(twoPi - double(p.twoPiHi));
@@ -3835,8 +4222,9 @@ void runOptQkr(ExecCtx& ctx, const KernelArgs& a) {
   g.beginDispatch();
   for (uint32_t i = 0; i < 7; ++i) bindArg(g, i, a, i);
   g.bindParams(7, &p, sizeof p);
-  g.dispatchThreadgroups(psoOf(a), p.t, 1, 1, 256, 1, 1);
+  g.dispatchThreadgroups(psoOf(a), p.t + pad, 1, 1, 256, 1, 1);
 }
+void runOptQkr(ExecCtx& ctx, const KernelArgs& a) { runOptQkrPad(ctx, a, 0); }
 
 // rope_kv_opt (Llama 3): ptrs qkv, inv_freq, pos, kc, vc, out. ints qkv(T, C), inv_freq(H2), pos(1), kc(P, W),
 // vc(P, W), out(T, Cq). head_dim = 2 * H2 (64 or 128).
@@ -3888,6 +4276,7 @@ struct WindowPsos {
   MTL::ComputePipelineState* hd64;
   MTL::ComputePipelineState* hd128;
   MTL::ComputePipelineState* tensor[2] = {};  // Apple10+: tensor-op window attention (f16.attn_tensor)
+  uint32_t tensorMaxSg = 16;  // f16.attn_window_sg (2026-12-10): simdgroups (16 query rows each) per threadgroup, max
 };
 Status prepareOptWindow(PrepareCtx& pc, const Op&, void** state) {
   auto* s = new WindowPsos{pc.gpu->pipeline("lk_f16o_attn_window_hd64"), pc.gpu->pipeline("lk_f16o_attn_window_hd128")};
@@ -3896,9 +4285,21 @@ Status prepareOptWindow(PrepareCtx& pc, const Op&, void** state) {
     return Status::error("missing GPU kernel function lk_f16o_attn_window_hd*");
   }
   if (kernelSetting(pc, "f16.attn_tensor_window", "1") == "1" && pc.gpu->device()->supportsFamily(MTL::GPUFamilyApple10)) {
-    s->tensor[0] = pc.gpu->pipeline("lk_f16t_attn_window_nax_hd64");
-    s->tensor[1] = pc.gpu->pipeline("lk_f16t_attn_window_nax_hd128");
+    // f16.attn_window_variant (2026-12-11): V bits of lk_f16t_attn_window_nax (16 unguarded vector loads, 8 relaxed,
+    // 32 half4 stores, 64 lazy rescale, 128 pointer advance, 256 two-phase window <= 128 keys; built: 16 / 24 / 48 / 56 /
+    // 80 / 208 / 240 / 272 / 304 / 312); empty = the guarded baseline
+    const std::string wv = kernelSetting(pc, "f16.attn_window_variant", "");
+    const std::string pre = wv.empty() ? "lk_f16t_attn_window_nax_hd" : "lk_f16t_attn_window_nax_v" + wv + "_hd";
+    s->tensor[0] = pc.gpu->pipeline(pre + "64");
+    s->tensor[1] = pc.gpu->pipeline(pre + "128");
+    if (!s->tensor[0] || !s->tensor[1]) {
+      delete s;
+      return Status::error("missing GPU kernel function " + pre + "*");
+    }
   }
+  // 2026-12-10 (S10 iPhone qwattn 103 / 208 1.18-1.27x): one 104-row window = 16 TGs of 7 sg (latency-bound); MLX's
+  // NAX attention runs 64-row query blocks (4 sg) -> 2x the threadgroups
+  s->tensorMaxSg = u32(std::clamp(std::atoi(kernelSetting(pc, "f16.attn_window_sg", "16").c_str()), 1, 16));
   *state = s;
   return Status::ok();
 }
@@ -3911,7 +4312,7 @@ void runOptWindow(ExecCtx& ctx, const KernelArgs& a) {
   const auto* st = static_cast<const WindowPsos*>(a.state);
   const uint32_t hd = c / heads;
   if (MTL::ComputePipelineState* tp = st->tensor[hd == 64 ? 0 : 1]) {  // 16 query rows per simdgroup
-    const uint32_t nsg = std::max<uint32_t>(1, std::min<uint32_t>(16, (std::min(window, s) + 15) / 16));
+    const uint32_t nsg = std::max<uint32_t>(1, std::min<uint32_t>(st->tensorMaxSg, (std::min(window, s) + 15) / 16));
     const uint32_t qblocks = (std::min(window, s) + 16 * nsg - 1) / (16 * nsg), nwin = (s + window - 1) / window;
     struct {
       uint32_t s, heads, window, qblocks;
@@ -3945,6 +4346,7 @@ void runOptWindow(ExecCtx& ctx, const KernelArgs& a) {
 // attention_gqa_opt: ptrs q, kc, vc, pos, out. ints q(T, Cq), kc(P, W), vc(P, W), pos(1), out(T, Cq), kv_heads,
 // q_heads. T = 1: key-split decode (+ combine; partials in the op's scratch result); T > 1: flash.
 struct GqaState {
+  bool keysPadded = false;  // f16.attn_pad_keys: set by runAttnQkv for one call (K / V zeroed to the next 32 keys)
   MTL::ComputePipelineState* flash[2] = {};      // hd 64 / 128
   MTL::ComputePipelineState* decode[2][4] = {};  // [hd 64 / 128][G 1 .. 4] (G 3 / 4: the plain kernel only)
   // f16.attn_decode_tr (2026-12-07): the transpose-reduce decode kernel from trMinKeys keys on (0 = off)
@@ -3968,9 +4370,13 @@ struct GqaState {
   MTL::ComputePipelineState* pair[2] = {};         // T > 1: both q heads of a kv head per threadgroup (f16.attn_gqa_pair)
   MTL::ComputePipelineState* tensor[2] = {};       // T > 1: tensor-op flash attention (Apple10+; f16.attn_tensor)
   MTL::ComputePipelineState* tensorA[2] = {};      // its compile-time aligned twin (f16.attn_tensor_aligned, 2026-12-01)
+  // f16.attn_tensor_variant_unaligned (2026-12-10, S10 iPhone qlmattn): the variant for calls whose keys do NOT end on
+  // a 32-key block (no aligned twin there): iPhone hd 128, v1 beat v7's unaligned build by 4-16 % at 122-281 rows
+  MTL::ComputePipelineState* tensorU[2] = {};
   MTL::ComputePipelineState* tensor2[2] = {};  // f16.attn_tensor_gqa2: both q heads of a kv head per simdgroup (I4.60d)
   uint32_t tensorSg = 4;                            // simdgroups (16 query rows each) per threadgroup (f16.attn_tensor_sg)
   uint32_t tensorSgH[2] = {0, 0};                   // per head dim override (f16.attn_blk_sg for the hd-64 blk kernels)
+  uint32_t sgShortRows = 0, sgShort = 0;            // f16.attn_tensor_sg_short "R:N": t <= R -> N simdgroups
   // f16.attn_blk_small "a-b:sg" (2026-12-10, iPhone 48 @ 1199): hd-64 chunks of a..b rows skip the 4-head-packed kernel
   // and run the block-uniform kernel with sg simdgroups (more threadgroups on few-row chunks over long caches)
   uint32_t blkSmallLo = 1, blkSmallHi = 0, blkSmallSg = 1;
@@ -4310,6 +4716,11 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       // the compile-time aligned twin (variant 7 only): chosen per call when the key blocks fit the cache
       if (!kb64 && tv == "7" && kernelSetting(pc, "f16.attn_tensor_aligned", "1") == "1")
         s->tensorA[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v7a_hd" + std::string(hds[h]), true);
+      if (!kb64 && (tv == "2097159" || tv == "65543" || tv == "2055") && h == 1) {  // hd 128 experiments (2026-12-10): two-chain Q K^T / K prefetch / pipelined
+        s->tensor[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v" + tv + "_hd128");
+        if (kernelSetting(pc, "f16.attn_tensor_aligned", "1") == "1")
+          s->tensorA[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v" + tv + "a_hd128", true);
+      }
       if (!kb64 && (tv == "65543" || tv == "66567" || tv == "131591" || tv == "1047" || tv == "262151" || tv == "524295" || tv == "786439") && h == 0) {  // K register prefetch (+ head-major 66567), 2026-12-08
         s->tensor[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v" + tv + "_hd64");
         if (kernelSetting(pc, "f16.attn_tensor_aligned", "1") == "1")
@@ -4323,7 +4734,12 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       }
       if (!kb64 && tv == "b64" && h == 0)  // 64-key block-uniform kernel (2026-12-09); no aligned twin (the host's
         s->tensor[h] = pc.gpu->pipeline("lk_f16t_attn_b64_nax_hd64");  // (pos + t) % 32 rule does not cover 64-key blocks)
-      if (!kb64 && (tv.rfind("blk", 0) == 0 || tv == "b64") && h != 0) {  // the block-uniform kernels are hd 64 only: other head dims keep v7
+      if (!kb64 && tv == "blkpqf" && h == 1) {  // blkpqf at hd 128 (2026-12-10, Qwen3-ASR LM on the iPhone)
+        s->tensor[h] = pc.gpu->pipeline("lk_f16t_attn_blk_nax_pqf_hd128");
+        if (kernelSetting(pc, "f16.attn_tensor_aligned", "1") == "1")
+          s->tensorA[h] = pc.gpu->pipeline("lk_f16t_attn_blk_nax_pqfa_hd128", true);
+      } else
+      if (!kb64 && (tv.rfind("blk", 0) == 0 || tv == "b64") && h != 0) {  // the other block-uniform kernels are hd 64 only: other head dims keep v7
         s->tensor[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v7_hd" + std::string(hds[h]));
         if (kernelSetting(pc, "f16.attn_tensor_aligned", "1") == "1")
           s->tensorA[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v7a_hd" + std::string(hds[h]), true);
@@ -4336,6 +4752,12 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
       if (!kb64 && tv == "1031" && h == 0 && kernelSetting(pc, "f16.attn_tensor_aligned", "1") == "1")
         s->tensorA[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v1031a_hd64", true);  // head-major + aligned (timing)
     }
+  if (std::string u = kernelSetting(pc, "f16.attn_tensor_variant_unaligned", ""); !u.empty() && s->tensor[0]) {
+    if (u.size() != 1 || u[0] < '1' || u[0] > '7') return Status::error("f16.attn_tensor_variant_unaligned: 1..7");
+    for (int h = 0; h < 2; ++h)
+      if (!(s->tensorU[h] = pc.gpu->pipeline("lk_f16t_attn_gqa_nax_v" + u + "_hd" + std::string(hds[h]))))
+        return Status::error("missing lk_f16t_attn_gqa_nax_v" + u + "_hd*");
+  }
   if (std::string v = kernelSetting(pc, "f16.attn_xpack_max_t"); !v.empty() && v != "0" &&
       pc.gpu->device()->supportsFamily(MTL::GPUFamilyApple10)) {
     s->xpackMaxT = u32(std::strtoul(v.c_str(), nullptr, 10));
@@ -4369,6 +4791,13 @@ Status prepareOptGqa(PrepareCtx& pc, const Op&, void** state) {
   // f16.attn_blk_sg (2026-12-09): simdgroups per threadgroup for the hd-64 block-uniform kernels (f16.attn_tensor_variant
   // blk*); 4 beat 8 at 2048 @ 2048 / 4096 / 6144 on the iPhone. Other head dims keep f16.attn_tensor_sg (v7).
   for (int h = 0; h < 2; ++h) s->tensorSgH[h] = s->tensorSg;
+  // f16.attn_tensor_sg_short = "R:N" (2026-12-11, iPhone qlmattn 98-165 rows: sg 8 = one 128-row threadgroup per head =
+  // 16 threadgroups; sg 4 (MLX's bq 64 tile) -7..-13 %, sg 8 stays best at >= 281): calls with t <= R use N simdgroups
+  if (std::string v = kernelSetting(pc, "f16.attn_tensor_sg_short", ""); !v.empty()) {
+    const size_t c = v.find(':');
+    const long r = std::strtol(v.c_str(), nullptr, 10), n = c == std::string::npos ? 0 : std::strtol(v.c_str() + c + 1, nullptr, 10);
+    if (r > 0 && (n == 1 || n == 2 || n == 4 || n == 8)) s->sgShortRows = uint32_t(r), s->sgShort = uint32_t(n);
+  }
   if (kernelSetting(pc, "f16.attn_tensor_variant", "7").rfind("blk", 0) == 0) {
     const long n = std::strtol(kernelSetting(pc, "f16.attn_blk_sg", "4").c_str(), nullptr, 10);
     if (n == 1 || n == 2 || n == 4 || n == 8) s->tensorSgH[0] = uint32_t(n);
@@ -4551,10 +4980,13 @@ void runOptGqa(ExecCtx& ctx, const KernelArgs& a) {
         ctx.error = "f16.attn_tensor_xpack: q_heads % 4 / attn_tensor_sg >= 4 required";
         return;
       }
-      const uint32_t sgh = blkSmall ? s->blkSmallSg : xp == 1 ? s->tensorSgH[hi] : s->tensorSg;
+      const uint32_t sgh = blkSmall ? s->blkSmallSg
+                           : xp == 1 ? (s->sgShort && u32(t) <= s->sgShortRows ? s->sgShort : s->tensorSgH[hi])
+                                     : s->tensorSg;
       const uint32_t rows = 16 * sgh / xp;  // query rows per threadgroup per head
-      g.dispatchThreadgroups(s->tensorA[hi] && (pos + t) % 32 == 0 ? s->tensorA[hi] : s->tensor[hi], (u32(t) + rows - 1) / rows,
-                             qHeads / xp, 1, 32 * sgh, 1, 1);
+      const bool aligned = (pos + t) % 32 == 0 || s->keysPadded;
+      g.dispatchThreadgroups(s->tensorA[hi] && aligned ? s->tensorA[hi] : !aligned && s->tensorU[hi] && xp == 1 && !blkSmall ? s->tensorU[hi] : s->tensor[hi],
+                             (u32(t) + rows - 1) / rows, qHeads / xp, 1, 32 * sgh, 1, 1);
     }
     else if (s->usePair && (qHeads / kvHeads) % 2 == 0)  // 2 x nsg simdgroups: both q heads of a kv head
       g.dispatchThreadgroups(s->pair[hi], (u32(t) + rows - 1) / rows, qHeads / 2, 1, 2 * 32 * nsg, 1, 1);
@@ -4639,12 +5071,14 @@ struct AttnQkvState {
   void* gqa = nullptr;                            // GqaState (prepareOptGqa)
   MTL::ComputePipelineState* fused[2] = {};       // [G 1 / 2], hd 128
   bool fuse = true;                               // f16.attn_fuse_qkr (default 1)
+  bool padKeys = false;                           // f16.attn_pad_keys
 };
 Status prepareAttnQkv(PrepareCtx& pc, const Op& op, void** state) {
   auto* s = new AttnQkvState();
   s->qkr.pso = pc.gpu->pipeline("lk_f16o_qknorm_rope_kv");
   Status st = s->qkr.pso ? prepareOptGqa(pc, op, &s->gqa) : Status::error("missing lk_f16o_qknorm_rope_kv");
   s->fuse = kernelSetting(pc, "f16.attn_fuse_qkr", "1") != "0";
+  s->padKeys = kernelSetting(pc, "f16.attn_pad_keys", "0") == "1";
   for (int gi = 0; gi < 2 && st.isOk(); ++gi)
     if (!(s->fused[gi] = pc.gpu->pipeline("lk_f16o_attn_decode_qkr_hd128_g" + std::to_string(gi + 1))))
       st = Status::error("missing lk_f16o_attn_decode_qkr_hd128_g" + std::to_string(gi + 1));
@@ -4793,14 +5227,19 @@ void runAttnQkv(ExecCtx& ctx, const KernelArgs& a) {
     BufRef b1[7] = {a.bufs[0], a.bufs[1], a.bufs[2], a.bufs[3], a.bufs[4], a.bufs[5], a.bufs[7]};
     int64_t i1[11] = {t, c, a.ints[2], a.ints[3], a.ints[4], cap, w, a.ints[7], a.ints[8], a.ints[11], a.ints[12]};
     KernelArgs k1{p1, b1, i1, a.floats, &s.qkr, 7, 11};
-    runOptQkr(ctx, k1);
+    auto* gq = static_cast<GqaState*>(s.gqa);
+    const int64_t pe = readI64(a, 3) + t, pr = (pe + 31) / 32 * 32;  // f16.attn_pad_keys: keys to the block end
+    const uint32_t pad = s.padKeys && t > 1 && !gq->posFree && pe % 32 != 0 && pr <= cap ? u32(pr - pe) : 0u;
+    runOptQkrPad(ctx, k1, pad);
     if (ctx.error) return;
+    gq->keysPadded = pad > 0;
     void* p2[6] = {a.ptrs[7], a.ptrs[4], a.ptrs[5], a.ptrs[3], a.ptrs[6], a.ptrs[8]};
     BufRef b2[6] = {a.bufs[7], a.bufs[4], a.bufs[5], a.bufs[3], a.bufs[6], a.bufs[8]};
     int64_t i2[12] = {a.ints[11], a.ints[12], cap, w, a.ints[7], a.ints[8], a.ints[4], a.ints[9], a.ints[10], a.ints[13],
                       kvHeads, qHeads};
     KernelArgs k2{p2, b2, i2, a.floats, s.gqa, 6, 12};
     runOptGqa(ctx, k2);
+    gq->keysPadded = false;
     return;
   }
   const int64_t pos = readI64(a, 3);
@@ -4979,7 +5418,7 @@ constexpr char kLmHead[] = "lk_f16_lm_head_last";
 constexpr char kRmsNorm[] = "lk_f16_rmsnorm";
 constexpr char kRmsRow[] = "lk_f16o_rms_row";
 constexpr char kRope[] = "lk_f16_rope";
-constexpr char kEmbedding[] = "lk_f16_embedding";
+
 constexpr char kArgmax[] = "lk_argmax_f32";
 constexpr char kProbeRead[] = "lk_probe_read";
 constexpr char kProbeRows[] = "lk_probe_rows";
@@ -5032,8 +5471,8 @@ void registerGpuF16Kernels() {
   registerKernel({"add_f16_gpu", Device::Gpu, preparePso<kAdd>, runElt<2>, destroyPso});
   registerKernel({"add_clamp_f16_gpu", Device::Gpu, preparePso<kAddClamp>, runAddClamp, destroyPso});
   registerKernel({"silu_mul_f16_gpu", Device::Gpu, preparePso<kSiluMul>, runElt<2>, destroyPso});
-  registerKernel({"embedding_f16_gpu", Device::Gpu, preparePso<kEmbedding>, runEmbedding, destroyPso});
-  registerKernel({"embedding_dev_f16_gpu", Device::Gpu, preparePso<kEmbedding>, runEmbeddingDev, destroyPso});
+  registerKernel({"embedding_f16_gpu", Device::Gpu, prepareEmbedding, runEmbedding, destroyEmb});
+  registerKernel({"embedding_dev_f16_gpu", Device::Gpu, prepareEmbedding, runEmbeddingDev, destroyEmb});
   registerKernel({"argmax_f32_gpu", Device::Gpu, preparePso<kArgmax>, runArgmax, destroyPso});
   registerKernel({"probe_read_gpu", Device::Gpu, preparePso<kProbeRead>, runProbeRead, destroyPso});
   registerKernel({"probe_rows_gpu", Device::Gpu, preparePso<kProbeRows>, runProbeRows, destroyPso});
@@ -5058,6 +5497,16 @@ void registerGpuF16Kernels() {
                   runOptGemm<true, false, true, true, false>, destroyOptGemm});
   registerKernel({"gemm_swiglu_opt_f16_gpu", Device::Gpu, prepareOptGemm, runOptGemm<false, false, false, false, true>,
                   destroyOptGemm});
+  // [N, K] encoder ops (2026-12-11)
+  registerKernel({"gemm_bias_nk_opt_f16_gpu", Device::Gpu, prepareOptGemm,
+                  runOptGemm<true, false, false, false, false, true>, destroyOptGemm});
+  registerKernel({"gemm_bias_add_nk_opt_f16_gpu", Device::Gpu, prepareOptGemm,
+                  runOptGemm<true, false, true, false, false, true>, destroyOptGemm});
+  registerKernel({"gemm_bias_add_clamp_nk_opt_f16_gpu", Device::Gpu, prepareOptGemm,
+                  runOptGemm<true, false, true, true, false, true>, destroyOptGemm});
+  registerKernel({"layernorm_gemm_bias_nk_opt_f16_gpu", Device::Gpu, prepareLnGemm, runLnGemm<false, true>, destroyLnGemm});
+  registerKernel({"layernorm_gemm_bias_gelu_nk_opt_f16_gpu", Device::Gpu, prepareLnGemm, runLnGemm<true, true>,
+                  destroyLnGemm});
   registerKernel({"rmsnorm_gemm_opt_f16_gpu", Device::Gpu, prepareRmsGemm, runRmsGemm<false>, destroyRmsGemm});
   registerKernel({"rmsnorm_gemm_swiglu_opt_f16_gpu", Device::Gpu, prepareRmsGemm, runRmsGemm<true>, destroyRmsGemm});
   registerKernel({"gemm_add_nk_opt_f16_gpu", Device::Gpu, prepareNk, runGemmAddNk, destroyNk});

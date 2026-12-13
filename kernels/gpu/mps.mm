@@ -119,10 +119,11 @@ void* mpsF16GemmCreate(GpuContext& g) {
 void mpsF16GemmDestroy(void* s) { delete static_cast<MpsF16Gemm*>(s); }
 
 void encodeMpsF16GemmNt(GpuContext& g, void* state, const BufRef& a, uint64_t aOff, const BufRef& w, const BufRef* res,
-                        const BufRef& out, uint64_t outOff, int64_t m, int64_t n, int64_t k) {
+                        const BufRef& out, uint64_t outOff, int64_t m, int64_t n, int64_t k, bool wt) {
   auto* s = static_cast<MpsF16Gemm*>(state);
   MPSNDArray* A = ndarrayF16(a, aOff, m, k, false);
-  MPSNDArray* B = ndarrayF16(w, 0, n, k, true);  // physical [N, K], logical [K, N]
+  MPSNDArray* B = wt ? ndarrayF16(w, 0, n, k, true)    // physical [N, K], logical [K, N]
+                     : ndarrayF16(w, 0, k, n, false);  // [K, N] as stored
   MPSNDArray* D = ndarrayF16(out, outOff, m, n, false);
   MPSNDArray* C = res ? ndarrayF16(*res, 0, m, n, false) : nil;
   id<MTL4ComputeCommandEncoder> enc = (__bridge id<MTL4ComputeCommandEncoder>)(void*)g.beginDispatch();

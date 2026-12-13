@@ -367,3 +367,193 @@ The phone is a scarce resource (user's): only when granted; /tmp/lokinfer-phone-
   LM GEMMs. Read MLX's GEMM routing (matmul.cpp): thin NAX ks 4 at M <= 64, NAX split-K when K >= 3 max(M, N), regular
   NAX tiles BK 256 on 's' / 'c' devices. Ours: thin ks 2 on the encoder, BK 512 everywhere -> A/Bs queued (thin, attn
   simdgroups, encoder tiles, split-K) + BK 256 twins written (f16.tensor_bk), phone-tested after a deploy.
+
+### 2026-12-11 09:14-10:00 S10 iPhone L1: fast loop, LM GEMM tile, iPhone counters
+- Method change (user: "you work too slow", 2.6 cells/h overnight): no full sweeps; option A/Bs with iphone_tune.py
+  (rotated arms vs stored MLX rows: 20-60 s per run) -> rules -> race ONLY the losers (`LK_ONLY=<file>` in
+  bench/l1/run_iphone.py, 30 cells in 3-7 min). Phone queue kept full (chained scripts waiting on log lines).
+- Window attention 103 rows: two-phase short-window kernel (all 4 key blocks' scores first, one max, then PV;
+  LKT_WIN_V 272 / 304 / 312) x0.934 -> still 1.13 vs MLX. Kept as option, not flipped.
+- LM prefill attention <= 130 rows: 2 simdgroups (`f16.attn_tensor_sg_short 130:2`) x0.944-0.981 at 96-125 rows
+  (8 rotated rounds). Flips 88 / 120 / 122.
+- LM GEMMs (88-500 rows; 107 of 128 losers): 64x64 NAX tiles beat the picker's 64x128 by 2-4 % everywhere
+  (128x128 = MLX's phone config is x1.03-1.25 for ours), MPS mixed (down 226 x0.92, 122 / 442 x1.07-1.10).
+  New `f16.tensor_v4` (half4 fragment loads in the K loop + half4 full-tile epilogue with bias / residual; ours stored
+  8 scalars per fragment behind 4 runtime flags): with 64x64 qkv x0.948-0.968, o x0.953; down (K 3072) x1.01-1.03 ->
+  `f16.tensor_v4_max_k 2048`. Loser re-race part 01: 10 / 32 flipped (qkv 123-181, o 174, gateup 174).
+- Still losing after the rules: down 118-127 (1.14-1.29: rows <= 128 take the thin path; MLX takes split-K NAX for
+  K >= 3 max(M, N) -> tune queued), encoder o / proj1 at 26-32 rows (1.20-1.33, a flat ~0.45 ms per 8 calls = ~40
+  GB/s: launch-bound -> split-K tune queued), fc2 383 1.14.
+- Gotcha: iphone_tune's "est vs MLX" uses stored MLX rows; between sessions the phone's state moved it by up to
+  +-40 % (encoder qkv 1455 est 1.05 -> 1.46). Trust only arm ratios inside one run; confirm flips with a race.
+- Gotcha: a new runtime setting needs its entry in src/runtime/options.cpp or every test fails at compile
+  ("unknown runtime setting") -- 192 phone failures in 8 s, not a kernel bug.
+- iPhone GPU counters now work from the CLI (`prof-lokinfer trace -t limiters`, see docs/profiling.md): first reading
+  on the qkv 150 GEMM: buffer read limiter 64 %, ALU limiter 52 %, compute occupancy 13.6 %.
+
+### 2026-12-11 11:15 -- 12-min phone stall: MLX app left under LokiHost's bundle id
+
+- Symptom: after the user handed the phone back, `iphone_wait_nominal.py` looped (launch "succeeded", port 47800
+  refused). A `devicectl device capture screenshot` (no GUI needed) showed "MLX Swift Llama 3 baseline" in front:
+  a baseline run killed at the 10:00 pause never reached `ios_run_app.py`'s finally, so MlxLlama3.app stayed installed
+  under the shared bundle id `lariaus.lokinfer.testhost`.
+- Fix: reinstall `build/ios-xcode/Release-iphoneos/LokiHost.app` -> nominal in 5 s. `iphone_wait_nominal.py` now
+  reinstalls LokiHost after every failed launch attempt, so this heals itself.
+- Tip: phone stuck? `xcrun devicectl device capture screenshot --device <udid> --destination x.png` shows what runs.
+- Applied meanwhile (phone idle): BK 256 split-K twins (`f16.tensor_splitk_bk` = 256, MLX's split-K NAX K step for
+  K <= 4096); Mac splitk tests 256 passed; deploy 14 + phone test + LM down tune (g9) queued.
+
+### 2026-12-11 12:35 -- rules exhausted on LM qkv / o mid + down; split-K grid change from MLX's source
+
+- Batched loser race (j1): 28 / 68 flipped by the new rules (thin_rows / thin_rows_bigk, encoder split-K 64 rows); L1 ~695 / 777.
+- Rule options exhausted: swizzle 0 / 1 / 2, tile 64x128, v4 off flat (+-3 %) on qkv 146-200 and o 324-444; down 148-478:
+  split-K off / 4 / BK 256 flat, tile 64x128 3-6 % (not enough for 1.10-1.15x).
+- Research: MLX's split-K NAX (matmul.cpp in the phone app's mlx-swift checkout, steel_gemm_splitk_axpby_nax) dispatches
+  a 1D grid, partition-major, "to prevent driver/HW from using its own heuristic to exploit 2D locality"; partitions 2048
+  + 1024 for K 3072; Dtile.store of whole fragments. Ours: 2D grid (z = partition), scalar partial stores. Newer MLX
+  (issue ml-explore/mlx#3797) gates NAX split-K at M.N >= 2048^2, K >= 10240 -- not the phone build's rule.
+  Apple MPP guide (tech talk 111432): sweep tiles per shape, watch occupancy and edge quantization.
+- -> deploy 16: f16.tensor_splitk_grid1d (1D partition-major grid + float4 partial stores), tune on down queued.
+- kcompare: counters came back empty (0 rows) from both generated and hand templates in the k1 run although the hand
+  template recorded 31 at 09:47; the templates are equivalent (diffed) -> runtime cause; repro queued (k2).
+
+## 2026-12-11 13:51 LM down: tile combos lose, 4-way split-K helps
+
+- g15 tune (1D grid on, est vs our baseline): 64x128 / 128x128 tiles are worse on every down cell (+3 to +19 %).
+- 4 splits instead of 2: 312 rows 0.946, 244 0.978, 478 0.982, 444 flat. Set `f16.tensor_splitk *:4`.
+- The encoder keeps `*:2` through a new `encoder:` override: 4 splits cost 4 % on fc2 383.
+- In the LM, only down takes split-K above 128 rows (o has K = 2 * N exactly, which fails the K > 2 * max gate).
+- The re-race of the 80 losers (r10) runs with this rule.
+
+## 2026-12-11 14:05 kcompare down 312: counters still missing
+
+- Both traces recorded only one counter, "RT Unit Active", always 0. The comparison table came out empty and no verdict rule fired.
+- The plistlib template has the same counter and shader-profiler fields as the hand-saved one that recorded the 31 limiter
+  counters at 12:35, so the template is probably not the cause.
+- Differences that remain: kcompare attaches to LokiHost (`--attach`) and runs the binary in `tools/prof-lokinfer-rs/target`;
+  the working run used the `tools/prof-lokinfer` wrapper.
+- k4 (queued after r10) reruns the working command with the generated template, to isolate which one it is.
+- The MLX side's 3-minute run left the phone at "serious" heat; I stopped the wait for "nominal" after 8 minutes, since the
+  races check heat themselves.
+
+## 2026-12-11 14:25 LM qkv / o (K 2048, N 4096 / 2048) still lose 1.03-1.16 after r10
+
+- MLX on the phone: `MLXFast.rmsNorm` + `matmul` = a separate rms kernel + `steel_gemm_fused_nax` 128x128, bk 512, wm 4
+  wn 4, swizzle_log `tm <= 3 ? 0 : 1` (default arch branch of `steel_matmul_regular_axpby_nax`). Ours has the same
+  structure: `lk_f16_rmsnorm` into a workspace, then the tensor GEMM (64x64 rule). Tile / swizzle / v4 tunes were flat.
+- Read online: "Lazy Pre-Norm" (PyTorch, "Towards free normalization") and FlashNorm (arXiv 2407.09577). Gamma folds into
+  W; rstd scales the output rows in the epilogue. Here that saves only the M x K workspace write + read (~2 % at 226 rows), so it is not
+  enough on its own.
+- Next: kcompare qkv 226 (k5, after k4 shows whether the counters work through the wrapper) to see which limiter
+  separates us from MLX before changing the kernel.
+
+## 2026-12-11 14:30 iPhone counters never worked: correction
+
+- k4 reran the "working" 12:35 command with the generated template: 0 counter rows. The 12:35 log says "Trace file
+  already exists". Its data came from the 09:39 trace, whose toc says device = macOS. So no iPhone trace
+  has ever recorded the limiter counters; every one gets only "RT Unit Active" = 0.
+- Likely cause: the template stores the counter profile per GPU device id (`counterdeviceinternal` = the Mac GPU). The
+  fix needs one template saved in Instruments with the iPhone selected (GUI step). prof-lokinfer.md item 7 is corrected.
+- So no kcompare for now; the phone runs g16 instead: a wide tune of the LM qkv / o losers over the options not tried on them yet
+  (MPP matmul2d 64x64 / 128x128, BK 256, the specialized full-tile kernel, the volatile barrier, naxr).
+
+## 2026-12-11 14:50 iPhone counters: root cause found
+
+- Each GPU numbers its counter sets differently. On the A20, profile 1 = one ray-tracing counter and 3 = "Performance Limiters".
+  Our `+Metal GPU Counters` instrument added a second, dead instance.
+- Even with profile 3 alone, Instruments 27.2 records one counter id on the A20 (`RT Unit Active`). The A20 limiter counters
+  are not exposed through xctrace on this Xcode.
+- The route that should work: a GPU capture replayed with `gpudebug -d <iphone>` + `profile run` (per-dispatch cost +
+  counters). It needs Xcode running WITH the iPhone visible to its device browser: with Xcode opened hidden, `gpudebug
+  --list-devices` still shows the Mac only.
+- Tool fixed: template v4 = profile 3 without the extra instrument; kcompare errors on a counter-less trace. Docs:
+  prof-lokinfer.md items 6-7.
+
+## 2026-12-11 15:50 -- re-races exhausted, back to kernels (755 / 775)
+
+- r15 re-race of the 20 losers: +0. Every remaining loser is a real gap, not heat noise.
+- Option tunes on the encoder GEMM losers (g18: mpp, bk256, fast, vb, naxr, 64x128; g19: split-K 2 / 4 up to 4096 rows):
+  nothing flips 1455 fc2 / qkv / proj2 (best 1.007-1.07 vs MLX) or 383 fc2 (1.085-1.10). 1455 fc2 split-K 2 = 1.025.
+- MLX source read (matmul.cpp + steel/gemm/gemm_nax.h + nax.h): the phone ('p' arch) takes the default NAX tile 128x128,
+  BK 512, 4x4 simdgroups, swizzle 1 above 3 row blocks; the K loop loads A / B straight into registers each 32-deep step,
+  one `threadgroup_barrier(mem_none)` per BK, no prefetch, matmul2d(16, 32, 16) per simdgroup. Ours is the same loop,
+  yet our 128x128 loses to our 64x64 on the phone while MLX's 128x128 beats our 64x64 -> look at the launch (grid order /
+  swizzle) next (g21).
+- New kernel `lk_f16_rmsnorm_v4` (f16.rmsnorm_v4): MLX's rms shape (half4 reads, cols / 4 threads) for the workspace
+  rmsnorm of the LM qkv / gate-up GEMMs. Not bit-equal to lk_f16_rmsnorm: the x^2 sum order changes rstd by a float
+  ulp, which flips some half roundings of the normalized row (1-2 output ulps on 0.3-10 % of outputs); test bound +2 half
+  ulps of h per element. Tune on the 9 LM qkv losers = g20.
+
+## 2026-12-11 16:20 -- the 0.58 was a measurement fault; the count was inflated
+
+- Worst cell qkv 387 (1.72, the "min 0.58"): an isolation tune ran it at 6.48 ms (MLX 6.2, same kernels as 384 / 386),
+  while 388 ran 11.3 -> 8.0 ms in the same session. A transient GPU slowdown (+70 %, decaying over ~1 min) hits random
+  cases; 387's bad row was also taken with the phone "serious".
+- The scratch L1 counter accepted rows where one side ran "serious"; bench/l1/run_iphone.py's score never did. With the
+  same rule: 731 / 775 won (not 755), min 0.56 (gateup 134 1.80).
+- Race tool fix: transient guard. A losing pair whose side ran > 15 % above that side's best time in the earlier races
+  is marked "suspect" and re-raced once at the end of the run; suspect rows score only when the cell has no clean row.
+- rms_gemm_epi (FlashNorm-style rmsnorm deferred to the GEMM's output rows): phone-correct (192 passed) but x1.03-1.09
+  slower on 8 / 9 LM qkv shapes; faster only at 1167 rows (x0.94). The gamma multiply on every A fragment load costs
+  more than the workspace write / read it saves at these sizes (matches PyTorch's "gain disappears as K / N grow").
+
+## 2026-12-11 17:10 compile-time specialization for any M (tensor_fastm)
+
+- The specialized full-tile GEMM (tensor_fast: nested K loop, one barrier per BK, no edge checks) beat the general
+  kernel by 3-8 % but only ran when M % BM == 0. lk_f16t_gemm_naxm keeps that loop for every full row tile and runs
+  the guarded loop only in the last (edge) row tile -- MLX's align_M = false variant (gemm_nax.h).
+- Tune on 10 LM qkv losers: 64x128 tile at 387-515 rows x0.93-0.95; below 230 rows no gain (x0.98-1.05). Rule
+  f16.tensor_fastm_rows 380+ on 64x128. Race: our qkv times dropped on all 18 cells 382-515 (e.g. 515 8.29 -> 7.50 ms,
+  442 7.13 -> 6.95); 5 cells flipped, 4 near-ties flipped the other way because MLX ran faster than in its earlier rows.
+- Next: the same kernel with the epilogues (bias / residual / GELU / clamp) and [K, N] weights, for the encoder
+  (fc2 383 = the worst cell: MLX's x @ W^T with bias in the GEMM vs our [K, N] general kernel + split-K 2) and LM o.
+
+## 2026-12-11 evening: edge tiles, per-shape gates (756 -> 765 / 775)
+
+- Shifted edge tile (rows [M - 32, M), unguarded loop) + idle simdgroups that own no rows keep only the barriers (MLX
+  gemm_nax.h `has_output`): the shift alone lost on thin edges (8-30 rows); with the idle skip it wins there too: LM qkv
+  146-200 x0.89-0.95, LM o < 400 (epilogue GEMM) x0.90-0.94, LM down split-K x0.94-0.98, encoder 383 / 1455 x0.91-0.99,
+  rms+GEMM (qkv 1024+) x0.94-0.97.
+- Guard race caught 8 shapes slower under the broad shift rules (qkv 414-508, down 385-444, x1.03-1.10) -> per-shape row
+  gates (f16.tensor_fastm_shift_rows / f16.tensor_sk_shift_rows / f16.rms_gemm_shift / f16.tensor_fastm_tile_rows):
+  those rows keep the old code. Rule: specialize per shape, never regress.
+- Dead: embedding vec / group shape (noise), thin off at down 88 / 90 (noise), rms+GEMM 128x128 (x1.02), in-K-loop rstd
+  (FlashNorm-style sum of squares per loaded fragment: x1.05-1.09 slower, deleted).
+
+## 2026-12-12 -- L1 closed, L2 38 / 38
+
+L1 closed by the user at 765 / 775 won (min 0.94 / avg 1.33 / geomean 1.29 / max 3.57): "good enough". The two
+unraced MPS-off rules (LM 1024+ rows) were reverted so the shipped options match the recorded scorecard; they stay a
+lead (g58 tune: down x0.91-0.94, o x0.93-0.99, qkv 1459 unfused x0.95).
+
+L2 (forward passes, 38 shapes = the Mac list minus clip-20min) vs the fastest reference per shape: 38 / 38 won, min
+1.004 / avg 1.19 / geomean 1.16 / max 2.11. Encoder 1.44-2.11x (MLX Swift), prefill 1.03-1.21x, live tails
+1.02-1.15x, decode 1.004-1.04x vs llama.cpp Metal / MLX Swift (weight-read bound: every engine is close). Thinnest:
+decode at short context (s2 @51 1.004x), prefill s2 1.03x, the 44-row tail 1.02x. Rows: perf/l2/qwen3asr-iphone-l2.jsonl.
+
+## 2026-12-12 -- L3 re-recorded: 11 / 11 #1
+
+The E2E page rows dated from 12-08 / 09, before the 12-10 / 12-11 L1 kernel rules, so the cards were re-recorded with
+today's build. Session 2026-12-12T19-37-40: lokinfer, llamacpp, mlx-audio-swift, and transcribecpp, 2 rounds x 2
+repeats, 47 min, 44 rows. lokinfer is #1 on 11 / 11 cards for both TTFT (1.56 - 2.88x) and TPOT (1.15 - 1.20x).
+
+Short cards got faster than the old rows:
+
+| card | TTFT now | TTFT 12-08 / 09 |
+|---|---|---|
+| clip-2s | 43 ms | 68 ms |
+| clip-5s | 51 ms | 94 ms |
+| clip-30s | 175 ms | 192 ms |
+
+The long and context cards came out slower than their old rows: ctx-long 485 vs 407 ms, clip-5min 2333 vs 2014, and
+ctx-short 128 vs 112. The phone ran warm through the whole session: thermal state fair / serious, with 300 s
+cool-downs. This was not investigated (the user accepted L3).
+
+Two lessons:
+- The tuned iPhone runtime options ride in the exported package's .skel metadata. A kernel rule changed after the
+  last export does not reach the E2E run until the package is re-exported. bench/e2e/iphone_baselines.py now
+  re-exports Qwen before the lokinfer runs.
+- Core AI specializes its .aimodel on the phone (3.2 GB -> ~9 GB of scratch) and fills the disk without an error.
+  docs/big-models.md has the cleanup.
+
+All scorecards: docs/impl-notes/qwen3-asr-iphone-l1-scorecard.md (L1 + L2 + L3).

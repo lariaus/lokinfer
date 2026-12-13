@@ -222,11 +222,14 @@ def build_encoder(sd: dict, device: str = "cpu", variant: str = "basic", options
     O, c = _ops(device), _consts(sd, device)
     to_dev, to_cpu = _io(device)
     n = lk.Sym("n")
+    # model.enc_weights (runtime_options.json, model-level): "nk" = the [N, K] encoder GEMM weights (fold_enc_nk) and
+    # the *_nk_opt ops; "kn" (default) = the [K, N] ones. Only when the folded weights are loaded.
+    enc_nk = (variant == "opt" and (options or {}).get("model.enc_weights", "kn") == "nk" and "enc.0.qkv.wt" in sd)
 
     def fn(features, n_audio):
         A = lk.ops.dim_read(n_audio, 0, "A")
         if variant == "opt":
-            return to_cpu(_encoder_opt(O, c, to_dev(features), A))
+            return to_cpu(_encoder_opt(O, c, to_dev(features), A, enc_nk))
         x = O.audio_cnn(to_dev(features), c("enc.conv1.w"), c("enc.conv1.b"), c("enc.conv2.w"), c("enc.conv2.b"),
                         c("enc.conv3.w"), c("enc.conv3.b"), c("enc.conv_out.w"))
         h = O.add_pos_prefix(x, c("enc.pos"), A)
@@ -245,8 +248,9 @@ def build_encoder(sd: dict, device: str = "cpu", variant: str = "basic", options
         h = O.gelu_erf(O.gemm_bias(h, c("proj1.w"), c("proj1.b")))
         return to_cpu(O.gemm_bias(h, c("proj2.w"), c("proj2.b")))
 
+    rt = {k: v for k, v in options.items() if not k.startswith("model.")} if options is not None else None
     return lk.compile(fn, input_types=[lk.TensorType(lk.f32, [n, 128, 100]), lk.TensorType(lk.i64, [1])],
-                      options=graph_options(options, "encoder"))
+                      options=graph_options(rt, "encoder"))
 
 
 def build_generate(sd: dict, device: str = "cpu", variant: str = "basic", debug_layers: bool = False,
@@ -519,6 +523,32 @@ def fold_nk(out_dir: str = NK_DIR, base: str = WEIGHTS_DIR) -> str:
     return out_dir
 
 
+ENC_NK_DIR = os.path.expanduser("~/.cache/lokinfer/qwen3asr/weights_f16_enc_nk")
+
+
+def fold_enc_nk(out_dir: str = ENC_NK_DIR, base: str = WEIGHTS_DIR) -> str:
+    """The encoder + projector GEMM weights in [N, K] (2026-12-11, S10 iPhone: the transposed-B matmul is 5-15 %
+    faster than [K, N] on the A20 at the encoder's big M), written once like fold_nk: enc.<i>.{qkv, o, fc1, fc2}.wt,
+    proj1.wt, proj2.wt (the model.enc_weights = "nk" graph maps only these, never the [K, N] copies)."""
+    if os.path.exists(os.path.join(out_dir, "DONE")):
+        return out_dir
+    sd = load_weights(base)
+    os.makedirs(out_dir, exist_ok=True)
+
+    def save(name, a):
+        np.save(os.path.join(out_dir, name + ".npy"), np.ascontiguousarray(a, np.float16))
+
+    for i in range(ENC_LAYERS):
+        p = f"enc.{i}."
+        save(p + "qkv.wt", np.concatenate([sd[p + "q.w"].T, sd[p + "k.w"].T, sd[p + "v.w"].T], axis=0))
+        for n in ("o", "fc1", "fc2"):
+            save(p + n + ".wt", sd[p + n + ".w"].T)
+    save("proj1.wt", sd["proj1.w"].T)
+    save("proj2.wt", sd["proj2.w"].T)
+    open(os.path.join(out_dir, "DONE"), "w").close()
+    return out_dir
+
+
 W12_DIR = os.path.expanduser("~/.cache/lokinfer/qwen3asr/weights_w12")
 W12_PLANES = ("hi", "lo", "rowptr", "cols", "delta")
 
@@ -644,28 +674,33 @@ def load_weights_opt() -> dict[str, np.ndarray]:
     sd = load_weights()
     fold_opt()
     fold_nk()
+    fold_enc_nk()
     fold_w12()
     fold_cert()
-    for d in (OPT_DIR, NK_DIR, W12_DIR, CERT_DIR):
+    for d in (OPT_DIR, NK_DIR, ENC_NK_DIR, W12_DIR, CERT_DIR):
         sd.update({f[:-4]: np.load(os.path.join(d, f), mmap_mode="r") for f in os.listdir(d)
                    if f.endswith(".npy") and not f.endswith(".tmp.npy")})
     return sd
 
 
-def _encoder_opt(O, c, features, A):
+def _encoder_opt(O, c, features, A, nk=False):
     x = O.audio_cnn_opt(features, c("enc.conv1.w"), c("enc.conv1.b"), c("enc.conv2.w"), c("enc.conv2.b"),
                         c("enc.conv3.w"), c("enc.conv3.b"), c("enc.conv_out.w"))
     h = O.add_pos_prefix(x, c("enc.pos"), A)
+    sx, wx = ("_nk", ".wt") if nk else ("", ".w")  # [N, K] weights + *_nk_opt ops (model.enc_weights = "nk")
     for i in range(ENC_LAYERS):
         p = f"enc.{i}."
         # LayerNorm fused into the GEMM that follows it (GPU: applied in the GEMM's A load, one dispatch; 2026-12-09)
-        qkv = O.layernorm_gemm_bias_opt(h, c(p + "ln1.g"), c(p + "ln1.b"), c(p + "qkv.w"), c(p + "qkv.b"), LN_EPS)
+        qkv = getattr(O, f"layernorm_gemm_bias{sx}_opt")(h, c(p + "ln1.g"), c(p + "ln1.b"), c(p + "qkv" + wx),
+                                                          c(p + "qkv.b"), LN_EPS)
         att = O.attention_window_qkv_opt(qkv, heads=ENC_HEADS, window=ENC_WINDOW)
-        h = O.gemm_bias_add_opt(att, c(p + "o.w"), c(p + "o.b"), h)
-        f = O.layernorm_gemm_bias_gelu_opt(h, c(p + "ln2.g"), c(p + "ln2.b"), c(p + "fc1.w"), c(p + "fc1.b"), LN_EPS)
-        h = O.gemm_bias_add_clamp_opt(f, c(p + "fc2.w"), c(p + "fc2.b"), h, ENC_CLAMP)
-    h = O.layernorm_gemm_bias_gelu_opt(h, c("enc.ln_post.g"), c("enc.ln_post.b"), c("proj1.w"), c("proj1.b"), LN_EPS)
-    return O.gemm_bias_opt(h, c("proj2.w"), c("proj2.b"))
+        h = getattr(O, f"gemm_bias_add{sx}_opt")(att, c(p + "o" + wx), c(p + "o.b"), h)
+        f = getattr(O, f"layernorm_gemm_bias_gelu{sx}_opt")(h, c(p + "ln2.g"), c(p + "ln2.b"), c(p + "fc1" + wx),
+                                                           c(p + "fc1.b"), LN_EPS)
+        h = getattr(O, f"gemm_bias_add_clamp{sx}_opt")(f, c(p + "fc2" + wx), c(p + "fc2.b"), h, ENC_CLAMP)
+    h = getattr(O, f"layernorm_gemm_bias_gelu{sx}_opt")(h, c("enc.ln_post.g"), c("enc.ln_post.b"), c("proj1" + wx),
+                                                       c("proj1.b"), LN_EPS)
+    return getattr(O, f"gemm_bias{sx}_opt")(h, c("proj2" + wx), c("proj2.b"))
 
 
 def _w12_unpack_layer(O, c, x, i):

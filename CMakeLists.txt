@@ -151,7 +151,7 @@ add_dependencies(lokinfer_runtime lokinfer_metallib)
 if(LOKINFER_BUILD_SPEECH)
 # Phase 3 model package (models/qwen3_asr/package, written by models/qwen3_asr/export.py), embedded so the
 # speech-to-text binary can rebuild a model folder from the Hugging Face checkpoint on its own (F7).
-set(LOKINFER_QWEN3ASR_PACKAGE_FILES package.json encoder.gpu.skel generate.gpu.skel decode.gpu.skel encoder.cpu.skel generate.cpu.skel enc_pos.f16 chat_template.jinja e2e_options.json)
+set(LOKINFER_QWEN3ASR_PACKAGE_FILES package.json encoder.gpu.skel generate.gpu.skel decode.gpu.skel prefill_tok.gpu.skel encoder.cpu.skel generate.cpu.skel enc_pos.f16 chat_template.jinja e2e_options.json)
 set(LOKINFER_QWEN3ASR_PACKAGE_DEPS "")
 foreach(f ${LOKINFER_QWEN3ASR_PACKAGE_FILES})
   list(APPEND LOKINFER_QWEN3ASR_PACKAGE_DEPS ${PROJECT_SOURCE_DIR}/models/qwen3_asr/package/${f})

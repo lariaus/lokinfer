@@ -88,16 +88,17 @@ def _type(a):
     return lk.TensorType({np.float16: lk.f16, np.float32: lk.f32, np.int64: lk.i64}[a.dtype.type], list(a.shape))
 
 
-def pair(fn, *arrays):
+def pair(fn, *arrays, options=None):
     """Compiles fn(*gpu_inputs) -> tuple of GPU tensors as one graph (f16 / f32 inputs moved to the GPU, i64 kept on
-    the CPU: the kernels read pos at encode time) and runs it once on the arrays. Returns numpy outputs."""
+    the CPU: the kernels read pos at encode time) and runs it once on the arrays (options: compile options). Returns
+    numpy outputs."""
 
     def wrapped(*xs):
         gx = [x if a.dtype == np.int64 else lk.ops.to_gpu(x) for x, a in zip(xs, arrays)]
         outs = fn(*gx)
         return tuple(lk.ops.to_cpu(o) for o in outs)
 
-    model = lk.compile(wrapped, input_types=[_type(a) for a in arrays])
+    model = lk.compile(wrapped, input_types=[_type(a) for a in arrays], **({"options": options} if options else {}))
     return [o.numpy() for o in model(*[C(a) for a in arrays])]
 
 
@@ -167,6 +168,103 @@ def test_gemm_bias_opt(m, k, n, gemm_path):
     opt, orc = pair(lambda x_, w_, b_: (F.gemm_bias_opt_f16_gpu(x_, w_, b_), F.gemm_bias_f16_gpu(x_, w_, b_)), x, w, b)
     tol = round_tol(ref) + ft + 2.0 ** -23 * ref.abs().numpy()
     triple(opt, orc, ref, tol, tol, "gemm_bias_opt")
+
+
+@pytest.mark.parametrize("sk_shift", ["0", "1", "half"])  # f16.tensor_sk_shift (2026-12-11)
+@pytest.mark.parametrize("splits", ["2", "4", "8", "rows<=40:4; rows<=64:2; *:4"])  # rule: 2026-12-11
+@pytest.mark.parametrize("m,k,n", [(26, 4096, 1024), (52, 4096, 1024), (103, 4096, 1024), (300, 1024, 1024),
+                                   (401, 4096, 1024), (70, 2048, 520), (33, 31, 65)])
+def test_gemm_bias_tensor_splitk(m, k, n, splits, sk_shift):
+    """Tensor-op split-K from 1 row (2026-12-10: [K, N] weights + bias / residual epilogues through the reduce; MLX's
+    split-K NAX for K >= 3 max(M, N)); options per compile, so the phone runs it too (ignored without tensor ops)."""
+    r, x, w, y, ft = _gemm_data(m, k, n, m + 13 * k + n)
+    b, res = h16(r, n), h16(r, m, n, scale=2)
+    ref_b, ref_a = y + t64(b), t64(res) + y
+    o = {"f16.tensor_splitk": splits, "f16.tensor_splitk_min_rows": "1", "f16.tensor_thin": "off",
+         "f16.tensor_sk_shift": sk_shift}
+    opt_b, opt_a = pair(lambda x_, w_, b_, r_: (F.gemm_bias_opt_f16_gpu(x_, w_, b_), F.gemm_add_opt_f16_gpu(x_, w_, r_)),
+                        x, w, b, res, options=o)
+    check(opt_b, ref_b, round_tol(ref_b) + ft + 2.0 ** -23 * ref_b.abs().numpy(), "gemm_bias_opt split-K " + splits)
+    check(opt_a, ref_a, round_tol(ref_a) + ft + 2.0 ** -23 * ref_a.abs().numpy(), "gemm_add_opt split-K " + splits)
+
+
+@pytest.mark.parametrize("tile", ["", "128x128", "64x64"])
+@pytest.mark.parametrize("m,k,n", [(26, 4096, 1024), (130, 1031, 260), (300, 1024, 3072), (401, 4096, 1024),
+                                   (520, 1056, 1030), (100, 640, 2050), (33, 31, 65), (1455, 4096, 1024)])
+def test_gemm_bias_tensor_trb(m, k, n, tile):
+    """f16.tensor_trb (2026-12-11): [K, N] weights read as [N, K] fragments into the transposed-B matmul2d (bias and
+    residual epilogues); options per compile, so the phone runs it too (ignored without tensor ops)."""
+    r, x, w, y, ft = _gemm_data(m, k, n, m + 17 * k + n)
+    b, res = h16(r, n), h16(r, m, n, scale=2)
+    ref_b, ref_a = y + t64(b), t64(res) + y
+    o = {"f16.tensor_trb": "1", "f16.tensor_thin": "off", "f16.tensor_splitk": "0", **({"f16.tensor_tile": tile} if tile else {})}
+    opt_b, opt_a = pair(lambda x_, w_, b_, r_: (F.gemm_bias_opt_f16_gpu(x_, w_, b_), F.gemm_add_opt_f16_gpu(x_, w_, r_)),
+                        x, w, b, res, options=o)
+    check(opt_b, ref_b, round_tol(ref_b) + ft + 2.0 ** -23 * ref_b.abs().numpy(), "gemm_bias_opt trb " + tile)
+    check(opt_a, ref_a, round_tol(ref_a) + ft + 2.0 ** -23 * ref_a.abs().numpy(), "gemm_add_opt trb " + tile)
+
+
+@pytest.mark.parametrize("shift", ["0", "1"])
+@pytest.mark.parametrize("tile", ["64x64", "64x128", "128x128"])
+@pytest.mark.parametrize("m,k,n", [(383, 4096, 1024), (130, 1024, 1024), (401, 2048, 2048), (1455, 1024, 4096),
+                                   (65, 512, 256), (130, 1031, 260), (33, 512, 256), (161, 512, 128)])
+def test_gemm_tensor_fastm_epi(m, k, n, tile, shift):
+    """f16.tensor_fastm_epi (2026-12-11): the compile-time specialized any-M GEMM's epilogue twins on [K, N] weights
+    (bias, residual, bias + residual, + clamp, bias + GELU); K % 512 != 0 falls back to the general kernel."""
+    r, x, w, y, ft = _gemm_data(m, k, n, m + 19 * k + n)
+    b, res = h16(r, n), h16(r, m, n, scale=2)
+    o = {"f16.tensor_fastm": "1", "f16.tensor_fastm_epi": "1", "f16.tensor_fastm_rows": "1-100000",
+         "f16.tensor_fastm_tile": tile, "f16.tensor_thin": "off", "f16.tensor_splitk": "0", "f16.tensor_fastm_shift": shift}
+    ob, oa, oba, obac, obg = pair(
+        lambda x_, w_, b_, r_: (F.gemm_bias_opt_f16_gpu(x_, w_, b_), F.gemm_add_opt_f16_gpu(x_, w_, r_),
+                                F.gemm_bias_add_opt_f16_gpu(x_, w_, b_, r_),
+                                F.gemm_bias_add_clamp_opt_f16_gpu(x_, w_, b_, r_, 1.0),
+                                F.gemm_bias_gelu_opt_f16_gpu(x_, w_, b_)), x, w, b, res, options=o)
+    z = y + t64(b)
+    for got, ref, name in ((ob, z, "bias"), (oa, t64(res) + y, "add"), (oba, t64(res) + z, "bias_add")):
+        check(got, ref, round_tol(ref) + ft + 2.0 ** -23 * (z.abs() + ref.abs()).numpy(), "fastm " + name + " " + tile)
+    refc = torch.clamp(t64(res) + z, -1.0, 1.0)
+    check(obac, refc, round_tol(refc) + ft + 2.0 ** -23 * (z.abs() + (t64(res) + z).abs()).numpy(), "fastm clamp " + tile)
+    refg = torch.nn.functional.gelu(z)
+    check(obg, refg, round_tol(refg) + 1.13 * (ft + 2.0 ** -23 * z.abs().numpy()) + 2.0 ** -20 * refg.abs().numpy(),
+          "fastm gelu " + tile)
+
+
+@pytest.mark.parametrize("m,k,n", [(1, 1024, 3072), (26, 1024, 3072), (130, 1031, 260), (383, 4096, 1024),
+                                   (1455, 1024, 4096), (33, 31, 65), (520, 1024, 2048)])
+@pytest.mark.parametrize("mps", ["", "mps", "mpskn"])  # mpskn: the [K, N] twins on MPS (2026-12-11)
+def test_encoder_nk_ops(m, k, n, mps):
+    """The [N, K] encoder ops (2026-12-11: gemm_bias / gemm_bias_add / gemm_bias_add_clamp / layernorm_gemm_bias[_gelu]
+    _nk_opt) vs their [K, N] twins on the same weights transposed: two roundings of the same exact value apart, plus
+    both float accumulation errors (the GELU's slope <= 1.13 on the LayerNorm ones)."""
+    r, x, w, y, ft = _gemm_data(m, k, n, m + 19 * k + n)
+    wt = np.ascontiguousarray(w.T)
+    b, res, g, be = h16(r, n), h16(r, m, n, scale=2), h16(r, k, scale=0.2, mean=1.0), h16(r, k, scale=0.1)
+    xd = t64(x)
+    ln = (xd - xd.mean(1, keepdim=True)) / torch.sqrt(xd.var(1, unbiased=False, keepdim=True) + 1e-5) * t64(g) + t64(be)
+    wd = t64(w)
+    ft_ln = (2.0 ** -22 * np.sqrt(k) * torch.sqrt((ln * ln) @ (wd * wd))).numpy()
+
+    def ops(sx, wgt):
+        def fn(x_, w_, b_, r_, g_, be_):
+            return (getattr(F, f"gemm_bias{sx}_opt_f16_gpu")(x_, w_, b_),
+                    getattr(F, f"gemm_bias_add{sx}_opt_f16_gpu")(x_, w_, b_, r_),
+                    getattr(F, f"gemm_bias_add_clamp{sx}_opt_f16_gpu")(x_, w_, b_, r_, 4.0),
+                    getattr(F, f"layernorm_gemm_bias{sx}_opt_f16_gpu")(x_, g_, be_, w_, b_),
+                    getattr(F, f"layernorm_gemm_bias_gelu{sx}_opt_f16_gpu")(x_, g_, be_, w_, b_))
+        o = {"gpu.native_apple_kernels": "1", "f16.mps_gemm_min_rows": "1", "f16.mps_gemm_epi": "2"} if (mps == "mps" and sx) or (mps == "mpskn" and not sx) else None
+        return pair(fn, x, wgt, b, res, g, be, options=o)
+
+    # mps: the [N, K] ops on MPS + lk_f16_bias_epi4 (f16.mps_gemm_epi): res + x w^T is rounded once more before the bias
+    nk, kn = ops("_nk", wt), ops("", w)
+    for i, name in enumerate(("gemm_bias", "gemm_bias_add", "gemm_bias_add_clamp", "layernorm_gemm_bias",
+                              "layernorm_gemm_bias_gelu")):
+        f = ft if i < 3 else 1.13 * ft_ln
+        # mps: + the rounding of MPS's own output (res +) x w^T before the bias pass (cancellation against the bias
+        # exposes it: bounded by that intermediate, not the final value; x 1.13 through the GELU)
+        inter = [y, y + t64(res), y + t64(res), ln @ wd, ln @ wd][i]
+        extra = (1.13 if i == 4 else 1.0) * round_tol(inter) if mps else 0.0
+        check(nk[i], kn[i], 2 * round_tol(kn[i]) + 2 * f + extra, name + "_nk_opt vs [K, N] " + mps)
 
 
 @pytest.mark.parametrize("m,k,n", _gemm_cases(EPI_SHAPES, EPI_SLOW))
@@ -489,6 +587,28 @@ def test_attention_window_qkv_opt(s, heads, c, window, device_name):
     triple(opt, orc, ref, tol + _tensor_attn_term(device_name, 2, v), tol, "attention_window_qkv_opt")
 
 
+@pytest.mark.parametrize("sg", ["4", "2", "v16", "v24", "v48", "v56", "v56s4", "v80", "v208", "v240", "v272", "v304", "v312"])  # v80 / v208 / v240: lazy + folded (+ ptr; + half4) 2026-12-11; v272 / v304 / v312: two-phase short window (+ half4; + relaxed)
+@pytest.mark.parametrize("s", [5, 103, 104, 208, 209, 1000])
+def test_attention_window_qkv_opt_sg(s, sg, device_name):
+    """f16.attn_window_sg (2026-12-10): fewer simdgroups per threadgroup (more threadgroups per window) on the tensor-op
+    window kernel; ignored without tensor ops. vN = f16.attn_window_variant N (2026-12-11), vNsM = with sg M."""
+    if sg.startswith("v"):
+        vv, _, ss = sg[1:].partition("s")
+        o = {"f16.attn_window_variant": vv, **({"f16.attn_window_sg": ss} if ss else {})}
+    else:
+        o = {"f16.attn_window_sg": sg}
+    heads, c, window = 16, 1024, 104
+    r = rng(s + 7)
+    q, k, v = h16(r, s, c, scale=2), h16(r, s, c, scale=2), h16(r, s, c)
+    qkv = np.ascontiguousarray(np.concatenate([q, k, v], 1))
+    opt, orc = pair(lambda a_, q_, k_, v_: (F.attention_window_qkv_opt_f16_gpu(a_, heads, window),
+                                            F.attention_window_f16_gpu(q_, k_, v_, heads=heads, window=window)),
+                    qkv, q, k, v, options=o)
+    ref = _window_ref(q, k, v, heads, window)
+    tol = _attn_tol(ref, v, min(window, s))
+    triple(opt, orc, ref, tol + _tensor_attn_term(device_name, 2, v), tol, "attention_window_qkv_opt sg " + sg)
+
+
 def test_prefill_then_decode_mutable_cache(device_name):
     """The generate graph's pattern on the opt ops with a caller-owned mutable cache (decision 12): kv f16[2, P, W]
     (k and v caches are views of it) written by qknorm_rope_kv_opt, read by attention_gqa_opt; prefill chunks then
@@ -527,6 +647,52 @@ def test_prefill_then_decode_mutable_cache(device_name):
         check(kvn[0][pos:pos + t], kref, ktol, "cache k rows")
         np.testing.assert_array_equal(kvn[1][pos:pos + t].view(np.uint16), qkv[:, (qh + kvh) * 128:].view(np.uint16))
         pos += t
+
+
+
+@pytest.mark.parametrize("tensor", ["0", "1"])
+def test_attention_qkv_pad_keys(tensor, device_name):
+    """f16.attn_pad_keys (2026-12-11): prefill chunks ending mid-block zero the cache rows up to the next 32 keys and run
+    the aligned attention; the cache starts as NaN (unwritten rows) so a load past the written keys poisons the output.
+    Pad on vs off: same output (both kernels' bound vs each other), same written rows, pad rows zero."""
+    from lokinfer.graph import current_graph
+    from lokinfer.ops._def import _as_value
+
+    if tensor == "1" and device_name != "iphone":
+        pytest.skip("tensor-op attention needs an Apple10+ GPU")
+    cap, qh, kvh = 256, 16, 8
+    W = kvh * 128
+    T = lk.Sym("T")
+
+    def fn(qkv, qg, kg, pos, kv):
+        g = current_graph()
+        kc = g.view(_as_value(g, kv), lk.MutableType(lk.f16, [cap, W]), 0)
+        vc = g.view(_as_value(g, kv), lk.MutableType(lk.f16, [cap, W]), cap * W)
+        return lk.ops.to_cpu(F.attention_qkv_opt_f16_gpu(lk.ops.to_gpu(qkv), lk.ops.to_gpu(qg), lk.ops.to_gpu(kg), pos,
+                                                         kc, vc, q_heads=qh, kv_heads=kvh))
+
+    types = [lk.TensorType(lk.f16, [T, (qh + 2 * kvh) * 128]), lk.TensorType(lk.f16, [128]),
+             lk.TensorType(lk.f16, [128]), lk.TensorType(lk.i64, [1]), lk.MutableType(lk.f16, [2, cap, W])]
+    base = {"f16.attn_tensor": tensor}
+    models = [lk.compile(fn, input_types=types, options={**base, "f16.attn_pad_keys": pad}) for pad in ("0", "1")]
+    r = rng(11)
+    qg, kg = h16(r, 128, scale=0.5, mean=1), h16(r, 128, scale=0.5, mean=1)
+    kvs = [lk.from_numpy(np.full((2, cap, W), np.nan, np.float16)) for _ in models]
+    pos = 0
+    for t in (40, 33, 55, 1, 96, 30):  # ends 40, 73, 128 (aligned), 129, 225, 255 (pad 1 to 256 = cap)
+        qkv = h16(r, t, (qh + 2 * kvh) * 128, scale=3)
+        outs = [m(C(qkv), C(qg), C(kg), C(P(pos)), kv).numpy() for m, kv in zip(models, kvs)]
+        kvn = [kv.numpy() for kv in kvs]
+        e = pos + t
+        vmax = float(np.abs(kvn[1][1][:e].astype(np.float32)).max())
+        assert np.isfinite(outs[1]).all(), f"pad on: non-finite output at pos {pos} t {t}"
+        np.testing.assert_allclose(outs[1].astype(np.float32), outs[0].astype(np.float32), rtol=0,
+                                   atol=2.0 ** -8 * vmax, err_msg=f"pad on vs off at pos {pos} t {t}")
+        np.testing.assert_array_equal(kvn[1][:, :e].view(np.uint16), kvn[0][:, :e].view(np.uint16))
+        pe = min(cap, (e + 31) // 32 * 32)
+        if t > 1:
+            assert (kvn[1][:, e:pe] == 0).all(), f"pad rows {e}..{pe} not zero"
+        pos = e
 
 
 # --- audio_cnn ------------------------------------------------------------------------------------------------------
@@ -589,7 +755,7 @@ def test_attention_gqa_decode_split_sizes(cap, pos, kps, monkeypatch, device_nam
 
 # gqa2: both q heads of a kv head per simdgroup (I4.60d); v1 / v2 / v3: f16.attn_tensor_variant (pointer advance / lazy
 # rescale / both; v4 folded scale, v7 all, 2026-11-29): lazy rescale keeps P <= 2^8, whose half rounding is still relative, so the same bound holds
-@pytest.mark.parametrize("kb", ["32", "64", "gqa2", "v1", "v2", "v3", "v4", "v7", "xp4", "qr", "g2r", "g2v7", "v15", "xp4v15", "v23", "v39", "v103", "v71", "v519"])  # xp4: f16.attn_tensor_xpack (L8.23)
+@pytest.mark.parametrize("kb", ["32", "64", "gqa2", "v1", "v2", "v3", "v4", "v7", "xp4", "qr", "g2r", "g2v7", "v15", "xp4v15", "v23", "v39", "v103", "v71", "v519", "vblkpqf", "v2097159", "v65543", "v2055", "u1", "s4u1"])  # s4u1: f16.attn_tensor_sg_short 200:4 + unaligned 1 (2026-12-11); u1: f16.attn_tensor_variant_unaligned = 1 (2026-12-10); xp4: f16.attn_tensor_xpack (L8.23); vblkpqf: block-uniform kernel (hd 64 + 128, 2026-12-10)
 @pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd",
                          [c for c in GQA_CASES if c[2] > 1] + [pytest.param(*c, marks=pytest.mark.slow)
                                                                for c in GQA_SLOW])
@@ -611,7 +777,9 @@ def test_attention_gqa_tensor_ops(cap, pos, t, q_heads, kv_heads, hd, kb, device
                                                        {"f16.attn_tensor_gqa2": "1"} if kb == "gqa2" else
                                                        {"f16.attn_tensor_variant": "15"} if kb == "v15" else
                                                        {"f16.attn_tensor_variant": "23"} if kb == "v23" else
-                                                       {"f16.attn_tensor_variant": kb[1:]} if kb in ("v39", "v103", "v71", "v519") else
+                                                       {"f16.attn_tensor_variant": kb[1:]} if kb in ("v39", "v103", "v71", "v519", "vblkpqf", "v2097159", "v65543", "v2055") else
+                                                       {"f16.attn_tensor_variant_unaligned": "1"} if kb == "u1" else
+                                                       {"f16.attn_tensor_sg_short": "200:4", "f16.attn_tensor_variant_unaligned": "1"} if kb == "s4u1" else
                                                        {"f16.attn_tensor_xpack": "4", "f16.attn_tensor_sg": "8", "f16.attn_tensor_variant": "15"} if kb == "xp4v15" else
                                                        {"f16.attn_tensor_qr": "1"} if kb == "qr" else
                                                        {"f16.attn_tensor_gqa2": "r"} if kb == "g2r" else

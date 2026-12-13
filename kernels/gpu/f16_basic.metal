@@ -91,6 +91,21 @@ kernel void lk_f16_silu_mul(const device half* g [[buffer(0)]], const device hal
   out[i] = half(gv / (1.0f + exp(-gv)) * float(u[i]));
 }
 
+// The MPS GEMM's epilogue (f16.mps_gemm_epi, 2026-12-11): out[r, c] = act(out[r, c] + bias[c]) in place, 4 halves per
+// thread (cols % 4 == 0); act: mode 0 none, 1 clamp(-lim, lim), 2 gelu_erf. Float math, one rounding to half.
+struct LkF16BiasEpiParams {
+  uint n4, cols4, mode;
+  float lim;
+};
+kernel void lk_f16_bias_epi4(device half4* out [[buffer(0)]], const device half4* bias [[buffer(1)]],
+                             constant LkF16BiasEpiParams& p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+  if (i >= p.n4) return;
+  float4 v = float4(out[i]) + float4(bias[i % p.cols4]);
+  if (p.mode == 1) v = clamp(v, -p.lim, p.lim);
+  else if (p.mode == 2) v = float4(lk_gelu_erf(v.x), lk_gelu_erf(v.y), lk_gelu_erf(v.z), lk_gelu_erf(v.w));
+  out[i] = half4(v);
+}
+
 kernel void lk_f16_gelu_erf(const device half* x [[buffer(0)]], device half* out [[buffer(1)]],
                             constant LkF16EltParams& p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
   if (i >= p.n) return;
@@ -297,6 +312,21 @@ kernel void lk_f16_rmsnorm(const device half* x [[buffer(0)]], const device half
   for (uint c = lid; c < p.cols; c += nthreads) orow[c] = half(float(g[c]) * float(half(float(xr[c]) * r)));
 }
 
+// lk_f16_rmsnorm's 1 / rms per row as float (same sum order: bit-equal rstd), for f16.rms_gemm_epi (2026-12-11)
+kernel void lk_f16_rstd(const device half* x [[buffer(0)]], device float* out [[buffer(1)]],
+                        constant LkF16NormParams& p [[buffer(2)]], uint row [[threadgroup_position_in_grid]],
+                        uint lid [[thread_position_in_threadgroup]], uint nthreads [[threads_per_threadgroup]]) {
+  threadgroup float sh[32];
+  const device half* xr = x + size_t(row) * p.cols;
+  float s = 0.0f;
+  for (uint c = lid; c < p.cols; c += nthreads) {
+    const float v = float(xr[c]);
+    s += v * v;
+  }
+  const float r = rsqrt(lk_tg_sum(s, sh, lid, nthreads) / float(p.cols) + p.eps);
+  if (lid == 0) out[row] = r;
+}
+
 // ---- RoPE ---------------------------------------------------------------------------------------------------------
 
 // x [t, heads * 128] -> rotate_half RoPE per head at positions pos + i. inv_freq[j] = theta^(-2j/128) comes from the
@@ -382,12 +412,21 @@ kernel void lk_f16_dequant_q4(const device uchar* q [[buffer(0)]], const device 
 // out [T, N1 + N2] = [a | b] for a f16[T, N1], b f16[T, N2] (the GGUF Q4_K_M port: q|k and v GEMMs of different
 // weight formats joined for the attention op). Grid (N1 + N2, T).
 struct LkF16ConcatParams {
-  uint t, n1, n2;
+  uint t, n1, n2, vec;  // vec: 8 halves (one 16-byte load / store) per thread; widths % 8 == 0, 16-byte aligned rows
 };
 kernel void lk_f16_concat_cols(const device half* a [[buffer(0)]], const device half* b [[buffer(1)]],
                                device half* out [[buffer(2)]], constant LkF16ConcatParams& p [[buffer(3)]],
                                uint2 gid [[thread_position_in_grid]]) {
-  const uint c = gid.x, i = gid.y, n = p.n1 + p.n2;
+  const uint i = gid.y, n = p.n1 + p.n2;
+  if (p.vec) {  // 2026-12-11: scalar copy ran at 45 GB/s on the iPhone (72 x 3072); 16-byte copies
+    const uint c = gid.x * 8;
+    if (c >= n || i >= p.t) return;
+    const device uint4* src = c < p.n1 ? (const device uint4*)(a + size_t(i) * p.n1 + c)
+                                       : (const device uint4*)(b + size_t(i) * p.n2 + c - p.n1);
+    *(device uint4*)(out + size_t(i) * n + c) = *src;
+    return;
+  }
+  const uint c = gid.x;
   if (c >= n || i >= p.t) return;
   out[size_t(i) * n + c] = c < p.n1 ? a[size_t(i) * p.n1 + c] : b[size_t(i) * p.n2 + c - p.n1];
 }
@@ -414,6 +453,21 @@ kernel void lk_f16_embedding(const device long* ids [[buffer(0)]], const device 
                              device half* out [[buffer(2)]], constant LkF16EmbParams& p [[buffer(3)]],
                              uint2 gid [[thread_position_in_grid]]) {
   const uint i = gid.y;
+  if (p.vec == 2 || p.vec == 4 || p.vec == 16) {  // f16.embedding_vec (2026-12-11; MLX gather_front: 2 halves / thread)
+    const uint c = gid.x * p.vec;
+    if (c >= p.d || i >= p.t) return;
+    const long id = ids[i];
+    const bool ok = id >= 0 && id < long(p.v);
+    if (p.vec == 2) {
+      device half2* o = (device half2*)(out + size_t(i) * p.d + c);
+      o[0] = ok ? ((const device half2*)(table + size_t(ok ? id : 0) * p.d + c))[0] : half2(0.0h);
+      return;
+    }
+    device half4* o = (device half4*)(out + size_t(i) * p.d + c);
+    const device half4* src = (const device half4*)(table + size_t(ok ? id : 0) * p.d + c);
+    for (uint j = 0; j < p.vec / 4; ++j) o[j] = ok ? src[j] : half4(0.0h);
+    return;
+  }
   if (p.vec == 8) {
     const uint c = gid.x * 8;
     if (c >= p.d || i >= p.t) return;

@@ -564,6 +564,67 @@ def gemm_add_nk_opt_f16_gpu(x, w, res):
     return TensorType(f16, [x.shape[0], n])
 
 
+def _bias_nk_rule(x, w, b):
+    n = _nk_rule(x, w)
+    _f16(b, rank=1)
+    check(as_dim(b.shape[0]) == as_dim(n), "bias must be f16[N]")
+    return n
+
+
+@kernel_op("gemm_bias_nk_opt_f16_gpu")
+def gemm_bias_nk_opt_f16_gpu(x, w, b):
+    """x f16[M, K] @ w^T + b for w f16[N, K] (encoder projector 2; 2026-12-11: [N, K] = the transposed-B matmul, 5-15 %
+    faster than [K, N] on the A20 at the encoder's big M)."""
+    return TensorType(f16, [x.shape[0], _bias_nk_rule(x, w, b)])
+
+
+@kernel_op("gemm_bias_add_nk_opt_f16_gpu")
+def gemm_bias_add_nk_opt_f16_gpu(x, w, b, res):
+    """res + (x @ w^T + b), w f16[N, K] (encoder out_proj + residual)."""
+    n = _bias_nk_rule(x, w, b)
+    _res_rule(x, w, res, n)
+    return TensorType(f16, [x.shape[0], n])
+
+
+@kernel_op("gemm_bias_add_clamp_nk_opt_f16_gpu")
+def _gemm_bias_add_clamp_nk_opt(x, w, b, res, *, lim):
+    n = _bias_nk_rule(x, w, b)
+    _res_rule(x, w, res, n)
+    return TensorType(f16, [x.shape[0], n])
+
+
+def gemm_bias_add_clamp_nk_opt_f16_gpu(x, w, b, res, lim=64504.0):
+    """clamp(res + (x @ w^T + b), -lim, lim), w f16[N, K] (encoder fc2 + residual + the f16 clamp)."""
+    return _gemm_bias_add_clamp_nk_opt(x, w, b, res, lim=_float(lim, "lim"))
+
+
+def _ln_gemm_nk_rule(x, g, b, w, bias):
+    _f16(g, b, rank=1)
+    n = _bias_nk_rule(x, w, bias)
+    check(as_dim(g.shape[0]) == as_dim(x.shape[1]) and as_dim(b.shape[0]) == as_dim(x.shape[1]), "g, b must be f16[K]")
+    return TensorType(f16, [x.shape[0], n]), TensorType(f16, list(x.shape))
+
+
+@kernel_op("layernorm_gemm_bias_nk_opt_f16_gpu", scratch=1)
+def _layernorm_gemm_bias_nk_opt(x, g, b, w, bias, *, eps):
+    return _ln_gemm_nk_rule(x, g, b, w, bias)
+
+
+def layernorm_gemm_bias_nk_opt_f16_gpu(x, g, b, w, bias, eps=1e-5):
+    """layernorm(x, g, b) @ w^T + bias, w f16[N, K]: the LayerNorm into the scratch, then the transposed-B GEMM."""
+    return _layernorm_gemm_bias_nk_opt(x, g, b, w, bias, eps=_float(eps, "eps"))
+
+
+@kernel_op("layernorm_gemm_bias_gelu_nk_opt_f16_gpu", scratch=1)
+def _layernorm_gemm_bias_gelu_nk_opt(x, g, b, w, bias, *, eps):
+    return _ln_gemm_nk_rule(x, g, b, w, bias)
+
+
+def layernorm_gemm_bias_gelu_nk_opt_f16_gpu(x, g, b, w, bias, eps=1e-5):
+    """gelu_erf(layernorm(x, g, b) @ w^T + bias), w f16[N, K] (encoder ln2 -> fc1, ln_post -> projector 1)."""
+    return _layernorm_gemm_bias_gelu_nk_opt(x, g, b, w, bias, eps=_float(eps, "eps"))
+
+
 def _rms_gemm_nk_rule(x, g, w, swiglu):
     _f16(g, rank=1)
     n = _nk_rule(x, w)

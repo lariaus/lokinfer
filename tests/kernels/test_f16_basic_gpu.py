@@ -271,6 +271,26 @@ def test_embedding(t, v, d):
     np.testing.assert_array_equal(got.view(np.uint16), table[ids].view(np.uint16))
 
 
+@pytest.mark.parametrize("vec", ["1", "2", "4", "8", "16", "2x1024", "4x256", "16x64"])
+@pytest.mark.parametrize("t,d", [(44, 2048), (401, 64), (7, 24)])
+def test_embedding_vec(vec, t, d):
+    """f16.embedding_vec (2026-12-11): every halves-per-thread / group shape gathers the same rows (dev: an out-of-range
+    id gives a zero row); d not a multiple of the vector width falls back to one half per thread"""
+    r = rng(t + d)
+    table = h16(r, 1000, d)
+    ids = r.integers(0, 1000, t).astype(np.int64)
+    o = {"f16.embedding_vec": vec}
+    tt = [lk.TensorType(lk.i64, [t]), lk.TensorType(lk.f16, [1000, d])]
+    m = lk.compile(lambda i, tb: lk.ops.to_cpu(F.embedding_f16_gpu(i, lk.ops.to_gpu(tb))), input_types=tt, options=o)
+    np.testing.assert_array_equal(m(C(ids), C(table)).numpy().view(np.uint16), table[ids].view(np.uint16))
+    ids[1] = 5000
+    md = lk.compile(lambda i, tb: lk.ops.to_cpu(F.embedding_dev_f16_gpu(lk.ops.to_gpu(i), lk.ops.to_gpu(tb))),
+                    input_types=tt, options=o)
+    got = md(C(ids), C(table)).numpy()
+    assert not got[1].any()
+    np.testing.assert_array_equal(np.delete(got, 1, 0).view(np.uint16), np.delete(table[ids.clip(0, 999)], 1, 0).view(np.uint16))
+
+
 def test_embedding_rejects_out_of_range_ids():
     table = h16(rng(1), 10, 8)
     model = lk.compile(lambda i, tb: F.embedding_f16_gpu(i, lk.ops.to_gpu(tb)),

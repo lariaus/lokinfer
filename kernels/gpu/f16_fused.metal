@@ -2356,6 +2356,7 @@ struct LkF16oQkrParams {
   float eps;
   float two_pi_hi, two_pi_lo;  // 2 pi = hi + lo
   float inv_freq[64];
+  uint pad;  // f16.attn_pad_keys: threadgroups t .. t + pad - 1 zero cache rows pos + t .. (k and v)
 };
 
 // qkv [t, (q_heads + 2 kv_heads) * 128]. One 256-thread threadgroup per row i: the row's 64 RoPE cos / sin pairs are
@@ -2374,7 +2375,16 @@ kernel void lk_f16o_qknorm_rope_kv(const device half* qkv [[buffer(0)]], const d
   threadgroup float cs[64], sn[64];
   const uint slots = p.q_heads + 2 * p.kv_heads;
   const long pos0 = pos[0];
-  if (i >= p.t || pos0 < 0 || pos0 + long(p.t) > long(p.cap)) return;  // uniform over the threadgroup
+  if (i >= p.t) {  // f16.attn_pad_keys: zero row pos0 + i of both caches
+    if (i < p.t + p.pad && pos0 >= 0 && pos0 + long(p.t + p.pad) <= long(p.cap)) {
+      const uint kvd4 = p.kv_heads * 32;  // half4 per row
+      device half4* k4 = reinterpret_cast<device half4*>(kc + size_t(pos0 + long(i)) * p.kv_heads * 128);
+      device half4* v4 = reinterpret_cast<device half4*>(vc + size_t(pos0 + long(i)) * p.kv_heads * 128);
+      for (uint e = tid; e < kvd4; e += 256) k4[e] = v4[e] = half4(0.0h);
+    }
+    return;
+  }
+  if (pos0 < 0 || pos0 + long(p.t) > long(p.cap)) return;  // uniform over the threadgroup
   const long row = pos0 + long(i);
   if (tid < 64) {
     const float angle = float(row) * p.inv_freq[tid];  // the position is exact below 2^24

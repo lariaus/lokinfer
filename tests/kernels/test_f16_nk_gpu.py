@@ -41,6 +41,22 @@ VARIANTS = [{}, {"f16.gemm": "tensor"}, {"f16.gemv_nk": "8x2"}, {"f16.gemv_nk": 
             {"f16.gemm": "tensor", "f16.tensor_thin": "2-128", "f16.tensor_thin_shift": "1", "f16.tensor_thin_ks_n": "n<=2048:2; *:4"},
             {"f16.gemm": "tensor", "f16.tensor_thin": "2-128", "f16.tensor_thin_shift": "1", "f16.tensor_thin_ks_n": "n<=2048:4; *:1"},
             {"f16.gemm": "tensor", "f16.tensor_thin": "2-128", "f16.tensor_thin_shift": "1", "f16.tensor_thin_ks_n": "n<=2048:2; *:off"},
+            {"f16.gemm": "tensor", "f16.tensor_thin": "2-128", "f16.tensor_thin_shift": "1",
+             "f16.tensor_thin_rows": "rows<=40:on; rows<=80:off; *:on", "f16.tensor_thin_rows_bigk": "rows<=24:on; *:off"},
+            # MLX-style specialized GEMM for any M (f16.tensor_fastm, 2026-12-11; NAX devices only), each tile
+            *[{"f16.gemm": "tensor", "f16.tensor_fastm": "1", "f16.tensor_tile": t} for t in ("64x64", "64x128", "128x128")],
+            {"f16.gemm": "tensor", "f16.tensor_fastm": "1", "f16.tensor_fastm_rows": "5-100000", "f16.tensor_fastm_tile": "64x128"},
+            {"f16.gemm": "tensor", "f16.tensor_fastm": "1", "f16.tensor_fastm_epi": "1", "f16.tensor_fastm_rows": "5-100000", "f16.tensor_fastm_tile": "64x128"},
+            *[{"f16.gemm": "tensor", "f16.tensor_fastm": "1", "f16.tensor_fastm_vb": "1", "f16.tensor_fastm_rows": "5-100000", "f16.tensor_fastm_tile": t} for t in ("64x64", "64x128", "128x128")],
+            *[{"f16.gemm": "tensor", "f16.tensor_fastm": "1", "f16.tensor_fastm_epi": "1", "f16.tensor_fastm_rows": "5-100000", "f16.tensor_fastm_shift": "1", "f16.tensor_fastm_tile": t} for t in ("64x64", "64x128")],
+            {"f16.gemm": "tensor", "f16.tensor_fastm": "1", "f16.tensor_fastm_rows": "380-100000", "f16.tensor_fastm_shift": "half", "f16.tensor_fastm_tile": "64x128"},
+            {"f16.gemm": "tensor", "f16.tensor_fastm": "1", "f16.tensor_fastm_rows": "1-100000", "f16.tensor_fastm_shift": "1", "f16.tensor_fastm_tile": "64x128", "f16.tensor_fastm_tile_rows": "1-150:64x64; 300-600:128x128"},
+            # the v4 tiles with 64-deep K steps (f16.tensor_v4_k64, 2026-12-11; NAX devices only, elsewhere the plain tiles)
+            *[{"f16.gemm": "tensor", "f16.tensor_v4": "1", "f16.tensor_v4_k64": "1", "f16.tensor_tile": t} for t in ("64x64", "64x128", "128x128")],
+            # rmsnorm deferred to the GEMM's output rows (f16.rms_gemm_epi, 2026-12-11, iPhone LM qkv), each tensor tile
+            *[{"f16.gemm": "tensor", "f16.rms_gemm_epi": "2-100000", "f16.tensor_tile": t} for t in ("64x64", "64x128", "128x128")],
+            *[{"f16.gemm": "tensor", "f16.rms_gemm_epi": "2-100000", "f16.rms_gemm_epi_spec": "1", "f16.rms_gemm_epi_tile": t} for t in ("64x64", "64x128", "128x128")],
+            *[{"f16.gemm": "tensor", "f16.rms_gemm_epi": "2-100000", "f16.rms_gemm_shift": "1-100000", "f16.rms_gemm_epi_tile": t} for t in ("64x64", "64x128", "128x128")],
             # rmsnorm folded into one pass of the K-split GEMV (f16.rms_gemv_fused = 2)
             {"f16.gemv_nk": "ks8x1", "f16.rms_gemv_fused": "2"},
             # the Mac Llama 3 f16 default since 2026-11-30 (E2E L8.9): ks8x2, plain and with the folded rmsnorm
@@ -66,9 +82,19 @@ VARIANTS = [{}, {"f16.gemm": "tensor"}, {"f16.gemv_nk": "8x2"}, {"f16.gemv_nk": 
             {"gpu.native_apple_kernels": "1", "f16.mps_gemm_min_rows": "2"},
             {"gpu.native_apple_kernels": "1", "f16.mps_gemm_min_rows": "2", "f16.steel_big_min_rows": "0"},
             # Apple10+ tensor-op split-K for K >= 3 max(M, N) (I4.57; ignored without tensor ops)
-            {"f16.tensor_splitk": "2"}, {"f16.tensor_splitk": "4"},
+            {"f16.tensor_splitk": "2"}, {"f16.tensor_splitk": "4"}, {"f16.tensor_splitk": "2", "f16.tensor_splitk_bk": "256"}, {"f16.tensor_splitk": "2", "f16.tensor_splitk_grid1d": "1"}, {"f16.tensor_splitk": "4", "f16.tensor_splitk_grid1d": "1", "f16.tensor_sk_shift": "1"}, {"f16.tensor_splitk": "2", "f16.tensor_sk_shift": "1"}, {"f16.tensor_splitk": "4", "f16.tensor_splitk_grid1d": "1", "f16.tensor_sk_vb": "1"}, {"f16.tensor_splitk": "4", "f16.tensor_splitk_grid1d": "1", "f16.tensor_sk_spec": "1"}, {"f16.tensor_splitk": "2", "f16.tensor_splitk_grid1d": "1", "f16.tensor_sk_spec": "1", "f16.tensor_sk_shift": "1"}, {"f16.tensor_splitk": "2", "f16.tensor_splitk_grid1d": "1", "f16.tensor_sk_spec": "1", "f16.tensor_sk_shift": "half"}, {"f16.tensor_splitk": "4", "f16.tensor_splitk_grid1d": "1", "f16.tensor_sk_spec": "shift", "f16.tensor_sk_shift": "half"}, {"f16.tensor_splitk": "4", "f16.tensor_splitk_grid1d": "1", "f16.tensor_splitk_bk": "256"},
             # llama.cpp's few-row MMA structure for 2 <= M <= 16 (lk_f16o_gemm_fr, L14)
             {"f16.gemm_few_max_rows": "16"}, {"f16.gemm_few_max_rows": "48"}, {"f16.gemm_few2_max_rows": "48"}, {"f16.tensor_kernel": "naxr"}, {"f16.tensor_fast": "1"},
+            # one MPP op per threadgroup, A / B device views (lk_f16t_gemm_mpp, f16.tensor_mpp, 2026-12-10; Apple10+ only)
+            *[{"f16.gemm": "tensor", "f16.tensor_mpp": "2-4096", "f16.tensor_mpp_tile": t, "f16.tensor_mpp_bk": bk, "f16.tensor_mpp_sg": sg}
+              for t, bk, sg in (("64x64", "64", "4"), ("128x64", "64", "4"), ("32x64", "64", "1"), ("128x128", "64", "4"),
+                                ("64x64", "128", "4"), ("64x64", "64", "2"))],
+            {"f16.gemm": "tensor", "f16.tensor_vb": "1"}, {"f16.gemm": "tensor", "f16.tensor_vb": "1", "f16.tensor_tile": "128x128"},
+            # half4 fragment loads + half4 full-tile epilogue (f16.tensor_v4, 2026-12-11; Apple10+ only)
+            {"f16.gemm": "tensor", "f16.tensor_v4": "1"}, {"f16.gemm": "tensor", "f16.tensor_v4": "1", "f16.tensor_tile": "128x128"},
+            {"f16.gemm": "tensor", "f16.tensor_v4": "1", "f16.tensor_tile": "64x64"},
+            # NAX tiles with BK 256 (MLX's small-device K step; 2026-12-10)
+            {"f16.tensor_bk": "256"}, {"f16.tensor_bk": "256", "f16.tensor_tile": "64x64"},
             {"f16.gemm_own": "1"}, {"f16.gemm_own": "1", "f16.steel_big_min_rows": "256"},
             # half A / B fragments, float accumulators (own core lkm::HalfFrag, 2026-12-03)
             {"f16.gemm_frag16": "1"}, {"f16.gemm_frag16": "1", "f16.steel_big_min_rows": "64"},
@@ -97,6 +123,14 @@ def _gemm_ref(x, w):
     ref = x64 @ w64.T
     rss = np.sqrt((x64 ** 2) @ (w64 ** 2).T)
     return ref, 2.0 ** -22 * np.sqrt(x.shape[1]) * rss
+
+
+def _rms_epi_term(h, w):
+    """f16.rms_gemm_epi rounds x * g to half (A load) and scales the float sum by rstd, instead of the two-step
+    half(g * half(x * rstd)): the GEMM input differs from the exact normalized row by <= 2 half ulps per element."""
+    h64 = np.abs(h.astype(np.float64))
+    ulp = np.exp2(np.floor(np.log2(np.maximum(h64, 2.0 ** -14))) - 10)
+    return (2 * ulp) @ np.abs(w.astype(np.float64)).T
 
 
 def _check(got, ref, tol, what):
@@ -152,6 +186,9 @@ def test_rmsnorm_gemm_nk(m, k, n, opts, device_name):
     if opts.get("f16.rms_gemv_fused") == "2" and m == 1 and k % 16 == 0:  # else the two-step fallback
         h = _exact_h(x, g)
     ref, term = _gemm_ref(h, w)
+    if opts.get("f16.rms_gemm_epi") and m > 1:
+        h = _exact_h(x, g)
+        term = term + _rms_epi_term(h, w)
     _check(got, ref, U * (1 + 2.0 ** -10) * np.abs(ref) + SUB + term, f"rmsnorm_gemm_nk {m}x{k}x{n} {opts}")
 
 
