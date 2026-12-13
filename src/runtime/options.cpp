@@ -528,9 +528,12 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"mk.variant", "LOKINFER_MK_VARIANT", "model",
        "Llama-3.2-1B decode megakernel diagnosis: '' (the kernel) or noattn (no attention body: WRONG outputs, timing "
        "only)"},
-      {"mk.layers_per_dispatch", "LOKINFER_MK_LAYERS_PER_DISPATCH", "model",
-       "Llama-3.2-1B decode megakernel: decoder layers per persistent dispatch (iOS kills a persistent dispatch that "
-       "runs too long: 3 layers ~3.7 ms timed out on the A20 Pro, 2026-12-13; default 2)"},
+      {"mk.skip_phases", "LOKINFER_MK_SKIP_PHASES", "model",
+       "Llama-3.2-1B decode megakernel diagnosis: bitmask of phases (1 qkv, 2 attention, 4 combine, 8 O, 16 gate/up, "
+       "32 down) whose work is skipped, barriers kept: WRONG outputs, timing only (default 0)"},
+      {"mk.phases_per_dispatch", "LOKINFER_MK_PHASES_PER_DISPATCH", "model",
+       "Llama-3.2-1B decode megakernel: phases (6 per layer: qkv, attention, combine, O, gate/up, down) per persistent "
+       "dispatch; iOS kills a persistent dispatch that runs too long, and shorter ones ran faster (default 6 = a layer)"},
   };
   return k;
 }

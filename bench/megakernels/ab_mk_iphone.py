@@ -36,6 +36,11 @@ def main():
     ap.add_argument("--opt", nargs="*", default=[], help="runtime option overrides for the megakernel arm key=value")
     ap.add_argument("--out", default=None)
     ap.add_argument("--label", default="v0")
+    ap.add_argument("--no-check", action="store_true", help="skip the token check (diagnosis settings, e.g. mk.skip_phases)")
+    ap.add_argument("--normed", action="store_true",
+                    help="diagnosis: the megakernel arm stops at the final normed row (no LM head: the certified head's "
+                         "cost depends on the data, so garbage rows from mk.skip_phases would time the head); implies "
+                         "--no-check")
     a = ap.parse_args()
     if os.path.exists("/tmp/lokinfer-phone-disabled"):
         raise SystemExit("iPhone disabled by the user: " + open("/tmp/lokinfer-phone-disabled").read().strip())
@@ -51,15 +56,17 @@ def main():
     dev = RemoteDevice.connect(f"{localconfig.require('iphone_udid')}.coredevice.local", timeout=900.0)
     t0 = time.time()
     arms = {"graph": dev.load(M.build_generate(sd, "1b", "gpu", "opt", options=opts, token_io=True)),
-            "mk": dev.load(MK1.build_decode(c, dict(opts, **dict(o.split("=", 1) for o in a.opt))))}
+            "mk": dev.load(MK1.build_decode(c, dict(opts, **dict(o.split("=", 1) for o in a.opt)),
+                                           out="normed" if a.normed else "token"))}
+    a.no_check = a.no_check or a.normed
     print(f"loaded both arms ({time.time() - t0:.0f} s); device {dev.state()}", flush=True)
     rows = []
     for ctx in a.contexts:
         kv = dev.alloc_tensor(np.float16, (16, 2, ctx + 1, 512))
         dev.write_tensor(kv, _kv(ctx, seed=ctx))
         ins = [np.array([9906], np.int64), np.array([ctx], np.int64), kv]
-        toks = {k: int(np.asarray(dev.run2(m, ins)[0][0]).reshape(-1)[0]) for k, m in arms.items()}
-        assert toks["mk"] == toks["graph"], f"C={ctx}: token {toks['mk']} != {toks['graph']}"
+        toks = {k: int(np.asarray(dev.run2(m, ins)[0][0]).reshape(-1)[0]) for k, m in arms.items()} if not a.no_check else {}
+        assert a.no_check or toks["mk"] == toks["graph"], f"C={ctx}: token {toks['mk']} != {toks['graph']}"
         per = {k: [] for k in arms}
         ratios = []
         for r in range(a.rounds):

@@ -94,11 +94,17 @@ Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimiza
   buckets, head in-kernel, option-D control), each: research -> change -> pyramid -> record -> diary
   - Search online first (per lever): Hazy "no bubbles" weight prefetch, Zoo split barrier, Cohere waves, mpk-apple lane
     interleave, metal-megakernels GEMV row policy, FlashFormer, Event Tensor (arXiv 2604.13327)
-  - [ ] v1 grid + threadgroup shape: mk.groups (14 recommended .. 56), 1024-thread groups holding 4x the rows,
+  - [x] v1 grid + threadgroup shape: mk.groups (14 recommended .. 56), 1024-thread groups holding 4x the rows,
     layers per dispatch 1-4; A/B on C = 128 / 1536 / 8320
+    (done 2026-12-13: 1 layer per dispatch (x0.50 -> x0.74; finer splits no gain); per-phase cost tool
+    mk.skip_phases (+ ab_mk_iphone.py --normed): O 4x / down 1.5x over their bytes = one coherent(device) load per row
+    -> residual ping-pong + staged in threadgroup memory: O + down at bandwidth, x0.94-0.97 (20.36 / 21.71 / 23.63 vs
+    19.84 / 20.45 / 22.38 ms); bigger grids now slower (21: 24.0, 28: 24.3 ms): the recommended 14 stays. gate/up
+    at its floor once the residual is staged (x * gamma precompute: no gain, dropped); left at C = 1536 ~1.2 ms: attention
+    ~1.3 vs the graph's 0.74 ms, ~96 grid syncs ~0.6 ms vs the graph's ~0.25 ms of gaps. 18/18 device tests bit for bit.)
     - Search online first: Apple recommendedPersistentThreadgroupsPerGrid docs + forum threads, Hazy SM-count grid,
       AutoMegaKernel block-size search, K2 persistent_probe (64 rows per 256-thread block = 111 GB/s)
-  - [ ] v2 attention body registers: lean body (fewer live accumulators) or attention as its own persistent pipeline
+  - [ ] v2 attention (1.3 vs the graph's 0.74 ms at C = 1536) + fewer grid syncs (~96 per step, 0.6 ms); attention body registers: lean body (fewer live accumulators) or attention as its own persistent pipeline
     between GEMV dispatches; measure GPRs (prof-lokinfer metal regs) + recommended groups + step time
     - Search online first: Apple tech talks 111375 / 111431 (dynamic caching, occupancy), Hazy attention_partial,
       metal-megakernels ops_attn, lokinfer docs/kernels/attention.md

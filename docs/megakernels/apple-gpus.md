@@ -156,7 +156,7 @@ certified head) [lk].
 - **Long persistent dispatches are killed.** A persistent dispatch that ran ~0.4 s ended in a GPU timeout
   (MTL4CommandQueueErrorDomain error 1); the undocumented iOS watchdog (also seen by the GPU progress-model study, arXiv
   2109.06132, and embla-metal issue #12) applies. After it, LokiHost's queue fails every later command buffer until the
-  app is relaunched. Keep each persistent dispatch short (lokinfer: `mk.layers_per_dispatch`, a few ms each).
+  app is relaunched. Keep each persistent dispatch short (lokinfer: `mk.phases_per_dispatch`, default one layer = a few ms).
 - **The recommended grid follows registers + threadgroup memory**: `recommendedPersistentThreadgroupsPerGrid(256)` =
   14 for a kernel at 128 GPRs (+ spills), 28 at 69 GPRs, 21 x 1024 for the tiny smoke kernel. 56 x 256 of the 69-GPR
   kernel still ran (2.7x faster than 28); 112 deadlocked: the recommendation is conservative, the hard limit is real.
@@ -164,4 +164,9 @@ certified head) [lk].
   threadgroup barriers inside (fine in a normal kernel with thousands of groups in flight) cost ~90 us per row per
   resident group; one simdgroup per row without barriers: ~50x faster. The GPU stayed at its maximum performance state.
 - One kernel = the union of its bodies' registers: one heavy body (attention: 128 GPRs) lowers the grid of every phase.
+- **coherent(device) loads are expensive on the critical path**: one per GEMV row (the residual, lane 0) cost ~10 us
+  per row per simdgroup (O 4x, down 1.5x over their bytes); staging the same data once per phase into threadgroup
+  memory (bulk, all threads) put both phases at the bandwidth floor (K6 v1, 2026-12-13).
+- **Long persistent dispatches get slower** (not only killed): 2 layers per dispatch 40.4 ms per step vs 1 layer 27.8 ms
+  at the same grid; below one layer no further gain.
 

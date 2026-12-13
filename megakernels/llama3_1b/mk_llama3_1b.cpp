@@ -28,14 +28,16 @@ constexpr uint32_t kFallbackGroups = 1;
 constexpr uint32_t kLayers = 16, kPerLayer = 6, kFixed = 6;  // operands: ids, pos, kv, embed, inv_freq, norm_g
 constexpr uint32_t kOperands = kFixed + kLayers * kPerLayer;  // + out
 constexpr uint32_t kAddrSlots = 8 + kLayers * kPerLayer;       // MK_A_* (mk_llama3_1b.metal)
-constexpr uint32_t kScratchHalves = 15360, kPartFloats = 32 * 32 * 68;
+constexpr uint32_t kScratchHalves = 15360 + 2048,  // + the residual's second buffer (MK_S_H2)
+                   kPartFloats = 32 * 32 * 68;
 
 struct Params {  // MkL1bParams
   uint32_t layers, stopLayer, stopPhase, spinLimit;
   float eps;
   uint32_t cap, vocab, trMinKeys, kpsSteps, kpsMax[4], kpsVal[4];
   float scale, twoPiHi, twoPiLo;
-  uint32_t layerBegin, layerEnd;
+  uint32_t phaseBegin, phaseEnd;
+  uint32_t skipMask;
 };
 constexpr uint32_t kSyncWords = 32, kSyncTimeouts = 16;  // MK_SYNC_TIMEOUTS (mk_llama3_1b.metal) = kMkSlots
 constexpr uint32_t kPhaseEmbed = 6;
@@ -45,7 +47,7 @@ struct State {
   PersistentPipeline pp;
   MTL::Buffer *sync, *scratch, *part;
   Params p;
-  uint32_t layersPerDispatch;
+  uint32_t phasesPerDispatch;
   mutable uint32_t timeoutsSeen = 0;
 };
 
@@ -79,8 +81,9 @@ Status prepare(rt::PrepareCtx& pc, const Op& op, void** state, bool debug) {
   p.stopLayer = stopLayer < 0 ? 0xffffffffu : static_cast<uint32_t>(stopLayer);
   p.stopPhase = static_cast<uint32_t>(stopPhase);
   p.spinLimit = static_cast<uint32_t>(std::strtoul(rt::kernelSetting(pc, "mk.spin", "4194304").c_str(), nullptr, 10));
-  const uint32_t lpd = static_cast<uint32_t>(std::strtoul(rt::kernelSetting(pc, "mk.layers_per_dispatch", "2").c_str(), nullptr, 10));
-  if (lpd == 0) return Status::error("llama3_1b megakernel: mk.layers_per_dispatch must be >= 1");
+  const uint32_t ppd = static_cast<uint32_t>(std::strtoul(rt::kernelSetting(pc, "mk.phases_per_dispatch", "6").c_str(), nullptr, 10));
+  if (ppd == 0) return Status::error("llama3_1b megakernel: mk.phases_per_dispatch must be >= 1");
+  p.skipMask = static_cast<uint32_t>(std::strtoul(rt::kernelSetting(pc, "mk.skip_phases", "0").c_str(), nullptr, 10));
   p.scale = 1.0f / std::sqrt(64.0f);
   const double twoPi = 2.0 * M_PI;
   p.twoPiHi = static_cast<float>(twoPi);
@@ -104,7 +107,7 @@ Status prepare(rt::PrepareCtx& pc, const Op& op, void** state, bool debug) {
   MTL::Buffer* scratch = newZeroedBuffer(g, kScratchHalves * 2);
   MTL::Buffer* part = newZeroedBuffer(g, kPartFloats * 4);
   if (!sync || !scratch || !part) return Status::error("llama3_1b megakernel: scratch allocation failed");
-  *state = new State{pc.gpu, *pp, sync, scratch, part, p, lpd};
+  *state = new State{pc.gpu, *pp, sync, scratch, part, p, ppd};
   return Status::ok();
 }
 Status prepareStep(rt::PrepareCtx& pc, const Op& op, void** state) { return prepare(pc, op, state, false); }
@@ -154,18 +157,19 @@ void run(rt::ExecCtx& ctx, const rt::KernelArgs& a) {
   // recorded call's ids / pos / kv / out addresses (and cap), and a replay runs the persistent pipeline from an
   // indirect command buffer it isn't built for.
   g.disableReplay("megakernel: operand addresses in a params block");
-  // The step as several persistent dispatches of mk.layers_per_dispatch layers (2026-12-13, K4: one dispatch of 3+
-  // layers, ~3.7 ms, was killed by iOS as a GPU timeout on the A20 Pro; 2 layers ran). The first one also runs the
-  // embedding, the last one the final RMSNorm; a debug stop ends the list at its layer.
+  // The step as several persistent dispatches of mk.phases_per_dispatch phases (flat index layer * 6 + phase).
+  // 2026-12-13: one dispatch of 3+ layers (~0.4 s then) was killed by iOS as a GPU timeout; and shorter dispatches
+  // ran faster (K6 v1 sweep: 14 groups, 2 layers 40.4 ms -> 1 layer 27.8 ms per step). The first one also runs the
+  // embedding, the last one the final RMSNorm; a debug stop ends the list at its phase.
   const uint32_t last = p.stopPhase == kPhaseEmbed ? 0
-                        : p.stopLayer == 0xffffffffu ? p.layers
-                                                     : std::min(p.layers, p.stopLayer + 1);
+                        : p.stopLayer == 0xffffffffu ? p.layers * 6
+                                                     : std::min(p.layers * 6, p.stopLayer * 6 + p.stopPhase + 1);
   uint32_t b = 0;
   do {
-    const uint32_t e = std::min(last, b + st->layersPerDispatch);
+    const uint32_t e = std::min(last, b + st->phasesPerDispatch);
     Params q = p;
-    q.layerBegin = b;
-    q.layerEnd = e;
+    q.phaseBegin = b;
+    q.phaseEnd = e;
     g.beginDispatch();
     g.bindParams(0, addr.data(), addr.size() * sizeof(uint64_t));
     g.bind(1, st->sync, 0);

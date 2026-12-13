@@ -94,9 +94,11 @@ METAL_FUNC void mk_rmsi_row(threadgroup const half* xs, const device half* gam, 
   if (lane == 0) out[row] = half(SWIGLU ? mk_silu_mul(a[0] * rs, a[NA - 1] * rs) : a[0] * rs);
 }
 
-// GEMV + residual row (lk_f16o_gemv_ks<8, 1, false>): out[row] = half(x . w[row] + res[row]); out may alias res.
-METAL_FUNC void mk_gemv_res_row(threadgroup const half* xs, const device half* w, chalf* out, const chalf* res, uint k,
-                                uint row, uint lane) {
+// GEMV + residual row (lk_f16o_gemv_ks<8, 1, false>): out[row] = half(x . w[row] + res[row]); res staged in threadgroup
+// memory too (K6: one coherent(device) load per row on the critical path cost ~10 us per row; out must not alias the
+// staged buffer's source, hence the residual's ping-pong).
+METAL_FUNC void mk_gemv_res_row(threadgroup const half* xs, const device half* w, chalf* out,
+                                threadgroup const half* res, uint k, uint row, uint lane) {
   float acc[MK_NSG];
   _Pragma("clang loop unroll(full)")
   for (uint s = 0; s < MK_NSG; ++s) {

@@ -17,7 +17,11 @@ constant constexpr uint MK_A_IDS = 0, MK_A_POS = 1, MK_A_KV = 2, MK_A_EMBED = 3,
 constant constexpr uint MK_D = 2048, MK_QKV = 3072, MK_FF = 8192, MK_QH = 32, MK_KVH = 8, MK_HD = 64, MK_G = 4;
 // scratch (halves): residual h | qkv | attention out | mlp; then the attention partials (floats)
 constant constexpr uint MK_S_H = 0, MK_S_QKV = MK_D, MK_S_ATT = MK_S_QKV + MK_QKV, MK_S_MLP = MK_S_ATT + MK_D,
-                        MK_S_HALVES = MK_S_MLP + MK_FF;  // 15360
+                        MK_S_HALVES = MK_S_MLP + MK_FF,  // 15360 (the debug dump)
+                        MK_S_H2 = MK_S_HALVES;           // the residual's second buffer (2048 halves after the dump range)
+// The residual stream ping-pongs inside a layer: O reads h, writes h2; down reads h2, writes h (a layer starts and ends
+// in h). K6 diagnosis 2026-12-13: reading + writing h[row] in the same phase (out aliasing res, rows of one cache line
+// written from several cores) made O ~4x and down ~1.5x slower than their bytes; the rmsnorm phases run at bandwidth.
 constant constexpr uint MK_MAX_SPLITS = 32;  // partials: MK_QH x MK_MAX_SPLITS x (MK_HD + 4) floats (host: kPartFloats)
 
 struct MkL1bParams {
@@ -33,7 +37,8 @@ struct MkL1bParams {
   uint kps_max[4];
   uint kps_val[4];             // 0 = auto: min(16, ceil(n / 128)) splits
   float scale, two_pi_hi, two_pi_lo;
-  uint layer_begin, layer_end;  // this dispatch's layers (a step = several dispatches: iOS kills long persistent ones)
+  uint phase_begin, phase_end;
+  uint skip_mask;               // diagnosis (mk.skip_phases): phases whose work is skipped, barriers kept (WRONG outputs)  // this dispatch's phases, flat (layer * 6 + phase): a step = several dispatches
 };
 
 // sync[MK_SYNC_TIMEOUTS]: barrier timeouts so far (outside the words mk_grid_reset clears; the host reports new ones)
@@ -63,12 +68,13 @@ template <bool ATTN>
 static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, device coherent(device) half* scr,
                                device coherent(device) float* part, constant MkL1bParams& p, uint tg, uint G, uint tid,
                                uint lane, uint sg, threadgroup float* red, threadgroup MkAttnShared& ash,
-                               threadgroup half* xs, threadgroup uint& tg_ok) {
+                               threadgroup half* xs, threadgroup half* rs_tg, threadgroup uint& tg_ok) {
   const uint W = G * MK_NSG, w0 = tg * MK_NSG + sg;  // GEMV rows: one per simdgroup, round robin over the grid
   const long pos0 = mk_addr<const long>(addr, MK_A_POS)[0];
   const long id = mk_addr<const long>(addr, MK_A_IDS)[0];
   device half* out = mk_addr<half>(addr, MK_A_OUT);
   chalf* h = scr + MK_S_H;
+  chalf* h2 = scr + MK_S_H2;
   chalf* qkv = scr + MK_S_QKV;
   chalf* att = scr + MK_S_ATT;
   chalf* mlp = scr + MK_S_MLP;
@@ -95,7 +101,8 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
   };
 
   // ---- embedding row (embedding_dev: an id outside the table gives a zero row): the step's first dispatch
-  const bool first = p.layer_begin == 0;
+  const bool first = p.phase_begin == 0;
+  const uint total = p.layers * 6;
   if (first && ok && tg == 0) {
     const bool in = id >= 0 && id < long(p.vocab);
     const device half* row = mk_addr<const half>(addr, MK_A_EMBED) + size_t(in ? id : 0) * MK_D;
@@ -109,7 +116,8 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
 
   device half* kv = mk_addr<half>(addr, MK_A_KV);
   const device float* invf = mk_addr<const float>(addr, MK_A_INVF);
-  for (uint L = p.layer_begin; ok && L < p.layer_end; ++L) {
+  for (uint f = p.phase_begin; ok && f < p.phase_end; ++f) {
+    const uint L = f / 6, ph = f % 6;
     const uint b = MK_A_LAYER0 + L * MK_A_PER_LAYER;
     const device half* ln1 = mk_addr<const half>(addr, b + 0);
     const device half* wqkv = mk_addr<const half>(addr, b + 1);
@@ -119,8 +127,9 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
     const device half* wd = mk_addr<const half>(addr, b + 5);
     device half* kc = kv + size_t(L * 2 + 0) * p.cap * (MK_KVH * MK_HD);
     device half* vc = kv + size_t(L * 2 + 1) * p.cap * (MK_KVH * MK_HD);
-    for (uint ph = 0; ph < 6 && ok; ++ph) {
+    {
       if (ph == 2 && aa.direct) continue;  // one split: the attention units wrote the output themselves
+      if (((p.skip_mask >> ph) & 1u) == 0u)
       switch (ph) {
         case 0: {
           mk_stage(h, xs, MK_D, tid);
@@ -142,11 +151,12 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
           break;
         case 3:
           mk_stage(att, xs, MK_D, tid);
+          mk_stage(h, rs_tg, MK_D, tid);
           threadgroup_barrier(mem_flags::mem_threadgroup);
-          for (uint u = w0; u < MK_D; u += W) mk_gemv_res_row(xs, wo, h, h, MK_D, u, lane);
+          for (uint u = w0; u < MK_D; u += W) mk_gemv_res_row(xs, wo, h2, rs_tg, MK_D, u, lane);
           break;
         case 4: {
-          mk_stage(h, xs, MK_D, tid);
+          mk_stage(h2, xs, MK_D, tid);
           threadgroup_barrier(mem_flags::mem_threadgroup);
           const float rs = mk_rms_scale(xs, MK_D, p.eps, lane, sg, red);
           for (uint u = w0; u < MK_FF; u += W) mk_rmsi_row<true>(xs, ln2, wgu, mlp, MK_D, MK_FF, rs, u, lane);
@@ -154,19 +164,24 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
         }
         case 5:
           mk_stage(mlp, xs, MK_FF, tid);
+          mk_stage(h2, rs_tg, MK_D, tid);
           threadgroup_barrier(mem_flags::mem_threadgroup);
-          for (uint u = w0; u < MK_D; u += W) mk_gemv_res_row(xs, wd, h, h, MK_FF, u, lane);
+          for (uint u = w0; u < MK_D; u += W) mk_gemv_res_row(xs, wd, h, rs_tg, MK_FF, u, lane);
           break;
       }
-      if (!mk_grid_barrier(sync, k++, G, p.spin_limit, tid, &tg_ok)) ok = false;
-      if (ok && L == p.stop_layer && ph == p.stop_phase) {
+      // the dispatch's last phase needs no grid barrier (the dispatch boundary orders it), unless the final norm or
+      // a debug dump follows in this dispatch
+      const bool stop = L == p.stop_layer && ph == p.stop_phase;
+      if ((f + 1 < p.phase_end || f + 1 == total || stop) && !mk_grid_barrier(sync, k++, G, p.spin_limit, tid, &tg_ok))
+        ok = false;
+      if (ok && stop) {
         dump();
         ok = false;
       }
     }
   }
   // ---- final RMSNorm (a full step's last dispatch only)
-  if (ok && p.layer_end == p.layers && tg == 0) mk_rmsnorm_row(h, mk_addr<const half>(addr, MK_A_NORM), out, MK_D, p.eps, tid, red);
+  if (ok && p.phase_end == total && tg == 0) mk_rmsnorm_row(h, mk_addr<const half>(addr, MK_A_NORM), out, MK_D, p.eps, tid, red);
 
   if (tid == 0 && mk_grid_exit(sync, G)) {
     if (atomic_load_explicit(&sync[kMkTimeout], memory_order_relaxed) != 0u)
@@ -185,8 +200,9 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
     threadgroup float red[(2 + 1) * MK_NSG];                                                                           \
     threadgroup MkAttnShared ash;                                                                                      \
     threadgroup half xs[MK_FF]; /* the staged activation vector of a GEMV phase */                                    \
+    threadgroup half rs_tg[MK_D]; /* the staged residual (O, down) */                                                  \
     threadgroup uint tg_ok;                                                                                            \
-    mk_l1b_body<ATTN>(addr, sync, scr, part, p, tg, G, tid, lane, sg, red, ash, xs, tg_ok);                            \
+    mk_l1b_body<ATTN>(addr, sync, scr, part, p, tg, G, tid, lane, sg, red, ash, xs, rs_tg, tg_ok);                            \
   }
 MK_L1B_ENTRY(mk_llama3_1b, true)
 MK_L1B_ENTRY(mk_llama3_1b_noattn, false)

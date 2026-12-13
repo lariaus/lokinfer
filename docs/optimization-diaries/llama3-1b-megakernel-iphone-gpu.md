@@ -63,7 +63,7 @@ per token (docs/megakernels/llama3-1b-iphone-plan.md section 1). Docs: docs/mega
   tech talks 111375 / 111431: many live registers + stack spills thrash, the GPU lowers occupancy).
 - Built: python/lokinfer/megakernels/llama3_1b.py (the decode graph: megakernel + the certified head), level 5-7 tests
   on the real weights (token, normed row, KV, poisoned KV, repeats, alternating inputs, golden greedy), the A/B tool
-  bench/megakernels/ab_mk_iphone.py, runtime settings mk.groups / mk.spin / mk.layers_per_dispatch / mk.variant, the
+  bench/megakernels/ab_mk_iphone.py, runtime settings mk.groups / mk.spin / mk.layers_per_dispatch (K6 v1: mk.phases_per_dispatch) / mk.variant, the
   pipeline's group counts on stderr, a barrier-timeout counter reported as an op error.
 - Mac: everything bit for bit at once (1 threadgroup, correctness only). iPhone: GPU timeout on every full step.
   Diagnosis, in order:
@@ -89,3 +89,28 @@ per token (docs/megakernels/llama3-1b-iphone-plan.md section 1). Docs: docs/mega
   layers per dispatch, then weight prefetch.
 - Lesson (general): a task body copied from a high-occupancy kernel is NOT a good persistent task; persistent tasks
   need many independent loads in flight per resident simdgroup and no intra-task threadgroup barriers.
+
+## 2026-12-13 · K6 v1 (grid, dispatch length, residual staging) · x0.50 -> x0.94-0.97 of the graph
+Reference arm = lokinfer's existing 1B iPhone decode graph (build_generate opt, token-io, iphone-gpu options: the graph
+behind the recorded results / E2E rows), unchanged; A/B in one LokiHost session (bench/megakernels/ab_mk_iphone.py).
+- Grid / dispatch sweep at C = 1536 (perf/megakernels/k6-v1-sweep-iphone-2026-12-13.jsonl): groups 14 / 21 / 28 at 2
+  layers per dispatch 40.4 / 29.0 / 25.8 ms, 42+ deadlocked; 1 layer per dispatch 27.8 ms at 14 groups (2 layers
+  40.4, 4 layers 53.5): long persistent dispatches get slower; splitting below a layer (3 / 2 / 1 phases) no gain.
+  -> `mk.phases_per_dispatch` (flat phase index), default 6 = one layer; the last phase of a dispatch skips its grid
+  barrier (the boundary orders it).
+- Per-phase cost tool: `mk.skip_phases` (work skipped, barriers kept; timing only) + `ab_mk_iphone.py --normed` (no LM
+  head: the certified head's cost depends on the data, so garbage rows timed the head -- skipping attention read
+  +10 ms with the head, -1.3 ms without). Megakernel alone 25.76 ms: qkv 1.85 (floor 1.83), attention 1.31, O 5.0
+  (floor 1.22), gate/up 11.35 (floor 9.76), down 7.2 (floor 4.88), sync + embed + norm 0.61.
+- O and down were the phases reading the residual h[row] through a coherent(device) pointer once per row (lane 0, after
+  the reduction). Tried first: ping-pong h / h2 (read and write in different buffers): no change -> not line
+  contention. Then the residual staged once per phase in threadgroup memory (legal thanks to the ping-pong): O 5.0 ->
+  1.23, down 7.2 -> 4.91 ms, both at their floors; megakernel 25.76 -> 19.63 ms. **A coherent(device) load on the
+  critical path of every row costs ~10 us on the A20 Pro; bulk-stage instead.**
+- After it, bigger grids are slower (21: 24.0, 28: 24.3 vs 14: 21.7 ms): the recommended 14 stays.
+- Tried, dropped: x * gamma precomputed once per phase in threadgroup memory (gate/up was already at its floor once the
+  residual was staged; step unchanged 19.61 vs 19.63 ms) -> reverted.
+- Result: x0.975 / x0.943 / x0.948 (20.40 / 21.62 / 23.65 vs 19.89 / 20.38 / 22.40 ms at C = 128 / 1536 / 8320); 18 / 18
+  device tests bit for bit on the phone, 48 / 48 on the Mac. Remaining gap at C = 1536 (~1.2 ms): attention ~1.3 ms vs
+  the graph's 0.74 (14 groups for 96 attention units), and ~96 grid syncs ~0.6 ms vs the graph's ~0.25 ms of dispatch
+  gaps.

@@ -165,6 +165,7 @@ and the reference goldens (near-tie rule); 8. long free run (1,000+ tokens) + so
 | K2 | done 2026-12-13 | see "K2 results" below; co-resident count of the real pipeline moves to K4 (read at build) |
 | K3 | done 2026-12-13 | bodies.h + mk_llama3_1b.{metal,cpp} (v0 phase program incl. the debug stop), schedule model + validator; tests: 5 contexts x every task bit for bit vs the graph + a 2-layer full step (Mac 1 group, iPhone persistent grid), 30 validator tests incl. 8 fault injections |
 | K4 | done 2026-12-13 | see "K4 results" below: levels 5-7 bit for bit on the iPhone + Mac; first speed x0.50-0.53 of the graph (correct, not yet fast); E2E (K5) moved after the optimization versions (never record E2E behind a losing forward pass) |
+| K6 v1 | done 2026-12-13 | one layer per dispatch, residual ping-pong + staged in threadgroup memory (a coherent load per GEMV row cost ~10 us): x0.94-0.97 of the graph, every GEMV phase at the bandwidth floor; left: attention (+0.6 ms) and grid syncs (+0.35 ms). Diary 2026-12-13 K6 v1 |
 
 ### K4 results (2026-12-13)
 
@@ -185,7 +186,7 @@ and the reference goldens (near-tie rule); 8. long free run (1,000+ tokens) + so
   The graph rows match K2's profile (19.97 / 20.53 / 22.49 ms). v0 reads ~66 GB/s vs the graph's ~110.
 - **What K4 found** (each measured on the A20 Pro; details in the diary):
   1. *iOS kills a long persistent dispatch*: one dispatch of 3+ layers (then ~0.4 s) ended in "GPU timeout"; a step is
-     now `mk.layers_per_dispatch` (default 2) persistent dispatches; boundaries cost about a grid barrier (K2).
+     now `mk.phases_per_dispatch` (default 6 = one layer, K6 v1) persistent dispatches; boundaries cost about a grid barrier (K2).
   2. *The graph's units do not survive persistence*: a unit = one row per 256-thread threadgroup (K split over 8
      simdgroups, joined through threadgroup memory + barriers) is built for thousands of short threadgroups in flight;
      run back to back by 14-56 resident groups it cost ~90 us per row whatever its bytes (one layer 138 ms). Fix: one
