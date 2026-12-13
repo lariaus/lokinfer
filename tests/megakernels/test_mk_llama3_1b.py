@@ -18,6 +18,7 @@ F = lk.ops.f16_gpu
 D, QKV, FF, V, W, EPS = 2048, 3072, 8192, 1000, 512, 1e-5
 CONTEXTS = [128, 1024, 1536, 4096, 8320]  # plan section 5 fast loop: short, TR from 1024, 12 / 16 / 17 splits
 OPTS = {k: v for k, v in lk.runtime_options("llama3", "iphone-gpu").items() if not k.startswith("model.")}
+OPTS["mk.attn_splits"] = "0"  # the graph's split rule: tasks bit for bit against the unchanged graph
 
 
 def _weights():

@@ -38,6 +38,7 @@ struct MkL1bParams {
   uint kps_val[4];             // 0 = auto: min(16, ceil(n / 128)) splits
   float scale, two_pi_hi, two_pi_lo;
   uint phase_begin, phase_end;
+  uint fixed_splits;            // mk.attn_splits: the decode attention's split count (0 = the kps rule above)
   uint skip_mask;               // diagnosis (mk.skip_phases): phases whose work is skipped, barriers kept (WRONG outputs)  // this dispatch's phases, flat (layer * 6 + phase): a step = several dispatches
 };
 
@@ -47,6 +48,7 @@ constant constexpr uint MK_SYNC_TIMEOUTS = kMkSlots;
 constant constexpr uint MK_PHASE_EMBED = 6;
 
 static inline uint mk_splits(uint n, constant MkL1bParams& p) {
+  if (p.fixed_splits) return min(p.fixed_splits, n);  // chunk = ceil(n / splits): the graph at keys per split ceil(n / s)
   uint kps = p.kps_val[p.kps_steps - 1];
   for (uint i = 0; i + 1 < p.kps_steps; ++i)
     if (n <= p.kps_max[i]) {
@@ -64,7 +66,7 @@ static inline device T* mk_addr(constant ulong* a, uint i) {
 
 // ATTN = false: a timing-only variant without the attention body (mk.variant = noattn; WRONG outputs): how much the
 // attention body's registers cost the other phases (K4 diagnosis, 2026-12-13).
-template <bool ATTN>
+template <bool ATTN, uint PARTS>
 static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, device coherent(device) half* scr,
                                device coherent(device) float* part, constant MkL1bParams& p, uint tg, uint G, uint tid,
                                uint lane, uint sg, threadgroup float* red, threadgroup MkAttnShared& ash,
@@ -117,6 +119,7 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
   device half* kv = mk_addr<half>(addr, MK_A_KV);
   const device float* invf = mk_addr<const float>(addr, MK_A_INVF);
   for (uint f = p.phase_begin; ok && f < p.phase_end; ++f) {
+    if (PARTS == 0u || (p.skip_mask & 128u)) continue;  // diagnosis: the bare phase loop (PARTS 0: compiled out)
     const uint L = f / 6, ph = f % 6;
     const uint b = MK_A_LAYER0 + L * MK_A_PER_LAYER;
     const device half* ln1 = mk_addr<const half>(addr, b + 0);
@@ -131,7 +134,8 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
       if (ph == 2 && aa.direct) continue;  // one split: the attention units wrote the output themselves
       if (((p.skip_mask >> ph) & 1u) == 0u)
       switch (ph) {
-        case 0: {
+        case 0:
+          if ((PARTS >> 0) & 1u) {
           mk_stage(h, xs, MK_D, tid);
           threadgroup_barrier(mem_flags::mem_threadgroup);
           const float rs = mk_rms_scale(xs, MK_D, p.eps, lane, sg, red);
@@ -139,6 +143,7 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
           break;
         }
         case 1:
+          if ((PARTS >> 1) & 1u)
           if (ATTN)
           for (uint u = tg; u < attn_units; u += G) {
             const uint hx = u % (MK_QH / MK_G), s = u / (MK_QH / MK_G);
@@ -147,15 +152,18 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
           }
           break;
         case 2:
+          if ((PARTS >> 2) & 1u)
           for (uint u = tg; u < MK_QH / MK_NSG; u += G) mk_attn_combine_head(part, att, aa.splits, u * MK_NSG + sg, lane);
           break;
         case 3:
+          if ((PARTS >> 3) & 1u)
           mk_stage(att, xs, MK_D, tid);
           mk_stage(h, rs_tg, MK_D, tid);
           threadgroup_barrier(mem_flags::mem_threadgroup);
           for (uint u = w0; u < MK_D; u += W) mk_gemv_res_row(xs, wo, h2, rs_tg, MK_D, u, lane);
           break;
-        case 4: {
+        case 4:
+          if ((PARTS >> 4) & 1u) {
           mk_stage(h2, xs, MK_D, tid);
           threadgroup_barrier(mem_flags::mem_threadgroup);
           const float rs = mk_rms_scale(xs, MK_D, p.eps, lane, sg, red);
@@ -163,6 +171,7 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
           break;
         }
         case 5:
+          if ((PARTS >> 5) & 1u)
           mk_stage(mlp, xs, MK_FF, tid);
           mk_stage(h2, rs_tg, MK_D, tid);
           threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -172,9 +181,9 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
       // the dispatch's last phase needs no grid barrier (the dispatch boundary orders it), unless the final norm or
       // a debug dump follows in this dispatch
       const bool stop = L == p.stop_layer && ph == p.stop_phase;
-      if ((f + 1 < p.phase_end || f + 1 == total || stop) && !mk_grid_barrier(sync, k++, G, p.spin_limit, tid, &tg_ok))
+      if (((PARTS >> 6) & 1u) && (f + 1 < p.phase_end || f + 1 == total || stop) && (p.skip_mask & 64u) == 0u && !mk_grid_barrier(sync, k++, G, p.spin_limit, tid, &tg_ok))
         ok = false;
-      if (ok && stop) {
+      if (((PARTS >> 7) & 1u) && ok && stop) {
         dump();
         ok = false;
       }
@@ -190,8 +199,11 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
   }
 }
 
-#define MK_L1B_ENTRY(NAME, ATTN)                                                                                       \
-  [[kernel, persistent, forward_progress_usage(simdgroup_parallel)]] void NAME(                                        \
+#define MK_ATTR_PERSISTENT [[kernel, persistent, forward_progress_usage(simdgroup_parallel)]]
+#define MK_ATTR_PLAIN [[kernel]]
+#define MK_L1B_ENTRY(NAME, ATTN) MK_L1B_ENTRY_A(NAME, ATTN, 0xffu, MK_ATTR_PERSISTENT)
+#define MK_L1B_ENTRY_A(NAME, ATTN, PARTS, ATTRS)                                                                              \
+  ATTRS void NAME(                                                                                                     \
       constant ulong* addr [[buffer(0)]], device atomic_uint* sync [[buffer(1)]],                                     \
       device coherent(device) half* scr [[buffer(2)]], device coherent(device) float* part [[buffer(3)]],             \
       constant MkL1bParams& p [[buffer(4)]], uint tg [[threadgroup_position_in_grid]],                                \
@@ -202,7 +214,21 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
     threadgroup half xs[MK_FF]; /* the staged activation vector of a GEMV phase */                                    \
     threadgroup half rs_tg[MK_D]; /* the staged residual (O, down) */                                                  \
     threadgroup uint tg_ok;                                                                                            \
-    mk_l1b_body<ATTN>(addr, sync, scr, part, p, tg, G, tid, lane, sg, red, ash, xs, rs_tg, tg_ok);                            \
+    mk_l1b_body<ATTN, PARTS>(addr, sync, scr, part, p, tg, G, tid, lane, sg, red, ash, xs, rs_tg, tg_ok);                            \
   }
 MK_L1B_ENTRY(mk_llama3_1b, true)
 MK_L1B_ENTRY(mk_llama3_1b_noattn, false)
+// diagnosis only (mk.variant = plain): the same kernel as an ordinary compute kernel (no persistent / forward-progress
+// attributes; grid barriers can deadlock without co-residency: bounded spins, timing only)
+MK_L1B_ENTRY_A(mk_llama3_1b_plain, true, 0xffu, MK_ATTR_PLAIN)
+// diagnosis only (mk.variant = minimal / pXX): the phase loop with only the parts of hex mask XX compiled in (bits 0-5
+// the phases' bodies, 6 the grid barrier, 7 the debug stop; minimal = none): timing only
+MK_L1B_ENTRY_A(mk_llama3_1b_minimal, true, 0x00u, MK_ATTR_PERSISTENT)
+MK_L1B_ENTRY_A(mk_llama3_1b_p01, true, 0x01u, MK_ATTR_PERSISTENT)
+MK_L1B_ENTRY_A(mk_llama3_1b_p02, true, 0x02u, MK_ATTR_PERSISTENT)
+MK_L1B_ENTRY_A(mk_llama3_1b_p04, true, 0x04u, MK_ATTR_PERSISTENT)
+MK_L1B_ENTRY_A(mk_llama3_1b_p08, true, 0x08u, MK_ATTR_PERSISTENT)
+MK_L1B_ENTRY_A(mk_llama3_1b_p10, true, 0x10u, MK_ATTR_PERSISTENT)
+MK_L1B_ENTRY_A(mk_llama3_1b_p20, true, 0x20u, MK_ATTR_PERSISTENT)
+MK_L1B_ENTRY_A(mk_llama3_1b_p40, true, 0x40u, MK_ATTR_PERSISTENT)
+MK_L1B_ENTRY_A(mk_llama3_1b_p80, true, 0x80u, MK_ATTR_PERSISTENT)

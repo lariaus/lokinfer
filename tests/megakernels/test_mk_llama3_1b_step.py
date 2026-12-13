@@ -74,6 +74,10 @@ class Runner:
     def read(self, kv):
         return kv.numpy() if self.dev is None else self.dev.read_tensor(kv)
 
+    def free_model(self, mid):
+        if self.dev is not None:
+            self.dev.free_model(mid)
+
     def free(self, kv):
         if self.dev is not None:
             self.dev.free_tensor(kv)
@@ -96,8 +100,12 @@ def setup(request, device_name):
     models = {
         "ref_tok": r.load(M.build_generate(sd, "1b", "gpu", "opt", options=opts, token_io=True)),
         "ref_norm": r.load(_ref_normed(M, c, opts)),
-        "mk_tok": r.load(MK1.build_decode(c, opts)),
-        "mk_norm": r.load(MK1.build_decode(c, opts, out="normed")),
+        # the graph's own split rule: every body checked bit for bit against the unchanged graph
+        "mk_tok": r.load(MK1.build_decode(c, dict(opts, **{"mk.attn_splits": "0"}))),
+        "mk_norm": r.load(MK1.build_decode(c, dict(opts, **{"mk.attn_splits": "0"}), out="normed")),
+        # the default (mk.attn_splits = 3): test_step_bitwise_default_splits
+        "mk_tok_def": r.load(MK1.build_decode(c, opts)),
+        "mk_norm_def": r.load(MK1.build_decode(c, opts, out="normed")),
     }
     return M, sd, opts, r, models
 
@@ -170,6 +178,32 @@ def test_step_bitwise(setup, c):
     _same(pkv[:, :, :c + 1], want_kv, f"KV C={c}, rows past C poisoned")
     pt, _ = _step(r, m["mk_tok"], tok, c, kvp)
     assert int(pt.reshape(-1)[0]) == int(want_t.reshape(-1)[0]), f"token C={c}, poisoned"
+
+
+@pytest.mark.parametrize("c", [128, 1536, 8320])
+def test_step_bitwise_default_splits(setup, c):
+    """The default megakernel (mk.attn_splits = 3) == the per-op graph run at the same split boundaries (keys per split
+    ceil(n / 3), n = c + 1 keys: 3 splits at these contexts), bit for bit: final normed row, KV, token."""
+    M, sd, opts, r, m = setup
+    n = c + 1
+    o2 = dict(opts, **{"f16.attn_keys_per_split": f"*:{(n + 2) // 3}"})
+    ref_norm, ref_tok = r.load(_ref_normed(M, c_consts(M, sd), o2)), r.load(M.build_generate(sd, "1b", "gpu", "opt",
+                                                                                                options=o2, token_io=True))
+    tok = 9906 + c
+    kv0 = _kv(c, seed=c)
+    want_n, want_kv = _step(r, ref_norm, tok, c, kv0)
+    got_n, got_kv = _step(r, m["mk_norm_def"], tok, c, kv0)
+    _same(got_n, want_n, f"final normed row C={c}, 3 splits")
+    _same(got_kv, want_kv, f"whole KV C={c}, 3 splits")
+    want_t, _ = _step(r, ref_tok, tok, c, kv0)
+    got_t, _ = _step(r, m["mk_tok_def"], tok, c, kv0)
+    assert int(got_t.reshape(-1)[0]) == int(want_t.reshape(-1)[0]), f"token C={c}, 3 splits"
+    r.free_model(ref_norm)
+    r.free_model(ref_tok)
+
+
+def c_consts(M, sd):
+    return M._consts(sd, "gpu")
 
 
 @pytest.mark.parametrize("c", [1536, 8320])

@@ -114,3 +114,50 @@ behind the recorded results / E2E rows), unchanged; A/B in one LokiHost session 
   device tests bit for bit on the phone, 48 / 48 on the Mac. Remaining gap at C = 1536 (~1.2 ms): attention ~1.3 ms vs
   the graph's 0.74 (14 groups for 96 attention units), and ~96 grid syncs ~0.6 ms vs the graph's ~0.25 ms of dispatch
   gaps.
+
+## 2026-12-13 · K6 v2 (in progress) · grid barrier cost grows with its index in a dispatch
+Research pass (sources read): HazyResearch/Megakernels (scheduler.py make_globals counters Bar[layer][op][idx],
+attention_partial.cu wait_for_kv only on the last partial, matvec_pipeline.cuh loader warp overlapping the spin),
+Mirage MPK (runtime_header.h EventDesc / TaskDesc, persistent_kernel.cuh execute_worker acquire / release counters),
+arXiv 2610.31479 sec. 2.3.5 + app. B.0.3 (M4 Pro: relaxed-atomic grid barrier ~0.38 us; coherent(device) needed for
+cross-threadgroup reads), Apple forum threads 771118 / 831017. Ranked leads: per-dependency counters instead of grid
+barriers; next phase's first weight row loaded into registers before the wait; last-arriver split merge (stream-K
+fix-up) instead of a combine phase; 56 attention tasks for 56 simdgroups.
+- Empty step (every phase's work skipped, `--normed`, C = 1536), by phases per dispatch: 1 -> 0.425 ms (96 dispatches,
+  ~4.4 us each), 2 -> 0.399, 3 -> 0.427, 6 -> 0.569, 12 -> 0.911, 24 -> 1.542, 96 (one dispatch) -> 6.00 ms. Fit:
+  barrier i of a dispatch costs ~1.6 + 1.3 i us, so the sync time of a dispatch grows with the square of its barriers
+  (this is the "long dispatches are slower" of v1). The K2 probe ran 100 barriers per dispatch at a flat 1.74 us: its
+  spin polls only the counter; ours also loaded the timeout word (same cache line as the arrivals) on every poll.
+- Correction: not the barriers. Same empty-step times with the spin polling only the counter (0.580 / 1.579 / 5.994 ms at
+  6 / 24 / 96 phases per dispatch), with no grid barriers at all (skip bit 64: 5.90 ms at 96), with the bare loop (bit
+  128: `continue` before anything: 5.84 ms), with 1, 2 or 7 groups (5.96 / 1.61 / 1.61 ms), with the 112-GPR noattn
+  kernel (1.63 at 24), and as a plain `[[kernel]]` without the persistent / forward-progress attributes (5.95 / 1.57).
+  Command-buffer GPU time (RUN2 cb_times): 5.777 ms per call, deterministic, for one dispatch of 96 empty phases (full
+  step 19.28 ms). Mac: 0.22 ms for the same, flat. So on the A20 Pro a dispatch of this kernel costs ~0.63 us * n^2 for
+  n phase-loop iterations that do nothing; still unexplained.
+- Tried, dropped (no gain): the phases of a layer unrolled (compile-time phase index, no runtime switch): empty 0.576 /
+  6.142 ms, full step 21.62 vs 21.62 ms (C = 1536); the split merge done by the last attention unit of each kv head
+  (stream-K fix-up, one grid barrier fewer per layer, same bits): 21.78 vs 21.62 ms; the spin poll on the counter only.
+- Bisect: with the phase bodies compiled out (variant minimal) one dispatch of 96 phases is 0.268 ms (24: 0.286), flat;
+  with them present but skipped at run time (bit 128) 5.84 ms. Loop control made uniform (no per-thread `ok` in the
+  condition, no `continue`): 5.86 ms, full step unchanged -> reverted. Open; worth <= ~0.3 ms per step at 6 phases per
+  dispatch (16 x 0.63 us x 36).
+- **Attention: fewer, longer units.** mk arm only (`f16.attn_keys_per_split`), C = 1536: 12 splits (the graph's rule,
+  96 units) 21.62 ms; 7 splits 20.94; 4 20.84; **2 20.78**; 1 20.96; 14 21.64; 21 22.89. C = 8320: 17 (rule) 23.64; 8
+  23.05; 4 22.84; 2 22.84. C = 128: 2 (rule) 20.38; 1 20.49. Each unit pays a fixed cost (RoPE angles, q / k / v
+  staging, 3 threadgroup barriers, partial writes); in a 14-group grid more units only add rounds of it. ->
+  `mk.attn_splits` (default 2; chunk ceil(n / 2)). Tests: the existing bit-for-bit suite pins mk.attn_splits = 0 (the
+  graph's rule); new test_step_bitwise_default_splits checks the default bit for bit against the graph run at keys per
+  split ceil(n / 2) (C = 128 / 1536 / 8320).
+- Correction: n = C + 1 keys, so the keys-per-split rules above gave one split more than labelled: "2" at C = 1536
+  (kps 768) and C = 8320 (kps 4160) was 3 splits, "4" (kps 384 / 2080) was 5. With the setting itself (A/B, 3 rounds):
+  2 splits 20.39 / 20.96 / 23.40 ms (x0.975 / 0.978 / 0.962; 5 rounds), **3 splits 20.50 / 20.77 / 22.84 (x0.976 /
+  0.982 / 0.984)**, 4 splits x0.970 / 0.979 / 0.979 at C = 128 / 1536 / 8320. Default mk.attn_splits = 3; the
+  default-splits test compares against the graph at keys per split ceil(n / 3).
+- Recorded v2 (5 rounds, perf/megakernels/k6-v2-ab-iphone-2026-12-13.jsonl): **x0.976 / x0.983 / x0.981** (20.40 /
+  20.81 / 22.89 vs 19.90 / 20.46 / 22.45 ms at C = 128 / 1536 / 8320); 21 / 21 device tests bit for bit (incl. the 3
+  default-splits tests), Mac 51 / 51.
+- Bisect of the dispatch cost (variants pXX: only some loop parts compiled in, all skipped at run time, 96 phases in
+  one dispatch): qkv 5.86, attention 5.86, combine 5.85, O 5.85, gate/up 5.86, down 5.96, grid barrier only 5.87, debug
+  stop only 5.87 ms; nothing (the loop deleted by the compiler) 0.27. So any surviving phase loop costs ~0.63 us *
+  n^2 on the A20, whatever its body; the K2 probe's 100-op loop did not. Next: a standalone loop probe.

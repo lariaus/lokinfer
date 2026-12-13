@@ -37,6 +37,7 @@ struct Params {  // MkL1bParams
   uint32_t cap, vocab, trMinKeys, kpsSteps, kpsMax[4], kpsVal[4];
   float scale, twoPiHi, twoPiLo;
   uint32_t phaseBegin, phaseEnd;
+  uint32_t fixedSplits;
   uint32_t skipMask;
 };
 constexpr uint32_t kSyncWords = 32, kSyncTimeouts = 16;  // MK_SYNC_TIMEOUTS (mk_llama3_1b.metal) = kMkSlots
@@ -66,8 +67,10 @@ bool attrFloat(const Op& op, const char* name, double* v) {
 
 Status prepare(rt::PrepareCtx& pc, const Op& op, void** state, bool debug) {
   const std::string variant = rt::kernelSetting(pc, "mk.variant", "");
-  if (!variant.empty() && variant != "noattn") return Status::error("llama3_1b megakernel: unknown mk.variant " + variant);
-  auto pp = persistentPipeline(pc, variant == "noattn" ? "mk_llama3_1b_noattn" : "mk_llama3_1b", kThreads, kFallbackGroups);
+  if (!variant.empty() && variant != "noattn" && variant != "plain" && variant != "minimal" &&
+      !(variant.size() == 3 && variant[0] == 'p'))
+    return Status::error("llama3_1b megakernel: unknown mk.variant " + variant);
+  auto pp = persistentPipeline(pc, variant.empty() ? "mk_llama3_1b" : "mk_llama3_1b_" + variant, kThreads, kFallbackGroups);
   if (!pp) return pp.status();
   Params p{};
   double eps = 1e-5;
@@ -102,6 +105,11 @@ Status prepare(rt::PrepareCtx& pc, const Op& op, void** state, bool debug) {
     p.kpsVal[p.kpsSteps++] = uint32_t(std::strtoul(choice.c_str(), nullptr, 10));
   }
   p.kpsVal[p.kpsSteps++] = uint32_t(std::strtoul((rule->constant() ? rule->pick(0) : rule->otherwise).c_str(), nullptr, 10));
+  // K6 v2 (2026-12-13, iPhone A/B): 3 splits beat the graph's rule (12 at C = 1536, 17 at 8320) in the persistent grid:
+  // 20.77 vs 21.62 ms at C = 1536, 22.84 vs 23.64 at 8320, = at 128 (each unit's fixed cost: RoPE, staging, 3 barriers,
+  // partials); 2 splits: 8320 23.40, 4: every context slower
+  p.fixedSplits = static_cast<uint32_t>(std::strtoul(rt::kernelSetting(pc, "mk.attn_splits", "3").c_str(), nullptr, 10));
+  if (p.fixedSplits > 32) return Status::error("llama3_1b megakernel: mk.attn_splits > 32");
   rt::GpuContext& g = *pc.gpu;
   MTL::Buffer* sync = newZeroedBuffer(g, kSyncWords * 4);
   MTL::Buffer* scratch = newZeroedBuffer(g, kScratchHalves * 2);

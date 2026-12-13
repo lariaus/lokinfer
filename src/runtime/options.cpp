@@ -526,11 +526,18 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"mk.spin", "LOKINFER_MK_SPIN", "model",
        "persistent megakernels: polls before a grid barrier gives up (sets the timeout flag; default 4194304)"},
       {"mk.variant", "LOKINFER_MK_VARIANT", "model",
-       "Llama-3.2-1B decode megakernel diagnosis: '' (the kernel) or noattn (no attention body: WRONG outputs, timing "
-       "only)"},
+       "Llama-3.2-1B decode megakernel diagnosis: '' (the kernel), noattn (no attention body: WRONG outputs, timing "
+       "only), plain (no persistent / forward-progress attributes: timing only) minimal (the phase loop compiled "
+       "empty) or pXX (only the loop parts of hex mask XX compiled in: bits 0-5 phases, 6 barrier, 7 debug stop): "
+       "timing only"},
       {"mk.skip_phases", "LOKINFER_MK_SKIP_PHASES", "model",
        "Llama-3.2-1B decode megakernel diagnosis: bitmask of phases (1 qkv, 2 attention, 4 combine, 8 O, 16 gate/up, "
-       "32 down) whose work is skipped, barriers kept: WRONG outputs, timing only (default 0)"},
+       "32 down) whose work is skipped, barriers kept; 64 = no grid barriers between phases, 128 = the bare phase loop: WRONG outputs, timing only "
+       "(default 0)"},
+      {"mk.attn_splits", "LOKINFER_MK_ATTN_SPLITS", "model",
+       "Llama-3.2-1B decode megakernel: the decode attention's split count (each split one unit per kv head; chunk = "
+       "ceil(keys / splits)); 0 = the graph's f16.attn_keys_per_split rule (default 3: fewer, longer units win in the "
+       "persistent grid)"},
       {"mk.phases_per_dispatch", "LOKINFER_MK_PHASES_PER_DISPATCH", "model",
        "Llama-3.2-1B decode megakernel: phases (6 per layer: qkv, attention, combine, O, gate/up, down) per persistent "
        "dispatch; iOS kills a persistent dispatch that runs too long, and shorter ones ran faster (default 6 = a layer)"},

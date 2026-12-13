@@ -76,8 +76,11 @@ Expected<PersistentPipeline> persistentPipeline(rt::PrepareCtx& pc, const std::s
     }
     MTL::ComputePipelineDescriptor* d = MTL::ComputePipelineDescriptor::alloc()->init();
     d->setComputeFunction(fn);
-    d->setOptimizeForPersistentKernel(true);
-    d->setForwardProgressUsage(MTL::ForwardProgressUsageSIMDGroupParallel);
+    const bool plain = function.size() > 6 && function.compare(function.size() - 6, 6, "_plain") == 0;  // diagnosis
+    if (!plain) {
+      d->setOptimizeForPersistentKernel(true);
+      d->setForwardProgressUsage(MTL::ForwardProgressUsageSIMDGroupParallel);
+    }
     d->setMaxTotalThreadsPerThreadgroup(threads);
     pp.pso = dev->newComputePipelineState(d, MTL::PipelineOptionNone, nullptr, &err);
     d->release();
@@ -93,7 +96,7 @@ Expected<PersistentPipeline> persistentPipeline(rt::PrepareCtx& pc, const std::s
                            " threads per threadgroup, the pipeline allows " +
                            std::to_string(pp.pso->maxTotalThreadsPerThreadgroup()));
     pp.threads = threads;
-    pp.recommended = static_cast<uint32_t>(pp.pso->recommendedPersistentThreadgroupsPerGrid(MTL::Size(threads, 1, 1)));
+    pp.recommended = plain ? 0u : static_cast<uint32_t>(pp.pso->recommendedPersistentThreadgroupsPerGrid(MTL::Size(threads, 1, 1)));
     c.pipelines[{function, threads}] = pp;
   }
   const std::string forced = rt::kernelSetting(pc, "mk.groups");  // env LOKINFER_MK_GROUPS (options.cpp)

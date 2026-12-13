@@ -106,6 +106,11 @@ Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimiza
       AutoMegaKernel block-size search, K2 persistent_probe (64 rows per 256-thread block = 111 GB/s)
   - [ ] v2 attention (1.3 vs the graph's 0.74 ms at C = 1536) + fewer grid syncs (~96 per step, 0.6 ms); attention body registers: lean body (fewer live accumulators) or attention as its own persistent pipeline
     between GEMV dispatches; measure GPRs (prof-lokinfer metal regs) + recommended groups + step time
+    (in progress 2026-12-13: an empty dispatch of n phases costs ~0.63 us * n^2 of GPU time on the A20 (Mac flat), not
+    the barriers / groups / attributes / loop shape (diary); dropped, no gain: unrolled phases, last-arriver split merge,
+    counter-only spin; open, <= ~0.3 ms; attention: 3 splits instead of the graph's 12 / 17 -> mk.attn_splits:
+    recorded x0.976 / 0.983 / 0.981 at C = 128 / 1536 / 8320 (was x0.97 / 0.94 / 0.95); the dispatch cost
+    ~0.63 us * n^2 comes from any surviving phase loop (bisect): standalone loop probe next)
     - Search online first: Apple tech talks 111375 / 111431 (dynamic caching, occupancy), Hazy attention_partial,
       metal-megakernels ops_attn, lokinfer docs/kernels/attention.md
   - [ ] v3 weight prefetch across grid barriers / dispatch boundaries, fine-grained counters instead of full barriers

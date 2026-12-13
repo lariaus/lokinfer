@@ -45,7 +45,8 @@
     },
     {
      "status": "doing",
-     "title": "K6 v2 attention (1.3 vs 0.74 ms) + fewer grid syncs (0.6 vs 0.25 ms)"
+     "title": "K6 v2 attention (1.3 vs 0.74 ms) + fewer grid syncs (0.6 vs 0.25 ms)",
+     "note": "3 attention splits (mk.attn_splits): x0.976-0.984 of the graph (was x0.94-0.97); recording; dispatch n^2 cost being bisected"
     },
     {
      "status": "todo",
