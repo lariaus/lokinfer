@@ -1,0 +1,143 @@
+AppDev: MegaKernels (V0)
+
+
+This doc explain to develop and optimize MegaKernels.
+It usually apply to specific cases:
+- Smaller (-ish) models (actually this is debatable, could also work with large models too maybe)
+- Decode-only, we still use normal kernels for prefill
+- Batch Size=1
+- Context / prompt i/o length not too large (again maybe large prompts could still see improvements even if less)
+
+The goal is to take a very specific model and GPU device, and try write mega kernels for it, optimizing the hell out of the decode phase to try and beat the best available reference of the E2E pipeline (TPOT) on N scenarios (Each scenario is a different input / output prompt length pair).
+
+This doc contains plenty of advices, suggestions, references as well as sources / doc to get inspiration from.
+
+# Ideas: how to improve tasks division / scheduling etc
+
+Here are some random ideas. This is more like a brainstorm, don’t assume they are all good / worth doing, it’s hard to tell, but worth trying
+
+- Static vs dynamic schedulers (static means static graph / dependencies, no dynamic scheduler)
+- Static tasks list with counters vs dynamic work queue
+- Consider having mixed: some tasks static, other tasks dynamic.
+- Fine-grained overlap of tasks / dependencies (eg partial gemm before / after partial attention result)
+- Step-tagged monotonic counters (only go up , Don’t reset)
+- Round robin task assignments to SMs
+- Counters vs full grid barriers depending on fine graining of tasks 
+- Work stealing policies for dynamic scheduling
+
+As you can see these are just bullet points in any order, just to give you some ideas.
+
+
+# Ideas: General directions to improve perf
+
+Here are some random ideas. This is more like a brainstorm, don’t assume they are all good / worth doing, it’s hard to tell, but worth trying
+
+- Start prefetch next task weights ahead of time
+- Wave of SMs (to maximum occupancy, avoid SMs sitting idle)
+- Persistent kernel (one threadblock per SM staying resident)
+- Divide operations into task lists (more like tiles)
+- Warp specialization + assign fixed number of registers per warp group 
+- Prefetching gemm weights
+- Pipelining across tiles (tensor core tiles, load tiles, store tiles, etc)
+- Use fixed VM. agents just 1) write / optimize the per op code, 2) write a dynamic schedule for the whole megakernel
+- Can try having one MegaKernel decode N tokens at once, could be faster.
+
+
+# How to come up with new ideas to optimize MegaKernels
+
+I suggested some ideas already in other sections, but I really feel it’s up to you to come up with better ideas.
+
+One way is to look at the docs / source / posts / paper etc you have about existing implementation, and get inspiration from them:
+- Hazy Research: ThunderKittens and Megakernels
+- MPK (Mirage Persistent Kernel)
+- Cohere, North Minicode megakernel serving engine
+- ForgeMegaKernel
+- AutoMegaKernel
+- The MegaKernel Zoo
+
+Also look at other normal kernel implementations for inspiration too, it might help optimizing some specific tasks, which would end up improving perf.
+- vLLM
+- SGLang
+- TensorRT-LLM
+
+Another idea is just improving things the SWE way by profiling / testing / improving stuff little by little, trying things. 
+
+Either way, lots of deep / online search and thoughts are needed to improve things. 
+
+# How to test MegaKernels
+
+Should have a pyramid of tests, for simpler to more complex tests:
+- individual op / task unit test (great for correctness, can help for profiling / benchmark too)
+- Layer / forward pass correctness testing (have some reference kernel in PyTorch or others and make sure output is close enough)
+- Layer / forward pass benchmarking: benchmark a layer of the full forward pass with some different shapes, compare average time reference version vs MegaKernel version.
+- E2E correctness testing: have a list of N scenarios: pair (input size, output size), check if the output tokens match the reference E2E engine
+- E2E benchmarking: have a list of N scenarios: pair (input size, output size), use synthetic KV (no prefill run). Benchmark and compare TPOT: reference version vs MegaKernel version
+
+Btw, all those require some specific shapes (or i/o size, which affect shapes too). Don’t take random ones, use real life use case shapes / sizes covering a wide range from short to long prompts.
+Also, the shapes / sizes should be consistent at every level (eg first optimize shape at some kernel level, then see how this helps for same shapes at forward pass level, and finally hown it helps still the same shapes at E2E level).
+It’s a pyramid of tests as you should start with smaller tests / bench first that takes less time, then move to larger tests later.
+Also it’s always correctness first, performance second.
+
+# Ideas: how to guide agents to writing MegaKernels
+
+Here the goal is to have some advice that’ll make agents write MegaKernels faster, and better ones.
+Btw, the first thing is to respect this pyramid of tests described above, which makes development faster.
+
+- Have a validator script telling if a MegaKernel if safe / correct (that would be part of the pyramid, also the script would fail only if 100% sure something is incorrect, like it’s not bullet proof obviously)
+- Have a critic agent whose only goal is to check specific rules and check if kernel seems safe and correct, and don’t use loopholes (critic just read the code and give a yes or no because) (again part of the pyramid too, but very high, even after E2E benchmarking / or before / in parallel)
+- Use a clear structured milestone leader (eg M1 independent kernels correct, M2 E2E correct, M3 E2E MegaKernel working, next milestones add more perf elements / goals) don’t test the full pyramid at each milestone obviously.
+
+# Ideas: how to test / profile /  optimize MegaKernels
+
+This is harder compared to normal kernels because they are huge persistent kernels running entire models, and the usual test / profile tool might not give enough informations.
+
+Here is a couple of random ideas:
+- Have a Host graph simulation tests (usually we have a graph of tasks, could be nice if the host could run them for easier testing)
+- Build profiling tools like mkprof could be very beneficial 
+
+
+Btw, I wouldn’t recommend using any of these at first, it might make us slower at first. I think it’s better kept for latter optimization when stuck. Or when having a correctness issue / hang / crash hard to debug.
+
+# Agent MegaKernel progress
+
+The agents works on submissions / versions, once it has one version that did all milestones, pass all pyramid tests / benchmarks, and it’s happy with the results, the version is fixed / submitted (potentially even committed / saved so we can go back to it).
+The version can just have a number or a name.
+
+The agent should update the result benchmark files (the N E2E pipeline scenarios), that’s what is shown to the user.
+The user can see the different versions, compared to the reference version, and see how performance improve over time.
+
+Also, once a submission / version is complete, the agent should also update:
+- todo list / docs if necessary 
+- Performance diary docs explaining everything it tried, and explaining how the version work
+- Model doc giving more details about the model / how it works / how to optimize it for MegaKernels 
+- The docs explaining how to update / optimize MegaKernels in general if that applies
+- Other general docs discussing about MegaKernels / performance optimization etc if necessary 
+
+
+The agent stop coming up with new versions once it reached the perf goals (eg beat reference on all scenarios by 5%+) or it’s stuck / can’t make progress anymore.
+
+# Overall Implementation Steps
+
+I recommend following the how-to-port-transformed-model doc, because it’s the same idea overall really, we implement and optimize and test a transformer model E2E. 
+Few things though:
+- We don’t have megakernels references anymore (or so I think ?), since there isn’t any implementation.
+- Even though the doc is about E2E implementation, and the first steps are doing it E2E and making sure it works correctly there and it’s fast enough, once we reached that state, it’s all about focusing on optimizing only the decode forward pass (megakernel logic) itself
+- We should compare with the other decode forward passes of non-mega kernel reference implementations (as well as our own implementation).
+- Don’t forget to have unit tests and correctness test and benchmarks and all like you would have for any other models.
+
+Compare both forward pas results in http://127.0.0.1:8766/results.html and E2E pipeline results in http://127.0.0.1:8766/e2e.html, vs lokinfer normal and vs other references.
+
+Btw, I want you to have new entries (eg Llama-3.1-8B-Instruct f16 MegaKernel), instead of reusing the existing model ones, so we can really know the difference. Also these entries should benchmark only decode, and only specific shapes (profile is only needed for E2E and for correctness testing)
+
+Also, megakernels are experimental for now, treat them as such. All megakernels should live in a different directory structure, separate from others, in a different library, not built by default by cmake unless specified.
+Also for all the tests we had, they should be part of some “megakernels” test suites, not run by default either (like similar to how we have “slow” or “long” tests, we could have a new category “megakernels” that don’t run unless explicit.
+Also, how-to-optimize-kernels.txt doc should still apply strongly, as well as other optimization docs, even if megakernels differ.
+
+Also, many of the docs / sources talk about compilers and stuff like this for improving / optimizing megakernels. I want hand-fused / hand-written megakenrels only for now, like some other sources did.
+Besides that, that form of python script / tool to schedule megakernels offline / do some preparation etc  could be interesting worth it, this is ok.But again all this is experimental remember.
+
+Very important rule, here you don’t really have references or source code to imitate. That should stop you from experimenting stuff / trying. Trying to infer what should be a theoretical perf you could reach, and don’t stop / give up until you reach a result close enough to it.
+Don’t get desperate too quickly, don’ get stuck, change ideas, try novel ideas. Also use what other sources / docs have done, even if not all applies since they are very different platforms.
+Again, like always, built a plan first / research, do research, prepare todos / list of features / big tasks to do.
+For each big task it'll be implemented following the implementation-instructions.txt doc.
+Don't forget to continuously update the docs, dairies, todos, dashboards, results, etc during the impleemntaton / optimization.

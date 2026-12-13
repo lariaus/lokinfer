@@ -1,0 +1,150 @@
+# Megakernels on Apple GPUs (Metal), and the A20 Pro
+
+What Metal offers for a persistent decode kernel, what is known about the iPhone 18 Pro Max's A20 Pro, what earlier
+Apple-side attempts found, and what must be measured on the device before designing. Concepts:
+[megakernels-explained.md](megakernels-explained.md); NVIDIA-side projects: [prior-art.md](prior-art.md). Tags:
+**[lk]** measured by lokinfer, **[doc]** Apple documentation / SDK headers, **[ext]** measured and published by someone
+else, **[U]** unverified (rumour or derived), **[inf]** our inference. Earlier study:
+[../impl-notes/megakernels-apple-gpu-research.md](../impl-notes/megakernels-apple-gpu-research.md).
+
+## 1. The A20 Pro (iPhone 18 Pro Max)
+
+| fact | value | tag |
+|---|---|---|
+| GPU family | Apple11 (`supportsFamily(Apple1..11)` true; first Apple GPU family with compute forward-progress guarantees) | [lk] 2026-11-30 probe; the Oct 2026 feature tables list Apple11 = M6 and have no A20 row [doc] |
+| GPU cores | 7 | [ext] (notebookcheck) |
+| memory bandwidth | Apple: "+50 %" over A19 Pro (76.8 GB/s, LPDDR5X-9600 x 64 bit) and "the widest memory interface ever shipped in an iPhone"; 115.2 GB/s quoted without a source | [U] |
+| bandwidth seen by lokinfer | 1B decode GEMVs ~112-126 GB/s (diary llama3-1b-e2e-f16-iphone-gpu.md); "probed 112 GB/s" | [lk], to re-measure with a clean streaming kernel (plan K2) |
+| SLC | A17 Pro 24 MB, A19 Pro 32 MB [U]; A20 Pro unknown | [U] |
+| threadgroup memory | 32 KB per threadgroup | [doc] |
+| persistent threadgroups recommended | 238 / 56 / 28 / 7 at 32 / 128 / 256 / 1024 threads per threadgroup (`recommendedPersistentThreadgroupsPerGrid`) | [lk] |
+| matrix units | `simdgroup_matrix` 8x8; MSL 4 tensor ops (MPP); neural accelerators per GPU core: no gain expected for M = 1 GEMV (decode is bandwidth-bound) | [doc] + [inf] |
+
+## 2. Persistent kernels in Metal
+
+- **Forward progress (Apple11)** [doc]: `MTLComputePipelineDescriptor.forwardProgressUsage` (`.automatic`, `.weak` for
+  infrequent spin loops / locks, `.simdGroupParallel` for frequent blocking), the `[[persistent]]` and
+  `[[forward_progress_usage(...)]]` kernel attributes, `optimizeForPersistentKernel = YES` ("long-lived kernels with
+  non-specific grid sizes, such as producer-consumer models"), and
+  `recommendedPersistentThreadgroupsPerGrid(forThreadsPerThreadgroup:)`. Mirrored on the MTL4 descriptors. No WWDC
+  session or guide exists; the API docs and the SDK headers are all there is.
+- **Atomic wait / notify** [doc, SDK headers only]: `atomic_wait_explicit_simdgroup`, `atomic_notify_all_simdgroup`
+  (and `_one_`, `_value_` variants), declared under `__HAVE_ATOMIC_WAIT_NOTIFY__` for `__METAL_VERSION__ == 410`; the
+  whole simdgroup waits. Builds and runs on the A20 Pro; the same pipeline fails to build on the M2 Max (Apple8)
+  [lk].
+- **Before Apple11 there is no guarantee**: an Apple engineer (2021) warned that threadgroups need not launch in order
+  or be scheduled fairly; spin-wait scans hung; the Futhark Metal backend hung on an M5 with an inter-block lock;
+  scratchy hung on an M1 Max and gave wrong logits on a base M5 under other GPU load [ext].
+- **Measured in K1 (2026-12-13)** [lk]: `recommendedPersistentThreadgroupsPerGrid` follows the pipeline, not just the
+  thread count: **21** groups of 1024 threads for the light smoke kernel vs **7** for the 2026-11-30 GEMV probe (more
+  registers), so the grid size must be read from the real pipeline. A bounded-spin counter barrier (mk_grid.h) ran
+  25,600 times on the A20 Pro at G = 21 with 0 errors. On the M2 Max (recommended 0) two 1024-thread groups never
+  overlapped: the first group's barrier spun 37 s until its bound, and the second group only started once the first
+  left. Off Apple11, use one group (functional runs) and keep every wait bounded.
+- **Within one simdgroup, a spin handoff deadlocks** (lockstep execution); handoffs must go between simdgroups
+  (142-230 ns on M3 Pro / M5 Pro) [ext, mpk-apple probes].
+- **Watchdog / preemption** [ext]: a running dispatch was not preempted on an M3 Pro (work on another queue waited
+  1.2-1.4 s); macOS kills compute that starves the display after ~0.5-1.2 s and a non-progressing kernel after ~5 s.
+  iOS limits are not published [U]; lokinfer hit `MTL4CommandQueueErrorDomain` 1 on long command buffers [lk]. One
+  dispatch per decode step (~20 ms) is safe; a whole-generation kernel is not [inf].
+
+## 3. Memory model: how one threadgroup hands data to another
+
+- MSL spec 4.1 [doc]: before MSL 4.1 `memory_order_relaxed` is the only order for atomic operations;
+  `atomic_thread_fence(mem_flags, memory_order_seq_cst, thread_scope_device)` exists since Metal 3.2; MSL 4.1 adds
+  acquire / release / acq_rel on atomics, fences and barriers.
+- **Coherence** [doc]: "By default, memory in the device address space has threadgroup coherence." A buffer declared
+  `coherent(device)` makes writes visible across threadgroups "if you properly synchronize them" (Apple6+).
+- Field reports [ext]: on an M1 Pro a seq_cst device fence did not make plain stores visible to another threadgroup
+  at large grids, `coherent(device)` fixed it (the same code worked on an A17 Pro); a barrier with neither fence nor
+  `coherent` read 96 % stale data (arXiv 2610.31479); with fences on both sides and plain buffers, one project counted
+  0 errors in 2.62 M handoffs (M2 Max).
+- **Protocol lokinfer uses** (the 2026-11-30 probe's, to be stress-tested in K2):
+  - producer: every thread stores to `coherent(device)` buffers -> `threadgroup_barrier(mem_flags::mem_device)` -> one
+    thread `atomic_thread_fence(mem_device, seq_cst, thread_scope_device)` + `atomic_fetch_add_explicit(ctr, 1,
+    relaxed)` (MSL 4.1: release);
+  - consumer: one thread (or one simdgroup) polls `atomic_load_explicit(ctr, relaxed)` until it reaches the target
+    (or `atomic_wait_explicit_simdgroup`) -> device-scope fence (acquire / seq_cst) -> `threadgroup_barrier` -> all
+    threads read through `coherent(device)` pointers.
+- Device atomics: 32-bit int add / min / max; `atomic_float` add on device (Apple7+); no f16 / bf16 atomics; 64-bit
+  atomics limited [doc]. Reductions therefore go through partial buffers summed in a fixed order (bitwise
+  reproducible) [inf].
+- Counters: monotonic, target = epoch x participants, or zeroed per command buffer.
+
+## 4. Occupancy, caches, async copy
+
+- Registers, threadgroup memory and stack share on-chip storage dynamically from Apple9 on ("dynamic caching"); an
+  occupancy manager throttles under register / L1 / DRAM pressure [doc, tech talks 111431 / 111375]. One register
+  allocation covers every op of a megakernel, so its fattest op sets the occupancy of all [ext].
+- Measured elsewhere [ext]: ~12 simdgroups per core run at full speed on an M3 Pro (16: 1.5x slower, 32: 2.6x); on a
+  base M5 one 1024-thread threadgroup per core was best and a second one per core starved. Must be measured on the A20.
+- **No async copy** (no TMA / cp.async; `simdgroup_async_copy` is undocumented and emulated on M3 / M4) and **no
+  prefetch instruction** [doc + ext]. Weights must be streamed into registers by the threads that use them.
+- Threadgroup memory was measured no faster than device memory for hot reads (36 vs 37 ns, M5 Pro) [ext].
+- **Prefetching the next op's weights into the SLC was slower in two projects** (mpk-apple: +27 us per layer for a
+  9.4 MB slab alongside attention; metal-megakernels on an M5) [ext]. On NVIDIA the one narrow win was prefetching
+  only what fits into a window where DRAM is otherwise idle (attention at short context) [ext]. To test, not assume.
+- Load pattern: 16-byte lane interleave (one load instruction covers a contiguous 512 B per simdgroup) reached 93-96 %
+  of nominal bandwidth vs 65-70 % for lane-contiguous sub-ranges (mpk-apple, M5 Pro); a real GEMV gained +16 % [ext].
+  Dense GEMV was best with one row per step on half the simdgroups (metal-megakernels, M5: LM head 116 -> 135 GB/s)
+  [ext].
+
+## 5. What a boundary costs on Apple GPUs
+
+| mechanism | measured | tag |
+|---|---|---|
+| dependent dispatch boundary (GPU side) | 1.3-1.8 us (M3 Pro / M5 Pro), 1.38-1.40 (M5 Pro), 2.3-3 us dependent tiny MLX kernels (M5), 3.04 us (M4 Pro, MLX), 4.1 us fixed cost per dependent bare GEMV (M2 Max, drain + ramp) | [ext] / [lk] |
+| in-kernel barrier (static, fenced) | 1.97-2.47 us (M5 Pro), 2.1-2.6 (3.1-3.9 fenced) (M3 Pro), ~1-1.2 us (base M5), 0.38 us (256-thread threadgroups, M4 Pro) | [ext] |
+| work stealing / global claim cursor | 4.25-6.1 us / 87-90 us per op | [ext] |
+| **dependent-chain bandwidth bubble** | 24 dependent 2048 x 2048 matvecs ran at **68 %** of the independent rate (M4 Pro); 91 % on M2, 60 % on M3 Ultra | [ext], arXiv 2610.31479 |
+| iPhone A20 Pro | **not measured yet** (plan K2) | |
+
+So on Apple GPUs an in-kernel barrier is about as expensive as a dispatch boundary: removing launches alone buys
+~1-3 % of a 20 ms step. The recoverable loss is the **ramp / tail bubble** of each dependent bandwidth-bound op and
+the DRAM-idle windows (attention, norms, handoffs); a megakernel recovers it by overlapping the next op's weight
+stream with the current op's tail and the dependency wait [inf].
+
+## 6. Earlier Apple-side megakernels
+
+| project | chip / model | design | result |
+|---|---|---|---|
+| KevGomes1403/metal-megakernels | base M5, dense 4-bit Qwen / Llama | 32-word instructions + `switch` interpreter, monotonic epoch barrier (fence -> relaxed add -> relaxed spin -> fence), abort word + spin cap, one 1024-thread threadgroup per core, GEMV row tickets, a GPU-side token loop | +0.3 to +8 % vs MLX; "the win was not launch removal (~1.4 of 44 ms)"; deep prefetch and SLC touch-prefetch slower; runtime stride words in inner loops cost 12 %; a hung kernel kept the GPU at 100 % after the process died |
+| saurabhghatnekar/metal-megakernel | M2 Max, Qwen3-0.6B bf16 | hard-coded phases, monotonic counter polled with `fetch_or(0)`, fences both sides, bounded spin, a binary search for the largest grid that completes ("certify") | persistent 246-277 tok/s vs mlx-lm 204, but **the plain dispatch chain with the same weights won (291)** |
+| lithos-metal / mpk-apple (the MPK author) | M3 Pro / M5 Pro / M5 Max | moved to "a pre-encoded, self-advancing chain of bounded whole-GPU dispatches", one megakernel per layer mixer, ICB replay, GPU-resident step state | ~1.8-2x MLX on a 27B with other techniques; "no in-kernel barrier we could build is meaningfully cheaper than a dispatch boundary" |
+| arXiv 2610.31479 (Apple Silicon study) | M4 Pro, MoE block | one dispatch for a whole block | 1.8x slower (forced common geometry 78 us vs 15 us of boundaries), 96 % stale reads without fences, a register-heavier variant could not hold 64 threadgroups and hung |
+| scratchy #118 / #150 | M1 Max, base M5 | grid barriers; Apple10 probe | hangs (M1 Max), wrong logits under load (M5); persistent APIs unavailable on Apple10 |
+| MLX issue #3313 | — | megakernel request | closed as "not practical for generic inference engines" |
+
+None of them had Apple11's forward-progress guarantee: the A20 Pro is the first Apple GPU where this design is
+officially supported [doc + lk].
+
+## 7. Batch-1 decode in the competition (dispatch counts) [ext, agent-read source]
+
+llama.cpp Metal: ~17 dispatches and ~13 barriers per layer (~277 dispatches, ~210 barriers per token, concurrent
+encoder with byte-range hazard tracking). MLX / mlx-lm: ~278 dispatches, ~200-210 barriers, 20-25 command buffers per
+token. lokinfer's 1B decode graph: ~84 dependent dispatches per token (5 fused ops per layer + embedding, final norm,
+certified head) [lk].
+
+## 8. Measure first on the A20 Pro (plan K2)
+
+1. Streaming read bandwidth: lane-interleaved half4 / half8 loads; 1 or 2 threadgroups per core; 256 / 512 / 1024
+   threads; half or all simdgroups issuing. Sets the floor.
+2. Dependent vs independent GEMV chain at the model's shapes (the bubble a megakernel can recover).
+3. In-kernel counter barrier and handoff cost, idle and under a concurrent DRAM stream; vs a dispatch boundary; spin vs
+   `atomic_wait`.
+4. Co-resident threadgroups for the real (register-heavy) pipeline: `recommendedPersistentThreadgroupsPerGrid` + a
+   certify run.
+5. Staleness stress test with and without `coherent(device)` and fences (millions of handoffs, canaries).
+6. Register prefetch of the next op's first weights before the wait, on a GEMV -> GEMV toy.
+
+## Sources
+
+- Metal Shading Language Specification 4.1; Metal Feature Set Tables (2026-10-23); MTLForwardProgressUsage,
+  optimizeForPersistentKernel, recommendedPersistentThreadgroupsPerGrid, contentionRelief (developer.apple.com); Apple
+  tech talks 111375 / 111431 / 111432; WWDC25 205 / 254; Apple developer forum threads 672532, 771118, 749597, 756663,
+  831017, 841598, 767853, 721349.
+- philipturner/metal-benchmarks; KevGomes1403/metal-megakernels; saurabhghatnekar/metal-megakernel;
+  lithos-ai/lithos-metal (+ blog), jiazhihao/mpk-apple (docs/research/apple-gpu-probes.md); arXiv 2610.31479;
+  scratchy #118 / #150; diku-dk/futhark PR 2577; MLX issues #3267, #3313, #4475, #4521, #5021; llama.cpp discussion
+  #4508 and PRs #2358, #15929, #32947.
+- A20 Pro: notebookcheck, 9to5mac, wccftech articles (2026-09).

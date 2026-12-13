@@ -40,12 +40,13 @@ MB="scripts/lk-lock /tmp/lokinfer-macbench.lock"; [ "$LOKINFER_MACBENCH_LOCK_HEL
 # deploy cost ~1.5-2 min per round). Waits for the server's "listening" line instead of the test exit code.
 FAST=0; [ "$LOKINFER_DEPLOY_FAST" = 1 ] && FAST=1 && MB="true"
 [ "$LOKINFER_DEPLOY_BUILT" = 1 ] && MB="true"
+# LOKINFER_BUILD_MEGAKERNELS=ON|OFF (docs/megakernels/): sets the option in the iOS build cache (it stays until changed).
 # 2026-12-01: a failed configure / build must abort the deploy (a killed Catch2 FetchContent sub-build left the OLD app
 # to be installed and tested silently: phone A/Bs then measured a runtime without the change under test)
 $MB sh -c "
 set -e
 built=0
-cmake -S . -B $BUILD -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=27.0 >/dev/null || { echo 'ios_deploy: cmake configure FAILED' >&2; exit 1; }
+cmake -S . -B $BUILD -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=27.0 ${LOKINFER_BUILD_MEGAKERNELS:+-DLOKINFER_BUILD_MEGAKERNELS=$LOKINFER_BUILD_MEGAKERNELS} >/dev/null || { echo 'ios_deploy: cmake configure FAILED' >&2; exit 1; }
 # 2026-11-14: with the phone's CoreDevice tunnel idle ('disconnected'), xcodebuild doesn't list it as a destination
 # ('Unable to find a destination'; the 'device was still locked' DDI errors next to it are another paired iPhone).
 # 'devicectl device info details' wakes the tunnel: do it before the build and retry while the destination is missing.

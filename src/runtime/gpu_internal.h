@@ -50,6 +50,9 @@ class GpuReplay;  // gpu_replay.h
 // Overrides where the kernel metallib is loaded from (default: build-time
 // path, or $LOKINFER_METALLIB).
 void setMetallibPath(std::string path);
+// The metallib path in use (setMetallibPath / $LOKINFER_METALLIB / build-time default). Optional libraries (megakernels/)
+// load their own metallib from the same directory.
+std::string currentMetallibPath();
 
 class GpuContext {
  public:

@@ -46,6 +46,11 @@ def pytest_addoption(parser):
                      help="also run tests marked slow (milestone tier; env LOKINFER_RUN_SLOW)")
     parser.addoption("--run-long", action="store_true", default=bool(os.environ.get("LOKINFER_RUN_LONG")),
                      help="also run tests marked long (release tier; implies --run-slow; env LOKINFER_RUN_LONG)")
+    # docs/megakernels/: the experimental megakernels exist only in -DLOKINFER_BUILD_MEGAKERNELS=ON builds (Python module
+    # and, for --device=iphone, LokiHost): their tests are a category of their own, never in a default run
+    parser.addoption("--run-megakernels", action="store_true", default=bool(os.environ.get("LOKINFER_RUN_MEGAKERNELS")),
+                     help="also run tests marked megakernels (needs a LOKINFER_BUILD_MEGAKERNELS=ON build; "
+                          "env LOKINFER_RUN_MEGAKERNELS)")
 
 
 def iphone_udid() -> str:
@@ -353,6 +358,8 @@ def pytest_configure(config):
     os.environ["LOKINFER_TEST_GPU_TARGET"] = "iphone-gpu" if config.getoption("--device") == "iphone" else "mac-gpu"
     config.addinivalue_line("markers", "local_only: never runs on --device=iphone / serve (Mac-only tooling)")
     config.addinivalue_line("markers", "long: very long (minutes to an hour); runs only with --run-long")
+    config.addinivalue_line("markers", "megakernels: experimental megakernels (docs/megakernels/); runs only with "
+                                       "--run-megakernels on a LOKINFER_BUILD_MEGAKERNELS=ON build")
     config.addinivalue_line("markers", "own_process: needs (nearly) the whole GPU working set: in a mixed run it is held "
                                        "back and re-run at the session end, one fresh pytest process per test group")
     dev = config.getoption("--device")
@@ -410,8 +417,12 @@ def pytest_collection_modifyitems(config, items):
     run_slow = config.getoption("--run-slow") or run_long
     skip_slow = pytest.mark.skip(reason="slow tier: pass --run-slow (milestone runs)")
     skip_long = pytest.mark.skip(reason="long tier: pass --run-long (release runs)")
+    run_mk = config.getoption("--run-megakernels")
+    skip_mk = pytest.mark.skip(reason="megakernels category: pass --run-megakernels (LOKINFER_BUILD_MEGAKERNELS=ON build)")
     for it in items:
-        if it.get_closest_marker("long") and not run_long:
+        if it.get_closest_marker("megakernels") and not run_mk:
+            it.add_marker(skip_mk)
+        elif it.get_closest_marker("long") and not run_long:
             it.add_marker(skip_long)
         elif it.get_closest_marker("slow") and not run_slow:
             it.add_marker(skip_slow)

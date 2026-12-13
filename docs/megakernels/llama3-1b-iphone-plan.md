@@ -1,0 +1,181 @@
+# Plan: Llama-3.2-1B-Instruct f16 decode megakernel, iPhone GPU (phase K)
+
+User request (2026-12-13): "implement Llama-3.2-1B-Instruct f16 MegaKernel for iPhone only. Try to really do your
+best and optimize the hell out of the model. It's clear that you should beat the best lokinfer version, but hopefully
+do even better, based on your estimate of the perf you could theoretically reach." Method:
+[how-to-optimize-megakernels-experimental.txt](how-to-optimize-megakernels-experimental.txt) (user), docs/how-to-port-
+transformer-model.txt, docs/implementation-instructions.txt (each big task), docs/how-to-optimize-kernels.txt and the
+other optimization docs ("should still apply strongly"). Knowledge: [README.md](README.md). Todo: docs/todo.md section
+"(K)" and the dashboard TODO.
+
+## 1. Goal, baseline, target
+
+- **Model / device**: Llama-3.2-1B-Instruct, f16 weights (the same folded checkpoint as lokinfer's 1B), batch 1,
+  greedy, iPhone 18 Pro Max GPU (A20 Pro, Apple11, 7 GPU cores). Decode only; prefill stays lokinfer's normal path.
+- **Baseline to beat (best lokinfer version)**: the recorded iPhone GPU 1B rows.
+  - results.html "decode C=..." (forward pass, token-in / token-out step): C=128 20.08 ms, 384 20.05, 1024 20.43,
+    1280 20.41, 1536 22.04, 2176 22.16, 4096 21.33, 8192 22.53, 8320 22.51 (2026-12-06).
+  - e2e.html TPOT (6 scenarios): chat-short 19.65, answer-long 19.84, balanced 19.96, multiturn-warm 20.24,
+    prompt-long 20.28, prompt-xl 22.05 ms (2026-12-07). Best reference engine: MLX Swift 23.3-27.5 ms.
+- **Speed of light** (to be fixed by measurement in K2): bytes per step = 16 layers x 121.6 MB + the certified head
+  X
+  ~0.21 GB: 197 MB of 6-bit codes + 8 MB scales + 1 MB norms + the survivors' rows, vs 0.525 GB dense) + 32 KiB x C of
+  KV. ~2.16 GB at short context (1.946 GB of layer weights). At the probed 112 GB/s: 19.1 ms; at
+  126 GB/s (what the GEMVs were seen reading): 17.0 ms; if the A20 sustains ~130+ GB/s with a lane-interleaved
+  stream, ~16.5 ms. lokinfer is at 20.08 ms (C=128): the theoretical headroom is between ~5 % (if 112 GB/s is the
+  peak) and ~18 % (if ~130 GB/s is reachable). **Target**: beat lokinfer on every decode row and every E2E TPOT row
+  first; then approach >= 90 % of the measured floor.
+- **Where the gain must come from** (research, [apple-gpus.md](apple-gpus.md) section 5): not launch removal (~84
+  boundaries x ~2 us = ~1 %), but (a) the ramp / tail bubble of every dependent bandwidth-bound op (68 % chain
+  efficiency on an M4 Pro), (b) DRAM-idle windows (attention, norms, handoffs, the head's tail), (c) a better stream
+  shape (lane-interleaved loads reached 93-96 % of nominal on an M5 Pro), (d) per-context work splits (C=1536 jumps
+  +1.6 ms today).
+
+## 2. Constraints (user + lokinfer rules)
+
+- Experimental and isolated: new top-level directory `megakernels/` (C++ + Metal + Python), its own CMake library
+  `lokinfer_megakernels` and metallib `megakernels.metallib`, built only with `-DLOKINFER_BUILD_MEGAKERNELS=ON`
+  (default OFF; LokiHost links it only when ON). Tests: pytest marker `megakernels`, skipped unless
+  `--run-megakernels`; Catch2 tests under the same option.
+- Hand-written kernels only (no generator / compiler). Python / host tools that build the static schedule offline are
+  fine.
+- No external kernel code copied (lokinfer rule): own implementation; ideas credited to public sources in the docs.
+- **Never hold the weights twice on the phone**: the megakernel reads the same weight blobs and the same KV buffer as
+  lokinfer's 1B graphs (prefill writes the KV it reads). A repacked weight layout is allowed only if the prefill graph
+  can read the same repacked buffers (one copy), decided by measurement.
+- New result entries: model "Llama-3.2-1B-Instruct f16 MegaKernel", device iPhone GPU, decode cases only, on
+  results.html and e2e.html (TPOT; TTFT = lokinfer's prefill, not this work).
+- Docs, diaries, todos, dashboard updated continuously; never mention the private project named by the user; public
+  sources only.
+
+## 3. Architecture (v0, refined by measurement)
+
+### 3.1 Integration
+
+```
+megakernels/
+  CMakeLists.txt                      lokinfer_megakernels (OBJECT lib: its static registrations always link) +
+                                      megakernels.metallib (next to lokinfer.metallib; LokiHost Resources)
+  common/mk_grid.h                    MSL grid barrier (bounded spin, timeout flag, reset-on-exit sync buffer)
+  common/mk_pipeline.{h,cpp}          metallib loading + persistent pipelines (recommended grid, fallback 1 group)
+  smoke/mk_smoke.{metal,cpp}          K1 smoke op mk_smoke_gpu (64 x 2 grid barriers, slot-sum check)
+  tests/test_mk_unit.cpp              Catch2 (lokinfer_unit_tests + LokiHost when ON)
+  llama3_1b/
+    mk_llama3_1b.metal                the persistent kernel + its task bodies (device functions)
+    mk_llama3_1b.cpp                  registerKernel("llama3_1b_decode_mk_gpu", ...): PSO build (persistent descriptor,
+                                      forward progress), address table, counters, dispatch
+    schedule.py                       host-side static schedule + validator (pure Python, also used by tests)
+  probes/                             K2 microbenchmarks (extend bench/kernels/persistent_probe.mm)
+python/lokinfer/megakernels/          op definitions (@kernel_op type rules) + model builder
+models/llama3/export_text.py          --megakernel: a "llama-3.2-1b-instruct-mk" folder: prefill graph unchanged,
+                                      decode graph = one llama3_1b_decode_mk_gpu op (same blobs)
+tests/megakernels/                    pytest category "megakernels" (pyramid levels, section 5)
+```
+
+- The op: `llama3_1b_decode_mk_gpu(ids i64[1] (GPU-resident previous token), pos i64[1], kv f16[16, 2, P, 512],
+  weights...) -> i64[1]` (token in, token out, the same contract as today's decode graph), registered by the
+  megakernel library at static init (`registerKernel`, like kernels/gpu/f16_gpu.cpp). The graph holds the weight
+  constants; the kernel receives them as `KernelArgs.bufs` and writes their GPU addresses (+ offsets) once into a
+  device address table (all buffers are already in the runtime's residency set, src/runtime/gpu.cpp), so the kernel
+  binds 4-5 buffers: address table, state (pos / token / counters), KV, scratch.
+- Runs everywhere the decode graph runs today: Python (`lk.load`), the E2E pipeline (`src/text/pipeline.cpp`), the
+  phone (LokiHost GENERATE) — no new runtime path.
+
+### 3.2 The persistent kernel (v0 = the simplest correct design: "phase program", option A of the research)
+
+- Grid: G threadgroups = co-resident count from `recommendedPersistentThreadgroupsPerGrid` for the real pipeline,
+  validated by a certify run (K2); threads per threadgroup chosen in K2 (expect 7 x 1024 or 14 x 512). Pipeline:
+  `optimizeForPersistentKernel = YES`, `forwardProgressUsage = simdGroupParallel`, `[[persistent]]`.
+- Per layer, phases separated by a device counter barrier (monotonic, target = phase index x G):
+  1. RMSNorm (recomputed per threadgroup) + QKV GEMV rows (row-split over threadgroups) + RoPE + KV write.
+  2. Attention: (KV head x key chunk) work items over all simdgroups, f32 online-softmax partials (+ merge).
+  3. O GEMV + residual (merge of attention partials folded into its prologue when it pays).
+  4. RMSNorm + gate|up GEMV + SwiGLU.
+  5. down GEMV + residual.
+  Then: final RMSNorm + certified head screen (all threadgroups) -> survivors rescore -> argmax (integer keys) -> token
+  written to the GPU-resident token buffer. ~5 barriers per layer, ~85 per step.
+- Arithmetic: v0 reuses the exact arithmetic of lokinfer's decode kernels (same weight layout, same accumulation
+  order where possible) so per-op outputs can be compared bit for bit with the graph; f32 accumulators and sums of
+  squares.
+- Safety: bounded spins with an abort word and an error code (debug), the host checks the abort word after each
+  command buffer; `coherent(device)` on every buffer written by one threadgroup and read by another.
+
+### 3.3 Optimization levers (versions v1+, each one measured; order set by K2's numbers)
+
+1. Split barrier: issue the first weight loads of the next phase into registers before waiting (one chunk; deeper
+   prefetch lost elsewhere).
+2. Fine-grained counters (option B): per KV head between QKV and attention, attention streams the cached KV before
+   waiting for the new K / V; per chunk between gate|up and down; drop full barriers where the data allows.
+3. GEMV stream shape: lane-interleaved 16-byte loads, rows per simdgroup step, half vs all simdgroups issuing, per op
+   (QKV 3072 rows, O / down 2048, gate|up 16384, head 128256).
+4. DRAM-idle windows: at short context attention leaves DRAM idle; threadgroups without attention work stream their
+   share of the O / gate|up weights (into registers, or a cache touch if it measures positive).
+5. Per-context-bucket schedules (attention splits by C; the 1536 jump), function-constant specialized pipelines.
+6. Certified head inside the kernel: screen streamed by all threadgroups with no tail; survivors rescored in the same
+   dispatch.
+7. Control experiment (option D): bounded per-layer persistent dispatches chained in one command buffer, to know
+   what the single-dispatch design buys.
+
+## 4. Milestones (each big task through implementation-instructions.txt; research online before each step)
+
+| step | what | gate | est. |
+|---|---|---|---|
+| **K0** | research, knowledge docs (README, explained, prior art, Apple GPUs, testing), this plan, verify vs code | docs written, plan checked | 3 h (done 2026-12-13) |
+| **K1** | infrastructure: `megakernels/` dir + CMake option (OFF) + metallib + LokiHost link when ON; pytest marker `megakernels` (+ `--run-megakernels`), Catch2 under the option; result-entry names; empty op registered end to end (a trivial persistent kernel returning the input token) on Mac build + phone | default build unchanged (no new target, tests unchanged); `--run-megakernels` runs 1 smoke test on the phone | 3 h |
+| **K2** | device microbenchmarks on the A20 Pro (extend bench/kernels/persistent_probe.mm, run in LokiHost): stream bandwidth (shapes / thread counts / lane interleave), dependent vs independent GEMV chain at model shapes, counter barrier + handoff cost idle and under load, co-resident TG count for a register-heavy pipeline, staleness stress (with / without `coherent(device)` + fences), register prefetch before wait | numbers in apple-gpus.md + the floor and the target in this plan | 4 h |
+| **K3** | task bodies + per-task tests: rms+GEMV slice (plain, +residual, +SwiGLU), attention work item + merge, RoPE + KV write, head screen + rescore + argmax, embedding row; static schedule + validator (Python) | each task == lokinfer's kernel output (bitwise where same arithmetic, else tolerance); validator rejects injected faults | 8 h |
+| **K4** | megakernel v0 (phase program), one decode step | pyramid levels 1-7 green at every plan context (token, KV rows, poisoned KV, bitwise repeat); first speed number vs lokinfer | 8 h |
+| **K5** | E2E: megakernel model folder, greedy E2E correctness on the 6 scenarios (+ long free run, soak), result entries recorded (results.html decode rows, e2e.html TPOT) = version v0 | E2E tokens == lokinfer's / reference; rows recorded; diary | 4 h |
+| **K6+** | versions v1, v2, ...: levers of 3.3 in K2-measured order, each: research -> change -> pyramid (cheap levels each change, full at the version) -> record -> diary + docs | every version: correct; records only go up | until >= 90 % of floor or stuck (the user decides done) |
+
+## 5. Tests (pyramid; all in the `megakernels` category; same shapes at every level)
+
+Contexts: sampled from the recorded decode rows: 128, 1024, 1536, 4096, 8320 (fast loops); all of 128, 384, 1024,
+1280, 1536, 2176, 4096, 8192, 8320 at a version. Levels (detail: [testing-and-benchmarking.md](testing-and-benchmarking.md)):
+1. schedule validator (host, no GPU); 2. primitives on the device (barrier / handoff stress, co-residency, timeout path);
+3. per-task vs lokinfer kernels; 4. one layer vs the per-op graph's layer; 5. forward pass (one step) vs the per-op
+graph: token + KV rows, KV poisoned past C; 6. bitwise repeatability; 7. E2E greedy tokens (6 scenarios) vs lokinfer
+and the reference goldens (near-tie rule); 8. long free run (1,000+ tokens) + soak (repeated generations compared);
+9. critic review of the kernel against the rules at each version.
+
+## 6. Benchmarks
+
+- Forward pass (results.html): `bench/models/bench_llama3_iphone.py` gains a `--megakernel` arm (same cases, same
+  method: GPU time on the device, decode C=..., token-in / token-out step), recorded as model "Llama-3.2-1B-Instruct
+  f16 MegaKernel", impl "lokinfer megakernel" on the iPhone GPU card.
+- E2E (e2e.html): the iPhone E2E harness (`bench/e2e/run.py`, the lokinfer side through LokiHost GENERATE) runs the megakernel model folder on the 6 scenarios; TPOT rows under the new
+  model name; lokinfer's normal 1B rows stay as they are.
+- Fast loop: in-process A/B of megakernel versions vs the normal decode graph, alternated, GPU time, contexts 128 /
+  1536 / 8320 (minutes), following docs/benchmarking.md; MBU against the K2-measured bandwidth; reject any time under
+  the floor.
+
+## 7. Risks
+
+- The gain may be small (Apple results 0-21 %, one chain beat its persistent twin): mitigated by measuring the bubble
+  first (K2) and by the option-D control.
+- Silent ordering bugs: stress tests + bitwise repeat + soak before any record.
+- Register pressure of one big kernel lowers occupancy for every phase: keep bodies lean, measure after each change.
+- iOS watchdog / app lifecycle: one dispatch per step (~20 ms), bounded spins, abort word.
+
+## 8. Status
+
+| step | state | notes |
+|---|---|---|
+| K0 | done 2026-12-13 | docs/megakernels/*.md; two research passes (doc folder: public projects; upstream source + Apple GPU) |
+| K1 | done 2026-12-13 | see "K1 results" below |
+| K2 | next | |
+
+### K1 results (2026-12-13)
+
+- Build: `-DLOKINFER_BUILD_MEGAKERNELS=ON` (default OFF; the default build has no megakernel target: build.ninja has 0
+  matches). Python dev build: `cmake -DLOKINFER_BUILD_MEGAKERNELS=ON build/py-<tag>` once (the cache keeps it); iPhone:
+  `LOKINFER_BUILD_MEGAKERNELS=ON scripts/ios_deploy.sh` once (same). Tests: `pytest tests/megakernels
+  --run-megakernels [--device=iphone]`; without the flag they skip.
+- iPhone (A20 Pro): `recommendedPersistentThreadgroupsPerGrid` = **21** at 1024 threads for the smoke pipeline (3 per
+  core; the 2026-11-30 probe's register-heavier GEMV kernel got 7), so the grid size depends on each pipeline's
+  registers: K2 measures it for the real kernel. 200 runs x 128 grid barriers (25,600 barriers): 0 slot-sum
+  mismatches, 0 timeouts; Catch2 on LokiHost 99 cases / 739,776 assertions pass.
+- Mac M2 Max (Apple8): recommended = 0. 2 x 1024-thread groups stalled a barrier (37 s at a 2^28-poll bound): the
+  second group was never scheduled until the first left (no co-residency, as documented for Apple8). Fallback = 1
+  group: correct on the Mac (functional tests only), no performance meaning.
+- Result-entry names (results.html, e2e.html): "Llama-3.2-1B-Instruct f16 MegaKernel" (decode only, iPhone GPU).

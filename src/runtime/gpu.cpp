@@ -42,6 +42,7 @@ constexpr uint32_t kMaxBindings = 16;
 }  // namespace
 
 void setMetallibPath(std::string path) { metallibPath() = std::move(path); }
+std::string currentMetallibPath() { return metallibPath(); }
 
 GpuContext::~GpuContext() {
   commitAndWait();

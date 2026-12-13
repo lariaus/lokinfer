@@ -37,6 +37,53 @@ docs/worklog.md.
 5. **(user, 2026-11-19)** Llama 3 Q8_0 and Q4_K_M: "optimize the hell out of this model and beat the fastest
    reference frameworks" (steps 14-15 of how-to-port-model.txt required, both devices).
 
+## iPhone Llama-3.2-1B f16 decode megakernel (K) (user, 2026-12-13; method docs/megakernels/how-to-optimize-megakernels-experimental.txt + how-to-port-transformer-model.txt + implementation-instructions.txt)
+
+Goal (user): "implement Llama-3.2-1B-Instruct f16 MegaKernel for iPhone only ... optimize the hell out of the model";
+beat the best lokinfer version (recorded iPhone 1B TPOT 19.65-22.05 ms, 6 scenarios), aiming at the estimated
+theoretical limit. Experimental: own directory + library (not built by default), own "megakernels" test category (not
+run by default), new result entries ("Llama-3.2-1B-Instruct f16 MegaKernel", decode only) on results.html and e2e.html.
+Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimization docs apply strongly (user). Knowledge docs in docs/megakernels/. Never mention the private project the user named
+(see memory); public sources only in docs.
+
+- [x] K0 research + knowledge docs + plan (implementation-instructions steps 1-3) — done 2026-12-13
+  - Search online first: Hazy Research Megakernels (No Bubbles, Llama-1B) source + blog, ThunderKittens, Mirage MPK
+    persistent_kernel source + paper, Cohere megakernel, ForgeMegaKernel, AutoMegaKernel, MegaKernel Zoo, TileRT,
+    mpk-apple, lithos-metal, scratchy #118 / #150, Metal 4.1 persistent kernels / atomic_wait / forward progress
+    (Apple11), A20 Pro bandwidth / SLC; ~/Downloads/megakernels-docs (public-project parts)
+  - [x] research: docs folder (agent, 2,167 lines), upstream source + 15 other repos + Apple GPU facts (agent, 880
+    lines), lokinfer's 1B decode path (84 dependent dispatches; C=128 20.08 ms; ~2.16 GB per step)
+  - [x] docs/megakernels/: README, megakernels-explained.md, prior-art.md (37-row tricks table mapped to Apple),
+    apple-gpus.md, testing-and-benchmarking.md
+  - [x] plan docs/megakernels/llama3-1b-iphone-plan.md (verified vs the code: decode op contract, KV layout, certified
+    head bytes, residency set + GPU addresses, bench / E2E harness entry points)
+- [x] K1 infrastructure: megakernels/ dir + CMake option LOKINFER_BUILD_MEGAKERNELS (OFF) + megakernels.metallib +
+  LokiHost link when ON; pytest marker `megakernels` (--run-megakernels); trivial persistent op end to end (Mac + phone)
+  (done 2026-12-13: smoke op mk_smoke_gpu, 25,600 grid barriers on the phone at G = 21 x 1024, 0 errors; Mac M2 Max
+  has no co-residency -> 1-group fallback; default build unchanged; plan section 8 "K1 results")
+  - Search online first: CMake optional subdirectory / option-gated targets + metallib custom commands, pytest custom
+    marker + addoption skip patterns, Metal persistent pipeline creation (optimizeForPersistentKernel,
+    forwardProgressUsage) in metal-cpp, static-init kernel registration with -force_load on iOS
+- [ ] K2 A20 Pro microbenchmarks: stream bandwidth (lane interleave, threads, TGs), dependent vs independent GEMV chain
+  at model shapes, counter barrier / handoff idle + under load vs dispatch boundary, co-resident TGs (register-heavy),
+  staleness stress (coherent(device) / fences), register prefetch before wait -> floor + target in the plan
+  - Search online first: mpk-apple apple-gpu-probes.md, metal-megakernels m5-measurements.md, saurabhghatnekar probes.metal,
+    arXiv 2610.31479 chain-bandwidth method, philipturner/metal-benchmarks bandwidth, STREAM-on-Metal kernels
+- [ ] K3 task bodies + per-task tests + static schedule validator (rms+GEMV slices, attention item + merge, RoPE + KV
+  write, certified head screen / rescore / argmax, embedding row)
+  - Search online first: Hazy matvec / attention_partial / rms_lm_head ops, metal-megakernels ops_q4.py / ops_attn.py,
+    AMK validate(), lokinfer's own decode kernels (rms-inline GEMV, attention_rope_kv, cert head)
+- [ ] K4 megakernel v0 (phase program, one dispatch per step): pyramid levels 1-7 at every plan context; first speed
+  - Search online first: metal-megakernels barrier + interpreter, saurabhghatnekar chained persistent + certify,
+    Hazy latency scheduler, MPK static_schedule deadlock check
+- [ ] K5 E2E: megakernel model folder, greedy E2E on the 6 scenarios + long run + soak; results.html + e2e.html rows
+  "Llama-3.2-1B-Instruct f16 MegaKernel" recorded (version v0)
+  - Search online first: Hazy generate.py / bench_engines.py timing, MPK CI token gate, Forge slope timing
+- [ ] K6+ optimization versions (split barrier, fine-grained counters, stream shape, DRAM-idle windows, context
+  buckets, head in-kernel, option-D control), each: research -> change -> pyramid -> record -> diary
+  - Search online first (per lever): Hazy "no bubbles" weight prefetch, Zoo split barrier, Cohere waves, mpk-apple lane
+    interleave, metal-megakernels GEMV row policy, FlashFormer, Event Tensor (arXiv 2604.13327)
+
 ## Llama 3 E2E pipeline (L)
 
 **What "explode the references" means (user, revised 2026-12-01)** - (1) lead the fastest references on all three levels independently: kernels, forward pass, E2E pipeline (the leads compound into a faster E2E); (2) have tried really hard to beat ourselves, not only the references, and be close to the hardware ceilings (measured: bandwidth floor for decode, compute peak for prefill). A tie is acceptable only at a proven ceiling (see below).

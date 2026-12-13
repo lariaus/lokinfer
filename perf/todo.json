@@ -1,6 +1,53 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
  "updated": "2026-12-13",
- "items": [],
- "progress": []
+ "items": [
+  {
+   "status": "doing",
+   "phase": "K",
+   "title": "iPhone 1B f16 decode megakernel",
+   "eta_hours": 27,
+   "research": "Hazy Megakernels, ThunderKittens, MPK, Cohere, Forge / Auto MK, Zoo, mpk-apple, lithos-metal, scratchy, Metal 4.1 persistent",
+   "sub": [
+    {
+     "status": "done",
+     "title": "K0 research + docs + plan"
+    },
+    {
+     "status": "done",
+     "title": "K1 infra: dir, CMake opt, tests cat."
+    },
+    {
+     "status": "doing",
+     "title": "K2 A20 microbenchmarks (floor)"
+    },
+    {
+     "status": "todo",
+     "title": "K3 task bodies + validator"
+    },
+    {
+     "status": "todo",
+     "title": "K4 megakernel v0 correct"
+    },
+    {
+     "status": "todo",
+     "title": "K5 E2E + results rows (v0)"
+    },
+    {
+     "status": "todo",
+     "title": "K6+ optimization versions"
+    }
+   ]
+  }
+ ],
+ "progress": [
+  {
+   "label": "iPhone 1B megakernel (K)",
+   "phases": [
+    "K"
+   ],
+   "done": 5,
+   "total": 10
+  }
+ ]
 }
