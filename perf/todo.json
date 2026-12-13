@@ -6,7 +6,7 @@
    "status": "doing",
    "phase": "K",
    "title": "iPhone 1B f16 decode megakernel",
-   "eta_hours": 27,
+   "eta_hours": 23,
    "research": "Hazy Megakernels, ThunderKittens, MPK, Cohere, Forge / Auto MK, Zoo, mpk-apple, lithos-metal, scratchy, Metal 4.1 persistent",
    "sub": [
     {
@@ -18,11 +18,11 @@
      "title": "K1 infra: dir, CMake opt, tests cat."
     },
     {
-     "status": "doing",
+     "status": "done",
      "title": "K2 A20 microbenchmarks (floor)"
     },
     {
-     "status": "todo",
+     "status": "doing",
      "title": "K3 task bodies + validator"
     },
     {
@@ -46,7 +46,7 @@
    "phases": [
     "K"
    ],
-   "done": 5,
+   "done": 6,
    "total": 10
   }
  ]

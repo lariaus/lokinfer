@@ -163,7 +163,36 @@ and the reference goldens (near-tie rule); 8. long free run (1,000+ tokens) + so
 |---|---|---|
 | K0 | done 2026-12-13 | docs/megakernels/*.md; two research passes (doc folder: public projects; upstream source + Apple GPU) |
 | K1 | done 2026-12-13 | see "K1 results" below |
-| K2 | next | |
+| K2 | done 2026-12-13 | see "K2 results" below; co-resident count of the real pipeline moves to K4 (read at build) |
+
+### K2 results (2026-12-13)
+
+- **DRAM**: spec ~115.2 GB/s (96-bit LPDDR5X-9600; press figure, Apple only says "+50 %"). Measured streaming ceiling
+  110-112 GB/s at every grid (`prof-lokinfer peaks`, 2026-11-18, 111.7 max); the decode GEMVs already run at 110-111.
+  **So the stream shape has ~no headroom on the A20: the floor is bytes / ~111.5 GB/s.**
+- **Boundaries** (bench/kernels/persistent_probe.mm, raw rows perf/megakernels/k2-persistent-probe-iphone-2026-12-13.jsonl):
+  dependent dispatch 1.81-1.84 us per tiny op vs in-kernel barrier 1.70-1.75 us (G = 7-14). At 1B layer shapes (32
+  dependent GEMVs, 970 MB) dispatch chain 110.3 GB/s vs persistent 111.3 GB/s (G = 7): **+0.9 %**. Next-op prefetch
+  before the wait: no gain at G = 7, losses at G = 14-28. atomic_wait = spin at G = 7.
+- **Where lokinfer's decode step goes** (`prof-lokinfer run llama3_1b_decode_tio -d iphone-gpu`, serialized profile):
+
+  | C | e2e (ms) | GEMVs (ms, GB/s) | cert. head | attention | GPU idle |
+  |---|---|---|---|---|---|
+  | 128 | 19.97 | 17.56 (110-111) | 1.99 | 0.18 | 0.25 |
+  | 1536 | 20.53 | 17.61 (110-111) | 2.00 | 0.74 | 0.18 |
+  | 8192 | 22.49 | 17.53 (110-112) | 1.99 | 2.71 (99 GB/s; 268 MB of KV = 2.41 at 111) | 0.27 |
+
+  The recorded 22.04 ms at C=1536 (results.html, 2026-12-06) is not reproduced today (20.53, same KV capacity):
+  phone state. **Every megakernel comparison runs interleaved with the graph in one session**, never against old rows.
+- **What the megakernel can win** (C=128): GPU idle 0.25 + attention 0.18 (overlap with weight streaming) + head tail
+  (~0.14: 1.99 ms for ~0.21 GB = 105 GB/s) + the ~1 % chain gain = **~0.6 ms, ~3 % -> ~19.4 ms**. At C=1536: + most
+  of attention's 0.74 ms if it overlaps with streaming (its KV reads are DRAM bytes too: 50 MB = 0.45 ms at 111 GB/s,
+  so ~0.3 ms is latency) -> ~19.9 ms (-3 %). At C=8192: idle 0.27 + attention 0.3 + head 0.14 + chain ~0.17 =
+  ~0.85 ms -> ~21.6 ms (-4 %).
+- **Target, revised from measurement**: every decode row ~3-4 % under the graph measured in the same session
+  (C=128 ~19.4, C=1536 ~19.9, C=8192 ~21.6 ms); the floor itself (bytes / 111.5 GB/s) is 19.4 / 19.8 / 21.8 ms, so
+  this is >= 98 % of it. The bigger gains the K0 plan hoped for (chain bubble 68 %, stream shape 93-96 %) were measured
+  on Macs; the A20 does not have them.
 
 ### K1 results (2026-12-13)
 

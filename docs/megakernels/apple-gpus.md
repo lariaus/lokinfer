@@ -97,7 +97,9 @@ else, **[U]** unverified (rumour or derived), **[inf]** our inference. Earlier s
 | in-kernel barrier (static, fenced) | 1.97-2.47 us (M5 Pro), 2.1-2.6 (3.1-3.9 fenced) (M3 Pro), ~1-1.2 us (base M5), 0.38 us (256-thread threadgroups, M4 Pro) | [ext] |
 | work stealing / global claim cursor | 4.25-6.1 us / 87-90 us per op | [ext] |
 | **dependent-chain bandwidth bubble** | 24 dependent 2048 x 2048 matvecs ran at **68 %** of the independent rate (M4 Pro); 91 % on M2, 60 % on M3 Ultra | [ext], arXiv 2610.31479 |
-| iPhone A20 Pro | **not measured yet** (plan K2) | |
+| **iPhone A20 Pro, dependent dispatch** (K2, bench/kernels/persistent_probe.mm, 100 runs, GPU time) | tiny 256 x 256 chain: **1.81-1.84 us per op**; 32 dependent GEMVs at 1B layer shapes (970 MB): **110.3 GB/s** | [lk] |
+| **iPhone A20 Pro, in-kernel barrier** (same probe, one persistent grid, spin or atomic_wait) | tiny chain: **1.70-1.75 us per op** at G = 7-14 (256 threads), 1.85-1.93 at G = 28; 1B layer shapes: **111.3 GB/s** at G = 7 (+0.9 % over dispatches), -3 % at G = 28 | [lk] |
+| **iPhone A20 Pro, chain bubble** | almost none: the dependent dispatch chain already runs at ~96 % of the ~115.2 GB/s DRAM spec (96-bit LPDDR5X-9600, press figure) and ~98.5 % of the measured stream peak (110-112 GB/s, `prof-lokinfer peaks`). Next-op weight prefetch before the wait: no gain at G = 7, -1.5 % to -15 % at G = 14-28. atomic_wait: same as spin at G = 7, worse at G = 28 | [lk] |
 
 So on Apple GPUs an in-kernel barrier is about as expensive as a dispatch boundary: removing launches alone buys
 ~1-3 % of a 20 ms step. The recoverable loss is the **ramp / tail bubble** of each dependent bandwidth-bound op and

@@ -64,9 +64,12 @@ Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimiza
   - Search online first: CMake optional subdirectory / option-gated targets + metallib custom commands, pytest custom
     marker + addoption skip patterns, Metal persistent pipeline creation (optimizeForPersistentKernel,
     forwardProgressUsage) in metal-cpp, static-init kernel registration with -force_load on iOS
-- [ ] K2 A20 Pro microbenchmarks: stream bandwidth (lane interleave, threads, TGs), dependent vs independent GEMV chain
+- [x] K2 A20 Pro microbenchmarks: stream bandwidth (lane interleave, threads, TGs), dependent vs independent GEMV chain
   at model shapes, counter barrier / handoff idle + under load vs dispatch boundary, co-resident TGs (register-heavy),
   staleness stress (coherent(device) / fences), register prefetch before wait -> floor + target in the plan
+  (done 2026-12-13: DRAM ceiling 110-112 GB/s = GEMVs today; barrier ~= dispatch (1.70 vs 1.82 us); persistent chain +0.9 %;
+  prefetch / atomic_wait no gain; lokinfer decode profiled at C=128 / 1536 / 8192 -> realistic target -3..-4 % per row,
+  plan section 8 "K2 results")
   - Search online first: mpk-apple apple-gpu-probes.md, metal-megakernels m5-measurements.md, saurabhghatnekar probes.metal,
     arXiv 2610.31479 chain-bandwidth method, philipturner/metal-benchmarks bandwidth, STREAM-on-Metal kernels
 - [ ] K3 task bodies + per-task tests + static schedule validator (rms+GEMV slices, attention item + merge, RoPE + KV

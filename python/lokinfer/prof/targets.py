@@ -395,6 +395,7 @@ REGISTRY: dict[str, Callable[[], Target]] = {
     "llama3_8b_decode": lambda: _llama3("8b", "decode"),
     "llama3_1b_prefill": lambda: _llama3("1b", "prefill"),
     "llama3_1b_decode": lambda: _llama3("1b", "decode"),
+    "llama3_1b_decode_tio": lambda: _llama3("1b", "decode_tio"),  # the recorded decode graph (megakernel baseline)
     "llama3_8b_q8_prefill": lambda: _llama3("8b-q8", "prefill"),
     "llama3_8b_q8_decode": lambda: _llama3("8b-q8", "decode"),
     "llama3_3b_q8_prefill": lambda: _llama3("3b-q8", "prefill"),

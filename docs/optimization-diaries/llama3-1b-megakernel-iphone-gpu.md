@@ -21,3 +21,20 @@ per token (docs/megakernels/llama3-1b-iphone-plan.md section 1). Docs: docs/mega
   after the first leaves). Fallback 1 group: Mac runs are functional checks only.
 - Lesson: never assume co-residency off Apple11; every wait must stay bounded. The timeout flag turned a would-be hang
   into a clean test failure on the Mac on the first try.
+
+## 2026-12-13 · K2 A20 Pro measurements: how much a megakernel can win here · done (finding)
+- Research: no public grid-barrier or dependent-dispatch timings for Metal 4 / Apple10-11 (searched: Apple docs,
+  WWDC25 Metal 4 sessions, forums, a cross-vendor barrier study arXiv 2607.26506 that reports only ratios). DRAM spec of
+  the A20 Pro from press reports: 96-bit LPDDR5X-9600 = ~115.2 GB/s (Apple: "+50 %").
+- Method: the existing bench/kernels/persistent_probe.mm (LokiHost `--run-probe`, 100 runs per variant, GPU time; raw
+  rows perf/megakernels/k2-persistent-probe-iphone-2026-12-13.jsonl) + `prof-lokinfer run llama3_1b_decode_tio -d
+  iphone-gpu -c "decode C=n"` (new target name for the recorded token-io graph) at C = 128 / 1536 / 8192.
+- Result: barrier ~= dispatch (1.70-1.75 vs 1.81-1.84 us per tiny op); 32 dependent GEMVs at 1B layer shapes 110.3
+  GB/s as dispatches vs 111.3 as one persistent grid (+0.9 %); prefetch-before-wait and atomic_wait: no gain. lokinfer's
+  GEMVs: 110-112 GB/s, = the measured DRAM ceiling. Step: GEMVs 17.5-17.6 ms, certified head 2.0, attention 0.18 / 0.74
+  / 2.71, idle 0.18-0.27 ms (e2e 19.97 / 20.53 / 22.49).
+- Decision: the realistic target is -3..-4 % per decode row (idle + attention latency + head tail + the ~1 % chain
+  gain), >= 98 % of the bytes / 111.5 GB/s floor. Mac-measured levers (68 % chain efficiency, +16 % stream shape) do
+  not exist on the A20: the A20's dependent dispatch chain is already at ~96 % of DRAM spec.
+- Also: results.html's C=1536 22.04 ms is not reproduced (20.53 today, same KV capacity) -> megakernel vs graph only
+  interleaved in one session.
