@@ -165,3 +165,21 @@
 {"run": "kf", "what": "ladder", "variant": "KF", "pass": 1, "G": 14, "runs": 100, "ms_med": 8.8154, "ms_p10": 8.7977, "ms_p90": 8.8443, "ms_16_layers": 17.631, "GBps": 110.4, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
 {"run": "kf", "what": "ladder", "variant": "K2m72", "pass": 1, "G": 14, "runs": 100, "ms_med": 8.8215, "ms_p10": 8.8053, "ms_p90": 8.8558, "ms_16_layers": 17.643, "GBps": 110.3, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
 {"run": "kf", "what": "ladder", "variant": "L5_extra2", "pass": 1, "G": 14, "runs": 100, "ms_med": 9.4458, "ms_p10": 9.4240, "ms_p90": 9.5565, "ms_16_layers": 18.892, "GBps": 103.0, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"run": "half-inplace", "what": "device", "gpu": "Apple A20 Pro GPU", "runs": 100}
+{"run": "half-inplace", "what": "set", "layers": 8, "ops": 32, "bytes": 973078528}
+{"run": "half-inplace", "what": "pipeline", "variant": "K2copy", "ok": true, "max_threads": 1024, "recommended_tgs_256": 28, "error": ""}
+{"run": "half-inplace", "what": "pipeline", "variant": "KF", "ok": true, "max_threads": 1024, "recommended_tgs_256": 28, "error": ""}
+{"run": "half-inplace", "what": "pipeline", "variant": "KF_x2", "ok": true, "max_threads": 1024, "recommended_tgs_256": 21, "error": ""}
+{"run": "half-inplace", "what": "pipeline", "variant": "KFh", "ok": true, "max_threads": 1024, "recommended_tgs_256": 35, "error": ""}
+{"run": "half-inplace", "what": "pipeline", "variant": "KFh_x2", "ok": true, "max_threads": 1024, "recommended_tgs_256": 28, "error": ""}
+{"run": "half-inplace", "what": "pipeline", "variant": "K2h", "ok": true, "max_threads": 1024, "recommended_tgs_256": 35, "error": ""}
+{"run": "half-inplace", "what": "ladder", "variant": "K2copy", "pass": 0, "G": 7, "runs": 100, "ms_med": 8.7556, "ms_p10": 8.7263, "ms_p90": 9.1209, "ms_16_layers": 17.511, "GBps": 111.1, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"run": "half-inplace", "what": "ladder", "variant": "KF", "pass": 0, "G": 7, "runs": 100, "ms_med": 8.7418, "ms_p10": 8.7201, "ms_p90": 8.8214, "ms_16_layers": 17.484, "GBps": 111.3, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"run": "half-inplace", "what": "ladder", "variant": "KF_x2", "pass": 0, "G": 7, "runs": 100, "ms_med": 8.9564, "ms_p10": 8.9445, "ms_p90": 9.0280, "ms_16_layers": 17.913, "GBps": 108.6, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"run": "half-inplace", "what": "ladder", "variant": "KFh", "pass": 0, "G": 7, "runs": 100, "ms_med": 64.7081, "ms_p10": 64.6539, "ms_p90": 64.7688, "ms_16_layers": 129.416, "GBps": 15.0, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"run": "half-inplace", "what": "ladder", "variant": "KFh_x2", "pass": 0, "G": 7, "runs": 100, "ms_med": 64.2840, "ms_p10": 64.2155, "ms_p90": 64.3537, "ms_16_layers": 128.568, "GBps": 15.1, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"run": "half-inplace", "what": "ladder", "variant": "K2h", "pass": 0, "G": 7, "runs": 100, "ms_med": 64.7110, "ms_p10": 64.6492, "ms_p90": 64.7750, "ms_16_layers": 129.422, "GBps": 15.0, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"run": "half-inplace", "what": "ladder", "variant": "K2copy", "pass": 0, "G": 14, "runs": 100, "ms_med": 8.7868, "ms_p10": 8.7703, "ms_p90": 8.8169, "ms_16_layers": 17.574, "GBps": 110.7, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"run": "half-inplace", "what": "ladder", "variant": "KF", "pass": 0, "G": 14, "runs": 100, "ms_med": 8.7914, "ms_p10": 8.7716, "ms_p90": 8.8418, "ms_16_layers": 17.583, "GBps": 110.7, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"run": "half-inplace", "what": "ladder", "variant": "KF_x2", "pass": 0, "G": 14, "runs": 100, "ms_med": 9.0095, "ms_p10": 8.9969, "ms_p90": 9.0750, "ms_16_layers": 18.019, "GBps": 108.0, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}
+{"run": "half-inplace", "what": "ladder", "variant": "KFh", "pass": 0, "G": 14, "runs": 100, "ms_med": 33.9069, "ms_p10": 33.5618, "ms_p90": 34.1021, "ms_16_layers": 67.814, "GBps": 28.7, "nondeterministic": 0, "timeouts": 0, "errors": 0, "error": ""}

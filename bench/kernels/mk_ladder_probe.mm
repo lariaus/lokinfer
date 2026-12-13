@@ -108,14 +108,14 @@ inline bool gbar(device atomic_uint* ctr, device atomic_uint* flag, uint target,
 
 #if K2COPY
 // bisect control: the K2 probe's gemv_block + p_spin barrier verbatim (persistent_probe.mm), floats in place
-inline void k2_gemv_block(device const half* W, device coherent(device) float* x, device coherent(device) float* y,
+inline void k2_gemv_block(device const half* W, device coherent(device) AT* x, device coherent(device) AT* y,
                           uint k, float scale, uint blk, uint sg, uint lane) {
   uint row0 = (blk * 8 + sg) * 8;
   float acc[8];
   for (uint r = 0; r < 8; ++r) acc[r] = 0.0f;
   for (uint kk = lane * 8; kk < k; kk += 256) {
-    float4 x0 = *(device coherent(device) const float4*)(x + kk);
-    float4 x1 = *(device coherent(device) const float4*)(x + kk + 4);
+    float4 x0 = float4(*(device coherent(device) const AT4*)(x + kk));
+    float4 x1 = float4(*(device coherent(device) const AT4*)(x + kk + 4));
     for (uint r = 0; r < 8; ++r) {
       device const half* w = W + ulong(row0 + r) * k + kk;
       acc[r] += dot(float4(*(device const half4*)w), x0) + dot(float4(*(device const half4*)(w + 4)), x1);
@@ -124,27 +124,27 @@ inline void k2_gemv_block(device const half* W, device coherent(device) float* x
   for (uint r = 0; r < 8; ++r) {
     float a = simd_sum(acc[r]);
 #if K2MOD & 1
-    if (lane == 0) y[(row0 + r) % ACT] = a * scale;
+    if (lane == 0) y[(row0 + r) % ACT] = AT(a * scale);
 #else
-    if (lane == 0) y[row0 + r] = a * scale;
+    if (lane == 0) y[row0 + r] = AT(a * scale);
 #endif
   }
 }
 // one row per simdgroup, K2's lane map (8 floats per lane, stride 256), K2's function shape
-inline void k2_row1(device const half* W, device coherent(device) float* x, device coherent(device) float* y,
+inline void k2_row1(device const half* W, device coherent(device) AT* x, device coherent(device) AT* y,
                     uint k, float scale, uint row, uint lane) {
   float acc = 0.0f;
   for (uint kk = lane * 8; kk < k; kk += 256) {
-    float4 x0 = *(device coherent(device) const float4*)(x + kk);
-    float4 x1 = *(device coherent(device) const float4*)(x + kk + 4);
+    float4 x0 = float4(*(device coherent(device) const AT4*)(x + kk));
+    float4 x1 = float4(*(device coherent(device) const AT4*)(x + kk + 4));
     device const half* w = W + ulong(row) * k + kk;
     acc += dot(float4(*(device const half4*)w), x0) + dot(float4(*(device const half4*)(w + 4)), x1);
   }
   acc = simd_sum(acc);
-  if (lane == 0) y[row] = acc * scale;
+  if (lane == 0) y[row] = AT(acc * scale);
 }
 // one row per simdgroup with the megakernel's slice arithmetic (8 slices x 32 lanes x 16 values, simd_sum per slice)
-inline void k2_slice_row(device const half* W, device coherent(device) float* x, device coherent(device) float* y,
+inline void k2_slice_row(device const half* W, device coherent(device) AT* x, device coherent(device) AT* y,
                          uint k, float scale, uint row, uint lane) {
   float acc[8];
   for (uint s = 0; s < 8; ++s) {
@@ -153,26 +153,26 @@ inline void k2_slice_row(device const half* W, device coherent(device) float* x,
       device const half* w = W + ulong(row) * k + k0;
       float d = 0.0f;
       for (uint i = 0; i < 16; i += 4)
-        d += dot(*(device coherent(device) const float4*)(x + k0 + i), float4(*(device const half4*)(w + i)));
+        d += dot(float4(*(device coherent(device) const AT4*)(x + k0 + i)), float4(*(device const half4*)(w + i)));
       acc[s] += d;
     }
   }
   float a = 0.0f;
   for (uint s = 0; s < 8; ++s) a += simd_sum(acc[s]);
-  if (lane == 0) y[row] = a * scale;
+  if (lane == 0) y[row] = AT(a * scale);
 }
 // the full candidate in K2's function form: 8 weight rows per simdgroup, x in place, rmsnorm scale per simdgroup from
 // x in place (no threadgroup barrier), gamma, SwiGLU as 4 gate + 4 up rows -> 4 outputs
-inline float kf_rms(device coherent(device) float* x, uint k, uint lane) {
+inline float kf_rms(device coherent(device) AT* x, uint k, uint lane) {
   float ss = 0.0f;
   for (uint kk = lane * 8; kk < k; kk += 256) {
-    float4 a = *(device coherent(device) const float4*)(x + kk);
-    float4 b = *(device coherent(device) const float4*)(x + kk + 4);
+    float4 a = float4(*(device coherent(device) const AT4*)(x + kk));
+    float4 b = float4(*(device coherent(device) const AT4*)(x + kk + 4));
     ss += dot(a, a) + dot(b, b);
   }
   return rsqrt(simd_sum(ss) / float(k) + 1e-5f);
 }
-inline void kf_block(device const half* W, device coherent(device) float* x, device coherent(device) float* y,
+inline void kf_block(device const half* W, device coherent(device) AT* x, device coherent(device) AT* y,
                      const device half* gam, uint k, float scale, uint row0, uint lane, uint nrows_out, bool norm,
                      bool swi, uint ff) {
   float acc[8];
@@ -182,8 +182,8 @@ inline void kf_block(device const half* W, device coherent(device) float* x, dev
     rows[r] = swi ? (r < 4 ? row0 + r : ff + row0 + r - 4) : row0 + r;
   }
   for (uint kk = lane * 8; kk < k; kk += 256) {
-    float4 x0 = *(device coherent(device) const float4*)(x + kk);
-    float4 x1 = *(device coherent(device) const float4*)(x + kk + 4);
+    float4 x0 = float4(*(device coherent(device) const AT4*)(x + kk));
+    float4 x1 = float4(*(device coherent(device) const AT4*)(x + kk + 4));
     if (norm) {
       x0 *= float4(*(const device half4*)(gam + kk));
       x1 *= float4(*(const device half4*)(gam + kk + 4));
@@ -196,13 +196,13 @@ inline void kf_block(device const half* W, device coherent(device) float* x, dev
   for (uint r = 0; r < 8; ++r) acc[r] = simd_sum(acc[r]) * scale;
   if (lane == 0) {
     if (swi)
-      for (uint r = 0; r < 4; ++r) y[row0 + r] = acc[r] / (1.0f + exp(-acc[r])) * acc[r + 4];
+      for (uint r = 0; r < 4; ++r) y[row0 + r] = AT(acc[r] / (1.0f + exp(-acc[r])) * acc[r + 4]);
     else
-      for (uint r = 0; r < 8; ++r) y[row0 + r] = acc[r];
+      for (uint r = 0; r < 8; ++r) y[row0 + r] = AT(acc[r]);
   }
 }
 [[kernel, persistent, forward_progress_usage(simdgroup_parallel)]] void ladder(device const half* W [[buffer(0)]],
-    device coherent(device) float* act [[buffer(1)]], constant Op* ops [[buffer(2)]], constant uint& nops [[buffer(3)]],
+    device coherent(device) AT* act [[buffer(1)]], constant Op* ops [[buffer(2)]], constant uint& nops [[buffer(3)]],
     device atomic_uint* ctr [[buffer(4)]], device atomic_uint* flag [[buffer(5)]],
     device const half* gam [[buffer(6)]], device coherent(device) half* scratch [[buffer(7)]],
     uint tg [[threadgroup_position_in_grid]], uint G [[threadgroups_per_grid]],
@@ -213,8 +213,8 @@ inline void kf_block(device const half* W, device coherent(device) float* x, dev
   for (uint i = 0; i < nops; ++i) {
     Op o = ops[i];
     const uint n = (o.flags & 2u) ? o.n * 2 : o.n;
-    device coherent(device) float* x = act + (i & 1) * ACT;
-    device coherent(device) float* y = act + ((i + 1) & 1) * ACT;
+    device coherent(device) AT* x = act + (i & 1) * ACT;
+    device coherent(device) AT* y = act + ((i + 1) & 1) * ACT;
     uint nblk = n / 64;
 #if K2MOD & 8
     {  // F0's inline row loop
@@ -253,8 +253,8 @@ inline void kf_block(device const half* W, device coherent(device) float* x, dev
         float acc[8];
         for (uint r = 0; r < 8; ++r) acc[r] = 0.0f;
         for (uint kk = lane * 8; kk < o.k; kk += 256) {
-          float4 x0 = *(device coherent(device) const float4*)(x + kk);
-          float4 x1 = *(device coherent(device) const float4*)(x + kk + 4);
+          float4 x0 = float4(*(device coherent(device) const AT4*)(x + kk));
+          float4 x1 = float4(*(device coherent(device) const AT4*)(x + kk + 4));
           for (uint r = 0; r < 8; ++r) {
 #if K2MOD & 32
             device const half* w = W + o.w_off + ulong(u0 + r) * o.k + kk;  // K2's addressing
@@ -267,7 +267,7 @@ inline void kf_block(device const half* W, device coherent(device) float* x, dev
         }
         for (uint r = 0; r < 8; ++r) {
           const float a = simd_sum(acc[r]);
-          if (lane == 0) y[u0 + r] = a * sc;
+          if (lane == 0) y[u0 + r] = AT(a * sc);
         }
       }
     }
@@ -523,6 +523,9 @@ void lk::bench::runMkLadderProbe(int runs, const std::string& only) {
         {"K2s1", 8, 0, 0, 0, 0, 0, 1, 1, 264},  // one row / simdgroup, slice arithmetic, in place, function
         {"KF", 8, 1, 0, 0, 1, 0, 1, 1, 512},    // candidate: 8 rows, in place, SwiGLU 4+4, rmsnorm per simdgroup
         {"KF_x2", 8, 1, 0, 0, 1, 2, 1, 1, 512}, // + 2 barriers / layer (6 phases)
+        {"KFh", 8, 1, 0, 0, 1, 0, 0, 1, 512},   // KF with HALF activations in place (no float copies)
+        {"KFh_x2", 8, 1, 0, 0, 1, 2, 0, 1, 512},
+        {"K2h", 8, 0, 0, 0, 0, 0, 0, 1, 0},     // K2's function with half activations
         {"F0_k2", 8, 0, 0, 0, 0, 0, 1},      // = the K2 probe (8.72 ms expected)
         {"F_row4_all", 4, 1, 0, 0, 1, 2, 1}, // 4 rows / simdgroup, SwiGLU, rmsnorm, 6 phases
         {"F_row2_all", 2, 1, 0, 0, 1, 2, 1},

@@ -380,3 +380,22 @@ fix-up) instead of a combine phase; 56 attention tasks for 56 simdgroups.
 - Decision: v5 = rework the megakernel's GEMV phases to the KF form (x as floats in place, 8 weight rows per
   simdgroup in K2's lane map, written as called functions, rmsnorm scale per simdgroup, SwiGLU 4 + 4), keeping the
   preload touches. Not bit-exact vs the graph (different reduction order): tolerance + greedy-golden tests as v4.
+
+## 2026-12-14 · K6 v6 (in progress): in-place K2-layout GEMVs
+
+- Research (agent read the sources): llama.cpp kernel_mul_mv_f16_f32_4 (ggml/src/ggml-metal/kernels/mul_mv.metal):
+  batch 1 -> 2 rows per threadgroup, 4 simdgroups splitting K, each lane 16 contiguous halves per row, x read from
+  device memory into registers, never staged; simd_sum + a threadgroup reduction. MLX gemv (kernels/gemv.h, matmul.cpp
+  gemv_axbpy): 4 rows per simdgroup (TM 4), 4 contiguous elements per lane, x in registers, no threadgroup memory,
+  shuffle-down reduction. metal-flash-attention issue #12: staging the GEMV vector in threadgroup memory gained little
+  because of the barrier. Nobody documents the coherent-load scheduling effect found here.
+- Half activations in place, function form (KFh): 64.7 ms per 8 layers vs 8.74 with floats -> the fast path needs
+  float activations AND the function form. Design:
+  - float mirrors of the 4 GEMV inputs (h, att, h2, mlp: 14,336 floats after the attention partials in `part`),
+    written by their producers as float(half(v)) (the model's f16 rounding kept), halves kept where other readers
+    need them (attention reads qkv, the final norm / dump read h);
+  - mk.gemv = exact (today's bit-exact rows) | inplace: every GEMV phase as a called function over 8 weight rows per
+    simdgroup in K2's lane map (8 floats per lane, stride 256), rmsnorm scale per simdgroup from x in place, gamma,
+    SwiGLU as 4 gate + 4 up rows, residual added from the float mirror;
+  - preload touches re-mapped to the new row layout; tests: tolerance (normed / KV rel L2) + greedy golden, the
+    bitwise tests kept for exact.
