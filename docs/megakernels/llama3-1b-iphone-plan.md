@@ -64,7 +64,6 @@ megakernels/
     mk_llama3_1b.metal                the persistent kernel + its task bodies (device functions)
     mk_llama3_1b.cpp                  registerKernel("llama3_1b_decode_mk_gpu", ...): PSO build (persistent descriptor,
                                       forward progress), address table, counters, dispatch
-    schedule.py                       host-side static schedule + validator (pure Python, also used by tests)
   probes/                             K2 microbenchmarks (extend bench/kernels/persistent_probe.mm)
 python/lokinfer/megakernels/          op definitions (@kernel_op type rules) + model builder
 models/llama3/export_text.py          --megakernel: a "llama-3.2-1b-instruct-mk" folder: prefill graph unchanged,
@@ -164,6 +163,7 @@ and the reference goldens (near-tie rule); 8. long free run (1,000+ tokens) + so
 | K0 | done 2026-12-13 | docs/megakernels/*.md; two research passes (doc folder: public projects; upstream source + Apple GPU) |
 | K1 | done 2026-12-13 | see "K1 results" below |
 | K2 | done 2026-12-13 | see "K2 results" below; co-resident count of the real pipeline moves to K4 (read at build) |
+| K3 | done 2026-12-13 | bodies.h + mk_llama3_1b.{metal,cpp} (v0 phase program incl. the debug stop), schedule model + validator; tests: 5 contexts x every task bit for bit vs the graph + a 2-layer full step (Mac 1 group, iPhone persistent grid), 30 validator tests incl. 8 fault injections |
 
 ### K2 results (2026-12-13)
 
@@ -194,6 +194,47 @@ and the reference goldens (near-tie rule); 8. long free run (1,000+ tokens) + so
   this is >= 98 % of it. The bigger gains the K0 plan hoped for (chain bubble 68 %, stream shape 93-96 %) were measured
   on Macs; the A20 does not have them.
 
+
+### K3 design (2026-12-13, from lokinfer's iPhone decode kernels)
+
+What today's graph runs per decode step on the iPhone (models/llama3/runtime_options.json "iphone-gpu"):
+
+| graph op | kernel | unit of work = one 256-thread threadgroup (8 simdgroups) |
+|---|---|---|
+| rmsnorm + QKV (`f16.rms_gemv_fused = 2`) | `lk_f16o_rmsi_gemv_ks<8, 1>` | one of 3072 output rows; norm folded in (each threadgroup re-reads x, sum of squares in the same pass) |
+| attention + RoPE + KV write | `lk_f16o_attn_decode_qkr<G, false, 64, TR>` (+ `lk_f16o_attn_combine` when splits > 1) | one (q-head group G, key split); TR (transpose-reduce loop) from 1024 keys; split count from `f16.attn_keys_per_split` |
+| O + residual, down + residual (`f16.gemv_nk = ks8x1`) | `lk_f16o_gemv_ks<8, 1>` | one of 2048 output rows |
+| rmsnorm + gate/up + SwiGLU | `lk_f16o_rmsi_gemv_ks<8, 1, SWIGLU>` | one of 8192 output rows (reads its gate and up rows) |
+| final rmsnorm, certified head | `rmsnorm_f16_gpu`, `lm_head_argmax_cert_opt` (screen / select / rescore / argmax) | unchanged in v0 (below) |
+
+Every unit reduces in a fixed order (simd_sum, then the 8 simdgroup partials in index order), so a task that runs
+the same body on the same inputs gives the same bits. Decisions:
+
+1. **Task = one 256-thread unit of today's kernels**, persistent threadgroups of 256 threads (grid from
+   `recommendedPersistentThreadgroupsPerGrid(256)`, ~84 expected; K4 also tries 1024-thread groups holding 4 units).
+   Bodies are copied from lokinfer's own kernels into `megakernels/llama3_1b/bodies.h` (each with its source
+   kernel's name); a test checks every body bit for bit against the graph kernel on the same inputs, so any drift fails.
+2. **v0 stops before the head**: the megakernel op returns the final normalized row f16[1, 2048] and the graph keeps
+   `lm_head_argmax_cert_opt` (4 dispatches, ~2.0 ms; its remaining loss vs the floor is ~0.14 ms). The head moves
+   inside in a later version (lever 6). The op: `llama3_1b_layers_mk_gpu(ids i64[1], pos i64[1], kv f16[16, 2, P, 512]
+   (inout), embed, per-layer weights...) -> f16[1, 2048]`.
+3. **Phases per layer** (v0: a full grid barrier between phases): QKV rows -> attention units (+ combine units when
+   splits > 1) -> O rows (+ residual) -> gate/up rows -> down rows (+ residual). Embedding row before layer 0, final
+   norm after layer 15. Residual stream, qkv, attention output and the FFN activation live in a device scratch
+   (`coherent(device)`).
+4. **Static schedule** (Python, `python/lokinfer/megakernels/llama3_1b_schedule.py`): for a context bucket, the list of phases and
+   their unit counts (split count and TR from the same rules as the graph); units go round robin over threadgroups.
+   The kernel computes its own unit index ranges from small per-phase descriptors (no per-task instruction stream in
+   v0). **Validator**: every output element of every phase written exactly once; every read after its producer's
+   barrier; barrier targets consistent with the phase count; KV row `pos` written before any read. Fault injection
+   tests (drop a unit, duplicate a unit, move a read before its barrier, wrong split count) must all be rejected.
+5. **Per-task tests** (pytest `megakernels`, phone + Mac 1-group): a debug op runs ONE phase of the megakernel on given
+   inputs and returns its output; compared bit for bit with the graph kernel on the same inputs at the plan's shapes
+   (QKV / O / gate-up / down rows, attention at C = 128 / 1024 / 1536 / 4096 / 8320 incl. TR and multi-split).
+6. Validator rules taken from the research pass (agent read of the public megakernels' source, 2026-12-13): the
+   all-join rule and read-after-write ancestry of the most complete public validator, plus exactly-once coverage, which
+   none of them checks; tested by hand-made mutations (drop / duplicate a unit, wrong split count, a phase merged
+   without its barrier, uneven barrier counts, the KV row not written, a unit outside the grid).
 ### K1 results (2026-12-13)
 
 - Build: `-DLOKINFER_BUILD_MEGAKERNELS=ON` (default OFF; the default build has no megakernel target: build.ninja has 0

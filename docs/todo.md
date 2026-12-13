@@ -72,8 +72,11 @@ Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimiza
   plan section 8 "K2 results")
   - Search online first: mpk-apple apple-gpu-probes.md, metal-megakernels m5-measurements.md, saurabhghatnekar probes.metal,
     arXiv 2610.31479 chain-bandwidth method, philipturner/metal-benchmarks bandwidth, STREAM-on-Metal kernels
-- [ ] K3 task bodies + per-task tests + static schedule validator (rms+GEMV slices, attention item + merge, RoPE + KV
+- [x] K3 task bodies + per-task tests + static schedule validator (rms+GEMV slices, attention item + merge, RoPE + KV
   write, certified head screen / rescore / argmax, embedding row)
+  (done 2026-12-13: bodies copied from the graph kernels under the same fp pragmas; every task bit for bit vs the graph at
+  C = 128 / 1024 / 1536 / 4096 / 8320 + a 2-layer full step, Mac + iPhone; schedule validator + 8 fault injections;
+  v0 keeps the certified head as a graph op after the megakernel)
   - Search online first: Hazy matvec / attention_partial / rms_lm_head ops, metal-megakernels ops_q4.py / ops_attn.py,
     AMK validate(), lokinfer's own decode kernels (rms-inline GEMV, attention_rope_kv, cert head)
 - [ ] K4 megakernel v0 (phase program, one dispatch per step): pyramid levels 1-7 at every plan context; first speed

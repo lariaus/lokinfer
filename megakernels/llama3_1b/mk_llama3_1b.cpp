@@ -1,0 +1,151 @@
+// Host side of the Llama-3.2-1B decode megakernel (mk_llama3_1b.metal; docs/megakernels/llama3-1b-iphone-plan.md).
+//
+// Ops (python/lokinfer/megakernels/__init__.py):
+//   llama3_1b_layers_mk_gpu(ids i64[1], pos i64[1], kv f16[16, 2, P, 512] (inout), embed f16[V, 2048],
+//                           inv_freq f32[32], norm_g f16[2048], 16 x (ln1.g, qkv.wt, o.wt, ln2.g, gateup.wt, down.wt);
+//                           eps) -> f16[1, 2048]: the final normalized row (the graph's certified head follows)
+//   llama3_1b_layers_mk_debug_gpu(same operands; eps, layers, stop_layer, stop_phase) -> f16[15360]: the scratch (h |
+//                           qkv | attention out | mlp) after one phase (tests compare it with the graph kernels)
+#include <Metal/Metal.hpp>
+
+#include <cmath>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+#include "../../src/runtime/gpu_internal.h"
+#include "../common/mk_pipeline.h"
+#include "lokinfer/runtime/kernel.h"
+#include "lokinfer/runtime/tune_rule.h"
+
+namespace lk::mk {
+namespace {
+
+constexpr uint32_t kThreads = 256;  // one unit of the graph kernels per threadgroup (bodies.h)
+constexpr uint32_t kFallbackGroups = 1;
+constexpr uint32_t kLayers = 16, kPerLayer = 6, kFixed = 6;  // operands: ids, pos, kv, embed, inv_freq, norm_g
+constexpr uint32_t kOperands = kFixed + kLayers * kPerLayer;  // + out
+constexpr uint32_t kAddrSlots = 8 + kLayers * kPerLayer;       // MK_A_* (mk_llama3_1b.metal)
+constexpr uint32_t kScratchHalves = 15360, kPartFloats = 32 * 32 * 68;
+
+struct Params {  // MkL1bParams
+  uint32_t layers, stopLayer, stopPhase, spinLimit;
+  float eps;
+  uint32_t cap, vocab, trMinKeys, kpsSteps, kpsMax[4], kpsVal[4];
+  float scale, twoPiHi, twoPiLo;
+};
+
+struct State {
+  rt::GpuContext* gpu;
+  PersistentPipeline pp;
+  MTL::Buffer *sync, *scratch, *part;
+  Params p;
+};
+
+bool attrInt(const Op& op, const char* name, int64_t* v) {
+  for (const NamedAttr& a : op.attrs)
+    if (a.name == name)
+      if (auto* i = std::get_if<int64_t>(&a.attr.value)) return *v = *i, true;
+  return false;
+}
+bool attrFloat(const Op& op, const char* name, double* v) {
+  for (const NamedAttr& a : op.attrs)
+    if (a.name == name)
+      if (auto* f = std::get_if<double>(&a.attr.value)) return *v = *f, true;
+  return false;
+}
+
+Status prepare(rt::PrepareCtx& pc, const Op& op, void** state, bool debug) {
+  auto pp = persistentPipeline(pc, "mk_llama3_1b", kThreads, kFallbackGroups);
+  if (!pp) return pp.status();
+  Params p{};
+  double eps = 1e-5;
+  if (!attrFloat(op, "eps", &eps)) return Status::error("llama3_1b megakernel: missing eps");
+  p.eps = static_cast<float>(eps);
+  int64_t layers = kLayers, stopLayer = -1, stopPhase = 0;
+  if (debug && (!attrInt(op, "layers", &layers) || !attrInt(op, "stop_layer", &stopLayer) ||
+                !attrInt(op, "stop_phase", &stopPhase)))
+    return Status::error("llama3_1b_layers_mk_debug_gpu: needs layers, stop_layer, stop_phase");
+  p.layers = static_cast<uint32_t>(layers);
+  p.stopLayer = stopLayer < 0 ? 0xffffffffu : static_cast<uint32_t>(stopLayer);
+  p.stopPhase = static_cast<uint32_t>(stopPhase);
+  const char* spin = std::getenv("LOKINFER_MK_SPIN");
+  p.spinLimit = spin && *spin ? static_cast<uint32_t>(std::atol(spin)) : 1u << 22;
+  p.scale = 1.0f / std::sqrt(64.0f);
+  const double twoPi = 2.0 * M_PI;
+  p.twoPiHi = static_cast<float>(twoPi);
+  p.twoPiLo = static_cast<float>(twoPi - double(p.twoPiHi));
+  // the decode attention's rules, from the same settings as attention_rope_kv_opt (kernels/gpu/f16_gpu.cpp)
+  p.trMinKeys = uint32_t(std::strtoul(rt::kernelSetting(pc, "f16.attn_decode_tr", "0").c_str(), nullptr, 10));
+  if (rt::kernelSetting(pc, "f16.attn_decode_nsg", "8") != "8" || rt::kernelSetting(pc, "f16.attn_decode_full_gqa", "1") == "0" ||
+      rt::kernelSetting(pc, "f16.attn_decode_short_keys", "0") != "0" || rt::kernelSetting(pc, "f16.attn_decode_un", "4") != "4")
+    return Status::error("llama3_1b megakernel: v0 implements the decode attention at nsg 8, full GQA, UN 4, no short-key "
+                         "path (the iPhone settings)");
+  auto rule = rt::parseTuneRule(rt::kernelSetting(pc, "f16.attn_keys_per_split", "0"));
+  if (!rule) return rule.status();
+  if (rule->steps.size() > 3) return Status::error("llama3_1b megakernel: f16.attn_keys_per_split has > 4 steps");
+  for (const auto& [bound, choice] : rule->steps) {
+    p.kpsMax[p.kpsSteps] = static_cast<uint32_t>(bound);
+    p.kpsVal[p.kpsSteps++] = uint32_t(std::strtoul(choice.c_str(), nullptr, 10));
+  }
+  p.kpsVal[p.kpsSteps++] = uint32_t(std::strtoul((rule->constant() ? rule->pick(0) : rule->otherwise).c_str(), nullptr, 10));
+  rt::GpuContext& g = *pc.gpu;
+  MTL::Buffer* sync = newZeroedBuffer(g, 64);
+  MTL::Buffer* scratch = newZeroedBuffer(g, kScratchHalves * 2);
+  MTL::Buffer* part = newZeroedBuffer(g, kPartFloats * 4);
+  if (!sync || !scratch || !part) return Status::error("llama3_1b megakernel: scratch allocation failed");
+  *state = new State{pc.gpu, *pp, sync, scratch, part, p};
+  return Status::ok();
+}
+Status prepareStep(rt::PrepareCtx& pc, const Op& op, void** state) { return prepare(pc, op, state, false); }
+Status prepareDebug(rt::PrepareCtx& pc, const Op& op, void** state) { return prepare(pc, op, state, true); }
+
+void destroy(void* s) {
+  auto* st = static_cast<State*>(s);
+  releaseBuffer(st->gpu, st->sync);
+  releaseBuffer(st->gpu, st->scratch);
+  releaseBuffer(st->gpu, st->part);
+  delete st;
+}
+
+uint64_t addrOf(const rt::KernelArgs& a, uint32_t i) {
+  return static_cast<MTL::Buffer*>(a.bufs[i].mtlBuffer)->gpuAddress() + a.bufs[i].offset;
+}
+
+// ints: the operands' and the result's dims in order: ids(1), pos(1), kv(16, 2, P, 512), embed(V, D), ...
+void run(rt::ExecCtx& ctx, const rt::KernelArgs& a) {
+  const auto* st = static_cast<const State*>(a.state);
+  if (a.numPtrs != kOperands + 1) {
+    ctx.error = "llama3_1b megakernel: wrong operand count";
+    return;
+  }
+  Params p = st->p;
+  p.cap = static_cast<uint32_t>(a.ints[4]);    // kv dims at ints[2..5]: 16, 2, P, 512
+  p.vocab = static_cast<uint32_t>(a.ints[6]);  // embed (V, D)
+  std::vector<uint64_t> addr(kAddrSlots, 0);
+  addr[0] = addrOf(a, 0);  // ids
+  addr[1] = addrOf(a, 1);  // pos
+  addr[2] = addrOf(a, 2);  // kv
+  addr[3] = addrOf(a, 3);  // embed
+  addr[4] = addrOf(a, 4);  // inv_freq
+  addr[5] = addrOf(a, 5);  // norm_g
+  addr[6] = addrOf(a, kOperands);  // out
+  for (uint32_t i = 0; i < kLayers * kPerLayer; ++i) addr[8 + i] = addrOf(a, kFixed + i);
+  rt::GpuContext& g = *ctx.gpu;
+  g.beginDispatch();
+  g.bindParams(0, addr.data(), addr.size() * sizeof(uint64_t));
+  g.bind(1, st->sync, 0);
+  g.bind(2, st->scratch, 0);
+  g.bind(3, st->part, 0);
+  g.bindParams(4, &p, sizeof p);
+  g.dispatchThreadgroups(st->pp.pso, st->pp.groups, 1, 1, st->pp.threads, 1, 1);
+}
+
+[[maybe_unused]] const bool registered = [] {
+  rt::registerKernel({"llama3_1b_layers_mk_gpu", rt::Device::Gpu, prepareStep, run, destroy});
+  rt::registerKernel({"llama3_1b_layers_mk_debug_gpu", rt::Device::Gpu, prepareDebug, run, destroy});
+  return true;
+}();
+
+}  // namespace
+}  // namespace lk::mk

@@ -38,3 +38,19 @@ per token (docs/megakernels/llama3-1b-iphone-plan.md section 1). Docs: docs/mega
   not exist on the A20: the A20's dependent dispatch chain is already at ~96 % of DRAM spec.
 - Also: results.html's C=1536 22.04 ms is not reproduced (20.53 today, same KV capacity) -> megakernel vs graph only
   interleaved in one session.
+
+## 2026-12-13 · K3 task bodies + validator · done
+- Research: an agent read the public megakernels' task bodies and validators (Hazy low-latency Llama, the Metal ones,
+  AutoMegaKernel's validate(), MPK's checks). Findings used: per-unit fixed-order reductions (Hazy's down-projection
+  residual uses atomics, so it is not deterministic; ours never does), the all-join + read-after-write rules, and the
+  gap nobody covers: exactly-once output coverage. The Apple-focused projects chose separate dispatches after measuring
+  in-kernel barriers no cheaper than dispatch boundaries, which matches K2.
+- Built: a unit = one 256-thread threadgroup of the graph kernel it replaces (rmsi GEMV ks8x1, the fused hd64 decode
+  attention with TR / splits, combine, ks8x1 GEMV + residual, embedding row, final rmsnorm); bodies copied under the
+  same `fp math_mode(safe)` / `contract(off)` pragmas; the attention schedule (splits, TR) computed from pos on the GPU
+  with the graph's rule constants; activations through `coherent(device)` pointers. Debug op stops after any phase and
+  dumps the scratch.
+- Result: bit for bit with the graph at every context on the first build (Mac 1 group, iPhone persistent grid); a
+  sanity check confirmed the data is real (outputs non-zero, context-dependent where they should be).
+- Decision: v0 keeps the certified head as the graph's op after the megakernel (its remaining loss is ~0.14 ms; moving
+  it inside is lever 6).
