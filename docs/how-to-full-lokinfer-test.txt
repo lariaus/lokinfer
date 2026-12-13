@@ -14,7 +14,6 @@ If any of them fail, fix them until they all pass.
 These are more special / longer E2E test that full pipeline of specific models. They run much longer and may require other parts than lokinfer:
 
 - Kokoro TTS E2E sentences automatic + manual (human) compare the audio output files are similar (see the doc docs/kokoro-e2e-test.md for details).
-- Qwen-ASR STT E2E sentences automatic + manual (human) compare the text output transcripts are similar (see the doc docs/qwen-asr-e2e-test.md for details).
 
 P.S: Don't forget to update the list as new models are added (only for the key ones).
 
@@ -29,6 +28,9 @@ Here are the important models:
 - Llama-3.2-1B-Instruct (f16) forward pass iphone GPU
 
 P.S: Don't forget to update the list as new models are added (only for the important ones).
+
+Before benchmarking, run the full forward pass correctness tests of these models (e.g. tests/models/test_kokoro.py, test_qwen3_asr.py, test_llama3.py, etc)
+They must all pass first.
 
 Run all out stale / out of date entries in model results (http://127.0.0.1:8766/results.html)
 This includes only the "lokinfer" entries, all devices, that need to be rerun again.
@@ -56,8 +58,13 @@ Small noise tolerance can be accepted (~1% max), but only after multiple runs to
 Here are the important models:
 - Llama-3.1-8B-Instruct f16 — Mac GPU
 - Llama-3.2-1B-Instruct f16 — iPhone GPU
+- Qwen3-ASR-1.7B f16 — Mac GPU
+- Qwen3-ASR-1.7B f16 — iPhone GPU
 
 P.S: Don't forget to update the list as new models are added (only for the important ones).
+
+Before benchmarking, for every model run all of its E2E correctness tests on both the Mac and the iPhone, including the long ones (see how-to-port-transformer-model.txt).
+They must all pass first.
 
 Run all out stale / out of date entries in E2E Text LLM Results results (http://127.0.0.1:8766/e2e.html)
 This includes only the "lokinfer" entries, all devices, that need to be rerun again.
