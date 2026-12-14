@@ -101,6 +101,13 @@ Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimiza
   at long contexts (K6 v14), then re-record E2E)
   "Llama-3.2-1B-Instruct f16 MegaKernel" recorded (version v0)
   - Search online first: Hazy generate.py / bench_engines.py timing, MPK CI token gate, Forge slope timing
+- [x] K6 v14 attention key splits at long contexts (E2E prompt-xl x0.996 loser, hot phone): race mk.attn_splits
+  3 / 5 / 7 / 0 (graph rule, 16 at 8320) at C = 4096 / 8320, hot phone, ab_mk_iphone; a winner becomes a
+  per-context rule (3 kept where faster)
+  (2026-12-14: dropped: 3 / 5 / 7 / 16 splits within +-0.001 at 4096 / 8320 on a hot phone; step A/B x1.004 at 8320,
+  the E2E x0.996 not reproduced; recorded loser stands)
+  - Search online first: Flash-Decoding (CRFM), PersistentKV split-count occupancy, RoCoKV / vLLM split planning,
+    FA3 low-head-count decode split heuristic
 - [ ] K6+ optimization versions (split barrier, fine-grained counters, stream shape, DRAM-idle windows, context
   buckets, head in-kernel, option-D control), each: research -> change -> pyramid -> record -> diary
   - Search online first (per lever): Hazy "no bubbles" weight prefetch, Zoo split barrier, Cohere waves, mpk-apple lane

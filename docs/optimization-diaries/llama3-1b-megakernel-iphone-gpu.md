@@ -783,3 +783,17 @@ staged rows, inlining is not what costs (v6's always_inline penalty was specific
   Hypothesis: at C ~ 8.2-8.3k the megakernel's 3 key splits (24 units on 14 groups) vs the graph's 17 splits; at
   lower clocks the less parallel attention stretches more. -> Level 3 loser: back to the kernel (attention splits at
   long contexts), race including a hot phone.
+
+## 2026-12-14 · K6 v14: attention key splits at long contexts (for the E2E prompt-xl loser) · dropped
+- Race (ab_mk_iphone, hot phone: `serious` throughout, 3 rounds, megakernel vs the per-op graph per arm), x:
+  | mk.attn_splits | C = 4096 | C = 8320 |
+  |---|---|---|
+  | 3 (default) | 1.018 (spread 0.30: a throttle burst) | 1.004 (spread 0.003) |
+  | 5 | 1.005 | 0.999 (spread 0.30: a burst) |
+  | 7 | 1.005 | 1.005 |
+  | 0 (graph rule, 16 at 8320) | 1.004 | ~0.998 |
+- No split count gains on the clean cells (+-0.001), as the attention bound predicted (KV streamed at the probe
+  ceiling). Dropped; 3 stays. The step A/B on a hot phone does not reproduce the E2E prompt-xl x0.996 (x1.004 here):
+  E2E round 1 tied (22.04 vs 22.05), round 2's loss (27.08 vs 26.85) came from a +-5 ms throttled round. Not
+  re-recorded (identical code); the cell stays a recorded loser until a long-context change lands.
+- Raw: perf/megakernels/k6-v14-splits-iphone-2026-12-14.jsonl.

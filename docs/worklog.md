@@ -2454,3 +2454,4 @@ Night (phone back, autonomous):
 - 2026-12-14 05:40-05:55 CET K5 E2E record #4 stopped unrecorded (heat-soaked phone: megakernel block 23.8-27.9 ms TPOT); run.py: timed_run / prepare extracted, paired A/B block for lokinfer + megakernel on the iPhone (both pipelines loaded, order alternating); paired smoke running
 - 2026-12-14 06:13 CET K5 E2E record #5 (paired) running; host refusals after capped waits root-caused (timeout's group SIGTERM reached the devicectl console session: 'App terminated due to signal 15'), wait deadline 240 s
 - 2026-12-14 06:13-06:31 CET K5 E2E record #5 (paired) recorded: 12 rows, ids equal in all 36 megakernel runs; megakernel x1.003-1.074 on 5 scenarios, prompt-xl x0.996 (loser, hot round); next K6 v14 attention splits at long contexts
+- 2026-12-14 06:32-06:36 CET K6 v14 attention splits race (3/5/7/16 at 4096/8320, hot phone): no gain, dropped; step A/B x1.004 at 8320 (E2E prompt-xl x0.996 not reproduced)

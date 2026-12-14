@@ -35,6 +35,10 @@
      "title": "K5 E2E recorded 5/6; prompt-xl x0.996 loser"
     },
     {
+     "status": "done",
+     "title": "K6 v14 attn splits: dropped (no gain)"
+    },
+    {
      "status": "doing",
      "title": "K6+ optimization versions"
     },
@@ -105,8 +109,8 @@
    "phases": [
     "K"
    ],
-   "done": 21,
-   "total": 23
+   "done": 22,
+   "total": 24
   }
  ]
 }
