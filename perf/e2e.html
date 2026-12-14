@@ -128,6 +128,7 @@
   Updates appear automatically. Click a model's name to collapse / expand it (remembered per browser). Method:
   <code>docs/how-to-port-transformer-model-details.md</code> "E2E Text Models results Dashboard".
 </footer>
+<script src="results-common.js"></script>
 <script>
 if (typeof Chart !== "undefined" && typeof ChartDataLabels !== "undefined") Chart.register(ChartDataLabels);
 const isLk = impl => impl.startsWith("lokinfer");
@@ -357,7 +358,8 @@ function render(db) {
   const multiSection = ix.sections.length > 1;
   const sectionOrder = [...new Set(models.flatMap(m => info[m].sections))];
   for (const section of sectionOrder) {
-    const inSec = models.filter(m => info[m].sections.includes(section));
+    const inSec = modelsByLastUpdate(models.filter(m => info[m].sections.includes(section)),
+                                     rows.filter(e => e.section === section));
     if (!inSec.length) continue;
     if (multiSection) {
       const h = document.createElement("h2");

@@ -111,6 +111,7 @@
   forward pass, lower is better. ⚠ = measured in Low Power Mode or on battery. Dashed markers = targets.
   Updates appear automatically. Click a model's name to collapse / expand it (remembered per browser). See <code>docs/perf-dashboard.md</code>.
 </footer>
+<script src="results-common.js"></script>
 <script>
 Chart.register(ChartDataLabels);
 const isLk = impl => impl.startsWith("lokinfer");
@@ -239,7 +240,8 @@ function render(db) {
   const multiSection = ix.sections.length > 1;
   const sectionOrder = [...new Set(models.flatMap(m => info[m].sections))];
   for (const section of sectionOrder) {
-    const inSec = models.filter(m => info[m].sections.includes(section));
+    const inSec = modelsByLastUpdate(models.filter(m => info[m].sections.includes(section)),
+                                     entries.filter(e => e.section === section));
     if (!inSec.length) continue;
     if (multiSection) {
       const h = document.createElement("h2");

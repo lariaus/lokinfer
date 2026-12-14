@@ -17,6 +17,7 @@ color. Artificial targets are drawn as a dashed grey marker over the group.
 
 | `perf/e2e-results.json` | E2E text-LLM results (schema `lokinfer.e2e.results/1`), written by `bench/e2e/run.py --record` / `bench/e2e/iphone_baselines.py --record`; raw per-run records in `perf/e2e-raw/` |
 | `perf/e2e.html` | E2E Text LLM Results page: the same viewer as `results.html` |
+| `perf/results-common.js` | code shared by both result pages (loaded before each page's own script): model blocks ordered by last update (newest `measured_at` on any device first) |
 
 **Done means the recorded results meet the goal on every card.** A phase or perf item is complete only when the recorded result pages (perf/e2e.html, perf/results.html) show the goal met on every cell (for a "beat the references" goal: lokinfer #1 on every scenario / case, by a clear margin). Before marking anything done, open the page, quote its #1 counts and compare them with the goal. Side measurements, roofline or "hardware limit" arguments and "no levers left" never substitute; if blocked, say so and ask. (2026-11-30: the Llama 3 E2E phase was closed while perf/e2e.html showed the Mac card at 2 / 6, and had to be reopened.)
 
@@ -43,8 +44,8 @@ Both result pages, `perf/results.html` (model results) and `perf/e2e.html` (E2E 
 - **Viewer:** plain HTML + JS, no build step, fetches the JSON, renders everything in the page, polls the JSON and
   reloads itself when its own HTML changes.
 - **Consistency:** the two pages are as close as possible in structure, implementation and logic, reusing as much code
-  as possible (copy `results.html`'s functions and generalise them over the metric, rather than re-implementing
-  lookalikes). Same skeleton and section order (header with measurement count and last update, totals line "lokinfer
+  as possible: a feature that applies to both pages goes into `perf/results-common.js` (user, 2026-12-14), and code
+  touched by such a feature moves there too, rather than being copied into each page. Same skeleton and section order (header with measurement count and last update, totals line "lokinfer
   #1 in N / M ... (all models)" with per-device counts, log-scale toggle, colour legend, collapsible model headers with
   their own #1 count), same card layout (title + last updated, "Overall" line(s), description, the chart(s) full width,
   then the per-case verdict lines "best lokinfer (...) k× faster than the best baseline (...)" below the charts), same
