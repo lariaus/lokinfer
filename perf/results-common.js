@@ -75,7 +75,7 @@ function scrollToRoute(route) {
 // all) and the date of its newest measurement (italic). rows: [{ model, devices: [device, ...], wins: { won, total }, date: "YYYY-MM-DD" }].
 function modelIndexHTML(rows) {
   const e = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  return rows.map(r => `<div>${e(r.model)}: ` +
+  return rows.map(r => `<div><span class="mi-m">${e(r.model)}</span> ` +
     [...r.devices.map(d => `<a href="${routeHref(r.model, d)}">${e(d)}</a>`),
      ...(r.wins && r.wins.total ? [`<b class="${r.wins.won === r.wins.total ? "all" : "lost"}">${r.wins.won} / ${r.wins.total}</b>`] : []),
      ...(r.date ? [`<i>${r.date}</i>`] : [])].join(" · ") +
@@ -85,11 +85,21 @@ function modelIndexHTML(rows) {
 const newestDate = (rows, model) =>
   rows.reduce((m, r) => (r.model === model && r.measured_at > m ? r.measured_at : m), "").slice(0, 10);
 document.head.insertAdjacentHTML("beforeend", `<style>
-  .mindex { margin: 0 24px 10px; font-size: 12.5px; }
-  .mindex a { color: var(--link, inherit); }
+  /* a card like the result cards (user, 2026-12-14: "a bit more stylish, a bit more modern") */
+  .mindex { margin: 0 24px 14px; width: fit-content; max-width: calc(100% - 48px); background: var(--card);
+            border: 1px solid var(--border); border-radius: 12px; padding: 6px 16px; font-size: 13.5px;
+            box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+  .mindex > div { padding: 5px 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+  .mindex > div + div { border-top: 1px solid var(--border); }
+  .mindex .mi-m { font-weight: 600; min-width: 270px; }
+  .mindex a { color: var(--text); text-decoration: underline; text-decoration-color: var(--border);
+              text-decoration-thickness: 2px; text-underline-offset: 4px; }
+  .mindex a:hover { text-decoration-color: currentColor; }
   /* won / total: green = #1 everywhere, red = loses somewhere (the totals line's rule); date in italic */
   .mindex b { font-weight: 600; } .mindex b.all { color: var(--good); } .mindex b.lost { color: var(--bad); }
-  @media (max-width: 640px) { .mindex { margin-left: 16px; margin-right: 16px; } }
+  .mindex i { color: var(--muted); }
+  @media (max-width: 640px) { .mindex { margin-left: 16px; margin-right: 16px; max-width: calc(100% - 32px); }
+                              .mindex .mi-m { min-width: 0; } }
 </style>`);
 // A device route opens its model's section if it was collapsed (uses the page's view state and save()).
 function openRoute(route) {

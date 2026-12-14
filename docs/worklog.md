@@ -2474,3 +2474,4 @@ Night (phone back, autonomous):
 - 2026-12-14 10:45 CET result pages: model index simplified again (user: no table, no colours): one line of plain links per model under the legend.
 - 2026-12-14 10:55 CET result pages: model index line = model (no link): device links · won / total · newest measurement date.
 - 2026-12-14 11:00 CET result pages: model index count coloured (green all / red not all), date in italic.
+- 2026-12-14 11:10 CET result pages: model index styled as a card (bold model names, row dividers, soft-underlined device links, muted italic dates).
