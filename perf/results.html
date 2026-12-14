@@ -93,6 +93,7 @@
   <span class="sub-t" id="updated">loading…</span>
 </header>
 <div class="totals" id="totals"></div>
+<nav class="mindex" id="modelindex"></nav>
 <div class="legend">
   <span><i style="background:#16a34a"></i>lokinfer best</span>
   <span><i style="background:#2563eb"></i>within 10 % of the best</span>
@@ -153,7 +154,7 @@ const ST_LABEL = { best: "lokinfer best", near: "within 10 % of the best", slow:
 const state = { hidden: {}, collapsed: {} };  // collapsed[model] = true after a click on its name
 let lastText = "";
 let charts = [];
-let pendingScroll = null;  // model to scroll to after the next render (hash route / menu click)
+let pendingScroll = null;  // route ({ model, device }) to scroll to after the next render (results-common.js)
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -164,15 +165,7 @@ function setOn(model, device, on) {
   if (on) delete h[device]; else h[device] = true;
   if (!Object.keys(h).length) delete state.hidden[model];
 }
-const blockId = model => "m-" + encodeURIComponent(model);
 
-// URL hash: "#/" (top) or "#/model/<encoded name>" (scroll to that model's block).
-function routeModel() {
-  const m = (typeof location !== "undefined" && location.hash || "").match(/^#\/model\/(.+)$/);
-  if (!m) return null;
-  try { return decodeURIComponent(m[1]); } catch (e) { return null; }
-}
-const hashFor = model => model == null ? "#/" : "#/model/" + encodeURIComponent(model);
 
 // Everything the menu and the page need, derived from results.json: models (meta order, then first appearance),
 // devices (meta order + any extra), and per (model, device) the entries and lokinfer's status.
@@ -212,6 +205,7 @@ function render(db) {
   charts = [];
   const main = document.getElementById("main");
   main.innerHTML = "";
+  document.getElementById("modelindex").innerHTML = "";
   const ix = lastIx = index(db);
   const { entries, devices, models, info } = ix;
   const latest = entries.reduce((m, e) => (e.measured_at > m ? e.measured_at : m), "");
@@ -229,6 +223,7 @@ function render(db) {
   }
   const multiSection = ix.sections.length > 1;
   const sectionOrder = [...new Set(models.flatMap(m => info[m].sections))];
+  const indexRows = [];  // the model index at the top (results-common.js), in the page's order
   for (const section of sectionOrder) {
     const inSec = modelsByLastUpdate(models.filter(m => info[m].sections.includes(section)),
                                      entries.filter(e => e.section === section));
@@ -249,6 +244,7 @@ function render(db) {
       const h = document.createElement("div");
       h.className = "model-h";
       const agg = on.length ? worst(on.map(d => mi.versions[d].st)) : "missing";
+      indexRows.push({ model, st: agg, devices: on.map(d => ({ device: d, st: mi.versions[d].st })) });
       h.innerHTML = `<button class="mname" data-model="${esc(model)}" aria-expanded="${!collapsed}" ` +
                     `title="Click to collapse / expand">` +
                     `<span class="caret">▾</span><span class="dot st-${agg}"></span>${esc(model)}</button>` +
@@ -269,11 +265,10 @@ function render(db) {
       main.appendChild(block);
     }
   }
-  if (pendingScroll != null) {
-    const target = document.getElementById(blockId(pendingScroll));
-    pendingScroll = null;
-    if (target && target.scrollIntoView) target.scrollIntoView({ block: "start" });
-  }
+  document.getElementById("modelindex").innerHTML = modelIndexHTML(indexRows);
+  const route = pendingScroll;
+  pendingScroll = null;
+  scrollToRoute(route);
 }
 
 // A model listed in the metadata with no measurement on any device yet: one empty card with the "missing" (red) border.
@@ -319,6 +314,7 @@ function lastUpdated(model, device) {
 function card(model, device, group, mmeta) {
   const el = document.createElement("div");
   el.className = "card";
+  el.id = cardId(model, device);
   const { cases, impls, unit, at, st } = analyze(group, mmeta);
   el.classList.add("st-" + st);
   el.innerHTML = `<h3>${esc(model)} — ${esc(device)}${lastUpdated(model, device)}</h3>${overall(cases, impls, at)}<div class="desc">${mmeta.description || ""}</div>
@@ -490,7 +486,7 @@ async function poll() {
         const first = !lastText;
         lastText = text;
         lastDb = db;
-        if (first) pendingScroll = routeModel();  // a linked / reloaded #/model/... lands on that model
+        if (first) pendingScroll = openRoute(routeModel());  // a linked / reloaded #/model/... lands on that model
         render(lastDb);
       }
     } else {
@@ -512,7 +508,7 @@ mainEl.addEventListener("click", ev => {
   save();
   render(lastDb);
 });
-addEventListener("hashchange", () => { pendingScroll = routeModel(); render(lastDb); });
+addEventListener("hashchange", () => { pendingScroll = openRoute(routeModel()); render(lastDb); });
 poll();
 // Poll only while the tab is visible (a hidden dashboard re-parsing results every 3 s loads the benchmark machine;
 // 2026-12-01), and refresh at once when it becomes visible again.

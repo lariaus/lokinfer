@@ -49,3 +49,46 @@ function status(cases, impls, at) {
   if (!sts.length) return cases.every(c => fastest(c, isLk)) ? "best" : "missing";
   return worst(sts);
 }
+
+// Routes: "#/model/<model>" scrolls to the model's section, "#/model/<model>/<device>" to that device's card (and
+// expands the section if it was collapsed). A route is { model, device } (device null for the section).
+const blockId = model => "m-" + encodeURIComponent(model);
+const cardId = (model, device) => "c-" + encodeURIComponent(model) + "-" + encodeURIComponent(device);
+function routeModel() {
+  const m = (typeof location !== "undefined" && location.hash || "").match(/^#\/model\/([^/]+)(?:\/([^/]+))?$/);
+  if (!m) return null;
+  try { return { model: decodeURIComponent(m[1]), device: m[2] ? decodeURIComponent(m[2]) : null }; }
+  catch (e) { return null; }
+}
+const routeHref = (model, device) =>
+  "#/model/" + encodeURIComponent(model) + (device ? "/" + encodeURIComponent(device) : "");
+function scrollToRoute(route) {
+  if (!route) return;
+  const target = (route.device && document.getElementById(cardId(route.model, route.device))) ||
+                 document.getElementById(blockId(route.model));
+  if (target && target.scrollIntoView) target.scrollIntoView({ block: "start" });
+}
+
+// Model index at the top of both result pages (user, 2026-12-14): one line per model, in the page's order, with one
+// link per device version that exists, each with its card's status dot. rows: [{ model, st, devices: [{ device, st }] }]
+function modelIndexHTML(rows) {
+  const e = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  return rows.map(r => `<div class="mi-row"><a class="mi-model" href="${routeHref(r.model)}">` +
+    `<span class="dot st-${r.st}"></span>${e(r.model)}</a>` +
+    r.devices.map(d => `<a class="mi-dev" href="${routeHref(r.model, d.device)}"><span class="dot st-${d.st}"></span>` +
+                       `${e(d.device)}</a>`).join("") + `</div>`).join("");
+}
+document.head.insertAdjacentHTML("beforeend", `<style>
+  .mindex { margin: 2px 24px 12px; display: grid; gap: 2px; font-size: 13px; }
+  .mindex .mi-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+  .mindex a { color: var(--text); text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+  .mindex a:hover { text-decoration: underline; }
+  .mindex .mi-model { font-weight: 600; min-width: 290px; }
+  .mindex .mi-dev { color: var(--muted); }
+  @media (max-width: 640px) { .mindex { margin-left: 16px; margin-right: 16px; } .mindex .mi-model { min-width: 0; } }
+</style>`);
+// A device route opens its model's section if it was collapsed (uses the page's view state and save()).
+function openRoute(route) {
+  if (route && route.device && state.collapsed[route.model]) { delete state.collapsed[route.model]; save(); }
+  return route;
+}

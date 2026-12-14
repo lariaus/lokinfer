@@ -81,11 +81,16 @@ system.
 
 ## Navigation
 
+**Model index** (both pages, user 2026-12-14): under the totals line, one line per model in the page's order, then one
+link per device version that exists (Mac CPU, Mac GPU, iPhone CPU, iPhone GPU), each with its card's status dot. The
+model name jumps to its section, a device to that card (`#/model/<name>/<device>`, which also expands a collapsed
+section). Built by `modelIndexHTML` in `perf/results-common.js`.
+
 One section per model, the most recently updated first (newest `measured_at` on any device; user, 2026-12-14), each
 with its title and one card per device that has measurements (Mac CPU, Mac GPU, iPhone CPU, iPhone GPU; devices without
 data are not shown, user 2026-12-14; a model with no data at all shows one red "No data yet" card). **Click a model's title to
 collapse / expand its section**; the choice is remembered per browser. The dot next to the title is the worst status
-of its cards. Cards sit two per row; a model with more than 8 cases (Kokoro: 16) gets one full-width card per row (user, 2026-11-01). `#/model/<name>` in the URL scrolls to that model.
+of its cards. Cards sit two per row; a model with more than 8 cases (Kokoro: 16) gets one full-width card per row (user, 2026-11-01). `#/model/<name>` in the URL scrolls to that model, `#/model/<name>/<device>` to that card.
 
 ## Recording from a bench
 
