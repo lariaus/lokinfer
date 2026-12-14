@@ -129,3 +129,7 @@ Cons:
   C = 128: layer bytes at 111.6 GB/s + the head's 206 MB + 0.28 ms fixed). On a phone whose graph already streams at
   the floor, a megakernel buys ~1 %, not the 20-45 % of datacenter GPUs; what is left are barrier drains (0.14 ms)
   and the per-token host turnaround (E2E).
+- Final (K7, 2026-12-14) **[lk]**: the phone's DRAM delivers at most ~113 GB/s to any mix of readers (CPU + GPU
+  together, 98 % of the 115.2 GB/s spec); the megakernel's loads stream at 111. The fastest possible 1B f16 decode
+  is x1.04 (measured ceiling) to x1.06 (paper spec) faster than today: [theoretical-limits.md](theoretical-limits.md).
+  The "~126 GB/s" above counted bytes the certified head never reads.

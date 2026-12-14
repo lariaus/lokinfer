@@ -1,0 +1,123 @@
+{
+ "_comment": "Finished phase K (iPhone Llama-3.2-1B f16 decode megakernel), archived off the dashboard 2026-12-14 (user: complete; stopped at the DRAM limit, docs/megakernels/theoretical-limits.md).",
+ "items": [
+  {
+   "status": "done",
+   "phase": "K",
+   "title": "iPhone 1B f16 decode megakernel",
+   "eta_hours": 0,
+   "research": "Hazy Megakernels, ThunderKittens, MPK, Cohere, Forge / Auto MK, Zoo, mpk-apple, lithos-metal, scratchy, Metal 4.1 persistent",
+   "sub": [
+    {
+     "status": "done",
+     "title": "K0 research + docs + plan"
+    },
+    {
+     "status": "done",
+     "title": "K1 infra: dir, CMake opt, tests cat."
+    },
+    {
+     "status": "done",
+     "title": "K2 A20 microbenchmarks (floor)"
+    },
+    {
+     "status": "done",
+     "title": "K3 task bodies + validator"
+    },
+    {
+     "status": "done",
+     "title": "K4 megakernel v0 correct",
+     "note": "bit for bit on iPhone + Mac; first speed x0.50-0.53 of the graph"
+    },
+    {
+     "status": "done",
+     "title": "K5 E2E recorded 5/6; prompt-xl x0.996 loser"
+    },
+    {
+     "status": "done",
+     "title": "K6 v14 attn splits: dropped (no gain)"
+    },
+    {
+     "status": "done",
+     "title": "K6 v15 attn load double buffer: dropped"
+    },
+    {
+     "status": "done",
+     "title": "K7 BW ceiling 112 GB/s; spec study x1.2-1.4"
+    },
+    {
+     "status": "done",
+     "title": "K6+ optimization versions"
+    },
+    {
+     "status": "done",
+     "title": "K6 v1 grid + threadgroup shape (groups, 1024-thread groups, layers/dispatch)",
+     "note": "x0.94-0.97 of the graph (was x0.50); GEMVs at the bandwidth floor"
+    },
+    {
+     "status": "done",
+     "title": "K6 v2 attention (1.3 vs 0.74 ms) + fewer grid syncs (0.6 vs 0.25 ms)",
+     "note": "recorded x0.976/0.983/0.981, committed 7b73cfd"
+    },
+    {
+     "status": "done",
+     "title": "K6 v3 weight prefetch across barriers, fine-grained counters",
+     "note": "x0.985/0.989/0.986 committed a91b1e9"
+    },
+    {
+     "status": "done",
+     "title": "K6 v4 lean GEMV rows (probe layout)",
+     "note": "dropped: lean/direct-x/G=7 lost"
+    },
+    {
+     "status": "done",
+     "title": "K6 v5 feature-ladder probe (find 0.3 ms)",
+     "note": "staging costs; in-place K2 layout -0.4 ms/8 layers"
+    },
+    {
+     "status": "done",
+     "title": "K6 v6 in-place K2-layout GEMVs",
+     "note": "dropped: 18.41 vs exact 18.20 (normed)"
+    },
+    {
+     "status": "done",
+     "title": "K6 v7 gap found: barrier 5.6 vs 2.6 us"
+    },
+    {
+     "status": "done",
+     "title": "K6 v8 data-as-sync: neutral, dropped"
+    },
+    {
+     "status": "done",
+     "title": "K6 v9 row placement / dispatch len: dropped"
+    },
+    {
+     "status": "done",
+     "title": "K6 v10 coherent-store penalty: x0.997-1.001"
+    },
+    {
+     "status": "done",
+     "title": "K6 v11 norm folded into head: neutral"
+    },
+    {
+     "status": "done",
+     "title": "K6 v12 head in kernel: x1.002 / 1.007 / 1.002"
+    },
+    {
+     "status": "done",
+     "title": "K6 v13 head preload: neutral, dropped"
+    }
+   ]
+  }
+ ],
+ "progress": [
+  {
+   "label": "iPhone 1B megakernel (K)",
+   "phases": [
+    "K"
+   ],
+   "done": 26,
+   "total": 26
+  }
+ ]
+}

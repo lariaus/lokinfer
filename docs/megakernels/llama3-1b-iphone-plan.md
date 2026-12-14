@@ -166,6 +166,10 @@ and the reference goldens (near-tie rule); 8. long free run (1,000+ tokens) + so
 | K3 | done 2026-12-13 | bodies.h + mk_llama3_1b.{metal,cpp} (v0 phase program incl. the debug stop), schedule model + validator; tests: 5 contexts x every task bit for bit vs the graph + a 2-layer full step (Mac 1 group, iPhone persistent grid), 30 validator tests incl. 8 fault injections |
 | K4 | done 2026-12-13 | see "K4 results" below: levels 5-7 bit for bit on the iPhone + Mac; first speed x0.50-0.53 of the graph (correct, not yet fast); E2E (K5) moved after the optimization versions (never record E2E behind a losing forward pass) |
 | K6 v1 | done 2026-12-13 | one layer per dispatch, residual ping-pong + staged in threadgroup memory (a coherent load per GEMV row cost ~10 us): x0.94-0.97 of the graph, every GEMV phase at the bandwidth floor; left: attention (+0.6 ms) and grid syncs (+0.35 ms). Diary 2026-12-13 K6 v1 |
+| K6 v2-v15 | done 2026-12-13/14 | split barrier, preload touches, plain-pointer stores, one dispatch per step, certified head inside (v12 kept); attention splits / double buffer dropped. Diary |
+| K5 | done 2026-12-14 | forward pass recorded (results.html, 9 contexts x1.001-1.009); E2E recorded paired A/B (e2e.html, 12 rows, ids equal): x1.003-1.074 on 5 scenarios, prompt-xl x0.996 |
+| K7 | done 2026-12-14 | DRAM ceiling: 112.0 GB/s best pattern, 113.3 with CPU + GPU together; theoretical TPOT bound x1.04-1.06 ([theoretical-limits.md](theoretical-limits.md)) |
+| **phase K** | **complete 2026-12-14 (user)** | stopped at the hardware limit: at most x1.04-1.06 left (DRAM-bound), "not worth it" vs the hoped-for NVIDIA-class 20-60 %; see [theoretical-limits.md](theoretical-limits.md) "Why phase K stopped here" |
 
 ### K4 results (2026-12-13)
 

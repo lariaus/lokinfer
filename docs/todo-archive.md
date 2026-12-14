@@ -3355,3 +3355,233 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
     plan status S10-S13, models/qwen3-asr.md level table, speech-to-text.md perf section, details doc 'Level 3 on the
     phone', guide-details tips, worklog, time-accounting
   - [x] english-practice switch notes (library + app): docs/speech-to-text.md 'Switching an app to lokinfer's speech to text'
+
+## iPhone Llama-3.2-1B f16 decode megakernel (K) (user, 2026-12-13; method docs/megakernels/how-to-optimize-megakernels-experimental.txt + how-to-port-transformer-model.txt + implementation-instructions.txt) — COMPLETE, user-approved 2026-12-14 (archived)
+
+Goal (user): "implement Llama-3.2-1B-Instruct f16 MegaKernel for iPhone only ... optimize the hell out of the model";
+beat the best lokinfer version (recorded iPhone 1B TPOT 19.65-22.05 ms, 6 scenarios), aiming at the estimated
+theoretical limit. **COMPLETE 2026-12-14 (user: "happy with the results ... mark the experiment as complete")**; stopped because
+the step is at the hardware (DRAM) limit: at most x1.04-1.06 left, not worth it vs the hoped-for NVIDIA-class 20-60 %
+(docs/megakernels/theoretical-limits.md):
+forward pass x1.001-1.009 vs the per-op graph at 9 contexts, E2E x0.996-1.074 (5 / 6 scenarios ahead), decode step
+within x1.04 of the measured DRAM ceiling (113.3 GB/s). Experimental: own directory + library (not built by default), own "megakernels" test category (not
+run by default), new result entries ("Llama-3.2-1B-Instruct f16 MegaKernel", decode only) on results.html and e2e.html.
+Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimization docs apply strongly (user). Knowledge docs in docs/megakernels/. Never mention the private project the user named
+(see memory); public sources only in docs.
+
+- [x] K0 research + knowledge docs + plan (implementation-instructions steps 1-3) — done 2026-12-13
+  - Search online first: Hazy Research Megakernels (No Bubbles, Llama-1B) source + blog, ThunderKittens, Mirage MPK
+    persistent_kernel source + paper, Cohere megakernel, ForgeMegaKernel, AutoMegaKernel, MegaKernel Zoo, TileRT,
+    mpk-apple, lithos-metal, scratchy #118 / #150, Metal 4.1 persistent kernels / atomic_wait / forward progress
+    (Apple11), A20 Pro bandwidth / SLC; ~/Downloads/megakernels-docs (public-project parts)
+  - [x] research: docs folder (agent, 2,167 lines), upstream source + 15 other repos + Apple GPU facts (agent, 880
+    lines), lokinfer's 1B decode path (84 dependent dispatches; C=128 20.08 ms; ~2.16 GB per step)
+  - [x] docs/megakernels/: README, megakernels-explained.md, prior-art.md (37-row tricks table mapped to Apple),
+    apple-gpus.md, testing-and-benchmarking.md
+  - [x] plan docs/megakernels/llama3-1b-iphone-plan.md (verified vs the code: decode op contract, KV layout, certified
+    head bytes, residency set + GPU addresses, bench / E2E harness entry points)
+- [x] K1 infrastructure: megakernels/ dir + CMake option LOKINFER_BUILD_MEGAKERNELS (OFF) + megakernels.metallib +
+  LokiHost link when ON; pytest marker `megakernels` (--run-megakernels); trivial persistent op end to end (Mac + phone)
+  (done 2026-12-13: smoke op mk_smoke_gpu, 25,600 grid barriers on the phone at G = 21 x 1024, 0 errors; Mac M2 Max
+  has no co-residency -> 1-group fallback; default build unchanged; plan section 8 "K1 results")
+  - Search online first: CMake optional subdirectory / option-gated targets + metallib custom commands, pytest custom
+    marker + addoption skip patterns, Metal persistent pipeline creation (optimizeForPersistentKernel,
+    forwardProgressUsage) in metal-cpp, static-init kernel registration with -force_load on iOS
+- [x] K2 A20 Pro microbenchmarks: stream bandwidth (lane interleave, threads, TGs), dependent vs independent GEMV chain
+  at model shapes, counter barrier / handoff idle + under load vs dispatch boundary, co-resident TGs (register-heavy),
+  staleness stress (coherent(device) / fences), register prefetch before wait -> floor + target in the plan
+  (done 2026-12-13: DRAM ceiling 110-112 GB/s = GEMVs today; barrier ~= dispatch (1.70 vs 1.82 us); persistent chain +0.9 %;
+  prefetch / atomic_wait no gain; lokinfer decode profiled at C=128 / 1536 / 8192 -> realistic target -3..-4 % per row,
+  plan section 8 "K2 results")
+  - Search online first: mpk-apple apple-gpu-probes.md, metal-megakernels m5-measurements.md, saurabhghatnekar probes.metal,
+    arXiv 2610.31479 chain-bandwidth method, philipturner/metal-benchmarks bandwidth, STREAM-on-Metal kernels
+- [x] K3 task bodies + per-task tests + static schedule validator (rms+GEMV slices, attention item + merge, RoPE + KV
+  write, certified head screen / rescore / argmax, embedding row)
+  (done 2026-12-13: bodies copied from the graph kernels under the same fp pragmas; every task bit for bit vs the graph at
+  C = 128 / 1024 / 1536 / 4096 / 8320 + a 2-layer full step, Mac + iPhone; schedule validator + 8 fault injections;
+  v0 keeps the certified head as a graph op after the megakernel)
+  - Search online first: Hazy matvec / attention_partial / rms_lm_head ops, metal-megakernels ops_q4.py / ops_attn.py,
+    AMK validate(), lokinfer's own decode kernels (rms-inline GEMV, attention_rope_kv, cert head)
+- [x] K4 megakernel v0 (phase program, one dispatch per step): pyramid levels 1-7 at every plan context; first speed
+  (done 2026-12-13: levels 5-7 bit for bit on the real weights, iPhone + Mac (token, normed row, KV, poisoned KV,
+  repeats, alternating inputs, golden greedy); first speed x0.50-0.53 of the graph (37.2 / 40.4 / 42.4 vs 19.9 / 20.4 /
+  22.4 ms at C = 128 / 1536 / 8320). Found: iOS kills long persistent dispatches (-> 2 layers per dispatch); graph-style
+  one-row-per-threadgroup units cost ~90 us per row when persistent (-> one simdgroup per row, same bits: 138 -> 2.7 ms
+  per layer); 128 GPRs from the attention body cap the grid at 14 groups. Plan "K4 results".)
+  - Search online first: metal-megakernels barrier + interpreter, saurabhghatnekar chained persistent + certify,
+    Hazy latency scheduler, MPK static_schedule deadlock check
+- [x] K5 E2E (AFTER K6 versions beat the graph: never record E2E behind a losing forward pass): megakernel model folder, greedy E2E on the 6 scenarios + long run + soak; results.html + e2e.html rows
+  (2026-12-14: forward pass recorded on results.html, card "Llama-3.2-1B-Instruct f16 MegaKernel", 9 decode contexts
+  x1.001-1.009 vs the per-op graph; model folder llama-3.2-1b-instruct-mk (export_text.py --megakernel, blobs shared);
+  bench/e2e/run.py engine lokinfer-megakernel (own card, graph = "per-op-graph" reference, ids must equal lokinfer's);
+  chat-short quick check: same 256 ids, TPOT 19.60 vs 19.63; record #1 parked in round 2 on a hung in-process
+  .coredevice.local lookup (remote._resolve now asks devicectl for the tunnel address first); record #2 lost round 2 the same way + a
+  host refusing after the cool-down (run.py now relaunches it); record #3 round 2 throttled (megakernel 25-28 ms):
+  stopped unrecorded; run.py iPhone path now cools before EVERY engine block + stores per-run thermal; smoke OK (chat-short 19.64 vs 19.72, ids equal); record #4 throttled too (megakernel block 23.8-27.9 ms on a
+  heat-soaked phone, graph block 21-22.7): stopped unrecorded; run.py now runs lokinfer + megakernel PAIRED (both
+  pipelines loaded, A/B per request, order alternating): record #5 RECORDED (e2e.html card, 12 rows, ids equal in all
+  36 runs = long run + soak): x1.003 / 1.011 / 1.026 / 1.074 / 0.996 (prompt-xl LOSER) / 1.052; next: attention splits
+  at long contexts (K6 v14), then re-record E2E)
+  "Llama-3.2-1B-Instruct f16 MegaKernel" recorded (version v0)
+  - Search online first: Hazy generate.py / bench_engines.py timing, MPK CI token gate, Forge slope timing
+- [x] K6 v14 attention key splits at long contexts (E2E prompt-xl x0.996 loser, hot phone): race mk.attn_splits
+  3 / 5 / 7 / 0 (graph rule, 16 at 8320) at C = 4096 / 8320, hot phone, ab_mk_iphone; a winner becomes a
+  per-context rule (3 kept where faster)
+  (2026-12-14: dropped: 3 / 5 / 7 / 16 splits within +-0.001 at 4096 / 8320 on a hot phone; step A/B x1.004 at 8320,
+  the E2E x0.996 not reproduced; recorded loser stands)
+  - Search online first: Flash-Decoding (CRFM), PersistentKV split-count occupancy, RoCoKV / vLLM split planning,
+    FA3 low-head-count decode split heuristic
+- [x] K6 v15 attention register double buffer (mk.attn_pf): isolation showed attention streams ~106 GB/s vs the GEMV
+  phases' ~111 (mask 61: 2.70 ms at C = 8320, 0.18 at 128); next 8 keys loaded before the current keys' math
+  (2026-12-14: dropped: x1.002 / 1.002 / 0.998 at 128 / 4096 / 8320 vs the default's ~x1.005 at long contexts)
+  - Search online first: FlashInfer KV layout (NHD vs HND: no fp16 difference), FreeKV, Hazy no-bubbles attention,
+    Cohere ragged attention tail, CUTLASS multistage / FlashDecoding++ double buffering
+- [x] K7 step back (user, 2026-12-14: 'explore more ... are you even close to such a complex and advanced system?'):
+  gap survey of the docs + other implementations vs our kernel, and the A20 bandwidth ceiling (is the 111.6 GB/s
+  probe the real limit?) -> ranked experiment list
+  (2026-12-14: ceiling confirmed by a new sweep, bench/kernels/stream_probe.mm, LokiHost --run-stream-probe: 68
+  read patterns x 30 rounds, best 112.0 GB/s, the megakernel's one-simdgroup-per-row pattern 111.0 -> <= 0.9 %
+  headroom; SLC ~205 GB/s up to 16 MiB. CPU + GPU together (--run-stream-mix) never exceed 113.3 GB/s: the DRAM's
+  deliverable ceiling, 98 % of the inferred 115.2 GB/s spec. Theoretical TPOT bound over today's step: x1.04 measured
+  ceiling, x1.06 spec. Fixed cost: empty megakernel 0.27 ms per call = host submit / wait, hidden in E2E. A
+  multi-token speculative verify pass was studied and dropped by the user (an algorithm change, not a megakernel
+  gain))
+  - Search online first: Hazy Megakernels source, MPK, Cohere megakernel, megakernel-zoo, mpk-apple / metal
+    megakernels, philipturner/metal-benchmarks, Chips and Cheese Apple GPU, MLX / llama.cpp gemv GB/s
+- [x] K6+ optimization versions (split barrier, fine-grained counters, stream shape, DRAM-idle windows, context
+  buckets, head in-kernel, option-D control), each: research -> change -> pyramid -> record -> diary
+  (closed 2026-12-14 by the user: the decode step is within x1.04 of the measured DRAM ceiling; no more versions)
+  - Search online first (per lever): Hazy "no bubbles" weight prefetch, Zoo split barrier, Cohere waves, mpk-apple lane
+    interleave, metal-megakernels GEMV row policy, FlashFormer, Event Tensor (arXiv 2604.13327)
+  - [x] v1 grid + threadgroup shape: mk.groups (14 recommended .. 56), 1024-thread groups holding 4x the rows,
+    layers per dispatch 1-4; A/B on C = 128 / 1536 / 8320
+    (done 2026-12-13: 1 layer per dispatch (x0.50 -> x0.74; finer splits no gain); per-phase cost tool
+    mk.skip_phases (+ ab_mk_iphone.py --normed): O 4x / down 1.5x over their bytes = one coherent(device) load per row
+    -> residual ping-pong + staged in threadgroup memory: O + down at bandwidth, x0.94-0.97 (20.36 / 21.71 / 23.63 vs
+    19.84 / 20.45 / 22.38 ms); bigger grids now slower (21: 24.0, 28: 24.3 ms): the recommended 14 stays. gate/up
+    at its floor once the residual is staged (x * gamma precompute: no gain, dropped); left at C = 1536 ~1.2 ms: attention
+    ~1.3 vs the graph's 0.74 ms, ~96 grid syncs ~0.6 ms vs the graph's ~0.25 ms of gaps. 18/18 device tests bit for bit.)
+    - Search online first: Apple recommendedPersistentThreadgroupsPerGrid docs + forum threads, Hazy SM-count grid,
+      AutoMegaKernel block-size search, K2 persistent_probe (64 rows per 256-thread block = 111 GB/s)
+  - [x] v2 attention (1.3 vs the graph's 0.74 ms at C = 1536) + fewer grid syncs (~96 per step, 0.6 ms); attention body registers: lean body (fewer live accumulators) or attention as its own persistent pipeline
+    between GEMV dispatches; measure GPRs (prof-lokinfer metal regs) + recommended groups + step time
+    (in progress 2026-12-13: an empty dispatch of n phases costs ~0.63 us * n^2 of GPU time on the A20 (Mac flat), not
+    the barriers / groups / attributes / loop shape (diary); dropped, no gain: unrolled phases, last-arriver split merge,
+    counter-only spin; open, <= ~0.3 ms; attention: 3 splits instead of the graph's 12 / 17 -> mk.attn_splits:
+    recorded x0.976 / 0.983 / 0.981 at C = 128 / 1536 / 8320 (was x0.97 / 0.94 / 0.95); the dispatch cost
+    ~0.63 us * n^2 comes from any surviving phase loop (bisect); a standalone loop probe is flat, also with a
+    barrier / coherent load / store / ok in it. Closed 2026-12-13: with real work 2 / 3 / 6 phases per dispatch time the
+    same (20.73 / 20.77 / 20.75 ms): the empty-dispatch quirk does not bind; committed 7b73cfd)
+    - Search online first: Apple tech talks 111375 / 111431 (dynamic caching, occupancy), Hazy attention_partial,
+      metal-megakernels ops_attn, lokinfer docs/kernels/attention.md
+  - [x] v3 weight prefetch across grid barriers / dispatch boundaries, fine-grained counters instead of full barriers
+    (in progress 2026-12-13: per-phase costs with work at their floors (diary); grid barriers with work cost 0.32 ms
+    per step (18.39 vs 18.07 ms normed C = 128): the whole remaining gap. Dropped, neutral: 16 groups (worse),
+    split merge in O staging, plain staging loads, 4 KB/group prefetch. Next deploy: mk.barrier_flag (the earlier
+    A/B never set it: host bug; valid A/B: neutral) + mk.preload (split arrive / wait, next phase's first rows per
+    simdgroup): default 18 (2 rows, not the spinning simdgroup 0): x0.979 / 0.985 / 0.984 vs x0.975 / 0.980 / 0.980;
+    mk.wpre (register prefetch of the first row before staging): noise, dropped; mk.coop_tail (leftover rows by
+    whole threadgroups): bit for bit, slower, dropped; 1 / 2 attention splits at short contexts: same. Graph per-kernel
+    diagnosis: gate/up +0.21 ms, fixed barrier cost +0.32 ms vs the graph's idle; mk.rms_sg + mk.barrier_ar (acq/rel): neutral, dropped; mk.gu2 (2 rows per pass): gate/up slower, dropped; a grid barrier ~ a kernel boundary (~3 us) on the A20;
+    exit preload (next layer qkv rows touched before a dispatch exits): -0.04 ms, default 50; idle-group
+    O touches in the attention / combine phases: x0.983 / 0.989 / 0.988, default 114 -> 12 idle rows
+    (3186) -0.03 ms; 1 attention split still loses. Committed a91b1e9: x0.985 / 0.989 / 0.986 at C = 128 / 1536 /
+    8320; per-phase skip costs redone (layers 18.16 vs the graph ~17.87);
+    longer dispatches slower (12 / 18 phases +0.2 / +0.35 ms), shorter the same (2 / 3) or worse (1))
+  - [x] v4 lean GEMV rows (DROPPED, code reverted; mk.gemv_lean: R rows per simdgroup, one accumulator per row, the K2 probe's 111 GB/s layout;
+    not bit-exact: tolerance + greedy-golden tests): race R per phase, then record. 2026-12-14: lean rows alone = the
+    bit-exact rows (2222) or slower; mk.direct_x (x read in the K loop / held in registers) much slower; G = 7 slower:
+    v4 dropped (code reverted). Next: grow the K2 probe toward the layer one feature at a time to find the 0.3 ms
+    - Search online first: llama.cpp kernel_mul_mv_f16 N_R0, MLX gemv rows per simdgroup, K2 persistent_probe
+    - Search online first: Hazy "no bubbles" loader warps, MPK cross-task pipelining, mpk-apple prefetch probes
+  - [x] v5 tooling: megakernel feature ladder probe (bench/kernels/mk_ladder_probe.mm, LokiHost --run-mk-ladder): the
+    K2 chain at 8 real layers, features added one at a time (1 row / simdgroup, SwiGLU pairs, slice arithmetic,
+    threadgroup staging, rmsnorm, 2 extra barriers / layer) at G = 7 / 14 -> the step that costs, then fix it in the
+    megakernel
+    2026-12-14: staging x (+ its threadgroup barrier) is the cost: +0.9 ms per 8 layers vs K2's in-place float reads;
+    other features ~free. In-place coherent reads are 7x slower when the GEMV is written inline in the op loop and
+    full speed (8.72) when it is a called function (bisected: K2m72). Next: in-place rows at 1 row / simdgroup and
+    with the slice arithmetic, then x as floats in place in the megakernel (no staging, bit-exact)
+    Result: one row per simdgroup in place hangs the GPU; the K2 layout with every feature (KF) runs 8.74 / 8.79 vs
+    staged 9.51 / 9.41 per 8 layers -> v6 = the megakernel's GEMVs in the KF form
+  - [x] v6 in-place K2-layout GEMVs (DROPPED 2026-12-14: normed C = 128 inplace 18.41 at G = 7 / 18.52 at G = 14 vs
+    exact 18.20; per-phase = exact's; not bit-exact; code reverted; lessons in the diary) (x as floats in place, 8 weight rows / simdgroup, called functions, rmsnorm per
+    simdgroup, SwiGLU 4 + 4, preload touches kept; tolerance + greedy-golden tests): implement, test pyramid, race
+    vs v3 at C = 128 / 1536 / 8320, record
+    - Search online first: llama.cpp kernel_mul_mv_f16_f32 (N_R0 rows per simdgroup, float x), MLX gemv
+      (rows per simdgroup / threadgroup, x in registers), Metal coherent(device) loads + compiler scheduling
+  - [x] v7 work-phase throughput, not syncs: bounds at C = 128 normed (2026-12-14): all work, no grid barriers 18.05,
+    no work 1.27, exact v3 18.20 -> barriers cost only ~0.15 ms; the work itself is above the graph's layers
+    (~17.9; gate/up 9.83 vs graph 9.66). v2 already lost the combine merge (21.78 vs 21.62). First experiment:
+    exact row functions (mk_rmsi_row / mk_gemv_res_row) noinline instead of always_inline (same bits; the ladder
+    probe's fast rows were real calls) -> noise (full x0.986 / 0.990 / 0.986), dropped. Next: per-phase isolation
+    inside the real kernel: down 110.9 GB/s (= graph), gate/up 108.2 (graph 111.1: -0.27 ms on its own). Next: xg =
+    x * gamma precomputed once per rmsnorm phase -> isolated gate/up -0.12 ms, full step no gain: dropped. Next: the
+    head inside the megakernel + next-step weight prefetch into the SLC during the head's low-DRAM tail (lever 6)
+    - Search online first: CUDA programmatic dependent launch (cudaGridDependencySynchronize, TensorRT-LLM weight
+      prefetch in the previous kernel's tail), A19 / A20 Pro SLC size + replacement policy, Hazy megakernel next-weight
+      prefetch during attention
+    - head measured (prof --dispatch-times): screen 1.966 ms (104.9 GB/s), select / rescore / argmax 26 us -> the low-DRAM
+      tail is too short for SLC prefetch (<= 0.03 ms): head lever closed. Now: dynamic rows (mk.preload + 4096: rows
+      past the static prefix claimed from a per-phase atomic counter, the hardware scheduler's balance; same bits)
+    - Search online first: persistent-threads atomic work queues (Atos arXiv 2112.00132, GPU butterfly counting
+      arXiv 2601.17707), atomic-counter contention (AsyncSparse arXiv 2604.17834), Stream-K tail balance
+    - dynamic rows neutral (18.136 / 18.152 vs 18.152 / 18.153), barrier spin timeout check (skeleton -0.06, step 0),
+      attention-body registers (noattn = control at 14 groups; 28 groups 21.5): all dropped. Now: distance-1 row
+      prefetch (mk.preload + 8192: touch the next row before computing the current; same bits)
+    - Search online first: NVIDIA GPU memory prefetching blog (rolling prefetch), SAGE arXiv 2610.14745 GEMV
+      double-buffering, CUTLASS multistage pipelines
+    - row prefetch: +0.57 ms (consumed at once) / +0.72 ms (deferred) -> dropped. Back to research: Apple GPU memory
+      system (outstanding requests, caches), peak-streaming patterns, persistent vs short threadgroups
+    - Search online first: philipturner/metal-benchmarks, dougallj applegpu / Asahi AGX docs, Chips and Cheese Apple
+      GPU memory articles, WWDC GPU occupancy talks, Metal simdgroup_async_copy
+    - research done: the persistent grid over-subscribes DRAM ~20x (Little's law ~6 KB per core vs ~128 KB), and only
+      short threadgroups get the occupancy manager's throttle. Now: low-in-flight rows (mk.preload + 16384: slice loop
+      rolled, same bits)
+    - low in flight / + xg: ~0 in the full kernel; gate/up's full-kernel marginal does not depend on the row code.
+      Phases sum 0.68 ms below the graph's kernels; the ~0.94 ms of transitions (~10 us each) is the gap. Now:
+      measure one transition under streaming (mk.preload + 65536: an extra barrier mid gate/up)
+    - measured: ~5.6 us per transition vs ~2.6 us per hardware kernel boundary: 96 x 3 us = the whole 0.29 ms gap
+  - [x] v8 data-as-sync (dropped: neutral): activations stored as (f16 | epoch << 16) words with one atomic store; consumers' staging
+    polls the words (no fence / counter / arrival round trips); ping-pong buffers; bit-exact; GEMV -> GEMV transitions
+    first, then attention / combine
+    - step 1 (O -> gate/up -> down, 32 barriers / step removed): implemented behind mk.preload + 131072; Mac 51/51 on + off,
+      new test_step_v8_tagged_sync 3/3 (bug found: xs WAR without the barrier); phone 5/5 bit-exact
+    - result: tags +0.014 ms, removing the barriers +0.02 (normed C = 128): the barrier mechanism is not the cost,
+      the dependency drain is -> dropped, reverted
+  - [x] v9 row placement / groups / dispatch length (dropped): sg-major rows +0.12, block rows +0.07, tail-only
+    spread +0.026, G = 16 not co-resident, phases per dispatch 6 stays (1: +0.17, 12: +0.21)
+    - Search online first: CUTLASS persistent / Stream-K, wave quantization, SplitK (arXiv 2402.00025), megakernel
+      residency (arXiv 2611.00495)
+  - [x] v10 the A20 coherent-store loop penalty: a store through a coherent(device) pointer anywhere in the phase loop
+    costs ~0.63 us x n^2 per dispatch (bisected 2026-12-14; v2's pXX variants were confounded by unguarded O / down
+    bodies). Fix: plain-pointer stores + coherent reads, one dispatch per step (mk.phases_per_dispatch 96). Mac 54/54;
+    phone 24 passed; full step x0.997 / 1.001 / 0.997 (C = 128 / 1536 / 8320), committed 61e4cfe. Re-tune under v10
+    (mk.preload variants, attention splits 2 / 4): defaults unchanged
+    - Search online first: Apple forums on Metal loop slowdowns / preemption, MSL spec coherence (4.8), field reports
+      on plain stores across threadgroups (arXiv 2610.31479, M1 Pro vs A17 Pro), megakernel residency (arXiv 2611.00495)
+    - Search online first: NCCL LL / LL128 (prims_ll.h, prims_ll128.h), TensorRT-LLM lamport one-shot all-reduce
+      (readiness detected from the data), Metal memory model (MSL spec atomics, coherent(device)), Apple forum
+      threads 756663 / 771118
+    - Search online first: Blender Cycles Metal inlining policy commit (rB2b88ee50fb7), Apple forum threads on
+      Metal function calls / noinline cost, llama.cpp + MLX GEMV row loops (x in registers), CUDA last-block /
+      Hazy counters (sync lever, small here)
+  - [x] v11 raw residual out + rmsnorm folded into the certified head (mk.final_norm = 0): bit for bit, full step
+    neutral (19.944 / 20.374 / 22.487 vs 19.948 / 20.387 / 22.483 ms) -> dropped, reverted. Bounds after v10 (normed
+    C = 128): all work without barriers 17.81, with 17.94, no work 0.28 / 0.63 -> layers stream at ~111 GB/s (ceiling
+    111.6); 5-bit head screen studied (p99 47k survivors: parked), screen ALU / rows-per-simdgroup prototypes: noise
+    - Search online first: certified / bounded top-1 screening (Loopy arXiv 2610.05265, FlashSampling arXiv
+      2603.15854), FasterTransformer / Marlin 0x6400 int -> half conversion, philipturner/metal-benchmarks
+  - [x] v12 certified LM head inside the persistent dispatch (screen -> select -> rescore -> argmax as megakernel
+    phases, bit for bit with the graph's token; removes 4 dispatch boundaries, screen streamed by the persistent grid)
+    (done 2026-12-14, default mk.head = 1: -0.10 / -0.10 / -0.11 ms -> full step x1.002 / 1.007 / 1.002 of the graph;
+    Mac 59/59, A20 head + golden tests 10/10)
+  - [x] v13 widen the lead: preload touches into the head (the last layer's barrier windows touch the first code rows),
+    then the remaining bounds (barriers 0.14, streaming 0.11 ms vs the 111.6 GB/s ceiling)
+    (dropped 2026-12-14: within 0.01 ms; the step is at 98.6 % of its DRAM floor (19.82 vs 19.55 ms at C = 128), the
+    head at its floor (1.88 vs 1.85); forward pass ahead of the graph at every context -> K5 E2E unblocked; next
+    E2E-level lever: several tokens per megakernel launch (method doc idea; prior art: token loop on the GPU))
+    - Search online first: CUDA programmatic dependent launch / weight prefetch in the previous kernel's tail
+      (TensorRT-LLM), Hazy "no bubbles" next-instruction weight loads, NVIDIA memory prefetching blog
+    - Search online first: Hazy llama megakernel lm_head / argmax ops, MPK in-kernel sampling, FlashSampling (arXiv
+      2603.15854: argmax fused into the LM-head matmul), lokinfer lk_f16o_cert_* kernels

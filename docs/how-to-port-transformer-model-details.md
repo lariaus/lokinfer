@@ -66,7 +66,7 @@ any context reset or summary (a summary keeps the "what", never the "how"):
 | idle / ramp effects | `prof-lokinfer idle-gap`, `scripts/mac_wait_cool.py` |
 | instruments | `prof-lokinfer trace` (xctrace), `sample` (CPU stacks) |
 | DRAM read ceiling by access pattern (width, loads in flight, chunk order, dispatch split, SLC size) | `bench/kernels/stream_probe.mm` (LokiHost `--run-stream-probe`, ~30 s; Mac CLI `-DLK_STREAM_MAIN`); A20 Pro: 112.0 GB/s best, 111.0 for one-simdgroup-per-row GEMV loads |
-| exact speculative decoding headroom (offline) | `bench/e2e/spec_acceptance.py` (prompt-lookup drafts vs recorded greedy ids, tokens per pass, est. TPOT) |
+| is the bandwidth ceiling the DRAM or the GPU? | the same probe, mix mode (LokiHost `--run-stream-mix`): CPU threads + the GPU streaming together; A20 Pro: never above 113.3 GB/s = the DRAM limit, so the theoretical decode bound is bytes / ~113 (docs/megakernels/theoretical-limits.md) |
 | option A/B on the phone (fastest loop) | `bench/external/iphone_tune.py --ref <race jsonl> --arms '[...]' cases` (rotated arms, 20-60 s per run; "est vs MLX" drifts with the phone's heat between sessions: trust the arm ratios, confirm flips with a race) |
 | race only some cells, iPhone | `LK_ONLY=<file of icases> bench/l1/run_iphone.py OUT 32` (e.g. the current losers; 30 cells ~3-7 min) |
 
@@ -996,6 +996,9 @@ Generation Loop" (§6). What the forward pass must provide, and what is specific
 
 ### Measured-memory budgeting
 
+- **The iPhone memory limit is 6.1 GB** (iPhone 18 Pro Max, 12 GB RAM): what `os_proc_available_memory()` reports to
+  LokiHost with the increased-memory-limit entitlement. Budget 5.6 GB (0.5 GB margin) for weights + KV + activations +
+  runtime. Mac (M2 Max, 32 GB): `recommendedMaxWorkingSetSize` = 26.8 GB.
 - **Budget from measurement, not formulas.** On unified memory the failure is swap (Mac) or jetsam (iPhone), not an
   exception. A PyTorch/MPS demo (secondary source) measured peak RSS at 2.9× its allocator's weight ledger.
 - **What counts, measured in lokinfer** (docs/runtime.md "Memory footprint", "Memory pressure"; worklog 2026-11-07):

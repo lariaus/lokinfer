@@ -330,3 +330,25 @@ Lessons:
 - On the phone the time goes to deploys and thermal waits, not to kernel code. Batch deploys, and generate the race
   inputs on the phone.
 - Never wait idle for a verdict. Start the next step as soon as a record lands.
+
+### iPhone Llama-3.2-1B f16 decode megakernel (K), 2026-12-13 07:05 -> 12-14 ~07:45
+
+| Step | Wall time | Notes |
+|---|---|---|
+| K0 research + docs + plan | ~1 h | two research agents, docs/megakernels/ |
+| K1 infrastructure | ~3 h | incl. ~1 h paused while the user had the phone |
+| K2 A20 Pro measurements | ~1 h | barrier ~= dispatch, GEMVs already at the DRAM ceiling |
+| K3 task bodies + validator | ~1.5 h | bit for bit with the graph |
+| K4 first full step | ~3 h | correct, x0.50-0.53 of the graph |
+| K6 v1-v15 optimization versions | ~13 h (overnight) | v1 x0.94 -> v12 x1.002-1.009; v4 / v6 / v7 / v14 / v15 dropped |
+| K5 forward-pass + E2E records | ~2.5 h | records #1-#4 lost to host lookups / throttling; #5 paired A/B recorded |
+| K7 step back: bandwidth ceiling + theoretical limits | ~1 h | stream sweep + CPU + GPU mix probe: DRAM ~113 GB/s, at most x1.04-1.06 left |
+| Wrap-up: tests, docs, archive, bundle | ~1 h | |
+
+Lessons:
+- Measure the hardware ceiling (and the baseline's distance to it) before building: K2 already showed the graph's
+  GEMVs at 110-111 GB/s, i.e. at most a few % for any megakernel on this phone. The theoretical-limits table
+  (docs/megakernels/theoretical-limits.md) would have set the expectation on day one.
+- On the phone, E2E records lose more time to the harness (host lookups, throttling) than to the kernel: paired A/B
+  from the start.
+

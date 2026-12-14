@@ -46,6 +46,9 @@ the test harness's conveniences) costs minutes to hours at 4 GB. Read this befor
   LokiHost, `--terminate-existing`); free a model on LokiHost (`dev.free_model`) before loading another variant of it,
   and don't load a prefill and a decode graph of the same weights as two separate models unless they share their
   weights; an iOS jetsam kill or a 2-3x slowdown is the symptom. Check `dev.state()` memory before loading.
+  **The iPhone memory limit is 6.1 GB** (iPhone 18 Pro Max, 12 GB RAM): what `os_proc_available_memory()` reports to
+  LokiHost with the increased-memory-limit entitlement. Budget 5.6 GB (0.5 GB margin) for weights + KV + activations +
+  runtime; ~4.5 GB of weights is the practical E2E ceiling.
 - **Disk is a constraint, but a manageable one** (user, 2026-11-16). One 8B f16 model takes ~80 GB across its copies
   (HF snapshot, folded weights, a .lkm, the GGUF, the MLX and Core AI exports, ~16 GB each). Only 2-4 models are in
   active work at a time, so when the disk fills up, delete old models' files (snapshots, folds, exports, .lkm) and

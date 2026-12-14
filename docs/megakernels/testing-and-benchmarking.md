@@ -66,6 +66,11 @@ our inference.
 
 ## 3. The testing pyramid lokinfer uses (all in the `megakernels` pytest category, not run by default)
 
+Run them by path: `pytest tests/megakernels --run-megakernels` (Mac) and the same with `--device=iphone` (the
+LokiHost build has the megakernels). `-m megakernels` alone selects nothing. Mac GPUs have no persistent support, so
+the Mac runs one threadgroup and one layer per dispatch by default (a whole step per dispatch hit the GPU watchdog
+under load, 2026-12-14).
+
 Cheapest first; a level runs only when every level below passes. Shapes are the same at every level (the plan's
 decode contexts), never random ones.
 1. **Static schedule validator** (host, no GPU): every counter target satisfiable and reached by exactly the declared

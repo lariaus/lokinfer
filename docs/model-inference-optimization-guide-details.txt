@@ -665,6 +665,12 @@ grid barriers between phases, bit for bit with the graph. What mattered on the A
 - Weight touches in the barrier windows (split barrier: arrive, load one half per 128-byte line of the next rows, wait)
   gained ~0.1 ms (K6 v3).
 Full step vs the graph (K6 v10, 3 rounds): x0.997 / 1.001 / 0.997 at C = 128 / 1536 / 8320.
+- Outcome (phase K complete 2026-12-14): forward pass x1.001-1.009 vs the per-op graph, E2E x0.996-1.074. The step is
+  DRAM-bound: the phone delivers at most ~113 GB/s to any mix of readers (CPU + GPU stream probe), the megakernel's
+  loads run at 111, and the best possible 1B f16 decode is only x1.04-1.06 faster than today
+  (docs/megakernels/theoretical-limits.md). Kernel boundaries cost the same few us as on an H100, but a step here is
+  ~19.5 ms instead of ~1 ms, so they are < 2 % of it. Before a megakernel on any device: compute
+  (baseline step - bytes / measured bandwidth) / baseline step; that is the most it can win.
 
 # General runtime optimization
 

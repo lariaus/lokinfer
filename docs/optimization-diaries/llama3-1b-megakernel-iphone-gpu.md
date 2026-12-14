@@ -830,26 +830,10 @@ staged rows, inlining is not what costs (v6's always_inline penalty was specific
   | SLC: working set 4-16 MiB re-read / 32 MiB / >= 64 MiB | ~190-207 / 117 / 110 |
   Ceiling confirmed: <= 0.9 % between the megakernel's row pattern and the best pattern; the SLC gives only ~1.9x DRAM
   and holds ~16-24 MiB. Raw: perf/megakernels/k7-stream-probe-iphone-2026-12-14.jsonl.
-- So with plain f16 bytes and one token per weight pass, the megakernel is near its end (best case x1.018 + <= 0.9 %).
-  The only lever in the 20-60 % class: read the 2.15 GB once for several tokens. Exact speculative decoding does that
-  without changing a single output token (greedy verification keeps the drafted prefix that equals what 1-token decode
-  would produce). Offline study bench/e2e/spec_acceptance.py on the 6 recorded scenarios (lokinfer's own greedy ids),
-  prompt-lookup drafts (n-gram 3..1, newest match), k = 2 drafted tokens per pass:
-  | scenario | tokens / pass | est. TPOT x (pass cost 1.08 / 1.11 for 2 / 4 tokens) | pessimistic (+6 % per token) |
-  |---|---|---|---|
-  | chat-short | 1.07 | 1.02 | 1.01 |
-  | answer-long | 1.53 | 1.43 | 1.40 |
-  | balanced | 1.26 | 1.18 | 1.16 |
-  | prompt-long | 1.36 | 1.26 | 1.23 |
-  | prompt-xl | 1.33 | 1.24 | 1.22 |
-  | multiturn-warm | 1.37 | 1.30 | 1.28 |
-  k = 1 gives the best worst case (chat-short x1.02), k = 2 the best average; k >= 4 loses on chat-short (drafts with
-  little support). The pass-cost numbers are from another Apple GPU project (M5 Pro), not ours: K8a measures them.
-- Research: prompt lookup decoding (apoorvumang/prompt-lookup-decoding: ~2.4x on summarization / context QA with a
-  large model), Lookahead decoding (greedy verification bound by the acceptance rate), PROMTEC (multi-candidate
-  lookup), a 2026 speculative benchmark (chat tokens ~49 % drafted vs JSON / code 88-95 %); no public head-to-head of
-  chunked vs grid-stride DRAM streaming on Apple GPUs was found (hence the sweep).
-- Next: K8 (multi-token verify pass), kernel level first: the m-token GEMV pass cost on the phone.
+- So with plain f16 bytes and one token per weight pass, the megakernel is near its end (best case x1.018 from
+  overhead + <= 0.9 % from access patterns). A multi-token speculative verify pass was studied offline and dropped
+  (user, 2026-12-14): it speeds up decode by changing the decoding algorithm (lokinfer's graph could do the same), so
+  it says nothing about the megakernel against the per-op graph. The study script was removed.
 - CPU + GPU together (stream_probe.mm mix mode, LokiHost `--run-stream-mix`, 3 s windows x 3 rounds): GPU alone
   111.2 GB/s; CPU alone 61.7 (1 thread) / 79.4 (2) / 104.9 (4) / 106.7 (6, best window 112.6); GPU + 1 / 2 CPU
   threads: total 112.1 / 113.1 (best 113.3); GPU + 6 threads: 98.5 (contention). A second, unrelated client hits the
@@ -858,3 +842,16 @@ staged rows, inlining is not what costs (v6's always_inline penalty was specific
   clients would leave 12 % unused). Raw: perf/megakernels/k7-stream-mix-iphone-2026-12-14.jsonl.
 - Theoretical TPOT bound with plain f16 bytes (2.146 GB + 32 KB per context position) at 113.3 GB/s: chat-short
   19.02 ms vs the megakernel's 19.85 step (x1.04), prompt-xl 21.35 vs 22.37 (x1.05); at the 115.2 spec x1.06-1.07.
+
+## 2026-12-14 · Phase K closed (user): stopped at the hardware limit
+- Final results: forward pass x1.001-1.009 vs the per-op graph at 9 decode contexts (results.html), E2E paired A/B
+  x1.003 / 1.011 / 1.026 / 1.074 / 0.996 / 1.052 (e2e.html; ids equal in all 36 megakernel runs).
+- Theoretical limits (docs/megakernels/theoretical-limits.md): bandwidth today ~108.5 GB/s effective per call vs 115.2
+  spec (x1.06) / 113.3 measured with CPU + GPU together (x1.04); TPOT bound x1.06-1.07 per scenario at the spec.
+- Why stopped (user): the hoped-for NVIDIA-class 20-60 % megakernel gain does not exist on this phone; the decode is
+  at the DRAM limit and "going after just x1.06 isn't worth it". Nothing open: the K8 multi-token idea was dropped
+  (an algorithm change, not a megakernel gain), the prompt-xl x0.996 cell stays as recorded.
+- Wrap-up fixes (2026-12-14): the registry test (every registered kernel has a Python op) now imports
+  lokinfer.megakernels when the build has the megakernels; the Mac's one-group fallback defaults to 6 phases per
+  dispatch (a whole step per dispatch on one threadgroup timed out under load: 7 GPU timeouts in the megakernels
+  category; 59 / 59 after). The iPhone default stays 96.
