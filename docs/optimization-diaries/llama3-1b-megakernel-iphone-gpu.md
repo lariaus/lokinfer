@@ -807,3 +807,46 @@ staged rows, inlining is not what costs (v6's always_inline penalty was specific
   x1.002 / 1.002 / 0.998 at C = 128 / 4096 / 8320 vs the default's x1.004-1.005 at 4096 / 8320: slower (more live
   registers in the loop; on the Mac's 1-group fallback it even hit the GPU watchdog). Dropped, reverted.
 - Raw: perf/megakernels/k6-v15-attnpf-iphone-2026-12-14.jsonl.
+
+## 2026-12-14 · K7 step back: is anything left besides overhead? (bandwidth sweep + multi-token study)
+- Fixed cost of a step, broken down (mk.skip_phases): the empty megakernel (mask 255, no phase work) costs 0.270 ms per
+  call, the bare phase walk (mask 127) +0.014 ms; nearly all of it is host submit -> completion, which E2E pipelining
+  hides. Against the byte floor (2.15 GB per token at 111.6 GB/s = 19.3 ms at C = 128), E2E TPOT chat-short shows
+  ~0.34 ms of overhead for the graph and ~0.27 ms for the megakernel: removing every remaining microsecond would give
+  at most x1.018 over lokinfer's graph. Why the published 20-60 % megakernel gains do not transfer: an H100 GEMV of a
+  1B layer matrix takes 3-20 us, about the same as a kernel boundary; here the same matrix takes 75-600 us (DRAM ~30x
+  slower), so ~100 boundaries are < 2 % of the step.
+- Is 111.6 GB/s the real ceiling? New sweep bench/kernels/stream_probe.mm (LokiHost `--run-stream-probe`; Mac CLI
+  with -DLK_STREAM_MAIN): 1 GiB hash-filled private buffer, 68 read patterns, 30 rotated rounds, GPU time, 0 errors.
+  | pattern | GB/s (median) |
+  |---|---|
+  | grid-stride, 8 B per lane, 3,584 threads, 1 load in flight | 102.9 (worst) |
+  | grid-stride, 16 B per lane, 1 M threads, 4 in flight (lk_probe_read) | 110.7 |
+  | grid-stride, 32 B per lane, 1 M threads | **112.0** (best) |
+  | 1 MiB chunks round-robin over 14 / 112 groups | 111.9 / 111.8 |
+  | one simdgroup per 4 / 16 KiB row, 112 simdgroups (the megakernel's GEMV pattern) | 111.0 / 111.1 |
+  | one contiguous chunk per group, 8 in flight | 103.5-105.8 |
+  | 32 dependent dispatches at the layer op sizes vs 16 x 64 MiB | 110.2 / 110.4 |
+  | SLC: working set 4-16 MiB re-read / 32 MiB / >= 64 MiB | ~190-207 / 117 / 110 |
+  Ceiling confirmed: <= 0.9 % between the megakernel's row pattern and the best pattern; the SLC gives only ~1.9x DRAM
+  and holds ~16-24 MiB. Raw: perf/megakernels/k7-stream-probe-iphone-2026-12-14.jsonl.
+- So with plain f16 bytes and one token per weight pass, the megakernel is near its end (best case x1.018 + <= 0.9 %).
+  The only lever in the 20-60 % class: read the 2.15 GB once for several tokens. Exact speculative decoding does that
+  without changing a single output token (greedy verification keeps the drafted prefix that equals what 1-token decode
+  would produce). Offline study bench/e2e/spec_acceptance.py on the 6 recorded scenarios (lokinfer's own greedy ids),
+  prompt-lookup drafts (n-gram 3..1, newest match), k = 2 drafted tokens per pass:
+  | scenario | tokens / pass | est. TPOT x (pass cost 1.08 / 1.11 for 2 / 4 tokens) | pessimistic (+6 % per token) |
+  |---|---|---|---|
+  | chat-short | 1.07 | 1.02 | 1.01 |
+  | answer-long | 1.53 | 1.43 | 1.40 |
+  | balanced | 1.26 | 1.18 | 1.16 |
+  | prompt-long | 1.36 | 1.26 | 1.23 |
+  | prompt-xl | 1.33 | 1.24 | 1.22 |
+  | multiturn-warm | 1.37 | 1.30 | 1.28 |
+  k = 1 gives the best worst case (chat-short x1.02), k = 2 the best average; k >= 4 loses on chat-short (drafts with
+  little support). The pass-cost numbers are from another Apple GPU project (M5 Pro), not ours: K8a measures them.
+- Research: prompt lookup decoding (apoorvumang/prompt-lookup-decoding: ~2.4x on summarization / context QA with a
+  large model), Lookahead decoding (greedy verification bound by the acceptance rate), PROMTEC (multi-candidate
+  lookup), a 2026 speculative benchmark (chat tokens ~49 % drafted vs JSON / code 88-95 %); no public head-to-head of
+  chunked vs grid-stride DRAM streaming on Apple GPUs was found (hence the sweep).
+- Next: K8 (multi-token verify pass), kernel level first: the m-token GEMV pass cost on the phone.

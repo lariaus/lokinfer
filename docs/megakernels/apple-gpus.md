@@ -224,5 +224,12 @@ certified head) [lk].
   scorecard rules (same bytes as the reference engines); unmeasured.
 - Consequence for the 1B decode step: with plain f16 bytes fixed, the step (19.82 ms at C = 128) is at 98.6 % of the
   floor computed from the measured probe and ~95.7 % of the inferred theoretical peak.
+- Measured sweep (bench/kernels/stream_probe.mm, 2026-12-14, 68 read patterns x 30 rounds on the phone): best
+  112.0 GB/s (32 B per lane grid-stride; 1 MiB chunks round-robin 111.9), one simdgroup per 4 / 16 KiB row (the
+  megakernel's GEMV pattern) 111.0, lk_probe_read's pattern 110.7, worst 102.9 (8 B per lane, few threads, 1 load in
+  flight). The ceiling is a DRAM property, not a pattern property: <= 0.9 % left for the GEMV loads. The SLC re-read
+  bandwidth is ~190-207 GB/s up to 16 MiB working sets (only ~1.9x DRAM), 117 at 32 MiB, DRAM speed from 64 MiB.
+  Consequence: beyond this, a decode step only gets faster by reading each weight once for several tokens
+  (docs/optimization-diaries/llama3-1b-megakernel-iphone-gpu.md, K7).
 - Sources: Apple A20 Pro announcement / leaks (MacRumors, iClarified), TechInsights teardown,
   philipturner/metal-benchmarks, Chips and Cheese M2 Pro iGPU article, Apple tech talk 111431, WWDC22 10159.

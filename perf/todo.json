@@ -43,8 +43,8 @@
      "title": "K6 v15 attn load double buffer: dropped"
     },
     {
-     "status": "doing",
-     "title": "K7 step back: gap survey + BW ceiling"
+     "status": "done",
+     "title": "K7 BW ceiling 112 GB/s; spec study x1.2-1.4"
     },
     {
      "status": "doing",
@@ -107,6 +107,10 @@
     {
      "status": "done",
      "title": "K6 v13 head preload: neutral, dropped"
+    },
+    {
+     "status": "doing",
+     "title": "K8 multi-token verify pass (exact spec)"
     }
    ]
   }
@@ -117,8 +121,8 @@
    "phases": [
     "K"
    ],
-   "done": 23,
-   "total": 26
+   "done": 24,
+   "total": 27
   }
  ]
 }

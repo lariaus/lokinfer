@@ -65,6 +65,8 @@ any context reset or summary (a summary keeps the "what", never the "how"):
 | clocks / power of any framework's benchmark | `prof-lokinfer power -- <command>` (never compare clocks across different workloads) |
 | idle / ramp effects | `prof-lokinfer idle-gap`, `scripts/mac_wait_cool.py` |
 | instruments | `prof-lokinfer trace` (xctrace), `sample` (CPU stacks) |
+| DRAM read ceiling by access pattern (width, loads in flight, chunk order, dispatch split, SLC size) | `bench/kernels/stream_probe.mm` (LokiHost `--run-stream-probe`, ~30 s; Mac CLI `-DLK_STREAM_MAIN`); A20 Pro: 112.0 GB/s best, 111.0 for one-simdgroup-per-row GEMV loads |
+| exact speculative decoding headroom (offline) | `bench/e2e/spec_acceptance.py` (prompt-lookup drafts vs recorded greedy ids, tokens per pass, est. TPOT) |
 | option A/B on the phone (fastest loop) | `bench/external/iphone_tune.py --ref <race jsonl> --arms '[...]' cases` (rotated arms, 20-60 s per run; "est vs MLX" drifts with the phone's heat between sessions: trust the arm ratios, confirm flips with a race) |
 | race only some cells, iPhone | `LK_ONLY=<file of icases> bench/l1/run_iphone.py OUT 32` (e.g. the current losers; 30 cells ~3-7 min) |
 

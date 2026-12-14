@@ -113,14 +113,26 @@ Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimiza
   (2026-12-14: dropped: x1.002 / 1.002 / 0.998 at 128 / 4096 / 8320 vs the default's ~x1.005 at long contexts)
   - Search online first: FlashInfer KV layout (NHD vs HND: no fp16 difference), FreeKV, Hazy no-bubbles attention,
     Cohere ragged attention tail, CUTLASS multistage / FlashDecoding++ double buffering
-- [~] K7 step back (user, 2026-12-14: 'explore more ... are you even close to such a complex and advanced system?'):
+- [x] K7 step back (user, 2026-12-14: 'explore more ... are you even close to such a complex and advanced system?'):
   gap survey of the docs + other implementations vs our kernel, and the A20 bandwidth ceiling (is the 111.6 GB/s
   probe the real limit?) -> ranked experiment list
-  (2026-12-14 ceiling: yes: stream probe 111.7 and the 1,792-thread GEMV chain 111.5 GB/s agree; inferred peak
-  115.2 GB/s (96-bit LPDDR5X-9600) -> 97 %; the cache cannot hold weights across tokens; texture compression would
-  cut bytes = outside the plain-f16 rule; gap survey running)
+  (2026-12-14: ceiling confirmed by a new sweep, bench/kernels/stream_probe.mm, LokiHost --run-stream-probe: 68
+  read patterns x 30 rounds, best 112.0 GB/s, the megakernel's one-simdgroup-per-row pattern 111.0 -> <= 0.9 %
+  headroom; SLC ~205 GB/s up to 16 MiB, knee 24-32 MiB. Fixed cost: empty megakernel 0.27 ms per call = host
+  submit / wait, hidden in E2E; TPOT overhead above the byte floor graph ~0.34 vs mk ~0.27 ms -> at most x1.018 from
+  overhead. Gap survey's #1 = verify several tokens per weight pass: offline study bench/e2e/spec_acceptance.py,
+  prompt-lookup k = 2 drafts -> 1.07-1.53 tokens per pass, est. TPOT x1.01-1.43 (x1.18+ on 5 of 6 scenarios) -> K8)
   - Search online first: Hazy Megakernels source, MPK, Cohere megakernel, megakernel-zoo, mpk-apple / metal
     megakernels, philipturner/metal-benchmarks, Chips and Cheese Apple GPU, MLX / llama.cpp gemv GB/s
+- [ ] K8 multi-token verify pass (method doc: 'one MegaKernel decode N tokens at once'): the megakernel runs m = 1-4
+  tokens per weight pass (QKV / O / gate-up / down / head GEMVs reuse each weight load for m activations; attention
+  per query, causal over the pass's own new keys), greedy drafts from prompt lookup, accepted prefix + 1 token per
+  pass, output bit-identical to 1-token decode. Order: K8a kernel probe (m-token GEMV pass cost on the phone at the
+  1B layer shapes, m = 1-4) -> K8b megakernel m-token pass + bitwise tests (each position == the 1-token step) ->
+  K8c forward-pass record -> K8d E2E (the spec engine vs lokinfer, ids equal)
+  - Search online first: prompt lookup decoding (apoorvumang), HF assisted generation prompt_lookup_num_tokens,
+    llama.cpp lookup / speculative examples, MLX-LM speculative, mpk-apple spec_ops.metal, Medusa / Lookahead
+    decoding verification, PROMTEC multi-candidate lookup, batched GEMV register pressure on Apple GPUs
 - [ ] K6+ optimization versions (split barrier, fine-grained counters, stream shape, DRAM-idle windows, context
   buckets, head in-kernel, option-D control), each: research -> change -> pyramid -> record -> diary
   - Search online first (per lever): Hazy "no bubbles" weight prefetch, Zoo split barrier, Cohere waves, mpk-apple lane
