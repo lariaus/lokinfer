@@ -1,0 +1,10 @@
+{"what": "mix_start", "gpu": "Apple A20 Pro GPU", "rounds": 3, "window_s": 3}
+{"what": "mix", "gpu": true, "cpu_threads": 0, "gpu_gbs": 111.18, "gpu_gbs_gputime": 111.21, "cpu_gbs": 0.00, "total_gbs": 111.18, "total_best": 111.33, "n": 3}
+{"what": "mix", "gpu": false, "cpu_threads": 1, "gpu_gbs": 0.00, "gpu_gbs_gputime": 0.00, "cpu_gbs": 61.65, "total_gbs": 61.65, "total_best": 79.81, "n": 3}
+{"what": "mix", "gpu": false, "cpu_threads": 2, "gpu_gbs": 0.00, "gpu_gbs_gputime": 0.00, "cpu_gbs": 79.44, "total_gbs": 79.44, "total_best": 101.95, "n": 3}
+{"what": "mix", "gpu": false, "cpu_threads": 4, "gpu_gbs": 0.00, "gpu_gbs_gputime": 0.00, "cpu_gbs": 104.94, "total_gbs": 104.94, "total_best": 108.82, "n": 3}
+{"what": "mix", "gpu": false, "cpu_threads": 6, "gpu_gbs": 0.00, "gpu_gbs_gputime": 0.00, "cpu_gbs": 106.72, "total_gbs": 106.72, "total_best": 112.60, "n": 3}
+{"what": "mix", "gpu": true, "cpu_threads": 1, "gpu_gbs": 79.45, "gpu_gbs_gputime": 79.72, "cpu_gbs": 32.29, "total_gbs": 112.06, "total_best": 112.08, "n": 3}
+{"what": "mix", "gpu": true, "cpu_threads": 2, "gpu_gbs": 74.28, "gpu_gbs_gputime": 74.29, "cpu_gbs": 38.96, "total_gbs": 113.13, "total_best": 113.34, "n": 3}
+{"what": "mix", "gpu": true, "cpu_threads": 6, "gpu_gbs": 19.38, "gpu_gbs_gputime": 46.78, "cpu_gbs": 80.59, "total_gbs": 98.48, "total_best": 101.14, "n": 3}
+{"what": "end"}

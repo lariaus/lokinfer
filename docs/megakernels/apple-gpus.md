@@ -231,5 +231,7 @@ certified head) [lk].
   bandwidth is ~190-207 GB/s up to 16 MiB working sets (only ~1.9x DRAM), 117 at 32 MiB, DRAM speed from 64 MiB.
   Consequence: beyond this, a decode step only gets faster by reading each weight once for several tokens
   (docs/optimization-diaries/llama3-1b-megakernel-iphone-gpu.md, K7).
+- CPU + GPU at once (stream_probe.mm mix mode, 2026-12-14): CPU alone up to 112.6 GB/s (6 threads), GPU alone 111.2,
+  both together at most 113.3: the DRAM delivers ~113 GB/s to any mix of clients (98 % of the inferred 115.2 GB/s).
 - Sources: Apple A20 Pro announcement / leaks (MacRumors, iClarified), TechInsights teardown,
   philipturner/metal-benchmarks, Chips and Cheese M2 Pro iGPU article, Apple tech talk 111431, WWDC22 10159.

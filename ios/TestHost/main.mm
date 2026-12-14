@@ -136,6 +136,7 @@ static void run_server() {
 namespace lk::bench { void runPersistentProbe(int runs, int coresGuess); }
 namespace lk::bench { void runLaunchProbe(); }
 namespace lk::bench { void runStreamProbe(int rounds); }
+namespace lk::bench { void runStreamMixProbe(int rounds); }
 namespace lk::bench { void runMkLadderProbe(int runs, const std::string& only); }
 
 @implementation AppDelegate
@@ -159,6 +160,16 @@ namespace lk::bench { void runMkLadderProbe(int runs, const std::string& only); 
       for (NSString* a in args)
         if ([a hasPrefix:@"--ladder-only="]) only = [a substringFromIndex:14].UTF8String;
       lk::bench::runMkLadderProbe(100, only);
+      std::fflush(stdout);
+      if ([args containsObject:@"--serve"]) run_server();
+      exit(0);
+    }];
+    return YES;
+  }
+  if ([args containsObject:@"--run-stream-mix"]) {
+    // GPU + CPU concurrent DRAM streaming (bench/kernels/stream_probe.mm; on demand only), then serve if asked.
+    [NSThread detachNewThreadWithBlock:^{
+      lk::bench::runStreamMixProbe(3);
       std::fflush(stdout);
       if ([args containsObject:@"--serve"]) run_server();
       exit(0);

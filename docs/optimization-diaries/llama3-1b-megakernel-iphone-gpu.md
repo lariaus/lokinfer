@@ -850,3 +850,11 @@ staged rows, inlining is not what costs (v6's always_inline penalty was specific
   lookup), a 2026 speculative benchmark (chat tokens ~49 % drafted vs JSON / code 88-95 %); no public head-to-head of
   chunked vs grid-stride DRAM streaming on Apple GPUs was found (hence the sweep).
 - Next: K8 (multi-token verify pass), kernel level first: the m-token GEMV pass cost on the phone.
+- CPU + GPU together (stream_probe.mm mix mode, LokiHost `--run-stream-mix`, 3 s windows x 3 rounds): GPU alone
+  111.2 GB/s; CPU alone 61.7 (1 thread) / 79.4 (2) / 104.9 (4) / 106.7 (6, best window 112.6); GPU + 1 / 2 CPU
+  threads: total 112.1 / 113.1 (best 113.3); GPU + 6 threads: 98.5 (contention). A second, unrelated client hits the
+  same ~112-113 GB/s and the sum never exceeds ~113: the DRAM's deliverable ceiling is ~113 GB/s = 98 % of the
+  inferred 115.2 GB/s peak (96-bit LPDDR5X-9600). A faster 10667 part (128 GB/s) is ruled out in practice (both
+  clients would leave 12 % unused). Raw: perf/megakernels/k7-stream-mix-iphone-2026-12-14.jsonl.
+- Theoretical TPOT bound with plain f16 bytes (2.146 GB + 32 KB per context position) at 113.3 GB/s: chat-short
+  19.02 ms vs the megakernel's 19.85 step (x1.04), prompt-xl 21.35 vs 22.37 (x1.05); at the 115.2 spec x1.06-1.07.

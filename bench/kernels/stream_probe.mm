@@ -14,11 +14,19 @@
 //   slc grid-stride re-reads of a 1-128 MiB working set (512 MiB read per run) -> SLC bandwidth and its size.
 // Output: "LOKINFER_PROBE {json}" lines, then "LOKINFER_PROBE_DONE". LokiHost --run-stream-probe (on demand only);
 // Mac CLI: clang++ -std=c++17 -fobjc-arc -O2 -DLK_STREAM_MAIN bench/kernels/stream_probe.mm -framework Metal
-// -framework Foundation -o /tmp/stream_probe && /tmp/stream_probe [rounds].
+// -framework Foundation -o /tmp/stream_probe && /tmp/stream_probe [rounds] [mix].
+// Mix mode (LokiHost --run-stream-mix): is the GPU alone saturating DRAM? CPU threads stream their own 768 MiB buffer
+// (8 independent 64-bit xor chains per thread) alone, the GPU streams alone (best pattern, two command buffers in
+// flight, 3 s wall windows), then both at once. If GPU + CPU together read no more than the GPU alone, the ~112 GB/s
+// is the DRAM's deliverable ceiling; if the sum is higher, the GPU leaves bandwidth unused.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <pthread.h>
+#include <thread>
 #include <cstdlib>
 #include <map>
 #include <numeric>
@@ -28,6 +36,7 @@
 
 namespace lk::bench {
 void runStreamProbe(int rounds);
+void runStreamMixProbe(int rounds);
 }
 
 namespace {
@@ -348,9 +357,148 @@ void lk::bench::runStreamProbe(int rounds) {
   }
 }
 
+
+namespace {
+double nowS() {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+// One CPU reader: loops over its slice until stop, returns bytes read (whole 1 MiB blocks).
+uint64_t cpuRead(const uint64_t* p, size_t words, const std::atomic<bool>& stop, uint64_t* sinkv) {
+  pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+  uint64_t a0 = 0, a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0, bytes = 0;
+  const size_t blk = (1u << 20) / 8;
+  for (;;) {
+    for (size_t b = 0; b + blk <= words; b += blk) {
+      const uint64_t* q = p + b;
+      for (size_t i = 0; i < blk; i += 8) {
+        a0 ^= q[i]; a1 ^= q[i + 1]; a2 ^= q[i + 2]; a3 ^= q[i + 3];
+        a4 ^= q[i + 4]; a5 ^= q[i + 5]; a6 ^= q[i + 6]; a7 ^= q[i + 7];
+      }
+      bytes += blk * 8;
+      if (stop.load(std::memory_order_relaxed)) {
+        *sinkv = a0 ^ a1 ^ a2 ^ a3 ^ a4 ^ a5 ^ a6 ^ a7;
+        return bytes;
+      }
+    }
+  }
+}
+}  // namespace
+
+void lk::bench::runStreamMixProbe(int rounds) {
+  @autoreleasepool {
+    id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+    NSError* err = nil;
+    id<MTLLibrary> lib = [dev newLibraryWithSource:@(kSrc) options:[MTLCompileOptions new] error:&err];
+    const uint64_t kBytes = 1ull << 30;
+    id<MTLBuffer> buf = [dev newBufferWithLength:kBytes options:MTLResourceStorageModePrivate];
+    id<MTLBuffer> sink = [dev newBufferWithLength:16 options:MTLResourceStorageModeShared];
+    id<MTLCommandQueue> q = [dev newCommandQueue];
+    const size_t cpuBytes = 768ull << 20;
+    uint64_t* cbuf = (uint64_t*)malloc(cpuBytes);
+    if (!lib || !buf || !cbuf) {
+      emit("{\"what\": \"abort\", \"error\": \"setup\"}");
+      std::printf("LOKINFER_PROBE_DONE\n");
+      std::fflush(stdout);
+      return;
+    }
+    for (size_t i = 0; i < cpuBytes / 8; ++i) cbuf[i] = i * 0x9E3779B97F4A7C15ull;
+    id<MTLComputePipelineState> fill = [dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"fill"] error:&err];
+    id<MTLComputePipelineState> rd = [dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"gs_2u4_1"] error:&err];
+    {
+      id<MTLCommandBuffer> cb = [q commandBuffer];
+      id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+      [e setComputePipelineState:fill];
+      [e setBuffer:buf offset:0 atIndex:0];
+      [e dispatchThreads:MTLSizeMake(kBytes / 4, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+      [e endEncoding];
+      [cb commit];
+      [cb waitUntilCompleted];
+    }
+    const uint32_t n4 = (uint32_t)(kBytes / 16);
+    auto gpuCb = [&]() {
+      id<MTLCommandBuffer> cb = [q commandBuffer];
+      id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+      [e setComputePipelineState:rd];
+      [e setBuffer:buf offset:0 atIndex:0];
+      [e setBuffer:sink offset:0 atIndex:1];
+      [e setBytes:&n4 length:4 atIndex:2];
+      [e dispatchThreadgroups:MTLSizeMake(4096, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+      [e endEncoding];
+      [cb commit];
+      return cb;
+    };
+    // One window: GPU (if gpu) with two command buffers in flight, `threads` CPU readers; 3 s.
+    auto window = [&](bool gpu, int threads, double* gpuGBs, double* gpuTimeGBs, double* cpuGBs) {
+      std::atomic<bool> stop{false};
+      std::vector<uint64_t> got(threads, 0), sinks(threads, 0);
+      std::vector<std::thread> th;
+      const size_t words = cpuBytes / 8, per = threads ? words / threads : 0;
+      const double t0 = nowS();
+      for (int t = 0; t < threads; ++t)
+        th.emplace_back([&, t] { got[t] = cpuRead(cbuf + t * per, per, stop, &sinks[t]); });
+      uint64_t gb = 0;
+      double gpuSec = 0, tEnd = t0;
+      if (gpu) {
+        std::vector<id<MTLCommandBuffer>> inflight;
+        inflight.push_back(gpuCb());
+        inflight.push_back(gpuCb());
+        while (true) {
+          id<MTLCommandBuffer> c = inflight.front();
+          [c waitUntilCompleted];
+          inflight.erase(inflight.begin());
+          gb += kBytes;
+          gpuSec += c.GPUEndTime - c.GPUStartTime;
+          tEnd = nowS();
+          if (tEnd - t0 >= 3.0) break;
+          inflight.push_back(gpuCb());
+        }
+        for (auto c : inflight) [c waitUntilCompleted];
+      } else {
+        while (nowS() - t0 < 3.0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        tEnd = nowS();
+      }
+      stop.store(true);
+      for (auto& x : th) x.join();
+      const double t1 = nowS();
+      uint64_t cb = 0;
+      for (auto v : got) cb += v;
+      *gpuGBs = gpu ? gb / ((tEnd - t0) * 1e9) : 0;
+      *gpuTimeGBs = gpu ? gb / (gpuSec * 1e9) : 0;
+      *cpuGBs = threads ? cb / ((t1 - t0) * 1e9) : 0;
+    };
+    struct Mix { bool gpu; int threads; std::vector<double> g, gt, c, sum; };
+    std::vector<Mix> mixes = {{true, 0}, {false, 1}, {false, 2}, {false, 4}, {false, 6},
+                              {true, 1}, {true, 2}, {true, 6}};
+    emit("{\"what\": \"mix_start\", \"gpu\": \"" + std::string(dev.name.UTF8String) + "\", \"rounds\": " +
+         std::to_string(rounds) + ", \"window_s\": 3}");
+    double g, gt, c;
+    window(true, 0, &g, &gt, &c);  // warm-up
+    for (int r = 0; r < rounds; ++r)
+      for (size_t j = 0; j < mixes.size(); ++j) {
+        Mix& m = mixes[(j + r * 3) % mixes.size()];
+        window(m.gpu, m.threads, &g, &gt, &c);
+        m.g.push_back(g); m.gt.push_back(gt); m.c.push_back(c); m.sum.push_back(g + c);
+      }
+    for (auto& m : mixes) {
+      char line[400];
+      std::snprintf(line, sizeof line,
+                    "{\"what\": \"mix\", \"gpu\": %s, \"cpu_threads\": %d, \"gpu_gbs\": %.2f, \"gpu_gbs_gputime\": %.2f, "
+                    "\"cpu_gbs\": %.2f, \"total_gbs\": %.2f, \"total_best\": %.2f, \"n\": %zu}",
+                    m.gpu ? "true" : "false", m.threads, med(m.g), med(m.gt), med(m.c), med(m.sum),
+                    *std::max_element(m.sum.begin(), m.sum.end()), m.sum.size());
+      emit(line);
+    }
+    free(cbuf);
+    emit("{\"what\": \"end\"}");
+    std::printf("LOKINFER_PROBE_DONE\n");
+    std::fflush(stdout);
+  }
+}
+
 #ifdef LK_STREAM_MAIN
 int main(int argc, char** argv) {
-  lk::bench::runStreamProbe(argc > 1 ? std::atoi(argv[1]) : 10);
+  if (argc > 2) lk::bench::runStreamMixProbe(argc > 1 ? std::atoi(argv[1]) : 3);
+  else lk::bench::runStreamProbe(argc > 1 ? std::atoi(argv[1]) : 10);
   return 0;
 }
 #endif
