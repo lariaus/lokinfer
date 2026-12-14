@@ -87,7 +87,7 @@ Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimiza
   per layer); 128 GPRs from the attention body cap the grid at 14 groups. Plan "K4 results".)
   - Search online first: metal-megakernels barrier + interpreter, saurabhghatnekar chained persistent + certify,
     Hazy latency scheduler, MPK static_schedule deadlock check
-- [ ] K5 E2E (AFTER K6 versions beat the graph: never record E2E behind a losing forward pass): megakernel model folder, greedy E2E on the 6 scenarios + long run + soak; results.html + e2e.html rows
+- [~] K5 E2E (AFTER K6 versions beat the graph: never record E2E behind a losing forward pass): megakernel model folder, greedy E2E on the 6 scenarios + long run + soak; results.html + e2e.html rows
   "Llama-3.2-1B-Instruct f16 MegaKernel" recorded (version v0)
   - Search online first: Hazy generate.py / bench_engines.py timing, MPK CI token gate, Forge slope timing
 - [ ] K6+ optimization versions (split barrier, fine-grained counters, stream shape, DRAM-idle windows, context

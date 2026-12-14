@@ -124,3 +124,8 @@ Cons:
   (c) whether 112 GB/s is really the sustained peak (the GEMVs were seen reading at ~126 GB/s): the ceiling is
   set by a measured bandwidth, not a guess. The plan ([llama3-1b-iphone-plan.md](llama3-1b-iphone-plan.md)) measures
   these first.
+- Outcome so far (K6 v12, 2026-12-14) **[lk]**: one persistent dispatch per step with the certified head inside: x1.002
+  / 1.007 / 1.002 of the graph at C = 128 / 1536 / 8320, the step at 98.6 % of its DRAM floor (19.82 vs 19.55 ms at
+  C = 128: layer bytes at 111.6 GB/s + the head's 206 MB + 0.28 ms fixed). On a phone whose graph already streams at
+  the floor, a megakernel buys ~1 %, not the 20-45 % of datacenter GPUs; what is left are barrier drains (0.14 ms)
+  and the per-token host turnaround (E2E).

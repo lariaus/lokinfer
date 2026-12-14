@@ -167,7 +167,8 @@ certified head) [lk].
 - **Long persistent dispatches are killed.** A persistent dispatch that ran ~0.4 s ended in a GPU timeout
   (MTL4CommandQueueErrorDomain error 1); the undocumented iOS watchdog (also seen by the GPU progress-model study, arXiv
   2109.06132, and embla-metal issue #12) applies. After it, LokiHost's queue fails every later command buffer until the
-  app is relaunched. Keep each persistent dispatch short (lokinfer: `mk.phases_per_dispatch`, default one layer = a few ms).
+  app is relaunched. (Superseded in K6: the slowdown came from coherent(device) stores in the loop; with plain-pointer
+  stores the whole step runs as one dispatch, `mk.phases_per_dispatch` default 96. See below.)
 - **The recommended grid follows registers + threadgroup memory**: `recommendedPersistentThreadgroupsPerGrid(256)` =
   14 for a kernel at 128 GPRs (+ spills), 28 at 69 GPRs, 21 x 1024 for the tiny smoke kernel. 56 x 256 of the 69-GPR
   kernel still ran (2.7x faster than 28); 112 deadlocked: the recommendation is conservative, the hard limit is real.
@@ -181,3 +182,24 @@ certified head) [lk].
 - **Long persistent dispatches get slower** (not only killed): 2 layers per dispatch 40.4 ms per step vs 1 layer 27.8 ms
   at the same grid; below one layer no further gain.
 
+
+## Measured in K6 (A20 Pro, 2026-12-13 / 14): corrections and what held
+
+- **Correction to K4's "long dispatches are killed / get slower":** both were one effect, a store through a
+  `coherent(device)` pointer anywhere in the persistent phase loop (executed or not) makes each loop iteration cost
+  more than the last (~0.63 us x n^2 per dispatch of n iterations; the Mac compiler does not do this). With stores
+  through plain `device` aliases (reads of other threadgroups' data stay `coherent(device)`, the grid barrier's
+  device-scope fence publishes the stores), the whole ~20 ms step runs as ONE persistent dispatch: no watchdog kill,
+  the empty step flat in the dispatch length (0.26 ms), the fastest configuration. Bisect it with the phase bodies
+  really compiled out (an `if` guarding only the first statement of a `case` hid the bodies in every variant).
+- **The certified LM head belongs inside the dispatch.** Screen (one simdgroup per head row) -> select (atomic list)
+  -> rescore (the graph rescore's exact per-row arithmetic) -> argmax, with 3 grid barriers: -0.1 ms per step vs the
+  same kernels as 4 graph dispatches after the megakernel; the in-kernel head runs at 1.88 vs a 1.85 ms floor.
+- **Bounds that told where the time is** (all with `mk.skip_phases`, normed step, C = 128): no work + no barriers
+  0.28 ms, no work 0.63, all work + no barriers 17.81, everything 17.94 -> barriers cost 0.14 ms under load (vs 0.35
+  idle), the layer work streams at ~111 GB/s against a 111.6 GB/s probe ceiling. Per-phase marginals from skip masks
+  sum to the step within 0.1 ms once the phases are independent (v10), but single-phase GB/s from marginals can read
+  above the ceiling (barrier latency moves between the arms): trust the all-work bounds.
+- **Things that did not pay on the A20** (each raced in the full step): tagged data-as-sync instead of barriers,
+  dynamic row claiming, row prefetch (extra requests hurt: +0.6 ms), sg-major / block row placement, 16 groups (not
+  co-resident), folding the final norm into the head, touching the head's first rows in the last barrier window.
