@@ -416,3 +416,112 @@ fix-up) instead of a combine phase; 56 attention tasks for 56 simdgroups.
   barriers + 16 dispatches (~0.57 ms with all phase work skipped, K6 v1) vs the graph's ~0.13 ms idle. Next (v7):
   fewer / finer synchronizations -- attention + combine merged (the last unit of a head combines: per-head counter,
   one barrier less per layer), qkv -> attention per-head readiness counters instead of a grid barrier.
+
+## 2026-12-14 · K6 v7 (in progress): the work phases, not the syncs
+
+Bounds at C = 128 with the normed arm (exact v3, same session):
+
+| variant | ms |
+|---|---|
+| exact v3 | 18.20 |
+| all work, no grid barriers (skip_phases=64) | 18.05 |
+| no work, barriers only (skip_phases=63) | 1.27 |
+| graph layers (full step 19.90 - head 1.99) | ~17.9 |
+
+The grid barriers cost only ~0.15 ms in total, so fewer syncs cannot close the gap. v2 also already lost the
+merged combine (21.78 vs 21.62). The gap is in the work itself: gate/up costs 9.83 ms vs 9.66 for the graph,
+against a DRAM floor of 9.61 (1.07 GB at 111.7 GB/s).
+
+First lever: the exact row functions (`mk_rmsi_row`, `mk_gemv_res_row`) were `METAL_FUNC` (always_inline), so
+they were inlined into the phase switch. v6 and the ladder probe showed that the fast rows were functions the
+compiler kept as real calls. Now they are `__attribute__((noinline))`: same arithmetic, same bits (Mac suite 51
+passed; phone deploy unit tests green). Research: the Blender Cycles Metal inlining-policy commit (rB2b88ee50fb7)
+let the compiler decide instead of always-inline and measured a small speedup. Nothing Metal-specific on
+noinline in GPU megakernels.
+
+Normed C = 128, 3 rounds: **18.106 ms** (spread 0.003) vs 18.20 for exact v3 → −0.09 ms. Phone tests 21/21 bit
+for bit. Full step (3 rounds): x0.986 / 0.990 / 0.986 at C = 128 / 1536 / 8320 (mk 20.139 / 20.614 / 22.708 vs graph
+19.860 / 20.403 / 22.400) vs v3's x0.985 / 0.989 / 0.986 → noise. **noinline dropped, code reverted.** With the
+staged rows, inlining is not what costs (v6's always_inline penalty was specific to in-place coherent reads).
+- Next (tooling first): isolate each GEMV phase INSIDE the real kernel with mk.skip_phases (only gate/up: 47, and
+  without barriers: 111; only down: 31; only qkv + O: 54; no work: 63) → per-phase GB/s vs the probe's 111.4, to see
+  whether one phase streams below the ceiling or the loss is spread across transitions. Research: published decode
+  megakernels report far lower efficiencies (AutoMegaKernel arXiv 2606.09682: GEMV ~63 % of peak; ForgeMegakernel
+  arXiv 2609.12379: 35.7 % MBU), so there is no published recipe for the last 2 %.
+- Phase isolation inside the real kernel (normed C = 128, 2 rounds, mk.skip_phases):
+
+  | mask | runs | ms | streaming (minus 0.543 base) |
+  |---|---|---|---|
+  | 63 | no work, barriers | 1.270 | - |
+  | 127 | no work, no barriers | 0.543 | base |
+  | 47 / 111 | gate/up only, barriers / none | 10.776 / 10.472 | 9.93 ms = 108.2 GB/s (graph 9.663 = 111.1) |
+  | 31 / 95 | down only, barriers / none | 5.591 / 5.388 | 4.845 ms = 110.9 GB/s (graph 4.823) |
+  | 54 / 119 | qkv + O / O only, none | 3.877 / 2.025 | O 1.48 ms isolated (ramp; 0.97 marginal in the full kernel) |
+
+  Down streams at the graph's rate; gate/up loses ~0.27 ms ON ITS OWN, with no barriers and no other phase: that
+  is most of the step's gap. What gate/up (and qkv) have that down lacks: the rmsnorm rows re-load gamma from device
+  memory for every row (K = 2048 with MK_V = 16: slices 0-3 only; per row pair each lane issues 32 weight half4,
+  16 gamma half4 device loads and 16 x half4 threadgroup loads -> a third of the device load instructions are gamma).
+- mk_rms_scale_xg + mk_rmsi_row_xg: the rmsnorm prologue also writes xg = float(x) * float(gamma) (the same product)
+  as floats into xs's unused upper 8 KB; the rows read float4 xg, no gamma loads, no conversions. Same bits (Mac
+  51/51). Research: fused rmsnorm-mul kernels (llama.cpp kernel_rms_norm_mul, mlx-native's 3-output rms_norm that
+  computes the norm once for several gammas) reload gamma per row; nobody reports staging x * gamma for a GEMV.
+- xg result (normed C = 128, 2 rounds each): isolated gate/up (mask 111) 10.351 vs 10.472 ms (-0.12: 109.5 GB/s), but
+  the full kernel 18.141 / 18.208 vs exact 18.106-18.20 -> no gain in the real step (the preload touches + phase
+  overlap already hide the gamma loads there). **Dropped, reverted.** The isolated number only says what a phase can
+  do alone; only the full kernel counts.
+- Accounting (C = 128): layer weights at 111.4 GB/s 17.47 ms; graph layers incl. idle ~17.9 (+0.43); megakernel
+  ~18.14 (+0.67). Every per-phase lever since v3 is worth <= 0.1 ms in the full kernel.
+- Next lever (K-plan lever 6, never tried): the certified head (lm_head_argmax_cert_opt: screen 6-bit codes ~206 MB ->
+  select <= 256 survivors -> exact rescore -> argmax, 4 dispatches, 1.991 ms vs a 1.84 ms floor) runs as graph ops
+  after the megakernel. Owning it lets the megakernel do what no kernel of the graph can: in the low-DRAM windows (the
+  select / rescore / argmax tail, the embedding) stream the NEXT step's first weights (layer 0 qkv 12.6 MB + O 8.4 MB)
+  into the system-level cache (A19 Pro: 32 MB SLC per Wccftech / Notebookcheck; A20 Pro presumably >= that), the
+  cross-op prefetch idea of CUDA programmatic dependent launch (the next kernel's weight prefetch overlaps the previous
+  kernel's tail, as in TensorRT-LLM). First: measure the head's per-kernel GPU times (prof-lokinfer run, C = 128).
+- Head measured (prof-lokinfer run --dispatch-times, C = 128): screen 1.966 ms (206 MB: 104.9 GB/s), select 20 us,
+  rescore 4 us, argmax 2.4 us -> the low-DRAM tail is ~26 us: SLC prefetch of the next step's weights would win
+  <= 0.03 ms. Head lever closed (the screen's own 0.12 ms is the shared graph kernel: both arms).
+- Dynamic rows (mk.preload + 4096: rows past the 2-round static prefix claimed one at a time from a per-phase atomic
+  counter in the sync words mk_grid_reset clears, next claim issued before the current row; same bits, Mac 51/51).
+  Research: persistent blocks pulling work from an atomic counter fix static imbalance (GPU butterfly counting
+  arXiv 2601.17707, Atos arXiv 2112.00132); a hot counter can bottleneck (AsyncSparse arXiv 2604.17834).
+  Interleaved A/B (normed C = 128, 2 rounds each): static 18.152 / 18.153, dynamic 18.136 / 18.152 -> neutral:
+  per-simdgroup imbalance is not the gap. **Dropped, reverted.**
+- Barrier spin: every poll also loaded the timeout flag (same 16 bytes as the arrivals the fetch_adds update);
+  now the flag every 256 polls. Research: spinning on one shared atomic is the classic barrier bottleneck (Xiao &
+  Feng, arXiv 1110.4623: fewer atomic accesses per operation); cache-line separation helps less than assumed on some
+  hardware (KIT microbenchmarks). Measuring the no-work skeleton (mask 63, 1.270 ms before) + normed.
+  Result: no-work skeleton 1.270 -> 1.214 ms (-0.6 us per barrier: the contention was real), normed 18.158 / 18.157
+  vs 18.152 -> hidden under work, as the bounds predicted. **Dropped, reverted.**
+- The probe chain reached 111.4 GB/s with the row forms the real kernel ran at 107 (v6), so ~0.9 ms sits in the real
+  kernel's surroundings. Prime suspect: the attention body's registers (126 GPRs with it, 69 without; the grid
+  recommendation 14 -> 28). Test: full kernel with the attention work skipped (mask 2, code present) vs
+  mk.variant = noattn (code absent) at 14 groups, and noattn at 28.
+  Result (normed C = 128, 2 rounds): mask 2 at 14 groups 18.096 / 18.143 (control, attention code present),
+  noattn at 14 groups 18.105, noattn at its recommended 28 groups 21.505 -> the attention body's registers cost
+  nothing at the same grid, and more groups are far worse: registers / occupancy are not the gap.
+- Row-level bubble hypothesis: a persistent simdgroup computes its rows strictly in sequence; after a row's loads
+  land it computes, reduces (8-16 simd_sums) and stores with NO load in flight until the next row's loads issue.
+  A gate/up pair streams ~8 us per simdgroup, so ~0.25 us of bubble per row = the ~3 % gate/up deficit; the graph
+  never has it (the hardware starts new threadgroups' loads while others reduce). gu2 (2 rows per pass) halved the
+  bubbles but needed registers; the preload touches pipeline across phases, not rows.
+- mk.preload + 8192 (row prefetch): before row u, touch the simdgroup's next row u + W (one half per 128-byte line,
+  both halves of a SwiGLU pair; 1-4 extra loads per lane per row) -> its lines stream during this row's reduction.
+  Loads only, same bits (Mac 51/51 default and on). Research: NVIDIA's GPU memory prefetching guidance (a rolling
+  prefetch of distance 1 when warps alone don't hide latency), SAGE (arXiv 2610.14745) GEMV double-buffering the
+  next weight group.
+  Result 1 (touch value added to pf right after its load), normed C = 128 interleaved: static 18.119 / 18.160,
+  row prefetch 18.696 / 18.713 (+0.57 ms); isolated gate/up 10.608 vs 10.472. Lesson (general, Apple GPUs): a
+  thread issues in order, so an instruction that USES a load's value stalls the simdgroup for the full DRAM latency
+  right there; a touch consumed immediately puts a whole DRAM round trip in front of the row's own loads. The
+  barrier-window touches never paid this (the simdgroup is idle anyway). Fix: the touch values go into registers,
+  the row runs, then they are folded into pf (Mac 51/51 default and on); racing again.
+  Result 2 (deferred consumption): static 18.139, row prefetch 18.863 ms -> even worse. The extra touch requests
+  themselves hurt, not the in-order stall: the request pipe looks saturated, so extra requests (even for lines
+  needed ~8 us later) displace useful ones or are evicted before use. **Row prefetch dropped, reverted.**
+- v7 status (normed C = 128, today): exact v3 18.12-18.16. Neutral or worse: noinline rows, x * gamma precompute,
+  dynamic rows, barrier spin, attention-body registers (noattn), row prefetch (+0.6-0.7). Gate/up still streams ~108
+  GB/s on its own vs the graph kernel's 112.4 (597 us per layer in today's profile). Back to research (agent: Apple
+  GPU memory system facts, peak-streaming access patterns, persistent vs short threadgroups, Metal prefetch / async
+  copy).

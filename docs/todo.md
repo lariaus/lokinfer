@@ -151,14 +151,34 @@ Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimiza
     vs v3 at C = 128 / 1536 / 8320, record
     - Search online first: llama.cpp kernel_mul_mv_f16_f32 (N_R0 rows per simdgroup, float x), MLX gemv
       (rows per simdgroup / threadgroup, x in registers), Metal coherent(device) loads + compiler scheduling
-  - [ ] v7 fewer / finer grid syncs: the phases already beat the graph (17.22 vs ~17.74 ms at C = 128); the skeleton
-    (96 barriers + 16 dispatches, ~0.57 ms) loses ~0.8 ms. Attention + combine merged (last unit of a head combines,
-    per-head counter: -16 barriers), qkv -> attention per-head readiness counters instead of a grid barrier
-    - Search online first: "last block" reduction (CUDA threadFenceReduction sample, decoupled look-back), Hazy
-      megakernels instruction-level barriers / counters, MPK event-based task graph, Apple forum threads on
-      cross-threadgroup flags (coherent(device) + fences)
-    - Search online first: arXiv 2610.31479 (megakernel probe on M-series: register footprint vs residency), Apple
-      WWDC "occupancy / register" talks, metalSPARSE GEMV (no threadgroup memory, near-ceiling GEMV)
+  - [ ] v7 work-phase throughput, not syncs: bounds at C = 128 normed (2026-12-14): all work, no grid barriers 18.05,
+    no work 1.27, exact v3 18.20 -> barriers cost only ~0.15 ms; the work itself is above the graph's layers
+    (~17.9; gate/up 9.83 vs graph 9.66). v2 already lost the combine merge (21.78 vs 21.62). First experiment:
+    exact row functions (mk_rmsi_row / mk_gemv_res_row) noinline instead of always_inline (same bits; the ladder
+    probe's fast rows were real calls) -> noise (full x0.986 / 0.990 / 0.986), dropped. Next: per-phase isolation
+    inside the real kernel: down 110.9 GB/s (= graph), gate/up 108.2 (graph 111.1: -0.27 ms on its own). Next: xg =
+    x * gamma precomputed once per rmsnorm phase -> isolated gate/up -0.12 ms, full step no gain: dropped. Next: the
+    head inside the megakernel + next-step weight prefetch into the SLC during the head's low-DRAM tail (lever 6)
+    - Search online first: CUDA programmatic dependent launch (cudaGridDependencySynchronize, TensorRT-LLM weight
+      prefetch in the previous kernel's tail), A19 / A20 Pro SLC size + replacement policy, Hazy megakernel next-weight
+      prefetch during attention
+    - head measured (prof --dispatch-times): screen 1.966 ms (104.9 GB/s), select / rescore / argmax 26 us -> the low-DRAM
+      tail is too short for SLC prefetch (<= 0.03 ms): head lever closed. Now: dynamic rows (mk.preload + 4096: rows
+      past the static prefix claimed from a per-phase atomic counter, the hardware scheduler's balance; same bits)
+    - Search online first: persistent-threads atomic work queues (Atos arXiv 2112.00132, GPU butterfly counting
+      arXiv 2601.17707), atomic-counter contention (AsyncSparse arXiv 2604.17834), Stream-K tail balance
+    - dynamic rows neutral (18.136 / 18.152 vs 18.152 / 18.153), barrier spin timeout check (skeleton -0.06, step 0),
+      attention-body registers (noattn = control at 14 groups; 28 groups 21.5): all dropped. Now: distance-1 row
+      prefetch (mk.preload + 8192: touch the next row before computing the current; same bits)
+    - Search online first: NVIDIA GPU memory prefetching blog (rolling prefetch), SAGE arXiv 2610.14745 GEMV
+      double-buffering, CUTLASS multistage pipelines
+    - row prefetch: +0.57 ms (consumed at once) / +0.72 ms (deferred) -> dropped. Back to research: Apple GPU memory
+      system (outstanding requests, caches), peak-streaming patterns, persistent vs short threadgroups
+    - Search online first: philipturner/metal-benchmarks, dougallj applegpu / Asahi AGX docs, Chips and Cheese Apple
+      GPU memory articles, WWDC GPU occupancy talks, Metal simdgroup_async_copy
+    - Search online first: Blender Cycles Metal inlining policy commit (rB2b88ee50fb7), Apple forum threads on
+      Metal function calls / noinline cost, llama.cpp + MLX GEMV row loops (x in registers), CUDA last-block /
+      Hazy counters (sync lever, small here)
 
 ## Llama 3 E2E pipeline (L)
 
