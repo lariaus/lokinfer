@@ -93,8 +93,8 @@
      "title": "K6 v12 head in kernel: x1.002 / 1.007 / 1.002"
     },
     {
-     "status": "doing",
-     "title": "K6 v13 widen the lead (head preload, bounds)"
+     "status": "done",
+     "title": "K6 v13 head preload: neutral, dropped"
     }
    ]
   }
@@ -105,7 +105,7 @@
    "phases": [
     "K"
    ],
-   "done": 20,
+   "done": 21,
    "total": 23
   }
  ]

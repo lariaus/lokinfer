@@ -217,8 +217,11 @@ Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimiza
     phases, bit for bit with the graph's token; removes 4 dispatch boundaries, screen streamed by the persistent grid)
     (done 2026-12-14, default mk.head = 1: -0.10 / -0.10 / -0.11 ms -> full step x1.002 / 1.007 / 1.002 of the graph;
     Mac 59/59, A20 head + golden tests 10/10)
-  - [~] v13 widen the lead: preload touches into the head (the last layer's barrier windows touch the first code rows),
+  - [x] v13 widen the lead: preload touches into the head (the last layer's barrier windows touch the first code rows),
     then the remaining bounds (barriers 0.14, streaming 0.11 ms vs the 111.6 GB/s ceiling)
+    (dropped 2026-12-14: within 0.01 ms; the step is at 98.6 % of its DRAM floor (19.82 vs 19.55 ms at C = 128), the
+    head at its floor (1.88 vs 1.85); forward pass ahead of the graph at every context -> K5 E2E unblocked; next
+    E2E-level lever: several tokens per megakernel launch (method doc idea; prior art: token loop on the GPU))
     - Search online first: CUDA programmatic dependent launch / weight prefetch in the previous kernel's tail
       (TensorRT-LLM), Hazy "no bubbles" next-instruction weight loads, NVIDIA memory prefetching blog
     - Search online first: Hazy llama megakernel lm_head / argmax ops, MPK in-kernel sampling, FlashSampling (arXiv

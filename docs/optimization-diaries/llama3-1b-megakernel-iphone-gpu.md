@@ -714,3 +714,15 @@ staged rows, inlining is not what costs (v6's always_inline penalty was specific
 - Result (A20, full step, interleaved, 2 rounds x 2 each): head inside 19.819 / 19.816, 20.242 / 20.264, 22.351 /
   22.351 ms vs head after 19.926 / 19.924, 20.356 / 20.343, 22.461 / 22.456 (C = 128 / 1536 / 8320): -0.10 / -0.10 /
   -0.11 ms. vs the graph: **x1.002 / 1.007-1.008 / 1.002** (head after: x0.997 / 1.002 / 0.997). Kept as the default.
+- Where the step stands after v12 (C = 128): head = full step - normed = 19.82 - 17.94 = 1.88 ms vs its floor 1.85
+  (206 MB at 111.6 GB/s): the in-kernel head is at its floor. Step floor 17.42 (layer bytes) + 1.85 (head) + 0.28 (no
+  work, no barriers) = 19.55 ms; the step is at 19.82 (98.6 %). Left: barrier drains 0.14 (all work without barriers
+  17.81 vs 17.94 normed), streaming 0.11 (17.53 ms of layer work = 111.0 GB/s). Plain f16 weights fix the bytes.
+
+## 2026-12-14 · K6 v13: head code rows touched in the last layer's barrier window (mk.preload + 128) · dropped
+- Idea: the last down phase's split barrier touched nothing (the next-layer touch returns after layer 15); touch each
+  simdgroup's first 2 rows of the head's codes there (one word per 128-byte line), as the K6 v3 touches do for the
+  next GEMV phase (the weight-prefetch-in-the-previous-kernel's-prologue idea of dependent launches, CUTLASS docs).
+- Result (A20, full step, interleaved, 2 rounds x 2): 3314 19.808 / 19.820, 20.256 / 20.246, 22.364 / 22.361 vs 3186
+  19.814 / 19.830, 20.245 / 20.240, 22.361 / 22.411 ms -> within 0.01 ms (the screen's first rows were a few us of a
+  1.88 ms phase). Dropped, reverted. Megakernel vs the graph in these runs: x1.002-1.003 / 1.008 / 1.002.
