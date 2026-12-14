@@ -84,8 +84,8 @@ system.
 **Model index** (both pages, user 2026-12-14): plain links under the colour legend, one line per model in the page's
 order: "model: Mac GPU · iPhone GPU · 81 / 84 · 2026-12-07" = the device versions it has (the only links, each to its
 card), its #1 count (the section title's numbers; green = all won, red = not all) and the date of its newest
-measurement in italic. Styled as a card like the result cards (model name in bold, a hairline between rows,
-device links with a soft underline). No table; no other colours. The
+measurement in italic. Plain lines, model name in semibold (a card style was tried and rejected: too much). No
+table; no other colours. The
 model name jumps to its section, a device to that card (`#/model/<name>/<device>`, which also expands a collapsed
 section). Built by `modelIndexHTML` in `perf/results-common.js`.
 
