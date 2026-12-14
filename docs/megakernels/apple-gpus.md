@@ -203,3 +203,26 @@ certified head) [lk].
 - **Things that did not pay on the A20** (each raced in the full step): tagged data-as-sync instead of barriers,
   dynamic row claiming, row prefetch (extra requests hurt: +0.6 ms), sg-major / block row placement, 16 groups (not
   co-resident), folding the final norm into the head, touching the head's first rows in the last barrier window.
+
+## The A20 Pro bandwidth ceiling (K7 step back, 2026-12-14)
+
+- Two very different probes agree: the stream probe `lk_probe_read` (1 M threads, 4 x 16-byte loads in flight each)
+  111.7 GB/s, and the dependent persistent GEMV chain (7 x 256 threads, ~230 KB in flight across the chip) 111.3-111.6
+  GB/s. Bytes in flight differ by more than 100x for the same number: the limit is DRAM, not latency hiding **[inf]**.
+- Theoretical peak **[inf]**: Apple quotes +50 % bandwidth over the A19 Pro (64-bit LPDDR5X-9600, 76.8 GB/s) and "the
+  widest memory interface ever shipped in an iPhone" -> 96-bit LPDDR5X-9600 = 115.2 GB/s; 111.7 = 97 % of it (Apple
+  GPUs reach ~80-98 % of nominal in public measurements: M2 Pro > 200 of 204.8 GB/s, MLX M=1 GEMV ~80 % on M1 Pro).
+- System-level cache: size unpublished for the A20 Pro (A19 Pro reportedly 32 MB); GPU reads allocate into it (side
+  channel papers SLAC / EXAM). At 111 GB/s a 32 MB cache turns over every ~0.3 ms: weights cannot stay resident from
+  one token to the next; no buffer cache hint exists in Metal.
+- Not bandwidth levers on this GPU: `constant` address space, the undocumented simdgroup async copy (reported emulated
+  on M3 / M4), next-op prefetch into the cache (lost in two other projects and in our K2), residency sets / hazard
+  tracking (CPU-side costs only). What matters: 16-byte loads interleaved across lanes (one instruction = 512
+  contiguous bytes): 110.2 vs 81.0 GB/s for row-per-lane in our probe.
+- The only documented way to read fewer DRAM bytes is lossless hardware compression of private (blit-filled)
+  textures. It would change the bytes read, like a lossless weight format, so it is outside the plain-f16
+  scorecard rules (same bytes as the reference engines); unmeasured.
+- Consequence for the 1B decode step: with plain f16 bytes fixed, the step (19.82 ms at C = 128) is at 98.6 % of the
+  floor computed from the measured probe and ~95.7 % of the inferred theoretical peak.
+- Sources: Apple A20 Pro announcement / leaks (MacRumors, iClarified), TechInsights teardown,
+  philipturner/metal-benchmarks, Chips and Cheese M2 Pro iGPU article, Apple tech talk 111431, WWDC22 10159.

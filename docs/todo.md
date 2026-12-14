@@ -116,6 +116,9 @@ Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimiza
 - [~] K7 step back (user, 2026-12-14: 'explore more ... are you even close to such a complex and advanced system?'):
   gap survey of the docs + other implementations vs our kernel, and the A20 bandwidth ceiling (is the 111.6 GB/s
   probe the real limit?) -> ranked experiment list
+  (2026-12-14 ceiling: yes: stream probe 111.7 and the 1,792-thread GEMV chain 111.5 GB/s agree; inferred peak
+  115.2 GB/s (96-bit LPDDR5X-9600) -> 97 %; the cache cannot hold weights across tokens; texture compression would
+  cut bytes = outside the plain-f16 rule; gap survey running)
   - Search online first: Hazy Megakernels source, MPK, Cohere megakernel, megakernel-zoo, mpk-apple / metal
     megakernels, philipturner/metal-benchmarks, Chips and Cheese Apple GPU, MLX / llama.cpp gemv GB/s
 - [ ] K6+ optimization versions (split barrier, fine-grained counters, stream shape, DRAM-idle windows, context
