@@ -50,6 +50,21 @@ def llama3_1b_layers_mk_gpu(ids, pos, kv, embed, inv_freq, norm_g, *layer_weight
     return TensorType(f16, [1, 2048])
 
 
+@kernel_op("llama3_1b_step_mk_gpu", inout=[2])
+def llama3_1b_step_mk_gpu(ids, pos, kv, embed, inv_freq, norm_g, *weights, eps):
+    """One Llama-3.2-1B decode step with the certified LM head inside the megakernel (K6 v12): weights = the 96 layer
+    weights, then the head's screening tables codes i32[V, 384], scales f16[V, 32], norms f32[V, 2] (fold_cert of the
+    tied embedding) -> the next token i64[1], the graph's lm_head_argmax_cert_opt token bit for bit."""
+    from ..dtypes import f16, f32, i32
+    check(len(weights) == L1B_LAYERS * L1B_PER_LAYER + 3, "needs the 96 layer weights + codes, scales, norms")
+    _l1b_check(ids, pos, kv, embed, inv_freq, norm_g, weights[:-3])
+    codes, scales, norms = weights[-3:]
+    check(codes.dtype is i32 and codes.rank == 2, "codes must be i32[V, 384]")
+    check(scales.dtype is f16 and scales.rank == 2, "scales must be f16[V, 32]")
+    check(norms.dtype is f32 and norms.rank == 2, "norms must be f32[V, 2]")
+    return TensorType(i64, [1])
+
+
 @kernel_op("llama3_1b_layers_mk_debug_gpu", inout=[2])
 def llama3_1b_layers_mk_debug_gpu(ids, pos, kv, embed, inv_freq, norm_g, *layer_weights, eps, layers, stop_layer,
                                   stop_phase):

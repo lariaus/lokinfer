@@ -9,10 +9,13 @@
 
 #include "../common/mk_grid.h"
 #include "bodies.h"
+#include "head.h"
 
 // Address table (ulong GPU addresses, in the params ring: written by the host every call): fixed slots, then 6 per layer.
 constant constexpr uint MK_A_IDS = 0, MK_A_POS = 1, MK_A_KV = 2, MK_A_EMBED = 3, MK_A_INVF = 4, MK_A_NORM = 5,
                         MK_A_OUT = 6, MK_A_LAYER0 = 8, MK_A_PER_LAYER = 6;  // ln1, qkv, o, ln2, gateup, down
+// K6 v12 (llama3_1b_step_mk_gpu): the certified head's codes / scales / norms after the 16 layers' slots
+constant constexpr uint MK_A_HEAD = MK_A_LAYER0 + 16 * MK_A_PER_LAYER;
 
 constant constexpr uint MK_D = 2048, MK_QKV = 3072, MK_FF = 8192, MK_QH = 32, MK_KVH = 8, MK_HD = 64, MK_G = 4;
 // scratch (halves): residual h | qkv | attention out | mlp; then the attention partials (floats)
@@ -42,6 +45,8 @@ struct MkL1bParams {
                                 // arrive and wait (0 off; + 16: not simdgroup 0, the one that spins)
   uint fixed_splits;            // mk.attn_splits: the decode attention's split count (0 = the kps rule above)
   uint skip_mask;               // diagnosis (mk.skip_phases): phases whose work is skipped, barriers kept (WRONG outputs)  // this dispatch's phases, flat (layer * 6 + phase): a step = several dispatches
+  uint head;                    // K6 v12: 1 = the certified LM head runs in the step's last dispatch; out = the token (i64);
+                                // 2 = the same with every row rescored (the fallback path, tests)
 };
 
 // sync[MK_SYNC_TIMEOUTS]: barrier timeouts so far (outside the words mk_grid_reset clears; the host reports new ones)
@@ -70,7 +75,8 @@ static inline device T* mk_addr(constant ulong* a, uint i) {
 // attention body's registers cost the other phases (K4 diagnosis, 2026-12-13).
 template <bool ATTN, uint PARTS>
 static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, device coherent(device) half* scr,
-                               device coherent(device) float* part, constant MkL1bParams& p, uint tg, uint G, uint tid,
+                               device coherent(device) float* part, device coherent(device) uint* hs,
+                               constant MkL1bParams& p, uint tg, uint G, uint tid,
                                uint lane, uint sg, threadgroup float* red, threadgroup MkAttnShared& ash,
                                threadgroup half* xs, threadgroup half* rs_tg, threadgroup uint& tg_ok) {
   const uint W = G * MK_NSG, w0 = tg * MK_NSG + sg;  // GEMV rows: one per simdgroup, round robin over the grid
@@ -155,6 +161,10 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
     return mk_grid_wait(sync, k++, G, p.spin_limit, tid, &tg_ok);
   };
 
+  // K6 v12: the head's survivor counter, cleared at the start of the step (>= 97 grid barriers before the select)
+  if (p.head && first && tg == 0 && tid == 0)
+    atomic_store_explicit(reinterpret_cast<device atomic_uint*>(reinterpret_cast<device uint*>(hs) + MK_HS_CNT), 0u,
+                          memory_order_relaxed);
   if (first && !gbar(0, -1)) ok = false;
   if (first && ok && p.stop_phase == MK_PHASE_EMBED) {
     dump();
@@ -246,8 +256,97 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
     touch((p.phase_end - 1) / 6, (p.phase_end - 1) % 6);
   if (pf == -1.0f && p.skip_mask == 0xdeadu) out[0] = half(pf);  // keeps mk.preload's loads (never taken)
   // ---- final RMSNorm (a full step's last dispatch only)
-  if (((PARTS >> 9) & 1u) == 0u && ok && p.phase_end == total && tg == 0) mk_rmsnorm_row(  // bit 9: no norm
+  if (((PARTS >> 9) & 1u) == 0u && !p.head && ok && p.phase_end == total && tg == 0) mk_rmsnorm_row(  // bit 9: no norm
       h, mk_addr<const half>(addr, MK_A_NORM), out, MK_D, p.eps, tid, red);
+  // ---- K6 v12: the certified LM head (head.h) in the step's last dispatch
+  if (((PARTS >> 9) & 1u) == 0u && p.head && ok && p.phase_end == total) {
+    // every group normalizes the row itself (the final norm's own arithmetic: the graph head's input, same bits)
+    mk_rmsnorm_row(h, mk_addr<const half>(addr, MK_A_NORM), xs, MK_D, p.eps, tid, red);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    const device uint* codes = mk_addr<const uint>(addr, MK_A_HEAD + 0);
+    const device half* hscale = mk_addr<const half>(addr, MK_A_HEAD + 1);
+    const device float* hnorm = mk_addr<const float>(addr, MK_A_HEAD + 2);
+    device float* const hsf = reinterpret_cast<device float*>(hs);  // stores (plain: K6 v10)
+    device uint* const hsu = reinterpret_cast<device uint*>(hs);
+    const device coherent(device) float* hcf = reinterpret_cast<const device coherent(device) float*>(hs);  // reads
+    const device coherent(device) uint* hcu = hs;
+    device atomic_uint* cnt = reinterpret_cast<device atomic_uint*>(hsu + MK_HS_CNT);
+    // screen
+    {
+      const float xn = mk_head_xnorm(xs, lane);
+      half4 xh[16];
+      _Pragma("clang loop unroll(full)")
+      for (uint i = 0; i < 16; ++i) xh[i] = *reinterpret_cast<threadgroup const half4*>(xs + lane * 64 + 4 * i);
+      float best = -INFINITY;
+      for (uint v = w0; v < p.vocab; v += W) {
+        const float c = mk_head_screen_row(codes, hscale, v, xh, lane);
+        if (lane == 0) {
+          const float sl = mk_head_slack(c, xn, hnorm[2 * size_t(v)], hnorm[2 * size_t(v) + 1]);
+          hsf[MK_HS_UP + v] = c + sl;
+          best = fmax(best, c - sl);
+        }
+      }
+      if (lane == 0) hsf[MK_HS_SGMAX + w0] = best;
+    }
+    if (!gbar(0, -1)) ok = false;
+    // select
+    if (ok) {
+      float T = -INFINITY;
+      for (uint i = lane; i < W; i += 32) T = fmax(T, hcf[MK_HS_SGMAX + i]);
+      T = simd_max(T);
+      for (uint v = tg * 256 + tid; v < p.vocab; v += G * 256)
+        if (!(hcf[MK_HS_UP + v] < T)) {
+          const uint kk = atomic_fetch_add_explicit(cnt, 1u, memory_order_relaxed);
+          if (kk < MK_HEAD_K) hsu[MK_HS_IDX + kk] = v;
+        }
+    }
+    if (ok && !gbar(0, -1)) ok = false;
+    // rescore (all rows when none or more than MK_HEAD_K survived)
+    const uint nn = atomic_load_explicit(cnt, memory_order_relaxed);
+    const bool fb = p.head == 2u || nn == 0 || nn > MK_HEAD_K;  // mk.head = 2: forced (tests)
+    const uint m = fb ? p.vocab : nn;
+    if (ok) {
+      const device half* table = mk_addr<const half>(addr, MK_A_EMBED);
+      for (uint i = w0; i < m; i += W) {
+        const uint row = fb ? i : hcu[MK_HS_IDX + i];
+        const float val = mk_head_rescore_row(xs, table, row, lane);
+        if (lane == 0) {
+          hsf[MK_HS_VALS + i] = val;
+          hsu[MK_HS_ROWS + i] = row;
+        }
+      }
+    }
+    if (ok && !gbar(0, -1)) ok = false;
+    // argmax (group 0)
+    if (ok && tg == 0) {
+      float bv = -INFINITY;
+      uint br = 0xFFFFFFFFu;
+      for (uint i = tid; i < m; i += 256) {
+        const float vv = hcf[MK_HS_VALS + i];
+        const uint rr = hcu[MK_HS_ROWS + i];
+        if (mk_head_better(vv, rr, bv, br)) { bv = vv; br = rr; }
+      }
+      for (ushort off = 16; off > 0; off >>= 1) {
+        const float ov = simd_shuffle_down(bv, off);
+        const uint orr = simd_shuffle_down(br, off);
+        if (lane + off < 32 && mk_head_better(ov, orr, bv, br)) { bv = ov; br = orr; }
+      }
+      threadgroup float* sv = reinterpret_cast<threadgroup float*>(rs_tg);
+      threadgroup uint* sr = reinterpret_cast<threadgroup uint*>(rs_tg) + MK_NSG;
+      if (lane == 0) { sv[sg] = bv; sr[sg] = br; }
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      if (sg == 0) {
+        bv = lane < MK_NSG ? sv[lane] : -INFINITY;
+        br = lane < MK_NSG ? sr[lane] : 0xFFFFFFFFu;
+        for (ushort off = 16; off > 0; off >>= 1) {
+          const float ov = simd_shuffle_down(bv, off);
+          const uint orr = simd_shuffle_down(br, off);
+          if (lane + off < 32 && mk_head_better(ov, orr, bv, br)) { bv = ov; br = orr; }
+        }
+        if (lane == 0) mk_addr<long>(addr, MK_A_OUT)[0] = br == 0xFFFFFFFFu ? 0 : long(br);
+      }
+    }
+  }
 
   if (tid == 0 && mk_grid_exit(sync, G)) {
     if (atomic_load_explicit(&sync[kMkTimeout], memory_order_relaxed) != 0u)
@@ -263,7 +362,7 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
   __VA_ARGS__ void NAME(                                                                                                     \
       constant ulong* addr [[buffer(0)]], device atomic_uint* sync [[buffer(1)]],                                     \
       device coherent(device) half* scr [[buffer(2)]], device coherent(device) float* part [[buffer(3)]],             \
-      constant MkL1bParams& p [[buffer(4)]], uint tg [[threadgroup_position_in_grid]],                                \
+      constant MkL1bParams& p [[buffer(4)]], device coherent(device) uint* hs [[buffer(5)]], uint tg [[threadgroup_position_in_grid]],                                \
       uint G [[threadgroups_per_grid]], uint tid [[thread_index_in_threadgroup]],                                     \
       uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]]) {                          \
     threadgroup float red[(2 + 1) * MK_NSG];                                                                           \
@@ -271,7 +370,7 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
     threadgroup half xs[MK_FF]; /* the staged activation vector of a GEMV phase */                                    \
     threadgroup half rs_tg[MK_D]; /* the staged residual (O, down) */                                                  \
     threadgroup uint tg_ok;                                                                                            \
-    mk_l1b_body<ATTN, PARTS>(addr, sync, scr, part, p, tg, G, tid, lane, sg, red, ash, xs, rs_tg, tg_ok);                            \
+    mk_l1b_body<ATTN, PARTS>(addr, sync, scr, part, hs, p, tg, G, tid, lane, sg, red, ash, xs, rs_tg, tg_ok);                            \
   }
 MK_L1B_ENTRY(mk_llama3_1b, true)
 MK_L1B_ENTRY(mk_llama3_1b_noattn, false)

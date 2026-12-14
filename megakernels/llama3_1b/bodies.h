@@ -349,7 +349,9 @@ METAL_FUNC void mk_attn_combine_head(const cfloat* part, device half* out, uint 
 }
 
 // ---- final RMSNorm of one row (lk_f16_rmsnorm with 256 threads = normThreads(2048)): out = half(g * half(x * r)).
-METAL_FUNC void mk_rmsnorm_row(const chalf* x, const device half* g, device half* out, uint cols, float eps, uint lid,
+// OUT: device half* (the normed output) or threadgroup half* (K6 v12: every group's copy for the in-kernel head)
+template <typename OUT>
+METAL_FUNC void mk_rmsnorm_row(const chalf* x, const device half* g, OUT out, uint cols, float eps, uint lid,
                                threadgroup float* sh) {
   constexpr uint NT = 256;
   float s = 0.0f;

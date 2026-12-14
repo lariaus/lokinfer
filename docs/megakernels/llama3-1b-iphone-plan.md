@@ -253,7 +253,10 @@ the same body on the same inputs gives the same bits. Decisions:
 2. **v0 stops before the head**: the megakernel op returns the final normalized row f16[1, 2048] and the graph keeps
    `lm_head_argmax_cert_opt` (4 dispatches, ~2.0 ms; its remaining loss vs the floor is ~0.14 ms). The head moves
    inside in a later version (lever 6). The op: `llama3_1b_layers_mk_gpu(ids i64[1], pos i64[1], kv f16[16, 2, P, 512]
-   (inout), embed, per-layer weights...) -> f16[1, 2048]`.
+   (inout), embed, per-layer weights...) -> f16[1, 2048]`. **Done in K6 v12 (default):** `llama3_1b_step_mk_gpu(...,
+   codes, scales, norms) -> i64[1]` runs the certified head as the dispatch's last phases (megakernels/llama3_1b/
+   head.h: per-group final norm in threadgroup memory, screen -> select -> rescore -> argmax, 3 grid barriers), the
+   graph's token bit for bit, -0.1 ms per step.
 3. **Phases per layer** (v0: a full grid barrier between phases): QKV rows -> attention units (+ combine units when
    splits > 1) -> O rows (+ residual) -> gate/up rows -> down rows (+ residual). Embedding row before layer 0, final
    norm after layer 15. Residual stream, qkv, attention output and the FFN activation live in a device scratch

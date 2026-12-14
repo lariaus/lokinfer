@@ -101,11 +101,15 @@ def setup(request, device_name):
         "ref_tok": r.load(M.build_generate(sd, "1b", "gpu", "opt", options=opts, token_io=True)),
         "ref_norm": r.load(_ref_normed(M, c, opts)),
         # the graph's own split rule: every body checked bit for bit against the unchanged graph
-        "mk_tok": r.load(MK1.build_decode(c, dict(opts, **{"mk.attn_splits": "0"}))),
+        "mk_tok": r.load(MK1.build_decode(c, dict(opts, **{"mk.attn_splits": "0", "mk.head": "0"}))),
         "mk_norm": r.load(MK1.build_decode(c, dict(opts, **{"mk.attn_splits": "0"}), out="normed")),
         # the default (mk.attn_splits = 3): test_step_bitwise_default_splits
         "mk_tok_def": r.load(MK1.build_decode(c, opts)),
         "mk_norm_def": r.load(MK1.build_decode(c, opts, out="normed")),
+        # K6 v12: the certified head inside the megakernel (graph split rule: the graph's token bit for bit);
+        # mk.head = 2 rescores every row (the select's fallback path)
+        "mk_head": r.load(MK1.build_decode(c, dict(opts, **{"mk.attn_splits": "0", "mk.head": "1"}))),
+        "mk_head_fb": r.load(MK1.build_decode(c, dict(opts, **{"mk.attn_splits": "0", "mk.head": "2"}))),
     }
     return M, sd, opts, r, models
 
@@ -236,6 +240,36 @@ def test_step_decode_sequence(setup, c):
     r.free(kv_b)
 
 
+@pytest.mark.parametrize("c", [128, 1536, 8320])
+def test_step_head_in_kernel_sequence(setup, c):
+    """K6 v12: 20 greedy decode steps (each step's token fed to the next) with the certified head inside the megakernel
+    == the per-op graph's token at every step, and the whole KV after them."""
+    M, sd, opts, r, m = setup
+    kv0 = _kv(c, pad=20, seed=c + 23)
+    kv_a, kv_b = r.kv(kv0), r.kv(kv0)
+    tok = 9906 + c
+    for i in range(20):
+        want = int(r.run(m["ref_tok"], [tok], c + i, kv_a).reshape(-1)[0])
+        got = int(r.run(m["mk_head"], [tok], c + i, kv_b).reshape(-1)[0])
+        assert got == want, f"token C={c} step {i}: {got} vs {want}"
+        tok = want
+    _same(r.read(kv_b), r.read(kv_a), f"KV after 20 steps C={c}")
+    r.free(kv_a)
+    r.free(kv_b)
+
+
+@pytest.mark.parametrize("c", [128, 1536])
+def test_step_head_fallback(setup, c):
+    """K6 v12: the head's all-rows path (mk.head = 2: every row rescored, as when no row or more than MK_HEAD_K rows
+    survive the screen) gives the graph's token."""
+    M, sd, opts, r, m = setup
+    for k in range(3):
+        tok = 791 + 1000 * k + c
+        want, _ = _step(r, m["ref_tok"], tok, c, _kv(c, seed=c + k))
+        got, _ = _step(r, m["mk_head_fb"], tok, c, _kv(c, seed=c + k))
+        assert int(got.reshape(-1)[0]) == int(want.reshape(-1)[0]), f"token C={c} case {k}"
+
+
 @pytest.mark.parametrize("case", ["short", "medium"])
 def test_greedy_golden(setup, case, device_name):
     """Level 7: decode on the megakernel from the per-op graph's prefill: tokens == the per-op token-io decode, and the
@@ -249,7 +283,7 @@ def test_greedy_golden(setup, case, device_name):
     g = golden_of("1b", case)
     ids, gold = g["prompt"], g["tokens"].tolist()
     seqs = {}
-    for name in ("ref_tok", "mk_tok"):
+    for name in ("ref_tok", "mk_tok", "mk_head"):
         kv = r.kv(np.zeros((L, 2, len(ids) + len(gold), W), np.float16))
         for s in range(0, len(ids), M.PREFILL_CHUNK):
             logits = r.run(gen, ids[s:s + M.PREFILL_CHUNK], s, kv)
@@ -263,6 +297,7 @@ def test_greedy_golden(setup, case, device_name):
         r.free(kv)
         seqs[name] = toks
     assert seqs["mk_tok"] == seqs["ref_tok"], "megakernel decode != per-op decode"
+    assert seqs["mk_head"] == seqs["ref_tok"], "megakernel decode (head inside) != per-op decode"
     toks = seqs["mk_tok"]
     if toks != gold:
         i = next((k for k, (x, y) in enumerate(zip(toks, gold)) if x != y), min(len(toks), len(gold)))

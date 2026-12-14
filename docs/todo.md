@@ -213,8 +213,14 @@ Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimiza
     111.6); 5-bit head screen studied (p99 47k survivors: parked), screen ALU / rows-per-simdgroup prototypes: noise
     - Search online first: certified / bounded top-1 screening (Loopy arXiv 2610.05265, FlashSampling arXiv
       2603.15854), FasterTransformer / Marlin 0x6400 int -> half conversion, philipturner/metal-benchmarks
-  - [~] v12 certified LM head inside the persistent dispatch (screen -> select -> rescore -> argmax as megakernel
+  - [x] v12 certified LM head inside the persistent dispatch (screen -> select -> rescore -> argmax as megakernel
     phases, bit for bit with the graph's token; removes 4 dispatch boundaries, screen streamed by the persistent grid)
+    (done 2026-12-14, default mk.head = 1: -0.10 / -0.10 / -0.11 ms -> full step x1.002 / 1.007 / 1.002 of the graph;
+    Mac 59/59, A20 head + golden tests 10/10)
+  - [~] v13 widen the lead: preload touches into the head (the last layer's barrier windows touch the first code rows),
+    then the remaining bounds (barriers 0.14, streaming 0.11 ms vs the 111.6 GB/s ceiling)
+    - Search online first: CUDA programmatic dependent launch / weight prefetch in the previous kernel's tail
+      (TensorRT-LLM), Hazy "no bubbles" next-instruction weight loads, NVIDIA memory prefetching blog
     - Search online first: Hazy llama megakernel lm_head / argmax ops, MPK in-kernel sampling, FlashSampling (arXiv
       2603.15854: argmax fused into the LM-head matmul), lokinfer lk_f16o_cert_* kernels
 

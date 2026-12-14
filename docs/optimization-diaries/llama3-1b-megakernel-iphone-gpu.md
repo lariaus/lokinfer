@@ -696,3 +696,21 @@ staged rows, inlining is not what costs (v6's always_inline penalty was specific
   16-bit sources directly). A20 GPU busy 1.977 / 1.991 vs 1.992 ms: the screen is not ALU-bound. 32 rows per
   simdgroup instead of 8 (x prologue amortized): 1.947 / 2.014: noise. Both reverted; the screen's 104.9 GB/s stays
   unexplained (no limiter counters on the A20 from the CLI).
+
+## 2026-12-14 · K6 v12: certified LM head inside the persistent dispatch (mk.head = 1) · kept, default
+- Idea (plan lever 6, prior art: LM head over all cores with the argmax fused in published megakernels): the graph's
+  lm_head_argmax_cert_opt (6-bit screen 1.966 ms at 104.9 GB/s + select / rescore / argmax, 4 dispatches) as phases
+  of the megakernel: no dispatch boundary between the last layer and the screen, the screen streamed by the
+  persistent grid (one simdgroup per head row, the GEMV phases' row order), 3 more grid barriers.
+- Design (megakernels/llama3_1b/head.h, new op llama3_1b_step_mk_gpu -> the token): every group normalizes the row
+  itself into threadgroup memory (the final norm's arithmetic: the graph head's input bit for bit), screen ->
+  barrier -> select (atomic survivor list, cap 4096; the counter is cleared by group 0 at the start of the step) ->
+  barrier -> rescore (lk_f16o_cert_rescore_ks<4, 2>'s per-row arithmetic: its 4 K slices replayed by one simdgroup,
+  simd_sum each, summed in slice order from 0) -> barrier -> argmax on group 0 (torch's order: NaN max, ties ->
+  smallest row; a total order, so the token does not depend on the list order). No row or more than 4096 survivors
+  -> every row is rescored; mk.head = 2 forces that path for the tests.
+- Checks: Mac 59 / 59; A20 10 / 10 head + golden tests (20-step greedy sequences at C = 128 / 1536 / 8320 fed back
+  token by token == the graph at every step, forced fallback, the short / medium goldens == the per-op decode).
+- Result (A20, full step, interleaved, 2 rounds x 2 each): head inside 19.819 / 19.816, 20.242 / 20.264, 22.351 /
+  22.351 ms vs head after 19.926 / 19.924, 20.356 / 20.343, 22.461 / 22.456 (C = 128 / 1536 / 8320): -0.10 / -0.10 /
+  -0.11 ms. vs the graph: **x1.002 / 1.007-1.008 / 1.002** (head after: x0.997 / 1.002 / 0.997). Kept as the default.

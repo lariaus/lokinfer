@@ -540,6 +540,11 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "+ 32 = also before a dispatch that ends inside the step exits; + 64 = groups with less attention / combine "
        "work than others touch further O rows meanwhile (bits 8-11: rows, 0 = 4); 0 = off (default 3186 = 2 rows + 16 + "
        "32 + 64 + 12 idle rows: K6 v3 iPhone A/B x0.983 / 0.989 / 0.988 at 114 vs x0.975 / 0.980 / 0.980 off; 12 rows -0.03 ms)"},
+      {"mk.head", "LOKINFER_MK_HEAD", "model",
+       "Llama-3.2-1B decode megakernel (python/lokinfer/megakernels/llama3_1b.py build_decode): 1 = the certified LM head "
+       "inside the megakernel's dispatch (default; llama3_1b_step_mk_gpu, K6 v12: -0.1 ms); 0 = the graph's "
+       "lm_head_argmax_cert_opt after it; "
+       "2 = in the megakernel with every row rescored (the fallback path: tests)"},
       {"mk.attn_splits", "LOKINFER_MK_ATTN_SPLITS", "model",
        "Llama-3.2-1B decode megakernel: the decode attention's split count (each split one unit per kv head; chunk = "
        "ceil(keys / splits)); 0 = the graph's f16.attn_keys_per_split rule (default 3: fewer, longer units win in the "

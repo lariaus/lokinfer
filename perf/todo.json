@@ -89,8 +89,12 @@
      "title": "K6 v11 norm folded into head: neutral"
     },
     {
+     "status": "done",
+     "title": "K6 v12 head in kernel: x1.002 / 1.007 / 1.002"
+    },
+    {
      "status": "doing",
-     "title": "K6 v12 certified head inside the megakernel"
+     "title": "K6 v13 widen the lead (head preload, bounds)"
     }
    ]
   }
@@ -101,8 +105,8 @@
    "phases": [
     "K"
    ],
-   "done": 19,
-   "total": 22
+   "done": 20,
+   "total": 23
   }
  ]
 }

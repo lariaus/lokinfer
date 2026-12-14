@@ -4,6 +4,8 @@
 //   llama3_1b_layers_mk_gpu(ids i64[1], pos i64[1], kv f16[16, 2, P, 512] (inout), embed f16[V, 2048],
 //                           inv_freq f32[32], norm_g f16[2048], 16 x (ln1.g, qkv.wt, o.wt, ln2.g, gateup.wt, down.wt);
 //                           eps) -> f16[1, 2048]: the final normalized row (the graph's certified head follows)
+//   llama3_1b_step_mk_gpu(the same operands, then the certified head's codes i32[V, 384], scales f16[V, 32], norms
+//                           f32[V, 2]; eps) -> i64[1]: the next token, the head inside the megakernel (K6 v12, head.h)
 //   llama3_1b_layers_mk_debug_gpu(same operands; eps, layers, stop_layer, stop_phase) -> f16[15360]: the scratch (h |
 //                           qkv | attention out | mlp) after one phase (tests compare it with the graph kernels)
 #include <Metal/Metal.hpp>
@@ -27,9 +29,11 @@ constexpr uint32_t kThreads = 256;  // one unit of the graph kernels per threadg
 constexpr uint32_t kFallbackGroups = 1;
 constexpr uint32_t kLayers = 16, kPerLayer = 6, kFixed = 6;  // operands: ids, pos, kv, embed, inv_freq, norm_g
 constexpr uint32_t kOperands = kFixed + kLayers * kPerLayer;  // + out
-constexpr uint32_t kAddrSlots = 8 + kLayers * kPerLayer;       // MK_A_* (mk_llama3_1b.metal)
+constexpr uint32_t kHeadOperands = 3;                          // codes, scales, norms (llama3_1b_step_mk_gpu)
+constexpr uint32_t kAddrSlots = 8 + kLayers * kPerLayer + kHeadOperands;  // MK_A_* (mk_llama3_1b.metal)
 constexpr uint32_t kScratchHalves = 15360 + 2048,  // + the residual's second buffer (MK_S_H2)
                    kPartFloats = 32 * 32 * 68;
+constexpr uint32_t kHeadVMax = 131072, kHeadK = 4096, kHeadWords = 3 * kHeadVMax + kHeadK + 1024 + 64;  // head.h MK_HS_*
 
 struct Params {  // MkL1bParams
   uint32_t layers, stopLayer, stopPhase, spinLimit;
@@ -40,6 +44,7 @@ struct Params {  // MkL1bParams
   uint32_t preload;
   uint32_t fixedSplits;
   uint32_t skipMask;
+  uint32_t head;
 };
 constexpr uint32_t kSyncWords = 64, kSyncTimeouts = 16;  // MK_SYNC_TIMEOUTS (mk_llama3_1b.metal) = kMkSlots
 constexpr uint32_t kPhaseEmbed = 6;
@@ -47,7 +52,7 @@ constexpr uint32_t kPhaseEmbed = 6;
 struct State {
   rt::GpuContext* gpu;
   PersistentPipeline pp;
-  MTL::Buffer *sync, *scratch, *part;
+  MTL::Buffer *sync, *scratch, *part, *hs;  // hs: the head's scratch (step op only; else nullptr)
   Params p;
   uint32_t phasesPerDispatch;
   mutable uint32_t timeoutsSeen = 0;
@@ -66,7 +71,7 @@ bool attrFloat(const Op& op, const char* name, double* v) {
   return false;
 }
 
-Status prepare(rt::PrepareCtx& pc, const Op& op, void** state, bool debug) {
+Status prepare(rt::PrepareCtx& pc, const Op& op, void** state, bool debug, bool head = false) {
   const std::string variant = rt::kernelSetting(pc, "mk.variant", "");
   if (!variant.empty() && variant != "noattn" && variant != "plain" && variant != "minimal" &&
       !(variant.size() >= 3 && variant.size() <= 4 && variant[0] == 'p'))
@@ -116,18 +121,22 @@ Status prepare(rt::PrepareCtx& pc, const Op& op, void** state, bool debug) {
   MTL::Buffer* sync = newZeroedBuffer(g, kSyncWords * 4);
   MTL::Buffer* scratch = newZeroedBuffer(g, kScratchHalves * 2);
   MTL::Buffer* part = newZeroedBuffer(g, kPartFloats * 4);
-  if (!sync || !scratch || !part) return Status::error("llama3_1b megakernel: scratch allocation failed");
-  *state = new State{pc.gpu, *pp, sync, scratch, part, p, ppd};
+  p.head = head ? (rt::kernelSetting(pc, "mk.head", "1") == "2" ? 2u : 1u) : 0u;  // 2: forced all-rows rescore
+  MTL::Buffer* hs = head ? newZeroedBuffer(g, size_t(kHeadWords) * 4) : nullptr;
+  if (!sync || !scratch || !part || (head && !hs)) return Status::error("llama3_1b megakernel: scratch allocation failed");
+  *state = new State{pc.gpu, *pp, sync, scratch, part, hs, p, ppd};
   return Status::ok();
 }
 Status prepareStep(rt::PrepareCtx& pc, const Op& op, void** state) { return prepare(pc, op, state, false); }
 Status prepareDebug(rt::PrepareCtx& pc, const Op& op, void** state) { return prepare(pc, op, state, true); }
+Status prepareHead(rt::PrepareCtx& pc, const Op& op, void** state) { return prepare(pc, op, state, false, true); }
 
 void destroy(void* s) {
   auto* st = static_cast<State*>(s);
   releaseBuffer(st->gpu, st->sync);
   releaseBuffer(st->gpu, st->scratch);
   releaseBuffer(st->gpu, st->part);
+  if (st->hs) releaseBuffer(st->gpu, st->hs);
   delete st;
 }
 
@@ -138,13 +147,21 @@ uint64_t addrOf(const rt::KernelArgs& a, uint32_t i) {
 // ints: the operands' and the result's dims in order: ids(1), pos(1), kv(16, 2, P, 512), embed(V, D), ...
 void run(rt::ExecCtx& ctx, const rt::KernelArgs& a) {
   const auto* st = static_cast<const State*>(a.state);
-  if (a.numPtrs != kOperands + 1) {
+  const uint32_t nIn = kOperands + (st->p.head ? kHeadOperands : 0);
+  if (a.numPtrs != nIn + 1) {
     ctx.error = "llama3_1b megakernel: wrong operand count";
     return;
   }
   Params p = st->p;
   p.cap = static_cast<uint32_t>(a.ints[4]);    // kv dims at ints[2..5]: 16, 2, P, 512
   p.vocab = static_cast<uint32_t>(a.ints[6]);  // embed (V, D)
+  if (p.head) {
+    // operand dims: ids 1, pos 1, kv 4, embed 2, inv_freq 1, norm_g 1, 96 layer weights, then codes 2, scales 2, norms 2
+    if (p.vocab > kHeadVMax || a.ints[7] != 2048) {
+      ctx.error = "llama3_1b_step_mk_gpu: needs D = 2048 and V <= 131072";
+      return;
+    }
+  }
   std::vector<uint64_t> addr(kAddrSlots, 0);
   addr[0] = addrOf(a, 0);  // ids
   addr[1] = addrOf(a, 1);  // pos
@@ -152,8 +169,10 @@ void run(rt::ExecCtx& ctx, const rt::KernelArgs& a) {
   addr[3] = addrOf(a, 3);  // embed
   addr[4] = addrOf(a, 4);  // inv_freq
   addr[5] = addrOf(a, 5);  // norm_g
-  addr[6] = addrOf(a, kOperands);  // out
+  addr[6] = addrOf(a, nIn);  // out
   for (uint32_t i = 0; i < kLayers * kPerLayer; ++i) addr[8 + i] = addrOf(a, kFixed + i);
+  if (p.head)
+    for (uint32_t i = 0; i < kHeadOperands; ++i) addr[8 + kLayers * kPerLayer + i] = addrOf(a, kOperands + i);
   // A barrier timeout of an earlier call (the kernel counts them in the sync buffer; that call's outputs are garbage)
   const uint32_t timeouts = static_cast<const uint32_t*>(st->sync->contents())[kSyncTimeouts];
   if (timeouts != st->timeoutsSeen) {
@@ -188,6 +207,7 @@ void run(rt::ExecCtx& ctx, const rt::KernelArgs& a) {
     g.bind(2, st->scratch, 0);
     g.bind(3, st->part, 0);
     g.bindParams(4, &q, sizeof q);
+    g.bind(5, st->hs ? st->hs : st->part, 0);  // unused without the head
     g.dispatchThreadgroups(st->pp.pso, st->pp.groups, 1, 1, st->pp.threads, 1, 1);
     b = e;
   } while (b < last);
@@ -196,6 +216,7 @@ void run(rt::ExecCtx& ctx, const rt::KernelArgs& a) {
 [[maybe_unused]] const bool registered = [] {
   rt::registerKernel({"llama3_1b_layers_mk_gpu", rt::Device::Gpu, prepareStep, run, destroy});
   rt::registerKernel({"llama3_1b_layers_mk_debug_gpu", rt::Device::Gpu, prepareDebug, run, destroy});
+  rt::registerKernel({"llama3_1b_step_mk_gpu", rt::Device::Gpu, prepareHead, run, destroy});
   return true;
 }();
 
