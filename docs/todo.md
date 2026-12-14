@@ -194,11 +194,11 @@ Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimiza
     spread +0.026, G = 16 not co-resident, phases per dispatch 6 stays (1: +0.17, 12: +0.21)
     - Search online first: CUTLASS persistent / Stream-K, wave quantization, SplitK (arXiv 2402.00025), megakernel
       residency (arXiv 2611.00495)
-  - [~] v10 the A20 coherent-store loop penalty: a store through a coherent(device) pointer anywhere in the phase loop
+  - [x] v10 the A20 coherent-store loop penalty: a store through a coherent(device) pointer anywhere in the phase loop
     costs ~0.63 us x n^2 per dispatch (bisected 2026-12-14; v2's pXX variants were confounded by unguarded O / down
     bodies). Fix: plain-pointer stores + coherent reads, one dispatch per step (mk.phases_per_dispatch 96). Mac 54/54;
-    phone x0.997 / 1.001 / 0.997 full step (C = 128 / 1536 / 8320); phone suite + recorded A/B running; then re-tune
-    the levers measured under the penalty (mk.preload touches, attention splits) for the last 0.07 ms
+    phone 24 passed; full step x0.997 / 1.001 / 0.997 (C = 128 / 1536 / 8320), committed 61e4cfe. Re-tune under v10
+    (mk.preload variants, attention splits 2 / 4): defaults unchanged
     - Search online first: Apple forums on Metal loop slowdowns / preemption, MSL spec coherence (4.8), field reports
       on plain stores across threadgroups (arXiv 2610.31479, M1 Pro vs A17 Pro), megakernel residency (arXiv 2611.00495)
     - Search online first: NCCL LL / LL128 (prims_ll.h, prims_ll128.h), TensorRT-LLM lamport one-shot all-reduce
@@ -207,6 +207,16 @@ Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimiza
     - Search online first: Blender Cycles Metal inlining policy commit (rB2b88ee50fb7), Apple forum threads on
       Metal function calls / noinline cost, llama.cpp + MLX GEMV row loops (x in registers), CUDA last-block /
       Hazy counters (sync lever, small here)
+  - [x] v11 raw residual out + rmsnorm folded into the certified head (mk.final_norm = 0): bit for bit, full step
+    neutral (19.944 / 20.374 / 22.487 vs 19.948 / 20.387 / 22.483 ms) -> dropped, reverted. Bounds after v10 (normed
+    C = 128): all work without barriers 17.81, with 17.94, no work 0.28 / 0.63 -> layers stream at ~111 GB/s (ceiling
+    111.6); 5-bit head screen studied (p99 47k survivors: parked), screen ALU / rows-per-simdgroup prototypes: noise
+    - Search online first: certified / bounded top-1 screening (Loopy arXiv 2610.05265, FlashSampling arXiv
+      2603.15854), FasterTransformer / Marlin 0x6400 int -> half conversion, philipturner/metal-benchmarks
+  - [~] v12 certified LM head inside the persistent dispatch (screen -> select -> rescore -> argmax as megakernel
+    phases, bit for bit with the graph's token; removes 4 dispatch boundaries, screen streamed by the persistent grid)
+    - Search online first: Hazy llama megakernel lm_head / argmax ops, MPK in-kernel sampling, FlashSampling (arXiv
+      2603.15854: argmax fused into the LM-head matmul), lokinfer lk_f16o_cert_* kernels
 
 ## Llama 3 E2E pipeline (L)
 

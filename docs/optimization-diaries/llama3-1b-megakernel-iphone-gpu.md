@@ -669,3 +669,30 @@ staged rows, inlining is not what costs (v6's always_inline penalty was specific
 - Lesson (also in docs/megakernels/apple-gpus.md): on the A20, never store through a coherent(device) pointer inside
   a long-running loop; store through a plain alias and read through the coherent one. The v1 "shorter dispatches run
   faster" and the v2 empty-loop n^2 were this one effect; levers measured under it (v1-v9) may read differently now.
+- Re-tune under v10 (normed C = 128, each against an adjacent default run ~17.94 ms): mk.preload 3185 +0.03, 3187
+  +0.02, 3188 +0.06, 3170 0, 3122 (no attention-window touches) +0.04, 2162 0, 3954 0; mk.attn_splits 2: 0, 4: +0.38.
+  Defaults unchanged.
+
+## 2026-12-14 · K6 v11: raw residual out + rmsnorm folded into the certified head (mk.final_norm = 0) · dropped
+- Idea: the step's last phase writes the raw residual and the head's screen normalizes it (the graph's
+  rmsnorm_lm_head_argmax_cert_opt), removing the final rmsnorm phase + its grid barrier from the megakernel.
+- Result: bit for bit (Mac 57 / 57, A20 3 / 3 new tests), full step 19.944 / 20.374 / 22.487 vs 19.948 / 20.387 /
+  22.483 ms (C = 128 / 1536 / 8320): neutral. Dropped, code reverted.
+
+## 2026-12-14 · Phase isolation under v10 + certified-head studies · measurements
+- mk.skip_phases on the v10 kernel (normed C = 128, 2 rounds; ms): no work 0.654; gate/up only 10.436; O + down only
+  6.316; qkv only 2.344; attention + combine only 0.888; everything 17.938. Marginals: gate/up 9.78 (1.07 GB: 109.8
+  GB/s), O + down 5.66, qkv 1.69, attention + combine 0.23; they add up to the full step within 0.08 ms (the phases
+  are independent now). Against the graph's per-op times (gate/up 9.59, O + down 6.01, qkv 1.82, attention + combine
+  0.47) gate/up is the only phase still slower (+0.19 ms); the skeleton (0.65) eats the rest of the phases' lead.
+- Narrower screen for the certified head (study on the 240 real decode states of the 1B goldens, scratch script,
+  float64 model of the screen's bound): 6-bit survivors median / p90 / p99 / max 6 / 32 / 160 / 160; 5-bit 72 / 678 /
+  47378 / 47378 (mean 1004, 1.7 % of tokens > 32k survivors = the all-rows fallback); 4-bit median 43191 (useless).
+  A 5-bit screen would read 33 MB less (~0.3 ms) but pays ~0.1 ms on average in rescores / fallbacks with multi-ms
+  spikes, and it is a head algorithm change the graph could take too: parked.
+- Screen ALU (prof-lokinfer lines, M2 Max ISA): ~5 instructions per weight (bitfield extract, isub, s32 -> f convert,
+  fmul32, fadd32). Prototype: the exact 1024 + u half trick (code | 0x6400 as a half, minus 1056, the
+  FasterTransformer / Marlin "magic number" conversion) + an explicit fma: 4 instructions, no convert (fmadd32 reads
+  16-bit sources directly). A20 GPU busy 1.977 / 1.991 vs 1.992 ms: the screen is not ALU-bound. 32 rows per
+  simdgroup instead of 8 (x prologue amortized): 1.947 / 2.014: noise. Both reverted; the screen's 104.9 GB/s stays
+  unexplained (no limiter counters on the A20 from the CLI).

@@ -81,8 +81,16 @@
      "title": "K6 v9 row placement / dispatch len: dropped"
     },
     {
+     "status": "done",
+     "title": "K6 v10 coherent-store penalty: x0.997-1.001"
+    },
+    {
+     "status": "done",
+     "title": "K6 v11 norm folded into head: neutral"
+    },
+    {
      "status": "doing",
-     "title": "K6 v10 coherent-store loop penalty fixed"
+     "title": "K6 v12 certified head inside the megakernel"
     }
    ]
   }
@@ -93,8 +101,8 @@
    "phases": [
     "K"
    ],
-   "done": 17,
-   "total": 20
+   "done": 19,
+   "total": 22
   }
  ]
 }

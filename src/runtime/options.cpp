@@ -546,7 +546,8 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "persistent grid)"},
       {"mk.phases_per_dispatch", "LOKINFER_MK_PHASES_PER_DISPATCH", "model",
        "Llama-3.2-1B decode megakernel: phases (6 per layer: qkv, attention, combine, O, gate/up, down) per persistent "
-       "dispatch; iOS kills a persistent dispatch that runs too long, and shorter ones ran faster (default 6 = a layer)"},
+       "dispatch (default 96 = the whole step in one dispatch, K6 v10: with plain-pointer stores long dispatches no "
+       "longer slow down; 6 = a layer)"},
   };
   return k;
 }
