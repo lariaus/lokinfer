@@ -11,14 +11,12 @@
 <style>
   :root {
     --bg: #f6f7f9; --card: #ffffff; --text: #1d2330; --muted: #677085; --border: #e2e5eb;
-    --good: #15803d; --bad: #b91c1c; --warn: #b45309; --grid: #e9ecf1; --chip: #eef1f5; --chip-on: #1d2330;
-    --chip-on-text: #ffffff;
+    --good: #15803d; --bad: #b91c1c; --warn: #b45309; --grid: #e9ecf1; --chip: #eef1f5;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #12151b; --card: #1a1f27; --text: #e6e9ef; --muted: #9aa3b5; --border: #2a313d;
-      --good: #4ade80; --bad: #f87171; --warn: #fbbf24; --grid: #262c37; --chip: #242a35; --chip-on: #e6e9ef;
-      --chip-on-text: #12151b;
+      --good: #4ade80; --bad: #f87171; --warn: #fbbf24; --grid: #262c37; --chip: #242a35;
     }
   }
   * { box-sizing: border-box; }
@@ -32,10 +30,6 @@
   header { padding: 20px 24px 8px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 20px; }
   h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
   .sub-t { color: var(--muted); }
-  .controls { padding: 4px 24px 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .chip { border: 1px solid var(--border); background: var(--chip); color: var(--text); border-radius: 999px;
-          padding: 4px 12px; cursor: pointer; font: inherit; }
-  .chip.on { background: var(--chip-on); color: var(--chip-on-text); border-color: var(--chip-on); }
   h2 { font-size: 16px; margin: 18px 24px 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
   .model-h { font-size: 18px; margin: 18px 24px 8px; display: flex; align-items: center; gap: 8px; }
   .model-h .dot { width: 11px; height: 11px; }
@@ -66,7 +60,7 @@
   footer { padding: 0 24px 24px; color: var(--muted); font-size: 12px; }
   code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
   @media (max-width: 600px) {
-    header, .controls { padding-left: 16px; padding-right: 16px; }
+    header { padding-left: 16px; padding-right: 16px; }
     .grid { grid-template-columns: 1fr; padding: 0 16px 16px; }
     h2, .model-h { margin-left: 16px; margin-right: 16px; }
     .legend, footer { padding-left: 16px; padding-right: 16px; }
@@ -106,7 +100,6 @@
   <span class="sub-t" id="updated">loading…</span>
 </header>
 <div class="totals" id="totals"></div>
-<div class="controls" id="controls"></div>
 <div class="legend">
   <span><i style="background:#16a34a"></i>lokinfer best</span>
   <span><i style="background:#2563eb"></i>within 10 % of the best</span>
@@ -188,7 +181,7 @@ function caveat(e) {
 
 // View state persisted across reloads (never the data itself, or a reload would skip the first render).
 const RANK = { best: 0, near: 1, slow: 2, missing: 3 };
-const state = { log: false, hidden: {}, collapsed: {} };  // collapsed[model] = true after a click on its name
+const state = { hidden: {}, collapsed: {} };  // collapsed[model] = true after a click on its name
 let lastText = "";
 let charts = [];
 let pendingScroll = null;  // model to scroll to after the next render (hash route / menu click)
@@ -335,7 +328,6 @@ function render(db) {
   if (!v.ok) {
     document.getElementById("updated").textContent = "e2e-results.json rejected";
     document.getElementById("totals").innerHTML = "";
-    renderControls();
     main.innerHTML = `<div class="empty"><b class="bad">e2e-results.json rejected:</b> ${esc(v.fatal)}.</div>`;
     return;
   }
@@ -344,7 +336,6 @@ function render(db) {
   const latest = rows.reduce((m, e) => (e.measured_at > m ? e.measured_at : m), "");
   document.getElementById("updated").textContent =
     `${rows.length} measurements · last update ${latest ? latest.replace("T", " ") : "—"}`;
-  renderControls();
   const S = lastSummary = summarize(rows, devices);
   document.getElementById("totals").innerHTML = S.total.total
     ? `<span class="tt">lokinfer #1 in ${winsHTML(S.total)} scenarios (all models)</span>` +
@@ -505,7 +496,7 @@ function chartFor(canvas, p, io) {
       responsive: true, maintainAspectRatio: false, animation: false,
       scales: {
         x: { grid: { display: false }, ticks: { color: css("--text") } },
-        y: { type: state.log ? "logarithmic" : "linear", beginAtZero: !state.log, grace: "10%",
+        y: { beginAtZero: true, grace: "10%",
              title: { display: true, text: unit === "ms" ? `${name} (ms) ↓` : `${name} (${unit})`, color: css("--muted") },
              grid: { color: css("--grid") }, ticks: { color: css("--muted") } },
       },
@@ -661,25 +652,14 @@ function summaryLines(cases, impls, at, unit, metric) {
   return lines;
 }
 
-function renderControls() {
-  const box = document.getElementById("controls");
-  box.innerHTML = "";
-  const b = document.createElement("button");
-  b.className = "chip" + (state.log ? " on" : "");
-  b.textContent = "Log scale";
-  b.onclick = () => { state.log = !state.log; save(); render(lastDb); };
-  box.appendChild(b);
-}
-
 function save() {
   try {
-    localStorage.setItem("lk-e2e-view", JSON.stringify({ log: state.log, hidden: state.hidden,
+    localStorage.setItem("lk-e2e-view", JSON.stringify({ hidden: state.hidden,
                                                         collapsed: state.collapsed }));
   } catch (e) {}
 }
 try {
   const saved = JSON.parse(localStorage.getItem("lk-e2e-view") || "{}");
-  if (typeof saved.log === "boolean") state.log = saved.log;
   if (saved.hidden && typeof saved.hidden === "object") state.hidden = saved.hidden;
   if (saved.collapsed && typeof saved.collapsed === "object") state.collapsed = saved.collapsed;
 } catch (e) {}

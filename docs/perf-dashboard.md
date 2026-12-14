@@ -46,7 +46,7 @@ Both result pages, `perf/results.html` (model results) and `perf/e2e.html` (E2E 
 - **Consistency:** the two pages are as close as possible in structure, implementation and logic, reusing as much code
   as possible: a feature that applies to both pages goes into `perf/results-common.js` (user, 2026-12-14), and code
   touched by such a feature moves there too, rather than being copied into each page. Same skeleton and section order (header with measurement count and last update, totals line "lokinfer
-  #1 in N / M ... (all models)" with per-device counts, log-scale toggle, colour legend, collapsible model headers with
+  #1 in N / M ... (all models)" with per-device counts, colour legend, collapsible model headers with
   their own #1 count), same card layout (title + last updated, "Overall" line(s), description, the chart(s) full width,
   then the per-case verdict lines "best lokinfer (...) k× faster than the best baseline (...)" below the charts), same
   colour code, same win / ratio / geomean rules, same wording. Differences only where the data truly differs: E2E has
@@ -73,18 +73,19 @@ background with `nohup`; its log is `build/perf_dashboard.log`. The script is id
 `pkill -f "http.server 8765"`.
 
 The page polls `results.json` every 3 s and redraws when it changes, so a bench run shows up without a reload.
-Controls: the model menu (see [Navigation](#navigation)) and a log-scale toggle (useful for MNIST, where values
-span 4 µs to 4 ms). The view choice is remembered per browser; the data never is. Under each chart, a summary line per case gives the
+Charts use a linear y axis (the log-scale toggle was removed, user 2026-12-14). Collapsed sections are remembered
+per browser; the data never is. Under each chart, a summary line per case gives the
 best lokinfer bar against the best baseline (`N× faster` / `N× slower`) and against the target when one exists.
 Tooltips show the full value, the measurement time, the power-state caveat and the notes. Dark mode follows the
 system.
 
 ## Navigation
 
-One section per model, in order, each with its title and its four device cards (Mac CPU, Mac GPU, iPhone CPU,
-iPhone GPU — always all four; a version without data shows an empty red "missing" card). **Click a model's title to
+One section per model, the most recently updated first (newest `measured_at` on any device; user, 2026-12-14), each
+with its title and one card per device that has measurements (Mac CPU, Mac GPU, iPhone CPU, iPhone GPU; devices without
+data are not shown, user 2026-12-14; a model with no data at all shows one red "No data yet" card). **Click a model's title to
 collapse / expand its section**; the choice is remembered per browser. The dot next to the title is the worst status
-of its four cards. Cards sit two per row; a model with more than 8 cases (Kokoro: 16) gets one full-width card per row (user, 2026-11-01). `#/model/<name>` in the URL scrolls to that model. "Log scale" switches every chart's y axis.
+of its cards. Cards sit two per row; a model with more than 8 cases (Kokoro: 16) gets one full-width card per row (user, 2026-11-01). `#/model/<name>` in the URL scrolls to that model.
 
 ## Recording from a bench
 
