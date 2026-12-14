@@ -682,10 +682,12 @@ def _session(a, scen, session, raw_path, paused):
                 if a.device == "iphone-gpu":
                     # before EACH engine block, as bench/e2e/iphone_baselines.py does (2026-12-14: one wait per round
                     # let the round's second engine run throttled: identical prefill 13-57 % slower, K5 megakernel)
-                    # the script's own deadline (280 s) ends the wait cleanly; `timeout 300` is only the backstop
-                    # (2026-12-14: a wait killed by it took LokiHost down: refused, relaunch after every capped wait)
+                    # the script's own deadline ends the wait cleanly; `timeout 300` is only the backstop. 2026-12-14:
+                    # a wait killed by it took LokiHost down (console log: "App terminated due to signal 15": timeout
+                    # signals the process group, incl. the devicectl --console session that keeps the host alive);
+                    # 240 s leaves room for the 30 s poll sleep after the last deadline check (280 s did not)
                     subprocess.run(["timeout", "300", sys.executable, str(ROOT / "scripts" / "iphone_wait_nominal.py")],
-                                   env={**os.environ, "LOKINFER_WAIT_MAX_S": "280"})
+                                   env={**os.environ, "LOKINFER_WAIT_MAX_S": "240"})
                     # the wait script talks to LokiHost itself, and the server keeps only the newest client: reconnect
                     try:
                         dev.reconnect(retries=20)

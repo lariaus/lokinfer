@@ -763,3 +763,23 @@ staged rows, inlining is not what costs (v6's always_inline penalty was specific
   the second block of a round runs hot. One wait per round cannot compare engines ~0.5 % apart.
 - Change: run.py's iPhone path now waits (capped) before EVERY engine block, as iphone_baselines.py already did, and
   stores the thermal state per timed run (row: worst state + thermal_mix).
+
+## 2026-12-14 · K5 E2E recorded (record #5, paired A/B harness): 5 / 6 wins, prompt-xl x0.996
+- run.py ran lokinfer (per-op graph) and the megakernel PAIRED: both pipelines loaded, every timed request an A/B
+  pair with alternating order (records #1-#4 lost rounds to a hung mDNS lookup / a host killed by `timeout`'s group
+  SIGTERM, or ran engine blocks on a heat-soaked phone: second block +13-57 % prefill, TPOT up to +40 %).
+- 2 rounds x 3 repeats, round 1 mostly fair, round 2 serious (symmetric thermal mix per scenario). Every one of the 36
+  megakernel generations equals lokinfer's ids (incl. 1024-token answer-long): long free run + soak covered.
+  | scenario | graph TPOT | megakernel TPOT | x |
+  |---|---|---|---|
+  | chat-short | 19.65 | 19.58 | 1.003 |
+  | answer-long | 22.96 | 22.72 | 1.011 |
+  | balanced | 23.28 | 22.70 | 1.026 |
+  | prompt-long | 23.04 | 21.46 | 1.074 |
+  | prompt-xl | 24.45 | 24.56 | 0.996 |
+  | multiturn-warm | 24.53 | 23.33 | 1.052 |
+- Throttling favours the megakernel (round 1, fair: x1.003-1.009; round 2, serious: up to x1.11 on prompt-long),
+  except at the longest context: prompt-xl tied in round 1 (22.04 vs 22.05) and lost in round 2 (27.08 vs 26.85).
+  Hypothesis: at C ~ 8.2-8.3k the megakernel's 3 key splits (24 units on 14 groups) vs the graph's 17 splits; at
+  lower clocks the less parallel attention stretches more. -> Level 3 loser: back to the kernel (attention splits at
+  long contexts), race including a hot phone.

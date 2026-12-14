@@ -2085,6 +2085,634 @@
   },
   {
    "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16 MegaKernel",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "answer-long",
+   "impl": "lokinfer-megakernel",
+   "unit": "ms",
+   "ttft": {
+    "value": 93.43658400000001,
+    "spread": 51.565749999999994,
+    "round_medians": [
+     67.653709,
+     119.219459
+    ],
+    "p10": 67.004167,
+    "p90": 119.219459,
+    "n": 6
+   },
+   "tpot": {
+    "value": 22.716358056207234,
+    "spread": 6.007757656891496,
+    "round_medians": [
+     19.712479227761484,
+     25.72023688465298
+    ],
+    "p10": 19.710235215053764,
+    "p90": 25.72023688465298,
+    "n": 6
+   },
+   "isl": 256,
+   "osl": 1024,
+   "state": {
+    "thermal": "serious"
+   },
+   "thermal_mix": {
+    "fair": 3,
+    "serious": 3
+   },
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "67d9d90+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 3,
+   "order": "paired A/B per request, alternating",
+   "session": "2026-12-14T06-13-31",
+   "measured_at": "2026-12-14T06:31:24",
+   "raw": "perf/e2e-raw/2026-12-14T06-13-31_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16 MegaKernel",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "answer-long",
+   "impl": "per-op-graph",
+   "unit": "ms",
+   "ttft": {
+    "value": 96.0856665,
+    "spread": 56.343249,
+    "round_medians": [
+     67.914042,
+     124.257291
+    ],
+    "p10": 66.848375,
+    "p90": 124.257291,
+    "n": 6
+   },
+   "tpot": {
+    "value": 22.95609714076246,
+    "spread": 6.158517268817203,
+    "round_medians": [
+     19.87683850635386,
+     26.035355775171062
+    ],
+    "p10": 19.78022755718475,
+    "p90": 26.035355775171062,
+    "n": 6
+   },
+   "isl": 256,
+   "osl": 1024,
+   "state": {
+    "thermal": "serious"
+   },
+   "thermal_mix": {
+    "fair": 3,
+    "serious": 3
+   },
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "67d9d90+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 3,
+   "order": "paired A/B per request, alternating",
+   "session": "2026-12-14T06-13-31",
+   "measured_at": "2026-12-14T06:31:24",
+   "raw": "perf/e2e-raw/2026-12-14T06-13-31_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16 MegaKernel",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "balanced",
+   "impl": "lokinfer-megakernel",
+   "unit": "ms",
+   "ttft": {
+    "value": 384.895688,
+    "spread": 159.99120800000003,
+    "round_medians": [
+     304.900084,
+     464.891292
+    ],
+    "p10": 303.563791,
+    "p90": 464.891292,
+    "n": 6
+   },
+   "tpot": {
+    "value": 22.70438674266145,
+    "spread": 5.52759964187867,
+    "round_medians": [
+     19.940586921722115,
+     25.468186563600785
+    ],
+    "p10": 19.896364481409,
+    "p90": 25.468186563600785,
+    "n": 6
+   },
+   "isl": 1024,
+   "osl": 512,
+   "state": {
+    "thermal": "serious"
+   },
+   "thermal_mix": {
+    "serious": 6
+   },
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "67d9d90+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 3,
+   "order": "paired A/B per request, alternating",
+   "session": "2026-12-14T06-13-31",
+   "measured_at": "2026-12-14T06:31:24",
+   "raw": "perf/e2e-raw/2026-12-14T06-13-31_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16 MegaKernel",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "balanced",
+   "impl": "per-op-graph",
+   "unit": "ms",
+   "ttft": {
+    "value": 402.594854,
+    "spread": 185.30487400000004,
+    "round_medians": [
+     309.942417,
+     495.247291
+    ],
+    "p10": 293.795333,
+    "p90": 495.247291,
+    "n": 6
+   },
+   "tpot": {
+    "value": 23.280841935420746,
+    "spread": 5.765820532289627,
+    "round_medians": [
+     20.39793166927593,
+     26.163752201565558
+    ],
+    "p10": 20.296705397260276,
+    "p90": 26.163752201565558,
+    "n": 6
+   },
+   "isl": 1024,
+   "osl": 512,
+   "state": {
+    "thermal": "serious"
+   },
+   "thermal_mix": {
+    "serious": 6
+   },
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "67d9d90+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 3,
+   "order": "paired A/B per request, alternating",
+   "session": "2026-12-14T06-13-31",
+   "measured_at": "2026-12-14T06:31:24",
+   "raw": "perf/e2e-raw/2026-12-14T06-13-31_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16 MegaKernel",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "chat-short",
+   "impl": "lokinfer-megakernel",
+   "unit": "ms",
+   "ttft": {
+    "value": 41.069313,
+    "spread": 0.24045800000000384,
+    "round_medians": [
+     40.949084,
+     41.189542
+    ],
+    "p10": 32.798875,
+    "p90": 41.189542,
+    "n": 6
+   },
+   "tpot": {
+    "value": 19.580088562745097,
+    "spread": 0.049189541176467344,
+    "round_medians": [
+     19.555493792156863,
+     19.60468333333333
+    ],
+    "p10": 19.554037580392155,
+    "p90": 19.60468333333333,
+    "n": 6
+   },
+   "isl": 128,
+   "osl": 256,
+   "state": {
+    "thermal": "fair"
+   },
+   "thermal_mix": {
+    "nominal": 2,
+    "fair": 4
+   },
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "67d9d90+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 3,
+   "order": "paired A/B per request, alternating",
+   "session": "2026-12-14T06-13-31",
+   "measured_at": "2026-12-14T06:31:24",
+   "raw": "perf/e2e-raw/2026-12-14T06-13-31_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16 MegaKernel",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "chat-short",
+   "impl": "per-op-graph",
+   "unit": "ms",
+   "ttft": {
+    "value": 36.972729,
+    "spread": 7.694292000000004,
+    "round_medians": [
+     40.819875,
+     33.125583
+    ],
+    "p10": 32.7695,
+    "p90": 41.398333,
+    "n": 6
+   },
+   "tpot": {
+    "value": 19.64561004901961,
+    "spread": 0.0485736901960756,
+    "round_medians": [
+     19.62132320392157,
+     19.669896894117645
+    ],
+    "p10": 19.613615360784312,
+    "p90": 19.669896894117645,
+    "n": 6
+   },
+   "isl": 128,
+   "osl": 256,
+   "state": {
+    "thermal": "fair"
+   },
+   "thermal_mix": {
+    "nominal": 3,
+    "fair": 3
+   },
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "67d9d90+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 3,
+   "order": "paired A/B per request, alternating",
+   "session": "2026-12-14T06-13-31",
+   "measured_at": "2026-12-14T06:31:24",
+   "raw": "perf/e2e-raw/2026-12-14T06-13-31_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16 MegaKernel",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "multiturn-warm",
+   "impl": "lokinfer-megakernel",
+   "unit": "ms",
+   "ttft": {
+    "value": 51.1802495,
+    "spread": 7.026167000000001,
+    "round_medians": [
+     47.667166,
+     54.693333
+    ],
+    "p10": 45.297042,
+    "p90": 54.693333,
+    "n": 6
+   },
+   "tpot": {
+    "value": 23.33166266470588,
+    "spread": 6.459872388235297,
+    "round_medians": [
+     20.101726470588233,
+     26.56159885882353
+    ],
+    "p10": 20.082783007843137,
+    "p90": 26.56159885882353,
+    "n": 6
+   },
+   "isl": 1247,
+   "osl": 256,
+   "state": {
+    "thermal": "serious"
+   },
+   "thermal_mix": {
+    "serious": 6
+   },
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "67d9d90+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 3,
+   "order": "paired A/B per request, alternating",
+   "session": "2026-12-14T06-13-31",
+   "measured_at": "2026-12-14T06:31:24",
+   "raw": "perf/e2e-raw/2026-12-14T06-13-31_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16 MegaKernel",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "multiturn-warm",
+   "impl": "per-op-graph",
+   "unit": "ms",
+   "ttft": {
+    "value": 51.598124999999996,
+    "spread": 11.232583999999996,
+    "round_medians": [
+     45.981833,
+     57.214417
+    ],
+    "p10": 31.288791,
+    "p90": 57.214417,
+    "n": 6
+   },
+   "tpot": {
+    "value": 24.533181862745096,
+    "spread": 6.483105552941172,
+    "round_medians": [
+     21.29162908627451,
+     27.774734639215684
+    ],
+    "p10": 20.86813741960784,
+    "p90": 27.774734639215684,
+    "n": 6
+   },
+   "isl": 1247,
+   "osl": 256,
+   "state": {
+    "thermal": "serious"
+   },
+   "thermal_mix": {
+    "serious": 6
+   },
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "67d9d90+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 3,
+   "order": "paired A/B per request, alternating",
+   "session": "2026-12-14T06-13-31",
+   "measured_at": "2026-12-14T06:31:24",
+   "raw": "perf/e2e-raw/2026-12-14T06-13-31_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16 MegaKernel",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "prompt-long",
+   "impl": "lokinfer-megakernel",
+   "unit": "ms",
+   "ttft": {
+    "value": 759.2298335,
+    "spread": 362.90083300000003,
+    "round_medians": [
+     577.779417,
+     940.68025
+    ],
+    "p10": 571.423,
+    "p90": 940.68025,
+    "n": 6
+   },
+   "tpot": {
+    "value": 21.456024602362206,
+    "spread": 2.5396647007874016,
+    "round_medians": [
+     20.186192251968503,
+     22.725856952755905
+    ],
+    "p10": 20.178899937007873,
+    "p90": 22.725856952755905,
+    "n": 6
+   },
+   "isl": 2048,
+   "osl": 128,
+   "state": {
+    "thermal": "serious"
+   },
+   "thermal_mix": {
+    "serious": 6
+   },
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "67d9d90+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 3,
+   "order": "paired A/B per request, alternating",
+   "session": "2026-12-14T06-13-31",
+   "measured_at": "2026-12-14T06:31:24",
+   "raw": "perf/e2e-raw/2026-12-14T06-13-31_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16 MegaKernel",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "prompt-long",
+   "impl": "per-op-graph",
+   "unit": "ms",
+   "ttft": {
+    "value": 783.8781455000001,
+    "spread": 366.705791,
+    "round_medians": [
+     600.52525,
+     967.231041
+    ],
+    "p10": 593.700416,
+    "p90": 967.231041,
+    "n": 6
+   },
+   "tpot": {
+    "value": 23.039568901574803,
+    "spread": 4.516925850393701,
+    "round_medians": [
+     20.781105976377955,
+     25.298031826771656
+    ],
+    "p10": 20.625840881889765,
+    "p90": 25.298031826771656,
+    "n": 6
+   },
+   "isl": 2048,
+   "osl": 128,
+   "state": {
+    "thermal": "serious"
+   },
+   "thermal_mix": {
+    "serious": 6
+   },
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "67d9d90+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 3,
+   "order": "paired A/B per request, alternating",
+   "session": "2026-12-14T06-13-31",
+   "measured_at": "2026-12-14T06:31:24",
+   "raw": "perf/e2e-raw/2026-12-14T06-13-31_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16 MegaKernel",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "prompt-xl",
+   "impl": "lokinfer-megakernel",
+   "unit": "ms",
+   "ttft": {
+    "value": 3332.8431874999997,
+    "spread": 1339.129125,
+    "round_medians": [
+     2663.278625,
+     4002.40775
+    ],
+    "p10": 2636.463167,
+    "p90": 4002.40775,
+    "n": 6
+   },
+   "tpot": {
+    "value": 24.56053494094488,
+    "spread": 5.043536417322834,
+    "round_medians": [
+     22.038766732283463,
+     27.082303149606297
+    ],
+    "p10": 22.03478805511811,
+    "p90": 27.082303149606297,
+    "n": 6
+   },
+   "isl": 8192,
+   "osl": 128,
+   "state": {
+    "thermal": "serious"
+   },
+   "thermal_mix": {
+    "serious": 6
+   },
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "67d9d90+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 3,
+   "order": "paired A/B per request, alternating",
+   "session": "2026-12-14T06-13-31",
+   "measured_at": "2026-12-14T06:31:24",
+   "raw": "perf/e2e-raw/2026-12-14T06-13-31_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Llama-3.2-1B-Instruct f16 MegaKernel",
+   "model_id": "llama-3.2-1b-instruct",
+   "device": "iPhone GPU",
+   "case": "prompt-xl",
+   "impl": "per-op-graph",
+   "unit": "ms",
+   "ttft": {
+    "value": 3412.133187,
+    "spread": 1335.150208,
+    "round_medians": [
+     2744.558083,
+     4079.708291
+    ],
+    "p10": 2660.284167,
+    "p90": 4079.708291,
+    "n": 6
+   },
+   "tpot": {
+    "value": 24.4514707992126,
+    "spread": 4.794065614173228,
+    "round_medians": [
+     22.054437992125987,
+     26.848503606299214
+    ],
+    "p10": 22.042685692913388,
+    "p90": 26.848503606299214,
+    "n": 6
+   },
+   "isl": 8192,
+   "osl": 128,
+   "state": {
+    "thermal": "serious"
+   },
+   "thermal_mix": {
+    "serious": 6
+   },
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "67d9d90+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 3,
+   "order": "paired A/B per request, alternating",
+   "session": "2026-12-14T06-13-31",
+   "measured_at": "2026-12-14T06:31:24",
+   "raw": "perf/e2e-raw/2026-12-14T06-13-31_llama-3.2-1b-instruct_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
    "model": "Qwen3-ASR-1.7B f16",
    "model_id": "qwen3-asr-1.7b",
    "device": "Mac GPU",
@@ -9095,5 +9723,5 @@
    "raw": "perf/e2e-raw/2026-12-12T19-37-40_qwen3-asr-1.7b_iphone-gpu.jsonl"
   }
  ],
- "updated": "2026-12-12T20:24:28"
+ "updated": "2026-12-14T06:31:24"
 }

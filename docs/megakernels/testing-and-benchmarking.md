@@ -99,3 +99,12 @@ decode contexts), never random ones.
   never wait for cool-downs), median of round medians, keep only if >= 1 % faster after repeats.
 - lokinfer's own rules apply in full: docs/how-to-optimize-kernels.txt, docs/benchmarking.md, docs/profiling.md,
   docs/prof-lokinfer.md (GPU time, dependent chains for short calls, sanity checks that time scales with work).
+- **E2E on the phone (measured in K5, 2026-12-14):** engine *blocks* (all scenarios of engine A, then all of B), even
+  with a cool-down before each block, cannot compare a megakernel and the per-op graph that are ~0.5 % apart: a phone
+  that ran for ~1 h reaches `serious` within minutes of any wait, so the second block's identical prefill ran 13-57 %
+  slower and its TPOT up to 40 % higher. Running both pipelines in one host session (the megakernel folder shares the
+  graph's weight files: memory-mapped once) and timing every request as an A/B pair with alternating order gave
+  19.62 ± 0.02 vs 19.68 ± 0.00 ms TPOT on chat-short, with the tokens identical. Paired interleaving is the
+  same idea as Google Benchmark's random interleaving (~40 % less run-to-run variance by its own data).
+- E2E TTFT of the second request of a pair is higher (~41 vs ~32 ms on chat-short: the first request after switching
+  pipelines); alternating the order makes it symmetric, but read TTFT gaps between paired engines with that in mind.

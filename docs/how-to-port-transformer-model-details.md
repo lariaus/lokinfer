@@ -4842,7 +4842,10 @@ takes 5 s (the tunnel has no A record). A second record failed the same way (loo
 the wait script, killed by run.py's 300 s limit mid-poll, left a LokiHost that refused connections. Now `_resolve` asks
 CoreDevice FIRST for a `.coredevice.local` name (`devicectl device info details --json-output`,
 `connectionProperties.tunnelIPAddress`, ~0.2 s; getaddrinfo only as the fallback): connect 0.22 s instead of 5+ s.
-run.py relaunches the host (fast deploy) when the reconnect after a cool-down fails.
+run.py relaunches the host (fast deploy) when the reconnect after a cool-down fails. Root cause of the refusals
+(the kept `build/ios-console.prev.log`): "App terminated due to signal 15": `timeout 300` signals the wait script's
+whole process group, including the `devicectl --console` session that keeps LokiHost alive. The script's own deadline
+(`LOKINFER_WAIT_MAX_S`) must end the wait first with room for one 30 s poll sleep: 240 s (280 s still lost the race).
 Never edit `python/lokinfer/remote.py` (or anything the harness imports) while phone jobs are queued: a job that starts
 between two edits imports the half-edited module and loops on the error for its whole run.
 

@@ -96,7 +96,9 @@ Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimiza
   host refusing after the cool-down (run.py now relaunches it); record #3 round 2 throttled (megakernel 25-28 ms):
   stopped unrecorded; run.py iPhone path now cools before EVERY engine block + stores per-run thermal; smoke OK (chat-short 19.64 vs 19.72, ids equal); record #4 throttled too (megakernel block 23.8-27.9 ms on a
   heat-soaked phone, graph block 21-22.7): stopped unrecorded; run.py now runs lokinfer + megakernel PAIRED (both
-  pipelines loaded, A/B per request, order alternating): paired smoke, phone rest, record #5)
+  pipelines loaded, A/B per request, order alternating): record #5 RECORDED (e2e.html card, 12 rows, ids equal in all
+  36 runs = long run + soak): x1.003 / 1.011 / 1.026 / 1.074 / 0.996 (prompt-xl LOSER) / 1.052; next: attention splits
+  at long contexts (K6 v14), then re-record E2E)
   "Llama-3.2-1B-Instruct f16 MegaKernel" recorded (version v0)
   - Search online first: Hazy generate.py / bench_engines.py timing, MPK CI token gate, Forge slope timing
 - [ ] K6+ optimization versions (split barrier, fine-grained counters, stream shape, DRAM-idle windows, context
