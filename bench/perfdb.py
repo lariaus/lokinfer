@@ -40,6 +40,10 @@ DEFAULT_META = {
             "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=8192", "prefill 256", "prefill 1024", "prefill 48@1199", "prefill 2048@2048", "prefill 2048@4096", "prefill 2048@6144", "decode C=384", "decode C=1280", "decode C=1536", "decode C=2176", "decode C=8320"],
             "description": "LLM forward pass, f16 (as Llama-3.1-8B-Instruct's cases). The iPhone target (iPhone GPU); Mac GPU as a reference point",
         },
+        "Llama-3.2-1B-Instruct f16 MegaKernel": {
+            "cases": ["decode C=128", "decode C=384", "decode C=1024", "decode C=1280", "decode C=1536", "decode C=2176", "decode C=4096", "decode C=8192", "decode C=8320"],
+            "description": "experimental (docs/megakernels/): the Llama-3.2-1B-Instruct f16 decode step as ONE persistent megakernel dispatch on the iPhone GPU (embedding, 16 layers, final norm and the certified LM head; same bits as the per-op graph), decode only: one token-in / token-out step at context C on a synthetic KV cache. Reference: lokinfer's per-op decode graph, A/B in the same LokiHost session (bench/megakernels/ab_mk_iphone.py, device-timed RUN2, rotated rounds)",
+        },
         "Llama-3.1-8B-Instruct-8bit": {
             "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=16384"],
             "description": "LLM forward pass, MLX 8-bit affine weights (mlx-community/Meta-Llama-3.1-8B-Instruct-8bit: uint8 + f16 scale / bias per 64-weight group, embedding and head quantized), f16 activations; cases as Llama-3.1-8B-Instruct. Baselines: MLX on the same checkpoint, llama.cpp Q8_0 (same 8.5 bits / weight, symmetric blocks of 32). Mac GPU target (docs/impl-notes/llama3-q8-port-plan.md)",

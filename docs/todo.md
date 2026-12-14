@@ -88,6 +88,15 @@ Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimiza
   - Search online first: metal-megakernels barrier + interpreter, saurabhghatnekar chained persistent + certify,
     Hazy latency scheduler, MPK static_schedule deadlock check
 - [~] K5 E2E (AFTER K6 versions beat the graph: never record E2E behind a losing forward pass): megakernel model folder, greedy E2E on the 6 scenarios + long run + soak; results.html + e2e.html rows
+  (2026-12-14: forward pass recorded on results.html, card "Llama-3.2-1B-Instruct f16 MegaKernel", 9 decode contexts
+  x1.001-1.009 vs the per-op graph; model folder llama-3.2-1b-instruct-mk (export_text.py --megakernel, blobs shared);
+  bench/e2e/run.py engine lokinfer-megakernel (own card, graph = "per-op-graph" reference, ids must equal lokinfer's);
+  chat-short quick check: same 256 ids, TPOT 19.60 vs 19.63; record #1 parked in round 2 on a hung in-process
+  .coredevice.local lookup (remote._resolve now asks devicectl for the tunnel address first); record #2 lost round 2 the same way + a
+  host refusing after the cool-down (run.py now relaunches it); record #3 round 2 throttled (megakernel 25-28 ms):
+  stopped unrecorded; run.py iPhone path now cools before EVERY engine block + stores per-run thermal; smoke OK (chat-short 19.64 vs 19.72, ids equal); record #4 throttled too (megakernel block 23.8-27.9 ms on a
+  heat-soaked phone, graph block 21-22.7): stopped unrecorded; run.py now runs lokinfer + megakernel PAIRED (both
+  pipelines loaded, A/B per request, order alternating): paired smoke, phone rest, record #5)
   "Llama-3.2-1B-Instruct f16 MegaKernel" recorded (version v0)
   - Search online first: Hazy generate.py / bench_engines.py timing, MPK CI token gate, Forge slope timing
 - [ ] K6+ optimization versions (split barrier, fine-grained counters, stream shape, DRAM-idle windows, context

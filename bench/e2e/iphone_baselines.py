@@ -185,7 +185,7 @@ class Phone:
         t0 = time.time()
         try:  # 2026-11-29: `timeout 300` alone once let it hang 43 min (launch failures): a hard cap here too
             subprocess.run(["timeout", "300", sys.executable, str(ROOT / "scripts" / "iphone_wait_nominal.py")],
-                           cwd=ROOT, timeout=330)
+                           cwd=ROOT, timeout=330, env={**os.environ, "LOKINFER_WAIT_MAX_S": "280"})  # clean exit first (run.py note)
         except subprocess.TimeoutExpired:
             subprocess.run(["pkill", "-f", "iphone_wait_nominal.py"], check=False)
             print("  cool-down: capped at 330 s", flush=True)

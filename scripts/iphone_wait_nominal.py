@@ -70,6 +70,10 @@ def restart_host():
         elif attempt > 0:
             subprocess.run(["scripts/ios_stop_host.sh"], check=False, timeout=120)
             time.sleep(5)
+        # keep the previous host session's console (2026-12-14: hosts that refused connections after a wait could
+        # not be diagnosed: the relaunch overwrote their log)
+        if os.path.exists("build/ios-console.log"):
+            os.replace("build/ios-console.log", "build/ios-console.prev.log")
         log = open("build/ios-console.log", "w")
         subprocess.Popen(["xcrun", "devicectl", "device", "process", "launch", "--device", udid, "--console",
                           "--terminate-existing", bundle, "--", "--serve"], stdout=log, stderr=subprocess.STDOUT)

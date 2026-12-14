@@ -28,10 +28,31 @@ from pathlib import Path
 import numpy as np
 
 
+def _tunnel_address(host: str) -> str | None:
+    """The CoreDevice tunnel address of `<udid>.coredevice.local` (devicectl, ~0.3 s), or None."""
+    import json
+    import subprocess
+    import tempfile
+    with tempfile.NamedTemporaryFile(suffix=".json") as f:
+        try:
+            subprocess.run(["xcrun", "devicectl", "device", "info", "details", "--device", host.split(".")[0],
+                            "--json-output", f.name], capture_output=True, timeout=60, check=False)
+            return json.load(open(f.name))["result"]["connectionProperties"].get("tunnelIPAddress") or None
+        except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+            return None
+
+
 def _resolve(host: str, port: int, limit_s: float = 10.0) -> str:
-    """The host's address, with a time limit: getaddrinfo on a .coredevice.local name can block forever in mDNS
-    (2026-12-11 03:19: a race process sat 7 min in _mdns_search_ex while a fresh lookup answered at once); a lookup
-    past the limit raises socket.gaierror, which connect() retries like any unresolved name."""
+    """The host's address. A `.coredevice.local` name is asked of CoreDevice first: 2026-12-14, two E2E record
+    processes failed EVERY in-process mDNS lookup for 10+ min after a thermal wait (hang past the limit, then
+    errors) while other processes resolved the name, and even a good lookup takes 5 s (the tunnel has no A record;
+    cf. macOS state-dependent getaddrinfo hangs, Ruby bugs #21790 / #21876). Otherwise getaddrinfo with a time limit:
+    it can block forever in mDNS (2026-12-11 03:19: a race process sat 7 min in _mdns_search_ex); a lookup past the
+    limit raises socket.gaierror, which connect() retries like any unresolved name."""
+    if host.endswith(".coredevice.local"):
+        addr = _tunnel_address(host)
+        if addr:
+            return addr
     import threading
     box: list = []
 

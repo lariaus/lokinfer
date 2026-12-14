@@ -70,6 +70,7 @@ fi
 xcrun devicectl device install app --device "$UDID" $BUILD/Release-iphoneos/LokiHost.app >/dev/null
 LOG=build/ios-console.log
 pkill -f "lokinfer-ios-watchdog" 2>/dev/null || true
+[ -s $LOG ] && cp $LOG build/ios-console.prev.log  # the previous host session (diagnose a host that refused)
 : > $LOG
 pkill -f "devicectl device process launch.*lokinfer.testhost" 2>/dev/null || true
 # Watchdog: if the app dies (crash in a kernel under test), relaunch it in

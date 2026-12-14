@@ -1,0 +1,8 @@
+{
+ "_comment": "lokinfer-megakernel (experimental, iPhone only): the same knobs as lokinfer's per-op pipeline (bench/e2e/workers/lokinfer.knobs.json '*'); only the model folder's decode graph differs (<model>-mk).",
+ "*": {
+  "pipeline_depth": 1,
+  "ctx_size": 8448,
+  "_why_ctx_size": "the largest scenario (prompt-xl: 8192 + 128) plus margin"
+ }
+}

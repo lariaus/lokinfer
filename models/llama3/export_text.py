@@ -9,6 +9,9 @@ the graphs). Graphs (GPU): "prefill" = ids i64[T] (T <= 2048), pos i64[1], kv f1
 logits of the last row; "decode" = the token-in / token-out step (ids i64[1] read on the GPU, certified-head argmax ->
 i64[1]), same weights.
 Default OUT_DIR: ~/.cache/lokinfer/models/<model id>.
+--megakernel (1b only, experimental, docs/megakernels/): the same folder with "decode" = the Llama-3.2-1B decode
+megakernel (python/lokinfer/megakernels/llama3_1b.py build_decode: same contract, needs a LOKINFER_BUILD_MEGAKERNELS=ON
+runtime), written to ~/.cache/lokinfer/models/<model id>-mk (never the default folder, which bench harnesses re-export).
 """
 import argparse
 import hashlib
@@ -22,6 +25,7 @@ sys.path.insert(0, str(ROOT))
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
 MODEL_IDS = {"1b": "llama-3.2-1b-instruct", "8b": "llama-3.1-8b-instruct"}
+MK_SUFFIX = "-mk"  # the megakernel folder: <model id>-mk
 TARGETS = ("mac-gpu", "mac-cpu", "iphone-gpu", "iphone-cpu")
 
 
@@ -82,14 +86,16 @@ def e2e_options(gcfg: dict, gen_sha: str, rev: str, hf_id: str) -> dict:
     }
 
 
-def export(size: str, out: Path | None = None) -> Path:
+def export(size: str, out: Path | None = None, megakernel: bool = False) -> Path:
     from huggingface_hub import hf_hub_download
     from lokinfer.text import convert_tokenizer
     from models.llama3 import model as M
     from models.llama3 import pipeline_reference as PR
 
     hf_id, rev = PR.MODELS[size]
-    out = Path(out or Path.home() / ".cache" / "lokinfer" / "models" / MODEL_IDS[size])
+    if megakernel and size != "1b":
+        raise ValueError("the decode megakernel exists for the 1B only")
+    out = Path(out or Path.home() / ".cache" / "lokinfer" / "models" / (MODEL_IDS[size] + (MK_SUFFIX if megakernel else "")))
     (out / "blobs").mkdir(parents=True, exist_ok=True)
     (out / ".complete").unlink(missing_ok=True)  # incomplete until the end
     files = {n: hf_hub_download(hf_id, n, revision=rev) for n in
@@ -108,7 +114,14 @@ def export(size: str, out: Path | None = None) -> Path:
     kvg = M.build_generate(sd, size, "gpu", variant="opt", options={"model.no_head": "1"})
     graphs["prefill_kv.gpu"] = _write_graph(kvg, "prefill_kv.gpu", out)  # non-final prefill chunks: no LM head
     del kvg
-    dec = M.build_generate(sd, size, "gpu", variant="opt", token_io=True)
+    if megakernel:
+        from lokinfer import megakernels as MKS
+        from lokinfer.megakernels import llama3_1b as MK1
+        if not MKS.available():
+            raise RuntimeError("--megakernel needs a LOKINFER_BUILD_MEGAKERNELS=ON build")
+        dec = MK1.build_decode(M._consts(sd, "gpu"))
+    else:
+        dec = M.build_generate(sd, size, "gpu", variant="opt", token_io=True)
     graphs["decode.gpu"] = _write_graph(dec, "decode.gpu", out)
     del dec
 
@@ -117,7 +130,7 @@ def export(size: str, out: Path | None = None) -> Path:
     manifest = {
         "format": "lokinfer-text/1",
         "model": MODEL_IDS[size],
-        "variant": "f16",
+        "variant": "f16-megakernel" if megakernel else "f16",
         "hf": {"id": hf_id, "revision": rev},
         "tokenizer": "tokenizer.lktok",
         "chat_template": "chat_template.jinja",
@@ -147,5 +160,6 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("size", choices=sorted(MODEL_IDS))
     ap.add_argument("out", nargs="?")
+    ap.add_argument("--megakernel", action="store_true", help="decode = the 1B decode megakernel (folder <id>-mk)")
     a = ap.parse_args()
-    print(export(a.size, Path(a.out) if a.out else None))
+    print(export(a.size, Path(a.out) if a.out else None, megakernel=a.megakernel))

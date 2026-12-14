@@ -726,3 +726,40 @@ staged rows, inlining is not what costs (v6's always_inline penalty was specific
 - Result (A20, full step, interleaved, 2 rounds x 2): 3314 19.808 / 19.820, 20.256 / 20.246, 22.364 / 22.361 vs 3186
   19.814 / 19.830, 20.245 / 20.240, 22.361 / 22.411 ms -> within 0.01 ms (the screen's first rows were a few us of a
   1.88 ms phase). Dropped, reverted. Megakernel vs the graph in these runs: x1.002-1.003 / 1.008 / 1.002.
+
+## 2026-12-14 · Forward pass recorded (results.html "Llama-3.2-1B-Instruct f16 MegaKernel", K6 v12)
+- All 9 decode contexts of the 1B forward-pass page, megakernel vs the per-op graph in one LokiHost session (ab_mk_iphone,
+  3 rotated rounds; C = 128 re-run with 5 rounds twice: the session's first context had a 0.011 round spread), ms:
+  | C | graph | megakernel | x |
+  |---|---|---|---|
+  | 128 | 19.867 | 19.841 | 1.001 |
+  | 384 | 19.957 | 19.879 | 1.004 |
+  | 1024 | 20.209 | 20.080 | 1.006 |
+  | 1280 | 20.304 | 20.159 | 1.007 |
+  | 1536 | 20.398 | 20.253 | 1.007 |
+  | 2176 | 20.649 | 20.476 | 1.008 |
+  | 4096 | 21.134 | 21.049 | 1.004 |
+  | 8192 | 22.364 | 22.316 | 1.002 |
+  | 8320 | 22.400 | 22.374 | 1.001 |
+  Ahead at every context, by 0.1-0.9 %: the mid contexts gain from the 3-split attention, the short ones only from the
+  head's dispatch boundaries, the longest ones least (attention streams the KV at the graph's rate).
+
+## 2026-12-14 · Attention bound after v12 (before the split re-race)
+- KV bytes per step at C: 16 layers x C x 8 KV heads x 64 x 2 (K, V) x 2 B = 32 KiB x C. Step(C) - step(128), measured
+  vs that stream at 111.6 GB/s: C = 2176 0.635 vs 0.64 ms, C = 8320 2.53 vs 2.44 ms. Attention streams the KV at the
+  probe ceiling already: <= ~0.1 ms left at 8320, nothing at mid contexts.
+- Units = 8 KV groups x splits over 14 threadgroups: 3 splits = 24 units = 2 waves at 86 % fill; 7 splits = 56 = 4 exact
+  waves. A balanced (stream-K / lean-attention-style) decomposition is not worth building for <= 0.1 ms; a short
+  3 / 5 / 7 race at the long contexts checks the fill effect.
+
+## 2026-12-14 · K5 E2E records #1-#3: harness and thermal problems (nothing recorded yet)
+- #1 / #2: round 2 never started: after the round's thermal wait, every in-process `.coredevice.local` lookup failed
+  (hang, then errors) and LokiHost refused connections once `timeout 300` killed the wait script mid-poll. Fixed in the
+  harness: `remote._resolve` asks CoreDevice for the tunnel address first (connect 0.22 s instead of 5+ s); run.py
+  relaunches the host when the post-wait reconnect fails.
+- #3: the relaunch worked, but round 2 ran throttled (megakernel 25-28 ms TPOT, TTFT 1.5-2x): stopped before --record.
+- Round 1 of #2 (graph first, cool): TPOT graph / megakernel 19.61 / 19.55, 19.81 / 20.04, 20.00 / 20.21,
+  20.43 / 20.50, 22.07 / 22.06, 20.32 / 20.62 ms, but the megakernel block's identical prefill was 13-57 % slower:
+  the second block of a round runs hot. One wait per round cannot compare engines ~0.5 % apart.
+- Change: run.py's iPhone path now waits (capped) before EVERY engine block, as iphone_baselines.py already did, and
+  stores the thermal state per timed run (row: worst state + thermal_mix).

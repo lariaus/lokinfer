@@ -7,7 +7,9 @@ One worker process per engine (bench/e2e/workers/engines.json), alive only durin
 memory). Per round the engine order rotates; each engine: load, identical-ids check (first round), warm-up (every
 scenario once: engines that compile per shape must not pay it in the timed runs, then the shortest scenario until >= 3
 requests and >= 1 s), then `repeats` timed runs per scenario. iPhone: lokinfer runs through LokiHost (GENERATE, device
-stamps); a cool-down to thermal "nominal" before each round. Mac: a die-temperature cool-down before every engine
+stamps); a cool-down to thermal "nominal" (capped 280 s) before every engine block, the
+thermal state recorded per timed run; lokinfer + lokinfer-megakernel: one block per round with both pipelines loaded,
+every request an A/B pair (run_paired_block). Mac: a die-temperature cool-down before every engine
 block (scripts/mac_wait_cool.py); --record needs rounds = a multiple of the engine count (balanced rotation); the whole
 session holds the macbench lock.
 Raw records: perf/e2e-raw/<session>.jsonl; with --record the aggregated rows go to perf/e2e-results.json.
@@ -37,6 +39,12 @@ LIVE_RESULTS = ROOT / "perf" / "e2e-live.json"
 DEVICE_NAMES = {"mac-gpu": "Mac GPU", "iphone-gpu": "iPhone GPU"}
 MODEL_NAMES = {"llama-3.1-8b-instruct": "Llama-3.1-8B-Instruct f16", "llama-3.2-1b-instruct": "Llama-3.2-1B-Instruct f16",
                "qwen3-asr-1.7b": "Qwen3-ASR-1.7B f16"}
+# the decode megakernel engine (experimental): a session with it records every row under "<model name> MegaKernel" (its
+# own card next to lokinfer's per-op graph measured in the same session); its output ids must equal lokinfer's
+MK_ENGINE, MK_CARD = "lokinfer-megakernel", " MegaKernel"
+THERMAL_ORDER = ["nominal", "fair", "serious", "critical", "unknown"]  # ProcessInfo.ThermalState, worst last
+# on that card lokinfer's per-op graph is the reference (e2e.html counts impls starting with "lokinfer" as ours)
+MK_GRAPH_IMPL = "per-op-graph"
 NEAR_TIE = 0.05  # audio scenarios: ids equal to the reference's or first differing at a reference near-tie (S5 rule)
 
 from bench.e2e.footprint import PeakSampler  # noqa: E402
@@ -75,21 +83,23 @@ class ProcWorker:
 
 
 class DeviceLokinfer:
-    """lokinfer on the iPhone: the whole pipeline in LokiHost (LOAD_PIPELINE + GENERATE); every stamp is the device's."""
+    """lokinfer on the iPhone: the whole pipeline in LokiHost (LOAD_PIPELINE + GENERATE); every stamp is the device's.
+    folder_suffix "-mk" = engine lokinfer-megakernel: the model folder whose decode graph is the 1B decode megakernel
+    (models/llama3/export_text.py --megakernel; experimental, docs/megakernels/)."""
 
-    def __init__(self, dev):
-        self.dev, self.pid, self.name = dev, None, "lokinfer"
+    def __init__(self, dev, name: str = "lokinfer", folder_suffix: str = ""):
+        self.dev, self.pid, self.name, self.suffix = dev, None, name, folder_suffix
 
     def call(self, **q) -> dict:
         cmd = q["cmd"]
         if cmd == "load":
             k = q.get("knobs", {})
             t0 = time.perf_counter()
-            self.pid, ms = self.dev.load_pipeline(Path.home() / ".cache" / "lokinfer" / "models" / q["model"],
+            self.pid, ms = self.dev.load_pipeline(Path.home() / ".cache" / "lokinfer" / "models" / (q["model"] + self.suffix),
                                                   ctx_size=int(k.get("ctx_size", 0)),
                                                   pipeline_depth=int(k.get("pipeline_depth", 1)),
                                                   settings=k.get("settings"))
-            return {"ok": True, "engine": "lokinfer", "version": _git_version(), "knobs": k, "load_ms": ms,
+            return {"ok": True, "engine": self.name, "version": _git_version(), "knobs": k, "load_ms": ms,
                     "total_ms": (time.perf_counter() - t0) * 1e3}
         if cmd == "ids" and q.get("audio"):
             r = self.dev.generate(self.pid, messages=q["messages"], audio=[(_pcm(q["audio"]), 16000, 1)],
@@ -170,6 +180,8 @@ def engines_registry() -> dict:
 
 def start_worker(engine: str, device: str, dev=None):
     if device == "iphone-gpu":
+        if engine == "lokinfer-megakernel":  # experimental (docs/megakernels/): its own card, see MK_ENGINE
+            return DeviceLokinfer(dev, engine, "-mk")
         if engine != "lokinfer":
             raise RuntimeError(f"{engine}: iPhone baselines run in their harness apps (not wired into run.py yet)")
         return DeviceLokinfer(dev)
@@ -365,6 +377,7 @@ def _session(a, scen, session, raw_path, paused):
     data = {}   # (engine, scenario) -> {"ttft": [[...] per round], "tpot": [...], ...}
     meta = {}
     ref_ids = {}  # scenario -> lokinfer's output ids (token sanity)
+    mk_ids = {}   # scenario -> the megakernel engine's output ids of every timed run (checked against ref_ids)
     t_start = time.time()
     audio = any(s.get("kind") in ("audio", "live") for s in scen)
     if audio:
@@ -525,120 +538,174 @@ def _session(a, scen, session, raw_path, paused):
 
     live_opts: dict = {}  # S8 lever arms: incremental_mel / window_reuse for the live calls (--lk-settings stream.*)
 
+    def timed_run(w, eng, info, s, rnd, rep):
+        """One timed request of scenario s (assertions, ids vs lokinfer's, thermal state, raw record, data)."""
+        warm = s["id"] == "multiturn-warm"
+        if warm:
+            w.call(cmd="prime", messages=s["messages"][:-1], kwargs=s["kwargs"])
+        th = dev.state().get("thermal") if a.device == "iphone-gpu" and isinstance(w, DeviceLokinfer) else None
+        pi0 = pageins_mb()
+        r = w.call(cmd="run", messages=s["messages"], kwargs=s["kwargs"], osl=s["osl"], cold=not warm)
+        pi1 = pageins_mb()
+        pagein = round(pi1 - pi0, 1) if pi0 is not None and pi1 is not None else None
+        problems = []
+        if r["n_out"] != s["osl"]:
+            problems.append(f"n_out {r['n_out']} != OSL {s['osl']}")
+        if not warm and r.get("cached_tokens"):
+            problems.append(f"cold run reused {r['cached_tokens']} cached tokens")
+        if warm and r.get("cached_tokens") is not None and r["cached_tokens"] < s["expected_cached"] - 4:
+            problems.append(f"warm run cached {r['cached_tokens']} < {s['expected_cached']}")
+        if eng == "lokinfer":
+            ref_ids.setdefault(s["id"], r["output_ids"])
+        if eng == MK_ENGINE:
+            mk_ids.setdefault(s["id"], []).append(r["output_ids"])
+        ref = ref_ids.get(s["id"])
+        div = None
+        if ref is not None and eng != "lokinfer":
+            div = next((k for k, (x, y) in enumerate(zip(r["output_ids"], ref)) if x != y), None)
+        gate = engines_registry().get(eng, {}).get("token_gate")  # engines that can stream garbage
+        if gate and div is not None and div < gate:
+            problems.append(f"tokens diverge from lokinfer at {div} (< token_gate {gate})")
+        ttft =(r["t_first_emit"] - r["t_submit"]) / 1e6 if r["t_first_emit"] else None
+        tpot = ((r["t_last_emit"] - r["t_first_emit"]) / 1e6 / (r["n_out"] - 1)
+                if r["n_out"] > 1 and r["t_first_emit"] else None)
+        rec = {"session": session, "model": a.model, "device": a.device, "engine": eng,
+               "version": info.get("version"), "scenario": s["id"], "round": rnd, "rep": rep,
+               "ttft_ms": ttft, "tpot_ms": tpot, "n_out": r["n_out"],
+               "cached_tokens": r.get("cached_tokens"), "first_divergence": div,
+               "problems": problems, "stamps": {k: r[k] for k in ("t_submit", "t_first_emit", "t_last_emit")},
+               "pagein_mb": pagein, "state": {"thermal": th} if th else None}
+        raw.write(json.dumps(rec) + "\n")
+        raw.flush()
+        d = data.setdefault((eng, s["id"]), {"ttft": [[] for _ in range(a.rounds)],
+                                             "tpot": [[] for _ in range(a.rounds)],
+                                             "problems": [], "div": []})
+        if th:
+            d.setdefault("thermal", []).append(th)
+        if problems:
+            d["problems"] += problems
+            print(f"  {eng} {s['id']}: REJECTED ({'; '.join(problems)})", flush=True)
+            return
+        d["ttft"][rnd].append(ttft)
+        d["tpot"][rnd].append(tpot)
+        d["div"].append(div)
+
+    def print_scenario(eng, s, rnd):
+        dd = data.get((eng, s["id"]))
+        if dd and dd["ttft"][rnd]:
+            print(f"  {eng:10s} {s['id']:15s} TTFT {statistics.median(dd['ttft'][rnd]):8.1f} ms  "
+                  f"TPOT {statistics.median(dd['tpot'][rnd]):7.2f} ms", flush=True)
+
+    def prepare(w, eng, rnd):
+        """Load + (round 0) identical-ids assertion + warm-up; returns the load info (None: audio block done)."""
+        kn = knobs_for(eng, a.model, a.device)
+        if eng == "lokinfer" and a.lk_settings:  # A/B arms (2026-11-30: were parsed but never applied)
+            arm = dict(kv.split("=", 1) for kv in a.lk_settings.split(",") if kv)
+            # S8 lever arms (2026-12-09): bench-level keys, not model settings: pipeline_depth = the load knob,
+            # stream.* = StreamingTranscriber options of the live calls
+            if "pipeline_depth" in arm:
+                kn = {**kn, "pipeline_depth": int(arm.pop("pipeline_depth"))}
+            live_opts.update({k[len("stream."):]: arm.pop(k) not in ("0", "false", "off")
+                              for k in [k for k in arm if k.startswith("stream.")]})
+            kn = {**kn, "settings": {**kn.get("settings", {}), **arm}}
+        info = w.call(cmd="load", model=a.model, knobs=kn)
+        meta[eng] = info
+        print(f"[round {rnd + 1}/{a.rounds}] {eng} {info.get('version')} loaded "
+              f"({info.get('load_ms', 0):.0f} ms) knobs {kn}", flush=True)
+        if audio:
+            audio_block(w, eng, rnd, info)
+            return None
+        if rnd == 0:  # assertion 1: identical input ids
+            for s in scen:
+                ids = w.call(cmd="ids", messages=s["messages"], kwargs=s["kwargs"])["ids"]
+                if ids != s["prompt_ids"]:
+                    i = next((k for k, (x, y) in enumerate(zip(ids, s["prompt_ids"])) if x != y),
+                             min(len(ids), len(s["prompt_ids"])))
+                    raise RuntimeError(f"{eng} {s['id']}: prompt ids differ from the scenario at {i} "
+                                       f"({len(ids)} vs {len(s['prompt_ids'])} tokens)")
+        warm_t0, n_warm = time.perf_counter(), 0
+        for s in scen:  # every shape once
+            w.call(cmd="run", messages=s["messages"], kwargs=s["kwargs"], osl=min(s["osl"], 8), cold=True)
+            n_warm += 1
+        for s in scen:  # the warm scenario's own shapes: a prime + the warm suffix (compile-per-shape engines)
+            if s["id"] == "multiturn-warm":
+                w.call(cmd="prime", messages=s["messages"][:-1], kwargs=s["kwargs"])
+                w.call(cmd="run", messages=s["messages"], kwargs=s["kwargs"], osl=min(s["osl"], 8), cold=False)
+        short = min(scen, key=lambda s: s["isl"] + s["osl"])
+        while n_warm < 3 or time.perf_counter() - warm_t0 < 1.0:
+            w.call(cmd="run", messages=short["messages"], kwargs=short["kwargs"], osl=short["osl"],
+                   cold=True)
+            n_warm += 1
+        return info
+
     def run_engine_block(eng, rnd, attempt):
         w = start_worker(eng, a.device, dev)
         try:
-            kn = knobs_for(eng, a.model, a.device)
-            if eng == "lokinfer" and a.lk_settings:  # A/B arms (2026-11-30: were parsed but never applied)
-                arm = dict(kv.split("=", 1) for kv in a.lk_settings.split(",") if kv)
-                # S8 lever arms (2026-12-09): bench-level keys, not model settings: pipeline_depth = the load knob,
-                # stream.* = StreamingTranscriber options of the live calls
-                if "pipeline_depth" in arm:
-                    kn = {**kn, "pipeline_depth": int(arm.pop("pipeline_depth"))}
-                live_opts.update({k[len("stream."):]: arm.pop(k) not in ("0", "false", "off")
-                                  for k in [k for k in arm if k.startswith("stream.")]})
-                kn = {**kn, "settings": {**kn.get("settings", {}), **arm}}
-            info = w.call(cmd="load", model=a.model, knobs=kn)
-            meta[eng] = info
-            print(f"[round {rnd + 1}/{a.rounds}] {eng} {info.get('version')} loaded "
-                  f"({info.get('load_ms', 0):.0f} ms) knobs {kn}", flush=True)
-            if audio:
-                audio_block(w, eng, rnd, info)
+            info = prepare(w, eng, rnd)
+            if info is None:
                 return
-            if rnd == 0:  # assertion 1: identical input ids
-                for s in scen:
-                    ids = w.call(cmd="ids", messages=s["messages"], kwargs=s["kwargs"])["ids"]
-                    if ids != s["prompt_ids"]:
-                        i = next((k for k, (x, y) in enumerate(zip(ids, s["prompt_ids"])) if x != y),
-                                 min(len(ids), len(s["prompt_ids"])))
-                        raise RuntimeError(f"{eng} {s['id']}: prompt ids differ from the scenario at {i} "
-                                           f"({len(ids)} vs {len(s['prompt_ids'])} tokens)")
-            warm_t0, n_warm = time.perf_counter(), 0
-            for s in scen:  # every shape once
-                w.call(cmd="run", messages=s["messages"], kwargs=s["kwargs"], osl=min(s["osl"], 8), cold=True)
-                n_warm += 1
-            for s in scen:  # the warm scenario's own shapes: a prime + the warm suffix (compile-per-shape engines)
-                if s["id"] == "multiturn-warm":
-                    w.call(cmd="prime", messages=s["messages"][:-1], kwargs=s["kwargs"])
-                    w.call(cmd="run", messages=s["messages"], kwargs=s["kwargs"], osl=min(s["osl"], 8), cold=False)
-            short = min(scen, key=lambda s: s["isl"] + s["osl"])
-            while n_warm < 3 or time.perf_counter() - warm_t0 < 1.0:
-                w.call(cmd="run", messages=short["messages"], kwargs=short["kwargs"], osl=short["osl"],
-                       cold=True)
-                n_warm += 1
             for s in scen:
-                warm = s["id"] == "multiturn-warm"
                 for rep in range(a.repeats):
-                    if warm:
-                        w.call(cmd="prime", messages=s["messages"][:-1], kwargs=s["kwargs"])
-                    pi0 = pageins_mb()
-                    r = w.call(cmd="run", messages=s["messages"], kwargs=s["kwargs"], osl=s["osl"], cold=not warm)
-                    pi1 = pageins_mb()
-                    pagein = round(pi1 - pi0, 1) if pi0 is not None and pi1 is not None else None
-                    problems = []
-                    if r["n_out"] != s["osl"]:
-                        problems.append(f"n_out {r['n_out']} != OSL {s['osl']}")
-                    if not warm and r.get("cached_tokens"):
-                        problems.append(f"cold run reused {r['cached_tokens']} cached tokens")
-                    if warm and r.get("cached_tokens") is not None and r["cached_tokens"] < s["expected_cached"] - 4:
-                        problems.append(f"warm run cached {r['cached_tokens']} < {s['expected_cached']}")
-                    if eng == "lokinfer":
-                        ref_ids.setdefault(s["id"], r["output_ids"])
-                    ref = ref_ids.get(s["id"])
-                    div = None
-                    if ref is not None and eng != "lokinfer":
-                        div = next((k for k, (x, y) in enumerate(zip(r["output_ids"], ref)) if x != y), None)
-                    gate = engines_registry().get(eng, {}).get("token_gate")  # engines that can stream garbage
-                    if gate and div is not None and div < gate:
-                        problems.append(f"tokens diverge from lokinfer at {div} (< token_gate {gate})")
-                    ttft =(r["t_first_emit"] - r["t_submit"]) / 1e6 if r["t_first_emit"] else None
-                    tpot = ((r["t_last_emit"] - r["t_first_emit"]) / 1e6 / (r["n_out"] - 1)
-                            if r["n_out"] > 1 and r["t_first_emit"] else None)
-                    rec = {"session": session, "model": a.model, "device": a.device, "engine": eng,
-                           "version": info.get("version"), "scenario": s["id"], "round": rnd, "rep": rep,
-                           "ttft_ms": ttft, "tpot_ms": tpot, "n_out": r["n_out"],
-                           "cached_tokens": r.get("cached_tokens"), "first_divergence": div,
-                           "problems": problems, "stamps": {k: r[k] for k in ("t_submit", "t_first_emit", "t_last_emit")},
-                           "pagein_mb": pagein}
-                    raw.write(json.dumps(rec) + "\n")
-                    raw.flush()
-                    d = data.setdefault((eng, s["id"]), {"ttft": [[] for _ in range(a.rounds)],
-                                                         "tpot": [[] for _ in range(a.rounds)],
-                                                         "problems": [], "div": []})
-                    if problems:
-                        d["problems"] += problems
-                        print(f"  {eng} {s['id']}: REJECTED ({'; '.join(problems)})", flush=True)
-                        continue
-                    d["ttft"][rnd].append(ttft)
-                    d["tpot"][rnd].append(tpot)
-                    d["div"].append(div)
-                dd = data.get((eng, s["id"]))
-                if dd and dd["ttft"][rnd]:
-                    print(f"  {eng:10s} {s['id']:15s} TTFT {statistics.median(dd['ttft'][rnd]):8.1f} ms  "
-                          f"TPOT {statistics.median(dd['tpot'][rnd]):7.2f} ms", flush=True)
+                    timed_run(w, eng, info, s, rnd, rep)
+                print_scenario(eng, s, rnd)
         finally:
             w.close()
 
+    def run_paired_block(rnd, attempt):
+        """Paired blocks (automatic for lokinfer + the megakernel on the iPhone; 2026-12-14, K5 megakernel vs graph, ~0.5 % apart): both LokiHost pipelines loaded at once (same
+        blob files, mmapped: no second weight copy) and every timed request run as an A/B pair, the pair order
+        alternating per repeat and per round, so both engines see the same heat (one block per engine let the
+        second block run throttled: identical prefill 13-57 % slower, TPOT up to +40 %)."""
+        ws = {eng: start_worker(eng, a.device, dev) for eng in engines}
+        try:
+            infos = {eng: prepare(ws[eng], eng, rnd) for eng in engines}
+            for s in scen:
+                for rep in range(a.repeats):
+                    k = (rnd + rep) % len(engines)
+                    for eng in engines[k:] + engines[:k]:
+                        timed_run(ws[eng], eng, infos[eng], s, rnd, rep)
+                for eng in engines:
+                    print_scenario(eng, s, rnd)
+        finally:
+            for w in ws.values():
+                w.close()
+
+    paired = a.device == "iphone-gpu" and sorted(engines) == sorted(["lokinfer", MK_ENGINE]) and not audio
     with open(raw_path, "a") as raw:
         for rnd in range(a.rounds):
-            if a.device == "iphone-gpu":
-                subprocess.run(["timeout", "300", sys.executable, str(ROOT / "scripts" / "iphone_wait_nominal.py")])
-                # the wait script talks to LokiHost itself, and the server keeps only the newest client: reconnect
-                dev.reconnect()
             order = engines[rnd % len(engines):] + engines[:rnd % len(engines)]
+            if paired:
+                order = ["+".join(engines)]  # one block per round: both engines, A/B per request (run_paired_block)
             for eng in order:
                 if a.device == "mac-gpu":  # every engine block starts cool (no engine inherits another's heat)
                     subprocess.run([sys.executable, str(ROOT / "scripts" / "mac_wait_cool.py")])
+                if a.device == "iphone-gpu":
+                    # before EACH engine block, as bench/e2e/iphone_baselines.py does (2026-12-14: one wait per round
+                    # let the round's second engine run throttled: identical prefill 13-57 % slower, K5 megakernel)
+                    # the script's own deadline (280 s) ends the wait cleanly; `timeout 300` is only the backstop
+                    # (2026-12-14: a wait killed by it took LokiHost down: refused, relaunch after every capped wait)
+                    subprocess.run(["timeout", "300", sys.executable, str(ROOT / "scripts" / "iphone_wait_nominal.py")],
+                                   env={**os.environ, "LOKINFER_WAIT_MAX_S": "280"})
+                    # the wait script talks to LokiHost itself, and the server keeps only the newest client: reconnect
+                    try:
+                        dev.reconnect(retries=20)
+                    except Exception as e:  # noqa: BLE001
+                        # 2026-12-14: the wait script was killed by its 300 s limit mid-poll and LokiHost refused every
+                        # connection afterwards (the session then died here): relaunch the host as the engine retry does
+                        print(f"  reconnect after the cool-down failed ({e}); relaunching LokiHost", flush=True)
+                        subprocess.run([str(ROOT / "scripts" / "ios_deploy.sh")], cwd=ROOT,
+                                       env={**os.environ, "LOKINFER_DEPLOY_FAST": "1", "LOKINFER_PHONE_LOCK_HELD": "1"})
+                        dev.reconnect()
                 for attempt in range(3):
                     try:
-                        run_engine_block(eng, rnd, attempt)
+                        (run_paired_block(rnd, attempt) if paired else run_engine_block(eng, rnd, attempt))
                         break
                     except Exception as e:  # noqa: BLE001
                         if a.device != "iphone-gpu" or attempt == 2 or "connection" not in str(e).lower():
                             raise
                         print(f"  {eng}: {e}; relaunching LokiHost and redoing this block", flush=True)
-                        for (e, _), d in data.items():  # drop this engine's partial round
-                            if e == eng:
+                        for (e, _), d in data.items():  # drop this engine's partial round (paired: both engines')
+                            if e == eng or (paired and e in engines):
                                 d["ttft"][rnd].clear()
                                 d["tpot"][rnd].clear()
                                 for k in ("final", "rtfx", "front_end", "encoder", "prefill"):
@@ -648,11 +715,20 @@ def _session(a, scen, session, raw_path, paused):
                                        env={**os.environ, "LOKINFER_DEPLOY_FAST": "1", "LOKINFER_PHONE_LOCK_HELD": "1"})
                         dev.reconnect()
     print(f"session {session}: {time.time() - t_start:.0f} s; raw {raw_path.relative_to(ROOT)}")
+    card = MODEL_NAMES.get(a.model, a.model) + (MK_CARD if MK_ENGINE in engines else "")
+    if MK_ENGINE in engines:  # the megakernel is bit for bit the per-op decode: every output id must match
+        for sid, ids in mk_ids.items():
+            ref = ref_ids.get(sid)
+            bad = [i for i, x in enumerate(ids) if ref is None or x != ref]
+            if bad:
+                (data[(MK_ENGINE, sid)]["problems"]).append(
+                    "no lokinfer reference ids" if ref is None else f"{len(bad)} runs' ids differ from lokinfer's")
     rows = []
     for (eng, sid), d in data.items():
         s = next(x for x in scen if x["id"] == sid)
-        row = {"section": "e2e", "model": MODEL_NAMES.get(a.model, a.model), "model_id": a.model,
-               "device": DEVICE_NAMES[a.device], "case": sid, "impl": eng, "unit": "ms",
+        row = {"section": "e2e", "model": card, "model_id": a.model,
+               "device": DEVICE_NAMES[a.device], "case": sid,
+               "impl": MK_GRAPH_IMPL if MK_ENGINE in engines and eng == "lokinfer" else eng, "unit": "ms",
                "ttft": summarize(d["ttft"]), "tpot": summarize(d["tpot"]), "isl": s["isl"], "osl": s["osl"],
                **({"kind": "live", "model": MODEL_NAMES.get(a.model, a.model) + " (live)",
                    "audio_seconds": s["seconds"], "chunk_s": s["chunk_s"], "finalize": summarize(d["final"]),
@@ -666,9 +742,13 @@ def _session(a, scen, session, raw_path, paused):
                    # max over the timed runs of the worker tree's sampled phys_footprint (incl. GPU memory; footprint.py)
                    "peak_footprint_mb": max(d["mem"]) if d.get("mem") else None,
                    "peak_resident_mb": max(d["res"]) if d.get("res") else None} if s.get("kind") == "audio" else {}),
+               **({"state": {"thermal": max(d["thermal"], key=THERMAL_ORDER.index)},
+                   "thermal_mix": {t: d["thermal"].count(t) for t in THERMAL_ORDER if t in d["thermal"]}}
+                  if d.get("thermal") else {}),
                "problems": sorted(set(d["problems"])), "first_divergence_index": min((x for x in d["div"] if x is not None), default=None),
                "engine_version": meta.get(eng, {}).get("version"), "knobs": meta.get(eng, {}).get("knobs"),
-               "rounds": a.rounds, "repeats": a.repeats, "order": "rotated" if a.device != "mac-gpu" else "rotated, cool-down per block", "session": session,
+               "rounds": a.rounds, "repeats": a.repeats, "order": ("paired A/B per request, alternating" if paired else
+                         "rotated" if a.device != "mac-gpu" else "rotated, cool-down per block"), "session": session,
                "measured_at": dt.datetime.now().isoformat(timespec="seconds"), "raw": str(raw_path.relative_to(ROOT))}
         rows.append(row)
         if row["ttft"]:

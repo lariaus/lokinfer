@@ -4836,6 +4836,13 @@ CoreDevice tunnel then drops: "nodename nor servname provided").
 (`_mdns_search_ex` in a `sample <pid>` stack) while a fresh lookup answers at once; no socket timeout covers it.
 `RemoteDevice.connect` therefore resolves in a thread with a 10 s limit (a timeout counts as an unresolved name and
 takes the normal retry path). A harness chunk that runs 3x its usual time: `sample` the process before waiting more.
+2026-12-14: one E2E record process timed out on EVERY lookup for 12 min after a thermal wait (a new
+`Thread-N (run)` in each `sample`, no socket on port 47800) while other processes resolved the name; even a fresh lookup
+takes 5 s (the tunnel has no A record). A second record failed the same way (lookups erroring, not only hanging), and
+the wait script, killed by run.py's 300 s limit mid-poll, left a LokiHost that refused connections. Now `_resolve` asks
+CoreDevice FIRST for a `.coredevice.local` name (`devicectl device info details --json-output`,
+`connectionProperties.tunnelIPAddress`, ~0.2 s; getaddrinfo only as the fallback): connect 0.22 s instead of 5+ s.
+run.py relaunches the host (fast deploy) when the reconnect after a cool-down fails.
 Never edit `python/lokinfer/remote.py` (or anything the harness imports) while phone jobs are queued: a job that starts
 between two edits imports the half-edited module and loops on the error for its whole run.
 
@@ -4850,6 +4857,16 @@ between two edits imports the half-edited module and loops on the error for its 
   symmetric**: interleave engines, record thermal per run, show each bar's thermal mix, and flag a card when one engine
   ran mostly `fair` / `serious` and another mostly `nominal` (rotation should prevent it; its presence means a bug or a
   too-long block).
+- **iPhone, run.py (lokinfer engines, e.g. the megakernel card), 2026-12-14**: the same capped (`timeout 300`) wait to
+  nominal before EVERY engine block as `bench/e2e/iphone_baselines.py` (it waited once per round: the round's second
+  engine ran throttled, identical prefill 13-57 % slower, which swamps a ~0.5 % megakernel-vs-graph gap; one round 2
+  ran the megakernel at 25-28 ms TPOT vs 19.7 cool), and every timed run stores `state.thermal` (row: worst state +
+  `thermal_mix`; e2e.html shows a non-nominal state as a caveat).
+  Still not enough for a ~0.5 % comparison: after ~1.5 h of runs the phone reached `serious` within minutes of every
+  wait (record #4: megakernel block 23.8-27.9 ms TPOT vs the graph block's 21-22.7). Engines that both run in LokiHost
+  (lokinfer + lokinfer-megakernel) are therefore run PAIRED: both pipelines loaded at once (identical blob files,
+  mmapped, so no second weight copy), every timed request an A/B pair, the pair order alternating per repeat and
+  round (paired interleaving: each pair sees the same heat; cf. Google Benchmark random interleaving, zenbench).
 - Phone heat is fast: back-to-back runs reach `fair` / `serious` within ~5 min (docs/benchmarking.md). A public MLX
   Swift study on an iPhone 16 Pro (Qwen 2.5 1.5B 4-bit, 258-token prompt, 20 iterations) reported thermal states
   "Normal" for iterations 1-2, "Warm" for 3-16 and "Hot" for 17-20 (its labels for `thermalState`), with throughput falling from a 40.5 tok/s peak to a 23.7

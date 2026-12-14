@@ -148,7 +148,8 @@ const SCENARIOS = ["chat-short", "answer-long", "balanced", "prompt-long", "prom
 const ENGINES = ["lokinfer", "llamacpp", "mlx", "mlx-swift", "coreai", "transformers", "mlx-qwen3-asr", "transcribecpp", "mlx-audio-swift", "mlx-audio"];
 const ENGINE_NAMES = { lokinfer: "lokinfer", llamacpp: "llama.cpp", mlx: "MLX", "mlx-swift": "MLX Swift",
                        coreai: "Core AI", executorch: "ExecuTorch", basert: "BaseRT", transformers: "Transformers", "mlx-audio-swift": "mlx-audio-swift", "mlx-audio": "mlx-audio",
-                       "mlx-qwen3-asr": "mlx-qwen3-asr", transcribecpp: "transcribe.cpp" };
+                       "mlx-qwen3-asr": "mlx-qwen3-asr", transcribecpp: "transcribe.cpp",
+                       "lokinfer-megakernel": "lokinfer MegaKernel", "per-op-graph": "lokinfer per-op graph" };
 const nameOf = impl => ENGINE_NAMES[impl] || impl;
 const SCHEMA = "lokinfer.e2e.results/1";
 
