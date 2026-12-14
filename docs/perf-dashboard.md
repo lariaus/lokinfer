@@ -81,8 +81,9 @@ system.
 
 ## Navigation
 
-**Model index** (both pages, user 2026-12-14): under the totals line, one line per model in the page's order, then one
-link per device version that exists (Mac CPU, Mac GPU, iPhone CPU, iPhone GPU), each with its card's status dot. The
+**Model index** (both pages, user 2026-12-14): a small table under the colour legend, one row per model in the page's
+order, one aligned column per device (an empty cell where the model has no such version); no dots, the link text is in
+the card's status colour. The
 model name jumps to its section, a device to that card (`#/model/<name>/<device>`, which also expands a collapsed
 section). Built by `modelIndexHTML` in `perf/results-common.js`.
 

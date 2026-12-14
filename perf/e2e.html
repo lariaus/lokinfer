@@ -102,14 +102,14 @@
   <span class="sub-t" id="updated">loading…</span>
 </header>
 <div class="totals" id="totals"></div>
-<nav class="mindex" id="modelindex"></nav>
 <div class="legend">
   <span><i style="background:#16a34a"></i>lokinfer best</span>
   <span><i style="background:#2563eb"></i>within 10 % of the best</span>
   <span><i style="background:#ca8a04"></i>more than 10 % slower</span>
   <span><i style="background:#dc2626"></i>lokinfer missing / not working in some case (or no data yet)</span>
-  <span>— card borders and toggle dots</span>
+  <span>— card borders, model dots and the links below</span>
 </div>
+<nav class="mindex" id="modelindex"></nav>
 <div class="bad-rows" id="bad-rows"></div>
 <main id="main"></main>
 <footer>
@@ -380,7 +380,7 @@ function render(db) {
       main.appendChild(block);
     }
   }
-  document.getElementById("modelindex").innerHTML = modelIndexHTML(indexRows);
+  document.getElementById("modelindex").innerHTML = modelIndexHTML(indexRows, devices);
   const route = pendingScroll;
   pendingScroll = null;
   scrollToRoute(route);

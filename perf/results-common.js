@@ -69,23 +69,28 @@ function scrollToRoute(route) {
   if (target && target.scrollIntoView) target.scrollIntoView({ block: "start" });
 }
 
-// Model index at the top of both result pages (user, 2026-12-14): one line per model, in the page's order, with one
-// link per device version that exists, each with its card's status dot. rows: [{ model, st, devices: [{ device, st }] }]
-function modelIndexHTML(rows) {
+// Model index under the colour legend of both result pages (user, 2026-12-14: a small table, no dots, the link text in
+// the legend's colours): one row per model, in the page's order, one aligned column per device that any model has;
+// the model name links to its section, a device name to that card; a device the model does not have is an empty cell.
+// rows: [{ model, st, devices: [{ device, st }] }]; devices: the page's device order.
+function modelIndexHTML(rows, devices) {
   const e = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  return rows.map(r => `<div class="mi-row"><a class="mi-model" href="${routeHref(r.model)}">` +
-    `<span class="dot st-${r.st}"></span>${e(r.model)}</a>` +
-    r.devices.map(d => `<a class="mi-dev" href="${routeHref(r.model, d.device)}"><span class="dot st-${d.st}"></span>` +
-                       `${e(d.device)}</a>`).join("") + `</div>`).join("");
+  const cols = devices.filter(d => rows.some(r => r.devices.some(x => x.device === d)));
+  return `<table>` + rows.map(r => `<tr><td><a class="st-${r.st}" href="${routeHref(r.model)}">${e(r.model)}</a></td>` +
+    cols.map(d => {
+      const x = r.devices.find(v => v.device === d);
+      return `<td>${x ? `<a class="st-${x.st}" href="${routeHref(r.model, d)}">${e(d)}</a>` : ""}</td>`;
+    }).join("") + `</tr>`).join("") + `</table>`;
 }
 document.head.insertAdjacentHTML("beforeend", `<style>
-  .mindex { margin: 2px 24px 12px; display: grid; gap: 2px; font-size: 13px; }
-  .mindex .mi-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
-  .mindex a { color: var(--text); text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+  .mindex { margin: 0 24px 10px; font-size: 12px; }
+  .mindex table { border-collapse: collapse; }
+  .mindex td { padding: 1px 14px 1px 0; white-space: nowrap; }
+  .mindex a { text-decoration: none; }
   .mindex a:hover { text-decoration: underline; }
-  .mindex .mi-model { font-weight: 600; min-width: 290px; }
-  .mindex .mi-dev { color: var(--muted); }
-  @media (max-width: 640px) { .mindex { margin-left: 16px; margin-right: 16px; } .mindex .mi-model { min-width: 0; } }
+  .mindex a.st-best { color: #16a34a; } .mindex a.st-near { color: #2563eb; }
+  .mindex a.st-slow { color: #ca8a04; } .mindex a.st-missing { color: #dc2626; }
+  @media (max-width: 640px) { .mindex { margin-left: 16px; margin-right: 16px; overflow-x: auto; } }
 </style>`);
 // A device route opens its model's section if it was collapsed (uses the page's view state and save()).
 function openRoute(route) {
