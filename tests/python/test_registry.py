@@ -9,6 +9,10 @@ from lokinfer import ops
 def python_ops():
     from lokinfer.ops._def import KERNEL_OPS
 
+    # The experimental megakernels (docs/megakernels/) register their kernels only in LOKINFER_BUILD_MEGAKERNELS=ON
+    # builds, and their Python ops live in lokinfer.megakernels: import that package exactly when the build has them.
+    if "mk_smoke_gpu" in _C.registered_kernels():
+        import lokinfer.megakernels  # noqa: F401
     return dict(KERNEL_OPS)
 
 

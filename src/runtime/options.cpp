@@ -552,7 +552,8 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"mk.phases_per_dispatch", "LOKINFER_MK_PHASES_PER_DISPATCH", "model",
        "Llama-3.2-1B decode megakernel: phases (6 per layer: qkv, attention, combine, O, gate/up, down) per persistent "
        "dispatch (default 96 = the whole step in one dispatch, K6 v10: with plain-pointer stores long dispatches no "
-       "longer slow down; 6 = a layer)"},
+       "longer slow down; 6 = a layer, the default on GPUs without persistent support (the Mac's one-group fallback, "
+       "where a whole step per dispatch can hit the GPU watchdog))"},
   };
   return k;
 }

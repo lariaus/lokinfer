@@ -90,7 +90,11 @@ Status prepare(rt::PrepareCtx& pc, const Op& op, void** state, bool debug, bool 
   p.stopLayer = stopLayer < 0 ? 0xffffffffu : static_cast<uint32_t>(stopLayer);
   p.stopPhase = static_cast<uint32_t>(stopPhase);
   p.spinLimit = static_cast<uint32_t>(std::strtoul(rt::kernelSetting(pc, "mk.spin", "4194304").c_str(), nullptr, 10));
-  const uint32_t ppd = static_cast<uint32_t>(std::strtoul(rt::kernelSetting(pc, "mk.phases_per_dispatch", "96").c_str(), nullptr, 10));
+  // Default: the whole step in one dispatch (96 phases) on a GPU with persistent support. Without it (the Mac's
+  // one-group fallback: one threadgroup runs every row) a whole step in one dispatch can hit the OS GPU watchdog under
+  // load, so the fallback defaults to one layer (6 phases) per dispatch.
+  const char* ppdDefault = pp->recommended ? "96" : "6";
+  const uint32_t ppd = static_cast<uint32_t>(std::strtoul(rt::kernelSetting(pc, "mk.phases_per_dispatch", ppdDefault).c_str(), nullptr, 10));
   if (ppd == 0) return Status::error("llama3_1b megakernel: mk.phases_per_dispatch must be >= 1");
   p.skipMask = static_cast<uint32_t>(std::strtoul(rt::kernelSetting(pc, "mk.skip_phases", "0").c_str(), nullptr, 10));
   p.scale = 1.0f / std::sqrt(64.0f);
