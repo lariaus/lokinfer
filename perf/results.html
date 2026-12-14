@@ -71,6 +71,8 @@
   .totals { margin: 4px 24px 6px; display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13.5px; align-items: baseline; }
   .totals .tt { font-weight: 600; }
   .totals .dev { color: var(--muted); }
+  /* totals line: green = lokinfer #1 everywhere, red = it loses somewhere (user, 2026-12-14) */
+  .totals b.all { color: var(--good); } .totals b.some, .totals b.none { color: var(--bad); }
   @media (max-width: 640px) { .totals { margin-left: 16px; margin-right: 16px; } }
   .model-h .caret { display: inline-block; width: 12px; color: var(--muted); transition: transform .12s; }
   .model-block.collapsed .caret { transform: rotate(-90deg); }

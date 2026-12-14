@@ -2464,3 +2464,4 @@ Night (phone back, autonomous):
 - 2026-12-14 08:45 CET results page (perf/results.html): a model shows only the devices it has measurements for (user: drop the empty cards of the 4-device grouping): 88 -> 47 cards; e2e.html already did this.
 - 2026-12-14 09:05 CET result pages: model blocks ordered by last update (newest measured_at on any device first), on both results.html and e2e.html through the new shared perf/results-common.js (user: shared code for features of both pages).
 - 2026-12-14 09:15 CET result pages: log-scale toggle removed from results.html and e2e.html (user: useless), with its state, saved view key, controls bar and CSS; perf-dashboard.md updated (also the card / order rules).
+- 2026-12-14 09:20 CET result pages: totals line colour-coded (green = lokinfer #1 on every configuration of that device, red = loses somewhere), results.html + e2e.html.
