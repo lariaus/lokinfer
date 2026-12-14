@@ -69,14 +69,20 @@ function scrollToRoute(route) {
   if (target && target.scrollIntoView) target.scrollIntoView({ block: "start" });
 }
 
-// Model index under the colour legend of both result pages (user, 2026-12-14: plain links, no table, no colours): one
-// line per model, in the page's order: the model name (links to its section), then one link per device version it has
-// (links to that card). rows: [{ model, devices: [device, ...] }].
+// Model index under the colour legend of both result pages (user, 2026-12-14: plain text, links only on the devices):
+// one line per model, in the page's order: "model: Mac GPU · iPhone GPU · 81 / 84 · 2026-12-07" = the device versions
+// it has (each links to its card), its #1 count (won / total, the same numbers as its section title) and the date of
+// its newest measurement. rows: [{ model, devices: [device, ...], wins: { won, total }, date: "YYYY-MM-DD" }].
 function modelIndexHTML(rows) {
   const e = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  return rows.map(r => `<div><a href="${routeHref(r.model)}">${e(r.model)}</a>: ` +
-    r.devices.map(d => `<a href="${routeHref(r.model, d)}">${e(d)}</a>`).join(" · ") + `</div>`).join("");
+  return rows.map(r => `<div>${e(r.model)}: ` +
+    [...r.devices.map(d => `<a href="${routeHref(r.model, d)}">${e(d)}</a>`),
+     ...(r.wins && r.wins.total ? [`${r.wins.won} / ${r.wins.total}`] : []), ...(r.date ? [r.date] : [])].join(" · ") +
+    `</div>`).join("");
 }
+// Date (YYYY-MM-DD) of a model's newest measurement in rows.
+const newestDate = (rows, model) =>
+  rows.reduce((m, r) => (r.model === model && r.measured_at > m ? r.measured_at : m), "").slice(0, 10);
 document.head.insertAdjacentHTML("beforeend", `<style>
   .mindex { margin: 0 24px 10px; font-size: 12.5px; }
   .mindex a { color: var(--link, inherit); }

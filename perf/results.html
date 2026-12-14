@@ -244,7 +244,8 @@ function render(db) {
       const h = document.createElement("div");
       h.className = "model-h";
       const agg = on.length ? worst(on.map(d => mi.versions[d].st)) : "missing";
-      indexRows.push({ model, devices: on });
+      indexRows.push({ model, devices: on, date: newestDate(entries, model),
+                       wins: (S.models || []).find(x => x.model === model && x.section === section) });
       h.innerHTML = `<button class="mname" data-model="${esc(model)}" aria-expanded="${!collapsed}" ` +
                     `title="Click to collapse / expand">` +
                     `<span class="caret">▾</span><span class="dot st-${agg}"></span>${esc(model)}</button>` +

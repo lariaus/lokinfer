@@ -2472,3 +2472,4 @@ Night (phone back, autonomous):
 - 2026-12-14 10:25 CET result pages: model index at the top of both pages (one line per model, a link per existing device version with its card's status dot; #/model/<m>/<device> jumps to the card and expands a collapsed section); routing, ids and the index moved to perf/results-common.js; checked in a headless DOM against the served pages: 22 + 4 models, 69 + 9 links, 0 links without a target.
 - 2026-12-14 10:35 CET result pages: model index reworked (user: too big): small table under the colour legend, aligned device columns, no dots, link text in the status colour; headless DOM check 22 + 4 rows, 0 links without target.
 - 2026-12-14 10:45 CET result pages: model index simplified again (user: no table, no colours): one line of plain links per model under the legend.
+- 2026-12-14 10:55 CET result pages: model index line = model (no link): device links · won / total · newest measurement date.

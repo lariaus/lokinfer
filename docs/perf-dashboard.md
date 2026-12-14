@@ -82,7 +82,8 @@ system.
 ## Navigation
 
 **Model index** (both pages, user 2026-12-14): plain links under the colour legend, one line per model in the page's
-order: "model: Mac GPU · iPhone GPU", only the device versions it has. No table, no colours. The
+order: "model: Mac GPU · iPhone GPU · 81 / 84 · 2026-12-07" = the device versions it has (the only links, each to its
+card), its #1 count (the section title's numbers) and the date of its newest measurement. No table, no colours. The
 model name jumps to its section, a device to that card (`#/model/<name>/<device>`, which also expands a collapsed
 section). Built by `modelIndexHTML` in `perf/results-common.js`.
 
