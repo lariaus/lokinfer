@@ -482,7 +482,7 @@ function chartFor(canvas, p, io) {
   const { cases, impls, unit, at, name } = p;
   const datasets = impls.map(impl => {
     const color = colorOf(impl);
-    return { type: "bar", label: impl, data: cases.map(c => at(c, impl)?.value ?? null),
+    return { type: "bar", label: shown(impl), impl, data: cases.map(c => at(c, impl)?.value ?? null),
              backgroundColor: color, borderColor: color, borderWidth: 0, borderRadius: 3, order: 1,
              maxBarThickness: 46 };
   });
@@ -504,7 +504,7 @@ function chartFor(canvas, p, io) {
           display: "auto", clamp: true,  // hide labels that would overlap instead of drawing a smear
           formatter: (v, ctx) => {
             if (v == null) return "";
-            const e = at(cases[ctx.dataIndex], ctx.dataset.label);
+            const e = at(cases[ctx.dataIndex], ctx.dataset.impl);
             return fmtShort(v, unit) + (e && unresolved(e) ? "?" : "") +
                    (e && (caveat(e).length || problemsOf(e).length) ? "⚠" : "");
           },
@@ -513,10 +513,10 @@ function chartFor(canvas, p, io) {
           callbacks: {
             title: items => items.length ? `${cases[items[0].dataIndex]} ${name}` : "",
             label: ctx => {
-              const e = at(cases[ctx.dataIndex], ctx.dataset.label);
+              const e = at(cases[ctx.dataIndex], ctx.dataset.impl);
               if (!e) return "";
               const s = e.stat;
-              const out = [`${e.impl}: ${fmt(e.value, unit)} ± ${fmt(s.spread, unit)}${unresolved(e) ? " (unresolved: re-run)" : ""}`];
+              const out = [`${shown(e.impl)}: ${fmt(e.value, unit)} ± ${fmt(s.spread, unit)}${unresolved(e) ? " (unresolved: re-run)" : ""}`];
               if (Array.isArray(s.round_medians))
                 out.push(`round medians ${s.round_medians.map(x => fmtShort(x, unit)).join(", ")}` +
                          (s.p10 != null ? ` · p10 ${fmtShort(s.p10, unit)} · p90 ${fmtShort(s.p90, unit)}` : "") +
@@ -590,8 +590,8 @@ function overall(cases, impls, at, metric) {
   const faster = best.r >= 1;
   const pct = faster ? (best.r - 1) * 100 : (1 / best.r - 1) * 100;
   const cases_ = best.n === 1 ? "1 scenario" : `geomean of ${best.n} scenarios`;
-  return `<div class="overall ${faster ? "good" : "bad"}">Overall ${metric}: lokinfer ${pct.toFixed(0)}% ${faster ? "faster" : "slower"}` +
-         ` than best (${best.impl}) · ${(faster ? best.r : 1 / best.r).toFixed(2)}× · ${cases_}</div>`;
+  return `<div class="overall ${faster ? "good" : "bad"}">Overall ${metric}: ${subjectVs(impls, best.impl)} ${pct.toFixed(0)}% ${faster ? "faster" : "slower"}` +
+         ` than best (${shown(best.impl)}) · ${(faster ? best.r : 1 / best.r).toFixed(2)}× · ${cases_}</div>`;
 }
 
 const winsCls = w => (w.won === w.total ? "all" : w.won === 0 ? "none" : "some");
@@ -611,17 +611,17 @@ function summaryLines(cases, impls, at, unit, metric) {
       const r = base.value / lk.value;
       const cls = r >= 1 ? "good" : "bad";
       parts.push(`<span class="${cls}">${r >= 1 ? r.toFixed(2) + "× faster" : (1 / r).toFixed(2) + "× slower"}</span>` +
-                 ` than the best baseline (${base.impl}, ${fmt(base.value, unit)})`);
+                 ` than the best baseline (${shown(base.impl)}, ${fmt(base.value, unit)})`);
       if (withinNoise(lk, base))
         parts.push(`<span class="muted">within noise (± ${fmt(Math.max(lk.spread, base.spread), unit)})</span>`);
     }
     if (!lk && base)
-      parts.push(`<span class="bad">no lokinfer row</span> (best baseline ${base.impl}, ${fmt(base.value, unit)})`);
+      parts.push(`<span class="bad">no lokinfer row</span> (best baseline ${shown(base.impl)}, ${fmt(base.value, unit)})`);
     const unres = impls.map(i => at(c, i)).filter(e => e && unresolved(e)).map(e => e.impl);
     if (unres.length) parts.push(`<span class="warn">? unresolved, re-run: ${unres.join(", ")}</span>`);
     const cv = [lk, base].filter(Boolean).flatMap(e => caveat(e).length ? [e.impl] : []);
     if (cv.length) parts.push(`<span class="warn">⚠ ${cv.join(", ")}: measured in a degraded power state</span>`);
-    const pb = impls.map(i => at(c, i)).filter(Boolean).flatMap(e => problemsOf(e).map(x => `${e.impl}: ${x}`));
+    const pb = impls.map(i => at(c, i)).filter(Boolean).flatMap(e => problemsOf(e).map(x => `${shown(e.impl)}: ${x}`));
     if (pb.length) parts.push(`<span class="bad">⚠ ${esc(pb.join("; "))}</span>`);
     if (parts.length) lines[c] = `<div><b>${c} ${metric}</b> — ${lk ? `best lokinfer (${fmt(lk.value, unit)}) ` : ""}` +
                                  `${parts.join(" · ")}</div>`;

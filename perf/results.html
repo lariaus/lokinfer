@@ -332,7 +332,7 @@ function card(model, device, group, mmeta) {
                backgroundColor: css("--muted"), borderDash: [4, 3], order: 0,
                datalabels: { display: false } };
     }
-    return { type: "bar", label: impl, data: cases.map(c => at(c, impl)?.value ?? null),
+    return { type: "bar", label: shown(impl), impl, data: cases.map(c => at(c, impl)?.value ?? null),
              backgroundColor: color, borderColor: color, borderWidth: 0, borderRadius: 3, order: 1,
              maxBarThickness: 46 };
   });
@@ -362,7 +362,7 @@ function card(model, device, group, mmeta) {
           display: "auto", clamp: true,  // hide labels that would overlap instead of drawing a smear
           formatter: (v, ctx) => {
             if (v == null) return "";
-            const e = at(cases[ctx.dataIndex], ctx.dataset.label);
+            const e = at(cases[ctx.dataIndex], ctx.dataset.impl);
             return fmtShort(v, unit) + (e && caveat(e).length ? "⚠" : "");
           },
         },
@@ -370,9 +370,9 @@ function card(model, device, group, mmeta) {
           callbacks: {
             label: ctx => {
               if (ctx.dataset.release) return `${ctx.dataset.label}: ${ctx.raw == null ? "N.A" : fmt(ctx.raw, unit)}`;
-              const e = at(cases[ctx.dataIndex], ctx.dataset.label);
+              const e = at(cases[ctx.dataIndex], ctx.dataset.impl);
               if (!e) return "";
-              const out = [`${e.impl}: ${fmt(e.value, unit)}`, `measured ${e.measured_at.replace("T", " ")}`];
+              const out = [`${shown(e.impl)}: ${fmt(e.value, unit)}`, `measured ${e.measured_at.replace("T", " ")}`];
               const cv = caveat(e);
               if (cv.length) out.push(`⚠ ${cv.join(", ")}`);
               if (e.notes) out.push(e.notes);
@@ -409,8 +409,8 @@ function overall(cases, impls, at) {
   const faster = best.r >= 1;
   const pct = faster ? (best.r - 1) * 100 : (1 / best.r - 1) * 100;
   const cases_ = best.n === 1 ? "1 case" : `geomean of ${best.n} cases`;
-  return `<div class="overall ${faster ? "good" : "bad"}">Overall: lokinfer ${pct.toFixed(0)}% ${faster ? "faster" : "slower"}` +
-         ` than best (${best.impl}) · ${(faster ? best.r : 1 / best.r).toFixed(2)}× · ${cases_}</div>`;
+  return `<div class="overall ${faster ? "good" : "bad"}">Overall: ${subjectVs(impls, best.impl)} ${pct.toFixed(0)}% ${faster ? "faster" : "slower"}` +
+         ` than best (${shown(best.impl)}) · ${(faster ? best.r : 1 / best.r).toFixed(2)}× · ${cases_}</div>`;
 }
 
 const winsCls = w => (w.won === w.total ? "all" : w.won === 0 ? "none" : "some");
@@ -428,7 +428,7 @@ function summary(cases, impls, at, unit) {
       const r = base.value / lk.value;
       const cls = r >= 1 ? "good" : "bad";
       parts.push(`<span class="${cls}">${r >= 1 ? r.toFixed(2) + "× faster" : (1 / r).toFixed(2) + "× slower"}</span>` +
-                 ` than the best baseline (${base.impl}, ${fmt(base.value, unit)})`);
+                 ` than the best baseline (${shown(base.impl)}, ${fmt(base.value, unit)})`);
     }
     if (lk && tgt) {
       const ok = lk.value <= tgt.value;
@@ -436,7 +436,7 @@ function summary(cases, impls, at, unit) {
     }
     const cv = [lk, base].filter(Boolean).flatMap(e => caveat(e).length ? [e.impl] : []);
     if (cv.length) parts.push(`<span class="warn">⚠ ${cv.join(", ")}: measured in a degraded power state</span>`);
-    if (parts.length) lines.push(`<div><b>${c}</b> — best lokinfer ${lk ? `(${lk.impl}, ${fmt(lk.value, unit)}) ` : ""}` +
+    if (parts.length) lines.push(`<div><b>${c}</b> — best lokinfer ${lk ? `(${shown(lk.impl)}, ${fmt(lk.value, unit)}) ` : ""}` +
                                   `${parts.join(" · ")}</div>`);
   }
   return lines.join("");

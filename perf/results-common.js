@@ -19,6 +19,12 @@ const IMPL_LABELS = { "lokinfer-megakernel": "lokinfer MegaKernel", "per-op-grap
 const LOKINFER_BASELINES = new Set(["lokinfer (normal)"]);
 const implLabel = impl => IMPL_LABELS[impl] || impl;
 const isLk = impl => impl.startsWith("lokinfer") && !LOKINFER_BASELINES.has(impl);
+// What the reader sees for an implementation: the normal-lokinfer baseline is simply "lokinfer" (user, 2026-12-14).
+// The internal name keeps it apart from the contender for the win rule; every name shown on a page goes through this.
+const shown = impl => (LOKINFER_BASELINES.has(impl) ? "lokinfer" : impl);
+// Subject of a card's "Overall" sentence: "lokinfer", or the special version's name when the baseline is lokinfer itself
+// ("lokinfer MegaKernel 3% faster than best (lokinfer)").
+const subjectVs = (impls, baseImpl) => (LOKINFER_BASELINES.has(baseImpl) ? impls.filter(isLk).join(" / ") : "lokinfer");
 const isTarget = impl => impl === "target";
 const RANK = { best: 0, near: 1, slow: 2, missing: 3 };
 const worst = sts => sts.reduce((w, s) => (w === null || RANK[s] > RANK[w] ? s : w), null);
