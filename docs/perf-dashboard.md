@@ -222,7 +222,16 @@ TF32 on the A19 GPU. They are recorded with `<baselines>/other/record_other.py`;
 A **configuration** is one model × device × case that has a lokinfer number and at least one baseline; lokinfer is
 **#1** there when its best variant is at least as fast as the best baseline (targets excluded). Each model title shows
 "lokinfer #1 in X / Y configurations" on the right; the bar under the page title shows the total over all models and
-the same count per device (Mac CPU, Mac GPU, iPhone CPU, iPhone GPU). Colors: green = all, amber = some, red = none.
+the same count per device (Mac CPU, Mac GPU, iPhone CPU, iPhone GPU). Colors in the model titles: green = all, amber =
+some, red = none; in the top totals line: green = all, red = not all.
+
+**One rule everywhere (user, 2026-12-14: "they should use the same rule, like really").** Counts, card borders, model
+dots and the main page's rows all come from the same per-case test above (on the E2E page a scenario is won when both
+TTFT and TPOT are). A card is green only when every case on it is won; otherwise it takes its worst case's colour
+(blue within 10 %, amber further, red when lokinfer has no number). The overall geomean line on a card is a summary
+figure only and never sets a colour. The pages' rule lives once in `perf/results-common.js` (`status`), the counts in
+`bench/perfdb.py` (`_wins`) and e2e.html (`wins`). (2026-12-14: the E2E totals said 21 / 23 while every card was
+green, because the borders used the geomean.)
 
 ## Card headline and coverage
 

@@ -10,3 +10,29 @@ function modelsByLastUpdate(models, rows) {
     .sort((a, b) => (a.t === b.t ? a.i - b.i : a.t < b.t ? 1 : -1))
     .map(x => x.m);
 }
+
+const isLk = impl => impl.startsWith("lokinfer");
+const isTarget = impl => impl === "target";
+const RANK = { best: 0, near: 1, slow: 2, missing: 3 };
+const worst = sts => sts.reduce((w, s) => (w === null || RANK[s] > RANK[w] ? s : w), null);
+
+// ONE rule for every number and colour on the result pages (user, 2026-12-14: the totals line said 21 / 23 while every
+// card was green): a case (one metric of a scenario on the E2E page) is won when lokinfer's best variant is at least as
+// fast as the best baseline (targets excluded), exactly bench/perfdb.py _wins / _status and the pages' wins counts.
+// A card's colour is its WORST case: best (every case won), near (worst case within 10 %), slow (worse), missing (a
+// case has a baseline but no lokinfer number). Cases without a baseline don't count; a card with no baseline at all
+// is "best" only if lokinfer has every case.
+function status(cases, impls, at) {
+  const fastest = (c, pick) => impls.filter(pick).map(i => at(c, i)).filter(Boolean)
+    .sort((x, y) => x.value - y.value)[0];
+  const sts = [];
+  for (const c of cases) {
+    const lk = fastest(c, isLk), base = fastest(c, i => !isLk(i) && !isTarget(i));
+    if (!base) continue;
+    if (!lk) { sts.push("missing"); continue; }
+    const r = base.value / lk.value;
+    sts.push(r >= 1 ? "best" : r >= 1 / 1.1 ? "near" : "slow");
+  }
+  if (!sts.length) return cases.every(c => fastest(c, isLk)) ? "best" : "missing";
+  return worst(sts);
+}

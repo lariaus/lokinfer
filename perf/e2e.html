@@ -126,8 +126,6 @@
 <script src="results-common.js"></script>
 <script>
 if (typeof Chart !== "undefined" && typeof ChartDataLabels !== "undefined") Chart.register(ChartDataLabels);
-const isLk = impl => impl.startsWith("lokinfer");
-const isTarget = impl => impl === "target";
 const DEFAULT_DEVICES = ["Mac GPU", "iPhone GPU"];
 // E2E: the two metrics of every row (results.json rows have one value) and the fixed scenario order (the X axis).
 const METRICS = [{ key: "ttft", name: "TTFT" }, { key: "tpot", name: "TPOT" }];
@@ -182,7 +180,6 @@ function caveat(e) {
 }
 
 // View state persisted across reloads (never the data itself, or a reload would skip the first render).
-const RANK = { best: 0, near: 1, slow: 2, missing: 3 };
 const state = { hidden: {}, collapsed: {} };  // collapsed[model] = true after a click on its name
 let lastText = "";
 let charts = [];
@@ -191,7 +188,6 @@ let pendingScroll = null;  // model to scroll to after the next render (hash rou
 function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
-const worst = sts => sts.reduce((w, s) => (w === null || RANK[s] > RANK[w] ? s : w), null);
 const blockId = model => "m-" + encodeURIComponent(model);
 
 // URL hash: "#/" (top) or "#/model/<encoded name>" (scroll to that model's block).
@@ -601,26 +597,6 @@ function overall(cases, impls, at, metric) {
 
 const winsCls = w => (w.won === w.total ? "all" : w.won === 0 ? "none" : "some");
 const winsHTML = (w, label) => `${label ? label + " " : ""}<b class="${winsCls(w)}">${w.won} / ${w.total}</b>`;
-
-// Card border: "missing" if some case has a baseline but no lokinfer number; otherwise from the overall ratio vs the
-// best baseline (geomean, as in overall()): >= 1 best, >= 1/1.1 near (within 10 %), else slow. No baseline: "best"
-// only if lokinfer has every case (nothing to compare is not a failure).
-function status(cases, impls, at) {
-  const lkAt = c => impls.filter(isLk).map(i => at(c, i)).filter(Boolean).sort((x, y) => x.value - y.value)[0];
-  const bases = impls.filter(i => !isLk(i) && !isTarget(i));
-  for (const c of cases)
-    if (!lkAt(c) && (bases.some(b => at(c, b)) || at(c, "target"))) return "missing";
-  let best = null;
-  for (const b of bases) {
-    const logs = cases.filter(c => lkAt(c) && at(c, b)).map(c => Math.log(at(c, b).value / lkAt(c).value));
-    if (logs.length) {
-      const r = Math.exp(logs.reduce((x, y) => x + y, 0) / logs.length);
-      best = best === null ? r : Math.min(best, r);
-    }
-  }
-  if (best === null) return cases.every(lkAt) ? "best" : "missing";
-  return best >= 1 ? "best" : best >= 1 / 1.1 ? "near" : "slow";
-}
 
 // results.html summary(), one metric: {case: line}. The line names the metric next to the scenario, and lokinfer's
 // value without its variant name (one lokinfer engine here). E2E additions after " · ": the noise rule, unresolved
