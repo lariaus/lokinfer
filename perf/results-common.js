@@ -11,7 +11,14 @@ function modelsByLastUpdate(models, rows) {
     .map(x => x.m);
 }
 
-const isLk = impl => impl.startsWith("lokinfer");
+// Display labels for recorded implementation ids, applied by both pages before anything else reads the rows. A
+// baseline that is lokinfer itself (the normal build an experimental variant is compared with) is named "lokinfer
+// (...)" for the reader but is NOT lokinfer for the win rule (user, 2026-12-14: the megakernel is the special version,
+// the per-op graph is just normal lokinfer). Data ids stay as recorded (bench/perfdb.py counts on them).
+const IMPL_LABELS = { "lokinfer-megakernel": "lokinfer MegaKernel", "per-op-graph": "lokinfer (normal)" };
+const LOKINFER_BASELINES = new Set(["lokinfer (normal)"]);
+const implLabel = impl => IMPL_LABELS[impl] || impl;
+const isLk = impl => impl.startsWith("lokinfer") && !LOKINFER_BASELINES.has(impl);
 const isTarget = impl => impl === "target";
 const RANK = { best: 0, near: 1, slow: 2, missing: 3 };
 const worst = sts => sts.reduce((w, s) => (w === null || RANK[s] > RANK[w] ? s : w), null);

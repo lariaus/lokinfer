@@ -142,11 +142,8 @@ const SCENARIOS = ["chat-short", "answer-long", "balanced", "prompt-long", "prom
 const ENGINES = ["lokinfer", "llamacpp", "mlx", "mlx-swift", "coreai", "transformers", "mlx-qwen3-asr", "transcribecpp", "mlx-audio-swift", "mlx-audio"];
 const ENGINE_NAMES = { lokinfer: "lokinfer", llamacpp: "llama.cpp", mlx: "MLX", "mlx-swift": "MLX Swift",
                        coreai: "Core AI", executorch: "ExecuTorch", basert: "BaseRT", transformers: "Transformers", "mlx-audio-swift": "mlx-audio-swift", "mlx-audio": "mlx-audio",
-                       "mlx-qwen3-asr": "mlx-qwen3-asr", transcribecpp: "transcribe.cpp",
-                       "lokinfer-megakernel": "lokinfer MegaKernel", "per-op-graph": "per-op graph (no megakernel)" };
-// A display name must start with "lokinfer" only for lokinfer's own rows: isLk() reads the name, and a baseline named
-// "lokinfer ..." was taken for lokinfer (2026-12-14: the megakernel card said "no baseline to compare yet").
-const nameOf = impl => ENGINE_NAMES[impl] || impl;
+                       "mlx-qwen3-asr": "mlx-qwen3-asr", transcribecpp: "transcribe.cpp" };
+const nameOf = impl => ENGINE_NAMES[impl] || implLabel(impl);
 const SCHEMA = "lokinfer.e2e.results/1";
 
 const IMPL_COLORS = {

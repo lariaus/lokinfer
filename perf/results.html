@@ -481,6 +481,7 @@ async function poll() {
       if (text !== lastText) {
         const [dbText, sumText] = text.split("\u0000");
         const db = JSON.parse(dbText);  // a parse failure leaves lastText unchanged, so the next poll retries
+        for (const e of db.entries || []) e.impl = implLabel(e.impl);  // display labels (results-common.js)
         lastSummary = JSON.parse(sumText);
         try { lastPages = JSON.parse(pagesText); } catch (e) { lastPages = {}; }
         let snap = null;
