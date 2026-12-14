@@ -399,3 +399,20 @@ fix-up) instead of a combine phase; 56 attention tasks for 56 simdgroups.
     SwiGLU as 4 gate + 4 up rows, residual added from the float mirror;
   - preload touches re-mapped to the new row layout; tests: tolerance (normed / KV rel L2) + greedy golden, the
     bitwise tests kept for exact.
+- Implemented (mk.gemv = inplace: bodies.h mk_ip_rms / mk_ip_rows<MODE>, float mirrors after the partials, the
+  attention / combine / embedding producers writing them, preload touches remapped). Mac 57/57 (incl. new
+  test_step_inplace_tolerance / _repeat, greedy golden on both modes); phone 8/8 (-k "inplace or golden").
+- First A/B (normed C = 128, 3 rounds): inplace 19.14 ms vs exact 18.16 -> 1 ms SLOWER. Cause found in the probe's
+  lesson: METAL_FUNC = inline + always_inline, so mk_ip_rows was inlined into the phase loop (the slow form); K2's
+  fast function is a plain `inline` the compiler kept as a call. Now `__attribute__((noinline))`; Mac 57/57; re-racing.
+- noinline A/B (normed C = 128, 3 rounds; exact re-measured the same session 18.20): inplace G = 14 18.52, preload off
+  18.67, G = 7 18.41. Per-phase skip costs, inplace G = 7 vs exact (v3): qkv 1.77 / 1.77, O 1.06 / 0.97, gate/up
+  9.85 / 9.83, down 4.65 / 4.60. The in-place rows are no faster than the real megakernel's staged rows: the probe's
+  -0.4 to -0.5 ms was against a staged probe variant, and the real exact path is already tuned past it (preload
+  touches, residual staging). Not bit-exact and not faster: **v6 dropped, code reverted** (lessons kept: float-only +
+  function-call form for in-place coherent reads, METAL_FUNC = always_inline).
+- Where the gap really is (exact, C = 128): phases 17.22 ms (gate/up 9.83, down 4.60, qkv 1.77, O 0.97, attention
+  ~0.05) vs the graph's ~17.74 -> the phases already win by ~0.5 ms; the step loses ~0.8 ms in its skeleton: 96 grid
+  barriers + 16 dispatches (~0.57 ms with all phase work skipped, K6 v1) vs the graph's ~0.13 ms idle. Next (v7):
+  fewer / finer synchronizations -- attention + combine merged (the last unit of a head combines: per-head counter,
+  one barrier less per layer), qkv -> attention per-head readiness counters instead of a grid barrier.

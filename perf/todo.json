@@ -64,8 +64,13 @@
      "note": "staging costs; in-place K2 layout -0.4 ms/8 layers"
     },
     {
+     "status": "done",
+     "title": "K6 v6 in-place K2-layout GEMVs",
+     "note": "dropped: 18.41 vs exact 18.20 (normed)"
+    },
+    {
      "status": "doing",
-     "title": "K6 v6 in-place K2-layout GEMVs"
+     "title": "K6 v7 fewer / finer grid syncs"
     }
    ]
   }
@@ -76,8 +81,8 @@
    "phases": [
     "K"
    ],
-   "done": 13,
-   "total": 16
+   "done": 14,
+   "total": 17
   }
  ]
 }

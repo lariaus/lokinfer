@@ -145,11 +145,18 @@ Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimiza
     with the slice arithmetic, then x as floats in place in the megakernel (no staging, bit-exact)
     Result: one row per simdgroup in place hangs the GPU; the K2 layout with every feature (KF) runs 8.74 / 8.79 vs
     staged 9.51 / 9.41 per 8 layers -> v6 = the megakernel's GEMVs in the KF form
-  - [ ] v6 in-place K2-layout GEMVs (x as floats in place, 8 weight rows / simdgroup, called functions, rmsnorm per
+  - [x] v6 in-place K2-layout GEMVs (DROPPED 2026-12-14: normed C = 128 inplace 18.41 at G = 7 / 18.52 at G = 14 vs
+    exact 18.20; per-phase = exact's; not bit-exact; code reverted; lessons in the diary) (x as floats in place, 8 weight rows / simdgroup, called functions, rmsnorm per
     simdgroup, SwiGLU 4 + 4, preload touches kept; tolerance + greedy-golden tests): implement, test pyramid, race
     vs v3 at C = 128 / 1536 / 8320, record
     - Search online first: llama.cpp kernel_mul_mv_f16_f32 (N_R0 rows per simdgroup, float x), MLX gemv
       (rows per simdgroup / threadgroup, x in registers), Metal coherent(device) loads + compiler scheduling
+  - [ ] v7 fewer / finer grid syncs: the phases already beat the graph (17.22 vs ~17.74 ms at C = 128); the skeleton
+    (96 barriers + 16 dispatches, ~0.57 ms) loses ~0.8 ms. Attention + combine merged (last unit of a head combines,
+    per-head counter: -16 barriers), qkv -> attention per-head readiness counters instead of a grid barrier
+    - Search online first: "last block" reduction (CUDA threadFenceReduction sample, decoupled look-back), Hazy
+      megakernels instruction-level barriers / counters, MPK event-based task graph, Apple forum threads on
+      cross-threadgroup flags (coherent(device) + fences)
     - Search online first: arXiv 2610.31479 (megakernel probe on M-series: register footprint vs residency), Apple
       WWDC "occupancy / register" talks, metalSPARSE GEMV (no threadgroup memory, near-ceiling GEMV)
 
