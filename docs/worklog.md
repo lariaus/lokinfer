@@ -2455,3 +2455,4 @@ Night (phone back, autonomous):
 - 2026-12-14 06:13 CET K5 E2E record #5 (paired) running; host refusals after capped waits root-caused (timeout's group SIGTERM reached the devicectl console session: 'App terminated due to signal 15'), wait deadline 240 s
 - 2026-12-14 06:13-06:31 CET K5 E2E record #5 (paired) recorded: 12 rows, ids equal in all 36 megakernel runs; megakernel x1.003-1.074 on 5 scenarios, prompt-xl x0.996 (loser, hot round); next K6 v14 attention splits at long contexts
 - 2026-12-14 06:32-06:36 CET K6 v14 attention splits race (3/5/7/16 at 4096/8320, hot phone): no gain, dropped; step A/B x1.004 at 8320 (E2E prompt-xl x0.996 not reproduced)
+- 2026-12-14 06:40-07:05 CET K6 v15: attention isolation (106 GB/s = 95 % of probe at C = 8320), register double buffer race x1.002 / 1.002 / 0.998: dropped, reverted; K7 step back started (gap survey + bandwidth-ceiling agents)

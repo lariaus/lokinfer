@@ -797,3 +797,13 @@ staged rows, inlining is not what costs (v6's always_inline penalty was specific
   E2E round 1 tied (22.04 vs 22.05), round 2's loss (27.08 vs 26.85) came from a +-5 ms throttled round. Not
   re-recorded (identical code); the cell stays a recorded loser until a long-context change lands.
 - Raw: perf/megakernels/k6-v14-splits-iphone-2026-12-14.jsonl.
+
+## 2026-12-14 · K6 v15: attention phase isolation + register double buffer (mk.attn_pf) · dropped
+- Isolation (normed, mk.skip_phases; masks 63 = no work, 61 = attention only, 57 = attention + combine):
+  attention = 0.18 ms at C = 128 and 2.70 ms at C = 8320; the 268 MB of extra KV in 2.52 ms = **106 GB/s, 95 % of the
+  probe** (GEMV phases ~111 GB/s); combine ~0.02-0.08 ms. KV layout [pos][kv head][64]: a unit reads 128 B per key at
+  a 1 KiB stride (FlashInfer reports no fp16 difference between token- and head-major layouts on its GPUs).
+- v15: the transposed-reduce loop loads the next 8 keys' K / V before the current keys' math. Race (tokens checked):
+  x1.002 / 1.002 / 0.998 at C = 128 / 4096 / 8320 vs the default's x1.004-1.005 at 4096 / 8320: slower (more live
+  registers in the loop; on the Mac's 1-group fallback it even hit the GPU watchdog). Dropped, reverted.
+- Raw: perf/megakernels/k6-v15-attnpf-iphone-2026-12-14.jsonl.

@@ -108,6 +108,16 @@ Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimiza
   the E2E x0.996 not reproduced; recorded loser stands)
   - Search online first: Flash-Decoding (CRFM), PersistentKV split-count occupancy, RoCoKV / vLLM split planning,
     FA3 low-head-count decode split heuristic
+- [x] K6 v15 attention register double buffer (mk.attn_pf): isolation showed attention streams ~106 GB/s vs the GEMV
+  phases' ~111 (mask 61: 2.70 ms at C = 8320, 0.18 at 128); next 8 keys loaded before the current keys' math
+  (2026-12-14: dropped: x1.002 / 1.002 / 0.998 at 128 / 4096 / 8320 vs the default's ~x1.005 at long contexts)
+  - Search online first: FlashInfer KV layout (NHD vs HND: no fp16 difference), FreeKV, Hazy no-bubbles attention,
+    Cohere ragged attention tail, CUTLASS multistage / FlashDecoding++ double buffering
+- [~] K7 step back (user, 2026-12-14: 'explore more ... are you even close to such a complex and advanced system?'):
+  gap survey of the docs + other implementations vs our kernel, and the A20 bandwidth ceiling (is the 111.6 GB/s
+  probe the real limit?) -> ranked experiment list
+  - Search online first: Hazy Megakernels source, MPK, Cohere megakernel, megakernel-zoo, mpk-apple / metal
+    megakernels, philipturner/metal-benchmarks, Chips and Cheese Apple GPU, MLX / llama.cpp gemv GB/s
 - [ ] K6+ optimization versions (split barrier, fine-grained counters, stream shape, DRAM-idle windows, context
   buckets, head in-kernel, option-D control), each: research -> change -> pyramid -> record -> diary
   - Search online first (per lever): Hazy "no bubbles" weight prefetch, Zoo split barrier, Cohere waves, mpk-apple lane

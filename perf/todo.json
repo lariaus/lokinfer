@@ -39,6 +39,14 @@
      "title": "K6 v14 attn splits: dropped (no gain)"
     },
     {
+     "status": "done",
+     "title": "K6 v15 attn load double buffer: dropped"
+    },
+    {
+     "status": "doing",
+     "title": "K7 step back: gap survey + BW ceiling"
+    },
+    {
      "status": "doing",
      "title": "K6+ optimization versions"
     },
@@ -109,8 +117,8 @@
    "phases": [
     "K"
    ],
-   "done": 22,
-   "total": 24
+   "done": 23,
+   "total": 26
   }
  ]
 }
