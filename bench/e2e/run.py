@@ -34,6 +34,7 @@ sys.path.insert(0, str(ROOT))
 HERE = Path(__file__).resolve().parent
 RAW = ROOT / "perf" / "e2e-raw"
 RESULTS = ROOT / "perf" / "e2e-results.json"
+RESULTS_DEFAULT = RESULTS
 # live streaming profiles (bench/e2e/live.py = run.py --live): their own file, never on the ranked results page
 LIVE_RESULTS = ROOT / "perf" / "e2e-live.json"
 DEVICE_NAMES = {"mac-gpu": "Mac GPU", "iphone-gpu": "iPhone GPU"}
@@ -782,6 +783,10 @@ def record(rows: list[dict], path: Path = RESULTS) -> None:
         tmp.write_text(json.dumps(db, indent=1) + "\n")
         os.replace(tmp, RESULTS)
     print(f"recorded {len(rows)} rows -> {RESULTS.relative_to(ROOT)}")
+    if path == RESULTS_DEFAULT:  # the E2E page's data: refresh docs/results/e2e-results.md (bench/perfdb.py)
+        from bench.perfdb import write_results_md
+
+        write_results_md()
 
 
 if __name__ == "__main__":

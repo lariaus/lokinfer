@@ -139,6 +139,23 @@ def _save(db: dict) -> None:
     _sync_meta(db)
     _write_json(DB, db)
     _write_json(DB.with_name("summary.json"), summary(db))  # derived data, always rewritten with the results
+    write_results_md()
+
+
+def write_results_md() -> None:
+    """Regenerate docs/results/*.md (the markdown versions of the result pages, rendered by the pages' own code:
+    scripts/results_md.js) after every recorded save, so the committed files are never edited by hand. Needs Node; a
+    machine without it prints a warning and leaves the files for the next save that has it."""
+    import shutil
+
+    node = shutil.which("node")
+    if not node:
+        print("perfdb: node not found: docs/results/*.md not regenerated (run node scripts/results_md.js)")
+        return
+    script = Path(__file__).resolve().parent.parent / "scripts" / "results_md.js"
+    r = subprocess.run([node, str(script)], capture_output=True, text=True)
+    if r.returncode:
+        print(f"perfdb: scripts/results_md.js failed ({r.returncode}): {r.stderr.strip()[-500:]}")
 
 
 def _wins(entries: list) -> dict:

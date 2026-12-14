@@ -614,9 +614,9 @@ function summaryLines(cases, impls, at, unit, metric) {
     }
     if (!lk && base)
       parts.push(`<span class="bad">no lokinfer row</span> (best baseline ${shown(base.impl)}, ${fmt(base.value, unit)})`);
-    const unres = impls.map(i => at(c, i)).filter(e => e && unresolved(e)).map(e => e.impl);
+    const unres = impls.map(i => at(c, i)).filter(e => e && unresolved(e)).map(e => shown(e.impl));
     if (unres.length) parts.push(`<span class="warn">? unresolved, re-run: ${unres.join(", ")}</span>`);
-    const cv = [lk, base].filter(Boolean).flatMap(e => caveat(e).length ? [e.impl] : []);
+    const cv = [lk, base].filter(Boolean).flatMap(e => caveat(e).length ? [shown(e.impl)] : []);
     if (cv.length) parts.push(`<span class="warn">⚠ ${cv.join(", ")}: measured in a degraded power state</span>`);
     const pb = impls.map(i => at(c, i)).filter(Boolean).flatMap(e => problemsOf(e).map(x => `${shown(e.impl)}: ${x}`));
     if (pb.length) parts.push(`<span class="bad">⚠ ${esc(pb.join("; "))}</span>`);

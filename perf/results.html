@@ -431,7 +431,7 @@ function summary(cases, impls, at, unit) {
       const ok = lk.value <= tgt.value;
       parts.push(`<span class="${ok ? "good" : "bad"}">target ≤ ${fmt(tgt.value, unit)} ${ok ? "met" : "not met"}</span>`);
     }
-    const cv = [lk, base].filter(Boolean).flatMap(e => caveat(e).length ? [e.impl] : []);
+    const cv = [lk, base].filter(Boolean).flatMap(e => caveat(e).length ? [shown(e.impl)] : []);
     if (cv.length) parts.push(`<span class="warn">⚠ ${cv.join(", ")}: measured in a degraded power state</span>`);
     if (parts.length) lines.push(`<div><b>${c}</b> — best lokinfer ${lk ? `(${shown(lk.impl)}, ${fmt(lk.value, unit)}) ` : ""}` +
                                   `${parts.join(" · ")}</div>`);
