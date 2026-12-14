@@ -69,28 +69,18 @@ function scrollToRoute(route) {
   if (target && target.scrollIntoView) target.scrollIntoView({ block: "start" });
 }
 
-// Model index under the colour legend of both result pages (user, 2026-12-14: a small table, no dots, the link text in
-// the legend's colours): one row per model, in the page's order, one aligned column per device that any model has;
-// the model name links to its section, a device name to that card; a device the model does not have is an empty cell.
-// rows: [{ model, st, devices: [{ device, st }] }]; devices: the page's device order.
-function modelIndexHTML(rows, devices) {
+// Model index under the colour legend of both result pages (user, 2026-12-14: plain links, no table, no colours): one
+// line per model, in the page's order: the model name (links to its section), then one link per device version it has
+// (links to that card). rows: [{ model, devices: [device, ...] }].
+function modelIndexHTML(rows) {
   const e = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  const cols = devices.filter(d => rows.some(r => r.devices.some(x => x.device === d)));
-  return `<table>` + rows.map(r => `<tr><td><a class="st-${r.st}" href="${routeHref(r.model)}">${e(r.model)}</a></td>` +
-    cols.map(d => {
-      const x = r.devices.find(v => v.device === d);
-      return `<td>${x ? `<a class="st-${x.st}" href="${routeHref(r.model, d)}">${e(d)}</a>` : ""}</td>`;
-    }).join("") + `</tr>`).join("") + `</table>`;
+  return rows.map(r => `<div><a href="${routeHref(r.model)}">${e(r.model)}</a>: ` +
+    r.devices.map(d => `<a href="${routeHref(r.model, d)}">${e(d)}</a>`).join(" · ") + `</div>`).join("");
 }
 document.head.insertAdjacentHTML("beforeend", `<style>
-  .mindex { margin: 0 24px 10px; font-size: 12px; }
-  .mindex table { border-collapse: collapse; }
-  .mindex td { padding: 1px 14px 1px 0; white-space: nowrap; }
-  .mindex a { text-decoration: none; }
-  .mindex a:hover { text-decoration: underline; }
-  .mindex a.st-best { color: #16a34a; } .mindex a.st-near { color: #2563eb; }
-  .mindex a.st-slow { color: #ca8a04; } .mindex a.st-missing { color: #dc2626; }
-  @media (max-width: 640px) { .mindex { margin-left: 16px; margin-right: 16px; overflow-x: auto; } }
+  .mindex { margin: 0 24px 10px; font-size: 12.5px; }
+  .mindex a { color: var(--link, inherit); }
+  @media (max-width: 640px) { .mindex { margin-left: 16px; margin-right: 16px; } }
 </style>`);
 // A device route opens its model's section if it was collapsed (uses the page's view state and save()).
 function openRoute(route) {
