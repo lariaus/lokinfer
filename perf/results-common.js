@@ -71,13 +71,14 @@ function scrollToRoute(route) {
 
 // Model index under the colour legend of both result pages (user, 2026-12-14: plain text, links only on the devices):
 // one line per model, in the page's order: "model: Mac GPU · iPhone GPU · 81 / 84 · 2026-12-07" = the device versions
-// it has (each links to its card), its #1 count (won / total, the same numbers as its section title) and the date of
-// its newest measurement. rows: [{ model, devices: [device, ...], wins: { won, total }, date: "YYYY-MM-DD" }].
+// it has (each links to its card), its #1 count (won / total, the same numbers as its section title; green = all, red = not
+// all) and the date of its newest measurement (italic). rows: [{ model, devices: [device, ...], wins: { won, total }, date: "YYYY-MM-DD" }].
 function modelIndexHTML(rows) {
   const e = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   return rows.map(r => `<div>${e(r.model)}: ` +
     [...r.devices.map(d => `<a href="${routeHref(r.model, d)}">${e(d)}</a>`),
-     ...(r.wins && r.wins.total ? [`${r.wins.won} / ${r.wins.total}`] : []), ...(r.date ? [r.date] : [])].join(" · ") +
+     ...(r.wins && r.wins.total ? [`<b class="${r.wins.won === r.wins.total ? "all" : "lost"}">${r.wins.won} / ${r.wins.total}</b>`] : []),
+     ...(r.date ? [`<i>${r.date}</i>`] : [])].join(" · ") +
     `</div>`).join("");
 }
 // Date (YYYY-MM-DD) of a model's newest measurement in rows.
@@ -86,6 +87,8 @@ const newestDate = (rows, model) =>
 document.head.insertAdjacentHTML("beforeend", `<style>
   .mindex { margin: 0 24px 10px; font-size: 12.5px; }
   .mindex a { color: var(--link, inherit); }
+  /* won / total: green = #1 everywhere, red = loses somewhere (the totals line's rule); date in italic */
+  .mindex b { font-weight: 600; } .mindex b.all { color: var(--good); } .mindex b.lost { color: var(--bad); }
   @media (max-width: 640px) { .mindex { margin-left: 16px; margin-right: 16px; } }
 </style>`);
 // A device route opens its model's section if it was collapsed (uses the page's view state and save()).

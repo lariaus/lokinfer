@@ -2473,3 +2473,4 @@ Night (phone back, autonomous):
 - 2026-12-14 10:35 CET result pages: model index reworked (user: too big): small table under the colour legend, aligned device columns, no dots, link text in the status colour; headless DOM check 22 + 4 rows, 0 links without target.
 - 2026-12-14 10:45 CET result pages: model index simplified again (user: no table, no colours): one line of plain links per model under the legend.
 - 2026-12-14 10:55 CET result pages: model index line = model (no link): device links · won / total · newest measurement date.
+- 2026-12-14 11:00 CET result pages: model index count coloured (green all / red not all), date in italic.
