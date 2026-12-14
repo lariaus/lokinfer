@@ -252,10 +252,11 @@ function render(db) {
       block.id = blockId(model);
       const collapsed = !!state.collapsed[model];
       block.className = "model-block" + (collapsed ? " collapsed" : "");
-      const on = devices;  // every model shows all 4 versions (no per-version toggles: user, 2026-11-01)
+      // only the devices this model has measurements for (user, 2026-12-14: drop the empty ones of the 4)
+      const on = devices.filter(d => entries.some(e => e.section === section && e.model === model && e.device === d));
       const h = document.createElement("div");
       h.className = "model-h";
-      const agg = worst(on.map(d => mi.versions[d].st));
+      const agg = on.length ? worst(on.map(d => mi.versions[d].st)) : "missing";
       h.innerHTML = `<button class="mname" data-model="${esc(model)}" aria-expanded="${!collapsed}" ` +
                     `title="Click to collapse / expand">` +
                     `<span class="caret">▾</span><span class="dot st-${agg}"></span>${esc(model)}</button>` +
@@ -269,8 +270,9 @@ function render(db) {
       if (!collapsed) {
         for (const device of on) {
           const group = entries.filter(e => e.section === section && e.model === model && e.device === device);
-          grid.appendChild(group.length ? card(model, device, group, mi.mmeta(section)) : placeholder(model, device));
+          grid.appendChild(card(model, device, group, mi.mmeta(section)));
         }
+        if (!on.length) grid.appendChild(placeholder(model));
       }
       main.appendChild(block);
     }
@@ -282,11 +284,11 @@ function render(db) {
   }
 }
 
-// A version that is toggled on but has no measurement yet: an empty card with the "missing" (red) border.
-function placeholder(model, device) {
+// A model listed in the metadata with no measurement on any device yet: one empty card with the "missing" (red) border.
+function placeholder(model) {
   const el = document.createElement("div");
   el.className = "card placeholder st-missing";
-  el.innerHTML = `<h3>${esc(model)} — ${esc(device)}</h3><div class="nodata-msg">No data yet for this version.</div>`;
+  el.innerHTML = `<h3>${esc(model)}</h3><div class="nodata-msg">No data yet.</div>`;
   return el;
 }
 
