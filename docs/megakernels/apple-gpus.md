@@ -66,6 +66,17 @@ else, **[U]** unverified (rumour or derived), **[inf]** our inference. Earlier s
   - consumer: one thread (or one simdgroup) polls `atomic_load_explicit(ctr, relaxed)` until it reaches the target
     (or `atomic_wait_explicit_simdgroup`) -> device-scope fence (acquire / seq_cst) -> `threadgroup_barrier` -> all
     threads read through `coherent(device)` pointers.
+- **Measured 2026-12-14 (K6 v10), A20 Pro: a store through a `coherent(device)` pointer inside a long-running loop is
+  expensive even when it never executes.** With one such store anywhere in the megakernel's phase loop, every loop
+  iteration of a dispatch costs more than the previous one: ~0.63 us x n^2 per dispatch of n iterations (96 empty
+  iterations: 5.9 ms instead of 0.3 ms), the same with 1 or 14 threadgroups, with or without the persistent
+  attributes and shader line tables. The same value stored to a plain buffer, or to the same memory through a plain
+  (reinterpret_cast) alias, is flat; coherent *loads* are flat. The M2 Max compiler does not do it. Under real work it
+  bound about half (6 extra empty iterations per dispatch: +1.02 ms empty, +0.54 ms real step). **Protocol now**: stores
+  through plain `device` aliases, cross-group reads through the `coherent(device)` argument, publication by the grid
+  barrier (`threadgroup_barrier(mem_device)`, then a device-scope seq_cst fence before the arrival atomic). Checked bit
+  for bit on the A20 (20-step decode sequences, 30-step repeats) and on the M2 Max; the M1 Pro field report above
+  (plain stores not visible at large grids) is the risk to re-check on every new GPU generation.
 - Device atomics: 32-bit int add / min / max; `atomic_float` add on device (Apple7+); no f16 / bf16 atomics; 64-bit
   atomics limited [doc]. Reductions therefore go through partial buffers summed in a fixed order (bitwise
   reproducible) [inf].

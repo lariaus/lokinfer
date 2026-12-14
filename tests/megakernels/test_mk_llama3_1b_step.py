@@ -219,6 +219,23 @@ def test_step_repeat(setup, c):
     r.free(kv)
 
 
+@pytest.mark.parametrize("c", [128, 1536, 8320])
+def test_step_decode_sequence(setup, c):
+    """20 decode steps in a row on one cache (positions c .. c + 19, each step reading the rows the previous ones wrote)
+    == the graph bit for bit at every step (final normed row) and on the whole KV after them. K6 v10 stores the scratch
+    through plain device pointers and relies on the grid barriers to publish them: a store not yet visible to another
+    threadgroup would show up as a stale input here."""
+    M, sd, opts, r, m = setup
+    kv0 = _kv(c, pad=20, seed=c + 11)  # rows c .. c + 19 written in turn
+    kv_a, kv_b = r.kv(kv0), r.kv(kv0)
+    for i in range(20):
+        tok = [9906 + 41 * i + c]
+        _same(r.run(m["mk_norm"], tok, c + i, kv_b), r.run(m["ref_norm"], tok, c + i, kv_a), f"normed row C={c} step {i}")
+    _same(r.read(kv_b), r.read(kv_a), f"KV after 20 steps C={c}")
+    r.free(kv_a)
+    r.free(kv_b)
+
+
 @pytest.mark.parametrize("case", ["short", "medium"])
 def test_greedy_golden(setup, case, device_name):
     """Level 7: decode on the megakernel from the per-op graph's prefill: tokens == the per-op token-io decode, and the

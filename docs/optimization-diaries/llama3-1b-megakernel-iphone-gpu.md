@@ -525,3 +525,147 @@ staged rows, inlining is not what costs (v6's always_inline penalty was specific
   GB/s on its own vs the graph kernel's 112.4 (597 us per layer in today's profile). Back to research (agent: Apple
   GPU memory system facts, peak-streaming access patterns, persistent vs short threadgroups, Metal prefetch / async
   copy).
+- Research (agent read the sources): Apple7/8 GPU cores have an 8 KB L1 with 128 B lines, the GPU L2 is 0.25-3 MB,
+  and the SLC is 16-48 MB (philipturner/metal-benchmarks). DRAM latency is >342 ns, rising past 400 ns at large
+  sizes, perhaps from TLB misses (Chips and Cheese, M2 Pro). device_load is at most 16 B per thread, and the ISA
+  has no cache-control, no-allocate or prefetch field (dougallj applegpu docs; the MSL spec has none either).
+  simdgroup_async_copy is unusable. On the A17 Pro / M3 and later, dynamic caching lets the GPU adjust occupancy
+  (WWDC tech talk 111375). Per the M5 / A19 talk (111431), "when memory requests start backing up in the last level
+  cache, MMU or main memory, the GPU lowers occupancy". Little's law at ~400 ns: ~45 KB in flight GPU-wide (~6 KB per
+  core) covers 111.7 GB/s, while the persistent grid keeps 16 simdgroups x 8-16 KB ~ 128+ KB per core in flight,
+  ~20x more. The graph's short threadgroups are throttled by the occupancy manager; a persistent grid cannot be.
+  Every lever that ADDED requests lost (row prefetch, gu2, lean R = 4). The touched lines also land in an 8 KB L1
+  that the other simdgroups' streams flush before use.
+- mk.preload + 16384 (low in flight): mk_rmsi_row_lq / mk_gemv_res_row_lq have the slice loop (and down's K loop)
+  rolled, and each slice's simd_sum is added in slice order -> ~1-2 KB in flight per simdgroup. Same bits (Mac 51/51
+  default and on). Racing.
+  Result (normed C = 128, interleaved, 2 rounds each): static 18.293 / 18.190 (graph 20.056 / 19.881: a slower
+  phone at first), low in flight 18.169 / 18.155 (graph 19.907 / 19.889) -> ratio x1.096 / 1.093 vs x1.096 / 1.096:
+  ~-0.03 ms, at noise level. Isolated gate/up (mask 111) 10.364 vs 10.472 (-0.11, like xg's -0.12).
+- Gate/up IS where the step loses: full-kernel marginals vs today's graph profile give gate/up 9.83 vs 9.55
+  (+0.28) and down 4.60 vs 4.79 (-0.19). Yet two row-level fixes that each save 0.11 ms in isolation barely move the
+  full kernel. Test: both combined (mk.preload + 16384 + 32768: low-in-flight rows reading precomputed float
+  x * gamma; Mac 51/51), plus gate/up's marginal in the full kernel (mask 16) for static vs combo. If the combo
+  lowers the marginal but not the total, the time moves to gate/up's transitions.
+  Result (normed C = 128, interleaved): static 18.130 / 18.161, combo 18.151 / 18.134; gate/up's marginal in the
+  full kernel (mask 16) static 9.815 (8.315), combo 9.857 (8.294) -> the row code does not set gate/up's cost in
+  the full kernel. **lowq + xg dropped, reverted.**
+- Graph per-op GPU times (prof-lokinfer run --dispatch-times, C = 128, each incl. the idle before it): gate/up 9.592,
+  O + down 6.010, qkv 1.818, attention 0.430, combine 0.036 -> 17.89 ms of layers. Megakernel full-kernel marginals:
+  gate/up 9.82 (+0.23), O + down 5.57 (-0.44), qkv 1.77 (-0.05), attention + combine ~0.05 (-0.42): the phases sum to
+  17.21, 0.68 ms BELOW the graph, and the step is 18.15 -> ~0.94 ms over 96 phase transitions, ~10 us per transition
+  (tail + barrier + staging + ramp) vs the graph's ~3 us idle per boundary. That is an inference from marginals.
+  Measuring it: mk.preload + 65536 adds one empty grid barrier halfway through each gate/up phase (16 extra
+  transitions at the same bytes; Mac 51/51). No published measurement of a grid barrier's cost under memory-bound
+  load exists (search: only light-kernel sync studies, arXiv 2004.05371; NCCL's >1 us barriers, arXiv 2607.16100).
+- Disassembly (prof-lokinfer metal regs, applegpu_g14s): mk_llama3_1b 126 GPRs, 0 spills, 4182 instructions; the
+  phase loop head (0x65E..) is a few compares plus one waited address-table load: static code does not explain the
+  empty loop's quadratic cost (which v2 showed does not bind with work).
+  Result (normed C = 128): run 1 (a disturbed phone, graph arm 20.1-22.1): base 18.413 / 18.173, + mid barrier
+  18.446 / 18.277; run 2 (3 rounds, ABAB, clean): base 18.185 / 18.187, + mid barrier 18.251 / 18.301 -> +0.09 ms
+  per 16 extra transitions = **~5.6 us per transition under streaming**. Diagnostic option reverted.
+- **The gap, accounted for**: the graph issues about as many dependent dispatches per step (6 kernels x 16 layers +
+  head + embedding ~ 103) as the megakernel has phase transitions (96), and a hardware kernel boundary costs ~2.6 us
+  idle (0.265 ms / 103). 96 x (5.6 - 2.6) ~ 0.29 ms = the whole gap (full step 20.14 vs 19.86). The megakernel's
+  work is fine (its phases' marginals sum below the graph's kernels); its software grid barrier is ~3 us dearer than
+  the GPU's own boundary. The critical path of one transition is a chain of memory round trips: the last group's
+  output stores acknowledged, then its fence + arrival atomic, then the spinner's next poll, then the acquire fence,
+  then the coherent staging load of x, then the first weight loads (~4-5 round trips under load vs ~2-3 at a
+  hardware boundary).
+- **v8 plan: the data is the synchronization** (NCCL's LL protocol idea). Every activation element is stored with
+  the step's epoch tag in one 32-bit word (f16 + 16-bit epoch, one atomic store, no fence, no counter); a
+  consumer's staging loads read the data and its readiness at once and re-poll only stale words. This removes the
+  store-ack, fence, arrival and poll round trips from every GEMV -> GEMV transition. Buffer reuse: a group cannot
+  start phase P + 1 before every group's phase-P rows exist, so every group has finished reading phase P - 1's input
+  -> ping-pong buffers suffice. Same arithmetic -> bit-exact. Research agent: NCCL LL / LL128 internals,
+  flag-in-data sync in GPU inference kernels (e.g. TensorRT-LLM's one-shot all-reduce), Metal atomicity /
+  visibility guarantees.
+
+## 2026-12-14 · K6 v8 (in progress): the data is the synchronization
+
+- Research (agent, sources): NCCL LL (16 B lines `data1, flag1, data2, flag2`, one volatile v4 store, readers spin on
+  the flags, no fences; ~1 us per hop vs ~6 us for the fenced "Simple" protocol, arXiv 2507.04786), LL128 (120 B
+  data + 8 B flag per 128 B line, needs 128 B store atomicity), TensorRT-LLM's Lamport one-shot all-reduce (-0.0
+  sentinel, 3 rotating buffers, readers poll until no sentinel is left), arXiv 2607.16100 (barriers > 1 us each).
+  Metal: atomic load / store exist for 32-bit types only (no 64 / 128-bit atomic store, so NCCL's packed layouts are
+  out); relaxed atomics are atomic + modification-order consistent; non-atomic cross-group reads need
+  coherent(device); no documented co-residency guarantee (the same assumption the grid barrier already makes).
+- Design (step 1): O's output h2 and gate/up's output mlp are also published as tagged words
+  `(epoch << 16) | f16 bits` (10240 words after the attention partials in `part`), one relaxed atomic store by the
+  row's lane 0 next to the half store. Epoch = (step x 16 + layer) mod 65535 + 1; the step counter is sync word 17,
+  bumped by the last group of the step's last dispatch (the host's dispatch list ends early at a debug stop, so the
+  kernel recomputes the host's `last`). Each buffer word is rewritten every layer, so the word a consumer sees is
+  either the epoch it wants or the previous layer's: never an ABA match (window 4095 steps). gate/up stages h2 and
+  down stages mlp + h2 by polling: each thread issues 16 relaxed loads, then re-polls only stale words (bounded by
+  spin_limit; a timeout fails the group like a barrier timeout). The grid barriers after O and after gate/up go (32
+  of the step's 97); mk.preload's touches still run there. Buffer reuse needs no ping-pong: between O(L + 1) / gate/up(L + 1)
+  writing again and down(L) reading there are still grid barriers (after down, qkv, attention).
+- Bug on the first Mac run (70 / 8192 mlp elements wrong, even with one group): the removed grid barrier was also a
+  threadgroup barrier; without it a fast simdgroup's staging overwrote xs while slower simdgroups still read it for
+  their last rows. Fix: mk_stage_tagged starts with a threadgroup barrier. Then Mac 51 / 51 with v8 on
+  (LOKINFER_MK_PRELOAD=134258) and off; new test test_step_v8_tagged_sync (20 back-to-back steps on one cache vs the
+  default megakernel, bit for bit, + token, C = 128 / 1536 / 8320): Mac 3 / 3.
+- Phone (A20): test_step_v8_tagged_sync 3 / 3 + repeat 2 / 2 bit for bit. Interleaved A/B, normed C = 128 (2 rounds
+  each, same build): first poll loop (word by word) 18.055 x4 vs default 18.02 x4 (+0.035); batch re-poll (all stale
+  words of a batch reloaded together: one round trip per pass) 18.04 vs 18.03 (0). Diagnosis arm, tags AND barriers
+  (mk.preload + 262144): default 18.000 / tags + barriers 18.014 / tags without barriers 18.034 (3 pairs). **The
+  tags cost +0.014 and removing the 32 barriers costs another +0.02: the grid barrier mechanism is not the transition
+  cost.** What a transition costs is the dependency itself (every group waits for the slowest group's last rows; DRAM
+  drains and refills), which data-as-sync does not remove. v8 dropped, code reverted (design kept above).
+  Literature check after the result: arXiv 2611.00495 ("Why residency can mislead", H100): release fences slow down
+  under saturated traffic (2.8 -> 17.2 us), ordered persistent signaling lost to separate kernels with early loads;
+  our relaxed polling avoids those fences and still gained nothing, so that mechanism is not ours either.
+
+## 2026-12-14 · K6 v9 (dropped): row placement, groups, dispatch length
+
+- Tail rounds: O / down have 2048 rows over 112 simdgroups (18.3 rounds); tg-major round robin puts the 19th
+  round's 32 rows on groups 0-3 only. Three placements, all bit-exact (Mac 51 / 51 each), interleaved A/B normed
+  C = 128, 3 pairs (sources: CUTLASS persistent / Stream-K tutorial, wave quantization notes, SplitK arXiv
+  2402.00025; nothing measured for memory-bound GEMV tails):
+  - simdgroup-major numbering everywhere (w0 = sg x G + tg): 18.285 vs 18.16 (+0.12): a core no longer streams
+    neighbouring rows;
+  - contiguous block of rows per group: 18.248 vs 18.175 (+0.07);
+  - only the last partial round simdgroup-major: 18.200 vs 18.174 (+0.026).
+  -> the default (all 112 simdgroups sweep one contiguous window of rows together) is the best DRAM pattern, and the
+  tail is not where the time goes. All reverted.
+- G = 16 (W = 128 divides every phase's rows exactly): not co-resident at 126 GPRs (2 groups per core max): the
+  barrier spins until iOS kills the command buffer (GPU timeout); the phone recovered at once.
+- Phases per dispatch with today's bodies (normed C = 128): 1 -> 18.32, 2 -> 18.16 / 18.24, 3 -> 18.165, **6 ->
+  18.15**, 12 -> 18.38, 96 -> 21.41. Extra hardware boundaries cost ~2 us each (more than a grid barrier here); above
+  6 the v2 n^2 dispatch quirk binds (empty skeleton 0.52 / 0.83 / 5.87 ms at 6 / 12 / 96, the bare loop and the
+  plain variant the same: v2's finding reproduced, still unexplained). 6 stays.
+
+## 2026-12-14 · K6 v10: the A20's coherent-store loop penalty, found and removed
+
+- Accounting that pointed here: with all work and no barriers the step is 18.05 (normed C = 128) and the empty step
+  without barriers 0.52, so barriers + dependency drain cost only ~0.10 ms and the work streams at ~111 GB/s; the
+  0.52 ms skeleton (16 dispatches of 6 phases) was the biggest overhead left, mostly v2's "n^2 dispatch quirk".
+- Binding test (mk.preload bits 20-23, diagnosis, removed): 6 extra empty loop iterations at the end of every
+  dispatch add +1.02 ms to the empty step (the n^2 model: +1.09) and **+0.54 ms to the real step**: the quirk binds
+  about half under real work, so at 6 phases per dispatch it was worth ~0.15-0.2 ms.
+- Bisect, corrected: the pXX diagnosis variants of v2 were confounded: in `case 3` (O) and `case 5` (down) the
+  `if ((PARTS >> n) & 1u)` guard covered only the first statement, so the O and down bodies (and the attention /
+  combine touches) were compiled into every variant. With the guards fixed (96 phases in one dispatch, nothing
+  executed): empty loop 0.289 ms, grid barrier only 0.284, any one phase body (qkv / attention / combine / O /
+  gate/up) 5.85, down 6.22. Substitutes for the combine body: one coherent load + store 5.87, a math-only value stored
+  to `att` 5.86, **the same value stored to `out` 0.297, or to `att` through a non-coherent alias 0.299**. The trigger
+  is a **store through a coherent(device) pointer anywhere in the loop**, executed or not; coherent loads are fine
+  (the debug dump reads coherent scratch: flat). Every iteration of a dispatch then costs more than the previous one
+  (~0.63 us x n^2 per dispatch of n iterations, independent of the group count, the persistent attribute and the
+  shader line tables). The Mac (M2 Max) compiler does not do this (0.22 ms flat). No documentation or report of it
+  found (searches: Apple forums on Metal loop slowdowns, preemption; arXiv 2611.00495).
+- Fix: every scratch / partials store goes through a plain `device` alias of the same buffer (reinterpret_cast from
+  the coherent(device) kernel argument); every read of another threadgroup's output stays coherent(device); the grid
+  barrier (threadgroup_barrier(mem_device), then a device-scope seq_cst fence before the arrival) publishes the
+  stores. Checked: Mac 54 / 54; A20 8 / 8 (incl. 20-step decode sequences at C = 128 / 1536 / 8320 bit for bit vs
+  the default, 30-repeat tests, default-splits tests vs the graph).
+- Results (A20, normed C = 128): empty step 0.551 -> 0.261 ms; step 18.147 -> 17.993 (3 ABAB pairs). The empty step
+  is now flat in the dispatch length (0.264 at 6 phases per dispatch, 0.269 at 96), so long dispatches stop hurting:
+  6 -> 18.01 / 18.00, 12 -> 17.96 / 17.91, 24 -> 17.96 / 17.95, 48 -> 17.94 / 17.94, **96 (the whole step in one
+  dispatch) -> 17.94 / 17.87**. Full step vs the graph (3 rounds): 6 phases per dispatch x0.993 / 0.999 / 0.995;
+  **one dispatch x0.997 / 1.001 / 0.997** (C = 128 / 1536 / 8320; was x0.986 / 0.990 / 0.986).
+- Defaults now: plain stores (the only path; the coherent-store kernel is gone) and mk.phases_per_dispatch 96. Test
+  test_step_decode_sequence: 20 decode steps on one cache vs the graph, bit for bit (rows and KV).
+- Lesson (also in docs/megakernels/apple-gpus.md): on the A20, never store through a coherent(device) pointer inside
+  a long-running loop; store through a plain alias and read through the coherent one. The v1 "shorter dispatches run
+  faster" and the v2 empty-loop n^2 were this one effect; levers measured under it (v1-v9) may read differently now.

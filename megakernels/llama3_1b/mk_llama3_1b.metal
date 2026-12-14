@@ -82,6 +82,16 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
   chalf* qkv = scr + MK_S_QKV;
   chalf* att = scr + MK_S_ATT;
   chalf* mlp = scr + MK_S_MLP;
+  // the store side of the same buffers: plain device pointers (K6 v10, bodies.h: a coherent(device) store in the phase
+  // loop costs ~0.63 us x n^2 per dispatch of n loop iterations on the A20); every cross-group read stays coherent(device)
+  // and the grid barrier (threadgroup_barrier(mem_device) + device-scope fence) publishes the stores: checked bit for bit
+  // on the A20 (test_step_decode_sequence: 20 steps vs the graph)
+  device half* const hw = reinterpret_cast<device half*>(h);
+  device half* const h2w = reinterpret_cast<device half*>(h2);
+  device half* const qkvw = reinterpret_cast<device half*>(qkv);
+  device half* const attw = reinterpret_cast<device half*>(att);
+  device half* const mlpw = reinterpret_cast<device half*>(mlp);
+  device float* const partw = reinterpret_cast<device float*>(part);
   uint k = 0;  // grid barriers passed
   bool ok = pos0 >= 0 && pos0 < long(p.cap);
 
@@ -110,7 +120,7 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
   if (((PARTS >> 8) & 1u) == 0u && first && ok && tg == 0) {  // PARTS bit 8: no embedding (diagnosis)
     const bool in = id >= 0 && id < long(p.vocab);
     const device half* row = mk_addr<const half>(addr, MK_A_EMBED) + size_t(in ? id : 0) * MK_D;
-    for (uint c = tid; c < MK_D; c += 256) h[c] = in ? row[c] : half(0.0h);
+    for (uint c = tid; c < MK_D; c += 256) hw[c] = in ? row[c] : half(0.0h);
   }
   float pf = 0.0f;  // mk.preload's loaded values (kept alive below)
   // grid barrier after phase `ph` of layer L (ph = -1: none, e.g. after the embedding): with mk.preload, between the
@@ -174,7 +184,7 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
           mk_stage(h, xs, MK_D, tid);
           threadgroup_barrier(mem_flags::mem_threadgroup);
           const float rs = mk_rms_scale(xs, MK_D, p.eps, lane, sg, red);
-          for (uint u = w0; u < MK_QKV; u += W) mk_rmsi_row<false>(xs, ln1, wqkv, qkv, MK_D, MK_QKV, rs, u, lane);
+          for (uint u = w0; u < MK_QKV; u += W) mk_rmsi_row<false>(xs, ln1, wqkv, qkvw, MK_D, MK_QKV, rs, u, lane);
           break;
         }
         case 1:
@@ -182,39 +192,41 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
           if (ATTN)
           for (uint u = tg; u < attn_units; u += G) {
             const uint hx = u % (MK_QH / MK_G), s = u / (MK_QH / MK_G);
-            if (tr) mk_attn_unit<MK_G, true>(qkv, pos0, kc, vc, part, aa, invf, att, hx, s, lane, sg, ash);
-            else mk_attn_unit<MK_G, false>(qkv, pos0, kc, vc, part, aa, invf, att, hx, s, lane, sg, ash);
+            if (tr) mk_attn_unit<MK_G, true>(qkv, pos0, kc, vc, partw, aa, invf, attw, hx, s, lane, sg, ash);
+            else mk_attn_unit<MK_G, false>(qkv, pos0, kc, vc, partw, aa, invf, attw, hx, s, lane, sg, ash);
           }
           // mk.preload + 64: a group with fewer units than the busiest touches O rows past the barrier's prefix
-          if ((p.preload & 64u) && (attn_units + G - 1 - tg) / G < (attn_units + G - 1) / G)
+          if (((PARTS >> 1) & 1u) && (p.preload & 64u) && (attn_units + G - 1 - tg) / G < (attn_units + G - 1) / G)
             touch(L, 1, p.preload & 15u, ((p.preload >> 8) & 15u) ? ((p.preload >> 8) & 15u) : 4u);
           break;
         case 2:
           if ((PARTS >> 2) & 1u)
-          for (uint u = tg; u < MK_QH / MK_NSG; u += G) mk_attn_combine_head(part, att, aa.splits, u * MK_NSG + sg, lane);
-          if ((p.preload & 64u) && tg >= MK_QH / MK_NSG) touch(L, 2, (p.preload & 15u) + (((p.preload >> 8) & 15u) ? ((p.preload >> 8) & 15u) : 4u), 4);
+          for (uint u = tg; u < MK_QH / MK_NSG; u += G) mk_attn_combine_head(part, attw, aa.splits, u * MK_NSG + sg, lane);
+          if (((PARTS >> 2) & 1u) && (p.preload & 64u) && tg >= MK_QH / MK_NSG) touch(L, 2, (p.preload & 15u) + (((p.preload >> 8) & 15u) ? ((p.preload >> 8) & 15u) : 4u), 4);
           break;
         case 3:
-          if ((PARTS >> 3) & 1u)
+          if ((PARTS >> 3) & 1u) {  // (the guard covered only the first statement until K6 v10: every pXX had O)
           mk_stage(att, xs, MK_D, tid);
           mk_stage(h, rs_tg, MK_D, tid);
           threadgroup_barrier(mem_flags::mem_threadgroup);
-          for (uint u = w0; u < MK_D; u += W) mk_gemv_res_row(xs, wo, h2, rs_tg, MK_D, u, lane);
+          for (uint u = w0; u < MK_D; u += W) mk_gemv_res_row(xs, wo, h2w, rs_tg, MK_D, u, lane);
+          }
           break;
         case 4:
           if ((PARTS >> 4) & 1u) {
           mk_stage(h2, xs, MK_D, tid);
           threadgroup_barrier(mem_flags::mem_threadgroup);
           const float rs = mk_rms_scale(xs, MK_D, p.eps, lane, sg, red);
-          for (uint u = w0; u < MK_FF; u += W) mk_rmsi_row<true>(xs, ln2, wgu, mlp, MK_D, MK_FF, rs, u, lane);
+          for (uint u = w0; u < MK_FF; u += W) mk_rmsi_row<true>(xs, ln2, wgu, mlpw, MK_D, MK_FF, rs, u, lane);
           break;
         }
         case 5:
-          if ((PARTS >> 5) & 1u)
+          if ((PARTS >> 5) & 1u) {  // (same: every pXX had down until K6 v10)
           mk_stage(mlp, xs, MK_FF, tid);
           mk_stage(h2, rs_tg, MK_D, tid);
           threadgroup_barrier(mem_flags::mem_threadgroup);
-          for (uint u = w0; u < MK_D; u += W) mk_gemv_res_row(xs, wd, h, rs_tg, MK_FF, u, lane);
+          for (uint u = w0; u < MK_D; u += W) mk_gemv_res_row(xs, wd, hw, rs_tg, MK_FF, u, lane);
+          }
           break;
       }
       // the dispatch's last phase needs no grid barrier (the dispatch boundary orders it), unless the final norm or
@@ -247,8 +259,8 @@ static inline void mk_l1b_body(constant ulong* addr, device atomic_uint* sync, d
 #define MK_ATTR_PERSISTENT [[kernel, persistent, forward_progress_usage(simdgroup_parallel)]]
 #define MK_ATTR_PLAIN [[kernel]]
 #define MK_L1B_ENTRY(NAME, ATTN) MK_L1B_ENTRY_A(NAME, ATTN, 0xffu, MK_ATTR_PERSISTENT)
-#define MK_L1B_ENTRY_A(NAME, ATTN, PARTS, ATTRS)                                                                              \
-  ATTRS void NAME(                                                                                                     \
+#define MK_L1B_ENTRY_A(NAME, ATTN, PARTS, ...)                                                                              \
+  __VA_ARGS__ void NAME(                                                                                                     \
       constant ulong* addr [[buffer(0)]], device atomic_uint* sync [[buffer(1)]],                                     \
       device coherent(device) half* scr [[buffer(2)]], device coherent(device) float* part [[buffer(3)]],             \
       constant MkL1bParams& p [[buffer(4)]], uint tg [[threadgroup_position_in_grid]],                                \

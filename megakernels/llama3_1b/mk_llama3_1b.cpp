@@ -85,7 +85,7 @@ Status prepare(rt::PrepareCtx& pc, const Op& op, void** state, bool debug) {
   p.stopLayer = stopLayer < 0 ? 0xffffffffu : static_cast<uint32_t>(stopLayer);
   p.stopPhase = static_cast<uint32_t>(stopPhase);
   p.spinLimit = static_cast<uint32_t>(std::strtoul(rt::kernelSetting(pc, "mk.spin", "4194304").c_str(), nullptr, 10));
-  const uint32_t ppd = static_cast<uint32_t>(std::strtoul(rt::kernelSetting(pc, "mk.phases_per_dispatch", "6").c_str(), nullptr, 10));
+  const uint32_t ppd = static_cast<uint32_t>(std::strtoul(rt::kernelSetting(pc, "mk.phases_per_dispatch", "96").c_str(), nullptr, 10));
   if (ppd == 0) return Status::error("llama3_1b megakernel: mk.phases_per_dispatch must be >= 1");
   p.skipMask = static_cast<uint32_t>(std::strtoul(rt::kernelSetting(pc, "mk.skip_phases", "0").c_str(), nullptr, 10));
   p.scale = 1.0f / std::sqrt(64.0f);
@@ -168,8 +168,10 @@ void run(rt::ExecCtx& ctx, const rt::KernelArgs& a) {
   // indirect command buffer it isn't built for.
   g.disableReplay("megakernel: operand addresses in a params block");
   // The step as several persistent dispatches of mk.phases_per_dispatch phases (flat index layer * 6 + phase).
-  // 2026-12-13: one dispatch of 3+ layers (~0.4 s then) was killed by iOS as a GPU timeout; and shorter dispatches
-  // ran faster (K6 v1 sweep: 14 groups, 2 layers 40.4 ms -> 1 layer 27.8 ms per step). The first one also runs the
+  // Default 96 = the whole step in one dispatch (K6 v10). History: 2026-12-13 one dispatch of 3+ layers (~0.4 s then)
+  // was killed by iOS as a GPU timeout, and shorter dispatches ran faster; both were the A20's cost of a coherent(device)
+  // store in the phase loop (~0.63 us x n^2 per dispatch of n phases). With plain stores the empty step is flat in n and
+  // one dispatch is the fastest (normed C = 128: 17.87-17.94 vs 18.00 ms at 6). The first dispatch also runs the
   // embedding, the last one the final RMSNorm; a debug stop ends the list at its phase.
   const uint32_t last = p.stopPhase == kPhaseEmbed ? 0
                         : p.stopLayer == 0xffffffffu ? p.layers * 6

@@ -57,8 +57,11 @@ METAL_FUNC float mk_rms_scale(threadgroup const half* xs, uint k, float eps, uin
 
 // rmsnorm + GEMV row (lk_f16o_rmsi_gemv_ks<8, 1, SWIGLU>): out[row] = half(x . w[row] * rs), SWIGLU: half(silu(g * rs)
 // * (u * rs)) with u from row n + row. One simdgroup; K <= 2048 (registers: one accumulator per slice).
+// Output pointers are plain `device` (K6 v10): on the A20 a store through a coherent(device) pointer anywhere in the
+// phase loop made every loop iteration of a dispatch cost more than the last (~0.63 us x n^2 per dispatch). Reads of
+// other threadgroups' outputs stay coherent(device); the grid barriers publish the stores.
 template <bool SWIGLU>
-METAL_FUNC void mk_rmsi_row(threadgroup const half* xs, const device half* gam, const device half* w, chalf* out,
+METAL_FUNC void mk_rmsi_row(threadgroup const half* xs, const device half* gam, const device half* w, device half* out,
                             uint k, uint n, float rs, uint row, uint lane) {
   constexpr uint NA = SWIGLU ? 2 : 1;
   const uint rows[2] = {row, n + row};
@@ -97,7 +100,7 @@ METAL_FUNC void mk_rmsi_row(threadgroup const half* xs, const device half* gam, 
 // GEMV + residual row (lk_f16o_gemv_ks<8, 1, false>): out[row] = half(x . w[row] + res[row]); res staged in threadgroup
 // memory too (K6: one coherent(device) load per row on the critical path cost ~10 us per row; out must not alias the
 // staged buffer's source, hence the residual's ping-pong).
-METAL_FUNC void mk_gemv_res_row(threadgroup const half* xs, const device half* w, chalf* out,
+METAL_FUNC void mk_gemv_res_row(threadgroup const half* xs, const device half* w, device half* out,
                                 threadgroup const half* res, uint k, uint row, uint lane) {
   float acc[MK_NSG];
   _Pragma("clang loop unroll(full)")
@@ -203,8 +206,8 @@ METAL_FUNC void mk_decode_tr_loop(const device half* kc, const device half* vc, 
 }
 
 template <uint G, bool TR>
-METAL_FUNC void mk_attn_unit(const chalf* qkv, long pos0, device half* kc, device half* vc, cfloat* part,
-                             const thread MkAttnArgs& p, const device float* invf, chalf* dout, uint hx, uint s,
+METAL_FUNC void mk_attn_unit(const chalf* qkv, long pos0, device half* kc, device half* vc, device float* part,
+                             const thread MkAttnArgs& p, const device float* invf, device half* dout, uint hx, uint s,
                              uint lane, uint sg, threadgroup MkAttnShared& sh) {
   constexpr uint HD = 64, PER = HD / 32, UN = 4, PS = HD + 4, H2 = HD / 2;
   const uint nsg = MK_NSG;
@@ -316,7 +319,7 @@ METAL_FUNC void mk_attn_unit(const chalf* qkv, long pos0, device half* kc, devic
     if (p.direct) {
       for (uint e = 0; e < PER; ++e) dout[(hq0 + g) * HD + lane * PER + e] = half(o[e] / L);
     } else {
-      cfloat* pp = part + (size_t(hq0 + g) * p.splits + s) * PS;
+      device float* pp = part + (size_t(hq0 + g) * p.splits + s) * PS;
       if (lane == 0) {
         pp[0] = M;
         pp[1] = L;
@@ -328,7 +331,7 @@ METAL_FUNC void mk_attn_unit(const chalf* qkv, long pos0, device half* kc, devic
 }
 
 // ---- split merge (lk_f16o_attn_combine<64>, one simdgroup per q head): unit = 8 q heads (one per simdgroup).
-METAL_FUNC void mk_attn_combine_head(const cfloat* part, chalf* out, uint splits, uint h, uint lane) {
+METAL_FUNC void mk_attn_combine_head(const cfloat* part, device half* out, uint splits, uint h, uint lane) {
   constexpr uint HD = 64, PER = HD / 32, PS = HD + 4;
   const cfloat* ph = part + size_t(h) * splits * PS;
   float M = -INFINITY;

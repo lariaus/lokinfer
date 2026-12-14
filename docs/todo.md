@@ -151,7 +151,7 @@ Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimiza
     vs v3 at C = 128 / 1536 / 8320, record
     - Search online first: llama.cpp kernel_mul_mv_f16_f32 (N_R0 rows per simdgroup, float x), MLX gemv
       (rows per simdgroup / threadgroup, x in registers), Metal coherent(device) loads + compiler scheduling
-  - [ ] v7 work-phase throughput, not syncs: bounds at C = 128 normed (2026-12-14): all work, no grid barriers 18.05,
+  - [x] v7 work-phase throughput, not syncs: bounds at C = 128 normed (2026-12-14): all work, no grid barriers 18.05,
     no work 1.27, exact v3 18.20 -> barriers cost only ~0.15 ms; the work itself is above the graph's layers
     (~17.9; gate/up 9.83 vs graph 9.66). v2 already lost the combine merge (21.78 vs 21.62). First experiment:
     exact row functions (mk_rmsi_row / mk_gemv_res_row) noinline instead of always_inline (same bits; the ladder
@@ -176,6 +176,34 @@ Hand-written kernels only. docs/how-to-optimize-kernels.txt + the other optimiza
       system (outstanding requests, caches), peak-streaming patterns, persistent vs short threadgroups
     - Search online first: philipturner/metal-benchmarks, dougallj applegpu / Asahi AGX docs, Chips and Cheese Apple
       GPU memory articles, WWDC GPU occupancy talks, Metal simdgroup_async_copy
+    - research done: the persistent grid over-subscribes DRAM ~20x (Little's law ~6 KB per core vs ~128 KB), and only
+      short threadgroups get the occupancy manager's throttle. Now: low-in-flight rows (mk.preload + 16384: slice loop
+      rolled, same bits)
+    - low in flight / + xg: ~0 in the full kernel; gate/up's full-kernel marginal does not depend on the row code.
+      Phases sum 0.68 ms below the graph's kernels; the ~0.94 ms of transitions (~10 us each) is the gap. Now:
+      measure one transition under streaming (mk.preload + 65536: an extra barrier mid gate/up)
+    - measured: ~5.6 us per transition vs ~2.6 us per hardware kernel boundary: 96 x 3 us = the whole 0.29 ms gap
+  - [x] v8 data-as-sync (dropped: neutral): activations stored as (f16 | epoch << 16) words with one atomic store; consumers' staging
+    polls the words (no fence / counter / arrival round trips); ping-pong buffers; bit-exact; GEMV -> GEMV transitions
+    first, then attention / combine
+    - step 1 (O -> gate/up -> down, 32 barriers / step removed): implemented behind mk.preload + 131072; Mac 51/51 on + off,
+      new test_step_v8_tagged_sync 3/3 (bug found: xs WAR without the barrier); phone 5/5 bit-exact
+    - result: tags +0.014 ms, removing the barriers +0.02 (normed C = 128): the barrier mechanism is not the cost,
+      the dependency drain is -> dropped, reverted
+  - [x] v9 row placement / groups / dispatch length (dropped): sg-major rows +0.12, block rows +0.07, tail-only
+    spread +0.026, G = 16 not co-resident, phases per dispatch 6 stays (1: +0.17, 12: +0.21)
+    - Search online first: CUTLASS persistent / Stream-K, wave quantization, SplitK (arXiv 2402.00025), megakernel
+      residency (arXiv 2611.00495)
+  - [~] v10 the A20 coherent-store loop penalty: a store through a coherent(device) pointer anywhere in the phase loop
+    costs ~0.63 us x n^2 per dispatch (bisected 2026-12-14; v2's pXX variants were confounded by unguarded O / down
+    bodies). Fix: plain-pointer stores + coherent reads, one dispatch per step (mk.phases_per_dispatch 96). Mac 54/54;
+    phone x0.997 / 1.001 / 0.997 full step (C = 128 / 1536 / 8320); phone suite + recorded A/B running; then re-tune
+    the levers measured under the penalty (mk.preload touches, attention splits) for the last 0.07 ms
+    - Search online first: Apple forums on Metal loop slowdowns / preemption, MSL spec coherence (4.8), field reports
+      on plain stores across threadgroups (arXiv 2610.31479, M1 Pro vs A17 Pro), megakernel residency (arXiv 2611.00495)
+    - Search online first: NCCL LL / LL128 (prims_ll.h, prims_ll128.h), TensorRT-LLM lamport one-shot all-reduce
+      (readiness detected from the data), Metal memory model (MSL spec atomics, coherent(device)), Apple forum
+      threads 756663 / 771118
     - Search online first: Blender Cycles Metal inlining policy commit (rB2b88ee50fb7), Apple forum threads on
       Metal function calls / noinline cost, llama.cpp + MLX GEMV row loops (x in registers), CUDA last-block /
       Hazy counters (sync lever, small here)

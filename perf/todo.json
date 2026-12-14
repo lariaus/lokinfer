@@ -69,8 +69,20 @@
      "note": "dropped: 18.41 vs exact 18.20 (normed)"
     },
     {
+     "status": "done",
+     "title": "K6 v7 gap found: barrier 5.6 vs 2.6 us"
+    },
+    {
+     "status": "done",
+     "title": "K6 v8 data-as-sync: neutral, dropped"
+    },
+    {
+     "status": "done",
+     "title": "K6 v9 row placement / dispatch len: dropped"
+    },
+    {
      "status": "doing",
-     "title": "K6 v7 research: Apple GPU memory system (8 layer levers neutral or worse today)"
+     "title": "K6 v10 coherent-store loop penalty fixed"
     }
    ]
   }
@@ -81,8 +93,8 @@
    "phases": [
     "K"
    ],
-   "done": 14,
-   "total": 17
+   "done": 17,
+   "total": 20
   }
  ]
 }
