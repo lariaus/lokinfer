@@ -1631,3 +1631,261 @@ def probe_rows_gpu(x, *, step, tiled):
     check(tiled in (0, 1), "tiled must be 0 or 1")
     return TensorType(i32, [1])
 
+
+
+# --- Gemma 4 basic ops (the 31B QAT Q4_0 GGUF port, docs/impl-notes/gemma4-31b-port-plan.md G4.7; kernels/gpu/
+# gemma4_basic.metal + gemma4_gpu.cpp) -------------------------------------------------------------------------------
+
+
+# nohoist: the basic graph dequantizes each matrix per call (31B weights in f16 = 62 GB: never hoisted into init)
+@kernel_op("dequant_q40_f16_gpu", nohoist=True)
+def _dequant_q40(q, scales, *, transpose):
+    check(isinstance(q.type, TensorType) and q.dtype is u8 and q.rank == 2, "q must be u8[N, K / 2]")
+    _f16(scales, rank=2)
+    n, k2, g = as_dim(q.shape[0]), as_dim(q.shape[1]), as_dim(scales.shape[1])
+    check(not (k2.is_const and g.is_const) or g.value * 16 == k2.value, "scales must be f16[N, K / 32]")
+    check(as_dim(scales.shape[0]) == n, "scales must have N rows")
+    k = _static(q.shape[1], "K / 2") * 2
+    return TensorType(f16, [k, q.shape[0]] if transpose else [q.shape[0], k])
+
+
+def dequant_q40_f16_gpu(q, scales, transpose=False):
+    """Q4_0 (llama.cpp GGUF, blocks of 32): q u8[N, K / 2] (value 2i = low nibble of byte i, 2i + 1 = high), scales
+    f16[N, K / 32] = d -> w[r, k] = f16(d * (q - 8)) (exact in f32: one rounding), f16[N, K] (transpose: f16[K, N])."""
+    return _dequant_q40(q, scales, transpose=_int(int(bool(transpose)), "transpose"))
+
+
+@kernel_op("gelu_tanh_mul_f16_gpu")
+def gelu_tanh_mul_f16_gpu(g, u):
+    """gelu_pytorch_tanh(g) * u over f16[R, C] (GeGLU; float math, one rounding)."""
+    return _binary(g, u)
+
+
+@kernel_op("scale_f16_gpu")
+def _scale(x, *, s):
+    _f16(x, rank=2)
+    return TensorType(f16, x.shape)
+
+
+def scale_f16_gpu(x, s):
+    """f16(x * s) over f16[R, C] (s a float attribute: Gemma 4's embedding scale and layer scalars)."""
+    return _scale(x, s=_float(s, "s"))
+
+
+@kernel_op("softcap_f32_gpu")
+def _softcap(x, *, cap):
+    check(isinstance(x.type, TensorType) and x.dtype is f32 and x.rank == 2, "x must be f32[R, C]")
+    return TensorType(f32, x.shape)
+
+
+def softcap_f32_gpu(x, cap):
+    """cap * tanh(x / cap) over f32[R, C] (Gemma's final logit soft-capping)."""
+    return _softcap(x, cap=_float(cap, "cap"))
+
+
+@kernel_op("rmsnorm_g4_f16_gpu")
+def _rmsnorm_g4(x, g, *, eps):
+    _f16(x, rank=2)
+    _f16(g, rank=1)
+    w, c = _static(g.shape[0], "W"), _static(x.shape[1], "C")
+    check(w > 0 and c % w == 0, "x must be f16[R, n * W] for g f16[W]")
+    return TensorType(f16, x.shape)
+
+
+def rmsnorm_g4_f16_gpu(x, g, eps=1e-6):
+    """Gemma 4 RMSNorm over each len(g)-wide group of the rows of f16[R, C] (W = C: a norm; W = head_dim: q_norm /
+    k_norm; v_norm: g = ones): y = f16(x * rsqrt(mean(x^2) + eps) * g) in float, ONE rounding (rmsnorm_f16_gpu rounds
+    x * r first)."""
+    return _rmsnorm_g4(x, g, eps=_float(eps, "eps"))
+
+
+@kernel_op("attention_g4_f16_gpu", scratch=1)
+def _attention_g4(q, kc, vc, pos, *, kv_heads, q_heads, window, scale):
+    _f16(q, kc, vc, rank=2)
+    _same(kc, vc, "vc")
+    _pos(pos)
+    check(kv_heads >= 1 and q_heads % kv_heads == 0, "q_heads must be a multiple of kv_heads")
+    d = _static(q.shape[1], "the query width")
+    check(d % q_heads == 0, "width must be divisible by q_heads")
+    hd = d // q_heads
+    check(hd % 32 == 0 and hd <= 512, "head dim must be a multiple of 32, at most 512")
+    check(as_dim(kc.shape[1]) == as_dim(kv_heads * hd), "caches must be f16[cap, kv_heads * head_dim]")
+    check(window >= 0, "window must be >= 0")
+    return TensorType(f16, q.shape), TensorType(f32, [q.shape[0], q_heads * (hd + 2)])
+
+
+def attention_g4_f16_gpu(q, kc, vc, pos, q_heads=32, kv_heads=16, window=0, scale=1.0):
+    """Causal GQA over linear caches (Gemma 4): query row i (position pos + i) of head h attends to cache rows
+    max(0, pos + i - window + 1) .. pos + i (window 0: from 0) of kv-head h // (q_heads / kv_heads); logits scaled by
+    `scale` (Gemma 4: 1.0, the QK-norm replaces 1/sqrt(d)); head dims up to 512. pos + T > cap: a run-time error."""
+    return _attention_g4(q, kc, vc, pos, kv_heads=_int(kv_heads, "kv_heads"), q_heads=_int(q_heads, "q_heads"),
+                         window=_int(window, "window"), scale=_float(scale, "scale"))
+
+
+# --- Q4_0 weights (llama.cpp GGUF Q4_0; the Gemma 4 port, docs/impl-notes/gemma4-31b-port-plan.md) ----------------
+# The 4-bit ops with one f16 d per 32 values and w = d (q - 8) (bits 40: lk_q40_*): q u8[N, K / 2] in pair order (byte
+# i = values 2i low, 2i + 1 high), scales f16[N, K / 32]; no bias plane (the kernels never read the biases slot, the
+# ops pass the scales there). The gated ops are GeGLU (gelu_tanh(gate) * up). M = 1: float d * (sum(x q) - 8 sum(x));
+# M > 1: x @ f16(w)^T. rmsnorm_*: Gemma's half(x r g) (M > 1) / the norm folded into the GEMV (M = 1, no rounding).
+
+
+def _q40_rule(x, q, sc):
+    from ..dtypes import u8
+
+    _f16(x, rank=2)
+    check(isinstance(q.type, TensorType) and q.dtype is u8 and q.rank == 2, "q must be u8[N, K / 2]")
+    _f16(sc, rank=2)
+    k = _static(x.shape[1], "K")
+    check(k % 64 == 0, "K must be a multiple of 64")
+    check(_static(q.shape[1], "K / 2") * 2 == k, "q must be u8[N, K / 2] (packed 4-bit) for x f16[M, K]")
+    check(_static(sc.shape[1], "K / 32") * 32 == k and as_dim(sc.shape[0]) == as_dim(q.shape[0]),
+          "scales must be f16[N, K / 32]")
+    return q.shape[0], k
+
+
+@kernel_op("gemm_q40_opt_f16_gpu", scratch=1)
+def _gemm_q40_opt(x, q, sc, bi):
+    n, k = _q40_rule(x, q, sc)
+    return TensorType(f16, [x.shape[0], n]), TensorType(f16, [n, k])
+
+
+def gemm_q40_opt_f16_gpu(x, q, scales):
+    """x f16[M, K] @ w^T for the Q4_0 w (q u8[N, K / 2], scales f16[N, K / 32]) -> f16[M, N]."""
+    return _gemm_q40_opt(x, q, scales, scales)
+
+
+@kernel_op("gemm_add_q40_opt_f16_gpu", scratch=1)
+def _gemm_add_q40_opt(x, q, sc, bi, res):
+    n, k = _q40_rule(x, q, sc)
+    _res_rule(x, None, res, n)
+    return TensorType(f16, [x.shape[0], n]), TensorType(f16, [n, k])
+
+
+def gemm_add_q40_opt_f16_gpu(x, q, scales, res):
+    """res + x f16[M, K] @ w^T for the Q4_0 w -> f16[M, N]."""
+    return _gemm_add_q40_opt(x, q, scales, scales, res)
+
+
+def _rms_gemm_q40_rule(x, g, q, sc, gated):
+    _f16(g, rank=1)
+    nw, k = _q40_rule(x, q, sc)
+    check(g.shape[0] == x.shape[1], "g must be f16[K]")
+    n = nw
+    if gated:
+        n2 = _static(nw, "2N")
+        check(n2 % 2 == 0, "q must be u8[2N, K / 2] ([gate ; up])")
+        n = n2 // 2
+    return TensorType(f16, [x.shape[0], n]), TensorType(f16, list(x.shape)), TensorType(f16, [nw, k])
+
+
+@kernel_op("rmsnorm_gemm_q40_opt_f16_gpu", scratch=2)
+def _rmsnorm_gemm_q40_opt(x, g, q, sc, bi, *, eps):
+    return _rms_gemm_q40_rule(x, g, q, sc, False)
+
+
+def rmsnorm_gemm_q40_opt_f16_gpu(x, g, q, scales, eps=1e-6):
+    """rmsnorm(x) g @ w^T with the Q4_0 w -> f16[M, N]."""
+    return _rmsnorm_gemm_q40_opt(x, g, q, scales, scales, eps=_float(eps, "eps"))
+
+
+@kernel_op("rmsnorm_gemm_geglu_q40_opt_f16_gpu", scratch=2)
+def _rmsnorm_gemm_geglu_q40_opt(x, g, q, sc, bi, *, eps):
+    return _rms_gemm_q40_rule(x, g, q, sc, True)
+
+
+def rmsnorm_gemm_geglu_q40_opt_f16_gpu(x, g, q, scales, eps=1e-6):
+    """gelu_tanh(xn @ gate^T) * (xn @ up^T), xn = rmsnorm(x) g, w = [gate ; up] (q u8[2N, K / 2]) -> f16[M, N]."""
+    return _rmsnorm_gemm_geglu_q40_opt(x, g, q, scales, scales, eps=_float(eps, "eps"))
+
+
+@kernel_op("lm_head_last_q40_opt_f16_gpu")
+def _lm_head_last_q40_opt(x, q, scales, biases):
+    v, _ = _q40_rule(x, q, scales)
+    return TensorType(f32, [1, v])
+
+
+def lm_head_last_q40_opt_f16_gpu(x, q, scales):
+    """x[T-1] @ w^T in f32 for x f16[T, D] and the Q4_0 head (q u8[V, D / 2], scales f16[V, D / 32]) -> f32[1, V]."""
+    return _lm_head_last_q40_opt(x, q, scales, scales)
+
+
+@kernel_op("embedding_q40_scaled_f16_gpu")
+def _embedding_q40_scaled(ids, q, scales, *, s):
+    from ..dtypes import u8
+
+    check(isinstance(ids.type, TensorType) and ids.dtype is i64 and ids.rank == 1, "ids must be i64[T]")
+    check(isinstance(q.type, TensorType) and q.dtype is u8 and q.rank == 2, "q must be u8[V, D / 2]")
+    _f16(scales, rank=2)
+    return TensorType(f16, [ids.shape[0], _static(q.shape[1], "D / 2") * 2])
+
+
+def embedding_q40_scaled_f16_gpu(ids, q, scales, s=1.0):
+    """Rows ids (i64[T], read on the GPU) of the Q4_0 table (q u8[V, D / 2], scales f16[V, D / 32]) times s:
+    f16(d (q - 8) s) in float -> f16[T, D] (Gemma 4: s = sqrt(hidden)). An id outside [0, V) reads row 0."""
+    return _embedding_q40_scaled(ids, q, scales, s=_float(s, "s"))
+
+
+@kernel_op("qkv_norm_rope_kv_g4_f16_gpu", inout=[5, 6])
+def _qkv_norm_rope_kv_g4(qkv, qg, kg, inv, pos, kc, vc, *, eps, kv_heads, q_heads, ring):
+    _f16(qkv, kc, vc, rank=2)
+    _f16(qg, kg, rank=1)
+    _pos(pos)
+    _same(kc, vc, "vc")
+    check(isinstance(inv.type, TensorType) and inv.dtype is f32 and inv.rank == 1, "inv must be f32[hd / 2]")
+    hd = _static(qg.shape[0], "head_dim")
+    check(hd % 64 == 0 and hd <= 512 and as_dim(kg.shape[0]) == as_dim(hd) and _static(inv.shape[0], "hd / 2") * 2 == hd,
+          "qg, kg f16[hd], inv f32[hd / 2], hd a multiple of 64 up to 512")
+    c, w = _static(qkv.shape[1], "qkv width"), _static(kc.shape[1], "cache width")
+    check(w == kv_heads * hd and c in (q_heads * hd + w, q_heads * hd + 2 * w),
+          "qkv must be f16[T, Hq hd + W (+ W)] for caches f16[P, W = Hkv hd]")
+    return TensorType(f16, [qkv.shape[0], q_heads * hd])
+
+
+def qkv_norm_rope_kv_g4_f16_gpu(qkv, qg, kg, inv, pos, kc, vc, q_heads=32, kv_heads=16, eps=1e-6, ring=False):
+    """Gemma 4 attention input in one dispatch: qkv f16[T, Hq hd + W (+ W: v; absent = k_eq_v, v from the raw k)];
+    returns q = rope_tab(rmsnorm_g4(q, qg)) f16[T, Hq hd]; writes kc[pos:pos+T] = rope_tab(rmsnorm_g4(k, kg)) and
+    vc[pos:pos+T] = rmsnorm_g4(v, ones) (that composition's roundings; the sum of squares in another order).
+    ring: sequence row j is written at cache row j % P (T <= P); else pos + T > P is a run-time error."""
+    return _qkv_norm_rope_kv_g4(qkv, qg, kg, inv, pos, kc, vc, eps=_float(eps, "eps"),
+                                kv_heads=_int(kv_heads, "kv_heads"), q_heads=_int(q_heads, "q_heads"),
+                                ring=_int(int(bool(ring)), "ring"))
+
+
+@kernel_op("postnorm_add_g4_f16_gpu")
+def _postnorm_add_g4(x, g, res, *, eps, s):
+    _f16(x, res, rank=2)
+    _f16(g, rank=1)
+    check(as_dim(g.shape[0]) == as_dim(x.shape[1]), "g must be f16[C]")
+    check(as_dim(res.shape[0]) == as_dim(x.shape[0]) and as_dim(res.shape[1]) == as_dim(x.shape[1]),
+          "res must be f16[R, C] like x")
+    return TensorType(f16, x.shape)
+
+
+def postnorm_add_g4_f16_gpu(x, g, res, eps=1e-6, s=1.0):
+    """Gemma's post-norm + residual (+ layer scalar s): half(res + rmsnorm_g4(x, g)), then half(* s) when s != 1;
+    bit-identical to rmsnorm_g4 + add_f16 (+ scale_f16). x, res f16[R, C] -> f16[R, C]."""
+    return _postnorm_add_g4(x, g, res, eps=_float(eps, "eps"), s=_float(s, "s"))
+
+
+@kernel_op("attention_g4_dec_f16_gpu", scratch=1)
+def _attention_g4_dec(q, kc, vc, pos, *, kv_heads, q_heads, ring, scale, window):
+    _f16(q, kc, vc, rank=2)
+    _pos(pos)
+    _same(kc, vc, "vc")
+    w = _static(kc.shape[1], "cache width")
+    check(w % kv_heads == 0 and w // kv_heads in (256, 512), "kc must be f16[P, kv_heads * (256 | 512)]")
+    hd = w // kv_heads
+    check(_static(q.shape[1], "q width") == q_heads * hd, "q must be f16[T, q_heads * hd]")
+    check(not ring or window > 0, "a ring cache needs a window")
+    return TensorType(f16, [q.shape[0], q_heads * hd]), TensorType(f32, [16 * q_heads * 32 * (hd + 4)])
+
+
+def attention_g4_dec_f16_gpu(q, kc, vc, pos, q_heads=32, kv_heads=16, window=0, ring=False, scale=1.0):
+    """Gemma 4 attention for decode / few rows (the opt graph): causal GQA of q f16[T, Hq hd] (row i at position
+    pos + i) over the caches f16[P, Hkv hd] (hd 256 with Hq / Hkv = 2, or 512 with 8); window > 0: keys
+    pos + i - window + 1 .. pos + i; ring: sequence row j lives at cache row j % P (P >= window + T - 1 unless
+    pos + T <= P; the caller writes the T new rows first). Key-split
+    partials + a combine, rows in blocks of 16 -> f16[T, Hq hd]."""
+    return _attention_g4_dec(q, kc, vc, pos, kv_heads=_int(kv_heads, "kv_heads"), q_heads=_int(q_heads, "q_heads"),
+                             ring=_int(int(bool(ring)), "ring"), scale=_float(scale, "scale"),
+                             window=_int(window, "window"))

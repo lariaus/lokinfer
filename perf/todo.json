@@ -1,6 +1,96 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
  "updated": "2026-12-14",
- "items": [],
- "progress": []
+ "items": [
+  {
+   "status": "doing",
+   "phase": "G4",
+   "title": "Gemma 4 31B QAT Q4 port (Mac GPU)",
+   "eta_hours": 30,
+   "research": "HF gemma-4 card, transformers modeling_gemma4, llama.cpp gemma4 graph + ggml-metal kernels, unsloth UD docs, mlx-lm gemma4",
+   "sub": [
+    {
+     "status": "done",
+     "title": "G4.0 todo + dashboard",
+     "eta_hours": 0.2
+    },
+    {
+     "status": "done",
+     "title": "G4.1 study the model",
+     "eta_hours": 0.5
+    },
+    {
+     "status": "done",
+     "title": "G4.2 PyTorch GGUF reference",
+     "eta_hours": 2
+    },
+    {
+     "status": "done",
+     "title": "G4.3 ops + research",
+     "eta_hours": 1
+    },
+    {
+     "status": "done",
+     "title": "G4.4 shapes",
+     "eta_hours": 0.3
+    },
+    {
+     "status": "done",
+     "title": "G4.5 golden data",
+     "eta_hours": 1
+    },
+    {
+     "status": "doing",
+     "title": "G4.6 reference frameworks",
+     "eta_hours": 2
+    },
+    {
+     "status": "done",
+     "title": "G4.7 basic impl + op tests",
+     "eta_hours": 6
+    },
+    {
+     "status": "done",
+     "title": "G4.8 E2E correctness test",
+     "eta_hours": 1
+    },
+    {
+     "status": "doing",
+     "title": "G4.9-10 fused kernels",
+     "eta_hours": 4,
+     "note": "done: Q4_0 kernel family, qkv_norm_rope_kv_g4, postnorm_add_g4, attention_g4_dec (ring); next: flash prefill D256/D512"
+    },
+    {
+     "status": "todo",
+     "title": "G4.11-12 first optimization",
+     "eta_hours": 4
+    },
+    {
+     "status": "todo",
+     "title": "G4.13 results + homepage",
+     "eta_hours": 1
+    },
+    {
+     "status": "todo",
+     "title": "G4.14-15 beat everyone",
+     "eta_hours": 10
+    },
+    {
+     "status": "todo",
+     "title": "G4.16 doc sweep",
+     "eta_hours": 1
+    }
+   ]
+  }
+ ],
+ "progress": [
+  {
+   "label": "Gemma 4 31B Q4 port (G4)",
+   "phases": [
+    "G4"
+   ],
+   "done": 8,
+   "total": 14
+  }
+ ]
 }

@@ -1552,6 +1552,12 @@ ids, `p = softmax(l)`, `T` = temperature, `K'` = the candidate count the GPU han
   - use `-FLT_MAX` (or a finite sentinel such as `-1e30`) as the mask value, and never test for infinities.
 
   Also check that `exp` of very negative inputs returns exactly 0, or use `precise::exp`.
+
+  Fast math also drops intermediate roundings: `float(half(v))` is folded back to `v`, even through a `half + half`
+  add. A fused kernel that must match a reference that rounds mid-expression (Gemma 4's `half(res + half(x*r*g))`
+  post-norm) then differs in ~1 % of elements. Fix: `#pragma METAL fp math_mode(safe)` + `contract(off)` at the top of
+  the .metal file, as every lokinfer kernel file has (gemma4_basic.metal lacked it; found 2026-12-14 with a 1-row
+  scratch diff "fused vs unrounded: 0 differences").
 - **Padded vocabulary.** Some checkpoints have more LM-head rows than tokenizer ids (verified from the HF files; see
   the Tokenizer section's table):
 

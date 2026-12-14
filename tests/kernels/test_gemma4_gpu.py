@@ -1,0 +1,198 @@
+"""Gemma 4 basic GPU ops (the 31B QAT Q4_0 GGUF port, docs/impl-notes/gemma4-31b-port-plan.md G4.7): dequant_q40,
+gelu_tanh_mul, scale, softcap, rmsnorm_g4, attention_g4 vs float64 references; tolerances as test_f16_basic_gpu.py
+(one f16 rounding of the exact result + an op-specific float32 term). Real model shapes (head dims 256 / 512, GQA 2 / 8,
+window 1024, widths 5376 / 21504) + odd sizes + window / chunk boundaries."""
+import numpy as np
+import pytest
+import torch
+
+from lokinfer.ops import f16_gpu as F
+from test_f16_basic_gpu import G, P, U, _attn_extra, check_f16, h16, rng, t64
+
+
+
+def _q40(r, n, k):
+    q = r.integers(0, 16, size=(n, k), dtype=np.uint8)
+    d = (r.standard_normal((n, k // 32)) * 0.01).astype(np.float16)
+    packed = (q[:, 0::2] | (q[:, 1::2] << 4)).astype(np.uint8)
+    return q, d, packed
+
+
+@pytest.mark.parametrize("n,k", [(8, 32), (5, 96), (64, 5376), (3, 21504), (300, 64)])
+@pytest.mark.parametrize("transpose", [False, True])
+def test_dequant_q40(n, k, transpose):
+    r = rng(n * 7 + k)
+    q, d, packed = _q40(r, n, k)
+    ref = (q.astype(np.float64) - 8).reshape(n, k // 32, 32) * d.astype(np.float64)[:, :, None]
+    ref = ref.reshape(n, k).astype(np.float16)  # exact product, one rounding
+    got = F.dequant_q40_f16_gpu(G(packed), G(d), transpose=transpose).numpy()
+    np.testing.assert_array_equal(got, ref.T if transpose else ref)
+
+
+@pytest.mark.parametrize("shape", [(1, 1), (3, 21504), (7, 33), (64, 5376)])
+def test_gelu_tanh_mul(shape):
+    r = rng(sum(shape))
+    g, u = h16(r, *shape, scale=3), h16(r, *shape)
+    ref = torch.nn.functional.gelu(t64(g), approximate="tanh") * t64(u)
+    check_f16(F.gelu_tanh_mul_f16_gpu(G(g), G(u)), ref, extra=2.0 ** -19 * np.abs(ref.numpy()) + 2.0 ** -24,
+              what="gelu_tanh_mul")
+
+
+@pytest.mark.parametrize("s", [73.32121, 0.0986328125, 1.0])
+def test_scale(s):
+    x = h16(rng(3), 17, 5376, scale=4)
+    ref = t64(x) * np.float64(np.float32(s))
+    check_f16(F.scale_f16_gpu(G(x), s), ref, extra=2.0 ** -22 * np.abs(ref.numpy()), what="scale")
+
+
+def test_softcap():
+    x = (rng(4).standard_normal((2, 262144)) * 40).astype(np.float32)
+    got = F.softcap_f32_gpu(G(x), 30.0).numpy().astype(np.float64)
+    ref = 30.0 * np.tanh(x.astype(np.float64) / 30.0)
+    assert np.abs(got - ref).max() <= 2.0 ** -20 * 30, np.abs(got - ref).max()
+
+
+@pytest.mark.parametrize("rows,c,w", [(1, 5376, 5376), (7, 5376, 5376), (3, 8192, 256), (2, 16384, 512),
+                                      (5, 2048, 512), (1, 96, 32), (33, 100, 100)])
+def test_rmsnorm_g4(rows, c, w):
+    r = rng(rows + c + w)
+    x, g = h16(r, rows, c, scale=3), h16(r, w, scale=2, mean=1)
+    xd = t64(x).reshape(rows, c // w, w)
+    ref = (xd / torch.sqrt((xd * xd).mean(-1, keepdim=True) + 1e-6) * t64(g)).reshape(rows, c)
+    check_f16(F.rmsnorm_g4_f16_gpu(G(x), G(g), 1e-6), ref, extra=2.0 ** -20 * np.abs(ref.numpy()), what="rmsnorm_g4")
+
+
+def _ref(q, kc, vc, pos, q_heads, kv_heads, window, scale):
+    t, cq = q.shape
+    hd = cq // q_heads
+    keys = pos + t
+    kd = t64(kc[:keys]).reshape(keys, kv_heads, hd)
+    vd = t64(vc[:keys]).reshape(keys, kv_heads, hd)
+    qd = t64(q).reshape(t, q_heads, hd)
+    qp = (pos + torch.arange(t))[:, None]
+    kp = torch.arange(keys)[None, :]
+    mask = (kp > qp) | ((kp <= qp - window) if window else torch.zeros_like(kp > qp))
+    out = torch.empty(t, q_heads, hd, dtype=torch.float64)
+    for h in range(q_heads):
+        gi = h // (q_heads // kv_heads)
+        sc = (qd[:, h] @ kd[:, gi].T) * np.float64(np.float32(scale))
+        sc[mask] = -torch.inf
+        out[:, h] = torch.softmax(sc, -1) @ vd[:, gi]
+    return out.reshape(t, cq)
+
+
+@pytest.mark.parametrize("cap,pos,t,q_heads,kv_heads,hd,window", [
+    (64, 0, 1, 32, 16, 256, 1024), (64, 0, 37, 32, 16, 256, 1024), (64, 0, 37, 32, 4, 512, 0),
+    (2200, 0, 2100, 32, 16, 256, 1024),  # the long golden's prefill: crosses the window
+    (2200, 2099, 1, 32, 16, 256, 1024), (2200, 2099, 1, 32, 4, 512, 0),  # decode past the window / global
+    (5000, 1023, 1, 8, 4, 256, 1024), (5000, 1024, 1, 8, 4, 256, 1024), (5000, 1025, 1, 8, 4, 256, 1024),  # edge
+    (5000, 3000, 300, 8, 4, 256, 1024), (5000, 3000, 300, 8, 1, 512, 0),
+    (40, 5, 3, 4, 1, 32, 2), (17, 16, 1, 6, 3, 96, 5),  # odd: MQA hd 32 window 2, hd 96
+])
+def test_attention_g4(cap, pos, t, q_heads, kv_heads, hd, window):
+    r = rng(cap + pos + t + hd)
+    q = h16(r, t, q_heads * hd, scale=0.15)  # QK-normed rows (|q|, |k| ~ sqrt(hd)) at scale 1: logits ~ N(0, 2)
+    kc = np.full((cap, kv_heads * hd), np.nan, np.float16)
+    vc = np.full((cap, kv_heads * hd), np.nan, np.float16)
+    kc[:pos + t], vc[:pos + t] = h16(r, pos + t, kv_heads * hd, scale=0.6), h16(r, pos + t, kv_heads * hd)
+    if window:  # rows outside every query's window: never read
+        lo = max(0, pos - window + 1)
+        kc[:lo] = np.nan
+        vc[:lo] = np.nan
+    got = F.attention_g4_f16_gpu(G(q), G(kc), G(vc), P(pos), q_heads=q_heads, kv_heads=kv_heads, window=window,
+                                 scale=1.0)
+    keys = min(pos + t, window) if window else pos + t
+    check_f16(got, _ref(np.nan_to_num(q), np.nan_to_num(kc), np.nan_to_num(vc), pos, q_heads, kv_heads, window, 1.0),
+              extra=4 * _attn_extra(vc[max(0, pos - window + 1) if window else 0:pos + t], keys), what="attention_g4")
+
+
+def test_attention_g4_rejects_overflow():
+    r = rng(5)
+    q, kc = h16(r, 4, 512), h16(r, 16, 256)
+    with pytest.raises(RuntimeError, match="exceeds the cache"):
+        F.attention_g4_f16_gpu(G(q), G(kc), G(kc), P(13), q_heads=2, kv_heads=1, window=0)
+
+
+@pytest.mark.parametrize("t,pos,hd,qh,kvh,has_v", [(1, 0, 256, 32, 16, True), (1, 1500, 512, 32, 4, False),
+                                                   (7, 100, 256, 32, 16, True), (33, 1000, 512, 32, 4, False),
+                                                   (3, 5, 64, 4, 2, True), (300, 0, 256, 8, 2, True)])
+def test_qkv_norm_rope_kv_g4(t, pos, hd, qh, kvh, has_v):
+    """= rmsnorm_g4 (q, k with gains; v without) + rope_tab + kv_write (one graph, persistent caches): the same
+    roundings; only the per-head sum of squares runs in another order, so rare 1-ulp flips of y (<= 2 ulp out)."""
+    import lokinfer as lk
+    r = rng(t + pos + hd)
+    w = kvh * hd
+    qkv = h16(r, t, qh * hd + w * (2 if has_v else 1), scale=3)
+    qkv[0, :hd] *= np.float16(0.01)  # a head of a very different scale
+    qg, kg = h16(r, hd, scale=0.5, mean=1), h16(r, hd, scale=0.5, mean=1)
+    inv = (1e4 ** (-np.arange(hd // 2) * 2 / hd)).astype(np.float32)
+    if hd == 512:
+        inv[64:] = 0  # the proportional table
+    cap = pos + t + 3
+    q, k = qkv[:, :qh * hd], qkv[:, qh * hd:qh * hd + w]
+    v = np.ascontiguousarray(qkv[:, qh * hd + w:] if has_v else k)
+    q, k = np.ascontiguousarray(q), np.ascontiguousarray(k)
+    ones = np.ones(hd, np.float16)
+
+    def fn(qkv_, q_, k_, v_, qg_, kg_, inv_, ones_, p_):
+        kc_o, vc_o, kc_r, vc_r = (lk.persistent_buffer(lk.f16, [cap, w], device="gpu") for _ in range(4))
+        g = lambda a: lk.ops.to_gpu(a)
+        qo = F.qkv_norm_rope_kv_g4_f16_gpu(g(qkv_), g(qg_), g(kg_), g(inv_), p_, kc_o, vc_o, q_heads=qh, kv_heads=kvh)
+        qr = F.rope_tab_f16_gpu(F.rmsnorm_g4_f16_gpu(g(q_), g(qg_), 1e-6), p_, g(inv_))
+        kr = F.rope_tab_f16_gpu(F.rmsnorm_g4_f16_gpu(g(k_), g(kg_), 1e-6), p_, g(inv_))
+        F.kv_write_f16_gpu(kc_r, vc_r, kr, F.rmsnorm_g4_f16_gpu(g(v_), g(ones_), 1e-6), p_)
+        rows = lk.ops.to_gpu(lk.ops.arange_offset_i64_cpu(p_, t))
+        return tuple(lk.ops.to_cpu(x) for x in (qo, qr) + tuple(F.embedding_f16_gpu(rows, c) for c in (kc_o, kc_r, vc_o, vc_r)))
+    args = [qkv, q, k, v, qg, kg, inv, ones, np.array([pos], np.int64)]
+    T = lambda a: lk.TensorType({np.float16: lk.f16, np.float32: lk.f32, np.int64: lk.i64}[a.dtype.type], list(a.shape))
+    out = [o.numpy() for o in lk.compile(fn, input_types=[T(a) for a in args])(*args)]
+    for (a, b), what in zip(((out[0], out[1]), (out[2], out[3]), (out[4], out[5])), ("q", "kc", "vc")):
+        a64, b64 = a.astype(np.float64), b.astype(np.float64)
+        # a 1-ulp flip of y0 or y1 moves y0 c - y1 s by <= 2^-11 (|y0| + |y1|) ~ 2^-11 (|out| + |partner out|)
+        h = b64.reshape(b64.shape[0], -1, 2, hd // 2)
+        pair = (np.abs(h) + np.abs(h[:, :, ::-1])).reshape(b64.shape)
+        d = np.abs(a64 - b64)
+        tol = np.spacing(np.abs(b).astype(np.float16)).astype(np.float64) + 2.0 ** -10 * pair
+        assert (d <= tol).all() and (d > 0).mean() < 0.01, f"{what}: {np.sum(d > 0)} differ, worst {np.max(d / tol):.2f} tol"
+
+
+@pytest.mark.parametrize("rows,c,s", [(1, 5376, 1.0), (1, 5376, 0.0986), (37, 5376, 0.5), (3, 100, 1.0)])
+def test_postnorm_add_g4(rows, c, s):
+    r = rng(rows + c)
+    x, res, g = h16(r, rows, c, scale=40), h16(r, rows, c, scale=5), h16(r, c, scale=0.5, mean=1)
+    got = F.postnorm_add_g4_f16_gpu(G(x), G(g), G(res), 1e-6, s).numpy()
+    want = F.add_f16_gpu(G(res), F.rmsnorm_g4_f16_gpu(G(x), G(g), 1e-6))
+    if s != 1.0:
+        want = F.scale_f16_gpu(want, s)
+    want = want.numpy()
+    assert np.array_equal(got.view(np.uint16), want.view(np.uint16)), f"{np.sum(got != want)} differ"
+
+
+@pytest.mark.parametrize("t,pos,hd,qh,kvh,window,ring_cap", [
+    (1, 0, 256, 4, 2, 1024, 0), (1, 1500, 256, 32, 16, 1024, 0), (1, 1023, 256, 4, 2, 1024, 0),
+    (1, 1024, 256, 4, 2, 1024, 0), (1, 5000, 512, 16, 2, 0, 0), (1, 127, 512, 8, 1, 0, 0),
+    (5, 2040, 256, 4, 2, 1024, 0), (40, 700, 512, 8, 1, 0, 0), (17, 300, 256, 4, 2, 1024, 0),
+    (1, 5000, 256, 4, 2, 1024, 2048), (1, 1030, 256, 4, 2, 1024, 1040), (16, 3000, 256, 4, 2, 1024, 1040),
+    (3, 10, 256, 4, 2, 1024, 2048),
+    # >= 8 rows: the flash prefill kernel (ring caps a multiple of its key block)
+    (100, 0, 256, 32, 16, 1024, 0), (200, 1900, 256, 4, 2, 1024, 0), (300, 0, 512, 32, 4, 0, 0),
+    (33, 1500, 512, 16, 2, 0, 0), (8, 7, 512, 8, 1, 0, 0), (64, 3000, 256, 4, 2, 1024, 2048),
+    (1024, 1500, 256, 4, 2, 1024, 2048), (1025, 0, 256, 4, 2, 1024, 2048), (30, 2000, 256, 4, 2, 1024, 1056)])
+def test_attention_g4_dec(t, pos, hd, qh, kvh, window, ring_cap):
+    """vs the float64 reference (linear caches); ring: the same sequence rows stored at row j % cap."""
+    r = rng(t + pos + hd + ring_cap)
+    q = h16(r, t, qh * hd)
+    kc, vc = h16(r, pos + t, kvh * hd), h16(r, pos + t, kvh * hd)
+    if ring_cap:
+        kr, vr = np.full((ring_cap, kvh * hd), np.nan, np.float16), np.full((ring_cap, kvh * hd), np.nan, np.float16)
+        lo = max(0, pos - window + 1)  # rows older than the window are overwritten in a ring
+        for j in range(lo, pos + t):
+            kr[j % ring_cap], vr[j % ring_cap] = kc[j], vc[j]
+        got = F.attention_g4_dec_f16_gpu(G(q), G(kr), G(vr), P(pos), q_heads=qh, kv_heads=kvh, window=window,
+                                         ring=True)
+    else:
+        got = F.attention_g4_dec_f16_gpu(G(q), G(kc), G(vc), P(pos), q_heads=qh, kv_heads=kvh, window=window)
+    keys = min(pos + t, window) if window else pos + t
+    check_f16(got, _ref(q, kc, vc, pos, qh, kvh, window, 1.0),
+              extra=4 * _attn_extra(vc[max(0, pos - window + 1) if window else 0:pos + t], keys),
+              what="attention_g4_dec")

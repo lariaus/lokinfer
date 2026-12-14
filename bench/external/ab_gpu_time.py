@@ -15,6 +15,11 @@ usage: <venv with mlx + editable lokinfer>/bin/python bench/external/ab_gpu_time
   MODEL=qwen3-asr-enc: its audio encoder + projector, CASE qkv | o | fc1 | fc2 | proj1 | proj2 (D 1024, FF 4096; ours
         gemm_bias(_gelu|_add|_add_clamp)_opt with the encoder graph's scoped options; MLX as mlx-qwen3-asr: separate
         q / k / v Linears = addmm, nn.gelu (erf), fc2 + residual + clip); CASE wattn = its window attention (ROWS = M)
+  MODEL=gemma4: Gemma 4 31B QAT Q4_0 (D 5376, FF 21504; Q4_0 = MLX affine 4-bit group 32 with biases -8 d: both
+        engines read the SAME bytes). CASE q | qg | qkv | qkg | oq | og | gateup | mlp | head (make_g4); ROWS 1 = decode
+        (dependent chains, CHAIN default 16, weights rotated over distinct copies so every link reads DRAM), ROWS > 1 =
+        prefill (CHAIN default 4). MLX side = mlx-lm gemma4_text: rms_norm, quantized_matmul per Linear, gelu_approx * up.
+        CASE g4as | g4ag (ROWS = T:POS,...): sliding / global attention (make_g4_attn).
 """
 import json, os, re, statistics, subprocess, sys, threading, tempfile, time
 from pathlib import Path
@@ -26,7 +31,7 @@ from lokinfer import _lokinfer as C
 from lokinfer.ops import f16_gpu as F
 
 case = sys.argv[1]
-rows = [tuple(int(x) for x in v.split(":")) if case in ("attn", "ropekv", "scatter", "lmattn") else int(v) for v in sys.argv[2].split(",")]
+rows = [tuple(int(x) for x in v.split(":")) if case in ("attn", "ropekv", "scatter", "lmattn", "g4as", "g4ag") else int(v) for v in sys.argv[2].split(",")]
 blocks = int(sys.argv[3]) if len(sys.argv) > 3 else 8
 max_calls = int(os.environ.get("MAX_CALLS", "20" if case in ("emb", "scatter", "addpos", "embdev", "rms") else "60"))  # tiny ops: dispatch count = xctrace save time
 block_s, gap_s = float(os.environ.get("BLOCK_S", "0.2")), float(os.environ.get("GAP_S", "0.01"))  # 2026-12-09: blocks are found by CPU windows, so idle gaps are only jitter; 0.1-0.4 s idle gaps let the GPU clock drop between blocks (time stopped scaling with the work, per-pair spread 0.4..1.3)
@@ -36,7 +41,7 @@ block_s, gap_s = float(os.environ.get("BLOCK_S", "0.2")), float(os.environ.get("
 chain = int(os.environ.get("CHAIN", "1"))
 MODEL = os.environ.get("MODEL", "llama3")
 ENC = MODEL == "qwen3-asr-enc"
-_all = lk.runtime_options("qwen3_asr" if MODEL.startswith("qwen3-asr") else "llama3", "mac-gpu")
+_all = lk.runtime_options("qwen3_asr" if MODEL.startswith("qwen3-asr") else "llama3", "mac-gpu") if MODEL != "gemma4" else {}
 opts = {k: v for k, v in _all.items() if not k.startswith("model.") and ":" not in k}  # "encoder:" keys: another graph's
 if ENC:  # the encoder graph is compiled with its scoped keys over the unscoped ones
     opts.update({k.split(":", 1)[1]: v for k, v in _all.items() if k.startswith("encoder:")})
@@ -51,6 +56,157 @@ else:
     D, FF, HQ, HKV, EPS = 4096, 14336, 32, 8, 1e-5
     SHAPES = {"qkv": (6144, D), "o": (D, D), "gateup": (2 * FF, D), "down": (D, FF)}  # mlp (CHAIN) uses gateup + down
 T = lambda a: lk.TensorType(a.dtype, list(a.shape))
+if MODEL == "gemma4":
+    D, FF, EPS = 5376, 21504, 1e-6
+    if "CHAIN" not in os.environ:
+        chain = 16 if all((r[0] if isinstance(r, tuple) else r) == 1 for r in rows) else 4
+
+
+def make_g4(m):
+    """Gemma 4 31B Q4_0 projections as the opt graph runs them (models/gemma4/model.py _build_opt) vs mlx-lm's
+    gemma4_text (rms_norm + one quantized_matmul per Linear + gelu_approx(gate) * up). A link of the chain = the case's
+    ops on x; the next link's x = a zero-cost view of the first m * D elements of the case's main output (MLX: slice +
+    reshape). Side outputs (k, v) are returned so they run (they read x as in the model). Weights: NW distinct random
+    copies per matrix (>= 48 MB SLC in total), rotated over the links."""
+    import mlx.nn as mnn
+    from lokinfer.graph import current_graph
+    rng = np.random.default_rng(m)
+    mats = {"q": (8192, D), "k": (4096, D), "v": (4096, D), "qg": (16384, D), "kg": (2048, D), "o": (D, 8192),
+            "og": (D, 16384), "gateup": (2 * FF, D), "down": (D, FF), "head": (262144, D)}
+    ops = {"q": ["q"], "qg": ["qg"], "qkv": ["q", "k", "v"], "qkg": ["qg", "kg"], "oq": ["o", "q"], "og": ["og", "qg"],
+           "gateup": ["gateup"], "mlp": ["gateup", "down"], "head": ["head"]}[case]
+    def nw(name):
+        n, k = mats[name]
+        return 1 if name == "head" else max(1, min(chain, int(np.ceil(256e6 / (n * k * 0.5625)))))
+    W = {}
+    for name in dict.fromkeys(ops):
+        n, k = mats[name]
+        W[name] = []
+        for _ in range(nw(name)):
+            q = rng.integers(0, 256, size=(n, k // 2), dtype=np.uint8)
+            d = (np.abs(rng.standard_normal((n, k // 32))) * 0.02 / np.sqrt(k / 64) + 1e-4).astype(np.float16)
+            W[name].append((q, d))
+    k_in = mats[ops[0]][1]
+    xn = (rng.standard_normal((m, k_in)) * 0.5).astype(np.float16)
+    gn = (1 + 0.1 * rng.standard_normal(D)).astype(np.float16)
+    mtrip = lambda q, d: (mx.array(np.ascontiguousarray(q).view(np.uint32)), mx.array(np.ascontiguousarray(d)),
+                          mx.array((-8 * d.astype(np.float32)).astype(np.float16)))
+    # mlx-lm keeps gate_proj and up_proj as separate Linears
+    MW = {nm: [((mtrip(q[:FF], d[:FF]), mtrip(q[FF:], d[FF:])) if nm == "gateup" else mtrip(q, d)) for q, d in v]
+          for nm, v in W.items()}
+    mxx, mg = mx.array(xn), mx.array(gn)
+    mx.eval(mxx, mg, *[a for v in MW.values() for t in v for a in (t[0] + t[1] if isinstance(t[0], tuple) else t)])
+    LW = {nm: [(lk.from_numpy(q, device="gpu"), lk.from_numpy(d, device="gpu")) for q, d in v] for nm, v in W.items()}
+    lx, lg = lk.from_numpy(xn, device="gpu"), lk.from_numpy(gn, device="gpu")
+    qmm = lambda x, w: mx.quantized_matmul(x, *w, transpose=True, group_size=32, bits=4)
+    flat_m = lambda o, kk: o.reshape(-1)[: m * kk].reshape(m, kk)
+
+    def f_mlx():
+        x, side = mxx, []
+        for j in range(chain):
+            w = {nm: MW[nm][j % len(MW[nm])] for nm in MW}
+            if case in ("q", "qg", "qkv", "qkg"):
+                h = mx.fast.rms_norm(x, mg, EPS)
+                outs = [qmm(h, w[nm]) for nm in ops]
+                side += outs[1:]
+                x = flat_m(outs[0], D)
+            elif case in ("oq", "og"):
+                y = qmm(x, w[ops[0]])
+                x = flat_m(qmm(mx.fast.rms_norm(y, mg, EPS), w[ops[1]]), mats[ops[0]][1])
+            elif case in ("gateup", "mlp"):
+                h = mx.fast.rms_norm(x, mg, EPS)
+                a_ = mnn.gelu_approx(qmm(h, w["gateup"][0])) * qmm(h, w["gateup"][1])
+                x = flat_m(a_, D) if case == "gateup" else qmm(a_, w["down"])
+            else:  # head: final norm + tied quantized head + softcap (last row)
+                lg_ = qmm(mx.fast.rms_norm(x[-1:], mg, EPS), w["head"])
+                side.append(mx.tanh(lg_ / 30.0) * 30.0)
+                x = flat_m(x, D) if m > 1 else x + 0  # the head's input does not depend on its output: plain repeats
+        mx.eval(x, *side)
+
+    def own(x_, g_, *ws):
+        it = iter(ws)
+        lw = {nm: [(next(it), next(it)) for _ in LW[nm]] for nm in LW}
+        g = current_graph()
+        x, side = x_, []
+        for j in range(chain):
+            w = {nm: lw[nm][j % len(lw[nm])] for nm in lw}
+            if case in ("q", "qg", "qkv", "qkg"):
+                outs = [F.rmsnorm_gemm_q40_opt_f16_gpu(x, g_, *w[nm], EPS) for nm in ops]
+                side += outs[1:]
+                x = g.view(outs[0], lk.TensorType(lk.f16, [m, D]))
+            elif case in ("oq", "og"):
+                y = F.gemm_q40_opt_f16_gpu(x, *w[ops[0]])
+                x = g.view(F.rmsnorm_gemm_q40_opt_f16_gpu(y, g_, *w[ops[1]], EPS), lk.TensorType(lk.f16, [m, mats[ops[0]][1]]))
+            elif case in ("gateup", "mlp"):
+                a_ = F.rmsnorm_gemm_geglu_q40_opt_f16_gpu(x, g_, *w["gateup"], EPS)
+                x = g.view(a_, lk.TensorType(lk.f16, [m, D])) if case == "gateup" else F.gemm_q40_opt_f16_gpu(a_, *w["down"])
+            else:
+                side.append(F.softcap_f32_gpu(F.lm_head_last_q40_opt_f16_gpu(F.rmsnorm_g4_f16_gpu(x, g_, EPS), *w["head"]), 30.0))
+        return (x, *side)
+    a = [lx, lg] + [t for nm in LW for pair in LW[nm] for t in pair]
+    mod = lk.compile(own, input_types=[T(v) for v in a], options=opts)
+
+    def f_own():
+        mod(*a)
+        C.gpu_sync()
+    return f_mlx, f_own
+
+
+def make_g4_attn(t, pos):
+    """Gemma 4 attention (scale 1): CASE g4as = sliding layer (hd 256, 32 q / 16 kv heads, window 1024; ours: 2048-row
+    ring cache, MLX: mlx-lm's RotatingKVCache = the last window - 1 + t keys, a bool sliding mask when t > 1), g4ag =
+    global layer (hd 512, 32 / 4, causal over pos + t keys). Ours = the opt graph's attention op. Chained on q; the
+    links rotate over NC distinct K / V copies (>= 128 MB in total: every link reads DRAM, as every layer reads its own
+    cache in the model -- one copy stays in the 48 MB SLC: 2026-12-14, sliding 1@1100 ran above DRAM bandwidth)."""
+    sl = case == "g4as"
+    hd, hkv, win = (256, 16, 1024) if sl else (512, 4, 0)
+    cap = 2048 if sl else pos + t
+    rng = np.random.default_rng(t + pos)
+    qn = (rng.standard_normal((t, 32 * hd)) * 0.05).astype(np.float16)
+    nc = max(1, min(chain, int(np.ceil(128e6 / (2 * cap * hkv * hd * 2)))))
+    lo = max(0, pos - (win - 1)) if sl else 0
+    seq = np.arange(lo, pos + t)
+    nk = len(seq)
+    mask = None
+    if t > 1:
+        if sl:
+            i_, j_ = np.arange(t)[:, None] + pos, seq[None, :]
+            mask = mx.array((j_ <= i_) & (j_ > i_ - win))
+        else:
+            mask = "causal"
+    LKV, MKV = [], []
+    for _ in range(nc):
+        kc = (rng.standard_normal((cap, hkv * hd)) * 0.05).astype(np.float16)
+        vc = (rng.standard_normal((cap, hkv * hd)) * 0.5).astype(np.float16)
+        mkn, mvn = (kc[seq % cap], vc[seq % cap]) if sl else (kc, vc)
+        MKV.append((mx.array(mkn.reshape(nk, hkv, hd).transpose(1, 0, 2)[None]),
+                    mx.array(mvn.reshape(nk, hkv, hd).transpose(1, 0, 2)[None])))
+        LKV.append((lk.from_numpy(kc, device="gpu"), lk.from_numpy(vc, device="gpu")))
+    mq = mx.array(qn.reshape(t, 32, hd).transpose(1, 0, 2)[None])
+    mx.eval(mq, *[a for kv in MKV for a in kv])
+
+    def f_mlx():
+        o = mq
+        for c in range(chain):
+            mk, mv = MKV[c % nc]
+            o = mx.fast.scaled_dot_product_attention(o, mk, mv, scale=1.0, mask=mask)
+        mx.eval(o)
+    q = lk.from_numpy(qn, device="gpu")
+    P = lk.from_numpy(np.array([pos], np.int64))
+
+    def own(q_, p_, *kvs):
+        o = q_
+        for c in range(chain):
+            kk, vv = kvs[2 * (c % nc)], kvs[2 * (c % nc) + 1]
+            o = F.attention_g4_dec_f16_gpu(o, kk, vv, p_, q_heads=32, kv_heads=hkv, window=win, ring=sl, scale=1.0)
+        return o
+    args = [q, P] + [a for kv in LKV for a in kv]
+    mod = lk.compile(own, input_types=[T(a) for a in args], options=opts)
+
+    def f_own():
+        mod(*args)
+        C.gpu_sync()
+    return f_mlx, f_own
 
 
 def make_attn(t, pos):
@@ -748,6 +904,10 @@ def make_embdev(t):
 
 
 def make(m):
+    if case in ("g4as", "g4ag"):
+        return make_g4_attn(*m)
+    if MODEL == "gemma4":
+        return make_g4(m)
     if case == "rmshead":  # 2026-12-10: the decode's fused final norm + head as its own L1 cell (certhead = the plain head)
         os.environ["RMS"] = "1"
         return make_certhead(m)
@@ -1016,7 +1176,7 @@ def report(m, blocks_):
     pairs = sorted(o / x for o, x in zip(own_us, mlx_us))
     o, x = statistics.median(own_us), statistics.median(mlx_us)
     ot = statistics.median(own_tr)
-    label = f"{m[0]}@{m[1]}" if case in ("attn", "ropekv", "scatter", "lmattn") else str(m)
+    label = f"{m[0]}@{m[1]}" if case in ("attn", "ropekv", "scatter", "lmattn", "g4as", "g4ag") else str(m)
     # quiet pairs: own block passes the self-check (trace / cb >= 0.98) and both engines within 5 % of their fastest block
     mo, mx_ = min(own_us), min(mlx_us)
     quiet = [ou / xu for ou, xu, tr in zip(own_us, mlx_us, own_tr) if tr / ou >= 0.98 and ou <= 1.05 * mo and xu <= 1.05 * mx_]

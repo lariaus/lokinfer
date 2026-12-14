@@ -26,6 +26,7 @@ void registerGpuMpsKernels();
 void registerGpuTransformerKernels();
 void registerGpuWinogradKernels();
 void registerGpuF16Kernels();
+void registerGpuGemma4Kernels();
 
 namespace {
 
@@ -59,6 +60,7 @@ void registerBuiltinKernels() {
     registerGpuTransformerKernels();
     registerGpuWinogradKernels();
     registerGpuF16Kernels();
+    registerGpuGemma4Kernels();
   });
 }
 

@@ -18,7 +18,7 @@ from dataclasses import dataclass
 import numpy as np
 
 # ggml_type -> (name, values per block, bytes per block) for the types these ports read
-TYPES = {0: ("F32", 1, 4), 1: ("F16", 1, 2), 8: ("Q8_0", 32, 34), 12: ("Q4_K", 256, 144), 14: ("Q6_K", 256, 210)}
+TYPES = {0: ("F32", 1, 4), 1: ("F16", 1, 2), 2: ("Q4_0", 32, 18), 8: ("Q8_0", 32, 34), 12: ("Q4_K", 256, 144), 14: ("Q6_K", 256, 210)}
 _SCALAR = {0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i", 6: "<f", 7: "<?", 10: "<Q", 11: "<q", 12: "<d"}
 
 
@@ -121,6 +121,26 @@ def dequant_q8_0(raw: np.ndarray) -> np.ndarray:
     return (q.astype(np.float64).reshape(q.shape[0], -1, 32) * d.astype(np.float64)[:, :, None]).reshape(q.shape)
 
 
+# --- Q4_0: blocks of 32 (18 bytes): f16 d, 16 bytes of nibbles (value j < 16 in the low nibble of byte j, value
+# 16 + j in the high nibble); w = d * (q - 8) ----------------------------------------------------------------------------
+
+def split_q4_0(raw: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Q4_0 rows uint8 [N, K / 32 * 18] -> (q uint8 [N, K] in 0..15, d f16 [N, K / 32]) (copies)."""
+    n = raw.shape[0]
+    b = np.asarray(raw).reshape(n, -1, 18)
+    d = np.ascontiguousarray(b[:, :, :2]).view(np.float16).reshape(n, -1)
+    qs = b[:, :, 2:]
+    q = np.concatenate([qs & 0xF, qs >> 4], axis=2).reshape(n, -1)
+    return q, d
+
+
+def dequant_q4_0(raw: np.ndarray) -> np.ndarray:
+    """Exact float64 weights [N, K]."""
+    q, d = split_q4_0(raw)
+    w = (q.astype(np.float64) - 8.0).reshape(q.shape[0], -1, 32) * d.astype(np.float64)[:, :, None]
+    return w.reshape(q.shape)
+
+
 def unpermute_qk(w: np.ndarray, heads: int) -> np.ndarray:
     """Undo convert_hf_to_gguf's Q / K row permutation (rows of each head interleaved for llama.cpp's adjacent-pair
     RoPE) -> HF's rotate-half row order. Rows only: quantization blocks run along K, so this is exact on raw rows."""
@@ -188,7 +208,7 @@ def dequant_q6_k(raw: np.ndarray) -> np.ndarray:
 
 
 def dequant(t: str, raw: np.ndarray) -> np.ndarray:
-    return {"Q8_0": dequant_q8_0, "Q4_K": dequant_q4_k, "Q6_K": dequant_q6_k}[t](raw)
+    return {"Q4_0": dequant_q4_0, "Q8_0": dequant_q8_0, "Q4_K": dequant_q4_k, "Q6_K": dequant_q6_k}[t](raw)
 
 
 # --- planar repacks for lokinfer's kernels (lossless, the same bytes; docs/impl-notes/llama3-gguf-port-plan.md F) ------

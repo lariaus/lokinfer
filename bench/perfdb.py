@@ -68,6 +68,10 @@ DEFAULT_META = {
             "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=8192"],
             "description": "LLM forward pass, llama.cpp GGUF Q8_0 weights (bartowski/Llama-3.2-3B-Instruct-GGUF Llama-3.2-3B-Instruct-Q8_0.gguf, tied head), as Llama-3.1-8B-Instruct-Q8_0's cases. The iPhone target (iPhone GPU)",
         },
+        "Gemma-4-31B-it-QAT-Q4_0": {
+            "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=16384"],
+            "description": "LLM forward pass, Gemma 4 31B instruct (QAT), unsloth/gemma-4-31B-it-qat-GGUF gemma-4-31B-it-qat-UD-Q4_K_XL.gguf: every matrix Q4_0 (4-bit values + one f16 scale per 32-weight block = 4.5 bits / weight; the tied embedding / LM head too), norms F32; f16 activations. 60 layers (50 sliding-window: head dim 256, 16 KV heads, window 1024; 10 global: head dim 512, 4 KV heads, K = V projection), GeGLU 21504, vocab 262144, logit soft-cap 30. prefill T = a T-token prompt at position 0 in one call, last-row logits; decode C=n = one token at context n. Baselines on the same weights: llama.cpp (master) on the file, MLX (mlx-lm) on its exact affine 4-bit group-32 conversion (bench/models/gguf_q40_to_mlx.py). Mac GPU target (docs/impl-notes/gemma4-31b-port-plan.md)",
+        },
         "Llama-3.1-8B-Instruct-Q4_K_M": {
             "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=16384"],
             "description": "LLM forward pass, llama.cpp GGUF Q4_K_M weights (bartowski/Meta-Llama-3.1-8B-Instruct-GGUF Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf: per tensor Q4_K (4.5 bits / weight) or Q6_K (6.56; attn_v / ffn_down in 16 layers, the LM head), embedding Q4_K; norms F32), f16 activations; cases as Llama-3.1-8B-Instruct. Baselines: llama.cpp on the same file (the only framework running K-quants); MLX 4-bit (another quantization, 4.5 bits / weight) as a cross-format reference. Mac GPU target (docs/impl-notes/llama3-gguf-port-plan.md)",

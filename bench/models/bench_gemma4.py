@@ -1,0 +1,65 @@
+"""Gemma 4 31B QAT Q4_0 on lokinfer (docs/impl-notes/gemma4-31b-port-plan.md): the dashboard cases of
+bench_gemma4_baselines.py CASES, the same timing protocol (bench_qwen3asr_baselines.timeit).
+
+  prefill T     one call: a T-token prompt (the long golden prompt's ids, repeated) at position 0 into fresh caches,
+                the last row's logits
+  decode C=n    one step at context n: the caches hold n tokens (prefilled in PREFILL_CHUNK chunks, untimed); every
+                timed call writes row n again, so the context stays n
+
+    scripts/lk-lock /tmp/lokinfer-bigmodel.lock .venv/bin/python bench/models/bench_gemma4.py [--variant opt]
+        [--case "decode C=128" ...] [--record]
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "bench"))
+sys.path.insert(0, str(ROOT / "bench" / "models"))
+import perfdb  # noqa: E402
+from bench_gemma4_baselines import CASES, MODEL, golden  # noqa: E402
+from bench_qwen3asr_baselines import timeit  # noqa: E402
+
+IMPL = {"opt": "lokinfer", "basic": "lokinfer basic"}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--variant", default="opt", choices=["opt", "basic"])
+    ap.add_argument("--case", nargs="+", default=None)
+    ap.add_argument("--record", action="store_true")
+    a = ap.parse_args()
+    from models.gemma4 import model as M
+    long_ids = golden("long")["prompt"].astype(np.int64)
+    ids_of = lambda n: np.ascontiguousarray(np.resize(long_ids, n))  # as the MLX worker's ids_of
+    sd = M.load_weights()
+    gen = M.build_generate(sd, a.variant)
+    state = perfdb.machine_state()
+    for c in a.case or CASES:
+        kind, arg = c.split(" ")
+        if kind == "prefill":
+            ids = ids_of(int(arg))
+            kv = M.kv_cache(len(ids), a.variant)
+            res = timeit(lambda: M.forward_logits(gen, ids, 0, kv))
+        else:
+            n = int(arg.split("=")[1])
+            ids = ids_of(n)
+            kv = M.kv_cache(n + 1, a.variant)
+            for s in range(0, n, M.PREFILL_CHUNK):
+                M.forward_logits(gen, ids[s:s + M.PREFILL_CHUNK], s, kv)
+            tok = np.array([1234], np.int64)
+            res = timeit(lambda: M.forward_logits(gen, tok, n, kv))
+        print(f"  {IMPL[a.variant]} {MODEL} {c}: {res['median_ms']:.2f} ms", flush=True)
+        if a.record:
+            perfdb.record(MODEL, "Mac GPU", c, IMPL[a.variant], res["median_ms"], state=state,
+                          notes="bench/models/bench_gemma4.py")
+        del kv
+
+
+if __name__ == "__main__":
+    main()

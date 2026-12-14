@@ -45,6 +45,13 @@ inline float lko_erfc(float z) {
 }
 inline float lko_gelu(float x) { return 0.5f * x * lko_erfc(-x * 0.70710678118654752f); }
 inline float lko_silu_mul(float g, float u) { return g / (1.0f + exp(-g)) * u; }
+// GeGLU (Gemma): gelu_tanh(g) u = g / (1 + exp(-2 z)) u, z = sqrt(2 / pi) (g + 0.044715 g^3) (no 1 + tanh cancellation)
+inline float lko_gelu_mul(float g, float u) {
+  const float z = 0.7978845608028654f * fma(0.044715f * g, g * g, g);
+  return g / (1.0f + exp(-2.0f * z)) * u;
+}
+template <bool GELU>
+inline float lko_glu(float g, float u) { return GELU ? lko_gelu_mul(g, u) : lko_silu_mul(g, u); }
 
 // ---- steel GEMM with fused epilogues ------------------------------------------------------------------------------
 
@@ -163,6 +170,16 @@ kernel void lk_f16o_swiglu_rows(const device float* gu [[buffer(0)]], device hal
   const float4 u = *(const device float4*)(gu + size_t(row) * 2 * mn.y + mn.y + c);
   *(device half4*)(out + size_t(row) * mn.y + c) =
       half4(lko_silu_mul(g.x, u.x), lko_silu_mul(g.y, u.y), lko_silu_mul(g.z, u.z), lko_silu_mul(g.w, u.w));
+}
+// lk_f16o_swiglu_rows with GeGLU (Gemma; the Q4_0 split path)
+kernel void lk_f16o_geglu_rows(const device float* gu [[buffer(0)]], device half* out [[buffer(1)]],
+                               constant uint2& mn [[buffer(2)]], uint gid [[thread_position_in_grid]]) {
+  const uint n4 = mn.y / 4, row = gid / n4, c = (gid % n4) * 4;
+  if (row >= mn.x) return;
+  const float4 g = *(const device float4*)(gu + size_t(row) * 2 * mn.y + c);
+  const float4 u = *(const device float4*)(gu + size_t(row) * 2 * mn.y + mn.y + c);
+  *(device half4*)(out + size_t(row) * mn.y + c) =
+      half4(lko_gelu_mul(g.x, u.x), lko_gelu_mul(g.y, u.y), lko_gelu_mul(g.z, u.z), lko_gelu_mul(g.w, u.w));
 }
 
 // Split-K for small grids (2026-11-11; MLX splits K when the tile count is small and K >= max(M, N): our o / down
@@ -4287,7 +4304,10 @@ inline float lk_q6h_dot16(const float4 p0, const float4 p1, const float4 p2, con
 // q int8 [N, K] (signed, the planar repack of the 34-byte blocks), one f16 scale d per 32 values (sc f16[N, K / 32]),
 // w = d * q, no bias (bi is never read). Same lanes / steps as BITS 8; a 16-value lane slice lies in one block.
 // MX (BITS 88 = mxfp8, 84 = mxfp4; lk_mx.h): one E8M0 scale per 32 values, no bias, like Q8_0
-constexpr uint lk_qgs(uint bits) { return (bits == 80 || bits == 88 || bits == 84) ? 32 : 64; }
+// Q4_0 (llama.cpp GGUF; the Gemma 4 port, docs/impl-notes/gemma4-31b-port-plan.md) = BITS 40: q = pair-order nibbles
+// u8 [N, K / 2] (BITS 4's layout), one f16 d per 32 values (sc f16[N, K / 32]), w = d (q - 8), no bias plane: the
+// kernels fold the -8 into the x sum (acc += d (sum x q - 8 sum x)) or dequantize with b = -8 d.
+constexpr uint lk_qgs(uint bits) { return (bits == 80 || bits == 88 || bits == 84 || bits == 40) ? 32 : 64; }
 
 // Q4_K / Q6_K (the GGUF Q4_K_M port, docs/impl-notes/llama3-gguf-port-plan.md "Q4_K_M (F)") = BITS 41 / 61, the planar
 // repack of models/llama3/gguf.py (planar_q4_k / planar_q6_k): q = pair-order nibbles u8 [N, K / 2] for both;
@@ -4312,7 +4332,8 @@ inline float lk_q6k_hdot16(const float4 x0, const float4 x1, const float4 x2, co
 // BITS = 4: q packed u8[N, K / 2]; the same lanes / steps (16 values = 8 bytes per lane per step).
 // VPL (BITS = 4 only): values per lane per step: 16 (8 bytes per row) or 32 (one uint4 = 16 bytes per row, half a
 // group; C11: more bytes in flight per lane, K = 4096 in one pass at NSG = 4).
-template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, uint VPL = 16, bool RS = false>
+template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, uint VPL = 16, bool RS = false,
+          bool GELU = false>
 [[kernel]] void lk_q8_gemv_ks(const device half* x [[buffer(0)]], const device uchar* q [[buffer(1)]],
                               const device half* sc [[buffer(2)]], const device half* bi [[buffer(3)]],
                               device OutT* out [[buffer(4)]], const device half* res [[buffer(5)]],
@@ -4332,7 +4353,7 @@ template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, u
   }
   _Pragma("clang loop unroll(full)")
   for (uint r = 0; r < NA; ++r) acc[r] = 0.0f;
-  static_assert(VPL == 16 || (VPL == 32 && (BITS == 4 || BITS == 41 || BITS == 84)), "32 values per lane: 4-bit / Q4_K / mxfp4 only");
+  static_assert(VPL == 16 || (VPL == 32 && (BITS == 4 || BITS == 40 || BITS == 41 || BITS == 84)), "32 values per lane: 4-bit / Q4_0 / Q4_K / mxfp4 only");
   if (VPL == 32) {
     for (uint k0 = (sg * 32 + lane) * 32; k0 < k; k0 += KS * 1024) {
       const device half4* xv = reinterpret_cast<const device half4*>(x + k0);
@@ -4345,7 +4366,7 @@ template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, u
         xp[i] = xi * kLkQ4Pre;
       }
       const float xs = dot(xsum, float4(1.0f));
-      const uint gi = k0 / 64;
+      const uint gi = k0 / lk_qgs(BITS);
       uint4 w[NA];
       _Pragma("clang loop unroll(full)")
       for (uint r = 0; r < NA; ++r) w[r] = *reinterpret_cast<const device uint4*>(q + size_t(rows[r]) * (k / 2) + k0 / 2);
@@ -4372,6 +4393,10 @@ template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, u
           continue;
         }
         const size_t si = size_t(rows[r]) * groups + gi;
+        if (BITS == 40) {  // Q4_0: the lane's 32 values = one block
+          acc[r] = fma(float(sc[si]), fma(-8.0f, xs, d), acc[r]);
+          continue;
+        }
         acc[r] = fma(float(sc[si]), d, fma(float(bi[si]), xs, acc[r]));
       }
     }
@@ -4439,6 +4464,11 @@ template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, u
         continue;
       }
       float d;
+      if (BITS == 40) {  // Q4_0: 16 values in one block of 32
+        d = lk_q4_dot16(p0, p1, p2, p3, *reinterpret_cast<const device ushort4*>(q + size_t(rows[r]) * (k / 2) + k0 / 2));
+        acc[r] = fma(float(sc[size_t(rows[r]) * groups + gi]), fma(-8.0f, xs, d), acc[r]);
+        continue;
+      }
       if (BITS == 4) {
         d = lk_q4_dot16(p0, p1, p2, p3, *reinterpret_cast<const device ushort4*>(q + size_t(rows[r]) * (k / 2) + k0 / 2));
       } else if (BITS == 80) {
@@ -4476,7 +4506,7 @@ template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, u
       if (SWIGLU) b += red[(NR + lane) * NSG + i];
     }
   }
-  float v = SWIGLU ? lko_silu_mul(a, b) : a;
+  float v = SWIGLU ? lko_glu<GELU>(a, b) : a;
   if (!SWIGLU && p.has_res) v += float(res[row0 + lane]);
   out[row0 + lane] = OutT(v);
 }
@@ -4772,7 +4802,7 @@ template <uint NSG, uint NR, bool SWIGLU, uint BITS = 8>
 // 4-bit rmsnorm-folded GEMV (C11; lk_q8_rmsi_gemv_ks's single pass with lk_q8_gemv_ks<.., 4, VPL>'s nibble dot): the
 // lanes' x reads give the sum of squares, xg = x * gamma feeds the group dots, the epilogue scales by
 // rsqrt(ss / K + eps). No normalized-row dispatch (the separate rmsnorm: 64 per 8B decode token).
-template <uint NSG, uint NR, bool SWIGLU, uint VPL>
+template <uint NSG, uint NR, bool SWIGLU, uint VPL, uint BITS = 4, bool GELU = false>
 [[kernel]] void lk_q4_rmsi_gemv_ks(const device half* x [[buffer(0)]], const device half* gam [[buffer(1)]],
                                    const device uchar* q [[buffer(2)]], const device half* sc [[buffer(3)]],
                                    const device half* bi [[buffer(4)]], device half* out [[buffer(5)]],
@@ -4780,7 +4810,7 @@ template <uint NSG, uint NR, bool SWIGLU, uint VPL>
                                    uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]]) {
   constexpr uint NA = SWIGLU ? 2 * NR : NR, NV = VPL / 4;  // NV float4 of x per lane step
   threadgroup float red[(NA + 1) * NSG];
-  const uint k = p.k, n = p.n, groups = k / 64, row0 = tg * NR;
+  const uint k = p.k, n = p.n, groups = k / lk_qgs(BITS), row0 = tg * NR;
   uint rows[NA];
   float acc[NA];
   _Pragma("clang loop unroll(full)")
@@ -4804,7 +4834,7 @@ template <uint NSG, uint NR, bool SWIGLU, uint VPL>
       xp[i] = xg * kLkQ4Pre;
     }
     const float xs = dot(xsum, float4(1.0f));
-    const uint gi = k0 / 64;
+    const uint gi = k0 / lk_qgs(BITS);
     _Pragma("clang loop unroll(full)")
     for (uint r = 0; r < NA; ++r) {
       const device uchar* qr = q + size_t(rows[r]) * (k / 2) + k0 / 2;
@@ -4817,7 +4847,7 @@ template <uint NSG, uint NR, bool SWIGLU, uint VPL>
         d = lk_q4_dot16(xp[0], xp[1], xp[2], xp[3], *reinterpret_cast<const device ushort4*>(qr));
       }
       const size_t si = size_t(rows[r]) * groups + gi;
-      acc[r] = fma(float(sc[si]), d, fma(float(bi[si]), xs, acc[r]));
+      acc[r] = BITS == 40 ? fma(float(sc[si]), fma(-8.0f, xs, d), acc[r]) : fma(float(sc[si]), d, fma(float(bi[si]), xs, acc[r]));
     }
   }
   ss = simd_sum(ss);
@@ -4838,7 +4868,7 @@ template <uint NSG, uint NR, bool SWIGLU, uint VPL>
     t += red[NA * NSG + i];
   }
   const float rs = rsqrt(t / float(k) + p.eps);
-  out[row0 + lane] = half(SWIGLU ? lko_silu_mul(a * rs, b * rs) : a * rs);
+  out[row0 + lane] = half(SWIGLU ? lko_glu<GELU>(a * rs, b * rs) : a * rs);
 }
 #define LK_Q4_RMSI_GEMV(NSG, NR, VPL, SFX)                                                                           \
   template [[host_name("lk_q4_rmsi_gemv_ks_" #NSG "x" #NR SFX)]] [[kernel]] void                                     \
@@ -4855,6 +4885,41 @@ LK_Q4_RMSI_GEMV(4, 2, 16, "")
 LK_Q4_RMSI_GEMV(2, 4, 16, "")
 LK_Q4_RMSI_GEMV(8, 2, 32, "v32")
 LK_Q4_RMSI_GEMV(4, 4, 32, "v32")
+// Q4_0 (BITS 40, the Gemma 4 port): lk_q40_gemv_ks_* [v32] (+ _geglu: GeGLU on [gate ; up]), lk_q40_rmsi_gemv_ks_*
+#define LK_Q40_GEMV(NSG, NR, VPL, SFX)                                                                               \
+  template [[host_name("lk_q40_gemv_ks_" #NSG "x" #NR SFX)]] [[kernel]] void                                         \
+  lk_q8_gemv_ks<NSG, NR, false, half, 40, VPL>(const device half*, const device uchar*, const device half*,         \
+                                               const device half*, device half*, const device half*,                \
+                                               constant LkQ8GemvParams&, uint, uint, uint);                         \
+  template [[host_name("lk_q40_gemv_ks_" #NSG "x" #NR SFX "_geglu")]] [[kernel]] void                                \
+  lk_q8_gemv_ks<NSG, NR, true, half, 40, VPL, false, true>(const device half*, const device uchar*,                 \
+                                                           const device half*, const device half*, device half*,    \
+                                                           const device half*, constant LkQ8GemvParams&, uint,      \
+                                                           uint, uint);                                             \
+  template [[host_name("lk_q40_rmsi_gemv_ks_" #NSG "x" #NR SFX)]] [[kernel]] void                                    \
+  lk_q4_rmsi_gemv_ks<NSG, NR, false, VPL, 40>(const device half*, const device half*, const device uchar*,          \
+                                              const device half*, const device half*, device half*,                 \
+                                              constant LkQ8RmsiParams&, uint, uint, uint);                          \
+  template [[host_name("lk_q40_rmsi_gemv_ks_" #NSG "x" #NR SFX "_geglu")]] [[kernel]] void                           \
+  lk_q4_rmsi_gemv_ks<NSG, NR, true, VPL, 40, true>(const device half*, const device half*, const device uchar*,     \
+                                                   const device half*, const device half*, device half*,            \
+                                                   constant LkQ8RmsiParams&, uint, uint, uint);
+LK_Q40_GEMV(4, 4, 16, "")
+LK_Q40_GEMV(4, 2, 16, "")
+LK_Q40_GEMV(2, 4, 16, "")
+LK_Q40_GEMV(8, 1, 16, "")
+LK_Q40_GEMV(4, 2, 32, "v32")
+LK_Q40_GEMV(8, 2, 32, "v32")
+LK_Q40_GEMV(4, 4, 32, "v32")
+LK_Q40_GEMV(2, 4, 32, "v32")
+LK_Q40_GEMV(4, 8, 32, "v32")
+// the tied LM head (f32 out)
+template [[host_name("lk_q40_gemv_ks_4x4v32_f32")]] [[kernel]] void lk_q8_gemv_ks<4, 4, false, float, 40, 32>(
+    const device half*, const device uchar*, const device half*, const device half*, device float*,
+    const device half*, constant LkQ8GemvParams&, uint, uint, uint);
+template [[host_name("lk_q40_gemv_ks_4x4_f32")]] [[kernel]] void lk_q8_gemv_ks<4, 4, false, float, 40, 16>(
+    const device half*, const device uchar*, const device half*, const device half*, device float*,
+    const device half*, constant LkQ8GemvParams&, uint, uint, uint);
 LK_Q8_RMSI_GEMV(8, 1)
 LK_Q8_RMSI_GEMV(4, 1)
 LK_Q8_RMSI_GEMV(4, 2)
@@ -5383,9 +5448,11 @@ struct LkQ8LoaderB {
 // The 4-bit B loader (q packed u8[N, K / 2]): LkQ8LoaderB's tiles and threads; each thread reads NR / 2 bytes (NR
 // nibbles) of one row per K tile, w = half(fma(s, q, b)) (dequant_q4's value); HD: nibble -> half exactly
 // ((v | 0x6400) - 1024 on the word's 0x000f000f lanes) + a half fma.
-template <short BN, short BK, short TGP, bool HD = false>
+// Q40 (Q4_0, BITS 40): one scale per 32 values, b = -8 s (no bias plane read; s (q - 8) rounded once either way).
+template <short BN, short BK, short TGP, bool HD = false, bool Q40 = false>
 struct LkQ4LoaderB {
   LKM_CONST short NR = BN * BK / TGP;  // values per thread per row segment
+  LKM_CONST int GS = Q40 ? 32 : 64;    // values per scale
   static_assert(NR == 8 || NR == 16 || NR == 32, "q4 B loader: 8, 16 or 32 weights per thread");
   LKM_CONST short TCOLS = BK / NR;
   LKM_CONST short TROWS = TGP / TCOLS;
@@ -5401,7 +5468,7 @@ struct LkQ4LoaderB {
 
   METAL_FUNC LkQ4LoaderB(const device uchar* q_, const device half* sc_, const device half* bi_, int row0, int k_,
                          threadgroup half* Bs, ushort sgi, ushort lane) thread
-      : kb(k_ / 2), g(k_ / 64), k0(0) {
+      : kb(k_ / 2), g(k_ / GS), k0(0) {
     const short tid = sgi * 32 + lane;
     ri = tid / TCOLS;
     cj = NR * (tid % TCOLS);
@@ -5412,7 +5479,8 @@ struct LkQ4LoaderB {
   }
 
   METAL_FUNC void load(short valid_rows) thread {
-    const int grp = (k0 + cj) / 64;
+    static_assert(!Q40 || NR <= 32, "Q4_0: a thread's values in one block");
+    const int grp = (k0 + cj) / GS;
     LKM_UNROLL
     for (short i = 0; i < NROWS; i++) {
       threadgroup half* d = dst + i * TROWS * DLD;
@@ -5422,7 +5490,8 @@ struct LkQ4LoaderB {
       const int ro = ok ? i * TROWS : -ri;
       const device uchar* src = q + long(ro) * kb;
       if (HD) {
-        const half s = ok ? sc[size_t(i * TROWS) * g + grp] : half(0), b = ok ? bi[size_t(i * TROWS) * g + grp] : half(0);
+        const half s = ok ? sc[size_t(i * TROWS) * g + grp] : half(0);
+        const half b = Q40 ? half(-8.0h) * s : ok ? bi[size_t(i * TROWS) * g + grp] : half(0);
         LKM_UNROLL
         for (short o = 0; o < NR; o += 8) {
           const uint v = *reinterpret_cast<const device uint*>(src + o / 2);
@@ -5436,7 +5505,8 @@ struct LkQ4LoaderB {
         }
         continue;
       }
-      const float s = ok ? float(sc[size_t(i * TROWS) * g + grp]) : 0.0f, b = ok ? float(bi[size_t(i * TROWS) * g + grp]) : 0.0f;
+      const float s = ok ? float(sc[size_t(i * TROWS) * g + grp]) : 0.0f;
+      const float b = Q40 ? -8.0f * s : ok ? float(bi[size_t(i * TROWS) * g + grp]) : 0.0f;
       LKM_UNROLL
       for (short o = 0; o < NR; o += 8) {
         const uint v = *reinterpret_cast<const device uint*>(src + o / 2);
@@ -5557,6 +5627,10 @@ template <short BN, short BK, short TGP, bool HD>
 struct LkQLoaderSel<80, BN, BK, TGP, HD> {
   using type = LkQ8LoaderB<BN, BK, TGP, HD, true>;
 };
+template <short BN, short BK, short TGP, bool HD>
+struct LkQLoaderSel<40, BN, BK, TGP, HD> {
+  using type = LkQ4LoaderB<BN, BK, TGP, HD, true>;
+};
 
 // Aligned specialization (function constant 40, set host-side when M % BM == 0 and N % BN == 0): no edge code at all.
 // M2-class GPUs (before Apple family 9) reserve a SIMD-group's PEAK register count for the whole kernel, so even
@@ -5584,7 +5658,8 @@ METAL_FUNC void lk_q8_kloop(const device half* A, int lda, const device uchar* q
 }
 
 // D[M, N] = epilogue(A[M, K] @ W^T) for W [N, K] in 8-bit (SWIGLU: W = [gate ; up] [2N, K], D = silu(g) * u).
-template <int BM, int BN, int BK, int WM, int WN, bool SWIGLU, bool HD = false, typename OT = half, int BITS = 8>
+template <int BM, int BN, int BK, int WM, int WN, bool SWIGLU, bool HD = false, typename OT = half, int BITS = 8,
+          bool GELU = false>
 [[kernel, max_total_threads_per_threadgroup(WM * WN * 32)]] void lk_q8_gemm(
     const device half* A [[buffer(0)]], const device uchar* q [[buffer(1)]], const device half* sc [[buffer(2)]],
     const device half* bi [[buffer(3)]], device OT* D [[buffer(4)]], const device half* R [[buffer(5)]],
@@ -5611,7 +5686,7 @@ template <int BM, int BN, int BK, int WM, int WN, bool SWIGLU, bool HD = false, 
     threadgroup_barrier(mem_flags::mem_none);
     constexpr short NE = decltype(acc0.Ctile)::kElemsPerTile;
     LKM_UNROLL
-    for (short i = 0; i < NE; i++) acc0.Ctile.elems()[i] = lko_silu_mul(acc0.Ctile.elems()[i], acc1.Ctile.elems()[i]);
+    for (short i = 0; i < NE; i++) acc0.Ctile.elems()[i] = lko_glu<GELU>(acc0.Ctile.elems()[i], acc1.Ctile.elems()[i]);
   } else {
     threadgroup_barrier(mem_flags::mem_none);
     if (p->has_res) LkoResEpi<OT>::run(acc0, R + size_t(c_row) * p->ldr + c_col, p->ldr, dims);
@@ -5685,6 +5760,29 @@ LK_Q4_GEMM(128, 32, 32, 4, 1)
                                                       const constant LkF16oGemmParams*, uint, uint, uint3);
 LK_Q4_GEMM_F32(32, 32, 32, 2, 2)
 LK_Q4_GEMM_F32(64, 64, 32, 2, 2)
+// Q4_0 (BITS 40, the Gemma 4 port): lk_q40_gemm_* (+ _geglu, _hd, _f32)
+#define LK_Q40_GEMM(BM, BN, BK, WM, WN, HD, SFX)                                                                    \
+  template [[host_name("lk_q40_gemm_" #BM "x" #BN "x" #BK "_" #WM "x" #WN SFX)]] [[kernel]] void                     \
+  lk_q8_gemm<BM, BN, BK, WM, WN, false, HD, half, 40>(const device half*, const device uchar*, const device half*,  \
+                                                      const device half*, device half*, const device half*,         \
+                                                      const constant LkF16oGemmParams*, uint, uint, uint3);         \
+  template [[host_name("lk_q40_gemm_" #BM "x" #BN "x" #BK "_" #WM "x" #WN "_geglu" SFX)]] [[kernel]] void            \
+  lk_q8_gemm<BM, BN, BK, WM, WN, true, HD, half, 40, true>(const device half*, const device uchar*,                 \
+                                                           const device half*, const device half*, device half*,    \
+                                                           const device half*, const constant LkF16oGemmParams*,    \
+                                                           uint, uint, uint3);
+#define LK_Q40_GEMM2(BM, BN, BK, WM, WN) LK_Q40_GEMM(BM, BN, BK, WM, WN, false, "") LK_Q40_GEMM(BM, BN, BK, WM, WN, true, "_hd")
+LK_Q40_GEMM2(32, 32, 32, 2, 2)
+LK_Q40_GEMM2(64, 32, 32, 2, 2)
+LK_Q40_GEMM2(64, 64, 32, 2, 2)
+LK_Q40_GEMM2(128, 64, 32, 4, 2)
+LK_Q40_GEMM2(128, 32, 32, 4, 1)
+template [[host_name("lk_q40_gemm_32x32x32_2x2_f32")]] [[kernel]] void lk_q8_gemm<32, 32, 32, 2, 2, false, false, float, 40>(
+    const device half*, const device uchar*, const device half*, const device half*, device float*, const device half*,
+    const constant LkF16oGemmParams*, uint, uint, uint3);
+template [[host_name("lk_q40_gemm_64x64x32_2x2_f32")]] [[kernel]] void lk_q8_gemm<64, 64, 32, 2, 2, false, false, float, 40>(
+    const device half*, const device uchar*, const device half*, const device half*, device float*, const device half*,
+    const constant LkF16oGemmParams*, uint, uint, uint3);
 // Q8_0 (BITS 80): lk_q80_gemm_* (same names / tiles)
 #define LK_Q80_GEMM(BM, BN, BK, WM, WN)                                                                             \
   template [[host_name("lk_q80_gemm_" #BM "x" #BN "x" #BK "_" #WM "x" #WN)]] [[kernel]] void                         \
@@ -5749,7 +5847,7 @@ template [[host_name("lk_q80_gemm_64x64x32_2x2_f32")]] [[kernel]] void lk_q8_gem
 // weight is rounded to half (half(fma(s, q, b)), the dequant_q8 value), so every M > 1 path computes x @ f16(w)^T.
 // BITS = 4 (q packed u8[N, K / 2]): each lane reads 8 bytes = the same 16 values of the row's group.
 // HD (4-bit): nibbles -> half exactly ((v | 0x6400) - 1024 on 0x000f000f lanes) + one half fma (the same f16 weight).
-template <uint NT, uint RT, bool SWIGLU, uint BITS = 8, bool HD = false>
+template <uint NT, uint RT, bool SWIGLU, uint BITS = 8, bool HD = false, bool GELU = false>
 [[kernel]] void lk_q8_gemm_fr(const device half* x [[buffer(0)]], const device uchar* q [[buffer(1)]],
                               const device half* sc [[buffer(2)]], const device half* bi [[buffer(3)]],
                               device half* out [[buffer(4)]], const device half* res [[buffer(5)]],
@@ -5761,7 +5859,7 @@ template <uint NT, uint RT, bool SWIGLU, uint BITS = 8, bool HD = false>
   const uint r0 = tg.x * (8 * NT), m0 = tg.y * (8 * RT), k = p.k, n = p.n, G = k / 64;
   constexpr bool QK = BITS == 41 || BITS == 61;  // Q4_K / Q6_K: nibbles + meta planes (per-row byte pointers below)
   constexpr bool MX = BITS == 88 || BITS == 84;  // MX: E8M0 scale bytes per 32 (sp = the row's scale bytes)
-  constexpr uint QB = BITS == 4 || QK || BITS == 84 ? 2 : 1;  // values per byte
+  constexpr uint QB = BITS == 4 || BITS == 40 || QK || BITS == 84 ? 2 : 1;  // values per byte
   // Q8_0: the lane's 16 bytes of a 64-chunk lie in block 2g + (fn / 2) / 2 of the row (scales f16[N, K / 32])
   const uint qb = (fn / 2) / 2;
   const device uchar* wp[NW];
@@ -5774,14 +5872,14 @@ template <uint NT, uint RT, bool SWIGLU, uint BITS = 8, bool HD = false>
     // QK: sp = Q4_K meta row (16 B per 256) or Q6_K high-bit row (k / 4 B); bp = Q6_K meta row (20 B per 256)
     sp[t] = MX ? reinterpret_cast<const device half*>(reinterpret_cast<const device uchar*>(sc) + size_t(row) * (k / 32))
           : QK ? reinterpret_cast<const device half*>(reinterpret_cast<const device uchar*>(sc) + size_t(row) * (BITS == 41 ? lk_q4k_meta_row(k) : k / 4))
-               : sc + size_t(row) * G * (BITS == 80 ? 2 : 1);
+               : sc + size_t(row) * G * (BITS == 80 || BITS == 40 ? 2 : 1);
     bp[t] = QK ? reinterpret_cast<const device half*>(reinterpret_cast<const device uchar*>(bi) + size_t(row) * (k / 256) * 20)
                : bi + size_t(row) * G;
     if (SWIGLU) {
       wp[NT + t] = q + size_t(n + row) * (k / QB) + 16 / QB * (fn / 2);
       sp[NT + t] = MX ? reinterpret_cast<const device half*>(reinterpret_cast<const device uchar*>(sc) + size_t(n + row) * (k / 32))
                  : QK ? reinterpret_cast<const device half*>(reinterpret_cast<const device uchar*>(sc) + size_t(n + row) * (BITS == 41 ? lk_q4k_meta_row(k) : k / 4))
-                      : sc + size_t(n + row) * G * (BITS == 80 ? 2 : 1);
+                      : sc + size_t(n + row) * G * (BITS == 80 || BITS == 40 ? 2 : 1);
       bp[NT + t] = QK ? reinterpret_cast<const device half*>(reinterpret_cast<const device uchar*>(bi) + size_t(n + row) * (k / 256) * 20)
                       : bi + size_t(n + row) * G;
     }
@@ -5859,9 +5957,17 @@ template <uint NT, uint RT, bool SWIGLU, uint BITS = 8, bool HD = false>
         w1 = half4(s_ * float4(as_type<char4>(v.y)));
         w2 = half4(s_ * float4(as_type<char4>(v.z)));
         w3 = half4(s_ * float4(as_type<char4>(v.w)));
-      } else if (BITS == 4 && HD) {
+      } else if (BITS == 40 && !HD) {  // Q4_0: the lane's 16 values lie in block 2g + qb; w = half(s (q - 8))
+        const float s_ = float(sp[t][2 * g + qb]), b_ = -8.0f * s_;
         const uint2 v = *(const device uint2*)(wp[t] + 32 * g);
-        const half4 hs = half4(sp[t][g]), hb = half4(bp[t][g]);
+        w0 = half4(fma(s_, float4(v.x & 0xfu, (v.x >> 4) & 0xfu, (v.x >> 8) & 0xfu, (v.x >> 12) & 0xfu), b_));
+        w1 = half4(fma(s_, float4((v.x >> 16) & 0xfu, (v.x >> 20) & 0xfu, (v.x >> 24) & 0xfu, v.x >> 28), b_));
+        w2 = half4(fma(s_, float4(v.y & 0xfu, (v.y >> 4) & 0xfu, (v.y >> 8) & 0xfu, (v.y >> 12) & 0xfu), b_));
+        w3 = half4(fma(s_, float4((v.y >> 16) & 0xfu, (v.y >> 20) & 0xfu, (v.y >> 24) & 0xfu, v.y >> 28), b_));
+      } else if ((BITS == 4 || BITS == 40) && HD) {
+        const uint2 v = *(const device uint2*)(wp[t] + 32 * g);
+        const half hs1 = BITS == 40 ? sp[t][2 * g + qb] : sp[t][g];
+        const half4 hs = half4(hs1), hb = half4(BITS == 40 ? half(-8.0h) * hs1 : bp[t][g]);
         half4 hw[4];
         _Pragma("clang loop unroll(full)")
         for (uint j = 0; j < 2; ++j) {
@@ -5917,7 +6023,7 @@ template <uint NT, uint RT, bool SWIGLU, uint BITS = 8, bool HD = false>
     }
     const uint row = r0 + 8 * t + lko_fr_fm(qq / 2), col = m0 + 8 * rt + lko_fr_fn(qq / 2) + qq % 2;
     if (row < n && col < p.m) {
-      float v = SWIGLU ? lko_silu_mul(a, b) : a;
+      float v = SWIGLU ? lko_glu<GELU>(a, b) : a;
       if (!SWIGLU && p.has_res) v += float(res[size_t(col) * n + row]);
       out[size_t(col) * n + row] = half(v);
     }
@@ -5996,6 +6102,27 @@ LK_Q80_GEMM_FR(4, 1)
 LK_Q80_GEMM_FR(1, 2)
 LK_Q80_GEMM_FR(2, 2)
 LK_Q80_GEMM_FR(4, 2)
+// Q4_0 (BITS 40, the Gemma 4 port): few-row lk_q40_gemm_fr_* (+ _geglu, _hd)
+#define LK_Q40_GEMM_FR(NT, RT, HD, SFX)                                                                             \
+  template [[host_name("lk_q40_gemm_fr_" #NT "x" #RT SFX)]] [[kernel]] void lk_q8_gemm_fr<NT, RT, false, 40, HD>(   \
+      const device half*, const device uchar*, const device half*, const device half*, device half*,                \
+      const device half*, constant LkF16oFrParams&, uint2, ushort, ushort);                                         \
+  template [[host_name("lk_q40_gemm_fr_" #NT "x" #RT "_geglu" SFX)]] [[kernel]] void                                \
+  lk_q8_gemm_fr<NT, RT, true, 40, HD, true>(const device half*, const device uchar*, const device half*,            \
+                                            const device half*, device half*, const device half*,                   \
+                                            constant LkF16oFrParams&, uint2, ushort, ushort);
+LK_Q40_GEMM_FR(1, 1, false, "")
+LK_Q40_GEMM_FR(2, 1, false, "")
+LK_Q40_GEMM_FR(4, 1, false, "")
+LK_Q40_GEMM_FR(1, 2, false, "")
+LK_Q40_GEMM_FR(2, 2, false, "")
+LK_Q40_GEMM_FR(4, 2, false, "")
+LK_Q40_GEMM_FR(1, 1, true, "_hd")
+LK_Q40_GEMM_FR(2, 1, true, "_hd")
+LK_Q40_GEMM_FR(4, 1, true, "_hd")
+LK_Q40_GEMM_FR(1, 2, true, "_hd")
+LK_Q40_GEMM_FR(2, 2, true, "_hd")
+LK_Q40_GEMM_FR(4, 2, true, "_hd")
 #define LK_QK_GEMM_FR(P, B, NT, RT)                                                                                 \
   template [[host_name("lk_" #P "_gemm_fr_" #NT "x" #RT)]] [[kernel]] void lk_q8_gemm_fr<NT, RT, false, B>(         \
       const device half*, const device uchar*, const device half*, const device half*, device half*,                \
@@ -6059,6 +6186,12 @@ template [[host_name("lk_q80_gemm_sk_64x64x32_2x2")]] [[kernel]] void lk_q8_gemm
     const device half*, const device uchar*, const device half*, const device half*, device float*,
     const constant LkF16oSkParams*, uint, uint, uint3);
 template [[host_name("lk_q80_gemm_sk_32x32x32_2x2")]] [[kernel]] void lk_q8_gemm_sk<32, 32, 32, 2, 2, 80>(
+    const device half*, const device uchar*, const device half*, const device half*, device float*,
+    const constant LkF16oSkParams*, uint, uint, uint3);
+template [[host_name("lk_q40_gemm_sk_64x64x32_2x2")]] [[kernel]] void lk_q8_gemm_sk<64, 64, 32, 2, 2, 40>(
+    const device half*, const device uchar*, const device half*, const device half*, device float*,
+    const constant LkF16oSkParams*, uint, uint, uint3);
+template [[host_name("lk_q40_gemm_sk_32x32x32_2x2")]] [[kernel]] void lk_q8_gemm_sk<32, 32, 32, 2, 2, 40>(
     const device half*, const device uchar*, const device half*, const device half*, device float*,
     const constant LkF16oSkParams*, uint, uint, uint3);
 // Q4_K / Q6_K steel GEMMs (BITS 41 / 61; LkQkLoaderB): lk_q4k_gemm_* / lk_q6k_gemm_* (bk 32 only)

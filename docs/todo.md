@@ -40,6 +40,49 @@ docs/worklog.md.
 4. **(user, 2026-11-14)** Qwen GPU always ahead of llama.cpp; GPU is what matters.
 5. **(user, 2026-11-19)** Llama 3 Q8_0 and Q4_K_M: "optimize the hell out of this model and beat the fastest
    reference frameworks" (steps 14-15 of how-to-port-model.txt required, both devices).
+6. **(user, 2026-12-14)** Gemma 4 31B QAT UD-Q4_K_XL on Mac GPU: "optimize the hell out of this model and beat the
+   fastest reference frameworks" (section G4).
+
+## Gemma 4 31B QAT UD-Q4_K_XL port, Mac GPU (G4) (user, 2026-12-14 22:40)
+
+Model: unsloth/gemma-4-31B-it-qat-GGUF / gemma-4-31B-it-qat-UD-Q4_K_XL.gguf (17.3 GB), Mac GPU only. Forward-pass port
+per docs/how-to-port-model.txt steps 0-16, including 14-15: "optimize the hell out of this model and beat the fastest
+reference frameworks". Plan + notes: docs/impl-notes/gemma4-31b-port-plan.md. Levels in order: L1 kernels at every
+shape -> L2 forward pass. Memory: one 17 GB model job at a time, never hold the weights twice (Mac 32 GB, GPU working
+set 26.8 GB).
+
+- [x] G4.0 todo list + dashboard (this section, perf/todo.json)
+- [x] G4.1 study the model (config, transformers modeling_gemma4.py, llama.cpp gemma4 graph, GGUF tensor list)
+      Search online first: HF gemma-4 model card + blog, transformers modeling_gemma4.py, llama.cpp src/models gemma4,
+      unsloth UD-Q4_K_XL docs (tensor quant mix), Gemma 3 tech report (sliding / global, QK norm).
+- [x] G4.2 PyTorch reference of the exact GGUF model (dequantized GGUF weights, per-layer upcast, like the Llama GGUF port)
+      Search online first: gguf-py dequant (Q4_K / Q5_K / Q6_K / Q8_0 / IQ*), llama.cpp gemma4 conversion
+      (convert_hf_to_gguf.py Gemma4 class: norm +1?, k_eq_v, layer_output_scale), docs/impl-notes/llama3-gguf-port-plan.md.
+      Done 2026-12-14: the file is ALL Q4_0 (411 matrices incl. the tied embedding) + F32 norms; models/gemma4/reference_gguf.py
+      (transformers' Gemma 4 text model on on-the-fly Q4_0 dequant, bit-equal to gguf-py); greedy 'Paris<turn|>' = llama.cpp
+      master = MLX on the converted checkpoint (bench/models/gguf_q40_to_mlx.py: same weights, affine 4-bit g32).
+- [x] G4.3 ops list + online research per op (GGUF quant GEMV / GEMM, attention D=256 window 1024, D=512 global,
+      QK / V RMSNorm, proportional partial rope, gelu-tanh GLU, softcap LM head)
+      Search online first: llama.cpp ggml-metal.metal (mul_mv_q4_K, flash_attn_ext D=512), MLX sdpa_vector, Metal FA D=512 issues.
+- [x] G4.4 shapes: prefill 16 / 128 / 512 / 2048 (2048 crosses the 1024 window), decode C=128 / 1024 (window edge) /
+      4096 / 16384 (sliding layers capped at 1024, global KV 2.7 GB); f16 activations
+- [x] G4.5 golden data (docs/correctness-testing.md): torch f16 MPS greedy + float64 CPU G-true / G-f16w at sampled
+      rows, ~/.cache/lokinfer/gemma4/ref/q4_0_31b_{short,medium,long}.npz; 0 f16-vs-f64 argmax flips, min gaps
+      0.076 / 0.038 / 0.306 (54 min, 2026-12-14 22:56-23:51)
+- [~] G4.6 reference frameworks recorded on results.html (llama.cpp Metal, MLX / mlx-lm (same GGUF dequant?), others)
+      Search online first: llama.cpp gemma4 Metal perf issues, mlx-lm gemma4 support, Ollama / LM Studio gemma4 31B Mac tok/s.
+- [x] G4.7 basic implementation + op tests (tests/kernels/test_gemma4_gpu.py, 39 pass)
+- [x] G4.8 E2E model correctness test (vs golden): opt 5 / 5 pass (--run-long, 107 s; logits rms 1.53x / 2.86x
+      torch f16's, bound 4x); basic short to run once with the full suite
+- [~] G4.9-10 fused kernels: Q4_0 = bits 40 of the 4/8-bit family (GEMV, rms-GEMV, GeGLU, few-row, steel, split-K,
+      LM head, scaled embedding; tests/kernels/test_q40_gpu.py 532 pass); "opt" graph written; done: qkv_norm_rope_kv_g4,
+      postnorm_add_g4, attention_g4_dec (ring sliding cache), 594 kernel tests pass. Next: flash prefill attention
+      D256 / D512 (research agent running), opt model test once goldens finish.
+      Search online first: llama.cpp mul_mv q4_0 + kernel_rms_norm_mul_add fusion, MLX sdpa_vector, FA vec GQA PR #30728.
+- [ ] G4.11-12 first optimization pass
+- [ ] G4.13 results.html entries + homepage shapes
+- [ ] G4.14-15 beat every reference on every case (L1 then L2)
+- [ ] G4.16 doc sweep (docs/models/gemma4.md, how-to-port-model-details.md, diaries)
 
 ## Llama 3 E2E pipeline (L)
 

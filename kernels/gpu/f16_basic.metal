@@ -440,6 +440,18 @@ kernel void lk_f16_dequant_q80(const device char* q [[buffer(0)]], const device 
   out[p.transpose ? size_t(j) * p.n + r : size_t(r) * p.k + j] = v;
 }
 
+// Q4_0 (the Gemma 4 port; the q8 host's dequant slot, biases unused): q pair-order nibbles u8[N, K / 2], one f16 d per
+// 32 values: half(d (q - 8)).
+kernel void lk_f16_dequant_q40(const device uchar* q [[buffer(0)]], const device half* scales [[buffer(1)]],
+                               const device half* biases [[buffer(2)]], device half* out [[buffer(3)]],
+                               constant LkF16DequantQ8Params& p [[buffer(4)]], uint2 gid [[thread_position_in_grid]]) {
+  const uint j = gid.x, r = gid.y;
+  if (j >= p.k || r >= p.n) return;
+  const uint v = (uint(q[size_t(r) * (p.k / 2) + j / 2]) >> (4 * (j % 2))) & 0xFu;
+  const half o = half(float(scales[size_t(r) * (p.k / 32) + j / 32]) * float(int(v) - 8));
+  out[p.transpose ? size_t(j) * p.n + r : size_t(r) * p.k + j] = o;
+}
+
 // ---- gathers ------------------------------------------------------------------------------------------------------
 
 // out[i] = table[ids[i]]. Ids are validated on the CPU before the dispatch (ctx.error); an out-of-range id still
