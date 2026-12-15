@@ -122,13 +122,19 @@ set 26.8 GB).
         Search online first: Apple GPU decode run-to-run variance (clock states, SLC), llama.cpp / MLX decode
         variance reports, residency-set behaviour under swap.
       Search online first: llama-bench -ub (prefill chunk parity), mlx-lm generate timing, forward-pass fusion ideas (diary 03:10).
-      - [~] prefill 128 wave fill (05:05): at M = 128 the o / down GEMMs (N 5376) run 168 64x64 tiles on 30 cores
+      - [x] prefill 128 wave fill (05:05; split-K REJECTED 05:17: og 5512 -> 5729 / 5782 us, mlp 10533 -> 11034 /
+        11546, q 1465 -> 1498 / 1496 at targets 336 / 672): at M = 128 the o / down GEMMs (N 5376) run 168 64x64 tiles on 30 cores
         (~7.4 TF/s, the weakest ops; q 7.7, gate|up 8.4). Screen: split-K (f16.q8_splitk 336 / 672) on og / mlp / q
         at 128 rows, ARMS in one recording (queued after the test suite). Research 05:00 (agent): dequant ~5 % of the
         GEMM's ALU (no Q4 GEMM on Apple7/8 beats the f16 one anywhere); half accumulators +2-6 % but lossy (Llama
         diary 12-01: acc16 error 7x f32 -> user's call, stays opt-in); llama.cpp mul_mm 64x32 float acc, MLX qmm 32x32.
         Search online first: split-K / stream-K for small-M GEMM on Apple GPUs (MLX steel splitk rule, llama.cpp #27441
         skinny tiles + split-K), wave quantization.
+      - [x] split GeGLU float-output GEMM: half dequant + aligned variant (f16.q40_f32_hd, 05:17-05:31): Q4_0 loader
+        costs 7-8 % vs f16 at the same shape; the split GeGLU used the float-convert, edge-checked kernel. L1 A B A B:
+        gateup / mlp 128 / 512 / 1024 all faster (1-3 points vs MLX, gateup 1024 -3 %); tests 601 + model opt 5 / 5.
+        L2 A B A B 05:32-05:43: prefill 128 -0.7 %, 512 -1.8 % -> default. Next: cool re-record of the prefill cards.
+        Search online first: llama.cpp CUDA MMQ gate+up fusion (GLU in the write-back), metal-benchmarks conversion rates.
 - [ ] G4.14-15 beat every reference on every case (L1 then L2)
 - [x] G4.16 doc sweep (docs/models/gemma4.md, how-to-port-model-details.md, diaries): 04:45 docs/models/gemma4.md
       written; details doc steps 14-15 (instruction mix, decode clock, same-session A/B), benchmarking.md (pgrep

@@ -5823,6 +5823,13 @@ template [[host_name("lk_q40_gemm_32x32x32_2x2_f32")]] [[kernel]] void lk_q8_gem
 template [[host_name("lk_q40_gemm_64x64x32_2x2_f32")]] [[kernel]] void lk_q8_gemm<64, 64, 32, 2, 2, false, false, float, 40>(
     const device half*, const device uchar*, const device half*, const device half*, device float*, const device half*,
     const constant LkF16oGemmParams*, uint, uint, uint3);
+// float output with the exact half dequant (the split GeGLU's gate|up GEMM, 2026-12-15)
+template [[host_name("lk_q40_gemm_32x32x32_2x2_f32_hd")]] [[kernel]] void lk_q8_gemm<32, 32, 32, 2, 2, false, true, float, 40>(
+    const device half*, const device uchar*, const device half*, const device half*, device float*, const device half*,
+    const constant LkF16oGemmParams*, uint, uint, uint3);
+template [[host_name("lk_q40_gemm_64x64x32_2x2_f32_hd")]] [[kernel]] void lk_q8_gemm<64, 64, 32, 2, 2, false, true, float, 40>(
+    const device half*, const device uchar*, const device half*, const device half*, device float*, const device half*,
+    const constant LkF16oGemmParams*, uint, uint, uint3);
 // Q8_0 (BITS 80): lk_q80_gemm_* (same names / tiles)
 #define LK_Q80_GEMM(BM, BN, BK, WM, WN)                                                                             \
   template [[host_name("lk_q80_gemm_" #BM "x" #BN "x" #BK "_" #WM "x" #WN)]] [[kernel]] void                         \

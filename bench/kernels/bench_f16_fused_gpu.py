@@ -193,7 +193,8 @@ def cases(iphone: bool):
     # Gemma 4 decode Q4_0 GEMVs (2026-12-15: issue-bound at the sustained decode clock)
     out.append(q40_gemv_case("gemv_q40 g4 gateup M=1 [5376x2x21504]", 5376, 21504, True))
     out.append(q40_gemv_case("gemv_q40 g4 down M=1 [21504x5376]", 21504, 5376, False))
-    out.append(q40_gemv_case("gemm_q40 g4 gateup M=128 [5376x2x21504]", 5376, 21504, True, 128))
+    for m in (128, 1024):
+        out.append(q40_gemv_case(f"gemm_q40 g4 gateup M={m} [5376x2x21504]", 5376, 21504, True, m))
     # Gemma 4 prefill: Q4_0 GEMM vs a plain f16 GEMM of the same shape (2026-12-15: the dequant loader's cost)
     for m in (128, 1024):
         out.append(q40_gemv_case(f"gemm_q40 g4 gu-plain M={m} [5376x43008]", 5376, 43008, False, m))

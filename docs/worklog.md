@@ -2617,3 +2617,9 @@ Night (phone back, autonomous):
 - Per-op TF/s at 128 rows from the L1 race: o / down (N 5376, 168 tiles on 30 cores) ~7.4, q 7.7, gate|up 8.4 ->
   split-K screen (f16.q8_splitk 336 / 672, one ARMS recording) queued after the suite. Bench cases added: Q4_0 vs f16
   GEMM at the same shape (5376 x 43008, 128 / 1024 rows).
+
+## 2026-12-15 05:15-05:44 · split-K rejected; split GeGLU half-dequant float GEMM kept (29 min)
+- Split-K screen at 128 rows (og / mlp / q, targets 336 / 672): slower everywhere -> rejected.
+- Same-shape bench: Q4_0 GEMM 7-8 % behind the f16 GEMM; the split GeGLU used the float-convert edge-checked kernel.
+  New lk_q40_gemm_*_f32_hd + aligned variants (f16.q40_f32_hd, default 1): L1 A B A B 8 / 8 faster, guard at 512 OK,
+  tests 601 + model opt 5 / 5, L2 prefill 128 -0.7 %, 512 -1.8 %.

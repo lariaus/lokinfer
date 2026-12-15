@@ -2393,6 +2393,7 @@ struct Q8Psos {
   // split-K buffer) + lk_f16o_swiglu_rows, instead of the fused kernel's two K loops per tile
   int swSplitMax = 0;
   MTL::ComputePipelineState* f32[2] = {};  // [32x32, 64x64]
+  MTL::ComputePipelineState* f32Al[2] = {};  // the aligned (function constant 40) f32 variants, Q4_0 half dequant
   // Apple10+ (B11): lk_f16t_gemm[_swiglu]_q8_nax [64x128, 64x64][swiglu] for 16 < M <= tensorMax (f16.q8_tensor_max_rows)
   MTL::ComputePipelineState* tq8[2][2] = {};
   MTL::ComputePipelineState* tq8f32[2] = {};  // [64x128, 64x64] float output (the split SwiGLU)
@@ -2616,8 +2617,13 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
     // 2026-11-17 B11: -2.0 % at prefill 128 (tune, interleaved) -> on in the direct range by default
     s->swSplitMax = mx ? 0 : std::atoi(kernelSetting(pc, "f16.q8_swiglu_split", "1024").c_str());
     if (s->swSplitMax > 0) {
-      s->f32[0] = pc.gpu->pipeline(P + "gemm_32x32x32_2x2_f32");
-      s->f32[1] = pc.gpu->pipeline(P + "gemm_64x64x32_2x2_f32");
+      // Q4_0: the exact half dequant + the aligned (no edge code) variant (f16.q40_f32_hd, 2026-12-15)
+      const std::string fh = q40 && hd && kernelSetting(pc, "f16.q40_f32_hd", "1") == "1" ? "_hd" : "";
+      s->f32[0] = pc.gpu->pipeline(P + "gemm_32x32x32_2x2_f32" + fh);
+      s->f32[1] = pc.gpu->pipeline(P + "gemm_64x64x32_2x2_f32" + fh);
+      if (!fh.empty())
+        for (int t = 0; t < 2; ++t)
+          s->f32Al[t] = pc.gpu->pipelineBools(P + (t ? "gemm_64x64x32_2x2_f32" : "gemm_32x32x32_2x2_f32") + fh, {{40, true}});
       s->swRows = pc.gpu->pipeline(q40 ? "lk_f16o_geglu_rows" : "lk_f16o_swiglu_rows");
       if (!s->skBuf) s->skBuf = sharedSkBuffer(pc);
       if (!s->f32[0] || !s->f32[1] || !s->swRows || !s->skBuf) st = Status::error("f16.q8_swiglu_split: missing pipelines / buffer");
@@ -3215,7 +3221,8 @@ void runRmsGemmQ8(ExecCtx& ctx, const KernelArgs& a) {
     if (tps)
       g.dispatchThreadgroups(tps, u32(tilesN) << swz, u32((tilesM + (1 << swz) - 1) >> swz), 1, tt == 0 ? 256 : 128, 1, 1);
     else
-      g.dispatchThreadgroups(s.f32[big ? 1 : 0], u32(p.tilesN), u32(p.tilesM), 1, 128, 1, 1);
+      g.dispatchThreadgroups(s.f32Al[big ? 1 : 0] && mc % bt == 0 && nw % bt == 0 ? s.f32Al[big ? 1 : 0] : s.f32[big ? 1 : 0],
+                             u32(p.tilesN), u32(p.tilesM), 1, 128, 1, 1);
     g.addWork(2.0 * mc * nw * k);
     }
     const uint32_t mn[2] = {u32(mc), u32(n)};

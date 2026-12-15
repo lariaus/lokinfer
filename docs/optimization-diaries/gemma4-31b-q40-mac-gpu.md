@@ -201,3 +201,33 @@ default 64x64 kept. Lesson: confirm a cross-session ratio change with a same-pro
   outputs, visible in f32 logits. Expected gain ~0.1 ms of 2.8 ms -> the head keeps the mask decode.
 - Counters, prefill GeGLU GEMM M = 128 (lk_q40_gemm_64x64x32_2x2_f32 + geglu rows): ALU utilization 88 %, F32 82 %:
   ALU-bound on MMA + dequant (the loader already uses the exact half exponent dequant).
+
+## 2026-12-15 05:15-05:17 · rejected: split-K for the 128-row Q4_0 GEMMs (wave fill of o / down)
+- Idea: at M = 128 the o / down GEMMs (N 5376) run 168 64x64 tiles on 30 cores (~7.4 TF/s, the weakest prefill ops).
+  Research: MLX qmm_splitk targets ~512 tiles (split_k = 512 / tiles, MLX issue #3584 reports it regressing at M = 96
+  / 128 on newer chips); llama.cpp #27441 (skinny tiles + split-K, open).
+- ARMS screen (one recording, ours us): og 128 default 5512 / f16.q8_splitk 336 5729 / 672 5782; mlp 128 10533 /
+  11034 / 11546; q 128 1465 / 1498 / 1496. Split-K is slower everywhere (float partials + reduce, and the split-K
+  kernel keeps the float dequant loader) -> default off kept; no new option.
+
+## 2026-12-15 05:17-05:31 · split GeGLU: half dequant + aligned float-output Q4_0 GEMM (f16.q40_f32_hd) · kept (default)
+- Measurement (bench_f16_fused_gpu.py, new cases, same process): Q4_0 vs f16 GEMM of the same shape [5376 x 43008]:
+  128 rows 7.42 vs 6.96 ms, 1024 rows 54.06 vs 49.96 ms (own f16 core = the default f16 path): the Q4_0 loader costs
+  7-8 % (the research agent's "~5 % of the ALU" estimate). The GeGLU GEMM at 1024 rows: 58.4 vs 54.0 ms plain.
+- Cause: the split GeGLU (f16.q8_swiglu_split, the default up to 1024 rows: one float-output GEMM over [gate ; up] in
+  192-row chunks + lk_f16o_geglu_rows) dispatched lk_q40_gemm_*_f32, which had the float convert dequant (quarter-rate
+  int -> float conversions, metal-benchmarks) and the edge-checked kernel, while the plain GEMMs use the exact half
+  dequant + the aligned function-constant variant. Split vs fused (q8_swiglu_split 0) re-checked: split still faster
+  (128 rows 6943 vs 7489 us). Research: llama.cpp CUDA runs gate + up as one MMQ launch with the GLU in the write-back.
+- Change: lk_q40_gemm_{32x32,64x64}x32_2x2_f32_hd + their aligned variants for the split (f16.q40_f32_hd, default 1).
+  Tests: test_q40_gpu.py 601 passed; Gemma 4 model opt 5 / 5.
+- L1 A B A B (ARMS, one recording; ratio vs MLX new / old): gateup 128 0.908, 0.908 / 0.934, 0.933; gateup 1024 0.916,
+  0.865 / 0.928, 0.894 (ours 61.1, 60.8 vs 63.0, 62.6 ms); mlp 128 0.911, 0.921 / 0.936, 0.934; mlp 1024 0.904, 0.897
+  / 0.915, 0.908. Guard: gateup 512 0.907 / 0.935, mlp 512 0.910 / 0.938, og 512 0.918 / 0.918, 16 rows (few-row
+  kernels, untouched) within noise.
+- L2 A B A B 05:32-05:43 (bench_gemma4.py, separate processes, mac_wait_cool before each block; old = --opts
+  f16.q40_f32_hd 0): prefill 128 new 916.0 / 905.7 vs old 917.3 / 917.2 ms (-0.7 %); prefill 512 new 3825.2 / 3870.3
+  vs old 3894.3 / 3939.8 ms (-1.8 %). Kept as the default.
+- Next idea (parked, research 05:37): gate / up rows interleaved (even / odd output columns, arXiv 2607.02521; cuDNN
+  interleave_gate_up) so the GLU runs in the GEMM's store with no float [M, 2N] round trip; needs the GEMV / few-row
+  GeGLU kernels on the same layout.
