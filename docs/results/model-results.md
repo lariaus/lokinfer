@@ -2,7 +2,7 @@
 
 # Model results
 
-1299 measurements · last update 2026-12-15 04:30:30
+1299 measurements · last update 2026-12-15 06:32:16
 
 lokinfer #1 in **327 / 349** configurations (all models) · Mac CPU: **46 / 47** · Mac GPU: **112 / 117** · iPhone CPU: **46 / 55** · iPhone GPU: **123 / 130**
 
@@ -62,7 +62,7 @@ Llama-3.1-8B-Instruct: [Mac GPU](#c-llama-3-1-8b-instruct-mac-gpu) · **19 / 19*
 
 ### 🟢 Gemma-4-31B-it-QAT-Q4_0 — Mac GPU · last updated 2026-12-15
 
-Overall: lokinfer 34% faster than best (llama.cpp) · 1.34× · geomean of 8 cases
+Overall: lokinfer 36% faster than best (llama.cpp) · 1.36× · geomean of 8 cases
 
 LLM forward pass, Gemma 4 31B instruct (QAT), unsloth/gemma-4-31B-it-qat-GGUF gemma-4-31B-it-qat-UD-Q4_K_XL.gguf: every matrix Q4_0 (4-bit values + one f16 scale per 32-weight block = 4.5 bits / weight; the tied embedding / LM head too), norms F32; f16 activations. 60 layers (50 sliding-window: head dim 256, 16 KV heads, window 1024; 10 global: head dim 512, 4 KV heads, K = V projection), GeGLU 21504, vocab 262144, logit soft-cap 30. prefill T = a T-token prompt at position 0 in one call, last-row logits; decode C=n = one token at context n. Baselines on the same weights: llama.cpp (master) on the file, MLX (mlx-lm) on its exact affine 4-bit group-32 conversion (bench/models/gguf_q40_to_mlx.py). Mac GPU target (docs/impl-notes/gemma4-31b-port-plan.md)
 
@@ -71,9 +71,9 @@ LLM forward pass, Gemma 4 31B instruct (QAT), unsloth/gemma-4-31B-it-qat-GGUF ge
 | case | llama.cpp | MLX | lokinfer |
 | --- | --- | --- | --- |
 | prefill 16 | 161 | 321 | 137 |
-| prefill 128 | 1040 | 1720 | 918 |
-| prefill 512 | 4510 | 6630 | 3930 |
-| prefill 2048 | 19600 | 25900 | 16500 |
+| prefill 128 | 1040 | 1720 | 906 |
+| prefill 512 | 4510 | 6630 | 3750 |
+| prefill 2048 | 19600 | 25900 | 15700 |
 | decode C=128 | 84.9 | 100 | 50.6 |
 | decode C=1024 | 86.4 | 102 | 74.5 |
 | decode C=4096 | 97.1 | 96.7 | 75.3 |
@@ -81,11 +81,11 @@ LLM forward pass, Gemma 4 31B instruct (QAT), unsloth/gemma-4-31B-it-qat-GGUF ge
 
 **prefill 16** — best lokinfer (lokinfer, 137 ms) 1.18× faster than the best baseline (llama.cpp, 161 ms)
 
-**prefill 128** — best lokinfer (lokinfer, 918 ms) 1.13× faster than the best baseline (llama.cpp, 1040 ms)
+**prefill 128** — best lokinfer (lokinfer, 906 ms) 1.15× faster than the best baseline (llama.cpp, 1040 ms)
 
-**prefill 512** — best lokinfer (lokinfer, 3931 ms) 1.15× faster than the best baseline (llama.cpp, 4513 ms)
+**prefill 512** — best lokinfer (lokinfer, 3748 ms) 1.20× faster than the best baseline (llama.cpp, 4513 ms)
 
-**prefill 2048** — best lokinfer (lokinfer, 16476 ms) 1.19× faster than the best baseline (llama.cpp, 19559 ms)
+**prefill 2048** — best lokinfer (lokinfer, 15664 ms) 1.25× faster than the best baseline (llama.cpp, 19559 ms)
 
 **decode C=128** — best lokinfer (lokinfer, 50.6 ms) 1.68× faster than the best baseline (llama.cpp, 84.9 ms)
 
