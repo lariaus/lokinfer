@@ -153,6 +153,8 @@ set 26.8 GB).
         powermetrics: decode after a long prefill = P8 requested, 653-883 MHz actual -> power / thermal limiter, lever =
         fewer instructions per token. 06:51 decode GEMV -8 zero point folded into the step offset (320 -> 317 / 553 ->
         546 instructions; L1 unchanged at full clock) committed 5fd4436.
+      - [x] decode re-records after the fused GeGLU (its untimed prefill) + GEMV fold (06:56-07:01, cool start each):
+        C=1024 74.5 -> 69.27 ms (+24.7 % vs llama.cpp 86.4), C=4096 75.3 -> 74.26 ms (+30.2 % vs MLX 96.7).
       - [ ] USER DECISION (not enabled): chunked half accumulation in the Q4_0 prefill GEMMs (prefill 2048 runs power-
         limited at 1220-1246 MHz / 43 W, powermetrics 06:53; Llama acc16: -19..-21 % energy, lossy 4.8e-4 vs 7e-5).
       - [ ] next candidates (research 06:35): 48x48 Q4_0 tile (MFA's Apple7/8 choice; needs a new loader thread map),

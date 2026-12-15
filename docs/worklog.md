@@ -2642,3 +2642,7 @@ Night (phone back, autonomous):
 - 32x64 tile (llama.cpp's mul_mm shape, 336 threadgroups) at 128 rows: slower on og / mlp / qkv -> removed.
 - powermetrics during decode C=1024: P8 requested, 653-883 MHz actual -> power / thermal limiter.
 - Decode GEMV: -8 zero point folded into the per-step offset (317 / 546 instructions), tests + model 5 / 5, 5fd4436.
+
+## 2026-12-15 06:52-07:01 · power-limit measurements; decode re-records (9 min)
+- powermetrics: prefill 2048 runs at 1220-1246 MHz / 43 W after ~1.5 s (power limiter); lossy half accumulation left
+  as a user decision. Decode C=1024 69.27 ms (+24.7 %), C=4096 74.26 ms (+30.2 %), cool re-records.
