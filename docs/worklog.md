@@ -2656,3 +2656,5 @@ Night (phone back, autonomous):
 - 08:02-08:07 (5 min) G4.14-15: 128-row tile options reviewed (exhausted), prof-lokinfer function-constant failure
   diagnosed (parked) + runtime inspector fix c3f7f0f, decode attention checked (near DRAM), model doc table updated;
   energy research agent started.
+- 08:07-08:33 (26 min) G4.14-15: energy research (none lossless), function-constant regs workaround (Q4_0 GEMMs
+  61 GPRs / 832 threads vs f16 65 / 768), full Mac test suite 15912 passed / Catch2 95 / 97, EXIT 0.
