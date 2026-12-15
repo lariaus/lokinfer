@@ -2651,3 +2651,5 @@ Night (phone back, autonomous):
 - 07:08-07:35 (27 min) G4.14-15: host overhead A B A B (keep-alive: no effect); shift-free nibble decode lk_q4_nib8:
   L1 race (alternating builds) -3 % at 16 rows, no gain in the tiled loader -> few-row kernel only; tests 1798 +
   model opt 5 / 5; L2 prefill 16 A B A B started 07:35.
+- 07:46-08:02 (16 min) G4.14-15: few-row half MMA operands raced (3 builds x 2): identical -> reverted. prefill 16
+  re-recorded 132.72 ms (+21.2 % vs llama.cpp).

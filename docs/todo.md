@@ -169,12 +169,15 @@ set 26.8 GB).
         kernel. Tests q40 + q4 1798 passed. Race NEW / OLD / NEW / OLD builds 07:15-07:22: 16 rows (few-row kernel)
         gateup 0.796 vs 0.817 / 0.839, mlp 0.807 vs 0.830 / 0.831 (-3 %); tiled loader at 128 / 1024 no gain ->
         few-row kernel only. Tests 1798 + model opt 5 / 5 (--run-slow). L2 prefill 16 A B A B 07:36-07:45: 132.77 /
-        132.69 vs 136.67 / 136.76 ms (-2.9 %) -> kept (record after the next few-row step).
+        132.69 vs 136.67 / 136.76 ms (-2.9 %) -> kept. Re-recorded 08:00 (cool): prefill 16 132.72 ms
+        (+21.2 % vs llama.cpp 160.9; was 136.7, +17.7 %).
         Search online first: philipturner/metal-benchmarks per-core-cycle table, llama.cpp dequantize_q4_0 /
         mul_mv_mma.metal high-nibble handling.
-      - [~] few-row kernel: simdgroup_half8x8 operands with a float accumulator (07:46; llama.cpp kernel_mul_mm /
+      - [x] few-row kernel: simdgroup_half8x8 operands with a float accumulator (07:46; llama.cpp kernel_mul_mm /
         mul_mv_mma use half A / B + float C): today every weight and activation is converted half -> float per MMA.
-        Half x half products are exact in float, so results should match.
+        Half x half products are exact in float, so results should match. Mode 2 (half weights + activations) tests
+        1798 passed. Race 07:50-07:58 (modes 0 / 1 / 2 x 2, 16 rows): identical to the us in every mode -> REJECTED,
+        reverted (the compiler folds the conversions).
         Search online first: llama.cpp mul_mv_mma.metal (PR #29869 / #30065), Metal spec simdgroup_multiply_accumulate
         mixed types, metal-benchmarks conversion rates.
       - [ ] USER DECISION (not enabled): chunked half accumulation in the Q4_0 prefill GEMMs (prefill 2048 runs power-

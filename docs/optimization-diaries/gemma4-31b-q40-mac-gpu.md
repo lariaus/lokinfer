@@ -340,3 +340,12 @@ default 64x64 kept. Lesson: confirm a cross-session ratio change with a same-pro
   in the few-row kernel the decode feeds the MMA directly per 8 values.
 - L2 A B A B 07:36-07:45 (bench_gemma4.py prefill 16, mac_wait_cool + rebuild before each arm): new 132.77 / 132.69
   vs old 136.67 / 136.76 ms -> -2.9 %. Model opt tests 5 / 5 (--run-slow). Kept; the temporary build macro removed.
+
+## 2026-12-15 07:46-07:58 · few-row kernel with simdgroup_half8x8 operands · rejected (identical time)
+- Idea (llama.cpp mul_mv_mma.metal: simdgroup_half8x8 weights, float activations / accumulator): our few-row kernel
+  converts every weight and activation half -> float to fill simdgroup_float8x8 operands. Builds LK_FR_MODE 0 (float
+  A / B), 1 (half weights), 2 (half weights + activations), float accumulators, exact (tests 1798 passed in mode 2).
+- Race 07:50-07:58 (ab_gpu_time, 16 rows, modes 0 / 1 / 2 / 0 / 1 / 2): gateup 968.5-968.8 us, mlp 1487.7-1489.2,
+  og 799.7-800.1, q 220.8-221.1 in every mode -> the compiler already folds the conversions into the MMA operand
+  reads (same code). Reverted; matches the Llama diary's HalfFrag result for the tiled GEMMs.
+- 08:00 re-record (cool start, --record): prefill 16 132.72 ms vs llama.cpp 160.91 -> +21.2 % (was 136.7, +17.7 %).
