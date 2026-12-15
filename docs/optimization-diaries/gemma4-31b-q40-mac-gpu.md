@@ -294,3 +294,11 @@ default 64x64 kept. Lesson: confirm a cross-session ratio change with a same-pro
   320 -> 317, _geglu 553 -> 546 instructions. L1 decode cells vs MLX (06:47, full clock, DRAM-bound): gateup 0.811,
   mlp 0.820, q 0.670, qkv 0.627, qg 0.799, qkg 0.456, oq 0.746, og 0.828 = the 04:09 values within noise (no
   regression; the saving only shows at the limited clock). Tests: q40 682, model opt 5 / 5.
+
+## 2026-12-15 06:52-06:55 · prefill 2048 is power-limited too (powermetrics)
+- Cool start (mac_wait_cool), powermetrics -i 250 during bench_gemma4.py prefill 2048 (15874.7 ms): P8 (1398 MHz)
+  requested in every sample; actual 1398 for ~1.5 s, then 1220-1246 MHz for the rest, GPU power peaks 43-44 W ->
+  the long prefill runs at ~89 % clock under the power limit: energy per FLOP sets prefill speed as well.
+- Measured energy levers so far (Llama 8B diary 2026-12-01): half A / B fragments (lkm::HalfFrag / frag16): no change
+  in time or power; half accumulation (acc16): -19..-21 % energy, -5 % time, but lossy (chunked KCH 2: error 4.8e-4 vs
+  7e-5 f32) -> a fairness / accuracy decision that stays the user's (references accumulate in f32). Not enabled.
