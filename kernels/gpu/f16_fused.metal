@@ -5504,16 +5504,19 @@ struct LkQ4LoaderB {
   int k0;
   short ri, cj;
 
+  // split: the tile's upper half (rows >= BN / 2) starts split rows further (the fused GeGLU tile: 32 gate rows + the
+  // matching 32 up rows of W = [gate ; up], split = N - BN / 2; one row per thread)
   METAL_FUNC LkQ4LoaderB(const device uchar* q_, const device half* sc_, const device half* bi_, int row0, int k_,
-                         threadgroup half* Bs, ushort sgi, ushort lane) thread
+                         threadgroup half* Bs, ushort sgi, ushort lane, int split = 0) thread
       : kb(k_ / 2), g(k_ / GS), k0(0) {
     const short tid = sgi * 32 + lane;
     ri = tid / TCOLS;
     cj = NR * (tid % TCOLS);
     dst = Bs + ri * DLD + cj;
-    q = q_ + size_t(row0 + ri) * kb + cj / 2;
-    sc = sc_ + size_t(row0 + ri) * g;
-    bi = bi_ + size_t(row0 + ri) * g;
+    const int row = row0 + ri + (ri >= BN / 2 ? split : 0);
+    q = q_ + size_t(row) * kb + cj / 2;
+    sc = sc_ + size_t(row) * g;
+    bi = bi_ + size_t(row) * g;
   }
 
   METAL_FUNC void load(short valid_rows) thread {
@@ -5798,6 +5801,59 @@ LK_Q4_GEMM(128, 32, 32, 4, 1)
                                                       const constant LkF16oGemmParams*, uint, uint, uint3);
 LK_Q4_GEMM_F32(32, 32, 32, 2, 2)
 LK_Q4_GEMM_F32(64, 64, 32, 2, 2)
+// Q4_0 GeGLU as one GEMM (2026-12-15, f16.q40_geglu_gu): a 64x64 tile over 32 gate rows + the matching 32 up rows of
+// W = [gate ; up] (the loader's upper half starts at row N). With 2 x 2 simdgroups a lane's fragment j covers columns
+// sn + 16 j, so fragment j (< 2: gate column c) and j + 2 (up column c + 32) sit in the same lane: the GLU runs in
+// registers and the tile stores 64 x 32 halves. No float [M, 2N] intermediate, one dispatch (the pairing of adjacent
+// 32-column blocks of fused GEMM + SwiGLU epilogues). N % 32 == 0, K % 32 == 0.
+template <bool GELU>
+[[kernel, max_total_threads_per_threadgroup(128)]] void lk_q40_gemm_gu(
+    const device half* A [[buffer(0)]], const device uchar* q [[buffer(1)]], const device half* sc [[buffer(2)]],
+    const device half* bi [[buffer(3)]], device half* D [[buffer(4)]], const device half* R [[buffer(5)]],
+    const constant LkF16oGemmParams* p [[buffer(6)]], uint lane [[thread_index_in_simdgroup]],
+    uint sgi [[simdgroup_index_in_threadgroup]], uint3 tid [[threadgroup_position_in_grid]]) {
+  constexpr int BM = 64, BN = 64, BK = 32, WM = 2, WN = 2;
+  using gk = lkm::Gemm<half, half, BM, BN, BK, WM, WN, false, true, float>;
+  using LB = LkQ4LoaderB<BN, BK, WM * WN * 32, true, true>;
+  static_assert(LB::NROWS == 1 && gk::mma_t::TN == 4, "q40 gu: one B row per thread, 4 column fragments per lane");
+  threadgroup half As[gk::tgp_mem_size_a];
+  threadgroup half Bs[gk::tgp_mem_size_b];
+  const int tid_y = ((tid.y) << p->swizzle_log) + ((tid.x) & ((1 << p->swizzle_log) - 1));
+  const int tid_x = (tid.x) >> p->swizzle_log;
+  if (p->tiles_n <= tid_x || p->tiles_m <= tid_y) return;
+  const int c_row = tid_y * BM, c_out = tid_x * (BN / 2);
+  const short tgp_bm = min(BM, p->M - c_row);
+  thread typename gk::mma_t acc(sgi, lane);
+  thread typename gk::loader_a_t la(A + size_t(c_row) * p->lda, p->lda, As, sgi, lane);
+  thread LB lb(q, sc, bi, c_out, p->K, Bs, sgi, lane, p->N - BN / 2);
+  for (int kk = 0; kk < p->gemm_k_iterations; kk++) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (lk_q_al) la.load_unsafe();
+    else la.load_rows(tgp_bm);
+    lb.load(short(32767));
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    acc.mma(As, Bs);
+    la.next();
+    lb.next();
+  }
+  device half* d0 = D + size_t(c_row + acc.sm) * p->ldd + c_out + acc.sn;
+  LKM_UNROLL
+  for (short i = 0; i < gk::mma_t::TM; ++i) {
+    const short r = i * gk::mma_t::TM_stride;
+    if (!lk_q_al && acc.sm + r >= tgp_bm) continue;
+    LKM_UNROLL
+    for (short j = 0; j < 2; ++j) {
+      const thread auto& gv = acc.Ctile.frag_at(i, j);
+      const thread auto& uv = acc.Ctile.frag_at(i, j + 2);
+      device half* d = d0 + r * p->ldd + j * gk::mma_t::TN_stride;
+      d[0] = half(lko_glu<GELU>(gv.x, uv.x));
+      d[1] = half(lko_glu<GELU>(gv.y, uv.y));
+    }
+  }
+}
+template [[host_name("lk_q40_gemm_gu_geglu")]] [[kernel]] void lk_q40_gemm_gu<true>(
+    const device half*, const device uchar*, const device half*, const device half*, device half*, const device half*,
+    const constant LkF16oGemmParams*, uint, uint, uint3);
 // Q4_0 (BITS 40, the Gemma 4 port): lk_q40_gemm_* (+ _geglu, _hd, _f32)
 #define LK_Q40_GEMM(BM, BN, BK, WM, WN, HD, SFX)                                                                    \
   template [[host_name("lk_q40_gemm_" #BM "x" #BN "x" #BK "_" #WM "x" #WN SFX)]] [[kernel]] void                     \

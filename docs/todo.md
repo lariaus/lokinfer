@@ -133,8 +133,17 @@ set 26.8 GB).
       - [x] split GeGLU float-output GEMM: half dequant + aligned variant (f16.q40_f32_hd, 05:17-05:31): Q4_0 loader
         costs 7-8 % vs f16 at the same shape; the split GeGLU used the float-convert, edge-checked kernel. L1 A B A B:
         gateup / mlp 128 / 512 / 1024 all faster (1-3 points vs MLX, gateup 1024 -3 %); tests 601 + model opt 5 / 5.
-        L2 A B A B 05:32-05:43: prefill 128 -0.7 %, 512 -1.8 % -> default. Next: cool re-record of the prefill cards.
+        L2 A B A B 05:32-05:43: prefill 128 -0.7 %, 512 -1.8 % -> default. Re-recorded 05:45-05:52: prefill 128 906.1,
+        512 3862.8, 2048 16479.8 ms.
         Search online first: llama.cpp CUDA MMQ gate+up fusion (GLU in the write-back), metal-benchmarks conversion rates.
+      - [x] fused GeGLU GEMM with a split B tile (05:47 design; 06:07 built: lk_q40_gemm_gu_geglu, L1 512 / 1024 rows
+        -2 / -2.5 % vs the split path, 128 tie -> default min rows 512; tests 682 + model 5 / 5; L2 A B A B 06:10-06:24:
+        prefill 512 -2.4 %, 2048 -2.6 % -> kept; re-record of 512 / 2048 next): one 64x64 tile = 32 gate rows + 32 up rows (loader
+        row base N + c for the upper half), the up simdgroups pass their accumulators through threadgroup memory, the
+        gate ones apply the GLU and store 64 x 32 halves: no float [M, 2N] round trip, no extra dispatch, no layout
+        change (decode GEMV untouched). Upper bound: GeGLU 1024 rows ~56 ms vs plain same-shape 54.0 ms (~4 %).
+        Search online first: llama.cpp CUDA MMQ gate+up fusion (GLU in the write-back, ggml-cuda mmq.cuh), arXiv
+        2607.02521 (Kernel-2 [M, 2N] blocks), CUTLASS dual-GEMM (B0 / B1 in one mainloop, epilogue combine).
 - [ ] G4.14-15 beat every reference on every case (L1 then L2)
 - [x] G4.16 doc sweep (docs/models/gemma4.md, how-to-port-model-details.md, diaries): 04:45 docs/models/gemma4.md
       written; details doc steps 14-15 (instruction mix, decode clock, same-session A/B), benchmarking.md (pgrep

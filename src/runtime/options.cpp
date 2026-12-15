@@ -402,6 +402,8 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "Q4_0 GeGLU decode GEMV shape <SG>x<R>[v32|h] (default 4x4h)"},
       {"f16.q40_half_dequant", "LOKINFER_F16_Q40_HALF_DEQUANT", "model",
        "1: Q4_0 nibbles -> half exactly + one half fma in the few-row / steel loaders (default; bit-identical weights)"},
+      {"f16.q40_geglu_gu", "LOKINFER_F16_Q40_GEGLU_GU", "model",
+       "min rows of the Q4_0 GeGLU as one GEMM over a split gate | up weight tile (no float intermediate; default 512, 0 = off)"},
       {"f16.q40_f32_hd", "LOKINFER_F16_Q40_F32_HD", "model",
        "1: the split GeGLU's float-output Q4_0 GEMM uses the half dequant + the aligned variant (default; 0 = float dequant)"},
       {"g4.dec_split_keys", "LOKINFER_G4_DEC_SPLIT_KEYS", "model",

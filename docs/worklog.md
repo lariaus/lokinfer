@@ -2623,3 +2623,9 @@ Night (phone back, autonomous):
 - Same-shape bench: Q4_0 GEMM 7-8 % behind the f16 GEMM; the split GeGLU used the float-convert edge-checked kernel.
   New lk_q40_gemm_*_f32_hd + aligned variants (f16.q40_f32_hd, default 1): L1 A B A B 8 / 8 faster, guard at 512 OK,
   tests 601 + model opt 5 / 5, L2 prefill 128 -0.7 %, 512 -1.8 %.
+
+## 2026-12-15 05:44-06:08 · prefill re-record + fused GeGLU split-B-tile GEMM (24 min)
+- Cool re-record (one card per session): prefill 128 906.1, 512 3862.8, 2048 16479.8 ms.
+- lk_q40_gemm_gu_geglu (GLU in registers, no float intermediate): tests 682 + model 5 / 5; L1 A B A B (re-run after a
+  paging-disturbed first run) 512 / 1024 rows -2 / -2.5 %, 128 tie -> f16.q40_geglu_gu min rows 512. L2 from 06:07.
+- 06:10-06:24 L2 A B A B: prefill 512 -2.4 %, 2048 -2.6 % with the fused GeGLU -> kept, committed.

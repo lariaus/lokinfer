@@ -231,3 +231,19 @@ default 64x64 kept. Lesson: confirm a cross-session ratio change with a same-pro
 - Next idea (parked, research 05:37): gate / up rows interleaved (even / odd output columns, arXiv 2607.02521; cuDNN
   interleave_gate_up) so the GLU runs in the GEMM's store with no float [M, 2N] round trip; needs the GEMV / few-row
   GeGLU kernels on the same layout.
+
+## 2026-12-15 05:53-06:07 · fused GeGLU GEMM over a split gate | up B tile (lk_q40_gemm_gu_geglu, f16.q40_geglu_gu)
+- Research: llama.cpp CUDA runs gate + up as one MMQ launch with the GLU in the write-back; fused GEMM + SwiGLU
+  epilogues pair adjacent 32-column blocks (cuDNN GEMM + SwiGLU) or interleave even / odd columns (arXiv 2607.02521).
+- Design (no weight layout change, decode GEMV untouched): a 64x64 tile whose B loader takes 32 gate rows and the
+  matching 32 up rows (upper half offset by N - 32 rows). In lkm::BlockMMA with 2 x 2 simdgroups a lane's fragment j
+  covers columns sn + 16 j, so fragments 0 / 1 (gate c) and 2 / 3 (up c + 32) are in the same lane: GLU in registers,
+  a 64 x 32 half store. Same mainloop as the plain 64x64 GEMM; no float [M, 2N] buffer, no chunks, one dispatch.
+- Tests: test_q40_gpu.py 682 passed (new variants: gu at 2 rows with / without few-row kernels, gu off); model opt 5 / 5.
+- L1 A B A B (gateup, ratio vs MLX; the first run 05:55 was disturbed by paging: +3 GB swap, +3200 pageouts, times
+  ~2x; re-run 06:02 with no pageouts): split / gu = 128 rows 0.895, 0.909 / 0.916, 0.904 (tie); 512 0.912, 0.906 /
+  0.890, 0.892; 1024 0.913, 0.903 / 0.883, 0.887 (ours 75.8, 74.8 vs 73.3, 73.1 ms). -> f16.q40_geglu_gu = MIN rows,
+  default 512 (128-row prefill keeps the split path).
+- L2 A B A B 06:10-06:24 (bench_gemma4.py, mac_wait_cool before each block; old = --opts f16.q40_geglu_gu 0):
+  prefill 512 new 3746.4 / 3741.0 vs old 3833.7 / 3834.5 ms (-2.4 %); prefill 2048 new 15943.6 / 15868.6 vs old
+  16414.1 / 16288.7 ms (-2.6 %). Kept (default min rows 512).

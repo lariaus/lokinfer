@@ -2393,7 +2393,11 @@ struct Q8Psos {
   // split-K buffer) + lk_f16o_swiglu_rows, instead of the fused kernel's two K loops per tile
   int swSplitMax = 0;
   MTL::ComputePipelineState* f32[2] = {};  // [32x32, 64x64]
-  MTL::ComputePipelineState* f32Al[2] = {};  // the aligned (function constant 40) f32 variants, Q4_0 half dequant
+  MTL::ComputePipelineState* f32Al[2] = {};
+  // f16.q40_geglu_gu = min rows (0 = off): Q4_0 GeGLU as one GEMM over a split gate | up B tile (lk_q40_gemm_gu_geglu);
+  // 2026-12-15 L1 A B A B vs the split path: 512 / 1024 rows -2 / -2.5 %, 128 rows a tie -> default 512
+  int guMinQ40 = 0;
+  MTL::ComputePipelineState* gu40[2] = {};  // [edge-checked, aligned]  // the aligned (function constant 40) f32 variants, Q4_0 half dequant
   // Apple10+ (B11): lk_f16t_gemm[_swiglu]_q8_nax [64x128, 64x64][swiglu] for 16 < M <= tensorMax (f16.q8_tensor_max_rows)
   MTL::ComputePipelineState* tq8[2][2] = {};
   MTL::ComputePipelineState* tq8f32[2] = {};  // [64x128, 64x64] float output (the split SwiGLU)
@@ -2615,6 +2619,14 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
         if (!(s->rmsi[sw] = pc.gpu->pipeline(fn)) && !mx) st = Status::error("missing " + fn);
       }
     // 2026-11-17 B11: -2.0 % at prefill 128 (tune, interleaved) -> on in the direct range by default
+    if (q40 && hd) {
+      s->guMinQ40 = std::atoi(kernelSetting(pc, "f16.q40_geglu_gu", "512").c_str());
+      if (s->guMinQ40 > 0) {
+        s->gu40[0] = pc.gpu->pipeline("lk_q40_gemm_gu_geglu");
+        s->gu40[1] = pc.gpu->pipelineBools("lk_q40_gemm_gu_geglu", {{40, true}});
+        if (!s->gu40[0]) st = Status::error("missing lk_q40_gemm_gu_geglu");
+      }
+    }
     s->swSplitMax = mx ? 0 : std::atoi(kernelSetting(pc, "f16.q8_swiglu_split", "1024").c_str());
     if (s->swSplitMax > 0) {
       // Q4_0: the exact half dequant + the aligned (no edge code) variant (f16.q40_f32_hd, 2026-12-15)
@@ -3178,6 +3190,21 @@ void runRmsGemmQ8(ExecCtx& ctx, const KernelArgs& a) {
     g.bindParams(6, &p, sizeof p);
     g.dispatchThreadgroups(guSmall ? s.tq8gusmall : s.tq8gu, u32(tilesN) << swz, u32((tilesM + (1 << swz) - 1) >> swz), 1,
                            guSmall ? 128 : 256, 1, 1);
+    g.addWork(4.0 * m * n * k);
+    return;
+  }
+  if (Swiglu && s.gu40[0] && m >= s.guMinQ40 && n % 32 == 0 && k % 32 == 0) {
+    const int tilesN = int(n) / 32, tilesM = (int(m) + 63) / 64;
+    OptGemmParams p{int(m), int(n), int(k), int(k), int(k), int(n), int(n), tilesN, tilesM, 0, int(k) / 32, 0, 0, 0u, 0, 0.f};
+    g.beginDispatch();
+    g.bind(0, static_cast<MTL::Buffer*>(ws.mtlBuffer), ws.offset);
+    g.bind(1, static_cast<MTL::Buffer*>(qb.mtlBuffer), qb.offset);
+    g.bind(2, static_cast<MTL::Buffer*>(scb.mtlBuffer), scb.offset);
+    g.bind(3, static_cast<MTL::Buffer*>(bib.mtlBuffer), bib.offset);
+    g.bind(4, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset);
+    g.bind(5, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset);
+    g.bindParams(6, &p, sizeof p);
+    g.dispatchThreadgroups(m % 64 == 0 && s.gu40[1] ? s.gu40[1] : s.gu40[0], u32(tilesN), u32(tilesM), 1, 128, 1, 1);
     g.addWork(4.0 * m * n * k);
     return;
   }
