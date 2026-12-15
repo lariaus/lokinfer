@@ -268,3 +268,29 @@ default 64x64 kept. Lesson: confirm a cross-session ratio change with a same-pro
   Not pursued: the same last-arrival design for Qwen decode (kernel-w12-gemm-gemv.md 2026-11-11, I3.7: device fence +
   atomic cost what the dispatch saved; dependent-dispatch cost ~5-7 us, I4.35), and Apple's forum reports
   atomic_thread_fence alone not ordering device writes across threadgroups on M1 (coherent(device) needed).
+
+## 2026-12-15 06:39-06:42 · rejected: 32 rows x 64 weight rows tile (llama.cpp mul_mm's shape) at 128 rows
+- Research agent 06:35 (llama.cpp mul_mm 64 weight rows x 32 tokens = 336 threadgroups for N 5376; MFA: 48x48x32 on
+  Apple7/8, ~9 threadgroups / core for 16-bit; our 168 threadgroups vs ~210 resident ~ the 78 % efficiency).
+- ARMS A B A B (ratio vs MLX, default / 32x64): og 128 0.954, 0.942 / 1.040, 1.003; mlp 0.917, 0.879 / 0.927, 0.912;
+  qkv 0.956, 0.939 / 1.012, 1.027; q (k64 tile, unaffected) tie. More threadgroups lost every time (split-K, 32x32,
+  32x64, 32x32x64): at 128 rows the limit is not the wave tail but per-tile efficiency; the 64x64 tile stays.
+  Option and instantiation removed (no dead option). Untried from the research: 48x48 tiles (MFA; needs a 96-thread
+  or 12-weight-per-thread Q4_0 loader), simdgroup async copy of the raw Q4_0 blocks (MFA: helps Apple7/8).
+- DVFS (research): M2 Max power states 444..1398 MHz (Asahi device tree), utilization controller boosts only above
+  ~90 % busy, power filters ~0.3 s, die-temperature controller (release ~80 C). Check next time decode is slow:
+  powermetrics "GPU SW requested state" vs actual frequency (requested low = utilization gaps; requested high, actual
+  low = power / thermal limiter).
+- 06:42 measured (powermetrics -i 250 during g4prof2.py decode 1024 = 1024-token prefill + 30 decode calls): while
+  the job runs the requested state is P8 (1398 MHz) 100 % of every sample, the actual frequency 1398 during the
+  prefill, then 1314-1358, 883, 653 MHz with P8 still requested -> a power / thermal LIMITER, not the utilization
+  controller. Lever for decode after long prefills = less energy per token (the HX decode's -7 % at C=1024 fits);
+  keep-warm submissions or fewer gaps would not help.
+
+## 2026-12-15 06:43-06:51 · decode GEMV: the -8 zero point folded into the exponent decode's per-step offset · kept
+- The DVFS measurement says decode after long prefills is limited by power / temperature -> fewer instructions per
+  token. Per row the HX GEMV did (dots) - hoff, then fma(-8, xs, d); hoff now holds 1024 sum(h) + 8 xs (one op per
+  row per step less; llama.cpp's q4_0 mul_mv folds sumy * -8 the same way). prof-lokinfer lines: lk_q40_gemv_ks_4x4h
+  320 -> 317, _geglu 553 -> 546 instructions. L1 decode cells vs MLX (06:47, full clock, DRAM-bound): gateup 0.811,
+  mlp 0.820, q 0.670, qkv 0.627, qg 0.799, qkg 0.456, oq 0.746, og 0.828 = the 04:09 values within noise (no
+  regression; the saving only shows at the limited clock). Tests: q40 682, model opt 5 / 5.

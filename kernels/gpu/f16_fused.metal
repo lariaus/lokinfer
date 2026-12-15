@@ -4423,7 +4423,8 @@ template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, u
     float hoff = 0.0f;
     if (BITS == 40 && HX) {
       h0 = x0 * kLkQ40Hx, h1 = x1 * kLkQ40Hx, h2 = x2 * kLkQ40Hx, h3 = x3 * kLkQ40Hx;
-      hoff = 1024.0f * dot((h0 + h1) + (h2 + h3), float4(1.0f));
+      // the exponent decode's 1024 offset and Q4_0's -8 zero point as one per-step constant (one op per row less)
+      hoff = fma(1024.0f, dot((h0 + h1) + (h2 + h3), float4(1.0f)), 8.0f * xs);
     }
     // Q6_K high bits (F11 2026-11-28): value 4i + t = (h >> (8i + 2t)) & 3 of the lane's uint h; x pre-scaled by
     // 16 * 2^-(8i + 2t) (exact powers of two) once per step, so each row needs only h & mask -> float -> fma (no shifts,
@@ -4485,7 +4486,9 @@ template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, u
       if (BITS == 40) {  // Q4_0: 16 values in one block of 32
         if (HX) {
           const uint2 w2 = *reinterpret_cast<const device uint2*>(q + size_t(rows[r]) * (k / 2) + k0 / 2);
-          d = (lk_q40_hx_dot8(h0, h1, w2.x) + lk_q40_hx_dot8(h2, h3, w2.y)) - hoff;
+          d = (lk_q40_hx_dot8(h0, h1, w2.x) + lk_q40_hx_dot8(h2, h3, w2.y)) - hoff;  // hoff holds the -8 xs
+          acc[r] = fma(float(sc[size_t(rows[r]) * groups + gi]), d, acc[r]);
+          continue;
         } else {
           d = lk_q4_dot16(p0, p1, p2, p3, *reinterpret_cast<const device ushort4*>(q + size_t(rows[r]) * (k / 2) + k0 / 2));
         }
