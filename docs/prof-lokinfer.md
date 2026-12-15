@@ -183,6 +183,15 @@ From the metal-perf study ([impl-notes/research-metal-perf.md](impl-notes/resear
    Limit: Metal 4 tensor-op (MPP `cooperative_tensor`) kernels cannot be compiled offline at all (`applegpu-nt:
    unsupported deferred-static-alloca-size function body`), so `lines` (and `metal regs`) do not cover the
    `lk_f16t_*_nax` GEMMs; their sizes come from the runtime pipelines only.
+   Function constants (2026-12-15, Metal toolchain 27.2): metal-tt refuses any kernel that declares one ("cannot
+   lower module with unresolved function constants": every steel / Q4_0 GEMM reading lk_gemm_al_fc (41) or
+   lk_q_aligned_fc (40)); a pipelines script with `specialized_functions` + `constant_values` (metal-pipelines-script(5)
+   in the toolchain's man5) then fails with "cannot find private metadata" on the package metallib. Workaround: copy
+   kernels/gpu/f16_fused.metal, replace the two constant pairs by `constant bool lk_gemm_al = true;` /
+   `constant bool lk_q_al = true;`, compile it with the build's flags (build.ninja: `metal -std=metal4.1
+   -mmacosx-version-min=27.0 -O3 -frecord-sources -gline-tables-only -I kernels/gpu -I .`, ~13 s) + `metallib`, then
+   `prof-lokinfer metal --metallib <it> regs ...` / `lines --metallib <it> ...` (options before the subcommand).
+   First use: Q4_0 64x64 GEMMs 61 GPRs (832 threads) vs lk_f16o_gemm_64x64 65 (768).
 4. **`idle-gap` [built 2026-11-18]**: a model's first-call latency after idle periods (engine `idle_gap`: the target
    warmed up, then per round and idle length, shuffled per round: one call to return to steady state, sleep, one timed
    call; Mac host wall time, iPhone on-device RUN2 time). Not metal-perf's private-memory kernel: lokinfer's

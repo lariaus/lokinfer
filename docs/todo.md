@@ -184,10 +184,12 @@ set 26.8 GB).
         double buffering lost in the f16 diary); tooling: prof-lokinfer metal regs / lines fail on function-constant
         GEMMs since a toolchain update (parked, diary); runtime inspector now specializes bool constants (c3f7f0f).
         Decode attention already ~336 GB/s in chains (not a lever). docs/models/gemma4.md results table updated.
-      - [~] 08:06 research agent: lossless energy-per-token levers under the power limiter (CPU / GPU shared budget,
+      - [x] 08:06-08:10 research agent: lossless energy-per-token levers under the power limiter (CPU / GPU shared budget,
         DRAM vs SLC energy, sustained-mode settings in llama.cpp / MLX).
         Search online first: Asahi power-management notes, powermetrics, metal-benchmarks power notes, arXiv M-series
         LLM energy measurements.
+        Result: none actionable (diary): decode after a long prefill is held by the die-temperature controller;
+        lossless levers already applied; lossy ones (half accumulation, KV quantization) stay user decisions.
       - [ ] USER DECISION (not enabled): chunked half accumulation in the Q4_0 prefill GEMMs (prefill 2048 runs power-
         limited at 1220-1246 MHz / 43 W, powermetrics 06:53; Llama acc16: -19..-21 % energy, lossy 4.8e-4 vs 7e-5).
       - [ ] next candidates (research 06:35): 48x48 Q4_0 tile (MFA's Apple7/8 choice; needs a new loader thread map),

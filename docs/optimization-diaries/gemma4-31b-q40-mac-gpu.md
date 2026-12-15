@@ -365,3 +365,21 @@ default 64x64 kept. Lesson: confirm a cross-session ratio change with a same-pro
   Parked. The runtime inspector (GpuContext pipeline report, `prof-lokinfer metal stats / info`) now specializes
   bool function constants to true instead of erroring; it reports the declared 128-thread cap, not the
   register-limited occupancy.
+
+## 2026-12-15 08:06-08:10 · research: lossless energy-per-token levers under the limiter · none actionable
+- Agent pass (Asahi drm/asahi hw/t602x.rs + hw/mod.rs power settings, Eclectic Light power-mode tests, AnandTech /
+  Notebookcheck M1 / M2 Max power, Apple forum threads 768160 / 819927, arXiv 2502.05317, metal-benchmarks):
+  the GPU firmware runs a GPU power cap, an average-power controller and a die-temperature ("fast die") controller
+  (release ~80 C). Ours: prefill 2048 holds 1220-1246 MHz at ~43 W, while decode after a 1024-token prefill drops to
+  653-883 MHz on a memory-bound load -> heat carried over from the prefill (temperature controller), not a fixed
+  power cap.
+- No evidence that CPU load lowers the GPU clock through a shared budget on Max chips (M4 Pro holds max GPU clock at
+  50-52 W combined; M1 Max package 92 W); our GPU waits already block after a 2 ms spin. Low Power mode: lower
+  throughput. High Power mode / fan curves: only a fan-curve change, no published gain, and a system setting the
+  references would share -> out of scope. llama.cpp / MLX have no sustained-performance setting.
+- Lossless levers left = fewer DRAM bytes / instructions per token, all already applied (weights read once per
+  token, exponent decode, fused norms). Lossy ones (half accumulation, KV quantization) stay user decisions.
+- 08:12 registers (prof-lokinfer metal regs on a scratch metallib with the function constants set true; recipe in
+  docs/prof-lokinfer.md): lk_q40_gemm_64x64x32_2x2_hd / _f32_hd / lk_q40_gemm_gu_geglu 61 GPRs (832 threads),
+  lk_q40_gemm_32x32x64_2x2_hd 48 (1024), lk_q4_gemm_fr_2x2_hd 66 (768); lk_f16o_gemm_64x64 65 (768). The Q4_0 GEMMs
+  are not occupancy-limited relative to the f16 one: the same-shape gap is the dequant work, as the counters said.
