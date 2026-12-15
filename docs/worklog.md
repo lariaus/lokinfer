@@ -2603,3 +2603,17 @@ Night (phone back, autonomous):
 - L2 A B A B: decode C=128 -1.7 %, C=1024 -7 % (70.4 vs 75.6 ms). Cool re-record of the 4 decode cards from 04:20.
 - 04:20-04:31 cool re-record (one card per session): decode C=128 / 1024 / 4096 / 16384 = 50.6 / 74.5 / 75.3 /
   67.2 ms. Page: best on 8 / 8 Gemma cases, +13.3 % (prefill 128) .. +67.8 % (decode C=128).
+
+## 2026-12-15 04:31-04:49 · prefill margin attempts (rejected) + doc sweep (21 min)
+- Prefill 128 profile: 98 % Q4_0 GEMMs. 128x64 tile race + same-session A B A B: no gain -> rejected. GeGLU GEMM M=128
+  counters: ALU 88 % (near this design's roof). HX in the f32 LM head: fails the f32 tolerance -> reverted.
+- Doc sweep (G4.16): docs/models/gemma4.md (new), how-to-port-model-details.md steps 14-15 (instruction mix, decode
+  clock, same-session A/B), benchmarking.md (pgrep self-match), plan status rows. Mac test suite from 04:49.
+
+## 2026-12-15 04:49-05:06 · Mac test suite (running), prefill GEMM research, split-K screen prepared (17 min)
+- Test suite: C++ Catch2 97 cases (95 passed, 2 skipped), lit 30; pytest still running at 05:04 (no failures so far).
+- Research agent (llama.cpp mul_mm, MLX qmm, MFA, metal-benchmarks): dequant ~5 % of the Q4_0 GEMM's ALU; no source
+  shows a Q4 GEMM above the f16 one on Apple7/8; half accumulators +2-6 % but lossy (the Llama diary's acc16 result).
+- Per-op TF/s at 128 rows from the L1 race: o / down (N 5376, 168 tiles on 30 cores) ~7.4, q 7.7, gate|up 8.4 ->
+  split-K screen (f16.q8_splitk 336 / 672, one ARMS recording) queued after the suite. Bench cases added: Q4_0 vs f16
+  GEMM at the same shape (5376 x 43008, 128 / 1024 rows).

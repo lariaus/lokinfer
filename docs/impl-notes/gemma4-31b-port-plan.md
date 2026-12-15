@@ -18,6 +18,9 @@ with `docs/how-to-port-model.txt`, "optimize the hell out of this model and beat
 | G4.9 Q4_0 kernel family (bits 40) | first version done 2026-12-14 23:20 (tests/kernels/test_q40_gpu.py: 532 pass); "opt" graph written |
 | G4.6 baselines | done 2026-12-14 (perf/results.json: llama.cpp + MLX, 8 cases) |
 | G4.11-12 first optimization, L1 | done 2026-12-15 03:16: full re-race 72 / 72 cells win vs MLX (diary scorecard) |
+| G4.13 results + homepage | done 2026-12-15 03:35: 8 cases on results.html / the homepage summary (all 8 under the 15-shape limit) |
+| G4.14-15 beat everyone (L1 + L2) | 2026-12-15 04:31 page: lokinfer best on 8 / 8 (+13.3 % prefill 128 .. +67.8 % decode C=128); decode GEMV exponent decode kept; 128x64 tile, dequant + f16 GEMM, HX LM head rejected; margins work continues |
+| G4.16 doc sweep | 2026-12-15 04:45-: docs/models/gemma4.md, how-to-port-model-details.md (steps 14-15), benchmarking.md, diary |
 
 ## G4.1: the model
 

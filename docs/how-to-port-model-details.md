@@ -372,6 +372,14 @@ it. Re-tune bytes in flight per lane whenever the bits per weight change, and gi
 "smaller bytes" trick against the new weight size too: a certified LM head that screens with 6-bit tables saves bytes
 over an 8-bit head but reads MORE than a 4-bit head (the dense head + argmax won by 4.5 % on the iPhone decode).
 
+Look at the instruction mix, not only the limiter (Gemma 4 31B Q4_0, 2026-12-15): the decode GEMVs read at the
+DRAM peak at full clock, but `prof-lokinfer lines` showed the nibble decode (mask -> int-to-float convert -> fma) at
+68 % of the kernel, ~3.3 instructions per weight, and the conversions run on the GPU's quarter-rate pipe. Under the
+sustained decode clock (below) such a kernel turns issue-bound. Decoding two nibbles per AND + OR into exact halves
+(`(w & 0x000F000F) | 0x64006400` = 1024 + q, a 32-bit fma reads the half for free) cut it to 2.1 per weight: 1-2.5 %
+per kernel in a hot chain, -7 % on the sustained decode C=1024. Check the precision bound of every output type: the
+1024 * sum(x) offset cancellation passed every f16-output test and failed the f32 LM head's.
+
 When the machine is shared (other apps on the GPU), whole-model timings go bimodal (the same config 15 or 25 ms) and
 cannot rank 2-5 % kernel variants: rank kernels on a microbench of the op alone (several distinct weights per call so
 nothing stays in the system cache, many alternating calls, p10), use the profile's p10 (the fast-mode floor) for
@@ -390,6 +398,14 @@ Check the model's head counts against every kernel's assumptions: a GQA kernel w
 Llama 3.2 3B's 3-head groups with G = 1, reading every K / V row 3 times (iPhone decode C=8192 47.2 vs llama.cpp
 40.8 ms; the whole group per threadgroup: 40.2). A profile showing one op far below the bandwidth of its neighbours
 (attention at 60 GB/s next to GEMVs at 110) points at such a structural mismatch, not at tuning.
+Decode measured right after a long prefill runs at a lower GPU clock (Gemma 4 31B on the M2 Max: 885-1040 MHz after a
+4096-token prefill vs 1398 MHz; per-token decode drifts 62 -> 75 ms over 20 calls), so the same decode card read
+64.8 or 78.2 ms on two "cool" runs and a hot record made a reference look faster than us. Record decode cards one per
+session after scripts/mac_wait_cool.py, alternate engines (A B A B), and read the clock (powermetrics) before blaming
+a kernel: an apparent "C=1024 slower than C=16384" defect was this drift. Re-check suspicious reference rows the same
+way (MLX's decode C=4096 67.7 ms was an outlier; cool A B A B: 95.8 / 96.7).
+Cross-session ratio changes of 2-3 % are noise: a tile variant that looked 2-4 % better on some cells against an
+earlier table was flat in a back-to-back A B A B. Confirm every small win in one session before adding a rule.
 A measurement trap: an in-process tune of several big graphs can slow every variant and invert the ranking (8B
 decode: 6 variants at ~30 ms vs 23 ms for one graph; separate processes reversed the winner): confirm decode choices
 with one process per variant.

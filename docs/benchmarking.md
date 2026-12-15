@@ -356,6 +356,10 @@ iPhone, device-resident state, profiling, correctness at that size).
 
 Rule (user, 2026-11-05): Before launching any benchmark, test sweep, deploy or agent job, estimate its total wall time (calls × runs × cases) and shrink anything over ~20-30 min. While it runs, check it actively at least every 5 minutes: progress in its log, who holds each `/tmp/lokinfer-*.lock` (`lsof -t`), stuck or zombie processes, the phone reachable, swap. Make sure nothing is blocked and unblock it at once. Never sit idle waiting for a notification: keep doing other unblocked work meanwhile. (A full-dashboard sweep once held the Mac for 4.5 h while nothing else happened.)
 
+Queueing a job behind another with `until ! pgrep -f "<pattern>"; do sleep 5; done` deadlocks when the waiting
+shell's own command line contains the pattern (2026-12-15: two queued jobs waited on each other for minutes). Wait on
+a marker line in the previous job's log, or chain the jobs in one script.
+
 ## Shared-resource locks (concurrent sessions) [built]
 
 Several sessions (agents) may build, benchmark and use the iPhone at the same time. Timing runs must not overlap

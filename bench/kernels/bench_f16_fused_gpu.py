@@ -117,11 +117,11 @@ def g4g_case(name, t, pos):
     return name, [(f16, (t, 32 * 512), 0.05), (f16, (cap, 2048), 1.0), (f16, (cap, 2048), 1.0), ("pos", pos)], fn, fn
 
 
-def q40_gemv_case(name, k, n, geglu):
-    # Gemma 4 31B decode GEMV (Q4_0: random nibbles, f16 scales per 32 values); geglu: [gate ; up] = 2n rows
+def q40_gemv_case(name, k, n, geglu, m=1):
+    # Gemma 4 31B Q4_0 GEMV (m = 1) / prefill GEMM (random nibbles, f16 scales per 32 values); geglu: [gate ; up]
     rows = 2 * n if geglu else n
     fn = F.gemm_geglu_q40_opt_f16_gpu if geglu else F.gemm_q40_opt_f16_gpu
-    return name, [(f16, (1, k), 1.0), (u8, (rows, k // 2), 1.0), (f16, (rows, k // 32), 0.01)], fn, fn
+    return name, [(f16, (m, k), 1.0), (u8, (rows, k // 2), 1.0), (f16, (rows, k // 32), 0.01)], fn, fn
 
 
 def gqa8b_case(name, t, pos):
@@ -193,6 +193,11 @@ def cases(iphone: bool):
     # Gemma 4 decode Q4_0 GEMVs (2026-12-15: issue-bound at the sustained decode clock)
     out.append(q40_gemv_case("gemv_q40 g4 gateup M=1 [5376x2x21504]", 5376, 21504, True))
     out.append(q40_gemv_case("gemv_q40 g4 down M=1 [21504x5376]", 21504, 5376, False))
+    out.append(q40_gemv_case("gemm_q40 g4 gateup M=128 [5376x2x21504]", 5376, 21504, True, 128))
+    # Gemma 4 prefill: Q4_0 GEMM vs a plain f16 GEMM of the same shape (2026-12-15: the dequant loader's cost)
+    for m in (128, 1024):
+        out.append(q40_gemv_case(f"gemm_q40 g4 gu-plain M={m} [5376x43008]", 5376, 43008, False, m))
+        out.append(gemm_case(f"gemm f16 g4 gu-plain M={m} [5376x43008]", m, 5376, 43008, "plain"))
     if not iphone:
         out.append(gqa_case("attention_gqa prefill T=2048 pos=13570", 2048, 13_570))
     for s in (3900,) + (() if iphone else (15_600,)):

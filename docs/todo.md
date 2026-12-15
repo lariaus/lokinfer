@@ -96,7 +96,7 @@ set 26.8 GB).
         flash_attn_ext tiles), Apple GPU float vs half simdgroup MMA throughput.
       Search online first: llama.cpp kernel_rms_norm_mul_add / kernel_norm vectorization (float4, ne00_4), MLX
       rms_norm "looped" vs single-pass kernels (rms_norm.metal, N_READS 4), Apple GPU latency of strided loads.
-- [~] G4.13 results.html entries + homepage shapes (L2: lokinfer opt rows, bench_gemma4.py --record, A B A B vs the fastest reference)
+- [x] G4.13 results.html entries + homepage shapes (L2: lokinfer opt rows, bench_gemma4.py --record, A B A B vs the fastest reference)
       - [x] L2 record 03:18-03:35 (perf/summary.json): lokinfer best on 8 / 8 cases. prefill 16 / 128 / 512 / 2048
         +17.7 / +13.3 / +14.8 / +18.7 % vs llama.cpp; decode C=128 / 1024 +34.7 / +9.8 % vs llama.cpp, C=4096 +23.7 %
         vs MLX (cool A B A B: ours 64.8 / 78.2, MLX 95.8 / 96.7; MLX's old 67.7 row was an outlier), C=16384 +17.0 % vs
@@ -112,11 +112,28 @@ set 26.8 GB).
         decode C=128 / 1024 / 4096 / 16384 = 50.6 / 74.5 / 75.3 / 67.2 ms = +67.8 / +15.9 / +28.3 / +66.3 %.
         Page 04:31: best on 8 / 8, weakest prefill 128 +13.3 %, prefill 512 +14.8 %, decode C=1024 +15.9 %.
         Rejected 03:55: dequant + f16 GEMM at 1024 rows (within noise). C=1024 "defect" = clock drift (62 -> 75 ms).
+      - [x] prefill margins (page: prefill 128 +13.3 %, 512 +14.8 %): prefill 128 = 98 % Q4_0 GEMMs at ~7.9 TF/s (f16
+        ceiling ~9.5); 64-row tiles dequantize each weight tile twice at M = 128. L1 race of the existing 128x64 tile
+        (f16.q8_tile_big) on q / qkv / gateup / mlp / oq / og at 128 / 512 / 1024 rows: rejected (same-session A B A B
+        flat or worse); GeGLU GEMM M=128 counters ALU 88 % (MMA + dequant, near this design's roof). HX LM head
+        rejected (f32 tolerance).
+        Search online first: quantized GEMM tile shapes on Apple GPUs (llama.cpp mul_mm 64x32, MLX qmm_t, metalSPARSE
+        P-GEMM 64x64), dequant-once-per-tile designs.
         Search online first: Apple GPU decode run-to-run variance (clock states, SLC), llama.cpp / MLX decode
         variance reports, residency-set behaviour under swap.
       Search online first: llama-bench -ub (prefill chunk parity), mlx-lm generate timing, forward-pass fusion ideas (diary 03:10).
+      - [~] prefill 128 wave fill (05:05): at M = 128 the o / down GEMMs (N 5376) run 168 64x64 tiles on 30 cores
+        (~7.4 TF/s, the weakest ops; q 7.7, gate|up 8.4). Screen: split-K (f16.q8_splitk 336 / 672) on og / mlp / q
+        at 128 rows, ARMS in one recording (queued after the test suite). Research 05:00 (agent): dequant ~5 % of the
+        GEMM's ALU (no Q4 GEMM on Apple7/8 beats the f16 one anywhere); half accumulators +2-6 % but lossy (Llama
+        diary 12-01: acc16 error 7x f32 -> user's call, stays opt-in); llama.cpp mul_mm 64x32 float acc, MLX qmm 32x32.
+        Search online first: split-K / stream-K for small-M GEMM on Apple GPUs (MLX steel splitk rule, llama.cpp #27441
+        skinny tiles + split-K), wave quantization.
 - [ ] G4.14-15 beat every reference on every case (L1 then L2)
-- [ ] G4.16 doc sweep (docs/models/gemma4.md, how-to-port-model-details.md, diaries)
+- [x] G4.16 doc sweep (docs/models/gemma4.md, how-to-port-model-details.md, diaries): 04:45 docs/models/gemma4.md
+      written; details doc steps 14-15 (instruction mix, decode clock, same-session A/B), benchmarking.md (pgrep
+      self-match), plan status rows. Mac test suite 05:15: pytest 15831 passed (3946 skipped), Catch2 95 / 97 (2 skipped),
+      EXIT 0; committed.
 
 ## Llama 3 E2E pipeline (L)
 

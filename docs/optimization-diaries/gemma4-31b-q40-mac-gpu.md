@@ -187,3 +187,17 @@ GEMM ceiling 9.5-9.7 TF/s: the prefill GEMMs are near the roof on this chip.
 - L2 A B A B 04:13-04:20 (bench_gemma4.py, separate processes, mac_wait_cool before each block; old = --opts
   f16.q40_gemv / _geglu 4x4): decode C=128 new 50.0 / 49.9 vs old 50.7 / 51.0 ms (-1.7 %); C=1024 new 70.1 / 70.7 vs
   old 75.3 / 75.9 ms (-7 %). The gain grows with the sustained-clock share of the call, as the counters said.
+
+## 2026-12-15 04:34-04:41 · rejected: 128x64 Q4_0 tile (f16.q8_tile_big) for the prefill GEMMs
+
+Prefill 128 profile: 98 % Q4_0 GEMMs (gemm 536 ms + GeGLU 460 ms of 1.02 s, ~7.9 TF/s). Idea: one 128-row tile
+dequantizes each weight tile once at M = 128. L1 race (ours / MLX, vs the 03:01 table): qkv 128 1.051 (0.955), oq 128
+1.011 (0.965), og 128 1.037 (0.951), q 512 0.952 (0.875), gateup 512 0.941 (0.913); apparent gains only on gateup /
+mlp / og at 1024 (0.89 / 0.87 / 0.88 vs 0.91 / 0.91 / 0.91). Same-session A B A B on gateup: 128 rows 7315 / 7452 us
+default vs 7368 us 128x64, 1024 rows 61158 / 62655 vs 61943 us: no effect -> the cross-session "gains" were noise;
+default 64x64 kept. Lesson: confirm a cross-session ratio change with a same-process / back-to-back A B A B.
+- 04:50 rejected: the exponent decode in the tied LM head GEMV (f32 logits). test_lm_head_last_q40 1x1000x64: 72
+  elements out of the f32 bound (worst err/tol 1.72): the 1024 * sum(x) cancellation costs ~6 bits, invisible in f16
+  outputs, visible in f32 logits. Expected gain ~0.1 ms of 2.8 ms -> the head keeps the mask decode.
+- Counters, prefill GeGLU GEMM M = 128 (lk_q40_gemm_64x64x32_2x2_f32 + geglu rows): ALU utilization 88 %, F32 82 %:
+  ALU-bound on MMA + dequant (the loader already uses the exact half exponent dequant).
