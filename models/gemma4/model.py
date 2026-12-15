@@ -186,6 +186,12 @@ def _consts(sd: dict):
 VARIANTS = ("basic", "opt")
 
 
+def runtime_options(target: str) -> dict:
+    """Tuned runtime settings for a target ("mac-gpu"): models/gemma4/runtime_options.json."""
+    import lokinfer as lk
+    return lk.runtime_options("gemma4", target)
+
+
 def build_generate(sd: dict, variant: str = "basic", options: dict | None = None):
     import lokinfer as lk
     from lokinfer.graph import current_graph
@@ -257,6 +263,10 @@ def _build_opt(sd: dict, options: dict | None):
     cfg = CFG
     F = lk.ops.f16_gpu
     c = _consts(sd)
+    options = dict(options or {})
+    # model.next_norm (default 1; 2026-12-14, L1 qg 1 loser): the post-norm kernels also write the next block's RMSNorm,
+    # the projections are plain GEMVs / GEMMs; 0 = the rms-folded GEMVs
+    nn = options.pop("model.next_norm", "1") != "0"
     T, P, R = lk.Sym("T"), lk.Sym("P"), lk.Sym("R")  # R: the sliding layers' ring rows (kv_cache_opt)
     Ws, Wg = cfg.kv_s * cfg.hd_s, cfg.kv_g * cfg.hd_g
     scalars = [float(v) for v in np.asarray(sd["scalars"])]
@@ -272,6 +282,7 @@ def _build_opt(sd: dict, options: dict | None):
         inv_s, inv_g = c("rope.inv_s"), c("rope.inv_g")
         h = F.embedding_q40_scaled_f16_gpu(lk.ops.to_gpu(ids), *qw("embed"), float(np.float32(math.sqrt(cfg.d))))
         si = gi = 0
+        y = F.rmsnorm_g4_f16_gpu(h, c("layer.0.ln1.g"), cfg.eps) if nn else None
         for i in range(cfg.layers):
             p = f"layer.{i}."
             gl = cfg.is_global(i)
@@ -284,16 +295,27 @@ def _build_opt(sd: dict, options: dict | None):
                 si += 1
             inv = inv_g if gl else inv_s
             # one rms-GEMV over [q ; k (; v)] + q / k / v norms, RoPE and the KV write in one dispatch
-            qkv = F.rmsnorm_gemm_q40_opt_f16_gpu(h, c(p + "ln1.g"), *qw(p + ("qk" if gl else "qkv")), cfg.eps)
+            if nn:
+                qkv = F.gemm_q40_opt_f16_gpu(y, *qw(p + ("qk" if gl else "qkv")))
+            else:
+                qkv = F.rmsnorm_gemm_q40_opt_f16_gpu(h, c(p + "ln1.g"), *qw(p + ("qk" if gl else "qkv")), cfg.eps)
             q = F.qkv_norm_rope_kv_g4_f16_gpu(qkv, c(p + "q_norm.g"), c(p + "k_norm.g"), inv, pos, kc, vc,
                                               q_heads=cfg.q_heads, kv_heads=kvh, eps=cfg.eps, ring=not gl)
             att = F.attention_g4_dec_f16_gpu(q, kc, vc, pos, q_heads=cfg.q_heads, kv_heads=kvh,
                                              window=0 if gl else cfg.window, ring=not gl, scale=1.0)
-            h = F.postnorm_add_g4_f16_gpu(F.gemm_q40_opt_f16_gpu(att, *qw(p + "o")), c(p + "post_attn.g"), h, cfg.eps)
-            m = F.rmsnorm_gemm_geglu_q40_opt_f16_gpu(h, c(p + "ln2.g"), *qw(p + "gateup"), cfg.eps)
-            h = F.postnorm_add_g4_f16_gpu(F.gemm_q40_opt_f16_gpu(m, *qw(p + "down")), c(p + "post_ffn.g"), h, cfg.eps,
-                                          scalars[i])
-        normed = F.rmsnorm_g4_f16_gpu(h, c("norm.g"), cfg.eps)
+            o = F.gemm_q40_opt_f16_gpu(att, *qw(p + "o"))
+            if nn:
+                h, y2 = F.postnorm_add_rms_g4_f16_gpu(o, c(p + "post_attn.g"), h, c(p + "ln2.g"), cfg.eps)
+                m = F.gemm_geglu_q40_opt_f16_gpu(y2, *qw(p + "gateup"))
+                nxt = c(f"layer.{i + 1}.ln1.g") if i + 1 < cfg.layers else c("norm.g")
+                h, y = F.postnorm_add_rms_g4_f16_gpu(F.gemm_q40_opt_f16_gpu(m, *qw(p + "down")), c(p + "post_ffn.g"), h,
+                                                     nxt, cfg.eps, scalars[i])
+            else:
+                h = F.postnorm_add_g4_f16_gpu(o, c(p + "post_attn.g"), h, cfg.eps)
+                m = F.rmsnorm_gemm_geglu_q40_opt_f16_gpu(h, c(p + "ln2.g"), *qw(p + "gateup"), cfg.eps)
+                h = F.postnorm_add_g4_f16_gpu(F.gemm_q40_opt_f16_gpu(m, *qw(p + "down")), c(p + "post_ffn.g"), h,
+                                              cfg.eps, scalars[i])
+        normed = y if nn else F.rmsnorm_g4_f16_gpu(h, c("norm.g"), cfg.eps)
         return lk.ops.to_cpu(F.softcap_f32_gpu(F.lm_head_last_q40_opt_f16_gpu(normed, *qw("embed")), cfg.softcap))
 
     return lk.compile(fn, input_types=[lk.TensorType(lk.i64, [T]), lk.TensorType(lk.i64, [1]),

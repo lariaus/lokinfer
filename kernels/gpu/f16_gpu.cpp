@@ -2377,6 +2377,11 @@ struct Q8Psos {
   MTL::ComputePipelineState* direct[2][2] = {};
   MTL::ComputePipelineState* directAl[2][2] = {};  // the same, function constant 40 (lk_q_al): M % BM == N % BN == 0
   int directMax = 1024, bigMin = 64, smallBm = 32, bk = 32;
+  // f16.q40_k64_tiles "lo,hi" (2026-12-15, Gemma 4 L1): Q4_0 GEMMs whose 64x64 grid has lo..hi threadgroups take the
+  // aligned 32x32x64 tile (q 8192 x 5376 at 128 rows: 256 tiles, 1.025 -> 0.982 vs MLX; o 5376 x 8192 = 168 tiles and
+  // qkv 16384 = 512 tiles lost with it: 0.989 -> 1.003, 0.958 -> 0.993)
+  MTL::ComputePipelineState* k64[2] = {};  // [swiglu]
+  int k64Lo = 0, k64Hi = -1;
   int bigBm = 64, bigBn = 64, bigThreads = 128;  // f16.q8_tile_big: 64x64 (2x2 simdgroups), 128x64 (4x2), 128x32 (4x1)  // B11 2026-11-17: 64x64 from 64 rows -14 % at M = 128; dequant + f16 GEMM wins at 2048
   // 2 <= M <= frMax (f16.q8_few_max_rows, default 16): lk_q8_gemm_fr_<NT>x<RT>[_swiglu] [NT 1/2/4][RT 1/2][swiglu]
   int frMax = 16;
@@ -2627,6 +2632,14 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
       s->bigBm = 128, s->bigBn = 32, s->bigThreads = 128;
     }
     if (s->bigBm == 128 && s->bk != 32) st = Status::error("f16.q8_tile_big 128xN: f16.q8_bk 32 only");
+    if (q40 && hd && s->bk == 32) {
+      const std::string v = kernelSetting(pc, "f16.q40_k64_tiles", "200,384");
+      if (v != "0" && std::sscanf(v.c_str(), "%d,%d", &s->k64Lo, &s->k64Hi) == 2)
+        for (int sw = 0; sw < 2 && st.isOk(); ++sw) {
+          const std::string fn = P + "gemm_32x32x64_2x2" + (sw ? glu : "") + "_hd";
+          if (!(s->k64[sw] = pc.gpu->pipelineBools(fn, {{40, true}}))) st = Status::error("missing aligned " + fn);
+        }
+    }
     for (int t = 0; t < 2 && st.isOk() && !mx; ++t)
       for (int sw = 0; sw < 2 && st.isOk(); ++sw) {
         const std::string big = std::to_string(s->bigBm) + "x" + std::to_string(s->bigBn) + "x" + bk +
@@ -2721,9 +2734,12 @@ bool encodeGemmQ8Sk(GpuContext& g, const Q8Psos& s, const BufRef& x, const BufRe
 // out [m, n] = x [m, k] @ W^T (+ res) or SwiGLU over W = [gate ; up] [2n, k], W in 8-bit; M > 1, K % bk == 0.
 void encodeGemmQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, const BufRef& q, const BufRef& sc,
                   const BufRef& bi, const BufRef& out, const BufRef* res, int m, int n, int k) {
-  const bool big = m >= s.bigMin && uint64_t((m + s.bigBm - 1) / s.bigBm) * uint64_t((n + s.bigBn - 1) / s.bigBn) >= kOptMinTiles64;
-  const int bn = big ? s.bigBn : 32, bm = big ? s.bigBm : s.smallBm;
-  OptGemmParams p{m, n, k, k, k, n, n, (n + bn - 1) / bn, (m + bm - 1) / bm, 0, k / s.bk, 0, 0, res ? 1u : 0u, 0, 0.f};
+  const bool big0 = m >= s.bigMin && uint64_t((m + s.bigBm - 1) / s.bigBm) * uint64_t((n + s.bigBn - 1) / s.bigBn) >= kOptMinTiles64;
+  const int64_t t64 = int64_t((m + 63) / 64) * ((n + 63) / 64);
+  const bool k64 = s.k64[swiglu ? 1 : 0] && m % 32 == 0 && n % 32 == 0 && k % 64 == 0 && t64 >= s.k64Lo && t64 <= s.k64Hi;
+  const bool big = big0 && !k64;
+  const int bn = big ? s.bigBn : 32, bm = big ? s.bigBm : k64 ? 32 : s.smallBm;
+  OptGemmParams p{m, n, k, k, k, n, n, (n + bn - 1) / bn, (m + bm - 1) / bm, 0, k / (k64 ? 64 : s.bk), 0, 0, res ? 1u : 0u, 0, 0.f};
   g.beginDispatch();
   g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
   g.bind(1, static_cast<MTL::Buffer*>(q.mtlBuffer), q.offset);
@@ -2735,6 +2751,7 @@ void encodeGemmQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, 
   g.bindParams(6, &p, sizeof p);
   MTL::ComputePipelineState* pso = s.direct[big ? 1 : 0][swiglu ? 1 : 0];
   if (m % bm == 0 && n % bn == 0 && s.directAl[big ? 1 : 0][swiglu ? 1 : 0]) pso = s.directAl[big ? 1 : 0][swiglu ? 1 : 0];
+  if (k64) pso = s.k64[swiglu ? 1 : 0];
   g.dispatchThreadgroups(pso, u32(p.tilesN), u32(p.tilesM), 1, big ? s.bigThreads : 128, 1, 1);
   g.addWork((swiglu ? 4.0 : 2.0) * m * n * k);
 }
@@ -3081,14 +3098,19 @@ void runLmHeadQ8(ExecCtx& ctx, const KernelArgs& a) {
 
 // rmsnorm_gemm[_swiglu]_q8_opt: ptrs x, g, q, s, b, out, ws (scratch f16[M, K]), wf (scratch f16[Nw, K]).
 // ints x(M, K), g(K), q(Nw, K), s(Nw, G), b(Nw, G), out(M, N), ws(M, K), wf(Nw, K); floats eps.
-template <bool Swiglu>
+// Pre (2026-12-14, Gemma 4: the post-norm kernel writes the next block's RMSNorm): x is already normalized -- no norm
+// dispatch. Buffers then: x, q, s, b, out, wf (ints x(M, K), q(N, K / 2), ...); otherwise x, g, q, s, b, out, ws, wf.
+template <bool Swiglu, bool Pre = false>
 void runRmsGemmQ8(ExecCtx& ctx, const KernelArgs& a) {
   GpuContext& g = *ctx.gpu;
   const auto& s = *static_cast<const Q8Psos*>(a.state);
-  const int64_t m = a.ints[0], k = a.ints[1], nw = a.ints[3], n = Swiglu ? nw / 2 : nw;
+  const int64_t m = a.ints[0], k = a.ints[1], nw = a.ints[Pre ? 2 : 3], n = Swiglu ? nw / 2 : nw;
   if (m == 0 || n == 0 || !q8Shapes(ctx, k, a.bufs[0], "rmsnorm_gemm_q8_opt")) return;
-  const BufRef &x = a.bufs[0], &gam = a.bufs[1], &out = a.bufs[5], &ws = a.bufs[6], &wf = a.bufs[7];
-  if (m == 1 && s.rmsi[Swiglu ? 1 : 0] && x.offset % 8 == 0 && gam.offset % 8 == 0) {
+  constexpr int o = Pre ? -1 : 0;  // buffer index shift (no gamma)
+  const BufRef &x = a.bufs[0], &gam = a.bufs[Pre ? 0 : 1], &out = a.bufs[5 + o], &ws = Pre ? a.bufs[0] : a.bufs[6],
+               &wf = a.bufs[7 + 2 * o];
+  const BufRef &qb = a.bufs[2 + o], &scb = a.bufs[3 + o], &bib = a.bufs[4 + o];
+  if (!Pre && m == 1 && s.rmsi[Swiglu ? 1 : 0] && x.offset % 8 == 0 && gam.offset % 8 == 0) {
     const struct {
       uint32_t k, n;
       float eps;
@@ -3101,21 +3123,35 @@ void runRmsGemmQ8(ExecCtx& ctx, const KernelArgs& a) {
     g.dispatchThreadgroups(s.rmsi[Swiglu ? 1 : 0], (u32(n) + ir - 1) / ir, 1, 1, isg * 32, 1, 1);
     return;
   }
-  NormParams np{u32(m), u32(k), static_cast<float>(a.floats[0])};
-  g.beginDispatch();
-  g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
-  g.bind(1, static_cast<MTL::Buffer*>(gam.mtlBuffer), gam.offset);
-  g.bind(2, static_cast<MTL::Buffer*>(ws.mtlBuffer), ws.offset);
-  g.bindParams(3, &np, sizeof np);
-  g.dispatchThreadgroups(s.rms, np.rows, 1, 1, normThreads(np.cols), 1, 1);
-  if (m == 1) return encodeGemvQ8(g, s, Swiglu, ws, a.bufs[2], a.bufs[3], a.bufs[4], out, nullptr, u32(n), u32(k));
-  if (encodeFewRowsQ8(g, s, Swiglu, ws, a.bufs[2], a.bufs[3], a.bufs[4], out, nullptr, m, n, k)) return;
-  if (!Swiglu && encodeTensorQ8(g, s, false, ws, a.bufs[2], a.bufs[3], a.bufs[4], out, nullptr, int(m), int(n), int(k)))
+  if (!Pre) {
+    // the Q4_0 port's lk_g4_rmsnorm takes a 4th field (vec) and the threads of rmsnorm_g4 (gemma4_gpu.cpp
+    // g4RowThreads: same sum order = bit-identical rows); lk_f16_rmsnorm reads the first three
+    struct {
+      NormParams np;
+      uint32_t vec;
+    } pp{{u32(m), u32(k), static_cast<float>(a.floats[0])}, 0u};
+    const NormParams& np = pp.np;
+    uint32_t nthreads = normThreads(np.cols);
+    if (s.bits == 40 && np.cols % 4 == 0 && np.cols <= 8192 && x.offset % 8 == 0 && gam.offset % 8 == 0 &&
+        ws.offset % 8 == 0) {
+      pp.vec = 1;
+      nthreads = std::min<uint32_t>(1024, std::max<uint32_t>(32, (np.cols / 4 + 31) / 32 * 32));
+    }
+    g.beginDispatch();
+    g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
+    g.bind(1, static_cast<MTL::Buffer*>(gam.mtlBuffer), gam.offset);
+    g.bind(2, static_cast<MTL::Buffer*>(ws.mtlBuffer), ws.offset);
+    g.bindParams(3, &pp, sizeof pp);
+    g.dispatchThreadgroups(s.rms, np.rows, 1, 1, nthreads, 1, 1);
+  }
+  if (m == 1) return encodeGemvQ8(g, s, Swiglu, ws, qb, scb, bib, out, nullptr, u32(n), u32(k));
+  if (encodeFewRowsQ8(g, s, Swiglu, ws, qb, scb, bib, out, nullptr, m, n, k)) return;
+  if (!Swiglu && encodeTensorQ8(g, s, false, ws, qb, scb, bib, out, nullptr, int(m), int(n), int(k)))
     return;
   // Apple10+: the gate-up paired tensor kernel (one kernel, no float [M, 2N] intermediate; f16.q8_swiglu_gu = max rows)
-  if (Swiglu && encodeGemvNaxQ4(g, s, true, ws, a.bufs[2], a.bufs[3], a.bufs[4], out, nullptr, int(m), int(n), int(k)))
+  if (Swiglu && encodeGemvNaxQ4(g, s, true, ws, qb, scb, bib, out, nullptr, int(m), int(n), int(k)))
     return;
-  if (Swiglu && encodeStagedQ4(g, s, true, ws, a.bufs[2], a.bufs[3], a.bufs[4], out, nullptr, int(m), int(n), int(k)))
+  if (Swiglu && encodeStagedQ4(g, s, true, ws, qb, scb, bib, out, nullptr, int(m), int(n), int(k)))
     return;
   const bool guSmall = Swiglu && s.tq8gusmall && m <= s.smallMax && n % 64 == 0 && k % 32 == 0;
   if (guSmall || (Swiglu && s.tq8gu && m <= s.guMax && m <= s.tensorMax && n % 64 == 0 && k % 32 == 0)) {
@@ -3124,9 +3160,9 @@ void runRmsGemmQ8(ExecCtx& ctx, const KernelArgs& a) {
     OptGemmParams p{int(m), int(n), int(k), int(k), int(k), int(n), int(n), tilesN, tilesM, swz, 0, 0u, 0u, 0u, 0u, 0.f};
     g.beginDispatch();
     g.bind(0, static_cast<MTL::Buffer*>(ws.mtlBuffer), ws.offset);
-    g.bind(1, static_cast<MTL::Buffer*>(a.bufs[2].mtlBuffer), a.bufs[2].offset);
-    g.bind(2, static_cast<MTL::Buffer*>(a.bufs[3].mtlBuffer), a.bufs[3].offset);
-    g.bind(3, static_cast<MTL::Buffer*>(a.bufs[4].mtlBuffer), a.bufs[4].offset);
+    g.bind(1, static_cast<MTL::Buffer*>(qb.mtlBuffer), qb.offset);
+    g.bind(2, static_cast<MTL::Buffer*>(scb.mtlBuffer), scb.offset);
+    g.bind(3, static_cast<MTL::Buffer*>(bib.mtlBuffer), bib.offset);
     g.bind(4, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset);
     g.bind(5, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset);
     g.bindParams(6, &p, sizeof p);
@@ -3149,9 +3185,9 @@ void runRmsGemmQ8(ExecCtx& ctx, const KernelArgs& a) {
       OptGemmParams ps{int(mc), int(nw), int(k), int(k), int(k), int(nw), int(nw), tN, tM, sz, 0, 0u, 0u, 0u, 0u, 0.f};
       g.beginDispatch();
       g.bind(0, static_cast<MTL::Buffer*>(ws.mtlBuffer), ws.offset + uint64_t(r0) * k * 2);
-      g.bind(1, static_cast<MTL::Buffer*>(a.bufs[2].mtlBuffer), a.bufs[2].offset);
-      g.bind(2, static_cast<MTL::Buffer*>(a.bufs[3].mtlBuffer), a.bufs[3].offset);
-      g.bind(3, static_cast<MTL::Buffer*>(a.bufs[4].mtlBuffer), a.bufs[4].offset);
+      g.bind(1, static_cast<MTL::Buffer*>(qb.mtlBuffer), qb.offset);
+      g.bind(2, static_cast<MTL::Buffer*>(scb.mtlBuffer), scb.offset);
+      g.bind(3, static_cast<MTL::Buffer*>(bib.mtlBuffer), bib.offset);
       g.bind(4, s.skBuf, 0);
       g.bind(5, s.skBuf, 0);
       g.bindParams(6, &ps, sizeof ps);
@@ -3166,9 +3202,9 @@ void runRmsGemmQ8(ExecCtx& ctx, const KernelArgs& a) {
                     0u, 0, 0.f};
     g.beginDispatch();
     g.bind(0, static_cast<MTL::Buffer*>(ws.mtlBuffer), ws.offset + uint64_t(r0) * k * 2);
-    g.bind(1, static_cast<MTL::Buffer*>(a.bufs[2].mtlBuffer), a.bufs[2].offset);
-    g.bind(2, static_cast<MTL::Buffer*>(a.bufs[3].mtlBuffer), a.bufs[3].offset);
-    g.bind(3, static_cast<MTL::Buffer*>(a.bufs[4].mtlBuffer), a.bufs[4].offset);
+    g.bind(1, static_cast<MTL::Buffer*>(qb.mtlBuffer), qb.offset);
+    g.bind(2, static_cast<MTL::Buffer*>(scb.mtlBuffer), scb.offset);
+    g.bind(3, static_cast<MTL::Buffer*>(bib.mtlBuffer), bib.offset);
     g.bind(4, s.skBuf, 0);
     g.bind(5, s.skBuf, 0);
     g.bindParams(6, &p, sizeof p);
@@ -3188,11 +3224,11 @@ void runRmsGemmQ8(ExecCtx& ctx, const KernelArgs& a) {
     g.setNextBarrier(true);  // the next chunk's GEMM overwrites the buffer the rows kernel reads
   }
   if (!Swiglu && m <= s.directMax && k % s.bk == 0 &&
-      encodeGemmQ8Sk(g, s, ws, a.bufs[2], a.bufs[3], a.bufs[4], out, nullptr, int(m), int(n), int(k)))
+      encodeGemmQ8Sk(g, s, ws, qb, scb, bib, out, nullptr, int(m), int(n), int(k)))
     return;
   if (m <= s.directMax && k % s.bk == 0)
-    return encodeGemmQ8(g, s, Swiglu, ws, a.bufs[2], a.bufs[3], a.bufs[4], out, nullptr, int(m), int(n), int(k));
-  encodeDequantQ8(g, s, a.bufs[2], a.bufs[3], a.bufs[4], wf, u32(nw), u32(k));
+    return encodeGemmQ8(g, s, Swiglu, ws, qb, scb, bib, out, nullptr, int(m), int(n), int(k));
+  encodeDequantQ8(g, s, qb, scb, bib, wf, u32(nw), u32(k));
   g.setNextBarrier(true);
   if (Swiglu) return encodeSteelSwiglu(g, s.gemm, ws, wf, out, int(m), int(n), int(k), true);
   encodeSteel(g, s.gemm, ws, 0, wf, true, Epi{}, out, 0, int(m), int(n), int(k));
@@ -5559,6 +5595,7 @@ void registerGpuF16Kernels() {
   registerKernel({"gemm_add_q40_opt_f16_gpu", Device::Gpu, prepareQ40, runGemmAddQ8, destroyQ8});
   registerKernel({"rmsnorm_gemm_q40_opt_f16_gpu", Device::Gpu, prepareQ40, runRmsGemmQ8<false>, destroyQ8});
   registerKernel({"rmsnorm_gemm_geglu_q40_opt_f16_gpu", Device::Gpu, prepareQ40, runRmsGemmQ8<true>, destroyQ8});
+  registerKernel({"gemm_geglu_q40_opt_f16_gpu", Device::Gpu, prepareQ40, runRmsGemmQ8<true, true>, destroyQ8});
   registerKernel({"lm_head_last_q40_opt_f16_gpu", Device::Gpu, preparePso<kLmHeadQ40>, runLmHeadQ4, destroyPso});
   registerKernel({"rmsnorm_gemm_q80_opt_f16_gpu", Device::Gpu, prepareQ80, runRmsGemmQ8<false>, destroyQ8});
   registerKernel({"rmsnorm_gemm_swiglu_q80_opt_f16_gpu", Device::Gpu, prepareQ80, runRmsGemmQ8<true>, destroyQ8});

@@ -1,6 +1,6 @@
 {
- "measurements": 1275,
- "last_update": "2026-12-14T04:21:09",
+ "measurements": 1291,
+ "last_update": "2026-12-15T00:51:04",
  "total": {
   "won": 319,
   "total": 341
@@ -159,6 +159,12 @@
    "model": "Llama-3.2-1B-Instruct f16 MegaKernel",
    "won": 9,
    "total": 9
+  },
+  {
+   "section": "models",
+   "model": "Gemma-4-31B-it-QAT-Q4_0",
+   "won": 0,
+   "total": 0
   }
  ],
  "card_updated": {
@@ -208,7 +214,8 @@
   "Llama-3.2-3B-Instruct-MXFP8|iPhone GPU": "2026-12-07T08:36:56",
   "Llama-3.2-3B-Instruct-MXFP4|iPhone GPU": "2026-12-07T09:16:40",
   "Llama-3.1-8B-Instruct-8bit|Mac GPU": "2026-12-06T16:26:32",
-  "Llama-3.2-1B-Instruct f16 MegaKernel|iPhone GPU": "2026-12-14T04:21:09"
+  "Llama-3.2-1B-Instruct f16 MegaKernel|iPhone GPU": "2026-12-14T04:21:09",
+  "Gemma-4-31B-it-QAT-Q4_0|Mac GPU": "2026-12-15T00:51:04"
  },
  "configs": {
   "Kokoro-82M": [
@@ -4246,6 +4253,96 @@
     "reference_impl": "per-op-graph",
     "speedup_pct": 0.1,
     "status": "best"
+   }
+  ],
+  "Gemma-4-31B-it-QAT-Q4_0": [
+   {
+    "device": "Mac GPU",
+    "case": "prefill 16",
+    "unit": "ms",
+    "lokinfer": null,
+    "lokinfer_impl": null,
+    "reference": 160.914,
+    "reference_impl": "llama.cpp",
+    "speedup_pct": null,
+    "status": "missing"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "prefill 128",
+    "unit": "ms",
+    "lokinfer": null,
+    "lokinfer_impl": null,
+    "reference": 1039.9913,
+    "reference_impl": "llama.cpp",
+    "speedup_pct": null,
+    "status": "missing"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "prefill 512",
+    "unit": "ms",
+    "lokinfer": null,
+    "lokinfer_impl": null,
+    "reference": 4512.8647,
+    "reference_impl": "llama.cpp",
+    "speedup_pct": null,
+    "status": "missing"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "prefill 2048",
+    "unit": "ms",
+    "lokinfer": null,
+    "lokinfer_impl": null,
+    "reference": 19558.7459,
+    "reference_impl": "llama.cpp",
+    "speedup_pct": null,
+    "status": "missing"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "decode C=128",
+    "unit": "ms",
+    "lokinfer": null,
+    "lokinfer_impl": null,
+    "reference": 84.9247,
+    "reference_impl": "llama.cpp",
+    "speedup_pct": null,
+    "status": "missing"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "decode C=1024",
+    "unit": "ms",
+    "lokinfer": null,
+    "lokinfer_impl": null,
+    "reference": 86.3793,
+    "reference_impl": "llama.cpp",
+    "speedup_pct": null,
+    "status": "missing"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "decode C=4096",
+    "unit": "ms",
+    "lokinfer": null,
+    "lokinfer_impl": null,
+    "reference": 67.7076,
+    "reference_impl": "MLX",
+    "speedup_pct": null,
+    "status": "missing"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "decode C=16384",
+    "unit": "ms",
+    "lokinfer": null,
+    "lokinfer_impl": null,
+    "reference": 111.7968,
+    "reference_impl": "MLX",
+    "speedup_pct": null,
+    "status": "missing"
    }
   ]
  }

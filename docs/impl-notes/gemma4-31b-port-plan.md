@@ -16,6 +16,8 @@ with `docs/how-to-port-model.txt`, "optimize the hell out of this model and beat
 | G4.5 goldens | running (torch f16 short 684 s, medium 1503 s; then the float64 passes) |
 | G4.7 basic kernels + op tests | done (tests/kernels/test_gemma4_gpu.py: 39 pass) |
 | G4.9 Q4_0 kernel family (bits 40) | first version done 2026-12-14 23:20 (tests/kernels/test_q40_gpu.py: 532 pass); "opt" graph written |
+| G4.6 baselines | done 2026-12-14 (perf/results.json: llama.cpp + MLX, 8 cases) |
+| G4.11-12 first optimization, L1 | done 2026-12-15 03:16: full re-race 72 / 72 cells win vs MLX (diary scorecard) |
 
 ## G4.1: the model
 
@@ -128,8 +130,32 @@ llama.cpp kernels via bench/llama_compare/{gemv,mm}_vs_llama.swift (cold weights
 | oq, og (o-proj + next rms-gemm) | 1, 16, 128, 512, 2048 |
 | gateup (rms + gate/up + GeGLU), mlp (+ down) | 1, 16, 128, 512, 2048 |
 | head (final norm + tied head + softcap, last row) | 1, 16, 128, 512, 2048 |
-| g4as (sliding attention) | decode 1@128, 1@1024, 1@4096, 1@16384; prefill 16@0, 128@0, 512@0, 2048@0 |
-| g4ag (global attention) | decode 1@128, 1@1024, 1@4096, 1@16384; prefill 16@0, 128@0, 512@0, 2048@0 |
+| g4as (sliding attention) | decode 1@128, 1@1024, 1@4096, 1@16384; prefill 16@0, 128@0, 512@0, 1024@0, 1024@1024 (PREFILL_CHUNK 1024: a 2048-token prompt runs as two 1024-row chunks) |
+| g4ag (global attention) | decode 1@128, 1@1024, 1@4096, 1@16384; prefill 16@0, 128@0, 512@0, 1024@0, 1024@1024 |
+
+### First optimization pass (G4.11-12, 2026-12-15 00:00-)
+
+- L1 decode vs MLX (ab_gpu_time rows 1): q 0.747, qkv 0.887, qg 1.046, qkg 0.999, oq 0.785, og 0.877, gateup 0.895,
+  mlp 0.882, head 0.537. vs llama.cpp's Q4_0 GEMV (bench/llama_compare/gemv_q40_vs_llama.swift): ours 0.865-0.950 on
+  all 9 decode shapes (273-389 GB/s vs 236-370).
+- qg loser: the rms-folded GEMV (lk_q4_rmsi_gemv, BITS 40) re-reads x and gamma in every 4-row threadgroup (as many
+  bytes as the rows' weights). Fix: postnorm_add_rms_g4 writes the next block's RMSNorm y (bit-exact with
+  rmsnorm_g4), the projections run as plain GEMVs (gemm_q40_opt, gemm_geglu_q40_opt). Decode C=128 79.9 -> 74.2 ms.
+- Forward-pass profile (decode C=128, profile level 1): 484 kernels, kernel sum 54.8 ms, GPU span 57.8 ms, call
+  74 ms: the default early commit (2 kernels, growth 4) left the GPU waiting between command buffers ->
+  gpu.early_commit 0: 54.0 ms (A B A B: 70.3 / 67.0 vs 54.1 / 54.0). Kernel split: GEMVs 46.1 ms, head 2.1,
+  postnorm_add_rms 3.6 (120 x 30 us), attention 1.5, qkv_norm_rope 1.4.
+- Row kernels (postnorm, rmsnorm): one 256-thread threadgroup walked a 5376-wide row in 21 dependent strided steps
+  per pass -> VEC path: up to 1024 threads, two half4 chunks per thread kept in registers across the passes (MLX's
+  single-pass rms_norm keeps N_READS = 4 values per thread up to 4096 columns, looped above; ours covers 8192).
+- qkv_norm_rope_kv: grid (rows, slot groups of 8): decode ran its 40-64 head slots 8 deep in one threadgroup.
+- Q4_0 GEMM at 128 rows (q 8192 x 5376 tied MLX on every tile): aligned 32x32x64 tile when the 64x64 grid has
+  200..384 threadgroups (f16.q40_k64_tiles): 0.982.
+- Attention prefill: sliding flash BK 16 (g4.pf_bk256); global flash BK 8 below 512 rows (g4.pf_bk512); global
+  512+ rows on the blocked path (g4.pf_blocked512): scores per query head on the stock lkm::Gemm 64x64x32 loop
+  (lk_g4_gqk_hm, g4.pf_bq_hm) stored as float exp(S - tile max) + tile stats, then P V (lk_g4_gpv / lk_g4_gpv8 64 x 128
+  from 1536 keys). Global decode: at least 8 splits (g4.dec_min_splits). Numbers and the rejected designs:
+  docs/optimization-diaries/gemma4-31b-q40-mac-gpu.md.
 
 ### Research report (G4.3, 2026-12-14; agent read llama.cpp master ca230f7 and MLX main 30cf178 source)
 - **llama.cpp Q4_0 GEMV** (`kernels/mul_mv.metal`, `mul_vec_q_n_f32_impl`): `N_R0_Q4_0 = 4` rows per simdgroup,

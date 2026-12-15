@@ -162,6 +162,24 @@ def test_rmsnorm_gemm_geglu_q40(m, k, n, opts):
     _check(got, ref, U * (1 + 2.0 ** -10) * np.abs(ref) + SUB + term, f"rmsnorm_gemm_geglu_q40 {m}x{k}x{n} {opts}")
 
 
+@pytest.mark.parametrize("opts", GEMVS + GEMMS, ids=IDS)
+@pytest.mark.parametrize("m,k,n", GATED)
+def test_gemm_geglu_q40(m, k, n, opts):
+    """The pre-normed GeGLU op (input = postnorm_add_rms_g4's y): as rmsnorm_gemm_geglu on an f16 row."""
+    _skip(opts, m)
+    x, _, q, d, _, p = _data(m, k, 2 * n, m + 11 * k + n)
+
+    def fn(x_, q_, d_):
+        return lk.ops.to_cpu(F.gemm_geglu_q40_opt_f16_gpu(*(lk.ops.to_gpu(t) for t in (x_, q_, d_))))
+    got = lk.compile(fn, input_types=_types(x, p, d), options=opts)(x, p, d).numpy()
+    ref2, term2 = _ref(x, q, d, gemv=m == 1)
+    gt, up = ref2[:, :n], ref2[:, n:]
+    ge = _gelu(gt)
+    ref = ge * up
+    term = 1.2 * (term2[:, :n] * np.abs(up) + term2[:, n:] * np.abs(ge)) + 2.0 ** -20 * np.abs(ref)
+    _check(got, ref, U * (1 + 2.0 ** -10) * np.abs(ref) + SUB + term, f"gemm_geglu_q40 {m}x{k}x{n} {opts}")
+
+
 @pytest.mark.parametrize("t,v,d", [(1, 1000, 64), (5, 3000, 5376), (3, 262144, 5376)])
 def test_lm_head_last_q40(t, v, d):
     x, _, q, sc, _, p = _data(t, d, v, t + v + d)

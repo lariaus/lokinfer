@@ -1,0 +1,8 @@
+{
+ "_comment": "Gemma 4 31B QAT Q4_0 tuned runtime settings per target (docs/runtime.md 'Runtime options'; docs/impl-notes/gemma4-31b-port-plan.md).",
+ "mac-gpu": {
+  "gpu.early_commit": "0",
+  "gpu.work_budget_gflop": "1000",
+  "_why_gpu.early_commit": "2026-12-15 (G4 decode, as Llama 3 on 2026-11-15): the default early commit (2 kernels, growth 4) split the 484-kernel decode step into command buffers the GPU waited on (profile: GPU span 57.8 ms in a 74 ms call). bench/models/bench_gemma4.py decode C=128, separate processes A B A B: default 70.31 / 67.03 ms, early_commit 0 54.09 / 53.99 ms. Prefill 128 / 512 with a 15 s cool-down: no consistent difference (1183 / 972 vs 1047 / 932 ms; 4382 / 3938 vs 3975 / 3936; the M2 Max drifts more than that run to run). The 1000 GFLOP budget keeps long prefills under the GPU watchdog (Llama 3's value)."
+ }
+}

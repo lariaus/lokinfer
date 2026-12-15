@@ -1798,6 +1798,19 @@ def rmsnorm_gemm_geglu_q40_opt_f16_gpu(x, g, q, scales, eps=1e-6):
     return _rmsnorm_gemm_geglu_q40_opt(x, g, q, scales, scales, eps=_float(eps, "eps"))
 
 
+@kernel_op("gemm_geglu_q40_opt_f16_gpu", scratch=1)
+def _gemm_geglu_q40_opt(x, q, sc, bi):
+    nw, k = _q40_rule(x, q, sc)
+    check(_static(nw, "2N") % 2 == 0, "q must be u8[2N, K / 2] (gate ; up)")
+    return TensorType(f16, [x.shape[0], _static(nw, "2N") // 2]), TensorType(f16, [nw, k])
+
+
+def gemm_geglu_q40_opt_f16_gpu(x, q, scales):
+    """gelu_tanh(x @ gate^T) * (x @ up^T) for an already normalized x (postnorm_add_rms_g4's y), w = [gate ; up]
+    (q u8[2N, K / 2]) -> f16[M, N]."""
+    return _gemm_geglu_q40_opt(x, q, scales, scales)
+
+
 @kernel_op("lm_head_last_q40_opt_f16_gpu")
 def _lm_head_last_q40_opt(x, q, scales, biases):
     v, _ = _q40_rule(x, q, scales)
@@ -1865,6 +1878,23 @@ def postnorm_add_g4_f16_gpu(x, g, res, eps=1e-6, s=1.0):
     """Gemma's post-norm + residual (+ layer scalar s): half(res + rmsnorm_g4(x, g)), then half(* s) when s != 1;
     bit-identical to rmsnorm_g4 + add_f16 (+ scale_f16). x, res f16[R, C] -> f16[R, C]."""
     return _postnorm_add_g4(x, g, res, eps=_float(eps, "eps"), s=_float(s, "s"))
+
+
+@kernel_op("postnorm_add_rms_g4_f16_gpu")
+def _postnorm_add_rms_g4(x, g, res, g2, *, eps, s):
+    _f16(x, res, rank=2)
+    _f16(g, g2, rank=1)
+    check(as_dim(g.shape[0]) == as_dim(x.shape[1]) and as_dim(g2.shape[0]) == as_dim(x.shape[1]), "g, g2 must be f16[C]")
+    check(as_dim(res.shape[0]) == as_dim(x.shape[0]) and as_dim(res.shape[1]) == as_dim(x.shape[1]),
+          "res must be f16[R, C] like x")
+    return TensorType(f16, x.shape), TensorType(f16, x.shape)
+
+
+def postnorm_add_rms_g4_f16_gpu(x, g, res, g2, eps=1e-6, s=1.0):
+    """postnorm_add_g4 + the next block's RMSNorm in the same kernel: (h, y) with h = postnorm_add_g4(x, g, res, eps, s)
+    and y = rmsnorm_g4(h, g2, eps), both bit-identical to the separate ops (the projections that follow are plain
+    GEMVs: no x / gamma re-reads per threadgroup)."""
+    return _postnorm_add_rms_g4(x, g, res, g2, eps=_float(eps, "eps"), s=_float(s, "s"))
 
 
 @kernel_op("attention_g4_dec_f16_gpu", scratch=1)

@@ -7,7 +7,7 @@ bench_gemma4_baselines.py CASES, the same timing protocol (bench_qwen3asr_baseli
                 timed call writes row n again, so the context stays n
 
     scripts/lk-lock /tmp/lokinfer-bigmodel.lock .venv/bin/python bench/models/bench_gemma4.py [--variant opt]
-        [--case "decode C=128" ...] [--record]
+        [--case "decode C=128" ...] [--opts '{"key": "value"}'] [--record]
 """
 from __future__ import annotations
 
@@ -33,12 +33,15 @@ def main():
     ap.add_argument("--variant", default="opt", choices=["opt", "basic"])
     ap.add_argument("--case", nargs="+", default=None)
     ap.add_argument("--record", action="store_true")
+    ap.add_argument("--opts", default="{}", help="JSON runtime settings over models/gemma4/runtime_options.json (A/B)")
     a = ap.parse_args()
+    import json
     from models.gemma4 import model as M
     long_ids = golden("long")["prompt"].astype(np.int64)
     ids_of = lambda n: np.ascontiguousarray(np.resize(long_ids, n))  # as the MLX worker's ids_of
     sd = M.load_weights()
-    gen = M.build_generate(sd, a.variant)
+    opts = {**M.runtime_options("mac-gpu"), **json.loads(a.opts)}
+    gen = M.build_generate(sd, a.variant, options=opts)
     state = perfdb.machine_state()
     for c in a.case or CASES:
         kind, arg = c.split(" ")

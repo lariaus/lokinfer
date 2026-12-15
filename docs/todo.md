@@ -69,18 +69,35 @@ set 26.8 GB).
 - [x] G4.5 golden data (docs/correctness-testing.md): torch f16 MPS greedy + float64 CPU G-true / G-f16w at sampled
       rows, ~/.cache/lokinfer/gemma4/ref/q4_0_31b_{short,medium,long}.npz; 0 f16-vs-f64 argmax flips, min gaps
       0.076 / 0.038 / 0.306 (54 min, 2026-12-14 22:56-23:51)
-- [~] G4.6 reference frameworks recorded on results.html (llama.cpp Metal, MLX / mlx-lm (same GGUF dequant?), others)
+- [x] G4.6 reference frameworks recorded on results.html (llama.cpp Metal, MLX / mlx-lm): 16 rows 2026-12-15 00:51;
+      prefill 16 / 128 / 512 / 2048 llama.cpp 160.9 / 1040.0 / 4512.9 / 19558.8 ms (MLX 320.7 / 1723.5 / 6634.6 /
+      25896.9); decode C=128 / 1024 / 4096 / 16384 llama.cpp 84.9 / 86.4 / 97.1 / 156.8, MLX 100.4 / 102.4 / 67.7 (?) /
+      111.8 ms (both greedy = golden). Fastest: llama.cpp everywhere but decode 4096 / 16384 (MLX).
       Search online first: llama.cpp gemma4 Metal perf issues, mlx-lm gemma4 support, Ollama / LM Studio gemma4 31B Mac tok/s.
 - [x] G4.7 basic implementation + op tests (tests/kernels/test_gemma4_gpu.py, 39 pass)
 - [x] G4.8 E2E model correctness test (vs golden): opt 5 / 5 pass (--run-long, 107 s; logits rms 1.53x / 2.86x
       torch f16's, bound 4x); basic short to run once with the full suite
-- [~] G4.9-10 fused kernels: Q4_0 = bits 40 of the 4/8-bit family (GEMV, rms-GEMV, GeGLU, few-row, steel, split-K,
-      LM head, scaled embedding; tests/kernels/test_q40_gpu.py 532 pass); "opt" graph written; done: qkv_norm_rope_kv_g4,
-      postnorm_add_g4, attention_g4_dec (ring sliding cache), 594 kernel tests pass. Next: flash prefill attention
-      D256 / D512 (research agent running), opt model test once goldens finish.
-      Search online first: llama.cpp mul_mv q4_0 + kernel_rms_norm_mul_add fusion, MLX sdpa_vector, FA vec GQA PR #30728.
-- [ ] G4.11-12 first optimization pass
-- [ ] G4.13 results.html entries + homepage shapes
+- [x] G4.9-10 fused kernels: Q4_0 = bits 40 of the 4/8-bit family (GEMV, GeGLU, few-row, steel, split-K, LM head,
+      scaled embedding), qkv_norm_rope_kv_g4, postnorm_add(_rms)_g4 (next block's RMSNorm fused), attention_g4_dec
+      (ring sliding cache, GS variants) + flash prefill lk_g4_attn_pf; opt model test 5 / 5.
+- [x] G4.11-12 first optimization pass (L1 vs MLX in-process + llama.cpp kernels; profile the forward pass)
+      - [x] decode L1 vs MLX: 8 / 9 win, qg loser fixed by the next-norm fusion (plain GEMVs); GEMV vs llama.cpp
+        Q4_0 kernel 0.865-0.950 on all 9 shapes (bench/llama_compare/gemv_q40_vs_llama.swift)
+      - [x] gpu.early_commit 0 (models/gemma4/runtime_options.json): decode C=128 67-70 -> 54.0 ms
+      - [x] row kernels VEC path (1024 threads, half4): postnorm_add_rms 3.6 -> 2.0 ms, qkv_norm_rope 1.4 -> 0.8 ms per
+        decode token; 676 kernel tests + opt model test 5 / 5
+      - [x] Q4_0 GEMM vs llama.cpp mul_mm / mul_mv_mma (bench/llama_compare/mm_q40_vs_llama.swift): 23 / 24 faster;
+        loser q 8192x5376 M=128 1.014 (32x32_hd 0.986)
+      - [x] L1 vs MLX at every E2E shape: full re-race 03:01-03:16 after the cleanup, 72 / 72 cells win (ours / MLX,
+        GPU time, dependent chains): projections 16 / 128 / 512 / 1024 rows 36 / 36 (0.47-0.98; closest q 128 0.983,
+        qg 128 0.962), decode 9 / 9 (0.47-0.97; closest oq 0.970), sliding attention 9 / 9 (0.25-0.93), global
+        attention 9 / 9 (0.19-0.97; closest 1024@1024 0.966, 128@0 0.949, 1@128 0.927). Table: diary 03:16.
+        Search online first: causal block skipping in unfused attention GEMMs (MLX sdpa unfused path, llama.cpp
+        flash_attn_ext tiles), Apple GPU float vs half simdgroup MMA throughput.
+      Search online first: llama.cpp kernel_rms_norm_mul_add / kernel_norm vectorization (float4, ne00_4), MLX
+      rms_norm "looped" vs single-pass kernels (rms_norm.metal, N_READS 4), Apple GPU latency of strided loads.
+- [~] G4.13 results.html entries + homepage shapes (L2: lokinfer opt rows, bench_gemma4.py --record, A B A B vs the fastest reference)
+      Search online first: llama-bench -ub (prefill chunk parity), mlx-lm generate timing, forward-pass fusion ideas (diary 03:10).
 - [ ] G4.14-15 beat every reference on every case (L1 then L2)
 - [ ] G4.16 doc sweep (docs/models/gemma4.md, how-to-port-model-details.md, diaries)
 

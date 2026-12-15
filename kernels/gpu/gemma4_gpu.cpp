@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <initializer_list>
 #include <string>
 
 #include "../../src/runtime/gpu_internal.h"
@@ -95,7 +97,8 @@ void runQkvNormRopeKvG4(ExecCtx& ctx, const KernelArgs& a) {
   g.beginDispatch();
   for (uint32_t i = 0; i < 8; ++i) bindArg(g, i, a, i);
   g.bindParams(8, &p, sizeof p);
-  g.dispatchThreadgroups(psoOf(a), u32(t), 1, 1, 256, 1, 1);
+  const uint32_t slots = u32(qh + 2 * kvh);  // q heads, k heads, v heads (k_eq_v: v from the k head)
+  g.dispatchThreadgroups(psoOf(a), u32(t), (slots + 7) / 8, 1, 256, 1, 1);
 }
 
 // attention_g4_dec (the opt graph): ptrs q, kc, vc, pos, out, part. ints q(T, Hq hd) 0-1, kc(cap, W) 2-3, vc 4-5,
@@ -118,10 +121,45 @@ constexpr G4DecVar kG4DecVar[2][kG4DecVars] = {
      {"lk_g4_attn_decode_hd512_g8_ks1_u8", 8}, {"lk_g4_attn_decode_hd512_g8_ks1_u4_gs2", 4},
      {"lk_g4_attn_decode_hd512_g8_ks1_u2_gs2", 4}, {"lk_g4_attn_decode_hd512_g8_ks1_u8_gs2", 4},
      {"lk_g4_attn_decode_hd512_g8_ks1_u2_gs4", 2}}};
+// the blocked hd 512 prefill's scratch: two kv-head slots (Sd float + per (row, tile) stats), process lifetime,
+// shared by every attention op (dependent dispatches never overlap): 1024 rows x 8 heads x 2048 keys fit
+constexpr size_t kG4BqSlotBytes = size_t(68) << 20;  // one slot: 1024 rows x 8 heads x 2048 keys (Sd float + stats)
+MTL::Buffer* g4BqBuffer(PrepareCtx& pc, int slots) {
+  static void* mem = nullptr;
+  static MTL::Buffer* buf = nullptr;
+  static int have = 0;
+  if (slots > have) {  // grows once to the largest slot count asked for (the old buffer stays alive: ops may hold it)
+    const size_t bytes = size_t(slots) * kG4BqSlotBytes;
+    if (posix_memalign(&mem, 16384, bytes) == 0) {
+      std::memset(mem, 0, bytes);
+      buf = pc.gpu->wrapNoCopy(mem, bytes);
+      have = slots;
+    }
+  }
+  return buf;
+}
 struct G4DecState {
   MTL::ComputePipelineState* dec[2][kG4DecVars] = {};  // [hd 256 / 512][variant]
   MTL::ComputePipelineState* comb[2] = {};
-  MTL::ComputePipelineState* pf[2] = {};  // flash prefill hd 256 (bk 32) / 512 (bk 16)
+  MTL::ComputePipelineState* pf[2] = {};  // flash prefill hd 256 (bk g4.pf_bk256, default 32) / 512 (bk 16)
+  int64_t pfBk[2] = {32, 16};
+  // g4.pf_blocked512 (rows, default 512; 0 = off): hd 512 linear-cache chunks of at least this many rows on the blocked path
+  // (lk_g4_gqk + lk_g4_gpv, gemma4_basic.metal) when its scratch fits kG4BqBytes
+  int64_t bqMin = 0;
+  int64_t bqSlots = 2;  // g4.pf_bq_slots: scratch slots = chunks in flight (2..4)
+  // P V kernels (g4.pf_bq_bn short, g4.pf_bq_bn_long from g4.pf_bq_long_keys keys): pso, output columns per
+  // threadgroup, threads
+  struct Gpv {
+    MTL::ComputePipelineState* pso = nullptr;
+    int64_t bn = 64, threads = 128;
+  } gpvv[2];
+  int64_t bqLongKeys = 1536;
+  // g4.pf_bq_hm = 1: scores by lk_g4_gqk_hm (one query head x 64 positions per tile, lkm::Gemm 64x64x32 2x2)
+  MTL::ComputePipelineState* gqkHm = nullptr;
+  size_t bqChunkB = size_t(64) << 20;  // g4.pf_bq_chunk_mb (L1 2026-12-15: 64 = one kv head per chunk, 1024 @ 1024 1.025 vs MLX; 32 1.064, 12 1.244, 6 1.336: more phases cost more than the SLC saves)
+  MTL::ComputePipelineState* gqk = nullptr;
+  MTL::Buffer* bqBuf = nullptr;
+  int64_t minSplits[2] = {1, 8};  // g4.dec_min_splits "S256,S512"
   int64_t splitKeys[2] = {128, 128}, var[2] = {1, 0}, pfMin = 8;  // runtime settings g4.dec_split_keys / g4.dec_var / g4.pf_min_rows
 };
 Status prepareG4Dec(PrepareCtx& pc, const Op&, void** state) {
@@ -136,14 +174,48 @@ Status prepareG4Dec(PrepareCtx& pc, const Op&, void** state) {
     const auto comma = sk.find(',');
     s->splitKeys[0] = std::max<int64_t>(8, std::stoll(sk.substr(0, comma)));
     s->splitKeys[1] = comma == std::string::npos ? s->splitKeys[0] : std::max<int64_t>(8, std::stoll(sk.substr(comma + 1)));
+    const std::string ms = kernelSetting(pc, "g4.dec_min_splits", "1,8");
+    const auto c4 = ms.find(',');
+    s->minSplits[0] = std::max<int64_t>(1, std::stoll(ms.substr(0, c4)));
+    s->minSplits[1] = c4 == std::string::npos ? s->minSplits[0] : std::max<int64_t>(1, std::stoll(ms.substr(c4 + 1)));
     const std::string dv = kernelSetting(pc, "g4.dec_var", "1,0");
     const auto c2 = dv.find(',');
     s->var[0] = std::clamp<int64_t>(std::stoll(dv.substr(0, c2)), 0, kG4DecVars - 1);
     s->var[1] = c2 == std::string::npos ? 0 : std::clamp<int64_t>(std::stoll(dv.substr(c2 + 1)), 0, kG4DecVars - 1);
     s->pfMin = std::max<int64_t>(1, std::stoll(kernelSetting(pc, "g4.pf_min_rows", "8")));
   }
-  s->pf[0] = pc.gpu->pipeline("lk_g4_attn_pf_hd256_g2_bk32");
-  s->pf[1] = pc.gpu->pipeline("lk_g4_attn_pf_hd512_g8_bk16");
+  // g4.pf_bk256: keys per block of the hd 256 flash prefill (default 16 = 12.5 KB threadgroup memory = 2 threadgroups
+  // per core: L1 g4as 16 / 128 / 512 / 2048 rows 0.248 / 0.952 / 0.848 / 0.595 vs MLX (bk 32 0.403 / 1.705 / 1.562 /
+  // 1.128), 2026-12-15; 32 = 25 KB, 1 threadgroup per core)
+  // 16: 12.5 KB = 2)
+  s->pfBk[0] = kernelSetting(pc, "g4.pf_bk256", "16") == "32" ? 32 : 16;
+  s->pf[0] = pc.gpu->pipeline(s->pfBk[0] == 16 ? "lk_g4_attn_pf_hd256_g2_bk16" : "lk_g4_attn_pf_hd256_g2_bk32");
+  // g4.pf_bk512: keys per block of the hd 512 flash prefill (16: 24.6 KB = 1 threadgroup per core; 8: 12.3 KB = 2)
+  // (L1 2026-12-15 vs MLX, flash at 16 / 128 rows: bk 8 0.192 / 0.958, bk 16 0.346 / 1.071; 512+ rows: blocked path)
+  s->pfBk[1] = kernelSetting(pc, "g4.pf_bk512", "8") == "16" ? 16 : 8;
+  s->pf[1] = pc.gpu->pipeline(s->pfBk[1] == 8 ? "lk_g4_attn_pf_hd512_g8_bk8" : "lk_g4_attn_pf_hd512_g8_bk16");
+  s->bqMin = std::max<int64_t>(0, std::stoll(kernelSetting(pc, "g4.pf_blocked512", "512")));
+  s->bqChunkB = size_t(std::max<int64_t>(1, std::stoll(kernelSetting(pc, "g4.pf_bq_chunk_mb", "64")))) << 20;
+  if (s->bqMin > 0) {
+    // g4.pf_bq_hm (default 1): scores by lk_g4_gqk_hm when one kv head fits a chunk (L1 2026-12-15 vs MLX, 512@0 /
+    // 1024@0 / 1024@1024: 0.705 / 0.833 / 0.978; folded lk_g4_gqk_pf16 0.723 / 0.859 / 1.008-1.044)
+    if (kernelSetting(pc, "g4.pf_bq_hm", "1") == "1") s->gqkHm = pc.gpu->pipeline("lk_g4_gqk_hm");
+    // g4.pf_bq_qk: the folded score kernel, pf16 (default: next K slice prefetched into registers) or bk16 (BK 16 plain:
+    // 0.730 / 0.864 / 1.036; also tried and rejected: BK 32, 128-row tiles - diary)
+    s->gqk = pc.gpu->pipeline(kernelSetting(pc, "g4.pf_bq_qk", "pf16") == "bk16" ? "lk_g4_gqk" : "lk_g4_gqk_pf16");
+    // g4.pf_bq_bn (default 64) / g4.pf_bq_bn_long (default t256, from g4.pf_bq_long_keys = 1536 keys): P V kernel,
+    // 64 = lk_g4_gpv (64 x 64), t256 = lk_g4_gpv8 (64 x 128, 256 threads) (L1 2026-12-15 vs MLX, 512@0 / 1024@0 /
+    // 1024@1024: 64 0.723 / 0.859 / 1.036-1.047, t256 0.751 / 0.862 / 1.005-1.016; ten other P V designs lost: diary)
+    for (int l = 0; l < 2; ++l) {
+      const std::string v = kernelSetting(pc, l ? "g4.pf_bq_bn_long" : "g4.pf_bq_bn", l ? "t256" : "64");
+      s->gpvv[l] = v == "t256" ? G4DecState::Gpv{pc.gpu->pipeline("lk_g4_gpv8"), 128, 256}
+                               : G4DecState::Gpv{pc.gpu->pipeline("lk_g4_gpv"), 64, 128};
+    }
+    s->bqLongKeys = std::stoll(kernelSetting(pc, "g4.pf_bq_long_keys", "1536"));
+    s->bqSlots = std::clamp<int64_t>(std::stoll(kernelSetting(pc, "g4.pf_bq_slots", "2")), 2, 4);
+    s->bqBuf = g4BqBuffer(pc, int(s->bqSlots));
+    if (!s->gqk || !s->gpvv[0].pso || !s->gpvv[1].pso || !s->bqBuf) s->bqMin = 0;
+  }
   if (!s->pf[0] || !s->pf[1]) {
     delete s;
     return Status::error("missing lk_g4_attn_pf pipelines");
@@ -181,7 +253,67 @@ void runAttentionG4Dec(ExecCtx& ctx, const KernelArgs& a) {
   GpuContext& g = *ctx.gpu;
   const int hi = hd == 512 ? 1 : 0;
   // prefill chunks: the flash kernel (one threadgroup = 32 matrix rows = G heads x 32 / G rows of one kv head)
-  const int64_t bk = hi ? 16 : 32;
+  const int64_t bk = st.pfBk[hi];
+  if (hi && !ring && st.bqMin > 0 && t >= st.bqMin) {
+    const int64_t gg = qh / kvh, nk = pos + t, nt = (nk + 63) / 64;
+    // g4.pf_bq_hm: head-major scratch rows (g * Tp + t, Tp = T rounded up to 64) when one kv head fits a chunk
+    const int64_t mp = (t * gg + 63) / 64 * 64;
+    const bool hm = st.gqkHm && size_t(mp) * size_t(nt) * 256 <= st.bqChunkB;  // a whole kv head per chunk
+    // row chunks of rc rows (a multiple of 64) per kv head with Sd <= g4.pf_bq_chunk_mb (default 64 MB = a whole kv head at 1024 rows x 2048 keys; smaller chunks keep Sd in the
+    // 48 MB SLC but lost: more barrier phases); two scratch slots: chunk c + 1's lk_g4_gqk runs alongside chunk c's
+    // lk_g4_gpv
+    const size_t rowB = size_t(nt) * 64 * 4;
+    const int64_t rc = std::max<int64_t>(64, std::min<int64_t>(mp, int64_t(st.bqChunkB / rowB) / 64 * 64));
+    const size_t sdB = size_t(rc) * rowB, stB = size_t(rc) * nt * 8;
+    const size_t stOff = (sdB + 255) / 256 * 256, slotB = (stOff + stB + 16383) / 16384 * 16384;
+    if (slotB <= kG4BqSlotBytes) {
+      struct {
+        uint32_t t, qHeads, kvHeads, pos, nk, nt, mp;
+        float scale;
+        uint32_t h, mb;
+      } p{u32(t), u32(qh), u32(kvh), u32(pos), u32(nk), u32(nt), u32(mp), static_cast<float>(a.floats[0]), 0u, 0u};
+      const int64_t per = (mp + rc - 1) / rc, chunks = kvh * per;
+      auto setChunk = [&](int64_t c) {
+        p.h = u32(c / per);
+        p.mb = u32((c % per) * rc);
+        return u32((std::min<int64_t>(mp, int64_t(p.mb) + rc) - int64_t(p.mb)) / 64);
+      };
+      auto qk = [&](int64_t c) {
+        const uint32_t gy = setChunk(c);
+        const size_t base = size_t(c % st.bqSlots) * kG4BqSlotBytes;
+        g.beginDispatch();
+        bindArg(g, 0, a, 0);
+        bindArg(g, 1, a, 1);
+        g.bind(2, st.bqBuf, base);
+        g.bind(3, st.bqBuf, base + stOff);
+        g.bindParams(4, &p, sizeof p);
+        if (hm && rc == mp) g.dispatchThreadgroups(st.gqkHm, u32(nt), u32((t + 63) / 64), u32(gg), 128, 1, 1);
+        else g.dispatchThreadgroups(st.gqk, u32(nt), gy, 1, 128, 1, 1);
+      };
+      auto pv = [&](int64_t c) {
+        const uint32_t gy = setChunk(c);
+        const size_t base = size_t(c % st.bqSlots) * kG4BqSlotBytes;
+        g.beginDispatch();
+        g.bind(0, st.bqBuf, base);
+        g.bind(1, st.bqBuf, base + stOff);
+        bindArg(g, 2, a, 2);
+        bindArg(g, 3, a, 4);
+        g.bindParams(4, &p, sizeof p);
+        const auto& v = st.gpvv[nk >= st.bqLongKeys ? 1 : 0];
+        g.dispatchThreadgroups(v.pso, u32(hd / v.bn), gy, 1, u32(v.threads), 1, 1);
+      };
+      // S slots: the scores of chunks c + 1 .. c + S - 1 are computed while chunk c's output runs; a slot is rewritten
+      // only after the barrier that follows its lk_g4_gpv
+      const int64_t S = st.bqSlots;
+      for (int64_t c = 0; c < std::min(chunks, S - 1); ++c) qk(c);
+      for (int64_t c = 0; c < chunks; ++c) {
+        g.setNextBarrier(true);  // chunk c's scores written; chunk c - 1's lk_g4_gpv done with its slot
+        if (c + S - 1 < chunks) qk(c + S - 1);
+        pv(c);
+      }
+      return;
+    }
+  }
   if (t >= st.pfMin && (!ring || cap % bk == 0)) {
     struct {
       uint32_t t, qHeads, kvHeads, cap, window, ring;
@@ -200,22 +332,33 @@ void runAttentionG4Dec(ExecCtx& ctx, const KernelArgs& a) {
   const uint32_t nsg = kG4DecVar[hi][var].nsg;
   // splits from the keys of the last row; rows per block so that rows x splits fits the partials scratch
   const int64_t nAll = window ? std::min<int64_t>(pos + t, window) : pos + t;
-  const uint32_t splits = u32(std::clamp<int64_t>((nAll + st.splitKeys[hi] - 1) / st.splitKeys[hi], 1, kG4MaxSplits));
+  // keys per split: splitKeys, lowered to reach minSplits splits on short contexts (>= 16 keys per split): L1
+  // 2026-12-15 g4ag 1@128 (hd 512, 4 kv heads = 4 threadgroups at one split) 128 keys 39.9 us vs MLX 28.9, 16 keys
+  // 31.8 us; 1@1024 / 4096 keep 128 (16 keys: 1.33x slower at 4096)
+  const int64_t ks = std::clamp<int64_t>((nAll + st.minSplits[hi] - 1) / std::max<int64_t>(1, st.minSplits[hi]), 16,
+                                         st.splitKeys[hi]);
+  const uint32_t splits = u32(std::clamp<int64_t>((nAll + ks - 1) / ks, 1, kG4MaxSplits));
   const int64_t blk = std::clamp<int64_t>(kG4ScratchSlots / splits, 1, kG4DecRows);
   for (int64_t r0 = 0; r0 < t; r0 += blk) {
     const uint32_t rows = u32(std::min<int64_t>(blk, t - r0));
     struct {
       uint32_t t, qHeads, kvHeads, cap, window, ring, splits;
       float scale;
-      uint32_t r0;
-    } p{rows, u32(qh), u32(kvh), u32(cap), u32(window), ring ? 1u : 0u, splits, static_cast<float>(a.floats[0]), u32(r0)};
+      uint32_t r0, direct;
+    } p{rows, u32(qh), u32(kvh), u32(cap), u32(window), ring ? 1u : 0u, splits, static_cast<float>(a.floats[0]), u32(r0),
+        splits == 1 ? 1u : 0u};
     const uint64_t qoff = uint64_t(r0) * uint64_t(qh * hd) * 2;
     g.beginDispatch();
     g.bind(0, static_cast<MTL::Buffer*>(a.bufs[0].mtlBuffer), a.bufs[0].offset + qoff);
     for (uint32_t i = 1; i < 4; ++i) bindArg(g, i, a, i);
     bindArg(g, 4, a, 5);
     g.bindParams(5, &p, sizeof p);
+    g.bind(6, static_cast<MTL::Buffer*>(a.bufs[4].mtlBuffer), a.bufs[4].offset + qoff);
     g.dispatchThreadgroups(st.dec[hi][var], u32(kvh), splits, rows, nsg * 32, 1, 1);
+    if (p.direct) {  // one split: the decode kernel wrote the output
+      if (r0 + blk < t) g.setNextBarrier(true);
+      continue;
+    }
     g.beginDispatch();  // reads the partials: barrier
     bindArg(g, 0, a, 5);
     g.bind(1, static_cast<MTL::Buffer*>(a.bufs[4].mtlBuffer), a.bufs[4].offset + qoff);
@@ -248,15 +391,26 @@ void runUnaryS(ExecCtx& ctx, const KernelArgs& a) {
 }
 
 // rmsnorm_g4: ptrs x, g, out. ints x(R, C), g(W), out(R, C); floats eps. Groups = R * C / W.
+// row kernels' threadgroup: the VEC path (half4 chunks, <= 2 per thread, 1024 threads at most) when every row
+// buffer is 8-byte aligned and cols % 4 == 0, cols <= 8192; else 256 threads, scalar strided.
+static uint32_t g4RowThreads(const KernelArgs& a, uint32_t cols, std::initializer_list<int> bufs, uint32_t& vec) {
+  bool ok = cols % 4 == 0 && cols <= 8192;
+  for (int b : bufs) ok = ok && a.bufs[b].offset % 8 == 0;
+  vec = ok ? 1u : 0u;
+  if (ok) return std::min<uint32_t>(1024, std::max<uint32_t>(32, (cols / 4 + 31) / 32 * 32));
+  return std::min<uint32_t>(256, std::max<uint32_t>(32, (cols + 31) / 32 * 32));
+}
+
 void runRmsNormG4(ExecCtx& ctx, const KernelArgs& a) {
   GpuContext& g = *ctx.gpu;
   const uint32_t w = u32(a.ints[2]);
   struct {
     uint32_t rows, cols;
     float eps;
-  } p{u32(a.ints[0] * a.ints[1] / w), w, static_cast<float>(a.floats[0])};
+    uint32_t vec;
+  } p{u32(a.ints[0] * a.ints[1] / w), w, static_cast<float>(a.floats[0]), 0u};
   if (p.rows == 0) return;
-  const uint32_t threads = std::min<uint32_t>(256, std::max<uint32_t>(32, (w + 31) / 32 * 32));
+  const uint32_t threads = g4RowThreads(a, w, {0, 1, 2}, p.vec);
   g.beginDispatch();
   for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
   g.bindParams(3, &p, sizeof p);
@@ -272,13 +426,37 @@ void runPostNormAddG4(ExecCtx& ctx, const KernelArgs& a) {
   struct {
     uint32_t rows, cols;
     float eps, s;
-    uint32_t hasS, zero;
-  } p{u32(a.ints[0]), w, static_cast<float>(a.floats[0]), s, s != 1.0f ? 1u : 0u, 0u};
+    uint32_t hasS, zero, vec;
+  } p{u32(a.ints[0]), w, static_cast<float>(a.floats[0]), s, s != 1.0f ? 1u : 0u, 0u, 0u};
   if (p.rows == 0) return;
-  const uint32_t threads = std::min<uint32_t>(256, std::max<uint32_t>(32, (w + 31) / 32 * 32));
+  const uint32_t threads = g4RowThreads(a, w, {0, 1, 2, 3}, p.vec);
   g.beginDispatch();
   for (uint32_t i = 0; i < 4; ++i) bindArg(g, i, a, i);
   g.bindParams(4, &p, sizeof p);
+  bindArg(g, 5, a, 3);  // unread (NEXT = false)
+  bindArg(g, 6, a, 3);
+  g.dispatchThreadgroups(psoOf(a), p.rows, 1, 1, threads, 1, 1);
+}
+
+// postnorm_add_rms_g4: ptrs x, g, res, g2, h, y. ints x(R, C) 0-1, ...; floats eps, s. h as postnorm_add_g4, y = the
+// next block's rmsnorm_g4(h, g2) (same eps).
+void runPostNormAddRmsG4(ExecCtx& ctx, const KernelArgs& a) {
+  GpuContext& g = *ctx.gpu;
+  const uint32_t w = u32(a.ints[1]);
+  const float s = static_cast<float>(a.floats[1]);
+  struct {
+    uint32_t rows, cols;
+    float eps, s;
+    uint32_t hasS, zero, vec;
+  } p{u32(a.ints[0]), w, static_cast<float>(a.floats[0]), s, s != 1.0f ? 1u : 0u, 0u, 0u};
+  if (p.rows == 0) return;
+  const uint32_t threads = g4RowThreads(a, w, {0, 1, 2, 3, 4, 5}, p.vec);
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
+  bindArg(g, 3, a, 4);
+  g.bindParams(4, &p, sizeof p);
+  bindArg(g, 5, a, 3);
+  bindArg(g, 6, a, 5);
   g.dispatchThreadgroups(psoOf(a), p.rows, 1, 1, threads, 1, 1);
 }
 
@@ -318,6 +496,7 @@ void runAttentionG4(ExecCtx& ctx, const KernelArgs& a) {
 constexpr char kEmbQ40[] = "lk_g4_embedding_q40";
 constexpr char kQkvRopeG4[] = "lk_g4_qkv_norm_rope_kv";
 constexpr char kPostNormG4[] = "lk_g4_postnorm_add";
+constexpr char kPostNormRmsG4[] = "lk_g4_postnorm_add_rms";
 constexpr char kDequantQ40[] = "lk_g4_dequant_q40";
 constexpr char kGeluTanhMul[] = "lk_g4_gelu_tanh_mul";
 constexpr char kScale[] = "lk_g4_scale";
@@ -331,6 +510,7 @@ void registerGpuGemma4Kernels() {
   registerKernel({"dequant_q40_f16_gpu", Device::Gpu, preparePso<kDequantQ40>, runDequantQ40, destroyPso});
   registerKernel({"attention_g4_dec_f16_gpu", Device::Gpu, prepareG4Dec, runAttentionG4Dec, destroyG4Dec});
   registerKernel({"postnorm_add_g4_f16_gpu", Device::Gpu, preparePso<kPostNormG4>, runPostNormAddG4, destroyPso});
+  registerKernel({"postnorm_add_rms_g4_f16_gpu", Device::Gpu, preparePso<kPostNormRmsG4>, runPostNormAddRmsG4, destroyPso});
   registerKernel({"qkv_norm_rope_kv_g4_f16_gpu", Device::Gpu, preparePso<kQkvRopeG4>, runQkvNormRopeKvG4, destroyPso});
   registerKernel({"embedding_q40_scaled_f16_gpu", Device::Gpu, preparePso<kEmbQ40>, runEmbeddingQ40, destroyPso});
   registerKernel({"gelu_tanh_mul_f16_gpu", Device::Gpu, preparePso<kGeluTanhMul>, runGeluTanhMul, destroyPso});

@@ -78,6 +78,13 @@ any context reset or summary (a summary keeps the "what", never the "how"):
    - Sanity check every row: time must scale with the work across rows, and per-pair spread must stay under ~5 %;
      otherwise the clock or the method is wrong, not the kernel.
    - The reference side mirrors the reference engine's own model code (read it first).
+   - Ablations (skip one kernel of a pair to time the other) must leave REAL data in every buffer the kept kernel
+     reads: Apple GPU clocks depend on the data, so a skipped producer that leaves zeros makes the consumer look ~14 %
+     faster (Gemma 4 global attention P V, 2026-12-15). Skip the producer only after a few full calls.
+   - Before calling a kernel "at the hardware ceiling", time the reference's plain building blocks at the same shapes
+     (e.g. its GEMMs as a dependent chain) and lokinfer's own stock path: on Gemma 4's hd 512 attention that showed
+     9.5-9.7 TF/s available vs 7.2-8.4 in the custom kernels; rebuilding the score GEMM on the stock lkm::Gemm loop
+     flipped the cell. A "~80 % of peak" estimate from published per-cycle numbers had said there was nothing left.
    - A kernel whose output cannot feed its own input (e.g. attention: out [M, C], in qkv [M, 3C]): chain it with the op
      that feeds it in the model and subtract that op's chained row; independent repeats let MLX overlap tiny kernels.
    - Small kernel slower than the reference: `prof-lokinfer counters` first. Low occupancy with every limiter low = a
@@ -978,6 +985,21 @@ Generation Loop" (§6). What the forward pass must provide, and what is specific
   the next TTFT. If the next message has a different role, truncate (free for KV; restore a snapshot for recurrent
   state). Off in benchmarks (or applied to every engine).
 
+- **Early commit vs long decode steps (Gemma 4 31B, 2026-12-15; Llama 3 8B, 2026-11-15).** The default early commit
+  (2 kernels, then segments growing x4) helps ~10 ms steps; on a 40-80 ms step the CPU finishes encoding long before
+  the GPU, and the GPU waits between the step's command buffers. Gemma 4 decode: 484 kernels, GPU span 57.8 ms in a
+  74 ms call; `gpu.early_commit 0` (+ `gpu.work_budget_gflop 1000` so long prefills still split under the watchdog):
+  67-70 -> 54.0 ms. Profile first (kernel sum vs GPU span vs call time); set it in the model's runtime_options.json.
+- **Fold the next RMSNorm into the post-norm / residual kernel (Gemma 4, 2026-12-15).** A pre-norm block's input
+  norm folded into the decode GEMV makes every 4-row threadgroup re-read x and gamma (as many bytes as its weights:
+  the q-proj GEMV lost to MLX at 1.046). The kernel that writes the residual row already holds it whole: let it also
+  write `y = half(h * r' * g_next)` (the reference's rounding, bit-exact with the separate norm); the projections
+  become plain GEMVs (decode 79.9 -> 74.2 ms). The last layer's kernel writes the final norm for the LM head.
+- **Row kernels at batch 1 are latency, not bandwidth.** One 256-thread threadgroup walking a 5376-wide row with
+  scalar strided loads takes ~30 us per row (21 dependent steps per pass); 1024 threads with half4 chunks kept in
+  registers across the passes (MLX rms_norm's single-pass form) remove the steps. Same for per-head kernels: spread
+  the heads over threadgroups (grid rows x head groups), not 8 deep in one threadgroup.
+
 ### Command-buffer reuse / replay on Metal
 
 - **lokinfer's measurement** (docs/runtime.md, 2026-11-02): `gpu.replay` (ICB record / replay) loses: MobileNetV2 N=1
@@ -1420,6 +1442,13 @@ prefill `ab_gpu_time.py attn T:POS`; own variants `bench/kernels/ab_attention_in
     safety (`attn_decode_pos_free`); (5) small-T verify (T = 2..8 rows, causal among the new rows).
   - Empty splits must reset `m = −inf, l = 0`. Split count and the combine's expected count must come from the same
     formula; a mismatch reads stale partials and looks fast and plausible.
+  - **No 64-bit modulo per key** (Gemma 4 ring caches, 2026-12-14): `cache_row = seq_row % cap` in `long` per key
+    is a long software routine on Apple GPUs, and a `ring ? a % cap : a` select evaluated it on linear caches too.
+    Compute the window start's slot once per thread and add the key index with one conditional subtract:
+    sliding decode 50 -> 32 us at 1024 keys.
+  - **Race attention on cold caches.** A single K / V copy of a decode race (sliding 1024 keys x 16 heads x 256 =
+    16.8 MB) stays in the M2 Max's 48 MB SLC across a dependent chain and runs above DRAM bandwidth; rotate over
+    >= 128 MB of distinct caches (each layer has its own in the model), on both engines.
 - **In-kernel KV write.** The split that owns the new position writes it from registers; no other split reads that
   slot in the same dispatch. Port to SWA rings (`pos mod R`), QK-norm prologues (Gemma 4, Qwen3.5: norm → RoPE →
   write), k_eq_v (one projection, two derived rows), KV-shared layers (no write), partial rotary (Gemma 0.25, GLM 0.5,

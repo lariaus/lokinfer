@@ -111,6 +111,12 @@ def gqa_case(name, t, pos):
     return name, specs, F.attention_gqa_opt_f16_gpu, F.attention_gqa_f16_gpu
 
 
+def g4g_case(name, t, pos):
+    cap = pos + t
+    fn = lambda q, k, v, p: F.attention_g4_dec_f16_gpu(q, k, v, p, q_heads=32, kv_heads=4, scale=1.0)
+    return name, [(f16, (t, 32 * 512), 0.05), (f16, (cap, 2048), 1.0), (f16, (cap, 2048), 1.0), ("pos", pos)], fn, fn
+
+
 def gqa8b_case(name, t, pos):
     """Llama 3.1 8B prefill attention (32 q heads, 8 kv heads, head dim 128): q [t, 4096], caches [cap, 1024]
     (2026-12-03, Mac own attention counters; run with LOKINFER_F16_ATTN_OWN=<variant> so the own kernel runs)."""
@@ -175,6 +181,8 @@ def cases(iphone: bool):
     # Llama 3.1 8B prefill GEMMs (2026-12-03, Mac own GEMM counters; LOKINFER_F16_GEMM_OWN=1 selects the own kernels)
     out.append(gemm_case("gemm llama8b qkv M=2048 [4096x6144]", 2048, 4096, 6144, "plain"))
     out.append(gemm_case("gemm_add llama8b down M=2048 [14336x4096]", 2048, 14336, 4096, "add"))
+    # Gemma 4 global (hd 512, 4 kv heads) prefill attention (2026-12-15, L1 g4ag 1024@1024 loser: blocked path counters)
+    out.append(g4g_case("attention_g4 global T=1024 pos=1024", 1024, 1024))
     if not iphone:
         out.append(gqa_case("attention_gqa prefill T=2048 pos=13570", 2048, 13_570))
     for s in (3900,) + (() if iphone else (15_600,)):

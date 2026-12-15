@@ -1,0 +1,144 @@
+# Gemma 4 31B QAT Q4_0 (UD-Q4_K_XL GGUF), Mac GPU: forward pass
+
+Current state (2026-12-15 00:35): opt graph correct (tests/models/test_gemma4.py opt 5 / 5); decode C=128 54.0 ms
+(pilot; llama.cpp 77.0, MLX 91.2); prefill 128 ~925-1050 ms (llama.cpp 1040), 512 ~3940 (llama.cpp 4513), 2048
+17-21 s (llama.cpp 19.6 s). Floors: decode ~45 ms (17.3 GB at ~380 GB/s); prefill 2048 ~11 s (120 TFLOP at the
+M2 Max's ~10.7 TFLOPS f16). Plan: docs/impl-notes/gemma4-31b-port-plan.md.
+
+## 2026-12-14 · decode attention: per-key 64-bit ring modulo · kept
+- Idea (smoke race: sliding decode 1.57x slower than MLX): `cache_row = (lo + j) % cap` in `long` per key, and the
+  `ring ? .. : ..` select evaluated it on the linear (global) caches too.
+- Change: base slot once per thread + one conditional subtract. Screen: sliding 1@1100 50 -> 32 us.
+- Race (ab_gpu_time g4as / g4ag, distinct caches): sliding 1@1100 0.848, global 1@3000 0.702 vs MLX.
+
+## 2026-12-14 · decode attention split count / GS variants · default kept (128 keys per split)
+- Idea (research: MLX 2-pass uses 64 / 128 key blocks on M2 Max vs our 8 / 24 splits): more splits.
+- Screen (16-call chains, GPU time): more splits were slower at 1024 keys (16 keys/split 93 us vs 128 keys 50 us);
+  GS 2 (2 heads per simdgroup, one K / V register load) ties at 1024 keys (49.9 vs 50.5 us), GS 4 at D512 4x slower
+  (register spill). Settings g4.dec_split_keys / g4.dec_var stay for the per-shape L1 pass.
+
+## 2026-12-14 · next-block RMSNorm in the post-norm kernel · kept
+- Idea (L1 decode: qg 1 = 1.046 vs MLX): the rms-folded decode GEMV (lk_q4_rmsi_gemv, BITS 40) re-reads x and gamma
+  in every 4-row threadgroup, as many bytes as its weights.
+- Change: postnorm_add_rms_g4 writes h and y = rmsnorm_g4(h, g_next) (bit-exact); gemm_q40_opt /
+  gemm_geglu_q40_opt (pre-normed) for every projection; the last layer's y = the final norm (model.next_norm).
+- Result: decode C=128 79.9 -> 74.2 ms, prefill 128 982.8 -> 925.4 ms (pilots); model test 5 / 5 (logits rms
+  2.24x / 3.13x torch f16's vs 1.53x / 2.86x: the norm now rounds to half as the reference instead of staying exact
+  inside the GEMV).
+
+## 2026-12-15 · gpu.early_commit 0 · kept (models/gemma4/runtime_options.json)
+- Profile (decode C=128, profile level 1): 484 kernels, kernel sum 54.8 ms, GPU span 57.8 ms, call 74 ms.
+- A B A B (separate processes): default 70.31 / 67.03 ms, early_commit 0 54.09 / 53.99 ms. Prefill 128 / 512: no
+  consistent difference (thermal drift larger than the effect). Llama 3 8B made the same call on 2026-11-15.
+
+## 2026-12-15 · row kernels VEC path, qkv_norm_rope grid, single-split direct decode output · built, not yet measured
+- postnorm_add(_rms) / rmsnorm: 120 x 30 us per decode token (one 256-thread threadgroup, 21 dependent strided
+  steps per pass over 5376 columns) -> up to 1024 threads, two half4 chunks per thread in registers (MLX rms_norm's
+  single-pass form keeps N_READS = 4 per thread up to 4096 columns).
+- qkv_norm_rope_kv: grid (rows, slot groups of 8) instead of one threadgroup running 40-64 slots 8 deep.
+- attention_g4_dec: one split -> the decode kernel writes the normalized output (no combine dispatch).
+- Result (profile decode C=128): postnorm_add_rms 3.6 -> 2.0 ms, qkv_norm 1.4 -> 0.8 ms per token. Tests 676 passed
+  (the non-fused rms dispatch of runRmsGemmQ8 needed the same VEC path for bit 40: the test reference is rmsnorm_g4's
+  output, so a different summation order fails 84 cells).
+
+## 2026-12-15 · sliding prefill flash attention BK 16 instead of 32 · kept (g4.pf_bk256 = 16)
+- Idea: at hd 256 a 32-key block holds 2 x 32 x 256 halves of K / V in threadgroup memory -> 1 threadgroup per core;
+  BK 16 halves it (2 per core).
+- Race (g4as vs MLX): 512@0 0.95 -> 0.847, 1024@0 0.92 -> 0.812, 1024@1024 0.90 -> 0.787; 16@0 0.249, 128@0 0.965.
+
+## 2026-12-15 · device-direct flash prefill (K / V via simdgroup_load from the cache) · rejected (g4.pf_dev off)
+- Idea (llama.cpp FA reads K / V from device memory, 8 query rows per threadgroup): skip the threadgroup stage.
+- Result: ~3x slower at every prefill shape (each simdgroup re-reads the whole block; no reuse across query rows).
+  Masked edge blocks needed per-lane V loads with rows outside [lo, lastPos] zeroed (the test fills unused ring rows
+  with NaN; 0 * NaN = NaN).
+
+## 2026-12-15 · global (hd 512, G 8) prefill as blocked GEMMs · kept for rows >= 512 (g4.pf_blocked512)
+- Research: MLX runs D512 prefill (and D256 below 2048 rows) unfused on M1-M4: GEMM with G folded into M, mask,
+  softmax, GEMM (steel 64x64x16 2x2 tiles). Flash at hd 512 keeps a 512-wide O accumulator per row -> few rows per
+  threadgroup -> 1.07-1.96x MLX.
+- Change: lk_g4_gqk (S = Q K^T tile, G folded into M, causal mask + scale + per-tile row max, stores E = exp(S - tmax)
+  as float and (tmax, tsum) per tile) -> lk_g4_gpv (merges the row stats, P = E * corr staged as float, V half, float
+  MMA) per kv head chunk, two scratch slots so qk(c + 1) overlaps pv(c).
+- Precision: half S or half P fails the kernel tests (1.5-4x the bound: the bound assumes float internals + one final
+  f16 rounding); float E + float P passes.
+- Race (g4ag vs MLX): 16@0 2.26 (flash stays: 0.346), 128@0 1.36 (flash 1.071), 512@0 0.71, 1024@0 0.85,
+  1024@1024 1.02-1.05 (flash 1.96). Tried and slower: 12 / 6 / 32 MB chunks (1.24 / 1.34 / 1.06), BN 128 (1.075),
+  P built in registers (1.234), 3-4 slots (1.04-1.08).
+
+## 2026-12-15 · decode attention minimum split count · kept (g4.dec_min_splits "1,8")
+- Global decode at short contexts ran 1-2 splits over 4 kv heads (4-8 threadgroups on 30 cores). At least 8 splits
+  for the global layers: g4ag 1@1024 0.613, 4096 0.753, 16384 0.643 (all wins).
+
+## 2026-12-15 · Q4_0 GEMM at 128 rows (q 8192 x 5376 = 1.025 vs MLX) · 32x32x64 tile wins
+- Research: MLX qmm_t uses BM = BN = BK = 32 2x2 simdgroups - the same structure as our 32 x 32 tile, hence parity.
+- Tried and tied / lost: hd off 1.032, split-K 512 1.004, 32x32 (big_min 129) 0.997, 64x32 1.000, 128x64 1.034,
+  128x32 1.117, register-prefetch K loop (lk_q40_kloop_pf, f16.q40_prefetch) 1.023, 64x64x64 1.153.
+- 32x32x64 (half the K steps and barriers per output tile, 2x the loads in flight): 0.982.
+- Rule (f16.q40_k64_tiles "200,384"): the 64x64 grid's threadgroup count picks it (Apple MPP guide / NVIDIA "wave
+  quantization": tile choice by threadgroups vs cores). o 5376 x 8192 (168 tiles) and qkv 16384 (512) lost with it
+  (0.989 -> 1.003, 0.958 -> 0.993), so only q (256) takes it. Guard race 02:12: q 128 0.982, oq 128 0.968, qkv 128 0.955.
+
+## 2026-12-15 · global flash prefill bk 8 default · kept (g4.pf_bk512 = 8)
+- An earlier bk 8 row had gone unread: 16@0 0.192, 128@0 0.958 vs bk 16 0.346 / 1.071 (12.3 KB threadgroup memory:
+  2 threadgroups per core). Guard race: 16@0 0.194, 128@0 0.951.
+
+## 2026-12-15 · blocked hd 512 path at 1024 rows @ 1024 (1.036 vs MLX) · score kernel prefetch kept, rest rejected
+- Counters (prof-lokinfer counters 'attention_g4 global T=1024 pos=1024'): ALU limiter 82 %, F32 utilization 72 %,
+  buffer read limiter 22 %, compute occupancy 22 %: compute bound. MLX runs the whole unmasked product (137 GFLOP) in
+  ~14 ms; the causal blocked path does 103 GFLOP in ~14.5 ms: lower MMA issue efficiency, not bytes.
+- P V reading E 2x instead of 8x (32 x 256 output tiles, lk_g4_gpv_w): 1.114 (the E re-reads hit the caches).
+- Score kernel (lk_g4_gqk): next K slice loaded into registers before the MMA (pf16): 512@0 0.723, 1024@0 0.859,
+  1024@1024 1.008 -> default. pf32 1.000 (noisier, 512 / 1024@0 worse), BK 32 1.057, 128-row tiles 1.089-1.101.
+- P V: register prefetch 1.061, BK 32 1.084, prefetch + BK 32 1.082 (MLX itself moves 13.3-14.0 ms between runs).
+- 02:3x Research pass (MLX v0.32.5 sdpa_full_self_attention_blocked for D512 on pre-M5: 256-query-row blocks, steel
+  GEMMs 64x64x16 2x2 with half S / P; llama.cpp fa_common.metal 8 rows per threadgroup with float S / P / O; Philip
+  Turner's metal-benchmarks: float and half simdgroup MMA have the same rate on M1 / M2).
+- Measured instead of assumed: MLX's own half GEMMs at QK (8192 x 512 x 2048) / PV shapes, dependent chain: 9.7 TF/s;
+  lokinfer's f16 GEMM path (lkm::Gemm 64x64x32 2x2): 9.46; lokinfer's f16_gemm_own core 8.46; my score kernel 8.4,
+  P V 7.2. So the gap was the MMA loop, not bytes: float P staging (half-P speed probe 1.008 = same), the E reads
+  (cache-resident probe -1 %), loader ALU (lean loader +7 %), V staging (device-direct V +20-40 %) all ruled out.
+- P V 64 x 128 tiles, 256 threads (2 x 4 simdgroups of 32 x 32): P staged once per 128 columns: 1.044 -> 1.005-1.016;
+  kept for >= 1536 keys only (512@0 0.751 vs 0.723) -> g4.pf_bq_bn_long t256 / g4.pf_bq_long_keys 1536.
+  Rejected: 64 x 256 / 512 threads 1.212, 32 x 256 1.114, BK 32 1.017, prefetch 1.070, mixed float x half MMA +
+  prefetch 1.070 (P V alone looked 14 % faster with QK ablated: the skipped QK left zeros in the scratch and Apple GPU
+  clocks are data-dependent -> ablate only after the scratch holds real data).
+- WIN: score GEMM per query head (lk_g4_gqk_hm): a 64-row tile = one head x 64 positions is a plain strided matrix, so
+  the stock lkm::Gemm 64x64x32 2x2 loop runs it; row max / sum across the two simdgroups sharing a row through
+  threadgroup memory; rows STORED in the folded order the P V kernel reads (a head-major P V twin was 13 % slower).
+  QK 6.23 -> 5.76 ms; race 512@0 0.705, 1024@0 0.833, 1024@1024 0.978 (0.941..1.014).
+
+## 2026-12-15 03:10 · L2 research (forward pass), before the first L2 record
+
+Sources read (llama.cpp b13039 local checkout, MLX main): llama.cpp `src/models/gemma4.cpp`, `ggml-metal-fusion.cpp`
+(fusion table), `ggml-metal-ops.cpp` (FA vec dispatch, one query head per threadgroup, `nwg` 32), PR #30728 (draft GQA
+vec decode), #32947 (chunked commits: flat on a 27B dense model), #19555 (concurrency +0-4 %); MLX
+`scaled_dot_product_attention.cpp` (sdpa_vector_2pass: one threadgroup per KV head, 128 / 256-key blocks on Max chips),
+`quantized.cpp` (qmv_fast needs K % 512 == 0: K = 5376 projections fall to generic qmv), mlx#4521 (+0.4-2 % from
+command-buffer limits on Gemma 4 31B), mlx-lm `gemma4_text.py` (only GeGLU + softcap compiled).
+Takeaways for L2: launch / command-buffer tricks are worth 0-3 % on a 17 GB dense model; the forward pass is won by
+the kernels (already L1 winners) plus fusing the small per-layer ops llama.cpp leaves separate (q/k norm + RoPE +
+cache write, post-FFN norm + residual + out_scale). llama-bench defaults to `n_ubatch` 512 (our prefill chunk is 1024).
+Idea parked for later (own, unverified): global layers store only V (k_eq_v: K = rope(V * k_norm_w)), halving the
+long-context KV reads.
+
+## 2026-12-15 03:16 · L1 scorecard: full re-race after the cleanup (03:01-03:16), 72 / 72 win
+
+ours / MLX, GPU time, dependent chains (bench/external/ab_gpu_time.py, MODEL=gemma4, defaults). Lower = faster.
+2048-row projection rows were also run (all win, 0.48-0.85) but prefill runs in 1024-row chunks.
+
+| op | 1 | 16 | 128 | 512 | 1024 |
+|---|---|---|---|---|---|
+| q | 0.680 | 0.906 | 0.983 | 0.875 | 0.900 |
+| qkv | 0.822 | 0.841 | 0.955 | 0.777 | 0.611 |
+| qg | 0.806 | 0.866 | 0.962 | 0.894 | 0.895 |
+| qkg | 0.465 | 0.533 | 0.569 | 0.524 | 0.500 |
+| oq | 0.970 | 0.892 | 0.965 | 0.887 | 0.914 |
+| og | 0.841 | 0.864 | 0.951 | 0.913 | 0.913 |
+| gateup | 0.924 | 0.817 | 0.943 | 0.913 | 0.913 |
+| mlp | 0.838 | 0.831 | 0.936 | 0.926 | 0.905 |
+| head | 0.511 | 0.646 | 0.633 | 0.641 | 0.729 |
+
+| attention | 1@128 | 1@1024 | 1@4096 | 1@16384 | 16@0 | 128@0 | 512@0 | 1024@0 | 1024@1024 |
+|---|---|---|---|---|---|---|---|---|---|
+| g4as | 0.741 | 0.718 | 0.856 | 0.803 | 0.250 | 0.928 | 0.855 | 0.809 | 0.803 |
+| g4ag | 0.927 | 0.700 | 0.776 | 0.692 | 0.194 | 0.949 | 0.708 | 0.829 | 0.966 |

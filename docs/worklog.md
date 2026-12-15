@@ -2503,3 +2503,69 @@ Night (phone back, autonomous):
   decode variants GS 1 / 2 / 4 (heads per simdgroup) as g4.dec_var; ab_gpu_time g4as / g4ag now rotate over >= 128 MB
   of distinct K / V copies (one copy sat in the SLC). L1 races vs MLX: g4as 1@1100 0.848, g4ag 1@3000 0.702 (wins).
   bench/models/bench_gemma4.py (lokinfer side of the 8 dashboard cases). Baselines pilot running.
+- 2026-12-15 00:00-00:30 CET G4: L1 decode vs MLX (ab_gpu_time, rows 1): q 0.747, qkv 0.887, qg 1.046 (loser), qkg 0.999,
+  oq 0.785, og 0.877, gateup 0.895, mlp 0.882, head 0.537. llama.cpp Q4_0 GEMV vs ours (new
+  bench/llama_compare/gemv_q40_vs_llama.swift, agent): ours/llama 0.865-0.950 on all 9 decode shapes. The qg loser =
+  the rms-folded GEMV re-reading x + gamma per 4-row threadgroup -> postnorm_add_rms_g4 (the post-norm kernel also
+  writes the next block's RMSNorm, bit-exact) + gemm_geglu_q40_opt (pre-normed): the projections are plain GEMVs
+  (model.next_norm, default on). Model test 5 / 5 (logits rms 2.24x / 3.13x torch f16's: the norm now rounds to half
+  as the reference). Profile: GPU span 57.8 ms in a 74 ms decode call -> gpu.early_commit 0 (+ work budget 1000) in
+  the new models/gemma4/runtime_options.json: decode C=128 67-70 -> 54.0 ms (A B A B). Pilot baselines: llama.cpp
+  decode C=128 77.0 ms / prefill 128 1028 ms; MLX 91.2 / 1219 (both greedy = golden).
+- 00:30-00:40 (10 min) G4.11: row kernels VEC path (rmsnorm / postnorm_add[_rms] up to 1024 threads, half4 chunks in
+  registers), qkv_norm_rope grid (rows x slot groups of 8), single-split decode attention writes its output directly
+  (no combine); built, tests pending (the baselines record holds the GPU). Diary
+  docs/optimization-diaries/gemma4-31b-q40-mac-gpu.md started. Baselines record (G4.6): llama.cpp prefill 16 / 128 /
+  512 / 2048 = 160.9 / 1040.0 / 4512.9 / 19558.8 ms; decode depths + MLX running.
+- 00:51 G4.6 done: baselines record (00:17-00:51, 34 min) EXIT 0, 16 rows in perf/results.json. Fastest reference:
+  llama.cpp on prefill 16 / 128 / 512 / 2048 (160.9 / 1040.0 / 4512.9 / 19558.8 ms) and decode C=128 / 1024
+  (84.9 / 86.4 ms); MLX on decode C=4096 (67.7 ms, faster than its own C=128 100.4: noisy-low, kept as the bar) and
+  C=16384 (111.8 vs llama.cpp 156.8). Kernel tests for the VEC row kernels queued behind the Q4_0 mm-vs-llama agent run.
+- 00:51-01:13 (22 min) G4.11: kernel tests found the Q4_0 rms GEMM path passing lk_g4_rmsnorm 12-byte params (vec
+  read garbage) -> 16-byte params + the VEC path / threads of rmsnorm_g4 (bit-identical rows); 676 kernel tests pass,
+  opt model test 5 / 5. Agent tool bench/llama_compare/mm_q40_vs_llama.swift: our Q4_0 GEMM vs llama.cpp mul_mm /
+  mul_mv_mma 23 / 24 cells faster (0.909-0.997), q 8192x5376 M=128 1.014 (32x32_hd 0.986); M=512 non-hd 64x64 -0.4-1.4 %;
+  M=16 fr_4x2 nsg8 -3-4 % on N=5376. Profile decode C=128: postnorm_add_rms 3.6 -> 2.0 ms, qkv_norm_rope 1.4 -> 0.8 ms.
+  Pilot decode 128 / 1024 / 4096 / 16384 = 51.1 / 78.6 / 83.2 / 86.7 ms; same-process repeats swing 59-98 ms:
+  prof-lokinfer power: GPU 1067 MHz busy (max ~1400), thermal pressure 0 -> wall time noisy, L1 GPU-time races run.
+- 01:13-01:53 (40 min) G4.11 L1 vs MLX (ab_gpu_time, GPU time, dependent chains), 61 cells: decode 9 / 9 win (0.478-
+  0.873); projections 35 / 36 (loser q 8192x5376 M=128 1.026; oq 128 0.989 at risk); attention: decode g4as 4 / 4,
+  g4ag 3 / 4 (1@128 1.511 noisy); prefill losers g4as 128 / 512 / 2048 1.705 / 1.562 / 1.128, g4ag 128 / 512 / 2048
+  1.065 / 1.162 / 1.814. Cells corrected to the model's chunks (PREFILL_CHUNK 1024): 16 / 128 / 512 / 1024@0 /
+  1024@1024. Fixes: (1) g4.pf_bk256 16 default (12.5 KB threadgroup memory = 2 threadgroups per core): g4as all win
+  0.249 / 0.965 / 0.847 / 0.812 / 0.787. (2) device-direct flash variant lk_g4_attn_pfd (no staging, 1 barrier): 3x
+  slower, off. (3) research agent (MLX v0.32.5 source: D256 < 2048 rows and D512 prefill run unfused GEMM + softmax
+  + GEMM on M1-M4; llama.cpp FA reads K / V from device; MFA no D split): new blocked hd 512 path lk_g4_gqk +
+  lk_g4_gpv (G heads folded into M, float scores, exp(S - tile max) + per-tile stats, P built in the P V loader, two
+  scratch slots pipelining kv heads): g4ag 512 / 1024@0 / 1024@1024 0.73 / 0.86 / 1.02-1.05 (flash 1.166 / 1.577 /
+  1.959). Tried and lost: half P / half scores (tests 1.5-4x over the float-internal bound), row chunks for the SLC
+  (12 MB 1.244), BN 128 (1.075), P in registers (1.234), 3-4 slots (no gain).
+
+## 2026-12-15 01:53-02:14 · Gemma 4 L1: q 128 and g4ag 128@0 flipped (21 min)
+- Q4_0 32x32x64 tile (f16.q40_k64_tiles, 64x64 grid of 200..384 threadgroups): q 128 1.025 -> 0.982, oq 128 0.968.
+  Tried first: register-prefetch K loop (f16.q40_prefetch, off) 1.023, 64x64x64 1.153.
+- Global flash prefill bk 8 default (16@0 0.194, 128@0 0.951); blocked hd 512 path default from 512 rows.
+- Tests: test_q40_gpu 601 passed (default + forced k64), test_gemma4_gpu 75 passed. Open L1 loser: g4ag 1024@1024 1.036.
+
+## 2026-12-15 02:14-02:53 · Gemma 4 L1: global prefill 1024@1024 flipped (39 min)
+- Counters: ALU-bound (82 %). Research agent (MLX sdpa blocked D512 path, llama.cpp FA D512, M1/M2 MMA rates).
+- Measured MLX's own GEMMs at these shapes (dependent chain): 9.7 TF/s; lokinfer's f16 GEMM path 9.5 TF/s; my score
+  kernel 8.4, P V 7.2 -> rebuilt the score GEMM per query head on lkm::Gemm 64x64x32 2x2 (g4.pf_bq_hm), rows stored in
+  the folded order: 1024@1024 1.044 -> 0.978, 512@0 0.705, 1024@0 0.833. P V 64x128 / 256 threads for >= 1536 keys.
+- Rejected (diary): E read 2x, BK 32, 128-row tiles, P V prefetch / fences / BK 32 / device V / lean loader / mixed
+  MMA, 64x256 tiles, head-major P V.
+
+## 2026-12-15 02:53-03:01 · cleanup + checks before the full L1 re-race (8 min)
+- P V on the float lkm::BlockMMA core (V widened at staging): 14.4-15.3 ms vs 13.0 -> rejected.
+- Removed every rejected variant (device-direct flash, gstat, folded-score BK 32 / 128-row, ten P V designs, mixed
+  MMA helper, Q4_0 register-prefetch K loop + f16.q40_prefetch, g4.pf_dev) and the temporary ablation switch.
+- Tests: kernels 676 passed (+ 4 forced-path configs x 75), model opt 5 / 5.
+- Found: E2E GEMM rows are 16 / 128 / 512 / 1024 (PREFILL_CHUNK 1024), not 2048 -> projection cells at 1024 added.
+
+## 2026-12-15 03:01-03:18 · full L1 re-race + L2 research (17 min)
+- Re-race of every E2E-shape cell with the cleaned-up defaults: 72 / 72 win vs MLX (GPU time, dependent chains);
+  closest q 128 0.983, oq 1 0.970, g4ag 1024@1024 0.966. Table in the gemma4 diary (03:16).
+- L2 research agent (llama.cpp b13039 gemma4 graph + Metal fusion table, MLX sdpa / quantized dispatch, mlx-lm
+  gemma4, public numbers): forward-pass launch tricks worth 0-3 % here; our graph already fuses the ops llama.cpp
+  leaves separate (~7 vs ~22 dispatches per layer). Diary 03:10.
+- G4.11-12 closed on the recorded race; G4.13 (L2 record) started.

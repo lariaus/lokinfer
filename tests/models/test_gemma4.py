@@ -64,7 +64,7 @@ def gen(request):
         sd = M.load_weights()
     except Exception as e:
         pytest.skip(f"no Gemma 4 GGUF fold: {e}")
-    g = M.build_generate(sd, request.param)
+    g = M.build_generate(sd, request.param, options=M.runtime_options("mac-gpu") if request.param == "opt" else None)
     yield request.param, g
     del g, sd
     import gc

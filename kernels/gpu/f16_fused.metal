@@ -5777,6 +5777,8 @@ LK_Q40_GEMM2(64, 32, 32, 2, 2)
 LK_Q40_GEMM2(64, 64, 32, 2, 2)
 LK_Q40_GEMM2(128, 64, 32, 4, 2)
 LK_Q40_GEMM2(128, 32, 32, 4, 1)
+LK_Q40_GEMM2(32, 32, 64, 2, 2)
+LK_Q40_GEMM2(64, 64, 64, 2, 2)
 template [[host_name("lk_q40_gemm_32x32x32_2x2_f32")]] [[kernel]] void lk_q8_gemm<32, 32, 32, 2, 2, false, false, float, 40>(
     const device half*, const device uchar*, const device half*, const device half*, device float*, const device half*,
     const constant LkF16oGemmParams*, uint, uint, uint3);

@@ -168,6 +168,21 @@ def test_postnorm_add_g4(rows, c, s):
     assert np.array_equal(got.view(np.uint16), want.view(np.uint16)), f"{np.sum(got != want)} differ"
 
 
+@pytest.mark.parametrize("rows,c,s", [(1, 5376, 1.0), (3, 5376, 0.37), (17, 4096, 1.0), (2, 64, 2.5)])
+def test_postnorm_add_rms_g4(rows, c, s):
+    """(h, y) bit-identical to postnorm_add_g4 then rmsnorm_g4(h, g2)."""
+    r = rng(rows + c + 7)
+    x, res = h16(r, rows, c, scale=40), h16(r, rows, c, scale=5)
+    g, g2 = h16(r, c, scale=0.5, mean=1), h16(r, c, scale=0.5, mean=1)
+    h, y = F.postnorm_add_rms_g4_f16_gpu(G(x), G(g), G(res), G(g2), 1e-6, s)
+    hw = F.postnorm_add_g4_f16_gpu(G(x), G(g), G(res), 1e-6, s)
+    yw = F.rmsnorm_g4_f16_gpu(hw, G(g2), 1e-6).numpy()
+    hw = hw.numpy()
+    h, y = h.numpy(), y.numpy()
+    assert np.array_equal(h.view(np.uint16), hw.view(np.uint16)), f"h: {np.sum(h != hw)} differ"
+    assert np.array_equal(y.view(np.uint16), yw.view(np.uint16)), f"y: {np.sum(y != yw)} differ"
+
+
 @pytest.mark.parametrize("t,pos,hd,qh,kvh,window,ring_cap", [
     (1, 0, 256, 4, 2, 1024, 0), (1, 1500, 256, 32, 16, 1024, 0), (1, 1023, 256, 4, 2, 1024, 0),
     (1, 1024, 256, 4, 2, 1024, 0), (1, 5000, 512, 16, 2, 0, 0), (1, 127, 512, 8, 1, 0, 0),

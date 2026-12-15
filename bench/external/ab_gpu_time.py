@@ -72,14 +72,17 @@ def make_g4(m):
     from lokinfer.graph import current_graph
     rng = np.random.default_rng(m)
     mats = {"q": (8192, D), "k": (4096, D), "v": (4096, D), "qg": (16384, D), "kg": (2048, D), "o": (D, 8192),
-            "og": (D, 16384), "gateup": (2 * FF, D), "down": (D, FF), "head": (262144, D)}
+            "og": (D, 16384), "gateup": (2 * FF, D), "down": (D, FF), "head": (262144, D),
+            "qkvf": (16384, D), "qkf": (10240, D)}  # ours: the model's fused [q ; k ; v] / [q ; k] (mlx-lm: separate)
     ops = {"q": ["q"], "qg": ["qg"], "qkv": ["q", "k", "v"], "qkg": ["qg", "kg"], "oq": ["o", "q"], "og": ["og", "qg"],
            "gateup": ["gateup"], "mlp": ["gateup", "down"], "head": ["head"]}[case]
+    lops = {"qkv": ["qkvf"], "qkg": ["qkf"]}.get(case, ops)  # our op list (MLX: ops)
+
     def nw(name):
         n, k = mats[name]
         return 1 if name == "head" else max(1, min(chain, int(np.ceil(256e6 / (n * k * 0.5625)))))
     W = {}
-    for name in dict.fromkeys(ops):
+    for name in dict.fromkeys(ops + lops):
         n, k = mats[name]
         W[name] = []
         for _ in range(nw(name)):
@@ -93,11 +96,13 @@ def make_g4(m):
                           mx.array((-8 * d.astype(np.float32)).astype(np.float16)))
     # mlx-lm keeps gate_proj and up_proj as separate Linears
     MW = {nm: [((mtrip(q[:FF], d[:FF]), mtrip(q[FF:], d[FF:])) if nm == "gateup" else mtrip(q, d)) for q, d in v]
-          for nm, v in W.items()}
-    mxx, mg = mx.array(xn), mx.array(gn)
-    mx.eval(mxx, mg, *[a for v in MW.values() for t in v for a in (t[0] + t[1] if isinstance(t[0], tuple) else t)])
-    LW = {nm: [(lk.from_numpy(q, device="gpu"), lk.from_numpy(d, device="gpu")) for q, d in v] for nm, v in W.items()}
-    lx, lg = lk.from_numpy(xn, device="gpu"), lk.from_numpy(gn, device="gpu")
+          for nm, v in W.items() if nm in ops}
+    resn = (rng.standard_normal((m, D)) * 2).astype(np.float16)
+    mxx, mg, mxres = mx.array(xn), mx.array(gn), mx.array(resn)
+    mx.eval(mxx, mg, mxres, *[a for v in MW.values() for t in v for a in (t[0] + t[1] if isinstance(t[0], tuple) else t)])
+    LW = {nm: [(lk.from_numpy(q, device="gpu"), lk.from_numpy(d, device="gpu")) for q, d in v] for nm, v in W.items()
+          if nm in lops}
+    lx, lg, lres = lk.from_numpy(xn, device="gpu"), lk.from_numpy(gn, device="gpu"), lk.from_numpy(resn, device="gpu")
     qmm = lambda x, w: mx.quantized_matmul(x, *w, transpose=True, group_size=32, bits=4)
     flat_m = lambda o, kk: o.reshape(-1)[: m * kk].reshape(m, kk)
 
@@ -110,9 +115,11 @@ def make_g4(m):
                 outs = [qmm(h, w[nm]) for nm in ops]
                 side += outs[1:]
                 x = flat_m(outs[0], D)
-            elif case in ("oq", "og"):
+            elif case in ("oq", "og"):  # o-proj -> post-norm + residual -> next input norm -> next q-proj
                 y = qmm(x, w[ops[0]])
-                x = flat_m(qmm(mx.fast.rms_norm(y, mg, EPS), w[ops[1]]), mats[ops[0]][1])
+                hh = mxres + mx.fast.rms_norm(y, mg, EPS)
+                side.append(hh)
+                x = flat_m(qmm(mx.fast.rms_norm(hh, mg, EPS), w[ops[1]]), mats[ops[0]][1])
             elif case in ("gateup", "mlp"):
                 h = mx.fast.rms_norm(x, mg, EPS)
                 a_ = mnn.gelu_approx(qmm(h, w["gateup"][0])) * qmm(h, w["gateup"][1])
@@ -123,27 +130,31 @@ def make_g4(m):
                 x = flat_m(x, D) if m > 1 else x + 0  # the head's input does not depend on its output: plain repeats
         mx.eval(x, *side)
 
-    def own(x_, g_, *ws):
+    def own(x_, g_, res_, *ws):
         it = iter(ws)
         lw = {nm: [(next(it), next(it)) for _ in LW[nm]] for nm in LW}
         g = current_graph()
         x, side = x_, []
         for j in range(chain):
             w = {nm: lw[nm][j % len(lw[nm])] for nm in lw}
+            # the opt graph (models/gemma4/model.py, model.next_norm): projections read the row the previous
+            # post-norm kernel already normalized (plain GEMVs / GEMMs); oq / og include that post-norm kernel
             if case in ("q", "qg", "qkv", "qkg"):
-                outs = [F.rmsnorm_gemm_q40_opt_f16_gpu(x, g_, *w[nm], EPS) for nm in ops]
+                outs = [F.gemm_q40_opt_f16_gpu(x, *w[nm]) for nm in lops]
                 side += outs[1:]
-                x = g.view(outs[0], lk.TensorType(lk.f16, [m, D]))
+                x = g.view(outs[0], lk.TensorType(lk.f16, [m, D]))  # first m * D values of the (fused) output
             elif case in ("oq", "og"):
                 y = F.gemm_q40_opt_f16_gpu(x, *w[ops[0]])
-                x = g.view(F.rmsnorm_gemm_q40_opt_f16_gpu(y, g_, *w[ops[1]], EPS), lk.TensorType(lk.f16, [m, mats[ops[0]][1]]))
+                hh, yn = F.postnorm_add_rms_g4_f16_gpu(y, g_, res_, g_, EPS)
+                side.append(hh)
+                x = g.view(F.gemm_q40_opt_f16_gpu(yn, *w[ops[1]]), lk.TensorType(lk.f16, [m, mats[ops[0]][1]]))
             elif case in ("gateup", "mlp"):
-                a_ = F.rmsnorm_gemm_geglu_q40_opt_f16_gpu(x, g_, *w["gateup"], EPS)
+                a_ = F.gemm_geglu_q40_opt_f16_gpu(x, *w["gateup"])
                 x = g.view(a_, lk.TensorType(lk.f16, [m, D])) if case == "gateup" else F.gemm_q40_opt_f16_gpu(a_, *w["down"])
             else:
                 side.append(F.softcap_f32_gpu(F.lm_head_last_q40_opt_f16_gpu(F.rmsnorm_g4_f16_gpu(x, g_, EPS), *w["head"]), 30.0))
         return (x, *side)
-    a = [lx, lg] + [t for nm in LW for pair in LW[nm] for t in pair]
+    a = [lx, lg, lres] + [t for nm in LW for pair in LW[nm] for t in pair]
     mod = lk.compile(own, input_types=[T(v) for v in a], options=opts)
 
     def f_own():
@@ -304,10 +315,11 @@ def make_chain(m):
     xn = (rng.standard_normal((1, D)) * 0.5).astype(np.float16)
     gn = (1 + 0.1 * rng.standard_normal(D)).astype(np.float16)
     mw = {k_: mx.array(v) for k_, v in W.items()}
-    mxx, mg = mx.array(xn), mx.array(gn)
+    resn = (rng.standard_normal((m, D)) * 2).astype(np.float16)
+    mxx, mg, mxres = mx.array(xn), mx.array(gn), mx.array(resn)
     mx.eval(mxx, mg, *mw.values())
     lw = {k_: lk.from_numpy(v, device="gpu") for k_, v in W.items()}
-    lx, lg = lk.from_numpy(xn, device="gpu"), lk.from_numpy(gn, device="gpu")
+    lx, lg, lres = lk.from_numpy(xn, device="gpu"), lk.from_numpy(gn, device="gpu"), lk.from_numpy(resn, device="gpu")
     from lokinfer.graph import current_graph
     view4096 = lambda v: current_graph().view(v, lk.TensorType(lk.f16, [1, D]))
 
@@ -860,7 +872,8 @@ def make_rms(m):
     rng = np.random.default_rng(m)
     xn = (rng.standard_normal((m, D)) * 0.5).astype(np.float16)
     gn = (1 + 0.1 * rng.standard_normal(D)).astype(np.float16)
-    mxx, mg = mx.array(xn), mx.array(gn)
+    resn = (rng.standard_normal((m, D)) * 2).astype(np.float16)
+    mxx, mg, mxres = mx.array(xn), mx.array(gn), mx.array(resn)
     mx.eval(mxx, mg)
 
     def f_mlx():
@@ -868,7 +881,7 @@ def make_rms(m):
         for _ in range(chain):
             o = mx.fast.rms_norm(o, mg, EPS)
         mx.eval(o)
-    lx, lg = lk.from_numpy(xn, device="gpu"), lk.from_numpy(gn, device="gpu")
+    lx, lg, lres = lk.from_numpy(xn, device="gpu"), lk.from_numpy(gn, device="gpu"), lk.from_numpy(resn, device="gpu")
 
     norm = F.rmsnorm_row_opt_f16_gpu if m == 1 else F.rmsnorm_f16_gpu  # 1 row: the graph's op since 2026-12-10
 
