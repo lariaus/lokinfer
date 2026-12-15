@@ -421,3 +421,19 @@ default 64x64 kept. Lesson: confirm a cross-session ratio change with a same-pro
 - The user ruled out both lossy levers: f32 accumulators stay in every GEMM / GEMV, the KV cache stays f16, no extra
   weight quantization. Remaining work = lossless only. Both kept on file as parked ideas (user: may revisit in some months; long-term parking,
   not a pending item): docs/models/gemma4.md "Parked lossy levers".
+
+## 2026-12-15 09:06-09:09 · prefill 128 research pass (agent, sources read): no untried lossless lever fits 128 rows
+- Sources: MLX quantized.cpp (qmm_splitk ~512-tile target, PR #3120 / #4641 f32 partials; tile choice 32x32 pre-M3,
+  64x64 only at M > 256 with >= 160 tiles, PR #4709), metal-flash-attention GEMMKernelDescriptor.swift (48x48 on
+  Apple7/8, 32x32 when <= 6 tiles per core; async copy helps Apple7/8), llama.cpp ggml-metal-ops.cpp (concurrent
+  encoder, token-tiles-first grid order; mul_mm 64x32 / 128 threads; open PR #30047 targets few-row batches only),
+  Stream-K (arXiv 2301.03598).
+- Mapped against this diary: split-K / stream-K (wave fill: split-K lost, the limit is per-tile efficiency, not the
+  tail), per-shape smaller tiles (32x32 / 32x64 / 64x32 / 32x32x64 lost), dequant once per 128 rows (128x64 / 128x32
+  lost on registers), async copy (our f16 async-copy GEMM lost +12-31 %; the Q4 tile would add a threadgroup round
+  trip before the dequant), grid order (weights stream at ~31 GB/s, DRAM not the limit), concurrent q / k / v and
+  gate / up (already one fused GEMM each). 48x48 pads 128 rows to 144 (11 % wasted MMA).
+- State: prefill 128 = 8.8 TF/s overall, ~93 % of the f16 GEMM's ~9.5 TF/s on this chip; the remaining gap is the
+  Q4_0 dequant's ALU share of a K step (7-8 %). Lossless ways left to cut it need either half the dequant work per
+  weight (both 64-row tiles share it: the 128-row tiles lost on occupancy) or f16 weights (2x memory: impossible at
+  17 GB on 32 GB). Page lead stays +14.8 % (906.1 vs llama.cpp 1040.0 ms).

@@ -2662,5 +2662,7 @@ Night (phone back, autonomous):
   sweep -> Q4_0 NT cap 2 (q -8 %, qkg -6 %, oq -3 %), tests q40 682; model opt tests running.
 - 08:56-09:01 (5 min) G4: lossy levers parked long-term (user: may revisit in months; todo, models/gemma4.md, diary);
   exit criteria written into todo (user 09:00: forward pass only, no L3); L2 A B A B of the NT cap running.
-- 09:01-09:10 (9 min) G4.14-15: L2 prefill 16 A B A B of the Q4_0 few-row NT cap: -0.2 % (noise) -> kept as an L1
+- 09:01-09:06 (5 min) G4.14-15: L2 prefill 16 A B A B of the Q4_0 few-row NT cap: -0.2 % (noise) -> kept as an L1
   win, no re-record; env switch removed, q40 tests 692 passed; research pass for prefill 128 levers (agent).
+- 09:06-09:09 (3 min) G4.14-15: prefill 128 lever research mapped against the diary: all tried / not applicable;
+  prefill 128 at ~93 % of the f16 GEMM ceiling (diary).

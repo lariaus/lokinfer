@@ -211,6 +211,9 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
         (2) Quantized attention / KV cache (e.g. q8): halves KV traffic (sliding decode reads ~840 MB of f16 KV per
         token at C >= 1024; attention ~4.6 ms of ~69 ms at C=1024, more at C=16384 global). llama.cpp / MLX default to
         f16 KV. Details: docs/models/gemma4.md "Parked lossy levers".
+      - [x] 09:06-09:09 prefill 128 research pass (agent: MLX qmm_splitk / tile rule, MFA 48x48 + async copy,
+        llama.cpp concurrency / grid order, Stream-K): every lever already raced and lost at 128 rows or does not fit
+        (48x48 pads to 144 rows); prefill 128 at ~93 % of the f16 GEMM ceiling, gap = Q4_0 dequant ALU (diary).
       - [ ] next candidates (research 06:35): 48x48 Q4_0 tile (MFA's Apple7/8 choice; needs a new loader thread map),
         simdgroup async copy of raw Q4_0 blocks (MFA: helps Apple7/8), lower-energy decode GEMV variants.
         Search online first: MFA GEMMKernelDescriptor block sizes + async copy (GEMMHeaders.swift), applegpu ISA notes on
