@@ -437,3 +437,12 @@ default 64x64 kept. Lesson: confirm a cross-session ratio change with a same-pro
   Q4_0 dequant's ALU share of a K step (7-8 %). Lossless ways left to cut it need either half the dequant work per
   weight (both 64-row tiles share it: the 128-row tiles lost on occupancy) or f16 weights (2x memory: impossible at
   17 GB on 32 GB). Page lead stays +14.8 % (906.1 vs llama.cpp 1040.0 ms).
+
+## 2026-12-15 09:09-09:10 · last two candidates closed by existing evidence (no race)
+- 48x48 Q4_0 tile at 512 / 2048 rows: the f16 48x48x32 2x2 tile (MFA's Apple7/8 block, f16_fused.metal) already lost
+  to our 64x64 on this chip (Llama 8B diary: down 2048 -5 %, o -6 %, gate|up / qkv tie; 1024 rows down -10 %), and a
+  Q4_0 tile pays the dequant once per BM rows: 48 instead of 64 = +33 % dequant per MMA. Not built.
+- Lower-instruction decode GEMV: lk_q40_hx_dot8 already decodes 8 nibbles with one shift (A / C at 1024 + v,
+  B / D at 1024 + 16 v under x pre-scaled by 1/16); the rest of the per-weight cost is the half -> float converts of
+  the f32 dot, which only half products / accumulation would remove (parked lossy lever).
+- Known lossless candidate list is empty -> new online research pass (agent) before anything else.

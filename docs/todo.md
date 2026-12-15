@@ -214,7 +214,10 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
       - [x] 09:06-09:09 prefill 128 research pass (agent: MLX qmm_splitk / tile rule, MFA 48x48 + async copy,
         llama.cpp concurrency / grid order, Stream-K): every lever already raced and lost at 128 rows or does not fit
         (48x48 pads to 144 rows); prefill 128 at ~93 % of the f16 GEMM ceiling, gap = Q4_0 dequant ALU (diary).
-      - [ ] next candidates (research 06:35): 48x48 Q4_0 tile (MFA's Apple7/8 choice; needs a new loader thread map),
+      - [x] 09:09-09:10 48x48 Q4_0 tile (f16 48x48 lost on this chip; +33 % dequant per MMA) and lower-instruction
+        decode GEMV (already one shift per 8 nibbles; rest = f32 dot converts) closed without a race (diary).
+      - [~] 09:10 fresh online research pass for new lossless levers (agent): Apple GPU quantized GEMM / GEMV 2025-2026.
+      - [x] (closed 09:10) next candidates (research 06:35): 48x48 Q4_0 tile (MFA's Apple7/8 choice; needs a new loader thread map),
         simdgroup async copy of raw Q4_0 blocks (MFA: helps Apple7/8), lower-energy decode GEMV variants.
         Search online first: MFA GEMMKernelDescriptor block sizes + async copy (GEMMHeaders.swift), applegpu ISA notes on
         async copy, llama.cpp mul_mv q4_0 instruction mix.

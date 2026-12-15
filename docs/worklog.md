@@ -2666,3 +2666,5 @@ Night (phone back, autonomous):
   win, no re-record; env switch removed, q40 tests 692 passed; research pass for prefill 128 levers (agent).
 - 09:06-09:09 (3 min) G4.14-15: prefill 128 lever research mapped against the diary: all tried / not applicable;
   prefill 128 at ~93 % of the f16 GEMM ceiling (diary).
+- 09:09-09:10 (1 min) G4.14-15: 48x48 tile and lower-instruction decode GEMV closed by existing evidence; fresh online
+  research pass started (agent).
