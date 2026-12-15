@@ -2631,3 +2631,9 @@ Night (phone back, autonomous):
 - 06:10-06:24 L2 A B A B: prefill 512 -2.4 %, 2048 -2.6 % with the fused GeGLU -> kept, committed.
 - 06:24-06:33 down 32x32x64 tile screen (rejected); re-record prefill 512 3747.9, 2048 15664.4 ms (page best 8 / 8:
   prefill +14.8 .. +24.9 %, decode +15.9 .. +67.8 %).
+
+## 2026-12-15 06:33-06:38 · 32x32 tiles at 128 rows rejected; decode C=1024 profile; research round (5 min)
+- 32x32 tiles at 128 rows (og / mlp): slower -> rejected; third 128-row try without a win -> research agent (128-row
+  Q4 GEMM on Apple GPUs, DVFS after long prefills) from 06:35.
+- Decode C=1024 profile: GEMVs 49 of ~64 ms, ~3 ms dispatch gaps (484 kernels); post-norm fusion skipped (the same
+  last-arrival design gained nothing for Qwen). Commits ebec763 (diary / todo), c921598 (results re-records).
