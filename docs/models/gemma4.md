@@ -91,17 +91,17 @@ Q4_0 kernels by rows M:
 
 References: llama.cpp master (Metal, flash attention, f16 KV) and MLX (mlx-lm on an exact Q4_0 -> affine-4-bit
 conversion, `bench/models/gguf_q40_to_mlx.py`). `bench/models/bench_gemma4_baselines.py` / `bench_gemma4.py`
-(`--record` -> perf/results.json). Recorded 2026-12-15 (decode cards cool, one per session):
+(`--record` -> perf/results.json). Recorded 2026-12-15, last rows 08:00 (cool start, one card per session):
 
 | case | lokinfer | llama.cpp | MLX | lokinfer vs fastest |
 |---|---|---|---|---|
-| prefill 16 | 136.7 | 160.9 | 320.7 | +17.7 % |
-| prefill 128 | 917.9 | 1040.0 | 1723.5 | +13.3 % |
-| prefill 512 | 3930.8 | 4512.9 | 6634.6 | +14.8 % |
-| prefill 2048 | 16475.8 | 19558.7 | 25896.9 | +18.7 % |
+| prefill 16 | 132.7 | 160.9 | 320.7 | +21.2 % |
+| prefill 128 | 906.1 | 1040.0 | 1723.5 | +14.8 % |
+| prefill 512 | 3747.9 | 4512.9 | 6634.6 | +20.4 % |
+| prefill 2048 | 15664.4 | 19558.7 | 25896.9 | +24.9 % |
 | decode C=128 | 50.6 | 84.9 | 100.4 | +67.8 % |
-| decode C=1024 | 74.5 | 86.4 | 102.4 | +15.9 % |
-| decode C=4096 | 75.3 | 97.1 | 96.7 | +28.3 % |
+| decode C=1024 | 69.3 | 86.4 | 102.4 | +24.7 % |
+| decode C=4096 | 74.3 | 97.1 | 96.7 | +30.2 % |
 | decode C=16384 | 67.2 | 156.8 | 111.8 | +66.3 % |
 
 Level 1 (kernels vs MLX by GPU time, every E2E shape): 72 / 72 cells win (diary scorecard, 2026-12-15 03:16).
@@ -122,5 +122,12 @@ Level 1 (kernels vs MLX by GPU time, every E2E shape): 72 / 72 cells win (diary 
 - Decode (C=128, ~50 ms): Q4_0 GEMVs ~46 ms (17.3 GB per token; ~365 GB/s at full clock = the read peak), at the
   sustained clock they become issue-bound (hence the exponent decode). Floor ~45 ms at full clock.
 - Prefill: 98 % Q4_0 GEMMs at ~7.9 TF/s (128 rows) to ~9.1 TF/s (1024 rows) vs ~9.5-9.7 TF/s for plain f16 GEMMs on
-  this chip; counters: ALU-bound (MMA + dequant). Rejected: 128x64 tiles, dequant + f16 GEMM at 1024 rows.
+  this chip; counters: ALU-bound (MMA + dequant). Kept: half dequant + aligned float GEMMs for the split GeGLU
+  (f16.q40_f32_hd), the fused GeGLU GEMM from 512 rows (f16.q40_geglu_gu), the shift-free nibble decode in the
+  few-row kernel (16 rows, lk_q4_nib8). Rejected at 128 rows: split-K, 32x32 / 32x64 / 64x32 / 128x64 / 128x32
+  tiles, swizzle (weights stream at ~31 GB/s, far from the DRAM limit), half MMA operands in the few-row kernel
+  (identical code), dequant + f16 GEMM at 1024 rows. Left: half accumulation (lossy, a user decision).
+- Power: long prefills and the decodes after them run under the power / thermal limiter (P8 requested, 1220-1246 MHz
+  at ~43 W during prefill 2048; 653-883 MHz in decode after a 1024-token prefill; back-to-back prefill 128 calls
+  drift 924 -> ~1250 ms). Energy per token sets sustained speed.
 - Idea not tried: global layers store only V (k_eq_v: K = rope(V * k_norm gain)), halving long-context KV reads.
