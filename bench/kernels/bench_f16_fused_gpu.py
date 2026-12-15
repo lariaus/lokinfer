@@ -48,7 +48,7 @@ class _Ops:
 
 F = _Ops()
 
-f16, i64 = lk.f16, lk.i64
+f16, i64, u8 = lk.f16, lk.i64, lk.u8
 
 
 def TT(dt, *shape):
@@ -117,6 +117,13 @@ def g4g_case(name, t, pos):
     return name, [(f16, (t, 32 * 512), 0.05), (f16, (cap, 2048), 1.0), (f16, (cap, 2048), 1.0), ("pos", pos)], fn, fn
 
 
+def q40_gemv_case(name, k, n, geglu):
+    # Gemma 4 31B decode GEMV (Q4_0: random nibbles, f16 scales per 32 values); geglu: [gate ; up] = 2n rows
+    rows = 2 * n if geglu else n
+    fn = F.gemm_geglu_q40_opt_f16_gpu if geglu else F.gemm_q40_opt_f16_gpu
+    return name, [(f16, (1, k), 1.0), (u8, (rows, k // 2), 1.0), (f16, (rows, k // 32), 0.01)], fn, fn
+
+
 def gqa8b_case(name, t, pos):
     """Llama 3.1 8B prefill attention (32 q heads, 8 kv heads, head dim 128): q [t, 4096], caches [cap, 1024]
     (2026-12-03, Mac own attention counters; run with LOKINFER_F16_ATTN_OWN=<variant> so the own kernel runs)."""
@@ -183,6 +190,9 @@ def cases(iphone: bool):
     out.append(gemm_case("gemm_add llama8b down M=2048 [14336x4096]", 2048, 14336, 4096, "add"))
     # Gemma 4 global (hd 512, 4 kv heads) prefill attention (2026-12-15, L1 g4ag 1024@1024 loser: blocked path counters)
     out.append(g4g_case("attention_g4 global T=1024 pos=1024", 1024, 1024))
+    # Gemma 4 decode Q4_0 GEMVs (2026-12-15: issue-bound at the sustained decode clock)
+    out.append(q40_gemv_case("gemv_q40 g4 gateup M=1 [5376x2x21504]", 5376, 21504, True))
+    out.append(q40_gemv_case("gemv_q40 g4 down M=1 [21504x5376]", 21504, 5376, False))
     if not iphone:
         out.append(gqa_case("attention_gqa prefill T=2048 pos=13570", 2048, 13_570))
     for s in (3900,) + (() if iphone else (15_600,)):
@@ -210,6 +220,7 @@ def build(fn, specs, reps=1):
 def mac_arrays(specs, seed=0):
     r = np.random.default_rng(seed)
     return [np.array([s[1]], np.int64) if s[0] == "pos" else
+            r.integers(0, 256, s[1], dtype=np.uint8) if s[0] is u8 else
             (s[2] * r.standard_normal(s[1])).astype(np.float16 if s[0] is f16 else np.float32) for s in specs]
 
 

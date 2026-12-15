@@ -2569,3 +2569,37 @@ Night (phone back, autonomous):
   gemma4, public numbers): forward-pass launch tricks worth 0-3 % here; our graph already fuses the ops llama.cpp
   leaves separate (~7 vs ~22 dispatches per layer). Diary 03:10.
 - G4.11-12 closed on the recorded race; G4.13 (L2 record) started.
+
+## 2026-12-15 03:17-03:26 · L2 record, lokinfer opt on the 8 dashboard cases (9 min)
+- Health check 03:17: load 3-5, swap 22.8 GB (stale), thermal pressure 0. Pilot decode C=128 51.7 ms, prefill 128 934 ms.
+- Record (bench_gemma4.py --record): prefill 16 / 128 / 512 / 2048 = 136.7 / 917.9 / 3931 / 16476 ms (llama.cpp
+  160.9 / 1040 / 4513 / 19559: all win); decode C=128 / 1024 / 4096 / 16384 = 63.1 / 78.6 / 72.9 / 95.5 ms (fastest
+  ref 84.9 / 86.4 / 67.7 MLX / 111.8 MLX). Pressure reached 2 from the prefill 2048 card on: decode rows hot.
+- Loser: decode C=4096 vs MLX 67.7 (MLX's row is below its own C=128 100.4). Cool A B A B lokinfer / MLX launched 03:26.
+
+## 2026-12-15 03:26-03:37 · cool A B A B decode C=4096 + L2 page check (11 min)
+- scripts/mac_wait_cool.py before each block: lokinfer 64.8 / 78.2 ms, MLX 95.8 / 96.7 ms (MLX's 00:51 67.7 row was
+  an outlier). Recorded page (perf/summary.json): lokinfer best on 8 / 8 Gemma cases, +9.8 % (decode C=1024, hot)
+  to +34.7 %. Next: decode run-to-run variance + margins (G4.14-15).
+
+## 2026-12-15 03:37-03:51 · decode variance + cool re-records (14 min)
+- Decode variance traced to the GPU clock after a long prefill (powermetrics 885-1040 vs 1398 MHz; DRAM read probe
+  holds 1398 MHz / 364 GB/s). Tip added to docs/benchmarking.md, diary 03:36.
+- Cool re-records, one card per session: decode C=128 51.1 ms (+66 % vs llama.cpp), C=1024 77.2 (+12 %), C=16384
+  76.3 (+46 % vs MLX). C=1024 slower than C=16384 = a defect; per-op profile queued.
+- Lost ~3 min: two queued until-loops matched their own command lines with `pgrep -f` (self-match deadlock);
+  replaced by one plain sequence.
+
+## 2026-12-15 03:51-04:05 · decode profile, dequant-GEMM rejected, GEMV exponent decode (14 min)
+- Decode C=1024 / 2048 per-call profiles: the slow C=1024 row is clock drift (62 -> 75 ms), not a defect.
+- Rejected: dequant + f16 GEMM at 1024 rows (q / gateup / mlp / oq within noise of the direct Q4_0 GEMM).
+- GEMV counters (gate|up): ALU 57 %, buffer read limiter 86 %; line mix: nibble decode 68 % of instructions. New
+  HX variant (exponent decode, two halves per AND + OR): 3.3 -> 2.1 instructions per weight; tests 601 passed forced.
+  L1 race default vs h on 8 decode cells from 04:04.
+
+## 2026-12-15 04:05-04:21 · GEMV exponent decode: L1 8 / 8, default, L2 A B A B (16 min)
+- L1 race default vs 4x4h: 8 / 8 decode cells faster (1-2.5 %). Made 4x4h the Q4_0 default (plain + GeGLU).
+- Tests: kernels 676 passed, model opt 5 / 5.
+- L2 A B A B: decode C=128 -1.7 %, C=1024 -7 % (70.4 vs 75.6 ms). Cool re-record of the 4 decode cards from 04:20.
+- 04:20-04:31 cool re-record (one card per session): decode C=128 / 1024 / 4096 / 16384 = 50.6 / 74.5 / 75.3 /
+  67.2 ms. Page: best on 8 / 8 Gemma cases, +13.3 % (prefill 128) .. +67.8 % (decode C=128).

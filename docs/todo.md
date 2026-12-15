@@ -97,6 +97,23 @@ set 26.8 GB).
       Search online first: llama.cpp kernel_rms_norm_mul_add / kernel_norm vectorization (float4, ne00_4), MLX
       rms_norm "looped" vs single-pass kernels (rms_norm.metal, N_READS 4), Apple GPU latency of strided loads.
 - [~] G4.13 results.html entries + homepage shapes (L2: lokinfer opt rows, bench_gemma4.py --record, A B A B vs the fastest reference)
+      - [x] L2 record 03:18-03:35 (perf/summary.json): lokinfer best on 8 / 8 cases. prefill 16 / 128 / 512 / 2048
+        +17.7 / +13.3 / +14.8 / +18.7 % vs llama.cpp; decode C=128 / 1024 +34.7 / +9.8 % vs llama.cpp, C=4096 +23.7 %
+        vs MLX (cool A B A B: ours 64.8 / 78.2, MLX 95.8 / 96.7; MLX's old 67.7 row was an outlier), C=16384 +17.0 % vs
+        MLX. Decode rows C=128 / 1024 / 16384 taken hot (pressure 2).
+      - [~] G4.14-15 widen the margins. 03:48 cool re-records (one card per session, mac_wait_cool): decode C=128 51.1
+        (+66 %), C=1024 77.2 (+12 %), C=4096 78.2 (+24 %), C=16384 76.3 ms (+46 %). Variance = GPU clock after a long
+        prefill (885-1040 MHz vs 1398; diary 03:36). Open: C=1024 slower than C=16384 (defect, per-op profile queued);
+        L1 race dequant + f16 GEMM at 1024 rows (f16.q8_direct_max_rows 512; MLX issue #3251).
+      - [x] decode GEMV exponent nibble decode (f16.q40_gemv / _geglu "4x4h"): counters gate|up GEMV ALU util 57 %,
+        buffer read limiter 86 %, issue-bound at the sustained clock; decode 3.3 -> 2.1 instructions per weight
+        (kernel 362 -> 320, GeGLU 647 -> 553). L1 04:09: 8 / 8 decode cells faster (1-2.5 %) -> default 4x4h;
+        tests 676 + model opt 5 / 5. L2 A B A B: C=128 -1.7 %, C=1024 -7 %. Cool re-record 04:20-04:30 (page):
+        decode C=128 / 1024 / 4096 / 16384 = 50.6 / 74.5 / 75.3 / 67.2 ms = +67.8 / +15.9 / +28.3 / +66.3 %.
+        Page 04:31: best on 8 / 8, weakest prefill 128 +13.3 %, prefill 512 +14.8 %, decode C=1024 +15.9 %.
+        Rejected 03:55: dequant + f16 GEMM at 1024 rows (within noise). C=1024 "defect" = clock drift (62 -> 75 ms).
+        Search online first: Apple GPU decode run-to-run variance (clock states, SLC), llama.cpp / MLX decode
+        variance reports, residency-set behaviour under swap.
       Search online first: llama-bench -ub (prefill chunk parity), mlx-lm generate timing, forward-pass fusion ideas (diary 03:10).
 - [ ] G4.14-15 beat every reference on every case (L1 then L2)
 - [ ] G4.16 doc sweep (docs/models/gemma4.md, how-to-port-model-details.md, diaries)

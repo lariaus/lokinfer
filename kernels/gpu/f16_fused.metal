@@ -4259,6 +4259,18 @@ inline float lk_q4_dot16(const float4 xp0, const float4 xp1, const float4 xp2, c
          (dot(xp2, float4(ushort4(w.z) & m)) + dot(xp3, float4(ushort4(w.w) & m)));
 }
 constant float4 kLkQ4Pre = float4(1.0f, 1.0f / 16.0f, 1.0f / 256.0f, 1.0f / 4096.0f);
+// Q4_0 GEMV exponent decode (HX, 2026-12-15: the GEMV is issue-bound at the sustained decode clock; the mask + float
+// convert decode above is ~3.2 instructions per weight): per uint of 8 nibbles (values 8i .. 8i + 7, value 8i + t at
+// bits 4t), one AND + one OR make two exact halves 1024 + v (or 1024 + 16 v) at once ((w & 0x000F000F) | 0x64006400:
+// 0x6400 = 1024, ulp 1 up to 2048), the second byte pair after one shift. x pre-scaled by kLkQ40Hx (the 16 v slots by
+// 1/16, powers of two: exact); the 1024 offsets are removed once per step by the caller (1024 * sum of the scaled x).
+constant float4 kLkQ40Hx = float4(1.0f, 1.0f / 16.0f, 1.0f, 1.0f / 16.0f);
+inline float lk_q40_hx_dot8(const float4 xa, const float4 xb, const uint w) {
+  const uint w8 = w >> 8;
+  const half2 A = as_type<half2>((w & 0x000F000Fu) | 0x64006400u), B = as_type<half2>((w & 0x00F000F0u) | 0x64006400u);
+  const half2 C = as_type<half2>((w8 & 0x000F000Fu) | 0x64006400u), D = as_type<half2>((w8 & 0x00F000F0u) | 0x64006400u);
+  return dot(xa, float4(A.x, B.x, C.x, D.x)) + dot(xb, float4(A.y, B.y, C.y, D.y));
+}
 
 // Q6_K LM-head layout "q6h" (BITS 62; the certified K-quant head, F11 2026-11-28): q6 = 2 t + r with t = q6 >> 1 (5 bits)
 // = A + 16 C, r = q6 & 1. Per row: plane t5 = per 256 values 160 bytes {A nibbles in pair order [128], C bits [32]
@@ -4333,7 +4345,7 @@ inline float lk_q6k_hdot16(const float4 x0, const float4 x1, const float4 x2, co
 // VPL (BITS = 4 only): values per lane per step: 16 (8 bytes per row) or 32 (one uint4 = 16 bytes per row, half a
 // group; C11: more bytes in flight per lane, K = 4096 in one pass at NSG = 4).
 template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, uint VPL = 16, bool RS = false,
-          bool GELU = false>
+          bool GELU = false, bool HX = false>
 [[kernel]] void lk_q8_gemv_ks(const device half* x [[buffer(0)]], const device uchar* q [[buffer(1)]],
                               const device half* sc [[buffer(2)]], const device half* bi [[buffer(3)]],
                               device OutT* out [[buffer(4)]], const device half* res [[buffer(5)]],
@@ -4407,6 +4419,12 @@ template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, u
     const float xs = dot(x0 + x1 + x2 + x3, float4(1.0f));
     const uint gi = k0 / lk_qgs(BITS);
     const float4 p0 = x0 * kLkQ4Pre, p1 = x1 * kLkQ4Pre, p2 = x2 * kLkQ4Pre, p3 = x3 * kLkQ4Pre;
+    float4 h0, h1, h2, h3;
+    float hoff = 0.0f;
+    if (BITS == 40 && HX) {
+      h0 = x0 * kLkQ40Hx, h1 = x1 * kLkQ40Hx, h2 = x2 * kLkQ40Hx, h3 = x3 * kLkQ40Hx;
+      hoff = 1024.0f * dot((h0 + h1) + (h2 + h3), float4(1.0f));
+    }
     // Q6_K high bits (F11 2026-11-28): value 4i + t = (h >> (8i + 2t)) & 3 of the lane's uint h; x pre-scaled by
     // 16 * 2^-(8i + 2t) (exact powers of two) once per step, so each row needs only h & mask -> float -> fma (no shifts,
     // no byte extracts; llama.cpp mul_mv's mask trick); the 16 of q = lo + 16 hi folded in.
@@ -4465,7 +4483,12 @@ template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, u
       }
       float d;
       if (BITS == 40) {  // Q4_0: 16 values in one block of 32
-        d = lk_q4_dot16(p0, p1, p2, p3, *reinterpret_cast<const device ushort4*>(q + size_t(rows[r]) * (k / 2) + k0 / 2));
+        if (HX) {
+          const uint2 w2 = *reinterpret_cast<const device uint2*>(q + size_t(rows[r]) * (k / 2) + k0 / 2);
+          d = (lk_q40_hx_dot8(h0, h1, w2.x) + lk_q40_hx_dot8(h2, h3, w2.y)) - hoff;
+        } else {
+          d = lk_q4_dot16(p0, p1, p2, p3, *reinterpret_cast<const device ushort4*>(q + size_t(rows[r]) * (k / 2) + k0 / 2));
+        }
         acc[r] = fma(float(sc[size_t(rows[r]) * groups + gi]), fma(-8.0f, xs, d), acc[r]);
         continue;
       }
@@ -4913,6 +4936,21 @@ LK_Q40_GEMV(8, 2, 32, "v32")
 LK_Q40_GEMV(4, 4, 32, "v32")
 LK_Q40_GEMV(2, 4, 32, "v32")
 LK_Q40_GEMV(4, 8, 32, "v32")
+// HX: the exponent decode (lk_q40_hx_dot8), VPL 16 only
+#define LK_Q40_GEMV_HX(NSG, NR)                                                                                      \
+  template [[host_name("lk_q40_gemv_ks_" #NSG "x" #NR "h")]] [[kernel]] void                                         \
+  lk_q8_gemv_ks<NSG, NR, false, half, 40, 16, false, false, true>(const device half*, const device uchar*,          \
+                                                                  const device half*, const device half*,           \
+                                                                  device half*, const device half*,                 \
+                                                                  constant LkQ8GemvParams&, uint, uint, uint);      \
+  template [[host_name("lk_q40_gemv_ks_" #NSG "x" #NR "h_geglu")]] [[kernel]] void                                   \
+  lk_q8_gemv_ks<NSG, NR, true, half, 40, 16, false, true, true>(const device half*, const device uchar*,            \
+                                                                const device half*, const device half*,             \
+                                                                device half*, const device half*,                   \
+                                                                constant LkQ8GemvParams&, uint, uint, uint);
+LK_Q40_GEMV_HX(4, 4)
+LK_Q40_GEMV_HX(4, 2)
+LK_Q40_GEMV_HX(8, 1)
 // the tied LM head (f32 out)
 template [[host_name("lk_q40_gemv_ks_4x4v32_f32")]] [[kernel]] void lk_q8_gemv_ks<4, 4, false, float, 40, 32>(
     const device half*, const device uchar*, const device half*, const device half*, device float*,

@@ -142,3 +142,48 @@ ours / MLX, GPU time, dependent chains (bench/external/ab_gpu_time.py, MODEL=gem
 |---|---|---|---|---|---|---|---|---|---|
 | g4as | 0.741 | 0.718 | 0.856 | 0.803 | 0.250 | 0.928 | 0.855 | 0.809 | 0.803 |
 | g4ag | 0.927 | 0.700 | 0.776 | 0.692 | 0.194 | 0.949 | 0.708 | 0.829 | 0.966 |
+
+## 2026-12-15 03:36-03:45 · decode run-to-run variance = the GPU clock after a long prefill
+
+- Symptom: decode C=4096, two cool runs (scripts/mac_wait_cool.py before each): 64.8 vs 78.2 ms.
+- Per-call profile (20 back-to-back calls after the 4096-token prefill): wall 70 -> 95 ms within ~1 s, kernel sum
+  58 -> 72 ms (the Q4_0 GEMVs), host gaps flat at ~3 ms per call: the GPU got slower, not the runtime.
+- powermetrics (gpu_power, 250 ms): prefill at 1398 -> ~1250 MHz, then decode at 885-1040 MHz. A pure DRAM read
+  (`prof-lokinfer peaks`, ~6 s) holds 1398 MHz / 364 GB/s, so the drop is not DVFS reacting to memory-bound code: it
+  is the power / thermal state left by the long prefill (the same for every engine).
+- Consequence: decode records start cool and are alternated (A B A B); a decode row taken right after the prefill
+  2048 card ran hot (C=128 63.1 vs 51.7 ms cool). Sources: github.com/maderix/apple-gpu-dvfs (firmware picks the
+  P-state from the power budget; M2 Max 30-core GFLOPS vs power cap), BaseRT arXiv 2607.00501 (no DVFS discussion).
+- 03:51 per-call profiles after a cool-down: decode C=1024 wall 62.3 -> 75 ms over 20 calls (attention 4.3 ms of
+  66 ms kernels), C=2048 67.6 -> 91 ms (attention 5.3 ms). The recorded C=1024 77.2 ms is the drift, not a C=1024
+  defect. The Q4_0 GEMVs (gemm_q40_opt + geglu, 56-62 ms) grow with the falling clock: at the sustained clock they
+  are issue-bound, not DRAM-bound, so fewer instructions per weight byte would speed up sustained decode.
+
+## 2026-12-15 03:52-03:55 · rejected: dequant + f16 GEMM at 1024 rows (f16.q8_direct_max_rows 512)
+
+Idea: MLX issue #3251 (M2 Ultra: dequantize to f16 + plain GEMM beats the fused quantized GEMM on prefill). Race
+(ab_gpu_time, 1024 rows, ours / MLX): q 0.896, gateup 0.916, mlp 0.888, oq 0.909 vs the direct Q4_0 GEMM 0.900 /
+0.913 / 0.905 / 0.914: within the noise -> kept direct. q 1024 runs 9.1 TF/s (90 GFLOP in 9.88 ms) against the f16
+GEMM ceiling 9.5-9.7 TF/s: the prefill GEMMs are near the roof on this chip.
+
+## 2026-12-15 03:56-04:08 · decode GEMV exponent nibble decode (f16.q40_gemv "4x4h")
+
+- Why: at the sustained decode clock the Q4_0 GEMVs are issue-bound (gate|up counters: ALU util 57 %, buffer read
+  limiter 86 %, occupancy 20 %); `prof-lokinfer lines`: the nibble decode (`ushort & mask` -> float -> dot) is 68 % of
+  the kernel, ~3.3 instructions per weight.
+- Research: llama.cpp mul_mv q4_0 (`block_q_n_dot_y`) and MLX qmv `qdot` both use the mask + int->float convert
+  decode (philipturner/metal-benchmarks: conversions run on the quarter-rate integer/complex pipe, 4 cycles; bitwise
+  ops share the FMA pipe at ~1 cycle; FFMA16 = FFMA32 rate on M1/M2). The exponent trick ((w & 0x000F000F) |
+  0x64006400 = two exact halves 1024 + q per AND + OR, no convert) is in llama.cpp's few-row MMA kernel (PR #29869,
+  2-16 rows only) and in mlx-serve / TensorFold 2-4-bit kernels; applegpu docs: a 32-bit fmadd reads 16-bit sources
+  for free. No M = 1 Q4_0 kernel we found uses it.
+- Ours: lk_q40_hx_dot8 (own code), x pre-scaled by (1, 1/16, 1, 1/16), the 1024 offsets removed once per step
+  (1024 * sum of the scaled x). Native code: decode 3.3 -> 2.1 instructions per weight; lk_q40_gemv_ks_4x4 362 -> 320,
+  _geglu 647 -> 553. Kernel tests 601 passed forced (4x4h, 8x1h / 4x2h).
+- L1 race 04:04-04:09 (ab_gpu_time, decode, ours / MLX, default 4x4 then 4x4h back to back per cell): gateup 0.826 ->
+  0.809, mlp 0.838 -> 0.819, q 0.681 -> 0.670, qkv 0.634 -> 0.628, qg 0.805 -> 0.798, qkg 0.465 -> 0.458, oq 0.755 ->
+  0.745, og 0.836 -> 0.829: 8 / 8 faster (1-2.5 % in a chain at full clock) -> default 4x4h for Q4_0 (plain + GeGLU;
+  the rms-folded GEMV keeps the mask decode, unused by the next-norm graph). Kernel tests 676 passed, model opt 5 / 5.
+- L2 A B A B 04:13-04:20 (bench_gemma4.py, separate processes, mac_wait_cool before each block; old = --opts
+  f16.q40_gemv / _geglu 4x4): decode C=128 new 50.0 / 49.9 vs old 50.7 / 51.0 ms (-1.7 %); C=1024 new 70.1 / 70.7 vs
+  old 75.3 / 75.9 ms (-7 %). The gain grows with the sustained-clock share of the call, as the counters said.

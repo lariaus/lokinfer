@@ -316,6 +316,12 @@ When the Mac throttles within a minute (2026-12-10 afternoon), record one card p
 Keep that delay short: gate on pressure 0 with a 10 s floor (LOKINFER_COOL_MIN_S=10), never a fixed 90 s at a cool die
 (2026-12-10: 3 x 92 s idle per 20 s card).
 
+Decode after a long prefill (2026-12-15, Gemma 4 31B): a 4096-token prefill leaves the M2 Max GPU at 885-1040 MHz
+for the decode that follows (powermetrics gpu_power; a pure DRAM read holds 1398 MHz), so decode C=4096 measured 64.8
+or 78.2 ms on two "cool" runs and kernel time grew 58 -> 72 ms over 20 calls. Read the clock (`sudo -n powermetrics
+--samplers gpu_power -i 250`) when decode rows disagree, alternate engines, and record decode cards in their own
+session after scripts/mac_wait_cool.py.
+
 ## Benchmark fast without losing the answer (user, 2026-12-10: "running too much is crazy")
 
 Every level (kernel, forward pass, E2E) answers one question: do we beat the fastest reference at the E2E shapes.

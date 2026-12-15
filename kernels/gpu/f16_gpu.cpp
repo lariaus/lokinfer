@@ -2459,15 +2459,18 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
   if (std::string v = kernelSetting(pc, gemvKey); st.isOk() && !v.empty()) {
     if (std::sscanf(v.c_str(), "%ux%u", &s->sg, &s->r) != 2) st = Status::error(std::string(gemvKey) + ": expected SGxR, got " + v);
     if ((bits == 4 || q40 || bits == 41 || bits == 84) && v.find("v32") != std::string::npos) gemvSuffix = "v32";
+    if (q40 && v.find("v32") == std::string::npos && v.back() == 'h') gemvSuffix = "h";  // exponent decode
+  } else if (q40) {
+    gemvSuffix = "h";  // 2026-12-15: the exponent nibble decode wins all 8 Gemma 4 decode cells (diary)
   }
   // 4-bit: the SwiGLU GEMV's own shape (f16.q4_gemv_swiglu, default 4x4: C11, its 2N-row variant spills with v32)
   std::string swSuffix = gemvSuffix;
   if (bits == 4 || q40) {
     const char* swKey = q40 ? "f16.q40_gemv_geglu" : "f16.q4_gemv_swiglu";
-    s->swSg = 4, s->swR = 4, swSuffix = "";
+    s->swSg = 4, s->swR = 4, swSuffix = q40 ? "h" : "";
     if (std::string v = kernelSetting(pc, swKey); st.isOk() && !v.empty()) {
       if (std::sscanf(v.c_str(), "%ux%u", &s->swSg, &s->swR) != 2) st = Status::error(std::string(swKey) + ": expected SGxR, got " + v);
-      swSuffix = v.find("v32") != std::string::npos ? "v32" : "";
+      swSuffix = v.find("v32") != std::string::npos ? "v32" : (q40 && v.back() == 'h') ? "h" : "";
     }
   }
   for (int sw = 0; sw < 2 && st.isOk(); ++sw) {
@@ -2604,7 +2607,8 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
       for (int sw = 0; sw < (rf == "2" ? 1 : 2) && st.isOk(); ++sw) {
         const uint32_t gsg = sw && s->swSg ? s->swSg : s->sg, gr = sw && s->swR ? s->swR : s->r;
         const std::string fn = P + "rmsi_gemv_ks_" + std::to_string(gsg) + "x" + std::to_string(gr) +
-                               (mx ? "" : (sw ? swSuffix : gemvSuffix)) + (sw ? glu : "");  // MX: 16 values per lane only
+                               (mx || (sw ? swSuffix : gemvSuffix) == "h" ? "" : (sw ? swSuffix : gemvSuffix)) +
+                               (sw ? glu : "");  // MX: 16 values per lane only; h (exponent decode): plain GEMV only
         // MX: a missing fused variant (e.g. an older device build, or a shape without one) falls back to rmsnorm + the
         // GEMV instead of failing the op (the run path checks s->rmsi)
         if (!(s->rmsi[sw] = pc.gpu->pipeline(fn)) && !mx) st = Status::error("missing " + fn);
