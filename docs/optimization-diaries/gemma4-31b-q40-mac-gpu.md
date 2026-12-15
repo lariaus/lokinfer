@@ -383,3 +383,14 @@ default 64x64 kept. Lesson: confirm a cross-session ratio change with a same-pro
   docs/prof-lokinfer.md): lk_q40_gemm_64x64x32_2x2_hd / _f32_hd / lk_q40_gemm_gu_geglu 61 GPRs (832 threads),
   lk_q40_gemm_32x32x64_2x2_hd 48 (1024), lk_q4_gemm_fr_2x2_hd 66 (768); lk_f16o_gemm_64x64 65 (768). The Q4_0 GEMMs
   are not occupancy-limited relative to the f16 one: the same-shape gap is the dequant work, as the counters said.
+
+## 2026-12-15 08:33-08:41 · few-row Q4_0 dequant as one float FMA (s (1024 + q) - 1032 s) · rejected (occupancy)
+- Idea (research agent 07:04, item 1: fold the -1024 subtract and the scale into one FMA; llama.cpp scales after the
+  MMA instead): in half the folded constant would round, in float it is exact (22-bit products), so w = s (q - 8)
+  exactly, written straight into the float MMA operands (no half rounding). Native code 360 -> 330 instructions
+  (2x2), 535 -> 499 (4x2), but registers 62 -> 76 GPRs (832 -> 640 threads) and 94 -> 128 + 7 spills (512 -> 384).
+- Race 08:35-08:40 (16 rows, builds new / old / new / old): gateup 1348.7 vs 968.3 us, mlp 1886 vs 1488, og 968 vs
+  800, q 306.7 vs 221.2 (4x2) -> 20-40 % SLOWER. The few-row kernel is occupancy-sensitive: float weight registers
+  cost more than the saved instructions. Reverted. llama.cpp's scale-after-MMA layout (exact (q - 8) halves, one
+  fma per block per accumulator) would need a different per-lane nibble layout (each 8x8 MMA here mixes the two
+  32-value blocks of a 64-value step); not attempted.

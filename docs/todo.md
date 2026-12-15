@@ -192,6 +192,8 @@ set 26.8 GB).
         lossless levers already applied; lossy ones (half accumulation, KV quantization) stay user decisions.
       - [x] 08:09-08:32 full Mac test suite (scripts/test.sh) after the few-row decode + inspector change: pytest
         15912 passed / 4009 skipped, Catch2 95 / 97 (2 skipped), EXIT 0.
+      - [x] few-row Q4_0 dequant as one exact float FMA (08:33-08:41): instructions -8 % but 62 -> 76 GPRs (4x2:
+        128 + spills) -> 20-40 % slower at 16 rows. Rejected, reverted (diary).
       - [ ] USER DECISION (not enabled): chunked half accumulation in the Q4_0 prefill GEMMs (prefill 2048 runs power-
         limited at 1220-1246 MHz / 43 W, powermetrics 06:53; Llama acc16: -19..-21 % energy, lossy 4.8e-4 vs 7e-5).
       - [ ] next candidates (research 06:35): 48x48 Q4_0 tile (MFA's Apple7/8 choice; needs a new loader thread map),
