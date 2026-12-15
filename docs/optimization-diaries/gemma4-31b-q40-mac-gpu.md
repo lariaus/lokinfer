@@ -302,3 +302,17 @@ default 64x64 kept. Lesson: confirm a cross-session ratio change with a same-pro
 - Measured energy levers so far (Llama 8B diary 2026-12-01): half A / B fragments (lkm::HalfFrag / frag16): no change
   in time or power; half accumulation (acc16): -19..-21 % energy, -5 % time, but lossy (chunked KCH 2: error 4.8e-4 vs
   7e-5 f32) -> a fairness / accuracy decision that stays the user's (references accumulate in f32). Not enabled.
+
+## 2026-12-15 07:00 · threadgroup swizzle for the Q4_0 GEMMs · not built (arithmetic rules it out)
+- Idea (llama.cpp PR #27529, +5..22 % on M1 Max, not reproduced on M4 Max): order threadgroups so the row tiles
+  sharing one weight tile run together. Arithmetic first: gate / up at 128 rows reads its 115 MB of Q4_0 weights
+  twice in 7.4 ms = ~31 GB/s, under 10 % of the M2 Max's ~400 GB/s. At 1024 rows (16 row tiles) the worst case is
+  1.8 GB in 54 ms = ~34 GB/s. DRAM is not the limit at any prefill shape, so there is nothing for a swizzle to save.
+  This matches the f16 diaries (kernel-f16-gemv-gemm.md: swizzle 1 +5..9 % at 90-149 rows; Llama 8B steel swizzle
+  rejected). The draft setting was removed before any build.
+
+## 2026-12-15 07:05 · prefill 128 back to back heats the Mac: 924 -> ~1250 ms
+- g4prof2.py prefill 128, 20 timed calls right after 5 warm-ups: 925, 924, 925, 924, 943, 968, 996, 1022, 1118,
+  1038, 1040, 1177, 1255, 1257, 1199, 1378, 1223, 1213, 1206, 1195 ms. After ~10 s of continuous GEMMs, the same
+  power limiter as in the prefill 2048 powermetrics run costs ~30 %. Recorded cards start cool (mac_wait_cool) and
+  time a few calls, so they show the unthrottled ~906 ms. Energy per FLOP stays the lever for sustained use.

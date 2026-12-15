@@ -2646,3 +2646,5 @@ Night (phone back, autonomous):
 ## 2026-12-15 06:52-07:01 · power-limit measurements; decode re-records (9 min)
 - powermetrics: prefill 2048 runs at 1220-1246 MHz / 43 W after ~1.5 s (power limiter); lossy half accumulation left
   as a user decision. Decode C=1024 69.27 ms (+24.7 %), C=4096 74.26 ms (+30.2 %), cool re-records.
+- 2026-12-15 07:00-07:08 (8 min) G4.14-15: swizzle ruled out by arithmetic (weights ~31 GB/s); prefill 128 per-op
+  profile = 98 % Q4_0 GEMMs; back-to-back calls throttle 924 -> 1250 ms; research agent on small-M Q4 GEMMs started.

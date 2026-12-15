@@ -155,6 +155,12 @@ set 26.8 GB).
         546 instructions; L1 unchanged at full clock) committed 5fd4436.
       - [x] decode re-records after the fused GeGLU (its untimed prefill) + GEMV fold (06:56-07:01, cool start each):
         C=1024 74.5 -> 69.27 ms (+24.7 % vs llama.cpp 86.4), C=4096 75.3 -> 74.26 ms (+30.2 % vs MLX 96.7).
+      - [x] threadgroup swizzle for the Q4_0 GEMMs (07:00, llama.cpp PR #27529): not built. Weight traffic is ~31 GB/s
+        at 128 rows and ~34 GB/s at 1024, against ~400 GB/s of DRAM bandwidth, so there is nothing to save (diary).
+      - [x] 07:03-07:08 per-op profile of prefill 128 (hot): GEMMs 1144 of 1167 ms (98 %): gemm 620 ms (180x),
+        GeGLU 524 ms (60x); attention 9, norms 8, LM head 3, gaps 3 ms. Only GEMM tile efficiency / energy is left.
+        Back-to-back calls throttle 924 -> ~1250 ms (diary). Research agent (07:04) on small-M Q4 GEMM efficiency
+        running.
       - [ ] USER DECISION (not enabled): chunked half accumulation in the Q4_0 prefill GEMMs (prefill 2048 runs power-
         limited at 1220-1246 MHz / 43 W, powermetrics 06:53; Llama acc16: -19..-21 % energy, lossy 4.8e-4 vs 7e-5).
       - [ ] next candidates (research 06:35): 48x48 Q4_0 tile (MFA's Apple7/8 choice; needs a new loader thread map),
