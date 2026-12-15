@@ -148,7 +148,15 @@ set 26.8 GB).
       - [x] re-record prefill 512 / 2048 with the fused GeGLU (06:27-06:32): 3747.9 / 15664.4 ms (+20.4 / +24.9 % vs
         llama.cpp); page best 8 / 8. Weakest now: prefill 128 +14.8 %, decode C=1024 +15.9 %, prefill 16 +17.7 %.
       - [x] 32x32 tiles at 128 rows on og / mlp (f16.q8_big_min_rows 129): rejected 06:34 (mlp 0.917 -> 1.003, og 0.953 -> 0.994).
-      - [~] research round (06:35, agent): 128-row Q4 GEMM efficiency on Apple GPUs + decode clock after long prefills.
+      - [x] research round (06:35, agent): 128-row Q4 GEMM efficiency on Apple GPUs + decode clock after long prefills.
+        06:42 32x64 tile (llama.cpp shape) rejected (more threadgroups lost every time: not the wave tail). 06:43
+        powermetrics: decode after a long prefill = P8 requested, 653-883 MHz actual -> power / thermal limiter, lever =
+        fewer instructions per token. 06:51 decode GEMV -8 zero point folded into the step offset (320 -> 317 / 553 ->
+        546 instructions; L1 unchanged at full clock) committed 5fd4436.
+      - [ ] next candidates (research 06:35): 48x48 Q4_0 tile (MFA's Apple7/8 choice; needs a new loader thread map),
+        simdgroup async copy of raw Q4_0 blocks (MFA: helps Apple7/8), lower-energy decode GEMV variants.
+        Search online first: MFA GEMMKernelDescriptor block sizes + async copy (GEMMHeaders.swift), applegpu ISA notes on
+        async copy, llama.cpp mul_mv q4_0 instruction mix.
 - [ ] G4.14-15 beat every reference on every case (L1 then L2)
 - [x] G4.16 doc sweep (docs/models/gemma4.md, how-to-port-model-details.md, diaries): 04:45 docs/models/gemma4.md
       written; details doc steps 14-15 (instruction mix, decode clock, same-session A/B), benchmarking.md (pgrep

@@ -2637,3 +2637,8 @@ Night (phone back, autonomous):
   Q4 GEMM on Apple GPUs, DVFS after long prefills) from 06:35.
 - Decode C=1024 profile: GEMVs 49 of ~64 ms, ~3 ms dispatch gaps (484 kernels); post-norm fusion skipped (the same
   last-arrival design gained nothing for Qwen). Commits ebec763 (diary / todo), c921598 (results re-records).
+
+## 2026-12-15 06:38-06:52 · research round results: 32x64 rejected, DVFS limiter measured, GEMV -8 fold (14 min)
+- 32x64 tile (llama.cpp's mul_mm shape, 336 threadgroups) at 128 rows: slower on og / mlp / qkv -> removed.
+- powermetrics during decode C=1024: P8 requested, 653-883 MHz actual -> power / thermal limiter.
+- Decode GEMV: -8 zero point folded into the per-step offset (317 / 546 instructions), tests + model 5 / 5, 5fd4436.
