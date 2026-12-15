@@ -2658,3 +2658,9 @@ Night (phone back, autonomous):
   energy research agent started.
 - 08:07-08:33 (26 min) G4.14-15: energy research (none lossless), function-constant regs workaround (Q4_0 GEMMs
   61 GPRs / 832 threads vs f16 65 / 768), full Mac test suite 15912 passed / Catch2 95 / 97, EXIT 0.
+- 08:41-08:56 (15 min) G4.14-15: 16-row guard race (all improved), few-row vs tiled check (few-row 2.2x), (NT, NSG)
+  sweep -> Q4_0 NT cap 2 (q -8 %, qkg -6 %, oq -3 %), tests q40 682; model opt tests running.
+- 08:56-09:01 (5 min) G4: lossy levers parked long-term (user: may revisit in months; todo, models/gemma4.md, diary);
+  exit criteria written into todo (user 09:00: forward pass only, no L3); L2 A B A B of the NT cap running.
+- 09:01-09:10 (9 min) G4.14-15: L2 prefill 16 A B A B of the Q4_0 few-row NT cap: -0.2 % (noise) -> kept as an L1
+  win, no re-record; env switch removed, q40 tests 692 passed; research pass for prefill 128 levers (agent).

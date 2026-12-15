@@ -2385,6 +2385,9 @@ struct Q8Psos {
   int bigBm = 64, bigBn = 64, bigThreads = 128;  // f16.q8_tile_big: 64x64 (2x2 simdgroups), 128x64 (4x2), 128x32 (4x1)  // B11 2026-11-17: 64x64 from 64 rows -14 % at M = 128; dequant + f16 GEMM wins at 2048
   // 2 <= M <= frMax (f16.q8_few_max_rows, default 16): lk_q8_gemm_fr_<NT>x<RT>[_swiglu] [NT 1/2/4][RT 1/2][swiglu]
   int frMax = 16;
+  // few-row tiles per threadgroup at RT 2 (2026-12-15, Gemma 4 16 rows): Q4_0 half dequant caps NT at 2 -- the 4x2
+  // kernel needs 94 GPRs (512 threads) vs 62 (832) for 2x2: q 0.82 vs 0.90, qkg 0.48 vs 0.51, oq 0.83 vs 0.86 (vs MLX)
+  int frNtMax2 = 4;
   MTL::ComputePipelineState* fr[3][2][2] = {};
   // split-K (f16.q8_splitk = target threadgroups, 0 = off): non-SwiGLU direct GEMMs whose tile grid is below it
   int skTarget = 0;
@@ -2505,6 +2508,7 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
                     : q80     ? kernelSetting(pc, "f16.q80_half_dequant", "0") == "1"
                               : kernelSetting(pc, "f16.q8_half_dequant", "0") == "1";
     const std::string frHd = (bits == 4 || q40) && hd ? "_hd" : "";
+    if (q40 && hd) s->frNtMax2 = 2;
     for (int a = 0; a < 3 && st.isOk(); ++a)
       for (int b = 0; b < 2 && st.isOk(); ++b)
         for (int sw = 0; sw < 2 && st.isOk(); ++sw) {
@@ -2890,7 +2894,7 @@ bool encodeFewRowsQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& 
   const uint32_t rt = m > 8 ? 2 : 1, sw = swiglu ? 2 : 1;
   uint32_t nsg = n <= 6144 ? 16 : 8;
   while (nsg > 1 && nsg > uint32_t(k / 64)) nsg /= 2;
-  uint32_t nt = 4;
+  uint32_t nt = rt == 2 ? uint32_t(s.frNtMax2) : 4;
   while (nt > 1 && (nsg * nt * rt * sw > 64 || uint64_t(n) / (8 * nt) < 128)) nt /= 2;
   while (nsg > 1 && nsg * nt * rt * sw > 64) nsg /= 2;
   const int a = nt == 4 ? 2 : nt == 2 ? 1 : 0;

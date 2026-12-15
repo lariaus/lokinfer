@@ -50,6 +50,9 @@ per docs/how-to-port-model.txt steps 0-16, including 14-15: "optimize the hell o
 reference frameworks". Plan + notes: docs/impl-notes/gemma4-31b-port-plan.md. Levels in order: L1 kernels at every
 shape -> L2 forward pass. Memory: one 17 GB model job at a time, never hold the weights twice (Mac 32 GB, GPU working
 set 26.8 GB).
+Exit criteria (user 2026-12-15 09:00: forward pass only, NO Level 3 E2E in this task): L1 kernels win at every
+forward-pass shape + L2 forward pass #1 vs the fastest reference on every recorded case, near the measured ceilings,
+all tests green, step 16 doc sweep; "done" only when the user reads the recorded page and agrees.
 
 - [x] G4.0 todo list + dashboard (this section, perf/todo.json)
 - [x] G4.1 study the model (config, transformers modeling_gemma4.py, llama.cpp gemma4 graph, GGUF tensor list)
@@ -194,8 +197,20 @@ set 26.8 GB).
         15912 passed / 4009 skipped, Catch2 95 / 97 (2 skipped), EXIT 0.
       - [x] few-row Q4_0 dequant as one exact float FMA (08:33-08:41): instructions -8 % but 62 -> 76 GPRs (4x2:
         128 + spills) -> 20-40 % slower at 16 rows. Rejected, reverted (diary).
-      - [ ] USER DECISION (not enabled): chunked half accumulation in the Q4_0 prefill GEMMs (prefill 2048 runs power-
-        limited at 1220-1246 MHz / 43 W, powermetrics 06:53; Llama acc16: -19..-21 % energy, lossy 4.8e-4 vs 7e-5).
+      - [x] 08:41-08:44 16-row guard (qkv / qg / qkg / oq / head all improved vs earlier rows) + few-row vs tiled at
+        16 rows (few-row 2.2-2.4x faster, kept).
+      - [x] 08:45-09:06 few-row tile / simdgroup-count sweep at 16 rows -> Q4_0 NT capped at 2 at RT 2 (4x2 kernel
+        94 GPRs / 512 threads vs 2x2 62 / 832): L1 q -8 %, qkg -6 %, oq -3 %, qkv -1 %, rest tie (diary). Tests q40 682
+        passed; model opt 5 / 5 (08:56); L2 prefill 16 A B A B 132.88 vs 133.19 ms (-0.2 %, noise): kept, no re-record. Was: sweep (rule copied from llama.cpp's mul_mat few-row
+        path: NT 4 -> halved, NSG 16 / 8); autotune by budget over (NT, NSG) per shape.
+        Search online first: llama.cpp ggml-metal-ops.cpp few-row nsg / nr0 selection, MLX qmv / qmm small-M
+        dispatch, Apple occupancy vs threadgroup size notes.
+      - [ ] PARKED long-term (user 2026-12-15 08:57: not now, may revisit in some months; do NOT enable): lossy levers kept on
+        file with their evidence. (1) Chunked half accumulation in the Q4_0 prefill GEMMs: Llama acc16 -19..-21 %
+        energy, -5 % time, error 4.8e-4 vs 7e-5 f32 (KCH 2); prefill 2048 runs power-limited (1220-1246 MHz / 43 W).
+        (2) Quantized attention / KV cache (e.g. q8): halves KV traffic (sliding decode reads ~840 MB of f16 KV per
+        token at C >= 1024; attention ~4.6 ms of ~69 ms at C=1024, more at C=16384 global). llama.cpp / MLX default to
+        f16 KV. Details: docs/models/gemma4.md "Parked lossy levers".
       - [ ] next candidates (research 06:35): 48x48 Q4_0 tile (MFA's Apple7/8 choice; needs a new loader thread map),
         simdgroup async copy of raw Q4_0 blocks (MFA: helps Apple7/8), lower-energy decode GEMV variants.
         Search online first: MFA GEMMKernelDescriptor block sizes + async copy (GEMMHeaders.swift), applegpu ISA notes on

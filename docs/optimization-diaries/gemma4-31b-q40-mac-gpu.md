@@ -394,3 +394,30 @@ default 64x64 kept. Lesson: confirm a cross-session ratio change with a same-pro
   cost more than the saved instructions. Reverted. llama.cpp's scale-after-MMA layout (exact (q - 8) halves, one
   fma per block per accumulator) would need a different per-lane nibble layout (each 8x8 MMA here mixes the two
   32-value blocks of a 64-value step); not attempted.
+
+## 2026-12-15 08:41-08:44 · 16-row guard race after the few-row decode + few-row vs tiled check
+- Guard (ab_gpu_time, 16 rows, ours / MLX, vs the earlier l1 rows): qkv 0.820 (0.841-0.842), qg 0.845 (0.866), qkg
+  0.507 (0.518-0.533), oq 0.868 (0.886-0.892), head 0.644 (0.646-0.717): all improved, no regression.
+- ARMS default vs f16.q8_few_max_rows 8 (16 rows -> tiled 32x32 Q4_0 GEMM), A B A B: gateup 968 / 1120 vs 2089 /
+  2397 us, og 800 / 942 vs 1859 / 2042, q 221 / 221 vs 521 / 521 -> the few-row kernel is 2.2-2.4x faster; kept.
+
+## 2026-12-15 08:45-08:56 · few-row (NT, NSG) sweep at 16 rows · NT capped at 2 for Q4_0 (occupancy)
+- Research: llama.cpp now picks its few-row MMA pipeline per shape (ggml-metal-ops.cpp get_pipeline_mul_mv_mma_auto);
+  ours copied its older fixed rule (NT 4 halved while the reduction tile or the threadgroup count is too big).
+- Sweep (temporary f16.q8_fr_cfg "NT,NSG", ARMS in one recording, ratio vs MLX; the clock drifted, so ratios only):
+  gateup default (2,8) best (1,16 0.842, 4,4 1.259); og default (2,16) ties (4,4) / (4,8); mlp ties (2,8); q
+  (4,8 = the 4x2 kernel) 0.884 / 0.898 vs (2,8) 0.822.
+- Confirm A B A B: q (2,8) 0.819 / 0.826 vs 0.897 / 0.898 / 0.901 (-8 %); (2,8) on qkv 0.827 / 0.827 vs 0.830 /
+  0.842, qg 0.854 / 0.850 vs 0.855 / 0.864, qkg 0.479 / 0.483 vs 0.513 / 0.515, oq 0.833 / 0.834 vs 0.849 / 0.873,
+  head 0.700 / 0.701 vs 0.716 / 0.697: ties or wins everywhere. Cause: registers (prof-lokinfer metal regs):
+  lk_q40_gemm_fr_4x2_hd 94 GPRs (512 threads) vs 2x2 62 (832).
+- Rule (specialized): Q4_0 half dequant caps NT at 2 when RT = 2 (frNtMax2); other formats keep NT 4. Override
+  removed. Tests q40 682 passed; model opt 5 / 5.
+- L2 prefill 16 A B A B (08:58-09:06, mac_wait_cool per arm): new 133.10 / 132.66 ms vs old 133.63 / 132.75 ms
+  (-0.2 %, inside the noise; those three ops are a small slice of the 16-row pass). Kept as an L1 win with no L2
+  regression; no re-record (page stays 132.72 ms). Temporary env switch removed; q40 tests 692 passed.
+
+## 2026-12-15 08:57 · user decision: no half-precision accumulation, no quantization (parked, may revisit)
+- The user ruled out both lossy levers: f32 accumulators stay in every GEMM / GEMV, the KV cache stays f16, no extra
+  weight quantization. Remaining work = lossless only. Both kept on file as parked ideas (user: may revisit in some months; long-term parking,
+  not a pending item): docs/models/gemma4.md "Parked lossy levers".

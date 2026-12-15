@@ -106,6 +106,15 @@ conversion, `bench/models/gguf_q40_to_mlx.py`). `bench/models/bench_gemma4_basel
 
 Level 1 (kernels vs MLX by GPU time, every E2E shape): 72 / 72 cells win (diary scorecard, 2026-12-15 03:16).
 
+## Parked lossy levers (user 2026-12-15: parked long-term, may revisit in some months; never enabled by default)
+
+- Half-precision accumulation in the Q4_0 prefill GEMMs (chunked, e.g. KCH 2): Llama 8B diary 2026-12-01 measured
+  -19..-21 % GPU energy and -5 % time, at 4.8e-4 error vs 7e-5 with f32 accumulators. Prefill 512 / 2048 run under
+  the power limiter, so the energy saving would turn into speed there. References (llama.cpp, MLX) accumulate in f32.
+- Quantized attention (KV) cache (q8 or lower): would halve the KV bytes read per decoded token (sliding layers
+  ~840 MB of f16 KV at C >= 1024; global layers grow with the context). llama.cpp and MLX use f16 KV by default, so
+  this changes accuracy relative to the references.
+
 ## Measuring this model
 
 - Kernels: `MODEL=gemma4 bench/external/ab_gpu_time.py <case> <rows>` (cases q qkv qg qkg oq og gateup mlp head g4as
