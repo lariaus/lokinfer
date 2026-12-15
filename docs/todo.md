@@ -180,11 +180,11 @@ set 26.8 GB).
         reverted (the compiler folds the conversions).
         Search online first: llama.cpp mul_mv_mma.metal (PR #29869 / #30065), Metal spec simdgroup_multiply_accumulate
         mixed types, metal-benchmarks conversion rates.
-      - [x] 08:03-08:20 prefill 128 tile / pipelining options exhausted on this design (128x32 already lost: q 1.117;
+      - [x] 08:02-08:06 prefill 128 tile / pipelining options exhausted on this design (128x32 already lost: q 1.117;
         double buffering lost in the f16 diary); tooling: prof-lokinfer metal regs / lines fail on function-constant
         GEMMs since a toolchain update (parked, diary); runtime inspector now specializes bool constants (c3f7f0f).
         Decode attention already ~336 GB/s in chains (not a lever). docs/models/gemma4.md results table updated.
-      - [~] 08:22 research agent: lossless energy-per-token levers under the power limiter (CPU / GPU shared budget,
+      - [~] 08:06 research agent: lossless energy-per-token levers under the power limiter (CPU / GPU shared budget,
         DRAM vs SLC energy, sustained-mode settings in llama.cpp / MLX).
         Search online first: Asahi power-management notes, powermetrics, metal-benchmarks power notes, arXiv M-series
         LLM energy measurements.

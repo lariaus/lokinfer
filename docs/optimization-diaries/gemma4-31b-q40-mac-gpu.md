@@ -350,7 +350,7 @@ default 64x64 kept. Lesson: confirm a cross-session ratio change with a same-pro
   reads (same code). Reverted; matches the Llama diary's HalfFrag result for the tiled GEMMs.
 - 08:00 re-record (cool start, --record): prefill 16 132.72 ms vs llama.cpp 160.91 -> +21.2 % (was 136.7, +17.7 %).
 
-## 2026-12-15 08:03-08:20 · prefill 128 tile / pipelining options: exhausted on this design; tooling note
+## 2026-12-15 08:02-08:06 · prefill 128 tile / pipelining options: exhausted on this design; tooling note
 - Prefill 128 = 98 % Q4_0 GEMMs at ~8.8 TF/s overall (7.9 TFLOP in 906 ms) against the f16 GEMM's ~9.5 TF/s on the
   same chip; the same-shape Q4_0 vs f16 gap (7-8 %) matches the dequant's share of a K step (~16 values per thread
   per step next to 64 8x8 MMAs per simdgroup).

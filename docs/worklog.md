@@ -2653,6 +2653,6 @@ Night (phone back, autonomous):
   model opt 5 / 5; L2 prefill 16 A B A B started 07:35.
 - 07:46-08:02 (16 min) G4.14-15: few-row half MMA operands raced (3 builds x 2): identical -> reverted. prefill 16
   re-recorded 132.72 ms (+21.2 % vs llama.cpp).
-- 08:03-08:22 (19 min) G4.14-15: 128-row tile options reviewed (exhausted), prof-lokinfer function-constant failure
+- 08:02-08:07 (5 min) G4.14-15: 128-row tile options reviewed (exhausted), prof-lokinfer function-constant failure
   diagnosed (parked) + runtime inspector fix c3f7f0f, decode attention checked (near DRAM), model doc table updated;
   energy research agent started.
