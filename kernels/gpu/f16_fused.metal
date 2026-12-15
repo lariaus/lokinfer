@@ -5486,6 +5486,19 @@ struct LkQ8LoaderB {
   }
 };
 
+// 8 nibbles of a word (value i at bits 4i) -> exact halves: (0, 4) -> a, (1, 5) -> c, (2, 6) -> e, (3, 7) -> f.
+// A low nibble under the exponent of 1024.0h (0x6400) is 1024 + q; a nibble at bits 4-7 under 64.0h (0x5400, ulp
+// 1 / 16) is 64 + q, so only the >> 8 shift remains (32-bit shifts run at quarter rate on Apple7/8, philipturner
+// metal-benchmarks; llama.cpp keeps high nibbles in place too). Used by the few-row kernel (16 rows: gateup / mlp
+// -2.6..-3 %, 2026-12-15); the tiled loader keeps the 3-shift decode (no gain there, gateup 128 maybe +1 %).
+METAL_FUNC void lk_q4_nib8(uint v, thread half2& a, thread half2& c, thread half2& e, thread half2& f) {
+  const uint w = v >> 8;
+  a = as_type<half2>((v & 0x000f000fu) | 0x64006400u) - half2(1024.0h);
+  c = as_type<half2>((v & 0x00f000f0u) | 0x54005400u) - half2(64.0h);
+  e = as_type<half2>((w & 0x000f000fu) | 0x64006400u) - half2(1024.0h);
+  f = as_type<half2>((w & 0x00f000f0u) | 0x54005400u) - half2(64.0h);
+}
+
 // The 4-bit B loader (q packed u8[N, K / 2]): LkQ8LoaderB's tiles and threads; each thread reads NR / 2 bytes (NR
 // nibbles) of one row per K tile, w = half(fma(s, q, b)) (dequant_q4's value); HD: nibble -> half exactly
 // ((v | 0x6400) - 1024 on the word's 0x000f000f lanes) + a half fma.
@@ -6078,10 +6091,8 @@ template <uint NT, uint RT, bool SWIGLU, uint BITS = 8, bool HD = false, bool GE
         _Pragma("clang loop unroll(full)")
         for (uint j = 0; j < 2; ++j) {
           const uint u = j == 0 ? v.x : v.y;
-          const half2 a = as_type<half2>((u & 0x000f000fu) | 0x64006400u) - half2(1024.0h);          // values 0, 4
-          const half2 c = as_type<half2>(((u >> 4) & 0x000f000fu) | 0x64006400u) - half2(1024.0h);   // 1, 5
-          const half2 e = as_type<half2>(((u >> 8) & 0x000f000fu) | 0x64006400u) - half2(1024.0h);   // 2, 6
-          const half2 f = as_type<half2>(((u >> 12) & 0x000f000fu) | 0x64006400u) - half2(1024.0h);  // 3, 7
+          half2 a, c, e, f;
+          lk_q4_nib8(u, a, c, e, f);
           hw[2 * j] = fma(hs, half4(a.x, c.x, e.x, f.x), hb);
           hw[2 * j + 1] = fma(hs, half4(a.y, c.y, e.y, f.y), hb);
         }

@@ -316,3 +316,27 @@ default 64x64 kept. Lesson: confirm a cross-session ratio change with a same-pro
   1038, 1040, 1177, 1255, 1257, 1199, 1378, 1223, 1213, 1206, 1195 ms. After ~10 s of continuous GEMMs, the same
   power limiter as in the prefill 2048 powermetrics run costs ~30 %. Recorded cards start cool (mac_wait_cool) and
   time a few calls, so they show the unthrottled ~906 ms. Energy per FLOP stays the lever for sustained use.
+
+## 2026-12-15 07:03-07:10 · prefill 16 / 128 per-op profiles; host overhead checked · no lever outside the GEMMs
+- Prefill 16 (g4prof2.py, hot): gemm 109 ms (180x) + GeGLU 91 ms (60x) of 207 ms (96 %); LM head 2.8, norms 3.6,
+  attention 1.3, gaps 2.6 ms. Prefill 128: GEMMs 98 %. Unprofiled wall times showed occasional doubled calls
+  (325 vs 157 ms). spike16.py (wall vs GPU span per call, 60 calls): span 141 ms cool -> 177 ms hot; wall over the span
+  median ~2 ms, sometimes 10-12 ms, once 153 ms. A B A B with gpu.keep_alive_s 0 (process env, 40 calls per arm):
+  over-span medians 2.1 / 2.5 / 2.1 / 2.1 ms, the rare 150+ ms stalls in both arms -> not the residency heartbeat;
+  the median overhead (~2 ms of 141) is too small to chase. Research: Unreal forum residency stalls (30-120 s after
+  allocations are released), Apple MPS tuning hints (up to 2.5 ms empty command-buffer round trip).
+
+## 2026-12-15 07:10-07:24 · shift-free Q4 nibble decode (lk_q4_nib8) · kept in the few-row kernel only
+- Research (agent, 07:04): 32-bit shifts run at quarter rate on Apple7/8 (philipturner/metal-benchmarks per-core-cycle
+  table: 32 vs 128 for bitwise ops); llama.cpp's dequantize_q4_0 / mul_mv_mma.metal keep high nibbles in place.
+- Ours: a nibble at bits 4-7 ORed with 64.0h's exponent (0x5400; ulp 1 / 16 in [64, 128)) is exactly 64 + q, so a
+  word's 8 nibbles need one >> 8 instead of >> 4 / >> 8 / >> 12. Bit-identical. Tests q40 + q4 1798 passed.
+- Race (ab_gpu_time, ratio vs MLX, alternating builds NEW / OLD / NEW / OLD, 07:15-07:22): few-row kernel (16
+  rows): gateup 0.796, 0.796 / 0.817, 0.839; mlp 0.807, 0.807 / 0.830, 0.831 -> -2.6..-3 % (968 vs 994 us, 1489 vs
+  1533 us). Tiled 64x64 loader: gateup 128 0.902, 0.886 / 0.884, 0.876 (maybe +1 %), mlp 128 0.892, 0.883 / 0.890,
+  0.918, og 128 0.950, 0.951 / 0.954, 0.950, gateup 1024 0.841, 0.840 / 0.839, 0.876 (last OLD arm throttled):
+  no gain there. Specialized: few-row kernel only (also the generic 4-bit few-row path; same bits); the loader keeps
+  the 3-shift decode. Why the loader doesn't gain: its decode is a small share of a K step next to the MMAs, while
+  in the few-row kernel the decode feeds the MMA directly per 8 values.
+- L2 A B A B 07:36-07:45 (bench_gemma4.py prefill 16, mac_wait_cool + rebuild before each arm): new 132.77 / 132.69
+  vs old 136.67 / 136.76 ms -> -2.9 %. Model opt tests 5 / 5 (--run-slow). Kept; the temporary build macro removed.

@@ -2648,3 +2648,6 @@ Night (phone back, autonomous):
   as a user decision. Decode C=1024 69.27 ms (+24.7 %), C=4096 74.26 ms (+30.2 %), cool re-records.
 - 2026-12-15 07:00-07:08 (8 min) G4.14-15: swizzle ruled out by arithmetic (weights ~31 GB/s); prefill 128 per-op
   profile = 98 % Q4_0 GEMMs; back-to-back calls throttle 924 -> 1250 ms; research agent on small-M Q4 GEMMs started.
+- 07:08-07:35 (27 min) G4.14-15: host overhead A B A B (keep-alive: no effect); shift-free nibble decode lk_q4_nib8:
+  L1 race (alternating builds) -3 % at 16 rows, no gain in the tiled loader -> few-row kernel only; tests 1798 +
+  model opt 5 / 5; L2 prefill 16 A B A B started 07:35.
