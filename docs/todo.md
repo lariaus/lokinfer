@@ -144,6 +144,11 @@ set 26.8 GB).
         change (decode GEMV untouched). Upper bound: GeGLU 1024 rows ~56 ms vs plain same-shape 54.0 ms (~4 %).
         Search online first: llama.cpp CUDA MMQ gate+up fusion (GLU in the write-back, ggml-cuda mmq.cuh), arXiv
         2607.02521 (Kernel-2 [M, 2N] blocks), CUTLASS dual-GEMM (B0 / B1 in one mainloop, epilogue combine).
+      - [x] 32x32x64 tile for down at 128 rows (06:24): rejected (mlp tie, og 0.950 -> 0.994).
+      - [x] re-record prefill 512 / 2048 with the fused GeGLU (06:27-06:32): 3747.9 / 15664.4 ms (+20.4 / +24.9 % vs
+        llama.cpp); page best 8 / 8. Weakest now: prefill 128 +14.8 %, decode C=1024 +15.9 %, prefill 16 +17.7 %.
+      - [x] 32x32 tiles at 128 rows on og / mlp (f16.q8_big_min_rows 129): rejected 06:34 (mlp 0.917 -> 1.003, og 0.953 -> 0.994).
+      - [~] research round (06:35, agent): 128-row Q4 GEMM efficiency on Apple GPUs + decode clock after long prefills.
 - [ ] G4.14-15 beat every reference on every case (L1 then L2)
 - [x] G4.16 doc sweep (docs/models/gemma4.md, how-to-port-model-details.md, diaries): 04:45 docs/models/gemma4.md
       written; details doc steps 14-15 (instruction mix, decode clock, same-session A/B), benchmarking.md (pgrep

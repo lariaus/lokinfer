@@ -2629,3 +2629,5 @@ Night (phone back, autonomous):
 - lk_q40_gemm_gu_geglu (GLU in registers, no float intermediate): tests 682 + model 5 / 5; L1 A B A B (re-run after a
   paging-disturbed first run) 512 / 1024 rows -2 / -2.5 %, 128 tie -> f16.q40_geglu_gu min rows 512. L2 from 06:07.
 - 06:10-06:24 L2 A B A B: prefill 512 -2.4 %, 2048 -2.6 % with the fused GeGLU -> kept, committed.
+- 06:24-06:33 down 32x32x64 tile screen (rejected); re-record prefill 512 3747.9, 2048 15664.4 ms (page best 8 / 8:
+  prefill +14.8 .. +24.9 %, decode +15.9 .. +67.8 %).

@@ -247,3 +247,24 @@ default 64x64 kept. Lesson: confirm a cross-session ratio change with a same-pro
 - L2 A B A B 06:10-06:24 (bench_gemma4.py, mac_wait_cool before each block; old = --opts f16.q40_geglu_gu 0):
   prefill 512 new 3746.4 / 3741.0 vs old 3833.7 / 3834.5 ms (-2.4 %); prefill 2048 new 15943.6 / 15868.6 vs old
   16414.1 / 16288.7 ms (-2.6 %). Kept (default min rows 512).
+
+## 2026-12-15 06:24-06:26 · rejected: 32x32x64 Q4_0 tile for the 168-tile grids (down / o at 128 rows)
+- The k64 rule (f16.q40_k64_tiles "200,384") had excluded o (168 tiles, lost earlier) and so also down (same grid,
+  K 21504, never measured alone). ARMS A B A B with "160,384" (ratio vs MLX): mlp 128 0.917, 0.874 / 0.920, 0.877
+  (tie at best), og 128 0.950, 0.924 / 0.994, 0.993 (o loses again) -> default kept. Research: Apple MPP guide (tile
+  size per shape, occupancy vs reuse); no M2 BK 32 vs 64 data online.
+
+## 2026-12-15 06:32-06:34 · rejected: 32x32 tiles at 128 rows (f16.q8_big_min_rows 129) on og / mlp
+- 4x the threadgroups for the 168-tile o / down grids. ARMS A B A B (ratio vs MLX): mlp 128 0.917, 0.879 / 1.003,
+  0.979; og 128 0.953, 0.918 / 0.994, 0.978 -> the 64x64 tile stays. Three 128-row tile / split tries in a row without a
+  win (split-K, 32x32x64, 32x32) -> back to online research before the next prefill-128 try.
+
+## 2026-12-15 06:34-06:40 · decode C=1024 per-op profile; post-norm fusion into the GEMV not pursued
+- g4prof2.py decode 1024 (10 profiled calls): 484 kernels / token, kernel sum 60-71 ms, gaps between dependent
+  dispatches ~3 ms (~6 us each); last call: Q4_0 GEMVs 26.9 ms (180x) + GeGLU GEMVs 22.5 ms (60x), attention 4.6 ms,
+  LM head 3.0 ms, postnorm_add_rms 2.3 ms (120x, ~19 us each), qkv_norm_rope 0.9 ms. Wall 62 -> 85 ms over 20 calls
+  (the clock drift after the 1024-token prefill).
+- Idea: run postnorm_add_rms in the producing GEMV's last-arriving threadgroup (remove 120 dispatches / token).
+  Not pursued: the same last-arrival design for Qwen decode (kernel-w12-gemm-gemv.md 2026-11-11, I3.7: device fence +
+  atomic cost what the dispatch saved; dependent-dispatch cost ~5-7 us, I4.35), and Apple's forum reports
+  atomic_thread_fence alone not ordering device writes across threadgroups on M1 (coherent(device) needed).
