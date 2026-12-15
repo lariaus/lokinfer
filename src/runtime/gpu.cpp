@@ -970,11 +970,33 @@ std::string GpuContext::inspectJson(const std::vector<std::string>& functions, c
       continue;
     }
     // 2026-12-03: a function with function constants cannot build a pipeline without values (Metal's validation
-    // aborts the process): report it instead (prof-lokinfer lines / metal stats inspect every function by default)
+    // aborts the process). 2026-12-15: bool constants are specialized to true (the aligned production variants of
+    // the GEMMs, e.g. lk_q_al / lk_gemm_al) so their occupancy is reported; any other constant type is still
+    // reported as an error
     if (auto* fc = fn->functionConstantsDictionary(); fc && fc->count() > 0) {
-      o += ",\"error\":\"needs function constant values\"}";
+      auto* cv = MTL::FunctionConstantValues::alloc()->init();
+      bool allBool = true;
+      std::string fcNames;
+      NS::Array* keys = fc->keyEnumerator<NS::Object>()->allObjects();
+      for (NS::UInteger i = 0; i < keys->count(); ++i) {
+        auto* c = fc->object<MTL::FunctionConstant>(keys->object(i));
+        if (c->type() != MTL::DataTypeBool) {
+          allBool = false;
+          break;
+        }
+        const bool v = true;
+        cv->setConstantValue(&v, MTL::DataTypeBool, c->index());
+        fcNames += (fcNames.empty() ? "" : " ") + std::to_string(c->index());
+      }
       fn->release();
-      continue;
+      NS::Error* ferr = nullptr;
+      fn = allBool ? library_->newFunction(nsName, cv, &ferr) : nullptr;
+      cv->release();
+      if (!fn) {
+        o += ",\"error\":\"needs function constant values\"}";
+        continue;
+      }
+      o += ",\"function_constants_true\":" + jsonStr(fcNames);
     }
     NS::Error* err = nullptr;
     auto t0 = std::chrono::steady_clock::now();

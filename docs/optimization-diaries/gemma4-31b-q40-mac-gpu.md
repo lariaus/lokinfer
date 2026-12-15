@@ -349,3 +349,19 @@ default 64x64 kept. Lesson: confirm a cross-session ratio change with a same-pro
   og 799.7-800.1, q 220.8-221.1 in every mode -> the compiler already folds the conversions into the MMA operand
   reads (same code). Reverted; matches the Llama diary's HalfFrag result for the tiled GEMMs.
 - 08:00 re-record (cool start, --record): prefill 16 132.72 ms vs llama.cpp 160.91 -> +21.2 % (was 136.7, +17.7 %).
+
+## 2026-12-15 08:03-08:20 · prefill 128 tile / pipelining options: exhausted on this design; tooling note
+- Prefill 128 = 98 % Q4_0 GEMMs at ~8.8 TF/s overall (7.9 TFLOP in 906 ms) against the f16 GEMM's ~9.5 TF/s on the
+  same chip; the same-shape Q4_0 vs f16 gap (7-8 %) matches the dequant's share of a K step (~16 values per thread
+  per step next to 64 8x8 MMAs per simdgroup).
+- Raced and rejected at 128 rows so far: split-K, 32x32, 32x64, 64x32, 32x32x64 (except q), 128x64, 128x32 (q 1.117
+  vs MLX), BK 64, register prefetch, swizzle (not bandwidth-bound), shift-free decode in the tiled loader; the f16
+  diary's double-buffered K loop (2026-12-07) lost on this chip (register / occupancy cost). Left: half accumulation
+  (lossy: user decision), a 48x48 tile (pads 128 rows to 144: 11 % wasted MMA).
+- Tooling: `prof-lokinfer metal regs / lines` fail on every GEMM that declares function constants (f16 too; worked
+  on 12-07): metal-tt now reports "cannot lower module with unresolved function constants". A pipelines script with
+  "specialized_functions" + constant_values (metal-pipelines-script(5) in the Metal toolchain's man5) gets past
+  that but then fails with "cannot find private metadata at offset ..." on the package metallib (no online hit).
+  Parked. The runtime inspector (GpuContext pipeline report, `prof-lokinfer metal stats / info`) now specializes
+  bool function constants to true instead of erroring; it reports the declared 128-thread cap, not the
+  register-limited occupancy.
