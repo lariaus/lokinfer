@@ -478,3 +478,15 @@ default 64x64 kept. Lesson: confirm a cross-session ratio change with a same-pro
   (means 74.17 vs 74.02): tie. The shifts it removes are not on the decode critical path even at the dropped clock
   (the extra load per row offsets them). REJECTED: variant, option values and tests removed (no dead option); the
   scratch kernels (packed_uchar4 -> one i8 load into 16-bit halves) stay a documented trick for a future kernel.
+
+## 2026-12-16 22:54-22:57 · sliding flash prefill BK 8 · rejected
+- Idea: the global layers' win (bk 16 -> 8 at 128 rows 1.071 -> 0.958: half the threadgroup tile, more resident
+  threadgroups) applied to the hd 256 kernel (LK_G4_PF(256, 2, 8), 6.3 KB tile). Research 22:42: llama.cpp FA
+  (NQPSG 8, NCPSG 64, device K / V = our rejected pf_dev design); no published hd 256 small-query block data.
+- Tests with bk 8: 36 passed. L1 ARMS (g4as, us, bk 16 / bk 8, both orders): 16@0 33.6 / 31.0 and 33.4 / 31.0 (-7 %),
+  128@0 122.9 / 125.0 and 140.6 / 131.7 (noisy tie), 512@0 979.8 / 1030.4 and 997.7 / 1030.1 (+4 %), 1024@0 +4 %,
+  1024@1024 7137 / 7580 and 7419 / 7957 (+6 %). At hd 256 the 16-key tile already fits 2 threadgroups per core and
+  halving K / V reuse per barrier costs more than the extra occupancy brings. Only 16 rows win (~0.1 % of prefill
+  16), so no per-row rule: variant removed.
+- Gotcha: the Metal toolchain component was gone (Xcode / OS update between 12-15 and 12-16): "cannot execute tool
+  'metal' due to missing Metal Toolchain" -> xcodebuild -downloadComponent MetalToolchain (27C47, ~1 min).

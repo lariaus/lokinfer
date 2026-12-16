@@ -224,9 +224,10 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
         (275.5 / 277.1, 144.0 / 144.9, 516.0 / 519.3 us); L2 decode C=4096 A B A B (dropped clock) started 09:25, PAUSED 09:31 by the user, RESUMED 2026-12-16 22:41 (user: "optimize all night"; rerun
         scratchpad-style hb_l2: 2 rounds hb / h, mac_wait_cool before each, LOKINFER_F16_Q40_GEMV(_GEGLU)=4x4hb). Code uncommitted.
         Search online first: dougallj applegpu device_load formats (8-bit into 16-bit), metal-benchmarks shift cost.
-      - [~] 22:54 sliding flash prefill BK 8 (lk_g4_attn_pf_hd256_g2_bk8, g4.pf_bk256 = 8): halves the 12.5 KB threadgroup
+      - [x] REJECTED 22:57 (only 16@0 -7 %, 128@0 tie, 512+ +4-6 %; diary) sliding flash prefill BK 8 (lk_g4_attn_pf_hd256_g2_bk8, g4.pf_bk256 = 8): halves the 12.5 KB threadgroup
         tile (2 -> up to 4 threadgroups per core), the lever that won for global bk 8 (128@0 1.071 -> 0.958). Targets the
-        thinnest L1 cells g4as 128@0 0.928, 16@0. Apply after the decode A/B (no C++ edits during runs).
+        thinnest L1 cells g4as 128@0 0.928, 16@0. Built 22:54 (LK_G4_PF(256, 2, 8), g4.pf_bk256 = "8"; Metal toolchain re-downloaded), attention tests
+        36 passed with bk 8; L1 ARMS g4as 16 / 128 / 512 / 1024@0 / 1024@1024 running 22:55.
         Search online first (22:42): llama.cpp FA (NQPSG 8, NCPSG 64, device K / V = our rejected pf_dev design),
         metal-flash-sdpa hd 256 support, MFA block tables (no hd 256 small-query data).
       - [x] (closed 09:10) next candidates (research 06:35): 48x48 Q4_0 tile (MFA's Apple7/8 choice; needs a new loader thread map),

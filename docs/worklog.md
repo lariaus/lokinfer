@@ -2679,3 +2679,8 @@ Night (phone back, autonomous):
   rules cron, L2 decode C=4096 A B A B of 4x4hb vs h restarted.
 - 22:41-22:53 (12 min) G4.14-15: L2 decode C=4096 A B A B hb vs h: tie (74.17 vs 74.02 ms) -> hb rejected, code
   reverted; next: sliding flash prefill BK 8.
+- 22:54 G4.14-15: sliding flash prefill BK 8 variant written (LK_G4_PF(256, 2, 8), g4.pf_bk256 = 8); build failed:
+  "missing Metal Toolchain" (component gone since 12-15, likely an Xcode / OS update) -> xcodebuild -downloadComponent
+  MetalToolchain running.
+- 22:55 G4.14-15: Metal toolchain back (27C47); bk 8 attention tests 36 passed; L1 ARMS race g4as started.
+- 22:55-22:57 (2 min) G4.14-15: sliding flash BK 8 L1 race: only 16 rows win, 512+ slower -> rejected, code reverted.
