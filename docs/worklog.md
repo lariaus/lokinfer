@@ -2700,6 +2700,6 @@ Night (phone back, autonomous):
   machine state); var1 and split changes rejected. L1 72 / 72.
 - 23:44-23:51 (7 min) dispatch-gap research (agent) + decode profile + post-norm load hoisting (rejected, no gain);
   next: qkv_norm_rope folded into decode attention.
-- 23:52-00:10 (18 min) decode qkv norms + RoPE folded into the attention kernel (attention_qkv_g4_dec): tests pass,
+- 23:52-00:09 (17 min) decode qkv norms + RoPE folded into the attention kernel (attention_qkv_g4_dec): tests pass,
   L2 decode C=128 -0.5 % A B A B; kept.
-- 00:12-00:24 (12 min) L1 cells g4asq / g4agq for the fused decode attention: 8 / 8 win (0.46-0.80).
+- 00:09-00:12 (3 min) L1 cells g4asq / g4agq for the fused decode attention: 8 / 8 win (0.46-0.80).

@@ -245,10 +245,10 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
         guard races only; any cell that lost its lead becomes the next target.
       - [x] (closed 23:51, rejected) post-norm with every device load before the first reduction: per-kernel profile
         tie (diary).
-      - [x] (closed 00:10, kept) decode: q / k / v norms + RoPE + new cache row folded into the decode attention kernel
+      - [x] (closed 00:09, kept) decode: q / k / v norms + RoPE + new cache row folded into the decode attention kernel
         (attention_qkv_g4_dec_f16_gpu, qkv_norm_rope_kv_g4 skip_t1; -60 dependent dispatches per token). Tests 10 / 10,
         kernels 85, model 5 / 5; L2 decode C=128 49.59 / 50.16 vs 49.95 / 50.35 ms (-0.5 %).
-      - [x] (closed 00:24) 8 / 8 win (0.46-0.80) L1 cell for the fused decode op (ours attention_qkv vs MLX rms_norm +
+      - [x] (closed 00:12) 8 / 8 win (0.46-0.80) L1 cell for the fused decode op (ours attention_qkv vs MLX rms_norm +
         rope + cache update + sdpa), 1@128 / 1024 / 4096 / 16384, sliding + global (g4asq / g4agq).
         Search online first: mlx-lm gemma4 attention (rope variants, KVCache / RotatingKVCache update_and_fetch).
         Search online first (23:45): llama.cpp ggml-metal-fusion.cpp + PRs 14596 / 15929 (fusion = fewer dependent

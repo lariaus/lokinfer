@@ -593,7 +593,7 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
   the loads). Reverted, setting removed.
 - Next: fold qkv_norm_rope into the decode attention kernel (-60 dependent dispatches per token).
 
-## 2026-12-16 23:52 - 12-17 00:10 · decode q / k / v norms + RoPE + cache row folded into the attention kernel · kept
+## 2026-12-16 23:52 - 12-17 00:09 · decode q / k / v norms + RoPE + cache row folded into the attention kernel · kept
 - Idea (research above: fusion = fewer dependent dispatches; profile: qkv_norm_rope 60 x ~11 us + a gap each).
 - Change: lk_g4_attn_decode<..., QKV = true> (`_qkv` instantiations of every variant): q = the raw qkv row; each
   simdgroup RMSNorms + ropes its own q heads on its lanes' contiguous dims (RoPE partner = lane ^ 16 via
@@ -609,7 +609,7 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
   C=1024 70.25 / 87.59, 77.47 / 73.27 (clock drift after the prefill dominates; inconclusive). Kept.
 - Next: L1 cell for the fused op (ours fused vs MLX rms_norm q / k / v + rope + cache slice update + sdpa).
 
-## 2026-12-17 00:12-00:24 · L1 cells for the fused decode attention (g4asq / g4agq) · 8 / 8 win
+## 2026-12-17 00:09-00:12 · L1 cells for the fused decode attention (g4asq / g4agq) · 8 / 8 win
 - bench/external/ab_gpu_time.py make_g4_attnq: ours attention_qkv_g4_dec (qkv_norm_rope skip_t1) from the raw qkv row;
   MLX = mlx-lm gemma4_text Attention (rms_norm q / k gains, v no gains, rope / ProportionalRoPE, KVCache /
   RotatingKVCache in-place slice update, sdpa); chain links joined by a concat on both sides.
