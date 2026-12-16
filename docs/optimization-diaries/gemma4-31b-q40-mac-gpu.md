@@ -624,7 +624,7 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
   time (~3.1 ms) is a bench artifact, not the model's (1.5 ms).
 - decode C=128 recorded (cool start, fused decode attention): 49.59 ms (was 50.61; llama.cpp 84.92 -> 0.584).
 
-## 2026-12-17 00:19-00:34 · sliding decode attention: 208 keys per split once the window is full · kept
+## 2026-12-17 00:19-00:29 · sliding decode attention: 208 keys per split once the window is full · kept
 - Idea: every sliding layer at context >= 1023 reads exactly 1024 keys (8 splits of 128 = 128 threadgroups + a
   combine); fewer, longer splits may fit the 30 cores better.
 - L1 g4asq 1@1024, keys per split (splits): 128 (8) 64.1, 160 (7) 60.7, 176 (6) 63.0, 208 (5) 58.8 / 59.0, 344 (3)
