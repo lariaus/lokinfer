@@ -2689,3 +2689,5 @@ Night (phone back, autonomous):
 - 23:01-23:06 (5 min) G4.14-15: swizzle L1 ARMS at 1024 rows: hot machine, mixed ratios (4 / 6 pairs for auto);
   L2 prefill 2048 A B A B started.
 - 23:06-23:20 (14 min) G4.14-15: L2 prefill 2048 A B A B swizzle auto vs default: +2.7 % slower -> rejected, reverted.
+- 23:20-23:21 (1 min) G4.14-15: loader arithmetic re-checked (no lossless fold), page rows confirmed current;
+  broad forward-pass research pass (agent) started.

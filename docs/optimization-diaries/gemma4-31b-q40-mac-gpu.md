@@ -506,3 +506,14 @@ default 64x64 kept. Lesson: confirm a cross-session ratio change with a same-pro
   15671.7 / 15801.1 ms (+2.7 % slower). With all M tiles of a weight column co-resident, the activation tiles (A rows)
   are what gets re-streamed instead, and the per-core L1 / threadgroup reuse of the default N-fastest order is lost;
   the DRAM energy saved does not pay for it. Option and dispatch changes removed (no dead option).
+
+## 2026-12-16 23:20-23:21 · prefill loader arithmetic re-checked; decode energy; recorded rows current
+- Q4_0 loader per thread per K step (16 values): 2 loads, nibble AND / OR (+ shifts), 4 half2 subtracts, 2 half4
+  fma(s, q, -8 s) (-8 s exact: single rounding of s (q - 8)). Folding the -1024 into the fma bias needs -1032 s,
+  not exact in half (1032 = 2^10 + 2^3) -> lossy, rejected. Scaling after the MMA (BK 32 = one Q4_0 block) needs a
+  second 32-element accumulator per lane (occupancy class drop) for 32 extra fma per step: research idea 5, rejected.
+  The 7-8 % Q4_0 vs f16 gap (7.42 vs 6.96 ms at 128 rows) is this loader's floor.
+- Decode after long prefills: power / thermal limited, and the energy per token is dominated by the 17 GB weight
+  stream (hb's ALU saving tied) -> no lossless lever left there short of fewer bytes (parked lossy levers).
+- Recorded rows vs tonight's same-code runs: prefill 2048 15664.4 vs 15671.7 / 15801.1 ms, decode C=4096 74.3 vs
+  74.38 / 73.66 ms -> the page is current; nothing to re-record. Broad research pass (agent) running 23:21.

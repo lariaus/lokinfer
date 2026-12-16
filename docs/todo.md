@@ -238,6 +238,9 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
         regression; L2 prefill 2048 A B A B running 23:06.
         Search online first (22:58): llama.cpp PR #27529 (threadgroup swizzle, +5-22 % M1 Max), Apple M2 Max LPDDR5
         400 GB/s (no published DRAM energy figure: measure).
+      - [~] 23:21 broad online research pass (agent): forward-pass / system-level lossless levers (weight repacks at
+        load, kernel overlap, SLC prefetch of the next layer, LM head, Gemma-specific structure, 2025-2026 llama.cpp /
+        mlx-lm Gemma PRs) after 3 local rejections tonight (hb GEMV, sliding BK 8, swizzle).
       - [x] (closed 09:10) next candidates (research 06:35): 48x48 Q4_0 tile (MFA's Apple7/8 choice; needs a new loader thread map),
         simdgroup async copy of raw Q4_0 blocks (MFA: helps Apple7/8), lower-energy decode GEMV variants.
         Search online first: MFA GEMMKernelDescriptor block sizes + async copy (GEMMHeaders.swift), applegpu ISA notes on
