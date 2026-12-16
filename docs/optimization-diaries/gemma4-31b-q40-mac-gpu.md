@@ -634,3 +634,16 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
   nAll >= window, else g4.dec_split_keys.
 - Confirm (ARMS 128 / 208 x2): 1@1024 63.9 / 59.2, 64.1 / 58.8; 1@16384 64.8 / 59.5, 65.1 / 59.4 us (-8 %). Tests
   85 passed. Per token at C >= 1024: ~50 x 5 us = 0.25 ms (below the L2 decode C >= 1024 clock noise).
+
+## 2026-12-17 00:30-00:48 · global decode attention: 15 splits (60 threadgroups = 2 per core) at every context · kept
+- Sweep (L1 g4agq, keys per split): 1@1024 64 (17 splits) 76.6, 70 (15) 56.6, 76 57.4, 80 (13) 60.0, 88 61.7, 96 64.3,
+  104 67.1, 112 67.4, 120 / 128 (9) 73.1-73.3, 192+ 76.7 us; 1@4096 274 (15) 169.9 / 173.7 vs 128 (33) 204-222, 137
+  (30) 194.0, 365 184.0, 547 / 1093 244; 1@16384 1093 (15) 661.1 / 661.4 vs 128 (129) 850-862, 547 703.7, 274 766.3.
+  15 splits x 4 kv heads = 60 threadgroups (8 simdgroups each) = 2 per core on the 30 cores: one full wave.
+- Rule: splits = clamp(n / 16, 1, g4.dec_min_splits) with no key cap (g4.dec_split_keys "128,0"; 0 = no cap; default
+  min splits "1,15"); 129 keys keep 8 splits (16+ keys each). Few rows (t > 1) keep the old rule (15 splits: 4@1024
+  +1 %).
+- Confirm (old / new x2): 1@128 34.2 / 34.5, 35.8 / 35.6 (tie); 1@256 35.3 / 36.4, 38.6 / 36.7 (tie); 1@1024 73.0 /
+  56.7, 73.1 / 56.5 (-23 %); 1@16384 687.7 / 626.9, 817.2 / 648.9 (-9..-21 %); g4ag 4@1024 155.0 / 155.5, 156.1 /
+  155.5 (tie after the few-row exception). Tests 85 passed.
+- Per token: 10 global layers x ~17 / ~45 / ~150 us at C = 1024 / 4096 / 16384.

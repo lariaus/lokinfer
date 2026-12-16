@@ -2705,3 +2705,4 @@ Night (phone back, autonomous):
 - 00:09-00:12 (3 min) L1 cells g4asq / g4agq for the fused decode attention: 8 / 8 win (0.46-0.80).
 - 00:12-00:18 (6 min) prefill 128 per-kernel profile; decode C=128 recorded 49.59 ms (was 50.61).
 - 00:19-00:29 (10 min) sliding decode attention split-size races; 208 keys/split at full window (-8 % L1), kept.
+- 00:30-00:48 global decode attention 15 splits (L1 -17..-23 % from 512 keys up), kept; L2 decode C=16384 A/B next.

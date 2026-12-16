@@ -161,8 +161,8 @@ struct G4DecState {
   size_t bqChunkB = size_t(64) << 20;  // g4.pf_bq_chunk_mb (L1 2026-12-15: 64 = one kv head per chunk, 1024 @ 1024 1.025 vs MLX; 32 1.064, 12 1.244, 6 1.336: more phases cost more than the SLC saves)
   MTL::ComputePipelineState* gqk = nullptr;
   MTL::Buffer* bqBuf = nullptr;
-  int64_t minSplits[2] = {1, 8};  // g4.dec_min_splits "S256,S512"
-  int64_t splitKeys[2] = {128, 128}, var[2] = {1, 0}, pfMin = 8;  // runtime settings g4.dec_split_keys / g4.dec_var / g4.pf_min_rows
+  int64_t minSplits[2] = {1, 15};  // g4.dec_min_splits "S256,S512"
+  int64_t splitKeys[2] = {128, 0}, var[2] = {1, 0}, pfMin = 8;  // runtime settings g4.dec_split_keys / g4.dec_var / g4.pf_min_rows
   // g4.dec_full_split_keys: keys per split once a sliding layer reads its whole window (L1 2026-12-17 g4asq 1@1024 =
   // 1024 keys: 128 -> 8 splits 64.1 us, 160 60.7, 176 63.0, 208 (5 splits) 58.8, 344 59.4, 512 68.6; shorter windows
   // keep splitKeys: 208 at 256 / 384 keys +7 / +4 %)
@@ -179,12 +179,14 @@ Status prepareG4Dec(PrepareCtx& pc, const Op&, void** state) {
   s->comb[1] = pc.gpu->pipeline("lk_g4_attn_combine_hd512");
   {
     // "K" or "K256,K512": keys per split of the decode kernel (splits <= kG4MaxSplits)
-    const std::string sk = kernelSetting(pc, "g4.dec_split_keys", "128");
+    // 0 = no cap (the min-splits rule alone)
+    const std::string sk = kernelSetting(pc, "g4.dec_split_keys", "128,0");
     const auto comma = sk.find(',');
-    s->splitKeys[0] = std::max<int64_t>(8, std::stoll(sk.substr(0, comma)));
-    s->splitKeys[1] = comma == std::string::npos ? s->splitKeys[0] : std::max<int64_t>(8, std::stoll(sk.substr(comma + 1)));
+    auto keys = [](int64_t v) { return v <= 0 ? int64_t(0) : std::max<int64_t>(8, v); };
+    s->splitKeys[0] = keys(std::stoll(sk.substr(0, comma)));
+    s->splitKeys[1] = comma == std::string::npos ? s->splitKeys[0] : keys(std::stoll(sk.substr(comma + 1)));
     s->fullSplitKeys = std::max<int64_t>(8, std::stoll(kernelSetting(pc, "g4.dec_full_split_keys", "208")));
-    const std::string ms = kernelSetting(pc, "g4.dec_min_splits", "1,8");
+    const std::string ms = kernelSetting(pc, "g4.dec_min_splits", "1,15");
     const auto c4 = ms.find(',');
     s->minSplits[0] = std::max<int64_t>(1, std::stoll(ms.substr(0, c4)));
     s->minSplits[1] = c4 == std::string::npos ? s->minSplits[0] : std::max<int64_t>(1, std::stoll(ms.substr(c4 + 1)));
@@ -351,8 +353,15 @@ static void runAttentionG4DecImpl(ExecCtx& ctx, const KernelArgs& a, const G4Dec
   // keys per split: splitKeys, lowered to reach minSplits splits on short contexts (>= 16 keys per split): L1
   // 2026-12-15 g4ag 1@128 (hd 512, 4 kv heads = 4 threadgroups at one split) 128 keys 39.9 us vs MLX 28.9, 16 keys
   // 31.8 us; 1@1024 / 4096 keep 128 (16 keys: 1.33x slower at 4096)
-  const int64_t sk = window && nAll >= window ? st.fullSplitKeys : st.splitKeys[hi];
-  const int64_t ks = std::clamp<int64_t>((nAll + st.minSplits[hi] - 1) / std::max<int64_t>(1, st.minSplits[hi]), 16, sk);
+  // 2026-12-17 (L1 g4agq, hd 512 = 4 kv heads): 15 splits = 60 threadgroups = 2 per core at every context >= 240
+  // keys (no key cap: g4.dec_split_keys "128,0"): 1@512 / 1024 / 4096 / 16384 -17 / -23 / -22 / -15..-20 % vs 128-key
+  // splits; 16+ keys per split below that (129 keys: 8 splits as before)
+  // few rows (t > 1, hd 512): the 2026-12-15 rule (8 splits / 128-key cap; 15 splits: 4@1024 +1 %)
+  const bool rows1 = t == 1 || !hi;
+  const int64_t sk0 = window && nAll >= window ? st.fullSplitKeys : rows1 ? st.splitKeys[hi] : 128;
+  const int64_t sk = sk0 > 0 ? sk0 : nAll;
+  const int64_t minS = std::clamp<int64_t>(nAll / 16, 1, rows1 ? std::max<int64_t>(1, st.minSplits[hi]) : 8);
+  const int64_t ks = std::max<int64_t>(1, std::min<int64_t>((nAll + minS - 1) / minS, sk));
   const uint32_t splits = u32(std::clamp<int64_t>((nAll + ks - 1) / ks, 1, kG4MaxSplits));
   const int64_t blk = std::clamp<int64_t>(kG4ScratchSlots / splits, 1, kG4DecRows);
   for (int64_t r0 = 0; r0 < t; r0 += blk) {
