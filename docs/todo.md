@@ -253,6 +253,9 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
         Search online first: mlx-lm gemma4 attention (rope variants, KVCache / RotatingKVCache update_and_fetch).
         Search online first (23:45): llama.cpp ggml-metal-fusion.cpp + PRs 14596 / 15929 (fusion = fewer dependent
         dispatches), bloomery issue 593 (M1 Pro ~2.1 us per dependent dispatch), MLX issue 3313.
+      - [x] (closed 00:34, kept) sliding decode attention at a full window: 208 keys per split (5 splits) instead of
+        128 (g4.dec_full_split_keys): L1 g4asq 1@1024 / 16384 -8 %; 256 / 384 keys keep 128 (208 there +7 / +4 %).
+        Search online first: MLX sdpa_vector_2pass block counts (issue #3302), llama.cpp flash_attn_ext_vec nwg.
       - [x] (closed 23:44) L1 LOSER g4ag 1@128 (global decode attention, 128 keys): 1.012 vs MLX (ours 60.9 us, hot
         machine). Re-measured 0.83-0.96 over 5 recordings (ours 33-36 us); var1 / split changes rejected. L1 72 / 72.
         Search online first (23:36): MLX sdpa_vector / 2-pass decode (issue #3302: 2-pass for qL <= 8), mlx-native

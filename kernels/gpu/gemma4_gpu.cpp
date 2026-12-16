@@ -163,6 +163,10 @@ struct G4DecState {
   MTL::Buffer* bqBuf = nullptr;
   int64_t minSplits[2] = {1, 8};  // g4.dec_min_splits "S256,S512"
   int64_t splitKeys[2] = {128, 128}, var[2] = {1, 0}, pfMin = 8;  // runtime settings g4.dec_split_keys / g4.dec_var / g4.pf_min_rows
+  // g4.dec_full_split_keys: keys per split once a sliding layer reads its whole window (L1 2026-12-17 g4asq 1@1024 =
+  // 1024 keys: 128 -> 8 splits 64.1 us, 160 60.7, 176 63.0, 208 (5 splits) 58.8, 344 59.4, 512 68.6; shorter windows
+  // keep splitKeys: 208 at 256 / 384 keys +7 / +4 %)
+  int64_t fullSplitKeys = 208;
 };
 Status prepareG4Dec(PrepareCtx& pc, const Op&, void** state) {
   auto* s = new G4DecState;
@@ -179,6 +183,7 @@ Status prepareG4Dec(PrepareCtx& pc, const Op&, void** state) {
     const auto comma = sk.find(',');
     s->splitKeys[0] = std::max<int64_t>(8, std::stoll(sk.substr(0, comma)));
     s->splitKeys[1] = comma == std::string::npos ? s->splitKeys[0] : std::max<int64_t>(8, std::stoll(sk.substr(comma + 1)));
+    s->fullSplitKeys = std::max<int64_t>(8, std::stoll(kernelSetting(pc, "g4.dec_full_split_keys", "208")));
     const std::string ms = kernelSetting(pc, "g4.dec_min_splits", "1,8");
     const auto c4 = ms.find(',');
     s->minSplits[0] = std::max<int64_t>(1, std::stoll(ms.substr(0, c4)));
@@ -346,8 +351,8 @@ static void runAttentionG4DecImpl(ExecCtx& ctx, const KernelArgs& a, const G4Dec
   // keys per split: splitKeys, lowered to reach minSplits splits on short contexts (>= 16 keys per split): L1
   // 2026-12-15 g4ag 1@128 (hd 512, 4 kv heads = 4 threadgroups at one split) 128 keys 39.9 us vs MLX 28.9, 16 keys
   // 31.8 us; 1@1024 / 4096 keep 128 (16 keys: 1.33x slower at 4096)
-  const int64_t ks = std::clamp<int64_t>((nAll + st.minSplits[hi] - 1) / std::max<int64_t>(1, st.minSplits[hi]), 16,
-                                         st.splitKeys[hi]);
+  const int64_t sk = window && nAll >= window ? st.fullSplitKeys : st.splitKeys[hi];
+  const int64_t ks = std::clamp<int64_t>((nAll + st.minSplits[hi] - 1) / std::max<int64_t>(1, st.minSplits[hi]), 16, sk);
   const uint32_t splits = u32(std::clamp<int64_t>((nAll + ks - 1) / ks, 1, kG4MaxSplits));
   const int64_t blk = std::clamp<int64_t>(kG4ScratchSlots / splits, 1, kG4DecRows);
   for (int64_t r0 = 0; r0 < t; r0 += blk) {

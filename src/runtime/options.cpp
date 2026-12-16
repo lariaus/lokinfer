@@ -410,6 +410,8 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "Gemma 4 decode attention: keys per split, \"K\" or \"K256,K512\" (default 128)"},
       {"g4.dec_min_splits", "LOKINFER_G4_DEC_MIN_SPLITS", "model",
        "Gemma 4 decode attention: at least this many key splits (>= 16 keys each), \"S256,S512\" (default 1,8)"},
+      {"g4.dec_full_split_keys", "LOKINFER_G4_DEC_FULL_SPLIT_KEYS", "model",
+       "Gemma 4 decode attention: keys per split once a sliding layer reads its whole window (default 208)"},
       {"g4.dec_var", "LOKINFER_G4_DEC_VAR", "model",
        "Gemma 4 decode attention variants \"V256,V512\" (kG4DecVar in gemma4_gpu.cpp; default 1,0)"},
       {"g4.pf_min_rows", "LOKINFER_G4_PF_MIN_ROWS", "model",

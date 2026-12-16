@@ -623,3 +623,14 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
   gateup (1344 threadgroups); split-K / 32-row tiles already lost there (06:42 entry). The L1 oq 128 cell's implied o
   time (~3.1 ms) is a bench artifact, not the model's (1.5 ms).
 - decode C=128 recorded (cool start, fused decode attention): 49.59 ms (was 50.61; llama.cpp 84.92 -> 0.584).
+
+## 2026-12-17 00:19-00:34 · sliding decode attention: 208 keys per split once the window is full · kept
+- Idea: every sliding layer at context >= 1023 reads exactly 1024 keys (8 splits of 128 = 128 threadgroups + a
+  combine); fewer, longer splits may fit the 30 cores better.
+- L1 g4asq 1@1024, keys per split (splits): 128 (8) 64.1, 160 (7) 60.7, 176 (6) 63.0, 208 (5) 58.8 / 59.0, 344 (3)
+  59.4, 512 (2) 68.6 us. hd 256 variants at 208: default ks2_u4 58.8 best (ks1 61.7, ks4 66.6 / 67.8, gs2 61.2 /
+  61.9). Guards with 208 everywhere: 1@128 tie (129 keys: one split either way), 1@256 31.2 -> 33.5 us (+7 %),
+  1@384 34.4 -> 35.7 (+4 %), 1@512 / 768 tie -> specialized: g4.dec_full_split_keys (default 208) only when
+  nAll >= window, else g4.dec_split_keys.
+- Confirm (ARMS 128 / 208 x2): 1@1024 63.9 / 59.2, 64.1 / 58.8; 1@16384 64.8 / 59.5, 65.1 / 59.4 us (-8 %). Tests
+  85 passed. Per token at C >= 1024: ~50 x 5 us = 0.25 ms (below the L2 decode C >= 1024 clock noise).
