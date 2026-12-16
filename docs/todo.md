@@ -216,7 +216,19 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
         (48x48 pads to 144 rows); prefill 128 at ~93 % of the f16 GEMM ceiling, gap = Q4_0 dequant ALU (diary).
       - [x] 09:09-09:10 48x48 Q4_0 tile (f16 48x48 lost on this chip; +33 % dequant per MMA) and lower-instruction
         decode GEMV (already one shift per 8 nibbles; rest = f32 dot converts) closed without a race (diary).
-      - [~] 09:10 fresh online research pass for new lossless levers (agent): Apple GPU quantized GEMM / GEMV 2025-2026.
+      - [x] 09:10-09:18 fresh online research pass (agent): converts already folded (disassembly), offset fold and 8-simdgroup
+        tile already ours / raced; left: byte loads into 16-bit lanes (load unit does the >> 8) in the decode GEMV.
+      - [x] REJECTED 22:53 (tie, L2 decode C=4096 hb 74.17 vs h 74.02 ms means) 09:18 decode GEMV byte-lane loads: lk_q40_gemv_ks_4x4hb (+ _geglu; f16.q40_gemv / _geglu = 4x4hb, opt-in):
+        packed_uchar4 -> one `device_load i8 xyzw` into 16-bit halves, bfeil 12 -> 4, loads 13 -> 17, GPRs 44 -> 50
+        (same 1024 class; geglu 74 -> 78, 640); tests 42 passed; L1 ARMS og / oq / mlp rows 1: tie at full clock
+        (275.5 / 277.1, 144.0 / 144.9, 516.0 / 519.3 us); L2 decode C=4096 A B A B (dropped clock) started 09:25, PAUSED 09:31 by the user, RESUMED 2026-12-16 22:41 (user: "optimize all night"; rerun
+        scratchpad-style hb_l2: 2 rounds hb / h, mac_wait_cool before each, LOKINFER_F16_Q40_GEMV(_GEGLU)=4x4hb). Code uncommitted.
+        Search online first: dougallj applegpu device_load formats (8-bit into 16-bit), metal-benchmarks shift cost.
+      - [~] 22:54 sliding flash prefill BK 8 (lk_g4_attn_pf_hd256_g2_bk8, g4.pf_bk256 = 8): halves the 12.5 KB threadgroup
+        tile (2 -> up to 4 threadgroups per core), the lever that won for global bk 8 (128@0 1.071 -> 0.958). Targets the
+        thinnest L1 cells g4as 128@0 0.928, 16@0. Apply after the decode A/B (no C++ edits during runs).
+        Search online first (22:42): llama.cpp FA (NQPSG 8, NCPSG 64, device K / V = our rejected pf_dev design),
+        metal-flash-sdpa hd 256 support, MFA block tables (no hd 256 small-query data).
       - [x] (closed 09:10) next candidates (research 06:35): 48x48 Q4_0 tile (MFA's Apple7/8 choice; needs a new loader thread map),
         simdgroup async copy of raw Q4_0 blocks (MFA: helps Apple7/8), lower-energy decode GEMV variants.
         Search online first: MFA GEMMKernelDescriptor block sizes + async copy (GEMMHeaders.swift), applegpu ISA notes on

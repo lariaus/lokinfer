@@ -446,3 +446,35 @@ default 64x64 kept. Lesson: confirm a cross-session ratio change with a same-pro
   B / D at 1024 + 16 v under x pre-scaled by 1/16); the rest of the per-weight cost is the half -> float converts of
   the f32 dot, which only half products / accumulation would remove (parked lossy lever).
 - Known lossless candidate list is empty -> new online research pass (agent) before anything else.
+
+## 2026-12-15 09:10-09:18 · fresh research pass (agent) + decode GEMV disassembly: converts already folded
+- Sources: philipturner/metal-benchmarks (32-bit shift / bitfield extract 4 cycles, AND / OR / FFMA16 1),
+  dougallj applegpu ISA notes (32-bit fadd / fmul / fmadd take 16-bit register operands; 8-bit loads zero-extend),
+  llama.cpp kernels/mul_mv.metal (block_q_n_dot_y: -8 zero point once per block via sumy) and kernels/mul_mv_mma.metal
+  (PRs #29869 / #30065: few-row MMA, `q | 0x6400` integer fragments, scale applied after the MMA), MLX quantized.h
+  (qdot: offset via the activation sum). Ideas already in our code or raced: offset fold once per step (ours),
+  8 simdgroups sharing one dequantized tile (= our 128x64 4x2, lost), LUT decode (worse than 1.5 slots / weight).
+- `prof-lokinfer lines lk_q40_gemv_ks_4x4h` (317 instructions, 44 GPRs, 1024 threads): no convert instructions, the
+  fmul32 / fmadd32 read the half registers directly (`fmul32 r34, r15h, 0.0625`). K loop per 8 weights: 1 bfeil
+  (the >> 8), 4 and, 4 iadd (the | 0x6400 as an add), 8 f32 fma = the floor of in-register nibble decode.
+- Left: let the load unit do the shift (bytes loaded into 16-bit lanes, then one AND / OR per two nibbles): saves the
+  4-cycle bfeil per 8 weights, only visible when decode runs issue-bound at the dropped clock. Trying it next.
+
+## 2026-12-15 09:18-09:22 · decode GEMV with byte-lane loads (4x4hb): built, tested, racing
+- Scratch kernels (scratchpad bytelane/t.metal, `prof-lokinfer metal --metallib`): `ushort4(uchar4)` from a uint load
+  compiles to an i16 load + byte shuffles (43 vs 36 instructions per word, worse); `packed_uchar4` compiles to ONE
+  `device_load 0, i8, xyzw, r0l_r0h_r1l_r1h` (bytes zero-extended into the four 16-bit halves), then AND / OR only:
+  35 instructions, no bfeil.
+- lk_q40_hb_dot8 + lk_q40_gemv_ks_4x4hb (+ _geglu), HX template flag bool -> int (2 = hb), f16.q40_gemv /
+  f16.q40_gemv_geglu = "4x4hb"; the fused rms GEMV keeps its plain decode for h / hb (as before). Same x pre-scales
+  and 1024 offsets, lanes paired (v0, v2) / (16 v1, 16 v3): lossless, same f32 dot.
+- Native (prof-lokinfer metal regs): 4x4h 44 GPRs / 317 instrs / bfeil 12 / loads 13 -> 4x4hb 50 / 313 / 4 / 17
+  (one more load per row, two fewer 4-cycle shifts); occupancy class unchanged (1024; geglu 640). Tests 42 passed.
+- L1 ARMS (09:22-09:24, rows 1, both orders; first arm of each recording undisturbed, the second ran warm for BOTH
+  variants, ratios vs MLX equal there): og h 275.5 / hb 277.1 us, oq 144.0 / 144.9, mlp 516.0 / 519.3 -> tie at full
+  clock (bandwidth-bound, as expected). The lever targets the dropped clock: L2 decode C=4096 A B A B next (09:25).
+- 09:31 paused by the user; resumed 2026-12-16 22:41.
+- L2 decode C=4096 A B A B (22:42-22:53, mac_wait_cool before each arm): hb 74.08 / 74.25 ms vs h 74.38 / 73.66 ms
+  (means 74.17 vs 74.02): tie. The shifts it removes are not on the decode critical path even at the dropped clock
+  (the extra load per row offsets them). REJECTED: variant, option values and tests removed (no dead option); the
+  scratch kernels (packed_uchar4 -> one i8 load into 16-bit halves) stay a documented trick for a future kernel.

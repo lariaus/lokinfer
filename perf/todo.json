@@ -76,7 +76,7 @@
      "status": "doing",
      "title": "G4.14-15 beat everyone",
      "eta_hours": 10,
-     "note": "page best 8 / 8: prefill +14.8 (128) .. +24.9 %, decode +24.7 (C=1024) .. +67.8 %; few-row NT cap kept (L1 -3..-8 %, L2 prefill 16 -0.2 % noise); prefill 128 research 09:09: no untried lossless lever fits (93 % of ceiling); 48x48 + decode GEMV closed 09:10, fresh research running; user 08:57: half accumulation + KV-cache quantization PARKED long-term (may revisit in months)"
+     "note": "page best 8 / 8: prefill +14.8 (128) .. +24.9 %, decode +24.7 (C=1024) .. +67.8 %; few-row NT cap kept (L1 -3..-8 %, L2 prefill 16 -0.2 % noise); prefill 128 research 09:09: no untried lossless lever fits (93 % of ceiling); 48x48 + decode GEMV closed 09:10; research 09:18: converts folded, byte-lane decode GEMV rejected 22:53 (L2 tie 74.17 vs 74.02 ms); now: sliding flash prefill BK 8 (g4as 128@0 0.928); user 08:57: half accumulation + KV-cache quantization PARKED long-term (may revisit in months)"
     },
     {
      "status": "done",

@@ -2668,3 +2668,14 @@ Night (phone back, autonomous):
   prefill 128 at ~93 % of the f16 GEMM ceiling (diary).
 - 09:09-09:10 (1 min) G4.14-15: 48x48 tile and lower-instruction decode GEMV closed by existing evidence; fresh online
   research pass started (agent).
+- 09:10-09:18 (8 min) G4.14-15: fresh research pass + decode GEMV disassembly (converts folded, loop at the in-register
+  floor); next: byte-lane loads in the decode GEMV.
+- 09:18-09:22 (4 min) G4.14-15: byte-lane decode GEMV variant 4x4hb (scratch kernels proved packed_uchar4 -> one i8
+  load into 16-bit halves, no bfeil), tests 42 passed; L1 ARMS race started.
+- 09:22-09:25 (3 min) G4.14-15: 4x4hb L1 ARMS og / oq / mlp: tie at full clock; L2 decode C=4096 A B A B started.
+- 09:25-09:31 (6 min) G4.14-15: L2 decode C=4096 A B A B of 4x4hb stopped mid-run (user 09:31: pause everything,
+  resume later); 4x4hb code + tests uncommitted, opt-in only (default path unchanged).
+- 2026-12-16 22:41-22:41 G4.14-15 resumed (user: "keep optimizing", "be autonomous", "optimize all night"): caffeinate,
+  rules cron, L2 decode C=4096 A B A B of 4x4hb vs h restarted.
+- 22:41-22:53 (12 min) G4.14-15: L2 decode C=4096 A B A B hb vs h: tie (74.17 vs 74.02 ms) -> hb rejected, code
+  reverted; next: sliding flash prefill BK 8.
