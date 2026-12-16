@@ -608,3 +608,11 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
 - L2 A B A B (mac_wait_cool each), fuse 1 / 0: decode C=128 49.59 / 49.95, 50.16 / 50.35 ms (-0.5 %, both pairs);
   C=1024 70.25 / 87.59, 77.47 / 73.27 (clock drift after the prefill dominates; inconclusive). Kept.
 - Next: L1 cell for the fused op (ours fused vs MLX rms_norm q / k / v + rope + cache slice update + sdpa).
+
+## 2026-12-17 00:12-00:24 · L1 cells for the fused decode attention (g4asq / g4agq) · 8 / 8 win
+- bench/external/ab_gpu_time.py make_g4_attnq: ours attention_qkv_g4_dec (qkv_norm_rope skip_t1) from the raw qkv row;
+  MLX = mlx-lm gemma4_text Attention (rms_norm q / k gains, v no gains, rope / ProportionalRoPE, KVCache /
+  RotatingKVCache in-place slice update, sdpa); chain links joined by a concat on both sides.
+- ours / MLX us (ratio): g4asq 1@128 30.1 / 58.2 (0.516), 1@1024 64.0 / 135.8 (0.471), 1@4096 64.4 / 135.6 (0.475),
+  1@16384 64.7 / 135.9 (0.476); g4agq 1@128 32.4 / 40.5 (0.801), 1@1024 73.1 / 116.8 (0.626), 1@4096 203.7 / 415.5
+  (0.490), 1@16384 837.4 / 1828.7 (0.458). L1 scorecard: 72 + 8 = 80 cells.

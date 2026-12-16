@@ -19,7 +19,9 @@ usage: <venv with mlx + editable lokinfer>/bin/python bench/external/ab_gpu_time
         engines read the SAME bytes). CASE q | qg | qkv | qkg | oq | og | gateup | mlp | head (make_g4); ROWS 1 = decode
         (dependent chains, CHAIN default 16, weights rotated over distinct copies so every link reads DRAM), ROWS > 1 =
         prefill (CHAIN default 4). MLX side = mlx-lm gemma4_text: rms_norm, quantized_matmul per Linear, gelu_approx * up.
-        CASE g4as | g4ag (ROWS = T:POS,...): sliding / global attention (make_g4_attn).
+        CASE g4as | g4ag (ROWS = T:POS,...): sliding / global attention (make_g4_attn). CASE g4asq | g4agq (ROWS =
+        1:POS): the decode attention input + attention (make_g4_attnq: ours attention_qkv_g4_dec from the raw qkv row,
+        MLX mlx-lm gemma4_text Attention: rms_norm q / k / v, rope, cache slice update, sdpa).
 """
 import json, os, re, statistics, subprocess, sys, threading, tempfile, time
 from pathlib import Path
@@ -31,7 +33,7 @@ from lokinfer import _lokinfer as C
 from lokinfer.ops import f16_gpu as F
 
 case = sys.argv[1]
-rows = [tuple(int(x) for x in v.split(":")) if case in ("attn", "ropekv", "scatter", "lmattn", "g4as", "g4ag") else int(v) for v in sys.argv[2].split(",")]
+rows = [tuple(int(x) for x in v.split(":")) if case in ("attn", "ropekv", "scatter", "lmattn", "g4as", "g4ag", "g4asq", "g4agq") else int(v) for v in sys.argv[2].split(",")]
 blocks = int(sys.argv[3]) if len(sys.argv) > 3 else 8
 max_calls = int(os.environ.get("MAX_CALLS", "20" if case in ("emb", "scatter", "addpos", "embdev", "rms") else "60"))  # tiny ops: dispatch count = xctrace save time
 block_s, gap_s = float(os.environ.get("BLOCK_S", "0.2")), float(os.environ.get("GAP_S", "0.01"))  # 2026-12-09: blocks are found by CPU windows, so idle gaps are only jitter; 0.1-0.4 s idle gaps let the GPU clock drop between blocks (time stopped scaling with the work, per-pair spread 0.4..1.3)
@@ -213,6 +215,89 @@ def make_g4_attn(t, pos):
         return o
     args = [q, P] + [a for kv in LKV for a in kv]
     mod = lk.compile(own, input_types=[T(a) for a in args], options=opts)
+
+    def f_own():
+        mod(*args)
+        C.gpu_sync()
+    return f_mlx, f_own
+
+
+def make_g4_attnq(t, pos):
+    """Gemma 4 decode attention from the raw qkv row (2026-12-17; the opt graph's attention_qkv_g4_dec_f16_gpu with
+    qkv_norm_rope_kv_g4 skip_t1): one row at position pos. MLX = mlx-lm gemma4_text Attention: q_norm / k_norm
+    (rms_norm with gains), v_norm (no gains), rope (sliding: base 1e4 over 256 dims; global: ProportionalRoPE base
+    1e6, 128 of 512 dims rotated), KVCache / RotatingKVCache slice update (in place), sdpa over the cached keys. A link
+    of the chain: the next qkv row = [the attention output | constant k (v) columns] (concat on both sides). Caches
+    rotate over NC copies (>= 128 MB) as make_g4_attn."""
+    assert t == 1, "g4asq / g4agq: decode rows only (1:POS)"
+    sl = case == "g4asq"
+    hd, hkv, win = (256, 16, 1024) if sl else (512, 4, 0)
+    w, cq = hkv * hd, 32 * hd
+    cw = cq + (2 * w if sl else w)
+    cap = 2048 if sl else pos + 1
+    rng = np.random.default_rng(pos + 17)
+    qkvn = (rng.standard_normal((1, cw)) * 2).astype(np.float16)
+    qgn, kgn = (1 + 0.1 * rng.standard_normal(hd)).astype(np.float16), (1 + 0.1 * rng.standard_normal(hd)).astype(np.float16)
+    if sl:
+        mfreqs = None
+        invn = (10000.0 ** (-np.arange(hd // 2) * 2 / hd)).astype(np.float32)
+    else:
+        fr = np.concatenate([1e6 ** (np.arange(0, 128, 2) / hd), np.full((hd - 128) // 2, np.inf)]).astype(np.float32)
+        mfreqs, invn = mx.array(fr), (1.0 / fr).astype(np.float32)
+    nc = max(1, min(chain, int(np.ceil(128e6 / (2 * cap * w * 2)))))
+    nk = min(pos + 1, win) if sl else pos + 1  # keys the attention reads
+    msz = min(win, -(-(pos + 1) // 256) * 256) if sl else -(-(pos + 1) // 256) * 256  # mlx-lm buffer (step 256)
+    idx = pos % win if sl else pos
+    LKV, MKV = [], []
+    for _ in range(nc):
+        kc = (rng.standard_normal((cap, w)) * 0.05).astype(np.float16)
+        vc = (rng.standard_normal((cap, w)) * 0.5).astype(np.float16)
+        LKV.append((lk.from_numpy(kc, device="gpu"), lk.from_numpy(vc, device="gpu")))
+        mk = (rng.standard_normal((1, hkv, msz, hd)) * 0.05).astype(np.float16)
+        mv = (rng.standard_normal((1, hkv, msz, hd)) * 0.5).astype(np.float16)
+        MKV.append([mx.array(mk), mx.array(mv)])
+    mqkv, mqg, mkg = mx.array(qkvn), mx.array(qgn), mx.array(kgn)
+    mtail = mqkv[:, cq:]
+    mx.eval(mqkv, mqg, mkg, mtail, *[a for kv in MKV for a in kv])
+
+    def rope(x):
+        if sl:
+            return mx.fast.rope(x, hd, traditional=False, base=10000.0, scale=1.0, offset=pos)
+        return mx.fast.rope(x, hd, traditional=False, base=None, scale=1.0, offset=pos, freqs=mfreqs)
+
+    def f_mlx():
+        x = mqkv
+        for c in range(chain):
+            kv = MKV[c % nc]
+            qq = mx.fast.rms_norm(x[:, :cq].reshape(1, 1, 32, hd), mqg, EPS)
+            kk = x[:, cq:cq + w].reshape(1, 1, hkv, hd)
+            vv = x[:, cq + w:].reshape(1, 1, hkv, hd) if sl else kk
+            kk = rope(mx.fast.rms_norm(kk, mkg, EPS).transpose(0, 2, 1, 3))
+            vv = mx.fast.rms_norm(vv, None, EPS).transpose(0, 2, 1, 3)
+            qq = rope(qq.transpose(0, 2, 1, 3))
+            kv[0][..., idx:idx + 1, :] = kk
+            kv[1][..., idx:idx + 1, :] = vv
+            ks, vs = (kv[0], kv[1]) if nk == msz else (kv[0][..., :nk, :], kv[1][..., :nk, :])
+            o = mx.fast.scaled_dot_product_attention(qq, ks, vs, scale=1.0)
+            x = mx.concatenate([o.transpose(0, 2, 1, 3).reshape(1, cq), mtail], axis=1)
+        mx.eval(x, *[a for kv in MKV for a in kv])
+    lq, lqg, lkg, linv = (lk.from_numpy(a, device="gpu") for a in (qkvn, qgn, kgn, invn))
+    ltail = lk.from_numpy(np.ascontiguousarray(qkvn[:, cq:]), device="gpu")
+    P = lk.from_numpy(np.array([pos], np.int64))
+
+    def own(x_, qg_, kg_, inv_, tail_, p_, *kvs):
+        x = x_
+        for c in range(chain):
+            kk, vv = kvs[2 * (c % nc)], kvs[2 * (c % nc) + 1]
+            q = F.qkv_norm_rope_kv_g4_f16_gpu(x, qg_, kg_, inv_, p_, kk, vv, q_heads=32, kv_heads=hkv, eps=EPS, ring=sl,
+                                              skip_t1=True)
+            o = F.attention_qkv_g4_dec_f16_gpu(q, kk, vv, p_, x, qg_, kg_, inv_, q_heads=32, kv_heads=hkv, window=win,
+                                               ring=sl, scale=1.0, eps=EPS)
+            x = F.concat_cols_f16_gpu(o, tail_)
+        return x
+    args = [lq, lqg, lkg, linv, ltail, P] + [a for kv in LKV for a in kv]
+    types = [T(a) for a in args[:6]] + [lk.MutableType(a.dtype, list(a.shape)) for a in args[6:]]
+    mod = lk.compile(own, input_types=types, options=opts)
 
     def f_own():
         mod(*args)
@@ -919,6 +1004,8 @@ def make_embdev(t):
 def make(m):
     if case in ("g4as", "g4ag"):
         return make_g4_attn(*m)
+    if case in ("g4asq", "g4agq"):
+        return make_g4_attnq(*m)
     if MODEL == "gemma4":
         return make_g4(m)
     if case == "rmshead":  # 2026-12-10: the decode's fused final norm + head as its own L1 cell (certhead = the plain head)
@@ -1189,7 +1276,7 @@ def report(m, blocks_):
     pairs = sorted(o / x for o, x in zip(own_us, mlx_us))
     o, x = statistics.median(own_us), statistics.median(mlx_us)
     ot = statistics.median(own_tr)
-    label = f"{m[0]}@{m[1]}" if case in ("attn", "ropekv", "scatter", "lmattn", "g4as", "g4ag") else str(m)
+    label = f"{m[0]}@{m[1]}" if case in ("attn", "ropekv", "scatter", "lmattn", "g4as", "g4ag", "g4asq", "g4agq") else str(m)
     # quiet pairs: own block passes the self-check (trace / cb >= 0.98) and both engines within 5 % of their fastest block
     mo, mx_ = min(own_us), min(mlx_us)
     quiet = [ou / xu for ou, xu, tr in zip(own_us, mlx_us, own_tr) if tr / ou >= 0.98 and ou <= 1.05 * mo and xu <= 1.05 * mx_]
