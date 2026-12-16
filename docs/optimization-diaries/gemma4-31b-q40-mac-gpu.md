@@ -490,3 +490,19 @@ default 64x64 kept. Lesson: confirm a cross-session ratio change with a same-pro
   16), so no per-row rule: variant removed.
 - Gotcha: the Metal toolchain component was gone (Xcode / OS update between 12-15 and 12-16): "cannot execute tool
   'metal' due to missing Metal Toolchain" -> xcodebuild -downloadComponent MetalToolchain (27C47, ~1 min).
+
+## 2026-12-16 22:58-23:20 · swizzled Q4_0 GEMM grid as an energy lever (f16.q8_swizzle) · rejected
+- Idea: prefill 512 / 2048 run power-limited (43 W, 1220-1246 MHz). Without swizzle every 64-row tile streams the
+  whole weight matrix from DRAM (16x per 1024-row chunk; the gate|up weights, 130 MB, exceed the 48 MB SLC). DRAM is
+  not the bandwidth limit (07:00 arithmetic, ~34 GB/s), but the bytes cost power; swizzling M tiles of one weight column
+  together reads them ~once. Research: llama.cpp PR #27529 (+5-22 % on M1 Max), no published M2 DRAM energy figure.
+- Change: f16.q8_swizzle (0 default, auto = ceil log2 M tiles, N = fixed log) in encodeGemmQ8 and the Q4_0 GU GeGLU
+  dispatch (both kernels already map swizzle_log). Q4_0 tests 682 passed with auto.
+- L1 ARMS 1024 rows (23:01-23:06, both orders, ours / MLX): gateup 0.873 / 0.828 (def / auto), 0.848 / 0.827;
+  mlp 0.970 / 0.757, 0.867 / 0.894; og 0.855 / 0.821, 0.900 / 0.925. The machine heated through the run (og default
+  42.0 -> 60.0 ms between rounds, MLX too): inconclusive by design for a power-state lever, no clear regression.
+  L2 prefill 2048 A B A B started 23:06.
+- L2 prefill 2048 A B A B (23:06-23:20, mac_wait_cool before each arm): auto 16413.3 / 16067.4 ms vs default
+  15671.7 / 15801.1 ms (+2.7 % slower). With all M tiles of a weight column co-resident, the activation tiles (A rows)
+  are what gets re-streamed instead, and the per-core L1 / threadgroup reuse of the default N-fastest order is lost;
+  the DRAM energy saved does not pay for it. Option and dispatch changes removed (no dead option).

@@ -2684,3 +2684,8 @@ Night (phone back, autonomous):
   MetalToolchain running.
 - 22:55 G4.14-15: Metal toolchain back (27C47); bk 8 attention tests 36 passed; L1 ARMS race g4as started.
 - 22:55-22:57 (2 min) G4.14-15: sliding flash BK 8 L1 race: only 16 rows win, 512+ slower -> rejected, code reverted.
+- 22:58-23:01 (3 min) G4.14-15: f16.q8_swizzle option (auto = M tiles of a weight column together) in the tiled Q GEMM +
+  Q4_0 GU GeGLU dispatch; Q4_0 tests 682 passed with auto; L1 ARMS race started.
+- 23:01-23:06 (5 min) G4.14-15: swizzle L1 ARMS at 1024 rows: hot machine, mixed ratios (4 / 6 pairs for auto);
+  L2 prefill 2048 A B A B started.
+- 23:06-23:20 (14 min) G4.14-15: L2 prefill 2048 A B A B swizzle auto vs default: +2.7 % slower -> rejected, reverted.

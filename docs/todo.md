@@ -230,6 +230,14 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
         36 passed with bk 8; L1 ARMS g4as 16 / 128 / 512 / 1024@0 / 1024@1024 running 22:55.
         Search online first (22:42): llama.cpp FA (NQPSG 8, NCPSG 64, device K / V = our rejected pf_dev design),
         metal-flash-sdpa hd 256 support, MFA block tables (no hd 256 small-query data).
+      - [x] REJECTED 23:20 (L2 prefill 2048 auto 16240 vs default 15736 ms means, +2.7 %) swizzled Q4_0 GEMM grid as an ENERGY lever (f16.q8_swizzle = auto, opt-in): prefill 512 / 2048 run
+        power-limited (43 W, 1220-1246 MHz); without swizzle each 64-row tile re-reads the weights from DRAM (16x per
+        1024-row chunk, ~34 GB/s, roughly 5 W at ~20 pJ / bit); swizzled M tiles of one weight column run together.
+        The 07:00 rejection was a bandwidth argument only, never measured under the power limit. Q4_0 tests 682 passed
+        with auto; L1 ARMS gateup / mlp / og 1024 23:01-23:06: hot machine, mixed (4 / 6 pairs auto), no clear
+        regression; L2 prefill 2048 A B A B running 23:06.
+        Search online first (22:58): llama.cpp PR #27529 (threadgroup swizzle, +5-22 % M1 Max), Apple M2 Max LPDDR5
+        400 GB/s (no published DRAM energy figure: measure).
       - [x] (closed 09:10) next candidates (research 06:35): 48x48 Q4_0 tile (MFA's Apple7/8 choice; needs a new loader thread map),
         simdgroup async copy of raw Q4_0 blocks (MFA: helps Apple7/8), lower-energy decode GEMV variants.
         Search online first: MFA GEMMKernelDescriptor block sizes + async copy (GEMMHeaders.swift), applegpu ISA notes on
