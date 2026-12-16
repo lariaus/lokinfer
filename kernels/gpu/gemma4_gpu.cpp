@@ -80,6 +80,7 @@ void runEmbeddingQ40(ExecCtx& ctx, const KernelArgs& a) {
 void runQkvNormRopeKvG4(ExecCtx& ctx, const KernelArgs& a) {
   const int64_t t = a.ints[0], c = a.ints[1], hd = a.ints[2], cap = a.ints[6], w = a.ints[7];
   const int64_t kvh = a.ints[12], qh = a.ints[13], ring = a.ints[14], pos = readI64(a, 4);
+  if (a.numInts > 15 && a.ints[15] && t == 1) return;  // skip_t1: attention_qkv_g4_dec does this row
   if (pos < 0 || (ring ? t > cap : pos + t > cap)) {
     ctx.error = "qkv_norm_rope_kv_g4_f16_gpu: pos + T exceeds the cache";
     return;
@@ -140,6 +141,7 @@ MTL::Buffer* g4BqBuffer(PrepareCtx& pc, int slots) {
 }
 struct G4DecState {
   MTL::ComputePipelineState* dec[2][kG4DecVars] = {};  // [hd 256 / 512][variant]
+  MTL::ComputePipelineState* decQkv[2][kG4DecVars] = {};  // the same variants, _qkv (one fused decode row)
   MTL::ComputePipelineState* comb[2] = {};
   MTL::ComputePipelineState* pf[2] = {};  // flash prefill hd 256 (bk g4.pf_bk256, default 32) / 512 (bk 16)
   int64_t pfBk[2] = {32, 16};
@@ -165,7 +167,10 @@ struct G4DecState {
 Status prepareG4Dec(PrepareCtx& pc, const Op&, void** state) {
   auto* s = new G4DecState;
   for (int i = 0; i < 2; ++i)
-    for (int v = 0; v < kG4DecVars; ++v) s->dec[i][v] = pc.gpu->pipeline(kG4DecVar[i][v].name);
+    for (int v = 0; v < kG4DecVars; ++v) {
+      s->dec[i][v] = pc.gpu->pipeline(kG4DecVar[i][v].name);
+      s->decQkv[i][v] = pc.gpu->pipeline(std::string(kG4DecVar[i][v].name) + "_qkv");
+    }
   s->comb[0] = pc.gpu->pipeline("lk_g4_attn_combine_hd256");
   s->comb[1] = pc.gpu->pipeline("lk_g4_attn_combine_hd512");
   {
@@ -222,7 +227,7 @@ Status prepareG4Dec(PrepareCtx& pc, const Op&, void** state) {
   }
   for (int i = 0; i < 2; ++i)
     for (int v = 0; v < kG4DecVars; ++v)
-      if (!s->dec[i][v] || !s->comb[i]) {
+      if (!s->dec[i][v] || !s->decQkv[i][v] || !s->comb[i]) {
         delete s;
         return Status::error("missing lk_g4_attn_decode / combine pipelines");
       }
@@ -230,10 +235,16 @@ Status prepareG4Dec(PrepareCtx& pc, const Op&, void** state) {
   return Status::ok();
 }
 void destroyG4Dec(void* s) { delete static_cast<G4DecState*>(s); }
-void runAttentionG4Dec(ExecCtx& ctx, const KernelArgs& a) {
+// operand / attr positions of attention_g4_dec (q, kc, vc, pos, out, part) and attention_qkv_g4_dec (q, kc, vc, pos,
+// qkv, qg, kg, inv, out, part): out / part buffers, kv_heads / q_heads / ring / window ints, scale float, qkv buffer
+struct G4DecIx {
+  uint32_t out, part, kvh, qh, ring, window, scale;
+  int qkv;  // -1: plain op
+};
+static void runAttentionG4DecImpl(ExecCtx& ctx, const KernelArgs& a, const G4DecIx& ix) {
   const auto& st = *static_cast<const G4DecState*>(a.state);
   const int64_t t = a.ints[0], cap = a.ints[2], w = a.ints[3], pos = readI64(a, 3);
-  const int64_t kvh = a.ints[10], qh = a.ints[11], ring = a.ints[12], window = a.ints[13];
+  const int64_t kvh = a.ints[ix.kvh], qh = a.ints[ix.qh], ring = a.ints[ix.ring], window = a.ints[ix.window];
   const int64_t hd = w / kvh;
   if (hd != 256 && hd != 512) {
     ctx.error = "attention_g4_dec_f16_gpu: head dim 256 (G 2) or 512 (G 8)";
@@ -271,7 +282,7 @@ void runAttentionG4Dec(ExecCtx& ctx, const KernelArgs& a) {
         uint32_t t, qHeads, kvHeads, pos, nk, nt, mp;
         float scale;
         uint32_t h, mb;
-      } p{u32(t), u32(qh), u32(kvh), u32(pos), u32(nk), u32(nt), u32(mp), static_cast<float>(a.floats[0]), 0u, 0u};
+      } p{u32(t), u32(qh), u32(kvh), u32(pos), u32(nk), u32(nt), u32(mp), static_cast<float>(a.floats[ix.scale]), 0u, 0u};
       const int64_t per = (mp + rc - 1) / rc, chunks = kvh * per;
       auto setChunk = [&](int64_t c) {
         p.h = u32(c / per);
@@ -297,7 +308,7 @@ void runAttentionG4Dec(ExecCtx& ctx, const KernelArgs& a) {
         g.bind(0, st.bqBuf, base);
         g.bind(1, st.bqBuf, base + stOff);
         bindArg(g, 2, a, 2);
-        bindArg(g, 3, a, 4);
+        bindArg(g, 3, a, ix.out);
         g.bindParams(4, &p, sizeof p);
         const auto& v = st.gpvv[nk >= st.bqLongKeys ? 1 : 0];
         g.dispatchThreadgroups(v.pso, u32(hd / v.bn), gy, 1, u32(v.threads), 1, 1);
@@ -318,11 +329,11 @@ void runAttentionG4Dec(ExecCtx& ctx, const KernelArgs& a) {
     struct {
       uint32_t t, qHeads, kvHeads, cap, window, ring;
       float scale;
-    } p{u32(t), u32(qh), u32(kvh), u32(cap), u32(window), ring ? 1u : 0u, static_cast<float>(a.floats[0])};
+    } p{u32(t), u32(qh), u32(kvh), u32(cap), u32(window), ring ? 1u : 0u, static_cast<float>(a.floats[ix.scale])};
     const int64_t rr = 32 / (qh / kvh);
     g.beginDispatch();
     for (uint32_t i = 0; i < 4; ++i) bindArg(g, i, a, i);
-    bindArg(g, 4, a, 4);
+    bindArg(g, 4, a, ix.out);
     g.bindParams(5, &p, sizeof p);
     g.dispatchThreadgroups(st.pf[hi], u32((t + rr - 1) / rr), u32(kvh), 1, u32(32 * 4 * (hd / 128)), 1, 1);
     return;
@@ -344,28 +355,48 @@ void runAttentionG4Dec(ExecCtx& ctx, const KernelArgs& a) {
     struct {
       uint32_t t, qHeads, kvHeads, cap, window, ring, splits;
       float scale;
-      uint32_t r0, direct;
-    } p{rows, u32(qh), u32(kvh), u32(cap), u32(window), ring ? 1u : 0u, splits, static_cast<float>(a.floats[0]), u32(r0),
-        splits == 1 ? 1u : 0u};
+      uint32_t r0, direct, hasV, zero;
+      float eps, twoPiHi, twoPiLo;
+    } p{rows, u32(qh), u32(kvh), u32(cap), u32(window), ring ? 1u : 0u, splits, static_cast<float>(a.floats[ix.scale]), u32(r0),
+        splits == 1 ? 1u : 0u, 0u, 0u, 0.f, 0.f, 0.f};
+    const bool fused = ix.qkv >= 0 && t == 1;  // attention_qkv_g4_dec at one row: norms + RoPE + cache row in the kernel
+    if (fused) {
+      const double twoPi = 2.0 * M_PI;
+      p.hasV = a.ints[8] == qh * hd + 2 * kvh * hd ? 1u : 0u;  // qkv(T, C): C = Hq hd + W (+ W)
+      p.eps = static_cast<float>(a.floats[0]);
+      p.twoPiHi = static_cast<float>(twoPi);
+      p.twoPiLo = static_cast<float>(twoPi - double(p.twoPiHi));
+    }
     const uint64_t qoff = uint64_t(r0) * uint64_t(qh * hd) * 2;
     g.beginDispatch();
-    g.bind(0, static_cast<MTL::Buffer*>(a.bufs[0].mtlBuffer), a.bufs[0].offset + qoff);
+    if (fused) bindArg(g, 0, a, uint32_t(ix.qkv));
+    else g.bind(0, static_cast<MTL::Buffer*>(a.bufs[0].mtlBuffer), a.bufs[0].offset + qoff);
     for (uint32_t i = 1; i < 4; ++i) bindArg(g, i, a, i);
-    bindArg(g, 4, a, 5);
+    bindArg(g, 4, a, ix.part);
     g.bindParams(5, &p, sizeof p);
-    g.bind(6, static_cast<MTL::Buffer*>(a.bufs[4].mtlBuffer), a.bufs[4].offset + qoff);
-    g.dispatchThreadgroups(st.dec[hi][var], u32(kvh), splits, rows, nsg * 32, 1, 1);
+    g.bind(6, static_cast<MTL::Buffer*>(a.bufs[ix.out].mtlBuffer), a.bufs[ix.out].offset + qoff);
+    if (fused)
+      for (uint32_t i = 0; i < 3; ++i) bindArg(g, 7 + i, a, uint32_t(ix.qkv) + 1 + i);  // qg, kg, inv
+    g.dispatchThreadgroups(fused ? st.decQkv[hi][var] : st.dec[hi][var], u32(kvh), splits, rows, nsg * 32, 1, 1);
     if (p.direct) {  // one split: the decode kernel wrote the output
       if (r0 + blk < t) g.setNextBarrier(true);
       continue;
     }
     g.beginDispatch();  // reads the partials: barrier
-    bindArg(g, 0, a, 5);
-    g.bind(1, static_cast<MTL::Buffer*>(a.bufs[4].mtlBuffer), a.bufs[4].offset + qoff);
+    bindArg(g, 0, a, ix.part);
+    g.bind(1, static_cast<MTL::Buffer*>(a.bufs[ix.out].mtlBuffer), a.bufs[ix.out].offset + qoff);
     g.bindParams(2, &p, sizeof p);
     g.dispatchThreadgroups(st.comb[hi], u32(qh), rows, 1, 32, 1, 1);
     if (r0 + blk < t) g.setNextBarrier(true);  // the next block overwrites the partials
   }
+}
+
+void runAttentionG4Dec(ExecCtx& ctx, const KernelArgs& a) { runAttentionG4DecImpl(ctx, a, {4, 5, 10, 11, 12, 13, 0, -1}); }
+// attention_qkv_g4_dec: ptrs q, kc, vc, pos, qkv, qg, kg, inv, out, part. ints q 0-1, kc 2-3, vc 4-5, pos 6, qkv 7-8,
+// qg 9, kg 10, inv 11, out 12-13, part 14, kv_heads 15, q_heads 16, ring 17, window 18; floats eps, scale. One row:
+// the fused kernel from qkv (qkv_norm_rope_kv_g4 with skip_t1 dispatched nothing); more rows: attention_g4_dec on q.
+void runAttentionQkvG4Dec(ExecCtx& ctx, const KernelArgs& a) {
+  runAttentionG4DecImpl(ctx, a, {8, 9, 15, 16, 17, 18, 1, 4});
 }
 
 // gelu_tanh_mul: ptrs g, u, out. ints g(R, C), ...
@@ -509,6 +540,7 @@ constexpr char kAttentionG4[] = "lk_g4_attention";
 void registerGpuGemma4Kernels() {
   registerKernel({"dequant_q40_f16_gpu", Device::Gpu, preparePso<kDequantQ40>, runDequantQ40, destroyPso});
   registerKernel({"attention_g4_dec_f16_gpu", Device::Gpu, prepareG4Dec, runAttentionG4Dec, destroyG4Dec});
+  registerKernel({"attention_qkv_g4_dec_f16_gpu", Device::Gpu, prepareG4Dec, runAttentionQkvG4Dec, destroyG4Dec});
   registerKernel({"postnorm_add_g4_f16_gpu", Device::Gpu, preparePso<kPostNormG4>, runPostNormAddG4, destroyPso});
   registerKernel({"postnorm_add_rms_g4_f16_gpu", Device::Gpu, preparePso<kPostNormRmsG4>, runPostNormAddRmsG4, destroyPso});
   registerKernel({"qkv_norm_rope_kv_g4_f16_gpu", Device::Gpu, preparePso<kQkvRopeG4>, runQkvNormRopeKvG4, destroyPso});

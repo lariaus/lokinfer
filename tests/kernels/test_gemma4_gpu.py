@@ -211,3 +211,50 @@ def test_attention_g4_dec(t, pos, hd, qh, kvh, window, ring_cap):
     check_f16(got, _ref(q, kc, vc, pos, qh, kvh, window, 1.0),
               extra=4 * _attn_extra(vc[max(0, pos - window + 1) if window else 0:pos + t], keys),
               what="attention_g4_dec")
+
+
+@pytest.mark.parametrize("t,pos,hd,qh,kvh,has_v,window,cap,ring", [
+    (1, 0, 256, 32, 16, True, 1024, 2048, True), (1, 1500, 256, 32, 16, True, 1024, 2048, True),
+    (1, 3000, 256, 4, 2, True, 1024, 2048, True), (1, 1030, 256, 4, 2, True, 1024, 1040, True),
+    (1, 127, 512, 32, 4, False, 0, 200, False), (1, 1023, 512, 32, 4, False, 0, 1100, False),
+    (1, 4095, 512, 8, 1, False, 0, 4100, False), (1, 16, 512, 8, 1, False, 0, 40, False),
+    (3, 100, 256, 4, 2, True, 1024, 2048, True), (20, 300, 512, 8, 1, False, 0, 400, False)])
+def test_attention_qkv_g4_dec(t, pos, hd, qh, kvh, has_v, window, cap, ring):
+    """qkv_norm_rope_kv_g4(skip_t1) + attention_qkv_g4_dec (T = 1: one fused kernel) = qkv_norm_rope_kv_g4 +
+    attention_g4_dec on the same caches: the same roundings, the per-head sums of squares in another order (rare
+    1-ulp flips of q / the new K row -> small output differences)."""
+    import lokinfer as lk
+    r = rng(t + pos + hd + cap)
+    w = kvh * hd
+    qkv = h16(r, t, qh * hd + w * (2 if has_v else 1), scale=3)
+    qg, kg = h16(r, hd, scale=0.5, mean=1), h16(r, hd, scale=0.5, mean=1)
+    inv = (1e4 ** (-np.arange(hd // 2) * 2 / hd)).astype(np.float32)
+    if hd == 512:
+        inv[64:] = 0
+    hk, hv = h16(r, cap, w), h16(r, cap, w)  # history: every cache row
+
+    def fn(qkv_, qg_, kg_, inv_, hk_, hv_, z_, p_):
+        g = lambda a: lk.ops.to_gpu(a)
+        res = []
+        for fused in (True, False):
+            kc, vc = (lk.persistent_buffer(lk.f16, [cap, w], device="gpu") for _ in range(2))
+            F.kv_write_f16_gpu(kc, vc, g(hk_), g(hv_), z_)
+            q = F.qkv_norm_rope_kv_g4_f16_gpu(g(qkv_), g(qg_), g(kg_), g(inv_), p_, kc, vc, q_heads=qh, kv_heads=kvh,
+                                              ring=ring, skip_t1=fused)
+            if fused:
+                o = F.attention_qkv_g4_dec_f16_gpu(q, kc, vc, p_, g(qkv_), g(qg_), g(kg_), g(inv_), q_heads=qh,
+                                                   kv_heads=kvh, window=window, ring=ring)
+            else:
+                o = F.attention_g4_dec_f16_gpu(q, kc, vc, p_, q_heads=qh, kv_heads=kvh, window=window, ring=ring)
+            rows = lk.ops.to_gpu(lk.ops.arange_offset_i64_cpu(z_, cap))
+            res += [lk.ops.to_cpu(o), lk.ops.to_cpu(F.embedding_f16_gpu(rows, kc)),
+                    lk.ops.to_cpu(F.embedding_f16_gpu(rows, vc))]
+        return tuple(res)
+    args = [qkv, qg, kg, inv, hk, hv, np.array([0], np.int64), np.array([pos], np.int64)]
+    T = lambda a: lk.TensorType({np.float16: lk.f16, np.float32: lk.f32, np.int64: lk.i64}[a.dtype.type], list(a.shape))
+    out = [o.numpy().astype(np.float64) for o in lk.compile(fn, input_types=[T(a) for a in args])(*args)]
+    for i, what in enumerate(("out", "kc", "vc")):
+        a, b = out[i], out[3 + i]
+        d = np.abs(a - b)
+        tol = 4 * np.spacing(np.abs(b).astype(np.float16)).astype(np.float64)
+        assert (d <= tol).all() and (d > 0).mean() < 0.02, f"{what}: {np.sum(d > 0)} differ, worst {np.max(d / tol):.2f}"

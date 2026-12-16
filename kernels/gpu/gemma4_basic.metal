@@ -361,14 +361,50 @@ struct LkG4DecParams {
   float scale;
   uint r0;      // the block's first row (q / out / part are bound at the block)
   uint direct;  // splits == 1: write the normalized output to out (buffer 6), no combine dispatch
+  // QKV (one decode row): lk_g4_qkv_norm_rope_kv's inputs (q = the raw qkv row, has_v, eps, 2 pi hi / lo, zero)
+  uint has_v, zero;
+  float eps, two_pi_hi, two_pi_lo;
 };
+// QKV: q / k RMSNorm (gamma) + RoPE, v RMSNorm, of one head on the lanes' contiguous dims (lane holds PER dims; the
+// RoPE partner of dim d < HD / 2 is d + HD / 2 = the same slot of lane ^ 16): lk_g4_qkv_norm_rope_kv's roundings
+// (sum of squares in another order). Returns the half result as float.
+template <uint HD>
+inline void lk_g4_dec_norm_rope(const device half* src, const device half* gam, const device float* inv, long row,
+                                constant LkG4DecParams& p, uint lane, bool rope, thread float* outv) {
+  constexpr uint PER = HD / 32, NF = HD / 2;
+  float a[PER], ss = 0.0f;
+  for (uint e = 0; e < PER; ++e) {
+    a[e] = float(src[lane * PER + e]);
+    ss += a[e] * a[e];
+  }
+  const float r = rsqrt(simd_sum(ss) / float(HD) + p.eps);
+  if (!rope) {
+    for (uint e = 0; e < PER; ++e) outv[e] = float(half(a[e] * r));
+    return;
+  }
+  for (uint e = 0; e < PER; ++e) {
+    const uint d = lane * PER + e, j = d % NF;
+    const float y = lk_g4_rh(a[e] * r * float(gam[d]), p.zero);
+    const float yp = simd_shuffle_xor(y, 16);
+    const float angle = float(row) * inv[j];
+    const float k = rint(angle * 0.15915494309189535f);
+    float rr = fma(-k, p.two_pi_hi, angle);
+    rr = fma(-k, p.two_pi_lo, rr);
+    const float cs = cos(rr), sn = sin(rr);
+    outv[e] = d < NF ? float(half(y * cs - yp * sn)) : float(half(y * cs + yp * sn));
+  }
+}
 // GS (2026-12-14, research: MLX sdpa_vector_2pass_1_gqa loads each K / V row once for several heads): each simdgroup
 // computes GS heads of the group from the same K / V registers (one vector simd_sum per key for all GS heads).
-template <uint HD, uint G, uint KS, uint UN, uint GS = 1>
-[[kernel]] void lk_g4_attn_decode(const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]],
-                                  const device half* vc [[buffer(2)]], const device long* pos [[buffer(3)]],
+// QKV (2026-12-16, decode profile: lk_g4_qkv_norm_rope_kv = 60 dependent dispatches per token): one row; q = the raw
+// qkv row; each simdgroup norms + ropes its own q heads, the threadgroup whose split holds the new key writes the
+// new K / V cache row first (lk_g4_qkv_norm_rope_kv's work; device barrier before its key loop).
+template <uint HD, uint G, uint KS, uint UN, uint GS = 1, bool QKV = false>
+[[kernel]] void lk_g4_attn_decode(const device half* q [[buffer(0)]], device half* kc [[buffer(1)]],
+                                  device half* vc [[buffer(2)]], const device long* pos [[buffer(3)]],
                                   device float* part [[buffer(4)]], constant LkG4DecParams& p [[buffer(5)]],
-                                  device half* outd [[buffer(6)]],
+                                  device half* outd [[buffer(6)]], const device half* qg [[buffer(7)]],
+                                  const device half* kg [[buffer(8)]], const device float* inv [[buffer(9)]],
                                   uint3 tg [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]],
                                   uint sg [[simdgroup_index_in_threadgroup]]) {
   constexpr uint PER = HD / 32, PS = HD + 4, NG = G / GS;
@@ -387,6 +423,30 @@ template <uint HD, uint G, uint KS, uint UN, uint GS = 1>
   const uint base = p.ring ? uint(lo % long(p.cap)) : uint(lo);
   const float qs = p.scale * M_LOG2E_F;
   float qv[GS][PER], acc[GS][PER], m[GS], l[GS];
+  if (QKV) {
+    const uint dq = p.q_heads * HD;
+    if (s == (n - 1) / chunk) {  // this split holds the new key: write its K / V cache row (uniform per threadgroup)
+      if (sg < 2) {
+        const bool isv = sg == 1;
+        float y[PER];
+        lk_g4_dec_norm_rope<HD>(q + dq + ((isv && p.has_v) ? dkv : 0) + kv * HD, kg, inv, qp, p, lane, !isv, y);
+        const uint cr = p.ring ? uint(qp % long(p.cap)) : uint(qp);
+        device half* dst = (isv ? vc : kc) + size_t(cr) * dkv + kvo;
+        for (uint e = 0; e < PER; ++e) dst[e] = half(y[e]);
+      }
+      threadgroup_barrier(mem_flags::mem_device);
+    }
+    for (uint h = 0; h < GS; ++h) {
+      float y[PER];
+      lk_g4_dec_norm_rope<HD>(q + (kv * G + gg * GS + h) * HD, qg, inv, qp, p, lane, true, y);
+      for (uint e = 0; e < PER; ++e) {
+        qv[h][e] = y[e] * qs;
+        acc[h][e] = 0.0f;
+      }
+      m[h] = -INFINITY;
+      l[h] = 0.0f;
+    }
+  } else
   for (uint h = 0; h < GS; ++h) {
     const device half* qr = q + (size_t(row) * p.q_heads + kv * G + gg * GS + h) * HD + lane * PER;
     for (uint e = 0; e < PER; ++e) {
@@ -510,10 +570,14 @@ template <uint HD, uint G, uint KS, uint UN, uint GS = 1>
 }
 #define LK_G4_DEC(HD, G, KS, UN)                                                                                     \
   template [[host_name("lk_g4_attn_decode_hd" #HD "_g" #G "_ks" #KS "_u" #UN)]] [[kernel]]                          \
-  decltype(lk_g4_attn_decode<HD, G, KS, UN>) lk_g4_attn_decode<HD, G, KS, UN>;
+  decltype(lk_g4_attn_decode<HD, G, KS, UN>) lk_g4_attn_decode<HD, G, KS, UN>;                                       \
+  template [[host_name("lk_g4_attn_decode_hd" #HD "_g" #G "_ks" #KS "_u" #UN "_qkv")]] [[kernel]]                   \
+  decltype(lk_g4_attn_decode<HD, G, KS, UN, 1, true>) lk_g4_attn_decode<HD, G, KS, UN, 1, true>;
 #define LK_G4_DEC_GS(HD, G, KS, UN, GS)                                                                              \
   template [[host_name("lk_g4_attn_decode_hd" #HD "_g" #G "_ks" #KS "_u" #UN "_gs" #GS)]] [[kernel]]                \
-  decltype(lk_g4_attn_decode<HD, G, KS, UN, GS>) lk_g4_attn_decode<HD, G, KS, UN, GS>;
+  decltype(lk_g4_attn_decode<HD, G, KS, UN, GS>) lk_g4_attn_decode<HD, G, KS, UN, GS>;                               \
+  template [[host_name("lk_g4_attn_decode_hd" #HD "_g" #G "_ks" #KS "_u" #UN "_gs" #GS "_qkv")]] [[kernel]]         \
+  decltype(lk_g4_attn_decode<HD, G, KS, UN, GS, true>) lk_g4_attn_decode<HD, G, KS, UN, GS, true>;
 LK_G4_DEC(256, 2, 1, 4) LK_G4_DEC(256, 2, 2, 4) LK_G4_DEC(256, 2, 4, 4) LK_G4_DEC(256, 2, 2, 8) LK_G4_DEC(256, 2, 4, 8)
 LK_G4_DEC(512, 8, 1, 4) LK_G4_DEC(512, 8, 1, 2) LK_G4_DEC(512, 8, 1, 8)
 LK_G4_DEC_GS(256, 2, 1, 4, 2) LK_G4_DEC_GS(256, 2, 2, 4, 2) LK_G4_DEC_GS(256, 2, 4, 4, 2)

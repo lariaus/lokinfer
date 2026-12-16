@@ -2698,3 +2698,7 @@ Night (phone back, autonomous):
 - 23:37-23:39 g4ag hd512 decode variant race: var1 marginally best (32.1 vs 33.6 us @128), default already 0.826 this run; A/B confirm started 23:39.
 - 23:39-23:44 (5 min) g4ag 1@128: A/B x3 + splits race; loser cleared (0.83-0.96 over 5 recordings, scorecard cell was
   machine state); var1 and split changes rejected. L1 72 / 72.
+- 23:44-23:51 (7 min) dispatch-gap research (agent) + decode profile + post-norm load hoisting (rejected, no gain);
+  next: qkv_norm_rope folded into decode attention.
+- 23:52-00:10 (18 min) decode qkv norms + RoPE folded into the attention kernel (attention_qkv_g4_dec): tests pass,
+  L2 decode C=128 -0.5 % A B A B; kept.

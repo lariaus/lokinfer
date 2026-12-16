@@ -267,6 +267,9 @@ def _build_opt(sd: dict, options: dict | None):
     # model.next_norm (default 1; 2026-12-14, L1 qg 1 loser): the post-norm kernels also write the next block's RMSNorm,
     # the projections are plain GEMVs / GEMMs; 0 = the rms-folded GEMVs
     nn = options.pop("model.next_norm", "1") != "0"
+    # model.fuse_qkv (default 1; 2026-12-16): decode rows run the q / k / v norms + RoPE + cache row inside the attention
+    # kernel (attention_qkv_g4_dec; one dependent dispatch less per layer); 0 = qkv_norm_rope_kv_g4 + attention_g4_dec
+    fq = options.pop("model.fuse_qkv", "1") != "0"
     T, P, R = lk.Sym("T"), lk.Sym("P"), lk.Sym("R")  # R: the sliding layers' ring rows (kv_cache_opt)
     Ws, Wg = cfg.kv_s * cfg.hd_s, cfg.kv_g * cfg.hd_g
     scalars = [float(v) for v in np.asarray(sd["scalars"])]
@@ -299,10 +302,16 @@ def _build_opt(sd: dict, options: dict | None):
                 qkv = F.gemm_q40_opt_f16_gpu(y, *qw(p + ("qk" if gl else "qkv")))
             else:
                 qkv = F.rmsnorm_gemm_q40_opt_f16_gpu(h, c(p + "ln1.g"), *qw(p + ("qk" if gl else "qkv")), cfg.eps)
+            # decode (T = 1): the attention kernel does the norms, RoPE and the new cache row (skip_t1)
             q = F.qkv_norm_rope_kv_g4_f16_gpu(qkv, c(p + "q_norm.g"), c(p + "k_norm.g"), inv, pos, kc, vc,
-                                              q_heads=cfg.q_heads, kv_heads=kvh, eps=cfg.eps, ring=not gl)
-            att = F.attention_g4_dec_f16_gpu(q, kc, vc, pos, q_heads=cfg.q_heads, kv_heads=kvh,
-                                             window=0 if gl else cfg.window, ring=not gl, scale=1.0)
+                                              q_heads=cfg.q_heads, kv_heads=kvh, eps=cfg.eps, ring=not gl, skip_t1=fq)
+            if fq:
+                att = F.attention_qkv_g4_dec_f16_gpu(q, kc, vc, pos, qkv, c(p + "q_norm.g"), c(p + "k_norm.g"), inv,
+                                                     q_heads=cfg.q_heads, kv_heads=kvh, window=0 if gl else cfg.window,
+                                                     ring=not gl, scale=1.0, eps=cfg.eps)
+            else:
+                att = F.attention_g4_dec_f16_gpu(q, kc, vc, pos, q_heads=cfg.q_heads, kv_heads=kvh,
+                                                 window=0 if gl else cfg.window, ring=not gl, scale=1.0)
             o = F.gemm_q40_opt_f16_gpu(att, *qw(p + "o"))
             if nn:
                 h, y2 = F.postnorm_add_rms_g4_f16_gpu(o, c(p + "post_attn.g"), h, c(p + "ln2.g"), cfg.eps)

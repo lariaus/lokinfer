@@ -578,3 +578,33 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
   2: 34.1 / 39.9 / 55.9; 16: 32.9 / 35.7 / 42.4. Default (8 splits) stays.
 - 1@128 ratio over 5 recordings tonight: 0.826, 0.836, 0.842..0.927, 0.917, 0.936-0.963 -> a win. The scorecard's
   60.9 us (vs 33-36 us here) was the hot machine state that also made head rows 3x slower. L1 back to 72 / 72.
+
+## 2026-12-16 23:44-23:51 · research: dispatch gaps; post-norm with all loads hoisted · rejected
+- Research agent (llama.cpp ggml-metal-fusion.cpp + PRs 14596 / 15929 / 19555 / 32947, MLX device.cpp + issue 3313,
+  MTL4VisibilityOptions docs, bloomery issue 593 dispatch probe: M1 Pro 2.1 us / dependent dispatch, ICB 1.46 us + 121
+  us fixed = no net gain; sinter issue 6: grid spin barriers unreliable on M1). Already in our runtime: intra-pass
+  barriers with VisibilityOptionNone (gpu.cpp), range-based barrier elision; the decode graph is a strict chain
+  (nothing to reorder into a shared barrier interval). Left: fewer dispatches (fusion).
+- Profile decode C=128 (g4prof2, 10 calls): GEMVs 45.3 ms (16.5 GB at ~365 GB/s = DRAM peak), LM head 2.0 ms,
+  postnorm_add_rms 1.7 ms (120x), attention 1.35 ms, qkv_norm_rope 0.66 ms, gaps 2.1-3.4 ms.
+- Change tried: lk_g4_postnorm_add<NEXT, PRE=1> issuing res / gamma / next-gamma loads before the first reduction
+  (one memory round trip instead of three); bit-exact (15 tests). L1 ARMS og 1 / oq 1: noise (machine drift 277 ->
+  327 us); per-kernel profile 0 / 1 / 0 / 1: 1725 / 1751 / 1578 / 1659 us -> no gain (the compiler already overlaps
+  the loads). Reverted, setting removed.
+- Next: fold qkv_norm_rope into the decode attention kernel (-60 dependent dispatches per token).
+
+## 2026-12-16 23:52 - 12-17 00:10 · decode q / k / v norms + RoPE + cache row folded into the attention kernel · kept
+- Idea (research above: fusion = fewer dependent dispatches; profile: qkv_norm_rope 60 x ~11 us + a gap each).
+- Change: lk_g4_attn_decode<..., QKV = true> (`_qkv` instantiations of every variant): q = the raw qkv row; each
+  simdgroup RMSNorms + ropes its own q heads on its lanes' contiguous dims (RoPE partner = lane ^ 16 via
+  simd_shuffle_xor, angles recomputed per lane with lk_g4_qkv_norm_rope_kv's 2 pi hi / lo reduction); the threadgroup
+  whose split holds the new key writes the new K / V cache row first (simdgroups 0 / 1, then a device threadgroup
+  barrier). New op attention_qkv_g4_dec_f16_gpu (q, kc, vc, pos, qkv, qg, kg, inv; one row = the fused kernel, more
+  rows = attention_g4_dec on q) + qkv_norm_rope_kv_g4 skip_t1 (no dispatch at T = 1). model.fuse_qkv (default 1).
+- Tests: new test_attention_qkv_g4_dec (10 cases: ring wrap, hd 512 k_eq_v, split boundaries, T = 3 / 20 fallback)
+  vs the two-op path within 4 ulp, < 2 % elements differing; gemma4 kernels 85 passed; model opt 5 / 5.
+- Profile decode C=128: attention_qkv 1.70 ms vs attention 1.35 + qkv_norm_rope 0.66 ms (the profiler still stamps
+  the empty op: its gap figure is not usable here).
+- L2 A B A B (mac_wait_cool each), fuse 1 / 0: decode C=128 49.59 / 49.95, 50.16 / 50.35 ms (-0.5 %, both pairs);
+  C=1024 70.25 / 87.59, 77.47 / 73.27 (clock drift after the prefill dominates; inconclusive). Kept.
+- Next: L1 cell for the fused op (ours fused vs MLX rms_norm q / k / v + rope + cache slice update + sdpa).

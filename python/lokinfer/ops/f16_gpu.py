@@ -1839,7 +1839,7 @@ def embedding_q40_scaled_f16_gpu(ids, q, scales, s=1.0):
 
 
 @kernel_op("qkv_norm_rope_kv_g4_f16_gpu", inout=[5, 6])
-def _qkv_norm_rope_kv_g4(qkv, qg, kg, inv, pos, kc, vc, *, eps, kv_heads, q_heads, ring):
+def _qkv_norm_rope_kv_g4(qkv, qg, kg, inv, pos, kc, vc, *, eps, kv_heads, q_heads, ring, skip_t1):
     _f16(qkv, kc, vc, rank=2)
     _f16(qg, kg, rank=1)
     _pos(pos)
@@ -1854,14 +1854,17 @@ def _qkv_norm_rope_kv_g4(qkv, qg, kg, inv, pos, kc, vc, *, eps, kv_heads, q_head
     return TensorType(f16, [qkv.shape[0], q_heads * hd])
 
 
-def qkv_norm_rope_kv_g4_f16_gpu(qkv, qg, kg, inv, pos, kc, vc, q_heads=32, kv_heads=16, eps=1e-6, ring=False):
+def qkv_norm_rope_kv_g4_f16_gpu(qkv, qg, kg, inv, pos, kc, vc, q_heads=32, kv_heads=16, eps=1e-6, ring=False,
+                                skip_t1=False):
     """Gemma 4 attention input in one dispatch: qkv f16[T, Hq hd + W (+ W: v; absent = k_eq_v, v from the raw k)];
     returns q = rope_tab(rmsnorm_g4(q, qg)) f16[T, Hq hd]; writes kc[pos:pos+T] = rope_tab(rmsnorm_g4(k, kg)) and
     vc[pos:pos+T] = rmsnorm_g4(v, ones) (that composition's roundings; the sum of squares in another order).
-    ring: sequence row j is written at cache row j % P (T <= P); else pos + T > P is a run-time error."""
+    ring: sequence row j is written at cache row j % P (T <= P); else pos + T > P is a run-time error.
+    skip_t1: at T = 1 nothing is dispatched (attention_qkv_g4_dec_f16_gpu, fed the same qkv, does this row's work;
+    the q result is then unwritten)."""
     return _qkv_norm_rope_kv_g4(qkv, qg, kg, inv, pos, kc, vc, eps=_float(eps, "eps"),
                                 kv_heads=_int(kv_heads, "kv_heads"), q_heads=_int(q_heads, "q_heads"),
-                                ring=_int(int(bool(ring)), "ring"))
+                                ring=_int(int(bool(ring)), "ring"), skip_t1=_int(int(bool(skip_t1)), "skip_t1"))
 
 
 @kernel_op("postnorm_add_g4_f16_gpu")
@@ -1919,3 +1922,30 @@ def attention_g4_dec_f16_gpu(q, kc, vc, pos, q_heads=32, kv_heads=16, window=0, 
     return _attention_g4_dec(q, kc, vc, pos, kv_heads=_int(kv_heads, "kv_heads"), q_heads=_int(q_heads, "q_heads"),
                              ring=_int(int(bool(ring)), "ring"), scale=_float(scale, "scale"),
                              window=_int(window, "window"))
+
+
+@kernel_op("attention_qkv_g4_dec_f16_gpu", inout=[1, 2], scratch=1)
+def _attention_qkv_g4_dec(q, kc, vc, pos, qkv, qg, kg, inv, *, eps, kv_heads, q_heads, ring, scale, window):
+    out = _attention_g4_dec.__wrapped__(q, kc, vc, pos, kv_heads=kv_heads, q_heads=q_heads, ring=ring, scale=scale,
+                                        window=window)
+    _f16(qkv, rank=2)
+    _f16(qg, kg, rank=1)
+    hd = _static(kc.shape[1], "cache width") // kv_heads
+    check(_static(qg.shape[0], "qg") == hd and _static(kg.shape[0], "kg") == hd, "qg, kg must be f16[hd]")
+    check(isinstance(inv.type, TensorType) and inv.dtype is f32 and _static(inv.shape[0], "inv") * 2 == hd,
+          "inv must be f32[hd / 2]")
+    c, w = _static(qkv.shape[1], "qkv width"), kv_heads * hd
+    check(c in (q_heads * hd + w, q_heads * hd + 2 * w) and as_dim(qkv.shape[0]) == as_dim(q.shape[0]),
+          "qkv must be f16[T, Hq hd + W (+ W)]")
+    return out
+
+
+def attention_qkv_g4_dec_f16_gpu(q, kc, vc, pos, qkv, qg, kg, inv, q_heads=32, kv_heads=16, window=0, ring=False,
+                                 scale=1.0, eps=1e-6):
+    """attention_g4_dec_f16_gpu with qkv_norm_rope_kv_g4_f16_gpu(..., skip_t1=True)'s inputs: at T = 1 one kernel does
+    the q / k / v norms, RoPE, the new K / V cache row and the attention from the raw qkv (one dependent dispatch less
+    per layer); at T > 1 the attention of q (which the norm op wrote)."""
+    return _attention_qkv_g4_dec(q, kc, vc, pos, qkv, qg, kg, inv, eps=_float(eps, "eps"),
+                                 kv_heads=_int(kv_heads, "kv_heads"), q_heads=_int(q_heads, "q_heads"),
+                                 ring=_int(int(bool(ring)), "ring"), scale=_float(scale, "scale"),
+                                 window=_int(window, "window"))
