@@ -517,3 +517,64 @@ default 64x64 kept. Lesson: confirm a cross-session ratio change with a same-pro
   stream (hb's ALU saving tied) -> no lossless lever left there short of fewer bytes (parked lossy levers).
 - Recorded rows vs tonight's same-code runs: prefill 2048 15664.4 vs 15671.7 / 15801.1 ms, decode C=4096 74.3 vs
   74.38 / 73.66 ms -> the page is current; nothing to re-record. Broad research pass (agent) running 23:21.
+
+## 2026-12-16 23:21-23:25 · broad research pass (agent) mapped against the code; L1 scorecard refresh started
+- 1 decode pipelining / no busy CPU wait (NeurIPS 2026 #170048): ours already sleeps on a predicted wait and spins at
+  most ~2 ms (gpu.wait_predict, src/runtime/gpu.cpp). 2 concurrent dispatch with hazard tracking (llama.cpp PRs
+  #15929 / #16216): ours already elides barriers on non-overlapping ranges (executable.cpp HazardTracker). 3 load-time
+  repack for 16-byte loads (arXiv 2610.31479): our Q4_0 planes are already split (nibbles / scales). 4 CPU AMX
+  co-execution for prefill (FusionML, arXiv 2607.22785): Accelerate on the hot path + the shared package power limit;
+  not pursued. 5 SLC prefetch of the next layer's weights: tried and reverted on 2026-11-10 (kernel-decode-attention.md).
+  Gemma 4 31B config: no per-layer embeddings, no shared-KV layers; final softcap kept (it changes the logits).
+- Own idea re-checked (global k_eq_v layers: store V only, K = rope(g * V) in attention): ~1.8 ms at C=16384
+  (~2.7 %), ~0.5 ms at 4096; K would be rounded twice (from the stored half V) -> a precision change: parked with the
+  lossy levers rather than built.
+- Decode C=128 = 50.6 ms vs the 47.4 ms weight-stream floor (17.3 GB at 365 GB/s): 94 % of bandwidth; the row kernels
+  (postnorm_add_rms, 1024 threads for 5376 cols = llama.cpp's rms rule) are latency-bound dispatches.
+- Since the 03:16 (12-15) scorecard several kernels changed with guard races only (few-row nibble decode + NT cap,
+  decode GEMV zero-point fold): full L1 re-race started 23:25 (same l1_batch.sh method, 72 cells, ~15 min).
+
+## 2026-12-16 23:25-23:36 · L1 scorecard refresh (72 cells): 71 / 72 win, new loser g4ag 1@128 (MLX got faster)
+ours / MLX, GPU time, dependent chains (scratchpad l1_batch.sh = the 12-15 03:16 method). Lower = faster.
+
+| op | 1 | 16 | 128 | 512 | 1024 |
+|---|---|---|---|---|---|
+| q | 0.668 | 0.803 | 0.982 | 0.894 | 0.845 |
+| qkv | 0.628 | 0.812 | 0.955 | 0.764 | 0.560 |
+| qg | 0.796 | 0.835 | 0.960 | 0.852 | 0.855 |
+| qkg | 0.458 | 0.471 | 0.568 | 0.487 | 0.472 |
+| oq | 0.744 | 0.834 | 0.967 | 0.917 | 0.914 |
+| og | 0.831 | 0.834 | 0.941 | 0.908 | 0.887 |
+| gateup | 0.809 | 0.794 | 0.906 | 0.896 | 0.880 |
+| mlp | 0.821 | 0.806 | 0.920 | 0.904 | 0.860 |
+| head | 0.531 | 0.742 | 0.710 | 0.714 | 0.735 |
+
+| attention | 1@128 | 1@1024 | 1@4096 | 1@16384 | 16@0 | 128@0 | 512@0 | 1024@0 | 1024@1024 |
+|---|---|---|---|---|---|---|---|---|---|
+| g4as | 0.852 | 0.767 | 0.745 | 0.823 | 0.401 | 0.963 | 0.851 | 0.806 | 0.815 |
+| g4ag | **1.012** | 0.720 | 0.753 | 0.688 | 0.194 | 0.955 | 0.712 | 0.821 | 0.962 |
+
+- vs 12-15 03:16: 16-row and decode projections improved (few-row nibble decode + NT cap, decode zero-point fold:
+  q 16 0.906 -> 0.803, oq 1 0.970 -> 0.744). Worse ratios checked in us: g4as 1@128 ours 39.0 vs 39.5, 16@0 33.9 vs
+  34.3 (MLX faster this session: 45.8 vs 53.3, 84.4 vs 137.4); head rows ran ~3x slower on BOTH engines (machine
+  state; ratios still 0.71-0.74). Loser: g4ag 1@128 ours 60.9 vs 61.3 us (unchanged), MLX 60.2 vs 66.1 -> 1.012.
+- Next: global decode attention at 128 keys (8 splits of 16 keys + combine = latency-bound): race of the 7 hd 512
+  decode variants + 4 splits (23:37).
+
+## 2026-12-16 23:37-23:39 · g4ag decode variant race (hd 512), 1@128 + guard 1@1024
+
+ARMS, ours us / ratio vs MLX: 1@128 default 33.6 (0.826, MLX 40.7 this run), var1 ks1_u2 32.1 (0.710), var2 u8
+34.7, var3 u4_gs2 37.1, var4 u2_gs2 37.6, var5 u8_gs2 58.7, var6 u2_gs4 69.5, min_splits 4 36.3. 1@1024: default
+63.7, var1 63.5, var2 87.8, var3 84.0, var4 76.1, var5 244.9, var6 328.7, min_splits 4 63.7. Default already won
+here (MLX swings 33-45 us within one run); var1 marginally best at both -> confirmation A B / B A / A B with guards
+1@4096, 1@16384 (23:39).
+
+## 2026-12-16 23:39-23:44 · g4ag 1@128 loser cleared on re-measure; var1 / splits rejected
+
+- A B / B A / A B, default vs var1 (ks1_u2), ours us: 1@128 34.1/33.3, 32.8/35.5, 36.0/37.8 (mixed); 1@1024
+  63.6/62.8 x3 (var1 -1.2 %); 1@4096 208.8/218.0, 207.7/203.5, 201.1/204.8 (mixed); 1@16384 805/810, 769/756,
+  760/773 (mixed). No consistent win at 128 -> var1 not adopted (1 % at 1024 only, not worth a per-context switch).
+- Splits, ours us at 16 / 128 / 512 keys: default 30.6 / 34.9 / 41.5; min_splits 1 (no combine) 27.0 / 38.4 / 55.8;
+  2: 34.1 / 39.9 / 55.9; 16: 32.9 / 35.7 / 42.4. Default (8 splits) stays.
+- 1@128 ratio over 5 recordings tonight: 0.826, 0.836, 0.842..0.927, 0.917, 0.936-0.963 -> a win. The scorecard's
+  60.9 us (vs 33-36 us here) was the hot machine state that also made head rows 3x slower. L1 back to 72 / 72.

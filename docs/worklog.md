@@ -2691,3 +2691,10 @@ Night (phone back, autonomous):
 - 23:06-23:20 (14 min) G4.14-15: L2 prefill 2048 A B A B swizzle auto vs default: +2.7 % slower -> rejected, reverted.
 - 23:20-23:21 (1 min) G4.14-15: loader arithmetic re-checked (no lossless fold), page rows confirmed current;
   broad forward-pass research pass (agent) started.
+- 23:21-23:25 (4 min) G4.14-15: research ideas mapped (all present / tried / off-policy); k_eq_v V-only parked
+  (double rounding); L1 scorecard refresh started (72 cells).
+- 23:25-23:37 (12 min) G4.14-15: L1 scorecard refresh 71 / 72 win (loser g4ag 1@128 1.012, MLX got faster);
+  decode variant race started.
+- 23:37-23:39 g4ag hd512 decode variant race: var1 marginally best (32.1 vs 33.6 us @128), default already 0.826 this run; A/B confirm started 23:39.
+- 23:39-23:44 (5 min) g4ag 1@128: A/B x3 + splits race; loser cleared (0.83-0.96 over 5 recordings, scorecard cell was
+  machine state); var1 and split changes rejected. L1 72 / 72.

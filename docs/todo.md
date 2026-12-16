@@ -238,9 +238,15 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
         regression; L2 prefill 2048 A B A B running 23:06.
         Search online first (22:58): llama.cpp PR #27529 (threadgroup swizzle, +5-22 % M1 Max), Apple M2 Max LPDDR5
         400 GB/s (no published DRAM energy figure: measure).
-      - [~] 23:21 broad online research pass (agent): forward-pass / system-level lossless levers (weight repacks at
+      - [x] 23:21-23:25 (all five ideas already in the code, tried, or off-policy; diary) broad online research pass (agent): forward-pass / system-level lossless levers (weight repacks at
         load, kernel overlap, SLC prefetch of the next layer, LM head, Gemma-specific structure, 2025-2026 llama.cpp /
         mlx-lm Gemma PRs) after 3 local rejections tonight (hb GEMV, sliding BK 8, swizzle).
+      - [x] 23:25-23:36 71 / 72 win (diary table) L1 scorecard refresh (72 cells, l1_batch.sh dec / proj / attn): kernels changed since 12-15 03:16 with
+        guard races only; any cell that lost its lead becomes the next target.
+      - [x] (closed 23:44) L1 LOSER g4ag 1@128 (global decode attention, 128 keys): 1.012 vs MLX (ours 60.9 us, hot
+        machine). Re-measured 0.83-0.96 over 5 recordings (ours 33-36 us); var1 / split changes rejected. L1 72 / 72.
+        Search online first (23:36): MLX sdpa_vector / 2-pass decode (issue #3302: 2-pass for qL <= 8), mlx-native
+        flash_attn_vec (main + reduce passes).
       - [x] (closed 09:10) next candidates (research 06:35): 48x48 Q4_0 tile (MFA's Apple7/8 choice; needs a new loader thread map),
         simdgroup async copy of raw Q4_0 blocks (MFA: helps Apple7/8), lower-energy decode GEMV variants.
         Search online first: MFA GEMMKernelDescriptor block sizes + async copy (GEMMHeaders.swift), applegpu ISA notes on
