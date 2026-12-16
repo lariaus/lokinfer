@@ -2703,4 +2703,4 @@ Night (phone back, autonomous):
 - 23:52-00:09 (17 min) decode qkv norms + RoPE folded into the attention kernel (attention_qkv_g4_dec): tests pass,
   L2 decode C=128 -0.5 % A B A B; kept.
 - 00:09-00:12 (3 min) L1 cells g4asq / g4agq for the fused decode attention: 8 / 8 win (0.46-0.80).
-- 00:12-00:19 (7 min) prefill 128 per-kernel profile; decode C=128 recorded 49.59 ms (was 50.61).
+- 00:12-00:18 (6 min) prefill 128 per-kernel profile; decode C=128 recorded 49.59 ms (was 50.61).

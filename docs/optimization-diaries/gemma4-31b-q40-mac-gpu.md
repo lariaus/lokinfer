@@ -617,7 +617,7 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
   1@16384 64.7 / 135.9 (0.476); g4agq 1@128 32.4 / 40.5 (0.801), 1@1024 73.1 / 116.8 (0.626), 1@4096 203.7 / 415.5
   (0.490), 1@16384 837.4 / 1828.7 (0.458). L1 scorecard: 72 + 8 = 80 cells.
 
-## 2026-12-17 00:12-00:19 · prefill 128 per-kernel profile; decode C=128 re-recorded
+## 2026-12-17 00:12-00:18 · prefill 128 per-kernel profile; decode C=128 re-recorded
 - Prefill 128 (hot, ~1.0 s): GEMMs 98.6 %. Per kernel (layer 0-2): qkv 3.0 ms (22.5 GF, 7.5 TF/s), o 1.44-1.56 ms
   (7.4), gateup 7.26-7.48 ms (8.2), down 4.0 ms (7.4). The N = 5376 GEMMs (o, down: 168 threadgroups) run ~9 % below
   gateup (1344 threadgroups); split-K / 32-row tiles already lost there (06:42 entry). The L1 oq 128 cell's implied o
