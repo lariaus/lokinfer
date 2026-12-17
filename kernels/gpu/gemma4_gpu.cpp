@@ -233,7 +233,11 @@ Status prepareG4Dec(PrepareCtx& pc, const Op&, void** state) {
   // g4.pf_bk512: keys per block of the hd 512 flash prefill (16: 24.6 KB = 1 threadgroup per core; 8: 12.3 KB = 2)
   // (L1 2026-12-15 vs MLX, flash at 16 / 128 rows: bk 8 0.192 / 0.958, bk 16 0.346 / 1.071; 512+ rows: blocked path)
   s->pf6Bk = kernelSetting(pc, "g4.pf6_bk", "16") == "32" ? 32 : 16;
-  s->pf6 = pc.gpu->pipeline(s->pf6Bk == 16 ? "lk_g4_attn_pf_hd256_g6_bk16" : "lk_g4_attn_pf_hd256_g6_bk32");
+  // g4.pf6_ml: K / V fragments by hand from per-lane tile pointers (bk 16 only): 1 = on, kp = + pair-interleaved K.
+  // L1 2026-12-18 q38a ours / MLX at 512 / 2048 rows: simdgroup_load 0.84 / 1.32, ml 0.71 / 1.15, kp 0.70 / 1.135,
+  // + no rescale when no max moved, incremental ring row, two S MMA chains: ml 0.69 / 1.12, kp 0.68 / 1.09
+  const std::string mlv = s->pf6Bk == 16 ? kernelSetting(pc, "g4.pf6_ml", "kp") : "0";
+  s->pf6 = pc.gpu->pipeline(mlv == "kp" ? "lk_g4_attn_pf_hd256_g6_bk16_kp" : mlv == "1" ? "lk_g4_attn_pf_hd256_g6_bk16_ml" : s->pf6Bk == 16 ? "lk_g4_attn_pf_hd256_g6_bk16" : "lk_g4_attn_pf_hd256_g6_bk32");
   s->pf6Min = std::max<int64_t>(0, std::stoll(kernelSetting(pc, "g4.pf6_min_rows", "24")));
   if (!s->pf6) s->pf6Min = 0;
   s->pfBk[1] = kernelSetting(pc, "g4.pf_bk512", "8") == "16" ? 16 : 8;

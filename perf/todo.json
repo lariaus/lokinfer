@@ -66,7 +66,7 @@
     },
     {
      "status": "doing",
-     "title": "Q38.11-12 first optimization (L1 vs MLX at every shape) - 00:28: iq4 17+ rows steel loader (gate 0.88-0.97, z 0.94-1.03), decode attention 0.65-0.79, GDN core 16-512 0.82-0.97; losers: iq4 z 32 rows 1.03, attention 128 / 2048 rows, GDN T 1 tie",
+     "title": "Q38.11-12 first optimization (L1 vs MLX at every shape) - 01:20: attention prefill 512 0.68 / 2048 1.09 (was 1.33), iq4 17+ rows 0.88-1.03, decode attention 0.65-0.79, GDN core 0.82-0.97; losers: attention 2048 rows 1.09, iq4 z 32 rows 1.03, GDN T 1 tie",
      "eta_hours": 4
     },
     {

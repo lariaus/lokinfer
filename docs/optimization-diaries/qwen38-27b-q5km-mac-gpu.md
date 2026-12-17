@@ -278,3 +278,21 @@ A full review of how I measure, checked against the tools already here; each ite
 - Open: z @ 32 rows 1.03 (decode-bound: one M tile, every weight decoded for 32 rows). Lead: apply the f32 scale after
   the MMA per 32-wide K block (weights = exact small integers in half, no per-weight multiply), which changes rounding
   (more accurate than f16 weights) -> needs its own reference in the test.
+
+### 2026-12-18 00:30 - 01:20 · G 6 flash prefill: fragment loads by hand, pair-interleaved K
+- Research (MLX steel attention source, ideas only): its D 256 kernel (bq 32, bk 16 on this chip, 8 simdgroups = 4
+  row groups x 2 D halves, S partials exchanged through threadgroup memory, K stored transposed, Q in threadgroup
+  memory, 1 threadgroup per core) is used only for long causal prefill; shorter rows go unfused. That is why we led at
+  512 rows (0.84) and lost at 2048 (1.33): the same structure as ours.
+- Tried and deleted: reversed threadgroup order (longest causal rows first: 1.33 -> 1.38); K tile stored transposed
+  (scatter stores: 1.35 -> 1.40).
+- prof-lokinfer lines + the disassembly: the P V loop spent ~10 integer instructions of address math per
+  simdgroup_load (4 loads + 5 MMA per step); ~40 % of the kernel's 1067 instructions. Variant ML (fragments read by
+  hand from one per-lane tile pointer, lane (fr, fc) = elements (fr, fc .. fc + 1)): 857 instructions, 104 -> 84
+  registers; 512 / 2048 rows 0.84 / 1.32 -> 0.71 / 1.15. KP (K tile pair-interleaved: half2 = keys 2 p, 2 p + 1 at one
+  dim, pair-row stride HD + 8 words = conflict-free; a K^T fragment = one 32-bit load): 0.70 / 1.135.
+- The loop body (538 instructions per 16 keys, 64 MMA) still had: the ring modulo k0 % cap through a float-division
+  sequence every block (ring or not; now incremental), 16-deep dependent S MMA chains (now even / odd dim chains), O
+  rescale every block (now skipped when no row max of the simdgroup moved: alpha exactly 1, same values). kp 0.68 /
+  1.094 (8.45 ms vs MLX 7.72). Default g4.pf6_ml = kp; Gemma's kernels unchanged (template flags).
+- Counters at 2048 rows: ALU limiter 79 %, F32 50 -> 58 %, occupancy 16-18 % (576 threads per core = 2 threadgroups).

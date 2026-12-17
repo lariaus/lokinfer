@@ -603,7 +603,11 @@ struct LkG4PfParams {
   uint t, q_heads, kv_heads, cap, window, ring;
   float scale;
 };
-template <uint HD, uint G, uint BK>
+// ML (2026-12-18): K / V fragments read by hand from one per-lane tile pointer with compile-time offsets (lane
+// (fr, fc) holds elements (fr, fc), (fr, fc + 1) of an 8 x 8 fragment) instead of simdgroup_load, whose per-load
+// address math was ~40 % of the kernel's instructions (prof-lokinfer lines). KP (with ML): the K tile pair-interleaved
+// (half2 = keys 2 p, 2 p + 1 at one dim, pair rows of HD + 8 words: conflict-free) so a K^T fragment is one 32-bit load
+template <uint HD, uint G, uint BK, bool ML = false, bool KP = false>
 [[kernel, max_total_threads_per_threadgroup(32 * (32 / 8) * (HD / 128))]] void lk_g4_attn_pf(
     const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]], const device half* vc [[buffer(2)]],
     const device long* posp [[buffer(3)]], device half* out [[buffer(4)]], constant LkG4PfParams& p [[buffer(5)]],
@@ -628,6 +632,9 @@ template <uint HD, uint G, uint BK>
   const int qrow = min(row0 + ri, int(p.t) - 1), myPos = pos + row0 + ri;
   const int qstride = int(p.q_heads) * HD, kvstride = int(p.kv_heads) * HD;
   const int dim0 = ds * 128;
+  const threadgroup half* ktp = tile + fc * LD + dim0 + fr;  // ML: this lane's K^T fragment element (fr, fc)
+  const threadgroup half* vtp = tile + fr * LD + dim0 + fc;  // ML: this lane's V fragment elements (fr, fc .. fc + 1)
+  const threadgroup half2* kpp = (const threadgroup half2*)tile + (fc / 2) * (HD + 8) + dim0 + fr;  // KP: K^T pair
   simdgroup_half8x8 Q[FD];
   {
     const device half* qr = q + size_t(qrow) * qstride + (kv * G + gq) * HD + dim0 + fc;
@@ -649,29 +656,72 @@ template <uint HD, uint G, uint BK>
   // a block needs no mask when every key is <= every row's position and > every row's lower bound
   const int fullLo = p.window ? lastPos - int(p.window) + 1 : 0;  // keys >= this are above every row's lower bound
 
+  // ML: the ring row of the block advanced incrementally (the per-block modulo was ~20 instructions, ring or not)
+  int cbr = p.ring ? int(uint(kBeg) % p.cap) : kBeg;
   for (int k0 = kBeg; k0 <= lastPos; k0 += BK) {
     // the block's first cache row (ring: cap % BK == 0 and k0 % BK == 0, so a block never wraps); one 32-bit modulo
     // per block instead of one per tile slot
-    const int cb = p.ring ? int(uint(k0) % p.cap) : k0;
+    const int cb = ML ? cbr : p.ring ? int(uint(k0) % p.cap) : k0;
+    if (ML) {
+      cbr += int(BK);
+      if (p.ring && cbr >= int(p.cap)) cbr -= int(p.cap);
+    }
     // K tile
     _Pragma("clang loop unroll(full)") for (short i = 0; i < NS; i++) {
       const short slot = tidx + i * NT, r = slot / (HD / 8), c = (slot % (HD / 8)) * 8;
       const int j = k0 + r;
       uint4 v = uint4(0);
+      if (KP) break;
       if (j >= lo && j <= lastPos) {  // outside the threadgroup's keys: zeros (a ring row there may be any row)
         const uint cr = uint(cb + r);
         v = *(const device uint4*)(kc + cr * kvstride + kv * HD + c);
       }
       *(threadgroup uint4*)(tile + r * LD + c) = v;
     }
+    if (KP) {
+      static_assert(!KP || (BK / 2) * (HD / 8) % NT == 0, "KP: whole key-pair slots per thread");
+      _Pragma("clang loop unroll(full)") for (short i = 0; i < (BK / 2) * (HD / 8) / NT; i++) {
+        const short slot = tidx + i * NT, pr = slot / (HD / 8), c = (slot % (HD / 8)) * 8;
+        const int j = k0 + 2 * pr;
+        uint4 a = uint4(0), b = uint4(0);
+        if (j >= lo && j <= lastPos) a = *(const device uint4*)(kc + uint(cb + 2 * pr) * kvstride + kv * HD + c);
+        if (j + 1 >= lo && j + 1 <= lastPos) b = *(const device uint4*)(kc + uint(cb + 2 * pr + 1) * kvstride + kv * HD + c);
+        threadgroup uint4* dp = (threadgroup uint4*)((threadgroup uint*)tile + pr * (HD + 8) + c);
+        dp[0] = uint4((a.x & 0xffffu) | (b.x << 16), (a.x >> 16) | (b.x & 0xffff0000u), (a.y & 0xffffu) | (b.y << 16),
+                      (a.y >> 16) | (b.y & 0xffff0000u));
+        dp[1] = uint4((a.z & 0xffffu) | (b.z << 16), (a.z >> 16) | (b.z & 0xffff0000u), (a.w & 0xffffu) | (b.w << 16),
+                      (a.w >> 16) | (b.w & 0xffff0000u));
+      }
+    }
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    simdgroup_float8x8 S[FK];
+    simdgroup_float8x8 S[FK], SB[ML ? FK : 1];
     _Pragma("clang loop unroll(full)") for (short jj = 0; jj < FK; jj++) S[jj] = make_filled_simdgroup_matrix<float, 8>(0.f);
+    if (ML) _Pragma("clang loop unroll(full)") for (short jj = 0; jj < FK; jj++) SB[jj] = make_filled_simdgroup_matrix<float, 8>(0.f);
     _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
       _Pragma("clang loop unroll(full)") for (short jj = 0; jj < FK; jj++) {
         simdgroup_half8x8 kf;  // (dim, key): K^T block
-        simdgroup_load(kf, tile + (jj * 8) * LD + dim0 + d * 8, LD, ulong2(0, 0), true);
-        simdgroup_multiply_accumulate(S[jj], Q[d], kf, S[jj]);
+        if (KP) {  // K^T (fr, fc .. fc + 1) = the pair (keys jj 8 + fc, + 1) at dim d 8 + fr
+          const half2 kv2 = kpp[(jj * 4) * (HD + 8) + d * 8];
+          thread auto& e = kf.thread_elements();
+          e[0] = kv2.x;
+          e[1] = kv2.y;
+        } else if (ML) {  // K^T (fr, fc) = K[key jj 8 + fc][dim d 8 + fr]
+          thread auto& e = kf.thread_elements();
+          e[0] = ktp[(jj * 8) * LD + d * 8];
+          e[1] = ktp[(jj * 8 + 1) * LD + d * 8];
+        } else {
+          simdgroup_load(kf, tile + (jj * 8) * LD + dim0 + d * 8, LD, ulong2(0, 0), true);
+        }
+        if (ML && (d & 1)) simdgroup_multiply_accumulate(SB[jj], Q[d], kf, SB[jj]);
+        else simdgroup_multiply_accumulate(S[jj], Q[d], kf, S[jj]);
+      }
+    }
+    if (ML) {  // the even / odd dim chains (2 x FK independent MMA chains instead of FK chains of FD)
+      _Pragma("clang loop unroll(full)") for (short jj = 0; jj < FK; jj++) {
+        thread auto& a = S[jj].thread_elements();
+        const thread auto& b = SB[jj].thread_elements();
+        a[0] += b[0];
+        a[1] += b[1];
       }
     }
     // partial S -> threadgroup memory; every slice of the row group sums the DS partials
@@ -728,16 +778,26 @@ template <uint HD, uint G, uint BK>
     bsum += simd_shuffle_xor(bsum, 8);
     lrow = lrow * alpha + bsum;
     mrow = mnew;
-    _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
-      thread auto& e = O[d].thread_elements();
-      e[0] *= alpha;
-      e[1] *= alpha;
+    // ML variants: no rescale when no row max of the simdgroup moved (alpha exactly 1 on every lane: same values)
+    if (!ML || !simd_all(alpha == 1.f)) {
+      _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
+        thread auto& e = O[d].thread_elements();
+        e[0] *= alpha;
+        e[1] *= alpha;
+      }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);  // V tile ready; every partial-S read done
     _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
       _Pragma("clang loop unroll(full)") for (short jj = 0; jj < FK; jj++) {
         simdgroup_half8x8 vh;
-        simdgroup_load(vh, tile + (jj * 8) * LD + dim0 + d * 8, LD);
+        if (ML) {
+          const half2 hv = *(const threadgroup half2*)(vtp + (jj * 8) * LD + d * 8);
+          thread auto& eh0 = vh.thread_elements();
+          eh0[0] = hv.x;
+          eh0[1] = hv.y;
+        } else {
+          simdgroup_load(vh, tile + (jj * 8) * LD + dim0 + d * 8, LD);
+        }
         simdgroup_float8x8 vf;
         thread auto& e = vf.thread_elements();
         const thread auto& eh = vh.thread_elements();
@@ -761,6 +821,10 @@ template <uint HD, uint G, uint BK>
       lk_g4_attn_pf<HD, G, BK>;
 LK_G4_PF(256, 2, 32) LK_G4_PF(256, 2, 16) LK_G4_PF(512, 8, 16) LK_G4_PF(512, 8, 8)
 LK_G4_PF(256, 6, 16) LK_G4_PF(256, 6, 32)
+template [[host_name("lk_g4_attn_pf_hd256_g6_bk16_ml")]] [[kernel]] decltype(lk_g4_attn_pf<256, 6, 16, true>)
+    lk_g4_attn_pf<256, 6, 16, true>;
+template [[host_name("lk_g4_attn_pf_hd256_g6_bk16_kp")]] [[kernel]] decltype(lk_g4_attn_pf<256, 6, 16, true, true>)
+    lk_g4_attn_pf<256, 6, 16, true, true>;
 
 
 // ---- MMA decode attention for the global layers (2026-12-17; research: CUTLASS's GQA decode example / MpFA pack a
