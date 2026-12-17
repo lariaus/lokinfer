@@ -130,7 +130,7 @@ the recorded page and agrees.
       Status 00:28: iq4 17+ rows on steel tiles with a direct IQ4 B loader (byte -> half2 codebook table in
       threadgroup memory): gate 32 / 128 / 512 rows 0.97 / 0.97 / 0.88, z 1.03 / 0.99 / 0.94-0.98 (was ~2.4 / 1.3 /
       0.96). Open: z 32 rows 1.03 (decode-bound), attention 128 / 2048 rows, GDN T 1.
-      Status 01:20: G 6 flash prefill with hand-read fragments + pair-interleaved K + 2 S chains (g4.pf6_ml kp):
+      Status 00:51: G 6 flash prefill with hand-read fragments + pair-interleaved K + 2 S chains (g4.pf6_ml kp):
       ours / MLX 512 rows 0.84 -> 0.68, 2048 rows 1.33 -> 1.09, 128 rows ~0.88 (MLX noisy). Open: attention 2048
       (1.09), iq4 z 32 rows (1.03), GDN T 1 (tie).
 - [ ] Q38.13 results.html entries + homepage shapes (L2 record vs the fastest reference)

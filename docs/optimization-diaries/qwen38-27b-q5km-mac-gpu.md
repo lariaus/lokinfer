@@ -279,7 +279,7 @@ A full review of how I measure, checked against the tools already here; each ite
   the MMA per 32-wide K block (weights = exact small integers in half, no per-weight multiply), which changes rounding
   (more accurate than f16 weights) -> needs its own reference in the test.
 
-### 2026-12-18 00:30 - 01:20 · G 6 flash prefill: fragment loads by hand, pair-interleaved K
+### 2026-12-18 00:30 - 00:51 · G 6 flash prefill: fragment loads by hand, pair-interleaved K
 - Research (MLX steel attention source, ideas only): its D 256 kernel (bq 32, bk 16 on this chip, 8 simdgroups = 4
   row groups x 2 D halves, S partials exchanged through threadgroup memory, K stored transposed, Q in threadgroup
   memory, 1 threadgroup per core) is used only for long causal prefill; shorter rows go unfused. That is why we led at
