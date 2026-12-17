@@ -5883,6 +5883,74 @@ struct LkQkLoaderB {
   }
 };
 
+// the IQ4 codebook (kvalues_iq4nl; GGUF IQ4_XS / IQ4_NL)
+constant half kLkIq4Tab[16] = {-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113};
+
+// The IQ4 B loader (BITS 44, the Qwen3.8 UD-Q5_K_M port's IQ4_XS matrices): q u8[N, K / 2] codebook indices in pair
+// order (byte j = values 2 j (low nibble), 2 j + 1), s f32[N, K / 32] (the exact block scale, passed as sc).
+// LkQ8LoaderB's tiles and threads; one byte -> two codebook values through a 256-entry half2 table in threadgroup
+// memory right after the B tile (the kernel declares Bs 512 halves longer for BITS 44; built by the constructor, the
+// K loop's first barrier publishes it); w = half(s * kv) in f32 (exact product, one rounding = lk_q38_dequant_iq4).
+template <short BN, short BK, short TGP>
+struct LkIq4LoaderB {
+  LKM_CONST short NR = BN * BK / TGP;
+  static_assert(NR == 8 || NR == 16 || NR == 32, "iq4 B loader: 8, 16 or 32 weights per thread (one 32-block)");
+  LKM_CONST short TCOLS = BK / NR;
+  LKM_CONST short TROWS = TGP / TCOLS;
+  LKM_CONST short NROWS = (BN + TROWS - 1) / TROWS;
+  LKM_CONST short DLD = BK + 8;
+  const device uchar* q;
+  const device float* sc;
+  threadgroup half2* tab;
+  threadgroup half* dst;
+  int kb, g, k0;
+  short ri, cj;
+
+  METAL_FUNC LkIq4LoaderB(const device uchar* q_, const device half* sc_, const device half*, int row0, int k_,
+                          threadgroup half* Bs, ushort sgi, ushort lane) thread
+      : kb(k_ / 2), g(k_ / 32), k0(0) {
+    const short tid = sgi * 32 + lane;
+    tab = reinterpret_cast<threadgroup half2*>(Bs + BN * DLD);
+    for (short i = tid; i < 256; i += TGP) tab[i] = half2(kLkIq4Tab[i & 15], kLkIq4Tab[i >> 4]);
+    ri = tid / TCOLS;
+    cj = NR * (tid % TCOLS);
+    dst = Bs + ri * DLD + cj;
+    q = q_ + size_t(row0 + ri) * kb + cj / 2;
+    sc = reinterpret_cast<const device float*>(sc_) + size_t(row0 + ri) * g;
+  }
+
+  METAL_FUNC void load(short valid_rows) thread {
+    const int grp = (k0 + cj) / 32;
+    LKM_UNROLL
+    for (short i = 0; i < NROWS; i++) {
+      threadgroup half* d = dst + i * TROWS * DLD;
+      if (ri + i * TROWS >= BN) continue;
+      // rows past the edge: the tile's row 0 (in bounds) with s = 0 -> exact zeros
+      const bool ok = ri + i * TROWS < valid_rows;
+      const int ro = ok ? i * TROWS : -ri;
+      const device uchar* src = q + long(ro) * kb;
+      const float s = ok ? sc[size_t(i * TROWS) * g + grp] : 0.0f;
+      LKM_UNROLL
+      for (short o = 0; o < NR; o += 8) {
+        const uint v = *reinterpret_cast<const device uint*>(src + o / 2);
+        const half2 h0 = tab[v & 0xffu], h1 = tab[(v >> 8) & 0xffu], h2 = tab[(v >> 16) & 0xffu], h3 = tab[v >> 24];
+        *reinterpret_cast<threadgroup half4*>(d + o) = half4(s * float4(h0.x, h0.y, h1.x, h1.y));
+        *reinterpret_cast<threadgroup half4*>(d + o + 4) = half4(s * float4(h2.x, h2.y, h3.x, h3.y));
+      }
+    }
+  }
+
+  METAL_FUNC void next() thread {
+    q += BK / 2;
+    k0 += BK;
+  }
+
+  METAL_FUNC void skip(int kk) thread {
+    q += kk / 2;
+    k0 += kk;
+  }
+};
+
 template <int BITS, short BN, short BK, short TGP, bool HD>
 struct LkQLoaderSel {
   using type = LkQ8LoaderB<BN, BK, TGP, HD>;
@@ -5910,6 +5978,10 @@ struct LkQLoaderSel<80, BN, BK, TGP, HD> {
 template <short BN, short BK, short TGP, bool HD>
 struct LkQLoaderSel<40, BN, BK, TGP, HD> {
   using type = LkQ4LoaderB<BN, BK, TGP, HD, true>;
+};
+template <short BN, short BK, short TGP, bool HD>
+struct LkQLoaderSel<44, BN, BK, TGP, HD> {
+  using type = LkIq4LoaderB<BN, BK, TGP>;
 };
 
 // Aligned specialization (function constant 40, set host-side when M % BM == 0 and N % BN == 0): no edge code at all.
@@ -5947,8 +6019,9 @@ template <int BM, int BN, int BK, int WM, int WN, bool SWIGLU, bool HD = false, 
     uint sgi [[simdgroup_index_in_threadgroup]], uint3 tid [[threadgroup_position_in_grid]]) {
   using gk = lkm::Gemm<half, OT, BM, BN, BK, WM, WN, false, true, float>;
   using LB = typename LkQLoaderSel<BITS, BN, BK, WM * WN * 32, HD>::type;
+  static_assert(BITS != 44 || (!SWIGLU && gk::tgp_mem_size_b == BN * (BK + 8)), "IQ4: plain GEMM, table after the B tile");
   threadgroup half As[gk::tgp_mem_size_a];
-  threadgroup half Bs[gk::tgp_mem_size_b];
+  threadgroup half Bs[gk::tgp_mem_size_b + (BITS == 44 ? 512 : 0)];  // IQ4: + the 256-entry half2 byte table
   const int tid_y = ((tid.y) << p->swizzle_log) + ((tid.x) & ((1 << p->swizzle_log) - 1));
   const int tid_x = (tid.x) >> p->swizzle_log;
   if (p->tiles_n <= tid_x || p->tiles_m <= tid_y) return;
@@ -6193,6 +6266,16 @@ template [[host_name("lk_q80_gemm_64x64x32_2x2_f32")]] [[kernel]] void lk_q8_gem
     const device half*, const device uchar*, const device half*, const device half*, device float*, const device half*,
     const constant LkF16oGemmParams*, uint, uint, uint3);
 
+#define LK_IQ4_GEMM(BM, BN, BK, WM, WN)                                                                             \
+  template [[host_name("lk_iq4_gemm_" #BM "x" #BN "x" #BK "_" #WM "x" #WN)]] [[kernel]] void                         \
+  lk_q8_gemm<BM, BN, BK, WM, WN, false, false, half, 44>(const device half*, const device uchar*, const device half*, \
+                                        const device half*, device half*, const device half*,                       \
+                                        const constant LkF16oGemmParams*, uint, uint, uint3);
+LK_IQ4_GEMM(32, 32, 32, 2, 2)
+LK_IQ4_GEMM(64, 32, 32, 2, 2)
+LK_IQ4_GEMM(64, 64, 32, 2, 2)
+LK_IQ4_GEMM(128, 64, 32, 4, 2)
+
 // ---- 8-bit few-row GEMM (2 <= M <= 16; B11): lk_f16o_gemm_fr with int8 weights ---------------------------------------
 // llama.cpp's kernel_mul_mv_mma (PR #29869) / MLX affine_qmv_mma structure: weights straight into 8x8 float fragments
 // (no threadgroup staging), K split across the NSG simdgroups, one threadgroup reduction. Each lane reads 16
@@ -6200,7 +6283,6 @@ template [[host_name("lk_q80_gemm_64x64x32_2x2_f32")]] [[kernel]] void lk_q8_gem
 // weight is rounded to half (half(fma(s, q, b)), the dequant_q8 value), so every M > 1 path computes x @ f16(w)^T.
 // BITS = 4 (q packed u8[N, K / 2]): each lane reads 8 bytes = the same 16 values of the row's group.
 // HD (4-bit): nibbles -> half exactly ((v | 0x6400) - 1024 on 0x000f000f lanes) + one half fma (the same f16 weight).
-constant half kLkIq4Tab[16] = {-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113};
 template <uint NT, uint RT, bool SWIGLU, uint BITS = 8, bool HD = false, bool GELU = false>
 [[kernel]] void lk_q8_gemm_fr(const device half* x [[buffer(0)]], const device uchar* q [[buffer(1)]],
                               const device half* sc [[buffer(2)]], const device half* bi [[buffer(3)]],

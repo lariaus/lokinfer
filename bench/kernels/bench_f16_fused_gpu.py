@@ -117,6 +117,14 @@ def g4g_case(name, t, pos):
     return name, [(f16, (t, 32 * 512), 0.05), (f16, (cap, 2048), 1.0), (f16, (cap, 2048), 1.0), ("pos", pos)], fn, fn
 
 
+def q38a_case(name, t, pos):
+    # Qwen3.8 27B full-attention layer (hd 256, 24 q / 4 kv heads, G 6; 2026-12-18): attention_g4_dec (G 6 flash
+    # prefill rows >= g4.pf6_min_rows, LOKINFER_G4_PF6_BK picks the key tile)
+    cap = pos + t
+    fn = lambda q, k, v, p: F.attention_g4_dec_f16_gpu(q, k, v, p, q_heads=24, kv_heads=4, scale=1.0 / 16)
+    return name, [(f16, (t, 24 * 256), 1.0), (f16, (cap, 1024), 1.0), (f16, (cap, 1024), 1.0), ("pos", pos)], fn, fn
+
+
 def q40_gemv_case(name, k, n, geglu, m=1):
     # Gemma 4 31B Q4_0 GEMV (m = 1) / prefill GEMM (random nibbles, f16 scales per 32 values); geglu: [gate ; up]
     rows = 2 * n if geglu else n
@@ -168,6 +176,14 @@ def cnn_case(name, n):
              (f16, (co, 3, 3, co), 1.5 / np.sqrt(9 * co)), (f16, (co,), 0.1),
              (f16, (co, 3, 3, co), 1.5 / np.sqrt(9 * co)), (f16, (co,), 0.1), (f16, (16 * co, 1024), 1 / np.sqrt(7680))]
     return name, specs, F.audio_cnn_opt_f16_gpu, F.audio_cnn_f16_gpu
+
+
+def iq4_case(name, k, n, m):
+    # Qwen3.8 27B IQ4_XS projection (2026-12-18): planar q u8[N, K / 2] codebook indices + s f32[N, K / 32] through
+    # gemm_iq4_opt (17+ rows: the steel tiles with the IQ4 B loader; LOKINFER_F16_IQ4_TILE forces a tile)
+    specs = [(f16, (m, k), 1.0), (u8, (n, k // 2), 1.0), (f32, (n, k // 32), 0.01)]
+    fn = lambda x, q, s: F.gemm_iq4_opt_f16_gpu(x, q, s)
+    return name, specs, fn, fn
 
 
 def gdn_rec_case(name, t):
@@ -227,8 +243,13 @@ def cases(iphone: bool):
     for fmt in ("q4k", "q5k", "q6k"):
         out.append(qk_case(f"gemm_{fmt} q38 gate M=128 [5120x17408]", fmt, 5120, 17408, 128))
     out.append(gemm_case("gemm f16 q38 gate M=128 [5120x17408]", 128, 5120, 17408, "plain"))
+    for m in (32, 128):
+        out.append(iq4_case(f"gemm_iq4 q38 z M={m} [5120x6144]", 5120, 6144, m))
+        out.append(gemm_case(f"gemm f16 q38 z M={m} [5120x6144]", m, 5120, 6144, "plain"))
     for t in (16, 512):
         out.append(gdn_rec_case(f"gdn_rec q38 T={t}", t))
+    for t in (128, 2048):
+        out.append(q38a_case(f"attention q38 T={t} pos=0", t, 0))
     if not iphone:
         out.append(gqa_case("attention_gqa prefill T=2048 pos=13570", 2048, 13_570))
     for s in (3900,) + (() if iphone else (15_600,)):

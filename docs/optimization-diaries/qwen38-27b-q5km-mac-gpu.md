@@ -257,3 +257,24 @@ A full review of how I measure, checked against the tools already here; each ite
   (1 per core, 2 waves): leads = a half-head threadgroup + last-arriving-threadgroup norm (atomic counter + device
   fence), or a 4-row ring conv state (pos % 4: the writer never touches the rows other threadgroups read) to fold
   dec_a into dec_b (one dispatch).
+
+### 2026-12-18 00:07 - 00:28 · IQ4 17+ rows: steel tiles with a direct IQ4 B loader
+- Before: 17+ rows went through dequant into an f16 scratch + the f16 GEMM: ours / MLX gate 32 / 128 / 512 rows 2.36 /
+  1.28 / 0.96, z 2.37 / 1.25 / 0.97.
+- New LkIq4LoaderB (BITS 44 in LkQLoaderSel): LkQ8LoaderB's tile / thread split; one byte = two codebook values via a
+  256-entry half2 table in threadgroup memory placed right after the B tile (the kernel declares Bs 512 halves longer
+  for BITS 44; the loader's constructor fills it, the K loop's first barrier publishes it); w = half(s * kv) in f32 =
+  the dequant kernel's value (bit-identical weights). Instantiated as lk_iq4_gemm_{32x32, 64x32, 64x64, 128x64}
+  (+ aligned twins via function constant 40). Settings f16.iq4_steel_max_rows (default 1024, 0 = old path),
+  f16.iq4_big2_min_rows (512), f16.iq4_tile (race knob).
+- L1 vs MLX after (default rule): gate 32 / 128 / 512 = 0.97 / 0.97 / 0.88-0.89; z 1.03 / 0.99 / 0.94-0.98.
+- Tried and deleted: BK 64 tiles (z 32 rows 1.03 -> 1.12, 128 rows -> 1.02); a 16-float codebook table (one
+  conflict-free lookup per value instead of one byte lookup per 2 values: 1.03 -> 1.07). Counters (new kernel-bench
+  cases "gemm_iq4 q38 z M=32/128" + the f16 GEMM of the same shape): ALU limiter 72 % (f16 GEMM 87 %), compute
+  occupancy 23 % vs 36 %: the decode adds ALU and registers. prof-lokinfer metal regs fails (air-tt) on kernels with
+  function constants -> open item for the tool.
+- Tile rule (race): 64x64 only when its grid has >= 256 tiles (z 6144 @ 128 rows = 192 tiles: 32x32 0.989 vs 64x64
+  1.024), 128x64 from 512 rows (gate 512: 10.99 vs 11.13 ms).
+- Open: z @ 32 rows 1.03 (decode-bound: one M tile, every weight decoded for 32 rows). Lead: apply the f32 scale after
+  the MMA per 32-wide K block (weights = exact small integers in half, no per-weight multiply), which changes rounding
+  (more accurate than f16 weights) -> needs its own reference in the test.

@@ -281,7 +281,7 @@ def build_generate(sd: dict, variant: str = "basic", options: dict | None = None
             return F.gemm_qk_opt_f16_gpu(f, x, tuple(c(name + e) for e in pl))
         if variant == "opt" and f == "q80":
             return F.gemm_q80_opt_f16_gpu(x, c(name + ".q"), c(name + ".s"))
-        if variant == "opt" and f == "iq4":  # M = 1: the IQ4 GEMV; M > 1: dequant + f16 GEMM inside the op
+        if variant == "opt" and f == "iq4":  # M = 1: the IQ4 GEMV; 2-16: few-row MMA; 17+: steel tiles + IQ4 B loader
             return F.gemm_iq4_opt_f16_gpu(x, c(name + ".q"), c(name + ".s"))
         return F.gemm_f16_gpu(x, w(name))
 

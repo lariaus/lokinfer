@@ -127,6 +127,9 @@ the recorded page and agrees.
       Status 00:06: gdn_core_opt (conv + scan + gated norm in one op; T 1 = 2 fused dispatches): GDN cell 1 / 16 /
       128 / 512 tokens 1.05 (tie, noisy) / 0.82 / 0.91 / 0.97. Next: iq4 17+ rows (steel loader, ~4x loser), then
       attention 128 / 2048 rows, GDN T 1 (half-head + last-block norm or a 4-row ring conv state).
+      Status 00:28: iq4 17+ rows on steel tiles with a direct IQ4 B loader (byte -> half2 codebook table in
+      threadgroup memory): gate 32 / 128 / 512 rows 0.97 / 0.97 / 0.88, z 1.03 / 0.99 / 0.94-0.98 (was ~2.4 / 1.3 /
+      0.96). Open: z 32 rows 1.03 (decode-bound), attention 128 / 2048 rows, GDN T 1.
 - [ ] Q38.13 results.html entries + homepage shapes (L2 record vs the fastest reference)
 - [ ] Q38.14-15 beat every reference on every case (L1 then L2)
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests

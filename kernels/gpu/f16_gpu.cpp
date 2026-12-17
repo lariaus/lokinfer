@@ -2992,6 +2992,11 @@ struct Iq4Psos {
   MTL::ComputePipelineState* fr[3][2] = {};  // lk_iq4_gemm_fr_{1,2,4}x{1,2}: 2 <= M <= 16 (f16.iq4_fr)
   uint32_t nsg = 4, nr = 4;
   bool frOn = true;
+  // 17 <= M <= steelMax (f16.iq4_steel_max_rows): lk_iq4_gemm_<tile> (steel + the IQ4 B loader, no f16 scratch)
+  // [32x32, 64x32, 64x64, 128x64]; [1] = the aligned (function constant 40) twins
+  MTL::ComputePipelineState* steel[2][4] = {};
+  int steelMax = 0, big2Min = 512;
+  int tileForce = -1;  // f16.iq4_tile (race knob): 0..3 = always that tile, -1 = the rule
 };
 Status prepareIq4(PrepareCtx& pc, const Op&, void** state) {
   auto* s = new Iq4Psos;
@@ -3009,6 +3014,17 @@ Status prepareIq4(PrepareCtx& pc, const Op&, void** state) {
       const std::string nm = "lk_iq4_gemm_fr_" + std::to_string(1 << a) + "x" + std::to_string(r + 1);
       if (!(s->fr[a][r] = pc.gpu->pipeline(nm))) st = Status::error("missing " + nm);
     }
+  s->steelMax = std::atoi(kernelSetting(pc, "f16.iq4_steel_max_rows", "1024").c_str());
+  s->big2Min = std::atoi(kernelSetting(pc, "f16.iq4_big2_min_rows", "512").c_str());
+  static const char* kTiles[4] = {"32x32x32_2x2", "64x32x32_2x2", "64x64x32_2x2", "128x64x32_4x2"};
+  if (const std::string tf = kernelSetting(pc, "f16.iq4_tile"); !tf.empty())
+    for (int t = 0; t < 4; ++t)
+      if (std::string(kTiles[t]).rfind(tf + "_", 0) == 0) s->tileForce = t;
+  for (int t = 0; st.isOk() && s->steelMax > 16 && t < 4; ++t) {
+    const std::string nm = std::string("lk_iq4_gemm_") + kTiles[t];
+    if (!(s->steel[0][t] = pc.gpu->pipeline(nm))) st = Status::error("missing " + nm);
+    else s->steel[1][t] = pc.gpu->pipelineBools(nm, {{40, true}});
+  }
   if (!st.isOk()) {
     delete s;
     return st;
@@ -3060,6 +3076,31 @@ void runGemmIq4(ExecCtx& ctx, const KernelArgs& a) {
     g.bind(5, static_cast<MTL::Buffer*>(rr.mtlBuffer), rr.offset);
     g.bindParams(6, p, sizeof p);
     g.dispatchThreadgroups(pso, u32((n + 8 * nt - 1) / (8 * nt)), u32((m + 8 * rt - 1) / (8 * rt)), 1, nsg * 32, 1, 1);
+    g.addWork(2.0 * double(m) * double(n) * double(k));
+    return;
+  }
+  if (m > 16 && m <= s.steelMax && s.steel[0][0] && k % 32 == 0) {
+    // steel tiles with the IQ4 B loader: 64x64 once its grid has >= 256 tiles, else 32x32; 128x64 from big2Min rows.
+    // 2026-12-18 L1 vs MLX (ours / MLX, tiles 32x32 | 64x64 | 128x64): gate 17408 @ 128 rows (544 tiles of 64) 0.989 |
+    // 0.971 | 1.009; z 6144 @ 128 (192 tiles) 0.989 | 1.024 | 1.158; gate @ 512 11.77 | 11.13 | 10.99 ms, z @ 512
+    // 4.02 | 4.07 | 4.07 ms; z @ 32: 64x32 / 64x64 2x slower than 32x32, BK 64 tiles +4..9 %
+    const bool big = m >= 64 && uint64_t((m + 63) / 64) * uint64_t((n + 63) / 64) >= 256;
+    const int t = s.tileForce >= 0 ? s.tileForce : !big ? 0 : m >= s.big2Min ? 3 : 2;
+    static const int kBm[4] = {32, 64, 64, 128}, kBn[4] = {32, 32, 64, 64};
+    const int bm = kBm[t], bn = kBn[t];
+    OptGemmParams p{int(m), int(n), int(k), int(k), int(k), int(n), int(n), int((n + bn - 1) / bn), int((m + bm - 1) / bm),
+                    0, int(k / 32), 0, 0, Res ? 1u : 0u, 0, 0.f};
+    MTL::ComputePipelineState* pso = m % bm == 0 && n % bn == 0 && s.steel[1][t] ? s.steel[1][t] : s.steel[0][t];
+    g.beginDispatch();
+    g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
+    g.bind(1, static_cast<MTL::Buffer*>(q.mtlBuffer), q.offset);
+    g.bind(2, static_cast<MTL::Buffer*>(sc.mtlBuffer), sc.offset);
+    g.bind(3, static_cast<MTL::Buffer*>(sc.mtlBuffer), sc.offset);
+    g.bind(4, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset);
+    const BufRef& rr = res ? *res : out;
+    g.bind(5, static_cast<MTL::Buffer*>(rr.mtlBuffer), rr.offset);
+    g.bindParams(6, &p, sizeof p);
+    g.dispatchThreadgroups(pso, u32(p.tilesN), u32(p.tilesM), 1, t == 3 ? 256 : 128, 1, 1);
     g.addWork(2.0 * double(m) * double(n) * double(k));
     return;
   }
