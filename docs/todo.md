@@ -262,7 +262,15 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
         Search online first: MLX sdpa_vector_2pass block counts (issue #3302), llama.cpp flash_attn_ext_vec nwg.
       - [x] (closed 01:51, rejected) prefill 2048: dequant + f16 GEMM above 1024 rows (f16.q8_direct_max_rows 1024):
         L1 within ~1 %, L2 3 pairs -2.0 / -0.1 / +0.4 % (noise).
-      - [~] 01:52 prefill 2048: 128x64 Q4_0 tile (f16.q8_tile_big) under the power limit, L2 A B A B running. Parked: 64-key D 256 flash prefill (MFA-style O in threadgroup memory; <= ~1.5 % at 2048).
+      - [x] (closed 02:06, rejected) prefill 2048: 128x64 Q4_0 tile (f16.q8_tile_big) under the power limit: L2
+        +0.6 / +0.3 % (15987 / 15891, 16124 / 16082 ms). Parked: 64-key D 256 flash prefill (<= ~1.5 % at 2048).
+      - [x] (closed 02:18, rejected) prefill Q4_0 GEMM with register weights (lk_q40_gemm_wr 2x8 / 2x4 / 1x8; no W
+        staging, A staged [m][k] then k-major): L1 qkv / oq / og 4-15 % slower up to 1024 rows, tie at 2048; 2x8 91
+        GPRs (576 threads). Code removed.
+        Search online first (01:56 agent): llama.cpp mul_mm.metal, MLX quantized.h affine_qmv_mma, MFA
+        GEMMKernelDescriptor, metal-benchmarks, Turner no-threadgroup-memory GEMM gist.
+      - [~] 02:18 re-measure decode C=1024 / 4096 with the fused decode attention + split rules (recorded 12-15:
+        69.27 / 74.26 ms); record if faster.
         Search online first (01:15): MLX issue #3251, llama.cpp flash_attn_ext D 256, MFA D 256 blocking, MLX PR 3842.
       - [x] (closed 23:44) L1 LOSER g4ag 1@128 (global decode attention, 128 keys): 1.012 vs MLX (ours 60.9 us, hot
         machine). Re-measured 0.83-0.96 over 5 recordings (ours 33-36 us); var1 / split changes rejected. L1 72 / 72.

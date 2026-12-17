@@ -2709,3 +2709,6 @@ Night (phone back, autonomous):
 - 00:49-01:11 L2 decode C=16384 A B B A new vs old attention: -0.9 % (clock-limited after the 16k prefill); profile.
 - 01:12-01:30 prefill 2048 profile, sliding flash analysis + research (agent), dequant GEMM at 2048 rows L1 ~tie; L2 A B A B running.
 - 01:31-01:51 dequant + f16 GEMM at 2048 rows L2 x3 pairs: noise, rejected; 01:52 128x64 tile L2 prefill 2048 running.
+- 01:52-02:06 128x64 Q4_0 tile L2 prefill 2048 A B A B: +0.3..+0.6 %, rejected.
+- 01:56-02:07 research agent (Q4 GEMM on M1/M2) + register-weight Q4_0 GEMM lk_q40_gemm_wr built, 48 tests pass; L1 race.
+- 02:07-02:18 lk_q40_gemm_wr L1 races x2 (2 designs): 4-15 % slower up to 1024 rows, tie at 2048 -> rejected, removed; decode C=1024/4096 re-measure.

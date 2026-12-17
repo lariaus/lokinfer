@@ -2,13 +2,13 @@
 
 # Model results
 
-1299 measurements · last update 2026-12-15 08:01:17
+1299 measurements · last update 2026-12-17 00:18:02
 
 lokinfer #1 in **327 / 349** configurations (all models) · Mac CPU: **46 / 47** · Mac GPU: **112 / 117** · iPhone CPU: **46 / 55** · iPhone GPU: **123 / 130**
 
 🟢 lokinfer best 🔵 within 10 % of the best 🟡 more than 10 % slower 🔴 lokinfer missing / not working in some case (or no data yet) — card borders and model dots
 
-Gemma-4-31B-it-QAT-Q4_0: [Mac GPU](#c-gemma-4-31b-it-qat-q4-0-mac-gpu) · **8 / 8** · *2026-12-15*
+Gemma-4-31B-it-QAT-Q4_0: [Mac GPU](#c-gemma-4-31b-it-qat-q4-0-mac-gpu) · **8 / 8** · *2026-12-17*
 
 Llama-3.2-1B-Instruct f16 MegaKernel: [iPhone GPU](#c-llama-3-2-1b-instruct-f16-megakernel-iphone-gpu) · **9 / 9** · *2026-12-14*
 
@@ -60,9 +60,9 @@ Llama-3.1-8B-Instruct: [Mac GPU](#c-llama-3-1-8b-instruct-mac-gpu) · **19 / 19*
 
 <a id="c-gemma-4-31b-it-qat-q4-0-mac-gpu"></a>
 
-### 🟢 Gemma-4-31B-it-QAT-Q4_0 — Mac GPU · last updated 2026-12-15
+### 🟢 Gemma-4-31B-it-QAT-Q4_0 — Mac GPU · last updated 2026-12-17
 
-Overall: lokinfer 38% faster than best (llama.cpp) · 1.38× · geomean of 8 cases
+Overall: lokinfer 39% faster than best (llama.cpp) · 1.39× · geomean of 8 cases
 
 LLM forward pass, Gemma 4 31B instruct (QAT), unsloth/gemma-4-31B-it-qat-GGUF gemma-4-31B-it-qat-UD-Q4_K_XL.gguf: every matrix Q4_0 (4-bit values + one f16 scale per 32-weight block = 4.5 bits / weight; the tied embedding / LM head too), norms F32; f16 activations. 60 layers (50 sliding-window: head dim 256, 16 KV heads, window 1024; 10 global: head dim 512, 4 KV heads, K = V projection), GeGLU 21504, vocab 262144, logit soft-cap 30. prefill T = a T-token prompt at position 0 in one call, last-row logits; decode C=n = one token at context n. Baselines on the same weights: llama.cpp (master) on the file, MLX (mlx-lm) on its exact affine 4-bit group-32 conversion (bench/models/gguf_q40_to_mlx.py). Mac GPU target (docs/impl-notes/gemma4-31b-port-plan.md)
 
@@ -74,7 +74,7 @@ LLM forward pass, Gemma 4 31B instruct (QAT), unsloth/gemma-4-31B-it-qat-GGUF ge
 | prefill 128 | 1040 | 1720 | 906 |
 | prefill 512 | 4510 | 6630 | 3750 |
 | prefill 2048 | 19600 | 25900 | 15700 |
-| decode C=128 | 84.9 | 100 | 50.6 |
+| decode C=128 | 84.9 | 100 | 49.6 |
 | decode C=1024 | 86.4 | 102 | 69.3 |
 | decode C=4096 | 97.1 | 96.7 | 74.3 |
 | decode C=16384 | 157 | 112 | 67.2 |
@@ -87,7 +87,7 @@ LLM forward pass, Gemma 4 31B instruct (QAT), unsloth/gemma-4-31B-it-qat-GGUF ge
 
 **prefill 2048** — best lokinfer (lokinfer, 15664 ms) 1.25× faster than the best baseline (llama.cpp, 19559 ms)
 
-**decode C=128** — best lokinfer (lokinfer, 50.6 ms) 1.68× faster than the best baseline (llama.cpp, 84.9 ms)
+**decode C=128** — best lokinfer (lokinfer, 49.6 ms) 1.71× faster than the best baseline (llama.cpp, 84.9 ms)
 
 **decode C=1024** — best lokinfer (lokinfer, 69.3 ms) 1.25× faster than the best baseline (llama.cpp, 86.4 ms)
 

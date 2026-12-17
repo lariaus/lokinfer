@@ -677,3 +677,33 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
 - g4ag 2048@0 18.47 ms vs MLX 19.16 (0.964; 137.5 GF = 7.45 TF/s, the blocked path); g4ag 512@0 1.48 ms (0.708).
 - 01:52: L2 prefill 2048 A B A B with the 128x64 Q4_0 tile (f16.q8_tile_big; rejected at L1 <= 1024 rows at full clock
   on 12-15, never tried under the 2048-row power limit: half the weight-tile re-reads / dequants per FLOP).
+- Result (02:07): 128x64 / default 15987.0 / 15891.3, 16123.5 / 16081.6 ms -> +0.6 / +0.3 % (noise or a loss): rejected
+  (the setting stays: it is used by other models' tests).
+
+## 2026-12-17 02:06-02:18 · Q4_0 GEMM with register weights (lk_q40_gemm_wr, f16.q40_wr) · rejected
+- Research agent 01:58 (llama.cpp mul_mm.metal + PR 22711, MLX quantized.h qmm_t / affine_qmv_mma + PRs 5057 / 4826,
+  MFA GEMMKernelDescriptor, metal-benchmarks, Turner's no-threadgroup-memory GEMM gist, llama.cpp discussion 4167):
+  ours 7.5-8.2 TF/s is already above llama.cpp Q4_0 pp512 (~7.2 on the 30-core M2 Max) and MLX qmm; the reachable
+  peak under the prefill power limit is ~9.5 TF/s. Ranked lever #1: decode the weights straight into the MMA operand
+  (no threadgroup staging of W), #2 the half magic-number decode (already ours), #3 bigger register blocks (48x48).
+- Design: D^T = W A^T. A lane's W fragment elements (row fm, columns fn / fn + 1) are k = 8 s + fn / + 1 = byte fn / 2
+  of word s of the row's 64-value step -> one shift + mask + magic half2 per 2 weights, (h - 1032) * scale = the tiled
+  loader's exact half(s (q - 8)). Only A is staged (64 columns + 8 pad), A^T fragments = transposed simdgroup_load;
+  the 4 simdgroups split the weight rows (each weight decoded once per threadgroup); output stored transposed (2
+  scalar halves per fragment). Variants FNxFM 2x8 (64 x 64 tile), 2x4 (32 x 64), 1x8 (64 x 32). Aligned shapes only.
+  Tests: 48 new cases passed (test_q40_gpu.py test_gemm_q40 -k wr, a 192 x 1024 x 256 shape added).
+- L1 race 1 (02:07-02:15, ARMS default / 2x8 / 2x4 / 1x8, ours / MLX): qkv 128 0.953 / 1.039 / 1.025 / 1.018, 1024
+  0.577 / 0.614 / 0.638 / 0.663, 2048 0.606 / 0.609 / 0.606 / 0.614; oq 128 0.968 / 1.115 / 1.058 / 1.035, 1024 0.916 /
+  1.007 / 1.027 / 1.020, 2048 0.870 / 0.869 / 0.869 / 0.865; og 128 0.946 / 1.066 / 1.046 / 1.038, 1024 0.906 / 0.976 /
+  1.007 / 1.008, 2048 0.835 / 0.834 / 0.835 / 0.835 -> 6-15 % slower up to 1024 rows, a tie at 2048.
+- prof-lokinfer metal regs: 2x8 91 GPRs (576 threads vs 832 for the 64x64 tiled kernel), 2x4 67 (768), 1x8 60 (832);
+  the 2x8 loop: 128 threadgroup_load + 283 iadd per 128 MMAs (the transposed A^T simdgroup_load from [m][k] = 2
+  scalar loads + address math per fragment), the decode in scalar fadd16 / fmul16 (not half2).
+- Try 2: A staged k-major (half2 (m, m + 1) stores, plain simdgroup_load): 64 threadgroup_load, 218 iadd, 89 GPRs;
+  race 2 (02:15-02:17, hotter machine): qkv 128 0.947 / 1.035 / 1.007 / 1.014, 1024 0.607 / 0.656 / 0.675 / 0.680; oq 128
+  0.969 / 1.093 / 1.056 / 1.047, 1024 0.920 / 1.002 / 1.012 / 1.025 -> still 4-13 % slower. Rejected, code removed.
+- Why (own reading): the tiled kernel already decodes each weight once per threadgroup and its B fragments come
+  from threadgroup memory shared by 2 simdgroups; the register path decodes once per lane-fragment with ~5 scalar
+  ops per weight pair, its 64-token A tile costs as many fragment loads as A + B did, and the bigger accumulator
+  block costs occupancy. The research agent's +5-15 % estimate assumed W staging was the bottleneck; on this chip it
+  is not (at 2048 rows both are at the power-limited MMA rate).
