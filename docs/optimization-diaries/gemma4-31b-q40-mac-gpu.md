@@ -748,3 +748,8 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
   -> no effect; 32-32-32 MB 54.68 vs off 49.74 (+4.9 ms: the op runs, the extra DRAM reads are not paid back by
   faster GEMV reads). On this chip a GEMV's weight stream does not get faster from SLC-resident lines at these
   sizes. Code removed.
+
+## 2026-12-17 03:12-03:11 · blocked hd 256 P V on the 64 x 128 / 256-thread kernel (lk_g4_gpv8 templated) · rejected
+- The global layers take lk_g4_gpv8 from 1536 keys; for hd 256 (2 x 128 output columns per kv head): g4as vs MLX,
+  two orders, default / t256: 1024@1024 0.638 / 0.743-0.750, 2048@0 0.478-0.488 / 0.495-0.510 -> slower. Removed.
+- Prefill 2048 cool start 03:05: 16170.6 ms (recorded 15664.4 on 12-15; not recorded: today's runs 15745-16171).

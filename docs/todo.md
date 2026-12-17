@@ -278,6 +278,10 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
       - [x] (closed 03:05, rejected) decode weight prefetch into the SLC during attention / post-norms (prefetch_g4_gpu):
         L2 decode C=128 no effect at 4-8 MB, +4.9 ms at 32 MB. Code removed.
         Search online first (02:56): PRESERVE arXiv 2501.08192, arXiv 2504.06319, M2 Max SLC size / bandwidth.
+      - [x] (closed 03:14, rejected) blocked hd 256 P V on the 64 x 128 / 256-thread kernel: 1024@1024 0.64 -> 0.75.
+      - [~] 03:12 128-row Q4_0 GEMMs (tightest L1 cells: q 0.982, oq 0.967, qg 0.960, qkv 0.955): research agent on
+        wave quantization / stream-K / concurrent kernels on Apple GPUs running.
+        Search online first: CUTLASS stream-K, MLX qmm / steel small-M heuristics, llama.cpp mul_mm, MTLDispatchTypeConcurrent.
         Search online first (02:20 agent): MLX sdpa fallback rules (D 256 unfused on M1-M4), MLX PR 4734, llama.cpp
         PR 16372 FA block marking, metal-flash-attention D 256.
         Search online first (01:15): MLX issue #3251, llama.cpp flash_attn_ext D 256, MFA D 256 blocking, MLX PR 3842.
