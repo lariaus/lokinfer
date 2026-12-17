@@ -72,6 +72,9 @@ def kernel_op(name: str, *, nohoist: bool = False, inplace: list[int] | None = N
     def deco(rule):
         @functools.wraps(rule)
         def op(*args, **attrs):
+            # `_nohoist=True` at a call: this one kernel stays in exec even on constant operands (e.g. a basic graph's
+            # per-call dequant of a shared op whose other users want it hoisted)
+            call_nohoist = bool(attrs.pop("_nohoist", False))
             g = current_graph()
             if g is None:
                 return _eager(op, args, attrs)
@@ -80,7 +83,7 @@ def kernel_op(name: str, *, nohoist: bool = False, inplace: list[int] | None = N
             single = isinstance(out, (TensorType, ScalarType))
             types = [out] if single else list(out)
             kattrs = dict(attrs)
-            if nohoist:
+            if nohoist or call_nohoist:
                 kattrs["nohoist"] = True
             if inplace:
                 kattrs["inplace"] = list(inplace)

@@ -224,9 +224,10 @@ def _dequant_q80_gpu(q, scales, biases, *, transpose):
     return _dequant_q80(q, scales, biases, transpose=transpose)
 
 
-def dequant_q80_f16_gpu(q, scales, transpose=False):
-    """dequant_q80 (ops.f16) on the GPU (the same arithmetic; transpose=True: f16[K, N])."""
-    return _dequant_q80_gpu(q, scales, scales, transpose=_int(int(bool(transpose)), "transpose"))
+def dequant_q80_f16_gpu(q, scales, transpose=False, nohoist=False):
+    """dequant_q80 (ops.f16) on the GPU (the same arithmetic; transpose=True: f16[K, N]). nohoist=True: dequantize per
+    call even on constant weights (a basic graph whose f16 weights would not fit if hoisted into init)."""
+    return _dequant_q80_gpu(q, scales, scales, transpose=_int(int(bool(transpose)), "transpose"), _nohoist=nohoist)
 
 
 @kernel_op("dequant_q8_f16_gpu")
@@ -1150,8 +1151,8 @@ def lm_head_last_qk_opt_f16_gpu(fmt, x, w):
     return _QK[fmt][4](x, *_qk_args(fmt, w))
 
 
-def dequant_qk_f16_gpu(fmt, w, transpose=False):
-    return _QK[fmt][5](*_qk_args(fmt, w), transpose=_int(int(bool(transpose)), "transpose"))
+def dequant_qk_f16_gpu(fmt, w, transpose=False, nohoist=False):
+    return _QK[fmt][5](*_qk_args(fmt, w), transpose=_int(int(bool(transpose)), "transpose"), _nohoist=nohoist)
 
 
 # --- 4-bit weights (MLX affine 4-bit, group 64; docs/impl-notes/llama3-q4-port-plan.md) ------------------------------
@@ -1949,3 +1950,126 @@ def attention_qkv_g4_dec_f16_gpu(q, kc, vc, pos, qkv, qg, kg, inv, q_heads=32, k
                                  kv_heads=_int(kv_heads, "kv_heads"), q_heads=_int(q_heads, "q_heads"),
                                  ring=_int(int(bool(ring)), "ring"), scale=_float(scale, "scale"),
                                  window=_int(window, "window"))
+
+
+# --- Qwen3.8 27B UD-Q5_K_M GGUF (docs/impl-notes/qwen38-27b-port-plan.md Q38.7): basic kernels -----------------------
+# kernels/gpu/qwen38_basic.metal + qwen38_gpu.cpp. Gains and GDN scalars are f32 (the GGUF's 1 + bf16 gains are not
+# exact in f16); the GDN state is f32.
+
+
+def _f32t(t, name, rank):
+    check(isinstance(t.type, TensorType) and t.dtype is f32 and t.rank == rank, f"{name} must be f32 rank {rank}")
+
+
+def _u8t(t, name):
+    check(isinstance(t.type, TensorType) and t.dtype is u8 and t.rank == 2, f"{name} must be u8[N, ...]")
+
+
+@kernel_op("rmsnorm_q38_f16_gpu")
+def _rmsnorm_q38(x, g, *, eps):
+    _f16(x, rank=2)
+    _f32t(g, "g", 1)
+    w, c = _static(g.shape[0], "W"), _static(x.shape[1], "C")
+    check(w > 0 and c % w == 0, "x must be f16[R, n * W] for g f32[W]")
+    return TensorType(f16, x.shape)
+
+
+def rmsnorm_q38_f16_gpu(x, g, eps=1e-6):
+    """RMSNorm with an f32 gain over each len(g)-wide group of the rows of f16[R, C]: y = f16(x * rsqrt(mean(x^2) +
+    eps) * g) in float, one rounding (W = C: a layer norm; W = 256: q_norm / k_norm)."""
+    return _rmsnorm_q38(x, g, eps=_float(eps, "eps"))
+
+
+@kernel_op("dequant_q5k_f16_gpu", nohoist=True)
+def _dequant_q5k(q, h, meta, *, transpose):
+    for t, n in ((q, "q"), (h, "h"), (meta, "meta")):
+        _u8t(t, n)
+        check(as_dim(t.shape[0]) == as_dim(q.shape[0]), f"{n} must have N rows")
+    k = _static(q.shape[1], "K / 2") * 2
+    check(k % 256 == 0, "K must be a multiple of 256")
+    check(_static(h.shape[1], "K / 8") * 8 == k, "h must be u8[N, K / 8]")
+    check(_static(meta.shape[1], "K / 256 * 20") * 256 == k * 20, "meta must be u8[N, K / 256 * 20]")
+    return TensorType(f16, [k, q.shape[0]] if transpose else [q.shape[0], k])
+
+
+def dequant_q5k_f16_gpu(q, h, meta, transpose=False):
+    """Planar Q5_K (q nibbles u8[N, K / 2], 5th bits h u8[N, K / 8], meta u8[N, K / 256 * 20] = planar Q4_K meta) ->
+    f16[N, K] (transpose: [K, N]): w = f16(d sc q - dmin m), one rounding."""
+    return _dequant_q5k(q, h, meta, transpose=_int(int(bool(transpose)), "transpose"))
+
+
+@kernel_op("dequant_iq4_f16_gpu", nohoist=True)
+def _dequant_iq4(q, s, *, transpose):
+    _u8t(q, "q")
+    _f32t(s, "s", 2)
+    k = _static(q.shape[1], "K / 2") * 2
+    check(k % 32 == 0 and _static(s.shape[1], "K / 32") * 32 == k and as_dim(s.shape[0]) == as_dim(q.shape[0]),
+          "s must be f32[N, K / 32]")
+    return TensorType(f16, [k, q.shape[0]] if transpose else [q.shape[0], k])
+
+
+def dequant_iq4_f16_gpu(q, s, transpose=False):
+    """IQ4_NL / IQ4_XS (q codebook indices u8[N, K / 2], s f32[N, K / 32] the per-32 scale) -> f16[N, K] (transpose:
+    [K, N]): w = f16(s * kvalues_iq4nl[q])."""
+    return _dequant_iq4(q, s, transpose=_int(int(bool(transpose)), "transpose"))
+
+
+@kernel_op("gdn_conv_f16_gpu", inout=[2])
+def gdn_conv_f16_gpu(x, w, st, pos):
+    """Gated DeltaNet causal conv (kernel 4) + SiLU: y[t, c] = f16(silu(sum_k w[c, k] x[t - 3 + k, c])) over x f16[T, C]
+    with the history st f16[3, C] (the last 3 pre-conv rows so far; pos == 0: zero history), written in place with the
+    new last 3 rows. w f32[C, 4] (tap 3 = the current row)."""
+    _f16(x, st, rank=2)
+    _f32t(w, "w", 2)
+    _pos(pos)
+    c = as_dim(x.shape[1])
+    check(as_dim(w.shape[0]) == c and _static(w.shape[1], "4") == 4, "w must be f32[C, 4]")
+    check(_static(st.shape[0], "3") == 3 and as_dim(st.shape[1]) == c, "st must be f16[3, C]")
+    return TensorType(f16, x.shape)
+
+
+@kernel_op("gdn_rec_f16_gpu", inout=[5])
+def _gdn_rec(y, b, a, ssm_a, dt, st, pos, *, hk):
+    _f16(y, b, a, rank=2)
+    _f32t(ssm_a, "ssm_a", 1)
+    _f32t(dt, "dt", 1)
+    _f32t(st, "st", 2)
+    _pos(pos)
+    hv = _static(b.shape[1], "HV")
+    check(hk >= 1 and hv % hk == 0, "HV must be a multiple of HK")
+    check(_static(y.shape[1], "width") == (2 * hk + hv) * 128, "y must be f16[T, (2 HK + HV) * 128]")
+    check(as_dim(a.shape[1]) == as_dim(hv) and as_dim(a.shape[0]) == as_dim(y.shape[0])
+          and as_dim(b.shape[0]) == as_dim(y.shape[0]), "a, b must be f16[T, HV]")
+    check(_static(ssm_a.shape[0], "HV") == hv and _static(dt.shape[0], "HV") == hv, "ssm_a, dt must be f32[HV]")
+    check(_static(st.shape[0], "HV * 128") == hv * 128 and _static(st.shape[1], "128") == 128,
+          "st must be f32[HV * 128, 128]")
+    return TensorType(f32, [y.shape[0], hv * 128])
+
+
+def gdn_rec_f16_gpu(y, b, a, ssm_a, dt, st, pos, hk=16):
+    """Gated DeltaNet recurrence over T tokens (head dims 128; value head h reads key head h % hk, the GGUF's tiled
+    order): y = the conv output [q (hk) | k (hk) | v (HV)] f16; b, a f16[T, HV] (beta / alpha projections); ssm_a
+    (= -exp(A_log)), dt f32[HV]; st f32[HV * 128, 128] the state (row (h, j) = column j of S_h), in place (pos == 0:
+    starts at zero). Returns o f32[T, HV * 128] (before the gated norm)."""
+    return _gdn_rec(y, b, a, ssm_a, dt, st, pos, hk=_int(hk, "hk"))
+
+
+@kernel_op("gdn_gated_norm_f16_gpu")
+def _gdn_gated_norm(o, z, w, *, eps):
+    _f32t(o, "o", 2)
+    _f16(z, rank=2)
+    _f32t(w, "w", 1)
+    check(_static(w.shape[0], "128") == 128 and _static(o.shape[1], "C") % 128 == 0, "w f32[128], o f32[R, H * 128]")
+    _same(o, z, "z")
+    return TensorType(f16, z.shape)
+
+
+def gdn_gated_norm_f16_gpu(o, z, w, eps=1e-6):
+    """Per 128-wide head of o f32[R, H * 128]: f16(o * rsqrt(mean(o^2) + eps) * w * silu(z)) (w f32[128] shared)."""
+    return _gdn_gated_norm(o, z, w, eps=_float(eps, "eps"))
+
+
+@kernel_op("sigmoid_mul_f16_gpu")
+def sigmoid_mul_f16_gpu(x, g):
+    """f16(x * sigmoid(g)) over f16[R, C] (the gated attention's output gate)."""
+    return _binary(x, g)

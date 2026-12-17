@@ -129,6 +129,11 @@ data must hold what the rule needs.
 3. Save at sampled rows (spread over the prompt, its last row, every generated row): final hidden state, logits,
    G-true argmax and top-2 gap at decode positions, in `~/.cache/lokinfer/<model>/ref/`.
 4. One model in memory at a time (the bigmodel lock), freeing between phases.
+5. A quantized checkpoint near the machine's free RAM (Qwen3.8 27B: 19.6 GB of GGUF on a 64 GB Mac whose WindowServer
+   parks ~16 GB in swap): the reference keeps the raw weights as CPU views of the file mmap and copies only the rows a
+   matmul needs to the device per call, dequantizing a bounded slice (2048 rows) at a time. Moving the whole checkpoint
+   to MPS, or dequantizing whole matrices, swapped at ~200-280 MB/s and made both runs useless. Watch the swap-in
+   RATE (vm_stat Swapins over 10 s), not swap used.
 Cases cover short, medium, one-chunk-boundary and multi-chunk inputs, built from real or public data.
 
 **Example.** Llama 1B: 4 cases (prompts 46 / 515 / 2089 / 8169 tokens), 3.2 min; f16 tokens vs f64 argmax differ at 1

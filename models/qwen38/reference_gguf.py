@@ -32,36 +32,16 @@ from models.llama3 import gguf
 
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
-REPO, FILE = "unsloth/Qwen3.8-27B-GGUF", "Qwen3.8-27B-UD-Q5_K_M.gguf"
-REVISION = "4af51b3542f775b0a8e4b310bfb3f17e01c306c9"
-CONFIG_REPO, CONFIG_REVISION = "Qwen/Qwen3.8-27B", "37561816e66b5b9153b1b64c10968c18c1e6f4a0"  # config + tokenizer
-LOCAL_DIR = os.path.expanduser(os.environ.get("LOKINFER_QWEN38_DIR", "~/i/lokinfer-baselines/models/qwen38"))
+from models.qwen38.files import (CONFIG_REPO, CONFIG_REVISION, FILE, LAYERS, LOCAL_DIR, REPO, REVISION,  # noqa: F401
+                                 is_attention, path, snapshot)
+
 EOS = (248046, 248044)  # <|im_end|>, <|endoftext|>
 
-D, LAYERS, FF, VOCAB, EPS = 5120, 64, 17408, 248320, 1e-6
+D, FF, VOCAB, EPS = 5120, 17408, 248320, 1e-6
 HQ, HKV, HD, ROT, THETA = 24, 4, 256, 64, 1e7          # full attention
 HK, HV, DK, DV, CONV = 16, 48, 128, 128, 4              # Gated DeltaNet
 KEY_DIM, VAL_DIM = HK * DK, HV * DV                     # 2048, 6144
 CONV_DIM = 2 * KEY_DIM + VAL_DIM                        # 10240
-
-
-def is_attention(i: int) -> bool:
-    return (i + 1) % 4 == 0
-
-
-def path() -> str:
-    p = os.path.join(LOCAL_DIR, FILE)
-    if os.path.exists(p):
-        return p
-    from huggingface_hub import hf_hub_download
-    return hf_hub_download(REPO, FILE, revision=REVISION, local_dir=LOCAL_DIR)
-
-
-def snapshot() -> str:
-    from huggingface_hub import snapshot_download
-    return snapshot_download(CONFIG_REPO, revision=CONFIG_REVISION,
-                             allow_patterns=["config.json", "tokenizer*", "chat_template.jinja", "generation_config.json",
-                                             "merges.txt", "vocab.json"])
 
 
 def tokenizer():
@@ -152,17 +132,20 @@ def dequant(t: str, raw: torch.Tensor, ct: torch.dtype) -> torch.Tensor:
 
 
 class QMat:
-    """One weight matrix kept as the file's bytes (mmapped; on MPS one device copy of the bytes, no float copy)."""
+    """One weight matrix kept as the file's bytes: the mmapped file only, also on MPS (the rows a call needs are copied
+    to the GPU on demand: 19.6 GB of device copies next to the file cache and WindowServer swapped the 32 GB Mac at
+    ~250 MB/s, 2026-12-17; streaming from the page cache costs SSD reads, never swap)."""
 
     def __init__(self, g, name: str, device: str):
         ti = g.tensors[name]
-        self.name, self.type, self.shape = name, ti.type, ti.shape
+        self.name, self.type, self.shape, self.device = name, ti.type, ti.shape, device
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")  # torch.from_numpy on the read-only memmap (never written)
-            self.raw = torch.from_numpy(g.raw(name)).to(device)
+            self.raw = torch.from_numpy(g.raw(name))
 
     def w(self, dtype, f16w: bool = False, rows=None) -> torch.Tensor:
         raw = self.raw if rows is None else self.raw[rows]
+        raw = raw.to(self.device)
         ct = torch.float64 if dtype == torch.float64 else torch.float32
         w = dequant(self.type, raw, ct)
         if f16w:
@@ -175,7 +158,7 @@ class Model:
 
 
 def load_model(dtype=torch.float64, device: str = "cpu", weights: str = "true") -> Model:
-    """dtype float64 / float32: CPU; float16: "mps" (the raw bytes move to the GPU, ~19.6 GB).
+    """dtype float64 / float32: CPU; float16: "mps" (weights streamed to the GPU per call from the mmapped file).
     weights="true": the exact dequantized weights; "f16w": rounded once to f16 (separates compute error from weight
     rounding)."""
     if weights not in ("true", "f16w"):
@@ -236,8 +219,15 @@ class State:
                 self.S[i] = torch.zeros(HV, DK, DV, dtype=nd, device=m.device)
 
 
+MM_ROWS = 2048  # weight rows dequantized at a time: bounds the temporaries (whole-matrix int32 planes of a 17408 x 5120
+# matrix pushed the MPS run into swap, 2026-12-17)
+
+
 def _mm(m: Model, x: torch.Tensor, w: QMat) -> torch.Tensor:
-    return x @ w.w(m.dtype, m.f16w).t()
+    n = w.raw.shape[0]
+    if n <= MM_ROWS:
+        return x @ w.w(m.dtype, m.f16w).t()
+    return torch.cat([x @ w.w(m.dtype, m.f16w, rows=slice(s, s + MM_ROWS)).t() for s in range(0, n, MM_ROWS)], -1)
 
 
 def _rms(x: torch.Tensor, w: torch.Tensor, out_dtype) -> torch.Tensor:
@@ -321,7 +311,7 @@ def _gdn(m: Model, L: dict, x: torch.Tensor, st: State, i: int) -> torch.Tensor:
 
 def embed(m: Model, ids) -> torch.Tensor:
     ids = torch.as_tensor(np.asarray(ids, np.int64))
-    return m.embd.w(m.dtype, m.f16w, rows=ids.to(m.embd.raw.device))
+    return m.embd.w(m.dtype, m.f16w, rows=ids)
 
 
 @torch.no_grad()

@@ -1,0 +1,169 @@
+"""Qwen3.8 27B basic GPU ops (the UD-Q5_K_M GGUF port, docs/impl-notes/qwen38-27b-port-plan.md Q38.7): rmsnorm_q38,
+dequant_q5k / dequant_iq4 (the fold's planar layouts, from random GGUF blocks of Q5_K / Q4_K / IQ4_XS / IQ4_NL),
+gdn_conv, gdn_rec, gdn_gated_norm, sigmoid_mul vs float64 references; tolerances as test_f16_basic_gpu.py (one f16
+rounding of the exact result + an op-specific float32 term). Model shapes (5120, 10240 channels, 48 / 16 heads of
+128, head dim 256) + odd sizes + T = 1 / chunked continuation."""
+import numpy as np
+import pytest
+import torch
+
+from lokinfer.ops import f16_gpu as F
+from models.llama3 import gguf
+from models.qwen38 import model as M
+from test_f16_basic_gpu import G, check_f16, h16, rng, t64
+
+
+def _inout(op, args, mut, **kw):
+    """op(*args, **kw) through a compiled graph: args[mut] is a mutable GPU input (written in place), the others CPU
+    inputs moved to the GPU (pos stays on the CPU). Returns (output numpy, the mutable tensor)."""
+    import lokinfer as lk
+    dt = {np.float16: lk.f16, np.float32: lk.f32, np.int64: lk.i64}
+    types = [(lk.MutableType if i == mut else lk.TensorType)(dt[a.dtype.type], list(a.shape)) for i, a in enumerate(args)]
+
+    def fn(*xs):
+        ins = [x if (i == mut or args[i].dtype == np.int64) else lk.ops.to_gpu(x) for i, x in enumerate(xs)]
+        return lk.ops.to_cpu(op(*ins, **kw))
+    st = G(args[mut])
+    vals = [st if i == mut else a for i, a in enumerate(args)]
+    out = lk.compile(fn, input_types=types)(*vals).numpy()
+    return out, st
+
+
+def _f32(r, *shape, scale=1.0, mean=0.0):
+    return (mean + scale * r.standard_normal(shape)).astype(np.float32)
+
+
+@pytest.mark.parametrize("rows,c,w", [(1, 5120, 5120), (7, 5120, 5120), (3, 6144, 256), (2, 1024, 256),
+                                      (33, 100, 100), (130, 5120, 5120)])
+def test_rmsnorm_q38(rows, c, w):
+    r = rng(rows + c + w)
+    x, g = h16(r, rows, c, scale=3), _f32(r, w, scale=0.5, mean=1)
+    xd = t64(x).reshape(rows, c // w, w)
+    ref = (xd / torch.sqrt((xd * xd).mean(-1, keepdim=True) + 1e-6) * t64(g)).reshape(rows, c)
+    check_f16(F.rmsnorm_q38_f16_gpu(G(x), G(g), 1e-6), ref, extra=2.0 ** -20 * np.abs(ref.numpy()), what="rmsnorm_q38")
+
+
+def _raw_blocks(r, n, k, fmt):
+    """Random GGUF rows of fmt (valid f16 scales, random quant bytes)."""
+    bs, bb = {"Q5_K": (256, 176), "Q4_K": (256, 144), "IQ4_XS": (256, 136), "IQ4_NL": (32, 18)}[fmt]
+    raw = r.integers(0, 256, size=(n, k // bs, bb), dtype=np.uint8)
+    d = (np.abs(r.standard_normal((n, k // bs))) * 1e-3 + 1e-5).astype(np.float16)
+    raw[:, :, 0:2] = d.view(np.uint8).reshape(n, k // bs, 2)
+    if fmt in ("Q5_K", "Q4_K"):
+        dmin = (np.abs(r.standard_normal((n, k // bs))) * 1e-3).astype(np.float16)
+        raw[:, :, 2:4] = dmin.view(np.uint8).reshape(n, k // bs, 2)
+    return raw.reshape(n, -1)
+
+
+@pytest.mark.parametrize("fmt", ["Q5_K", "Q4_K"])
+@pytest.mark.parametrize("n,k", [(8, 256), (5, 5120), (48, 5120), (3, 17408), (300, 512)])
+@pytest.mark.parametrize("transpose", [False, True])
+def test_dequant_q5k(fmt, n, k, transpose):
+    r = rng(n * 7 + k + len(fmt))
+    raw = _raw_blocks(r, n, k, fmt)
+    f, p = M._planar(fmt, raw)
+    assert f == "q5k"
+    ref = torch.from_numpy(gguf.dequant(fmt, raw))
+    got = F.dequant_q5k_f16_gpu(G(p["q"]), G(p["h"]), G(p["m"]), transpose=transpose)
+    # float: fma(d sc, q, -(dmin m)) (products exact in float, one fma rounding), then half
+    e = 2.0 ** -23 * (np.abs(ref.numpy()) + 1e-3)
+    check_f16(got, ref.T if transpose else ref, extra=e.T if transpose else e, what="dequant_q5k")
+
+
+@pytest.mark.parametrize("fmt", ["IQ4_XS", "IQ4_NL"])
+@pytest.mark.parametrize("n,k", [(8, 256), (5, 5120), (3, 17408), (300, 512)])
+@pytest.mark.parametrize("transpose", [False, True])
+def test_dequant_iq4(fmt, n, k, transpose):
+    r = rng(n * 5 + k + len(fmt))
+    raw = _raw_blocks(r, n, k, fmt)
+    f, p = M._planar(fmt, raw)
+    assert f == "iq4"
+    ref = gguf.dequant(fmt, raw).astype(np.float16)  # exact in float: one rounding
+    got = F.dequant_iq4_f16_gpu(G(p["q"]), G(p["s"]), transpose=transpose).numpy()
+    np.testing.assert_array_equal(got, ref.T if transpose else ref)
+
+
+def _conv_ref(x, w, hist):
+    full = np.concatenate([hist, x]).astype(np.float64)
+    t = x.shape[0]
+    s = sum(full[k:k + t] * w[:, k].astype(np.float64) for k in range(4))
+    return torch.from_numpy(s / (1 + np.exp(-s))), full[-3:]
+
+
+@pytest.mark.parametrize("t,c,pos", [(1, 10240, 5), (5, 10240, 0), (70, 10240, 0), (2, 10240, 9), (37, 96, 3),
+                                     (1, 96, 0)])
+def test_gdn_conv(t, c, pos):
+    r = rng(t * 3 + c + pos)
+    x = h16(r, t, c, scale=2)
+    w = _f32(r, c, 4, scale=0.3)
+    w[:, 0] *= 1e-6  # tiny taps (the file's are down to 5e-9)
+    st0 = h16(r, 3, c)
+    got, st = _inout(F.gdn_conv_f16_gpu, [x, w, st0, np.array([pos], np.int64)], 2)
+    hist = np.zeros((3, c), np.float16) if pos == 0 else st0
+    ref, last = _conv_ref(x, w, hist)
+    check_f16(got, ref, extra=2.0 ** -21 * (np.abs(ref.numpy()) + 1), what="gdn_conv")
+    np.testing.assert_array_equal(st.numpy(), last.astype(np.float16))
+
+
+def _rec_ref(y, b, a, ssm_a, dt, S, hk, hv):
+    """float64 recurrence (models/qwen38/reference_gguf.py's arithmetic). S [hv, 128 (k), 128 (v)]."""
+    t = y.shape[0]
+    y = y.astype(np.float64)
+    q = y[:, :hk * 128].reshape(t, hk, 128)
+    k = y[:, hk * 128:2 * hk * 128].reshape(t, hk, 128)
+    v = y[:, 2 * hk * 128:].reshape(t, hv, 128)
+    q = q / np.sqrt((q * q).sum(-1, keepdims=True) + 1e-6) / np.sqrt(128)
+    k = k / np.sqrt((k * k).sum(-1, keepdims=True) + 1e-6)
+    q, k = np.tile(q, (1, hv // hk, 1)), np.tile(k, (1, hv // hk, 1))
+    beta = 1 / (1 + np.exp(-b.astype(np.float64)))
+    decay = np.exp(np.log1p(np.exp(a.astype(np.float64) + dt)) * ssm_a)
+    o = np.empty((t, hv, 128))
+    S = S.copy()
+    for i in range(t):
+        S *= decay[i][:, None, None]
+        kv = np.einsum("hkv,hk->hv", S, k[i])
+        S += k[i][:, :, None] * ((v[i] - kv) * beta[i][:, None])[:, None, :]
+        o[i] = np.einsum("hkv,hk->hv", S, q[i])
+    return o.reshape(t, hv * 128), S
+
+
+@pytest.mark.parametrize("t,hk,hv,pos", [(1, 16, 48, 7), (37, 16, 48, 0), (70, 16, 48, 0), (3, 16, 48, 70),
+                                         (9, 2, 6, 0), (1, 1, 1, 2)])
+def test_gdn_rec(t, hk, hv, pos):
+    r = rng(t * 11 + hv + pos)
+    y = h16(r, t, (2 * hk + hv) * 128)
+    b, a = h16(r, t, hv, scale=2), h16(r, t, hv, scale=2)
+    ssm_a = -np.abs(_f32(r, hv, scale=0.1)) - 0.004
+    dt = _f32(r, hv, scale=1.0)
+    S0 = _f32(r, hv, 128, 128, scale=0.05)                         # [h, k, v]
+    st0 = np.ascontiguousarray(S0.transpose(0, 2, 1)).reshape(hv * 128, 128)  # rows (h, j): column j of S_h
+    got, st = _inout(F.gdn_rec_f16_gpu, [y, b, a, ssm_a, dt, st0, np.array([pos], np.int64)], 5, hk=hk)
+    got = got.astype(np.float64)
+    ref, S = _rec_ref(y, b, a, ssm_a.astype(np.float64), dt.astype(np.float64),
+                      np.zeros_like(S0, np.float64) if pos == 0 else S0.astype(np.float64), hk, hv)
+    # float32 sums of 128 terms per step, the state carried over T steps
+    scale = np.abs(ref).max() + 1e-3
+    assert np.abs(got - ref).max() <= 1e-5 * scale * np.sqrt(t + 1), np.abs(got - ref).max() / scale
+    s_got = st.numpy().reshape(hv, 128, 128).transpose(0, 2, 1).astype(np.float64)
+    assert np.abs(s_got - S).max() <= 1e-5 * (np.abs(S).max() + 1e-3) * np.sqrt(t + 1)
+
+
+@pytest.mark.parametrize("rows,heads", [(1, 48), (7, 48), (130, 48), (3, 1)])
+def test_gdn_gated_norm(rows, heads):
+    r = rng(rows + heads)
+    o = _f32(r, rows, heads * 128, scale=0.3)
+    z = h16(r, rows, heads * 128, scale=2)
+    w = _f32(r, 128, scale=0.3, mean=0.9)
+    od = t64(o).reshape(rows, heads, 128)
+    zd = t64(z).reshape(rows, heads, 128)
+    ref = (od / torch.sqrt((od * od).mean(-1, keepdim=True) + 1e-6) * t64(w) * zd * torch.sigmoid(zd)).reshape(rows, -1)
+    check_f16(F.gdn_gated_norm_f16_gpu(G(o), G(z), G(w), 1e-6), ref, extra=2.0 ** -19 * np.abs(ref.numpy()),
+              what="gdn_gated_norm")
+
+
+@pytest.mark.parametrize("shape", [(1, 1), (3, 6144), (130, 6144), (7, 33)])
+def test_sigmoid_mul(shape):
+    r = rng(sum(shape))
+    x, g = h16(r, *shape, scale=2), h16(r, *shape, scale=4)
+    ref = t64(x) * torch.sigmoid(t64(g))
+    check_f16(F.sigmoid_mul_f16_gpu(G(x), G(g)), ref, extra=2.0 ** -20 * np.abs(ref.numpy()), what="sigmoid_mul")

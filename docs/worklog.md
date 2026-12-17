@@ -2752,3 +2752,13 @@ Night (phone back, autonomous):
 - 19:43 Q38.1 done (plan doc: math + file formats; Q5_K / IQ4_NL / IQ4_XS decoders in models/llama3/gguf.py, bit-equal to
   gguf-py). Q38.2 done: models/qwen38/reference_gguf.py + tests/models/test_qwen38_reference.py (vs transformers
   4.5e-7; greedy "Paris" = llama.cpp master 3c7ab9a, updated + rebuilt from 1c67757). Q38.3 research notes in the plan.
+- 19:40-19:53 Q38.3 ops table + Q38.4 shapes (plan doc; bench/perfdb.py Qwen3.8-27B-UD-Q5_K_M); F32 vectors checked:
+  gains / ssm_a / conv taps not f16-exact -> kept f32. Q38.5 goldens (models/qwen38/goldens.py): first run killed at
+  19:53 (swap thrash, see diary), reference fixed (row-sliced dequant), relaunched. Q38.7 written meanwhile: basic
+  kernels + ops + tests (64 pass), models/qwen38/model.py (fold + basic graph; fold waits for the goldens: one big job).
+- 19:57 Q38.6 started: MLX converter bench/models/gguf_qwen38_to_mlx.py + models/qwen38/files.py (torch-free constants for
+  the MLX venv); todo / dashboard / plan / diary synced (user asked).
+- 20:01 results.html / e2e.html: every card full row (CSS-only 1fr grid; removed the <=8-cases 2-column rule that half-sized Gemma 4's Mac GPU card); docs/perf-dashboard.md updated. tests/models/test_qwen38.py written (Q38.8).
+- 20:06 bench/models/bench_qwen38_baselines.py written (from Gemma 4's: llama-bench on the GGUF, mlx-lm on the converted checkpoint, golden check first; GDN ArraysCache is not trimmed in decode timing). Kernel research recorded in the plan doc (Q38.9-12).
+- 20:43 Q38.5 goldens done (44 min; f16 = f64 argmax everywhere). Fold started.
+- 20:56 Q38.7 + Q38.8 done: fold 111 s; basic graph = golden (64/64 tokens, logits 1.29x torch f16); nohoist fix for per-call dequants (hoisting needed 52 GB). Tests 638 pass.

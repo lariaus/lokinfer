@@ -46,26 +46,40 @@ the recorded page and agrees.
       transformers' Qwen3.5 text model; check vs llama.cpp greedy tokens)
       Search online first: gguf-py dequant (Q5_K, Q6_K), llama.cpp convert_hf_to_gguf.py Qwen3.5 class (A_log, dt_bias,
       conv1d layout, norm offsets), fla (flash-linear-attention) chunk_gated_delta_rule reference.
-- [~] Q38.3 ops list + online research per op (Q5_K / Q6_K GEMV + GEMM, Gated DeltaNet prefill (chunked) + decode
+- [x] Q38.3 ops list + online research per op (Q5_K / Q6_K GEMV + GEMM, Gated DeltaNet prefill (chunked) + decode
       (recurrent), causal conv1d + state, gated RMSNorm, gated attention D=256 G=6, partial interleaved mRoPE, SwiGLU,
       LM head 248k)
       Search online first: llama.cpp ggml-metal gated_delta_net / ssm_conv kernels, MLX qwen3_next gated_delta kernel
       (mlx-lm), fla chunk / fused_recurrent kernels, GDN papers (Gated Delta Networks arXiv 2412.06464, DeltaNet
       chunkwise WY form arXiv 2406.06484), mul_mv_q5_K.
-- [ ] Q38.4 shapes: prefill 16 / 128 / 512 / 2048, decode C=128 / 1024 / 4096 / 16384 (refine from research)
+- [x] Q38.4 shapes: prefill 16 / 128 / 512 / 2048, decode C=128 / 1024 / 4096 / 16384 (refine from research)
       Search online first: Qwen3.5 / Qwen3-Next long-context usage, llama.cpp / MLX benchmark shapes for hybrid models.
-- [ ] Q38.5 golden data (docs/correctness-testing.md): torch greedy + float64 references at sampled prompts
+- [x] Q38.5 golden data (docs/correctness-testing.md): torch greedy + float64 references at sampled prompts
       Search online first: docs/correctness-testing.md, G4 goldens (models/gemma4/goldens.py), recurrent-state precision.
-- [ ] Q38.6 reference frameworks on the Mac: llama.cpp master (Metal), MLX (mlx-lm qwen3_5 on an exact conversion),
+      Done 20:43: 3 cases (short 23+64, medium 501+48, long 2104+24 tokens) in 44 min (torch f16 MPS streamed + float64
+      CPU); f16 tokens = f64 argmax everywhere, min top-2 gaps 0.055 / 0.038 / 0.097. ~/.cache/lokinfer/qwen38/ref/.
+- [~] Q38.6 reference frameworks on the Mac: llama.cpp master (Metal), MLX (mlx-lm qwen3_5 on an exact conversion),
       others if faster; all 8 cases on results.html
       Search online first: llama.cpp Qwen3.5 support PRs + Metal GDN perf issues, mlx-lm qwen3_5 / qwen3_next support,
       Q5_K -> MLX conversion options (affine 5-bit g32? exactness).
-- [ ] Q38.7 basic implementation + op tests (new ops: Q5_K GEMV / GEMM, GDN recurrence, conv1d state, gated norm,
+      Status 19:57: llama.cpp master updated to 3c7ab9a + rebuilt; bench/models/gguf_qwen38_to_mlx.py written + checked
+      on random blocks (Q8_0 / Q5_K / Q4_K exact up to f16 scales; Q6_K / IQ4 requantized at the same bits); runs
+      after the goldens + fold (one big job at a time). Other candidate: oMLX (tuned GDN kernels).
+      20:06: bench/models/bench_qwen38_baselines.py written (llama-bench + mlx-lm, golden-token check first).
+- [x] Q38.7 basic implementation + op tests (new ops: Q5_K GEMV / GEMM, GDN recurrence, conv1d state, gated norm,
       gated attention, mRoPE)
       Search online first: lokinfer Q4_K / Q6_K paths (bits 41 / 61 / 62), docs/correctness-testing.md.
-- [ ] Q38.8 E2E forward-pass correctness test vs the goldens (tests/models/test_qwen38.py)
+      Done 20:56: basic kernels + op tests (64 pass); fold 19 GB in 111 s; basic graph (one op per step, matrices
+      dequantized per call: the dequant ops are nohoist, hoisting them into init would need 52 GB) reproduces the
+      golden greedy tokens; 2 s / token.
+- [x] Q38.8 E2E forward-pass correctness test vs the goldens (tests/models/test_qwen38.py)
+      Search online first: docs/correctness-testing.md "Model-level 8-bit rules", tests/models/test_gemma4.py.
+      Done 20:56: tests/models/test_qwen38.py: basic short greedy 64/64 tokens = golden, logits worst 1.29x torch
+      f16's error (bound 4x); medium / long run on the opt variant (basic: short only, like Gemma 4).
 - [ ] Q38.9-10 fused kernels (fusion plan + implementation + tests)
       Search online first: llama.cpp qwen35 graph fusions, MLX fused gated delta kernel, fla fused_recurrent.
+      Research 20:05 done (plan doc "Q38.9-12 research"): references run GDN prefill sequentially; T=16 competes with
+      mv_mma kernels, T >= 128 with 64x32 mul_mm; 8 ranked design ideas.
 - [ ] Q38.11-12 first optimization (L1 vs MLX at every shape)
 - [ ] Q38.13 results.html entries + homepage shapes (L2 record vs the fastest reference)
 - [ ] Q38.14-15 beat every reference on every case (L1 then L2)

@@ -12,11 +12,11 @@ dashboard TODO. Diary: [optimization-diaries/qwen38-27b-q5km-mac-gpu.md](../opti
 | Q38.0 todo + plan | done 2026-12-17 (this doc) |
 | Q38.1 study | done 2026-12-17 19:37 (below) |
 | Q38.2 reference | done 2026-12-17 19:43 (below) |
-| Q38.3 ops + research | in progress |
-| Q38.4 shapes | |
-| Q38.5 goldens | |
-| Q38.6 baselines | |
-| Q38.7 basic kernels + op tests | |
+| Q38.3 ops + research | done 2026-12-17 19:45 (below; f32 gains, partial RoPE by permutation) |
+| Q38.4 shapes | done 19:45: prefill 16 / 128 / 512 / 2048, decode C=128 / 1024 / 4096 / 16384 (bench/perfdb.py) |
+| Q38.5 goldens | in progress (models/qwen38/goldens.py; 1st run killed 19:53: swap, fixed) |
+| Q38.6 baselines | in progress: llama.cpp 3c7ab9a built; MLX converter written (bench/models/gguf_qwen38_to_mlx.py) |
+| Q38.7 basic kernels + op tests | kernels + 64 op tests pass 19:57; model.py (fold + basic graph) written, fold pending |
 | Q38.8 E2E forward-pass test | |
 | Q38.9-10 fused kernels | |
 | Q38.11-12 first optimization (L1) | |
@@ -135,3 +135,69 @@ transformers' modules: those hardcode float32 inside the GDN (no float64 truth).
   page, M2 Max 30-core, Qwen3.5-27B 4-bit: ~89 pp / 13 tg tok/s (end to end); Qwen3.6-27B: ~90 pp / 20.8 tg.
 - Baseline candidates: llama.cpp on the file itself (exact); MLX (mlx-lm 0.32.2, qwen3_5) and oMLX on a conversion
   (no exact MLX form for IQ4 / Q5_K mins: caveat); Ollama / LM Studio wrap llama.cpp or MLX (not separate).
+
+## Q38.3: ops (2026-12-17 19:45)
+
+Per token (D = 5120). Reuse = existing lokinfer op as is; param = existing op with another parameter / layout; new.
+
+| op | shapes | lokinfer |
+|---|---|---|
+| embedding (Q4_K table 248320 x 5120) | ids [T] -> [T, 5120] | reuse: embedding_qk_opt("q4k") (planar Q4_K) |
+| RMSNorm, **f32 gain** | [T, 5120] | new variant: the gains are 1 + bf16 in f32, NOT f16-exact (4.9e-4 off); kernels take f32 g |
+| matrices, six formats | 5120 -> 10240 / 6144 / 48 / 12288 / 1024 / 17408; 6144 -> 5120; 17408 -> 5120 | Q6_K / Q4_K / Q8_0: reuse (qk / q80 families); **Q5_K, IQ4_XS, IQ4_NL: new** (dequant first, then GEMV / GEMM kernels). Lossless reductions: Q4_K -> Q5_K (high bit 0), IQ4_NL + IQ4_XS -> one IQ4 layout (nibbles + per-32 f32 scale d (ls - 32), exact) |
+| q / gate split | [T, 12288] interleaved per head | fold: q rows and gate rows as two row views (row permutation, exact on quantized rows) |
+| q_norm / k_norm per head (256, f32 gain) | [T, 24 x 256], [T, 4 x 256] | param (f32 gain) |
+| partial RoPE (dims 0..63 of each 256 head, pairs (d, d + 32)) | q, k | param: rope_tab with head_dim 256 and a 128-entry table (32 frequencies, 96 zeros = identity pairs) after a fold-time permutation of q / k head dims (orig 32..63 -> 128..159, 64..159 -> 32..127): rope_tab rotates pairs (j, j + 128); q . k and the per-head norm are invariant under the same permutation of q and k, v is untouched |
+| KV write + causal GQA attention (24 / 4 heads, 256, scale 1/16) | caches [C, 1024] | reuse: kv_write + attention_g4 (head dim <= 512, any GQA) |
+| sigmoid(gate) * attn | [T, 6144] | new elementwise (fused into attention / o GEMV later) |
+| GDN causal conv (kernel 4, state 3 rows) + SiLU | [T, 10240], weights f32 [10240, 4] (tiny taps underflow f16) | new |
+| GDN q / k L2 norm, q / sqrt(128), beta = sigmoid(b), decay = exp(softplus(a + dt) ssm_a) | | new (one op with the recurrence) |
+| GDN recurrence, state f32 [48, 128, 128] per layer | [T, 48 x 128] | new |
+| gated RMSNorm (per 128 head, f32 gain) x silu(z) | [T, 6144] | new |
+| SwiGLU | [T, 17408] | reuse silu_mul (fused later) |
+| final norm + LM head (Q6_K 248320 x 5120) | last row | reuse: lm_head_last_qk_opt("q6k") |
+
+Caller contract: `(ids i64[T], pos i64[1], kv f16[16, 2, P, 1024], conv f16[48, 3, 10240], ssm f32[48, 48, 128, 128])`
+-> last-row logits; pos = 0 starts a sequence (the GDN ops read zero history instead of the state then: chunked
+prefill and benchmark calls at position 0 need no reset).
+
+## Q38.6: baselines (in progress, 19:57)
+
+- llama.cpp master 3c7ab9a (2026-12-17), Metal, on the GGUF itself: llama-bench prefill `-p 16,128,512,2048 -n 0`,
+  decode `-p 0 -n 16 -d 128,1024,4096,16384`, flash attention on.
+- MLX (mlx 0.32.5, mlx-lm 0.32.2 qwen3_5) on `bench/models/gguf_qwen38_to_mlx.py`'s conversion, the same bits per
+  matrix: Q8_0 -> 8-bit g32 (exact), Q5_K / Q4_K -> 5 / 4-bit g32 with scale f16(d sc), bias f16(-dmin m); Q6_K (per-16
+  scales) and IQ4 (non-linear codebook) have no MLX form -> requantized at 6 / 4 bits g32. MLX packing = LSB-first
+  bitstream (checked with mx.dequantize). Value heads un-tiled to HF's grouped order (MLX's kernel: key head = j / 3).
+  Verify = the goldens' first words (values are close, not identical).
+- oMLX (tuned GDN kernels): candidate, to check after MLX.
+
+## Q38.9-12 research (2026-12-17 20:05, agent reading llama.cpp master kernels/ + MLX / mlx-lm source; design only)
+
+Sources: llama.cpp `ggml/src/ggml-metal/kernels/{mul_mv,mul_mm,mul_mv_mma,gated_delta_net,ssm}.metal`,
+`ggml-metal-{ops,common,fusion}.cpp`, PRs #20361 / #20437 / #25788; MLX `backend/metal/kernels/quantized.h` +
+`quantized.cpp`, PR ml-explore/mlx#4860 (qmv_mma) and #5040; mlx-lm `kernels/gated_delta.py`, PR #1870; oMLX
+benchmark https://omlx.ai/benchmarks/rnj92ss2.
+
+- llama.cpp Q5_K GEMV: 1 row / simdgroup, 2 simdgroups; 8 lanes per 256-block, 4 blocks in flight; 5th bit as a
+  second accumulator (sum of y where the bit is set, x16), mins via precomputed sum(y) per 8; byte loads.
+  Q6_K: 2 rows / simdgroup, 16 lanes per block, int8 rebuild. Routing: T 2-16 -> mul_mv_mma (8x8 simdgroup tiles,
+  K split over simdgroups, weights read once for all tokens; dedicated Q5_K kernel); T > 8-16 -> mul_mm 64x32, NK 32,
+  half dequant into 6 KB threadgroup memory. So our T=16 competes with mv_mma, T >= 128 with mul_mm.
+- GDN: llama.cpp and mlx-lm both run prefill as the sequential per-token recurrence (no chunked kernel).
+  llama.cpp: one simdgroup per value row, 4 f32 per lane, transposed state. mlx-lm "packed" (default Dk=128): 4 lanes
+  per value row, 8 rows per simdgroup, 32 state floats per lane, 2 shuffles per reduction.
+- MLX qmv_fast 8 rows / TG, x pre-scaled by 1/16/256 to skip shifts; qmv_mma for 3-16 rows on large shapes
+  (1.5-1.8x over qmv at 8-16 rows per #4860).
+- Published: llama.cpp 27B Q8_0 (likely M2 Ultra) pp2048 407, tg 20.4 t/s; oMLX M2 Max 38-core 27B 4-bit
+  PP 115.9, TG 20.8 (~78 % of peak bandwidth).
+
+Ranked design ideas (ours to write; nothing copied):
+1. Chunked GDN prefill (WY form, chunk 64, simdgroup-matrix) for T >= 128: neither reference has one.
+2. Fold-time lossless repack of Q5_K / Q6_K for wide (16 B) loads: nibble + high-bit planes, planar meta.
+3. Few-row MMA GEMV for T=16 (weights dequantized once, 8x8 MMA, split K).
+4. Fused input projections: GDN qkv+z+beta+alpha, attention q+gate+k+v, FFN gate+up with SwiGLU epilogue.
+5. One fused GDN decode kernel: conv + SiLU + L2 norms + g/beta + packed recurrence + gated norm.
+6. Prefill GEMM with larger tiles than 64x32 (64x64 / 128x64), double-buffered dequant.
+7. Split-K / occupancy for down-proj (K=17408) and the 1 GB Q6_K lm_head; barrier-free independent dispatches.
+8. Epilogue fusions (residual + RMSNorm), split-K flash-decode for the 16 attention layers at 4k-16k.
