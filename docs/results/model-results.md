@@ -2,7 +2,7 @@
 
 # Model results
 
-1299 measurements · last update 2026-12-17 06:56:37
+1299 measurements · last update 2026-12-17 08:34:31
 
 lokinfer #1 in **327 / 349** configurations (all models) · Mac CPU: **46 / 47** · Mac GPU: **112 / 117** · iPhone CPU: **46 / 55** · iPhone GPU: **123 / 130**
 
@@ -62,7 +62,7 @@ Llama-3.1-8B-Instruct: [Mac GPU](#c-llama-3-1-8b-instruct-mac-gpu) · **19 / 19*
 
 ### 🟢 Gemma-4-31B-it-QAT-Q4_0 — Mac GPU · last updated 2026-12-17
 
-Overall: lokinfer 45% faster than best (llama.cpp) · 1.45× · geomean of 8 cases
+Overall: lokinfer 46% faster than best (llama.cpp) · 1.46× · geomean of 8 cases
 
 LLM forward pass, Gemma 4 31B instruct (QAT), unsloth/gemma-4-31B-it-qat-GGUF gemma-4-31B-it-qat-UD-Q4_K_XL.gguf: every matrix Q4_0 (4-bit values + one f16 scale per 32-weight block = 4.5 bits / weight; the tied embedding / LM head too), norms F32; f16 activations. 60 layers (50 sliding-window: head dim 256, 16 KV heads, window 1024; 10 global: head dim 512, 4 KV heads, K = V projection), GeGLU 21504, vocab 262144, logit soft-cap 30. prefill T = a T-token prompt at position 0 in one call, last-row logits; decode C=n = one token at context n. Baselines on the same weights: llama.cpp (master) on the file, MLX (mlx-lm) on its exact affine 4-bit group-32 conversion (bench/models/gguf_q40_to_mlx.py). Mac GPU target (docs/impl-notes/gemma4-31b-port-plan.md)
 
@@ -76,7 +76,7 @@ LLM forward pass, Gemma 4 31B instruct (QAT), unsloth/gemma-4-31B-it-qat-GGUF ge
 | prefill 2048 | 19600 | 25900 | 15600 |
 | decode C=128 | 84.9 | 100 | 49.3 |
 | decode C=1024 | 86.4 | 102 | 64.2 |
-| decode C=4096 | 97.1 | 96.7 | 68.6 |
+| decode C=4096 | 97.1 | 96.7 | 66.2 |
 | decode C=16384 | 157 | 112 | 58.7 |
 
 **prefill 16** — best lokinfer (lokinfer, 127 ms) 1.27× faster than the best baseline (llama.cpp, 161 ms)
@@ -91,7 +91,7 @@ LLM forward pass, Gemma 4 31B instruct (QAT), unsloth/gemma-4-31B-it-qat-GGUF ge
 
 **decode C=1024** — best lokinfer (lokinfer, 64.2 ms) 1.35× faster than the best baseline (llama.cpp, 86.4 ms)
 
-**decode C=4096** — best lokinfer (lokinfer, 68.6 ms) 1.41× faster than the best baseline (MLX, 96.7 ms)
+**decode C=4096** — best lokinfer (lokinfer, 66.2 ms) 1.46× faster than the best baseline (MLX, 96.7 ms)
 
 **decode C=16384** — best lokinfer (lokinfer, 58.7 ms) 1.91× faster than the best baseline (MLX, 112 ms)
 

@@ -260,3 +260,21 @@ def test_attention_qkv_g4_dec(t, pos, hd, qh, kvh, has_v, window, cap, ring):
         d = np.abs(a - b)
         tol = 4 * np.spacing(np.abs(b).astype(np.float16)).astype(np.float64)
         assert (d <= tol).all() and (d > 0).mean() < 0.02, f"{what}: {np.sum(d > 0)} differ, worst {np.max(d / tol):.2f}"
+
+
+@pytest.mark.parametrize("pos,qh,kvh,splits", [
+    (127, 8, 1, "8,15,136,60"), (1023, 32, 4, "512,15,136,60"), (5000, 16, 2, "512,15,136,60"),
+    (5000, 16, 2, "8,1,100000,1"), (4095, 32, 4, "8,30,136,30"), (300, 8, 1, "8,7,8,7"), (9, 8, 1, "8,3,8,3"),
+    (16383, 8, 1, "512,15,136,60")])
+def test_attention_g4_dec_mma(monkeypatch, pos, qh, kvh, splits):
+    """g4.dec_mma: the hd 512 one-row MMA decode kernel (8 heads = 8 matrix rows), splits / tails / direct."""
+    monkeypatch.setenv("LOKINFER_G4_DEC_MMA", "1")
+    monkeypatch.setenv("LOKINFER_G4_DEC_MMA_SPLITS", splits)
+    test_attention_g4_dec(1, pos, 512, qh, kvh, 0, 0)
+
+
+@pytest.mark.parametrize("pos,qh,kvh,cap", [(127, 32, 4, 200), (1023, 32, 4, 1100), (4095, 8, 1, 4100), (16, 8, 1, 40),
+                                             (8, 8, 1, 16)])
+def test_attention_qkv_g4_dec_mma(monkeypatch, pos, qh, kvh, cap):
+    monkeypatch.setenv("LOKINFER_G4_DEC_MMA_SPLITS", "8,15,136,60")
+    test_attention_qkv_g4_dec(1, pos, 512, qh, kvh, False, 0, cap, False)

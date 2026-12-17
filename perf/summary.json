@@ -1,6 +1,6 @@
 {
  "measurements": 1299,
- "last_update": "2026-12-17T06:56:37",
+ "last_update": "2026-12-17T08:34:31",
  "total": {
   "won": 327,
   "total": 349
@@ -215,7 +215,7 @@
   "Llama-3.2-3B-Instruct-MXFP4|iPhone GPU": "2026-12-07T09:16:40",
   "Llama-3.1-8B-Instruct-8bit|Mac GPU": "2026-12-06T16:26:32",
   "Llama-3.2-1B-Instruct f16 MegaKernel|iPhone GPU": "2026-12-14T04:21:09",
-  "Gemma-4-31B-it-QAT-Q4_0|Mac GPU": "2026-12-17T06:56:37"
+  "Gemma-4-31B-it-QAT-Q4_0|Mac GPU": "2026-12-17T08:34:31"
  },
  "configs": {
   "Kokoro-82M": [
@@ -4326,11 +4326,11 @@
     "device": "Mac GPU",
     "case": "decode C=4096",
     "unit": "ms",
-    "lokinfer": 68.56,
+    "lokinfer": 66.23,
     "lokinfer_impl": "lokinfer",
     "reference": 96.6789,
     "reference_impl": "MLX",
-    "speedup_pct": 41.0,
+    "speedup_pct": 46.0,
     "status": "best"
    },
    {

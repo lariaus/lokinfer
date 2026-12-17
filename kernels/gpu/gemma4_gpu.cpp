@@ -173,6 +173,13 @@ struct G4DecState {
   // 1024 keys: 128 -> 8 splits 64.1 us, 160 60.7, 176 63.0, 208 (5 splits) 58.8, 344 59.4, 512 68.6; shorter windows
   // keep splitKeys: 208 at 256 / 384 keys +7 / +4 %)
   int64_t fullSplitKeys = 208;
+  // g4.dec_mma (default 1): hd 512 one-row decode from g4.dec_mma_splits "MIN,SLO,K,SHI" keys on lk_g4_attn_dec_mma
+  // (+ _qkv) with clamp(keys / K, SLO, SHI) splits (>= 8 keys each). L1 2026-12-17 g4agq vs the vector kernel (us):
+  // 1@1024 50.8 vs 56.5, 1@4096 123.5 (30 splits) vs 152.8, 1@16384 423 (60) vs 531-621; 1@256 36.1 vs 36.3 (tie:
+  // the vector kernel below 512 keys). Splits per context: 1024 15 best (30: 57.4), 4096 30 (15: 128.6, 60: 147.9),
+  // 16384 60 (15: 462.8, 30: 447.8).
+  MTL::ComputePipelineState* mma[2] = {};  // plain / qkv
+  int64_t mmaMinKeys = 512, mmaSplitsLo = 15, mmaSplitKeys = 136, mmaSplitsHi = 60;
 };
 Status prepareG4Dec(PrepareCtx& pc, const Op&, void** state) {
   auto* s = new G4DecState;
@@ -212,6 +219,23 @@ Status prepareG4Dec(PrepareCtx& pc, const Op&, void** state) {
   // (L1 2026-12-15 vs MLX, flash at 16 / 128 rows: bk 8 0.192 / 0.958, bk 16 0.346 / 1.071; 512+ rows: blocked path)
   s->pfBk[1] = kernelSetting(pc, "g4.pf_bk512", "8") == "16" ? 16 : 8;
   s->pf[1] = pc.gpu->pipeline(s->pfBk[1] == 8 ? "lk_g4_attn_pf_hd512_g8_bk8" : "lk_g4_attn_pf_hd512_g8_bk16");
+  if (kernelSetting(pc, "g4.dec_mma", "1") == "1") {
+    s->mma[0] = pc.gpu->pipeline("lk_g4_attn_dec_mma_hd512");
+    s->mma[1] = pc.gpu->pipeline("lk_g4_attn_dec_mma_hd512_qkv");
+    if (!s->mma[0] || !s->mma[1]) s->mma[0] = s->mma[1] = nullptr;
+    const std::string ms = kernelSetting(pc, "g4.dec_mma_splits", "512,15,136,60");
+    int64_t v[4] = {512, 15, 136, 60};
+    size_t at = 0;
+    for (int i = 0; i < 4 && at != std::string::npos; ++i) {
+      const auto c = ms.find(',', at);
+      v[i] = std::max<int64_t>(1, std::stoll(ms.substr(at, c == std::string::npos ? c : c - at)));
+      at = c == std::string::npos ? c : c + 1;
+    }
+    s->mmaMinKeys = std::max<int64_t>(8, v[0]);
+    s->mmaSplitsLo = v[1];
+    s->mmaSplitKeys = v[2];
+    s->mmaSplitsHi = std::clamp<int64_t>(v[3], v[1], kG4MaxSplits);
+  }
   s->bqMin = std::max<int64_t>(0, std::stoll(kernelSetting(pc, "g4.pf_blocked512", "512")));
   s->bqChunkB = size_t(std::max<int64_t>(1, std::stoll(kernelSetting(pc, "g4.pf_bq_chunk_mb", "64")))) << 20;
   if (s->bqMin > 0) {
@@ -377,11 +401,14 @@ static void runAttentionG4DecImpl(ExecCtx& ctx, const KernelArgs& a, const G4Dec
   // splits; 16+ keys per split below that (129 keys: 8 splits as before)
   // few rows (t > 1, hd 512): the 2026-12-15 rule (8 splits / 128-key cap; 15 splits: 4@1024 +1 %)
   const bool rows1 = t == 1 || !hi;
+  const bool mma = hi && t == 1 && st.mma[0] != nullptr && !ring && !window && pos + 1 >= st.mmaMinKeys;
   const int64_t sk0 = window && nAll >= window ? st.fullSplitKeys : rows1 ? st.splitKeys[hi] : 128;
   const int64_t sk = sk0 > 0 ? sk0 : nAll;
   const int64_t minS = std::clamp<int64_t>(nAll / 16, 1, rows1 ? std::max<int64_t>(1, st.minSplits[hi]) : 8);
   const int64_t ks = std::max<int64_t>(1, std::min<int64_t>((nAll + minS - 1) / minS, sk));
-  const uint32_t splits = u32(std::clamp<int64_t>((nAll + ks - 1) / ks, 1, kG4MaxSplits));
+  const uint32_t splits = mma ? u32(std::min<int64_t>(std::clamp<int64_t>(nAll / st.mmaSplitKeys, st.mmaSplitsLo,
+                                                                         st.mmaSplitsHi), std::max<int64_t>(1, nAll / 8)))
+                             : u32(std::clamp<int64_t>((nAll + ks - 1) / ks, 1, kG4MaxSplits));
   const int64_t blk = std::clamp<int64_t>(kG4ScratchSlots / splits, 1, kG4DecRows);
   for (int64_t r0 = 0; r0 < t; r0 += blk) {
     const uint32_t rows = u32(std::min<int64_t>(blk, t - r0));
@@ -410,7 +437,8 @@ static void runAttentionG4DecImpl(ExecCtx& ctx, const KernelArgs& a, const G4Dec
     g.bind(6, static_cast<MTL::Buffer*>(a.bufs[ix.out].mtlBuffer), a.bufs[ix.out].offset + qoff);
     if (fused)
       for (uint32_t i = 0; i < 3; ++i) bindArg(g, 7 + i, a, uint32_t(ix.qkv) + 1 + i);  // qg, kg, inv
-    g.dispatchThreadgroups(fused ? st.decQkv[hi][var] : st.dec[hi][var], u32(kvh), splits, rows, nsg * 32, 1, 1);
+    if (mma) g.dispatchThreadgroups(st.mma[fused ? 1 : 0], u32(kvh), splits, rows, u32(32 * hd / 128), 1, 1);
+    else g.dispatchThreadgroups(fused ? st.decQkv[hi][var] : st.dec[hi][var], u32(kvh), splits, rows, nsg * 32, 1, 1);
     if (p.direct) {  // one split: the decode kernel wrote the output
       if (r0 + blk < t) g.setNextBarrier(true);
       continue;

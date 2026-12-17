@@ -2733,3 +2733,6 @@ Night (phone back, autonomous):
 - 06:05-06:25 GEMV 4x8s / 2x4s round 1: -2.2 / -1.8 % at C=1024; round 2 (combined + C=128 guard) running.
 - 06:26-06:46 GEMV 4x8s plain default (C=1024 -3.6 %, C=128 tie); 2x4s removed; tests green; cool decode re-measure running.
 - 06:45-07:13 decode re-measure: C=4096 68.56 recorded; C=16384 shape guard ok (clock variance, not 4x8s).
+- 07:13-07:16 hot decode C=1024 profile: attention 4.9 ms at ~50 % of its bandwidth roofline -> next.
+- 07:16-08:36 global decode attention MMA kernel (lk_g4_attn_dec_mma, 8 heads = 8 matrix rows): L1 -10..-33 %, L2
+  C=4096 -1.3 %, C=16384 -3.8 %; recorded C=4096 66.23 ms.

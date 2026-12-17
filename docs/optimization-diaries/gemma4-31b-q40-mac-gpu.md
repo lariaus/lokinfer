@@ -855,3 +855,50 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
 - Cool re-measure with 4x8s (06:45-06:53): C=1024 64.58 (page 64.20), C=4096 68.56 (recorded; page 69.05), C=16384
   76.86 (page 58.67). C=16384 guard A B A B (4x4s / 4x8s): 78.32 / 77.28 / 79.10 -> not the shape; the 05:31 58.67 run
   had a favourable post-fill clock (C=16384 swings 58-79 ms with the clock after the 16k-token fill).
+
+## 2026-12-17 07:13-07:16 · hot decode C=1024 profile after the subnormal / 4x8s work
+- g4prof3 (mac-gpu options; 10 profiled calls after the 1024-token fill): unprofiled walls 51.9 52.0 52.3 52.7 53.2
+  53.4 54.7 57.8 68.1 102.6 ms (the clock governor drops within ~1 s of decode after the fill); last profiled call:
+  plain GEMVs 27.3 ms (180x), GeGLU 22.6 (60x), attention 4.9 (60x), post-norms 2.6 (120x), LM head 2.3.
+- Attention reads ~0.9 GB of KV per token (50 sliding layers x 1024 keys x 16 kv heads x 256 x 2 B x 2 + 10 global)
+  = ~2.4 ms at the measured DRAM peak: at ~50 % of the bandwidth roofline (4.0 ms cool) -> next target.
+
+## 2026-12-17 07:20 global decode attention: MMA kernel (8 heads = 8 matrix rows)
+
+- Why: L1 g4agq 1@4096 153 us = ~110 GB/s (30 % of the KV roofline), 1@16384 531 us vs ~181 us roofline; ~1 ms /
+  token at C=4096, ~3.5 ms at 16384 over the 10 global layers. The vector kernel (8 simdgroups = 8 heads, each
+  reloading the same K / V rows, a 32-lane simd_sum per key and head) is issue-bound, not DRAM-bound.
+- Research (07:20): llama.cpp decodes with flash_attn_ext_vec below ~20 query rows, MLX with sdpa_vector (both one
+  head per simdgroup); CUTLASS's GQA decode example swaps operands so the small group of heads is the narrow MMA
+  side; MpFA (Blackwell) packs each GQA group into the MMA M dimension. Gemma 4's global G = 8 is exactly one 8x8
+  Apple simdgroup matrix: no padding waste.
+- Built lk_g4_attn_dec_mma<512, BK> (+ _qkv): 4 simdgroups x 128 dims (Q half / O float in registers, as the flash
+  prefill kernel), per BK-key tile K -> threadgroup memory, partial S summed over the 4 slices, online softmax on the
+  matrix rows (shuffles xor 1 / 8), V tile, O += P V; key splits aligned to BK, the existing partials layout +
+  combine. Settings g4.dec_mma (8 | 16, 0 = off) and g4.dec_mma_splits "S,K". 26 new tests green
+  (tests/kernels/test_gemma4_gpu.py -k mma).
+- L1 race 1 (g4agq, us; vector kernel / staged MMA bk 8 / bk 16): 1@256 37.3 / 39.0 / 43.5, 1@1024 56.5 / 55.1 /
+  60.7, 1@4096 152.6 / 140.2 / 211.1, 1@16384 664.6 (531 recorded) / 471.4 / 698.7; 30 splits no better. Still
+  ~120 GB/s: latency-bound (35 serial steps of load -> threadgroup store -> barrier -> MMA -> barrier at 4096 keys).
+- lk_g4_attn_dec_mma2: no K / V staging (each simdgroup reads only its own 128 dims: simdgroup_load straight
+  from the cache, transposed for K^T), partial S double-buffered = one barrier per tile, tail tile backs up to je - BK.
+  Race 2: d8 38.0 / 52.8 / 138.9 / 467.7 us (vs vector 36.3 / 56.5 / 152.8 / 621.0); d16 / d32 1.7-3x slower
+  (FK 2 / 4 S + K blocks: spills). Next: the 16-MMA dependent S chain split into 2 / 4 chains, more splits.
+- Race 3: 2 / 4 independent S chains (d8c2 / d8c4) no gain (54.0 / 54.1 vs 52.8 at 1024; 140 / 145 vs 136 at
+  4096): not MMA-latency bound. Splits per context (d8): 256 -> 60 (35.5 us), 1024 -> 15 (52.8), 4096 -> 30 (128),
+  16384 -> 60 (442).
+- d8n: S^T = K Q^T from row-major K blocks (lanes load 2 contiguous halves; the transposed K^T load gathered
+  2 scattered halves), stored transposed into the partial-S buffer. Race 4: 256 36.1 (15 splits), 1024 50.8 (15),
+  4096 123.5 (30), 16384 423.1 (60) us vs d8 38.0 / 52.7 / 124.8 / 469.9 (best splits). 81 GPRs (576 threads).
+- d8nv: V blocks loaded into registers right after K (91 GPRs, same 576-thread class). Racing.
+- Race 5: d8nv (V early) ties d8n (51.0 / 124.8 / 433.8 vs 51.1 / 123.1 / 447.8 us at matching splits): dropped.
+- What is left (08:00): d8n's times fit 27 us + 23.4 ns / key (1024 -> 16384); 23.4 ns per key = 8 KB of K + V over
+  the 4 kv heads = ~350 GB/s = the DRAM roofline. The marginal cost is now at the bandwidth limit; the remaining gap
+  is the fixed ~27 us per call (norm + RoPE of 8 q heads + the new K / V row, the combine dispatch, dependent-dispatch
+  gaps).
+- Kept: lk_g4_attn_dec_mma<512> (+ _qkv) = d8n only (rejected variants removed); g4.dec_mma default 1,
+  g4.dec_mma_splits "512,15,136,60" (from 512 keys; clamp(keys / 136, 15, 60) splits). L1 g4agq confirm (vector /
+  MMA, us): 256 36.0 / 34.1 (both the vector kernel: noise), 512 40.2 / 39.0, 1024 56.6 / 50.9, 4096 152.5 / 122.4,
+  16384 623.8 / 418.3. vs MLX now 0.43 / 0.29 / 0.22 at 1024 / 4096 / 16384. Tests: 101 green. L2 A/B running.
+- L2 A B A B (08:02-08:28, B = g4.dec_mma 0): C=4096 B 68.00 / 67.89, A 66.23 / 67.83 ms (-1.3 %); C=16384 B 76.41 /
+  77.42, A 74.07 / 73.89 (-3.8 %). Recorded decode C=4096 66.23 (was 68.56). Model opt tests 5/5.

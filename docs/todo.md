@@ -303,7 +303,22 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
         simdgroup, 2 simdgroups). Plain 4x8s: L2 C=1024 -3.6 %, C=128 tie -> default; 2x4s rejected. (06:46)
       - [x] 06:46 cool decode re-measure (C=1024 / 4096 / 16384) for records. C=4096 68.56 recorded; C=16384 swings 58-79 ms with the
         post-fill clock (4x8s guard ok). (07:13)
-      - [~] 07:13 next: research the post-prefill clock drop itself (energy per decode token, GPU power states).
+      - [x] 07:13 next: research the post-prefill clock drop itself (energy per decode token, GPU power states). Profiled instead: walls 52 -> 103 ms
+        within 10 calls (governor, not controllable); attention 4.9 ms = ~50 % of its KV bandwidth roofline. (07:16)
+      - [ ] 07:16 decode attention at C=1024 (sliding hd 256, 16 kv heads, G 2): bandwidth efficiency (L1 g4asq 1:1024). Queued after the global item.
+      - [x] 07:20 global decode attention (hd 512, G 8; ~1 ms / token at C=4096, ~3.5 ms at 16384, 30 % of bandwidth):
+        lk_g4_attn_dec_mma = the 8 heads as the 8 rows of a simdgroup matrix, S^T = K Q^T from cache-direct row-major
+        K blocks, double-buffered partial S, key splits clamp(keys / 136, 15, 60) from 512 keys. L1 g4agq vs the
+        vector kernel: 1024 -10 %, 4096 -20 %, 16384 -33 % (marginal cost now ~350 GB/s = DRAM roofline). L2 A B A B:
+        C=4096 -1.3 %, C=16384 -3.8 %; recorded C=4096 66.23. Tests 101 + model opt 5/5. (08:35)
+        Search online first: CUTLASS GQA decode (operand swap), MpFA (GQA group in MMA M), FlashInfer decode, llama.cpp
+        flash_attn_ext_vec, MLX sdpa_vector (07:20 search: no head-folded MMA decode on Apple GPUs found).
+      - [~] 08:35 decode attention fixed cost (~27 us per global call at L1: norm + RoPE, combine dispatch): fold the
+        combine into the last split's threadgroup (atomic counter, device-scope fence) for the sliding and global
+        decode kernels (60 fewer dependent dispatches per token).
+        Search online first: Apple forums 771118 / 756663 (atomic_thread_fence across threadgroups, coherent(device),
+        Metal 3.2), CUTLASS stream-K fixup, FlashDecoding combine, llama.cpp flash_attn_ext_vec_reduce.
+        Search online first: llama.cpp flash_attn_ext_vec (nwg, K/V half4 loads), MLX sdpa_vector 2-pass, FlashDecoding++.
         Search online first: llama.cpp ggml-metal.metal mul_mv N_DST / N_SIMDGROUP (06:0x search).
         Search online first: llama.cpp mul_mv N_DST / N_SIMDGROUP per GPU (ggml-metal.metal), MLX qmv rows per simdgroup.
         Search online first: same sources (MSL denormals, scratch M2 test); llama.cpp dequantize_q4_0 (mul_mm loader).
