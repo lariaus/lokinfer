@@ -2707,3 +2707,5 @@ Night (phone back, autonomous):
 - 00:19-00:29 (10 min) sliding decode attention split-size races; 208 keys/split at full window (-8 % L1), kept.
 - 00:30-00:48 global decode attention 15 splits (L1 -17..-23 % from 512 keys up), kept; L2 decode C=16384 A/B next.
 - 00:49-01:11 L2 decode C=16384 A B B A new vs old attention: -0.9 % (clock-limited after the 16k prefill); profile.
+- 01:12-01:30 prefill 2048 profile, sliding flash analysis + research (agent), dequant GEMM at 2048 rows L1 ~tie; L2 A B A B running.
+- 01:31-01:51 dequant + f16 GEMM at 2048 rows L2 x3 pairs: noise, rejected; 01:52 128x64 tile L2 prefill 2048 running.

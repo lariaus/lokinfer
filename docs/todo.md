@@ -260,6 +260,10 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
         (g4.dec_min_splits 1,15, g4.dec_split_keys 128,0 = no cap): L1 g4agq 1@512 / 1024 / 4096 / 16384 -17 / -23 /
         -22 / -9..-21 %, 128 / 256 tie; few rows keep the old rule. L2 decode C=16384 A/B next.
         Search online first: MLX sdpa_vector_2pass block counts (issue #3302), llama.cpp flash_attn_ext_vec nwg.
+      - [x] (closed 01:51, rejected) prefill 2048: dequant + f16 GEMM above 1024 rows (f16.q8_direct_max_rows 1024):
+        L1 within ~1 %, L2 3 pairs -2.0 / -0.1 / +0.4 % (noise).
+      - [~] 01:52 prefill 2048: 128x64 Q4_0 tile (f16.q8_tile_big) under the power limit, L2 A B A B running. Parked: 64-key D 256 flash prefill (MFA-style O in threadgroup memory; <= ~1.5 % at 2048).
+        Search online first (01:15): MLX issue #3251, llama.cpp flash_attn_ext D 256, MFA D 256 blocking, MLX PR 3842.
       - [x] (closed 23:44) L1 LOSER g4ag 1@128 (global decode attention, 128 keys): 1.012 vs MLX (ours 60.9 us, hot
         machine). Re-measured 0.83-0.96 over 5 recordings (ours 33-36 us); var1 / split changes rejected. L1 72 / 72.
         Search online first (23:36): MLX sdpa_vector / 2-pass decode (issue #3302: 2-pass for qL <= 8), mlx-native

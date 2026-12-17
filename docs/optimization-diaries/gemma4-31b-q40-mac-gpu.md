@@ -655,3 +655,25 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
   58.3 -> 86.2 ms call by call, GEMVs 63.6 ms in the last call vs 45 ms at full clock -> the post-prefill clock drop
   (diary 12-15 06:42), not code. Attention 14.9 ms in that call (sliding 50 x ~60 us + global 10 x ~650 us at full
   clock ~ 9.5 ms).
+
+## 2026-12-17 01:12-01:30 · prefill 2048 profile; sliding flash prefill analysis + research; dequant GEMM at 2048 rows
+- Prefill 2048 profile (hot, 10 calls): GEMMs 16.3 s of 17.7 s kernel sum (92 %), attention 1.04 s (6 %), norms
+  0.12 s. Profiled span 20 s vs 15.7 s unprofiled: the profile's gaps are not usable here.
+- Sliding flash prefill (lk_g4_attn_pf_hd256_g2_bk16): 104 GPRs (512 threads / core class, 2 threadgroups of 256),
+  L1 now: 512@0 0.98 ms, 1024@0 3.61, 1024@1024 7.05, 2048@0 10.40 ms = 4.4-4.95 TF/s (MLX 0.58-0.85x ours).
+  Prefill 2048: 50 x 10.4 ms = 0.52 s (3.3 %).
+- Research agent (llama.cpp flash_attn_ext D 256: 8 rows / 64 keys / 4 simdgroups, Q and O in threadgroup memory,
+  K / V straight from device; MLX steel attn D 256: 32 x 16 keys, D split + score exchange (= ours); MLX PR 3842 (M5:
+  D split 1.94x); MFA: 128-key blocks, D chunks of 32 with O spilled to threadgroup memory; llama.cpp PR 16372 mask
+  block skipping; MLX PRs 3552 / 4734 window block limits (already in ours)). Ranked: 64-128-key blocks (MFA-style O in
+  threadgroup memory), else the blocked two-pass path for D 256. Own estimate: the blocked path's f32 scores at D 256
+  (32 MB per kv head chunk at 2048 rows, written + read) cost about what the GEMM rate gains -> not pursued; a new
+  64-key flash kernel = up to ~0.2 s at prefill 2048 (~1.5 %): parked behind cheaper levers.
+- Dequant + f16 GEMM at 2048 rows (f16.q8_direct_max_rows 1024; rejected at 1024 rows on 12-15): L1 A B A B q 0.873
+  / 0.857, 0.828 / 0.821; gateup 0.801 / 0.801, 0.803 / 0.794; mlp 0.816 / 0.811, 0.804 / 0.804 (direct / dequant,
+  heat drift across arms) -> within ~1 %; L2 prefill 2048 A B A B running.
+- L2 prefill 2048 (mac_wait_cool each; dequant + f16 GEMM / direct): 15847.8 / 16172.4, 16070.4 / 16084.2, then
+  reversed 16049.6 (direct) / 16119.8 (dequant) ms: pairs -2.0 / -0.1 / +0.4 % -> noise, rejected again (01:51).
+- g4ag 2048@0 18.47 ms vs MLX 19.16 (0.964; 137.5 GF = 7.45 TF/s, the blocked path); g4ag 512@0 1.48 ms (0.708).
+- 01:52: L2 prefill 2048 A B A B with the 128x64 Q4_0 tile (f16.q8_tile_big; rejected at L1 <= 1024 rows at full clock
+  on 12-15, never tried under the 2048-row power limit: half the weight-tile re-reads / dequants per FLOP).
