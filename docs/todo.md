@@ -299,6 +299,12 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
         C=16384 58.67 (was 67.21), prefill 2048 15629.46 recorded; 512 / C=1024 within 0.2 % of the page. (05:39)
       - [x] 05:39 LM head with the two-chain decode: L2 -0.7..-2.8 %, kept; recorded C=1024 64.20, C=4096 69.05 ms. (05:56)
       - [x] 05:56 decode GEMV shapes with the new decode (4x2s / 8x1s, fewer GPRs now) at L2 C=1024. Rejected: 65.60 / 70.16 / 83.67 ms. (06:06)
+      - [x] 06:10 more rows per threadgroup: plain GEMV 4x8s (70 GPRs), 2x4s plain + GeGLU (llama.cpp mul_mv: 4 rows per
+        simdgroup, 2 simdgroups). Plain 4x8s: L2 C=1024 -3.6 %, C=128 tie -> default; 2x4s rejected. (06:46)
+      - [x] 06:46 cool decode re-measure (C=1024 / 4096 / 16384) for records. C=4096 68.56 recorded; C=16384 swings 58-79 ms with the
+        post-fill clock (4x8s guard ok). (07:13)
+      - [~] 07:13 next: research the post-prefill clock drop itself (energy per decode token, GPU power states).
+        Search online first: llama.cpp ggml-metal.metal mul_mv N_DST / N_SIMDGROUP (06:0x search).
         Search online first: llama.cpp mul_mv N_DST / N_SIMDGROUP per GPU (ggml-metal.metal), MLX qmv rows per simdgroup.
         Search online first: same sources (MSL denormals, scratch M2 test); llama.cpp dequantize_q4_0 (mul_mm loader).
         Search online first: MSL spec 8.1 / 8.5 denormal flushing, Apple forum 844598, scratch subnormal test on M2.

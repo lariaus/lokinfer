@@ -397,7 +397,7 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.q80_gemv_nax_vl", "LOKINFER_F16_Q80_GEMV_NAX_VL", "model",
        "int8 per lane and step of lk_f16t_gemv_q80_nax: 16 (default, K % 64) or 32 (_v32, K % 128)"},
       {"f16.q40_gemv", "LOKINFER_F16_Q40_GEMV", "model",
-       "Q4_0 (Gemma 4 port) decode GEMV shape <SG>x<R>[v32|s] (as f16.q4_gemv; s = the subnormal nibble decode; default 4x4s, 4x4 = the mask + convert decode)"},
+       "Q4_0 (Gemma 4 port) decode GEMV shape <SG>x<R>[v32|s] (as f16.q4_gemv; s = the subnormal nibble decode; default 4x8s, 4x4 = the mask + convert decode)"},
       {"f16.q40_gemv_geglu", "LOKINFER_F16_Q40_GEMV_GEGLU", "model",
        "Q4_0 GeGLU decode GEMV shape <SG>x<R>[v32|s] (default 4x4s)"},
       {"f16.q40_half_dequant", "LOKINFER_F16_Q40_HALF_DEQUANT", "model",

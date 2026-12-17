@@ -2460,6 +2460,9 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
   // 4-bit: its own GEMV shape (f16.q4_gemv, default 4x4: 8 B per lane per row, so rows keep the bytes in flight;
   // 2026-11-18 C11, 8B decode C=1024 profile: 4x4 286-297 GB/s vs 8x1 161-171, 4x2 187-205, 2x4 252-270)
   if (bits == 4 || q40) s->sg = 4, s->r = 4;
+  // Q4_0 plain decode GEMV: 8 rows per threadgroup (2026-12-17, two-chain decode: L2 decode C=1024 -3.6 %, C=128 tie;
+  // the GeGLU GEMV keeps 4x4: its 4x8 twin needs 111 GPRs, 2x4 cost C=128 +0.5 %)
+  if (q40) s->r = 8;
   const char* gemvKey = bits == 4 ? "f16.q4_gemv" : q40 ? "f16.q40_gemv" : q80 ? "f16.q80_gemv" : bits == 41 ? "f16.q4k_gemv" : bits == 61 ? "f16.q6k_gemv"
                         : bits == 88 ? "f16.mx8_gemv" : bits == 84 ? "f16.mx4_gemv" : "f16.q8_gemv";
   if (qk || mx) s->sg = 4, s->r = 4;  // 8 bytes of nibbles per lane per row (the 4-bit port's C11 rule)

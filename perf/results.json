@@ -23692,14 +23692,14 @@
    "device": "Mac GPU",
    "case": "decode C=4096",
    "impl": "lokinfer",
-   "value": 69.05,
+   "value": 68.56,
    "unit": "ms",
-   "measured_at": "2026-12-17T05:53:00",
+   "measured_at": "2026-12-17T06:56:37",
    "state": {
     "low_power_mode": false,
     "power": "AC",
     "thermal": "nominal",
-    "load1": 2.41
+    "load1": 1.46
    },
    "notes": "bench/models/bench_gemma4.py"
   }

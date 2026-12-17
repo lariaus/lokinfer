@@ -2729,3 +2729,7 @@ Night (phone back, autonomous):
 - 05:23-05:39 cool re-records: C=16384 58.67 ms and prefill 2048 15629.46 ms recorded (page 1.44x).
 - 05:38-05:56 LM head two-chain decode kept (L2 -0.7..-2.8 %); recorded C=1024 64.20, C=4096 69.05 ms.
 - 05:55-06:06 GEMV shapes 4x2s / 8x1s at L2: +7 / +27 %, rejected.
+- 06:10 GEMV 4x8s / 2x4s shapes added (tests pass), L2 race running.
+- 06:05-06:25 GEMV 4x8s / 2x4s round 1: -2.2 / -1.8 % at C=1024; round 2 (combined + C=128 guard) running.
+- 06:26-06:46 GEMV 4x8s plain default (C=1024 -3.6 %, C=128 tie); 2x4s removed; tests green; cool decode re-measure running.
+- 06:45-07:13 decode re-measure: C=4096 68.56 recorded; C=16384 shape guard ok (clock variance, not 4x8s).

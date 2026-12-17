@@ -842,3 +842,16 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
 ## 2026-12-17 05:55-06:06 · decode GEMV shapes with the two-chain decode · rejected
 - bench_gemma4 decode C=1024 (runtime opts, mac_wait_cool): 4x4s 65.60, 4x2s (plain + GeGLU) 70.16, 8x1s 83.67 ms
   -> the default 4x4s stays; run stopped after one round (clear losers). The 4x2s / 8x1s instantiations stay: options.
+
+## 2026-12-17 06:05-06:25 · decode GEMV: more rows per threadgroup (4x8s, 2x4s) · round 1
+- New instantiations: lk_q40_gemv_ks_4x8s (70 GPRs; its GeGLU twin 111 GPRs, not used), 2x4s (41 / GeGLU 70) + the
+  4x8 base for the rms-folded variant. llama.cpp's mul_mv q4_0: 4 rows per simdgroup, 2 simdgroups. Tests pass.
+- L2 decode C=1024 (A B C A B C, mac_wait_cool): default 66.14 / 65.80, plain 4x8s 64.24 / 64.77 (-2.2 %), 2x4s plain +
+  GeGLU 65.22 / 64.34 (-1.8 %). Round 2: 4x8s plain + 2x4s GeGLU, with C=128 as the guard.
+- Round 2 (06:26-06:42, A default / B 4x8s plain / C 4x8s plain + 2x4s GeGLU): C=128 49.67 / 49.76 / 50.27, 49.95 /
+  49.91 / 50.02; C=1024 66.23 / 64.79 / 65.18, 67.47 / 64.14 / 63.74. -> plain 4x8s = -3.6 % at C=1024, C=128 tie: new
+  default (f16_gpu.cpp: Q4_0 r = 8; GeGLU stays 4x4s). 2x4s GeGLU: no extra gain, C=128 +0.5 %: instantiation removed.
+  Tests 1886 + model opt 5 / 5 (06:46).
+- Cool re-measure with 4x8s (06:45-06:53): C=1024 64.58 (page 64.20), C=4096 68.56 (recorded; page 69.05), C=16384
+  76.86 (page 58.67). C=16384 guard A B A B (4x4s / 4x8s): 78.32 / 77.28 / 79.10 -> not the shape; the 05:31 58.67 run
+  had a favourable post-fill clock (C=16384 swings 58-79 ms with the clock after the 16k-token fill).
