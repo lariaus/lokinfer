@@ -38,15 +38,15 @@ the recorded page and agrees.
 
 - [x] Q38.0 todo list + dashboard (this section, perf/todo.json; G4 archived to todo-archive.md /
       perf/todo-gemma4-archive.json); GGUF download running
-- [ ] Q38.1 study the model (config, transformers modeling_qwen3_5 / qwen3_next, llama.cpp qwen35 graph, GGUF tensor
-      list + quant mix of UD-Q5_K_M)
+- [x] Q38.1 study the model (config, transformers modeling_qwen3_5 / qwen3_next, llama.cpp qwen35 graph, GGUF tensor
+      list + quant mix of UD-Q5_K_M) -- done 19:37: plan doc "Q38.1" (6 weight formats, exact math, GGUF V-head tiling)
       Search online first: HF Qwen3.8 / Qwen3.5 model cards + blog, transformers models/qwen3_5 (Gated DeltaNet, gated
       attention), llama.cpp src/models qwen3next / qwen35 + ggml ssm ops (GATED_DELTA_NET, ssm_conv), unsloth UD docs.
-- [ ] Q38.2 PyTorch reference of the exact GGUF model (dequantized Q5_K / Q6_K / Q8_0 / F32 weights, per-layer upcast,
+- [x] Q38.2 PyTorch reference of the exact GGUF model (dequantized Q5_K / Q6_K / Q8_0 / F32 weights, per-layer upcast,
       transformers' Qwen3.5 text model; check vs llama.cpp greedy tokens)
       Search online first: gguf-py dequant (Q5_K, Q6_K), llama.cpp convert_hf_to_gguf.py Qwen3.5 class (A_log, dt_bias,
       conv1d layout, norm offsets), fla (flash-linear-attention) chunk_gated_delta_rule reference.
-- [ ] Q38.3 ops list + online research per op (Q5_K / Q6_K GEMV + GEMM, Gated DeltaNet prefill (chunked) + decode
+- [~] Q38.3 ops list + online research per op (Q5_K / Q6_K GEMV + GEMM, Gated DeltaNet prefill (chunked) + decode
       (recurrent), causal conv1d + state, gated RMSNorm, gated attention D=256 G=6, partial interleaved mRoPE, SwiGLU,
       LM head 248k)
       Search online first: llama.cpp ggml-metal gated_delta_net / ssm_conv kernels, MLX qwen3_next gated_delta kernel

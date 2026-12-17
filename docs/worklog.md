@@ -2744,3 +2744,11 @@ Night (phone back, autonomous):
 - 09:29 todo cleanup (user: remove them): 23 stale open items deleted from docs/todo.md (Llama 3 L8.12-L8.24 leftovers of
   the phase accepted + archived 2026-12-07, the optional later passes, the parked Qwen phase 3 / w12 / iPhone latency
   items, the parked Gemma 4 lossy levers -- still documented in docs/models/gemma4.md). No open items remain.
+- 19:25-19:35 Q38 (Qwen3.8 27B UD-Q5_K_M, Mac GPU, user 19:25): Q38.0 todo + dashboard (G4 archived), commit 6726a45;
+  GGUF downloaded (19.87 GB); Q38.1 study started: tensor list read (6 weight formats, see
+  docs/impl-notes/qwen38-27b-port-plan.md), two research agents (exact qwen3_5 math; GDN kernels + reference engines);
+  <baselines>/.venv-mlx rebuilt (its Homebrew Python 3.13 was gone): mlx 0.32.5, mlx-lm 0.32.2 (has qwen3_5), mlx-audio
+  0.6.4, mlx-qwen3-asr 0.4.4.
+- 19:43 Q38.1 done (plan doc: math + file formats; Q5_K / IQ4_NL / IQ4_XS decoders in models/llama3/gguf.py, bit-equal to
+  gguf-py). Q38.2 done: models/qwen38/reference_gguf.py + tests/models/test_qwen38_reference.py (vs transformers
+  4.5e-7; greedy "Paris" = llama.cpp master 3c7ab9a, updated + rebuilt from 1c67757). Q38.3 research notes in the plan.

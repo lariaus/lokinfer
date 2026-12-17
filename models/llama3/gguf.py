@@ -18,7 +18,8 @@ from dataclasses import dataclass
 import numpy as np
 
 # ggml_type -> (name, values per block, bytes per block) for the types these ports read
-TYPES = {0: ("F32", 1, 4), 1: ("F16", 1, 2), 2: ("Q4_0", 32, 18), 8: ("Q8_0", 32, 34), 12: ("Q4_K", 256, 144), 14: ("Q6_K", 256, 210)}
+TYPES = {0: ("F32", 1, 4), 1: ("F16", 1, 2), 2: ("Q4_0", 32, 18), 8: ("Q8_0", 32, 34), 12: ("Q4_K", 256, 144),
+         13: ("Q5_K", 256, 176), 14: ("Q6_K", 256, 210), 20: ("IQ4_NL", 32, 18), 23: ("IQ4_XS", 256, 136)}
 _SCALAR = {0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i", 6: "<f", 7: "<?", 10: "<Q", 11: "<q", 12: "<d"}
 
 
@@ -207,8 +208,78 @@ def dequant_q6_k(raw: np.ndarray) -> np.ndarray:
     return ((q.astype(np.float64) - 32).reshape(n, k // 16, 16) * s).reshape(n, k)
 
 
+# --- Q5_K: super-blocks of 256 (176 bytes): f16 d, f16 dmin, 12 bytes of 6-bit scales / mins (as Q4_K), qh[32] (bit
+# s of qh[l] = the 5th bit of value l of sub-block s), qs[128] low nibbles (as Q4_K); w = d sc q - dmin m, q 0..31 ----
+
+def q5_k_parts(raw: np.ndarray):
+    """Q5_K rows uint8 [N, K / 256 * 176] -> (q uint8 [N, K] values 0..31 in natural order, d, dmin f16 [N, K / 256],
+    sc, m uint8 [N, K / 32]) (ggml-quants.c dequantize_row_q5_K)."""
+    n = raw.shape[0]
+    b = np.asarray(raw).reshape(n, -1, 176)
+    nb = b.shape[1]
+    q4 = np.concatenate([b[:, :, :16], b[:, :, 48:]], axis=2).reshape(n, -1)  # the Q4_K layout minus qh
+    lo, d, dmin, sc, m = q4_k_parts(q4)
+    qh = b[:, :, 16:48]                                                       # [n, nb, 32]
+    hi = np.stack([(qh >> s) & 1 for s in range(8)], axis=2)                  # [n, nb, sub-block, 32]
+    q = lo + (hi.reshape(n, nb * 256) << 4)
+    return q.astype(np.uint8), d, dmin, sc, m
+
+
+def dequant_q5_k(raw: np.ndarray) -> np.ndarray:
+    """Exact float64 weights [N, K] (w = d sc q - dmin m)."""
+    q, d, dmin, sc, m = q5_k_parts(raw)
+    n, k = q.shape
+    s = (np.repeat(d.astype(np.float64), 8, axis=1) * sc)[:, :, None]
+    o = (np.repeat(dmin.astype(np.float64), 8, axis=1) * m)[:, :, None]
+    return (q.astype(np.float64).reshape(n, k // 32, 32) * s - o).reshape(n, k)
+
+
+# --- IQ4_NL / IQ4_XS: 4-bit indices into a fixed non-linear codebook (ggml-common.h kvalues_iq4nl). IQ4_NL: blocks of
+# 32 (18 bytes: f16 d, 16 bytes of nibbles in the Q4_0 order), w = d kv[q]. IQ4_XS: super-blocks of 256 (136 bytes:
+# f16 d, u16 scales_h, u8 scales_l[4], 128 bytes of nibbles in the Q4_0 order per 32), w = d (ls - 32) kv[q] with the
+# 6-bit ls = 4 low bits from scales_l + 2 high bits from scales_h --------------------------------------------------------
+
+KVALUES_IQ4NL = np.array([-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113], np.int8)
+
+
+def iq4_nl_parts(raw: np.ndarray):
+    """IQ4_NL rows -> (q uint8 [N, K] indices 0..15 natural order, d f16 [N, K / 32])."""
+    return split_q4_0(raw)
+
+
+def dequant_iq4_nl(raw: np.ndarray) -> np.ndarray:
+    q, d = iq4_nl_parts(raw)
+    w = KVALUES_IQ4NL[q].astype(np.float64).reshape(q.shape[0], -1, 32) * d.astype(np.float64)[:, :, None]
+    return w.reshape(q.shape)
+
+
+def iq4_xs_parts(raw: np.ndarray):
+    """IQ4_XS rows -> (q uint8 [N, K] indices natural order, d f16 [N, K / 256], ls uint8 [N, K / 32] in 0..63)."""
+    n = raw.shape[0]
+    b = np.asarray(raw).reshape(n, -1, 136)
+    nb = b.shape[1]
+    d = np.ascontiguousarray(b[:, :, 0:2]).view(np.float16).reshape(n, nb)
+    sh = np.ascontiguousarray(b[:, :, 2:4]).view(np.uint16).reshape(n, nb, 1)
+    sl = b[:, :, 4:8]
+    ib = np.arange(8)
+    lo = (sl[:, :, ib // 2] >> (4 * (ib % 2))) & 0xF
+    hi = (sh >> (2 * ib)) & 3
+    ls = (lo | (hi << 4)).astype(np.uint8).reshape(n, nb * 8)
+    qs = b[:, :, 8:].reshape(n, nb * 8, 16)
+    q = np.concatenate([qs & 0xF, qs >> 4], axis=2).reshape(n, nb * 256)
+    return q, d, ls
+
+
+def dequant_iq4_xs(raw: np.ndarray) -> np.ndarray:
+    q, d, ls = iq4_xs_parts(raw)
+    n, k = q.shape
+    s = (np.repeat(d.astype(np.float64), 8, axis=1) * (ls.astype(np.float64) - 32))[:, :, None]
+    return (KVALUES_IQ4NL[q].astype(np.float64).reshape(n, k // 32, 32) * s).reshape(n, k)
+
+
 def dequant(t: str, raw: np.ndarray) -> np.ndarray:
-    return {"Q4_0": dequant_q4_0, "Q8_0": dequant_q8_0, "Q4_K": dequant_q4_k, "Q6_K": dequant_q6_k}[t](raw)
+    return {"Q4_0": dequant_q4_0, "Q8_0": dequant_q8_0, "Q4_K": dequant_q4_k, "Q5_K": dequant_q5_k, "Q6_K": dequant_q6_k,
+            "IQ4_NL": dequant_iq4_nl, "IQ4_XS": dequant_iq4_xs}[t](raw)
 
 
 # --- planar repacks for lokinfer's kernels (lossless, the same bytes; docs/impl-notes/llama3-gguf-port-plan.md F) ------
