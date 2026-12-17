@@ -1446,6 +1446,16 @@ prefill `ab_gpu_time.py attn T:POS`; own variants `bench/kernels/ab_attention_in
     is a long software routine on Apple GPUs, and a `ring ? a % cap : a` select evaluated it on linear caches too.
     Compute the window start's slot once per thread and add the key index with one conditional subtract:
     sliding decode 50 -> 32 us at 1024 keys.
+  - **Split count = full waves, per head count** (Gemma 4, 2026-12-17): with few KV heads the split count sets the
+    whole grid. Global layers (4 KV heads, 8-simdgroup threadgroups): 15 splits = 60 threadgroups = 2 per core on the
+    30-core M2 Max beat 128-key splits by 17-23 % from 512 keys up (16384 keys: 129 splits -> 15); 13 splits 60.0 us,
+    15 56.6, 17 76.6 at 1024 keys (one more wave). Sliding (16 KV heads, 4-simdgroup groups): 5 splits at the full
+    1024-key window (-8 %), but 128-key splits below it (208 there was +4-7 %). Sweep keys-per-split on the real
+    context set; keep the multi-row rule separate.
+  - **Fold the q / k norm + RoPE + cache write into the decode attention kernel** (Gemma 4, 2026-12-17): each
+    simdgroup normalizes and ropes its own q heads from the raw qkv row (lanes hold contiguous dims, so the rotate-half
+    partner is lane ^ 16, one `simd_shuffle_xor`); the threadgroup whose split holds the new key writes that K / V row
+    before its key loop (device threadgroup barrier). One dependent launch less per layer: decode -0.5 %.
   - **Race attention on cold caches.** A single K / V copy of a decode race (sliding 1024 keys x 16 heads x 256 =
     16.8 MB) stays in the M2 Max's 48 MB SLC across a dependent chain and runs above DRAM bandwidth; rotate over
     >= 128 MB of distinct caches (each layer has its own in the model), on both engines.

@@ -57,8 +57,13 @@ Per layer, decode (7 dispatches on sliding layers; llama.cpp runs ~22):
 
 1. `gemm_q40_opt` on `[q ; k ; v]` (global: `[q ; k]`), input = the RMSNorm row written by the previous kernel.
 2. `qkv_norm_rope_kv_g4`: q / k RMSNorm + RoPE (full or proportional table) + v norm (k_eq_v on global layers) + the
-   KV write (sliding layers: a 2048-row ring = window 1024 + one 1024-row prefill chunk), one launch.
-3. `attention_g4_dec`: decode = key-split kernel with GQA sharing; prefill = flash kernels (head dim 256: BK 16;
+   KV write (sliding layers: a 2048-row ring = window 1024 + one 1024-row prefill chunk), one launch. Decode (T = 1,
+   `model.fuse_qkv 1`, 2026-12-17): `skip_t1`, nothing dispatched; `attention_qkv_g4_dec` does this work in the
+   attention kernel (each simdgroup norms + ropes its own q heads, RoPE partner = lane ^ 16; the threadgroup whose
+   split holds the new key writes the K / V row first): 6 dispatches per sliding layer.
+3. `attention_g4_dec` / `attention_qkv_g4_dec`: decode = key-split kernel with GQA sharing (splits: global layers 15 =
+   60 threadgroups = 2 per core at every context >= 240 keys; sliding layers 128 keys per split, 208 once the
+   1024-key window is full); prefill = flash kernels (head dim 256: BK 16;
    head dim 512: BK 8 below 512 rows) or, for head dim 512 from 512 rows, the blocked path (score GEMM per query head
    on the `lkm::Gemm` 64x64x32 core storing float exp(S - tile max) + tile stats, then P V with 64x64 or 64x128 tiles).
 4. `gemm_q40_opt` (o) -> `postnorm_add_rms_g4`: post-attention norm + residual, and the pre-FFN RMSNorm of the result.
@@ -140,3 +145,11 @@ Level 1 (kernels vs MLX by GPU time, every E2E shape): 72 / 72 cells win (diary 
   at ~43 W during prefill 2048; 653-883 MHz in decode after a 1024-token prefill; back-to-back prefill 128 calls
   drift 924 -> ~1250 ms). Energy per token sets sustained speed.
 - Idea not tried: global layers store only V (k_eq_v: K = rope(V * k_norm gain)), halving long-context KV reads.
+- Decode C=128 (2026-12-17, 49.6 ms): GEMVs 45.3 ms (DRAM peak), LM head 2.0, post-norms 1.65 (120 one-threadgroup
+  launches), attention + q / k / v prologue 1.7, gaps ~2-3 ms. Rejected: post-norm loads hoisted before the first
+  reduction (the compiler already overlaps them), the last-arriving-threadgroup post-norm (fence + atomic cost what the
+  launch saves, Qwen I3.7). Decode at C >= 1024 runs at the post-prefill limited clock (C=16384: kernel sum 58 -> 86
+  ms over 10 calls), so attention gains there show at L1 more than at L2.
+- Prefill attention: sliding flash (head dim 256, 104 GPRs, BK 16) 4.4-4.95 TF/s = 0.52 s of prefill 2048; global
+  blocked path 7.45 TF/s at 2048 rows. Not done: a 64-128-key D 256 flash kernel (MFA-style O in threadgroup memory,
+  llama.cpp-style K / V from device): <= ~1.5 % of prefill 2048. Rejected at 2048 rows: dequant + f16 GEMM (L2 noise).
