@@ -827,3 +827,8 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
   69.98 / 66.88 / 69.45 (-3.7 %), C=4096 72.99 / 75.87 / 71.34 / 73.55 (-3.5 %). Kept as the only "s" GEMV path (the
   pre-scaled version removed). Recorded decode C=128 49.28 (page 49.59), C=4096 71.34 (page 73.89); C=1024 66.88 vs
   page 66.59: not recorded. Tests 1886 + model opt 5 / 5 passed.
+
+## 2026-12-17 05:23-05:39 · cool re-records after the subnormal decode work
+- bench_gemma4, one process per case, mac_wait_cool first: prefill 512 3756.43 (page 3747.88, not recorded), decode
+  C=1024 66.61 (page 66.59, not recorded), decode C=16384 58.67 (page 67.21: recorded, -12.7 %), prefill 2048 15629.46
+  (page 15664.4: recorded). Page geomean vs the best baseline 1.39x -> 1.44x.

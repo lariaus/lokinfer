@@ -23571,23 +23571,6 @@
    "section": "models",
    "model": "Gemma-4-31B-it-QAT-Q4_0",
    "device": "Mac GPU",
-   "case": "decode C=16384",
-   "impl": "lokinfer",
-   "value": 67.213,
-   "unit": "ms",
-   "measured_at": "2026-12-15T04:30:30",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 2.85
-   },
-   "notes": "bench/models/bench_gemma4.py"
-  },
-  {
-   "section": "models",
-   "model": "Gemma-4-31B-it-QAT-Q4_0",
-   "device": "Mac GPU",
    "case": "prefill 512",
    "impl": "lokinfer",
    "value": 3747.8779,
@@ -23598,23 +23581,6 @@
     "power": "AC",
     "thermal": "nominal",
     "load1": 5.54
-   },
-   "notes": "bench/models/bench_gemma4.py"
-  },
-  {
-   "section": "models",
-   "model": "Gemma-4-31B-it-QAT-Q4_0",
-   "device": "Mac GPU",
-   "case": "prefill 2048",
-   "impl": "lokinfer",
-   "value": 15664.4444,
-   "unit": "ms",
-   "measured_at": "2026-12-15T06:32:16",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 2.4
    },
    "notes": "bench/models/bench_gemma4.py"
   },
@@ -23700,6 +23666,40 @@
     "power": "AC",
     "thermal": "nominal",
     "load1": 1.2
+   },
+   "notes": "bench/models/bench_gemma4.py"
+  },
+  {
+   "section": "models",
+   "model": "Gemma-4-31B-it-QAT-Q4_0",
+   "device": "Mac GPU",
+   "case": "decode C=16384",
+   "impl": "lokinfer",
+   "value": 58.67,
+   "unit": "ms",
+   "measured_at": "2026-12-17T05:39:07",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.86
+   },
+   "notes": "bench/models/bench_gemma4.py"
+  },
+  {
+   "section": "models",
+   "model": "Gemma-4-31B-it-QAT-Q4_0",
+   "device": "Mac GPU",
+   "case": "prefill 2048",
+   "impl": "lokinfer",
+   "value": 15629.46,
+   "unit": "ms",
+   "measured_at": "2026-12-17T05:39:07",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.86
    },
    "notes": "bench/models/bench_gemma4.py"
   }

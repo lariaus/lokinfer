@@ -2726,3 +2726,4 @@ Night (phone back, autonomous):
 - 04:20-04:46 few-row subnormal decode: L1 -3.7..-5 %, L2 prefill 16 -4.3 %, recorded 126.73 ms; LM head race running.
 - 04:44-05:04 LM head subnormal decode: tie, reverted; GEMV two-chain variant 't' (fewer instrs/regs) L2 A/B running.
 - 05:00-05:24 GEMV two-chain subnormal decode: L2 C=1024/4096 -3.7/-3.5 %, kept; recorded C=128 49.28, C=4096 71.34; tests 1886 + model 5/5.
+- 05:23-05:39 cool re-records: C=16384 58.67 ms and prefill 2048 15629.46 ms recorded (page 1.44x).

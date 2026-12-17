@@ -295,7 +295,9 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
       - [x] 04:46 the tied LM head GEMV (lk_q40_gemv_ks_4x4_f32, mask decode) -> subnormal decode: L1 + L2 tie, reverted. (05:04)
       - [x] 05:04 decode GEMV "t": two fma chains on unscaled x (the compiler rematerialized x * 2^24 per row: fmul + fma
         per weight). L2 C=1024 / 4096 -3.7 / -3.5 %, C=128 -0.8 %; kept; recorded C=128 49.28, C=4096 71.34 ms. (05:24)
-      - [~] 05:24 re-record cool L2 cases that may now beat the page (prefill 512 / 2048, decode C=1024 / 16384).
+      - [x] 05:24 re-record cool L2 cases that may now beat the page (prefill 512 / 2048, decode C=1024 / 16384).
+        C=16384 58.67 (was 67.21), prefill 2048 15629.46 recorded; 512 / C=1024 within 0.2 % of the page. (05:39)
+      - [~] 05:39 LM head with the two-chain decode (the tie was the rematerializing version); then GEMV shapes 4x2s / 8x1s at L2.
         Search online first: same sources (MSL denormals, scratch M2 test); llama.cpp dequantize_q4_0 (mul_mm loader).
         Search online first: MSL spec 8.1 / 8.5 denormal flushing, Apple forum 844598, scratch subnormal test on M2.
         Search online first: CUTLASS stream-K, MLX qmm / steel small-M heuristics, llama.cpp mul_mm, MTLDispatchTypeConcurrent.
