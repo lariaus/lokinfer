@@ -2716,3 +2716,5 @@ Night (phone back, autonomous):
 - 02:19-02:27 blocked hd 256 sliding prefill attention (window mask + band skipping): L1 1024@1024 / 2048@0 -15 %, kept for
   pos + T > window; tests 88; model tests + L2 prefill 2048 A B A B running.
 - 02:27-02:50 blocked hd 256 prefill attention: model tests 5/5, L2 prefill 2048 -0.8 % (2 clean pairs), g4ag guard ok; kept.
+- 02:51-02:55 prefill 512 profile (GEMMs 97.5 %); BK 64 Q4_0 GEMM at 512 / 2048 rows rejected.
+- 02:55-03:05 decode SLC weight prefetch op (model.dec_prefetch): no gain at 4-8 MB, +4.9 ms at 32 MB; rejected, removed.

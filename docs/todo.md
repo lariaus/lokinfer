@@ -274,6 +274,10 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
       - [x] (closed 02:50, kept) sliding prefill attention on the blocked score + P V path (g4.pf_blocked256 1024 rows,
         pos + T > window): L1 g4as 1024@1024 0.77 -> 0.62, 2048@0 0.56 -> 0.48 (512@0 / 1024@0 keep flash); L2
         prefill 2048 -0.8 % in 2 clean pairs (one reversed); tests 88 + model 5 / 5.
+      - [x] (closed 02:52, rejected) Q4_0 GEMM K step 64 at 512 / 2048 rows: qkv 512 0.795 -> 0.912, 2048 tie.
+      - [x] (closed 03:05, rejected) decode weight prefetch into the SLC during attention / post-norms (prefetch_g4_gpu):
+        L2 decode C=128 no effect at 4-8 MB, +4.9 ms at 32 MB. Code removed.
+        Search online first (02:56): PRESERVE arXiv 2501.08192, arXiv 2504.06319, M2 Max SLC size / bandwidth.
         Search online first (02:20 agent): MLX sdpa fallback rules (D 256 unfused on M1-M4), MLX PR 4734, llama.cpp
         PR 16372 FA block marking, metal-flash-attention D 256.
         Search online first (01:15): MLX issue #3251, llama.cpp flash_attn_ext D 256, MFA D 256 blocking, MLX PR 3842.

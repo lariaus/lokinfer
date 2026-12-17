@@ -728,3 +728,23 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
   (the first run after the model tests), 15745.2 / 15875.2, reversed 16065.6 (old) / 15943.4 (new) -> -0.8 % in both
   clean pairs (L1 predicted ~0.07 s). Guard g4ag (the hd 512 kernels gained the window branch): 512@0 0.708,
   1024@1024 0.976, 2048@0 0.953 (0.908..0.984) = the earlier values within noise. Kept.
+
+## 2026-12-17 02:52-02:55 · prefill 512 profile; Q4_0 GEMM K step 64 at 512 / 2048 rows · rejected
+- g4prof2.py prefill 512 (10 profiled calls, 484 kernels): Q4_0 GEMMs 1987 ms (180x) + GeGLU GEMMs 1718 ms (60x) =
+  97.5 % of the 3.80 s kernel sum; attention 71 ms, norms 24 ms, LM head 2 ms. ~8.3 TF/s: the GEMM is everything.
+- f16.q8_bk 64 (only raced at 128 rows before), ARMS default / bk 64 vs MLX: qkv 512 0.795 / 0.912, 2048 0.624 /
+  0.619; mlp 512 0.908 / 0.939, 2048 0.802 / 0.808 -> worse at 512, tie at 2048. Rejected (the setting stays: other
+  models).
+
+## 2026-12-17 02:55-03:05 · decode weight prefetch into the system cache (prefetch_g4_gpu) · rejected
+- Idea: decode C=128 streams at 93-96 % of the measured DRAM peak (prof-lokinfer peaks 364-375 GB/s); the rest is
+  the short dependent kernels (attention, post-norms) during which DRAM idles. Research: PRESERVE (arXiv 2501.08192,
+  weights prefetched into L2 during collectives), arXiv 2504.06319 (KV staged in L2 during compute); the M2 Max SLC
+  is ~48 MB (no published GPU-side SLC bandwidth).
+- Change: a side-effect-only op (inout sink, no shared buffers -> the hazard tracker puts no barrier) touching one
+  word per 128-byte line of the first KB of the NEXT GEMV's weights, dispatched right after the attention / each
+  post-norm (model.dec_prefetch "O,GU,QKV" KB).
+- L2 decode C=128 (bench_gemma4.py, back to back): off 49.54 / 50.27, 4-2-2 MB 49.88 / 50.21, 8-4-4 MB 49.73 / 50.18 ms
+  -> no effect; 32-32-32 MB 54.68 vs off 49.74 (+4.9 ms: the op runs, the extra DRAM reads are not paid back by
+  faster GEMV reads). On this chip a GEMV's weight stream does not get faster from SLC-resident lines at these
+  sizes. Code removed.
