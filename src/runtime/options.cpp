@@ -416,6 +416,8 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "Gemma 4 decode attention variants \"V256,V512\" (kG4DecVar in gemma4_gpu.cpp; default 1,0)"},
       {"g4.pf_min_rows", "LOKINFER_G4_PF_MIN_ROWS", "model",
        "Gemma 4 attention: chunks of at least this many rows use the flash prefill kernel (default 8)"},
+      {"g4.pf_blocked256", "LOKINFER_G4_PF_BLOCKED256", "model",
+       "Gemma 4 hd 256 sliding prefill attention: chunks of at least this many rows whose keys outrun the window (pos + T > window) and whose ring rows do not wrap run the blocked score + P V path (default 1024, 0 = off)"},
       {"g4.pf_bk256", "LOKINFER_G4_PF_BK256", "model",
        "Gemma 4 flash prefill attention, head dim 256: keys per block, 16 (default) or 32"},
       {"g4.pf_bk512", "LOKINFER_G4_PF_BK512", "model",

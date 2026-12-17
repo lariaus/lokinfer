@@ -192,7 +192,9 @@ def test_postnorm_add_rms_g4(rows, c, s):
     # >= 8 rows: the flash prefill kernel (ring caps a multiple of its key block)
     (100, 0, 256, 32, 16, 1024, 0), (200, 1900, 256, 4, 2, 1024, 0), (300, 0, 512, 32, 4, 0, 0),
     (33, 1500, 512, 16, 2, 0, 0), (8, 7, 512, 8, 1, 0, 0), (64, 3000, 256, 4, 2, 1024, 2048),
-    (1024, 1500, 256, 4, 2, 1024, 2048), (1025, 0, 256, 4, 2, 1024, 2048), (30, 2000, 256, 4, 2, 1024, 1056)])
+    (1024, 1500, 256, 4, 2, 1024, 2048), (1025, 0, 256, 4, 2, 1024, 2048), (30, 2000, 256, 4, 2, 1024, 1056),
+    # g4.pf_blocked256 (LOKINFER_G4_PF_BLOCKED256 = 64 in the env): window edges inside tiles, ring rows not wrapping
+    (1024, 1024, 256, 4, 2, 1024, 2048), (512, 700, 256, 4, 2, 1024, 0), (2048, 0, 256, 4, 2, 1024, 2048)])
 def test_attention_g4_dec(t, pos, hd, qh, kvh, window, ring_cap):
     """vs the float64 reference (linear caches); ring: the same sequence rows stored at row j % cap."""
     r = rng(t + pos + hd + ring_cap)

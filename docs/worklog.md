@@ -2715,3 +2715,4 @@ Night (phone back, autonomous):
 - 02:18-02:23 decode C=1024 / 4096 re-measured: 66.59 / 73.89 ms (-3.9 / -0.5 %), recorded.
 - 02:19-02:27 blocked hd 256 sliding prefill attention (window mask + band skipping): L1 1024@1024 / 2048@0 -15 %, kept for
   pos + T > window; tests 88; model tests + L2 prefill 2048 A B A B running.
+- 02:27-02:50 blocked hd 256 prefill attention: model tests 5/5, L2 prefill 2048 -0.8 % (2 clean pairs), g4ag guard ok; kept.

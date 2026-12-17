@@ -712,7 +712,7 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
 - bench_gemma4.py, mac_wait_cool before each: decode C=1024 66.59 ms (recorded 12-15: 69.27, -3.9 %), C=4096
   73.89 ms (74.26, -0.5 %) -> both recorded (02:23). The gain shrinks with context: the post-prefill clock drop.
 
-## 2026-12-17 02:19-02:27 · sliding (hd 256) prefill attention on the blocked score + P V path · L1 win, L2 running
+## 2026-12-17 02:19-02:50 · sliding (hd 256) prefill attention on the blocked score + P V path · kept (g4.pf_blocked256)
 - Research agent 02:20 (MLX scaled_dot_product_attention.cpp: on M1-M4 D 256 with > 8 query rows runs UNFUSED
   except causal qL >= 2048 == kL; mlx-lm gemma passes an array mask once N > window -> unfused over all T x T;
   MLX PR 4734 window tile limits in the fused kernel; llama.cpp PR 16372 FA block marking, Gemma 3 pp 1.12x at 2048;
@@ -724,3 +724,7 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
 - L1 g4as vs MLX (two orders, flash / blocked): 512@0 0.848 / 1.436, 1024@0 0.79-0.81 / 0.84-0.85, 1024@1024
   0.75-0.77 / 0.62, 2048@0 0.56 / 0.48. Specialized: g4.pf_blocked256 = 1024 rows AND pos + T > window (only the
   chunks whose keys outrun the window). Tests: test_gemma4_gpu.py 88 passed (default, forced 64 rows, off).
+- Model opt tests 5 / 5. L2 prefill 2048 (mac_wait_cool each; new / old = g4.pf_blocked256 0): 17122.6 / 16000.7
+  (the first run after the model tests), 15745.2 / 15875.2, reversed 16065.6 (old) / 15943.4 (new) -> -0.8 % in both
+  clean pairs (L1 predicted ~0.07 s). Guard g4ag (the hd 512 kernels gained the window branch): 512@0 0.708,
+  1024@1024 0.976, 2048@0 0.953 (0.908..0.984) = the earlier values within noise. Kept.

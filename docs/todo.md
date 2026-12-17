@@ -271,9 +271,9 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
         GEMMKernelDescriptor, metal-benchmarks, Turner no-threadgroup-memory GEMM gist.
       - [x] (closed 02:23, recorded) decode C=1024 / 4096 re-measured with the fused decode attention + split
         rules: 66.59 / 73.89 ms (was 69.27 / 74.26).
-      - [~] 02:27 sliding prefill attention on the blocked score + P V path (g4.pf_blocked256 1024 rows, pos + T >
-        window): L1 g4as 1024@1024 0.77 -> 0.62, 2048@0 0.56 -> 0.48 (512@0 / 1024@0 lose: flash kept there);
-        tests 88 pass; model tests + L2 prefill 2048 A B A B running.
+      - [x] (closed 02:50, kept) sliding prefill attention on the blocked score + P V path (g4.pf_blocked256 1024 rows,
+        pos + T > window): L1 g4as 1024@1024 0.77 -> 0.62, 2048@0 0.56 -> 0.48 (512@0 / 1024@0 keep flash); L2
+        prefill 2048 -0.8 % in 2 clean pairs (one reversed); tests 88 + model 5 / 5.
         Search online first (02:20 agent): MLX sdpa fallback rules (D 256 unfused on M1-M4), MLX PR 4734, llama.cpp
         PR 16372 FA block marking, metal-flash-attention D 256.
         Search online first (01:15): MLX issue #3251, llama.cpp flash_attn_ext D 256, MFA D 256 blocking, MLX PR 3842.
