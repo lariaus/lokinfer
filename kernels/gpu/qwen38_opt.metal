@@ -89,3 +89,96 @@ LK_IQ4_GEMV(8, 2)
 LK_IQ4_GEMV(8, 1)
 LK_IQ4_GEMV(2, 4)
 LK_IQ4_GEMV(4, 8)
+
+// ---- Gated DeltaNet recurrence, opt (2026-12-17). Tried first and deleted (diary 23:30-23:51): a threadgroup-staged
+// kernel (C tokens of q / k / v / gates in threadgroup memory, 4 lanes per row): 1.7-2.3x MLX, ALU-bound (87 %) at
+// 17 % F32 use; register pacing (simdgroup_barrier), half staging and tree sums each made it slower.
+struct LkQ38RecOptParams {
+  uint t, hk, hv, fresh;  // fresh: pos == 0 (read on the host)
+};
+
+// ---- Gated DeltaNet recurrence v3 (2026-12-17, after the staged kernel measured ALU-bound at 17 % F32 use with
+// threadgroup loads at 7.7 %: no staging, no barriers). Two kernels:
+//  lk_q38_gdn_prep: per token the q / k L2-norm scales (sc f32[T, 2 HK]: q heads (x 1 / sqrt(DK)) then k heads) and the
+//    gates (g f32[T, 2 HV]: beta then decay), once per (token, head). Grid (T, 2 HK + 1) simdgroups: unit < 2 HK = one
+//    head's sum of squares (4 values per lane), unit 2 HK = the HV gates (lanes over heads).
+//  lk_q38_gdn_rec_v3: 4 lanes per state row, 8 rows per simdgroup, each lane 32 contiguous state floats; per token it
+//    reads its 32 raw half q / k values from y (the conv output: the basic kernel's float(q) exactly), v, the scales and
+//    gates; (decay s) . (ks k) = decay ks (s . k), s = decay s + k (ks delta), o = qs (s . q). Grid (DV / (8 NSG), HV).
+struct LkQ38PrepParams {
+  uint t, hk, hv;
+};
+[[kernel]] void lk_q38_gdn_prep(const device half* y [[buffer(0)]], const device half* b [[buffer(1)]],
+                                const device half* a [[buffer(2)]], const device float* ssm_a [[buffer(3)]],
+                                const device float* dt [[buffer(4)]], device float* sc [[buffer(5)]],
+                                device float* g [[buffer(6)]], constant LkQ38PrepParams& p [[buffer(7)]],
+                                uint2 tg [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]]) {
+  constexpr uint DK = 128, DV = 128;
+  const uint t = tg.x, u = tg.y, width = 2 * p.hk * DK + p.hv * DV;
+  if (u < 2 * p.hk) {
+    const float4 v = float4(*reinterpret_cast<const device half4*>(y + size_t(t) * width + u * DK + 4 * lane));
+    const float r = rsqrt(simd_sum(dot(v, v)) + 1e-6f);
+    if (lane == 0) sc[size_t(t) * 2 * p.hk + u] = u < p.hk ? r * rsqrt(float(DK)) : r;
+    return;
+  }
+  for (uint h = lane; h < p.hv; h += 32) {
+    const float bt = float(b[size_t(t) * p.hv + h]), at = float(a[size_t(t) * p.hv + h]) + dt[h];
+    g[size_t(t) * 2 * p.hv + h] = 1.0f / (1.0f + precise::exp(-bt));
+    const float sp = at > 20.0f ? at : precise::log(1.0f + precise::exp(at));  // torch softplus (threshold 20)
+    g[size_t(t) * 2 * p.hv + p.hv + h] = precise::exp(sp * ssm_a[h]);
+  }
+}
+template <uint NSG>
+[[kernel]] void lk_q38_gdn_rec_v3(const device half* y [[buffer(0)]], const device float* sc [[buffer(1)]],
+                                  const device float* g [[buffer(2)]], device float* st [[buffer(3)]],
+                                  device float* out [[buffer(4)]], constant LkQ38RecOptParams& p [[buffer(5)]],
+                                  uint2 tg [[threadgroup_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]],
+                                  uint lane [[thread_index_in_simdgroup]]) {
+  constexpr uint DK = 128, DV = 128;
+  const uint h = tg.y, kh = h % p.hk, row = (tg.x * NSG + sg) * 8 + lane / 4, l4 = lane % 4;
+  const uint width = 2 * p.hk * DK + p.hv * DV;
+  device float4* srow = reinterpret_cast<device float4*>(st + (size_t(h) * DV + row) * DK) + 8 * l4;
+  float4 s[8];
+  _Pragma("clang loop unroll(full)")
+  for (uint i = 0; i < 8; ++i) s[i] = p.fresh != 0 ? float4(0.0f) : srow[i];
+  const device half4* qp = reinterpret_cast<const device half4*>(y + kh * DK) + 8 * l4;
+  const device half4* kp = reinterpret_cast<const device half4*>(y + (p.hk + kh) * DK) + 8 * l4;
+  const device half* vp = y + 2 * p.hk * DK + h * DV + row;
+  const device float* scq = sc + kh;
+  const device float* gb = g + h;
+  device float* op = out + h * DV + row;
+  for (uint t = 0; t < p.t; ++t) {
+    const float qs = scq[0], ks = scq[p.hk], beta = gb[0], dec = gb[p.hv], v = float(vp[0]);
+    float4 k[8];
+    float pp[8];
+    _Pragma("clang loop unroll(full)")
+    for (uint i = 0; i < 8; ++i) {
+      k[i] = float4(kp[i]);
+      pp[i] = dot(s[i], k[i]);
+    }
+    float kvm = (((pp[0] + pp[1]) + (pp[2] + pp[3])) + ((pp[4] + pp[5]) + (pp[6] + pp[7]))) * (dec * ks);
+    kvm += simd_shuffle_xor(kvm, 1);
+    kvm += simd_shuffle_xor(kvm, 2);
+    const float kd = ks * (beta * (v - kvm));
+    _Pragma("clang loop unroll(full)")
+    for (uint i = 0; i < 8; ++i) {
+      s[i] = fma(s[i], float4(dec), k[i] * kd);
+      pp[i] = dot(s[i], float4(qp[i]));
+    }
+    float o = (((pp[0] + pp[1]) + (pp[2] + pp[3])) + ((pp[4] + pp[5]) + (pp[6] + pp[7]))) * qs;
+    o += simd_shuffle_xor(o, 1);
+    o += simd_shuffle_xor(o, 2);
+    if (l4 == 0) op[0] = o;
+    qp += width / 4;
+    kp += width / 4;
+    vp += width;
+    scq += 2 * p.hk;
+    gb += 2 * p.hv;
+    op += p.hv * DV;
+  }
+  _Pragma("clang loop unroll(full)")
+  for (uint i = 0; i < 8; ++i) srow[i] = s[i];
+}
+template [[host_name("lk_q38_gdn_rec_v3_1")]] [[kernel]] decltype(lk_q38_gdn_rec_v3<1>) lk_q38_gdn_rec_v3<1>;
+template [[host_name("lk_q38_gdn_rec_v3_2")]] [[kernel]] decltype(lk_q38_gdn_rec_v3<2>) lk_q38_gdn_rec_v3<2>;
+template [[host_name("lk_q38_gdn_rec_v3_4")]] [[kernel]] decltype(lk_q38_gdn_rec_v3<4>) lk_q38_gdn_rec_v3<4>;

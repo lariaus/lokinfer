@@ -13,7 +13,7 @@ from models.qwen38 import model as M
 from test_f16_basic_gpu import G, check_f16, h16, rng, t64
 
 
-def _inout(op, args, mut, **kw):
+def _inout(op, args, mut, options=None, **kw):
     """op(*args, **kw) through a compiled graph: args[mut] is a mutable GPU input (written in place), the others CPU
     inputs moved to the GPU (pos stays on the CPU). Returns (output numpy, the mutable tensor)."""
     import lokinfer as lk
@@ -25,7 +25,7 @@ def _inout(op, args, mut, **kw):
         return lk.ops.to_cpu(op(*ins, **kw))
     st = G(args[mut])
     vals = [st if i == mut else a for i, a in enumerate(args)]
-    out = lk.compile(fn, input_types=types)(*vals).numpy()
+    out = lk.compile(fn, input_types=types, options=options or {})(*vals).numpy()
     return out, st
 
 
@@ -178,8 +178,10 @@ def _rec_ref(y, b, a, ssm_a, dt, S, hk, hv):
 
 
 @pytest.mark.parametrize("t,hk,hv,pos", [(1, 16, 48, 7), (37, 16, 48, 0), (70, 16, 48, 0), (3, 16, 48, 70),
-                                         (9, 2, 6, 0), (1, 1, 1, 2)])
-def test_gdn_rec(t, hk, hv, pos):
+                                         (9, 2, 6, 0), (1, 1, 1, 2), (8, 16, 48, 3), (16, 2, 6, 0), (17, 2, 6, 5),
+                                         (200, 1, 3, 0)])
+@pytest.mark.parametrize("kern", ["basic", "v3_1", "v3_2", "v3_4"])
+def test_gdn_rec(t, hk, hv, pos, kern):
     r = rng(t * 11 + hv + pos)
     y = h16(r, t, (2 * hk + hv) * 128)
     b, a = h16(r, t, hv, scale=2), h16(r, t, hv, scale=2)
@@ -187,7 +189,9 @@ def test_gdn_rec(t, hk, hv, pos):
     dt = _f32(r, hv, scale=1.0)
     S0 = _f32(r, hv, 128, 128, scale=0.05)                         # [h, k, v]
     st0 = np.ascontiguousarray(S0.transpose(0, 2, 1)).reshape(hv * 128, 128)  # rows (h, j): column j of S_h
-    got, st = _inout(F.gdn_rec_f16_gpu, [y, b, a, ssm_a, dt, st0, np.array([pos], np.int64)], 5, hk=hk)
+    op = F.gdn_rec_f16_gpu if kern == "basic" else F.gdn_rec_opt_f16_gpu
+    got, st = _inout(op, [y, b, a, ssm_a, dt, st0, np.array([pos], np.int64)], 5,
+                     options=None if kern == "basic" else {"q38.gdn_rec": kern}, hk=hk)
     got = got.astype(np.float64)
     ref, S = _rec_ref(y, b, a, ssm_a.astype(np.float64), dt.astype(np.float64),
                       np.zeros_like(S0, np.float64) if pos == 0 else S0.astype(np.float64), hk, hv)

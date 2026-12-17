@@ -86,6 +86,73 @@ void runGdnConv(ExecCtx& ctx, const KernelArgs& a) {
   g.dispatch(psoOf(a), uint64_t(c), 1, 1, 256, 1, 1);
 }
 
+// gdn_rec_opt: q38.gdn_rec "v3_NSG" (default v3_4: lk_q38_gdn_prep + lk_q38_gdn_rec_v3_NSG) or "basic"; gdn_rec = the
+// basic kernel
+struct GdnRecState {
+  MTL::ComputePipelineState* pso = nullptr;
+  MTL::ComputePipelineState* prep = nullptr;  // null: the basic kernel
+  uint32_t nsg = 0;
+};
+Status prepareGdnRecImpl(PrepareCtx& pc, void** state, bool opt) {
+  auto* s = new GdnRecState;
+  const std::string var = opt ? kernelSetting(pc, "q38.gdn_rec", "v3_4") : "basic";
+  std::string name = "lk_q38_gdn_rec";
+  if (var != "basic") {
+    if (var.rfind("v3_", 0) != 0) {
+      delete s;
+      return Status::error("q38.gdn_rec: v3_1 | v3_2 | v3_4 | basic, got " + var);
+    }
+    s->nsg = uint32_t(std::stoul(var.substr(3)));
+    name = "lk_q38_gdn_rec_" + var;
+    s->prep = pc.gpu->pipeline("lk_q38_gdn_prep");
+  }
+  if (!(s->pso = pc.gpu->pipeline(name)) || (var != "basic" && !s->prep)) {
+    delete s;
+    return Status::error("missing " + name + " / lk_q38_gdn_prep");
+  }
+  *state = s;
+  return Status::ok();
+}
+Status prepareGdnRec(PrepareCtx& pc, const Op&, void** state) { return prepareGdnRecImpl(pc, state, true); }
+Status prepareGdnRecBasic(PrepareCtx& pc, const Op&, void** state) { return prepareGdnRecImpl(pc, state, false); }
+void destroyGdnRec(void* s) { delete static_cast<GdnRecState*>(s); }
+
+// gdn_rec_opt: ptrs y, b, a, ssm_a, dt, st, pos, out, scratch. ints y(T, W) 0-1, b 2-3, a 4-5, ssm_a 6, dt 7, st 8-9,
+// pos 10, out 11-12, scratch(T, 2 HK + 2 HV) 13-14, hk 15.
+void runGdnRecOpt(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0], hv = a.ints[3], hk = a.ints[15];
+  if (t == 0) return;
+  GpuContext& g = *ctx.gpu;
+  const auto* st = static_cast<const GdnRecState*>(a.state);
+  const uint32_t p[4] = {u32(t), u32(hk), u32(hv), readI64(a, 6) == 0 ? 1u : 0u};
+  if (!st->prep) {  // q38.gdn_rec basic
+    g.beginDispatch();
+    for (uint32_t i = 0; i < 6; ++i) bindArg(g, i, a, i);
+    bindArg(g, 6, a, 7);
+    g.bindParams(7, p, sizeof p);
+    g.dispatchThreadgroups(st->pso, 128 / 4, u32(hv), 1, 128, 1, 1);
+  } else {
+    const uint64_t scB = uint64_t(t) * uint64_t(2 * hk) * 4;  // scratch: sc f32[T, 2 HK] then g f32[T, 2 HV]
+    const BufRef& sb = a.bufs[8];
+    g.beginDispatch();
+    for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
+    g.bind(5, static_cast<MTL::Buffer*>(sb.mtlBuffer), sb.offset);
+    g.bind(6, static_cast<MTL::Buffer*>(sb.mtlBuffer), sb.offset + scB);
+    g.bindParams(7, p, 3 * sizeof(uint32_t));
+    g.dispatchThreadgroups(st->prep, u32(t), u32(2 * hk + 1), 1, 32, 1, 1);
+    g.setNextBarrier(true);
+    g.beginDispatch();
+    bindArg(g, 0, a, 0);
+    g.bind(1, static_cast<MTL::Buffer*>(sb.mtlBuffer), sb.offset);
+    g.bind(2, static_cast<MTL::Buffer*>(sb.mtlBuffer), sb.offset + scB);
+    bindArg(g, 3, a, 5);
+    bindArg(g, 4, a, 7);
+    g.bindParams(5, p, sizeof p);
+    g.dispatchThreadgroups(st->pso, 128 / (8 * st->nsg), u32(hv), 1, st->nsg * 32, 1, 1);
+  }
+  g.addWork(8.0 * 128 * 128 * double(hv) * double(t));
+}
+
 // gdn_rec: ptrs y, b, a, ssm_a, dt, st, pos, out. ints y(T, W) 0-1, b(T, HV) 2-3, a 4-5, ssm_a 6, dt 7, st 8-9, pos 10,
 // out 11-12, hk 13.
 void runGdnRec(ExecCtx& ctx, const KernelArgs& a) {
@@ -97,7 +164,7 @@ void runGdnRec(ExecCtx& ctx, const KernelArgs& a) {
   for (uint32_t i = 0; i < 6; ++i) bindArg(g, i, a, i);
   bindArg(g, 6, a, 7);
   g.bindParams(7, p, sizeof p);
-  g.dispatchThreadgroups(psoOf(a), 128 / 4, u32(hv), 1, 128, 1, 1);
+  g.dispatchThreadgroups(static_cast<const GdnRecState*>(a.state)->pso, 128 / 4, u32(hv), 1, 128, 1, 1);
   g.addWork(8.0 * 128 * 128 * double(hv) * double(t));
 }
 
@@ -131,7 +198,6 @@ constexpr char kRmsNormQ38[] = "lk_q38_rmsnorm";
 constexpr char kDequantQ5k[] = "lk_q38_dequant_q5k";
 constexpr char kDequantIq4[] = "lk_q38_dequant_iq4";
 constexpr char kGdnConv[] = "lk_q38_gdn_conv";
-constexpr char kGdnRec[] = "lk_q38_gdn_rec";
 constexpr char kGdnGatedNorm[] = "lk_q38_gated_norm";
 constexpr char kSigmoidMul[] = "lk_q38_sigmoid_mul";
 
@@ -142,7 +208,8 @@ void registerGpuQwen38Kernels() {
   registerKernel({"dequant_q5k_f16_gpu", Device::Gpu, preparePso<kDequantQ5k>, runDequantQ5k, destroyPso});
   registerKernel({"dequant_iq4_f16_gpu", Device::Gpu, preparePso<kDequantIq4>, runDequantIq4, destroyPso});
   registerKernel({"gdn_conv_f16_gpu", Device::Gpu, preparePso<kGdnConv>, runGdnConv, destroyPso});
-  registerKernel({"gdn_rec_f16_gpu", Device::Gpu, preparePso<kGdnRec>, runGdnRec, destroyPso});
+  registerKernel({"gdn_rec_f16_gpu", Device::Gpu, prepareGdnRecBasic, runGdnRec, destroyGdnRec});
+  registerKernel({"gdn_rec_opt_f16_gpu", Device::Gpu, prepareGdnRec, runGdnRecOpt, destroyGdnRec});
   registerKernel({"gdn_gated_norm_f16_gpu", Device::Gpu, preparePso<kGdnGatedNorm>, runGdnGatedNorm, destroyPso});
   registerKernel({"sigmoid_mul_f16_gpu", Device::Gpu, preparePso<kSigmoidMul>, runSigmoidMul, destroyPso});
 }

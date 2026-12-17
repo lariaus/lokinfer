@@ -48,7 +48,7 @@ class _Ops:
 
 F = _Ops()
 
-f16, i64, u8 = lk.f16, lk.i64, lk.u8
+f16, f32, i64, u8 = lk.f16, lk.f32, lk.i64, lk.u8
 
 
 def TT(dt, *shape):
@@ -170,6 +170,19 @@ def cnn_case(name, n):
     return name, specs, F.audio_cnn_opt_f16_gpu, F.audio_cnn_f16_gpu
 
 
+def gdn_rec_case(name, t):
+    # Qwen3.8 27B Gated DeltaNet recurrence (2026-12-17): gdn_rec_opt over T tokens, 16 key / 48 value heads, fresh state
+    # (pos 0); LOKINFER_Q38_GDN_REC / _CHUNK select the kernel
+    hk, hv = 16, 48
+    specs = [(f16, (t, (2 * hk + hv) * 128), 1.0), (f16, (t, hv), 1.0), (f16, (t, hv), 1.0), (f32, (hv,), 0.1),
+             (f32, (hv,), 1.0), ("pos", 0)]
+
+    def fn(y, b, a, A, dt, pos):
+        st = lk.persistent_buffer(f32, [hv * 128, 128], device="gpu")
+        return F.gdn_rec_opt_f16_gpu(y, b, a, A, dt, st, pos, hk=hk)
+    return name, specs, fn, fn
+
+
 def cases(iphone: bool):
     out = []
     for m in (1, 44, 401, 2048):
@@ -214,6 +227,8 @@ def cases(iphone: bool):
     for fmt in ("q4k", "q5k", "q6k"):
         out.append(qk_case(f"gemm_{fmt} q38 gate M=128 [5120x17408]", fmt, 5120, 17408, 128))
     out.append(gemm_case("gemm f16 q38 gate M=128 [5120x17408]", 128, 5120, 17408, "plain"))
+    for t in (16, 512):
+        out.append(gdn_rec_case(f"gdn_rec q38 T={t}", t))
     if not iphone:
         out.append(gqa_case("attention_gqa prefill T=2048 pos=13570", 2048, 13_570))
     for s in (3900,) + (() if iphone else (15_600,)):

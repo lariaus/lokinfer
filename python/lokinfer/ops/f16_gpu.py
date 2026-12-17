@@ -2132,6 +2132,19 @@ def gdn_rec_f16_gpu(y, b, a, ssm_a, dt, st, pos, hk=16):
     return _gdn_rec(y, b, a, ssm_a, dt, st, pos, hk=_int(hk, "hk"))
 
 
+@kernel_op("gdn_rec_opt_f16_gpu", inout=[5], scratch=1)
+def _gdn_rec_opt(y, b, a, ssm_a, dt, st, pos, *, hk):
+    out = _gdn_rec.__wrapped__(y, b, a, ssm_a, dt, st, pos, hk=hk)
+    hv = _static(b.shape[1], "HV")
+    return out, TensorType(f32, [y.shape[0], 2 * hk + 2 * hv])  # scratch: per-token norm scales + gates
+
+
+def gdn_rec_opt_f16_gpu(y, b, a, ssm_a, dt, st, pos, hk=16):
+    """gdn_rec_f16_gpu on the opt kernels (q38.gdn_rec v3_NSG: per-token norm scales + gates in a prep kernel, then 4
+    lanes per state row reading raw half q / k; the same math, other summation orders)."""
+    return _gdn_rec_opt(y, b, a, ssm_a, dt, st, pos, hk=_int(hk, "hk"))
+
+
 @kernel_op("gdn_gated_norm_f16_gpu")
 def _gdn_gated_norm(o, z, w, *, eps):
     _f32t(o, "o", 2)

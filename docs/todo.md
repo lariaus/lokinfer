@@ -121,6 +121,9 @@ the recorded page and agrees.
       0.79 / 0.65 / 0.72 / 0.77; prefill 16 rows 0.25, 128 / 512 / 2048 rows 1.79 / 2.47 / 2.96 (losers: G 6 flash
       prefill next). IQ4 few-row kernel (2-16 rows): iq4 16 rows gate 4.39 -> 0.885, z 0.943, gatedown 0.899. Open
       losers: attention prefill 128+, GDN core (T1 1.25, T512 6.2), iq4 17+ rows (dequant path).
+      Status 23:55: G 6 flash prefill (packed rows): 512 rows 0.84, 32-64 rows 0.41-0.59; GDN recurrence v3 (prep +
+      4-lane scan): GDN cell 16 / 128 / 512 tokens 0.78-0.89 / 0.93 / 0.98 vs MLX (was 3.8 / 5.9 / 6.0). Open losers:
+      GDN T 1 (1.30: fuse the decode path), attention 128 rows (~1.02-1.07) / 2048 rows (1.33), iq4 17+ rows.
 - [ ] Q38.13 results.html entries + homepage shapes (L2 record vs the fastest reference)
 - [ ] Q38.14-15 beat every reference on every case (L1 then L2)
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests

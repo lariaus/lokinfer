@@ -215,3 +215,29 @@ A full review of how I measure, checked against the tools already here; each ite
   32, w = half(s kv)), host rule = the K-quant few-row NSG / NT rule + thread cap, setting f16.iq4_fr. 16 rows vs MLX:
   gate 4.39 -> 0.885, z 3.97 -> 0.943, gatedown 4.23 -> 0.899. Tests: 200 iq4 cases (fr on / off, m 2 / 5 / 9 / 16 /
   130); opt model tests 5 / 5.
+
+### 2026-12-17 23:19-23:55 · attention G 6 flash prefill; GDN recurrence opt (staged kernel lost, v3 won)
+- Per-op profile after the decode attention (decode 1@1024): wall 221 -> 96-102 ms, kernel sum 152 -> 82 ms; every
+  GEMM read ~45 % slower than at 23:04 in the same run (q5k decode 21 -> 29 ms) while the L1 ratios held (q5k gate M 1
+  0.867, 512 rows 0.907): a slower machine, not a regression (swap 17.4 / 18.4 GB from earlier jobs, memory 89 % free).
+- G 6 flash prefill: the hd 256 flash kernel assumed G | 32 (32 matrix rows = G heads x 32 / G rows). Research: FA3's
+  PackGQA maps M-block row m -> (query row m / G, head m % G). Our template now packs (row, head) pairs row-major when
+  32 % G != 0 (5.33 query rows per threadgroup, every lane used); grid ceil(T G / 32) x kv heads. q38a vs MLX (bk 16 /
+  bk 32 / the decode kernel): 16 rows 0.31 / 0.45 / 0.23, 128 1.02 / 1.76 / 2.79, 512 0.84 / 1.51 / 2.77, 2048 1.33 /
+  2.41 / 3.01; crossover race 16 / 24 / 32 / 48 / 64 rows -> g4.pf6_min_rows 24 (decode kernel below). Open: 128
+  rows (~1.02-1.07, MLX range 0.76-1.31) and 2048 rows 1.33.
+- GDN recurrence (the basic kernel: one simdgroup per state row redoing the q / k norms (3 simd_sums), 4 precise
+  transcendentals and 2 more simd_sums per token per row: 6144 simdgroups x T). Research: mlx-lm's packed kernel = 4
+  lanes per value row, 32 contiguous state floats per lane, shuffle_xor 1 / 2, q / k normalized beforehand in the model
+  dtype, g / beta precomputed, per-token device reads, no chunking.
+  1. Staged kernel (C tokens of q / k / v / gates in threadgroup memory, norms + gates once per token, 4 lanes per row):
+     512 tokens 8384 -> 2390 us but still 1.72x MLX. 103 registers (2 waves of threadgroups over T); tree partials +
+     decay folding + simdgroup_barrier pacing (75 regs), half staging (71 regs = one wave) each made it SLOWER (2.1-2.5x).
+     Counters (new kernel-bench case "gdn_rec q38 T=512"): ALU limiter 87 %, F32 utilization 17 %, threadgroup loads
+     7.7 %: neither occupancy nor threadgroup bandwidth was the limit. Deleted.
+  2. v3: a prep kernel (q / k norm scales + beta / decay once per (token, head), f32) + a 4-lane recurrence reading raw
+     half q / k from the conv output per token (device / cache reads, no barriers), scales applied after the dots.
+     GDN cell vs MLX (conv + recurrence + gated norm): 16 tokens 0.78-0.89, 128 0.93-0.95, 512 0.98 (1343 vs 1375 us);
+     T 1 1.30 (90 vs 69 us: 4 dependent dispatches; the kernels alone ~45 us) -> next: fused decode path. NSG 1 / 2 / 4
+     tie; default v3_4. Lesson: on this GPU the per-token cache reads of a sequential scan cost less than staging +
+     barriers; measure counters before theorizing (3 wrong theories: occupancy, threadgroup bandwidth, registers).

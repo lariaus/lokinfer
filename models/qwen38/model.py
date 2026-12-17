@@ -318,8 +318,9 @@ def build_generate(sd: dict, variant: str = "basic", options: dict | None = None
                 ss = view(ssm, lk.f32, [SR, cfg.dk], gi * SR * cfg.dk)
                 gi += 1
                 y = F.gdn_conv_f16_gpu(mm(x, p + "qkv"), c(p + "conv"), cs, pos)
-                r = F.gdn_rec_f16_gpu(y, mm(x, p + "beta"), mm(x, p + "alpha"), c(p + "ssm_a"), c(p + "dt"), ss, pos,
-                                      hk=cfg.hk)
+                rec = F.gdn_rec_opt_f16_gpu if variant == "opt" else F.gdn_rec_f16_gpu
+                r = rec(y, mm(x, p + "beta"), mm(x, p + "alpha"), c(p + "ssm_a"), c(p + "dt"), ss, pos,
+                        hk=cfg.hk)
                 h = mm_add(F.gdn_gated_norm_f16_gpu(r, mm(x, p + "z"), c(p + "ssm_norm.g"), cfg.eps), p + "out", h)
             x = F.rmsnorm_q38_f16_gpu(h, c(p + "ln2.g"), cfg.eps)
             m = F.silu_mul_f16_gpu(mm(x, p + "gate"), mm(x, p + "up"))

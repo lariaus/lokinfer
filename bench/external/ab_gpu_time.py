@@ -244,7 +244,7 @@ def make_q38_gdn(m):
         for j in range(chain):
             i = j % NS
             y = F.gdn_conv_f16_gpu(q_[i], cw_, cs_[i], pos_)
-            r = F.gdn_rec_f16_gpu(y, b_[i], a_[i], A_, dt_, ss_[i], pos_, hk=HK)
+            r = F.gdn_rec_opt_f16_gpu(y, b_[i], a_[i], A_, dt_, ss_[i], pos_, hk=HK)
             z = F.gdn_gated_norm_f16_gpu(r, z, nw_, 1e-6)
         return z
     args = [lz, lpos] + lq + lb + la + [lcw, lA, ldt, lnw] + lcs + lss
