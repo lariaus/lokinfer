@@ -209,12 +209,6 @@ goals reached ("no need to improve perf"). 09:23: stabilized: full Mac test suit
         path: NT 4 -> halved, NSG 16 / 8); autotune by budget over (NT, NSG) per shape.
         Search online first: llama.cpp ggml-metal-ops.cpp few-row nsg / nr0 selection, MLX qmv / qmm small-M
         dispatch, Apple occupancy vs threadgroup size notes.
-      - [ ] PARKED long-term (user 2026-12-15 08:57: not now, may revisit in some months; do NOT enable): lossy levers kept on
-        file with their evidence. (1) Chunked half accumulation in the Q4_0 prefill GEMMs: Llama acc16 -19..-21 %
-        energy, -5 % time, error 4.8e-4 vs 7e-5 f32 (KCH 2); prefill 2048 runs power-limited (1220-1246 MHz / 43 W).
-        (2) Quantized attention / KV cache (e.g. q8): halves KV traffic (sliding decode reads ~840 MB of f16 KV per
-        token at C >= 1024; attention ~4.6 ms of ~69 ms at C=1024, more at C=16384 global). llama.cpp / MLX default to
-        f16 KV. Details: docs/models/gemma4.md "Parked lossy levers".
       - [x] 09:06-09:09 prefill 128 research pass (agent: MLX qmm_splitk / tile rule, MFA 48x48 + async copy,
         llama.cpp concurrency / grid order, Stream-K): every lever already raced and lost at 128 rows or does not fit
         (48x48 pads to 144 rows); prefill 128 at ~93 % of the f16 GEMM ceiling, gap = Q4_0 dequant ALU (diary).
@@ -424,13 +418,6 @@ docs/impl-notes/mlx-removal.md.
       x1.05-1.15, TPOT x1.06-1.07 vs the fastest reference); ACCEPTED by the user 2026-12-06 ("Great, I love it")
   - Search online first: arXiv 2511.05502 (TTFT / inter-token latency in multi-turn chat on Apple Silicon engines),
     arXiv 2601.19139 (vllm-mlx prefix caching distorts TTFT), Rattner's cache-artifact gist (done 2026-12-06)
-- [~] Mac 8B "good but could be better" (user, 2026-12-06): a later pass to widen the margins at all three levels
-      (thinnest: answer-long TTFT x1.05, decode TPOT x1.06-1.07 at the bandwidth floor, L2 decode C=4096 x1.01); after
-      the iPhone 1B levels. Running in parallel (user OK'd): E2E TTFT vs forward pass (answer-long 579 vs 411 ms,
-      chat-short 263 vs 208): render / tokenize / first emit < 1 ms; idle gap +7 ms (not it); testing prefill right
-      after a 1024-token decode (the documented post-decode power cap)
-  - Search online first: MLX / llama.cpp prefill GEMM and attention changes since mlx 0.32.5 / llama.cpp b12845,
-    BaseRT (arXiv 2607.00501) decode techniques, Metal 4.1 tensor path on M-series (arXiv 2606.12765)
 - [x] iPhone 1B levels 1-3 after the MLX removal (user, 2026-12-06: "do iphone now", "same 3 levels"): BLOCKED --
       iOS build fails at signing (Xcode: "No Accounts"; no provisioning profile for lariaus.lokinfer.testhost; the
       Apple Development identity is still in the keychain) -> the user signs in to Xcode Accounts. UNBLOCKED 12-06
@@ -586,22 +573,6 @@ docs/impl-notes/mlx-removal.md.
       0.72); 8B goldens' f64 top-2 margins: p25 0.86, p50 2.02 (28 % < 1) -> fallback is common. RoPE + KV write:
       f16.rope_kv_v4 (half4, bit-identical) 193 -> 143 us at 2048 rows = DRAM ceiling (MLX not like for like: 1.37 at
       pos 0 where its cache slice is free, 0.37 at 6144). Still to race: sampling; then record the scorecard page
-  - [~] certified head v2 (Mac): STEP DONE 2026-12-04: survivor cap 32768 (f16.cert_k) -> 1.958 ms vs MLX 2.780 (0.704) on a
-        hard real token. Screen tries 2026-12-04 (x in tg memory / registers, planar 4+2): no win, reverted. Next try only
-        after reading MLX quantized.metal qmv_fast -- READ 2026-12-04: 4 rows per simdgroup, lanes sweep contiguous K, x in
-        registers across the rows, one simd_sum per row at the end, and qdot multiplies MASKED weight bits by x pre-scaled
-        by powers of two (no shifts; the code offset folded via sum(x)): ~2 ALU ops per value vs our ~5-6. Before a 4th
-        try: GPU counters of lk_f16o_cert_screen (ALU vs memory limiter) to confirm it is compute-bound. Original item: screen + rescore only the
-        candidate rows (any count, compacted) instead of all rows
-    Search online first: speculative / bounded top-k in quantized LM heads (e.g. "low-precision screening exact
-    rescoring vocabulary"), FlashInfer top-k / sampling kernels, MLX argpartition, Metal stream compaction
-    Research done 2026-12-04: no public exact low-bit screen with a measured speedup (pypi certhead 0.52x dense on MLX);
-    compaction = simdgroup ballot + one atomic per simdgroup (GPUOpen mbcnt); llama.cpp kernel_mul_mv_q6_K_f32 stores 6
-    bits as a 4-bit + a 2-bit plane (mask / shift unpack per byte, activations in registers across nr0 rows) -- our
-    screen unpacks a continuous 6-bit stream (cross-word shifts per value). Measured groundwork: ~8k survivors on a hard
-    token (cap 256 too small), screen 1.76 ms (generic D path). Plan: (1) planar 4+2 screening codes for the f16 head
-    (fold-time repack, same bound) + a Q6_K-style screen GEMV at the DRAM ceiling (~1.1 ms); (2) select with compaction
-    (any count up to a large cap); (3) rescore of the compacted list over many threadgroups. Target ~1.3 ms vs MLX 2.78.
 - [x] (closed: superseded by the Mac levels the user accepted 12-06/07) re-measure vs MLX (in-process A/B, bench/external/ab_vs_mlx_{gemm,attention}.py) and report; fix every regression
   - Search online first: Apple GPU simdgroup_matrix GEMM tiling (llama.cpp ggml-metal mul_mm, philipturner/metal-benchmarks,
     ThunderMittens tk-mlx), Metal 4 tensor_ops matmul2d few-row GEMMs (WWDC25 "Combine Metal 4 machine learning and graphics")
@@ -728,205 +699,15 @@ complete (T on main dropped 2026-12-06).
     - Search online first: MLX steel GEMM tile selection + steel_attention, llama.cpp kernel_mul_mm / flash_attn_ext
       tiles on M1/M2, metal-flash-attention TFLOPS on M1/M2 Max, Apple Silicon LLM prefill benchmarks 2025-2026
   - [x] L8.7 (closed: moved to Open / deferred X-L1)
-  - [~] L8.15 Scorecard 1, KERNELS (sustained under the power cap, every scenario shape), lokinfer vs MLX / llama.cpp:
-    Mac 8B prefill GEMMs at 1024 / 2048 rows: lokinfer ahead 3-11 % on all 8 (qkv, o, gate|up, down; 2026-11-30 race);
-    to do: attention at every scenario KV length (prefill chunks, decode), decode GEMVs, iPhone 1B shapes
-    - decode GEMVs (M = 1, cold weights, 8 s, ~1390 MHz): qkv LOSE 7 %, gate|up LOSE 2 %, lm_head LOSE 1 %, o win 6 %,
-      down win 2 %; lokinfer +9-29 % GPU W everywhere (ks8x2 = 1 K iteration per lane at K = 4096) -> MLX-like looped
-      GEMV (rows per simdgroup, loop over K, no threadgroup reduction) next
-      - [x] MLP decode GEMV tie ACCEPTED (user, 2026-12-01; proven ceiling: ~338 vs 357 GB/s read, 6 structures within
-        0.5 %, fusion bound <= 0.6 %)
-      - [x] dependent-chain scorecard (2026-12-01; the independent batch was biased by MLX's concurrent encoders):
-        attn-side chain WIN 6 %, MLP chain TIE at the ~338 GB/s bandwidth ceiling; decode attention WIN at every length
-        (16k: 0.24 vs 0.74-0.82 ms). MLP tie -> needs fewer bytes / token (lossless w12 packing: asking the user)
-      - [~] root cause (counters + native code): ONE K step per thread at K = 4096 (~4 instr / MAC), 35-106 GPRs vs MLX
-        24 -> V = 8 K step (`ks..v8`): ks4x4v8 -13..-15 % J per GEMV, +1-3 % time; hot forward-pass A/B a tie (+-3 %
-        noise); sustained decode 42.2 ms at 0.545 J/token vs ks8x2 0.60 (MLX 0.51); slow 8B golden 10 / 10 -> Mac
-        Llama default ks4x4v8 (energy gap to MLX: 20 % -> ~7 %)
   - [x] L8.15b prefill attention vs MLX (kernel scorecard): MLX steel_attention was 7-30 % ahead -> ported (f16.attn_steel,
     compile-time aligned kernels) + _sl (separate V buffer, lazy rescale): ahead of MLX on every shape (-16 / -8 / -5 %
     at T 1024 / pos 0 / 2048, level-to-ahead at 4096 / 6144); Mac default bk16_h0_sl
     - Search online first: done 2026-11-30 (MLX steel_attention.h / sdpa dispatch, llama.cpp fa kernels; impl notes
       llama3-mac-long-prefill-research.md); next: beat MLX at 6144 (K/V double-buffer, lazy rescale, exp2 folding)
-  - [~] L8.18 iPhone 1B card is "? unresolved" on every scenario (user, 2026-12-01): Core AI rows are single-round, and
-    lokinfer / llama.cpp long-prompt TTFT spreads are 25-51 % (2 rounds, the phone heats between them) -> re-record:
-    iphone_baselines lokinfer,llamacpp,mlx-swift --rounds 3 --repeats 1 --record + coreai_iphone --rounds 3 --repeats 1
-    --record. 2026-12-01 02:45: first attempt ABORTED (failed launches replayed stale result files: harness fixed);
-    re-record 2 running
   - [x] L8.15c decode attention at 16k keys (forward pass decode C=16384 57.1 vs MLX 55.1 ms): race T = 1 at 8k-16k keys
     vs MLX sdpa_vector_2pass; GQA K/V sharing across the 4 q heads, split count per key length
     - Search online first: MLX sdpa_vector.h 2-pass (threadgroup (32, gqa), 64 blocks, TK 4 prefetch), llama.cpp
       kernel_flash_attn_ext_vec (nwg / nsg / C), long-context decode comparisons on M-series (research agent running)
-  - [~] L8.21 every-E2E-shape scorecards (user, 2026-12-01): kernels at every scenario shape (standard warm-up), then
-    forward pass at every shape (new prefill T@P case), then E2E. Mac kernels: 17 / 20 GEMMs won; gate|up / down 1024
-    lost -> f16.steel_big_min_rows 1536 -> 256 (now ahead 6-14 %); attention cooled + alternating: 2048 @ 4096 21.5 vs
-    22.6, @ 6144 30.1 vs 31.5 ms (WIN; the earlier 'loss' was heat) -> Mac kernels lead at every E2E shape; forward pass
-    at every E2E shape recorded 08:30: 19 / 19 (x1.03-1.28); E2E session 8 recorded 09:12: 12 / 12 (TTFT geomean x1.085,
-    balanced x0.99 -> x1.09; thin: prompt-long x1.04 / prompt-xl x1.03 within MLX's spread, answer-long x1.02; TPOT
-    x1.05-1.07). Pipeline gaps ~0 (prompt-xl 117 CBs, 13-29 ms) -> prefill GEMM speed (55-68 % of peak) is the lever:
-    tile autotune: 64x64x32 2x2 stays best; GEMM ceiling PROVEN (direct-load GEMM -16 %, Apple MPS = steel within
-    +-3 %, MLX steel = ours: all ~9.0-9.4 TF/s) -> long-prompt margins come from attention + fusion; attention research
-    running (MFA forward on M1/M2, hd 128). iPhone: same after the phone is back
-    - Search online first: MLX steel GEMM tile selection per M (matmul.cpp), llama.cpp mul_mm tiles at 256-1024 rows
-  - [~] L8.22 iPhone every-shape scorecards (2026-12-01): kernels 25 / 35 vs MLX Swift (1 round; losers re-racing), forward
-    pass 18 / 19 vs all three references (loses prefill 48 @ 1199 x0.945: multiturn-warm); fix the losers at kernel
-    level, then forward pass, then E2E
-    - decode attention: WINS at every E2E position with 64-call chains (384 keys x1.37 ... 8320 x1.04); the x0.73 was an
-      8-call artifact. Interleaved 3-round race (15:27): losers gemm qkv 2048 x0.96 (not the tile), attention 2048 @ 2048 /
-      4096 x0.98 / x0.98, gemm down 1024 x0.985; @ 6144 tie; MLP decode chain now a WIN (x1.01)
-      Search online first: Apple MPP programming guide "Threadgroup Walk Order" (Morton on M5), MLX swizzle TODO,
-      llama.cpp #20962 tensor GEMM; next: qkv f16.tensor_swizzle sweep, then Morton walk order
-      - 2026-12-01 evening: swizzle 0-3 no effect (walk order not the lever); MLX's own GEMM compiled into lokinfer at our
-        tile AND at MLX's 128x128x512 tile = lokinfer's speed (2.85-2.97 ms); GPU busy 2.59 < MLX's whole call 2.75;
-        per-call overhead lokinfer 0.34 vs classic queue (MLX) 0.32 ms (phone launch probe). The remaining ~3 % is a
-        process-level effect, not kernel code. Same for attention 2048@2048 (MLX's attention_nax port in lokinfer 5.74
-        vs MLX Swift 5.47). ROOT CAUSE (2026-12-01 evening): gpu.wait_spin_ms -- GPU busy identical (2.59-2.60 ms) at spin 2 / 10,
-        but a blocking wait lets the core idle down: launch 0.24 -> 0.09 ms, wake 0.12 -> 0.03; qkv 2.96 -> 2.72 ms (MLX
-        2.70-2.80). USER DECISION NEEDED: raise the spin (costs a busy core during GPU waits; 2 ms = the user's
-        2026-11-18 decision). CORRECTION (evening): chained (gemmc, overhead amortized on both sides) MLX still runs
-        qkv ~6 % faster on the GPU (2.54 vs 2.69 ms per GEMM); buffer allocation, the queue type (classic queue is
-        slower: 2.72-2.76), app config and kernel code ruled out; a "process effect" was a probe artifact (heat): the
-        same GEMM is 2.58 ms in both apps. Chained re-race (cool-downs, swapped order): x0.94-0.95 from scratch-buffer false
-        dependencies (independent ops cannot overlap; a real forward pass is a dependent chain) -- kernels equal. Only
-        the single-call launch / wake cost remains: the wait-spin decision (user)
-      - 2026-12-02: user "do your best" -> iphone-gpu gpu.wait_spin_ms 10 + gpu.wait_spin_long 0 (no spin for waits
-        predicted longer than the window). Re-race: down 1024 / attn @ 2048 / @ 4096 now WIN, qkv tie, @ 6144 lost in a
-        sustained run before wait_spin_long. FINAL cooled race: qkv / down WIN, attn @ 2048 tie, @ 4096 / @ 6144 within
-        the run-to-run spread (no confirmed loser) -> Level 1 iPhone CLOSED (my call); Level 2 next
-      - 2026-12-03: Level 1 iPhone is NOT closed: (a) "closed" was my call, attention @ 4096 / @ 6144 only within spread;
-        (b) long-chunk attention calls vendored MLX attn_nax (forbidden) -> own tensor-op long attention needed, beating
-        MLX Swift at every E2E position (research agent running). Level 2 work waits for it.
-      - Level 2 re-record (12-02): 11 / 19 -- regression from wait_spin_long blocking long waits at once (decode x0.98,
-        prefill 48 @ 1199 x0.89); fixed (long waits spin 2 ms); forward A/B spin 2 vs fixed default running, then a
-        clean re-record. The phone was disconnected 02:40-11:15 (the A/B hung; iphone_wait_nominal now has a deadline)
-      - 2026-12-02 17:07: A/B done (2 rounds): fixed default = old 2 ms spin on every case (48 @ 1199 27.68 / 27.69 vs
-        27.51 / 28.03) -> regression fixed; clean re-record of all 19 shapes next (after the 48-row tile try)
-      - short attention shapes (chained attnpc case, both tools): 128 @ 0 and 256 @ 0 WIN, 48 @ 1199 tie (+-2 %);
-        own 4-head-packed attention now the iphone-gpu default for chunks <= 128 rows (f16.attn_xpack_max_t 128)
-    - prefill 48 @ 1199 (fwd x0.945): same thin structure as MLX Swift; tried 48-row few-row MMA (41 ms) and staged-activation
-      fr2 (56 ms) vs 27.5: both slower, opt-in off; open
-      - research 12-02 (MLX thin_nax 32x32 ks4 with an overlapping 2nd m tile = B read twice; llama.cpp pads to 128):
-        trying one 48-row block per simdgroup (thin 48x32 / 48x64: weights read once) -- kernel tests on the phone
-        682 tests green; A/B r1: default 29.71, 48x32_ks4 27.14, ks2 27.93, 48x64_ks1 35.46 ms (MLX Swift 26.43)
-      - fused thin SwiGLU GEMM (gate + up per simdgroup, SwiGLU epilogue: no float gate|up round trip): 310 tests green;
-        32x32_ks4 26.45 / 27.10 vs split 28.22 / 28.77 (-6 %; MLX Swift 26.43); 48x32 fused slower (registers);
-        K-split A/B running
-        Search online first: done (cuDNN gemm_swiglu / swiglu_fp4_decode, llama.cpp #29948 #26779, arXiv 2602.11808)
-        Search online first: done (mlx steel_gemm_thin_nax.h, PRs #4654 #4961; llama.cpp #27441 #29743 #29869)
-    - [x] multiturn TPOT 388 / 4.97 / 119 / 2582 ms = the user using the phone (not a kernel bug); nsg 8 kept
-    - E2E re-record 6 running (nax prefill attention: prompt-xl 2047 -> 1936 ms in the stopped run 5)
-    - Search online first: MLX Swift steel GEMM / sdpa_vector for small M and short keys; llama.cpp mul_mv_ext small batch
-  - [ ] L8.24 MLX provenance audit (2026-12-03, docs/impl-notes/mlx-provenance-audit.md): MLX-derived defaults = Mac steel
-    GEMM + steel attention (vendored), iPhone attn_nax (vendored), Kokoro steel_conv, 8-bit steel GEMMs. Own rewrites of
-    MLX designs (iPhone tensor GEMMs, thin GEMM) are ALLOWED (user 2026-12-03: "inspiration ok, no calling MLX kernels").
-    NO Llama item is complete while any of these is a default on its path. No MLX code runs in lokinfer, not even in
-    experiments (user, 2026-12-03).
-    Search online first: llama.cpp ggml-metal mul_mm / flash_attn_ext (non-MLX designs), Apple MPP tensor_ops docs, MFA
-  - [ ] L8.23 own kernels replacing every MLX-derived default, each FASTER than the MLX one (user, 2026-12-01: "you won't be
-    able to use an MLX kernel ... replicate or even improve on it ... do better than it"; MLX code = experiments only):
-    Mac f16_fused steel GEMM (lk_steel_mix.h), Mac f16_attn_steel, iPhone f16_attn_nax, kokoro_lc steel conv,
-    gemm.metal / gemm_steel.metal; vendored third_party/mlx_steel then only for opt-in A/B
-    - Mac plain GEMM: own lk_f16g_gemm_nt (f16_gemm_own.metal, opt-in f16.gemm_own) = steel parity (in-process A/B qkv /
-      down / o 2048: 0.993 / 1.004 / 1.015 time, bit-identical); own SwiGLU gate|up 1.009 (bit-identical); next: a clear
-      margin over steel: DONE per op (own 32x32 plain 0.87-0.99, one-loop SwiGLU 0.97-0.98, bit-identical); 8B forward-pass
-      A/B running, then default on mac-gpu
-    - Mac own GEMM forward A/B #2 (own 64x64 + one-loop SwiGLU): parity (wins <= 512 rows, ~1 % behind at 1024-2048)
-    - Mac own attention lk_f16g_attn_gqa (GQA-packed), fair in-process A/B: sg8 4-9 % behind steel at 128-2048 rows,
-      sg4 -12 % at 48@1202 (wins), 3-5 % behind at 128 / 256; P V = ~46 % of the time; native code: dependent MMA chains
-      (2 accumulator sets helped a little). Next: P V restructure, then a per-shape own rule
-    Search online first: Apple MPP programming guide (GEMM tile / walk order / K-loop sync), llama.cpp ggml-metal mul_mm +
-    tensor-API PR #20962, metal-flash-attention (philipturner), MLX steel source only as the reference to beat
-    - Mac attention research 12-02 (steel / MFA / llama.cpp source): next tries = 4 sg x 32 rows (8 pos x 4 heads) at <= 15 KB
-      tg memory (2 TGs/core), fp32 PV with P in registers, shared K/V buffer + V load before softmax (diary entry)
-      - 12-02: SKV (shared K/V buffer), QTG (Q in tg memory, +2 O / 4 S sets), SGB (fences): ALL slower than v1 sg8
-        (1.06-1.79x steel); 3 tries without a win -> needs a structurally different loop (research before next try)
-      - 12-03: lazy rescale -1 %; split-D 1.29-1.35x (no). GPU COUNTERS vs MLX (ext: target, outside lokinfer): same ALU
-        total / occupancy, ~8 % of ours is non-math ALU = the gap -> cut per-block integer / address work (find it via
-        the K-loop's native instructions vs steel's)
-      - 12-03 later: K path ruled out (5 transposed-K designs + lane-base reads all slower); best own = sg8_lzflf (lazy
-        rescale + float fragments + longest-first); same-method vs MLX (outside lokinfer): 512@0 -17 %, 2048@0 tie,
-        2048@6144 +4-14 % = the open loss (long KV, steady per-block loop)
-      - PARITY PLAN (docs/impl-notes/mac-attention-parity-plan.md; user 12-03: one item until fixed, parity first, then
-        beat): true gap (6 alternating rounds) 2048@6144 ours/MLX 1.046 = the only loser (2048@2048 0.980, 2048@0 0.998,
-        512@0 0.829). Steps 1-3 refuted (sg4 +10 %, no-prefetch, SPL 1 neutral); long-KV split PV 48 / QK 44 / sm 8 %;
-        steps 4-5 done/parked (P V order neutral; steel replica own code 1.3-1.4x, not yet faithful); in-process
-        reference (ab_vs_mlx.py): 2048@6144 1.051 = open, 2048@2048 1.007, 2048@0 0.968, 512@0 0.825
-      - 12-03 PARITY (own code): replica rep2hlv 2048@6144 1.010 (3 s blocks), 2048@2048 1.00-1.02, 2048@0 0.99;
-        packed sg8_lzflfhv short chunks 0.82 @ 512; rule f16.attn_own "keys<=3072:packed; *:replica". Beat phase:
-        rep3 / bk32 / Q-in-registers / 2-head / V-from-device / softmax-trim no; MFA tiling not adoptable (FP16 S/P).
-        DEFAULT since 12-03: mac-gpu f16.attn_own rule (vendored steel attention off the Llama path); 8B goldens 6/6.
-        Every E2E shape: ahead 6/9, parity 3/9 (256@0, 2048@2048-6144). Beating at long KV: open (no lever left).
-        Search online first: MLX steel P V order, MFA hd128 steady state, metal-benchmarks MMA issue / latency
-      - 12-03: pointer-increment fetch (lzpi) 1.006-1.013 (no). Tooling TODO: tune workloads llama*_attn_prefill copy the
-        output to the CPU (noisy; make them GPU-only); per-execution native-instruction attribution of the K loop
-    - Mac own plain GEMM 64x64 1-4 % behind steel at >= 1024 rows (the remaining L8.23 GEMM loser): research running
-      Search online first: MFA GEMMKernel (async copy, block sizes apple7/8), MLX steel gemm loader / tuning, tinygrad
-  - [~] L8.20 (nax port = iPhone default 2026-12-01: -4..-12 %; 6144 ties MLX Swift, 2048 / 4096 ~5 % behind: KV layout next) iPhone prefill attention at cached keys > 0 (prompt-xl chunks, 2026-12-01): T 2048 at keys 2048 / 4096 /
-    6144 lk 6.05 / 9.97 / 13.82 vs MLX Swift 5.47 / 8.75 / 12.21 ms (LOSE 11-14 %); pos 0 wins (1.97 vs 2.07)
-    - Search online first: MLX steel_attention_nax (kernels/steel/attn, NAX path, key-block size, causal block skip),
-      Metal 4 tensor-op attention (MPP matmul2d for QK^T / PV), metal-flash-attention long-KV tiling
-    - built 2026-12-01: f16.attn_nax = MLX v0.32.4 attention_nax body (kernels/gpu/f16_attn_nax.metal, vendored nax.h;
-      research: MLX BQ 64 / BK 32 / 4 simdgroups / no threadgroup memory / mask math on diagonal blocks only); next
-      (phone back): device kernel tests vs float64, A/B at T 2048 @ 0 / 2048 / 4096 / 6144 + every E2E attention shape
-  - [~] L8.15d iPhone 1B prefill 128 / 512 margins (2026-12-01 fwd: x1.02 / x1.03 vs Core AI): tensor-op GEMM tiles for
-    M 128-512. 128 rows per op (device-timed): qkv 0.281 ms (5.7 TF/s), o 0.272 (4.0), gate|up 1.003 (8.6), down 0.580
-    (7.4), attention 0.089 -> narrow GEMMs (o, qkv) far from the ~9.9 TF/s large-M rate. 2026-12-01 sweep (8 thin tiles,
-    3 tensor tiles x split-K): no setting beats the current beyond noise; next = a new small-M kernel design (direct-load
-    NAX, all M in one tile, stream-K), deferred behind the Mac post-decode work
-    - Search online first: MLX NAX matmul tile rules (steel_gemm_fused_nax), A19 / M5 neural-accelerator GEMM benchmarks
-      (tzakharko), WWDC25 Metal 4 tensor ops (research agent running)
-  - [~] L8.16 Scorecard 2, FORWARD PASS (prefill chunk + decode step at every scenario shape), both devices
-    - candidate (user, 2026-12-01): prefill gate|up+SwiGLU -> down fusion: the intermediate h is 2048 x 14336 x 2 B = 58 MB
-      per layer per 2048-token chunk (decode: 28 KB, in cache: nothing to gain); prefill GEMMs are compute-bound, so the
-      saving is small but real -> measure after the re-record
-      - Search online first: fused MLP / "fused FFN" kernels (FlashFFN-style, ThunderKittens MLP, MLX / llama.cpp
-        prefill FFN), back-to-back GEMM fusion on Apple GPUs
-    - [x] Mac 8B, recorded 2026-12-01 with the 8 s per-case idle (all engines): lokinfer #1 8 / 8 (prefill 16 / 128 / 512
-      / 2048 x1.18 / 1.08 / 1.05 / 1.05, decode C=128 / 1024 / 4096 / 16384 x1.07 / 1.11 / 1.08 / 1.10)
-    - [x] iPhone 1B: 8 / 8 re-recorded 2026-12-01 05:35 (prefill x1.02-1.11 vs Core AI, decode x1.13-1.15); the thin
-      prefill 128 margin (x1.02) is L8.15d (o / qkv GEMMs at 128 rows: 4.0 / 5.7 TF/s vs ~9.9 at large M)
-    - Search online first: llama.cpp small-batch prefill (mul_mm vs mul_mv_ext for 8-128 rows), MLX steel GEMM for
-      small M, metal-flash-attention short-sequence attention
-  - [~] L8.17 Scorecard 3, E2E (recorded scenarios): session 7 (equalized cool-down, recorded 2026-12-01): Mac 8B TTFT
-    5 / 6 (balanced x0.99, prompt-long x1.004, prompt-xl x1.02 = ties with MLX), TPOT 6 / 6 (balanced x1.003) -> Mac
-    long-prompt E2E prefill needs work (post-decode state); iPhone 1B 6 / 6 (re-record with 3 rounds pending)
-    - [x] DROPPED (user, 2026-12-01: "fewer joules per op was terrible, don't do it"; target = time per op at the E2E
-      shapes in their state): Mac post-decode prefill ENERGY per FLOP (2026-12-01 root cause: after a decode the GPU is power-limited at ~30 W;
-      lokinfer 7 % fewer cycles but ~10 % more W/MHz -> 57-62 J per 1k prefill = MLX's -> tie). Cut J per GEMM /
-      attention (threadgroup + device traffic, register pressure, accumulation) while keeping cycles; race J per op
-      vs MLX steel at the prefill shapes, then re-record
-      - Search online first: MLX steel GEMM loader / tile energy, metal-flash-attention direct-load GEMM (Philip Turner),
-        tzakharko + Chips and Cheese Apple GPU microbenchmarks, GPU GEMM energy papers (research agent running)
-    - [ ] scorecard gap (user, 2026-12-01: "how are you in front in kernels and forward pass but tie at E2E?"): kernel and
-      forward-pass races run from an idle / cooled GPU; every E2E long-prompt TTFT runs right after a decode, in the
-      ~30 W power-limited state (same code: 1k prefill lk 1565 vs MLX 1955-1971 ms fresh = x1.25, 1864-2103 vs
-      1939-2095 post-decode = tie; E2E balanced lk 1948-2037 = the bare Session's post-decode prefill, so the pipeline
-      adds nothing). Add a POST-DECODE condition (512-token decode, then the op / chunk, power logged) to the kernel and
-      forward-pass scorecards so they measure the state E2E runs in; win there = J per op
-    - [x] OS knobs ruled out (2026-12-01): NSProcessInfo latency-critical activity, command-buffer work budget 30 / 100
-      GFLOP, 4 in flight: no post-decode gain (firmware DVFS, no public API)
-  - [~] L8.19 iPhone 1B: same method as the Mac (user, 2026-12-01): kernels -> forward pass -> E2E in order, revised
-    explode definition, ties only at a proven ceiling. Kernel race harness: MLX Swift cases (chain:mlp / chain:attn /
-    gemm:M / attn:T:pos) in lokinfer-baselines/llama3-mlx-swift vs lokinfer through LokiHost
-    - Search online first: MLX Swift MLXFast APIs (rmsNorm, scaledDotProductAttention), MLX NAX matmul tiles on phones,
-      A19 / A20 tensor-op GEMM benchmarks (tzakharko), phone memory bandwidth measurements
-    - [x] kernel scorecard (2026-12-01, vs MLX Swift): every raced kernel ahead -- decode MLP / attn-side chains 6 / 15 %,
-      decode attention chains 1k / 8k 4-7 / 16 %, GEMMs 128 / 512 / 2048 rows (f16.tensor_tile_swiglu = 64x64), prefill
-      attention T 2048 1.98 vs 2.05 ms (compile-time aligned tensor attention, f16.attn_tensor_aligned)
-    - [x] forward pass re-record (2026-12-01 05:35, iPhone, 8 s idle, --token-io): lokinfer #1 8 / 8 -- prefill x1.02-1.11
-      vs Core AI, decode x1.13-1.15 vs llama.cpp
-    - [x] E2E card re-record (2026-12-01 05:46-06:40; 3 rounds, Core AI 3 rounds + 3-scenario re-run): lokinfer #1 12 / 12,
-      TTFT x1.05-1.58 (geomean x1.28), TPOT x1.18-1.22 (geomean x1.20); Core AI chat-short TTFT stays "?" (its own
-      117-138 ms spread, 3.6x slower than lokinfer)
-    - [x] ceilings (2026-12-01): decode C=128 20.12 ms vs 19.1 ms floor (2.14 GB / 112 GB/s, ~95 %); prefill: GEMM peak
-      re-measured 9.3-9.9 TF/s (perf/device_peaks.json iphone-gpu 9.0 -> 10.0), in-model gate|up 9.95 / down 9.59 TF/s,
-      prefill 2048 ~10.4 effective: at the compute ceiling
-  - [~] L8.14 (user, 2026-11-30: "to explode you need to also beat them at the kernel shapes of long prompts; probably
-    kernel work first") kernel race at the 8B prefill shapes, sustained under the power cap (each op 8 s, power
-    measured), lokinfer vs MLX: qkv / o / gate|up / down at 1024 + 2048 rows, then attention at the 8k chunk shapes;
-    fix every kernel that loses until each wins clearly sustained; scenarios only after
-    - Search online first: MLX steel GEMM (tile per M/N/K, device class), metal-flash-attention GEMM + attention
-      kernels, llama.cpp kernel_mul_mm, ThunderMittens; energy-efficient GEMM tiling under a power cap
   - [x] L8.11 why lokinfer's TTFT degrades within a recorded session (spread +-0.4-1.5 s vs MLX +-0-30 ms): NOT weight
     eviction (0-195 MB page-ins per prefill); the decode drains the SoC's short-term power budget: 1k prefill 1567 ms
     fresh / after 5 s idle, 1978-2000 ms right after a 512-token decode -> lever: decode + prefill energy per token
@@ -943,8 +724,6 @@ complete (T on main dropped 2026-12-06).
     state -> fair re-record running (cool-down per block, 3 rounds x 1 repeat) for the true scorecard
     - Search online first: Apple GPU DVFS / power-limit behaviour under sustained load, MLX + llama.cpp prefill power
       draw, energy-efficient GEMM tiling (bigger tiles = fewer device-memory bytes per FLOP)
-  - [ ] L8.12 TPOT answer-long / balanced behind MLX by 3-6 %
-  - [ ] L8.13 re-record until the Mac 8B card is #1 by a clear margin on every scenario (tied is NOT enough) (TTFT + TPOT) from the recorded sessions: pick the closest cells per device and attack them (research first)
 - [x] L9 (2026-11-30: Mac release tier 19 min + runtime fix; iPhone targeted set green; doc sweep done) Release tier on both devices (<= 30 min each), docs (text-pipeline.md, models, benchmarking, correctness),
   diaries, details doc sweep
   - Search online first: none new (re-read the guide + details doc end to end)
@@ -1006,23 +785,6 @@ golden check, the regression guards (goals, dashboard).
 
 ## Open / deferred items (carried over 2026-11-19)
 
-- [ ] X-L1 (from L8.10, 2026-11-30) Mac 8B long-prompt prefill: an MFA-style long-key attention kernel (lko_flash3:
-  64 keys / iteration, f16 Q in registers, lazy rescale, O spilled per 32-dim slice) worth ~5 % of prompt-xl TTFT;
-  run experiment E1 (microbench, >= 7.5 TF/s to proceed) first
-  - Search online first: philipturner/metal-flash-attention (AttentionKernel*.swift, PR #35), MLX steel_attention,
-    llama.cpp fa_common.metal; docs/impl-notes/llama3-mac-prefill-attention-research.md
 
 - [x] X1 Bug (2026-11-28 14:28: FIXED (agent): not offsets / aliasing: the two 8B 8-bit graphs need 33.5 GB of GPU memory (the basic graph's f16 weight copies were missed: 8.53 + 16.06 + 8.94 GB), above the Mac's 26.8 GB wired limit; Metal still created the buffers and the GPU read zeros. Fix in src/runtime (gpu.cpp gpuWorkingSetCheck + executable.cpp): an over-limit allocation is now an explicit error (LOKINFER_GPU_WORKING_SET_LIMIT_MB overrides; off on iOS), and freed buffers leave the residency set at once (they stayed resident until the next commit). tests/python/test_gpu_working_set.py; tests/python 260 + tests/kernels 6626 passed; 8B 8-bit slow tests 8 passed; docs/impl-notes/bug-x1-large-weights.md)
-- [ ] Qwen phase 3 (DEFERRED 2026-11-14, mine: <= 56 MB of ~3.6 GB) compile the encoder and generate graphs as one
-  multi-entry executable (shared arena, I4.32; phase3-plan.md F6)
-- [ ] Qwen phase 3 P7 (PARKED 2026-11-15: only audio > ~5 min iPhone / > 20 min Mac is split) lockstep batched decode of split passes
-  - Search online first: mlx-audio PR 783, transcribe.cpp run_batched_step_loop, MLX issues 4265 / 4819, mlx-lm PR 443
-- [ ] Qwen phase 3 P10 (PARKED 2026-11-15: tooling only) iPhone sustained bench; signposts
-  - Search online first: antirez qwen-asr last-layer pruning, WhisperKit sustained benchmarks, macmon
-- [~] w12 dequantizing GEMM that costs ~nothing at M = 100-2048 (2026-11-10: iPhone tensor-op direct GEMM up to 112
-  rows; then w12 as the Mac default: decode −15 %, memory −0.8 GB)
-  - Search online first: MLX qmm loaders, llama.cpp mul_mm dequant-in-loader, Marlin / Machete / FLUTE, CUTLASS mixed-input GEMM
-- [~] iPhone GPU fixed per-call latency on small models vs MLX Swift (deferred by the user 2026-11-03)
-- Later (Qwen speech-to-text): speed modes (splitting with parallel / batched passes, speculative decoding) as their
-  own category; iPhone binding, english-practice switch, timestamps, VAD, other languages, cold start
 - CPU items: [todo-lower-priority.md](todo-lower-priority.md)

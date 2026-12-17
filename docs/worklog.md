@@ -2741,3 +2741,6 @@ Night (phone back, autonomous):
   final doc sweep (docs/models/gemma4.md, guide-details, port details, plan), full Mac test suite started.
 - 08:53-09:23 full Mac test suite (scripts/test.sh): Catch2 95 passed / 2 skipped, lit 30, pytest 15938 passed / 4009
   skipped (26:43), EXIT 0. G4 closed (todo, dashboard, plan, diary).
+- 09:29 todo cleanup (user: remove them): 23 stale open items deleted from docs/todo.md (Llama 3 L8.12-L8.24 leftovers of
+  the phase accepted + archived 2026-12-07, the optional later passes, the parked Qwen phase 3 / w12 / iPhone latency
+  items, the parked Gemma 4 lossy levers -- still documented in docs/models/gemma4.md). No open items remain.
