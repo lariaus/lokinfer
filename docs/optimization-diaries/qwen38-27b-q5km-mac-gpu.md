@@ -138,3 +138,59 @@ A full review of how I measure, checked against the tools already here; each ite
   q4k / q5k / q6k (f16.q4k_gemv / q5k_gemv / q6k_gemv; old 4x4 still selectable). test_llama3_q4km 8 / 8 pass.
   Note: these flips also hold at full clock, i.e. the k-quant GEMVs were issue-bound even cool (unlike Q4_0, which was
   only issue-bound at the dropped clock): the 5th-bit / 2-bit planes add a second decode stream per weight.
+
+### 2026-12-17 22:06-22:20 · few-row subnormal decode (16 rows) + prefill survey start
+- Few-row MMA (lk_q8_gemm_fr) K-quant branch on the subnormal decode (f16.qk_fr_sn, default 1; old shift decode kept):
+  L1 16 rows, both arm orders: q5k gate 1.28 -> 1.025-1.03 (still a small loser), q6k gate 1.43 -> 0.96, q4k gate
+  0.961 -> 0.896, q5k zout 1.118 -> 0.929. Tests 762 pass; opt graph 5 / 5.
+- Research for the q5k 16-row cell: llama.cpp routes 2..8 rows of K-quants to a mul_mv_ext float4x4 path and has a
+  dedicated few-row MMA kernel for Q5_K (PR #29869), and fixed a q5_k mul_mv register spill (#20399). MLX issues
+  #3553 / #3852 / #3251: MLX's affine path goes qmv_wide up to a batch limit of ~10-12 rows, then qmm (flat cost from
+  the limit up to 32 rows: 16 rows pays the 32-row price); g32 is notably slower than g128. So at 16 rows MLX is in its
+  qmm tile kernel; our edge must come from the few-row MMA tile shape. Next experiment: the RT = 2 column tile NT
+  (Q4_0 + half decode won with NT 2; K-quants still use NT 4), raced on q5k / q6k / q4k gate at 16 rows.
+- Tool gotcha: in zsh `$f:gate` applies the `:g` history modifier to $f; write `${f}:gate` in race loops.
+
+### 2026-12-17 22:15-22:32 · prefill survey (gate) + llama.cpp kernel harness + loader counters
+- L1 gate vs MLX (ab_gpu_time, 6 blocks, ours / MLX): 128 rows q5k 0.997 / q6k 0.999 / q4k 0.978; 512 rows 0.962 /
+  0.962 / 0.943; 2048 rows 0.800 / 0.785 / 0.868. 128 rows = a tie: both at ~7.7 TF/s (q4k 8.2) where Gemma's Q4_0
+  loader reached 8.9 TF/s on the same chip.
+- New harness bench/llama_compare/mm_qk_vs_llama.swift (llama.cpp's own kernels compiled from the baseline commit,
+  dispatched with its M2 Max choices: mul_mv / mul_mv_mma few-row / mul_mm 64x32; same weights in both layouts; all
+  120 format x shape x M cells checked; cold weights, interleaved, GPU time). q5k gate ours / llama.cpp: M 1 0.697
+  (170 vs 244 us), 16 0.361 (its Q5_K few-row MMA runs at ~2 TF/s), 128 0.821, 512 0.778. Its `--alts` leads: few-row
+  NT 2 (fr_2x2_hd) -13 % at 16 rows; direct 128x64 tile -8 % at 512 rows.
+- Counters at 128 rows (kernel bench "gemm_q5k q38 gate M=128" vs "gemm f16 q38 gate M=128"): q5k ALU limiter 87.7 %,
+  F32 (MMA) 76.9 %, occupancy 22 %; f16 GEMM 97.2 / 87.5 / 41 %. Registers (function constants pinned in a scratch
+  copy, docs/prof-lokinfer.md workaround): q5k 64x64 loader 68 GPRs / 736 instr (768 threads), q6k 65 / 751, q4k
+  63 / 660, Q4_0 hd 63 / 629. The loader is the gap: 16 nibble + 16 high-bit int->float converts per 16 weights.
+- Built (default off, f16.qk_steel_sn): the steel loader's subnormal decode (nibble pairs (v, v + 4) masked in
+  place; Q5_K high bits from the byte duplicated into both halves, Q6_K from the two bytes in the halves; one f32 fma
+  per pair rebuilds the exact integer, then the same single-rounding scale fma with the scale x 2^24 / 2^20):
+  bit-identical weights. Tests: 180 new path cases pass (6 option sets x 3 formats x shapes).
+
+### 2026-12-17 22:32-22:43 · steel subnormal loader raced + flipped on; 128x64 from 512 rows (q5k / q6k); IQ4 GEMV
+- f16.qk_steel_sn race (gate, ours / MLX; forward order old -> sn): 128 rows q5k 0.996 -> 0.974 (2974 -> 2908 us,
+  MLX equal in both arms), q6k 0.999 -> 0.959, q4k 0.978 -> 0.956. 512 rows drifted with heat (MLX 7-8 % slower in the
+  later arm): forward ratios q5k 0.934 -> 0.885, q6k 0.926 -> 0.874, q4k 0.905 -> 0.890; reversed order (sn+128x64,
+  sn, old): q5k 0.919 / 0.948 / 0.933, q6k 0.902 / 0.934 / 0.934, q4k 0.937 / 0.923 / 0.894 -> sn wins on the mean of
+  both orders everywhere -> default on (old loader kept: f16.qk_steel_sn=0).
+- 128x64 vs 64x64 tile at 512 rows (same arm block, same MLX): q5k -3.1 %, q6k -3.3 %, q4k +1.5 % -> new per-shape
+  rule f16.qk_big2_min_rows (default 512 for Q5_K / Q6_K, off for Q4_K): the 128x64 pipelines next to the 64x64 ones.
+- K-quant few-row column tile option f16.qk_fr_nt2 (default 0) built for the 16-row race (harness lead: -13 %).
+- IQ4 (21 matrices: gate 9, up 7, z 3, down 2) ran dequant + f16 GEMM even at decode (a 178 MB f16 write + read per
+  gate matrix per token). New op gemm_iq4_opt / gemm_add_iq4_opt (kernels/gpu/qwen38_opt.metal): M = 1 GEMV with a
+  256-entry threadgroup half2 table indexed by a whole byte (one table read per two weights, the f32 fma reads the
+  halves for free, codebook values exact in half; no converts, no shifts), NSG x NR variants via f16.iq4_gemv; M > 1
+  dequant + the steel f16 GEMM inside the op (one graph serves every T). Tests: 144 GEMV cases (6 variants x 6 shapes
+  x 2 formats x add) + 12 row cases pass; qk / qwen38 / q80 suites 2175 pass. Research: llama.cpp's mul_mv_iq4_xs
+  stages a 16-float table in threadgroup memory and reads it per nibble (read for the idea only).
+- 22:43-22:50 IQ4 GEMV L1 (M = 1, ours / MLX 4-bit g32): gate 0.957 (151 vs 158 us, ~369 GB/s on our 55.7 MB), z 0.906,
+  gatedown 0.945: wins. Next lever: our planar s plane is f32 per 32 (0.75 bit / weight over the GGUF's 4.25): d f16
+  per 256 + the 6-bit ls bytes would cut ~13 % of the bytes (fold v3).
+- Few-row column tile NT 2 at 16 rows (f16.qk_fr_nt2, gate): q5k 1.028 -> 0.896 (509 -> 444 us; the last open 16-row
+  loser flipped), q6k 0.958 -> 0.841, q4k 0.884 -> 0.884 (tie) -> default NT 2 for Q5_K / Q6_K only; guard race on
+  zout / gatedown / qkv / qo at 16 rows running.
+- GDN race case added to ab_gpu_time (CASE gdn, MODEL=qwen38): conv -> recurrence -> gated norm vs mlx-lm qwen3_5's own
+  sequence (conv1d, normalize_qk, gated_delta_update with its packed kernel, RMSNormGated), one link per layer with
+  its own states (16 rotated copies of the 3 MB ssm state), z = the previous link's output.

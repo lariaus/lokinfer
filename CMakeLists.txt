@@ -84,7 +84,7 @@ target_compile_options(lokinfer_compiler PRIVATE ${LOKI_CORE_FLAGS})
 set(LOKINFER_MODELS "all" CACHE STRING "Models whose GPU kernels the metallib holds: all, or a list (e.g. kokoro)")
 include(models/kernels.cmake)
 set(_lk_all_kernels elementwise gemm transpose kokoro_lc kokoro_tok vision gemm_steel winograd f16_basic
-    f16_fused f16_tensor f16_gemm_own f16_attn_own gemma4_basic qwen38_basic)
+    f16_fused f16_tensor f16_gemm_own f16_attn_own gemma4_basic qwen38_basic qwen38_opt)
 if(LOKINFER_MODELS STREQUAL "all")
   set(_lk_kernels ${_lk_all_kernels})
 else()

@@ -2269,6 +2269,8 @@ bool encodeFewRows(GpuContext& g, const NkPsos& s, const BufRef& x, const BufRef
   const int a = nt == 4 ? 2 : nt == 2 ? 1 : 0;
   MTL::ComputePipelineState* pso = s.fr[a][rt - 1][swiglu ? 1 : 0];
   if (!pso) return false;
+  // the pipeline's register-limited thread cap (e.g. lk_q6k_gemm_fr_4x1_hd: 448 < 16 simdgroups): fewer K splits
+  while (nsg > 1 && nsg * 32 > pso->maxTotalThreadsPerThreadgroup()) nsg /= 2;
   const uint32_t p[5] = {u32(m), u32(n), u32(k), nsg, res ? 1u : 0u};
   g.beginDispatch();
   g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
@@ -2376,6 +2378,10 @@ struct Q8Psos {
   // above, dequant_q8 into the f16 scratch + the f16 steel GEMM
   MTL::ComputePipelineState* direct[2][2] = {};
   MTL::ComputePipelineState* directAl[2][2] = {};  // the same, function constant 40 (lk_q_al): M % BM == N % BN == 0
+  // K-quants (f16.qk_big2_min_rows): the 128x64 tile (4x2 simdgroups) from this many rows (0 = off) [swiglu]
+  MTL::ComputePipelineState* direct2[2] = {};
+  MTL::ComputePipelineState* direct2Al[2] = {};
+  int big2Min = 0;
   int directMax = 1024, bigMin = 64, smallBm = 32, bk = 32;
   // f16.q40_k64_tiles "lo,hi" (2026-12-15, Gemma 4 L1): Q4_0 GEMMs whose 64x64 grid has lo..hi threadgroups take the
   // aligned 32x32x64 tile (q 8192 x 5376 at 128 rows: 256 tiles, 1.025 -> 0.982 vs MLX; o 5376 x 8192 = 168 tiles and
@@ -2508,7 +2514,10 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
     // loader only, default off: +0.7 %); 4-bit f16.q4_half_dequant (few-row, steel and tensor loaders, default on:
     // C11 microbench at 16 rows SwiGLU -16 %, iPhone tensor prefill -2 %, Mac steel at 128 rows neutral)
     if (mx) s->directMax = 0;  // MX: few-row (Mac MMA) kernels, no steel ones (dequant + f16 GEMM above the few-row range)
-    const bool hd = (qk || mx) ? false  // Q4_K / Q6_K / MX: f32 scale products, one rounding (no half path)
+    // K-quants: f16.qk_steel_sn = the steel loader's subnormal decode (bit-identical weights; only the direct
+    // M > 16 tiles read it: frHd / th test bits 4 / q40 / q80 explicitly)
+    const bool hd = qk ? kernelSetting(pc, "f16.qk_steel_sn", "1") == "1"  // L1 gate 128 rows q5k -2.2 % / q6k -4.0 % / q4k -2.3 % (2026-12-17)
+                    : mx ? false  // MX: f32 scale products, one rounding (no half path)
                     : bits == 4 ? kernelSetting(pc, "f16.q4_half_dequant", "1") == "1"
                     : q40     ? kernelSetting(pc, "f16.q40_half_dequant", "1") == "1"
                     : q80     ? kernelSetting(pc, "f16.q80_half_dequant", "0") == "1"
@@ -2517,6 +2526,9 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
     const bool qkSn = qk && kernelSetting(pc, "f16.qk_fr_sn", "1") == "1";  // default on: L1 16 rows q5k gate 1.28 -> 1.03, q6k 1.43 -> 0.96 (both orders)
     const std::string frHd = ((bits == 4 || q40) && hd) || qkSn ? "_hd" : "";
     if (q40 && hd) s->frNtMax2 = 2;
+    // K-quants: the few-row column tile above 8 rows (f16.qk_fr_nt2: 1 = NT 2, 0 = NT 4). Default NT 2 for Q5_K / Q6_K
+    // (L1 gate 16 rows ours / MLX: q5k 1.028 -> 0.896, q6k 0.958 -> 0.841); Q4_K tied (0.884 / 0.884): NT 4 kept
+    if (qk && kernelSetting(pc, "f16.qk_fr_nt2", bits == 51 || bits == 61 ? "1" : "0") == "1") s->frNtMax2 = 2;
     for (int a = 0; a < 3 && st.isOk(); ++a)
       for (int b = 0; b < 2 && st.isOk(); ++b)
         for (int sw = 0; sw < 2 && st.isOk(); ++sw) {
@@ -2684,6 +2696,15 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
         if (!(s->direct[t][sw] = pc.gpu->pipeline(fn))) st = Status::error("missing " + fn);
         else s->directAl[t][sw] = pc.gpu->pipelineBools(fn, {{40, true}});  // null -> the edge-checked kernel
       }
+    // Q5_K / Q6_K: 128x64 from 512 rows (L1 gate 512 rows, both arm orders: q5k -3.1 %, q6k -3.3 %; Q4_K +1.5 %: off)
+    if (st.isOk() && qk && s->bk == 32 && s->bigBm == 64) {
+      s->big2Min = std::atoi(kernelSetting(pc, "f16.qk_big2_min_rows", bits == 51 || bits == 61 ? "512" : "0").c_str());
+      for (int sw = 0; sw < 2 && st.isOk() && s->big2Min > 0; ++sw) {
+        const std::string fn = P + "gemm_128x64x32_4x2" + (sw ? glu : "") + (hd ? "_hd" : "");
+        if (!(s->direct2[sw] = pc.gpu->pipeline(fn))) st = Status::error("missing " + fn);
+        else s->direct2Al[sw] = pc.gpu->pipelineBools(fn, {{40, true}});
+      }
+    }
   }
   if (st.isOk() && !(s->rms = pc.gpu->pipeline(q40 ? "lk_g4_rmsnorm" : "lk_f16_rmsnorm"))) st = Status::error("missing lk_f16_rmsnorm");
   if (!st.isOk()) {
@@ -2773,7 +2794,9 @@ void encodeGemmQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, 
   const int64_t t64 = int64_t((m + 63) / 64) * ((n + 63) / 64);
   const bool k64 = s.k64[swiglu ? 1 : 0] && m % 32 == 0 && n % 32 == 0 && k % 64 == 0 && t64 >= s.k64Lo && t64 <= s.k64Hi;
   const bool big = big0 && !k64;
-  const int bn = big ? s.bigBn : 32, bm = big ? s.bigBm : k64 ? 32 : s.smallBm;
+  const int sw = swiglu ? 1 : 0;
+  const bool big2 = big && s.big2Min > 0 && m >= s.big2Min && s.direct2[sw];
+  const int bn = big2 ? 64 : big ? s.bigBn : 32, bm = big2 ? 128 : big ? s.bigBm : k64 ? 32 : s.smallBm;
   OptGemmParams p{m, n, k, k, k, n, n, (n + bn - 1) / bn, (m + bm - 1) / bm, 0, k / (k64 ? 64 : s.bk), 0, 0, res ? 1u : 0u, 0, 0.f};
   g.beginDispatch();
   g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
@@ -2787,7 +2810,8 @@ void encodeGemmQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, 
   MTL::ComputePipelineState* pso = s.direct[big ? 1 : 0][swiglu ? 1 : 0];
   if (m % bm == 0 && n % bn == 0 && s.directAl[big ? 1 : 0][swiglu ? 1 : 0]) pso = s.directAl[big ? 1 : 0][swiglu ? 1 : 0];
   if (k64) pso = s.k64[swiglu ? 1 : 0];
-  g.dispatchThreadgroups(pso, u32(p.tilesN), u32(p.tilesM), 1, big ? s.bigThreads : 128, 1, 1);
+  if (big2) pso = m % bm == 0 && n % bn == 0 && s.direct2Al[sw] ? s.direct2Al[sw] : s.direct2[sw];
+  g.dispatchThreadgroups(pso, u32(p.tilesN), u32(p.tilesM), 1, big2 ? 256 : big ? s.bigThreads : 128, 1, 1);
   g.addWork((swiglu ? 4.0 : 2.0) * m * n * k);
 }
 
@@ -2909,6 +2933,8 @@ bool encodeFewRowsQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& 
   const int a = nt == 4 ? 2 : nt == 2 ? 1 : 0;
   MTL::ComputePipelineState* pso = s.fr[a][rt - 1][swiglu ? 1 : 0];
   if (!pso) return false;
+  // the pipeline's register-limited thread cap (e.g. lk_q6k_gemm_fr_4x1_hd: 448 < 16 simdgroups): fewer K splits
+  while (nsg > 1 && nsg * 32 > pso->maxTotalThreadsPerThreadgroup()) nsg /= 2;
   const uint32_t p[5] = {u32(m), u32(n), u32(k), nsg, res ? 1u : 0u};
   g.beginDispatch();
   g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
@@ -2954,6 +2980,68 @@ void runGemmAddQ8(ExecCtx& ctx, const KernelArgs& a) {
   Epi e;
   e.res = &a.bufs[4];
   encodeSteel(g, s.gemm, a.bufs[0], 0, a.bufs[6], true, e, a.bufs[5], 0, int(m), int(n), int(k));
+}
+
+// gemm_iq4_opt / gemm_add_iq4_opt (Qwen3.8 IQ4_XS / IQ4_NL matrices, kernels/gpu/qwen38_opt.metal): ptrs x, q, s,
+// [res,] out, wf (scratch f16[N, K]). ints x(M, K) 0-1, q(N, K / 2) 2-3, s(N, K / 32) 4-5, [res 6-7,] out, wf.
+// M = 1: lk_iq4_gemv_<f16.iq4_gemv> (default 4x4); M > 1: lk_q38_dequant_iq4 into wf + the steel f16 GEMM.
+struct Iq4Psos {
+  OptGemmPsos gemm;
+  MTL::ComputePipelineState* gemv = nullptr;
+  MTL::ComputePipelineState* dequant = nullptr;
+  uint32_t nsg = 4, nr = 4;
+};
+Status prepareIq4(PrepareCtx& pc, const Op&, void** state) {
+  auto* s = new Iq4Psos;
+  Status st = loadGemmPsos(pc, s->gemm);
+  const std::string v = kernelSetting(pc, "f16.iq4_gemv", "4x4");
+  unsigned nsg = 0, nr = 0;
+  if (st.isOk() && (std::sscanf(v.c_str(), "%ux%u", &nsg, &nr) != 2 || !nsg || !nr))
+    st = Status::error("f16.iq4_gemv: NSGxNR, got " + v);
+  s->nsg = nsg, s->nr = nr;
+  if (st.isOk() && !(s->gemv = pc.gpu->pipeline("lk_iq4_gemv_" + v))) st = Status::error("missing lk_iq4_gemv_" + v);
+  if (st.isOk() && !(s->dequant = pc.gpu->pipeline("lk_q38_dequant_iq4"))) st = Status::error("missing lk_q38_dequant_iq4");
+  if (!st.isOk()) {
+    delete s;
+    return st;
+  }
+  *state = s;
+  return Status::ok();
+}
+void destroyIq4(void* s) { delete static_cast<Iq4Psos*>(s); }
+template <bool Res>
+void runGemmIq4(ExecCtx& ctx, const KernelArgs& a) {
+  GpuContext& g = *ctx.gpu;
+  const auto& s = *static_cast<const Iq4Psos*>(a.state);
+  const int64_t m = a.ints[0], k = a.ints[1], n = a.ints[2];
+  if (m == 0 || n == 0) return;
+  const BufRef &x = a.bufs[0], &q = a.bufs[1], &sc = a.bufs[2], &out = a.bufs[Res ? 4 : 3], &wf = a.bufs[Res ? 5 : 4];
+  const BufRef* res = Res ? &a.bufs[3] : nullptr;
+  if (m == 1) {
+    const uint32_t p[3] = {u32(n), u32(k), Res ? 1u : 0u};
+    g.beginDispatch();
+    g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
+    g.bind(1, static_cast<MTL::Buffer*>(q.mtlBuffer), q.offset);
+    g.bind(2, static_cast<MTL::Buffer*>(sc.mtlBuffer), sc.offset);
+    g.bind(3, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset);
+    const BufRef& rr = res ? *res : out;
+    g.bind(4, static_cast<MTL::Buffer*>(rr.mtlBuffer), rr.offset);
+    g.bindParams(5, p, sizeof p);
+    g.dispatchThreadgroups(s.gemv, u32((n + s.nr - 1) / s.nr), 1, 1, s.nsg * 32, 1, 1);
+    g.addWork(2.0 * double(n) * double(k));
+    return;
+  }
+  const uint32_t p[3] = {u32(n), u32(k), 0u};
+  g.beginDispatch();
+  g.bind(0, static_cast<MTL::Buffer*>(q.mtlBuffer), q.offset);
+  g.bind(1, static_cast<MTL::Buffer*>(sc.mtlBuffer), sc.offset);
+  g.bind(2, static_cast<MTL::Buffer*>(wf.mtlBuffer), wf.offset);
+  g.bindParams(3, p, sizeof p);
+  g.dispatch(s.dequant, uint64_t(k), uint64_t(n), 1, 256, 1, 1);
+  g.setNextBarrier(true);  // the GEMM reads the dequantized scratch
+  Epi e;
+  e.res = res;
+  encodeSteel(g, s.gemm, x, 0, wf, true, e, out, 0, int(m), int(n), int(k));
 }
 
 // gemm_q40_opt (the Gemma 4 port: the projections feed a post-norm, no residual): ptrs x, q, s, b (= s), out, scratch
@@ -5640,6 +5728,8 @@ void registerGpuF16Kernels() {
   // Q8_0 (the GGUF ports): the q8 host code with bits 80; the ops pass the scales in the biases slot (never read)
   registerKernel({"gemm_add_q80_opt_f16_gpu", Device::Gpu, prepareQ80, runGemmAddQ8, destroyQ8});
   registerKernel({"gemm_q80_opt_f16_gpu", Device::Gpu, prepareQ80, runGemmQ8NoRes, destroyQ8});
+  registerKernel({"gemm_iq4_opt_f16_gpu", Device::Gpu, prepareIq4, runGemmIq4<false>, destroyIq4});
+  registerKernel({"gemm_add_iq4_opt_f16_gpu", Device::Gpu, prepareIq4, runGemmIq4<true>, destroyIq4});
   registerKernel({"embedding_q80_opt_f16_gpu", Device::Gpu, preparePso<kEmbQ80>, runEmbeddingQ8, destroyPso});
   registerKernel({"lm_head_last_q80_opt_f16_gpu", Device::Gpu, preparePso<kLmHeadQ80>, runLmHeadQ8, destroyPso});
   // Q4_0 (the Gemma 4 port): the q8 host code with bits 40 (GeGLU gated ops; the ops pass the scales as biases)

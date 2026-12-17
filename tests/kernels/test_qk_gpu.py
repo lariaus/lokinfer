@@ -21,7 +21,8 @@ from models.llama3 import gguf  # noqa: E402
 U = 2.0 ** -11
 SUB = 2.0 ** -25
 SHAPES = [(1, 4096, 1024), (1, 3072, 3072), (1, 14336, 512), (1, 256, 8), (2, 4096, 512), (5, 3072, 1024),
-          (16, 1024, 640), (40, 4096, 256), (128, 3072, 384)]
+          (16, 1024, 640), (40, 4096, 256), (128, 3072, 384),
+          (4, 4096, 4096)]  # few-row NSG 16 x NT 4: the register-limited thread cap (q6k fr 4x1 hd: 448 threads)
 SWIGLU = [(1, 4096, 1024), (1, 256, 24), (9, 1024, 512), (100, 2048, 256)]
 FMTS = ["q4k", "q6k", "q5k"]
 FMTS_HEAD = ["q4k", "q6k", "q6h"]  # q6h: the certified Q6_K head layout (embedding / head / dequant only); q5k has no head ops
@@ -99,6 +100,15 @@ PATHS = [{}, {"f16.qk_fr_sn": "0"}, {"f16.q8_few_max_rows": "0"}, {"f16.q8_few_m
          # Apple10+ tensor-op loaders (pytest --device=iphone)
          {"f16.q8_tensor_max_rows": "4096"}, {"f16.q8_tensor_max_rows": "4096", "f16.qk_tensor_tile": "64x64"},
          {"f16.q8_tensor_max_rows": "4096", "f16.qk_swiglu_gu": "4096"}, {"f16.qk_tensor_small_rows": "16"}]
+# the steel loader's subnormal decode (f16.qk_steel_sn) on every direct tile
+SN_PATHS = [{"f16.qk_steel_sn": "1"}, {"f16.qk_steel_sn": "1", "f16.q8_big_min_rows": "2"},
+            {"f16.qk_steel_sn": "1", "f16.q8_tile_big": "128x64", "f16.q8_big_min_rows": "2"},
+            {"f16.qk_steel_sn": "1", "f16.q8_tile_big": "128x32", "f16.q8_big_min_rows": "2"},
+            {"f16.qk_steel_sn": "1", "f16.q8_tile_small": "64x32"},
+            {"f16.qk_steel_sn": "1", "f16.q8_few_max_rows": "0", "f16.q8_swiglu_split": "0"},
+            {"f16.qk_steel_sn": "0"}, {"f16.qk_big2_min_rows": "2", "f16.q8_big_min_rows": "2"},
+            {"f16.qk_big2_min_rows": "2", "f16.q8_big_min_rows": "2", "f16.qk_steel_sn": "0"}, {"f16.qk_fr_nt2": "1"}]
+PATHS += SN_PATHS
 IDS = lambda o: ",".join(f"{k}={v}" for k, v in o.items()) or "default"  # noqa: E731
 
 
@@ -122,7 +132,7 @@ def test_gemm_add_qk(fmt, m, k, n, opts):
     _check(got, ref, U * (1 + 2.0 ** -10) * np.abs(ref) + SUB + term, f"gemm_add_{fmt} {m}x{k}x{n}")
 
 
-@pytest.mark.parametrize("opts", PATHS[:8], ids=IDS)
+@pytest.mark.parametrize("opts", PATHS[:8] + SN_PATHS, ids=IDS)
 @pytest.mark.parametrize("fmt", FMTS)
 @pytest.mark.parametrize("m,k,n", [(1, 4096, 1024), (1, 256, 8), (5, 3072, 1024), (40, 4096, 256), (128, 3072, 384)])
 def test_gemm_qk_nores(fmt, m, k, n, opts):

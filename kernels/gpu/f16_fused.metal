@@ -5770,7 +5770,13 @@ struct LkQ4LoaderB {
 // The Q4_K / Q6_K B loader (BITS 41 / 61, the GGUF Q4_K_M port): LkQ4LoaderB's tiles and threads on the planar
 // repack; each thread forms NR weights of one row per K tile as half(fma(s, q, -o)) / half(s * (q - 32)) from the
 // exact f32 sub-block scales (one rounding; never a half d * sc product). NR | 32 (Q4_K) or NR | 16 (Q6_K).
-template <short BN, short BK, short TGP, int BITS>
+// HD (f16.qk_steel_sn): the subnormal decode. Nibble pairs (v, v + 4) of a uint masked in place (0x000f000f /
+// 0x00f000f0, plus once >> 8) are exact f16 subnormals in 2^-24 / 2^-20 units; the high bits of the same pair (Q5_K:
+// the byte duplicated into both halves; Q6_K: the two bytes in the two halves) masked in place too; one f32 fma per
+// pair rebuilds the exact integer q (in the pair's unit) and the usual single-rounding fma(s, q, -o) / s6 (q - 32)
+// uses the scale pre-multiplied by 2^24 / 2^20 (exact): bit-identical weights, no int -> float converts (4-cycle
+// quarter-rate pipe: ~12 -> ~2.4 issue slots per weight).
+template <short BN, short BK, short TGP, int BITS, bool HD = false>
 struct LkQkLoaderB {
   LKM_CONST short NR = BN * BK / TGP;
   static_assert(NR == 8 || NR == 16 || (NR == 32 && (BITS == 41 || BITS == 51)), "qk B loader: 8 / 16 (Q6_K) or 32 (Q4_K / Q5_K) weights per thread");
@@ -5815,6 +5821,33 @@ struct LkQkLoaderB {
       if (BITS == 41) so = lk_q4k_so(a + ro * lk_q4k_meta_row(k), kk);
       else if (BITS == 51) so = lk_q4k_so(b + ro * lk_q4k_meta_row(k), kk);
       else s6 = lk_q6k_s(b + ro * (k / 256) * 20, kk);
+      if (HD) {
+        const float sa = BITS == 61 ? s6 : so.x, sb = BITS == 61 ? -32.0f * s6 : -so.y;
+        const float s24 = sa * 16777216.0f, s20 = sa * 1048576.0f;
+        LKM_UNROLL
+        for (short o = 0; o < NR; o += 8) {
+          const uint v = *reinterpret_cast<const device uint*>(src + o / 2), v8 = v >> 8;
+          float2 q04 = float2(as_type<half2>(v & 0x000f000fu)), q15 = float2(as_type<half2>(v & 0x00f000f0u));
+          float2 q26 = float2(as_type<half2>(v8 & 0x000f000fu)), q37 = float2(as_type<half2>(v8 & 0x00f000f0u));
+          if (BITS == 51) {  // byte bits b of values o + b; w = byte in both halves: lane 0 bit j, lane 1 bit 16 + 4 + j
+            const uint hb = a[ro * (k / 8) + (kk + o) / 8], w = hb | (hb << 16);
+            q04 = fma(float2(as_type<half2>(w & 0x00100001u)), float2(16.0f, 1.0f), q04);      // 2^-24 | 2^-20 -> 2^-24
+            q15 = fma(float2(as_type<half2>(w & 0x00200002u)), float2(128.0f, 8.0f), q15);     // 2^-23 | 2^-19 -> 2^-20
+            q26 = fma(float2(as_type<half2>(w & 0x00400004u)), float2(4.0f, 0.25f), q26);      // 2^-22 | 2^-18 -> 2^-24
+            q37 = fma(float2(as_type<half2>(w & 0x00800008u)), float2(32.0f, 2.0f), q37);      // 2^-21 | 2^-17 -> 2^-20
+          } else if (BITS == 61) {  // 2-bit field t of byte j = value 4 j + t; bytes 0 / 1 (values o..o+3 / o+4..o+7) in the halves
+            const uint w = as_type<uint>(ushort2(*reinterpret_cast<const device packed_uchar2*>(a + ro * (k / 4) + (kk + o) / 4)));
+            q04 = fma(float2(as_type<half2>(w & 0x00030003u)), 16.0f, q04);  // 2^-24 -> 2^-24
+            q15 = fma(float2(as_type<half2>(w & 0x000c000cu)), 64.0f, q15);  // 2^-22 -> 2^-20
+            q26 = fma(float2(as_type<half2>(w & 0x00300030u)), 1.0f, q26);   // 2^-20 -> 2^-24
+            q37 = fma(float2(as_type<half2>(w & 0x00c000c0u)), 4.0f, q37);   // 2^-18 -> 2^-20
+          }
+          const float2 w04 = fma(s24, q04, sb), w15 = fma(s20, q15, sb), w26 = fma(s24, q26, sb), w37 = fma(s20, q37, sb);
+          *reinterpret_cast<threadgroup half4*>(d + o) = half4(float4(w04.x, w15.x, w26.x, w37.x));
+          *reinterpret_cast<threadgroup half4*>(d + o + 4) = half4(float4(w04.y, w15.y, w26.y, w37.y));
+        }
+        continue;
+      }
       LKM_UNROLL
       for (short o = 0; o < NR; o += 8) {
         const uint v = *reinterpret_cast<const device uint*>(src + o / 2);
@@ -5860,15 +5893,15 @@ struct LkQLoaderSel<4, BN, BK, TGP, HD> {
 };
 template <short BN, short BK, short TGP, bool HD>
 struct LkQLoaderSel<41, BN, BK, TGP, HD> {
-  using type = LkQkLoaderB<BN, BK, TGP, 41>;
+  using type = LkQkLoaderB<BN, BK, TGP, 41, HD>;
 };
 template <short BN, short BK, short TGP, bool HD>
 struct LkQLoaderSel<51, BN, BK, TGP, HD> {
-  using type = LkQkLoaderB<BN, BK, TGP, 51>;
+  using type = LkQkLoaderB<BN, BK, TGP, 51, HD>;
 };
 template <short BN, short BK, short TGP, bool HD>
 struct LkQLoaderSel<61, BN, BK, TGP, HD> {
-  using type = LkQkLoaderB<BN, BK, TGP, 61>;
+  using type = LkQkLoaderB<BN, BK, TGP, 61, HD>;
 };
 template <short BN, short BK, short TGP, bool HD>
 struct LkQLoaderSel<80, BN, BK, TGP, HD> {
@@ -6127,9 +6160,20 @@ LK_Q80_GEMM(128, 32, 32, 4, 1)
   lk_q8_gemm<BM, BN, BK, WM, WN, true, false, half, B>(const device half*, const device uchar*, const device half*,  \
                                        const device half*, device half*, const device half*,                        \
                                        const constant LkF16oGemmParams*, uint, uint, uint3);
+#define LK_QK_GEMM_HD(P, B, BM, BN, BK, WM, WN)                                                                     \
+  template [[host_name("lk_" #P "_gemm_" #BM "x" #BN "x" #BK "_" #WM "x" #WN "_hd")]] [[kernel]] void                 \
+  lk_q8_gemm<BM, BN, BK, WM, WN, false, true, half, B>(const device half*, const device uchar*, const device half*,  \
+                                        const device half*, device half*, const device half*,                       \
+                                        const constant LkF16oGemmParams*, uint, uint, uint3);                       \
+  template [[host_name("lk_" #P "_gemm_" #BM "x" #BN "x" #BK "_" #WM "x" #WN "_swiglu_hd")]] [[kernel]] void         \
+  lk_q8_gemm<BM, BN, BK, WM, WN, true, true, half, B>(const device half*, const device uchar*, const device half*,   \
+                                       const device half*, device half*, const device half*,                        \
+                                       const constant LkF16oGemmParams*, uint, uint, uint3);
 #define LK_QK_GEMM_ALL(P, B)                                                                                         \
   LK_QK_GEMM(P, B, 32, 32, 32, 2, 2) LK_QK_GEMM(P, B, 64, 32, 32, 2, 2) LK_QK_GEMM(P, B, 64, 64, 32, 2, 2)        \
   LK_QK_GEMM(P, B, 128, 64, 32, 4, 2) LK_QK_GEMM(P, B, 128, 32, 32, 4, 1)                                          \
+  LK_QK_GEMM_HD(P, B, 32, 32, 32, 2, 2) LK_QK_GEMM_HD(P, B, 64, 32, 32, 2, 2) LK_QK_GEMM_HD(P, B, 64, 64, 32, 2, 2) \
+  LK_QK_GEMM_HD(P, B, 128, 64, 32, 4, 2) LK_QK_GEMM_HD(P, B, 128, 32, 32, 4, 1)                                    \
   template [[host_name("lk_" #P "_gemm_32x32x32_2x2_f32")]] [[kernel]] void                                         \
   lk_q8_gemm<32, 32, 32, 2, 2, false, false, float, B>(const device half*, const device uchar*, const device half*,  \
       const device half*, device float*, const device half*, const constant LkF16oGemmParams*, uint, uint, uint3); \

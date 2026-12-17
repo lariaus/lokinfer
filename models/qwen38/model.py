@@ -281,6 +281,8 @@ def build_generate(sd: dict, variant: str = "basic", options: dict | None = None
             return F.gemm_qk_opt_f16_gpu(f, x, tuple(c(name + e) for e in pl))
         if variant == "opt" and f == "q80":
             return F.gemm_q80_opt_f16_gpu(x, c(name + ".q"), c(name + ".s"))
+        if variant == "opt" and f == "iq4":  # M = 1: the IQ4 GEMV; M > 1: dequant + f16 GEMM inside the op
+            return F.gemm_iq4_opt_f16_gpu(x, c(name + ".q"), c(name + ".s"))
         return F.gemm_f16_gpu(x, w(name))
 
     def mm_add(x, name, res):  # res + x @ w^T (the opt graph folds the residual add into the GEMM epilogue)
@@ -289,6 +291,8 @@ def build_generate(sd: dict, variant: str = "basic", options: dict | None = None
             return F.gemm_add_qk_opt_f16_gpu(f, x, tuple(c(name + e) for e in pl), res)
         if variant == "opt" and f == "q80":
             return F.gemm_add_q80_opt_f16_gpu(x, c(name + ".q"), c(name + ".s"), res)
+        if variant == "opt" and f == "iq4":
+            return F.gemm_add_iq4_opt_f16_gpu(x, c(name + ".q"), c(name + ".s"), res)
         return F.add_f16_gpu(res, mm(x, name))
 
     def fn(ids, pos, kv, conv, ssm):

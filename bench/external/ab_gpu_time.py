@@ -65,7 +65,7 @@ if MODEL in ("gemma4", "qwen38"):
 
 
 def make_q38(m):
-    """Qwen3.8 27B UD-Q5_K_M projections (models/qwen38/model.py opt graph): CASE = FMT:PROJ (FMT q4k | q5k | q6k | q80,
+    """Qwen3.8 27B UD-Q5_K_M projections (models/qwen38/model.py opt graph): CASE = FMT:PROJ (FMT q4k | q5k | q6k | q80 | iq4 (MLX side: 4-bit g32),
     PROJ q | qgate | k | v | qkv | z | gate | up | alpha) or FMT:PAIR for the projections whose N < K, raced as the
     model's dependent pair (zout = z -> out, gatedown = gate -> down, qo = qgate -> o; both matrices in FMT). Ours:
     gemm_qk_opt / gemm_q80_opt on lossless planar GGUF blocks (random raw blocks through models/llama3/gguf.py). MLX:
@@ -83,12 +83,18 @@ def make_q38(m):
         nn, kk = (int(v) for v in proj[2:].split("_"))
         mats[proj] = (nn, kk)
     ops = {"zout": ["z", "out"], "gatedown": ["gate", "down"], "qo": ["qgate", "o"]}.get(proj, [proj])
-    bits = {"q4k": 4, "q5k": 5, "q6k": 6, "q80": 8}[fmt]
-    bpw = {"q4k": 4.5, "q5k": 5.5, "q6k": 6.5625, "q80": 8.5}[fmt]
+    bits = {"q4k": 4, "q5k": 5, "q6k": 6, "q80": 8, "iq4": 4}[fmt]
+    bpw = {"q4k": 4.5, "q5k": 5.5, "q6k": 6.5625, "q80": 8.5, "iq4": 4.25}[fmt]
     rng = np.random.default_rng(m)
     raw_b = {"q4k": 144, "q5k": 176, "q6k": 210}
 
     def planes(n, k):
+        if fmt == "iq4":  # IQ4_XS blocks (136 B per 256: f16 d, 6-bit scales, indices) -> the fold's (q, s f32)
+            b = rng.integers(0, 256, size=(n, k // 256, 136), dtype=np.uint8)
+            b[:, :, 0:2] = (np.abs(rng.standard_normal((n, k // 256))) * 2e-5 + 1e-7).astype(np.float16).reshape(n, -1, 1).view(np.uint8)
+            from models.qwen38 import model as q38m
+            pl = q38m._planar("IQ4_XS", b.reshape(n, -1))[1]
+            return pl["q"], pl["s"]
         if fmt == "q80":
             return (rng.integers(-127, 128, size=(n, k), dtype=np.int8),
                     (np.abs(rng.standard_normal((n, k // 32))) * 0.02 / np.sqrt(k / 64) + 1e-4).astype(np.float16))
@@ -136,6 +142,8 @@ def make_q38(m):
     def gemm(x, w):
         if fmt == "q80":
             return F.gemm_q80_opt_f16_gpu(x, *w)
+        if fmt == "iq4":
+            return F.gemm_iq4_opt_f16_gpu(x, *w)
         return F.gemm_qk_opt_f16_gpu(fmt, x, w)
 
     def own(x_, *ws):
@@ -157,6 +165,95 @@ def make_q38(m):
 
     def f_own():
         mod(*a)
+        C.gpu_sync()
+    return f_mlx, f_own
+
+
+def make_q38_gdn(m):
+    """Qwen3.8 Gated DeltaNet core over m tokens (after the projections, before out): ours = the opt graph's gdn_conv ->
+    gdn_rec -> gdn_gated_norm; MLX = mlx-lm qwen3_5 GatedDeltaNet's (concat state, depthwise conv1d, silu, split,
+    normalize_qk, gated_delta_update (its packed Metal kernel), Qwen3NextRMSNormGated). m = 1: decode (states carried,
+    pos 7); m > 1: a prefill chunk at pos 0 (fresh states). A link = one layer: its own conv / ssm state (NS copies of
+    the 3 MB ssm state rotated, >= 48 MB so the states come from DRAM as in the model), z = the previous link's output
+    (the dependency), qkv / b / a fixed per link copy."""
+    import glob
+    mlp = sorted(glob.glob(str(Path.home() / "i/lokinfer-baselines/.venv-mlx/lib/python*/site-packages")))
+    if mlp and mlp[-1] not in sys.path:
+        sys.path.append(mlp[-1])
+    from mlx_lm.models.gated_delta import gated_delta_update, normalize_qk
+    from mlx_lm.models.activations import precise_swiglu
+    import mlx.nn as nn
+    HK, HV, DK, CD, ZD = 16, 48, 128, 10240, 6144
+    T_, pos = m, (7 if m == 1 else 0)
+    NS = 16
+    rng = np.random.default_rng(m)
+    qkv = [(rng.standard_normal((T_, CD)) * 0.5).astype(np.float16) for _ in range(NS)]
+    bb = [(rng.standard_normal((T_, HV))).astype(np.float16) for _ in range(NS)]
+    aa = [(rng.standard_normal((T_, HV))).astype(np.float16) for _ in range(NS)]
+    convw = (rng.standard_normal((CD, 4)) * 0.3).astype(np.float32)
+    A = rng.uniform(0.5, 8, HV).astype(np.float32)
+    dt = (rng.standard_normal(HV) * 0.3).astype(np.float32)
+    nw = (1 + 0.1 * rng.standard_normal(DK)).astype(np.float32)
+    z0 = (rng.standard_normal((T_, ZD)) * 0.5).astype(np.float16)
+    cst = [(rng.standard_normal((3, CD)) * 0.5).astype(np.float16) for _ in range(NS)]
+    sst = [(rng.standard_normal((HV * DK, DK)) * 0.05).astype(np.float32) for _ in range(NS)]
+    # MLX
+    mq = [mx.array(v) for v in qkv]
+    mb = [mx.array(v)[None] for v in bb]
+    ma = [mx.array(v)[None] for v in aa]
+    mcw = mx.array(convw.astype(np.float16)).reshape(CD, 4, 1)
+    mA, mdt, mnw = mx.array(np.log(A)), mx.array(dt), mx.array(nw.astype(np.float16))
+    mcs = [mx.array(v)[None] for v in cst]
+    mss = [mx.array(v.reshape(HV, DK, DK)) for v in sst]
+    mz = mx.array(z0)
+    mx.eval(*mq, *mb, *ma, mcw, mA, mdt, mnw, *mcs, *mss, mz)
+
+    def f_mlx():
+        z = mz
+        outs = []
+        for j in range(chain):
+            i = j % NS
+            ci = mx.concatenate([mcs[i], mq[i][None]], axis=1)
+            new_c = ci[:, -3:, :]
+            co = nn.silu(mx.conv1d(ci, mcw, groups=CD))
+            q, k, v = [t.reshape(1, T_, h, DK) for t, h in zip(mx.split(co, [HK * DK, 2 * HK * DK], -1), [HK, HK, HV])]
+            q, k = normalize_qk(q, k, inv_scale=DK ** -0.5, eps=1e-6)
+            o, st = gated_delta_update(q, k, v, ma[i], mb[i], mA, mdt, mss[i] if pos else None)
+            zz = z.reshape(1, T_, HV, DK)
+            y = precise_swiglu(o, zz, mx.fast.rms_norm(o, mnw, 1e-6))
+            z = y.reshape(T_, ZD)
+            outs += [new_c, st]
+        mx.eval(z, *outs)
+    # ours
+    lq = [lk.from_numpy(v, device="gpu") for v in qkv]
+    lb = [lk.from_numpy(v, device="gpu") for v in bb]
+    la = [lk.from_numpy(v, device="gpu") for v in aa]
+    lcw, lA, ldt, lnw = (lk.from_numpy(convw, device="gpu"), lk.from_numpy(-A, device="gpu"),
+                         lk.from_numpy(dt, device="gpu"), lk.from_numpy(nw, device="gpu"))
+    lcs = [lk.from_numpy(v, device="gpu", copy=True) for v in cst]
+    lss = [lk.from_numpy(v, device="gpu", copy=True) for v in sst]
+    lz = lk.from_numpy(z0, device="gpu")
+    lpos = lk.from_numpy(np.array([pos], np.int64))
+
+    def own(z_, pos_, *xs):
+        it = iter(xs)
+        q_, b_, a_ = [next(it) for _ in range(NS)], [next(it) for _ in range(NS)], [next(it) for _ in range(NS)]
+        cw_, A_, dt_, nw_ = next(it), next(it), next(it), next(it)
+        cs_, ss_ = [next(it) for _ in range(NS)], [next(it) for _ in range(NS)]
+        z = z_
+        for j in range(chain):
+            i = j % NS
+            y = F.gdn_conv_f16_gpu(q_[i], cw_, cs_[i], pos_)
+            r = F.gdn_rec_f16_gpu(y, b_[i], a_[i], A_, dt_, ss_[i], pos_, hk=HK)
+            z = F.gdn_gated_norm_f16_gpu(r, z, nw_, 1e-6)
+        return z
+    args = [lz, lpos] + lq + lb + la + [lcw, lA, ldt, lnw] + lcs + lss
+    types = [T(lz), lk.TensorType(lk.i64, [1])] + [T(v) for v in lq + lb + la + [lcw, lA, ldt, lnw]] + \
+            [lk.MutableType(lk.f16, [3, CD])] * NS + [lk.MutableType(lk.f32, [HV * DK, DK])] * NS
+    mod = lk.compile(own, input_types=types, options=opts)
+
+    def f_own():
+        mod(*args)
         C.gpu_sync()
     return f_mlx, f_own
 
@@ -1099,6 +1196,8 @@ def make_embdev(t):
 
 
 def make(m):
+    if MODEL == "qwen38" and case == "gdn":
+        return make_q38_gdn(m)
     if case in ("g4as", "g4ag"):
         return make_g4_attn(*m)
     if case in ("g4asq", "g4agq"):

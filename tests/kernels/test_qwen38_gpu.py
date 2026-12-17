@@ -86,6 +86,51 @@ def test_dequant_iq4(fmt, n, k, transpose):
     np.testing.assert_array_equal(got, ref.T if transpose else ref)
 
 
+IQ4_GEMVS = ["4x4", "4x2", "8x2", "8x1", "2x4", "4x8"]
+
+
+@pytest.mark.parametrize("fmt", ["IQ4_XS", "IQ4_NL"])
+@pytest.mark.parametrize("n,k", [(17408, 5120), (5120, 17408), (6144, 5120), (7, 512), (13, 256), (33, 768)])
+@pytest.mark.parametrize("variant", IQ4_GEMVS)
+@pytest.mark.parametrize("add", [False, True])
+def test_gemm_iq4_gemv(fmt, n, k, variant, add):
+    """The IQ4 decode GEMV (f16.iq4_gemv variants) vs x @ w^T in float64 on the exact weights (+ res)."""
+    _iq4_case(fmt, n, k, variant, add, 1)
+
+
+@pytest.mark.parametrize("fmt", ["IQ4_XS"])
+@pytest.mark.parametrize("n,k", [(6144, 5120), (33, 768)])
+@pytest.mark.parametrize("m", [2, 16, 130])
+@pytest.mark.parametrize("add", [False, True])
+def test_gemm_iq4_rows(fmt, n, k, m, add):
+    """M > 1: dequant to f16 + the f16 GEMM (the weights rounded to f16 once: dequant_iq4's exact rounding)."""
+    _iq4_case(fmt, n, k, "4x4", add, m)
+
+
+def _iq4_case(fmt, n, k, variant, add, m):
+    import lokinfer as lk
+    r = rng(n + 3 * k + len(fmt) + len(variant) + m)
+    raw = _raw_blocks(r, n, k, fmt)
+    f, p = M._planar(fmt, raw)
+    w = gguf.dequant(fmt, raw)  # exact in float64
+    if m > 1:
+        w = w.astype(np.float16).astype(np.float64)
+    x = h16(r, m, k)
+    res = h16(r, m, n)
+    ref = x.astype(np.float64) @ w.T + (res.astype(np.float64) if add else 0.0)
+    ins = [x, p["q"], p["s"]] + ([res] if add else [])
+    dt = {np.float16: lk.f16, np.float32: lk.f32, np.uint8: lk.u8}
+
+    def fn(*xs):
+        g = [lk.ops.to_gpu(v) for v in xs]
+        return lk.ops.to_cpu(F.gemm_add_iq4_opt_f16_gpu(*g) if add else F.gemm_iq4_opt_f16_gpu(*g))
+    types = [lk.TensorType(dt[a.dtype.type], list(a.shape)) for a in ins]
+    got = lk.compile(fn, input_types=types, options={"f16.iq4_gemv": variant})(*[lk.from_numpy(a) for a in ins]).numpy()
+    # f32 accumulation over K terms: ~K u32 relative to sum |x w|
+    e = 2.0 ** -23 * 4 * np.sqrt(k) * (np.abs(x.astype(np.float64)) @ np.abs(w.T))
+    check_f16(got, torch.from_numpy(ref), extra=e, what=f"gemm_iq4 {variant}")
+
+
 def _conv_ref(x, w, hist):
     full = np.concatenate([hist, x]).astype(np.float64)
     t = x.shape[0]

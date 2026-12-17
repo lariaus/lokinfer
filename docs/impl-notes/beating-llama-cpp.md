@@ -141,6 +141,33 @@ First run (M2 Max, 2026-12-15), ours default / llama.cpp (GPU time per call):
 - The q 8192 x 5376 M = 128 cell ran at ~7.5 TF/s on both sides vs ~5.5-6 elsewhere; re-run that cell alone
   (`8192x5376 128`) before acting on it.
 
+### K-quants + Q8_0, M = 1 .. 2048: `bench/llama_compare/mm_qk_vs_llama.swift` (Qwen3.8 27B shapes, 2026-12-17)
+
+The same harness for Q4_K / Q5_K / Q6_K / Q8_0 (format argument) against llama.cpp master 3c7ab9a
+(`<baselines>/llama.cpp-master`), on the Qwen3.8 27B projections (N x K: gate 17408 x 5120, down 5120 x 17408, qkv
+10240 x 5120, q 6144 x 5120, out 5120 x 6144, k 1024 x 5120) at M = 1 / 16 / 128 / 512 / 2048. Random valid llama.cpp
+blocks, converted on the CPU to our planar layouts (as models/llama3/gguf.py planar_q4_k / planar_q5_k / planar_q6_k /
+split_q8_0). llama.cpp per M (M2 class): M = 1 `kernel_mul_mv_<t>_f32` (nsg / nr0 from ggml-metal-impl.h); M = 16 the
+few-row MMA `kernel_mul_mv_mma_<t>_f32_nt<NT>_rt2` (Q5_K has its own kernel with ne00 as a constant; Q4_K / Q6_K / Q8_0
+at RT 2 the generic one); M > 16 `kernel_mul_mm_<t>_f32`. Ours = runGemmQ8NoRes defaults (`lk_<p>_gemv_ks_4x4s` /
+`lk_q80_gemv_ks_8x1`, `lk_<p>_gemm_fr_<NT>x<RT>_hd` / `lk_q80_gemm_fr_*`, the direct 64x64 / 32x32 GEMM up to 1024 rows,
+dequant + steel above). `--alts` adds alternatives, `--check-only` runs only the checks (CPU reference on 3 rows +
+llama.cpp on all values, 2e-2; all 4 formats x 6 shapes x 5 M passed, 2026-12-17). Our bytes are 1-2.5 % above
+llama.cpp's (the unpacked 6-bit scales); M = 1 GB/s is per side's own bytes.
+
+```
+K=<baselines>/llama.cpp-master/ggml/src
+for f in mul_mm mul_mv_mma mul_mv; do xcrun -sdk macosx metal -std=metal3.2 -O3 -I $K -I $K/ggml-metal -I $K/ggml-metal/kernels \
+  -c $K/ggml-metal/kernels/$f.metal -o $f.air; done && xcrun -sdk macosx metallib mul_mm.air mul_mv_mma.air mul_mv.air -o llama_mm_qk.metallib
+swiftc -O bench/llama_compare/mm_qk_vs_llama.swift -o mm_qk_vs_llama
+scripts/lk-lock /tmp/lokinfer-bigmodel.lock ./mm_qk_vs_llama llama_mm_qk.metallib <lokinfer.metallib> q5k [NxK|all] [M,M..|all] [--alts] [--check-only]
+```
+
+First run (M2 Max, 2026-12-17, Q5_K gate 17408 x 5120), ours default / llama.cpp: M = 1 0.697 (170.0 vs 243.7 us: 369
+vs 251 GB/s), 16 0.361 (507.7 vs 1404.6 us; `fr_2x2_hd` 0.316), 128 0.821 (2974 vs 3624 us), 512 0.778 (12867 vs 16537
+us; 128x64 direct 0.716, dequant + steel 0.752). llama.cpp's Q5_K few-row MMA reaches only ~2 TF/s here (in line with
+its in-model prefill 16 of 298.8 ms).
+
 ## 4. Do better than what they do, then re-check in-model
 
 - Copy the idea, not the code: `lk_f16o_gemv_ks_<SG>x<R>` (K split, our epilogues) beat their kernel by 3-10 % per

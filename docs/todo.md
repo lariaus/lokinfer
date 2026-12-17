@@ -107,6 +107,15 @@ the recorded page and agrees.
       Status 22:06: decode GEMVs flipped with the subnormal decode (default 4x4s for q4k / q5k / q6k): q5k 0.85-0.91,
       q6k 0.86-0.90, q4k 0.83-0.89, q80 0.87 vs MLX at M = 1. Next: small-N pairs (k / v / alpha), iq4 GEMV,
       prefill rows 16 / 128 / 512 / 2048 (q5k 16 = 1.26), GDN / attention cells, then the full L1 sweep.
+      Status 22:32: 16 rows: few-row subnormal decode on (q5k gate 1.03, q6k 0.96, q4k 0.90); prefill gate vs MLX:
+      128 rows q5k 0.997 / q6k 0.999 / q4k 0.978, 512 0.962 / 0.962 / 0.943, 2048 0.80 / 0.79 / 0.87. llama.cpp
+      kernel harness (bench/llama_compare/mm_qk_vs_llama.swift) built: q5k gate ours / llama.cpp 0.70 (M 1), 0.36 (16),
+      0.82 (128), 0.78 (512). Counters at 128 rows: q5k loader MMA 77 % vs f16 GEMM 87.5 % -> steel subnormal loader
+      (f16.qk_steel_sn) built + tests pass, racing. Leads: few-row NT 2 at 16 rows (-13 %), 128x64 tile at 512 (-8 %).
+      Status 22:50: steel subnormal loader default on (128 rows q5k 0.974 / q6k 0.959 / q4k 0.956); 128x64 from 512
+      rows for q5k / q6k; few-row NT 2 for q5k / q6k (16 rows q5k 0.896, q6k 0.841, q4k 0.884): no gate loser left
+      at 1 / 16 / 128 / 512 / 2048 rows. IQ4 GEMV built (decode gate 0.957, z 0.906, gatedown 0.945). Next: NT 2
+      guard race, GDN cells (race case built), attention, norms / head / embedding, iq4 at 16+ rows, k / v pairs.
 - [ ] Q38.13 results.html entries + homepage shapes (L2 record vs the fastest reference)
 - [ ] Q38.14-15 beat every reference on every case (L1 then L2)
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests

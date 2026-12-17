@@ -2057,6 +2057,41 @@ def dequant_iq4_f16_gpu(q, s, transpose=False):
     return _dequant_iq4(q, s, transpose=_int(int(bool(transpose)), "transpose"))
 
 
+def _iq4_rule(x, q, s):
+    _f16(x, rank=2)
+    _u8t(q, "q")
+    _f32t(s, "s", 2)
+    k = _static(q.shape[1], "K / 2") * 2
+    check(k % 32 == 0 and _static(x.shape[1], "K") == k, "x must be f16[M, K] with K = 2 q.shape[1], K % 32 == 0")
+    check(_static(s.shape[1], "K / 32") * 32 == k and as_dim(s.shape[0]) == as_dim(q.shape[0]), "s must be f32[N, K / 32]")
+    return q.shape[0], k
+
+
+@kernel_op("gemm_iq4_opt_f16_gpu", scratch=1)
+def _gemm_iq4(x, q, s):
+    n, k = _iq4_rule(x, q, s)
+    return TensorType(f16, [x.shape[0], n]), TensorType(f16, [n, k])
+
+
+@kernel_op("gemm_add_iq4_opt_f16_gpu", scratch=1)
+def _gemm_add_iq4(x, q, s, res):
+    n, k = _iq4_rule(x, q, s)
+    _res_rule(x, None, res, n)
+    return TensorType(f16, [x.shape[0], n]), TensorType(f16, [n, k])
+
+
+def gemm_iq4_opt_f16_gpu(x, q, s):
+    """x f16[M, K] @ w^T for the IQ4 planar layout (q codebook indices u8[N, K / 2], s f32[N, K / 32]): M = 1 the decode
+    GEMV (kernels/gpu/qwen38_opt.metal; f32 accumulation on the exact w = s kvalues_iq4nl[q]); M > 1 dequant to f16 +
+    the f16 GEMM."""
+    return _gemm_iq4(x, q, s)
+
+
+def gemm_add_iq4_opt_f16_gpu(x, q, s, res):
+    """gemm_iq4_opt + res f16[M, N] (added in f32 before the one rounding)."""
+    return _gemm_add_iq4(x, q, s, res)
+
+
 @kernel_op("gdn_conv_f16_gpu", inout=[2])
 def gdn_conv_f16_gpu(x, w, st, pos):
     """Gated DeltaNet causal conv (kernel 4) + SiLU: y[t, c] = f16(silu(sum_k w[c, k] x[t - 3 + k, c])) over x f16[T, C]

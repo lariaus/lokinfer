@@ -124,6 +124,17 @@ def q40_gemv_case(name, k, n, geglu, m=1):
     return name, [(f16, (m, k), 1.0), (u8, (rows, k // 2), 1.0), (f16, (rows, k // 32), 0.01)], fn, fn
 
 
+def qk_case(name, fmt, k, n, m):
+    # Qwen3.8 27B K-quant projection (random planar GGUF blocks: q nibbles [N, K / 2], q5k 5th bits [N, K / 8] / q6k
+    # 2-bit highs [N, K / 4], meta per 256 values) through gemm_qk_opt (M = 1 GEMV, 2..16 few-row MMA, above: the steel
+    # loader / dequant + f16 GEMM). Random meta bytes: f16 d / dmin may be inf / nan, fine for counters / timing.
+    hb = {"q4k": 0, "q5k": k // 8, "q6k": k // 4}[fmt]
+    mb = (20 if fmt != "q6k" else 20) * (k // 256)
+    specs = [(f16, (m, k), 1.0), (u8, (n, k // 2), 1.0)] + ([(u8, (n, hb), 1.0)] if hb else []) + [(u8, (n, mb), 1.0)]
+    fn = lambda x, *w: F.gemm_qk_opt_f16_gpu(fmt, x, w)
+    return name, specs, fn, fn
+
+
 def gqa8b_case(name, t, pos):
     """Llama 3.1 8B prefill attention (32 q heads, 8 kv heads, head dim 128): q [t, 4096], caches [cap, 1024]
     (2026-12-03, Mac own attention counters; run with LOKINFER_F16_ATTN_OWN=<variant> so the own kernel runs)."""
@@ -199,6 +210,10 @@ def cases(iphone: bool):
     for m in (128, 1024):
         out.append(q40_gemv_case(f"gemm_q40 g4 gu-plain M={m} [5376x43008]", 5376, 43008, False, m))
         out.append(gemm_case(f"gemm f16 g4 gu-plain M={m} [5376x43008]", m, 5376, 43008, "plain"))
+    # Qwen3.8 27B UD-Q5_K_M (2026-12-17): K-quant prefill GEMMs at 128 rows vs the f16 GEMM of the same shape
+    for fmt in ("q4k", "q5k", "q6k"):
+        out.append(qk_case(f"gemm_{fmt} q38 gate M=128 [5120x17408]", fmt, 5120, 17408, 128))
+    out.append(gemm_case("gemm f16 q38 gate M=128 [5120x17408]", 128, 5120, 17408, "plain"))
     if not iphone:
         out.append(gqa_case("attention_gqa prefill T=2048 pos=13570", 2048, 13_570))
     for s in (3900,) + (() if iphone else (15_600,)):
