@@ -35,7 +35,7 @@ Hugging Face checkpoint, the same as `lokinfer-transcribe`. `LOKI_DICTATION_MODE
 - **Review export:** after the paste, every take longer than 60 s is also copied to
   `~/i/ai-review-exp/entries/record<N>/`. N is the highest existing `record<N>` + 1. The folder holds `audio.m4a` and
   `entry.json` only. The `entry.json` fields are: source id / createdAt (ms) / path / origin "LokiDictation", and
-  recorddb with name "LokiDictation <N>", the duration and a fixed howToReview
+  recorddb with name "LokiDictation <N>", the duration, reviews "content-review" and a fixed howToReview
   (`Sources/VoiceDictationCore/ReviewExporter.swift`). The export runs in the background and never blocks or changes
   the paste. On failure it removes the partial folder and logs `review export failed: ...`; on success it logs
   `review export: <folder>`.

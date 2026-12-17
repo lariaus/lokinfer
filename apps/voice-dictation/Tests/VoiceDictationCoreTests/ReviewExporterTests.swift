@@ -59,6 +59,7 @@ struct ReviewExporterTests {
 		#expect(entry.recorddb.durationSeconds == 92.476)
 		#expect(entry.recorddb.label == "")
 		#expect(entry.recorddb.howToReview == ReviewExporter.howToReview)
+		#expect(entry.recorddb.reviews == "content-review")
 	}
 
 	@Test func failedCopyLeavesNoFolder() throws {

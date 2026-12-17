@@ -59,6 +59,7 @@ public struct ReviewExporter: Sendable {
 			public var durationSeconds: Double
 			public var label: String
 			public var howToReview: String
+			public var reviews: String
 		}
 		public var source: Source
 		public var recorddb: RecordDB
@@ -77,7 +78,8 @@ public struct ReviewExporter: Sendable {
 				ext: ".m4a",
 				durationSeconds: (duration * 1000).rounded() / 1000,
 				label: "",
-				howToReview: howToReview
+				howToReview: howToReview,
+				reviews: "content-review"  // only takes of 60 s or more are exported, all queued for review
 			)
 		)
 	}
