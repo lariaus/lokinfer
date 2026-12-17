@@ -2706,3 +2706,4 @@ Night (phone back, autonomous):
 - 00:12-00:18 (6 min) prefill 128 per-kernel profile; decode C=128 recorded 49.59 ms (was 50.61).
 - 00:19-00:29 (10 min) sliding decode attention split-size races; 208 keys/split at full window (-8 % L1), kept.
 - 00:30-00:48 global decode attention 15 splits (L1 -17..-23 % from 512 keys up), kept; L2 decode C=16384 A/B next.
+- 00:49-01:11 L2 decode C=16384 A B B A new vs old attention: -0.9 % (clock-limited after the 16k prefill); profile.

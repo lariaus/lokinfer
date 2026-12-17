@@ -647,3 +647,11 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
   56.7, 73.1 / 56.5 (-23 %); 1@16384 687.7 / 626.9, 817.2 / 648.9 (-9..-21 %); g4ag 4@1024 155.0 / 155.5, 156.1 /
   155.5 (tie after the few-row exception). Tests 85 passed.
 - Per token: 10 global layers x ~17 / ~45 / ~150 us at C = 1024 / 4096 / 16384.
+
+## 2026-12-17 00:49-01:11 · L2 decode C=16384, tonight's decode attention vs the 12-15 rule
+- A B B A (mac_wait_cool each; old = min splits 1,8 + split keys 128,128 + full-window 128 + model.fuse_qkv 0): new
+  84.96 / 81.74 ms, old 84.13 / 84.00 ms (-0.9 % mean). Kept (L1 -8..-23 % on the attention cells).
+- All four far above the recorded 67.2 ms (12-15): profile decode 16384 (10 calls after the 16k prefill): kernel sum
+  58.3 -> 86.2 ms call by call, GEMVs 63.6 ms in the last call vs 45 ms at full clock -> the post-prefill clock drop
+  (diary 12-15 06:42), not code. Attention 14.9 ms in that call (sliding 50 x ~60 us + global 10 x ~650 us at full
+  clock ~ 9.5 ms).
