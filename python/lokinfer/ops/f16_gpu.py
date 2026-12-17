@@ -1959,7 +1959,7 @@ def _attention_g4_dec(q, kc, vc, pos, *, kv_heads, q_heads, ring, scale, window)
 
 def attention_g4_dec_f16_gpu(q, kc, vc, pos, q_heads=32, kv_heads=16, window=0, ring=False, scale=1.0):
     """Gemma 4 attention for decode / few rows (the opt graph): causal GQA of q f16[T, Hq hd] (row i at position
-    pos + i) over the caches f16[P, Hkv hd] (hd 256 with Hq / Hkv = 2, or 512 with 8); window > 0: keys
+    pos + i) over the caches f16[P, Hkv hd] (hd 256 with Hq / Hkv = 2 or 6, or 512 with 8); window > 0: keys
     pos + i - window + 1 .. pos + i; ring: sequence row j lives at cache row j % P (P >= window + T - 1 unless
     pos + T <= P; the caller writes the T new rows first). Key-split
     partials + a combine, rows in blocks of 16 -> f16[T, Hq hd]."""

@@ -33,7 +33,7 @@ from lokinfer import _lokinfer as C
 from lokinfer.ops import f16_gpu as F
 
 case = sys.argv[1]
-rows = [tuple(int(x) for x in v.split(":")) if case in ("attn", "ropekv", "scatter", "lmattn", "g4as", "g4ag", "g4asq", "g4agq") else int(v) for v in sys.argv[2].split(",")]
+rows = [tuple(int(x) for x in v.split(":")) if case in ("attn", "ropekv", "scatter", "lmattn", "g4as", "g4ag", "g4asq", "g4agq", "q38a") else int(v) for v in sys.argv[2].split(",")]
 blocks = int(sys.argv[3]) if len(sys.argv) > 3 else 8
 max_calls = int(os.environ.get("MAX_CALLS", "20" if case in ("emb", "scatter", "addpos", "embdev", "rms") else "60"))  # tiny ops: dispatch count = xctrace save time
 block_s, gap_s = float(os.environ.get("BLOCK_S", "0.2")), float(os.environ.get("GAP_S", "0.01"))  # 2026-12-09: blocks are found by CPU windows, so idle gaps are only jitter; 0.1-0.4 s idle gaps let the GPU clock drop between blocks (time stopped scaling with the work, per-pair spread 0.4..1.3)
@@ -364,12 +364,16 @@ def make_g4_attn(t, pos):
     ring cache, MLX: mlx-lm's RotatingKVCache = the last window - 1 + t keys, a bool sliding mask when t > 1), g4ag =
     global layer (hd 512, 32 / 4, causal over pos + t keys). Ours = the opt graph's attention op. Chained on q; the
     links rotate over NC distinct K / V copies (>= 128 MB in total: every link reads DRAM, as every layer reads its own
-    cache in the model -- one copy stays in the 48 MB SLC: 2026-12-14, sliding 1@1100 ran above DRAM bandwidth)."""
+    cache in the model -- one copy stays in the 48 MB SLC: 2026-12-14, sliding 1@1100 ran above DRAM bandwidth).
+    CASE q38a (2026-12-17) = Qwen3.8 27B full-attention layer: hd 256, 24 q / 4 kv heads, causal, scale 1/16."""
     sl = case == "g4as"
     hd, hkv, win = (256, 16, 1024) if sl else (512, 4, 0)
+    qh, sc = 32, 1.0
+    if case == "q38a":
+        hd, hkv, win, qh, sc = 256, 4, 0, 24, 1 / 16
     cap = 2048 if sl else pos + t
     rng = np.random.default_rng(t + pos)
-    qn = (rng.standard_normal((t, 32 * hd)) * 0.05).astype(np.float16)
+    qn = (rng.standard_normal((t, qh * hd)) * 0.05).astype(np.float16)
     nc = max(1, min(chain, int(np.ceil(128e6 / (2 * cap * hkv * hd * 2)))))
     lo = max(0, pos - (win - 1)) if sl else 0
     seq = np.arange(lo, pos + t)
@@ -389,14 +393,14 @@ def make_g4_attn(t, pos):
         MKV.append((mx.array(mkn.reshape(nk, hkv, hd).transpose(1, 0, 2)[None]),
                     mx.array(mvn.reshape(nk, hkv, hd).transpose(1, 0, 2)[None])))
         LKV.append((lk.from_numpy(kc, device="gpu"), lk.from_numpy(vc, device="gpu")))
-    mq = mx.array(qn.reshape(t, 32, hd).transpose(1, 0, 2)[None])
+    mq = mx.array(qn.reshape(t, qh, hd).transpose(1, 0, 2)[None])
     mx.eval(mq, *[a for kv in MKV for a in kv])
 
     def f_mlx():
         o = mq
         for c in range(chain):
             mk, mv = MKV[c % nc]
-            o = mx.fast.scaled_dot_product_attention(o, mk, mv, scale=1.0, mask=mask)
+            o = mx.fast.scaled_dot_product_attention(o, mk, mv, scale=sc, mask=mask)
         mx.eval(o)
     q = lk.from_numpy(qn, device="gpu")
     P = lk.from_numpy(np.array([pos], np.int64))
@@ -405,7 +409,7 @@ def make_g4_attn(t, pos):
         o = q_
         for c in range(chain):
             kk, vv = kvs[2 * (c % nc)], kvs[2 * (c % nc) + 1]
-            o = F.attention_g4_dec_f16_gpu(o, kk, vv, p_, q_heads=32, kv_heads=hkv, window=win, ring=sl, scale=1.0)
+            o = F.attention_g4_dec_f16_gpu(o, kk, vv, p_, q_heads=qh, kv_heads=hkv, window=win, ring=sl, scale=sc)
         return o
     args = [q, P] + [a for kv in LKV for a in kv]
     mod = lk.compile(own, input_types=[T(a) for a in args], options=opts)
@@ -1198,7 +1202,7 @@ def make_embdev(t):
 def make(m):
     if MODEL == "qwen38" and case == "gdn":
         return make_q38_gdn(m)
-    if case in ("g4as", "g4ag"):
+    if case in ("g4as", "g4ag", "q38a"):
         return make_g4_attn(*m)
     if case in ("g4asq", "g4agq"):
         return make_g4_attnq(*m)

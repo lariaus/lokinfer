@@ -408,8 +408,8 @@ template <uint HD, uint G, uint KS, uint UN, uint GS = 1, bool QKV = false>
                                   uint3 tg [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]],
                                   uint sg [[simdgroup_index_in_threadgroup]]) {
   constexpr uint PER = HD / 32, PS = HD + 4, NG = G / GS;
-  using VG = metal::conditional_t<GS == 1, float, metal::conditional_t<GS == 2, float2, float4>>;
-  static_assert(GS == 1 || GS == 2 || GS == 4, "GS 1 / 2 / 4");
+  using VG = metal::conditional_t<GS == 1, float, metal::conditional_t<GS == 2, float2, metal::conditional_t<GS == 3, float3, float4>>>;
+  static_assert(GS >= 1 && GS <= 4 && G % GS == 0, "GS 1..4 dividing G");
   threadgroup float tm[KS][G], tl[KS][G];
   threadgroup float tacc[KS > 1 ? KS : 1][KS > 1 ? G : 1][HD];
   const uint kv = tg.x, s = tg.y, row = tg.z, gg = sg % NG, ks = sg / NG;
@@ -581,6 +581,9 @@ template <uint HD, uint G, uint KS, uint UN, uint GS = 1, bool QKV = false>
 LK_G4_DEC(256, 2, 1, 4) LK_G4_DEC(256, 2, 2, 4) LK_G4_DEC(256, 2, 4, 4) LK_G4_DEC(256, 2, 2, 8) LK_G4_DEC(256, 2, 4, 8)
 LK_G4_DEC(512, 8, 1, 4) LK_G4_DEC(512, 8, 1, 2) LK_G4_DEC(512, 8, 1, 8)
 LK_G4_DEC_GS(256, 2, 1, 4, 2) LK_G4_DEC_GS(256, 2, 2, 4, 2) LK_G4_DEC_GS(256, 2, 4, 4, 2)
+// Qwen3.8 27B (hd 256, G 6: 24 q heads over 4 kv heads)
+LK_G4_DEC_GS(256, 6, 1, 4, 1) LK_G4_DEC_GS(256, 6, 1, 4, 2) LK_G4_DEC_GS(256, 6, 1, 4, 3) LK_G4_DEC_GS(256, 6, 2, 4, 2)
+LK_G4_DEC_GS(256, 6, 2, 4, 3) LK_G4_DEC_GS(256, 6, 2, 4, 1) LK_G4_DEC_GS(256, 6, 4, 4, 3)
 LK_G4_DEC_GS(512, 8, 1, 4, 2) LK_G4_DEC_GS(512, 8, 1, 2, 2) LK_G4_DEC_GS(512, 8, 1, 8, 2) LK_G4_DEC_GS(512, 8, 1, 2, 4)
 
 
@@ -614,8 +617,14 @@ template <uint HD, uint G, uint BK>
   const short rf = sg / DS, ds = sg % DS;
   const ushort lane = tidx % 32, qid = lane / 4;
   const short fr = (qid & 4) + (lane / 2) % 4, fc = (qid & 2) * 2 + (lane % 2) * 2;
-  const int pos = int(posp[0]), row0 = int(tg.x) * R, kv = int(tg.y);
-  const int mr = rf * 8 + fr, gq = mr / R, ri = mr % R;  // this lane's matrix row: head kv * G + gq, query row row0 + ri
+  // G | 32: matrix row mr = head (mr / R) x query row (mr % R). Otherwise (Qwen3.8 G 6, 2026-12-17; the packed-GQA
+  // row map of FlashAttention 3's PackGQA): the threadgroup's 32 matrix rows are the (query row, head) pairs
+  // 32 tg.x .. 32 tg.x + 31 of the row-major T x G list, every lane used (5.33 query rows per threadgroup)
+  constexpr bool PK = 32 % G != 0;
+  const int pos = int(posp[0]), row0 = PK ? int(tg.x) * 32 / int(G) : int(tg.x) * R, kv = int(tg.y);
+  const int mr = rf * 8 + fr;  // this lane's matrix row: head kv * G + gq, query row row0 + ri
+  const int gq = PK ? (int(tg.x) * 32 + mr) % int(G) : mr / R;
+  const int ri = PK ? (int(tg.x) * 32 + mr) / int(G) - row0 : mr % R;
   const int qrow = min(row0 + ri, int(p.t) - 1), myPos = pos + row0 + ri;
   const int qstride = int(p.q_heads) * HD, kvstride = int(p.kv_heads) * HD;
   const int dim0 = ds * 128;
@@ -633,7 +642,7 @@ template <uint HD, uint G, uint BK>
   _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) O[d] = make_filled_simdgroup_matrix<float, 8>(0.f);
   float mrow = -INFINITY, lrow = 0.f;
   const float sl2 = p.scale * M_LOG2E_F;
-  const int rowsHere = min(int(R), int(p.t) - row0);
+  const int rowsHere = PK ? min((int(tg.x) * 32 + 31) / int(G), int(p.t) - 1) - row0 + 1 : min(int(R), int(p.t) - row0);
   const int firstPos = pos + row0, lastPos = pos + row0 + rowsHere - 1;
   const int lo = p.window ? max(0, firstPos - int(p.window) + 1) : 0;
   const int kBeg = lo / BK * BK;
@@ -751,6 +760,7 @@ template <uint HD, uint G, uint BK>
   template [[host_name("lk_g4_attn_pf_hd" #HD "_g" #G "_bk" #BK)]] [[kernel]] decltype(lk_g4_attn_pf<HD, G, BK>)       \
       lk_g4_attn_pf<HD, G, BK>;
 LK_G4_PF(256, 2, 32) LK_G4_PF(256, 2, 16) LK_G4_PF(512, 8, 16) LK_G4_PF(512, 8, 8)
+LK_G4_PF(256, 6, 16) LK_G4_PF(256, 6, 32)
 
 
 // ---- MMA decode attention for the global layers (2026-12-17; research: CUTLASS's GQA decode example / MpFA pack a

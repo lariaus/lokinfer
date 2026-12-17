@@ -100,14 +100,16 @@ def test_gemm_iq4_gemv(fmt, n, k, variant, add):
 
 @pytest.mark.parametrize("fmt", ["IQ4_XS"])
 @pytest.mark.parametrize("n,k", [(6144, 5120), (33, 768)])
-@pytest.mark.parametrize("m", [2, 16, 130])
+@pytest.mark.parametrize("m", [2, 5, 9, 16, 130])
 @pytest.mark.parametrize("add", [False, True])
-def test_gemm_iq4_rows(fmt, n, k, m, add):
-    """M > 1: dequant to f16 + the f16 GEMM (the weights rounded to f16 once: dequant_iq4's exact rounding)."""
-    _iq4_case(fmt, n, k, "4x4", add, m)
+@pytest.mark.parametrize("fr", ["1", "0"])
+def test_gemm_iq4_rows(fmt, n, k, m, add, fr):
+    """M > 1: the few-row kernel (2..16 rows, f16.iq4_fr 1) or dequant to f16 + the f16 GEMM; both use the weights
+    rounded to f16 once (dequant_iq4's exact rounding)."""
+    _iq4_case(fmt, n, k, "4x4", add, m, fr)
 
 
-def _iq4_case(fmt, n, k, variant, add, m):
+def _iq4_case(fmt, n, k, variant, add, m, fr="1"):
     import lokinfer as lk
     r = rng(n + 3 * k + len(fmt) + len(variant) + m)
     raw = _raw_blocks(r, n, k, fmt)
@@ -125,7 +127,7 @@ def _iq4_case(fmt, n, k, variant, add, m):
         g = [lk.ops.to_gpu(v) for v in xs]
         return lk.ops.to_cpu(F.gemm_add_iq4_opt_f16_gpu(*g) if add else F.gemm_iq4_opt_f16_gpu(*g))
     types = [lk.TensorType(dt[a.dtype.type], list(a.shape)) for a in ins]
-    got = lk.compile(fn, input_types=types, options={"f16.iq4_gemv": variant})(*[lk.from_numpy(a) for a in ins]).numpy()
+    got = lk.compile(fn, input_types=types, options={"f16.iq4_gemv": variant, "f16.iq4_fr": fr})(*[lk.from_numpy(a) for a in ins]).numpy()
     # f32 accumulation over K terms: ~K u32 relative to sum |x w|
     e = 2.0 ** -23 * 4 * np.sqrt(k) * (np.abs(x.astype(np.float64)) @ np.abs(w.T))
     check_f16(got, torch.from_numpy(ref), extra=e, what=f"gemm_iq4 {variant}")

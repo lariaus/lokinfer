@@ -194,3 +194,24 @@ A full review of how I measure, checked against the tools already here; each ite
 - GDN race case added to ab_gpu_time (CASE gdn, MODEL=qwen38): conv -> recurrence -> gated norm vs mlx-lm qwen3_5's own
   sequence (conv1d, normalize_qk, gated_delta_update with its packed kernel, RMSNormGated), one link per layer with
   its own states (16 rotated copies of the 3 MB ssm state), z = the previous link's output.
+
+### 2026-12-17 23:04-23:19 · per-op profile -> decode attention G 6; IQ4 few-row kernel
+- Per-op profile of the opt forward (decode 1@1024): attention_g4_f16_gpu (the basic kernel: grid T / 4 x q heads, no
+  key splits, every q head re-reads its kv head) = 90.8 of 152 ms of kernel time per token (5.7 ms per layer). Prefill
+  16: gemm_iq4 34.5 ms of 19 calls = the dequant path (1.8 ms each).
+- Decode attention: the key-split decode kernel (lk_g4_attn_decode) is generic in G; added GS 3 (float3 score vectors)
+  and seven hd 256 G 6 instantiations (GS 1 / 2 / 3 x KS 1 / 2, GS 3 KS 4); attention_g4_dec_f16_gpu takes G 6 (the
+  flash prefill assumes G | 32, so G 6 runs the decode kernel at every row count in 16-row blocks); setting g4.dec_g6
+  "VAR,MIN_SPLITS,SPLIT_KEYS". Research: MLX's sdpa_vector_2pass GQA variant loads each K / V row once for the whole
+  group; split-K over 64-256 partitions per kv head + one LSE combine is the usual long-context answer.
+- L1 race (q38a = 24 q / 4 kv heads, scale 1/16, MLX sdpa; 7 variants x 4 contexts, then the top 4 again): gs2 ks2 +
+  15 splits (60 threadgroups = 2 per core, the Gemma hd 512 lesson) wins every context: 1@128 / 1024 / 4096 / 16384
+  0.79 / 0.65 / 0.72 / 0.77 (36 us at 1024 keys vs 5.7 ms before). gs1 ks2 and 8 splits lose at 4096+ (0.99-1.27);
+  30 splits lose 4-17 %.
+- Prefill rows on the same op: 16 rows 0.25 vs MLX; 128 / 512 / 2048 rows 1.79 / 2.47 / 2.96 (still 5x faster than
+  the basic kernel at 512 rows): open losers -> a G 6 flash prefill kernel (24 rows x 6 heads = 144 matrix rows or
+  32-row tiles of (row, head) pairs) is the next attention item.
+- IQ4 few-row kernel (BITS 44 in lk_q8_gemm_fr: byte-indexed half2 codebook table in threadgroup memory, f32 scale per
+  32, w = half(s kv)), host rule = the K-quant few-row NSG / NT rule + thread cap, setting f16.iq4_fr. 16 rows vs MLX:
+  gate 4.39 -> 0.885, z 3.97 -> 0.943, gatedown 4.23 -> 0.899. Tests: 200 iq4 cases (fr on / off, m 2 / 5 / 9 / 16 /
+  130); opt model tests 5 / 5.

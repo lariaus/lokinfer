@@ -116,6 +116,11 @@ the recorded page and agrees.
       rows for q5k / q6k; few-row NT 2 for q5k / q6k (16 rows q5k 0.896, q6k 0.841, q4k 0.884): no gate loser left
       at 1 / 16 / 128 / 512 / 2048 rows. IQ4 GEMV built (decode gate 0.957, z 0.906, gatedown 0.945). Next: NT 2
       guard race, GDN cells (race case built), attention, norms / head / embedding, iq4 at 16+ rows, k / v pairs.
+      Status 23:19: per-op profile showed decode attention = 91 of 152 ms / token (basic kernel): attention_g4_dec now
+      takes hd 256 G 6 (7 variants, g4.dec_g6, default gs2 ks2 + 15 splits): decode 1@128 / 1024 / 4096 / 16384 vs MLX
+      0.79 / 0.65 / 0.72 / 0.77; prefill 16 rows 0.25, 128 / 512 / 2048 rows 1.79 / 2.47 / 2.96 (losers: G 6 flash
+      prefill next). IQ4 few-row kernel (2-16 rows): iq4 16 rows gate 4.39 -> 0.885, z 0.943, gatedown 0.899. Open
+      losers: attention prefill 128+, GDN core (T1 1.25, T512 6.2), iq4 17+ rows (dequant path).
 - [ ] Q38.13 results.html entries + homepage shapes (L2 record vs the fastest reference)
 - [ ] Q38.14-15 beat every reference on every case (L1 then L2)
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests

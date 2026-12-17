@@ -2989,7 +2989,9 @@ struct Iq4Psos {
   OptGemmPsos gemm;
   MTL::ComputePipelineState* gemv = nullptr;
   MTL::ComputePipelineState* dequant = nullptr;
+  MTL::ComputePipelineState* fr[3][2] = {};  // lk_iq4_gemm_fr_{1,2,4}x{1,2}: 2 <= M <= 16 (f16.iq4_fr)
   uint32_t nsg = 4, nr = 4;
+  bool frOn = true;
 };
 Status prepareIq4(PrepareCtx& pc, const Op&, void** state) {
   auto* s = new Iq4Psos;
@@ -3001,6 +3003,12 @@ Status prepareIq4(PrepareCtx& pc, const Op&, void** state) {
   s->nsg = nsg, s->nr = nr;
   if (st.isOk() && !(s->gemv = pc.gpu->pipeline("lk_iq4_gemv_" + v))) st = Status::error("missing lk_iq4_gemv_" + v);
   if (st.isOk() && !(s->dequant = pc.gpu->pipeline("lk_q38_dequant_iq4"))) st = Status::error("missing lk_q38_dequant_iq4");
+  s->frOn = kernelSetting(pc, "f16.iq4_fr", "1") == "1";
+  for (int a = 0; st.isOk() && s->frOn && a < 3; ++a)
+    for (int r = 0; st.isOk() && r < 2; ++r) {
+      const std::string nm = "lk_iq4_gemm_fr_" + std::to_string(1 << a) + "x" + std::to_string(r + 1);
+      if (!(s->fr[a][r] = pc.gpu->pipeline(nm))) st = Status::error("missing " + nm);
+    }
   if (!st.isOk()) {
     delete s;
     return st;
@@ -3029,6 +3037,30 @@ void runGemmIq4(ExecCtx& ctx, const KernelArgs& a) {
     g.bindParams(5, p, sizeof p);
     g.dispatchThreadgroups(s.gemv, u32((n + s.nr - 1) / s.nr), 1, 1, s.nsg * 32, 1, 1);
     g.addWork(2.0 * double(n) * double(k));
+    return;
+  }
+  if (s.frOn && m <= 16 && k % 64 == 0 && x.offset % 16 == 0 && q.offset % 16 == 0) {
+    // the few-row simdgroup-matrix kernel (encodeFewRowsQ8's NSG / NT rule): weights decoded in registers, no scratch
+    const uint32_t rt = m > 8 ? 2 : 1;
+    uint32_t nsg = n <= 6144 ? 16 : 8;
+    while (nsg > 1 && nsg > uint32_t(k / 64)) nsg /= 2;
+    uint32_t nt = 4;
+    while (nt > 1 && (nsg * nt * rt > 64 || uint64_t(n) / (8 * nt) < 128)) nt /= 2;
+    while (nsg > 1 && nsg * nt * rt > 64) nsg /= 2;
+    MTL::ComputePipelineState* pso = s.fr[nt == 4 ? 2 : nt == 2 ? 1 : 0][rt - 1];
+    while (nsg > 1 && nsg * 32 > pso->maxTotalThreadsPerThreadgroup()) nsg /= 2;
+    const uint32_t p[5] = {u32(m), u32(n), u32(k), nsg, Res ? 1u : 0u};
+    g.beginDispatch();
+    g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
+    g.bind(1, static_cast<MTL::Buffer*>(q.mtlBuffer), q.offset);
+    g.bind(2, static_cast<MTL::Buffer*>(sc.mtlBuffer), sc.offset);
+    g.bind(3, static_cast<MTL::Buffer*>(sc.mtlBuffer), sc.offset);
+    g.bind(4, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset);
+    const BufRef& rr = res ? *res : out;
+    g.bind(5, static_cast<MTL::Buffer*>(rr.mtlBuffer), rr.offset);
+    g.bindParams(6, p, sizeof p);
+    g.dispatchThreadgroups(pso, u32((n + 8 * nt - 1) / (8 * nt)), u32((m + 8 * rt - 1) / (8 * rt)), 1, nsg * 32, 1, 1);
+    g.addWork(2.0 * double(m) * double(n) * double(k));
     return;
   }
   const uint32_t p[3] = {u32(n), u32(k), 0u};

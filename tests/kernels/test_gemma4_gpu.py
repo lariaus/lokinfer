@@ -215,6 +215,41 @@ def test_attention_g4_dec(t, pos, hd, qh, kvh, window, ring_cap):
               what="attention_g4_dec")
 
 
+@pytest.mark.parametrize("var", range(7))
+@pytest.mark.parametrize("t,pos,splits", [(1, 0, 15), (1, 127, 15), (1, 1023, 15), (1, 4097, 15), (1, 300, 1),
+                                          (3, 900, 15), (16, 40, 15), (17, 500, 15), (40, 2000, 4)])
+def test_attention_g4_dec_g6(var, t, pos, splits):
+    _g6_case(var, t, pos, splits, {"g4.pf6_min_rows": "0"})
+
+
+@pytest.mark.parametrize("bk", ["16", "32"])
+@pytest.mark.parametrize("t,pos", [(8, 0), (9, 5), (16, 40), (17, 500), (40, 2000), (64, 0), (100, 37), (513, 1000)])
+def test_attention_g4_pf_g6(bk, t, pos):
+    """hd 256 G 6 flash prefill (packed (row, head) matrix rows: threadgroups straddle query rows)."""
+    _g6_case(3, t, pos, 15, {"g4.pf6_bk": bk, "g4.pf6_min_rows": "8"})
+
+
+def _g6_case(var, t, pos, splits, extra):
+    """hd 256, G 6 (Qwen3.8 27B: 24 q / 4 kv heads, scale 1/16) on every g4.dec_g6 variant; one split = the
+    direct-write path."""
+    import lokinfer as lk
+    qh, kvh, hd = 24, 4, 256
+    r = rng(t + pos + var)
+    q = h16(r, t, qh * hd)
+    kc, vc = h16(r, pos + t, kvh * hd), h16(r, pos + t, kvh * hd)
+    T = lambda a: lk.TensorType({np.float16: lk.f16, np.int64: lk.i64}[a.dtype.type], list(a.shape))
+    args = [q, kc, vc, np.array([pos], np.int64)]
+
+    def fn(q_, k_, v_, p_):
+        g = lambda a: lk.ops.to_gpu(a)
+        return lk.ops.to_cpu(F.attention_g4_dec_f16_gpu(g(q_), g(k_), g(v_), p_, q_heads=qh, kv_heads=kvh,
+                                                        scale=1 / 16))
+    got = lk.compile(fn, input_types=[T(a) for a in args], options={"g4.dec_g6": f"{var},{splits},0", **extra})(
+        *[lk.from_numpy(a) for a in args]).numpy()
+    check_f16(torch.from_numpy(got.astype(np.float32)), _ref(q, kc, vc, pos, qh, kvh, 0, 1 / 16),
+              extra=4 * _attn_extra(vc, pos + t), what=f"attention_g4_dec g6 var {var}")
+
+
 @pytest.mark.parametrize("t,pos,hd,qh,kvh,has_v,window,cap,ring", [
     (1, 0, 256, 32, 16, True, 1024, 2048, True), (1, 1500, 256, 32, 16, True, 1024, 2048, True),
     (1, 3000, 256, 4, 2, True, 1024, 2048, True), (1, 1030, 256, 4, 2, True, 1024, 1040, True),

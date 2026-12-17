@@ -309,8 +309,9 @@ def build_generate(sd: dict, variant: str = "basic", options: dict | None = None
                 q = F.rope_tab_f16_gpu(F.rmsnorm_q38_f16_gpu(mm(x, p + "q"), c(p + "q_norm.g"), cfg.eps), pos, inv)
                 k = F.rope_tab_f16_gpu(F.rmsnorm_q38_f16_gpu(mm(x, p + "k"), c(p + "k_norm.g"), cfg.eps), pos, inv)
                 F.kv_write_f16_gpu(kc, vc, k, mm(x, p + "v"), pos)
-                att = F.attention_g4_f16_gpu(q, kc, vc, pos, q_heads=cfg.q_heads, kv_heads=cfg.kv_heads, window=0,
-                                             scale=1.0 / 16.0)
+                # opt: the key-split decode kernel (hd 256, G 6 variants; every row count until a G 6 prefill kernel)
+                attn = F.attention_g4_dec_f16_gpu if variant == "opt" else F.attention_g4_f16_gpu
+                att = attn(q, kc, vc, pos, q_heads=cfg.q_heads, kv_heads=cfg.kv_heads, window=0, scale=1.0 / 16.0)
                 h = mm_add(F.sigmoid_mul_f16_gpu(att, mm(x, p + "qgate")), p + "o", h)
             else:
                 cs = view(conv, lk.f16, [3, C], gi * 3 * C)
