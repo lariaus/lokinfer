@@ -23588,23 +23588,6 @@
    "section": "models",
    "model": "Gemma-4-31B-it-QAT-Q4_0",
    "device": "Mac GPU",
-   "case": "decode C=1024",
-   "impl": "lokinfer",
-   "value": 66.59,
-   "unit": "ms",
-   "measured_at": "2026-12-17T02:23:42",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.25
-   },
-   "notes": "bench/models/bench_gemma4.py"
-  },
-  {
-   "section": "models",
-   "model": "Gemma-4-31B-it-QAT-Q4_0",
-   "device": "Mac GPU",
    "case": "prefill 128",
    "impl": "lokinfer",
    "value": 892.49,
@@ -23656,23 +23639,6 @@
    "section": "models",
    "model": "Gemma-4-31B-it-QAT-Q4_0",
    "device": "Mac GPU",
-   "case": "decode C=4096",
-   "impl": "lokinfer",
-   "value": 71.34,
-   "unit": "ms",
-   "measured_at": "2026-12-17T05:18:20",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.2
-   },
-   "notes": "bench/models/bench_gemma4.py"
-  },
-  {
-   "section": "models",
-   "model": "Gemma-4-31B-it-QAT-Q4_0",
-   "device": "Mac GPU",
    "case": "decode C=16384",
    "impl": "lokinfer",
    "value": 58.67,
@@ -23700,6 +23666,40 @@
     "power": "AC",
     "thermal": "nominal",
     "load1": 2.86
+   },
+   "notes": "bench/models/bench_gemma4.py"
+  },
+  {
+   "section": "models",
+   "model": "Gemma-4-31B-it-QAT-Q4_0",
+   "device": "Mac GPU",
+   "case": "decode C=1024",
+   "impl": "lokinfer",
+   "value": 64.2,
+   "unit": "ms",
+   "measured_at": "2026-12-17T05:53:00",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.41
+   },
+   "notes": "bench/models/bench_gemma4.py"
+  },
+  {
+   "section": "models",
+   "model": "Gemma-4-31B-it-QAT-Q4_0",
+   "device": "Mac GPU",
+   "case": "decode C=4096",
+   "impl": "lokinfer",
+   "value": 69.05,
+   "unit": "ms",
+   "measured_at": "2026-12-17T05:53:00",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.41
    },
    "notes": "bench/models/bench_gemma4.py"
   }

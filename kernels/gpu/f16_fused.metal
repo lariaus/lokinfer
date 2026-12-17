@@ -4967,6 +4967,10 @@ LK_Q40_GEMV_SN(8, 1)
 template [[host_name("lk_q40_gemv_ks_4x4v32_f32")]] [[kernel]] void lk_q8_gemv_ks<4, 4, false, float, 40, 32>(
     const device half*, const device uchar*, const device half*, const device half*, device float*,
     const device half*, constant LkQ8GemvParams&, uint, uint, uint);
+// the tied LM head with the subnormal two-chain decode (2026-12-17)
+template [[host_name("lk_q40_gemv_ks_4x4s_f32")]] [[kernel]] void lk_q8_gemv_ks<4, 4, false, float, 40, 16, false, false, true>(
+    const device half*, const device uchar*, const device half*, const device half*, device float*,
+    const device half*, constant LkQ8GemvParams&, uint, uint, uint);
 template [[host_name("lk_q40_gemv_ks_4x4_f32")]] [[kernel]] void lk_q8_gemv_ks<4, 4, false, float, 40, 16>(
     const device half*, const device uchar*, const device half*, const device half*, device float*,
     const device half*, constant LkQ8GemvParams&, uint, uint, uint);

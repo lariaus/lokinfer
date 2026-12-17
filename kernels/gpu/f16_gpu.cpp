@@ -5537,7 +5537,7 @@ constexpr char kLmHeadQ4[] = "lk_q4_gemv_ks_4x4_f32";
 constexpr char kDequantQ80[] = "lk_f16_dequant_q80";
 constexpr char kEmbQ80[] = "lk_q80_embedding";
 constexpr char kLmHeadQ80[] = "lk_q80_gemv_ks_8x1_f32";
-constexpr char kLmHeadQ40[] = "lk_q40_gemv_ks_4x4_f32";
+constexpr char kLmHeadQ40[] = "lk_q40_gemv_ks_4x4s_f32";  // 2026-12-17: subnormal two-chain decode (was 4x4_f32; L2 C=1024 -1.2..-2.8 %)
 constexpr char kDequantQ4k[] = "lk_f16_dequant_q4k";
 constexpr char kDequantMx8[] = "lk_f16_dequant_mx8";
 constexpr char kDequantMx4[] = "lk_f16_dequant_mx4";

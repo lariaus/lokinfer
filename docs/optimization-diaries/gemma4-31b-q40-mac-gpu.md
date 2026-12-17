@@ -832,3 +832,9 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
 - bench_gemma4, one process per case, mac_wait_cool first: prefill 512 3756.43 (page 3747.88, not recorded), decode
   C=1024 66.61 (page 66.59, not recorded), decode C=16384 58.67 (page 67.21: recorded, -12.7 %), prefill 2048 15629.46
   (page 15664.4: recorded). Page geomean vs the best baseline 1.39x -> 1.44x.
+
+## 2026-12-17 05:38-05:56 · LM head GEMV with the two-chain subnormal decode · kept
+- Retry of the 04:44 tie with the non-rematerializing decode: lk_q40_gemv_ks_4x4s_f32 (HX) for lm_head_last_q40.
+- L2 (bench_gemma4, builds NEW / OLD / NEW / OLD, mac_wait_cool): C=1024 64.20 / 66.06 / 66.16 / 66.99 ms, C=4096
+  69.05 / 70.75 / 71.20 / 71.69 -> each NEW below its neighbouring OLD (-0.7..-2.8 %; the machine drifted warmer over
+  the run). Kept. Recorded C=1024 64.20 (page 66.59), C=4096 69.05 (page 71.34). Tests q40 682 + model opt 5 / 5.
