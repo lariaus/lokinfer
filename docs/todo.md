@@ -279,8 +279,20 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
         L2 decode C=128 no effect at 4-8 MB, +4.9 ms at 32 MB. Code removed.
         Search online first (02:56): PRESERVE arXiv 2501.08192, arXiv 2504.06319, M2 Max SLC size / bandwidth.
       - [x] (closed 03:14, rejected) blocked hd 256 P V on the 64 x 128 / 256-thread kernel: 1024@1024 0.64 -> 0.75.
-      - [~] 03:12 128-row Q4_0 GEMMs (tightest L1 cells: q 0.982, oq 0.967, qg 0.960, qkv 0.955): research agent on
-        wave quantization / stream-K / concurrent kernels on Apple GPUs running.
+      - [x] (closed 03:17, no lever) 128-row Q4_0 GEMMs (tightest L1 cells: q 0.982, oq 0.967, qg 0.960, qkv 0.955):
+        stream-K premise false. m=128 k=8192 scan: 168-178 tiles flat (8.3-8.7 us/tile), 336-352 and 496-512 linear
+        (8.3-8.9 us/tile); the lone 180-tile jump (+23 %) = the probe re-reading one 23.6 MB weight set out of the SLC.
+      - [x] 03:17 decode C=1024 / 4096 (66.6 / 73.9 ms vs C=128 49.6): kernel sums 53 / 54 ms -> post-prefill clock, same protocol
+        for every framework; early_commit 64 rejected (+13 ms); post-norm prologue fold not built (230 MB L2 / GEMV). (03:38)
+      - [x] (03:58, kept) Q4_0 decode GEMV subnormal nibble decode ("4x4s": masked nibbles read as f16 subnormals, no OR / 1024
+        offset; 2.1 -> ~1.6 instructions per weight). L1 tie (cool, DRAM-bound); L2 decode C=1024 (hot) -2.9 % in both
+        pairs, C=128 tie. Default; exponent decode removed.
+      - [x] 03:58 the same subnormal decode in the prefill GEMM's Q4_0 tile loader (23 -> 13 ops per 8 weights,
+        bit-identical). L1 gateup 128 -1.7 %, 512 rows -1.4 %, 2048 tie; L2 prefill 128 / 512 -1.6 / -2.0 %. Kept;
+        prefill 128 recorded 892.49 ms (was 906.10). (04:22)
+      - [~] 04:22 the same decode in the few-row kernel (prefill 16): patch ready, tests + race next.
+        Search online first: same sources (MSL denormals, scratch M2 test); llama.cpp dequantize_q4_0 (mul_mm loader).
+        Search online first: MSL spec 8.1 / 8.5 denormal flushing, Apple forum 844598, scratch subnormal test on M2.
         Search online first: CUTLASS stream-K, MLX qmm / steel small-M heuristics, llama.cpp mul_mm, MTLDispatchTypeConcurrent.
         Search online first (02:20 agent): MLX sdpa fallback rules (D 256 unfused on M1-M4), MLX PR 4734, llama.cpp
         PR 16372 FA block marking, metal-flash-attention D 256.

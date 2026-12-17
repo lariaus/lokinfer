@@ -2719,3 +2719,7 @@ Night (phone back, autonomous):
 - 02:51-02:55 prefill 512 profile (GEMMs 97.5 %); BK 64 Q4_0 GEMM at 512 / 2048 rows rejected.
 - 02:55-03:05 decode SLC weight prefetch op (model.dec_prefetch): no gain at 4-8 MB, +4.9 ms at 32 MB; rejected, removed.
 - 03:04-03:11 prefill 2048 cool run 16171 ms (not a record); hd 256 t256 P V kernel rejected; research agent (small-M GEMM waves) running.
+- 03:12-03:17 128-row Q4_0 GEMM tile scan (stream-K premise false: linear past 168 tiles); closed. Decode C=1024/4096 profile running.
+- 03:16-03:38 decode C=1024/4096 profile (clock, not kernels), early_commit 64 rejected, post-norm prologue fold ruled out; subnormal nibble GEMV built, tests 682 pass, race running.
+- 03:30-03:58 subnormal nibble decode GEMV: L2 C=1024 -2.9 %, kept (exponent decode removed); GEMM loader subnormal decode raced next.
+- 03:58-04:22 GEMM loader subnormal decode: L1 no loser, L2 prefill 128/512 -1.6/-2.0 %, kept; prefill 128 recorded 892.49 ms.

@@ -753,3 +753,50 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
 - The global layers take lk_g4_gpv8 from 1536 keys; for hd 256 (2 x 128 output columns per kv head): g4as vs MLX,
   two orders, default / t256: 1024@1024 0.638 / 0.743-0.750, 2048@0 0.478-0.488 / 0.495-0.510 -> slower. Removed.
 - Prefill 2048 cool start 03:05: 16170.6 ms (recorded 15664.4 on 12-15; not recorded: today's runs 15745-16171).
+
+## 2026-12-17 03:12-03:17 · 128-row Q4_0 GEMM wave quantization (stream-K premise) · no lever
+- Research agent: no stream-K on Metal; suggested a data-parallel + stream-K tail (last-arrival ticket reduction,
+  coherent(device)), single-pass split-K for 168-tile shapes, concurrent kernels (llama.cpp PR 15929: pp 0.98-1.03x).
+- Premise check (scratch probe: 12 chained gemm_q40_opt_f16_gpu, m=128 k=8192, 64x64 tile): 168..178 tiles flat
+  1443-1483 us (8.3-8.7 us/tile), 336..352 tiles 2985-3112 us, 496..512 tiles 4192-4271 us (8.3-8.9 us/tile, linear).
+  Only 180 tiles jumps (1822 us, +23 %): weights 23.6 MB vs 23.3 MB at 178 -> the probe's single weight set stops
+  fitting the SLC, not a wave edge (in the model every GEMM streams fresh weights). No partial-wave tail to balance:
+  stream-K / split-K / tile-count tricks have no headroom here. Closed.
+
+## 2026-12-17 03:16-03:38 · decode C=1024 / 4096 gap; one early commit; post-norm prologue fold · no lever / rejected
+- g4prof2 decode 128 / 1024 / 4096 (hot): kernel sums 50.4 / 53.0 / ~54 ms; attention 1.7 / 4.0 / 6.2 ms. The page's
+  C=1024 / 4096 rows (66.6 / 73.9 vs 49.6) are the post-prefill clock (every framework is timed right after its cache
+  fill: same protocol), not kernel work. Note: g4prof2.py built the model without the mac-gpu runtime options
+  (early_commit 2 -> inflated gaps); g4prof3 (scratch) passes them: unprofiled decode 128 wall 49.8 ms ~ GPU span
+  (+0.7 ms): no host-side lever.
+- One early commit after 64 kernels (gpu.early_commit 64, commit_growth 0), bench_gemma4 A B A B: C=128 49.60 /
+  63.11 / 49.58 / 61.92 ms, C=1024 70.68 / 74.34 / 71.57 / 74.94 -> rejected (a second command buffer costs ~13 ms
+  here, as early_commit 2 did on 12-15).
+- Post-norm folded into the next GEMV's prologue (each threadgroup recomputes rms(o), h, rms(h)): not built. The 4-row
+  decode threadgroups (5376 for gate | up) would re-read o / res / two gains = ~230 MB of L2 per GEMV to save one
+  13.6 us launch. The Vulkan backend's add + rms fusion (producer accumulates the sum of squares) still leaves a full
+  pass over h per consumer threadgroup. Research: llama.cpp ggml-vulkan add+rms_norm fusion commit, mlxcel issue 905.
+
+## 2026-12-17 03:30-03:58 · Q4_0 decode GEMV subnormal nibble decode ("4x4s") · kept (replaces the 12-15 exponent decode)
+- Idea: (w & 0x000F000F) read as half2 is two f16 SUBNORMALS q 2^-24 (bits 4-7: 16 q 2^-24), exact; with x pre-scaled
+  by 2^24 / 2^20 the dot needs no OR and no 1024-offset correction: per 8 weights 1 shift + 4 AND + 8 FMA instead of
+  1 + 4 AND + 4 OR + 8 FMA (2.1 -> ~1.6 instructions per weight). Research: MSL spec 8.1 / 8.5 PERMIT flushing f16
+  denormals (Apple forum thread 844598: no control); no published M2 answer -> scratch Swift/Metal test on the M2 Max:
+  7 x 2^-24 -> 7, mixed dots 15 / 31 exact: subnormals survive the free half -> float operand conversion.
+- L1 race (ab_gpu_time, rows 1, ARMS default / 4x4s, quiet-block ratios vs MLX): gateup 0.812 / 0.797, mlp 0.822 /
+  0.824, qkv 0.627 / 0.627, oq 0.745 / 0.742, og 0.827 / 0.838 -> a tie at the cool clock (DRAM-bound), as expected.
+- L2 (bench_gemma4, B A B A, mac_wait_cool before each process; decode C=1024 runs at the post-prefill clock where the
+  GEMV is issue-bound): C=1024 69.23 / 69.89 (s) vs 71.41 / 71.77 ms (h) = -2.9 % in both pairs; C=128 49.41 / 50.14 vs
+  49.84 / 49.78 (tie). Kept as the default; the exponent decode removed (option values 4x4s, docs). Tests: test_q40_gpu
+  + test_gemma4_gpu 770 passed.
+
+## 2026-12-17 03:58-04:22 · subnormal nibble decode in the prefill GEMM's Q4_0 tile loader (LkQ4LoaderB) · kept
+- Same trick as the decode GEMV: (v & 0x000f000f) / (v & 0x00f000f0) as half2 = f16 subnormals q 2^-24 / 16 q 2^-24;
+  w = half(fma(float4(s 2^24, s 2^20, ..), float4(nibbles), -8 s)): s q exact in f32, rounded once to half =
+  bit-identical to the 1024-exponent decode. Per 8 weights 1 shift + 4 AND + 8 FMA vs 3 shifts + 4 AND + 4 OR +
+  4 SUB + 8 FMA. Tests q40 + gemma4 770 passed.
+- L1 (ab_gpu_time ratio vs MLX, builds NEW / OLD / NEW / OLD): gateup 128 0.891 / 0.907, 0.892 / 0.906 (-1.7 %);
+  qkv 512 0.793 / 0.804 (clean pair; the second pair ran hot), mlp 512 0.895 / 0.908, mlp 2048 0.811 / 0.816,
+  0.802 / 0.801 (tie), qkv 2048 noisy tie. No loser.
+- L2 (bench_gemma4, NEW / OLD / NEW / OLD, mac_wait_cool): prefill 128 893.54 / 906.54 / 892.49 / 908.24 ms (-1.6 %),
+  prefill 512 3762.42 / 3844.34 / 3816.96 / 3891.50 (-2.0 %). Kept. Recorded prefill 128 892.49 (page: 906.10).

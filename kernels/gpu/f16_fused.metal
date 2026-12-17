@@ -4259,16 +4259,19 @@ inline float lk_q4_dot16(const float4 xp0, const float4 xp1, const float4 xp2, c
          (dot(xp2, float4(ushort4(w.z) & m)) + dot(xp3, float4(ushort4(w.w) & m)));
 }
 constant float4 kLkQ4Pre = float4(1.0f, 1.0f / 16.0f, 1.0f / 256.0f, 1.0f / 4096.0f);
-// Q4_0 GEMV exponent decode (HX, 2026-12-15: the GEMV is issue-bound at the sustained decode clock; the mask + float
-// convert decode above is ~3.2 instructions per weight): per uint of 8 nibbles (values 8i .. 8i + 7, value 8i + t at
-// bits 4t), one AND + one OR make two exact halves 1024 + v (or 1024 + 16 v) at once ((w & 0x000F000F) | 0x64006400:
-// 0x6400 = 1024, ulp 1 up to 2048), the second byte pair after one shift. x pre-scaled by kLkQ40Hx (the 16 v slots by
-// 1/16, powers of two: exact); the 1024 offsets are removed once per step by the caller (1024 * sum of the scaled x).
-constant float4 kLkQ40Hx = float4(1.0f, 1.0f / 16.0f, 1.0f, 1.0f / 16.0f);
-inline float lk_q40_hx_dot8(const float4 xa, const float4 xb, const uint w) {
+// Q4_0 GEMV subnormal decode (HX, 2026-12-17; the GEMV is issue-bound at the sustained post-prefill clock; the mask +
+// float convert decode above is ~3.2 instructions per weight): per uint of 8 nibbles (values 8i .. 8i + 7, value 8i + t
+// at bits 4t), one AND makes two halves at once whose bits are the nibbles: f16 SUBNORMALS q 2^-24 (bits 0-3) or
+// 16 q 2^-24 (bits 4-7), exact (the M2 GPU keeps f16 subnormals through the free half -> float operand conversion:
+// scratch test 2026-12-17; MSL 8.1 / 8.5 only permit flushing), the second byte pair after one shift. x pre-scaled by
+// kLkQ40Sn (powers of two: exact); Q4_0's -8 zero point is removed once per step by the caller (8 * sum x).
+// Replaced the 2026-12-15 exponent decode ((w & mask) | 0x6400 = 1024 + q, one OR more per half pair + a 1024 offset):
+// bench_gemma4 decode C=1024 (hot) 69.23 / 69.89 vs 71.41 / 71.77 ms, C=128 tie (diary 2026-12-17).
+constant float4 kLkQ40Sn = float4(16777216.0f, 1048576.0f, 16777216.0f, 1048576.0f);
+inline float lk_q40_sn_dot8(const float4 xa, const float4 xb, const uint w) {
   const uint w8 = w >> 8;
-  const half2 A = as_type<half2>((w & 0x000F000Fu) | 0x64006400u), B = as_type<half2>((w & 0x00F000F0u) | 0x64006400u);
-  const half2 C = as_type<half2>((w8 & 0x000F000Fu) | 0x64006400u), D = as_type<half2>((w8 & 0x00F000F0u) | 0x64006400u);
+  const half2 A = as_type<half2>(w & 0x000F000Fu), B = as_type<half2>(w & 0x00F000F0u);
+  const half2 C = as_type<half2>(w8 & 0x000F000Fu), D = as_type<half2>(w8 & 0x00F000F0u);
   return dot(xa, float4(A.x, B.x, C.x, D.x)) + dot(xb, float4(A.y, B.y, C.y, D.y));
 }
 
@@ -4422,9 +4425,8 @@ template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, u
     float4 h0, h1, h2, h3;
     float hoff = 0.0f;
     if (BITS == 40 && HX) {
-      h0 = x0 * kLkQ40Hx, h1 = x1 * kLkQ40Hx, h2 = x2 * kLkQ40Hx, h3 = x3 * kLkQ40Hx;
-      // the exponent decode's 1024 offset and Q4_0's -8 zero point as one per-step constant (one op per row less)
-      hoff = fma(1024.0f, dot((h0 + h1) + (h2 + h3), float4(1.0f)), 8.0f * xs);
+      h0 = x0 * kLkQ40Sn, h1 = x1 * kLkQ40Sn, h2 = x2 * kLkQ40Sn, h3 = x3 * kLkQ40Sn;
+      hoff = 8.0f * xs;  // Q4_0's -8 zero point as one per-step constant (one op per row less)
     }
     // Q6_K high bits (F11 2026-11-28): value 4i + t = (h >> (8i + 2t)) & 3 of the lane's uint h; x pre-scaled by
     // 16 * 2^-(8i + 2t) (exact powers of two) once per step, so each row needs only h & mask -> float -> fma (no shifts,
@@ -4486,7 +4488,7 @@ template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, u
       if (BITS == 40) {  // Q4_0: 16 values in one block of 32
         if (HX) {
           const uint2 w2 = *reinterpret_cast<const device uint2*>(q + size_t(rows[r]) * (k / 2) + k0 / 2);
-          d = (lk_q40_hx_dot8(h0, h1, w2.x) + lk_q40_hx_dot8(h2, h3, w2.y)) - hoff;  // hoff holds the -8 xs
+          d = (lk_q40_sn_dot8(h0, h1, w2.x) + lk_q40_sn_dot8(h2, h3, w2.y)) - hoff;  // hoff holds the -8 xs
           acc[r] = fma(float(sc[size_t(rows[r]) * groups + gi]), d, acc[r]);
           continue;
         } else {
@@ -4939,21 +4941,21 @@ LK_Q40_GEMV(8, 2, 32, "v32")
 LK_Q40_GEMV(4, 4, 32, "v32")
 LK_Q40_GEMV(2, 4, 32, "v32")
 LK_Q40_GEMV(4, 8, 32, "v32")
-// HX: the exponent decode (lk_q40_hx_dot8), VPL 16 only
-#define LK_Q40_GEMV_HX(NSG, NR)                                                                                      \
-  template [[host_name("lk_q40_gemv_ks_" #NSG "x" #NR "h")]] [[kernel]] void                                         \
-  lk_q8_gemv_ks<NSG, NR, false, half, 40, 16, false, false, true>(const device half*, const device uchar*,          \
-                                                                  const device half*, const device half*,           \
-                                                                  device half*, const device half*,                 \
-                                                                  constant LkQ8GemvParams&, uint, uint, uint);      \
-  template [[host_name("lk_q40_gemv_ks_" #NSG "x" #NR "h_geglu")]] [[kernel]] void                                   \
-  lk_q8_gemv_ks<NSG, NR, true, half, 40, 16, false, true, true>(const device half*, const device uchar*,            \
-                                                                const device half*, const device half*,             \
-                                                                device half*, const device half*,                   \
-                                                                constant LkQ8GemvParams&, uint, uint, uint);
-LK_Q40_GEMV_HX(4, 4)
-LK_Q40_GEMV_HX(4, 2)
-LK_Q40_GEMV_HX(8, 1)
+// HX: the subnormal decode (lk_q40_sn_dot8), VPL 16 only
+#define LK_Q40_GEMV_SN(NSG, NR)                                                                                      \
+  template [[host_name("lk_q40_gemv_ks_" #NSG "x" #NR "s")]] [[kernel]] void                                         \
+  lk_q8_gemv_ks<NSG, NR, false, half, 40, 16, false, false, true>(const device half*, const device uchar*,             \
+                                                               const device half*, const device half*,              \
+                                                               device half*, const device half*,                    \
+                                                               constant LkQ8GemvParams&, uint, uint, uint);         \
+  template [[host_name("lk_q40_gemv_ks_" #NSG "x" #NR "s_geglu")]] [[kernel]] void                                   \
+  lk_q8_gemv_ks<NSG, NR, true, half, 40, 16, false, true, true>(const device half*, const device uchar*,               \
+                                                             const device half*, const device half*,                \
+                                                             device half*, const device half*,                      \
+                                                             constant LkQ8GemvParams&, uint, uint, uint);
+LK_Q40_GEMV_SN(4, 4)
+LK_Q40_GEMV_SN(4, 2)
+LK_Q40_GEMV_SN(8, 1)
 // the tied LM head (f32 out)
 template [[host_name("lk_q40_gemv_ks_4x4v32_f32")]] [[kernel]] void lk_q8_gemv_ks<4, 4, false, float, 40, 32>(
     const device half*, const device uchar*, const device half*, const device half*, device float*,
@@ -5546,6 +5548,23 @@ struct LkQ4LoaderB {
       const bool ok = ri + i * TROWS < valid_rows;
       const int ro = ok ? i * TROWS : -ri;
       const device uchar* src = q + long(ro) * kb;
+      if (HD && Q40) {
+        // Q4_0 (2026-12-17): the masked nibbles read as f16 SUBNORMALS (q 2^-24 at bits 0-3, 16 q 2^-24 at bits 4-7:
+        // exact, the M2 GPU keeps them through the free half -> float operand conversion) times s 2^24 / s 2^20 in
+        // f32, -8 s added in the same fma, rounded once to half: bit-identical to the 1024-exponent decode below,
+        // 1 shift + 4 and + 8 fma per word instead of 3 shifts + 4 and + 4 or + 4 sub + 8 fma
+        const float s = ok ? float(sc[size_t(i * TROWS) * g + grp]) : 0.0f;
+        const float4 sv = float4(s * 16777216.0f, s * 1048576.0f, s * 16777216.0f, s * 1048576.0f), bv = float4(-8.0f * s);
+        LKM_UNROLL
+        for (short o = 0; o < NR; o += 8) {
+          const uint v = *reinterpret_cast<const device uint*>(src + o / 2), w = v >> 8;
+          const half2 a = as_type<half2>(v & 0x000f000fu), c = as_type<half2>(v & 0x00f000f0u);
+          const half2 e = as_type<half2>(w & 0x000f000fu), f = as_type<half2>(w & 0x00f000f0u);
+          *reinterpret_cast<threadgroup half4*>(d + o) = half4(fma(sv, float4(a.x, c.x, e.x, f.x), bv));
+          *reinterpret_cast<threadgroup half4*>(d + o + 4) = half4(fma(sv, float4(a.y, c.y, e.y, f.y), bv));
+        }
+        continue;
+      }
       if (HD) {
         const half s = ok ? sc[size_t(i * TROWS) * g + grp] : half(0);
         const half b = Q40 ? half(-8.0h) * s : ok ? bi[size_t(i * TROWS) * g + grp] : half(0);
