@@ -94,7 +94,7 @@ One section per model, the most recently updated first (newest `measured_at` on 
 with its title and one card per device that has measurements (Mac CPU, Mac GPU, iPhone CPU, iPhone GPU; devices without
 data are not shown, user 2026-12-14; a model with no data at all shows one red "No data yet" card). **Click a model's title to
 collapse / expand its section**; the choice is remembered per browser. The dot next to the title is the worst status
-of its cards. Cards sit two per row; a model with more than 8 cases (Kokoro: 16) gets one full-width card per row (user, 2026-11-01). `#/model/<name>` in the URL scrolls to that model, `#/model/<name>/<device>` to that card.
+of its cards. Every card takes the full row, one card per row, for every model, whatever its case or device count (user, 2026-12-17: a 2-column grid for models with <= 8 cases left Gemma 4's single Mac GPU card at half width). This is enforced by the CSS alone (`.grid { grid-template-columns: 1fr }` in results.html and e2e.html, no per-model class), so no data or JS path can render a half-width card; never reintroduce a multi-column card grid. `#/model/<name>` in the URL scrolls to that model, `#/model/<name>/<device>` to that card.
 
 ## Recording from a bench
 

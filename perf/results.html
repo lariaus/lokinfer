@@ -31,7 +31,7 @@
   h2 { font-size: 16px; margin: 18px 24px 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
   .model-h { font-size: 18px; margin: 18px 24px 8px; display: flex; align-items: center; gap: 8px; }
   .model-h .dot { width: 11px; height: 11px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(520px, 100%), 1fr)); gap: 16px;
+  .grid { display: grid; grid-template-columns: 1fr; gap: 16px;
           padding: 0 24px 24px; }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px 12px;
           min-width: 0; }
@@ -83,7 +83,6 @@
   .model-h .vchip.off { opacity: .55; }
   .model-h .vchip .nd { color: var(--muted); font-style: italic; }
   .model-block.collapsed .grid { display: none; }
-  .grid.one-col { grid-template-columns: 1fr; }
 </style>
 </head>
 <body>
@@ -253,8 +252,8 @@ function render(db) {
                     `lokinfer #1 in ${winsHTML((S.models || []).find(x => x.model === model && x.section === section) || { won: 0, total: 0 })} configurations</span>`;
       block.appendChild(h);
       const grid = document.createElement("div");
-      // Models with many cases (Kokoro: 16) get one full-width chart per row; the others keep the 2-column grid.
-      grid.className = (mi.mmeta(section).cases || []).length > 8 ? "grid one-col" : "grid";
+      // Every card always takes the full row (one column, never side by side): set by the .grid CSS alone.
+      grid.className = "grid";
       block.appendChild(grid);
       if (!collapsed) {
         for (const device of on) {
