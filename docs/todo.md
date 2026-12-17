@@ -66,6 +66,19 @@ the recorded page and agrees.
       on random blocks (Q8_0 / Q5_K / Q4_K exact up to f16 scales; Q6_K / IQ4 requantized at the same bits); runs
       after the goldens + fold (one big job at a time). Other candidate: oMLX (tuned GDN kernels).
       20:06: bench/models/bench_qwen38_baselines.py written (llama-bench + mlx-lm, golden-token check first).
+      Status 21:07: MLX checkpoint converted (20 GB, 6 min; MLX greedy = golden 64/64). Pilots: llama.cpp prefill 16 =
+      299 ms, decode C=128 = 115.7 ms; MLX 202 / 88 ms. Recorded run (8 cases each) running since 21:02: llama.cpp
+      prefill 296 / 1209 / 4852 / 19814 ms (16 / 128 / 512 / 2048); its decode (re-prefills the depth per repetition)
+      then MLX next (~40 min total).
+      21:22: llama.cpp decode 123 / 125 / 133 / 165 ms; MLX prefill 261 / 1316 / 4890 / 22483 ms (16 and 2048 measured
+      under 150-330 MB/s swap-in: re-measure alone with LOKINFER_BOX_STAMP=1), MLX decode 72 / 67 / 68 ms (C=16384 running).
+- [~] Q38.6b measurement / tooling review (user request 2026-12-17): read the external measurement study, verify each
+      claim against the tools here, adopt what helps as EXPERIMENTAL (diary "Measurement / tooling review")
+      Search online first: macOS swap-in rate / memory pressure as benchmark noise; Metal pipeline hint
+      threadGroupSizeIsMultipleOfThreadExecutionWidth; bootstrap CI for paired A/B ratios.
+      Status 21:22: read fully; prof-lokinfer already beats it on registers / spills / disassembly; new experimental
+      scripts/mac_box_state.py (swap-in rate, heat, busy procs; wired in bench_qwen38_baselines behind
+      LOKINFER_BOX_STAMP=1) + ab_gpu_time ci95 / win_frac (AB_STATS=1). Next: prove or drop each on the Q5_K steps.
 - [x] Q38.7 basic implementation + op tests (new ops: Q5_K GEMV / GEMM, GDN recurrence, conv1d state, gated norm,
       gated attention, mRoPE)
       Search online first: lokinfer Q4_K / Q6_K paths (bits 41 / 61 / 62), docs/correctness-testing.md.
@@ -76,11 +89,24 @@ the recorded page and agrees.
       Search online first: docs/correctness-testing.md "Model-level 8-bit rules", tests/models/test_gemma4.py.
       Done 20:56: tests/models/test_qwen38.py: basic short greedy 64/64 tokens = golden, logits worst 1.29x torch
       f16's error (bound 4x); medium / long run on the opt variant (basic: short only, like Gemma 4).
-- [ ] Q38.9-10 fused kernels (fusion plan + implementation + tests)
+- [~] Q38.9-10 fused kernels (fusion plan + implementation + tests)
       Search online first: llama.cpp qwen35 graph fusions, MLX fused gated delta kernel, fla fused_recurrent.
       Research 20:05 done (plan doc "Q38.9-12 research"): references run GDN prefill sequentially; T=16 competes with
       mv_mma kernels, T >= 128 with 64x32 mul_mm; 8 ranked design ideas.
-- [ ] Q38.11-12 first optimization (L1 vs MLX at every shape)
+      Status 20:59: design in the plan doc (Q38.9 opt design): q4k native, q5k = BITS 51 in the k-quant templates, q6k /
+      q80 reused, iq4 LUT GEMV; kernels start after the baselines run (no C++ edits during a run).
+      21:07: Q5_K kernel family patch written (GEMV / few-row MMA / steel loader / dequant + host + Python ops; applied
+      after the run); fold v2 (Q4_K native, reuses the q4k kernels) edited in models/qwen38/model.py.
+      Status 21:36: Q5_K kernels (BITS 51) + no-residual gemm_{q4k,q5k,q6k,q80}_opt registered; op tests 2034 pass
+      (q5k on every path, 0 spills in all q5k GEMVs); fold v2 done (Q4_K native, 112 s), basic = golden again; opt
+      graph v1 (quantized GEMMs, residual epilogues, norms separate: f32 gains not f16-exact) under the model test;
+      ab_gpu_time MODEL=qwen38 CASE=FMT:PROJ race harness written (vs MLX quantized_matmul).
+- [~] Q38.11-12 first optimization (L1 vs MLX at every shape)
+      Search online first: llama.cpp mul_mv q5_K / q6_K (register-spill fix PR #20399), MLX qmv 5 / 6-bit, Apple GPU
+      convert cost (metal-benchmarks), own diaries (Gemma 4 subnormal decode).
+      Status 22:06: decode GEMVs flipped with the subnormal decode (default 4x4s for q4k / q5k / q6k): q5k 0.85-0.91,
+      q6k 0.86-0.90, q4k 0.83-0.89, q80 0.87 vs MLX at M = 1. Next: small-N pairs (k / v / alpha), iq4 GEMV,
+      prefill rows 16 / 128 / 512 / 2048 (q5k 16 = 1.26), GDN / attention cells, then the full L1 sweep.
 - [ ] Q38.13 results.html entries + homepage shapes (L2 record vs the fastest reference)
 - [ ] Q38.14-15 beat every reference on every case (L1 then L2)
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests

@@ -14,11 +14,11 @@ dashboard TODO. Diary: [optimization-diaries/qwen38-27b-q5km-mac-gpu.md](../opti
 | Q38.2 reference | done 2026-12-17 19:43 (below) |
 | Q38.3 ops + research | done 2026-12-17 19:45 (below; f32 gains, partial RoPE by permutation) |
 | Q38.4 shapes | done 19:45: prefill 16 / 128 / 512 / 2048, decode C=128 / 1024 / 4096 / 16384 (bench/perfdb.py) |
-| Q38.5 goldens | in progress (models/qwen38/goldens.py; 1st run killed 19:53: swap, fixed) |
-| Q38.6 baselines | in progress: llama.cpp 3c7ab9a built; MLX converter written (bench/models/gguf_qwen38_to_mlx.py) |
-| Q38.7 basic kernels + op tests | kernels + 64 op tests pass 19:57; model.py (fold + basic graph) written, fold pending |
-| Q38.8 E2E forward-pass test | |
-| Q38.9-10 fused kernels | |
+| Q38.5 goldens | done 20:43: 3 cases, 44 min; f16 tokens = f64 argmax everywhere (min gaps 0.055 / 0.038 / 0.097) |
+| Q38.6 baselines | recorded 21:22 (llama.cpp 3c7ab9a + MLX, all 8 cases); MLX prefill 16 / 2048 measured under swap-in: re-measure alone (box stamp) |
+| Q38.7 basic kernels + op tests | done 20:56: fold 111 s; basic graph = golden (dequant ops nohoist: hoisting needed 52 GB) |
+| Q38.8 E2E forward-pass test | done 20:56: tests/models/test_qwen38.py, basic short 64/64 tokens, logits 1.29x torch f16 |
+| Q38.9-10 fused kernels | in progress (21:35): Q5_K kernels (BITS 51) built, 93 op tests pass, 0 spills; fold v2 (Q4_K native) done 112 s; opt graph v1 (quantized GEMMs + residual epilogues; norms separate: 38 % of the f32 gains are not f16-exact, so the f16-gain fused rmsnorm-GEMMs would be lossy) |
 | Q38.11-12 first optimization (L1) | |
 | Q38.13 results + homepage | |
 | Q38.14-15 beat everyone (L1 + L2) | |
@@ -201,3 +201,69 @@ Ranked design ideas (ours to write; nothing copied):
 6. Prefill GEMM with larger tiles than 64x32 (64x64 / 128x64), double-buffered dequant.
 7. Split-K / occupancy for down-proj (K=17408) and the 1 GB Q6_K lm_head; barrier-free independent dispatches.
 8. Epilogue fusions (residual + RMSNorm), split-K flash-decode for the 16 attention layers at 4k-16k.
+
+## Q38.9 opt design (2026-12-17 21:00)
+
+Formats per layer are mixed (25 distinct input-projection combos; e.g. GDN in = qkv q5k / z q6k / beta, alpha q80),
+so every kernel family must serve every format, and fused projections must accept a different format per segment.
+
+Weight families (all lossless, planes from the fold):
+- q4k (BITS 41, existing lk_q4k_*: GEMV 4x4, few-row, steel GEMM, head / embedding): Q4_K matrices are folded
+  natively (q + meta) instead of as q5k with a zero bit plane (FOLD_VERSION 2): reuse, and 1/8 byte per value less.
+- q5k (BITS 51, new member of the same templates in f16_fused.metal): planes q (= q4k's nibbles), h u8[N, K/8]
+  (value 8j + t at bit t of byte j), m (= q4k's meta). Same 3-pointer signature as q6k (q, h, meta). 5th bit as a
+  second accumulator (sum of x where the bit is set, x 16) so the nibble path stays the q4k one.
+- q6k (BITS 61) and q80 (BITS 80): existing families (tuned on the 8B ports).
+- iq4 (IQ4_NL + IQ4_XS, 0.9 GB): nibble -> codebook value (16-entry LUT in registers / constant) x f32 scale per 32;
+  the Q4_0 (BITS 40) GEMV shape with a LUT decode. Later in the order (4.6 % of bytes).
+
+Graph (opt variant), per layer:
+- final-norm fusions as Gemma 4: postnorm-add writes the next RMSNorm (f32 gain), projections run as plain GEMV/GEMM.
+- GDN in: qkv, z, beta, alpha (4 matrices, 3 formats typical) -> first stage separate GEMVs; then a segmented GEMV
+  (per-threadgroup segment table: format, planes, N) = one dispatch.
+- GDN core decode: one fused kernel conv + SiLU + L2 norms + g / beta + recurrence + gated norm (research idea 5);
+  prefill: recurrence kernel first, chunked (WY) form if it is an L1 loser at 512 / 2048.
+- attention: q/gate split, q/k norm + partial rope + kv write fused (Gemma's qkv_norm_rope_kv pattern), decode
+  attention = the Gemma key-split kernel (HD 256, GQA 6), sigmoid gate fused into the o GEMV input or its epilogue.
+- FFN: gate/up as one rms-SwiGLU GEMV when both share a format (51 / 64 layers), else two GEMVs + silu_mul.
+- head: lm_head_last q6k (existing).
+
+L1 cells (every forward-pass shape): rows 1 (decode) / 16 / 128 / 512 / 2048 for each projection role x format that
+occurs (qkv, z, beta+alpha, out, q+gate, k, v, o, gate/up, down, head), GDN core at T = 1 / 16 / 128 / 512 / 2048,
+attention decode C = 128 / 1024 / 4096 / 16384 and prefill T at 0. Reference kernels: llama.cpp's (fastest on the
+GGUF formats; bench/llama_compare swift harness gains Q5_K / Q6_K / Q8_0 / IQ4 cases) and MLX (ab_gpu_time).
+
+## Q38.9 opt graph v1 (2026-12-17 21:35)
+
+- Projections: q4k / q5k / q6k -> gemm_qk_opt (no residual) / gemm_add_qk_opt (o, out, down with the residual in the
+  epilogue); q80 -> gemm_q80_opt / gemm_add_q80_opt; iq4 (gate 9, up 7, z 3, down 2 matrices) stays dequant + GEMM
+  until an iq4 kernel exists.
+- Norms stay rmsnorm_q38 (f32 gain): 256 374 of 674 816 gain values are not exact in f16 (GGUF norms carry the +1 in
+  f32), so the existing fused rmsnorm-GEMMs (f16 gain) are lossy here. Fusing them needs an f32-gain variant (L1 item).
+- gate / up are separate GEMMs (formats differ per layer: q5k + q6k mixes): a SwiGLU-fused pair only where both
+  formats match (L1 item), else a segmented multi-format GEMV.
+
+## Q38.11-15 L1 method (from docs/how-to-optimize-kernels.txt, user, re-pasted 2026-12-17 21:10; re-read it at EVERY kernel step)
+
+Each item of the user's checklist, made concrete for this port:
+- Docs first, every step: how-to-optimize-kernels.txt, the details doc "tools and docs to use FIRST", the Gemma 4 /
+  Llama 8B scorecards, benchmarking.md, profiling.md, prof-lokinfer.md, autotuning.md, docs/kernels/*.md, the
+  diaries of the same family (k-quant GEMV / GEMM: llama3 GGUF + gemma4 diaries).
+- Shapes fixed before starting (Q38.4 + the L1 cell table above): rows 1 / 16 / 128 / 512 / 2048 per projection role x
+  format that occurs, GDN core T = 1 / 16 / 128 / 512 / 2048, attention decode C = 128 / 1024 / 4096 / 16384.
+- Measure everything first (one L1 sweep of all cells vs the fastest reference kernel), summarize by cost-weighted
+  gap (cell share of the forward pass x ratio), then fix in that order; parity first, then beat.
+- Pyramid: per change only the changed cells (+ at-risk cells >= 0.98), full sweep rarely; races <= 15 min with the
+  cell count + ETA stated first.
+- Fusion considered per op group (segmented multi-format GEMV, fused GDN decode, norm-into-GEMV), measured, kept only
+  where faster.
+- References: read llama.cpp / MLX source for design ideas and profile them next to ours; never copy code. Non-Apple
+  ideas too (vLLM / SGLang / TRT-LLM / FlashInfer / CUTLASS: split-K, stream-K, segmented GEMV, chunked delta rule).
+- Specialize: new variant next to the old, if / else dispatch per shape; losers of a variant are deleted (git revert),
+  never re-raced.
+- Cool-down / noise: ab_gpu_time GPU time, dependent chains, interleaved engines; repeats agree within a few %;
+  cross-check against a known number (the recorded E2E, the bandwidth floor); surprising = suspect the measurement.
+- Diagnose before changing: prof-lokinfer counters (ALU / buffer-read limiter / occupancy), lines + cycle-weighted
+  disassembly, regs (occupancy class), peaks (bandwidth ceiling).
+- Autotune per shape under a time budget (prof-lokinfer autotune / docs/autotuning.md) -> dispatch rules.
+- Diaries + docs updated with every trick as it is found (diary qwen38-27b-q5km-mac-gpu.md, guide details).

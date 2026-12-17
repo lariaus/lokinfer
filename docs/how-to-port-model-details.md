@@ -254,6 +254,13 @@ against a float64 torch composition over very different shapes, with tolerances 
 op-specific float term (tests/kernels/test_f16_basic_gpu.py documents each). Op tests also run on the iPhone
 (`pytest --device=iphone`).
 
+**Quantized checkpoints: dequantize per call, never hoisted.** The compiler's hoist-init pass moves every kernel whose
+operands are all constants into init, so a basic graph's "dequant the matrix, then f16 GEMM" materializes every weight
+in f16 at load. Qwen3.8 27B (19.6 GB quantized, 32 GB Mac, GPU working-set limit 26.8 GB): the build failed at 26.79 GB
+(the f16 weights would be ~52 GB). Declare the basic dequant ops `nohoist=True` (`kernel_op(..., nohoist=True)`), or
+pass `_nohoist=True` at the call for a shared op whose other users want it hoisted (`dequant_q80_f16_gpu(...,
+nohoist=True)`, `dequant_qk_f16_gpu(..., nohoist=True)`). Gemma 4's `dequant_q40` was the first.
+
 ---
 
 ## Step 8: Setup end to end model testing

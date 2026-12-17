@@ -2762,3 +2762,11 @@ Night (phone back, autonomous):
 - 20:06 bench/models/bench_qwen38_baselines.py written (from Gemma 4's: llama-bench on the GGUF, mlx-lm on the converted checkpoint, golden check first; GDN ArraysCache is not trimmed in decode timing). Kernel research recorded in the plan doc (Q38.9-12).
 - 20:43 Q38.5 goldens done (44 min; f16 = f64 argmax everywhere). Fold started.
 - 20:56 Q38.7 + Q38.8 done: fold 111 s; basic graph = golden (64/64 tokens, logits 1.29x torch f16); nohoist fix for per-call dequants (hoisting needed 52 GB). Tests 638 pass.
+- 20:59 Q38.9 opt design written (plan doc): q4k native (fold v2), q5k = BITS 51 in the k-quant templates, q6k / q80 reused, iq4 LUT GEMV later; segmented multi-format GEMV for fused projections; fused GDN decode.
+- 21:07 sync: plan status table, todo Q38.6 / Q38.9 status, todo.json, diary. Baselines run in progress (llama.cpp prefill recorded in the log; decode + MLX next).
+- 21:09 user re-pasted the kernel optimization checklist (= docs/how-to-optimize-kernels.txt): mapped item by item into the plan doc 'Q38.11-15 L1 method'; the 5-min rules cron now says re-read it at every kernel step.
+- 21:23 (23 min) Q38.6b measurement / tooling review: read the external measurement study in full (6 parallel
+  readers + a verifier), checked each claim against prof-lokinfer / ab_gpu_time / runtime; added experimental
+  scripts/mac_box_state.py (+ LOKINFER_BOX_STAMP=1 in bench_qwen38_baselines) and ab_gpu_time ci95 / win_frac; diary
+  section "Measurement / tooling review".
+- 22:06 (25 min) Q38.11 L1 decode GEMVs: subnormal decode for q5k / q6k / q4k (default 4x4s), every q4k / q5k / q6k decode cell now beats MLX (0.83-0.91); llama3 q4km test 8 / 8.

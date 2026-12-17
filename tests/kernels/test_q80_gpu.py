@@ -117,6 +117,22 @@ def test_gemm_add_q80(m, k, n, opts):
     _check(got, ref, U * (1 + 2.0 ** -10) * np.abs(ref) + SUB + term, f"gemm_add_q80 {m}x{k}x{n} {opts}")
 
 
+@pytest.mark.parametrize("opts", VARIANTS, ids=IDS)
+@pytest.mark.parametrize("m,k,n", SHAPES)
+def test_gemm_q80_nores(m, k, n, opts):
+    """gemm_q80_opt: x @ w^T with no residual (the Qwen3.8 projections)."""
+    _skip(opts, m)
+    if opts in RMSI:
+        pytest.skip("rmsnorm-folded GEMV: not this op")
+    x, _, q, d, _res = _data(m, k, n, 2 * m + 3 * k + n)
+
+    def fn(x_, q_, d_):
+        return lk.ops.to_cpu(F.gemm_q80_opt_f16_gpu(*(lk.ops.to_gpu(t) for t in (x_, q_, d_))))
+    got = lk.compile(fn, input_types=_types(x, q, d), options=opts)(x, q, d).numpy()
+    ref, term = _ref(x, q, d)
+    _check(got, ref, U * (1 + 2.0 ** -10) * np.abs(ref) + SUB + term, f"gemm_q80 {m}x{k}x{n} {opts}")
+
+
 def _rms_run(swiglu, x, g, q, d, opts):
     op = F.rmsnorm_gemm_swiglu_q80_opt_f16_gpu if swiglu else F.rmsnorm_gemm_q80_opt_f16_gpu
 

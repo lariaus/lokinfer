@@ -43,7 +43,7 @@ block_s, gap_s = float(os.environ.get("BLOCK_S", "0.2")), float(os.environ.get("
 chain = int(os.environ.get("CHAIN", "1"))
 MODEL = os.environ.get("MODEL", "llama3")
 ENC = MODEL == "qwen3-asr-enc"
-_all = lk.runtime_options("qwen3_asr" if MODEL.startswith("qwen3-asr") else "llama3", "mac-gpu") if MODEL != "gemma4" else {}
+_all = lk.runtime_options("qwen3_asr" if MODEL.startswith("qwen3-asr") else "llama3", "mac-gpu") if MODEL not in ("gemma4", "qwen38") else {}
 opts = {k: v for k, v in _all.items() if not k.startswith("model.") and ":" not in k}  # "encoder:" keys: another graph's
 if ENC:  # the encoder graph is compiled with its scoped keys over the unscoped ones
     opts.update({k.split(":", 1)[1]: v for k, v in _all.items() if k.startswith("encoder:")})
@@ -58,10 +58,107 @@ else:
     D, FF, HQ, HKV, EPS = 4096, 14336, 32, 8, 1e-5
     SHAPES = {"qkv": (6144, D), "o": (D, D), "gateup": (2 * FF, D), "down": (D, FF)}  # mlp (CHAIN) uses gateup + down
 T = lambda a: lk.TensorType(a.dtype, list(a.shape))
-if MODEL == "gemma4":
-    D, FF, EPS = 5376, 21504, 1e-6
+if MODEL in ("gemma4", "qwen38"):
+    D, FF, EPS = (5376, 21504, 1e-6) if MODEL == "gemma4" else (5120, 17408, 1e-6)
     if "CHAIN" not in os.environ:
         chain = 16 if all((r[0] if isinstance(r, tuple) else r) == 1 for r in rows) else 4
+
+
+def make_q38(m):
+    """Qwen3.8 27B UD-Q5_K_M projections (models/qwen38/model.py opt graph): CASE = FMT:PROJ (FMT q4k | q5k | q6k | q80,
+    PROJ q | qgate | k | v | qkv | z | gate | up | alpha) or FMT:PAIR for the projections whose N < K, raced as the
+    model's dependent pair (zout = z -> out, gatedown = gate -> down, qo = qgate -> o; both matrices in FMT). Ours:
+    gemm_qk_opt / gemm_q80_opt on lossless planar GGUF blocks (random raw blocks through models/llama3/gguf.py). MLX:
+    the model's MLX conversion = quantized_matmul affine group 32 at the same bits (q6k -> 6, q80 -> 8). Chains of
+    CHAIN dependent links (the next x = a view of the first m * K values of the output), weights rotated over distinct
+    copies (>= 256 MB per matrix kind) so every link reads DRAM."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from models.llama3 import gguf
+    from lokinfer.graph import current_graph
+    fmt, proj = case.split(":")
+    Dq, FFq = 5120, 17408
+    mats = {"q": (6144, Dq), "qgate": (6144, Dq), "k": (1024, Dq), "v": (1024, Dq), "qkv": (10240, Dq), "z": (6144, Dq),
+            "out": (Dq, 6144), "gate": (FFq, Dq), "up": (FFq, Dq), "down": (Dq, FFq), "o": (Dq, 6144), "alpha": (48, Dq)}
+    if proj.startswith("nk"):  # FMT:nkN_K = any shape (e.g. another model's projection on the same kernels)
+        nn, kk = (int(v) for v in proj[2:].split("_"))
+        mats[proj] = (nn, kk)
+    ops = {"zout": ["z", "out"], "gatedown": ["gate", "down"], "qo": ["qgate", "o"]}.get(proj, [proj])
+    bits = {"q4k": 4, "q5k": 5, "q6k": 6, "q80": 8}[fmt]
+    bpw = {"q4k": 4.5, "q5k": 5.5, "q6k": 6.5625, "q80": 8.5}[fmt]
+    rng = np.random.default_rng(m)
+    raw_b = {"q4k": 144, "q5k": 176, "q6k": 210}
+
+    def planes(n, k):
+        if fmt == "q80":
+            return (rng.integers(-127, 128, size=(n, k), dtype=np.int8),
+                    (np.abs(rng.standard_normal((n, k // 32))) * 0.02 / np.sqrt(k / 64) + 1e-4).astype(np.float16))
+        b = rng.integers(0, 256, size=(n, k // 256, raw_b[fmt]), dtype=np.uint8)
+        if fmt == "q6k":
+            b[:, :, 208:210] = (rng.standard_normal((n, k // 256)) * 3e-5).astype(np.float16).reshape(n, -1, 1).view(np.uint8)
+        else:
+            b[:, :, 0:2] = (np.abs(rng.standard_normal((n, k // 256))) * 4e-4 + 1e-6).astype(np.float16).reshape(n, -1, 1).view(np.uint8)
+            b[:, :, 2:4] = (np.abs(rng.standard_normal((n, k // 256))) * 3e-3 + 1e-6).astype(np.float16).reshape(n, -1, 1).view(np.uint8)
+        b = b.reshape(n, -1)
+        return {"q4k": gguf.planar_q4_k, "q5k": gguf.planar_q5_k, "q6k": gguf.planar_q6_k}[fmt](b)
+
+    def nw(name):
+        n, k = mats[name]
+        return max(1, min(chain, int(np.ceil(256e6 / (n * k * bpw / 8)))))
+    LW, MW = {}, {}
+    for name in ops:
+        n, k = mats[name]
+        LW[name], MW[name] = [], []
+        for _ in range(nw(name)):
+            LW[name].append(tuple(lk.from_numpy(np.ascontiguousarray(a), device="gpu") for a in planes(n, k)))
+            MW[name].append((mx.array(rng.integers(0, 2**32, size=(n, k * bits // 32), dtype=np.uint32)),
+                             mx.array((np.abs(rng.standard_normal((n, k // 32))) * 1e-3).astype(np.float16)),
+                             mx.array((rng.standard_normal((n, k // 32)) * 1e-3).astype(np.float16))))
+    mx.eval(*[a for v in MW.values() for t in v for a in t])
+    k_in = mats[ops[0]][1]
+    xn = (rng.standard_normal((m, k_in)) * 0.5).astype(np.float16)
+    mxx, lx = mx.array(xn), lk.from_numpy(xn, device="gpu")
+    qmm = lambda x, w: mx.quantized_matmul(x, *w, transpose=True, group_size=32, bits=bits)
+    flat_m = lambda o, kk: o.reshape(-1)[: m * kk].reshape(m, kk)
+    side_ok = mats[ops[-1]][0] * 1 >= k_in  # the chain's next x is a view of the last output
+
+    def f_mlx():
+        x, side = mxx, []
+        for j in range(chain):
+            y = x
+            for nm in ops:
+                y = qmm(y, MW[nm][j % len(MW[nm])])
+            if side_ok:
+                x = flat_m(y, k_in)
+            else:  # alpha (N = 48): repeats on the same x (its output cannot feed the next link)
+                side.append(y)
+        mx.eval(x, *side)
+
+    def gemm(x, w):
+        if fmt == "q80":
+            return F.gemm_q80_opt_f16_gpu(x, *w)
+        return F.gemm_qk_opt_f16_gpu(fmt, x, w)
+
+    def own(x_, *ws):
+        it = iter(ws)
+        lw = {nm: [tuple(next(it) for _ in LW[nm][0]) for _ in LW[nm]] for nm in LW}
+        g = current_graph()
+        x, side = x_, []
+        for j in range(chain):
+            y = x
+            for nm in ops:
+                y = gemm(y, lw[nm][j % len(lw[nm])])
+            if side_ok:
+                x = g.view(y, lk.TensorType(lk.f16, [m, k_in]))
+            else:
+                side.append(y)
+        return (x, *side)
+    a = [lx] + [t for nm in LW for tup in LW[nm] for t in tup]
+    mod = lk.compile(own, input_types=[T(v) for v in a], options=opts)
+
+    def f_own():
+        mod(*a)
+        C.gpu_sync()
+    return f_mlx, f_own
 
 
 def make_g4(m):
@@ -1008,6 +1105,8 @@ def make(m):
         return make_g4_attnq(*m)
     if MODEL == "gemma4":
         return make_g4(m)
+    if MODEL == "qwen38":
+        return make_q38(m)
     if case == "rmshead":  # 2026-12-10: the decode's fused final norm + head as its own L1 cell (certhead = the plain head)
         os.environ["RMS"] = "1"
         return make_certhead(m)
@@ -1281,6 +1380,15 @@ def report(m, blocks_):
     mo, mx_ = min(own_us), min(mlx_us)
     quiet = [ou / xu for ou, xu, tr in zip(own_us, mlx_us, own_tr) if tr / ou >= 0.98 and ou <= 1.05 * mo and xu <= 1.05 * mx_]
     qs = f"quiet {statistics.median(quiet):.3f} ({len(quiet)}/{len(pairs)})" if quiet else f"quiet - (0/{len(pairs)})"
+    # EXPERIMENTAL (2026-12-17): per-pair statistics. win_frac = share of block pairs where ours is faster; ci95 = a
+    # bootstrap 95 % interval of the median paired ratio. A cell is a trustworthy win only when the whole interval is
+    # below 1 AND most pairs win; a median below 1 with ci95 straddling 1 is noise. Printed with AB_STATS=1.
+    _r = np.random.default_rng(0); _p = np.array(pairs)
+    _bs = np.median(_p[_r.integers(0, len(_p), (2000, len(_p)))], axis=1)
+    ci95 = (float(np.percentile(_bs, 2.5)), float(np.percentile(_bs, 97.5)))
+    win_frac = float((_p < 1.0).mean())
+    if os.environ.get("AB_STATS"):
+        qs += f"; ci95 {ci95[0]:.3f}..{ci95[1]:.3f}; wins {win_frac:.0%}"
     # 2026-12-09: L1 ratio = both engines' kernel time from the same trace (trace/trace). Our command buffers on big rows
     # hold GPU idle time their kernels do not (401@0: 553 us of kernels in a 1856 us buffer, nothing else running): an
     # S11 forward-pass item, recorded per row as self_check. A row is usable when every block has intervals and the self
@@ -1295,7 +1403,8 @@ def report(m, blocks_):
             f.write(json.dumps({"case": case, "row": label, "model": os.environ.get("MODEL", ""),
                                 "opts": _cur_arm if _cur_arm not in ("{}",) else "", "ours_us": float(o), "mlx_us": float(x),
                                 "ratio": float(ot / x if ot / o <= 1.02 else o / x), "trace_ratio": float(ot / x), "cb_ratio": float(o / x), "trace_trace": float(ot / x), "self_check": float(ot / o),
-                                "clean": bool(clean), "quiet": float(statistics.median(quiet)) if quiet else None, "t": time.strftime("%F %T")}) + "\n")
+                                "clean": bool(clean), "quiet": float(statistics.median(quiet)) if quiet else None,
+                                "ci95": ci95, "win_frac": win_frac, "t": time.strftime("%F %T")}) + "\n")
     return clean
 
 

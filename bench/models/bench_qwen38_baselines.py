@@ -114,6 +114,21 @@ for c in case_list:
 '''
 
 
+BOX = None
+
+
+def _box_window():
+    """EXPERIMENTAL (LOKINFER_BOX_STAMP=1): scripts/mac_box_state.Window started now, closed at the case's RESULT."""
+    global BOX
+    if os.environ.get("LOKINFER_BOX_STAMP") != "1":
+        return None
+    if BOX is None:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+        import mac_box_state as BOX_
+        BOX = BOX_
+    return BOX.Window().__enter__()
+
+
 def run_mlx(case_list):
     py = str(BASE / os.environ.get("LOKINFER_MLX_VENV", ".venv-mlx") / "bin" / "python")
     g = golden("short")
@@ -122,6 +137,7 @@ def run_mlx(case_list):
     p = subprocess.Popen([py, "-c", MLX_WORKER, str(MLXDIR), json.dumps(case_list), json.dumps(gold)],
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     out = {}
+    win = _box_window()
     for line in p.stdout:
         if line.startswith("CHECK"):
             print("  " + line.strip(), flush=True)
@@ -129,6 +145,10 @@ def run_mlx(case_list):
             r = json.loads(line[7:])
             out[r.pop("case")] = r
             print(f"  MLX {list(out)[-1]}: {r['median_ms']:.2f} ms", flush=True)
+            if win:  # EXPERIMENTAL box stamp: the machine state during this case's window (swap-in, heat, busy procs)
+                win.__exit__(); r["box"] = win.stamp
+                print(f"    box: {BOX.line(win.stamp)}", flush=True)
+                win = _box_window()
     if p.wait():
         raise RuntimeError("MLX worker failed: " + p.stderr.read()[-2000:])
     return out
@@ -187,6 +207,9 @@ def main():
         res = {"llama.cpp": run_llamacpp, "MLX": run_mlx}[impl](case_list)
         if a.record:
             for c, r in res.items():
+                if r.get("box") and BOX.reasons(r["box"]):
+                    print(f"  NOT recorded {impl} {c}: noisy box ({'; '.join(BOX.reasons(r['box']))})", flush=True)
+                    continue
                 perfdb.record(MODEL, "Mac GPU", c, impl, r["median_ms"], state=state,
                               notes="bench/models/bench_qwen38_baselines.py"
                               + (f" (llama.cpp {r['build']})" if r.get("build") else ""))

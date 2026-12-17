@@ -225,6 +225,22 @@ def q5_k_parts(raw: np.ndarray):
     return q.astype(np.uint8), d, dmin, sc, m
 
 
+def planar_q5_k(raw: np.ndarray):
+    """Q5_K rows -> lokinfer's q5k planes (q, h, meta): q = the low nibbles packed as Q4_K's q plane (pack_pairs), h u8
+    [N, K / 8] (the 5th bit of value 8 j + t at bit t of byte j), meta = Q4_K's 20 bytes per 256 (f16 d, f16 dmin,
+    then (sc, m) pairs per 32)."""
+    q, d, dmin, sc, m = q5_k_parts(raw)
+    n, k = q.shape
+    nb = k // 256
+    meta = np.empty((n, nb, 20), np.uint8)
+    meta[:, :, 0:2] = d.reshape(n, nb, 1).view(np.uint8)
+    meta[:, :, 2:4] = dmin.reshape(n, nb, 1).view(np.uint8)
+    meta[:, :, 4::2] = sc.reshape(n, nb, 8)
+    meta[:, :, 5::2] = m.reshape(n, nb, 8)
+    h = np.packbits((q >> 4).astype(np.uint8).reshape(n, k // 8, 8), axis=-1, bitorder="little").reshape(n, k // 8)
+    return pack_pairs(q & 15), h, meta.reshape(n, nb * 20)
+
+
 def dequant_q5_k(raw: np.ndarray) -> np.ndarray:
     """Exact float64 weights [N, K] (w = d sc q - dmin m)."""
     q, d, dmin, sc, m = q5_k_parts(raw)

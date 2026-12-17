@@ -25,7 +25,7 @@ from dataclasses import dataclass
 import numpy as np
 
 WEIGHTS_DIR = os.path.expanduser("~/.cache/lokinfer/qwen38/weights_27b_q5km")
-FOLD_VERSION = "1"
+FOLD_VERSION = "2"  # 2: Q4_K matrices native (q4k), not q5k with zero 5th bits
 PREFILL_CHUNK = 2048
 EOS = (248046, 248044)
 
@@ -80,27 +80,19 @@ def rope_table(cfg: Config = CFG) -> np.ndarray:
     return inv
 
 
-# --- the fold: every GGUF matrix repacked planar, lossless. Formats (formats.json): "q5k" (Q5_K, and Q4_K with zero
-# 5th bits): .q nibbles u8[N, K / 2], .h 5th bits u8[N, K / 8], .m planar Q4_K meta u8[N, K / 256 * 20]; "q6k": .q, .h
+# --- the fold: every GGUF matrix repacked planar, lossless. Formats (formats.json): "q5k" (Q5_K): .q nibbles
+# u8[N, K / 2], .h 5th bits u8[N, K / 8], .m planar Q4_K meta u8[N, K / 256 * 20]; "q4k" (Q4_K): .q, .m; "q6k": .q, .h
 # (2-bit highs u8[N, K / 4]), .m (u8[N, K / 256 * 20]); "q80": .q i8[N, K], .s f16[N, K / 32]; "iq4" (IQ4_NL and
 # IQ4_XS): .q indices u8[N, K / 2], .s f32[N, K / 32] (d, or d (ls - 32): exact) -------------------------------------
 
 def _planar(fmt_gguf: str, raw: np.ndarray):
     from models.llama3 import gguf
-    if fmt_gguf in ("Q5_K", "Q4_K"):
-        if fmt_gguf == "Q5_K":
-            q, d, dmin, sc, m = gguf.q5_k_parts(raw)
-        else:
-            q, d, dmin, sc, m = gguf.q4_k_parts(raw)
-        n, k = q.shape
-        nb = k // 256
-        meta = np.empty((n, nb, 20), np.uint8)
-        meta[:, :, 0:2] = d.reshape(n, nb, 1).view(np.uint8)
-        meta[:, :, 2:4] = dmin.reshape(n, nb, 1).view(np.uint8)
-        meta[:, :, 4::2] = sc.reshape(n, nb, 8)
-        meta[:, :, 5::2] = m.reshape(n, nb, 8)
-        h = np.packbits((q >> 4).astype(np.uint8).reshape(n, k // 8, 8), axis=-1, bitorder="little").reshape(n, k // 8)
-        return "q5k", {"q": gguf.pack_pairs(q & 15), "h": h, "m": meta.reshape(n, nb * 20)}
+    if fmt_gguf == "Q4_K":  # native (fold v2): lokinfer's q4k kernels, no zero 5th-bit plane
+        q, m = gguf.planar_q4_k(raw)
+        return "q4k", {"q": q, "m": m}
+    if fmt_gguf == "Q5_K":
+        q, h, meta = gguf.planar_q5_k(raw)
+        return "q5k", {"q": q, "h": h, "m": meta}
     if fmt_gguf == "Q6_K":
         q, h, m = gguf.planar_q6_k(raw)
         return "q6k", {"q": q, "h": h, "m": m}
@@ -241,7 +233,7 @@ def _consts(sd: dict):
     return c
 
 
-VARIANTS = ("basic",)
+VARIANTS = ("basic", "opt")
 
 
 def build_generate(sd: dict, variant: str = "basic", options: dict | None = None):
@@ -268,6 +260,8 @@ def build_generate(sd: dict, variant: str = "basic", options: dict | None = None
         f = fmts[name]
         if f == "q5k":
             return F.dequant_q5k_f16_gpu(c(name + ".q"), c(name + ".h"), c(name + ".m"), transpose=True)
+        if f == "q4k":
+            return F.dequant_qk_f16_gpu("q4k", (c(name + ".q"), c(name + ".m")), transpose=True, nohoist=True)
         if f == "q6k":
             return F.dequant_qk_f16_gpu("q6k", (c(name + ".q"), c(name + ".h"), c(name + ".m")), transpose=True,
                                         nohoist=True)
@@ -276,8 +270,26 @@ def build_generate(sd: dict, variant: str = "basic", options: dict | None = None
         assert f == "iq4", f
         return F.dequant_iq4_f16_gpu(c(name + ".q"), c(name + ".s"), transpose=True)
 
+    def planes(name):
+        f = fmts[name]
+        return f, {"q4k": (".q", ".m"), "q5k": (".q", ".h", ".m"), "q6k": (".q", ".h", ".m"),
+                   "q80": (".q", ".s")}.get(f, ())
+
     def mm(x, name):
+        f, pl = planes(name)
+        if variant == "opt" and f in ("q4k", "q5k", "q6k"):  # quantized GEMV / few-row / steel kernels, no dequant pass
+            return F.gemm_qk_opt_f16_gpu(f, x, tuple(c(name + e) for e in pl))
+        if variant == "opt" and f == "q80":
+            return F.gemm_q80_opt_f16_gpu(x, c(name + ".q"), c(name + ".s"))
         return F.gemm_f16_gpu(x, w(name))
+
+    def mm_add(x, name, res):  # res + x @ w^T (the opt graph folds the residual add into the GEMM epilogue)
+        f, pl = planes(name)
+        if variant == "opt" and f in ("q4k", "q5k", "q6k"):
+            return F.gemm_add_qk_opt_f16_gpu(f, x, tuple(c(name + e) for e in pl), res)
+        if variant == "opt" and f == "q80":
+            return F.gemm_add_q80_opt_f16_gpu(x, c(name + ".q"), c(name + ".s"), res)
+        return F.add_f16_gpu(res, mm(x, name))
 
     def fn(ids, pos, kv, conv, ssm):
         inv = c("rope.inv")
@@ -295,7 +307,7 @@ def build_generate(sd: dict, variant: str = "basic", options: dict | None = None
                 F.kv_write_f16_gpu(kc, vc, k, mm(x, p + "v"), pos)
                 att = F.attention_g4_f16_gpu(q, kc, vc, pos, q_heads=cfg.q_heads, kv_heads=cfg.kv_heads, window=0,
                                              scale=1.0 / 16.0)
-                o = mm(F.sigmoid_mul_f16_gpu(att, mm(x, p + "qgate")), p + "o")
+                h = mm_add(F.sigmoid_mul_f16_gpu(att, mm(x, p + "qgate")), p + "o", h)
             else:
                 cs = view(conv, lk.f16, [3, C], gi * 3 * C)
                 ss = view(ssm, lk.f32, [SR, cfg.dk], gi * SR * cfg.dk)
@@ -303,11 +315,10 @@ def build_generate(sd: dict, variant: str = "basic", options: dict | None = None
                 y = F.gdn_conv_f16_gpu(mm(x, p + "qkv"), c(p + "conv"), cs, pos)
                 r = F.gdn_rec_f16_gpu(y, mm(x, p + "beta"), mm(x, p + "alpha"), c(p + "ssm_a"), c(p + "dt"), ss, pos,
                                       hk=cfg.hk)
-                o = mm(F.gdn_gated_norm_f16_gpu(r, mm(x, p + "z"), c(p + "ssm_norm.g"), cfg.eps), p + "out")
-            h = F.add_f16_gpu(h, o)
+                h = mm_add(F.gdn_gated_norm_f16_gpu(r, mm(x, p + "z"), c(p + "ssm_norm.g"), cfg.eps), p + "out", h)
             x = F.rmsnorm_q38_f16_gpu(h, c(p + "ln2.g"), cfg.eps)
             m = F.silu_mul_f16_gpu(mm(x, p + "gate"), mm(x, p + "up"))
-            h = F.add_f16_gpu(h, mm(m, p + "down"))
+            h = mm_add(m, p + "down", h)
         normed = F.rmsnorm_q38_f16_gpu(h, c("norm.g"), cfg.eps)
         assert fmts["head"] == "q6k"
         return lk.ops.to_cpu(F.lm_head_last_qk_opt_f16_gpu("q6k", normed, (c("head.q"), c("head.h"), c("head.m"))))

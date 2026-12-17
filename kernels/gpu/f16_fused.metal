@@ -4440,6 +4440,35 @@ template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, u
         hp[i] = xs4[i] * float4(e, e * 0.25f, e * 0.0625f, e * 0.015625f);
       }
     }
+    // Q5_K 5th bits (BITS 51): value v of the lane's 16 = bit v of the lane's ushort h; x pre-scaled by 16 * 2^-v
+    // (exact powers of two), so each row needs h & mask -> float -> dot (the Q6_K trick above, 1 bit per value)
+    float4 hp5[4];
+    // HX (subnormal Q5_K decode, 2026-12-17): the 5th bits loaded as two bytes zero-extended into the halves of a uint
+    // (packed_uchar2), so bit b of byte j masked = the f16 subnormal 2^(b - 24) (exact, read for free by the f32 fma);
+    // value 8 j + b weighs 16 x 2^-20 (the step's 2^-20 units): x pre-scaled by 2^(8 - b), one pair per b
+    float2 h5s[8];
+    const float xs20 = xs * (1.0f / 1048576.0f);  // the -dmin m sum(x) term in 2^-20 units
+    if (BITS == 51 && HX) {
+      const float xv16[16] = {x0.x, x0.y, x0.z, x0.w, x1.x, x1.y, x1.z, x1.w, x2.x, x2.y, x2.z, x2.w, x3.x, x3.y, x3.z, x3.w};
+      _Pragma("clang loop unroll(full)")
+      for (uint b = 0; b < 8; ++b) h5s[b] = float2(xv16[b], xv16[8 + b]) * float(1u << 8 >> b);
+    }
+    // HX for Q6_K (2026-12-17): the 4 bytes of 2-bit highs zero-extended into 4 halves (packed_uchar4); field t of
+    // byte j masked = the f16 subnormal hi 2^(2t - 24): x of value 4 j + t pre-scaled by 2^(8 - 2t) (16 hi x in 2^-20 units)
+    float4 h6s[4];
+    if (BITS == 61 && HX) {
+      const float xv16[16] = {x0.x, x0.y, x0.z, x0.w, x1.x, x1.y, x1.z, x1.w, x2.x, x2.y, x2.z, x2.w, x3.x, x3.y, x3.z, x3.w};
+      _Pragma("clang loop unroll(full)")
+      for (uint t = 0; t < 4; ++t) h6s[t] = float4(xv16[t], xv16[4 + t], xv16[8 + t], xv16[12 + t]) * float(1u << 8 >> (2 * t));
+    }
+    if (BITS == 51 && !HX) {
+      const float4 xs4[4] = {x0, x1, x2, x3};
+      _Pragma("clang loop unroll(full)")
+      for (uint i = 0; i < 4; ++i) {
+        const float e = 16.0f / float(1u << (4 * i));
+        hp5[i] = xs4[i] * float4(e, e * 0.5f, e * 0.25f, e * 0.125f);
+      }
+    }
     LkQ6hPre q6p;
     if (BITS == 62) q6p = lk_q6h_pre(x0, x1, x2, x3);
     _Pragma("clang loop unroll(full)")
@@ -4451,11 +4480,65 @@ template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, u
         acc[r] = fma(s6, dq - 32.0f * xs, acc[r]);
         continue;
       }
-      if (BITS == 41 || BITS == 61) {  // Q4_K / Q6_K: f32 per-sub-block scales from the meta plane
+      if (BITS == 41 || BITS == 51 || BITS == 61) {  // Q4_K / Q5_K / Q6_K: f32 per-sub-block scales from the meta plane
         const float dl = lk_q4_dot16(p0, p1, p2, p3, *reinterpret_cast<const device ushort4*>(q + size_t(rows[r]) * (k / 2) + k0 / 2));
-        if (BITS == 41) {
+        if (BITS == 51 && HX) {  // Q5_K subnormal decode: nibbles in two fma chains (lk_q40_sn2_acc8), 5th bits as pairs
+          const uint2 w2 = *reinterpret_cast<const device uint2*>(q + size_t(rows[r]) * (k / 2) + k0 / 2);
+          float lo = 0.0f, hi = 0.0f;
+          lk_q40_sn2_acc8(x0, x1, w2.x, lo, hi);
+          lk_q40_sn2_acc8(x2, x3, w2.y, lo, hi);
+          const ushort2 hb = ushort2(*reinterpret_cast<const device packed_uchar2*>(
+              reinterpret_cast<const device uchar*>(sc) + size_t(rows[r]) * (k / 8) + k0 / 8));
+          const uint hw = as_type<uint>(hb);
+          float dh = fma(lo, 16.0f, hi);  // nibbles in 2^-20 units: lo (2^-24 units) x 16 + hi
+          _Pragma("clang loop unroll(full)")
+          for (uint b = 0; b < 8; ++b) {
+            const half2 m = as_type<half2>(hw & (0x00010001u << b));
+            dh = fma(h5s[b].x, float(m.x), dh);
+            dh = fma(h5s[b].y, float(m.y), dh);
+          }
+          const float2 so = lk_q4k_so(reinterpret_cast<const device uchar*>(bi) + size_t(rows[r]) * lk_q4k_meta_row(k), k0);
+          acc[r] = fma(so.x, dh, fma(-so.y, xs20, acc[r]));  // x 2^20 after the K loop
+        } else if (BITS == 51) {  // Q5_K: sc = the 5th-bit plane u8[N, K / 8], bi = the Q4_K-style meta
+          const uint h = *reinterpret_cast<const device ushort*>(reinterpret_cast<const device uchar*>(sc) + size_t(rows[r]) * (k / 8) + k0 / 8);
+          float dh = 0.0f;
+          _Pragma("clang loop unroll(full)")
+          for (uint i = 0; i < 4; ++i) {
+            const uint b = 4 * i;
+            dh += dot(hp5[i], float4(h & (1u << b), h & (2u << b), h & (4u << b), h & (8u << b)));
+          }
+          const float2 so = lk_q4k_so(reinterpret_cast<const device uchar*>(bi) + size_t(rows[r]) * lk_q4k_meta_row(k), k0);
+          acc[r] = fma(so.x, dl + dh, fma(-so.y, xs, acc[r]));
+        } else if (BITS == 41 && HX) {  // Q4_K subnormal decode: nibbles in two fma chains (2^-20 units)
+          const uint2 w2 = *reinterpret_cast<const device uint2*>(q + size_t(rows[r]) * (k / 2) + k0 / 2);
+          float lo = 0.0f, hi = 0.0f;
+          lk_q40_sn2_acc8(x0, x1, w2.x, lo, hi);
+          lk_q40_sn2_acc8(x2, x3, w2.y, lo, hi);
+          const float2 so = lk_q4k_so(reinterpret_cast<const device uchar*>(sc) + size_t(rows[r]) * lk_q4k_meta_row(k), k0);
+          acc[r] = fma(so.x, fma(lo, 16.0f, hi), fma(-so.y, xs20, acc[r]));  // x 2^20 after the K loop
+        } else if (BITS == 41) {
           const float2 so = lk_q4k_so(reinterpret_cast<const device uchar*>(sc) + size_t(rows[r]) * lk_q4k_meta_row(k), k0);
           acc[r] = fma(so.x, dl, fma(-so.y, xs, acc[r]));
+        } else if (HX) {  // Q6_K subnormal decode: nibbles in two fma chains, 2-bit highs as half pairs (2^-20 units)
+          const uint2 w2 = *reinterpret_cast<const device uint2*>(q + size_t(rows[r]) * (k / 2) + k0 / 2);
+          float lo = 0.0f, hi = 0.0f;
+          lk_q40_sn2_acc8(x0, x1, w2.x, lo, hi);
+          lk_q40_sn2_acc8(x2, x3, w2.y, lo, hi);
+          const ushort4 hb = ushort4(*reinterpret_cast<const device packed_uchar4*>(
+              reinterpret_cast<const device uchar*>(sc) + size_t(rows[r]) * (k / 4) + k0 / 4));
+          const uint2 hw = as_type<uint2>(hb);
+          float dh = fma(lo, 16.0f, hi);
+          _Pragma("clang loop unroll(full)")
+          for (uint t = 0; t < 4; ++t) {
+            const half2 m0 = as_type<half2>(hw.x & (0x00030003u << (2 * t)));
+            const half2 m1 = as_type<half2>(hw.y & (0x00030003u << (2 * t)));
+            dh = fma(h6s[t].x, float(m0.x), dh);
+            dh = fma(h6s[t].y, float(m0.y), dh);
+            dh = fma(h6s[t].z, float(m1.x), dh);
+            dh = fma(h6s[t].w, float(m1.y), dh);
+          }
+          const float s6 = lk_q6k_s(reinterpret_cast<const device uchar*>(bi) + size_t(rows[r]) * (k / 256) * 20, k0);
+          acc[r] = fma(s6, fma(-32.0f, xs20, dh), acc[r]);  // x 2^20 after the K loop
         } else {
           const uint h = *reinterpret_cast<const device uint*>(reinterpret_cast<const device uchar*>(sc) + size_t(rows[r]) * (k / 4) + k0 / 4);
           float dh = 0.0f;
@@ -4513,7 +4596,7 @@ template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, u
       acc[r] = BITS == 80 ? fma(float(sc[si]), d, acc[r]) : fma(float(sc[si]), d, fma(float(bi[si]), xs, acc[r]));
     }
   }
-  if (BITS == 40 && HX) {
+  if ((BITS == 40 || BITS == 41 || BITS == 51 || BITS == 61) && HX) {
     _Pragma("clang loop unroll(full)")
     for (uint r = 0; r < NA; ++r) acc[r] *= 1048576.0f;
   }
@@ -5186,6 +5269,66 @@ LK_Q4K_GEMV32(8, 2)
 LK_Q4K_GEMV32(3, 4)
 LK_Q4K_GEMV32(7, 2)
 LK_Q4K_GEMV32(7, 1)
+#define LK_Q5K_GEMV_SN(NSG, NR)                                                                                      \
+  template [[host_name("lk_q5k_gemv_ks_" #NSG "x" #NR "s")]] [[kernel]] void                                         \
+  lk_q8_gemv_ks<NSG, NR, false, half, 51, 16, false, false, true>(const device half*, const device uchar*,             \
+                                                               const device half*, const device half*,              \
+                                                               device half*, const device half*,                    \
+                                                               constant LkQ8GemvParams&, uint, uint, uint);         \
+  template [[host_name("lk_q5k_gemv_ks_" #NSG "x" #NR "s_swiglu")]] [[kernel]] void                                  \
+  lk_q8_gemv_ks<NSG, NR, true, half, 51, 16, false, false, true>(const device half*, const device uchar*,              \
+                                                              const device half*, const device half*,               \
+                                                              device half*, const device half*,                     \
+                                                              constant LkQ8GemvParams&, uint, uint, uint);
+#define LK_Q6K_GEMV_SN(NSG, NR)                                                                                      \
+  template [[host_name("lk_q6k_gemv_ks_" #NSG "x" #NR "s")]] [[kernel]] void                                         \
+  lk_q8_gemv_ks<NSG, NR, false, half, 61, 16, false, false, true>(const device half*, const device uchar*,             \
+                                                               const device half*, const device half*,              \
+                                                               device half*, const device half*,                    \
+                                                               constant LkQ8GemvParams&, uint, uint, uint);         \
+  template [[host_name("lk_q6k_gemv_ks_" #NSG "x" #NR "s_swiglu")]] [[kernel]] void                                  \
+  lk_q8_gemv_ks<NSG, NR, true, half, 61, 16, false, false, true>(const device half*, const device uchar*,              \
+                                                              const device half*, const device half*,               \
+                                                              device half*, const device half*,                     \
+                                                              constant LkQ8GemvParams&, uint, uint, uint);
+#define LK_Q4K_GEMV_SN(NSG, NR)                                                                                      \
+  template [[host_name("lk_q4k_gemv_ks_" #NSG "x" #NR "s")]] [[kernel]] void                                         \
+  lk_q8_gemv_ks<NSG, NR, false, half, 41, 16, false, false, true>(const device half*, const device uchar*,             \
+                                                               const device half*, const device half*,              \
+                                                               device half*, const device half*,                    \
+                                                               constant LkQ8GemvParams&, uint, uint, uint);         \
+  template [[host_name("lk_q4k_gemv_ks_" #NSG "x" #NR "s_swiglu")]] [[kernel]] void                                  \
+  lk_q8_gemv_ks<NSG, NR, true, half, 41, 16, false, false, true>(const device half*, const device uchar*,              \
+                                                              const device half*, const device half*,               \
+                                                              device half*, const device half*,                     \
+                                                              constant LkQ8GemvParams&, uint, uint, uint);
+// Q4_K subnormal decode (HX, 2026-12-17)
+LK_Q4K_GEMV_SN(8, 1)
+LK_Q4K_GEMV_SN(4, 2)
+LK_Q4K_GEMV_SN(4, 4)
+LK_Q4K_GEMV_SN(2, 4)
+LK_Q4K_GEMV_SN(8, 2)
+LK_Q4K_GEMV_SN(4, 1)
+// Q6_K subnormal decode (HX, 2026-12-17)
+LK_Q6K_GEMV_SN(8, 1)
+LK_Q6K_GEMV_SN(4, 2)
+LK_Q6K_GEMV_SN(4, 4)
+LK_Q6K_GEMV_SN(2, 4)
+LK_Q6K_GEMV_SN(8, 2)
+LK_Q6K_GEMV_SN(4, 1)
+// Q5_K subnormal decode (HX, 2026-12-17: the mask + convert decode is issue-bound, 271 GB/s at M = 1)
+LK_Q5K_GEMV_SN(8, 1)
+LK_Q5K_GEMV_SN(4, 2)
+LK_Q5K_GEMV_SN(4, 4)
+LK_Q5K_GEMV_SN(2, 4)
+LK_Q5K_GEMV_SN(8, 2)
+LK_Q5K_GEMV_SN(4, 1)
+LK_QK_GEMV(q5k, 51, 8, 1)  // Q5_K (the Qwen3.8 UD-Q5_K_M port): the Q4_K shapes
+LK_QK_GEMV(q5k, 51, 4, 2)
+LK_QK_GEMV(q5k, 51, 4, 4)
+LK_QK_GEMV(q5k, 51, 2, 4)
+LK_QK_GEMV(q5k, 51, 8, 2)
+LK_QK_GEMV(q5k, 51, 4, 1)
 LK_QK_GEMV(q6k, 61, 8, 1)
 LK_QK_GEMV(q6k, 61, 4, 2)
 LK_QK_GEMV(q6k, 61, 4, 4)
@@ -5337,6 +5480,11 @@ inline float lk_qk_value(uint BITS_, const device uchar* q, const device half* s
            (float(2u * (a + 16u * cbit) + rbit) - 32.0f);
   }
   const uint v = (uint(q[r * (kdim / 2) + k / 2]) >> (4 * (k % 2))) & 0xFu;
+  if (BITS_ == 51) {  // Q5_K: sc = 5th-bit plane (value k at bit k % 8 of byte k / 8), bi = Q4_K-style meta
+    const uint hb = (uint(reinterpret_cast<const device uchar*>(sc)[r * (kdim / 8) + k / 8]) >> (k % 8)) & 1u;
+    const float2 so = lk_q4k_so(reinterpret_cast<const device uchar*>(bi) + r * lk_q4k_meta_row(kdim), k);
+    return fma(so.x, float(v | (hb << 4)), -so.y);
+  }
   if (BITS_ == 41) {
     const float2 so = lk_q4k_so(reinterpret_cast<const device uchar*>(sc) + r * lk_q4k_meta_row(kdim), k);
     return fma(so.x, float(v), -so.y);
@@ -5374,6 +5522,7 @@ template <uint BITS>
 }
 template [[host_name("lk_f16_dequant_q4k")]] [[kernel]] decltype(lk_f16_dequant_qk<41>) lk_f16_dequant_qk<41>;
 template [[host_name("lk_f16_dequant_q6k")]] [[kernel]] decltype(lk_f16_dequant_qk<61>) lk_f16_dequant_qk<61>;
+template [[host_name("lk_f16_dequant_q5k")]] [[kernel]] decltype(lk_f16_dequant_qk<51>) lk_f16_dequant_qk<51>;
 template [[host_name("lk_f16_dequant_q6h")]] [[kernel]] decltype(lk_f16_dequant_qk<62>) lk_f16_dequant_qk<62>;
 template [[host_name("lk_f16_dequant_mx8")]] [[kernel]] decltype(lk_f16_dequant_qk<88>) lk_f16_dequant_qk<88>;
 template [[host_name("lk_f16_dequant_mx4")]] [[kernel]] decltype(lk_f16_dequant_qk<84>) lk_f16_dequant_qk<84>;
@@ -5624,7 +5773,7 @@ struct LkQ4LoaderB {
 template <short BN, short BK, short TGP, int BITS>
 struct LkQkLoaderB {
   LKM_CONST short NR = BN * BK / TGP;
-  static_assert(NR == 8 || NR == 16 || (NR == 32 && BITS == 41), "qk B loader: 8 / 16 (Q6_K) or 32 (Q4_K) weights per thread");
+  static_assert(NR == 8 || NR == 16 || (NR == 32 && (BITS == 41 || BITS == 51)), "qk B loader: 8 / 16 (Q6_K) or 32 (Q4_K / Q5_K) weights per thread");
   LKM_CONST short TCOLS = BK / NR;
   LKM_CONST short TROWS = TGP / TCOLS;
   LKM_CONST short NROWS = (BN + TROWS - 1) / TROWS;
@@ -5644,8 +5793,8 @@ struct LkQkLoaderB {
     cj = NR * (tid % TCOLS);
     dst = Bs + ri * DLD + cj;
     q = q_ + size_t(row0 + ri) * kb + cj / 2;
-    a = reinterpret_cast<const device uchar*>(sc_) + size_t(row0 + ri) * (BITS == 41 ? lk_q4k_meta_row(k_) : k_ / 4);
-    b = reinterpret_cast<const device uchar*>(bi_) + size_t(row0 + ri) * (k_ / 256) * 20;
+    a = reinterpret_cast<const device uchar*>(sc_) + size_t(row0 + ri) * (BITS == 41 ? lk_q4k_meta_row(k_) : BITS == 51 ? k_ / 8 : k_ / 4);
+    b = reinterpret_cast<const device uchar*>(bi_) + size_t(row0 + ri) * (BITS == 51 ? lk_q4k_meta_row(k_) : (k_ / 256) * 20);
   }
 
   METAL_FUNC void load(short valid_rows) thread {
@@ -5664,6 +5813,7 @@ struct LkQkLoaderB {
       float2 so = 0.0f;
       float s6 = 0.0f;
       if (BITS == 41) so = lk_q4k_so(a + ro * lk_q4k_meta_row(k), kk);
+      else if (BITS == 51) so = lk_q4k_so(b + ro * lk_q4k_meta_row(k), kk);
       else s6 = lk_q6k_s(b + ro * (k / 256) * 20, kk);
       LKM_UNROLL
       for (short o = 0; o < NR; o += 8) {
@@ -5673,6 +5823,10 @@ struct LkQkLoaderB {
         if (BITS == 41) {
           lo = fma(so.x, lo, -so.y);
           hi = fma(so.x, hi, -so.y);
+        } else if (BITS == 51) {  // 8 values = one byte of 5th bits
+          const uint hb = a[ro * (k / 8) + (kk + o) / 8];
+          lo = fma(so.x, lo + 16.0f * float4(hb & 1u, (hb >> 1) & 1u, (hb >> 2) & 1u, (hb >> 3) & 1u), -so.y);
+          hi = fma(so.x, hi + 16.0f * float4((hb >> 4) & 1u, (hb >> 5) & 1u, (hb >> 6) & 1u, hb >> 7), -so.y);
         } else {
           const ushort hb = *reinterpret_cast<const device ushort*>(a + ro * (k / 4) + (kk + o) / 4);
           const uint h0 = hb & 0xffu, h1 = hb >> 8;
@@ -5707,6 +5861,10 @@ struct LkQLoaderSel<4, BN, BK, TGP, HD> {
 template <short BN, short BK, short TGP, bool HD>
 struct LkQLoaderSel<41, BN, BK, TGP, HD> {
   using type = LkQkLoaderB<BN, BK, TGP, 41>;
+};
+template <short BN, short BK, short TGP, bool HD>
+struct LkQLoaderSel<51, BN, BK, TGP, HD> {
+  using type = LkQkLoaderB<BN, BK, TGP, 51>;
 };
 template <short BN, short BK, short TGP, bool HD>
 struct LkQLoaderSel<61, BN, BK, TGP, HD> {
@@ -6008,7 +6166,7 @@ template <uint NT, uint RT, bool SWIGLU, uint BITS = 8, bool HD = false, bool GE
   threadgroup float red[4096];
   const short fm = lko_fr_fm(lane), fn = lko_fr_fn(lane);
   const uint r0 = tg.x * (8 * NT), m0 = tg.y * (8 * RT), k = p.k, n = p.n, G = k / 64;
-  constexpr bool QK = BITS == 41 || BITS == 61;  // Q4_K / Q6_K: nibbles + meta planes (per-row byte pointers below)
+  constexpr bool QK = BITS == 41 || BITS == 51 || BITS == 61;  // Q4_K / Q5_K / Q6_K: nibbles + meta planes (per-row byte pointers below)
   constexpr bool MX = BITS == 88 || BITS == 84;  // MX: E8M0 scale bytes per 32 (sp = the row's scale bytes)
   constexpr uint QB = BITS == 4 || BITS == 40 || QK || BITS == 84 ? 2 : 1;  // values per byte
   // Q8_0: the lane's 16 bytes of a 64-chunk lie in block 2g + (fn / 2) / 2 of the row (scales f16[N, K / 32])
@@ -6022,16 +6180,16 @@ template <uint NT, uint RT, bool SWIGLU, uint BITS = 8, bool HD = false, bool GE
     wp[t] = q + size_t(row) * (k / QB) + 16 / QB * (fn / 2);
     // QK: sp = Q4_K meta row (16 B per 256) or Q6_K high-bit row (k / 4 B); bp = Q6_K meta row (20 B per 256)
     sp[t] = MX ? reinterpret_cast<const device half*>(reinterpret_cast<const device uchar*>(sc) + size_t(row) * (k / 32))
-          : QK ? reinterpret_cast<const device half*>(reinterpret_cast<const device uchar*>(sc) + size_t(row) * (BITS == 41 ? lk_q4k_meta_row(k) : k / 4))
+          : QK ? reinterpret_cast<const device half*>(reinterpret_cast<const device uchar*>(sc) + size_t(row) * (BITS == 41 ? lk_q4k_meta_row(k) : BITS == 51 ? k / 8 : k / 4))
                : sc + size_t(row) * G * (BITS == 80 || BITS == 40 ? 2 : 1);
-    bp[t] = QK ? reinterpret_cast<const device half*>(reinterpret_cast<const device uchar*>(bi) + size_t(row) * (k / 256) * 20)
+    bp[t] = QK ? reinterpret_cast<const device half*>(reinterpret_cast<const device uchar*>(bi) + size_t(row) * (BITS == 51 ? lk_q4k_meta_row(k) : (k / 256) * 20))
                : bi + size_t(row) * G;
     if (SWIGLU) {
       wp[NT + t] = q + size_t(n + row) * (k / QB) + 16 / QB * (fn / 2);
       sp[NT + t] = MX ? reinterpret_cast<const device half*>(reinterpret_cast<const device uchar*>(sc) + size_t(n + row) * (k / 32))
-                 : QK ? reinterpret_cast<const device half*>(reinterpret_cast<const device uchar*>(sc) + size_t(n + row) * (BITS == 41 ? lk_q4k_meta_row(k) : k / 4))
+                 : QK ? reinterpret_cast<const device half*>(reinterpret_cast<const device uchar*>(sc) + size_t(n + row) * (BITS == 41 ? lk_q4k_meta_row(k) : BITS == 51 ? k / 8 : k / 4))
                       : sc + size_t(n + row) * G * (BITS == 80 || BITS == 40 ? 2 : 1);
-      bp[NT + t] = QK ? reinterpret_cast<const device half*>(reinterpret_cast<const device uchar*>(bi) + size_t(n + row) * (k / 256) * 20)
+      bp[NT + t] = QK ? reinterpret_cast<const device half*>(reinterpret_cast<const device uchar*>(bi) + size_t(n + row) * (BITS == 51 ? lk_q4k_meta_row(k) : (k / 256) * 20))
                       : bi + size_t(n + row) * G;
     }
   }
@@ -6070,14 +6228,66 @@ template <uint NT, uint RT, bool SWIGLU, uint BITS = 8, bool HD = false, bool GE
       if (QK) {  // 16 values k0 .. k0 + 15 of the row: w = s q - o (Q4_K) / s (q - 32) (Q6_K) in float, one rounding
         const uint k0 = 64 * g + 16 * (fn / 2);
         const uint2 v = *(const device uint2*)(wp[t] + 32 * g);
-        float4 f[4] = {float4(v.x & 0xfu, (v.x >> 4) & 0xfu, (v.x >> 8) & 0xfu, (v.x >> 12) & 0xfu),
-                       float4((v.x >> 16) & 0xfu, (v.x >> 20) & 0xfu, (v.x >> 24) & 0xfu, v.x >> 28),
-                       float4(v.y & 0xfu, (v.y >> 4) & 0xfu, (v.y >> 8) & 0xfu, (v.y >> 12) & 0xfu),
-                       float4((v.y >> 16) & 0xfu, (v.y >> 20) & 0xfu, (v.y >> 24) & 0xfu, v.y >> 28)};
+        float4 f[4];
+        if (HD) {  // subnormal decode (2026-12-17): masked nibbles / high bits read as f16 subnormals, scaled back to the
+                   // exact integers by powers of two (no shifts but one per uint, no int -> float converts); then the
+                   // same float formula and the same one rounding to half as below: bit-identical weights
+          const float4 sn = float4(16777216.0f, 1048576.0f, 16777216.0f, 1048576.0f);
+          _Pragma("clang loop unroll(full)")
+          for (uint j = 0; j < 2; ++j) {
+            const uint u = j == 0 ? v.x : v.y, u8 = u >> 8;
+            const half2 a = as_type<half2>(u & 0x000f000fu), b = as_type<half2>(u & 0x00f000f0u);
+            const half2 c = as_type<half2>(u8 & 0x000f000fu), d = as_type<half2>(u8 & 0x00f000f0u);
+            f[2 * j] = float4(a.x, b.x, c.x, d.x) * sn;
+            f[2 * j + 1] = float4(a.y, b.y, c.y, d.y) * sn;
+          }
+          if (BITS == 51) {  // 5th bits: bit b of byte j (zero-extended into half j) = value 8 j + b, weight 16
+            const uint hw = as_type<uint>(ushort2(*reinterpret_cast<const device packed_uchar2*>(
+                reinterpret_cast<const device uchar*>(sp[t]) + k0 / 8)));
+            _Pragma("clang loop unroll(full)")
+            for (uint b = 0; b < 8; ++b) {
+              const half2 m = as_type<half2>(hw & (0x00010001u << b));
+              f[b / 4][b % 4] = fma(float(m.x), float(1u << (28 - b)), f[b / 4][b % 4]);
+              f[2 + b / 4][b % 4] = fma(float(m.y), float(1u << (28 - b)), f[2 + b / 4][b % 4]);
+            }
+          } else if (BITS == 61) {  // 2-bit highs: field t of byte j (half j of the uint2) = value 4 j + t, weight 16
+            const uint2 hw = as_type<uint2>(ushort4(*reinterpret_cast<const device packed_uchar4*>(
+                reinterpret_cast<const device uchar*>(sp[t]) + k0 / 4)));
+            _Pragma("clang loop unroll(full)")
+            for (uint tt = 0; tt < 4; ++tt) {
+              const half2 m0 = as_type<half2>(hw.x & (0x00030003u << (2 * tt)));
+              const half2 m1 = as_type<half2>(hw.y & (0x00030003u << (2 * tt)));
+              const float e = float(1u << (28 - 2 * tt));
+              f[0][tt] = fma(float(m0.x), e, f[0][tt]), f[1][tt] = fma(float(m0.y), e, f[1][tt]);
+              f[2][tt] = fma(float(m1.x), e, f[2][tt]), f[3][tt] = fma(float(m1.y), e, f[3][tt]);
+            }
+          }
+        } else {
+          f[0] = float4(v.x & 0xfu, (v.x >> 4) & 0xfu, (v.x >> 8) & 0xfu, (v.x >> 12) & 0xfu);
+          f[1] = float4((v.x >> 16) & 0xfu, (v.x >> 20) & 0xfu, (v.x >> 24) & 0xfu, v.x >> 28);
+          f[2] = float4(v.y & 0xfu, (v.y >> 4) & 0xfu, (v.y >> 8) & 0xfu, (v.y >> 12) & 0xfu);
+          f[3] = float4((v.y >> 16) & 0xfu, (v.y >> 20) & 0xfu, (v.y >> 24) & 0xfu, v.y >> 28);
+        }
         if (BITS == 41) {
           const float2 so = lk_q4k_so(reinterpret_cast<const device uchar*>(sp[t]), k0);
           _Pragma("clang loop unroll(full)")
           for (uint j = 0; j < 4; ++j) f[j] = fma(so.x, f[j], -so.y);
+        } else if (BITS == 51 && HD) {  // the 5th bits are already in f
+          const float2 so = lk_q4k_so(reinterpret_cast<const device uchar*>(bp[t]), k0);
+          _Pragma("clang loop unroll(full)")
+          for (uint j = 0; j < 4; ++j) f[j] = fma(so.x, f[j], -so.y);
+        } else if (BITS == 61 && HD) {  // the high bits are already in f
+          const float s6 = lk_q6k_s(reinterpret_cast<const device uchar*>(bp[t]), k0);
+          _Pragma("clang loop unroll(full)")
+          for (uint j = 0; j < 4; ++j) f[j] = s6 * (f[j] - 32.0f);
+        } else if (BITS == 51) {  // Q5_K: sp = the row's 5th-bit plane (2 bytes per 16 values), bp = its meta
+          const uint hb = *reinterpret_cast<const device ushort*>(reinterpret_cast<const device uchar*>(sp[t]) + k0 / 8);
+          const float2 so = lk_q4k_so(reinterpret_cast<const device uchar*>(bp[t]), k0);
+          _Pragma("clang loop unroll(full)")
+          for (uint j = 0; j < 4; ++j) {
+            const uint hv = hb >> (4 * j);
+            f[j] = fma(so.x, f[j] + 16.0f * float4(hv & 1u, (hv >> 1) & 1u, (hv >> 2) & 1u, (hv >> 3) & 1u), -so.y);
+          }
         } else {
           const uchar4 hb = as_type<uchar4>(*reinterpret_cast<const device uint*>(reinterpret_cast<const device uchar*>(sp[t]) + k0 / 4));
           const float s6 = lk_q6k_s(reinterpret_cast<const device uchar*>(bp[t]), k0);
@@ -6295,7 +6505,22 @@ LK_Q40_GEMM_FR(4, 2, true, "_hd")
 #define LK_QK_GEMM_FR_ALL(P, B) LK_QK_GEMM_FR(P, B, 1, 1) LK_QK_GEMM_FR(P, B, 2, 1) LK_QK_GEMM_FR(P, B, 4, 1) \
   LK_QK_GEMM_FR(P, B, 1, 2) LK_QK_GEMM_FR(P, B, 2, 2) LK_QK_GEMM_FR(P, B, 4, 2)
 LK_QK_GEMM_FR_ALL(q4k, 41)
+LK_QK_GEMM_FR_ALL(q5k, 51)
 LK_QK_GEMM_FR_ALL(q6k, 61)
+// the subnormal decode (HD = true for the K-quants, 2026-12-17): "_hd" names, bit-identical weights
+#define LK_QK_GEMM_FR_SN(P, B, NT, RT)                                                                              \
+  template [[host_name("lk_" #P "_gemm_fr_" #NT "x" #RT "_hd")]] [[kernel]] void lk_q8_gemm_fr<NT, RT, false, B, true>(\
+      const device half*, const device uchar*, const device half*, const device half*, device half*,                \
+      const device half*, constant LkF16oFrParams&, uint2, ushort, ushort);                                         \
+  template [[host_name("lk_" #P "_gemm_fr_" #NT "x" #RT "_swiglu_hd")]] [[kernel]] void                             \
+  lk_q8_gemm_fr<NT, RT, true, B, true>(const device half*, const device uchar*, const device half*,                 \
+                                       const device half*, device half*, const device half*,                        \
+                                       constant LkF16oFrParams&, uint2, ushort, ushort);
+#define LK_QK_GEMM_FR_SN_ALL(P, B) LK_QK_GEMM_FR_SN(P, B, 1, 1) LK_QK_GEMM_FR_SN(P, B, 2, 1) \
+  LK_QK_GEMM_FR_SN(P, B, 4, 1) LK_QK_GEMM_FR_SN(P, B, 1, 2) LK_QK_GEMM_FR_SN(P, B, 2, 2) LK_QK_GEMM_FR_SN(P, B, 4, 2)
+LK_QK_GEMM_FR_SN_ALL(q4k, 41)
+LK_QK_GEMM_FR_SN_ALL(q5k, 51)
+LK_QK_GEMM_FR_SN_ALL(q6k, 61)
 
 // ---- 8-bit split-K (B11): grid z = K slice s, float partials D[s] [S, M, N], summed by lk_f16o_sk_reduce (+ residual,
 // one rounding). For small grids (64x64 tiles at M = 128 give 128 threadgroups on 38 cores; MLX qmm_splitk aims at ~512,
@@ -6358,4 +6583,5 @@ template [[host_name("lk_q40_gemm_sk_32x32x32_2x2")]] [[kernel]] void lk_q8_gemm
     const constant LkF16oSkParams*, uint, uint, uint3);
 // Q4_K / Q6_K steel GEMMs (BITS 41 / 61; LkQkLoaderB): lk_q4k_gemm_* / lk_q6k_gemm_* (bk 32 only)
 LK_QK_GEMM_ALL(q4k, 41)
+LK_QK_GEMM_ALL(q5k, 51)
 LK_QK_GEMM_ALL(q6k, 61)

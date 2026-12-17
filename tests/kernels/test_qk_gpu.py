@@ -23,14 +23,14 @@ SUB = 2.0 ** -25
 SHAPES = [(1, 4096, 1024), (1, 3072, 3072), (1, 14336, 512), (1, 256, 8), (2, 4096, 512), (5, 3072, 1024),
           (16, 1024, 640), (40, 4096, 256), (128, 3072, 384)]
 SWIGLU = [(1, 4096, 1024), (1, 256, 24), (9, 1024, 512), (100, 2048, 256)]
-FMTS = ["q4k", "q6k"]
-FMTS_HEAD = FMTS + ["q6h"]  # q6h: the certified Q6_K head layout (embedding / head / dequant only)
+FMTS = ["q4k", "q6k", "q5k"]
+FMTS_HEAD = ["q4k", "q6k", "q6h"]  # q6h: the certified Q6_K head layout (embedding / head / dequant only); q5k has no head ops
 
 
 def _raw(fmt, n, k, r):
     nb = k // 256
-    if fmt == "q4k":
-        b = r.integers(0, 256, size=(n, nb, 144), dtype=np.uint8)
+    if fmt in ("q4k", "q5k"):
+        b = r.integers(0, 256, size=(n, nb, 144 if fmt == "q4k" else 176), dtype=np.uint8)
         d = (np.abs(r.standard_normal((n, nb))) * 4e-4 + 1e-6).astype(np.float16)  # often f16-subnormal, like the files
         dm = (np.abs(r.standard_normal((n, nb))) * 3e-3 + 1e-6).astype(np.float16)
         b[:, :, 0:2] = d.reshape(n, nb, 1).view(np.uint8)
@@ -45,10 +45,11 @@ def _raw(fmt, n, k, r):
 def _w(fmt, n, k, seed):
     r = np.random.default_rng(seed)
     raw = _raw(fmt, n, k, r)
-    t = "Q4_K" if fmt == "q4k" else "Q6_K"
-    planes = gguf.planar_q4_k(raw) if fmt == "q4k" else gguf.planar_q6h(raw) if fmt == "q6h" else gguf.planar_q6_k(raw)
+    t = {"q4k": "Q4_K", "q5k": "Q5_K"}.get(fmt, "Q6_K")
+    planes = {"q4k": gguf.planar_q4_k, "q5k": gguf.planar_q5_k, "q6h": gguf.planar_q6h}.get(fmt, gguf.planar_q6_k)(raw)
     w = gguf.dequant(t, raw)
-    assert np.array_equal(gguf.dequant_planar("Q6H" if fmt == "q6h" else t, *planes), w)
+    if fmt != "q5k":
+        assert np.array_equal(gguf.dequant_planar("Q6H" if fmt == "q6h" else t, *planes), w)
     return planes, w, raw
 
 
@@ -81,8 +82,8 @@ def _check(got, ref, tol, what):
 
 def _mag(fmt, raw):
     """|s q| + |o| per weight (the M = 1 float term's magnitudes)."""
-    if fmt == "q4k":
-        q, d, dm, sc, mn = gguf.q4_k_parts(raw)
+    if fmt in ("q4k", "q5k"):
+        q, d, dm, sc, mn = (gguf.q4_k_parts if fmt == "q4k" else gguf.q5_k_parts)(raw)
         n, k = q.shape
         s = np.repeat(np.repeat(d.astype(np.float64), 8, 1) * sc, 32, 1)
         o = np.repeat(np.repeat(dm.astype(np.float64), 8, 1) * mn, 32, 1)
@@ -92,7 +93,7 @@ def _mag(fmt, raw):
     return np.abs(s) * (np.abs(q.astype(np.float64)) + 32)
 
 
-PATHS = [{}, {"f16.q8_few_max_rows": "0"}, {"f16.q8_few_max_rows": "0", "f16.q8_direct_max_rows": "1"},
+PATHS = [{}, {"f16.qk_fr_sn": "0"}, {"f16.q8_few_max_rows": "0"}, {"f16.q8_few_max_rows": "0", "f16.q8_direct_max_rows": "1"},
          {"f16.q8_big_min_rows": "2"}, {"f16.q8_tile_big": "128x64", "f16.q8_big_min_rows": "2"},
          {"f16.q8_tile_small": "64x32"}, {"f16.q8_splitk": "512"}, {"f16.q8_swiglu_split": "0"},
          # Apple10+ tensor-op loaders (pytest --device=iphone)
@@ -119,6 +120,63 @@ def test_gemm_add_qk(fmt, m, k, n, opts):
     ref, term = _ref(x, w, _mag(fmt, raw))
     ref = ref + res.astype(np.float64)
     _check(got, ref, U * (1 + 2.0 ** -10) * np.abs(ref) + SUB + term, f"gemm_add_{fmt} {m}x{k}x{n}")
+
+
+@pytest.mark.parametrize("opts", PATHS[:8], ids=IDS)
+@pytest.mark.parametrize("fmt", FMTS)
+@pytest.mark.parametrize("m,k,n", [(1, 4096, 1024), (1, 256, 8), (5, 3072, 1024), (40, 4096, 256), (128, 3072, 384)])
+def test_gemm_qk_nores(fmt, m, k, n, opts):
+    """gemm_{fmt}_opt: x @ w^T with no residual (the Qwen3.8 projections)."""
+    if m == 1 and opts:
+        pytest.skip("M = 1: the GEMV only")
+    planes, w, raw = _w(fmt, n, k, 3 * m + k + n)
+    x = _x(m, k, 5 * m * k)
+
+    def fn(x_, *a):
+        g = [lk.ops.to_gpu(t) for t in (x_, *a)]
+        wq = (g[1], g[2]) if fmt == "q4k" else tuple(g[1:])
+        return lk.ops.to_cpu(F.gemm_qk_opt_f16_gpu(fmt, g[0], wq))
+    ins = (x, *planes)
+    got = lk.compile(fn, input_types=_types(*ins), options=opts)(*ins).numpy()
+    ref, term = _ref(x, w, _mag(fmt, raw))
+    _check(got, ref, U * (1 + 2.0 ** -10) * np.abs(ref) + SUB + term, f"gemm_{fmt} {m}x{k}x{n}")
+
+
+Q5K_GEMVS = ["4x4", "4x4s", "4x2s", "8x1s", "2x4s", "8x2s", "4x1s"]  # also run for q6k
+
+
+@pytest.mark.parametrize("fmt", ["q4k", "q5k", "q6k"])
+@pytest.mark.parametrize("v", Q5K_GEMVS)
+@pytest.mark.parametrize("k,n", [(4096, 1024), (256, 8), (17408, 64), (5120, 333)])
+@pytest.mark.parametrize("op", ["gemm", "gemm_add", "swiglu"])
+def test_gemv_qk_variants(op, k, n, v, fmt):
+    """f16.q5k_gemv / f16.q6k_gemv variants at M = 1 (s = the subnormal decode), all three GEMV ops."""
+    rows = 2 * n if op == "swiglu" else n
+    planes, w, raw = _w(fmt, rows, k, 11 * k + n)
+    x = _x(1, k, 7 * k + n)
+    res = np.random.default_rng(k).standard_normal((1, n)).astype(np.float16)
+    g = (1 + 0.3 * np.random.default_rng(n).standard_normal(k)).astype(np.float16)
+
+    def fn(x_, g_, r_, *a):
+        xs, ws = lk.ops.to_gpu(x_), tuple(lk.ops.to_gpu(t) for t in a)
+        if op == "gemm":
+            return lk.ops.to_cpu(F.gemm_qk_opt_f16_gpu(fmt, xs, ws)), lk.ops.to_cpu(xs)
+        if op == "gemm_add":
+            return lk.ops.to_cpu(F.gemm_add_qk_opt_f16_gpu(fmt, xs, ws, lk.ops.to_gpu(r_))), lk.ops.to_cpu(xs)
+        gs = lk.ops.to_gpu(g_)
+        return (lk.ops.to_cpu(F.rmsnorm_gemm_swiglu_qk_opt_f16_gpu(fmt, xs, gs, ws, 1e-5)),
+                lk.ops.to_cpu(F.rmsnorm_f16_gpu(xs, gs, 1e-5)))
+    ins = (x, g, res, *planes)
+    got, h = lk.compile(fn, input_types=_types(*ins), options={f"f16.{fmt}_gemv": v})(*ins)
+    got, h = got.numpy(), h.numpy()
+    ref2, term2 = _ref(h, w, _mag(fmt, raw))
+    if op == "swiglu":
+        gt, up = ref2[:, :n], ref2[:, n:]
+        silu = gt / (1 + np.exp(-gt))
+        ref, term = silu * up, 1.1 * (term2[:, :n] * np.abs(up) + term2[:, n:] * np.abs(silu))
+    else:
+        ref, term = ref2 + (res.astype(np.float64) if op == "gemm_add" else 0), term2
+    _check(got, ref, U * (1 + 2.0 ** -10) * np.abs(ref) + SUB + term, f"{op} {fmt} gemv {v} {k}x{n}")
 
 
 def _exact_h(x, g, eps=1e-5):

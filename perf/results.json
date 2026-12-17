@@ -282,6 +282,19 @@
      "decode C=16384"
     ],
     "description": "LLM forward pass, Gemma 4 31B instruct (QAT), unsloth/gemma-4-31B-it-qat-GGUF gemma-4-31B-it-qat-UD-Q4_K_XL.gguf: every matrix Q4_0 (4-bit values + one f16 scale per 32-weight block = 4.5 bits / weight; the tied embedding / LM head too), norms F32; f16 activations. 60 layers (50 sliding-window: head dim 256, 16 KV heads, window 1024; 10 global: head dim 512, 4 KV heads, K = V projection), GeGLU 21504, vocab 262144, logit soft-cap 30. prefill T = a T-token prompt at position 0 in one call, last-row logits; decode C=n = one token at context n. Baselines on the same weights: llama.cpp (master) on the file, MLX (mlx-lm) on its exact affine 4-bit group-32 conversion (bench/models/gguf_q40_to_mlx.py). Mac GPU target (docs/impl-notes/gemma4-31b-port-plan.md)"
+   },
+   "Qwen3.8-27B-UD-Q5_K_M": {
+    "cases": [
+     "prefill 16",
+     "prefill 128",
+     "prefill 512",
+     "prefill 2048",
+     "decode C=128",
+     "decode C=1024",
+     "decode C=4096",
+     "decode C=16384"
+    ],
+    "description": "LLM forward pass, Qwen3.8 27B (text decoder of Qwen/Qwen3.8-27B), unsloth/Qwen3.8-27B-GGUF Qwen3.8-27B-UD-Q5_K_M.gguf (19.87 GB): a per-matrix mix of Q5_K (5.5 bits / weight), Q6_K (6.56), Q4_K, Q8_0, IQ4_XS, IQ4_NL; untied Q6_K head; norm gains and Gated DeltaNet scalars F32; f16 activations. 64 layers: 48 Gated DeltaNet (16 key / 48 value heads of 128, causal conv 4, f32 state 128 x 128 per value head) + 16 gated full attention (24 query / 4 KV heads of 256, partial RoPE 64 dims, sigmoid output gate), SwiGLU 17408, vocab 248320. prefill T = a T-token prompt at position 0 in one call, last-row logits; decode C=n = one token at context n (only the 16 attention layers grow with n). Baselines: llama.cpp (master) on the file itself; MLX (mlx-lm) on a conversion with the same bits per matrix (docs/baselines.md). Mac GPU target (docs/impl-notes/qwen38-27b-port-plan.md)"
    }
   },
   "devices": [
@@ -23702,6 +23715,278 @@
     "load1": 1.18
    },
    "notes": "bench/models/bench_gemma4.py"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "prefill 16",
+   "impl": "llama.cpp",
+   "value": 295.932,
+   "unit": "ms",
+   "measured_at": "2026-12-17T21:11:11",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.6
+   },
+   "notes": "bench/models/bench_qwen38_baselines.py (llama.cpp 3c7ab9a)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "prefill 128",
+   "impl": "llama.cpp",
+   "value": 1208.9862,
+   "unit": "ms",
+   "measured_at": "2026-12-17T21:11:11",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.6
+   },
+   "notes": "bench/models/bench_qwen38_baselines.py (llama.cpp 3c7ab9a)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "prefill 512",
+   "impl": "llama.cpp",
+   "value": 4851.9776,
+   "unit": "ms",
+   "measured_at": "2026-12-17T21:11:11",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.6
+   },
+   "notes": "bench/models/bench_qwen38_baselines.py (llama.cpp 3c7ab9a)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "prefill 2048",
+   "impl": "llama.cpp",
+   "value": 19814.4358,
+   "unit": "ms",
+   "measured_at": "2026-12-17T21:11:12",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.6
+   },
+   "notes": "bench/models/bench_qwen38_baselines.py (llama.cpp 3c7ab9a)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "decode C=128",
+   "impl": "llama.cpp",
+   "value": 122.8523,
+   "unit": "ms",
+   "measured_at": "2026-12-17T21:11:12",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.6
+   },
+   "notes": "bench/models/bench_qwen38_baselines.py (llama.cpp 3c7ab9a)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "decode C=1024",
+   "impl": "llama.cpp",
+   "value": 124.8166,
+   "unit": "ms",
+   "measured_at": "2026-12-17T21:11:12",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.6
+   },
+   "notes": "bench/models/bench_qwen38_baselines.py (llama.cpp 3c7ab9a)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "decode C=4096",
+   "impl": "llama.cpp",
+   "value": 133.0872,
+   "unit": "ms",
+   "measured_at": "2026-12-17T21:11:12",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.6
+   },
+   "notes": "bench/models/bench_qwen38_baselines.py (llama.cpp 3c7ab9a)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "decode C=16384",
+   "impl": "llama.cpp",
+   "value": 164.9495,
+   "unit": "ms",
+   "measured_at": "2026-12-17T21:11:12",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.6
+   },
+   "notes": "bench/models/bench_qwen38_baselines.py (llama.cpp 3c7ab9a)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "prefill 16",
+   "impl": "MLX",
+   "value": 261.1963,
+   "unit": "ms",
+   "measured_at": "2026-12-17T21:22:52",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.6
+   },
+   "notes": "bench/models/bench_qwen38_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "prefill 128",
+   "impl": "MLX",
+   "value": 1315.7943,
+   "unit": "ms",
+   "measured_at": "2026-12-17T21:22:52",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.6
+   },
+   "notes": "bench/models/bench_qwen38_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "prefill 512",
+   "impl": "MLX",
+   "value": 4890.2784,
+   "unit": "ms",
+   "measured_at": "2026-12-17T21:22:52",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.6
+   },
+   "notes": "bench/models/bench_qwen38_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "prefill 2048",
+   "impl": "MLX",
+   "value": 22482.9042,
+   "unit": "ms",
+   "measured_at": "2026-12-17T21:22:52",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.6
+   },
+   "notes": "bench/models/bench_qwen38_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "decode C=128",
+   "impl": "MLX",
+   "value": 72.3813,
+   "unit": "ms",
+   "measured_at": "2026-12-17T21:22:52",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.6
+   },
+   "notes": "bench/models/bench_qwen38_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "decode C=1024",
+   "impl": "MLX",
+   "value": 67.2807,
+   "unit": "ms",
+   "measured_at": "2026-12-17T21:22:53",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.6
+   },
+   "notes": "bench/models/bench_qwen38_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "decode C=4096",
+   "impl": "MLX",
+   "value": 68.1385,
+   "unit": "ms",
+   "measured_at": "2026-12-17T21:22:53",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.6
+   },
+   "notes": "bench/models/bench_qwen38_baselines.py"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "decode C=16384",
+   "impl": "MLX",
+   "value": 70.9598,
+   "unit": "ms",
+   "measured_at": "2026-12-17T21:22:53",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.6
+   },
+   "notes": "bench/models/bench_qwen38_baselines.py"
   }
  ]
 }

@@ -45,6 +45,11 @@
      "eta_hours": 2
     },
     {
+     "status": "doing",
+     "title": "Q38.6b measurement / tooling review (experimental tools)",
+     "eta_hours": 1.0
+    },
+    {
      "status": "done",
      "title": "Q38.7 basic impl + op tests",
      "eta_hours": 8
@@ -55,12 +60,12 @@
      "eta_hours": 1
     },
     {
-     "status": "todo",
+     "status": "doing",
      "title": "Q38.9-10 fused kernels",
      "eta_hours": 6
     },
     {
-     "status": "todo",
+     "status": "doing",
      "title": "Q38.11-12 first optimization",
      "eta_hours": 4
     },
@@ -89,7 +94,7 @@
     "Q38"
    ],
    "done": 8,
-   "total": 14
+   "total": 15
   }
  ]
 }

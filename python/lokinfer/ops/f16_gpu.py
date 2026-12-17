@@ -788,6 +788,17 @@ def gemm_add_q80_opt_f16_gpu(x, q, scales, res):
     return _gemm_add_q80_opt(x, q, scales, scales, res)
 
 
+@kernel_op("gemm_q80_opt_f16_gpu", scratch=1)
+def _gemm_q80_opt(x, q, sc, bi):
+    n, k = _q80_rule(x, q, sc, bi)
+    return TensorType(f16, [x.shape[0], n]), TensorType(f16, [n, k])
+
+
+def gemm_q80_opt_f16_gpu(x, q, scales):
+    """x f16[M, K] @ w^T for the Q8_0 w (q i8[N, K], scales f16[N, K / 32]) -> f16[M, N] (no residual)."""
+    return _gemm_q80_opt(x, q, scales, scales)
+
+
 def _rms_gemm_q80_rule(x, g, q, sc, bi, swiglu):
     _f16(g, rank=1)
     nw, k = _q80_rule(x, q, sc, bi)
@@ -1000,7 +1011,10 @@ def _qk_rule(fmt, x, q, a, b):
         check(_static(b.shape[1], "K / 256 * 20") * 256 == k * 20, "meta must be u8[N, K / 256 * 20]")
         return q.shape[0], k
     check(_static(q.shape[1], "K / 2") * 2 == k, "q must be u8[N, K / 2]")
-    if fmt == "q4k":
+    if fmt == "q5k":  # Q5_K (the Qwen3.8 port): 5th bits u8[N, K / 8] (value 8j + t at bit t of byte j), Q4_K-style meta
+        check(_static(a.shape[1], "K / 8") * 8 == k, "h must be u8[N, K / 8]")
+        check(_static(b.shape[1], "K / 256 * 20") * 256 == k * 20, "meta must be u8[N, K / 256 * 20]")
+    elif fmt == "q4k":
         check(_static(a.shape[1], "K / 256 * 20") * 256 == k * 20, "meta must be u8[N, K / 256 * 20]")
     else:
         check(_static(a.shape[1], "K / 4") * 4 == k, "h must be u8[N, K / 4]")
@@ -1016,7 +1030,7 @@ def _qk_k(fmt, q):  # K from the q plane's width
     return _static(q.shape[1], "K * 5 / 8") // 5 * 8 if fmt == "q6h" else _static(q.shape[1], "D / 2") * 2
 
 
-def _make_qk_ops(fmt):
+def _make_qk_ops(fmt, emb_head=True):
     # q6h (the certified Q6_K head layout) is only ever a head / tied embedding: no GEMM / rmsnorm-GEMM kernels exist
     # for it, so those Python ops are not defined (test_registry: every Python op has a C++ kernel)
     full = fmt != "q6h"
@@ -1044,24 +1058,53 @@ def _make_qk_ops(fmt):
             return TensorType(f16, [x.shape[0], n]), TensorType(f16, list(x.shape)), TensorType(f16, [nw, k])
         return op
 
-    @kernel_op(f"embedding_{fmt}_opt_f16_gpu")
     def _emb(ids, q, a, b):
         check(isinstance(ids.type, TensorType) and ids.dtype is i64 and ids.rank == 1, "ids must be i64[T]")
         return TensorType(f16, [ids.shape[0], _qk_k(fmt, q)])
 
-    @kernel_op(f"lm_head_last_{fmt}_opt_f16_gpu")
     def _head(x, q, a, b):
         v, _ = _qk_rule(fmt, x, q, a, b)
         return TensorType(f32, [1, v])
+    if emb_head:  # q5k: no embedding / head kernels (its model's are Q4_K / Q6_K)
+        _emb = kernel_op(f"embedding_{fmt}_opt_f16_gpu")(_emb)
+        _head = kernel_op(f"lm_head_last_{fmt}_opt_f16_gpu")(_head)
+    else:
+        _emb = _head = None
 
-    @kernel_op(f"dequant_{fmt}_f16_gpu")
-    def _deq(q, a, b, *, transpose):
-        n, kk = q.shape[0], _qk_k(fmt, q)
-        return TensorType(f16, [kk, n] if transpose else [n, kk])
+    if emb_head:
+        @kernel_op(f"dequant_{fmt}_f16_gpu")
+        def _deq(q, a, b, *, transpose):
+            n, kk = q.shape[0], _qk_k(fmt, q)
+            return TensorType(f16, [kk, n] if transpose else [n, kk])
+    else:  # q5k: dequant_q5k_f16_gpu is the Qwen3.8 basic op (its own plane order, below)
+        _deq = None
     return _gemm_add, (_rms(False) if full else None), (_rms(True) if full else None), _emb, _head, _deq
 
 
 _QK = {f: _make_qk_ops(f) for f in ("q4k", "q6k", "q6h")}  # q6h: only embedding / lm_head_last / dequant exist
+_QK["q5k"] = _make_qk_ops("q5k", emb_head=False)  # Q5_K (bits 51): gemm_add / rmsnorm_gemm / rmsnorm_gemm_swiglu
+
+
+def _gemm_qk_nores(fmt):
+    @kernel_op(f"gemm_{fmt}_opt_f16_gpu", scratch=1)
+    def op(x, q, a, b):
+        n, k = _qk_rule(fmt, x, q, a, b)
+        return TensorType(f16, [x.shape[0], n]), TensorType(f16, [n, k])
+    return op
+
+
+_QK_NORES = {f: _gemm_qk_nores(f) for f in ("q4k", "q5k", "q6k")}
+
+
+def gemm_qk_opt_f16_gpu(fmt, x, w):
+    """x f16[M, K] @ w^T for a K-quant w (q4k: (q, meta); q5k / q6k: (q, h, meta)) -> f16[M, N] (no residual, no
+    norm)."""
+    return _QK_NORES[fmt](x, *_qk_args(fmt, w))
+
+
+def gemm_q5k_opt_f16_gpu(x, w):
+    """x f16[M, K] @ w^T for a Q5_K w = (q, h, meta) -> f16[M, N] (no residual, no norm)."""
+    return gemm_qk_opt_f16_gpu("q5k", x, w)
 
 
 @kernel_op("lm_head_argmax_cert_q6h_opt_f16_gpu")

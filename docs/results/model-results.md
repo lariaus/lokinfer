@@ -2,11 +2,13 @@
 
 # Model results
 
-1299 measurements · last update 2026-12-17 08:34:31
+1315 measurements · last update 2026-12-17 21:22:53
 
 lokinfer #1 in **327 / 349** configurations (all models) · Mac CPU: **46 / 47** · Mac GPU: **112 / 117** · iPhone CPU: **46 / 55** · iPhone GPU: **123 / 130**
 
 🟢 lokinfer best 🔵 within 10 % of the best 🟡 more than 10 % slower 🔴 lokinfer missing / not working in some case (or no data yet) — card borders and model dots
+
+Qwen3.8-27B-UD-Q5_K_M: [Mac GPU](#c-qwen3-8-27b-ud-q5-k-m-mac-gpu) · *2026-12-17*
 
 Gemma-4-31B-it-QAT-Q4_0: [Mac GPU](#c-gemma-4-31b-it-qat-q4-0-mac-gpu) · **8 / 8** · *2026-12-17*
 
@@ -53,6 +55,31 @@ Llama-3.1-8B-Instruct-4bit: [Mac GPU](#c-llama-3-1-8b-instruct-4bit-mac-gpu) · 
 Llama-3.1-8B-Instruct-8bit: [Mac GPU](#c-llama-3-1-8b-instruct-8bit-mac-gpu) · **8 / 8** · *2026-12-06*
 
 Llama-3.1-8B-Instruct: [Mac GPU](#c-llama-3-1-8b-instruct-mac-gpu) · **19 / 19** · *2026-12-06*
+
+<a id="m-qwen3-8-27b-ud-q5-k-m"></a>
+
+## 🔴 Qwen3.8-27B-UD-Q5_K_M · lokinfer #1 in **0 / 0** configurations
+
+<a id="c-qwen3-8-27b-ud-q5-k-m-mac-gpu"></a>
+
+### 🔴 Qwen3.8-27B-UD-Q5_K_M — Mac GPU · last updated 2026-12-17
+
+Overall: no baseline to compare yet
+
+LLM forward pass, Qwen3.8 27B (text decoder of Qwen/Qwen3.8-27B), unsloth/Qwen3.8-27B-GGUF Qwen3.8-27B-UD-Q5_K_M.gguf (19.87 GB): a per-matrix mix of Q5_K (5.5 bits / weight), Q6_K (6.56), Q4_K, Q8_0, IQ4_XS, IQ4_NL; untied Q6_K head; norm gains and Gated DeltaNet scalars F32; f16 activations. 64 layers: 48 Gated DeltaNet (16 key / 48 value heads of 128, causal conv 4, f32 state 128 x 128 per value head) + 16 gated full attention (24 query / 4 KV heads of 256, partial RoPE 64 dims, sigmoid output gate), SwiGLU 17408, vocab 248320. prefill T = a T-token prompt at position 0 in one call, last-row logits; decode C=n = one token at context n (only the 16 attention layers grow with n). Baselines: llama.cpp (master) on the file itself; MLX (mlx-lm) on a conversion with the same bits per matrix (docs/baselines.md). Mac GPU target (docs/impl-notes/qwen38-27b-port-plan.md)
+
+*time per forward (ms) ↓*
+
+| case | llama.cpp | MLX |
+| --- | --- | --- |
+| prefill 16 | 296 | 261 |
+| prefill 128 | 1210 | 1320 |
+| prefill 512 | 4850 | 4890 |
+| prefill 2048 | 19800 | 22500 |
+| decode C=128 | 123 | 72.4 |
+| decode C=1024 | 125 | 67.3 |
+| decode C=4096 | 133 | 68.1 |
+| decode C=16384 | 165 | 71 |
 
 <a id="m-gemma-4-31b-it-qat-q4-0"></a>
 

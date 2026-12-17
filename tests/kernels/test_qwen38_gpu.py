@@ -62,9 +62,12 @@ def test_dequant_q5k(fmt, n, k, transpose):
     r = rng(n * 7 + k + len(fmt))
     raw = _raw_blocks(r, n, k, fmt)
     f, p = M._planar(fmt, raw)
-    assert f == "q5k"
+    assert f == {"Q5_K": "q5k", "Q4_K": "q4k"}[fmt]  # fold v2: Q4_K native
     ref = torch.from_numpy(gguf.dequant(fmt, raw))
-    got = F.dequant_q5k_f16_gpu(G(p["q"]), G(p["h"]), G(p["m"]), transpose=transpose)
+    if f == "q5k":
+        got = F.dequant_q5k_f16_gpu(G(p["q"]), G(p["h"]), G(p["m"]), transpose=transpose)
+    else:
+        got = F.dequant_qk_f16_gpu("q4k", (G(p["q"]), G(p["m"])), transpose=transpose)
     # float: fma(d sc, q, -(dmin m)) (products exact in float, one fma rounding), then half
     e = 2.0 ** -23 * (np.abs(ref.numpy()) + 1e-3)
     check_f16(got, ref.T if transpose else ref, extra=e.T if transpose else e, what="dequant_q5k")
