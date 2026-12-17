@@ -269,8 +269,13 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
         GPRs (576 threads). Code removed.
         Search online first (01:56 agent): llama.cpp mul_mm.metal, MLX quantized.h affine_qmv_mma, MFA
         GEMMKernelDescriptor, metal-benchmarks, Turner no-threadgroup-memory GEMM gist.
-      - [~] 02:18 re-measure decode C=1024 / 4096 with the fused decode attention + split rules (recorded 12-15:
-        69.27 / 74.26 ms); record if faster.
+      - [x] (closed 02:23, recorded) decode C=1024 / 4096 re-measured with the fused decode attention + split
+        rules: 66.59 / 73.89 ms (was 69.27 / 74.26).
+      - [~] 02:27 sliding prefill attention on the blocked score + P V path (g4.pf_blocked256 1024 rows, pos + T >
+        window): L1 g4as 1024@1024 0.77 -> 0.62, 2048@0 0.56 -> 0.48 (512@0 / 1024@0 lose: flash kept there);
+        tests 88 pass; model tests + L2 prefill 2048 A B A B running.
+        Search online first (02:20 agent): MLX sdpa fallback rules (D 256 unfused on M1-M4), MLX PR 4734, llama.cpp
+        PR 16372 FA block marking, metal-flash-attention D 256.
         Search online first (01:15): MLX issue #3251, llama.cpp flash_attn_ext D 256, MFA D 256 blocking, MLX PR 3842.
       - [x] (closed 23:44) L1 LOSER g4ag 1@128 (global decode attention, 128 keys): 1.012 vs MLX (ours 60.9 us, hot
         machine). Re-measured 0.83-0.96 over 5 recordings (ours 33-36 us); var1 / split changes rejected. L1 72 / 72.

@@ -2,7 +2,7 @@
 
 # Model results
 
-1299 measurements · last update 2026-12-17 00:18:02
+1299 measurements · last update 2026-12-17 02:23:43
 
 lokinfer #1 in **327 / 349** configurations (all models) · Mac CPU: **46 / 47** · Mac GPU: **112 / 117** · iPhone CPU: **46 / 55** · iPhone GPU: **123 / 130**
 
@@ -75,8 +75,8 @@ LLM forward pass, Gemma 4 31B instruct (QAT), unsloth/gemma-4-31B-it-qat-GGUF ge
 | prefill 512 | 4510 | 6630 | 3750 |
 | prefill 2048 | 19600 | 25900 | 15700 |
 | decode C=128 | 84.9 | 100 | 49.6 |
-| decode C=1024 | 86.4 | 102 | 69.3 |
-| decode C=4096 | 97.1 | 96.7 | 74.3 |
+| decode C=1024 | 86.4 | 102 | 66.6 |
+| decode C=4096 | 97.1 | 96.7 | 73.9 |
 | decode C=16384 | 157 | 112 | 67.2 |
 
 **prefill 16** — best lokinfer (lokinfer, 133 ms) 1.21× faster than the best baseline (llama.cpp, 161 ms)
@@ -89,9 +89,9 @@ LLM forward pass, Gemma 4 31B instruct (QAT), unsloth/gemma-4-31B-it-qat-GGUF ge
 
 **decode C=128** — best lokinfer (lokinfer, 49.6 ms) 1.71× faster than the best baseline (llama.cpp, 84.9 ms)
 
-**decode C=1024** — best lokinfer (lokinfer, 69.3 ms) 1.25× faster than the best baseline (llama.cpp, 86.4 ms)
+**decode C=1024** — best lokinfer (lokinfer, 66.6 ms) 1.30× faster than the best baseline (llama.cpp, 86.4 ms)
 
-**decode C=4096** — best lokinfer (lokinfer, 74.3 ms) 1.30× faster than the best baseline (MLX, 96.7 ms)
+**decode C=4096** — best lokinfer (lokinfer, 73.9 ms) 1.31× faster than the best baseline (MLX, 96.7 ms)
 
 **decode C=16384** — best lokinfer (lokinfer, 67.2 ms) 1.66× faster than the best baseline (MLX, 112 ms)
 

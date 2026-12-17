@@ -2712,3 +2712,6 @@ Night (phone back, autonomous):
 - 01:52-02:06 128x64 Q4_0 tile L2 prefill 2048 A B A B: +0.3..+0.6 %, rejected.
 - 01:56-02:07 research agent (Q4 GEMM on M1/M2) + register-weight Q4_0 GEMM lk_q40_gemm_wr built, 48 tests pass; L1 race.
 - 02:07-02:18 lk_q40_gemm_wr L1 races x2 (2 designs): 4-15 % slower up to 1024 rows, tie at 2048 -> rejected, removed; decode C=1024/4096 re-measure.
+- 02:18-02:23 decode C=1024 / 4096 re-measured: 66.59 / 73.89 ms (-3.9 / -0.5 %), recorded.
+- 02:19-02:27 blocked hd 256 sliding prefill attention (window mask + band skipping): L1 1024@1024 / 2048@0 -15 %, kept for
+  pos + T > window; tests 88; model tests + L2 prefill 2048 A B A B running.

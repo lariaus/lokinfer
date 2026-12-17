@@ -707,3 +707,20 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
   ops per weight pair, its 64-token A tile costs as many fragment loads as A + B did, and the bigger accumulator
   block costs occupancy. The research agent's +5-15 % estimate assumed W staging was the bottleneck; on this chip it
   is not (at 2048 rows both are at the power-limited MMA rate).
+
+## 2026-12-17 02:18-02:23 · decode C=1024 / 4096 re-measured with the fused decode attention + split rules · recorded
+- bench_gemma4.py, mac_wait_cool before each: decode C=1024 66.59 ms (recorded 12-15: 69.27, -3.9 %), C=4096
+  73.89 ms (74.26, -0.5 %) -> both recorded (02:23). The gain shrinks with context: the post-prefill clock drop.
+
+## 2026-12-17 02:19-02:27 · sliding (hd 256) prefill attention on the blocked score + P V path · L1 win, L2 running
+- Research agent 02:20 (MLX scaled_dot_product_attention.cpp: on M1-M4 D 256 with > 8 query rows runs UNFUSED
+  except causal qL >= 2048 == kL; mlx-lm gemma passes an array mask once N > window -> unfused over all T x T;
+  MLX PR 4734 window tile limits in the fused kernel; llama.cpp PR 16372 FA block marking, Gemma 3 pp 1.12x at 2048;
+  pitfalls: same tile range in both passes, fully masked rows, both mask edges).
+- Change: lk_g4_gqk_hm / lk_g4_gpv templated on (HD, G) (new hd256_g2 instantiations), LkG4BqParams.window: the
+  score kernel masks keys < q - window + 1 and skips tiles below every row's lowest key; P V starts at the row
+  block's lowest key (64-aligned) and zeroes V rows below it (stale ring rows: 0 * NaN = NaN in the NaN-filled ring
+  test, caught by a new 1024@1024 ring case). Linear cache or a ring that does not wrap (pos + T <= cap).
+- L1 g4as vs MLX (two orders, flash / blocked): 512@0 0.848 / 1.436, 1024@0 0.79-0.81 / 0.84-0.85, 1024@1024
+  0.75-0.77 / 0.62, 2048@0 0.56 / 0.48. Specialized: g4.pf_blocked256 = 1024 rows AND pos + T > window (only the
+  chunks whose keys outrun the window). Tests: test_gemma4_gpu.py 88 passed (default, forced 64 rows, off).
