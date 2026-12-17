@@ -18,6 +18,59 @@ docs/worklog.md.
   in Rust.
 - Done since: Llama 3 Q4_K_M GGUF port (F, 2026-11-28: ahead of llama.cpp on all 16 cases; archive).
 - Llama 3 MXFP8 (G) + MXFP4 (H) done 2026-11-28 (iPhone; archive).
+- Gemma 4 31B QAT Q4_0 port (G4) done 2026-12-17 (Mac GPU forward pass, #1 on 8 / 8, 1.17-1.91x; archive).
+
+## Qwen3.8 27B UD-Q5_K_M GGUF port, Mac GPU (Q38) (user, 2026-12-17 19:25)
+
+Model: unsloth/Qwen3.8-27B-GGUF / Qwen3.8-27B-UD-Q5_K_M.gguf (19.9 GB), Mac GPU only, text decoder only (no vision
+tower, no MTP head). Forward-pass port per docs/how-to-port-model.txt steps 0-16 including 14-15 ("optimize the hell
+out of this model and beat the fastest reference frameworks"); user 2026-12-17: forward pass only, fully autonomous,
+no questions. Plan + notes: docs/impl-notes/qwen38-27b-port-plan.md. Levels in order: L1 kernels at every shape ->
+L2 forward pass. Memory: one big model job at a time, never hold the weights twice (Mac 32 GB, GPU working set 26.8 GB);
+disk 74 GB free after deleting the Gemma 4 / Llama 8B derived files (19:31).
+Architecture (config.json, model_type qwen3_5): 64 layers = 48 Gated DeltaNet linear-attention layers (conv1d k 4,
+16 key heads / 48 value heads x 128, f32 state) + 16 full gated-attention layers (every 4th; 24 q / 4 kv heads,
+head dim 256, output gate, partial RoPE 0.25, interleaved mRoPE 11/11/10, theta 1e7); dense SwiGLU 5120 -> 17408;
+vocab 248320, untied LM head.
+Exit criteria (as G4): L1 kernels win at every forward-pass shape + L2 forward pass #1 vs the fastest reference on
+every recorded case, near the measured ceilings, all tests green, step 16 doc sweep; "done" only when the user reads
+the recorded page and agrees.
+
+- [x] Q38.0 todo list + dashboard (this section, perf/todo.json; G4 archived to todo-archive.md /
+      perf/todo-gemma4-archive.json); GGUF download running
+- [ ] Q38.1 study the model (config, transformers modeling_qwen3_5 / qwen3_next, llama.cpp qwen35 graph, GGUF tensor
+      list + quant mix of UD-Q5_K_M)
+      Search online first: HF Qwen3.8 / Qwen3.5 model cards + blog, transformers models/qwen3_5 (Gated DeltaNet, gated
+      attention), llama.cpp src/models qwen3next / qwen35 + ggml ssm ops (GATED_DELTA_NET, ssm_conv), unsloth UD docs.
+- [ ] Q38.2 PyTorch reference of the exact GGUF model (dequantized Q5_K / Q6_K / Q8_0 / F32 weights, per-layer upcast,
+      transformers' Qwen3.5 text model; check vs llama.cpp greedy tokens)
+      Search online first: gguf-py dequant (Q5_K, Q6_K), llama.cpp convert_hf_to_gguf.py Qwen3.5 class (A_log, dt_bias,
+      conv1d layout, norm offsets), fla (flash-linear-attention) chunk_gated_delta_rule reference.
+- [ ] Q38.3 ops list + online research per op (Q5_K / Q6_K GEMV + GEMM, Gated DeltaNet prefill (chunked) + decode
+      (recurrent), causal conv1d + state, gated RMSNorm, gated attention D=256 G=6, partial interleaved mRoPE, SwiGLU,
+      LM head 248k)
+      Search online first: llama.cpp ggml-metal gated_delta_net / ssm_conv kernels, MLX qwen3_next gated_delta kernel
+      (mlx-lm), fla chunk / fused_recurrent kernels, GDN papers (Gated Delta Networks arXiv 2412.06464, DeltaNet
+      chunkwise WY form arXiv 2406.06484), mul_mv_q5_K.
+- [ ] Q38.4 shapes: prefill 16 / 128 / 512 / 2048, decode C=128 / 1024 / 4096 / 16384 (refine from research)
+      Search online first: Qwen3.5 / Qwen3-Next long-context usage, llama.cpp / MLX benchmark shapes for hybrid models.
+- [ ] Q38.5 golden data (docs/correctness-testing.md): torch greedy + float64 references at sampled prompts
+      Search online first: docs/correctness-testing.md, G4 goldens (models/gemma4/goldens.py), recurrent-state precision.
+- [ ] Q38.6 reference frameworks on the Mac: llama.cpp master (Metal), MLX (mlx-lm qwen3_5 on an exact conversion),
+      others if faster; all 8 cases on results.html
+      Search online first: llama.cpp Qwen3.5 support PRs + Metal GDN perf issues, mlx-lm qwen3_5 / qwen3_next support,
+      Q5_K -> MLX conversion options (affine 5-bit g32? exactness).
+- [ ] Q38.7 basic implementation + op tests (new ops: Q5_K GEMV / GEMM, GDN recurrence, conv1d state, gated norm,
+      gated attention, mRoPE)
+      Search online first: lokinfer Q4_K / Q6_K paths (bits 41 / 61 / 62), docs/correctness-testing.md.
+- [ ] Q38.8 E2E forward-pass correctness test vs the goldens (tests/models/test_qwen38.py)
+- [ ] Q38.9-10 fused kernels (fusion plan + implementation + tests)
+      Search online first: llama.cpp qwen35 graph fusions, MLX fused gated delta kernel, fla fused_recurrent.
+- [ ] Q38.11-12 first optimization (L1 vs MLX at every shape)
+- [ ] Q38.13 results.html entries + homepage shapes (L2 record vs the fastest reference)
+- [ ] Q38.14-15 beat every reference on every case (L1 then L2)
+- [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests
+
 - Done since: v0.0.3 full test + tag (T, 2026-12-08) and the embedding options (E, 2026-12-08: LOKINFER_MODELS, next tag); both archived.
 - **iPhone Llama-3.2-1B f16 decode megakernel (K) COMPLETE, user-approved 2026-12-14**: forward pass x1.001-1.009
   vs the per-op graph, E2E x0.996-1.074; stopped at the hardware limit (DRAM ~113 GB/s: at most x1.04-1.06 left, not
@@ -42,298 +95,6 @@ docs/worklog.md.
    reference frameworks" (steps 14-15 of how-to-port-model.txt required, both devices).
 6. **(user, 2026-12-14)** Gemma 4 31B QAT UD-Q4_K_XL on Mac GPU: "optimize the hell out of this model and beat the
    fastest reference frameworks" (section G4).
-
-## Gemma 4 31B QAT UD-Q4_K_XL port, Mac GPU (G4) (user, 2026-12-14 22:40)
-
-Model: unsloth/gemma-4-31B-it-qat-GGUF / gemma-4-31B-it-qat-UD-Q4_K_XL.gguf (17.3 GB), Mac GPU only. Forward-pass port
-per docs/how-to-port-model.txt steps 0-16, including 14-15: "optimize the hell out of this model and beat the fastest
-reference frameworks". Plan + notes: docs/impl-notes/gemma4-31b-port-plan.md. Levels in order: L1 kernels at every
-shape -> L2 forward pass. Memory: one 17 GB model job at a time, never hold the weights twice (Mac 32 GB, GPU working
-set 26.8 GB).
-Exit criteria (user 2026-12-15 09:00: forward pass only, NO Level 3 E2E in this task): L1 kernels win at every
-forward-pass shape + L2 forward pass #1 vs the fastest reference on every recorded case, near the measured ceilings,
-all tests green, step 16 doc sweep; "done" only when the user reads the recorded page and agrees.
-Status 2026-12-17 08:51: the user read the recorded page (lokinfer #1 on 8 / 8, 1.17-1.91x) and declared the perf
-goals reached ("no need to improve perf"). 09:23: stabilized: full Mac test suite green (Catch2 95 passed / 2 skipped, lit
-30, pytest 15938 passed / 4009 skipped, EXIT 0), final doc sweep done. G4 closed.
-
-- [x] G4.0 todo list + dashboard (this section, perf/todo.json)
-- [x] G4.1 study the model (config, transformers modeling_gemma4.py, llama.cpp gemma4 graph, GGUF tensor list)
-      Search online first: HF gemma-4 model card + blog, transformers modeling_gemma4.py, llama.cpp src/models gemma4,
-      unsloth UD-Q4_K_XL docs (tensor quant mix), Gemma 3 tech report (sliding / global, QK norm).
-- [x] G4.2 PyTorch reference of the exact GGUF model (dequantized GGUF weights, per-layer upcast, like the Llama GGUF port)
-      Search online first: gguf-py dequant (Q4_K / Q5_K / Q6_K / Q8_0 / IQ*), llama.cpp gemma4 conversion
-      (convert_hf_to_gguf.py Gemma4 class: norm +1?, k_eq_v, layer_output_scale), docs/impl-notes/llama3-gguf-port-plan.md.
-      Done 2026-12-14: the file is ALL Q4_0 (411 matrices incl. the tied embedding) + F32 norms; models/gemma4/reference_gguf.py
-      (transformers' Gemma 4 text model on on-the-fly Q4_0 dequant, bit-equal to gguf-py); greedy 'Paris<turn|>' = llama.cpp
-      master = MLX on the converted checkpoint (bench/models/gguf_q40_to_mlx.py: same weights, affine 4-bit g32).
-- [x] G4.3 ops list + online research per op (GGUF quant GEMV / GEMM, attention D=256 window 1024, D=512 global,
-      QK / V RMSNorm, proportional partial rope, gelu-tanh GLU, softcap LM head)
-      Search online first: llama.cpp ggml-metal.metal (mul_mv_q4_K, flash_attn_ext D=512), MLX sdpa_vector, Metal FA D=512 issues.
-- [x] G4.4 shapes: prefill 16 / 128 / 512 / 2048 (2048 crosses the 1024 window), decode C=128 / 1024 (window edge) /
-      4096 / 16384 (sliding layers capped at 1024, global KV 2.7 GB); f16 activations
-- [x] G4.5 golden data (docs/correctness-testing.md): torch f16 MPS greedy + float64 CPU G-true / G-f16w at sampled
-      rows, ~/.cache/lokinfer/gemma4/ref/q4_0_31b_{short,medium,long}.npz; 0 f16-vs-f64 argmax flips, min gaps
-      0.076 / 0.038 / 0.306 (54 min, 2026-12-14 22:56-23:51)
-- [x] G4.6 reference frameworks recorded on results.html (llama.cpp Metal, MLX / mlx-lm): 16 rows 2026-12-15 00:51;
-      prefill 16 / 128 / 512 / 2048 llama.cpp 160.9 / 1040.0 / 4512.9 / 19558.8 ms (MLX 320.7 / 1723.5 / 6634.6 /
-      25896.9); decode C=128 / 1024 / 4096 / 16384 llama.cpp 84.9 / 86.4 / 97.1 / 156.8, MLX 100.4 / 102.4 / 67.7 (?) /
-      111.8 ms (both greedy = golden). Fastest: llama.cpp everywhere but decode 4096 / 16384 (MLX).
-      Search online first: llama.cpp gemma4 Metal perf issues, mlx-lm gemma4 support, Ollama / LM Studio gemma4 31B Mac tok/s.
-- [x] G4.7 basic implementation + op tests (tests/kernels/test_gemma4_gpu.py, 39 pass)
-- [x] G4.8 E2E model correctness test (vs golden): opt 5 / 5 pass (--run-long, 107 s; logits rms 1.53x / 2.86x
-      torch f16's, bound 4x); basic short to run once with the full suite
-- [x] G4.9-10 fused kernels: Q4_0 = bits 40 of the 4/8-bit family (GEMV, GeGLU, few-row, steel, split-K, LM head,
-      scaled embedding), qkv_norm_rope_kv_g4, postnorm_add(_rms)_g4 (next block's RMSNorm fused), attention_g4_dec
-      (ring sliding cache, GS variants) + flash prefill lk_g4_attn_pf; opt model test 5 / 5.
-- [x] G4.11-12 first optimization pass (L1 vs MLX in-process + llama.cpp kernels; profile the forward pass)
-      - [x] decode L1 vs MLX: 8 / 9 win, qg loser fixed by the next-norm fusion (plain GEMVs); GEMV vs llama.cpp
-        Q4_0 kernel 0.865-0.950 on all 9 shapes (bench/llama_compare/gemv_q40_vs_llama.swift)
-      - [x] gpu.early_commit 0 (models/gemma4/runtime_options.json): decode C=128 67-70 -> 54.0 ms
-      - [x] row kernels VEC path (1024 threads, half4): postnorm_add_rms 3.6 -> 2.0 ms, qkv_norm_rope 1.4 -> 0.8 ms per
-        decode token; 676 kernel tests + opt model test 5 / 5
-      - [x] Q4_0 GEMM vs llama.cpp mul_mm / mul_mv_mma (bench/llama_compare/mm_q40_vs_llama.swift): 23 / 24 faster;
-        loser q 8192x5376 M=128 1.014 (32x32_hd 0.986)
-      - [x] L1 vs MLX at every E2E shape: full re-race 03:01-03:16 after the cleanup, 72 / 72 cells win (ours / MLX,
-        GPU time, dependent chains): projections 16 / 128 / 512 / 1024 rows 36 / 36 (0.47-0.98; closest q 128 0.983,
-        qg 128 0.962), decode 9 / 9 (0.47-0.97; closest oq 0.970), sliding attention 9 / 9 (0.25-0.93), global
-        attention 9 / 9 (0.19-0.97; closest 1024@1024 0.966, 128@0 0.949, 1@128 0.927). Table: diary 03:16.
-        Search online first: causal block skipping in unfused attention GEMMs (MLX sdpa unfused path, llama.cpp
-        flash_attn_ext tiles), Apple GPU float vs half simdgroup MMA throughput.
-      Search online first: llama.cpp kernel_rms_norm_mul_add / kernel_norm vectorization (float4, ne00_4), MLX
-      rms_norm "looped" vs single-pass kernels (rms_norm.metal, N_READS 4), Apple GPU latency of strided loads.
-- [x] G4.13 results.html entries + homepage shapes (L2: lokinfer opt rows, bench_gemma4.py --record, A B A B vs the fastest reference)
-      - [x] L2 record 03:18-03:35 (perf/summary.json): lokinfer best on 8 / 8 cases. prefill 16 / 128 / 512 / 2048
-        +17.7 / +13.3 / +14.8 / +18.7 % vs llama.cpp; decode C=128 / 1024 +34.7 / +9.8 % vs llama.cpp, C=4096 +23.7 %
-        vs MLX (cool A B A B: ours 64.8 / 78.2, MLX 95.8 / 96.7; MLX's old 67.7 row was an outlier), C=16384 +17.0 % vs
-        MLX. Decode rows C=128 / 1024 / 16384 taken hot (pressure 2).
-      - [x] G4.14-15 widen the margins (closed 2026-12-17 08:51: the user declared the perf goals reached on the recorded
-        page, lokinfer #1 on 8 / 8, 1.17-1.91x vs the best reference; stop perf work, stabilize). 03:48 cool re-records (one card per session, mac_wait_cool): decode C=128 51.1
-        (+66 %), C=1024 77.2 (+12 %), C=4096 78.2 (+24 %), C=16384 76.3 ms (+46 %). Variance = GPU clock after a long
-        prefill (885-1040 MHz vs 1398; diary 03:36). Open: C=1024 slower than C=16384 (defect, per-op profile queued);
-        L1 race dequant + f16 GEMM at 1024 rows (f16.q8_direct_max_rows 512; MLX issue #3251).
-      - [x] decode GEMV exponent nibble decode (f16.q40_gemv / _geglu "4x4h"): counters gate|up GEMV ALU util 57 %,
-        buffer read limiter 86 %, issue-bound at the sustained clock; decode 3.3 -> 2.1 instructions per weight
-        (kernel 362 -> 320, GeGLU 647 -> 553). L1 04:09: 8 / 8 decode cells faster (1-2.5 %) -> default 4x4h;
-        tests 676 + model opt 5 / 5. L2 A B A B: C=128 -1.7 %, C=1024 -7 %. Cool re-record 04:20-04:30 (page):
-        decode C=128 / 1024 / 4096 / 16384 = 50.6 / 74.5 / 75.3 / 67.2 ms = +67.8 / +15.9 / +28.3 / +66.3 %.
-        Page 04:31: best on 8 / 8, weakest prefill 128 +13.3 %, prefill 512 +14.8 %, decode C=1024 +15.9 %.
-        Rejected 03:55: dequant + f16 GEMM at 1024 rows (within noise). C=1024 "defect" = clock drift (62 -> 75 ms).
-      - [x] prefill margins (page: prefill 128 +13.3 %, 512 +14.8 %): prefill 128 = 98 % Q4_0 GEMMs at ~7.9 TF/s (f16
-        ceiling ~9.5); 64-row tiles dequantize each weight tile twice at M = 128. L1 race of the existing 128x64 tile
-        (f16.q8_tile_big) on q / qkv / gateup / mlp / oq / og at 128 / 512 / 1024 rows: rejected (same-session A B A B
-        flat or worse); GeGLU GEMM M=128 counters ALU 88 % (MMA + dequant, near this design's roof). HX LM head
-        rejected (f32 tolerance).
-        Search online first: quantized GEMM tile shapes on Apple GPUs (llama.cpp mul_mm 64x32, MLX qmm_t, metalSPARSE
-        P-GEMM 64x64), dequant-once-per-tile designs.
-        Search online first: Apple GPU decode run-to-run variance (clock states, SLC), llama.cpp / MLX decode
-        variance reports, residency-set behaviour under swap.
-      Search online first: llama-bench -ub (prefill chunk parity), mlx-lm generate timing, forward-pass fusion ideas (diary 03:10).
-      - [x] prefill 128 wave fill (05:05; split-K REJECTED 05:17: og 5512 -> 5729 / 5782 us, mlp 10533 -> 11034 /
-        11546, q 1465 -> 1498 / 1496 at targets 336 / 672): at M = 128 the o / down GEMMs (N 5376) run 168 64x64 tiles on 30 cores
-        (~7.4 TF/s, the weakest ops; q 7.7, gate|up 8.4). Screen: split-K (f16.q8_splitk 336 / 672) on og / mlp / q
-        at 128 rows, ARMS in one recording (queued after the test suite). Research 05:00 (agent): dequant ~5 % of the
-        GEMM's ALU (no Q4 GEMM on Apple7/8 beats the f16 one anywhere); half accumulators +2-6 % but lossy (Llama
-        diary 12-01: acc16 error 7x f32 -> user's call, stays opt-in); llama.cpp mul_mm 64x32 float acc, MLX qmm 32x32.
-        Search online first: split-K / stream-K for small-M GEMM on Apple GPUs (MLX steel splitk rule, llama.cpp #27441
-        skinny tiles + split-K), wave quantization.
-      - [x] split GeGLU float-output GEMM: half dequant + aligned variant (f16.q40_f32_hd, 05:17-05:31): Q4_0 loader
-        costs 7-8 % vs f16 at the same shape; the split GeGLU used the float-convert, edge-checked kernel. L1 A B A B:
-        gateup / mlp 128 / 512 / 1024 all faster (1-3 points vs MLX, gateup 1024 -3 %); tests 601 + model opt 5 / 5.
-        L2 A B A B 05:32-05:43: prefill 128 -0.7 %, 512 -1.8 % -> default. Re-recorded 05:45-05:52: prefill 128 906.1,
-        512 3862.8, 2048 16479.8 ms.
-        Search online first: llama.cpp CUDA MMQ gate+up fusion (GLU in the write-back), metal-benchmarks conversion rates.
-      - [x] fused GeGLU GEMM with a split B tile (05:47 design; 06:07 built: lk_q40_gemm_gu_geglu, L1 512 / 1024 rows
-        -2 / -2.5 % vs the split path, 128 tie -> default min rows 512; tests 682 + model 5 / 5; L2 A B A B 06:10-06:24:
-        prefill 512 -2.4 %, 2048 -2.6 % -> kept; re-record of 512 / 2048 next): one 64x64 tile = 32 gate rows + 32 up rows (loader
-        row base N + c for the upper half), the up simdgroups pass their accumulators through threadgroup memory, the
-        gate ones apply the GLU and store 64 x 32 halves: no float [M, 2N] round trip, no extra dispatch, no layout
-        change (decode GEMV untouched). Upper bound: GeGLU 1024 rows ~56 ms vs plain same-shape 54.0 ms (~4 %).
-        Search online first: llama.cpp CUDA MMQ gate+up fusion (GLU in the write-back, ggml-cuda mmq.cuh), arXiv
-        2607.02521 (Kernel-2 [M, 2N] blocks), CUTLASS dual-GEMM (B0 / B1 in one mainloop, epilogue combine).
-      - [x] 32x32x64 tile for down at 128 rows (06:24): rejected (mlp tie, og 0.950 -> 0.994).
-      - [x] re-record prefill 512 / 2048 with the fused GeGLU (06:27-06:32): 3747.9 / 15664.4 ms (+20.4 / +24.9 % vs
-        llama.cpp); page best 8 / 8. Weakest now: prefill 128 +14.8 %, decode C=1024 +15.9 %, prefill 16 +17.7 %.
-      - [x] 32x32 tiles at 128 rows on og / mlp (f16.q8_big_min_rows 129): rejected 06:34 (mlp 0.917 -> 1.003, og 0.953 -> 0.994).
-      - [x] research round (06:35, agent): 128-row Q4 GEMM efficiency on Apple GPUs + decode clock after long prefills.
-        06:42 32x64 tile (llama.cpp shape) rejected (more threadgroups lost every time: not the wave tail). 06:43
-        powermetrics: decode after a long prefill = P8 requested, 653-883 MHz actual -> power / thermal limiter, lever =
-        fewer instructions per token. 06:51 decode GEMV -8 zero point folded into the step offset (320 -> 317 / 553 ->
-        546 instructions; L1 unchanged at full clock) committed 5fd4436.
-      - [x] decode re-records after the fused GeGLU (its untimed prefill) + GEMV fold (06:56-07:01, cool start each):
-        C=1024 74.5 -> 69.27 ms (+24.7 % vs llama.cpp 86.4), C=4096 75.3 -> 74.26 ms (+30.2 % vs MLX 96.7).
-      - [x] threadgroup swizzle for the Q4_0 GEMMs (07:00, llama.cpp PR #27529): not built. Weight traffic is ~31 GB/s
-        at 128 rows and ~34 GB/s at 1024, against ~400 GB/s of DRAM bandwidth, so there is nothing to save (diary).
-      - [x] 07:03-07:08 per-op profile of prefill 128 (hot): GEMMs 1144 of 1167 ms (98 %): gemm 620 ms (180x),
-        GeGLU 524 ms (60x); attention 9, norms 8, LM head 3, gaps 3 ms. Only GEMM tile efficiency / energy is left.
-        Back-to-back calls throttle 924 -> ~1250 ms (diary). Research agent (07:04) on small-M Q4 GEMM efficiency
-        running.
-      - [x] host-side overhead at prefill 16 (07:03-07:10): wall over GPU span median ~2 ms; rare 150 ms host stalls in
-        both arms of a gpu.keep_alive_s 0 A B A B (2.1 / 2.5 / 2.1 / 2.1 ms) -> not the heartbeat, not a lever.
-      - [x] shift-free Q4 nibble decode lk_q4_nib8 (07:10-07:15; research agent 07:04: 32-bit shifts quarter rate on
-        Apple7/8, metal-benchmarks; llama.cpp keeps high nibbles in place): high nibble under 64.0h's exponent
-        (0x5400) = 64 + q exactly, 1 shift per word instead of 3, bit-identical. Loader (all Q4 GEMMs) + few-row
-        kernel. Tests q40 + q4 1798 passed. Race NEW / OLD / NEW / OLD builds 07:15-07:22: 16 rows (few-row kernel)
-        gateup 0.796 vs 0.817 / 0.839, mlp 0.807 vs 0.830 / 0.831 (-3 %); tiled loader at 128 / 1024 no gain ->
-        few-row kernel only. Tests 1798 + model opt 5 / 5 (--run-slow). L2 prefill 16 A B A B 07:36-07:45: 132.77 /
-        132.69 vs 136.67 / 136.76 ms (-2.9 %) -> kept. Re-recorded 08:00 (cool): prefill 16 132.72 ms
-        (+21.2 % vs llama.cpp 160.9; was 136.7, +17.7 %).
-        Search online first: philipturner/metal-benchmarks per-core-cycle table, llama.cpp dequantize_q4_0 /
-        mul_mv_mma.metal high-nibble handling.
-      - [x] few-row kernel: simdgroup_half8x8 operands with a float accumulator (07:46; llama.cpp kernel_mul_mm /
-        mul_mv_mma use half A / B + float C): today every weight and activation is converted half -> float per MMA.
-        Half x half products are exact in float, so results should match. Mode 2 (half weights + activations) tests
-        1798 passed. Race 07:50-07:58 (modes 0 / 1 / 2 x 2, 16 rows): identical to the us in every mode -> REJECTED,
-        reverted (the compiler folds the conversions).
-        Search online first: llama.cpp mul_mv_mma.metal (PR #29869 / #30065), Metal spec simdgroup_multiply_accumulate
-        mixed types, metal-benchmarks conversion rates.
-      - [x] 08:02-08:06 prefill 128 tile / pipelining options exhausted on this design (128x32 already lost: q 1.117;
-        double buffering lost in the f16 diary); tooling: prof-lokinfer metal regs / lines fail on function-constant
-        GEMMs since a toolchain update (parked, diary); runtime inspector now specializes bool constants (c3f7f0f).
-        Decode attention already ~336 GB/s in chains (not a lever). docs/models/gemma4.md results table updated.
-      - [x] 08:06-08:10 research agent: lossless energy-per-token levers under the power limiter (CPU / GPU shared budget,
-        DRAM vs SLC energy, sustained-mode settings in llama.cpp / MLX).
-        Search online first: Asahi power-management notes, powermetrics, metal-benchmarks power notes, arXiv M-series
-        LLM energy measurements.
-        Result: none actionable (diary): decode after a long prefill is held by the die-temperature controller;
-        lossless levers already applied; lossy ones (half accumulation, KV quantization) stay user decisions.
-      - [x] 08:09-08:32 full Mac test suite (scripts/test.sh) after the few-row decode + inspector change: pytest
-        15912 passed / 4009 skipped, Catch2 95 / 97 (2 skipped), EXIT 0.
-      - [x] few-row Q4_0 dequant as one exact float FMA (08:33-08:41): instructions -8 % but 62 -> 76 GPRs (4x2:
-        128 + spills) -> 20-40 % slower at 16 rows. Rejected, reverted (diary).
-      - [x] 08:41-08:44 16-row guard (qkv / qg / qkg / oq / head all improved vs earlier rows) + few-row vs tiled at
-        16 rows (few-row 2.2-2.4x faster, kept).
-      - [x] 08:45-09:06 few-row tile / simdgroup-count sweep at 16 rows -> Q4_0 NT capped at 2 at RT 2 (4x2 kernel
-        94 GPRs / 512 threads vs 2x2 62 / 832): L1 q -8 %, qkg -6 %, oq -3 %, qkv -1 %, rest tie (diary). Tests q40 682
-        passed; model opt 5 / 5 (08:56); L2 prefill 16 A B A B 132.88 vs 133.19 ms (-0.2 %, noise): kept, no re-record. Was: sweep (rule copied from llama.cpp's mul_mat few-row
-        path: NT 4 -> halved, NSG 16 / 8); autotune by budget over (NT, NSG) per shape.
-        Search online first: llama.cpp ggml-metal-ops.cpp few-row nsg / nr0 selection, MLX qmv / qmm small-M
-        dispatch, Apple occupancy vs threadgroup size notes.
-      - [x] 09:06-09:09 prefill 128 research pass (agent: MLX qmm_splitk / tile rule, MFA 48x48 + async copy,
-        llama.cpp concurrency / grid order, Stream-K): every lever already raced and lost at 128 rows or does not fit
-        (48x48 pads to 144 rows); prefill 128 at ~93 % of the f16 GEMM ceiling, gap = Q4_0 dequant ALU (diary).
-      - [x] 09:09-09:10 48x48 Q4_0 tile (f16 48x48 lost on this chip; +33 % dequant per MMA) and lower-instruction
-        decode GEMV (already one shift per 8 nibbles; rest = f32 dot converts) closed without a race (diary).
-      - [x] 09:10-09:18 fresh online research pass (agent): converts already folded (disassembly), offset fold and 8-simdgroup
-        tile already ours / raced; left: byte loads into 16-bit lanes (load unit does the >> 8) in the decode GEMV.
-      - [x] REJECTED 22:53 (tie, L2 decode C=4096 hb 74.17 vs h 74.02 ms means) 09:18 decode GEMV byte-lane loads: lk_q40_gemv_ks_4x4hb (+ _geglu; f16.q40_gemv / _geglu = 4x4hb, opt-in):
-        packed_uchar4 -> one `device_load i8 xyzw` into 16-bit halves, bfeil 12 -> 4, loads 13 -> 17, GPRs 44 -> 50
-        (same 1024 class; geglu 74 -> 78, 640); tests 42 passed; L1 ARMS og / oq / mlp rows 1: tie at full clock
-        (275.5 / 277.1, 144.0 / 144.9, 516.0 / 519.3 us); L2 decode C=4096 A B A B (dropped clock) started 09:25, PAUSED 09:31 by the user, RESUMED 2026-12-16 22:41 (user: "optimize all night"; rerun
-        scratchpad-style hb_l2: 2 rounds hb / h, mac_wait_cool before each, LOKINFER_F16_Q40_GEMV(_GEGLU)=4x4hb). Code uncommitted.
-        Search online first: dougallj applegpu device_load formats (8-bit into 16-bit), metal-benchmarks shift cost.
-      - [x] REJECTED 22:57 (only 16@0 -7 %, 128@0 tie, 512+ +4-6 %; diary) sliding flash prefill BK 8 (lk_g4_attn_pf_hd256_g2_bk8, g4.pf_bk256 = 8): halves the 12.5 KB threadgroup
-        tile (2 -> up to 4 threadgroups per core), the lever that won for global bk 8 (128@0 1.071 -> 0.958). Targets the
-        thinnest L1 cells g4as 128@0 0.928, 16@0. Built 22:54 (LK_G4_PF(256, 2, 8), g4.pf_bk256 = "8"; Metal toolchain re-downloaded), attention tests
-        36 passed with bk 8; L1 ARMS g4as 16 / 128 / 512 / 1024@0 / 1024@1024 running 22:55.
-        Search online first (22:42): llama.cpp FA (NQPSG 8, NCPSG 64, device K / V = our rejected pf_dev design),
-        metal-flash-sdpa hd 256 support, MFA block tables (no hd 256 small-query data).
-      - [x] REJECTED 23:20 (L2 prefill 2048 auto 16240 vs default 15736 ms means, +2.7 %) swizzled Q4_0 GEMM grid as an ENERGY lever (f16.q8_swizzle = auto, opt-in): prefill 512 / 2048 run
-        power-limited (43 W, 1220-1246 MHz); without swizzle each 64-row tile re-reads the weights from DRAM (16x per
-        1024-row chunk, ~34 GB/s, roughly 5 W at ~20 pJ / bit); swizzled M tiles of one weight column run together.
-        The 07:00 rejection was a bandwidth argument only, never measured under the power limit. Q4_0 tests 682 passed
-        with auto; L1 ARMS gateup / mlp / og 1024 23:01-23:06: hot machine, mixed (4 / 6 pairs auto), no clear
-        regression; L2 prefill 2048 A B A B running 23:06.
-        Search online first (22:58): llama.cpp PR #27529 (threadgroup swizzle, +5-22 % M1 Max), Apple M2 Max LPDDR5
-        400 GB/s (no published DRAM energy figure: measure).
-      - [x] 23:21-23:25 (all five ideas already in the code, tried, or off-policy; diary) broad online research pass (agent): forward-pass / system-level lossless levers (weight repacks at
-        load, kernel overlap, SLC prefetch of the next layer, LM head, Gemma-specific structure, 2025-2026 llama.cpp /
-        mlx-lm Gemma PRs) after 3 local rejections tonight (hb GEMV, sliding BK 8, swizzle).
-      - [x] 23:25-23:36 71 / 72 win (diary table) L1 scorecard refresh (72 cells, l1_batch.sh dec / proj / attn): kernels changed since 12-15 03:16 with
-        guard races only; any cell that lost its lead becomes the next target.
-      - [x] (closed 23:51, rejected) post-norm with every device load before the first reduction: per-kernel profile
-        tie (diary).
-      - [x] (closed 00:09, kept) decode: q / k / v norms + RoPE + new cache row folded into the decode attention kernel
-        (attention_qkv_g4_dec_f16_gpu, qkv_norm_rope_kv_g4 skip_t1; -60 dependent dispatches per token). Tests 10 / 10,
-        kernels 85, model 5 / 5; L2 decode C=128 49.59 / 50.16 vs 49.95 / 50.35 ms (-0.5 %).
-      - [x] (closed 00:12) 8 / 8 win (0.46-0.80) L1 cell for the fused decode op (ours attention_qkv vs MLX rms_norm +
-        rope + cache update + sdpa), 1@128 / 1024 / 4096 / 16384, sliding + global (g4asq / g4agq).
-        Search online first: mlx-lm gemma4 attention (rope variants, KVCache / RotatingKVCache update_and_fetch).
-        Search online first (23:45): llama.cpp ggml-metal-fusion.cpp + PRs 14596 / 15929 (fusion = fewer dependent
-        dispatches), bloomery issue 593 (M1 Pro ~2.1 us per dependent dispatch), MLX issue 3313.
-      - [x] (closed 00:29, kept) sliding decode attention at a full window: 208 keys per split (5 splits) instead of
-        128 (g4.dec_full_split_keys): L1 g4asq 1@1024 / 16384 -8 %; 256 / 384 keys keep 128 (208 there +7 / +4 %).
-        Search online first: MLX sdpa_vector_2pass block counts (issue #3302), llama.cpp flash_attn_ext_vec nwg.
-      - [x] (closed 00:48, kept) global decode attention: 15 splits = 60 threadgroups (2 per core) at every context
-        (g4.dec_min_splits 1,15, g4.dec_split_keys 128,0 = no cap): L1 g4agq 1@512 / 1024 / 4096 / 16384 -17 / -23 /
-        -22 / -9..-21 %, 128 / 256 tie; few rows keep the old rule. L2 decode C=16384 A/B next.
-        Search online first: MLX sdpa_vector_2pass block counts (issue #3302), llama.cpp flash_attn_ext_vec nwg.
-      - [x] (closed 01:51, rejected) prefill 2048: dequant + f16 GEMM above 1024 rows (f16.q8_direct_max_rows 1024):
-        L1 within ~1 %, L2 3 pairs -2.0 / -0.1 / +0.4 % (noise).
-      - [x] (closed 02:06, rejected) prefill 2048: 128x64 Q4_0 tile (f16.q8_tile_big) under the power limit: L2
-        +0.6 / +0.3 % (15987 / 15891, 16124 / 16082 ms). Parked: 64-key D 256 flash prefill (<= ~1.5 % at 2048).
-      - [x] (closed 02:18, rejected) prefill Q4_0 GEMM with register weights (lk_q40_gemm_wr 2x8 / 2x4 / 1x8; no W
-        staging, A staged [m][k] then k-major): L1 qkv / oq / og 4-15 % slower up to 1024 rows, tie at 2048; 2x8 91
-        GPRs (576 threads). Code removed.
-        Search online first (01:56 agent): llama.cpp mul_mm.metal, MLX quantized.h affine_qmv_mma, MFA
-        GEMMKernelDescriptor, metal-benchmarks, Turner no-threadgroup-memory GEMM gist.
-      - [x] (closed 02:23, recorded) decode C=1024 / 4096 re-measured with the fused decode attention + split
-        rules: 66.59 / 73.89 ms (was 69.27 / 74.26).
-      - [x] (closed 02:50, kept) sliding prefill attention on the blocked score + P V path (g4.pf_blocked256 1024 rows,
-        pos + T > window): L1 g4as 1024@1024 0.77 -> 0.62, 2048@0 0.56 -> 0.48 (512@0 / 1024@0 keep flash); L2
-        prefill 2048 -0.8 % in 2 clean pairs (one reversed); tests 88 + model 5 / 5.
-      - [x] (closed 02:52, rejected) Q4_0 GEMM K step 64 at 512 / 2048 rows: qkv 512 0.795 -> 0.912, 2048 tie.
-      - [x] (closed 03:05, rejected) decode weight prefetch into the SLC during attention / post-norms (prefetch_g4_gpu):
-        L2 decode C=128 no effect at 4-8 MB, +4.9 ms at 32 MB. Code removed.
-        Search online first (02:56): PRESERVE arXiv 2501.08192, arXiv 2504.06319, M2 Max SLC size / bandwidth.
-      - [x] (closed 03:14, rejected) blocked hd 256 P V on the 64 x 128 / 256-thread kernel: 1024@1024 0.64 -> 0.75.
-      - [x] (closed 03:17, no lever) 128-row Q4_0 GEMMs (tightest L1 cells: q 0.982, oq 0.967, qg 0.960, qkv 0.955):
-        stream-K premise false. m=128 k=8192 scan: 168-178 tiles flat (8.3-8.7 us/tile), 336-352 and 496-512 linear
-        (8.3-8.9 us/tile); the lone 180-tile jump (+23 %) = the probe re-reading one 23.6 MB weight set out of the SLC.
-      - [x] 03:17 decode C=1024 / 4096 (66.6 / 73.9 ms vs C=128 49.6): kernel sums 53 / 54 ms -> post-prefill clock, same protocol
-        for every framework; early_commit 64 rejected (+13 ms); post-norm prologue fold not built (230 MB L2 / GEMV). (03:38)
-      - [x] (03:58, kept) Q4_0 decode GEMV subnormal nibble decode ("4x4s": masked nibbles read as f16 subnormals, no OR / 1024
-        offset; 2.1 -> ~1.6 instructions per weight). L1 tie (cool, DRAM-bound); L2 decode C=1024 (hot) -2.9 % in both
-        pairs, C=128 tie. Default; exponent decode removed.
-      - [x] 03:58 the same subnormal decode in the prefill GEMM's Q4_0 tile loader (23 -> 13 ops per 8 weights,
-        bit-identical). L1 gateup 128 -1.7 %, 512 rows -1.4 %, 2048 tie; L2 prefill 128 / 512 -1.6 / -2.0 %. Kept;
-        prefill 128 recorded 892.49 ms (was 906.10). (04:22)
-      - [x] 04:22 the same decode in the few-row kernel (prefill 16): L1 16 rows -3.7..-5.0 %, L2 prefill 16 -4.3 %; recorded
-        126.73 ms (was 132.72). (04:46)
-      - [x] 04:46 the tied LM head GEMV (lk_q40_gemv_ks_4x4_f32, mask decode) -> subnormal decode: L1 + L2 tie, reverted. (05:04)
-      - [x] 05:04 decode GEMV "t": two fma chains on unscaled x (the compiler rematerialized x * 2^24 per row: fmul + fma
-        per weight). L2 C=1024 / 4096 -3.7 / -3.5 %, C=128 -0.8 %; kept; recorded C=128 49.28, C=4096 71.34 ms. (05:24)
-      - [x] 05:24 re-record cool L2 cases that may now beat the page (prefill 512 / 2048, decode C=1024 / 16384).
-        C=16384 58.67 (was 67.21), prefill 2048 15629.46 recorded; 512 / C=1024 within 0.2 % of the page. (05:39)
-      - [x] 05:39 LM head with the two-chain decode: L2 -0.7..-2.8 %, kept; recorded C=1024 64.20, C=4096 69.05 ms. (05:56)
-      - [x] 05:56 decode GEMV shapes with the new decode (4x2s / 8x1s, fewer GPRs now) at L2 C=1024. Rejected: 65.60 / 70.16 / 83.67 ms. (06:06)
-      - [x] 06:10 more rows per threadgroup: plain GEMV 4x8s (70 GPRs), 2x4s plain + GeGLU (llama.cpp mul_mv: 4 rows per
-        simdgroup, 2 simdgroups). Plain 4x8s: L2 C=1024 -3.6 %, C=128 tie -> default; 2x4s rejected. (06:46)
-      - [x] 06:46 cool decode re-measure (C=1024 / 4096 / 16384) for records. C=4096 68.56 recorded; C=16384 swings 58-79 ms with the
-        post-fill clock (4x8s guard ok). (07:13)
-      - [x] 07:13 next: research the post-prefill clock drop itself (energy per decode token, GPU power states). Profiled instead: walls 52 -> 103 ms
-        within 10 calls (governor, not controllable); attention 4.9 ms = ~50 % of its KV bandwidth roofline. (07:16)
-      - [x] 07:16 decode attention at C=1024 (sliding hd 256, 16 kv heads, G 2): not started; closed 08:51 (user: perf goals
-        reached). Left as an idea in docs/models/gemma4.md (~11 us fixed cost per call vs the KV roofline, <= ~1 % / token).
-      - [x] 07:20 global decode attention (hd 512, G 8; ~1 ms / token at C=4096, ~3.5 ms at 16384, 30 % of bandwidth):
-        lk_g4_attn_dec_mma = the 8 heads as the 8 rows of a simdgroup matrix, S^T = K Q^T from cache-direct row-major
-        K blocks, double-buffered partial S, key splits clamp(keys / 136, 15, 60) from 512 keys. L1 g4agq vs the
-        vector kernel: 1024 -10 %, 4096 -20 %, 16384 -33 % (marginal cost now ~350 GB/s = DRAM roofline). L2 A B A B:
-        C=4096 -1.3 %, C=16384 -3.8 %; recorded C=4096 66.23. Tests 101 + model opt 5/5. (08:35)
-        Search online first: CUTLASS GQA decode (operand swap), MpFA (GQA group in MMA M), FlashInfer decode, llama.cpp
-        flash_attn_ext_vec, MLX sdpa_vector (07:20 search: no head-folded MMA decode on Apple GPUs found).
-      - [x] 08:35 decode attention fixed cost (~27 us per global call at L1): measured only, closed 08:51 (user: perf goals
-        reached). Hot decode C=1024 profile: attention 5.5 ms of ~58 ms, gaps around it ~0.5 ms: folding the combine
-        (last-split threadgroup, coherent(device) fence) would gain <= ~1 %; idea kept in docs/models/gemma4.md.
-        Also measured 08:51: prefill GEMM at 128 rows = 86.6 % F32 (MMA) utilization vs 87.2 % for a plain f16 GEMM of the
-        same shape (the dequant is ~free, prefill at the MMA roof); decode GeGLU GEMV ALU limiter 89 %, ~300
-        instructions per 128 weights vs a ~208 floor (v32 + two-chain idea kept in docs/models/gemma4.md).
-      - [x] (closed 23:44) L1 LOSER g4ag 1@128 (global decode attention, 128 keys): 1.012 vs MLX (ours 60.9 us, hot
-        machine). Re-measured 0.83-0.96 over 5 recordings (ours 33-36 us); var1 / split changes rejected. L1 72 / 72.
-        Search online first (23:36): MLX sdpa_vector / 2-pass decode (issue #3302: 2-pass for qL <= 8), mlx-native
-        flash_attn_vec (main + reduce passes).
-      - [x] (closed 09:10) next candidates (research 06:35): 48x48 Q4_0 tile (MFA's Apple7/8 choice; needs a new loader thread map),
-        simdgroup async copy of raw Q4_0 blocks (MFA: helps Apple7/8), lower-energy decode GEMV variants.
-        Search online first: MFA GEMMKernelDescriptor block sizes + async copy (GEMMHeaders.swift), applegpu ISA notes on
-        async copy, llama.cpp mul_mv q4_0 instruction mix.
-- [x] G4.14-15 beat every reference on every case (L1 then L2): recorded page lokinfer #1 on 8 / 8 (prefill 16 / 128 /
-      512 / 2048 1.27 / 1.17 / 1.20 / 1.25x, decode C=128 / 1024 / 4096 / 16384 1.72 / 1.35 / 1.46 / 1.91x vs the best
-      reference); the user declared the perf goals reached 2026-12-17 08:51.
-- [x] G4.16 doc sweep (docs/models/gemma4.md, how-to-port-model-details.md, diaries): 04:45 docs/models/gemma4.md
-      written; details doc steps 14-15 (instruction mix, decode clock, same-session A/B), benchmarking.md (pgrep
-      self-match), plan status rows. Mac test suite 05:15: pytest 15831 passed (3946 skipped), Catch2 95 / 97 (2 skipped),
-      EXIT 0; committed. Final pass 2026-12-17 09:23: docs/models/gemma4.md (subnormal decode, MMA decode attention, final
-      table, measured ideas), guide-details + port-details tips, plan status, diary; full Mac test suite green.
 
 ## Llama 3 E2E pipeline (L)
 
