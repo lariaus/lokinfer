@@ -902,3 +902,20 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
   16384 623.8 / 418.3. vs MLX now 0.43 / 0.29 / 0.22 at 1024 / 4096 / 16384. Tests: 101 green. L2 A/B running.
 - L2 A B A B (08:02-08:28, B = g4.dec_mma 0): C=4096 B 68.00 / 67.89, A 66.23 / 67.83 ms (-1.3 %); C=16384 B 76.41 /
   77.42, A 74.07 / 73.89 (-3.8 %). Recorded decode C=4096 66.23 (was 68.56). Model opt tests 5/5.
+
+## 2026-12-17 08:38-08:53 · last measurements, perf work closed (user: perf goals reached)
+
+- Hot decode C=1024 profile (g4prof4, per op): attention_qkv_g4_dec 5.5 ms of ~58 ms kernels, gaps before the 60
+  attention ops ~0.5 ms total: folding the combine into the last split (atomic ticket, coherent(device) fence; Apple
+  forum threads 771118 / 756663) would gain <= ~1 %. Not built.
+- Prefill 512 profile: Q4_0 GEMMs 3.78 of 3.89 s. Counters at 128 rows (gu-plain 5376 x 43008): Q4_0 GEMM F32 (MMA)
+  utilization 86.6 %, ALU 89.5 %; plain f16 GEMM of the same shape 87.2 % / 94.4 %: the dequant is ~free, prefill is
+  at the MMA roof. L1 per-shape throughput at 128 rows: gateup 8.9, down ~8.4, qkv 8.3, og 8.3, oq 8.0 TF/s.
+- Decode GeGLU GEMV counters (cool): ALU limiter 89 %, F32 utilization 33 %, buffer read limiter 73 %, occupancy 21 %.
+  `prof-lokinfer lines lk_q40_gemv_ks_4x4s_geglu`: 444 instructions; per K step (16 weights x 8 rows) fma 147, masks
+  64, shifts 17, scale load + fma 25, x loads / sum 27 -> ~300 vs a ~208 floor. Idea recorded in docs/models/gemma4.md
+  (v32 layout + two-chain decode), not built.
+- 08:53: the user read the page and declared the perf goals reached ("no need to improve perf", "stabilize and finish
+  the todo"). Perf work stopped; the motivator cron removed; full Mac test suite + final doc sweep.
+- 09:23: full Mac test suite green (Catch2 95 passed / 2 skipped, lit 30, pytest 15938 passed / 4009 skipped in 26:43,
+  EXIT 0). Port closed.

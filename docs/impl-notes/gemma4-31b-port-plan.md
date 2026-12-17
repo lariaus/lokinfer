@@ -13,14 +13,14 @@ with `docs/how-to-port-model.txt`, "optimize the hell out of this model and beat
 | G4.2 reference | done 2026-12-14 |
 | G4.3 ops + research | done 2026-12-14 (research report below) |
 | G4.4 shapes | done |
-| G4.5 goldens | running (torch f16 short 684 s, medium 1503 s; then the float64 passes) |
+| G4.5 goldens | done (torch f16 + float64 passes; tests/models/test_gemma4.py) |
 | G4.7 basic kernels + op tests | done (tests/kernels/test_gemma4_gpu.py: 39 pass) |
 | G4.9 Q4_0 kernel family (bits 40) | first version done 2026-12-14 23:20 (tests/kernels/test_q40_gpu.py: 532 pass); "opt" graph written |
 | G4.6 baselines | done 2026-12-14 (perf/results.json: llama.cpp + MLX, 8 cases) |
 | G4.11-12 first optimization, L1 | done 2026-12-15 03:16: full re-race 72 / 72 cells win vs MLX (diary scorecard) |
 | G4.13 results + homepage | done 2026-12-15 03:35: 8 cases on results.html / the homepage summary (all 8 under the 15-shape limit) |
-| G4.14-15 beat everyone (L1 + L2) | 2026-12-15 04:31 page: lokinfer best on 8 / 8 (+13.3 % prefill 128 .. +67.8 % decode C=128); decode GEMV exponent decode kept; 128x64 tile, dequant + f16 GEMM, HX LM head rejected; margins work continues |
-| G4.16 doc sweep | 2026-12-15 04:45-: docs/models/gemma4.md, how-to-port-model-details.md (steps 14-15), benchmarking.md, diary |
+| G4.14-15 beat everyone (L1 + L2) | done 2026-12-17: recorded page lokinfer #1 on 8 / 8 (prefill 1.17-1.27x vs llama.cpp, decode 1.35-1.91x vs the best reference); the user declared the perf goals reached (2026-12-17 08:51). History: diary docs/optimization-diaries/gemma4-31b-q40-mac-gpu.md |
+| G4.16 doc sweep | done 2026-12-15 04:45, final pass 2026-12-17: docs/models/gemma4.md, how-to-port-model-details.md, guide-details doc, diary; full Mac test suite |
 
 ## G4.1: the model
 

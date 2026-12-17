@@ -409,6 +409,11 @@ earlier table was flat in a back-to-back A B A B. Confirm every small win in one
 A measurement trap: an in-process tune of several big graphs can slow every variant and invert the ranking (8B
 decode: 6 variants at ~30 ms vs 23 ms for one graph; separate processes reversed the winner): confirm decode choices
 with one process per variant.
+Before attacking a slow op, find its roof and fit its cost: a decode attention kernel's times across contexts fit
+a fixed cost + a per-key cost (Gemma 4 global layers: ~27 us + 23.4 ns per key); the per-key part compared with the
+bytes read per key says whether the loop is at the DRAM roof (it was, at ~350 GB/s, after the head-folded MMA kernel)
+or the fixed part is what is left. The same for GEMMs: compare a quantized GEMM's counters with a plain f16 GEMM of
+the same shape (Gemma 4 prefill 128 rows: 86.6 vs 87.2 % MMA utilization = at the roof, stop tuning tiles).
 Method and history: [impl-notes/beating-llama-cpp.md](impl-notes/beating-llama-cpp.md),
 [impl-notes/beating-apple-gpu-stack.md](impl-notes/beating-apple-gpu-stack.md).
 

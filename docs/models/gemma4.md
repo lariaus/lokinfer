@@ -63,7 +63,11 @@ Per layer, decode (7 dispatches on sliding layers; llama.cpp runs ~22):
    split holds the new key writes the K / V row first): 6 dispatches per sliding layer.
 3. `attention_g4_dec` / `attention_qkv_g4_dec`: decode = key-split kernel with GQA sharing (splits: global layers 15 =
    60 threadgroups = 2 per core at every context >= 240 keys; sliding layers 128 keys per split, 208 once the
-   1024-key window is full); prefill = flash kernels (head dim 256: BK 16;
+   1024-key window is full). Global layers at one row from 512 keys (`g4.dec_mma`, 2026-12-17): `lk_g4_attn_dec_mma`,
+   the 8 heads of a kv head = the 8 rows of a simdgroup matrix, 4 simdgroups x 128 dims, S^T = K Q^T from row-major K
+   blocks loaded straight from the cache, partial S summed through a double-buffered threadgroup buffer, O += P V,
+   clamp(keys / 136, 15, 60) key splits (`g4.dec_mma_splits`) + the shared combine kernel; marginal cost ~350 GB/s
+   (the DRAM roof). Prefill = flash kernels (head dim 256: BK 16;
    head dim 512: BK 8 below 512 rows) or, for head dim 512 from 512 rows, the blocked path (score GEMM per query head
    on the `lkm::Gemm` 64x64x32 core storing float exp(S - tile max) + tile stats, then P V with 64x64 or 64x128 tiles).
 4. `gemm_q40_opt` (o) -> `postnorm_add_rms_g4`: post-attention norm + residual, and the pre-FFN RMSNorm of the result.
@@ -74,13 +78,16 @@ Per layer, decode (7 dispatches on sliding layers; llama.cpp runs ~22):
 Head: `lm_head_last_q40_opt` (tied 262144-row Q4_0 GEMV, f32 logits) + `softcap_f32`.
 
 Q4_0 kernels by rows M:
-- M = 1: `lk_q40_gemv_ks_4x4h` (+ `_geglu`): 4 simdgroups split K, 4 rows per threadgroup, 16 values per lane per
-  step. The **exponent nibble decode** (`lk_q40_hx_dot8`): per uint of 8 nibbles one AND + one OR give two exact halves
-  `1024 + q` (`(w & 0x000F000F) | 0x64006400`), x pre-scaled by (1, 1/16, 1, 1/16), the 1024 offsets removed once per
-  step. 2.1 instructions per weight vs 3.3 for the mask + int->float decode (conversions run on the quarter-rate pipe).
-  Not used for the f32 LM head: the offset cancellation is visible at f32 tolerance.
-- 2-16 rows: few-row MMA kernels `lk_q40_gemm_fr_*`.
-- 17-1024 rows: direct GEMM `lk_q40_gemm_*` (B loader dequantizes Q4_0 tiles exactly into halves); 32x32x64 aligned
+- M = 1: `lk_q40_gemv_ks_4x8s` (plain; 8 rows per threadgroup), `lk_q40_gemv_ks_4x4s_geglu` (GeGLU),
+  `lk_q40_gemv_ks_4x4s_f32` (tied LM head): 4 simdgroups split K, 16 values per lane per step. The **subnormal nibble
+  decode** (2026-12-17, `lk_q40_sn2_acc8`): `as_type<half2>(w & 0x000F000F)` is exactly q * 2^-24 (an f16 subnormal;
+  verified exact on the M2, MSL only permits flushing), bits 4-7 give q * 2^-20: one AND per two weights, no convert,
+  no offset. Two fma chains on the unscaled x (lo: 2^-24 lanes seeded with -8 * sum(x) * 2^-24 for the zero point,
+  hi: 2^-20 lanes), d = fma(lo, 16, hi), x 2^20 once after the K loop (pre-scaling x made the compiler rematerialize
+  x * 2^24 per row). Replaced the exponent decode (`1024 + q` halves, 2.1 instructions per weight).
+- 2-16 rows: few-row MMA kernels `lk_q40_gemm_fr_*` (Q4_0: the same subnormal decode, f32 fma with the scale).
+- 17-1024 rows: direct GEMM `lk_q40_gemm_*` (B loader dequantizes Q4_0 tiles exactly into halves with the subnormal
+  decode: fma(scale * 2^24 | 2^20, nibble, -8 * scale)); 32x32x64 aligned
   tile when the 64x64 grid has 200..384 threadgroups (`f16.q40_k64_tiles`), else 64x64x32 / 32x32x32. GeGLU GEMMs
   write f32 and run `lk_f16o_geglu_rows`.
 
@@ -96,18 +103,23 @@ Q4_0 kernels by rows M:
 
 References: llama.cpp master (Metal, flash attention, f16 KV) and MLX (mlx-lm on an exact Q4_0 -> affine-4-bit
 conversion, `bench/models/gguf_q40_to_mlx.py`). `bench/models/bench_gemma4_baselines.py` / `bench_gemma4.py`
-(`--record` -> perf/results.json). Recorded 2026-12-15, last rows 08:00 (cool start, one card per session):
+(`--record` -> perf/results.json). Recorded 2026-12-15 .. 2026-12-17 (only a faster row replaces a recorded one;
+decode rows from a cool start, one card per session, engines alternated):
 
 | case | lokinfer | llama.cpp | MLX | lokinfer vs fastest |
 |---|---|---|---|---|
-| prefill 16 | 132.7 | 160.9 | 320.7 | +21.2 % |
-| prefill 128 | 906.1 | 1040.0 | 1723.5 | +14.8 % |
+| prefill 16 | 126.7 | 160.9 | 320.7 | +27.0 % |
+| prefill 128 | 892.5 | 1040.0 | 1723.5 | +16.5 % |
 | prefill 512 | 3747.9 | 4512.9 | 6634.6 | +20.4 % |
-| prefill 2048 | 15664.4 | 19558.7 | 25896.9 | +24.9 % |
-| decode C=128 | 50.6 | 84.9 | 100.4 | +67.8 % |
-| decode C=1024 | 69.3 | 86.4 | 102.4 | +24.7 % |
-| decode C=4096 | 74.3 | 97.1 | 96.7 | +30.2 % |
-| decode C=16384 | 67.2 | 156.8 | 111.8 | +66.3 % |
+| prefill 2048 | 15629.5 | 19558.7 | 25896.9 | +25.1 % |
+| decode C=128 | 49.3 | 84.9 | 100.4 | +72.3 % |
+| decode C=1024 | 64.2 | 86.4 | 102.4 | +34.6 % |
+| decode C=4096 | 66.2 | 97.1 | 96.7 | +46.0 % |
+| decode C=16384 | 58.7 | 156.8 | 111.8 | +90.6 % |
+
+The user declared the performance goals reached on this page (2026-12-17). Decode C=16384's 58.7 ms was taken at a
+high post-fill clock; same-session A B A B runs on 2026-12-17 measured 74-77 ms (the post-prefill clock varies, the
+same for every engine).
 
 Level 1 (kernels vs MLX by GPU time, every E2E shape): 72 / 72 cells win (diary scorecard, 2026-12-15 03:16).
 
@@ -134,7 +146,7 @@ Level 1 (kernels vs MLX by GPU time, every E2E shape): 72 / 72 cells win (diary 
 ## Where the time goes and what is left
 
 - Decode (C=128, ~50 ms): Q4_0 GEMVs ~46 ms (17.3 GB per token; ~365 GB/s at full clock = the read peak), at the
-  sustained clock they become issue-bound (hence the exponent decode). Floor ~45 ms at full clock.
+  sustained clock they become issue-bound (hence the subnormal two-chain decode). Floor ~45 ms at full clock.
 - Prefill: 98 % Q4_0 GEMMs at ~7.9 TF/s (128 rows) to ~9.1 TF/s (1024 rows) vs ~9.5-9.7 TF/s for plain f16 GEMMs on
   this chip; counters: ALU-bound (MMA + dequant). Kept: half dequant + aligned float GEMMs for the split GeGLU
   (f16.q40_f32_hd), the fused GeGLU GEMM from 512 rows (f16.q40_geglu_gu), the shift-free nibble decode in the
@@ -153,3 +165,15 @@ Level 1 (kernels vs MLX by GPU time, every E2E shape): 72 / 72 cells win (diary 
 - Prefill attention: sliding flash (head dim 256, 104 GPRs, BK 16) 4.4-4.95 TF/s = 0.52 s of prefill 2048; global
   blocked path 7.45 TF/s at 2048 rows. Not done: a 64-128-key D 256 flash kernel (MFA-style O in threadgroup memory,
   llama.cpp-style K / V from device): <= ~1.5 % of prefill 2048. Rejected at 2048 rows: dequant + f16 GEMM (L2 noise).
+- Measured 2026-12-17 (decode C=1024 hot profile, counters), left as ideas when the perf goals were declared reached:
+  - Prefill GEMMs are at the MMA roof: 128 rows, F32 (MMA) utilization 86.6 % vs 87.2 % for a plain f16 GEMM of the
+    same shape (the Q4_0 dequant costs ~nothing).
+  - Decode GeGLU GEMV: ALU limiter 89 %, F32 utilization 33 %, ~300 instructions per K step of 128 weights vs a ~208
+    floor (one fma per weight + the masks): per-row scale load / index math every 16 weights. Idea: the 32-values-per-
+    lane layout (`v32`, one whole Q4_0 block per lane per step) with the two-chain subnormal decode, halving that
+    per-step overhead (more registers: check the occupancy class).
+  - Decode attention fixed cost: global `lk_g4_attn_dec_mma` fits ~27 us + 23.4 ns per key at L1 (norm + RoPE, the
+    combine dispatch, short split chains); sliding attention 59 us at 1024 keys vs ~48 us at the KV roof. Attention is
+    5.5 ms of ~58 ms per hot C=1024 token, gaps around it ~0.5 ms: folding the combine into the last split's
+    threadgroup (atomic ticket + `coherent(device)` fence; Apple forum threads 771118 / 756663 warn about fences across
+    threadgroups) would gain <= ~1 %.

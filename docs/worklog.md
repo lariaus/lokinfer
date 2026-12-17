@@ -2736,3 +2736,8 @@ Night (phone back, autonomous):
 - 07:13-07:16 hot decode C=1024 profile: attention 4.9 ms at ~50 % of its bandwidth roofline -> next.
 - 07:16-08:36 global decode attention MMA kernel (lk_g4_attn_dec_mma, 8 heads = 8 matrix rows): L1 -10..-33 %, L2
   C=4096 -1.3 %, C=16384 -3.8 %; recorded C=4096 66.23 ms.
+- 08:38-08:51 G4: last measurements (hot decode profile, prefill counters: Q4_0 GEMM at the MMA roof, GeGLU GEMV
+  instruction mix); 08:51 user: perf goals reached, stabilize + finish the todo -> perf work stopped, todo closed,
+  final doc sweep (docs/models/gemma4.md, guide-details, port details, plan), full Mac test suite started.
+- 08:53-09:23 full Mac test suite (scripts/test.sh): Catch2 95 passed / 2 skipped, lit 30, pytest 15938 passed / 4009
+  skipped (26:43), EXIT 0. G4 closed (todo, dashboard, plan, diary).

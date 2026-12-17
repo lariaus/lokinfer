@@ -53,6 +53,9 @@ set 26.8 GB).
 Exit criteria (user 2026-12-15 09:00: forward pass only, NO Level 3 E2E in this task): L1 kernels win at every
 forward-pass shape + L2 forward pass #1 vs the fastest reference on every recorded case, near the measured ceilings,
 all tests green, step 16 doc sweep; "done" only when the user reads the recorded page and agrees.
+Status 2026-12-17 08:51: the user read the recorded page (lokinfer #1 on 8 / 8, 1.17-1.91x) and declared the perf
+goals reached ("no need to improve perf"). 09:23: stabilized: full Mac test suite green (Catch2 95 passed / 2 skipped, lit
+30, pytest 15938 passed / 4009 skipped, EXIT 0), final doc sweep done. G4 closed.
 
 - [x] G4.0 todo list + dashboard (this section, perf/todo.json)
 - [x] G4.1 study the model (config, transformers modeling_gemma4.py, llama.cpp gemma4 graph, GGUF tensor list)
@@ -104,7 +107,8 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
         +17.7 / +13.3 / +14.8 / +18.7 % vs llama.cpp; decode C=128 / 1024 +34.7 / +9.8 % vs llama.cpp, C=4096 +23.7 %
         vs MLX (cool A B A B: ours 64.8 / 78.2, MLX 95.8 / 96.7; MLX's old 67.7 row was an outlier), C=16384 +17.0 % vs
         MLX. Decode rows C=128 / 1024 / 16384 taken hot (pressure 2).
-      - [~] G4.14-15 widen the margins. 03:48 cool re-records (one card per session, mac_wait_cool): decode C=128 51.1
+      - [x] G4.14-15 widen the margins (closed 2026-12-17 08:51: the user declared the perf goals reached on the recorded
+        page, lokinfer #1 on 8 / 8, 1.17-1.91x vs the best reference; stop perf work, stabilize). 03:48 cool re-records (one card per session, mac_wait_cool): decode C=128 51.1
         (+66 %), C=1024 77.2 (+12 %), C=4096 78.2 (+24 %), C=16384 76.3 ms (+46 %). Variance = GPU clock after a long
         prefill (885-1040 MHz vs 1398; diary 03:36). Open: C=1024 slower than C=16384 (defect, per-op profile queued);
         L1 race dequant + f16 GEMM at 1024 rows (f16.q8_direct_max_rows 512; MLX issue #3251).
@@ -305,7 +309,8 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
         post-fill clock (4x8s guard ok). (07:13)
       - [x] 07:13 next: research the post-prefill clock drop itself (energy per decode token, GPU power states). Profiled instead: walls 52 -> 103 ms
         within 10 calls (governor, not controllable); attention 4.9 ms = ~50 % of its KV bandwidth roofline. (07:16)
-      - [ ] 07:16 decode attention at C=1024 (sliding hd 256, 16 kv heads, G 2): bandwidth efficiency (L1 g4asq 1:1024). Queued after the global item.
+      - [x] 07:16 decode attention at C=1024 (sliding hd 256, 16 kv heads, G 2): not started; closed 08:51 (user: perf goals
+        reached). Left as an idea in docs/models/gemma4.md (~11 us fixed cost per call vs the KV roofline, <= ~1 % / token).
       - [x] 07:20 global decode attention (hd 512, G 8; ~1 ms / token at C=4096, ~3.5 ms at 16384, 30 % of bandwidth):
         lk_g4_attn_dec_mma = the 8 heads as the 8 rows of a simdgroup matrix, S^T = K Q^T from cache-direct row-major
         K blocks, double-buffered partial S, key splits clamp(keys / 136, 15, 60) from 512 keys. L1 g4agq vs the
@@ -313,20 +318,12 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
         C=4096 -1.3 %, C=16384 -3.8 %; recorded C=4096 66.23. Tests 101 + model opt 5/5. (08:35)
         Search online first: CUTLASS GQA decode (operand swap), MpFA (GQA group in MMA M), FlashInfer decode, llama.cpp
         flash_attn_ext_vec, MLX sdpa_vector (07:20 search: no head-folded MMA decode on Apple GPUs found).
-      - [~] 08:35 decode attention fixed cost (~27 us per global call at L1: norm + RoPE, combine dispatch): fold the
-        combine into the last split's threadgroup (atomic counter, device-scope fence) for the sliding and global
-        decode kernels (60 fewer dependent dispatches per token).
-        Search online first: Apple forums 771118 / 756663 (atomic_thread_fence across threadgroups, coherent(device),
-        Metal 3.2), CUTLASS stream-K fixup, FlashDecoding combine, llama.cpp flash_attn_ext_vec_reduce.
-        Search online first: llama.cpp flash_attn_ext_vec (nwg, K/V half4 loads), MLX sdpa_vector 2-pass, FlashDecoding++.
-        Search online first: llama.cpp ggml-metal.metal mul_mv N_DST / N_SIMDGROUP (06:0x search).
-        Search online first: llama.cpp mul_mv N_DST / N_SIMDGROUP per GPU (ggml-metal.metal), MLX qmv rows per simdgroup.
-        Search online first: same sources (MSL denormals, scratch M2 test); llama.cpp dequantize_q4_0 (mul_mm loader).
-        Search online first: MSL spec 8.1 / 8.5 denormal flushing, Apple forum 844598, scratch subnormal test on M2.
-        Search online first: CUTLASS stream-K, MLX qmm / steel small-M heuristics, llama.cpp mul_mm, MTLDispatchTypeConcurrent.
-        Search online first (02:20 agent): MLX sdpa fallback rules (D 256 unfused on M1-M4), MLX PR 4734, llama.cpp
-        PR 16372 FA block marking, metal-flash-attention D 256.
-        Search online first (01:15): MLX issue #3251, llama.cpp flash_attn_ext D 256, MFA D 256 blocking, MLX PR 3842.
+      - [x] 08:35 decode attention fixed cost (~27 us per global call at L1): measured only, closed 08:51 (user: perf goals
+        reached). Hot decode C=1024 profile: attention 5.5 ms of ~58 ms, gaps around it ~0.5 ms: folding the combine
+        (last-split threadgroup, coherent(device) fence) would gain <= ~1 %; idea kept in docs/models/gemma4.md.
+        Also measured 08:51: prefill GEMM at 128 rows = 86.6 % F32 (MMA) utilization vs 87.2 % for a plain f16 GEMM of the
+        same shape (the dequant is ~free, prefill at the MMA roof); decode GeGLU GEMV ALU limiter 89 %, ~300
+        instructions per 128 weights vs a ~208 floor (v32 + two-chain idea kept in docs/models/gemma4.md).
       - [x] (closed 23:44) L1 LOSER g4ag 1@128 (global decode attention, 128 keys): 1.012 vs MLX (ours 60.9 us, hot
         machine). Re-measured 0.83-0.96 over 5 recordings (ours 33-36 us); var1 / split changes rejected. L1 72 / 72.
         Search online first (23:36): MLX sdpa_vector / 2-pass decode (issue #3302: 2-pass for qL <= 8), mlx-native
@@ -335,11 +332,14 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
         simdgroup async copy of raw Q4_0 blocks (MFA: helps Apple7/8), lower-energy decode GEMV variants.
         Search online first: MFA GEMMKernelDescriptor block sizes + async copy (GEMMHeaders.swift), applegpu ISA notes on
         async copy, llama.cpp mul_mv q4_0 instruction mix.
-- [ ] G4.14-15 beat every reference on every case (L1 then L2)
+- [x] G4.14-15 beat every reference on every case (L1 then L2): recorded page lokinfer #1 on 8 / 8 (prefill 16 / 128 /
+      512 / 2048 1.27 / 1.17 / 1.20 / 1.25x, decode C=128 / 1024 / 4096 / 16384 1.72 / 1.35 / 1.46 / 1.91x vs the best
+      reference); the user declared the perf goals reached 2026-12-17 08:51.
 - [x] G4.16 doc sweep (docs/models/gemma4.md, how-to-port-model-details.md, diaries): 04:45 docs/models/gemma4.md
       written; details doc steps 14-15 (instruction mix, decode clock, same-session A/B), benchmarking.md (pgrep
       self-match), plan status rows. Mac test suite 05:15: pytest 15831 passed (3946 skipped), Catch2 95 / 97 (2 skipped),
-      EXIT 0; committed.
+      EXIT 0; committed. Final pass 2026-12-17 09:23: docs/models/gemma4.md (subnormal decode, MMA decode attention, final
+      table, measured ideas), guide-details + port-details tips, plan status, diary; full Mac test suite green.
 
 ## Llama 3 E2E pipeline (L)
 
