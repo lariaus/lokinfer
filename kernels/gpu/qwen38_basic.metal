@@ -87,7 +87,8 @@ kernel void lk_q38_gdn_conv(const device half* x [[buffer(0)]], const device flo
   const float4 wc = *reinterpret_cast<const device float4*>(w + 4 * size_t(c));
   for (uint t = 0; t < p.t; ++t) {
     const half xt = x[size_t(t) * p.c + c];
-    const float s = wc.x * float(h0) + wc.y * float(h1) + wc.z * float(h2) + wc.w * float(xt);
+    // explicit fma chain: the same bits in every conv kernel (lk_q38_gdn_conv, lk_q38_gdn_dec_a; contraction is per kernel)
+    const float s = fma(wc.w, float(xt), fma(wc.z, float(h2), fma(wc.y, float(h1), wc.x * float(h0))));
     y[size_t(t) * p.c + c] = half(s / (1.0f + precise::exp(-s)));
     h0 = h1;
     h1 = h2;

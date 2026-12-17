@@ -317,11 +317,16 @@ def build_generate(sd: dict, variant: str = "basic", options: dict | None = None
                 cs = view(conv, lk.f16, [3, C], gi * 3 * C)
                 ss = view(ssm, lk.f32, [SR, cfg.dk], gi * SR * cfg.dk)
                 gi += 1
-                y = F.gdn_conv_f16_gpu(mm(x, p + "qkv"), c(p + "conv"), cs, pos)
-                rec = F.gdn_rec_opt_f16_gpu if variant == "opt" else F.gdn_rec_f16_gpu
-                r = rec(y, mm(x, p + "beta"), mm(x, p + "alpha"), c(p + "ssm_a"), c(p + "dt"), ss, pos,
-                        hk=cfg.hk)
-                h = mm_add(F.gdn_gated_norm_f16_gpu(r, mm(x, p + "z"), c(p + "ssm_norm.g"), cfg.eps), p + "out", h)
+                if variant == "opt":  # conv -> v3 scan -> gated norm in one op (T = 1: two fused dispatches)
+                    gn = F.gdn_core_opt_f16_gpu(mm(x, p + "qkv"), c(p + "conv"), cs, mm(x, p + "beta"),
+                                                mm(x, p + "alpha"), c(p + "ssm_a"), c(p + "dt"), ss, mm(x, p + "z"),
+                                                c(p + "ssm_norm.g"), pos, hk=cfg.hk, eps=cfg.eps)
+                else:
+                    y = F.gdn_conv_f16_gpu(mm(x, p + "qkv"), c(p + "conv"), cs, pos)
+                    r = F.gdn_rec_f16_gpu(y, mm(x, p + "beta"), mm(x, p + "alpha"), c(p + "ssm_a"), c(p + "dt"), ss,
+                                          pos, hk=cfg.hk)
+                    gn = F.gdn_gated_norm_f16_gpu(r, mm(x, p + "z"), c(p + "ssm_norm.g"), cfg.eps)
+                h = mm_add(gn, p + "out", h)
             x = F.rmsnorm_q38_f16_gpu(h, c(p + "ln2.g"), cfg.eps)
             m = F.silu_mul_f16_gpu(mm(x, p + "gate"), mm(x, p + "up"))
             h = mm_add(m, p + "down", h)

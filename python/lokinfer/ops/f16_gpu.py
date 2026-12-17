@@ -2145,6 +2145,28 @@ def gdn_rec_opt_f16_gpu(y, b, a, ssm_a, dt, st, pos, hk=16):
     return _gdn_rec_opt(y, b, a, ssm_a, dt, st, pos, hk=_int(hk, "hk"))
 
 
+@kernel_op("gdn_core_opt_f16_gpu", inout=[2, 7], scratch=1)
+def _gdn_core_opt(x, cw, cs, b, a, ssm_a, dt, ss, z, nw, pos, *, hk, eps):
+    gdn_conv_f16_gpu.__wrapped__(x, cw, cs, pos)
+    out = _gdn_rec.__wrapped__(x, b, a, ssm_a, dt, ss, pos, hk=hk)  # y = conv(x) has x's type
+    hv = _static(b.shape[1], "HV")
+    _f16(z, rank=2)
+    _f32t(nw, "nw", 1)
+    check(_static(nw.shape[0], "128") == 128, "nw must be f32[128]")
+    check(as_dim(z.shape[0]) == as_dim(x.shape[0]) and _static(z.shape[1], "HV * 128") == hv * 128,
+          "z must be f16[T, HV * 128]")
+    c = (2 * hk + hv) * 128
+    # scratch (f32 words per row): y f16[C] (C / 2), o f32[HV * 128], norm scales [2 HK], gates [2 HV]
+    return TensorType(f16, z.shape), TensorType(f32, [x.shape[0], c // 2 + hv * 128 + 2 * hk + 2 * hv])
+
+
+def gdn_core_opt_f16_gpu(x, cw, cs, b, a, ssm_a, dt, ss, z, nw, pos, hk=16, eps=1e-6):
+    """The Gated DeltaNet core of one layer (opt graph): gdn_conv(x, cw, cs) -> gdn_rec_opt(..., ss) ->
+    gdn_gated_norm(., z, nw) in one op (cs, ss in place). T = 1 (q38.gdn_dec 1): two dispatches (conv + norm scales +
+    gates per key head; the recurrence step + gated norm per value head); T > 1: conv, prep, the v3 scan, the norm."""
+    return _gdn_core_opt(x, cw, cs, b, a, ssm_a, dt, ss, z, nw, pos, hk=_int(hk, "hk"), eps=_float(eps, "eps"))
+
+
 @kernel_op("gdn_gated_norm_f16_gpu")
 def _gdn_gated_norm(o, z, w, *, eps):
     _f32t(o, "o", 2)

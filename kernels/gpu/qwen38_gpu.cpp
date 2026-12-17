@@ -168,6 +168,116 @@ void runGdnRec(ExecCtx& ctx, const KernelArgs& a) {
   g.addWork(8.0 * 128 * 128 * double(hv) * double(t));
 }
 
+// gdn_core_opt: ptrs x, cw, cs, b, a, ssm_a, dt, ss, z, nw, pos, out, scratch. ints x(T, C) 0-1, cw 2-3, cs 4-5, b(T, HV)
+// 6-7, a 8-9, ssm_a 10, dt 11, ss 12-13, z 14-15, nw 16, pos 17, out 18-19, scratch 20-21, hk 22; floats eps.
+// scratch: y f16[T, C] | o f32[T, HV 128] | sc f32[T, 2 HK] | g f32[T, 2 HV], packed (the op's T x (C / 2 + HV 128 +
+// 2 HK + 2 HV) words).
+struct GdnCoreState {
+  MTL::ComputePipelineState *decA = nullptr, *decB = nullptr, *conv = nullptr, *prep = nullptr, *rec = nullptr,
+                            *norm = nullptr;
+  uint32_t nsg = 4;
+  bool dec = true;  // q38.gdn_dec: T = 1 on lk_q38_gdn_dec_a / _b
+};
+Status prepareGdnCore(PrepareCtx& pc, const Op&, void** state) {
+  auto* s = new GdnCoreState;
+  const std::string var = kernelSetting(pc, "q38.gdn_rec", "v3_4");
+  s->dec = kernelSetting(pc, "q38.gdn_dec", "1") == "1";
+  s->nsg = var.rfind("v3_", 0) == 0 ? uint32_t(std::stoul(var.substr(3))) : 4;
+  s->decA = pc.gpu->pipeline("lk_q38_gdn_dec_a");
+  s->decB = pc.gpu->pipeline("lk_q38_gdn_dec_b");
+  s->conv = pc.gpu->pipeline("lk_q38_gdn_conv");
+  s->prep = pc.gpu->pipeline("lk_q38_gdn_prep");
+  s->rec = pc.gpu->pipeline("lk_q38_gdn_rec_v3_" + std::to_string(s->nsg));
+  s->norm = pc.gpu->pipeline("lk_q38_gated_norm");
+  if (!s->decA || !s->decB || !s->conv || !s->prep || !s->rec || !s->norm) {
+    delete s;
+    return Status::error("gdn_core_opt: missing pipelines (q38.gdn_rec must be v3_1 / v3_2 / v3_4)");
+  }
+  *state = s;
+  return Status::ok();
+}
+void destroyGdnCore(void* s) { delete static_cast<GdnCoreState*>(s); }
+void runGdnCoreOpt(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0], c = a.ints[1], hv = a.ints[7], hk = a.ints[22];
+  if (t == 0) return;
+  GpuContext& g = *ctx.gpu;
+  const auto& st = *static_cast<const GdnCoreState*>(a.state);
+  const uint32_t fresh = readI64(a, 10) == 0 ? 1u : 0u;
+  const float eps = static_cast<float>(a.floats[0]);
+  const BufRef& sb = a.bufs[12];
+  auto* sbuf = static_cast<MTL::Buffer*>(sb.mtlBuffer);
+  // parts in words: y T C / 2, o T HV 128, sc T 2 HK, g T 2 HV (C, HV 128 multiples of 128 words: sc starts aligned)
+  const uint64_t oOff = sb.offset + uint64_t(t) * uint64_t(c) * 2, scOff = oOff + uint64_t(t) * uint64_t(hv) * 512,
+                 gOff = scOff + uint64_t(t) * uint64_t(2 * hk) * 4;
+  auto bindB = [&](uint32_t slot, uint32_t i) { bindArg(g, slot, a, i); };
+  if (t == 1 && st.dec) {
+    struct {
+      uint32_t hk, hv, fresh;
+      float eps;
+    } p{u32(hk), u32(hv), fresh, eps};
+    g.beginDispatch();
+    for (uint32_t i = 0; i < 7; ++i) bindB(i, i);
+    g.bind(7, sbuf, sb.offset);
+    g.bind(8, sbuf, scOff);
+    g.bind(9, sbuf, gOff);
+    g.bindParams(10, &p, sizeof p);
+    g.dispatchThreadgroups(st.decA, u32(hk), u32(2 + hv / hk), 1, 128, 1, 1);
+    g.setNextBarrier(true);
+    g.beginDispatch();
+    g.bind(0, sbuf, sb.offset);
+    g.bind(1, sbuf, scOff);
+    g.bind(2, sbuf, gOff);
+    bindB(3, 7);
+    bindB(4, 8);
+    bindB(5, 9);
+    bindB(6, 11);
+    g.bindParams(7, &p, sizeof p);
+    g.dispatchThreadgroups(st.decB, u32(hv), 1, 1, 512, 1, 1);
+    return;
+  }
+  {  // conv
+    const uint32_t p[3] = {u32(t), u32(c), fresh};
+    g.beginDispatch();
+    bindB(0, 0);
+    bindB(1, 1);
+    bindB(2, 2);
+    g.bind(3, sbuf, sb.offset);
+    g.bindParams(4, p, sizeof p);
+    g.dispatch(st.conv, uint64_t(c), 1, 1, 256, 1, 1);
+  }
+  g.setNextBarrier(true);
+  const uint32_t pr[4] = {u32(t), u32(hk), u32(hv), fresh};
+  g.beginDispatch();  // prep
+  g.bind(0, sbuf, sb.offset);
+  for (uint32_t i = 1; i < 5; ++i) bindB(i, i + 2);  // b 3, a 4, ssm_a 5, dt 6
+  g.bind(5, sbuf, scOff);
+  g.bind(6, sbuf, gOff);
+  g.bindParams(7, pr, 3 * sizeof(uint32_t));
+  g.dispatchThreadgroups(st.prep, u32(t), u32(2 * hk + 1), 1, 32, 1, 1);
+  g.setNextBarrier(true);
+  g.beginDispatch();  // the scan
+  g.bind(0, sbuf, sb.offset);
+  g.bind(1, sbuf, scOff);
+  g.bind(2, sbuf, gOff);
+  bindB(3, 7);
+  g.bind(4, sbuf, oOff);
+  g.bindParams(5, pr, sizeof pr);
+  g.dispatchThreadgroups(st.rec, 128 / (8 * st.nsg), u32(hv), 1, st.nsg * 32, 1, 1);
+  g.setNextBarrier(true);
+  struct {
+    uint32_t groups;
+    float eps;
+  } pn{u32(t * hv), eps};
+  g.beginDispatch();  // gated norm
+  g.bind(0, sbuf, oOff);
+  bindB(1, 8);
+  bindB(2, 9);
+  bindB(3, 11);
+  g.bindParams(4, &pn, sizeof pn);
+  g.dispatchThreadgroups(st.norm, (pn.groups + 7) / 8, 1, 1, 256, 1, 1);
+  g.addWork(8.0 * 128 * 128 * double(hv) * double(t));
+}
+
 // gdn_gated_norm: ptrs o, z, w, out. ints o(R, C) 0-1, z 2-3, w 4, out 5-6; floats eps.
 void runGdnGatedNorm(ExecCtx& ctx, const KernelArgs& a) {
   const uint32_t groups = u32(a.ints[0] * a.ints[1] / 128);
@@ -210,6 +320,7 @@ void registerGpuQwen38Kernels() {
   registerKernel({"gdn_conv_f16_gpu", Device::Gpu, preparePso<kGdnConv>, runGdnConv, destroyPso});
   registerKernel({"gdn_rec_f16_gpu", Device::Gpu, prepareGdnRecBasic, runGdnRec, destroyGdnRec});
   registerKernel({"gdn_rec_opt_f16_gpu", Device::Gpu, prepareGdnRec, runGdnRecOpt, destroyGdnRec});
+  registerKernel({"gdn_core_opt_f16_gpu", Device::Gpu, prepareGdnCore, runGdnCoreOpt, destroyGdnCore});
   registerKernel({"gdn_gated_norm_f16_gpu", Device::Gpu, preparePso<kGdnGatedNorm>, runGdnGatedNorm, destroyPso});
   registerKernel({"sigmoid_mul_f16_gpu", Device::Gpu, preparePso<kSigmoidMul>, runSigmoidMul, destroyPso});
 }

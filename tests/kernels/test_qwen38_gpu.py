@@ -221,3 +221,49 @@ def test_sigmoid_mul(shape):
     x, g = h16(r, *shape, scale=2), h16(r, *shape, scale=4)
     ref = t64(x) * torch.sigmoid(t64(g))
     check_f16(F.sigmoid_mul_f16_gpu(G(x), G(g)), ref, extra=2.0 ** -20 * np.abs(ref.numpy()), what="sigmoid_mul")
+
+
+@pytest.mark.parametrize("t,hk,hv,pos", [(1, 16, 48, 0), (1, 16, 48, 9), (1, 2, 6, 3), (2, 16, 48, 5), (5, 2, 6, 0),
+                                         (40, 16, 48, 0), (17, 2, 6, 11)])
+@pytest.mark.parametrize("dec", ["1", "0"])
+def test_gdn_core_opt(t, hk, hv, pos, dec):
+    """gdn_core_opt (one op: conv -> v3 scan -> gated norm; T = 1 fused in two dispatches) vs the basic ops' chain on
+    copies of the same states: out, conv state, ssm state."""
+    import lokinfer as lk
+    r = rng(t * 7 + hv + pos + len(dec))
+    c = (2 * hk + hv) * 128
+    x = h16(r, t, c, scale=2)
+    cw = _f32(r, c, 4, scale=0.3)
+    cs0 = h16(r, 3, c)
+    b, a = h16(r, t, hv, scale=2), h16(r, t, hv, scale=2)
+    ssm_a = -np.abs(_f32(r, hv, scale=0.1)) - 0.004
+    dt = _f32(r, hv, scale=1.0)
+    ss0 = _f32(r, hv * 128, 128, scale=0.05)
+    z = h16(r, t, hv * 128, scale=2)
+    nw = _f32(r, 128, scale=0.5, mean=1.0)
+    ins = [x, cw, b, a, ssm_a, dt, z, nw, np.array([pos], np.int64)]
+    dt_ = {np.float16: lk.f16, np.float32: lk.f32, np.int64: lk.i64}
+    types = [lk.TensorType(dt_[v.dtype.type], list(v.shape)) for v in ins] + \
+        [lk.MutableType(dt_[v.dtype.type], list(v.shape)) for v in (cs0, ss0, cs0, ss0)]
+
+    def fn(x_, cw_, b_, a_, A_, dt__, z_, nw_, p_, cs1, ss1, cs2, ss2):
+        g = lk.ops.to_gpu
+        o1 = F.gdn_core_opt_f16_gpu(g(x_), g(cw_), cs1, g(b_), g(a_), g(A_), g(dt__), ss1, g(z_), g(nw_), p_, hk=hk)
+        y = F.gdn_conv_f16_gpu(g(x_), g(cw_), cs2, p_)
+        o2 = F.gdn_gated_norm_f16_gpu(F.gdn_rec_f16_gpu(y, g(b_), g(a_), g(A_), g(dt__), ss2, p_, hk=hk), g(z_), g(nw_))
+        return lk.ops.to_cpu(o1), lk.ops.to_cpu(o2)
+    muts = [G(cs0), G(ss0), G(cs0), G(ss0)]
+    o1, o2 = lk.compile(fn, input_types=types, options={"q38.gdn_dec": dec})(*[lk.from_numpy(v) for v in ins], *muts)
+    o1, o2 = o1.numpy().astype(np.float64), o2.numpy().astype(np.float64)
+    # the same math in other float summation orders. The conv output y is rounded to f16: a value on a rounding
+    # boundary can land one ulp apart in two kernels (seen: one v of 6144 at T 1 -> that state row's delta moves by
+    # ulp(v) beta), so: >= 99 % of the rows at float-rounding distance, every row within a loose bound
+    tol = 4 * np.spacing(np.abs(o2).astype(np.float16)).astype(np.float64) + 1e-4 * (np.abs(o2).max() + 1e-3)
+    ok = np.abs(o1 - o2) <= tol
+    assert ok.mean() >= 0.99 and np.abs(o1 - o2).max() <= 0.05 * (np.abs(o2).max() + 1e-3), \
+        f"out: {np.sum(~ok)} differ, worst {np.max(np.abs(o1 - o2) / tol):.2f}"
+    np.testing.assert_array_equal(muts[0].numpy(), muts[2].numpy())
+    s1, s2 = muts[1].numpy().astype(np.float64), muts[3].numpy().astype(np.float64)
+    d, sc = np.abs(s1 - s2), np.abs(s2).max() + 1e-3
+    rows_ok = (d <= 1e-5 * sc * np.sqrt(t + 1)).all(axis=1)
+    assert rows_ok.mean() >= 0.99 and d.max() <= 2e-3 * sc * np.sqrt(t + 1), (np.sum(~rows_ok), d.max(), sc)

@@ -427,6 +427,7 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"g4.pf6_min_rows", "LOKINFER_G4_PF6_MIN_ROWS", "model", "hd 256 G 6 attention (Qwen3.8): the packed-row flash prefill kernel from this many rows (0 = the decode kernel at every row count; default 24)"},
       {"g4.pf6_bk", "LOKINFER_G4_PF6_BK", "model", "hd 256 G 6 flash prefill keys per block: 16 (default) or 32"},
       {"q38.gdn_rec", "LOKINFER_Q38_GDN_REC", "model", "Qwen3.8 gdn_rec_opt: v3_NSG (prep + 4-lane recurrence, NSG simdgroups per threadgroup: v3_1 / v3_2 / v3_4, default v3_4) or basic"},
+      {"q38.gdn_dec", "LOKINFER_Q38_GDN_DEC", "model", "Qwen3.8 gdn_core_opt at T = 1: 1 = two fused dispatches (default), 0 = conv / prep / scan / norm"},
       {"g4.dec_var", "LOKINFER_G4_DEC_VAR", "model",
        "Gemma 4 decode attention variants \"V256,V512\" (kG4DecVar in gemma4_gpu.cpp; default 1,0)"},
       {"g4.pf_min_rows", "LOKINFER_G4_PF_MIN_ROWS", "model",

@@ -241,3 +241,19 @@ A full review of how I measure, checked against the tools already here; each ite
      T 1 1.30 (90 vs 69 us: 4 dependent dispatches; the kernels alone ~45 us) -> next: fused decode path. NSG 1 / 2 / 4
      tie; default v3_4. Lesson: on this GPU the per-token cache reads of a sequential scan cost less than staging +
      barriers; measure counters before theorizing (3 wrong theories: occupancy, threadgroup bandwidth, registers).
+
+### 2026-12-17 23:56 - 2026-12-18 00:06 · gdn_core_opt (one op for the GDN core), fused decode path
+- New op gdn_core_opt_f16_gpu = conv -> v3 scan -> gated norm (the opt graph's three GDN ops in one; scratch holds y, o,
+  the norm scales and gates). T = 1 (q38.gdn_dec 1): two dispatches: lk_q38_gdn_dec_a (grid key head x channel group:
+  conv + state shift + the q / k norm scale or the value head's gates; first version walked 5 groups per thread over
+  16 threadgroups: 30 us alone -> 18 us) and lk_q38_gdn_dec_b (one threadgroup = a value head's 128 state rows: the scan
+  step, then the gated norm from threadgroup memory).
+- Test lesson: the conv output is rounded to f16, and two kernels computing the same 4-tap sum may contract it into
+  FMAs differently -> a value on a rounding boundary lands one f16 ulp apart (seen: one v of 6144; that state row's
+  delta moves by ulp(v) beta, implied dv = -0.000488 = exactly one ulp). Both conv kernels now use the same explicit fma
+  chain; the op test allows rare one-ulp flips (>= 99 % of rows at float distance, all within a loose bound).
+- L1 GDN cell vs MLX: 1 token fused 1.05 (39.1 vs 37.2 us; MLX 32-40 us across blocks, range 0.66-1.33) vs unfused
+  1.31; 16 / 128 / 512 tokens 0.82 / 0.91 / 0.97. Open (T = 1): dec_b runs 48 whole-head threadgroups at 84 registers
+  (1 per core, 2 waves): leads = a half-head threadgroup + last-arriving-threadgroup norm (atomic counter + device
+  fence), or a 4-row ring conv state (pos % 4: the writer never touches the rows other threadgroups read) to fold
+  dec_a into dec_b (one dispatch).

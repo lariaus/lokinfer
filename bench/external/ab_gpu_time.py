@@ -170,8 +170,8 @@ def make_q38(m):
 
 
 def make_q38_gdn(m):
-    """Qwen3.8 Gated DeltaNet core over m tokens (after the projections, before out): ours = the opt graph's gdn_conv ->
-    gdn_rec -> gdn_gated_norm; MLX = mlx-lm qwen3_5 GatedDeltaNet's (concat state, depthwise conv1d, silu, split,
+    """Qwen3.8 Gated DeltaNet core over m tokens (after the projections, before out): ours = the opt graph's gdn_core_opt
+    (conv -> v3 scan -> gated norm; T 1: two fused dispatches); MLX = mlx-lm qwen3_5 GatedDeltaNet's (concat state, depthwise conv1d, silu, split,
     normalize_qk, gated_delta_update (its packed Metal kernel), Qwen3NextRMSNormGated). m = 1: decode (states carried,
     pos 7); m > 1: a prefill chunk at pos 0 (fresh states). A link = one layer: its own conv / ssm state (NS copies of
     the 3 MB ssm state rotated, >= 48 MB so the states come from DRAM as in the model), z = the previous link's output
@@ -243,9 +243,7 @@ def make_q38_gdn(m):
         z = z_
         for j in range(chain):
             i = j % NS
-            y = F.gdn_conv_f16_gpu(q_[i], cw_, cs_[i], pos_)
-            r = F.gdn_rec_opt_f16_gpu(y, b_[i], a_[i], A_, dt_, ss_[i], pos_, hk=HK)
-            z = F.gdn_gated_norm_f16_gpu(r, z, nw_, 1e-6)
+            z = F.gdn_core_opt_f16_gpu(q_[i], cw_, cs_[i], b_[i], a_[i], A_, dt_, ss_[i], z, nw_, pos_, hk=HK)
         return z
     args = [lz, lpos] + lq + lb + la + [lcw, lA, ldt, lnw] + lcs + lss
     types = [T(lz), lk.TensorType(lk.i64, [1])] + [T(v) for v in lq + lb + la + [lcw, lA, ldt, lnw]] + \
