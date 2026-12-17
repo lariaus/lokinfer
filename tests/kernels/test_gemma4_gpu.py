@@ -222,13 +222,14 @@ def test_attention_g4_dec_g6(var, t, pos, splits):
     _g6_case(var, t, pos, splits, {"g4.pf6_min_rows": "0"})
 
 
-@pytest.mark.parametrize("bk", ["16", "32", "16:0", "16:kp"])
+@pytest.mark.parametrize("bk", ["16", "32", "16:0", "16:1", "32:0"])
 @pytest.mark.parametrize("t,pos", [(8, 0), (9, 5), (16, 40), (17, 500), (40, 2000), (64, 0), (100, 37), (513, 1000)])
 def test_attention_g4_pf_g6(bk, t, pos):
     """hd 256 G 6 flash prefill (packed (row, head) matrix rows: threadgroups straddle query rows); bk "16:ML" picks the
     fragment-load variant (g4.pf6_ml: default 1, 0 = simdgroup_load, kp = pair-interleaved K)."""
     bk, _, ml = bk.partition(":")
-    _g6_case(3, t, pos, 15, {"g4.pf6_bk": bk, "g4.pf6_min_rows": "8", **({"g4.pf6_ml": ml} if ml else {})})
+    _g6_case(3, t, pos, 15, {"g4.pf6_bk": bk, "g4.pf6_min_rows": "8", "g4.pf6_bk32_min_rows": "0" if ml else "64",
+                             **({"g4.pf6_ml": ml} if ml else {})})
 
 
 def _g6_case(var, t, pos, splits, extra):

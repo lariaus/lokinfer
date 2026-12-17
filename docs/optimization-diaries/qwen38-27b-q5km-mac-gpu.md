@@ -296,3 +296,13 @@ A full review of how I measure, checked against the tools already here; each ite
   rescale every block (now skipped when no row max of the simdgroup moved: alpha exactly 1, same values). kp 0.68 /
   1.094 (8.45 ms vs MLX 7.72). Default g4.pf6_ml = kp; Gemma's kernels unchanged (template flags).
 - Counters at 2048 rows: ALU limiter 79 %, F32 50 -> 58 %, occupancy 16-18 % (576 threads per core = 2 threadgroups).
+
+### 2026-12-18 00:51 - 00:57 · G 6 flash prefill: bk 32 kp kernel from 512 rows
+- Tried and deleted: P4 (dims permuted inside the K / V tiles so one 128-bit load = four fragments): 759 instructions
+  but 104 registers and scattered stores; 512 / 2048 rows 0.68 / 1.10 -> 0.73 / 1.14.
+- bk 32 on the kp kernel (half the barriers and S exchanges per key; 25 KB threadgroup memory = 1 threadgroup per
+  core, the occupancy MLX's kernel runs at; 97 registers): 2048 rows 8452 -> 7994 us (1.091 -> 1.035 vs MLX), 512
+  596 -> 590; 32 / 64 / 128 rows ~tie -> new rule g4.pf6_bk32_min_rows 512 (bk 16 kp below).
+- Seen in passing: 128 rows at position 1000 (a chunked prefill, not a forward-pass shape here) 1.26-1.35 vs MLX:
+  96 threadgroups over 38 cores each walking 1128 keys; key splits would fix it if chunked prefill becomes a target.
+- Open: 2048 rows 1.03.

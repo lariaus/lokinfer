@@ -825,6 +825,8 @@ template [[host_name("lk_g4_attn_pf_hd256_g6_bk16_ml")]] [[kernel]] decltype(lk_
     lk_g4_attn_pf<256, 6, 16, true>;
 template [[host_name("lk_g4_attn_pf_hd256_g6_bk16_kp")]] [[kernel]] decltype(lk_g4_attn_pf<256, 6, 16, true, true>)
     lk_g4_attn_pf<256, 6, 16, true, true>;
+template [[host_name("lk_g4_attn_pf_hd256_g6_bk32_kp")]] [[kernel]] decltype(lk_g4_attn_pf<256, 6, 32, true, true>)
+    lk_g4_attn_pf<256, 6, 32, true, true>;
 
 
 // ---- MMA decode attention for the global layers (2026-12-17; research: CUTLASS's GQA decode example / MpFA pack a

@@ -150,7 +150,9 @@ struct G4DecState {
   int64_t g6Var = 4, g6MinSplits = 15, g6SplitKeys = 0;  // g4.dec_g6  // the same variants, _qkv (one fused decode row)
   MTL::ComputePipelineState* comb[2] = {};
   MTL::ComputePipelineState* pf[2] = {};  // flash prefill hd 256 (bk g4.pf_bk256, default 32) / 512 (bk 16)
-  MTL::ComputePipelineState* pf6 = nullptr;  // hd 256 G 6 (packed rows), from g4.pf6_min_rows rows (0 = off), bk g4.pf6_bk
+  MTL::ComputePipelineState* pf6 = nullptr;
+  MTL::ComputePipelineState* pf6b32 = nullptr;  // the bk 32 kp kernel from g4.pf6_bk32_min_rows rows (0 = off)
+  int64_t pf6B32Min = 512;  // hd 256 G 6 (packed rows), from g4.pf6_min_rows rows (0 = off), bk g4.pf6_bk
   int64_t pf6Min = 24, pf6Bk = 16;  // L1 2026-12-17 q38a vs MLX: 16 rows decode kernel 0.22 vs flash 0.26, 24 tie, 32 0.41 vs 0.68
   int64_t pfBk[2] = {32, 16};
   // g4.pf_blocked512 (rows, default 512; 0 = off): hd 512 linear-cache chunks of at least this many rows on the blocked path
@@ -236,9 +238,14 @@ Status prepareG4Dec(PrepareCtx& pc, const Op&, void** state) {
   // g4.pf6_ml: K / V fragments by hand from per-lane tile pointers (bk 16 only): 1 = on, kp = + pair-interleaved K.
   // L1 2026-12-18 q38a ours / MLX at 512 / 2048 rows: simdgroup_load 0.84 / 1.32, ml 0.71 / 1.15, kp 0.70 / 1.135,
   // + no rescale when no max moved, incremental ring row, two S MMA chains: ml 0.69 / 1.12, kp 0.68 / 1.09
-  const std::string mlv = s->pf6Bk == 16 ? kernelSetting(pc, "g4.pf6_ml", "kp") : "0";
-  s->pf6 = pc.gpu->pipeline(mlv == "kp" ? "lk_g4_attn_pf_hd256_g6_bk16_kp" : mlv == "1" ? "lk_g4_attn_pf_hd256_g6_bk16_ml" : s->pf6Bk == 16 ? "lk_g4_attn_pf_hd256_g6_bk16" : "lk_g4_attn_pf_hd256_g6_bk32");
+  const std::string mlv = kernelSetting(pc, "g4.pf6_ml", "kp");
+  s->pf6 = pc.gpu->pipeline(s->pf6Bk == 32 ? (mlv == "kp" ? "lk_g4_attn_pf_hd256_g6_bk32_kp" : "lk_g4_attn_pf_hd256_g6_bk32")
+                            : mlv == "kp" ? "lk_g4_attn_pf_hd256_g6_bk16_kp" : mlv == "1" ? "lk_g4_attn_pf_hd256_g6_bk16_ml" : s->pf6Bk == 16 ? "lk_g4_attn_pf_hd256_g6_bk16" : "lk_g4_attn_pf_hd256_g6_bk32");
   s->pf6Min = std::max<int64_t>(0, std::stoll(kernelSetting(pc, "g4.pf6_min_rows", "24")));
+  // L1 2026-12-18 q38a bk 32 kp vs bk 16 kp (us): 512@0 590 / 596, 2048@0 7994 / 8452 (vs MLX 1.035 / 1.091),
+  // 32@0 47 / 50, 64@0 77 / 73, 128@0 ~tie (noisy)
+  s->pf6B32Min = std::max<int64_t>(0, std::stoll(kernelSetting(pc, "g4.pf6_bk32_min_rows", "512")));
+  if (s->pf6B32Min > 0 && s->pf6Bk == 16 && mlv == "kp") s->pf6b32 = pc.gpu->pipeline("lk_g4_attn_pf_hd256_g6_bk32_kp");
   if (!s->pf6) s->pf6Min = 0;
   s->pfBk[1] = kernelSetting(pc, "g4.pf_bk512", "8") == "16" ? 16 : 8;
   s->pf[1] = pc.gpu->pipeline(s->pfBk[1] == 8 ? "lk_g4_attn_pf_hd512_g8_bk8" : "lk_g4_attn_pf_hd512_g8_bk16");
@@ -399,7 +406,8 @@ static void runAttentionG4DecImpl(ExecCtx& ctx, const KernelArgs& a, const G4Dec
       return;
     }
   }
-  const bool pf6 = g6 && st.pf6Min > 0 && t >= st.pf6Min && (!ring || cap % st.pf6Bk == 0);
+  const bool pf6b32 = st.pf6b32 && t >= st.pf6B32Min;
+  const bool pf6 = g6 && st.pf6Min > 0 && t >= st.pf6Min && (!ring || cap % (pf6b32 ? 32 : st.pf6Bk) == 0);
   if (pf6 || (!g6 && t >= st.pfMin && (!ring || cap % bk == 0))) {
     struct {
       uint32_t t, qHeads, kvHeads, cap, window, ring;
@@ -411,7 +419,7 @@ static void runAttentionG4DecImpl(ExecCtx& ctx, const KernelArgs& a, const G4Dec
     bindArg(g, 4, a, ix.out);
     g.bindParams(5, &p, sizeof p);
     const int64_t tgs = pf6 ? (t * 6 + 31) / 32 : (t + rr - 1) / rr;  // G 6: 32 packed (row, head) pairs each
-    g.dispatchThreadgroups(pf6 ? st.pf6 : st.pf[hi], u32(tgs), u32(kvh), 1, u32(32 * 4 * (hd / 128)), 1, 1);
+    g.dispatchThreadgroups(pf6 ? (pf6b32 ? st.pf6b32 : st.pf6) : st.pf[hi], u32(tgs), u32(kvh), 1, u32(32 * 4 * (hd / 128)), 1, 1);
     return;
   }
   // variant (ks): 256: ks 2 (4 simdgroups); 512: ks 1 (8 simdgroups = the group)

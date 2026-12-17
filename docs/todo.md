@@ -133,6 +133,8 @@ the recorded page and agrees.
       Status 00:51: G 6 flash prefill with hand-read fragments + pair-interleaved K + 2 S chains (g4.pf6_ml kp):
       ours / MLX 512 rows 0.84 -> 0.68, 2048 rows 1.33 -> 1.09, 128 rows ~0.88 (MLX noisy). Open: attention 2048
       (1.09), iq4 z 32 rows (1.03), GDN T 1 (tie).
+      Status 00:57: bk 32 kp kernel from 512 rows: attention 2048 rows 1.09 -> 1.03, 512 0.675. Open: attention 2048
+      (1.03), iq4 z 32 rows (1.03), GDN T 1 (tie).
 - [ ] Q38.13 results.html entries + homepage shapes (L2 record vs the fastest reference)
 - [ ] Q38.14-15 beat every reference on every case (L1 then L2)
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests
