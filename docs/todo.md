@@ -298,7 +298,7 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
       - [x] 05:24 re-record cool L2 cases that may now beat the page (prefill 512 / 2048, decode C=1024 / 16384).
         C=16384 58.67 (was 67.21), prefill 2048 15629.46 recorded; 512 / C=1024 within 0.2 % of the page. (05:39)
       - [x] 05:39 LM head with the two-chain decode: L2 -0.7..-2.8 %, kept; recorded C=1024 64.20, C=4096 69.05 ms. (05:56)
-      - [~] 05:56 decode GEMV shapes with the new decode (4x2s / 8x1s, fewer GPRs now) at L2 C=1024.
+      - [x] 05:56 decode GEMV shapes with the new decode (4x2s / 8x1s, fewer GPRs now) at L2 C=1024. Rejected: 65.60 / 70.16 / 83.67 ms. (06:06)
         Search online first: llama.cpp mul_mv N_DST / N_SIMDGROUP per GPU (ggml-metal.metal), MLX qmv rows per simdgroup.
         Search online first: same sources (MSL denormals, scratch M2 test); llama.cpp dequantize_q4_0 (mul_mm loader).
         Search online first: MSL spec 8.1 / 8.5 denormal flushing, Apple forum 844598, scratch subnormal test on M2.

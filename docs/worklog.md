@@ -2728,3 +2728,4 @@ Night (phone back, autonomous):
 - 05:00-05:24 GEMV two-chain subnormal decode: L2 C=1024/4096 -3.7/-3.5 %, kept; recorded C=128 49.28, C=4096 71.34; tests 1886 + model 5/5.
 - 05:23-05:39 cool re-records: C=16384 58.67 ms and prefill 2048 15629.46 ms recorded (page 1.44x).
 - 05:38-05:56 LM head two-chain decode kept (L2 -0.7..-2.8 %); recorded C=1024 64.20, C=4096 69.05 ms.
+- 05:55-06:06 GEMV shapes 4x2s / 8x1s at L2: +7 / +27 %, rejected.

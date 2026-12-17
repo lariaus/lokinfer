@@ -838,3 +838,7 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
 - L2 (bench_gemma4, builds NEW / OLD / NEW / OLD, mac_wait_cool): C=1024 64.20 / 66.06 / 66.16 / 66.99 ms, C=4096
   69.05 / 70.75 / 71.20 / 71.69 -> each NEW below its neighbouring OLD (-0.7..-2.8 %; the machine drifted warmer over
   the run). Kept. Recorded C=1024 64.20 (page 66.59), C=4096 69.05 (page 71.34). Tests q40 682 + model opt 5 / 5.
+
+## 2026-12-17 05:55-06:06 · decode GEMV shapes with the two-chain decode · rejected
+- bench_gemma4 decode C=1024 (runtime opts, mac_wait_cool): 4x4s 65.60, 4x2s (plain + GeGLU) 70.16, 8x1s 83.67 ms
+  -> the default 4x4s stays; run stopped after one round (clear losers). The 4x2s / 8x1s instantiations stay: options.
