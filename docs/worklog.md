@@ -2723,3 +2723,6 @@ Night (phone back, autonomous):
 - 03:16-03:38 decode C=1024/4096 profile (clock, not kernels), early_commit 64 rejected, post-norm prologue fold ruled out; subnormal nibble GEMV built, tests 682 pass, race running.
 - 03:30-03:58 subnormal nibble decode GEMV: L2 C=1024 -2.9 %, kept (exponent decode removed); GEMM loader subnormal decode raced next.
 - 03:58-04:22 GEMM loader subnormal decode: L1 no loser, L2 prefill 128/512 -1.6/-2.0 %, kept; prefill 128 recorded 892.49 ms.
+- 04:20-04:46 few-row subnormal decode: L1 -3.7..-5 %, L2 prefill 16 -4.3 %, recorded 126.73 ms; LM head race running.
+- 04:44-05:04 LM head subnormal decode: tie, reverted; GEMV two-chain variant 't' (fewer instrs/regs) L2 A/B running.
+- 05:00-05:24 GEMV two-chain subnormal decode: L2 C=1024/4096 -3.7/-3.5 %, kept; recorded C=128 49.28, C=4096 71.34; tests 1886 + model 5/5.

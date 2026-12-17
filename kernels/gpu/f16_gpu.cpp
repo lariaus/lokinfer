@@ -2469,7 +2469,7 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
     if ((bits == 4 || q40 || bits == 41 || bits == 84) && v.find("v32") != std::string::npos) gemvSuffix = "v32";
     if (q40 && v.find("v32") == std::string::npos && v.back() == 's') gemvSuffix = "s";  // subnormal decode
   } else if (q40) {
-    gemvSuffix = "s";  // 2026-12-17: the subnormal nibble decode (was the 12-15 exponent decode: C=1024 -2.9 %, diary)
+    gemvSuffix = "s";  // 2026-12-17: the subnormal nibble decode in two fma chains (vs the 12-15 exponent decode: C=1024 ~-6.5 %, diary)
   }
   // 4-bit: the SwiGLU GEMV's own shape (f16.q4_gemv_swiglu, default 4x4: C11, its 2N-row variant spills with v32)
   std::string swSuffix = gemvSuffix;

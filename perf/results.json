@@ -23622,62 +23622,11 @@
    "section": "models",
    "model": "Gemma-4-31B-it-QAT-Q4_0",
    "device": "Mac GPU",
-   "case": "prefill 16",
-   "impl": "lokinfer",
-   "value": 132.7191,
-   "unit": "ms",
-   "measured_at": "2026-12-15T08:01:17",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 2.41
-   },
-   "notes": "bench/models/bench_gemma4.py"
-  },
-  {
-   "section": "models",
-   "model": "Gemma-4-31B-it-QAT-Q4_0",
-   "device": "Mac GPU",
-   "case": "decode C=128",
-   "impl": "lokinfer",
-   "value": 49.5895,
-   "unit": "ms",
-   "measured_at": "2026-12-17T00:18:02",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 3.99
-   },
-   "notes": "bench/models/bench_gemma4.py"
-  },
-  {
-   "section": "models",
-   "model": "Gemma-4-31B-it-QAT-Q4_0",
-   "device": "Mac GPU",
    "case": "decode C=1024",
    "impl": "lokinfer",
    "value": 66.59,
    "unit": "ms",
    "measured_at": "2026-12-17T02:23:42",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.25
-   },
-   "notes": "bench/models/bench_gemma4.py"
-  },
-  {
-   "section": "models",
-   "model": "Gemma-4-31B-it-QAT-Q4_0",
-   "device": "Mac GPU",
-   "case": "decode C=4096",
-   "impl": "lokinfer",
-   "value": 73.89,
-   "unit": "ms",
-   "measured_at": "2026-12-17T02:23:43",
    "state": {
     "low_power_mode": false,
     "power": "AC",
@@ -23700,6 +23649,57 @@
     "power": "AC",
     "thermal": "nominal",
     "load1": 1.93
+   },
+   "notes": "bench/models/bench_gemma4.py"
+  },
+  {
+   "section": "models",
+   "model": "Gemma-4-31B-it-QAT-Q4_0",
+   "device": "Mac GPU",
+   "case": "prefill 16",
+   "impl": "lokinfer",
+   "value": 126.73,
+   "unit": "ms",
+   "measured_at": "2026-12-17T04:42:15",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.1
+   },
+   "notes": "bench/models/bench_gemma4.py"
+  },
+  {
+   "section": "models",
+   "model": "Gemma-4-31B-it-QAT-Q4_0",
+   "device": "Mac GPU",
+   "case": "decode C=128",
+   "impl": "lokinfer",
+   "value": 49.28,
+   "unit": "ms",
+   "measured_at": "2026-12-17T05:18:19",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.2
+   },
+   "notes": "bench/models/bench_gemma4.py"
+  },
+  {
+   "section": "models",
+   "model": "Gemma-4-31B-it-QAT-Q4_0",
+   "device": "Mac GPU",
+   "case": "decode C=4096",
+   "impl": "lokinfer",
+   "value": 71.34,
+   "unit": "ms",
+   "measured_at": "2026-12-17T05:18:20",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 1.2
    },
    "notes": "bench/models/bench_gemma4.py"
   }

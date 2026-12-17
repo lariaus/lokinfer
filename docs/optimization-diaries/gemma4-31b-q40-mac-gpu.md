@@ -800,3 +800,30 @@ here (MLX swings 33-45 us within one run); var1 marginally best at both -> confi
   0.802 / 0.801 (tie), qkv 2048 noisy tie. No loser.
 - L2 (bench_gemma4, NEW / OLD / NEW / OLD, mac_wait_cool): prefill 128 893.54 / 906.54 / 892.49 / 908.24 ms (-1.6 %),
   prefill 512 3762.42 / 3844.34 / 3816.96 / 3891.50 (-2.0 %). Kept. Recorded prefill 128 892.49 (page: 906.10).
+
+## 2026-12-17 04:20-04:46 · subnormal nibble decode in the few-row kernel (2-16 rows) · kept
+- The few-row loader's Q4_0 half path (lk_q4_nib8: AND + OR + SUB per half pair, then a half fma) -> the loader's
+  subnormal decode (f32 fma with s 2^24 / s 2^20, -8 s, one rounding: bit-identical). lk_q4_nib8 stays for BITS 4.
+- L1 (ab_gpu_time rows 16, ratio vs MLX, builds NEW / OLD / NEW / OLD; MLX flat): gateup 0.756 / 0.795 / 0.756 / 0.795
+  (920 vs 968 us, -5.0 %), mlp 0.771 / 0.806 / 0.769 / 0.807 (-4.5 %), qkv 0.779 / 0.812 / 0.778 / 0.812 (-4.2 %), oq 0.795 /
+  0.826 / 0.794 / 0.826 (-3.7 %).
+- L2 prefill 16 (mac_wait_cool, NEW / OLD / NEW / OLD): 126.78 / 132.41 / 126.73 / 132.44 ms (-4.3 %). Recorded 126.73
+  (page: 132.72). Tests q40 + q4 + gemma4 1886 passed.
+
+## 2026-12-17 04:44-05:04 · LM head GEMV with the subnormal decode · rejected (tie)
+- lk_q40_gemv_ks_4x4s_f32 for lm_head_last_q40 (was 4x4_f32, mask decode): L1 head 1 (builds NEW / OLD / NEW / OLD)
+  2024 / 2043 / 2022 / 2024 us (DRAM-bound tie); L2 decode C=1024 (hot) 70.50 / 70.17 / 69.99 / 70.31 ms, C=128
+  49.70 / 49.60 / 49.69 / 50.04 -> tie. Reverted (instantiation removed).
+- Disassembly of lk_q40_gemv_ks_4x4s_geglu (prof-lokinfer metal regs): the compiler rematerializes x * kLkQ40Sn per
+  row (fmul32 x_h, 2^20 then fmadd32 per weight; 75 GPRs). Next: "t" = x unscaled, two fma chains (2^-24 / 2^-20 lanes),
+  fma(lo, 16, hi) per step, 2^20 once after the K loop: GeGLU 75 -> 70 GPRs, 476 -> 444 instructions; plain 279 -> 255.
+
+## 2026-12-17 05:00-05:24 · decode GEMV: subnormal decode in two fma chains on unscaled x · kept
+- Change: lk_q40_sn2_acc8: the 2^-24 lanes (values 0 / 2 / 4 / 6 of a word) and the 2^-20 lanes (1 / 3 / 5 / 7) in two
+  fma chains over the lane's 16 values, x unscaled (half registers, free conversion), lo seeded with -8 sum(x) 2^-24,
+  step value fma(lo, 16, hi), x 2^20 once after the K loop. GeGLU GEMV 75 -> 70 GPRs, 476 -> 444 instructions; plain
+  49 -> 41 GPRs, 279 -> 255.
+- L2 (bench_gemma4, B A B A runtime opts, mac_wait_cool): C=128 49.44 / 49.53 / 49.28 / 50.00 ms, C=1024 67.36 /
+  69.98 / 66.88 / 69.45 (-3.7 %), C=4096 72.99 / 75.87 / 71.34 / 73.55 (-3.5 %). Kept as the only "s" GEMV path (the
+  pre-scaled version removed). Recorded decode C=128 49.28 (page 49.59), C=4096 71.34 (page 73.89); C=1024 66.88 vs
+  page 66.59: not recorded. Tests 1886 + model opt 5 / 5 passed.

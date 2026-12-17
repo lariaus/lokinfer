@@ -4263,16 +4263,20 @@ constant float4 kLkQ4Pre = float4(1.0f, 1.0f / 16.0f, 1.0f / 256.0f, 1.0f / 4096
 // float convert decode above is ~3.2 instructions per weight): per uint of 8 nibbles (values 8i .. 8i + 7, value 8i + t
 // at bits 4t), one AND makes two halves at once whose bits are the nibbles: f16 SUBNORMALS q 2^-24 (bits 0-3) or
 // 16 q 2^-24 (bits 4-7), exact (the M2 GPU keeps f16 subnormals through the free half -> float operand conversion:
-// scratch test 2026-12-17; MSL 8.1 / 8.5 only permit flushing), the second byte pair after one shift. x pre-scaled by
-// kLkQ40Sn (powers of two: exact); Q4_0's -8 zero point is removed once per step by the caller (8 * sum x).
-// Replaced the 2026-12-15 exponent decode ((w & mask) | 0x6400 = 1024 + q, one OR more per half pair + a 1024 offset):
-// bench_gemma4 decode C=1024 (hot) 69.23 / 69.89 vs 71.41 / 71.77 ms, C=128 tie (diary 2026-12-17).
-constant float4 kLkQ40Sn = float4(16777216.0f, 1048576.0f, 16777216.0f, 1048576.0f);
-inline float lk_q40_sn_dot8(const float4 xa, const float4 xb, const uint w) {
+// scratch test 2026-12-17; MSL 8.1 / 8.5 only permit flushing), the second byte pair after one shift. x unscaled:
+// the 2^-24 lanes (A, C: values 8i + 0 / 2 / 4 / 6) and the 2^-20 lanes (B, D: 8i + 1 / 3 /
+// 5 / 7) summed in two fma chains over the lane's 16 values; the step value is fma(lo, 16, hi) (2^20 units, applied
+// once after the K loop); lo starts at -8 sum(x) 2^-24 (Q4_0's zero point). The first version pre-scaled x by
+// 2^24 / 2^20: the compiler rematerialized that per row (fmul32 + fmadd32 per weight, 75 GPRs in the GeGLU kernel);
+// the chains: 70 GPRs, 476 -> 444 instructions, bench_gemma4 decode C=1024 / 4096 -3.7 / -3.5 % (hot), C=128 -0.8 %.
+// Replaced the 2026-12-15 exponent decode ((w & mask) | 0x6400 = 1024 + q, one OR more per half pair + a 1024 offset;
+// pre-scaled subnormals alone: C=1024 69.23 / 69.89 vs 71.41 / 71.77 ms; diary 2026-12-17).
+inline void lk_q40_sn2_acc8(const float4 xa, const float4 xb, const uint w, thread float& lo, thread float& hi) {
   const uint w8 = w >> 8;
   const half2 A = as_type<half2>(w & 0x000F000Fu), B = as_type<half2>(w & 0x00F000F0u);
   const half2 C = as_type<half2>(w8 & 0x000F000Fu), D = as_type<half2>(w8 & 0x00F000F0u);
-  return dot(xa, float4(A.x, B.x, C.x, D.x)) + dot(xb, float4(A.y, B.y, C.y, D.y));
+  lo = fma(xa.x, float(A.x), lo), lo = fma(xa.z, float(C.x), lo), lo = fma(xb.x, float(A.y), lo), lo = fma(xb.z, float(C.y), lo);
+  hi = fma(xa.y, float(B.x), hi), hi = fma(xa.w, float(D.x), hi), hi = fma(xb.y, float(B.y), hi), hi = fma(xb.w, float(D.y), hi);
 }
 
 // Q6_K LM-head layout "q6h" (BITS 62; the certified K-quant head, F11 2026-11-28): q6 = 2 t + r with t = q6 >> 1 (5 bits)
@@ -4422,12 +4426,8 @@ template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, u
     const float xs = dot(x0 + x1 + x2 + x3, float4(1.0f));
     const uint gi = k0 / lk_qgs(BITS);
     const float4 p0 = x0 * kLkQ4Pre, p1 = x1 * kLkQ4Pre, p2 = x2 * kLkQ4Pre, p3 = x3 * kLkQ4Pre;
-    float4 h0, h1, h2, h3;
     float hoff = 0.0f;
-    if (BITS == 40 && HX) {
-      h0 = x0 * kLkQ40Sn, h1 = x1 * kLkQ40Sn, h2 = x2 * kLkQ40Sn, h3 = x3 * kLkQ40Sn;
-      hoff = 8.0f * xs;  // Q4_0's -8 zero point as one per-step constant (one op per row less)
-    }
+    if (BITS == 40 && HX) hoff = -8.0f / 16777216.0f * xs;  // Q4_0's -8 zero point: the lo chain's start (2^-24 units)
     // Q6_K high bits (F11 2026-11-28): value 4i + t = (h >> (8i + 2t)) & 3 of the lane's uint h; x pre-scaled by
     // 16 * 2^-(8i + 2t) (exact powers of two) once per step, so each row needs only h & mask -> float -> fma (no shifts,
     // no byte extracts; llama.cpp mul_mv's mask trick); the 16 of q = lo + 16 hi folded in.
@@ -4488,7 +4488,10 @@ template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, u
       if (BITS == 40) {  // Q4_0: 16 values in one block of 32
         if (HX) {
           const uint2 w2 = *reinterpret_cast<const device uint2*>(q + size_t(rows[r]) * (k / 2) + k0 / 2);
-          d = (lk_q40_sn_dot8(h0, h1, w2.x) + lk_q40_sn_dot8(h2, h3, w2.y)) - hoff;  // hoff holds the -8 xs
+          float lo = hoff, hi = 0.0f;
+          lk_q40_sn2_acc8(x0, x1, w2.x, lo, hi);
+          lk_q40_sn2_acc8(x2, x3, w2.y, lo, hi);
+          d = fma(lo, 16.0f, hi);  // x 2^20 after the K loop
           acc[r] = fma(float(sc[size_t(rows[r]) * groups + gi]), d, acc[r]);
           continue;
         } else {
@@ -4509,6 +4512,10 @@ template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, u
       const size_t si = size_t(rows[r]) * groups + gi;
       acc[r] = BITS == 80 ? fma(float(sc[si]), d, acc[r]) : fma(float(sc[si]), d, fma(float(bi[si]), xs, acc[r]));
     }
+  }
+  if (BITS == 40 && HX) {
+    _Pragma("clang loop unroll(full)")
+    for (uint r = 0; r < NA; ++r) acc[r] *= 1048576.0f;
   }
   _Pragma("clang loop unroll(full)")
   for (uint r = 0; r < NA; ++r) acc[r] = simd_sum(acc[r]);
@@ -4941,7 +4948,7 @@ LK_Q40_GEMV(8, 2, 32, "v32")
 LK_Q40_GEMV(4, 4, 32, "v32")
 LK_Q40_GEMV(2, 4, 32, "v32")
 LK_Q40_GEMV(4, 8, 32, "v32")
-// HX: the subnormal decode (lk_q40_sn_dot8), VPL 16 only
+// HX: the subnormal decode (lk_q40_sn2_acc8), VPL 16 only
 #define LK_Q40_GEMV_SN(NSG, NR)                                                                                      \
   template [[host_name("lk_q40_gemv_ks_" #NSG "x" #NR "s")]] [[kernel]] void                                         \
   lk_q8_gemv_ks<NSG, NR, false, half, 40, 16, false, false, true>(const device half*, const device uchar*,             \
@@ -5491,8 +5498,8 @@ struct LkQ8LoaderB {
 // 8 nibbles of a word (value i at bits 4i) -> exact halves: (0, 4) -> a, (1, 5) -> c, (2, 6) -> e, (3, 7) -> f.
 // A low nibble under the exponent of 1024.0h (0x6400) is 1024 + q; a nibble at bits 4-7 under 64.0h (0x5400, ulp
 // 1 / 16) is 64 + q, so only the >> 8 shift remains (32-bit shifts run at quarter rate on Apple7/8, philipturner
-// metal-benchmarks; llama.cpp keeps high nibbles in place too). Used by the few-row kernel (16 rows: gateup / mlp
-// -2.6..-3 %, 2026-12-15); the tiled loader keeps the 3-shift decode (no gain there, gateup 128 maybe +1 %).
+// metal-benchmarks; llama.cpp keeps high nibbles in place too). Used by the few-row kernel's 4-bit (BITS 4) path;
+// Q4_0 moved to the subnormal decode (no OR / offset: lk_q40_sn2_acc8, LkQ4LoaderB) on 2026-12-17.
 METAL_FUNC void lk_q4_nib8(uint v, thread half2& a, thread half2& c, thread half2& e, thread half2& f) {
   const uint w = v >> 8;
   a = as_type<half2>((v & 0x000f000fu) | 0x64006400u) - half2(1024.0h);
@@ -6102,10 +6109,23 @@ template <uint NT, uint RT, bool SWIGLU, uint BITS = 8, bool HD = false, bool GE
         w1 = half4(fma(s_, float4((v.x >> 16) & 0xfu, (v.x >> 20) & 0xfu, (v.x >> 24) & 0xfu, v.x >> 28), b_));
         w2 = half4(fma(s_, float4(v.y & 0xfu, (v.y >> 4) & 0xfu, (v.y >> 8) & 0xfu, (v.y >> 12) & 0xfu), b_));
         w3 = half4(fma(s_, float4((v.y >> 16) & 0xfu, (v.y >> 20) & 0xfu, (v.y >> 24) & 0xfu, v.y >> 28), b_));
-      } else if ((BITS == 4 || BITS == 40) && HD) {
+      } else if (BITS == 40 && HD) {  // Q4_0: the subnormal nibble decode (LkQ4LoaderB's; 2026-12-17: 16 rows -4..-5 % L1)
         const uint2 v = *(const device uint2*)(wp[t] + 32 * g);
-        const half hs1 = BITS == 40 ? sp[t][2 * g + qb] : sp[t][g];
-        const half4 hs = half4(hs1), hb = half4(BITS == 40 ? half(-8.0h) * hs1 : bp[t][g]);
+        const float s_ = float(sp[t][2 * g + qb]);
+        const float4 sv = float4(s_ * 16777216.0f, s_ * 1048576.0f, s_ * 16777216.0f, s_ * 1048576.0f), bv = float4(-8.0f * s_);
+        half4 hw[4];
+        _Pragma("clang loop unroll(full)")
+        for (uint j = 0; j < 2; ++j) {
+          const uint u = j == 0 ? v.x : v.y, u8 = u >> 8;
+          const half2 a = as_type<half2>(u & 0x000f000fu), c = as_type<half2>(u & 0x00f000f0u);
+          const half2 e = as_type<half2>(u8 & 0x000f000fu), f = as_type<half2>(u8 & 0x00f000f0u);
+          hw[2 * j] = half4(fma(sv, float4(a.x, c.x, e.x, f.x), bv));
+          hw[2 * j + 1] = half4(fma(sv, float4(a.y, c.y, e.y, f.y), bv));
+        }
+        w0 = hw[0], w1 = hw[1], w2 = hw[2], w3 = hw[3];
+      } else if (BITS == 4 && HD) {
+        const uint2 v = *(const device uint2*)(wp[t] + 32 * g);
+        const half4 hs = half4(sp[t][g]), hb = half4(bp[t][g]);
         half4 hw[4];
         _Pragma("clang loop unroll(full)")
         for (uint j = 0; j < 2; ++j) {

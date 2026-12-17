@@ -290,7 +290,12 @@ all tests green, step 16 doc sweep; "done" only when the user reads the recorded
       - [x] 03:58 the same subnormal decode in the prefill GEMM's Q4_0 tile loader (23 -> 13 ops per 8 weights,
         bit-identical). L1 gateup 128 -1.7 %, 512 rows -1.4 %, 2048 tie; L2 prefill 128 / 512 -1.6 / -2.0 %. Kept;
         prefill 128 recorded 892.49 ms (was 906.10). (04:22)
-      - [~] 04:22 the same decode in the few-row kernel (prefill 16): patch ready, tests + race next.
+      - [x] 04:22 the same decode in the few-row kernel (prefill 16): L1 16 rows -3.7..-5.0 %, L2 prefill 16 -4.3 %; recorded
+        126.73 ms (was 132.72). (04:46)
+      - [x] 04:46 the tied LM head GEMV (lk_q40_gemv_ks_4x4_f32, mask decode) -> subnormal decode: L1 + L2 tie, reverted. (05:04)
+      - [x] 05:04 decode GEMV "t": two fma chains on unscaled x (the compiler rematerialized x * 2^24 per row: fmul + fma
+        per weight). L2 C=1024 / 4096 -3.7 / -3.5 %, C=128 -0.8 %; kept; recorded C=128 49.28, C=4096 71.34 ms. (05:24)
+      - [~] 05:24 re-record cool L2 cases that may now beat the page (prefill 512 / 2048, decode C=1024 / 16384).
         Search online first: same sources (MSL denormals, scratch M2 test); llama.cpp dequantize_q4_0 (mul_mm loader).
         Search online first: MSL spec 8.1 / 8.5 denormal flushing, Apple forum 844598, scratch subnormal test on M2.
         Search online first: CUTLASS stream-K, MLX qmm / steel small-M heuristics, llama.cpp mul_mm, MTLDispatchTypeConcurrent.
