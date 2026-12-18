@@ -790,3 +790,13 @@ gated_delta_net.metal; mlx-lm 0.32.2 kernels/gated_delta.py, models/qwen3_5; MLX
 - Sustained decode C=1024 (thermal pressure 0 -> 1), O N N O O N N O: 77.5 / 78.1 / 78.8 / 80.7 / 81.3 / 80.4 / 80.6 /
   81.9 ms: N -0.9 % per ABBA pair. An earlier round under thermal pressure 2 drifted 83 -> 118 ms (void). Kept.
 - Tests: qk + qwen38 kernels 1536 passed; tests/models/test_qwen38.py --run-slow 7 passed (golden tokens).
+- Tried: per-row 32-bit plane offsets hoisted out of the K loop (Q5_K / Q6_K HX GEMVs): the 21 `imadd` per step stayed
+  (8 are the 16-bit byte x 0x1001, the rest meta indexing), GPRs 49 -> 55 (swiglu 83 -> 99). Reverted untested.
+- Q5_K merge, second form (2026-12-18 23:45-00:12): the disassembly showed LLVM rewriting `(wb & m) << 3 / << 1` of the
+  B / D patterns (16 x pattern, bits 7 / 5 above wa) as standalone shift adds (4 per uint, 32 per loop step). New
+  form: every pattern = nibble pair moved down (u >> 4 t) + wa bit t moved up to bit 4 (lsl 4 / 3 / 2 / 1, all fused
+  into the add), both chains in 2^-24 units, dh = (lo + hi) x 16. 418 -> 406 instructions (standalone shifts 2, fused
+  33), swiglu 751 -> 727. L1 guard (6 q5k M = 1 cells, O N N O) equal within noise (qkv 102.8 / 102.8 / 102.8 / 102.3
+  us); decode C=1024 ABBA pairs 81.0 -> 80.9 and 87.6 -> 86.9 ms (heat drift 77 -> 88 within the round). Kept: fewer
+  instructions, no cell worse. Tests: kernels 1536 passed, test_qwen38 --run-slow 7 passed.
+- The same rewrite for Q6_K stayed at 390 instructions (LLVM shares one hw << 2 for B and D): dropped.

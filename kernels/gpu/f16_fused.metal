@@ -4283,15 +4283,16 @@ inline void lk_q40_sn2_acc8(const float4 xa, const float4 xb, const uint w, thre
 // f16 subnormal = one fma per weight (was one fma for the nibble + one for the bit). Plane order unchanged (bit t of
 // byte j = value 8 j + t). For the uint u of 8 nibbles (pair order: value t at bits 4 t, values 0-3 / 4-7 in its low /
 // high half) and its 5th-bit byte hb: wa = hb * 0x1001 holds bit t at t in the low half and bit 4 + t at bit t of the
-// high half, wb = wa << 4; each pattern {t, t + 4} then gets its bit with one AND + one integer add whose left shift
-// (1..4) is free in the add (applegpu iadd ... lsl): A {0, 4} wa bit 0 << 4, C {2, 6} wa bit 2 << 2, B {1, 5} wb bit 5
-// << 3, D {3, 7} wb bit 7 << 1. Bits of wa / wb outside the masks are never read.
+// high half. Every pattern {t, t + 4} is the nibble pair moved down to bits 0-3 of each half (u >> 4 t) plus wa bit t
+// moved up to bit 4 by the add's free left shift (applegpu iadd ... lsl 1..4): A {0, 4} << 4, B {1, 5} << 3, C {2, 6}
+// << 2, D {3, 7} << 1. All patterns are in 2^-24 units (one scale for both fma chains). Writing B / D as 16 x pattern
+// (u & 0x00F000F0 + bit << 7 / << 5) made LLVM split the long shifts into standalone adds (4 extra per uint).
 inline void lk_q5k_sn_acc8(const float4 xa, const float4 xb, const uint w, const uint hb, thread float& lo, thread float& hi) {
-  const uint w8 = w >> 8, wa = hb * 0x1001u, wb = wa << 4;
+  const uint wa = hb * 0x1001u, w4 = w >> 4, w8 = w >> 8, w12 = w >> 12;
   const half2 A = as_type<half2>((w & 0x000F000Fu) + ((wa & 0x00010001u) << 4));
+  const half2 B = as_type<half2>((w4 & 0x000F000Fu) + ((wa & 0x00020002u) << 3));
   const half2 C = as_type<half2>((w8 & 0x000F000Fu) + ((wa & 0x00040004u) << 2));
-  const half2 B = as_type<half2>((w & 0x00F000F0u) + ((wb & 0x00200020u) << 3));
-  const half2 D = as_type<half2>((w8 & 0x00F000F0u) + ((wb & 0x00800080u) << 1));
+  const half2 D = as_type<half2>((w12 & 0x000F000Fu) + ((wa & 0x00080008u) << 1));
   lo = fma(xa.x, float(A.x), lo), lo = fma(xa.z, float(C.x), lo), lo = fma(xb.x, float(A.y), lo), lo = fma(xb.z, float(C.y), lo);
   hi = fma(xa.y, float(B.x), hi), hi = fma(xa.w, float(D.x), hi), hi = fma(xb.y, float(B.y), hi), hi = fma(xb.w, float(D.y), hi);
 }
@@ -4505,7 +4506,7 @@ template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, u
           float lo = 0.0f, hi = 0.0f;
           lk_q5k_sn_acc8(x0, x1, w2.x, uint(hb.x), lo, hi);
           lk_q5k_sn_acc8(x2, x3, w2.y, uint(hb.y), lo, hi);
-          const float dh = fma(lo, 16.0f, hi);  // 5-bit q in 2^-20 units: lo (2^-24 units) x 16 + hi
+          const float dh = (lo + hi) * 16.0f;  // 5-bit q in 2^-20 units (both chains in 2^-24 units)
           const float2 so = lk_q4k_so(reinterpret_cast<const device uchar*>(bi) + size_t(rows[r]) * lk_q4k_meta_row(k), k0);
           acc[r] = fma(so.x, dh, fma(-so.y, xs20, acc[r]));  // x 2^20 after the K loop
         } else if (BITS == 51) {  // Q5_K: sc = the 5th-bit plane u8[N, K / 8], bi = the Q4_K-style meta
