@@ -173,6 +173,136 @@ def make_q38(m):
     return f_mlx, f_own
 
 
+def make_q38_small(m):
+    """Qwen3.8 27B per-layer small ops (2026-12-18), CASE q38s:OP over m rows, CHAIN dependent calls (output -> next
+    input) unless noted. Ours = the opt graph's op (models/qwen38/model.py); MLX = mlx-lm qwen3_5 / qwen3_next's:
+      rms      rmsnorm_q38 over [m, 5120] (ln1 / ln2 / final) | mx.fast.rms_norm
+      qnr      q: rmsnorm_rope_q38(q [m, 24 x 256], q_norm, pos) | fast.rope(dims 64)(fast.rms_norm(q heads))
+               (MLX starts from the query heads: its q / gate split copy is left out)
+      knr      the same for k [m, 4 x 256]
+      sigmul   sigmoid_mul(att, gate) [m, 6144] | att * mx.sigmoid(gate)
+      silumul  silu_mul(gate, up) [m, 17408] | mlx_lm swiglu (compiled silu(g) * u)
+      kvw      kv_write of k, v [m, 1024] at pos 64 into a 4096-row cache (independent repeats) | KVCache slice update
+               of [1, 4, cap, 256] keys + values
+      emb      q4k embedding of m ids, vocab 248320 (independent repeats) | QuantizedEmbedding (4-bit g32 dequant)"""
+    import glob
+    mlp = sorted(glob.glob(str(Path.home() / "i/lokinfer-baselines/.venv-mlx/lib/python*/site-packages")))
+    if mlp and mlp[-1] not in sys.path:
+        sys.path.append(mlp[-1])
+    from mlx_lm.models.activations import swiglu
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from models.qwen38 import model as q38m
+    op = case.split(":")[1]
+    rng = np.random.default_rng(m)
+    Dm, eps, pos = 5120, 1e-6, 64
+    fp = lambda a: lk.from_numpy(np.ascontiguousarray(a), device="gpu")
+    if op in ("rms", "qnr", "knr"):
+        heads = {"rms": 0, "qnr": 24, "knr": 4}[op]
+        width = Dm if op == "rms" else heads * 256
+        xn = (rng.standard_normal((m, width)) * 0.5).astype(np.float16)
+        gw = Dm if op == "rms" else 256
+        gn = (1 + 0.1 * rng.standard_normal(gw)).astype(np.float32)
+        mxx, mg = mx.array(xn), mx.array(gn.astype(np.float16))
+        mx.eval(mxx, mg)
+        inv = q38m.rope_table()
+
+        def f_mlx():
+            o = mxx
+            for _ in range(chain):
+                if op == "rms":
+                    o = mx.fast.rms_norm(o, mg, eps)
+                else:
+                    h = mx.fast.rms_norm(o.reshape(1, m, heads, 256), mg, eps).transpose(0, 2, 1, 3)
+                    o = mx.fast.rope(h, 64, traditional=False, base=1e7, scale=1.0, offset=pos).reshape(m, width)
+            mx.eval(o)
+        lx, lg, lp, li = fp(xn), fp(gn), fp(np.array([pos], np.int64)), fp(inv)
+
+        def own(x_, g_, p_, i_):
+            for _ in range(chain):  # qnr / knr: the opt graph's fused head norm + RoPE (2026-12-18)
+                x_ = F.rmsnorm_q38_f16_gpu(x_, g_, eps) if op == "rms" else F.rmsnorm_rope_q38_f16_gpu(x_, g_, p_, i_, eps)
+            return x_
+        args = [lx, lg, lp, li]
+    elif op in ("sigmul", "silumul"):
+        width = 6144 if op == "sigmul" else 17408
+        an = (rng.standard_normal((m, width)) * 0.5).astype(np.float16)
+        bn = (rng.standard_normal((m, width)) * 0.5).astype(np.float16)
+        ma, mb = mx.array(an), mx.array(bn)
+        mx.eval(ma, mb)
+
+        def f_mlx():
+            o = ma
+            for _ in range(chain):
+                o = o * mx.sigmoid(mb) if op == "sigmul" else swiglu(o, mb)
+            mx.eval(o)
+        opf = F.sigmoid_mul_f16_gpu if op == "sigmul" else F.silu_mul_f16_gpu
+
+        def own(a_, b_):
+            for _ in range(chain):
+                a_ = opf(a_, b_)
+            return a_
+        args = [fp(an), fp(bn)]
+    elif op == "kvw":
+        cap = 4096
+        kn = (rng.standard_normal((m, 1024)) * 0.5).astype(np.float16)
+        vn = (rng.standard_normal((m, 1024)) * 0.5).astype(np.float16)
+        mk = mx.array(kn).reshape(1, m, 4, 256).transpose(0, 2, 1, 3)
+        mv = mx.array(vn).reshape(1, m, 4, 256).transpose(0, 2, 1, 3)
+        cache = [mx.zeros((1, 4, cap, 256), mx.float16), mx.zeros((1, 4, cap, 256), mx.float16)]
+        mx.eval(mk, mv, *cache)
+
+        def f_mlx():  # mlx-lm KVCache: keys[..., prev:offset, :] = k (in place: the old array is donated)
+            for _ in range(chain):
+                cache[0][..., pos:pos + m, :] = mk
+                cache[1][..., pos:pos + m, :] = mv
+            mx.eval(*cache)
+        lkc = lk.from_numpy(np.zeros((cap, 1024), np.float16), device="gpu", copy=True)
+        lvc = lk.from_numpy(np.zeros((cap, 1024), np.float16), device="gpu", copy=True)
+
+        def own(k_, v_, p_, kc_, vc_):
+            for _ in range(chain):
+                F.kv_write_f16_gpu(kc_, vc_, k_, v_, p_)
+            return k_
+        args = [fp(kn), fp(vn), fp(np.array([pos], np.int64)), lkc, lvc]
+        mod = lk.compile(own, input_types=[T(a) for a in args[:3]] + [lk.MutableType(lk.f16, [cap, 1024])] * 2,
+                         options=opts)
+
+        def f_own():
+            mod(*args)
+            C.gpu_sync()
+        return f_mlx, f_own
+    elif op == "emb":
+        from models.llama3 import gguf
+        V = 248320
+        b = rng.integers(0, 256, size=(V, Dm // 256, 144), dtype=np.uint8)
+        b[:, :, 0:2] = (np.abs(rng.standard_normal((V, Dm // 256))) * 4e-4 + 1e-6).astype(np.float16).reshape(V, -1, 1).view(np.uint8)
+        b[:, :, 2:4] = (np.abs(rng.standard_normal((V, Dm // 256))) * 3e-3 + 1e-6).astype(np.float16).reshape(V, -1, 1).view(np.uint8)
+        pl = gguf.planar_q4_k(b.reshape(V, -1))
+        del b
+        ids = rng.integers(0, V, size=m).astype(np.int64)
+        wq = mx.array(rng.integers(0, 2**32, size=(V, Dm * 4 // 32), dtype=np.uint32))
+        ws = mx.array((np.abs(rng.standard_normal((V, Dm // 32))) * 1e-3).astype(np.float16))
+        wb = mx.array((rng.standard_normal((V, Dm // 32)) * 1e-3).astype(np.float16))
+        mi = mx.array(ids)
+        mx.eval(wq, ws, wb, mi)
+
+        def f_mlx():
+            outs = [mx.dequantize(wq[mi], ws[mi], wb[mi], group_size=32, bits=4) for _ in range(chain)]
+            mx.eval(*outs)
+        lw = tuple(fp(a) for a in pl)
+
+        def own(i_, *w_):
+            return tuple(F.embedding_qk_opt_f16_gpu("q4k", i_, tuple(w_)) for _ in range(chain))
+        args = [fp(ids)] + list(lw)
+    else:
+        raise SystemExit(f"q38s: unknown op {op}")
+    mod = lk.compile(own, input_types=[T(a) for a in args], options=opts)
+
+    def f_own():
+        mod(*args)
+        C.gpu_sync()
+    return f_mlx, f_own
+
+
 def make_q38_gdn(m):
     """Qwen3.8 Gated DeltaNet core over m tokens (after the projections, before out): ours = the opt graph's gdn_core_opt
     (conv -> v3 scan -> gated norm; T 1: one dispatch on the ring); MLX = mlx-lm qwen3_5 GatedDeltaNet's (concat state, depthwise conv1d, silu, split,
@@ -1206,6 +1336,8 @@ def make_embdev(t):
 def make(m):
     if MODEL == "qwen38" and case == "gdn":
         return make_q38_gdn(m)
+    if MODEL == "qwen38" and case.startswith("q38s:"):
+        return make_q38_small(m)
     if case in ("g4as", "g4ag", "q38a"):
         return make_g4_attn(*m)
     if case in ("g4asq", "g4agq"):

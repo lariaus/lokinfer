@@ -333,6 +333,10 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.q8_splitk", "LOKINFER_F16_Q8_SPLITK", "model",
        "8-bit direct GEMMs without SwiGLU (q / kv / o / down): split K into S <= 8 slices (float partials + one reduce) "
        "when the tile grid has fewer threadgroups than this target (MLX qmm_splitk: ~512); 0 = off (default)"},
+      {"q38.rmsnorm", "LOKINFER_Q38_RMSNORM", "model",
+       "Qwen3.8 rmsnorm_q38: opt (default) = x in registers, half4 loads (layer widths: W / (4 q38.rmsnorm_v) threads "
+       "per row; 256-wide head groups: one simdgroup each); basic = one threadgroup per group, scalar loads"},
+      {"q38.rmsnorm_v", "LOKINFER_Q38_RMSNORM_V", "model", "q38.rmsnorm opt: half4 per thread for layer widths: 1, 2, 4 (default)"},
       {"f16.q8_splitk_smax", "LOKINFER_F16_Q8_SPLITK_SMAX", "model",
        "f16.q8_splitk: most K slices S (default 8; each slice keeps K / S % 64 == 0)"},
       {"f16.q8_splitk_small_n", "LOKINFER_F16_Q8_SPLITK_SMALL_N", "model",

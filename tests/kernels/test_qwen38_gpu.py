@@ -43,6 +43,54 @@ def test_rmsnorm_q38(rows, c, w):
     check_f16(F.rmsnorm_q38_f16_gpu(G(x), G(g), 1e-6), ref, extra=2.0 ** -20 * np.abs(ref.numpy()), what="rmsnorm_q38")
 
 
+RMS_OPTS = [{"q38.rmsnorm": "basic"}, {"q38.rmsnorm": "opt", "q38.rmsnorm_v": "1"},
+            {"q38.rmsnorm": "opt", "q38.rmsnorm_v": "2"}, {"q38.rmsnorm": "opt", "q38.rmsnorm_v": "4"}]
+
+
+def _compiled(fn, args, options):
+    import lokinfer as lk
+    dt = {np.float16: lk.f16, np.float32: lk.f32, np.int64: lk.i64}
+    types = [lk.TensorType(dt[a.dtype.type], list(a.shape)) for a in args]
+    return lk.compile(fn, input_types=types, options=options)(*args).numpy()
+
+
+@pytest.mark.parametrize("opts", RMS_OPTS, ids=["basic", "v1", "v2", "v4"])
+@pytest.mark.parametrize("rows,c,w", [(1, 5120, 5120), (16, 5120, 5120), (3, 6144, 256), (2, 1024, 256),
+                                      (33, 100, 100), (5, 2560, 2560), (4, 4096, 4096)])
+def test_rmsnorm_q38_variants(rows, c, w, opts):
+    """q38.rmsnorm basic / opt (each half4-per-thread count; widths it cannot tile fall back to basic) vs float64."""
+    import lokinfer as lk
+    r = rng(rows + c + w + 1)
+    x, g = h16(r, rows, c, scale=3), _f32(r, w, scale=0.5, mean=1)
+    xd = t64(x).reshape(rows, c // w, w)
+    ref = (xd / torch.sqrt((xd * xd).mean(-1, keepdim=True) + 1e-6) * t64(g)).reshape(rows, c)
+    got = _compiled(lambda x_, g_: lk.ops.to_cpu(F.rmsnorm_q38_f16_gpu(lk.ops.to_gpu(x_), lk.ops.to_gpu(g_), 1e-6)),
+                    [x, g], opts)
+    check_f16(torch.from_numpy(got), ref, extra=2.0 ** -20 * np.abs(ref.numpy()), what=f"rmsnorm_q38 {opts}")
+
+
+@pytest.mark.parametrize("t,heads,pos", [(1, 24, 0), (1, 24, 4095), (7, 4, 100), (128, 24, 3), (300, 4, 70000)])
+def test_rmsnorm_rope_q38(t, heads, pos):
+    """rmsnorm_rope_q38 == rope_tab(rmsnorm_q38) bit for bit with the opt norm (same sum order), and within the
+    norm's tolerance of the basic-norm chain."""
+    import lokinfer as lk
+    r = rng(t * heads + pos)
+    x, g = h16(r, t, heads * 256, scale=3), _f32(r, 256, scale=0.5, mean=1)
+    inv, p = M.rope_table(), np.array([pos], np.int64)
+    G2 = lk.ops.to_gpu
+
+    def fused(x_, g_, p_, i_):
+        return lk.ops.to_cpu(F.rmsnorm_rope_q38_f16_gpu(G2(x_), G2(g_), G2(p_), G2(i_), 1e-6))
+
+    def chain(x_, g_, p_, i_):
+        return lk.ops.to_cpu(F.rope_tab_f16_gpu(F.rmsnorm_q38_f16_gpu(G2(x_), G2(g_), 1e-6), G2(p_), G2(i_)))
+    got = _compiled(fused, [x, g, p, inv], {})
+    want = _compiled(chain, [x, g, p, inv], {"q38.rmsnorm": "opt"})
+    assert np.array_equal(got.view(np.uint16), want.view(np.uint16))
+    base = _compiled(chain, [x, g, p, inv], {"q38.rmsnorm": "basic"}).astype(np.float64)
+    assert np.max(np.abs(got.astype(np.float64) - base) / (np.abs(base) + 1e-3)) < 2.0 ** -9
+
+
 def _raw_blocks(r, n, k, fmt):
     """Random GGUF rows of fmt (valid f16 scales, random quant bytes)."""
     bs, bb = {"Q5_K": (256, 176), "Q4_K": (256, 144), "IQ4_XS": (256, 136), "IQ4_NL": (32, 18)}[fmt]

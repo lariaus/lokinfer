@@ -305,3 +305,100 @@ struct LkQ38DecRParams {
   const float4 sz = zz / (1.0f + precise::exp(-zz));
   *reinterpret_cast<device half4*>(out + h * DV + 4 * lane) = half4(ov * r * gw * sz);
 }
+
+// ---- RMSNorm (+ RoPE) opt kernels (2026-12-18). Same formulas as qwen38_basic.metal's lk_q38_rmsnorm and
+// f16_basic.metal's lk_f16_rope_tab (contraction off below, as there); the sum of squares in another order.
+#pragma METAL fp contract(off)
+struct LkQ38NormOpt {
+  uint groups, cols;  // groups (rows * C / W), W
+  float eps;
+  uint heads;          // rmsnorm_rope: heads per row (W = 256)
+  float two_pi_hi, two_pi_lo;
+};
+
+// Layer width (W % (4 * threads) == 0): each thread holds V half4 of the row in registers (x read once), simd_sum and
+// one float per simdgroup. One threadgroup per row, W / (4 V) threads.
+template <uint V>
+kernel void lk_q38_rmsnorm_rv(const device half* x [[buffer(0)]], const device float* g [[buffer(1)]],
+                              device half* out [[buffer(2)]], constant LkQ38NormOpt& p [[buffer(3)]],
+                              uint row [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]],
+                              uint nthreads [[threads_per_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
+                              uint lane [[thread_index_in_simdgroup]]) {
+  threadgroup float sh[32];
+  const device half4* xr = reinterpret_cast<const device half4*>(x + size_t(row) * p.cols);
+  float4 v[V];
+  float s = 0.0f;
+  _Pragma("clang loop unroll(full)")
+  for (uint i = 0; i < V; ++i) {
+    v[i] = float4(xr[lid + i * nthreads]);
+    s += dot(v[i], v[i]);
+  }
+  s = simd_sum(s);
+  if (lane == 0) sh[sg] = s;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  const uint nsg = (nthreads + 31) / 32;
+  const float t = simd_sum(lane < nsg ? sh[lane] : 0.0f);
+  const float r = rsqrt(t / float(p.cols) + p.eps);
+  device half4* orow = reinterpret_cast<device half4*>(out + size_t(row) * p.cols);
+  const device float4* g4 = reinterpret_cast<const device float4*>(g);
+  _Pragma("clang loop unroll(full)")
+  for (uint i = 0; i < V; ++i) orow[lid + i * nthreads] = half4(v[i] * r * g4[lid + i * nthreads]);
+}
+template [[host_name("lk_q38_rmsnorm_r4")]] kernel void lk_q38_rmsnorm_rv<4>(
+    const device half*, const device float*, device half*, constant LkQ38NormOpt&, uint, uint, uint, uint, uint);
+template [[host_name("lk_q38_rmsnorm_r2")]] kernel void lk_q38_rmsnorm_rv<2>(
+    const device half*, const device float*, device half*, constant LkQ38NormOpt&, uint, uint, uint, uint, uint);
+template [[host_name("lk_q38_rmsnorm_r1")]] kernel void lk_q38_rmsnorm_rv<1>(
+    const device half*, const device float*, device half*, constant LkQ38NormOpt&, uint, uint, uint, uint, uint);
+
+// Head width W = 256 (q_norm / k_norm): one simdgroup per group, lane l holds dims 4l..4l+3 and 128+4l..128+4l+3 (two
+// half4): simd_sum only, no threadgroup memory. ROPE: then the rotate-half RoPE of lk_f16_rope_tab (pairs j, j + 128:
+// both in the lane) on the normed values rounded to half (the two-op chain's rounding); inv[j] = 0 (the identity pairs
+// of a partial rotary table) -> c = 1, s = 0 exactly as cos(0), sin(0): no trig.
+template <bool ROPE>
+kernel void lk_q38_rmsnorm_h256(const device half* x [[buffer(0)]], const device float* g [[buffer(1)]],
+                                const device long* pos [[buffer(2)]], const device float* inv [[buffer(3)]],
+                                device half* out [[buffer(4)]], constant LkQ38NormOpt& p [[buffer(5)]],
+                                uint tg [[threadgroup_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]],
+                                uint nsg [[simdgroups_per_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+  const uint grp = tg * nsg + sg;
+  if (grp >= p.groups) return;
+  const device half4* xr = reinterpret_cast<const device half4*>(x + size_t(grp) * 256);
+  const float4 a = float4(xr[lane]), b = float4(xr[lane + 32]);
+  const float t = simd_sum(dot(a, a) + dot(b, b));
+  const float r = rsqrt(t / 256.0f + p.eps);
+  const device float4* g4 = reinterpret_cast<const device float4*>(g);
+  const half4 ya = half4(a * r * g4[lane]), yb = half4(b * r * g4[lane + 32]);
+  device half4* o = reinterpret_cast<device half4*>(out + size_t(grp) * 256);
+  if (!ROPE) {
+    o[lane] = ya;
+    o[lane + 32] = yb;
+    return;
+  }
+  const float position = float(pos[0] + long(grp / p.heads));  // exact below 2^24
+  const float4 f = reinterpret_cast<const device float4*>(inv)[lane];
+  half4 oa, ob;
+  _Pragma("clang loop unroll(full)")
+  for (uint k = 0; k < 4; ++k) {
+    float c = 1.0f, s = 0.0f;
+    if (f[k] != 0.0f) {
+      const float angle = position * f[k];
+      const float kk = rint(angle * 0.15915494309189535f);
+      float rr = fma(-kk, p.two_pi_hi, angle);
+      rr = fma(-kk, p.two_pi_lo, rr);
+      c = cos(rr);
+      s = sin(rr);
+    }
+    const float x0 = float(ya[k]), x1 = float(yb[k]);
+    oa[k] = half(x0 * c - x1 * s);
+    ob[k] = half(x1 * c + x0 * s);
+  }
+  o[lane] = oa;
+  o[lane + 32] = ob;
+}
+template [[host_name("lk_q38_rmsnorm_h256")]] kernel void lk_q38_rmsnorm_h256<false>(
+    const device half*, const device float*, const device long*, const device float*, device half*,
+    constant LkQ38NormOpt&, uint, uint, uint, uint);
+template [[host_name("lk_q38_rmsnorm_rope_h256")]] kernel void lk_q38_rmsnorm_h256<true>(
+    const device half*, const device float*, const device long*, const device float*, device half*,
+    constant LkQ38NormOpt&, uint, uint, uint, uint);

@@ -4,6 +4,8 @@
 #include <Metal/Metal.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <cstdint>
 #include <string>
 
@@ -33,20 +35,95 @@ void bindArg(GpuContext& g, uint32_t slot, const KernelArgs& a, uint32_t i) {
 uint32_t u32(int64_t v) { return static_cast<uint32_t>(v); }
 int64_t readI64(const KernelArgs& a, uint32_t i) { return static_cast<const int64_t*>(a.ptrs[i])[0]; }
 
+// rmsnorm_q38 / rmsnorm_rope_q38 pipelines. q38.rmsnorm (2026-12-18): basic = lk_q38_rmsnorm (one threadgroup of up
+// to 256 threads per group, scalar loads); opt (default) = lk_q38_rmsnorm_r<V> for layer widths (x in registers, V
+// half4 per thread, W / (4 V) threads; q38.rmsnorm_v, default 4) and lk_q38_rmsnorm_h256 (one simdgroup per 256-wide
+// head group); other widths keep the basic kernel.
+struct RmsQ38State {
+  MTL::ComputePipelineState *basic = nullptr, *rv[3] = {}, *h256 = nullptr, *ropeH256 = nullptr;
+  bool opt = true;
+  uint32_t v = 4;
+};
+Status prepareRmsQ38(PrepareCtx& pc, const Op&, void** state) {
+  auto* s = new RmsQ38State;
+  *state = s;
+  s->basic = pc.gpu->pipeline("lk_q38_rmsnorm");
+  s->opt = kernelSetting(pc, "q38.rmsnorm", "opt") == "opt";
+  s->v = u32(std::atoi(kernelSetting(pc, "q38.rmsnorm_v", "4").c_str()));
+  if (s->v != 1 && s->v != 2 && s->v != 4) return Status::error("q38.rmsnorm_v: 1, 2 or 4");
+  const char* rv[3] = {"lk_q38_rmsnorm_r1", "lk_q38_rmsnorm_r2", "lk_q38_rmsnorm_r4"};
+  for (int i = 0; i < 3; ++i) s->rv[i] = pc.gpu->pipeline(rv[i]);
+  s->h256 = pc.gpu->pipeline("lk_q38_rmsnorm_h256");
+  s->ropeH256 = pc.gpu->pipeline("lk_q38_rmsnorm_rope_h256");
+  if (!s->basic || !s->rv[0] || !s->rv[1] || !s->rv[2] || !s->h256 || !s->ropeH256)
+    return Status::error("rmsnorm_q38: missing GPU kernels");
+  return Status::ok();
+}
+void destroyRmsQ38(void* s) { delete static_cast<RmsQ38State*>(s); }
+
+struct RmsQ38Params {
+  uint32_t groups, cols;
+  float eps;
+  uint32_t heads;
+  float hi, lo;
+};
+
 // rmsnorm_q38: ptrs x, g, out. ints x(R, C), g(W), out(R, C); floats eps. Groups = R * C / W.
 void runRmsNormQ38(ExecCtx& ctx, const KernelArgs& a) {
   GpuContext& g = *ctx.gpu;
+  const auto& s = *static_cast<const RmsQ38State*>(a.state);
   const uint32_t w = u32(a.ints[2]);
-  struct {
-    uint32_t rows, cols;
-    float eps;
-  } p{u32(a.ints[0] * a.ints[1] / w), w, static_cast<float>(a.floats[0])};
-  if (p.rows == 0) return;
+  RmsQ38Params p{u32(a.ints[0] * a.ints[1] / w), w, static_cast<float>(a.floats[0]), 1u, 0.f, 0.f};
+  if (p.groups == 0) return;
+  if (s.opt && w == 256) {  // one simdgroup per head group, 8 per threadgroup
+    g.beginDispatch();
+    bindArg(g, 0, a, 0);
+    bindArg(g, 1, a, 1);
+    bindArg(g, 2, a, 0);  // pos / inv: unused by the norm-only variant
+    bindArg(g, 3, a, 1);
+    bindArg(g, 4, a, 2);
+    g.bindParams(5, &p, sizeof p);
+    g.dispatchThreadgroups(s.h256, (p.groups + 7) / 8, 1, 1, 256, 1, 1);
+    return;
+  }
+  const uint32_t vt = w / (4 * s.v);
+  if (s.opt && w % (4 * s.v) == 0 && vt % 32 == 0 && vt <= 1024) {
+    const int vi = s.v == 4 ? 2 : s.v == 2 ? 1 : 0;
+    g.beginDispatch();
+    for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
+    g.bindParams(3, &p, sizeof p);
+    g.dispatchThreadgroups(s.rv[vi], p.groups, 1, 1, vt, 1, 1);
+    return;
+  }
   const uint32_t threads = std::min<uint32_t>(256, std::max<uint32_t>(32, (w + 31) / 32 * 32));
   g.beginDispatch();
   for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
-  g.bindParams(3, &p, sizeof p);
-  g.dispatchThreadgroups(psoOf(a), p.rows, 1, 1, threads, 1, 1);
+  g.bindParams(3, &p, sizeof p);  // the basic kernel reads the first three fields
+  g.dispatchThreadgroups(s.basic, p.groups, 1, 1, threads, 1, 1);
+}
+
+// rmsnorm_rope_q38 (2026-12-18, the opt graph's q / k path): rope_tab(rmsnorm_q38(x, g), pos, inv) in one dispatch.
+// ptrs x, g, pos, inv, out. ints x(T, C) 0-1, g(W = 256) 2, pos(1) 3, inv(128) 4, out(T, C) 5-6; floats eps.
+void runRmsRopeQ38(ExecCtx& ctx, const KernelArgs& a) {
+  GpuContext& g = *ctx.gpu;
+  const auto& s = *static_cast<const RmsQ38State*>(a.state);
+  if (a.ints[2] != 256 || a.ints[4] != 128 || a.ints[1] % 256 != 0) {
+    ctx.error = "rmsnorm_rope_q38_f16_gpu: needs g f32[256], inv f32[128], x f16[T, H * 256]";
+    return;
+  }
+  if (readI64(a, 2) < 0) {
+    ctx.error = "rmsnorm_rope_q38_f16_gpu: negative position";
+    return;
+  }
+  const double twoPi = 2.0 * M_PI;
+  RmsQ38Params p{u32(a.ints[0] * a.ints[1] / 256), 256u, static_cast<float>(a.floats[0]), u32(a.ints[1] / 256),
+                 static_cast<float>(twoPi), 0.f};
+  p.lo = static_cast<float>(twoPi - double(p.hi));
+  if (p.groups == 0) return;
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
+  g.bindParams(5, &p, sizeof p);
+  g.dispatchThreadgroups(s.ropeH256, (p.groups + 7) / 8, 1, 1, 256, 1, 1);
 }
 
 // dequant_q5k: ptrs q, h, meta, out. ints q(N, K / 2) 0-1, h 2-3, meta 4-5, out 6-7, transpose 8.
@@ -297,7 +374,6 @@ void runSigmoidMul(ExecCtx& ctx, const KernelArgs& a) {
   g.dispatch(psoOf(a), n, 1, 1, 256, 1, 1);
 }
 
-constexpr char kRmsNormQ38[] = "lk_q38_rmsnorm";
 constexpr char kDequantQ5k[] = "lk_q38_dequant_q5k";
 constexpr char kDequantIq4[] = "lk_q38_dequant_iq4";
 constexpr char kGdnConv[] = "lk_q38_gdn_conv";
@@ -307,7 +383,8 @@ constexpr char kSigmoidMul[] = "lk_q38_sigmoid_mul";
 }  // namespace
 
 void registerGpuQwen38Kernels() {
-  registerKernel({"rmsnorm_q38_f16_gpu", Device::Gpu, preparePso<kRmsNormQ38>, runRmsNormQ38, destroyPso});
+  registerKernel({"rmsnorm_q38_f16_gpu", Device::Gpu, prepareRmsQ38, runRmsNormQ38, destroyRmsQ38});
+  registerKernel({"rmsnorm_rope_q38_f16_gpu", Device::Gpu, prepareRmsQ38, runRmsRopeQ38, destroyRmsQ38});
   registerKernel({"dequant_q5k_f16_gpu", Device::Gpu, preparePso<kDequantQ5k>, runDequantQ5k, destroyPso});
   registerKernel({"dequant_iq4_f16_gpu", Device::Gpu, preparePso<kDequantIq4>, runDequantIq4, destroyPso});
   registerKernel({"gdn_conv_f16_gpu", Device::Gpu, preparePso<kGdnConv>, runGdnConv, destroyPso});

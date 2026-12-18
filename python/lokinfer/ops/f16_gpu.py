@@ -2023,6 +2023,24 @@ def rmsnorm_q38_f16_gpu(x, g, eps=1e-6):
     return _rmsnorm_q38(x, g, eps=_float(eps, "eps"))
 
 
+@kernel_op("rmsnorm_rope_q38_f16_gpu")
+def _rmsnorm_rope_q38(x, g, pos, inv, *, eps):
+    _f16(x, rank=2)
+    _f32t(g, "g", 1)
+    _f32t(inv, "inv", 1)
+    check(_static(g.shape[0], "W") == 256 and _static(inv.shape[0], "len(inv)") == 128,
+          "rmsnorm_rope_q38: g f32[256], inv f32[128] (head dim 256)")
+    check(_static(x.shape[1], "C") % 256 == 0, "x must be f16[T, H * 256]")
+    check(isinstance(pos.type, TensorType) and pos.dtype is i64 and pos.rank == 1, "pos must be i64[1]")
+    return TensorType(f16, x.shape)
+
+
+def rmsnorm_rope_q38_f16_gpu(x, g, pos, inv, eps=1e-6):
+    """rope_tab_f16_gpu(rmsnorm_q38_f16_gpu(x, g, eps), pos, inv) in one kernel (the q / k head norm + RoPE of a
+    Qwen3.8 attention layer; head dim 256, g f32[256], inv f32[128]): the same values (the norm rounded to f16 first)."""
+    return _rmsnorm_rope_q38(x, g, pos, inv, eps=_float(eps, "eps"))
+
+
 @kernel_op("dequant_q5k_f16_gpu", nohoist=True)
 def _dequant_q5k(q, h, meta, *, transpose):
     for t, n in ((q, "q"), (h, "h"), (meta, "meta")):
