@@ -231,16 +231,23 @@ def test_sigmoid_mul(shape):
 
 @pytest.mark.parametrize("t,hk,hv,pos", [(1, 16, 48, 0), (1, 16, 48, 9), (1, 2, 6, 3), (2, 16, 48, 5), (5, 2, 6, 0),
                                          (40, 16, 48, 0), (17, 2, 6, 11)])
-@pytest.mark.parametrize("dec", ["1", "0"])
+@pytest.mark.parametrize("dec", ["0", "ring", "ring3"])
 def test_gdn_core_opt(t, hk, hv, pos, dec):
-    """gdn_core_opt (one op: conv -> v3 scan -> gated norm; T = 1 fused in two dispatches) vs the basic ops' chain on
-    copies of the same states: out, conv state, ssm state."""
+    """gdn_core_opt (one op: conv -> v3 scan -> gated norm; T = 1 fused in two dispatches, or one on the ring conv
+    state) vs the basic ops' chain on copies of the same states: out, conv state, ssm state."""
     import lokinfer as lk
     r = rng(t * 7 + hv + pos + len(dec))
     c = (2 * hk + hv) * 128
     x = h16(r, t, c, scale=2)
     cw = _f32(r, c, 4, scale=0.3)
     cs0 = h16(r, 3, c)
+    # ring: input row q (position q) in slot q % 4 = the linear history's row i (position pos - 3 + i); the 4th slot and
+    # slots of negative positions hold junk the kernels must ignore
+    csr = h16(r, 4, c)
+    for i in range(3):
+        if pos - 3 + i >= 0:
+            csr[(pos - 3 + i) % 4] = cs0[i]
+    cs1 = csr if dec == "ring" else cs0
     b, a = h16(r, t, hv, scale=2), h16(r, t, hv, scale=2)
     ssm_a = -np.abs(_f32(r, hv, scale=0.1)) - 0.004
     dt = _f32(r, hv, scale=1.0)
@@ -250,7 +257,7 @@ def test_gdn_core_opt(t, hk, hv, pos, dec):
     ins = [x, cw, b, a, ssm_a, dt, z, nw, np.array([pos], np.int64)]
     dt_ = {np.float16: lk.f16, np.float32: lk.f32, np.int64: lk.i64}
     types = [lk.TensorType(dt_[v.dtype.type], list(v.shape)) for v in ins] + \
-        [lk.MutableType(dt_[v.dtype.type], list(v.shape)) for v in (cs0, ss0, cs0, ss0)]
+        [lk.MutableType(dt_[v.dtype.type], list(v.shape)) for v in (cs1, ss0, cs0, ss0)]
 
     def fn(x_, cw_, b_, a_, A_, dt__, z_, nw_, p_, cs1, ss1, cs2, ss2):
         g = lk.ops.to_gpu
@@ -258,8 +265,11 @@ def test_gdn_core_opt(t, hk, hv, pos, dec):
         y = F.gdn_conv_f16_gpu(g(x_), g(cw_), cs2, p_)
         o2 = F.gdn_gated_norm_f16_gpu(F.gdn_rec_f16_gpu(y, g(b_), g(a_), g(A_), g(dt__), ss2, p_, hk=hk), g(z_), g(nw_))
         return lk.ops.to_cpu(o1), lk.ops.to_cpu(o2)
-    muts = [G(cs0), G(ss0), G(cs0), G(ss0)]
-    o1, o2 = lk.compile(fn, input_types=types, options={"q38.gdn_dec": dec})(*[lk.from_numpy(v) for v in ins], *muts)
+    if dec == "ring" and pos in (1, 2):
+        pytest.skip("the linear basic state holds history rows at negative positions; the ring reads them as zero")
+    muts = [G(cs1), G(ss0), G(cs0), G(ss0)]
+    cf = lk.compile(fn, input_types=types, options={"q38.gdn_dec": dec[:4] if dec != "0" else "0"})
+    o1, o2 = cf(*[lk.from_numpy(v) for v in ins], *muts)
     o1, o2 = o1.numpy().astype(np.float64), o2.numpy().astype(np.float64)
     # the same math in other float summation orders. The conv output y is rounded to f16: a value on a rounding
     # boundary can land one ulp apart in two kernels (seen: one v of 6144 at T 1 -> that state row's delta moves by
@@ -268,7 +278,14 @@ def test_gdn_core_opt(t, hk, hv, pos, dec):
     ok = np.abs(o1 - o2) <= tol
     assert ok.mean() >= 0.99 and np.abs(o1 - o2).max() <= 0.05 * (np.abs(o2).max() + 1e-3), \
         f"out: {np.sum(~ok)} differ, worst {np.max(np.abs(o1 - o2) / tol):.2f}"
-    np.testing.assert_array_equal(muts[0].numpy(), muts[2].numpy())
+    if dec == "ring":
+        ring, lin = muts[0].numpy(), muts[2].numpy()
+        for i in range(3):  # the linear row i = position pos + t - 3 + i
+            q = pos + t - 3 + i
+            if q >= 0:
+                np.testing.assert_array_equal(ring[q % 4], lin[i])
+    else:
+        np.testing.assert_array_equal(muts[0].numpy(), muts[2].numpy())
     s1, s2 = muts[1].numpy().astype(np.float64), muts[3].numpy().astype(np.float64)
     d, sc = np.abs(s1 - s2), np.abs(s2).max() + 1e-3
     rows_ok = (d <= 1e-5 * sc * np.sqrt(t + 1)).all(axis=1)

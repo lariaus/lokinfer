@@ -2147,7 +2147,14 @@ def gdn_rec_opt_f16_gpu(y, b, a, ssm_a, dt, st, pos, hk=16):
 
 @kernel_op("gdn_core_opt_f16_gpu", inout=[2, 7], scratch=1)
 def _gdn_core_opt(x, cw, cs, b, a, ssm_a, dt, ss, z, nw, pos, *, hk, eps):
-    gdn_conv_f16_gpu.__wrapped__(x, cw, cs, pos)
+    # cs f16[3, C] (the linear history) or f16[4, C] (q38.gdn_dec ring: input row q in slot q % 4; otherwise rows 0-2
+    # are the linear history)
+    _f16(x, cs, rank=2)
+    _f32t(cw, "cw", 2)
+    _pos(pos)
+    check(as_dim(cw.shape[0]) == as_dim(x.shape[1]) and _static(cw.shape[1], "4") == 4, "cw must be f32[C, 4]")
+    check(_static(cs.shape[0], "3 or 4") in (3, 4) and as_dim(cs.shape[1]) == as_dim(x.shape[1]),
+          "cs must be f16[3 or 4, C]")
     out = _gdn_rec.__wrapped__(x, b, a, ssm_a, dt, ss, pos, hk=hk)  # y = conv(x) has x's type
     hv = _static(b.shape[1], "HV")
     _f16(z, rank=2)

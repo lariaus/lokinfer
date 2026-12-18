@@ -171,7 +171,7 @@ def make_q38(m):
 
 def make_q38_gdn(m):
     """Qwen3.8 Gated DeltaNet core over m tokens (after the projections, before out): ours = the opt graph's gdn_core_opt
-    (conv -> v3 scan -> gated norm; T 1: two fused dispatches); MLX = mlx-lm qwen3_5 GatedDeltaNet's (concat state, depthwise conv1d, silu, split,
+    (conv -> v3 scan -> gated norm; T 1: one dispatch on the ring); MLX = mlx-lm qwen3_5 GatedDeltaNet's (concat state, depthwise conv1d, silu, split,
     normalize_qk, gated_delta_update (its packed Metal kernel), Qwen3NextRMSNormGated). m = 1: decode (states carried,
     pos 7); m > 1: a prefill chunk at pos 0 (fresh states). A link = one layer: its own conv / ssm state (NS copies of
     the 3 MB ssm state rotated, >= 48 MB so the states come from DRAM as in the model), z = the previous link's output
@@ -230,7 +230,9 @@ def make_q38_gdn(m):
     la = [lk.from_numpy(v, device="gpu") for v in aa]
     lcw, lA, ldt, lnw = (lk.from_numpy(convw, device="gpu"), lk.from_numpy(-A, device="gpu"),
                          lk.from_numpy(dt, device="gpu"), lk.from_numpy(nw, device="gpu"))
-    lcs = [lk.from_numpy(v, device="gpu", copy=True) for v in cst]
+    # ours: f16[4, CD] (2026-12-18): rows 0-2 = the linear history; q38.gdn_dec ring reads it as the ring (input row q
+    # in slot q % 4: the same random history, another arrangement, the same work)
+    lcs = [lk.from_numpy(np.concatenate([v, v[:1]]), device="gpu", copy=True) for v in cst]
     lss = [lk.from_numpy(v, device="gpu", copy=True) for v in sst]
     lz = lk.from_numpy(z0, device="gpu")
     lpos = lk.from_numpy(np.array([pos], np.int64))
@@ -247,7 +249,7 @@ def make_q38_gdn(m):
         return z
     args = [lz, lpos] + lq + lb + la + [lcw, lA, ldt, lnw] + lcs + lss
     types = [T(lz), lk.TensorType(lk.i64, [1])] + [T(v) for v in lq + lb + la + [lcw, lA, ldt, lnw]] + \
-            [lk.MutableType(lk.f16, [3, CD])] * NS + [lk.MutableType(lk.f32, [HV * DK, DK])] * NS
+            [lk.MutableType(lk.f16, [4, CD])] * NS + [lk.MutableType(lk.f32, [HV * DK, DK])] * NS
     mod = lk.compile(own, input_types=types, options=opts)
 
     def f_own():

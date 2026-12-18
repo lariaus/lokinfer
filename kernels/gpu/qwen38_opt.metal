@@ -183,80 +183,104 @@ template [[host_name("lk_q38_gdn_rec_v3_1")]] [[kernel]] decltype(lk_q38_gdn_rec
 template [[host_name("lk_q38_gdn_rec_v3_2")]] [[kernel]] decltype(lk_q38_gdn_rec_v3<2>) lk_q38_gdn_rec_v3<2>;
 template [[host_name("lk_q38_gdn_rec_v3_4")]] [[kernel]] decltype(lk_q38_gdn_rec_v3<4>) lk_q38_gdn_rec_v3<4>;
 
-// ---- Gated DeltaNet decode (T = 1) in two dispatches (2026-12-17: the 4-dispatch path cost 90 us per layer vs MLX 69,
-// the kernels alone ~45 us):
-//  lk_q38_gdn_dec_a: one threadgroup (128 threads) per (key head kh, channel group): the conv + SiLU of one group (q / k
-//    of kh, or v of value head kh + m HK; each channel owned by one thread: the state shift needs no ordering), the q / k
-//    norm scales of the half outputs (lk_q38_gdn_prep's values) or the value head's gates. (16 threadgroups walking 5
-//    groups each: 30 us; 80 threadgroups: one load round.)
-//  lk_q38_gdn_dec_b: one threadgroup (16 simdgroups = the 128 state rows) per value head: lk_q38_gdn_rec_v3's step,
-//    then the head's gated RMSNorm (lk_q38_gated_norm) from threadgroup memory -> half out.
-struct LkQ38DecParams {
-  uint hk, hv, fresh;
+// ---- Ring conv state (2026-12-18, q38.gdn_dec ring): the opt op's conv state f16[4, C] holds input row q (position q)
+// in slot q % 4; positions < 0 read as zero (no fresh flag). One dispatch per T = 1 step becomes possible: a step reads
+// slots (pos - 3 .. pos - 1) % 4 and writes slot pos % 4, which no reader of the same step touches, so the value heads
+// sharing a key head need no ordering.
+//  lk_q38_gdn_conv_ring: lk_q38_gdn_conv over the ring (any T; one thread per channel).
+//  lk_q38_gdn_dec_r: T = 1 in one dispatch, one threadgroup (16 simdgroups) per value head h: the conv + SiLU of the
+//    head's v channels and its key head's q / k channels (threads 0-383; q / k slots written by the h < HK threadgroup
+//    only), the q / k norm scales and the gates, then the recurrence step (lk_q38_gdn_rec_v3's math) + gated norm reading q / k / v
+//    from threadgroup memory. State rows: lane l4 owns the float4 columns 4 i + l4, so one load / store instruction
+//    covers whole 64 B runs of 8 rows (2026-12-18: lanes owning 8 consecutive float4 touched 32 lines per instruction;
+//    CHAIN 48 race, T 1 vs MLX: two fused dispatches 28.8 us 0.99, this 21.3 us 0.72, 4 threadgroups of 256 per head
+//    (49 registers, last-arrival norm) 21.8 us 0.735 -> deleted).
+struct LkQ38RingParams {
+  uint t, c;
+  int pos;
+};
+kernel void lk_q38_gdn_conv_ring(const device half* x [[buffer(0)]], const device float* w [[buffer(1)]],
+                                 device half* st [[buffer(2)]], device half* y [[buffer(3)]],
+                                 constant LkQ38RingParams& p [[buffer(4)]], uint c [[thread_position_in_grid]]) {
+  if (c >= p.c) return;
+  const int pos = p.pos;
+  half h0 = pos >= 3 ? st[uint(pos - 3) % 4 * p.c + c] : half(0);
+  half h1 = pos >= 2 ? st[uint(pos - 2) % 4 * p.c + c] : half(0);
+  half h2 = pos >= 1 ? st[uint(pos - 1) % 4 * p.c + c] : half(0);
+  const float4 wc = *reinterpret_cast<const device float4*>(w + 4 * size_t(c));
+  for (uint t = 0; t < p.t; ++t) {
+    const half xt = x[size_t(t) * p.c + c];
+    // explicit fma chain: the same bits in every conv kernel
+    const float s = fma(wc.w, float(xt), fma(wc.z, float(h2), fma(wc.y, float(h1), wc.x * float(h0))));
+    y[size_t(t) * p.c + c] = half(s / (1.0f + precise::exp(-s)));
+    h0 = h1;
+    h1 = h2;
+    h2 = xt;
+  }
+  // the last 3 rows = positions pos + T - 3 .. pos + T - 1 (those < pos are already in their slots)
+  const int e = pos + int(p.t);
+  if (e - 3 >= pos) st[uint(e - 3) % 4 * p.c + c] = h0;
+  if (e - 2 >= pos) st[uint(e - 2) % 4 * p.c + c] = h1;
+  st[uint(e - 1) % 4 * p.c + c] = h2;
+}
+struct LkQ38DecRParams {
+  uint hk, hv;
+  int pos;
   float eps;
 };
-[[kernel]] void lk_q38_gdn_dec_a(const device half* x [[buffer(0)]], const device float* w [[buffer(1)]],
+[[kernel]] void lk_q38_gdn_dec_r(const device half* x [[buffer(0)]], const device float* w [[buffer(1)]],
                                  device half* cst [[buffer(2)]], const device half* b [[buffer(3)]],
                                  const device half* a [[buffer(4)]], const device float* ssm_a [[buffer(5)]],
-                                 const device float* dt [[buffer(6)]], device half* y [[buffer(7)]],
-                                 device float* sc [[buffer(8)]], device float* g [[buffer(9)]],
-                                 constant LkQ38DecParams& p [[buffer(10)]], uint2 tg [[threadgroup_position_in_grid]],
-                                 uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
-                                 uint lane [[thread_index_in_simdgroup]]) {
-  // grid (HK, 2 + HV / HK): threadgroup (kh, m) = one 128-channel group: m 0 / 1 = q / k of key head kh (+ its norm
-  // scale), m >= 2 = v of value head kh + (m - 2) HK (+ its gates); one channel per thread (one load round)
-  constexpr uint DK = 128;
-  threadgroup float red[4];
-  const uint kh = tg.x, m = tg.y, C = (2 * p.hk + p.hv) * DK;
-  const uint c = m < 2 ? (m * p.hk + kh) * DK + tid : (2 * p.hk + kh + (m - 2) * p.hk) * DK + tid;
-  const bool fresh = p.fresh != 0;
-  const half h0 = fresh ? half(0) : cst[c], h1 = fresh ? half(0) : cst[C + c], h2 = fresh ? half(0) : cst[2 * C + c];
-  const half xt = x[c];
-  const float4 wc = *reinterpret_cast<const device float4*>(w + 4 * size_t(c));
-  // explicit fma chain: the same bits in every conv kernel (lk_q38_gdn_conv, lk_q38_gdn_dec_a; contraction is per kernel)
-  const float s = fma(wc.w, float(xt), fma(wc.z, float(h2), fma(wc.y, float(h1), wc.x * float(h0))));
-  const half yv = half(s / (1.0f + precise::exp(-s)));
-  y[c] = yv;
-  cst[c] = h1;
-  cst[C + c] = h2;
-  cst[2 * C + c] = xt;
-  if (m < 2) {
-    const float f = float(yv), ss = simd_sum(f * f);
-    if (lane == 0) red[sg] = ss;
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    if (tid == 0) {
-      // lk_q38_gdn_prep's sums run over 4 values per lane then simd_sum: another order of the same float sum
-      const float r = rsqrt(((red[0] + red[1]) + (red[2] + red[3])) + 1e-6f);
-      sc[m * p.hk + kh] = m == 0 ? r * rsqrt(float(DK)) : r;
-    }
-  } else if (tid == 0) {
-    const uint h = kh + (m - 2) * p.hk;
-    const float bt = float(b[h]), at = float(a[h]) + dt[h];
-    g[h] = 1.0f / (1.0f + precise::exp(-bt));
-    const float sp = at > 20.0f ? at : precise::log(1.0f + precise::exp(at));  // torch softplus (threshold 20)
-    g[p.hv + h] = precise::exp(sp * ssm_a[h]);
-  }
-}
-[[kernel]] void lk_q38_gdn_dec_b(const device half* y [[buffer(0)]], const device float* sc [[buffer(1)]],
-                                 const device float* g [[buffer(2)]], device float* st [[buffer(3)]],
-                                 const device half* z [[buffer(4)]], const device float* nw [[buffer(5)]],
-                                 device half* out [[buffer(6)]], constant LkQ38DecParams& p [[buffer(7)]],
-                                 uint h [[threadgroup_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]],
-                                 uint lane [[thread_index_in_simdgroup]]) {
+                                 const device float* dt [[buffer(6)]], device float* st [[buffer(7)]],
+                                 const device half* z [[buffer(8)]], const device float* nw [[buffer(9)]],
+                                 device half* out [[buffer(10)]], constant LkQ38DecRParams& p [[buffer(11)]],
+                                 uint h [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+                                 uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
   constexpr uint DK = 128, DV = 128;
-  threadgroup float to[DV];
-  const uint kh = h % p.hk, row = sg * 8 + lane / 4, l4 = lane % 4;
-  device float4* srow = reinterpret_cast<device float4*>(st + (size_t(h) * DV + row) * DK) + 8 * l4;
-  const device half4* qp = reinterpret_cast<const device half4*>(y + kh * DK) + 8 * l4;
-  const device half4* kp = reinterpret_cast<const device half4*>(y + (p.hk + kh) * DK) + 8 * l4;
-  const float qs = sc[kh], ks = sc[p.hk + kh], beta = g[h], dec = g[p.hv + h];
-  const float v = float(y[2 * p.hk * DK + h * DV + row]);
+  threadgroup half yq[DK], yk[DK], yv[DV];
+  threadgroup float red[8], gates[2], to[DV];
+  const uint kh = h % p.hk, C = (2 * p.hk + p.hv) * DK;
+  const int pos = p.pos;
+  if (tid < 3 * DK) {
+    const uint part = tid / DK, i = tid % DK;
+    const uint c = part == 0 ? kh * DK + i : part == 1 ? (p.hk + kh) * DK + i : 2 * p.hk * DK + h * DV + i;
+    const half h0 = pos >= 3 ? cst[uint(pos - 3) % 4 * C + c] : half(0);
+    const half h1 = pos >= 2 ? cst[uint(pos - 2) % 4 * C + c] : half(0);
+    const half h2 = pos >= 1 ? cst[uint(pos - 1) % 4 * C + c] : half(0);
+    const half xt = x[c];
+    const float4 wc = *reinterpret_cast<const device float4*>(w + 4 * size_t(c));
+    const float s = fma(wc.w, float(xt), fma(wc.z, float(h2), fma(wc.y, float(h1), wc.x * float(h0))));
+    const half yh = half(s / (1.0f + precise::exp(-s)));
+    if (part == 2 || h < p.hk) cst[uint(pos) % 4 * C + c] = xt;
+    if (part == 0) yq[i] = yh;
+    else if (part == 1) yk[i] = yh;
+    else yv[i] = yh;
+    if (part < 2) {
+      const float f = float(yh), ss = simd_sum(f * f);
+      if (lane == 0) red[sg] = ss;
+    }
+  } else if (tid == 3 * DK) {
+    const float bt = float(b[h]), at = float(a[h]) + dt[h];
+    gates[0] = 1.0f / (1.0f + precise::exp(-bt));
+    const float sp = at > 20.0f ? at : precise::log(1.0f + precise::exp(at));  // torch softplus (threshold 20)
+    gates[1] = precise::exp(sp * ssm_a[h]);
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  // the q / k norm scales (lk_q38_gdn_prep's sums in another float order)
+  const float qs = rsqrt(((red[0] + red[1]) + (red[2] + red[3])) + 1e-6f) * rsqrt(float(DK));
+  const float ks = rsqrt(((red[4] + red[5]) + (red[6] + red[7])) + 1e-6f);
+  const float beta = gates[0], dec = gates[1];
+  const uint row = sg * 8 + lane / 4, l4 = lane % 4;
+  device float4* srow = reinterpret_cast<device float4*>(st + (size_t(h) * DV + row) * DK) + l4;
+  const threadgroup half4* qp = reinterpret_cast<const threadgroup half4*>(yq) + l4;
+  const threadgroup half4* kp = reinterpret_cast<const threadgroup half4*>(yk) + l4;
+  const float v = float(yv[row]);
   float4 s[8];
   float pp[8];
   _Pragma("clang loop unroll(full)")
   for (uint i = 0; i < 8; ++i) {
-    s[i] = p.fresh != 0 ? float4(0.0f) : srow[i];
-    pp[i] = dot(s[i], float4(kp[i]));
+    s[i] = pos == 0 ? float4(0.0f) : srow[4 * i];
+    pp[i] = dot(s[i], float4(kp[4 * i]));
   }
   float kvm = (((pp[0] + pp[1]) + (pp[2] + pp[3])) + ((pp[4] + pp[5]) + (pp[6] + pp[7]))) * (dec * ks);
   kvm += simd_shuffle_xor(kvm, 1);
@@ -264,9 +288,9 @@ struct LkQ38DecParams {
   const float kd = ks * (beta * (v - kvm));
   _Pragma("clang loop unroll(full)")
   for (uint i = 0; i < 8; ++i) {
-    s[i] = fma(s[i], float4(dec), float4(kp[i]) * kd);  // k re-read (cache): fewer registers
-    pp[i] = dot(s[i], float4(qp[i]));
-    srow[i] = s[i];
+    s[i] = fma(s[i], float4(dec), float4(kp[4 * i]) * kd);
+    pp[i] = dot(s[i], float4(qp[4 * i]));
+    srow[4 * i] = s[i];
   }
   float o = (((pp[0] + pp[1]) + (pp[2] + pp[3])) + ((pp[4] + pp[5]) + (pp[6] + pp[7]))) * qs;
   o += simd_shuffle_xor(o, 1);

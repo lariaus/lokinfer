@@ -314,10 +314,12 @@ def build_generate(sd: dict, variant: str = "basic", options: dict | None = None
                 att = attn(q, kc, vc, pos, q_heads=cfg.q_heads, kv_heads=cfg.kv_heads, window=0, scale=1.0 / 16.0)
                 h = mm_add(F.sigmoid_mul_f16_gpu(att, mm(x, p + "qgate")), p + "o", h)
             else:
-                cs = view(conv, lk.f16, [3, C], gi * 3 * C)
+                # conv state f16[4, C] per layer: opt = the ring (input row q in slot q % 4, one T = 1 dispatch:
+                # lk_q38_gdn_dec_r); basic = rows 0-2 as the linear history (slot 3 unused)
+                cs = view(conv, lk.f16, [4 if variant == "opt" else 3, C], gi * 4 * C)
                 ss = view(ssm, lk.f32, [SR, cfg.dk], gi * SR * cfg.dk)
                 gi += 1
-                if variant == "opt":  # conv -> v3 scan -> gated norm in one op (T = 1: two fused dispatches)
+                if variant == "opt":  # conv -> v3 scan -> gated norm in one op (T = 1: one dispatch on the ring)
                     gn = F.gdn_core_opt_f16_gpu(mm(x, p + "qkv"), c(p + "conv"), cs, mm(x, p + "beta"),
                                                 mm(x, p + "alpha"), c(p + "ssm_a"), c(p + "dt"), ss, mm(x, p + "z"),
                                                 c(p + "ssm_norm.g"), pos, hk=cfg.hk, eps=cfg.eps)
@@ -336,7 +338,7 @@ def build_generate(sd: dict, variant: str = "basic", options: dict | None = None
 
     return lk.compile(fn, input_types=[lk.TensorType(lk.i64, [T]), lk.TensorType(lk.i64, [1]),
                                        lk.MutableType(lk.f16, [cfg.n_attn, 2, P, W]),
-                                       lk.MutableType(lk.f16, [n_gdn, 3, C]),
+                                       lk.MutableType(lk.f16, [n_gdn, 4, C]),
                                        lk.MutableType(lk.f32, [n_gdn, SR, cfg.dk])], options=options)
 
 
@@ -346,7 +348,7 @@ def state(capacity: int):
     cfg = CFG
     n_gdn = cfg.layers - cfg.n_attn
     kv = lk.from_numpy(np.zeros((cfg.n_attn, 2, capacity, cfg.kv_heads * cfg.hd), np.float16), device="gpu", copy=True)
-    conv = lk.from_numpy(np.zeros((n_gdn, 3, cfg.conv_dim), np.float16), device="gpu", copy=True)
+    conv = lk.from_numpy(np.zeros((n_gdn, 4, cfg.conv_dim), np.float16), device="gpu", copy=True)
     ssm = lk.from_numpy(np.zeros((n_gdn, cfg.hv * cfg.dv, cfg.dk), np.float32), device="gpu", copy=True)
     return kv, conv, ssm
 

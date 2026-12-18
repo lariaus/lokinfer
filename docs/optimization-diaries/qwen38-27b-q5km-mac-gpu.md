@@ -306,3 +306,37 @@ A full review of how I measure, checked against the tools already here; each ite
 - Seen in passing: 128 rows at position 1000 (a chunked prefill, not a forward-pass shape here) 1.26-1.35 vs MLX:
   96 threadgroups over 38 cores each walking 1128 keys; key splits would fix it if chunked prefill becomes a target.
 - Open: 2048 rows 1.03.
+- P4 retried with conflict-free strides (V rows 136 words = 8 mod 32, K pair rows 272 = 16 mod 32) and jj-outer loops:
+  bk 16 still loses (512 rows 593 -> 650 us, 2048 7987 -> 8861); bk 32 spills 49 registers (1060 / 14676 us).
+  Lesson: on this GPU 128-bit threadgroup fragment loads are slower than 32-bit ones even without bank conflicts;
+  the instruction count was not the limiter. Deleted.
+
+### 2026-12-18 00:57 - 01:15 · GDN decode (T 1): one dispatch on a ring conv state, coalesced state rows
+- Ring conv state: the opt op's conv state is f16[4, C], input row q in slot q % 4. A T 1 step reads slots
+  (pos - 3 .. pos - 1) % 4 and writes slot pos % 4, which no reader of the same step touches, so conv + norms + gates +
+  recurrence + gated norm fit in one dispatch (lk_q38_gdn_dec_r: one threadgroup of 512 per value head) with no
+  ordering between the value heads that share a key head. The basic graph views rows 0-2 of the same buffer.
+- First race: ring 73.2 vs two fused dispatches 74.8 us (MLX ~69): almost nothing. 77 registers = 1 threadgroup per
+  core, so I wrote a 4-threadgroups-per-head variant (256 threads, 16 state floats per lane, 49 registers, last
+  arrival runs the head's gated norm): 79 us, worse. Occupancy was not the limiter.
+- The arithmetic said so: 6 MB of state traffic in 75 us = ~85 GB/s. Each lane owned 8 consecutive float4 of a state
+  row, so one load instruction touched 32 different cache lines. Interleaving the columns (lane l owns float4 i L + l)
+  makes each instruction read whole runs.
+- Measuring lesson: with CHAIN 16 the per-pair spread was 0.43-1.40 and the unchanged arm moved 75 -> 38 us between
+  runs; CHAIN 48 (the model's 48 GDN layers) gave 9/10 quiet pairs. Race GDN decode at CHAIN 48.
+- CHAIN 48, T 1 vs MLX: two fused dispatches 28.8 us 0.99; ring + coalesced 21.3 us 0.72 (~295 GB/s); quarter-head
+  21.8 us 0.735 (deleted). Default q38.gdn_dec = ring; lk_q38_gdn_dec_a / _b deleted (a 3-row state at T 1 takes the
+  4-dispatch path).
+
+### 2026-12-18 01:20 - 01:40 · Why the attention loop is 1/3 integer adds: threadgroup offsets not folded
+- The bk 32 kp loop: 290 iadd, 136 threadgroup_load, 128 simd_matrix_fmadd32 per 32 keys. Each fragment load was
+  `iadd rX, base, uniform_const` then `threadgroup_load ..., rX, -8`.
+- The ISA docs (reverse-engineered) say nothing on threadgroup load offsets, so I probed with compile-only kernels
+  (xcrun metal + prof-lokinfer metal --metallib ... regs) and counted iadd / loads in the disassembly:
+  - fully unrolled loops: loads take base register + immediate offset (in element units; 528 for 264 words of
+    half2 seen), no iadd. Partially unrolled loops: runtime offsets, iadd per load (expected).
+  - base = tile + lane term: folded (2 iadd for 64 loads). base = tile + lane term + simdgroup term (both runtime,
+    32-bit arithmetic): NOT folded (77 iadd for 64 loads), also when the sum goes through simd_shuffle.
+  - the same sum computed as one ushort, or as an OR of disjoint bit fields: folded (3 iadd).
+  Rule: compute each per-lane threadgroup index as one 16-bit value (ushort) before adding it to the tile pointer;
+  then every compile-time fragment offset rides in the load's immediate.

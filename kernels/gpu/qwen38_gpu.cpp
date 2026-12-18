@@ -173,30 +173,30 @@ void runGdnRec(ExecCtx& ctx, const KernelArgs& a) {
 // scratch: y f16[T, C] | o f32[T, HV 128] | sc f32[T, 2 HK] | g f32[T, 2 HV], packed (the op's T x (C / 2 + HV 128 +
 // 2 HK + 2 HV) words).
 struct GdnCoreState {
-  MTL::ComputePipelineState *decA = nullptr, *decB = nullptr, *conv = nullptr, *prep = nullptr, *rec = nullptr,
-                            *norm = nullptr;
+  MTL::ComputePipelineState *conv = nullptr, *prep = nullptr, *rec = nullptr,
+                            *norm = nullptr, *decR = nullptr, *convRing = nullptr;
   uint32_t nsg = 4;
-  bool dec = true;  // q38.gdn_dec: T = 1 on lk_q38_gdn_dec_a / _b
+  bool ring = true;  // q38.gdn_dec ring (default): a 4-row conv state (cs f16[4, C]) is the ring; T = 1 = lk_q38_gdn_dec_r
 };
+void destroyGdnCore(void* s) { delete static_cast<GdnCoreState*>(s); }
 Status prepareGdnCore(PrepareCtx& pc, const Op&, void** state) {
   auto* s = new GdnCoreState;
   const std::string var = kernelSetting(pc, "q38.gdn_rec", "v3_4");
-  s->dec = kernelSetting(pc, "q38.gdn_dec", "1") == "1";
+  s->ring = kernelSetting(pc, "q38.gdn_dec", "ring") == "ring";
+  s->decR = pc.gpu->pipeline("lk_q38_gdn_dec_r");
+  s->convRing = pc.gpu->pipeline("lk_q38_gdn_conv_ring");
   s->nsg = var.rfind("v3_", 0) == 0 ? uint32_t(std::stoul(var.substr(3))) : 4;
-  s->decA = pc.gpu->pipeline("lk_q38_gdn_dec_a");
-  s->decB = pc.gpu->pipeline("lk_q38_gdn_dec_b");
   s->conv = pc.gpu->pipeline("lk_q38_gdn_conv");
   s->prep = pc.gpu->pipeline("lk_q38_gdn_prep");
   s->rec = pc.gpu->pipeline("lk_q38_gdn_rec_v3_" + std::to_string(s->nsg));
   s->norm = pc.gpu->pipeline("lk_q38_gated_norm");
-  if (!s->decA || !s->decB || !s->conv || !s->prep || !s->rec || !s->norm) {
+  if (!s->conv || !s->prep || !s->rec || !s->norm || !s->decR || !s->convRing) {
     delete s;
     return Status::error("gdn_core_opt: missing pipelines (q38.gdn_rec must be v3_1 / v3_2 / v3_4)");
   }
   *state = s;
   return Status::ok();
 }
-void destroyGdnCore(void* s) { delete static_cast<GdnCoreState*>(s); }
 void runGdnCoreOpt(ExecCtx& ctx, const KernelArgs& a) {
   const int64_t t = a.ints[0], c = a.ints[1], hv = a.ints[7], hk = a.ints[22];
   if (t == 0) return;
@@ -210,40 +210,33 @@ void runGdnCoreOpt(ExecCtx& ctx, const KernelArgs& a) {
   const uint64_t oOff = sb.offset + uint64_t(t) * uint64_t(c) * 2, scOff = oOff + uint64_t(t) * uint64_t(hv) * 512,
                  gOff = scOff + uint64_t(t) * uint64_t(2 * hk) * 4;
   auto bindB = [&](uint32_t slot, uint32_t i) { bindArg(g, slot, a, i); };
-  if (t == 1 && st.dec) {
+  const bool ring = st.ring && a.ints[4] == 4;  // the ring needs cs f16[4, C]; 3 rows = the linear state
+  const int64_t pos = readI64(a, 10);
+  if (t == 1 && ring) {
     struct {
-      uint32_t hk, hv, fresh;
+      uint32_t hk, hv;
+      int32_t pos;
       float eps;
-    } p{u32(hk), u32(hv), fresh, eps};
+    } p{u32(hk), u32(hv), int32_t(pos), eps};
     g.beginDispatch();
-    for (uint32_t i = 0; i < 7; ++i) bindB(i, i);
-    g.bind(7, sbuf, sb.offset);
-    g.bind(8, sbuf, scOff);
-    g.bind(9, sbuf, gOff);
-    g.bindParams(10, &p, sizeof p);
-    g.dispatchThreadgroups(st.decA, u32(hk), u32(2 + hv / hk), 1, 128, 1, 1);
-    g.setNextBarrier(true);
-    g.beginDispatch();
-    g.bind(0, sbuf, sb.offset);
-    g.bind(1, sbuf, scOff);
-    g.bind(2, sbuf, gOff);
-    bindB(3, 7);
-    bindB(4, 8);
-    bindB(5, 9);
-    bindB(6, 11);
-    g.bindParams(7, &p, sizeof p);
-    g.dispatchThreadgroups(st.decB, u32(hv), 1, 1, 512, 1, 1);
+    for (uint32_t i = 0; i < 7; ++i) bindB(i, i);  // x cw cs b a ssm_a dt
+    bindB(7, 7);                                    // ss
+    bindB(8, 8);                                    // z
+    bindB(9, 9);                                    // nw
+    bindB(10, 11);                                  // out
+    g.bindParams(11, &p, sizeof p);
+    g.dispatchThreadgroups(st.decR, u32(hv), 1, 1, 512, 1, 1);
     return;
   }
   {  // conv
-    const uint32_t p[3] = {u32(t), u32(c), fresh};
+    const uint32_t p[3] = {u32(t), u32(c), ring ? uint32_t(int32_t(pos)) : fresh};  // ring: {t, c, pos}
     g.beginDispatch();
     bindB(0, 0);
     bindB(1, 1);
     bindB(2, 2);
     g.bind(3, sbuf, sb.offset);
     g.bindParams(4, p, sizeof p);
-    g.dispatch(st.conv, uint64_t(c), 1, 1, 256, 1, 1);
+    g.dispatch(ring ? st.convRing : st.conv, uint64_t(c), 1, 1, 256, 1, 1);
   }
   g.setNextBarrier(true);
   const uint32_t pr[4] = {u32(t), u32(hk), u32(hv), fresh};
