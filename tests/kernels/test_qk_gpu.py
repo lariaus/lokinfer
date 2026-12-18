@@ -262,13 +262,16 @@ def test_embedding_qk(fmt, t, v, d):
 
 @pytest.mark.parametrize("fmt", FMTS_HEAD)
 @pytest.mark.parametrize("t,v,d", [(1, 4099, 1024), (2, 20000, 3072)])
-def test_lm_head_last_qk(fmt, t, v, d):
+@pytest.mark.parametrize("hv", ["", "4x4s", "8x2s"])  # f16.qk_head_gemv ("" = default; s = the subnormal decode)
+def test_lm_head_last_qk(fmt, t, v, d, hv):
+    if hv and fmt not in ("q4k", "q6k") or hv == "8x2s" and fmt != "q6k":
+        pytest.skip("subnormal head GEMVs: q6k (4x4s, 8x2s, ...) and q4k 4x4s")
     planes, w, raw = _w(fmt, v, d, 2 * t + v + d)
     x = _x(t, d, v)
     ins = (x, *planes)
     got = lk.compile(lambda x_, *a: lk.ops.to_cpu(F.lm_head_last_qk_opt_f16_gpu(fmt, lk.ops.to_gpu(x_),
                                                                                [lk.ops.to_gpu(y) for y in a])),
-                     input_types=_types(*ins))(*ins).numpy()
+                     input_types=_types(*ins), options={"f16.qk_head_gemv": hv} if hv else None)(*ins).numpy()
     ref, term = _ref(x[-1:], w, _mag(fmt, raw))
     _check(got.astype(np.float64), ref, 2.0 ** -23 * np.abs(ref) + SUB + term, f"lm_head_{fmt} {t}x{d}x{v}")
 

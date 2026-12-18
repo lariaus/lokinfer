@@ -3242,7 +3242,9 @@ Status prepareQkHead(PrepareCtx& pc, const Op&, void** state) {
     delete st;
     return Status::error("f16.qk_head_gemv: expected SGxR, got " + v);
   }
-  const std::string fn = std::string(Bits == 41 ? "lk_q4k" : Bits == 62 ? "lk_q6h" : Bits == 88 ? "lk_mx8" : Bits == 84 ? "lk_mx4" : "lk_q6k") + "_gemv_ks_" + std::to_string(st->sg) + "x" + std::to_string(st->r) + "_f32";
+  // "<SG>x<R>s" (q4k / q6k, 2026-12-18): the subnormal nibble decode (lk_<fmt>_gemv_ks_<SG>x<R>s_f32)
+  const std::string sn = (Bits == 41 || Bits == 61) && !v.empty() && v.back() == 's' ? "s" : "";
+  const std::string fn = std::string(Bits == 41 ? "lk_q4k" : Bits == 62 ? "lk_q6h" : Bits == 88 ? "lk_mx8" : Bits == 84 ? "lk_mx4" : "lk_q6k") + "_gemv_ks_" + std::to_string(st->sg) + "x" + std::to_string(st->r) + sn + "_f32";
   if (!(st->pso = pc.gpu->pipeline(fn))) {
     delete st;
     return Status::error("missing " + fn);

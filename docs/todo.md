@@ -147,6 +147,10 @@ the recorded page and agrees.
       Status 01:50: batches 1-2 (50 cells): only 128-row k-quant cells lost (1.03-1.07) -> split-K with the subnormal
       loader, target 768 (models/qwen38/runtime_options.json): all six flipped to 0.935-0.962, 11 guard cells faster.
       Next: batch 3 (q8_0 k / v / alpha / out, iq4 gate / z / down, q4k, head, embedding, norms), then rank.
+      Status 02:16: batch 3 (55 cells: q8_0 / iq4 / q4k / qo) all 0.79-0.99; tiny decode cells re-raced at CHAIN 48
+      (q8_0 k 0.52, iq4 z 0.90). LM head q6k 1.045 -> 0.902 (subnormal f32 GEMV 8x2s, qwen38 runtime option).
+      Open: q8_0 alpha 128 rows 1.37 (lever: one N 96 beta|alpha projection), iq4 z 32 rows 1.03 (parked);
+      unmeasured: embedding, norms, elementwise, GDN 2048, attention 16 rows.
 - [ ] Q38.13 results.html entries + homepage shapes (L2 record vs the fastest reference)
 - [ ] Q38.14-15 beat every reference on every case (L1 then L2)
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests

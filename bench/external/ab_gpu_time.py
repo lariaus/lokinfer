@@ -79,7 +79,8 @@ def make_q38(m):
     fmt, proj = case.split(":")
     Dq, FFq = 5120, 17408
     mats = {"q": (6144, Dq), "qgate": (6144, Dq), "k": (1024, Dq), "v": (1024, Dq), "qkv": (10240, Dq), "z": (6144, Dq),
-            "out": (Dq, 6144), "gate": (FFq, Dq), "up": (FFq, Dq), "down": (Dq, FFq), "o": (Dq, 6144), "alpha": (48, Dq)}
+            "out": (Dq, 6144), "gate": (FFq, Dq), "up": (FFq, Dq), "down": (Dq, FFq), "o": (Dq, 6144), "alpha": (48, Dq),
+            "head": (248320, Dq)}  # head (2026-12-18): ours lm_head_last_qk_opt (last row, f32 logits), MLX the last row
     if proj.startswith("nk"):  # FMT:nkN_K = any shape (e.g. another model's projection on the same kernels)
         nn, kk = (int(v) for v in proj[2:].split("_"))
         mats[proj] = (nn, kk)
@@ -133,14 +134,16 @@ def make_q38(m):
         for j in range(chain):
             y = x
             for nm in ops:
-                y = qmm(y, MW[nm][j % len(MW[nm])])
+                y = qmm(y[-1:] if nm == "head" else y, MW[nm][j % len(MW[nm])])
             if side_ok:
                 x = flat_m(y, k_in)
             else:  # alpha (N = 48): repeats on the same x (its output cannot feed the next link)
                 side.append(y)
         mx.eval(x, *side)
 
-    def gemm(x, w):
+    def gemm(x, w, nm=""):
+        if nm == "head":
+            return F.lm_head_last_qk_opt_f16_gpu(fmt, x, w)
         if fmt == "q80":
             return F.gemm_q80_opt_f16_gpu(x, *w)
         if fmt == "iq4":
@@ -155,7 +158,7 @@ def make_q38(m):
         for j in range(chain):
             y = x
             for nm in ops:
-                y = gemm(y, lw[nm][j % len(lw[nm])])
+                y = gemm(y, lw[nm][j % len(lw[nm])], nm)
             if side_ok:
                 x = g.view(y, lk.TensorType(lk.f16, [m, k_in]))
             else:

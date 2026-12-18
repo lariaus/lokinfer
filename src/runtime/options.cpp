@@ -367,7 +367,7 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "Apple10+: Q8_0 GEMMs of 2 .. this many rows on 16-row tensor tiles (lk_f16t_gemm[_gu]_q80_nax_16*); 0 = off (default)"},
       // Q4_K / Q6_K (the GGUF Q4_K_M port, *_q4k_opt / *_q6k_opt: the q8 kernels with BITS 41 / 61)
       {"f16.qk_head_gemv", "LOKINFER_F16_QK_HEAD_GEMV", "model",
-       "Q4_K / Q6_K LM head GEMV shape <SG>x<R> (lm_head_last_q4k / q6k; default 4x4; q6k also 3x4, 6x2, 3x2, 2x4, 8x2)"},
+       "Q4_K / Q6_K LM head GEMV shape <SG>x<R>[s] (lm_head_last_q4k / q6k; default 4x4; q6k also 3x4, 6x2, 3x2, 2x4, 8x2; s = the subnormal decode: q6k 4x4s 8x2s 4x2s 8x1s 2x4s, q4k 4x4s)"},
       // MX (bits 88 / 84, the MX ports G / H)
       {"f16.mx8_gemv", "LOKINFER_F16_MX8_GEMV", "model", "mxfp8 decode GEMV shape <SG>x<R> (lk_mx8_gemv_ks; default 4x4; 8x1 4x1 4x2 8x2 2x4 3x4)"},
       {"f16.mx4_gemv", "LOKINFER_F16_MX4_GEMV", "model", "mxfp4 decode GEMV shape <SG>x<R>[v32] (lk_mx4_gemv_ks; default 4x4)"},

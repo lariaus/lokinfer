@@ -5345,6 +5345,19 @@ template [[host_name("lk_q6k_gemv_ks_8x1_f32")]] [[kernel]] void lk_q8_gemv_ks<8
   template [[host_name("lk_" #P "_gemv_ks_" #NSG "x" #NR "_f32")]] [[kernel]] void lk_q8_gemv_ks<NSG, NR, false, float, B>(\
       const device half*, const device uchar*, const device half*, const device half*, device float*,               \
       const device half*, constant LkQ8GemvParams&, uint, uint, uint);
+// the subnormal-decode GEMV (lk_<P>_gemv_ks_<NSG>x<NR>s) with float logits: f16.qk_head_gemv "<SG>x<R>s" (2026-12-18)
+#define LK_QK_HEAD_SN(P, B, NSG, NR)                                                                                 \
+  template [[host_name("lk_" #P "_gemv_ks_" #NSG "x" #NR "s_f32")]] [[kernel]] void                                  \
+  lk_q8_gemv_ks<NSG, NR, false, float, B, 16, false, false, true>(const device half*, const device uchar*,           \
+                                                                const device half*, const device half*,            \
+                                                                device float*, const device half*,                 \
+                                                                constant LkQ8GemvParams&, uint, uint, uint);
+LK_QK_HEAD_SN(q6k, 61, 4, 4)
+LK_QK_HEAD_SN(q6k, 61, 8, 2)
+LK_QK_HEAD_SN(q6k, 61, 4, 2)
+LK_QK_HEAD_SN(q6k, 61, 8, 1)
+LK_QK_HEAD_SN(q6k, 61, 2, 4)
+LK_QK_HEAD_SN(q4k, 41, 4, 4)
 // F11 2026-11-28: K = 3072 (the 3B head) is 6 steps of 512 per row: 3 / 6 simdgroups split it evenly (4x4: 2/2/1/1)
 LK_QK_HEAD(q6k, 61, 3, 4)
 LK_QK_HEAD(q6k, 61, 6, 2)

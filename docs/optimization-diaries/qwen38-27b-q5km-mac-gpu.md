@@ -373,3 +373,26 @@ A full review of how I measure, checked against the tools already here; each ite
   attention q 128 1.006 -> 0.977 / 0.991 -> 0.967, z->out 512 1.002 -> 0.982 / 0.984 -> 0.968, gate->down 512 0.967
   -> 0.943 / 0.950 -> 0.931). Set in models/qwen38/runtime_options.json (mac-gpu), so other models keep their
   defaults; ab_gpu_time now loads it for MODEL=qwen38. Opt model test 5/5.
+
+### 2026-12-18 01:50 - 02:06 · Sweep batch 3 (q8_0 / iq4 / q4k) + measuring small kernels
+- Batch 3 (55 cells): q6k / q5k / q8_0 qo, q8_0 z->out, iq4 gate / z / gatedown, q4k gatedown / qkv all 0.79-0.99.
+- IQ4 split-K (f16.iq4_splitk, the K-quant split kernel with the IQ4 table): z 32 rows 1.030 -> 1.054, gate 32 0.970
+  -> 1.034, only z 128 0.991 -> 0.969 (inside the spread). Reverted. z 32 rows (the few-row -> steel edge, not a fixed
+  sweep shape) parked after three tries (table, BK 64, split-K).
+- Measuring lesson: decode cells with ~20 us kernels at CHAIN 1 (one link, one weight copy that stays in the 48 MB
+  SLC) read q8_0 k 1.59 with pair spreads 0.93-1.88; at CHAIN 48 (the model's layer count, weights rotated through
+  DRAM) 9/10 quiet pairs: ours 17.3 us vs MLX 33.0 = 0.52. Rule: tiny cells (< ~50 us) race at CHAIN 48, 10 pairs.
+  iq4 z decode 1.023 -> 0.903 the same way.
+- alpha (N 48 < K: links cannot chain, they repeat on one x): CHAIN 48 ours 8.4 us vs MLX 1.6 us per call (MLX runs
+  the 48 independent GEMVs concurrently; 1.6 us for 250 KB is not one kernel's latency); 16 rows 0.33, 128 rows 1.37
+  (10/10 quiet), 512 0.74, 2048 0.66. In the model only beta and alpha are independent (same x): next lever = one
+  N 96 beta|alpha projection or computing both inside the GDN decode kernel.
+
+### 2026-12-18 02:06 - 02:16 · LM head: subnormal-decode f32 GEMV
+- q6k head 248320 x 5120 (CHAIN 4, 8 pairs) was 1.045: the head kept the plain f32-output GEMV, while every other
+  q6k decode GEMV already used the subnormal decode (gate 1.02 -> 0.90 the day before). Added f32-output subnormal
+  instantiations (lk_<q6k|q4k>_gemv_ks_<SG>x<R>s_f32, f16.qk_head_gemv "<SG>x<R>s").
+- Arms: 4x4s 0.921, 8x2s 0.900, 4x2s 0.98, 8x1s 1.43, 2x4s noisy. Measuring gotcha: with a 1 GB weight the 2nd and
+  3rd arms of one run drift up (1.1-1.4, few quiet pairs) while the 1st arm stays tight; race each candidate as the
+  first arm (or in its own run). Picked 8x2s in models/qwen38/runtime_options.json; recorded 0.902 (8/8 quiet).
+  Head tests 22 pass, opt model 5/5.
