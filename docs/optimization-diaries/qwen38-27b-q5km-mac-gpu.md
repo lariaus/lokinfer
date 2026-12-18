@@ -427,3 +427,14 @@ A full review of how I measure, checked against the tools already here; each ite
   GEMV shapes under overlap: 4x1 1.76, 8x2 1.83, 8x1 1.86, 4x4 1.90 (no clear winner). Kernel tests 3456 + 1083 pass.
 - Left: the synthetic 48-way overlap cell is still 1.8 (MLX's 64-thread qmv launches faster under heavy overlap);
   the model-level gain (4 GDN GEMVs + q / k / v overlapping per layer) shows at L2.
+
+### 2026-12-18 03:06 - 03:26 · Re-record of stale cells, row-split GEMV (lost), q8_0 k 512 rows
+- Full suite after the barrier change: 17646 passed (unit 95/95, lit OK); qwen38 model tests 7/7 (--run-long).
+- New bench/external/l1_summary.py (latest default row per cell): it showed the split-K flips had been recorded only
+  as option arms. Re-recorded with the defaults: q5k / q6k z->out 128 0.954 / 0.943, q5k gate->down 128 0.950, qkv
+  128 0.962 / 0.949, q5k attention q 128 0.977, q5k z->out 512 0.982; q8_0 k 512 1.010 (tight, real), alpha decode 1.866.
+- Row-split q80 GEMV (each simdgroup owns R rows over all of K, MLX's qmv shape; the template's unused RS flag):
+  2x4r 2.28, 1x4r 2.28, 2x2r 2.09 vs the default 8x1 1.85 on the alpha decode cell. Reverted.
+- q8_0 k 512 rows (N 1024, K 5120; MLX: 32x32 qmm, no K split): ours 64x64 x 5 slices 1.010. Arms: 32x32 tiles
+  no split 1.21, 32x32 + split 1.20, no split 64x64 1.13, 4 slices 1.038, 2 slices 1.148, 10 slices 1.029, BK 64
+  1.009, half dequant (+ new q80 _hd split-K twins) 1.026 (reverted). 5 slices is the sweet spot; next: counters.
