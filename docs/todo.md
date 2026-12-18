@@ -179,7 +179,8 @@ the recorded page and agrees.
       Status 06:51: recorded (3860 + 1199 tests passed): L1 154 / 154 won, geomean 0.757, max 0.990. Next: L2.
       L1 ACCEPTED by the user 2026-12-18 09:27 ("you can move on to l2"). Margin widening continues alongside L2.
       User 09:35: after L2 is finished they may ask for more L2 speed, which reopens L1 first (kernels -> fwd).
-- [ ] Q38.13 results.html entries + homepage shapes (L2 record vs the fastest reference)
+- [x] Q38.13 results.html entries + homepage shapes (L2 record vs the fastest reference)
+      21:15: 8 / 8 cases recorded on results.html (summary.json won 8 / 8).
 - [ ] Q38.14-15 beat every reference on every case (L1 then L2)
   Search online first: llama.cpp Metal decode command-buffer splitting (#32947, n_cb), GDN chunked prefill (#34615),
   mlx-lm qwen3_next gated delta kernels; Apple docs on residency sets / wired memory for multi-GB working sets.
@@ -195,8 +196,13 @@ the recorded page and agrees.
       Status 20:20: steady-state
       racing (last 100 of 150 back-to-back calls): q5k + q6k GEMV 4x8s won 1-3 % capped but lost 9 % at L1 (full
       clock, q5k:gate 0.92 -> 1.00): reverted to 4x4s, 4x8s / 8x8s deleted;
-      SwiGLU GEMV fusion raced, no gain, deleted. Next: decode
-      attention variants under the cap (C=16384), then L2 record (both engines, same session).
+      SwiGLU GEMV fusion raced, no gain, deleted. 20:40: both engines' timers timed the GPU clock-drop window (+-10 %);
+      with LOKINFER_BENCH_WARM_S=6 (sustained state) decode C=1024 0.732, C=16384 0.796 vs MLX: no loser. Attention
+      one-butterfly scores lost (2x), deleted.
+      Status 21:15: L2 RECORDED (perf/results.json, both engines in one session, sustained state, warm-up 6 s): 8 / 8
+      won on the results page. vs MLX: prefill 16 0.838, decode C=128 / 1024 / 4096 / 16384 0.800 / 0.818 / 0.847 /
+      0.800; vs llama.cpp: prefill 128 / 512 / 2048 0.728 / 0.698 / 0.676. Not closed: the user decides. Margin
+      widening continues (autonomous mode).
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests
 
 - Done since: v0.0.3 full test + tag (T, 2026-12-08) and the embedding options (E, 2026-12-08: LOKINFER_MODELS, next tag); both archived.

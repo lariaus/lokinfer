@@ -1,9 +1,9 @@
 {
- "measurements": 1315,
- "last_update": "2026-12-17T21:22:53",
+ "measurements": 1323,
+ "last_update": "2026-12-18T21:15:15",
  "total": {
-  "won": 327,
-  "total": 349
+  "won": 335,
+  "total": 357
  },
  "devices": [
   {
@@ -13,8 +13,8 @@
   },
   {
    "device": "Mac GPU",
-   "won": 112,
-   "total": 117
+   "won": 120,
+   "total": 125
   },
   {
    "device": "iPhone CPU",
@@ -169,8 +169,8 @@
   {
    "section": "models",
    "model": "Qwen3.8-27B-UD-Q5_K_M",
-   "won": 0,
-   "total": 0
+   "won": 8,
+   "total": 8
   }
  ],
  "card_updated": {
@@ -222,7 +222,7 @@
   "Llama-3.1-8B-Instruct-8bit|Mac GPU": "2026-12-06T16:26:32",
   "Llama-3.2-1B-Instruct f16 MegaKernel|iPhone GPU": "2026-12-14T04:21:09",
   "Gemma-4-31B-it-QAT-Q4_0|Mac GPU": "2026-12-17T08:34:31",
-  "Qwen3.8-27B-UD-Q5_K_M|Mac GPU": "2026-12-17T21:22:53"
+  "Qwen3.8-27B-UD-Q5_K_M|Mac GPU": "2026-12-18T21:15:15"
  },
  "configs": {
   "Kokoro-82M": [
@@ -4357,89 +4357,89 @@
     "device": "Mac GPU",
     "case": "prefill 16",
     "unit": "ms",
-    "lokinfer": null,
-    "lokinfer_impl": null,
-    "reference": 261.1963,
+    "lokinfer": 181.755,
+    "lokinfer_impl": "lokinfer",
+    "reference": 216.85,
     "reference_impl": "MLX",
-    "speedup_pct": null,
-    "status": "missing"
+    "speedup_pct": 19.3,
+    "status": "best"
    },
    {
     "device": "Mac GPU",
     "case": "prefill 128",
     "unit": "ms",
-    "lokinfer": null,
-    "lokinfer_impl": null,
-    "reference": 1208.9862,
+    "lokinfer": 871.025,
+    "lokinfer_impl": "lokinfer",
+    "reference": 1197.07,
     "reference_impl": "llama.cpp",
-    "speedup_pct": null,
-    "status": "missing"
+    "speedup_pct": 37.4,
+    "status": "best"
    },
    {
     "device": "Mac GPU",
     "case": "prefill 512",
     "unit": "ms",
-    "lokinfer": null,
-    "lokinfer_impl": null,
-    "reference": 4851.9776,
+    "lokinfer": 3345.405,
+    "lokinfer_impl": "lokinfer",
+    "reference": 4795.025,
     "reference_impl": "llama.cpp",
-    "speedup_pct": null,
-    "status": "missing"
+    "speedup_pct": 43.3,
+    "status": "best"
    },
    {
     "device": "Mac GPU",
     "case": "prefill 2048",
     "unit": "ms",
-    "lokinfer": null,
-    "lokinfer_impl": null,
-    "reference": 19814.4358,
+    "lokinfer": 13152.595,
+    "lokinfer_impl": "lokinfer",
+    "reference": 19450.015,
     "reference_impl": "llama.cpp",
-    "speedup_pct": null,
-    "status": "missing"
+    "speedup_pct": 47.9,
+    "status": "best"
    },
    {
     "device": "Mac GPU",
     "case": "decode C=128",
     "unit": "ms",
-    "lokinfer": null,
-    "lokinfer_impl": null,
-    "reference": 72.3813,
+    "lokinfer": 79.665,
+    "lokinfer_impl": "lokinfer",
+    "reference": 99.575,
     "reference_impl": "MLX",
-    "speedup_pct": null,
-    "status": "missing"
+    "speedup_pct": 25.0,
+    "status": "best"
    },
    {
     "device": "Mac GPU",
     "case": "decode C=1024",
     "unit": "ms",
-    "lokinfer": null,
-    "lokinfer_impl": null,
-    "reference": 67.2807,
+    "lokinfer": 81.305,
+    "lokinfer_impl": "lokinfer",
+    "reference": 99.44,
     "reference_impl": "MLX",
-    "speedup_pct": null,
-    "status": "missing"
+    "speedup_pct": 22.3,
+    "status": "best"
    },
    {
     "device": "Mac GPU",
     "case": "decode C=4096",
     "unit": "ms",
-    "lokinfer": null,
-    "lokinfer_impl": null,
-    "reference": 68.1385,
+    "lokinfer": 85.12,
+    "lokinfer_impl": "lokinfer",
+    "reference": 100.54,
     "reference_impl": "MLX",
-    "speedup_pct": null,
-    "status": "missing"
+    "speedup_pct": 18.1,
+    "status": "best"
    },
    {
     "device": "Mac GPU",
     "case": "decode C=16384",
     "unit": "ms",
-    "lokinfer": null,
-    "lokinfer_impl": null,
-    "reference": 70.9598,
+    "lokinfer": 89.65,
+    "lokinfer_impl": "lokinfer",
+    "reference": 112.085,
     "reference_impl": "MLX",
-    "speedup_pct": null,
-    "status": "missing"
+    "speedup_pct": 25.0,
+    "status": "best"
    }
   ]
  }

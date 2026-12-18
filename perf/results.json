@@ -23737,57 +23737,6 @@
    "section": "models",
    "model": "Qwen3.8-27B-UD-Q5_K_M",
    "device": "Mac GPU",
-   "case": "prefill 128",
-   "impl": "llama.cpp",
-   "value": 1208.9862,
-   "unit": "ms",
-   "measured_at": "2026-12-17T21:11:11",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.6
-   },
-   "notes": "bench/models/bench_qwen38_baselines.py (llama.cpp 3c7ab9a)"
-  },
-  {
-   "section": "models",
-   "model": "Qwen3.8-27B-UD-Q5_K_M",
-   "device": "Mac GPU",
-   "case": "prefill 512",
-   "impl": "llama.cpp",
-   "value": 4851.9776,
-   "unit": "ms",
-   "measured_at": "2026-12-17T21:11:11",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.6
-   },
-   "notes": "bench/models/bench_qwen38_baselines.py (llama.cpp 3c7ab9a)"
-  },
-  {
-   "section": "models",
-   "model": "Qwen3.8-27B-UD-Q5_K_M",
-   "device": "Mac GPU",
-   "case": "prefill 2048",
-   "impl": "llama.cpp",
-   "value": 19814.4358,
-   "unit": "ms",
-   "measured_at": "2026-12-17T21:11:12",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.6
-   },
-   "notes": "bench/models/bench_qwen38_baselines.py (llama.cpp 3c7ab9a)"
-  },
-  {
-   "section": "models",
-   "model": "Qwen3.8-27B-UD-Q5_K_M",
-   "device": "Mac GPU",
    "case": "decode C=128",
    "impl": "llama.cpp",
    "value": 122.8523,
@@ -23856,23 +23805,6 @@
    "section": "models",
    "model": "Qwen3.8-27B-UD-Q5_K_M",
    "device": "Mac GPU",
-   "case": "prefill 16",
-   "impl": "MLX",
-   "value": 261.1963,
-   "unit": "ms",
-   "measured_at": "2026-12-17T21:22:52",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 1.6
-   },
-   "notes": "bench/models/bench_qwen38_baselines.py"
-  },
-  {
-   "section": "models",
-   "model": "Qwen3.8-27B-UD-Q5_K_M",
-   "device": "Mac GPU",
    "case": "prefill 128",
    "impl": "MLX",
    "value": 1315.7943,
@@ -23924,18 +23856,86 @@
    "section": "models",
    "model": "Qwen3.8-27B-UD-Q5_K_M",
    "device": "Mac GPU",
-   "case": "decode C=128",
-   "impl": "MLX",
-   "value": 72.3813,
+   "case": "prefill 16",
+   "impl": "lokinfer",
+   "value": 181.755,
    "unit": "ms",
-   "measured_at": "2026-12-17T21:22:52",
+   "measured_at": "2026-12-18T21:03:41",
    "state": {
     "low_power_mode": false,
     "power": "AC",
     "thermal": "nominal",
-    "load1": 1.6
+    "load1": 0.59
    },
-   "notes": "bench/models/bench_qwen38_baselines.py"
+   "notes": "bench/l2/qwen38_fwd.py: median of 1 balanced round(s) (ours / MLX / MLX / ours, one process each); warm-up 6 s of back-to-back calls (the sustained GPU clock)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "prefill 16",
+   "impl": "MLX",
+   "value": 216.85,
+   "unit": "ms",
+   "measured_at": "2026-12-18T21:03:42",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 0.59
+   },
+   "notes": "bench/l2/qwen38_fwd.py: median of 1 balanced round(s) (ours / MLX / MLX / ours, one process each); warm-up 6 s of back-to-back calls (the sustained GPU clock)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "decode C=128",
+   "impl": "lokinfer",
+   "value": 79.665,
+   "unit": "ms",
+   "measured_at": "2026-12-18T21:03:42",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 0.59
+   },
+   "notes": "bench/l2/qwen38_fwd.py: median of 1 balanced round(s) (ours / MLX / MLX / ours, one process each); warm-up 6 s of back-to-back calls (the sustained GPU clock)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "decode C=128",
+   "impl": "MLX",
+   "value": 99.575,
+   "unit": "ms",
+   "measured_at": "2026-12-18T21:03:43",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 0.59
+   },
+   "notes": "bench/l2/qwen38_fwd.py: median of 1 balanced round(s) (ours / MLX / MLX / ours, one process each); warm-up 6 s of back-to-back calls (the sustained GPU clock)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "decode C=1024",
+   "impl": "lokinfer",
+   "value": 81.305,
+   "unit": "ms",
+   "measured_at": "2026-12-18T21:03:43",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 0.59
+   },
+   "notes": "bench/l2/qwen38_fwd.py: median of 1 balanced round(s) (ours / MLX / MLX / ours, one process each); warm-up 6 s of back-to-back calls (the sustained GPU clock)"
   },
   {
    "section": "models",
@@ -23943,16 +23943,33 @@
    "device": "Mac GPU",
    "case": "decode C=1024",
    "impl": "MLX",
-   "value": 67.2807,
+   "value": 99.44,
    "unit": "ms",
-   "measured_at": "2026-12-17T21:22:53",
+   "measured_at": "2026-12-18T21:03:43",
    "state": {
     "low_power_mode": false,
     "power": "AC",
     "thermal": "nominal",
-    "load1": 1.6
+    "load1": 0.59
    },
-   "notes": "bench/models/bench_qwen38_baselines.py"
+   "notes": "bench/l2/qwen38_fwd.py: median of 1 balanced round(s) (ours / MLX / MLX / ours, one process each); warm-up 6 s of back-to-back calls (the sustained GPU clock)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "decode C=4096",
+   "impl": "lokinfer",
+   "value": 85.12,
+   "unit": "ms",
+   "measured_at": "2026-12-18T21:03:43",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 0.59
+   },
+   "notes": "bench/l2/qwen38_fwd.py: median of 1 balanced round(s) (ours / MLX / MLX / ours, one process each); warm-up 6 s of back-to-back calls (the sustained GPU clock)"
   },
   {
    "section": "models",
@@ -23960,16 +23977,33 @@
    "device": "Mac GPU",
    "case": "decode C=4096",
    "impl": "MLX",
-   "value": 68.1385,
+   "value": 100.54,
    "unit": "ms",
-   "measured_at": "2026-12-17T21:22:53",
+   "measured_at": "2026-12-18T21:03:43",
    "state": {
     "low_power_mode": false,
     "power": "AC",
     "thermal": "nominal",
-    "load1": 1.6
+    "load1": 0.59
    },
-   "notes": "bench/models/bench_qwen38_baselines.py"
+   "notes": "bench/l2/qwen38_fwd.py: median of 1 balanced round(s) (ours / MLX / MLX / ours, one process each); warm-up 6 s of back-to-back calls (the sustained GPU clock)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "decode C=16384",
+   "impl": "lokinfer",
+   "value": 89.65,
+   "unit": "ms",
+   "measured_at": "2026-12-18T21:03:44",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 0.59
+   },
+   "notes": "bench/l2/qwen38_fwd.py: median of 1 balanced round(s) (ours / MLX / MLX / ours, one process each); warm-up 6 s of back-to-back calls (the sustained GPU clock)"
   },
   {
    "section": "models",
@@ -23977,16 +24011,118 @@
    "device": "Mac GPU",
    "case": "decode C=16384",
    "impl": "MLX",
-   "value": 70.9598,
+   "value": 112.085,
    "unit": "ms",
-   "measured_at": "2026-12-17T21:22:53",
+   "measured_at": "2026-12-18T21:03:44",
    "state": {
     "low_power_mode": false,
     "power": "AC",
     "thermal": "nominal",
-    "load1": 1.6
+    "load1": 0.59
    },
-   "notes": "bench/models/bench_qwen38_baselines.py"
+   "notes": "bench/l2/qwen38_fwd.py: median of 1 balanced round(s) (ours / MLX / MLX / ours, one process each); warm-up 6 s of back-to-back calls (the sustained GPU clock)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "prefill 128",
+   "impl": "lokinfer",
+   "value": 871.025,
+   "unit": "ms",
+   "measured_at": "2026-12-18T21:15:14",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 0.73
+   },
+   "notes": "bench/l2/qwen38_fwd.py: median of 1 balanced round(s) (ours / llama.cpp / llama.cpp / ours, one process each); warm-up 6 s of back-to-back calls (the sustained GPU clock)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "prefill 128",
+   "impl": "llama.cpp",
+   "value": 1197.07,
+   "unit": "ms",
+   "measured_at": "2026-12-18T21:15:14",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 0.73
+   },
+   "notes": "bench/l2/qwen38_fwd.py: median of 1 balanced round(s) (ours / llama.cpp / llama.cpp / ours, one process each); warm-up 6 s of back-to-back calls (the sustained GPU clock)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "prefill 512",
+   "impl": "lokinfer",
+   "value": 3345.405,
+   "unit": "ms",
+   "measured_at": "2026-12-18T21:15:14",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 0.73
+   },
+   "notes": "bench/l2/qwen38_fwd.py: median of 1 balanced round(s) (ours / llama.cpp / llama.cpp / ours, one process each); warm-up 6 s of back-to-back calls (the sustained GPU clock)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "prefill 512",
+   "impl": "llama.cpp",
+   "value": 4795.025,
+   "unit": "ms",
+   "measured_at": "2026-12-18T21:15:14",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 0.73
+   },
+   "notes": "bench/l2/qwen38_fwd.py: median of 1 balanced round(s) (ours / llama.cpp / llama.cpp / ours, one process each); warm-up 6 s of back-to-back calls (the sustained GPU clock)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "prefill 2048",
+   "impl": "lokinfer",
+   "value": 13152.595,
+   "unit": "ms",
+   "measured_at": "2026-12-18T21:15:15",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 0.73
+   },
+   "notes": "bench/l2/qwen38_fwd.py: median of 1 balanced round(s) (ours / llama.cpp / llama.cpp / ours, one process each); warm-up 6 s of back-to-back calls (the sustained GPU clock)"
+  },
+  {
+   "section": "models",
+   "model": "Qwen3.8-27B-UD-Q5_K_M",
+   "device": "Mac GPU",
+   "case": "prefill 2048",
+   "impl": "llama.cpp",
+   "value": 19450.015,
+   "unit": "ms",
+   "measured_at": "2026-12-18T21:15:15",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 0.73
+   },
+   "notes": "bench/l2/qwen38_fwd.py: median of 1 balanced round(s) (ours / llama.cpp / llama.cpp / ours, one process each); warm-up 6 s of back-to-back calls (the sustained GPU clock)"
   }
  ]
 }

@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-18T04:06",
+ "updated": "2026-12-18T21:15",
  "items": [
   {
    "status": "doing",
@@ -70,13 +70,13 @@
      "eta_hours": 0
     },
     {
-     "status": "todo",
+     "status": "done",
      "title": "Q38.13 results + homepage",
      "eta_hours": 1
     },
     {
      "status": "doing",
-     "title": "Q38.14-15 L2: decode 16K 1.015, fixing",
+     "title": "Q38.14-15 L2 recorded 8/8, widening",
      "eta_hours": 10
     },
     {
@@ -93,7 +93,7 @@
    "phases": [
     "Q38"
    ],
-   "done": 9,
+   "done": 10,
    "total": 15
   }
  ]

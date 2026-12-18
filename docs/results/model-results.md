@@ -2,13 +2,13 @@
 
 # Model results
 
-1315 measurements · last update 2026-12-17 21:22:53
+1323 measurements · last update 2026-12-18 21:15:15
 
-lokinfer #1 in **327 / 349** configurations (all models) · Mac CPU: **46 / 47** · Mac GPU: **112 / 117** · iPhone CPU: **46 / 55** · iPhone GPU: **123 / 130**
+lokinfer #1 in **335 / 357** configurations (all models) · Mac CPU: **46 / 47** · Mac GPU: **120 / 125** · iPhone CPU: **46 / 55** · iPhone GPU: **123 / 130**
 
 🟢 lokinfer best 🔵 within 10 % of the best 🟡 more than 10 % slower 🔴 lokinfer missing / not working in some case (or no data yet) — card borders and model dots
 
-Qwen3.8-27B-UD-Q5_K_M: [Mac GPU](#c-qwen3-8-27b-ud-q5-k-m-mac-gpu) · *2026-12-17*
+Qwen3.8-27B-UD-Q5_K_M: [Mac GPU](#c-qwen3-8-27b-ud-q5-k-m-mac-gpu) · **8 / 8** · *2026-12-18*
 
 Gemma-4-31B-it-QAT-Q4_0: [Mac GPU](#c-gemma-4-31b-it-qat-q4-0-mac-gpu) · **8 / 8** · *2026-12-17*
 
@@ -58,28 +58,44 @@ Llama-3.1-8B-Instruct: [Mac GPU](#c-llama-3-1-8b-instruct-mac-gpu) · **19 / 19*
 
 <a id="m-qwen3-8-27b-ud-q5-k-m"></a>
 
-## 🔴 Qwen3.8-27B-UD-Q5_K_M · lokinfer #1 in **0 / 0** configurations
+## 🟢 Qwen3.8-27B-UD-Q5_K_M · lokinfer #1 in **8 / 8** configurations
 
 <a id="c-qwen3-8-27b-ud-q5-k-m-mac-gpu"></a>
 
-### 🔴 Qwen3.8-27B-UD-Q5_K_M — Mac GPU · last updated 2026-12-17
+### 🟢 Qwen3.8-27B-UD-Q5_K_M — Mac GPU · last updated 2026-12-18
 
-Overall: no baseline to compare yet
+Overall: lokinfer 34% faster than best (MLX) · 1.34× · geomean of 8 cases
 
 LLM forward pass, Qwen3.8 27B (text decoder of Qwen/Qwen3.8-27B), unsloth/Qwen3.8-27B-GGUF Qwen3.8-27B-UD-Q5_K_M.gguf (19.87 GB): a per-matrix mix of Q5_K (5.5 bits / weight), Q6_K (6.56), Q4_K, Q8_0, IQ4_XS, IQ4_NL; untied Q6_K head; norm gains and Gated DeltaNet scalars F32; f16 activations. 64 layers: 48 Gated DeltaNet (16 key / 48 value heads of 128, causal conv 4, f32 state 128 x 128 per value head) + 16 gated full attention (24 query / 4 KV heads of 256, partial RoPE 64 dims, sigmoid output gate), SwiGLU 17408, vocab 248320. prefill T = a T-token prompt at position 0 in one call, last-row logits; decode C=n = one token at context n (only the 16 attention layers grow with n). Baselines: llama.cpp (master) on the file itself; MLX (mlx-lm) on a conversion with the same bits per matrix (docs/baselines.md). Mac GPU target (docs/impl-notes/qwen38-27b-port-plan.md)
 
 *time per forward (ms) ↓*
 
-| case | llama.cpp | MLX |
-| --- | --- | --- |
-| prefill 16 | 296 | 261 |
-| prefill 128 | 1210 | 1320 |
-| prefill 512 | 4850 | 4890 |
-| prefill 2048 | 19800 | 22500 |
-| decode C=128 | 123 | 72.4 |
-| decode C=1024 | 125 | 67.3 |
-| decode C=4096 | 133 | 68.1 |
-| decode C=16384 | 165 | 71 |
+| case | llama.cpp | MLX | lokinfer |
+| --- | --- | --- | --- |
+| prefill 16 | 296 | 217 | 182 |
+| prefill 128 | 1200 | 1320 | 871 |
+| prefill 512 | 4800 | 4890 | 3350 |
+| prefill 2048 | 19500 | 22500 | 13200 |
+| decode C=128 | 123 | 99.6 | 79.7 |
+| decode C=1024 | 125 | 99.4 | 81.3 |
+| decode C=4096 | 133 | 101 | 85.1 |
+| decode C=16384 | 165 | 112 | 89.7 |
+
+**prefill 16** — best lokinfer (lokinfer, 182 ms) 1.19× faster than the best baseline (MLX, 217 ms)
+
+**prefill 128** — best lokinfer (lokinfer, 871 ms) 1.37× faster than the best baseline (llama.cpp, 1197 ms)
+
+**prefill 512** — best lokinfer (lokinfer, 3345 ms) 1.43× faster than the best baseline (llama.cpp, 4795 ms)
+
+**prefill 2048** — best lokinfer (lokinfer, 13153 ms) 1.48× faster than the best baseline (llama.cpp, 19450 ms)
+
+**decode C=128** — best lokinfer (lokinfer, 79.7 ms) 1.25× faster than the best baseline (MLX, 99.6 ms)
+
+**decode C=1024** — best lokinfer (lokinfer, 81.3 ms) 1.22× faster than the best baseline (MLX, 99.4 ms)
+
+**decode C=4096** — best lokinfer (lokinfer, 85.1 ms) 1.18× faster than the best baseline (MLX, 101 ms)
+
+**decode C=16384** — best lokinfer (lokinfer, 89.7 ms) 1.25× faster than the best baseline (MLX, 112 ms)
 
 <a id="m-gemma-4-31b-it-qat-q4-0"></a>
 

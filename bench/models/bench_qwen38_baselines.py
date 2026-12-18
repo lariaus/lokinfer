@@ -75,7 +75,8 @@ assert same >= gold["check"], ("MLX: tokens differ from the golden", got[:16], g
 def timeit(fn, after=lambda: None):
     t = time.perf_counter(); fn(); first = time.perf_counter() - t; after()
     w0 = time.perf_counter(); n = 1
-    while n < 2 or time.perf_counter() - w0 < 1.0: fn(); after(); n += 1
+    warm = float(os.environ.get('LOKINFER_BENCH_WARM_S', '1.0'))  # see bench_qwen3asr_baselines.timeit
+    while n < 2 or time.perf_counter() - w0 < warm: fn(); after(); n += 1
     ts = []; t0 = time.perf_counter()
     while len(ts) < 7 or (len(ts) < 30 and time.perf_counter() - t0 < 2.0) or (first > 10 and len(ts) < 3):
         t = time.perf_counter(); fn(); ts.append(time.perf_counter() - t); after()

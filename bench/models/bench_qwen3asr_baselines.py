@@ -264,7 +264,11 @@ def timeit(fn, sync=lambda: None, after=lambda: None):
                 "p10_ms": float(np.percentile(ts, 10) * 1e3), "p90_ms": float(np.percentile(ts, 90) * 1e3),
                 "quick": True}
     slow = first > 10.0
-    n_warm, warm_end = 1, time.perf_counter() + (0.0 if slow else 1.0)
+    # LOKINFER_BENCH_WARM_S (default 1.0; 2026-12-18): a longer warm-up of back-to-back calls. The M2 Max drops its GPU
+    # clock (1398 -> ~700 MHz) about 1 s into sustained work, so a 1 s warm-up + 2 s window times the transition (Qwen3.8
+    # decode +-10 % between runs of one engine); 6 s measures every engine in the sustained state.
+    warm_s = float(os.environ.get("LOKINFER_BENCH_WARM_S", "1.0") or 1.0)
+    n_warm, warm_end = 1, time.perf_counter() + (0.0 if slow else warm_s)
     while n_warm < (1 if slow else 2) or time.perf_counter() < warm_end:
         fn()
         sync()

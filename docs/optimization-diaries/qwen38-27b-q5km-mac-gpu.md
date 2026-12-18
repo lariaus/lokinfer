@@ -720,3 +720,17 @@ gated_delta_net.metal; mlx-lm 0.32.2 kernels/gated_delta.py, models/qwen3_5; MLX
   rows per simdgroup).
 - Reverted: f16.q5k_gemv / f16.q6k_gemv back to the default 4x4s, 4x8s / 8x8s deleted. The capped-clock gain
   (1-3 % at L2) does not pay for a 9 % L1 loss at full clock; never regress a recorded cell.
+
+### 2026-12-18 20:25-20:46: sustained-state L2 decode; one-butterfly attention scores (lost)
+
+- Both engines' timeit (bench_qwen3asr_baselines / bench_qwen38_baselines) warmed 1 s and timed <= 2 s: exactly the
+  window where the GPU clock drops (~1 s into sustained work), so decode C=16384 swung +-10 % per run and ours / MLX
+  read 1.015 in one round. New LOKINFER_BENCH_WARM_S (default 1.0, both timers): 6 s of back-to-back calls first.
+  Pilot round (ours / MLX / MLX / ours): decode C=1024 ours 79.9 / 81.5, MLX 112.8 / 107.9 ms = 0.732; C=16384 ours
+  91.7 / 88.7, MLX 115.0 / 111.7 = 0.796 (+-2 % within an engine). MLX loses more than we do once the clock drops.
+- Decode attention at 16384 keys scales with the clock (3.8 ms full clock -> 6.67 ms capped over 16 layers): issue
+  bound. Tried scoring all GS x UN (3 x 4) partial dots with one transposing butterfly (send half, keep half per xor
+  step, then read each score back from its lane) instead of one vector simd_sum per key: 1075 vs 887 instructions,
+  115 vs 110 GPRs, no spills, q38a 1:16384 237 -> 503-533 us (gs2 variant 322 us). The shuffle chain is dependent
+  and the native simd_sum is cheaper. Deleted. (Search: no published multi-value warp reduce beats per-value
+  reductions; MLX issue 3837 reports its vector SDPA at ~25 % of bandwidth for this hd 256 / 4 kv-head shape.)

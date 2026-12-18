@@ -13,11 +13,16 @@ each round is one process per engine (weights loaded once, every case in turn), 
         [--case "decode C=128" "decode C=16384"] [--ref MLX] [--rounds 1] [--opts '{"key": "value"}']
 
 One round (4 processes) of two decode cases takes ~12 min (each process loads 20 GB).
+
+LOKINFER_BENCH_WARM_S=6 (2026-12-18; both engines' timeit): 6 s of back-to-back calls before timing. The GPU clock drops
+~1 s into sustained work, so the default 1 s warm-up + 2 s window timed the transition (decode C=16384 +-10 % between
+runs of one engine: ours / MLX 1.015 one round, 0.80 in the sustained state with +-2 %).
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import statistics
 import subprocess
@@ -81,7 +86,8 @@ def main():
         import perfdb
         state = perfdb.machine_state()
         note = (f"bench/l2/qwen38_fwd.py: median of {a.rounds} balanced round(s) (ours / {a.ref} / {a.ref} / ours, one "
-                f"process each)")
+                f"process each)" + (f"; warm-up {os.environ['LOKINFER_BENCH_WARM_S']} s of back-to-back calls (the sustained "
+                f"GPU clock)" if os.environ.get("LOKINFER_BENCH_WARM_S") else ""))
         for c in a.case:
             if ours[c] and refs[c]:
                 perfdb.record(MODEL, "Mac GPU", c, "lokinfer", statistics.median(ours[c]), state=state, notes=note)
