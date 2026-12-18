@@ -4296,6 +4296,21 @@ inline void lk_q5k_sn_acc8(const float4 xa, const float4 xb, const uint w, const
   hi = fma(xa.y, float(B.x), hi), hi = fma(xa.w, float(D.x), hi), hi = fma(xb.y, float(B.y), hi), hi = fma(xb.w, float(D.y), hi);
 }
 
+// Q6_K GEMV (2026-12-18): the same merge for the 2-bit highs: q6 = nibble + 16 hi as one exact f16 subnormal, one fma
+// per weight (was one fma for the nibble + one for the high field). hw = the two high bytes of the uint's 8 values
+// zero-extended into its halves (byte j -> low half, byte j + 1 -> high half; field t = bits 2 t = value 4 j + t), so
+// pattern {t, t + 4} takes field t of both halves: A {0, 4} field 0 << 4, C {2, 6} field 2 in place, B {1, 5} field 1
+// << 6 (hw << 4 shared, then a free << 2), D {3, 7} field 3 << 2.
+inline void lk_q6k_sn_acc8(const float4 xa, const float4 xb, const uint w, const uint hw, thread float& lo, thread float& hi) {
+  const uint w8 = w >> 8, hb4 = hw << 4;
+  const half2 A = as_type<half2>((w & 0x000F000Fu) + ((hw & 0x00030003u) << 4));
+  const half2 C = as_type<half2>((w8 & 0x000F000Fu) + (hw & 0x00300030u));
+  const half2 B = as_type<half2>((w & 0x00F000F0u) + ((hb4 & 0x00C000C0u) << 2));
+  const half2 D = as_type<half2>((w8 & 0x00F000F0u) + ((hw & 0x00C000C0u) << 2));
+  lo = fma(xa.x, float(A.x), lo), lo = fma(xa.z, float(C.x), lo), lo = fma(xb.x, float(A.y), lo), lo = fma(xb.z, float(C.y), lo);
+  hi = fma(xa.y, float(B.x), hi), hi = fma(xa.w, float(D.x), hi), hi = fma(xb.y, float(B.y), hi), hi = fma(xb.w, float(D.y), hi);
+}
+
 // Q6_K LM-head layout "q6h" (BITS 62; the certified K-quant head, F11 2026-11-28): q6 = 2 t + r with t = q6 >> 1 (5 bits)
 // = A + 16 C, r = q6 & 1. Per row: plane t5 = per 256 values 160 bytes {A nibbles in pair order [128], C bits [32]
 // (byte j bit b = value 8 j + b)}, plane rb = the r bits [K / 8] (same bit order), meta = the Q6_K meta {i8 sc[16],
@@ -4462,14 +4477,6 @@ template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, u
     float4 hp5[4];
     // HX (subnormal Q5_K decode, 2026-12-17; 2026-12-18 the 5th bits merged into the half patterns: lk_q5k_sn_acc8)
     const float xs20 = xs * (1.0f / 1048576.0f);  // the -dmin m sum(x) term in 2^-20 units
-    // HX for Q6_K (2026-12-17): the 4 bytes of 2-bit highs zero-extended into 4 halves (packed_uchar4); field t of
-    // byte j masked = the f16 subnormal hi 2^(2t - 24): x of value 4 j + t pre-scaled by 2^(8 - 2t) (16 hi x in 2^-20 units)
-    float4 h6s[4];
-    if (BITS == 61 && HX) {
-      const float xv16[16] = {x0.x, x0.y, x0.z, x0.w, x1.x, x1.y, x1.z, x1.w, x2.x, x2.y, x2.z, x2.w, x3.x, x3.y, x3.z, x3.w};
-      _Pragma("clang loop unroll(full)")
-      for (uint t = 0; t < 4; ++t) h6s[t] = float4(xv16[t], xv16[4 + t], xv16[8 + t], xv16[12 + t]) * float(1u << 8 >> (2 * t));
-    }
     if (BITS == 51 && !HX) {
       const float4 xs4[4] = {x0, x1, x2, x3};
       _Pragma("clang loop unroll(full)")
@@ -4521,24 +4528,14 @@ template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, u
         } else if (BITS == 41) {
           const float2 so = lk_q4k_so(reinterpret_cast<const device uchar*>(sc) + size_t(rows[r]) * lk_q4k_meta_row(k), k0);
           acc[r] = fma(so.x, dl, fma(-so.y, xs, acc[r]));
-        } else if (HX) {  // Q6_K subnormal decode: nibbles in two fma chains, 2-bit highs as half pairs (2^-20 units)
+        } else if (HX) {  // Q6_K subnormal decode: 6-bit q = nibble + 16 hi as one f16 subnormal (lk_q6k_sn_acc8)
           const uint2 w2 = *reinterpret_cast<const device uint2*>(q + size_t(rows[r]) * (k / 2) + k0 / 2);
+          const uint2 hw = as_type<uint2>(ushort4(*reinterpret_cast<const device packed_uchar4*>(
+              reinterpret_cast<const device uchar*>(sc) + size_t(rows[r]) * (k / 4) + k0 / 4)));
           float lo = 0.0f, hi = 0.0f;
-          lk_q40_sn2_acc8(x0, x1, w2.x, lo, hi);
-          lk_q40_sn2_acc8(x2, x3, w2.y, lo, hi);
-          const ushort4 hb = ushort4(*reinterpret_cast<const device packed_uchar4*>(
-              reinterpret_cast<const device uchar*>(sc) + size_t(rows[r]) * (k / 4) + k0 / 4));
-          const uint2 hw = as_type<uint2>(hb);
-          float dh = fma(lo, 16.0f, hi);
-          _Pragma("clang loop unroll(full)")
-          for (uint t = 0; t < 4; ++t) {
-            const half2 m0 = as_type<half2>(hw.x & (0x00030003u << (2 * t)));
-            const half2 m1 = as_type<half2>(hw.y & (0x00030003u << (2 * t)));
-            dh = fma(h6s[t].x, float(m0.x), dh);
-            dh = fma(h6s[t].y, float(m0.y), dh);
-            dh = fma(h6s[t].z, float(m1.x), dh);
-            dh = fma(h6s[t].w, float(m1.y), dh);
-          }
+          lk_q6k_sn_acc8(x0, x1, w2.x, hw.x, lo, hi);
+          lk_q6k_sn_acc8(x2, x3, w2.y, hw.y, lo, hi);
+          const float dh = fma(lo, 16.0f, hi);  // 6-bit q in 2^-20 units
           const float s6 = lk_q6k_s(reinterpret_cast<const device uchar*>(bi) + size_t(rows[r]) * (k / 256) * 20, k0);
           acc[r] = fma(s6, fma(-32.0f, xs20, dh), acc[r]);  // x 2^20 after the K loop
         } else {

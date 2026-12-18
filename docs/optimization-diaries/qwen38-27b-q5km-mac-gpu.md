@@ -778,3 +778,15 @@ gated_delta_net.metal; mlx-lm 0.32.2 kernels/gated_delta.py, models/qwen3_5; MLX
   alternation). L1 guard of the 6 q5k M = 1 cells in one session, O N N O: gate 194.6 / 182.6 / 179.2 / 180.8 us
   (0.941 -> 0.907), gatedown 357.7 / 350.1 / 348.1 / 349.9, nk12288_5120 / qkv / qo / zout equal within 1 %. No cell
   worse: kept. Tests: qk + qwen38 kernels 1536 passed.
+
+### 2026-12-18 22:58-23:37 · Q6_K GEMV: 2-bit highs merged into the f16 subnormal halves
+- Research: llama.cpp's Q6_K mul_mv masks the high bits (kmask) and converts each field on its own; the planar Q6_K
+  layout lets the Q5_K trick apply with no layout change: hw = the two high bytes zero-extended into the halves, then
+  A {0, 4} field 0 << 4, C {2, 6} field 2 in place, B {1, 5} field 1 << 6 (hw << 4 shared + a free << 2), D {3, 7}
+  field 3 << 2 (lk_q6k_sn_acc8; largest pattern 16 x 63 = 1008 < 1024, exact). One fma per weight (was 2).
+- lk_q6k_gemv_ks_4x4s 56 -> 48 GPRs, 422 -> 390 instructions (896 -> 1024 threads); _swiglu 84 -> 78 GPRs, 743 -> 695.
+- L1 guard (q6k M = 1 cells, one session, O N N O): every cell equal within 0.5 % (full clock: memory-bound), e.g. gate
+  197.0 / 197.4 / 198.1 / 197.8 us, qo 147.2 / 147.1 / ... .
+- Sustained decode C=1024 (thermal pressure 0 -> 1), O N N O O N N O: 77.5 / 78.1 / 78.8 / 80.7 / 81.3 / 80.4 / 80.6 /
+  81.9 ms: N -0.9 % per ABBA pair. An earlier round under thermal pressure 2 drifted 83 -> 118 ms (void). Kept.
+- Tests: qk + qwen38 kernels 1536 passed; tests/models/test_qwen38.py --run-slow 7 passed (golden tokens).

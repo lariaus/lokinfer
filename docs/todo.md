@@ -210,6 +210,8 @@ the recorded page and agrees.
       shifts, no layout change; a p-order layout for every kernel slowed 16-row kernels, reverted): decode C=1024
       median 84.9 -> 81.8 ms, L1 q5k:gate 0.941 -> 0.907, no cell worse; L1 154 / 154 (geomean 0.756). Next: same
       trick for the Q6_K GEMV high bits.
+      Status 23:37: Q6_K GEMV highs merged the same way (56 -> 48 GPRs): L1 equal, sustained decode -0.9 % (ABBA).
+      Next: fresh per-op decode profile -> the biggest remaining kernel share.
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests
       Status 21:28: docs swept (models/qwen38.md L2 table + measuring, port / transformer details, plan table, time
       accounting). Tests: unit 95 / 95, lit 30 / 30, tests/models/test_qwen38.py --run-slow 7 passed / 3 skipped; the
