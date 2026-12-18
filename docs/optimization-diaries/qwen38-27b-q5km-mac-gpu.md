@@ -438,3 +438,18 @@ A full review of how I measure, checked against the tools already here; each ite
 - q8_0 k 512 rows (N 1024, K 5120; MLX: 32x32 qmm, no K split): ours 64x64 x 5 slices 1.010. Arms: 32x32 tiles
   no split 1.21, 32x32 + split 1.20, no split 64x64 1.13, 4 slices 1.038, 2 slices 1.148, 10 slices 1.029, BK 64
   1.009, half dequant (+ new q80 _hd split-K twins) 1.026 (reverted). 5 slices is the sweet spot; next: counters.
+
+### 2026-12-18 03:20 - 03:53 · Fused split-K reduce (lost), MLX quantized trace target, GDN + attention cells recorded
+- Tooling: bench/external/mlx_matmul_loop.py takes an optional BITS (quantized_matmul, group 32), so
+  `prof-lokinfer trace ext:mlx_matmul:512:1024:5120:8 -d mac-gpu -t gpu-counters --time-limit 2s` profiles MLX's
+  quantized GEMM (affine_qmm_t ... bm_32_bn_32): ALU limiter 85 %, F32 71 %, buffer read 50 %, occupancy 28 %. Keep
+  --time-limit at 2 s: the default 10 s produced a 3.4 GB counter export that never finished summarizing.
+  Ours (saved .lkm, 64x64 + split-K): F32 72 %, ALU 75 %: the same efficiency class.
+- Fused split-K reduce (the last-arriving slice of a tile sums the S partials in slice order: bit-identical, one
+  dispatch, 30 bit-exact tests): q8_0 k 512 1.010 -> 1.074, q5k qkv 128 tie, q6k z->out 128 0.943 -> 0.954. The tail
+  tile reduce by one threadgroup costs more than the separate all-core reduce. Deleted.
+- q8_0 k 512 more arms: exact half dequant on 32x32 / 64x64 direct tiles 1.22 / 1.15. Still 1.010; research agent
+  comparing MLX's 32x32 qmm_t with our 32x32 Q8 tile (ours 20 % slower at the same tile).
+- Recorded (CHAIN 48 decode, 4 prefill; 6 pairs): GDN core T 1 / 16 / 128 / 512 / 2048: 0.718 / 0.704 / 0.888 /
+  0.947 / 0.955. Attention decode 1@128 / 1024 / 4096 / 16384: 0.713 / 0.739 / 0.914 / 0.998 (thin); prefill 16 / 128
+  / 512 / 2048 rows: 0.217 / 0.843 / 0.642 / 0.979.
