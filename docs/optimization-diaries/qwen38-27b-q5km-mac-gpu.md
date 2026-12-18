@@ -328,7 +328,7 @@ A full review of how I measure, checked against the tools already here; each ite
   21.8 us 0.735 (deleted). Default q38.gdn_dec = ring; lk_q38_gdn_dec_a / _b deleted (a 3-row state at T 1 takes the
   4-dispatch path).
 
-### 2026-12-18 01:20 - 01:40 · Why the attention loop is 1/3 integer adds: threadgroup offsets not folded
+### 2026-12-18 01:14 - 01:25 · Why the attention loop is 1/3 integer adds: threadgroup offsets not folded
 - The bk 32 kp loop: 290 iadd, 136 threadgroup_load, 128 simd_matrix_fmadd32 per 32 keys. Each fragment load was
   `iadd rX, base, uniform_const` then `threadgroup_load ..., rX, -8`.
 - The ISA docs (reverse-engineered) say nothing on threadgroup load offsets, so I probed with compile-only kernels
@@ -340,3 +340,9 @@ A full review of how I measure, checked against the tools already here; each ite
   - the same sum computed as one ushort, or as an OR of disjoint bit fields: folded (3 iadd).
   Rule: compute each per-lane threadgroup index as one 16-bit value (ushort) before adding it to the tile pointer;
   then every compile-time fragment offset rides in the load's immediate.
+- Applied to lk_g4_attn_pf (ML / KP tile bases as one ushort each; bit-identical): bk 32 kp 1163 -> 1001
+  instructions (iadd 290 -> 159, the rest is tile fill / global loads), bk 16 kp 825 -> 702. Race (8/8 quiet pairs,
+  nominal pressure) ours / MLX: 2048 rows 7994 -> 7569 us = 1.035 -> 0.978 (flipped), 512 rows 590 -> 561 us =
+  0.639; a hot run (pressure 2) at 32 / 64 / 128 rows read 0.39 / 0.58 / 0.71 (all below the earlier numbers).
+- Survey with the same counting (other Qwen kernels): decode attention 102 iadd / 8 tg loads, GDN, IQ4 few-row and
+  GEMV look normal; the steel GEMMs can't be disassembled yet (function-constant kernels fail in metal regs).

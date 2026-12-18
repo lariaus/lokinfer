@@ -632,9 +632,14 @@ template <uint HD, uint G, uint BK, bool ML = false, bool KP = false>
   const int qrow = min(row0 + ri, int(p.t) - 1), myPos = pos + row0 + ri;
   const int qstride = int(p.q_heads) * HD, kvstride = int(p.kv_heads) * HD;
   const int dim0 = ds * 128;
-  const threadgroup half* ktp = tile + fc * LD + dim0 + fr;  // ML: this lane's K^T fragment element (fr, fc)
-  const threadgroup half* vtp = tile + fr * LD + dim0 + fc;  // ML: this lane's V fragment elements (fr, fc .. fc + 1)
-  const threadgroup half2* kpp = (const threadgroup half2*)tile + (fc / 2) * (HD + 8) + dim0 + fr;  // KP: K^T pair
+  // ML / KP tile bases: each per-lane index computed as ONE ushort, so the compiler folds every fragment's constant
+  // offset into the load's immediate (2026-12-18: a base summing two runtime terms, lane + simdgroup, got one iadd per
+  // load instead: 290 iadd per 128 MMA in the bk 32 loop)
+  const ushort kti = ushort(fc * LD + dim0 + fr), vti = ushort(fr * LD + dim0 + fc);
+  const ushort kpi = ushort((fc / 2) * (HD + 8) + dim0 + fr);
+  const threadgroup half* ktp = tile + kti;  // ML: this lane's K^T fragment element (fr, fc)
+  const threadgroup half* vtp = tile + vti;  // ML: this lane's V fragment elements (fr, fc .. fc + 1)
+  const threadgroup half2* kpp = (const threadgroup half2*)tile + kpi;  // KP: K^T pair
   simdgroup_half8x8 Q[FD];
   {
     const device half* qr = q + size_t(qrow) * qstride + (kv * G + gq) * HD + dim0 + fc;

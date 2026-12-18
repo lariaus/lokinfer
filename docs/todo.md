@@ -138,6 +138,9 @@ the recorded page and agrees.
       Status 01:15: GDN T 1 = one dispatch on a 4-row ring conv state with coalesced state rows (q38.gdn_dec ring
       default; dec_a / _b deleted): CHAIN 48 ours / MLX 0.99 -> 0.72 (21.3 vs 29.4 us). Open: attention 2048 (1.03),
       iq4 z 32 rows (1.03).
+      Status 01:25: per-lane threadgroup tile index as one ushort (the compiler then folds each fragment offset into
+      the load immediate; 290 -> 159 iadd per 128 MMA): attention 2048 rows 1.035 -> 0.978 (flipped), 512 0.639.
+      Open: iq4 z 32 rows (1.03); then small-N pairs, norms, head, embedding, full L1 sweep.
 - [ ] Q38.13 results.html entries + homepage shapes (L2 record vs the fastest reference)
 - [ ] Q38.14-15 beat every reference on every case (L1 then L2)
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests
