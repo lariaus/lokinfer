@@ -193,7 +193,9 @@ def _save_lkm(mod, args):
     path = os.environ.get("SAVE_LKM")
     if not path:
         return
-    mod.save(path + ".lkm")
+    # 2026-12-18 06:20: the arm's options travel in the file (the runtime applies them on load); without them the
+    # trace profiled the default settings, not the raced arm (a q8_0 split-K arm traced as the unsplit 64x64 kernel)
+    mod.save(path + ".lkm", runtime_options={"mac-gpu": {k: str(v) for k, v in opts.items()}})
     np.savez(path + ".npz", **{f"arg{i:03d}": v.numpy() for i, v in enumerate(args)})
     print(f"saved {path}.lkm + {path}.npz", file=sys.stderr)
 

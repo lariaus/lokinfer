@@ -66,7 +66,7 @@
     },
     {
      "status": "doing",
-     "title": "Q38.11-12 first optimization (L1 vs MLX at every shape) - 05:42: 153 / 154 cells won (geomean 0.762); alpha flipped (packed beta|alpha GEMM + small-N GEMV, one command buffer); open: q80:k 512 rows 1.003",
+     "title": "Q38.11-12 first optimization (L1 vs MLX at every shape) - 06:51: L1 recorded 154 / 154 won (geomean 0.757, max 0.990): q80:k 512 0.973 (independent q8 GEMMs no longer barrier-serialized). Next: L2 forward pass",
      "eta_hours": 4
     },
     {

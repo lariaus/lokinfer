@@ -5170,6 +5170,14 @@ the measured ceilings. What the Llama 3 port learned the hard way:
     kernels). Race GPU time with the reference's command-buffer layout (docs/benchmarking.md). What was left was
     dispatch-rate bound (~1.6 us per dispatch for both engines), so the fix was one dispatch fewer: two small projections
     of the same input packed into one GEMM (beta | alpha, as vLLM's in_proj_ba) plus a GEMV shape picked for small N.
+32. **Same kernel, same grid, still slower than the reference: count BARRIERS too (2026-12-18).** A q8_0 GEMM cell of
+    independent calls lost 1.7 % after ten kernel variants; our 32x32 loop disassembled shorter than the reference's.
+    `gpu_counts()`: 8 dispatches, 7 barriers. Every q8 GEMM op declared an f16 scratch buffer for a path it was not
+    taking, all at one arena range, so the hazard tracker serialized independent GEMMs; the reference overlaps them and
+    fills each kernel's last wave. Declaring the scratch idle when the call cannot touch it (KernelEntry::scratchIdle)
+    flipped the cell (1.018 -> 0.973) and helps the forward pass (q / k / v and gate / up are independent). Any op
+    with scratch or a shared side buffer: check it is not a fake dependency. Also: profile a saved race arm with its
+    own options (they must travel in the .lkm), not the defaults.
 24. **A phone test run that sits in `sock_recv` with ~0 CPU: FIRST check the transport** (`xcrun devicectl device info
     details --device UDID | grep 'Transport Type'`): `localNetwork` = Wi-Fi only, no USB cable -> plug it in (2026-12-03: an
     hour of server debugging; scripts/ios_deploy.sh now refuses wireless). Then it is a server-side stall: check the phone

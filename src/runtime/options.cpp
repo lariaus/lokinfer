@@ -376,6 +376,11 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.q80_half_dequant", "LOKINFER_F16_Q80_HALF_DEQUANT", "model",
        "1: Q8_0 bytes -> half exactly ((q ^ 0x80) | 0x6400 - 1152) + a half multiply in the steel / tensor loaders "
        "(bit-identical weights); 0 = float (default)"},
+      {"f16.q8_overlap", "LOKINFER_F16_Q8_OVERLAP", "model",
+       "1: q8-family GEMMs (q8 / q4 / q40 / q80 / k-quants) that take a direct path without a K split declare their "
+       "f16 scratch idle, so independent GEMMs run without a barrier between them; 0 = only M = 1 (default)"},
+      {"f16.q8_splitk_direct", "LOKINFER_F16_Q8_SPLITK_DIRECT", "model",
+       "\"MAXN:MINROWS\": q8-family GEMMs with N <= MAXN and M >= MINROWS never split K (f16.q8_splitk); 0 = off (default)"},
       {"f16.q80_swiglu_gu", "LOKINFER_F16_Q80_SWIGLU_GU", "model",
        "f16.q8_swiglu_gu for the Q8_0 ops (lk_f16t_gemm_gu_q80_nax[_hd]); 0 = off (default)"},
       {"f16.q80_tensor_tile", "LOKINFER_F16_Q80_TENSOR_TILE", "model",

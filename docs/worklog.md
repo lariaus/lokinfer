@@ -2775,3 +2775,6 @@ Night (phone back, autonomous):
 - 04:06-04:48 (42 min) small-op L1 case q38s, opt rmsnorm + fused head norm + RoPE (rms / qnr / knr flipped), batch B recorded.
 - 04:48-05:15 (27 min) vectorized Q4_K embedding / KV write / sigmoid_mul picked by size; decode attention 16384 keys split cap 432: 152 / 154 won. Commit c10ffb4.
 - 05:15-05:43 (~27 min) alpha decode: one command buffer in the L1 harness, packed beta | alpha GEMM, f16.q8_gemv_small: q80:ba wins every row, alpha retired: 153 / 154 won (geomean 0.762).
+- 05:43-06:12 (29 min) q80:k 512: hybrid / double-buffered / aligned split-K, S variants, dequant + f16 GEMM, MPS probe, research agent: no flip (diary). Commit 7593066 (model doc, 30-core fix).
+- 06:12-06:46 (34 min) SAVE_LKM options fix, constant-free disassembly (ours 92 vs MLX 109 instr per K step), gpu_counts 7 barriers / 8 independent GEMMs -> f16.q8_overlap + f16.q8_splitk_direct: q80:k 512 1.018 -> 0.973, ba 512 0.96 -> 0.73 raced; q80 tests 1199 passed.
+- 06:46-06:52 (6 min) q8-family tests 3860 passed; recorded q80:k / ba cells: L1 154 / 154 won (geomean 0.757). bench/models/bench_qwen38.py for L2.

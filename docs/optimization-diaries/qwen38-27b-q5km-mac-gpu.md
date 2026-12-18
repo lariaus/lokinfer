@@ -557,3 +557,36 @@ A full review of how I measure, checked against the tools already here; each ite
   next K block into registers before the barrier (ggml/src/ggml-metal/ggml-metal.metal); stream-K
   (arxiv.org/abs/2301.03598) needs a fixup the fused-reduce try above already priced (lost at 03:20).
 - Status: 153 / 154 won; q80:k 512 is the only loser, at 1.7 %.
+
+### 2026-12-18 06:12 - 06:42 · q8_0 k 512 flipped: the GEMMs were serialized by a shared scratch range
+- Tool fix: ab_gpu_time.py SAVE_LKM now stores the arm's options in the .lkm (runtime_options metadata). Before, a
+  saved split-K arm was profiled with default settings (the trace showed the unsplit 64x64 kernel, no reduce).
+- Tool gap: `prof-lokinfer metal regs / lines` fail on kernels with function constants (applegpu-nt: "cannot lower
+  module with unresolved function constants"). The pipeline script takes them as
+  `libraries.specialized_functions: [{label, specialized_name, function, constant_values: [{value_type:
+  "ConstantBool", value: {data: true}, id_type: "FunctionConstantIndex", id: {data: 40}}]}]` (key names read from the
+  toolchain's parser errors), but this toolchain then fails ("cannot find private metadata") even for plain kernels.
+  Workaround used: a scratch copy of the source with the constant hard-wired, compiled with -gline-tables-only.
+- Disassembly, 32x32 K loop: ours 92 instructions per iteration, MLX's 32x32 qmm_t 109 (both 16 simdgroup MMAs, 24
+  threadgroup loads, 2 barriers). Ours is leaner per iteration yet 12 % slower at the same grid: the gap is outside the
+  loop.
+- Cause: gpu_counts() over one call of the cell (8 independent GEMMs on one x): 8 dispatches, 7 BARRIERS (split-K: 16 /
+  15). Every q8-family GEMM op declares an f16 scratch [N, K] (the dequantize + f16 GEMM path); all of them are one
+  arena range, so the hazard tracker saw a write-after-write on every op and serialized the GEMMs. MLX runs
+  independent kernels concurrently, filling each kernel's partial last wave.
+- Fix (options, default off): f16.q8_overlap = scratchIdleQ8: a call that takes a direct path (few rows / tensor /
+  steel tile, M <= f16.q8_direct_max_rows) without a K split declares the scratch idle. Split-K calls stay busy (their
+  shared partial buffer is ordered by that conflict). f16.q8_splitk_direct "MAXN:MINROWS": N <= MAXN at M >= MINROWS
+  never splits K (q8SkSlices, one function for the encoder and the predicate). qwen38: "1024:512".
+- Race (new arm first, same run): q80:k 512 1.018 -> 0.973 (628.9 vs MLX 646.2 us); 2048 ours 2590 -> 2493 us
+  (ratio 0.878 -> 0.901, MLX moved; recorded 0.951); q80:ba 512 0.960 -> 0.733, 16 0.167 -> 0.123; k 16 0.457 ->
+  0.458, k 128 0.566 -> 0.549, ba 128 0.363 -> 0.362, ba 2048 0.672 -> 0.670.
+- Also tried, no gain (deleted): half(q) * half(d) dequant in the split-K loader (bit-identical): 657.6 -> 656.1 us; split-K on 32x32 tiles (S 2): 1.20. Our f16 [N, K] GEMM at this shape: 827 us GPU (a wall-time probe of
+  independent calls had suggested ~600).
+- Tests: test_overlap_mixed_paths_q80 (split-K, direct, few rows, dequant path and a dependent link in one graph:
+  bit-identical with overlap on / off), a new GEMMS variant.
+- 06:49-06:51 recorded with the model's defaults (both options on): q80:k 512 / 2048 / 16: 0.973 / 0.957 / 0.458;
+  q80:ba 512 / 2048 / 16: 0.741 / 0.674 / 0.133. k 2048 and ba 2048 re-recorded 0.006 / 0.002 above their old values:
+  the same-race A/B had ours 2590 -> 2493 us at k 2048, MLX moved between runs (2547-2950 us); kept as recorded.
+  q8-family test files: 3860 passed (q8 / q4 / q40 / qk / qwen38) + q80 1199. L1: 154 / 154 won, geomean 0.757,
+  max 0.990 (l1_summary). Next: Level 2 (bench/models/bench_qwen38.py vs the recorded fastest reference per case).

@@ -28,7 +28,9 @@ GEMMS = [{"f16.q8_few_max_rows": "0"}, {"f16.q8_few_max_rows": "0", "f16.q8_dire
          {"f16.q80_half_dequant": "1", "f16.q8_bk": "64"}, {"f16.q8_tile_big": "128x64", "f16.q8_big_min_rows": "2"},
          {"f16.q8_tile_big": "128x32", "f16.q8_big_min_rows": "2"}, {"f16.q8_splitk": "512"}, {"f16.q8_splitk": "4096", "f16.q8_splitk_smax": "64", "f16.q8_splitk_small_n": "64"},
          {"f16.q8_swiglu_split": "0"}, {"f16.q8_swiglu_split": "1024", "f16.q8_big_min_rows": "2"},
-         {"f16.q8_splitk": "4096", "f16.q8_big_min_rows": "2"}]
+         {"f16.q8_splitk": "4096", "f16.q8_big_min_rows": "2"},
+         # 2026-12-18: no split for narrow GEMMs + idle scratch (overlap)
+         {"f16.q8_splitk": "768", "f16.q8_overlap": "1", "f16.q8_splitk_direct": "1024:2"}]
 TENSOR = [{"f16.q8_tensor_max_rows": "16"}, {"f16.q8_tensor_max_rows": "4096"},
           {"f16.q8_tensor_max_rows": "4096", "f16.q80_half_dequant": "1"},
           {"f16.q8_tensor_max_rows": "4096", "f16.q8_tensor_shared_min_rows": "17"},
@@ -186,6 +188,49 @@ def test_half_dequant_bit_exact_q80(m, k, n):
         a = run({"f16.q80_half_dequant": "0", **extra})
         b = run({"f16.q80_half_dequant": "1", **extra})
         assert np.array_equal(a.view(np.uint16), b.view(np.uint16)), f"{extra}: {np.sum(a != b)} elements differ"
+
+
+QWEN38_SPLIT = {"f16.q8_splitk": "768", "f16.q8_splitk_smax": "64", "f16.q8_splitk_small_n": "64"}
+
+
+@pytest.mark.parametrize("extra", [{}, {"f16.q8_direct_max_rows": "256"}], ids=IDS)
+def test_overlap_mixed_paths_q80(extra):
+    """f16.q8_overlap: independent q8_0 GEMMs on every path in one graph (split-K with the shared partial buffer,
+    direct tiles without a barrier, few rows, the dequantize + f16 GEMM scratch path, a dependent link) give the
+    same bits as with a barrier before every GEMM (overlap off)."""
+    r = np.random.default_rng(7)
+    shapes = [(512, 1024), (512, 5120), (512, 96), (128, 1024), (512, 1024), (8, 1024), (300, 512), (512, 5120)]
+    k = 1024
+    xs = {m: (r.standard_normal((m, k)) * 2).astype(np.float16) for m in sorted({m for m, _ in shapes})}
+    ws = []
+    for _, n in shapes:
+        ws.append(r.integers(-128, 128, size=(n, k), dtype=np.int16).astype(np.int8))
+        ws.append((np.abs(r.standard_normal((n, k // 32))) * 0.02 / np.sqrt(k / 64) + 1e-4).astype(np.float16))
+    ms = sorted(xs)
+    args = [xs[m] for m in ms] + ws
+
+    def fn(*a):
+        g = {m: lk.ops.to_gpu(a[i]) for i, m in enumerate(ms)}
+        w = [lk.ops.to_gpu(t) for t in a[len(ms):]]
+        outs = []
+        for j, (m, n) in enumerate(shapes):
+            outs.append(F.gemm_q80_opt_f16_gpu(g[m], w[2 * j], w[2 * j + 1]))
+        # a dependent link: the first output (512 x 1024 = 512 x K) feeds another GEMM
+        outs.append(F.gemm_q80_opt_f16_gpu(outs[0], w[0], w[1]))
+        return tuple(lk.ops.to_cpu(o) for o in outs)
+
+    def run(o):
+        return [t.numpy() for t in lk.compile(fn, input_types=_types(*args), options={**QWEN38_SPLIT, **extra, **o})(*args)]
+    a = run({})
+    b = run({"f16.q8_overlap": "1", "f16.q8_splitk_direct": "1024:512"})
+    c = run({"f16.q8_overlap": "1", "f16.q8_splitk_direct": "1024:512", "f16.q8_splitk": "0"})
+    ref_b = run({"f16.q8_splitk_direct": "1024:512"})
+    for i, (u, v) in enumerate(zip(ref_b, b)):
+        assert np.array_equal(u.view(np.uint16), v.view(np.uint16)), f"output {i} {shapes[i] if i < len(shapes) else 'dep'}"
+    ref_c = run({"f16.q8_splitk_direct": "1024:512", "f16.q8_splitk": "0"})
+    for i, (u, v) in enumerate(zip(ref_c, c)):
+        assert np.array_equal(u.view(np.uint16), v.view(np.uint16)), f"no-split output {i}"
+    assert len(a) == len(b)  # split vs no split: each path's bound is test_gemm_q80_nores's (VARIANTS)
 
 
 @pytest.mark.parametrize("dev", ["cpu", "gpu"])

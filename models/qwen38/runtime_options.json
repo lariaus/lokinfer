@@ -17,6 +17,10 @@
   "g4.dec_g6": "4,15,432",
   "_why_g4.dec_g6": "2026-12-18 L1 q38a 1:16384: at most 432 keys per split (16384 keys -> 38 splits x 4 kv heads instead of 15 x 4): 264.5 -> 237 us in both arm orders (ours / MLX 0.998 -> 0.894); 344 keys 247 us, 544 keys 258 us, 38 / 76 minimum splits 237 / 251 us. Contexts <= 6480 keep 15 splits (unchanged).",
   "f16.q8_gemv_small": "4x4:128",
-  "_why_f16.q8_gemv_small": "2026-12-18 L1 q80:ba decode (the packed beta | alpha projection, N 96, K 5120; CHAIN 48, one command buffer): 4x4 GEMV 2.8 us vs 8x1 3.3 us in both arm orders (MLX in_proj_b + in_proj_a 3.3-3.4 us); larger q8_0 projections keep 8x1 (4x2 was 2 % slower on qo / zout)."
+  "_why_f16.q8_gemv_small": "2026-12-18 L1 q80:ba decode (the packed beta | alpha projection, N 96, K 5120; CHAIN 48, one command buffer): 4x4 GEMV 2.8 us vs 8x1 3.3 us in both arm orders (MLX in_proj_b + in_proj_a 3.3-3.4 us); larger q8_0 projections keep 8x1 (4x2 was 2 % slower on qo / zout).",
+  "f16.q8_overlap": "1",
+  "f16.q8_splitk_direct": "1024:512",
+  "_why_f16.q8_overlap": "2026-12-18 L1 (ab_gpu_time.py MODEL=qwen38, ours / MLX, same race): every q8 GEMM op's f16 scratch is one arena range, so the hazard tracker put a barrier between independent GEMMs (q80:k 512: 8 dispatches, 7 barriers; MLX overlaps them). Direct-path calls without a K split now declare the scratch idle (scratchIdleQ8). With f16.q8_splitk_direct: q80:k 512 1.018 -> 0.973, 2048 ours 2590 -> 2493 us; q80:ba 512 0.960 -> 0.733, 16 0.167 -> 0.123; k 16 / 128, ba 128 / 2048 equal or better. Bit-identical (test_overlap_mixed_paths_q80).",
+  "_why_f16.q8_splitk_direct": "2026-12-18: k / v (N 1024) and beta | alpha (N 96) projections at >= 512 rows are issued beside independent siblings; with f16.q8_overlap their direct 64x64 tiles fill each other's last wave, so no K split (no partials / reduce): see f16.q8_overlap."
  }
 }

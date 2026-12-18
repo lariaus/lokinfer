@@ -172,6 +172,11 @@ the recorded page and agrees.
       L1 harness now runs our arm in one command buffer like MLX, docs/benchmarking.md); beta | alpha packed into one
       N 96 GEMM (vLLM in_proj_ba) + f16.q8_gemv_small 4x4 for N <= 128: q80:ba 0.85 / 0.14 / 0.36 / 0.93 / 0.67,
       alpha retired. L1 153 / 154 won (geomean 0.762). Open: q80:k 512 rows 1.003.
+      Status 06:45: q80:k 512: ten kernel variants lost; gpu_counts showed 7 barriers between 8 independent GEMMs (the
+      idle-scratch fix of 02:44 covered M = 1 only). f16.q8_overlap (direct, unsplit calls declare the scratch idle) +
+      f16.q8_splitk_direct 1024:512 (qwen38): 1.018 -> 0.973 raced, ba 512 0.96 -> 0.73, guards equal or better;
+      q80 tests 1199 passed (bit-identical overlap test). Next: rest of the q8-family tests, record the cells, then L2.
+      Status 06:51: recorded (3860 + 1199 tests passed): L1 154 / 154 won, geomean 0.757, max 0.990. Next: L2.
 - [ ] Q38.13 results.html entries + homepage shapes (L2 record vs the fastest reference)
 - [ ] Q38.14-15 beat every reference on every case (L1 then L2)
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests

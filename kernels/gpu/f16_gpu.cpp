@@ -2428,6 +2428,8 @@ struct Q8Psos {
   MTL::ComputePipelineState* sk[2] = {};  // [32x32, 64x64]
   int skMaxS = 8;   // f16.q8_splitk_smax: most K slices (MLX qmm_splitk: up to 512 / tiles)
   int skSmallN = 0; // f16.q8_splitk_small_n: N <= this splits on 32x32 tiles even at big-tile rows
+  int skDirN = 0, skDirRows = 0;  // f16.q8_splitk_direct "MAXN:MINROWS": N <= MAXN, M >= MINROWS never split K
+  bool overlap = false;  // f16.q8_overlap: direct-path calls declare their f16 scratch idle (KernelEntry::scratchIdle)
   // f16.q8_swiglu_split = max rows (0 = off): gate|up as one float-output direct GEMM over the 2N rows (into the
   // split-K buffer) + lk_f16o_swiglu_rows, instead of the fused kernel's two K loops per tile
   int swSplitMax = 0;
@@ -2575,6 +2577,11 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
     s->skTarget = std::atoi(kernelSetting(pc, "f16.q8_splitk", "0").c_str());
     s->skMaxS = std::max(2, std::atoi(kernelSetting(pc, "f16.q8_splitk_smax", "8").c_str()));
     s->skSmallN = std::atoi(kernelSetting(pc, "f16.q8_splitk_small_n", "0").c_str());
+    s->overlap = kernelSetting(pc, "f16.q8_overlap", "0") == "1";
+    if (std::string v = kernelSetting(pc, "f16.q8_splitk_direct"); !v.empty() && v != "0") {
+      if (std::sscanf(v.c_str(), "%d:%d", &s->skDirN, &s->skDirRows) != 2)
+        st = Status::error("f16.q8_splitk_direct: expected MAXN:MINROWS, got " + v);
+    }
     s->tensorMax = q40 || bits == 51 ? 0 : std::atoi(kernelSetting(pc, "f16.q8_tensor_max_rows", "1024").c_str());
     if (s->tensorMax > 16 && pc.gpu->device()->supportsFamily(MTL::GPUFamilyApple10)) {
       const std::string qn = bits == 4 ? "q4" : q80 ? "q80" : bits == 41 ? "q4k" : bits == 61 ? "q6k" : bits == 88 ? "mx8" : bits == 84 ? "mx4" : "q8";
@@ -2798,15 +2805,26 @@ void encodeDequantQ8(GpuContext& g, const Q8Psos& s, const BufRef& q, const BufR
 
 // Split-K of the direct q8 GEMM (no SwiGLU): S slices of K (S * tiles ~ the target, kc % 64 == 0) into float
 // partials, then lk_f16o_sk_reduce (+ residual). False = not applicable.
-bool encodeGemmQ8Sk(GpuContext& g, const Q8Psos& s, const BufRef& x, const BufRef& q, const BufRef& sc, const BufRef& bi,
-                    const BufRef& out, const BufRef* res, int m, int n, int k) {
-  if (s.skTarget <= 0 || n % 4) return false;
+// encodeGemmQ8Sk's slice count (< 2 = no split): one function for the encoder and scratchIdleQ8
+int q8SkSlices(const Q8Psos& s, int m, int n, int k) {
+  if (s.skTarget <= 0 || n % 4) return 0;
+  // f16.q8_splitk_direct (2026-12-18): narrow projections at many rows (k / v, beta | alpha) are issued beside
+  // independent siblings; with f16.q8_overlap their direct tiles fill each other's last wave, no partials / reduce
+  if (s.skDirN > 0 && n <= s.skDirN && m >= s.skDirRows) return 0;
   const bool big = m >= s.bigMin && n > s.skSmallN;
   const int bt = big ? 64 : 32, tm = (m + bt - 1) / bt, tn = (n + bt - 1) / bt;
-  if (tm * tn >= s.skTarget) return false;
+  if (tm * tn >= s.skTarget) return 0;
   int S = std::min(s.skMaxS, (s.skTarget + tm * tn - 1) / (tm * tn));
   while (S > 1 && (k % (S * 64) || size_t(S) * m * n * 4 > kSkBytes)) --S;
+  return S;
+}
+
+bool encodeGemmQ8Sk(GpuContext& g, const Q8Psos& s, const BufRef& x, const BufRef& q, const BufRef& sc, const BufRef& bi,
+                    const BufRef& out, const BufRef* res, int m, int n, int k) {
+  const int S = q8SkSlices(s, m, n, k);
   if (S < 2) return false;
+  const bool big = m >= s.bigMin && n > s.skSmallN;
+  const int bt = big ? 64 : 32, tm = (m + bt - 1) / bt, tn = (n + bt - 1) / bt;
   struct {
     int M, N, K, lda, ldb, tiles_n, tiles_m, k_iters, kc, shift_m;
   } p{m, n, k, k, k, tn, tm, k / S / 32, k / S, 0};
@@ -3163,6 +3181,18 @@ void runGemmIq4(ExecCtx& ctx, const KernelArgs& a) {
 // The q8-family GEMM ops (gemm[_add]_<fmt>_opt): M = 1 is always the GEMV (x, w, [res,] out only), never the f16
 // scratch nor the split-K buffer (KernelEntry::scratchIdle).
 bool scratchIdleM1(const KernelArgs& a) { return a.ints[0] == 1; }
+
+// f16.q8_overlap (2026-12-18): also idle when the call takes a direct path (few rows / tensor / steel tile, M <=
+// f16.q8_direct_max_rows) without splitting K: those never touch the f16 scratch nor the shared split-K buffer. Every
+// q8 op's scratch is the same arena range, so a busy scratch made each GEMM a barrier after the previous one:
+// independent projections of one input (q / k / v, gate / up) ran serialized, each kernel's partial last wave idle.
+// A split-K call stays busy: its shared partial buffer is ordered by that scratch conflict.
+bool scratchIdleQ8(const KernelArgs& a) {
+  const int64_t m = a.ints[0], k = a.ints[1], n = a.ints[2];
+  if (m == 1) return true;
+  const auto& s = *static_cast<const Q8Psos*>(a.state);
+  return s.overlap && m <= s.directMax && k % s.bk == 0 && q8SkSlices(s, int(m), int(n), int(k)) < 2;
+}
 
 // gemm_q40_opt (the Gemma 4 port: the projections feed a post-norm, no residual): ptrs x, q, s, b (= s), out, scratch
 // (f16[N, K]). ints x(M, K), q(N, K / 2), s, b, out(M, N), scratch. runGemmAddQ8 without the residual.
@@ -5854,26 +5884,26 @@ void registerGpuF16Kernels() {
   registerKernel({"gemm_add_nk_opt_f16_gpu", Device::Gpu, prepareNk, runGemmAddNk, destroyNk});
   registerKernel({"rmsnorm_gemm_nk_opt_f16_gpu", Device::Gpu, prepareNk, runRmsGemmNk<false>, destroyNk});
   registerKernel({"rmsnorm_gemm_swiglu_nk_opt_f16_gpu", Device::Gpu, prepareNk, runRmsGemmNk<true>, destroyNk});
-  registerKernel({"gemm_add_q8_opt_f16_gpu", Device::Gpu, prepareQ8, runGemmAddQ8, destroyQ8, scratchIdleM1});
+  registerKernel({"gemm_add_q8_opt_f16_gpu", Device::Gpu, prepareQ8, runGemmAddQ8, destroyQ8, scratchIdleQ8});
   registerKernel({"embedding_q8_opt_f16_gpu", Device::Gpu, preparePso<kEmbQ8>, runEmbeddingQ8, destroyPso});
   registerKernel({"lm_head_last_q8_opt_f16_gpu", Device::Gpu, preparePso<kLmHeadQ8>, runLmHeadQ8, destroyPso});
   registerKernel({"rmsnorm_gemm_q8_opt_f16_gpu", Device::Gpu, prepareQ8, runRmsGemmQ8<false>, destroyQ8});
   registerKernel({"rmsnorm_gemm_swiglu_q8_opt_f16_gpu", Device::Gpu, prepareQ8, runRmsGemmQ8<true>, destroyQ8});
-  registerKernel({"gemm_add_q4_opt_f16_gpu", Device::Gpu, prepareQ4, runGemmAddQ8, destroyQ8, scratchIdleM1});
+  registerKernel({"gemm_add_q4_opt_f16_gpu", Device::Gpu, prepareQ4, runGemmAddQ8, destroyQ8, scratchIdleQ8});
   registerKernel({"embedding_q4_opt_f16_gpu", Device::Gpu, preparePso<kEmbQ4>, runEmbeddingQ4, destroyPso});
   registerKernel({"lm_head_last_q4_opt_f16_gpu", Device::Gpu, preparePso<kLmHeadQ4>, runLmHeadQ4, destroyPso});
   registerKernel({"rmsnorm_gemm_q4_opt_f16_gpu", Device::Gpu, prepareQ4, runRmsGemmQ8<false>, destroyQ8});
   registerKernel({"rmsnorm_gemm_swiglu_q4_opt_f16_gpu", Device::Gpu, prepareQ4, runRmsGemmQ8<true>, destroyQ8});
   // Q8_0 (the GGUF ports): the q8 host code with bits 80; the ops pass the scales in the biases slot (never read)
-  registerKernel({"gemm_add_q80_opt_f16_gpu", Device::Gpu, prepareQ80, runGemmAddQ8, destroyQ8, scratchIdleM1});
-  registerKernel({"gemm_q80_opt_f16_gpu", Device::Gpu, prepareQ80, runGemmQ8NoRes, destroyQ8, scratchIdleM1});
+  registerKernel({"gemm_add_q80_opt_f16_gpu", Device::Gpu, prepareQ80, runGemmAddQ8, destroyQ8, scratchIdleQ8});
+  registerKernel({"gemm_q80_opt_f16_gpu", Device::Gpu, prepareQ80, runGemmQ8NoRes, destroyQ8, scratchIdleQ8});
   registerKernel({"gemm_iq4_opt_f16_gpu", Device::Gpu, prepareIq4, runGemmIq4<false>, destroyIq4, scratchIdleM1});
   registerKernel({"gemm_add_iq4_opt_f16_gpu", Device::Gpu, prepareIq4, runGemmIq4<true>, destroyIq4, scratchIdleM1});
   registerKernel({"embedding_q80_opt_f16_gpu", Device::Gpu, preparePso<kEmbQ80>, runEmbeddingQ8, destroyPso});
   registerKernel({"lm_head_last_q80_opt_f16_gpu", Device::Gpu, preparePso<kLmHeadQ80>, runLmHeadQ8, destroyPso});
   // Q4_0 (the Gemma 4 port): the q8 host code with bits 40 (GeGLU gated ops; the ops pass the scales as biases)
-  registerKernel({"gemm_q40_opt_f16_gpu", Device::Gpu, prepareQ40, runGemmQ8NoRes, destroyQ8, scratchIdleM1});
-  registerKernel({"gemm_add_q40_opt_f16_gpu", Device::Gpu, prepareQ40, runGemmAddQ8, destroyQ8, scratchIdleM1});
+  registerKernel({"gemm_q40_opt_f16_gpu", Device::Gpu, prepareQ40, runGemmQ8NoRes, destroyQ8, scratchIdleQ8});
+  registerKernel({"gemm_add_q40_opt_f16_gpu", Device::Gpu, prepareQ40, runGemmAddQ8, destroyQ8, scratchIdleQ8});
   registerKernel({"rmsnorm_gemm_q40_opt_f16_gpu", Device::Gpu, prepareQ40, runRmsGemmQ8<false>, destroyQ8});
   registerKernel({"rmsnorm_gemm_geglu_q40_opt_f16_gpu", Device::Gpu, prepareQ40, runRmsGemmQ8<true>, destroyQ8});
   registerKernel({"gemm_geglu_q40_opt_f16_gpu", Device::Gpu, prepareQ40, runRmsGemmQ8<true, true>, destroyQ8});
@@ -5881,20 +5911,20 @@ void registerGpuF16Kernels() {
   registerKernel({"rmsnorm_gemm_q80_opt_f16_gpu", Device::Gpu, prepareQ80, runRmsGemmQ8<false>, destroyQ8});
   registerKernel({"rmsnorm_gemm_swiglu_q80_opt_f16_gpu", Device::Gpu, prepareQ80, runRmsGemmQ8<true>, destroyQ8});
   // Q4_K / Q6_K (the GGUF Q4_K_M port): the q8 host code with bits 41 / 61; weights (q, meta, meta) / (q, h, meta)
-  registerKernel({"gemm_add_q4k_opt_f16_gpu", Device::Gpu, prepareQ4k, runGemmAddQ8, destroyQ8, scratchIdleM1});
-  registerKernel({"gemm_q4k_opt_f16_gpu", Device::Gpu, prepareQ4k, runGemmQ8NoRes, destroyQ8, scratchIdleM1});
+  registerKernel({"gemm_add_q4k_opt_f16_gpu", Device::Gpu, prepareQ4k, runGemmAddQ8, destroyQ8, scratchIdleQ8});
+  registerKernel({"gemm_q4k_opt_f16_gpu", Device::Gpu, prepareQ4k, runGemmQ8NoRes, destroyQ8, scratchIdleQ8});
   registerKernel({"rmsnorm_gemm_q4k_opt_f16_gpu", Device::Gpu, prepareQ4k, runRmsGemmQ8<false>, destroyQ8});
   registerKernel({"rmsnorm_gemm_swiglu_q4k_opt_f16_gpu", Device::Gpu, prepareQ4k, runRmsGemmQ8<true>, destroyQ8});
   registerKernel({"embedding_q4k_opt_f16_gpu", Device::Gpu, prepareVecPso<kEmbQ4k, kEmbQ4k8, kQkEmbV, kOne>, runEmbeddingQ4k, destroyVecPso});
   registerKernel({"lm_head_last_q4k_opt_f16_gpu", Device::Gpu, prepareQkHead<41>, runLmHeadQk, destroyQkv});
   registerKernel({"dequant_q4k_f16_gpu", Device::Gpu, preparePso<kDequantQ4k>, runDequantQk, destroyPso});
   // Q5_K (bits 51, the Qwen3.8 UD-Q5_K_M port): weights (q, h 5th bits u8[N, K / 8], meta Q4_K-style)
-  registerKernel({"gemm_add_q5k_opt_f16_gpu", Device::Gpu, prepareQ5k, runGemmAddQ8, destroyQ8, scratchIdleM1});
-  registerKernel({"gemm_q5k_opt_f16_gpu", Device::Gpu, prepareQ5k, runGemmQ8NoRes, destroyQ8, scratchIdleM1});
+  registerKernel({"gemm_add_q5k_opt_f16_gpu", Device::Gpu, prepareQ5k, runGemmAddQ8, destroyQ8, scratchIdleQ8});
+  registerKernel({"gemm_q5k_opt_f16_gpu", Device::Gpu, prepareQ5k, runGemmQ8NoRes, destroyQ8, scratchIdleQ8});
   registerKernel({"rmsnorm_gemm_q5k_opt_f16_gpu", Device::Gpu, prepareQ5k, runRmsGemmQ8<false>, destroyQ8});
   registerKernel({"rmsnorm_gemm_swiglu_q5k_opt_f16_gpu", Device::Gpu, prepareQ5k, runRmsGemmQ8<true>, destroyQ8});
-  registerKernel({"gemm_add_q6k_opt_f16_gpu", Device::Gpu, prepareQ6k, runGemmAddQ8, destroyQ8, scratchIdleM1});
-  registerKernel({"gemm_q6k_opt_f16_gpu", Device::Gpu, prepareQ6k, runGemmQ8NoRes, destroyQ8, scratchIdleM1});
+  registerKernel({"gemm_add_q6k_opt_f16_gpu", Device::Gpu, prepareQ6k, runGemmAddQ8, destroyQ8, scratchIdleQ8});
+  registerKernel({"gemm_q6k_opt_f16_gpu", Device::Gpu, prepareQ6k, runGemmQ8NoRes, destroyQ8, scratchIdleQ8});
   registerKernel({"rmsnorm_gemm_q6k_opt_f16_gpu", Device::Gpu, prepareQ6k, runRmsGemmQ8<false>, destroyQ8});
   registerKernel({"rmsnorm_gemm_swiglu_q6k_opt_f16_gpu", Device::Gpu, prepareQ6k, runRmsGemmQ8<true>, destroyQ8});
   registerKernel({"embedding_q6k_opt_f16_gpu", Device::Gpu, preparePso<kEmbQ6k>, runEmbeddingQ4, destroyPso});
