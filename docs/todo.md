@@ -187,6 +187,16 @@ the recorded page and agrees.
       defaults: 6 command buffers per step cost ~27 ms of GPU idle; gpu.early_commit 0 -> steady 56-60 ms vs MLX
       67-71. Drifting slow phases traced to 18.6 GB of swap in use (gone after the 09:15 reboot). Balanced
       ours / MLX rounds (bench/l2/qwen38_fwd.py) running for decode C=1024 / 16384.
+      Status 10:45: gpu.early_commit 0 default; load memory fixed (wired as it goes + uncached reads, commit a07d5b8).
+      Rounds (both engines capped ~700-800 MHz): decode C=1024 0.763, C=4096 0.852, C=16384 1.015 (LOSER). Counters:
+      q5k decode GEMV ALU-bound at the low clock (ALU limiter 93 %); racing 8-row GEMV variants at L2.
+      PAUSED by the user 10:41. 8-row race half done (A 4x4s 76.6, B q5k 4x8s 79.0, C q5k+q6k 4x8s 79.5 ms; first
+      half of A B C C B A only, not conclusive); 4x8s / 2x8s variants uncommitted.
+      Status 20:20: steady-state
+      racing (last 100 of 150 back-to-back calls): q5k + q6k GEMV 4x8s won 1-3 % capped but lost 9 % at L1 (full
+      clock, q5k:gate 0.92 -> 1.00): reverted to 4x4s, 4x8s / 8x8s deleted;
+      SwiGLU GEMV fusion raced, no gain, deleted. Next: decode
+      attention variants under the cap (C=16384), then L2 record (both engines, same session).
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests
 
 - Done since: v0.0.3 full test + tag (T, 2026-12-08) and the embedding options (E, 2026-12-08: LOKINFER_MODELS, next tag); both archived.

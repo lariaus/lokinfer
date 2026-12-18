@@ -71,6 +71,8 @@ def main():
     ap.add_argument("--settle", type=float, default=0.0, help="idle seconds after the untimed prefill")
     ap.add_argument("--quiet", action="store_true", help="series back to back (no sensor reads between calls), walls "
                     "printed at the end")
+    ap.add_argument("--tail", type=int, default=0, help="--quiet: also the median of the last N calls (the capped "
+                    "steady state: the GPU clock drops after ~1 s of back-to-back decode)")
     ap.add_argument("--gaps", default="0", help="--quiet: comma list of idle ms between calls, one series each")
     ap.add_argument("--plain", action="store_true", help="series without command-buffer time recording (wall only)")
     ap.add_argument("--series-only", action="store_true", help="the series right after the prefill (+ settle), nothing else")
@@ -131,7 +133,8 @@ def main():
                     ws.append((time.perf_counter() - t) * 1e3)
                     if gap > 0:
                         time.sleep(gap / 1e3)
-                print(f"  gap {gap} ms: median {statistics.median(ws):.1f} ms", flush=True)
+                tail = f", tail{a.tail} {statistics.median(ws[-a.tail:]):.1f} ms" if a.tail else ""
+                print(f"  gap {gap} ms: median {statistics.median(ws):.1f} ms{tail}", flush=True)
                 for i in range(0, a.series, 10):
                     print(f"  calls {i:3d}+: " + " ".join(f"{w:5.1f}" for w in ws[i:i + 10]), flush=True)
             for i in range(0 if a.quiet else a.series):

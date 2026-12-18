@@ -678,3 +678,45 @@ gated_delta_net.metal; mlx-lm 0.32.2 kernels/gated_delta.py, models/qwen3_5; MLX
   no MLX issue. Nothing authoritative on the cap.
 - Ours already: Q5_K / Q6_K HX paths decode nibbles and high bits as f16 subnormals read by f32 fmas (no shifts, no
   integer converts). Next: counters at the capped clock to see whether q5k / q6k are ALU- or latency-bound there.
+
+## 2026-12-18 10:15-10:45 · decode under the cap: rounds, counters, 8-row GEMVs
+- gpu.early_commit 0 made the qwen38 default (runtime_options.json, measured _why_).
+- Balanced round (default options, MLX alongside): decode C=4096 0.852, C=16384 1.015 (ours 92.6 / 76.0, MLX 79.2 /
+  86.9: +-10 % between runs of one engine; MLX's C=16384 often measures faster than its C=4096 in the same process).
+- bench/l2/qwen38_fwd.py --record: records both engines' medians of the same session (a reference row from another
+  day / clock state is not comparable).
+- prof-lokinfer counters 'gemm_q5k q38 gate M=1 [5120x17408]': GPU performance state "Minimum" for the whole run;
+  ALU limiter 93 %, buffer read limiter 40 %, F32 utilization 38 %: at the low clock the decode GEMV is ALU-bound
+  and most ALU work is not the dot-product fmas. prof-lokinfer lines lk_q5k_gemv_ks_4x4s (426 instructions): fmas 34 %
+  (half of them the 5th bits: 16 fmas per 16 values next to 16 for the nibbles), 5th-bit masks 11 %, per-step x
+  pre-scale + addressing ~15 % shared by only 4 rows.
+- 8-row variants added (lk_q5k / lk_q6k_gemv_ks_4x8s, 2x8s): 728 instructions per 128 values per step vs 426 per 64
+  (-15 % per value), 97 GPRs (512 threads) vs 57 (832), no spills. Raced at L2 under the cap (A B C C B A).
+- Next idea if it helps only a bit: fold the 5th bit into the nibble before the fma (one fma per value instead of
+  two) via a load-time repack of the 5th-bit plane so no shift is needed.
+
+## 2026-12-18 19:25-20:17 · steady-state racing; 4x8s adopted; SwiGLU GEMV fusion lost (deleted)
+- Racing method for decode under the cap: prof_qwen38_decode.py --series 150 --tail 100 (median of the last 100
+  back-to-back calls = the capped steady state; a 60-call median straddles the clock drop and swung 60 <-> 78 ms for
+  one arm). Balanced A B C C B A, one process per arm (~30 s each at C=1024).
+- 8-row GEMVs: C=1024 81.7 / 80.5 / 79.4 ms (4x4s / q5k 4x8s / q5k + q6k 4x8s), C=16384 94.6 / 93.7 / 93.5:
+  f16.q5k_gemv = f16.q6k_gemv = 4x8s for qwen38 (2x8s variants deleted, never raced).
+- Gate / up GEMVs + silu_mul as one SwiGLU GEMV over packed [gate ; up] (44 of 64 layers share a K-quant format):
+  gemm_swiglu_{q4k,q5k,q6k} on the existing pre-normalized path, tests passed, golden passed. Raced twice
+  (A B C C B A x2): unfused 79.1, fused 4x4s twin 79.5, fused 4x8s twin (118 GPRs, 384 threads) 80.8 ms. No gain:
+  the two GEMVs already overlap (independent, no barrier) and silu_mul is 0.4 ms per token. Deleted (op, option,
+  wiring). The rmsnorm fusion was not tried: Qwen3.8's norm gains are f32 and none of the 128 is f16-exact (the
+  fused op takes an f16 gain: lossy). Sources: llama.cpp #16715 (CUDA GLU-fused GEMV +5 % tg), ds4 PR 15 (Metal
+  gate+up pairing slower).
+
+### 2026-12-18 20:20-20:28: 8-row GEMVs lose at L1, reverted
+
+- L1 guard race of the 12 q5k / q6k M = 1 cells with 4x8s (CHAIN 48, normal full clock): every q5k cell and most
+  q6k cells got worse, q5k:gate 0.920 -> 1.001 (a loser). Same-session A B B A: q5k:gate 4x4s 169.5 / 170.2 us,
+  4x8s 185.6 / 186.3 (MLX 185); q5k:qo 127.8 / 127.6 vs 141.7 / 142.0. At full clock the GEMV is not ALU-bound and
+  4x8s halves the threads per row (16 instead of 32): less latency hiding.
+- 8x8s (8 rows, 8 simdgroups splitting K = 32 threads per row): q5k:gate 212.6 us (1.148), qo 161 us (1.09): worse
+  still (register pressure: llama.cpp fixed a Q5_K GEMV register spill in #20399; its Q5_K / Q6_K GEMVs keep 2
+  rows per simdgroup).
+- Reverted: f16.q5k_gemv / f16.q6k_gemv back to the default 4x4s, 4x8s / 8x8s deleted. The capped-clock gain
+  (1-3 % at L2) does not pay for a 9 % L1 loss at full clock; never regress a recorded cell.

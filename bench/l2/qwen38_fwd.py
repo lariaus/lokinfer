@@ -26,6 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PY = sys.executable
+MODEL = "Qwen3.8-27B-UD-Q5_K_M"
 
 
 def _run(cmd):
@@ -57,6 +58,8 @@ def main():
     ap.add_argument("--ref", default="MLX", choices=["MLX", "llama.cpp"])
     ap.add_argument("--rounds", type=int, default=1)
     ap.add_argument("--opts", default="")
+    ap.add_argument("--record", action="store_true",
+                    help="record both engines' medians (perf/results.json): the same session, the same machine state")
     a = ap.parse_args()
     ours, refs = {c: [] for c in a.case}, {c: [] for c in a.case}
     for r in range(a.rounds):
@@ -72,6 +75,18 @@ def main():
             print(f"{c:16s} {o:9.2f} {f:10.2f}   {o / f:.3f}   (ours {', '.join(f'{v:.1f}' for v in ours[c])}; "
                   f"ref {', '.join(f'{v:.1f}' for v in refs[c])})", flush=True)
     print(json.dumps({"ours": ours, "ref": refs, "opts": a.opts}))
+    if a.record:  # 2026-12-18: references recorded alongside ours (a reference row from another day, another clock
+        # state, is not comparable: MLX decode C=1024 67.3 ms recorded vs 87-98 ms in today's sessions)
+        sys.path.insert(0, str(ROOT / "bench"))
+        import perfdb
+        state = perfdb.machine_state()
+        note = (f"bench/l2/qwen38_fwd.py: median of {a.rounds} balanced round(s) (ours / {a.ref} / {a.ref} / ours, one "
+                f"process each)")
+        for c in a.case:
+            if ours[c] and refs[c]:
+                perfdb.record(MODEL, "Mac GPU", c, "lokinfer", statistics.median(ours[c]), state=state, notes=note)
+                perfdb.record(MODEL, "Mac GPU", c, a.ref, statistics.median(refs[c]), state=state, notes=note)
+        print("recorded", flush=True)
 
 
 if __name__ == "__main__":
