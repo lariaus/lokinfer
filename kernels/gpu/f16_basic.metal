@@ -691,6 +691,19 @@ kernel void lk_f16_kv_write(device half* kc [[buffer(0)]], device half* vc [[buf
   kc[size_t(r) * p.d + e] = k[size_t(i) * p.d + e];
   vc[size_t(r) * p.d + e] = v[size_t(i) * p.d + e];
 }
+// lk_f16_kv_write with 8 halves (one 16-byte load / store) per thread (f16.kv_write_v 8; D % 8 == 0, 16-byte aligned
+// buffers: the host checks).
+kernel void lk_f16_kv_write8(device half* kc [[buffer(0)]], device half* vc [[buffer(1)]],
+                             const device half* k [[buffer(2)]], const device half* v [[buffer(3)]],
+                             const device long* pos [[buffer(4)]], constant LkF16KvParams& p [[buffer(5)]],
+                             uint2 gid [[thread_position_in_grid]]) {
+  const uint c = gid.x, i = gid.y;
+  const long r = pos[0] + long(i);
+  if (c >= p.d / 8 || i >= p.t || r < 0 || r >= long(p.cap)) return;
+  const size_t d8 = p.d / 8;
+  reinterpret_cast<device uint4*>(kc)[size_t(r) * d8 + c] = reinterpret_cast<const device uint4*>(k)[size_t(i) * d8 + c];
+  reinterpret_cast<device uint4*>(vc)[size_t(r) * d8 + c] = reinterpret_cast<const device uint4*>(v)[size_t(i) * d8 + c];
+}
 
 // ---- audio_cnn: conv2d 3x3, stride 2, pad 1, + bias, GELU(erf), NHWC (H = time, W = freq), one chunk --------------
 

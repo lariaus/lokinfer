@@ -173,3 +173,17 @@ kernel void lk_q38_sigmoid_mul(const device half* x [[buffer(0)]], const device 
   if (i >= p.n) return;
   out[i] = half(float(x[i]) / (1.0f + precise::exp(-float(g[i]))));
 }
+// lk_q38_sigmoid_mul with V half4 per thread (q38.sigmoid_mul_v 4 / 8; n % (4 V) == 0, 8-byte aligned buffers): the
+// same per-element formula, bit-identical.
+template <uint V>
+[[kernel]] void lk_q38_sigmoid_mul_v(const device half4* x [[buffer(0)]], const device half4* g [[buffer(1)]],
+                                     device half4* out [[buffer(2)]], constant LkQ38EltParams& p [[buffer(3)]],
+                                     uint i [[thread_position_in_grid]]) {
+  if (i >= p.n / (4 * V)) return;
+  for (uint e = 0; e < V; ++e) {
+    const uint j = i * V + e;
+    out[j] = half4(float4(x[j]) / (1.0f + precise::exp(-float4(g[j]))));
+  }
+}
+template [[host_name("lk_q38_sigmoid_mul4")]] [[kernel]] decltype(lk_q38_sigmoid_mul_v<1>) lk_q38_sigmoid_mul_v<1>;
+template [[host_name("lk_q38_sigmoid_mul8")]] [[kernel]] decltype(lk_q38_sigmoid_mul_v<2>) lk_q38_sigmoid_mul_v<2>;

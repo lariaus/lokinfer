@@ -5157,6 +5157,13 @@ the measured ceilings. What the Llama 3 port learned the hard way:
     Keep it conservative: a kernel that also writes a buffer the tracker cannot see (a shared split-K partials buffer)
     must keep reporting its scratch as used. Drifting arms: with a ~1 GB weight the 2nd / 3rd arm of one run read
     10-40 % slower for BOTH engines; race each candidate as the first arm when the arms are that close.
+30. **Small ops are a level-1 cell too, and vector width is per size (2026-12-18):** norms, RoPE, gates, KV writes
+    and the embedding gather each need their own L1 case (bench/external/ab_gpu_time.py `q38s:OP`): the port's
+    one-element-per-thread kernels lost 1.5-2.8x at prefill sizes (a 256-wide head norm on a whole threadgroup, an
+    embedding that re-decoded the K-quant scale per value, 2-byte copies). The fixes (one simdgroup per head with
+    simd_sum; 8 values per thread with one scale decode; 16-byte copies; the head norm fused with RoPE) won 2-4x.
+    But a vectorized elementwise kernel LOST at 1-128 rows (fewer threadgroups on a launch-bound op: 5.7 -> 8.8 us),
+    so race every width at every row count and pick by size in the run function.
 24. **A phone test run that sits in `sock_recv` with ~0 CPU: FIRST check the transport** (`xcrun devicectl device info
     details --device UDID | grep 'Transport Type'`): `localNetwork` = Wi-Fi only, no USB cable -> plug it in (2026-12-03: an
     hour of server debugging; scripts/ios_deploy.sh now refuses wireless). Then it is a server-side stall: check the phone

@@ -160,6 +160,14 @@ the recorded page and agrees.
       attention decode 0.71-1.00 / prefill 0.22-0.98 recorded; compile-time B-loader guard (q8_0 / iq4) -> iq4 cells
       -2..-3 %. Open: q8_0 k 512 1.003, alpha decode 1.87 (48-way overlap cell). Unmeasured: rmsnorm, rope, kv write,
       sigmoid_mul, silu_mul, embedding (new harness case next).
+      Status 04:48: small-op case q38s:OP (rms / qnr / knr / sigmul / silumul / kvw / emb x 5 row counts): opt rmsnorm
+      (registers, half4, simd_sum) + fused head norm + RoPE op -> rms 0.47-0.67, qnr 0.24-0.57, knr 0.33-0.59 (were
+      up to 2.8). Batch B losers: emb 512 / 2048 (2.0), kvw 1 / 2048 (1.48 / 1.45), sigmul 512 (1.05): vectorized
+      variants (8 values / thread q4k embedding, 16-byte kv copies, half4 sigmoid_mul; options, bit-identical
+      tests pass) racing.
+      Status 05:11: vectorized variants recorded, picked by size (v 8 lost at <= 128 rows: launch-bound): emb 0.08-0.58,
+      kvw 0.63-0.98, sigmul 0.50-0.92, silumul 0.77-0.98; decode attention 16384 keys: cap 432 keys per split (38
+      splits) 0.998 -> 0.893. L1 152 / 154 won (geomean 0.772). Open: q80:alpha decode 1.866, q80:k 512 1.003.
 - [ ] Q38.13 results.html entries + homepage shapes (L2 record vs the fastest reference)
 - [ ] Q38.14-15 beat every reference on every case (L1 then L2)
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests

@@ -66,7 +66,7 @@
     },
     {
      "status": "doing",
-     "title": "Q38.11-12 first optimization (L1 vs MLX at every shape) - 04:06: 117 / 119 cells won (geomean 0.866); open: q8_0 k 512 1.003, alpha decode 1.87; unmeasured: rmsnorm, rope, kv write, sigmoid_mul, silu_mul, embedding",
+     "title": "Q38.11-12 first optimization (L1 vs MLX at every shape) - 05:11: 152 / 154 cells won (geomean 0.772); small ops + decode 16384 flipped; open: q80:alpha decode 1.866, q80:k 512 1.003",
      "eta_hours": 4
     },
     {

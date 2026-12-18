@@ -5517,6 +5517,26 @@ template <uint BITS>
   out[size_t(i) * p.d + j] = half(lk_qk_value(BITS, q, sc, bi, r, j, p.d));
 }
 template [[host_name("lk_q4k_embedding")]] [[kernel]] decltype(lk_qk_embedding<41>) lk_qk_embedding<41>;
+// lk_qk_embedding with 8 consecutive values per thread (f16.qk_emb_v 8, Q4_K only, 2026-12-18): one 32-bit load of the
+// 8 nibbles (value k = nibble k % 2 of byte k / 2, so values 8c .. 8c + 7 are the 4 bytes at 4c), one scale / offset
+// decode (8 values never cross a 32-value sub-block), the same fma per value as lk_qk_value, one 16-byte store.
+// Bit-identical to lk_q4k_embedding. Needs D % 8 == 0 and 16-byte aligned out rows (the host checks).
+[[kernel]] void lk_q4k_embedding8(const device long* ids [[buffer(0)]], const device uchar* q [[buffer(1)]],
+                                  const device half* sc [[buffer(2)]], const device half* bi [[buffer(3)]],
+                                  device half* out [[buffer(4)]], constant LkQ8EmbParams& p [[buffer(5)]],
+                                  uint2 gid [[thread_position_in_grid]]) {
+  const uint c = gid.x, i = gid.y;
+  if (c >= p.d / 8 || i >= p.t) return;
+  const long id = ids[i];
+  const size_t r = (id >= 0 && id < long(p.v)) ? size_t(id) : 0;
+  const uint k = 8 * c;
+  const uint w = *reinterpret_cast<const device uint*>(q + r * (p.d / 2) + k / 2);
+  const float2 so = lk_q4k_so(reinterpret_cast<const device uchar*>(sc) + r * lk_q4k_meta_row(p.d), k);
+  half o[8];
+  for (uint e = 0; e < 8; ++e) o[e] = half(fma(so.x, float((w >> (4 * e)) & 0xFu), -so.y));
+  *reinterpret_cast<device half4*>(out + size_t(i) * p.d + k) = half4(o[0], o[1], o[2], o[3]);
+  *reinterpret_cast<device half4*>(out + size_t(i) * p.d + k + 4) = half4(o[4], o[5], o[6], o[7]);
+}
 template [[host_name("lk_q6k_embedding")]] [[kernel]] decltype(lk_qk_embedding<61>) lk_qk_embedding<61>;
 template [[host_name("lk_q6h_embedding")]] [[kernel]] decltype(lk_qk_embedding<62>) lk_qk_embedding<62>;
 template [[host_name("lk_mx8_embedding")]] [[kernel]] decltype(lk_qk_embedding<88>) lk_qk_embedding<88>;

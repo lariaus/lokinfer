@@ -277,6 +277,21 @@ def test_sigmoid_mul(shape):
     check_f16(F.sigmoid_mul_f16_gpu(G(x), G(g)), ref, extra=2.0 ** -20 * np.abs(ref.numpy()), what="sigmoid_mul")
 
 
+@pytest.mark.parametrize("v", ["4", "8"])
+@pytest.mark.parametrize("shape", [(1, 6144), (171, 6144), (3, 12), (7, 33)])  # 171 x 6144 >= 2^20: vector path
+def test_sigmoid_mul_vec(shape, v):
+    """q38.sigmoid_mul_v 4 / 8: bit-identical to the one-element-per-thread kernel (sizes it cannot tile fall back)."""
+    import lokinfer as lk
+    r = rng(sum(shape) + int(v))
+    x, g = h16(r, *shape, scale=2), h16(r, *shape, scale=8)
+
+    def fn(x_, g_):
+        return lk.ops.to_cpu(F.sigmoid_mul_f16_gpu(lk.ops.to_gpu(x_), lk.ops.to_gpu(g_)))
+    want = _compiled(fn, [x, g], {"q38.sigmoid_mul_v": "1"})
+    got = _compiled(fn, [x, g], {"q38.sigmoid_mul_v": v})
+    assert np.array_equal(got.view(np.uint16), want.view(np.uint16))
+
+
 @pytest.mark.parametrize("t,hk,hv,pos", [(1, 16, 48, 0), (1, 16, 48, 9), (1, 2, 6, 3), (2, 16, 48, 5), (5, 2, 6, 0),
                                          (40, 16, 48, 0), (17, 2, 6, 11)])
 @pytest.mark.parametrize("dec", ["0", "ring", "ring3"])

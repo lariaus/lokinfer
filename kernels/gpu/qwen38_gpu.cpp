@@ -363,22 +363,47 @@ void runGdnGatedNorm(ExecCtx& ctx, const KernelArgs& a) {
   g.dispatchThreadgroups(psoOf(a), (groups + 7) / 8, 1, 1, 256, 1, 1);
 }
 
-// sigmoid_mul: ptrs x, g, out. ints x(R, C), g, out.
+// sigmoid_mul: ptrs x, g, out. ints x(R, C), g, out. q38.sigmoid_mul_v 4 / 8: 4 or 8 halves per thread
+// (lk_q38_sigmoid_mul4 / 8) when n % v == 0 and the buffers are 8-byte aligned; 1 = one element per thread.
+struct SigMulState {
+  MTL::ComputePipelineState* basic;
+  MTL::ComputePipelineState* vec[2];
+  uint32_t v;
+};
+Status prepareSigMul(PrepareCtx& pc, const Op&, void** state) {
+  auto* s = new SigMulState;
+  *state = s;
+  s->basic = pc.gpu->pipeline("lk_q38_sigmoid_mul");
+  s->vec[0] = pc.gpu->pipeline("lk_q38_sigmoid_mul4");
+  s->vec[1] = pc.gpu->pipeline("lk_q38_sigmoid_mul8");
+  s->v = u32(std::atoi(kernelSetting(pc, "q38.sigmoid_mul_v", "1").c_str()));
+  if (s->v != 1 && s->v != 4 && s->v != 8) return Status::error("q38.sigmoid_mul_v: 1, 4 or 8");
+  if (!s->basic || !s->vec[0] || !s->vec[1]) return Status::error("sigmoid_mul: missing GPU kernels");
+  return Status::ok();
+}
+void destroySigMul(void* s) { delete static_cast<SigMulState*>(s); }
 void runSigmoidMul(ExecCtx& ctx, const KernelArgs& a) {
+  const auto& s = *static_cast<const SigMulState*>(a.state);
   const uint32_t n = u32(a.ints[0] * a.ints[1]);
   if (n == 0) return;
   GpuContext& g = *ctx.gpu;
   g.beginDispatch();
   for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
   g.bindParams(3, &n, sizeof n);
-  g.dispatch(psoOf(a), n, 1, 1, 256, 1, 1);
+  // From 2^20 elements only: below that (<= 128 rows of 6144) one element per thread wins (more threadgroups for
+  // a launch-bound op; 2026-12-18 race: 1 row 5.7 vs 8.8 us, 128 rows 16.4 vs 18.4), above it v 8 (512 rows 68 vs 72).
+  bool vec = s.v > 1 && n % s.v == 0 && n >= (1u << 20);
+  for (uint32_t i = 0; i < 3 && vec; ++i) vec = a.bufs[i].offset % 8 == 0;
+  if (vec)
+    g.dispatch(s.vec[s.v == 8], n / s.v, 1, 1, 256, 1, 1);
+  else
+    g.dispatch(s.basic, n, 1, 1, 256, 1, 1);
 }
 
 constexpr char kDequantQ5k[] = "lk_q38_dequant_q5k";
 constexpr char kDequantIq4[] = "lk_q38_dequant_iq4";
 constexpr char kGdnConv[] = "lk_q38_gdn_conv";
 constexpr char kGdnGatedNorm[] = "lk_q38_gated_norm";
-constexpr char kSigmoidMul[] = "lk_q38_sigmoid_mul";
 
 }  // namespace
 
@@ -392,7 +417,7 @@ void registerGpuQwen38Kernels() {
   registerKernel({"gdn_rec_opt_f16_gpu", Device::Gpu, prepareGdnRec, runGdnRecOpt, destroyGdnRec});
   registerKernel({"gdn_core_opt_f16_gpu", Device::Gpu, prepareGdnCore, runGdnCoreOpt, destroyGdnCore});
   registerKernel({"gdn_gated_norm_f16_gpu", Device::Gpu, preparePso<kGdnGatedNorm>, runGdnGatedNorm, destroyPso});
-  registerKernel({"sigmoid_mul_f16_gpu", Device::Gpu, preparePso<kSigmoidMul>, runSigmoidMul, destroyPso});
+  registerKernel({"sigmoid_mul_f16_gpu", Device::Gpu, prepareSigMul, runSigmoidMul, destroySigMul});
 }
 
 }  // namespace lk::rt

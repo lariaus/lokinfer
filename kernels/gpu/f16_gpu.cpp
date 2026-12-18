@@ -49,6 +49,22 @@ Status preparePso(PrepareCtx& pc, const Op&, void** state) {
 void destroyPso(void* s) { delete static_cast<PsoState*>(s); }
 MTL::ComputePipelineState* psoOf(const KernelArgs& a) { return static_cast<const PsoState*>(a.state)->pso; }
 
+// A basic kernel + a vectorized variant picked by a kernel setting (Setting: "1" = basic, else the variant's width);
+// the run function falls back to the basic kernel when a shape / alignment does not fit the variant.
+struct VecPsoState : PsoState {
+  MTL::ComputePipelineState* vec;
+  int v;
+};
+template <const char* Basic, const char* Vec, const char* Setting, const char* Default>
+Status prepareVecPso(PrepareCtx& pc, const Op&, void** state) {
+  MTL::ComputePipelineState* pso = pc.gpu->pipeline(Basic);
+  MTL::ComputePipelineState* vec = pc.gpu->pipeline(Vec);
+  if (!pso || !vec) return Status::error(std::string("missing GPU kernel function ") + (pso ? Vec : Basic));
+  *state = new VecPsoState{{pso}, vec, std::atoi(kernelSetting(pc, Setting, Default).c_str())};
+  return Status::ok();
+}
+void destroyVecPso(void* s) { delete static_cast<VecPsoState*>(s); }
+
 void bindArg(GpuContext& g, uint32_t slot, const KernelArgs& a, uint32_t i, uint64_t extraOffset = 0) {
   g.bind(slot, static_cast<MTL::Buffer*>(a.bufs[i].mtlBuffer), a.bufs[i].offset + extraOffset);
 }
@@ -591,7 +607,15 @@ void runKvWrite(ExecCtx& ctx, const KernelArgs& a) {
   g.beginDispatch();
   for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
   g.bindParams(5, &p, sizeof p);
-  g.dispatch(psoOf(a), p.d, p.t, 1, 256, 1, 1);
+  // f16.kv_write_v 8: 8 halves (16 bytes) per thread when every row start is 16-byte aligned
+  const auto& s = *static_cast<const VecPsoState*>(a.state);
+  // from 32768 halves per cache (2026-12-18 race, D 1024: 1 row 5.4 vs 5.6 us scalar better, 16 rows tie, 128+ v 8)
+  bool vec = s.v == 8 && p.d % 8 == 0 && uint64_t(p.t) * p.d >= 32768;
+  for (uint32_t i = 0; i < 4 && vec; ++i) vec = a.bufs[i].offset % 16 == 0;
+  if (vec)
+    g.dispatch(s.vec, p.d / 8, p.t, 1, std::min<uint32_t>(256, p.d / 8), 1, 1);
+  else
+    g.dispatch(s.pso, p.d, p.t, 1, 256, 1, 1);
 }
 
 // ---- audio_cnn --------------------------------------------------------------------------------------------------
@@ -3201,6 +3225,18 @@ void runEmbeddingQ4(ExecCtx& ctx, const KernelArgs& a) {
   g.bindParams(5, p, sizeof p);
   g.dispatch(psoOf(a), uint64_t(d), uint64_t(t), 1, 256, 1, 1);
 }
+// embedding_q4k_opt: f16.qk_emb_v 8 = lk_q4k_embedding8 (8 values per thread; 16-byte aligned out rows)
+void runEmbeddingQ4k(ExecCtx& ctx, const KernelArgs& a) {
+  const auto& s = *static_cast<const VecPsoState*>(a.state);
+  const int64_t t = a.ints[0], v = a.ints[1], d = 2 * a.ints[2];
+  if (s.v != 8 || t == 0 || d % 64 != 0 || a.bufs[4].offset % 16 != 0) return runEmbeddingQ4(ctx, a);
+  GpuContext& g = *ctx.gpu;
+  const uint32_t p[3] = {u32(t), u32(d), u32(v)};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
+  g.bindParams(5, p, sizeof p);
+  g.dispatch(s.vec, uint64_t(d / 8), uint64_t(t), 1, 256, 1, 1);
+}
 
 // embedding_q6h_opt / dequant_q6h (the certified Q6_K head layout, F11 2026-11-28): q (t5 plane) u8[V, D * 5 / 8].
 void runEmbeddingQ6h(ExecCtx& ctx, const KernelArgs& a) {
@@ -5734,6 +5770,11 @@ constexpr char kScatter[] = "lk_f16_scatter_audio";
 constexpr char kAttnWindow[] = "lk_f16_attention_window";
 constexpr char kAttnGqa[] = "lk_f16_attention_gqa";
 constexpr char kKvWrite[] = "lk_f16_kv_write";
+constexpr char kKvWrite8[] = "lk_f16_kv_write8";
+constexpr char kKvWriteV[] = "f16.kv_write_v";
+constexpr char kOne[] = "1";
+constexpr char kEmbQ4k8[] = "lk_q4k_embedding8";
+constexpr char kQkEmbV[] = "f16.qk_emb_v";
 constexpr char kOptLmHead[] = "lk_f16o_lm_head";
 constexpr char kOptQkr[] = "lk_f16o_qknorm_rope_kv";
 
@@ -5765,7 +5806,7 @@ void registerGpuF16Kernels() {
   registerKernel({"probe_rows_gpu", Device::Gpu, preparePso<kProbeRows>, runProbeRows, destroyPso});
   registerKernel({"scatter_audio_f16_gpu", Device::Gpu, preparePso<kScatter>, runScatterAudio, destroyPso});
   registerKernel({"attention_window_f16_gpu", Device::Gpu, preparePso<kAttnWindow>, runAttentionWindow, destroyPso});
-  registerKernel({"kv_write_f16_gpu", Device::Gpu, preparePso<kKvWrite>, runKvWrite, destroyPso});
+  registerKernel({"kv_write_f16_gpu", Device::Gpu, prepareVecPso<kKvWrite, kKvWrite8, kKvWriteV, kOne>, runKvWrite, destroyVecPso});
   registerKernel({"attention_gqa_f16_gpu", Device::Gpu, preparePso<kAttnGqa>, runAttentionGqa, destroyPso});
   // Q5 optimized kernels (f16_fused.metal)
   registerKernel({"gemm_opt_f16_gpu", Device::Gpu, prepareOptGemm, runOptGemm<false, false, false, false, false>,
@@ -5830,7 +5871,7 @@ void registerGpuF16Kernels() {
   registerKernel({"gemm_q4k_opt_f16_gpu", Device::Gpu, prepareQ4k, runGemmQ8NoRes, destroyQ8, scratchIdleM1});
   registerKernel({"rmsnorm_gemm_q4k_opt_f16_gpu", Device::Gpu, prepareQ4k, runRmsGemmQ8<false>, destroyQ8});
   registerKernel({"rmsnorm_gemm_swiglu_q4k_opt_f16_gpu", Device::Gpu, prepareQ4k, runRmsGemmQ8<true>, destroyQ8});
-  registerKernel({"embedding_q4k_opt_f16_gpu", Device::Gpu, preparePso<kEmbQ4k>, runEmbeddingQ4, destroyPso});
+  registerKernel({"embedding_q4k_opt_f16_gpu", Device::Gpu, prepareVecPso<kEmbQ4k, kEmbQ4k8, kQkEmbV, kOne>, runEmbeddingQ4k, destroyVecPso});
   registerKernel({"lm_head_last_q4k_opt_f16_gpu", Device::Gpu, prepareQkHead<41>, runLmHeadQk, destroyQkv});
   registerKernel({"dequant_q4k_f16_gpu", Device::Gpu, preparePso<kDequantQ4k>, runDequantQk, destroyPso});
   // Q5_K (bits 51, the Qwen3.8 UD-Q5_K_M port): weights (q, h 5th bits u8[N, K / 8], meta Q4_K-style)

@@ -337,6 +337,12 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "Qwen3.8 rmsnorm_q38: opt (default) = x in registers, half4 loads (layer widths: W / (4 q38.rmsnorm_v) threads "
        "per row; 256-wide head groups: one simdgroup each); basic = one threadgroup per group, scalar loads"},
       {"q38.rmsnorm_v", "LOKINFER_Q38_RMSNORM_V", "model", "q38.rmsnorm opt: half4 per thread for layer widths: 1, 2, 4 (default)"},
+      {"q38.sigmoid_mul_v", "LOKINFER_Q38_SIGMOID_MUL_V", "model",
+       "Qwen3.8 sigmoid_mul (attention output gate): halves per thread from 2^20 elements, 1 (default), 4 or 8 (half4 loads; same math)"},
+      {"f16.kv_write_v", "LOKINFER_F16_KV_WRITE_V", "model",
+       "kv_write_f16_gpu: halves per thread from T * D >= 32768, 1 (default) or 8 (one 16-byte copy; D % 8 == 0, aligned buffers)"},
+      {"f16.qk_emb_v", "LOKINFER_F16_QK_EMB_V", "model",
+       "embedding_q4k_opt: values per thread, 1 (default) or 8 (one 32-bit nibble load, one scale decode; same math)"},
       {"f16.q8_splitk_smax", "LOKINFER_F16_Q8_SPLITK_SMAX", "model",
        "f16.q8_splitk: most K slices S (default 8; each slice keeps K / S % 64 == 0)"},
       {"f16.q8_splitk_small_n", "LOKINFER_F16_Q8_SPLITK_SMALL_N", "model",

@@ -455,7 +455,7 @@ def test_attention_gqa_rejects_overflow():
             model(C(q), C(kc), C(vc), P(pos))
 
 
-def _kv_model(cap, d):
+def _kv_model(cap, d, kvv=None):
     """Two kv_writes into persistent caches f16[cap, d] in one call; returns copies of both caches."""
     T1, T2 = lk.Sym("T1"), lk.Sym("T2")
 
@@ -469,7 +469,8 @@ def _kv_model(cap, d):
         rows = lk.ops.to_gpu(lk.ops.arange_offset_i64_cpu(lk.from_numpy(np.zeros(1, np.int64)), cap))
         return (lk.ops.to_cpu(F.embedding_f16_gpu(rows, kc)), lk.ops.to_cpu(F.embedding_f16_gpu(rows, vc)))
 
-    return lk.compile(fn, input_types=[lk.TensorType(lk.f16, [T1, d]), lk.TensorType(lk.f16, [T1, d]),
+    return lk.compile(fn, options={"f16.kv_write_v": kvv} if kvv else None,
+                      input_types=[lk.TensorType(lk.f16, [T1, d]), lk.TensorType(lk.f16, [T1, d]),
                                        lk.TensorType(lk.i64, [1]), lk.TensorType(lk.f16, [T2, d]),
                                        lk.TensorType(lk.f16, [T2, d]), lk.TensorType(lk.i64, [1])])
 
@@ -480,8 +481,9 @@ def _kv_model(cap, d):
     (6656, 1024, [(0, 44, 44, 1), (45, 1, 6000, 656)]),  # iPhone cap; the last write ends at the cache end
     (10, 3, [(0, 10, 3, 2), (9, 1, 0, 1)]),  # odd sizes; the second write overwrites rows of the first
 ])
-def test_kv_write(cap, d, writes):
-    model = _kv_model(cap, d)
+@pytest.mark.parametrize("kvv", [None, "8"])  # f16.kv_write_v (8: 16-byte copies where D % 8 == 0)
+def test_kv_write(cap, d, writes, kvv):
+    model = _kv_model(cap, d, kvv)
     r = rng(cap + d)
     for p1, t1, p2, t2 in writes:
         k1, v1, k2, v2 = h16(r, t1, d), h16(r, t1, d), h16(r, t2, d), h16(r, t2, d)

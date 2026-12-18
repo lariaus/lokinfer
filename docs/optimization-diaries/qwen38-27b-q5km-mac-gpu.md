@@ -467,3 +467,54 @@ A full review of how I measure, checked against the tools already here; each ite
 - Tried and deleted: fetch-first for Q8_0 (B bytes + scales into registers before the A loads, dequantize after;
   bit-exact): k 512 1.004 -> 1.056 (more registers).
 - Recorded: q8_0 k 512 1.003 (still lost, by 0.3 %), iq4 z 512 0.980, z 128 0.960, gate->down 128 0.966.
+
+### 2026-12-18 04:08 - 04:38 · Small ops: new L1 case, opt rmsnorm, fused head norm + RoPE
+- New harness case q38s:OP (bench/external/ab_gpu_time.py make_q38_small): rms, qnr (q head norm + RoPE), knr,
+  sigmul, silumul, kvw, emb; MLX = mlx-lm qwen3_5 / qwen3_next's ops (fast.rms_norm, fast.rope(dims 64), sigmoid
+  gate, compiled swiglu, KVCache slice update with donation, QuantizedEmbedding). Rows <= 128 race at CHAIN 48.
+- First sweep (old kernels): rms 1 / 16 / 128 rows 2.08 / 2.39 / 1.15; qnr 128-2048 2.5-2.6; knr 512 / 2048 2.0 / 2.8.
+  Cause: the port's basic kernels: lk_q38_rmsnorm = one threadgroup of 256 threads per group with scalar loads and a
+  second read of x (a 256-wide head got a whole threadgroup); rope_tab rotates all 128 pairs of a 256 head (96 are
+  identity pairs of the partial-rotary table) as a second dispatch.
+- Research: the usual norm design (vector loads, simd_sum, one float per simdgroup; MLX / llama.cpp, ideas only).
+- New (q38.rmsnorm opt, default): lk_q38_rmsnorm_r<V> (layer width: V half4 per thread kept in registers, W / 4V
+  threads, x read once) and lk_q38_rmsnorm_h256 (one simdgroup per head group, lane = dims 4l..4l+3 and +128, simd_sum
+  only). New op rmsnorm_rope_q38_f16_gpu (opt graph's q / k): the h256 norm, rounded to f16, then the rotate-half
+  RoPE in registers (pair j, j + 128 sits in one lane); inv = 0 pairs take c = 1, s = 0 without trig (= cos(0),
+  sin(0)): bit-identical to rope_tab(rmsnorm_q38 opt) (test), within the norm's tolerance of the basic chain.
+- Recorded: rms 1 / 16 / 128 / 512 / 2048: 0.655 / 0.671 / 0.474 / 0.548 / 0.563; qnr 0.511 / 0.235 / 0.404 / 0.571 /
+  0.479; knr 0.485 / 0.334 / 0.353 / 0.478 / 0.589. Opt vs basic norm (same run): faster at every row count
+  (2048: 109 vs 126 us); V 2 vs 4 mixed: V 4 kept. Model tests 7/7 (--run-long).
+
+### 2026-12-18 04:39 - 04:51 · Small ops batch B: vectorized embedding, KV write, sigmoid_mul
+- Batch B (old kernels) vs MLX: sigmul 0.92 / 0.52 / 0.81 / 1.05 / 0.67 (1 / 16 / 128 / 512 / 2048 rows), silumul
+  0.87 / 0.77 / 0.79 / 0.93 / 0.98, kvw 1.48 / 0.99 / 0.97 / 0.86 / 1.45, emb 0.09 / 0.30 / 0.95 / 2.03 / 1.99.
+- Cause (all three losers): one element per thread, scalar 2-byte loads / stores; the Q4_K gather also re-decoded the
+  sub-block scale / offset (6-bit packed meta) for every value. Research: MLX's elementwise kernels give large arrays
+  several elements per thread; llama.cpp's get_rows dequantizes a 16-value chunk per thread (ideas only).
+- New, beside the old kernels (options, models/qwen38/runtime_options.json):
+  - f16.qk_emb_v 8 -> lk_q4k_embedding8: 8 values per thread = one 32-bit nibble load + one (s, o) decode (8 values
+    never cross a 32-value sub-block) + two half4 stores; same fma per value: bit-identical (test_embedding_qk ev).
+  - f16.kv_write_v 8 -> lk_f16_kv_write8: one uint4 copy per thread for k and v (D % 8, 16-byte aligned offsets
+    checked on the host, else the scalar kernel).
+  - q38.sigmoid_mul_v 4 / 8 -> lk_q38_sigmoid_mul4 / 8: half4 math, same per-element formula (bit-identical test).
+- Race (new arm first): emb 512 rows 82 -> 42 us, 2048 rows 198 -> 70 us; kvw 2048 rows 94 -> 52 us, 1 row tie
+  (5.6 vs 5.3 us: 128 vs 1024 threads, both launch-bound); sigmul 512 rows v8 ~ties v1 (MLX itself swings 108-121 us
+  at this size; v4 no better).
+- 05:06: recorded with the defaults: emb 0.08 / 0.13 / 0.25 / 0.58 / 0.31; kvw 128 / 512 / 2048 0.71 / 0.63 / 0.69. But
+  sigmul 1 row went 0.92 -> 1.52 (v 8 = 768 threads in 3 threadgroups for a launch-bound op). Width race (CHAIN 48,
+  10 pairs): v 1 best at 1 / 16 / 128 rows (5.7 / 7.8 / 16.4 us vs v 8 8.8 / 8.2 / 18.4), v 8 best at 512 / 2048
+  (68 / 229 vs 72 / 233). kvw: scalar better at 1 row (5.4 vs 5.6), tie at 16. Specialized by size in the run
+  functions: sigmoid_mul vector from 2^20 elements, kv write from T * D >= 32768 (lesson: a vectorized elementwise
+  kernel is not free at tiny sizes: fewer threadgroups = less latency hiding on a launch-bound op; race every size).
+
+### 2026-12-18 05:10 - 05:11 · Decode attention at 16384 keys: split count
+- Cell 1:16384 was 0.998 vs MLX (thin). Research: split-K decoding picks the split count to fill the GPU (FA2's
+  num_splits heuristic: whole waves over the SMs; a 2026 paper on low-head-count decode: more splits -> lower latency).
+  Ours ran a fixed 15 key splits per kv head (60 threadgroups on 38 cores, ~1092 keys each).
+- Race (existing g4.dec_g6 option, first arm each): minimum 38 splits 236.9 us, 76 splits 250.6, cap 344 keys 247.3,
+  cap 432 keys 236.8 / 237.4 (both arm orders, default 264.5), cap 544 258.5. Chosen: cap 432 keys per split
+  (models/qwen38/runtime_options.json g4.dec_g6 "4,15,432"): only contexts > 6480 get more than 15 splits, so the
+  recorded 128 / 1024 / 4096 cells keep their kernels. Recorded 0.893 (was 0.998).
+- L1 now 152 / 154 won, geomean 0.772 (l1_summary). Open: q80:alpha decode 1.866 (48-way overlap cell), q80:k 512 rows
+  1.003.

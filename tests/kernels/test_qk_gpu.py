@@ -249,14 +249,15 @@ def test_dequant_qk(fmt, n, k, tr):
 
 @pytest.mark.parametrize("fmt", FMTS_HEAD)
 @pytest.mark.parametrize("t,v,d", [(1, 1000, 256), (5, 3000, 3072)])
-def test_embedding_qk(fmt, t, v, d):
+@pytest.mark.parametrize("ev", [None, "8"])  # f16.qk_emb_v (8: lk_q4k_embedding8, q4k only; others ignore it)
+def test_embedding_qk(fmt, t, v, d, ev):
     planes, w, _ = _w(fmt, v, d, t + v + d)
     ids = np.random.default_rng(t).integers(0, v, size=t).astype(np.int64)
     ids[0] = v - 1
     ins = (ids, *planes)
     got = lk.compile(lambda i_, *a: lk.ops.to_cpu(F.embedding_qk_opt_f16_gpu(fmt, lk.ops.to_gpu(i_),
                                                                             [lk.ops.to_gpu(x) for x in a])),
-                     input_types=_types(*ins))(*ins).numpy()
+                     input_types=_types(*ins), options={"f16.qk_emb_v": ev} if ev else None)(*ins).numpy()
     assert np.array_equal(got.view(np.uint16), w[ids].astype(np.float16).view(np.uint16))
 
 
