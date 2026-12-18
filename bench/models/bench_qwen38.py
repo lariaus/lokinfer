@@ -35,6 +35,7 @@ def main():
     ap.add_argument("--variant", default="opt", choices=["opt", "basic"])
     ap.add_argument("--case", nargs="+", default=None)
     ap.add_argument("--record", action="store_true")
+    ap.add_argument("--drop-host", action="store_true", help="release the host weight arrays after the build")
     ap.add_argument("--opts", default="{}", help="JSON runtime settings over models/qwen38/runtime_options.json (A/B)")
     a = ap.parse_args()
     from models.qwen38 import model as M
@@ -43,6 +44,10 @@ def main():
     sd = M.load_weights()
     opts = {**M.runtime_options("mac-gpu"), **json.loads(a.opts)}
     gen = M.build_generate(sd, a.variant, options=opts)
+    if a.drop_host:  # 2026-12-18: the graph holds the GPU copies; drop the memory-mapped host arrays (no second copy)
+        import gc
+        sd.clear()
+        gc.collect()
     state = perfdb.machine_state()
     for c in a.case or CASES:
         kind, arg = c.split(" ")

@@ -65,9 +65,9 @@
      "eta_hours": 6
     },
     {
-     "status": "doing",
-     "title": "Q38.11-12 first optimization (L1 vs MLX at every shape) - 06:51: L1 recorded 154 / 154 won (geomean 0.757, max 0.990): q80:k 512 0.973 (independent q8 GEMMs no longer barrier-serialized). Next: L2 forward pass",
-     "eta_hours": 4
+     "status": "done",
+     "title": "Q38.11-12 L1 154/154 won, accepted",
+     "eta_hours": 0
     },
     {
      "status": "todo",
@@ -75,8 +75,8 @@
      "eta_hours": 1
     },
     {
-     "status": "todo",
-     "title": "Q38.14-15 beat everyone",
+     "status": "doing",
+     "title": "Q38.14-15 L2: prefill 4/4, decode WIP",
      "eta_hours": 10
     },
     {
@@ -93,7 +93,7 @@
    "phases": [
     "Q38"
    ],
-   "done": 8,
+   "done": 9,
    "total": 15
   }
  ]

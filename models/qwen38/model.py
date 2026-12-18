@@ -213,6 +213,31 @@ def load_weights() -> dict:
     return sd
 
 
+def _read_nocache(arr):
+    """A memory-mapped .npy array read into a fresh host array through an uncached file descriptor (F_NOCACHE), else
+    `arr` itself. 2026-12-18: copying 20 GB of weights out of memory maps filled the page cache next to the 20 GB of
+    GPU copies on a 32 GB Mac; the kernel then compressed other processes' memory (desktop sluggish, pressure "warn").
+    Read uncached, each array costs one transient host buffer, released after its GPU copy."""
+    import fcntl
+    path, off = getattr(arr, "filename", None), getattr(arr, "offset", None)
+    if (path is None or off is None or not hasattr(fcntl, "F_NOCACHE") or not arr.flags.c_contiguous
+            or os.path.getsize(path) - off != arr.nbytes):  # a whole-file map only (a view's offset is not its own)
+        return arr
+    out = np.empty(arr.shape, arr.dtype)
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        fcntl.fcntl(fd, fcntl.F_NOCACHE, 1)
+        mv, done = memoryview(out.reshape(-1).view(np.uint8)), 0
+        while done < out.nbytes:
+            n = os.preadv(fd, [mv[done:]], off + done)
+            if n <= 0:
+                raise OSError(f"short read: {path}")
+            done += n
+    finally:
+        os.close(fd)
+    return out
+
+
 def _consts(sd: dict):
     """One GPU copy per weight array, shared by every graph built over the same arrays (cached on the array)."""
     import lokinfer as lk
@@ -223,7 +248,7 @@ def _consts(sd: dict):
             arr = sd[key]
             t = getattr(arr, "_lk_dev_tensor", None)
             if t is None:
-                t = lk.from_numpy(arr, device="gpu")
+                t = lk.from_numpy(_read_nocache(arr), device="gpu")
                 try:
                     arr._lk_dev_tensor = t
                 except AttributeError:

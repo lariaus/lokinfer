@@ -276,6 +276,12 @@ class GpuContext {
   MTL::SharedEvent* event_ = nullptr;
   uint64_t eventValue_ = 0;
   bool residencyDirty_ = false;
+  // Wrapped (host-allocated) buffers are committed + requested resident every residentChunk_ bytes as they are created,
+  // not only when the model is built (2026-12-18, Qwen3.8 27B: 18 GB of freshly written weight copies sat unwired until
+  // the build, the memory compressor packed them (18 GB compressed, swap growing, pressure "warn", the desktop froze),
+  // then unpacked them to wire them). 0 = off. LOKINFER_GPU_RESIDENT_CHUNK_MB.
+  size_t residentChunk_ = size_t(1) << 30;
+  size_t pendingWrapBytes_ = 0;
   bool cmdOpen_ = false;
   bool tableDirty_ = false;
   bool nextBarrier_ = true;

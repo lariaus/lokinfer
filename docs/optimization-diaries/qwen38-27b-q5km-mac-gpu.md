@@ -590,3 +590,91 @@ A full review of how I measure, checked against the tools already here; each ite
   the same-race A/B had ours 2590 -> 2493 us at k 2048, MLX moved between runs (2547-2950 us); kept as recorded.
   q8-family test files: 3860 passed (q8 / q4 / q40 / qk / qwen38) + q80 1199. L1: 154 / 154 won, geomean 0.757,
   max 0.990 (l1_summary). Next: Level 2 (bench/models/bench_qwen38.py vs the recorded fastest reference per case).
+
+## 2026-12-18 06:52 · L2 research (forward pass), before the first L2 record
+Research agent (llama.cpp b13039 checkout src/models/qwen35.cpp, delta-net-base.cpp, ggml-metal fusion table and
+gated_delta_net.metal; mlx-lm 0.32.2 kernels/gated_delta.py, models/qwen3_5; MLX core gated_delta_update). Ideas only.
+- References: both run the GDN recurrence token-sequentially for prefill and decode on Metal (llama.cpp: one value row
+  per simdgroup, two simd_sum per token; mlx-lm: 8 rows per simdgroup, 4 lanes per row, mlx-lm#1559 ~1.9x per layer).
+  MLX core has a chunk-parallel kernel (ml-explore/mlx#4020, C = 8 on M1 / M2; #5074 cheaper inverse) that mlx-lm does
+  not call. llama.cpp Metal fuses RMS_NORM+MUL(+ADD), RMS_NORM+SCALE (q / k L2 norm), ADD chains, SSM_CONV+SILU,
+  GDN+CPY (state into the cache); runs ops concurrently with range-tracked barriers + a reorder pass; llama-bench
+  n_ubatch 512 (a 2048 prefill = 4 ubatches).
+- Ranked levers for us: (1) chunk-parallel GDN prefill on simdgroup matrices (CUDA ggml-org/llama.cpp#34615 1.65x per
+  op); (2) GDN prologue (q / k norm, gate softplus, sigmoid beta) inside the recurrence (llama.cpp#33868, CUDA +3.3 %
+  decode); (3) conv state concat + conv + SiLU fused, in place (#34386); (4) state written straight to the cache
+  (#25788); (5) barrier-minimal concurrent dispatch, independent projections adjacent (#15929 +10-17 % TG, #19555 +11 %
+  qwen3next); (6) gated norm and attention output gate fusions (#34808, #16143, #28948 +4-5 % TG qwen35 27B);
+  (7) chunked commits for decode (#32947: flat on a 27B); (8) projections merged at load (#31532); (9) residual in the
+  GEMM epilogue (#29869); (10) residency sets.
+- Note: compare prefill with llama.cpp's recorded setting (bench_qwen38_baselines.py) when reading the gap.
+
+## 2026-12-18 07:00 · L2 first measurement and decode diagnosis
+- First L2 measurement (bench/models/bench_qwen38.py, model defaults; not recorded), ours vs the fastest recorded
+  reference: prefill 16 / 128 / 512 / 2048: 171.6 / 915.2 / 3409.7 / 13574.3 ms vs MLX 261.2 / llama.cpp 1209.0 /
+  4852.0 / 19814.4 (0.66 / 0.76 / 0.70 / 0.69); decode C=128 / 1024 / 4096 / 16384: 100.8 / 98.0 / 97.1 / 90.0 ms vs
+  MLX 72.4 / 67.3 / 68.1 / 71.0 (1.39 / 1.46 / 1.42 / 1.27): every decode case lost although every decode kernel wins.
+- New tool bench/models/prof_qwen38_decode.py (overhead.measure + gpu_counts + profile level 1, host and GPU side).
+  decode C=1024: e2e 90.9 ms, command buffers busy 55.0 ms, 6 buffers, 27.5 ms of gaps BETWEEN buffers; the host
+  encodes all 803 dispatches in 1.8 ms and then only waits. Kernels sum 58.9 ms (q5k GEMV 36 %, q6k 30 %, q5k + add
+  12 %, LM head 4.7 %, GDN core 2 %).
+- gpu.early_commit 0 (one command buffer per step): decode C=1024 e2e 92.5 -> 55.8 ms, gaps 0 (MLX 67.3: 0.83). Each
+  extra command buffer cost ~5 ms of GPU idle on this 20 GB working set. Prefill check running before it becomes the
+  qwen38 default.
+- 07:10-07:30 the bench (timeit) gave decode C=1024 88.6 ms with gpu.early_commit 0, the tool 55.8 ms for the same
+  call. Not the protocol: within one process the same call ran 56 ms for 15 calls, then ~78-82 ms for the next 30
+  (GPU busy time itself 79 ms), then 55-58 ms again for 60 calls (die 61-65 C, thermal pressure 0). Slow phases of
+  tens of calls come and go; heat and thermal pressure do not track them. A per-call vm_stat probe (subprocess each
+  call) made calls take seconds: removed. Dropping the memory-mapped host weights after the build
+  (bench_qwen38.py --drop-host; the graph holds the GPU copies) helped the bench (88.7 -> 80.5 ms) but is not the cause.
+- Consequence: single-engine timings minutes apart do not compare engines here. New bench/l2/qwen38_fwd.py: balanced
+  rounds ours / MLX / MLX / ours, one process per engine (both 20 GB models cannot share 32 GB), median per case.
+
+## 2026-12-18 07:50-09:20 · decode C=16384: the slow phase was not the prefill
+- Balanced round 07:30-07:44 (gpu.early_commit 0): decode C=128 0.718 vs MLX, decode C=16384 1.279 (ours 93.1 / 88.7 ms).
+- prof_qwen38_decode.py gained --settle S (idle after the untimed prefill) and --series-only (per-call series right
+  after the prefill). decode C=16384 straight after its 16K-token prefill: 59-60 ms from call 1 (GPU 58.5-60 ms),
+  with or without a 12 s settle. So the ~90 ms bench phases are not a post-prefill effect: the steady-state step is
+  ~60 ms vs MLX 71.
+- At 08:05 the machine had 18.6 GB of swap in use (20 GB swap file) with the 20 GB model loaded: the drifting slow
+  phases (GPU busy time itself +40 %) match pages of other processes being paged against our working set. After a
+  reboot (09:15) swap was 0. Rule for this model: check `sysctl vm.swapusage` before every L2 measurement and do not
+  record while swap is in use.
+- Gotcha after a reboot: the agent shell lost /opt/homebrew/bin from PATH, so the editable install's rebuild hook
+  failed (`cmake` not found) and every bench process died silently in the L2 harness. Prefix PATH.
+
+## 2026-12-18 09:35-09:52 · decode: the GPU clock, not the kernels, sets the sustained step time
+- Balanced round 09:16-09:31 (gpu.early_commit 0, MLX also slowed by post-reboot background services): decode C=1024
+  ours 73.9 / MLX 96.8 = **0.763**, decode C=16384 ours 88.9 / MLX 81.9 = **1.085** (not recorded).
+- Load spike (the user's desktop froze during a run): memory sampler (vm_stat every 2 s) showed the 20 GB weight copies
+  packed by the memory compressor (18 GB compressed, swap growing, pressure "warn") before the build wired them.
+  Fix: host-allocated GPU buffers are committed + requested resident every 1 GB as they are created
+  (gpu.resident_chunk_mb, environment only, default 1024): peak compressed 18 -> 6.3 GB, pressure stays normal, swap
+  flat. Steady state: 23.7 GB wired.
+- Back-to-back decode calls (prof_qwen38_decode.py --quiet): C=1024 56 ms for ~20 calls, then 80-90 ms; C=16384 60 ->
+  93 ms. 2 ms idle between calls changes nothing. The earlier "fast" series read SMC sensors every 5 calls (die_max
+  65 ms + pressure 14 ms = ~21 % idle), which alone kept it fast.
+- powermetrics (gpu_power, 250 ms) during the series: the first ~1 s at 1398 MHz (26-35 W GPU), then the clock falls
+  to ~680 MHz at ~13 W and stays there. MLX's decode does the same (1100-1300 MHz while warming, then 780-860 MHz at
+  ~13 W; MLX decode C=1024 87 ms at 09:50 vs 67.3 recorded). On AC power, low power mode off, die 57-69 C: a sustained
+  GPU power / DVFS cap, not heat or memory.
+- Consequence: under the cap the step time is set by energy per token, not by peak-clock speed. Our L1 races run short
+  bursts at full clock; ALU-heavy dequant GEMVs that are DRAM-bound at 1398 MHz become ALU-bound at ~700 MHz (our
+  clock under the cap is ~15 % lower than MLX's at the same ~13 W, i.e. more energy per unit of work). Next lever:
+  energy per token of the decode GEMVs (q5k 34 %, q6k 28 % of decode GPU time), measured per kernel with power capture.
+
+## 2026-12-18 10:00 · research: ALU per weight in K-quant GEMVs (for the capped clock)
+- Apple GPU throughput costs (philipturner/metal-benchmarks): FFMA16/32, IADD, AND/OR, CMPSEL ~1 cycle; LSHIFT 4,
+  RSHIFT ~8, BITEXTRACT 4, int->float CONVERT ~4, IMUL 4. Shifts and converts, not instruction count, set the cost.
+- llama.cpp Metal Q5_K GEMV (mul_mv.metal): 1 row per simdgroup (PR #20399 lowered 2 -> 1 for a register spill, +7-11 %),
+  nibbles masked in place (0x0F / 0xF0, the 1/16 folded per partial sum), 5th bit as a select-add (shift-free),
+  sum(y) per sub-block for the min term: ~9 cycles per weight. Q6_K: shift + OR + add -32 + convert + 2 AND per weight,
+  ~13 cycles. Its few-row MMA kernel converts with the 0x6400 / -1024 half magic number (exact, no convert op).
+- Transferable lossless tricks, ranked: magic-number OR + subtract instead of int->float converts; masks in place with
+  the power-of-two factors folded into the per-sub-block scale; Q6_K -32 folded into a sum(x) term; 5th / 6th bits
+  assembled on 32-bit words (1 shift per 4 weights) or repacked at load so no shift is left; sum(x) shared across rows.
+  int8 activations (CUDA mmvq dp4a) are lossy: out.
+- Sustained decode power: llama.cpp #22745 (M4 Max ~37 W GPU, GPU P-state drops under sustained load, closed stale);
+  no MLX issue. Nothing authoritative on the cap.
+- Ours already: Q5_K / Q6_K HX paths decode nibbles and high bits as f16 subnormals read by f32 fmas (no shifts, no
+  integer converts). Next: counters at the capped clock to see whether q5k / q6k are ALU- or latency-bound there.

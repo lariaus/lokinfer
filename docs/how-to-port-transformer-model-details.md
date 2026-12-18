@@ -5178,6 +5178,14 @@ the measured ceilings. What the Llama 3 port learned the hard way:
     flipped the cell (1.018 -> 0.973) and helps the forward pass (q / k / v and gate / up are independent). Any op
     with scratch or a shared side buffer: check it is not a fake dependency. Also: profile a saved race arm with its
     own options (they must travel in the .lkm), not the defaults.
+33. **Big model on a small machine: watch memory and the GPU clock, not just kernel time (2026-12-18, 27B on 32 GB).**
+    (a) Sample `vm_stat` (free / wired / compressor) every 2 s during a load: fresh host copies of 20 GB of weights sat
+    unwired until the build and the memory compressor packed 18 GB of them (desktop frozen); committing + requesting
+    residency every 1 GB while creating the buffers (gpu.resident_chunk_mb) keeps pressure normal. (b) Run decode back to
+    back with `powermetrics --samplers gpu_power`: after ~1 s at full load the GPU fell from 1398 to ~680 MHz (~13 W)
+    and stayed there, the reference too; short series broken by any ~20 % idle (sensor reads!) never see it. Sustained
+    decode time is then set by energy per token: compare kernels at the capped clock as well, and never trust a
+    "fast" series that had idle in it. (c) After a reboot, check PATH (cmake) before trusting an empty result table.
 24. **A phone test run that sits in `sock_recv` with ~0 CPU: FIRST check the transport** (`xcrun devicectl device info
     details --device UDID | grep 'Transport Type'`): `localNetwork` = Wi-Fi only, no USB cable -> plug it in (2026-12-03: an
     hour of server debugging; scripts/ios_deploy.sh now refuses wireless). Then it is a server-side stall: check the phone

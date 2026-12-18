@@ -101,7 +101,7 @@ the recorded page and agrees.
       (q5k on every path, 0 spills in all q5k GEMVs); fold v2 done (Q4_K native, 112 s), basic = golden again; opt
       graph v1 (quantized GEMMs, residual epilogues, norms separate: f32 gains not f16-exact) under the model test;
       ab_gpu_time MODEL=qwen38 CASE=FMT:PROJ race harness written (vs MLX quantized_matmul).
-- [~] Q38.11-12 first optimization (L1 vs MLX at every shape)
+- [x] Q38.11-12 first optimization (L1 vs MLX at every shape)
       Search online first: llama.cpp mul_mv q5_K / q6_K (register-spill fix PR #20399), MLX qmv 5 / 6-bit, Apple GPU
       convert cost (metal-benchmarks), own diaries (Gemma 4 subnormal decode).
       Status 22:06: decode GEMVs flipped with the subnormal decode (default 4x4s for q4k / q5k / q6k): q5k 0.85-0.91,
@@ -177,8 +177,16 @@ the recorded page and agrees.
       f16.q8_splitk_direct 1024:512 (qwen38): 1.018 -> 0.973 raced, ba 512 0.96 -> 0.73, guards equal or better;
       q80 tests 1199 passed (bit-identical overlap test). Next: rest of the q8-family tests, record the cells, then L2.
       Status 06:51: recorded (3860 + 1199 tests passed): L1 154 / 154 won, geomean 0.757, max 0.990. Next: L2.
+      L1 ACCEPTED by the user 2026-12-18 09:27 ("you can move on to l2"). Margin widening continues alongside L2.
+      User 09:35: after L2 is finished they may ask for more L2 speed, which reopens L1 first (kernels -> fwd).
 - [ ] Q38.13 results.html entries + homepage shapes (L2 record vs the fastest reference)
 - [ ] Q38.14-15 beat every reference on every case (L1 then L2)
+  Search online first: llama.cpp Metal decode command-buffer splitting (#32947, n_cb), GDN chunked prefill (#34615),
+  mlx-lm qwen3_next gated delta kernels; Apple docs on residency sets / wired memory for multi-GB working sets.
+      Status 09:20 (L2, not recorded): prefill wins all 4 (0.66-0.76 vs llama.cpp / MLX). Decode lost 1.27-1.46 on
+      defaults: 6 command buffers per step cost ~27 ms of GPU idle; gpu.early_commit 0 -> steady 56-60 ms vs MLX
+      67-71. Drifting slow phases traced to 18.6 GB of swap in use (gone after the 09:15 reboot). Balanced
+      ours / MLX rounds (bench/l2/qwen38_fwd.py) running for decode C=1024 / 16384.
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests
 
 - Done since: v0.0.3 full test + tag (T, 2026-12-08) and the embedding options (E, 2026-12-08: LOKINFER_MODELS, next tag); both archived.

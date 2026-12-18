@@ -38,6 +38,10 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"gpu.keep_alive_s", "LOKINFER_GPU_KEEP_ALIVE_S", "process",
        "seconds after the last GPU commit during which a heartbeat re-requests residency every 5 ms (macOS unwires an "
        "idle residency set after ~1 s; llama.cpp's fix); 0 = off (default 180)"},
+      {"gpu.resident_chunk_mb", "LOKINFER_GPU_RESIDENT_CHUNK_MB", "process",
+       "environment only (read when the GPU context is created): host-allocated GPU buffers are committed + requested "
+       "resident every N MB as they are created, so multi-GB weight loads are wired as they go instead of being packed "
+       "by the memory compressor first; 0 = only at model build (default 1024)"},
       {"gpu.wait_spin_long", "LOKINFER_GPU_WAIT_SPIN_LONG", "process",
        "0 (default): a GPU wait predicted longer than gpu.wait_spin_ms (the last two waits) spins only 2 ms (the old default) "
        "before blocking instead of the whole window (no CPU heat for long calls); 1 = always spin the window"},

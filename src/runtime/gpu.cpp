@@ -109,6 +109,7 @@ Expected<std::unique_ptr<GpuContext>> GpuContext::create() {
 #endif
   if (const char* e = std::getenv("LOKINFER_GPU_WORK_BUDGET_GFLOP")) g->workBudget_ = std::atof(e) * 1e9;
   if (const char* e = std::getenv("LOKINFER_GPU_KEEP_ALIVE_S")) g->keepAliveS_ = std::atof(e);
+  if (const char* e = std::getenv("LOKINFER_GPU_RESIDENT_CHUNK_MB")) g->residentChunk_ = size_t(std::atoll(e)) << 20;
   if (const char* e = std::getenv("LOKINFER_GPU_WAIT_SPIN_MS")) g->setWaitSpinMs(std::atof(e));
   if (const char* e = std::getenv("LOKINFER_GPU_WAIT_PREDICT")) g->setWaitPredict(std::atoi(e) != 0);
   if (const char* e = std::getenv("LOKINFER_GPU_WAIT_SPIN_LONG")) g->setWaitSpinLong(std::atoi(e) != 0);
@@ -721,6 +722,12 @@ MTL::Buffer* GpuContext::wrapNoCopy(void* data, size_t size) {
   if (b) {
     residency_->addAllocation(b);
     residencyDirty_ = true;
+    pendingWrapBytes_ += size;
+    if (residentChunk_ > 0 && pendingWrapBytes_ >= residentChunk_) {  // wire as we go (see residentChunk_)
+      pendingWrapBytes_ = 0;
+      commitResidency();
+      residency_->requestResidency();
+    }
   }
   return b;
 }
