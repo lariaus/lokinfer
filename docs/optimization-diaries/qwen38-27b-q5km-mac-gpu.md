@@ -346,3 +346,6 @@ A full review of how I measure, checked against the tools already here; each ite
   0.639; a hot run (pressure 2) at 32 / 64 / 128 rows read 0.39 / 0.58 / 0.71 (all below the earlier numbers).
 - Survey with the same counting (other Qwen kernels): decode attention 102 iadd / 8 tg loads, GDN, IQ4 few-row and
   GEMV look normal; the steel GEMMs can't be disassembled yet (function-constant kernels fail in metal regs).
+- Process lesson: this rule was already item 26 of how-to-port-transformer-model-details.md (2026-12-03, Llama). I
+  re-derived it with probes because I skipped re-reading that doc before this kernel step. Item 26 now carries the
+  "one ushort index" refinement.

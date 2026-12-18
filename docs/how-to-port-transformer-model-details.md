@@ -5130,6 +5130,10 @@ the measured ceilings. What the Llama 3 port learned the hard way:
     (attention: 106 iadd / 51 base registers per key block vs MLX's 34 / 18). `short` lane offsets + `short(constant)`
     indices: 32 / 18, and the kernel went from 1.004-1.010 to 0.977-0.978 vs MLX. Check: count `threadgroup_load` base
     registers and immediates in `prof-lokinfer lines` output.
+    2026-12-18 refinement (Qwen3.8 G 6 flash prefill, compile-only probes): `short` terms are not enough when the
+    base sums two runtime terms (lane + simdgroup slice: C++ promotes the sum to `int`): 290 iadd per 128 MMA. Compute
+    each per-lane index as ONE `ushort` variable (or an OR of disjoint bit fields), then `tile + idx`: 159, and the
+    2048-row cell went 1.035 -> 0.978. Loops must be fully unrolled for the offsets to be compile-time at all.
 27. **Size screening caps from a hard real input (2026-12-04):** the certified LM head's 256-survivor cap was tuned on
     Qwen3-ASR; on Llama 8B a hard real token (BOS, top-2 gap 0.72) leaves ~8k rows inside the 6-bit bound, so every
     token with a small margin paid screen + all-rows fallback (4.73 ms, slower than dense). Model the bound in numpy on
