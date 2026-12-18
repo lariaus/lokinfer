@@ -434,7 +434,7 @@ struct Executable::Impl {
 
   Status lower(const Region& r, std::vector<Instr>& out);
   Status execute(std::vector<Instr>& code);
-  void gpuHazards(const Instr& in);
+  void gpuHazards(const Instr& in, const KernelArgs& ka);
   Status allocSlot(ValueId v, size_t bytes);
   Status bindCallerOutput(ValueId alloc, int64_t bytes);
 };
@@ -598,7 +598,7 @@ Status Executable::Impl::lower(const Region& r, std::vector<Instr>& out) {
 
 // Decides whether the next GPU kernel needs a barrier: only if its byte
 // ranges conflict (RAW, WAW, WAR) with dispatches since the last barrier.
-void Executable::Impl::gpuHazards(const Instr& in) {
+void Executable::Impl::gpuHazards(const Instr& in, const KernelArgs& ka) {
   HazardTracker& h = hazards;
   // A new segment may already hold dispatches of the previous kernel: a commit inside a kernel (GPU work budget,
   // params ring full) puts its later dispatches into the new command buffer, unseen by this tracker. Order this
@@ -617,12 +617,17 @@ void Executable::Impl::gpuHazards(const Instr& in) {
     if (auto* idx = std::get_if<Attr::Ints>(&io->value))
       for (int64_t j : *idx)
         if (j >= 0 && static_cast<size_t>(j) < in.numOperands) written[j] = true;
+  // scratch outs the kernel leaves untouched this call (KernelEntry::scratchIdle): not ranges of this dispatch
+  size_t argEnd = in.args.size();
+  if (in.kernel->scratchIdle && in.kernel->scratchIdle(ka))
+    if (const Attr* sa = in.op->attr("scratch"))
+      if (const int64_t* k = std::get_if<int64_t>(&sa->value)) argEnd -= std::min<size_t>(argEnd, size_t(*k));
   size_t dimAt = 0;
   for (size_t i = 0; i < in.args.size(); ++i) {
     uint64_t bytes = in.argElem[i];
     for (uint32_t d = 0; d < in.argRank[i]; ++d) bytes *= static_cast<uint64_t>(in.ints[dimAt + d]);
     dimAt += in.argRank[i];
-    if (!in.bufs[i].mtlBuffer) continue;  // host scalars
+    if (!in.bufs[i].mtlBuffer || i >= argEnd) continue;  // host scalars, idle scratch
     HazardTracker::Range r{in.bufs[i].mtlBuffer, in.bufs[i].offset, in.bufs[i].offset + bytes};
     (written[i] ? ws : rs).push_back(r);
   }
@@ -697,7 +702,7 @@ Status Executable::Impl::execute(std::vector<Instr>& code) {
         KernelArgs ka{in.ptrs.data(), in.bufs.data(), in.ints.data(), in.floats.data(), in.state,
                       static_cast<uint32_t>(in.ptrs.size()), static_cast<uint32_t>(in.ints.size())};
         if (in.kernel->device == Device::Gpu) {
-          gpuHazards(in);
+          gpuHazards(in, ka);
           if (replayThisCall && &code == &exec) {
             const auto n = static_cast<uint32_t>(in.bufs.size());
             if (replay->ready()) {  // replay: re-bind moved arguments instead of encoding; the last kernel submits

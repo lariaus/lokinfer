@@ -153,6 +153,9 @@ the recorded page and agrees.
       unmeasured: embedding, norms, elementwise, GDN 2048, attention 16 rows.
       Status 02:26: q8_0 alpha 128 rows 1.365 -> 0.810 (split-K up to 64 slices, 32x32 tiles for N <= 64); open:
       alpha decode (MLX overlap artifact; lever = beta / alpha inside the GDN decode), iq4 z 32 rows (parked).
+      Status 02:44: independent GEMVs were barrier-serialized by their (idle) scratch: KernelEntry::scratchIdle for
+      the q8-family GEMMs at M = 1 -> alpha decode 8.4 -> 2.9 us (5.29 -> 1.86; GDN qkv / z / beta / alpha now overlap
+      in the model). Full test suite running. Next: q8_0 k 512 rows (1.01 at CHAIN 1), record GDN + attention cells.
 - [ ] Q38.13 results.html entries + homepage shapes (L2 record vs the fastest reference)
 - [ ] Q38.14-15 beat every reference on every case (L1 then L2)
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests

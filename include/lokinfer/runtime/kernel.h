@@ -61,6 +61,10 @@ std::string kernelSetting(const PrepareCtx& pc, std::string_view key, std::strin
 using PrepareFn = Status (*)(PrepareCtx&, const Op&, void** state);
 using RunFn = void (*)(ExecCtx&, const KernelArgs&);
 using DestroyFn = void (*)(void* state);
+// Optional (GPU kernels with `scratch = k`): true when this call never touches its scratch outs (e.g. the M = 1
+// GEMV of a dequant-or-GEMM op). The hazard tracker then leaves them out, so independent calls whose scratch the
+// planner put at the same arena offset are not ordered by a barrier.
+using ScratchIdleFn = bool (*)(const KernelArgs&);
 
 struct KernelEntry {
   const char* name;
@@ -68,6 +72,7 @@ struct KernelEntry {
   PrepareFn prepare;  // may be null
   RunFn run;
   DestroyFn destroy;  // may be null
+  ScratchIdleFn scratchIdle = nullptr;
 };
 
 // Registers every built-in kernel (idempotent). Explicit rather than static

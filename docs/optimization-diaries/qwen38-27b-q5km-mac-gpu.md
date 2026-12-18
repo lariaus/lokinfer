@@ -407,3 +407,23 @@ A full review of how I measure, checked against the tools already here; each ite
 - Tests: q80 1083 pass (new (128, 5120, 48) shape + a smax 64 path, S up to 48 on the 3072-K shape); opt model 5/5.
 - Left on alpha: the decode cell (48 independent GEMVs on one x: MLX overlaps them, 1.6 vs 8.4 us). In the model
   only beta and alpha are independent; the lever there is computing beta / alpha inside the GDN decode kernel.
+
+### 2026-12-18 02:27 - 02:39 · Independent GEMVs were serialized by their scratch: barrier fix
+- alpha decode (CHAIN 48: 48 GEMVs on one x) 8.4 vs MLX 1.6 us per call (5.29). GEMV shape arms (4x1 / 2x4 / 4x2):
+  no change, and per-call time did not fall with the chain (CHAIN 1 / 8 / 48: 18.2 / 10.2 / 8.4 us) while MLX's did
+  (40.7 / 5.7 / 1.6): our independent dispatches were not overlapping.
+- Cause: the q8-family GEMM ops declare a scratch f16[N, K] (the dequantized weight of the big-M path). Plan-memory
+  frees a scratch right after its kernel, so the next op's scratch lands at the same arena offset; the hazard tracker
+  counts scratch outs as writes -> write-after-write -> a barrier between every pair of independent GEMMs, even at
+  M = 1 where the GEMV never touches the scratch. In the model this serializes the GDN qkv / z / beta / alpha GEMVs
+  (same x) of every decode step, and attention q / k / v.
+- Research: llama.cpp's Metal backend tracks per-op source / destination ranges the same way (barrier only on
+  overlap); the gap was ours: declared-but-idle workspaces.
+- Fix: KernelEntry::scratchIdle(args) (optional hook): true when the call leaves its scratch untouched; the hazard
+  tracker then drops those outs. Registered for gemm[_add]_{q8,q4,q80,q40,q4k,q5k,q6k,iq4}_opt with M == 1 (always
+  the GEMV: x, w, [res,] out only). Not for M > 1: the split-K path writes a shared partials buffer the tracker cannot
+  see, which today is ordered only thanks to this same scratch overlap (kept on purpose).
+- Check (gpu_counts over 16 independent GEMVs): barriers 0 (were 15). alpha decode 8.4 -> 2.9 us (5.29 -> 1.86);
+  GEMV shapes under overlap: 4x1 1.76, 8x2 1.83, 8x1 1.86, 4x4 1.90 (no clear winner). Kernel tests 3456 + 1083 pass.
+- Left: the synthetic 48-way overlap cell is still 1.8 (MLX's 64-thread qmv launches faster under heavy overlap);
+  the model-level gain (4 GDN GEMVs + q / k / v overlapping per layer) shows at L2.

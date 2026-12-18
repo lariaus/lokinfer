@@ -5149,6 +5149,14 @@ the measured ceilings. What the Llama 3 port learned the hard way:
     (both engines by trace intervals, the symmetric ratio), but a row counts only after a clean rerun.
     Keep recordings short (<= 16 rows): a long recording drifts (later rows ~2x slower for both engines, self-check
     1.00 -> 0.27 in an 84-row trace); race option arms row-major so a row's arms share the same moment (2026-12-09).
+29. **A declared workspace serializes independent kernels (2026-12-18):** when per-call time stays flat as a chain of
+    independent ops grows (ours 18 / 10 / 8.4 us at 1 / 8 / 48 calls, the reference 41 / 5.7 / 1.6), count barriers
+    first (`lokinfer._lokinfer.gpu_counts()` around one call), not kernel shapes. A `scratch` out that the planner
+    reuses at the same arena offset reads as a write-after-write for the hazard tracker, so every pair of independent
+    ops got a barrier, even when the call never touched its scratch (M = 1 GEMV). Fix: `KernelEntry::scratchIdle`.
+    Keep it conservative: a kernel that also writes a buffer the tracker cannot see (a shared split-K partials buffer)
+    must keep reporting its scratch as used. Drifting arms: with a ~1 GB weight the 2nd / 3rd arm of one run read
+    10-40 % slower for BOTH engines; race each candidate as the first arm when the arms are that close.
 24. **A phone test run that sits in `sock_recv` with ~0 CPU: FIRST check the transport** (`xcrun devicectl device info
     details --device UDID | grep 'Transport Type'`): `localNetwork` = Wi-Fi only, no USB cable -> plug it in (2026-12-03: an
     hour of server debugging; scripts/ios_deploy.sh now refuses wireless). Then it is a server-side stall: check the phone
