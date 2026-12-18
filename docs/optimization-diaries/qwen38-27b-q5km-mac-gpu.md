@@ -453,3 +453,17 @@ A full review of how I measure, checked against the tools already here; each ite
 - Recorded (CHAIN 48 decode, 4 prefill; 6 pairs): GDN core T 1 / 16 / 128 / 512 / 2048: 0.718 / 0.704 / 0.888 /
   0.947 / 0.955. Attention decode 1@128 / 1024 / 4096 / 16384: 0.713 / 0.739 / 0.914 / 0.998 (thin); prefill 16 / 128
   / 512 / 2048 rows: 0.217 / 0.843 / 0.642 / 0.979.
+
+### 2026-12-18 03:47 - 04:06 · B loader: a runtime guard serialized the weight loads behind the activation loads
+- Research agent (source + offline disassembly of MLX's 8-bit 32x32 qmm_t vs our 32x32 Q8_0 tile, ideas only):
+  same MMA loop, same tile layout, ours has fewer loop instructions; but our B loader's
+  `if (ri + i * TROWS >= BN) continue;` (always false at 128 threads, not provable at compile time) makes a divergent
+  region, so the compiler waits for the A loads + stores before issuing the B reads: two memory round trips per K
+  step; MLX's guard is compile-time false and its loads issue back to back with one wait.
+- Fix: `NROWS * TROWS > BN && ...` (same values). Raced per loader (specialize, never regress): Q8_0 k 512 1.010 ->
+  1.003, our 32x32 tile 1.21 -> 1.11; IQ4 z 512 0.999 -> 0.980, z 128 0.989 -> 0.961, gate->down 128 0.991 -> 0.966;
+  but the K-quant loader regressed q5k z->out 512 0.983 -> 1.026 / 1.008 (interleaved old / new A/B), so it keeps
+  the runtime test; the 4-bit loader (other models, not raced) too; the Q8 loader only for its Q8_0 instantiation.
+- Tried and deleted: fetch-first for Q8_0 (B bytes + scales into registers before the A loads, dequantize after;
+  bit-exact): k 512 1.004 -> 1.056 (more registers).
+- Recorded: q8_0 k 512 1.003 (still lost, by 0.3 %), iq4 z 512 0.980, z 128 0.960, gate->down 128 0.966.

@@ -5594,7 +5594,9 @@ struct LkQ8LoaderB {
     LKM_UNROLL
     for (short i = 0; i < NROWS; i++) {
       threadgroup half* d = dst + i * TROWS * DLD;
-      if (ri + i * TROWS >= BN) continue;
+      // Q8_0: compile-time false when the rows tile BN (no divergent region: the B loads hoist above the A wait; L1
+      // q8_0 k 512 rows 1.010 -> 1.003, 2026-12-18); the other 8-bit users keep the runtime test (not raced)
+      if ((Q80 ? NROWS * TROWS > BN : true) && ri + i * TROWS >= BN) continue;
       if (ri + i * TROWS >= valid_rows) {
         LKM_UNROLL
         for (short j = 0; j < NR; j++) d[j] = half(0);
@@ -5821,7 +5823,7 @@ struct LkQkLoaderB {
     LKM_UNROLL
     for (short i = 0; i < NROWS; i++) {
       threadgroup half* d = dst + i * TROWS * DLD;
-      if (ri + i * TROWS >= BN) continue;
+      if (ri + i * TROWS >= BN) continue;  // runtime test on purpose: the compile-time form cost q5k z->out 512 rows +4 % (2026-12-18)
       if (ri + i * TROWS >= valid_rows) {
         LKM_UNROLL
         for (short j = 0; j < NR; j++) d[j] = half(0);
@@ -5937,7 +5939,9 @@ struct LkIq4LoaderB {
     LKM_UNROLL
     for (short i = 0; i < NROWS; i++) {
       threadgroup half* d = dst + i * TROWS * DLD;
-      if (ri + i * TROWS >= BN) continue;
+      // compile-time false when the rows tile BN (2026-12-18, L1: iq4 z 512 0.999 -> 0.980, z 128 0.989 -> 0.961,
+      // gate->down 128 0.991 -> 0.966): no divergent region, the B loads hoist above the A wait
+      if (NROWS * TROWS > BN && ri + i * TROWS >= BN) continue;
       // rows past the edge: the tile's row 0 (in bounds) with s = 0 -> exact zeros
       const bool ok = ri + i * TROWS < valid_rows;
       const int ro = ok ? i * TROWS : -ri;
