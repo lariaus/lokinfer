@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-18T02:16",
+ "updated": "2026-12-18T02:26",
  "items": [
   {
    "status": "doing",
@@ -66,7 +66,7 @@
     },
     {
      "status": "doing",
-     "title": "Q38.11-12 first optimization (L1 vs MLX at every shape) - 02:16: 105 cells raced; LM head 1.045 -> 0.902 (8x2s subnormal GEMV); split-K flipped all 128-row k-quant cells; open: q8_0 alpha 128 rows 1.37, iq4 z 32 rows 1.03 (parked); unmeasured: embedding, norms, elementwise, GDN 2048",
+     "title": "Q38.11-12 first optimization (L1 vs MLX at every shape) - 02:26: LM head 0.902, alpha 128 rows 1.365 -> 0.810 (64-slice split-K); open: alpha decode (overlap artifact; fuse into GDN decode), iq4 z 32 rows (parked); unmeasured: embedding, norms, elementwise, GDN 2048",
      "eta_hours": 4
     },
     {

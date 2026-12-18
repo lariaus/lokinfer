@@ -396,3 +396,14 @@ A full review of how I measure, checked against the tools already here; each ite
   3rd arms of one run drift up (1.1-1.4, few quiet pairs) while the 1st arm stays tight; race each candidate as the
   first arm (or in its own run). Picked 8x2s in models/qwen38/runtime_options.json; recorded 0.902 (8/8 quiet).
   Head tests 22 pass, opt model 5/5.
+
+### 2026-12-18 02:17 - 02:26 · q8_0 alpha / beta at 128 rows: more K slices on 32x32 tiles
+- alpha (N 48, K 5120) 128 rows was 1.365: f16.q8_splitk 768 gave 2 tiles of 64x64 x at most 8 slices = 16
+  threadgroups. Research (MLX quantized.cpp qmm_splitk, ideas only): 32x32 tiles, split_k = 512 / tiles (64 here).
+- New options f16.q8_splitk_smax (most slices, default 8) and f16.q8_splitk_small_n (N <= this splits on 32x32
+  tiles). Arms (CHAIN 48, 10 pairs, each first in its run): smax 64 + small_n 64 = 0.804 (S 40, 320 threadgroups);
+  smax 16 alone ~1.0, small_n alone ~0.92 (drifting run). Guard: q8_0 k 128 0.590 -> 0.552, alpha 512 0.741 ->
+  0.607, alpha 2048 same. qwen38 runtime option; recorded alpha 128 / 512 / 2048 0.810 / 0.605 / 0.657, k 128 0.554.
+- Tests: q80 1083 pass (new (128, 5120, 48) shape + a smax 64 path, S up to 48 on the 3072-K shape); opt model 5/5.
+- Left on alpha: the decode cell (48 independent GEMVs on one x: MLX overlaps them, 1.6 vs 8.4 us). In the model
+  only beta and alpha are independent; the lever there is computing beta / alpha inside the GDN decode kernel.

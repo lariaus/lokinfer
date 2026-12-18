@@ -151,6 +151,8 @@ the recorded page and agrees.
       (q8_0 k 0.52, iq4 z 0.90). LM head q6k 1.045 -> 0.902 (subnormal f32 GEMV 8x2s, qwen38 runtime option).
       Open: q8_0 alpha 128 rows 1.37 (lever: one N 96 beta|alpha projection), iq4 z 32 rows 1.03 (parked);
       unmeasured: embedding, norms, elementwise, GDN 2048, attention 16 rows.
+      Status 02:26: q8_0 alpha 128 rows 1.365 -> 0.810 (split-K up to 64 slices, 32x32 tiles for N <= 64); open:
+      alpha decode (MLX overlap artifact; lever = beta / alpha inside the GDN decode), iq4 z 32 rows (parked).
 - [ ] Q38.13 results.html entries + homepage shapes (L2 record vs the fastest reference)
 - [ ] Q38.14-15 beat every reference on every case (L1 then L2)
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests

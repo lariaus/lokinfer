@@ -4,6 +4,9 @@
   "f16.q8_splitk": "768",
   "_why_f16.q8_splitk": "2026-12-18 L1 (bench/external/ab_gpu_time.py MODEL=qwen38, ours / MLX, 6/6 quiet pairs): the K-quant projections at 128 rows ran 160-320 threadgroups of 64x64 on 38 cores (MLX splits K there). Split K toward 768 threadgroups with the subnormal-decode loader (lk_<fmt>_gemm_sk_*_hd): q5k z->out 1.071 -> 0.954, qkv 1.049 -> 0.962, gate->down 1.052 -> 0.946; q6k z->out 1.057 -> 0.943, qkv 1.033 -> 0.953, gate->down 1.037 -> 0.935. Guard cells it also splits got faster: gate 128 q5k 0.974 -> 0.961 / q6k 0.959 -> 0.951, attention q 12288 @128 q5k 1.006 -> 0.977 / q6k 0.991 -> 0.967, z->out 512 q5k 1.002 -> 0.982 / q6k 0.984 -> 0.968.",
   "f16.qk_head_gemv": "8x2s",
-  "_why_f16.qk_head_gemv": "2026-12-18 L1 (ab_gpu_time.py MODEL=qwen38 q6k:head, CHAIN=4, ours / MLX, 8/8 quiet pairs, each arm raced first): the 248320x5120 q6k LM head used the plain f32-output GEMV (4x4) at 1.045. The subnormal-decode GEMV with f32 output (lk_q6k_gemv_ks_<SG>x<R>s_f32): 4x4s 0.921, 8x2s 0.900 (picked). Later arms in one run drift up (1.1-1.4) on this 1 GB weight, so each candidate was raced as the first arm."
+  "_why_f16.qk_head_gemv": "2026-12-18 L1 (ab_gpu_time.py MODEL=qwen38 q6k:head, CHAIN=4, ours / MLX, 8/8 quiet pairs, each arm raced first): the 248320x5120 q6k LM head used the plain f32-output GEMV (4x4) at 1.045. The subnormal-decode GEMV with f32 output (lk_q6k_gemv_ks_<SG>x<R>s_f32): 4x4s 0.921, 8x2s 0.900 (picked). Later arms in one run drift up (1.1-1.4) on this 1 GB weight, so each candidate was raced as the first arm.",
+  "f16.q8_splitk_smax": "64",
+  "f16.q8_splitk_small_n": "64",
+  "_why_f16.q8_splitk_smax": "2026-12-18 L1 (CHAIN 48, 10 pairs, ours / MLX): q8_0 alpha / beta (N 48, K 5120) at 128 rows split into only 8 slices of 2 tiles of 64x64 (16 threadgroups): 1.365. MLX qmm_splitk uses 32x32 tiles and up to 512 / tiles slices. With small_n 64 (32x32 tiles for N <= 64) and up to 64 slices (S 40): 0.804 (raced as first arm). Guard cells whose split changes: q8_0 k 128 0.590 -> 0.552, alpha 512 0.741 -> 0.607, alpha 2048 0.658 -> 0.656."
  }
 }

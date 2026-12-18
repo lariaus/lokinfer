@@ -17,7 +17,7 @@ U = 2.0 ** -11
 SUB = 2.0 ** -25
 SHAPES = [(1, 4096, 4096), (1, 4096, 1000), (1, 14336, 4096), (1, 64, 8), (2, 4096, 512), (16, 1024, 6144),
           (5, 3072, 1024), (12, 14336, 4096), (16, 4096, 28672), (1, 3072, 3072), (1, 8192, 3072),
-          (40, 4096, 1024), (300, 2048, 384), (128, 3072, 1024)]
+          (40, 4096, 1024), (300, 2048, 384), (128, 3072, 1024), (128, 5120, 48)]
 SWIGLU = [(1, 4096, 2048), (1, 64, 24), (9, 1024, 512), (100, 2048, 640), (1, 3072, 8192),
           (640, 1024, 8192)]  # 640 x 2 x 8192 floats > the 36 MB split buffer: the split SwiGLU runs in row chunks
 GEMVS = [{}] + [{"f16.q80_gemv": v} for v in ("8x1", "4x1", "4x2", "8x2", "2x4", "4x4")]
@@ -25,7 +25,7 @@ GEMMS = [{"f16.q8_few_max_rows": "0"}, {"f16.q8_few_max_rows": "0", "f16.q8_dire
          {"f16.q8_tile_small": "64x32"}, {"f16.q8_bk": "64"}, {"f16.q8_big_min_rows": "2"},
          {"f16.q80_half_dequant": "1"}, {"f16.q80_half_dequant": "1", "f16.q8_big_min_rows": "2"},
          {"f16.q80_half_dequant": "1", "f16.q8_bk": "64"}, {"f16.q8_tile_big": "128x64", "f16.q8_big_min_rows": "2"},
-         {"f16.q8_tile_big": "128x32", "f16.q8_big_min_rows": "2"}, {"f16.q8_splitk": "512"},
+         {"f16.q8_tile_big": "128x32", "f16.q8_big_min_rows": "2"}, {"f16.q8_splitk": "512"}, {"f16.q8_splitk": "4096", "f16.q8_splitk_smax": "64", "f16.q8_splitk_small_n": "64"},
          {"f16.q8_swiglu_split": "0"}, {"f16.q8_swiglu_split": "1024", "f16.q8_big_min_rows": "2"},
          {"f16.q8_splitk": "4096", "f16.q8_big_min_rows": "2"}]
 TENSOR = [{"f16.q8_tensor_max_rows": "16"}, {"f16.q8_tensor_max_rows": "4096"},

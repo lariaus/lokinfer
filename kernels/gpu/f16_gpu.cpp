@@ -2398,6 +2398,8 @@ struct Q8Psos {
   // split-K (f16.q8_splitk = target threadgroups, 0 = off): non-SwiGLU direct GEMMs whose tile grid is below it
   int skTarget = 0;
   MTL::ComputePipelineState* sk[2] = {};  // [32x32, 64x64]
+  int skMaxS = 8;   // f16.q8_splitk_smax: most K slices (MLX qmm_splitk: up to 512 / tiles)
+  int skSmallN = 0; // f16.q8_splitk_small_n: N <= this splits on 32x32 tiles even at big-tile rows
   // f16.q8_swiglu_split = max rows (0 = off): gate|up as one float-output direct GEMM over the 2N rows (into the
   // split-K buffer) + lk_f16o_swiglu_rows, instead of the fused kernel's two K loops per tile
   int swSplitMax = 0;
@@ -2537,6 +2539,8 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
         }
     const std::string bk = std::to_string(s->bk);
     s->skTarget = std::atoi(kernelSetting(pc, "f16.q8_splitk", "0").c_str());
+    s->skMaxS = std::max(2, std::atoi(kernelSetting(pc, "f16.q8_splitk_smax", "8").c_str()));
+    s->skSmallN = std::atoi(kernelSetting(pc, "f16.q8_splitk_small_n", "0").c_str());
     s->tensorMax = q40 || bits == 51 ? 0 : std::atoi(kernelSetting(pc, "f16.q8_tensor_max_rows", "1024").c_str());
     if (s->tensorMax > 16 && pc.gpu->device()->supportsFamily(MTL::GPUFamilyApple10)) {
       const std::string qn = bits == 4 ? "q4" : q80 ? "q80" : bits == 41 ? "q4k" : bits == 61 ? "q6k" : bits == 88 ? "mx8" : bits == 84 ? "mx4" : "q8";
@@ -2759,10 +2763,10 @@ void encodeDequantQ8(GpuContext& g, const Q8Psos& s, const BufRef& q, const BufR
 bool encodeGemmQ8Sk(GpuContext& g, const Q8Psos& s, const BufRef& x, const BufRef& q, const BufRef& sc, const BufRef& bi,
                     const BufRef& out, const BufRef* res, int m, int n, int k) {
   if (s.skTarget <= 0 || n % 4) return false;
-  const bool big = m >= s.bigMin;
+  const bool big = m >= s.bigMin && n > s.skSmallN;
   const int bt = big ? 64 : 32, tm = (m + bt - 1) / bt, tn = (n + bt - 1) / bt;
   if (tm * tn >= s.skTarget) return false;
-  int S = std::min(8, (s.skTarget + tm * tn - 1) / (tm * tn));
+  int S = std::min(s.skMaxS, (s.skTarget + tm * tn - 1) / (tm * tn));
   while (S > 1 && (k % (S * 64) || size_t(S) * m * n * 4 > kSkBytes)) --S;
   if (S < 2) return false;
   struct {

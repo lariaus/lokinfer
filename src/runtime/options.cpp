@@ -333,6 +333,10 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.q8_splitk", "LOKINFER_F16_Q8_SPLITK", "model",
        "8-bit direct GEMMs without SwiGLU (q / kv / o / down): split K into S <= 8 slices (float partials + one reduce) "
        "when the tile grid has fewer threadgroups than this target (MLX qmm_splitk: ~512); 0 = off (default)"},
+      {"f16.q8_splitk_smax", "LOKINFER_F16_Q8_SPLITK_SMAX", "model",
+       "f16.q8_splitk: most K slices S (default 8; each slice keeps K / S % 64 == 0)"},
+      {"f16.q8_splitk_small_n", "LOKINFER_F16_Q8_SPLITK_SMALL_N", "model",
+       "f16.q8_splitk: N <= this splits on 32x32 tiles at any row count (small-N projections; default 0 = off)"},
       {"f16.q4_tensor_tile", "LOKINFER_F16_Q4_TENSOR_TILE", "model",
        "Apple10+ 4-bit plain tensor-op GEMMs: 64x128 (default when N % 128 == 0) or 64x64 (more threadgroups)"},
       {"f16.q8_tensor_tile", "LOKINFER_F16_Q8_TENSOR_TILE", "model", "f16.q4_tensor_tile for the 8-bit ops"},
