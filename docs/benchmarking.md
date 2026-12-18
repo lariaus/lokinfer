@@ -147,6 +147,13 @@ the gaps being chased (2026-12-03, Mac attention parity). Use:
   A/B). The baseline arm must be one of OUR kernels (`--base` / `ARM_A=`), never a vendored MLX default.
 - What the reference runs: record it with `prof-lokinfer trace ext:mlx_sdpa:... -t gpu-counters` (the shader profiler
   table names its kernel and specialization, e.g. `..._align_Q_t_align_K_t_..._do_causal_t`).
+- **Same command-buffer structure on both sides (2026-12-18).** A GPU-time race of a chain of tiny kernels measures the
+  command-buffer layout as much as the kernels: the runtime's early commit (`gpu.early_commit` 2, `gpu.commit_growth`
+  4) cut a 48-kernel chain into 4 command buffers while MLX's eval ran it as one, and the GPU idled while the CPU
+  encoded the next segment (Qwen3.8 alpha decode: 2.9 -> 1.9 us per call with `gpu.early_commit` 0, every kernel the
+  same). `bench/external/ab_gpu_time.py` therefore runs our arm with `gpu.early_commit` 0 for MODEL=qwen38 (opt out:
+  `L1_EARLY_COMMIT=1`); the early commit is a wall-time feature and is judged at Level 2. Check with
+  `lokinfer._lokinfer.gpu_counts()` (commits, residency commits, dispatches, barriers) around one call.
 
 ## Kernel harness [built]
 

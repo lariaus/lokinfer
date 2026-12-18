@@ -66,7 +66,7 @@
     },
     {
      "status": "doing",
-     "title": "Q38.11-12 first optimization (L1 vs MLX at every shape) - 05:11: 152 / 154 cells won (geomean 0.772); small ops + decode 16384 flipped; open: q80:alpha decode 1.866, q80:k 512 1.003",
+     "title": "Q38.11-12 first optimization (L1 vs MLX at every shape) - 05:42: 153 / 154 cells won (geomean 0.762); alpha flipped (packed beta|alpha GEMM + small-N GEMV, one command buffer); open: q80:k 512 rows 1.003",
      "eta_hours": 4
     },
     {

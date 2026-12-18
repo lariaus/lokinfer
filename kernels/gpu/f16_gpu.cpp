@@ -2394,6 +2394,10 @@ struct Q8Psos {
   int bits = 8;  // 8 (*_q8_opt) or 4 (*_q4_opt: q packed u8[N, K / 2])
   OptGemmPsos gemm;
   MTL::ComputePipelineState* gemv[2] = {};  // [swiglu]
+  // f16.q8_gemv_small "<SG>x<R>:<MAXN>" (2026-12-18): plain GEMVs with N <= MAXN on this shape (small-N projections,
+  // e.g. Qwen3.8's packed beta | alpha N 96: fewer, fuller threadgroups than the 8x1 K split)
+  MTL::ComputePipelineState* gemvSmall = nullptr;
+  uint32_t smallSg = 0, smallR = 0, smallMaxN = 0;
   MTL::ComputePipelineState* dequant = nullptr;
   MTL::ComputePipelineState* rms = nullptr;
   uint32_t sg = 8, r = 1;
@@ -2524,6 +2528,12 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
     const std::string fn = P + "gemv_ks_" + std::to_string(gsg) + "x" + std::to_string(gr) + (sw ? swSuffix : gemvSuffix) +
                            (sw ? glu : "");
     if (!(s->gemv[sw] = pc.gpu->pipeline(fn))) st = Status::error("missing " + fn + " (f16.q8_gemv: 8x1, 4x1, 4x2, 8x2, 2x4, 4x4)");
+  }
+  if (std::string v = kernelSetting(pc, "f16.q8_gemv_small"); st.isOk() && !v.empty() && v != "0") {
+    if (std::sscanf(v.c_str(), "%ux%u:%u", &s->smallSg, &s->smallR, &s->smallMaxN) != 3)
+      st = Status::error("f16.q8_gemv_small: expected SGxR:MAXN, got " + v);
+    const std::string fn = P + "gemv_ks_" + std::to_string(s->smallSg) + "x" + std::to_string(s->smallR) + gemvSuffix;
+    if (st.isOk() && !(s->gemvSmall = pc.gpu->pipeline(fn))) st = Status::error("missing " + fn + " (f16.q8_gemv_small)");
   }
   if (st.isOk() && !(s->dequant = pc.gpu->pipeline(bits == 4 ? "lk_f16_dequant_q4" : q40 ? "lk_f16_dequant_q40" : q80 ? "lk_f16_dequant_q80"
                                                     : bits == 41 ? "lk_f16_dequant_q4k" : bits == 51 ? "lk_f16_dequant_q5k" : bits == 61 ? "lk_f16_dequant_q6k"
@@ -2766,6 +2776,10 @@ void encodeGemvQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, 
   const BufRef& rr = res ? *res : out;
   g.bind(5, static_cast<MTL::Buffer*>(rr.mtlBuffer), rr.offset);
   g.bindParams(6, p, sizeof p);
+  if (!swiglu && s.gemvSmall && n <= s.smallMaxN) {
+    g.dispatchThreadgroups(s.gemvSmall, (n + s.smallR - 1) / s.smallR, 1, 1, s.smallSg * 32, 1, 1);
+    return;
+  }
   const uint32_t sg = swiglu && s.swSg ? s.swSg : s.sg, r = swiglu && s.swR ? s.swR : s.r;
   g.dispatchThreadgroups(s.gemv[swiglu ? 1 : 0], (n + r - 1) / r, 1, 1, sg * 32, 1, 1);
 }

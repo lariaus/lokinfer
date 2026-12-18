@@ -15,6 +15,13 @@ def _f16(*xs, rank=None):
             check(x.rank == rank, f"expected rank-{rank} operands, got {x.type}")
 
 
+class _Shaped:
+    """A stand-in operand for shape checks (type, dtype, rank, shape of a TensorType)."""
+
+    def __init__(self, t):
+        self.type, self.dtype, self.shape, self.rank = t, t.dtype, t.shape, len(t.shape)
+
+
 def _pos(pos):
     check(isinstance(pos.type, TensorType) and pos.dtype is i64 and pos.rank == 1 and pos.shape[0] == 1,
           "pos must be i64[1]")
@@ -2173,8 +2180,11 @@ def _gdn_core_opt(x, cw, cs, b, a, ssm_a, dt, ss, z, nw, pos, *, hk, eps):
     check(as_dim(cw.shape[0]) == as_dim(x.shape[1]) and _static(cw.shape[1], "4") == 4, "cw must be f32[C, 4]")
     check(_static(cs.shape[0], "3 or 4") in (3, 4) and as_dim(cs.shape[1]) == as_dim(x.shape[1]),
           "cs must be f16[3 or 4, C]")
+    hv = _static(ssm_a.shape[0], "HV")
+    if _static(b.shape[1], "HV or 2 HV") == 2 * hv:  # packed [b | a] f16[T, 2 HV] passed as b and a: check as HV wide
+        check(_static(a.shape[1], "2 HV") == 2 * hv, "packed: b and a must both be f16[T, 2 HV]")
+        b = a = _Shaped(TensorType(f16, [b.shape[0], hv]))
     out = _gdn_rec.__wrapped__(x, b, a, ssm_a, dt, ss, pos, hk=hk)  # y = conv(x) has x's type
-    hv = _static(b.shape[1], "HV")
     _f16(z, rank=2)
     _f32t(nw, "nw", 1)
     check(_static(nw.shape[0], "128") == 128, "nw must be f32[128]")
@@ -2188,7 +2198,8 @@ def _gdn_core_opt(x, cw, cs, b, a, ssm_a, dt, ss, z, nw, pos, *, hk, eps):
 def gdn_core_opt_f16_gpu(x, cw, cs, b, a, ssm_a, dt, ss, z, nw, pos, hk=16, eps=1e-6):
     """The Gated DeltaNet core of one layer (opt graph): gdn_conv(x, cw, cs) -> gdn_rec_opt(..., ss) ->
     gdn_gated_norm(., z, nw) in one op (cs, ss in place). T = 1 (q38.gdn_dec 1): two dispatches (conv + norm scales +
-    gates per key head; the recurrence step + gated norm per value head); T > 1: conv, prep, the v3 scan, the norm."""
+    gates per key head; the recurrence step + gated norm per value head); T > 1: conv, prep, the v3 scan, the norm.
+    b, a: f16[T, HV] each, or the packed beta | alpha projection f16[T, 2 HV] passed as both (one GEMM)."""
     return _gdn_core_opt(x, cw, cs, b, a, ssm_a, dt, ss, z, nw, pos, hk=_int(hk, "hk"), eps=_float(eps, "eps"))
 
 

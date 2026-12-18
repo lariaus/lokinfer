@@ -15,6 +15,8 @@
   "q38.sigmoid_mul_v": "8",
   "_why_q38.sigmoid_mul_v": "2026-12-18 L1 q38s:sigmul: 8 halves per thread (two half4) from 2^20 elements: 512 rows 72 -> 68 us, 2048 rows 233 -> 229 us; below 2^20 (<= 128 rows) the one-element kernel stays (v 8 lost there: 1 row 5.7 vs 8.8 us); bit-identical.",
   "g4.dec_g6": "4,15,432",
-  "_why_g4.dec_g6": "2026-12-18 L1 q38a 1:16384: at most 432 keys per split (16384 keys -> 38 splits x 4 kv heads instead of 15 x 4): 264.5 -> 237 us in both arm orders (ours / MLX 0.998 -> 0.894); 344 keys 247 us, 544 keys 258 us, 38 / 76 minimum splits 237 / 251 us. Contexts <= 6480 keep 15 splits (unchanged)."
+  "_why_g4.dec_g6": "2026-12-18 L1 q38a 1:16384: at most 432 keys per split (16384 keys -> 38 splits x 4 kv heads instead of 15 x 4): 264.5 -> 237 us in both arm orders (ours / MLX 0.998 -> 0.894); 344 keys 247 us, 544 keys 258 us, 38 / 76 minimum splits 237 / 251 us. Contexts <= 6480 keep 15 splits (unchanged).",
+  "f16.q8_gemv_small": "4x4:128",
+  "_why_f16.q8_gemv_small": "2026-12-18 L1 q80:ba decode (the packed beta | alpha projection, N 96, K 5120; CHAIN 48, one command buffer): 4x4 GEMV 2.8 us vs 8x1 3.3 us in both arm orders (MLX in_proj_b + in_proj_a 3.3-3.4 us); larger q8_0 projections keep 8x1 (4x2 was 2 % slower on qo / zout)."
  }
 }

@@ -106,7 +106,7 @@ struct LkQ38RecOptParams {
 //    reads its 32 raw half q / k values from y (the conv output: the basic kernel's float(q) exactly), v, the scales and
 //    gates; (decay s) . (ks k) = decay ks (s . k), s = decay s + k (ks delta), o = qs (s . q). Grid (DV / (8 NSG), HV).
 struct LkQ38PrepParams {
-  uint t, hk, hv;
+  uint t, hk, hv, bs;  // bs: row stride of b / a (HV, or 2 HV for the packed [b | a] projection)
 };
 [[kernel]] void lk_q38_gdn_prep(const device half* y [[buffer(0)]], const device half* b [[buffer(1)]],
                                 const device half* a [[buffer(2)]], const device float* ssm_a [[buffer(3)]],
@@ -122,7 +122,7 @@ struct LkQ38PrepParams {
     return;
   }
   for (uint h = lane; h < p.hv; h += 32) {
-    const float bt = float(b[size_t(t) * p.hv + h]), at = float(a[size_t(t) * p.hv + h]) + dt[h];
+    const float bt = float(b[size_t(t) * p.bs + h]), at = float(a[size_t(t) * p.bs + h]) + dt[h];
     g[size_t(t) * 2 * p.hv + h] = 1.0f / (1.0f + precise::exp(-bt));
     const float sp = at > 20.0f ? at : precise::log(1.0f + precise::exp(at));  // torch softplus (threshold 20)
     g[size_t(t) * 2 * p.hv + p.hv + h] = precise::exp(sp * ssm_a[h]);

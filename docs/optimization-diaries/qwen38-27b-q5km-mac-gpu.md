@@ -518,3 +518,23 @@ A full review of how I measure, checked against the tools already here; each ite
   recorded 128 / 1024 / 4096 cells keep their kernels. Recorded 0.893 (was 0.998).
 - L1 now 152 / 154 won, geomean 0.772 (l1_summary). Open: q80:alpha decode 1.866 (48-way overlap cell), q80:k 512 rows
   1.003.
+
+### 2026-12-18 05:15 - 05:42 · Alpha decode: command buffers, packed beta | alpha, small-N GEMV shape
+- Cell q80:alpha 1 (N 48, K 5120; CHAIN 48 independent calls) 1.866: ours 2.9 us per call vs MLX 1.6. Counters (new
+  SAVE_LKM hook in ab_gpu_time.py -> prof-lokinfer trace): ALU 20 %, buffer read 22 %, occupancy 13 % while active:
+  neither bound. gpu_counts() around one call: 48 dispatches, 0 barriers, but 4 COMMITS: the early commit (2 kernels,
+  growth 4) cut the chain into 4 command buffers and the GPU idled while the CPU encoded the next one.
+  gpu.early_commit 0: 2.9 -> 1.9 us (kernels unchanged). The early commit is a wall-time feature (GPU starts while the
+  CPU encodes); MLX evaluates a chain this size as one command buffer. Harness change: our arm runs with
+  gpu.early_commit 0 for MODEL=qwen38 (docs/benchmarking.md; L1_EARLY_COMMIT=1 opts out); earlier records were taken
+  with it on (pessimistic for us, kept). The early commit is judged at Level 2.
+- Still 1.16 inside one command buffer: at 48 x 5120 the GEMV is dispatch-rate bound (~1.6 us per dispatch for MLX).
+  Fewer dispatches: vLLM runs Qwen3.5's b and a as one in_proj_ba ([b, a], chunk(2)). New: the opt graph concatenates
+  the beta and alpha q8_0 rows once in host memory (packed_ba; no re-fold) and runs one N 96 GEMM; gdn_core_opt
+  accepts the packed f16[T, 2 HV] as both b and a (alpha bound HV halves in; prep kernel row stride bs; T = 1 kernel
+  unchanged): bit-identical to separate b, a (test_gdn_core_opt_packed_ba).
+- q80:ba (ours one N 96 GEMM vs MLX in_proj_b + in_proj_a), decode, one command buffer: 8x1 3.3 us, 4x2 / 2x4 2.9,
+  4x4 2.8 (MLX 3.3-3.4); 4x4 vs 8x1 2.8 vs 3.3 in both arm orders. New option f16.q8_gemv_small "SGxR:MAXN" (plain
+  GEMVs with N <= MAXN on their own shape); qwen38 "4x4:128" (4x2 on qo / zout was 2 % slower: big N keeps 8x1).
+- Recorded q80:ba 1 / 16 / 128 / 512 / 2048: 0.846 / 0.137 / 0.362 / 0.927 / 0.672; q80:alpha retired (the model no
+  longer runs it; l1_summary lists retired cases). L1: 153 / 154 won, geomean 0.762. Open: q80:k 512 rows 1.003.

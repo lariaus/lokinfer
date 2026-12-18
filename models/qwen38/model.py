@@ -276,6 +276,16 @@ def build_generate(sd: dict, variant: str = "basic", options: dict | None = None
         assert f == "iq4", f
         return F.dequant_iq4_f16_gpu(c(name + ".q"), c(name + ".s"), transpose=True)
 
+    def packed_ba(p):  # opt: one [beta | alpha] projection f16[T, 2 HV] (vLLM's in_proj_ba; 2026-12-18 L1: one GEMV
+        # of N 96 instead of two of N 48 at decode); the rows concatenated once in host memory (2 x 0.25 MB per layer)
+        if variant != "opt" or not fmts[p + "beta"] == fmts[p + "alpha"] == "q80":
+            return None
+        if p + "ba.q" not in sd:
+            for e in (".q", ".s"):
+                sd[p + "ba" + e] = np.concatenate([sd[p + "beta" + e], sd[p + "alpha" + e]])
+            fmts[p + "ba"] = "q80"
+        return p + "ba"
+
     def planes(name):
         f = fmts[name]
         return f, {"q4k": (".q", ".m"), "q5k": (".q", ".h", ".m"), "q6k": (".q", ".h", ".m"),
@@ -330,9 +340,11 @@ def build_generate(sd: dict, variant: str = "basic", options: dict | None = None
                 ss = view(ssm, lk.f32, [SR, cfg.dk], gi * SR * cfg.dk)
                 gi += 1
                 if variant == "opt":  # conv -> v3 scan -> gated norm in one op (T = 1: one dispatch on the ring)
-                    gn = F.gdn_core_opt_f16_gpu(mm(x, p + "qkv"), c(p + "conv"), cs, mm(x, p + "beta"),
-                                                mm(x, p + "alpha"), c(p + "ssm_a"), c(p + "dt"), ss, mm(x, p + "z"),
-                                                c(p + "ssm_norm.g"), pos, hk=cfg.hk, eps=cfg.eps)
+                    ba = packed_ba(p)
+                    bb, aa = (mm(x, ba),) * 2 if ba else (mm(x, p + "beta"), mm(x, p + "alpha"))
+                    gn = F.gdn_core_opt_f16_gpu(mm(x, p + "qkv"), c(p + "conv"), cs, bb, aa, c(p + "ssm_a"),
+                                                c(p + "dt"), ss, mm(x, p + "z"), c(p + "ssm_norm.g"), pos, hk=cfg.hk,
+                                                eps=cfg.eps)
                 else:
                     y = F.gdn_conv_f16_gpu(mm(x, p + "qkv"), c(p + "conv"), cs, pos)
                     r = F.gdn_rec_f16_gpu(y, mm(x, p + "beta"), mm(x, p + "alpha"), c(p + "ssm_a"), c(p + "dt"), ss,

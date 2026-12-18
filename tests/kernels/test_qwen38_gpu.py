@@ -353,3 +353,38 @@ def test_gdn_core_opt(t, hk, hv, pos, dec):
     d, sc = np.abs(s1 - s2), np.abs(s2).max() + 1e-3
     rows_ok = (d <= 1e-5 * sc * np.sqrt(t + 1)).all(axis=1)
     assert rows_ok.mean() >= 0.99 and d.max() <= 2e-3 * sc * np.sqrt(t + 1), (np.sum(~rows_ok), d.max(), sc)
+
+
+@pytest.mark.parametrize("t,pos", [(1, 0), (1, 9), (5, 0), (40, 3)])
+@pytest.mark.parametrize("dec", ["0", "ring"])
+def test_gdn_core_opt_packed_ba(t, pos, dec):
+    """gdn_core_opt with the packed [beta | alpha] projection f16[T, 2 HV] passed as b and a (the model's one N = 96
+    GEMM) == the same op on separate b, a f16[T, HV]: bit-identical out and states."""
+    import lokinfer as lk
+    hk, hv = 16, 48
+    r = rng(t * 11 + pos + len(dec))
+    c = (2 * hk + hv) * 128
+    x, cw = h16(r, t, c, scale=2), _f32(r, c, 4, scale=0.3)
+    cs = h16(r, 4 if dec == "ring" else 3, c)
+    ba = h16(r, t, 2 * hv, scale=2)
+    b, a = np.ascontiguousarray(ba[:, :hv]), np.ascontiguousarray(ba[:, hv:])
+    ssm_a, dt = -np.abs(_f32(r, hv, scale=0.1)) - 0.004, _f32(r, hv, scale=1.0)
+    ss = _f32(r, hv * 128, 128, scale=0.05)
+    z, nw = h16(r, t, hv * 128, scale=2), _f32(r, 128, scale=0.5, mean=1.0)
+    ins = [x, cw, ba, b, a, ssm_a, dt, z, nw, np.array([pos], np.int64)]
+    dt_ = {np.float16: lk.f16, np.float32: lk.f32, np.int64: lk.i64}
+    types = [lk.TensorType(dt_[v.dtype.type], list(v.shape)) for v in ins] + \
+        [lk.MutableType(dt_[v.dtype.type], list(v.shape)) for v in (cs, ss, cs, ss)]
+
+    def fn(x_, cw_, ba_, b_, a_, A_, dt__, z_, nw_, p_, cs1, ss1, cs2, ss2):
+        g = lk.ops.to_gpu
+        gba = g(ba_)
+        o1 = F.gdn_core_opt_f16_gpu(g(x_), g(cw_), cs1, gba, gba, g(A_), g(dt__), ss1, g(z_), g(nw_), p_, hk=hk)
+        o2 = F.gdn_core_opt_f16_gpu(g(x_), g(cw_), cs2, g(b_), g(a_), g(A_), g(dt__), ss2, g(z_), g(nw_), p_, hk=hk)
+        return lk.ops.to_cpu(o1), lk.ops.to_cpu(o2)
+    muts = [G(cs), G(ss), G(cs), G(ss)]
+    cf = lk.compile(fn, input_types=types, options={"q38.gdn_dec": dec})
+    o1, o2 = cf(*[lk.from_numpy(v) for v in ins], *muts)
+    assert np.array_equal(o1.numpy().view(np.uint16), o2.numpy().view(np.uint16))
+    np.testing.assert_array_equal(muts[0].numpy(), muts[2].numpy())
+    np.testing.assert_array_equal(muts[1].numpy(), muts[3].numpy())

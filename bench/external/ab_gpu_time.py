@@ -48,6 +48,13 @@ _all = (lk.runtime_options("qwen38", "mac-gpu") if MODEL == "qwen38"  # 2026-12-
 opts = {k: v for k, v in _all.items() if not k.startswith("model.") and ":" not in k}  # "encoder:" keys: another graph's
 if ENC:  # the encoder graph is compiled with its scoped keys over the unscoped ones
     opts.update({k.split(":", 1)[1]: v for k, v in _all.items() if k.startswith("encoder:")})
+# Matched command-buffer structure (2026-12-18, MODEL=qwen38 cells recorded from 05:35): our arm runs its chain in one
+# command buffer, as MLX's eval does for a chain this size. The runtime's early commit (gpu.early_commit 2, growth 4:
+# a 48-kernel chain = 4 command buffers) is a wall-time feature (the GPU starts while the CPU encodes the rest); in a
+# GPU-time race it only adds GPU idle while the CPU encodes the next segment (q80 alpha decode: 2.9 -> 1.9 us per call
+# at CHAIN 48, every kernel unchanged). Measured at Level 2. L1_EARLY_COMMIT=1 keeps the runtime's policy.
+if MODEL == "qwen38" and os.environ.get("L1_EARLY_COMMIT") != "1":
+    opts.setdefault("gpu.early_commit", "0")
 opts.update(json.loads(os.environ.get("OURS_OPTS", "{}")))
 if MODEL == "qwen3-asr":
     D, FF, HQ, HKV, EPS = 2048, 6144, 16, 8, 1e-6
@@ -67,19 +74,20 @@ if MODEL in ("gemma4", "qwen38"):
 
 def make_q38(m):
     """Qwen3.8 27B UD-Q5_K_M projections (models/qwen38/model.py opt graph): CASE = FMT:PROJ (FMT q4k | q5k | q6k | q80 | iq4 (MLX side: 4-bit g32),
-    PROJ q | qgate | k | v | qkv | z | gate | up | alpha) or FMT:PAIR for the projections whose N < K, raced as the
+    PROJ q | qgate | k | v | qkv | z | gate | up | alpha | ba) or FMT:PAIR for the projections whose N < K, raced as the
     model's dependent pair (zout = z -> out, gatedown = gate -> down, qo = qgate -> o; both matrices in FMT). Ours:
     gemm_qk_opt / gemm_q80_opt on lossless planar GGUF blocks (random raw blocks through models/llama3/gguf.py). MLX:
     the model's MLX conversion = quantized_matmul affine group 32 at the same bits (q6k -> 6, q80 -> 8). Chains of
     CHAIN dependent links (the next x = a view of the first m * K values of the output), weights rotated over distinct
-    copies (>= 256 MB per matrix kind) so every link reads DRAM."""
+    copies (>= 256 MB per matrix kind) so every link reads DRAM. ba (2026-12-18): ours = the model's packed beta |
+    alpha projection (one N = 96 GEMM), MLX = mlx-lm qwen3_5's separate in_proj_b and in_proj_a (two N = 48)."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from models.llama3 import gguf
     from lokinfer.graph import current_graph
     fmt, proj = case.split(":")
     Dq, FFq = 5120, 17408
     mats = {"q": (6144, Dq), "qgate": (6144, Dq), "k": (1024, Dq), "v": (1024, Dq), "qkv": (10240, Dq), "z": (6144, Dq),
-            "out": (Dq, 6144), "gate": (FFq, Dq), "up": (FFq, Dq), "down": (Dq, FFq), "o": (Dq, 6144), "alpha": (48, Dq),
+            "out": (Dq, 6144), "gate": (FFq, Dq), "up": (FFq, Dq), "down": (Dq, FFq), "o": (Dq, 6144), "alpha": (48, Dq), "ba": (96, Dq),
             "head": (248320, Dq)}  # head (2026-12-18): ours lm_head_last_qk_opt (last row, f32 logits), MLX the last row
     if proj.startswith("nk"):  # FMT:nkN_K = any shape (e.g. another model's projection on the same kernels)
         nn, kk = (int(v) for v in proj[2:].split("_"))
@@ -118,10 +126,12 @@ def make_q38(m):
         LW[name], MW[name] = [], []
         for _ in range(nw(name)):
             LW[name].append(tuple(lk.from_numpy(np.ascontiguousarray(a), device="gpu") for a in planes(n, k)))
-            MW[name].append((mx.array(rng.integers(0, 2**32, size=(n, k * bits // 32), dtype=np.uint32)),
-                             mx.array((np.abs(rng.standard_normal((n, k // 32))) * 1e-3).astype(np.float16)),
-                             mx.array((rng.standard_normal((n, k // 32)) * 1e-3).astype(np.float16))))
-    mx.eval(*[a for v in MW.values() for t in v for a in t])
+            parts = [n // 2, n // 2] if name == "ba" else [n]  # ba: MLX runs b and a as two projections
+            MW[name].append(tuple((mx.array(rng.integers(0, 2**32, size=(nh, k * bits // 32), dtype=np.uint32)),
+                                   mx.array((np.abs(rng.standard_normal((nh, k // 32))) * 1e-3).astype(np.float16)),
+                                   mx.array((rng.standard_normal((nh, k // 32)) * 1e-3).astype(np.float16)))
+                                  for nh in parts))
+    mx.eval(*[a for v in MW.values() for t in v for w3 in t for a in w3])
     k_in = mats[ops[0]][1]
     xn = (rng.standard_normal((m, k_in)) * 0.5).astype(np.float16)
     mxx, lx = mx.array(xn), lk.from_numpy(xn, device="gpu")
@@ -133,12 +143,15 @@ def make_q38(m):
         x, side = mxx, []
         for j in range(chain):
             y = x
+            ys = []
             for nm in ops:
-                y = qmm(y[-1:] if nm == "head" else y, MW[nm][j % len(MW[nm])])
+                ws = MW[nm][j % len(MW[nm])]
+                ys = [qmm(y[-1:] if nm == "head" else y, w3) for w3 in ws]
+                y = ys[0]
             if side_ok:
                 x = flat_m(y, k_in)
-            else:  # alpha (N = 48): repeats on the same x (its output cannot feed the next link)
-                side.append(y)
+            else:  # alpha (N = 48) / ba: repeats on the same x (its output cannot feed the next link)
+                side.extend(ys)
         mx.eval(x, *side)
 
     def gemm(x, w, nm=""):
@@ -166,11 +179,23 @@ def make_q38(m):
         return (x, *side)
     a = [lx] + [t for nm in LW for tup in LW[nm] for t in tup]
     mod = lk.compile(own, input_types=[T(v) for v in a], options=opts)
+    _save_lkm(mod, a)
 
     def f_own():
         mod(*a)
         C.gpu_sync()
     return f_mlx, f_own
+
+
+def _save_lkm(mod, args):
+    """SAVE_LKM=PATH (2026-12-18): also write our arm's compiled module (PATH.lkm) + its inputs (PATH.npz) for
+    `prof-lokinfer trace PATH.lkm --inputs PATH.npz -d mac-gpu -t gpu-counters` (counters of the exact race cell)."""
+    path = os.environ.get("SAVE_LKM")
+    if not path:
+        return
+    mod.save(path + ".lkm")
+    np.savez(path + ".npz", **{f"arg{i:03d}": v.numpy() for i, v in enumerate(args)})
+    print(f"saved {path}.lkm + {path}.npz", file=sys.stderr)
 
 
 def make_q38_small(m):

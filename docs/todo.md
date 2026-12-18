@@ -168,6 +168,10 @@ the recorded page and agrees.
       Status 05:11: vectorized variants recorded, picked by size (v 8 lost at <= 128 rows: launch-bound): emb 0.08-0.58,
       kvw 0.63-0.98, sigmul 0.50-0.92, silumul 0.77-0.98; decode attention 16384 keys: cap 432 keys per split (38
       splits) 0.998 -> 0.893. L1 152 / 154 won (geomean 0.772). Open: q80:alpha decode 1.866, q80:k 512 1.003.
+      Status 05:42: alpha decode: early commit split the 48-call chain into 4 command buffers (GPU idle on encode; the
+      L1 harness now runs our arm in one command buffer like MLX, docs/benchmarking.md); beta | alpha packed into one
+      N 96 GEMM (vLLM in_proj_ba) + f16.q8_gemv_small 4x4 for N <= 128: q80:ba 0.85 / 0.14 / 0.36 / 0.93 / 0.67,
+      alpha retired. L1 153 / 154 won (geomean 0.762). Open: q80:k 512 rows 1.003.
 - [ ] Q38.13 results.html entries + homepage shapes (L2 record vs the fastest reference)
 - [ ] Q38.14-15 beat every reference on every case (L1 then L2)
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests

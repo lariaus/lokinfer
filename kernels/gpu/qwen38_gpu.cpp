@@ -215,7 +215,8 @@ void runGdnRecOpt(ExecCtx& ctx, const KernelArgs& a) {
     for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
     g.bind(5, static_cast<MTL::Buffer*>(sb.mtlBuffer), sb.offset);
     g.bind(6, static_cast<MTL::Buffer*>(sb.mtlBuffer), sb.offset + scB);
-    g.bindParams(7, p, 3 * sizeof(uint32_t));
+    const uint32_t pp[4] = {u32(t), u32(hk), u32(hv), u32(hv)};
+    g.bindParams(7, pp, sizeof pp);
     g.dispatchThreadgroups(st->prep, u32(t), u32(2 * hk + 1), 1, 32, 1, 1);
     g.setNextBarrier(true);
     g.beginDispatch();
@@ -247,6 +248,8 @@ void runGdnRec(ExecCtx& ctx, const KernelArgs& a) {
 
 // gdn_core_opt: ptrs x, cw, cs, b, a, ssm_a, dt, ss, z, nw, pos, out, scratch. ints x(T, C) 0-1, cw 2-3, cs 4-5, b(T, HV)
 // 6-7, a 8-9, ssm_a 10, dt 11, ss 12-13, z 14-15, nw 16, pos 17, out 18-19, scratch 20-21, hk 22; floats eps.
+// Packed (2026-12-18): b and a f16[T, 2 HV] (the model passes one [b | a] projection as both): beta = b's columns
+// [0, HV), alpha = a's columns [HV, 2 HV) (a bound HV halves in, row stride 2 HV).
 // scratch: y f16[T, C] | o f32[T, HV 128] | sc f32[T, 2 HK] | g f32[T, 2 HV], packed (the op's T x (C / 2 + HV 128 +
 // 2 HK + 2 HV) words).
 struct GdnCoreState {
@@ -275,10 +278,11 @@ Status prepareGdnCore(PrepareCtx& pc, const Op&, void** state) {
   return Status::ok();
 }
 void runGdnCoreOpt(ExecCtx& ctx, const KernelArgs& a) {
-  const int64_t t = a.ints[0], c = a.ints[1], hv = a.ints[7], hk = a.ints[22];
+  const int64_t t = a.ints[0], c = a.ints[1], hv = a.ints[10], hk = a.ints[22], bs = a.ints[7];
   if (t == 0) return;
   GpuContext& g = *ctx.gpu;
   const auto& st = *static_cast<const GdnCoreState*>(a.state);
+  const uint64_t aSkip = bs == 2 * hv ? uint64_t(hv) * 2 : 0;  // packed: alpha = columns [HV, 2 HV) of a
   const uint32_t fresh = readI64(a, 10) == 0 ? 1u : 0u;
   const float eps = static_cast<float>(a.floats[0]);
   const BufRef& sb = a.bufs[12];
@@ -286,7 +290,9 @@ void runGdnCoreOpt(ExecCtx& ctx, const KernelArgs& a) {
   // parts in words: y T C / 2, o T HV 128, sc T 2 HK, g T 2 HV (C, HV 128 multiples of 128 words: sc starts aligned)
   const uint64_t oOff = sb.offset + uint64_t(t) * uint64_t(c) * 2, scOff = oOff + uint64_t(t) * uint64_t(hv) * 512,
                  gOff = scOff + uint64_t(t) * uint64_t(2 * hk) * 4;
-  auto bindB = [&](uint32_t slot, uint32_t i) { bindArg(g, slot, a, i); };
+  auto bindB = [&](uint32_t slot, uint32_t i) {
+    g.bind(slot, static_cast<MTL::Buffer*>(a.bufs[i].mtlBuffer), a.bufs[i].offset + (i == 4 ? aSkip : 0));
+  };
   const bool ring = st.ring && a.ints[4] == 4;  // the ring needs cs f16[4, C]; 3 rows = the linear state
   const int64_t pos = readI64(a, 10);
   if (t == 1 && ring) {
@@ -316,13 +322,13 @@ void runGdnCoreOpt(ExecCtx& ctx, const KernelArgs& a) {
     g.dispatch(ring ? st.convRing : st.conv, uint64_t(c), 1, 1, 256, 1, 1);
   }
   g.setNextBarrier(true);
-  const uint32_t pr[4] = {u32(t), u32(hk), u32(hv), fresh};
+  const uint32_t pr[4] = {u32(t), u32(hk), u32(hv), fresh}, pp[4] = {u32(t), u32(hk), u32(hv), u32(bs)};
   g.beginDispatch();  // prep
   g.bind(0, sbuf, sb.offset);
   for (uint32_t i = 1; i < 5; ++i) bindB(i, i + 2);  // b 3, a 4, ssm_a 5, dt 6
   g.bind(5, sbuf, scOff);
   g.bind(6, sbuf, gOff);
-  g.bindParams(7, pr, 3 * sizeof(uint32_t));
+  g.bindParams(7, pp, sizeof pp);
   g.dispatchThreadgroups(st.prep, u32(t), u32(2 * hk + 1), 1, 32, 1, 1);
   g.setNextBarrier(true);
   g.beginDispatch();  // the scan

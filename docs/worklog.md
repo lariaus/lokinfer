@@ -2770,3 +2770,8 @@ Night (phone back, autonomous):
   scripts/mac_box_state.py (+ LOKINFER_BOX_STAMP=1 in bench_qwen38_baselines) and ab_gpu_time ci95 / win_frac; diary
   section "Measurement / tooling review".
 - 22:06 (25 min) Q38.11 L1 decode GEMVs: subnormal decode for q5k / q6k / q4k (default 4x4s), every q4k / q5k / q6k decode cell now beats MLX (0.83-0.91); llama3 q4km test 8 / 8.
+- 22:06-01:28 Q38.11 L1: few-row subnormal decode, steel subnormal loader, split-K prefill, G 6 decode + flash prefill attention, GDN v3 scan + fused core + ring decode, IQ4 GEMV / few-row / steel loader (diary has every step).
+- 01:28-04:06 (2 h 40) full L1 sweep (batches 1-3), split-K target 768, LM head 8x2s, q8_0 split-K smax / small_n, scratchIdle (independent GEMVs overlap), GDN + attention cells recorded, compile-time B-loader guard: 117 / 119 won.
+- 04:06-04:48 (42 min) small-op L1 case q38s, opt rmsnorm + fused head norm + RoPE (rms / qnr / knr flipped), batch B recorded.
+- 04:48-05:15 (27 min) vectorized Q4_K embedding / KV write / sigmoid_mul picked by size; decode attention 16384 keys split cap 432: 152 / 154 won. Commit c10ffb4.
+- 05:15-05:43 (~27 min) alpha decode: one command buffer in the L1 harness, packed beta | alpha GEMM, f16.q8_gemv_small: q80:ba wins every row, alpha retired: 153 / 154 won (geomean 0.762).

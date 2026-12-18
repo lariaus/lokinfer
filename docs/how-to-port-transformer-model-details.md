@@ -5164,6 +5164,12 @@ the measured ceilings. What the Llama 3 port learned the hard way:
     simd_sum; 8 values per thread with one scale decode; 16-byte copies; the head norm fused with RoPE) won 2-4x.
     But a vectorized elementwise kernel LOST at 1-128 rows (fewer threadgroups on a launch-bound op: 5.7 -> 8.8 us),
     so race every width at every row count and pick by size in the run function.
+31. **A tiny-kernel cell that loses 1.5-2x: count command buffers before touching the kernel (2026-12-18).**
+    `gpu_counts()` around one call showed 4 commits for 48 independent GEMVs: the early commit cut the chain into 4
+    command buffers and the GPU idled while the CPU encoded each next one (2.9 -> 1.9 us per call in one buffer, same
+    kernels). Race GPU time with the reference's command-buffer layout (docs/benchmarking.md). What was left was
+    dispatch-rate bound (~1.6 us per dispatch for both engines), so the fix was one dispatch fewer: two small projections
+    of the same input packed into one GEMM (beta | alpha, as vLLM's in_proj_ba) plus a GEMV shape picked for small N.
 24. **A phone test run that sits in `sock_recv` with ~0 CPU: FIRST check the transport** (`xcrun devicectl device info
     details --device UDID | grep 'Transport Type'`): `localNetwork` = Wi-Fi only, no USB cable -> plug it in (2026-12-03: an
     hour of server debugging; scripts/ios_deploy.sh now refuses wireless). Then it is a server-side stall: check the phone
