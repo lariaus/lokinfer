@@ -1,0 +1,72 @@
+# Qwen3.8 27B (UD-Q5_K_M GGUF) on lokinfer, Mac GPU
+
+`unsloth/Qwen3.8-27B-GGUF` / `Qwen3.8-27B-UD-Q5_K_M.gguf`: the text decoder of Qwen3.8 27B, forward pass on the Mac
+GPU (M2 Max, 30 GPU cores). Plan, status and the step-by-step port: `docs/impl-notes/qwen38-27b-port-plan.md`; every
+optimization experiment (kept and rejected): `docs/optimization-diaries/qwen38-27b-q5km-mac-gpu.md`; the Level 1
+kernel record: `perf/l1/qwen38-mac-l1.jsonl` (`python bench/external/l1_summary.py perf/l1/qwen38-mac-l1.jsonl`).
+Status (2026-12-18): Level 1 in progress (see docs/todo.md Q38); Level 2 (forward pass vs the fastest reference) next.
+
+## The model
+
+| | value |
+|---|---|
+| layers | 64: every 4th layer (3, 7, ..., 63) full attention (16), the rest Gated DeltaNet (48) |
+| hidden | 5120; RMSNorm eps 1e-6 |
+| attention layers | 24 query / 4 KV heads, head dim 256, q / k per-head RMSNorm, partial RoPE (64 of 256 dims, theta 1e7), output gate `o * sigmoid(gate)` (q_proj emits [q, gate] per head), scale 1/16 |
+| GDN layers | 16 key / 48 value heads, head dims 128; qkv projection -> causal conv1d (kernel 4) + SiLU -> L2-normed q / k, delta-rule recurrence with gates beta = sigmoid(b), decay = exp(-exp(A_log) softplus(a + dt)); gated RMSNorm with silu(z) -> out |
+| MLP | 17408, `down(silu(gate x) * up x)` |
+| embedding / head | 248320 x 5120, untied (Q4_K embedding, Q6_K head) |
+
+Weight formats (UD-Q5_K_M mixes them per tensor; counts per role over the 64 layers): qkv q5k 29 / q6k 15 / q4k 2 /
+q8_0 2; z q5k 24 / q6k 15 / q8_0 5 / iq4 3 / q4k 1; beta, alpha q8_0 48; out q6k 28 / q5k 13 / q8_0 7; q, gate (rows
+of attn_q) q5k 11 / q6k 4 / q4k 1; k q8_0 12 / q6k 3 / q5k 1; v q8_0 13 / q5k 2 / q6k 1; o q6k 12 / q8_0 3 / q5k 1;
+gate q5k 44 / q6k 9 / iq4 9 / q4k 2; up q5k 40 / q6k 16 / iq4 7 / q8_0 1; down q5k 32 / q6k 25 / q4k 3 / iq4 2 /
+q8_0 2. Every format is run natively (planar repack, lossless), never dequantized to f16 in the opt graph.
+
+## Files
+
+- `models/qwen38/reference_gguf.py`: the reference model over the GGUF (dequantized weights, per-layer upcast).
+- `models/qwen38/goldens.py`: torch greedy + float64 references at sampled prompts.
+- `models/qwen38/model.py`: the fold (`load_weights`: memory-mapped planar `.npy` built once from the GGUF, ~19.6 GB),
+  the `basic` graph (one op per reference step, matrices dequantized: the correctness baseline) and the `opt` graph,
+  `state`, `forward_logits`, `greedy`. Prompts run in 2048-row chunks.
+- `models/qwen38/runtime_options.json`: the tuned settings per target, each with a `_why_` entry (the race behind it).
+- Kernels: `kernels/gpu/f16_fused.metal` + `f16_gpu.cpp` (the quantized GEMV / few-row / steel / split-K family: q4k,
+  q5k (BITS 51), q6k, q8_0, iq4), `kernels/gpu/qwen38_basic.metal` / `qwen38_opt.metal` + `qwen38_gpu.cpp` (norms,
+  fused head norm + RoPE, GDN conv / prep / scan / gated norm / fused decode, sigmoid_mul), `gemma4_gpu.cpp` (the
+  hd 256 G 6 decode and flash-prefill attention kernels).
+
+## Using it
+
+```python
+from models.qwen38 import model as M
+sd = M.load_weights()
+gen = M.build_generate(sd, "opt", options=M.runtime_options("mac-gpu"))
+st = M.state(4096)                                   # (kv, conv ring, ssm) persistent GPU state
+toks = M.greedy(gen, ids, 64, st)
+```
+
+One big-model job at a time (`scripts/lk-lock /tmp/lokinfer-bigmodel.lock`); the weights are memory-mapped and
+uploaded once.
+
+## The opt forward pass (per layer)
+
+- Norms: `rmsnorm_q38` opt (x in registers, half4, one simdgroup reduction; 256-wide head groups on one simdgroup).
+- GDN layer: qkv / z projections, the packed `[beta | alpha]` q8_0 projection (one N 96 GEMM, rows concatenated at
+  build), `gdn_core_opt` (T = 1: one dispatch on a 4-row ring conv state; T > 1: conv, prep, the 4-lane v3 scan,
+  gated norm), out projection with the residual add in its epilogue.
+- Attention layer: q, gate, k, v projections; `rmsnorm_rope_q38` (head norm + RoPE in registers) on q and k;
+  `kv_write` (16-byte copies from 32768 halves); decode = the key-split G 6 kernel (at most 432 keys per split),
+  prefill = the packed-row flash kernel; `sigmoid_mul` gate; o projection + residual.
+- MLP: gate / up GEMMs, `silu_mul`, down + residual.
+- GEMM routing by rows: M = 1 GEMVs (subnormal nibble decode for k-quants; small-N shape for N <= 128), 2-16 rows
+  few-row kernels, then steel tiles with a native B loader, split K toward 768 threadgroups when the tile grid is
+  small; LM head = the subnormal f32 GEMV 8x2s on the last row.
+
+## Measuring this model
+
+- Level 1: `MODEL=qwen38 CHAIN=48 python bench/external/ab_gpu_time.py CASE ROWS PAIRS` (cases `FMT:PROJ`, `gdn`,
+  `q38a`, `q38s:OP`; `RESULTS=perf/l1/qwen38-mac-l1.jsonl` records). Rows <= 128 at CHAIN 48, larger at CHAIN 4-8.
+  Our arm runs its chain in one command buffer (docs/benchmarking.md). Race new arms first (later arms drift up with
+  ~1 GB of weights). `SAVE_LKM=path` writes the cell for `prof-lokinfer trace path.lkm --inputs path.npz`.
+- Level 2 (next): the forward pass at the E2E shapes vs the fastest reference (llama.cpp Metal / MLX).

@@ -304,7 +304,7 @@ A full review of how I measure, checked against the tools already here; each ite
   core, the occupancy MLX's kernel runs at; 97 registers): 2048 rows 8452 -> 7994 us (1.091 -> 1.035 vs MLX), 512
   596 -> 590; 32 / 64 / 128 rows ~tie -> new rule g4.pf6_bk32_min_rows 512 (bk 16 kp below).
 - Seen in passing: 128 rows at position 1000 (a chunked prefill, not a forward-pass shape here) 1.26-1.35 vs MLX:
-  96 threadgroups over 38 cores each walking 1128 keys; key splits would fix it if chunked prefill becomes a target.
+  96 threadgroups over 30 cores each walking 1128 keys; key splits would fix it if chunked prefill becomes a target.
 - Open: 2048 rows 1.03.
 - P4 retried with conflict-free strides (V rows 136 words = 8 mod 32, K pair rows 272 = 16 mod 32) and jj-outer loops:
   bk 16 still loses (512 rows 593 -> 650 us, 2048 7987 -> 8861); bk 32 spills 49 registers (1060 / 14676 us).
@@ -364,7 +364,7 @@ A full review of how I measure, checked against the tools already here; each ite
   every cell 0.78-0.97 except 128 rows: q5k z->out 1.071, qkv 1.049, gate->down 1.052, attention q 1.006; q6k
   1.058 / 1.034 / 0.953 (quiet 1.036) / 0.99; and q5k z->out 512 1.002.
 - Research (MLX quantized.cpp qmm_splitk / dispatch_qmm_t, ideas only): at these shapes MLX splits K so its grid
-  reaches ~512 threadgroups; ours ran 160-320 threadgroups of 64x64 on 38 cores.
+  reaches ~512 threadgroups; ours ran 160-320 threadgroups of 64x64 on 30 cores.
 - Arms at 128 rows: 32x32 tiles 1.058 (worse); f16.q8_splitk 384 / 768 with the plain loader 1.012-1.058 (better, not
   flipped). The split-K kernel lacked the steel tiles' subnormal decode (-2..-4 % at 128 rows): lk_q8_gemm_sk got an
   HD flag (_hd twins for q4k / q5k / q6k, bit-identical weights). With it, target 768: q5k z->out 0.954, qkv 0.962,
@@ -511,7 +511,7 @@ A full review of how I measure, checked against the tools already here; each ite
 ### 2026-12-18 05:10 - 05:11 · Decode attention at 16384 keys: split count
 - Cell 1:16384 was 0.998 vs MLX (thin). Research: split-K decoding picks the split count to fill the GPU (FA2's
   num_splits heuristic: whole waves over the SMs; a 2026 paper on low-head-count decode: more splits -> lower latency).
-  Ours ran a fixed 15 key splits per kv head (60 threadgroups on 38 cores, ~1092 keys each).
+  Ours ran a fixed 15 key splits per kv head (60 threadgroups on 30 cores, ~1092 keys each).
 - Race (existing g4.dec_g6 option, first arm each): minimum 38 splits 236.9 us, 76 splits 250.6, cap 344 keys 247.3,
   cap 432 keys 236.8 / 237.4 (both arm orders, default 264.5), cap 544 258.5. Chosen: cap 432 keys per split
   (models/qwen38/runtime_options.json g4.dec_g6 "4,15,432"): only contexts > 6480 get more than 15 splits, so the
@@ -538,3 +538,22 @@ A full review of how I measure, checked against the tools already here; each ite
   GEMVs with N <= MAXN on their own shape); qwen38 "4x4:128" (4x2 on qo / zout was 2 % slower: big N keeps 8x1).
 - Recorded q80:ba 1 / 16 / 128 / 512 / 2048: 0.846 / 0.137 / 0.362 / 0.927 / 0.672; q80:alpha retired (the model no
   longer runs it; l1_summary lists retired cases). L1: 153 / 154 won, geomean 0.762. Open: q80:k 512 rows 1.003.
+- 05:54 correction: this M2 Max has 30 GPU cores (system_profiler: "Total Number of Cores: 30"), not 38; the entries above
+  are fixed. Older diaries / impl notes (llama3 q8, f16 GEMV, prefill attention, research notes) also say 38: their
+  measured choices stand, only the threadgroups-per-core arithmetic is off.
+
+### 2026-12-18 05:55 - 06:12 · q8_0 k at 512 rows (1.003 recorded, 1.017-1.019 now): eight more structures, no flip
+- Cell: M 512, N 1024, K 5120, CHAIN 8. Ours 64x64 tiles + split-K toward 768 threadgroups (S 6) ~658 us, MLX ~646.
+- Lost or no change (each a first arm, both orders where close): split targets 384 / 512 / 1024 / 1536 (S 2 / 4 / 8 /
+  10): 1.16 / 1.045 / 1.024 / 1.044; no split with 32x32 / 64x32 tiles 1.12 / 1.14; 128x64 / 128x32 tiles 1.02-1.03;
+  hybrid row split (direct tiles + a split-K tail of 64 / 128 / 192 / 256 rows) 683 / 663 / 664 / 691 us; a
+  double-buffered split-K loader 782 us; an aligned split-K twin (63 GPRs, 832-thread class) 658 us (no change);
+  dequantize to f16 + the f16 GEMM 710 us. All code reverted.
+- Probe: our f16 [N, K] GEMM (gemm_add_nk_opt_f16_gpu) at this shape, `prof-lokinfer run` per-op GPU time: 827 us
+  per call. A wall-time probe (8 independent calls) had suggested ~600: wall over independent calls misleads, GPU time
+  per op is the measure. The f16 path is no lever for q8_0.
+- Research (agent, ideas only): MLX runs qmm_t 32x32 tiles, 512 threadgroups, no split-K, half output
+  (github.com/ml-explore/mlx mlx/backend/metal/kernels/quantized.h, quantized.cpp); llama.cpp's kernel_mul_mm loads the
+  next K block into registers before the barrier (ggml/src/ggml-metal/ggml-metal.metal); stream-K
+  (arxiv.org/abs/2301.03598) needs a fixup the fused-reduce try above already priced (lost at 03:20).
+- Status: 153 / 154 won; q80:k 512 is the only loser, at 1.7 %.
