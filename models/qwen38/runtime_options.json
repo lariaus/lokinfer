@@ -1,0 +1,7 @@
+{
+ "_comment": "Qwen3.8 27B UD-Q5_K_M tuned runtime settings per target (docs/runtime.md 'Runtime options'; docs/impl-notes/qwen38-27b-port-plan.md).",
+ "mac-gpu": {
+  "f16.q8_splitk": "768",
+  "_why_f16.q8_splitk": "2026-12-18 L1 (bench/external/ab_gpu_time.py MODEL=qwen38, ours / MLX, 6/6 quiet pairs): the K-quant projections at 128 rows ran 160-320 threadgroups of 64x64 on 38 cores (MLX splits K there). Split K toward 768 threadgroups with the subnormal-decode loader (lk_<fmt>_gemm_sk_*_hd): q5k z->out 1.071 -> 0.954, qkv 1.049 -> 0.962, gate->down 1.052 -> 0.946; q6k z->out 1.057 -> 0.943, qkv 1.033 -> 0.953, gate->down 1.037 -> 0.935. Guard cells it also splits got faster: gate 128 q5k 0.974 -> 0.961 / q6k 0.959 -> 0.951, attention q 12288 @128 q5k 1.006 -> 0.977 / q6k 0.991 -> 0.967, z->out 512 q5k 1.002 -> 0.982 / q6k 0.984 -> 0.968."
+ }
+}

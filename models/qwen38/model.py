@@ -236,6 +236,12 @@ def _consts(sd: dict):
 VARIANTS = ("basic", "opt")
 
 
+def runtime_options(target: str) -> dict:
+    """Tuned runtime settings for a target ("mac-gpu"): models/qwen38/runtime_options.json."""
+    import lokinfer as lk
+    return lk.runtime_options("qwen38", target)
+
+
 def build_generate(sd: dict, variant: str = "basic", options: dict | None = None):
     import lokinfer as lk
     from lokinfer.graph import current_graph

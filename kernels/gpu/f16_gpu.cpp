@@ -2666,8 +2666,9 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
     }
     if (mx) s->skTarget = 0;
     if (s->skTarget > 0) {
-      s->sk[0] = pc.gpu->pipeline(P + "gemm_sk_32x32x32_2x2");
-      s->sk[1] = pc.gpu->pipeline(P + "gemm_sk_64x64x32_2x2");
+      const std::string skh = qk && hd ? "_hd" : "";  // K-quants: the steel tiles' subnormal decode (2026-12-18)
+      s->sk[0] = pc.gpu->pipeline(P + "gemm_sk_32x32x32_2x2" + skh);
+      s->sk[1] = pc.gpu->pipeline(P + "gemm_sk_64x64x32_2x2" + skh);
       s->skReduce = pc.gpu->pipeline("lk_f16o_sk_reduce");
       s->skBuf = sharedSkBuffer(pc);
       if (!s->sk[0] || !s->sk[1] || !s->skReduce || !s->skBuf) st = Status::error("f16.q8_splitk: missing pipelines / buffer");

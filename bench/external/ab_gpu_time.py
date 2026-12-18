@@ -43,7 +43,8 @@ block_s, gap_s = float(os.environ.get("BLOCK_S", "0.2")), float(os.environ.get("
 chain = int(os.environ.get("CHAIN", "1"))
 MODEL = os.environ.get("MODEL", "llama3")
 ENC = MODEL == "qwen3-asr-enc"
-_all = lk.runtime_options("qwen3_asr" if MODEL.startswith("qwen3-asr") else "llama3", "mac-gpu") if MODEL not in ("gemma4", "qwen38") else {}
+_all = (lk.runtime_options("qwen38", "mac-gpu") if MODEL == "qwen38"  # 2026-12-18: the model's tuned settings (f16.q8_splitk)
+        else lk.runtime_options("qwen3_asr" if MODEL.startswith("qwen3-asr") else "llama3", "mac-gpu") if MODEL != "gemma4" else {})
 opts = {k: v for k, v in _all.items() if not k.startswith("model.") and ":" not in k}  # "encoder:" keys: another graph's
 if ENC:  # the encoder graph is compiled with its scoped keys over the unscoped ones
     opts.update({k.split(":", 1)[1]: v for k, v in _all.items() if k.startswith("encoder:")})

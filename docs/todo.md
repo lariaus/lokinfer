@@ -141,6 +141,12 @@ the recorded page and agrees.
       Status 01:25: per-lane threadgroup tile index as one ushort (the compiler then folds each fragment offset into
       the load immediate; 290 -> 159 iadd per 128 MMA): attention 2048 rows 1.035 -> 0.978 (flipped), 512 0.639.
       Open: iq4 z 32 rows (1.03); then small-N pairs, norms, head, embedding, full L1 sweep.
+      Status 01:28: iq4 z 32 rows parked (not the decode, not occupancy: table-free timing hack also 1.037). Full L1
+      sweep started (checklist: measure everything, then rank): role x format from the GGUF header, rows 1 / 16 /
+      128 / 512 / 2048, results -> perf/l1/qwen38-mac-l1.jsonl. Batch 1 = q5k / q6k gate + gate -> down.
+      Status 01:50: batches 1-2 (50 cells): only 128-row k-quant cells lost (1.03-1.07) -> split-K with the subnormal
+      loader, target 768 (models/qwen38/runtime_options.json): all six flipped to 0.935-0.962, 11 guard cells faster.
+      Next: batch 3 (q8_0 k / v / alpha / out, iq4 gate / z / down, q4k, head, embedding, norms), then rank.
 - [ ] Q38.13 results.html entries + homepage shapes (L2 record vs the fastest reference)
 - [ ] Q38.14-15 beat every reference on every case (L1 then L2)
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests

@@ -107,7 +107,8 @@ SN_PATHS = [{"f16.qk_steel_sn": "1"}, {"f16.qk_steel_sn": "1", "f16.q8_big_min_r
             {"f16.qk_steel_sn": "1", "f16.q8_tile_small": "64x32"},
             {"f16.qk_steel_sn": "1", "f16.q8_few_max_rows": "0", "f16.q8_swiglu_split": "0"},
             {"f16.qk_steel_sn": "0"}, {"f16.qk_big2_min_rows": "2", "f16.q8_big_min_rows": "2"},
-            {"f16.qk_big2_min_rows": "2", "f16.q8_big_min_rows": "2", "f16.qk_steel_sn": "0"}, {"f16.qk_fr_nt2": "1"}]
+            {"f16.qk_big2_min_rows": "2", "f16.q8_big_min_rows": "2", "f16.qk_steel_sn": "0"}, {"f16.qk_fr_nt2": "1"},
+            {"f16.qk_steel_sn": "0", "f16.q8_splitk": "512"}]  # split-K: _hd (PATHS) and plain loaders
 PATHS += SN_PATHS
 IDS = lambda o: ",".join(f"{k}={v}" for k, v in o.items()) or "default"  # noqa: E731
 

@@ -6258,7 +6258,13 @@ LK_Q80_GEMM(128, 32, 32, 4, 1)
       const constant LkF16oSkParams*, uint, uint, uint3);                                                           \
   template [[host_name("lk_" #P "_gemm_sk_32x32x32_2x2")]] [[kernel]] void lk_q8_gemm_sk<32, 32, 32, 2, 2, B>(      \
       const device half*, const device uchar*, const device half*, const device half*, device float*,               \
-      const constant LkF16oSkParams*, uint, uint, uint3);
+      const constant LkF16oSkParams*, uint, uint, uint3);                                                           \
+  template [[host_name("lk_" #P "_gemm_sk_64x64x32_2x2_hd")]] [[kernel]] void                                       \
+  lk_q8_gemm_sk<64, 64, 32, 2, 2, B, true>(const device half*, const device uchar*, const device half*,             \
+      const device half*, device float*, const constant LkF16oSkParams*, uint, uint, uint3);                        \
+  template [[host_name("lk_" #P "_gemm_sk_32x32x32_2x2_hd")]] [[kernel]] void                                       \
+  lk_q8_gemm_sk<32, 32, 32, 2, 2, B, true>(const device half*, const device uchar*, const device half*,             \
+      const device half*, device float*, const constant LkF16oSkParams*, uint, uint, uint3);
 template [[host_name("lk_q80_gemm_32x32x32_2x2_f32")]] [[kernel]] void lk_q8_gemm<32, 32, 32, 2, 2, false, false, float, 80>(
     const device half*, const device uchar*, const device half*, const device half*, device float*, const device half*,
     const constant LkF16oGemmParams*, uint, uint, uint3);
@@ -6679,14 +6685,15 @@ LK_QK_GEMM_FR_SN_ALL(q6k, 61)
 // ---- 8-bit split-K (B11): grid z = K slice s, float partials D[s] [S, M, N], summed by lk_f16o_sk_reduce (+ residual,
 // one rounding). For small grids (64x64 tiles at M = 128 give 128 threadgroups on 38 cores; MLX qmm_splitk aims at ~512,
 // metal-flash-attention at ~9 per core on M1 / M2). kc % 64 == 0 (the host): a slice starts on a group.
-template <int BM, int BN, int BK, int WM, int WN, int BITS = 8>
+// HD (2026-12-18): the K-quant steel loaders' subnormal decode (bit-identical weights), as lk_q8_gemm's _hd tiles
+template <int BM, int BN, int BK, int WM, int WN, int BITS = 8, bool HD = false>
 [[kernel, max_total_threads_per_threadgroup(WM * WN * 32)]] void lk_q8_gemm_sk(
     const device half* A [[buffer(0)]], const device uchar* q [[buffer(1)]], const device half* sc [[buffer(2)]],
     const device half* bi [[buffer(3)]], device float* D [[buffer(4)]], const constant LkF16oSkParams* p [[buffer(5)]],
     uint lane [[thread_index_in_simdgroup]], uint sgi [[simdgroup_index_in_threadgroup]],
     uint3 tid [[threadgroup_position_in_grid]]) {
   using gk = lkm::Gemm<half, float, BM, BN, BK, WM, WN, false, true, float>;
-  using LB = typename LkQLoaderSel<BITS, BN, BK, WM * WN * 32, false>::type;
+  using LB = typename LkQLoaderSel<BITS, BN, BK, WM * WN * 32, HD>::type;
   threadgroup half As[gk::tgp_mem_size_a];
   threadgroup half Bs[gk::tgp_mem_size_b];
   if (p->tiles_n <= int(tid.x) || p->tiles_m <= int(tid.y)) return;

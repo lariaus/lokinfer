@@ -349,3 +349,27 @@ A full review of how I measure, checked against the tools already here; each ite
 - Process lesson: this rule was already item 26 of how-to-port-transformer-model-details.md (2026-12-03, Llama). I
   re-derived it with probes because I skipped re-reading that doc before this kernel step. Item 26 now carries the
   "one ushort index" refinement.
+
+### 2026-12-18 01:25 - 01:27 · IQ4 z @ 32 rows (1.03): not the decode, not occupancy
+- Hypothesis: the 1 KB codebook table makes the tile ~6 KB of threadgroup memory = 5 threadgroups per core = 190
+  slots for z's 192 tiles (2 in a second wave), MLX's ~5 KB tile fits 6. Timing-only hack (arithmetic nibbles, no
+  table, wrong values, reverted): 1.037 vs 1.038 with the table (8/8 quiet). Neither the table's memory nor the
+  decode cost is the difference. MLX: 303 us = 6.6 TFLOP/s (compute-bound, both).
+- Parked until the full L1 sweep ranks every Qwen cell (the checklist: measure everything, then pick the order).
+
+### 2026-12-18 01:27 - 01:50 · L1 sweep batches 1-2 + split-K at 128 rows
+- Role x format list from the GGUF header (gate / up / down mostly q5k + q6k, qkv / z q5k + q6k, out q6k, k / v /
+  alpha / beta q8_0, a few iq4 / q4k). Results: perf/l1/qwen38-mac-l1.jsonl (ab_gpu_time RESULTS=).
+- Batch 1 (FFN, 20 cells) + batch 2 (qkv, z->out, attention q 12288; 30 cells), 6 pairs each, ~5 min per batch:
+  every cell 0.78-0.97 except 128 rows: q5k z->out 1.071, qkv 1.049, gate->down 1.052, attention q 1.006; q6k
+  1.058 / 1.034 / 0.953 (quiet 1.036) / 0.99; and q5k z->out 512 1.002.
+- Research (MLX quantized.cpp qmm_splitk / dispatch_qmm_t, ideas only): at these shapes MLX splits K so its grid
+  reaches ~512 threadgroups; ours ran 160-320 threadgroups of 64x64 on 38 cores.
+- Arms at 128 rows: 32x32 tiles 1.058 (worse); f16.q8_splitk 384 / 768 with the plain loader 1.012-1.058 (better, not
+  flipped). The split-K kernel lacked the steel tiles' subnormal decode (-2..-4 % at 128 rows): lk_q8_gemm_sk got an
+  HD flag (_hd twins for q4k / q5k / q6k, bit-identical weights). With it, target 768: q5k z->out 0.954, qkv 0.962,
+  gate->down 0.946; q6k 0.943 / 0.953 / 0.935 (all 6/6 quiet). 1152 / 1536: no better.
+- Guard race of every other cell the 768 target splits: all faster (gate 128 0.974 -> 0.961 / 0.959 -> 0.951,
+  attention q 128 1.006 -> 0.977 / 0.991 -> 0.967, z->out 512 1.002 -> 0.982 / 0.984 -> 0.968, gate->down 512 0.967
+  -> 0.943 / 0.950 -> 0.931). Set in models/qwen38/runtime_options.json (mac-gpu), so other models keep their
+  defaults; ab_gpu_time now loads it for MODEL=qwen38. Opt model test 5/5.
