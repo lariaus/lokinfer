@@ -156,6 +156,10 @@ the recorded page and agrees.
       Status 02:44: independent GEMVs were barrier-serialized by their (idle) scratch: KernelEntry::scratchIdle for
       the q8-family GEMMs at M = 1 -> alpha decode 8.4 -> 2.9 us (5.29 -> 1.86; GDN qkv / z / beta / alpha now overlap
       in the model). Full test suite running. Next: q8_0 k 512 rows (1.01 at CHAIN 1), record GDN + attention cells.
+      Status 04:06: L1 record 117 / 119 won (geomean 0.866; bench/external/l1_summary.py): GDN T 1-2048 0.70-0.96,
+      attention decode 0.71-1.00 / prefill 0.22-0.98 recorded; compile-time B-loader guard (q8_0 / iq4) -> iq4 cells
+      -2..-3 %. Open: q8_0 k 512 1.003, alpha decode 1.87 (48-way overlap cell). Unmeasured: rmsnorm, rope, kv write,
+      sigmoid_mul, silu_mul, embedding (new harness case next).
 - [ ] Q38.13 results.html entries + homepage shapes (L2 record vs the fastest reference)
 - [ ] Q38.14-15 beat every reference on every case (L1 then L2)
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests
