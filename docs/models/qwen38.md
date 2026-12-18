@@ -4,7 +4,22 @@
 GPU (M2 Max, 30 GPU cores). Plan, status and the step-by-step port: `docs/impl-notes/qwen38-27b-port-plan.md`; every
 optimization experiment (kept and rejected): `docs/optimization-diaries/qwen38-27b-q5km-mac-gpu.md`; the Level 1
 kernel record: `perf/l1/qwen38-mac-l1.jsonl` (`python bench/external/l1_summary.py perf/l1/qwen38-mac-l1.jsonl`).
-Status (2026-12-18): Level 1 in progress (see docs/todo.md Q38); Level 2 (forward pass vs the fastest reference) next.
+Status (2026-12-18): Level 1 recorded 154 / 154 cells ahead of MLX (geomean 0.757); Level 2 recorded 8 / 8 cases ahead
+of the fastest reference (perf/results.html, table below). Margin work continues (docs/todo.md Q38).
+
+| Level 2 case (Mac GPU) | lokinfer ms | fastest reference | ms | lokinfer / ref |
+|---|---|---|---|---|
+| prefill 16 | 181.8 | MLX | 216.9 | 0.838 |
+| prefill 128 | 871.0 | llama.cpp | 1197.1 | 0.728 |
+| prefill 512 | 3345.4 | llama.cpp | 4795.0 | 0.698 |
+| prefill 2048 | 13152.6 | llama.cpp | 19450.0 | 0.676 |
+| decode C=128 | 79.7 | MLX | 99.6 | 0.800 |
+| decode C=1024 | 81.3 | MLX | 99.4 | 0.818 |
+| decode C=4096 | 85.1 | MLX | 100.5 | 0.847 |
+| decode C=16384 | 89.7 | MLX | 112.1 | 0.800 |
+
+Both engines in one session, ours / ref / ref / ours, each case timed after 6 s of back-to-back calls (the sustained GPU
+clock, see "Measuring this model").
 
 ## The model
 
@@ -69,4 +84,13 @@ uploaded once.
   `q38a`, `q38s:OP`; `RESULTS=perf/l1/qwen38-mac-l1.jsonl` records). Rows <= 128 at CHAIN 48, larger at CHAIN 4-8.
   Our arm runs its chain in one command buffer (docs/benchmarking.md). Race new arms first (later arms drift up with
   ~1 GB of weights). `SAVE_LKM=path` writes the cell for `prof-lokinfer trace path.lkm --inputs path.npz`.
-- Level 2 (next): the forward pass at the E2E shapes vs the fastest reference (llama.cpp Metal / MLX).
+- Level 2: `LOKINFER_BENCH_WARM_S=6 scripts/lk-lock /tmp/lokinfer-bigmodel.lock python bench/l2/qwen38_fwd.py --ref MLX
+  --case "decode C=1024" ... [--record]` (one process per engine, ours / ref / ref / ours; `--record` writes both
+  engines' medians to perf/results.json). The M2 Max drops the GPU clock (~1.4 -> ~0.7-0.8 GHz) about 1 s into
+  sustained work on this 20 GB model, for every engine; without the 6 s warm-up the timer straddles the drop and a decode
+  median moves +-10 % per run. `bench/models/prof_qwen38_decode.py --series 150 --tail 100` times back-to-back decode
+  steps (median of the last 100 = the sustained state) for A / B races of one option.
+- Loading: the weights (~19.9 GB) are read uncached (F_NOCACHE) into wired GPU buffers that are made resident every
+  1 GB (gpu.resident_chunk_mb); without that the load pushed ~18 GB into compressed memory and froze the desktop.
+- One command buffer per decode step (gpu.early_commit 0 for this model): the default early commits split a step into
+  6 command buffers with ~5 ms of GPU idle between them on this working set.

@@ -18,11 +18,11 @@ dashboard TODO. Diary: [optimization-diaries/qwen38-27b-q5km-mac-gpu.md](../opti
 | Q38.6 baselines | recorded 21:22 (llama.cpp 3c7ab9a + MLX, all 8 cases); MLX prefill 16 / 2048 measured under swap-in: re-measure alone (box stamp) |
 | Q38.7 basic kernels + op tests | done 20:56: fold 111 s; basic graph = golden (dequant ops nohoist: hoisting needed 52 GB) |
 | Q38.8 E2E forward-pass test | done 20:56: tests/models/test_qwen38.py, basic short 64/64 tokens, logits 1.29x torch f16 |
-| Q38.9-10 fused kernels | in progress (21:35): Q5_K kernels (BITS 51) built, 93 op tests pass, 0 spills; fold v2 (Q4_K native) done 112 s; opt graph v1 (quantized GEMMs + residual epilogues; norms separate: 38 % of the f32 gains are not f16-exact, so the f16-gain fused rmsnorm-GEMMs would be lossy) |
-| Q38.11-12 first optimization (L1) | |
-| Q38.13 results + homepage | |
-| Q38.14-15 beat everyone (L1 + L2) | |
-| Q38.16 doc sweep | |
+| Q38.9-10 fused kernels | done (opt graph in models/qwen38/model.py; history in the diary); first version 21:35: Q5_K kernels (BITS 51) built, 93 op tests pass, 0 spills; fold v2 (Q4_K native) done 112 s; opt graph v1 (quantized GEMMs + residual epilogues; norms separate: 38 % of the f32 gains are not f16-exact, so the f16-gain fused rmsnorm-GEMMs would be lossy) |
+| Q38.11-12 first optimization (L1) | done 2026-12-18 06:51: 154 / 154 cells ahead of MLX (geomean 0.757, max ratio 0.990); accepted by the user 09:27 |
+| Q38.13 results + homepage | done 2026-12-18 21:15: 8 / 8 cases on perf/results.html |
+| Q38.14-15 beat everyone (L1 + L2) | L2 recorded 2026-12-18 21:15, 8 / 8 ahead (0.68-0.85, docs/models/qwen38.md); the user decides when it is closed |
+| Q38.16 doc sweep | in progress 21:20 (model doc, details docs, this table; normal Mac test suite running) |
 
 ## Q38.1: the model
 

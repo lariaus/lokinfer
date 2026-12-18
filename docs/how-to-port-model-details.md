@@ -129,7 +129,7 @@ data must hold what the rule needs.
 3. Save at sampled rows (spread over the prompt, its last row, every generated row): final hidden state, logits,
    G-true argmax and top-2 gap at decode positions, in `~/.cache/lokinfer/<model>/ref/`.
 4. One model in memory at a time (the bigmodel lock), freeing between phases.
-5. A quantized checkpoint near the machine's free RAM (Qwen3.8 27B: 19.6 GB of GGUF on a 64 GB Mac whose WindowServer
+5. A quantized checkpoint near the machine's free RAM (Qwen3.8 27B: 19.6 GB of GGUF on a 32 GB Mac whose WindowServer
    parks ~16 GB in swap): the reference keeps the raw weights as CPU views of the file mmap and copies only the rows a
    matmul needs to the device per call, dequantizing a bounded slice (2048 rows) at a time. Moving the whole checkpoint
    to MPS, or dequantizing whole matrices, swapped at ~200-280 MB/s and made both runs useless. Watch the swap-in
@@ -426,6 +426,16 @@ a fixed cost + a per-key cost (Gemma 4 global layers: ~27 us + 23.4 ns per key);
 bytes read per key says whether the loop is at the DRAM roof (it was, at ~350 GB/s, after the head-folded MMA kernel)
 or the fixed part is what is left. The same for GEMMs: compare a quantized GEMM's counters with a plain f16 GEMM of
 the same shape (Gemma 4 prefill 128 rows: 86.6 vs 87.2 % MMA utilization = at the roof, stop tuning tiles).
+Models near the memory limit run in two clock states. Qwen3.8 27B (20 GB of weights on the 32 GB M2 Max) runs
+decode at 1398 MHz for about 1 s of back-to-back steps, then at ~700-800 MHz for every engine. A timer with a 1 s
+warm-up and a 2 s window straddles the drop: our C=16384 decode read 1.015 vs MLX in one round and 0.80 once both
+engines warmed for 6 s (LOKINFER_BENCH_WARM_S=6, the same warm-up for both, +-2 %). Time sustained cases in the
+sustained state, with the same protocol for every engine, and record both engines in one session (a reference row
+recorded on another day at the other clock is not comparable). Judge kernel changes in both states: 8-row GEMVs won
+1-3 % at the low clock (issue-bound there) and lost 9 % at the full clock (L1); they were dropped.
+On the same model, 6 command buffers per decode step left ~5 ms of GPU idle each (gpu.early_commit 0: one per step,
+decode -35 %), and loading 20 GB into GPU buffers without residency chunks and uncached reads pushed 18 GB into
+compressed memory and froze the desktop. Watch memory pressure while a big model loads.
 Method and history: [impl-notes/beating-llama-cpp.md](impl-notes/beating-llama-cpp.md),
 [impl-notes/beating-apple-gpu-stack.md](impl-notes/beating-apple-gpu-stack.md).
 

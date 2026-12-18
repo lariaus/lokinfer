@@ -40,7 +40,7 @@
      "eta_hours": 0.5
     },
     {
-     "status": "doing",
+     "status": "done",
      "title": "Q38.6 reference frameworks",
      "eta_hours": 2
     },
@@ -60,7 +60,7 @@
      "eta_hours": 1
     },
     {
-     "status": "doing",
+     "status": "done",
      "title": "Q38.9-10 fused kernels",
      "eta_hours": 6
     },
@@ -80,7 +80,7 @@
      "eta_hours": 10
     },
     {
-     "status": "todo",
+     "status": "doing",
      "title": "Q38.16 doc sweep + tests",
      "eta_hours": 1
     }
@@ -93,7 +93,7 @@
    "phases": [
     "Q38"
    ],
-   "done": 10,
+   "done": 12,
    "total": 15
   }
  ]

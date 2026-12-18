@@ -4808,6 +4808,13 @@ The guide's order: benchmark and beat the references on single parts first (toke
 then E2E. The dashboard is the E2E instrument. This section covers the iPhone design, the thermal protocol and the
 statistics every E2E number goes through.
 
+**Big models on the Mac: time the sustained state (2026-12-18, Qwen3.8 27B, 20 GB of weights on the 32 GB M2 Max).**
+About 1 s into back-to-back decode steps the GPU drops from 1398 MHz to ~700-800 MHz, for every engine. A short warm-up
+(1 s) followed by a 2 s timing window straddles the drop and one engine's median moves +-10 % per run. Use the same
+long warm-up for every engine (`LOKINFER_BENCH_WARM_S=6` in both Level 2 timers; +-2 % afterwards) and record both
+engines in one session (`bench/l2/qwen38_fwd.py --record`). Report which state a number was taken in: Level 1 races run
+at the full clock, and a change must win in both states (8-row GEMVs: +1-3 % sustained, -9 % at the full clock).
+
 ### The iPhone design: the whole pipeline on the phone
 
 User requirement: the phone runs the entire pipeline; the Mac only sends requests and collects device-side timings.

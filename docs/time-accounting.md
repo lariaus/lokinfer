@@ -94,6 +94,8 @@ Use it to size the next experiments; a step that grows past ~20–30 min gets sp
 | **GPU counters of a competitor's kernel next to ours** (their loop under xctrace + prof summarize) | ~15 min | 2026-11-14 MLX attention |
 | **compile-time kernel variant A/B** (second metallib via altlib.sh + LOKINFER_METALLIB, one process per variant) | ~5 min setup + the A/B | 2026-11-14 lko_flash, fast exp2 |
 | **lost: deploys failing on "device locked"** (idle tunnel + another paired iPhone; wrongly assumed a lock) | ~25 min | pin the UDID, wake the tunnel, diagnose instead of waiting |
+| **20 GB model, Level 2 balanced round** (ours / ref / ref / ours, one process each, 3-5 cases) | 12-16 min | 2026-12-18 Qwen3.8 27B record (load ~30 s + prefill to C=16384 per process) |
+| **L1 guard race, 12 GEMV cells** (CHAIN 48, one process per cell) | ~4 min | 2026-12-18 Qwen3.8 q5k / q6k M = 1 |
 
 ## 2026-11-06 (afternoon → night)
 

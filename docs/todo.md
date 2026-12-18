@@ -58,7 +58,7 @@ the recorded page and agrees.
       Search online first: docs/correctness-testing.md, G4 goldens (models/gemma4/goldens.py), recurrent-state precision.
       Done 20:43: 3 cases (short 23+64, medium 501+48, long 2104+24 tokens) in 44 min (torch f16 MPS streamed + float64
       CPU); f16 tokens = f64 argmax everywhere, min top-2 gaps 0.055 / 0.038 / 0.097. ~/.cache/lokinfer/qwen38/ref/.
-- [~] Q38.6 reference frameworks on the Mac: llama.cpp master (Metal), MLX (mlx-lm qwen3_5 on an exact conversion),
+- [x] Q38.6 reference frameworks on the Mac: llama.cpp master (Metal), MLX (mlx-lm qwen3_5 on an exact conversion),
       others if faster; all 8 cases on results.html
       Search online first: llama.cpp Qwen3.5 support PRs + Metal GDN perf issues, mlx-lm qwen3_5 / qwen3_next support,
       Q5_K -> MLX conversion options (affine 5-bit g32? exactness).
@@ -72,6 +72,9 @@ the recorded page and agrees.
       then MLX next (~40 min total).
       21:22: llama.cpp decode 123 / 125 / 133 / 165 ms; MLX prefill 261 / 1316 / 4890 / 22483 ms (16 and 2048 measured
       under 150-330 MB/s swap-in: re-measure alone with LOKINFER_BOX_STAMP=1), MLX decode 72 / 67 / 68 ms (C=16384 running).
+      2026-12-18 21:17: done. MLX + llama.cpp re-recorded in the L2 sessions (same session as ours). oMLX / Rapid-MLX
+      checked: serving layers (batching, tiered KV cache) over mlx-lm's model code and MLX kernels, so a batch-1
+      forward pass = the MLX row (sources: github.com/jundot/omlx releases, pypi rapid-mlx README).
 - [~] Q38.6b measurement / tooling review (user request 2026-12-17): read the external measurement study, verify each
       claim against the tools here, adopt what helps as EXPERIMENTAL (diary "Measurement / tooling review")
       Search online first: macOS swap-in rate / memory pressure as benchmark noise; Metal pipeline hint
@@ -89,7 +92,7 @@ the recorded page and agrees.
       Search online first: docs/correctness-testing.md "Model-level 8-bit rules", tests/models/test_gemma4.py.
       Done 20:56: tests/models/test_qwen38.py: basic short greedy 64/64 tokens = golden, logits worst 1.29x torch
       f16's error (bound 4x); medium / long run on the opt variant (basic: short only, like Gemma 4).
-- [~] Q38.9-10 fused kernels (fusion plan + implementation + tests)
+- [x] Q38.9-10 fused kernels (fusion plan + implementation + tests)
       Search online first: llama.cpp qwen35 graph fusions, MLX fused gated delta kernel, fla fused_recurrent.
       Research 20:05 done (plan doc "Q38.9-12 research"): references run GDN prefill sequentially; T=16 competes with
       mv_mma kernels, T >= 128 with 64x32 mul_mm; 8 ranked design ideas.
@@ -204,6 +207,9 @@ the recorded page and agrees.
       0.800; vs llama.cpp: prefill 128 / 512 / 2048 0.728 / 0.698 / 0.676. Not closed: the user decides. Margin
       widening continues (autonomous mode).
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests
+      Status 21:28: docs swept (models/qwen38.md L2 table + measuring, port / transformer details, plan table, time
+      accounting). Tests: unit 95 / 95, lit 30 / 30, tests/models/test_qwen38.py --run-slow 7 passed / 3 skipped; the
+      full pytest tier projected ~2.5 h (3 % in 5 min) and was stopped: it runs at the pre-tag full test.
 
 - Done since: v0.0.3 full test + tag (T, 2026-12-08) and the embedding options (E, 2026-12-08: LOKINFER_MODELS, next tag); both archived.
 - **iPhone Llama-3.2-1B f16 decode megakernel (K) COMPLETE, user-approved 2026-12-14**: forward pass x1.001-1.009

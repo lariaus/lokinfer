@@ -734,3 +734,11 @@ gated_delta_net.metal; mlx-lm 0.32.2 kernels/gated_delta.py, models/qwen3_5; MLX
   115 vs 110 GPRs, no spills, q38a 1:16384 237 -> 503-533 us (gs2 variant 322 us). The shuffle chain is dependent
   and the native simd_sum is cheaper. Deleted. (Search: no published multi-value warp reduce beats per-value
   reductions; MLX issue 3837 reports its vector SDPA at ~25 % of bandwidth for this hd 256 / 4 kv-head shape.)
+
+### 2026-12-18 20:47-21:15: L2 recorded, 8 / 8
+
+- bench/l2/qwen38_fwd.py --record, LOKINFER_BENCH_WARM_S=6, one round (ours / ref / ref / ours), both engines in the
+  session. vs MLX: prefill 16 181.8 / 216.9 ms (0.838), decode C=128 79.7 / 99.6 (0.800), C=1024 81.3 / 99.4
+  (0.818), C=4096 85.1 / 100.5 (0.847), C=16384 89.7 / 112.1 (0.800). vs llama.cpp: prefill 128 871.0 / 1197.1
+  (0.728), 512 3345.4 / 4795.0 (0.698), 2048 13152.6 / 19450.0 (0.676). perf/summary.json: won 8 / 8.
+- The MLX arms spread more than ours (decode C=128 93.7 / 105.5 ms vs 77.5 / 81.8).
