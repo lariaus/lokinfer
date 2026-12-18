@@ -742,3 +742,39 @@ gated_delta_net.metal; mlx-lm 0.32.2 kernels/gated_delta.py, models/qwen3_5; MLX
   (0.818), C=4096 85.1 / 100.5 (0.847), C=16384 89.7 / 112.1 (0.800). vs llama.cpp: prefill 128 871.0 / 1197.1
   (0.728), 512 3345.4 / 4795.0 (0.698), 2048 13152.6 / 19450.0 (0.676). perf/summary.json: won 8 / 8.
 - The MLX arms spread more than ours (decode C=128 93.7 / 105.5 ms vs 77.5 / 81.8).
+
+### 2026-12-18 21:20-22:00: Q5_K 5th bits merged into the nibble halves ("p" order)
+
+- Research (agent reading llama.cpp mul_mv.metal Q5_K / Q6_K, MLX quantized.h qmv bits 5 / 6, the metal-benchmarks
+  throughput tables and the applegpu ISA notes): both references accumulate in f32 and pay an int -> float convert per
+  weight (llama.cpp Q5_K ~6 ALU ops per weight, MLX ~4.5); FFMA16 and FFMA32 issue at the same rate on M1 / M2;
+  the integer add takes a free left shift of 1..4 (applegpu `iadd ... lsl n`).
+- Our GEMV paid one fma for the nibble and one for the 5th bit per weight. New plane order: per 16 values the two
+  5th-bit bytes hold values {0, 2, 8, 10, 1, 3, 9, 11} / {4, 6, 12, 14, 5, 7, 13, 15}, so each bit sits in its nibble's
+  half at a position one shifted add moves right above the nibble (lk_q5p_merge): the 5-bit q is one exact f16
+  subnormal, one fma per weight. Disassembly: 48 `iadd ... lsl` and no separate shifts; 426 -> 394 instructions,
+  57 -> 59 GPRs (832 threads either way).
+- Prototype race (GEMV only, sustained decode, last 100 of 150 calls): C=1024 A B B A 81.2 / 80.4 / 81.0 / 82.8 ms
+  (-1.6 %), C=16384 B A A B 87.3 / 89.2 / 89.4 / 87.4 (-2.2 %).
+- Tried for every consumer (one weight copy, fold v3): GEMV (merged + the mask path with permuted x), few-row and
+  steel loaders (merged halves; the plain path via lk_q5p_bit), the value / dequant kernels, models/llama3/gguf.py
+  Q5P_VAL, the Swift comparison bench. Tests: qk + qwen38 kernels 1536 passed; refold + tests/models/test_qwen38.py
+  --run-slow 7 passed (golden tokens).
+- L1 guard race of the 30 q5k cells with the p order: every M = 1 cell faster (gate 0.920 -> 0.904, qkv 0.957 ->
+  0.902, qo 0.906 -> 0.861, zout 0.943 -> 0.855), but cross-session drift was +-13-29 % on both engines for the first
+  cells, so the 16 / 128-row cells were re-raced against the old layout in one session (HEAD kernels in a second
+  metallib + plain-order planes): qo / zout 16 rows 375 vs 366.5 us (+2.3 %), gate 16 +0.5 %, 128 rows +0.4 %. The
+  few-row kernel's merged decode waits on the 5th-bit load before converting (the old one added the bits after the
+  nibble floats), and lk_q5k_gemm_fr_2x2_hd went 72 -> 74 GPRs; the fma-per-bit loader on the p order was no better
+  (78 GPRs). A shared layout that slows the 16-row kernels breaks "never regress": the p order was reverted (fold v2
+  kept).
+- Same trick without a layout change (GEMV only): per uint of 8 nibbles, wa = 5th-bit byte * 0x1001 puts bit t in the
+  low half and bit 4 + t in the high half, wb = wa << 4; then A {0, 4} = wa bit 0 << 4, C {2, 6} = wa bit 2 << 2,
+  B {1, 5} = wb bit 5 << 3, D {3, 7} = wb bit 7 << 1 (all free shifts). lk_q5k_gemv_ks_4x4s 57 -> 49 GPRs, 426 -> 418
+  instructions, 832 -> 1024 threads per threadgroup. Racing against HEAD in sustained decode (thermal pressure 2 at
+  22:38: arms swing 80 <-> 88 ms; re-racing in alternation).
+- Result (no layout change, fold v2): sustained decode C=1024 old 79.7 / 88.5 / 90.3 / 84.9 / 81.8 vs new 81.8 / 83.6 /
+  80.3 / 80.8 / 82.1 ms (median 84.9 -> 81.8); C=16384 108.4 / 103.7 vs 93.7 / 97.1 (thermal pressure 2, both arms in
+  alternation). L1 guard of the 6 q5k M = 1 cells in one session, O N N O: gate 194.6 / 182.6 / 179.2 / 180.8 us
+  (0.941 -> 0.907), gatedown 357.7 / 350.1 / 348.1 / 349.9, nk12288_5120 / qkv / qo / zout equal within 1 %. No cell
+  worse: kept. Tests: qk + qwen38 kernels 1536 passed.
