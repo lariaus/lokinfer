@@ -6336,7 +6336,8 @@ template <int BM, bool GU>
           aok ? *reinterpret_cast<const device half4*>(ap + k0 + c) : half4(0.0h);
     lb.load(bvalid);
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    acc.mma_rows(As, Bs, nfr);
+    if (nfr == gk::mma_t::TM) acc.mma(As, Bs);  // full fragments: the hinted loop
+    else acc.mma_rows(As, Bs, nfr);
     lb.next();
   }
   LKM_UNROLL

@@ -246,9 +246,11 @@ Status prepareExperts(PrepareCtx& pc, const Op&, void** state) {
   // few-row MMA tiles from moe.grouped_min_t up (2026-12-19, experts GPU ms of the 30 layers, tiled BM 16 vs few-row
   // 1,1,2,1: prefill 128 96.4 / 94.8, 512 246.9 / 245.4, 2048 1010.2 / 988.2; both ALU-bound, F32 ~68 %)
   st->frMaxT = std::atoi(kernelSetting(pc, "moe.fr_max_t", "1073741824").c_str());
-  // ... and the tiled grouped GEMMs below moe.fr_min_t, once their row fragments past a tile's real rows skip the MMA
-  // (lkm mma_rows): experts GPU ms tiled BM 16 / few-row, prefill 64 64.7 / 70.1, 128 84.5 / 95.2, 256 147.3 / 145.4
-  st->frMinT = std::atoi(kernelSetting(pc, "moe.fr_min_t", "256").c_str());
+  // ... superseded: the tiled grouped GEMMs whose row fragments past a tile's real rows skip the MMA (lkm mma_rows;
+  // full fragments keep the hinted loop) win or tie everywhere: experts GPU ms tiled BM 16 / few-row, prefill 64 64.7 /
+  // 70.1, 128 82.5 / 95.2, 512 235.4 / 245.4; in-process A/B (wall, sustained) 512 -2.4 %, 1024 tie. The few-row
+  // kernels stay available from moe.fr_min_t (default off).
+  st->frMinT = std::atoi(kernelSetting(pc, "moe.fr_min_t", "1073741824").c_str());
   {
     const std::string fr = kernelSetting(pc, "moe.fr", "1,1,2,1");
     if (std::sscanf(fr.c_str(), "%d,%d,%d,%d", &st->fr[0], &st->fr[1], &st->fr[2], &st->fr[3]) != 4) {

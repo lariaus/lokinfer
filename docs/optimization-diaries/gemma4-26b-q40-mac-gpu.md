@@ -148,3 +148,10 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   prefill 128, so none. BM 32 / 64 stay far behind (219 / 415 ms at 128). Experts GPU ms tiled BM 16 + skip vs
   few-row: prefill 64 64.7 / 70.1, 128 84.5 / 95.2 (-11 %), 256 147.3 / 145.4, 512 308 / 264 -> few-row from 256
   tokens (moe.fr_min_t), tiled + skip from moe.grouped_min_t (40: GEMV 45.2 vs 48.4 at 32 tokens, equal at 48).
+- 10:36-10:50 BM 32 has 69 GPRs (not register-bound): the unhinted mma_rows loop is the slow part when a simdgroup
+  holds 2+ row fragments. Fix: full fragments run the hinted mma(), partial ones mma_rows(). Experts GPU ms (30
+  layers) tiled BM 16 / BM 32 / few-row: prefill 128 82.5 / 206.8 / 83.4*, 512 235.4 / 332.6 / 245.4; 2048 and 1024
+  read 690-1022 ms for one arm across runs (power / clock state of second-long runs; prefill 2048 = two 1024-row chunks):
+  profile snapshots cannot decide there. In-process A/B (wall, alternated, sustained = throttled clocks): tiled vs
+  few-row 512 -2.4 %, 1024 tie -> the tiled GEMMs with row skipping at every size; few-row kernels off by default
+  (moe.fr_min_t). (*default arm then used tiled below 256.)
