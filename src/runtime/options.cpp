@@ -501,6 +501,8 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "Gemma 4 blocked hd 512 prefill attention, folded score kernel (when g4.pf_bq_hm does not apply): pf16 (default, register prefetch) or bk16"},
       {"g4.pf_bq_bn_long", "LOKINFER_G4_PF_BQ_BN_LONG", "model",
        "Gemma 4 blocked hd 512 prefill attention: P V kernel from g4.pf_bq_long_keys keys, t256 (default: 64 x 128 tiles, 256 threads), h128 (half P on the stock half GEMM loop, 64 x 128 tiles) or 64"},
+      {"g4.pf_splits256", "LOKINFER_G4_PF_SPLITS256", "model",
+       "Gemma 4 hd 256 G 2 flash prefill (bk 16 kp): \"S,MAXTG,MINKEYS\" = S key splits + a combine when the grid has <= MAXTG threadgroups (default 64) and the last row sees >= MINKEYS keys (default 512); 0 = off"},
       {"g4.pf_bq_e16", "LOKINFER_G4_PF_BQ_E16", "model",
        "Gemma 4 blocked hd 512 prefill attention: 1 = the whole-head score kernel stores exp(S - tile max) as half for the half-P P V (g4.pf_bq_bn_long h128); default 0 = float"},
       {"g4.pf_bq_long_keys", "LOKINFER_G4_PF_BQ_LONG_KEYS", "model",

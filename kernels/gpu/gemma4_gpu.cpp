@@ -154,6 +154,11 @@ struct G4DecState {
   MTL::ComputePipelineState* pf[2] = {};  // flash prefill hd 256 (bk g4.pf_bk256, default 32) / 512 (bk 16)
   MTL::ComputePipelineState* pf6 = nullptr;
   MTL::ComputePipelineState* pf256b32 = nullptr;  // G 2 hd 256: the bk 32 kp kernel from g4.pf_bk32_min_rows256 rows
+  // g4.pf_splits256 "S,MAXTG,MINKEYS" (G26X.5 2026-12-19): the G 2 bk 16 kp flash prefill with S key splits + the
+  // combine when its grid has <= MAXTG threadgroups and the last row sees >= MINKEYS keys (sliding 51@1180: 32
+  // threadgroups on 38 cores; 128@0's 128 keys lose to the extra combine); "0" = off
+  MTL::ComputePipelineState* pf256Spl = nullptr;
+  int64_t pfSplits = 0, pfSplitMaxTgs = 0, pfSplitMinKeys = 0;
   int64_t pf256B32Min = 512;
   MTL::ComputePipelineState* pf6b32 = nullptr;  // the bk 32 kp kernel from g4.pf6_bk32_min_rows rows (0 = off)
   int64_t pf6B32Min = 512;  // hd 256 G 6 (packed rows), from g4.pf6_min_rows rows (0 = off), bk g4.pf6_bk
@@ -253,6 +258,15 @@ Status prepareG4Dec(PrepareCtx& pc, const Op&, void** state) {
   {
     const std::string ml2 = kernelSetting(pc, "g4.pf_ml256", "kp");
     s->pf256B32Min = std::max<int64_t>(0, std::stoll(kernelSetting(pc, "g4.pf_bk32_min_rows256", "512")));
+    {
+      const std::string v = kernelSetting(pc, "g4.pf_splits256", "0");
+      const size_t c = v.find(',');
+      s->pfSplits = std::clamp<int64_t>(std::stoll(v.substr(0, c)), 0, 64);
+      const auto c2 = c == std::string::npos ? c : v.find(',', c + 1);
+      s->pfSplitMaxTgs = c == std::string::npos ? 64 : std::stoll(v.substr(c + 1, c2 == std::string::npos ? c2 : c2 - c - 1));
+      s->pfSplitMinKeys = c2 == std::string::npos ? 512 : std::stoll(v.substr(c2 + 1));
+      if (s->pfSplits > 1 && ml2 == "kp" && s->pfBk[0] == 16) s->pf256Spl = pc.gpu->pipeline("lk_g4_attn_pf_hd256_g2_bk16_kp_spl");
+    }
     if (ml2 == "kp" && s->pfBk[0] == 16 && s->pf256B32Min > 0) s->pf256b32 = pc.gpu->pipeline("lk_g4_attn_pf_hd256_g2_bk32_kp");
     const std::string sfx = ml2 == "kp" ? "_kp" : ml2 == "1" ? "_ml" : "";
     s->pf[0] = pc.gpu->pipeline((s->pfBk[0] == 16 ? std::string("lk_g4_attn_pf_hd256_g2_bk16") : std::string("lk_g4_attn_pf_hd256_g2_bk32")) + sfx);
@@ -475,13 +489,38 @@ static void runAttentionG4DecImpl(ExecCtx& ctx, const KernelArgs& a, const G4Dec
     struct {
       uint32_t t, qHeads, kvHeads, cap, window, ring;
       float scale;
-    } p{u32(t), u32(qh), u32(kvh), u32(cap), u32(window), ring ? 1u : 0u, static_cast<float>(a.floats[ix.scale])};
+      uint32_t splits;
+    } p{u32(t), u32(qh), u32(kvh), u32(cap), u32(window), ring ? 1u : 0u, static_cast<float>(a.floats[ix.scale]), 1u};
     const int64_t rr = 32 / (qh / kvh);
+    const int64_t tgs = pf6 ? (t * 6 + 31) / 32 : (t + rr - 1) / rr;  // G 6: 32 packed (row, head) pairs each
+    const int64_t lastKeys = window > 0 ? std::min<int64_t>(pos + t, window) : pos + t;
+    const bool spl = !pf6 && !pf2b32 && !hi && st.pf256Spl && tgs * kvh <= st.pfSplitMaxTgs &&
+                     lastKeys >= st.pfSplitMinKeys && t * st.pfSplits <= kG4ScratchSlots;
+    if (spl) {
+      p.splits = u32(st.pfSplits);
+      g.beginDispatch();
+      for (uint32_t i = 0; i < 4; ++i) bindArg(g, i, a, i);
+      bindArg(g, 4, a, ix.out);
+      g.bindParams(5, &p, sizeof p);
+      bindArg(g, 6, a, ix.part);
+      g.dispatchThreadgroups(st.pf256Spl, u32(tgs), u32(kvh), p.splits, u32(32 * 4 * (hd / 128)), 1, 1);
+      struct {
+        uint32_t t, qHeads, kvHeads, cap, window, ring, splits;
+        float scale;
+        uint32_t r0, direct, hasV, zero;
+        float eps, twoPiHi, twoPiLo;
+      } pc2{u32(t), u32(qh), u32(kvh), u32(cap), u32(window), ring ? 1u : 0u, p.splits, p.scale, 0u, 0u, 0u, 0u, 0.f, 0.f, 0.f};
+      g.beginDispatch();  // reads the partials: barrier
+      bindArg(g, 0, a, ix.part);
+      bindArg(g, 1, a, ix.out);
+      g.bindParams(2, &pc2, sizeof pc2);
+      g.dispatchThreadgroups(st.comb[0], u32(qh), u32(t), 1, 32, 1, 1);
+      return;
+    }
     g.beginDispatch();
     for (uint32_t i = 0; i < 4; ++i) bindArg(g, i, a, i);
     bindArg(g, 4, a, ix.out);
     g.bindParams(5, &p, sizeof p);
-    const int64_t tgs = pf6 ? (t * 6 + 31) / 32 : (t + rr - 1) / rr;  // G 6: 32 packed (row, head) pairs each
     g.dispatchThreadgroups(pf6 ? (pf6b32 ? st.pf6b32 : st.pf6) : pf2b32 ? st.pf256b32 : st.pf[hi], u32(tgs), u32(kvh), 1, u32(32 * 4 * (hd / 128)), 1, 1);
     return;
   }

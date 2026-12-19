@@ -409,3 +409,14 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
 - 20:35-20:40 26B model + E2E goldens with e16 default: 16 + 12 passed. CI95 check of every cell's latest default row
   (106 cell x reference rows): one tie, qkv 128 vs llama.cpp (0.936, ci95 0.924..1.014, 17:29) -> re-raced 0.948
   (0.947..0.949, 100 % wins). 52 / 52 won by the CI rule; thinnest: sliding attention 51@1180 0.983 (ci95 to 0.993).
+- 20:41-20:57 sliding prefill attention 51@1180 (the last thin cell, 0.983): the G 2 hd 256 flash prefill ran 32
+  threadgroups (4 packed 32-row tiles x 8 kv heads) on 38 cores. Read first: MLX steel attention also runs 32
+  threadgroups here (its split path is qL <= 8 only); llama.cpp's matrix kernel runs 112 (8 rows each); FlashAttention-2
+  (num_splits_heuristic) and FlashInfer (PrefillSplitQOKVIndptr) both split the keys for this shape (their formulas
+  give ~4 splits). Built: template flag SPL on lk_g4_attn_pf (grid z = split, contiguous key-block ranges, fp32
+  (m, l, O) partials in the decode split layout) + the existing hd 256 combine kernel. Races vs MLX (CHAIN=4): splits
+  2 / 3 / 4 / 5 / 6 / 8 = 0.900 / 0.730 / 0.762 / 0.679 / 0.698 / 0.729 (base 0.976-0.982). 128@0 (128 keys) loses with
+  splits (0.584 -> 0.71-0.76): gated by a min key span (512); 256@0 (128 threadgroups) flat: max 64 threadgroups.
+  Default g4.pf_splits256 5,64,512: 51@1180 0.680 vs MLX / 0.682 vs llama.cpp (100 % pair wins). Tests: split
+  cases 2 / 4 / 7 at 51@1180 (window and ring), negative control (partials x 1.01) fails 15; kernel tests 325 passed;
+  26B goldens 16 + 12 passed. Lesson: a few-row prefill that underfills the GPU wants split-KV like decode.

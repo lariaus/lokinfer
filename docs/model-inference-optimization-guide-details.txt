@@ -1192,3 +1192,11 @@ vLLM and llama.cpp CUDA all use; the fastest reference's own output failed that 
 standard bar is relative: max error vs an fp32 / fp64 golden <= 2-4 x the error of a plain same-precision
 implementation (FlashAttention-2: 2 x; PyTorch: 3-4 x) + one output rounding step. Measure the reference against your
 bar, then decide with the user; keep the strict bound for the paths that do not take the trick.
+
+Few-row prefill attention that underfills the GPU wants split-KV, like decode (2026-12-19). Count the threadgroups
+before tuning the inner loop: a 51-row sliding prefill (GQA group packed into 32-row tiles) launched 32 threadgroups on
+a 38-core GPU, so most cores idled no matter how fast each tile ran. Splitting the keys into S contiguous block ranges
+(grid z = split, fp32 (m, l, unnormalized O) per split, one small combine pass, the decode split layout reused) took the
+cell from 0.98 to 0.68 of the fastest reference. FlashAttention-2's num_splits_heuristic and FlashInfer's prefill
+scheduler give the starting split count (wave efficiency over ~2 threadgroups per core); race S around it. Gate it per
+shape: with few keys (128) the extra combine loses, and grids already above ~2 threadgroups per core gain nothing.

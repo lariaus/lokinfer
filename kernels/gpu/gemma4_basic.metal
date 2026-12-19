@@ -602,17 +602,20 @@ LK_G4_DEC_GS(512, 8, 1, 4, 2) LK_G4_DEC_GS(512, 8, 1, 2, 2) LK_G4_DEC_GS(512, 8,
 struct LkG4PfParams {
   uint t, q_heads, kv_heads, cap, window, ring;
   float scale;
+  uint splits;  // SPL: key splits (grid z); partials as lk_g4_attn_decode's, merged by lk_g4_attn_combine
 };
 // ML (2026-12-18): K / V fragments read by hand from one per-lane tile pointer with compile-time offsets (lane
 // (fr, fc) holds elements (fr, fc), (fr, fc + 1) of an 8 x 8 fragment) instead of simdgroup_load, whose per-load
 // address math was ~40 % of the kernel's instructions (prof-lokinfer lines). KP (with ML): the K tile pair-interleaved
 // (half2 = keys 2 p, 2 p + 1 at one dim, pair rows of HD + 8 words: conflict-free) so a K^T fragment is one 32-bit load
-template <uint HD, uint G, uint BK, bool ML = false, bool KP = false>
+// SPL (2026-12-19, G26X.5 sliding 51@1180: 32 threadgroups on 38 cores): the key blocks split over grid z (FlashDecoding
+// split-KV applied to few-row prefill); each split writes (m, l, unnormalized O) to part, lk_g4_attn_combine merges
+template <uint HD, uint G, uint BK, bool ML = false, bool KP = false, bool SPL = false>
 [[kernel, max_total_threads_per_threadgroup(32 * (32 / 8) * (HD / 128))]] void lk_g4_attn_pf(
     const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]], const device half* vc [[buffer(2)]],
     const device long* posp [[buffer(3)]], device half* out [[buffer(4)]], constant LkG4PfParams& p [[buffer(5)]],
-    ushort tidx [[thread_index_in_threadgroup]], ushort sg [[simdgroup_index_in_threadgroup]],
-    uint2 tg [[threadgroup_position_in_grid]]) {
+    device float* part [[buffer(6)]], ushort tidx [[thread_index_in_threadgroup]],
+    ushort sg [[simdgroup_index_in_threadgroup]], uint3 tg [[threadgroup_position_in_grid]]) {
   constexpr short R = 32 / G, DS = HD / 128, NSG = 4 * DS, NT = 32 * NSG, LD = HD + 8, FD = 16, FK = BK / 8;
   constexpr short NS = BK * HD / 8 / NT;  // 16-byte tile slots per thread
   static_assert(BK * HD / 8 % NT == 0, "whole tile slots per thread");
@@ -657,13 +660,17 @@ template <uint HD, uint G, uint BK, bool ML = false, bool KP = false>
   const int rowsHere = PK ? min((int(tg.x) * 32 + 31) / int(G), int(p.t) - 1) - row0 + 1 : min(int(R), int(p.t) - row0);
   const int firstPos = pos + row0, lastPos = pos + row0 + rowsHere - 1;
   const int lo = p.window ? max(0, firstPos - int(p.window) + 1) : 0;
-  const int kBeg = lo / BK * BK;
+  const int kAll = lo / BK * BK;
+  // SPL: this split's key blocks [b0, b1) of the nb blocks from kAll
+  const int nb = (lastPos - kAll) / int(BK) + 1;
+  const int kBeg = SPL ? kAll + int(tg.z) * nb / int(p.splits) * int(BK) : kAll;
+  const int kStop = SPL ? min(lastPos, kAll + (int(tg.z) + 1) * nb / int(p.splits) * int(BK) - 1) : lastPos;
   // a block needs no mask when every key is <= every row's position and > every row's lower bound
   const int fullLo = p.window ? lastPos - int(p.window) + 1 : 0;  // keys >= this are above every row's lower bound
 
   // ML: the ring row of the block advanced incrementally (the per-block modulo was ~20 instructions, ring or not)
   int cbr = p.ring ? int(uint(kBeg) % p.cap) : kBeg;
-  for (int k0 = kBeg; k0 <= lastPos; k0 += BK) {
+  for (int k0 = kBeg; k0 <= kStop; k0 += BK) {
     // the block's first cache row (ring: cap % BK == 0 and k0 % BK == 0, so a block never wraps); one 32-bit modulo
     // per block instead of one per tile slot
     const int cb = ML ? cbr : p.ring ? int(uint(k0) % p.cap) : k0;
@@ -814,6 +821,19 @@ template <uint HD, uint G, uint BK, bool ML = false, bool KP = false>
     threadgroup_barrier(mem_flags::mem_threadgroup);  // V reads done before the next K tile
   }
   if (ri >= rowsHere) return;
+  if (SPL) {
+    constexpr uint PS = HD + 4;
+    device float* pp = part + ((size_t(row0 + ri) * p.q_heads + kv * G + gq) * p.splits + tg.z) * PS;
+    if (ds == 0 && fc == 0) {
+      pp[0] = mrow;  // empty split: -inf (skipped by the combine)
+      pp[1] = lrow;
+    }
+    _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
+      const thread auto& e = O[d].thread_elements();
+      *(device float2*)(pp + 4 + dim0 + 8 * d + fc) = float2(e[0], e[1]);
+    }
+    return;
+  }
   const float inv = 1.f / lrow;
   device half* orow = out + size_t(row0 + ri) * qstride + (kv * G + gq) * HD + dim0 + fc;
   _Pragma("clang loop unroll(full)") for (short d = 0; d < FD; d++) {
@@ -830,6 +850,8 @@ template [[host_name("lk_g4_attn_pf_hd256_g2_bk16_ml")]] [[kernel]] decltype(lk_
     lk_g4_attn_pf<256, 2, 16, true>;
 template [[host_name("lk_g4_attn_pf_hd256_g2_bk16_kp")]] [[kernel]] decltype(lk_g4_attn_pf<256, 2, 16, true, true>)
     lk_g4_attn_pf<256, 2, 16, true, true>;
+template [[host_name("lk_g4_attn_pf_hd256_g2_bk16_kp_spl")]] [[kernel]]
+    decltype(lk_g4_attn_pf<256, 2, 16, true, true, true>) lk_g4_attn_pf<256, 2, 16, true, true, true>;
 template [[host_name("lk_g4_attn_pf_hd256_g2_bk32_ml")]] [[kernel]] decltype(lk_g4_attn_pf<256, 2, 32, true>)
     lk_g4_attn_pf<256, 2, 32, true>;
 template [[host_name("lk_g4_attn_pf_hd256_g2_bk32_kp")]] [[kernel]] decltype(lk_g4_attn_pf<256, 2, 32, true, true>)

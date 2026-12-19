@@ -36,7 +36,7 @@
     },
     {
      "status": "doing",
-     "title": "G26X.5 L1: 52 / 52 won by the CI rule; thin: sliding attention 51@1180 0.983",
+     "title": "G26X.5 L1: 52 / 52 won by the CI rule; 51@1180 widened 0.983 -> 0.682 (split-KV); thinnest: qkv 51 0.971",
      "eta_hours": 8
     },
     {

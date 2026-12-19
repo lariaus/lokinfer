@@ -232,9 +232,10 @@ def test_attention_g4_pf_g6(bk, t, pos):
                              **({"g4.pf6_ml": ml} if ml else {})})
 
 
-@pytest.mark.parametrize("ml,bk32", [("0", "0"), ("1", "0"), ("kp", "0"), ("kp", "8")])
+@pytest.mark.parametrize("ml,bk32", [("0", "0"), ("1", "0"), ("kp", "0"), ("kp", "8"), ("kp:2", "0"), ("kp:4", "0"),
+                                     ("kp:7", "0")])
 @pytest.mark.parametrize("t,pos,cap", [(8, 0, 0), (100, 37, 0), (128, 0, 0), (513, 1000, 0), (64, 3000, 2048),
-                                       (1024, 1500, 2048), (30, 2000, 1056), (16, 2000, 1040), (2048, 0, 2048)])
+                                       (1024, 1500, 2048), (30, 2000, 1056), (16, 2000, 1040), (2048, 0, 2048), (51, 1180, 0), (51, 1180, 1088)])
 def test_attention_g4_pf_g2(ml, bk32, t, pos, cap):
     """hd 256 G 2 (Gemma 4 sliding: window 1024) flash prefill on every fragment-load variant (g4.pf_ml256) and the bk 32
     kp kernel (g4.pf_bk32_min_rows256; ring caps not a multiple of 32 keep bk 16); the blocked path off."""
@@ -256,7 +257,9 @@ def test_attention_g4_pf_g2(ml, bk32, t, pos, cap):
         g = lambda a: lk.ops.to_gpu(a)
         return lk.ops.to_cpu(F.attention_g4_dec_f16_gpu(g(q_), g(k_), g(v_), p_, q_heads=qh, kv_heads=kvh,
                                                         window=window, ring=bool(cap)))
-    opts = {"g4.pf_ml256": ml, "g4.pf_bk32_min_rows256": bk32, "g4.pf_blocked256": "0", "g4.pf_min_rows": "8"}
+    ml, _, spl = ml.partition(":")  # kp:S = S key splits + the combine (g4.pf_splits256)
+    opts = {"g4.pf_ml256": ml, "g4.pf_bk32_min_rows256": bk32, "g4.pf_blocked256": "0", "g4.pf_min_rows": "8",
+            "g4.pf_splits256": f"{spl},100000" if spl else "0"}
     got = lk.compile(fn, input_types=[T(a) for a in args], options=opts)(*[lk.from_numpy(a) for a in args]).numpy()
     keys = min(pos + t, window)
     check_f16(torch.from_numpy(got.astype(np.float32)), _ref(q, kc, vc, pos, qh, kvh, window, 1.0),

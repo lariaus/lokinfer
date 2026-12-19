@@ -23,11 +23,13 @@ every row). CHAIN 16 for decode rows, 4 for prefill rows, CHAIN 1 + BLOCK_S 1 fo
 attention at 1024@>=1024: chained evaluations > 100 ms broke the block split). Batch script: one process per case,
 8 blocks per row.
 
-## Scorecard (20:40): 52 / 52 measured, 52 won vs both references by the CI95 rule (every cell's latest default
+## Scorecard (20:57): 52 / 52 measured, 52 won vs both references by the CI95 rule. Sliding prefill attention
+51@1180 widened 0.984 -> 0.682 (g4.pf_splits256 5,64,512: 5 key splits + an fp32 combine). Thinnest now (point,
+faster reference): qkv 51 0.971 (llama.cpp), qkg 128 / oq 51 0.964. Previous header (20:40): 52 won (every cell's latest default
 row: ci95 entirely below 1.0; qkv 128 vs llama.cpp re-raced 0.936 (0.924..1.014) -> 0.948 (0.947..0.949)). The global
 long-key attention on half-P P V +
 half E scratch (g4.pf_bq_bn_long h128 + g4.pf_bq_e16): 1024@1024 0.858, 3072 0.949, 5120 0.949, 7168 0.948 vs MLX,
-all CI95 below 1.0, 88-100 % pair wins. Thin (CI95 upper bound >= 0.98): sliding 51@1180 (0.984 point). History:
+all CI95 below 1.0, 88-100 % pair wins. Thin at 20:40 (CI95 upper bound >= 0.98): sliding 51@1180 (0.984 point; widened 20:57). History:
 20:14 51 won, 1 loser (7168 1.012). 19:59
 52 measured; 51 won, 1 tie counted as a LOSER (global attention 1024@5120, see Open; corrected
 19:58: at 18:42 it read 0.992 with a 0.966..1.048 range and 75 % pair wins, a tie, and was miscounted as won). Win rule
@@ -50,7 +52,7 @@ from now: the pair-ratio CI95 entirely below 1.0 (or >= ~90 % pair wins), else t
 | g4asq 1@1023 | 0.631 | 0.609 | 0.631 |
 | g4asq 1@1535 | 0.560 | 0.568 | 0.568 |
 | g4asq 1@8319 | 0.653 | 0.525 | 0.653 |
-| g4asq 51@1180 | 0.978 | 0.984 | 0.984 |
+| g4asq 51@1180 | 0.680 | 0.682 | 0.682 |
 | g4asq 128@0 | 0.724 | 0.472 | 0.724 |
 | g4asq 256@0 | 0.639 | 0.509 | 0.639 |
 | g4asq 1024@0 | 0.599 | 0.571 | 0.599 |
@@ -65,10 +67,10 @@ from now: the pair-ratio CI95 entirely below 1.0 (or >= ~90 % pair wins), else t
 | g4agq 128@0 | 0.813 | 0.280 | 0.813 |
 | g4agq 256@0 | 0.729 | 0.261 | 0.729 |
 | g4agq 1024@0 | 0.778 | 0.182 | 0.778 |
-| g4agq 1024@1024 | 0.917 | 0.169 | 0.920 |
-| g4agq 1024@3072 | 0.999 (thin) | 0.192 | 0.999 |
-| g4agq 1024@5120 | 0.992 (thin) | 0.212 | 0.992 |
-| g4agq 1024@7168 | 0.990 (thin) | 0.181 | 0.990 |
+| g4agq 1024@1024 | 0.858 | 0.169 | 0.858 |
+| g4agq 1024@3072 | 0.949 | 0.192 | 0.949 |
+| g4agq 1024@5120 | 0.949 | 0.212 | 0.949 |
+| g4agq 1024@7168 | 0.948 | 0.181 | 0.948 |
 | oq 1 | 0.849 | 0.834 | 0.849 |
 | oq 51 | 0.964 | 0.871 | 0.964 |
 | oq 128 | 0.907 | 0.934 | 0.934 |
