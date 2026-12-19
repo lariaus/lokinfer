@@ -351,7 +351,13 @@ int main(int argc, char** argv) {
     };
     if (man["kv_groups"].isArray())
       for (const auto& g : man["kv_groups"].array)
-        addGroup(g["layers"].asInt(), g["width"].asInt(), g["rows"].isNumber() ? g["rows"].asInt() : 0);
+        if (g["kind"].asString() == "state") {  // a recurrent state: fixed size
+          double b = g["dtype"].asString() == "f32" ? 4 : 2;
+          for (const auto& d : g["shape"].array) b *= d.asInt();
+          kvUsed += b;
+          kvAlloc += b;
+        } else
+          addGroup(g["layers"].asInt(), g["width"].asInt(), g["rows"].isNumber() ? g["rows"].asInt() : 0);
     else
       addGroup(man["kv"]["layers"].asInt(), man["kv"]["kv_heads"].asInt() * man["kv"]["head_dim"].asInt(), 0);
     std::fprintf(stderr, "[stats] model %s %s @ %s%s\n", man["model"].asString().c_str(), variant.c_str(), a.device.c_str(),

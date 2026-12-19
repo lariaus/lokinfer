@@ -1379,6 +1379,23 @@ Rules the API encodes:
     sync). Count snapshots in the memory budget.
   - **Pitfall:** restoring the state but not the conv window, the ring's position counter or `stateConsumed`: output
     stays fluent but drifts. Test: snapshot → generate → restore → regenerate gives bit-identical tokens.
+- **lokinfer's implementation (Q38E.4, 2026-12-19, Qwen3.8 27B).** Two manifest additions, nothing model-specific in
+  C++:
+  - **State groups.** A `kv_groups` entry with `"kind": "state"`, a dtype and a shape (conv ring f16[48, 4, 10240], ssm
+    f32[48, 6144, 128]) is one more graph input. It cannot rewind, so `stateReusablePrefix` keeps the LCP only for an
+    exact continuation (`lcp == live`), else falls back to the snapshot (`snap ≤ lcp`), else 0. The kernels reset the
+    state at position 0, so a cold start needs no zero-fill.
+  - **One snapshot at the divergence point.** `state_snapshot.after` = the ids of `<|im_start|>assistant\n`. The prefill
+    ends a chunk at the end of the prompt's last occurrence (`stateSnapshotPoint`), then copies the state groups
+    (~150 MB, a host memcpy on unified memory after the synchronous chunk; a blit would avoid the host sync). It records
+    the ids it covers, so the restore checks them. The attention KV needs no copy: rows below the snapshot are never
+    rewritten while it is valid.
+  - **What the template really does (measured).** Qwen3.8's template keeps an empty `<think>\n\n</think>\n\n` on
+    history turns, so thinking-off multi-turn is an exact continuation (turn 2 reused 80 / 80, no restore). Thinking
+    on drops the history's reasoning, so turn 2 restored the snapshot at 65 of 67 + 36 cached tokens. Both are
+    identical to a cold run.
+  - Terminal / periodic snapshots (points 2-5 above) are not built: one snapshot covers the chat CLI and the
+    multi-turn bench.
 
 ### Recurrent state (Gated DeltaNet): why it cannot rewind
 

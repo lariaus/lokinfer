@@ -224,11 +224,11 @@
      "title": "Q38E.3 chat template + special tokens"
     },
     {
-     "status": "doing",
+     "status": "done",
      "title": "Q38E.4 model folder + KV / state"
     },
     {
-     "status": "todo",
+     "status": "doing",
      "title": "Q38E.5 generation loop + CLIs"
     },
     {
@@ -315,7 +315,7 @@
     "Q38E",
     "G26E"
    ],
-   "done": 14,
+   "done": 15,
    "total": 30
   }
  ]

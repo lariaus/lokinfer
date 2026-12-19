@@ -39,6 +39,19 @@ size_t ringReusablePrefix(size_t lcp, size_t live, const std::vector<KvRing>& ri
   return lcp;
 }
 
+size_t stateReusablePrefix(size_t lcp, size_t live, size_t snap) {
+  if (lcp == live) return lcp;
+  return snap > 0 && snap <= lcp ? snap : 0;
+}
+
+size_t stateSnapshotPoint(const std::vector<int32_t>& ids, const std::vector<int32_t>& marker, size_t lo, size_t hi) {
+  const size_t n = marker.size();
+  if (n == 0 || hi > ids.size()) return 0;
+  for (size_t end = hi; end >= n && end > lo; --end)
+    if (std::equal(marker.begin(), marker.end(), ids.begin() + static_cast<std::ptrdiff_t>(end - n))) return end;
+  return 0;
+}
+
 uint64_t nowNs() { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 
 const char* finishName(Finish f) {
@@ -163,10 +176,22 @@ struct TextModel::Impl {
   // KV groups, one graph input each, in order (manifest "kv_groups"; the older "kv" object = one linear group):
   // f16[layers, 2, rows, width]; rows 0 = the context (linear), else a ring of `rows` rows whose layers attend over the
   // last `window` positions (sequence position p at row p % rows)
+  // "kind": "state" = a recurrent state (lokinfer/text/pipeline.h stateReusablePrefix): any dtype / shape, not per
+  // position
   struct KvGroup {
     int layers = 0, width = 0, rows = 0, window = 0;
+    bool state = false;
+    DType dtype = DType::F16;
+    std::vector<int64_t> shape;  // the graph input's shape
+    size_t bytes(int ctx) const {
+      size_t n = dtype == DType::F32 ? 4 : 2;
+      for (int64_t d : shape) n *= static_cast<size_t>(d > 0 ? d : ctx);  // -1 = the context ("ctx" rows)
+      return n;
+    }
   };
   std::vector<KvGroup> kv;
+  bool hasState = false;
+  std::vector<int32_t> snapMarker;  // manifest "state_snapshot.after" (stateSnapshotPoint)
   int chunk = 2048, ctx = 8192, maxPos = 131072, depth = 1;
   int64_t vocab = 0;
   std::string bos, eos, tmplError;
@@ -236,17 +261,34 @@ Expected<std::shared_ptr<TextModel>> TextModel::load(const std::string& dir, con
   if (m.man["kv_groups"].isArray()) {
     for (const auto& g : m.man["kv_groups"].array) {
       Impl::KvGroup k;
+      if (g["kind"].asString() == "state") {
+        k.state = m.hasState = true;
+        const std::string& dt = g["dtype"].asString();
+        if (dt != "f32" && dt != "f16") return Status::error(dir + ": manifest kv_groups: a state group needs dtype f16 or f32");
+        k.dtype = dt == "f32" ? DType::F32 : DType::F16;
+        for (const auto& d : g["shape"].array) k.shape.push_back(d.asInt());
+        if (k.shape.empty() || std::any_of(k.shape.begin(), k.shape.end(), [](int64_t d) { return d <= 0; }))
+          return Status::error(dir + ": manifest kv_groups: a state group needs a shape of positive sizes");
+        m.kv.push_back(std::move(k));
+        continue;
+      }
       k.layers = static_cast<int>(g["layers"].asInt());
       k.width = static_cast<int>(g["width"].asInt());
       k.rows = g["rows"].isNumber() ? static_cast<int>(g["rows"].asInt()) : 0;  // "ctx" = linear
       k.window = static_cast<int>(g["window"].asInt(0));
       if (k.layers <= 0 || k.width <= 0 || k.rows < 0 || (k.rows > 0 && k.window <= 0))
         return Status::error(dir + ": manifest kv_groups: layers, width > 0; a ring (rows > 0) needs a window");
-      m.kv.push_back(k);
+      k.shape = {k.layers, 2, k.rows ? k.rows : -1, k.width};
+      m.kv.push_back(std::move(k));
     }
   } else {
-    m.kv.push_back({static_cast<int>(kv["layers"].asInt()), static_cast<int>(kv["kv_heads"].asInt() * kv["head_dim"].asInt()), 0, 0});
+    Impl::KvGroup k;
+    k.layers = static_cast<int>(kv["layers"].asInt());
+    k.width = static_cast<int>(kv["kv_heads"].asInt() * kv["head_dim"].asInt());
+    k.shape = {k.layers, 2, -1, k.width};
+    m.kv.push_back(std::move(k));
   }
+  for (const auto& v : m.man["state_snapshot"]["after"].array) m.snapMarker.push_back(static_cast<int32_t>(v.asInt()));
   m.vocab = m.man["vocab"].asInt();
   m.chunk = static_cast<int>(m.man["prefill_chunk"].asInt(2048));
   m.maxPos = static_cast<int>(m.man["max_positions"].asInt(131072));
@@ -384,6 +426,9 @@ struct Session::Impl {
   std::vector<int32_t> kvIds;
   std::vector<uint64_t> kvKeys;  // media key per cached position (0 / absent = text): prefix reuse compares both
   std::vector<std::shared_ptr<rt::Storage>> kv;  // one per KV group
+  // the state groups at position snapPos (stateSnapshotPoint), the ids they hold (snapPos 0 = none); null for KV groups
+  std::vector<std::shared_ptr<rt::Storage>> snap;
+  std::vector<int32_t> snapIds;
   std::shared_ptr<rt::Storage> logits, ring;
   // encoder outputs of recent media items by content key (a repeated clip / the next real-time update skips the encoder)
   // (LRU, most recent last; S8: a real-time stream hits every finished window at every update, so it is bounded by
@@ -405,11 +450,17 @@ struct Session::Impl {
     if (kv.empty()) {
       // not zero-filled: kernels read only the first pos + T rows of each plane (details doc "Measured-memory
       // budgeting"); the pages become resident as they are written
+      // (state groups: the graphs reset them at position 0)
       for (const auto& g : m.kv) {
-        const size_t bytes = static_cast<size_t>(g.layers) * 2 * static_cast<size_t>(g.rows ? g.rows : m.ctx) * g.width * 2;
-        auto st = rt::allocateStorage(bytes, gpu());
+        auto st = rt::allocateStorage(g.bytes(m.ctx), gpu());
         if (!st || !st->mtlBuffer) return Status::error("out of GPU memory for the KV cache");
         kv.push_back(std::move(st));
+        std::shared_ptr<rt::Storage> sn;
+        if (g.state && !m.snapMarker.empty()) {
+          sn = rt::allocateStorage(g.bytes(m.ctx), gpu());
+          if (!sn || !sn->mtlBuffer) return Status::error("out of GPU memory for the state snapshot");
+        }
+        snap.push_back(std::move(sn));
       }
     }
     if (!logits) {
@@ -426,10 +477,20 @@ struct Session::Impl {
     const TextModel::Impl& m = model->impl();
     std::vector<rt::TensorView> v;
     for (size_t i = 0; i < m.kv.size(); ++i) {
-      const auto& g = m.kv[i];
-      v.push_back(storageView(kv[i], 0, DType::F16, {g.layers, 2, g.rows ? g.rows : m.ctx, g.width}));
+      std::vector<int64_t> shape = m.kv[i].shape;
+      for (int64_t& d : shape) d = d > 0 ? d : m.ctx;
+      v.push_back(storageView(kv[i], 0, m.kv[i].dtype, std::move(shape)));
     }
     return v;
+  }
+  // copy the state groups into / out of the snapshot (shared memory, after the graphs finished: host copies)
+  void copyState(bool save) {
+    const TextModel::Impl& m = model->impl();
+    for (size_t i = 0; i < m.kv.size(); ++i)
+      if (snap[i]) {
+        const size_t b = m.kv[i].bytes(m.ctx);
+        save ? std::memcpy(snap[i]->data, kv[i]->data, b) : std::memcpy(kv[i]->data, snap[i]->data, b);
+      }
   }
   rt::TensorView ringView(int slot) const { return storageView(ring, static_cast<size_t>(slot) * 8, DType::I64, {1}); }
 };
@@ -440,6 +501,7 @@ void Session::reset() {
   impl_->drain();
   impl_->kvIds.clear();
   impl_->kvKeys.clear();
+  impl_->snapIds.clear();
 }
 const std::vector<int32_t>& Session::cachedIds() const { return impl_->kvIds; }
 
@@ -600,9 +662,21 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
     // ring groups: start over when a ring no longer holds the window before lcp (ring snapshots would avoid it:
     // details doc "Multi-turn reuse")
     std::vector<KvRing> rings;
-    for (const auto& g : m.kv) rings.push_back({g.rows, g.window});
+    for (const auto& g : m.kv)
+      if (!g.state) rings.push_back({g.rows, g.window});
     lcp = ringReusablePrefix(lcp, s.kvIds.size(), rings);
+    if (m.hasState) {  // recurrent state: an exact continuation, or back to the snapshot (stateReusablePrefix)
+      const size_t sp = s.snapIds.size();
+      const bool snapOk = sp > 0 && sp <= lcp && std::equal(s.snapIds.begin(), s.snapIds.end(), prompt.begin());
+      const size_t r = stateReusablePrefix(lcp, s.kvIds.size(), snapOk ? sp : 0);
+      if (r > 0 && r != s.kvIds.size()) {
+        s.copyState(false);
+        ++st.stateRestores;
+      }
+      lcp = r;
+    }
   }
+  if (!req.keepCache || lcp == 0) s.snapIds.clear();
   s.kvIds.resize(lcp);
   s.kvKeys.resize(std::min(s.kvKeys.size(), lcp));
   st.cachedTokens = static_cast<int>(lcp);
@@ -641,14 +715,19 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
   const bool tokOut = m.prefillTok && !sampled && req.topLogprobs <= 0;  // token 0 straight from the GPU
   int64_t tok64 = -1;
   const rt::TensorView tokView = view(&tok64, DType::I64, {1});
-  for (int b = static_cast<int>(lcp); b < P; b += m.chunk) {
+  // state snapshot point: a chunk boundary, the state groups copied after it (no snapshot: snapAt 0)
+  const int snapAt = m.hasState && !m.snapMarker.empty() && req.keepCache
+                         ? static_cast<int>(stateSnapshotPoint(prompt, m.snapMarker, lcp, static_cast<size_t>(P)))
+                         : 0;
+  for (int b = static_cast<int>(lcp), e = 0; b < P; b = e) {
     if (req.cancel && req.cancel->load()) {
       res.finish = Finish::Interrupt;
       syncKeys();
       st.t.done = nowNs();
       return res;
     }
-    const int e = std::min(P, b + m.chunk);
+    e = std::min(P, b + m.chunk);
+    if (b < snapAt && snapAt < e) e = snapAt;
     int64_t pos = b + m.faultPosShift;
     const int nk = nRows ? static_cast<int>(std::count(prompt.begin() + b, prompt.begin() + e, phId)) : 0;
     const bool kvOnly = e < P && m.prefillKv;  // a non-final chunk: KV writes only (no LM head, no logits copy)
@@ -668,6 +747,11 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
     k += nk;
     s.kvIds.insert(s.kvIds.end(), prompt.begin() + b, prompt.begin() + e);
     ++st.prefillChunks;
+    if (e == snapAt) {
+      s.copyState(true);
+      ++st.stateSnapshots;
+      s.snapIds.assign(prompt.begin(), prompt.begin() + e);
+    }
   }
   syncKeys();
   st.t.prefillDone = nowNs();

@@ -512,6 +512,8 @@ class Session {
     s.object["pipelined_steps"] = num(st.pipelinedSteps);
     s.object["sync_steps"] = num(st.syncSteps);
     s.object["sampled_steps"] = num(st.sampledSteps);
+    s.object["state_restores"] = num(st.stateRestores);
+    s.object["state_snapshots"] = num(st.stateSnapshots);
     s.object["ttft_ms"] = num(st.ttftMs());
     s.object["tpot_ms"] = num(st.tpotMs());
     s.object["prefill_tok_s"] = num(st.prefillTokPerS());

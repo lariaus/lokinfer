@@ -15,123 +15,24 @@ last row), prefill_kv (non-final chunks: no head), decode (token in / token out:
 Default OUT_DIR: ~/.cache/lokinfer/models/gemma-4-31b-it-qat-q4_0.
 """
 import argparse
-import bisect
-import hashlib
 import json
 import os
 import sys
 from pathlib import Path
-
-import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
 MODEL_ID = "gemma-4-31b-it-qat-q4_0"
-TARGETS = ("mac-gpu", "mac-cpu", "iphone-gpu", "iphone-cpu")
 REASONING = {"open": "<|channel>", "close": "<channel|>", "label": "thought\n"}
 
 
-def _metadata() -> list:
-    import lokinfer as lk
-    from lokinfer.compiler import runtime_options_metadata
-    return runtime_options_metadata({t: lk.runtime_options("gemma4", t) or {} for t in TARGETS})
-
-
-def _root_memmap(a):
-    """The memory-mapped array at the root of a's view chain (np.load(mmap_mode="r")), or None. Not the first memmap on
-    the chain: a slice of a memmap is a memmap too and inherits its parent's filename and offset."""
-    root = None
-    b = a
-    while isinstance(b, np.ndarray):
-        if isinstance(b, np.memmap) and getattr(b, "filename", None):
-            root = b
-        b = b.base
-    return root
-
-
-class FileRanges:
-    """Address ranges of the fold's memory-mapped arrays -> (file, offset)."""
-
-    def __init__(self, sd: dict):
-        self.ranges = {}
-        for a in sd.values():
-            r = _root_memmap(a) if isinstance(a, np.ndarray) else None
-            if r is not None:
-                base = r.__array_interface__["data"][0]
-                self.ranges[base] = (base + r.nbytes, r.filename, r.offset)
-        self.starts = sorted(self.ranges)
-
-    def find(self, ptr: int, n: int):
-        i = bisect.bisect_right(self.starts, ptr) - 1
-        if i < 0:
-            return None
-        base = self.starts[i]
-        end, path, off = self.ranges[base]
-        if ptr + n > end:
-            return None
-        return {"file": str(Path(path).resolve()), "offset": off + (ptr - base), "size": n}
-
-
-def _write_graph(model, name: str, out: Path, files: FileRanges, stats: dict) -> dict:
-    from lokinfer import _lokinfer as C
-    model._drain()
-    skeleton, views = C.lkm_split(model._model, model._externals, _metadata())
-    skel = f"{name}.skel"
-    (out / skel).write_bytes(bytes(skeleton))
-    consts = []
-    for v in views:
-        mv = memoryview(v)
-        ref = files.find(v.__array_interface__["data"][0], mv.nbytes) if mv.nbytes else None
-        if ref is not None:
-            consts.append(ref)
-            stats["mapped"] += mv.nbytes
-            continue
-        h = hashlib.sha256(mv).hexdigest()
-        p = out / "blobs" / h
-        if not p.exists() or p.stat().st_size != mv.nbytes:
-            tmp = p.with_suffix(".part")
-            with open(tmp, "wb") as f:
-                f.write(mv)
-            os.replace(tmp, p)
-        consts.append(f"blobs/{h}")
-        stats["blobs"] += mv.nbytes
-    return {"skeleton": skel, "constants": consts}
-
-
-def e2e_options(gcfg: dict, gen_sha: str, rev: str, hf_id: str) -> dict:
-    """E2E defaults (details doc "E2E Pipeline Configurable"): generation_config.json's sampling in "*", bench
-    constraints, the Mac context size with its reason."""
-    imported = {k: gcfg[k] for k in ("temperature", "top_p", "top_k", "do_sample", "eos_token_id") if k in gcfg}
-    star = {}
-    if gcfg.get("do_sample") is False:
-        star["sampler.temperature"] = 0
-    else:
-        for k, knob in (("temperature", "sampler.temperature"), ("top_p", "sampler.top_p"), ("top_k", "sampler.top_k")):
-            if k in gcfg:
-                star[knob] = gcfg[k]
-    return {
-        "_comment": "E2E defaults (docs/how-to-port-transformer-model-details.md 'E2E Pipeline Configurable'), written "
-                    "by models/gemma4/export_text.py.",
-        "_generation_config": {"source": f"hf:{hf_id}@{rev}/generation_config.json", "sha256": gen_sha,
-                               "imported": imported},
-        "*": star,
-        "*/bench": {"sampler.temperature": 0, "stop.ignore_eos": True, "template.thinking": "off"},
-        "*/chat": {"gen.max_output_tokens": 4096,
-                   "_why_gen.max_output_tokens": "a turn must end; the context still bounds it"},
-        "mac-gpu": {"ctx.size": 8448,
-                    "_why_ctx.size": "the largest dashboard scenario (8192 + 128) + margin: 10 global layers x 80 KiB "
-                                     "/ token = 660 MiB, + the sliding ring (2048 rows, 1.6 GiB) next to 17.3 GB of "
-                                     "weights on a 32 GB Mac"},
-    }
-
-
 def export(out: Path | None = None) -> Path:
-    import lokinfer as lk
     from lokinfer.text import convert_tokenizer
     from models.gemma4 import model as M
     from models.gemma4 import pipeline_reference as PR
+    from models import text_export as X
 
     out = Path(out or Path.home() / ".cache" / "lokinfer" / "models" / MODEL_ID)
     (out / "blobs").mkdir(parents=True, exist_ok=True)
@@ -145,26 +46,19 @@ def export(out: Path | None = None) -> Path:
     cfg = M.CFG
 
     sd = M.load_weights()
-    # constants as GPU aliases of the memory-mapped arrays (no copy): every view lkm_split returns then points into the
-    # fold's files (M._consts reuses _lk_dev_tensor)
-    for a in sd.values():
-        try:
-            if a.flags.c_contiguous:
-                a._lk_dev_tensor = lk.from_numpy(a, device="gpu", alias=True)
-        except AttributeError:
-            pass
-    ranges = FileRanges(sd)
+    X.alias_constants(sd)
+    ranges = X.FileRanges(sd)
     stats = {"mapped": 0, "blobs": 0}
     opts = dict(M.runtime_options("mac-gpu") or {})
     graphs = {}
     g = M.build_generate(sd, "opt", options=dict(opts))
-    graphs["prefill.gpu"] = _write_graph(g, "prefill.gpu", out, ranges, stats)
+    graphs["prefill.gpu"] = X.write_graph(g, "prefill.gpu", out, ranges, stats, "gemma4")
     del g
     g = M.build_generate(sd, "opt", options={**opts, "model.no_head": "1"})
-    graphs["prefill_kv.gpu"] = _write_graph(g, "prefill_kv.gpu", out, ranges, stats)
+    graphs["prefill_kv.gpu"] = X.write_graph(g, "prefill_kv.gpu", out, ranges, stats, "gemma4")
     del g
     g = M.build_generate(sd, "opt", options=dict(opts), token_io=True)
-    graphs["decode.gpu"] = _write_graph(g, "decode.gpu", out, ranges, stats)
+    graphs["decode.gpu"] = X.write_graph(g, "decode.gpu", out, ranges, stats, "gemma4")
     del g
 
     eos = gcfg.get("eos_token_id")
@@ -195,12 +89,14 @@ def export(out: Path | None = None) -> Path:
     }
     assert M.PREFILL_CHUNK <= M.RING - cfg.window + 1, "ring rows >= window - 1 + chunk"
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
+    mac_gpu = {"ctx.size": 8448,
+               "_why_ctx.size": "the largest dashboard scenario (8192 + 128) + margin: 10 global layers x 80 KiB / token "
+                                "= 660 MiB, + the sliding ring (2048 rows, 1.6 GiB) next to 17.3 GB of weights on a 32 GB "
+                                "Mac"}
     (out / "e2e_options.json").write_text(json.dumps(
-        e2e_options(gcfg, manifest["sha256"]["generation_config.json"], PR.REV, PR.HF_ID), indent=1) + "\n")
-    keep = {p for gr in graphs.values() for p in gr["constants"] if isinstance(p, str)}
-    for p in (out / "blobs").iterdir():
-        if f"blobs/{p.name}" not in keep:
-            p.unlink()
+        X.e2e_options(gcfg, manifest["sha256"]["generation_config.json"], PR.REV, PR.HF_ID,
+                      "models/gemma4/export_text.py", mac_gpu), indent=1) + "\n")
+    X.prune_blobs(out, graphs)
     (out / ".complete").write_text("ok\n")
     print(f"constants: {stats['mapped'] / 2**30:.2f} GiB referenced in the fold, {stats['blobs'] / 2**20:.1f} MiB in blobs")
     return out

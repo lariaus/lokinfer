@@ -160,6 +160,8 @@ void bindText(nb::module_& parent) {
         stats["pipelined_steps"] = st.pipelinedSteps;
         stats["sync_steps"] = st.syncSteps;
         stats["sampled_steps"] = st.sampledSteps;
+        stats["state_restores"] = st.stateRestores;
+        stats["state_snapshots"] = st.stateSnapshots;
         stats["ttft_ms"] = st.ttftMs();
         stats["tpot_ms"] = st.tpotMs();
         stats["prefill_tok_s"] = st.prefillTokPerS();

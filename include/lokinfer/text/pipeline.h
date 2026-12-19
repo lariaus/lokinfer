@@ -34,6 +34,16 @@ struct KvRing {
 };
 size_t ringReusablePrefix(size_t lcp, size_t live, const std::vector<KvRing>& rings);
 
+// Recurrent state groups (manifest kv_groups entries with "kind": "state": a fixed-shape tensor per sequence, e.g. a
+// linear-attention / SSM state, that holds the whole prefix and cannot be rewound): a cache holding `live` positions
+// can continue at `lcp` only if lcp == live (an exact continuation); otherwise at a snapshot of the state taken at
+// position `snap` (0 = none) if snap <= lcp; otherwise 0 (start over).
+size_t stateReusablePrefix(size_t lcp, size_t live, size_t snap);
+// Where the pipeline snapshots the state groups during a prefill of ids[lo:hi]: the end of the LAST occurrence of
+// `marker` in ids (manifest "state_snapshot.after", the chat template's assistant header: the point a later turn's
+// prompt diverges from the cached history) if lo < end <= hi; else 0 (no snapshot).
+size_t stateSnapshotPoint(const std::vector<int32_t>& ids, const std::vector<int32_t>& marker, size_t lo, size_t hi);
+
 enum class Finish { None, Eos, Stop, Length, Context, Interrupt, Error };
 const char* finishName(Finish f);
 
@@ -58,6 +68,7 @@ struct GenerateStats {
   int mediaTokens = 0, encodedMedia = 0;  // placeholder rows in the prompt; media items run through the encoder (not
                                           // served from the session's encoder cache)
   int prefillChunks = 0, pipelinedSteps = 0, syncSteps = 0, sampledSteps = 0;
+  int stateRestores = 0, stateSnapshots = 0;  // recurrent state groups: snapshot restored / taken (stateReusablePrefix)
   Stamps t;
   double ttftMs() const;   // -1 when no text was emitted
   double tpotMs() const;   // -1 when outputTokens <= 1 or no emission

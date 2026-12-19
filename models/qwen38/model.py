@@ -267,17 +267,24 @@ def runtime_options(target: str) -> dict:
     return lk.runtime_options("qwen38", target)
 
 
-def build_generate(sd: dict, variant: str = "basic", options: dict | None = None):
+def build_generate(sd: dict, variant: str = "basic", options: dict | None = None, token_io: bool = False):
+    """The forward graph fn(ids, pos, kv, conv, ssm) -> last-row logits f32[1, vocab] (host). E2E variants
+    (models/qwen38/export_text.py, opt only): token_io = the text pipeline's decode step (ids i64[1] read on the GPU
+    only: the previous step's output; -> i64[1], the argmax of the logits, ties to the first index like the prefill
+    path's host argmax); options model.no_head = "1": a non-final prefill chunk (KV / state writes only, no LM head)."""
     import lokinfer as lk
     from lokinfer.graph import current_graph
     from lokinfer.ops._def import _as_value
 
     assert variant in VARIANTS, variant
+    assert not token_io or variant == "opt", "token_io: the opt graph"
+    options = dict(options or {})
+    no_head = options.pop("model.no_head", "0") == "1"
     cfg = CFG
     F = lk.ops.f16_gpu
     c = _consts(sd)
     fmts = sd["formats"]
-    T, P = lk.Sym("T"), lk.Sym("P")
+    T, P = (1 if token_io else lk.Sym("T")), lk.Sym("P")
     W = cfg.kv_heads * cfg.hd
     n_gdn = cfg.layers - cfg.n_attn
     C = cfg.conv_dim
@@ -338,7 +345,7 @@ def build_generate(sd: dict, variant: str = "basic", options: dict | None = None
 
     def fn(ids, pos, kv, conv, ssm):
         inv = c("rope.inv")
-        h = F.embedding_qk_opt_f16_gpu("q4k", lk.ops.to_gpu(ids), (c("embed.q"), c("embed.m")))
+        h = F.embedding_qk_opt_f16_gpu("q4k", ids if token_io else lk.ops.to_gpu(ids), (c("embed.q"), c("embed.m")))
         ai = gi = 0
         for i in range(cfg.layers):
             p = f"layer.{i}."
@@ -379,9 +386,14 @@ def build_generate(sd: dict, variant: str = "basic", options: dict | None = None
             x = F.rmsnorm_q38_f16_gpu(h, c(p + "ln2.g"), cfg.eps)
             m = F.silu_mul_f16_gpu(mm(x, p + "gate"), mm(x, p + "up"))
             h = mm_add(m, p + "down", h)
+        if no_head:
+            return h
         normed = F.rmsnorm_q38_f16_gpu(h, c("norm.g"), cfg.eps)
         assert fmts["head"] == "q6k"
-        return lk.ops.to_cpu(F.lm_head_last_qk_opt_f16_gpu("q6k", normed, (c("head.q"), c("head.h"), c("head.m"))))
+        logits = F.lm_head_last_qk_opt_f16_gpu("q6k", normed, (c("head.q"), c("head.h"), c("head.m")))
+        if token_io:
+            return lk.ops.f16_gpu.argmax_f32_gpu(logits)
+        return lk.ops.to_cpu(logits)
 
     return lk.compile(fn, input_types=[lk.TensorType(lk.i64, [T]), lk.TensorType(lk.i64, [1]),
                                        lk.MutableType(lk.f16, [cfg.n_attn, 2, P, W]),

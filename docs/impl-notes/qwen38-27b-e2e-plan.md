@@ -4,6 +4,13 @@ Method: docs/how-to-port-transformer-model.txt + docs/how-to-port-transformer-mo
 layer (docs/text-pipeline.md) as extended for Gemma 4 (docs/impl-notes/gemma4-31b-e2e-plan.md: kv_groups, ring-aware
 reuse, weights referenced in place). Every feature follows docs/implementation-instructions.txt. Started 2026-12-19.
 
+## Status
+
+- 14:38 Q38E.0-.4 done: tokenizer (kTokMarks), template, model folder (`models/qwen38/export_text.py`, weights in the
+  fold), state groups + one snapshot (as designed below). First greedy run identical to the 65-token golden (TTFT
+  279 ms, 17.9 tok/s); thinking-on multi-turn restores the snapshot and matches a cold run. Measured: the template keeps
+  an empty think block on history turns, so thinking-off multi-turn is an exact continuation (no restore needed).
+
 ## Goal (user, 2026-12-19 12:35)
 
 "qwen3.8-27b GGUF UD-Q5_K_M (unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q5_K_M.gguf) ... The goal is just to get it

@@ -2811,3 +2811,4 @@ Night (phone back, autonomous):
 - 14:11-14:25: normal Mac suite green (pytest 3 shards 3368 + 4483 + 10174 passed, 0 failed; unit 103; lit). G31E complete.
 - 14:18-14:29: Q38E.2 tokenizer: kTokMarks, two CoreFoundation NFC bugs fixed (BOM, Hangul LV+T), 0 mismatches incl. slow fuzz.
 - 14:29-14:31: Q38E.3 template: Qwen3.8 family added to the Jinja-vs-HF matrix, identical.
+- 14:31-14:38: Q38E.4 model folder + state: kv_groups "kind": "state" + one state snapshot after the assistant header (C++ pipeline, unit tests); qwen38 export (31 MB, weights in the fold; shared models/text_export.py, Gemma re-export byte-identical); greedy 65 tokens identical to the golden first try (17.9 tok/s); thinking-on turn 2 restored the snapshot, == cold.

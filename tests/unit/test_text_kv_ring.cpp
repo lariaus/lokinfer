@@ -24,3 +24,25 @@ TEST_CASE("text: ring KV prefix reuse", "[text]") {
   // every ring must agree
   CHECK(ringReusablePrefix(3975, 5000, {{2048, 1024}, {4096, 4096}}) == 0);
 }
+
+TEST_CASE("text: recurrent state prefix reuse + snapshot point", "[text]") {
+  using lk::text::stateReusablePrefix;
+  using lk::text::stateSnapshotPoint;
+  // an exact continuation keeps everything; otherwise the snapshot if it is inside the common prefix, else 0
+  CHECK(stateReusablePrefix(100, 100, 0) == 100);
+  CHECK(stateReusablePrefix(100, 100, 40) == 100);
+  CHECK(stateReusablePrefix(90, 100, 40) == 40);
+  CHECK(stateReusablePrefix(90, 100, 90) == 90);
+  CHECK(stateReusablePrefix(90, 100, 91) == 0);
+  CHECK(stateReusablePrefix(90, 100, 0) == 0);
+  CHECK(stateReusablePrefix(0, 0, 0) == 0);
+  // the end of the last marker occurrence inside (lo, hi]
+  const std::vector<int32_t> ids = {1, 7, 8, 2, 7, 8, 3, 4}, mk = {7, 8};
+  CHECK(stateSnapshotPoint(ids, mk, 0, ids.size()) == 6);
+  CHECK(stateSnapshotPoint(ids, mk, 0, 5) == 3);   // the later one ends past hi
+  CHECK(stateSnapshotPoint(ids, mk, 6, 8) == 0);   // ends at lo: already cached
+  CHECK(stateSnapshotPoint(ids, mk, 5, 8) == 6);
+  CHECK(stateSnapshotPoint(ids, {}, 0, 8) == 0);
+  CHECK(stateSnapshotPoint(ids, {9}, 0, 8) == 0);
+  CHECK(stateSnapshotPoint({7, 8}, mk, 0, 2) == 2);
+}
