@@ -81,3 +81,18 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   10.0 ms. Bench: prefill 16 46.68 ms (llama.cpp 53.6: WIN), prefill 512 1395.5 (502.9: loser, per-token expert
   GEMVs), decode C=128 / 4096 / 16384 = 10.22 / 10.88 / 12.65 ms (llama.cpp 11.30 / 12.63 / 14.65: WIN all three).
   Next: prefill moe_map + grouped expert GEMMs.
+- 08:22-08:31 prefill experts: moe_experts_q40 (one op, all intermediates in its scratch): T < moe.grouped_min_t -> the
+  two expert GEMVs; else lk_moe_map (one threadgroup: atomic per-expert counts -> ranks, one-thread prefix sum,
+  perm = slots sorted by expert, tiles (expert, first row, rows)), lk_moe_grouped_gu_q40_BM (A rows gathered from
+  x[perm / k], the expert's [gate ; up] Q4_0 rows through LkQ4LoaderB + the steel MMA, GeGLU in registers as
+  lk_q40_gemm_gu, output in sorted order), lk_moe_grouped_dn_q40_BM (contiguous A, rows scattered to slot order),
+  lk_moe_wsum. Grid = max tiles (T k / BM + min(E, T k)); tiles past the real count exit. 25 op tests (GEMV +
+  grouped at every BM, multi-tile experts, k = E). Pitfall: runtime options of eager op calls are read once per
+  process (the prepared kernel is cached): parametrized option tests must lk.compile with options= (the earlier
+  NR tests had only tested NR 2: fixed with _with_opts).
+  BM sweep (experts GPU ms, 30 layers; BM 16 / 32 / 64): prefill 16 40.8 / 72.3 / 132.9, 128 96.4 / 141.1 / 238.6,
+  512 246.7 / 277.8 / 363.1, 2048 999.5 / 999.1 / 1010.7 -> BM 16 always (the bigger tiles never win: the kernel runs
+  ~6 TFLOPS at every size, not tile-bound). GEMV vs grouped: 16 tokens 33.0 / 40.8, 32 65.2 / 55.5 -> grouped from
+  24 tokens. Bench (cool): prefill 16 46.59, 128 165.0 (hot run), 512 483.2, 2048 2190.1 (hot), decode C=128 9.24,
+  4096 11.14 ms. vs fastest reference 53.6 / 168.4 / 502.9 / 2612.5 (MLX), 11.30 / 12.63: all ahead, 128 and 512
+  by thin margins. Heat: right after a 4 min sweep decode read 11.18 ms (cool 9.24): A/B only with cool-downs.

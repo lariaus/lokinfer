@@ -55,9 +55,8 @@
      "eta_hours": 1
     },
     {
-     "status": "doing",
-     "title": "G26.9-10 fused kernels (5 / 6 steps)",
-     "eta_hours": 10,
+     "status": "done",
+     "title": "G26.9-10 fused kernels (6 / 6 steps)",
      "sub": [
       {
        "status": "done",
@@ -80,14 +79,13 @@
        "title": "decode moe_down_combine + postnorm fusion (decode 10.22 ms)"
       },
       {
-       "status": "doing",
-       "title": "prefill moe_map + grouped gate_up / down GEMMs",
-       "eta_hours": 6
+       "status": "done",
+       "title": "prefill moe_map + grouped expert GEMMs (512: 483 ms)"
       }
      ]
     },
     {
-     "status": "todo",
+     "status": "doing",
      "title": "G26.11-12 first optimization",
      "eta_hours": 6
     },

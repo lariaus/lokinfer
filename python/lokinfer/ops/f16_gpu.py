@@ -2361,6 +2361,39 @@ def moe_postnorm3_add_rms_g4_f16_gpu(a, g1, b, g2, g, res, gn, eps=1e-6, s=1.0):
     return _moe_postnorm3_add_rms_g4(a, g1, b, g2, g, res, gn, eps=_float(eps, "eps"), s=_float(s, "s"))
 
 
+@kernel_op("moe_experts_q40_f16_gpu", scratch=3)
+def _moe_experts_q40(x, gu_q, gu_s, dn_q, dn_s, ids, wts, *, experts):
+    _f16(x, gu_s, dn_s, rank=2)
+    check(all(isinstance(v.type, TensorType) and v.dtype is u8 and v.rank == 2 for v in (gu_q, dn_q)),
+          "gu_q / dn_q must be u8 matrices")
+    check(isinstance(ids.type, TensorType) and ids.dtype is i32 and ids.rank == 2, "ids must be i32[T, k]")
+    check(isinstance(wts.type, TensorType) and wts.dtype is f32 and wts.rank == 2, "wts must be f32[T, k]")
+    kdim, gent = _static(x.shape[1], "K"), _static(gu_q.shape[0], "E 2F")
+    nent, fdim = _static(dn_q.shape[0], "E N"), 2 * _static(dn_q.shape[1], "F / 2")
+    check(experts >= 1 and gent == experts * 2 * fdim and nent % experts == 0,
+          "gate_up rows must be experts * 2F and down rows experts * N")
+    check(kdim % 32 == 0 and fdim % 32 == 0 and as_dim(gu_q.shape[1]) == kdim // 2
+          and as_dim(gu_s.shape[0]) == gent and as_dim(gu_s.shape[1]) == kdim // 32
+          and as_dim(dn_s.shape[0]) == nent and as_dim(dn_s.shape[1]) == fdim // 32,
+          "planar Q4_0 experts: gu u8[E 2F, K / 2] + f16[E 2F, K / 32], dn u8[E N, F / 2] + f16[E N, F / 32]")
+    t, kk = as_dim(ids.shape[0]), _static(ids.shape[1], "k")
+    check(as_dim(x.shape[0]) == t, "x must be f16[T, K] (the input shared by a token's k slots)")
+    check(as_dim(wts.shape[0]) == t and _static(wts.shape[1], "k") == kk, "wts must be f32[T, k] like ids")
+    n = nent // experts
+    return (TensorType(f16, [t, n]), TensorType(f16, [t * kk, fdim]), TensorType(f16, [t * kk, n]),
+            TensorType(i32, [t, 12 * kk]))
+
+
+def moe_experts_q40_f16_gpu(x, gu_q, gu_s, dn_q, dn_s, ids, wts, experts):
+    """The routed experts of a MoE block: out[t] = sum_j wts[t, j] down_e(gelu_tanh(gate_e x[t]) up_e x[t]),
+    e = ids[t, j], for planar Q4_0 experts ([gate ; up] u8[E 2F, K / 2] + f16[E 2F, K / 32]; down u8[E N, F / 2] +
+    f16[E N, F / 32]) -> f16[T, N]. Few tokens (< moe.grouped_min_t): the expert GEMVs (moe_gateup_geglu_q40 +
+    moe_down_combine_q40). More: a routing map (slots sorted by expert, tiles of moe.grouped_bm rows) and grouped
+    weight-stationary GEMMs (each expert's weights read once per tile), the per-expert outputs rounded to f16, then
+    the weighted sum (moe_wsum)."""
+    return _moe_experts_q40(x, gu_q, gu_s, dn_q, dn_s, ids, wts, experts=_int(experts, "experts"))
+
+
 @kernel_op("moe_wsum_f16_gpu")
 def moe_wsum_f16_gpu(y, wts):
     """out[t, n] = sum_j wts[t, j] y[t k + j, n] (f32 in j order, one rounding) for y f16[T k, N], wts f32[T, k] ->

@@ -223,6 +223,135 @@ void runMoePost3(ExecCtx& ctx, const KernelArgs& a) {
   g.dispatchThreadgroups(psoOf(a), uint64_t(rows), 1, 1, threads, 1, 1);
 }
 
+// moe_experts_q40: ptrs x, gu_q, gu_s, dn_q, dn_s, ids, wts, out, e (f16[T k, F]), y (f16[T k, N]), map (i32[T, 12 k]).
+// ints x(R, K) 0-1, gu_q(E 2F, K / 2) 2-3, gu_s 4-5, dn_q(E N, F / 2) 6-7, dn_s 8-9, ids(T, k) 10-11, wts 12-13,
+// out(T, N) 14-15, e 16-17, y 18-19, map 20-21, experts 22.
+// T < moe.grouped_min_t (default 24: GEMV / grouped GPU ms 33.0 / 40.8 at 16 tokens, 65.2 / 55.5 at 32): the expert GEMVs (lk_moe_gateup_geglu -> e in slot order, lk_moe_down_combine -> out).
+// Else: lk_moe_map (map = [ntiles, pad x 3 | tiles int4 x (T k / BM + min(E, T k)) | rank T k | perm T k]), the grouped
+// gate_up GeGLU GEMM (e in sorted order), the grouped down GEMM (y in slot order), lk_moe_wsum (out).
+struct ExpertsState {
+  MTL::ComputePipelineState *gu, *dn, *map, *wsum, *ggu[3], *gdn[3];
+  int gnr, dnr, minT, bm;
+};
+Status prepareExperts(PrepareCtx& pc, const Op&, void** state) {
+  auto* st = new ExpertsState{};
+  st->gnr = std::atoi(kernelSetting(pc, "moe.gu_nr", "2").c_str());
+  st->dnr = std::atoi(kernelSetting(pc, "moe.dn_nr", "2").c_str());
+  st->minT = std::atoi(kernelSetting(pc, "moe.grouped_min_t", "24").c_str());
+  st->bm = std::atoi(kernelSetting(pc, "moe.grouped_bm", "0").c_str());
+  auto nrOk = [](int v) { return v == 1 || v == 2 || v == 4; };
+  if (!nrOk(st->gnr) || !nrOk(st->dnr) || (st->bm != 0 && st->bm != 16 && st->bm != 32 && st->bm != 64)) {
+    delete st;
+    return Status::error("moe.gu_nr / moe.dn_nr: 1, 2 or 4; moe.grouped_bm: 0, 16, 32 or 64");
+  }
+  st->gu = pc.gpu->pipeline("lk_moe_gateup_geglu_" + std::to_string(st->gnr));
+  st->dn = pc.gpu->pipeline("lk_moe_down_combine_" + std::to_string(st->dnr));
+  st->map = pc.gpu->pipeline("lk_moe_map");
+  st->wsum = pc.gpu->pipeline("lk_moe_wsum");
+  bool ok = st->gu && st->dn && st->map && st->wsum;
+  static const char* kBm[3] = {"16", "32", "64"};
+  for (int i = 0; i < 3; ++i) {
+    st->ggu[i] = pc.gpu->pipeline(std::string("lk_moe_grouped_gu_q40_") + kBm[i]);
+    st->gdn[i] = pc.gpu->pipeline(std::string("lk_moe_grouped_dn_q40_") + kBm[i]);
+    ok = ok && st->ggu[i] && st->gdn[i];
+  }
+  if (!ok) {
+    delete st;
+    return Status::error("missing GPU kernel function for moe_experts_q40_f16_gpu");
+  }
+  *state = st;
+  return Status::ok();
+}
+void destroyExperts(void* s) { delete static_cast<ExpertsState*>(s); }
+
+void bindAt(GpuContext& g, uint32_t slot, const KernelArgs& a, uint32_t i, uint64_t bytes) {
+  g.bind(slot, static_cast<MTL::Buffer*>(a.bufs[i].mtlBuffer), a.bufs[i].offset + bytes);
+}
+
+void runMoeExperts(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t r = a.ints[0], kdim = a.ints[1], gent = a.ints[2], fdim = a.ints[7] * 2, nent = a.ints[6];
+  const int64_t t = a.ints[10], kk = a.ints[11], n = a.ints[15], experts = a.ints[22];
+  if (kdim % 32 != 0 || fdim % 32 != 0 || experts < 1 || experts > 256 || gent != experts * 2 * fdim ||
+      nent != experts * n || r != t || a.bufs[10].offset % 16 != 0) {
+    ctx.error = "moe_experts_q40_f16_gpu: needs K, F multiples of 32, E <= 256, gate_up rows E 2F, down rows E N, "
+                "x f16[T, K]";
+    return;
+  }
+  if (t == 0) return;
+  const auto* st = static_cast<const ExpertsState*>(a.state);
+  GpuContext& g = *ctx.gpu;
+  if (t < st->minT || n % 64 != 0) {  // expert GEMVs
+    const uint32_t pg[5] = {u32(kdim), u32(fdim), u32(experts), u32(kk), 1u};
+    g.beginDispatch();
+    for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
+    bindArg(g, 3, a, 5);
+    bindArg(g, 4, a, 8);
+    g.bindParams(5, pg, sizeof pg);
+    g.dispatchThreadgroups(st->gu, uint64_t((fdim + 4 * st->gnr - 1) / (4 * st->gnr)), uint64_t(t * kk), 1, 128, 1, 1);
+    const uint32_t pd[4] = {u32(fdim), u32(n), u32(experts), u32(kk)};
+    g.beginDispatch();
+    bindArg(g, 0, a, 8);
+    bindArg(g, 1, a, 3);
+    bindArg(g, 2, a, 4);
+    bindArg(g, 3, a, 5);
+    bindArg(g, 4, a, 6);
+    bindArg(g, 5, a, 7);
+    g.bindParams(6, pd, sizeof pd);
+    g.dispatchThreadgroups(st->dn, uint64_t((n + 4 * st->dnr - 1) / (4 * st->dnr)), uint64_t(t), 1, 128, 1, 1);
+    return;
+  }
+  // grouped: tile height 16 (2026-12-19 sweep, GPU ms of the 30 layers' experts, BM 16 / 32 / 64: prefill 16 40.8 /
+  // 72.3 / 132.9, 128 96.4 / 141.1 / 238.6, 512 246.7 / 277.8 / 363.1, 2048 999.5 / 999.1 / 1010.7: the bigger
+  // tiles never win, even at 128 rows per expert), or forced (moe.grouped_bm)
+  const int64_t slots = t * kk;
+  const int bm = st->bm ? st->bm : 16;
+  const int bi = bm == 16 ? 0 : bm == 32 ? 1 : 2;
+  const int64_t maxTiles = (slots + bm - 1) / bm + std::min<int64_t>(experts, slots);
+  const uint64_t tilesB = 16, rankB = tilesB + uint64_t(maxTiles) * 16, permB = rankB + uint64_t(slots) * 4;
+  if (permB + uint64_t(slots) * 4 > uint64_t(t) * uint64_t(a.ints[21]) * 4) {
+    ctx.error = "moe_experts_q40_f16_gpu: map scratch too small";
+    return;
+  }
+  const uint32_t pm[3] = {u32(slots), u32(experts), u32(bm)};
+  g.beginDispatch();
+  bindArg(g, 0, a, 5);
+  bindAt(g, 1, a, 10, rankB);
+  bindAt(g, 2, a, 10, permB);
+  bindAt(g, 3, a, 10, tilesB);
+  bindAt(g, 4, a, 10, 0);
+  g.bindParams(5, pm, sizeof pm);
+  g.dispatchThreadgroups(st->map, 1, 1, 1, 1024, 1, 1);
+  const int32_t pgu[3] = {int32_t(kdim), int32_t(fdim), int32_t(kk)};
+  g.beginDispatch();
+  bindArg(g, 0, a, 0);
+  bindArg(g, 1, a, 1);
+  bindArg(g, 2, a, 2);
+  bindAt(g, 3, a, 10, permB);
+  bindAt(g, 4, a, 10, tilesB);
+  bindAt(g, 5, a, 10, 0);
+  bindArg(g, 6, a, 8);
+  g.bindParams(7, pgu, sizeof pgu);
+  g.dispatchThreadgroups(st->ggu[bi], uint64_t(fdim / 32), uint64_t(maxTiles), 1, 128, 1, 1);
+  const int32_t pdn[3] = {int32_t(fdim), int32_t(n), int32_t(kk)};
+  g.beginDispatch();
+  bindArg(g, 0, a, 8);
+  bindArg(g, 1, a, 3);
+  bindArg(g, 2, a, 4);
+  bindAt(g, 3, a, 10, permB);
+  bindAt(g, 4, a, 10, tilesB);
+  bindAt(g, 5, a, 10, 0);
+  bindArg(g, 6, a, 9);
+  g.bindParams(7, pdn, sizeof pdn);
+  g.dispatchThreadgroups(st->gdn[bi], uint64_t(n / 64), uint64_t(maxTiles), 1, 128, 1, 1);
+  const uint32_t pw[2] = {u32(n), u32(kk)};
+  g.beginDispatch();
+  bindArg(g, 0, a, 9);
+  bindArg(g, 1, a, 6);
+  bindArg(g, 2, a, 7);
+  g.bindParams(3, pw, sizeof pw);
+  g.dispatch(st->wsum, uint64_t(n), uint64_t(t), 1, 256, 1, 1);
+}
+
 constexpr char kMoeRouter[] = "lk_moe_router";
 constexpr char kMoeGemmQ40[] = "lk_moe_gemm_q40";
 constexpr char kMoeWsum[] = "lk_moe_wsum";
@@ -237,6 +366,7 @@ void registerGpuGemma4MoeKernels() {
   registerKernel({"moe_gateup_geglu_q40_f16_gpu", Device::Gpu, prepareGateUp, runMoeGateUp, destroyGateUp});
   registerKernel({"moe_down_combine_q40_f16_gpu", Device::Gpu, prepareDown, runMoeDown, destroyGateUp});
   registerKernel({"moe_postnorm3_add_rms_g4_f16_gpu", Device::Gpu, preparePso<kMoePost3>, runMoePost3, destroyPso});
+  registerKernel({"moe_experts_q40_f16_gpu", Device::Gpu, prepareExperts, runMoeExperts, destroyExperts});
   registerKernel({"moe_wsum_f16_gpu", Device::Gpu, preparePso<kMoeWsum>, runMoeWsum, destroyPso});
 }
 

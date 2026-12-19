@@ -66,7 +66,7 @@ Reuse: the Gemma 4 31B port (attention, norms, RoPE, head, Q4_0 GEMV / GEMM fami
 - [x] G26.8 E2E forward-pass correctness test vs the goldens (tests/models/test_gemma4_26b.py) (07:46: basic 6 / 6;
       MoE rules: router near-tie rows + torch f16's own top-2 noise, docs/correctness-testing.md)
       Search online first: docs/correctness-testing.md tiers, the 31B / Q38 model tests.
-- [ ] G26.9-10 fused kernels (fusion plan: router + top-k in one kernel, gate_up GeGLU expert GEMV, down + weighted
+- [x] G26.9-10 fused kernels (fusion plan: router + top-k in one kernel, gate_up GeGLU expert GEMV, down + weighted
       sum, norm fusions) + implementation + tests
       Search online first: llama.cpp MoE fusion PRs (topk_moe, mul_mv_id fused), vLLM fused_moe, SGLang moe_align.
   - [x] design (plan "G26.9 Fusion design", 07:51; research source map gemma4-26b-moe-research.md)
@@ -78,7 +78,8 @@ Reuse: the Gemma 4 31B port (attention, norms, RoPE, head, Q4_0 GEMV / GEMM fami
   - [x] decode moe_down_combine (8-expert weighted sum in registers) + moe_postnorm3_add_rms (08:15: decode C=128
     10.22 ms vs llama.cpp 11.30, all decode cells ahead; prefill 16 46.7 vs 53.6)
         Search online first: flint DownCombine, unsloth #1580, uzu moe_mega down combine, TRT finalize.
-  - [ ] prefill moe_map + grouped gate_up / down GEMMs (tile height by rows per expert) + combine
+  - [x] prefill moe_map + grouped gate_up / down GEMMs + combine (08:31: moe_experts_q40, BM 16, grouped from 24
+    tokens; prefill 512 1395 -> 483 ms vs llama.cpp 503)
         Search online first: MLX schedule_row_tile / gather_qmm_rhs, llama.cpp #30373 / #30047, Marlin MoE, vLLM align.
 - [ ] G26.11-12 first optimization (L1 vs MLX / llama.cpp at every shape; L2 forward pass)
       Search online first: per kernel at the time (rules: every step its own search).

@@ -10,6 +10,17 @@ from test_f16_basic_gpu import G, check_f16, h16, rng
 from test_gemma4_gpu import _q40
 
 
+def _with_opts(op, arrays, static, opts):
+    """op(*gpu inputs, *static) compiled with runtime options (eager calls cache the first prepared kernel, so the
+    options of a parametrized test must go through lk.compile)."""
+    import lokinfer as lk
+    dt = {np.float16: lk.f16, np.float32: lk.f32, np.int32: lk.i32, np.uint8: lk.u8}
+    tt = [lk.TensorType(dt[a.dtype.type], list(a.shape)) for a in arrays]
+    m = lk.compile(lambda *xs: lk.ops.to_cpu(op(*[lk.ops.to_gpu(x) for x in xs], *static)), input_types=tt,
+                   options=opts)
+    return m(*[lk.from_numpy(np.ascontiguousarray(a)) for a in arrays]).numpy()
+
+
 def _router_ref(h, w, scale, pes, k, eps=1e-6):
     hd = h.astype(np.float64)
     x = hd / np.sqrt((hd * hd).mean(-1, keepdims=True) + eps) * scale.astype(np.float64) / np.sqrt(h.shape[1])
@@ -121,13 +132,12 @@ def _gelu_tanh(g):
     (5, 64, 8, 4, 33, True),
     (1, 32, 1, 1, 1, True),
 ])
-def test_moe_gateup_geglu_q40(monkeypatch, nr, t, kdim, experts, kk, f, shared):
-    monkeypatch.setenv("LOKINFER_MOE_GU_NR", nr)
+def test_moe_gateup_geglu_q40(nr, t, kdim, experts, kk, f, shared):
     r = rng(t * 17 + kdim + experts + f)
     q, d, packed = _q40(r, experts * 2 * f, kdim)
     x = h16(r, t if shared else t * kk, kdim)
     ids = np.stack([r.choice(experts, kk, replace=False) for _ in range(t)]).astype(np.int32)
-    got = F.moe_gateup_geglu_q40_f16_gpu(G(x), G(packed), G(d), G(ids), experts)
+    got = _with_opts(F.moe_gateup_geglu_q40_f16_gpu, [x, packed, d, ids], [experts], {"moe.gu_nr": nr})
     g, gb = _gemm_ref(x, q, d, ids, experts, 0, f, shared)
     u, ub = _gemm_ref(x, q, d, ids, experts, f, f, shared)
     eg, eu = kdim * 2.0 ** -23 * gb, kdim * 2.0 ** -23 * ub
@@ -144,14 +154,13 @@ def test_moe_gateup_geglu_q40(monkeypatch, nr, t, kdim, experts, kk, f, shared):
     (5, 64, 8, 4, 33),
     (1, 32, 1, 1, 1),
 ])
-def test_moe_down_combine_q40(monkeypatch, nr, t, fdim, experts, kk, n):
-    monkeypatch.setenv("LOKINFER_MOE_DN_NR", nr)
+def test_moe_down_combine_q40(nr, t, fdim, experts, kk, n):
     r = rng(t * 13 + fdim + experts + n)
     q, d, packed = _q40(r, experts * n, fdim)
     e = h16(r, t * kk, fdim)
     ids = np.stack([r.choice(experts, kk, replace=False) for _ in range(t)]).astype(np.int32)
     wts = r.random((t, kk)).astype(np.float32)
-    got = F.moe_down_combine_q40_f16_gpu(G(e), G(packed), G(d), G(ids), G(wts), experts)
+    got = _with_opts(F.moe_down_combine_q40_f16_gpu, [e, packed, d, ids, wts], [experts], {"moe.dn_nr": nr})
     y, yb = _gemm_ref(e, q, d, ids, experts, 0, n, False)
     w = wts.astype(np.float64).reshape(t * kk, 1)
     ref = (y * w).reshape(t, kk, n).sum(1)
@@ -169,3 +178,44 @@ def test_moe_postnorm3_add_rms_bit_identical(rows, cols, s):
     h2, y2 = F.postnorm_add_rms_g4_f16_gpu(m, G(g), G(res), G(gn), 1e-6, s)
     np.testing.assert_array_equal(h.numpy(), h2.numpy())
     np.testing.assert_array_equal(y.numpy(), y2.numpy())
+
+
+EXPERTS_CASES = [  # t, K, E, k, F, N
+    (1, 2816, 128, 8, 704, 2816),
+    (16, 2816, 128, 8, 704, 2816),
+    (200, 256, 8, 2, 64, 128),   # ~50 rows per expert: several tiles per expert
+    (37, 96, 4, 4, 32, 64),      # k = E: every expert takes every row
+    (5, 64, 16, 3, 96, 192),
+]
+
+
+@pytest.mark.parametrize("path", ["gemv", "g16", "g32", "g64", "gauto"])
+@pytest.mark.parametrize("t,kdim,experts,kk,f,n", EXPERTS_CASES)
+def test_moe_experts_q40(path, t, kdim, experts, kk, f, n):
+    opts = {"moe.grouped_min_t": "100000" if path == "gemv" else "1",
+            "moe.grouped_bm": {"g16": "16", "g32": "32", "g64": "64"}.get(path, "0")}
+    r = rng(t * 7 + kdim + experts + f + n)
+    gq, gd, gpk = _q40(r, experts * 2 * f, kdim)
+    dq, dd, dpk = _q40(r, experts * n, f)
+    x = h16(r, t, kdim)
+    ids = np.stack([r.choice(experts, kk, replace=False) for _ in range(t)]).astype(np.int32)
+    wts = r.random((t, kk)).astype(np.float32)
+    got = _with_opts(F.moe_experts_q40_f16_gpu, [x, gpk, gd, dpk, dd, ids, wts], [experts], opts)
+    g, gb = _gemm_ref(x, gq, gd, ids, experts, 0, f, True)
+    u, ub = _gemm_ref(x, gq, gd, ids, experts, f, f, True)
+    e = _gelu_tanh(g) * u
+    eb = (1.2 * kdim * 2.0 ** -23 * gb * np.abs(u) + np.abs(_gelu_tanh(g)) * kdim * 2.0 ** -23 * ub
+          + 2.0 ** -10 * np.abs(e))  # GEMM error + the f16 rounding of e
+    wd = ((dq.astype(np.float64) - 8).reshape(experts * n, f // 32, 32) * dd.astype(np.float64)[:, :, None]
+          ).reshape(experts * n, f)
+    ref = np.zeros((t, n))
+    err = np.zeros((t, n))
+    for ti in range(t):
+        for j in range(kk):
+            s = ti * kk + j
+            w = wd[ids[ti, j] * n:(ids[ti, j] + 1) * n]
+            y = w @ e[s]
+            wj = float(wts[ti, j])
+            ref[ti] += wj * y
+            err[ti] += wj * (np.abs(w) @ eb[s] + f * 2.0 ** -23 * (np.abs(w) @ np.abs(e[s])) + 2.0 ** -10 * np.abs(y))
+    check_f16(got, ref, extra=err, what=f"moe_experts {path}")

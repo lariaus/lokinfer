@@ -6282,6 +6282,96 @@ template <bool GELU>
 template [[host_name("lk_q40_gemm_gu_geglu")]] [[kernel]] void lk_q40_gemm_gu<true>(
     const device half*, const device uchar*, const device half*, const device half*, device half*, const device half*,
     const constant LkF16oGemmParams*, uint, uint, uint3);
+
+// ---- MoE grouped expert GEMMs (Gemma 4 26B-A4B prefill, G26.10): the rows routed to one expert form tiles of up to BM
+// rows (lk_moe_map: perm = the slots sorted by expert, tiles = (expert, first sorted row, rows)); grid (N / 32 or N / 64
+// column tiles, max tiles), tiles past the real count exit. A tile reads its expert's Q4_0 rows once per BM routed rows
+// (weight-stationary: the steel MMA on threadgroup tiles, LkQ4LoaderB's exact subnormal decode). A rows are gathered
+// (GU: x[perm[r] / k], the input shared by a token's k slots) or contiguous (down: GU's output, stored in sorted
+// order); padded rows load zeros and are never stored.
+// GU: gate_up + GeGLU, a 64-wide tile = 32 gate + the matching 32 up columns (lk_q40_gemm_gu's pairing; weights
+// [gate ; up] per expert, 2N rows), out[r, N] in sorted order. !GU: down, out[perm[r], N] (slot order, unweighted).
+struct LkMoeGroupedParams {
+  int K, N, kk;
+};
+template <int BM, bool GU>
+[[kernel, max_total_threads_per_threadgroup(128)]] void lk_moe_grouped_q40(
+    const device half* A [[buffer(0)]], const device uchar* q [[buffer(1)]], const device half* sc [[buffer(2)]],
+    const device int* perm [[buffer(3)]], const device int4* tiles [[buffer(4)]], const device int* ntiles [[buffer(5)]],
+    device half* D [[buffer(6)]], const constant LkMoeGroupedParams& p [[buffer(7)]],
+    uint lane [[thread_index_in_simdgroup]], uint sgi [[simdgroup_index_in_threadgroup]],
+    uint3 tid [[threadgroup_position_in_grid]]) {
+  constexpr int BN = 64, BK = 32, WM = 2, WN = 2;
+  using gk = lkm::Gemm<half, half, BM, BN, BK, WM, WN, false, true, float>;
+  using LB = LkQ4LoaderB<BN, BK, WM * WN * 32, true, true>;
+  constexpr int LDA = gk::lda_tgp, CH = BM * BK / 128, TPR = BK / CH;
+  static_assert(CH % 4 == 0 && TPR * CH == BK, "A loader: half4 chunks");
+  static_assert(!GU || (LB::NROWS == 1 && gk::mma_t::TN == 4), "GU: one B row per thread, 4 column fragments");
+  threadgroup half As[gk::tgp_mem_size_a];
+  threadgroup half Bs[gk::tgp_mem_size_b];
+  const int tile = int(tid.y);
+  if (tile >= ntiles[0]) return;
+  const int4 te = tiles[tile];  // (expert, first sorted row, rows, -)
+  const int e = te.x, r0 = te.y, rows = te.z, K = p.K, N = p.N;
+  const int c0 = int(tid.x) * (GU ? BN / 2 : BN);
+  // A loader: thread t -> tile row t / TPR, columns (t % TPR) CH .. + CH
+  const int t = int(sgi * 32 + lane), ar = t / TPR, ac = (t % TPR) * CH;
+  const bool aok = ar < rows;
+  const int src = aok ? (GU ? perm[r0 + ar] / p.kk : r0 + ar) : 0;
+  const device half* ap = A + size_t(src) * K + ac;
+  threadgroup half* ad = As + ar * LDA + ac;
+  // B: expert e's rows (GU: 2N rows [gate ; up], the tile's upper half at + N - BN / 2)
+  const size_t erows = size_t(e) * (GU ? 2 * N : N);
+  thread LB lb(q + erows * (K / 2), sc + erows * (K / 32), sc + erows * (K / 32), c0, K, Bs, sgi, lane,
+               GU ? N - BN / 2 : 0);
+  thread typename gk::mma_t acc(sgi, lane);
+  const short bvalid = GU ? short(32767) : short(min(BN, N - c0));
+  for (int k0 = 0; k0 < K; k0 += BK) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    LKM_UNROLL
+    for (int c = 0; c < CH; c += 4)
+      *reinterpret_cast<threadgroup half4*>(ad + c) =
+          aok ? *reinterpret_cast<const device half4*>(ap + k0 + c) : half4(0.0h);
+    lb.load(bvalid);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    acc.mma(As, Bs);
+    lb.next();
+  }
+  LKM_UNROLL
+  for (short i = 0; i < gk::mma_t::TM; ++i) {
+    const int r = acc.sm + i * gk::mma_t::TM_stride;
+    if (r >= rows) continue;
+    if (GU) {
+      device half* d = D + size_t(r0 + r) * N + c0 + acc.sn;
+      LKM_UNROLL
+      for (short j = 0; j < 2; ++j) {
+        const thread auto& gv = acc.Ctile.frag_at(i, j);
+        const thread auto& uv = acc.Ctile.frag_at(i, j + 2);
+        d[j * gk::mma_t::TN_stride] = half(lko_glu<true>(gv.x, uv.x));
+        d[j * gk::mma_t::TN_stride + 1] = half(lko_glu<true>(gv.y, uv.y));
+      }
+    } else {
+      device half* d = D + size_t(perm[r0 + r]) * N + c0 + acc.sn;
+      LKM_UNROLL
+      for (short j = 0; j < gk::mma_t::TN; ++j) {
+        const thread auto& v = acc.Ctile.frag_at(i, j);
+        const int c = c0 + acc.sn + j * gk::mma_t::TN_stride;
+        if (c < N) d[j * gk::mma_t::TN_stride] = half(v.x);
+        if (c + 1 < N) d[j * gk::mma_t::TN_stride + 1] = half(v.y);
+      }
+    }
+  }
+}
+#define LK_MOE_GROUPED(BM)                                                                                          \
+  template [[host_name("lk_moe_grouped_gu_q40_" #BM)]] [[kernel]] void lk_moe_grouped_q40<BM, true>(               \
+      const device half*, const device uchar*, const device half*, const device int*, const device int4*,          \
+      const device int*, device half*, const constant LkMoeGroupedParams&, uint, uint, uint3);                      \
+  template [[host_name("lk_moe_grouped_dn_q40_" #BM)]] [[kernel]] void lk_moe_grouped_q40<BM, false>(              \
+      const device half*, const device uchar*, const device half*, const device int*, const device int4*,          \
+      const device int*, device half*, const constant LkMoeGroupedParams&, uint, uint, uint3);
+LK_MOE_GROUPED(16)
+LK_MOE_GROUPED(32)
+LK_MOE_GROUPED(64)
 // Q4_0 (BITS 40, the Gemma 4 port): lk_q40_gemm_* (+ _geglu, _hd, _f32)
 #define LK_Q40_GEMM(BM, BN, BK, WM, WN, HD, SFX)                                                                    \
   template [[host_name("lk_q40_gemm_" #BM "x" #BN "x" #BK "_" #WM "x" #WN SFX)]] [[kernel]] void                     \

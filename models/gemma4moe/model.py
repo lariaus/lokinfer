@@ -301,8 +301,8 @@ def _build_opt(sd: dict, options: dict | None):
             ids, wts = F.moe_router_opt_g4_f32_gpu(h, c(p + "router.w"), c(p + "router.scale"), c(p + "router.pes"),
                                                    cfg.top_k, cfg.eps)
             x2 = F.rmsnorm_g4_f16_gpu(h, c(p + "ln2b.g"), cfg.eps)
-            e = F.moe_gateup_geglu_q40_f16_gpu(x2, c(p + "exps_gu.q"), c(p + "exps_gu.s"), ids, cfg.experts)
-            d2 = F.moe_down_combine_q40_f16_gpu(e, c(p + "exps_dn.q"), c(p + "exps_dn.s"), ids, wts, cfg.experts)
+            d2 = F.moe_experts_q40_f16_gpu(x2, c(p + "exps_gu.q"), c(p + "exps_gu.s"), c(p + "exps_dn.q"),
+                                           c(p + "exps_dn.s"), ids, wts, cfg.experts)
             nxt = c(f"layer.{i + 1}.ln1.g") if i + 1 < cfg.layers else c("norm.g")
             h, y = F.moe_postnorm3_add_rms_g4_f16_gpu(d1, c(p + "post_ffn1.g"), d2, c(p + "post_ffn2.g"),
                                                       c(p + "post_ffn.g"), h, nxt, cfg.eps, scalars[i])
