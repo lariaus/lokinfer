@@ -107,3 +107,65 @@ def test_moe_wsum(t, kk, n):
     ref = (yd * wts.astype(np.float64)[:, :, None]).sum(1)
     bound = (np.abs(yd) * wts.astype(np.float64)[:, :, None]).sum(1)
     check_f16(got, ref, extra=kk * 2.0 ** -23 * bound, what="moe_wsum")
+
+
+def _gelu_tanh(g):
+    return 0.5 * g * (1 + np.tanh(np.sqrt(2 / np.pi) * (g + 0.044715 * g ** 3)))
+
+
+@pytest.mark.parametrize("nr", ["1", "2", "4"])
+@pytest.mark.parametrize("t,kdim,experts,kk,f,shared", [
+    (1, 2816, 128, 8, 704, True),   # decode
+    (3, 2816, 128, 8, 704, True),
+    (2, 96, 4, 2, 7, False),        # F not a multiple of 4 NR
+    (5, 64, 8, 4, 33, True),
+    (1, 32, 1, 1, 1, True),
+])
+def test_moe_gateup_geglu_q40(monkeypatch, nr, t, kdim, experts, kk, f, shared):
+    monkeypatch.setenv("LOKINFER_MOE_GU_NR", nr)
+    r = rng(t * 17 + kdim + experts + f)
+    q, d, packed = _q40(r, experts * 2 * f, kdim)
+    x = h16(r, t if shared else t * kk, kdim)
+    ids = np.stack([r.choice(experts, kk, replace=False) for _ in range(t)]).astype(np.int32)
+    got = F.moe_gateup_geglu_q40_f16_gpu(G(x), G(packed), G(d), G(ids), experts)
+    g, gb = _gemm_ref(x, q, d, ids, experts, 0, f, shared)
+    u, ub = _gemm_ref(x, q, d, ids, experts, f, f, shared)
+    eg, eu = kdim * 2.0 ** -23 * gb, kdim * 2.0 ** -23 * ub
+    ref = _gelu_tanh(g) * u
+    extra = 1.2 * eg * np.abs(u) + np.abs(_gelu_tanh(g)) * eu + 1e-6 * np.abs(ref)
+    check_f16(got, ref, extra=extra, what=f"moe_gateup_geglu nr {nr}")
+
+
+@pytest.mark.parametrize("nr", ["1", "2", "4"])
+@pytest.mark.parametrize("t,fdim,experts,kk,n", [
+    (1, 704, 128, 8, 2816),  # decode
+    (3, 704, 128, 8, 2816),
+    (2, 96, 4, 2, 7),        # N not a multiple of 4 NR
+    (5, 64, 8, 4, 33),
+    (1, 32, 1, 1, 1),
+])
+def test_moe_down_combine_q40(monkeypatch, nr, t, fdim, experts, kk, n):
+    monkeypatch.setenv("LOKINFER_MOE_DN_NR", nr)
+    r = rng(t * 13 + fdim + experts + n)
+    q, d, packed = _q40(r, experts * n, fdim)
+    e = h16(r, t * kk, fdim)
+    ids = np.stack([r.choice(experts, kk, replace=False) for _ in range(t)]).astype(np.int32)
+    wts = r.random((t, kk)).astype(np.float32)
+    got = F.moe_down_combine_q40_f16_gpu(G(e), G(packed), G(d), G(ids), G(wts), experts)
+    y, yb = _gemm_ref(e, q, d, ids, experts, 0, n, False)
+    w = wts.astype(np.float64).reshape(t * kk, 1)
+    ref = (y * w).reshape(t, kk, n).sum(1)
+    bound = (yb * w).reshape(t, kk, n).sum(1)
+    check_f16(got, ref, extra=(kk * fdim + kk) * 2.0 ** -23 * bound, what=f"moe_down_combine nr {nr}")
+
+
+@pytest.mark.parametrize("rows,cols,s", [(1, 2816, 0.37), (5, 2816, 1.0), (3, 64, 2.5), (2, 8192, 0.5), (1, 4, 1.0)])
+def test_moe_postnorm3_add_rms_bit_identical(rows, cols, s):
+    r = rng(rows + cols)
+    a, b, res = h16(r, rows, cols, scale=30), h16(r, rows, cols, scale=0.2), h16(r, rows, cols, scale=5)
+    g1, g2, g, gn = (h16(r, 1, cols)[0] for _ in range(4))
+    h, y = F.moe_postnorm3_add_rms_g4_f16_gpu(G(a), G(g1), G(b), G(g2), G(g), G(res), G(gn), 1e-6, s)
+    m = F.add_f16_gpu(F.rmsnorm_g4_f16_gpu(G(a), G(g1), 1e-6), F.rmsnorm_g4_f16_gpu(G(b), G(g2), 1e-6))
+    h2, y2 = F.postnorm_add_rms_g4_f16_gpu(m, G(g), G(res), G(gn), 1e-6, s)
+    np.testing.assert_array_equal(h.numpy(), h2.numpy())
+    np.testing.assert_array_equal(y.numpy(), y2.numpy())

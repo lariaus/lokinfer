@@ -2293,6 +2293,74 @@ def moe_gemm_q40_f16_gpu(x, q, scales, ids, experts, row0, rows):
                          rows=_int(rows, "rows"))
 
 
+@kernel_op("moe_gateup_geglu_q40_f16_gpu")
+def _moe_gateup_geglu_q40(x, q, scales, ids, *, experts):
+    _f16(x, rank=2)
+    _f16(scales, rank=2)
+    check(isinstance(q.type, TensorType) and q.dtype is u8 and q.rank == 2, "q must be u8[E 2F, K / 2]")
+    check(isinstance(ids.type, TensorType) and ids.dtype is i32 and ids.rank == 2, "ids must be i32[T, k]")
+    kdim, ent = _static(x.shape[1], "K"), _static(q.shape[0], "E 2F")
+    check(kdim % 32 == 0 and as_dim(q.shape[1]) == kdim // 2 and as_dim(scales.shape[1]) == kdim // 32,
+          "q / scales must be u8[E 2F, K / 2] / f16[E 2F, K / 32] for x f16[R, K]")
+    check(as_dim(scales.shape[0]) == ent, "scales must have q's rows")
+    check(experts >= 1 and ent % (2 * experts) == 0, "q rows must be experts * 2F")
+    t, kk = as_dim(ids.shape[0]), _static(ids.shape[1], "k")
+    r = as_dim(x.shape[0])
+    check(r == t or r == t * kk, "x must be f16[T, K] (shared by the k slots) or f16[T k, K]")
+    return TensorType(f16, [t * kk, ent // (2 * experts)])
+
+
+def moe_gateup_geglu_q40_f16_gpu(x, q, scales, ids, experts):
+    """Expert gate_up + GeGLU: out[t k + j, n] = gelu_tanh(g) u with g = x[r] . W_e[n], u = x[r] . W_e[F + n],
+    e = ids[t, j], for planar Q4_0 experts stacked by rows (q u8[E 2F, K / 2], scales f16[E 2F, K / 32]; gate rows
+    0 .. F - 1, up rows F .. 2F - 1 of each expert); r = t (x f16[T, K]) or t k + j (x f16[T k, K]) -> f16[T k, F]
+    (f32 accumulation, GeGLU in f32, one rounding). Options: moe.gu_nr."""
+    return _moe_gateup_geglu_q40(x, q, scales, ids, experts=_int(experts, "experts"))
+
+
+@kernel_op("moe_down_combine_q40_f16_gpu")
+def _moe_down_combine_q40(e, q, scales, ids, wts, *, experts):
+    _f16(e, rank=2)
+    _f16(scales, rank=2)
+    check(isinstance(q.type, TensorType) and q.dtype is u8 and q.rank == 2, "q must be u8[E N, F / 2]")
+    check(isinstance(ids.type, TensorType) and ids.dtype is i32 and ids.rank == 2, "ids must be i32[T, k]")
+    check(isinstance(wts.type, TensorType) and wts.dtype is f32 and wts.rank == 2, "wts must be f32[T, k]")
+    fdim, ent = _static(e.shape[1], "F"), _static(q.shape[0], "E N")
+    check(fdim % 32 == 0 and as_dim(q.shape[1]) == fdim // 2 and as_dim(scales.shape[1]) == fdim // 32,
+          "q / scales must be u8[E N, F / 2] / f16[E N, F / 32] for e f16[T k, F]")
+    check(as_dim(scales.shape[0]) == ent, "scales must have q's rows")
+    check(experts >= 1 and ent % experts == 0, "q rows must be experts * N")
+    t, kk = as_dim(ids.shape[0]), _static(ids.shape[1], "k")
+    check(as_dim(e.shape[0]) == t * kk, "e must be f16[T k, F]")
+    check(as_dim(wts.shape[0]) == t and _static(wts.shape[1], "k") == kk, "wts must be f32[T, k] like ids")
+    return TensorType(f16, [t, ent // experts])
+
+
+def moe_down_combine_q40_f16_gpu(e, q, scales, ids, wts, experts):
+    """Expert down + weighted combine: out[t, n] = sum_j wts[t, j] (e[t k + j] . Wd_{ids[t, j]}[n]) for planar Q4_0
+    experts stacked by rows (q u8[E N, F / 2], scales f16[E N, F / 32]) -> f16[T, N] (f32 accumulation over the k F
+    products, one rounding; the per-expert outputs are never rounded). Options: moe.dn_nr."""
+    return _moe_down_combine_q40(e, q, scales, ids, wts, experts=_int(experts, "experts"))
+
+
+@kernel_op("moe_postnorm3_add_rms_g4_f16_gpu")
+def _moe_postnorm3_add_rms_g4(a, g1, b, g2, g, res, gn, *, eps, s):
+    _f16(a, b, res, rank=2)
+    _f16(g1, g2, g, gn, rank=1)
+    c = as_dim(a.shape[1])
+    check(all(as_dim(v.shape[0]) == c for v in (g1, g2, g, gn)), "g1, g2, g, gn must be f16[C]")
+    check(all(as_dim(v.shape[0]) == as_dim(a.shape[0]) and as_dim(v.shape[1]) == c for v in (b, res)),
+          "b, res must be f16[R, C] like a")
+    return TensorType(f16, a.shape), TensorType(f16, a.shape)
+
+
+def moe_postnorm3_add_rms_g4_f16_gpu(a, g1, b, g2, g, res, gn, eps=1e-6, s=1.0):
+    """The Gemma 4 MoE layer tail in one kernel: m = rmsnorm_g4(a, g1) + rmsnorm_g4(b, g2) (f16 add), then
+    (h, y) = postnorm_add_rms_g4(m, g, res, gn, eps, s); bit-identical to the separate ops. a = the dense MLP's down
+    output, b = the experts' combined output, res = the residual."""
+    return _moe_postnorm3_add_rms_g4(a, g1, b, g2, g, res, gn, eps=_float(eps, "eps"), s=_float(s, "s"))
+
+
 @kernel_op("moe_wsum_f16_gpu")
 def moe_wsum_f16_gpu(y, wts):
     """out[t, n] = sum_j wts[t, j] y[t k + j, n] (f32 in j order, one rounding) for y f16[T k, N], wts f32[T, k] ->

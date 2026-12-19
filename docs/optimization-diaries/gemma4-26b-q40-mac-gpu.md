@@ -67,3 +67,17 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   scale / D^-1/2 in the epilogue; top-k: one simdgroup per row, butterfly (value, lowest index) argmax rounds, as
   llama.cpp kernel_topk_moe / TRT-LLM's routing): 31 op tests pass; router 16.6 -> 0.59 ms per decode (20 us /
   layer); decode C=128 26.63 -> 11.25 ms (llama.cpp 11.30), C=4096 12.79 (12.63), prefill 16 79.5 ms (53.6).
+- 08:09 moe_gateup_geglu_q40 (decode expert gate_up + GeGLU in one dispatch: one simdgroup per NR outputs = 2 NR rows,
+  lane = whole 32-value Q4_0 blocks, x pre-scaled 1 / 16^i so masked nibbles need no shift, zero point folded as
+  d (dot - 8 sum x), GeGLU in f32 on the simd_sum results; grid (F / 4 NR, T k)): 46 op tests; E2E opt 6 / 6.
+  Decode C=128 GPU sum 11.3 -> 10.79 ms: gate_up 1.87 ms (62 us / layer = 17.8 MB at ~286 GB/s; was 2 x moe_gemm +
+  gelu ~2.4 ms). Prefill 512 2236 -> 1663 ms (gate_up 659 ms: a GEMV per token, the grouped GEMM comes later).
+- 08:13 moe_down_combine_q40 (decode expert down + weighted combine: one simdgroup per NR output rows, the k experts'
+  F / 32 blocks flattened over the lanes, routing weight folded into the block scale, per-expert outputs never
+  rounded): 61 op tests; E2E opt 6 / 6. NR sweep (decode profile): NR 2 gate_up 1.88 / down 1.13 ms, NR 1 1.84 / 1.22,
+  NR 4 4.59 (spills) / 1.26 -> NR 2 default (moe.gu_nr / moe.dn_nr). Down: 38 us / layer = 8.9 MB at ~234 GB/s.
+- 08:15 moe_postnorm3_add_rms_g4 (the layer tail: rms(d1, post_ffn1) + rms(d2, post_ffn2), postnorm + scalar, next
+  ln1 in one kernel; bit-identical to the 4 separate ops, 5 tests). Decode 12 dispatches / layer (364 total), GPU sum
+  10.0 ms. Bench: prefill 16 46.68 ms (llama.cpp 53.6: WIN), prefill 512 1395.5 (502.9: loser, per-token expert
+  GEMVs), decode C=128 / 4096 / 16384 = 10.22 / 10.88 / 12.65 ms (llama.cpp 11.30 / 12.63 / 14.65: WIN all three).
+  Next: prefill moe_map + grouped expert GEMMs.

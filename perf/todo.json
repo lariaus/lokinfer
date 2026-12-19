@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-19 07:50",
+ "updated": "2026-12-19 08:06",
  "items": [
   {
    "status": "doing",
@@ -56,8 +56,35 @@
     },
     {
      "status": "doing",
-     "title": "G26.9-10 fused kernels",
-     "eta_hours": 10
+     "title": "G26.9-10 fused kernels (5 / 6 steps)",
+     "eta_hours": 10,
+     "sub": [
+      {
+       "status": "done",
+       "title": "design + research source map"
+      },
+      {
+       "status": "done",
+       "title": "opt graph v0 (31B opt kernels + basic MoE)"
+      },
+      {
+       "status": "done",
+       "title": "moe_router_opt_g4 (decode 26.6 -> 11.25 ms)"
+      },
+      {
+       "status": "done",
+       "title": "decode moe_gateup_geglu (decode GPU 10.79 ms)"
+      },
+      {
+       "status": "done",
+       "title": "decode moe_down_combine + postnorm fusion (decode 10.22 ms)"
+      },
+      {
+       "status": "doing",
+       "title": "prefill moe_map + grouped gate_up / down GEMMs",
+       "eta_hours": 6
+      }
+     ]
     },
     {
      "status": "todo",
@@ -88,8 +115,8 @@
    "phases": [
     "G26"
    ],
-   "done": 9,
-   "total": 14
+   "done": 12,
+   "total": 20
   }
  ]
 }
