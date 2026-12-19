@@ -1200,3 +1200,9 @@ a 38-core GPU, so most cores idled no matter how fast each tile ran. Splitting t
 cell from 0.98 to 0.68 of the fastest reference. FlashAttention-2's num_splits_heuristic and FlashInfer's prefill
 scheduler give the starting split count (wave efficiency over ~2 threadgroups per core); race S around it. Gate it per
 shape: with few keys (128) the extra combine loses, and grids already above ~2 threadgroups per core gain nothing.
+
+Raise the threadgroup count before shrinking the tile (2026-12-19). A few-row GEMM (51 x 8192 x 2816) on a 64x64 tile
+launched 128 threadgroups on 38 cores: ~14 % occupancy, ALU limiter 72 %. Smaller tiles (more threadgroups, less reuse
+per simdgroup) and 56-row tiles (less padding) all lost; split-K into 4 slices (512 threadgroups, same 64x64 tile, a
+float reduce) won 3.5 %. The same option lost on neighbours (144 tiles, 128 rows): gate split-K by rows and tile count,
+race it per cell, never as one global switch.

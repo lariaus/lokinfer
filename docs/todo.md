@@ -167,7 +167,8 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       (global attention 1024@3072 / 5120 / 7168 0.999 / 0.992 / 0.990: P V 7.3 vs 9.1 TF/s; ffn 1024 0.948 (19:11 re-race,
       CHAIN=1; grouped_bm 32 / 64, fr_min_t 512 all slower),
       g4asq 51@1180 0.984 -> 0.682 at 20:57 via split-KV g4.pf_splits256 5,64,512) to <= ~0.97;
-      21:13 qkv 51 (0.971 vs llama.cpp): 56-row tiles / small tiles / k64 all lost (deleted); researching M2 small-M GEMM; widened 19:05: oq / og 256 0.935 / 0.950 (f16.q40_k64_min_n 2817); 4 thin cells left, doing P V;
+      21:13 qkv 51 (0.971 vs llama.cpp): 56-row tiles / small tiles / k64 all lost (deleted); researching M2 small-M GEMM;
+      21:30 qkv 51 0.937 / oq 51 0.940 via gated split-K (f16.q8_splitk 512, max_rows 64, max_tiles 128); next thin: qkg 128 0.970; widened 19:05: oq / og 256 0.935 / 0.950 (f16.q40_k64_min_n 2817); 4 thin cells left, doing P V;
       19:29: global 1024@5120 re-measured 1.016 / 1.026 = loser again; P V tries rejected: direct-register P 1.274,
       simdgroup barriers 1.09, half P fails accuracy (4.9 % of elements); racing SLC-sized scratch chunks + overlap;
       19:59 win rule = pair-ratio CI95 below 1.0: losers 1024@5120 + 1024@3072 (ties); research: P precision practice;

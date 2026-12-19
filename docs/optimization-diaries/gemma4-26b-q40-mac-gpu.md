@@ -429,3 +429,14 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   lk_q40_gemm_56xBN 1x4 / 1x2 instances + f16.q40_tile56) 56x64 1x4 1.046, 56x32 1x4 1.011, 56x64 1x2 1.028 vs 0.972:
   all lost, code deleted. The 64x64 tile already holds all 51 rows in one M tile (weights dequantized once); padding
   is not the limiter. 3 local tries without a win -> back online (simdgroup tile size / occupancy on M2).
+- 21:13-21:30 qkv 51, second round. Research (agent: metal-benchmarks, MFA GEMMKernelDescriptor, Apple tech talk 10580):
+  128 threadgroups x 128 threads on 38 cores = 14 % occupancy (the counters' 15 %), ~13 simdgroups per core vs the ~24
+  the ALU needs; MFA's GEMM targets 6-9 threadgroups per core; 3.37 per core also splits unevenly (4 / 3). Lever:
+  split-K that keeps the 64x64 tile's reuse (the small tiles raised occupancy but lost reuse). The existing
+  f16.q8_splitk (target threadgroups) raced: target 256 (2 slices) 0.991, 512 (4 slices) 0.934 vs 0.969 (llama.cpp);
+  qkg 128 lost with it (0.963 -> 0.991). Guard A B B A on every 51-row GEMM: qkv 0.97 -> 0.94, oq 0.96 -> 0.94, og
+  neutral, qkg 51 (144 tiles) lost 0.88 -> 0.91. New gates f16.q8_splitk_max_rows 64 + f16.q8_splitk_max_tiles 128;
+  default 512 / 64 / 128. Recorded: qkv 51 0.937 (llama.cpp) / 0.867 (MLX), oq 51 0.940 / 0.852, og 51 0.928 / 0.851,
+  qkg 51 0.864 / 0.879 (unchanged). Q4_0 tests 682 passed, 26B goldens 16 + 12. Lesson: when tiles underfill the GPU,
+  raise the threadgroup count with split-K before shrinking the tile; the earlier "split-K lost at 51 rows" was the og
+  GEMM, not every 51-row GEMM: race the option per cell.

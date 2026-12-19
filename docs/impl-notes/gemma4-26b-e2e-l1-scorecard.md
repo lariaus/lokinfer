@@ -23,9 +23,11 @@ every row). CHAIN 16 for decode rows, 4 for prefill rows, CHAIN 1 + BLOCK_S 1 fo
 attention at 1024@>=1024: chained evaluations > 100 ms broke the block split). Batch script: one process per case,
 8 blocks per row.
 
-## Scorecard (20:57): 52 / 52 measured, 52 won vs both references by the CI95 rule. Sliding prefill attention
-51@1180 widened 0.984 -> 0.682 (g4.pf_splits256 5,64,512: 5 key splits + an fp32 combine). Thinnest now (point,
-faster reference): qkv 51 0.971 (llama.cpp), qkg 128 / oq 51 0.964. Previous header (20:40): 52 won (every cell's latest default
+## Scorecard (21:30): 52 / 52 measured, 52 won vs both references by the CI95 rule. 21:30: qkv 51 0.972 -> 0.937
+and oq 51 0.958 -> 0.940 (split-K 512 at <= 64 rows / <= 128 tiles: f16.q8_splitk_max_rows / _max_tiles); thinnest now
+qkg 128 0.970 (llama.cpp), og 128 / qkv 128 (see table). 20:57: Sliding prefill attention
+51@1180 widened 0.984 -> 0.682 (g4.pf_splits256 5,64,512: 5 key splits + an fp32 combine). Thinnest now (point, re-raced 21:16,
+faster reference): qkv 51 0.972, qkg 128 0.970 (both llama.cpp), oq 51 0.958 (MLX). Previous header (20:40): 52 won (every cell's latest default
 row: ci95 entirely below 1.0; qkv 128 vs llama.cpp re-raced 0.936 (0.924..1.014) -> 0.948 (0.947..0.949)). The global
 long-key attention on half-P P V +
 half E scratch (g4.pf_bq_bn_long h128 + g4.pf_bq_e16): 1024@1024 0.858, 3072 0.949, 5120 0.949, 7168 0.948 vs MLX,
@@ -38,13 +40,13 @@ from now: the pair-ratio CI95 entirely below 1.0 (or >= ~90 % pair wins), else t
 | cell | ours / MLX | ours / llama.cpp | vs the faster |
 |---|---|---|---|
 | qkv 1 | 0.721 | 0.755 | 0.755 |
-| qkv 51 | 0.904 | 0.971 | 0.971 |
+| qkv 51 | 0.867 | 0.937 | 0.937 |
 | qkv 128 | 0.876 | 0.936 | 0.936 |
 | qkv 256 | 0.950 | 0.924 | 0.950 |
 | qkv 1024 | 0.839 | 0.894 | 0.894 |
 | qkg 1 | 0.696 | 0.801 | 0.801 |
-| qkg 51 | 0.867 | 0.882 | 0.882 |
-| qkg 128 | 0.942 | 0.964 | 0.964 |
+| qkg 51 | 0.864 | 0.879 | 0.879 |
+| qkg 128 | 0.945 | 0.970 | 0.970 |
 | qkg 256 | 0.893 | 0.956 | 0.956 |
 | qkg 1024 | 0.841 | 0.892 | 0.892 |
 | g4asq 1@128 | 0.697 | 0.378 | 0.697 |
@@ -72,12 +74,12 @@ from now: the pair-ratio CI95 entirely below 1.0 (or >= ~90 % pair wins), else t
 | g4agq 1024@5120 | 0.949 | 0.212 | 0.949 |
 | g4agq 1024@7168 | 0.948 | 0.181 | 0.948 |
 | oq 1 | 0.849 | 0.834 | 0.849 |
-| oq 51 | 0.964 | 0.871 | 0.964 |
+| oq 51 | 0.940 | 0.852 | 0.940 |
 | oq 128 | 0.907 | 0.934 | 0.934 |
 | oq 256 | 0.932 | 0.935 | 0.935 |
 | oq 1024 | 0.876 | 0.897 | 0.897 |
 | og 1 | 0.745 | 0.884 | 0.884 |
-| og 51 | 0.932 | 0.858 | 0.932 |
+| og 51 | 0.928 | 0.851 | 0.928 |
 | og 128 | 0.906 | 0.941 | 0.941 |
 | og 256 | 0.928 | 0.950 | 0.950 |
 | og 1024 | 0.861 | 0.884 | 0.884 |

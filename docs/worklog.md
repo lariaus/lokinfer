@@ -2852,3 +2852,4 @@ Night (phone back, autonomous):
 - 20:35-20:40: goldens 16 + 12 passed (e16); CI check of all rows: qkv 128 vs llama.cpp re-raced 0.948 -> 52 / 52 won by the CI rule; thin: g4asq 51@1180 0.983.
 - 20:41-20:57: sliding prefill 51@1180 split-KV (g4.pf_splits256 5,64,512): 0.983 -> 0.680 / 0.682 (MLX / llama.cpp); tests + negative control + goldens 16 + 12 passed. Thinnest now qkv 51 0.971.
 - 20:58-21:13: qkv 51 counters (ALU-bound, occupancy 15 %); option arms + 56-row tiles (1x4, 1x2) all lost (1.011-1.046 vs 0.972), deleted; researching M2 small-M GEMM levers.
+- 21:13-21:30: qkv 51 split-K 512 gated (<= 64 rows, <= 128 tiles): qkv 51 0.972 -> 0.937, oq 51 0.958 -> 0.940; qkg 51 kept unsplit; goldens 16 + 12.
