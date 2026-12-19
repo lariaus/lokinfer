@@ -81,11 +81,18 @@ Reuse: the Gemma 4 31B port (attention, norms, RoPE, head, Q4_0 GEMV / GEMM fami
   - [x] prefill moe_map + grouped gate_up / down GEMMs + combine (08:31: moe_experts_q40, BM 16, grouped from 24
     tokens; prefill 512 1395 -> 483 ms vs llama.cpp 503)
         Search online first: MLX schedule_row_tile / gather_qmm_rhs, llama.cpp #30373 / #30047, Marlin MoE, vLLM align.
-- [ ] G26.11-12 first optimization (L1 vs MLX / llama.cpp at every shape; L2 forward pass)
+- [x] G26.11-12 first optimization (L1 vs MLX / llama.cpp at every shape; L2 forward pass)
+  - [x] L1: 51 / 51 E2E cells won vs MLX (08:41, docs/impl-notes/gemma4-26b-mac-l1-scorecard.md)
+  - [x] L2: forward pass record vs llama.cpp / MLX (08:56: page 8 / 8 won; prefill 1.15 / 1.03 / 1.04 / 1.25 x,
+    decode 1.09 / 1.08 / 1.16 / 1.18 x)
       Search online first: per kernel at the time (rules: every step its own search).
-- [ ] G26.13 results.html entries + homepage shapes (L2 record vs the fastest reference)
-- [ ] G26.14-15 beat every reference on every case (L1 then L2)
+- [x] G26.13 results.html entries + homepage shapes (L2 record vs the fastest reference) (08:56: 8 cases on the page, summary 8 / 8)
+- [ ] G26.14-15 beat every reference on every case (L1 then L2) -- page 8 / 8 since 08:56; widening the thin margins
       Search online first: per kernel / per experiment.
+  - [ ] decode graph (T = 1): dense MLP fused into the experts' grids + postnorm with both norms (12 -> 9 dispatches)
+        Search online first: llama.cpp graph fusion of MoE + shared expert (ggml-metal ops fusion), MLX compile.
+  - [ ] prefill 128 / 512 margins (dense Q4_0 GEMMs, grouped experts ~6 TFLOPS: counters first)
+        Search online first: llama.cpp kernel_mul_mm_id, MLX gather_qmm_rhs, few-row register-decoded MMA.
 - [ ] G26.16 doc sweep (docs/models/gemma4-26b.md, how-to-port-model-details.md, diaries, guide details) + the normal
       Mac test suite (scripts/test.sh: unit + lit + default pytest; not the long / optional tiers)
 

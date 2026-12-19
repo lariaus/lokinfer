@@ -2,13 +2,13 @@
 
 # Model results
 
-1339 measurements · last update 2026-12-19 07:49:43
+1347 measurements · last update 2026-12-19 08:56:18
 
-lokinfer #1 in **335 / 357** configurations (all models) · Mac CPU: **46 / 47** · Mac GPU: **120 / 125** · iPhone CPU: **46 / 55** · iPhone GPU: **123 / 130**
+lokinfer #1 in **343 / 365** configurations (all models) · Mac CPU: **46 / 47** · Mac GPU: **128 / 133** · iPhone CPU: **46 / 55** · iPhone GPU: **123 / 130**
 
 🟢 lokinfer best 🔵 within 10 % of the best 🟡 more than 10 % slower 🔴 lokinfer missing / not working in some case (or no data yet) — card borders and model dots
 
-Gemma-4-26B-A4B-it-QAT-Q4_0: [Mac GPU](#c-gemma-4-26b-a4b-it-qat-q4-0-mac-gpu) · *2026-12-19*
+Gemma-4-26B-A4B-it-QAT-Q4_0: [Mac GPU](#c-gemma-4-26b-a4b-it-qat-q4-0-mac-gpu) · **8 / 8** · *2026-12-19*
 
 Qwen3.8-27B-UD-Q5_K_M: [Mac GPU](#c-qwen3-8-27b-ud-q5-k-m-mac-gpu) · **8 / 8** · *2026-12-19*
 
@@ -60,28 +60,44 @@ Llama-3.1-8B-Instruct: [Mac GPU](#c-llama-3-1-8b-instruct-mac-gpu) · **19 / 19*
 
 <a id="m-gemma-4-26b-a4b-it-qat-q4-0"></a>
 
-## 🔴 Gemma-4-26B-A4B-it-QAT-Q4_0 · lokinfer #1 in **0 / 0** configurations
+## 🟢 Gemma-4-26B-A4B-it-QAT-Q4_0 · lokinfer #1 in **8 / 8** configurations
 
 <a id="c-gemma-4-26b-a4b-it-qat-q4-0-mac-gpu"></a>
 
-### 🔴 Gemma-4-26B-A4B-it-QAT-Q4_0 — Mac GPU · last updated 2026-12-19
+### 🟢 Gemma-4-26B-A4B-it-QAT-Q4_0 — Mac GPU · last updated 2026-12-19
 
-Overall: no baseline to compare yet
+Overall: lokinfer 12% faster than best (llama.cpp) · 1.12× · geomean of 8 cases
 
 LLM forward pass, Gemma 4 26B-A4B instruct (QAT, mixture of experts), unsloth/gemma-4-26B-A4B-it-qat-GGUF gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf (14.2 GB): every matrix Q4_0 (4.5 bits / weight; the tied embedding / LM head and the stacked experts too), norms and router F32; f16 activations. 30 layers (25 sliding-window: head dim 256, 8 KV heads, window 1024; 5 global: head dim 512, 2 KV heads, K = V projection), each with a dense GeGLU MLP 2112 plus a MoE block (128 experts of GeGLU 704, top-8 softmax router on the residual, per-expert scale), hidden 2816, vocab 262144, logit soft-cap 30. prefill T = a T-token prompt at position 0 in one call, last-row logits; decode C=n = one token at context n. Baselines on the same weights: llama.cpp (master) on the file, MLX (mlx-lm) on its exact affine 4-bit group-32 conversion (bench/models/gguf_q40_to_mlx.py gemma4moe). Mac GPU target (docs/impl-notes/gemma4-26b-port-plan.md)
 
 *time per forward (ms) ↓*
 
-| case | llama.cpp | MLX |
-| --- | --- | --- |
-| prefill 16 | 53.6 | 67 |
-| prefill 128 | 168 | 233 |
-| prefill 512 | 503 | 648 |
-| prefill 2048 | 2710 | 2610 |
-| decode C=128 | 11.3 | 15.3 |
-| decode C=1024 | 12.1 | 16.1 |
-| decode C=4096 | 12.6 | 16.5 |
-| decode C=16384 | 14.6 | 19.6 |
+| case | llama.cpp | MLX | lokinfer |
+| --- | --- | --- | --- |
+| prefill 16 | 53.6 | 67 | 46.6 |
+| prefill 128 | 168 | 233 | 164 |
+| prefill 512 | 503 | 648 | 483 |
+| prefill 2048 | 2710 | 2610 | 2090 |
+| decode C=128 | 11.3 | 15.3 | 10.4 |
+| decode C=1024 | 12.1 | 16.1 | 11.2 |
+| decode C=4096 | 12.6 | 16.5 | 10.9 |
+| decode C=16384 | 14.6 | 19.6 | 12.4 |
+
+**prefill 16** — best lokinfer (lokinfer, 46.6 ms) 1.15× faster than the best baseline (llama.cpp, 53.6 ms)
+
+**prefill 128** — best lokinfer (lokinfer, 164 ms) 1.03× faster than the best baseline (llama.cpp, 168 ms)
+
+**prefill 512** — best lokinfer (lokinfer, 483 ms) 1.04× faster than the best baseline (llama.cpp, 503 ms)
+
+**prefill 2048** — best lokinfer (lokinfer, 2094 ms) 1.25× faster than the best baseline (MLX, 2613 ms)
+
+**decode C=128** — best lokinfer (lokinfer, 10.4 ms) 1.09× faster than the best baseline (llama.cpp, 11.3 ms)
+
+**decode C=1024** — best lokinfer (lokinfer, 11.2 ms) 1.08× faster than the best baseline (llama.cpp, 12.1 ms)
+
+**decode C=4096** — best lokinfer (lokinfer, 10.9 ms) 1.16× faster than the best baseline (llama.cpp, 12.6 ms)
+
+**decode C=16384** — best lokinfer (lokinfer, 12.4 ms) 1.18× faster than the best baseline (llama.cpp, 14.6 ms)
 
 <a id="m-qwen3-8-27b-ud-q5-k-m"></a>
 

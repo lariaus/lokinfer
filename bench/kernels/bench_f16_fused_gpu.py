@@ -132,6 +132,20 @@ def q40_gemv_case(name, k, n, geglu, m=1):
     return name, [(f16, (m, k), 1.0), (u8, (rows, k // 2), 1.0), (f16, (rows, k // 32), 0.01)], fn, fn
 
 
+def g4moe_case(name, m):
+    # Gemma 4 26B-A4B routed experts (2026-12-19): moe_router_opt_g4 (ids from random h) + moe_experts_q40 (expert
+    # GEMVs below moe.grouped_min_t rows, else lk_moe_map + the grouped gate_up / down GEMMs + lk_moe_wsum)
+    d, e, f = 2816, 128, 704
+    specs = [(f16, (m, d), 2.0), (f32, (e, d), 0.02), (f32, (d,), 1.0), (f32, (e,), 1.0),
+             (u8, (e * 2 * f, d // 2), 1.0), (f16, (e * 2 * f, d // 32), 0.003), (u8, (e * d, f // 2), 1.0),
+             (f16, (e * d, f // 32), 0.006)]
+
+    def fn(h, rw, rs, pes, guq, gus, dnq, dns):
+        ids, wts = F.moe_router_opt_g4_f32_gpu(h, rw, rs, pes, 8, 1e-6)
+        return F.moe_experts_q40_f16_gpu(h, guq, gus, dnq, dns, ids, wts, e)
+    return name, specs, fn, fn
+
+
 def qk_case(name, fmt, k, n, m):
     # Qwen3.8 27B K-quant projection (random planar GGUF blocks: q nibbles [N, K / 2], q5k 5th bits [N, K / 8] / q6k
     # 2-bit highs [N, K / 4], meta per 256 values) through gemm_qk_opt (M = 1 GEMV, 2..16 few-row MMA, above: the steel
@@ -230,6 +244,9 @@ def cases(iphone: bool):
     out.append(gemm_case("gemm_add llama8b down M=2048 [14336x4096]", 2048, 14336, 4096, "add"))
     # Gemma 4 global (hd 512, 4 kv heads) prefill attention (2026-12-15, L1 g4ag 1024@1024 loser: blocked path counters)
     out.append(g4g_case("attention_g4 global T=1024 pos=1024", 1024, 1024))
+    # Gemma 4 26B-A4B routed experts (2026-12-19, L1 moe 512 at parity with MLX)
+    for m in (1, 512, 1024):
+        out.append(g4moe_case(f"moe_experts g4moe M={m}", m))
     # Gemma 4 decode Q4_0 GEMVs (2026-12-15: issue-bound at the sustained decode clock)
     out.append(q40_gemv_case("gemv_q40 g4 gateup M=1 [5376x2x21504]", 5376, 21504, True))
     out.append(q40_gemv_case("gemv_q40 g4 down M=1 [21504x5376]", 21504, 5376, False))

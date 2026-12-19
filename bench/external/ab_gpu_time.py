@@ -19,7 +19,9 @@ usage: <venv with mlx + editable lokinfer>/bin/python bench/external/ab_gpu_time
         engines read the SAME bytes). CASE q | qg | qkv | qkg | oq | og | gateup | mlp | head (make_g4); ROWS 1 = decode
         (dependent chains, CHAIN default 16, weights rotated over distinct copies so every link reads DRAM), ROWS > 1 =
         prefill (CHAIN default 4). MLX side = mlx-lm gemma4_text: rms_norm, quantized_matmul per Linear, gelu_approx * up.
-        CASE g4as | g4ag (ROWS = T:POS,...): sliding / global attention (make_g4_attn). CASE g4asq | g4agq (ROWS =
+        CASE g4as | g4ag (ROWS = T:POS,...): sliding / global attention (make_g4_attn).
+  MODEL=gemma4moe: Gemma 4 26B-A4B QAT Q4_0 (D 2816, FF 2112, q 16 heads, kv 8 sliding / 2 global): the MODEL=gemma4
+        cases at these shapes (gateup alone does not chain: FF < D, use mlp) + CASE moe = router + experts (make_g4moe). CASE g4asq | g4agq (ROWS =
         1:POS): the decode attention input + attention (make_g4_attnq: ours attention_qkv_g4_dec from the raw qkv row,
         MLX mlx-lm gemma4_text Attention: rms_norm q / k / v, rope, cache slice update, sdpa).
 """
@@ -44,6 +46,7 @@ chain = int(os.environ.get("CHAIN", "1"))
 MODEL = os.environ.get("MODEL", "llama3")
 ENC = MODEL == "qwen3-asr-enc"
 _all = (lk.runtime_options("qwen38", "mac-gpu") if MODEL == "qwen38"  # 2026-12-18: the model's tuned settings (f16.q8_splitk)
+        else lk.runtime_options("gemma4moe", "mac-gpu") if MODEL == "gemma4moe"  # 2026-12-19: early_commit 0 + work budget
         else lk.runtime_options("qwen3_asr" if MODEL.startswith("qwen3-asr") else "llama3", "mac-gpu") if MODEL != "gemma4" else {})
 opts = {k: v for k, v in _all.items() if not k.startswith("model.") and ":" not in k}  # "encoder:" keys: another graph's
 if ENC:  # the encoder graph is compiled with its scoped keys over the unscoped ones
@@ -66,8 +69,8 @@ else:
     D, FF, HQ, HKV, EPS = 4096, 14336, 32, 8, 1e-5
     SHAPES = {"qkv": (6144, D), "o": (D, D), "gateup": (2 * FF, D), "down": (D, FF)}  # mlp (CHAIN) uses gateup + down
 T = lambda a: lk.TensorType(a.dtype, list(a.shape))
-if MODEL in ("gemma4", "qwen38"):
-    D, FF, EPS = (5376, 21504, 1e-6) if MODEL == "gemma4" else (5120, 17408, 1e-6)
+if MODEL in ("gemma4", "qwen38", "gemma4moe"):
+    D, FF, EPS = {"gemma4": (5376, 21504, 1e-6), "qwen38": (5120, 17408, 1e-6), "gemma4moe": (2816, 2112, 1e-6)}[MODEL]
     if "CHAIN" not in os.environ:
         chain = 16 if all((r[0] if isinstance(r, tuple) else r) == 1 for r in rows) else 4
 
@@ -419,6 +422,10 @@ def make_q38_gdn(m):
     return f_mlx, f_own
 
 
+# Gemma 4 attention heads: 31B (q 32; sliding kv 16, global kv 4) / 26B-A4B (q 16; sliding kv 8, global kv 2)
+G4_QH, G4_KVS, G4_KVG = (16, 8, 2) if MODEL == "gemma4moe" else (32, 16, 4)
+
+
 def make_g4(m):
     """Gemma 4 31B Q4_0 projections as the opt graph runs them (models/gemma4/model.py _build_opt) vs mlx-lm's
     gemma4_text (rms_norm + one quantized_matmul per Linear + gelu_approx(gate) * up). A link of the chain = the case's
@@ -428,9 +435,11 @@ def make_g4(m):
     import mlx.nn as mnn
     from lokinfer.graph import current_graph
     rng = np.random.default_rng(m)
-    mats = {"q": (8192, D), "k": (4096, D), "v": (4096, D), "qg": (16384, D), "kg": (2048, D), "o": (D, 8192),
-            "og": (D, 16384), "gateup": (2 * FF, D), "down": (D, FF), "head": (262144, D),
-            "qkvf": (16384, D), "qkf": (10240, D)}  # ours: the model's fused [q ; k ; v] / [q ; k] (mlx-lm: separate)
+    qs, ks, qg, kg = G4_QH * 256, G4_KVS * 256, G4_QH * 512, G4_KVG * 512
+    mats = {"q": (qs, D), "k": (ks, D), "v": (ks, D), "qg": (qg, D), "kg": (kg, D), "o": (D, qs),
+            "og": (D, qg), "gateup": (2 * FF, D), "down": (D, FF), "head": (262144, D),
+            "qkvf": (qs + 2 * ks, D), "qkf": (qg + kg, D)}  # ours: the model's fused [q ; k ; v] / [q ; k] (mlx-lm: separate)
+    assert not (case == "gateup" and FF < D), "gateup alone chains through a view of D columns: use mlp when FF < D"
     ops = {"q": ["q"], "qg": ["qg"], "qkv": ["q", "k", "v"], "qkg": ["qg", "kg"], "oq": ["o", "q"], "og": ["og", "qg"],
            "gateup": ["gateup"], "mlp": ["gateup", "down"], "head": ["head"]}[case]
     lops = {"qkv": ["qkvf"], "qkg": ["qkf"]}.get(case, ops)  # our op list (MLX: ops)
@@ -520,6 +529,97 @@ def make_g4(m):
     return f_mlx, f_own
 
 
+def make_g4moe(m):
+    """Gemma 4 26B-A4B MoE block (2026-12-19, CASE moe): router + the experts' pre-norm + the routed experts + the
+    weighted sum, from the residual row(s) h. Ours = the opt graph (models/gemma4moe/model.py): moe_router_opt_g4 (f32
+    router) + rmsnorm_g4(ln2b) + moe_experts_q40 (expert GEMVs below moe.grouped_min_t tokens, grouped GEMMs above).
+    MLX = mlx-lm gemma4_text Router + Experts (router.proj 8-bit group 64 as mlx-lm's own conversions; rms_norm,
+    argpartition top 8, softmax x per_expert_scale; SwitchGLU: gather_qmm gate / up / down affine 4-bit group 32 over
+    the SAME Q4_0 bytes (biases -8 d), sorted indices from 64 routed slots, gelu_approx(gate) * up; (w * y).sum).
+    A link's output [m, D] is the next link's h. NW weight copies (>= 1.2 GB per engine) rotated over the links so the
+    routed experts come from DRAM as in the model (one layer's 128 experts = 428 MB > the 48 MB SLC, but a chain on
+    one copy could re-hit experts cached by the previous link)."""
+    import mlx.nn as mnn
+    E, K8, F_ = 128, 8, 704
+    geglu = mx.compile(lambda g, x: mnn.gelu_approx(g) * x, shapeless=True)  # mlx-lm gemma4_text geglu
+    rng = np.random.default_rng(m)
+    nw = max(1, min(chain, 3))
+
+    def q40(n, k):
+        q = rng.integers(0, 256, size=(n, k // 2), dtype=np.uint8)
+        d = (np.abs(rng.standard_normal((n, k // 32))) * 0.02 / np.sqrt(k / 64) + 1e-4).astype(np.float16)
+        return q, d
+    Wt = []
+    for _ in range(nw):
+        guq, gud = q40(E * 2 * F_, D)
+        dnq, dnd = q40(E * D, F_)
+        rw = (rng.standard_normal((E, D)) * 0.02).astype(np.float32)
+        rs = (1 + 0.1 * rng.standard_normal(D)).astype(np.float32)
+        pes = (1 + 0.1 * rng.standard_normal(E)).astype(np.float32)
+        Wt.append((guq, gud, dnq, dnd, rw, rs, pes))
+    gn = (1 + 0.1 * rng.standard_normal(D)).astype(np.float16)
+    hn = (rng.standard_normal((m, D)) * 2).astype(np.float16)
+    trip = lambda q, d: (mx.array(np.ascontiguousarray(q).view(np.uint32)), mx.array(np.ascontiguousarray(d)),
+                         mx.array((-8 * d.astype(np.float32)).astype(np.float16)))
+    MW = []
+    for guq, gud, dnq, dnd, rw, rs, pes in Wt:
+        gq3, gd3 = guq.reshape(E, 2 * F_, D // 2), gud.reshape(E, 2 * F_, D // 32)
+        gate = trip(gq3[:, :F_].reshape(E * F_, -1), gd3[:, :F_].reshape(E * F_, -1))
+        up = trip(gq3[:, F_:].reshape(E * F_, -1), gd3[:, F_:].reshape(E * F_, -1))
+        down = trip(dnq, dnd)
+        resh = lambda t3, rows: tuple(a.reshape(E, rows, -1) for a in t3)
+        rq = mx.quantize(mx.array(rw.astype(np.float16)), group_size=64, bits=8)
+        MW.append((resh(gate, F_), resh(up, F_), resh(down, D), rq, mx.array((rs * D ** -0.5).astype(np.float16)),
+                   mx.array(pes.astype(np.float16))))
+    mh, mg = mx.array(hn), mx.array(gn)
+    mx.eval(mh, mg, *[a for w in MW for t in w for a in (t if isinstance(t, tuple) else (t,))])
+
+    def gqmm(x, w, idx, srt):
+        return mx.gather_qmm(x, *w, rhs_indices=idx, transpose=True, group_size=32, bits=4, sorted_indices=srt)
+
+    def f_mlx():
+        h = mh
+        for j in range(chain):
+            gate, up, down, rq, rsc, pes = MW[j % len(MW)]
+            xr = mx.fast.rms_norm(h, rsc, EPS)
+            sc = mx.quantized_matmul(xr, *rq, transpose=True, group_size=64, bits=8)
+            idx = mx.stop_gradient(mx.argpartition(sc, kth=-K8, axis=-1)[..., -K8:])
+            wts = mx.softmax(mx.take_along_axis(sc, idx, axis=-1), axis=-1) * pes[idx]
+            x = mx.expand_dims(mx.fast.rms_norm(h, mg, EPS), (-2, -3))
+            srt = idx.size >= 64
+            ii, inv = idx, None
+            if srt:
+                fl = idx.flatten()
+                order = mx.argsort(fl)
+                inv = mx.argsort(order)
+                x, ii = x.flatten(0, -3)[order // K8], fl[order]
+            a_ = geglu(gqmm(x, gate, ii, srt), gqmm(x, up, ii, srt))
+            y = gqmm(a_, down, ii, srt)
+            if srt:
+                y = mx.unflatten(y[inv], 0, idx.shape)
+            h = (mx.expand_dims(wts, -1) * y.squeeze(-2)).sum(-2)
+        mx.eval(h)
+
+    def own(h_, g_, *ws):
+        it = iter(ws)
+        lw = [tuple(next(it) for _ in range(7)) for _ in Wt]
+        h = h_
+        for j in range(chain):
+            guq, gud, dnq, dnd, rw, rs, pes = lw[j % len(lw)]
+            ids, wts = F.moe_router_opt_g4_f32_gpu(h, rw, rs, pes, K8, EPS)
+            x2 = F.rmsnorm_g4_f16_gpu(h, g_, EPS)
+            h = F.moe_experts_q40_f16_gpu(x2, guq, gud, dnq, dnd, ids, wts, E)
+        return h
+    a = [lk.from_numpy(hn, device="gpu"), lk.from_numpy(gn, device="gpu")] + [
+        lk.from_numpy(v, device="gpu") for w in Wt for v in w]
+    mod = lk.compile(own, input_types=[T(v) for v in a], options=opts)
+
+    def f_own():
+        mod(*a)
+        C.gpu_sync()
+    return f_mlx, f_own
+
+
 def make_g4_attn(t, pos):
     """Gemma 4 attention (scale 1): CASE g4as = sliding layer (hd 256, 32 q / 16 kv heads, window 1024; ours: 2048-row
     ring cache, MLX: mlx-lm's RotatingKVCache = the last window - 1 + t keys, a bool sliding mask when t > 1), g4ag =
@@ -528,8 +628,8 @@ def make_g4_attn(t, pos):
     cache in the model -- one copy stays in the 48 MB SLC: 2026-12-14, sliding 1@1100 ran above DRAM bandwidth).
     CASE q38a (2026-12-17) = Qwen3.8 27B full-attention layer: hd 256, 24 q / 4 kv heads, causal, scale 1/16."""
     sl = case == "g4as"
-    hd, hkv, win = (256, 16, 1024) if sl else (512, 4, 0)
-    qh, sc = 32, 1.0
+    hd, hkv, win = (256, G4_KVS, 1024) if sl else (512, G4_KVG, 0)
+    qh, sc = G4_QH, 1.0
     if case == "q38a":
         hd, hkv, win, qh, sc = 256, 4, 0, 24, 1 / 16
     cap = 2048 if sl else pos + t
@@ -590,8 +690,8 @@ def make_g4_attnq(t, pos):
     rotate over NC copies (>= 128 MB) as make_g4_attn."""
     assert t == 1, "g4asq / g4agq: decode rows only (1:POS)"
     sl = case == "g4asq"
-    hd, hkv, win = (256, 16, 1024) if sl else (512, 4, 0)
-    w, cq = hkv * hd, 32 * hd
+    hd, hkv, win = (256, G4_KVS, 1024) if sl else (512, G4_KVG, 0)
+    w, cq = hkv * hd, G4_QH * hd
     cw = cq + (2 * w if sl else w)
     cap = 2048 if sl else pos + 1
     rng = np.random.default_rng(pos + 17)
@@ -628,7 +728,7 @@ def make_g4_attnq(t, pos):
         x = mqkv
         for c in range(chain):
             kv = MKV[c % nc]
-            qq = mx.fast.rms_norm(x[:, :cq].reshape(1, 1, 32, hd), mqg, EPS)
+            qq = mx.fast.rms_norm(x[:, :cq].reshape(1, 1, G4_QH, hd), mqg, EPS)
             kk = x[:, cq:cq + w].reshape(1, 1, hkv, hd)
             vv = x[:, cq + w:].reshape(1, 1, hkv, hd) if sl else kk
             kk = rope(mx.fast.rms_norm(kk, mkg, EPS).transpose(0, 2, 1, 3))
@@ -648,9 +748,9 @@ def make_g4_attnq(t, pos):
         x = x_
         for c in range(chain):
             kk, vv = kvs[2 * (c % nc)], kvs[2 * (c % nc) + 1]
-            q = F.qkv_norm_rope_kv_g4_f16_gpu(x, qg_, kg_, inv_, p_, kk, vv, q_heads=32, kv_heads=hkv, eps=EPS, ring=sl,
+            q = F.qkv_norm_rope_kv_g4_f16_gpu(x, qg_, kg_, inv_, p_, kk, vv, q_heads=G4_QH, kv_heads=hkv, eps=EPS, ring=sl,
                                               skip_t1=True)
-            o = F.attention_qkv_g4_dec_f16_gpu(q, kk, vv, p_, x, qg_, kg_, inv_, q_heads=32, kv_heads=hkv, window=win,
+            o = F.attention_qkv_g4_dec_f16_gpu(q, kk, vv, p_, x, qg_, kg_, inv_, q_heads=G4_QH, kv_heads=hkv, window=win,
                                                ring=sl, scale=1.0, eps=EPS)
             x = F.concat_cols_f16_gpu(o, tail_)
         return x
@@ -1369,7 +1469,9 @@ def make(m):
         return make_g4_attn(*m)
     if case in ("g4asq", "g4agq"):
         return make_g4_attnq(*m)
-    if MODEL == "gemma4":
+    if MODEL == "gemma4moe" and case == "moe":
+        return make_g4moe(m)
+    if MODEL in ("gemma4", "gemma4moe"):
         return make_g4(m)
     if MODEL == "qwen38":
         return make_q38(m)

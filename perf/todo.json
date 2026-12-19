@@ -85,19 +85,39 @@
      ]
     },
     {
-     "status": "doing",
+     "status": "done",
      "title": "G26.11-12 first optimization",
-     "eta_hours": 6
+     "sub": [
+      {
+       "status": "done",
+       "title": "L1: 51 / 51 cells won vs MLX"
+      },
+      {
+       "status": "done",
+       "title": "L2: page 8 / 8 won"
+      }
+     ]
     },
     {
-     "status": "todo",
-     "title": "G26.13 results + homepage",
-     "eta_hours": 1
+     "status": "done",
+     "title": "G26.13 results + homepage"
     },
     {
-     "status": "todo",
-     "title": "G26.14-15 beat everyone (L1+L2)",
-     "eta_hours": 20
+     "status": "doing",
+     "title": "G26.14-15 beat everyone (L1+L2): page 8 / 8, widening margins",
+     "eta_hours": 20,
+     "sub": [
+      {
+       "status": "doing",
+       "title": "decode T = 1 graph: dense MLP in the experts' grids",
+       "eta_hours": 2
+      },
+      {
+       "status": "todo",
+       "title": "prefill 128 / 512 margins (counters first)",
+       "eta_hours": 4
+      }
+     ]
     },
     {
      "status": "todo",

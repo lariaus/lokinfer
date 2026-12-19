@@ -96,3 +96,14 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   24 tokens. Bench (cool): prefill 16 46.59, 128 165.0 (hot run), 512 483.2, 2048 2190.1 (hot), decode C=128 9.24,
   4096 11.14 ms. vs fastest reference 53.6 / 168.4 / 502.9 / 2612.5 (MLX), 11.30 / 12.63: all ahead, 128 and 512
   by thin margins. Heat: right after a 4 min sweep decode read 11.18 ms (cool 9.24): A/B only with cool-downs.
+- 08:34-08:41 L1 (G26.11): ab_gpu_time.py MODEL=gemma4moe (new: 26B shapes / heads + CASE moe = mlx-lm Router +
+  SwitchGLU gather_qmm vs moe_router_opt + moe_experts_q40, 3 expert-weight copies rotated). 51 / 51 E2E cells won
+  (docs/impl-notes/gemma4-26b-mac-l1-scorecard.md): moe 0.61-0.94, projections 0.48-0.99, head 0.49, decode attention
+  0.32-0.70, prefill attention 0.30-0.94. g4ag 128@0 read 1.020 / 1.034 at CHAIN 4 (per-pair 0.66..1.09: ~150 us calls)
+  and 0.912 (0.904..0.916) at CHAIN 16: chain short prefill attention cells. Off-grid loser: g4ag 256@0 1.100.
+- 08:42-08:56 L2 record (bench_gemma4 --model gemma4moe --record, one process per case, mac_wait_cool 52 C / 60 s
+  first): prefill 16 / 128 / 512 / 2048 = 46.58 / 164.08 / 483.02 / 2093.67 ms, decode C=128 / 1024 / 4096 / 16384 =
+  10.39 / 11.24 / 10.92 / 12.37 ms. vs the fastest reference per cell: 1.15 / 1.03 / 1.04 / 1.25 (MLX) x, decode 1.09 /
+  1.08 / 1.16 / 1.18 x (llama.cpp). Page: Gemma-4-26B-A4B 8 / 8 won. Thin: prefill 128 / 512 (the dense Q4_0 prefill
+  GEMMs and the grouped experts at ~6 TFLOPS) and decode (per-layer GEMVs at ~270 GB/s vs the head's ~400: small
+  dispatches). Next: the T = 1 decode graph with the dense MLP fused into the experts' grids.
