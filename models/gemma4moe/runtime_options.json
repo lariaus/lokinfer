@@ -3,6 +3,8 @@
  "mac-gpu": {
   "gpu.early_commit": "0",
   "gpu.work_budget_gflop": "1000",
-  "_why": "2026-12-19: the 31B port's values (models/gemma4/runtime_options.json: early commit split the decode step into command buffers the GPU waited on); re-checked for this model at L2."
+  "_why": "2026-12-19: the 31B port's values (models/gemma4/runtime_options.json: early commit split the decode step into command buffers the GPU waited on); re-checked for this model at L2.",
+  "g4.pf_blocked512": "160",
+  "_why_g4.pf_blocked512": "2026-12-19 L1 (ab_gpu_time g4ag, CHAIN 16, vs MLX): the hd 512 global prefill attention on the blocked GEMM path from 160 rows (default 512): 256@0 1.098 -> 0.878, 192@0 1.112 -> 0.946, 512@0 unchanged 0.678; at 128@0 the flash kernel stays (0.914 vs blocked 1.022)."
  }
 }

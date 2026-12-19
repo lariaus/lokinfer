@@ -160,3 +160,6 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   155.19 / 470.37 / 2090.05 ms, decode C=128 / 1024 / 4096 / 16384 = 9.12 / 9.47 / 10.07 / 11.09 ms. vs the fastest
   reference: 1.45 / 1.09 / 1.07 / 1.25 x, decode 1.24 / 1.28 / 1.25 / 1.32 x (was 1.15 / 1.03 / 1.04 / 1.25, 1.09 /
   1.08 / 1.16 / 1.18). Page 8 / 8. Thinnest: prefill 512 (1.07) and 128 (1.09).
+- 10:42-10:50 off-grid loser g4ag 256@0 (global prefill attention, hd 512, 2 kv heads; CHAIN 16): flash BK 8 1.098,
+  BK 16 1.175, blocked path 0.878. Crossover: 128@0 flash 0.914 / blocked 1.022, 192@0 1.112 / 0.946 ->
+  g4.pf_blocked512 160 for this model (runtime_options.json; the 31B default 512 stays). No E2E shape changes path.

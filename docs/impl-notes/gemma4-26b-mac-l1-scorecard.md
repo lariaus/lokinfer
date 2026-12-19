@@ -45,3 +45,5 @@ Closest margins: oq 512 0.989, og 128 0.987, oq 128 0.985 (the Q4_0 prefill GEMM
 
 Off-grid (not an E2E shape, for the keep-optimizing phase): g4ag 256@0 = 1.100 (CHAIN 16, range 1.097..1.103; 64@0
 0.710): the global prefill attention (hd 512, G 8, 2 kv heads) loses at 256 rows.
+Fixed 10:50: models/gemma4moe/runtime_options.json `g4.pf_blocked512 160` (the blocked score GEMM + P V path from 160
+rows instead of 512): 256@0 0.878, 192@0 0.946 (was 1.112), 128@0 keeps the flash kernel (0.914; blocked 1.022).
