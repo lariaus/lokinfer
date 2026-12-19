@@ -2797,3 +2797,7 @@ Night (phone back, autonomous):
 - 03:53-05:10: 128-row K-quant GEMM diagnosed (72 % of f32 peak; big2 / split-K-off lost); 8-row decode GEMVs re-tried by mistake (reverted 12-18 for an L1 loss): same result, reverted.
 - 05:00-06:45: Q5_K decode GEMV v32s + one-pass simdgroup count: L1 q5k M=1 -0.6..-4 %, sustained decode -3.2 %; adopted, golden passed. User: "perf goals reached".
 - 06:35-06:58: Q38.16 closed: doc sweep, test-tier rule documented, normal Mac suite green (17800 passed, 3 pytest shards ~12 min).
+- 12:33-12:55: G26 g4as 128@0 L1 loser fixed: Qwen3.8 ML / KP fragment loads on Gemma's G 2 flash kernel (0.97-1.05 -> 0.773); every g4as cell faster (2048@0 0.487 -> 0.436); blocked path off with kp. User: optimization paused, focus on G31E.
+- 12:55-12:58: G31E.0 plan (docs/impl-notes/gemma4-31b-e2e-plan.md): kv_groups, ring-aware LCP, zero-copy constants; disk 16 -> 22 GB (4.7 GB of leaked trace temp dirs removed).
+- 12:58-13:00: G31E.1 reference: models/gemma4/pipeline_reference.py + tests/data/text/gemma4 goldens.
+- 13:00-13:05: G31E.2 tokenizer: SPM BPE scheme (C++ + Python converters, encoder, kind-4 byte rows); 0 mismatches on goldens + fuzz; faster than HF.

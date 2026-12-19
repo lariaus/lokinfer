@@ -1,4 +1,4 @@
-// tokenizer.json -> .lktok in C++ (phase 3 F7; Llama 3 added 2026-11-29): the same bytes as
+// tokenizer.json -> .lktok in C++ (phase 3 F7; Llama 3 added 2026-11-29; Gemma 4 SPM BPE 2026-12-19): the same bytes as
 // python/lokinfer/text/tokenizer_data.py.
 #include <algorithm>
 #include <cstring>
@@ -53,6 +53,41 @@ void put32(std::vector<uint8_t>& v, uint32_t x) {
   for (int i = 0; i < 4; ++i) v.push_back(static_cast<uint8_t>(x >> (8 * i)));
 }
 
+void writeFile(std::vector<uint8_t>& out, uint32_t flags, const std::vector<std::string>& entries,
+               const std::vector<uint8_t>& kinds, const std::vector<uint32_t>& merges) {
+  out = {'L', 'K', 'T', 'O', 'K', '1', 0, 0};
+  put32(out, flags), put32(out, static_cast<uint32_t>(entries.size())), put32(out, static_cast<uint32_t>(merges.size() / 3));
+  uint32_t off = 0;
+  for (const auto& e : entries) put32(out, off), off += static_cast<uint32_t>(e.size());
+  put32(out, off);
+  out.insert(out.end(), kinds.begin(), kinds.end());
+  while (out.size() % 4) out.push_back(0);
+  for (uint32_t v : merges) put32(out, v);
+  for (const auto& e : entries) out.insert(out.end(), e.begin(), e.end());
+}
+
+const char kMeta[] = "\xE2\x96\x81";  // U+2581 (SentencePiece's space)
+
+// The SentencePiece-style BPE family (Gemma 4, 2026-12-19): byte_fallback, normalizer Replace(" " -> U+2581), no
+// effective pre-split (none, or Split on " ", which never matches after the normalizer), decoder Replace(U+2581 -> " ")
+// + ByteFallback + Fuse.
+bool isSpm(const json::Value& t) {
+  const json::Value &model = t["model"], &norm = t["normalizer"], &pre = t["pre_tokenizer"], &dec = t["decoder"];
+  if (!(model["byte_fallback"].kind == json::Value::Kind::Bool && model["byte_fallback"].boolean)) return false;
+  if (norm["type"].asString() != "Replace" || norm["pattern"]["String"].asString() != " " || norm["content"].asString() != kMeta)
+    return false;
+  if (!pre.isNull() && !(pre["type"].asString() == "Split" && pre["pattern"]["String"].asString() == " ")) return false;
+  if (dec["type"].asString() != "Sequence" || dec["decoders"].array.size() != 3) return false;
+  const json::Value& d0 = dec["decoders"][0];
+  return d0["type"].asString() == "Replace" && d0["pattern"]["String"].asString() == kMeta && d0["content"].asString() == " " &&
+         dec["decoders"][1]["type"].asString() == "ByteFallback" && dec["decoders"][2]["type"].asString() == "Fuse";
+}
+
+std::string replaceAll(std::string s, std::string_view from, std::string_view to) {
+  for (size_t i = s.find(from); i != std::string::npos; i = s.find(from, i + to.size())) s.replace(i, from.size(), to);
+  return s;
+}
+
 }  // namespace
 
 Expected<std::vector<uint8_t>> convertTokenizerJson(const std::string& path) {
@@ -61,30 +96,35 @@ Expected<std::vector<uint8_t>> convertTokenizerJson(const std::string& path) {
   const json::Value& t = *j;
   const json::Value& model = t["model"];
   if (model["type"].asString() != "BPE") return Status::error("tokenizer: only byte-level BPE is supported");
-  if ((model["byte_fallback"].kind == json::Value::Kind::Bool && model["byte_fallback"].boolean) || !model["dropout"].isNull())
-    return Status::error("tokenizer: model.byte_fallback / model.dropout are not supported");
-  uint32_t flags = kTokQwen2Split;
-  const json::Value& norm = t["normalizer"];
-  if (!norm.isNull() && norm["type"].asString() != "NFC")
-    return Status::error("tokenizer: normalizer: only NFC or none is supported, got " + norm["type"].asString());
-  if (!norm.isNull()) flags |= kTokNfc;
-  if (model["ignore_merges"].kind == json::Value::Kind::Bool && model["ignore_merges"].boolean) flags |= kTokIgnoreMerges;
-  const json::Value& pre = t["pre_tokenizer"];
-  const std::vector<json::Value> one{pre};
-  const std::vector<json::Value>& pts = pre["type"].asString() == "Sequence" ? pre["pretokenizers"].array : one;
-  bool split = false, byteLevel = false, seenSplit = false;
-  for (const auto& p : pts) {
-    if (p["type"].asString() == "Split" && !seenSplit) {
-      seenSplit = true;
-      const std::string& rx = p["pattern"]["Regex"].asString();
-      split = (rx == kQwen2Split || rx == kLlama3Split) && p["behavior"].asString() == "Isolated";
-      if (rx == kLlama3Split) flags |= kTokDigits3;
+  const bool spm = isSpm(t);
+  if (spm && (!model["dropout"].isNull() || !model["continuing_subword_prefix"].isNull() || !model["end_of_word_suffix"].isNull()))
+    return Status::error("tokenizer: SPM BPE: dropout / subword prefix / suffix are not supported");
+  uint32_t flags = spm ? uint32_t(kTokSpm) : uint32_t(kTokQwen2Split);
+  if (!spm) {
+    if ((model["byte_fallback"].kind == json::Value::Kind::Bool && model["byte_fallback"].boolean) || !model["dropout"].isNull())
+      return Status::error("tokenizer: model.byte_fallback / model.dropout are not supported");
+    const json::Value& norm = t["normalizer"];
+    if (!norm.isNull() && norm["type"].asString() != "NFC")
+      return Status::error("tokenizer: normalizer: only NFC or none is supported, got " + norm["type"].asString());
+    if (!norm.isNull()) flags |= kTokNfc;
+    if (model["ignore_merges"].kind == json::Value::Kind::Bool && model["ignore_merges"].boolean) flags |= kTokIgnoreMerges;
+    const json::Value& pre = t["pre_tokenizer"];
+    const std::vector<json::Value> one{pre};
+    const std::vector<json::Value>& pts = pre["type"].asString() == "Sequence" ? pre["pretokenizers"].array : one;
+    bool split = false, byteLevel = false, seenSplit = false;
+    for (const auto& p : pts) {
+      if (p["type"].asString() == "Split" && !seenSplit) {
+        seenSplit = true;
+        const std::string& rx = p["pattern"]["Regex"].asString();
+        split = (rx == kQwen2Split || rx == kLlama3Split) && p["behavior"].asString() == "Isolated";
+        if (rx == kLlama3Split) flags |= kTokDigits3;
+      }
+      if (p["type"].asString() == "ByteLevel") byteLevel = true;
     }
-    if (p["type"].asString() == "ByteLevel") byteLevel = true;
+    if (!split) return Status::error("tokenizer: pre_tokenizer: only the Qwen2 or Llama 3 split regex is supported");
+    if (!byteLevel || t["decoder"]["type"].asString() != "ByteLevel")
+      return Status::error("tokenizer: pre_tokenizer / decoder: only ByteLevel is supported");
   }
-  if (!split) return Status::error("tokenizer: pre_tokenizer: only the Qwen2 or Llama 3 split regex is supported");
-  if (!byteLevel || t["decoder"]["type"].asString() != "ByteLevel")
-    return Status::error("tokenizer: pre_tokenizer / decoder: only ByteLevel is supported");
   const auto dec = byteDecoder();
   int64_t nIds = 0;
   for (const auto& [s, id] : model["vocab"].object) nIds = std::max(nIds, id.asInt() + 1);
@@ -109,11 +149,26 @@ Expected<std::vector<uint8_t>> convertTokenizerJson(const std::string& path) {
   std::vector<std::string> entries(static_cast<size_t>(nIds));
   std::vector<uint8_t> kinds(static_cast<size_t>(nIds), 0);
   std::string b;
+  int byteRows = 0;
   for (const auto& [s, id] : model["vocab"].object) {
+    const auto i = static_cast<size_t>(id.asInt());
+    if (spm) {  // stored decoded: U+2581 -> " ", "<0xHH>" -> the byte (kind 4)
+      auto hex = [](char c) { return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F'); };
+      if (s.size() == 6 && s.compare(0, 3, "<0x") == 0 && hex(s[3]) && hex(s[4]) && s[5] == '>') {
+        entries[i] = std::string(1, static_cast<char>(std::strtol(s.substr(3, 2).c_str(), nullptr, 16)));
+        kinds[i] = 4;
+        ++byteRows;
+      } else {
+        entries[i] = replaceAll(s, kMeta, " ");
+        kinds[i] = 1;
+      }
+      continue;
+    }
     if (!toBytes(s, dec, b)) return Status::error("tokenizer: vocab entry outside the byte-level alphabet");
-    entries[static_cast<size_t>(id.asInt())] = b;
-    kinds[static_cast<size_t>(id.asInt())] = 1;
+    entries[i] = b;
+    kinds[i] = 1;
   }
+  if (spm && byteRows != 256) return Status::error("tokenizer: SPM BPE: byte_fallback needs the 256 <0xHH> rows");
   for (const auto& [id64, a] : added) {
     const auto id = static_cast<size_t>(id64);
     entries[id] = a.first;
@@ -135,15 +190,8 @@ Expected<std::vector<uint8_t>> convertTokenizerJson(const std::string& path) {
     merges.push_back(static_cast<uint32_t>(c.asInt()));
     merges.push_back(static_cast<uint32_t>(lr.asInt()));
   }
-  std::vector<uint8_t> out{'L', 'K', 'T', 'O', 'K', '1', 0, 0};
-  put32(out, flags), put32(out, static_cast<uint32_t>(nIds)), put32(out, static_cast<uint32_t>(merges.size() / 3));
-  uint32_t off = 0;
-  for (const auto& e : entries) put32(out, off), off += static_cast<uint32_t>(e.size());
-  put32(out, off);
-  out.insert(out.end(), kinds.begin(), kinds.end());
-  while (out.size() % 4) out.push_back(0);
-  for (uint32_t v : merges) put32(out, v);
-  for (const auto& e : entries) out.insert(out.end(), e.begin(), e.end());
+  std::vector<uint8_t> out;
+  writeFile(out, flags, entries, kinds, merges);
   return out;
 }
 

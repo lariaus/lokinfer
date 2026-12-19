@@ -117,8 +117,10 @@ Expected<std::shared_ptr<const Tokenizer>> Tokenizer::fromBytes(std::vector<uint
   for (uint32_t i = 0; i < nIds; ++i) {
     const uint8_t k = t->kinds_[i];
     std::string_view s(reinterpret_cast<const char*>(t->blob_ + t->offsets_[i]), t->offsets_[i + 1] - t->offsets_[i]);
-    if (k == 1) {
+    if (k == 4) {  // SPM byte-fallback row: its byte
       if (s.size() == 1) t->byteToken_[static_cast<uint8_t>(s[0])] = static_cast<int32_t>(i);
+    } else if (k == 1) {
+      if (s.size() == 1 && !(t->flags_ & kTokSpm)) t->byteToken_[static_cast<uint8_t>(s[0])] = static_cast<int32_t>(i);
       t->vocab_.emplace(s, static_cast<int32_t>(i));
     } else if ((k == 2 || k == 3) && !s.empty()) {
       t->added_.emplace_back(s, static_cast<int32_t>(i));

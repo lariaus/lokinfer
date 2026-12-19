@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-19 12:53",
+ "updated": "2026-12-19 13:05",
  "items": [
   {
    "status": "todo",
@@ -159,19 +159,19 @@
    "research": "Gemma 4 chat format docs (ai.google.dev), mlx-lm gemma4 support, llama.cpp gemma4 chat template / tool-call issues",
    "sub": [
     {
-     "status": "doing",
+     "status": "done",
      "title": "G31E.0 plan + research"
     },
     {
-     "status": "todo",
+     "status": "done",
      "title": "G31E.1 reference artifacts"
     },
     {
-     "status": "todo",
+     "status": "done",
      "title": "G31E.2 tokenizer"
     },
     {
-     "status": "todo",
+     "status": "doing",
      "title": "G31E.3 chat template + special tokens"
     },
     {
@@ -315,7 +315,7 @@
     "Q38E",
     "G26E"
    ],
-   "done": 0,
+   "done": 3,
    "total": 30
   }
  ]

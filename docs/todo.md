@@ -136,16 +136,18 @@ Goal (user): `unsloth/gemma-4-31B-it-qat-GGUF/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf
 passing all tests; little optimization time ("not too slow"; slower than the references is OK for now). Mac GPU only.
 Every step follows docs/implementation-instructions.txt (7 steps). Reuses the Llama 3 E2E pipeline (L0-L9).
 Forward pass already ported + optimized (Gemma 4 31B port). Shares tokenizer + template with G26E (do them once here).
-- [ ] G31E.0 plan: read the guide + details doc, a research pass per section, plan doc (13:05: plan doc written;
+- [x] G31E.0 plan: read the guide + details doc, a research pass per section, plan doc (12:58: plan doc written;
       design: SPM-BPE tokenizer scheme, manifest kv_groups (sliding ring 2048 + global linear), ring-aware LCP,
       zero-copy constants pointing into the fold's .npy files)
       docs/impl-notes/gemma4-31b-e2e-plan.md, todo items refined
       Search online first: Gemma 4 chat format docs (ai.google.dev), mlx-lm gemma4 support, llama.cpp gemma4 chat template / tool-call issues
-- [ ] G31E.1 reference artifacts: pinned tokenizer.json / tokenizer_config / chat template / generation_config (google/gemma-4-31B-it + the GGUF metadata),
+- [x] G31E.1 reference artifacts (13:00: models/gemma4/pipeline_reference.py, tests/data/text/gemma4/: 174 tokenizer, 58 template
+      (thinking on / off, tools), 3 greedy cases lifted from the float64 forward goldens; the 26B files are identical): pinned tokenizer.json / tokenizer_config / chat template / generation_config (google/gemma-4-31B-it + the GGUF metadata),
       models/gemma4/pipeline_reference.py (reference rendering + token ids + greedy continuation on these GGUF weights),
       goldens in tests/data/text/gemma4-31b/ (fixed date for templates that print one)
       Search online first: HF apply_chat_template for this family, llama.cpp --jinja chat rendering, GGUF tokenizer metadata (tokenizer.ggml.*)
-- [ ] G31E.2 tokenizer: Gemma 4 BPE (SentencePiece-style, byte_fallback, " " -> "▁", 262k vocab) from tokenizer.json; encode / decode / streaming detokenization; 0 mismatches vs the HF
+- [x] G31E.2 tokenizer (13:05: SPM BPE scheme, kTokSpm; goldens + 4,000-per-generator fuzz 0 mismatches; encode 1.47 ms
+      for 2100 tokens vs HF 2.12, decode 12x faster): Gemma 4 BPE (SentencePiece-style, byte_fallback, " " -> "▁", 262k vocab) from tokenizer.json; encode / decode / streaming detokenization; 0 mismatches vs the HF
       tokenizer on the corpus + edge cases; speed check (not a bottleneck vs HF tokenizers / llama.cpp)
       Search online first: HF tokenizers BPE byte_fallback, llama.cpp llama-vocab.cpp SPM / gemma, sentencepiece BPE mode
 - [ ] G31E.3 chat template + special tokens: render byte-identical to the reference (system / user / assistant,

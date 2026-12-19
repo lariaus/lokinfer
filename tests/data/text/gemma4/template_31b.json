@@ -1,0 +1,3875 @@
+{
+ "manifest": {
+  "repo": "google/gemma-4-31B-it",
+  "revision": "842da3794eaa0b77d5f08bae87a17459d91ff475",
+  "tokenizer_json_sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+  "tokenizer_config_sha256": "9f4fec4b1dc6ecddf8f4a92e9caea5971c0e67d81309f3f9066a2bee8c362633",
+  "chat_template_sha256": "ae53464bf3be25802b3a5b37def7fd89667067d7577049b3b2d74c4d8de4c6d4",
+  "generation_config_sha256": "d4226bbe3117d2d253ba4609720ba82c6c4ce4627a9a6ae05387c78983ac03de",
+  "transformers": "5.20.2",
+  "tokenizers": "0.23.3",
+  "script": "models/gemma4/pipeline_reference.py"
+ },
+ "cases": [
+  {
+   "name": "one_turn",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": false,
+   "text": "<bos><|turn>user\nHi<turn|>\n<|turn>model\n<|channel>thought\n<channel|>",
+   "ids": [
+    2,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    100,
+    45518,
+    107,
+    101
+   ]
+  },
+  {
+   "name": "one_turn",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\n<turn|>\n<|turn>user\nHi<turn|>\n<|turn>model\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107,
+    105,
+    4368,
+    107
+   ]
+  },
+  {
+   "name": "one_turn",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": false,
+   "text": "<bos><|turn>user\nHi<turn|>\n",
+   "ids": [
+    2,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "one_turn",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\n<turn|>\n<|turn>user\nHi<turn|>\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "system",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a helpful assistant."
+    },
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": false,
+   "text": "<bos><|turn>system\nYou are a helpful assistant.<turn|>\n<|turn>user\nHi<turn|>\n<|turn>model\n<|channel>thought\n<channel|>",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    3048,
+    659,
+    496,
+    11045,
+    16326,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    100,
+    45518,
+    107,
+    101
+   ]
+  },
+  {
+   "name": "system",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a helpful assistant."
+    },
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\nYou are a helpful assistant.<turn|>\n<|turn>user\nHi<turn|>\n<|turn>model\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    3048,
+    659,
+    496,
+    11045,
+    16326,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107,
+    105,
+    4368,
+    107
+   ]
+  },
+  {
+   "name": "system",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a helpful assistant."
+    },
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": false,
+   "text": "<bos><|turn>system\nYou are a helpful assistant.<turn|>\n<|turn>user\nHi<turn|>\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    3048,
+    659,
+    496,
+    11045,
+    16326,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "system",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a helpful assistant."
+    },
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\nYou are a helpful assistant.<turn|>\n<|turn>user\nHi<turn|>\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    3048,
+    659,
+    496,
+    11045,
+    16326,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "developer",
+   "messages": [
+    {
+     "role": "developer",
+     "content": "Answer in French."
+    },
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": false,
+   "text": "<bos><|turn>system\nAnswer in French.<turn|>\n<|turn>user\nHi<turn|>\n<|turn>model\n<|channel>thought\n<channel|>",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    7925,
+    528,
+    7830,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    100,
+    45518,
+    107,
+    101
+   ]
+  },
+  {
+   "name": "developer",
+   "messages": [
+    {
+     "role": "developer",
+     "content": "Answer in French."
+    },
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\nAnswer in French.<turn|>\n<|turn>user\nHi<turn|>\n<|turn>model\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    7925,
+    528,
+    7830,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107,
+    105,
+    4368,
+    107
+   ]
+  },
+  {
+   "name": "developer",
+   "messages": [
+    {
+     "role": "developer",
+     "content": "Answer in French."
+    },
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": false,
+   "text": "<bos><|turn>system\nAnswer in French.<turn|>\n<|turn>user\nHi<turn|>\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    7925,
+    528,
+    7830,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "developer",
+   "messages": [
+    {
+     "role": "developer",
+     "content": "Answer in French."
+    },
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\nAnswer in French.<turn|>\n<|turn>user\nHi<turn|>\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    7925,
+    528,
+    7830,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "two_turns",
+   "messages": [
+    {
+     "role": "user",
+     "content": "What is 2+2?"
+    },
+    {
+     "role": "assistant",
+     "content": "2+2 = 4."
+    },
+    {
+     "role": "user",
+     "content": "And 3+3?"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": false,
+   "text": "<bos><|turn>user\nWhat is 2+2?<turn|>\n<|turn>model\n2+2 = 4.<turn|>\n<|turn>user\nAnd 3+3?<turn|>\n<|turn>model\n<|channel>thought\n<channel|>",
+   "ids": [
+    2,
+    105,
+    2364,
+    107,
+    3689,
+    563,
+    236743,
+    236778,
+    236862,
+    236778,
+    236881,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    236778,
+    236862,
+    236778,
+    578,
+    236743,
+    236812,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    3133,
+    236743,
+    236800,
+    236862,
+    236800,
+    236881,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    100,
+    45518,
+    107,
+    101
+   ]
+  },
+  {
+   "name": "two_turns",
+   "messages": [
+    {
+     "role": "user",
+     "content": "What is 2+2?"
+    },
+    {
+     "role": "assistant",
+     "content": "2+2 = 4."
+    },
+    {
+     "role": "user",
+     "content": "And 3+3?"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\n<turn|>\n<|turn>user\nWhat is 2+2?<turn|>\n<|turn>model\n2+2 = 4.<turn|>\n<|turn>user\nAnd 3+3?<turn|>\n<|turn>model\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    3689,
+    563,
+    236743,
+    236778,
+    236862,
+    236778,
+    236881,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    236778,
+    236862,
+    236778,
+    578,
+    236743,
+    236812,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    3133,
+    236743,
+    236800,
+    236862,
+    236800,
+    236881,
+    106,
+    107,
+    105,
+    4368,
+    107
+   ]
+  },
+  {
+   "name": "two_turns",
+   "messages": [
+    {
+     "role": "user",
+     "content": "What is 2+2?"
+    },
+    {
+     "role": "assistant",
+     "content": "2+2 = 4."
+    },
+    {
+     "role": "user",
+     "content": "And 3+3?"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": false,
+   "text": "<bos><|turn>user\nWhat is 2+2?<turn|>\n<|turn>model\n2+2 = 4.<turn|>\n<|turn>user\nAnd 3+3?<turn|>\n",
+   "ids": [
+    2,
+    105,
+    2364,
+    107,
+    3689,
+    563,
+    236743,
+    236778,
+    236862,
+    236778,
+    236881,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    236778,
+    236862,
+    236778,
+    578,
+    236743,
+    236812,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    3133,
+    236743,
+    236800,
+    236862,
+    236800,
+    236881,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "two_turns",
+   "messages": [
+    {
+     "role": "user",
+     "content": "What is 2+2?"
+    },
+    {
+     "role": "assistant",
+     "content": "2+2 = 4."
+    },
+    {
+     "role": "user",
+     "content": "And 3+3?"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\n<turn|>\n<|turn>user\nWhat is 2+2?<turn|>\n<|turn>model\n2+2 = 4.<turn|>\n<|turn>user\nAnd 3+3?<turn|>\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    3689,
+    563,
+    236743,
+    236778,
+    236862,
+    236778,
+    236881,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    236778,
+    236862,
+    236778,
+    578,
+    236743,
+    236812,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    3133,
+    236743,
+    236800,
+    236862,
+    236800,
+    236881,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "five_turns",
+   "messages": [
+    {
+     "role": "system",
+     "content": "Be brief."
+    },
+    {
+     "role": "user",
+     "content": "Question 0: name a colour."
+    },
+    {
+     "role": "assistant",
+     "content": "Colour 0: blue."
+    },
+    {
+     "role": "user",
+     "content": "Question 1: name a colour."
+    },
+    {
+     "role": "assistant",
+     "content": "Colour 1: blue."
+    },
+    {
+     "role": "user",
+     "content": "Question 2: name a colour."
+    },
+    {
+     "role": "assistant",
+     "content": "Colour 2: blue."
+    },
+    {
+     "role": "user",
+     "content": "Question 3: name a colour."
+    },
+    {
+     "role": "assistant",
+     "content": "Colour 3: blue."
+    },
+    {
+     "role": "user",
+     "content": "And one more?"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": false,
+   "text": "<bos><|turn>system\nBe brief.<turn|>\n<|turn>user\nQuestion 0: name a colour.<turn|>\n<|turn>model\nColour 0: blue.<turn|>\n<|turn>user\nQuestion 1: name a colour.<turn|>\n<|turn>model\nColour 1: blue.<turn|>\n<|turn>user\nQuestion 2: name a colour.<turn|>\n<|turn>model\nColour 2: blue.<turn|>\n<|turn>user\nQuestion 3: name a colour.<turn|>\n<|turn>model\nColour 3: blue.<turn|>\n<|turn>user\nAnd one more?<turn|>\n<|turn>model\n<|channel>thought\n<channel|>",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    3912,
+    8652,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    14977,
+    236743,
+    236771,
+    236787,
+    1463,
+    496,
+    10348,
+    236761,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    35838,
+    236743,
+    236771,
+    236787,
+    3730,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    14977,
+    236743,
+    236770,
+    236787,
+    1463,
+    496,
+    10348,
+    236761,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    35838,
+    236743,
+    236770,
+    236787,
+    3730,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    14977,
+    236743,
+    236778,
+    236787,
+    1463,
+    496,
+    10348,
+    236761,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    35838,
+    236743,
+    236778,
+    236787,
+    3730,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    14977,
+    236743,
+    236800,
+    236787,
+    1463,
+    496,
+    10348,
+    236761,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    35838,
+    236743,
+    236800,
+    236787,
+    3730,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    3133,
+    886,
+    919,
+    236881,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    100,
+    45518,
+    107,
+    101
+   ]
+  },
+  {
+   "name": "five_turns",
+   "messages": [
+    {
+     "role": "system",
+     "content": "Be brief."
+    },
+    {
+     "role": "user",
+     "content": "Question 0: name a colour."
+    },
+    {
+     "role": "assistant",
+     "content": "Colour 0: blue."
+    },
+    {
+     "role": "user",
+     "content": "Question 1: name a colour."
+    },
+    {
+     "role": "assistant",
+     "content": "Colour 1: blue."
+    },
+    {
+     "role": "user",
+     "content": "Question 2: name a colour."
+    },
+    {
+     "role": "assistant",
+     "content": "Colour 2: blue."
+    },
+    {
+     "role": "user",
+     "content": "Question 3: name a colour."
+    },
+    {
+     "role": "assistant",
+     "content": "Colour 3: blue."
+    },
+    {
+     "role": "user",
+     "content": "And one more?"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\nBe brief.<turn|>\n<|turn>user\nQuestion 0: name a colour.<turn|>\n<|turn>model\nColour 0: blue.<turn|>\n<|turn>user\nQuestion 1: name a colour.<turn|>\n<|turn>model\nColour 1: blue.<turn|>\n<|turn>user\nQuestion 2: name a colour.<turn|>\n<|turn>model\nColour 2: blue.<turn|>\n<|turn>user\nQuestion 3: name a colour.<turn|>\n<|turn>model\nColour 3: blue.<turn|>\n<|turn>user\nAnd one more?<turn|>\n<|turn>model\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    3912,
+    8652,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    14977,
+    236743,
+    236771,
+    236787,
+    1463,
+    496,
+    10348,
+    236761,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    35838,
+    236743,
+    236771,
+    236787,
+    3730,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    14977,
+    236743,
+    236770,
+    236787,
+    1463,
+    496,
+    10348,
+    236761,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    35838,
+    236743,
+    236770,
+    236787,
+    3730,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    14977,
+    236743,
+    236778,
+    236787,
+    1463,
+    496,
+    10348,
+    236761,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    35838,
+    236743,
+    236778,
+    236787,
+    3730,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    14977,
+    236743,
+    236800,
+    236787,
+    1463,
+    496,
+    10348,
+    236761,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    35838,
+    236743,
+    236800,
+    236787,
+    3730,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    3133,
+    886,
+    919,
+    236881,
+    106,
+    107,
+    105,
+    4368,
+    107
+   ]
+  },
+  {
+   "name": "five_turns",
+   "messages": [
+    {
+     "role": "system",
+     "content": "Be brief."
+    },
+    {
+     "role": "user",
+     "content": "Question 0: name a colour."
+    },
+    {
+     "role": "assistant",
+     "content": "Colour 0: blue."
+    },
+    {
+     "role": "user",
+     "content": "Question 1: name a colour."
+    },
+    {
+     "role": "assistant",
+     "content": "Colour 1: blue."
+    },
+    {
+     "role": "user",
+     "content": "Question 2: name a colour."
+    },
+    {
+     "role": "assistant",
+     "content": "Colour 2: blue."
+    },
+    {
+     "role": "user",
+     "content": "Question 3: name a colour."
+    },
+    {
+     "role": "assistant",
+     "content": "Colour 3: blue."
+    },
+    {
+     "role": "user",
+     "content": "And one more?"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": false,
+   "text": "<bos><|turn>system\nBe brief.<turn|>\n<|turn>user\nQuestion 0: name a colour.<turn|>\n<|turn>model\nColour 0: blue.<turn|>\n<|turn>user\nQuestion 1: name a colour.<turn|>\n<|turn>model\nColour 1: blue.<turn|>\n<|turn>user\nQuestion 2: name a colour.<turn|>\n<|turn>model\nColour 2: blue.<turn|>\n<|turn>user\nQuestion 3: name a colour.<turn|>\n<|turn>model\nColour 3: blue.<turn|>\n<|turn>user\nAnd one more?<turn|>\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    3912,
+    8652,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    14977,
+    236743,
+    236771,
+    236787,
+    1463,
+    496,
+    10348,
+    236761,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    35838,
+    236743,
+    236771,
+    236787,
+    3730,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    14977,
+    236743,
+    236770,
+    236787,
+    1463,
+    496,
+    10348,
+    236761,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    35838,
+    236743,
+    236770,
+    236787,
+    3730,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    14977,
+    236743,
+    236778,
+    236787,
+    1463,
+    496,
+    10348,
+    236761,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    35838,
+    236743,
+    236778,
+    236787,
+    3730,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    14977,
+    236743,
+    236800,
+    236787,
+    1463,
+    496,
+    10348,
+    236761,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    35838,
+    236743,
+    236800,
+    236787,
+    3730,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    3133,
+    886,
+    919,
+    236881,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "five_turns",
+   "messages": [
+    {
+     "role": "system",
+     "content": "Be brief."
+    },
+    {
+     "role": "user",
+     "content": "Question 0: name a colour."
+    },
+    {
+     "role": "assistant",
+     "content": "Colour 0: blue."
+    },
+    {
+     "role": "user",
+     "content": "Question 1: name a colour."
+    },
+    {
+     "role": "assistant",
+     "content": "Colour 1: blue."
+    },
+    {
+     "role": "user",
+     "content": "Question 2: name a colour."
+    },
+    {
+     "role": "assistant",
+     "content": "Colour 2: blue."
+    },
+    {
+     "role": "user",
+     "content": "Question 3: name a colour."
+    },
+    {
+     "role": "assistant",
+     "content": "Colour 3: blue."
+    },
+    {
+     "role": "user",
+     "content": "And one more?"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\nBe brief.<turn|>\n<|turn>user\nQuestion 0: name a colour.<turn|>\n<|turn>model\nColour 0: blue.<turn|>\n<|turn>user\nQuestion 1: name a colour.<turn|>\n<|turn>model\nColour 1: blue.<turn|>\n<|turn>user\nQuestion 2: name a colour.<turn|>\n<|turn>model\nColour 2: blue.<turn|>\n<|turn>user\nQuestion 3: name a colour.<turn|>\n<|turn>model\nColour 3: blue.<turn|>\n<|turn>user\nAnd one more?<turn|>\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    3912,
+    8652,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    14977,
+    236743,
+    236771,
+    236787,
+    1463,
+    496,
+    10348,
+    236761,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    35838,
+    236743,
+    236771,
+    236787,
+    3730,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    14977,
+    236743,
+    236770,
+    236787,
+    1463,
+    496,
+    10348,
+    236761,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    35838,
+    236743,
+    236770,
+    236787,
+    3730,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    14977,
+    236743,
+    236778,
+    236787,
+    1463,
+    496,
+    10348,
+    236761,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    35838,
+    236743,
+    236778,
+    236787,
+    3730,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    14977,
+    236743,
+    236800,
+    236787,
+    1463,
+    496,
+    10348,
+    236761,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    35838,
+    236743,
+    236800,
+    236787,
+    3730,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    3133,
+    886,
+    919,
+    236881,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "whitespace",
+   "messages": [
+    {
+     "role": "user",
+     "content": "  padded  \n\n"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": false,
+   "text": "<bos><|turn>user\npadded<turn|>\n<|turn>model\n<|channel>thought\n<channel|>",
+   "ids": [
+    2,
+    105,
+    2364,
+    107,
+    125433,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    100,
+    45518,
+    107,
+    101
+   ]
+  },
+  {
+   "name": "whitespace",
+   "messages": [
+    {
+     "role": "user",
+     "content": "  padded  \n\n"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\n<turn|>\n<|turn>user\npadded<turn|>\n<|turn>model\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    125433,
+    106,
+    107,
+    105,
+    4368,
+    107
+   ]
+  },
+  {
+   "name": "whitespace",
+   "messages": [
+    {
+     "role": "user",
+     "content": "  padded  \n\n"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": false,
+   "text": "<bos><|turn>user\npadded<turn|>\n",
+   "ids": [
+    2,
+    105,
+    2364,
+    107,
+    125433,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "whitespace",
+   "messages": [
+    {
+     "role": "user",
+     "content": "  padded  \n\n"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\n<turn|>\n<|turn>user\npadded<turn|>\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    125433,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "empty",
+   "messages": [
+    {
+     "role": "user",
+     "content": ""
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": false,
+   "text": "<bos><|turn>user\n<turn|>\n<|turn>model\n<|channel>thought\n<channel|>",
+   "ids": [
+    2,
+    105,
+    2364,
+    107,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    100,
+    45518,
+    107,
+    101
+   ]
+  },
+  {
+   "name": "empty",
+   "messages": [
+    {
+     "role": "user",
+     "content": ""
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\n<turn|>\n<|turn>user\n<turn|>\n<|turn>model\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    106,
+    107,
+    105,
+    4368,
+    107
+   ]
+  },
+  {
+   "name": "empty",
+   "messages": [
+    {
+     "role": "user",
+     "content": ""
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": false,
+   "text": "<bos><|turn>user\n<turn|>\n",
+   "ids": [
+    2,
+    105,
+    2364,
+    107,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "empty",
+   "messages": [
+    {
+     "role": "user",
+     "content": ""
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\n<turn|>\n<|turn>user\n<turn|>\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "unicode",
+   "messages": [
+    {
+     "role": "user",
+     "content": "नमस्ते 🦙 我很感谢 é"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": false,
+   "text": "<bos><|turn>user\nनमस्ते 🦙 我很感谢 é<turn|>\n<|turn>model\n<|channel>thought\n<channel|>",
+   "ids": [
+    2,
+    105,
+    2364,
+    107,
+    226767,
+    236743,
+    478,
+    397,
+    404,
+    391,
+    26911,
+    237614,
+    88951,
+    1559,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    100,
+    45518,
+    107,
+    101
+   ]
+  },
+  {
+   "name": "unicode",
+   "messages": [
+    {
+     "role": "user",
+     "content": "नमस्ते 🦙 我很感谢 é"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\n<turn|>\n<|turn>user\nनमस्ते 🦙 我很感谢 é<turn|>\n<|turn>model\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    226767,
+    236743,
+    478,
+    397,
+    404,
+    391,
+    26911,
+    237614,
+    88951,
+    1559,
+    106,
+    107,
+    105,
+    4368,
+    107
+   ]
+  },
+  {
+   "name": "unicode",
+   "messages": [
+    {
+     "role": "user",
+     "content": "नमस्ते 🦙 我很感谢 é"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": false,
+   "text": "<bos><|turn>user\nनमस्ते 🦙 我很感谢 é<turn|>\n",
+   "ids": [
+    2,
+    105,
+    2364,
+    107,
+    226767,
+    236743,
+    478,
+    397,
+    404,
+    391,
+    26911,
+    237614,
+    88951,
+    1559,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "unicode",
+   "messages": [
+    {
+     "role": "user",
+     "content": "नमस्ते 🦙 我很感谢 é"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\n<turn|>\n<|turn>user\nनमस्ते 🦙 我很感谢 é<turn|>\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    226767,
+    236743,
+    478,
+    397,
+    404,
+    391,
+    26911,
+    237614,
+    88951,
+    1559,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "quotes_specials",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Quote: <turn|> and <bos> and <|channel> end."
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": false,
+   "text": "<bos><|turn>user\nQuote: <turn|> and <bos> and <|channel> end.<turn|>\n<|turn>model\n<|channel>thought\n<channel|>",
+   "ids": [
+    2,
+    105,
+    2364,
+    107,
+    40943,
+    236787,
+    236743,
+    106,
+    532,
+    236743,
+    2,
+    532,
+    236743,
+    100,
+    1345,
+    236761,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    100,
+    45518,
+    107,
+    101
+   ]
+  },
+  {
+   "name": "quotes_specials",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Quote: <turn|> and <bos> and <|channel> end."
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\n<turn|>\n<|turn>user\nQuote: <turn|> and <bos> and <|channel> end.<turn|>\n<|turn>model\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    40943,
+    236787,
+    236743,
+    106,
+    532,
+    236743,
+    2,
+    532,
+    236743,
+    100,
+    1345,
+    236761,
+    106,
+    107,
+    105,
+    4368,
+    107
+   ]
+  },
+  {
+   "name": "quotes_specials",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Quote: <turn|> and <bos> and <|channel> end."
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": false,
+   "text": "<bos><|turn>user\nQuote: <turn|> and <bos> and <|channel> end.<turn|>\n",
+   "ids": [
+    2,
+    105,
+    2364,
+    107,
+    40943,
+    236787,
+    236743,
+    106,
+    532,
+    236743,
+    2,
+    532,
+    236743,
+    100,
+    1345,
+    236761,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "quotes_specials",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Quote: <turn|> and <bos> and <|channel> end."
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\n<turn|>\n<|turn>user\nQuote: <turn|> and <bos> and <|channel> end.<turn|>\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    40943,
+    236787,
+    236743,
+    106,
+    532,
+    236743,
+    2,
+    532,
+    236743,
+    100,
+    1345,
+    236761,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "assistant_last",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hi"
+    },
+    {
+     "role": "assistant",
+     "content": "Hello!"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": false,
+   "text": "<bos><|turn>user\nHi<turn|>\n<|turn>model\nHello!<turn|>\n",
+   "ids": [
+    2,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    9259,
+    236888,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "assistant_last",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hi"
+    },
+    {
+     "role": "assistant",
+     "content": "Hello!"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\n<turn|>\n<|turn>user\nHi<turn|>\n<|turn>model\nHello!<turn|>\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    9259,
+    236888,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "system_not_first",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hi"
+    },
+    {
+     "role": "system",
+     "content": "Late system."
+    },
+    {
+     "role": "user",
+     "content": "Again"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": false,
+   "text": "<bos><|turn>user\nHi<turn|>\n<|turn>system\nLate system.<turn|>\n<|turn>user\nAgain<turn|>\n<|turn>model\n<|channel>thought\n<channel|>",
+   "ids": [
+    2,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107,
+    105,
+    9731,
+    107,
+    68480,
+    1458,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    31711,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    100,
+    45518,
+    107,
+    101
+   ]
+  },
+  {
+   "name": "system_not_first",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hi"
+    },
+    {
+     "role": "system",
+     "content": "Late system."
+    },
+    {
+     "role": "user",
+     "content": "Again"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\n<turn|>\n<|turn>user\nHi<turn|>\n<|turn>system\nLate system.<turn|>\n<|turn>user\nAgain<turn|>\n<|turn>model\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107,
+    105,
+    9731,
+    107,
+    68480,
+    1458,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    31711,
+    106,
+    107,
+    105,
+    4368,
+    107
+   ]
+  },
+  {
+   "name": "system_not_first",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hi"
+    },
+    {
+     "role": "system",
+     "content": "Late system."
+    },
+    {
+     "role": "user",
+     "content": "Again"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": false,
+   "text": "<bos><|turn>user\nHi<turn|>\n<|turn>system\nLate system.<turn|>\n<|turn>user\nAgain<turn|>\n",
+   "ids": [
+    2,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107,
+    105,
+    9731,
+    107,
+    68480,
+    1458,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    31711,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "system_not_first",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hi"
+    },
+    {
+     "role": "system",
+     "content": "Late system."
+    },
+    {
+     "role": "user",
+     "content": "Again"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\n<turn|>\n<|turn>user\nHi<turn|>\n<|turn>system\nLate system.<turn|>\n<|turn>user\nAgain<turn|>\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107,
+    105,
+    9731,
+    107,
+    68480,
+    1458,
+    236761,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    31711,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "history_thought",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hi"
+    },
+    {
+     "role": "assistant",
+     "content": "<|channel>thought\nThe user greets.<channel|>Hello!"
+    },
+    {
+     "role": "user",
+     "content": "How are you?"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": false,
+   "text": "<bos><|turn>user\nHi<turn|>\n<|turn>model\nHello!<turn|>\n<|turn>user\nHow are you?<turn|>\n<|turn>model\n<|channel>thought\n<channel|>",
+   "ids": [
+    2,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    9259,
+    236888,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    3910,
+    659,
+    611,
+    236881,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    100,
+    45518,
+    107,
+    101
+   ]
+  },
+  {
+   "name": "history_thought",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hi"
+    },
+    {
+     "role": "assistant",
+     "content": "<|channel>thought\nThe user greets.<channel|>Hello!"
+    },
+    {
+     "role": "user",
+     "content": "How are you?"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\n<turn|>\n<|turn>user\nHi<turn|>\n<|turn>model\nHello!<turn|>\n<|turn>user\nHow are you?<turn|>\n<|turn>model\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    9259,
+    236888,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    3910,
+    659,
+    611,
+    236881,
+    106,
+    107,
+    105,
+    4368,
+    107
+   ]
+  },
+  {
+   "name": "history_thought",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hi"
+    },
+    {
+     "role": "assistant",
+     "content": "<|channel>thought\nThe user greets.<channel|>Hello!"
+    },
+    {
+     "role": "user",
+     "content": "How are you?"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": false,
+   "text": "<bos><|turn>user\nHi<turn|>\n<|turn>model\nHello!<turn|>\n<|turn>user\nHow are you?<turn|>\n",
+   "ids": [
+    2,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    9259,
+    236888,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    3910,
+    659,
+    611,
+    236881,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "history_thought",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hi"
+    },
+    {
+     "role": "assistant",
+     "content": "<|channel>thought\nThe user greets.<channel|>Hello!"
+    },
+    {
+     "role": "user",
+     "content": "How are you?"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\n<turn|>\n<|turn>user\nHi<turn|>\n<|turn>model\nHello!<turn|>\n<|turn>user\nHow are you?<turn|>\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    9259,
+    236888,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    3910,
+    659,
+    611,
+    236881,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "history_reasoning",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hi"
+    },
+    {
+     "role": "assistant",
+     "content": "Hello!",
+     "reasoning_content": "The user greets."
+    },
+    {
+     "role": "user",
+     "content": "How are you?"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": false,
+   "text": "<bos><|turn>user\nHi<turn|>\n<|turn>model\nHello!<turn|>\n<|turn>user\nHow are you?<turn|>\n<|turn>model\n<|channel>thought\n<channel|>",
+   "ids": [
+    2,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    9259,
+    236888,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    3910,
+    659,
+    611,
+    236881,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    100,
+    45518,
+    107,
+    101
+   ]
+  },
+  {
+   "name": "history_reasoning",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hi"
+    },
+    {
+     "role": "assistant",
+     "content": "Hello!",
+     "reasoning_content": "The user greets."
+    },
+    {
+     "role": "user",
+     "content": "How are you?"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": true,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\n<turn|>\n<|turn>user\nHi<turn|>\n<|turn>model\nHello!<turn|>\n<|turn>user\nHow are you?<turn|>\n<|turn>model\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    9259,
+    236888,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    3910,
+    659,
+    611,
+    236881,
+    106,
+    107,
+    105,
+    4368,
+    107
+   ]
+  },
+  {
+   "name": "history_reasoning",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hi"
+    },
+    {
+     "role": "assistant",
+     "content": "Hello!",
+     "reasoning_content": "The user greets."
+    },
+    {
+     "role": "user",
+     "content": "How are you?"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": false,
+   "text": "<bos><|turn>user\nHi<turn|>\n<|turn>model\nHello!<turn|>\n<|turn>user\nHow are you?<turn|>\n",
+   "ids": [
+    2,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    9259,
+    236888,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    3910,
+    659,
+    611,
+    236881,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "history_reasoning",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hi"
+    },
+    {
+     "role": "assistant",
+     "content": "Hello!",
+     "reasoning_content": "The user greets."
+    },
+    {
+     "role": "user",
+     "content": "How are you?"
+    }
+   ],
+   "tools": null,
+   "add_generation_prompt": false,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\n<turn|>\n<|turn>user\nHi<turn|>\n<|turn>model\nHello!<turn|>\n<|turn>user\nHow are you?<turn|>\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    10979,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    9259,
+    236888,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    3910,
+    659,
+    611,
+    236881,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "tools",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Weather in Paris?"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Get the weather in a city.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "city": {
+         "type": "string",
+         "description": "City name"
+        },
+        "unit": {
+         "type": "string",
+         "enum": [
+          "c",
+          "f"
+         ]
+        }
+       },
+       "required": [
+        "city"
+       ]
+      }
+     }
+    }
+   ],
+   "add_generation_prompt": true,
+   "enable_thinking": false,
+   "text": "<bos><|turn>system\n<|tool>declaration:get_weather{description:<|\"|>Get the weather in a city.<|\"|>,parameters:{properties:{city:{description:<|\"|>City name<|\"|>,type:<|\"|>STRING<|\"|>},unit:{enum:[<|\"|>c<|\"|>,<|\"|>f<|\"|>],type:<|\"|>STRING<|\"|>}},required:[<|\"|>city<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nWeather in Paris?<turn|>\n<|turn>model\n<|channel>thought\n<channel|>",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    46,
+    163688,
+    236787,
+    828,
+    236779,
+    19323,
+    236782,
+    7777,
+    236787,
+    52,
+    3407,
+    506,
+    7606,
+    528,
+    496,
+    3207,
+    236761,
+    52,
+    236764,
+    19031,
+    29616,
+    15921,
+    29616,
+    13319,
+    29616,
+    7777,
+    236787,
+    52,
+    17698,
+    1463,
+    52,
+    236764,
+    2084,
+    236787,
+    52,
+    35410,
+    52,
+    1263,
+    6805,
+    29616,
+    24626,
+    24845,
+    52,
+    236755,
+    52,
+    236764,
+    52,
+    236760,
+    52,
+    1604,
+    2084,
+    236787,
+    52,
+    35410,
+    52,
+    5237,
+    15979,
+    24845,
+    52,
+    13319,
+    52,
+    1604,
+    2084,
+    236787,
+    52,
+    60688,
+    52,
+    1807,
+    47,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    26588,
+    528,
+    9079,
+    236881,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    100,
+    45518,
+    107,
+    101
+   ]
+  },
+  {
+   "name": "tools",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Weather in Paris?"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Get the weather in a city.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "city": {
+         "type": "string",
+         "description": "City name"
+        },
+        "unit": {
+         "type": "string",
+         "enum": [
+          "c",
+          "f"
+         ]
+        }
+       },
+       "required": [
+        "city"
+       ]
+      }
+     }
+    }
+   ],
+   "add_generation_prompt": true,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\n<|tool>declaration:get_weather{description:<|\"|>Get the weather in a city.<|\"|>,parameters:{properties:{city:{description:<|\"|>City name<|\"|>,type:<|\"|>STRING<|\"|>},unit:{enum:[<|\"|>c<|\"|>,<|\"|>f<|\"|>],type:<|\"|>STRING<|\"|>}},required:[<|\"|>city<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nWeather in Paris?<turn|>\n<|turn>model\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    46,
+    163688,
+    236787,
+    828,
+    236779,
+    19323,
+    236782,
+    7777,
+    236787,
+    52,
+    3407,
+    506,
+    7606,
+    528,
+    496,
+    3207,
+    236761,
+    52,
+    236764,
+    19031,
+    29616,
+    15921,
+    29616,
+    13319,
+    29616,
+    7777,
+    236787,
+    52,
+    17698,
+    1463,
+    52,
+    236764,
+    2084,
+    236787,
+    52,
+    35410,
+    52,
+    1263,
+    6805,
+    29616,
+    24626,
+    24845,
+    52,
+    236755,
+    52,
+    236764,
+    52,
+    236760,
+    52,
+    1604,
+    2084,
+    236787,
+    52,
+    35410,
+    52,
+    5237,
+    15979,
+    24845,
+    52,
+    13319,
+    52,
+    1604,
+    2084,
+    236787,
+    52,
+    60688,
+    52,
+    1807,
+    47,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    26588,
+    528,
+    9079,
+    236881,
+    106,
+    107,
+    105,
+    4368,
+    107
+   ]
+  },
+  {
+   "name": "tools",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Weather in Paris?"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Get the weather in a city.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "city": {
+         "type": "string",
+         "description": "City name"
+        },
+        "unit": {
+         "type": "string",
+         "enum": [
+          "c",
+          "f"
+         ]
+        }
+       },
+       "required": [
+        "city"
+       ]
+      }
+     }
+    }
+   ],
+   "add_generation_prompt": false,
+   "enable_thinking": false,
+   "text": "<bos><|turn>system\n<|tool>declaration:get_weather{description:<|\"|>Get the weather in a city.<|\"|>,parameters:{properties:{city:{description:<|\"|>City name<|\"|>,type:<|\"|>STRING<|\"|>},unit:{enum:[<|\"|>c<|\"|>,<|\"|>f<|\"|>],type:<|\"|>STRING<|\"|>}},required:[<|\"|>city<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nWeather in Paris?<turn|>\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    46,
+    163688,
+    236787,
+    828,
+    236779,
+    19323,
+    236782,
+    7777,
+    236787,
+    52,
+    3407,
+    506,
+    7606,
+    528,
+    496,
+    3207,
+    236761,
+    52,
+    236764,
+    19031,
+    29616,
+    15921,
+    29616,
+    13319,
+    29616,
+    7777,
+    236787,
+    52,
+    17698,
+    1463,
+    52,
+    236764,
+    2084,
+    236787,
+    52,
+    35410,
+    52,
+    1263,
+    6805,
+    29616,
+    24626,
+    24845,
+    52,
+    236755,
+    52,
+    236764,
+    52,
+    236760,
+    52,
+    1604,
+    2084,
+    236787,
+    52,
+    35410,
+    52,
+    5237,
+    15979,
+    24845,
+    52,
+    13319,
+    52,
+    1604,
+    2084,
+    236787,
+    52,
+    60688,
+    52,
+    1807,
+    47,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    26588,
+    528,
+    9079,
+    236881,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "tools",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Weather in Paris?"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Get the weather in a city.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "city": {
+         "type": "string",
+         "description": "City name"
+        },
+        "unit": {
+         "type": "string",
+         "enum": [
+          "c",
+          "f"
+         ]
+        }
+       },
+       "required": [
+        "city"
+       ]
+      }
+     }
+    }
+   ],
+   "add_generation_prompt": false,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\n<|tool>declaration:get_weather{description:<|\"|>Get the weather in a city.<|\"|>,parameters:{properties:{city:{description:<|\"|>City name<|\"|>,type:<|\"|>STRING<|\"|>},unit:{enum:[<|\"|>c<|\"|>,<|\"|>f<|\"|>],type:<|\"|>STRING<|\"|>}},required:[<|\"|>city<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nWeather in Paris?<turn|>\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    46,
+    163688,
+    236787,
+    828,
+    236779,
+    19323,
+    236782,
+    7777,
+    236787,
+    52,
+    3407,
+    506,
+    7606,
+    528,
+    496,
+    3207,
+    236761,
+    52,
+    236764,
+    19031,
+    29616,
+    15921,
+    29616,
+    13319,
+    29616,
+    7777,
+    236787,
+    52,
+    17698,
+    1463,
+    52,
+    236764,
+    2084,
+    236787,
+    52,
+    35410,
+    52,
+    1263,
+    6805,
+    29616,
+    24626,
+    24845,
+    52,
+    236755,
+    52,
+    236764,
+    52,
+    236760,
+    52,
+    1604,
+    2084,
+    236787,
+    52,
+    35410,
+    52,
+    5237,
+    15979,
+    24845,
+    52,
+    13319,
+    52,
+    1604,
+    2084,
+    236787,
+    52,
+    60688,
+    52,
+    1807,
+    47,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    26588,
+    528,
+    9079,
+    236881,
+    106,
+    107
+   ]
+  },
+  {
+   "name": "tool_call",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Weather in Paris?"
+    },
+    {
+     "role": "assistant",
+     "content": "",
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "get_weather",
+        "arguments": {
+         "city": "Paris"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "name": "get_weather",
+     "content": "{\"temp\": 21, \"sky\": \"clear\"}"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Get the weather in a city.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "city": {
+         "type": "string",
+         "description": "City name"
+        },
+        "unit": {
+         "type": "string",
+         "enum": [
+          "c",
+          "f"
+         ]
+        }
+       },
+       "required": [
+        "city"
+       ]
+      }
+     }
+    }
+   ],
+   "add_generation_prompt": true,
+   "enable_thinking": false,
+   "text": "<bos><|turn>system\n<|tool>declaration:get_weather{description:<|\"|>Get the weather in a city.<|\"|>,parameters:{properties:{city:{description:<|\"|>City name<|\"|>,type:<|\"|>STRING<|\"|>},unit:{enum:[<|\"|>c<|\"|>,<|\"|>f<|\"|>],type:<|\"|>STRING<|\"|>}},required:[<|\"|>city<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nWeather in Paris?<turn|>\n<|turn>model\n<|tool_call>call:get_weather{city:<|\"|>Paris<|\"|>}<tool_call|><|tool_response>response:get_weather{value:<|\"|>{\"temp\": 21, \"sky\": \"clear\"}<|\"|>}<tool_response|>",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    46,
+    163688,
+    236787,
+    828,
+    236779,
+    19323,
+    236782,
+    7777,
+    236787,
+    52,
+    3407,
+    506,
+    7606,
+    528,
+    496,
+    3207,
+    236761,
+    52,
+    236764,
+    19031,
+    29616,
+    15921,
+    29616,
+    13319,
+    29616,
+    7777,
+    236787,
+    52,
+    17698,
+    1463,
+    52,
+    236764,
+    2084,
+    236787,
+    52,
+    35410,
+    52,
+    1263,
+    6805,
+    29616,
+    24626,
+    24845,
+    52,
+    236755,
+    52,
+    236764,
+    52,
+    236760,
+    52,
+    1604,
+    2084,
+    236787,
+    52,
+    35410,
+    52,
+    5237,
+    15979,
+    24845,
+    52,
+    13319,
+    52,
+    1604,
+    2084,
+    236787,
+    52,
+    60688,
+    52,
+    1807,
+    47,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    26588,
+    528,
+    9079,
+    236881,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    48,
+    6639,
+    236787,
+    828,
+    236779,
+    19323,
+    236782,
+    13319,
+    236787,
+    52,
+    50429,
+    52,
+    236783,
+    49,
+    50,
+    6275,
+    236787,
+    828,
+    236779,
+    19323,
+    236782,
+    2394,
+    236787,
+    52,
+    14937,
+    7617,
+    1083,
+    236743,
+    236778,
+    236770,
+    236764,
+    623,
+    16012,
+    1083,
+    623,
+    9347,
+    25938,
+    52,
+    236783,
+    51
+   ]
+  },
+  {
+   "name": "tool_call",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Weather in Paris?"
+    },
+    {
+     "role": "assistant",
+     "content": "",
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "get_weather",
+        "arguments": {
+         "city": "Paris"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "name": "get_weather",
+     "content": "{\"temp\": 21, \"sky\": \"clear\"}"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Get the weather in a city.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "city": {
+         "type": "string",
+         "description": "City name"
+        },
+        "unit": {
+         "type": "string",
+         "enum": [
+          "c",
+          "f"
+         ]
+        }
+       },
+       "required": [
+        "city"
+       ]
+      }
+     }
+    }
+   ],
+   "add_generation_prompt": true,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\n<|tool>declaration:get_weather{description:<|\"|>Get the weather in a city.<|\"|>,parameters:{properties:{city:{description:<|\"|>City name<|\"|>,type:<|\"|>STRING<|\"|>},unit:{enum:[<|\"|>c<|\"|>,<|\"|>f<|\"|>],type:<|\"|>STRING<|\"|>}},required:[<|\"|>city<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nWeather in Paris?<turn|>\n<|turn>model\n<|tool_call>call:get_weather{city:<|\"|>Paris<|\"|>}<tool_call|><|tool_response>response:get_weather{value:<|\"|>{\"temp\": 21, \"sky\": \"clear\"}<|\"|>}<tool_response|><|channel>thought\n",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    46,
+    163688,
+    236787,
+    828,
+    236779,
+    19323,
+    236782,
+    7777,
+    236787,
+    52,
+    3407,
+    506,
+    7606,
+    528,
+    496,
+    3207,
+    236761,
+    52,
+    236764,
+    19031,
+    29616,
+    15921,
+    29616,
+    13319,
+    29616,
+    7777,
+    236787,
+    52,
+    17698,
+    1463,
+    52,
+    236764,
+    2084,
+    236787,
+    52,
+    35410,
+    52,
+    1263,
+    6805,
+    29616,
+    24626,
+    24845,
+    52,
+    236755,
+    52,
+    236764,
+    52,
+    236760,
+    52,
+    1604,
+    2084,
+    236787,
+    52,
+    35410,
+    52,
+    5237,
+    15979,
+    24845,
+    52,
+    13319,
+    52,
+    1604,
+    2084,
+    236787,
+    52,
+    60688,
+    52,
+    1807,
+    47,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    26588,
+    528,
+    9079,
+    236881,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    48,
+    6639,
+    236787,
+    828,
+    236779,
+    19323,
+    236782,
+    13319,
+    236787,
+    52,
+    50429,
+    52,
+    236783,
+    49,
+    50,
+    6275,
+    236787,
+    828,
+    236779,
+    19323,
+    236782,
+    2394,
+    236787,
+    52,
+    14937,
+    7617,
+    1083,
+    236743,
+    236778,
+    236770,
+    236764,
+    623,
+    16012,
+    1083,
+    623,
+    9347,
+    25938,
+    52,
+    236783,
+    51,
+    100,
+    45518,
+    107
+   ]
+  },
+  {
+   "name": "tool_call",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Weather in Paris?"
+    },
+    {
+     "role": "assistant",
+     "content": "",
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "get_weather",
+        "arguments": {
+         "city": "Paris"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "name": "get_weather",
+     "content": "{\"temp\": 21, \"sky\": \"clear\"}"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Get the weather in a city.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "city": {
+         "type": "string",
+         "description": "City name"
+        },
+        "unit": {
+         "type": "string",
+         "enum": [
+          "c",
+          "f"
+         ]
+        }
+       },
+       "required": [
+        "city"
+       ]
+      }
+     }
+    }
+   ],
+   "add_generation_prompt": false,
+   "enable_thinking": false,
+   "text": "<bos><|turn>system\n<|tool>declaration:get_weather{description:<|\"|>Get the weather in a city.<|\"|>,parameters:{properties:{city:{description:<|\"|>City name<|\"|>,type:<|\"|>STRING<|\"|>},unit:{enum:[<|\"|>c<|\"|>,<|\"|>f<|\"|>],type:<|\"|>STRING<|\"|>}},required:[<|\"|>city<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nWeather in Paris?<turn|>\n<|turn>model\n<|tool_call>call:get_weather{city:<|\"|>Paris<|\"|>}<tool_call|><|tool_response>response:get_weather{value:<|\"|>{\"temp\": 21, \"sky\": \"clear\"}<|\"|>}<tool_response|>",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    46,
+    163688,
+    236787,
+    828,
+    236779,
+    19323,
+    236782,
+    7777,
+    236787,
+    52,
+    3407,
+    506,
+    7606,
+    528,
+    496,
+    3207,
+    236761,
+    52,
+    236764,
+    19031,
+    29616,
+    15921,
+    29616,
+    13319,
+    29616,
+    7777,
+    236787,
+    52,
+    17698,
+    1463,
+    52,
+    236764,
+    2084,
+    236787,
+    52,
+    35410,
+    52,
+    1263,
+    6805,
+    29616,
+    24626,
+    24845,
+    52,
+    236755,
+    52,
+    236764,
+    52,
+    236760,
+    52,
+    1604,
+    2084,
+    236787,
+    52,
+    35410,
+    52,
+    5237,
+    15979,
+    24845,
+    52,
+    13319,
+    52,
+    1604,
+    2084,
+    236787,
+    52,
+    60688,
+    52,
+    1807,
+    47,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    26588,
+    528,
+    9079,
+    236881,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    48,
+    6639,
+    236787,
+    828,
+    236779,
+    19323,
+    236782,
+    13319,
+    236787,
+    52,
+    50429,
+    52,
+    236783,
+    49,
+    50,
+    6275,
+    236787,
+    828,
+    236779,
+    19323,
+    236782,
+    2394,
+    236787,
+    52,
+    14937,
+    7617,
+    1083,
+    236743,
+    236778,
+    236770,
+    236764,
+    623,
+    16012,
+    1083,
+    623,
+    9347,
+    25938,
+    52,
+    236783,
+    51
+   ]
+  },
+  {
+   "name": "tool_call",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Weather in Paris?"
+    },
+    {
+     "role": "assistant",
+     "content": "",
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "get_weather",
+        "arguments": {
+         "city": "Paris"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "name": "get_weather",
+     "content": "{\"temp\": 21, \"sky\": \"clear\"}"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Get the weather in a city.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "city": {
+         "type": "string",
+         "description": "City name"
+        },
+        "unit": {
+         "type": "string",
+         "enum": [
+          "c",
+          "f"
+         ]
+        }
+       },
+       "required": [
+        "city"
+       ]
+      }
+     }
+    }
+   ],
+   "add_generation_prompt": false,
+   "enable_thinking": true,
+   "text": "<bos><|turn>system\n<|think|>\n<|tool>declaration:get_weather{description:<|\"|>Get the weather in a city.<|\"|>,parameters:{properties:{city:{description:<|\"|>City name<|\"|>,type:<|\"|>STRING<|\"|>},unit:{enum:[<|\"|>c<|\"|>,<|\"|>f<|\"|>],type:<|\"|>STRING<|\"|>}},required:[<|\"|>city<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nWeather in Paris?<turn|>\n<|turn>model\n<|tool_call>call:get_weather{city:<|\"|>Paris<|\"|>}<tool_call|><|tool_response>response:get_weather{value:<|\"|>{\"temp\": 21, \"sky\": \"clear\"}<|\"|>}<tool_response|>",
+   "ids": [
+    2,
+    105,
+    9731,
+    107,
+    98,
+    107,
+    46,
+    163688,
+    236787,
+    828,
+    236779,
+    19323,
+    236782,
+    7777,
+    236787,
+    52,
+    3407,
+    506,
+    7606,
+    528,
+    496,
+    3207,
+    236761,
+    52,
+    236764,
+    19031,
+    29616,
+    15921,
+    29616,
+    13319,
+    29616,
+    7777,
+    236787,
+    52,
+    17698,
+    1463,
+    52,
+    236764,
+    2084,
+    236787,
+    52,
+    35410,
+    52,
+    1263,
+    6805,
+    29616,
+    24626,
+    24845,
+    52,
+    236755,
+    52,
+    236764,
+    52,
+    236760,
+    52,
+    1604,
+    2084,
+    236787,
+    52,
+    35410,
+    52,
+    5237,
+    15979,
+    24845,
+    52,
+    13319,
+    52,
+    1604,
+    2084,
+    236787,
+    52,
+    60688,
+    52,
+    1807,
+    47,
+    106,
+    107,
+    105,
+    2364,
+    107,
+    26588,
+    528,
+    9079,
+    236881,
+    106,
+    107,
+    105,
+    4368,
+    107,
+    48,
+    6639,
+    236787,
+    828,
+    236779,
+    19323,
+    236782,
+    13319,
+    236787,
+    52,
+    50429,
+    52,
+    236783,
+    49,
+    50,
+    6275,
+    236787,
+    828,
+    236779,
+    19323,
+    236782,
+    2394,
+    236787,
+    52,
+    14937,
+    7617,
+    1083,
+    236743,
+    236778,
+    236770,
+    236764,
+    623,
+    16012,
+    1083,
+    623,
+    9347,
+    25938,
+    52,
+    236783,
+    51
+   ]
+  }
+ ]
+}

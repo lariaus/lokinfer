@@ -9,7 +9,7 @@ in, streamed text out, on the Mac GPU and fully on the iPhone. Method and design
 
 | piece | where | what |
 |---|---|---|
-| tokenizer | `include/lokinfer/text/tokenizer.h`, `src/text/tokenizer*.cpp` | byte-level BPE from a compact `.lktok` file (Qwen2 / Llama 3 split schemes, NFC or none, `ignore_merges`), identical to Hugging Face `tokenizers`; streaming detokenizer with UTF-8 hold-back |
+| tokenizer | `include/lokinfer/text/tokenizer.h`, `src/text/tokenizer*.cpp` | byte-level BPE from a compact `.lktok` file (Qwen2 / Llama 3 split schemes, NFC or none, `ignore_merges`) or SentencePiece-style BPE (Gemma 4: byte fallback, `▁` read as a space, no pre-split), identical to Hugging Face `tokenizers`; streaming detokenizer with UTF-8 hold-back |
 | chat templates | `include/lokinfer/text/jinja.h`, `src/text/jinja*.cpp` | a Jinja-subset interpreter with transformers' environment (byte-identical renders), segments tagged template / user text |
 | sampler | `include/lokinfer/text/sampler.h` | bias, penalties, temperature, top-k, top-p, min-p, Gumbel-max with a counter RNG keyed by (seed, position, token) |
 | stop strings | `include/lokinfer/text/stop.h` | byte KMP with hold-back on the streamed text |
@@ -123,6 +123,7 @@ phone lacks), `dev.generate(pid, messages=[...], ...)` (same fields; every stamp
 | file | what |
 |---|---|
 | `tests/python/test_text_tokenizer.py` | goldens (both special-token modes), fuzz vs HF, converters identical, linear-time repetitive inputs |
+| `tests/python/test_text_tokenizer_gemma4.py` | the same for Gemma 4's SPM BPE (+ decode of every fuzz case, byte-fallback streaming) |
 | `tests/python/test_text_jinja.py`, `tests/unit/test_text_jinja.cpp` | templates of 10 families byte-identical to transformers |
 | `tests/python/test_text_sampler.py` | llama.cpp / HF sampler tables, chi-square, seeds, stop matcher |
 | `tests/models/test_llama3_e2e.py` | greedy goldens with teacher-forced near-tie continuation (O1), pipelined == sync, warm == cold, stop / context, chat templates + sanitized ids, sampled seeds, logits-path == GPU greedy, stop strings, teacher-forced KL gate (O5), injected-fault check; `--device=iphone` runs them on the phone |

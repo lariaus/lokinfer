@@ -7,7 +7,10 @@
 // Supported tokenizer.json families (anything else is a conversion error that names the field):
 //   - model BPE, byte-level (ByteLevel pre-tokenizer + decoder), no byte_fallback / dropout; ignore_merges on or off;
 //   - normalizer NFC (Qwen) or none (Llama 3, GLM-4, gpt-oss);
-//   - Split pre-tokenizer with the Qwen2 regex (\p{N}: single digits) or the Llama 3 regex (\p{N}{1,3}).
+//   - Split pre-tokenizer with the Qwen2 regex (\p{N}: single digits) or the Llama 3 regex (\p{N}{1,3});
+//   - or SentencePiece-style BPE (Gemma 4): byte_fallback, normalizer Replace(" " -> U+2581), decoder Replace +
+//     ByteFallback + Fuse. Decode concatenates bytes then replaces invalid UTF-8 like from_utf8_lossy; HF's ByteFallback
+//     gives one U+FFFD per byte of an invalid byte-fallback run instead (only invalid sequences differ).
 #pragma once
 #include <cstdint>
 #include <memory>
@@ -26,6 +29,9 @@ enum TokenizerFlags : uint32_t {
   kTokQwen2Split = 1u << 1,    // the Qwen2-family split regex (set for every supported file)
   kTokDigits3 = 1u << 2,       // \p{N}{1,3} instead of \p{N} (Llama 3, GLM-4)
   kTokIgnoreMerges = 1u << 3,  // a pre-token that is a vocabulary row is emitted as is, before any merge
+  // SentencePiece-style BPE (Gemma 4): no pre-split, BPE from the characters of each whole segment (U+2581 read as a
+  // space: entries are stored decoded), a character without a vocabulary row -> its byte-fallback rows (kind 4)
+  kTokSpm = 1u << 4,
 };
 
 class Tokenizer {
@@ -58,7 +64,7 @@ class Tokenizer {
   size_t size() const { return kinds_.size(); }
   uint32_t flags() const { return flags_; }
   bool isSpecial(int32_t id) const { return id >= 0 && static_cast<size_t>(id) < kinds_.size() && kinds_[id] == 3; }
-  bool isAdded(int32_t id) const { return id >= 0 && static_cast<size_t>(id) < kinds_.size() && kinds_[id] >= 2; }
+  bool isAdded(int32_t id) const { return id >= 0 && static_cast<size_t>(id) < kinds_.size() && (kinds_[id] == 2 || kinds_[id] == 3); }
   // The id whose bytes are exactly `piece` (vocabulary row or added token), -1 if none.
   int32_t idOf(std::string_view piece) const;
 
@@ -67,14 +73,16 @@ class Tokenizer {
   std::vector<uint8_t> file_;
   const uint32_t* offsets_ = nullptr;
   const uint8_t* blob_ = nullptr;
-  std::vector<uint8_t> kinds_;  // 0 unused, 1 vocab, 2 added, 3 added + special
+  std::vector<uint8_t> kinds_;  // 0 unused, 1 vocab, 2 added, 3 added + special, 4 byte-fallback row (SPM)
   uint32_t flags_ = 0;
   std::unordered_map<uint64_t, std::pair<uint32_t, int32_t>> merges_;  // (left << 32 | right) -> (rank, merged)
   std::unordered_map<std::string_view, int32_t> vocab_;                // raw bytes (views into file_) -> id
   std::vector<std::pair<std::string_view, int32_t>> added_;            // added tokens, longest first
   bool addedFirst_[256] = {};                                          // first bytes of added tokens (prefilter)
-  int32_t byteToken_[256] = {};                                        // single-byte tokens
+  int32_t byteToken_[256] = {};                                        // single-byte tokens (SPM: the <0xHH> rows)
   void bpe(std::string_view piece, std::vector<int32_t>& out) const;
+  void bpeSpm(std::string_view seg, std::vector<int32_t>& out) const;
+  void mergeSymbols(std::vector<int32_t>& ids, std::vector<int32_t>& out) const;
   void encodeSegment(std::string_view seg, std::vector<int32_t>& out) const;
   void encodeImpl(std::string_view text, int specialMode, std::vector<int32_t>& out) const;  // 0 parse, 1 text, 2 isolate
 };

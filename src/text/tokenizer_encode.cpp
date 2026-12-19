@@ -1,4 +1,4 @@
-// Byte-level BPE encode (phase 3 F2; Llama 3 added 2026-11-29): added-token split, NFC (Qwen) or none, the
+// BPE encode (phase 3 F2; Llama 3 added 2026-11-29; Gemma 4 SPM BPE 2026-12-19): added-token split, NFC (Qwen) or none, the
 // Qwen2-family pre-tokenizer split (hand-coded, no regex engine: llama.cpp's std::regex version overflowed the stack,
 // #21257), byte-level BPE by merge rank (O(n log n): heap of candidate merges over a linked symbol list, as HF
 // `tokenizers` and llama.cpp's llm_tokenizer_bpe_session), ignore_merges (Llama 3).
@@ -156,6 +156,37 @@ void Tokenizer::bpe(std::string_view piece, std::vector<int32_t>& out) const {
       return;
     }
   }
+  std::vector<int32_t> ids(piece.size());
+  for (size_t i = 0; i < piece.size(); ++i) ids[i] = byteToken_[static_cast<uint8_t>(piece[i])];
+  mergeSymbols(ids, out);
+}
+
+// SPM BPE (Gemma 4; HF tokenizers BPE::merge_word with byte_fallback): the initial symbols are the segment's UTF-8
+// characters (their vocabulary rows), a character without a row becomes its bytes' <0xHH> rows; then the merges by rank
+// over the whole segment (no pre-split: segments can be paragraphs, the heap keeps it O(n log n)).
+void Tokenizer::bpeSpm(std::string_view seg, std::vector<int32_t>& out) const {
+  std::vector<int32_t> ids;
+  ids.reserve(seg.size());
+  for (size_t i = 0; i < seg.size();) {
+    const auto b = static_cast<uint8_t>(seg[i]);
+    size_t n = b < 0x80 ? 1 : b < 0xC0 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4;
+    n = std::min(n, seg.size() - i);
+    auto it = vocab_.find(seg.substr(i, n));
+    if (it != vocab_.end()) {
+      ids.push_back(it->second);
+    } else {
+      for (size_t k = 0; k < n; ++k) ids.push_back(byteToken_[static_cast<uint8_t>(seg[i + k])]);
+    }
+    i += n;
+  }
+  mergeSymbols(ids, out);
+}
+
+void Tokenizer::mergeSymbols(std::vector<int32_t>& ids, std::vector<int32_t>& out) const {
+  if (ids.size() <= 1) {
+    out.insert(out.end(), ids.begin(), ids.end());
+    return;
+  }
   struct Sym {
     int32_t id;
     int32_t prev, next;  // -1 = none; id -1 = merged away
@@ -165,10 +196,9 @@ void Tokenizer::bpe(std::string_view piece, std::vector<int32_t>& out) const {
     int32_t pos, left, right;
     bool operator>(const Cand& o) const { return rank != o.rank ? rank > o.rank : pos > o.pos; }
   };
-  const auto n = static_cast<int32_t>(piece.size());
+  const auto n = static_cast<int32_t>(ids.size());
   std::vector<Sym> sym(static_cast<size_t>(n));
-  for (int32_t i = 0; i < n; ++i)
-    sym[static_cast<size_t>(i)] = {byteToken_[static_cast<uint8_t>(piece[static_cast<size_t>(i)])], i - 1, i + 1 < n ? i + 1 : -1};
+  for (int32_t i = 0; i < n; ++i) sym[static_cast<size_t>(i)] = {ids[static_cast<size_t>(i)], i - 1, i + 1 < n ? i + 1 : -1};
   std::priority_queue<Cand, std::vector<Cand>, std::greater<Cand>> heap;
   const auto consider = [&](int32_t pos) {
     if (pos < 0) return;
@@ -198,6 +228,12 @@ void Tokenizer::bpe(std::string_view piece, std::vector<int32_t>& out) const {
 
 void Tokenizer::encodeSegment(std::string_view seg, std::vector<int32_t>& out) const {
   if (seg.empty()) return;
+  if (flags_ & kTokSpm) {  // the normalizer maps " " to U+2581; entries are stored with " ": read U+2581 as " " too
+    if (seg.find("\xE2\x96\x81") == std::string_view::npos) return bpeSpm(seg, out);
+    std::string s(seg);
+    for (size_t i = s.find("\xE2\x96\x81"); i != std::string::npos; i = s.find("\xE2\x96\x81", i + 1)) s.replace(i, 3, " ");
+    return bpeSpm(s, out);
+  }
   const std::string norm = (flags_ & kTokNfc) ? nfc(seg) : std::string(seg);
   const std::vector<Cp> cps = decodeUtf8(norm);
   const bool digits3 = flags_ & kTokDigits3;

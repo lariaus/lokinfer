@@ -66,6 +66,7 @@ void bindText(nb::module_& parent) {
       }, nb::arg("id"), nb::arg("skip_special") = false)
       .def("id_of", [](const text::Tokenizer& t, const std::string& piece) { return t.idOf(piece); })
       .def("is_special", &text::Tokenizer::isSpecial)
+      .def("is_added", &text::Tokenizer::isAdded)
       .def_prop_ro("flags", &text::Tokenizer::flags)
       .def("__len__", &text::Tokenizer::size);
   m.def("convert_tokenizer_json", [](const std::string& path) {
