@@ -129,6 +129,10 @@
       {
        "title": "wider grouped tiles (BM 32 / BN 128): both slower, dropped",
        "status": "done"
+      },
+      {
+       "title": "thinnest L1 attention cells: g4ag 1024@1024 0.943, g4as 128@0 0.943",
+       "status": "todo"
       }
      ]
     },

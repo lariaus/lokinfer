@@ -110,6 +110,10 @@ Reuse: the Gemma 4 31B port (attention, norms, RoPE, head, Q4_0 GEMV / GEMM fami
         next: why the grouped tiles run 5.9 TFLOPS vs the dense Q4_0 GEMMs' 8.5)
         (10:35: research -> row-fragment skipping in the tiled grouped GEMM: experts -11 % at prefill 128; few-row
         from 256 tokens)
+  - [ ] thinnest L1 attention cells: g4ag global prefill 1024@1024 0.943, g4as sliding 128@0 0.943 (prefill 2048 split
+        12:03: experts 979 ms (parity with the reference's grouped GEMMs), dense Q4_0 842, attention 179)
+        Search online first: head-dim-512 flash attention on Apple GPUs (metal-flash-attention, MLX sdpa full / vector
+        kernels, llama.cpp flash_attn_ext dk512), the 31B port's g4ag diary entries (blocked path, BK 8 / 16).
 - [ ] G26.16 doc sweep (docs/models/gemma4-26b.md, how-to-port-model-details.md, diaries, guide details) + the normal
       Mac test suite (scripts/test.sh: unit + lit + default pytest; not the long / optional tiers)
       (10:30: docs/models/gemma4-26b.md drafted (results table after the L2 re-record), port plan status, guide
