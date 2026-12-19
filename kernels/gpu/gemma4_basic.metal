@@ -1315,6 +1315,74 @@ template [[host_name("lk_g4_gpv")]] kernel decltype(lk_g4_gpv<64>) lk_g4_gpv<64>
 template [[host_name("lk_g4_gpv_hd256_g2")]] kernel decltype(lk_g4_gpv<64, false, 16, false, 256, 2>)
     lk_g4_gpv<64, false, 16, false, 256, 2>;
 
+// lk_g4_gpv_h<BN, WN> (2026-12-19, G26X.5; 64 x 64 / 128 threads lost 7 %, removed; user-approved half P for the long-key global P V): P = E * scale rounded to
+// HALF in the A loader, then the stock half lkm::Gemm 64 x BN x 32 loop (the score GEMM's, ~9.5 TF/s; the float-P
+// loop runs ~7.3). Industry practice (FlashAttention-2 / 3, FlashInfer, TensorRT-LLM fmha, vLLM, llama.cpp CUDA and
+// Metal tensor kernels): P rounded to the input type before P V, max / sums / O in float. Accuracy bar of this path:
+// FlashAttention's, error vs float64 <= 2 x a plain fp16 implementation's (test_attention_g4_pf_blocked512_half).
+// grid (512 / BN, rows / 64); threads 64 * WN
+template <short BN, short WN>
+kernel void lk_g4_gpv_h(const device float* sd [[buffer(0)]], const device float2* st [[buffer(1)]],
+                        const device half* vc [[buffer(2)]], device half* out [[buffer(3)]],
+                        constant LkG4BqParams& p [[buffer(4)]], uint3 tg [[threadgroup_position_in_grid]],
+                        ushort tid [[thread_index_in_threadgroup]], ushort sg [[simdgroup_index_in_threadgroup]],
+                        ushort lane [[thread_index_in_simdgroup]]) {
+  constexpr short HD = 512, G = 8, BM = 64, BK = 32, NT = 64 * WN, TPR = NT / BM, CPT = BK / TPR;
+  using gk = lkm::Gemm<half, half, BM, BN, BK, 2, WN, false, false, float>;
+  const int h = int(p.h), m0 = int(p.mb) + int(tg.y) * BM, n0 = int(tg.x) * BN;
+  const int tl = min(int(p.t) - 1, (m0 + BM - 1) / G);
+  const int kEnd = int(p.pos) + tl + 1;
+  const int lastT = (kEnd - 1) / kBqBN;
+  threadgroup half As[gk::tgp_mem_size_a];
+  threadgroup half Bs[gk::tgp_mem_size_b];
+  // A loader: row ar, CPT consecutive keys at ac; TPR threads per row (adjacent lanes)
+  const short ar = tid / TPR, ac = (tid % TPR) * CPT;
+  const device float* asrc = sd + size_t(m0 - int(p.mb) + ar) * (size_t(p.nt) * kBqBN) + ac;
+  const device float2* srow = st + size_t(m0 - int(p.mb) + ar) * p.nt;
+  float rmax = -INFINITY;
+  for (int i = tid % TPR; i <= lastT; i += TPR) rmax = max(rmax, srow[i].x);
+  for (short o = 1; o < TPR; o <<= 1) rmax = max(rmax, simd_shuffle_xor(rmax, o));
+  float rsum = 0.f;
+  for (int i = tid % TPR; i <= lastT; i += TPR) rsum += srow[i].x == -INFINITY ? 0.f : srow[i].y * fast::exp(srow[i].x - rmax);
+  for (short o = 1; o < TPR; o <<= 1) rsum += simd_shuffle_xor(rsum, o);
+  const float rinv = rsum > 0.f ? 1.f / rsum : 0.f;
+  threadgroup half* adst = As + ar * gk::lda_tgp + ac;
+  const int kvstride = int(p.kv_heads) * HD;
+  thread typename gk::mma_t mma(sg, lane);
+  thread typename gk::loader_b_t lb(vc + h * HD + n0, kvstride, Bs, sg, lane);
+  for (int k = 0; k < kEnd; k += BK) {
+    const float2 tsv = srow[k / kBqBN];
+    const float c = tsv.x == -INFINITY ? 0.f : fast::exp(tsv.x - rmax) * rinv;
+    half4 pa[CPT / 4];
+    _Pragma("clang loop unroll(full)") for (short v = 0; v < CPT / 4; ++v) {
+      const int key = k + ac + 4 * v;
+      float4 e = key + 3 < kEnd ? *(const device float4*)(asrc + k + 4 * v)
+                                : float4(key < kEnd ? asrc[k + 4 * v] : 0.f, key + 1 < kEnd ? asrc[k + 4 * v + 1] : 0.f,
+                                         key + 2 < kEnd ? asrc[k + 4 * v + 2] : 0.f, 0.f);
+      pa[v] = half4(e * c);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    _Pragma("clang loop unroll(full)") for (short v = 0; v < CPT / 4; ++v) *(threadgroup half4*)(adst + 4 * v) = pa[v];
+    if (k + BK <= kEnd) lb.load_unsafe();
+    else lb.load_rows(short(kEnd - k));
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    mma.mma(As, Bs);
+    lb.next();
+  }
+  const int qstride = int(p.q_heads) * HD;
+  constexpr short TM = gk::mma_t::TM, TN = gk::mma_t::TN;
+  for (short i = 0; i < TM; ++i) {
+    const int m = m0 + mma.sm + i * gk::mma_t::TM_stride;
+    if (m >= int(p.t) * G) continue;
+    device half* orow = out + size_t(m / G) * qstride + (h * G + m % G) * HD + n0 + mma.sn;
+    for (short j = 0; j < TN; ++j) {
+      const thread auto& f = mma.Ctile.frag_at(i, j);
+      *(device half2*)(orow + j * gk::mma_t::TN_stride) = half2(f.x, f.y);
+    }
+  }
+}
+template [[host_name("lk_g4_gpv_h128")]] kernel decltype(lk_g4_gpv_h<128, 4>) lk_g4_gpv_h<128, 4>;
+
 // lk_g4_gpv8 (2026-12-15, L1 g4ag 1024@1024: P V at ~7.3 TFLOPS vs the score GEMM's ~8.4; research: MLX's P V is the
 // same 64x64x16 2x2 tile with half P, ours stages P as float, twice the bytes): 64 x 128 output tiles, 256 threads
 // (2 x 4 simdgroups of 32 x 32, the same registers per simdgroup as lk_g4_gpv) -> each float P tile staged once per
@@ -1329,7 +1397,8 @@ kernel void lk_g4_gpv8(const device float* sd [[buffer(0)]], const device float2
   const int tl = min(int(p.t) - 1, (m0 + kBqBM - 1) / G);
   const int kEnd = int(p.pos) + tl + 1;
   // (2026-12-19: double-buffered A / B tiles, one barrier per 16 keys, lost 5-10 % at 1024 rows @ 1024-7168; P read
-  // straight from the scratch into registers with BK 32 and only V staged lost 27 % at 1024 @ 5120: diary)
+  // straight from the scratch into registers with BK 32 and only V staged lost 27 % at 1024 @ 5120; simdgroup barriers
+  // around the MMA batch 9 %; the tile scale once per 64 keys: noise: diary)
   constexpr short SA = kBqBM * LDA2, SB = BK2 * LDB;
   threadgroup float As[SA];
   threadgroup half Bs[SB];

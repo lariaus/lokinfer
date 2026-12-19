@@ -36,7 +36,7 @@
     },
     {
      "status": "doing",
-     "title": "G26X.5 L1: 0 losers; widening 4 thin cells (doing: global attention P V)",
+     "title": "G26X.5 L1: 1 loser (global attention 1024@7168 1.012); half-P P V flipped 3072 / 5120",
      "eta_hours": 8
     },
     {

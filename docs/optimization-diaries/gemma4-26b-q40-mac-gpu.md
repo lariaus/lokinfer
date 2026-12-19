@@ -342,3 +342,57 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   than baseline (worst over 10^5 x tolerance), so float P staging stays (the 12-15 design note confirmed). Forcing
   g4.pf_blocked512 1 on the whole file also fails 9 t=1 fused-qkv decode cases: outside the path's domain (production
   uses it from 48 rows), not a bug.
+- 19:21-19:25 research pass (sources read: the reference's scaled_dot_product_attention.cpp use_blocked_d512 /
+  sdpa_full_self_attention_blocked, its steel gemm.h / mma.h / matmul.cpp; metal-flash-attention GEMMKernel* /
+  AttentionKernel*; llama.cpp fa_common.metal; philipturner/metal-benchmarks "Matrix FFMA" table):
+  - The fastest reference's D 512 causal prefill on pre-M5 chips runs blocks of 256 query rows x G: Q K^T GEMM, mask,
+    block softmax writing normalized P in HALF, then P V as its plain half GEMM (that is where its ~9.7 TF/s comes from).
+  - Float vs half A operand: same matrix FMA rate on M1 / M2 (101.7 vs 102.5 per core-cycle); half only saves registers
+    and threadgroup bytes. Implied M2 Max matrix peak ~10.8 TF/s: reference GEMM ~90 %, our P V ~68 %.
+  - metal-flash-attention: async 2D copies by one simdgroup + one barrier, 48x48x24 blocks with an FP32 operand.
+  - llama.cpp (D 512): 8 query rows, float P and O in threadgroup memory, V straight from device: low intensity.
+  - Steel loop details ours lacks: simdgroup_barrier(mem_none) between fragment loads and the MMA batch.
+- 19:25 half P accuracy, measured on the new blocked test (t256): up to 4.9 % of the output elements beyond the
+  tolerance (19285 / 393216 at 48 rows). Decision: float P stays; matching the reference's half P would trade accuracy
+  for speed.
+- 19:26-19:30 pilot vs MLX: t256sb (simdgroup_barrier(mem_none) around the MMA batch, as the reference's steel loop;
+  61 GPRs) 1024@3072 / 5120 1.093 / 1.089 vs default 0.985 / 1.026 -> rejected, removed.
+- 19:30-19:34 scratch chunks sized for the 48 MB SLC with the now-real overlap (g4.pf_bq_overlap 1): 1024@5120 chunk 32 /
+  64 MB 1.311 / 1.182, 32 MB + 3 slots 1.223 vs default (256 MB, overlap 2) 1.001 -> rejected (small chunks shrink the
+  grids; the scores' SLC residency does not pay for it).
+- 19:34 counters (new bench case 'attention_g4 26b global T=1024 pos=4096'; score + P V kernels together): ALU limiter
+  ~80 %, F32 utilization 71 %, threadgroup load limiter 9 %, buffer read 13.5 %, compute occupancy 20 %: ALU-issue
+  bound. The P V K loop spends ~27 address / immediate ops + an exp + a stats load per 32 MMAs.
+- 19:35-19:39 t256u4: the K loop unrolled per 64-key score tile (scale once per tile) took 77 GPRs (full unroll) / 71
+  (no unroll): 2 threadgroups per core instead of 3; final form = one loop, the scale recomputed only at tile starts:
+  68 GPRs (768 threads, unchanged occupancy), tests 32 passed. Pilot racing.
+- 19:40-19:42 t256u4 pilot vs MLX: 1024@3072 1.010 vs default 0.986, 1024@5120 1.015 vs 1.026 (both ci95 overlap):
+  no clear win -> rejected, removed. Five P V loop variants lost today; next: profile the reference on the same cell
+  (where its time goes, kernel by kernel) and autotune the existing options per shape before another kernel variant.
+- 19:40-19:42 t256u4 pilot vs MLX: 1024@3072 1.010 vs default 0.986, 1024@5120 1.015 vs 1.026 (both ci95 overlap):
+  no clear win -> rejected, removed. Five P V loop variants lost today; next: profile the reference on the same cell
+  (where its time goes, kernel by kernel) and autotune the existing options per shape before another kernel variant.
+- 19:43-19:50 the reference profiled on the same cell (its causal sdpa at 16 q / 2 kv heads, hd 512, 1024 @ 4096 keys,
+  GPU counters template): blocked D 512 path = Q K^T steel GEMM (64x64x16, 2x2 simdgroups, 128 threads) ~ the same time
+  as its P V steel GEMM on HALF P, + looped softmax (~6 %) + scale copy (~1 %); ALU limiter 91 %, F32 utilization 80 %,
+  compute occupancy 30 % (ours: 80 % / 71 % / 20 %). Its P V speed comes with half P: its output fails our attention
+  test bound on every shape of test_attention_g4_pf_blocked512 + 1024@1024 (9-25 % of the elements beyond tolerance;
+  our half-P probe: <= 4.9 %, our float P: 0). Our accuracy bar is far stricter than the reference's.
+- 19:52-20:00 research (P precision practice, sources read): FlashAttention-2 (flash_fwd_kernel.h: convert_type of the
+  score accumulator to fp16 / bf16 before P V) and 3, FlashInfer (P cast to the input type, row sum from the rounded
+  values), TensorRT-LLM fmha_v2, vLLM's Triton attention, PyTorch mem-efficient, llama.cpp CUDA fattn-mma and its Metal
+  tensor kernel all round P to the input type; float P: MLX's steel attention, PyTorch's math backend, llama.cpp
+  Metal's default kernel. Test bars: FlashAttention-2 max error vs an fp32 golden <= 2 x a plain fp16 implementation's
+  (which itself rounds P); FlashAttention-3 the same + one output rounding step; PyTorch 3-4 x; llama.cpp NMSE 5e-4.
+  Known failures are fp16 accumulators / scores, not P rounding. User decision (20:00): use the rounding.
+- 20:00-20:04 lk_g4_gpv_h<BN, WN> (g4.pf_bq_bn_long h64 / h128): P = E * scale rounded to half in the A loader, then
+  the stock half lkm::Gemm 64 x BN x 32 loop (the score GEMM's). Registers 76 (h64, 640 threads) / 66 (h128, 768).
+  New test_attention_g4_pf_blocked512_half on FlashAttention-2's bar (+ one fp16 ulp floor): 16 passed; negative
+  control (P scaled by 1.01) fails all 16. The float-P kernels keep the strict bound.
+- 20:04-20:08 pilot vs MLX (CHAIN=1 BLOCK_S=1): 1024@3072 t256 0.977 (ci95 0.969..1.011, tie) / h64 1.066 / h128 0.974
+  (0.939..0.992, 88 % pair wins); 1024@5120 t256 1.025 (0 % wins) / h64 1.077 / h128 0.987 (0.978..0.990, 100 %).
+  h128 flips both ties to wins; h64 (64 x 64, 128 threads, 76 GPRs) lost and was removed. Guard race of the other
+  long-key cells (1024@1024, 1024@7168: t256 vs h128) before the default changes.
+- 20:09-20:14 guard race (t256 vs h128): 1024@1024 0.895 -> 0.860; 1024@7168 1.030 (ci95 1.031..1.057: the float-P
+  kernel LOSES here now; 0.990 at 18:42 was another tie) -> 1.012. h128 = gemma4moe default (g4.pf_bq_bn_long);
+  kernel tests 276 passed; 26B model + E2E goldens 16 + 12 passed. 1 loser left: 1024@7168.

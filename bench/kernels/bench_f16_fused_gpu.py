@@ -117,6 +117,13 @@ def g4g_case(name, t, pos):
     return name, [(f16, (t, 32 * 512), 0.05), (f16, (cap, 2048), 1.0), (f16, (cap, 2048), 1.0), ("pos", pos)], fn, fn
 
 
+def g4g26_case(name, t, pos):
+    # Gemma 4 26B-A4B global layer (hd 512, 16 q / 2 kv heads, G 8; 2026-12-19, L1 g4agq 1024@5120 at parity with MLX)
+    cap = pos + t
+    fn = lambda q, k, v, p: F.attention_g4_dec_f16_gpu(q, k, v, p, q_heads=16, kv_heads=2, scale=1.0)
+    return name, [(f16, (t, 16 * 512), 0.05), (f16, (cap, 1024), 1.0), (f16, (cap, 1024), 1.0), ("pos", pos)], fn, fn
+
+
 def q38a_case(name, t, pos):
     # Qwen3.8 27B full-attention layer (hd 256, 24 q / 4 kv heads, G 6; 2026-12-18): attention_g4_dec (G 6 flash
     # prefill rows >= g4.pf6_min_rows, LOKINFER_G4_PF6_BK picks the key tile)
@@ -244,6 +251,7 @@ def cases(iphone: bool):
     out.append(gemm_case("gemm_add llama8b down M=2048 [14336x4096]", 2048, 14336, 4096, "add"))
     # Gemma 4 global (hd 512, 4 kv heads) prefill attention (2026-12-15, L1 g4ag 1024@1024 loser: blocked path counters)
     out.append(g4g_case("attention_g4 global T=1024 pos=1024", 1024, 1024))
+    out.append(g4g26_case("attention_g4 26b global T=1024 pos=4096", 1024, 4096))
     # Gemma 4 26B-A4B routed experts (2026-12-19, L1 moe 512 at parity with MLX)
     for m in (1, 128, 512, 1024):
         out.append(g4moe_case(f"moe_experts g4moe M={m}", m))

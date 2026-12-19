@@ -288,6 +288,53 @@ def test_attention_g4_pf_blocked512(pv, overlap, chunk, t, pos):
               extra=4 * _attn_extra(vc, pos + t), what=f"attention_g4 blocked512 {pv} {overlap} {chunk}")
 
 
+def _ref_f16_plain(q, kc, vc, pos, q_heads, kv_heads):
+    """A plain fp16 causal attention (FlashAttention-2's test baseline, attention_ref upcast=False): fp16 scores,
+    softmax rounded to fp16, fp16 P V."""
+    t, cq = q.shape
+    hd = cq // q_heads
+    keys = pos + t
+    kd = torch.from_numpy(kc[:keys]).reshape(keys, kv_heads, hd)
+    vd = torch.from_numpy(vc[:keys]).reshape(keys, kv_heads, hd)
+    qd = torch.from_numpy(q).reshape(t, q_heads, hd)
+    mask = torch.arange(keys)[None, :] > (pos + torch.arange(t))[:, None]
+    out = torch.empty(t, q_heads, hd, dtype=torch.float16)
+    for h in range(q_heads):
+        gi = h // (q_heads // kv_heads)
+        sc = qd[:, h] @ kd[:, gi].T
+        sc[mask] = -torch.inf
+        out[:, h] = torch.softmax(sc.float(), -1).to(torch.float16) @ vd[:, gi]
+    return out.reshape(t, cq)
+
+
+@pytest.mark.parametrize("pv,overlap,chunk", [("h128", "2", "256"), ("h128", "1", "1"), ("h128", "0", "1")])
+@pytest.mark.parametrize("t,pos", [(48, 0), (100, 1200), (600, 0), (300, 1700)])
+def test_attention_g4_pf_blocked512_half(pv, overlap, chunk, t, pos):
+    """The half-P P V kernels (lk_g4_gpv_h128, g4.pf_bq_bn_long h128) on FlashAttention-2's accuracy bar: max error
+    vs float64 <= 2 x the max error of a plain fp16 implementation (fp16 scores / P / P V), + one fp16 ulp of the
+    output (FlashAttention-3's absolute floor). Half P fails the stricter float-P bound of the other attention tests."""
+    import lokinfer as lk
+    qh, kvh, hd = 16, 2, 512
+    r = rng(t + pos + 5)
+    q = h16(r, t, qh * hd, scale=0.15)
+    kc, vc = h16(r, pos + t, kvh * hd, scale=0.6), h16(r, pos + t, kvh * hd)
+    T = lambda a: lk.TensorType({np.float16: lk.f16, np.int64: lk.i64}[a.dtype.type], list(a.shape))
+    args = [q, kc, vc, np.array([pos], np.int64)]
+
+    def fn(q_, k_, v_, p_):
+        g = lambda a: lk.ops.to_gpu(a)
+        return lk.ops.to_cpu(F.attention_g4_dec_f16_gpu(g(q_), g(k_), g(v_), p_, q_heads=qh, kv_heads=kvh))
+    opts = {"g4.pf_blocked512": "48", "g4.pf_bq_bn": pv, "g4.pf_bq_bn_long": pv, "g4.pf_bq_long_keys": "1",
+            "g4.pf_bq_overlap": overlap, "g4.pf_bq_chunk_mb": chunk}
+    got = lk.compile(fn, input_types=[T(a) for a in args], options=opts)(*[lk.from_numpy(a) for a in args]).numpy()
+    ref = _ref(q, kc, vc, pos, qh, kvh, 0, 1.0).numpy()
+    plain = _ref_f16_plain(q, kc, vc, pos, qh, kvh).numpy().astype(np.float64)
+    err = np.abs(got.astype(np.float64) - ref).max()
+    base = np.abs(plain - ref).max()
+    ulp = np.spacing(np.abs(ref).max().astype(np.float16)).astype(np.float64)
+    assert np.isfinite(got).all() and err <= 2 * base + ulp, f"{pv}: err {err:.3g} vs plain fp16 {base:.3g}"
+
+
 def _g6_case(var, t, pos, splits, extra):
     """hd 256, G 6 (Qwen3.8 27B: 24 q / 4 kv heads, scale 1/16) on every g4.dec_g6 variant; one split = the
     direct-write path."""

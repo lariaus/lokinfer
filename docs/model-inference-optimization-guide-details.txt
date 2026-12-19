@@ -1184,3 +1184,11 @@ Negative-control the test before trusting a "forced option" run (2026-12-19). Fo
 environment variable proves nothing if the test shapes never reach the path the option controls (a size threshold,
 a model-only setting). Break the kernel on purpose (e.g. write a constant), run the tests: if they still pass, the path
 is uncovered; add a test that forces the path's own entry thresholds through compile options, and repeat the control.
+
+Match the accuracy bar to industry practice before ruling out a speed trick (2026-12-19). A test bound stricter than
+every production kernel's can silently forbid the standard fast path: lokinfer's attention bound (about one fp16 step
+of the output) rejected half-precision softmax probabilities, which FlashAttention-2 / 3, FlashInfer, TensorRT-LLM,
+vLLM and llama.cpp CUDA all use; the fastest reference's own output failed that bound on 9-25 % of the elements. The
+standard bar is relative: max error vs an fp32 / fp64 golden <= 2-4 x the error of a plain same-precision
+implementation (FlashAttention-2: 2 x; PyTorch: 3-4 x) + one output rounding step. Measure the reference against your
+bar, then decide with the user; keep the strict bound for the paths that do not take the trick.

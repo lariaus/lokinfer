@@ -23,7 +23,11 @@ every row). CHAIN 16 for decode rows, 4 for prefill rows, CHAIN 1 + BLOCK_S 1 fo
 attention at 1024@>=1024: chained evaluations > 100 ms broke the block split). Batch script: one process per case,
 8 blocks per row.
 
-## Scorecard: 52 / 52 cells measured, all ahead of both references (18:58); thin (>= 0.975 vs the faster reference): global prefill attention 1024@3072 / 5120 / 7168 0.999 / 0.992 / 0.990, ffn 1024 0.948 (re-raced 19:11 with CHAIN=1 BLOCK_S=1, one process per arm; moe.grouped_bm 32 / 64 = 1.026 / 1.213, moe.fr_min_t 512 = 1.007, all rejected);  widened 19:05: oq / og 256 0.935 / 0.950 (f16.q40_k64_min_n 2817; og 256 had drifted 0.985 -> 1.011 -> 0.976 within the session); g4asq 51@1180 0.984. Flips this phase: qkv / qkg / og 51 (f16.q8_big_min_rows 48), oq 51 (f16.q40_k64_unaligned 40,100), global attention 51@1180 / 3072 / 5120 / 7168 (g4.pf_bq_overlap 2), oq 128 (64x32 tile for the o GEMM at 128 rows), og 128 + og 256 (f16.q8_splitk 0)
+## Scorecard (20:14): 52 / 52 measured; 51 won, 1 LOSER: global attention 1024@7168 1.012 vs MLX (half-P P V
+lk_g4_gpv_h128 default from 1536 keys: 1024@1024 0.860, 3072 0.974, 5120 0.987, all CI95 below 1.0). History: 19:59
+52 measured; 51 won, 1 tie counted as a LOSER (global attention 1024@5120, see Open; corrected
+19:58: at 18:42 it read 0.992 with a 0.966..1.048 range and 75 % pair wins, a tie, and was miscounted as won). Win rule
+from now: the pair-ratio CI95 entirely below 1.0 (or >= ~90 % pair wins), else tie = loser. Earlier header (18:58): thin (>= 0.975 vs the faster reference): global prefill attention 1024@3072 / 5120 / 7168 0.999 / 0.992 / 0.990, ffn 1024 0.948 (re-raced 19:11 with CHAIN=1 BLOCK_S=1, one process per arm; moe.grouped_bm 32 / 64 = 1.026 / 1.213, moe.fr_min_t 512 = 1.007, all rejected);  widened 19:05: oq / og 256 0.935 / 0.950 (f16.q40_k64_min_n 2817; og 256 had drifted 0.985 -> 1.011 -> 0.976 within the session); g4asq 51@1180 0.984. Flips this phase: qkv / qkg / og 51 (f16.q8_big_min_rows 48), oq 51 (f16.q40_k64_unaligned 40,100), global attention 51@1180 / 3072 / 5120 / 7168 (g4.pf_bq_overlap 2), oq 128 (64x32 tile for the o GEMM at 128 rows), og 128 + og 256 (f16.q8_splitk 0)
 
 | cell | ours / MLX | ours / llama.cpp | vs the faster |
 |---|---|---|---|
@@ -80,6 +84,7 @@ attention at 1024@>=1024: chained evaluations > 100 ms broke the block split). B
 | emb 1 | 0.096 | 0.125 | 0.125 |
 | emb 1024 | 0.722 | 0.592 | 0.722 |
 
-Open (G26X.5, widen): the thin cells above. The global long-key attention is P V-bound: lk_g4_gpv8 runs ~7.3 TF/s
+Open (G26X.5, widen): the thin cells above. 19:21-19:29 re-measurements of global attention 1024@5120 vs MLX (same
+defaults, pilot races): 1.016, then 1.026 (0 % wins; 1024@3072 0.985): this cell is back to a LOSER until fixed. The global long-key attention is P V-bound: lk_g4_gpv8 runs ~7.3 TF/s
 vs the score GEMM's ~9.1 (prof-lokinfer run --dispatch-times, 18:39); thin margins move by 2-4 % with the machine state
 (og 256 crossed 1.0 twice), so a cell counts as safely won at <= ~0.97.

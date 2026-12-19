@@ -2837,3 +2837,13 @@ Night (phone back, autonomous):
 - 19:12-19:17: G26X.5 P V: lk_g4_gpv8_da (P straight into registers, BK 32, 67 GPRs), tests 201 passed forced; pilot race 1024@5120 vs MLX.
 - 19:21: P V t256da pilot 1.274 vs default 1.016 at 1024@5120 -> rejected, removed. Back to research before the next P V try.
 - 19:21-19:23: test gap: no kernel test reached the blocked hd 512 path (512-row threshold); new test_attention_g4_pf_blocked512 (24 cases, negative control: broken gpv8 fails 16). Half P re-checked: fails accuracy, float P stays.
+- 19:21-19:26: P V research (reference D 512 path = half P + stock GEMM; float/half MMA same rate); half P measured: up to 4.9 % of elements beyond tolerance -> float P stays. Committed 0d146b2. Pilot: t256sb (simdgroup barriers around the MMA batch, 61 GPRs).
+- 19:26-19:39: P V: t256sb 1.09 rejected; SLC-sized chunks 1.18-1.31 rejected; counters: ALU-issue bound (ALU limiter ~80 %); t256u4 (tile scale once per 64 keys, 68 GPRs) racing.
+- 19:42: t256u4 rejected (noise / worse at 3072), removed. Next: reference profile at 1024@5120 + option autotune.
+- 19:42: t256u4 rejected (noise / worse at 3072), removed. Next: reference profile at 1024@5120 + option autotune.
+- 19:43-19:50: reference profiled at 1024@5120 (P V = half-P GEMM, occupancy 30 % vs our 20 %); its output fails our test bound (9-25 % of elements) -> asking the user about half P for this path.
+- 19:56-19:59: user asked how 0 losers became 1: no code change on the path (byte-identical since the 18:42 race); the 18:42 0.992 was a tie (0.966..1.048, 75 % pair wins) miscounted as won. Scorecard header corrected; win rule = CI95 below 1.0.
+- 19:52-20:04: P precision research (industry = half P; bars = 2-4 x plain fp16 error); user: use the rounding. lk_g4_gpv_h64 / h128 (half P on the stock half GEMM loop) + FA2-bar test (16 passed, negative-controlled); pilot race vs MLX at 1024@3072 / 5120.
+- 20:04-20:09: half-P pilot: h128 flips both ties (3072 0.974, 5120 0.987, CI below 1.0); h64 removed. Guard race 1024@1024 / 7168 running.
+- 20:09-20:14: guard race: h128 better on all 4 long-key cells (1024@1024 0.860); 7168 1.030 -> 1.012 still a loser. h128 default; kernel tests 276 passed; 26B model/E2E tests running.
+- 20:14-20:19: 26B model + E2E goldens (--run-slow, this model only) with h128 default: 16 + 12 passed.

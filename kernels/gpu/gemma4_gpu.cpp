@@ -309,8 +309,10 @@ Status prepareG4Dec(PrepareCtx& pc, const Op&, void** state) {
     // 1024@1024: 64 0.723 / 0.859 / 1.036-1.047, t256 0.751 / 0.862 / 1.005-1.016; ten other P V designs lost: diary)
     for (int l = 0; l < 2; ++l) {
       const std::string v = kernelSetting(pc, l ? "g4.pf_bq_bn_long" : "g4.pf_bq_bn", l ? "t256" : "64");
-      s->gpvv[l] = v == "t256" ? G4DecState::Gpv{pc.gpu->pipeline("lk_g4_gpv8"), 128, 256}
-                               : G4DecState::Gpv{pc.gpu->pipeline("lk_g4_gpv"), 64, 128};
+      // h128 = lk_g4_gpv_h128 (half P on the stock half GEMM loop, 64 x 128; G26X.5 2026-12-19)
+      s->gpvv[l] = v == "t256"   ? G4DecState::Gpv{pc.gpu->pipeline("lk_g4_gpv8"), 128, 256}
+                   : v == "h128" ? G4DecState::Gpv{pc.gpu->pipeline("lk_g4_gpv_h128"), 128, 256}
+                                 : G4DecState::Gpv{pc.gpu->pipeline("lk_g4_gpv"), 64, 128};
     }
     s->bqLongKeys = std::stoll(kernelSetting(pc, "g4.pf_bq_long_keys", "1536"));
     s->bqSlots = std::clamp<int64_t>(std::stoll(kernelSetting(pc, "g4.pf_bq_slots", "2")), 2, 4);

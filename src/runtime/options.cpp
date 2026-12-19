@@ -500,7 +500,7 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"g4.pf_bq_qk", "LOKINFER_G4_PF_BQ_QK", "model",
        "Gemma 4 blocked hd 512 prefill attention, folded score kernel (when g4.pf_bq_hm does not apply): pf16 (default, register prefetch) or bk16"},
       {"g4.pf_bq_bn_long", "LOKINFER_G4_PF_BQ_BN_LONG", "model",
-       "Gemma 4 blocked hd 512 prefill attention: P V kernel from g4.pf_bq_long_keys keys, t256 (default: 64 x 128 tiles, 256 threads) or 64"},
+       "Gemma 4 blocked hd 512 prefill attention: P V kernel from g4.pf_bq_long_keys keys, t256 (default: 64 x 128 tiles, 256 threads), h128 (half P on the stock half GEMM loop, 64 x 128 tiles) or 64"},
       {"g4.pf_bq_long_keys", "LOKINFER_G4_PF_BQ_LONG_KEYS", "model",
        "Gemma 4 blocked hd 512 prefill attention: key count from which g4.pf_bq_bn_long applies (default 1536)"},
       {"g4.pf_bq_hm", "LOKINFER_G4_PF_BQ_HM", "model",

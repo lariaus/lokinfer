@@ -166,7 +166,12 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       rejected: double-buffered P V, split-K at 51 rows, 32x64 tile, 288 MB chunk; doing: widen the thin cells
       (global attention 1024@3072 / 5120 / 7168 0.999 / 0.992 / 0.990: P V 7.3 vs 9.1 TF/s; ffn 1024 0.948 (19:11 re-race,
       CHAIN=1; grouped_bm 32 / 64, fr_min_t 512 all slower),
-      g4asq 51@1180 0.984) to <= ~0.97; widened 19:05: oq / og 256 0.935 / 0.950 (f16.q40_k64_min_n 2817); 4 thin cells left, doing P V)
+      g4asq 51@1180 0.984) to <= ~0.97; widened 19:05: oq / og 256 0.935 / 0.950 (f16.q40_k64_min_n 2817); 4 thin cells left, doing P V;
+      19:29: global 1024@5120 re-measured 1.016 / 1.026 = loser again; P V tries rejected: direct-register P 1.274,
+      simdgroup barriers 1.09, half P fails accuracy (4.9 % of elements); racing SLC-sized scratch chunks + overlap;
+      19:59 win rule = pair-ratio CI95 below 1.0: losers 1024@5120 + 1024@3072 (ties); research: P precision practice;
+      20:04 user: half P (industry practice) -> lk_g4_gpv_h128 default (FA2-bar test): 1024@1024 / 3072 / 5120
+      0.860 / 0.974 / 0.987 won; 1024@7168 1.012 = the 1 loser left (was 1.030 on float P))
       Search online first: per cell (P V: MLX steel GEMM loop vs ours, Apple GPU float MMA staging).
 - [ ] G26X.6 L2 forward pass at every E2E shape vs llama.cpp + MLX
       Search online first: llama.cpp / mlx-lm forward loops at chunked prefill + long-context decode.
