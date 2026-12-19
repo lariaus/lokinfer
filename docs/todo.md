@@ -230,6 +230,8 @@ the recorded page and agrees.
       llama.cpp 0.651. Not closed: the user decides. Next: direct K-quant GEMM grid order (128-512 rows).
       Status 03:52: grid swizzle and 128-row tile options: no gain (split-K path). Q8_0 decode GEMV subnormal decode
       (8x1s): ba 2.8 -> 2.0 us, decode neutral, adopted. Next: IQ4 GEMV cells (0.945-0.98), then tiled 128-512 loaders.
+      Status 05:10: 128-row GEMM at ~72 % of f32 peak (split-K kept; big2 tile lost). Re-ran the reverted 8-row GEMV
+      (4x8s) by mistake: same L2-win / L1-loss, reverted again. Next: ideas not yet in the diary (grep first).
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests
       Status 21:28: docs swept (models/qwen38.md L2 table + measuring, port / transformer details, plan table, time
       accounting). Tests: unit 95 / 95, lit 30 / 30, tests/models/test_qwen38.py --run-slow 7 passed / 3 skipped; the

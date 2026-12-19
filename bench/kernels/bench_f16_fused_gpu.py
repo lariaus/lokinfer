@@ -243,6 +243,7 @@ def cases(iphone: bool):
     for fmt in ("q4k", "q5k", "q6k"):
         out.append(qk_case(f"gemm_{fmt} q38 gate M=128 [5120x17408]", fmt, 5120, 17408, 128))
     out.append(gemm_case("gemm f16 q38 gate M=128 [5120x17408]", 128, 5120, 17408, "plain"))
+    out.append(qk_case("gemm_q6k q38 nk12288 M=128 [5120x12288]", "q6k", 5120, 12288, 128))  # closest L1 margin (0.99)
     # Qwen3.8 decode GEMVs (2026-12-18): the largest decode costs under the sustained ~700 MHz GPU clock
     for fmt in ("q5k", "q6k"):
         out.append(qk_case(f"gemm_{fmt} q38 gate M=1 [5120x17408]", fmt, 5120, 17408, 1))

@@ -859,3 +859,11 @@ gated_delta_net.metal; mlx-lm 0.32.2 kernels/gated_delta.py, models/qwen3_5; MLX
   L1 M=1 (same session): ba 2.8 -> 2.0 us, k 18.9 -> 18.5 us, qo / zout equal (~179 us, bandwidth-bound).
   Sustained decode C=1024 in three cooled pairs: 76.0 / 77.6, 76.4 / 78.7, 76.9 / 79.8 ms (neutral, noise).
   Adopted for qwen38 only (f16.q80_gemv 8x1s in runtime_options.json): small-shape gain, no loss.
+- 128-row K-quant GEMM (q6k:nk12288_5120, counters): ALU limiter 86 %, F32 utilization 79 % (the MMAs), ~7.7 TFLOPS
+  at 2.08 ms = ~72 % of the f32 peak. Same-session race: current split-K 0.963, split-K off + 128x64 big2 tile 0.971,
+  split-K off 0.978 (vs MLX). Kept. Little headroom left at this shape.
+- 2026-12-19 04:05-05:20: re-ran the 2026-12-18 8-row GEMV experiment without first reading this diary (its revert
+  is above, 20:20): same outcome. Sustained decode, order-balanced pairs: q5k + q6k 4x8s C=128 76.9 / 75.7 -> 73.6 /
+  71.9 ms, C=1024 ~77.2 -> ~74.2, C=4096 79.2 -> 76.5, C=16384 noise (85.3 vs 86.8 mean of three pairs); L1 M=1 at
+  full clock worse again (qkv 102.1 -> 105.4 us, zout 127.4 -> 133.1). Reverted again (never regress a recorded L1
+  cell). Lesson, now a rule for this port: grep this diary for the variant / setting name before any experiment.

@@ -2794,3 +2794,4 @@ Night (phone back, autonomous):
 - 02:05-02:36: L2 re-recorded: 8 / 8 (vs MLX decode 0.72-0.77, prefill 16 0.80; prefill 2048 vs llama.cpp 0.651). Research agent: quantized GEMM loaders (register weight tiles, scales after MMA, grid order). Next: M-fastest grid swizzle for the direct K-quant GEMM.
 - 03:00-03:06: Q38.6b closed: machine-state stamp + ab_gpu_time ci95 / win_frac proven on today's races, adopted in docs/benchmarking.md.
 - 03:07-03:52: Q8_0 GEMV subnormal decode (8x1s): ba 2.8 -> 2.0 us, decode neutral; adopted for qwen38; golden --run-slow 7 passed.
+- 03:53-05:10: 128-row K-quant GEMM diagnosed (72 % of f32 peak; big2 / split-K-off lost); 8-row decode GEMVs re-tried by mistake (reverted 12-18 for an L1 loss): same result, reverted.
