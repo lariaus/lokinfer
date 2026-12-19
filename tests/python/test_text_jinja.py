@@ -35,6 +35,7 @@ FAMILIES = {
     "glmz1": ("zai-org/GLM-Z1-9B-0414", None),
     "gemma4_e2b": ("google/gemma-4-E2B-it", None),
     "gemma4_31b": ("google/gemma-4-31B-it", None),
+    "qwen38_27b": ("Qwen/Qwen3.8-27B", "37561816e66b5b9153b1b64c10968c18c1e6f4a0"),
 }
 
 # Thinking / reasoning options per family (kwargs; {} = the template's default).
@@ -50,6 +51,7 @@ KWARGS = {
     "glmz1": [{}],
     "gemma4_e2b": [{}, {"enable_thinking": True}, {"enable_thinking": True, "preserve_thinking": True}],
     "gemma4_31b": [{}, {"enable_thinking": True}, {"enable_thinking": False}],
+    "qwen38_27b": [{}, {"enable_thinking": True}, {"enable_thinking": False}],
 }
 
 

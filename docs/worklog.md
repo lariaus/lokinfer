@@ -2810,3 +2810,4 @@ Night (phone back, autonomous):
 - 14:10-14:14: Q38E.0 plan + Q38E.1 reference goldens (while the normal suite runs in 3 shards).
 - 14:11-14:25: normal Mac suite green (pytest 3 shards 3368 + 4483 + 10174 passed, 0 failed; unit 103; lit). G31E complete.
 - 14:18-14:29: Q38E.2 tokenizer: kTokMarks, two CoreFoundation NFC bugs fixed (BOM, Hangul LV+T), 0 mismatches incl. slow fuzz.
+- 14:29-14:31: Q38E.3 template: Qwen3.8 family added to the Jinja-vs-HF matrix, identical.

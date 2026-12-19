@@ -189,7 +189,7 @@ Forward pass already ported + optimized (Qwen3.8 port, hybrid attention + Gated 
 - [x] Q38E.2 tokenizer (14:29: kTokMarks (combining marks in letter runs) in both converters + the split; CF NFC fixes: leading U+FEFF kept, Hangul LV + trailing jamo composed; goldens + 4,000-per-generator fuzz 0 mismatches; encode 2.2-2.8x faster than HF): Qwen byte-level BPE (Qwen regex, NFC) from tokenizer.json; encode / decode / streaming detokenization; 0 mismatches vs the HF
       tokenizer on the corpus + edge cases; speed check (not a bottleneck vs HF tokenizers / llama.cpp)
       Search online first: HF tokenizers ByteLevel BPE, llama.cpp unicode regex for qwen2 pre-tokenizer, tiktoken-style merges
-- [ ] Q38E.3 chat template + special tokens: render byte-identical to the reference (system / user / assistant,
+- [x] Q38E.3 chat template + special tokens (14:31: the C++ Jinja renders Qwen3.8's chat_template.jinja identical to HF on the full matrix x thinking default / on / off (test_text_jinja qwen38_27b); <think> 248068 / </think> 248069 single ids -> manifest reasoning markers in .4; stop ids 248046, 248044): render byte-identical to the reference (system / user / assistant,
       multi-turn, thinking on / off (<think> blocks, enable_thinking), tool turns as the template defines), stop ids from generation_config, raw / no-template mode
       Search online first: Qwen3.8 chat_template.jinja (enable_thinking, history <think> stripping), llama.cpp common/chat.cpp qwen handling
 - [ ] Q38E.4 model folder + KV / state: export the text package from the GGUF (opt graph, runtime_options.json),
