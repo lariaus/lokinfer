@@ -826,6 +826,14 @@ template <uint HD, uint G, uint BK, bool ML = false, bool KP = false>
       lk_g4_attn_pf<HD, G, BK>;
 LK_G4_PF(256, 2, 32) LK_G4_PF(256, 2, 16) LK_G4_PF(512, 8, 16) LK_G4_PF(512, 8, 8)
 LK_G4_PF(256, 6, 16) LK_G4_PF(256, 6, 32)
+template [[host_name("lk_g4_attn_pf_hd256_g2_bk16_ml")]] [[kernel]] decltype(lk_g4_attn_pf<256, 2, 16, true>)
+    lk_g4_attn_pf<256, 2, 16, true>;
+template [[host_name("lk_g4_attn_pf_hd256_g2_bk16_kp")]] [[kernel]] decltype(lk_g4_attn_pf<256, 2, 16, true, true>)
+    lk_g4_attn_pf<256, 2, 16, true, true>;
+template [[host_name("lk_g4_attn_pf_hd256_g2_bk32_ml")]] [[kernel]] decltype(lk_g4_attn_pf<256, 2, 32, true>)
+    lk_g4_attn_pf<256, 2, 32, true>;
+template [[host_name("lk_g4_attn_pf_hd256_g2_bk32_kp")]] [[kernel]] decltype(lk_g4_attn_pf<256, 2, 32, true, true>)
+    lk_g4_attn_pf<256, 2, 32, true, true>;
 template [[host_name("lk_g4_attn_pf_hd256_g6_bk16_ml")]] [[kernel]] decltype(lk_g4_attn_pf<256, 6, 16, true>)
     lk_g4_attn_pf<256, 6, 16, true>;
 template [[host_name("lk_g4_attn_pf_hd256_g6_bk16_kp")]] [[kernel]] decltype(lk_g4_attn_pf<256, 6, 16, true, true>)

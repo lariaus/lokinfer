@@ -38,7 +38,7 @@ Shapes = the E2E cells' shapes (bench_gemma4_baselines.py CASES): prefill 16 / 1
 |---|---|---|
 | g4asq decode sliding @ 128 / 1024 / 4096 / 16384 | 4 / 4 | 0.701 / 0.618 / 0.620 / 0.615 |
 | g4agq decode global @ 128 / 1024 / 4096 / 16384 | 4 / 4 | 0.569 / 0.608 / 0.412 / 0.321 |
-| g4as prefill sliding 16@0 / 128@0 / 512@0 / 1024@0 / 1024@1024 | 5 / 5 | 0.295 / 0.943 (16 blocks) / 0.855 / 0.825 / 0.632 |
+| g4as prefill sliding 16@0 / 128@0 / 512@0 / 1024@0 / 1024@1024 | 5 / 5 | 0.242 / 0.773 / 0.635 / 0.616 / 0.592 (kp flash, 2026-12-19) |
 | g4ag prefill global 16@0 / 128@0 / 512@0 / 1024@0 / 1024@1024 | 5 / 5 | 0.299 / 0.912 (CHAIN 16) / 0.680 / 0.790 / 0.943 |
 
 Closest margins: oq 512 0.989, og 128 0.987, oq 128 0.985 (the Q4_0 prefill GEMMs, shared with the 31B port).

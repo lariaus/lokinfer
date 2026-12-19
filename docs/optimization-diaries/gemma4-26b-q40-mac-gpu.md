@@ -230,3 +230,14 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
 - 12:27-12:30 oq / og 512 (352 tiles: the k64 window's 32x32x64 tile) vs the 64x64 tile (window 64,300; A B B A): oq
   0.987 / 0.988 vs 0.993 / 0.994, og 0.951 / 0.951 vs 0.960 / 0.960 -> k64 stays. oq 512 = o + norm + next q at ~8 TF/s
   (23.6 GF in 2.96 ms): the dense plateau.
+- 12:33-12:52 g4as 128@0 was a loser on re-measure (CHAIN 16: 1.050 / 0.965 / 1.048; ours 71.1 us). Diary grep: the
+  2026-12-18 ML / KP fragment loads (K / V fragments read by hand from per-lane tile pointers, pair-interleaved K tile)
+  went only into the Qwen3.8 G 6 kernel, never into Gemma's G 2 instance (simdgroup_load address math ~40 % of the
+  kernel's instructions there). Instantiated `lk_g4_attn_pf_hd256_g2_bk{16,32}_{ml,kp}`, option g4.pf_ml256. GPU time
+  vs MLX (A B B A): 128@0 71.2 -> 54.8 (kp) / 55.0 (ml); 16@0 32 -> 27 (kp) / 38 (kp bk 32); 512@0 516 -> 399 (kp) /
+  379 (kp bk 32); 1024@0 1845 -> 1400 / 1374. Then flash kp bk 32 vs the blocked path (g4.pf_blocked256):
+  1024@1024 2645 vs 2830, 2048@0 3884 vs 4345 -> the blocked path is off by default with kp (kept as an option).
+  Defaults: kp, bk 32 from 512 rows (g4.pf_bk32_min_rows256), blocked off. Cells: 16@0 0.24, 128@0 0.773, 512@0
+  0.635, 1024@0 0.616, 1024@1024 0.592, 2048@0 0.436. Tests: test_attention_g4_pf_g2 (4 variants x 9 shapes incl.
+  rings) + 240 Gemma 4 kernel tests green. The 31B shares the kernel (same G 2 / hd 256): same defaults.
+- 12:55 user: optimization paused, focus on the G31E E2E port.

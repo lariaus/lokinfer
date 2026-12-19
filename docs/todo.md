@@ -89,6 +89,7 @@ Reuse: the Gemma 4 31B port (attention, norms, RoPE, head, Q4_0 GEMV / GEMM fami
     decode 1.09 / 1.08 / 1.16 / 1.18 x)
       Search online first: per kernel at the time (rules: every step its own search).
 - [x] G26.13 results.html entries + homepage shapes (L2 record vs the fastest reference) (08:56: 8 cases on the page, summary 8 / 8)
+- PAUSED (user 2026-12-19 ~12:55: "pause the optimization for now, focus on the first new e2e model"); resume when asked
 - [ ] G26.14-15 beat every reference on every case (L1 then L2) -- page 8 / 8 since 08:56 (11:15 vs the stronger llama.cpp -ub 2048: prefill 2048 1.16x; 11:59 prefill 128 / 512 1.12 / 1.08x); widening the thin margins
       (10:40: L1 moe re-raced 0.501 .. 0.903; L2 re-recorded 8 / 8: prefill 1.45 / 1.09 / 1.07 / 1.25 x, decode
       1.24 / 1.28 / 1.25 / 1.32 x vs the fastest reference)
@@ -112,8 +113,10 @@ Reuse: the Gemma 4 31B port (attention, norms, RoPE, head, Q4_0 GEMV / GEMM fami
         from 256 tokens)
   - [x] thinnest L1 dense cells oq / og 128: k64 tiles from 64 tiles + split-K for K >= 8192: 0.987 -> 0.977, 0.987 -> 0.961 (12:23)
         Search online first: MLX qmm split-K heuristic (512 / threadgroups), small-M quantized GEMM occupancy.
-  - [ ] L1 re-check g4as 128@0 (12:33 read 1.05-1.18 with 16 blocks, 0.995 at CHAIN 16 vs recorded 0.943: noisy
-        ~130 us calls; settle with a longer A B B A race, fix if it is a loser)
+  - [x] L1 re-check g4as 128@0 (12:33 read 1.05-1.18 with 16 blocks, 0.995 at CHAIN 16 vs recorded 0.943: a loser)
+        -> fixed 13:00: the Qwen3.8 ML / KP fragment loads on the G 2 flash kernel (g4.pf_ml256 kp, bk 32 from 512
+        rows; blocked path off): 128@0 71.2 -> 54.9 us (0.773), 16@0 32 -> 27, 512@0 516 -> 380 (0.635),
+        1024@0 1845 -> 1374, 1024@1024 2830 -> 2645 (0.59), 2048@0 4345 -> 3884 (0.436)
         Search online first: short-sequence flash attention on Apple GPUs (MLX sdpa full kernel small T)
   - [ ] thinnest L1 attention cells: g4ag global prefill 1024@1024 0.943, g4as sliding 128@0 0.943 (prefill 2048 split
         12:03: experts 979 ms (parity with the reference's grouped GEMMs), dense Q4_0 842, attention 179)
@@ -133,7 +136,9 @@ Goal (user): `unsloth/gemma-4-31B-it-qat-GGUF/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf
 passing all tests; little optimization time ("not too slow"; slower than the references is OK for now). Mac GPU only.
 Every step follows docs/implementation-instructions.txt (7 steps). Reuses the Llama 3 E2E pipeline (L0-L9).
 Forward pass already ported + optimized (Gemma 4 31B port). Shares tokenizer + template with G26E (do them once here).
-- [ ] G31E.0 plan: read the guide + details doc, a research pass per section, plan doc
+- [ ] G31E.0 plan: read the guide + details doc, a research pass per section, plan doc (13:05: plan doc written;
+      design: SPM-BPE tokenizer scheme, manifest kv_groups (sliding ring 2048 + global linear), ring-aware LCP,
+      zero-copy constants pointing into the fold's .npy files)
       docs/impl-notes/gemma4-31b-e2e-plan.md, todo items refined
       Search online first: Gemma 4 chat format docs (ai.google.dev), mlx-lm gemma4 support, llama.cpp gemma4 chat template / tool-call issues
 - [ ] G31E.1 reference artifacts: pinned tokenizer.json / tokenizer_config / chat template / generation_config (google/gemma-4-31B-it + the GGUF metadata),

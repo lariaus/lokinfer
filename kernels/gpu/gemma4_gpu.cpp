@@ -151,6 +151,8 @@ struct G4DecState {
   MTL::ComputePipelineState* comb[2] = {};
   MTL::ComputePipelineState* pf[2] = {};  // flash prefill hd 256 (bk g4.pf_bk256, default 32) / 512 (bk 16)
   MTL::ComputePipelineState* pf6 = nullptr;
+  MTL::ComputePipelineState* pf256b32 = nullptr;  // G 2 hd 256: the bk 32 kp kernel from g4.pf_bk32_min_rows256 rows
+  int64_t pf256B32Min = 512;
   MTL::ComputePipelineState* pf6b32 = nullptr;  // the bk 32 kp kernel from g4.pf6_bk32_min_rows rows (0 = off)
   int64_t pf6B32Min = 512;  // hd 256 G 6 (packed rows), from g4.pf6_min_rows rows (0 = off), bk g4.pf6_bk
   int64_t pf6Min = 24, pf6Bk = 16;  // L1 2026-12-17 q38a vs MLX: 16 rows decode kernel 0.22 vs flash 0.26, 24 tie, 32 0.41 vs 0.68
@@ -168,7 +170,7 @@ struct G4DecState {
   int64_t bqLongKeys = 1536;
   // g4.pf_bq_hm = 1: scores by lk_g4_gqk_hm (one query head x 64 positions per tile, lkm::Gemm 64x64x32 2x2)
   MTL::ComputePipelineState* gqkHm = nullptr;
-  // g4.pf_blocked256 (rows, default 1024, 0 = off; 2026-12-17): hd 256 sliding chunks of at least this many rows whose
+  // g4.pf_blocked256 (rows, default 0 = off with the kp flash kernel, else 1024; 2026-12-17): hd 256 sliding chunks of at least this many rows whose
   // keys outrun the window (pos + T > window) and whose ring rows do not wrap (pos + T <= cap) on the same blocked path
   // with the window mask + band tile skipping
   int64_t bq256Min = 0;
@@ -231,7 +233,17 @@ Status prepareG4Dec(PrepareCtx& pc, const Op&, void** state) {
   // 1.128), 2026-12-15; 32 = 25 KB, 1 threadgroup per core)
   // 16: 12.5 KB = 2)
   s->pfBk[0] = kernelSetting(pc, "g4.pf_bk256", "16") == "32" ? 32 : 16;
-  s->pf[0] = pc.gpu->pipeline(s->pfBk[0] == 16 ? "lk_g4_attn_pf_hd256_g2_bk16" : "lk_g4_attn_pf_hd256_g2_bk32");
+  // g4.pf_ml256: the Qwen3.8 ML / KP fragment loads on the G 2 kernel ("0" = simdgroup_load, "1" = ml, "kp").
+  // L1 2026-12-19 g4as ours us, simdgroup_load / kp bk 16 / kp bk 32: 16@0 32 / 27 / 38, 128@0 71.2 / 54.8 / -,
+  // 512@0 516 / 399 / 379, 1024@0 1845 / 1400 / 1374 (MLX 110 / 73 / 596 / 2238)
+  // g4.pf_bk32_min_rows256 (default 512, 0 = off): the bk 32 kp kernel from this many rows (kp + bk 16 only)
+  {
+    const std::string ml2 = kernelSetting(pc, "g4.pf_ml256", "kp");
+    s->pf256B32Min = std::max<int64_t>(0, std::stoll(kernelSetting(pc, "g4.pf_bk32_min_rows256", "512")));
+    if (ml2 == "kp" && s->pfBk[0] == 16 && s->pf256B32Min > 0) s->pf256b32 = pc.gpu->pipeline("lk_g4_attn_pf_hd256_g2_bk32_kp");
+    const std::string sfx = ml2 == "kp" ? "_kp" : ml2 == "1" ? "_ml" : "";
+    s->pf[0] = pc.gpu->pipeline((s->pfBk[0] == 16 ? std::string("lk_g4_attn_pf_hd256_g2_bk16") : std::string("lk_g4_attn_pf_hd256_g2_bk32")) + sfx);
+  }
   // g4.pf_bk512: keys per block of the hd 512 flash prefill (16: 24.6 KB = 1 threadgroup per core; 8: 12.3 KB = 2)
   // (L1 2026-12-15 vs MLX, flash at 16 / 128 rows: bk 8 0.192 / 0.958, bk 16 0.346 / 1.071; 512+ rows: blocked path)
   s->pf6Bk = kernelSetting(pc, "g4.pf6_bk", "16") == "32" ? 32 : 16;
@@ -288,7 +300,10 @@ Status prepareG4Dec(PrepareCtx& pc, const Op&, void** state) {
     s->bqBuf = g4BqBuffer(pc, int(s->bqSlots));
     if (!s->gqk || !s->gpvv[0].pso || !s->gpvv[1].pso || !s->bqBuf) s->bqMin = 0;
   }
-  s->bq256Min = std::max<int64_t>(0, std::stoll(kernelSetting(pc, "g4.pf_blocked256", "1024")));
+  // default 0 (off) with the kp flash kernel: L1 2026-12-19 g4as ours us, blocked / flash kp bk 32: 1024@1024 2830 /
+  // 2645, 2048@0 4345 / 3884 (MLX 4460 / 8908); 1024 with the simdgroup_load flash kernel
+  s->bq256Min = std::max<int64_t>(
+      0, std::stoll(kernelSetting(pc, "g4.pf_blocked256", kernelSetting(pc, "g4.pf_ml256", "kp") == "kp" ? "0" : "1024")));
   if (s->bq256Min > 0) {
     s->gqk256 = pc.gpu->pipeline("lk_g4_gqk_hm_hd256_g2");
     s->gpv256 = pc.gpu->pipeline("lk_g4_gpv_hd256_g2");
@@ -408,7 +423,8 @@ static void runAttentionG4DecImpl(ExecCtx& ctx, const KernelArgs& a, const G4Dec
   }
   const bool pf6b32 = st.pf6b32 && t >= st.pf6B32Min;
   const bool pf6 = g6 && st.pf6Min > 0 && t >= st.pf6Min && (!ring || cap % (pf6b32 ? 32 : st.pf6Bk) == 0);
-  if (pf6 || (!g6 && t >= st.pfMin && (!ring || cap % bk == 0))) {
+  const bool pf2b32 = !g6 && !hi && st.pf256b32 && t >= st.pf256B32Min && (!ring || cap % 32 == 0);
+  if (pf6 || pf2b32 || (!g6 && t >= st.pfMin && (!ring || cap % bk == 0))) {
     struct {
       uint32_t t, qHeads, kvHeads, cap, window, ring;
       float scale;
@@ -419,7 +435,7 @@ static void runAttentionG4DecImpl(ExecCtx& ctx, const KernelArgs& a, const G4Dec
     bindArg(g, 4, a, ix.out);
     g.bindParams(5, &p, sizeof p);
     const int64_t tgs = pf6 ? (t * 6 + 31) / 32 : (t + rr - 1) / rr;  // G 6: 32 packed (row, head) pairs each
-    g.dispatchThreadgroups(pf6 ? (pf6b32 ? st.pf6b32 : st.pf6) : st.pf[hi], u32(tgs), u32(kvh), 1, u32(32 * 4 * (hd / 128)), 1, 1);
+    g.dispatchThreadgroups(pf6 ? (pf6b32 ? st.pf6b32 : st.pf6) : pf2b32 ? st.pf256b32 : st.pf[hi], u32(tgs), u32(kvh), 1, u32(32 * 4 * (hd / 128)), 1, 1);
     return;
   }
   // variant (ks): 256: ks 2 (4 simdgroups); 512: ks 1 (8 simdgroups = the group)
