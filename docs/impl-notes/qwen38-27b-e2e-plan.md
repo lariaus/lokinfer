@@ -10,6 +10,10 @@ reuse, weights referenced in place). Every feature follows docs/implementation-i
   fold), state groups + one snapshot (as designed below). First greedy run identical to the 65-token golden (TTFT
   279 ms, 17.9 tok/s); thinking-on multi-turn restores the snapshot and matches a cold run. Measured: the template keeps
   an empty think block on history turns, so thinking-off multi-turn is an exact continuation (no restore needed).
+- 14:53 Q38E.5-.7 done: chat CLI (multi-turn + /regen through the snapshot), e2e_options + bench registry +
+  scenarios, tests/models/test_qwen38_e2e.py 16 / 16 (goldens identical, KL at the torch f16 level, every reuse path ==
+  cold, fault caught). The tools template case exposed a renderIds bug for every model (user text encoded apart from
+  the surrounding template text): fixed. Q38E.8 recorded session running (lokinfer + llama.cpp, same GGUF).
 
 ## Goal (user, 2026-12-19 12:35)
 

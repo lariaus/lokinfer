@@ -64,6 +64,33 @@ toks = M.greedy(gen, ids, 64, st)
 One big-model job at a time (`scripts/lk-lock /tmp/lokinfer-bigmodel.lock`); the weights are memory-mapped and
 uploaded once.
 
+## E2E pipeline (text in, text out; Q38E, 2026-12-19)
+
+```
+.venv/bin/python -m models.qwen38.export_text          # ~/.cache/lokinfer/models/qwen3.8-27b-q5_k_m (~31 MB)
+build/lokinfer-decode -m qwen3.8-27b-q5_k_m -p "Explain how a bicycle stays upright." --think off
+build/lokinfer-chat -m qwen3.8-27b-q5_k_m --think on    # thoughts shown dimmed, kept out of the history
+```
+
+- Folder: the three graphs (prefill, prefill_kv without the head, decode with token in / token out) reference the
+  fold's `.npy` files in place (`models/text_export.py`): no second copy on disk or in memory. Re-export after a
+  re-fold.
+- State: `kv_groups` = the 16 attention layers' KV (linear over the context, 8448 on the Mac) + two `"kind": "state"`
+  groups (the Gated DeltaNet conv ring f16[48, 4, 10240] and recurrent state f32[48, 6144, 128]). The recurrent state
+  cannot rewind: a request reuses the cache only as an exact continuation, or from the one snapshot the prefill takes
+  after the prompt's last `<|im_start|>assistant\n` (~150 MB copy), else starts over.
+- Multi-turn: with thinking off, the template keeps the empty `<think>\n\n</think>\n\n` on history turns, so the next
+  turn is an exact continuation (nothing re-prefilled but the new message). With thinking on, the history drops the
+  reasoning: the next turn restores the snapshot and re-prefills the previous answer. `/regen` also uses the snapshot.
+- Tokenizer: byte-level BPE with the Qwen3.5 split (combining marks inside letter runs, `kTokMarks`), NFC; 0 mismatches
+  vs HF `tokenizers` incl. fuzz. Template: the repo's `chat_template.jinja`, identical to HF on 50 cases × thinking
+  default / on / off. Thinking on adds the template's own "Reasoning effort" system message.
+- Tests: `tests/models/test_qwen38_e2e.py` (slow, ~2.7 min): greedy goldens identical on short / medium / long (2104
+  tokens, two prefill chunks), KL at the torch f16 level (short 1.3e-6 vs 5.9e-6, long 1.4e-5 vs 1.8e-5), every reuse
+  path (continuation, snapshot restore, branch) equal to a cold run, thinking split, cancel, injected fault caught.
+- Speed: first run TTFT 279 ms (23-token prompt), decode 17.9 tok/s; a 2104-token prompt prefills in ~13.7 s (the
+  forward pass's own prefill speed: no host overhead).
+
 ## The opt forward pass (per layer)
 
 - Norms: `rmsnorm_q38` opt (x in registers, half4, one simdgroup reduction; 256-wide head groups on one simdgroup).

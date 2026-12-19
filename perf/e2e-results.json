@@ -10309,7 +10309,595 @@
    "session": "2026-12-12T19-37-40",
    "measured_at": "2026-12-12T20:24:28",
    "raw": "perf/e2e-raw/2026-12-12T19-37-40_qwen3-asr-1.7b_iphone-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Qwen3.8-27B UD-Q5_K_M",
+   "model_id": "qwen3.8-27b-q5_k_m",
+   "device": "Mac GPU",
+   "case": "answer-long",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 2515.514771,
+    "spread": 126.72595799999999,
+    "round_medians": [
+     2578.87775,
+     2452.151792
+    ],
+    "p10": 2452.151792,
+    "p90": 2452.151792,
+    "n": 2
+   },
+   "tpot": {
+    "value": 127.04857329374389,
+    "spread": 1.0111897605083158,
+    "round_medians": [
+     126.54297841348973,
+     127.55416817399805
+    ],
+    "p10": 126.54297841348973,
+    "p90": 126.54297841348973,
+    "n": 2
+   },
+   "isl": 256,
+   "osl": 1024,
+   "problems": [],
+   "first_divergence_index": 313,
+   "engine_version": "llama.cpp b13039 (e07f2c6)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_threads": 4,
+    "backend_sampling": false,
+    "n_ubatch": 512
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-19T14-53-12",
+   "measured_at": "2026-12-19T15:33:46",
+   "raw": "perf/e2e-raw/2026-12-19T14-53-12_qwen3.8-27b-q5_k_m_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Qwen3.8-27B UD-Q5_K_M",
+   "model_id": "qwen3.8-27b-q5_k_m",
+   "device": "Mac GPU",
+   "case": "answer-long",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 2020.5592084999998,
+    "spread": 61.55466700000011,
+    "round_medians": [
+     2051.336542,
+     1989.781875
+    ],
+    "p10": 1989.781875,
+    "p90": 1989.781875,
+    "n": 2
+   },
+   "tpot": {
+    "value": 80.45512192473119,
+    "spread": 1.428270080156409,
+    "round_medians": [
+     81.16925696480939,
+     79.74098688465298
+    ],
+    "p10": 79.74098688465298,
+    "p90": 79.74098688465298,
+    "n": 2
+   },
+   "isl": 256,
+   "osl": 1024,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "4508b87+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-19T14-53-12",
+   "measured_at": "2026-12-19T15:33:46",
+   "raw": "perf/e2e-raw/2026-12-19T14-53-12_qwen3.8-27b-q5_k_m_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Qwen3.8-27B UD-Q5_K_M",
+   "model_id": "qwen3.8-27b-q5_k_m",
+   "device": "Mac GPU",
+   "case": "balanced",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 10818.6880835,
+    "spread": 601.8858330000003,
+    "round_medians": [
+     11119.631,
+     10517.745167
+    ],
+    "p10": 10517.745167,
+    "p90": 10517.745167,
+    "n": 2
+   },
+   "tpot": {
+    "value": 149.10353962915855,
+    "spread": 18.070821101761254,
+    "round_medians": [
+     140.0681290782779,
+     158.13895018003916
+    ],
+    "p10": 140.0681290782779,
+    "p90": 140.0681290782779,
+    "n": 2
+   },
+   "isl": 1024,
+   "osl": 512,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "llama.cpp b13039 (e07f2c6)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_threads": 4,
+    "backend_sampling": false,
+    "n_ubatch": 512
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-19T14-53-12",
+   "measured_at": "2026-12-19T15:33:46",
+   "raw": "perf/e2e-raw/2026-12-19T14-53-12_qwen3.8-27b-q5_k_m_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Qwen3.8-27B UD-Q5_K_M",
+   "model_id": "qwen3.8-27b-q5_k_m",
+   "device": "Mac GPU",
+   "case": "balanced",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 7565.342646,
+    "spread": 383.96329200000037,
+    "round_medians": [
+     7373.361,
+     7757.324292
+    ],
+    "p10": 7373.361,
+    "p90": 7373.361,
+    "n": 2
+   },
+   "tpot": {
+    "value": 86.40061900684933,
+    "spread": 4.735959148727986,
+    "round_medians": [
+     88.76859858121331,
+     84.03263943248533
+    ],
+    "p10": 84.03263943248533,
+    "p90": 84.03263943248533,
+    "n": 2
+   },
+   "isl": 1024,
+   "osl": 512,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "4508b87+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-19T14-53-12",
+   "measured_at": "2026-12-19T15:33:46",
+   "raw": "perf/e2e-raw/2026-12-19T14-53-12_qwen3.8-27b-q5_k_m_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Qwen3.8-27B UD-Q5_K_M",
+   "model_id": "qwen3.8-27b-q5_k_m",
+   "device": "Mac GPU",
+   "case": "chat-short",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 1365.15975,
+    "spread": 71.0854159999999,
+    "round_medians": [
+     1400.702458,
+     1329.617042
+    ],
+    "p10": 1329.617042,
+    "p90": 1329.617042,
+    "n": 2
+   },
+   "tpot": {
+    "value": 123.75648709215687,
+    "spread": 2.0720506549019575,
+    "round_medians": [
+     124.79251241960785,
+     122.72046176470589
+    ],
+    "p10": 122.72046176470589,
+    "p90": 122.72046176470589,
+    "n": 2
+   },
+   "isl": 128,
+   "osl": 256,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "llama.cpp b13039 (e07f2c6)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_threads": 4,
+    "backend_sampling": false,
+    "n_ubatch": 512
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-19T14-53-12",
+   "measured_at": "2026-12-19T15:33:46",
+   "raw": "perf/e2e-raw/2026-12-19T14-53-12_qwen3.8-27b-q5_k_m_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Qwen3.8-27B UD-Q5_K_M",
+   "model_id": "qwen3.8-27b-q5_k_m",
+   "device": "Mac GPU",
+   "case": "chat-short",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 1197.6486455,
+    "spread": 45.807624999999916,
+    "round_medians": [
+     1220.552458,
+     1174.744833
+    ],
+    "p10": 1174.744833,
+    "p90": 1174.744833,
+    "n": 2
+   },
+   "tpot": {
+    "value": 80.76397540784313,
+    "spread": 3.4304805568627614,
+    "round_medians": [
+     82.47921568627451,
+     79.04873512941175
+    ],
+    "p10": 79.04873512941175,
+    "p90": 79.04873512941175,
+    "n": 2
+   },
+   "isl": 128,
+   "osl": 256,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "4508b87+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-19T14-53-12",
+   "measured_at": "2026-12-19T15:33:46",
+   "raw": "perf/e2e-raw/2026-12-19T14-53-12_qwen3.8-27b-q5_k_m_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Qwen3.8-27B UD-Q5_K_M",
+   "model_id": "qwen3.8-27b-q5_k_m",
+   "device": "Mac GPU",
+   "case": "multiturn-warm",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 829.1545625,
+    "spread": 123.18204100000003,
+    "round_medians": [
+     767.563542,
+     890.745583
+    ],
+    "p10": 767.563542,
+    "p90": 767.563542,
+    "n": 2
+   },
+   "tpot": {
+    "value": 157.21852736862746,
+    "spread": 14.200247874509813,
+    "round_medians": [
+     150.11840343137254,
+     164.31865130588236
+    ],
+    "p10": 150.11840343137254,
+    "p90": 150.11840343137254,
+    "n": 2
+   },
+   "isl": 1059,
+   "osl": 256,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "llama.cpp b13039 (e07f2c6)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_threads": 4,
+    "backend_sampling": false,
+    "n_ubatch": 512
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-19T14-53-12",
+   "measured_at": "2026-12-19T15:33:46",
+   "raw": "perf/e2e-raw/2026-12-19T14-53-12_qwen3.8-27b-q5_k_m_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Qwen3.8-27B UD-Q5_K_M",
+   "model_id": "qwen3.8-27b-q5_k_m",
+   "device": "Mac GPU",
+   "case": "multiturn-warm",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 790.284896,
+    "spread": 36.79112600000008,
+    "round_medians": [
+     771.889333,
+     808.680459
+    ],
+    "p10": 771.889333,
+    "p90": 771.889333,
+    "n": 2
+   },
+   "tpot": {
+    "value": 99.65827467254903,
+    "spread": 17.22127842745097,
+    "round_medians": [
+     91.04763545882354,
+     108.2689138862745
+    ],
+    "p10": 91.04763545882354,
+    "p90": 91.04763545882354,
+    "n": 2
+   },
+   "isl": 1059,
+   "osl": 256,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "4508b87+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-19T14-53-12",
+   "measured_at": "2026-12-19T15:33:46",
+   "raw": "perf/e2e-raw/2026-12-19T14-53-12_qwen3.8-27b-q5_k_m_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Qwen3.8-27B UD-Q5_K_M",
+   "model_id": "qwen3.8-27b-q5_k_m",
+   "device": "Mac GPU",
+   "case": "prompt-long",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 24544.8952295,
+    "spread": 3441.824041,
+    "round_medians": [
+     22823.983209,
+     26265.80725
+    ],
+    "p10": 22823.983209,
+    "p90": 22823.983209,
+    "n": 2
+   },
+   "tpot": {
+    "value": 157.97756692913384,
+    "spread": 22.023076771653592,
+    "round_medians": [
+     146.96602854330706,
+     168.98910531496065
+    ],
+    "p10": 146.96602854330706,
+    "p90": 146.96602854330706,
+    "n": 2
+   },
+   "isl": 2048,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": 60,
+   "engine_version": "llama.cpp b13039 (e07f2c6)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_threads": 4,
+    "backend_sampling": false,
+    "n_ubatch": 512
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-19T14-53-12",
+   "measured_at": "2026-12-19T15:33:46",
+   "raw": "perf/e2e-raw/2026-12-19T14-53-12_qwen3.8-27b-q5_k_m_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Qwen3.8-27B UD-Q5_K_M",
+   "model_id": "qwen3.8-27b-q5_k_m",
+   "device": "Mac GPU",
+   "case": "prompt-long",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 17817.2229375,
+    "spread": 1971.7744569999995,
+    "round_medians": [
+     18803.110166,
+     16831.335709
+    ],
+    "p10": 16831.335709,
+    "p90": 16831.335709,
+    "n": 2
+   },
+   "tpot": {
+    "value": 93.01526525590552,
+    "spread": 5.232647960629905,
+    "round_medians": [
+     90.39894127559056,
+     95.63158923622046
+    ],
+    "p10": 90.39894127559056,
+    "p90": 90.39894127559056,
+    "n": 2
+   },
+   "isl": 2048,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "4508b87+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-19T14-53-12",
+   "measured_at": "2026-12-19T15:33:46",
+   "raw": "perf/e2e-raw/2026-12-19T14-53-12_qwen3.8-27b-q5_k_m_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Qwen3.8-27B UD-Q5_K_M",
+   "model_id": "qwen3.8-27b-q5_k_m",
+   "device": "Mac GPU",
+   "case": "prompt-xl",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 105806.4458125,
+    "spread": 25118.256624999995,
+    "round_medians": [
+     93247.3175,
+     118365.574125
+    ],
+    "p10": 93247.3175,
+    "p90": 93247.3175,
+    "n": 2
+   },
+   "tpot": {
+    "value": 168.92593011811024,
+    "spread": 33.138247370078716,
+    "round_medians": [
+     152.3568064330709,
+     185.4950538031496
+    ],
+    "p10": 152.3568064330709,
+    "p90": 152.3568064330709,
+    "n": 2
+   },
+   "isl": 8192,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "llama.cpp b13039 (e07f2c6)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_threads": 4,
+    "backend_sampling": false,
+    "n_ubatch": 512
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-19T14-53-12",
+   "measured_at": "2026-12-19T15:33:46",
+   "raw": "perf/e2e-raw/2026-12-19T14-53-12_qwen3.8-27b-q5_k_m_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Qwen3.8-27B UD-Q5_K_M",
+   "model_id": "qwen3.8-27b-q5_k_m",
+   "device": "Mac GPU",
+   "case": "prompt-xl",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 68162.62475,
+    "spread": 14691.209584000004,
+    "round_medians": [
+     60817.019958,
+     75508.229542
+    ],
+    "p10": 60817.019958,
+    "p90": 60817.019958,
+    "n": 2
+   },
+   "tpot": {
+    "value": 94.5139940944882,
+    "spread": 15.234251307086609,
+    "round_medians": [
+     86.89686844094489,
+     102.1311197480315
+    ],
+    "p10": 86.89686844094489,
+    "p90": 86.89686844094489,
+    "n": 2
+   },
+   "isl": 8192,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "4508b87+dirty",
+   "knobs": {
+    "pipeline_depth": 1,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-19T14-53-12",
+   "measured_at": "2026-12-19T15:33:46",
+   "raw": "perf/e2e-raw/2026-12-19T14-53-12_qwen3.8-27b-q5_k_m_mac-gpu.jsonl"
   }
  ],
- "updated": "2026-12-19T14:05:43"
+ "updated": "2026-12-19T15:33:46"
 }
