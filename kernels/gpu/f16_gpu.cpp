@@ -2423,6 +2423,9 @@ struct Q8Psos {
   // (default 0 = aligned shapes only; qkg 51 = 144 tiles lost its 64x64 tile with it: 0.882 -> 0.948)
   MTL::ComputePipelineState* k64u[2] = {};  // [swiglu]
   int k64Lo = 0, k64Hi = -1, k64uLo = 0, k64uHi = -1;
+  // f16.q40_k64_min_n (2026-12-19, Gemma 4 26B L1): the aligned k64 window only for N >= this (the o GEMM, N 2816,
+  // at 256 rows = 176 tiles ran 64x64 faster: oq / og 256 0.977 / 0.975 -> 0.931 / 0.927 vs MLX; q at 128 rows keeps k64)
+  int k64MinN = 0;
   int bigBm = 64, bigBn = 64, bigThreads = 128;  // f16.q8_tile_big: 64x64 (2x2 simdgroups), 128x64 (4x2), 128x32 (4x1)  // B11 2026-11-17: 64x64 from 64 rows -14 % at M = 128; dequant + f16 GEMM wins at 2048
   // 2 <= M <= frMax (f16.q8_few_max_rows, default 16): lk_q8_gemm_fr_<NT>x<RT>[_swiglu] [NT 1/2/4][RT 1/2][swiglu]
   int frMax = 16;
@@ -2739,6 +2742,7 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
     if (s->bigBm == 128 && s->bk != 32) st = Status::error("f16.q8_tile_big 128xN: f16.q8_bk 32 only");
     if (q40 && hd && s->bk == 32) {
       const std::string v = kernelSetting(pc, "f16.q40_k64_tiles", "200,384");
+      s->k64MinN = std::atoi(kernelSetting(pc, "f16.q40_k64_min_n", "0").c_str());
       if (v != "0" && std::sscanf(v.c_str(), "%d,%d", &s->k64Lo, &s->k64Hi) == 2)
         for (int sw = 0; sw < 2 && st.isOk(); ++sw) {
           const std::string fn = P + "gemm_32x32x64_2x2" + (sw ? glu : "") + "_hd";
@@ -2874,7 +2878,7 @@ void encodeGemmQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, 
   const bool big0 = m >= s.bigMin && uint64_t((m + s.bigBm - 1) / s.bigBm) * uint64_t((n + s.bigBn - 1) / s.bigBn) >= kOptMinTiles64;
   const int64_t t64 = int64_t((m + 63) / 64) * ((n + 63) / 64);
   const bool k64al = m % 32 == 0 && n % 32 == 0;
-  const bool k64 = k % 64 == 0 && (k64al ? s.k64[swiglu ? 1 : 0] && t64 >= s.k64Lo && t64 <= s.k64Hi
+  const bool k64 = k % 64 == 0 && (k64al ? s.k64[swiglu ? 1 : 0] && t64 >= s.k64Lo && t64 <= s.k64Hi && n >= s.k64MinN
                                           : s.k64u[swiglu ? 1 : 0] && t64 >= s.k64uLo && t64 <= s.k64uHi);
   const bool big = big0 && !k64;
   const int sw = swiglu ? 1 : 0;

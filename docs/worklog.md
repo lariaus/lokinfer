@@ -2831,3 +2831,9 @@ Night (phone back, autonomous):
 - 18:20-18:48: diagnosed the global prefill attention per dispatch (prof-lokinfer run --dispatch-times; SAVE_LKM hook for the g4ag* cases): P V 7.3 TF/s vs score 9.1, and every dispatch serialized by the default barrier policy. New g4.pf_bq_overlap (2 = all score GEMMs, one barrier, all P V): 51@1180 0.862, 1024@3072 / 5120 / 7168 0.999 / 0.992 / 0.990 -> default. 48 / 50 won; losers oq 128 1.005, og 128 1.000 (llama.cpp).
 - 18:48-18:50: oq 128 flipped vs llama.cpp (1.008 -> 0.935: o GEMM at 128 rows on 64x32 tiles, k64 window from 100 tiles); 49 / 50 won, og 128 (1.000) left.
 - 18:52-18:58: confirmation race of the new defaults (og 51 / 128 / 256, oq 128 vs both; split-K off for gemma4moe) + the emb cells (CHAIN 16 for emb 1024): all ahead. G26X.4 closed: 52 / 52 cells measured, all ahead of both references; 7 thin cells (<= 0.975..0.999) left to widen in G26X.5.
+- 18:59-19:05: G26X.5 widening: f16.q40_k64_min_n 2817 (o / down GEMMs leave the aligned k64 window): oq / og 256 0.977 / 0.975 -> 0.932 / 0.928 vs MLX; 5 thin cells left.
+- 19:08: MoE expert offloading survey (user request, background research agent): docs/impl-notes/moe-expert-offloading-survey.md.
+- 19:11: ffn 1024 re-raced vs llama.cpp (CHAIN=1 BLOCK_S=1, one process per arm): default 0.948; moe.grouped_bm 32 / 64 1.026 / 1.213, moe.fr_min_t 512 1.007, rejected. 4 thin cells left.
+- 19:12-19:17: G26X.5 P V: lk_g4_gpv8_da (P straight into registers, BK 32, 67 GPRs), tests 201 passed forced; pilot race 1024@5120 vs MLX.
+- 19:21: P V t256da pilot 1.274 vs default 1.016 at 1024@5120 -> rejected, removed. Back to research before the next P V try.
+- 19:21-19:23: test gap: no kernel test reached the blocked hd 512 path (512-row threshold); new test_attention_g4_pf_blocked512 (24 cases, negative control: broken gpv8 fails 16). Half P re-checked: fails accuracy, float P stays.

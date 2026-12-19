@@ -21,6 +21,8 @@
   "g4.pf_bq_overlap": "2",
   "_why_g4.pf_bq_overlap": "2026-12-19 G26X L1 (g4agq vs MLX, A / B arms): the blocked attention's dispatches had all run after barriers (default barrier policy); all chunks in their own slots -> all score GEMMs, one barrier, all P V: 51@1180 1.048 -> 0.862, 1024@3072 1.017 -> 0.999, 5120 1.029 -> 0.992, 7168 1.015 -> 0.990, 1024@1024 0.924 -> 0.917 (mode 1, P V beside the next score GEMM only: 1.055 / 1.011 / 1.041 / 1.019 / 0.942).",
   "f16.q8_tile_small": "64x32",
-  "_why_f16.q8_tile_small": "see _why_f16.q40_k64_tiles (G26X): only the o GEMM at 128 rows and ffn 128's dense GEMMs land on the small tile among the E2E shapes."
+  "_why_f16.q8_tile_small": "see _why_f16.q40_k64_tiles (G26X): only the o GEMM at 128 rows and ffn 128's dense GEMMs land on the small tile among the E2E shapes.",
+  "f16.q40_k64_min_n": "2817",
+  "_why_f16.q40_k64_min_n": "2026-12-19 G26X L1 widening (ab_gpu_time ARMS vs MLX, both arm orders): the o GEMM (N 2816) leaves the k64 window, so at 256 rows (176 tiles) it runs 64x64: oq 256 0.978 -> 0.932, og 256 0.974 -> 0.928; ffn 256 (dense down N 2816) unchanged 0.880 -> 0.877 vs llama.cpp; the q GEMMs keep the k64 tile (q at 128 rows)."
  }
 }

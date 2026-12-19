@@ -305,3 +305,40 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   a reduce). Arms: no split (min K 16384) 0.939 (ours 1588 -> 1490 us), 4 slices 0.989. Guard vs MLX: og 51 (split
   into 4 before) 0.950 -> 0.933, og 256 (2 slices; had drifted to 1.011) 0.976 -> split-K off for gemma4moe
   (f16.q8_splitk 0): with the 64x32 / k64 tiles the direct GEMM fills the GPU and the partials + reduce only cost.
+- 18:59-19:05 widening (user: "work on widening the thin ones first"). oq / og 256 (0.977 / 0.975 vs MLX): their o GEMM
+  (176 tiles at 256 rows) ran the 32x32x64 tile; k64 window from 200: 0.931 / 0.927, but that also moves q at 128 rows
+  (128 tiles) off k64. Window up to 512 (qg at 256 rows): 0.983 / 0.967 (noise). New f16.q40_k64_min_n: the aligned
+  k64 window only for N >= 2817 (o / down GEMMs out): oq 256 0.932, og 256 0.928 (both arm orders), ffn 256 0.880 ->
+  0.877 vs llama.cpp -> gemma4moe default.
+- 19:05-19:08 sliding attention 51@1180 (0.978 / 0.984 vs MLX / llama.cpp): attention kernel ~95 % of the cell
+  (prof-lokinfer run on the saved module); grid 51 rows x G 2 = 102 rows per kv head = 4 threadgroups x 8 kv heads =
+  32 threadgroups on 38 cores. Arms: bk 32 0.969 / 0.973 then 0.984 (noise level), ml loads 1.30, blocked path 2.9-3.1,
+  the split decode kernel (g4.pf_min_rows 64) 1.53. Needs key splits inside the flash prefill kernel (flash-decoding
+  split-KV for few rows; partials + lk_g4_attn_combine) -> parked behind the larger thin cells.
+- 19:07 ffn 1024 (0.975 vs llama.cpp) per kernel: moe_experts 68 %, dense GeGLU + down 19 %, norms / router ~3 %. At
+  1024 rows an expert averages 64 rows: the BM 16 tile dequantizes each weight tile 4x (BM 32 / 64 undecided at 1024
+  on 12-18: snapshot noise). Racing moe.grouped_bm 32 / 64 and few-row from 512 tokens, one process per arm.
+
+## 2026-12-19 19:12-19:17 · G26X.5 widen: global long-key P V without P staging (lk_g4_gpv8_da) · rejected
+- Cells: g4agq 1024@3072 / 5120 / 7168 at 0.999 / 0.992 / 0.990 vs MLX; P V (lk_g4_gpv8) 7.3 TF/s vs the score GEMM's 9.1.
+- Diagnosis (prof-lokinfer metal regs + the .dis loop mix): lk_g4_gpv8's K loop issues 32 simd_matrix_fmadd32 per
+  barrier pair (BK 16), the score loop (lk_g4_gqk_hm, stock lkm::Gemm 64x64x32) 64. BK 32 with float P staged needs
+  ~18 KB of threadgroup memory per 256-thread group: fewer groups per core (it lost, 12-15).
+- Research: metal-flash-attention keeps P in registers (no threadgroup staging); the Metal SDPA ports' notes on 32 KB
+  threadgroup memory per core and occupancy (an M2 port went from 2 to 7 groups per core by shrinking it).
+- Change: lk_g4_gpv8_da (option g4.pf_bq_bn_long t256da): A fragments read straight from the float scratch (the 4
+  simdgroups of a row band share them through the cache), corr applied per fragment, only V staged, BK 32 -> 64 MMAs
+  per barrier pair, 8.7 KB threadgroup memory; row stats by 4 threads per row into threadgroup memory. First version
+  94 GPRs (8 device pointers + per-row stats in registers, 512 threads); one base pointer + 32-bit offsets: 67 GPRs.
+  Attention tests forced on it (long keys from 1): 201 passed.
+- 19:18-19:21 pilot race vs MLX (CHAIN=1 BLOCK_S=1), 1024@5120: default 1.016 (0.976..1.057; it was 0.992 at 18:5x:
+  the cell sits at parity and moves with the machine), t256da 1.274 -> rejected, code removed. The staged tile hid the
+  P load latency; read straight into registers, every simdgroup waits on its own device loads before each MMA batch.
+- 19:21-19:23 test-coverage finding: a deliberately broken lk_g4_gpv8 still passed all 201 attention tests, even with
+  g4.pf_bq_long_keys 1: the blocked hd 512 path starts at 512 rows (g4.pf_blocked512) and the largest hd 512 test case
+  has 300, so only the model goldens covered it (and the earlier "forced settings" runs proved nothing for P V). New
+  test_attention_g4_pf_blocked512 (hd 512 G 8, 48-600 rows, keys to 2000; both P V kernels, overlap 0 / 1 / 2, 1 MB
+  chunks): 24 passed; the broken kernel fails its 16 t256 cases. Half-precision P on the forced path: 13 more failures
+  than baseline (worst over 10^5 x tolerance), so float P staging stays (the 12-15 design note confirmed). Forcing
+  g4.pf_blocked512 1 on the whole file also fails 9 t=1 fused-qkv decode cases: outside the path's domain (production
+  uses it from 48 rows), not a bug.

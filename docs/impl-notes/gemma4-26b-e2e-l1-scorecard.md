@@ -23,7 +23,7 @@ every row). CHAIN 16 for decode rows, 4 for prefill rows, CHAIN 1 + BLOCK_S 1 fo
 attention at 1024@>=1024: chained evaluations > 100 ms broke the block split). Batch script: one process per case,
 8 blocks per row.
 
-## Scorecard: 52 / 52 cells measured, all ahead of both references (18:58); thin (>= 0.975 vs the faster reference): global prefill attention 1024@3072 / 5120 / 7168 0.999 / 0.992 / 0.990, ffn 1024 0.975, og 256 0.976 (drifted 0.985 -> 1.011 -> 0.976 within the session), oq 256 0.978, g4asq 51@1180 0.984. Flips this phase: qkv / qkg / og 51 (f16.q8_big_min_rows 48), oq 51 (f16.q40_k64_unaligned 40,100), global attention 51@1180 / 3072 / 5120 / 7168 (g4.pf_bq_overlap 2), oq 128 (64x32 tile for the o GEMM at 128 rows), og 128 + og 256 (f16.q8_splitk 0)
+## Scorecard: 52 / 52 cells measured, all ahead of both references (18:58); thin (>= 0.975 vs the faster reference): global prefill attention 1024@3072 / 5120 / 7168 0.999 / 0.992 / 0.990, ffn 1024 0.948 (re-raced 19:11 with CHAIN=1 BLOCK_S=1, one process per arm; moe.grouped_bm 32 / 64 = 1.026 / 1.213, moe.fr_min_t 512 = 1.007, all rejected);  widened 19:05: oq / og 256 0.935 / 0.950 (f16.q40_k64_min_n 2817; og 256 had drifted 0.985 -> 1.011 -> 0.976 within the session); g4asq 51@1180 0.984. Flips this phase: qkv / qkg / og 51 (f16.q8_big_min_rows 48), oq 51 (f16.q40_k64_unaligned 40,100), global attention 51@1180 / 3072 / 5120 / 7168 (g4.pf_bq_overlap 2), oq 128 (64x32 tile for the o GEMM at 128 rows), og 128 + og 256 (f16.q8_splitk 0)
 
 | cell | ours / MLX | ours / llama.cpp | vs the faster |
 |---|---|---|---|
@@ -64,18 +64,18 @@ attention at 1024@>=1024: chained evaluations > 100 ms broke the block split). B
 | oq 1 | 0.849 | 0.834 | 0.849 |
 | oq 51 | 0.964 | 0.871 | 0.964 |
 | oq 128 | 0.907 | 0.934 | 0.934 |
-| oq 256 | 0.978 | 0.935 | 0.978 |
+| oq 256 | 0.932 | 0.935 | 0.935 |
 | oq 1024 | 0.876 | 0.897 | 0.897 |
 | og 1 | 0.745 | 0.884 | 0.884 |
 | og 51 | 0.932 | 0.858 | 0.932 |
 | og 128 | 0.906 | 0.941 | 0.941 |
-| og 256 | 0.976 | 0.950 | 0.976 |
+| og 256 | 0.928 | 0.950 | 0.950 |
 | og 1024 | 0.861 | 0.884 | 0.884 |
 | ffn 1 | 0.591 | 0.716 | 0.716 |
 | ffn 51 | 0.614 | 0.712 | 0.712 |
 | ffn 128 | 0.773 | 0.763 | 0.773 |
 | ffn 256 | 0.836 | 0.932 | 0.932 |
-| ffn 1024 | 0.876 | 0.975 | 0.975 |
+| ffn 1024 | 0.876 | 0.948 | 0.948 |
 | head 1 | 0.501 | 0.928 | 0.928 |
 | emb 1 | 0.096 | 0.125 | 0.125 |
 | emb 1024 | 0.722 | 0.592 | 0.722 |

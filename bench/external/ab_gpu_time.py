@@ -754,6 +754,7 @@ def make_g4ffn(m):
     a = [lk.from_numpy(on, device="gpu"), lk.from_numpy(hn, device="gpu")] + [
         lk.from_numpy(v, device="gpu") for w in Wt for v in w]
     mod = lk.compile(own, input_types=[T(v) for v in a], options=opts)
+    _save_lkm(mod, a)
 
     def f_own():
         mod(*a)

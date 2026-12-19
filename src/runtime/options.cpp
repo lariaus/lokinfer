@@ -513,6 +513,8 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "Gemma 4 blocked hd 512 prefill attention: scratch slots (score chunks in flight), 2 (default) .. 4"},
       {"f16.q40_k64_tiles", "LOKINFER_F16_Q40_K64_TILES", "model",
        "Q4_0 GEMMs whose 64x64 grid has lo..hi threadgroups use the aligned 32x32x64 tile: \"lo,hi\" (default 200,384) or 0"},
+      {"f16.q40_k64_min_n", "LOKINFER_F16_Q40_K64_MIN_N", "model",
+       "f16.q40_k64_tiles applies only to Q4_0 GEMMs with N >= this (default 0 = any N)"},
       {"f16.q40_k64_unaligned", "LOKINFER_F16_Q40_K64_UNALIGNED", "model",
        "\"lo,hi\": Q4_0 GEMMs with row / column counts off the 32 grid take the edge-checked 32x32x64 kernel when their 64x64 grid has lo..hi threadgroups (default 0: aligned shapes only, f16.q40_k64_tiles)"},
       {"f16.q40_rms_gemv_fused", "LOKINFER_F16_Q40_RMS_GEMV_FUSED", "model",

@@ -263,6 +263,31 @@ def test_attention_g4_pf_g2(ml, bk32, t, pos, cap):
               extra=4 * _attn_extra(vc[max(0, pos - window + 1):pos + t], keys), what=f"attention_g4 pf g2 {ml} {bk32}")
 
 
+@pytest.mark.parametrize("pv,overlap,chunk", [("64", "0", "256"), ("t256", "0", "256"), ("t256", "2", "256"),
+                                               ("t256", "1", "1"), ("t256", "2", "1"), ("64", "2", "1")])
+@pytest.mark.parametrize("t,pos", [(48, 0), (100, 1200), (600, 0), (300, 1700)])
+def test_attention_g4_pf_blocked512(pv, overlap, chunk, t, pos):
+    """hd 512 G 8 (Gemma 4 26B global layers) on the blocked score + P V path (lk_g4_gqk_hm + lk_g4_gpv / lk_g4_gpv8),
+    every P V kernel (g4.pf_bq_bn_long from key 1), overlap mode (g4.pf_bq_overlap) and multi-chunk scratch (1 MB
+    chunks). The default attention cases stay below its 512-row threshold (2026-12-19: no kernel test reached it)."""
+    import lokinfer as lk
+    qh, kvh, hd = 16, 2, 512
+    r = rng(t + pos + 5)
+    q = h16(r, t, qh * hd, scale=0.15)
+    kc, vc = h16(r, pos + t, kvh * hd, scale=0.6), h16(r, pos + t, kvh * hd)
+    T = lambda a: lk.TensorType({np.float16: lk.f16, np.int64: lk.i64}[a.dtype.type], list(a.shape))
+    args = [q, kc, vc, np.array([pos], np.int64)]
+
+    def fn(q_, k_, v_, p_):
+        g = lambda a: lk.ops.to_gpu(a)
+        return lk.ops.to_cpu(F.attention_g4_dec_f16_gpu(g(q_), g(k_), g(v_), p_, q_heads=qh, kv_heads=kvh))
+    opts = {"g4.pf_blocked512": "48", "g4.pf_bq_bn": pv, "g4.pf_bq_bn_long": pv, "g4.pf_bq_long_keys": "1",
+            "g4.pf_bq_overlap": overlap, "g4.pf_bq_chunk_mb": chunk}
+    got = lk.compile(fn, input_types=[T(a) for a in args], options=opts)(*[lk.from_numpy(a) for a in args]).numpy()
+    check_f16(torch.from_numpy(got.astype(np.float32)), _ref(q, kc, vc, pos, qh, kvh, 0, 1.0),
+              extra=4 * _attn_extra(vc, pos + t), what=f"attention_g4 blocked512 {pv} {overlap} {chunk}")
+
+
 def _g6_case(var, t, pos, splits, extra):
     """hd 256, G 6 (Qwen3.8 27B: 24 q / 4 kv heads, scale 1/16) on every g4.dec_g6 variant; one split = the
     direct-write path."""

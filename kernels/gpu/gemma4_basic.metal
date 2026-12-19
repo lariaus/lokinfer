@@ -1328,7 +1328,8 @@ kernel void lk_g4_gpv8(const device float* sd [[buffer(0)]], const device float2
   const int h = int(p.h), m0 = int(p.mb) + int(tg.y) * kBqBM, n0 = int(tg.x) * BN;
   const int tl = min(int(p.t) - 1, (m0 + kBqBM - 1) / G);
   const int kEnd = int(p.pos) + tl + 1;
-  // (2026-12-19: double-buffered A / B tiles, one barrier per 16 keys, lost 5-10 % at 1024 rows @ 1024-7168: diary)
+  // (2026-12-19: double-buffered A / B tiles, one barrier per 16 keys, lost 5-10 % at 1024 rows @ 1024-7168; P read
+  // straight from the scratch into registers with BK 32 and only V staged lost 27 % at 1024 @ 5120: diary)
   constexpr short SA = kBqBM * LDA2, SB = BK2 * LDB;
   threadgroup float As[SA];
   threadgroup half Bs[SB];
