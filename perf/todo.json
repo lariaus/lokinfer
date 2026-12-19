@@ -108,12 +108,17 @@
      "eta_hours": 20,
      "sub": [
       {
-       "status": "doing",
+       "status": "done",
        "title": "decode T = 1 graph: dense MLP in the experts' grids",
        "eta_hours": 2
       },
       {
-       "status": "todo",
+       "status": "done",
+       "title": "HX subnormal decode in expert GEMVs: decode -3.5..-6 %, prefill 16 -24 %",
+       "eta_hours": 0
+      },
+      {
+       "status": "doing",
        "title": "prefill 128 / 512 margins (counters first)",
        "eta_hours": 4
       }
@@ -133,8 +138,8 @@
    "phases": [
     "G26"
    ],
-   "done": 12,
-   "total": 20
+   "done": 22,
+   "total": 25
   }
  ]
 }

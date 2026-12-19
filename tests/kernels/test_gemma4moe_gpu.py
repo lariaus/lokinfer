@@ -124,6 +124,7 @@ def _gelu_tanh(g):
     return 0.5 * g * (1 + np.tanh(np.sqrt(2 / np.pi) * (g + 0.044715 * g ** 3)))
 
 
+@pytest.mark.parametrize("hx", ["0", "1"])
 @pytest.mark.parametrize("nr", ["1", "2", "4"])
 @pytest.mark.parametrize("t,kdim,experts,kk,f,shared", [
     (1, 2816, 128, 8, 704, True),   # decode
@@ -132,12 +133,12 @@ def _gelu_tanh(g):
     (5, 64, 8, 4, 33, True),
     (1, 32, 1, 1, 1, True),
 ])
-def test_moe_gateup_geglu_q40(nr, t, kdim, experts, kk, f, shared):
+def test_moe_gateup_geglu_q40(hx, nr, t, kdim, experts, kk, f, shared):
     r = rng(t * 17 + kdim + experts + f)
     q, d, packed = _q40(r, experts * 2 * f, kdim)
     x = h16(r, t if shared else t * kk, kdim)
     ids = np.stack([r.choice(experts, kk, replace=False) for _ in range(t)]).astype(np.int32)
-    got = _with_opts(F.moe_gateup_geglu_q40_f16_gpu, [x, packed, d, ids], [experts], {"moe.gu_nr": nr})
+    got = _with_opts(F.moe_gateup_geglu_q40_f16_gpu, [x, packed, d, ids], [experts], {"moe.gu_nr": nr, "moe.gemv_hx": hx})
     g, gb = _gemm_ref(x, q, d, ids, experts, 0, f, shared)
     u, ub = _gemm_ref(x, q, d, ids, experts, f, f, shared)
     eg, eu = kdim * 2.0 ** -23 * gb, kdim * 2.0 ** -23 * ub
@@ -146,6 +147,7 @@ def test_moe_gateup_geglu_q40(nr, t, kdim, experts, kk, f, shared):
     check_f16(got, ref, extra=extra, what=f"moe_gateup_geglu nr {nr}")
 
 
+@pytest.mark.parametrize("hx", ["0", "1"])
 @pytest.mark.parametrize("nr", ["1", "2", "4"])
 @pytest.mark.parametrize("t,fdim,experts,kk,n", [
     (1, 704, 128, 8, 2816),  # decode
@@ -154,13 +156,13 @@ def test_moe_gateup_geglu_q40(nr, t, kdim, experts, kk, f, shared):
     (5, 64, 8, 4, 33),
     (1, 32, 1, 1, 1),
 ])
-def test_moe_down_combine_q40(nr, t, fdim, experts, kk, n):
+def test_moe_down_combine_q40(hx, nr, t, fdim, experts, kk, n):
     r = rng(t * 13 + fdim + experts + n)
     q, d, packed = _q40(r, experts * n, fdim)
     e = h16(r, t * kk, fdim)
     ids = np.stack([r.choice(experts, kk, replace=False) for _ in range(t)]).astype(np.int32)
     wts = r.random((t, kk)).astype(np.float32)
-    got = _with_opts(F.moe_down_combine_q40_f16_gpu, [e, packed, d, ids, wts], [experts], {"moe.dn_nr": nr})
+    got = _with_opts(F.moe_down_combine_q40_f16_gpu, [e, packed, d, ids, wts], [experts], {"moe.dn_nr": nr, "moe.gemv_hx": hx})
     y, yb = _gemm_ref(e, q, d, ids, experts, 0, n, False)
     w = wts.astype(np.float64).reshape(t * kk, 1)
     ref = (y * w).reshape(t, kk, n).sum(1)
@@ -189,10 +191,10 @@ EXPERTS_CASES = [  # t, K, E, k, F, N
 ]
 
 
-@pytest.mark.parametrize("path", ["gemv", "g16", "g32", "g64", "gauto"])
+@pytest.mark.parametrize("path", ["gemv", "gemv_hx", "g16", "g32", "g64", "gauto"])
 @pytest.mark.parametrize("t,kdim,experts,kk,f,n", EXPERTS_CASES)
 def test_moe_experts_q40(path, t, kdim, experts, kk, f, n):
-    opts = {"moe.grouped_min_t": "100000" if path == "gemv" else "1",
+    opts = {"moe.grouped_min_t": "100000" if path.startswith("gemv") else "1", "moe.gemv_hx": "1" if path == "gemv_hx" else "0",
             "moe.grouped_bm": {"g16": "16", "g32": "32", "g64": "64"}.get(path, "0")}
     r = rng(t * 7 + kdim + experts + f + n)
     gq, gd, gpk = _q40(r, experts * 2 * f, kdim)
@@ -219,3 +221,66 @@ def test_moe_experts_q40(path, t, kdim, experts, kk, f, n):
             ref[ti] += wj * y
             err[ti] += wj * (np.abs(w) @ eb[s] + f * 2.0 ** -23 * (np.abs(w) @ np.abs(e[s])) + 2.0 ** -10 * np.abs(y))
     check_f16(got, ref, extra=err, what=f"moe_experts {path}")
+
+
+@pytest.mark.parametrize("hx", ["0", "1"])
+@pytest.mark.parametrize("nr", ["1", "2"])
+@pytest.mark.parametrize("t,kdim,experts,kk,f,fd", [(1, 2816, 128, 8, 704, 2112), (3, 64, 8, 2, 33, 40),
+                                                    (2, 96, 4, 4, 7, 32)])
+def test_moe_dense_gateup_geglu_q40(hx, nr, t, kdim, experts, kk, f, fd):
+    r = rng(t * 5 + kdim + f + fd)
+    q, d, packed = _q40(r, experts * 2 * f, kdim)
+    dq, dd, dpk = _q40(r, 2 * fd, kdim)
+    xd, xe = h16(r, t, kdim), h16(r, t, kdim)
+    ids = np.stack([r.choice(experts, kk, replace=False) for _ in range(t)]).astype(np.int32)
+    import lokinfer as lk
+    dt = {np.float16: lk.f16, np.int32: lk.i32, np.uint8: lk.u8}
+    arrs = [xd, xe, packed, d, ids, dpk, dd]
+    m = lk.compile(lambda *a: tuple(lk.ops.to_cpu(o) for o in F.moe_dense_gateup_geglu_q40_f16_gpu(
+        *[lk.ops.to_gpu(v) for v in a], experts)), input_types=[lk.TensorType(dt[v.dtype.type], list(v.shape)) for v in arrs],
+        options={"moe.gu_nr": nr, "moe.gemv_hx": hx})
+    gm, ge = (o.numpy() for o in m(*[lk.from_numpy(np.ascontiguousarray(v)) for v in arrs]))
+    want_e = _with_opts(F.moe_gateup_geglu_q40_f16_gpu, [xe, packed, d, ids], [experts], {"moe.gu_nr": nr, "moe.gemv_hx": hx})
+    np.testing.assert_array_equal(ge.view(np.uint16), want_e.view(np.uint16))  # the experts' half: the same loop
+    ones = np.zeros((t, 1), np.int32)
+    g, gb = _gemm_ref(xd, dq, dd, ones, 1, 0, fd, True)
+    u, ub = _gemm_ref(xd, dq, dd, ones, 1, fd, fd, True)
+    extra = (1.2 * kdim * 2.0 ** -23 * gb * np.abs(u) + np.abs(_gelu_tanh(g)) * kdim * 2.0 ** -23 * ub
+             + 1e-6 * np.abs(_gelu_tanh(g) * u))
+    check_f16(gm, _gelu_tanh(g) * u, extra=extra, what=f"dense gateup nr {nr}")
+
+
+@pytest.mark.parametrize("hx", ["0", "1"])
+@pytest.mark.parametrize("nr", ["1", "2"])
+@pytest.mark.parametrize("t,fdim,experts,kk,n,fd", [(1, 704, 128, 8, 2816, 2112), (3, 64, 8, 2, 33, 96),
+                                                    (2, 32, 4, 4, 7, 32)])
+def test_moe_dense_down_combine_q40(hx, nr, t, fdim, experts, kk, n, fd):
+    r = rng(t * 3 + fdim + n + fd)
+    q, d, packed = _q40(r, experts * n, fdim)
+    dq, dd, dpk = _q40(r, n, fd)
+    e, md = h16(r, t * kk, fdim), h16(r, t, fd)
+    ids = np.stack([r.choice(experts, kk, replace=False) for _ in range(t)]).astype(np.int32)
+    wts = r.random((t, kk)).astype(np.float32)
+    import lokinfer as lk
+    dt = {np.float16: lk.f16, np.float32: lk.f32, np.int32: lk.i32, np.uint8: lk.u8}
+    arrs = [e, packed, d, ids, wts, md, dpk, dd]
+    m = lk.compile(lambda *a: tuple(lk.ops.to_cpu(o) for o in F.moe_dense_down_combine_q40_f16_gpu(
+        *[lk.ops.to_gpu(v) for v in a], experts)), input_types=[lk.TensorType(dt[v.dtype.type], list(v.shape)) for v in arrs],
+        options={"moe.dn_nr": nr, "moe.gemv_hx": hx})
+    ge, gd = (o.numpy() for o in m(*[lk.from_numpy(np.ascontiguousarray(v)) for v in arrs]))
+    want_e = _with_opts(F.moe_down_combine_q40_f16_gpu, [e, packed, d, ids, wts], [experts], {"moe.dn_nr": nr, "moe.gemv_hx": hx})
+    np.testing.assert_array_equal(ge.view(np.uint16), want_e.view(np.uint16))
+    y, yb = _gemm_ref(md, dq, dd, np.zeros((t, 1), np.int32), 1, 0, n, True)
+    check_f16(gd, y, extra=fd * 2.0 ** -23 * yb, what=f"dense down nr {nr}")
+
+
+@pytest.mark.parametrize("rows,cols", [(1, 2816), (3, 64), (2, 8192)])
+def test_moe_postnorm_add_rms2_bit_identical(rows, cols):
+    r = rng(rows * 11 + cols)
+    x, res = h16(r, rows, cols, scale=30), h16(r, rows, cols, scale=5)
+    g, g1, g2 = (h16(r, 1, cols)[0] for _ in range(3))
+    h, y1, y2 = F.moe_postnorm_add_rms2_g4_f16_gpu(G(x), G(g), G(res), G(g1), G(g2), 1e-6)
+    h2, y1b = F.postnorm_add_rms_g4_f16_gpu(G(x), G(g), G(res), G(g1), 1e-6)
+    np.testing.assert_array_equal(h.numpy(), h2.numpy())
+    np.testing.assert_array_equal(y1.numpy(), y1b.numpy())
+    np.testing.assert_array_equal(y2.numpy(), F.rmsnorm_g4_f16_gpu(h2, G(g2), 1e-6).numpy())

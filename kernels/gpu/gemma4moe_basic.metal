@@ -233,6 +233,34 @@ inline float lk_moe_q4_dot16(const float4 a, const float4 b, const float4 c, con
   return (dot(a, float4(ushort4(w.x) & m)) + dot(b, float4(ushort4(w.y) & m))) +
          (dot(c, float4(ushort4(w.z) & m)) + dot(d, float4(ushort4(w.w) & m)));
 }
+// Subnormal block decode (HX, G26.14; the sustained decode is issue-bound at the GPU clock): per uint of 8 nibbles
+// (value 8 i + t at bits 4 t), one AND makes two exact f16 subnormals (q 2^-24 from bits 0-3 / 16 q 2^-24 from bits
+// 4-7; Apple GPUs keep f16 subnormals through the half -> float operand conversion), x unscaled, two fma chains (lo in
+// 2^-24 units: values 0 / 2 / 4 / 6 of the uint; hi in 2^-20 units: 1 / 3 / 5 / 7). lo starts at m8 2^-24 (Q4_0's
+// zero point -8 sum(x)); the block value fma(lo, 16, hi) is in 2^-20 units (one 2^20 multiply after the reduction).
+// ~13 instructions per 8 weights vs ~24 for the mask + float convert + prescaled-x dot.
+inline void lk_moe_sn_acc8(const float4 xa, const float4 xb, const uint w, thread float& lo, thread float& hi) {
+  const uint w8 = w >> 8;
+  const half2 A = as_type<half2>(w & 0x000F000Fu), B = as_type<half2>(w & 0x00F000F0u);
+  const half2 C = as_type<half2>(w8 & 0x000F000Fu), D = as_type<half2>(w8 & 0x00F000F0u);
+  lo = fma(xa.x, float(A.x), lo), lo = fma(xa.z, float(C.x), lo), lo = fma(xb.x, float(A.y), lo), lo = fma(xb.z, float(C.y), lo);
+  hi = fma(xa.y, float(B.x), hi), hi = fma(xa.w, float(D.x), hi), hi = fma(xb.y, float(B.y), hi), hi = fma(xb.w, float(D.y), hi);
+}
+// One 32-value block of one row: HX -> (dot(x, q) - 8 sum(x)) 2^-20 from unscaled x; else the same in true units from
+// x pre-scaled by 1, 1/16, 1/256, 1/4096. m8 = -8 sum(x).
+template <bool HX>
+inline float lk_moe_blk(const thread float4* xp, const uint4 w, const float m8) {
+  if (HX) {
+    float lo = m8 * 0x1p-24f, hi = 0.0f;
+    lk_moe_sn_acc8(xp[0], xp[1], w.x, lo, hi);
+    lk_moe_sn_acc8(xp[2], xp[3], w.y, lo, hi);
+    lk_moe_sn_acc8(xp[4], xp[5], w.z, lo, hi);
+    lk_moe_sn_acc8(xp[6], xp[7], w.w, lo, hi);
+    return fma(lo, 16.0f, hi);
+  }
+  return lk_moe_q4_dot16(xp[0], xp[1], xp[2], xp[3], as_type<ushort4>(w.xy)) +
+         lk_moe_q4_dot16(xp[4], xp[5], xp[6], xp[7], as_type<ushort4>(w.zw)) + m8;
+}
 // GeGLU (Gemma): gelu_tanh(g) u = g / (1 + exp(-2 z)) u, z = sqrt(2 / pi) (g + 0.044715 g^3)
 inline float lk_moe_gelu_mul(float g, float u) {
   const float z = 0.7978845608028654f * fma(0.044715f * g, g * g, g);
@@ -241,7 +269,7 @@ inline float lk_moe_gelu_mul(float g, float u) {
 struct LkMoeGateUpParams {
   uint k, f, experts, kk, shared;
 };
-template <uint NR>
+template <uint NR, bool HX>
 kernel void lk_moe_gateup_geglu(const device half* x [[buffer(0)]], const device uchar* q [[buffer(1)]],
                                 const device half* s [[buffer(2)]], const device int* ids [[buffer(3)]],
                                 device half* out [[buffer(4)]], constant LkMoeGateUpParams& p [[buffer(5)]],
@@ -275,7 +303,7 @@ kernel void lk_moe_gateup_geglu(const device half* x [[buffer(0)]], const device
     for (uint i = 0; i < 8; ++i) {
       const float4 xi = float4(xv[i]);
       xsum += xi;
-      xp[i] = xi * pre;
+      xp[i] = HX ? xi : xi * pre;
     }
     const float m8 = -8.0f * dot(xsum, float4(1.0f));
     uint4 w[2 * NR];
@@ -287,24 +315,26 @@ kernel void lk_moe_gateup_geglu(const device half* x [[buffer(0)]], const device
     }
     _Pragma("clang loop unroll(full)")
     for (uint r = 0; r < 2 * NR; ++r) {
-      const float d = lk_moe_q4_dot16(xp[0], xp[1], xp[2], xp[3], as_type<ushort4>(w[r].xy)) +
-                      lk_moe_q4_dot16(xp[4], xp[5], xp[6], xp[7], as_type<ushort4>(w[r].zw));
-      acc[r] = fma(float(sc[r]), d + m8, acc[r]);
+      const float d = lk_moe_blk<HX>(xp, w[r], m8);
+      acc[r] = fma(float(sc[r]), d, acc[r]);
     }
   }
   _Pragma("clang loop unroll(full)")
   for (uint r = 0; r < NR; ++r) {
-    const float g = simd_sum(acc[r]), u = simd_sum(acc[NR + r]);
+    const float g = simd_sum(acc[r]) * (HX ? 0x1p20f : 1.0f), u = simd_sum(acc[NR + r]) * (HX ? 0x1p20f : 1.0f);
     if (lane == r && f0 + r < f) out[size_t(slot) * f + f0 + r] = half(lk_moe_gelu_mul(g, u));
   }
 }
-#define LK_MOE_GU(NR)                                                                                              \
-  template [[host_name("lk_moe_gateup_geglu_" #NR)]] kernel void lk_moe_gateup_geglu<NR>(                         \
+#define LK_MOE_GU(NR, HX, SFX)                                                                                              \
+  template [[host_name("lk_moe_gateup_geglu_" #NR SFX)]] kernel void lk_moe_gateup_geglu<NR, HX>(                         \
       const device half*, const device uchar*, const device half*, const device int*, device half*,               \
       constant LkMoeGateUpParams&, uint2, uint, uint);
-LK_MOE_GU(1)
-LK_MOE_GU(2)
-LK_MOE_GU(4)
+LK_MOE_GU(1, false, "")
+LK_MOE_GU(1, true, "_hx")
+LK_MOE_GU(2, false, "")
+LK_MOE_GU(2, true, "_hx")
+LK_MOE_GU(4, false, "")
+LK_MOE_GU(4, true, "_hx")
 
 // ---- decode expert down + weighted combine (G26.10): out[t, n] = sum_j wts[t, j] (e[t k + j] . Wd_{ids[t, j]}[n])
 // (planar Q4_0 experts stacked by rows: q u8[E N, F / 2], s f16[E N, F / 32]). One simdgroup per NR output rows: the
@@ -314,7 +344,7 @@ LK_MOE_GU(4)
 struct LkMoeDownParams {
   uint f, n, experts, kk;
 };
-template <uint NR>
+template <uint NR, bool HX>
 kernel void lk_moe_down_combine(const device half* e [[buffer(0)]], const device uchar* q [[buffer(1)]],
                                 const device half* s [[buffer(2)]], const device int* ids [[buffer(3)]],
                                 const device float* wts [[buffer(4)]], device half* out [[buffer(5)]],
@@ -341,7 +371,7 @@ kernel void lk_moe_down_combine(const device half* e [[buffer(0)]], const device
     for (uint u = 0; u < 8; ++u) {
       const float4 xi = float4(xv[u]);
       xsum += xi;
-      xp[u] = xi * pre;
+      xp[u] = HX ? xi : xi * pre;
     }
     const float m8 = -8.0f * dot(xsum, float4(1.0f)), wj = wts[slot];
     const size_t row0 = size_t(ex) * p.n;
@@ -355,25 +385,27 @@ kernel void lk_moe_down_combine(const device half* e [[buffer(0)]], const device
     }
     _Pragma("clang loop unroll(full)")
     for (uint r = 0; r < NR; ++r) {
-      const float d = lk_moe_q4_dot16(xp[0], xp[1], xp[2], xp[3], as_type<ushort4>(w[r].xy)) +
-                      lk_moe_q4_dot16(xp[4], xp[5], xp[6], xp[7], as_type<ushort4>(w[r].zw));
-      acc[r] = fma(wj * float(sc[r]), d + m8, acc[r]);
+      const float d = lk_moe_blk<HX>(xp, w[r], m8);
+      acc[r] = fma(wj * float(sc[r]), d, acc[r]);
     }
   }
   bad = simd_any(bad);
   _Pragma("clang loop unroll(full)")
   for (uint r = 0; r < NR; ++r) {
-    const float a = simd_sum(acc[r]);
+    const float a = simd_sum(acc[r]) * (HX ? 0x1p20f : 1.0f);
     if (lane == r && n0 + r < p.n) out[size_t(t) * p.n + n0 + r] = bad ? half(NAN) : half(a);
   }
 }
-#define LK_MOE_DN(NR)                                                                                              \
-  template [[host_name("lk_moe_down_combine_" #NR)]] kernel void lk_moe_down_combine<NR>(                         \
+#define LK_MOE_DN(NR, HX, SFX)                                                                                              \
+  template [[host_name("lk_moe_down_combine_" #NR SFX)]] kernel void lk_moe_down_combine<NR, HX>(                         \
       const device half*, const device uchar*, const device half*, const device int*, const device float*,        \
       device half*, constant LkMoeDownParams&, uint2, uint, uint);
-LK_MOE_DN(1)
-LK_MOE_DN(2)
-LK_MOE_DN(4)
+LK_MOE_DN(1, false, "")
+LK_MOE_DN(1, true, "_hx")
+LK_MOE_DN(2, false, "")
+LK_MOE_DN(2, true, "_hx")
+LK_MOE_DN(4, false, "")
+LK_MOE_DN(4, true, "_hx")
 
 // ---- the MoE layer tail in one dispatch (G26.10): m1 = half(a r_a g1), m2 = half(b r_b g2), m = half(m1 + m2),
 // h' = half(res + half(m r_m g)) (then half(h' s) when s != 1), y = half(h' r_h' gn): bit-identical to rmsnorm_g4 x 2 +
@@ -483,5 +515,240 @@ kernel void lk_moe_map(const device int* ids [[buffer(0)]], device int* rank [[b
   for (uint i = lid; i < p.n; i += nt) {
     const int r = rank[i];
     if (r >= 0) perm[off[ids[i]] + r] = int(i);
+  }
+}
+
+// ==== decode layer fusions (G26.14, T = 1 graph): the dense MLP rides in the experts' grids ==========================
+
+// One simdgroup's NR (gate, up) pairs of a Q4_0 [gate ; up] matrix (rows g0 + r and g0 + f + r) on x (K values): lane
+// b takes whole 32-value blocks b, b + 32, ...; returns the simd_sum'd GeGLU in lane r (else 0).
+template <uint NR, bool HX>
+inline float lk_moe_gu_pairs(const device half* xr, const device uchar* q, const device half* s, size_t g0, uint f,
+                             uint f0, uint k, uint lane) {
+  const uint nb = k / 32;
+  size_t rows[2 * NR];
+  float acc[2 * NR];
+  _Pragma("clang loop unroll(full)")
+  for (uint r = 0; r < NR; ++r) {
+    rows[r] = g0 + min(f0 + r, f - 1);
+    rows[NR + r] = rows[r] + f;
+  }
+  _Pragma("clang loop unroll(full)")
+  for (uint r = 0; r < 2 * NR; ++r) acc[r] = 0.0f;
+  const float4 pre = float4(1.0f, 1.0f / 16.0f, 1.0f / 256.0f, 1.0f / 4096.0f);
+  for (uint b = lane; b < nb; b += 32) {
+    const device half4* xv = reinterpret_cast<const device half4*>(xr + b * 32);
+    float4 xp[8];
+    float4 xsum = 0.0f;
+    _Pragma("clang loop unroll(full)")
+    for (uint i = 0; i < 8; ++i) {
+      const float4 xi = float4(xv[i]);
+      xsum += xi;
+      xp[i] = HX ? xi : xi * pre;
+    }
+    const float m8 = -8.0f * dot(xsum, float4(1.0f));
+    uint4 w[2 * NR];
+    half sc[2 * NR];
+    _Pragma("clang loop unroll(full)")
+    for (uint r = 0; r < 2 * NR; ++r) {
+      w[r] = *reinterpret_cast<const device uint4*>(q + rows[r] * (k / 2) + b * 16);
+      sc[r] = s[rows[r] * nb + b];
+    }
+    _Pragma("clang loop unroll(full)")
+    for (uint r = 0; r < 2 * NR; ++r) {
+      const float d = lk_moe_blk<HX>(xp, w[r], m8);
+      acc[r] = fma(float(sc[r]), d, acc[r]);
+    }
+  }
+  float res = 0.0f;
+  _Pragma("clang loop unroll(full)")
+  for (uint r = 0; r < NR; ++r) {
+    const float g = simd_sum(acc[r]) * (HX ? 0x1p20f : 1.0f), u = simd_sum(acc[NR + r]) * (HX ? 0x1p20f : 1.0f);
+    if (lane == r) res = lk_moe_gelu_mul(g, u);
+  }
+  return res;
+}
+
+// ---- dense gate_up + expert gate_up, GeGLU, one grid: threadgroups [0, T k et) = experts (slot = i / et, et = ceil(F
+// / 4 NR) tiles per slot), then [T k et, + T dt) = the dense MLP (token = j / dt, dt = ceil(Fd / 4 NR)).
+struct LkMoeDenseGuParams {
+  uint k, f, fd, experts, kk, et, dt, nslots;
+};
+template <uint NR, bool HX>
+kernel void lk_moe_dense_gateup_geglu(const device half* xd [[buffer(0)]], const device half* xe [[buffer(1)]],
+                                      const device uchar* qe [[buffer(2)]], const device half* se [[buffer(3)]],
+                                      const device int* ids [[buffer(4)]], const device uchar* qd [[buffer(5)]],
+                                      const device half* sd [[buffer(6)]], device half* od [[buffer(7)]],
+                                      device half* oe [[buffer(8)]], constant LkMoeDenseGuParams& p [[buffer(9)]],
+                                      uint tg [[threadgroup_position_in_grid]],
+                                      uint sg [[simdgroup_index_in_threadgroup]],
+                                      uint lane [[thread_index_in_simdgroup]]) {
+  const uint ne = p.nslots * p.et;
+  if (tg < ne) {
+    const uint slot = tg / p.et, f0 = ((tg % p.et) * 4 + sg) * NR;
+    if (f0 >= p.f) return;
+    const int e = ids[slot];
+    if (e < 0 || uint(e) >= p.experts) {
+      if (lane < NR && f0 + lane < p.f) oe[size_t(slot) * p.f + f0 + lane] = half(NAN);
+      return;
+    }
+    const float v = lk_moe_gu_pairs<NR, HX>(xe + size_t(slot / p.kk) * p.k, qe, se, size_t(e) * 2 * p.f, p.f, f0, p.k, lane);
+    if (lane < NR && f0 + lane < p.f) oe[size_t(slot) * p.f + f0 + lane] = half(v);
+    return;
+  }
+  const uint j = tg - ne, t = j / p.dt, f0 = ((j % p.dt) * 4 + sg) * NR;
+  if (f0 >= p.fd) return;
+  const float v = lk_moe_gu_pairs<NR, HX>(xd + size_t(t) * p.k, qd, sd, 0, p.fd, f0, p.k, lane);
+  if (lane < NR && f0 + lane < p.fd) od[size_t(t) * p.fd + f0 + lane] = half(v);
+}
+#define LK_MOE_DGU(NR, HX, SFX)                                                                                             \
+  template [[host_name("lk_moe_dense_gateup_geglu_" #NR SFX)]] kernel void lk_moe_dense_gateup_geglu<NR, HX>(             \
+      const device half*, const device half*, const device uchar*, const device half*, const device int*,          \
+      const device uchar*, const device half*, device half*, device half*, constant LkMoeDenseGuParams&, uint,     \
+      uint, uint);
+LK_MOE_DGU(1, false, "")
+LK_MOE_DGU(1, true, "_hx")
+LK_MOE_DGU(2, false, "")
+LK_MOE_DGU(2, true, "_hx")
+
+// ---- dense down + expert down / weighted combine, one grid: per simdgroup NR output rows n, the experts' k F / 32
+// blocks (routing weight folded into the block scale) into acc_e and the dense row's Fd / 32 blocks into acc_d, both
+// spread over the lanes; od = dense (rounded once), oe = experts combined (rounded once). Grid (ceil(N / 4 NR), T).
+struct LkMoeDenseDnParams {
+  uint f, fd, n, experts, kk;
+};
+template <uint NR, bool HX>
+kernel void lk_moe_dense_down_combine(const device half* e [[buffer(0)]], const device uchar* q [[buffer(1)]],
+                                      const device half* s [[buffer(2)]], const device int* ids [[buffer(3)]],
+                                      const device float* wts [[buffer(4)]], const device half* md [[buffer(5)]],
+                                      const device uchar* qd [[buffer(6)]], const device half* sd [[buffer(7)]],
+                                      device half* oe [[buffer(8)]], device half* od [[buffer(9)]],
+                                      constant LkMoeDenseDnParams& p [[buffer(10)]],
+                                      uint2 tg [[threadgroup_position_in_grid]],
+                                      uint sg [[simdgroup_index_in_threadgroup]],
+                                      uint lane [[thread_index_in_simdgroup]]) {
+  const uint t = tg.y, n0 = (tg.x * 4 + sg) * NR, nb = p.f / 32, nbd = p.fd / 32, tot = p.kk * nb;
+  if (n0 >= p.n) return;
+  const float4 pre = float4(1.0f, 1.0f / 16.0f, 1.0f / 256.0f, 1.0f / 4096.0f);
+  float acc[NR], accd[NR];
+  _Pragma("clang loop unroll(full)")
+  for (uint r = 0; r < NR; ++r) acc[r] = accd[r] = 0.0f;
+  bool bad = false;
+  // experts then dense, one flattened block index per lane step (tot + nbd blocks)
+  for (uint i = lane; i < tot + nbd; i += 32) {
+    const bool dense = i >= tot;
+    const device half* xb;
+    size_t row0, rstride;
+    float wj = 1.0f;
+    uint b, kb;
+    if (!dense) {
+      const uint j = i / nb, slot = t * p.kk + j;
+      b = i - j * nb;
+      const int ex = ids[slot];
+      if (ex < 0 || uint(ex) >= p.experts) {
+        bad = true;
+        continue;
+      }
+      xb = e + size_t(slot) * p.f + b * 32;
+      row0 = size_t(ex) * p.n;
+      wj = wts[slot];
+      kb = nb;
+    } else {
+      b = i - tot;
+      xb = md + size_t(t) * p.fd + b * 32;
+      row0 = 0;
+      kb = nbd;
+    }
+    rstride = kb * 16;  // bytes per row (K / 2)
+    const device half4* xv = reinterpret_cast<const device half4*>(xb);
+    float4 xp[8];
+    float4 xsum = 0.0f;
+    _Pragma("clang loop unroll(full)")
+    for (uint u = 0; u < 8; ++u) {
+      const float4 xi = float4(xv[u]);
+      xsum += xi;
+      xp[u] = HX ? xi : xi * pre;
+    }
+    const float m8 = -8.0f * dot(xsum, float4(1.0f));
+    const device uchar* qb = dense ? qd : q;
+    const device half* sb = dense ? sd : s;
+    uint4 w[NR];
+    half sc[NR];
+    _Pragma("clang loop unroll(full)")
+    for (uint r = 0; r < NR; ++r) {
+      const size_t row = row0 + min(n0 + r, p.n - 1);
+      w[r] = *reinterpret_cast<const device uint4*>(qb + row * rstride + b * 16);
+      sc[r] = sb[row * kb + b];
+    }
+    _Pragma("clang loop unroll(full)")
+    for (uint r = 0; r < NR; ++r) {
+      const float d = lk_moe_blk<HX>(xp, w[r], m8);
+      if (dense) accd[r] = fma(float(sc[r]), d, accd[r]);
+      else acc[r] = fma(wj * float(sc[r]), d, acc[r]);
+    }
+  }
+  bad = simd_any(bad);
+  _Pragma("clang loop unroll(full)")
+  for (uint r = 0; r < NR; ++r) {
+    const float a = simd_sum(acc[r]) * (HX ? 0x1p20f : 1.0f), ad = simd_sum(accd[r]) * (HX ? 0x1p20f : 1.0f);
+    if (lane == r && n0 + r < p.n) {
+      oe[size_t(t) * p.n + n0 + r] = bad ? half(NAN) : half(a);
+      od[size_t(t) * p.n + n0 + r] = half(ad);
+    }
+  }
+}
+#define LK_MOE_DDN(NR, HX, SFX)                                                                                             \
+  template [[host_name("lk_moe_dense_down_combine_" #NR SFX)]] kernel void lk_moe_dense_down_combine<NR, HX>(             \
+      const device half*, const device uchar*, const device half*, const device int*, const device float*,        \
+      const device half*, const device uchar*, const device half*, device half*, device half*,                    \
+      constant LkMoeDenseDnParams&, uint2, uint, uint);
+LK_MOE_DDN(1, false, "")
+LK_MOE_DDN(1, true, "_hx")
+LK_MOE_DDN(2, false, "")
+LK_MOE_DDN(2, true, "_hx")
+
+// ---- post-attention norm + residual + BOTH following norms (G26.14): h' = half(res + half(x r_x g)), y1 = half(h' r
+// g1) (the dense MLP's ln2), y2 = half(h' r g2) (the experts' ln2b): bit-identical to postnorm_add_rms_g4 + rmsnorm_g4
+// (rmsnorm_g4's VEC sum order on the rounded h'). One threadgroup per row, C / 4 rounded up to 32 threads (cols % 4 == 0,
+// <= 8192).
+struct LkMoePost2Params {
+  uint cols;
+  float eps;
+};
+kernel void lk_moe_postnorm_add_rms2(const device half* x [[buffer(0)]], const device half* g [[buffer(1)]],
+                                     const device half* res [[buffer(2)]], const device half* g1 [[buffer(3)]],
+                                     const device half* g2 [[buffer(4)]], device half* out [[buffer(5)]],
+                                     device half* y1 [[buffer(6)]], device half* y2 [[buffer(7)]],
+                                     constant LkMoePost2Params& p [[buffer(8)]], uint row [[threadgroup_position_in_grid]],
+                                     uint lid [[thread_position_in_threadgroup]],
+                                     uint nthreads [[threads_per_threadgroup]],
+                                     uint sg [[simdgroup_index_in_threadgroup]],
+                                     uint lane [[thread_index_in_simdgroup]]) {
+  threadgroup float sh[32];
+  const uint n4 = p.cols / 4, c0 = lid, c1 = lid + nthreads;
+  const bool a0 = c0 < n4, a1 = c1 < n4;
+  const size_t off = size_t(row) * n4;
+  const device half4* X = reinterpret_cast<const device half4*>(x) + off;
+  const device half4* R = reinterpret_cast<const device half4*>(res) + off;
+  const device half4* G = reinterpret_cast<const device half4*>(g);
+  const float4 z = float4(0.0f);
+  const float4 v0 = a0 ? float4(X[c0]) : z, v1 = a1 ? float4(X[c1]) : z;
+  const float r = rsqrt(lk_moe_tgsum(lk_moe_ss2(v0, v1), sh, sg, lane, nthreads) / float(p.cols) + p.eps);
+  device half4* O = reinterpret_cast<device half4*>(out) + off;
+  half4 h0 = half4(0.0h), h1 = half4(0.0h);
+  if (a0) O[c0] = h0 = half4(float4(R[c0]) + float4(half4(v0 * r * float4(G[c0]))));
+  if (a1) O[c1] = h1 = half4(float4(R[c1]) + float4(half4(v1 * r * float4(G[c1]))));
+  const float rh = rsqrt(lk_moe_tgsum(lk_moe_ss2(float4(h0), float4(h1)), sh, sg, lane, nthreads) / float(p.cols) + p.eps);
+  const device half4* G1 = reinterpret_cast<const device half4*>(g1);
+  const device half4* G2 = reinterpret_cast<const device half4*>(g2);
+  device half4* Y1 = reinterpret_cast<device half4*>(y1) + off;
+  device half4* Y2 = reinterpret_cast<device half4*>(y2) + off;
+  if (a0) {
+    Y1[c0] = half4(float4(h0) * rh * float4(G1[c0]));
+    Y2[c0] = half4(float4(h0) * rh * float4(G2[c0]));
+  }
+  if (a1) {
+    Y1[c1] = half4(float4(h1) * rh * float4(G1[c1]));
+    Y2[c1] = half4(float4(h1) * rh * float4(G2[c1]));
   }
 }

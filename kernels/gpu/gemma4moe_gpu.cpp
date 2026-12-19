@@ -134,6 +134,9 @@ void runMoeRouterOpt(ExecCtx& ctx, const KernelArgs& a) {
   g.dispatchThreadgroups(st->topk, uint64_t((t + 3) / 4), 1, 1, 128, 1, 1);
 }
 
+// moe.gemv_hx: "1" (default) -> the expert GEMVs' subnormal block decode (kernel suffix _hx), "0" -> mask + prescaled x.
+static std::string moeHx(PrepareCtx& pc) { return kernelSetting(pc, "moe.gemv_hx", "1") != "0" ? "_hx" : ""; }
+
 // moe_gateup_geglu_q40: ptrs x, q, s, ids, out. ints x(R, K), q(E 2F, K / 2), s(E 2F, K / 32), ids(T, k), out(T k, F),
 // experts. Kernel lk_moe_gateup_geglu_{1,2,4} (moe.gu_nr outputs per simdgroup).
 struct GateUpState {
@@ -143,7 +146,7 @@ struct GateUpState {
 Status prepareGateUp(PrepareCtx& pc, const Op&, void** state) {
   const int nr = std::atoi(kernelSetting(pc, "moe.gu_nr", "2").c_str());
   if (nr != 1 && nr != 2 && nr != 4) return Status::error("moe.gu_nr: expected 1, 2 or 4");
-  MTL::ComputePipelineState* pso = pc.gpu->pipeline("lk_moe_gateup_geglu_" + std::to_string(nr));
+  MTL::ComputePipelineState* pso = pc.gpu->pipeline("lk_moe_gateup_geglu_" + std::to_string(nr) + moeHx(pc));
   if (!pso) return Status::error("missing GPU kernel function lk_moe_gateup_geglu_" + std::to_string(nr));
   *state = new GateUpState{pso, nr};
   return Status::ok();
@@ -173,7 +176,7 @@ void runMoeGateUp(ExecCtx& ctx, const KernelArgs& a) {
 Status prepareDown(PrepareCtx& pc, const Op&, void** state) {
   const int nr = std::atoi(kernelSetting(pc, "moe.dn_nr", "2").c_str());
   if (nr != 1 && nr != 2 && nr != 4) return Status::error("moe.dn_nr: expected 1, 2 or 4");
-  MTL::ComputePipelineState* pso = pc.gpu->pipeline("lk_moe_down_combine_" + std::to_string(nr));
+  MTL::ComputePipelineState* pso = pc.gpu->pipeline("lk_moe_down_combine_" + std::to_string(nr) + moeHx(pc));
   if (!pso) return Status::error("missing GPU kernel function lk_moe_down_combine_" + std::to_string(nr));
   *state = new GateUpState{pso, nr};
   return Status::ok();
@@ -226,7 +229,7 @@ void runMoePost3(ExecCtx& ctx, const KernelArgs& a) {
 // moe_experts_q40: ptrs x, gu_q, gu_s, dn_q, dn_s, ids, wts, out, e (f16[T k, F]), y (f16[T k, N]), map (i32[T, 12 k]).
 // ints x(R, K) 0-1, gu_q(E 2F, K / 2) 2-3, gu_s 4-5, dn_q(E N, F / 2) 6-7, dn_s 8-9, ids(T, k) 10-11, wts 12-13,
 // out(T, N) 14-15, e 16-17, y 18-19, map 20-21, experts 22.
-// T < moe.grouped_min_t (default 24: GEMV / grouped GPU ms 33.0 / 40.8 at 16 tokens, 65.2 / 55.5 at 32): the expert GEMVs (lk_moe_gateup_geglu -> e in slot order, lk_moe_down_combine -> out).
+// T < moe.grouped_min_t (default 40 with the HX GEMVs: forward ms GEMV / grouped 90 / 100 at 32 tokens, 133 / 126 at 48; was 24 with the mask decode): the expert GEMVs (lk_moe_gateup_geglu -> e in slot order, lk_moe_down_combine -> out).
 // Else: lk_moe_map (map = [ntiles, pad x 3 | tiles int4 x (T k / BM + min(E, T k)) | rank T k | perm T k]), the grouped
 // gate_up GeGLU GEMM (e in sorted order), the grouped down GEMM (y in slot order), lk_moe_wsum (out).
 struct ExpertsState {
@@ -237,15 +240,15 @@ Status prepareExperts(PrepareCtx& pc, const Op&, void** state) {
   auto* st = new ExpertsState{};
   st->gnr = std::atoi(kernelSetting(pc, "moe.gu_nr", "2").c_str());
   st->dnr = std::atoi(kernelSetting(pc, "moe.dn_nr", "2").c_str());
-  st->minT = std::atoi(kernelSetting(pc, "moe.grouped_min_t", "24").c_str());
+  st->minT = std::atoi(kernelSetting(pc, "moe.grouped_min_t", "40").c_str());
   st->bm = std::atoi(kernelSetting(pc, "moe.grouped_bm", "0").c_str());
   auto nrOk = [](int v) { return v == 1 || v == 2 || v == 4; };
   if (!nrOk(st->gnr) || !nrOk(st->dnr) || (st->bm != 0 && st->bm != 16 && st->bm != 32 && st->bm != 64)) {
     delete st;
     return Status::error("moe.gu_nr / moe.dn_nr: 1, 2 or 4; moe.grouped_bm: 0, 16, 32 or 64");
   }
-  st->gu = pc.gpu->pipeline("lk_moe_gateup_geglu_" + std::to_string(st->gnr));
-  st->dn = pc.gpu->pipeline("lk_moe_down_combine_" + std::to_string(st->dnr));
+  st->gu = pc.gpu->pipeline("lk_moe_gateup_geglu_" + std::to_string(st->gnr) + moeHx(pc));
+  st->dn = pc.gpu->pipeline("lk_moe_down_combine_" + std::to_string(st->dnr) + moeHx(pc));
   st->map = pc.gpu->pipeline("lk_moe_map");
   st->wsum = pc.gpu->pipeline("lk_moe_wsum");
   bool ok = st->gu && st->dn && st->map && st->wsum;
@@ -352,10 +355,96 @@ void runMoeExperts(ExecCtx& ctx, const KernelArgs& a) {
   g.dispatch(st->wsum, uint64_t(n), uint64_t(t), 1, 256, 1, 1);
 }
 
+// moe_dense_gateup_geglu_q40: ptrs xd, xe, gu_q, gu_s, ids, d_q, d_s, m (out dense f16[T, Fd]), e (out f16[T k, F]).
+// ints xd(T, K) 0-1, xe(T, K) 2-3, gu_q(E 2F, K / 2) 4-5, gu_s 6-7, ids(T, k) 8-9, d_q(2 Fd, K / 2) 10-11, d_s 12-13,
+// m(T, Fd) 14-15, e(T k, F) 16-17, experts 18. Kernel lk_moe_dense_gateup_geglu_{1,2} (moe.gu_nr; 4 -> 2).
+Status prepareDenseGu(PrepareCtx& pc, const Op&, void** state) {
+  int nr = std::atoi(kernelSetting(pc, "moe.gu_nr", "2").c_str());
+  if (nr != 1 && nr != 2 && nr != 4) return Status::error("moe.gu_nr: expected 1, 2 or 4");
+  nr = std::min(nr, 2);
+  MTL::ComputePipelineState* pso = pc.gpu->pipeline("lk_moe_dense_gateup_geglu_" + std::to_string(nr) + moeHx(pc));
+  if (!pso) return Status::error("missing GPU kernel function lk_moe_dense_gateup_geglu_" + std::to_string(nr));
+  *state = new GateUpState{pso, nr};
+  return Status::ok();
+}
+
+void runMoeDenseGu(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0], kdim = a.ints[1], ent = a.ints[4], kk = a.ints[9], fd = a.ints[15], f = a.ints[17];
+  const int64_t experts = a.ints[18];
+  if (kdim % 32 != 0 || experts < 1 || ent != experts * 2 * f || a.ints[10] != 2 * fd) {
+    ctx.error = "moe_dense_gateup_geglu_q40_f16_gpu: K must be 32 * blocks, expert rows E 2F, dense rows 2 Fd";
+    return;
+  }
+  if (t == 0) return;
+  const auto* st = static_cast<const GateUpState*>(a.state);
+  GpuContext& g = *ctx.gpu;
+  const int64_t per = 4 * st->nr, et = (f + per - 1) / per, dt = (fd + per - 1) / per;
+  const uint32_t p[8] = {u32(kdim), u32(f), u32(fd), u32(experts), u32(kk), u32(et), u32(dt), u32(t * kk)};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 9; ++i) bindArg(g, i, a, i);
+  g.bindParams(9, p, sizeof p);
+  g.dispatchThreadgroups(st->pso, uint64_t(t * kk * et + t * dt), 1, 1, 128, 1, 1);
+}
+
+// moe_dense_down_combine_q40: ptrs e, dn_q, dn_s, ids, wts, m, d_q, d_s, oe (f16[T, N]), od (f16[T, N]). ints e(T k, F)
+// 0-1, dn_q(E N, F / 2) 2-3, dn_s 4-5, ids(T, k) 6-7, wts 8-9, m(T, Fd) 10-11, d_q(N, Fd / 2) 12-13, d_s 14-15,
+// oe(T, N) 16-17, od 18-19, experts 20. Kernel lk_moe_dense_down_combine_{1,2} (moe.dn_nr; 4 -> 2).
+Status prepareDenseDn(PrepareCtx& pc, const Op&, void** state) {
+  int nr = std::atoi(kernelSetting(pc, "moe.dn_nr", "2").c_str());
+  if (nr != 1 && nr != 2 && nr != 4) return Status::error("moe.dn_nr: expected 1, 2 or 4");
+  nr = std::min(nr, 2);
+  MTL::ComputePipelineState* pso = pc.gpu->pipeline("lk_moe_dense_down_combine_" + std::to_string(nr) + moeHx(pc));
+  if (!pso) return Status::error("missing GPU kernel function lk_moe_dense_down_combine_" + std::to_string(nr));
+  *state = new GateUpState{pso, nr};
+  return Status::ok();
+}
+
+void runMoeDenseDn(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t fdim = a.ints[1], ent = a.ints[2], t = a.ints[6], kk = a.ints[7], fd = a.ints[11], n = a.ints[17];
+  const int64_t experts = a.ints[20];
+  if (fdim % 32 != 0 || fd % 32 != 0 || experts < 1 || ent != experts * n || a.ints[12] != n) {
+    ctx.error = "moe_dense_down_combine_q40_f16_gpu: F, Fd multiples of 32, expert rows E N, dense rows N";
+    return;
+  }
+  if (t == 0) return;
+  const auto* st = static_cast<const GateUpState*>(a.state);
+  GpuContext& g = *ctx.gpu;
+  const uint32_t p[5] = {u32(fdim), u32(fd), u32(n), u32(experts), u32(kk)};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 10; ++i) bindArg(g, i, a, i);
+  g.bindParams(10, p, sizeof p);
+  const int64_t per = 4 * st->nr;
+  g.dispatchThreadgroups(st->pso, uint64_t((n + per - 1) / per), uint64_t(t), 1, 128, 1, 1);
+}
+
+// moe_postnorm_add_rms2_g4: ptrs x, g, res, g1, g2, h, y1, y2. ints x(R, C) 0-1, g 2, res(R, C) 3-4, g1 5, g2 6,
+// h(R, C) 7-8, y1 9-10, y2 11-12; floats eps.
+void runMoePost2(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t rows = a.ints[0], cols = a.ints[1];
+  bool ok = cols % 4 == 0 && cols <= 8192;
+  for (int i = 0; i < 8; ++i) ok = ok && a.bufs[i].offset % 8 == 0;
+  if (!ok) {
+    ctx.error = "moe_postnorm_add_rms2_g4_f16_gpu: needs C % 4 == 0, C <= 8192, 8-byte aligned operands";
+    return;
+  }
+  if (rows == 0) return;
+  GpuContext& g = *ctx.gpu;
+  const struct {
+    uint32_t cols;
+    float eps;
+  } p{u32(cols), static_cast<float>(a.floats[0])};
+  const uint32_t threads = std::min<uint32_t>(1024, std::max<uint32_t>(32, (u32(cols) / 4 + 31) / 32 * 32));
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 8; ++i) bindArg(g, i, a, i);
+  g.bindParams(8, &p, sizeof p);
+  g.dispatchThreadgroups(psoOf(a), uint64_t(rows), 1, 1, threads, 1, 1);
+}
+
 constexpr char kMoeRouter[] = "lk_moe_router";
 constexpr char kMoeGemmQ40[] = "lk_moe_gemm_q40";
 constexpr char kMoeWsum[] = "lk_moe_wsum";
 constexpr char kMoePost3[] = "lk_moe_postnorm3_add_rms";
+constexpr char kMoePost2[] = "lk_moe_postnorm_add_rms2";
 
 }  // namespace
 
@@ -367,6 +456,9 @@ void registerGpuGemma4MoeKernels() {
   registerKernel({"moe_down_combine_q40_f16_gpu", Device::Gpu, prepareDown, runMoeDown, destroyGateUp});
   registerKernel({"moe_postnorm3_add_rms_g4_f16_gpu", Device::Gpu, preparePso<kMoePost3>, runMoePost3, destroyPso});
   registerKernel({"moe_experts_q40_f16_gpu", Device::Gpu, prepareExperts, runMoeExperts, destroyExperts});
+  registerKernel({"moe_dense_gateup_geglu_q40_f16_gpu", Device::Gpu, prepareDenseGu, runMoeDenseGu, destroyGateUp});
+  registerKernel({"moe_dense_down_combine_q40_f16_gpu", Device::Gpu, prepareDenseDn, runMoeDenseDn, destroyGateUp});
+  registerKernel({"moe_postnorm_add_rms2_g4_f16_gpu", Device::Gpu, preparePso<kMoePost2>, runMoePost2, destroyPso});
   registerKernel({"moe_wsum_f16_gpu", Device::Gpu, preparePso<kMoeWsum>, runMoeWsum, destroyPso});
 }
 

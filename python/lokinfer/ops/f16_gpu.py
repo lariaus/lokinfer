@@ -2394,6 +2394,71 @@ def moe_experts_q40_f16_gpu(x, gu_q, gu_s, dn_q, dn_s, ids, wts, experts):
     return _moe_experts_q40(x, gu_q, gu_s, dn_q, dn_s, ids, wts, experts=_int(experts, "experts"))
 
 
+@kernel_op("moe_dense_gateup_geglu_q40_f16_gpu")
+def _moe_dense_gateup_geglu_q40(xd, xe, q, scales, ids, dq, ds, *, experts):
+    _f16(xd, xe, scales, ds, rank=2)
+    check(all(isinstance(v.type, TensorType) and v.dtype is u8 and v.rank == 2 for v in (q, dq)), "q / dq must be u8")
+    check(isinstance(ids.type, TensorType) and ids.dtype is i32 and ids.rank == 2, "ids must be i32[T, k]")
+    kdim, ent, dn = _static(xd.shape[1], "K"), _static(q.shape[0], "E 2F"), _static(dq.shape[0], "2 Fd")
+    check(as_dim(xe.shape[1]) == kdim and kdim % 32 == 0 and all(as_dim(v.shape[1]) == kdim // 2 for v in (q, dq))
+          and all(as_dim(v.shape[1]) == kdim // 32 for v in (scales, ds)), "planar Q4_0 [rows, K / 2] + f16[rows, K / 32]")
+    check(as_dim(scales.shape[0]) == ent and as_dim(ds.shape[0]) == dn and dn % 2 == 0, "scales must have q's rows")
+    check(experts >= 1 and ent % (2 * experts) == 0, "expert rows must be experts * 2F")
+    t, kk = as_dim(ids.shape[0]), _static(ids.shape[1], "k")
+    check(as_dim(xd.shape[0]) == t and as_dim(xe.shape[0]) == t, "xd / xe must be f16[T, K]")
+    return TensorType(f16, [t, dn // 2]), TensorType(f16, [t * kk, ent // (2 * experts)])
+
+
+def moe_dense_gateup_geglu_q40_f16_gpu(xd, xe, q, scales, ids, dq, dscales, experts):
+    """The dense MLP's gate_up + GeGLU and the routed experts' (moe_gateup_geglu_q40_f16_gpu) in ONE grid (the decode
+    graph: the 6.7 MB dense GEMV rides in the 17.8 MB experts' dispatch): (m f16[T, Fd] = gelu_tanh(xd Wg^T) (xd Wu^T)
+    for the dense [gate ; up] Q4_0 dq u8[2 Fd, K / 2] + f16[2 Fd, K / 32], e f16[T k, F] as moe_gateup_geglu_q40 on
+    xe). Options: moe.gu_nr (4 runs as 2)."""
+    return _moe_dense_gateup_geglu_q40(xd, xe, q, scales, ids, dq, dscales, experts=_int(experts, "experts"))
+
+
+@kernel_op("moe_dense_down_combine_q40_f16_gpu")
+def _moe_dense_down_combine_q40(e, q, scales, ids, wts, m, dq, ds, *, experts):
+    _f16(e, scales, m, ds, rank=2)
+    check(all(isinstance(v.type, TensorType) and v.dtype is u8 and v.rank == 2 for v in (q, dq)), "q / dq must be u8")
+    check(isinstance(ids.type, TensorType) and ids.dtype is i32 and ids.rank == 2, "ids must be i32[T, k]")
+    check(isinstance(wts.type, TensorType) and wts.dtype is f32 and wts.rank == 2, "wts must be f32[T, k]")
+    fdim, ent, fd = _static(e.shape[1], "F"), _static(q.shape[0], "E N"), _static(m.shape[1], "Fd")
+    check(fdim % 32 == 0 and fd % 32 == 0 and as_dim(q.shape[1]) == fdim // 2 and as_dim(scales.shape[1]) == fdim // 32
+          and as_dim(dq.shape[1]) == fd // 2 and as_dim(ds.shape[1]) == fd // 32, "planar Q4_0 shapes")
+    check(experts >= 1 and ent % experts == 0 and as_dim(scales.shape[0]) == ent, "expert rows must be experts * N")
+    n = ent // experts
+    check(as_dim(dq.shape[0]) == n and as_dim(ds.shape[0]) == n, "dense down must have N rows")
+    t, kk = as_dim(ids.shape[0]), _static(ids.shape[1], "k")
+    check(as_dim(e.shape[0]) == t * kk and as_dim(m.shape[0]) == t, "e f16[T k, F], m f16[T, Fd]")
+    check(as_dim(wts.shape[0]) == t and _static(wts.shape[1], "k") == kk, "wts must be f32[T, k] like ids")
+    return TensorType(f16, [t, n]), TensorType(f16, [t, n])
+
+
+def moe_dense_down_combine_q40_f16_gpu(e, q, scales, ids, wts, m, dq, dscales, experts):
+    """moe_down_combine_q40_f16_gpu and the dense MLP's down projection (m @ Wd^T, Wd Q4_0 dq u8[N, Fd / 2] + f16[N,
+    Fd / 32]) in ONE grid (each simdgroup's lanes run the experts' blocks then the dense row's): (d_experts f16[T, N],
+    d_dense f16[T, N]), each accumulated in f32 and rounded once. Options: moe.dn_nr (4 runs as 2)."""
+    return _moe_dense_down_combine_q40(e, q, scales, ids, wts, m, dq, dscales, experts=_int(experts, "experts"))
+
+
+@kernel_op("moe_postnorm_add_rms2_g4_f16_gpu")
+def _moe_postnorm_add_rms2_g4(x, g, res, g1, g2, *, eps):
+    _f16(x, res, rank=2)
+    _f16(g, g1, g2, rank=1)
+    c = as_dim(x.shape[1])
+    check(all(as_dim(v.shape[0]) == c for v in (g, g1, g2)), "g, g1, g2 must be f16[C]")
+    check(as_dim(res.shape[0]) == as_dim(x.shape[0]) and as_dim(res.shape[1]) == c, "res must be f16[R, C] like x")
+    return TensorType(f16, x.shape), TensorType(f16, x.shape), TensorType(f16, x.shape)
+
+
+def moe_postnorm_add_rms2_g4_f16_gpu(x, g, res, g1, g2, eps=1e-6):
+    """postnorm_add_rms_g4 with two next norms: (h, y1, y2), h = half(res + rmsnorm_g4(x, g)), y1 = rmsnorm_g4(h, g1),
+    y2 = rmsnorm_g4(h, g2); bit-identical to postnorm_add_rms_g4 + rmsnorm_g4 (the MoE layer's dense ln2 and experts'
+    ln2b norms of the same residual)."""
+    return _moe_postnorm_add_rms2_g4(x, g, res, g1, g2, eps=_float(eps, "eps"))
+
+
 @kernel_op("moe_wsum_f16_gpu")
 def moe_wsum_f16_gpu(y, wts):
     """out[t, n] = sum_j wts[t, j] y[t k + j, n] (f32 in j order, one rounding) for y f16[T k, N], wts f32[T, k] ->

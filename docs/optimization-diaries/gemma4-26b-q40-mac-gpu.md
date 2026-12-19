@@ -107,3 +107,13 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   1.08 / 1.16 / 1.18 x (llama.cpp). Page: Gemma-4-26B-A4B 8 / 8 won. Thin: prefill 128 / 512 (the dense Q4_0 prefill
   GEMMs and the grouped experts at ~6 TFLOPS) and decode (per-layer GEMVs at ~270 GB/s vs the head's ~400: small
   dispatches). Next: the T = 1 decode graph with the dense MLP fused into the experts' grids.
+- 09:00-09:22 decode (G26.14). T = 1 graph: the dense GeGLU MLP rides in the experts' grids (lk_moe_dense_gateup_geglu
+  / lk_moe_dense_down_combine) and the post-attention norm writes both MLP inputs (moe_postnorm_add_rms2): GPU sum 9.98
+  -> 9.36 ms, 334 -> 274 kernels, but in-process A/B (g26_ab: arms alternated in 1 s blocks) a tie (-1.4 / +0.3 /
+  +0.2 % at C=128 / 4096 / 1024): sustained decode is clock / issue-bound, not dispatch-bound. So fewer instructions per
+  weight: the expert GEMVs got the subnormal block decode (HX; one AND -> two exact f16 subnormals, two fma chains,
+  zero point as the lo chain's start, 2^20 once after the reduction; Apple GPUs keep f16 subnormals). A/B, HX vs mask:
+  decode C=128 / 4096 / 16384 -6.1 / -4.7 / -3.5 %, prefill 16 -24 % (GEMV path). With HX the T = 1 graph does pay:
+  -0.6 / -2.5 / -2.2 % at C=4096 / 1024 / 16384 -> both on by default (moe.gemv_hx, model.dec_graph). The GEMV /
+  grouped crossover moved: forward ms GEMV / grouped 90 / 100 at 32 tokens, 133 / 126 at 48, 158 / 134 at 64 ->
+  moe.grouped_min_t 24 -> 40. Tests: 153 MoE op tests (HX and mask), model test 12 / 12.

@@ -247,11 +247,40 @@ def _moe_basic(F, c, cfg, h, p, router=None):
     return F.rmsnorm_g4_f16_gpu(F.moe_wsum_f16_gpu(y, wts), c(p + "post_ffn2.g"), cfg.eps)
 
 
+class _OptGen:
+    """The opt variant's two graphs over one copy of the weights (_consts): `dec` (T = 1: the dense MLP fused into the
+    experts' grids) and `pre` (any T); a call picks by the token count. `_exe` = the last-called graph's executable
+    (profilers)."""
+
+    def __init__(self, pre, dec):
+        self.pre, self.dec, self._last = pre, dec, pre
+
+    def __call__(self, ids, *rest):
+        m = self.dec if self.dec is not None and ids.shape[0] == 1 else self.pre
+        self._last = m
+        return m(ids, *rest)
+
+    @property
+    def _exe(self):
+        return self._last._exe
+
+
 def _build_opt(sd: dict, options: dict | None):
+    """model.dec_graph 1 (default): a T = 1 decode graph next to the general one (_OptGen); 0: one graph."""
+    options = dict(options or {})
+    dec = options.pop("model.dec_graph", "1") != "0"
+    pre = _build_opt_graph(sd, options, decode=False)
+    return _OptGen(pre, _build_opt_graph(sd, options, decode=True) if dec else None)
+
+
+def _build_opt_graph(sd: dict, options: dict | None, decode: bool):
     """The 31B opt graph (models/gemma4/model.py _build_opt: model.next_norm 1, model.fuse_qkv 1) at this model's
     shapes, the dense MLP as there (gemm_geglu_q40_opt + gemm_q40_opt), the MoE block on the opt MoE ops (router, expert
     gate_up + GeGLU, expert down + weighted combine), then the layer tail in one kernel (moe_postnorm3_add_rms_g4:
-    rms(d1, post_ffn1) + rms(d2, post_ffn2), postnorm with the layer scalar, the next ln1)."""
+    rms(d1, post_ffn1) + rms(d2, post_ffn2), postnorm with the layer scalar, the next ln1).
+    decode (T = 1, G26.14): the post-attention norm writes both MLP inputs (moe_postnorm_add_rms2_g4), the dense
+    gate_up rides in the experts' gate_up grid (moe_dense_gateup_geglu_q40) and the dense down in the experts' down /
+    combine grid (moe_dense_down_combine_q40): 9 dispatches per layer instead of 12."""
     import lokinfer as lk
     from lokinfer.graph import current_graph
     from lokinfer.ops._def import _as_value
@@ -295,6 +324,19 @@ def _build_opt(sd: dict, options: dict | None):
                                                  q_heads=cfg.q_heads, kv_heads=kvh, window=0 if gl else cfg.window,
                                                  ring=not gl, scale=1.0, eps=cfg.eps)
             o = F.gemm_q40_opt_f16_gpu(att, *qw(p + "o"))
+            if decode:
+                h, y2, x2 = F.moe_postnorm_add_rms2_g4_f16_gpu(o, c(p + "post_attn.g"), h, c(p + "ln2.g"),
+                                                               c(p + "ln2b.g"), cfg.eps)
+                ids, wts = F.moe_router_opt_g4_f32_gpu(h, c(p + "router.w"), c(p + "router.scale"),
+                                                       c(p + "router.pes"), cfg.top_k, cfg.eps)
+                m, e = F.moe_dense_gateup_geglu_q40_f16_gpu(y2, x2, c(p + "exps_gu.q"), c(p + "exps_gu.s"), ids,
+                                                            *qw(p + "gateup"), cfg.experts)
+                d2, d1 = F.moe_dense_down_combine_q40_f16_gpu(e, c(p + "exps_dn.q"), c(p + "exps_dn.s"), ids, wts, m,
+                                                              *qw(p + "down"), cfg.experts)
+                nxt = c(f"layer.{i + 1}.ln1.g") if i + 1 < cfg.layers else c("norm.g")
+                h, y = F.moe_postnorm3_add_rms_g4_f16_gpu(d1, c(p + "post_ffn1.g"), d2, c(p + "post_ffn2.g"),
+                                                          c(p + "post_ffn.g"), h, nxt, cfg.eps, scalars[i])
+                continue
             h, y2 = F.postnorm_add_rms_g4_f16_gpu(o, c(p + "post_attn.g"), h, c(p + "ln2.g"), cfg.eps)
             m = F.gemm_geglu_q40_opt_f16_gpu(y2, *qw(p + "gateup"))
             d1 = F.gemm_q40_opt_f16_gpu(m, *qw(p + "down"))
@@ -308,7 +350,7 @@ def _build_opt(sd: dict, options: dict | None):
                                                       c(p + "post_ffn.g"), h, nxt, cfg.eps, scalars[i])
         return lk.ops.to_cpu(F.softcap_f32_gpu(F.lm_head_last_q40_opt_f16_gpu(y, *qw("embed")), cfg.softcap))
 
-    return lk.compile(fn, input_types=[lk.TensorType(lk.i64, [T]), lk.TensorType(lk.i64, [1]),
+    return lk.compile(fn, input_types=[lk.TensorType(lk.i64, [1 if decode else T]), lk.TensorType(lk.i64, [1]),
                                        lk.MutableType(lk.f16, [cfg.layers - cfg.n_global, 2, R, Ws]),
                                        lk.MutableType(lk.f16, [cfg.n_global, 2, P, Wg])], options=options)
 

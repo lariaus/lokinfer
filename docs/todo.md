@@ -88,9 +88,14 @@ Reuse: the Gemma 4 31B port (attention, norms, RoPE, head, Q4_0 GEMV / GEMM fami
       Search online first: per kernel at the time (rules: every step its own search).
 - [x] G26.13 results.html entries + homepage shapes (L2 record vs the fastest reference) (08:56: 8 cases on the page, summary 8 / 8)
 - [ ] G26.14-15 beat every reference on every case (L1 then L2) -- page 8 / 8 since 08:56; widening the thin margins
+      (09:22: decode graph + HX GEMVs in; L1 moe re-race + L2 re-record after the prefill item)
       Search online first: per kernel / per experiment.
-  - [ ] decode graph (T = 1): dense MLP fused into the experts' grids + postnorm with both norms (12 -> 9 dispatches)
+  - [x] decode graph (T = 1): dense MLP fused into the experts' grids + postnorm with both norms (12 -> 9 dispatches)
         Search online first: llama.cpp graph fusion of MoE + shared expert (ggml-metal ops fusion), MLX compile.
+        (09:22: alone a tie under sustained load (clock-bound); with HX -1.5..-2.8 %: kept, model.dec_graph 1)
+  - [x] HX subnormal block decode in the expert GEMVs (moe.gemv_hx 1): decode -3.5..-6 %, prefill 16 -24 %;
+        GEMV / grouped crossover 24 -> 40 tokens (09:22)
+        Search online first: f16 subnormal / magic-number int4 dequant on Apple GPUs (subnormals kept for f16).
   - [ ] prefill 128 / 512 margins (dense Q4_0 GEMMs, grouped experts ~6 TFLOPS: counters first)
         Search online first: llama.cpp kernel_mul_mm_id, MLX gather_qmm_rhs, few-row register-decoded MMA.
 - [ ] G26.16 doc sweep (docs/models/gemma4-26b.md, how-to-port-model-details.md, diaries, guide details) + the normal
