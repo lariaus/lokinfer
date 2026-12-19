@@ -135,6 +135,10 @@
        "status": "done"
       },
       {
+       "title": "L1 re-check g4as 128@0 (noisy 0.995-1.18 vs recorded 0.943)",
+       "status": "todo"
+      },
+      {
        "title": "thinnest L1 attention cells: g4ag 1024@1024 0.943, g4as 128@0 0.943",
        "status": "todo"
       }
@@ -144,6 +148,153 @@
      "status": "doing",
      "title": "G26.16 doc sweep + tests (normal suite green 10:59)",
      "eta_hours": 1
+    }
+   ]
+  },
+  {
+   "status": "todo",
+   "phase": "G31E",
+   "title": "Gemma 4 31B QAT UD-Q4_K_XL E2E (Mac GPU): working + all tests, little opti",
+   "eta_hours": 14,
+   "research": "Gemma 4 chat format docs (ai.google.dev), mlx-lm gemma4 support, llama.cpp gemma4 chat template / tool-call issues",
+   "sub": [
+    {
+     "status": "todo",
+     "title": "G31E.0 plan + research"
+    },
+    {
+     "status": "todo",
+     "title": "G31E.1 reference artifacts"
+    },
+    {
+     "status": "todo",
+     "title": "G31E.2 tokenizer"
+    },
+    {
+     "status": "todo",
+     "title": "G31E.3 chat template + special tokens"
+    },
+    {
+     "status": "todo",
+     "title": "G31E.4 model folder + KV / state"
+    },
+    {
+     "status": "todo",
+     "title": "G31E.5 generation loop + CLIs"
+    },
+    {
+     "status": "todo",
+     "title": "G31E.6 configuration"
+    },
+    {
+     "status": "todo",
+     "title": "G31E.7 correctness tests"
+    },
+    {
+     "status": "todo",
+     "title": "G31E.8 light performance pass (perf/e2e.html)"
+    },
+    {
+     "status": "todo",
+     "title": "G31E.9 docs + normal suite"
+    }
+   ]
+  },
+  {
+   "status": "todo",
+   "phase": "Q38E",
+   "title": "Qwen3.8 27B UD-Q5_K_M E2E (Mac GPU): working + all tests, little opti",
+   "eta_hours": 16,
+   "research": "Qwen3.8 model card (thinking / non-thinking, sampling), mlx-lm qwen3_next / gated delta support, llama.cpp qwen3.8 issues",
+   "sub": [
+    {
+     "status": "todo",
+     "title": "Q38E.0 plan + research"
+    },
+    {
+     "status": "todo",
+     "title": "Q38E.1 reference artifacts"
+    },
+    {
+     "status": "todo",
+     "title": "Q38E.2 tokenizer"
+    },
+    {
+     "status": "todo",
+     "title": "Q38E.3 chat template + special tokens"
+    },
+    {
+     "status": "todo",
+     "title": "Q38E.4 model folder + KV / state"
+    },
+    {
+     "status": "todo",
+     "title": "Q38E.5 generation loop + CLIs"
+    },
+    {
+     "status": "todo",
+     "title": "Q38E.6 configuration"
+    },
+    {
+     "status": "todo",
+     "title": "Q38E.7 correctness tests"
+    },
+    {
+     "status": "todo",
+     "title": "Q38E.8 light performance pass (perf/e2e.html)"
+    },
+    {
+     "status": "todo",
+     "title": "Q38E.9 docs + normal suite"
+    }
+   ]
+  },
+  {
+   "status": "todo",
+   "phase": "G26E",
+   "title": "Gemma 4 26B-A4B QAT UD-Q4_K_XL E2E (Mac GPU): working + all tests, little opti",
+   "eta_hours": 6,
+   "research": "Gemma 4 26B-A4B card, mlx-lm gemma4 MoE generate, llama.cpp gemma4 MoE E2E issues",
+   "sub": [
+    {
+     "status": "todo",
+     "title": "G26E.0 plan + research"
+    },
+    {
+     "status": "todo",
+     "title": "G26E.1 reference artifacts"
+    },
+    {
+     "status": "todo",
+     "title": "G26E.2 tokenizer"
+    },
+    {
+     "status": "todo",
+     "title": "G26E.3 chat template + special tokens"
+    },
+    {
+     "status": "todo",
+     "title": "G26E.4 model folder + KV / state"
+    },
+    {
+     "status": "todo",
+     "title": "G26E.5 generation loop + CLIs"
+    },
+    {
+     "status": "todo",
+     "title": "G26E.6 configuration"
+    },
+    {
+     "status": "todo",
+     "title": "G26E.7 correctness tests"
+    },
+    {
+     "status": "todo",
+     "title": "G26E.8 light performance pass (perf/e2e.html)"
+    },
+    {
+     "status": "todo",
+     "title": "G26E.9 docs + normal suite"
     }
    ]
   }
@@ -156,6 +307,16 @@
    ],
    "done": 22,
    "total": 25
+  },
+  {
+   "label": "E2E ports: Gemma 4 31B (G31E), Qwen3.8 27B (Q38E), Gemma 4 26B-A4B (G26E)",
+   "phases": [
+    "G31E",
+    "Q38E",
+    "G26E"
+   ],
+   "done": 0,
+   "total": 30
   }
  ]
 }

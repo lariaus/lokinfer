@@ -112,6 +112,9 @@ Reuse: the Gemma 4 31B port (attention, norms, RoPE, head, Q4_0 GEMV / GEMM fami
         from 256 tokens)
   - [x] thinnest L1 dense cells oq / og 128: k64 tiles from 64 tiles + split-K for K >= 8192: 0.987 -> 0.977, 0.987 -> 0.961 (12:23)
         Search online first: MLX qmm split-K heuristic (512 / threadgroups), small-M quantized GEMM occupancy.
+  - [ ] L1 re-check g4as 128@0 (12:33 read 1.05-1.18 with 16 blocks, 0.995 at CHAIN 16 vs recorded 0.943: noisy
+        ~130 us calls; settle with a longer A B B A race, fix if it is a loser)
+        Search online first: short-sequence flash attention on Apple GPUs (MLX sdpa full kernel small T)
   - [ ] thinnest L1 attention cells: g4ag global prefill 1024@1024 0.943, g4as sliding 128@0 0.943 (prefill 2048 split
         12:03: experts 979 ms (parity with the reference's grouped GEMMs), dense Q4_0 842, attention 179)
         Search online first: head-dim-512 flash attention on Apple GPUs (metal-flash-attention, MLX sdpa full / vector
@@ -121,6 +124,119 @@ Reuse: the Gemma 4 31B port (attention, norms, RoPE, head, Q4_0 GEMV / GEMM fami
       (10:30: docs/models/gemma4-26b.md drafted (results table after the L2 re-record), port plan status, guide
       details (MoE prefill tiles, sustained-decode fusions), port details (MoE regimes))
       (10:59: normal suite green: unit 95, lit rc 0, pytest 10575 + 6548 + 845 passed, 0 failed)
+
+## E2E ports queue (user, 2026-12-19 12:35): three models end to end, in this order; G26 optimization keeps going
+## in parallel ("keep doing the optimization work too for the current model, this doesn't end")
+## Gemma 4 31B QAT UD-Q4_K_XL E2E pipeline, Mac GPU (G31E) (user, 2026-12-19 12:35)
+
+Goal (user): `unsloth/gemma-4-31B-it-qat-GGUF/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf` working correctly end to end (chat in, text out) with docs/how-to-port-transformer-model.txt,
+passing all tests; little optimization time ("not too slow"; slower than the references is OK for now). Mac GPU only.
+Every step follows docs/implementation-instructions.txt (7 steps). Reuses the Llama 3 E2E pipeline (L0-L9).
+Forward pass already ported + optimized (Gemma 4 31B port). Shares tokenizer + template with G26E (do them once here).
+- [ ] G31E.0 plan: read the guide + details doc, a research pass per section, plan doc
+      docs/impl-notes/gemma4-31b-e2e-plan.md, todo items refined
+      Search online first: Gemma 4 chat format docs (ai.google.dev), mlx-lm gemma4 support, llama.cpp gemma4 chat template / tool-call issues
+- [ ] G31E.1 reference artifacts: pinned tokenizer.json / tokenizer_config / chat template / generation_config (google/gemma-4-31B-it + the GGUF metadata),
+      models/gemma4/pipeline_reference.py (reference rendering + token ids + greedy continuation on these GGUF weights),
+      goldens in tests/data/text/gemma4-31b/ (fixed date for templates that print one)
+      Search online first: HF apply_chat_template for this family, llama.cpp --jinja chat rendering, GGUF tokenizer metadata (tokenizer.ggml.*)
+- [ ] G31E.2 tokenizer: Gemma 4 BPE (SentencePiece-style, byte_fallback, " " -> "▁", 262k vocab) from tokenizer.json; encode / decode / streaming detokenization; 0 mismatches vs the HF
+      tokenizer on the corpus + edge cases; speed check (not a bottleneck vs HF tokenizers / llama.cpp)
+      Search online first: HF tokenizers BPE byte_fallback, llama.cpp llama-vocab.cpp SPM / gemma, sentencepiece BPE mode
+- [ ] G31E.3 chat template + special tokens: render byte-identical to the reference (system / user / assistant,
+      multi-turn, thinking on / off (Gemma 4 thinking channel), tool / system turns as the template defines), stop ids from generation_config, raw / no-template mode
+      Search online first: Gemma 4 chat_template.jinja (turn markers, thinking), llama.cpp common/chat.cpp gemma handling
+- [ ] G31E.4 model folder + KV / state: export the text package from the GGUF (opt graph, runtime_options.json),
+      KV: 50 sliding layers (ring buffer, window 1024) + 10 global layers (k_eq_v, head 512); chunked prefill, extend on an existing cache, measured memory budget; unit tests
+      Search online first: llama.cpp SWA cache (llama-kv-cache-iswa), mlx-lm RotatingKVCache, Gemma 3/4 sliding-window cache notes
+- [ ] G31E.5 generation loop: greedy + sampler set, stop ids / strings, UTF-8-safe streaming, interrupt, multi-turn
+      reuse (longest common prefix; sliding ring limits rewind); lokinfer-decode and lokinfer-chat run this model
+      Search online first: mlx-lm stream_generate / prompt cache for this family, llama.cpp server slot reuse
+- [ ] G31E.6 configuration: models/gemma4/e2e_options.json defaults (thinking off for benchmarks), registry entry, config hash
+      Search online first: the model card's recommended sampling settings, generation_config.json
+- [ ] G31E.7 correctness tests (tests/models/test_gemma4_31b_e2e.py): greedy golden for a short prompt + fixed max
+      tokens vs the reference, equivalent paths (pipelined == sync, warm == cold, chunked == unchunked, multi-turn reuse
+      == fresh), teacher-forced KL / same-top-token vs the reference (llama.cpp --kl-divergence style), template tests
+      Search online first: vLLM log-prob closeness tests, llama.cpp perplexity --kl-divergence, SGLang kl_test_utils
+- [ ] G31E.8 light performance pass: E2E scenarios on perf/e2e.html (Mac GPU) for lokinfer + llama.cpp + MLX on the
+      same weights (greedy, warm process, thinking off); one profile for host gaps / easy wins only
+      Search online first: llama-bench / llama-cli timings, mlx_lm.generate stats, AIPerf TTFT / TPOT definitions
+- [ ] G31E.9 wrap-up: docs (docs/models page, details doc, diaries, port plan), normal suite green, commit
+      Search online first: none (doc sweep)
+
+## Qwen3.8 27B UD-Q5_K_M E2E pipeline, Mac GPU (Q38E) (user, 2026-12-19 12:35)
+
+Goal (user): `unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q5_K_M.gguf` working correctly end to end (chat in, text out) with docs/how-to-port-transformer-model.txt,
+passing all tests; little optimization time ("not too slow"; slower than the references is OK for now). Mac GPU only.
+Every step follows docs/implementation-instructions.txt (7 steps). Reuses the Llama 3 E2E pipeline (L0-L9).
+Forward pass already ported + optimized (Qwen3.8 port, hybrid attention + Gated DeltaNet).
+- [ ] Q38E.0 plan: read the guide + details doc, a research pass per section, plan doc
+      docs/impl-notes/qwen38-27b-e2e-plan.md, todo items refined
+      Search online first: Qwen3.8 model card (thinking / non-thinking, sampling), mlx-lm qwen3_next / gated delta support, llama.cpp qwen3.8 issues
+- [ ] Q38E.1 reference artifacts: pinned tokenizer.json / tokenizer_config / chat template / generation_config (Qwen/Qwen3.8-27B + the GGUF metadata),
+      models/qwen38/pipeline_reference.py (reference rendering + token ids + greedy continuation on these GGUF weights),
+      goldens in tests/data/text/qwen38-27b/ (fixed date for templates that print one)
+      Search online first: HF apply_chat_template for this family, llama.cpp --jinja chat rendering, GGUF tokenizer metadata (tokenizer.ggml.*)
+- [ ] Q38E.2 tokenizer: Qwen byte-level BPE (Qwen regex, NFC) from tokenizer.json; encode / decode / streaming detokenization; 0 mismatches vs the HF
+      tokenizer on the corpus + edge cases; speed check (not a bottleneck vs HF tokenizers / llama.cpp)
+      Search online first: HF tokenizers ByteLevel BPE, llama.cpp unicode regex for qwen2 pre-tokenizer, tiktoken-style merges
+- [ ] Q38E.3 chat template + special tokens: render byte-identical to the reference (system / user / assistant,
+      multi-turn, thinking on / off (<think> blocks, enable_thinking), tool turns as the template defines), stop ids from generation_config, raw / no-template mode
+      Search online first: Qwen3.8 chat_template.jinja (enable_thinking, history <think> stripping), llama.cpp common/chat.cpp qwen handling
+- [ ] Q38E.4 model folder + KV / state: export the text package from the GGUF (opt graph, runtime_options.json),
+      KV for the full-attention layers + the Gated DeltaNet recurrent / conv state (cannot rewind: snapshot at turn ends); chunked prefill, extend on an existing cache, measured memory budget; unit tests
+      Search online first: llama.cpp recurrent memory (llama-memory-recurrent / hybrid), mlx-lm ArraysCache for gated delta, vLLM mamba state cache
+- [ ] Q38E.5 generation loop: greedy + sampler set, stop ids / strings, UTF-8-safe streaming, interrupt, multi-turn
+      reuse (attention KV prefix + recurrent state snapshots at turn boundaries); lokinfer-decode and lokinfer-chat run this model
+      Search online first: mlx-lm stream_generate / prompt cache for this family, llama.cpp server slot reuse
+- [ ] Q38E.6 configuration: models/qwen38/e2e_options.json defaults (thinking off for benchmarks), registry entry, config hash
+      Search online first: the model card's recommended sampling settings, generation_config.json
+- [ ] Q38E.7 correctness tests (tests/models/test_qwen38_e2e.py): greedy golden for a short prompt + fixed max
+      tokens vs the reference, equivalent paths (pipelined == sync, warm == cold, chunked == unchunked, multi-turn reuse
+      == fresh), teacher-forced KL / same-top-token vs the reference (llama.cpp --kl-divergence style), template tests
+      Search online first: vLLM log-prob closeness tests, llama.cpp perplexity --kl-divergence, SGLang kl_test_utils
+- [ ] Q38E.8 light performance pass: E2E scenarios on perf/e2e.html (Mac GPU) for lokinfer + llama.cpp + MLX on the
+      same weights (greedy, warm process, thinking off); one profile for host gaps / easy wins only
+      Search online first: llama-bench / llama-cli timings, mlx_lm.generate stats, AIPerf TTFT / TPOT definitions
+- [ ] Q38E.9 wrap-up: docs (docs/models page, details doc, diaries, port plan), normal suite green, commit
+      Search online first: none (doc sweep)
+
+## Gemma 4 26B-A4B QAT UD-Q4_K_XL E2E pipeline, Mac GPU (G26E) (user, 2026-12-19 12:35)
+
+Goal (user): `unsloth/gemma-4-26B-A4B-it-qat-GGUF/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf` working correctly end to end (chat in, text out) with docs/how-to-port-transformer-model.txt,
+passing all tests; little optimization time ("not too slow"; slower than the references is OK for now). Mac GPU only.
+Every step follows docs/implementation-instructions.txt (7 steps). Reuses the Llama 3 E2E pipeline (L0-L9).
+Forward pass ported + optimized (G26, ongoing). Tokenizer + template come from G31E (same Gemma 4 family): verify, do not redo.
+- [ ] G26E.0 plan: read the guide + details doc, a research pass per section, plan doc
+      docs/impl-notes/gemma4-26b-e2e-plan.md, todo items refined
+      Search online first: Gemma 4 26B-A4B card, mlx-lm gemma4 MoE generate, llama.cpp gemma4 MoE E2E issues
+- [ ] G26E.1 reference artifacts: pinned tokenizer.json / tokenizer_config / chat template / generation_config (google/gemma-4-26B-A4B-it + the GGUF metadata),
+      models/gemma4moe/pipeline_reference.py (reference rendering + token ids + greedy continuation on these GGUF weights),
+      goldens in tests/data/text/gemma4-26b/ (fixed date for templates that print one)
+      Search online first: HF apply_chat_template for this family, llama.cpp --jinja chat rendering, GGUF tokenizer metadata (tokenizer.ggml.*)
+- [ ] G26E.2 tokenizer: reuse the Gemma 4 tokenizer from G31E (check the vocab / merges are identical); encode / decode / streaming detokenization; 0 mismatches vs the HF
+      tokenizer on the corpus + edge cases; speed check (not a bottleneck vs HF tokenizers / llama.cpp)
+      Search online first: diff of the two checkpoints' tokenizer.json files
+- [ ] G26E.3 chat template + special tokens: render byte-identical to the reference (system / user / assistant,
+      multi-turn, thinking on / off as G31E), stop ids from generation_config, raw / no-template mode
+      Search online first: diff of the 26B and 31B chat templates
+- [ ] G26E.4 model folder + KV / state: export the text package from the GGUF (opt graph, runtime_options.json),
+      KV: 25 sliding (ring, window 1024) + 5 global layers (k_eq_v, head 512), as G31E; chunked prefill, extend on an existing cache, measured memory budget; unit tests
+      Search online first: same as G31E (sliding ring), MoE-specific memory: expert weights resident
+- [ ] G26E.5 generation loop: greedy + sampler set, stop ids / strings, UTF-8-safe streaming, interrupt, multi-turn
+      reuse (longest common prefix, as G31E); lokinfer-decode and lokinfer-chat run this model
+      Search online first: mlx-lm stream_generate / prompt cache for this family, llama.cpp server slot reuse
+- [ ] G26E.6 configuration: models/gemma4moe/e2e_options.json defaults (thinking off for benchmarks), registry entry, config hash
+      Search online first: the model card's recommended sampling settings, generation_config.json
+- [ ] G26E.7 correctness tests (tests/models/test_gemma4_26b_e2e.py): greedy golden for a short prompt + fixed max
+      tokens vs the reference, equivalent paths (pipelined == sync, warm == cold, chunked == unchunked, multi-turn reuse
+      == fresh), teacher-forced KL / same-top-token vs the reference (llama.cpp --kl-divergence style), template tests
+      Search online first: vLLM log-prob closeness tests, llama.cpp perplexity --kl-divergence, SGLang kl_test_utils
+- [ ] G26E.8 light performance pass: E2E scenarios on perf/e2e.html (Mac GPU) for lokinfer + llama.cpp + MLX on the
+      same weights (greedy, warm process, thinking off); one profile for host gaps / easy wins only
+      Search online first: llama-bench / llama-cli timings, mlx_lm.generate stats, AIPerf TTFT / TPOT definitions
+- [ ] G26E.9 wrap-up: docs (docs/models page, details doc, diaries, port plan), normal suite green, commit
+      Search online first: none (doc sweep)
 
 ## Goals
 
