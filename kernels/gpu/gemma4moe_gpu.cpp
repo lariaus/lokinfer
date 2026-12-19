@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 
@@ -233,8 +234,8 @@ void runMoePost3(ExecCtx& ctx, const KernelArgs& a) {
 // Else: lk_moe_map (map = [ntiles, pad x 3 | tiles int4 x (T k / BM + min(E, T k)) | rank T k | perm T k]), the grouped
 // gate_up GeGLU GEMM (e in sorted order), the grouped down GEMM (y in slot order), lk_moe_wsum (out).
 struct ExpertsState {
-  MTL::ComputePipelineState *gu, *dn, *map, *wsum, *ggu[3], *gdn[3];
-  int gnr, dnr, minT, bm;
+  MTL::ComputePipelineState *gu, *dn, *map, *wsum, *ggu[3], *gdn[3], *fgu = nullptr, *fdn = nullptr;
+  int gnr, dnr, minT, bm, frMaxT, fr[4];
 };
 Status prepareExperts(PrepareCtx& pc, const Op&, void** state) {
   auto* st = new ExpertsState{};
@@ -242,6 +243,24 @@ Status prepareExperts(PrepareCtx& pc, const Op&, void** state) {
   st->dnr = std::atoi(kernelSetting(pc, "moe.dn_nr", "2").c_str());
   st->minT = std::atoi(kernelSetting(pc, "moe.grouped_min_t", "40").c_str());
   st->bm = std::atoi(kernelSetting(pc, "moe.grouped_bm", "0").c_str());
+  // few-row MMA tiles from moe.grouped_min_t up (2026-12-19, experts GPU ms of the 30 layers, tiled BM 16 vs few-row
+  // 1,1,2,1: prefill 128 96.4 / 94.8, 512 246.9 / 245.4, 2048 1010.2 / 988.2; both ALU-bound, F32 ~68 %)
+  st->frMaxT = std::atoi(kernelSetting(pc, "moe.fr_max_t", "1073741824").c_str());
+  {
+    const std::string fr = kernelSetting(pc, "moe.fr", "1,1,2,1");
+    if (std::sscanf(fr.c_str(), "%d,%d,%d,%d", &st->fr[0], &st->fr[1], &st->fr[2], &st->fr[3]) != 4) {
+      delete st;
+      return Status::error("moe.fr: expected \"gu_nt,gu_nsg,dn_nt,dn_nsg\"");
+    }
+    for (int i = 0; i < 4; i += 2) {
+      const int nt = st->fr[i], nsg = st->fr[i + 1], nw = i == 0 ? 2 * nt : nt;
+      if ((nt != 1 && nt != 2 && nt != 4) || (nsg != 1 && nsg != 2 && nsg != 4) || (nt == 4 && nsg == 4)) {
+        (void)nw;
+        delete st;
+        return Status::error("moe.fr: NT x NSG in 1 / 2 / 4 x 1 / 2 / 4 (not 4 x 4)");
+      }
+    }
+  }
   auto nrOk = [](int v) { return v == 1 || v == 2 || v == 4; };
   if (!nrOk(st->gnr) || !nrOk(st->dnr) || (st->bm != 0 && st->bm != 16 && st->bm != 32 && st->bm != 64)) {
     delete st;
@@ -252,6 +271,11 @@ Status prepareExperts(PrepareCtx& pc, const Op&, void** state) {
   st->map = pc.gpu->pipeline("lk_moe_map");
   st->wsum = pc.gpu->pipeline("lk_moe_wsum");
   bool ok = st->gu && st->dn && st->map && st->wsum;
+  if (st->frMaxT > 0) {
+    st->fgu = pc.gpu->pipeline("lk_moe_fr_gu_q40_" + std::to_string(st->fr[0]) + "x" + std::to_string(st->fr[1]));
+    st->fdn = pc.gpu->pipeline("lk_moe_fr_dn_q40_" + std::to_string(st->fr[2]) + "x" + std::to_string(st->fr[3]));
+    ok = ok && st->fgu && st->fdn;
+  }
   static const char* kBm[3] = {"16", "32", "64"};
   for (int i = 0; i < 3; ++i) {
     st->ggu[i] = pc.gpu->pipeline(std::string("lk_moe_grouped_gu_q40_") + kBm[i]);
@@ -307,7 +331,8 @@ void runMoeExperts(ExecCtx& ctx, const KernelArgs& a) {
   // 72.3 / 132.9, 128 96.4 / 141.1 / 238.6, 512 246.7 / 277.8 / 363.1, 2048 999.5 / 999.1 / 1010.7: the bigger
   // tiles never win, even at 128 rows per expert), or forced (moe.grouped_bm)
   const int64_t slots = t * kk;
-  const int bm = st->bm ? st->bm : 16;
+  const bool fr = t < st->frMaxT && kdim % 64 == 0 && fdim % 64 == 0;  // few-row MMA tiles (map BM 16)
+  const int bm = fr ? 16 : st->bm ? st->bm : 16;
   const int bi = bm == 16 ? 0 : bm == 32 ? 1 : 2;
   const int64_t maxTiles = (slots + bm - 1) / bm + std::min<int64_t>(experts, slots);
   const uint64_t tilesB = 16, rankB = tilesB + uint64_t(maxTiles) * 16, permB = rankB + uint64_t(slots) * 4;
@@ -333,8 +358,15 @@ void runMoeExperts(ExecCtx& ctx, const KernelArgs& a) {
   bindAt(g, 4, a, 10, tilesB);
   bindAt(g, 5, a, 10, 0);
   bindArg(g, 6, a, 8);
-  g.bindParams(7, pgu, sizeof pgu);
-  g.dispatchThreadgroups(st->ggu[bi], uint64_t(fdim / 32), uint64_t(maxTiles), 1, 128, 1, 1);
+  if (fr) {
+    const int32_t pf[4] = {int32_t(kdim), int32_t(fdim), int32_t(kk), int32_t(st->fr[1])};
+    g.bindParams(7, pf, sizeof pf);
+    g.dispatchThreadgroups(st->fgu, uint64_t((fdim + 8 * st->fr[0] - 1) / (8 * st->fr[0])), uint64_t(maxTiles), 1,
+                           uint64_t(32 * st->fr[1]), 1, 1);
+  } else {
+    g.bindParams(7, pgu, sizeof pgu);
+    g.dispatchThreadgroups(st->ggu[bi], uint64_t(fdim / 32), uint64_t(maxTiles), 1, 128, 1, 1);
+  }
   const int32_t pdn[3] = {int32_t(fdim), int32_t(n), int32_t(kk)};
   g.beginDispatch();
   bindArg(g, 0, a, 8);
@@ -344,8 +376,15 @@ void runMoeExperts(ExecCtx& ctx, const KernelArgs& a) {
   bindAt(g, 4, a, 10, tilesB);
   bindAt(g, 5, a, 10, 0);
   bindArg(g, 6, a, 9);
-  g.bindParams(7, pdn, sizeof pdn);
-  g.dispatchThreadgroups(st->gdn[bi], uint64_t(n / 64), uint64_t(maxTiles), 1, 128, 1, 1);
+  if (fr) {
+    const int32_t pf[4] = {int32_t(fdim), int32_t(n), int32_t(kk), int32_t(st->fr[3])};
+    g.bindParams(7, pf, sizeof pf);
+    g.dispatchThreadgroups(st->fdn, uint64_t((n + 8 * st->fr[2] - 1) / (8 * st->fr[2])), uint64_t(maxTiles), 1,
+                           uint64_t(32 * st->fr[3]), 1, 1);
+  } else {
+    g.bindParams(7, pdn, sizeof pdn);
+    g.dispatchThreadgroups(st->gdn[bi], uint64_t(n / 64), uint64_t(maxTiles), 1, 128, 1, 1);
+  }
   const uint32_t pw[2] = {u32(n), u32(kk)};
   g.beginDispatch();
   bindArg(g, 0, a, 9);

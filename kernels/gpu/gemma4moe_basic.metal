@@ -752,3 +752,162 @@ kernel void lk_moe_postnorm_add_rms2(const device half* x [[buffer(0)]], const d
     Y2[c1] = half4(float4(h1) * rh * float4(G2[c1]));
   }
 }
+
+// ==== few-row grouped expert GEMMs (G26.14, small prefills: ~8 rows per expert at 128 tokens) ======================
+// One threadgroup per (8 NT output columns, routing tile of <= 16 rows: lk_moe_map with BM 16); the expert's Q4_0
+// weights go straight into 8x8 float simdgroup-MMA registers (no threadgroup staging): lane (fm, fn) of a fragment
+// holds weight row fm and the 16 contiguous values 16 (fn / 2) .. + 15 of each 64-wide K chunk (8 bytes = 2 uints of
+// sequential nibbles; MMA step s takes values s and 8 + s). Decode: value s of a uint is one exact f16 subnormal
+// pattern (AND, A / C = q 2^-24, B / D = 16 q 2^-24), w = fma(pattern, d 2^24 (or d 2^20), -8 d) = d (q - 8) exactly.
+// The x rows (B fragments) are 8 consecutive halves per lane per step. The NSG simdgroups split the K chunks; one
+// threadgroup reduction of the partial 8 x 8 tiles at the end. GU: gate tiles + the matching up tiles (rows N + c),
+// out[r0 + m, c] = GeGLU (sorted order); !GU: down, out[perm[r0 + m], c] (slot order, unweighted). The second 8-row
+// block runs only when the tile has > 8 rows. Needs K % 64 == 0.
+struct LkMoeFrParams {
+  int K, N, kk, nsg;
+};
+inline short lk_moe_fm(ushort l) { return ((l / 4) & 4) + ((l / 2) % 4); }
+inline short lk_moe_fn(ushort l) { return ((l / 4) & 2) * 2 + (l % 2) * 2; }
+// value s (0..7) of a uint of 8 sequential nibbles as d (q - 8): patterns A (0, 4), B (1, 5), C (2, 6), D (3, 7)
+inline float lk_moe_w4(const half2 A, const half2 B, const half2 C, const half2 D, uint s, float d24, float d20, float m8) {
+  const half pa = (s & 4) ? A.y : A.x, pb = (s & 4) ? B.y : B.x, pc = (s & 4) ? C.y : C.x, pd = (s & 4) ? D.y : D.x;
+  switch (s & 3) {
+    case 0: return fma(float(pa), d24, m8);
+    case 1: return fma(float(pb), d20, m8);
+    case 2: return fma(float(pc), d24, m8);
+    default: return fma(float(pd), d20, m8);
+  }
+}
+template <uint NT, uint NSG, bool GU>
+[[kernel]] void lk_moe_fr_q40(const device half* A [[buffer(0)]], const device uchar* q [[buffer(1)]],
+                              const device half* sc [[buffer(2)]], const device int* perm [[buffer(3)]],
+                              const device int4* tiles [[buffer(4)]], const device int* ntiles [[buffer(5)]],
+                              device half* D [[buffer(6)]], constant LkMoeFrParams& p [[buffer(7)]],
+                              uint2 tg [[threadgroup_position_in_grid]], ushort lane [[thread_index_in_simdgroup]],
+                              ushort sg [[simdgroup_index_in_threadgroup]]) {
+  constexpr uint NW = GU ? 2 * NT : NT;
+  threadgroup float red[NSG > 1 ? NSG * 2 * NW * 64 : 1];
+  const int tile = int(tg.y);
+  if (tile >= ntiles[0]) return;
+  const int4 te = tiles[tile];
+  const int e = te.x, r0 = te.y, rows = te.z, K = p.K, N = p.N;
+  const bool two = rows > 8;
+  const short fm = lk_moe_fm(lane), fn = lk_moe_fn(lane);
+  const int c0 = int(tg.x) * int(8 * NT);
+  const uint nb = uint(K) / 32;
+  // weight row of fragment tile t (GU: t >= NT = the up rows): erow0 + rowoff(t); lane offset 8 (fn / 2) bytes
+  const size_t erow0 = size_t(e) * (GU ? 2 * N : N) + size_t(min(c0 + fm, N - 1));
+  const device uchar* wq0 = q + erow0 * (K / 2) + 8 * (fn / 2);
+  const device half* ws0 = sc + erow0 * nb + (fn / 4);
+  const device half* xp[2][2];
+  _Pragma("clang loop unroll(full)")
+  for (uint rt = 0; rt < 2; ++rt) {
+    _Pragma("clang loop unroll(full)")
+    for (uint c = 0; c < 2; ++c) {
+      const int m = min(int(8 * rt) + fn + int(c), rows - 1);
+      const int src = GU ? perm[r0 + m] / p.kk : r0 + m;
+      xp[rt][c] = A + size_t(src) * K + 16 * (fm / 2) + 8 * (fm % 2);
+    }
+  }
+  simdgroup_float8x8 mc[2][NW];
+  _Pragma("clang loop unroll(full)")
+  for (uint rt = 0; rt < 2; ++rt) {
+    _Pragma("clang loop unroll(full)")
+    for (uint t = 0; t < NW; ++t) mc[rt][t] = make_filled_simdgroup_matrix<float, 8>(0.0f);
+  }
+  const int nch = K / 64;
+  for (int g = sg; g < nch; g += int(NSG)) {
+    half4 xa[2][2], xb[2][2];  // [rt][half of the 8 values], x rows fn / fn + 1
+    _Pragma("clang loop unroll(full)")
+    for (uint rt = 0; rt < 2; ++rt) {
+      if (rt == 1 && !two) break;
+      xa[rt][0] = *(const device half4*)(xp[rt][0] + 64 * g);
+      xa[rt][1] = *(const device half4*)(xp[rt][0] + 64 * g + 4);
+      xb[rt][0] = *(const device half4*)(xp[rt][1] + 64 * g);
+      xb[rt][1] = *(const device half4*)(xp[rt][1] + 64 * g + 4);
+    }
+    _Pragma("clang loop unroll(full)")
+    for (uint t = 0; t < NW; ++t) {
+      const size_t roff = size_t(GU && t >= NT ? N + 8 * (t - NT) : 8 * t);
+      const uint2 u = *(const device uint2*)(wq0 + roff * (K / 2) + 32 * g);
+      const float d = float(ws0[roff * nb + 2 * g]), d24 = d * 0x1p24f, d20 = d * 0x1p20f, m8 = -8.0f * d;
+      const uint x8 = u.x >> 8, y8 = u.y >> 8;
+      const half2 A0 = as_type<half2>(u.x & 0x000F000Fu), B0 = as_type<half2>(u.x & 0x00F000F0u);
+      const half2 C0 = as_type<half2>(x8 & 0x000F000Fu), D0 = as_type<half2>(x8 & 0x00F000F0u);
+      const half2 A1 = as_type<half2>(u.y & 0x000F000Fu), B1 = as_type<half2>(u.y & 0x00F000F0u);
+      const half2 C1 = as_type<half2>(y8 & 0x000F000Fu), D1 = as_type<half2>(y8 & 0x00F000F0u);
+      _Pragma("clang loop unroll(full)")
+      for (uint s = 0; s < 8; ++s) {
+        simdgroup_float8x8 ma, mb;
+        ma.thread_elements()[0] = lk_moe_w4(A0, B0, C0, D0, s, d24, d20, m8);
+        ma.thread_elements()[1] = lk_moe_w4(A1, B1, C1, D1, s, d24, d20, m8);
+        mb.thread_elements()[0] = float(xa[0][s / 4][s % 4]);
+        mb.thread_elements()[1] = float(xb[0][s / 4][s % 4]);
+        simdgroup_multiply_accumulate(mc[0][t], ma, mb, mc[0][t]);
+        if (two) {
+          mb.thread_elements()[0] = float(xa[1][s / 4][s % 4]);
+          mb.thread_elements()[1] = float(xb[1][s / 4][s % 4]);
+          simdgroup_multiply_accumulate(mc[1][t], ma, mb, mc[1][t]);
+        }
+      }
+    }
+  }
+  if (NSG > 1) {
+    _Pragma("clang loop unroll(full)")
+    for (uint rt = 0; rt < 2; ++rt) {
+      _Pragma("clang loop unroll(full)")
+      for (uint t = 0; t < NW; ++t) {
+        red[((sg * 2 + rt) * NW + t) * 64 + 2 * lane + 0] = mc[rt][t].thread_elements()[0];
+        red[((sg * 2 + rt) * NW + t) * 64 + 2 * lane + 1] = mc[rt][t].thread_elements()[1];
+      }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint idx = sg * 32 + lane; idx < 2 * NT * 64; idx += NSG * 32) {
+      const uint rt = idx / (NT * 64), t = (idx / 64) % NT, qd = idx % 64;
+      const int col = c0 + int(8 * t) + lk_moe_fm(qd / 2), m = int(8 * rt) + lk_moe_fn(qd / 2) + int(qd % 2);
+      if (col >= N || m >= rows) continue;
+      float a = 0.0f, b = 0.0f;
+      _Pragma("clang loop unroll(full)")
+      for (uint s = 0; s < NSG; ++s) {
+        a += red[((s * 2 + rt) * NW + t) * 64 + qd];
+        if (GU) b += red[((s * 2 + rt) * NW + NT + t) * 64 + qd];
+      }
+      if (GU) D[size_t(r0 + m) * N + col] = half(lk_moe_gelu_mul(a, b));
+      else D[size_t(perm[r0 + m]) * N + col] = half(a);
+    }
+  } else {
+    // lane (fm, fn) holds C rows fm (column c0 + 8 t + fm), columns fn, fn + 1 (tile rows 8 rt + fn, + 1)
+    const int col0 = c0 + fm;
+    _Pragma("clang loop unroll(full)")
+    for (uint rt = 0; rt < 2; ++rt) {
+      _Pragma("clang loop unroll(full)")
+      for (uint c = 0; c < 2; ++c) {
+        const int m = int(8 * rt) + fn + int(c);
+        if (m >= rows) continue;
+        const size_t orow = GU ? size_t(r0 + m) : size_t(perm[r0 + m]);
+        _Pragma("clang loop unroll(full)")
+        for (uint t = 0; t < NT; ++t) {
+          const int col = col0 + int(8 * t);
+          if (col >= N) continue;
+          const float a = mc[rt][t].thread_elements()[c];
+          D[orow * N + col] = half(GU ? lk_moe_gelu_mul(a, mc[rt][NT + t].thread_elements()[c]) : a);
+        }
+      }
+    }
+  }
+}
+#define LK_MOE_FR(NT, NSG)                                                                                         \
+  template [[host_name("lk_moe_fr_gu_q40_" #NT "x" #NSG)]] [[kernel]] void lk_moe_fr_q40<NT, NSG, true>(          \
+      const device half*, const device uchar*, const device half*, const device int*, const device int4*,          \
+      const device int*, device half*, constant LkMoeFrParams&, uint2, ushort, ushort);                            \
+  template [[host_name("lk_moe_fr_dn_q40_" #NT "x" #NSG)]] [[kernel]] void lk_moe_fr_q40<NT, NSG, false>(         \
+      const device half*, const device uchar*, const device half*, const device int*, const device int4*,          \
+      const device int*, device half*, constant LkMoeFrParams&, uint2, ushort, ushort);
+LK_MOE_FR(1, 1)
+LK_MOE_FR(2, 1)
+LK_MOE_FR(4, 1)
+LK_MOE_FR(1, 2)
+LK_MOE_FR(2, 2)
+LK_MOE_FR(4, 2)
+LK_MOE_FR(1, 4)
+LK_MOE_FR(2, 4)

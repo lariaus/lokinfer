@@ -117,3 +117,15 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   -0.6 / -2.5 / -2.2 % at C=4096 / 1024 / 16384 -> both on by default (moe.gemv_hx, model.dec_graph). The GEMV /
   grouped crossover moved: forward ms GEMV / grouped 90 / 100 at 32 tokens, 133 / 126 at 48, 158 / 134 at 64 ->
   moe.grouped_min_t 24 -> 40. Tests: 153 MoE op tests (HX and mask), model test 12 / 12.
+- 09:24-09:50 prefill experts (G26.14). Profile: prefill 128 = experts 96.4 + dense Q4_0 GEMMs 45.0 + 12.5 ms; 512 =
+  246.8 + 155.6 + 44.5 (experts ~5.9 TFLOPS, dense ~8.5). Counters (prof-lokinfer counters "moe_experts g4moe M=128",
+  new bench case): the tiled grouped GEMM is ALU-bound (ALU limiter 86 %, F32 69 %, buffer read 35 %): ~8 rows per
+  expert at 128 tokens, half-empty 16-row MMA tiles. Built few-row grouped kernels lk_moe_fr_q40<NT, NSG, GU> (the
+  dense few-row structure: weights straight into 8x8 float MMA registers, no threadgroup staging; per lane 2 uints =
+  16 nibbles per 64-wide K chunk decoded as f16 subnormal patterns + one exact fma = d (q - 8); the second 8-row block
+  only when the tile has > 8 rows). First cut: 2.3x slower (57 spills at 79 GPRs + a fixed 16 KB reduction array);
+  reworked (NSG template, x kept in half registers, patterns per tile): 0 spills. Counters: ALU-bound too (limiter
+  93 %, F32 68 %): both designs sit at the float MMA rate (half fragments measured no faster on this GPU, Llama
+  diary). GPU ms of the 30 layers' experts, tiled vs few-row 1,1,2,1: 128 96.4 / 94.8, 512 246.9 / 245.4, 2048
+  1010.2 / 988.2 -> few-row by default (moe.fr_max_t, moe.fr). Small: the MoE prefill is at the float MMA ceiling
+  of this design; the dense GEMMs' 8.5 TFLOPS on the same decode is the next question (aligned 64x64 tiles).

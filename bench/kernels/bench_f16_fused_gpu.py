@@ -245,7 +245,7 @@ def cases(iphone: bool):
     # Gemma 4 global (hd 512, 4 kv heads) prefill attention (2026-12-15, L1 g4ag 1024@1024 loser: blocked path counters)
     out.append(g4g_case("attention_g4 global T=1024 pos=1024", 1024, 1024))
     # Gemma 4 26B-A4B routed experts (2026-12-19, L1 moe 512 at parity with MLX)
-    for m in (1, 512, 1024):
+    for m in (1, 128, 512, 1024):
         out.append(g4moe_case(f"moe_experts g4moe M={m}", m))
     # Gemma 4 decode Q4_0 GEMVs (2026-12-15: issue-bound at the sustained decode clock)
     out.append(q40_gemv_case("gemv_q40 g4 gateup M=1 [5376x2x21504]", 5376, 21504, True))

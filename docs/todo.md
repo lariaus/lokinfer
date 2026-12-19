@@ -98,6 +98,8 @@ Reuse: the Gemma 4 31B port (attention, norms, RoPE, head, Q4_0 GEMV / GEMM fami
         Search online first: f16 subnormal / magic-number int4 dequant on Apple GPUs (subnormals kept for f16).
   - [ ] prefill 128 / 512 margins (dense Q4_0 GEMMs, grouped experts ~6 TFLOPS: counters first)
         Search online first: llama.cpp kernel_mul_mm_id, MLX gather_qmm_rhs, few-row register-decoded MMA.
+        (09:50: counters: experts ALU-bound at the float MMA rate; few-row grouped MMA kernels default, -1..-2 %;
+        next: why the grouped tiles run 5.9 TFLOPS vs the dense Q4_0 GEMMs' 8.5)
 - [ ] G26.16 doc sweep (docs/models/gemma4-26b.md, how-to-port-model-details.md, diaries, guide details) + the normal
       Mac test suite (scripts/test.sh: unit + lit + default pytest; not the long / optional tiers)
 

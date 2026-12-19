@@ -191,11 +191,15 @@ EXPERTS_CASES = [  # t, K, E, k, F, N
 ]
 
 
-@pytest.mark.parametrize("path", ["gemv", "gemv_hx", "g16", "g32", "g64", "gauto"])
+@pytest.mark.parametrize("path", ["gemv", "gemv_hx", "g16", "g32", "g64", "gauto", "fr", "fr1", "fr4"])
 @pytest.mark.parametrize("t,kdim,experts,kk,f,n", EXPERTS_CASES)
 def test_moe_experts_q40(path, t, kdim, experts, kk, f, n):
     opts = {"moe.grouped_min_t": "100000" if path.startswith("gemv") else "1", "moe.gemv_hx": "1" if path == "gemv_hx" else "0",
             "moe.grouped_bm": {"g16": "16", "g32": "32", "g64": "64"}.get(path, "0")}
+    if path.startswith("g"):  # the tiled grouped GEMMs (the few-row kernels are the default)
+        opts["moe.fr_max_t"] = "0"
+    if path.startswith("fr"):  # few-row grouped MMA kernels (moe.fr = gu_nt,gu_nsg,dn_nt,dn_nsg)
+        opts.update({"moe.fr_max_t": "100000", "moe.fr": {"fr": "2,1,2,1", "fr1": "1,2,1,4", "fr4": "4,2,4,1"}[path]})
     r = rng(t * 7 + kdim + experts + f + n)
     gq, gd, gpk = _q40(r, experts * 2 * f, kdim)
     dq, dd, dpk = _q40(r, experts * n, f)
