@@ -110,6 +110,8 @@ Reuse: the Gemma 4 31B port (attention, norms, RoPE, head, Q4_0 GEMV / GEMM fami
         next: why the grouped tiles run 5.9 TFLOPS vs the dense Q4_0 GEMMs' 8.5)
         (10:35: research -> row-fragment skipping in the tiled grouped GEMM: experts -11 % at prefill 128; few-row
         from 256 tokens)
+  - [x] thinnest L1 dense cells oq / og 128: k64 tiles from 64 tiles + split-K for K >= 8192: 0.987 -> 0.977, 0.987 -> 0.961 (12:23)
+        Search online first: MLX qmm split-K heuristic (512 / threadgroups), small-M quantized GEMM occupancy.
   - [ ] thinnest L1 attention cells: g4ag global prefill 1024@1024 0.943, g4as sliding 128@0 0.943 (prefill 2048 split
         12:03: experts 979 ms (parity with the reference's grouped GEMMs), dense Q4_0 842, attention 179)
         Search online first: head-dim-512 flash attention on Apple GPUs (metal-flash-attention, MLX sdpa full / vector

@@ -131,6 +131,10 @@
        "status": "done"
       },
       {
+       "title": "thinnest L1 dense cells oq / og 128: 0.987 -> 0.977 / 0.961 (k64 tiles, split-K K >= 8192)",
+       "status": "done"
+      },
+      {
        "title": "thinnest L1 attention cells: g4ag 1024@1024 0.943, g4as 128@0 0.943",
        "status": "todo"
       }

@@ -29,8 +29,8 @@ Shapes = the E2E cells' shapes (bench_gemma4_baselines.py CASES): prefill 16 / 1
 | moe (router + experts) | 5 / 5 | 0.501 .. 0.884 | 0.501 / 0.599 / 0.781 / 0.850 / 0.884 (512: 11:51 router MMA; others 10:26, was 0.614 / 0.806 / 0.921 / 0.935 / 0.929: HX GEMVs, row-skipping grouped GEMMs) |
 | qkv (sliding, fused [q ; k ; v]) | 5 / 5 | 0.605 .. 0.910 | 0.605 / 0.883 / 0.876 / 0.910 / 0.879 |
 | qkg (global, fused [q ; k]) | 5 / 5 | 0.596 .. 0.941 | 0.596 / 0.939 / 0.941 / 0.899 / 0.890 |
-| oq (o + postnorm + next q) | 5 / 5 | 0.749 .. 0.989 | 0.749 / 0.886 / 0.985 / 0.989 / 0.902 |
-| og (global o + postnorm + next q) | 5 / 5 | 0.751 .. 0.987 | 0.751 / 0.770 / 0.987 / 0.950 / 0.866 |
+| oq (o + postnorm + next q) | 5 / 5 | 0.749 .. 0.989 | 0.749 / 0.886 / 0.977 / 0.989 / 0.902 (128: 12:21 k64 tiles from 64 tiles) |
+| og (global o + postnorm + next q) | 5 / 5 | 0.751 .. 0.950 | 0.751 / 0.770 / 0.961 / 0.950 / 0.866 (128: 12:21 split-K, K >= 8192) |
 | mlp (dense gate_up GeGLU + down) | 5 / 5 | 0.484 .. 0.929 | 0.484 / 0.560 / 0.827 / 0.929 / 0.884 |
 | head (final norm + tied head + softcap) | 1 / 1 | 0.494 | 0.494 |
 

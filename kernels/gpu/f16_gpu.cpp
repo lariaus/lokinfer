@@ -2431,6 +2431,7 @@ struct Q8Psos {
   MTL::ComputePipelineState* sk[2] = {};  // [32x32, 64x64]
   int skMaxS = 8;   // f16.q8_splitk_smax: most K slices (MLX qmm_splitk: up to 512 / tiles)
   int skSmallN = 0; // f16.q8_splitk_small_n: N <= this splits on 32x32 tiles even at big-tile rows
+  int skMinK = 0;    // f16.q8_splitk_min_k: only GEMMs with K >= this split K (2026-12-19, Gemma 4 26B global o)
   int skDirN = 0, skDirRows = 0;  // f16.q8_splitk_direct "MAXN:MINROWS": N <= MAXN, M >= MINROWS never split K
   bool overlap = false;  // f16.q8_overlap: direct-path calls declare their f16 scratch idle (KernelEntry::scratchIdle)
   // f16.q8_swiglu_split = max rows (0 = off): gate|up as one float-output direct GEMM over the 2N rows (into the
@@ -2584,6 +2585,7 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
     s->skTarget = std::atoi(kernelSetting(pc, "f16.q8_splitk", "0").c_str());
     s->skMaxS = std::max(2, std::atoi(kernelSetting(pc, "f16.q8_splitk_smax", "8").c_str()));
     s->skSmallN = std::atoi(kernelSetting(pc, "f16.q8_splitk_small_n", "0").c_str());
+    s->skMinK = std::atoi(kernelSetting(pc, "f16.q8_splitk_min_k", "0").c_str());
     s->overlap = kernelSetting(pc, "f16.q8_overlap", "0") == "1";
     if (std::string v = kernelSetting(pc, "f16.q8_splitk_direct"); !v.empty() && v != "0") {
       if (std::sscanf(v.c_str(), "%d:%d", &s->skDirN, &s->skDirRows) != 2)
@@ -2818,7 +2820,7 @@ void encodeDequantQ8(GpuContext& g, const Q8Psos& s, const BufRef& q, const BufR
 // partials, then lk_f16o_sk_reduce (+ residual). False = not applicable.
 // encodeGemmQ8Sk's slice count (< 2 = no split): one function for the encoder and scratchIdleQ8
 int q8SkSlices(const Q8Psos& s, int m, int n, int k) {
-  if (s.skTarget <= 0 || n % 4) return 0;
+  if (s.skTarget <= 0 || n % 4 || k < s.skMinK) return 0;
   // f16.q8_splitk_direct (2026-12-18): narrow projections at many rows (k / v, beta | alpha) are issued beside
   // independent siblings; with f16.q8_overlap their direct tiles fill each other's last wave, no partials / reduce
   if (s.skDirN > 0 && n <= s.skDirN && m >= s.skDirRows) return 0;

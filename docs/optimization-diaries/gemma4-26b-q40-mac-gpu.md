@@ -216,3 +216,14 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   ours gate_up 9.45 ms (6.9 TFLOPS) + down 5.01 ms vs the reference's 9.64 + 5.21 ms -> parity / slightly ahead at 1024
   rows, not behind (the "+11 %" above came from an old whole-model profile). BM 32 11.66 + 6.28 ms. Router MMA 0.2 ms,
   map 0.02, weighted sum 0.17. No expert-level reference lead left at any E2E row count.
+- 12:03-12:23 thinnest L1 cells are dense, not attention: oq 128 / 512 0.985 / 0.989, og 128 0.987 (attention: g4ag
+  1024@1024 0.943, ~7.3 TF/s, ~9 % of prefill 2048 -> parked; the reference's Metal flash attention skips the tiled
+  kernel at head dim 512 without the tensor API). o at 128 rows = 88 tiles of 64 x 64 (under one wave). Search: MLX's
+  qmm split-K (split = 512 / threadgroups; an issue reports it over-applied at M 96-128 on newer GPUs). Race
+  (ab_gpu_time, ours / MLX, A B C C B A): default / k64 window 64,384 / split-K 256: oq 128 0.987 0.985 / 0.977 0.976 /
+  0.990 0.990; og 128 0.982 0.986 / 0.978 0.978 / 0.962 0.961; both together: split-K takes o too (oq 128 0.987-0.991).
+  Guard qkv / qkg / mlp 128: identical GPU times under every arm. New f16.q8_splitk_min_k (split only K >= this); model
+  options: split-K 256 from K 8192 (only the global o) + k64 tiles from 64 tiles. Confirm (old / new, A B B A): oq 128
+  0.987 0.987 -> 0.977 0.979, og 128 0.989 (1.044 throttled) -> 0.961 0.963; 512-row kernels unchanged (352 tiles: in
+  both windows, >= the split target). Tests: 204 Q4_0 kernel + model 12 / 12.
+- 12:20 user: stay on this model's exact weights (no mlx-community 4-bit / mxfp4 checkpoints as extra MLX references).

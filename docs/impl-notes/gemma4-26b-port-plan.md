@@ -14,7 +14,7 @@ forward pass). Status / todo: docs/todo.md "G26"; experiments: docs/optimization
 | G26.3 ops + research | done: below; source map [gemma4-26b-moe-research.md](gemma4-26b-moe-research.md) |
 | G26.4 shapes | done: the 8 cases of the 31B port (prefill 16 / 128 / 512 / 2048, decode C=128 / 1024 / 4096 / 16384) |
 | G26.5 goldens | done: models/gemma4moe/goldens.py (+ g_true_router_gap) |
-| G26.6 baselines | done: llama.cpp prefill 53.6 / 168.4 / 502.9 / 2709.6 ms, decode 11.30 / 12.09 / 12.63 / 14.65 ms; MLX (mlx-lm router convention) 67.0 / 233.4 / 648.1 / 2612.5, 15.29 / 16.07 / 16.49 / 19.60 ms. 11:15: llama.cpp master 53e4a1a, prefill best of -ub 512 / 2048: prefill 2048 2420.7 ms (fastest reference now), decode 11.29 / 11.97 / 12.54 ms |
+| G26.6 baselines | (user 2026-12-19: references run on this model's exact weights only, no other community checkpoints) done: llama.cpp prefill 53.6 / 168.4 / 502.9 / 2709.6 ms, decode 11.30 / 12.09 / 12.63 / 14.65 ms; MLX (mlx-lm router convention) 67.0 / 233.4 / 648.1 / 2612.5, 15.29 / 16.07 / 16.49 / 19.60 ms. 11:15: llama.cpp master 53e4a1a, prefill best of -ub 512 / 2048: prefill 2048 2420.7 ms (fastest reference now), decode 11.29 / 11.97 / 12.54 ms |
 | G26.7 basic implementation | done: moe_router_g4 / moe_gemm_q40 / moe_wsum (22 op tests), models/gemma4moe/model.py |
 | G26.8 E2E test | done: tests/models/test_gemma4_26b.py, basic 6 / 6 (MoE router near-tie rules) |
 | G26.9-10 fusion design + opt kernels | done: router_opt, fused decode expert GEMVs, postnorm3, grouped expert GEMMs (moe_map + tiled BM 16 + wsum) |
