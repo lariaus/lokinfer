@@ -90,13 +90,16 @@ struct GenerateRequest {
   std::vector<std::string> stopStrings;  // matched on the streamed text; the match is not emitted (finish "stop")
   int topLogprobs = 0;             // > 0: return the first generated position's top-k log-probabilities (tests: O5)
   std::function<void(std::string_view delta)> onDelta;  // non-empty UTF-8 text deltas, on the calling thread
+  std::function<void(std::string_view delta)> onReasoningDelta;  // reasoning text deltas (models whose manifest has
+                                                                 // "reasoning"; lokinfer/text/reasoning.h)
   std::function<bool(int32_t id)> onToken;  // every generated id (stop ids included), on the calling thread; false =
                                             // stop the request (finish Interrupt, unless the id was a stop id)
   const std::atomic<bool>* cancel = nullptr;           // checked once per token and between prefill chunks
 };
 
 struct GenerateResult {
-  std::string text;                // the streamed content (stop id text excluded)
+  std::string text;                // the streamed content (stop id text excluded; the answer only when reasoning is split)
+  std::string reasoning;           // the reasoning text (manifest "reasoning"; markers and label removed)
   std::string output;              // `text` after the model folder's post_process (= text when it has none)
   std::string language;            // post_process "qwen3_asr": the detected / forced language
   std::string prompt;              // the rendered prompt (chat mode) or the raw text

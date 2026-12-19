@@ -2807,6 +2807,15 @@ ids 151645 / 151643 listed there.
 
 ### Reasoning / thinking formats in detail
 
+**lokinfer's implementation (G31E.3, 2026-12-19).** `ReasoningSplitter` (`include/lokinfer/text/reasoning.h`) works on
+ids, not text: the manifest names the two marker tokens and an optional label (Gemma 4: `<|channel>` / `<channel|>`,
+label `thought\n`; Qwen3.x: `<think>` / `</think>`). The start state is read from the prompt (an open marker with no
+close after it = the template forced reasoning open), so one rule covers Qwen's forced-open `<think>\n` and Gemma 4's
+closed empty channel. Markers are consumed; the label is stripped with hold-back (text that only starts like the label
+is released). Reasoning text has its own streaming decoder (a block end drops an incomplete trailing character) and
+counts for TTFT. Gemma 4 trap: the markers are *special* tokens, so a plain decode with skip_special silently glues
+"thought\n..." onto the answer; without the split, a chat history would re-send the thoughts as answer text.
+
 **Generic technique: derive the parser's start state from the template, don't hard-code it.** Current llama.cpp
 (`common/chat-auto-parser*`, `docs/autoparser.md`) replaced its older `thinking_forced_open` flag:
 - It renders the conversation twice, with `add_generation_prompt=false` and `=true`. The suffix difference *is* the

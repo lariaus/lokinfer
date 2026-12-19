@@ -16,6 +16,7 @@
 #include <ctime>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -56,6 +57,7 @@ const char* kUsage = R"(usage: lokinfer-chat -m MODEL [options]
   -st, --single-turn          answer the first message and exit
   -sys, --system TEXT         system message
       --date "26 Jul 2024"    the template's date (default: today, fixed for the session)
+      --think on|off|auto     thinking (enable_thinking; default: the model's e2e_options / the template's default)
       --temp F --top-k N --top-p F --min-p F --repeat-penalty F --seed N
                               sampling (default: the model's generation_config values); --greedy = --temp 0
       --max-turn-tokens N     per-answer cap (default 4096)
@@ -160,6 +162,7 @@ int main(int argc, char** argv) {
     else if (f == "-st" || f == "--single-turn") single = true;
     else if (f == "-sys" || f == "--system") system = need(i);
     else if (f == "--date") date = need(i);
+    else if (f == "--think") knobs.push_back({"template.thinking", {need(i), f}});
     else if (f == "--temp") knobs.push_back({"sampler.temperature", {need(i), f}});
     else if (f == "--top-k") knobs.push_back({"sampler.top_k", {need(i), f}});
     else if (f == "--top-p") knobs.push_back({"sampler.top_p", {need(i), f}});
@@ -231,6 +234,13 @@ int main(int argc, char** argv) {
     date = b;
   }
   json::Value kwargs = *json::parse("{\"date_string\":" + jsonString(date) + "}");
+  {  // template.thinking (on / off) -> enable_thinking, the same rule as lokinfer-decode (E2EConfig::applyTo)
+    text::GenerateRequest proto;
+    proto.templateKwargs = kwargs;
+    cfg.applyTo(proto);
+    if (proto.templateKwargs.object.count("enable_thinking"))
+      kwargs.object["enable_thinking"] = proto.templateKwargs.object["enable_thinking"];
+  }
   std::fprintf(stderr, "lokinfer-chat: %s %s | ctx %d | load %.0f ms | temp %.2f top-p %.2f top-k %d seed %llu\n",
                man["model"].asString().c_str(), man["variant"].asString().c_str(), (*m)->ctxSize(), (*m)->loadMs(),
                sp.temperature, sp.topP, sp.topK, static_cast<unsigned long long>(sp.seed));
@@ -276,7 +286,17 @@ int main(int argc, char** argv) {
     if (regen) r.sampling.seed = sp.seed + static_cast<uint64_t>(turn) * 7919 + 1;
     else r.sampling.seed = sp.seed + static_cast<uint64_t>(turn);
     r.cancel = &gCancel;
-    r.onDelta = [](std::string_view d) {
+    // reasoning (models with thinking on) shown dimmed on a terminal, then the answer; history keeps the answer only
+    // (the templates drop earlier turns' thoughts anyway)
+    const bool color = isatty(STDOUT_FILENO);
+    auto inThought = std::make_shared<bool>(false);
+    r.onReasoningDelta = [color, inThought](std::string_view d) {
+      if (!*inThought) std::fputs(color ? "\x1b[2m[thinking] " : "[thinking] ", stdout), *inThought = true;
+      std::fwrite(d.data(), 1, d.size(), stdout);
+      std::fflush(stdout);
+    };
+    r.onDelta = [color, inThought](std::string_view d) {
+      if (*inThought) std::fputs(color ? "\x1b[0m\n" : "\n", stdout), *inThought = false;
       std::fwrite(d.data(), 1, d.size(), stdout);
       std::fflush(stdout);
     };
@@ -284,6 +304,7 @@ int main(int argc, char** argv) {
     gGenerating.store(true);
     auto res = session.generate(r);
     gGenerating.store(false);
+    if (*inThought && color) std::fputs("\x1b[0m", stdout);
     std::fputc('\n', stdout);
     std::fflush(stdout);
     if (!res) {

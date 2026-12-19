@@ -92,3 +92,9 @@ def test_hash_changes_with_knobs_not_ux():
     b, _ = cfg("--top-p", "0.5")
     c, _ = cfg("--no-stream")
     assert a["hash"] != b["hash"] and a["hash"] == c["hash"] and len(a["hash"]) == 64
+
+
+def test_think_flag_sets_the_knob():
+    c, _ = cfg("--think", "on")
+    assert c["config"]["template.thinking"]["value"] == "on"
+    assert run("--think", "maybe").returncode != 0  # enum: auto | on | off

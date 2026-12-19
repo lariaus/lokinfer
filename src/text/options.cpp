@@ -290,6 +290,17 @@ void E2EConfig::applyTo(GenerateRequest& r) const {
     v.string = str("template.date");
     r.templateKwargs.object["date_string"] = v;
   }
+  // template.thinking: on / off -> the template's enable_thinking (Gemma 4, Qwen3.x); auto = the template's default.
+  // A value the caller already put in templateKwargs (--template-kwargs) wins.
+  if (const std::string& th = str("template.thinking"); th == "on" || th == "off") {
+    if (!r.templateKwargs.isObject()) r.templateKwargs.kind = json::Value::Kind::Object;
+    if (!r.templateKwargs.object.count("enable_thinking")) {
+      json::Value v;
+      v.kind = json::Value::Kind::Bool;
+      v.boolean = th == "on";
+      r.templateKwargs.object["enable_thinking"] = v;
+    }
+  }
 }
 
 }  // namespace lk::text

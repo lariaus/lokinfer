@@ -150,7 +150,9 @@ Forward pass already ported + optimized (Gemma 4 31B port). Shares tokenizer + t
       for 2100 tokens vs HF 2.12, decode 12x faster): Gemma 4 BPE (SentencePiece-style, byte_fallback, " " -> "▁", 262k vocab) from tokenizer.json; encode / decode / streaming detokenization; 0 mismatches vs the HF
       tokenizer on the corpus + edge cases; speed check (not a bottleneck vs HF tokenizers / llama.cpp)
       Search online first: HF tokenizers BPE byte_fallback, llama.cpp llama-vocab.cpp SPM / gemma, sentencepiece BPE mode
-- [ ] G31E.3 chat template + special tokens: render byte-identical to the reference (system / user / assistant,
+- [x] G31E.3 chat template + special tokens (13:08: the C++ Jinja already renders the 31B template like HF on the
+      full matrix incl. tools; new: template.thinking -> enable_thinking (--think), ReasoningSplitter (manifest
+      "reasoning", result.reasoning, chat shows thoughts dimmed); golden ids through the folder: in .7): render byte-identical to the reference (system / user / assistant,
       multi-turn, thinking on / off (Gemma 4 thinking channel), tool / system turns as the template defines), stop ids from generation_config, raw / no-template mode
       Search online first: Gemma 4 chat_template.jinja (turn markers, thinking), llama.cpp common/chat.cpp gemma handling
 - [ ] G31E.4 model folder + KV / state: export the text package from the GGUF (opt graph, runtime_options.json),

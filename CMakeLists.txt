@@ -185,6 +185,7 @@ add_library(lokinfer_text STATIC
   src/text/pipeline.cpp
   src/text/sampler.cpp
   src/text/stop.cpp
+  src/text/reasoning.cpp
   src/text/options.cpp
   src/text/postprocess.cpp
   # media input (S2-S3, docs/impl-notes/qwen3-asr-e2e-plan.md): the audio front end the pipeline runs for audio models
@@ -267,6 +268,7 @@ set(LOKINFER_UNIT_TEST_SOURCES
   tests/unit/test_sme2_gemm.cpp
   tests/unit/test_text.cpp
   tests/unit/test_text_jinja.cpp
+  tests/unit/test_text_reasoning.cpp
   tests/unit/test_audio.cpp
   tests/unit/test_speech.cpp
   tests/unit/test_capi_stt.cpp

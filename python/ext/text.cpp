@@ -174,6 +174,7 @@ void bindText(nb::module_& parent) {
         nb::dict d;
         d["text"] = res.text;
         d["output"] = res.output;
+        d["reasoning"] = res.reasoning;
         d["language"] = res.language;
         d["prompt"] = res.prompt;
         d["prompt_ids"] = res.promptIds;

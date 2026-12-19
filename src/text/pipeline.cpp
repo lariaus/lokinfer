@@ -8,6 +8,7 @@
 // kvIds.size(). After a request the committed output's last token may or may not be in kvIds: with pipelining the
 // step that fed it has run (its K/V is written), synchronously it has not.
 #include "lokinfer/text/pipeline.h"
+#include "lokinfer/text/reasoning.h"
 
 #define ACCELERATE_NEW_LAPACK
 #include <Accelerate/Accelerate.h>
@@ -155,6 +156,7 @@ struct TextModel::Impl {
   std::unique_ptr<Audio> audio;
   bool prefillMedia = false, prefillKvMedia = false, prefillTokMedia = false;  // inputs (ids, media rows, pos, kv)
   std::shared_ptr<rt::Storage> dummyRow;              // the 1-row media input of chunks without placeholders
+  ReasoningFormat reasoning;  // manifest "reasoning" (lokinfer/text/reasoning.h); invalid = no split
   std::string postProcess;  // manifest "post_process" (lokinfer/text/postprocess.h); "" = none
   int mediaDim = 0;                                   // its width (the storage may be rounded up)
   int faultPosShift = 0;  // LOKINFER_TEXT_FAULT=pos+1 (tests only: "break it on purpose", details doc): RoPE positions
@@ -227,6 +229,11 @@ Expected<std::shared_ptr<TextModel>> TextModel::load(const std::string& dir, con
     auto pt = loadGraph(dir, m.man["graphs"]["prefill_tok.gpu"], opts.settings);
     if (!pt) return Status::error("prefill_tok graph: " + pt.status().message());
     m.prefillTok = *pt;
+  }
+  {
+    auto rf = ReasoningFormat::fromJson(m.man["reasoning"], *m.tok);
+    if (!rf) return Status::error(dir + ": " + rf.status().message());
+    m.reasoning = *rf;
   }
   m.postProcess = m.man["post_process"].asString();
   if (!m.postProcess.empty())
@@ -644,7 +651,8 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
   st.t.firstToken = nowNs();
 
   // 4. decode: commit(token) = append, stop check, detokenize, emit
-  StreamDecoder stream(m.tok, true);
+  StreamDecoder stream(m.tok, true), rstream(m.tok, true);
+  ReasoningSplitter rs(m.reasoning, prompt);
   StopMatcher stops(req.stopStrings);
   const int maxOut = req.maxOutputTokens < 0 ? INT32_MAX : req.maxOutputTokens;
   auto emit = [&](std::string_view d) {
@@ -654,6 +662,16 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
     st.t.lastEmit = now;
     res.text.append(d);
     if (req.onDelta) req.onDelta(d);
+  };
+  // reasoning text (manifest "reasoning"): its own decoder and channel; it counts as emitted text for the stamps (TTFT
+  // is the first text out, reasoning or answer, as vLLM / the OpenAI streaming API count it)
+  auto emitReasoning = [&](std::string_view d) {
+    if (d.empty()) return;
+    const uint64_t now = nowNs();
+    if (!st.t.firstEmit) st.t.firstEmit = now;
+    st.t.lastEmit = now;
+    res.reasoning.append(d);
+    if (req.onReasoningDelta) req.onReasoningDelta(d);
   };
   // returns true when the request is finished after committing `tok`
   auto commit = [&](int32_t tok) -> bool {
@@ -670,7 +688,17 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
       res.finish = Finish::Interrupt;
       return true;
     }
-    emit(stops.feed(stream.push(tok)));
+    switch (rs.route(tok)) {
+      case ReasoningSplitter::Channel::Marker:
+        emitReasoning(rs.reasoningText(rstream.flush(false)));  // a block ends: drop an incomplete trailing character
+        break;
+      case ReasoningSplitter::Channel::Reasoning:
+        emitReasoning(rs.reasoningText(rstream.push(tok)));
+        break;
+      case ReasoningSplitter::Channel::Answer:
+        emit(stops.feed(stream.push(tok)));
+        break;
+    }
     if (stops.done()) {
       res.finish = Finish::Stop;
       res.stopString = stops.matched();
@@ -751,6 +779,8 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
     }
   }
   // end of stream: chat policy drops an incomplete trailing character; parity tests use decode() on the ids
+  emitReasoning(rs.reasoningText(rstream.flush(false)));
+  emitReasoning(rs.finish());
   emit(stops.feed(stream.flush(false)));
   if (res.finish != Finish::Stop) emit(stops.finish());
   if (!st.t.lastEmit) st.t.lastEmit = st.t.firstEmit;
