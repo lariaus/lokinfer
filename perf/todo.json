@@ -104,7 +104,7 @@
     },
     {
      "status": "doing",
-     "title": "G26.14-15 beat everyone (L1+L2): page 8 / 8, widening margins",
+     "title": "G26.14-15 beat everyone (L1+L2): page 8 / 8 (llama.cpp re-baselined 11:15), widening margins",
      "eta_hours": 20,
      "sub": [
       {
@@ -126,7 +126,7 @@
     },
     {
      "status": "doing",
-     "title": "G26.16 doc sweep + tests (model doc drafted)",
+     "title": "G26.16 doc sweep + tests (normal suite green 10:59)",
      "eta_hours": 1
     }
    ]

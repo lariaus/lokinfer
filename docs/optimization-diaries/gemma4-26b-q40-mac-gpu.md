@@ -163,3 +163,15 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
 - 10:42-10:50 off-grid loser g4ag 256@0 (global prefill attention, hd 512, 2 kv heads; CHAIN 16): flash BK 8 1.098,
   BK 16 1.175, blocked path 0.878. Crossover: 128@0 flash 0.914 / blocked 1.022, 192@0 1.112 / 0.946 ->
   g4.pf_blocked512 160 for this model (runtime_options.json; the 31B default 512 stays). No E2E shape changes path.
+- 10:45-10:59 normal suite green: unit 95 passed, lit rc 0, pytest shards 10575 / 6548 / 845 passed (0 failed).
+- 10:59-11:15 are the references the fastest? llama.cpp master was 2 days old (3c7ab9a): updated to 53e4a1a (adds a
+  k-quant MUL_MAT_ID mat-vec change) + rebuilt (42 s). Interleaved llama-bench sweep, 3 reps: -ub only matters above
+  512 tokens; prefill 2048 -ub 2048 858 / 826 / 770 t/s vs default 512 766 / 718 / 721 (+8..12 %), prefill 512
+  default best; decode unchanged by the new build (C=128 11.29 vs 11.30 ms). bench_gemma4_baselines.py now runs prefill
+  at -ub 512,2048 and keeps the best per cell. Re-record ran on a warm GPU (prefill 128 / 512 read 190 / 616 ms vs
+  168 / 503 at 07:29): each llama.cpp cell = the fastest of the two recordings. New fastest reference prefill 2048 =
+  llama.cpp 2420.7 ms (was MLX 2612.5): lokinfer 1.16x there (was 1.25x); still 8 / 8. Other frameworks (web pass):
+  BaseRT (closed engine; one published Gemma 4 26B-A4B decode number, M4 Pro: above llama.cpp, below MLX) and uzu
+  (no Gemma 4 MoE support listed); vllm-metal, Ollama, LM Studio, Rapid-MLX and oMLX wrap MLX or llama.cpp; mistral.rs
+  publishes CUDA numbers only. LLAMA_MOE_AMAX_SKIP does not apply to Gemma 4 (llm_arch_mmid_down_bf16 list). Open: an
+  MLX run on mlx-community's own 4-bit g64 / mxfp4 checkpoints (different weights; 15 GB each, 17 GB disk free).

@@ -9,18 +9,20 @@ status and the step-by-step port: `docs/impl-notes/gemma4-26b-port-plan.md`; MoE
 
 Status (2026-12-19 10:40): Level 1 recorded 51 / 51 E2E cells ahead of MLX; Level 2 recorded 8 / 8 cases ahead of
 the fastest reference (perf/results.html, table below). References: llama.cpp (Metal, flash attention) and MLX
-(mlx-lm on an exact Q4_0 -> affine 4-bit conversion); `bench/models/bench_gemma4.py --model gemma4moe --record`, one
-process per case after `scripts/mac_wait_cool.py`.
+(mlx-lm on an exact Q4_0 -> affine 4-bit conversion). llama.cpp = master 53e4a1a (2026-12-19), prefill the best of
+`-ub 512` / `-ub 2048` per case (2048 is ~10 % faster at prefill 2048), each cell the fastest of its recordings.
+lokinfer: `bench/models/bench_gemma4.py --model gemma4moe --record`, one process per case after
+`scripts/mac_wait_cool.py`.
 
 | Level 2 case (Mac GPU) | lokinfer ms | llama.cpp ms | MLX ms | speedup vs fastest |
 |---|---|---|---|---|
-| prefill 16 | 37.04 | 53.60 | 66.98 | 1.45x |
+| prefill 16 | 37.04 | 53.08 | 66.98 | 1.43x |
 | prefill 128 | 155.19 | 168.40 | 233.40 | 1.09x |
 | prefill 512 | 470.37 | 502.91 | 648.05 | 1.07x |
-| prefill 2048 | 2090.05 | 2709.59 | 2612.51 | 1.25x |
-| decode C=128 | 9.12 | 11.30 | 15.29 | 1.24x |
-| decode C=1024 | 9.47 | 12.09 | 16.07 | 1.28x |
-| decode C=4096 | 10.07 | 12.63 | 16.49 | 1.25x |
+| prefill 2048 | 2090.05 | 2420.73 | 2612.51 | 1.16x |
+| decode C=128 | 9.12 | 11.29 | 15.29 | 1.24x |
+| decode C=1024 | 9.47 | 11.97 | 16.07 | 1.26x |
+| decode C=4096 | 10.07 | 12.54 | 16.49 | 1.25x |
 | decode C=16384 | 11.09 | 14.65 | 19.60 | 1.32x |
 
 ## The model

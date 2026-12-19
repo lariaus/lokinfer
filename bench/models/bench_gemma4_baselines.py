@@ -6,7 +6,7 @@ affine 4-bit, group 32, scale d, bias -8 d; the MoE router stays F32).
 Cases (bench/perfdb.py DEFAULT_META "Gemma-4-31B-it-QAT-Q4_0" / "Gemma-4-26B-A4B-it-QAT-Q4_0"): "prefill T" = a T-token prompt at position 0, the
 last row's logits; "decode C=n" = one greedy step at context n (the cache trimmed back to n after every timed step).
 Each engine runs the way its own generate loop does:
-  llama.cpp   llama-bench (pp T; tg 16 at depth n, ms per token), flash attention auto, -ngl 99
+  llama.cpp   llama-bench (pp T; tg 16 at depth n, ms per token), flash attention auto, -ngl 99, prefill best of -ub 512 / 2048
   MLX         mlx-lm (MoE: its own router convention, f16 + 8-bit router.proj): prefill = the faster of one call over the prompt and mlx-lm's two-pass generate_step; decode =
               model(token) + argmax
 Before timing, every engine must reproduce the golden greedy tokens' start on the short prompt.
@@ -169,7 +169,8 @@ def run_llamacpp(case_list):
     dec = [int(c.split("=")[1]) for c in case_list if c.startswith("decode")]
     runs = []
     if pre:
-        runs.append(["-p", ",".join(map(str, pre)), "-n", "0"])
+        # best ubatch per cell: the default 512 loses ~10 % at pp2048 to -ub 2048 (MoE expert GEMMs see more rows)
+        runs.append(["-p", ",".join(map(str, pre)), "-n", "0", "-b", "2048", "-ub", "512,2048"])
     if dec:
         runs.append(["-p", "0", "-n", "16", "-d", ",".join(map(str, dec))])
     for extra in runs:
@@ -183,9 +184,11 @@ def run_llamacpp(case_list):
                 c, ms = f"prefill {r['n_prompt']}", ns / 1e6
             else:
                 c, ms = f"decode C={r['n_depth']}", ns / 1e6 / r["n_gen"]
-            out[c] = {"median_ms": ms, "stddev_ms": r["stddev_ns"] / 1e6, "runs": len(r.get("samples_ns", [])),
+            if c in out and out[c]["median_ms"] <= ms:
+                continue
+            out[c] = {"median_ms": ms, "n_ubatch": r.get("n_ubatch"), "stddev_ms": r["stddev_ns"] / 1e6, "runs": len(r.get("samples_ns", [])),
                       "build": r.get("build_commit")}
-            print(f"  llama.cpp {c}: {ms:.2f} ms", flush=True)
+            print(f"  llama.cpp {c} ub {r.get('n_ubatch')}: {ms:.2f} ms", flush=True)
     return out
 
 

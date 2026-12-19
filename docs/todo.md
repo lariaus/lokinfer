@@ -59,6 +59,8 @@ Reuse: the Gemma 4 31B port (attention, norms, RoPE, head, Q4_0 GEMV / GEMM fami
       record all 8 cases (07:17: gguf_q40_to_mlx.py + bench_gemma4_baselines.py take gemma4moe, perfdb meta added;
       07:50 recorded; fastest: llama.cpp everywhere but prefill 2048 (MLX 2613 ms);
       decode llama.cpp 11.30 / 12.09 / 12.63 / 14.65 ms; MLX with mlx-lm's router convention) (results.html, lokinfer empty)
+      (11:15 reference check: llama.cpp -> master 53e4a1a, prefill best of -ub 512 / 2048 per case: prefill 2048 fastest
+      = llama.cpp 2420.7 ms (was MLX 2612.5); other Mac MoE frameworks wrap MLX / llama.cpp or lack Gemma 4 MoE; diary)
       Search online first: mlx-community gemma-4-26b-a4b 4-bit QAT repos, llama.cpp gemma4 MoE Metal status / issues.
 - [x] G26.7 basic implementation + op tests (router, top-k, expert GEMV / GEMM, scatter-add; dual MLP block) (07:17:
       ops moe_router_g4 / moe_gemm_q40 / moe_wsum + 22 tests pass; models/gemma4moe/model.py basic; fold 13 GB)
@@ -87,7 +89,7 @@ Reuse: the Gemma 4 31B port (attention, norms, RoPE, head, Q4_0 GEMV / GEMM fami
     decode 1.09 / 1.08 / 1.16 / 1.18 x)
       Search online first: per kernel at the time (rules: every step its own search).
 - [x] G26.13 results.html entries + homepage shapes (L2 record vs the fastest reference) (08:56: 8 cases on the page, summary 8 / 8)
-- [ ] G26.14-15 beat every reference on every case (L1 then L2) -- page 8 / 8 since 08:56; widening the thin margins
+- [ ] G26.14-15 beat every reference on every case (L1 then L2) -- page 8 / 8 since 08:56 (11:15 vs the stronger llama.cpp -ub 2048: prefill 2048 1.16x); widening the thin margins
       (10:40: L1 moe re-raced 0.501 .. 0.903; L2 re-recorded 8 / 8: prefill 1.45 / 1.09 / 1.07 / 1.25 x, decode
       1.24 / 1.28 / 1.25 / 1.32 x vs the fastest reference)
       Search online first: per kernel / per experiment.
@@ -107,6 +109,7 @@ Reuse: the Gemma 4 31B port (attention, norms, RoPE, head, Q4_0 GEMV / GEMM fami
       Mac test suite (scripts/test.sh: unit + lit + default pytest; not the long / optional tiers)
       (10:30: docs/models/gemma4-26b.md drafted (results table after the L2 re-record), port plan status, guide
       details (MoE prefill tiles, sustained-decode fusions), port details (MoE regimes))
+      (10:59: normal suite green: unit 95, lit rc 0, pytest 10575 + 6548 + 845 passed, 0 failed)
 
 ## Goals
 

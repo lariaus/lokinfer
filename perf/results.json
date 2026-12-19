@@ -24142,142 +24142,6 @@
    "model": "Gemma-4-26B-A4B-it-QAT-Q4_0",
    "device": "Mac GPU",
    "case": "prefill 16",
-   "impl": "llama.cpp",
-   "value": 53.5983,
-   "unit": "ms",
-   "measured_at": "2026-12-19T07:29:54",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 5.13
-   },
-   "notes": "bench/models/bench_gemma4_baselines.py (llama.cpp 3c7ab9a)"
-  },
-  {
-   "section": "models",
-   "model": "Gemma-4-26B-A4B-it-QAT-Q4_0",
-   "device": "Mac GPU",
-   "case": "prefill 128",
-   "impl": "llama.cpp",
-   "value": 168.399,
-   "unit": "ms",
-   "measured_at": "2026-12-19T07:29:55",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 5.13
-   },
-   "notes": "bench/models/bench_gemma4_baselines.py (llama.cpp 3c7ab9a)"
-  },
-  {
-   "section": "models",
-   "model": "Gemma-4-26B-A4B-it-QAT-Q4_0",
-   "device": "Mac GPU",
-   "case": "prefill 512",
-   "impl": "llama.cpp",
-   "value": 502.9061,
-   "unit": "ms",
-   "measured_at": "2026-12-19T07:29:55",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 5.13
-   },
-   "notes": "bench/models/bench_gemma4_baselines.py (llama.cpp 3c7ab9a)"
-  },
-  {
-   "section": "models",
-   "model": "Gemma-4-26B-A4B-it-QAT-Q4_0",
-   "device": "Mac GPU",
-   "case": "prefill 2048",
-   "impl": "llama.cpp",
-   "value": 2709.587,
-   "unit": "ms",
-   "measured_at": "2026-12-19T07:29:55",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 5.13
-   },
-   "notes": "bench/models/bench_gemma4_baselines.py (llama.cpp 3c7ab9a)"
-  },
-  {
-   "section": "models",
-   "model": "Gemma-4-26B-A4B-it-QAT-Q4_0",
-   "device": "Mac GPU",
-   "case": "decode C=128",
-   "impl": "llama.cpp",
-   "value": 11.3001,
-   "unit": "ms",
-   "measured_at": "2026-12-19T07:29:55",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 5.13
-   },
-   "notes": "bench/models/bench_gemma4_baselines.py (llama.cpp 3c7ab9a)"
-  },
-  {
-   "section": "models",
-   "model": "Gemma-4-26B-A4B-it-QAT-Q4_0",
-   "device": "Mac GPU",
-   "case": "decode C=1024",
-   "impl": "llama.cpp",
-   "value": 12.0893,
-   "unit": "ms",
-   "measured_at": "2026-12-19T07:29:55",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 5.13
-   },
-   "notes": "bench/models/bench_gemma4_baselines.py (llama.cpp 3c7ab9a)"
-  },
-  {
-   "section": "models",
-   "model": "Gemma-4-26B-A4B-it-QAT-Q4_0",
-   "device": "Mac GPU",
-   "case": "decode C=4096",
-   "impl": "llama.cpp",
-   "value": 12.6331,
-   "unit": "ms",
-   "measured_at": "2026-12-19T07:29:55",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 5.13
-   },
-   "notes": "bench/models/bench_gemma4_baselines.py (llama.cpp 3c7ab9a)"
-  },
-  {
-   "section": "models",
-   "model": "Gemma-4-26B-A4B-it-QAT-Q4_0",
-   "device": "Mac GPU",
-   "case": "decode C=16384",
-   "impl": "llama.cpp",
-   "value": 14.6499,
-   "unit": "ms",
-   "measured_at": "2026-12-19T07:29:56",
-   "state": {
-    "low_power_mode": false,
-    "power": "AC",
-    "thermal": "nominal",
-    "load1": 5.13
-   },
-   "notes": "bench/models/bench_gemma4_baselines.py (llama.cpp 3c7ab9a)"
-  },
-  {
-   "section": "models",
-   "model": "Gemma-4-26B-A4B-it-QAT-Q4_0",
-   "device": "Mac GPU",
-   "case": "prefill 16",
    "impl": "MLX",
    "value": 66.9833,
    "unit": "ms",
@@ -24544,6 +24408,142 @@
     "load1": 2.18
    },
    "notes": "bench/models/bench_gemma4.py"
+  },
+  {
+   "section": "models",
+   "model": "Gemma-4-26B-A4B-it-QAT-Q4_0",
+   "device": "Mac GPU",
+   "case": "prefill 16",
+   "impl": "llama.cpp",
+   "value": 53.083,
+   "unit": "ms",
+   "measured_at": "2026-12-19T11:11:25",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.36
+   },
+   "notes": "bench/models/bench_gemma4_baselines.py (llama.cpp 53e4a1a)"
+  },
+  {
+   "section": "models",
+   "model": "Gemma-4-26B-A4B-it-QAT-Q4_0",
+   "device": "Mac GPU",
+   "case": "prefill 128",
+   "impl": "llama.cpp",
+   "value": 168.399,
+   "unit": "ms",
+   "measured_at": "2026-12-19T07:29:55",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 5.13
+   },
+   "notes": "bench/models/bench_gemma4_baselines.py (llama.cpp 3c7ab9a)"
+  },
+  {
+   "section": "models",
+   "model": "Gemma-4-26B-A4B-it-QAT-Q4_0",
+   "device": "Mac GPU",
+   "case": "prefill 512",
+   "impl": "llama.cpp",
+   "value": 502.9061,
+   "unit": "ms",
+   "measured_at": "2026-12-19T07:29:55",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 5.13
+   },
+   "notes": "bench/models/bench_gemma4_baselines.py (llama.cpp 3c7ab9a)"
+  },
+  {
+   "section": "models",
+   "model": "Gemma-4-26B-A4B-it-QAT-Q4_0",
+   "device": "Mac GPU",
+   "case": "prefill 2048",
+   "impl": "llama.cpp",
+   "value": 2420.733,
+   "unit": "ms",
+   "measured_at": "2026-12-19T11:11:26",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.36
+   },
+   "notes": "bench/models/bench_gemma4_baselines.py (llama.cpp 53e4a1a)"
+  },
+  {
+   "section": "models",
+   "model": "Gemma-4-26B-A4B-it-QAT-Q4_0",
+   "device": "Mac GPU",
+   "case": "decode C=128",
+   "impl": "llama.cpp",
+   "value": 11.2861,
+   "unit": "ms",
+   "measured_at": "2026-12-19T11:11:26",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.36
+   },
+   "notes": "bench/models/bench_gemma4_baselines.py (llama.cpp 53e4a1a)"
+  },
+  {
+   "section": "models",
+   "model": "Gemma-4-26B-A4B-it-QAT-Q4_0",
+   "device": "Mac GPU",
+   "case": "decode C=1024",
+   "impl": "llama.cpp",
+   "value": 11.9674,
+   "unit": "ms",
+   "measured_at": "2026-12-19T11:11:26",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.36
+   },
+   "notes": "bench/models/bench_gemma4_baselines.py (llama.cpp 53e4a1a)"
+  },
+  {
+   "section": "models",
+   "model": "Gemma-4-26B-A4B-it-QAT-Q4_0",
+   "device": "Mac GPU",
+   "case": "decode C=4096",
+   "impl": "llama.cpp",
+   "value": 12.5421,
+   "unit": "ms",
+   "measured_at": "2026-12-19T11:11:26",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.36
+   },
+   "notes": "bench/models/bench_gemma4_baselines.py (llama.cpp 53e4a1a)"
+  },
+  {
+   "section": "models",
+   "model": "Gemma-4-26B-A4B-it-QAT-Q4_0",
+   "device": "Mac GPU",
+   "case": "decode C=16384",
+   "impl": "llama.cpp",
+   "value": 14.6499,
+   "unit": "ms",
+   "measured_at": "2026-12-19T07:29:56",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 5.13
+   },
+   "notes": "bench/models/bench_gemma4_baselines.py (llama.cpp 3c7ab9a)"
   }
  ]
 }
