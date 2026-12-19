@@ -347,7 +347,9 @@ def main():
             subprocess.run(["kill", "-CONT", str(pid)])
 
 
-PAUSABLE = ("mediaanalysisd", "photoanalysisd")  # the user's background Photos ML: GPU contention for Mac timing
+PAUSABLE = ("mediaanalysisd", "photoanalysisd", "spotlightknowledged.updater")
+# the user's background ML: Photos analysis + the Spotlight knowledge indexer (2026-12-19: ~150 % CPU in the middle of
+# a Gemma 31B session; docs/benchmarking.md "is the machine healthy?"): GPU / CPU contention for Mac timing
 
 
 def pause_daemons() -> list[int]:

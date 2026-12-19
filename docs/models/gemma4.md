@@ -51,6 +51,32 @@ toks = M.greedy(gen, ids, 64, kv)
 Weights are memory-mapped and uploaded once; never hold a second copy (17.3 GB on a 32 GB Mac). One 17 GB model job
 at a time (`scripts/lk-lock /tmp/lokinfer-bigmodel.lock`).
 
+## E2E pipeline (text in, text out; G31E, 2026-12-19)
+
+```
+.venv/bin/python -m models.gemma4.export_text          # ~/.cache/lokinfer/models/gemma-4-31b-it-qat-q4_0 (~10 MB)
+build/lokinfer-decode -m gemma-4-31b-it-qat-q4_0 -p "Explain how a bicycle stays upright." --think off
+build/lokinfer-chat -m gemma-4-31b-it-qat-q4_0 --think on # thoughts shown dimmed, kept out of the history
+```
+
+- Folder: the three graphs (prefill, prefill_kv without the head, decode with token in / token out) reference the
+  fold's `.npy` files in place (`{file, offset, size}` constants): no second copy on disk or in memory. Re-export
+  after a re-fold.
+- KV: `kv_groups` = the 50 sliding layers in a 2048-row ring (window 1024, chunk 1024) + the 10 global layers linear
+  over the context (8448 on the Mac). Prefix reuse keeps the common prefix while the ring still holds the window before
+  it, else starts over (`ringReusablePrefix`).
+- Tokenizer: SentencePiece-style BPE with byte fallback (`kTokSpm`), 0 mismatches vs HF `tokenizers`; template: the
+  repo's `chat_template.jinja` rendered by the C++ Jinja engine, identical to HF on 58 cases (tools, thinking, history).
+- Thinking: `--think on|off|auto` (knob `template.thinking`); the thought channel goes to `result.reasoning`, the
+  answer to `text`. Multi-turn reuse stops right after `<|turn>model\n` (the generation prompt's empty thought channel
+  is not in the re-rendered history): the previous answer is re-prefilled (tens of tokens).
+- Tests: `tests/models/test_gemma4_31b_e2e.py` (slow, ~3.5 min): greedy goldens identical on short / medium / long
+  (2100 tokens, past the ring), equivalences (pipelined, split prefill across the ring, warm vs cold, ring
+  invalidation), KL at the torch f16 level (short 1.03e-5 vs 8.7e-6), thinking split, cancel, injected fault caught.
+- Speed (perf/e2e.html, 2026-12-19, 2 rounds): #1 on 6 / 6 scenarios vs llama.cpp b13039 on the same GGUF (TTFT
+  0.75-0.97x, TPOT 0.68-0.76x). That session ran with the GPU held at ~970 MHz (97 % active), both engines alike:
+  standalone decode is 46-49 ms per token (20-21 tok/s), prefill ~135 tok/s.
+
 ## The opt forward pass
 
 Per layer, decode (7 dispatches on sliding layers; llama.cpp runs ~22):

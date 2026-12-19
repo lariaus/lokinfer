@@ -2805,3 +2805,7 @@ Night (phone back, autonomous):
 - 13:08-13:20: G31E.4 model folder: export with weights referenced in the fold (no copy; 10 MB folder), kv_groups + ring-aware LCP, decode/no_head graphs; first greedy run identical to the 65-token golden (20.3 tok/s).
 - 13:20-13:24: G31E.5-.7: tests/models/test_gemma4_31b_e2e.py (16 tests: goldens identical incl. the 2100-token ring case, KL at torch-f16 level, equivalences, thinking split, fault caught); lokinfer-chat on the 31B; bench config from the folder.
 - 13:24-13:46: G31E.8: Gemma E2E scenarios (6, multi-turn cached 1180 / 1231), llama.cpp worker config, recorded bench launched; prof scratch dirs older than a day swept on creation (Rust + Python tempdir: 4.7 GB had leaked).
+- 13:46-14:08: G31E.8 recorded (lokinfer #1 6 / 6 vs llama.cpp; TPOT 66-74 ms vs 88-106) under a reduced GPU clock (968 MHz at 97 % active, bandwidth probe normal 364 GB/s; same command 49 ms at 13:13 -> 73-82 ms): machine state noted, not gated.
+- 14:08-14:12: G31E.9 doc sweep: docs/models/gemma4.md E2E section, plan status, E2E diary.
+- 14:10-14:14: Q38E.0 plan + Q38E.1 reference goldens (while the normal suite runs in 3 shards).
+- 14:11-14:25: normal Mac suite green (pytest 3 shards 3368 + 4483 + 10174 passed, 0 failed; unit 103; lit). G31E complete.

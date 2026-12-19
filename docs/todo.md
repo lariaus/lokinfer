@@ -167,10 +167,10 @@ Forward pass already ported + optimized (Gemma 4 31B port). Shares tokenizer + t
       tokens vs the reference, equivalent paths (pipelined == sync, warm == cold, chunked == unchunked, multi-turn reuse
       == fresh), teacher-forced KL / same-top-token vs the reference (llama.cpp --kl-divergence style), template tests
       Search online first: vLLM log-prob closeness tests, llama.cpp perplexity --kl-divergence, SGLang kl_test_utils
-- [ ] G31E.8 light performance pass (13:30: scenarios built (bench/e2e/scenarios.py per-model reference adapter; Gemma's trimmed content needed a shifted excerpt start for ISL 8192); recorded run lokinfer + llama.cpp b13039, 2 rounds, running; MLX skipped: a converted copy needs ~17 GB, 8.9 GB free): E2E scenarios on perf/e2e.html (Mac GPU) for lokinfer + llama.cpp + MLX on the
+- [x] G31E.8 light performance pass (14:08: recorded on perf/e2e.html, Mac GPU, 2 rounds: lokinfer #1 on 6 / 6 vs llama.cpp b13039 on the same GGUF, TTFT 0.75-0.97x, TPOT 0.68-0.76x; machine state: GPU held at ~970 MHz while 97 % active (docs/benchmarking.md 'is the machine healthy?'), both engines alike; MLX skipped: a converted copy needs ~17 GB, 8.9 GB free): E2E scenarios on perf/e2e.html (Mac GPU) for lokinfer + llama.cpp + MLX on the
       same weights (greedy, warm process, thinking off); one profile for host gaps / easy wins only
       Search online first: llama-bench / llama-cli timings, mlx_lm.generate stats, AIPerf TTFT / TPOT definitions
-- [ ] G31E.9 wrap-up: docs (docs/models page, details doc, diaries, port plan), normal suite green, commit
+- [x] G31E.9 wrap-up (14:25: docs/models/gemma4.md E2E section, plan status, E2E diary, details doc; normal Mac suite green: unit 103, lit, pytest 18025 passed / 0 failed in 3 shards ~13 min): docs (docs/models page, details doc, diaries, port plan), normal suite green, commit
       Search online first: none (doc sweep)
 
 ## Qwen3.8 27B UD-Q5_K_M E2E pipeline, Mac GPU (Q38E) (user, 2026-12-19 12:35)
@@ -179,10 +179,10 @@ Goal (user): `unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q5_K_M.gguf` working corre
 passing all tests; little optimization time ("not too slow"; slower than the references is OK for now). Mac GPU only.
 Every step follows docs/implementation-instructions.txt (7 steps). Reuses the Llama 3 E2E pipeline (L0-L9).
 Forward pass already ported + optimized (Qwen3.8 port, hybrid attention + Gated DeltaNet).
-- [ ] Q38E.0 plan: read the guide + details doc, a research pass per section, plan doc
+- [x] Q38E.0 plan (14:12: docs/impl-notes/qwen38-27b-e2e-plan.md: state groups that cannot rewind + one snapshot at the template's divergence point, kTokMarks tokenizer flag, weights in place): read the guide + details doc, a research pass per section, plan doc
       docs/impl-notes/qwen38-27b-e2e-plan.md, todo items refined
       Search online first: Qwen3.8 model card (thinking / non-thinking, sampling), mlx-lm qwen3_next / gated delta support, llama.cpp qwen3.8 issues
-- [ ] Q38E.1 reference artifacts: pinned tokenizer.json / tokenizer_config / chat template / generation_config (Qwen/Qwen3.8-27B + the GGUF metadata),
+- [x] Q38E.1 reference artifacts (14:14: models/qwen38/pipeline_reference.py, tests/data/text/qwen38/: 180 tokenizer, 50 template, 3 greedy cases re-rendered exactly): pinned tokenizer.json / tokenizer_config / chat template / generation_config (Qwen/Qwen3.8-27B + the GGUF metadata),
       models/qwen38/pipeline_reference.py (reference rendering + token ids + greedy continuation on these GGUF weights),
       goldens in tests/data/text/qwen38-27b/ (fixed date for templates that print one)
       Search online first: HF apply_chat_template for this family, llama.cpp --jinja chat rendering, GGUF tokenizer metadata (tokenizer.ggml.*)

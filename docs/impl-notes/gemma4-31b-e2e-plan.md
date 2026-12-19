@@ -5,6 +5,11 @@ agent-facing companion), on top of the generic text layer built for Llama 3 (doc
 docs/text-pipeline.md). Every feature below follows docs/implementation-instructions.txt (7 steps). Started
 2026-12-19.
 
+**Status (2026-12-19 14:10): G31E.0-.8 done** (commits 2004288, 7a2979f, 52ce5a9, 60a464c, 09ccf94 + the recorded
+page): every E2E test green (16 slow tests), lokinfer #1 on 6 / 6 E2E scenarios vs llama.cpp. User summary:
+docs/models/gemma4.md "E2E pipeline". Deviations from the plan: MLX not benchmarked (disk), goldens live in
+tests/data/text/gemma4/ (one dir for both Gemma 4 models).
+
 ## Goal (user, 2026-12-19 12:35)
 
 "Port gemma-4-31b-it-qat GGUF UD-Q4_K_XL on Mac GPU (unsloth/gemma-4-31B-it-qat-GGUF/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf)
