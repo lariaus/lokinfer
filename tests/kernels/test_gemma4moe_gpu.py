@@ -199,7 +199,7 @@ def test_moe_experts_q40(path, t, kdim, experts, kk, f, n):
     if path.startswith("g"):  # the tiled grouped GEMMs (the few-row kernels are the default)
         opts["moe.fr_max_t"] = "0"
     if path.startswith("fr"):  # few-row grouped MMA kernels (moe.fr = gu_nt,gu_nsg,dn_nt,dn_nsg)
-        opts.update({"moe.fr_max_t": "100000", "moe.fr": {"fr": "2,1,2,1", "fr1": "1,2,1,4", "fr4": "4,2,4,1"}[path]})
+        opts.update({"moe.fr_max_t": "100000", "moe.fr_min_t": "1", "moe.fr": {"fr": "2,1,2,1", "fr1": "1,2,1,4", "fr4": "4,2,4,1"}[path]})
     r = rng(t * 7 + kdim + experts + f + n)
     gq, gd, gpk = _q40(r, experts * 2 * f, kdim)
     dq, dd, dpk = _q40(r, experts * n, f)

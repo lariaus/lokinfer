@@ -235,7 +235,7 @@ void runMoePost3(ExecCtx& ctx, const KernelArgs& a) {
 // gate_up GeGLU GEMM (e in sorted order), the grouped down GEMM (y in slot order), lk_moe_wsum (out).
 struct ExpertsState {
   MTL::ComputePipelineState *gu, *dn, *map, *wsum, *ggu[3], *gdn[3], *fgu = nullptr, *fdn = nullptr;
-  int gnr, dnr, minT, bm, frMaxT, fr[4];
+  int gnr, dnr, minT, bm, frMinT, frMaxT, fr[4];
 };
 Status prepareExperts(PrepareCtx& pc, const Op&, void** state) {
   auto* st = new ExpertsState{};
@@ -246,6 +246,9 @@ Status prepareExperts(PrepareCtx& pc, const Op&, void** state) {
   // few-row MMA tiles from moe.grouped_min_t up (2026-12-19, experts GPU ms of the 30 layers, tiled BM 16 vs few-row
   // 1,1,2,1: prefill 128 96.4 / 94.8, 512 246.9 / 245.4, 2048 1010.2 / 988.2; both ALU-bound, F32 ~68 %)
   st->frMaxT = std::atoi(kernelSetting(pc, "moe.fr_max_t", "1073741824").c_str());
+  // ... and the tiled grouped GEMMs below moe.fr_min_t, once their row fragments past a tile's real rows skip the MMA
+  // (lkm mma_rows): experts GPU ms tiled BM 16 / few-row, prefill 64 64.7 / 70.1, 128 84.5 / 95.2, 256 147.3 / 145.4
+  st->frMinT = std::atoi(kernelSetting(pc, "moe.fr_min_t", "256").c_str());
   {
     const std::string fr = kernelSetting(pc, "moe.fr", "1,1,2,1");
     if (std::sscanf(fr.c_str(), "%d,%d,%d,%d", &st->fr[0], &st->fr[1], &st->fr[2], &st->fr[3]) != 4) {
@@ -331,7 +334,7 @@ void runMoeExperts(ExecCtx& ctx, const KernelArgs& a) {
   // 72.3 / 132.9, 128 96.4 / 141.1 / 238.6, 512 246.7 / 277.8 / 363.1, 2048 999.5 / 999.1 / 1010.7: the bigger
   // tiles never win, even at 128 rows per expert), or forced (moe.grouped_bm)
   const int64_t slots = t * kk;
-  const bool fr = t < st->frMaxT && kdim % 64 == 0 && fdim % 64 == 0;  // few-row MMA tiles (map BM 16)
+  const bool fr = t >= st->frMinT && t < st->frMaxT && kdim % 64 == 0 && fdim % 64 == 0;  // few-row MMA tiles (map BM 16)
   const int bm = fr ? 16 : st->bm ? st->bm : 16;
   const int bi = bm == 16 ? 0 : bm == 32 ? 1 : 2;
   const int64_t maxTiles = (slots + bm - 1) / bm + std::min<int64_t>(experts, slots);

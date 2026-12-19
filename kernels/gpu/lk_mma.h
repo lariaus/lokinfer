@@ -212,6 +212,35 @@ struct BlockMMA {
     }
   }
 
+  // mma() over the first nfr fragment rows only (uniform per simdgroup: row fragments past a partial tile's real rows
+  // skip their loads and MMAs; the grouped MoE GEMMs, 2026-12-19). No LKM_MMA_HINT barriers: with them the BM 16
+  // grouped experts ran 129 vs 92 ms (prefill 128, 30 layers)
+  METAL_FUNC void mma_rows(const threadgroup T* As, const threadgroup T* Bs, const short nfr) thread {
+    As += a_off;
+    Bs += b_off;
+    LKM_UNROLL
+    for (short kk = 0; kk < BK; kk += 8) {
+      vec<FragT, 2> a[TM], b[TN];
+      LKM_UNROLL
+      for (short i = 0; i < TM; ++i)
+        if (i < nfr) a[i] = vec<FragT, 2>(FragT(As[i * TM_stride * A_m]), FragT(As[i * TM_stride * A_m + A_k]));
+      LKM_UNROLL
+      for (short j = 0; j < TN; ++j)
+        b[j] = vec<FragT, 2>(FragT(Bs[j * TN_stride * B_n]), FragT(Bs[j * TN_stride * B_n + B_n]));
+      LKM_UNROLL
+      for (short i = 0; i < TM; ++i) {
+        if (i >= nfr) continue;
+        LKM_UNROLL
+        for (short j = 0; j < TN; ++j) {
+          const short jj = (i & 1) ? short(TN - 1 - j) : j;
+          frag_mma(Ctile.frag_at(i, jj), a[i], b[jj]);
+        }
+      }
+      As += 8 * A_k;
+      Bs += 8 * B_k;
+    }
+  }
+
   // ---- epilogues on the accumulators: op.apply(v) / op.apply(v, c) ----
   template <typename Op>
   METAL_FUNC void apply_epilogue(const thread Op& op) thread {

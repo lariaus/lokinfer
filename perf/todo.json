@@ -119,7 +119,7 @@
       },
       {
        "status": "doing",
-       "title": "prefill 128 / 512 margins (counters first)",
+       "title": "prefill 128 / 512 margins: few-row expert MMA in (-1..-2 %); next grouped vs dense tile efficiency",
        "eta_hours": 4
       }
      ]

@@ -129,3 +129,22 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   diary). GPU ms of the 30 layers' experts, tiled vs few-row 1,1,2,1: 128 96.4 / 94.8, 512 246.9 / 245.4, 2048
   1010.2 / 988.2 -> few-row by default (moe.fr_max_t, moe.fr). Small: the MoE prefill is at the float MMA ceiling
   of this design; the dense GEMMs' 8.5 TFLOPS on the same decode is the next question (aligned 64x64 tiles).
+- 09:52-10:10 rejected: few-row experts with all tiles' patterns decoded first and s outer / t inner (consecutive
+  MMAs on different accumulators, against in-order MMA latency): 97-123 GPRs, experts 107.7 / 276.9 ms at prefill 128
+  / 512 (vs 94.8 / 245.4): the occupancy loss costs more than the chains did (reverted). Dense Q4_0 GEMMs at 128 /
+  512 rows (gemm_q40_opt 45.0 / 155.8 ms of the 30 layers): f16.q40_k64_tiles 64,384, f16.q8_splitk 256 / 384 / 512,
+  f16.q8_tile_big 128x64 all within +-1.5 % (128x64 +2 % at 512): at their tuned plateau, nothing kept.
+  Static view (prof-lokinfer lines --mode layout lk_moe_fr_gu_q40_1x1): the K loop is MMA pairs + 2 decode fma + 2-4
+  cvt / moves per step; nothing to strip there.
+- 10:05-10:35 research (agent, sources read): llama.cpp kernel_mul_mm_id (64 x 32 tiles, half A / B fragments, float
+  accumulators, no double buffering; map0 emits one descriptor per 32-row tile, PR #30373; sg_active PR #28301:
+  simdgroups idle when a tile has <= 16 rows, -12..-41 % on M5), its few-row MMA (integer-half weights 0x6400 | q,
+  block scale after the MMA, PR #29869 / #30047: chosen up to ~6 rows per expert), MLX gather_qmm_rhs (BM 16 x BN 32,
+  schedule_row_tile, PR #2078 / #3918), metal-benchmarks: matrix FFMA ~102 / core-cycle for FP16 and FP32 alike (half
+  fragments save registers, not MMA time); M2 Max matrix peak ~10.8 TFLOPS -> dense GEMMs ~79 %, experts ~55 %.
+  Tried: x as half fragments in the few-row kernel (mixed MMA): identical code (588 / 371 instructions), dropped.
+  Kept: row-fragment skipping in the tiled grouped GEMM (lkm BlockMMA::mma_rows: fragment rows past the tile's real
+  rows skip loads + MMAs, uniform per simdgroup). With the LKM_MMA_HINT barriers kept inside it: 129 ms (vs 92) at
+  prefill 128, so none. BM 32 / 64 stay far behind (219 / 415 ms at 128). Experts GPU ms tiled BM 16 + skip vs
+  few-row: prefill 64 64.7 / 70.1, 128 84.5 / 95.2 (-11 %), 256 147.3 / 145.4, 512 308 / 264 -> few-row from 256
+  tokens (moe.fr_min_t), tiled + skip from moe.grouped_min_t (40: GEMV 45.2 vs 48.4 at 32 tokens, equal at 48).

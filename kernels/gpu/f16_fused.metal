@@ -6326,6 +6326,8 @@ template <int BM, bool GU>
                GU ? N - BN / 2 : 0);
   thread typename gk::mma_t acc(sgi, lane);
   const short bvalid = GU ? short(32767) : short(min(BN, N - c0));
+  // row fragments of this simdgroup holding real rows (fragment i = tile rows 8 (sgi / WN) + 8 WM i ..)
+  const short nfr = short(clamp((rows - 8 * int(sgi / WN) + 8 * WM - 1) / (8 * WM), 0, int(gk::mma_t::TM)));
   for (int k0 = 0; k0 < K; k0 += BK) {
     threadgroup_barrier(mem_flags::mem_threadgroup);
     LKM_UNROLL
@@ -6334,7 +6336,7 @@ template <int BM, bool GU>
           aok ? *reinterpret_cast<const device half4*>(ap + k0 + c) : half4(0.0h);
     lb.load(bvalid);
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    acc.mma(As, Bs);
+    acc.mma_rows(As, Bs, nfr);
     lb.next();
   }
   LKM_UNROLL
