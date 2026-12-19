@@ -127,8 +127,8 @@
        "status": "done"
       },
       {
-       "title": "BM 32 tiled grouped variant (GU pairing j, j + TN/2)",
-       "status": "todo"
+       "title": "wider grouped tiles (BM 32 / BN 128): both slower, dropped",
+       "status": "done"
       }
      ]
     },

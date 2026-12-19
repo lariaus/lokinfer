@@ -182,3 +182,12 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   GEMM library with top-k fused separately (Triton fused-MoE dispatch paper; TensorRT-LLM MoE-as-dense-GEMM blog).
   In-process forward A/B (10 rounds, alternated): prefill 128 -1.5 %, 512 -2.2 %, 16 tie -> moe.router_mma_min_t
   default 16 (below: the simdgroup kernel). Router tests run both paths (26 pass).
+- 11:22-11:40 grouped expert GEMMs, diagnose (prof-lokinfer counters, moe_experts M=512): BM 16 ALU limiter 85 %, F32
+  69 %, buffer read 37 %, occupancy 33 % (ALU-bound: MMAs + B fragment loads + Q4 decode); BM 32 ALU 75 %, buffer read
+  12 %, occupancy 23 % (latency-bound: fewer resident threadgroups) -> bigger tiles lose on occupancy, not on work.
+  Tried BN 128 at BM 16 (each simdgroup 8 x 64: 8 MMAs per 9 fragment loads, the GU pairing (j, j + TN / 2); llama.cpp's
+  mul_mm_id uses 64 weight x 32 token tiles): wall A/B under sustained throttling read -3.7 % then +1.6 % at prefill 512
+  (noise); ab_gpu_time.py moe (GPU time vs MLX, A B B A): ours / MLX at 128 / 512 rows BN 64 0.780 / 0.874, 0.771 /
+  0.887 vs BN 128 0.826 / 0.925, 0.815 / 0.938 -> BN 128 ~5-6 % slower; dropped (code reverted). Lesson: under heavy
+  sustained throttling (prefill 128 at 248 ms vs 155 nominal) forward wall A/Bs of a 2-4 % kernel change are noise;
+  decide with ab_gpu_time.py first.
