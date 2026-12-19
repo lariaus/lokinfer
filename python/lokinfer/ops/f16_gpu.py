@@ -2222,3 +2222,63 @@ def gdn_gated_norm_f16_gpu(o, z, w, eps=1e-6):
 def sigmoid_mul_f16_gpu(x, g):
     """f16(x * sigmoid(g)) over f16[R, C] (the gated attention's output gate)."""
     return _binary(x, g)
+
+
+# ---- Gemma 4 MoE (the 26B-A4B QAT Q4_0 GGUF port, docs/impl-notes/gemma4-26b-port-plan.md G26.7) -------------------
+
+
+@kernel_op("moe_router_g4_f32_gpu")
+def _moe_router_g4(h, w, scale, pes, *, k, eps):
+    _f16(h, rank=2)
+    for a, r in ((w, 2), (scale, 1), (pes, 1)):
+        check(isinstance(a.type, TensorType) and a.dtype is f32 and a.rank == r, "w, scale, pes must be f32")
+    d, e = _static(h.shape[1], "D"), _static(w.shape[0], "E")
+    check(as_dim(w.shape[1]) == d and as_dim(scale.shape[0]) == d, "w must be f32[E, D], scale f32[D]")
+    check(as_dim(pes.shape[0]) == e, "pes must be f32[E]")
+    check(d <= 4096 and e <= 1024 and 1 <= k <= e, "needs D <= 4096, E <= 1024, 1 <= k <= E")
+    return TensorType(i32, [h.shape[0], k]), TensorType(f32, [h.shape[0], k])
+
+
+def moe_router_g4_f32_gpu(h, w, scale, pes, k, eps=1e-6):
+    """Gemma 4's MoE router on the residual h f16[T, D]: x = h rsqrt(mean(h^2) + eps) scale D^-1/2 (no gain), logits =
+    w x in f32 (w f32[E, D], scale f32[D]), the k largest (descending; ties to the lowest index; NaN as -inf), weights =
+    softmax over those k logits x pes[id] (pes f32[E], the per-expert scale) -> (ids i32[T, k], wts f32[T, k])."""
+    return _moe_router_g4(h, w, scale, pes, k=_int(k, "k"), eps=_float(eps, "eps"))
+
+
+@kernel_op("moe_gemm_q40_f16_gpu")
+def _moe_gemm_q40(x, q, scales, ids, *, experts, row0, rows):
+    _f16(x, rank=2)
+    _f16(scales, rank=2)
+    check(isinstance(q.type, TensorType) and q.dtype is u8 and q.rank == 2, "q must be u8[E nt, K / 2]")
+    check(isinstance(ids.type, TensorType) and ids.dtype is i32 and ids.rank == 2, "ids must be i32[T, k]")
+    kdim, ent = _static(x.shape[1], "K"), _static(q.shape[0], "E nt")
+    check(kdim % 32 == 0 and as_dim(q.shape[1]) == kdim // 2 and as_dim(scales.shape[1]) == kdim // 32,
+          "q / scales must be u8[E nt, K / 2] / f16[E nt, K / 32] for x f16[R, K]")
+    check(as_dim(scales.shape[0]) == ent, "scales must have q's rows")
+    check(experts >= 1 and ent % experts == 0 and 0 <= row0 and rows >= 1 and row0 + rows <= ent // experts,
+          "q rows must be experts * nt and row0 + rows <= nt")
+    t, kk = as_dim(ids.shape[0]), _static(ids.shape[1], "k")
+    r = as_dim(x.shape[0])
+    check(r == t or r == t * kk, "x must be f16[T, K] (shared by the k slots) or f16[T k, K]")
+    return TensorType(f16, [t * kk, rows])
+
+
+def moe_gemm_q40_f16_gpu(x, q, scales, ids, experts, row0, rows):
+    """Expert-indexed Q4_0 GEMM: out[t k + j, n] = x[r] . W_{ids[t, j]}[row0 + n] for the planar Q4_0 experts stacked
+    by rows (q u8[E nt, K / 2], scales f16[E nt, K / 32]; expert e = rows e nt .. (e + 1) nt - 1), r = t when x is
+    f16[T, K] (one input for the k slots) or t k + j when x is f16[T k, K] -> f16[T k, rows] (f32 accumulation, one
+    rounding). row0 / rows pick a row range of every expert (gate / up halves of a stacked gate_up)."""
+    return _moe_gemm_q40(x, q, scales, ids, experts=_int(experts, "experts"), row0=_int(row0, "row0"),
+                         rows=_int(rows, "rows"))
+
+
+@kernel_op("moe_wsum_f16_gpu")
+def moe_wsum_f16_gpu(y, wts):
+    """out[t, n] = sum_j wts[t, j] y[t k + j, n] (f32 in j order, one rounding) for y f16[T k, N], wts f32[T, k] ->
+    f16[T, N]: the MoE block's weighted sum over the selected experts."""
+    _f16(y, rank=2)
+    check(isinstance(wts.type, TensorType) and wts.dtype is f32 and wts.rank == 2, "wts must be f32[T, k]")
+    kk = _static(wts.shape[1], "k")
+    check(as_dim(y.shape[0]) == as_dim(wts.shape[0]) * kk, "y must be f16[T k, N]")
+    return TensorType(f16, [wts.shape[0], y.shape[1]])

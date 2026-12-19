@@ -1,17 +1,18 @@
-"""Gemma 4 31B QAT UD-Q4_K_XL (all Q4_0) baselines on the Mac GPU (docs/impl-notes/gemma4-31b-port-plan.md G4.6):
+"""Gemma 4 QAT UD-Q4_K_XL (all Q4_0) baselines on the Mac GPU: 31B dense (--model gemma4, the default;
+docs/impl-notes/gemma4-31b-port-plan.md G4.6) and 26B-A4B MoE (--model gemma4moe; gemma4-26b-port-plan.md G26.6):
 llama.cpp (master) on the GGUF itself, MLX (mlx-lm) on bench/models/gguf_q40_to_mlx.py's checkpoint (the same weights:
-affine 4-bit, group 32, scale d, bias -8 d).
+affine 4-bit, group 32, scale d, bias -8 d; the MoE router stays F32).
 
-Cases (bench/perfdb.py DEFAULT_META "Gemma-4-31B-it-QAT-Q4_0"): "prefill T" = a T-token prompt at position 0, the
+Cases (bench/perfdb.py DEFAULT_META "Gemma-4-31B-it-QAT-Q4_0" / "Gemma-4-26B-A4B-it-QAT-Q4_0"): "prefill T" = a T-token prompt at position 0, the
 last row's logits; "decode C=n" = one greedy step at context n (the cache trimmed back to n after every timed step).
 Each engine runs the way its own generate loop does:
   llama.cpp   llama-bench (pp T; tg 16 at depth n, ms per token), flash attention auto, -ngl 99
-  MLX         mlx-lm: prefill = the faster of one call over the prompt and mlx-lm's two-pass generate_step; decode =
+  MLX         mlx-lm (MoE: its own router convention, f16 + 8-bit router.proj): prefill = the faster of one call over the prompt and mlx-lm's two-pass generate_step; decode =
               model(token) + argmax
 Before timing, every engine must reproduce the golden greedy tokens' start on the short prompt.
 
     scripts/lk-lock /tmp/lokinfer-bigmodel.lock .venv/bin/python bench/models/bench_gemma4_baselines.py \\
-        [--impl llama.cpp MLX] [--case ...] [--record]
+        [--model gemma4moe] [--impl llama.cpp MLX] [--case ...] [--record]
 """
 from __future__ import annotations
 
@@ -31,11 +32,17 @@ sys.path.insert(0, str(ROOT / "bench"))
 from lokinfer import localconfig  # noqa: E402
 
 BASE = Path(localconfig.get("baselines_dir") or ".")
-MODEL = "Gemma-4-31B-it-QAT-Q4_0"
-GGUF = BASE / "models" / "gemma4" / "gemma-4-31B-it-qat-UD-Q4_K_XL.gguf"
-MLXDIR = BASE / "models" / "gemma4" / "mlx-gemma-4-31B-it-qat-Q4_0"
+MODELS = {  # --model: (perfdb model, GGUF, MLX checkpoint, golden file prefix)
+    "gemma4": ("Gemma-4-31B-it-QAT-Q4_0", BASE / "models" / "gemma4" / "gemma-4-31B-it-qat-UD-Q4_K_XL.gguf",
+               BASE / "models" / "gemma4" / "mlx-gemma-4-31B-it-qat-Q4_0", "q4_0_31b"),
+    "gemma4moe": ("Gemma-4-26B-A4B-it-QAT-Q4_0",
+                  BASE / "models" / "gemma4moe" / "gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
+                  BASE / "models" / "gemma4moe" / "mlx-gemma-4-26B-A4B-it-qat-Q4_0", "q4_0_26b"),
+}
+MODEL, GGUF, MLXDIR, GOLD = MODELS["gemma4"]
 LLAMACPP = BASE / os.environ.get("LOKINFER_LLAMACPP_DIR", "llama.cpp-master") / "build" / "bin"
-REF = Path.home() / ".cache" / "lokinfer" / "gemma4" / "ref"
+REF_ROOT = Path.home() / ".cache" / "lokinfer"
+REF = REF_ROOT / "gemma4" / "ref"
 CASES = ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024",
          "decode C=4096", "decode C=16384"]
 EOS = (1, 106, 50)
@@ -43,7 +50,7 @@ CHECK = 8  # golden tokens every engine must reproduce first (the rest may leave
 
 
 def golden(case):
-    return dict(np.load(REF / f"q4_0_31b_{case}.npz"))
+    return dict(np.load(REF / f"{GOLD}_{case}.npz"))
 
 
 MLX_WORKER = r'''
@@ -54,6 +61,16 @@ from mlx_lm import load
 from mlx_lm.models.cache import make_prompt_cache
 path, case_list, gold = sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3])
 model, tok = load(path)
+# MoE (26B): MLX at its best = mlx-lm's own router convention (router f16, router.proj 8-bit group 64: its
+# quant_predicate for gemma4). The exact checkpoint keeps the router F32, which promotes MLX's whole residual stream to
+# f32 (decode C=128 41 ms vs 14.8 ms); the greedy check below still runs on the converted model.
+import mlx.nn as nn
+_routers = [l.router for l in model.language_model.model.layers if getattr(l, "router", None) is not None]
+for r in _routers:
+    r.proj.weight = r.proj.weight.astype(mx.float16)
+    r.scale, r.per_expert_scale = r.scale.astype(mx.float16), r.per_expert_scale.astype(mx.float16)
+if _routers:
+    nn.quantize(model, group_size=64, bits=8, class_predicate=lambda p, m: p.endswith("router.proj"))
 long_ids = np.array(gold["long"], np.int64)
 def ids_of(n): return mx.array(np.resize(long_ids, n).astype(np.int32))
 def greedy(prompt, n):
@@ -173,11 +190,15 @@ def run_llamacpp(case_list):
 
 
 def main():
+    global MODEL, GGUF, MLXDIR, GOLD, REF
     ap = argparse.ArgumentParser()
+    ap.add_argument("--model", default="gemma4", choices=list(MODELS))
     ap.add_argument("--impl", nargs="+", default=["llama.cpp", "MLX"])
     ap.add_argument("--case", nargs="+", default=None)
     ap.add_argument("--record", action="store_true")
     a = ap.parse_args()
+    MODEL, GGUF, MLXDIR, GOLD = MODELS[a.model]
+    REF = REF_ROOT / a.model / "ref"
     import perfdb
     case_list = a.case or CASES
     state = perfdb.machine_state()

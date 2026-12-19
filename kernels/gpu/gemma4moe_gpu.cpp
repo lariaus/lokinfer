@@ -1,0 +1,97 @@
+// Gemma 4 MoE basic GPU kernels: dispatch of kernels/gpu/gemma4moe_basic.metal (the 26B-A4B QAT Q4_0 GGUF port,
+// docs/impl-notes/gemma4-26b-port-plan.md G26.7). Python ops: python/lokinfer/ops/f16_gpu.py ("Gemma 4 MoE" section).
+// KernelArgs.ints: the operands' dims in order (inputs, outputs, scratch), then the int attributes in name order.
+#include <Metal/Metal.hpp>
+
+#include <cmath>
+#include <string>
+
+#include "../../src/runtime/gpu_internal.h"
+#include "lokinfer/runtime/kernel.h"
+
+namespace lk::rt {
+
+namespace {
+
+struct PsoState {
+  MTL::ComputePipelineState* pso;
+};
+
+template <const char* Function>
+Status preparePso(PrepareCtx& pc, const Op&, void** state) {
+  MTL::ComputePipelineState* pso = pc.gpu->pipeline(Function);
+  if (!pso) return Status::error(std::string("missing GPU kernel function ") + Function);
+  *state = new PsoState{pso};
+  return Status::ok();
+}
+void destroyPso(void* s) { delete static_cast<PsoState*>(s); }
+MTL::ComputePipelineState* psoOf(const KernelArgs& a) { return static_cast<const PsoState*>(a.state)->pso; }
+void bindArg(GpuContext& g, uint32_t slot, const KernelArgs& a, uint32_t i) {
+  g.bind(slot, static_cast<MTL::Buffer*>(a.bufs[i].mtlBuffer), a.bufs[i].offset);
+}
+uint32_t u32(int64_t v) { return static_cast<uint32_t>(v); }
+
+// moe_router_g4: ptrs h, w, scale, pes, ids, wts. ints h(T, D), w(E, D), scale(D), pes(E), ids(T, k), wts(T, k), k;
+// floats eps.
+void runMoeRouter(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0], d = a.ints[1], e = a.ints[2], k = a.ints[10];
+  if (d > 4096 || e > 1024 || k < 1 || k > e) {
+    ctx.error = "moe_router_g4_f32_gpu: needs D <= 4096, E <= 1024, 1 <= k <= E";
+    return;
+  }
+  if (t == 0) return;
+  GpuContext& g = *ctx.gpu;
+  const struct {
+    uint32_t d, e, k;
+    float eps, root;
+  } p{u32(d), u32(e), u32(k), static_cast<float>(a.floats[0]), static_cast<float>(1.0 / std::sqrt(double(d)))};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 6; ++i) bindArg(g, i, a, i);
+  g.bindParams(6, &p, sizeof p);
+  g.dispatchThreadgroups(psoOf(a), uint64_t(t), 1, 1, 256, 1, 1);
+}
+
+// moe_gemm_q40: ptrs x, q, s, ids, out. ints x(R, K), q(E nt, K / 2), s(E nt, K / 32), ids(T, k), out(T k, rows),
+// experts, row0, rows.
+void runMoeGemmQ40(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t r = a.ints[0], kdim = a.ints[1], ent = a.ints[2], t = a.ints[6], kk = a.ints[7];
+  const int64_t experts = a.ints[10], row0 = a.ints[11], rows = a.ints[12];
+  if (kdim % 32 != 0 || experts < 1 || ent % experts != 0 || row0 < 0 || row0 + rows > ent / experts) {
+    ctx.error = "moe_gemm_q40_f16_gpu: K must be 32 * blocks, q rows = experts * nt, row0 + rows <= nt";
+    return;
+  }
+  if (t == 0 || rows == 0) return;
+  GpuContext& g = *ctx.gpu;
+  const uint32_t p[7] = {u32(kdim), u32(ent / experts), u32(row0), u32(rows), u32(experts), u32(kk),
+                         r == t ? 1u : 0u};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
+  g.bindParams(5, p, sizeof p);
+  g.dispatchThreadgroups(psoOf(a), uint64_t(rows), uint64_t(t * kk), 1, 32, 1, 1);
+}
+
+// moe_wsum: ptrs y, wts, out. ints y(T k, N), wts(T, k), out(T, N).
+void runMoeWsum(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t n = a.ints[1], t = a.ints[2], kk = a.ints[3];
+  if (t == 0 || n == 0) return;
+  GpuContext& g = *ctx.gpu;
+  const uint32_t p[2] = {u32(n), u32(kk)};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
+  g.bindParams(3, p, sizeof p);
+  g.dispatch(psoOf(a), uint64_t(n), uint64_t(t), 1, 256, 1, 1);
+}
+
+constexpr char kMoeRouter[] = "lk_moe_router";
+constexpr char kMoeGemmQ40[] = "lk_moe_gemm_q40";
+constexpr char kMoeWsum[] = "lk_moe_wsum";
+
+}  // namespace
+
+void registerGpuGemma4MoeKernels() {
+  registerKernel({"moe_router_g4_f32_gpu", Device::Gpu, preparePso<kMoeRouter>, runMoeRouter, destroyPso});
+  registerKernel({"moe_gemm_q40_f16_gpu", Device::Gpu, preparePso<kMoeGemmQ40>, runMoeGemmQ40, destroyPso});
+  registerKernel({"moe_wsum_f16_gpu", Device::Gpu, preparePso<kMoeWsum>, runMoeWsum, destroyPso});
+}
+
+}  // namespace lk::rt

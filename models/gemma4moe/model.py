@@ -1,0 +1,245 @@
+"""Gemma 4 26B-A4B QAT Q4_0 GGUF (mixture of experts) on lokinfer (docs/impl-notes/gemma4-26b-port-plan.md). Mac GPU.
+
+    sd = load_weights()                         # the fold (memory-mapped .npy), built once from the GGUF
+    gen = build_generate(sd, variant="basic")   # (ids i64[T], pos i64[1], kv_s, kv_g) -> f32[1, V] soft-capped logits
+    kv = kv_cache(capacity)                     # (kv_s, kv_g) persistent GPU caches
+    toks = greedy(gen, ids, max_new, kv)
+
+The caller contract of the 31B port (models/gemma4/model.py): kv_s f16[25, 2, P, 8 * 256] (sliding layers), kv_g
+f16[5, 2, P, 2 * 512] (global layers: K after k_norm + RoPE, V = rms(the raw k_proj rows)).
+
+Basic variant (G26.7): the 31B basic graph at this model's shapes (every dense Q4_0 matrix through dequant_q40 +
+gemm) plus, per layer, the MoE block next to the dense GeGLU MLP:
+
+    m1 = rms(down(gelu_mul(gate(a), up(a))), post_ffn1)          a = rms(h, ln2)
+    ids, wts = moe_router_g4(h, router.w, router.scale, router.pes, 8)   (on the residual h)
+    x2 = rms(h, ln2b); e = gelu_mul(moe_gemm(x2, exps_gu, rows 0..703), moe_gemm(x2, exps_gu, rows 704..1407))
+    m2 = rms(moe_wsum(moe_gemm(e, exps_dn), wts), post_ffn2)
+    h = (h + rms(m1 + m2, post_ffn)) * layer_scalar
+"""
+from __future__ import annotations
+
+import math
+import os
+from dataclasses import dataclass
+
+import numpy as np
+
+from models.gemma4.model import _consts, forward_logits, greedy, rope_tables  # noqa: F401 (re-exported)
+
+WEIGHTS_DIR = os.path.expanduser("~/.cache/lokinfer/gemma4moe/weights_26b_q4_0")
+FOLD_VERSION = "1"
+PREFILL_CHUNK = 1024
+
+
+@dataclass(frozen=True)
+class Config:
+    layers: int = 30
+    d: int = 2816
+    ffn: int = 2112
+    vocab: int = 262144
+    q_heads: int = 16
+    kv_s: int = 8       # sliding layers: 8 KV heads of 256
+    hd_s: int = 256
+    kv_g: int = 2       # global layers: 2 KV heads of 512 (no v_proj)
+    hd_g: int = 512
+    window: int = 1024
+    eps: float = 1e-6
+    softcap: float = 30.0
+    theta_s: float = 1e4
+    theta_g: float = 1e6
+    rot_g: int = 64     # rotating frequency pairs of the global layers (partial_rotary_factor 0.25 of 512 / 2)
+    experts: int = 128
+    top_k: int = 8
+    eff: int = 704      # expert GeGLU width
+
+    def is_global(self, i: int) -> bool:
+        return i % 6 == 5
+
+    @property
+    def n_global(self) -> int:
+        return sum(self.is_global(i) for i in range(self.layers))
+
+
+CFG = Config()
+
+
+def fold_checkpoint() -> str:
+    """The GGUF in lokinfer's layout (once; ~14.6 GB, lossless): every Q4_0 matrix planar (`.q` u8 [N, K / 2], `.s` f16
+    [N, K / 32]) as the 31B fold; per layer qkv / qk, o, gateup, down (dense), exps_gu (the stacked experts' gate_up:
+    128 x 1408 rows, expert e = rows 1408 e .. 1408 e + 1407, gate rows first), exps_dn (128 x 2816 rows); router.w f32
+    [128, 2816], router.scale f32 [2816], router.pes f32 [128] (the per-expert scale); norms -> f16 (exact, checked);
+    embed (the tied head); scalars f32 [30]; rope tables."""
+    from models.gemma4moe import reference_gguf
+    from models.llama3 import gguf
+    out = WEIGHTS_DIR
+    done = os.path.join(out, "DONE")
+    if os.path.exists(done) and open(done).read().strip() == FOLD_VERSION:
+        return out
+    os.makedirs(out, exist_ok=True)
+    import fcntl
+    lock = open(out + ".fold.lock", "a")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    if os.path.exists(done) and open(done).read().strip() == FOLD_VERSION:
+        lock.close()
+        return out
+    g = gguf.read(reference_gguf.path())
+    cfg = CFG
+
+    def save(name, a):
+        tmp = os.path.join(out, name + ".tmp.npy")
+        np.save(tmp, np.ascontiguousarray(a))
+        os.replace(tmp, os.path.join(out, name + ".npy"))
+
+    def save_mat(dst, names):
+        qs, ds = [], []
+        for n in names:
+            assert g.tensors[n].type == "Q4_0", (n, g.tensors[n].type)
+            raw = g.raw(n)
+            for s in range(0, raw.shape[0], 8192):  # row slices: bounded temporaries
+                q, d = gguf.split_q4_0(np.asarray(raw[s:s + 8192]))
+                qs.append(gguf.pack_pairs(q))
+                ds.append(d)
+        save(dst + ".q", np.concatenate(qs))
+        save(dst + ".s", np.concatenate(ds))
+
+    def norm(n):
+        a = g.f32(n)
+        h = a.astype(np.float16)
+        assert np.array_equal(h.astype(np.float32), a), f"{n}: not exact in f16"
+        return h
+
+    s_tab, g_tab = rope_tables(cfg)
+    save("rope.inv_s", s_tab)
+    save("rope.inv_g", g_tab)
+    save("norm.g", norm("output_norm.weight"))
+    save("scalars", np.array([g.f32(f"blk.{i}.layer_output_scale.weight")[0] for i in range(cfg.layers)], np.float32))
+    for i in range(cfg.layers):
+        b, p = f"blk.{i}.", f"layer.{i}."
+        att = [b + "attn_q.weight", b + "attn_k.weight"] + ([] if cfg.is_global(i) else [b + "attn_v.weight"])
+        save_mat(p + ("qk" if cfg.is_global(i) else "qkv"), att)
+        save_mat(p + "o", [b + "attn_output.weight"])
+        save_mat(p + "gateup", [b + "ffn_gate.weight", b + "ffn_up.weight"])
+        save_mat(p + "down", [b + "ffn_down.weight"])
+        save_mat(p + "exps_gu", [b + "ffn_gate_up_exps.weight"])
+        save_mat(p + "exps_dn", [b + "ffn_down_exps.weight"])
+        save(p + "router.w", g.f32(b + "ffn_gate_inp.weight"))
+        save(p + "router.scale", g.f32(b + "ffn_gate_inp.scale"))
+        save(p + "router.pes", g.f32(b + "ffn_down_exps.scale"))
+        for src, dst in (("attn_norm", "ln1"), ("post_attention_norm", "post_attn"), ("ffn_norm", "ln2"),
+                         ("post_ffw_norm", "post_ffn"), ("attn_q_norm", "q_norm"), ("attn_k_norm", "k_norm"),
+                         ("post_ffw_norm_1", "post_ffn1"), ("post_ffw_norm_2", "post_ffn2"),
+                         ("pre_ffw_norm_2", "ln2b")):
+            save(p + dst + ".g", norm(b + src + ".weight"))
+    save_mat("embed", ["token_embd.weight"])
+    with open(done, "w") as f:
+        f.write(FOLD_VERSION)
+    lock.close()
+    return out
+
+
+def load_weights() -> dict[str, np.ndarray]:
+    """The fold's arrays (memory-mapped) + per-projection row views layer.<i>.{q,k,v,gate,up}.{q,s} (no copies)."""
+    d = fold_checkpoint()
+    sd = {f[:-4]: np.load(os.path.join(d, f), mmap_mode="r") for f in os.listdir(d)
+          if f.endswith(".npy") and not f.endswith(".tmp.npy")}
+    cfg = CFG
+    for i in range(cfg.layers):
+        p = f"layer.{i}."
+        gl = cfg.is_global(i)
+        nq = cfg.q_heads * (cfg.hd_g if gl else cfg.hd_s)
+        nk = cfg.kv_g * cfg.hd_g if gl else cfg.kv_s * cfg.hd_s
+        for part in ("q", "s"):
+            a, gu = sd[f"{p}{'qk' if gl else 'qkv'}.{part}"], sd[f"{p}gateup.{part}"]
+            sd[f"{p}q.{part}"], sd[f"{p}k.{part}"] = a[:nq], a[nq:nq + nk]
+            if not gl:
+                sd[f"{p}v.{part}"] = a[nq + nk:]
+            sd[f"{p}gate.{part}"], sd[f"{p}up.{part}"] = gu[:cfg.ffn], gu[cfg.ffn:]
+    sd["ones.256"] = np.ones(256, np.float16)
+    sd["ones.512"] = np.ones(512, np.float16)
+    return sd
+
+
+VARIANTS = ("basic",)
+
+
+def build_generate(sd: dict, variant: str = "basic", options: dict | None = None):
+    import lokinfer as lk
+    from lokinfer.graph import current_graph
+    from lokinfer.ops._def import _as_value
+
+    assert variant in VARIANTS, variant
+    cfg = CFG
+    F = lk.ops.f16_gpu
+    c = _consts(sd)
+    T, P = lk.Sym("T"), lk.Sym("P")
+    Ws, Wg = cfg.kv_s * cfg.hd_s, cfg.kv_g * cfg.hd_g
+    scalars = [float(v) for v in np.asarray(sd["scalars"])]
+
+    def cache_view(kv, layer, which, w):
+        g = current_graph()
+        return g.view(_as_value(g, kv), lk.MutableType(lk.f16, [P, w]), (2 * layer + which) * P * w)
+
+    def w(name):  # a Q4_0 matrix dequantized for gemm: f16[K, N]
+        return F.dequant_q40_f16_gpu(c(name + ".q"), c(name + ".s"), transpose=True)
+
+    def moe(h, p):
+        ids, wts = F.moe_router_g4_f32_gpu(h, c(p + "router.w"), c(p + "router.scale"), c(p + "router.pes"),
+                                           cfg.top_k, cfg.eps)
+        x2 = F.rmsnorm_g4_f16_gpu(h, c(p + "ln2b.g"), cfg.eps)
+        gu_q, gu_s = c(p + "exps_gu.q"), c(p + "exps_gu.s")
+        e = F.gelu_tanh_mul_f16_gpu(F.moe_gemm_q40_f16_gpu(x2, gu_q, gu_s, ids, cfg.experts, 0, cfg.eff),
+                                    F.moe_gemm_q40_f16_gpu(x2, gu_q, gu_s, ids, cfg.experts, cfg.eff, cfg.eff))
+        y = F.moe_gemm_q40_f16_gpu(e, c(p + "exps_dn.q"), c(p + "exps_dn.s"), ids, cfg.experts, 0, cfg.d)
+        return F.rmsnorm_g4_f16_gpu(F.moe_wsum_f16_gpu(y, wts), c(p + "post_ffn2.g"), cfg.eps)
+
+    def fn(ids, pos, kv_s, kv_g):
+        inv_s, inv_g = c("rope.inv_s"), c("rope.inv_g")
+        table = F.dequant_q40_f16_gpu(c("embed.q"), c("embed.s"))
+        h = F.scale_f16_gpu(F.embedding_f16_gpu(lk.ops.to_gpu(ids), table), float(np.float32(math.sqrt(cfg.d))))
+        si = gi = 0
+        for i in range(cfg.layers):
+            p = f"layer.{i}."
+            gl = cfg.is_global(i)
+            hd, kvh = (cfg.hd_g, cfg.kv_g) if gl else (cfg.hd_s, cfg.kv_s)
+            if gl:
+                kc, vc = cache_view(kv_g, gi, 0, Wg), cache_view(kv_g, gi, 1, Wg)
+                gi += 1
+            else:
+                kc, vc = cache_view(kv_s, si, 0, Ws), cache_view(kv_s, si, 1, Ws)
+                si += 1
+            inv = inv_g if gl else inv_s
+            a = F.rmsnorm_g4_f16_gpu(h, c(p + "ln1.g"), cfg.eps)
+            q = F.rope_tab_f16_gpu(F.rmsnorm_g4_f16_gpu(F.gemm_f16_gpu(a, w(p + "q")), c(p + "q_norm.g"), cfg.eps),
+                                   pos, inv)
+            kr = F.gemm_f16_gpu(a, w(p + "k"))
+            k = F.rope_tab_f16_gpu(F.rmsnorm_g4_f16_gpu(kr, c(p + "k_norm.g"), cfg.eps), pos, inv)
+            v = F.rmsnorm_g4_f16_gpu(kr if gl else F.gemm_f16_gpu(a, w(p + "v")), c(f"ones.{hd}"), cfg.eps)
+            F.kv_write_f16_gpu(kc, vc, k, v, pos)
+            att = F.attention_g4_f16_gpu(q, kc, vc, pos, q_heads=cfg.q_heads, kv_heads=kvh,
+                                         window=0 if gl else cfg.window, scale=1.0)
+            o = F.rmsnorm_g4_f16_gpu(F.gemm_f16_gpu(att, w(p + "o")), c(p + "post_attn.g"), cfg.eps)
+            h = F.add_f16_gpu(h, o)
+            a = F.rmsnorm_g4_f16_gpu(h, c(p + "ln2.g"), cfg.eps)
+            m = F.gelu_tanh_mul_f16_gpu(F.gemm_f16_gpu(a, w(p + "gate")), F.gemm_f16_gpu(a, w(p + "up")))
+            m1 = F.rmsnorm_g4_f16_gpu(F.gemm_f16_gpu(m, w(p + "down")), c(p + "post_ffn1.g"), cfg.eps)
+            m = F.rmsnorm_g4_f16_gpu(F.add_f16_gpu(m1, moe(h, p)), c(p + "post_ffn.g"), cfg.eps)
+            h = F.scale_f16_gpu(F.add_f16_gpu(h, m), scalars[i])
+        normed = F.rmsnorm_g4_f16_gpu(h, c("norm.g"), cfg.eps)
+        table2 = F.dequant_q40_f16_gpu(c("embed.q"), c("embed.s"))  # again: the first is freed after the embedding
+        return lk.ops.to_cpu(F.softcap_f32_gpu(F.lm_head_last_f16_gpu(normed, table2), cfg.softcap))
+
+    return lk.compile(fn, input_types=[lk.TensorType(lk.i64, [T]), lk.TensorType(lk.i64, [1]),
+                                       lk.MutableType(lk.f16, [cfg.layers - cfg.n_global, 2, P, Ws]),
+                                       lk.MutableType(lk.f16, [cfg.n_global, 2, P, Wg])], options=options)
+
+
+def kv_cache(capacity: int, variant: str = "basic"):
+    """(kv_s, kv_g) zeroed GPU caches for `capacity` positions."""
+    import lokinfer as lk
+    cfg = CFG
+    kv_s = lk.from_numpy(np.zeros((cfg.layers - cfg.n_global, 2, capacity, cfg.kv_s * cfg.hd_s), np.float16),
+                         device="gpu", copy=True)
+    kv_g = lk.from_numpy(np.zeros((cfg.n_global, 2, capacity, cfg.kv_g * cfg.hd_g), np.float16), device="gpu",
+                         copy=True)
+    return kv_s, kv_g

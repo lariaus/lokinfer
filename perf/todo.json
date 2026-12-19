@@ -1,100 +1,95 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-19 06:58",
+ "updated": "2026-12-19 07:50",
  "items": [
   {
    "status": "doing",
-   "phase": "Q38",
-   "title": "Qwen3.8 27B UD-Q5_K_M port (Mac GPU)",
-   "eta_hours": 40,
-   "research": "HF Qwen3.5/3.8 cards, transformers qwen3_5, llama.cpp qwen35 + GDN Metal kernels, mlx-lm qwen3_5, fla gated delta rule",
+   "phase": "G26",
+   "title": "Gemma 4 26B-A4B QAT Q4 port (Mac GPU)",
+   "eta_hours": 60,
+   "research": "HF gemma-4-26B-A4B card, transformers gemma4 MoE, llama.cpp mul_mv_id / mul_mm_id, mlx-lm gather_qmm, vLLM fused_moe",
    "sub": [
     {
      "status": "done",
-     "title": "Q38.0 todo + dashboard",
+     "title": "G26.0 todo + dashboard",
      "eta_hours": 0.2
     },
     {
      "status": "done",
-     "title": "Q38.1 study the model",
-     "eta_hours": 1
-    },
-    {
-     "status": "done",
-     "title": "Q38.2 PyTorch GGUF reference",
-     "eta_hours": 3
-    },
-    {
-     "status": "done",
-     "title": "Q38.3 ops + research",
-     "eta_hours": 1
-    },
-    {
-     "status": "done",
-     "title": "Q38.4 shapes",
-     "eta_hours": 0.3
-    },
-    {
-     "status": "done",
-     "title": "Q38.5 golden data",
+     "title": "G26.1 study the model",
      "eta_hours": 0.5
     },
     {
      "status": "done",
-     "title": "Q38.6 reference frameworks",
+     "title": "G26.2 PyTorch GGUF reference",
      "eta_hours": 2
     },
     {
      "status": "done",
-     "title": "Q38.6b tooling review: 2 tools adopted",
-     "eta_hours": 1.0
-    },
-    {
-     "status": "done",
-     "title": "Q38.7 basic impl + op tests",
-     "eta_hours": 8
-    },
-    {
-     "status": "done",
-     "title": "Q38.8 E2E correctness test",
+     "title": "G26.3 ops + research",
      "eta_hours": 1
     },
     {
      "status": "done",
-     "title": "Q38.9-10 fused kernels",
+     "title": "G26.4 shapes",
+     "eta_hours": 0.3
+    },
+    {
+     "status": "done",
+     "title": "G26.5 goldens",
+     "eta_hours": 1
+    },
+    {
+     "status": "done",
+     "title": "G26.6 baselines (llama.cpp, MLX)",
+     "eta_hours": 2
+    },
+    {
+     "status": "done",
+     "title": "G26.7 basic impl + op tests",
+     "eta_hours": 4
+    },
+    {
+     "status": "done",
+     "title": "G26.8 E2E forward-pass test",
+     "eta_hours": 1
+    },
+    {
+     "status": "doing",
+     "title": "G26.9-10 fused kernels",
+     "eta_hours": 10
+    },
+    {
+     "status": "todo",
+     "title": "G26.11-12 first optimization",
      "eta_hours": 6
     },
     {
-     "status": "done",
-     "title": "Q38.11-12 L1 154/154 won, accepted",
-     "eta_hours": 0
-    },
-    {
-     "status": "done",
-     "title": "Q38.13 results + homepage",
+     "status": "todo",
+     "title": "G26.13 results + homepage",
      "eta_hours": 1
     },
     {
-     "status": "done",
-     "title": "Q38.14-15 L1 154/154, L2 8/8: goal met",
-     "eta_hours": 0
+     "status": "todo",
+     "title": "G26.14-15 beat everyone (L1+L2)",
+     "eta_hours": 20
     },
     {
-     "status": "done",
-     "title": "Q38.16 doc sweep + tests",
-     "eta_hours": 0
+     "status": "todo",
+     "title": "G26.16 doc sweep + tests",
+     "eta_hours": 1
     }
    ]
   }
  ],
  "progress": [
   {
-   "label": "Qwen3.8 27B Q5_K_M port (Q38)",
+   "label": "Gemma 4 26B-A4B QAT Q4 port (G26)",
    "phases": [
-    "Q38"
+    "G26"
    ],
-   "done": 15,
-   "total": 15
+   "done": 9,
+   "total": 14
   }
  ]
 }

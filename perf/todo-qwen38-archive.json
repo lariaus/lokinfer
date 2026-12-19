@@ -1,0 +1,89 @@
+{
+ "archived": "2026-12-19",
+ "items": [
+  {
+   "status": "done",
+   "phase": "Q38",
+   "title": "Qwen3.8 27B UD-Q5_K_M port (Mac GPU)",
+   "eta_hours": 40,
+   "research": "HF Qwen3.5/3.8 cards, transformers qwen3_5, llama.cpp qwen35 + GDN Metal kernels, mlx-lm qwen3_5, fla gated delta rule",
+   "sub": [
+    {
+     "status": "done",
+     "title": "Q38.0 todo + dashboard",
+     "eta_hours": 0.2
+    },
+    {
+     "status": "done",
+     "title": "Q38.1 study the model",
+     "eta_hours": 1
+    },
+    {
+     "status": "done",
+     "title": "Q38.2 PyTorch GGUF reference",
+     "eta_hours": 3
+    },
+    {
+     "status": "done",
+     "title": "Q38.3 ops + research",
+     "eta_hours": 1
+    },
+    {
+     "status": "done",
+     "title": "Q38.4 shapes",
+     "eta_hours": 0.3
+    },
+    {
+     "status": "done",
+     "title": "Q38.5 golden data",
+     "eta_hours": 0.5
+    },
+    {
+     "status": "done",
+     "title": "Q38.6 reference frameworks",
+     "eta_hours": 2
+    },
+    {
+     "status": "done",
+     "title": "Q38.6b tooling review: 2 tools adopted",
+     "eta_hours": 1.0
+    },
+    {
+     "status": "done",
+     "title": "Q38.7 basic impl + op tests",
+     "eta_hours": 8
+    },
+    {
+     "status": "done",
+     "title": "Q38.8 E2E correctness test",
+     "eta_hours": 1
+    },
+    {
+     "status": "done",
+     "title": "Q38.9-10 fused kernels",
+     "eta_hours": 6
+    },
+    {
+     "status": "done",
+     "title": "Q38.11-12 L1 154/154 won, accepted",
+     "eta_hours": 0
+    },
+    {
+     "status": "done",
+     "title": "Q38.13 results + homepage",
+     "eta_hours": 1
+    },
+    {
+     "status": "done",
+     "title": "Q38.14-15 L1 154/154, L2 8/8: goal met",
+     "eta_hours": 0
+    },
+    {
+     "status": "done",
+     "title": "Q38.16 doc sweep + tests",
+     "eta_hours": 0
+    }
+   ]
+  }
+ ]
+}

@@ -1,7 +1,12 @@
-"""unsloth's Gemma 4 31B QAT GGUF (every matrix Q4_0) -> an MLX 4-bit checkpoint holding exactly the same weights (the
-MLX baseline of the Gemma 4 port, docs/impl-notes/gemma4-31b-port-plan.md "Baselines").
+"""unsloth's Gemma 4 QAT GGUFs (every matrix Q4_0) -> an MLX 4-bit checkpoint holding exactly the same weights (the
+MLX baseline of the Gemma 4 ports, docs/impl-notes/gemma4-31b-port-plan.md / gemma4-26b-port-plan.md "Baselines").
 
-    .venv/bin/python bench/models/gguf_q40_to_mlx.py OUT_DIR
+    .venv/bin/python bench/models/gguf_q40_to_mlx.py OUT_DIR [gemma4 | gemma4moe]
+
+gemma4 = 31B dense (default), gemma4moe = 26B-A4B MoE: the stacked experts (ffn_gate_up_exps [E, 2 F, K] -> switch_glu
+gate_proj rows 0..F-1 / up_proj rows F..2F-1, ffn_down_exps -> down_proj) are packed the same way; the router
+(ffn_gate_inp F32 -> router.proj, its .scale -> router.scale, ffn_down_exps.scale -> router.per_expert_scale) stays F32
+(unquantized, as in mlx-community's 26B q4_0 checkpoint), so routing is computed on the same numbers as the GGUF.
 
 Q4_0 (w = d (q - 8), q 0..15, blocks of 32) is MLX affine 4-bit with group 32: q unchanged, scale = d, bias = -8 d
 (exact in f16: a power-of-two multiple of d), so w = scale q + bias = d (q - 8) exactly. Norms / layer scalars F32 ->
@@ -17,16 +22,19 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from models.llama3 import gguf  # noqa: E402
-from models.gemma4 import reference_gguf  # noqa: E402
 
-MLX_REPO = "mlx-community/gemma-4-31B-it-qat-4bit"
+MLX_REPOS = {"gemma4": "mlx-community/gemma-4-31B-it-qat-4bit",
+             "gemma4moe": "mlx-community/gemma-4-26B-A4B-it-qat-q4_0-mlx-aligned"}
 
 
 def main():
     out = Path(sys.argv[1])
+    model = sys.argv[2] if len(sys.argv) > 2 else "gemma4"
+    import importlib
+    reference_gguf = importlib.import_module(f"models.{model}.reference_gguf")
     out.mkdir(parents=True, exist_ok=True)
     from huggingface_hub import snapshot_download
-    src = Path(snapshot_download(MLX_REPO, allow_patterns=["*.json", "*.jinja", "tokenizer*"]))
+    src = Path(snapshot_download(MLX_REPOS[model], allow_patterns=["*.json", "*.jinja", "tokenizer*"]))
     for f in src.iterdir():
         if f.name != "model.safetensors.index.json":
             shutil.copy(f, out / f.name)
@@ -42,7 +50,9 @@ def main():
            "ffn_down": "mlp.down_proj"}
     norms = {"attn_norm": "input_layernorm", "post_attention_norm": "post_attention_layernorm",
              "ffn_norm": "pre_feedforward_layernorm", "post_ffw_norm": "post_feedforward_layernorm",
-             "attn_q_norm": "self_attn.q_norm", "attn_k_norm": "self_attn.k_norm"}
+             "attn_q_norm": "self_attn.q_norm", "attn_k_norm": "self_attn.k_norm",
+             "post_ffw_norm_1": "post_feedforward_layernorm_1", "post_ffw_norm_2": "post_feedforward_layernorm_2",
+             "pre_ffw_norm_2": "pre_feedforward_layernorm_2"}
     from safetensors.numpy import save_file
     shard, nbytes, n, index = {}, 0, 0, {}
     P = "language_model.model."
@@ -71,12 +81,28 @@ def main():
             w |= q8[:, :, j] << np.uint32(4 * j)
         return w, d
 
-    def quant(prefix, raw):
+    def packed(raw):
         parts = [pack(raw[s:s + 8192]) for s in range(0, raw.shape[0], 8192)]  # row slices: bounded temporaries
-        w, d = np.concatenate([p[0] for p in parts]), np.concatenate([p[1] for p in parts])
+        return np.concatenate([p[0] for p in parts]), np.concatenate([p[1] for p in parts])
+
+    def put_q(prefix, w, d):
         put(prefix + ".weight", w)
         put(prefix + ".scales", d)
         put(prefix + ".biases", (d.astype(np.float32) * -8).astype(np.float16))
+
+    def quant(prefix, raw):
+        put_q(prefix, *packed(raw))
+
+    def quant_experts(prefix, name, split):
+        e = g.tensors[name].shape[0]
+        w, d = packed(g.raw(name))
+        w, d = w.reshape(e, -1, w.shape[-1]), d.reshape(e, -1, d.shape[-1])
+        if split:
+            f = w.shape[1] // 2
+            put_q(prefix + "gate_proj", w[:, :f], d[:, :f])
+            put_q(prefix + "up_proj", w[:, f:], d[:, f:])
+        else:
+            put_q(prefix + "down_proj", w, d)
 
     for name, ti in g.tensors.items():
         if name == "rope_freqs.weight":
@@ -86,9 +112,15 @@ def main():
         elif name == "output_norm.weight":
             put(P + "norm.weight", g.f32(name).astype(np.float16))
         else:
-            _, i, mod, _ = name.split(".")
+            _, i, mod, kind = name.split(".")
             p = f"{P}layers.{i}."
-            if mod == "layer_output_scale":
+            if mod == "ffn_gate_inp":
+                put(p + ("router.proj.weight" if kind == "weight" else "router.scale"), g.f32(name))
+            elif mod == "ffn_down_exps" and kind == "scale":
+                put(p + "router.per_expert_scale", g.f32(name))
+            elif mod in ("ffn_gate_up_exps", "ffn_down_exps"):
+                quant_experts(p + "experts.switch_glu.", name, mod == "ffn_gate_up_exps")
+            elif mod == "layer_output_scale":
                 put(p + "layer_scalar", g.f32(name).astype(np.float16))
             elif mod in norms:
                 put(p + norms[mod] + ".weight", g.f32(name).astype(np.float16))

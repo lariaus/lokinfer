@@ -1,0 +1,58 @@
+# Gemma 4 26B-A4B QAT UD-Q4_K_XL (all Q4_0, MoE), Mac GPU (M2 Max): optimization diary
+
+Port plan: [impl-notes/gemma4-26b-port-plan.md](../impl-notes/gemma4-26b-port-plan.md). Forward pass only (L1 kernels,
+L2 forward pass). Every experiment, win or failure, with its research line and measured numbers.
+
+## 2026-12-19
+
+- 07:00-07:05 study + reference (models/gemma4moe/reference_gguf.py): the 31B reference's dense parts + a QExperts
+  module that keeps the stacked experts raw and dequantizes only the selected ones (the whole expert set in f32 would be
+  45 GB). Router scale trap: the GGUF's `ffn_gate_inp.scale` (31.25) is transformers' raw `router.scale`; the
+  1 / sqrt(2816) is applied at run time (llama.cpp gemma4.cpp does the same). Folding it in gave "France does not have
+  a capital"; not folding gives "The capital of France is Paris.".
+- 07:08 goldens (models/gemma4moe/goldens.py) under the big-model lock: torch f16 MPS greedy short 88 s / medium 186 s /
+  long 327 s, then the float64 passes on the CPU.
+- 07:13 G26.7 research: llama.cpp test-backend-ops `test_mul_mat_id` / `test_topk_moe` (expert counts 1-160, used 1-128,
+  broadcast vs per-slot inputs, small odd n / k; topk tests use unique logits so ties do not flake). The new op tests
+  copy that spread and add an explicit tie test (identical expert rows: equal f32 logits -> the lowest index).
+- 07:16 basic MoE ops (kernels/gpu/gemma4moe_basic.metal): moe_router_g4 (one threadgroup per row: rms + scale in
+  threadgroup memory, one simdgroup per expert logit, serial top k by one thread), moe_gemm_q40 (one simdgroup per
+  (slot, output row), lanes over 32-value blocks; row0 / rows address the gate / up halves of the stacked gate_up
+  without a copy), moe_wsum. 22 tests pass on the first run.
+- 07:20 goldens saved (~/.cache/lokinfer/gemma4moe/ref/q4_0_26b_{short,medium,long}.npz): torch f16 greedy = the f64
+  argmax everywhere but 2 long-prompt positions; smallest f64 top-2 gap 0.018 (medium). 07:21 fold: 13 GB in 51 s.
+- 07:23 basic E2E (short): greedy = golden; logits bound failed on 1 row (76: 5.4x torch f16's RMS). Per-row view: our
+  ratio 0.4-0.9 everywhere except discrete jumps at rows 76 / 78; torch f16 itself jumps at rows 53-75 (up to 30x ours)
+  and both jump together at 41 / 49 / 85. Hypothesis: router near-ties (8th vs 9th expert logit). Added
+  g_true_router_gap to the goldens (min over layers per row, `goldens --router-gaps`): rows 41 / 49 / 85 gaps
+  0-2e-4, 78 1e-5, 76 1.05e-3: confirmed. Test rule (tests/models/test_gemma4_26b.py): a row over the 4x bound passes
+  only with a G-true router gap < 2e-3, RMS <= 0.05 (torch f16's own worst flip), and on <= 10 % of the rows.
+- 07:25 G26.9 research (user 07:27: MoE is a new kind, plan extra research / time): llama.cpp Metal decode = ~10
+  dispatches per MoE layer (rms, router GEMV, kernel_topk_moe_f32 one simdgroup per token, pre-norm, mul_mv_id gate_up
+  (2 sg x 4 rows, 16 block-lanes: K 704 down uses only 69 % of the lanes: 22 blocks / 16), geglu, mul_mv_id down,
+  per-expert scale as its own dispatch, moe_reduce, post-norm); prefill mm_id from 32 tokens with a serial map0 prefix
+  sum and 32-row expert tiles (half wasted at T 256), PR #30047 8-row MMA tiles. MLX: gate / up split, gather_qmv's
+  fast path needs K % 512 == 0 (2816 and 704 fail: slow qmv_impl), sorts from 8 tokens, gather_qmm_rhs only from
+  4 rows per expert (T >= 64). llama.cpp PR #34663 (a hand-written Qwen MoE Metal path): fused gate+up+SwiGLU, down
+  + 8-expert combine in registers, on-device bucketing + 8-token MMA tiles (pp 259 -> 681 t/s on M4 Pro); negatives:
+  > ~10 KB threadgroup memory hurt occupancy, per-token dynamic arrays spilled. Ideas: (A) decode gate_up GEMV with
+  GeGLU epilogue + pre-norm folded; (B) down + weighted sum (w x pes folded in the router) + combine; (C) one router
+  dispatch; (D) T 16-64 weight-stationary multi-token GEMV; (E) grouped GEMM with a parallel prefix sum, per-expert
+  tile height, GeGLU / routed-weight epilogues.
+- 07:35-07:46 basic E2E on all cases (the basic graph keeps experts Q4_0, so medium / long run in ~1 min): medium /
+  long greedy diverged at tokens 25 / 17 where G-true's top-2 gap is 0.117 / 0.145 (> the dense 0.05 rule). Per row
+  teacher-forced: torch f16 itself moves G-true's top-2 gap by up to 0.31 (medium) / 0.43 (long) / 0.52 (short); ours
+  by similar amounts; median RMS ratio ours / torch 0.58 / 0.91 / 1.20. MoE near-tie = torch f16's own measured
+  top-2 noise; + median guard 1.5. 6 / 6 pass. Reference pitfall: the router-gap re-run of the long case at torch's
+  default thread count differed from the stored G-true by 3.1 in a logit; with the goldens' 12 threads: exactly 0.
+  lokinfer agreed with the stored values (ratio 1.2), which is how the stored golden was trusted.
+- 07:28-07:33 baselines recorded (bench_gemma4_baselines.py --model gemma4moe --record): llama.cpp prefill 16 / 128 /
+  512 / 2048 = 53.6 / 168.4 / 502.9 / 2709.6 ms, decode C=128 / 1024 / 4096 / 16384 = 11.30 / 12.09 / 12.63 / 14.65
+  ms; MLX 111.8 / 386.7 / 972.8 / 4047.5 ms, 42.7 / 51.9 / 52.9 / 72.0 ms (MLX greedy = golden 64 / 64). MLX decode
+  ~4x llama.cpp is suspicious: the exact conversion keeps the router F32, which in MLX probably promotes the residual
+  stream to f32 (mlx-lm's own checkpoints quantize router.proj to 8 bits). Checking next: MLX must be at its best.
+- 07:47-07:50 MLX fairness: decode C=128 with the converted F32 router 41.1 ms (logits f32: the whole residual stream
+  ran f32), router cast to f16 15.2 ms, + router.proj 8-bit group 64 (mlx-lm's own quant_predicate for gemma4)
+  14.8 ms; greedy = golden in all three. The MLX worker now applies mlx-lm's router convention after loading (the
+  checkpoint stays exact). Re-recorded MLX: prefill 67.0 / 233.4 / 648.1 / 2612.5 ms, decode 15.29 / 16.07 / 16.49 /
+  19.60 ms. Fastest reference per cell: llama.cpp everywhere except prefill 2048 (MLX 2612.5 vs 2709.6 ms).

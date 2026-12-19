@@ -128,6 +128,19 @@ dequantized weights, not the original bf16 model:
   same two references and bounds, `tests/models/test_llama3_q4.py` in its own module so the 4-bit and 8-bit weight
   sets are never loaded together). The reference's unpack is checked bit for bit against `mx.dequantize(bits=4)`.
 
+- Mixture of experts (Gemma 4 26B-A4B, 2026-12-19): the top-k router is a discrete choice. Where the float64
+  reference's 8th and 9th router logits nearly tie, an f16 run (ours, or torch f16 itself) can select another expert,
+  and that row's logits jump 3-30x above the usual f16 error (observed at G-true router gaps 1e-5 - 1.1e-3). The
+  goldens record `g_true_router_gap` (per sampled row, the smallest 8th - 9th gap over the layers;
+  `python -m models.gemma4moe.goldens --router-gaps` adds it to existing files). A row may exceed the 4x RMS bound only
+  if its gap < 2e-3 AND its RMS stays <= 0.05 (torch f16's own worst flip), on at most 10 % of the sampled rows; tokens
+  and argmax: a near-tie is a G-true top-2 gap below max(0.05, torch f16's own measured top-2 gap perturbation on the
+  case) (0.31-0.52 here: router flips move logits ~10x more than in a dense model), and the median RMS ratio over the
+  rows must stay <= 1.5 (basic: 0.58 / 0.91 / 1.20) so a systematic error still fails. Reference pitfall: the float64
+  golden pass must run with the same torch thread count (12) to be reproducible: a re-run at the default count
+  differed by up to 3.1 in a logit (long case), with 12 threads it matched exactly. Kernel tests of the router use well-separated logits plus an explicit tie case
+  (identical expert rows -> the lowest index), as llama.cpp's test_topk_moe.
+
 ## On the iPhone [built; run on the phone 2026-11-02]
 
 `scripts/ios_deploy.sh` runs the C++ suite on the phone and then keeps the remote executor up.
