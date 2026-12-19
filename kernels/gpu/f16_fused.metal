@@ -4320,6 +4320,15 @@ inline void lk_q6k_sn_acc8(const float4 xa, const float4 xb, const uint w, const
   hi = fma(xa.y, float(B.x), hi), hi = fma(xa.w, float(D.x), hi), hi = fma(xb.y, float(B.y), hi), hi = fma(xb.w, float(D.y), hi);
 }
 
+// Q8_0 GEMV subnormal decode (2026-12-19, HX): the signed bytes XOR 0x80 = q + 128 in 0..255, read as two exact f16
+// subnormals per AND (bytes 0 / 2 and 1 / 3 of the uint): no int8 -> float converts; the 128 sum(x) offset comes off
+// once per row and step (d = (lo + hi) 2^24 - 128 xs).
+inline void lk_q80_sn_acc4(const float4 xa, const uint u, thread float& lo, thread float& hi) {
+  const half2 A = as_type<half2>(u & 0x00FF00FFu), B = as_type<half2>((u >> 8) & 0x00FF00FFu);
+  lo = fma(xa.x, float(A.x), lo), lo = fma(xa.z, float(A.y), lo);
+  hi = fma(xa.y, float(B.x), hi), hi = fma(xa.w, float(B.y), hi);
+}
+
 // Q6_K LM-head layout "q6h" (BITS 62; the certified K-quant head, F11 2026-11-28): q6 = 2 t + r with t = q6 >> 1 (5 bits)
 // = A + 16 C, r = q6 & 1. Per row: plane t5 = per 256 values 160 bytes {A nibbles in pair order [128], C bits [32]
 // (byte j bit b = value 8 j + b)}, plane rb = the r bits [K / 8] (same bit order), meta = the Q6_K meta {i8 sc[16],
@@ -4593,6 +4602,14 @@ template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, u
       }
       if (BITS == 4) {
         d = lk_q4_dot16(p0, p1, p2, p3, *reinterpret_cast<const device ushort4*>(q + size_t(rows[r]) * (k / 2) + k0 / 2));
+      } else if (BITS == 80 && HX) {
+        const uint4 w4 = *reinterpret_cast<const device uint4*>(q + size_t(rows[r]) * k + k0) ^ 0x80808080u;
+        float lo = 0.0f, hi = 0.0f;
+        lk_q80_sn_acc4(x0, w4.x, lo, hi);
+        lk_q80_sn_acc4(x1, w4.y, lo, hi);
+        lk_q80_sn_acc4(x2, w4.z, lo, hi);
+        lk_q80_sn_acc4(x3, w4.w, lo, hi);
+        d = fma(lo + hi, 16777216.0f, -128.0f * xs);
       } else if (BITS == 80) {
         const device char4* qr = reinterpret_cast<const device char4*>(q + size_t(rows[r]) * k + k0);
         d = (dot(x0, float4(qr[0])) + dot(x1, float4(qr[1]))) + (dot(x2, float4(qr[2])) + dot(x3, float4(qr[3])));
@@ -5090,6 +5107,20 @@ LK_Q8_RMSI_GEMV(4, 4)
   lk_q8_rmsi_gemv_ks<NSG, NR, true, 80>(const device half*, const device half*, const device uchar*,                \
                                         const device half*, const device half*, device half*,                       \
                                         constant LkQ8RmsiParams&, uint, uint, uint);
+#define LK_Q80_GEMV_SN(NSG, NR)                                                                                      \
+  template [[host_name("lk_q80_gemv_ks_" #NSG "x" #NR "s")]] [[kernel]] void                                         \
+  lk_q8_gemv_ks<NSG, NR, false, half, 80, 16, false, false, true>(const device half*, const device uchar*,             \
+                                                               const device half*, const device half*,              \
+                                                               device half*, const device half*,                    \
+                                                               constant LkQ8GemvParams&, uint, uint, uint);         \
+  template [[host_name("lk_q80_gemv_ks_" #NSG "x" #NR "s_swiglu")]] [[kernel]] void                                  \
+  lk_q8_gemv_ks<NSG, NR, true, half, 80, 16, false, false, true>(const device half*, const device uchar*,              \
+                                                              const device half*, const device half*,               \
+                                                              device half*, const device half*,                     \
+                                                              constant LkQ8GemvParams&, uint, uint, uint);
+LK_Q80_GEMV_SN(8, 1)
+LK_Q80_GEMV_SN(4, 2)
+LK_Q80_GEMV_SN(4, 4)
 LK_Q80_GEMV(8, 1)
 LK_Q80_GEMV(4, 1)
 LK_Q80_GEMV(4, 2)

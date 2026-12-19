@@ -2508,7 +2508,7 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
   if (std::string v = kernelSetting(pc, gemvKey); st.isOk() && !v.empty()) {
     if (std::sscanf(v.c_str(), "%ux%u", &s->sg, &s->r) != 2) st = Status::error(std::string(gemvKey) + ": expected SGxR, got " + v);
     if ((bits == 4 || q40 || bits == 41 || bits == 84) && v.find("v32") != std::string::npos) gemvSuffix = "v32";
-    if ((q40 || bits == 41 || bits == 51 || bits == 61) && v.find("v32") == std::string::npos && v.back() == 's') gemvSuffix = "s";  // subnormal decode
+    if ((q40 || q80 || bits == 41 || bits == 51 || bits == 61) && v.find("v32") == std::string::npos && v.back() == 's') gemvSuffix = "s";  // subnormal decode
   } else if (q40 || bits == 41 || bits == 51 || bits == 61) {
     // Q5_K too (2026-12-17 L1, M = 1 vs MLX: gate 1.20 -> 0.91, qkv 1.18 -> 0.90, z / q / zout / gatedown / qo all
     // flipped; the mask + convert decode was issue-bound at 271 GB/s); Q6_K (gate 1.02 -> 0.90, qkv / zout / gatedown /

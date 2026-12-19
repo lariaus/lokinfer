@@ -850,3 +850,12 @@ gated_delta_net.metal; mlx-lm 0.32.2 kernels/gated_delta.py, models/qwen3_5; MLX
 - Tried: M-tiles adjacent in the grid for the direct K-quant GEMM (swizzle_log 2, setting f16.qk_swizzle): q5k:gate
   128 rows 2854.3 / 2853.6 / 2853.7 / 2856.3 us, qo 128 equal, qo 512 8245 / 8416 / 8593 / 8564 (noise): no gain
   (MMA-bound, weight tiles already shared through the cache). Reverted.
+- Tile options at 128 rows (f16.qk_big2_min_rows 128, f16.q8_tile_big 128x32): identical times (q6k:nk12288_5120
+  2078.9 / 2080.6 / 2078.5 us): at 128 rows the K-quant projections take the split-K path (f16.q8_splitk 768), which
+  does not read those settings. Positive control: f16.qk_steel_sn 0 moved q4k:qkv 1667 -> 1705 us (OURS_OPTS works).
+- Q8_0 decode GEMV with the subnormal decode (lk_q80_sn_acc4, variants `<NSG>x<NR>s`, setting f16.q80_gemv): the
+  int8 ^ 0x80 bytes are masked into f16 subnormal halves (exact), accumulated in 2^-24 units and folded into one
+  fma with -128 * sum(x). No converts: 8x1 26 GPRs / 127 instr -> 8x1s 25 / 134; 4x4 49 / 293 -> 4x4s 47 / 273.
+  L1 M=1 (same session): ba 2.8 -> 2.0 us, k 18.9 -> 18.5 us, qo / zout equal (~179 us, bandwidth-bound).
+  Sustained decode C=1024 in three cooled pairs: 76.0 / 77.6, 76.4 / 78.7, 76.9 / 79.8 ms (neutral, noise).
+  Adopted for qwen38 only (f16.q80_gemv 8x1s in runtime_options.json): small-shape gain, no loss.

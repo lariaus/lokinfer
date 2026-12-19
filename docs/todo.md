@@ -228,6 +228,8 @@ the recorded page and agrees.
       Status 02:36: L2 RE-RECORDED 8 / 8 on results.html: vs MLX prefill 16 0.800, decode C=128 / 1024 / 4096 / 16384
       0.765 / 0.740 / 0.718 / 0.754, prefill 128 / 512 0.762 / 0.747 (vs the fastest recorded ref); prefill 2048 vs
       llama.cpp 0.651. Not closed: the user decides. Next: direct K-quant GEMM grid order (128-512 rows).
+      Status 03:52: grid swizzle and 128-row tile options: no gain (split-K path). Q8_0 decode GEMV subnormal decode
+      (8x1s): ba 2.8 -> 2.0 us, decode neutral, adopted. Next: IQ4 GEMV cells (0.945-0.98), then tiled 128-512 loaders.
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests
       Status 21:28: docs swept (models/qwen38.md L2 table + measuring, port / transformer details, plan table, time
       accounting). Tests: unit 95 / 95, lit 30 / 30, tests/models/test_qwen38.py --run-slow 7 passed / 3 skipped; the
