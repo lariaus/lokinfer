@@ -196,7 +196,16 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       23:09 DONE: docs/impl-notes/gemma4-26b-e2e-l2-scorecard.md "L2 record: ... 14 / 14 won vs llama.cpp" (0.606-0.917; MLX
       1.5-2.2x slower on every cell). Thinnest: decode C=8319 0.917, C=2175 0.897;
       Search online first: llama.cpp / mlx-lm forward loops at chunked prefill + long-context decode.
-- [ ] G26X.7 L3 pipeline levers + recorded session (all engines)
+- [x] G26X.7 L3 pipeline levers + recorded session (all engines)
+      23:12 started (L2 gate: scorecard 23:09 "14 / 14 won vs llama.cpp"). doing: E2E record vs llama.cpp (the fastest
+      reference at L1 / L2; MLX 1.5-2.2x behind), 2 rounds x 2 repeats, ~25 min; then levers per scenario.
+      23:26 recorded (session 2026-12-19T23-10-50): lokinfer #1 on 12 / 12 vs llama.cpp; TTFT 0.69-0.94, TPOT 0.70-0.74.
+      Short TTFT below the 15:44 record = post-decode GPU clock state (prefill after 256 decode steps +30-40 ms ours,
+      +10-20 llama.cpp; forward itself faster than at 15:44); parked (no Metal perf-state API).
+      23:48 MLX rows recorded (session 2026-12-19T23-38-13; multiturn-warm rejected: mlx-lm reused 0 of 1180 cached
+      tokens). DONE on the recorded page docs/results/e2e-results.md: "lokinfer #1 in 6 / 6 scenarios", overall TTFT
+      1.22x / TPOT 1.37x faster than the best (llama.cpp), vs llama.cpp + MLX. TTFT lead below the 15:44 record (1.29x):
+      post-decode clock state (A B B A today's vs 15:44 options: same penalty, today's prefill 2 % faster).
       Search online first: async decode / prefill chunk policies in llama.cpp server, mlx-lm, vLLM.
 - [ ] G26X.8 surpass ourselves: ladder + floors, next levers
       Search online first: per lever.

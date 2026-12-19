@@ -18,3 +18,27 @@ references for now"). Forward pass: docs/models/gemma4-26b.md (its optimization 
 - Result (session 2026-12-19T15-44-35, 736 s, recorded): lokinfer #1 on 6 / 6 vs llama.cpp b13039. TTFT ratio
   (ours / llama.cpp) 0.67-0.89 (chat-short 172 / 211 ms, prompt-xl 9.5 / 14.3 s, multi-turn warm 109 / 153 ms), TPOT
   0.69-0.73 (9.4-10.8 vs 13.3-15.4 ms).
+
+## G26X.7 L3 (2026-12-19 23:10-)
+
+- 23:10-23:26 recorded session 2026-12-19T23-10-50 (lokinfer + llama.cpp b13039, 2 rounds x 2 repeats, 92 s cool-down
+  per block): lokinfer #1 on 12 / 12 cells. TTFT ours / llama.cpp: chat-short 188.6 / 213.2 (0.885), answer-long 346.0
+  / 367.9 (0.940), balanced 1087.9 / 1297.4 (0.839), prompt-long 2201.6 / 2716.3 (0.811), prompt-xl 9491.6 / 13707.8
+  (0.692), multiturn-warm 108.4 / 138.3 (0.784); TPOT 9.17-10.49 vs 13.02-14.37 ms (0.70-0.74).
+- Short-prompt TTFT read worse than the 15:44 record (chat-short 172 -> 189). Not the code: an in-process A B B A of
+  the forward pass with today's GEMM defaults vs the 15:44 values: prefill 128 146.3 vs 149.2 ms (today faster); a
+  quick E2E run right after: chat-short 157.9, answer-long 265 / 344 per rep. Cause = the GPU clock state after
+  decode: the record's rep 1 of chat-short follows rep 0's 256 decode steps: 171 / 201 and 172 / 210 ms (llama.cpp
+  210 / 220, 201 / 222). In process (scratch script): prefill 128 after prefills 147 ms, after 1 s idle 154, right
+  after 256 decode steps 147 -> 177 -> 231 -> 235 over 4 repeats; a Metal trace shows the GPU busy time itself rising
+  (176-226 ms, no idle inside the call) for the next ~2 prefills. Our decode keeps the GPU 91 % busy (8.74 ms busy +
+  0.88 ms gap per step in forward_logits). With powermetrics sampling at 50 ms the penalty disappeared (146.7 after
+  decode): the measurement perturbs the governor. Reading: the governor lowers the clock during the memory-bound
+  decode and ramps slowly at the next compute-bound prefill; llama.cpp pays ~10-20 ms, we pay ~30-40. No Metal API sets
+  the performance state; parked as a platform effect (both engines go through the same sequence in the protocol).
+- 23:38-23:48 MLX rows (engine-only record, merged per row key; session 2026-12-19T23-38-13): TTFT 250 / 428 / 1388 /
+  2732 / 11335 ms, TPOT 14.1-16.3 ms; multiturn-warm REJECTED (mlx-lm's worker reused 0 of the 1180 cached tokens: no
+  prefix reuse for this model's cache). Page docs/results/e2e-results.md: "lokinfer #1 in 6 / 6 scenarios", overall
+  TTFT 1.22x and TPOT 1.37x faster than the best (llama.cpp). Post-decode penalty A B B A (today's options vs the 15:44
+  set, in process): the same growing penalty in both arms (after decode 157 / 181 / 188 / 209 ms medians), today's
+  prefill after prefills 148 vs 151.5 ms: the session state, not a code regression.

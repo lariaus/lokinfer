@@ -45,13 +45,13 @@
      "eta_hours": 4
     },
     {
-     "status": "doing",
-     "title": "G26X.7 L3 pipeline levers + record",
+     "status": "done",
+     "title": "G26X.7 L3: #1 in 6 / 6 (TTFT 1.22x, TPOT 1.37x vs best; + MLX)",
      "eta_hours": 4
     },
     {
-     "status": "todo",
-     "title": "G26X.8 surpass ourselves (ladder, floors)",
+     "status": "doing",
+     "title": "G26X.8 surpass: fr2 experts kernel (half decode in MMA regs)",
      "eta_hours": 6
     },
     {
@@ -68,7 +68,7 @@
    "phases": [
     "G26X"
    ],
-   "done": 7,
+   "done": 8,
    "total": 10
   }
  ]

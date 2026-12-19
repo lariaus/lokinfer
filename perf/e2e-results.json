@@ -10,26 +10,26 @@
    "impl": "llamacpp",
    "unit": "ms",
    "ttft": {
-    "value": 401.214063,
-    "spread": 52.96229199999999,
+    "value": 367.93134399999997,
+    "spread": 2.4083539999999743,
     "round_medians": [
-     427.695209,
-     374.732917
+     369.135521,
+     366.727167
     ],
-    "p10": 374.732917,
-    "p90": 374.732917,
-    "n": 2
+    "p10": 363.570917,
+    "p90": 369.86875,
+    "n": 4
    },
    "tpot": {
-    "value": 13.30271680449658,
-    "spread": 0.44009628543499524,
+    "value": 13.024280628787878,
+    "spread": 0.061827305474094985,
     "round_medians": [
-     13.522764947214077,
-     13.082668661779081
+     13.055194281524926,
+     12.993366976050831
     ],
-    "p10": 13.082668661779081,
-    "p90": 13.082668661779081,
-    "n": 2
+    "p10": 12.94040269599218,
+    "p90": 13.046331256109482,
+    "n": 4
    },
    "isl": 256,
    "osl": 1024,
@@ -47,11 +47,11 @@
     "n_ubatch": 512
    },
    "rounds": 2,
-   "repeats": 1,
+   "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-19T15-44-35",
-   "measured_at": "2026-12-19T15:56:52",
-   "raw": "perf/e2e-raw/2026-12-19T15-44-35_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-19T23-10-50",
+   "measured_at": "2026-12-19T23:24:46",
+   "raw": "perf/e2e-raw/2026-12-19T23-10-50_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -62,42 +62,88 @@
    "impl": "lokinfer",
    "unit": "ms",
    "ttft": {
-    "value": 357.645562,
-    "spread": 0.19295799999997598,
+    "value": 345.97365625,
+    "spread": 6.079020500000013,
     "round_medians": [
-     357.742041,
-     357.549083
+     342.934146,
+     349.0131665
     ],
-    "p10": 357.549083,
-    "p90": 357.549083,
-    "n": 2
+    "p10": 342.419584,
+    "p90": 347.925666,
+    "n": 4
    },
    "tpot": {
-    "value": 9.642837427174975,
-    "spread": 0.15570108308895492,
+    "value": 9.62028836779081,
+    "spread": 0.031507127565982174,
     "round_medians": [
-     9.720687968719453,
-     9.564986885630498
+     9.60453480400782,
+     9.636041931573802
     ],
-    "p10": 9.564986885630498,
-    "p90": 9.564986885630498,
-    "n": 2
+    "p10": 9.576174324535678,
+    "p90": 9.63289528347996,
+    "n": 4
    },
    "isl": 256,
    "osl": 1024,
    "problems": [],
    "first_divergence_index": null,
-   "engine_version": "352e23c+dirty",
+   "engine_version": "2fca6ce+dirty",
    "knobs": {
     "pipeline_depth": 1,
     "ctx_size": 8448
    },
    "rounds": 2,
-   "repeats": 1,
+   "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-19T15-44-35",
-   "measured_at": "2026-12-19T15:56:52",
-   "raw": "perf/e2e-raw/2026-12-19T15-44-35_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-19T23-10-50",
+   "measured_at": "2026-12-19T23:24:46",
+   "raw": "perf/e2e-raw/2026-12-19T23-10-50_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Gemma-4-26B-A4B-it QAT Q4_0",
+   "model_id": "gemma-4-26b-a4b-it-qat-q4_0",
+   "device": "Mac GPU",
+   "case": "answer-long",
+   "impl": "mlx",
+   "unit": "ms",
+   "ttft": {
+    "value": 428.325667,
+    "spread": 27.248417000000018,
+    "round_medians": [
+     441.9498755,
+     414.7014585
+    ],
+    "p10": 399.60325,
+    "p90": 441.309209,
+    "n": 4
+   },
+   "tpot": {
+    "value": 15.05742741935484,
+    "spread": 0.08010483870967633,
+    "round_medians": [
+     15.017375000000001,
+     15.097479838709678
+    ],
+    "p10": 14.959233015640274,
+    "p90": 15.075516984359727,
+    "n": 4
+   },
+   "isl": 256,
+   "osl": 1024,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "mlx 0.32.5 / mlx-lm 0.32.2",
+   "knobs": {
+    "prefill_step_size": 2048,
+    "router_convention": "mlx-lm"
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-19T23-38-13",
+   "measured_at": "2026-12-19T23:46:23",
+   "raw": "perf/e2e-raw/2026-12-19T23-38-13_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -108,26 +154,26 @@
    "impl": "llamacpp",
    "unit": "ms",
    "ttft": {
-    "value": 1366.1043755,
-    "spread": 141.2131670000001,
+    "value": 1297.4495522500001,
+    "spread": 13.837229499999921,
     "round_medians": [
-     1436.710959,
-     1295.497792
+     1304.368167,
+     1290.5309375000002
     ],
-    "p10": 1295.497792,
-    "p90": 1295.497792,
-    "n": 2
+    "p10": 1288.929625,
+    "p90": 1302.642917,
+    "n": 4
    },
    "tpot": {
-    "value": 14.05856869667319,
-    "spread": 1.0360361213307243,
+    "value": 13.475645649706458,
+    "spread": 0.11829798630136956,
     "round_medians": [
-     14.576586757338552,
-     13.540550636007827
+     13.534794642857143,
+     13.416496656555774
     ],
-    "p10": 13.540550636007827,
-    "p90": 13.540550636007827,
-    "n": 2
+    "p10": 13.389088225048924,
+    "p90": 13.519365215264187,
+    "n": 4
    },
    "isl": 1024,
    "osl": 512,
@@ -145,11 +191,11 @@
     "n_ubatch": 512
    },
    "rounds": 2,
-   "repeats": 1,
+   "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-19T15-44-35",
-   "measured_at": "2026-12-19T15:56:52",
-   "raw": "perf/e2e-raw/2026-12-19T15-44-35_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-19T23-10-50",
+   "measured_at": "2026-12-19T23:24:46",
+   "raw": "perf/e2e-raw/2026-12-19T23-10-50_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -160,42 +206,88 @@
    "impl": "lokinfer",
    "unit": "ms",
    "ttft": {
-    "value": 1085.738292,
-    "spread": 15.390416000000187,
+    "value": 1087.86292725,
+    "spread": 2.9328544999998485,
     "round_medians": [
-     1093.4335,
-     1078.043084
+     1086.3965,
+     1089.3293545
     ],
-    "p10": 1078.043084,
-    "p90": 1078.043084,
-    "n": 2
+    "p10": 1080.34175,
+    "p90": 1092.45125,
+    "n": 4
    },
    "tpot": {
-    "value": 9.966272096868884,
-    "spread": 0.1539765185909978,
+    "value": 9.946642285714287,
+    "spread": 0.022374021526418986,
     "round_medians": [
-     10.043260356164383,
-     9.889283837573386
+     9.935455274951076,
+     9.957829296477495
     ],
-    "p10": 9.889283837573386,
-    "p90": 9.889283837573386,
-    "n": 2
+    "p10": 9.909232305283757,
+    "p90": 9.961678244618396,
+    "n": 4
    },
    "isl": 1024,
    "osl": 512,
    "problems": [],
    "first_divergence_index": null,
-   "engine_version": "352e23c+dirty",
+   "engine_version": "2fca6ce+dirty",
    "knobs": {
     "pipeline_depth": 1,
     "ctx_size": 8448
    },
    "rounds": 2,
-   "repeats": 1,
+   "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-19T15-44-35",
-   "measured_at": "2026-12-19T15:56:52",
-   "raw": "perf/e2e-raw/2026-12-19T15-44-35_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-19T23-10-50",
+   "measured_at": "2026-12-19T23:24:46",
+   "raw": "perf/e2e-raw/2026-12-19T23-10-50_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Gemma-4-26B-A4B-it QAT Q4_0",
+   "model_id": "gemma-4-26b-a4b-it-qat-q4_0",
+   "device": "Mac GPU",
+   "case": "balanced",
+   "impl": "mlx",
+   "unit": "ms",
+   "ttft": {
+    "value": 1388.3398335,
+    "spread": 70.1047910000002,
+    "round_medians": [
+     1353.2874379999998,
+     1423.392229
+    ],
+    "p10": 1346.695667,
+    "p90": 1412.116125,
+    "n": 4
+   },
+   "tpot": {
+    "value": 15.294346298434442,
+    "spread": 0.5263457260273974,
+    "round_medians": [
+     15.557519161448141,
+     15.031173435420744
+    ],
+    "p10": 14.99659548336595,
+    "p90": 15.509890900195694,
+    "n": 4
+   },
+   "isl": 1024,
+   "osl": 512,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "mlx 0.32.5 / mlx-lm 0.32.2",
+   "knobs": {
+    "prefill_step_size": 2048,
+    "router_convention": "mlx-lm"
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-19T23-38-13",
+   "measured_at": "2026-12-19T23:46:23",
+   "raw": "perf/e2e-raw/2026-12-19T23-38-13_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -206,26 +298,26 @@
    "impl": "llamacpp",
    "unit": "ms",
    "ttft": {
-    "value": 210.59439550000002,
-    "spread": 9.74237500000001,
+    "value": 213.2491665,
+    "spread": 3.6335840000000417,
     "round_medians": [
-     205.723208,
-     215.465583
+     215.06595850000002,
+     211.43237449999998
     ],
-    "p10": 205.723208,
-    "p90": 205.723208,
-    "n": 2
+    "p10": 200.820666,
+    "p90": 220.169292,
+    "n": 4
    },
    "tpot": {
-    "value": 13.30890865882353,
-    "spread": 0.08145980392156815,
+    "value": 13.036149592156864,
+    "spread": 0.02984918431372563,
     "round_medians": [
-     13.268178756862746,
-     13.349638560784314
+     13.021225000000001,
+     13.051074184313727
     ],
-    "p10": 13.268178756862746,
-    "p90": 13.268178756862746,
-    "n": 2
+    "p10": 12.488739054901961,
+    "p90": 13.52465114509804,
+    "n": 4
    },
    "isl": 128,
    "osl": 256,
@@ -243,11 +335,11 @@
     "n_ubatch": 512
    },
    "rounds": 2,
-   "repeats": 1,
+   "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-19T15-44-35",
-   "measured_at": "2026-12-19T15:56:52",
-   "raw": "perf/e2e-raw/2026-12-19T15-44-35_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-19T23-10-50",
+   "measured_at": "2026-12-19T23:24:46",
+   "raw": "perf/e2e-raw/2026-12-19T23-10-50_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -258,42 +350,88 @@
    "impl": "lokinfer",
    "unit": "ms",
    "ttft": {
-    "value": 172.23835400000002,
-    "spread": 9.644041999999985,
+    "value": 188.57403125000002,
+    "spread": 4.431354500000026,
     "round_medians": [
-     167.416333,
-     177.060375
+     186.358354,
+     190.78970850000002
     ],
-    "p10": 167.416333,
-    "p90": 167.416333,
-    "n": 2
+    "p10": 171.229166,
+    "p90": 201.487542,
+    "n": 4
    },
    "tpot": {
-    "value": 9.401305801960785,
-    "spread": 0.1357534313725477,
+    "value": 9.173254247058825,
+    "spread": 0.24816061960784275,
     "round_medians": [
-     9.469182517647058,
-     9.33342908627451
+     9.049173937254903,
+     9.297334556862745
     ],
-    "p10": 9.33342908627451,
-    "p90": 9.33342908627451,
-    "n": 2
+    "p10": 8.989001145098038,
+    "p90": 9.247455227450981,
+    "n": 4
    },
    "isl": 128,
    "osl": 256,
    "problems": [],
    "first_divergence_index": null,
-   "engine_version": "352e23c+dirty",
+   "engine_version": "2fca6ce+dirty",
    "knobs": {
     "pipeline_depth": 1,
     "ctx_size": 8448
    },
    "rounds": 2,
-   "repeats": 1,
+   "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-19T15-44-35",
-   "measured_at": "2026-12-19T15:56:52",
-   "raw": "perf/e2e-raw/2026-12-19T15-44-35_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-19T23-10-50",
+   "measured_at": "2026-12-19T23:24:46",
+   "raw": "perf/e2e-raw/2026-12-19T23-10-50_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Gemma-4-26B-A4B-it QAT Q4_0",
+   "model_id": "gemma-4-26b-a4b-it-qat-q4_0",
+   "device": "Mac GPU",
+   "case": "chat-short",
+   "impl": "mlx",
+   "unit": "ms",
+   "ttft": {
+    "value": 250.187896,
+    "spread": 17.083542000000023,
+    "round_medians": [
+     258.729667,
+     241.64612499999998
+    ],
+    "p10": 227.667,
+    "p90": 255.62525,
+    "n": 4
+   },
+   "tpot": {
+    "value": 14.05259350392157,
+    "spread": 0.4001839058823542,
+    "round_medians": [
+     14.252685456862746,
+     13.852501550980392
+    ],
+    "p10": 13.262999835294117,
+    "p90": 14.26935751372549,
+    "n": 4
+   },
+   "isl": 128,
+   "osl": 256,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "mlx 0.32.5 / mlx-lm 0.32.2",
+   "knobs": {
+    "prefill_step_size": 2048,
+    "router_convention": "mlx-lm"
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-19T23-38-13",
+   "measured_at": "2026-12-19T23:46:23",
+   "raw": "perf/e2e-raw/2026-12-19T23-38-13_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -304,26 +442,26 @@
    "impl": "llamacpp",
    "unit": "ms",
    "ttft": {
-    "value": 153.201812,
-    "spread": 28.281207999999992,
+    "value": 138.26435450000002,
+    "spread": 2.0994579999999985,
     "round_medians": [
-     167.342416,
-     139.061208
+     139.3140835,
+     137.2146255
     ],
-    "p10": 139.061208,
-    "p90": 139.061208,
-    "n": 2
+    "p10": 136.084667,
+    "p90": 138.344584,
+    "n": 4
    },
    "tpot": {
-    "value": 14.547683498039216,
-    "spread": 1.185886274509805,
+    "value": 13.732155268627452,
+    "spread": 0.01966396862744979,
     "round_medians": [
-     15.140626635294119,
-     13.954740360784314
+     13.741987252941176,
+     13.722323284313726
     ],
-    "p10": 13.954740360784314,
-    "p90": 13.954740360784314,
-    "n": 2
+    "p10": 13.686897384313726,
+    "p90": 13.726064050980392,
+    "n": 4
    },
    "isl": 1231,
    "osl": 256,
@@ -341,11 +479,11 @@
     "n_ubatch": 512
    },
    "rounds": 2,
-   "repeats": 1,
+   "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-19T15-44-35",
-   "measured_at": "2026-12-19T15:56:52",
-   "raw": "perf/e2e-raw/2026-12-19T15-44-35_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-19T23-10-50",
+   "measured_at": "2026-12-19T23:24:46",
+   "raw": "perf/e2e-raw/2026-12-19T23-10-50_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -356,42 +494,42 @@
    "impl": "lokinfer",
    "unit": "ms",
    "ttft": {
-    "value": 108.5246665,
-    "spread": 2.648832999999996,
+    "value": 108.42848925000001,
+    "spread": 0.35689549999999315,
     "round_medians": [
-     109.849083,
-     107.20025
+     108.25004150000001,
+     108.606937
     ],
-    "p10": 107.20025,
-    "p90": 107.20025,
-    "n": 2
+    "p10": 105.573958,
+    "p90": 109.324791,
+    "n": 4
    },
    "tpot": {
-    "value": 10.594671650980391,
-    "spread": 0.13278643921568722,
+    "value": 10.116109723529412,
+    "spread": 0.020300490196078158,
     "round_medians": [
-     10.528278431372549,
-     10.661064870588236
+     10.126259968627451,
+     10.105959478431373
     ],
-    "p10": 10.528278431372549,
-    "p90": 10.528278431372549,
-    "n": 2
+    "p10": 10.09976748627451,
+    "p90": 10.112151470588236,
+    "n": 4
    },
    "isl": 1231,
    "osl": 256,
    "problems": [],
    "first_divergence_index": null,
-   "engine_version": "352e23c+dirty",
+   "engine_version": "2fca6ce+dirty",
    "knobs": {
     "pipeline_depth": 1,
     "ctx_size": 8448
    },
    "rounds": 2,
-   "repeats": 1,
+   "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-19T15-44-35",
-   "measured_at": "2026-12-19T15:56:52",
-   "raw": "perf/e2e-raw/2026-12-19T15-44-35_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-19T23-10-50",
+   "measured_at": "2026-12-19T23:24:46",
+   "raw": "perf/e2e-raw/2026-12-19T23-10-50_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -402,26 +540,26 @@
    "impl": "llamacpp",
    "unit": "ms",
    "ttft": {
-    "value": 2818.605229,
-    "spread": 200.77504199999976,
+    "value": 2716.332406,
+    "spread": 26.46064600000045,
     "round_medians": [
-     2918.99275,
-     2718.217708
+     2729.562729,
+     2703.1020829999998
     ],
-    "p10": 2718.217708,
-    "p90": 2718.217708,
-    "n": 2
+    "p10": 2696.44475,
+    "p90": 2722.28125,
+    "n": 4
    },
    "tpot": {
-    "value": 14.109105645669292,
-    "spread": 1.0350984251968516,
+    "value": 13.523598346456694,
+    "spread": 0.14374229133858307,
     "round_medians": [
-     14.626654858267717,
-     13.591556433070865
+     13.595469492125986,
+     13.451727200787403
     ],
-    "p10": 13.591556433070865,
-    "p90": 13.591556433070865,
-    "n": 2
+    "p10": 13.423508858267716,
+    "p90": 13.575083338582678,
+    "n": 4
    },
    "isl": 2048,
    "osl": 128,
@@ -439,11 +577,11 @@
     "n_ubatch": 512
    },
    "rounds": 2,
-   "repeats": 1,
+   "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-19T15-44-35",
-   "measured_at": "2026-12-19T15:56:52",
-   "raw": "perf/e2e-raw/2026-12-19T15-44-35_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-19T23-10-50",
+   "measured_at": "2026-12-19T23:24:46",
+   "raw": "perf/e2e-raw/2026-12-19T23-10-50_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -454,42 +592,88 @@
    "impl": "lokinfer",
    "unit": "ms",
    "ttft": {
-    "value": 2182.4367709999997,
-    "spread": 38.95620800000006,
+    "value": 2201.636125,
+    "spread": 2.192500000000109,
     "round_medians": [
-     2201.914875,
-     2162.958667
+     2202.732375,
+     2200.539875
     ],
-    "p10": 2162.958667,
-    "p90": 2162.958667,
-    "n": 2
+    "p10": 2176.776375,
+    "p90": 2224.303375,
+    "n": 4
    },
    "tpot": {
-    "value": 9.7790823503937,
-    "spread": 0.16687860629921225,
+    "value": 9.75567175,
+    "spread": 0.04075164173228174,
     "round_medians": [
-     9.862521653543308,
-     9.695643047244095
+     9.735295929133859,
+     9.77604757086614
     ],
-    "p10": 9.695643047244095,
-    "p90": 9.695643047244095,
-    "n": 2
+    "p10": 9.708175196850393,
+    "p90": 9.762416661417323,
+    "n": 4
    },
    "isl": 2048,
    "osl": 128,
    "problems": [],
    "first_divergence_index": null,
-   "engine_version": "352e23c+dirty",
+   "engine_version": "2fca6ce+dirty",
    "knobs": {
     "pipeline_depth": 1,
     "ctx_size": 8448
    },
    "rounds": 2,
-   "repeats": 1,
+   "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-19T15-44-35",
-   "measured_at": "2026-12-19T15:56:52",
-   "raw": "perf/e2e-raw/2026-12-19T15-44-35_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-19T23-10-50",
+   "measured_at": "2026-12-19T23:24:46",
+   "raw": "perf/e2e-raw/2026-12-19T23-10-50_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Gemma-4-26B-A4B-it QAT Q4_0",
+   "model_id": "gemma-4-26b-a4b-it-qat-q4_0",
+   "device": "Mac GPU",
+   "case": "prompt-long",
+   "impl": "mlx",
+   "unit": "ms",
+   "ttft": {
+    "value": 2731.72745825,
+    "spread": 141.6137504999997,
+    "round_medians": [
+     2660.920583,
+     2802.5343335
+    ],
+    "p10": 2614.04075,
+    "p90": 2671.194583,
+    "n": 4
+   },
+   "tpot": {
+    "value": 15.336983677165353,
+    "spread": 0.4991674881889754,
+    "round_medians": [
+     15.586567421259842,
+     15.087399933070866
+    ],
+    "p10": 15.081034779527558,
+    "p90": 15.535218503937006,
+    "n": 4
+   },
+   "isl": 2048,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "mlx 0.32.5 / mlx-lm 0.32.2",
+   "knobs": {
+    "prefill_step_size": 2048,
+    "router_convention": "mlx-lm"
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-19T23-38-13",
+   "measured_at": "2026-12-19T23:46:23",
+   "raw": "perf/e2e-raw/2026-12-19T23-38-13_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -500,26 +684,26 @@
    "impl": "llamacpp",
    "unit": "ms",
    "ttft": {
-    "value": 14259.3603125,
-    "spread": 983.4511250000014,
+    "value": 13707.8407395,
+    "spread": 79.95768800000042,
     "round_medians": [
-     14751.085875,
-     13767.63475
+     13747.8195835,
+     13667.8618955
     ],
-    "p10": 13767.63475,
-    "p90": 13767.63475,
-    "n": 2
+    "p10": 13581.69225,
+    "p90": 13754.031541,
+    "n": 4
    },
    "tpot": {
-    "value": 15.412132051181102,
-    "spread": 0.843138118110236,
+    "value": 14.373100393700788,
+    "spread": 0.7233923858267719,
     "round_medians": [
-     15.83370111023622,
-     14.990562992125984
+     14.734796586614173,
+     14.011404200787402
     ],
-    "p10": 14.990562992125984,
-    "p90": 14.990562992125984,
-    "n": 2
+    "p10": 13.90463877952756,
+    "p90": 14.696510826771654,
+    "n": 4
    },
    "isl": 8192,
    "osl": 128,
@@ -537,11 +721,11 @@
     "n_ubatch": 512
    },
    "rounds": 2,
-   "repeats": 1,
+   "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-19T15-44-35",
-   "measured_at": "2026-12-19T15:56:52",
-   "raw": "perf/e2e-raw/2026-12-19T15-44-35_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-19T23-10-50",
+   "measured_at": "2026-12-19T23:24:46",
+   "raw": "perf/e2e-raw/2026-12-19T23-10-50_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -552,42 +736,88 @@
    "impl": "lokinfer",
    "unit": "ms",
    "ttft": {
-    "value": 9542.3094585,
-    "spread": 97.85391700000037,
+    "value": 9491.5788125,
+    "spread": 4.038375000000087,
     "round_medians": [
-     9591.236417,
-     9493.3825
+     9489.559625,
+     9493.598
     ],
-    "p10": 9493.3825,
-    "p90": 9493.3825,
-    "n": 2
+    "p10": 9476.125375,
+    "p90": 9502.993875,
+    "n": 4
    },
    "tpot": {
-    "value": 10.759823161417323,
-    "spread": 0.004681755905512119,
+    "value": 10.491117618110236,
+    "spread": 0.020547897637793966,
     "round_medians": [
-     10.757482283464567,
-     10.762164039370079
+     10.501391566929133,
+     10.480843669291339
     ],
-    "p10": 10.757482283464567,
-    "p90": 10.757482283464567,
-    "n": 2
+    "p10": 10.39843405511811,
+    "p90": 10.521379921259843,
+    "n": 4
    },
    "isl": 8192,
    "osl": 128,
    "problems": [],
    "first_divergence_index": null,
-   "engine_version": "352e23c+dirty",
+   "engine_version": "2fca6ce+dirty",
    "knobs": {
     "pipeline_depth": 1,
     "ctx_size": 8448
    },
    "rounds": 2,
-   "repeats": 1,
+   "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-19T15-44-35",
-   "measured_at": "2026-12-19T15:56:52",
-   "raw": "perf/e2e-raw/2026-12-19T15-44-35_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-19T23-10-50",
+   "measured_at": "2026-12-19T23:24:46",
+   "raw": "perf/e2e-raw/2026-12-19T23-10-50_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "Gemma-4-26B-A4B-it QAT Q4_0",
+   "model_id": "gemma-4-26b-a4b-it-qat-q4_0",
+   "device": "Mac GPU",
+   "case": "prompt-xl",
+   "impl": "mlx",
+   "unit": "ms",
+   "ttft": {
+    "value": 11335.41089625,
+    "spread": 176.78175050000027,
+    "round_medians": [
+     11247.020021,
+     11423.8017715
+    ],
+    "p10": 11239.361917,
+    "p90": 11391.919459,
+    "n": 4
+   },
+   "tpot": {
+    "value": 16.30008915551181,
+    "spread": 1.5665687362204679,
+    "round_medians": [
+     17.083373523622043,
+     15.516804787401576
+    ],
+    "p10": 15.514212267716536,
+    "p90": 16.9453615511811,
+    "n": 4
+   },
+   "isl": 8192,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "mlx 0.32.5 / mlx-lm 0.32.2",
+   "knobs": {
+    "prefill_step_size": 2048,
+    "router_convention": "mlx-lm"
+   },
+   "rounds": 2,
+   "repeats": 2,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-19T23-38-13",
+   "measured_at": "2026-12-19T23:46:23",
+   "raw": "perf/e2e-raw/2026-12-19T23-38-13_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -11487,5 +11717,5 @@
    "raw": "perf/e2e-raw/2026-12-19T14-53-12_qwen3.8-27b-q5_k_m_mac-gpu.jsonl"
   }
  ],
- "updated": "2026-12-19T15:56:52"
+ "updated": "2026-12-19T23:46:23"
 }
