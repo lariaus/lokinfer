@@ -1,12 +1,12 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-19 14:30",
+ "updated": "2026-12-19T16:20",
  "items": [
   {
-   "status": "todo",
+   "status": "done",
    "phase": "G26",
    "title": "Gemma 4 26B-A4B port (PAUSED by user)",
-   "eta_hours": 60,
+   "eta_hours": 0,
    "research": "HF gemma-4-26B-A4B card, transformers gemma4 MoE, llama.cpp mul_mv_id / mul_mm_id, mlx-lm gather_qmm, vLLM fused_moe",
    "sub": [
     {
@@ -103,9 +103,9 @@
      "title": "G26.13 results + homepage"
     },
     {
-     "status": "doing",
-     "title": "G26.14-15 beat everyone (L1+L2): page 8 / 8, prefill 1.43 / 1.12 / 1.08 / 1.16x (11:59), widening margins",
-     "eta_hours": 20,
+     "status": "done",
+     "title": "G26.14-15 beat everyone (L1+L2): closed by the user 16:19 (L1 51 / 51 vs MLX, page 8 / 8: prefill 1.43 / 1.12 / 1.08 / 1.16x, decode 1.24-1.32x)",
+     "eta_hours": 0,
      "sub": [
       {
        "status": "done",
@@ -118,9 +118,9 @@
        "eta_hours": 0
       },
       {
-       "status": "doing",
-       "title": "prefill 128 / 512 margins: row-skipping grouped GEMMs (experts -11 % @128); L2 re-record running",
-       "eta_hours": 4
+       "status": "done",
+       "title": "prefill 128 / 512 margins: row-skipping grouped GEMMs (experts -11 % @128); L2 re-record running (closed by the user 16:19)",
+       "eta_hours": 0
       },
       {
        "title": "router MMA GEMM + RMS top-k (from 32 rows): MoE block 128 -1 %, 512 -3.5 % (GPU time)",
@@ -139,15 +139,16 @@
        "status": "done"
       },
       {
-       "title": "thinnest L1 attention cell: g4ag 1024@1024 0.943",
-       "status": "todo"
+       "title": "thinnest L1 attention cell: g4ag 1024@1024 0.943 (closed by the user 16:19)",
+       "status": "done",
+       "eta_hours": 0
       }
      ]
     },
     {
-     "status": "doing",
-     "title": "G26.16 doc sweep + tests (normal suite green 10:59)",
-     "eta_hours": 1
+     "status": "done",
+     "title": "G26.16 doc sweep + tests (normal suite green 16:14; docs 16:25)",
+     "eta_hours": 0
     }
    ]
   },
@@ -305,7 +306,7 @@
    "phases": [
     "G26"
    ],
-   "done": 22,
+   "done": 25,
    "total": 25
   },
   {

@@ -241,3 +241,8 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   0.635, 1024@0 0.616, 1024@1024 0.592, 2048@0 0.436. Tests: test_attention_g4_pf_g2 (4 variants x 9 shapes incl.
   rings) + 240 Gemma 4 kernel tests green. The 31B shares the kernel (same G 2 / hd 256): same defaults.
 - 12:55 user: optimization paused, focus on the G31E E2E port.
+- 16:20 user: "good enough, stop opti". Optimization closed. Final state: Level 1 51 / 51 E2E cells ahead of MLX
+  (thinnest oq 512 0.989, oq 128 0.977, g4ag 1024@1024 0.943); Level 2 page 8 / 8 ahead of the fastest reference
+  (prefill 1.43 / 1.12 / 1.08 / 1.16x, decode 1.24 / 1.26 / 1.25 / 1.32x; recorded before the 12:55 attention change).
+  Left for a later phase: a kernel-by-kernel race against llama.cpp (Level 1 is vs MLX only), the dense Q4_0 plateau
+  at 512 rows (~8 TF/s), the grouped expert GEMMs at ~55 % of the matrix peak.

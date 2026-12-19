@@ -5,10 +5,12 @@ Gemma 4 26B-A4B (128 experts, top 8, ~4 B active parameters per token), forward 
 status and the step-by-step port: `docs/impl-notes/gemma4-26b-port-plan.md`; MoE research source map:
 `docs/impl-notes/gemma4-26b-moe-research.md`; every optimization experiment (kept and rejected):
 `docs/optimization-diaries/gemma4-26b-q40-mac-gpu.md`; Level 1 kernel scorecard:
-`docs/impl-notes/gemma4-26b-mac-l1-scorecard.md`. Forward pass only (no E2E pipeline).
+`docs/impl-notes/gemma4-26b-mac-l1-scorecard.md`. The text-in / text-out pipeline is in "E2E pipeline" below.
 
-Status (2026-12-19 11:59): Level 1 recorded 51 / 51 E2E cells ahead of MLX; Level 2 recorded 8 / 8 cases ahead of
-the fastest reference (perf/results.html, table below). References: llama.cpp (Metal, flash attention) and MLX
+Status (2026-12-19 16:20, optimization closed by the user: "good enough, stop opti"): Level 1 recorded 51 / 51 E2E
+cells ahead of MLX; Level 2 recorded 8 / 8 cases ahead of the fastest reference (perf/results.html, table below). The
+Level 2 rows were recorded before the 12:55 prefill attention change (ML / KP fragment loads on the G 2 flash kernel,
+Level 1 attention cells 0.59-0.77 vs MLX), so they understate the current prefill speed. References: llama.cpp (Metal, flash attention) and MLX
 (mlx-lm on an exact Q4_0 -> affine 4-bit conversion). llama.cpp = master 53e4a1a (2026-12-19), prefill the best of
 `-ub 512` / `-ub 2048` per case (2048 is ~10 % faster at prefill 2048), each cell the fastest of its recordings.
 lokinfer: `bench/models/bench_gemma4.py --model gemma4moe --record`, one process per case after
@@ -146,5 +148,7 @@ Per layer, attention as in the 31B port (`gemm_q40_opt` on `[q ; k ; v]`, `qkv_n
   padding of partial 8-row fragments and the per-16-row weight decode. Tried and rejected (diary): bigger tiles
   (BM 32 / 64), interleaved accumulators in the few-row kernel, half x fragments, split-K / tile options on the dense
   GEMMs.
+- Thinnest Level 1 margins when the work stopped: o + norm + next q at 512 rows (0.989 vs MLX) and 128 rows (0.977),
+  global prefill attention 1024@1024 (0.943); llama.cpp was never raced kernel by kernel (Level 1 is vs MLX).
 - Decode: expert GEMVs ~3.6 ms for ~1.1 GB per token (~84 % of the measured DRAM peak), attention projections
   ~2.1 ms, head ~1.05 ms (at peak).

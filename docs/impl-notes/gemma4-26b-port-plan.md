@@ -20,8 +20,8 @@ forward pass). Status / todo: docs/todo.md "G26"; experiments: docs/optimization
 | G26.9-10 fusion design + opt kernels | done: router_opt, fused decode expert GEMVs, postnorm3, grouped expert GEMMs (moe_map + tiled BM 16 + wsum) |
 | G26.11 L1 | done 08:41: 51 / 51 E2E cells vs MLX ([scorecard](gemma4-26b-mac-l1-scorecard.md)); moe re-raced 10:26 (0.501 .. 0.903) |
 | G26.12-13 L2 record + results page | done 08:56: 8 / 8 ahead of the fastest reference |
-| G26.14-15 widen the margins | doing: T = 1 decode graph, subnormal expert GEMVs, row-skipping grouped GEMMs (diary) |
-| G26.16 docs + normal suite | normal suite green 10:59; [docs/models/gemma4-26b.md](../models/gemma4-26b.md) drafted |
+| G26.14-15 widen the margins | closed 16:20 (user: "good enough, stop opti"): T = 1 decode graph, subnormal expert GEMVs, row-skipping grouped GEMMs, router MMA, k64 / split-K dense tiles, ML / KP flash attention (diary); final page 8 / 8, L1 51 / 51 |
+| G26.16 docs + normal suite | done 16:31: [docs/models/gemma4-26b.md](../models/gemma4-26b.md), scorecard, diary; normal suite green 16:14; forward-pass model tests (26B + 31B, --run-slow) 19 passed, 3 skipped (31B basic: short only) 16:31 |
 
 ## G26.1 The model
 

@@ -98,6 +98,8 @@ Use it to size the next experiments; a step that grows past ~20–30 min gets sp
 | **L1 guard race, 12 GEMV cells** (CHAIN 48, one process per cell) | ~4 min | 2026-12-18 Qwen3.8 q5k / q6k M = 1 |
 | **order-balanced L1 race, 2 arms x 2 orders, one cell** (CHAIN 48, cool-down before each) | ~4 min | 2026-12-19 Qwen3.8 q5k v32s |
 | **sustained decode A/B, 2 cooled pairs** (prof_qwen38_decode --series 150 --tail 100) | ~8 min | 2026-12-19 Qwen3.8 C=1024 |
+| **E2E port of a model whose forward pass exists, new pipeline features** (tokenizer scheme, template, KV kind, tests, record) | ~1.5-2 h incl. a ~40 min record | 2026-12-19 Gemma 4 31B (G31E), Qwen3.8 27B (Q38E: recurrent-state snapshot) |
+| **E2E port of a sibling model** (same tokenizer / template, forward pass exists) | ~40 min incl. a ~12 min record | 2026-12-19 Gemma 4 26B-A4B (G26E) |
 | **lost: re-running an experiment the diary already rejected** (summary dropped it) | ~75 min | grep the diary for the variant name first |
 
 ## 2026-11-06 (afternoon → night)

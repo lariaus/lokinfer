@@ -41,7 +41,8 @@ Shapes = the E2E cells' shapes (bench_gemma4_baselines.py CASES): prefill 16 / 1
 | g4as prefill sliding 16@0 / 128@0 / 512@0 / 1024@0 / 1024@1024 | 5 / 5 | 0.242 / 0.773 / 0.635 / 0.616 / 0.592 (kp flash, 2026-12-19) |
 | g4ag prefill global 16@0 / 128@0 / 512@0 / 1024@0 / 1024@1024 | 5 / 5 | 0.299 / 0.912 (CHAIN 16) / 0.680 / 0.790 / 0.943 |
 
-Closest margins: oq 512 0.989, og 128 0.987, oq 128 0.985 (the Q4_0 prefill GEMMs, shared with the 31B port).
+Closest margins (final, 2026-12-19 16:20, optimization closed by the user): oq 512 0.989, oq 128 0.977, g4ag 1024@1024
+0.943, mlp 512 0.929 (the Q4_0 prefill GEMMs are shared with the 31B port).
 
 Off-grid (not an E2E shape, for the keep-optimizing phase): g4ag 256@0 = 1.100 (CHAIN 16, range 1.097..1.103; 64@0
 0.710): the global prefill attention (hd 512, G 8, 2 kv heads) loses at 256 rows.

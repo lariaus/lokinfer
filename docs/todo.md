@@ -89,8 +89,8 @@ Reuse: the Gemma 4 31B port (attention, norms, RoPE, head, Q4_0 GEMV / GEMM fami
     decode 1.09 / 1.08 / 1.16 / 1.18 x)
       Search online first: per kernel at the time (rules: every step its own search).
 - [x] G26.13 results.html entries + homepage shapes (L2 record vs the fastest reference) (08:56: 8 cases on the page, summary 8 / 8)
-- PAUSED (user 2026-12-19 ~12:55: "pause the optimization for now, focus on the first new e2e model"); resume when asked
-- [ ] G26.14-15 beat every reference on every case (L1 then L2) -- page 8 / 8 since 08:56 (11:15 vs the stronger llama.cpp -ub 2048: prefill 2048 1.16x; 11:59 prefill 128 / 512 1.12 / 1.08x); widening the thin margins
+- CLOSED (user 2026-12-19 16:19: "it's good enough, stop opti, finish the rest"); was paused 12:55
+- [x] G26.14-15 beat every reference on every case (L1 then L2) -- closed 16:19 by the user (L1 51 / 51 vs MLX, page 8 / 8) -- page 8 / 8 since 08:56 (11:15 vs the stronger llama.cpp -ub 2048: prefill 2048 1.16x; 11:59 prefill 128 / 512 1.12 / 1.08x); widening the thin margins
       (10:40: L1 moe re-raced 0.501 .. 0.903; L2 re-recorded 8 / 8: prefill 1.45 / 1.09 / 1.07 / 1.25 x, decode
       1.24 / 1.28 / 1.25 / 1.32 x vs the fastest reference)
       Search online first: per kernel / per experiment.
@@ -100,7 +100,7 @@ Reuse: the Gemma 4 31B port (attention, norms, RoPE, head, Q4_0 GEMV / GEMM fami
   - [x] HX subnormal block decode in the expert GEMVs (moe.gemv_hx 1): decode -3.5..-6 %, prefill 16 -24 %;
         GEMV / grouped crossover 24 -> 40 tokens (09:22)
         Search online first: f16 subnormal / magic-number int4 dequant on Apple GPUs (subnormals kept for f16).
-  - [ ] prefill 128 / 512 margins (dense Q4_0 GEMMs, grouped experts ~6 TFLOPS: counters first)
+  - [x] prefill 128 / 512 margins, closed by the user 16:19 at 1.12 / 1.08x (dense Q4_0 GEMMs, grouped experts ~6 TFLOPS: counters first)
     - [x] router logits as an f32 MMA GEMM + RMS in the top-k (moe.router_mma_min_t 32): MoE block GPU time 128 -1 %, 512 -3.5 % (11:45)
           Search online first: MoE router GEMM + fused top-k (TensorRT-LLM MoE blog, Triton fused MoE dispatch).
     - [x] wider grouped tiles: BM 32 latency-bound (occupancy 23 vs 33 %), BN 128 at BM 16 ~5-6 % slower (GPU time vs
@@ -118,11 +118,11 @@ Reuse: the Gemma 4 31B port (attention, norms, RoPE, head, Q4_0 GEMV / GEMM fami
         rows; blocked path off): 128@0 71.2 -> 54.9 us (0.773), 16@0 32 -> 27, 512@0 516 -> 380 (0.635),
         1024@0 1845 -> 1374, 1024@1024 2830 -> 2645 (0.59), 2048@0 4345 -> 3884 (0.436)
         Search online first: short-sequence flash attention on Apple GPUs (MLX sdpa full kernel small T)
-  - [ ] thinnest L1 attention cells: g4ag global prefill 1024@1024 0.943, g4as sliding 128@0 0.943 (prefill 2048 split
+  - [x] thinnest L1 attention cells, closed by the user 16:19 (g4as fixed 13:00; g4ag stays 0.943): g4ag global prefill 1024@1024 0.943, g4as sliding 128@0 0.943 (prefill 2048 split
         12:03: experts 979 ms (parity with the reference's grouped GEMMs), dense Q4_0 842, attention 179)
         Search online first: head-dim-512 flash attention on Apple GPUs (metal-flash-attention, MLX sdpa full / vector
         kernels, llama.cpp flash_attn_ext dk512), the 31B port's g4ag diary entries (blocked path, BK 8 / 16).
-- [ ] G26.16 doc sweep (docs/models/gemma4-26b.md, how-to-port-model-details.md, diaries, guide details) + the normal
+- [x] G26.16 doc sweep (16:25: model doc, scorecard, plan, diary, guide details; forward-pass model tests re-run) (docs/models/gemma4-26b.md, how-to-port-model-details.md, diaries, guide details) + the normal
       Mac test suite (scripts/test.sh: unit + lit + default pytest; not the long / optional tiers)
       (10:30: docs/models/gemma4-26b.md drafted (results table after the L2 re-record), port plan status, guide
       details (MoE prefill tiles, sustained-decode fusions), port details (MoE regimes))
