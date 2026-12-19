@@ -97,3 +97,21 @@ Open (G26X.5, widen): the thin cells above. 19:21-19:29 re-measurements of globa
 defaults, pilot races): 1.016, then 1.026 (0 % wins; 1024@3072 0.985): this cell is back to a LOSER until fixed. The global long-key attention is P V-bound: lk_g4_gpv8 runs ~7.3 TF/s
 vs the score GEMM's ~9.1 (prof-lokinfer run --dispatch-times, 18:39); thin margins move by 2-4 % with the machine state
 (og 256 crossed 1.0 twice), so a cell counts as safely won at <= ~0.97.
+
+## G26X.8 surpass (2026-12-20): decode cells at CHAIN 96
+
+The decode rows above ran CHAIN 16: a 12-40 us call chained 16 times leaves the GPU clock unramped, and the same arm
+measured 19.7 and 26.3 us in one recording. CHAIN 96 gives ~1 % cells. Ours / llama.cpp, CHAIN 96, after the
+G26X.8 defaults (g4.dec_split_keys 64,0 + g4.dec_min_splits 4,15; moe.router_ks 4):
+
+| cell | ours us | llama.cpp us | ratio |
+|---|---|---|---|
+| g4as 1@128 | 12.1 | 14.5 | 0.836 |
+| g4as 1@383 | 13.0 | 19.7 | 0.660 |
+| g4as 1@1023 | 32.9 | 38.0 | 0.866 |
+| g4as 1@8319 | 33.1 | 37.7 | 0.879 |
+| g4ag 1@1023 | 41.7 | 61.4 | 0.679 (CHAIN 16) |
+| g4ag 1@8319 | 133.8 | 255.2 | 0.524 (CHAIN 16) |
+| qkv 1 | 38.2 | 48.2 | 0.791 |
+| oq 1 | 50.8 | 58.4 | 0.870 |
+| ffn 1 | 151.6 | 224.9 | 0.674 |

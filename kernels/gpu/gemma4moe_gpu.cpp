@@ -95,6 +95,8 @@ struct RouterOptState {
   MTL::ComputePipelineState* mma;
   MTL::ComputePipelineState* topkRms;
   int64_t mmaMinT;
+  MTL::ComputePipelineState* ks = nullptr;  // moe.router_ks: one-row K-split logits
+  int ksN = 0;
 };
 Status prepareRouterOpt(PrepareCtx& pc, const Op&, void** state) {
   auto* st = new RouterOptState{{pc.gpu->pipeline("lk_moe_router_logits_1"), pc.gpu->pipeline("lk_moe_router_logits_8")},
@@ -105,10 +107,67 @@ Status prepareRouterOpt(PrepareCtx& pc, const Op&, void** state) {
     return Status::error("missing GPU kernel function lk_moe_router_logits_* / lk_moe_router_mma / lk_moe_topk*");
   }
   st->mmaMinT = std::atoll(kernelSetting(pc, "moe.router_mma_min_t", "32").c_str());
+  st->ksN = std::atoi(kernelSetting(pc, "moe.router_ks", "0").c_str());
+  if (st->ksN) {
+    if (st->ksN != 4) {
+      delete st;
+      return Status::error("moe.router_ks: expected 0 or 4");
+    }
+    st->ks = pc.gpu->pipeline("lk_moe_router_logits_ks" + std::to_string(st->ksN));
+    if (!st->ks) {
+      delete st;
+      return Status::error("missing GPU kernel function lk_moe_router_logits_ks*");
+    }
+  }
   *state = st;
   return Status::ok();
 }
 void destroyRouterOpt(void* s) { delete static_cast<RouterOptState*>(s); }
+
+// The router's two dispatches on explicit operand indices (h, w, scale, logits; logits, pes, ids, wts, h).
+static void routerLogits(GpuContext& g, const RouterOptState* st, const KernelArgs& a, int64_t t, int64_t d, int64_t e,
+                         float eps, uint32_t ih, uint32_t iw, uint32_t is, uint32_t il) {
+  const int rb = t >= 8 ? 8 : 1;
+  const struct {
+    uint32_t t, d, e;
+    float eps, root;
+  } lp{u32(t), u32(d), u32(e), eps, static_cast<float>(1.0 / std::sqrt(double(d)))};
+  const bool mma = st->mmaMinT > 0 && t >= st->mmaMinT;
+  g.beginDispatch();
+  bindArg(g, 0, a, ih);
+  bindArg(g, 1, a, iw);
+  bindArg(g, 2, a, is);
+  bindArg(g, 3, a, il);
+  if (mma) {
+    const uint32_t mp[3] = {u32(t), u32(d), u32(e)};
+    g.bindParams(4, mp, sizeof mp);
+    g.dispatchThreadgroups(st->mma, uint64_t(e / 32), uint64_t((t + 15) / 16), 1, 128, 1, 1);
+  } else if (t == 1 && st->ks && d % (4 * st->ksN) == 0) {
+    g.bindParams(4, &lp, sizeof lp);
+    g.dispatchThreadgroups(st->ks, uint64_t(e), 1, 1, uint64_t(32 * st->ksN), 1, 1);
+  } else {
+    g.bindParams(4, &lp, sizeof lp);
+    g.dispatchThreadgroups(st->logits[rb == 8 ? 1 : 0], uint64_t(e / 4), uint64_t((t + rb - 1) / rb), 1, 128, 1, 1);
+  }
+}
+static void routerTopk(GpuContext& g, const RouterOptState* st, const KernelArgs& a, int64_t t, int64_t d, int64_t e,
+                       int64_t k, float eps, uint32_t il, uint32_t ip, uint32_t ii, uint32_t iwt, uint32_t ih) {
+  const bool mma = st->mmaMinT > 0 && t >= st->mmaMinT;
+  const uint32_t tp[3] = {u32(t), u32(e), u32(k)};
+  const struct {
+    uint32_t d;
+    float eps, root;
+  } rp{u32(d), eps, static_cast<float>(1.0 / std::sqrt(double(d)))};
+  g.beginDispatch();
+  bindArg(g, 0, a, il);
+  bindArg(g, 1, a, ip);
+  bindArg(g, 2, a, ii);
+  bindArg(g, 3, a, iwt);
+  g.bindParams(4, tp, sizeof tp);
+  bindArg(g, 5, a, ih);
+  g.bindParams(6, &rp, sizeof rp);
+  g.dispatchThreadgroups(mma ? st->topkRms : st->topk, uint64_t((t + 3) / 4), 1, 1, 128, 1, 1);
+}
 
 void runMoeRouterOpt(ExecCtx& ctx, const KernelArgs& a) {
   const int64_t t = a.ints[0], d = a.ints[1], e = a.ints[2], k = a.ints[12];
@@ -118,40 +177,9 @@ void runMoeRouterOpt(ExecCtx& ctx, const KernelArgs& a) {
   }
   if (t == 0) return;
   const auto* st = static_cast<const RouterOptState*>(a.state);
-  GpuContext& g = *ctx.gpu;
-  const int rb = t >= 8 ? 8 : 1;
-  const struct {
-    uint32_t t, d, e;
-    float eps, root;
-  } lp{u32(t), u32(d), u32(e), static_cast<float>(a.floats[0]), static_cast<float>(1.0 / std::sqrt(double(d)))};
-  const bool mma = st->mmaMinT > 0 && t >= st->mmaMinT;
-  g.beginDispatch();
-  bindArg(g, 0, a, 0);
-  bindArg(g, 1, a, 1);
-  bindArg(g, 2, a, 2);
-  bindArg(g, 3, a, 6);
-  if (mma) {
-    const uint32_t mp[3] = {u32(t), u32(d), u32(e)};
-    g.bindParams(4, mp, sizeof mp);
-    g.dispatchThreadgroups(st->mma, uint64_t(e / 32), uint64_t((t + 15) / 16), 1, 128, 1, 1);
-  } else {
-    g.bindParams(4, &lp, sizeof lp);
-    g.dispatchThreadgroups(st->logits[rb == 8 ? 1 : 0], uint64_t(e / 4), uint64_t((t + rb - 1) / rb), 1, 128, 1, 1);
-  }
-  const uint32_t tp[3] = {u32(t), u32(e), u32(k)};
-  const struct {
-    uint32_t d;
-    float eps, root;
-  } rp{u32(d), lp.eps, lp.root};
-  g.beginDispatch();
-  bindArg(g, 0, a, 6);
-  bindArg(g, 1, a, 3);
-  bindArg(g, 2, a, 4);
-  bindArg(g, 3, a, 5);
-  g.bindParams(4, tp, sizeof tp);
-  bindArg(g, 5, a, 0);
-  g.bindParams(6, &rp, sizeof rp);
-  g.dispatchThreadgroups(mma ? st->topkRms : st->topk, uint64_t((t + 3) / 4), 1, 1, 128, 1, 1);
+  const float eps = static_cast<float>(a.floats[0]);
+  routerLogits(*ctx.gpu, st, a, t, d, e, eps, 0, 1, 2, 6);
+  routerTopk(*ctx.gpu, st, a, t, d, e, k, eps, 6, 3, 4, 5, 0);
 }
 
 // moe.gemv_hx: "1" (default) -> the expert GEMVs' subnormal block decode (kernel suffix _hx), "0" -> mask + prescaled x.

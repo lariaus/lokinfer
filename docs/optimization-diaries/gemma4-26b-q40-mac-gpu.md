@@ -501,3 +501,33 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   most), the two llama.cpp runs in between; ABBA cancels the linear part. Next: G26X.7 L3, and in parallel the next
   experts kernel (research 22:50: llama.cpp's mul_mv_mma Q4_0 register path with half magic-number decode + block scale
   after the MMA, its open per-tile kernel choice PR, Marlin's half2 4-bit decode) as a new few-row v2 variant.
+- 23:50-00:05 (G26X.8) fr2: a few-row experts kernel that decodes Q4_0 straight into MMA registers (half magic-number
+  decode `(q | 0x6400) - 1032`, high nibble via `* 1/16 - 72`, block scale applied after each 8x8 MMA, the template
+  covers NT 1/2/4 column tiles, NSG 1/2 K-split simdgroups, RT 2/4 row tiles). First test failed: I had assumed the
+  j / j+16 nibble order, but our planar Q4_0 stores value i at bits 4i..4i+3; fixed by loading x as one half4 per 4
+  values and permuting (x, z, y, w). The 60 experts tests passed. moex L1 races (CHAIN 30, real routing, vs llama.cpp):
+  128@0: default tiled grouped 0.752, fr2 1,1,1,1,2 1.399, 2,1,2,1,2 1.396, 2,2,2,2,2 1.375, 1,2,1,2,4 1.590,
+  2,1,2,1,4 1.536, 4,1,2,1,2 1.743, old few-row fr 0.990; 51@1180: default 0.744, fr2 1,1,1,1,2 1.255, old fr 0.895.
+  fr2 loses everywhere and is even slower than the old fr: at these row counts every tile reloads A per K block
+  from global memory and pays one fma pass per 8x8 accumulator per block; the tiled kernel's threadgroup-staged
+  A / B amortize better. Reverted (patch kept outside the repo). Lesson: register-decode MMA wins only with few rows
+  per expert AND large N per threadgroup; our skewed 128-row tiles are already past that point.
+- 00:05-00:27 (G26X.8) decode levers. Decode profile at C=1023 (in-forward per-op table): 10.57 ms GPU over 274
+  kernels; per sliding layer qkv 42.5 us, attention 43, o 24, gate-up (dense + experts) 74, down 44, router 20, two
+  norms 25; lm_head 1.05 ms (415 MB: at its byte floor). Research agent (llama.cpp mul_mv q4_0 / mul_mv_id, ggml-metal
+  fusion table incl. TOPK_MOE / MOE_REDUCE, concurrent encoder + range-based barriers; MLX qmv_fast needs K % 512 == 0,
+  so Gemma 4's K 2816 / 704 fall back; ~3 us per dispatch boundary). Method lesson: the g4as decode attention cells at
+  CHAIN 16 were clock noise (the same arm 19.7 vs 26.3 us; per-call ~12-40 us leaves the GPU unramped): CHAIN 96 gives
+  stable ~1 % cells. Results (CHAIN 96, vs llama.cpp):
+  - sliding decode attention below a full window: 64-key splits, >= 4 splits (8 kv heads -> 8 threadgroups otherwise;
+    FlashAttention-2's split-KV heuristic): 1@383 16.2 -> 13.0 us; 1@128 neutral; full window: 208 keys per split
+    stays the best (128 / 96 / 352 slower). Adopted (g4.dec_split_keys 64,0 + g4.dec_min_splits 4,15).
+  - long-chain decode cells: qkv 1 38.2 us (~340 GB/s, 0.791), oq 1 50.8 (0.870), ffn 1 159.4 (~240 GB/s, 0.706).
+  - router logits at one row K-split (new lk_moe_router_logits_ks<NS>, one threadgroup per expert): ffn 1 158.8 /
+    157.1 -> 151.6 us (ks 4). Adopted (moe.router_ks 4).
+  - dense decode NR 4 (new instances): down 153.7 vs 155.5 / 155.8 (tie), gate-up 160.7 (worse): instances deleted.
+  - fused post-attention norms + router logits (new op moe_postnorm2_router_g4: one threadgroup per expert replays the
+    norm in the original order, bit-identical; one dispatch fewer): 156.5 / 155.0 vs 155.2 / 153.3 (no gain: the
+    per-threadgroup serial norm costs what the dispatch boundary saved). Deleted (the user's checklist: losing variants leave no code).
+  The Metal "last threadgroup does the tail" pattern was rejected after research: device-scope fences exist since MSL
+  3.2 but there is an open M1 report of cross-threadgroup visibility failures and no forward-progress guarantee.

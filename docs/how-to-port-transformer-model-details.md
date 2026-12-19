@@ -6361,3 +6361,9 @@ and MLX's waited 6 s before timing; llama-bench -r 5 timed its first second: a 1
 (fast vs fast) / 0.89 (sustained vs sustained). Every engine's runner must apply the same rule (bench_gemma4_baselines:
 llama-bench reps sized so samples count only after W s of back-to-back reps). When a forward pass loses while every
 kernel of it wins at L1, trace per-call GPU time of both processes before touching a kernel.
+
+**Chain length for tiny decode kernels (2026-12-20).** A 12-40 us call chained 16 times is ~0.5 ms of GPU work: the
+clock never ramps, and the same arm read 19.7 then 26.3 us in one recording (decode attention, Gemma 4 26B); split-key
+"wins" at CHAIN 16 were noise. CHAIN 96 (~1-4 ms per sample) gave cells within ~1 %. Size CHAIN so one sample is
+>= ~1 ms of GPU time. Also: an in-forward per-kernel profile (LOKINFER_PROFILE) inflates tiny kernels (8-10 us for
+a one-row norm), so take per-op costs of small kernels from long-chain L1 cells, not from the profile table.

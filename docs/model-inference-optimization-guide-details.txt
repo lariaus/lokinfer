@@ -338,6 +338,8 @@ Both engines of a race must sit the SAME time under load before their timed wind
 GPU keeps its fast state ~4-6 s, then every engine slows ~20 %; ours timed after a 6 s warm-up vs llama-bench -r 5
 (its first second) read 1.063 where the matched ratio was 0.87-0.89. Check with a Metal System Trace of each engine's
 own process (per-call GPU busy from metal-gpu-intervals), not with a kernel change.
+Size L1 dependent chains so one sample is >= ~1 ms of GPU time (2026-12-20, Gemma 4 26B decode): 16 x a 12-40 us
+kernel never ramps the clock (the same arm read 19.7 / 26.3 us in one recording); CHAIN 96 gave ~1 % cells.
 Full method + tools: docs/impl-notes/beating-llama-cpp.md, bench/llama_compare/.
 
 

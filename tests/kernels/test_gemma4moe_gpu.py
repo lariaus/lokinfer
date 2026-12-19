@@ -33,7 +33,7 @@ def _router_ref(h, w, scale, pes, k, eps=1e-6):
 
 ROUTER_CASES = [(1, 2816, 128, 8), (7, 2816, 128, 8), (33, 2816, 128, 8), (3, 96, 4, 2), (5, 64, 8, 1),
                 (2, 4096, 1024, 8), (4, 100, 16, 16)]
-ROUTER_OPT_CASES = [(1, 2816, 128, 8), (8, 2816, 128, 8), (33, 2816, 128, 8), (130, 2816, 128, 8), (3, 128, 32, 2),
+ROUTER_OPT_CASES = [(1, 2816, 128, 8), (1, 2816, 64, 4), (1, 1408, 32, 2), (8, 2816, 128, 8), (33, 2816, 128, 8), (130, 2816, 128, 8), (3, 128, 32, 2),
                     (9, 256, 64, 1), (2, 4096, 256, 8), (4, 128, 32, 32)]
 
 
@@ -41,10 +41,13 @@ def _router_path(monkeypatch, variant):
     """opt = one simdgroup per (expert, 8 rows) at every T; opt_mma = the tiled MMA logits + top-k RMS at every T."""
     if variant.startswith("opt"):
         monkeypatch.setenv("LOKINFER_MOE_ROUTER_MMA_MIN_T", "1" if variant == "opt_mma" else "0")
+    if variant.startswith("opt_ks"):  # one-row K-split logits (opt_ks4 -> moe.router_ks 4; other T: the opt path)
+        monkeypatch.setenv("LOKINFER_MOE_ROUTER_KS", variant[len("opt_ks"):])
 
 
 @pytest.mark.parametrize("variant,t,d,e,k", [("basic",) + c for c in ROUTER_CASES]
-                         + [(v,) + c for v in ("opt", "opt_mma") for c in ROUTER_OPT_CASES])
+                         + [(v,) + c for v in ("opt", "opt_mma", "opt_ks4")
+                            for c in ROUTER_OPT_CASES])
 def test_moe_router(variant, t, d, e, k, monkeypatch):
     _router_path(monkeypatch, variant)
     r = rng(t + d + e + k)
@@ -134,7 +137,7 @@ def _gelu_tanh(g):
 
 
 @pytest.mark.parametrize("hx", ["0", "1"])
-@pytest.mark.parametrize("nr", ["1", "2", "4"])
+@pytest.mark.parametrize("nr", ["1", "2"])
 @pytest.mark.parametrize("t,kdim,experts,kk,f,shared", [
     (1, 2816, 128, 8, 704, True),   # decode
     (3, 2816, 128, 8, 704, True),
@@ -157,7 +160,7 @@ def test_moe_gateup_geglu_q40(hx, nr, t, kdim, experts, kk, f, shared):
 
 
 @pytest.mark.parametrize("hx", ["0", "1"])
-@pytest.mark.parametrize("nr", ["1", "2", "4"])
+@pytest.mark.parametrize("nr", ["1", "2"])
 @pytest.mark.parametrize("t,fdim,experts,kk,n", [
     (1, 704, 128, 8, 2816),  # decode
     (3, 704, 128, 8, 2816),

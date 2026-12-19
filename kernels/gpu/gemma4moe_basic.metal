@@ -169,6 +169,42 @@ template [[host_name("lk_moe_router_logits_8")]] kernel void lk_moe_router_logit
     const device half*, const device float*, const device float*, device float*, constant LkMoeLogitsParams&, uint2,
     uint, uint);
 
+// ---- one-row router logits, K split (G26X.8, moe.router_ks): one threadgroup per expert, NS simdgroups each take a
+// contiguous D / NS slice (lanes stride it by float4), partial dot + sum of squares reduced in threadgroup memory in
+// simdgroup order (deterministic). Grid (E, 1) threadgroups of 32 NS. Requires D % (4 NS) == 0.
+template <int NS>
+kernel void lk_moe_router_logits_ks(const device half* h [[buffer(0)]], const device float* w [[buffer(1)]],
+                                    const device float* scale [[buffer(2)]], device float* logits [[buffer(3)]],
+                                    constant LkMoeLogitsParams& p [[buffer(4)]], uint2 tg [[threadgroup_position_in_grid]],
+                                    uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+  threadgroup float2 part[NS];
+  const uint e = tg.x, n4 = p.d / 4, per = n4 / NS, c0 = sg * per;
+  const device float4* w4 = (const device float4*)(w + size_t(e) * p.d);
+  const device float4* s4 = (const device float4*)scale;
+  const device half4* h4 = (const device half4*)h;
+  float acc = 0.f, ss = 0.f;
+  for (uint c = c0 + lane; c < c0 + per; c += 32) {
+    const float4 ws = w4[c] * s4[c];
+    const float4 x = float4(h4[c]);
+    acc = fma(ws.x, x.x, fma(ws.y, x.y, fma(ws.z, x.z, fma(ws.w, x.w, acc))));
+    ss = fma(x.x, x.x, fma(x.y, x.y, fma(x.z, x.z, fma(x.w, x.w, ss))));
+  }
+  acc = simd_sum(acc);
+  ss = simd_sum(ss);
+  if (lane == 0) part[sg] = float2(acc, ss);
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (sg == 0 && lane == 0) {
+    float2 t = part[0];
+    for (int i = 1; i < NS; ++i) t += part[i];
+    logits[e] = t.x * rsqrt(t.y / float(p.d) + p.eps) * p.root;
+  }
+}
+#define LK_MOE_RKS(NS)                                                                                                  \
+  template [[host_name("lk_moe_router_logits_ks" #NS)]] kernel void lk_moe_router_logits_ks<NS>(                      \
+      const device half*, const device float*, const device float*, device float*, constant LkMoeLogitsParams&,     \
+      uint2, uint, uint);
+LK_MOE_RKS(4)
+
 // ---- top k per row: one simdgroup per row (E <= 256: E / 32 logits per lane), k rounds of a butterfly argmax
 // (value desc, then the lowest index), NaN as -inf; weights = softmax over the k logits x pes[id]. Grid (ceil(T / 4))
 // threadgroups of 128 (4 rows each).

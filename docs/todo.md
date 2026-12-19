@@ -209,6 +209,10 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       Search online first: async decode / prefill chunk policies in llama.cpp server, mlx-lm, vLLM.
 - [ ] G26X.8 surpass ourselves: ladder + floors, next levers
       Search online first: per lever.
+      00:05 fr2 few-row MMA experts kernel (half decode in MMA registers): lost everywhere (moex 128@0 1.37-1.74x,
+      51@1180 1.255 vs default 0.75), reverted. 00:27 decode (CHAIN 96 L1): sliding decode attention 64-key splits
+      below a full window (1@383 16.2 -> 13.0 us) + router K-split (ffn 1 157 -> 152 us) adopted; dense NR 4, fused
+      post2 + router: no gain (off). Next: L2 decode check of the new defaults, then prefill experts at 1024 rows.
 - [ ] G26X.9 tests + docs + diaries + commit
       Search online first: none.
 

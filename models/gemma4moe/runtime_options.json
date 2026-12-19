@@ -33,6 +33,11 @@
   "f16.q8_tile_small": "64x32",
   "_why_f16.q8_tile_small": "see _why_f16.q40_k64_tiles (G26X): only the o GEMM at 128 rows and ffn 128's dense GEMMs land on the small tile among the E2E shapes.",
   "f16.q40_k64_min_n": "2817",
-  "_why_f16.q40_k64_min_n": "2026-12-19 G26X L1 widening (ab_gpu_time ARMS vs MLX, both arm orders): the o GEMM (N 2816) leaves the k64 window, so at 256 rows (176 tiles) it runs 64x64: oq 256 0.978 -> 0.932, og 256 0.974 -> 0.928; ffn 256 (dense down N 2816) unchanged 0.880 -> 0.877 vs llama.cpp; the q GEMMs keep the k64 tile (q at 128 rows)."
+  "_why_f16.q40_k64_min_n": "2026-12-19 G26X L1 widening (ab_gpu_time ARMS vs MLX, both arm orders): the o GEMM (N 2816) leaves the k64 window, so at 256 rows (176 tiles) it runs 64x64: oq 256 0.978 -> 0.932, og 256 0.974 -> 0.928; ffn 256 (dense down N 2816) unchanged 0.880 -> 0.877 vs llama.cpp; the q GEMMs keep the k64 tile (q at 128 rows).",
+  "g4.dec_split_keys": "64,0",
+  "g4.dec_min_splits": "4,15",
+  "_why_g4.dec_split_keys": "2026-12-20 G26X.8 (ab_gpu_time g4as vs llama.cpp, CHAIN 96, A B A): sliding decode attention below a full window split into <= 64-key pieces, at least 4 splits (8 kv heads x 1 split = 8 threadgroups on 38 cores; the FlashAttention-2 split-KV heuristic: fill the cores): 1@383 16.2 / 16.3 -> 13.0 us (0.847 -> 0.660 vs llama.cpp); 1@128 12.0 -> 12.1 (neutral); full window (>= 1023 keys) unchanged: g4.dec_full_split_keys 208 stays the best (128 / 96 / 352: +0.5 / +3 / +8 us). CHAIN 16 races of these ~12-40 us cells were clock noise (same arm 19.7 vs 26.3 us).",
+  "moe.router_ks": "4",
+  "_why_moe.router_ks": "2026-12-20 G26X.8 (ab_gpu_time ffn 1 vs llama.cpp, CHAIN 96, A ... A): the one-row router logits as one threadgroup per expert with the 2816-long dot split over 4 simdgroups (128 threadgroups; was 32: one simdgroup per expert, 4 per threadgroup): ffn 1 158.8 / 157.1 -> 151.6 us (ks 2 / 8 / 11: 152.9 / 150.7 / 153.3). Dense decode NR 4 (moe.dn_nr / moe.gu_nr 4, instances tried then deleted): dn 153.7 vs 155.5 / 155.8 (tie), gu 160.7 (worse): defaults stay 2; the ks 2 / 8 / 11 instances deleted."
  }
 }

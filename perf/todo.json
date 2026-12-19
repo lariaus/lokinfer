@@ -51,7 +51,7 @@
     },
     {
      "status": "doing",
-     "title": "G26X.8 surpass: fr2 experts kernel (half decode in MMA regs)",
+     "title": "G26X.8 surpass: decode levers (attn split, router K-split adopted); next: L2 decode check",
      "eta_hours": 6
     },
     {
