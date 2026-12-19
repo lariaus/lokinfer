@@ -44,6 +44,12 @@ design: run it on the optimized ones). On the iPhone the 20 min ones skip (KV ca
 `MAX_CAP["iphone"]` = 6656 tokens; 2026-11-14). Add longer contexts to slow / long, not new code paths: those belong in the
 default tier.
 
+**Which tier to run (user, 2026-12-19):** at the end of a step, a port or a phase, run the **normal suite only**:
+`scripts/test.sh` = Catch2 unit + lit + plain `pytest` (default tier). Do **not** run the long / optional tiers
+(`--run-slow`, `--run-long`, the megakernel tests, the long E2E tests) unless the user asks for them or starts a
+pre-tag full test. A port's own golden model test (`tests/models/test_<model>.py --run-slow`) is the only exception,
+when a change touches that model's forward pass.
+
 ## Rules
 
 - **Test through graphs, not kernels in isolation.** The runtime overhead is ~320 ns per one-kernel graph call (LPM off, 2026-11-02), so a

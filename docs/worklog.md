@@ -2795,3 +2795,5 @@ Night (phone back, autonomous):
 - 03:00-03:06: Q38.6b closed: machine-state stamp + ab_gpu_time ci95 / win_frac proven on today's races, adopted in docs/benchmarking.md.
 - 03:07-03:52: Q8_0 GEMV subnormal decode (8x1s): ba 2.8 -> 2.0 us, decode neutral; adopted for qwen38; golden --run-slow 7 passed.
 - 03:53-05:10: 128-row K-quant GEMM diagnosed (72 % of f32 peak; big2 / split-K-off lost); 8-row decode GEMVs re-tried by mistake (reverted 12-18 for an L1 loss): same result, reverted.
+- 05:00-06:45: Q5_K decode GEMV v32s + one-pass simdgroup count: L1 q5k M=1 -0.6..-4 %, sustained decode -3.2 %; adopted, golden passed. User: "perf goals reached".
+- 06:35-06:58: Q38.16 closed: doc sweep, test-tier rule documented, normal Mac suite green (17800 passed, 3 pytest shards ~12 min).

@@ -22,7 +22,7 @@ dashboard TODO. Diary: [optimization-diaries/qwen38-27b-q5km-mac-gpu.md](../opti
 | Q38.11-12 first optimization (L1) | done 2026-12-18 06:51: 154 / 154 cells ahead of MLX (geomean 0.757, max ratio 0.990); accepted by the user 09:27 |
 | Q38.13 results + homepage | done 2026-12-18 21:15: 8 / 8 cases on perf/results.html |
 | Q38.14-15 beat everyone (L1 + L2) | done, user-confirmed 2026-12-19 ("perf goals reached"): L1 154 / 154 (geomean 0.753), L2 re-recorded 2026-12-19 02:36, 8 / 8 ahead (0.651-0.800, docs/models/qwen38.md) |
-| Q38.16 doc sweep | 2026-12-19: model doc, details docs, guide details, diary, this table swept; full Mac test suite (scripts/test.sh) run before closing |
+| Q38.16 doc sweep | done 2026-12-19 (unit 95 / 95, lit 30 / 30, pytest 17800 passed): model doc, details docs, guide details, diary, this table swept; normal Mac test suite (scripts/test.sh: unit + lit + default pytest; not the long / optional tiers) run before closing |
 
 ## Q38.1: the model
 

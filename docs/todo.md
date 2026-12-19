@@ -236,10 +236,13 @@ the recorded page and agrees.
       C=1024 -3.3 % (4x4v32s); L1 K 5120 cells -3..-4 %; balanced L1 guard race of qo / zout / gate / gatedown running.
       Status 06:34: DONE, user-confirmed 2026-12-19 ("perf goals reached"): L1 154 / 154, L2 8 / 8 recorded. The
       Q5_K v32s GEMV stays uncommitted pending the golden test (see diary).
-- [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests
+- [x] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + normal Mac test suite
       Status 21:28: docs swept (models/qwen38.md L2 table + measuring, port / transformer details, plan table, time
       accounting). Tests: unit 95 / 95, lit 30 / 30, tests/models/test_qwen38.py --run-slow 7 passed / 3 skipped; the
       full pytest tier projected ~2.5 h (3 % in 5 min) and was stopped: it runs at the pre-tag full test.
+      Status 06:58: DONE. Docs swept again (model doc L2 table, guide / port details, plan, time accounting, test-tier
+      rule in correctness-testing.md). Normal Mac suite green: unit 95 / 95, lit 30 / 30, pytest 17800 passed / 0 failed
+      (3 shards by file, ~12 min). Qwen3.8 port COMPLETE (forward pass, Mac GPU), user-confirmed 2026-12-19.
 
 - Done since: v0.0.3 full test + tag (T, 2026-12-08) and the embedding options (E, 2026-12-08: LOKINFER_MODELS, next tag); both archived.
 - **iPhone Llama-3.2-1B f16 decode megakernel (K) COMPLETE, user-approved 2026-12-14**: forward pass x1.001-1.009

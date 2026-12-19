@@ -446,4 +446,6 @@ Method and history: [impl-notes/beating-llama-cpp.md](impl-notes/beating-llama-c
 ## Step 16: Final doc sweep
 
 `docs/models/<model>.md` (the model in depth), this file refined with what the port taught, the plan doc closed, the
-diaries, the todo lists, then the full test.
+diaries, the todo lists, then the **normal** test suite (`scripts/test.sh`: unit + lit + default pytest; split pytest
+into 2-3 processes by file to cut the wall time). Not the long / optional tiers (`--run-slow`, `--run-long`,
+megakernels): those run only in a pre-tag full test or when the user asks ([correctness-testing.md](correctness-testing.md)).
