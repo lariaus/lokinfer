@@ -329,6 +329,21 @@ or 78.2 ms on two "cool" runs and kernel time grew 58 -> 72 ms over 20 calls. Re
 --samplers gpu_power -i 250`) when decode rows disagree, alternate engines, and record decode cards in their own
 session after scripts/mac_wait_cool.py.
 
+### Machine-state stamp and per-race statistics (adopted 2026-12-19, Qwen3.8 port)
+
+- `scripts/mac_box_state.py`: one line per 3 s window with the swap-in rate (the signal; swap *used* is not), free +
+  purgeable + inactive GB, die temperature, thermal pressure and state, and busy processes; `quiet` when nothing
+  stands out. `LOKINFER_BOX_STAMP=1` stamps every MLX case of bench/models/bench_qwen38_baselines.py. Proven on
+  2026-12-18 / 19: every race that drifted (sustained decode 83 -> 118 ms within 8 arms) ran at thermal pressure 2,
+  which the stamp reads (same value as `notifyutil -g com.apple.system.thermalpressurelevel`). Stamp before a race or
+  a record; at pressure 2 wait (scripts/mac_wait_cool.py) or alternate the arms tightly and say so in the notes.
+- `bench/external/ab_gpu_time.py` always writes `ci95` (bootstrap 95 % interval of the median paired ratio) and
+  `win_frac` (share of block pairs ours wins) into the RESULTS JSON; `AB_STATS=1` prints them. Proven 2026-12-18: the
+  two anomalous q5k:gate M = 1 runs of a guard race (ours 402 / 430 us instead of ~171) carried ci95 up to 1.38 /
+  1.42 and win_frac 0.38, every clean run a ci95 narrower than 0.5 % and win_frac 1.0. Rule: a run with win_frac <
+  0.75 or a ci95 wider than ~2 % is void, re-run it; a flip needs the whole ci95 below 1. Same-session arm races
+  (O N N O) still decide between our own variants: ci95 is within one run and does not see drift between runs.
+
 ## Benchmark fast without losing the answer (user, 2026-12-10: "running too much is crazy")
 
 Every level (kernel, forward pass, E2E) answers one question: do we beat the fastest reference at the E2E shapes.

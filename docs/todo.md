@@ -75,13 +75,17 @@ the recorded page and agrees.
       2026-12-18 21:17: done. MLX + llama.cpp re-recorded in the L2 sessions (same session as ours). oMLX / Rapid-MLX
       checked: serving layers (batching, tiered KV cache) over mlx-lm's model code and MLX kernels, so a batch-1
       forward pass = the MLX row (sources: github.com/jundot/omlx releases, pypi rapid-mlx README).
-- [~] Q38.6b measurement / tooling review (user request 2026-12-17): read the external measurement study, verify each
+- [x] Q38.6b measurement / tooling review (user request 2026-12-17): read the external measurement study, verify each
       claim against the tools here, adopt what helps as EXPERIMENTAL (diary "Measurement / tooling review")
       Search online first: macOS swap-in rate / memory pressure as benchmark noise; Metal pipeline hint
       threadGroupSizeIsMultipleOfThreadExecutionWidth; bootstrap CI for paired A/B ratios.
       Status 21:22: read fully; prof-lokinfer already beats it on registers / spills / disassembly; new experimental
       scripts/mac_box_state.py (swap-in rate, heat, busy procs; wired in bench_qwen38_baselines behind
       LOKINFER_BOX_STAMP=1) + ab_gpu_time ci95 / win_frac (AB_STATS=1). Next: prove or drop each on the Q5_K steps.
+      Done 03:05 (2026-12-19): both adopted (docs/benchmarking.md "Machine-state stamp and per-race statistics"): the
+      stamp reads the thermal pressure that voided the drifting races; ci95 / win_frac flagged the two anomalous guard
+      runs. Hypotheses: sustained clock cap proven (L2 warm-up); hand-hoisted row bases tested 12-18, worse (GPRs);
+      first-call ramp covered by the warm-up.
 - [x] Q38.7 basic implementation + op tests (new ops: Q5_K GEMV / GEMM, GDN recurrence, conv1d state, gated norm,
       gated attention, mRoPE)
       Search online first: lokinfer Q4_K / Q6_K paths (bits 41 / 61 / 62), docs/correctness-testing.md.

@@ -843,3 +843,10 @@ gated_delta_net.metal; mlx-lm 0.32.2 kernels/gated_delta.py, models/qwen3_5; MLX
   99.8 / 132.3 (0.754); vs llama.cpp: prefill 128 1003 / 1337, 512 3654 / 5227, 2048 14095 / 21667 (0.651). The page
   keeps each case's fastest recorded reference, so prefill 128 / 512 compare with the cooler 21:15 MLX rows (0.762 /
   0.747): results.html 8 / 8.
+- Research (agent reading MLX quantized.h / quantized.cpp, llama.cpp mul_mm.metal / mul_mv_mma.metal, metal-flash-attention
+  GEMM descriptors, metal-benchmarks): on M1 / M2 simdgroup MMA runs on the F32 pipes (f16 = f32 rate), threadgroup
+  bandwidth is weak; ideas: weight fragments in registers (WM = 1), MMA on raw quants with scales after, loads before
+  the barrier, M-tiles adjacent in the grid (llama.cpp dispatches token tiles fastest), MLX qmm fixed 32x32 tiles.
+- Tried: M-tiles adjacent in the grid for the direct K-quant GEMM (swizzle_log 2, setting f16.qk_swizzle): q5k:gate
+  128 rows 2854.3 / 2853.6 / 2853.7 / 2856.3 us, qo 128 equal, qo 512 8245 / 8416 / 8593 / 8564 (noise): no gain
+  (MMA-bound, weight tiles already shared through the cache). Reverted.
