@@ -89,7 +89,7 @@ Reuse: the Gemma 4 31B port (attention, norms, RoPE, head, Q4_0 GEMV / GEMM fami
     decode 1.09 / 1.08 / 1.16 / 1.18 x)
       Search online first: per kernel at the time (rules: every step its own search).
 - [x] G26.13 results.html entries + homepage shapes (L2 record vs the fastest reference) (08:56: 8 cases on the page, summary 8 / 8)
-- [ ] G26.14-15 beat every reference on every case (L1 then L2) -- page 8 / 8 since 08:56 (11:15 vs the stronger llama.cpp -ub 2048: prefill 2048 1.16x); widening the thin margins
+- [ ] G26.14-15 beat every reference on every case (L1 then L2) -- page 8 / 8 since 08:56 (11:15 vs the stronger llama.cpp -ub 2048: prefill 2048 1.16x; 11:59 prefill 128 / 512 1.12 / 1.08x); widening the thin margins
       (10:40: L1 moe re-raced 0.501 .. 0.903; L2 re-recorded 8 / 8: prefill 1.45 / 1.09 / 1.07 / 1.25 x, decode
       1.24 / 1.28 / 1.25 / 1.32 x vs the fastest reference)
       Search online first: per kernel / per experiment.

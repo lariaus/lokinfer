@@ -209,3 +209,6 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
 - 11:51 L1 moe re-race (router MMA in): 0.482 / 0.623 / 0.792 / 0.850 / 0.895 at rows 1 / 16 / 128 / 512 / 1024 (10:26:
   0.501 / 0.599 / 0.781 / 0.903 / 0.884): 512 improves (router MMA); the others are unchanged code within noise ->
   scorecard takes the 512 cell only.
+- 11:52-11:59 L2 re-record (router MMA; mac_wait_cool.py before each case): prefill 128 150.41 ms (was 155.19, 1.12x
+  vs llama.cpp), 512 466.15 (was 470.37, 1.08x), 2048 read 2139.65 vs the recorded 2090.05 (that path is unchanged
+  but for the router: kept the faster row). Page 8 / 8.
