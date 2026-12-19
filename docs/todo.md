@@ -158,15 +158,15 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       REF=llamacpp = llama.cpp's own ggml graph in the race process (bench/external/ggml_ref.py); ab_gpu_time disk
       guard after a 7.5 GB orphan trace filled the disk at 17:10)
       Search online first: llama.cpp test-backend-ops perf (per-op Metal timing), MLX op equivalents.
-- [ ] G26X.4 L1 scorecard at every E2E shape, losers listed (17:58: 50 / 52 cells measured vs both (emb pending);
-      44 won, 6 losers vs the faster reference: global prefill attention 51@1180 1.026, 1024@3072 / 5120 / 7168
-      1.019 / 1.030 / 1.050 (MLX); og 128 1.000, oq 128 1.005 (llama.cpp))
+- [x] G26X.4 L1 scorecard at every E2E shape, losers listed (18:58: 52 / 52 cells measured vs both references,
+      docs/impl-notes/gemma4-26b-e2e-l1-scorecard.md + perf/l1/gemma4-26b-e2e-mac-l1.jsonl)
       Search online first: per kernel family (previous scorecard + diaries, then the reference kernels' sources).
-- [ ] G26X.5 L1 losers fixed, thin margins widened (17:56 flipped: qkv / qkg / og 51 (f16.q8_big_min_rows 48);
-      narrowed: global attention (g4.pf_bq_chunk_mb 256, g4.pf_blocked512_long 48:1024); rejected 18:08: double-
-      buffered P V (5-10 % slower), MLX-style split-K at 51 rows; 18:20 flipped: oq 51 0.964 (f16.q40_k64_unaligned 40,100);
-      doing 18:35: global attention long keys + 51@1180; next: global P V at long keys, oq / og 128 vs llama.cpp)
-      Search online first: per loser.
+- [ ] G26X.5 L1 losers fixed, thin margins widened (18:58: 0 losers, 52 / 52 ahead; flipped: qkv / qkg / og 51, oq 51,
+      global attention 51@1180 / 3072 / 5120 / 7168 (g4.pf_bq_overlap 2), oq 128, og 128 / 256 (split-K off);
+      rejected: double-buffered P V, split-K at 51 rows, 32x64 tile, 288 MB chunk; doing: widen the thin cells
+      (global attention 1024@3072 / 5120 / 7168 0.999 / 0.992 / 0.990: P V 7.3 vs 9.1 TF/s; ffn 1024 0.975, og 256
+      0.976, oq 256 0.978, g4asq 51@1180 0.984) to <= ~0.97)
+      Search online first: per cell (P V: MLX steel GEMM loop vs ours, Apple GPU float MMA staging).
 - [ ] G26X.6 L2 forward pass at every E2E shape vs llama.cpp + MLX
       Search online first: llama.cpp / mlx-lm forward loops at chunked prefill + long-context decode.
 - [ ] G26X.7 L3 pipeline levers + recorded session (all engines)

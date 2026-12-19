@@ -507,6 +507,8 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "Gemma 4 blocked hd 512 prefill attention: score GEMM per query head on the lkm::Gemm 64x64x32 core (1, default) or the folded-row kernel (0)"},
       {"g4.pf_bq_bn", "LOKINFER_G4_PF_BQ_BN", "model",
        "Gemma 4 blocked hd 512 prefill attention: P V kernel below g4.pf_bq_long_keys keys, 64 (default: 64 x 64 tiles) or t256"},
+      {"g4.pf_bq_overlap", "LOKINFER_G4_PF_BQ_OVERLAP", "model",
+       "Gemma 4 blocked prefill attention: 0 (default) every dispatch after a barrier, 1 = P V beside the next chunk's score GEMM, 2 = 1 + all score GEMMs then all P V when every chunk has its own slot"},
       {"g4.pf_bq_slots", "LOKINFER_G4_PF_BQ_SLOTS", "model",
        "Gemma 4 blocked hd 512 prefill attention: scratch slots (score chunks in flight), 2 (default) .. 4"},
       {"f16.q40_k64_tiles", "LOKINFER_F16_Q40_K64_TILES", "model",

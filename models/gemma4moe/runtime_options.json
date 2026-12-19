@@ -6,11 +6,10 @@
   "_why": "2026-12-19: the 31B port's values (models/gemma4/runtime_options.json: early commit split the decode step into command buffers the GPU waited on); re-checked for this model at L2.",
   "g4.pf_blocked512": "160",
   "_why_g4.pf_blocked512": "2026-12-19 L1 (ab_gpu_time g4ag, CHAIN 16, vs MLX): the hd 512 global prefill attention on the blocked GEMM path from 160 rows (default 512): 256@0 1.098 -> 0.878, 192@0 1.112 -> 0.946, 512@0 unchanged 0.678; at 128@0 the flash kernel stays (0.914 vs blocked 1.022).",
-  "f16.q8_splitk": "256",
-  "f16.q8_splitk_min_k": "8192",
-  "f16.q40_k64_tiles": "64,384",
-  "_why_f16.q8_splitk": "2026-12-19 L1 (ab_gpu_time, ours / MLX, A B C C B A): og 128 (global o, K 8192: 88 64x64 tiles) split-K to 256 threadgroups 0.984 -> 0.962; oq 128 (sliding o, K 4096) loses with it (0.987 -> 0.990) -> K >= 8192 only.",
-  "_why_f16.q40_k64_tiles": "2026-12-19 L1: the 32x32x64 tile from 64 tiles of the 64x64 grid (default 200): oq 128 0.986 -> 0.976; qkv / qkg / mlp 128 unchanged.",
+  "f16.q8_splitk": "0",
+  "f16.q40_k64_tiles": "100,384",
+  "_why_f16.q8_splitk": "2026-12-19 G26X (ab_gpu_time ARMS, CHAIN 4): split-K off. The global o GEMM (K 8192) without split: og 128 1.001 -> 0.939 vs llama.cpp (ours 1588 -> 1490 us), og 51 0.950 -> 0.933 and og 256 1.011 -> 0.976 vs MLX (the 64x32 / k64 tiles fill the GPU without the partials + reduce). Earlier (12-19 morning, before those tiles): split 256 at K >= 8192 had won og 128 vs MLX 0.984 -> 0.962.",
+  "_why_f16.q40_k64_tiles": "2026-12-19 L1: the 32x32x64 tile from 64 tiles of the 64x64 grid (default 200): oq 128 0.986 -> 0.976; qkv / qkg / mlp 128 unchanged. G26X 18:50 (vs llama.cpp): from 100 tiles + f16.q8_tile_small 64x32, so the o GEMM at 128 rows (88 tiles) runs 64x32 tiles (176 threadgroups, llama.cpp's count): oq 128 1.008 -> 0.935 (ours 850 -> 790 us); ffn 128 0.766 -> 0.753; og 128 unchanged (its o GEMM splits K).",
   "f16.q8_big_min_rows": "48",
   "_why_f16.q8_big_min_rows": "2026-12-19 G26X L1 (ab_gpu_time ARMS, ours / ref): the 64x64 tiles from 48 rows (default 64) for the 51-row multiturn suffix: qkv 51 1.053 -> 0.968 vs llama.cpp (0.978 -> 0.899 vs MLX), qkg 51 1.030 -> 0.876, og 51 1.075 -> 0.943 vs MLX; oq 51 unchanged (its o GEMM is below the 64-tile minimum); 48..63 rows only.",
   "g4.pf_bq_chunk_mb": "256",
@@ -18,6 +17,10 @@
   "g4.pf_blocked512_long": "48:1024",
   "_why_g4.pf_blocked512_long": "2026-12-19 G26X L1 (g4agq vs MLX): the blocked path also for >= 48-row chunks with >= 1024 keys: the 51-row multiturn suffix at 1231 keys 1.339 -> 1.029 (still behind MLX: G26X.5); 128@0 (128 keys) keeps the flash kernel.",
   "f16.q40_k64_unaligned": "40,100",
-  "_why_f16.q40_k64_unaligned": "2026-12-19 G26X L1 (ab_gpu_time, CHAIN 4): 51-row chunks (off the 32 grid) take the 64-deep K tile when the 64x64 grid has 40..100 threadgroups (o 2816 and q 4096 at 51 rows): oq 51 vs MLX 1.069 -> 0.964; qkv / qkg / og / ffn 51 unchanged (0.972 / 0.881 / 0.949 / 0.717); a 40..384 window took qkg 51 (144 tiles) off its 64x64 tile: 0.882 -> 0.948."
+  "_why_f16.q40_k64_unaligned": "2026-12-19 G26X L1 (ab_gpu_time, CHAIN 4): 51-row chunks (off the 32 grid) take the 64-deep K tile when the 64x64 grid has 40..100 threadgroups (o 2816 and q 4096 at 51 rows): oq 51 vs MLX 1.069 -> 0.964; qkv / qkg / og / ffn 51 unchanged (0.972 / 0.881 / 0.949 / 0.717); a 40..384 window took qkg 51 (144 tiles) off its 64x64 tile: 0.882 -> 0.948.",
+  "g4.pf_bq_overlap": "2",
+  "_why_g4.pf_bq_overlap": "2026-12-19 G26X L1 (g4agq vs MLX, A / B arms): the blocked attention's dispatches had all run after barriers (default barrier policy); all chunks in their own slots -> all score GEMMs, one barrier, all P V: 51@1180 1.048 -> 0.862, 1024@3072 1.017 -> 0.999, 5120 1.029 -> 0.992, 7168 1.015 -> 0.990, 1024@1024 0.924 -> 0.917 (mode 1, P V beside the next score GEMM only: 1.055 / 1.011 / 1.041 / 1.019 / 0.942).",
+  "f16.q8_tile_small": "64x32",
+  "_why_f16.q8_tile_small": "see _why_f16.q40_k64_tiles (G26X): only the o GEMM at 128 rows and ffn 128's dense GEMMs land on the small tile among the E2E shapes."
  }
 }

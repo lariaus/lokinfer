@@ -981,6 +981,7 @@ def make_g4_attnq(t, pos):
     args = [lq, lqg, lkg, linv, ltail, P] + [a for kv in LKV for a in kv]
     types = [T(a) for a in args[:6]] + [lk.MutableType(a.dtype, list(a.shape)) for a in args[6:]]
     mod = lk.compile(own, input_types=types, options=opts)
+    _save_lkm(mod, args)
 
     def f_own():
         mod(*args)

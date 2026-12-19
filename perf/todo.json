@@ -30,13 +30,13 @@
      "eta_hours": 0
     },
     {
-     "status": "doing",
-     "title": "G26X.4 L1 scorecard: 50 / 52 measured, 44 won, 6 losers",
-     "eta_hours": 2
+     "status": "done",
+     "title": "G26X.4 L1 scorecard: 52 / 52 measured, all ahead",
+     "eta_hours": 0
     },
     {
      "status": "doing",
-     "title": "G26X.5 L1 losers fixed (4 flipped; doing: global attention long keys)",
+     "title": "G26X.5 L1: 0 losers; widening 7 thin cells",
      "eta_hours": 8
     },
     {
@@ -68,7 +68,7 @@
    "phases": [
     "G26X"
    ],
-   "done": 4,
+   "done": 5,
    "total": 10
   }
  ]

@@ -284,3 +284,24 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   sides ran ~40 % slower than at 18:00 in this window: GPU clocks / another GPU user; ratios still paired). 32 x 64
   Q4_0 k64 tile (llama.cpp's 32-row x 64-weight-row orientation, 8 accumulators per simdgroup): oq 128 1.030 -> 1.076,
   og 128 0.999 -> 1.027 vs llama.cpp -> rejected, removed.
+- 18:39-18:48 diagnose before guessing (prof-lokinfer run --dispatch-times on the race cell's module, saved with the
+  new SAVE_LKM hook of the g4ag* cases): 1024@7168 = 31 ms attention: score GEMM (lk_g4_gqk_hm) ~7.1 ms per kv head
+  (~9.1 TF/s), P V (lk_g4_gpv8) ~8.8 ms per kv head (~7.3 TF/s). And the timestamps run strictly in sequence: every
+  dispatch defaults to a barrier (GpuContext::nextBarrier_ resets to true after each), so "the score GEMM of chunk
+  c + 1 runs beside chunk c's P V" (the 12-15 design) never happened. New g4.pf_bq_overlap: 1 = no barrier before
+  P V(c) (its scores were complete at the barrier before the next score GEMM; distinct slots), 2 = all chunks in
+  their own slots -> all score GEMMs, one barrier, all P V (51@1180: the P V grid 56 -> 112 threadgroups). Attention
+  tests green on both, chunk 1 MB (many chunks) and 256 MB.
+- 18:35-18:48 race (vs MLX, arms {} / overlap 1 / overlap 2): 51@1180 1.048 / 1.055 / 0.862, 1024@1024 0.924 /
+  0.942 / 0.917, @3072 1.017 / 1.011 / 0.999, @5120 1.029 / 1.041 / 0.992, @7168 1.015 / 1.019 / 0.990 -> overlap 2
+  = gemma4moe default (4 losers flipped; the long-key three only ~1 % ahead: P V speed next). Overlap 1 alone did not
+  help (the next score GEMM and P V compete for the same ALUs; the win is the doubled P V grid + one fewer barrier).
+- 18:48-18:50 oq / og 128 vs llama.cpp decomposed: q 128 alone 0.919, qg 128 alone 0.929 -> the o GEMM + post-norm
+  half loses. o at 128 rows (N 2816, 88 tiles of 64x64) ran the 32x32x64 tile (352 threadgroups); llama.cpp's mul_mm
+  runs 176. Arms: k64 window from 100 tiles (o -> 32x32x32) 1.019; + 64x32 small tile 0.939, confirmed in reversed arm
+  order 0.935 vs 1.008 (ours 790 vs 850 us); ffn 128 guard 0.766 -> 0.753 -> gemma4moe f16.q40_k64_tiles 100,384 +
+  f16.q8_tile_small 64x32. og 128 unchanged by these (its o GEMM splits K: f16.q8_splitk).
+- 18:50-18:52 og 128 (1.001 vs llama.cpp): its o GEMM (K 8192) took split-K (2 slices of 64x64 = 176 threadgroups +
+  a reduce). Arms: no split (min K 16384) 0.939 (ours 1588 -> 1490 us), 4 slices 0.989. Guard vs MLX: og 51 (split
+  into 4 before) 0.950 -> 0.933, og 256 (2 slices; had drifted to 1.011) 0.976 -> split-K off for gemma4moe
+  (f16.q8_splitk 0): with the 64x32 / k64 tiles the direct GEMM fills the GPU and the partials + reduce only cost.

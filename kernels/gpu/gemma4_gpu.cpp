@@ -167,6 +167,10 @@ struct G4DecState {
   // -> blocked 1.029; at 128@0 = 128 keys the flash kernel stays: 0.914 vs blocked 1.022)
   int64_t bqLongRows = 0, bqLongMinKeys = 0;
   int64_t bqSlots = 2;  // g4.pf_bq_slots: scratch slots = chunks in flight (2..4)
+  // g4.pf_bq_overlap (2026-12-19): 0 = every dispatch after a barrier (the default barrier policy serialized the
+  // pipeline below), 1 = P V of chunk c without a barrier (runs beside the score GEMM of chunk c + S - 1), 2 = 1 + when
+  // every chunk has its own slot, all score GEMMs together, one barrier, all P V together
+  int bqOverlap = 0;
   // P V kernels (g4.pf_bq_bn short, g4.pf_bq_bn_long from g4.pf_bq_long_keys keys): pso, output columns per
   // threadgroup, threads
   struct Gpv {
@@ -310,6 +314,7 @@ Status prepareG4Dec(PrepareCtx& pc, const Op&, void** state) {
     }
     s->bqLongKeys = std::stoll(kernelSetting(pc, "g4.pf_bq_long_keys", "1536"));
     s->bqSlots = std::clamp<int64_t>(std::stoll(kernelSetting(pc, "g4.pf_bq_slots", "2")), 2, 4);
+    s->bqOverlap = std::clamp(std::atoi(kernelSetting(pc, "g4.pf_bq_overlap", "0").c_str()), 0, 2);
     s->bqBuf = g4BqBuffer(pc, int(s->bqSlots), s->bqSlotB);
     if (!s->gqk || !s->gpvv[0].pso || !s->gpvv[1].pso || !s->bqBuf) s->bqMin = 0;
   }
@@ -426,10 +431,27 @@ static void runAttentionG4DecImpl(ExecCtx& ctx, const KernelArgs& a, const G4Dec
       // S slots: the scores of chunks c + 1 .. c + S - 1 are computed while chunk c's output runs; a slot is rewritten
       // only after the barrier that follows its lk_g4_gpv
       const int64_t S = st.bqSlots;
-      for (int64_t c = 0; c < std::min(chunks, S - 1); ++c) qk(c);
+      if (st.bqOverlap == 2 && chunks <= S) {  // one slot per chunk: no slot is reused
+        for (int64_t c = 0; c < chunks; ++c) {
+          if (c > 0) g.setNextBarrier(false);
+          qk(c);
+        }
+        for (int64_t c = 0; c < chunks; ++c) {
+          g.setNextBarrier(c == 0);  // after the scores; the P V dispatches are independent of each other
+          pv(c);
+        }
+        return;
+      }
+      for (int64_t c = 0; c < std::min(chunks, S - 1); ++c) {
+        if (c > 0 && st.bqOverlap) g.setNextBarrier(false);  // distinct slots, nothing reads them yet
+        qk(c);
+      }
       for (int64_t c = 0; c < chunks; ++c) {
         g.setNextBarrier(true);  // chunk c's scores written; chunk c - 1's lk_g4_gpv done with its slot
-        if (c + S - 1 < chunks) qk(c + S - 1);
+        const bool issued = c + S - 1 < chunks;
+        if (issued) qk(c + S - 1);
+        // its scores were complete at the barrier above; it reads slot c % S, the score GEMM writes another slot
+        if (issued && st.bqOverlap) g.setNextBarrier(false);
         pv(c);
       }
       return;

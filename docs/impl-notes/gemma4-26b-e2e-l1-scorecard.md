@@ -23,7 +23,7 @@ every row). CHAIN 16 for decode rows, 4 for prefill rows, CHAIN 1 + BLOCK_S 1 fo
 attention at 1024@>=1024: chained evaluations > 100 ms broke the block split). Batch script: one process per case,
 8 blocks per row.
 
-## Scorecard: 44 / 50 cells won (emb: 2 cells pending), 6 losers (18:20: oq 51 flipped by f16.q40_k64_unaligned 40,100; 17:56 confirmation: qkv / qkg / og 51 flipped by f16.q8_big_min_rows 48; g4agq long keys narrowed by g4.pf_bq_chunk_mb 256 + g4.pf_blocked512_long)
+## Scorecard: 52 / 52 cells measured, all ahead of both references (18:58); thin (>= 0.975 vs the faster reference): global prefill attention 1024@3072 / 5120 / 7168 0.999 / 0.992 / 0.990, ffn 1024 0.975, og 256 0.976 (drifted 0.985 -> 1.011 -> 0.976 within the session), oq 256 0.978, g4asq 51@1180 0.984. Flips this phase: qkv / qkg / og 51 (f16.q8_big_min_rows 48), oq 51 (f16.q40_k64_unaligned 40,100), global attention 51@1180 / 3072 / 5120 / 7168 (g4.pf_bq_overlap 2), oq 128 (64x32 tile for the o GEMM at 128 rows), og 128 + og 256 (f16.q8_splitk 0)
 
 | cell | ours / MLX | ours / llama.cpp | vs the faster |
 |---|---|---|---|
@@ -53,23 +53,23 @@ attention at 1024@>=1024: chained evaluations > 100 ms broke the block split). B
 | g4agq 1@1535 | 0.600 | 0.438 | 0.600 |
 | g4agq 1@2175 | 0.584 | 0.469 | 0.584 |
 | g4agq 1@8319 | 0.349 | 0.405 | 0.405 |
-| g4agq 51@1180 | **1.026** | 0.321 | **1.026** |
+| g4agq 51@1180 | 0.862 | 0.321 | 0.862 |
 | g4agq 128@0 | 0.813 | 0.280 | 0.813 |
 | g4agq 256@0 | 0.729 | 0.261 | 0.729 |
 | g4agq 1024@0 | 0.778 | 0.182 | 0.778 |
-| g4agq 1024@1024 | 0.920 | 0.169 | 0.920 |
-| g4agq 1024@3072 | **1.019** | 0.192 | **1.019** |
-| g4agq 1024@5120 | **1.030** | 0.212 | **1.030** |
-| g4agq 1024@7168 | **1.050** | 0.181 | **1.050** |
+| g4agq 1024@1024 | 0.917 | 0.169 | 0.920 |
+| g4agq 1024@3072 | 0.999 (thin) | 0.192 | 0.999 |
+| g4agq 1024@5120 | 0.992 (thin) | 0.212 | 0.992 |
+| g4agq 1024@7168 | 0.990 (thin) | 0.181 | 0.990 |
 | oq 1 | 0.849 | 0.834 | 0.849 |
 | oq 51 | 0.964 | 0.871 | 0.964 |
-| oq 128 | 0.976 | **1.005** | **1.005** |
+| oq 128 | 0.907 | 0.934 | 0.934 |
 | oq 256 | 0.978 | 0.935 | 0.978 |
 | oq 1024 | 0.876 | 0.897 | 0.897 |
 | og 1 | 0.745 | 0.884 | 0.884 |
-| og 51 | 0.948 | 0.870 | 0.948 |
-| og 128 | 0.963 | **1.005** | **1.005** |
-| og 256 | 0.985 | 0.980 | 0.985 |
+| og 51 | 0.932 | 0.858 | 0.932 |
+| og 128 | 0.906 | 0.941 | 0.941 |
+| og 256 | 0.976 | 0.950 | 0.976 |
 | og 1024 | 0.861 | 0.884 | 0.884 |
 | ffn 1 | 0.591 | 0.716 | 0.716 |
 | ffn 51 | 0.614 | 0.712 | 0.712 |
@@ -77,8 +77,9 @@ attention at 1024@>=1024: chained evaluations > 100 ms broke the block split). B
 | ffn 256 | 0.836 | 0.932 | 0.932 |
 | ffn 1024 | 0.876 | 0.975 | 0.975 |
 | head 1 | 0.501 | 0.928 | 0.928 |
+| emb 1 | 0.096 | 0.125 | 0.125 |
+| emb 1024 | 0.722 | 0.592 | 0.722 |
 
-Losers (G26X.5): the global (hd 512) prefill attention vs MLX at 51@1180 and from 3072 keys (MLX 0.32.5 runs a
-blocked two-GEMM path for D 512 with half scores; ours drops to the folded score kernel + a smaller P V grid once a kv
-head exceeds the 64 MB scratch chunk); the Q4_0 projections at 51 rows (vs both) and at 128 rows (vs llama.cpp's
-kernel_mul_mm 64 x 32 tiles, by < 1 %).
+Open (G26X.5, widen): the thin cells above. The global long-key attention is P V-bound: lk_g4_gpv8 runs ~7.3 TF/s
+vs the score GEMM's ~9.1 (prof-lokinfer run --dispatch-times, 18:39); thin margins move by 2-4 % with the machine state
+(og 256 crossed 1.0 twice), so a cell counts as safely won at <= ~0.97.
