@@ -32,6 +32,9 @@ enum TokenizerFlags : uint32_t {
   // SentencePiece-style BPE (Gemma 4): no pre-split, BPE from the characters of each whole segment (U+2581 read as a
   // space: entries are stored decoded), a character without a vocabulary row -> its byte-fallback rows (kind 4)
   kTokSpm = 1u << 4,
+  // Qwen3.5 / 3.8: the Qwen2 split with combining marks counted as letters ([\p{L}\p{M}]+ runs, and no \p{M} in the
+  // punctuation run)
+  kTokMarks = 1u << 5,
 };
 
 class Tokenizer {

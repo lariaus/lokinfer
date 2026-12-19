@@ -186,7 +186,7 @@ Forward pass already ported + optimized (Qwen3.8 port, hybrid attention + Gated 
       models/qwen38/pipeline_reference.py (reference rendering + token ids + greedy continuation on these GGUF weights),
       goldens in tests/data/text/qwen38-27b/ (fixed date for templates that print one)
       Search online first: HF apply_chat_template for this family, llama.cpp --jinja chat rendering, GGUF tokenizer metadata (tokenizer.ggml.*)
-- [ ] Q38E.2 tokenizer: Qwen byte-level BPE (Qwen regex, NFC) from tokenizer.json; encode / decode / streaming detokenization; 0 mismatches vs the HF
+- [x] Q38E.2 tokenizer (14:29: kTokMarks (combining marks in letter runs) in both converters + the split; CF NFC fixes: leading U+FEFF kept, Hangul LV + trailing jamo composed; goldens + 4,000-per-generator fuzz 0 mismatches; encode 2.2-2.8x faster than HF): Qwen byte-level BPE (Qwen regex, NFC) from tokenizer.json; encode / decode / streaming detokenization; 0 mismatches vs the HF
       tokenizer on the corpus + edge cases; speed check (not a bottleneck vs HF tokenizers / llama.cpp)
       Search online first: HF tokenizers ByteLevel BPE, llama.cpp unicode regex for qwen2 pre-tokenizer, tiktoken-style merges
 - [ ] Q38E.3 chat template + special tokens: render byte-identical to the reference (system / user / assistant,

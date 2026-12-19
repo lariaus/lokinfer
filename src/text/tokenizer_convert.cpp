@@ -15,6 +15,10 @@ namespace {
 const char kQwen2Split[] =
     "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|"
     "\\s+(?!\\S)|\\s+";
+// Qwen3.5 / 3.8: letters + combining marks
+const char kQwen35Split[] =
+    "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?[\\p{L}\\p{M}]+|\\p{N}| ?[^\\s\\p{L}\\p{M}\\p{N}]+[\\r\\n]*|"
+    "\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+";
 const char kLlama3Split[] =
     "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|"
     "\\s+(?!\\S)|\\s+";
@@ -116,12 +120,13 @@ Expected<std::vector<uint8_t>> convertTokenizerJson(const std::string& path) {
       if (p["type"].asString() == "Split" && !seenSplit) {
         seenSplit = true;
         const std::string& rx = p["pattern"]["Regex"].asString();
-        split = (rx == kQwen2Split || rx == kLlama3Split) && p["behavior"].asString() == "Isolated";
+        split = (rx == kQwen2Split || rx == kLlama3Split || rx == kQwen35Split) && p["behavior"].asString() == "Isolated";
         if (rx == kLlama3Split) flags |= kTokDigits3;
+        if (rx == kQwen35Split) flags |= kTokMarks;
       }
       if (p["type"].asString() == "ByteLevel") byteLevel = true;
     }
-    if (!split) return Status::error("tokenizer: pre_tokenizer: only the Qwen2 or Llama 3 split regex is supported");
+    if (!split) return Status::error("tokenizer: pre_tokenizer: only the Qwen2, Qwen3.5 or Llama 3 split regex is supported");
     if (!byteLevel || t["decoder"]["type"].asString() != "ByteLevel")
       return Status::error("tokenizer: pre_tokenizer / decoder: only ByteLevel is supported");
   }

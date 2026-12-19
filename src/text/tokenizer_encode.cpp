@@ -7,6 +7,7 @@
 //   (?i:'s|'t|'re|'ve|'m|'ll|'d) | [^\r\n\p{L}\p{N}]?\p{L}+ | \p{N} | ?[^\s\p{L}\p{N}]+[\r\n]* | \s*[\r\n]+
 //   | \s+(?!\S) | \s+
 // Llama 3 / GLM-4: the same with \p{N}{1,3} (runs of up to three digits) instead of \p{N}.
+// Qwen3.5 / 3.8 (kTokMarks): [^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+ and ' '?[^\s\p{L}\p{M}\p{N}]+[\r\n]* (marks join letter runs).
 #include <CoreFoundation/CoreFoundation.h>
 
 #include <algorithm>
@@ -30,6 +31,7 @@ bool inRanges(const CpRange (&r)[N], char32_t c) {
 }
 bool isL(char32_t c) { return c < 0x80 ? ((c | 0x20) >= 'a' && (c | 0x20) <= 'z') : inRanges(kLetters, c); }
 bool isN(char32_t c) { return c < 0x80 ? (c >= '0' && c <= '9') : inRanges(kNumbers, c); }
+bool isM(char32_t c) { return c >= 0x300 && inRanges(kMarks, c); }
 // Unicode White_Space (Oniguruma's \s with Unicode)
 bool isS(char32_t c) {
   return (c >= 0x09 && c <= 0x0D) || c == 0x20 || c == 0x85 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) ||
@@ -57,7 +59,7 @@ std::vector<Cp> decodeUtf8(std::string_view s) {
 }
 
 // One match of the split regex at character index i (returns the end index, > i).
-size_t matchAt(const std::vector<Cp>& t, size_t i, bool digits3) {
+size_t matchAt(const std::vector<Cp>& t, size_t i, bool digits3, bool marks) {
   const size_t n = t.size();
   auto at = [&](size_t k) -> char32_t { return k < n ? t[k].c : 0; };
   // case-insensitive: ASCII, plus U+017F (long s) which Unicode case folding maps to 's' (HF matches "'\u017f")
@@ -68,13 +70,15 @@ size_t matchAt(const std::vector<Cp>& t, size_t i, bool digits3) {
     if (a == 's' || a == 't' || a == 'm' || a == 'd') return i + 2;
     if ((a == 'r' && b == 'e') || (a == 'v' && b == 'e') || (a == 'l' && b == 'l')) return i + 3;
   }
-  // [^\r\n\p{L}\p{N}]?\p{L}+
+  // [^\r\n\p{L}\p{N}]?\p{L}+ (marks: [\p{L}\p{M}]+; a mark can also be the optional prefix, and when nothing
+  // letter-like follows it the regex backtracks to the run starting at the mark itself)
+  const auto word = [&](char32_t x) { return isL(x) || (marks && isM(x)); };
   {
     size_t j = i;
     const char32_t c = at(i);
-    if (!isNl(c) && !isL(c) && !isN(c) && i < n && isL(at(i + 1))) j = i + 1;
-    if (j < n && isL(at(j))) {
-      while (j < n && isL(at(j))) ++j;
+    if (!isNl(c) && !isL(c) && !isN(c) && i < n && word(at(i + 1))) j = i + 1;
+    if (j < n && word(at(j))) {
+      while (j < n && word(at(j))) ++j;
       return j;
     }
   }
@@ -90,7 +94,7 @@ size_t matchAt(const std::vector<Cp>& t, size_t i, bool digits3) {
     size_t j = i;
     if (at(j) == ' ') ++j;
     const size_t s = j;
-    while (j < n && !isS(at(j)) && !isL(at(j)) && !isN(at(j))) ++j;
+    while (j < n && !isS(at(j)) && !word(at(j)) && !isN(at(j))) ++j;
     if (j > s) {
       while (j < n && isNl(at(j))) ++j;
       return j;
@@ -115,6 +119,45 @@ size_t matchAt(const std::vector<Cp>& t, size_t i, bool digits3) {
   return i + 1;  // unreachable: every character starts one of the alternatives
 }
 
+// CFStringNormalize leaves a precomposed LV syllable + a trailing jamo (U+11A8..U+11C2) apart (2026-12-19: U+CD24
+// U+11B1 stayed two characters; HF and Python compose them to U+CD2E); Unicode's algorithmic Hangul composition fixes
+// it after the fact. Only text holding a trailing jamo (UTF-8 E1 86 A8 .. E1 87 82) is scanned.
+std::string composeHangulLvT(std::string s) {
+  if (s.find("\xE1\x86") == std::string::npos && s.find("\xE1\x87") == std::string::npos) return s;
+  const std::vector<Cp> cps = decodeUtf8(s);
+  std::string out;
+  out.reserve(s.size());
+  const auto put = [&](char32_t c) {
+    if (c < 0x80) {
+      out += static_cast<char>(c);
+    } else if (c < 0x800) {
+      out += static_cast<char>(0xC0 | (c >> 6));
+      out += static_cast<char>(0x80 | (c & 0x3F));
+    } else if (c < 0x10000) {
+      out += static_cast<char>(0xE0 | (c >> 12));
+      out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+      out += static_cast<char>(0x80 | (c & 0x3F));
+    } else {
+      out += static_cast<char>(0xF0 | (c >> 18));
+      out += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+      out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+      out += static_cast<char>(0x80 | (c & 0x3F));
+    }
+  };
+  for (size_t i = 0; i < cps.size(); ++i) {
+    const char32_t c = cps[i].c;
+    const bool lv = c >= 0xAC00 && c <= 0xD7A3 && (c - 0xAC00) % 28 == 0;
+    if (lv && i + 1 < cps.size() && cps[i + 1].c >= 0x11A8 && cps[i + 1].c <= 0x11C2) {
+      put(c + (cps[i + 1].c - 0x11A7));
+      ++i;
+    } else {
+      const size_t b0 = cps[i].byte, b1 = i + 1 < cps.size() ? cps[i + 1].byte : s.size();
+      out.append(s, b0, b1 - b0);  // the original bytes (also for malformed sequences)
+    }
+  }
+  return out;
+}
+
 // NFC. Text whose UTF-8 bytes are all < 0xCC (code points < U+0300: no combining marks, nothing composes) is already
 // NFC: returned as is (English always takes this path). Otherwise CoreFoundation's NFC. Known limitation (research
 // 2026-11-14, docs/todo-lower-priority.md L3): HF tokenizers 0.23 normalizes with Unicode 9.0 tables and
@@ -124,6 +167,9 @@ std::string nfc(std::string_view s) {
   bool simple = true;
   for (char c : s) simple &= static_cast<uint8_t>(c) < 0xCC;
   if (simple) return std::string(s);
+  // CFStringCreateWithBytes drops a leading U+FEFF as a byte-order mark (2026-12-19: "\uFEFFbom" lost its first
+  // token): keep it out of the round trip (U+FEFF neither composes nor is composed with)
+  if (s.size() >= 3 && s.substr(0, 3) == "\xEF\xBB\xBF") return std::string(s.substr(0, 3)) + nfc(s.substr(3));
   CFStringRef in = CFStringCreateWithBytes(nullptr, reinterpret_cast<const UInt8*>(s.data()), static_cast<CFIndex>(s.size()),
                                            kCFStringEncodingUTF8, false);
   if (!in) return std::string(s);
@@ -137,7 +183,7 @@ std::string nfc(std::string_view s) {
   CFStringGetBytes(m, CFRangeMake(0, len), kCFStringEncodingUTF8, 0, false, reinterpret_cast<UInt8*>(out.data()), used,
                    nullptr);
   CFRelease(m);
-  return out;
+  return composeHangulLvT(std::move(out));
 }
 
 }  // namespace
@@ -236,9 +282,9 @@ void Tokenizer::encodeSegment(std::string_view seg, std::vector<int32_t>& out) c
   }
   const std::string norm = (flags_ & kTokNfc) ? nfc(seg) : std::string(seg);
   const std::vector<Cp> cps = decodeUtf8(norm);
-  const bool digits3 = flags_ & kTokDigits3;
+  const bool digits3 = flags_ & kTokDigits3, marks = flags_ & kTokMarks;
   for (size_t i = 0; i < cps.size();) {
-    const size_t j = matchAt(cps, i, digits3);
+    const size_t j = matchAt(cps, i, digits3, marks);
     const size_t b0 = cps[i].byte, b1 = j < cps.size() ? cps[j].byte : norm.size();
     bpe(std::string_view(norm).substr(b0, b1 - b0), out);
     i = j;

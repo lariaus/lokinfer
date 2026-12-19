@@ -8,7 +8,7 @@ AutoTokenizer view; details doc "The encode pipeline").
 
 Format v1, little endian:
   magic b"LKTOK1\\0\\0" | u32 flags (bit 0: NFC, bit 1: Qwen2-family split, bit 2: \\p{N}{1,3} digit runs (Llama 3),
-  bit 3: ignore_merges, bit 4: SPM BPE) | u32 n_ids | u32 n_merges
+  bit 3: ignore_merges, bit 4: SPM BPE, bit 5: combining marks in letter runs (Qwen3.5 / 3.8)) | u32 n_ids | u32 n_merges
   | u32 offsets[n_ids + 1] (into the byte blob) | u8 kinds[n_ids] (0 unused, 1 vocab, 2 added, 3 added + special,
   4 byte-fallback row: its byte)
   | pad to 4 | u32 merges[n_merges][3] (left id, right id, merged id; rank = index) | bytes blob
@@ -23,6 +23,9 @@ MAGIC = b"LKTOK1\0\0"
 QWEN2_SPLIT = (r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|"
                r"\s*[\r\n]+|\s+(?!\S)|\s+")
 LLAMA3_SPLIT = QWEN2_SPLIT.replace(r"|\p{N}|", r"|\p{N}{1,3}|")
+# Qwen3.5 / 3.8: combining marks join letter runs (flag bit 5)
+QWEN35_SPLIT = (r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|"
+                r"\s*[\r\n]+|\s+(?!\S)|\s+")
 
 
 def _byte_decoder() -> dict[str, int]:
@@ -125,10 +128,12 @@ def convert(tokenizer_json: str | Path, out: str | Path) -> Path:
     pts = pre["pretokenizers"] if pre["type"] == "Sequence" else [pre]
     split = [p for p in pts if p["type"] == "Split"]
     regex = split[0]["pattern"].get("Regex") if split else None
-    if not split or regex not in (QWEN2_SPLIT, LLAMA3_SPLIT) or split[0]["behavior"] != "Isolated":
-        raise ValueError(f"pre_tokenizer: only the Qwen2 or Llama 3 split regex is supported, got {regex!r}")
+    if not split or regex not in (QWEN2_SPLIT, LLAMA3_SPLIT, QWEN35_SPLIT) or split[0]["behavior"] != "Isolated":
+        raise ValueError(f"pre_tokenizer: only the Qwen2, Qwen3.5 or Llama 3 split regex is supported, got {regex!r}")
     if regex == LLAMA3_SPLIT:
         flags |= 0b100
+    if regex == QWEN35_SPLIT:
+        flags |= 0b100000
     if not any(p["type"] == "ByteLevel" for p in pts) or t["decoder"]["type"] != "ByteLevel":
         raise ValueError("pre_tokenizer / decoder: only ByteLevel is supported")
     dec = _byte_decoder()

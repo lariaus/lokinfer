@@ -588,6 +588,14 @@ Reference numbers: HF `tokenizers` 0.23.3, one thread, M2 Max, 1 MB of English p
 | gpt-oss | 427 ms | 150 ms (2.9 MB/s) | 4.11 | 15 µs | 19 ms | 0.03 ms |
 | GLM-4 | 333 ms | 155 ms (2.8 MB/s) | 4.09 | 15 µs | 23 ms | 0.01 ms |
 
+lokinfer's Qwen3.8 tokenizer (Q38E.2, 2026-12-19): the Qwen2 split with combining marks in letter runs
+(`[\p{L}\p{M}]+`, no `\p{M}` in the punctuation run; flag kTokMarks, a third range table from Unicode 16). A 2100-token
+prompt encodes in 0.91 ms (HF 1.96), 28.8k tokens in 7.6 ms (HF 21.5), decode 0.69 ms. Two NFC lessons from its fuzz:
+- CoreFoundation's NFC drops a **leading U+FEFF** (it reads it as a byte-order mark) and does **not compose a
+  precomposed Hangul LV syllable + a trailing jamo** (U+CD24 U+11B1 -> U+CD2E): both handled around the CF call.
+- HF's NFC tables and Unicode 16 disagree on a few mark orders (U+089F U+1ABF) and HF's regex knows marks assigned
+  after Unicode 16 (U+1ADA): the fuzz skips strings whose HF and Python NFC differ (< 1 %) and unassigned code points.
+
 lokinfer's Gemma 4 SPM BPE (G31E.2, 2026-12-19, M2 Max, one thread; same inputs to HF `tokenizers` 0.23.3): a
 2100-token chat prompt encodes in 1.47 ms (HF 2.12), a 25k-token text in 17.4 ms (HF 26.1, no pre-split: one heap merge
 over each whole segment), decode of 25k ids 0.57 ms (HF 6.8); `.lktok` load 24 ms. Implementation notes:
