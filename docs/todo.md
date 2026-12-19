@@ -158,12 +158,12 @@ Forward pass already ported + optimized (Gemma 4 31B port). Shares tokenizer + t
 - [x] G31E.4 model folder + KV / state (13:20: models/gemma4/export_text.py, 10 MB folder referencing the fold in place ({file, offset, size} constants, from_numpy alias=True), kv_groups + ring-aware prefix reuse; first greedy run = the 65-token golden, 20.3 tok/s, TTFT 332 ms; unit tests ranged constants CPU/GPU + ring reuse + alias; text suite 208 passed): export the text package from the GGUF (opt graph, runtime_options.json),
       KV: 50 sliding layers (ring buffer, window 1024) + 10 global layers (k_eq_v, head 512); chunked prefill, extend on an existing cache, measured memory budget; unit tests
       Search online first: llama.cpp SWA cache (llama-kv-cache-iswa), mlx-lm RotatingKVCache, Gemma 3/4 sliding-window cache notes
-- [ ] G31E.5 generation loop: greedy + sampler set, stop ids / strings, UTF-8-safe streaming, interrupt, multi-turn
+- [x] G31E.5 generation loop (13:24: stop / context / cancel / seeded sampling / thinking split tested on the 31B; multi-turn reuse stops at the template's divergence point after <|turn>model\n (the empty thought channel is dropped from history); lokinfer-chat 2 turns thinking on: cached 29 / 47): greedy + sampler set, stop ids / strings, UTF-8-safe streaming, interrupt, multi-turn
       reuse (longest common prefix; sliding ring limits rewind); lokinfer-decode and lokinfer-chat run this model
       Search online first: mlx-lm stream_generate / prompt cache for this family, llama.cpp server slot reuse
-- [ ] G31E.6 configuration: models/gemma4/e2e_options.json defaults (thinking off for benchmarks), registry entry, config hash
+- [x] G31E.6 configuration (13:24: e2e_options.json from generation_config (T 1, top-k 64, top-p 0.95), bench = greedy + ignore EOS + thinking off, Mac ctx 8448; --print-config test; bench registry entry moves to .8): models/gemma4/e2e_options.json defaults (thinking off for benchmarks), registry entry, config hash
       Search online first: the model card's recommended sampling settings, generation_config.json
-- [ ] G31E.7 correctness tests (tests/models/test_gemma4_31b_e2e.py): greedy golden for a short prompt + fixed max
+- [x] G31E.7 correctness tests (13:24: 16 tests, all pass in ~3.5 min: greedy goldens short / medium / long (2100 tokens, past the ring) identical to the reference, pipelined == sync, split prefill == cold across the ring, warm == cold + ring invalidation, KL short 1.03e-5 vs torch f16 8.7e-6, long 5.8e-6 vs 6.3e-6, 0 flips; template goldens through the folder; injected fault caught (KL 4.8e-3)) (tests/models/test_gemma4_31b_e2e.py): greedy golden for a short prompt + fixed max
       tokens vs the reference, equivalent paths (pipelined == sync, warm == cold, chunked == unchunked, multi-turn reuse
       == fresh), teacher-forced KL / same-top-token vs the reference (llama.cpp --kl-divergence style), template tests
       Search online first: vLLM log-prob closeness tests, llama.cpp perplexity --kl-divergence, SGLang kl_test_utils
