@@ -247,6 +247,9 @@ def cases(iphone: bool):
     for fmt in ("q5k", "q6k"):
         out.append(qk_case(f"gemm_{fmt} q38 gate M=1 [5120x17408]", fmt, 5120, 17408, 1))
         out.append(qk_case(f"gemm_{fmt} q38 down M=1 [17408x5120]", fmt, 17408, 5120, 1))
+    # Qwen3.8 prefill 16 (2026-12-19): the few-row kernel, 70 % of the 16-token forward
+    for fmt in ("q5k", "q6k"):
+        out.append(qk_case(f"gemm_{fmt} q38 o M=16 [6144x5120]", fmt, 6144, 5120, 16))
     for m in (32, 128):
         out.append(iq4_case(f"gemm_iq4 q38 z M={m} [5120x6144]", 5120, 6144, m))
         out.append(gemm_case(f"gemm f16 q38 z M={m} [5120x6144]", m, 5120, 6144, "plain"))

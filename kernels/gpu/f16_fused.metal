@@ -6413,13 +6413,16 @@ template <uint NT, uint RT, bool SWIGLU, uint BITS = 8, bool HD = false, bool GE
         const uint k0 = 64 * g + 16 * (fn / 2);
         const uint2 v = *(const device uint2*)(wp[t] + 32 * g);
         float4 f[4];
+        // HD: f holds the raw subnormals (q x 2^-24 for nibbles at bits 0-3 of a half, q x 2^-20 at bits 4-7); the unit
+        // goes into the scale (2026-12-19: fma(s / u, q u, -o) = the same exact product and one rounding, bit-identical;
+        // was one fmul per value to scale f back to integers)
+        const float4 su = HD ? float4(16777216.0f, 1048576.0f, 16777216.0f, 1048576.0f) : float4(1.0f);
         if (HD) {  // subnormal decode (2026-12-17): masked nibbles / high bits read as f16 subnormals, scaled back to the
                    // exact integers by powers of two (no shifts but one per uint, no int -> float converts); then the
                    // same float formula and the same one rounding to half as below: bit-identical weights
           // Q6_K (2026-12-19): the 2-bit highs merged into the patterns (lk_q6k_sn_pat, as in the GEMV): one subnormal per
           // value, no fma per field (16 rows -2.5..-4.9 %, 86 -> 73 GPRs). The same merge for Q5_K lost at 16 rows (qo
           // +1.7 %, 72 -> 75 GPRs): Q5_K keeps the fma per 5th bit.
-          const float4 sn = float4(16777216.0f, 1048576.0f, 16777216.0f, 1048576.0f);
           uint2 hw6 = 0;
           if (BITS == 61) {
             hw6 = as_type<uint2>(ushort4(*reinterpret_cast<const device packed_uchar4*>(reinterpret_cast<const device uchar*>(sp[t]) + k0 / 4)));
@@ -6435,17 +6438,19 @@ template <uint NT, uint RT, bool SWIGLU, uint BITS = 8, bool HD = false, bool GE
               a = as_type<half2>(u & 0x000f000fu), b = as_type<half2>(u & 0x00f000f0u);
               c = as_type<half2>(u8 & 0x000f000fu), d = as_type<half2>(u8 & 0x00f000f0u);
             }
-            f[2 * j] = float4(a.x, b.x, c.x, d.x) * sn;
-            f[2 * j + 1] = float4(a.y, b.y, c.y, d.y) * sn;
+            f[2 * j] = float4(a.x, b.x, c.x, d.x);
+            f[2 * j + 1] = float4(a.y, b.y, c.y, d.y);
           }
-          if (BITS == 51) {  // 5th bits: bit b of byte j (zero-extended into half j) = value 8 j + b, weight 16
+          if (BITS == 51) {  // 5th bits: bit b of byte j (zero-extended into half j) = value 8 j + b, weight 16 in the
+                             // unit of its component (bit b reads 2^(b - 24); 16 x 2^-24 / 16 x 2^-20 for even / odd b % 4)
             const uint hw = as_type<uint>(ushort2(*reinterpret_cast<const device packed_uchar2*>(
                 reinterpret_cast<const device uchar*>(sp[t]) + k0 / 8)));
+            constexpr float kE[8] = {16.0f, 128.0f, 4.0f, 32.0f, 1.0f, 8.0f, 0.25f, 2.0f};  // 2^(4 - b) / 2^(8 - b)
             _Pragma("clang loop unroll(full)")
             for (uint b = 0; b < 8; ++b) {
               const half2 m = as_type<half2>(hw & (0x00010001u << b));
-              f[b / 4][b % 4] = fma(float(m.x), float(1u << (28 - b)), f[b / 4][b % 4]);
-              f[2 + b / 4][b % 4] = fma(float(m.y), float(1u << (28 - b)), f[2 + b / 4][b % 4]);
+              f[b / 4][b % 4] = fma(float(m.x), kE[b], f[b / 4][b % 4]);
+              f[2 + b / 4][b % 4] = fma(float(m.y), kE[b], f[2 + b / 4][b % 4]);
             }
           }
         } else {
@@ -6457,15 +6462,15 @@ template <uint NT, uint RT, bool SWIGLU, uint BITS = 8, bool HD = false, bool GE
         if (BITS == 41) {
           const float2 so = lk_q4k_so(reinterpret_cast<const device uchar*>(sp[t]), k0);
           _Pragma("clang loop unroll(full)")
-          for (uint j = 0; j < 4; ++j) f[j] = fma(so.x, f[j], -so.y);
+          for (uint j = 0; j < 4; ++j) f[j] = fma(so.x * su, f[j], -so.y);
         } else if (BITS == 51 && HD) {  // the 5th bits are already in f
           const float2 so = lk_q4k_so(reinterpret_cast<const device uchar*>(bp[t]), k0);
           _Pragma("clang loop unroll(full)")
-          for (uint j = 0; j < 4; ++j) f[j] = fma(so.x, f[j], -so.y);
+          for (uint j = 0; j < 4; ++j) f[j] = fma(so.x * su, f[j], -so.y);
         } else if (BITS == 61 && HD) {  // the high bits are already in f
           const float s6 = lk_q6k_s(reinterpret_cast<const device uchar*>(bp[t]), k0);
           _Pragma("clang loop unroll(full)")
-          for (uint j = 0; j < 4; ++j) f[j] = s6 * (f[j] - 32.0f);
+          for (uint j = 0; j < 4; ++j) f[j] = fma(s6 * su, f[j], -32.0f * s6);  // s6 (q - 32), exact -32 s6, one rounding
         } else if (BITS == 51) {  // Q5_K: sp = the row's 5th-bit plane (2 bytes per 16 values), bp = its meta
           const uint hb = *reinterpret_cast<const device ushort*>(reinterpret_cast<const device uchar*>(sp[t]) + k0 / 8);
           const float2 so = lk_q4k_so(reinterpret_cast<const device uchar*>(bp[t]), k0);

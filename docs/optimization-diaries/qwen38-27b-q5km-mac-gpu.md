@@ -814,3 +814,17 @@ gated_delta_net.metal; mlx-lm 0.32.2 kernels/gated_delta.py, models/qwen3_5; MLX
   2118.2 / 2118.6 / 2123.8 us); guard of the cells nearest 1 at 512 rows: q5k:qo 8617 / 8226 / 8292 / 8347, q5k:zout
   8337 / 8231 / 8241 / 8271, q6k:zout / qo equal: kept (fewer instructions, no cell worse). Tests: kernels 1536
   passed, test_qwen38 --run-slow 7 passed.
+- Tried: half x / w fragments (simdgroup_matrix<half>) with the float accumulator in the few-row kernel: identical
+  registers and instructions (the compiler already feeds the MMA from 16-bit registers; mixed sources are native,
+  simd_matrix_fmadd32 on half registers). Reverted.
+- Diagnosis (new bench case `gemm_q5k q38 o M=16 [6144x5120]`, prof-lokinfer counters): the few-row kernel is
+  ALU-bound (ALU limiter 81 %, F32 utilization 61 %, buffer read 40 %, occupancy 19 %). `lines`: the MMA 44
+  instructions, the dequant fma with its free half output 42, one fmul per value 32 (the subnormal patterns scaled
+  back to integers by 2^24 / 2^20), the 5th-bit fmas 33.
+- Folded the unit into the scale: fma(s x 2^24 | 2^20, q x 2^-24 | 2^-20, -o) is the same exact product and one
+  rounding (bit-identical weights); Q6_K s6 (q - 32) = fma(s6 / u, q u, -32 s6) (exact -32 s6, one rounding: also
+  bit-identical); the Q5_K 5th bits are added in each component's unit (constants 16 / 128 / 4 / 32 / 1 / 8 / 0.25 / 2).
+  Instructions: q5k 430 -> 402, q6k 441 -> 383, q4k 372 -> 344. 16-row L1 (O N N O, one session): q6k gate 442 ->
+  415 us (0.820 -> 0.768), qo 373 -> 347, zout 371 -> 346 (-7 %); q5k gate 443 -> 430, gatedown 932 -> 914,
+  nk12288_5120 324 -> 316, qkv 266 -> 259, qo / zout -0.5 %; q4k gatedown 855 -> 823, qkv 260.5 -> 249.7 (-4 %).
+  Tests: kernels 1536 passed, test_qwen38 --run-slow 7 passed. L1 154 / 154 (geomean 0.753).
