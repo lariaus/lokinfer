@@ -160,7 +160,15 @@ def load_weights() -> dict[str, np.ndarray]:
     return sd
 
 
-VARIANTS = ("basic",)
+# basic: dequantize the dense matrices + the basic MoE ops (G26.7); opt: the 31B opt graph's kernels at this model's
+# shapes (Q4_0 GEMV / GEMM, fused norms, decode / prefill attention) + the MoE block (G26.10)
+VARIANTS = ("basic", "opt")
+
+
+def runtime_options(target: str) -> dict:
+    """Tuned runtime settings for a target ("mac-gpu"): models/gemma4moe/runtime_options.json."""
+    import lokinfer as lk
+    return lk.runtime_options("gemma4moe", target)
 
 
 def build_generate(sd: dict, variant: str = "basic", options: dict | None = None):
@@ -169,6 +177,8 @@ def build_generate(sd: dict, variant: str = "basic", options: dict | None = None
     from lokinfer.ops._def import _as_value
 
     assert variant in VARIANTS, variant
+    if variant == "opt":
+        return _build_opt(sd, options)
     cfg = CFG
     F = lk.ops.f16_gpu
     c = _consts(sd)
@@ -182,16 +192,6 @@ def build_generate(sd: dict, variant: str = "basic", options: dict | None = None
 
     def w(name):  # a Q4_0 matrix dequantized for gemm: f16[K, N]
         return F.dequant_q40_f16_gpu(c(name + ".q"), c(name + ".s"), transpose=True)
-
-    def moe(h, p):
-        ids, wts = F.moe_router_g4_f32_gpu(h, c(p + "router.w"), c(p + "router.scale"), c(p + "router.pes"),
-                                           cfg.top_k, cfg.eps)
-        x2 = F.rmsnorm_g4_f16_gpu(h, c(p + "ln2b.g"), cfg.eps)
-        gu_q, gu_s = c(p + "exps_gu.q"), c(p + "exps_gu.s")
-        e = F.gelu_tanh_mul_f16_gpu(F.moe_gemm_q40_f16_gpu(x2, gu_q, gu_s, ids, cfg.experts, 0, cfg.eff),
-                                    F.moe_gemm_q40_f16_gpu(x2, gu_q, gu_s, ids, cfg.experts, cfg.eff, cfg.eff))
-        y = F.moe_gemm_q40_f16_gpu(e, c(p + "exps_dn.q"), c(p + "exps_dn.s"), ids, cfg.experts, 0, cfg.d)
-        return F.rmsnorm_g4_f16_gpu(F.moe_wsum_f16_gpu(y, wts), c(p + "post_ffn2.g"), cfg.eps)
 
     def fn(ids, pos, kv_s, kv_g):
         inv_s, inv_g = c("rope.inv_s"), c("rope.inv_g")
@@ -223,7 +223,7 @@ def build_generate(sd: dict, variant: str = "basic", options: dict | None = None
             a = F.rmsnorm_g4_f16_gpu(h, c(p + "ln2.g"), cfg.eps)
             m = F.gelu_tanh_mul_f16_gpu(F.gemm_f16_gpu(a, w(p + "gate")), F.gemm_f16_gpu(a, w(p + "up")))
             m1 = F.rmsnorm_g4_f16_gpu(F.gemm_f16_gpu(m, w(p + "down")), c(p + "post_ffn1.g"), cfg.eps)
-            m = F.rmsnorm_g4_f16_gpu(F.add_f16_gpu(m1, moe(h, p)), c(p + "post_ffn.g"), cfg.eps)
+            m = F.rmsnorm_g4_f16_gpu(F.add_f16_gpu(m1, _moe_basic(F, c, cfg, h, p)), c(p + "post_ffn.g"), cfg.eps)
             h = F.scale_f16_gpu(F.add_f16_gpu(h, m), scalars[i])
         normed = F.rmsnorm_g4_f16_gpu(h, c("norm.g"), cfg.eps)
         table2 = F.dequant_q40_f16_gpu(c("embed.q"), c("embed.s"))  # again: the first is freed after the embedding
@@ -234,11 +234,90 @@ def build_generate(sd: dict, variant: str = "basic", options: dict | None = None
                                        lk.MutableType(lk.f16, [cfg.n_global, 2, P, Wg])], options=options)
 
 
+def _moe_basic(F, c, cfg, h, p, router=None):
+    """The MoE block on the basic ops: (router on h, experts on rms(h, ln2b)) -> rms(sum, post_ffn2). router: the op
+    computing (ids, wts) (default moe_router_g4_f32_gpu)."""
+    ids, wts = (router or F.moe_router_g4_f32_gpu)(h, c(p + "router.w"), c(p + "router.scale"), c(p + "router.pes"),
+                                       cfg.top_k, cfg.eps)
+    x2 = F.rmsnorm_g4_f16_gpu(h, c(p + "ln2b.g"), cfg.eps)
+    gu_q, gu_s = c(p + "exps_gu.q"), c(p + "exps_gu.s")
+    e = F.gelu_tanh_mul_f16_gpu(F.moe_gemm_q40_f16_gpu(x2, gu_q, gu_s, ids, cfg.experts, 0, cfg.eff),
+                                F.moe_gemm_q40_f16_gpu(x2, gu_q, gu_s, ids, cfg.experts, cfg.eff, cfg.eff))
+    y = F.moe_gemm_q40_f16_gpu(e, c(p + "exps_dn.q"), c(p + "exps_dn.s"), ids, cfg.experts, 0, cfg.d)
+    return F.rmsnorm_g4_f16_gpu(F.moe_wsum_f16_gpu(y, wts), c(p + "post_ffn2.g"), cfg.eps)
+
+
+def _build_opt(sd: dict, options: dict | None):
+    """The 31B opt graph (models/gemma4/model.py _build_opt: model.next_norm 1, model.fuse_qkv 1) at this model's
+    shapes, the dense MLP as there (gemm_geglu_q40_opt + gemm_q40_opt), m1 = rms(down, post_ffn1), the MoE block
+    (v0: the basic MoE ops), then postnorm_add_rms_g4(m1 + m2, post_ffn) with the layer scalar and the next ln1."""
+    import lokinfer as lk
+    from lokinfer.graph import current_graph
+    from lokinfer.ops._def import _as_value
+
+    cfg = CFG
+    F = lk.ops.f16_gpu
+    c = _consts(sd)
+    options = dict(options or {})
+    T, P, R = lk.Sym("T"), lk.Sym("P"), lk.Sym("R")  # R: the sliding layers' ring rows (kv_cache_opt)
+    Ws, Wg = cfg.kv_s * cfg.hd_s, cfg.kv_g * cfg.hd_g
+    scalars = [float(v) for v in np.asarray(sd["scalars"])]
+
+    def cache_view(kv, layer, which, w, rows):
+        g = current_graph()
+        return g.view(_as_value(g, kv), lk.MutableType(lk.f16, [rows, w]), (2 * layer + which) * rows * w)
+
+    def qw(name):
+        return c(name + ".q"), c(name + ".s")
+
+    def fn(ids, pos, kv_s, kv_g):
+        inv_s, inv_g = c("rope.inv_s"), c("rope.inv_g")
+        h = F.embedding_q40_scaled_f16_gpu(lk.ops.to_gpu(ids), *qw("embed"), float(np.float32(math.sqrt(cfg.d))))
+        si = gi = 0
+        y = F.rmsnorm_g4_f16_gpu(h, c("layer.0.ln1.g"), cfg.eps)
+        for i in range(cfg.layers):
+            p = f"layer.{i}."
+            gl = cfg.is_global(i)
+            kvh = cfg.kv_g if gl else cfg.kv_s
+            if gl:
+                kc, vc = cache_view(kv_g, gi, 0, Wg, P), cache_view(kv_g, gi, 1, Wg, P)
+                gi += 1
+            else:
+                kc, vc = cache_view(kv_s, si, 0, Ws, R), cache_view(kv_s, si, 1, Ws, R)
+                si += 1
+            inv = inv_g if gl else inv_s
+            qkv = F.gemm_q40_opt_f16_gpu(y, *qw(p + ("qk" if gl else "qkv")))
+            q = F.qkv_norm_rope_kv_g4_f16_gpu(qkv, c(p + "q_norm.g"), c(p + "k_norm.g"), inv, pos, kc, vc,
+                                              q_heads=cfg.q_heads, kv_heads=kvh, eps=cfg.eps, ring=not gl,
+                                              skip_t1=True)
+            att = F.attention_qkv_g4_dec_f16_gpu(q, kc, vc, pos, qkv, c(p + "q_norm.g"), c(p + "k_norm.g"), inv,
+                                                 q_heads=cfg.q_heads, kv_heads=kvh, window=0 if gl else cfg.window,
+                                                 ring=not gl, scale=1.0, eps=cfg.eps)
+            o = F.gemm_q40_opt_f16_gpu(att, *qw(p + "o"))
+            h, y2 = F.postnorm_add_rms_g4_f16_gpu(o, c(p + "post_attn.g"), h, c(p + "ln2.g"), cfg.eps)
+            m = F.gemm_geglu_q40_opt_f16_gpu(y2, *qw(p + "gateup"))
+            m1 = F.rmsnorm_g4_f16_gpu(F.gemm_q40_opt_f16_gpu(m, *qw(p + "down")), c(p + "post_ffn1.g"), cfg.eps)
+            m2 = _moe_basic(F, c, cfg, h, p, router=F.moe_router_opt_g4_f32_gpu)
+            nxt = c(f"layer.{i + 1}.ln1.g") if i + 1 < cfg.layers else c("norm.g")
+            h, y = F.postnorm_add_rms_g4_f16_gpu(F.add_f16_gpu(m1, m2), c(p + "post_ffn.g"), h, nxt, cfg.eps,
+                                                 scalars[i])
+        return lk.ops.to_cpu(F.softcap_f32_gpu(F.lm_head_last_q40_opt_f16_gpu(y, *qw("embed")), cfg.softcap))
+
+    return lk.compile(fn, input_types=[lk.TensorType(lk.i64, [T]), lk.TensorType(lk.i64, [1]),
+                                       lk.MutableType(lk.f16, [cfg.layers - cfg.n_global, 2, R, Ws]),
+                                       lk.MutableType(lk.f16, [cfg.n_global, 2, P, Wg])], options=options)
+
+
+RING = 2048  # sliding layers' ring rows: window 1024 + a prefill chunk of up to 1024 rows
+
+
 def kv_cache(capacity: int, variant: str = "basic"):
-    """(kv_s, kv_g) zeroed GPU caches for `capacity` positions."""
+    """(kv_s, kv_g) zeroed GPU caches for `capacity` positions (opt: the sliding layers' cache is a ring of
+    min(capacity, RING) rows)."""
     import lokinfer as lk
     cfg = CFG
-    kv_s = lk.from_numpy(np.zeros((cfg.layers - cfg.n_global, 2, capacity, cfg.kv_s * cfg.hd_s), np.float16),
+    rows = min(capacity, RING) if variant == "opt" else capacity
+    kv_s = lk.from_numpy(np.zeros((cfg.layers - cfg.n_global, 2, rows, cfg.kv_s * cfg.hd_s), np.float16),
                          device="gpu", copy=True)
     kv_g = lk.from_numpy(np.zeros((cfg.n_global, 2, capacity, cfg.kv_g * cfg.hd_g), np.float16), device="gpu",
                          copy=True)

@@ -82,6 +82,56 @@ void runMoeWsum(ExecCtx& ctx, const KernelArgs& a) {
   g.dispatch(psoOf(a), uint64_t(n), uint64_t(t), 1, 256, 1, 1);
 }
 
+// moe_router_opt_g4: ptrs h, w, scale, pes, ids, wts, logits (scratch f32[T, E]). ints h(T, D), w(E, D), scale(D),
+// pes(E), ids(T, k), wts(T, k), logits(T, E), k; floats eps. Two dispatches: lk_moe_router_logits_{1,8} (one simdgroup
+// per (expert, row block)), lk_moe_topk (one simdgroup per row).
+struct RouterOptState {
+  MTL::ComputePipelineState* logits[2];
+  MTL::ComputePipelineState* topk;
+};
+Status prepareRouterOpt(PrepareCtx& pc, const Op&, void** state) {
+  auto* st = new RouterOptState{{pc.gpu->pipeline("lk_moe_router_logits_1"), pc.gpu->pipeline("lk_moe_router_logits_8")},
+                                pc.gpu->pipeline("lk_moe_topk")};
+  if (!st->logits[0] || !st->logits[1] || !st->topk) {
+    delete st;
+    return Status::error("missing GPU kernel function lk_moe_router_logits_* / lk_moe_topk");
+  }
+  *state = st;
+  return Status::ok();
+}
+void destroyRouterOpt(void* s) { delete static_cast<RouterOptState*>(s); }
+
+void runMoeRouterOpt(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0], d = a.ints[1], e = a.ints[2], k = a.ints[12];
+  if (d % 128 != 0 || e % 32 != 0 || e > 256 || k < 1 || k > 32 || k > e) {
+    ctx.error = "moe_router_opt_g4_f32_gpu: needs D % 128 == 0, E % 32 == 0, E <= 256, 1 <= k <= min(32, E)";
+    return;
+  }
+  if (t == 0) return;
+  const auto* st = static_cast<const RouterOptState*>(a.state);
+  GpuContext& g = *ctx.gpu;
+  const int rb = t >= 8 ? 8 : 1;
+  const struct {
+    uint32_t t, d, e;
+    float eps, root;
+  } lp{u32(t), u32(d), u32(e), static_cast<float>(a.floats[0]), static_cast<float>(1.0 / std::sqrt(double(d)))};
+  g.beginDispatch();
+  bindArg(g, 0, a, 0);
+  bindArg(g, 1, a, 1);
+  bindArg(g, 2, a, 2);
+  bindArg(g, 3, a, 6);
+  g.bindParams(4, &lp, sizeof lp);
+  g.dispatchThreadgroups(st->logits[rb == 8 ? 1 : 0], uint64_t(e / 4), uint64_t((t + rb - 1) / rb), 1, 128, 1, 1);
+  const uint32_t tp[3] = {u32(t), u32(e), u32(k)};
+  g.beginDispatch();
+  bindArg(g, 0, a, 6);
+  bindArg(g, 1, a, 3);
+  bindArg(g, 2, a, 4);
+  bindArg(g, 3, a, 5);
+  g.bindParams(4, tp, sizeof tp);
+  g.dispatchThreadgroups(st->topk, uint64_t((t + 3) / 4), 1, 1, 128, 1, 1);
+}
+
 constexpr char kMoeRouter[] = "lk_moe_router";
 constexpr char kMoeGemmQ40[] = "lk_moe_gemm_q40";
 constexpr char kMoeWsum[] = "lk_moe_wsum";
@@ -90,6 +140,7 @@ constexpr char kMoeWsum[] = "lk_moe_wsum";
 
 void registerGpuGemma4MoeKernels() {
   registerKernel({"moe_router_g4_f32_gpu", Device::Gpu, preparePso<kMoeRouter>, runMoeRouter, destroyPso});
+  registerKernel({"moe_router_opt_g4_f32_gpu", Device::Gpu, prepareRouterOpt, runMoeRouterOpt, destroyRouterOpt});
   registerKernel({"moe_gemm_q40_f16_gpu", Device::Gpu, preparePso<kMoeGemmQ40>, runMoeGemmQ40, destroyPso});
   registerKernel({"moe_wsum_f16_gpu", Device::Gpu, preparePso<kMoeWsum>, runMoeWsum, destroyPso});
 }

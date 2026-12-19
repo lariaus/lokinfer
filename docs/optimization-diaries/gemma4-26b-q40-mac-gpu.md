@@ -56,3 +56,14 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   14.8 ms; greedy = golden in all three. The MLX worker now applies mlx-lm's router convention after loading (the
   checkpoint stays exact). Re-recorded MLX: prefill 67.0 / 233.4 / 648.1 / 2612.5 ms, decode 15.29 / 16.07 / 16.49 /
   19.60 ms. Fastest reference per cell: llama.cpp everywhere except prefill 2048 (MLX 2612.5 vs 2709.6 ms).
+- 07:55 opt graph v0 (models/gemma4moe/model.py _build_opt: the 31B opt kernels at 26B shapes + the basic MoE ops):
+  E2E 12 / 12 (basic + opt). New rule in the test: a router flip at p also moves rows p + 1, p + 2 (they attend to
+  p's K / V): opt short 38 (gap 9.7e-3) follows 37 (7e-4), medium 543 follows 541 (6.1e-4) -> ROUTER_REACH 2.
+  bench_gemma4.py --model gemma4moe (new switch): prefill 80.8 / 512.9 / 2148.6 / 8752.7 ms, decode 26.63 / 27.28 /
+  27.44 / 28.27 ms. Profile decode C=128 (544 kernels, GPU sum 27.7 ms): moe_router_g4 (basic) 16.6 ms (553 us per
+  layer: ONE threadgroup streams 1.44 MB of f32), moe_gemm 4.0, dense gemm 2.7, head 1.06, attention 0.76, geglu 0.76,
+  norms ~1.3. Prefill 512 (2236 ms): moe_gemm 1874, dense gemm 178, router 97.
+- 08:05 moe_router_opt_g4 (logits: one simdgroup per (expert, up to 8 rows), dot + sum of squares in one pass, rms /
+  scale / D^-1/2 in the epilogue; top-k: one simdgroup per row, butterfly (value, lowest index) argmax rounds, as
+  llama.cpp kernel_topk_moe / TRT-LLM's routing): 31 op tests pass; router 16.6 -> 0.59 ms per decode (20 us /
+  layer); decode C=128 26.63 -> 11.25 ms (llama.cpp 11.30), C=4096 12.79 (12.63), prefill 16 79.5 ms (53.6).

@@ -2227,8 +2227,7 @@ def sigmoid_mul_f16_gpu(x, g):
 # ---- Gemma 4 MoE (the 26B-A4B QAT Q4_0 GGUF port, docs/impl-notes/gemma4-26b-port-plan.md G26.7) -------------------
 
 
-@kernel_op("moe_router_g4_f32_gpu")
-def _moe_router_g4(h, w, scale, pes, *, k, eps):
+def _router_types(h, w, scale, pes, k):
     _f16(h, rank=2)
     for a, r in ((w, 2), (scale, 1), (pes, 1)):
         check(isinstance(a.type, TensorType) and a.dtype is f32 and a.rank == r, "w, scale, pes must be f32")
@@ -2239,11 +2238,32 @@ def _moe_router_g4(h, w, scale, pes, *, k, eps):
     return TensorType(i32, [h.shape[0], k]), TensorType(f32, [h.shape[0], k])
 
 
+@kernel_op("moe_router_g4_f32_gpu")
+def _moe_router_g4(h, w, scale, pes, *, k, eps):
+    return _router_types(h, w, scale, pes, k)
+
+
 def moe_router_g4_f32_gpu(h, w, scale, pes, k, eps=1e-6):
     """Gemma 4's MoE router on the residual h f16[T, D]: x = h rsqrt(mean(h^2) + eps) scale D^-1/2 (no gain), logits =
     w x in f32 (w f32[E, D], scale f32[D]), the k largest (descending; ties to the lowest index; NaN as -inf), weights =
     softmax over those k logits x pes[id] (pes f32[E], the per-expert scale) -> (ids i32[T, k], wts f32[T, k])."""
     return _moe_router_g4(h, w, scale, pes, k=_int(k, "k"), eps=_float(eps, "eps"))
+
+
+@kernel_op("moe_router_opt_g4_f32_gpu", scratch=1)
+def _moe_router_opt_g4(h, w, scale, pes, *, k, eps):
+    ids, wts = _router_types(h, w, scale, pes, k)
+    check(_static(h.shape[1], "D") % 128 == 0 and _static(w.shape[0], "E") % 32 == 0 and _static(w.shape[0], "E") <= 256
+          and k <= 32, "needs D % 128 == 0, E % 32 == 0, E <= 256, k <= 32")
+    return ids, wts, TensorType(f32, [h.shape[0], w.shape[0]])
+
+
+def moe_router_opt_g4_f32_gpu(h, w, scale, pes, k, eps=1e-6):
+    """moe_router_g4_f32_gpu's contract on many threadgroups: a logits pass (one simdgroup per (expert, block of up to 8
+    rows); the rms, the scale and D^-1/2 applied in the dot loop: h read once per expert) into a scratch f32[T, E], then
+    a top-k pass (one simdgroup per row: butterfly argmax rounds, ties to the lowest index, NaN as -inf). The logits
+    round differently from the basic op (f32, other summation order): ids differ only at f32-level ties."""
+    return _moe_router_opt_g4(h, w, scale, pes, k=_int(k, "k"), eps=_float(eps, "eps"))
 
 
 @kernel_op("moe_gemm_q40_f16_gpu")

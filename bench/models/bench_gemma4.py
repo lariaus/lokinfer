@@ -1,4 +1,5 @@
-"""Gemma 4 31B QAT Q4_0 on lokinfer (docs/impl-notes/gemma4-31b-port-plan.md): the dashboard cases of
+"""Gemma 4 QAT Q4_0 on lokinfer: 31B (--model gemma4, default; docs/impl-notes/gemma4-31b-port-plan.md) or 26B-A4B MoE
+(--model gemma4moe; gemma4-26b-port-plan.md): the dashboard cases of
 bench_gemma4_baselines.py CASES, the same timing protocol (bench_qwen3asr_baselines.timeit).
 
   prefill T     one call: a T-token prompt (the long golden prompt's ids, repeated) at position 0 into fresh caches,
@@ -6,7 +7,7 @@ bench_gemma4_baselines.py CASES, the same timing protocol (bench_qwen3asr_baseli
   decode C=n    one step at context n: the caches hold n tokens (prefilled in PREFILL_CHUNK chunks, untimed); every
                 timed call writes row n again, so the context stays n
 
-    scripts/lk-lock /tmp/lokinfer-bigmodel.lock .venv/bin/python bench/models/bench_gemma4.py [--variant opt]
+    scripts/lk-lock /tmp/lokinfer-bigmodel.lock .venv/bin/python bench/models/bench_gemma4.py [--model gemma4moe] [--variant opt]
         [--case "decode C=128" ...] [--opts '{"key": "value"}'] [--record]
 """
 from __future__ import annotations
@@ -22,7 +23,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "bench"))
 sys.path.insert(0, str(ROOT / "bench" / "models"))
 import perfdb  # noqa: E402
-from bench_gemma4_baselines import CASES, MODEL, golden  # noqa: E402
+import bench_gemma4_baselines as B  # noqa: E402
+from bench_gemma4_baselines import CASES  # noqa: E402
 from bench_qwen3asr_baselines import timeit  # noqa: E402
 
 IMPL = {"opt": "lokinfer", "basic": "lokinfer basic"}
@@ -30,14 +32,18 @@ IMPL = {"opt": "lokinfer", "basic": "lokinfer basic"}
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--model", default="gemma4", choices=list(B.MODELS))
     ap.add_argument("--variant", default="opt", choices=["opt", "basic"])
     ap.add_argument("--case", nargs="+", default=None)
     ap.add_argument("--record", action="store_true")
-    ap.add_argument("--opts", default="{}", help="JSON runtime settings over models/gemma4/runtime_options.json (A/B)")
+    ap.add_argument("--opts", default="{}", help="JSON runtime settings over models/<model>/runtime_options.json (A/B)")
     a = ap.parse_args()
+    import importlib
     import json
-    from models.gemma4 import model as M
-    long_ids = golden("long")["prompt"].astype(np.int64)
+    M = importlib.import_module(f"models.{a.model}.model")
+    MODEL, B.GOLD = B.MODELS[a.model][0], B.MODELS[a.model][3]
+    B.REF = B.REF_ROOT / a.model / "ref"
+    long_ids = B.golden("long")["prompt"].astype(np.int64)
     ids_of = lambda n: np.ascontiguousarray(np.resize(long_ids, n))  # as the MLX worker's ids_of
     sd = M.load_weights()
     opts = {**M.runtime_options("mac-gpu"), **json.loads(a.opts)}

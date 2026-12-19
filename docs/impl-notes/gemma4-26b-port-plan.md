@@ -108,3 +108,51 @@ Basic graph = the 31B basic graph (shapes from Config) + the MoE block:
 Tests: tests/kernels/test_gemma4moe_gpu.py vs float64 (router: ids exact on unique logits, wts ~f32; gemm / wsum: one
 f16 rounding + f32 term), experts {1, 4, 8, 128}, k {1, 2, 8}, T {1, 3, 9, 33}, K {32, 96, 704, 2816}, shared and
 per-slot inputs, row0 > 0.
+
+## G26.9 Fusion design (2026-12-19 07:51)
+
+Research: [gemma4-26b-moe-research.md](gemma4-26b-moe-research.md) (three agents + the first pass: llama.cpp Metal /
+CUDA / Vulkan, MLX, vLLM, SGLang, TRT-LLM, Marlin, mistral.rs, uzu, papers). Dispatch count is the decode lever
+(llama.cpp Metal ~20 dispatches per layer, ~10 for the MoE block; MoE decode reaches only ~34-50 % of the roofline in
+published traces because of the dependent single-token chain).
+
+Reused from the 31B opt graph (models/gemma4/model.py `_build_opt`, at D 2816 / 16 q heads / 8 + 2 KV heads):
+gemm_q40_opt (qkv, o; dense gate_up via gemm_geglu_q40_opt, dense down), qkv_norm_rope_kv_g4 + attention_qkv_g4_dec /
+attention_g4_dec + the prefill flash paths, postnorm_add_rms_g4, embedding_q40_scaled, lm_head_last_q40_opt + softcap.
+
+Decode layer (T = 1), target 8 dispatches (llama.cpp ~20):
+
+| # | kernel | does |
+|---|---|---|
+| 1 | gemm_q40_opt (reuse) | qkv from y (the previous layer's fused next-norm) |
+| 2 | attention_qkv_g4_dec (reuse) | q / k norms, RoPE, cache row, attention |
+| 3 | gemm_q40_opt (reuse) | o |
+| 4 | postnorm_add_rms2_g4 (new) | h += rms(o, post_attn); y_dense = rms(h, ln2), x_moe = rms(h, ln2b) (one rms, two gains, bit-exact with rmsnorm_g4) |
+| 5 | moe_router_g4 (opt, new) | logits f32 = W_r (h r scale / sqrt(D)) over many threadgroups (1.44 MB f32: one TG per 4-8 experts), last-arriving TG (atomic counter) does top 8 + softmax x pes -> ids, wts |
+| 6 | moe_gateup_geglu (new) | ONE grid: dense gate_up rows (2 x 2112, from y_dense) + 8 experts x (gate r, up r + 704) (from x_moe), GeGLU in the epilogue -> m_dense f16[2112], e f16[8, 704] |
+| 7 | moe_down_combine (new) | ONE grid: dense down rows (K 2112) -> m1 raw; expert rows: each simdgroup loops the 8 experts (K = 8 x 704 = 176 blocks: full lanes), sum w_k y_k in registers in fixed order -> m2 raw (f32 or f16 + check range) |
+| 8 | moe_postnorm3_add_rms (new) | h = (h + rms(rms(m1, post_ffn1) + rms(m2, post_ffn2), post_ffn)) x scalar; y = rms(h, next ln1) |
+
+Options to race (specialize per shape): router top-k in a separate tiny kernel vs last-arriver; top-k recomputed in
+the gate_up prologue from the 128 logits (each TG, 512 bytes) vs read ids; gate / up rows interleaved offline vs two
+streams; expert dedup only matters at T 2-8 (not an E2E shape: decode is T 1).
+
+Prefill (T 16..2048 rows, chunks of 1024):
+
+| kernel | does |
+|---|---|
+| postnorm_add_rms2_g4, moe_router_g4 | as decode, per row (router: one simdgroup per (row, expert group)) |
+| moe_map (new) | counts per expert, simdgroup prefix sum, per-expert row lists (token, slot) in a fixed order (atomic-free: scan by token), tile list (expert, row0, rows) for the chosen tile height |
+| dense MLP | reuse gemm_geglu_q40_opt / gemm_q40_opt (31B GEMMs at 2816 / 2112) |
+| moe_gemm_gateup_geglu (new) | grouped Q4_0 GEMM over the tile list, A rows gathered by index (no permuted copy), gate and up columns in one tile, GeGLU epilogue -> e f16[T 8, 704] (sorted order) |
+| moe_gemm_down (new) | grouped GEMM over the same tiles, routed weight (w x pes) in f32 in the epilogue, f32 or range-checked f16 output per (token, slot) |
+| moe_postnorm3_add_rms (prefill) | sums the 8 slots per token in fixed order + the norms + residual + next rms |
+| few-row (T 16: ~1 row per expert) | weight-stationary: per expert tile all its rows; the GEMV-like path (llama.cpp mv_id re-reads per pair; MLX gather_qmv per row) |
+
+Tile height by rows per expert (Marlin rule: the smallest of 8 / 16 / 32 / 64 with avg / BM < 0.9; T 128 -> 8, 512 ->
+32-48, 2048 -> 64); autotune per shape. Numerics: f32 accumulation, routed weight in f32 before the cast (vLLM), check
+the expert activation range (llama.cpp #26223: f16 overflow of expert activations in prefill).
+
+Order (never skip ahead): G26.10 implement opt graph v0 (reuse + basic MoE ops) -> E2E pass -> new decode MoE kernels
+-> prefill grouped kernels, each with op tests + E2E; G26.11 L1 cells (ab_gpu_time MODEL=gemma4moe: dense + attention
++ MoE cases at every E2E shape) vs MLX; G26.12 L2 forward pass vs llama.cpp / MLX.

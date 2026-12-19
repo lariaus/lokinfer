@@ -20,15 +20,21 @@ def _router_ref(h, w, scale, pes, k, eps=1e-6):
     return ids, e / e.sum(-1, keepdims=True) * pes.astype(np.float64)[ids], logits
 
 
-@pytest.mark.parametrize("t,d,e,k", [(1, 2816, 128, 8), (7, 2816, 128, 8), (33, 2816, 128, 8), (3, 96, 4, 2),
-                                     (5, 64, 8, 1), (2, 4096, 1024, 8), (4, 100, 16, 16)])
-def test_moe_router(t, d, e, k):
+ROUTER_CASES = [(1, 2816, 128, 8), (7, 2816, 128, 8), (33, 2816, 128, 8), (3, 96, 4, 2), (5, 64, 8, 1),
+                (2, 4096, 1024, 8), (4, 100, 16, 16)]
+ROUTER_OPT_CASES = [(1, 2816, 128, 8), (8, 2816, 128, 8), (33, 2816, 128, 8), (130, 2816, 128, 8), (3, 128, 32, 2),
+                    (9, 256, 64, 1), (2, 4096, 256, 8), (4, 128, 32, 32)]
+
+
+@pytest.mark.parametrize("variant,t,d,e,k", [("basic",) + c for c in ROUTER_CASES] + [("opt",) + c for c in ROUTER_OPT_CASES])
+def test_moe_router(variant, t, d, e, k):
     r = rng(t + d + e + k)
     h = h16(r, t, d, scale=4)
     w = (r.standard_normal((e, d)) * 0.05).astype(np.float32)
     scale = np.full(d, 31.25, np.float32) * (1 + 0.1 * r.standard_normal(d)).astype(np.float32)
     pes = (1 + 0.02 * r.standard_normal(e)).astype(np.float32)
-    ids, wts = F.moe_router_g4_f32_gpu(G(h), G(w), G(scale), G(pes), k)
+    fn = F.moe_router_g4_f32_gpu if variant == "basic" else F.moe_router_opt_g4_f32_gpu
+    ids, wts = fn(G(h), G(w), G(scale), G(pes), k)
     ids, wts = ids.numpy(), wts.numpy()
     rid, rw, logits = _router_ref(h, w, scale, pes, k)
     srt = np.sort(logits, -1)[:, ::-1]
@@ -41,13 +47,15 @@ def test_moe_router(t, d, e, k):
     assert ids.dtype == np.int32 and wts.shape == (t, k)
 
 
-def test_moe_router_ties_lowest_index():
+@pytest.mark.parametrize("variant", ["basic", "opt"])
+def test_moe_router_ties_lowest_index(variant):
     r = rng(11)
-    d, e, k = 64, 8, 3
+    d, e, k = (64, 8, 3) if variant == "basic" else (128, 32, 3)
     h = h16(r, 2, d)
     w = (r.standard_normal((e, d)) * 0.1).astype(np.float32)
     w[2] = w[5] = w[6] = np.sign(h[0].astype(np.float32)) * 0.5  # identical experts: equal f32 logits, on top
-    ids, wts = F.moe_router_g4_f32_gpu(G(h), G(w), G(np.ones(d, np.float32)), G(np.ones(e, np.float32)), k)
+    fn = F.moe_router_g4_f32_gpu if variant == "basic" else F.moe_router_opt_g4_f32_gpu
+    ids, wts = fn(G(h), G(w), G(np.ones(d, np.float32)), G(np.ones(e, np.float32)), k)
     np.testing.assert_array_equal(ids.numpy()[0], [2, 5, 6])
     np.testing.assert_allclose(wts.numpy()[0], [1 / 3] * 3, rtol=1e-6)
 

@@ -123,3 +123,102 @@ kernel void lk_moe_wsum(const device half* y [[buffer(0)]], const device float* 
   for (uint j = 0; j < p.kk; ++j) acc = fma(wts[t * p.kk + j], float(y[(size_t(t) * p.kk + j) * p.n + c]), acc);
   out[size_t(t) * p.n + c] = half(acc);
 }
+
+// ==== opt kernels (G26.10) ===========================================================================================
+
+// ---- router logits, many threadgroups: logits[t, e] = (W_e . (h_t scale)) rsqrt(mean(h_t^2) + eps) root. One
+// simdgroup per (expert, block of RB rows); 4 simdgroups (4 experts) per threadgroup; lanes stride K by float4 / half4
+// and accumulate the dot and the sum of squares in one pass (h read once per expert, from cache). Grid (E / 4,
+// ceil(T / RB)) threadgroups of 128. Requires D % 128 == 0 and E % 4 == 0.
+struct LkMoeLogitsParams {
+  uint t, d, e;
+  float eps, root;
+};
+template <int RB>
+kernel void lk_moe_router_logits(const device half* h [[buffer(0)]], const device float* w [[buffer(1)]],
+                                 const device float* scale [[buffer(2)]], device float* logits [[buffer(3)]],
+                                 constant LkMoeLogitsParams& p [[buffer(4)]], uint2 tg [[threadgroup_position_in_grid]],
+                                 uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+  const uint e = tg.x * 4 + sg, t0 = tg.y * RB;
+  const uint nr = min(uint(RB), p.t - t0);
+  const device float4* w4 = (const device float4*)(w + size_t(e) * p.d);
+  const device float4* s4 = (const device float4*)scale;
+  float acc[RB], ss[RB];
+  for (int r = 0; r < RB; ++r) acc[r] = ss[r] = 0.f;
+  for (uint c = lane; c < p.d / 4; c += 32) {
+    const float4 ws = w4[c] * s4[c];
+    for (int r = 0; r < RB; ++r) {
+      if (uint(r) < nr) {
+        const float4 x = float4(((const device half4*)(h + size_t(t0 + r) * p.d))[c]);
+        acc[r] = fma(ws.x, x.x, fma(ws.y, x.y, fma(ws.z, x.z, fma(ws.w, x.w, acc[r]))));
+        ss[r] = fma(x.x, x.x, fma(x.y, x.y, fma(x.z, x.z, fma(x.w, x.w, ss[r]))));
+      }
+    }
+  }
+  for (int r = 0; r < RB; ++r) {
+    if (uint(r) < nr) {
+      const float a = simd_sum(acc[r]), q = simd_sum(ss[r]);
+      if (lane == 0) logits[size_t(t0 + r) * p.e + e] = a * rsqrt(q / float(p.d) + p.eps) * p.root;
+    }
+  }
+}
+template [[host_name("lk_moe_router_logits_1")]] kernel void lk_moe_router_logits<1>(
+    const device half*, const device float*, const device float*, device float*, constant LkMoeLogitsParams&, uint2,
+    uint, uint);
+template [[host_name("lk_moe_router_logits_8")]] kernel void lk_moe_router_logits<8>(
+    const device half*, const device float*, const device float*, device float*, constant LkMoeLogitsParams&, uint2,
+    uint, uint);
+
+// ---- top k per row: one simdgroup per row (E <= 256: E / 32 logits per lane), k rounds of a butterfly argmax
+// (value desc, then the lowest index), NaN as -inf; weights = softmax over the k logits x pes[id]. Grid (ceil(T / 4))
+// threadgroups of 128 (4 rows each).
+struct LkMoeTopkParams {
+  uint t, e, k;
+};
+kernel void lk_moe_topk(const device float* logits [[buffer(0)]], const device float* pes [[buffer(1)]],
+                        device int* ids [[buffer(2)]], device float* wts [[buffer(3)]],
+                        constant LkMoeTopkParams& p [[buffer(4)]], uint tg [[threadgroup_position_in_grid]],
+                        uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+  const uint t = tg * 4 + sg;
+  if (t >= p.t) return;
+  const uint per = p.e / 32;  // host: E % 32 == 0, E <= 256
+  float v[8];
+  for (uint j = 0; j < 8; ++j) {
+    const float x = j < per ? logits[size_t(t) * p.e + lane + 32 * j] : -INFINITY;
+    v[j] = isnan(x) ? -INFINITY : x;
+  }
+  uint taken = 0;  // bit j: lane's value j already chosen
+  float myw = 0.f, top = 0.f;
+  int myid = 0;
+  for (uint r = 0; r < p.k; ++r) {
+    float bv = -INFINITY;
+    int bi = 0x7fffffff;
+    for (uint j = 0; j < per; ++j) {
+      const int idx = int(lane + 32 * j);
+      if (!(taken & (1u << j)) && (v[j] > bv || (v[j] == bv && idx < bi))) {
+        bv = v[j];
+        bi = idx;
+      }
+    }
+    for (uint off = 16; off > 0; off >>= 1) {
+      const float ov = simd_shuffle_xor(bv, off);
+      const int oi = simd_shuffle_xor(bi, off);
+      if (ov > bv || (ov == bv && oi < bi)) {
+        bv = ov;
+        bi = oi;
+      }
+    }
+    if (uint(bi) % 32 == lane) taken |= 1u << (uint(bi) / 32);
+    if (r == 0) top = bv;
+    if (lane == r) {
+      myid = bi;
+      myw = bv;
+    }
+  }
+  const float ex = lane < p.k ? exp(myw - top) : 0.f;
+  const float sum = simd_sum(ex);
+  if (lane < p.k) {
+    ids[size_t(t) * p.k + lane] = myid;
+    wts[size_t(t) * p.k + lane] = ex / sum * pes[myid];
+  }
+}

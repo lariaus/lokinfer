@@ -1,0 +1,8 @@
+{
+ "_comment": "Gemma 4 26B-A4B QAT Q4_0 tuned runtime settings per target (docs/runtime.md 'Runtime options'; docs/impl-notes/gemma4-26b-port-plan.md).",
+ "mac-gpu": {
+  "gpu.early_commit": "0",
+  "gpu.work_budget_gflop": "1000",
+  "_why": "2026-12-19: the 31B port's values (models/gemma4/runtime_options.json: early commit split the decode step into command buffers the GPU waited on); re-checked for this model at L2."
+ }
+}
