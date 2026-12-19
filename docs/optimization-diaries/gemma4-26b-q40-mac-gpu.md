@@ -197,9 +197,9 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
 - 11:44-11:47 the reference's expert GEMMs at our shapes (llama.cpp test-backend-ops perf -o MUL_MAT_ID, local extra
   cases: q4_0, 128 experts, top 8, gate_up m 1408 k 2816 / down m 2816 k 704; master 53e4a1a, uniform random ids),
   per layer gate_up + down: 128 rows 2.49 + 1.32 ms (x30 = 114 ms; ours 82.5: -28 %), 512 rows 5.41 + 2.88 ms (249 ms;
-  ours 235: -6 %), 1024 rows 9.64 + 5.21 ms (446 ms per 1024-row chunk; ours ~500: +11 %, 6.7 TFLOPS on gate_up). Its
+  ours 235: -6 %), 1024 rows 9.64 + 5.21 ms (446 ms per 1024-row chunk; ours: see the 12:00 correction, 6.7 TFLOPS on gate_up). Its
   tile: 64 weight rows x 32 tokens, 2 x 2 simdgroups of 32 x 16 (half fragments, float accumulators). -> the 1024-row
-  chunks of prefill 2048 are where its experts lead; our BM 16 / 32 / 64 tied there (999 / 999 / 1011 ms at 2048).
+  chunks of prefill 2048 looked like its lead (from an old whole-model profile; corrected 12:00 below).
   Metal System Trace cannot split its one compute encoder per kernel; test-backend-ops perf is the per-op tool.
 - 11:47-11:50 hypothesis: BM 32 loses on threadgroup memory (7.7 KB padded per 128 threads -> 4 threadgroups in a
   core's 32 KB vs 5 for BM 16 / the reference's 6 KB tile; Apple forum thread 780112, WWDC22 10159). Tried BM 32 with
@@ -212,3 +212,7 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
 - 11:52-11:59 L2 re-record (router MMA; mac_wait_cool.py before each case): prefill 128 150.41 ms (was 155.19, 1.12x
   vs llama.cpp), 512 466.15 (was 470.37, 1.08x), 2048 read 2139.65 vs the recorded 2090.05 (that path is unchanged
   but for the router: kept the faster row). Page 8 / 8.
+- 12:00-12:03 correction (prof-lokinfer run "kcase:moe_experts g4moe M=1024" --dispatch-times, median per dispatch):
+  ours gate_up 9.45 ms (6.9 TFLOPS) + down 5.01 ms vs the reference's 9.64 + 5.21 ms -> parity / slightly ahead at 1024
+  rows, not behind (the "+11 %" above came from an old whole-model profile). BM 32 11.66 + 6.28 ms. Router MMA 0.2 ms,
+  map 0.02, weighted sum 0.17. No expert-level reference lead left at any E2E row count.
