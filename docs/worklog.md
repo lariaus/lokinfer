@@ -2817,3 +2817,5 @@ Night (phone back, autonomous):
 - 14:53-14:56: G26E.0-.3 (during the Q38E.8 recorded session): plan doc; the 26B's tokenizer / template / configs are the 31B's bytes (pinned by a test); greedy_26b.json with router gaps; template matrix +gemma4_26b identical.
 - 14:53-15:34: Q38E.8 recorded: lokinfer #1 on 6 / 6 vs llama.cpp (TTFT 0.64-0.95x, TPOT 0.56-0.65x) at a ~600 MHz GPU clock for both engines. Meanwhile G26E: plan, goldens, test file, exporter, bench entries.
 - 15:34-15:39: G26E.4-.7: 26B folder (identical 65-token golden first run, 116 tok/s); E2E tests 16 / 16 after fixing the goldens (the 26B's torch-f16 teacher-forced sequence leaves the f64 argmax at 17 / 22 on the long case: gen_ids = that sequence); scenarios built.
+- 15:43-15:58: G26E.8 recorded: lokinfer #1 on 6 / 6 vs llama.cpp (TTFT 0.67-0.89x, TPOT 0.69-0.73x). MLX worker: f32 router parameters allowed in quantized dirs; MLX not recorded (decision with reasons in the plan).
+- 15:59-16:14: Q38E.9 + G26E.9: wrap-up docs; normal Mac suite green (unit 104, lit 30, pytest 3368 + 4490 + 10182 passed, 0 failed). iPhone part not run (user instruction for this session).

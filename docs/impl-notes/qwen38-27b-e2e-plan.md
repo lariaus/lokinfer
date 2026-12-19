@@ -13,7 +13,10 @@ reuse, weights referenced in place). Every feature follows docs/implementation-i
 - 14:53 Q38E.5-.7 done: chat CLI (multi-turn + /regen through the snapshot), e2e_options + bench registry +
   scenarios, tests/models/test_qwen38_e2e.py 16 / 16 (goldens identical, KL at the torch f16 level, every reuse path ==
   cold, fault caught). The tools template case exposed a renderIds bug for every model (user text encoded apart from
-  the surrounding template text): fixed. Q38E.8 recorded session running (lokinfer + llama.cpp, same GGUF).
+  the surrounding template text): fixed.
+- 15:34 Q38E.8 recorded: lokinfer #1 on 6 / 6 vs llama.cpp on the same GGUF (TTFT 0.64-0.95x, TPOT 0.56-0.65x). MLX
+  not recorded (its local copy is a requantization, not the same weights). User summary: docs/models/qwen38.md
+  "E2E pipeline".
 
 ## Goal (user, 2026-12-19 12:35)
 

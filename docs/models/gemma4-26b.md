@@ -75,6 +75,25 @@ toks = M.greedy(gen, ids, 64, kv)
 One big-model job at a time (`scripts/lk-lock /tmp/lokinfer-bigmodel.lock`); the weights are memory-mapped and
 uploaded once.
 
+## E2E pipeline (text in, text out; G26E, 2026-12-19)
+
+```
+.venv/bin/python -m models.gemma4moe.export_text       # ~/.cache/lokinfer/models/gemma-4-26b-a4b-it-qat-q4_0 (~10 MB)
+build/lokinfer-decode -m gemma-4-26b-a4b-it-qat-q4_0 -p "Explain how a bicycle stays upright." --think off
+build/lokinfer-chat -m gemma-4-26b-a4b-it-qat-q4_0 --think on
+```
+
+- Same pipeline as the 31B (docs/models/gemma4.md "E2E pipeline"): the tokenizer, template, reasoning markers, stop ids
+  and generation_config are the 31B's files byte for byte (pinned by a test). KV: 25 sliding layers in a 2048-row ring
+  + 5 global layers over the context.
+- Graphs: prefill = the general opt graph, prefill_kv = the same without the head, decode = the T = 1 graph (dense MLP
+  fused into the experts' grids) with token in / token out. Weights referenced in the fold (no copy).
+- Tests: `tests/models/test_gemma4_26b_e2e.py` (slow, ~35 s): short / medium greedy identical; long first differs at
+  17, where lokinfer gives the f64 argmax and the golden (torch f16's greedy run) does not; KL at the torch f16 level
+  (short 8.8e-5 vs 9.8e-5, long 9.4e-4 vs 1.5e-3); the near-tie rule also counts router near-ties.
+- Speed: first run TTFT 90 ms (23 tokens), decode 116 tok/s (TPOT 8.6 ms). Recorded (perf/e2e.html, 2026-12-19, 2
+  rounds): #1 on 6 / 6 scenarios vs llama.cpp b13039 on the same GGUF (TTFT 0.67-0.89x, TPOT 0.69-0.73x).
+
 ## The opt forward pass
 
 Per layer, attention as in the 31B port (`gemm_q40_opt` on `[q ; k ; v]`, `qkv_norm_rope_kv_g4` /

@@ -5,6 +5,10 @@ layer (docs/text-pipeline.md) as extended for Gemma 4 31B (docs/impl-notes/gemma
 reuse, weights referenced in place) and Qwen3.8 (state groups, models/text_export.py). Every feature follows
 docs/implementation-instructions.txt. Started 2026-12-19.
 
+**Status (2026-12-19 15:59): G26E.0-.8 done** (commits 352e23c + the recorded page): E2E tests 16 / 16, lokinfer #1
+on 6 / 6 E2E scenarios vs llama.cpp. User summary: docs/models/gemma4-26b.md "E2E pipeline". Deviations: the goldens'
+gen_ids are the teacher-forced sequence (the f64 argmax kept apart); MLX not recorded (G26E.8 line).
+
 ## Goal (user, 2026-12-19 12:35)
 
 "gemma-4-26b-a4b-it-qat GGUF UD-Q4_K_XL ... The goal is just to get it working correctly E2e passing all tests, spend
@@ -44,7 +48,7 @@ port changes model.py only for the E2E graph variants).
 - G26E.7 tests `tests/models/test_gemma4_26b_e2e.py` as the 31B's; O1 near-tie rule extended with the router gap
   (a row whose router 8th / 9th gap is below the threshold may flip). Research: MoE KL tests (vLLM / SGLang MoE
   accuracy checks).
-- G26E.8 light perf: recorded session lokinfer + llama.cpp (+ MLX if it fits the time budget). Research: llama.cpp /
+- G26E.8 light perf: recorded session lokinfer + llama.cpp (same GGUF, 2 rounds, as G31E / Q38E). MLX left for when optimization resumes: the goal accepts being slower than references, so its ranking changes no decision now; 3 engines need 3 rounds (~35 min). Research: llama.cpp /
   mlx-lm MoE E2E numbers on Apple Silicon.
 - G26E.9 wrap-up: docs, normal suite, commit.
 

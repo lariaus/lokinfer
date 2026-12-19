@@ -207,7 +207,7 @@ Forward pass already ported + optimized (Qwen3.8 port, hybrid attention + Gated 
 - [x] Q38E.8 light performance pass (15:34: recorded session 2026-12-19T14-53-12: lokinfer #1 on 6 / 6 vs llama.cpp b13039, same GGUF; TTFT 0.64-0.95x, TPOT 0.56-0.65x; GPU held at ~600 MHz for both engines (recorded, not gated); no host gap (E2E = forward-pass speed), so no profile; MLX not recorded: requantized copy, not the same weights): E2E scenarios on perf/e2e.html (Mac GPU) for lokinfer + llama.cpp + MLX on the
       same weights (greedy, warm process, thinking off); one profile for host gaps / easy wins only
       Search online first: llama-bench / llama-cli timings, mlx_lm.generate stats, AIPerf TTFT / TPOT definitions
-- [ ] Q38E.9 wrap-up: docs (docs/models page, details doc, diaries, port plan), normal suite green, commit
+- [x] Q38E.9 wrap-up (16:14: docs/models/qwen38.md E2E section, details doc (state groups, snapshot, renderIds pitfall), diary, plan status; normal Mac suite green: unit 104 + lit 30 + pytest 3368 / 4490 / 10182 passed, 0 failed; iPhone part not run (user, this session)): docs (docs/models page, details doc, diaries, port plan), normal suite green, commit
       Search online first: none (doc sweep)
 
 ## Gemma 4 26B-A4B QAT UD-Q4_K_XL E2E pipeline, Mac GPU (G26E) (user, 2026-12-19 12:35)
@@ -241,10 +241,10 @@ Forward pass ported + optimized (G26, ongoing). Tokenizer + template come from G
       tokens vs the reference, equivalent paths (pipelined == sync, warm == cold, chunked == unchunked, multi-turn reuse
       == fresh), teacher-forced KL / same-top-token vs the reference (llama.cpp --kl-divergence style), template tests
       Search online first: vLLM log-prob closeness tests, llama.cpp perplexity --kl-divergence, SGLang kl_test_utils
-- [ ] G26E.8 light performance pass: E2E scenarios on perf/e2e.html (Mac GPU) for lokinfer + llama.cpp + MLX on the
+- [x] G26E.8 light performance pass (15:58: recorded session 2026-12-19T15-44-35: lokinfer #1 on 6 / 6 vs llama.cpp b13039, same GGUF; TTFT 0.67-0.89x, TPOT 0.69-0.73x; MLX not recorded (15:43 decision: the goal accepts being slower than references; 3 engines = 3 rounds)): E2E scenarios on perf/e2e.html (Mac GPU) for lokinfer + llama.cpp + MLX on the
       same weights (greedy, warm process, thinking off); one profile for host gaps / easy wins only
       Search online first: llama-bench / llama-cli timings, mlx_lm.generate stats, AIPerf TTFT / TPOT definitions
-- [ ] G26E.9 wrap-up: docs (docs/models page, details doc, diaries, port plan), normal suite green, commit
+- [x] G26E.9 wrap-up (16:14: docs/models/gemma4-26b.md E2E section, details doc (golden-sequence pitfall, router near-ties, fault gate), diary, plan status; same normal Mac suite run green): docs (docs/models page, details doc, diaries, port plan), normal suite green, commit
       Search online first: none (doc sweep)
 
 ## Goals

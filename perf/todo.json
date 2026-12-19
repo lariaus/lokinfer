@@ -244,7 +244,7 @@
      "title": "Q38E.8 light performance pass (perf/e2e.html)"
     },
     {
-     "status": "doing",
+     "status": "done",
      "title": "Q38E.9 docs + normal suite"
     }
    ]
@@ -289,11 +289,11 @@
      "title": "G26E.7 correctness tests"
     },
     {
-     "status": "doing",
+     "status": "done",
      "title": "G26E.8 light performance pass (perf/e2e.html)"
     },
     {
-     "status": "todo",
+     "status": "done",
      "title": "G26E.9 docs + normal suite"
     }
    ]
@@ -315,7 +315,7 @@
     "Q38E",
     "G26E"
    ],
-   "done": 27,
+   "done": 30,
    "total": 30
   }
  ]

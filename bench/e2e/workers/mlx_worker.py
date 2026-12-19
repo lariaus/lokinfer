@@ -71,9 +71,10 @@ class Engine:
         dtypes = {str(v.dtype) for _, v in tree_flatten(self.model.parameters())}
         log(f"loaded {path} ({os.path.realpath(path)}), param dtypes {sorted(dtypes)}")
         # f16 models: every parameter f16 (the same arrays as lokinfer's); quantized models (config "quantization",
-        # e.g. the Qwen3.8 27B conversion with the GGUF's per-tensor bit widths): packed uint32 weights, f16 the rest
+        # e.g. the Qwen3.8 27B conversion with the GGUF's per-tensor bit widths): packed uint32 weights, f16 the rest,
+        # f32 where the model keeps it (Gemma 4 26B-A4B's router, as lokinfer's)
         quantized = "quantization" in json.loads((path / "config.json").read_text())
-        allowed = {"mlx.core.float16", "mlx.core.uint32"} if quantized else {"mlx.core.float16"}
+        allowed = {"mlx.core.float16", "mlx.core.float32", "mlx.core.uint32"} if quantized else {"mlx.core.float16"}
         if not dtypes <= allowed or "mlx.core.float16" not in dtypes:
             raise RuntimeError(f"expected {sorted(allowed)} parameters, got {sorted(dtypes)}")
         return {"ok": True, "engine": "mlx", "version": f"mlx {mx.__version__} / mlx-lm {mlx_lm.__version__}",
