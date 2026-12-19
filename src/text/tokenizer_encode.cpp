@@ -328,6 +328,14 @@ void Tokenizer::encodeAppend(std::string_view text, bool allowSpecial, std::vect
 
 void Tokenizer::encodeUserTextAppend(std::string_view text, std::vector<int32_t>& out) const { encodeImpl(text, 2, out); }
 
+bool Tokenizer::containsSpecialText(std::string_view text) const {
+  for (size_t i = 0; i < text.size(); ++i)
+    if (addedFirst_[static_cast<uint8_t>(text[i])])
+      for (const auto& [content, id] : added_)
+        if (kinds_[static_cast<size_t>(id)] == 3 && text.compare(i, content.size(), content) == 0) return true;
+  return false;
+}
+
 std::vector<int32_t> Tokenizer::encode(std::string_view text, bool allowSpecial) const {
   std::vector<int32_t> ids;
   ids.reserve(text.size() / 3 + 4);

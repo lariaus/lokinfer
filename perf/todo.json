@@ -228,19 +228,19 @@
      "title": "Q38E.4 model folder + KV / state"
     },
     {
-     "status": "doing",
+     "status": "done",
      "title": "Q38E.5 generation loop + CLIs"
     },
     {
-     "status": "todo",
+     "status": "done",
      "title": "Q38E.6 configuration"
     },
     {
-     "status": "todo",
+     "status": "done",
      "title": "Q38E.7 correctness tests"
     },
     {
-     "status": "todo",
+     "status": "doing",
      "title": "Q38E.8 light performance pass (perf/e2e.html)"
     },
     {
@@ -315,7 +315,7 @@
     "Q38E",
     "G26E"
    ],
-   "done": 15,
+   "done": 18,
    "total": 30
   }
  ]

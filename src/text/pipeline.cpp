@@ -390,20 +390,22 @@ Expected<std::vector<int32_t>> TextModel::renderIds(const json::Value& messages,
   auto segs = impl_->tmpl->render(messages, o);
   if (!segs) return segs.status();
   // Template text: special tokens parsed; user text: plain text unless allowed (details doc "Special-token injection
-  // policy"). Encoding per segment equals encoding the whole text when no added token spans a segment boundary
-  // (verified on 81-message conversations, details doc "Segment cache for chat").
+  // policy"). Only user text that holds a special-token string needs its own encoding (sanitized); any other user
+  // text joins the template text around it, so a BPE piece may span the boundary as in HF's whole-text encode
+  // (Q38E.7: a tool description "...city." followed by the template's '",' is one piece '.",').
   std::vector<int32_t> ids;
-  std::string run;  // adjacent template segments are encoded together (a BPE piece may span them)
-  bool runUser = false;
+  std::string run;  // adjacent segments encoded together
+  bool runUser = false;  // the run is sanitized user text
   auto flush = [&]() {
     if (run.empty()) return;
-    if (!runUser || allowSpecialInUser) impl_->tok->encodeAppend(run, true, ids);
+    if (!runUser) impl_->tok->encodeAppend(run, true, ids);
     else impl_->tok->encodeUserTextAppend(run, ids);
     run.clear();
   };
   for (const auto& s : *segs) {
-    if (!run.empty() && s.user != runUser) flush();
-    runUser = s.user;
+    const bool sanitize = s.user && !allowSpecialInUser && impl_->tok->containsSpecialText(s.text);
+    if (!run.empty() && sanitize != runUser) flush();
+    runUser = sanitize;
     run += s.text;
   }
   flush();

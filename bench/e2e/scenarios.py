@@ -60,7 +60,7 @@ def _sha(ids) -> str:
 
 class _Ref:
     """A model's reference render + tokenize (HF), with the scenario's template kwargs pinned: Llama 3 = the date;
-    Gemma 4 = thinking off (the benchmark rule) and no date in its template."""
+    Gemma 4 / Qwen3.8 = thinking off (the benchmark rule) and no date in their templates."""
 
     def __init__(self, model: str):
         import functools
@@ -72,6 +72,12 @@ class _Ref:
             self._render = lambda msgs, agp: PR.render(size, msgs, DATE, add_generation_prompt=agp)
         elif model.startswith("gemma-4-31b"):
             from models.gemma4 import pipeline_reference as PR
+            self.tok = PR.tokenizer()
+            self.kwargs = {"enable_thinking": False}
+            self._render = lambda msgs, agp: self.tok.apply_chat_template(
+                msgs, tokenize=False, add_generation_prompt=agp, enable_thinking=False)
+        elif model.startswith("qwen3.8-27b"):
+            from models.qwen38 import pipeline_reference as PR
             self.tok = PR.tokenizer()
             self.kwargs = {"enable_thinking": False}
             self._render = lambda msgs, agp: self.tok.apply_chat_template(

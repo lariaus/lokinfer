@@ -1,6 +1,8 @@
 """MLX (mlx-lm, Python) E2E worker (bench/e2e/README.md protocol). Runs under the MLX venv's interpreter (launcher:
 mlx_worker.sh), never lokinfer's. Model: `<baselines_dir>/models-e2e/<model id>` (an mlx-lm fp16 dir whose tensors are
-bit-identical to lokinfer's f16 arrays; override with LOKINFER_MLX_E2E_MODELS=<dir holding the model dirs>).
+bit-identical to lokinfer's f16 arrays, or for a GGUF-quantized model an mlx-lm quantized dir with the GGUF's per-tensor
+bit widths; override with LOKINFER_MLX_E2E_MODELS=<dir holding the model dirs>). Hybrid models (a recurrent state per
+linear-attention layer, ArraysCache) cannot trim the cache: a warm request that is not an exact continuation runs cold.
 
 Per request (details doc "Harness adapters", MLX bullet):
 - t_submit right before `tokenizer.apply_chat_template` (template + tokenize inside TTFT; stream_generate's own clock
@@ -68,8 +70,12 @@ class Engine:
         self.flush()
         dtypes = {str(v.dtype) for _, v in tree_flatten(self.model.parameters())}
         log(f"loaded {path} ({os.path.realpath(path)}), param dtypes {sorted(dtypes)}")
-        if dtypes != {"mlx.core.float16"}:
-            raise RuntimeError(f"expected an all-float16 model, got {sorted(dtypes)}")
+        # f16 models: every parameter f16 (the same arrays as lokinfer's); quantized models (config "quantization",
+        # e.g. the Qwen3.8 27B conversion with the GGUF's per-tensor bit widths): packed uint32 weights, f16 the rest
+        quantized = "quantization" in json.loads((path / "config.json").read_text())
+        allowed = {"mlx.core.float16", "mlx.core.uint32"} if quantized else {"mlx.core.float16"}
+        if not dtypes <= allowed or "mlx.core.float16" not in dtypes:
+            raise RuntimeError(f"expected {sorted(allowed)} parameters, got {sorted(dtypes)}")
         return {"ok": True, "engine": "mlx", "version": f"mlx {mx.__version__} / mlx-lm {mlx_lm.__version__}",
                 "knobs": knobs, "load_ms": (time.perf_counter() - t0) * 1e3}
 
@@ -78,6 +84,11 @@ class Engine:
         self.cache = make_prompt_cache(self.model)
         self.cache_ids = []
 
+    def _offset(self) -> int:
+        """Positions the cache holds: the first layer with a position count (hybrid models: layer 0 may be a
+        linear-attention ArraysCache, which has none)."""
+        return next((c.offset for c in self.cache if hasattr(c, "offset")), 0)
+
     def render(self, messages, kwargs, add_generation_prompt) -> list:
         return list(self.tok.apply_chat_template(messages, add_generation_prompt=add_generation_prompt,
                                                  **(kwargs or {})))
@@ -85,7 +96,7 @@ class Engine:
     def generate(self, messages, kwargs, osl, add_generation_prompt=True) -> dict:
         """The timed path: render + tokenize, LCP against the cache, stream_generate. Returns stamps and tokens."""
         from mlx_lm import stream_generate
-        from mlx_lm.models.cache import trim_prompt_cache
+        from mlx_lm.models.cache import can_trim_prompt_cache, trim_prompt_cache
         t_submit = now_ns()
         ids = self.render(messages, kwargs, add_generation_prompt)
         lcp = 0
@@ -94,9 +105,13 @@ class Engine:
                 break
             lcp += 1
         lcp = min(lcp, len(ids) - 1)  # at least one token must be processed to produce logits
-        offset = self.cache[0].offset
+        offset = self._offset()
         if offset > lcp:
-            trim_prompt_cache(self.cache, offset - lcp)
+            if can_trim_prompt_cache(self.cache):
+                trim_prompt_cache(self.cache, offset - lcp)
+            else:  # a recurrent state (ArraysCache) cannot rewind; trim_prompt_cache would silently do nothing
+                self.flush()
+                lcp = 0
         t_first = t_last = 0
         out_ids, parts, n_out = [], [], 0
         for r in stream_generate(self.model, self.tok, ids[lcp:], max_tokens=osl, prompt_cache=self.cache,
@@ -110,9 +125,9 @@ class Engine:
             n_out = r.generation_tokens
         # The cache now holds the prompt and every output token (generate_step runs one step ahead, so the last
         # token's KV is in the cache too); keep the id record in sync with it.
-        self.cache_ids = (ids + out_ids)[:self.cache[0].offset]
-        if len(self.cache_ids) != self.cache[0].offset:
-            log(f"cache offset {self.cache[0].offset} != recorded ids {len(self.cache_ids)}: flushing")
+        self.cache_ids = (ids + out_ids)[:self._offset()]
+        if len(self.cache_ids) != self._offset():
+            log(f"cache offset {self._offset()} != recorded ids {len(self.cache_ids)}: flushing")
             self.flush()
         return {"t_submit": t_submit, "t_first_emit": t_first, "t_last_emit": t_last, "n_out": n_out,
                 "output_ids": out_ids, "cached_tokens": lcp, "prefilled_tokens": len(ids) - lcp,
@@ -134,7 +149,7 @@ def main():
             elif cmd == "prime":
                 e.flush()
                 e.generate(q["messages"], q.get("kwargs", {}), 1, add_generation_prompt=False)
-                out = {"ok": True, "cached_tokens": e.cache[0].offset}
+                out = {"ok": True, "cached_tokens": e._offset()}
             elif cmd == "run":
                 if q.get("cold", True):
                     e.flush()

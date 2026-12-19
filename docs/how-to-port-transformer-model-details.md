@@ -554,6 +554,11 @@ oracle only (Python, Mac side).
   - Verified 2026-11-29: on 81-message conversations (~19k tokens, 172-498 segments) for Llama 3, Qwen3.5, gpt-oss, GLM
     and Gemma 4, the whole-prompt encode equals the concatenation of the per-segment encodes. Keep that as a test.
   - So encode per segment and cache ids per segment text for the session: turn N re-encodes only the new message.
+  - **Pitfall (Q38E.7, 2026-12-19): "segment" means split at added tokens, not at the template's user / template
+    text boundary.** Qwen3.8's tool block wraps a user-supplied description in template quotes: `...city.` + `",` is
+    one BPE piece `.",` in HF's whole-text encode. Encoding the user text separately gave `.` + `",`. lokinfer now
+    encodes user text on its own only when it holds a special-token string (the sanitized case); otherwise it joins
+    the template text around it (`Tokenizer::containsSpecialText`).
   - Within one segment, appending text is not compositional. `" pipe"` (13961) + `"line"` (1074) re-merges into
     `" pipeline"` (15660).
   - TokTier (arXiv:2607.29678) repairs a small window around each append, splices only at a confirmed-stable

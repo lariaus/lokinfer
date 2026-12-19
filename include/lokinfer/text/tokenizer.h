@@ -63,6 +63,8 @@ class Tokenizer {
   // " <|" cannot merge across the boundary). Differs from allowSpecial = false, which merges through (HF
   // split_special_tokens).
   void encodeUserTextAppend(std::string_view text, std::vector<int32_t>& out) const;
+  // Whether `text` contains a special added token's string (then encodeUserTextAppend differs from encodeAppend).
+  bool containsSpecialText(std::string_view text) const;
 
   size_t size() const { return kinds_.size(); }
   uint32_t flags() const { return flags_; }
