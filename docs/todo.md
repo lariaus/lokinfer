@@ -88,7 +88,8 @@ Reuse: the Gemma 4 31B port (attention, norms, RoPE, head, Q4_0 GEMV / GEMM fami
       Search online first: per kernel at the time (rules: every step its own search).
 - [x] G26.13 results.html entries + homepage shapes (L2 record vs the fastest reference) (08:56: 8 cases on the page, summary 8 / 8)
 - [ ] G26.14-15 beat every reference on every case (L1 then L2) -- page 8 / 8 since 08:56; widening the thin margins
-      (09:22: decode graph + HX GEMVs in; L1 moe re-race + L2 re-record after the prefill item)
+      (10:40: L1 moe re-raced 0.501 .. 0.903; L2 re-recorded 8 / 8: prefill 1.45 / 1.09 / 1.07 / 1.25 x, decode
+      1.24 / 1.28 / 1.25 / 1.32 x vs the fastest reference)
       Search online first: per kernel / per experiment.
   - [x] decode graph (T = 1): dense MLP fused into the experts' grids + postnorm with both norms (12 -> 9 dispatches)
         Search online first: llama.cpp graph fusion of MoE + shared expert (ggml-metal ops fusion), MLX compile.
@@ -104,6 +105,8 @@ Reuse: the Gemma 4 31B port (attention, norms, RoPE, head, Q4_0 GEMV / GEMM fami
         from 256 tokens)
 - [ ] G26.16 doc sweep (docs/models/gemma4-26b.md, how-to-port-model-details.md, diaries, guide details) + the normal
       Mac test suite (scripts/test.sh: unit + lit + default pytest; not the long / optional tiers)
+      (10:30: docs/models/gemma4-26b.md drafted (results table after the L2 re-record), port plan status, guide
+      details (MoE prefill tiles, sustained-decode fusions), port details (MoE regimes))
 
 ## Goals
 

@@ -119,14 +119,14 @@
       },
       {
        "status": "doing",
-       "title": "prefill 128 / 512 margins: few-row expert MMA in (-1..-2 %); next grouped vs dense tile efficiency",
+       "title": "prefill 128 / 512 margins: row-skipping grouped GEMMs (experts -11 % @128); L2 re-record running",
        "eta_hours": 4
       }
      ]
     },
     {
-     "status": "todo",
-     "title": "G26.16 doc sweep + tests",
+     "status": "doing",
+     "title": "G26.16 doc sweep + tests (model doc drafted)",
      "eta_hours": 1
     }
    ]

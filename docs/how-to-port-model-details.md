@@ -397,6 +397,16 @@ cannot rank 2-5 % kernel variants: rank kernels on a microbench of the op alone 
 nothing stays in the system cache, many alternating calls, p10), use the profile's p10 (the fast-mode floor) for
 in-model A/Bs, and record final numbers from interleaved rounds with the baselines.
 
+Mixture-of-experts models (Gemma 4 26B-A4B, 2026-12-19): plan three regimes for the expert matmuls and pick per
+token count inside the op (the graph is compiled once for every T): one GEMV per (token, expert) slot at T = 1 and
+small prefills (fold the routing weight into the down GEMV's block scale and sum the k experts in the same
+simdgroup: no separate combine), a routing map + grouped tiled GEMMs (tiles never straddle experts, BM 16, skip
+empty row fragments) from ~40 tokens, and a weighted sum. Race the router against a reference that uses the same
+convention (Gemma's router runs on the residual, not the normed input) and keep near-tie rules in the model test:
+two experts' logits can tie within float rounding, so a correct kernel may pick the other expert. The decode MLP
+fusions (dense MLP inside the experts' grids) only paid once the GEMVs' instruction count came down (sustained
+decode is clock-bound): see the guide details doc, "Sustained decode is clock-bound".
+
 ---
 
 ## Step 15: Optimize the model to reach optimal performance

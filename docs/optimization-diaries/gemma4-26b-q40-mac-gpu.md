@@ -155,3 +155,8 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   profile snapshots cannot decide there. In-process A/B (wall, alternated, sustained = throttled clocks): tiled vs
   few-row 512 -2.4 %, 1024 tie -> the tiled GEMMs with row skipping at every size; few-row kernels off by default
   (moe.fr_min_t). (*default arm then used tiled below 256.)
+- 10:27-10:40 L1 moe re-race (10:26): 0.501 / 0.599 / 0.781 / 0.903 / 0.884 at rows 1 / 16 / 128 / 512 / 1024 (was
+  0.614 / 0.806 / 0.921 / 0.935 / 0.929). L2 re-record (same procedure): prefill 16 / 128 / 512 / 2048 = 37.04 /
+  155.19 / 470.37 / 2090.05 ms, decode C=128 / 1024 / 4096 / 16384 = 9.12 / 9.47 / 10.07 / 11.09 ms. vs the fastest
+  reference: 1.45 / 1.09 / 1.07 / 1.25 x, decode 1.24 / 1.28 / 1.25 / 1.32 x (was 1.15 / 1.03 / 1.04 / 1.25, 1.09 /
+  1.08 / 1.16 / 1.18). Page 8 / 8. Thinnest: prefill 512 (1.07) and 128 (1.09).
