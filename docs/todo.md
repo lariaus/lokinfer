@@ -204,7 +204,7 @@ Forward pass already ported + optimized (Qwen3.8 port, hybrid attention + Gated 
       tokens vs the reference, equivalent paths (pipelined == sync, warm == cold, chunked == unchunked, multi-turn reuse
       == fresh), teacher-forced KL / same-top-token vs the reference (llama.cpp --kl-divergence style), template tests
       Search online first: vLLM log-prob closeness tests, llama.cpp perplexity --kl-divergence, SGLang kl_test_utils
-- [ ] Q38E.8 light performance pass: E2E scenarios on perf/e2e.html (Mac GPU) for lokinfer + llama.cpp + MLX on the
+- [x] Q38E.8 light performance pass (15:34: recorded session 2026-12-19T14-53-12: lokinfer #1 on 6 / 6 vs llama.cpp b13039, same GGUF; TTFT 0.64-0.95x, TPOT 0.56-0.65x; GPU held at ~600 MHz for both engines (recorded, not gated); no host gap (E2E = forward-pass speed), so no profile; MLX not recorded: requantized copy, not the same weights): E2E scenarios on perf/e2e.html (Mac GPU) for lokinfer + llama.cpp + MLX on the
       same weights (greedy, warm process, thinking off); one profile for host gaps / easy wins only
       Search online first: llama-bench / llama-cli timings, mlx_lm.generate stats, AIPerf TTFT / TPOT definitions
 - [ ] Q38E.9 wrap-up: docs (docs/models page, details doc, diaries, port plan), normal suite green, commit
@@ -216,28 +216,28 @@ Goal (user): `unsloth/gemma-4-26B-A4B-it-qat-GGUF/gemma-4-26B-A4B-it-qat-UD-Q4_K
 passing all tests; little optimization time ("not too slow"; slower than the references is OK for now). Mac GPU only.
 Every step follows docs/implementation-instructions.txt (7 steps). Reuses the Llama 3 E2E pipeline (L0-L9).
 Forward pass ported + optimized (G26, ongoing). Tokenizer + template come from G31E (same Gemma 4 family): verify, do not redo.
-- [ ] G26E.0 plan: read the guide + details doc, a research pass per section, plan doc
+- [x] G26E.0 plan (14:54: docs/impl-notes/gemma4-26b-e2e-plan.md; tokenizer / template / tokenizer_config / generation_config byte-identical to the 31B's; fold, goldens (with router gaps), MLX copy present): read the guide + details doc, a research pass per section, plan doc
       docs/impl-notes/gemma4-26b-e2e-plan.md, todo items refined
       Search online first: Gemma 4 26B-A4B card, mlx-lm gemma4 MoE generate, llama.cpp gemma4 MoE E2E issues
-- [ ] G26E.1 reference artifacts: pinned tokenizer.json / tokenizer_config / chat template / generation_config (google/gemma-4-26B-A4B-it + the GGUF metadata),
+- [x] G26E.1 reference artifacts (14:56: tests/data/text/gemma4/greedy_26b.json from the npz goldens (+ per-position router gaps; min 1.8e-6 short), files_identical_to the 31B pinned in its manifest): pinned tokenizer.json / tokenizer_config / chat template / generation_config (google/gemma-4-26B-A4B-it + the GGUF metadata),
       models/gemma4moe/pipeline_reference.py (reference rendering + token ids + greedy continuation on these GGUF weights),
       goldens in tests/data/text/gemma4-26b/ (fixed date for templates that print one)
       Search online first: HF apply_chat_template for this family, llama.cpp --jinja chat rendering, GGUF tokenizer metadata (tokenizer.ggml.*)
-- [ ] G26E.2 tokenizer: reuse the Gemma 4 tokenizer from G31E (check the vocab / merges are identical); encode / decode / streaming detokenization; 0 mismatches vs the HF
+- [x] G26E.2 tokenizer (14:56: the 31B's: test_26b_ships_the_same_tokenizer_files pins the 4 files byte-identical; every Gemma 4 tokenizer golden covers it): reuse the Gemma 4 tokenizer from G31E (check the vocab / merges are identical); encode / decode / streaming detokenization; 0 mismatches vs the HF
       tokenizer on the corpus + edge cases; speed check (not a bottleneck vs HF tokenizers / llama.cpp)
       Search online first: diff of the two checkpoints' tokenizer.json files
-- [ ] G26E.3 chat template + special tokens: render byte-identical to the reference (system / user / assistant,
+- [x] G26E.3 chat template + special tokens (14:56: gemma4_26b in the Jinja-vs-HF matrix x thinking default / on / off: identical): render byte-identical to the reference (system / user / assistant,
       multi-turn, thinking on / off as G31E), stop ids from generation_config, raw / no-template mode
       Search online first: diff of the 26B and 31B chat templates
-- [ ] G26E.4 model folder + KV / state: export the text package from the GGUF (opt graph, runtime_options.json),
+- [x] G26E.4 model folder + KV / state (15:36: models/gemma4moe/export_text.py over models/text_export.py; token_io / no_head in _build_opt_graph (decode = the T = 1 graph); folder ~10 MB, 39.8 GiB referenced; first greedy run identical to the 65-token golden, 116 tok/s, TTFT 90 ms): export the text package from the GGUF (opt graph, runtime_options.json),
       KV: 25 sliding (ring, window 1024) + 5 global layers (k_eq_v, head 512), as G31E; chunked prefill, extend on an existing cache, measured memory budget; unit tests
       Search online first: same as G31E (sliding ring), MoE-specific memory: expert weights resident
-- [ ] G26E.5 generation loop: greedy + sampler set, stop ids / strings, UTF-8-safe streaming, interrupt, multi-turn
+- [x] G26E.5 generation loop (15:37: generic; chat / multi-turn / thinking split / cancel covered by the E2E tests): greedy + sampler set, stop ids / strings, UTF-8-safe streaming, interrupt, multi-turn
       reuse (longest common prefix, as G31E); lokinfer-decode and lokinfer-chat run this model
       Search online first: mlx-lm stream_generate / prompt cache for this family, llama.cpp server slot reuse
-- [ ] G26E.6 configuration: models/gemma4moe/e2e_options.json defaults (thinking off for benchmarks), registry entry, config hash
+- [x] G26E.6 configuration (15:38: e2e_options as the 31B's (same generation_config), ctx 8448; bench MODEL_NAMES + _Ref (shared Gemma 4 adapter), 6 scenarios built; llama.cpp worker entry; MLX models-e2e link (4-bit group 32 = the QAT Q4_0 weights)): models/gemma4moe/e2e_options.json defaults (thinking off for benchmarks), registry entry, config hash
       Search online first: the model card's recommended sampling settings, generation_config.json
-- [ ] G26E.7 correctness tests (tests/models/test_gemma4_26b_e2e.py): greedy golden for a short prompt + fixed max
+- [x] G26E.7 correctness tests (15:37: tests/models/test_gemma4_26b_e2e.py 16 / 16: short / medium identical, long first difference at 17 where we give the f64 argmax (the golden is torch f16's greedy run, which leaves the f64 argmax at 17 and 22: greedy_*.json gen_ids now = the teacher-forced sequence, argmax_f64 kept apart); KL short 8.8e-5 / long 9.4e-4 vs torch f16 9.8e-5 / 1.5e-3, 0 flips; fault caught by the KL gate (O1 alone does not see a one-position RoPE shift on this model)) (tests/models/test_gemma4_26b_e2e.py) (tests/models/test_gemma4_26b_e2e.py): greedy golden for a short prompt + fixed max
       tokens vs the reference, equivalent paths (pipelined == sync, warm == cold, chunked == unchunked, multi-turn reuse
       == fresh), teacher-forced KL / same-top-token vs the reference (llama.cpp --kl-divergence style), template tests
       Search online first: vLLM log-prob closeness tests, llama.cpp perplexity --kl-divergence, SGLang kl_test_utils

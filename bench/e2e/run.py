@@ -40,7 +40,8 @@ LIVE_RESULTS = ROOT / "perf" / "e2e-live.json"
 DEVICE_NAMES = {"mac-gpu": "Mac GPU", "iphone-gpu": "iPhone GPU"}
 MODEL_NAMES = {"llama-3.1-8b-instruct": "Llama-3.1-8B-Instruct f16", "llama-3.2-1b-instruct": "Llama-3.2-1B-Instruct f16",
                "qwen3-asr-1.7b": "Qwen3-ASR-1.7B f16", "gemma-4-31b-it-qat-q4_0": "Gemma-4-31B-it QAT Q4_0",
-               "qwen3.8-27b-q5_k_m": "Qwen3.8-27B UD-Q5_K_M"}
+               "qwen3.8-27b-q5_k_m": "Qwen3.8-27B UD-Q5_K_M",
+               "gemma-4-26b-a4b-it-qat-q4_0": "Gemma-4-26B-A4B-it QAT Q4_0"}
 # the decode megakernel engine (experimental): a session with it records every row under "<model name> MegaKernel" (its
 # own card next to lokinfer's per-op graph measured in the same session); its output ids must equal lokinfer's
 MK_ENGINE, MK_CARD = "lokinfer-megakernel", " MegaKernel"

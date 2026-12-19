@@ -4427,6 +4427,16 @@ revision. Tolerance: byte-identical text AND identical ids.
   3. From there, **teacher-force** the golden ids for the remaining positions and require argmax == f64 argmax, or a
      near-tie, at every one. Do not stop at the first flip as vLLM does.
   4. When all ids match, also assert the decoded text == the golden text (catches detokenizer bugs).
+  - **Pitfall (G26E.7, 2026-12-19, Gemma 4 26B-A4B): the golden sequence is the one the reference rows were
+    teacher-forced on, not the f64 argmax per row.** The goldens' greedy run is torch f16; on an MoE model it can
+    leave the f64 argmax at a router near-tie (26B long case: positions 17 and 22, gaps 0.15). Using the per-row f64
+    argmax as "the golden ids" makes an inconsistent sequence: every row after the split is then compared on the
+    wrong context (KL 0.96 instead of 9e-4). Keep both: `gen_ids` = the teacher-forced sequence, `argmax_f64` apart.
+    At the first difference also accept our token == the f64 argmax: there the golden itself left the f64 path.
+  - MoE near-ties have a second source: the router (8th vs 9th expert logit). Store the f64 router gap per row and
+    treat a row with a tiny router gap as a near-tie too.
+  - The injected-fault check must assert the real gate (KL > 4 × torch f16 + 1e-5), not a fixed number: the 26B shrugs
+    off a one-position RoPE shift on 16 greedy tokens (no O1 divergence), while its KL rises 36× past the gate.
 - Cases:
   - default: one chat prompt, 32 tokens, the smallest model of the family;
   - slow: 3-4 cases (short chat, a prompt crossing a prefill chunk boundary, a 2k prompt, one multi-turn), 64-128

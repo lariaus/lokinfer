@@ -70,7 +70,7 @@ class _Ref:
             self.tok = PR.tokenizer(size)
             self.kwargs = {"date_string": DATE}
             self._render = lambda msgs, agp: PR.render(size, msgs, DATE, add_generation_prompt=agp)
-        elif model.startswith("gemma-4-31b"):
+        elif model.startswith("gemma-4-31b") or model.startswith("gemma-4-26b"):  # one tokenizer + template
             from models.gemma4 import pipeline_reference as PR
             self.tok = PR.tokenizer()
             self.kwargs = {"enable_thinking": False}

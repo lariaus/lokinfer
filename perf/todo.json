@@ -240,11 +240,11 @@
      "title": "Q38E.7 correctness tests"
     },
     {
-     "status": "doing",
+     "status": "done",
      "title": "Q38E.8 light performance pass (perf/e2e.html)"
     },
     {
-     "status": "todo",
+     "status": "doing",
      "title": "Q38E.9 docs + normal suite"
     }
    ]
@@ -257,39 +257,39 @@
    "research": "Gemma 4 26B-A4B card, mlx-lm gemma4 MoE generate, llama.cpp gemma4 MoE E2E issues",
    "sub": [
     {
-     "status": "todo",
+     "status": "done",
      "title": "G26E.0 plan + research"
     },
     {
-     "status": "todo",
+     "status": "done",
      "title": "G26E.1 reference artifacts"
     },
     {
-     "status": "todo",
+     "status": "done",
      "title": "G26E.2 tokenizer"
     },
     {
-     "status": "todo",
+     "status": "done",
      "title": "G26E.3 chat template + special tokens"
     },
     {
-     "status": "todo",
+     "status": "done",
      "title": "G26E.4 model folder + KV / state"
     },
     {
-     "status": "todo",
+     "status": "done",
      "title": "G26E.5 generation loop + CLIs"
     },
     {
-     "status": "todo",
+     "status": "done",
      "title": "G26E.6 configuration"
     },
     {
-     "status": "todo",
+     "status": "done",
      "title": "G26E.7 correctness tests"
     },
     {
-     "status": "todo",
+     "status": "doing",
      "title": "G26E.8 light performance pass (perf/e2e.html)"
     },
     {
@@ -315,7 +315,7 @@
     "Q38E",
     "G26E"
    ],
-   "done": 18,
+   "done": 27,
    "total": 30
   }
  ]

@@ -273,18 +273,22 @@ def _build_opt(sd: dict, options: dict | None):
     return _OptGen(pre, _build_opt_graph(sd, options, decode=True) if dec else None)
 
 
-def _build_opt_graph(sd: dict, options: dict | None, decode: bool):
+def _build_opt_graph(sd: dict, options: dict | None, decode: bool, token_io: bool = False, no_head: bool = False):
     """The 31B opt graph (models/gemma4/model.py _build_opt: model.next_norm 1, model.fuse_qkv 1) at this model's
     shapes, the dense MLP as there (gemm_geglu_q40_opt + gemm_q40_opt), the MoE block on the opt MoE ops (router, expert
     gate_up + GeGLU, expert down + weighted combine), then the layer tail in one kernel (moe_postnorm3_add_rms_g4:
     rms(d1, post_ffn1) + rms(d2, post_ffn2), postnorm with the layer scalar, the next ln1).
     decode (T = 1, G26.14): the post-attention norm writes both MLP inputs (moe_postnorm_add_rms2_g4), the dense
     gate_up rides in the experts' gate_up grid (moe_dense_gateup_geglu_q40) and the dense down in the experts' down /
-    combine grid (moe_dense_down_combine_q40): 9 dispatches per layer instead of 12."""
+    combine grid (moe_dense_down_combine_q40): 9 dispatches per layer instead of 12.
+    E2E variants (models/gemma4moe/export_text.py): token_io (decode only) = the text pipeline's decode step (ids i64[1]
+    read on the GPU only: the previous step's output; -> i64[1], the argmax of the soft-capped logits, ties to the first
+    index like the prefill path's host argmax); no_head = a non-final prefill chunk (KV writes only, no LM head)."""
     import lokinfer as lk
     from lokinfer.graph import current_graph
     from lokinfer.ops._def import _as_value
 
+    assert not token_io or decode, "token_io: the T = 1 decode graph"
     cfg = CFG
     F = lk.ops.f16_gpu
     c = _consts(sd)
@@ -302,7 +306,8 @@ def _build_opt_graph(sd: dict, options: dict | None, decode: bool):
 
     def fn(ids, pos, kv_s, kv_g):
         inv_s, inv_g = c("rope.inv_s"), c("rope.inv_g")
-        h = F.embedding_q40_scaled_f16_gpu(lk.ops.to_gpu(ids), *qw("embed"), float(np.float32(math.sqrt(cfg.d))))
+        h = F.embedding_q40_scaled_f16_gpu(ids if token_io else lk.ops.to_gpu(ids), *qw("embed"),
+                                           float(np.float32(math.sqrt(cfg.d))))
         si = gi = 0
         y = F.rmsnorm_g4_f16_gpu(h, c("layer.0.ln1.g"), cfg.eps)
         for i in range(cfg.layers):
@@ -348,7 +353,12 @@ def _build_opt_graph(sd: dict, options: dict | None, decode: bool):
             nxt = c(f"layer.{i + 1}.ln1.g") if i + 1 < cfg.layers else c("norm.g")
             h, y = F.moe_postnorm3_add_rms_g4_f16_gpu(d1, c(p + "post_ffn1.g"), d2, c(p + "post_ffn2.g"),
                                                       c(p + "post_ffn.g"), h, nxt, cfg.eps, scalars[i])
-        return lk.ops.to_cpu(F.softcap_f32_gpu(F.lm_head_last_q40_opt_f16_gpu(y, *qw("embed")), cfg.softcap))
+        if no_head:
+            return h
+        logits = F.softcap_f32_gpu(F.lm_head_last_q40_opt_f16_gpu(y, *qw("embed")), cfg.softcap)
+        if token_io:
+            return lk.ops.f16_gpu.argmax_f32_gpu(logits)
+        return lk.ops.to_cpu(logits)
 
     return lk.compile(fn, input_types=[lk.TensorType(lk.i64, [1 if decode else T]), lk.TensorType(lk.i64, [1]),
                                        lk.MutableType(lk.f16, [cfg.layers - cfg.n_global, 2, R, Ws]),

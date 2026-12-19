@@ -44,6 +44,23 @@ def hf(files):
     return Tokenizer.from_file(files[0])
 
 
+GEMMA_26B = ("google/gemma-4-26B-A4B-it", "4d7ae4984b7db7de8f8457170b3f1a419ee76d52")
+
+
+def test_26b_ships_the_same_tokenizer_files(files):
+    """G26E.2: the 26B-A4B's tokenizer.json / tokenizer_config.json / chat template / generation_config are the 31B's
+    bytes, so every Gemma 4 tokenizer and template golden here covers it too."""
+    import hashlib
+    from huggingface_hub import hf_hub_download
+    for n in ("tokenizer.json", "tokenizer_config.json", "chat_template.jinja", "generation_config.json"):
+        try:
+            a = hf_hub_download(GEMMA_26B[0], n, revision=GEMMA_26B[1])
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"Gemma 4 26B-A4B files not in the HF cache: {e}")
+        b = hf_hub_download(GEMMA[0], n, revision=GEMMA[1])
+        assert hashlib.sha256(Path(a).read_bytes()).digest() == hashlib.sha256(Path(b).read_bytes()).digest(), n
+
+
 def test_converters_identical(files):
     from lokinfer import _lokinfer as C
     assert bytes(C.text.convert_tokenizer_json(files[0])) == Path(files[1]).read_bytes()

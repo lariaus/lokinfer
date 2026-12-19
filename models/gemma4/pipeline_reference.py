@@ -10,6 +10,7 @@ Goldens (each file carries a manifest: repo, revision, file sha256s, library ver
   greedy_31b.json     the forward-pass goldens (~/.cache/lokinfer/gemma4/ref/q4_0_31b_<case>.npz, the GGUF arithmetic in
                       float64: g_true_argmax) at the text level: messages, rendered prompt, prompt ids, greedy ids +
                       text, the smallest top-2 gap (near-ties)
+  greedy_26b.json     the same for the 26B-A4B (~/.cache/lokinfer/gemma4moe/ref/q4_0_26b_<case>.npz) + router gaps
 The 26B-A4B ships byte-identical tokenizer.json / chat_template.jinja (checked here when its files are cached), so
 these goldens serve G26E too.
 """
@@ -27,9 +28,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 OUT = ROOT / "tests" / "data" / "text" / "gemma4"
 REF = Path.home() / ".cache" / "lokinfer" / "gemma4" / "ref"
+REF_26B = Path.home() / ".cache" / "lokinfer" / "gemma4moe" / "ref"
 
 HF_ID, REV = "google/gemma-4-31B-it", "842da3794eaa0b77d5f08bae87a17459d91ff475"
-HF_26B = "google/gemma-4-26B-A4B-it"
+HF_26B, REV_26B = "google/gemma-4-26B-A4B-it", "4d7ae4984b7db7de8f8457170b3f1a419ee76d52"
 EOS = (1, 106, 50)  # generation_config.json: <eos>, <turn|>, <|tool_response>
 
 SEEDS = [
@@ -134,11 +136,12 @@ def manifest(**extra) -> dict:
 
 
 def same_as_26b() -> bool | None:
-    """True when the 26B-A4B's cached tokenizer.json + chat_template.jinja are byte-identical (None: not cached)."""
+    """True when the 26B-A4B's tokenizer.json, tokenizer_config.json, chat_template.jinja and generation_config.json
+    are byte-identical to the 31B's (None: not cached)."""
     from huggingface_hub import hf_hub_download
     try:
-        return all(sha256(hf_hub_download(HF_26B, n)) == sha256(model_file(n))
-                   for n in ("tokenizer.json", "chat_template.jinja"))
+        return all(sha256(hf_hub_download(HF_26B, n, revision=REV_26B)) == sha256(model_file(n))
+                   for n in ("tokenizer.json", "tokenizer_config.json", "chat_template.jinja", "generation_config.json"))
     except Exception:
         return None
 
@@ -169,12 +172,15 @@ def template_golden() -> dict:
     return {"manifest": manifest(), "cases": cases}
 
 
-def greedy_golden() -> dict:
+def greedy_golden(size: str = "31b") -> dict:
+    """size "26b": the 26B-A4B's goldens (models/gemma4moe/goldens.py; same tokenizer + template), plus per decode
+    position the f64 router gap (the smallest 8th-vs-9th expert logit gap over the layers: a router near-tie)."""
     import numpy as np
     t = tokenizer()
     out = []
+    ref = REF if size == "31b" else REF_26B
     for case in ("short", "medium", "long"):
-        p = REF / f"q4_0_31b_{case}.npz"
+        p = ref / f"q4_0_{size}_{case}.npz"
         if not p.exists():
             continue
         d = np.load(p)
@@ -184,12 +190,21 @@ def greedy_golden() -> dict:
         msgs = [{"role": "user", "content": user}]
         rendered = render(msgs)
         assert rendered == text and encode(rendered) == prompt, f"{case}: re-render differs from the golden prompt"
-        gen = [int(x) for x in d["g_true_argmax"]]
-        out.append({"case": case, "messages": msgs, "rendered": rendered, "prompt_ids": prompt, "gen_ids": gen,
-                    "gen_text": t.decode(gen, skip_special_tokens=True),
-                    "margins_f64": [float(x) for x in d["g_true_margin"]],
-                    "npz": f"~/.cache/lokinfer/gemma4/ref/{p.name}"})
-    return {"manifest": manifest(source="forward-pass goldens (the GGUF arithmetic in float64, greedy)"),
+        # the sequence every reference row is teacher-forced on (torch f16's greedy tokens) + the f64 argmax after the
+        # last one; the 31B's equals its f64 argmax sequence, the 26B's leaves it at near-ties (long: 17, 22), so the
+        # f64 argmax per position is kept apart (argmax_f64)
+        am = [int(x) for x in d["g_true_argmax"]]
+        gen = [int(x) for x in d["tokens"]] + am[len(d["tokens"]):]
+        row = {"case": case, "messages": msgs, "rendered": rendered, "prompt_ids": prompt, "gen_ids": gen,
+               "gen_text": t.decode(gen, skip_special_tokens=True),
+               "margins_f64": [float(x) for x in d["g_true_margin"]], "argmax_f64": am,
+               "npz": f"~/.cache/lokinfer/{'gemma4' if size == '31b' else 'gemma4moe'}/ref/{p.name}"}
+        if "g_true_router_gap" in d.files:
+            at = {int(r): i for i, r in enumerate(d["rows"])}
+            row["router_gaps_f64"] = [float(d["g_true_router_gap"][at[len(prompt) - 1 + j]]) for j in range(len(gen))]
+        out.append(row)
+    extra = {"files_identical_to": {"repo": HF_26B, "revision": REV_26B, "same": same_as_26b()}} if size == "26b" else {}
+    return {"manifest": manifest(source="forward-pass goldens (the GGUF arithmetic in float64, greedy)", **extra),
             "eos": list(EOS), "cases": out}
 
 
@@ -203,6 +218,7 @@ def main():
     dump("tokenizer.json", tokenizer_golden())
     dump("template_31b.json", template_golden())
     dump("greedy_31b.json", greedy_golden())
+    dump("greedy_26b.json", greedy_golden("26b"))
 
 
 if __name__ == "__main__":

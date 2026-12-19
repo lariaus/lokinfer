@@ -36,6 +36,7 @@ FAMILIES = {
     "gemma4_e2b": ("google/gemma-4-E2B-it", None),
     "gemma4_31b": ("google/gemma-4-31B-it", None),
     "qwen38_27b": ("Qwen/Qwen3.8-27B", "37561816e66b5b9153b1b64c10968c18c1e6f4a0"),
+    "gemma4_26b": ("google/gemma-4-26B-A4B-it", "4d7ae4984b7db7de8f8457170b3f1a419ee76d52"),
 }
 
 # Thinking / reasoning options per family (kwargs; {} = the template's default).
@@ -52,6 +53,7 @@ KWARGS = {
     "gemma4_e2b": [{}, {"enable_thinking": True}, {"enable_thinking": True, "preserve_thinking": True}],
     "gemma4_31b": [{}, {"enable_thinking": True}, {"enable_thinking": False}],
     "qwen38_27b": [{}, {"enable_thinking": True}, {"enable_thinking": False}],
+    "gemma4_26b": [{}, {"enable_thinking": True}, {"enable_thinking": False}],
 }
 
 
