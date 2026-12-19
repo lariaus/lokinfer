@@ -2394,6 +2394,9 @@ struct Q8Psos {
   int bits = 8;  // 8 (*_q8_opt) or 4 (*_q4_opt: q packed u8[N, K / 2])
   OptGemmPsos gemm;
   MTL::ComputePipelineState* gemv[2] = {};  // [swiglu]
+  // v32 one-pass GEMVs (2026-12-19, Q5_K "...v32s"): K = 1024 NSG with NSG 5 / 6 -> NSG simdgroups, every lane exactly
+  // one step (the 4-simdgroup shape does K 5120 in 1.25 passes); [NSG - 5][swiglu]
+  MTL::ComputePipelineState* gemvOne[2][2] = {};
   // f16.q8_gemv_small "<SG>x<R>:<MAXN>" (2026-12-18): plain GEMVs with N <= MAXN on this shape (small-N projections,
   // e.g. Qwen3.8's packed beta | alpha N 96: fewer, fuller threadgroups than the 8x1 K split)
   MTL::ComputePipelineState* gemvSmall = nullptr;
@@ -2509,6 +2512,7 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
     if (std::sscanf(v.c_str(), "%ux%u", &s->sg, &s->r) != 2) st = Status::error(std::string(gemvKey) + ": expected SGxR, got " + v);
     if ((bits == 4 || q40 || bits == 41 || bits == 84) && v.find("v32") != std::string::npos) gemvSuffix = "v32";
     if ((q40 || q80 || bits == 41 || bits == 51 || bits == 61) && v.find("v32") == std::string::npos && v.back() == 's') gemvSuffix = "s";  // subnormal decode
+    if (bits == 51 && v.size() > 4 && v.compare(v.size() - 4, 4, "v32s") == 0) gemvSuffix = "v32s";  // 32 values per lane, subnormal
   } else if (q40 || bits == 41 || bits == 51 || bits == 61) {
     // Q5_K too (2026-12-17 L1, M = 1 vs MLX: gate 1.20 -> 0.91, qkv 1.18 -> 0.90, z / q / zout / gatedown / qo all
     // flipped; the mask + convert decode was issue-bound at 271 GB/s); Q6_K (gate 1.02 -> 0.90, qkv / zout / gatedown /
@@ -2530,6 +2534,9 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
     const std::string fn = P + "gemv_ks_" + std::to_string(gsg) + "x" + std::to_string(gr) + (sw ? swSuffix : gemvSuffix) +
                            (sw ? glu : "");
     if (!(s->gemv[sw] = pc.gpu->pipeline(fn))) st = Status::error("missing " + fn + " (f16.q8_gemv: 8x1, 4x1, 4x2, 8x2, 2x4, 4x4)");
+    if (st.isOk() && (sw ? swSuffix : gemvSuffix) == "v32s")
+      for (uint32_t ns = 5; ns <= 6; ++ns)
+        s->gemvOne[ns - 5][sw] = pc.gpu->pipeline(P + "gemv_ks_" + std::to_string(ns) + "x" + std::to_string(gr) + "v32s" + (sw ? glu : ""));
   }
   if (std::string v = kernelSetting(pc, "f16.q8_gemv_small"); st.isOk() && !v.empty() && v != "0") {
     if (std::sscanf(v.c_str(), "%ux%u:%u", &s->smallSg, &s->smallR, &s->smallMaxN) != 3)
@@ -2787,8 +2794,12 @@ void encodeGemvQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, 
     g.dispatchThreadgroups(s.gemvSmall, (n + s.smallR - 1) / s.smallR, 1, 1, s.smallSg * 32, 1, 1);
     return;
   }
-  const uint32_t sg = swiglu && s.swSg ? s.swSg : s.sg, r = swiglu && s.swR ? s.swR : s.r;
-  g.dispatchThreadgroups(s.gemv[swiglu ? 1 : 0], (n + r - 1) / r, 1, 1, sg * 32, 1, 1);
+  uint32_t sg = swiglu && s.swSg ? s.swSg : s.sg;
+  const uint32_t r = swiglu && s.swR ? s.swR : s.r;
+  MTL::ComputePipelineState* pso = s.gemv[swiglu ? 1 : 0];
+  if (k % 1024 == 0 && k / 1024 >= 5 && k / 1024 <= 6 && s.gemvOne[k / 1024 - 5][swiglu ? 1 : 0])
+    pso = s.gemvOne[k / 1024 - 5][swiglu ? 1 : 0], sg = k / 1024;
+  g.dispatchThreadgroups(pso, (n + r - 1) / r, 1, 1, sg * 32, 1, 1);
 }
 
 void encodeDequantQ8(GpuContext& g, const Q8Psos& s, const BufRef& q, const BufRef& sc, const BufRef& bi,

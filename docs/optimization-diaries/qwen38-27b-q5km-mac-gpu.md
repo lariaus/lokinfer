@@ -867,3 +867,27 @@ gated_delta_net.metal; mlx-lm 0.32.2 kernels/gated_delta.py, models/qwen3_5; MLX
   71.9 ms, C=1024 ~77.2 -> ~74.2, C=4096 79.2 -> 76.5, C=16384 noise (85.3 vs 86.8 mean of three pairs); L1 M=1 at
   full clock worse again (qkv 102.1 -> 105.4 us, zout 127.4 -> 133.1). Reverted again (never regress a recorded L1
   cell). Lesson, now a rule for this port: grep this diary for the variant / setting name before any experiment.
+
+### 2026-12-19 05:00-05:35 · Q5_K decode GEMV: 32 values per lane (v32s)
+- Loop of lk_q5k_gemv_ks_4x4s (applegpu disassembly, one step = 4 rows x 16 values): 72 fmadd32, 65 and, 54 iadd,
+  32 bfeil, 21 imadd, 19 fadd32, 13 fmul32, 10 icmpsel, 8 convert, 18 loads: ~4.8 instructions per weight, of which
+  ~1.25 are per row and per 16 values (64-bit row addresses, the 6-bit scale / min decode with selects + converts).
+- New variant: one lane = one whole 32-value sub-block per row (uint4 of nibbles + uint of 5th bits, same
+  lk_q5k_sn_acc8 patterns, one lk_q4k_so per 32 weights): `lk_q5k_gemv_ks_<NSG>x<NR>v32s` (f16.q5k_gemv "4x4v32s").
+  4x4v32s 70 GPRs (704 threads), 641 instructions per 128 weights per step vs 406 per 64 (-21 % per weight). Unlike
+  4x8s (above) it keeps 32 threads per row.
+- L1 M=1 at full clock (same position in the race, both orders): gate 169.3 vs 169.4 us (equal), qkv 102.7-104.0 vs
+  101.9-102.1 (+1 %). 5x4v32s (K 5120 in one pass) and 4x2v32s: no better in a drifting-clock race (not kept).
+- Sustained decode C=1024 (A V V A): 4x4s 75.9 / 76.6, 4x4v32s 73.7 / 73.8 ms (-3.3 %).
+- Full-clock L1 with 4x4v32s, both orders (ci95 of ours / MLX): gate, gatedown, zout, qo equal (overlapping), but
+  z +1.3 % ([0.883, 0.889] -> [0.895, 0.906]) and qkv +1 %: K = 5120 is 1.25 passes of the 4-simdgroup v32 shape
+  (4096 values per pass). 5x4v32s (K 5120 = exactly one pass) on those cells, both orders: z 63.3 / 63.6 -> 60.9 / 61.0
+  us (-4 %), qkv 101.6 / 102.9 -> 98.3 / 99.2 (-3 %). Rule (host, encodeGemvQ8): with a v32s GEMV, K = 1024 NSG for
+  NSG 5 / 6 dispatches the NSG x R twin (gemvOne). Keeping x in half registers: same 70 GPRs (the compiler already
+  does it), reverted. Tests: test_qk_gpu gained M = 1 shapes with K 5120 / 6144 (plain + SwiGLU).
+- 06:00-06:45: with the one-pass rule, order-balanced L1 (first position): qo 126.9 -> 122.6 us, zout 127.0 -> 122.7,
+  gate 168.8 -> 163.5, gatedown 344.3 -> 342.1, nk12288_5120 118.4 -> 116.8 (noise level). Sustained decode C=1024
+  (A V V A) 75.6 / 75.9 -> 73.2 / 73.4 ms (-3.2 %). Adopted for qwen38 (f16.q5k_gemv 4x4v32s); golden --run-slow
+  7 passed; the 7 q5k M=1 L1 rows recorded. The Q6_K twin was not built: the user closed the perf work
+  ("perf goals reached", 2026-12-19). Retry only if Q6_K decode work reopens: same one-sub-block-per-lane layout
+  (two 16-value scales per 32 values) with NSG = K / 1024.

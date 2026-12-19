@@ -21,8 +21,8 @@ dashboard TODO. Diary: [optimization-diaries/qwen38-27b-q5km-mac-gpu.md](../opti
 | Q38.9-10 fused kernels | done (opt graph in models/qwen38/model.py; history in the diary); first version 21:35: Q5_K kernels (BITS 51) built, 93 op tests pass, 0 spills; fold v2 (Q4_K native) done 112 s; opt graph v1 (quantized GEMMs + residual epilogues; norms separate: 38 % of the f32 gains are not f16-exact, so the f16-gain fused rmsnorm-GEMMs would be lossy) |
 | Q38.11-12 first optimization (L1) | done 2026-12-18 06:51: 154 / 154 cells ahead of MLX (geomean 0.757, max ratio 0.990); accepted by the user 09:27 |
 | Q38.13 results + homepage | done 2026-12-18 21:15: 8 / 8 cases on perf/results.html |
-| Q38.14-15 beat everyone (L1 + L2) | L2 recorded 2026-12-18 21:15, 8 / 8 ahead (0.68-0.85, docs/models/qwen38.md); the user decides when it is closed |
-| Q38.16 doc sweep | in progress 21:20 (model doc, details docs, this table; normal Mac test suite running) |
+| Q38.14-15 beat everyone (L1 + L2) | done, user-confirmed 2026-12-19 ("perf goals reached"): L1 154 / 154 (geomean 0.753), L2 re-recorded 2026-12-19 02:36, 8 / 8 ahead (0.651-0.800, docs/models/qwen38.md) |
+| Q38.16 doc sweep | 2026-12-19: model doc, details docs, guide details, diary, this table swept; full Mac test suite (scripts/test.sh) run before closing |
 
 ## Q38.1: the model
 

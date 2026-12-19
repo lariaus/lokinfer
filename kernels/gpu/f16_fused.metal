@@ -4422,8 +4422,32 @@ template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, u
   }
   _Pragma("clang loop unroll(full)")
   for (uint r = 0; r < NA; ++r) acc[r] = 0.0f;
-  static_assert(VPL == 16 || (VPL == 32 && (BITS == 4 || BITS == 40 || BITS == 41 || BITS == 84)), "32 values per lane: 4-bit / Q4_0 / Q4_K / mxfp4 only");
-  if (VPL == 32) {
+  static_assert(VPL == 16 || (VPL == 32 && (BITS == 4 || BITS == 40 || BITS == 41 || BITS == 84 || (BITS == 51 && HX))),
+                "32 values per lane: 4-bit / Q4_0 / Q4_K / mxfp4 / subnormal Q5_K only");
+  if (VPL == 32 && BITS == 51 && HX) {
+    // Q5_K subnormal decode, 32 values per lane = one whole sub-block (2026-12-19): one row address set and one
+    // scale / min decode per 32 weights (VPL 16: per 16); same patterns (lk_q5k_sn_acc8), 2^-24 units, x 2^20 at the end
+    for (uint k0 = (sg * 32 + lane) * 32; k0 < k; k0 += KS * 1024) {
+      const device half4* xv = reinterpret_cast<const device half4*>(x + k0);
+      float4 xf[8];
+      float4 xsum = 0.0f;
+      _Pragma("clang loop unroll(full)")
+      for (uint i = 0; i < 8; ++i) xf[i] = float4(xv[i]), xsum += xf[i];
+      const float xs20 = dot(xsum, float4(1.0f)) * (1.0f / 1048576.0f);
+      _Pragma("clang loop unroll(full)")
+      for (uint r = 0; r < NA; ++r) {
+        const uint4 w4 = *reinterpret_cast<const device uint4*>(q + size_t(rows[r]) * (k / 2) + k0 / 2);
+        const uint hb = *reinterpret_cast<const device uint*>(reinterpret_cast<const device uchar*>(sc) + size_t(rows[r]) * (k / 8) + k0 / 8);
+        float lo = 0.0f, hi = 0.0f;
+        lk_q5k_sn_acc8(xf[0], xf[1], w4.x, hb & 0xFFu, lo, hi);
+        lk_q5k_sn_acc8(xf[2], xf[3], w4.y, (hb >> 8) & 0xFFu, lo, hi);
+        lk_q5k_sn_acc8(xf[4], xf[5], w4.z, (hb >> 16) & 0xFFu, lo, hi);
+        lk_q5k_sn_acc8(xf[6], xf[7], w4.w, hb >> 24, lo, hi);
+        const float2 so = lk_q4k_so(reinterpret_cast<const device uchar*>(bi) + size_t(rows[r]) * lk_q4k_meta_row(k), k0);
+        acc[r] = fma(so.x, (lo + hi) * 16.0f, fma(-so.y, xs20, acc[r]));
+      }
+    }
+  } else if (VPL == 32) {
     for (uint k0 = (sg * 32 + lane) * 32; k0 < k; k0 += KS * 1024) {
       const device half4* xv = reinterpret_cast<const device half4*>(x + k0);
       float4 xp[8];
@@ -5362,6 +5386,23 @@ LK_Q5K_GEMV_SN(4, 4)
 LK_Q5K_GEMV_SN(2, 4)
 LK_Q5K_GEMV_SN(8, 2)
 LK_Q5K_GEMV_SN(4, 1)
+#define LK_Q5K_GEMV_SN32(NSG, NR)                                                                                    \
+  template [[host_name("lk_q5k_gemv_ks_" #NSG "x" #NR "v32s")]] [[kernel]] void                                      \
+  lk_q8_gemv_ks<NSG, NR, false, half, 51, 32, false, false, true>(const device half*, const device uchar*,             \
+                                                               const device half*, const device half*,              \
+                                                               device half*, const device half*,                    \
+                                                               constant LkQ8GemvParams&, uint, uint, uint);         \
+  template [[host_name("lk_q5k_gemv_ks_" #NSG "x" #NR "v32s_swiglu")]] [[kernel]] void                               \
+  lk_q8_gemv_ks<NSG, NR, true, half, 51, 32, false, false, true>(const device half*, const device uchar*,              \
+                                                              const device half*, const device half*,               \
+                                                              device half*, const device half*,                     \
+                                                              constant LkQ8GemvParams&, uint, uint, uint);
+// Q5_K subnormal decode, 32 values per lane (2026-12-19)
+LK_Q5K_GEMV_SN32(4, 4)
+LK_Q5K_GEMV_SN32(4, 2)
+LK_Q5K_GEMV_SN32(5, 4)
+LK_Q5K_GEMV_SN32(6, 4)
+LK_Q5K_GEMV_SN32(8, 2)
 LK_QK_GEMV(q5k, 51, 8, 1)  // Q5_K (the Qwen3.8 UD-Q5_K_M port): the Q4_K shapes
 LK_QK_GEMV(q5k, 51, 4, 2)
 LK_QK_GEMV(q5k, 51, 4, 4)

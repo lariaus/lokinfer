@@ -432,7 +432,9 @@ warm-up and a 2 s window straddles the drop: our C=16384 decode read 1.015 vs ML
 engines warmed for 6 s (LOKINFER_BENCH_WARM_S=6, the same warm-up for both, +-2 %). Time sustained cases in the
 sustained state, with the same protocol for every engine, and record both engines in one session (a reference row
 recorded on another day at the other clock is not comparable). Judge kernel changes in both states: 8-row GEMVs won
-1-3 % at the low clock (issue-bound there) and lost 9 % at the full clock (L1); they were dropped.
+1-3 % at the low clock (issue-bound there) and lost 9 % at the full clock (L1); they were dropped. A change that cuts
+instructions per weight without lowering occupancy wins in both states: 32 values per lane (one whole sub-block) with
+NSG = K / 1024 simdgroups, so every lane takes one step, gave -3..-4 % at L1 and -3.2 % on the sustained decode.
 On the same model, 6 command buffers per decode step left ~5 ms of GPU idle each (gpu.early_commit 0: one per step,
 decode -35 %), and loading 20 GB into GPU buffers without residency chunks and uncached reads pushed 18 GB into
 compressed memory and froze the desktop. Watch memory pressure while a big model loads.

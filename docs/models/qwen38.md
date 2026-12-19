@@ -4,19 +4,19 @@
 GPU (M2 Max, 30 GPU cores). Plan, status and the step-by-step port: `docs/impl-notes/qwen38-27b-port-plan.md`; every
 optimization experiment (kept and rejected): `docs/optimization-diaries/qwen38-27b-q5km-mac-gpu.md`; the Level 1
 kernel record: `perf/l1/qwen38-mac-l1.jsonl` (`python bench/external/l1_summary.py perf/l1/qwen38-mac-l1.jsonl`).
-Status (2026-12-18): Level 1 recorded 154 / 154 cells ahead of MLX (geomean 0.757); Level 2 recorded 8 / 8 cases ahead
-of the fastest reference (perf/results.html, table below). Margin work continues (docs/todo.md Q38).
+Status (2026-12-19, perf goal met, user-confirmed): Level 1 recorded 154 / 154 cells ahead of MLX (geomean 0.753);
+Level 2 recorded 8 / 8 cases ahead of the fastest reference (perf/results.html, table below). Forward pass only (no E2E).
 
 | Level 2 case (Mac GPU) | lokinfer ms | fastest reference | ms | lokinfer / ref |
 |---|---|---|---|---|
-| prefill 16 | 181.8 | MLX | 216.9 | 0.838 |
-| prefill 128 | 871.0 | llama.cpp | 1197.1 | 0.728 |
-| prefill 512 | 3345.4 | llama.cpp | 4795.0 | 0.698 |
-| prefill 2048 | 13152.6 | llama.cpp | 19450.0 | 0.676 |
-| decode C=128 | 79.7 | MLX | 99.6 | 0.800 |
-| decode C=1024 | 81.3 | MLX | 99.4 | 0.818 |
-| decode C=4096 | 85.1 | MLX | 100.5 | 0.847 |
-| decode C=16384 | 89.7 | MLX | 112.1 | 0.800 |
+| prefill 16 | 201.8 | MLX | 252.2 | 0.800 |
+| prefill 128 | 1003.0 | MLX | 1315.8 | 0.762 |
+| prefill 512 | 3653.9 | MLX | 4890.3 | 0.747 |
+| prefill 2048 | 14094.8 | llama.cpp | 21667.4 | 0.651 |
+| decode C=128 | 91.7 | MLX | 119.9 | 0.765 |
+| decode C=1024 | 89.4 | MLX | 120.8 | 0.740 |
+| decode C=4096 | 89.4 | MLX | 124.6 | 0.718 |
+| decode C=16384 | 99.8 | MLX | 132.3 | 0.754 |
 
 Both engines in one session, ours / ref / ref / ours, each case timed after 6 s of back-to-back calls (the sustained GPU
 clock, see "Measuring this model").
@@ -74,7 +74,8 @@ uploaded once.
   `kv_write` (16-byte copies from 32768 halves); decode = the key-split G 6 kernel (at most 432 keys per split),
   prefill = the packed-row flash kernel; `sigmoid_mul` gate; o projection + residual.
 - MLP: gate / up GEMMs, `silu_mul`, down + residual.
-- GEMM routing by rows: M = 1 GEMVs (subnormal nibble decode for k-quants; small-N shape for N <= 128), 2-16 rows
+- GEMM routing by rows: M = 1 GEMVs (subnormal decode for k-quants and q8_0; Q5_K with 32 values per lane, one whole
+  sub-block, and 5 / 6 simdgroups when K = 5120 / 6144 so every lane takes one step; small-N shape for N <= 128), 2-16 rows
   few-row kernels, then steel tiles with a native B loader, split K toward 768 threadgroups when the tile grid is
   small; LM head = the subnormal f32 GEMV 8x2s on the last row.
 
@@ -83,7 +84,8 @@ uploaded once.
 - Level 1: `MODEL=qwen38 CHAIN=48 python bench/external/ab_gpu_time.py CASE ROWS PAIRS` (cases `FMT:PROJ`, `gdn`,
   `q38a`, `q38s:OP`; `RESULTS=perf/l1/qwen38-mac-l1.jsonl` records). Rows <= 128 at CHAIN 48, larger at CHAIN 4-8.
   Our arm runs its chain in one command buffer (docs/benchmarking.md). Race new arms first (later arms drift up with
-  ~1 GB of weights). `SAVE_LKM=path` writes the cell for `prof-lokinfer trace path.lkm --inputs path.npz`.
+  ~1 GB of weights). Race arms in both orders (A B / B A): the clock drifts within a race and the later arm is often
+  slower on both engines. `SAVE_LKM=path` writes the cell for `prof-lokinfer trace path.lkm --inputs path.npz`.
 - Level 2: `LOKINFER_BENCH_WARM_S=6 scripts/lk-lock /tmp/lokinfer-bigmodel.lock python bench/l2/qwen38_fwd.py --ref MLX
   --case "decode C=1024" ... [--record]` (one process per engine, ours / ref / ref / ours; `--record` writes both
   engines' medians to perf/results.json). The M2 Max drops the GPU clock (~1.4 -> ~0.7-0.8 GHz) about 1 s into

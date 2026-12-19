@@ -188,7 +188,7 @@ the recorded page and agrees.
       User 09:35: after L2 is finished they may ask for more L2 speed, which reopens L1 first (kernels -> fwd).
 - [x] Q38.13 results.html entries + homepage shapes (L2 record vs the fastest reference)
       21:15: 8 / 8 cases recorded on results.html (summary.json won 8 / 8).
-- [ ] Q38.14-15 beat every reference on every case (L1 then L2)
+- [x] Q38.14-15 beat every reference on every case (L1 then L2)
   Search online first: llama.cpp Metal decode command-buffer splitting (#32947, n_cb), GDN chunked prefill (#34615),
   mlx-lm qwen3_next gated delta kernels; Apple docs on residency sets / wired memory for multi-GB working sets.
       Status 09:20 (L2, not recorded): prefill wins all 4 (0.66-0.76 vs llama.cpp / MLX). Decode lost 1.27-1.46 on
@@ -232,6 +232,10 @@ the recorded page and agrees.
       (8x1s): ba 2.8 -> 2.0 us, decode neutral, adopted. Next: IQ4 GEMV cells (0.945-0.98), then tiled 128-512 loaders.
       Status 05:10: 128-row GEMM at ~72 % of f32 peak (split-K kept; big2 tile lost). Re-ran the reverted 8-row GEMV
       (4x8s) by mistake: same L2-win / L1-loss, reverted again. Next: ideas not yet in the diary (grep first).
+      Status 06:05: Q5_K decode GEMV 32 values per lane (v32s) + one-pass NSG for K 5120 / 6144: sustained decode
+      C=1024 -3.3 % (4x4v32s); L1 K 5120 cells -3..-4 %; balanced L1 guard race of qo / zout / gate / gatedown running.
+      Status 06:34: DONE, user-confirmed 2026-12-19 ("perf goals reached"): L1 154 / 154, L2 8 / 8 recorded. The
+      Q5_K v32s GEMV stays uncommitted pending the golden test (see diary).
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests
       Status 21:28: docs swept (models/qwen38.md L2 table + measuring, port / transformer details, plan table, time
       accounting). Tests: unit 95 / 95, lit 30 / 30, tests/models/test_qwen38.py --run-slow 7 passed / 3 skipped; the

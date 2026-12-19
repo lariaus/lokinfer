@@ -25,6 +25,8 @@
   "gpu.early_commit": "0",
   "_why_gpu.early_commit": "2026-12-18: one command buffer per call. With the default (early commit 2, growth 4) a decode step ran as 6 command buffers and the GPU idled ~5 ms between each on this 20 GB working set: decode C=1024 92.5 -> 55.8 ms (steady clock), C=16384 90 -> ~60 ms; prefill 16 / 128 / 512 / 2048 171.6 / 915.2 / 3409.7 / 13574.3 -> 136.9 / 929.9 / 3374.8 / 13499.8 ms (128 within run-to-run noise)",
   "f16.q80_gemv": "8x1s",
+  "f16.q5k_gemv": "4x4v32s",
+  "_why_f16.q5k_gemv": "2026-12-19: Q5_K decode GEMV with 32 values per lane (one whole sub-block: one scale / min decode and one row address set per 32 weights) and, for K = 5120 / 6144, 5 / 6 simdgroups so every lane takes exactly one step. L1 M=1 vs 4x4s, same race position, both orders: gate 168.8 -> 163.5 us, qkv 101.6 -> 98.3, z 63.3 -> 60.9, qo 126.9 -> 122.6, zout 127.0 -> 122.7, gatedown 344.3 -> 342.1. Sustained decode C=1024 (A V V A): 75.6 / 75.9 -> 73.2 / 73.4 ms.",
   "_why_f16.q80_gemv": "2026-12-19 L1 (ab_gpu_time.py MODEL=qwen38, M = 1, A B B A, one session): the Q8_0 subnormal decode GEMV (bytes XOR 0x80 read as exact f16 subnormals, -128 sum(x) once per row and step: no int8 -> float converts) vs 8x1: q80:ba (the 4x4 small path, 4x4s) 2.8 -> 2.0 us, k 18.9 / 19.9 -> 18.5 / 19.8, qo / zout equal (179 us, memory-bound at full clock). Sustained decode C=1024 in cooled pairs: equal within the pair-order effect (76.0-79.8 ms)."
  }
 }

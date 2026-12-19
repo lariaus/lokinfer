@@ -96,6 +96,9 @@ Use it to size the next experiments; a step that grows past ~20–30 min gets sp
 | **lost: deploys failing on "device locked"** (idle tunnel + another paired iPhone; wrongly assumed a lock) | ~25 min | pin the UDID, wake the tunnel, diagnose instead of waiting |
 | **20 GB model, Level 2 balanced round** (ours / ref / ref / ours, one process each, 3-5 cases) | 12-16 min | 2026-12-18 Qwen3.8 27B record (load ~30 s + prefill to C=16384 per process) |
 | **L1 guard race, 12 GEMV cells** (CHAIN 48, one process per cell) | ~4 min | 2026-12-18 Qwen3.8 q5k / q6k M = 1 |
+| **order-balanced L1 race, 2 arms x 2 orders, one cell** (CHAIN 48, cool-down before each) | ~4 min | 2026-12-19 Qwen3.8 q5k v32s |
+| **sustained decode A/B, 2 cooled pairs** (prof_qwen38_decode --series 150 --tail 100) | ~8 min | 2026-12-19 Qwen3.8 C=1024 |
+| **lost: re-running an experiment the diary already rejected** (summary dropped it) | ~75 min | grep the diary for the variant name first |
 
 ## 2026-11-06 (afternoon → night)
 
