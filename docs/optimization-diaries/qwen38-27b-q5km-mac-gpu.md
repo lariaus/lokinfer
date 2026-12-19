@@ -835,3 +835,11 @@ gated_delta_net.metal; mlx-lm 0.32.2 kernels/gated_delta.py, models/qwen3_5; MLX
   test_qwen38 --run-slow 7 passed.
 - L2 prefill 16 after the unit fold (not recorded, 2 rounds): ours 178.0 vs MLX 209.8 ms (0.849; recorded 181.8 vs
   216.9).
+
+### 2026-12-19 02:05-02:36 · L2 re-recorded (8 / 8)
+- bench/l2/qwen38_fwd.py --record (LOKINFER_BENCH_WARM_S=6, one round ours / ref / ref / ours, both engines in one
+  session; thermal pressure 1 -> 2 during the run, both engines slower than at 21:15). vs MLX: prefill 16 201.8 / 252.2
+  (0.800), decode C=128 91.7 / 119.9 (0.765), C=1024 89.4 / 120.8 (0.740), C=4096 89.4 / 124.6 (0.718), C=16384
+  99.8 / 132.3 (0.754); vs llama.cpp: prefill 128 1003 / 1337, 512 3654 / 5227, 2048 14095 / 21667 (0.651). The page
+  keeps each case's fastest recorded reference, so prefill 128 / 512 compare with the cooler 21:15 MLX rows (0.762 /
+  0.747): results.html 8 / 8.

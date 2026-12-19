@@ -2790,4 +2790,5 @@ Night (phone back, autonomous):
 - 23:45-00:12: Q5_K merge rewritten so every bit shift fuses into the add (418 -> 406 instructions); L1 equal, decode ABBA -0.1 / -0.8 %. Row-offset hoist (GPRs 49 -> 55) and the Q6_K rewrite (no change) dropped.
 - 00:12-01:10: prefill: bit merge in the few-row loader (Q6_K -2.5..-4.9 % at 16 rows; Q5_K lost, old path kept) and the tiled loader (equal at 128 / 512 rows, kept). Mixed half x half -> float simdgroup MMA confirmed native (simd_matrix_fmadd32 with 16-bit sources): next.
 - 01:12-01:39: few-row loader diagnosed (ALU-bound 81 %) -> subnormal unit folded into the scale (bit-identical): 16-row q6k -7 %, q5k -0.5..-2.7 %, q4k -4 %. Half MMA fragments: identical code (already native), dropped.
-- 01:46-02:12: Q5_K merge in the few-row loader on top of the fold: 16 rows -1.2..-3 %, kept. L2 prefill 16 check: 178.0 vs MLX 209.8 ms.
+- 01:46-02:04: Q5_K merge in the few-row loader on top of the fold: 16 rows -1.2..-3 %, kept. L2 prefill 16 check: 178.0 vs MLX 209.8 ms.
+- 02:05-02:36: L2 re-recorded: 8 / 8 (vs MLX decode 0.72-0.77, prefill 16 0.80; prefill 2048 vs llama.cpp 0.651). Research agent: quantized GEMM loaders (register weight tiles, scales after MMA, grid order). Next: M-fastest grid swizzle for the direct K-quant GEMM.

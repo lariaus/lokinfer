@@ -219,6 +219,11 @@ the recorded page and agrees.
       Status 01:39: tiled loader merge equal at 128 / 512 (kept). Few-row loader ALU-bound (counters 81 %): the subnormal
       unit folded into the scale (bit-identical): 16-row q6k -7 %, q5k -0.5..-2.7 %, q4k -4 %. L1 154 / 154 (0.753).
       Next: re-measure L2 prefill 16 / 128 (both engines), then decode energy.
+      Status 02:05: Q5_K bit merge in the few-row loader now wins (-1.2..-3 % at 16 rows). L2 prefill 16 check 178.0 vs
+      MLX 209.8 ms. L2 re-record running (both engines, same session, sustained state).
+      Status 02:36: L2 RE-RECORDED 8 / 8 on results.html: vs MLX prefill 16 0.800, decode C=128 / 1024 / 4096 / 16384
+      0.765 / 0.740 / 0.718 / 0.754, prefill 128 / 512 0.762 / 0.747 (vs the fastest recorded ref); prefill 2048 vs
+      llama.cpp 0.651. Not closed: the user decides. Next: direct K-quant GEMM grid order (128-512 rows).
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests
       Status 21:28: docs swept (models/qwen38.md L2 table + measuring, port / transformer details, plan table, time
       accounting). Tests: unit 95 / 95, lit 30 / 30, tests/models/test_qwen38.py --run-slow 7 passed / 3 skipped; the
