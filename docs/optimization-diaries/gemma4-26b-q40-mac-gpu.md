@@ -227,3 +227,6 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   0.987 0.987 -> 0.977 0.979, og 128 0.989 (1.044 throttled) -> 0.961 0.963; 512-row kernels unchanged (352 tiles: in
   both windows, >= the split target). Tests: 204 Q4_0 kernel + model 12 / 12.
 - 12:20 user: stay on this model's exact weights (no mlx-community 4-bit / mxfp4 checkpoints as extra MLX references).
+- 12:27-12:30 oq / og 512 (352 tiles: the k64 window's 32x32x64 tile) vs the 64x64 tile (window 64,300; A B B A): oq
+  0.987 / 0.988 vs 0.993 / 0.994, og 0.951 / 0.951 vs 0.960 / 0.960 -> k64 stays. oq 512 = o + norm + next q at ~8 TF/s
+  (23.6 GF in 2.96 ms): the dense plateau.
