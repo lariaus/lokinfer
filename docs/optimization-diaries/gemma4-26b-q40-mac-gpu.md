@@ -246,3 +246,41 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   (prefill 1.43 / 1.12 / 1.08 / 1.16x, decode 1.24 / 1.26 / 1.25 / 1.32x; recorded before the 12:55 attention change).
   Left for a later phase: a kernel-by-kernel race against llama.cpp (Level 1 is vs MLX only), the dense Q4_0 plateau
   at 512 rows (~8 TF/s), the grouped expert GEMMs at ~55 % of the matrix peak.
+
+## 2026-12-19 · G26X (explode the references on the E2E shapes): Level 1 vs MLX and llama.cpp
+- 16:35 user: optimize the 26B E2E hard, explode the fastest references (llama.cpp, MLX), then surpass ourselves.
+- L1 cells = every kernel group at every E2E shape (bench/e2e shape trace): 52 cells. New reference: REF=llamacpp in
+  ab_gpu_time (bench/external/ggml_ref.py builds llama.cpp's own graph of the same ops on its Metal backend, in the
+  race process). First scorecard 17:44: 40 / 50 won (emb pending), 10 losers.
+- Disk incident 17:10: a race stopped mid-recording left a 7.5 GB trace buffer (ENOSPC). ab_gpu_time now cleans stale
+  buffers, refuses to record under 15 GB free, kills the recorder without a save on SIGTERM.
+- 17:30-17:56 fixes: f16.q8_big_min_rows 48 (64x64 tiles from 48 rows: qkv / qkg / og 51 1.060 / 1.027 / 1.077 ->
+  0.971 / 0.882 / 0.948); global prefill attention: g4.pf_blocked512_long 48:1024 (blocked path for >= 48-row chunks
+  at >= 1024 keys: 51@1180 1.316 -> 1.026; 128@0 keeps flash 0.813) and growing scratch slots with g4.pf_bq_chunk_mb
+  256 (a whole kv head per chunk at long keys: 1024@3072 / 5120 / 7168 1.102 / 1.188 / 1.112 -> 1.019 / 1.030 /
+  1.050; 128 MB: 1.029 / 1.088 / 1.119). oq 51 / 128 and og 128: no GEMM tile / split-K arm helped yet.
+- Research (oq 51): MLX splits K in 2 over 32x32 tiles at 51 rows (352 threadgroups, 2 f32 partials); our split-K
+  had taken 64x64 tiles + up to 8 slices. llama.cpp: 64x32 tile, weight load issued before the first barrier.
+- 17:58 P V: lk_g4_gpv8_db (double-buffered tiles, one barrier per 16 keys instead of two; the ThunderMittens-style
+  schedule of lkm::Gemm::gemm_loop_db): option g4.pf_bq_bn_long / g4.pf_bq_bn t256db; kernel tests green.
+- 18:02-18:08 race (vs MLX, A = current defaults): t256db P V 1024@1024 0.922 -> 1.012, @3072 1.029 -> 1.082, @5120
+  1.042 -> 1.096, @7168 1.052 -> 1.101 (two 9.5 KB buffers = fewer threadgroups per core; the extra barrier was not
+  the cost) -> rejected, code removed. 51@1180: P V on t256db / t256 below 1536 keys 1.21 / 1.20 (vs 64 x 64 1.039:
+  at 51 rows the 64 x 128 tile halves an already small grid). oq 51 split-K 2 (min K 4096, small N 2816) 1.075 ->
+  1.132: the q GEMM (N 4096 > small N) moved to 64x64 split tiles, so not MLX's setup; re-raced cleanly next.
+- 18:02-18:12 oq 51 decomposed: q alone (case q 51, N 4096 K 2816) 1.158 vs MLX (64x32 small tile 1.033) -> the q
+  GEMM is the loser. Split-K like MLX (32x32, 2 slices; o only / o + q) 1.110-1.131 (our split + reduce costs more
+  than the grid gains). Tiles on oq 51 / oq 128 / og 128: 64x32 1.139 / 1.004 / 1.000, bk 64 everywhere 0.964 /
+  1.051 / 1.065 (at 128 rows bk 64 also moves q off the k64 window onto 64x64x64). So 64-deep K steps win at 51 rows
+  only: the k64 window (f16.q40_k64_tiles) needed m % 32 == 0 -> new f16.q40_k64_unaligned (edge-checked 32x32x64
+  kernel inside the window; Q4_0 tests green with it forced on every shape).
+- 18:12-18:20 f16.q40_k64_unaligned race (A / B, CHAIN 4): window 64..384 (the aligned window): oq 51 1.074 -> 1.025,
+  qkg 51 0.882 -> 0.948 (144 tiles: lost its 64x64 tile), qkv / og 51 same; window 40..384: oq 51 0.966. Own window
+  "40,100" for unaligned shapes: oq 51 1.069 -> 0.964 vs MLX, qkg / qkv / og / ffn 51 unchanged (0.881 / 0.972 /
+  0.949 / 0.717) -> gemma4moe default. (A 3-arm ffn race in one process ran both sides ~30 % slower: each arm holds
+  its own expert weights -> swap; ffn arms one process each.)
+- 18:20-18:35 confirmations / rejections: oq 51 with the new default vs llama.cpp 0.871. Scratch chunk 288 MB (a whole
+  kv head at 7168 keys -> per-head score kernel): 5120 0.994 / 0.993, 7168 1.009 / 1.012 -> no gain, rejected (both
+  sides ran ~40 % slower than at 18:00 in this window: GPU clocks / another GPU user; ratios still paired). 32 x 64
+  Q4_0 k64 tile (llama.cpp's 32-row x 64-weight-row orientation, 8 accumulators per simdgroup): oq 128 1.030 -> 1.076,
+  og 128 0.999 -> 1.027 vs llama.cpp -> rejected, removed.

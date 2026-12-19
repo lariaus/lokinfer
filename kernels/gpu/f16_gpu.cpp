@@ -2418,7 +2418,11 @@ struct Q8Psos {
   // aligned 32x32x64 tile (q 8192 x 5376 at 128 rows: 256 tiles, 1.025 -> 0.982 vs MLX; o 5376 x 8192 = 168 tiles and
   // qkv 16384 = 512 tiles lost with it: 0.989 -> 1.003, 0.958 -> 0.993)
   MTL::ComputePipelineState* k64[2] = {};  // [swiglu]
-  int k64Lo = 0, k64Hi = -1;
+  // f16.q40_k64_unaligned "lo,hi" (2026-12-19, Gemma 4 26B L1 oq 51: 32-deep 1.074 vs 64-deep 0.966 vs MLX): row /
+  // column counts off the 32 grid take the edge-checked 32x32x64 kernel when the 64x64 grid has lo..hi threadgroups
+  // (default 0 = aligned shapes only; qkg 51 = 144 tiles lost its 64x64 tile with it: 0.882 -> 0.948)
+  MTL::ComputePipelineState* k64u[2] = {};  // [swiglu]
+  int k64Lo = 0, k64Hi = -1, k64uLo = 0, k64uHi = -1;
   int bigBm = 64, bigBn = 64, bigThreads = 128;  // f16.q8_tile_big: 64x64 (2x2 simdgroups), 128x64 (4x2), 128x32 (4x1)  // B11 2026-11-17: 64x64 from 64 rows -14 % at M = 128; dequant + f16 GEMM wins at 2048
   // 2 <= M <= frMax (f16.q8_few_max_rows, default 16): lk_q8_gemm_fr_<NT>x<RT>[_swiglu] [NT 1/2/4][RT 1/2][swiglu]
   int frMax = 16;
@@ -2739,6 +2743,9 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
         for (int sw = 0; sw < 2 && st.isOk(); ++sw) {
           const std::string fn = P + "gemm_32x32x64_2x2" + (sw ? glu : "") + "_hd";
           if (!(s->k64[sw] = pc.gpu->pipelineBools(fn, {{40, true}}))) st = Status::error("missing aligned " + fn);
+          else if (const std::string u = kernelSetting(pc, "f16.q40_k64_unaligned", "0");
+                   u != "0" && std::sscanf(u.c_str(), "%d,%d", &s->k64uLo, &s->k64uHi) == 2 && !(s->k64u[sw] = pc.gpu->pipeline(fn)))
+            st = Status::error("missing " + fn);
         }
     }
     for (int t = 0; t < 2 && st.isOk() && !mx; ++t)
@@ -2866,7 +2873,9 @@ void encodeGemmQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, 
                   const BufRef& bi, const BufRef& out, const BufRef* res, int m, int n, int k) {
   const bool big0 = m >= s.bigMin && uint64_t((m + s.bigBm - 1) / s.bigBm) * uint64_t((n + s.bigBn - 1) / s.bigBn) >= kOptMinTiles64;
   const int64_t t64 = int64_t((m + 63) / 64) * ((n + 63) / 64);
-  const bool k64 = s.k64[swiglu ? 1 : 0] && m % 32 == 0 && n % 32 == 0 && k % 64 == 0 && t64 >= s.k64Lo && t64 <= s.k64Hi;
+  const bool k64al = m % 32 == 0 && n % 32 == 0;
+  const bool k64 = k % 64 == 0 && (k64al ? s.k64[swiglu ? 1 : 0] && t64 >= s.k64Lo && t64 <= s.k64Hi
+                                          : s.k64u[swiglu ? 1 : 0] && t64 >= s.k64uLo && t64 <= s.k64uHi);
   const bool big = big0 && !k64;
   const int sw = swiglu ? 1 : 0;
   const bool big2 = big && s.big2Min > 0 && m >= s.big2Min && s.direct2[sw];
@@ -2883,7 +2892,7 @@ void encodeGemmQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, 
   g.bindParams(6, &p, sizeof p);
   MTL::ComputePipelineState* pso = s.direct[big ? 1 : 0][swiglu ? 1 : 0];
   if (m % bm == 0 && n % bn == 0 && s.directAl[big ? 1 : 0][swiglu ? 1 : 0]) pso = s.directAl[big ? 1 : 0][swiglu ? 1 : 0];
-  if (k64) pso = s.k64[swiglu ? 1 : 0];
+  if (k64) pso = k64al ? s.k64[swiglu ? 1 : 0] : s.k64u[swiglu ? 1 : 0];
   if (big2) pso = m % bm == 0 && n % bn == 0 && s.direct2Al[sw] ? s.direct2Al[sw] : s.direct2[sw];
   g.dispatchThreadgroups(pso, u32(p.tilesN), u32(p.tilesM), 1, big2 ? 256 : big ? s.bigThreads : 128, 1, 1);
   g.addWork((swiglu ? 4.0 : 2.0) * m * n * k);

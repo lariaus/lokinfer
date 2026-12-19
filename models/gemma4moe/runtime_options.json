@@ -10,6 +10,14 @@
   "f16.q8_splitk_min_k": "8192",
   "f16.q40_k64_tiles": "64,384",
   "_why_f16.q8_splitk": "2026-12-19 L1 (ab_gpu_time, ours / MLX, A B C C B A): og 128 (global o, K 8192: 88 64x64 tiles) split-K to 256 threadgroups 0.984 -> 0.962; oq 128 (sliding o, K 4096) loses with it (0.987 -> 0.990) -> K >= 8192 only.",
-  "_why_f16.q40_k64_tiles": "2026-12-19 L1: the 32x32x64 tile from 64 tiles of the 64x64 grid (default 200): oq 128 0.986 -> 0.976; qkv / qkg / mlp 128 unchanged."
+  "_why_f16.q40_k64_tiles": "2026-12-19 L1: the 32x32x64 tile from 64 tiles of the 64x64 grid (default 200): oq 128 0.986 -> 0.976; qkv / qkg / mlp 128 unchanged.",
+  "f16.q8_big_min_rows": "48",
+  "_why_f16.q8_big_min_rows": "2026-12-19 G26X L1 (ab_gpu_time ARMS, ours / ref): the 64x64 tiles from 48 rows (default 64) for the 51-row multiturn suffix: qkv 51 1.053 -> 0.968 vs llama.cpp (0.978 -> 0.899 vs MLX), qkg 51 1.030 -> 0.876, og 51 1.075 -> 0.943 vs MLX; oq 51 unchanged (its o GEMM is below the 64-tile minimum); 48..63 rows only.",
+  "g4.pf_bq_chunk_mb": "256",
+  "_why_g4.pf_bq_chunk_mb": "2026-12-19 G26X L1 (g4agq vs MLX, CHAIN 1, BLOCK_S 1): a whole kv head per scratch chunk up to 8192 keys keeps the head-major score kernel and the full P V grid: 1024@3072 1.104 -> 1.029, 5120 1.169 -> 1.040, 7168 1.117 -> 1.058 (128 MB: 1.029 / 1.088 / 1.119); costs 2 x 265 MB of scratch, allocated on the first long global chunk.",
+  "g4.pf_blocked512_long": "48:1024",
+  "_why_g4.pf_blocked512_long": "2026-12-19 G26X L1 (g4agq vs MLX): the blocked path also for >= 48-row chunks with >= 1024 keys: the 51-row multiturn suffix at 1231 keys 1.339 -> 1.029 (still behind MLX: G26X.5); 128@0 (128 keys) keeps the flash kernel.",
+  "f16.q40_k64_unaligned": "40,100",
+  "_why_f16.q40_k64_unaligned": "2026-12-19 G26X L1 (ab_gpu_time, CHAIN 4): 51-row chunks (off the 32 grid) take the 64-deep K tile when the 64x64 grid has 40..100 threadgroups (o 2816 and q 4096 at 51 rows): oq 51 vs MLX 1.069 -> 0.964; qkv / qkg / og / ffn 51 unchanged (0.972 / 0.881 / 0.949 / 0.717); a 40..384 window took qkg 51 (144 tiles) off its 64x64 tile: 0.882 -> 0.948."
  }
 }

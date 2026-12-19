@@ -77,8 +77,26 @@ class Engine:
         allowed = {"mlx.core.float16", "mlx.core.float32", "mlx.core.uint32"} if quantized else {"mlx.core.float16"}
         if not dtypes <= allowed or "mlx.core.float16" not in dtypes:
             raise RuntimeError(f"expected {sorted(allowed)} parameters, got {sorted(dtypes)}")
+        if knobs.get("router_convention") == "mlx-lm":
+            self._mlx_lm_router()
         return {"ok": True, "engine": "mlx", "version": f"mlx {mx.__version__} / mlx-lm {mlx_lm.__version__}",
                 "knobs": knobs, "load_ms": (time.perf_counter() - t0) * 1e3}
+
+    def _mlx_lm_router(self):
+        """MoE routers in mlx-lm's own convention (G26X.1, 2026-12-19): proj / scale / per_expert_scale f16, router.proj
+        8-bit group 64 (mlx-lm's gemma4 quant_predicate, what its own conversions ship). The exact checkpoint keeps
+        the router f32 like lokinfer does, which promotes MLX's whole residual stream to f32 (decode 41 vs 14.8 ms,
+        bench/models/bench_gemma4_baselines.py): MLX at its best, as in the forward-pass baselines."""
+        import mlx.core as mx
+        import mlx.nn as nn
+        lm = getattr(self.model, "language_model", self.model)
+        routers = [l.router for l in lm.model.layers if getattr(l, "router", None) is not None]
+        for r in routers:
+            r.proj.weight = r.proj.weight.astype(mx.float16)
+            r.scale, r.per_expert_scale = r.scale.astype(mx.float16), r.per_expert_scale.astype(mx.float16)
+        if routers:
+            nn.quantize(self.model, group_size=64, bits=8, class_predicate=lambda p, m: p.endswith("router.proj"))
+        log(f"router convention mlx-lm: {len(routers)} routers f16 + 8-bit proj")
 
     def flush(self):
         from mlx_lm.models.cache import make_prompt_cache

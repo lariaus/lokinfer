@@ -382,6 +382,14 @@ Queueing a job behind another with `until ! pgrep -f "<pattern>"; do sleep 5; do
 shell's own command line contains the pattern (2026-12-15: two queued jobs waited on each other for minutes). Wait on
 a marker line in the previous job's log, or chain the jobs in one script.
 
+Disk space: a Metal System Trace is big. `xctrace record` keeps its raw buffer as `instruments*.ktrace` in the temp
+dir (~1.3 GB per minute of a Level 1 race) until the save; a race killed mid-recording leaves it behind. 2026-12-19:
+with 13 GB free, a stopped race left a 7.5 GB buffer that took the disk to 0 bytes, and every other process on the
+Mac failed with ENOSPC. `bench/external/ab_gpu_time.py` now (1) deletes stale `instruments*.ktrace` buffers before
+recording (under its record lock, untouched for 60 s), (2) refuses to record with less than `MIN_FREE_GB` (15) free,
+(3) stops the recording if free space drops below 5 GB, and (4) on SIGTERM stops xctrace and removes its buffer. Check
+`df -h /` with the other items at each 5-minute check of a long run; never stop a race with SIGKILL.
+
 ## Shared-resource locks (concurrent sessions) [built]
 
 Several sessions (agents) may build, benchmark and use the iPhone at the same time. Timing runs must not overlap
@@ -529,3 +537,13 @@ Attention: bench/external/ab_vs_mlx_attention.py with CHAIN=32 (dependent calls)
 - Decode-shape kernels (rows = 1): CHAIN=32 in ab_gpu_time.py (dependent calls through zero-cost views; MLX slices)
   and ab_vs_mlx_attention.py. Single-call GPU time made decode attention read 1.3-2.2x vs MLX; chained it is
   0.69-0.96 (2026-12-03).
+- Long calls (2026-12-19): a chained evaluation of > ~100 ms (Gemma 4 global prefill attention 1024@7168 = 36 ms x
+  CHAIN 4) broke the trace's block split: ours and MLX read the same time (36172 / 36165 us), self-check 1.07, per-pair
+  range 0.92..1.76. CHAIN=1 BLOCK_S=1 gave a clean row (self-check 1.000, range 1.063..1.171: a real loser hidden by
+  the broken split). Rule: CHAIN=1 + BLOCK_S=1 for calls > ~10 ms; never trust a row whose self-check is off 1.000.
+- Row list vs blocks: `CASE 128,1024` = two rows; `CASE 128 1024` = row 128 with 1024 blocks (a 5-minute recording,
+  a 6 GB trace buffer).
+- REF=llamacpp (2026-12-19, MODEL=gemma4moe): the reference side is llama.cpp's own ggml graph of the model
+  (bench/external/ggml_ref.py: the ops of src/models/gemma4.cpp in its node order, so its Metal backend applies the
+  same fusions), run on its Metal backend in the race process and timed from the same trace. Its residency-set
+  heartbeat thread (requestResidency for 3 min after the last use) runs as in llama.cpp itself.

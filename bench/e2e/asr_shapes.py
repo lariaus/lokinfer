@@ -16,6 +16,10 @@ Times in the trace are serialized-profile times (commit + wait per GPU kernel): 
 Run on a quiet machine is not needed for correctness, but it uses the GPU: never during a recorded run.
 
     PYTHONPATH=python:. .venv/bin/python bench/e2e/asr_shapes.py [--scenarios a,b] [--out perf/qwen3-asr-shapes.json]
+
+Text models too (2026-12-19, G26X.2): --model <text model id> traces the text scenarios the same way bench/e2e/run.py
+times them (cold runs with ignore_eos + osl; multiturn-warm primes the history first, then the timed turn reuses it):
+    .venv/bin/python bench/e2e/asr_shapes.py --model gemma-4-26b-a4b-it-qat-q4_0 --out perf/gemma4-26b-e2e-shapes.json
 """
 from __future__ import annotations
 
@@ -35,10 +39,11 @@ from bench.e2e import scenarios as S  # noqa: E402
 from bench.e2e.run import ProcWorker, engines_registry, knobs_for  # noqa: E402
 
 MODEL = "qwen3-asr-1.7b"
+DECODE_MARK = " [decode]"  # text models: rows of the decode-step graph (counts scaled to osl - 1 steps)
 ROW = re.compile(r"^\s+[\d.]+ ms\s+[\d.]+%\s+x(\d+)\s+(.+)$")
 
 
-def trace(s: dict, kn: dict, log: Path) -> Counter:
+def trace(s: dict, kn: dict, log: Path, model: str = MODEL, decode_scale: int = 0) -> Counter:
     reg = engines_registry()["lokinfer"]
     cmd = [c.replace("{python}", sys.executable) for c in reg["cmd"]]
     err = open(log, "w")
@@ -47,10 +52,22 @@ def trace(s: dict, kn: dict, log: Path) -> Counter:
     w.p = subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True,
                            env={**os.environ, **(reg.get("env") or {}), "LOKINFER_PROFILE": "2"}, bufsize=1)
     try:
-        w.call(cmd="load", model=MODEL, knobs=kn)
+        w.call(cmd="load", model=model, knobs=kn)
+        if not s.get("audio") and s.get("kind") != "live":  # text: one short warm-up so the trace skips first-call setup
+            w.call(cmd="run", messages=s["messages"], kwargs=s.get("kwargs", {}), osl=2, cold=True)
         err.flush()
         mark = os.path.getsize(log)
-        if s.get("kind") == "live":
+        if not s.get("audio") and s.get("kind") != "live":  # text scenario (bench/e2e/run.py timed_run)
+            if s["id"] == "multiturn-warm":
+                w.call(cmd="prime", messages=s["messages"][:-1], kwargs=s.get("kwargs", {}))
+                err.flush()
+                mark = os.path.getsize(log)  # the primed history is not part of the timed turn
+            # osl 2 = the prefill + ONE decode step: every decode step runs the same kernel shapes (only the KV
+            # position changes, a runtime value added from the scenario as "decode"); under LOKINFER_PROFILE=2 a
+            # step takes ~1.5 s (26B), so the full osl would take ~1 h for nothing. main() scales the T = 1 rows.
+            w.call(cmd="run", messages=s["messages"], kwargs=s.get("kwargs", {}), osl=2,
+                   cold=s["id"] != "multiturn-warm")
+        elif s.get("kind") == "live":
             w.call(cmd="live", audio=s["_audio_path"], chunk_s=s["chunk_s"], unfixed_chunks=s["unfixed_chunks"],
                    unfixed_tokens=s["unfixed_tokens"], language=s["language"], context=s["context"],
                    max_new=s["max_new"], block_ms=s["block_ms"], speed=0.0)
@@ -61,13 +78,27 @@ def trace(s: dict, kn: dict, log: Path) -> Counter:
     finally:
         w.close()
         err.close()
-    c = Counter()
+    blocks: list[Counter] = []  # one Counter per exec call ("lokinfer profile: call ..." header, then its rows)
     with open(log) as f:
         f.seek(mark)  # skip the load / warm-up calls
         for line in f:
+            if line.startswith("lokinfer profile: call"):
+                blocks.append(Counter())
+                continue
             m = ROW.match(line)
             if m:
-                c[m.group(2).strip()] += int(m.group(1))
+                if not blocks:
+                    blocks.append(Counter())
+                blocks[-1][m.group(2).strip()] += int(m.group(1))
+    c = Counter()
+    if decode_scale and len(blocks) > 1:  # text, osl 2: the last exec call is the one decode step
+        for b in blocks[:-1]:
+            c.update(b)
+        for k, v in blocks[-1].items():
+            c[k + DECODE_MARK] += v * decode_scale
+    else:
+        for b in blocks:
+            c.update(b)
     return c
 
 
@@ -80,6 +111,7 @@ def decode_ranges(s: dict) -> list[list[int]]:
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--model", default=MODEL)
     ap.add_argument("--scenarios", default="")
     ap.add_argument("--device", default="mac-gpu")
     ap.add_argument("--out", default="perf/qwen3-asr-shapes.json")
@@ -87,13 +119,14 @@ def main():
     ap.add_argument("--annotate", action="store_true", help="only add the decode ranges to the existing file")
     a = ap.parse_args()
     want = set(filter(None, a.scenarios.split(",")))
-    scen = [s for s in S.load(MODEL) if (not want or s["id"] in want)
+    model = a.model
+    scen = [s for s in S.load(model) if (not want or s["id"] in want)
             and (s.get("devices") == "all" or a.device in str(s.get("devices")))]
-    kn = knobs_for("lokinfer", MODEL, a.device)
+    kn = knobs_for("lokinfer", model, a.device)
     logdir = ROOT / a.logdir
     logdir.mkdir(parents=True, exist_ok=True)
     out_path = ROOT / a.out
-    res = json.loads(out_path.read_text()) if out_path.exists() else {"model": MODEL, "scenarios": {}}
+    res = json.loads(out_path.read_text()) if out_path.exists() else {"model": model, "scenarios": {}}
     if a.annotate:
         for s in scen:
             if s["id"] in res["scenarios"]:
@@ -102,11 +135,13 @@ def main():
         print(f"annotated {len(scen)} scenarios -> {a.out}")
         return
     for s in scen:
-        s["_audio_path"] = str(S.audio_file(MODEL, s))
-        for st in s.get("steps", []):
-            st["_audio_path"] = str(S.audio_file(MODEL, {"id": s["id"], "audio": s["audio"], **st}))
+        if s.get("audio") or s.get("kind") == "live":
+            s["_audio_path"] = str(S.audio_file(model, s))
+            for st in s.get("steps", []):
+                st["_audio_path"] = str(S.audio_file(model, {"id": s["id"], "audio": s["audio"], **st}))
         t0 = time.time()
-        c = trace(s, kn, logdir / f"{s['id']}.log")
+        text = not s.get("audio") and s.get("kind") != "live"
+        c = trace(s, kn, logdir / f"{model}_{s['id']}.log", model, decode_scale=s["osl"] - 1 if text else 0)
         res["scenarios"][s["id"]] = {"kind": s.get("kind"), "device": a.device, "ops": dict(sorted(c.items())),
                                      "kernel_calls": sum(c.values()), "distinct": len(c),
                                      "decode": decode_ranges(s)}

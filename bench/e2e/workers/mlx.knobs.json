@@ -1,6 +1,13 @@
 {
  "_comment": "MLX (mlx-lm) E2E knobs (best lossless settings; bench/e2e/workers/mlx_worker.py). No kv_bits (quantized KV is lossy); fp16 weights bit-identical to lokinfer's (mlx_check_weights.py); the wired limit is set once at load.",
- "*": {"prefill_step_size": 2048,
-       "_why_prefill_step_size": "mlx-lm's default is also the best measured (M2 Max, mlx 0.32.5 / mlx-lm 0.32.2, 2026-11-29; cold TTFT medians, ms, prompt-long / prompt-xl; K order interleaved, two passes each). 1B (3 runs): 2048 = 471 / 2368, 472 / 2566; 4096 = 472 / 2507, 472 / 2567 (tie); 1024 = 495 / 2654, 496 / 2725; 512 = 528 / 2778, 528 / 2834",
-       "_why_prefill_step_size_8b": "8B (2 runs, order 512, 2048 x 3): 2048 = 4473 / 19753, 4106 / 19069, 4050 / 19013; 512 = 4587 / 21131, 4365 / 20195, 4214 / 19922: 2048 wins every pair (prompt-xl by 4-7 %). A K-ordered sweep is useless here: its TTFT rose with run order (thermal drift)"}
+ "*": {
+  "prefill_step_size": 2048,
+  "_why_prefill_step_size": "mlx-lm's default is also the best measured (M2 Max, mlx 0.32.5 / mlx-lm 0.32.2, 2026-11-29; cold TTFT medians, ms, prompt-long / prompt-xl; K order interleaved, two passes each). 1B (3 runs): 2048 = 471 / 2368, 472 / 2566; 4096 = 472 / 2507, 472 / 2567 (tie); 1024 = 495 / 2654, 496 / 2725; 512 = 528 / 2778, 528 / 2834",
+  "_why_prefill_step_size_8b": "8B (2 runs, order 512, 2048 x 3): 2048 = 4473 / 19753, 4106 / 19069, 4050 / 19013; 512 = 4587 / 21131, 4365 / 20195, 4214 / 19922: 2048 wins every pair (prompt-xl by 4-7 %). A K-ordered sweep is useless here: its TTFT rose with run order (thermal drift)"
+ },
+ "mac-gpu/gemma-4-26b-a4b-it-qat-q4_0": {
+  "prefill_step_size": 2048,
+  "router_convention": "mlx-lm",
+  "_why_router_convention": "the exact checkpoint's f32 router promotes MLX's residual stream to f32 (decode 41 vs 14.8 ms); mlx-lm's own convention (f16 router, 8-bit router.proj group 64) = MLX at its best, as in the forward-pass baselines (G26X.1)"
+ }
 }

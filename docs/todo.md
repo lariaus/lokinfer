@@ -130,6 +130,52 @@ Reuse: the Gemma 4 31B port (attention, norms, RoPE, head, Q4_0 GEMV / GEMM fami
 
 ## E2E ports queue (user, 2026-12-19 12:35): three models end to end, in this order; G26 optimization keeps going
 ## in parallel ("keep doing the optimization work too for the current model, this doesn't end")
+## Gemma 4 26B-A4B E2E: explode the references, Mac GPU (G26X) (user, 2026-12-19 16:35)
+
+Plan: docs/impl-notes/gemma4-26b-e2e-explode-plan.md. Goal: lead the fastest references at Level 1 (kernels at every
+E2E shape), Level 2 (forward pass at every E2E shape) and Level 3 (E2E, every scenario), IN THAT ORDER, then keep
+beating our own numbers near the measured ceilings. Start (recorded 15:44 vs llama.cpp): TTFT 1.12-1.49x, TPOT
+1.37-1.44x; MLX not recorded yet.
+
+- [x] G26X.0 plan + todo + dashboard + research (engines, MoE optimization passes) (16:45: plan doc + research notes;
+      references = llama.cpp (fastest expected) + mlx-lm; mistral.rs / Core AI / uzu not eligible)
+      Search online first: Mac engines running Gemma 4 26B-A4B (llama.cpp, mlx-lm, mistral.rs, Ollama, LM Studio,
+      vllm-metal), vLLM fused_moe / SGLang / TRT-LLM MoE kernels, llama.cpp Metal mul_mm_id PRs.
+- [x] G26X.1 references (17:00: MLX's 41 ms TPOT = the exact checkpoint's f32 router promoting its residual to f32;
+      knob router_convention "mlx-lm" (f16 router + 8-bit router.proj, mlx-lm's own conversion) -> MLX 14.6-18.9 ms
+      TPOT, TTFT 318-11970 ms (quick, indicative). Fastest reference per cell: llama.cpp every TPOT + TTFT chat-short /
+      answer-long / multiturn-warm; MLX TTFT balanced / prompt-long / prompt-xl. MLX multiturn-warm rejected: its
+      rotating cache can't trim once wrapped (1180 > 1024). Level 1 races both: REF=llamacpp = llama.cpp's own ggml
+      graph in the race process, bench/external/ggml_ref.py)
+      Search online first: mlx-lm gemma4 MoE slow decode issues, RotatingKVCache + SwitchGLU, mistral.rs gemma4 Metal.
+- [x] G26X.2 E2E shape list (trace the 6 scenarios) + floors (decode bytes / token, prefill FLOPs) (16:55: 88 op
+      shapes, perf/gemma4-26b-e2e-shapes.json; decode 275 dispatches / token; floors decode 6.2-7.0 ms (we 9.4-10.8),
+      prefill 2048 ~1.3 s (we 2.18), 8192 ~5.9 s (we 9.54))
+      Search online first: trace-driven kernel shape selection, llama.cpp / mlx-lm server prefill chunking.
+- [x] G26X.3 L1 tool coverage for every E2E kernel (decode-graph fusions, small ops, attention T@P, head last row)
+      (17:27: 52 cells, every E2E kernel in exactly one: qkv / qkg, attention g4asq / g4agq at T:P (norms + rope + KV
+      write + attention), oq / og, ffn (whole FFN block, decode fused kernels at T = 1), head, emb; both references:
+      REF=llamacpp = llama.cpp's own ggml graph in the race process (bench/external/ggml_ref.py); ab_gpu_time disk
+      guard after a 7.5 GB orphan trace filled the disk at 17:10)
+      Search online first: llama.cpp test-backend-ops perf (per-op Metal timing), MLX op equivalents.
+- [ ] G26X.4 L1 scorecard at every E2E shape, losers listed (17:58: 50 / 52 cells measured vs both (emb pending);
+      44 won, 6 losers vs the faster reference: global prefill attention 51@1180 1.026, 1024@3072 / 5120 / 7168
+      1.019 / 1.030 / 1.050 (MLX); og 128 1.000, oq 128 1.005 (llama.cpp))
+      Search online first: per kernel family (previous scorecard + diaries, then the reference kernels' sources).
+- [ ] G26X.5 L1 losers fixed, thin margins widened (17:56 flipped: qkv / qkg / og 51 (f16.q8_big_min_rows 48);
+      narrowed: global attention (g4.pf_bq_chunk_mb 256, g4.pf_blocked512_long 48:1024); rejected 18:08: double-
+      buffered P V (5-10 % slower), MLX-style split-K at 51 rows; 18:20 flipped: oq 51 0.964 (f16.q40_k64_unaligned 40,100);
+      doing 18:35: global attention long keys + 51@1180; next: global P V at long keys, oq / og 128 vs llama.cpp)
+      Search online first: per loser.
+- [ ] G26X.6 L2 forward pass at every E2E shape vs llama.cpp + MLX
+      Search online first: llama.cpp / mlx-lm forward loops at chunked prefill + long-context decode.
+- [ ] G26X.7 L3 pipeline levers + recorded session (all engines)
+      Search online first: async decode / prefill chunk policies in llama.cpp server, mlx-lm, vLLM.
+- [ ] G26X.8 surpass ourselves: ladder + floors, next levers
+      Search online first: per lever.
+- [ ] G26X.9 tests + docs + diaries + commit
+      Search online first: none.
+
 ## Gemma 4 31B QAT UD-Q4_K_XL E2E pipeline, Mac GPU (G31E) (user, 2026-12-19 12:35)
 
 Goal (user): `unsloth/gemma-4-31B-it-qat-GGUF/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf` working correctly end to end (chat in, text out) with docs/how-to-port-transformer-model.txt,

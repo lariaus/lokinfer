@@ -1,0 +1,322 @@
+{
+ "_comment": "archived 2026-12-19 16:45: G26 (closed by the user) + the three E2E ports (30 / 30)",
+ "items": [
+  {
+   "status": "done",
+   "phase": "G26",
+   "title": "Gemma 4 26B-A4B port (PAUSED by user)",
+   "eta_hours": 0,
+   "research": "HF gemma-4-26B-A4B card, transformers gemma4 MoE, llama.cpp mul_mv_id / mul_mm_id, mlx-lm gather_qmm, vLLM fused_moe",
+   "sub": [
+    {
+     "status": "done",
+     "title": "G26.0 todo + dashboard",
+     "eta_hours": 0.2
+    },
+    {
+     "status": "done",
+     "title": "G26.1 study the model",
+     "eta_hours": 0.5
+    },
+    {
+     "status": "done",
+     "title": "G26.2 PyTorch GGUF reference",
+     "eta_hours": 2
+    },
+    {
+     "status": "done",
+     "title": "G26.3 ops + research",
+     "eta_hours": 1
+    },
+    {
+     "status": "done",
+     "title": "G26.4 shapes",
+     "eta_hours": 0.3
+    },
+    {
+     "status": "done",
+     "title": "G26.5 goldens",
+     "eta_hours": 1
+    },
+    {
+     "status": "done",
+     "title": "G26.6 baselines (llama.cpp, MLX)",
+     "eta_hours": 2
+    },
+    {
+     "status": "done",
+     "title": "G26.7 basic impl + op tests",
+     "eta_hours": 4
+    },
+    {
+     "status": "done",
+     "title": "G26.8 E2E forward-pass test",
+     "eta_hours": 1
+    },
+    {
+     "status": "done",
+     "title": "G26.9-10 fused kernels (6 / 6 steps)",
+     "sub": [
+      {
+       "status": "done",
+       "title": "design + research source map"
+      },
+      {
+       "status": "done",
+       "title": "opt graph v0 (31B opt kernels + basic MoE)"
+      },
+      {
+       "status": "done",
+       "title": "moe_router_opt_g4 (decode 26.6 -> 11.25 ms)"
+      },
+      {
+       "status": "done",
+       "title": "decode moe_gateup_geglu (decode GPU 10.79 ms)"
+      },
+      {
+       "status": "done",
+       "title": "decode moe_down_combine + postnorm fusion (decode 10.22 ms)"
+      },
+      {
+       "status": "done",
+       "title": "prefill moe_map + grouped expert GEMMs (512: 483 ms)"
+      }
+     ]
+    },
+    {
+     "status": "done",
+     "title": "G26.11-12 first optimization",
+     "sub": [
+      {
+       "status": "done",
+       "title": "L1: 51 / 51 cells won vs MLX"
+      },
+      {
+       "status": "done",
+       "title": "L2: page 8 / 8 won"
+      }
+     ]
+    },
+    {
+     "status": "done",
+     "title": "G26.13 results + homepage"
+    },
+    {
+     "status": "done",
+     "title": "G26.14-15 beat everyone (L1+L2): closed by the user 16:19 (L1 51 / 51 vs MLX, page 8 / 8: prefill 1.43 / 1.12 / 1.08 / 1.16x, decode 1.24-1.32x)",
+     "eta_hours": 0,
+     "sub": [
+      {
+       "status": "done",
+       "title": "decode T = 1 graph: dense MLP in the experts' grids",
+       "eta_hours": 2
+      },
+      {
+       "status": "done",
+       "title": "HX subnormal decode in expert GEMVs: decode -3.5..-6 %, prefill 16 -24 %",
+       "eta_hours": 0
+      },
+      {
+       "status": "done",
+       "title": "prefill 128 / 512 margins: row-skipping grouped GEMMs (experts -11 % @128); L2 re-record running (closed by the user 16:19)",
+       "eta_hours": 0
+      },
+      {
+       "title": "router MMA GEMM + RMS top-k (from 32 rows): MoE block 128 -1 %, 512 -3.5 % (GPU time)",
+       "status": "done"
+      },
+      {
+       "title": "wider grouped tiles (BM 32 / BN 128): both slower, dropped",
+       "status": "done"
+      },
+      {
+       "title": "thinnest L1 dense cells oq / og 128: 0.987 -> 0.977 / 0.961 (k64 tiles, split-K K >= 8192)",
+       "status": "done"
+      },
+      {
+       "title": "g4as 128@0 loser fixed: kp flash (0.773)",
+       "status": "done"
+      },
+      {
+       "title": "thinnest L1 attention cell: g4ag 1024@1024 0.943 (closed by the user 16:19)",
+       "status": "done",
+       "eta_hours": 0
+      }
+     ]
+    },
+    {
+     "status": "done",
+     "title": "G26.16 doc sweep + tests (normal suite green 16:14; docs 16:25)",
+     "eta_hours": 0
+    }
+   ]
+  },
+  {
+   "status": "done",
+   "phase": "G31E",
+   "title": "Gemma 4 31B QAT UD-Q4_K_XL E2E (Mac GPU): working + all tests, little opti",
+   "eta_hours": 0,
+   "research": "Gemma 4 chat format docs (ai.google.dev), mlx-lm gemma4 support, llama.cpp gemma4 chat template / tool-call issues",
+   "sub": [
+    {
+     "status": "done",
+     "title": "G31E.0 plan + research"
+    },
+    {
+     "status": "done",
+     "title": "G31E.1 reference artifacts"
+    },
+    {
+     "status": "done",
+     "title": "G31E.2 tokenizer"
+    },
+    {
+     "status": "done",
+     "title": "G31E.3 chat template + special tokens"
+    },
+    {
+     "status": "done",
+     "title": "G31E.4 model folder + KV / state"
+    },
+    {
+     "status": "done",
+     "title": "G31E.5 generation loop + CLIs"
+    },
+    {
+     "status": "done",
+     "title": "G31E.6 configuration"
+    },
+    {
+     "status": "done",
+     "title": "G31E.7 correctness tests"
+    },
+    {
+     "status": "done",
+     "title": "G31E.8 light performance pass (perf/e2e.html)"
+    },
+    {
+     "status": "done",
+     "title": "G31E.9 docs + normal suite"
+    }
+   ]
+  },
+  {
+   "status": "done",
+   "phase": "Q38E",
+   "title": "Qwen3.8 27B UD-Q5_K_M E2E (Mac GPU): working + all tests, little opti",
+   "eta_hours": 0,
+   "research": "Qwen3.8 model card (thinking / non-thinking, sampling), mlx-lm qwen3_next / gated delta support, llama.cpp qwen3.8 issues",
+   "sub": [
+    {
+     "status": "done",
+     "title": "Q38E.0 plan + research"
+    },
+    {
+     "status": "done",
+     "title": "Q38E.1 reference artifacts"
+    },
+    {
+     "status": "done",
+     "title": "Q38E.2 tokenizer"
+    },
+    {
+     "status": "done",
+     "title": "Q38E.3 chat template + special tokens"
+    },
+    {
+     "status": "done",
+     "title": "Q38E.4 model folder + KV / state"
+    },
+    {
+     "status": "done",
+     "title": "Q38E.5 generation loop + CLIs"
+    },
+    {
+     "status": "done",
+     "title": "Q38E.6 configuration"
+    },
+    {
+     "status": "done",
+     "title": "Q38E.7 correctness tests"
+    },
+    {
+     "status": "done",
+     "title": "Q38E.8 light performance pass (perf/e2e.html)"
+    },
+    {
+     "status": "done",
+     "title": "Q38E.9 docs + normal suite"
+    }
+   ]
+  },
+  {
+   "status": "done",
+   "phase": "G26E",
+   "title": "Gemma 4 26B-A4B QAT UD-Q4_K_XL E2E (Mac GPU): working + all tests, little opti",
+   "eta_hours": 0,
+   "research": "Gemma 4 26B-A4B card, mlx-lm gemma4 MoE generate, llama.cpp gemma4 MoE E2E issues",
+   "sub": [
+    {
+     "status": "done",
+     "title": "G26E.0 plan + research"
+    },
+    {
+     "status": "done",
+     "title": "G26E.1 reference artifacts"
+    },
+    {
+     "status": "done",
+     "title": "G26E.2 tokenizer"
+    },
+    {
+     "status": "done",
+     "title": "G26E.3 chat template + special tokens"
+    },
+    {
+     "status": "done",
+     "title": "G26E.4 model folder + KV / state"
+    },
+    {
+     "status": "done",
+     "title": "G26E.5 generation loop + CLIs"
+    },
+    {
+     "status": "done",
+     "title": "G26E.6 configuration"
+    },
+    {
+     "status": "done",
+     "title": "G26E.7 correctness tests"
+    },
+    {
+     "status": "done",
+     "title": "G26E.8 light performance pass (perf/e2e.html)"
+    },
+    {
+     "status": "done",
+     "title": "G26E.9 docs + normal suite"
+    }
+   ]
+  }
+ ],
+ "progress": [
+  {
+   "label": "Gemma 4 26B-A4B QAT Q4 port (G26)",
+   "phases": [
+    "G26"
+   ],
+   "done": 25,
+   "total": 25
+  },
+  {
+   "label": "E2E ports: Gemma 4 31B (G31E), Qwen3.8 27B (Q38E), Gemma 4 26B-A4B (G26E)",
+   "phases": [
+    "G31E",
+    "Q38E",
+    "G26E"
+   ],
+   "done": 30,
+   "total": 30
+  }
+ ]
+}

@@ -1328,8 +1328,10 @@ kernel void lk_g4_gpv8(const device float* sd [[buffer(0)]], const device float2
   const int h = int(p.h), m0 = int(p.mb) + int(tg.y) * kBqBM, n0 = int(tg.x) * BN;
   const int tl = min(int(p.t) - 1, (m0 + kBqBM - 1) / G);
   const int kEnd = int(p.pos) + tl + 1;
-  threadgroup float As[kBqBM * LDA2];
-  threadgroup half Bs[BK2 * LDB];
+  // (2026-12-19: double-buffered A / B tiles, one barrier per 16 keys, lost 5-10 % at 1024 rows @ 1024-7168: diary)
+  constexpr short SA = kBqBM * LDA2, SB = BK2 * LDB;
+  threadgroup float As[SA];
+  threadgroup half Bs[SB];
   const int kvstride = int(p.kv_heads) * HD;
   const size_t nkp = size_t(p.nt) * kBqBN;
   // A (P) loader: row tid / 4, 4 keys at (tid % 4) * 4; B (V) loader: key row tid / 16, 8 dims at (tid % 16) * 8
@@ -1347,19 +1349,23 @@ kernel void lk_g4_gpv8(const device float* sd [[buffer(0)]], const device float2
   const short sm = 8 * (sg / 4) + lc2.y, sn = 8 * (sg % 4) + lc2.x;
   lkm::Tile<float, TM, TN> C;
   C.clear();
-  for (int k = 0; k < kEnd; k += BK2) {
+  float4 pa;
+  uint4 pb;
+  auto load = [&](int k) {
     const int key0 = k + ac;
     const float2 tsv = key0 < kEnd ? srow[key0 / kBqBN] : float2(-INFINITY, 0.f);
     const float c = tsv.x == -INFINITY ? 0.f : fast::exp(tsv.x - rmax) * rinv;
-    const float4 pa = key0 < kEnd ? *(const device float4*)(asrc + k) * c : float4(0.f);
+    pa = key0 < kEnd ? *(const device float4*)(asrc + k) * c : float4(0.f);
     const int key = k + br;
-    const uint4 pb =
-        key < kEnd ? *(const device uint4*)(vc + size_t(min(key, int(p.nk) - 1)) * kvstride + h * HD + n0 + bc) : uint4(0);
-    *(threadgroup float4*)(As + ar * LDA2 + ac) = pa;
-    *(threadgroup uint4*)(Bs + br * LDB + bc) = pb;
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    const threadgroup float* Ap = As + sm * LDA2 + lc2.x;
-    const threadgroup half* Bp = Bs + lc2.y * LDB + sn;
+    pb = key < kEnd ? *(const device uint4*)(vc + size_t(min(key, int(p.nk) - 1)) * kvstride + h * HD + n0 + bc) : uint4(0);
+  };
+  auto store = [&](short b) {
+    *(threadgroup float4*)(As + b * SA + ar * LDA2 + ac) = pa;
+    *(threadgroup uint4*)(Bs + b * SB + br * LDB + bc) = pb;
+  };
+  auto mma = [&](short b) {
+    const threadgroup float* Ap = As + b * SA + sm * LDA2 + lc2.x;
+    const threadgroup half* Bp = Bs + b * SB + lc2.y * LDB + sn;
     _Pragma("clang loop unroll(full)") for (short kk = 0; kk < BK2; kk += 8) {
       float2 af[TM], bf[TN];
       _Pragma("clang loop unroll(full)") for (short i = 0; i < TM; ++i)
@@ -1370,6 +1376,12 @@ kernel void lk_g4_gpv8(const device float* sd [[buffer(0)]], const device float2
         _Pragma("clang loop unroll(full)") for (short j = 0; j < TN; ++j)
           lkm::frag_mma(C.frag_at(i, (i & 1) ? short(TN - 1 - j) : j), af[i], bf[(i & 1) ? TN - 1 - j : j]);
     }
+  };
+  for (int k = 0; k < kEnd; k += BK2) {
+    load(k);
+    store(0);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    mma(0);
     threadgroup_barrier(mem_flags::mem_threadgroup);
   }
   const int qstride = int(p.q_heads) * HD;

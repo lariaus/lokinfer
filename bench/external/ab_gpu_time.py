@@ -25,7 +25,7 @@ usage: <venv with mlx + editable lokinfer>/bin/python bench/external/ab_gpu_time
         1:POS): the decode attention input + attention (make_g4_attnq: ours attention_qkv_g4_dec from the raw qkv row,
         MLX mlx-lm gemma4_text Attention: rms_norm q / k / v, rope, cache slice update, sdpa).
 """
-import json, os, re, statistics, subprocess, sys, threading, tempfile, time
+import json, os, re, shutil, signal, statistics, subprocess, sys, threading, tempfile, time
 from pathlib import Path
 
 import numpy as np
@@ -44,6 +44,10 @@ block_s, gap_s = float(os.environ.get("BLOCK_S", "0.2")), float(os.environ.get("
 # times reported per call. CASE mlp = gate|up -> down pairs (down cannot chain alone).
 chain = int(os.environ.get("CHAIN", "1"))
 MODEL = os.environ.get("MODEL", "llama3")
+# REF=llamacpp (G26X.3, 2026-12-19): the reference side is llama.cpp's own ggml graph for the op (bench/external/
+# ggml_ref.py: the same ops as its model code, run on its Metal backend in this process; GPU time from the same trace).
+# Cases with a llama.cpp builder: MODEL=gemma4 / gemma4moe q qg qkv qkg oq og mlp head moe. Default: MLX.
+REF = os.environ.get("REF", "mlx")
 ENC = MODEL == "qwen3-asr-enc"
 _all = (lk.runtime_options("qwen38", "mac-gpu") if MODEL == "qwen38"  # 2026-12-18: the model's tuned settings (f16.q8_splitk)
         else lk.runtime_options("gemma4moe", "mac-gpu") if MODEL == "gemma4moe"  # 2026-12-19: early_commit 0 + work budget
@@ -472,6 +476,11 @@ def make_g4(m):
     qmm = lambda x, w: mx.quantized_matmul(x, *w, transpose=True, group_size=32, bits=4)
     flat_m = lambda o, kk: o.reshape(-1)[: m * kk].reshape(m, kk)
 
+    f_ref = None
+    if REF == "llamacpp":
+        import ggml_ref as GR
+        f_ref = GR.make_dense(case, m, chain, D, FF, G4_QH, G4_KVS, G4_KVG, EPS)
+
     def f_mlx():
         x, side = mxx, []
         for j in range(chain):
@@ -526,7 +535,7 @@ def make_g4(m):
     def f_own():
         mod(*a)
         C.gpu_sync()
-    return f_mlx, f_own
+    return (f_ref or f_mlx), f_own
 
 
 def make_g4moe(m):
@@ -544,6 +553,10 @@ def make_g4moe(m):
     geglu = mx.compile(lambda g, x: mnn.gelu_approx(g) * x, shapeless=True)  # mlx-lm gemma4_text geglu
     rng = np.random.default_rng(m)
     nw = max(1, min(chain, 3))
+    f_ref = None
+    if REF == "llamacpp":
+        import ggml_ref as GR
+        f_ref = GR.make_moe(m, chain, nw, D, E, K8, F_, EPS)
 
     def q40(n, k):
         q = rng.integers(0, 256, size=(n, k // 2), dtype=np.uint8)
@@ -572,7 +585,8 @@ def make_g4moe(m):
         MW.append((resh(gate, F_), resh(up, F_), resh(down, D), rq, mx.array((rs * D ** -0.5).astype(np.float16)),
                    mx.array(pes.astype(np.float16))))
     mh, mg = mx.array(hn), mx.array(gn)
-    mx.eval(mh, mg, *[a for w in MW for t in w for a in (t if isinstance(t, tuple) else (t,))])
+    if f_ref is None:
+        mx.eval(mh, mg, *[a for w in MW for t in w for a in (t if isinstance(t, tuple) else (t,))])
 
     def gqmm(x, w, idx, srt):
         return mx.gather_qmm(x, *w, rhs_indices=idx, transpose=True, group_size=32, bits=4, sorted_indices=srt)
@@ -617,7 +631,171 @@ def make_g4moe(m):
     def f_own():
         mod(*a)
         C.gpu_sync()
-    return f_mlx, f_own
+    return (f_ref or f_mlx), f_own
+
+
+def make_g4ffn(m):
+    """Gemma 4 26B-A4B feed-forward block of one layer (G26X.3, 2026-12-19, CASE ffn): from the attention output o [m,
+    D] and the residual h to the layer's output h' and the next layer's normed input y (the next link's o; h' its
+    residual). Every kernel the E2E runs between the o projection and the next qkv projection is in this cell. Ours =
+    models/gemma4moe/model.py: at m = 1 the decode graph (moe_postnorm_add_rms2, router, moe_dense_gateup_geglu =
+    experts + dense gate_up in one grid, moe_dense_down_combine, moe_postnorm3_add_rms); at m > 1 the prefill chain
+    (postnorm_add_rms, dense gemm_geglu + down, router, rmsnorm, moe_experts, postnorm3_add_rms). MLX = mlx-lm
+    gemma4_text DecoderLayer's FFN half (post_attention_layernorm + residual; MLP on pre_feedforward_layernorm ->
+    post_feedforward_layernorm_1; router on h, experts on pre_feedforward_layernorm_2 -> post_feedforward_layernorm_2;
+    sum -> post_feedforward_layernorm + residual -> * layer_scalar; next input_layernorm), Router / SwitchGLU as CASE
+    moe. llama.cpp (REF=llamacpp) = ggml_ref.make_ffn. NW weight copies rotated over the links."""
+    import mlx.nn as mnn
+    E, K8, F_ = 128, 8, 704
+    geglu = mx.compile(lambda g, x: mnn.gelu_approx(g) * x, shapeless=True)
+    rng = np.random.default_rng(m + 7)
+    nw = max(1, min(chain, 3))
+    f_ref = None
+    if REF == "llamacpp":
+        import ggml_ref as GR
+        f_ref = GR.make_ffn(m, chain, nw, D, FF, E, K8, F_, EPS)
+
+    def q40(n, k):
+        q = rng.integers(0, 256, size=(n, k // 2), dtype=np.uint8)
+        d = (np.abs(rng.standard_normal((n, k // 32))) * 0.02 / np.sqrt(k / 64) + 1e-4).astype(np.float16)
+        return q, d
+    gainn = lambda: (1 + 0.1 * rng.standard_normal(D)).astype(np.float16)
+    Wt = []
+    for _ in range(nw):
+        guq, gud = q40(E * 2 * F_, D)
+        dnq, dnd = q40(E * D, F_)
+        rw = (rng.standard_normal((E, D)) * 0.02).astype(np.float32)
+        rs = (1 + 0.1 * rng.standard_normal(D)).astype(np.float32)
+        pes = (1 + 0.1 * rng.standard_normal(E)).astype(np.float32)
+        dgq, dgd = q40(2 * FF, D)   # dense gate (rows 0..FF) | up (FF..2FF), the model's fused gateup
+        ddq, ddd = q40(D, FF)
+        Wt.append((guq, gud, dnq, dnd, rw, rs, pes, dgq, dgd, ddq, ddd) + tuple(gainn() for _ in range(6)))
+    on = (rng.standard_normal((m, D)) * 0.5).astype(np.float16)
+    hn = (rng.standard_normal((m, D)) * 2).astype(np.float16)
+    scal = 0.7
+    trip = lambda q, d: (mx.array(np.ascontiguousarray(q).view(np.uint32)), mx.array(np.ascontiguousarray(d)),
+                         mx.array((-8 * d.astype(np.float32)).astype(np.float16)))
+    MW = []
+    if f_ref is None:
+        for (guq, gud, dnq, dnd, rw, rs, pes, dgq, dgd, ddq, ddd, *gs) in Wt:
+            gq3, gd3 = guq.reshape(E, 2 * F_, D // 2), gud.reshape(E, 2 * F_, D // 32)
+            gate = trip(gq3[:, :F_].reshape(E * F_, -1), gd3[:, :F_].reshape(E * F_, -1))
+            up = trip(gq3[:, F_:].reshape(E * F_, -1), gd3[:, F_:].reshape(E * F_, -1))
+            down = trip(dnq, dnd)
+            resh = lambda t3, rows: tuple(a.reshape(E, rows, -1) for a in t3)
+            rq = mx.quantize(mx.array(rw.astype(np.float16)), group_size=64, bits=8)
+            MW.append((resh(gate, F_), resh(up, F_), resh(down, D), rq, mx.array((rs * D ** -0.5).astype(np.float16)),
+                       mx.array(pes.astype(np.float16)), trip(dgq[:FF], dgd[:FF]), trip(dgq[FF:], dgd[FF:]),
+                       trip(ddq, ddd)) + tuple(mx.array(gv) for gv in gs))
+        mo, mh = mx.array(on), mx.array(hn)
+        flat = []
+
+        def _add(t):
+            if isinstance(t, (tuple, list)):
+                for u in t:
+                    _add(u)
+            else:
+                flat.append(t)
+        _add(MW)
+        mx.eval(mo, mh, *flat)
+
+    def gqmm(x, w, idx, srt):
+        return mx.gather_qmm(x, *w, rhs_indices=idx, transpose=True, group_size=32, bits=4, sorted_indices=srt)
+    qmm = lambda x, w: mx.quantized_matmul(x, *w, transpose=True, group_size=32, bits=4)
+
+    def f_mlx():
+        x, h = mo, mh
+        for j in range(chain):
+            gate, up, down, rq, rsc, pes, dg, du, dd, g_pa, g_pf, g_p1, g_p2, g_pf2, g_pp = MW[j % len(MW)]
+            h = h + mx.fast.rms_norm(x, g_pa, EPS)
+            h1 = mx.fast.rms_norm(h, g_pf, EPS)
+            h1 = mx.fast.rms_norm(qmm(geglu(qmm(h1, dg), qmm(h1, du)), dd), g_p1, EPS)
+            xr = mx.fast.rms_norm(h, rsc, EPS)
+            sc = mx.quantized_matmul(xr, *rq, transpose=True, group_size=64, bits=8)
+            idx = mx.stop_gradient(mx.argpartition(sc, kth=-K8, axis=-1)[..., -K8:])
+            wts = mx.softmax(mx.take_along_axis(sc, idx, axis=-1), axis=-1) * pes[idx]
+            x2 = mx.expand_dims(mx.fast.rms_norm(h, g_pf2, EPS), (-2, -3))
+            srt = idx.size >= 64
+            ii, inv = idx, None
+            if srt:
+                fl = idx.flatten()
+                order = mx.argsort(fl)
+                inv = mx.argsort(order)
+                x2, ii = x2.flatten(0, -3)[order // K8], fl[order]
+            a_ = geglu(gqmm(x2, gate, ii, srt), gqmm(x2, up, ii, srt))
+            y = gqmm(a_, down, ii, srt)
+            if srt:
+                y = mx.unflatten(y[inv], 0, idx.shape)
+            h2 = mx.fast.rms_norm((mx.expand_dims(wts, -1) * y.squeeze(-2)).sum(-2), g_p2, EPS)
+            h = (h + mx.fast.rms_norm(h1 + h2, g_pp, EPS)) * scal
+            x = mx.fast.rms_norm(h, g_pa, EPS)  # the next layer's input_layernorm
+        mx.eval(x, h)
+
+    def own(o_, h_, *ws):
+        it = iter(ws)
+        lw = [tuple(next(it) for _ in range(17)) for _ in Wt]
+        x, h = o_, h_
+        for j in range(chain):
+            (guq, gud, dnq, dnd, rw, rs, pes, dgq, dgd, ddq, ddd, g_pa, g_pf, g_p1, g_p2, g_pf2, g_pp) = lw[j % len(lw)]
+            if m == 1:
+                h, y2, x2 = F.moe_postnorm_add_rms2_g4_f16_gpu(x, g_pa, h, g_pf, g_pf2, EPS)
+                ids, wts = F.moe_router_opt_g4_f32_gpu(h, rw, rs, pes, K8, EPS)
+                mm_, e = F.moe_dense_gateup_geglu_q40_f16_gpu(y2, x2, guq, gud, ids, dgq, dgd, E)
+                d2, d1 = F.moe_dense_down_combine_q40_f16_gpu(e, dnq, dnd, ids, wts, mm_, ddq, ddd, E)
+            else:
+                h, y2 = F.postnorm_add_rms_g4_f16_gpu(x, g_pa, h, g_pf, EPS)
+                mm_ = F.gemm_geglu_q40_opt_f16_gpu(y2, dgq, dgd)
+                d1 = F.gemm_q40_opt_f16_gpu(mm_, ddq, ddd)
+                ids, wts = F.moe_router_opt_g4_f32_gpu(h, rw, rs, pes, K8, EPS)
+                x2 = F.rmsnorm_g4_f16_gpu(h, g_pf2, EPS)
+                d2 = F.moe_experts_q40_f16_gpu(x2, guq, gud, dnq, dnd, ids, wts, E)
+            h, x = F.moe_postnorm3_add_rms_g4_f16_gpu(d1, g_p1, d2, g_p2, g_pp, h, g_pa, EPS, scal)
+        return x, h
+    a = [lk.from_numpy(on, device="gpu"), lk.from_numpy(hn, device="gpu")] + [
+        lk.from_numpy(v, device="gpu") for w in Wt for v in w]
+    mod = lk.compile(own, input_types=[T(v) for v in a], options=opts)
+
+    def f_own():
+        mod(*a)
+        C.gpu_sync()
+    return (f_ref or f_mlx), f_own
+
+
+def make_g4emb(t):
+    """Gemma 4 26B-A4B token embedding (G26X.3, 2026-12-19, CASE emb, MODEL=gemma4moe): t ids into the tied Q4_0 table
+    (262144 x 2816, 415 MB) times sqrt(D). Ours = embedding_q40_scaled_f16_gpu; MLX = mlx-lm QuantizedEmbedding
+    (dequantize(weight[ids], scales[ids], biases[ids]), 4-bit group 32 affine over the same Q4_0 bytes) * sqrt(D) (bf16 /
+    f16 multiply as Gemma's embed_scale); llama.cpp = ggml_get_rows(token_embd) then ggml_scale. No output -> input
+    dependency: CHAIN independent lookups per evaluation (the reference may overlap them: conservative for us)."""
+    V = 262144
+    rng = np.random.default_rng(t + 3)
+    q = rng.integers(0, 256, size=(V, D // 2), dtype=np.uint8)
+    d = (np.abs(rng.standard_normal((V, D // 32))) * 0.02 + 1e-4).astype(np.float16)
+    ids = rng.integers(0, V, t).astype(np.int64)
+    sc = float(np.float32(np.sqrt(D)))
+    f_ref = None
+    if REF == "llamacpp":
+        import ggml_ref as GR
+        f_ref = GR.make_emb(q, d, ids, sc, chain)
+        f_mlx = None
+    else:
+        mw, ms_, mb = (mx.array(np.ascontiguousarray(q).view(np.uint32)), mx.array(d),
+                       mx.array((-8 * d.astype(np.float32)).astype(np.float16)))
+        mi = mx.array(ids.astype(np.int32))
+        mx.eval(mw, ms_, mb, mi)
+
+        def f_mlx():
+            mx.eval(*[mx.dequantize(mw[mi], scales=ms_[mi], biases=mb[mi], group_size=32, bits=4) * sc
+                      for _ in range(chain)])
+    li = lk.from_numpy(ids, device="gpu")
+    lq, ld = lk.from_numpy(q, device="gpu"), lk.from_numpy(d, device="gpu")
+    mod = lk.compile(lambda i_, q_, d_: tuple(F.embedding_q40_scaled_f16_gpu(i_, q_, d_, sc) for _ in range(chain)),
+                     input_types=[T(li), T(lq), T(ld)], options=opts)
+
+    def f_own():
+        mod(li, lq, ld)
+        C.gpu_sync()
+    return (f_ref or f_mlx), f_own
 
 
 def make_g4_attn(t, pos):
@@ -688,14 +866,19 @@ def make_g4_attnq(t, pos):
     1e6, 128 of 512 dims rotated), KVCache / RotatingKVCache slice update (in place), sdpa over the cached keys. A link
     of the chain: the next qkv row = [the attention output | constant k (v) columns] (concat on both sides). Caches
     rotate over NC copies (>= 128 MB) as make_g4_attn."""
-    assert t == 1, "g4asq / g4agq: decode rows only (1:POS)"
+    # REF=llamacpp (G26X.3, 2026-12-19): any T:POS (prefill chunks too; MLX side decode rows only), reference =
+    # ggml_ref.make_attn (llama.cpp's own graph: norms, rope, set_rows, flash_attn_ext over pad(pos + T, 256) cells)
+    # MLX at T > 1 (prefill chunk T at POS, 17:25): mlx-lm's paths -- sliding RotatingKVCache._update_concat (the last
+    # window - 1 keys in temporal order + the T new ones, concatenated: a new array per call) with a bool window mask;
+    # global KVCache slice update into the step-256 buffer (pre-grown here: MLX's growth copy at a step boundary is
+    # left out, in its favour) + sdpa mask "causal"
     sl = case == "g4asq"
     hd, hkv, win = (256, G4_KVS, 1024) if sl else (512, G4_KVG, 0)
     w, cq = hkv * hd, G4_QH * hd
     cw = cq + (2 * w if sl else w)
-    cap = 2048 if sl else pos + 1
+    cap = 2048 if sl else pos + t
     rng = np.random.default_rng(pos + 17)
-    qkvn = (rng.standard_normal((1, cw)) * 2).astype(np.float16)
+    qkvn = (rng.standard_normal((t, cw)) * 2).astype(np.float16)
     qgn, kgn = (1 + 0.1 * rng.standard_normal(hd)).astype(np.float16), (1 + 0.1 * rng.standard_normal(hd)).astype(np.float16)
     if sl:
         mfreqs = None
@@ -706,25 +889,66 @@ def make_g4_attnq(t, pos):
     nc = max(1, min(chain, int(np.ceil(128e6 / (2 * cap * w * 2)))))
     nk = min(pos + 1, win) if sl else pos + 1  # keys the attention reads
     msz = min(win, -(-(pos + 1) // 256) * 256) if sl else -(-(pos + 1) // 256) * 256  # mlx-lm buffer (step 256)
+    if t > 1:
+        kept = min(pos, win - 1) if sl else 0
+        msz = kept if sl else -(-(pos + t) // 256) * 256
+        nk = kept + t if sl else pos + t
+        pmask = "causal"
+        if sl:
+            i_, j_ = np.arange(t)[:, None] + pos, np.arange(pos - kept, pos + t)[None, :]
+            pmask = mx.array((j_ <= i_) & (j_ > i_ - win))
     idx = pos % win if sl else pos
     LKV, MKV = [], []
     for _ in range(nc):
         kc = (rng.standard_normal((cap, w)) * 0.05).astype(np.float16)
         vc = (rng.standard_normal((cap, w)) * 0.5).astype(np.float16)
         LKV.append((lk.from_numpy(kc, device="gpu"), lk.from_numpy(vc, device="gpu")))
+        if REF == "llamacpp":
+            continue
+        if t > 1 and sl and msz == 0:
+            MKV.append([None, None])
+            continue
         mk = (rng.standard_normal((1, hkv, msz, hd)) * 0.05).astype(np.float16)
         mv = (rng.standard_normal((1, hkv, msz, hd)) * 0.5).astype(np.float16)
         MKV.append([mx.array(mk), mx.array(mv)])
+    f_ref = None
+    if REF == "llamacpp":
+        sys.path.insert(0, str(Path(__file__).parent))
+        import ggml_ref as GR
+        f_ref = GR.make_attn(sl, t, pos, chain, G4_QH, hkv, hd, EPS)
     mqkv, mqg, mkg = mx.array(qkvn), mx.array(qgn), mx.array(kgn)
     mtail = mqkv[:, cq:]
-    mx.eval(mqkv, mqg, mkg, mtail, *[a for kv in MKV for a in kv])
+    if f_ref is None:
+        mx.eval(mqkv, mqg, mkg, mtail, *[a for kv in MKV for a in kv if a is not None])
 
     def rope(x):
         if sl:
             return mx.fast.rope(x, hd, traditional=False, base=10000.0, scale=1.0, offset=pos)
         return mx.fast.rope(x, hd, traditional=False, base=None, scale=1.0, offset=pos, freqs=mfreqs)
 
+    def f_mlx_pf():
+        x = mqkv
+        for c in range(chain):
+            kv = MKV[c % nc]
+            qq = rope(mx.fast.rms_norm(x[:, :cq].reshape(1, t, G4_QH, hd), mqg, EPS).transpose(0, 2, 1, 3))
+            kk = x[:, cq:cq + w].reshape(1, t, hkv, hd)
+            vv = x[:, cq + w:].reshape(1, t, hkv, hd) if sl else kk
+            kk = rope(mx.fast.rms_norm(kk, mkg, EPS).transpose(0, 2, 1, 3))
+            vv = mx.fast.rms_norm(vv, None, EPS).transpose(0, 2, 1, 3)
+            if sl:
+                ks = kk if kv[0] is None else mx.concatenate([kv[0], kk], axis=2)
+                vs = vv if kv[1] is None else mx.concatenate([kv[1], vv], axis=2)
+            else:
+                kv[0][..., pos:pos + t, :] = kk
+                kv[1][..., pos:pos + t, :] = vv
+                ks, vs = kv[0][..., :pos + t, :], kv[1][..., :pos + t, :]
+            o = mx.fast.scaled_dot_product_attention(qq, ks, vs, scale=1.0, mask=pmask)
+            x = mx.concatenate([o.transpose(0, 2, 1, 3).reshape(t, cq), mtail], axis=1)
+        mx.eval(x, *[a for kv in MKV for a in kv if a is not None])
+
     def f_mlx():
+        if t > 1:
+            return f_mlx_pf()
         x = mqkv
         for c in range(chain):
             kv = MKV[c % nc]
@@ -761,7 +985,7 @@ def make_g4_attnq(t, pos):
     def f_own():
         mod(*args)
         C.gpu_sync()
-    return f_mlx, f_own
+    return (f_ref or f_mlx), f_own
 
 
 def make_attn(t, pos):
@@ -1471,6 +1695,10 @@ def make(m):
         return make_g4_attnq(*m)
     if MODEL == "gemma4moe" and case == "moe":
         return make_g4moe(m)
+    if MODEL == "gemma4moe" and case == "ffn":
+        return make_g4ffn(m)
+    if MODEL == "gemma4moe" and case == "emb":
+        return make_g4emb(m)
     if MODEL in ("gemma4", "gemma4moe"):
         return make_g4(m)
     if MODEL == "qwen38":
@@ -1654,7 +1882,6 @@ def record_sweep(items):
     """items: [(m, f_mlx, f_own)] -> {m: res} with each block's trace durations, all rows in ONE recording."""
     with tempfile.TemporaryDirectory() as td:
         tr = Path(td) / "t.trace"
-        ktrace_before = set(Path(tempfile.gettempdir()).glob("instruments*.ktrace"))
         # 2026-12-09: a recording left running by a crashed earlier run kept a second Metal System Trace on the GPU and
         # corrupted later rows: refuse to start next to another recording, never leave ours behind
         # 2026-12-09: several race processes may run; only ONE xctrace lives at a time (flock, released by the kernel if
@@ -1672,6 +1899,21 @@ def record_sweep(items):
                 except ProcessLookupError:
                     os.kill(int(mm.group(1)), 9)
                     print(f"  (killed orphan xctrace {mm.group(1)})", file=sys.stderr, flush=True)
+        # 2026-12-19: a race stopped mid-recording left a 7.5 GB instruments*.ktrace that filled the disk (ENOSPC broke
+        # every other process on the Mac). Under the lock no other race records: delete stale raw buffers (untouched
+        # for 60 s), refuse to record with < MIN_FREE_GB free, and stop the recording if free space drops < 5 GB.
+        for f in Path(tempfile.gettempdir()).glob("instruments*.ktrace"):
+            try:
+                if time.time() - f.stat().st_mtime > 60:
+                    f.unlink()
+                    print(f"  (removed stale {f.name})", file=sys.stderr, flush=True)
+            except OSError:
+                pass
+        ktrace_before = set(Path(tempfile.gettempdir()).glob("instruments*.ktrace"))
+        free_gb = shutil.disk_usage(tempfile.gettempdir()).free / 1e9
+        if free_gb < float(os.environ.get("MIN_FREE_GB", "15")):
+            sys.exit(f"ab_gpu_time: only {free_gb:.1f} GB free (< MIN_FREE_GB {os.environ.get('MIN_FREE_GB', '15')}): "
+                     "a Metal System Trace can take several GB; free space first")
         rec = subprocess.Popen(["xcrun", "xctrace", "record", "--template", "Metal System Trace", "--attach",
                                 str(os.getpid()), "--output", str(tr)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                text=True)
@@ -1683,6 +1925,16 @@ def record_sweep(items):
                 if "Ctrl-C to stop" in line:
                     break
             threading.Thread(target=rec.stdout.read, daemon=True).start()
+
+            def _disk_guard():
+                while rec.poll() is None:
+                    if shutil.disk_usage(tempfile.gettempdir()).free < 5e9:
+                        print("ab_gpu_time: < 5 GB free during the recording: stopping xctrace", file=sys.stderr, flush=True)
+                        rec.send_signal(2)
+                        os.kill(os.getpid(), signal.SIGTERM)
+                        return
+                    time.sleep(1)
+            threading.Thread(target=_disk_guard, daemon=True).start()
             time.sleep(1)
             print(f"  (xctrace recording after {time.time() - t_att:.1f} s; {len(items)} rows in this recording)",
                   file=sys.stderr, flush=True)
@@ -1696,8 +1948,16 @@ def record_sweep(items):
             time.sleep(gap_s)
         finally:
             t_s = time.time()
-            rec.send_signal(2)
-            rec.wait(timeout=900)
+            if rec.poll() is None:
+                # aborted (SIGTERM / Ctrl-C / disk guard): no save, kill xctrace now (a save of a GB-size buffer takes
+                # minutes and more disk); a normal end: SIGINT = stop + save
+                rec.send_signal(9 if sys.exc_info()[0] is not None else 2)
+            try:
+                rec.wait(timeout=900)
+            finally:
+                for f in Path(tempfile.gettempdir()).glob("instruments*.ktrace"):  # even when the race dies here
+                    if f not in ktrace_before and (rec.returncode != 0 or sys.exc_info()[0] is not None):
+                        f.unlink(missing_ok=True)
             print(f"  (blocks {t_s - t_att:.0f} s, xctrace save {time.time() - t_s:.0f} s)", file=sys.stderr, flush=True)
         t_e = time.time()
         ex = subprocess.run(["xcrun", "xctrace", "export", "--input", str(tr), "--xpath",
@@ -1769,14 +2029,16 @@ def report(m, blocks_):
     if os.environ.get("RESULTS"):  # one JSON line per row, for the scorer
         with open(os.environ["RESULTS"], "a") as f:
             f.write(json.dumps({"case": case, "row": label, "model": os.environ.get("MODEL", ""),
-                                "opts": _cur_arm if _cur_arm not in ("{}",) else "", "ours_us": float(o), "mlx_us": float(x),
+                                "opts": _cur_arm if _cur_arm not in ("{}",) else "", "ref": REF, "ours_us": float(o), "mlx_us": float(x),
                                 "ratio": float(ot / x if ot / o <= 1.02 else o / x), "trace_ratio": float(ot / x), "cb_ratio": float(o / x), "trace_trace": float(ot / x), "self_check": float(ot / o),
                                 "clean": bool(clean), "quiet": float(statistics.median(quiet)) if quiet else None,
                                 "ci95": ci95, "win_frac": win_frac, "t": time.strftime("%F %T")}) + "\n")
     return clean
 
 
-print(f"{'case':<14}{'ours us':>10}{'MLX us':>10}{'ours/MLX':>10}  per-pair range")
+_rn = "llama.cpp" if REF == "llamacpp" else "MLX"
+print(f"{'case':<14}{'ours us':>10}{_rn + ' us':>12}{'ours/' + _rn:>14}  per-pair range")
+signal.signal(signal.SIGTERM, lambda *_: sys.exit("ab_gpu_time: terminated (xctrace stopped, its raw buffer removed)"))
 if os.environ.get("NO_TRACE"):  # 2026-12-09: our cb time with NO xctrace attached (is the self-check gap trace overhead?)
     for m in rows:
         f_mlx, f_own = make(m)
