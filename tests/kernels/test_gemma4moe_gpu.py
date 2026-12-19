@@ -37,8 +37,16 @@ ROUTER_OPT_CASES = [(1, 2816, 128, 8), (8, 2816, 128, 8), (33, 2816, 128, 8), (1
                     (9, 256, 64, 1), (2, 4096, 256, 8), (4, 128, 32, 32)]
 
 
-@pytest.mark.parametrize("variant,t,d,e,k", [("basic",) + c for c in ROUTER_CASES] + [("opt",) + c for c in ROUTER_OPT_CASES])
-def test_moe_router(variant, t, d, e, k):
+def _router_path(monkeypatch, variant):
+    """opt = one simdgroup per (expert, 8 rows) at every T; opt_mma = the tiled MMA logits + top-k RMS at every T."""
+    if variant.startswith("opt"):
+        monkeypatch.setenv("LOKINFER_MOE_ROUTER_MMA_MIN_T", "1" if variant == "opt_mma" else "0")
+
+
+@pytest.mark.parametrize("variant,t,d,e,k", [("basic",) + c for c in ROUTER_CASES]
+                         + [(v,) + c for v in ("opt", "opt_mma") for c in ROUTER_OPT_CASES])
+def test_moe_router(variant, t, d, e, k, monkeypatch):
+    _router_path(monkeypatch, variant)
     r = rng(t + d + e + k)
     h = h16(r, t, d, scale=4)
     w = (r.standard_normal((e, d)) * 0.05).astype(np.float32)
@@ -58,8 +66,9 @@ def test_moe_router(variant, t, d, e, k):
     assert ids.dtype == np.int32 and wts.shape == (t, k)
 
 
-@pytest.mark.parametrize("variant", ["basic", "opt"])
-def test_moe_router_ties_lowest_index(variant):
+@pytest.mark.parametrize("variant", ["basic", "opt", "opt_mma"])
+def test_moe_router_ties_lowest_index(variant, monkeypatch):
+    _router_path(monkeypatch, variant)
     r = rng(11)
     d, e, k = (64, 8, 3) if variant == "basic" else (128, 32, 3)
     h = h16(r, 2, d)

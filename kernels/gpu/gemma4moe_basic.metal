@@ -172,19 +172,38 @@ template [[host_name("lk_moe_router_logits_8")]] kernel void lk_moe_router_logit
 // ---- top k per row: one simdgroup per row (E <= 256: E / 32 logits per lane), k rounds of a butterfly argmax
 // (value desc, then the lowest index), NaN as -inf; weights = softmax over the k logits x pes[id]. Grid (ceil(T / 4))
 // threadgroups of 128 (4 rows each).
+// RMS = true (lk_moe_topk_rms, after lk_moe_router_mma): the logits are raw dots; the row factor
+// rsqrt(mean(h^2) + eps) root is computed here once per row (same expression order as lk_moe_router_logits).
 struct LkMoeTopkParams {
   uint t, e, k;
 };
+struct LkMoeTopkRmsParams {
+  uint d;
+  float eps, root;
+};
+template <bool RMS>
 kernel void lk_moe_topk(const device float* logits [[buffer(0)]], const device float* pes [[buffer(1)]],
                         device int* ids [[buffer(2)]], device float* wts [[buffer(3)]],
-                        constant LkMoeTopkParams& p [[buffer(4)]], uint tg [[threadgroup_position_in_grid]],
+                        constant LkMoeTopkParams& p [[buffer(4)]], const device half* h [[buffer(5)]],
+                        constant LkMoeTopkRmsParams& rp [[buffer(6)]], uint tg [[threadgroup_position_in_grid]],
                         uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
   const uint t = tg * 4 + sg;
   if (t >= p.t) return;
   const uint per = p.e / 32;  // host: E % 32 == 0, E <= 256
+  float rs = 1.f;
+  if (RMS) {
+    float ss = 0.f;
+    const device half4* h4 = (const device half4*)(h + size_t(t) * rp.d);
+    for (uint c = lane; c < rp.d / 4; c += 32) {
+      const float4 x = float4(h4[c]);
+      ss = fma(x.x, x.x, fma(x.y, x.y, fma(x.z, x.z, fma(x.w, x.w, ss))));
+    }
+    rs = rsqrt(simd_sum(ss) / float(rp.d) + rp.eps);
+  }
   float v[8];
   for (uint j = 0; j < 8; ++j) {
-    const float x = j < per ? logits[size_t(t) * p.e + lane + 32 * j] : -INFINITY;
+    float x = j < per ? logits[size_t(t) * p.e + lane + 32 * j] : -INFINITY;
+    if (RMS) x = x * rs * rp.root;
     v[j] = isnan(x) ? -INFINITY : x;
   }
   uint taken = 0;  // bit j: lane's value j already chosen
@@ -222,6 +241,12 @@ kernel void lk_moe_topk(const device float* logits [[buffer(0)]], const device f
     wts[size_t(t) * p.k + lane] = ex / sum * pes[myid];
   }
 }
+#define LK_MOE_TOPK(NAME, RMS)                                                                                  \
+  template [[host_name(NAME)]] kernel void lk_moe_topk<RMS>(                                                     \
+      const device float*, const device float*, device int*, device float*, constant LkMoeTopkParams&,           \
+      const device half*, constant LkMoeTopkRmsParams&, uint, uint, uint);
+LK_MOE_TOPK("lk_moe_topk", false)
+LK_MOE_TOPK("lk_moe_topk_rms", true)
 
 // ---- decode expert gate_up + GeGLU (G26.10): out[t k + j, n] = gelu_tanh(g) u, g = x . W_e[n], u = x . W_e[F + n],
 // e = ids[t, j] (planar Q4_0 experts stacked by rows: q u8[E 2F, K / 2], s f16[E 2F, K / 32]). One simdgroup per NR
@@ -911,3 +936,55 @@ LK_MOE_FR(2, 2)
 LK_MOE_FR(4, 2)
 LK_MOE_FR(1, 4)
 LK_MOE_FR(2, 4)
+
+
+// ==== router logits as a tiled f32 MMA GEMM (G26.14, prefill) ======================================================
+// raw[t, e] = sum_d h[t, d] (w[e, d] scale[d]) in float (h exact as float, w scale rounded once as in
+// lk_moe_router_logits); the per-row factor rsqrt(mean(h^2) + eps) root is applied by lk_moe_topk_rms (computed once
+// per row instead of once per expert). Threadgroup = 16 rows x 32 experts, 4 simdgroups (8 experts each, 2 row
+// fragments), K staged 32 at a time: A [16][32] (h -> float), B [32 experts][32 k] (w scale), loaded transposed.
+// The old kernel re-read the 1.4 MB f32 weights per 8 rows and recomputed sum(h^2) for every expert.
+struct LkMoeRmmParams {
+  uint t, d, e;
+};
+kernel void lk_moe_router_mma(const device half* h [[buffer(0)]], const device float* w [[buffer(1)]],
+                              const device float* scale [[buffer(2)]], device float* raw [[buffer(3)]],
+                              constant LkMoeRmmParams& p [[buffer(4)]], uint2 tg [[threadgroup_position_in_grid]],
+                              ushort sg [[simdgroup_index_in_threadgroup]], ushort lane [[thread_index_in_simdgroup]],
+                              ushort tid [[thread_index_in_threadgroup]]) {
+  constexpr int LA = 36, LB = 36;  // padded row strides (floats)
+  threadgroup float As[16 * LA];
+  threadgroup float Bs[32 * LB];
+  const uint t0 = tg.y * 16, e0 = tg.x * 32;
+  // loaders: A thread -> row tid / 8, k (tid % 8) 4 .. + 3; B thread -> expert tid / 4, k (tid % 4) 8 .. + 7
+  const uint ar = tid / 8, ak = (tid % 8) * 4, be = tid / 4, bk = (tid % 4) * 8;
+  const device half* ap = h + size_t(min(t0 + ar, p.t - 1)) * p.d + ak;  // clamped rows: computed, never stored
+  const device float* bp = w + size_t(e0 + be) * p.d + bk;
+  simdgroup_float8x8 c0 = make_filled_simdgroup_matrix<float, 8>(0.0f), c1 = c0;
+  for (uint k0 = 0; k0 < p.d; k0 += 32) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    *(threadgroup float4*)(As + ar * LA + ak) = float4(*(const device half4*)(ap + k0));
+    const float4 s0 = *(const device float4*)(scale + k0 + bk), s1 = *(const device float4*)(scale + k0 + bk + 4);
+    *(threadgroup float4*)(Bs + be * LB + bk) = *(const device float4*)(bp + k0) * s0;
+    *(threadgroup float4*)(Bs + be * LB + bk + 4) = *(const device float4*)(bp + k0 + 4) * s1;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint kk = 0; kk < 32; kk += 8) {
+      simdgroup_float8x8 a0, a1, b;
+      simdgroup_load(a0, As + kk, LA);
+      simdgroup_load(a1, As + 8 * LA + kk, LA);
+      simdgroup_load(b, Bs + (8 * sg) * LB + kk, LB, ulong2(0, 0), true);  // B[k][e] = Bs[e][k]
+      simdgroup_multiply_accumulate(c0, a0, b, c0);
+      simdgroup_multiply_accumulate(c1, a1, b, c1);
+    }
+  }
+  // C fragment lane layout: row fm, columns fn, fn + 1
+  const short fm = lk_moe_fm(lane), fn = lk_moe_fn(lane);
+  const uint ec = e0 + 8 * sg + fn;
+  for (uint i = 0; i < 2; ++i) {
+    const uint row = t0 + 8 * i + fm;
+    if (row >= p.t) continue;
+    const thread simdgroup_float8x8& c = i ? c1 : c0;
+    raw[size_t(row) * p.e + ec] = c.thread_elements()[0];
+    raw[size_t(row) * p.e + ec + 1] = c.thread_elements()[1];
+  }
+}

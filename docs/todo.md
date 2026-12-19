@@ -100,6 +100,10 @@ Reuse: the Gemma 4 31B port (attention, norms, RoPE, head, Q4_0 GEMV / GEMM fami
         GEMV / grouped crossover 24 -> 40 tokens (09:22)
         Search online first: f16 subnormal / magic-number int4 dequant on Apple GPUs (subnormals kept for f16).
   - [ ] prefill 128 / 512 margins (dense Q4_0 GEMMs, grouped experts ~6 TFLOPS: counters first)
+    - [x] router logits as an f32 MMA GEMM + RMS in the top-k (moe.router_mma_min_t 16): prefill 128 -1.5 %, 512 -2.2 % (11:20)
+          Search online first: MoE router GEMM + fused top-k (TensorRT-LLM MoE blog, Triton fused MoE dispatch).
+    - [ ] BM 32 tiled grouped variant with the (j, j + TN / 2) GU pairing (WM 4 / WN 1)
+          Search online first: llama.cpp mul_mm_id 64x32 tiles, MLX gather_qmm_rhs BM16 x BN32 choice.
         Search online first: llama.cpp kernel_mul_mm_id, MLX gather_qmm_rhs, few-row register-decoded MMA.
         (09:50: counters: experts ALU-bound at the float MMA rate; few-row grouped MMA kernels default, -1..-2 %;
         next: why the grouped tiles run 5.9 TFLOPS vs the dense Q4_0 GEMMs' 8.5)

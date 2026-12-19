@@ -452,6 +452,8 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "Gemma 4 MoE experts (moe_experts_q40_f16_gpu): the grouped expert GEMMs (routing map + weight-stationary tiles) from this many tokens; below, the expert GEMVs (default 40)"},
       {"moe.fr_max_t", "LOKINFER_MOE_FR_MAX_T", "model",
        "Gemma 4 MoE experts: below this many tokens (and from moe.fr_min_t) the few-row grouped MMA kernels (weights straight into MMA registers) instead of the tiled grouped GEMMs (default: always; 0 = off)"},
+      {"moe.router_mma_min_t", "LOKINFER_MOE_ROUTER_MMA_MIN_T", "model",
+       "Gemma 4 MoE router (moe_router_opt_g4_f32_gpu): the tiled f32 MMA logits GEMM + per-row RMS factor in the top-k from this many tokens; below, one simdgroup per (expert, 8 rows) (default 16; 0 = off)"},
       {"moe.fr_min_t", "LOKINFER_MOE_FR_MIN_T", "model",
        "Gemma 4 MoE experts: the few-row grouped kernels from this many tokens (below: the tiled grouped GEMMs with row-fragment skipping; default off)"},
       {"moe.fr", "LOKINFER_MOE_FR", "model",

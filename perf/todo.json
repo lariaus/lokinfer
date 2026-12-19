@@ -121,6 +121,14 @@
        "status": "doing",
        "title": "prefill 128 / 512 margins: row-skipping grouped GEMMs (experts -11 % @128); L2 re-record running",
        "eta_hours": 4
+      },
+      {
+       "title": "router MMA GEMM + RMS top-k: prefill 128 -1.5 %, 512 -2.2 %",
+       "status": "done"
+      },
+      {
+       "title": "BM 32 tiled grouped variant (GU pairing j, j + TN/2)",
+       "status": "todo"
       }
      ]
     },

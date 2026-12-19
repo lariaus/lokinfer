@@ -175,3 +175,10 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   (no Gemma 4 MoE support listed); vllm-metal, Ollama, LM Studio, Rapid-MLX and oMLX wrap MLX or llama.cpp; mistral.rs
   publishes CUDA numbers only. LLAMA_MOE_AMAX_SKIP does not apply to Gemma 4 (llm_arch_mmid_down_bf16 list). Open: an
   MLX run on mlx-community's own 4-bit g64 / mxfp4 checkpoints (different weights; 15 GB each, 17 GB disk free).
+- 11:05-11:20 router logits as a tiled f32 MMA GEMM (lk_moe_router_mma: 16 rows x 32 experts per threadgroup, 4
+  simdgroups, K staged 32 wide, B = w x scale loaded transposed) + lk_moe_topk_rms (the row factor rsqrt(mean(h^2) +
+  eps) root once per row, same expression order). The old kernel re-read the 1.4 MB f32 router per 8 rows and
+  recomputed sum(h^2) per expert (10.5 ms of prefill 512). Search: router projections are usually left to the plain
+  GEMM library with top-k fused separately (Triton fused-MoE dispatch paper; TensorRT-LLM MoE-as-dense-GEMM blog).
+  In-process forward A/B (10 rounds, alternated): prefill 128 -1.5 %, 512 -2.2 %, 16 tie -> moe.router_mma_min_t
+  default 16 (below: the simdgroup kernel). Router tests run both paths (26 pass).
