@@ -6348,3 +6348,16 @@ optimization ladder; the measurement checklist: "can this gate actually fail?", 
 across sessions). The vLLM / MLX / llama.cpp benchmark protocols cited above. General production practice for
 cumulative measurement: fixed lever order, a measurement after each addition, paired alternated A/B rounds with a spread
 rule.
+
+**Level 2 at E2E shapes = llama-bench's depth mode (2026-12-19, Gemma 4 26B G26X.6).** A prefill chunk is "T@P": T new
+tokens over P cached ones (`llama-bench -p T -d P`); MLX and ours fill the cache to P untimed and restore it to P after
+every timed call. Single runs of one engine move by tens of percent with the previous case's GPU clock state (26B
+prefill 128@0: 167 / 213 / 286 ms in three runs), so every doubtful cell goes through balanced rounds
+(bench/l2/qwen38_fwd.py --model ..., ours / REF / REF / ours) with LOKINFER_BENCH_WARM_S=6 before it counts.
+**Match the time under load, not only the warm-up flag (2026-12-19).** The M2 Max GPU keeps its fast state for ~4-6 s of
+sustained work, then every engine slows ~20 % (Metal System Trace of each engine's own benchmark process, 26B prefill
+128@0, GPU busy per call: llama.cpp 167 ms for 36 reps then 195-203; ours 146 for 30 calls then 175-183). Our timeit
+and MLX's waited 6 s before timing; llama-bench -r 5 timed its first second: a 1.063 "loser" that was really 0.87
+(fast vs fast) / 0.89 (sustained vs sustained). Every engine's runner must apply the same rule (bench_gemma4_baselines:
+llama-bench reps sized so samples count only after W s of back-to-back reps). When a forward pass loses while every
+kernel of it wins at L1, trace per-call GPU time of both processes before touching a kernel.

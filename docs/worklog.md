@@ -2854,3 +2854,8 @@ Night (phone back, autonomous):
 - 20:58-21:13: qkv 51 counters (ALU-bound, occupancy 15 %); option arms + 56-row tiles (1x4, 1x2) all lost (1.011-1.046 vs 0.972), deleted; researching M2 small-M GEMM levers.
 - 21:13-21:30: qkv 51 split-K 512 gated (<= 64 rows, <= 128 tiles): qkv 51 0.972 -> 0.937, oq 51 0.958 -> 0.940; qkg 51 kept unsplit; goldens 16 + 12.
 - 21:30-21:42: qkg 128 0.970 -> 0.935 via the 128x64 Q4_0 tile gated to 128 rows / N >= 8704 (f16.q40_big2_rows); qkv / oq / og 128 and qkg 256 lose with it. Goldens 16 + 12.
+- 21:42-21:44: 256-row thin cells (qkg / qkv / og 256) tile options raced: nothing beats the default; kept as is.
+- 21:45-22:02: G26X.6 L2: T@P bench cases + balanced-round tool for gemma4moe; first pass 13 / 14; balanced round: decode 6 / 6 won (0.80-0.90), prefill 128@0 1.046 loser. Disk dipped to 8 GB: deleted 43 old xctrace traces (27 GB free).
+- 22:02-22:16: 128@0 diagnosis: forward profile (experts 56 %); new L1 cell moex (experts on real routing ids): ours 0.835 vs llama.cpp, 0.770 vs MLX -> experts not the loser.
+- 22:16-22:36: balanced re-run 128@0 1.063 / 51@1180 1.000; powermetrics + Metal trace per call of both engines' own processes: both slow ~20 % after ~5 s sustained; llama-bench -r 5 timed only the fast state. llama.cpp runner now honours LOKINFER_BENCH_WARM_S. Docs: diary, details doc, guide-details.
+- 22:36-23:09: matched L2 (2 cells, then all 14 in one balanced round): 14 / 14 won vs llama.cpp (0.606-0.917). G26X.6 done. Autonomous mode (user away): 5-min cron + 48 h. Research agent on MoE few-row kernels; fr2 kernel drafted.

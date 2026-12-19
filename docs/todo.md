@@ -161,7 +161,7 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
 - [x] G26X.4 L1 scorecard at every E2E shape, losers listed (18:58: 52 / 52 cells measured vs both references,
       docs/impl-notes/gemma4-26b-e2e-l1-scorecard.md + perf/l1/gemma4-26b-e2e-mac-l1.jsonl)
       Search online first: per kernel family (previous scorecard + diaries, then the reference kernels' sources).
-- [ ] G26X.5 L1 losers fixed, thin margins widened (18:58: 0 losers, 52 / 52 ahead; flipped: qkv / qkg / og 51, oq 51,
+- [x] G26X.5 L1 losers fixed, thin margins widened (closed 21:45 on the recorded scorecard: 52 / 52 won by the CI95 rule, max 0.956) (18:58: 0 losers, 52 / 52 ahead; flipped: qkv / qkg / og 51, oq 51,
       global attention 51@1180 / 3072 / 5120 / 7168 (g4.pf_bq_overlap 2), oq 128, og 128 / 256 (split-K off);
       rejected: double-buffered P V, split-K at 51 rows, 32x64 tile, 288 MB chunk; doing: widen the thin cells
       (global attention 1024@3072 / 5120 / 7168 0.999 / 0.992 / 0.990: P V 7.3 vs 9.1 TF/s; ffn 1024 0.948 (19:11 re-race,
@@ -177,7 +177,24 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       20:35 g4.pf_bq_e16 (half E scratch): 7168 0.948, 5120 / 3072 0.949, 1024@1024 0.858; CI check of all 106 rows: 1 tie left, qkv 128 vs llama.cpp (ci95 to 1.014),
       re-raced 20:39: 0.948 (0.947..0.949) -> 52 / 52 won by the CI rule; thin: g4asq 51@1180 0.983 (ci95 to 0.993))
       Search online first: per cell (P V: MLX steel GEMM loop vs ours, Apple GPU float MMA staging).
-- [ ] G26X.6 L2 forward pass at every E2E shape vs llama.cpp + MLX
+- [x] G26X.6 L2 forward pass at every E2E shape vs llama.cpp + MLX
+      21:45 started (L1 gate: scorecard 21:42 "52 / 52 measured, 52 won vs both references by the CI95 rule", every
+      cell <= 0.956 vs the faster reference). Tool: bench_gemma4.py / bench_gemma4_baselines.py --case e2e (new
+      "prefill T@P" = llama-bench pp T @ d P): 8 prefill chunks + 6 decode positions x 3 engines.
+      21:55 first pass (docs/impl-notes/gemma4-26b-e2e-l2-scorecard.md): 13 / 14 ahead of the fastest reference,
+      prefill 0.57-0.98, decode 0.90-0.94; C=383 1.32 = noise (re-run 10.8 vs 15.0 ms); doing: balanced round
+      (bench/l2/qwen38_fwd.py --model gemma4moe, warm 6 s) on 128@0 + the 6 decode cells vs llama.cpp.
+      22:02 balanced: decode 6 / 6 won (0.80-0.90); LOSER prefill 128@0 1.046 (179.3 vs 171.4 ms). L2 13 / 14.
+      22:06 diagnosis: moe_experts = 56 % of 128@0; L1 ffn / moe cells used uniform random routing (~128 experts x 8
+      tokens) while real text routes to ~86 experts with up to 97 tokens on one: llama.cpp gains from skew, we do not.
+      22:16 new L1 cell moex (experts only, real routing ids captured from a prompt): 128@0 ours 0.835 vs
+      llama.cpp (3.19 vs 3.82 ms / layer), 0.770 vs MLX (uniform routing 0.720): experts are NOT the loser.
+      22:22 balanced re-run: 128@0 1.063, 51@1180 1.000 (tie). 22:36 cause = unmatched clock state: Metal trace per
+      call: ours 146 ms GPU for ~4.5 s then 175-183, llama.cpp 167 then 195-203; our timeit waited 6 s, llama-bench
+      -r 5 timed its first second. Matched: 0.87 fast / 0.89 sustained. Fix: llama.cpp runner honours
+      LOKINFER_BENCH_WARM_S (samples after W s of reps). 22:43 matched 2 cells: 0.973 / 0.922.
+      23:09 DONE: docs/impl-notes/gemma4-26b-e2e-l2-scorecard.md "L2 record: ... 14 / 14 won vs llama.cpp" (0.606-0.917; MLX
+      1.5-2.2x slower on every cell). Thinnest: decode C=8319 0.917, C=2175 0.897;
       Search online first: llama.cpp / mlx-lm forward loops at chunked prefill + long-context decode.
 - [ ] G26X.7 L3 pipeline levers + recorded session (all engines)
       Search online first: async decode / prefill chunk policies in llama.cpp server, mlx-lm, vLLM.

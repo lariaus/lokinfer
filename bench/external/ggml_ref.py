@@ -242,6 +242,37 @@ def make_moe(m: int, chain: int, nw: int, D: int, E: int = 128, K: int = 8, F_: 
     return G.run
 
 
+def make_moex(m: int, chain: int, nw: int, D: int, ids: np.ndarray, wts: np.ndarray, E: int = 128, K: int = 8,
+              F_: int = 704):
+    """CASE moex: the routed experts only (gate_up mul_mat_id -> geglu_split -> down mul_mat_id with down_s -> * weights
+    -> sum of the K views, as moe_block) on FIXED routing: link j uses ids[j % L] [m, K] / wts[j % L] (a real model's
+    per-layer routing), so the skew (few hot experts) is the model's, not uniform random. x [D, m] f32 chains."""
+    rng = np.random.default_rng(m + 11)
+    G = Graph()
+    g, c = G.g, G.cctx
+    Ws = [moe_weights(G, D, E, F_, rng) for _ in range(nw)]
+    L = ids.shape[0]
+    sels = [G.weight(I32, (K, m), ids[l].astype(np.int32)) for l in range(L)]
+    wls = [G.weight(F32, (1, K, m), wts[l].astype(np.float32)) for l in range(L)]
+    x = G.weight(F32, (D, m), (rng.standard_normal((m, D)) * 0.5).astype(np.float32))
+    for j in range(chain):
+        _, _, _, gate_up, down, down_s = Ws[j % nw]
+        sel, wl = sels[j % L], wls[j % L]
+        cur = g.ggml_reshape_3d(c, x, D, 1, m)
+        gu = g.ggml_mul_mat_id_ext(c, gate_up, cur, sel, None, None)
+        nb1, nb2 = 2 * F_ * 4, 2 * F_ * 4 * K
+        a = g.ggml_geglu_split(c, g.ggml_view_3d(c, gu, F_, K, m, nb1, nb2, 0),
+                               g.ggml_view_3d(c, gu, F_, K, m, nb1, nb2, F_ * 4))
+        ex = G.expand(g.ggml_mul(c, g.ggml_mul_mat_id_ext(c, down, a, sel, down_s, None), wl))
+        views = [G.expand(g.ggml_view_2d(c, ex, D, m, D * 4 * K, i * D * 4)) for i in range(K)]
+        out = views[0]
+        for v in views[1:]:
+            out = G.expand(g.ggml_add(c, out, v))
+        x = out
+    G.build(x)
+    return G.run
+
+
 def make_dense(case: str, m: int, chain: int, D: int, FF: int, qh: int, kvs: int, kvg: int, eps: float = 1e-6):
     """The MODEL=gemma4 / gemma4moe projection cases in llama.cpp's graph (src/models/gemma4.cpp; this GGUF has separate
     attn_q / attn_k / attn_v and ffn_gate / ffn_up, k_eq_v global layers have no attn_v):

@@ -1,4 +1,4 @@
-"""Qwen3.8 27B Level 2 (2026-12-18): forward passes, lokinfer vs a reference engine, balanced rounds.
+"""Qwen3.8 27B (and --model gemma4moe) Level 2 (2026-12-18): forward passes, lokinfer vs a reference engine, balanced rounds.
 
 Why: one engine's wall time drifts by tens of percent within minutes on the M2 Max (decode C=1024: 56 ms for 60 calls
 in a row, then a phase of ~80 ms calls with the GPU busy time itself higher, no thermal pressure), so a single
@@ -32,6 +32,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PY = sys.executable
 MODEL = "Qwen3.8-27B-UD-Q5_K_M"
+# --model (2026-12-19, G26X.6): the same balanced rounds for Gemma 4 26B-A4B (bench_gemma4*.py --model gemma4moe)
+MODELS = {"qwen38": ("Qwen3.8-27B-UD-Q5_K_M", ["bench/models/bench_qwen38.py", "--drop-host"],
+                     ["bench/models/bench_qwen38_baselines.py"]),
+          "gemma4moe": ("Gemma-4-26B-A4B-it-QAT-Q4_0", ["bench/models/bench_gemma4.py", "--model", "gemma4moe"],
+                        ["bench/models/bench_gemma4_baselines.py", "--model", "gemma4moe"])}
+OURS, REFS = MODELS["qwen38"][1], MODELS["qwen38"][2]
 
 
 def _run(cmd):
@@ -44,7 +50,7 @@ def _run(cmd):
 
 
 def run_ours(cases, opts):
-    cmd = [PY, "-u", str(ROOT / "bench/models/bench_qwen38.py"), "--drop-host", "--case", *cases]
+    cmd = [PY, "-u", str(ROOT / OURS[0]), *OURS[1:], "--case", *cases]
     if opts:
         cmd += ["--opts", opts]
     out = _run(cmd)
@@ -52,13 +58,17 @@ def run_ours(cases, opts):
 
 
 def run_ref(cases, ref):
-    cmd = [PY, "-u", str(ROOT / "bench/models/bench_qwen38_baselines.py"), "--impl", ref, "--case", *cases]
+    cmd = [PY, "-u", str(ROOT / REFS[0]), *REFS[1:], "--impl", ref, "--case", *cases]
     out = _run(cmd)
-    return {m.group(1): float(m.group(2)) for m in re.finditer(rf"^\s+{re.escape(ref)} (.+?): ([0-9.]+) ms", out, re.M)}
+    res = {}  # llama.cpp prints one line per ubatch ("case ub 512: x ms"): keep each case's best
+    for m in re.finditer(rf"^\s+{re.escape(ref)} (.+?)(?: ub \d+)?: ([0-9.]+) ms", out, re.M):
+        res[m.group(1)] = min(res.get(m.group(1), float("inf")), float(m.group(2)))
+    return res
 
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--model", default="qwen38", choices=list(MODELS))
     ap.add_argument("--case", nargs="+", default=["decode C=128", "decode C=16384"])
     ap.add_argument("--ref", default="MLX", choices=["MLX", "llama.cpp"])
     ap.add_argument("--rounds", type=int, default=1)
@@ -66,6 +76,8 @@ def main():
     ap.add_argument("--record", action="store_true",
                     help="record both engines' medians (perf/results.json): the same session, the same machine state")
     a = ap.parse_args()
+    global MODEL, OURS, REFS
+    MODEL, OURS, REFS = MODELS[a.model]
     ours, refs = {c: [] for c in a.case}, {c: [] for c in a.case}
     for r in range(a.rounds):
         for who in ("ours", "ref", "ref", "ours"):

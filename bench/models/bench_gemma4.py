@@ -4,6 +4,8 @@ bench_gemma4_baselines.py CASES, the same timing protocol (bench_qwen3asr_baseli
 
   prefill T     one call: a T-token prompt (the long golden prompt's ids, repeated) at position 0 into fresh caches,
                 the last row's logits
+  prefill T@P   a T-token chunk over P cached tokens (prefilled in PREFILL_CHUNK chunks, untimed); every timed call
+                rewrites rows P .. P + T - 1 with the same tokens ("--case e2e" = the 26B E2E shapes, G26X.6)
   decode C=n    one step at context n: the caches hold n tokens (prefilled in PREFILL_CHUNK chunks, untimed); every
                 timed call writes row n again, so the context stays n
 
@@ -49,9 +51,16 @@ def main():
     opts = {**M.runtime_options("mac-gpu"), **json.loads(a.opts)}
     gen = M.build_generate(sd, a.variant, options=opts)
     state = perfdb.machine_state()
-    for c in a.case or CASES:
+    for c in (B.E2E_CASES if a.case == ["e2e"] else a.case or CASES):
         kind, arg = c.split(" ")
-        if kind == "prefill":
+        if kind == "prefill" and "@" in arg:  # T@P: a T-token chunk over P cached tokens (rows P.. rewritten each call)
+            T, P = map(int, arg.split("@"))
+            ids = ids_of(P + T)
+            kv = M.kv_cache(P + T, a.variant)
+            for s in range(0, P, M.PREFILL_CHUNK):
+                M.forward_logits(gen, ids[s:min(s + M.PREFILL_CHUNK, P)], s, kv)
+            res = timeit(lambda: M.forward_logits(gen, ids[P:], P, kv))
+        elif kind == "prefill":
             ids = ids_of(int(arg))
             kv = M.kv_cache(len(ids), a.variant)
             res = timeit(lambda: M.forward_logits(gen, ids, 0, kv))

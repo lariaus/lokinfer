@@ -35,7 +35,7 @@ from lokinfer import _lokinfer as C
 from lokinfer.ops import f16_gpu as F
 
 case = sys.argv[1]
-rows = [tuple(int(x) for x in v.split(":")) if case in ("attn", "ropekv", "scatter", "lmattn", "g4as", "g4ag", "g4asq", "g4agq", "q38a") else int(v) for v in sys.argv[2].split(",")]
+rows = [tuple(int(x) for x in v.split(":")) if case in ("attn", "ropekv", "scatter", "lmattn", "g4as", "g4ag", "g4asq", "g4agq", "q38a", "moex") else int(v) for v in sys.argv[2].split(",")]
 blocks = int(sys.argv[3]) if len(sys.argv) > 3 else 8
 max_calls = int(os.environ.get("MAX_CALLS", "20" if case in ("emb", "scatter", "addpos", "embdev", "rms") else "60"))  # tiny ops: dispatch count = xctrace save time
 block_s, gap_s = float(os.environ.get("BLOCK_S", "0.2")), float(os.environ.get("GAP_S", "0.01"))  # 2026-12-09: blocks are found by CPU windows, so idle gaps are only jitter; 0.1-0.4 s idle gaps let the GPU clock drop between blocks (time stopped scaling with the work, per-pair spread 0.4..1.3)
@@ -627,6 +627,97 @@ def make_g4moe(m):
         return h
     a = [lk.from_numpy(hn, device="gpu"), lk.from_numpy(gn, device="gpu")] + [
         lk.from_numpy(v, device="gpu") for w in Wt for v in w]
+    mod = lk.compile(own, input_types=[T(v) for v in a], options=opts)
+    _save_lkm(mod, a)
+
+    def f_own():
+        mod(*a)
+        C.gpu_sync()
+    return (f_ref or f_mlx), f_own
+
+
+def make_g4moex(t, pos):
+    """Gemma 4 26B-A4B routed experts only on the model's REAL routing (G26X.6, 2026-12-19, CASE moex, ROWS = T:POS).
+    The moe / ffn cells route random rows through random router weights: uniform routing (~128 distinct experts, ~8 rows
+    each). Real text routes far fewer experts with a few hot ones (128@0: 86 distinct experts per layer, up to 97 of 128
+    rows on one expert); llama.cpp's tiled mul_mat_id gains from that skew. MOEX_ROUTING = an .npz (ids int [L, T, 8],
+    wts float [L, T, 8]) captured from a real prompt (prefill T tokens after POS cached ones), '{T}' / '{P}' substituted;
+    link j uses layer j % L's routing. Ours = moe_experts_q40 (the model's prefill experts op), MLX = SwitchGLU as CASE
+    moe (gather_qmm over the same Q4_0 bytes, indices sorted at >= 64 slots), llama.cpp = ggml_ref.make_moex. The
+    routing (an input, as the router's output in the model) and the expert pre-norm are outside the cell."""
+    import mlx.nn as mnn
+    E, K8, F_ = 128, 8, 704
+    r = np.load(os.environ["MOEX_ROUTING"].replace("{T}", str(t)).replace("{P}", str(pos)))
+    ids_all, wts_all = r["ids"].astype(np.int32), r["wts"].astype(np.float32)
+    assert ids_all.shape[1:] == (t, K8), ids_all.shape
+    L = ids_all.shape[0]
+    geglu = mx.compile(lambda g, x: mnn.gelu_approx(g) * x, shapeless=True)
+    rng = np.random.default_rng(t + 5)
+    nw = max(1, min(chain, 3))
+    f_ref = None
+    if REF == "llamacpp":
+        import ggml_ref as GR
+        f_ref = GR.make_moex(t, chain, nw, D, ids_all, wts_all, E, K8, F_)
+
+    def q40(n, k):
+        q = rng.integers(0, 256, size=(n, k // 2), dtype=np.uint8)
+        d = (np.abs(rng.standard_normal((n, k // 32))) * 0.02 / np.sqrt(k / 64) + 1e-4).astype(np.float16)
+        return q, d
+    Wt = []
+    for _ in range(nw):
+        guq, gud = q40(E * 2 * F_, D)
+        dnq, dnd = q40(E * D, F_)
+        Wt.append((guq, gud, dnq, dnd))
+    xn = (rng.standard_normal((t, D)) * 0.5).astype(np.float16)
+    trip = lambda q, d: (mx.array(np.ascontiguousarray(q).view(np.uint32)), mx.array(np.ascontiguousarray(d)),
+                         mx.array((-8 * d.astype(np.float32)).astype(np.float16)))
+    if f_ref is None:
+        MW = []
+        for guq, gud, dnq, dnd in Wt:
+            gq3, gd3 = guq.reshape(E, 2 * F_, D // 2), gud.reshape(E, 2 * F_, D // 32)
+            gate = trip(gq3[:, :F_].reshape(E * F_, -1), gd3[:, :F_].reshape(E * F_, -1))
+            up = trip(gq3[:, F_:].reshape(E * F_, -1), gd3[:, F_:].reshape(E * F_, -1))
+            resh = lambda t3, rows: tuple(a.reshape(E, rows, -1) for a in t3)
+            MW.append((resh(gate, F_), resh(up, F_), resh(trip(dnq, dnd), D)))
+        MI = [(mx.array(ids_all[l]), mx.array(wts_all[l].astype(np.float16))) for l in range(L)]
+        mxx = mx.array(xn)
+        mx.eval(mxx, *[a for w in MW for t3 in w for a in t3], *[a for p_ in MI for a in p_])
+
+    def gqmm(x, w, idx, srt):
+        return mx.gather_qmm(x, *w, rhs_indices=idx, transpose=True, group_size=32, bits=4, sorted_indices=srt)
+
+    def f_mlx():
+        h = mxx
+        for j in range(chain):
+            gate, up, down = MW[j % len(MW)]
+            idx, wts = MI[j % L]
+            x = mx.expand_dims(h, (-2, -3))
+            srt = idx.size >= 64
+            ii, inv = idx, None
+            if srt:
+                fl = idx.flatten()
+                order = mx.argsort(fl)
+                inv = mx.argsort(order)
+                x, ii = x.flatten(0, -3)[order // K8], fl[order]
+            a_ = geglu(gqmm(x, gate, ii, srt), gqmm(x, up, ii, srt))
+            y = gqmm(a_, down, ii, srt)
+            if srt:
+                y = mx.unflatten(y[inv], 0, idx.shape)
+            h = (mx.expand_dims(wts, -1) * y.squeeze(-2)).sum(-2)
+        mx.eval(h)
+
+    def own(x_, *ws):
+        it = iter(ws)
+        lw = [tuple(next(it) for _ in range(4)) for _ in Wt]
+        li = [(next(it), next(it)) for _ in range(L)]
+        h = x_
+        for j in range(chain):
+            guq, gud, dnq, dnd = lw[j % len(lw)]
+            ids, wts = li[j % L]
+            h = F.moe_experts_q40_f16_gpu(h, guq, gud, dnq, dnd, ids, wts, E)
+        return h
+    a = [lk.from_numpy(xn, device="gpu")] + [lk.from_numpy(v, device="gpu") for w in Wt for v in w] + [
+        lk.from_numpy(np.ascontiguousarray(v), device="gpu") for l in range(L) for v in (ids_all[l], wts_all[l])]
     mod = lk.compile(own, input_types=[T(v) for v in a], options=opts)
     _save_lkm(mod, a)
 
@@ -1701,6 +1792,8 @@ def make(m):
         return make_g4moe(m)
     if MODEL == "gemma4moe" and case == "ffn":
         return make_g4ffn(m)
+    if MODEL == "gemma4moe" and case == "moex":
+        return make_g4moex(*m)
     if MODEL == "gemma4moe" and case == "emb":
         return make_g4emb(m)
     if MODEL in ("gemma4", "gemma4moe"):

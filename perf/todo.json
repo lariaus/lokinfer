@@ -35,17 +35,17 @@
      "eta_hours": 0
     },
     {
-     "status": "doing",
+     "status": "done",
      "title": "G26X.5 L1: 52 / 52 won by the CI rule; 51@1180 widened 0.983 -> 0.682 (split-KV); qkv 51 0.972 -> 0.937, oq 51 -> 0.940 (gated split-K); qkg 128 -> 0.935 (128x64 tile); next thin: qkg 256 0.956",
      "eta_hours": 8
     },
     {
-     "status": "todo",
-     "title": "G26X.6 L2 forward pass at every E2E shape",
+     "status": "done",
+     "title": "G26X.6 L2: 14 / 14 won vs llama.cpp (0.606-0.917, matched clock states); MLX 1.5-2.2x behind",
      "eta_hours": 4
     },
     {
-     "status": "todo",
+     "status": "doing",
      "title": "G26X.7 L3 pipeline levers + record",
      "eta_hours": 4
     },
@@ -68,7 +68,7 @@
    "phases": [
     "G26X"
    ],
-   "done": 5,
+   "done": 7,
    "total": 10
   }
  ]

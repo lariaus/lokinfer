@@ -446,3 +446,58 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   "lo,hi,MINN" (the 128x64 path was K-quant only). Guard A B B A at 128 rows: qkv (N 8192) 0.952 -> 1.023, oq 0.932 ->
   1.012, og 0.944 -> 0.97 lose; qkg 256 0.950 -> 1.044 loses. Default 128,128,8704 (qkg 128 only): 0.910 vs MLX /
   0.935 vs llama.cpp. Q4_0 tests 709 passed, goldens 16 + 12.
+- 21:42-21:44 256-row thin cells, explicit set (default / 32x32x64 via k64 window 100,600 + min_n 0 / 64x32 via
+  big_min_rows 300 / default; faster reference): qkg 256 0.938 / 1.012 / 0.954 / 0.948; qkv 256 0.959 / 0.975 / 0.945 /
+  0.950 (noise); og 256 0.907 / 0.956 / 0.962 / 0.903. Nothing kept: the existing tile options are exhausted at 256 rows
+  (all cells already won by the CI rule, <= 0.956 point).
+- 21:45-22:02 G26X.6 Level 2 started (L1 gate: scorecard 21:42 "52 / 52 won by the CI95 rule"). Research: llama-bench
+  -d N fills the KV cache to depth N before each test (pp T @ d N); mlx-lm has no depth mode (cache filled, then
+  restored). New "prefill T@P" cases in bench_gemma4.py / bench_gemma4_baselines.py (--case e2e = the 14 E2E shapes);
+  bench/l2/qwen38_fwd.py gained --model gemma4moe (balanced ours / REF / REF / ours rounds; llama.cpp best ubatch per
+  case), the MLX worker honours LOKINFER_BENCH_WARM_S. First pass (one process per engine): 13 / 14 ahead, prefill
+  0.57-0.98, decode C=383 1.32 = noise (15.0 ms single run, 10.8 re-run). Single runs of one engine moved tens of %
+  with the previous case's clock state (128@0 167 / 213 / 286 ms), so the doubtful cells got a balanced round with a 6 s
+  sustained warm-up: decode 0.80-0.90 (all six won), prefill 128@0 1.046 (179.3 vs 171.4 ms; both runs of each engine
+  agree): the only L2 loser, while every L1 kernel at 128 rows wins -> the cost sits outside the raced kernels.
+  Details: docs/impl-notes/gemma4-26b-e2e-l2-scorecard.md.
+- 22:02-22:06 L2 loser prefill 128@0 (1.046 vs llama.cpp), diagnosis. In-process profile of our forward pass
+  (exe.set_profile, prof_qwen38_decode.profile; 6 s warm-up; scratch script): 170.6 ms wall, GPU sum 168.2, gaps 4.6,
+  encode 0.6: moe_experts 94.5 ms (30 x 3.15), Q4_0 GEMMs 49.0 (90), dense geglu 14.8, router 3.0, attention 2.5. Not
+  overhead. L1 ffn 128 = ours 3.72 ms / layer (matches the forward pass), llama.cpp's L1 reference 4.90 ms / layer;
+  but 30 x 4.90 = 147 ms + its ~50 ms of projections > its 171 ms forward pass: the L1 ffn reference overstates
+  llama.cpp in the real model. Cause: routing. The L1 cells route with random router weights (~128 distinct experts,
+  ~8 tokens each); real text at 128@0 (mlx-lm router wrapped, scratch script): 86 distinct experts per layer on
+  average (74-101), up to 97 tokens on one expert, 3076 rows at 32-row tiles vs 4096 uniform. llama.cpp's mul_mm_id
+  gets cheaper with skew (fewer experts read, fewer padded rows); our experts kernel costs the same 3.1 ms / layer.
+  Lesson: an MoE kernel cell must use realistic routing (expert count + skew of real text), not uniform random ids.
+- 22:06-22:16 New L1 cell CASE moex (bench/external/ab_gpu_time.py + ggml_ref.make_moex): the routed experts only, on
+  FIXED routing ids / weights captured from a real prompt (MOEX_ROUTING .npz [layers, T, 8]; link j = layer j % 30,
+  CHAIN 30). Research first: llama.cpp's Metal mul_mm_id prepass (map0) now emits one descriptor per 32-row tile that
+  has work (bounded by full tiles + one partial tile per expert), vLLM's moe_align_block_size pads each expert to the
+  block size; both gain when routing is skewed. Results at 128@0 (ours / ref, ci95): real routing 0.835 vs llama.cpp
+  (3.19 vs 3.82 ms / layer), 0.770 vs MLX; uniform routing 0.720 vs llama.cpp (3.39 vs 4.72). llama.cpp gains 0.9 ms
+  / layer from the skew, we gain 0.2, but our experts still win by 16 %. So the experts are NOT the 128@0 L2 loser;
+  correction to the 22:06 entry ("our experts cost the same"): ours do drop 6 %. Next: re-run the balanced 128@0 L2
+  round (2 rounds) to separate a real loss from drift, then a per-op llama.cpp breakdown if it holds.
+- 22:17-22:36 L2 128@0, the real cause: unmatched GPU clock states, not a kernel. Balanced re-run (2 rounds, warm 6
+  s): 128@0 1.063 (178.8 vs 168.3 ms), 51@1180 1.000 (120.7 vs 120.7: the first pass's 101 vs 138 was single-run
+  clock luck). Random-token routing (llama-bench feeds rand() % n_vocab) is as skewed as real text (83 vs 86 distinct
+  experts per layer at 128@0): not the cause. Sum of L1 cells at 128 rows (experts on real routing): llama.cpp ~164 ms
+  = its forward (168); ours ~147 ms vs our forward's 167-183: our kernels ran slower in the forward than in the cells.
+  powermetrics (scratch wrapper; prof-lokinfer power does the same): one of our runs at 996 MHz median / 22.7 W, the
+  next at 1373 MHz; llama.cpp 1397 MHz / 41 W. Then a Metal System Trace of each engine's own benchmark process (scratch
+  script: per-call GPU busy from metal-gpu-intervals): ours 146 ms GPU per call for 30 calls (~4.5 s), then 161 ->
+  175-183; llama-bench -r 20: 167 ms flat (3.5 s), -r 60: 167 for 36 reps, then 175 -> 195-203. Both engines slow
+  ~20 % once the M2 Max has run ~5 s of sustained GPU work. Our bench times after a 6 s warm-up (slow state); llama-
+  bench -r 5 times its first ~1 s (fast state). Matched: fast 146 vs 167 = 0.87, sustained ~178 vs ~199 = 0.89.
+  Research: Apple's GPU performance state is undocumented (developer forums: clocks follow load, slow ramp, CPU / GPU
+  alternation keeps them low). Fix: bench_gemma4_baselines.py's llama.cpp runner honours LOKINFER_BENCH_WARM_S (a -r 5
+  pass sizes the reps, then samples count only after W s of back-to-back reps; llama-bench restores its depth state per
+  rep, so no fill heat per rep). Lesson: in an L2 race, the time-in-sustained-load must match between engines, not
+  just the warm-up flag of one of them; verify with per-call GPU time from a trace of each engine's own process.
+- 22:39-23:09 L2 record with matched clock states (one balanced round, all 14 E2E shapes, warm 6 s on every engine):
+  14 / 14 won vs llama.cpp, 0.606 (1024@7168) .. 0.917 (decode C=8319); MLX 1.5-2.2x slower on every first-pass cell.
+  The round's 30 minutes heat-soaked the Mac: the closing ours process ran 10-70 % slower than the opening one (decode
+  most), the two llama.cpp runs in between; ABBA cancels the linear part. Next: G26X.7 L3, and in parallel the next
+  experts kernel (research 22:50: llama.cpp's mul_mv_mma Q4_0 register path with half magic-number decode + block scale
+  after the MMA, its open per-tile kernel choice PR, Marlin's half2 4-bit decode) as a new few-row v2 variant.

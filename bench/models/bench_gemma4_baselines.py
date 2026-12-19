@@ -4,7 +4,9 @@ llama.cpp (master) on the GGUF itself, MLX (mlx-lm) on bench/models/gguf_q40_to_
 affine 4-bit, group 32, scale d, bias -8 d; the MoE router stays F32).
 
 Cases (bench/perfdb.py DEFAULT_META "Gemma-4-31B-it-QAT-Q4_0" / "Gemma-4-26B-A4B-it-QAT-Q4_0"): "prefill T" = a T-token prompt at position 0, the
-last row's logits; "decode C=n" = one greedy step at context n (the cache trimmed back to n after every timed step).
+last row's logits; "decode C=n" = one greedy step at context n (the cache trimmed back to n after every timed step);
+"prefill T@P" (G26X.6 L2, 2026-12-19) = a T-token chunk over P cached tokens (llama-bench pp T @ d P; MLX / ours: the
+cache filled to P untimed, restored to P after every timed call), the last row's logits.
 Each engine runs the way its own generate loop does:
   llama.cpp   llama-bench (pp T; tg 16 at depth n, ms per token), flash attention auto, -ngl 99, prefill best of -ub 512 / 2048
   MLX         mlx-lm (MoE: its own router convention, f16 + 8-bit router.proj): prefill = the faster of one call over the prompt and mlx-lm's two-pass generate_step; decode =
@@ -45,6 +47,10 @@ REF_ROOT = Path.home() / ".cache" / "lokinfer"
 REF = REF_ROOT / "gemma4" / "ref"
 CASES = ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024",
          "decode C=4096", "decode C=16384"]
+# G26X.6 Level 2: the 26B E2E shapes (docs/impl-notes/gemma4-26b-e2e-l1-scorecard.md: prefill chunks T@P, decode positions)
+E2E_CASES = ["prefill 51@1180", "prefill 128@0", "prefill 256@0", "prefill 1024@0", "prefill 1024@1024",
+             "prefill 1024@3072", "prefill 1024@5120", "prefill 1024@7168", "decode C=128", "decode C=383",
+             "decode C=1023", "decode C=1535", "decode C=2175", "decode C=8319"]
 EOS = (1, 106, 50)
 CHECK = 8  # golden tokens every engine must reproduce first (the rest may leave at an f16 near-tie)
 
@@ -91,8 +97,8 @@ print(f"CHECK MLX greedy = golden for {same} / {len(gold['tokens'])} tokens", fl
 assert same >= gold["check"], ("MLX: tokens differ from the golden", got[:16], gold["tokens"][:16])
 def timeit(fn, after=lambda: None):
     t = time.perf_counter(); fn(); first = time.perf_counter() - t; after()
-    w0 = time.perf_counter(); n = 1
-    while n < 2 or time.perf_counter() - w0 < 1.0: fn(); after(); n += 1
+    w0 = time.perf_counter(); n = 1; warm = float(os.environ.get("LOKINFER_BENCH_WARM_S", "1.0") or 1.0)
+    while n < 2 or time.perf_counter() - w0 < warm: fn(); after(); n += 1  # see bench_qwen3asr_baselines.timeit
     ts = []; t0 = time.perf_counter()
     while len(ts) < 7 or (len(ts) < 30 and time.perf_counter() - t0 < 2.0) or (first > 10 and len(ts) < 3):
         t = time.perf_counter(); fn(); ts.append(time.perf_counter() - t); after()
@@ -101,7 +107,21 @@ def timeit(fn, after=lambda: None):
 for c in case_list:
     kind, arg = c.split(" ")
     mx.clear_cache()
-    if kind == "prefill":
+    if kind == "prefill" and "@" in arg:
+        T, P = map(int, arg.split("@")); y = ids_of(P + T)
+        cache = make_prompt_cache(model)
+        for s in range(0, P, 2048):
+            model(y[s:min(s + 2048, P)][None], cache=cache); mx.eval([cc.state for cc in cache])
+        snap = [{k: (mx.array(v) if isinstance(v, mx.array) else v) for k, v in vars(cc).items()} for cc in cache]
+        chunk = y[P:][None]
+        def fn():
+            t = mx.argmax(model(chunk, cache=cache)[:, -1, :], axis=-1); mx.eval(t)
+        def after():
+            for cc, sn in zip(cache, snap):
+                cc.__dict__.update({k: (mx.array(v) if isinstance(v, mx.array) else v) for k, v in sn.items()})
+        res = timeit(fn, after)
+        del cache, snap
+    elif kind == "prefill":
         y = ids_of(int(arg))
         def two_pass():
             cache = make_prompt_cache(model); r = y
@@ -165,7 +185,12 @@ def run_llamacpp(case_list):
     if not ok:
         print("   want", repr(want), "\n   got ", repr(got[:400]), flush=True)
     out = {}
-    pre = [int(c.split()[1]) for c in case_list if c.startswith("prefill")]
+    pre = [int(c.split()[1]) for c in case_list if c.startswith("prefill") and "@" not in c]
+    at = {}  # depth -> chunk sizes (prefill T@P)
+    for c in case_list:
+        if c.startswith("prefill") and "@" in c:
+            T, P = map(int, c.split()[1].split("@"))
+            at.setdefault(P, []).append(T)
     dec = [int(c.split("=")[1]) for c in case_list if c.startswith("decode")]
     runs = []
     if pre:
@@ -173,20 +198,51 @@ def run_llamacpp(case_list):
         runs.append(["-p", ",".join(map(str, pre)), "-n", "0", "-b", "2048", "-ub", "512,2048"])
     if dec:
         runs.append(["-p", "0", "-n", "16", "-d", ",".join(map(str, dec))])
-    for extra in runs:
-        p = subprocess.run([str(LLAMACPP / "llama-bench"), "-m", str(GGUF), "-o", "json", "-r", "5", "-ngl", "99",
+    for P, Ts in sorted(at.items()):
+        runs.append(["-p", ",".join(map(str, Ts)), "-n", "0", "-d", str(P), "-b", "2048", "-ub", "512,2048"])
+    # Matched clock state (G26X.6, 2026-12-19 22:35): with LOKINFER_BENCH_WARM_S = W, the samples of a test count only
+    # after W s of its back-to-back reps (as our / MLX's timeit: W s of calls, then >= 2 s timed). The M2 Max GPU holds
+    # its fast state ~4-6 s into sustained work, then slows ~20 % (Metal System Trace, prefill 128@0: llama.cpp 167 ms
+    # GPU per rep for 36 reps, then 195-203; ours 146 for 30 calls, then 175-183). -r 5 finished inside the fast state
+    # while our timed window sat after the 6 s warm-up: an unmatched race (1.063 "loss" at 128@0). A first -r 5 pass
+    # sizes the reps; the depth state is filled once and restored per rep by llama-bench itself (no fill heat per rep).
+    warm = float(os.environ.get("LOKINFER_BENCH_WARM_S", "0"))
+
+    def bench(extra, reps):
+        p = subprocess.run([str(LLAMACPP / "llama-bench"), "-m", str(GGUF), "-o", "json", "-r", str(reps), "-ngl", "99",
                             *extra], capture_output=True, text=True, timeout=7200)
         if p.returncode:
             raise RuntimeError("llama-bench failed: " + p.stderr[-2000:])
-        for r in json.loads(p.stdout):
+        return json.loads(p.stdout)
+
+    def after_warm(sm):
+        acc, keep = 0.0, []
+        for v in sm:
+            if acc >= warm * 1e9:
+                keep.append(v)
+            acc += v
+        return keep
+    for extra in runs:
+        rs = bench(extra, 5)
+        if warm > 0:
+            t_max = max(statistics.median(r["samples_ns"]) for r in rs if r.get("samples_ns")) / 1e9
+            t_min = min(statistics.median(r["samples_ns"]) for r in rs if r.get("samples_ns")) / 1e9
+            reps = min(2000, max(5, int((warm + 2.0) / t_min) + 2, int(warm / t_max) + 4))
+            rs = bench(extra, reps)
+            for r in rs:
+                r["samples_ns"] = after_warm(r["samples_ns"]) or r["samples_ns"][-1:]
+        for r in rs:
             ns = statistics.median(r["samples_ns"]) if r.get("samples_ns") else r["avg_ns"]
-            if r["n_prompt"] > 0:
+            if r["n_prompt"] > 0 and any(x == f"prefill {r['n_prompt']}@{r['n_depth']}" for x in case_list):
+                c, ms = f"prefill {r['n_prompt']}@{r['n_depth']}", ns / 1e6
+            elif r["n_prompt"] > 0:
                 c, ms = f"prefill {r['n_prompt']}", ns / 1e6
             else:
                 c, ms = f"decode C={r['n_depth']}", ns / 1e6 / r["n_gen"]
             if c in out and out[c]["median_ms"] <= ms:
                 continue
             out[c] = {"median_ms": ms, "n_ubatch": r.get("n_ubatch"), "stddev_ms": r["stddev_ns"] / 1e6, "runs": len(r.get("samples_ns", [])),
+                      "warm_s": warm,
                       "build": r.get("build_commit")}
             print(f"  llama.cpp {c} ub {r.get('n_ubatch')}: {ms:.2f} ms", flush=True)
     return out
@@ -203,7 +259,7 @@ def main():
     MODEL, GGUF, MLXDIR, GOLD = MODELS[a.model]
     REF = REF_ROOT / a.model / "ref"
     import perfdb
-    case_list = a.case or CASES
+    case_list = E2E_CASES if a.case == ["e2e"] else a.case or CASES
     state = perfdb.machine_state()
     for impl in a.impl:
         print(f"== {impl} ({MODEL}, Mac GPU)", flush=True)

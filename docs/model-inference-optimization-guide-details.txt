@@ -334,6 +334,10 @@ I4.48: that is how llama.cpp's kernel_mul_mv_f16_f32_4 was found to beat every G
 replacement was shown to beat it; docs/optimization-diaries/kernel-f16-gemv-gemm.md). For whole-step comparisons,
 GGML_METAL_GRAPH_DEBUG=2 lists llama.cpp's dispatches / concurrency per step, and an idle cool-down before each case
 (LOKINFER_BENCH_COOL_S) is needed on the M2 Max, whose GPU slows 15-40 % within seconds of sustained load.
+Both engines of a race must sit the SAME time under load before their timed window (2026-12-19, Gemma 4 26B L2): the
+GPU keeps its fast state ~4-6 s, then every engine slows ~20 %; ours timed after a 6 s warm-up vs llama-bench -r 5
+(its first second) read 1.063 where the matched ratio was 0.87-0.89. Check with a Metal System Trace of each engine's
+own process (per-call GPU busy from metal-gpu-intervals), not with a kernel change.
 Full method + tools: docs/impl-notes/beating-llama-cpp.md, bench/llama_compare/.
 
 
