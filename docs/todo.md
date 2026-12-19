@@ -171,7 +171,9 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       simdgroup barriers 1.09, half P fails accuracy (4.9 % of elements); racing SLC-sized scratch chunks + overlap;
       19:59 win rule = pair-ratio CI95 below 1.0: losers 1024@5120 + 1024@3072 (ties); research: P precision practice;
       20:04 user: half P (industry practice) -> lk_g4_gpv_h128 default (FA2-bar test): 1024@1024 / 3072 / 5120
-      0.860 / 0.974 / 0.987 won; 1024@7168 1.012 = the 1 loser left (was 1.030 on float P))
+      0.860 / 0.974 / 0.987 won; 1024@7168 1.012 = the 1 loser left (was 1.030 on float P);
+      20:35 g4.pf_bq_e16 (half E scratch): 7168 0.948, 5120 / 3072 0.949, 1024@1024 0.858; CI check of all 106 rows: 1 tie left, qkv 128 vs llama.cpp (ci95 to 1.014),
+      re-raced 20:39: 0.948 (0.947..0.949) -> 52 / 52 won by the CI rule; thin: g4asq 51@1180 0.983 (ci95 to 0.993))
       Search online first: per cell (P V: MLX steel GEMM loop vs ours, Apple GPU float MMA staging).
 - [ ] G26X.6 L2 forward pass at every E2E shape vs llama.cpp + MLX
       Search online first: llama.cpp / mlx-lm forward loops at chunked prefill + long-context decode.

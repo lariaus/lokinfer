@@ -2847,3 +2847,6 @@ Night (phone back, autonomous):
 - 20:04-20:09: half-P pilot: h128 flips both ties (3072 0.974, 5120 0.987, CI below 1.0); h64 removed. Guard race 1024@1024 / 7168 running.
 - 20:09-20:14: guard race: h128 better on all 4 long-key cells (1024@1024 0.860); 7168 1.030 -> 1.012 still a loser. h128 default; kernel tests 276 passed; 26B model/E2E tests running.
 - 20:14-20:19: 26B model + E2E goldens (--run-slow, this model only) with h128 default: 16 + 12 passed.
+- 20:20-20:23: 7168 re-race 0.946 (swings ~6 %); dispatch profile: score 13.3 ms, P V 17.0 ms (252 MB float scratch per head); g4.pf_bq_e16 (half E scratch) built + tested, pilot racing.
+- 20:23-20:35: g4.pf_bq_e16 (half E scratch): 7168 1.013 -> 0.948, 3072 0.949, 5120 0.949, 1024@1024 0.858; default; kernel tests 966 passed; 26B goldens running.
+- 20:35-20:40: goldens 16 + 12 passed (e16); CI check of all rows: qkv 128 vs llama.cpp re-raced 0.948 -> 52 / 52 won by the CI rule; thin: g4asq 51@1180 0.983.

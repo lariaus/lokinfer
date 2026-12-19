@@ -36,7 +36,7 @@
     },
     {
      "status": "doing",
-     "title": "G26X.5 L1: 1 loser (global attention 1024@7168 1.012); half-P P V flipped 3072 / 5120",
+     "title": "G26X.5 L1: 52 / 52 won by the CI rule; thin: sliding attention 51@1180 0.983",
      "eta_hours": 8
     },
     {

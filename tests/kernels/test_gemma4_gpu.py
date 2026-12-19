@@ -307,10 +307,11 @@ def _ref_f16_plain(q, kc, vc, pos, q_heads, kv_heads):
     return out.reshape(t, cq)
 
 
-@pytest.mark.parametrize("pv,overlap,chunk", [("h128", "2", "256"), ("h128", "1", "1"), ("h128", "0", "1")])
+@pytest.mark.parametrize("pv,overlap,chunk", [("h128", "2", "256"), ("h128", "1", "1"), ("h128", "0", "1"),
+                                               ("h128:e16", "2", "256"), ("h128:e16", "0", "1")])
 @pytest.mark.parametrize("t,pos", [(48, 0), (100, 1200), (600, 0), (300, 1700)])
 def test_attention_g4_pf_blocked512_half(pv, overlap, chunk, t, pos):
-    """The half-P P V kernels (lk_g4_gpv_h128, g4.pf_bq_bn_long h128) on FlashAttention-2's accuracy bar: max error
+    """The half-P P V kernels (lk_g4_gpv_h128, g4.pf_bq_bn_long h128; :e16 = half E scratch, g4.pf_bq_e16) on FlashAttention-2's accuracy bar: max error
     vs float64 <= 2 x the max error of a plain fp16 implementation (fp16 scores / P / P V), + one fp16 ulp of the
     output (FlashAttention-3's absolute floor). Half P fails the stricter float-P bound of the other attention tests."""
     import lokinfer as lk
@@ -324,8 +325,9 @@ def test_attention_g4_pf_blocked512_half(pv, overlap, chunk, t, pos):
     def fn(q_, k_, v_, p_):
         g = lambda a: lk.ops.to_gpu(a)
         return lk.ops.to_cpu(F.attention_g4_dec_f16_gpu(g(q_), g(k_), g(v_), p_, q_heads=qh, kv_heads=kvh))
+    pv, _, e16 = pv.partition(":")
     opts = {"g4.pf_blocked512": "48", "g4.pf_bq_bn": pv, "g4.pf_bq_bn_long": pv, "g4.pf_bq_long_keys": "1",
-            "g4.pf_bq_overlap": overlap, "g4.pf_bq_chunk_mb": chunk}
+            "g4.pf_bq_overlap": overlap, "g4.pf_bq_chunk_mb": chunk, "g4.pf_bq_e16": "1" if e16 else "0"}
     got = lk.compile(fn, input_types=[T(a) for a in args], options=opts)(*[lk.from_numpy(a) for a in args]).numpy()
     ref = _ref(q, kc, vc, pos, qh, kvh, 0, 1.0).numpy()
     plain = _ref_f16_plain(q, kc, vc, pos, qh, kvh).numpy().astype(np.float64)

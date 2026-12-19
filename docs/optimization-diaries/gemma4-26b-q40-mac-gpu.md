@@ -396,3 +396,16 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
 - 20:09-20:14 guard race (t256 vs h128): 1024@1024 0.895 -> 0.860; 1024@7168 1.030 (ci95 1.031..1.057: the float-P
   kernel LOSES here now; 0.990 at 18:42 was another tie) -> 1.012. h128 = gemma4moe default (g4.pf_bq_bn_long);
   kernel tests 276 passed; 26B model + E2E goldens 16 + 12 passed. 1 loser left: 1024@7168.
+- 20:20-20:23 1024@7168 re-race with the h128 default: 0.946 (ci95 0.930..0.962, 88 % wins) after 1.012 in the guard
+  race: the cell swings ~6 % between runs. prof-lokinfer run --dispatch-times (saved race module): score GEMM 13.3 ms
+  (2 kv heads, ~9.7 TF/s), half-P P V 17.0 ms (~7.6 TF/s); the float E scratch is 252 MB per kv head (beyond the
+  48 MB SLC), written once and read by 4 column tiles. g4.pf_bq_e16: lk_g4_gqk_hm_eh stores E = exp(S - tile max)
+  (in [0, 1]) as half, lk_g4_gpv_h128_eh reads it (only when the P V kernel is h128); the reference stores raw S as
+  half (less accurate). Registers unchanged (64 / 68). Tests: 44 passed; negative control (half E x 1.01) fails 5 / 8
+  e16 cases (the other 3 within FlashAttention-2's 2 x margin). Pilot racing.
+- 20:23-20:35 e16 pilot (vs MLX, A = h128 default): 1024@7168 1.013 (ci95 0.982..1.026) -> 0.948 (0.946..0.971, 100 %
+  wins); 5120 0.955 -> 0.949; guard 1024@1024 0.860 -> 0.858, 3072 0.970 -> 0.949. Default g4.pf_bq_e16 1; kernel
+  tests 966 passed. All four long-key cells won by the CI95 rule.
+- 20:35-20:40 26B model + E2E goldens with e16 default: 16 + 12 passed. CI95 check of every cell's latest default row
+  (106 cell x reference rows): one tie, qkv 128 vs llama.cpp (0.936, ci95 0.924..1.014, 17:29) -> re-raced 0.948
+  (0.947..0.949, 100 % wins). 52 / 52 won by the CI rule; thinnest: sliding attention 51@1180 0.983 (ci95 to 0.993).

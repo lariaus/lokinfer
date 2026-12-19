@@ -23,8 +23,12 @@ every row). CHAIN 16 for decode rows, 4 for prefill rows, CHAIN 1 + BLOCK_S 1 fo
 attention at 1024@>=1024: chained evaluations > 100 ms broke the block split). Batch script: one process per case,
 8 blocks per row.
 
-## Scorecard (20:14): 52 / 52 measured; 51 won, 1 LOSER: global attention 1024@7168 1.012 vs MLX (half-P P V
-lk_g4_gpv_h128 default from 1536 keys: 1024@1024 0.860, 3072 0.974, 5120 0.987, all CI95 below 1.0). History: 19:59
+## Scorecard (20:40): 52 / 52 measured, 52 won vs both references by the CI95 rule (every cell's latest default
+row: ci95 entirely below 1.0; qkv 128 vs llama.cpp re-raced 0.936 (0.924..1.014) -> 0.948 (0.947..0.949)). The global
+long-key attention on half-P P V +
+half E scratch (g4.pf_bq_bn_long h128 + g4.pf_bq_e16): 1024@1024 0.858, 3072 0.949, 5120 0.949, 7168 0.948 vs MLX,
+all CI95 below 1.0, 88-100 % pair wins. Thin (CI95 upper bound >= 0.98): sliding 51@1180 (0.984 point). History:
+20:14 51 won, 1 loser (7168 1.012). 19:59
 52 measured; 51 won, 1 tie counted as a LOSER (global attention 1024@5120, see Open; corrected
 19:58: at 18:42 it read 0.992 with a 0.966..1.048 range and 75 % pair wins, a tie, and was miscounted as won). Win rule
 from now: the pair-ratio CI95 entirely below 1.0 (or >= ~90 % pair wins), else tie = loser. Earlier header (18:58): thin (>= 0.975 vs the faster reference): global prefill attention 1024@3072 / 5120 / 7168 0.999 / 0.992 / 0.990, ffn 1024 0.948 (re-raced 19:11 with CHAIN=1 BLOCK_S=1, one process per arm; moe.grouped_bm 32 / 64 = 1.026 / 1.213, moe.fr_min_t 512 = 1.007, all rejected);  widened 19:05: oq / og 256 0.935 / 0.950 (f16.q40_k64_min_n 2817; og 256 had drifted 0.985 -> 1.011 -> 0.976 within the session); g4asq 51@1180 0.984. Flips this phase: qkv / qkg / og 51 (f16.q8_big_min_rows 48), oq 51 (f16.q40_k64_unaligned 40,100), global attention 51@1180 / 3072 / 5120 / 7168 (g4.pf_bq_overlap 2), oq 128 (64x32 tile for the o GEMM at 128 rows), og 128 + og 256 (f16.q8_splitk 0)

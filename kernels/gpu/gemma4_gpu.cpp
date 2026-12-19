@@ -180,6 +180,8 @@ struct G4DecState {
   int64_t bqLongKeys = 1536;
   // g4.pf_bq_hm = 1: scores by lk_g4_gqk_hm (one query head x 64 positions per tile, lkm::Gemm 64x64x32 2x2)
   MTL::ComputePipelineState* gqkHm = nullptr;
+  // g4.pf_bq_e16: E stored as half by lk_g4_gqk_hm_eh, read by lk_g4_gpv_h128_eh (only when the P V kernel is h128)
+  MTL::ComputePipelineState *gqkHmEh = nullptr, *gpvH128 = nullptr, *gpvH128Eh = nullptr;
   // g4.pf_blocked256 (rows, default 0 = off with the kp flash kernel, else 1024; 2026-12-17): hd 256 sliding chunks of at least this many rows whose
   // keys outrun the window (pos + T > window) and whose ring rows do not wrap (pos + T <= cap) on the same blocked path
   // with the window mask + band tile skipping
@@ -301,6 +303,10 @@ Status prepareG4Dec(PrepareCtx& pc, const Op&, void** state) {
     // g4.pf_bq_hm (default 1): scores by lk_g4_gqk_hm when one kv head fits a chunk (L1 2026-12-15 vs MLX, 512@0 /
     // 1024@0 / 1024@1024: 0.705 / 0.833 / 0.978; folded lk_g4_gqk_pf16 0.723 / 0.859 / 1.008-1.044)
     if (kernelSetting(pc, "g4.pf_bq_hm", "1") == "1") s->gqkHm = pc.gpu->pipeline("lk_g4_gqk_hm");
+    if (kernelSetting(pc, "g4.pf_bq_e16", "0") == "1") {
+      s->gqkHmEh = pc.gpu->pipeline("lk_g4_gqk_hm_eh");
+      s->gpvH128Eh = pc.gpu->pipeline("lk_g4_gpv_h128_eh");
+    }
     // g4.pf_bq_qk: the folded score kernel, pf16 (default: next K slice prefetched into registers) or bk16 (BK 16 plain:
     // 0.730 / 0.864 / 1.036; also tried and rejected: BK 32, 128-row tiles - diary)
     s->gqk = pc.gpu->pipeline(kernelSetting(pc, "g4.pf_bq_qk", "pf16") == "bk16" ? "lk_g4_gqk" : "lk_g4_gqk_pf16");
@@ -311,7 +317,7 @@ Status prepareG4Dec(PrepareCtx& pc, const Op&, void** state) {
       const std::string v = kernelSetting(pc, l ? "g4.pf_bq_bn_long" : "g4.pf_bq_bn", l ? "t256" : "64");
       // h128 = lk_g4_gpv_h128 (half P on the stock half GEMM loop, 64 x 128; G26X.5 2026-12-19)
       s->gpvv[l] = v == "t256"   ? G4DecState::Gpv{pc.gpu->pipeline("lk_g4_gpv8"), 128, 256}
-                   : v == "h128" ? G4DecState::Gpv{pc.gpu->pipeline("lk_g4_gpv_h128"), 128, 256}
+                   : v == "h128" ? G4DecState::Gpv{s->gpvH128 = pc.gpu->pipeline("lk_g4_gpv_h128"), 128, 256}
                                  : G4DecState::Gpv{pc.gpu->pipeline("lk_g4_gpv"), 64, 128};
     }
     s->bqLongKeys = std::stoll(kernelSetting(pc, "g4.pf_bq_long_keys", "1536"));
@@ -405,6 +411,9 @@ static void runAttentionG4DecImpl(ExecCtx& ctx, const KernelArgs& a, const G4Dec
         p.mb = u32((c % per) * rc);
         return u32((std::min<int64_t>(mp, int64_t(p.mb) + rc) - int64_t(p.mb)) / 64);
       };
+      // E as half (g4.pf_bq_e16) only on the whole-head score kernel feeding the half-P P V
+      const auto pvk = hi ? st.gpvv[nk >= st.bqLongKeys ? 1 : 0] : G4DecState::Gpv{st.gpv256, 64, 128};
+      const bool eh = hi && hm && rc == mp && st.gqkHmEh && st.gpvH128Eh && pvk.pso == st.gpvH128;
       auto qk = [&](int64_t c) {
         const uint32_t gy = setChunk(c);
         const size_t base = size_t(c % st.bqSlots) * st.bqSlotB;
@@ -415,7 +424,8 @@ static void runAttentionG4DecImpl(ExecCtx& ctx, const KernelArgs& a, const G4Dec
         g.bind(3, st.bqBuf, base + stOff);
         g.bindParams(4, &p, sizeof p);
         if (!hi) g.dispatchThreadgroups(st.gqk256, u32(nt), u32((t + 63) / 64), u32(gg), 128, 1, 1);
-        else if (hm && rc == mp) g.dispatchThreadgroups(st.gqkHm, u32(nt), u32((t + 63) / 64), u32(gg), 128, 1, 1);
+        else if (hm && rc == mp)
+          g.dispatchThreadgroups(eh ? st.gqkHmEh : st.gqkHm, u32(nt), u32((t + 63) / 64), u32(gg), 128, 1, 1);
         else g.dispatchThreadgroups(st.gqk, u32(nt), gy, 1, 128, 1, 1);
       };
       auto pv = [&](int64_t c) {
@@ -427,8 +437,7 @@ static void runAttentionG4DecImpl(ExecCtx& ctx, const KernelArgs& a, const G4Dec
         bindArg(g, 2, a, 2);
         bindArg(g, 3, a, ix.out);
         g.bindParams(4, &p, sizeof p);
-        const auto v = hi ? st.gpvv[nk >= st.bqLongKeys ? 1 : 0] : G4DecState::Gpv{st.gpv256, 64, 128};
-        g.dispatchThreadgroups(v.pso, u32(hd / v.bn), gy, 1, u32(v.threads), 1, 1);
+        g.dispatchThreadgroups(eh ? st.gpvH128Eh : pvk.pso, u32(hd / pvk.bn), gy, 1, u32(pvk.threads), 1, 1);
       };
       // S slots: the scores of chunks c + 1 .. c + S - 1 are computed while chunk c's output runs; a slot is rewritten
       // only after the barrier that follows its lk_g4_gpv

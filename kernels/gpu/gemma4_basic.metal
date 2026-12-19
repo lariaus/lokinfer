@@ -1139,9 +1139,9 @@ template [[host_name("lk_g4_gqk_pf16")]] kernel decltype(lk_g4_gqk<16, true>) lk
 // rows still span 64 positions of keys). Epilogue: mask + scale, the row max / sum over the 2 simdgroups that share a
 // row (threadgroup exchange), exp(S - tile max) stored as float with the per-tile (max, sum).
 // grid (nt, Tp / 64, G), 128 threads
-template <short HD, short G>
+template <short HD, short G, typename ET = float>
 kernel void lk_g4_gqk_hm(const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]],
-                         device float* sd [[buffer(2)]], device float2* st [[buffer(3)]],
+                         device ET* sd [[buffer(2)]], device float2* st [[buffer(3)]],
                          constant LkG4BqParams& p [[buffer(4)]], uint3 tg [[threadgroup_position_in_grid]],
                          ushort sg [[simdgroup_index_in_threadgroup]], ushort lane [[thread_index_in_simdgroup]]) {
   constexpr short BM = 64, BN = 64, BK = 32;
@@ -1193,13 +1193,13 @@ kernel void lk_g4_gqk_hm(const device half* q [[buffer(0)]], const device half* 
     mx[i] = max(red[r * 2], red[r * 2 + 1]);
     const int t = t0 + r;
     // stored in the folded row order (t * G + g) that lk_g4_gpv* read; rows past T (padding) are not stored
-    device float* srow = sd + (size_t(min(t, T - 1)) * G + g) * (size_t(p.nt) * kBqBN) + j0 + mma.sn;
+    device ET* srow = sd + (size_t(min(t, T - 1)) * G + g) * (size_t(p.nt) * kBqBN) + j0 + mma.sn;
     float sum = 0.f;
     for (short j = 0; j < TN; ++j) {
       const float e0 = mx[i] == -INFINITY ? 0.f : fast::exp(v[i][j][0] - mx[i]);
       const float e1 = mx[i] == -INFINITY ? 0.f : fast::exp(v[i][j][1] - mx[i]);
       sum += e0 + e1;
-      if (t < T) *(device float2*)(srow + 16 * j) = float2(e0, e1);
+      if (t < T) *(device vec<ET, 2>*)(srow + 16 * j) = vec<ET, 2>(e0, e1);
     }
     sum += simd_shuffle_xor(sum, 1);
     sm_[i] = sum + simd_shuffle_xor(sum, 8);
@@ -1217,6 +1217,9 @@ kernel void lk_g4_gqk_hm(const device half* q [[buffer(0)]], const device half* 
 
 template [[host_name("lk_g4_gqk_hm")]] kernel decltype(lk_g4_gqk_hm<512, 8>) lk_g4_gqk_hm<512, 8>;
 template [[host_name("lk_g4_gqk_hm_hd256_g2")]] kernel decltype(lk_g4_gqk_hm<256, 2>) lk_g4_gqk_hm<256, 2>;
+// E stored as half (exp(S - tile max) in [0, 1]) for the half-P P V lk_g4_gpv_h128_eh (g4.pf_bq_e16, G26X.5 2026-12-19:
+// at 1024 @ 7168 the float scratch is 252 MB per kv head, read back by 4 column tiles)
+template [[host_name("lk_g4_gqk_hm_eh")]] kernel decltype(lk_g4_gqk_hm<512, 8, half>) lk_g4_gqk_hm<512, 8, half>;
 
 // grid (512 / BN, rows / 64), 128 threads (2 x 2 simdgroups; BN 64: 32 x 32 each, BN 128: 32 x 64 each)
 template <short BN, bool PF = false, short BK2 = 16, bool FN = false, short HD = 512, short G = 8>
@@ -1321,8 +1324,8 @@ template [[host_name("lk_g4_gpv_hd256_g2")]] kernel decltype(lk_g4_gpv<64, false
 // Metal tensor kernels): P rounded to the input type before P V, max / sums / O in float. Accuracy bar of this path:
 // FlashAttention's, error vs float64 <= 2 x a plain fp16 implementation's (test_attention_g4_pf_blocked512_half).
 // grid (512 / BN, rows / 64); threads 64 * WN
-template <short BN, short WN>
-kernel void lk_g4_gpv_h(const device float* sd [[buffer(0)]], const device float2* st [[buffer(1)]],
+template <short BN, short WN, typename ET = float>
+kernel void lk_g4_gpv_h(const device ET* sd [[buffer(0)]], const device float2* st [[buffer(1)]],
                         const device half* vc [[buffer(2)]], device half* out [[buffer(3)]],
                         constant LkG4BqParams& p [[buffer(4)]], uint3 tg [[threadgroup_position_in_grid]],
                         ushort tid [[thread_index_in_threadgroup]], ushort sg [[simdgroup_index_in_threadgroup]],
@@ -1337,7 +1340,7 @@ kernel void lk_g4_gpv_h(const device float* sd [[buffer(0)]], const device float
   threadgroup half Bs[gk::tgp_mem_size_b];
   // A loader: row ar, CPT consecutive keys at ac; TPR threads per row (adjacent lanes)
   const short ar = tid / TPR, ac = (tid % TPR) * CPT;
-  const device float* asrc = sd + size_t(m0 - int(p.mb) + ar) * (size_t(p.nt) * kBqBN) + ac;
+  const device ET* asrc = sd + size_t(m0 - int(p.mb) + ar) * (size_t(p.nt) * kBqBN) + ac;
   const device float2* srow = st + size_t(m0 - int(p.mb) + ar) * p.nt;
   float rmax = -INFINITY;
   for (int i = tid % TPR; i <= lastT; i += TPR) rmax = max(rmax, srow[i].x);
@@ -1356,9 +1359,9 @@ kernel void lk_g4_gpv_h(const device float* sd [[buffer(0)]], const device float
     half4 pa[CPT / 4];
     _Pragma("clang loop unroll(full)") for (short v = 0; v < CPT / 4; ++v) {
       const int key = k + ac + 4 * v;
-      float4 e = key + 3 < kEnd ? *(const device float4*)(asrc + k + 4 * v)
-                                : float4(key < kEnd ? asrc[k + 4 * v] : 0.f, key + 1 < kEnd ? asrc[k + 4 * v + 1] : 0.f,
-                                         key + 2 < kEnd ? asrc[k + 4 * v + 2] : 0.f, 0.f);
+      float4 e = key + 3 < kEnd ? float4(*(const device vec<ET, 4>*)(asrc + k + 4 * v))
+                                : float4(key < kEnd ? float(asrc[k + 4 * v]) : 0.f, key + 1 < kEnd ? float(asrc[k + 4 * v + 1]) : 0.f,
+                                         key + 2 < kEnd ? float(asrc[k + 4 * v + 2]) : 0.f, 0.f);
       pa[v] = half4(e * c);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -1382,6 +1385,7 @@ kernel void lk_g4_gpv_h(const device float* sd [[buffer(0)]], const device float
   }
 }
 template [[host_name("lk_g4_gpv_h128")]] kernel decltype(lk_g4_gpv_h<128, 4>) lk_g4_gpv_h<128, 4>;
+template [[host_name("lk_g4_gpv_h128_eh")]] kernel decltype(lk_g4_gpv_h<128, 4, half>) lk_g4_gpv_h<128, 4, half>;
 
 // lk_g4_gpv8 (2026-12-15, L1 g4ag 1024@1024: P V at ~7.3 TFLOPS vs the score GEMM's ~8.4; research: MLX's P V is the
 // same 64x64x16 2x2 tile with half P, ours stages P as float, twice the bytes): 64 x 128 output tiles, 256 threads
