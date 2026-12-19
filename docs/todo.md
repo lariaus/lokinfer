@@ -100,7 +100,7 @@ Reuse: the Gemma 4 31B port (attention, norms, RoPE, head, Q4_0 GEMV / GEMM fami
         GEMV / grouped crossover 24 -> 40 tokens (09:22)
         Search online first: f16 subnormal / magic-number int4 dequant on Apple GPUs (subnormals kept for f16).
   - [ ] prefill 128 / 512 margins (dense Q4_0 GEMMs, grouped experts ~6 TFLOPS: counters first)
-    - [x] router logits as an f32 MMA GEMM + RMS in the top-k (moe.router_mma_min_t 16): prefill 128 -1.5 %, 512 -2.2 % (11:20)
+    - [x] router logits as an f32 MMA GEMM + RMS in the top-k (moe.router_mma_min_t 32): MoE block GPU time 128 -1 %, 512 -3.5 % (11:45)
           Search online first: MoE router GEMM + fused top-k (TensorRT-LLM MoE blog, Triton fused MoE dispatch).
     - [x] wider grouped tiles: BM 32 latency-bound (occupancy 23 vs 33 %), BN 128 at BM 16 ~5-6 % slower (GPU time vs
           MLX): dropped, BM 16 x BN 64 stays (11:40)

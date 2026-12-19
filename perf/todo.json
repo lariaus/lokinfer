@@ -123,7 +123,7 @@
        "eta_hours": 4
       },
       {
-       "title": "router MMA GEMM + RMS top-k: prefill 128 -1.5 %, 512 -2.2 %",
+       "title": "router MMA GEMM + RMS top-k (from 32 rows): MoE block 128 -1 %, 512 -3.5 % (GPU time)",
        "status": "done"
       },
       {

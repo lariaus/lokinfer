@@ -104,7 +104,7 @@ Status prepareRouterOpt(PrepareCtx& pc, const Op&, void** state) {
     delete st;
     return Status::error("missing GPU kernel function lk_moe_router_logits_* / lk_moe_router_mma / lk_moe_topk*");
   }
-  st->mmaMinT = std::atoll(kernelSetting(pc, "moe.router_mma_min_t", "16").c_str());
+  st->mmaMinT = std::atoll(kernelSetting(pc, "moe.router_mma_min_t", "32").c_str());
   *state = st;
   return Status::ok();
 }

@@ -191,3 +191,6 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   0.887 vs BN 128 0.826 / 0.925, 0.815 / 0.938 -> BN 128 ~5-6 % slower; dropped (code reverted). Lesson: under heavy
   sustained throttling (prefill 128 at 248 ms vs 155 nominal) forward wall A/Bs of a 2-4 % kernel change are noise;
   decide with ab_gpu_time.py first.
+- 11:40-11:45 router MMA re-checked with GPU time (ab_gpu_time.py moe, ours / MLX, A B B A): rows 512 MMA 0.874 / 0.869
+  vs simdgroup 0.909 / 0.899 (MMA block -3.5 %), 128 0.770 / 0.771 vs 0.778 / 0.780 (-1 %), 16 0.617 / 0.622 vs 0.596 /
+  0.616 (MMA a bit slower: 4 threadgroups) -> moe.router_mma_min_t 16 -> 32 (prefill 16 keeps the simdgroup kernel).
