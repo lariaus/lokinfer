@@ -3947,6 +3947,10 @@ exceed the app budget; the card's subtitle lists omitted scenarios and why.
    ISL`, with lokinfer's tokenizer and the model's template, thinking off.
 3. Cut on a token boundary, decode the cut to text, re-render and re-tokenize; repeat until the round trip holds
    (detokenize / retokenize can merge across the cut; vLLM's random dataset hits the same problem and retries).
+   - **Templates that trim the content** (Gemma 4: `message['content'] | trim`): a cut ending in whitespace renders
+     shorter than its token count, so some ISLs have no cut at all (Gemma 4 31B, 8192 on long.txt: lengths jump 8190
+     to 8193). Neither stepping back nor cutting on characters helps there. Fix: start the excerpt a few tokens later
+     (`bench/e2e/scenarios.py _fit`, first start that fits).
 4. Store the final text **and** the expected token ids (or their sha256) per model family in
    `bench/e2e/scenarios/<model>/<scenario>.json`; commit them; never regenerate them at bench time.
 5. ISL counts the **full rendered prompt** (template tokens included): that is what the engine prefills.

@@ -677,4 +677,13 @@ def have_tool(name: str) -> bool:
 
 
 def tempdir() -> Path:
+    """A new scratch dir; earlier ones older than a day are removed (traces / native binaries add up to GBs)."""
+    import time
+    base = Path(tempfile.gettempdir())
+    for d in base.glob("lokinfer-metal-*"):
+        try:
+            if d.is_dir() and time.time() - d.stat().st_mtime > 24 * 3600:
+                shutil.rmtree(d, ignore_errors=True)
+        except OSError:
+            pass
     return Path(tempfile.mkdtemp(prefix="lokinfer-metal-"))

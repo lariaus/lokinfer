@@ -1718,6 +1718,7 @@ pub fn tempdir() -> Result<PathBuf> {
         .map(PathBuf::from)
         .find(|p| !p.as_os_str().is_empty() && p.is_dir())
         .unwrap_or_else(|| PathBuf::from("/tmp"));
+    sweep_stale_tempdirs(&base);
     const CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789_";
     let state = std::collections::hash_map::RandomState::new();
     for attempt in 0u64..10000 {
@@ -1735,6 +1736,23 @@ pub fn tempdir() -> Result<PathBuf> {
         }
     }
     Err(other("[Errno 17] No usable temporary directory name found"))
+}
+
+/// Scratch dirs of earlier runs (traces, native binaries, register reports: several GB over a few days of profiling,
+/// 2026-12-19) older than a day are removed when a new one is made; a recent one (still being read) stays.
+fn sweep_stale_tempdirs(base: &Path) {
+    let Ok(rd) = fs::read_dir(base) else { return };
+    let day = std::time::Duration::from_secs(24 * 3600);
+    for e in rd.flatten() {
+        let name = e.file_name();
+        if !name.to_string_lossy().starts_with("lokinfer-metal-") {
+            continue;
+        }
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > day);
+        if old && e.file_type().is_ok_and(|t| t.is_dir()) {
+            let _ = fs::remove_dir_all(e.path());
+        }
+    }
 }
 
 #[cfg(test)]

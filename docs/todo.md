@@ -167,7 +167,7 @@ Forward pass already ported + optimized (Gemma 4 31B port). Shares tokenizer + t
       tokens vs the reference, equivalent paths (pipelined == sync, warm == cold, chunked == unchunked, multi-turn reuse
       == fresh), teacher-forced KL / same-top-token vs the reference (llama.cpp --kl-divergence style), template tests
       Search online first: vLLM log-prob closeness tests, llama.cpp perplexity --kl-divergence, SGLang kl_test_utils
-- [ ] G31E.8 light performance pass: E2E scenarios on perf/e2e.html (Mac GPU) for lokinfer + llama.cpp + MLX on the
+- [ ] G31E.8 light performance pass (13:30: scenarios built (bench/e2e/scenarios.py per-model reference adapter; Gemma's trimmed content needed a shifted excerpt start for ISL 8192); recorded run lokinfer + llama.cpp b13039, 2 rounds, running; MLX skipped: a converted copy needs ~17 GB, 8.9 GB free): E2E scenarios on perf/e2e.html (Mac GPU) for lokinfer + llama.cpp + MLX on the
       same weights (greedy, warm process, thinking off); one profile for host gaps / easy wins only
       Search online first: llama-bench / llama-cli timings, mlx_lm.generate stats, AIPerf TTFT / TPOT definitions
 - [ ] G31E.9 wrap-up: docs (docs/models page, details doc, diaries, port plan), normal suite green, commit
