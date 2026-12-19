@@ -440,3 +440,9 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   qkg 51 0.864 / 0.879 (unchanged). Q4_0 tests 682 passed, 26B goldens 16 + 12. Lesson: when tiles underfill the GPU,
   raise the threadgroup count with split-K before shrinking the tile; the earlier "split-K lost at 51 rows" was the og
   GEMM, not every 51-row GEMM: race the option per cell.
+- 21:30-21:42 qkg 128 (128 x 9216 x 2816, 0.970 vs llama.cpp; it ran the 32x32x64 k64 tile = 1152 threadgroups, ~30
+  per core: occupancy is not its problem, per-simdgroup reuse is). Explicit set (A B C D A): 64x64 1.004, 64x32 0.936,
+  128x64 (4x2 simdgroups) 0.926 vs 0.960 / 0.962; A B B A 0.953 / 0.961 -> 0.935 / 0.937. New f16.q40_big2_rows
+  "lo,hi,MINN" (the 128x64 path was K-quant only). Guard A B B A at 128 rows: qkv (N 8192) 0.952 -> 1.023, oq 0.932 ->
+  1.012, og 0.944 -> 0.97 lose; qkg 256 0.950 -> 1.044 loses. Default 128,128,8704 (qkg 128 only): 0.910 vs MLX /
+  0.935 vs llama.cpp. Q4_0 tests 709 passed, goldens 16 + 12.

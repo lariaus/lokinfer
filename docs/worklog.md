@@ -2853,3 +2853,4 @@ Night (phone back, autonomous):
 - 20:41-20:57: sliding prefill 51@1180 split-KV (g4.pf_splits256 5,64,512): 0.983 -> 0.680 / 0.682 (MLX / llama.cpp); tests + negative control + goldens 16 + 12 passed. Thinnest now qkv 51 0.971.
 - 20:58-21:13: qkv 51 counters (ALU-bound, occupancy 15 %); option arms + 56-row tiles (1x4, 1x2) all lost (1.011-1.046 vs 0.972), deleted; researching M2 small-M GEMM levers.
 - 21:13-21:30: qkv 51 split-K 512 gated (<= 64 rows, <= 128 tiles): qkv 51 0.972 -> 0.937, oq 51 0.958 -> 0.940; qkg 51 kept unsplit; goldens 16 + 12.
+- 21:30-21:42: qkg 128 0.970 -> 0.935 via the 128x64 Q4_0 tile gated to 128 rows / N >= 8704 (f16.q40_big2_rows); qkv / oq / og 128 and qkg 256 lose with it. Goldens 16 + 12.

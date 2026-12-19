@@ -6,6 +6,8 @@
   "_why": "2026-12-19: the 31B port's values (models/gemma4/runtime_options.json: early commit split the decode step into command buffers the GPU waited on); re-checked for this model at L2.",
   "g4.pf_blocked512": "160",
   "_why_g4.pf_blocked512": "2026-12-19 L1 (ab_gpu_time g4ag, CHAIN 16, vs MLX): the hd 512 global prefill attention on the blocked GEMM path from 160 rows (default 512): 256@0 1.098 -> 0.878, 192@0 1.112 -> 0.946, 512@0 unchanged 0.678; at 128@0 the flash kernel stays (0.914 vs blocked 1.022).",
+  "f16.q40_big2_rows": "128,128,8704",
+  "_why_f16.q40_big2_rows": "2026-12-19 21:37 G26X.5 (ab_gpu_time A B B A vs llama.cpp, CHAIN 4): the 128x64 Q4_0 tile at 128 rows for N >= 8704 (the global qkg, N 9216; it ran the 32x32x64 k64 tile): qkg 128 0.965 / 0.949 -> 0.935 / 0.933. Lost elsewhere: qkv 128 (N 8192) 0.952 -> 1.023, oq 128 0.932 -> 1.012, og 128 0.944 / 0.920 -> 0.978 / 0.966, qkg 256 0.950 -> 1.044.",
   "f16.q8_splitk": "512",
   "f16.q8_splitk_max_rows": "64",
   "f16.q8_splitk_max_tiles": "128",

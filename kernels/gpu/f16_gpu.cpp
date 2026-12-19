@@ -2413,6 +2413,9 @@ struct Q8Psos {
   MTL::ComputePipelineState* direct2[2] = {};
   MTL::ComputePipelineState* direct2Al[2] = {};
   int big2Min = 0;
+  // f16.q40_big2_rows "lo,hi[,MINN]" (2026-12-19, Gemma 4 26B L1 qkg 128): Q4_0 GEMMs with lo..hi rows and N >= MINN take
+  // the 128x64 tile (4x2 simdgroups) over the k64 / 64x64 choice; default 0 = off
+  int b2Lo = 0, b2Hi = -1, b2MinN = 0;
   int directMax = 1024, bigMin = 64, smallBm = 32, bk = 32;
   // f16.q40_k64_tiles "lo,hi" (2026-12-15, Gemma 4 L1): Q4_0 GEMMs whose 64x64 grid has lo..hi threadgroups take the
   // aligned 32x32x64 tile (q 8192 x 5376 at 128 rows: 256 tiles, 1.025 -> 0.982 vs MLX; o 5376 x 8192 = 168 tiles and
@@ -2766,6 +2769,15 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
         if (!(s->direct[t][sw] = pc.gpu->pipeline(fn))) st = Status::error("missing " + fn);
         else s->directAl[t][sw] = pc.gpu->pipelineBools(fn, {{40, true}});  // null -> the edge-checked kernel
       }
+    if (st.isOk() && q40 && hd && s->bk == 32 && s->bigBm == 64) {
+      const std::string v = kernelSetting(pc, "f16.q40_big2_rows", "0");
+      if (v != "0" && std::sscanf(v.c_str(), "%d,%d,%d", &s->b2Lo, &s->b2Hi, &s->b2MinN) >= 2)
+        for (int sw = 0; sw < 2 && st.isOk(); ++sw) {
+          const std::string fn = P + "gemm_128x64x32_4x2" + (sw ? glu : "") + "_hd";
+          if (!(s->direct2[sw] = pc.gpu->pipeline(fn))) st = Status::error("missing " + fn);
+          else s->direct2Al[sw] = pc.gpu->pipelineBools(fn, {{40, true}});
+        }
+    }
     // Q5_K / Q6_K: 128x64 from 512 rows (L1 gate 512 rows, both arm orders: q5k -3.1 %, q6k -3.3 %; Q4_K +1.5 %: off)
     if (st.isOk() && qk && s->bk == 32 && s->bigBm == 64) {
       s->big2Min = std::atoi(kernelSetting(pc, "f16.qk_big2_min_rows", bits == 51 || bits == 61 ? "512" : "0").c_str());
@@ -2882,11 +2894,13 @@ void encodeGemmQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, 
   const bool big0 = m >= s.bigMin && uint64_t((m + s.bigBm - 1) / s.bigBm) * uint64_t((n + s.bigBn - 1) / s.bigBn) >= kOptMinTiles64;
   const int64_t t64 = int64_t((m + 63) / 64) * ((n + 63) / 64);
   const bool k64al = m % 32 == 0 && n % 32 == 0;
-  const bool k64 = k % 64 == 0 && (k64al ? s.k64[swiglu ? 1 : 0] && t64 >= s.k64Lo && t64 <= s.k64Hi && n >= s.k64MinN
-                                          : s.k64u[swiglu ? 1 : 0] && t64 >= s.k64uLo && t64 <= s.k64uHi);
-  const bool big = big0 && !k64;
   const int sw = swiglu ? 1 : 0;
-  const bool big2 = big && s.big2Min > 0 && m >= s.big2Min && s.direct2[sw];
+  const bool b2q = big0 && s.b2Lo > 0 && m >= s.b2Lo && m <= s.b2Hi && n >= s.b2MinN && s.direct2[sw];
+  const bool k64 = !b2q && k % 64 == 0 &&
+                   (k64al ? s.k64[swiglu ? 1 : 0] && t64 >= s.k64Lo && t64 <= s.k64Hi && n >= s.k64MinN
+                          : s.k64u[swiglu ? 1 : 0] && t64 >= s.k64uLo && t64 <= s.k64uHi);
+  const bool big = big0 && !k64;
+  const bool big2 = big && (b2q || (s.big2Min > 0 && m >= s.big2Min)) && s.direct2[sw];
   const int bn = big2 ? 64 : big ? s.bigBn : 32, bm = big2 ? 128 : big ? s.bigBm : k64 ? 32 : s.smallBm;
   OptGemmParams p{m, n, k, k, k, n, n, (n + bn - 1) / bn, (m + bm - 1) / bm, 0, k / (k64 ? 64 : s.bk), 0, 0, res ? 1u : 0u, 0, 0.f};
   g.beginDispatch();

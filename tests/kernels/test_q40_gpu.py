@@ -27,7 +27,8 @@ GEMMS = [{"f16.q8_few_max_rows": "0"}, {"f16.q8_few_max_rows": "0", "f16.q8_dire
          {"f16.q8_tile_big": "128x32", "f16.q8_big_min_rows": "2"}, {"f16.q8_splitk": "512"},
          {"f16.q8_swiglu_split": "0"}, {"f16.q8_swiglu_split": "1024", "f16.q8_big_min_rows": "2"},
          {"f16.q8_splitk": "4096", "f16.q8_big_min_rows": "2"},
-         {"f16.q40_geglu_gu": "2"}, {"f16.q40_geglu_gu": "2", "f16.q8_few_max_rows": "0"}, {"f16.q40_geglu_gu": "0"}]
+         {"f16.q40_geglu_gu": "2"}, {"f16.q40_geglu_gu": "2", "f16.q8_few_max_rows": "0"}, {"f16.q40_geglu_gu": "0"},
+         {"f16.q40_big2_rows": "2,100000", "f16.q8_few_max_rows": "0", "f16.q8_big_min_rows": "2"}]
 RMSI = [{"f16.q40_rms_gemv_fused": "0"}, {"f16.q40_rms_gemv_fused": "2"},
         {"f16.q40_rms_gemv_fused": "1", "f16.q40_gemv": "4x2v32", "f16.q40_gemv_geglu": "4x2v32"}]
 VARIANTS = GEMVS + GEMMS + RMSI

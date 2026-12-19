@@ -36,7 +36,7 @@
     },
     {
      "status": "doing",
-     "title": "G26X.5 L1: 52 / 52 won by the CI rule; 51@1180 widened 0.983 -> 0.682 (split-KV); qkv 51 0.972 -> 0.937, oq 51 -> 0.940 (gated split-K); next thin: qkg 128 0.970",
+     "title": "G26X.5 L1: 52 / 52 won by the CI rule; 51@1180 widened 0.983 -> 0.682 (split-KV); qkv 51 0.972 -> 0.937, oq 51 -> 0.940 (gated split-K); qkg 128 -> 0.935 (128x64 tile); next thin: qkg 256 0.956",
      "eta_hours": 8
     },
     {

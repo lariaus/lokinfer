@@ -351,6 +351,8 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "f16.q8_splitk: most K slices S (default 8; each slice keeps K / S % 64 == 0)"},
       {"f16.q8_splitk_min_k", "LOKINFER_F16_Q8_SPLITK_MIN_K", "model",
        "with f16.q8_splitk: only GEMMs with K >= this split K (default 0 = any K)"},
+      {"f16.q40_big2_rows", "LOKINFER_F16_Q40_BIG2_ROWS", "model",
+       "\"lo,hi[,MINN]\": Q4_0 GEMMs with lo..hi rows and N >= MINN take the 128x64 tile (4x2 simdgroups) (default 0 = off)"},
       {"f16.q8_splitk_max_rows", "LOKINFER_F16_Q8_SPLITK_MAX_ROWS", "model",
        "with f16.q8_splitk: only GEMMs with M <= this split K (default 0 = any M)"},
       {"f16.q8_splitk_max_tiles", "LOKINFER_F16_Q8_SPLITK_MAX_TILES", "model",

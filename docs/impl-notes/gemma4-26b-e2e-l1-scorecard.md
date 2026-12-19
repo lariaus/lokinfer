@@ -23,7 +23,8 @@ every row). CHAIN 16 for decode rows, 4 for prefill rows, CHAIN 1 + BLOCK_S 1 fo
 attention at 1024@>=1024: chained evaluations > 100 ms broke the block split). Batch script: one process per case,
 8 blocks per row.
 
-## Scorecard (21:30): 52 / 52 measured, 52 won vs both references by the CI95 rule. 21:30: qkv 51 0.972 -> 0.937
+## Scorecard (21:42): 52 / 52 measured, 52 won vs both references by the CI95 rule. 21:42: qkg 128 0.970 -> 0.935
+(f16.q40_big2_rows 128,128,8704: the 128x64 tile); thinnest now qkg 256 0.956, qkv 256 / og 256 0.950. 21:30: qkv 51 0.972 -> 0.937
 and oq 51 0.958 -> 0.940 (split-K 512 at <= 64 rows / <= 128 tiles: f16.q8_splitk_max_rows / _max_tiles); thinnest now
 qkg 128 0.970 (llama.cpp), og 128 / qkv 128 (see table). 20:57: Sliding prefill attention
 51@1180 widened 0.984 -> 0.682 (g4.pf_splits256 5,64,512: 5 key splits + an fp32 combine). Thinnest now (point, re-raced 21:16,
@@ -46,7 +47,7 @@ from now: the pair-ratio CI95 entirely below 1.0 (or >= ~90 % pair wins), else t
 | qkv 1024 | 0.839 | 0.894 | 0.894 |
 | qkg 1 | 0.696 | 0.801 | 0.801 |
 | qkg 51 | 0.864 | 0.879 | 0.879 |
-| qkg 128 | 0.945 | 0.970 | 0.970 |
+| qkg 128 | 0.910 | 0.935 | 0.935 |
 | qkg 256 | 0.893 | 0.956 | 0.956 |
 | qkg 1024 | 0.841 | 0.892 | 0.892 |
 | g4asq 1@128 | 0.697 | 0.378 | 0.697 |
