@@ -4287,12 +4287,16 @@ inline void lk_q40_sn2_acc8(const float4 xa, const float4 xb, const uint w, thre
 // moved up to bit 4 by the add's free left shift (applegpu iadd ... lsl 1..4): A {0, 4} << 4, B {1, 5} << 3, C {2, 6}
 // << 2, D {3, 7} << 1. All patterns are in 2^-24 units (one scale for both fma chains). Writing B / D as 16 x pattern
 // (u & 0x00F000F0 + bit << 7 / << 5) made LLVM split the long shifts into standalone adds (4 extra per uint).
-inline void lk_q5k_sn_acc8(const float4 xa, const float4 xb, const uint w, const uint hb, thread float& lo, thread float& hi) {
+inline void lk_q5k_sn_pat(const uint w, const uint hb, thread half2& A, thread half2& B, thread half2& C, thread half2& D) {
   const uint wa = hb * 0x1001u, w4 = w >> 4, w8 = w >> 8, w12 = w >> 12;
-  const half2 A = as_type<half2>((w & 0x000F000Fu) + ((wa & 0x00010001u) << 4));
-  const half2 B = as_type<half2>((w4 & 0x000F000Fu) + ((wa & 0x00020002u) << 3));
-  const half2 C = as_type<half2>((w8 & 0x000F000Fu) + ((wa & 0x00040004u) << 2));
-  const half2 D = as_type<half2>((w12 & 0x000F000Fu) + ((wa & 0x00080008u) << 1));
+  A = as_type<half2>((w & 0x000F000Fu) + ((wa & 0x00010001u) << 4));
+  B = as_type<half2>((w4 & 0x000F000Fu) + ((wa & 0x00020002u) << 3));
+  C = as_type<half2>((w8 & 0x000F000Fu) + ((wa & 0x00040004u) << 2));
+  D = as_type<half2>((w12 & 0x000F000Fu) + ((wa & 0x00080008u) << 1));
+}
+inline void lk_q5k_sn_acc8(const float4 xa, const float4 xb, const uint w, const uint hb, thread float& lo, thread float& hi) {
+  half2 A, B, C, D;
+  lk_q5k_sn_pat(w, hb, A, B, C, D);
   lo = fma(xa.x, float(A.x), lo), lo = fma(xa.z, float(C.x), lo), lo = fma(xb.x, float(A.y), lo), lo = fma(xb.z, float(C.y), lo);
   hi = fma(xa.y, float(B.x), hi), hi = fma(xa.w, float(D.x), hi), hi = fma(xb.y, float(B.y), hi), hi = fma(xb.w, float(D.y), hi);
 }
@@ -4302,12 +4306,16 @@ inline void lk_q5k_sn_acc8(const float4 xa, const float4 xb, const uint w, const
 // zero-extended into its halves (byte j -> low half, byte j + 1 -> high half; field t = bits 2 t = value 4 j + t), so
 // pattern {t, t + 4} takes field t of both halves: A {0, 4} field 0 << 4, C {2, 6} field 2 in place, B {1, 5} field 1
 // << 6 (hw << 4 shared, then a free << 2), D {3, 7} field 3 << 2.
-inline void lk_q6k_sn_acc8(const float4 xa, const float4 xb, const uint w, const uint hw, thread float& lo, thread float& hi) {
+inline void lk_q6k_sn_pat(const uint w, const uint hw, thread half2& A, thread half2& B, thread half2& C, thread half2& D) {
   const uint w8 = w >> 8, hb4 = hw << 4;
-  const half2 A = as_type<half2>((w & 0x000F000Fu) + ((hw & 0x00030003u) << 4));
-  const half2 C = as_type<half2>((w8 & 0x000F000Fu) + (hw & 0x00300030u));
-  const half2 B = as_type<half2>((w & 0x00F000F0u) + ((hb4 & 0x00C000C0u) << 2));
-  const half2 D = as_type<half2>((w8 & 0x00F000F0u) + ((hw & 0x00C000C0u) << 2));
+  A = as_type<half2>((w & 0x000F000Fu) + ((hw & 0x00030003u) << 4));
+  C = as_type<half2>((w8 & 0x000F000Fu) + (hw & 0x00300030u));
+  B = as_type<half2>((w & 0x00F000F0u) + ((hb4 & 0x00C000C0u) << 2));
+  D = as_type<half2>((w8 & 0x00F000F0u) + ((hw & 0x00C000C0u) << 2));
+}
+inline void lk_q6k_sn_acc8(const float4 xa, const float4 xb, const uint w, const uint hw, thread float& lo, thread float& hi) {
+  half2 A, B, C, D;
+  lk_q6k_sn_pat(w, hw, A, B, C, D);
   lo = fma(xa.x, float(A.x), lo), lo = fma(xa.z, float(C.x), lo), lo = fma(xb.x, float(A.y), lo), lo = fma(xb.z, float(C.y), lo);
   hi = fma(xa.y, float(B.x), hi), hi = fma(xa.w, float(D.x), hi), hi = fma(xb.y, float(B.y), hi), hi = fma(xb.w, float(D.y), hi);
 }
@@ -5862,22 +5870,21 @@ struct LkQkLoaderB {
         LKM_UNROLL
         for (short o = 0; o < NR; o += 8) {
           const uint v = *reinterpret_cast<const device uint*>(src + o / 2), v8 = v >> 8;
-          float2 q04 = float2(as_type<half2>(v & 0x000f000fu)), q15 = float2(as_type<half2>(v & 0x00f000f0u));
-          float2 q26 = float2(as_type<half2>(v8 & 0x000f000fu)), q37 = float2(as_type<half2>(v8 & 0x00f000f0u));
-          if (BITS == 51) {  // byte bits b of values o + b; w = byte in both halves: lane 0 bit j, lane 1 bit 16 + 4 + j
-            const uint hb = a[ro * (k / 8) + (kk + o) / 8], w = hb | (hb << 16);
-            q04 = fma(float2(as_type<half2>(w & 0x00100001u)), float2(16.0f, 1.0f), q04);      // 2^-24 | 2^-20 -> 2^-24
-            q15 = fma(float2(as_type<half2>(w & 0x00200002u)), float2(128.0f, 8.0f), q15);     // 2^-23 | 2^-19 -> 2^-20
-            q26 = fma(float2(as_type<half2>(w & 0x00400004u)), float2(4.0f, 0.25f), q26);      // 2^-22 | 2^-18 -> 2^-24
-            q37 = fma(float2(as_type<half2>(w & 0x00800008u)), float2(32.0f, 2.0f), q37);      // 2^-21 | 2^-17 -> 2^-20
-          } else if (BITS == 61) {  // 2-bit field t of byte j = value 4 j + t; bytes 0 / 1 (values o..o+3 / o+4..o+7) in the halves
-            const uint w = as_type<uint>(ushort2(*reinterpret_cast<const device packed_uchar2*>(a + ro * (k / 4) + (kk + o) / 4)));
-            q04 = fma(float2(as_type<half2>(w & 0x00030003u)), 16.0f, q04);  // 2^-24 -> 2^-24
-            q15 = fma(float2(as_type<half2>(w & 0x000c000cu)), 64.0f, q15);  // 2^-22 -> 2^-20
-            q26 = fma(float2(as_type<half2>(w & 0x00300030u)), 1.0f, q26);   // 2^-20 -> 2^-24
-            q37 = fma(float2(as_type<half2>(w & 0x00c000c0u)), 4.0f, q37);   // 2^-18 -> 2^-20
+          float2 q04, q15, q26, q37;
+          if (BITS == 51) {  // 2026-12-19: 5th bits merged into the patterns (lk_q5k_sn_pat): all four in 2^-24 units
+            half2 A, B, C, D;
+            lk_q5k_sn_pat(v, a[ro * (k / 8) + (kk + o) / 8], A, B, C, D);
+            q04 = float2(A), q15 = float2(B), q26 = float2(C), q37 = float2(D);  // q15 / q37 scaled by s24 below
+          } else if (BITS == 61) {  // 2026-12-19: 2-bit highs merged (lk_q6k_sn_pat): A / C 2^-24, B / D 2^-20 units
+            half2 A, B, C, D;
+            lk_q6k_sn_pat(v, as_type<uint>(ushort2(*reinterpret_cast<const device packed_uchar2*>(a + ro * (k / 4) + (kk + o) / 4))), A, B, C, D);
+            q04 = float2(A), q15 = float2(B), q26 = float2(C), q37 = float2(D);
+          } else {
+            q04 = float2(as_type<half2>(v & 0x000f000fu)), q15 = float2(as_type<half2>(v & 0x00f000f0u));
+            q26 = float2(as_type<half2>(v8 & 0x000f000fu)), q37 = float2(as_type<half2>(v8 & 0x00f000f0u));
           }
-          const float2 w04 = fma(s24, q04, sb), w15 = fma(s20, q15, sb), w26 = fma(s24, q26, sb), w37 = fma(s20, q37, sb);
+          const float s15 = BITS == 51 ? s24 : s20;  // Q5_K: all four patterns in 2^-24 units
+          const float2 w04 = fma(s24, q04, sb), w15 = fma(s15, q15, sb), w26 = fma(s24, q26, sb), w37 = fma(s15, q37, sb);
           *reinterpret_cast<threadgroup half4*>(d + o) = half4(float4(w04.x, w15.x, w26.x, w37.x));
           *reinterpret_cast<threadgroup half4*>(d + o + 4) = half4(float4(w04.y, w15.y, w26.y, w37.y));
         }
@@ -6409,12 +6416,25 @@ template <uint NT, uint RT, bool SWIGLU, uint BITS = 8, bool HD = false, bool GE
         if (HD) {  // subnormal decode (2026-12-17): masked nibbles / high bits read as f16 subnormals, scaled back to the
                    // exact integers by powers of two (no shifts but one per uint, no int -> float converts); then the
                    // same float formula and the same one rounding to half as below: bit-identical weights
+          // Q6_K (2026-12-19): the 2-bit highs merged into the patterns (lk_q6k_sn_pat, as in the GEMV): one subnormal per
+          // value, no fma per field (16 rows -2.5..-4.9 %, 86 -> 73 GPRs). The same merge for Q5_K lost at 16 rows (qo
+          // +1.7 %, 72 -> 75 GPRs): Q5_K keeps the fma per 5th bit.
           const float4 sn = float4(16777216.0f, 1048576.0f, 16777216.0f, 1048576.0f);
+          uint2 hw6 = 0;
+          if (BITS == 61) {
+            hw6 = as_type<uint2>(ushort4(*reinterpret_cast<const device packed_uchar4*>(reinterpret_cast<const device uchar*>(sp[t]) + k0 / 4)));
+          }
           _Pragma("clang loop unroll(full)")
           for (uint j = 0; j < 2; ++j) {
-            const uint u = j == 0 ? v.x : v.y, u8 = u >> 8;
-            const half2 a = as_type<half2>(u & 0x000f000fu), b = as_type<half2>(u & 0x00f000f0u);
-            const half2 c = as_type<half2>(u8 & 0x000f000fu), d = as_type<half2>(u8 & 0x00f000f0u);
+            const uint u = j == 0 ? v.x : v.y;
+            half2 a, b, c, d;
+            if (BITS == 61) {
+              lk_q6k_sn_pat(u, hw6[j], a, b, c, d);
+            } else {
+              const uint u8 = u >> 8;
+              a = as_type<half2>(u & 0x000f000fu), b = as_type<half2>(u & 0x00f000f0u);
+              c = as_type<half2>(u8 & 0x000f000fu), d = as_type<half2>(u8 & 0x00f000f0u);
+            }
             f[2 * j] = float4(a.x, b.x, c.x, d.x) * sn;
             f[2 * j + 1] = float4(a.y, b.y, c.y, d.y) * sn;
           }
@@ -6426,17 +6446,6 @@ template <uint NT, uint RT, bool SWIGLU, uint BITS = 8, bool HD = false, bool GE
               const half2 m = as_type<half2>(hw & (0x00010001u << b));
               f[b / 4][b % 4] = fma(float(m.x), float(1u << (28 - b)), f[b / 4][b % 4]);
               f[2 + b / 4][b % 4] = fma(float(m.y), float(1u << (28 - b)), f[2 + b / 4][b % 4]);
-            }
-          } else if (BITS == 61) {  // 2-bit highs: field t of byte j (half j of the uint2) = value 4 j + t, weight 16
-            const uint2 hw = as_type<uint2>(ushort4(*reinterpret_cast<const device packed_uchar4*>(
-                reinterpret_cast<const device uchar*>(sp[t]) + k0 / 4)));
-            _Pragma("clang loop unroll(full)")
-            for (uint tt = 0; tt < 4; ++tt) {
-              const half2 m0 = as_type<half2>(hw.x & (0x00030003u << (2 * tt)));
-              const half2 m1 = as_type<half2>(hw.y & (0x00030003u << (2 * tt)));
-              const float e = float(1u << (28 - 2 * tt));
-              f[0][tt] = fma(float(m0.x), e, f[0][tt]), f[1][tt] = fma(float(m0.y), e, f[1][tt]);
-              f[2][tt] = fma(float(m1.x), e, f[2][tt]), f[3][tt] = fma(float(m1.y), e, f[3][tt]);
             }
           }
         } else {

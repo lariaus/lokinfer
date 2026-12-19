@@ -211,7 +211,11 @@ the recorded page and agrees.
       median 84.9 -> 81.8 ms, L1 q5k:gate 0.941 -> 0.907, no cell worse; L1 154 / 154 (geomean 0.756). Next: same
       trick for the Q6_K GEMV high bits.
       Status 23:37: Q6_K GEMV highs merged the same way (56 -> 48 GPRs): L1 equal, sustained decode -0.9 % (ABBA).
-      Next: fresh per-op decode profile -> the biggest remaining kernel share.
+      Status 00:10: per-op decode profile: GEMVs ~90 % (q5k 50 %, q6k 26 %); Q5_K merge rewritten with every shift
+      fused (418 -> 406 instructions, L1 equal, decode ABBA slightly faster). Row-offset hoist and a Q6_K rewrite: no
+      gain, dropped. Next: prefill 16 profile (smallest prefill margin, 0.838 vs MLX).
+      Status 00:33: prefill 16 profile: 16-row q5k / q6k GEMMs 70 %. Few-row loader: Q6_K bits merged (16-row cells
+      -2.5..-4.9 %); Q5_K merge lost (+1.7 %), kept the old path. Tiled loader (128+ rows) merge racing.
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests
       Status 21:28: docs swept (models/qwen38.md L2 table + measuring, port / transformer details, plan table, time
       accounting). Tests: unit 95 / 95, lit 30 / 30, tests/models/test_qwen38.py --run-slow 7 passed / 3 skipped; the

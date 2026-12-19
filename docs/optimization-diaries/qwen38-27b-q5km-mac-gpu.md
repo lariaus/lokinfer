@@ -800,3 +800,17 @@ gated_delta_net.metal; mlx-lm 0.32.2 kernels/gated_delta.py, models/qwen3_5; MLX
   us); decode C=1024 ABBA pairs 81.0 -> 80.9 and 87.6 -> 86.9 ms (heat drift 77 -> 88 within the round). Kept: fewer
   instructions, no cell worse. Tests: kernels 1536 passed, test_qwen38 --run-slow 7 passed.
 - The same rewrite for Q6_K stayed at 390 instructions (LLVM shares one hw << 2 for B and D): dropped.
+
+### 2026-12-19 00:12-00:33 · prefill: the bit merge in the few-row and tiled loaders
+- Per-op profile prefill 16 (190 ms): q5k GEMMs 75 ms (39 %), q6k 58 ms (30 %), q5k add 26 ms, iq4 10 ms; the 16-row
+  GEMMs cost ~2.8x their decode time (the few-row loader spends one fma per 5th bit / high field).
+- Few-row loader (lk_q8_gemm_fr HD), no layout change: lk_q5k_sn_pat / lk_q6k_sn_pat (the GEMV patterns) give the exact
+  integer q per value, then the same float formula and one rounding to half (bit-identical weights). Q6_K: 86 -> 73
+  GPRs (576 -> 640 threads), 449 -> 441 instructions; 16-row L1 (O N N O): gate 453.2 -> 441.2 us, gatedown 972 ->
+  939, nk12288_5120 331.5 -> 323.7, qkv 272 -> 266, qo 393 -> 372, zout 391 -> 372 (-2.5 .. -4.9 %). Q5_K: 72 -> 75
+  GPRs, qo 366 -> 372 / zout 366 -> 373 (+1.7 %), others equal: Q5_K keeps its fma per bit in this loader.
+- Tiled B loader (128+ rows, LkQ8LoaderB QK HD): Q5_K / Q6_K patterns merged the same way (Q5_K all four in 2^-24
+  units, scaled by s24). 128-row L1 (12 cells, O N N O): all within +-0.5 % (MMA-bound there; e.g. q5k:zout 2123.6 /
+  2118.2 / 2118.6 / 2123.8 us); guard of the cells nearest 1 at 512 rows: q5k:qo 8617 / 8226 / 8292 / 8347, q5k:zout
+  8337 / 8231 / 8241 / 8271, q6k:zout / qo equal: kept (fewer instructions, no cell worse). Tests: kernels 1536
+  passed, test_qwen38 --run-slow 7 passed.
