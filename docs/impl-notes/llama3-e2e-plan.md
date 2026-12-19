@@ -21,7 +21,7 @@ leads every E2E metric (TTFT, TPOT) on every scenario, then keep beating its own
 User rules carried into this work: deep online search before every step; update the details doc during the work (not at
 the end) with every new fact / advice / idea; optimization diaries for every experiment
 (`llama3-8b-e2e-f16-mac-gpu.md`, `llama3-1b-e2e-f16-iphone-gpu.md`, `pipeline-<component>.md`); never edit the user's
-.txt docs; no vendor-specific (Modular / MAX / Mojo) content in the repo.
+.txt docs; no vendor-specific content in the repo.
 
 ## Architecture
 

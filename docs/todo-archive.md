@@ -2376,7 +2376,7 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
       (122 1.50), LM GEMMs (gateup 247 1.18). Encoder tile A/B queued (iph_ab_enc.sh: tensor_tile 64x64 / 64x128 /
       128x128, tensor_fast, swizzle, small tile <= 512) after the attn A/B
       - Search online first: done 04:24 (MLX steel GEMM: BM / BN / BK + WM x WN simdgroups, bounds-checked edge tiles;
-        a Rust port of it runs 32x32x16 2x2 at small shapes; smallest valid BM 16; Modular M5: 64x64 BK 16 per TG.
+        a Rust port of it runs 32x32x16 2x2 at small shapes; smallest valid BM 16; another M5 kernel: 64x64 BK 16 per TG.
         MLX's host tile picker read 04:28 (mlx/backend/metal/matmul.cpp): NAX devices route (1) thin NAX when
         M <= 64 with transposed B (K split ks = 4, sn = 1 below 2048 rows: ours = encoder thin ks 2 -> the thin A/B's
         ks 4 arm is MLX's), (2) NAX split-K when K >= 3 max(M, N) or (max(M, N) <= 1024 and K > 2 max) (encoder fc2
@@ -3120,7 +3120,7 @@ Commits: one per finished implementation unit only (plans / docs fold into the n
         M = 32 MLX runs a plain steel tile; our thin path = one 32x32x64 matmul2d per K chunk, K split 2)
     - [x] (superseded: S10 / S11 closed by the user 2026-12-12) iPhone short prefill attention losers (qlmattn 50 1.11, 90 1.16): attn_tensor_sg A/B (8 = 128 query rows / TG
       -> 16 TGs at T 50; 4 / 2 / 1) queued after the thin A/B (iph_ab_attn.sh)
-      - Search online first: done 03:30 (Modular Apple fa_prefill: simdgroups per TG set occupancy; FA3 low-occupancy
+      - Search online first: done 03:30 (an Apple fa_prefill kernel: simdgroups per TG set occupancy; FA3 low-occupancy
       - 06:35 MLX SDPA dispatch read (mlx/backend/metal/scaled_dot_product_attention.cpp): NAX full attention for
         D 128 = bq 64, bk 32, wm 4 (4 simdgroups x 16 rows), grid (ceil(qL / 64), H, B); ours on the iPhone = sg 8 (128
         query rows / TG) -> the A/B's sg 4 arm IS MLX's tile. Queries <= 8 rows: vector / split-KV paths (NAX split:

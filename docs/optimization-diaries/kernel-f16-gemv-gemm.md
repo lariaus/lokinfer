@@ -269,7 +269,7 @@ same command buffers (same clock state); GPU timestamps; median of 7-9 rounds.
   0.998; o 256 x1.007 / 1.026 / 1.037, o 512 x0.939 / 0.977 / 0.981; down 256 x1.017 / 1.023 / 1.012, down 512 x0.960
   / 0.984 / 0.978 -> 512 rows keep the big tile; at 256 rows N = 4096 GEMMs (o, down) gain 2-4 % on 64x32 / 32x64,
   N = 6144 (qkv) loses: a width-aware rule would give ~1 % on prefill 256. Research: MLX PR #3863 (BM 16 tile for
-  small M, 2.7x at M = 16 on M3 Max), Modular's fixed 64x64 Apple tile. gate|up (swiglu_il tiles) arms running first.
+  small M, 2.7x at M = 16 on M3 Max), a fixed 64x64 Apple tile seen elsewhere. gate|up (swiglu_il tiles) arms running first.
 - gate|up tile arms (swiglu_il 64x64x16_1x2 / 32x64x32 / 32x32 vs default 64x64x32_2x2): 256 rows x0.955 / 0.975 / 0.939, 512 rows x0.952 / 0.967 / 0.930 -> the default stays (no gate|up tile lever).
 - f16.steel_mid (2026-12-06, opt-in; plain steel GEMMs that would take the big tile with m < steel_mid_max_rows and
   n <= steel_mid_max_n (4096) run steel_mid, default 64x32x32_2x2): in-process check vs default: o 256 x1.024, down
@@ -322,6 +322,6 @@ same command buffers (same clock state); GPU timestamps; median of 7-9 rounds.
   gain on the small-row cells) -> proposed to the user, not started.
 - SIMD async copy for a new core: NOT started (2026-12-07). Research: the intrinsic (`__metal_simdgroup_async_copy_2d`)
   is undocumented, reached through a community-reverse-engineered declaration bound to an AIR intrinsic (Turner's
-  HackingAIR gist); Apple appears to have moved to a threadgroup-level API on M4 (reverse-engineering blog); Modular's
-  docs say their Apple async-copy path falls back to synchronous loads. Shipping kernels on it = depending on
+  HackingAIR gist); Apple appears to have moved to a threadgroup-level API on M4 (reverse-engineering blog); one
+  vendor's docs say its Apple async-copy path falls back to synchronous loads. Shipping kernels on it = depending on
   undocumented, possibly removed compiler behaviour -> left to the user.

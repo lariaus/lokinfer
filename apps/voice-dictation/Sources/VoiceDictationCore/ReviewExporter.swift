@@ -12,7 +12,7 @@ public struct ReviewExporter: Sendable {
 	/// Only takes strictly longer than this are exported.
 	public static let minDuration: TimeInterval = 60
 
-	public static let howToReview = "I'm a SWE, working on Graph Compilers and GPU Kernels. This may be a prompt or review or something else about my work. Review it the default way. If I do something very wrong I'm happy to be corrected, but don't focus on correcting me. Focus more on structural speaking skills like always. Also, the transcript might be off because the jargon might not be known by the model, take that into account. Context: LLVM, MLIR, Cuda, Mojo, MegaKernels, Kernel fusion, LLMs, Serving, Inference"
+	public static let howToReview = "I'm a SWE, working on Graph Compilers and GPU Kernels. This may be a prompt or review or something else about my work. Review it the default way. If I do something very wrong I'm happy to be corrected, but don't focus on correcting me. Focus more on structural speaking skills like always. Also, the transcript might be off because the jargon might not be known by the model, take that into account. Context: LLVM, MLIR, Cuda, MegaKernels, Kernel fusion, LLMs, Serving, Inference"
 
 	public let entriesDirectory: URL
 
