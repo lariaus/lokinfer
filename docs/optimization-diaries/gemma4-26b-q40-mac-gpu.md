@@ -194,15 +194,18 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
 - 11:40-11:45 router MMA re-checked with GPU time (ab_gpu_time.py moe, ours / MLX, A B B A): rows 512 MMA 0.874 / 0.869
   vs simdgroup 0.909 / 0.899 (MMA block -3.5 %), 128 0.770 / 0.771 vs 0.778 / 0.780 (-1 %), 16 0.617 / 0.622 vs 0.596 /
   0.616 (MMA a bit slower: 4 threadgroups) -> moe.router_mma_min_t 16 -> 32 (prefill 16 keeps the simdgroup kernel).
-- 11:45-11:55 the reference's expert GEMMs at our shapes (llama.cpp test-backend-ops perf -o MUL_MAT_ID, local extra
+- 11:44-11:47 the reference's expert GEMMs at our shapes (llama.cpp test-backend-ops perf -o MUL_MAT_ID, local extra
   cases: q4_0, 128 experts, top 8, gate_up m 1408 k 2816 / down m 2816 k 704; master 53e4a1a, uniform random ids),
   per layer gate_up + down: 128 rows 2.49 + 1.32 ms (x30 = 114 ms; ours 82.5: -28 %), 512 rows 5.41 + 2.88 ms (249 ms;
   ours 235: -6 %), 1024 rows 9.64 + 5.21 ms (446 ms per 1024-row chunk; ours ~500: +11 %, 6.7 TFLOPS on gate_up). Its
   tile: 64 weight rows x 32 tokens, 2 x 2 simdgroups of 32 x 16 (half fragments, float accumulators). -> the 1024-row
   chunks of prefill 2048 are where its experts lead; our BM 16 / 32 / 64 tied there (999 / 999 / 1011 ms at 2048).
   Metal System Trace cannot split its one compute encoder per kernel; test-backend-ops perf is the per-op tool.
-- 11:55-12:05 hypothesis: BM 32 loses on threadgroup memory (7.7 KB padded per 128 threads -> 4 threadgroups in a
+- 11:47-11:50 hypothesis: BM 32 loses on threadgroup memory (7.7 KB padded per 128 threads -> 4 threadgroups in a
   core's 32 KB vs 5 for BM 16 / the reference's 6 KB tile; Apple forum thread 780112, WWDC22 10159). Tried BM 32 with
   unpadded tiles (6 KB). ab_gpu_time.py moe (ours / MLX, A B C C B A): BM 16 0.881 / 0.879 at 512 rows, 0.888 / 0.891
   at 1024; BM 32 padded 1.346 / 1.345, 1.035 / 1.049; BM 32 unpadded 1.384 / 1.383, 1.097 / 1.074 (bank conflicts) ->
   rejected, reverted. BM 32 is far behind BM 16 even at 64 rows per expert: not occupancy; BM 16 x 64 stays everywhere.
+- 11:51 L1 moe re-race (router MMA in): 0.482 / 0.623 / 0.792 / 0.850 / 0.895 at rows 1 / 16 / 128 / 512 / 1024 (10:26:
+  0.501 / 0.599 / 0.781 / 0.903 / 0.884): 512 improves (router MMA); the others are unchanged code within noise ->
+  scorecard takes the 512 cell only.

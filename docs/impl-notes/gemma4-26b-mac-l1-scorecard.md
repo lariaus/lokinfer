@@ -26,7 +26,7 @@ Shapes = the E2E cells' shapes (bench_gemma4_baselines.py CASES): prefill 16 / 1
 
 | op | cells | ratio range | ratios (rows 1 / 16 / 128 / 512 / 1024) |
 |---|---|---|---|
-| moe (router + experts) | 5 / 5 | 0.501 .. 0.903 | 0.501 / 0.599 / 0.781 / 0.903 / 0.884 (10:26, was 0.614 / 0.806 / 0.921 / 0.935 / 0.929: HX GEMVs, row-skipping grouped GEMMs) |
+| moe (router + experts) | 5 / 5 | 0.501 .. 0.884 | 0.501 / 0.599 / 0.781 / 0.850 / 0.884 (512: 11:51 router MMA; others 10:26, was 0.614 / 0.806 / 0.921 / 0.935 / 0.929: HX GEMVs, row-skipping grouped GEMMs) |
 | qkv (sliding, fused [q ; k ; v]) | 5 / 5 | 0.605 .. 0.910 | 0.605 / 0.883 / 0.876 / 0.910 / 0.879 |
 | qkg (global, fused [q ; k]) | 5 / 5 | 0.596 .. 0.941 | 0.596 / 0.939 / 0.941 / 0.899 / 0.890 |
 | oq (o + postnorm + next q) | 5 / 5 | 0.749 .. 0.989 | 0.749 / 0.886 / 0.985 / 0.989 / 0.902 |
