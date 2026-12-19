@@ -1,6 +1,7 @@
 import Foundation
 
-/// Copies long takes into the speaking-review inbox (`~/i/ai-review-exp/entries/`):
+/// Copies long takes into english-practice's AI review entries (`~/i/english-practice/ai-reviews/entries/`), reviewed
+/// as structured-speaking by its automatic review orchestrator (english-practice docs/ai-reviews-agent-orchestration.md):
 ///
 ///     <entries>/record<N>/audio.m4a
 ///     <entries>/record<N>/entry.json
@@ -20,10 +21,21 @@ public struct ReviewExporter: Sendable {
 		self.entriesDirectory = entriesDirectory
 	}
 
-	/// ~/i/ai-review-exp/entries
+	/// ~/i/english-practice/ai-reviews/entries
 	public static func defaultEntriesDirectory() -> URL {
 		FileManager.default.homeDirectoryForCurrentUser
-			.appendingPathComponent("i/ai-review-exp/entries", isDirectory: true)
+			.appendingPathComponent("i/english-practice/ai-reviews/entries", isDirectory: true)
+	}
+
+	/// english-practice's native server (the Mac CLI) on its usual port.
+	public static let doReviewsURL = URL(string: "http://127.0.0.1:8000/ai-reviews/do-reviews")!
+
+	/// Tells the english-practice server to dispatch the pending reviews (the new entry included). Fire and forget: a
+	/// server that is down or slow is ignored (its own 2-minute scan picks the entry up once it runs).
+	public static func requestReviews() {
+		var request = URLRequest(url: doReviewsURL, timeoutInterval: 1)
+		request.httpMethod = "POST"
+		URLSession.shared.dataTask(with: request) { _, _, _ in }.resume()
 	}
 
 	public static func shouldExport(duration: TimeInterval) -> Bool {
@@ -79,7 +91,7 @@ public struct ReviewExporter: Sendable {
 				durationSeconds: (duration * 1000).rounded() / 1000,
 				label: "",
 				howToReview: howToReview,
-				reviews: "content-review"  // only takes of 60 s or more are exported, all queued for review
+				reviews: "structured-speaking"  // only takes of 60 s or more are exported, all queued for review
 			)
 		)
 	}

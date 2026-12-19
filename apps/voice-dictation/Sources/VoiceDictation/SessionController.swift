@@ -291,8 +291,9 @@ final class SessionController {
 			} catch {
 				addNotice("Couldn't save the recording: \(error.localizedDescription)")
 			}
-			// Takes over 60 s also go to the speaking-review inbox (~/i/ai-review-exp/entries/record<N>/). Off the
-			// main actor, after the paste; a failure is only logged, dictation is unaffected.
+			// Takes over 60 s also go to english-practice's AI review entries (~/i/english-practice/ai-reviews/entries/
+			// record<N>/), then its server is asked to dispatch the review (ignored if it is down). Off the main actor,
+			// after the paste; a failure is only logged, dictation is unaffected.
 			if ReviewExporter.shouldExport(duration: recording.duration) && recording.writeError == nil {
 				let audio = store.audioURL(for: id)
 				let duration = recording.duration
@@ -301,6 +302,7 @@ final class SessionController {
 						let folder = try ReviewExporter(entriesDirectory: ReviewExporter.defaultEntriesDirectory())
 							.export(audio: audio, createdAt: startedAt, duration: duration)
 						Log.write("review export: \(folder.path) (\(Int(duration)) s)")
+						ReviewExporter.requestReviews()
 					} catch {
 						Log.write("review export failed: \(error)")
 					}
