@@ -420,3 +420,12 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   Default g4.pf_splits256 5,64,512: 51@1180 0.680 vs MLX / 0.682 vs llama.cpp (100 % pair wins). Tests: split
   cases 2 / 4 / 7 at 51@1180 (window and ring), negative control (partials x 1.01) fails 15; kernel tests 325 passed;
   26B goldens 16 + 12 passed. Lesson: a few-row prefill that underfills the GPU wants split-KV like decode.
+- 20:58-21:13 qkv 51 (Q4_0 GEMM 51 x 8192 x 2816, the thinnest cell, 0.971 vs llama.cpp). Read first: llama.cpp runs
+  kernel_mul_mm_q4_0 (64 weight rows x 32 tokens, 2 x 128 = 256 threadgroups, 51 rows padded to 64, weights dequantized
+  twice); MLX qmm_t 32x32 (512 threadgroups, same padding). Counters (prof-lokinfer counters 'gemm_q40 g26 qkv M=51
+  [2816x8192]', new kernel-bench case): ALU limiter 72 % while active, F32 utilization 68 %, buffer read 13 %, compute
+  occupancy 15 %: ALU-bound. Tried (all vs llama.cpp, CHAIN=4): q40_k64_unaligned 40,130 (32x32x64) 0.963 quiet vs 0.974
+  (tie, hot clock); small tiles (big_min_rows 64, 64x32 / 32x32) 1.004 / 1.052; 56-row tiles (pad 51 to 56, new
+  lk_q40_gemm_56xBN 1x4 / 1x2 instances + f16.q40_tile56) 56x64 1x4 1.046, 56x32 1x4 1.011, 56x64 1x2 1.028 vs 0.972:
+  all lost, code deleted. The 64x64 tile already holds all 51 rows in one M tile (weights dequantized once); padding
+  is not the limiter. 3 local tries without a win -> back online (simdgroup tile size / occupancy on M2).

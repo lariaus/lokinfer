@@ -531,6 +531,7 @@ def make_g4(m):
         return (x, *side)
     a = [lx, lg, lres] + [t for nm in LW for pair in LW[nm] for t in pair]
     mod = lk.compile(own, input_types=[T(v) for v in a], options=opts)
+    _save_lkm(mod, a)
 
     def f_own():
         mod(*a)
@@ -627,6 +628,7 @@ def make_g4moe(m):
     a = [lk.from_numpy(hn, device="gpu"), lk.from_numpy(gn, device="gpu")] + [
         lk.from_numpy(v, device="gpu") for w in Wt for v in w]
     mod = lk.compile(own, input_types=[T(v) for v in a], options=opts)
+    _save_lkm(mod, a)
 
     def f_own():
         mod(*a)

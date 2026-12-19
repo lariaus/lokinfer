@@ -36,7 +36,7 @@
     },
     {
      "status": "doing",
-     "title": "G26X.5 L1: 52 / 52 won by the CI rule; 51@1180 widened 0.983 -> 0.682 (split-KV); thinnest: qkv 51 0.971",
+     "title": "G26X.5 L1: 52 / 52 won by the CI rule; 51@1180 widened 0.983 -> 0.682 (split-KV); doing qkv 51 0.971 (tile tries lost, researching)",
      "eta_hours": 8
     },
     {

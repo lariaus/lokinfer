@@ -257,6 +257,7 @@ def cases(iphone: bool):
         out.append(g4moe_case(f"moe_experts g4moe M={m}", m))
     # the same gate_up shape as one dense Q4_0 GEMM (2026-12-19: the expert GEMMs' 5.9 vs the dense GEMMs' 8.5 TFLOPS)
     out.append(q40_gemv_case("gemm_q40 g26 expert-gu M=2048 [2816x1408]", 2816, 1408, False, 2048))
+    out.append(q40_gemv_case("gemm_q40 g26 qkv M=51 [2816x8192]", 2816, 8192, False, 51))  # G26X.5 thinnest L1 cell
     # Gemma 4 decode Q4_0 GEMVs (2026-12-15: issue-bound at the sustained decode clock)
     out.append(q40_gemv_case("gemv_q40 g4 gateup M=1 [5376x2x21504]", 5376, 21504, True))
     out.append(q40_gemv_case("gemv_q40 g4 down M=1 [21504x5376]", 21504, 5376, False))
