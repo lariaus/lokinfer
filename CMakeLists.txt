@@ -269,6 +269,7 @@ set(LOKINFER_UNIT_TEST_SOURCES
   tests/unit/test_text.cpp
   tests/unit/test_text_jinja.cpp
   tests/unit/test_text_reasoning.cpp
+  tests/unit/test_text_kv_ring.cpp
   tests/unit/test_audio.cpp
   tests/unit/test_speech.cpp
   tests/unit/test_capi_stt.cpp

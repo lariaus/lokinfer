@@ -100,13 +100,17 @@ class Tensor:
         return self.shape[0]
 
 
-def _wrap_array(a, device: str, copy: bool) -> Tensor:
-    return Tensor(_C.Tensor.from_array(a, device=device, copy=copy))
+def _wrap_array(a, device: str, copy: bool, alias: bool = False) -> Tensor:
+    return Tensor(_C.Tensor.from_array(a, device=device, copy=copy, alias=alias))
 
 
-def from_numpy(a: np.ndarray, device: str = "cpu", copy: bool = False) -> Tensor:
-    """Zero-copy for contiguous CPU arrays unless copy=True or device="gpu"."""
-    return _wrap_array(a, device, copy)
+def from_numpy(a: np.ndarray, device: str = "cpu", copy: bool = False, alias: bool = False) -> Tensor:
+    """Zero-copy for contiguous CPU arrays unless copy=True or device="gpu".
+
+    alias=True with device="gpu": a GPU tensor over the array's own memory (no copy, no Metal buffer yet), for graph
+    constants only: the executable wraps it zero-copy when it binds it, and lkm_split / a model folder export sees the
+    array's memory (models/gemma4/export_text.py references the weight files instead of copying them)."""
+    return _wrap_array(a, device, copy, alias)
 
 
 def from_torch(t, device: str | None = None, copy: bool = False) -> Tensor:

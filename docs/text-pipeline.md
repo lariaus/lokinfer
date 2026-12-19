@@ -29,9 +29,20 @@ in, streamed text out, on the Mac GPU and fully on the iPhone. Method and design
 `prefill.gpu.skel` + `prefill_kv.gpu.skel` (non-final chunks: no LM head) + `decode.gpu.skel` (graph skeletons with every target's tuned runtime options) over shared
 `blobs/<sha256>` weights.
 
+- **KV groups** (`kv_groups`, G31E): one graph input per group, `f16[layers, 2, rows, width]` in order; `rows` a number
+  = a ring (position p at row p % rows; its layers attend over the last `window` positions; rows >= window - 1 + the
+  prefill chunk), `"ctx"` = linear over the context. Prefix reuse checks every ring (`ringReusablePrefix`: the ring
+  must still hold the window before the common prefix, else start over). The older `kv` object = one linear group.
+- **Weights in place** (G31E): a `constants` entry may be `{"file", "offset", "size"}` instead of a blob path: a byte
+  range of another file, mapped once per file (`readModelSplit` with `ConstantRange`). The Gemma 4 folder references
+  the fold's `.npy` files this way (the folder is ~10 MB; no second copy on disk or in memory); re-export after a
+  re-fold. The export builds the graphs over `lk.from_numpy(arr, device="gpu", alias=True)` constants (a GPU tensor
+  over the memory-mapped array, wrapped zero-copy when bound) so `lkm_split` sees the file's own memory.
+
 ```
 .venv/bin/python -m models.llama3.export_text 1b     # llama-3.2-1b-instruct (~1 min, 2.5 GB)
 .venv/bin/python -m models.llama3.export_text 8b     # llama-3.1-8b-instruct (~4 min, 15 GB)
+.venv/bin/python -m models.gemma4.export_text        # gemma-4-31b-it-qat-q4_0 (~6 s, 10 MB: weights stay in the fold)
 ```
 
 ### Media input (audio models; S3, docs/impl-notes/qwen3-asr-e2e-plan.md)

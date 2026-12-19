@@ -7,6 +7,7 @@
 // (zero-copy, and page-aligned so the runtime can wrap them as no-copy
 // MTLBuffers).
 #pragma once
+#include <cstdint>
 
 #include <memory>
 #include <string>
@@ -41,5 +42,14 @@ struct LkmSplit {
 Expected<LkmSplit> lkmSplit(const Model& m);
 Expected<std::unique_ptr<Model>> readModelSplit(const std::string& skeletonPath,
                                                 const std::vector<std::string>& constantPaths);
+// The same with each constant a byte range of a file (size = UINT64_MAX: the whole file). Ranges of one file share one
+// mapping: a text model folder references the weights inside the fold's own files (no second copy on disk or in
+// memory; docs/impl-notes/gemma4-31b-e2e-plan.md "Zero-copy model folder").
+struct ConstantRange {
+  std::string path;
+  uint64_t offset = 0, size = UINT64_MAX;
+};
+Expected<std::unique_ptr<Model>> readModelSplit(const std::string& skeletonPath,
+                                                const std::vector<ConstantRange>& constants);
 
 }  // namespace lk

@@ -339,7 +339,21 @@ int main(int argc, char** argv) {
   if (a.dumpStats || a.verbose) {
     double peak = 0;
     const double fp = physFootprintGiB(&peak);
-    const double kvTok = 2.0 * man["kv"]["layers"].asInt() * man["kv"]["kv_heads"].asInt() * man["kv"]["head_dim"].asInt() * 2;
+    // KV bytes: per group (manifest kv_groups; the older "kv" = one linear group). A ring group holds at most its rows;
+    // KiB/tok = the growth of the linear groups
+    const int nTok = st.promptTokens + st.outputTokens, ctxN = (*model)->ctxSize();
+    double kvUsed = 0, kvAlloc = 0, kvTok = 0;
+    const auto addGroup = [&](double layers, double width, double rows) {
+      const double perTok = 2.0 * layers * width * 2;
+      kvUsed += perTok * (rows > 0 ? std::min<double>(nTok, rows) : nTok);
+      kvAlloc += perTok * (rows > 0 ? rows : ctxN);
+      if (rows <= 0) kvTok += perTok;
+    };
+    if (man["kv_groups"].isArray())
+      for (const auto& g : man["kv_groups"].array)
+        addGroup(g["layers"].asInt(), g["width"].asInt(), g["rows"].isNumber() ? g["rows"].asInt() : 0);
+    else
+      addGroup(man["kv"]["layers"].asInt(), man["kv"]["kv_heads"].asInt() * man["kv"]["head_dim"].asInt(), 0);
     std::fprintf(stderr, "[stats] model %s %s @ %s%s\n", man["model"].asString().c_str(), variant.c_str(), a.device.c_str(),
                  a.runs > 1 ? (" | median of " + std::to_string(results.size()) + " runs").c_str() : "");
     std::fprintf(stderr,
@@ -352,8 +366,7 @@ int main(int argc, char** argv) {
                  fmtMs(tpot, 2).c_str(), tpot > 0 ? fmtMs(1000.0 / tpot, 1).c_str() : "n/a", e2e / 1000,
                  text::finishName(res.finish));
     std::fprintf(stderr, "[stats] KV %.1f MiB used / %.1f MiB allocated (%.0f KiB/tok) | phys_footprint %.2f GiB (peak %.2f)\n",
-                 (st.promptTokens + st.outputTokens) * kvTok / (1 << 20), (*model)->ctxSize() * kvTok / (1 << 20),
-                 kvTok / 1024, fp, peak);
+                 kvUsed / (1 << 20), kvAlloc / (1 << 20), kvTok / 1024, fp, peak);
     if (a.verbose)
       std::fprintf(stderr, "[stats] decode steps: %d pipelined, %d synchronous | prefill chunks %d\n", st.pipelinedSteps,
                    st.syncSteps, st.prefillChunks);

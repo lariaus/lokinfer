@@ -1302,6 +1302,21 @@ Rules the API encodes:
     `slack ≥ K_spec_max + 1 + pipeline_depth` (≈ 16).
   - Option C: snapshot the live window at reuse points (required for multi-turn reuse past the window anyway).
   - **Recommendation:** B + C; A as a debug mode (`kv.swa_full`) for ring-vs-full tests.
+- **lokinfer's implementation (G31E.4, 2026-12-19, Gemma 4 31B).** The manifest lists `kv_groups` (sliding: 50
+  layers × 4096, a 2048-row ring, window 1024; global: 10 layers × 2048, `rows "ctx"`), one graph input each. R = 2048
+  = W + C with C = 1024 (the prefill chunk). Prefix reuse keeps the LCP only if every ring still holds the window
+  before it: `max(0, lcp − W + 1) ≥ live − R` (`ringReusablePrefix`), else it starts over. In the normal multi-turn
+  case the whole previous conversation is the prefix (lcp ≈ live), so this holds. Only an edit more than R − W + 1
+  tokens back costs a full re-prefill; snapshots (option C) would fix that, and are not built yet.
+- **Weights in place, no second copy (G31E.4).** A 16 GB fold plus a model folder of blobs would mean 32 GB of disk.
+  Instead, a manifest constant may be a `{file, offset, size}` range of the fold's own `.npy` files. The runtime maps
+  each file once and wraps page-rounded ranges for the GPU (`wrapConstantStorage`: an offset inside a page is fine).
+  So the folder is ~10 MB and memory holds the weights once: llama.cpp does the same with the GGUF's tensor offsets
+  (`llama_model_loader` maps the file, tensors point into it). Export trick: build the graphs over GPU *aliases* of
+  the memory-mapped arrays (`from_numpy(a, device="gpu", alias=True)`), so the split's constant views are the
+  mapping's addresses. Walk `.base` to the root `np.memmap`, because a slice of a memmap inherits its parent's
+  `offset`. First run: load 4.1 s cold, 23-token prompt TTFT 332 ms, decode 20.3 tok/s, phys_footprint 0.26 GiB, and
+  65 greedy tokens identical to the reference.
 
 ### Multi-turn reuse: longest common token prefix
 

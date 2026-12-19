@@ -25,6 +25,15 @@ class ChatTemplate;
 // Monotonic clock of every stamp (CLOCK_UPTIME_RAW, the mach_absolute_time timebase Metal's GPU timestamps use), ns.
 uint64_t nowNs();
 
+// Prefix reuse with ring KV groups (manifest "kv_groups": a group with `rows` > 0 keeps only the last `rows` positions,
+// position p at row p % rows, and its layers attend over the last `window` positions): a cache holding `live` positions
+// can continue at `lcp` only if every ring still holds positions lcp - window + 1 .. lcp - 1, i.e.
+// max(0, lcp - window + 1) >= live - rows; otherwise the reusable prefix is 0 (start over). rows 0 = linear: no limit.
+struct KvRing {
+  int64_t rows = 0, window = 0;
+};
+size_t ringReusablePrefix(size_t lcp, size_t live, const std::vector<KvRing>& rings);
+
 enum class Finish { None, Eos, Stop, Length, Context, Interrupt, Error };
 const char* finishName(Finish f);
 

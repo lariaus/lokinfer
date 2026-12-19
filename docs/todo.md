@@ -155,7 +155,7 @@ Forward pass already ported + optimized (Gemma 4 31B port). Shares tokenizer + t
       "reasoning", result.reasoning, chat shows thoughts dimmed); golden ids through the folder: in .7): render byte-identical to the reference (system / user / assistant,
       multi-turn, thinking on / off (Gemma 4 thinking channel), tool / system turns as the template defines), stop ids from generation_config, raw / no-template mode
       Search online first: Gemma 4 chat_template.jinja (turn markers, thinking), llama.cpp common/chat.cpp gemma handling
-- [ ] G31E.4 model folder + KV / state: export the text package from the GGUF (opt graph, runtime_options.json),
+- [x] G31E.4 model folder + KV / state (13:20: models/gemma4/export_text.py, 10 MB folder referencing the fold in place ({file, offset, size} constants, from_numpy alias=True), kv_groups + ring-aware prefix reuse; first greedy run = the 65-token golden, 20.3 tok/s, TTFT 332 ms; unit tests ranged constants CPU/GPU + ring reuse + alias; text suite 208 passed): export the text package from the GGUF (opt graph, runtime_options.json),
       KV: 50 sliding layers (ring buffer, window 1024) + 10 global layers (k_eq_v, head 512); chunked prefill, extend on an existing cache, measured memory budget; unit tests
       Search online first: llama.cpp SWA cache (llama-kv-cache-iswa), mlx-lm RotatingKVCache, Gemma 3/4 sliding-window cache notes
 - [ ] G31E.5 generation loop: greedy + sampler set, stop ids / strings, UTF-8-safe streaming, interrupt, multi-turn

@@ -624,14 +624,30 @@ Expected<std::vector<std::pair<uint64_t, uint64_t>>> lkmConstantRanges(const std
 
 Expected<std::unique_ptr<Model>> readModelSplit(const std::string& skeletonPath,
                                                 const std::vector<std::string>& constantPaths) {
+  std::vector<ConstantRange> r;
+  r.reserve(constantPaths.size());
+  for (const std::string& p : constantPaths) r.push_back({p});
+  return readModelSplit(skeletonPath, r);
+}
+
+Expected<std::unique_ptr<Model>> readModelSplit(const std::string& skeletonPath,
+                                                const std::vector<ConstantRange>& constants) {
   auto sk = mapFile(skeletonPath);
   if (!sk) return sk.status();
   if (!sk->bytes) return Status::error("lkm: file too small");
   std::vector<SplitConstant> split;
-  split.reserve(constantPaths.size());
-  for (const std::string& p : constantPaths) {
-    auto c = mapFile(p);
+  split.reserve(constants.size());
+  for (const ConstantRange& r : constants) {
+    auto c = mapFile(r.path);
     if (!c) return c.status();
+    if (r.offset != 0 || r.size != UINT64_MAX) {
+      const uint64_t n = r.size == UINT64_MAX ? c->size - std::min<uint64_t>(r.offset, c->size) : r.size;
+      if (r.offset > c->size || n > c->size - r.offset)
+        return Status::error("constant range " + std::to_string(r.offset) + "+" + std::to_string(n) + " outside " + r.path +
+                             " (" + std::to_string(c->size) + " bytes)");
+      c->bytes = n ? c->bytes + r.offset : nullptr;
+      c->size = n;
+    }
     split.push_back(std::move(*c));
   }
   return decode(sk->bytes, sk->size, sk->owner, &split);

@@ -235,3 +235,61 @@ TEST_CASE("binary: GPU model runs straight from mmapped weights", "[binary][gpu]
     for (int i = 0; i < 6; ++i) CHECK(static_cast<const float*>(out[0].data())[i] == x[i] + kW[i]);
   }
 }
+
+// Ranged constants (text model folders reference weights inside the fold's own files): the constant's bytes are a
+// range of a bigger file at an offset that is not page-aligned; CPU and GPU runs read exactly that range.
+TEST_CASE("binary: split read with constant byte ranges", "[binary][gpu]") {
+  for (const char* dev : {"cpu", "gpu"}) {
+    const std::string text = std::string(R"(model {
+  init {
+    return
+  }
+  exec(%x: tensor<f32[2, 3]>) {
+    %w = const.internal @"w" {device = ")") + dev + R"("} : tensor<f32[2, 3]>
+    %o = kernel "add_f32_)" + dev + R"("(%x, %w) : tensor<f32[2, 3]>
+    return %o
+  }
+}
+)";
+    auto m = parseOk(text.c_str());
+    attachW(*m);
+    REQUIRE(runPasses(*m, defaultPipeline()).isOk());
+    auto split = lkmSplit(*m);
+    REQUIRE(split.isOk());
+    REQUIRE(split->constants.size() == 1);
+    const auto dir = std::filesystem::temp_directory_path();
+    const std::string skel = (dir / ("lokinfer_range_skel_" + std::to_string(getpid()))).string();
+    const std::string fold = (dir / ("lokinfer_range_fold_" + std::to_string(getpid()))).string();
+    {
+      std::FILE* f = std::fopen(skel.c_str(), "wb");
+      REQUIRE(f);
+      std::fwrite(split->skeleton.data(), 1, split->skeleton.size(), f);
+      std::fclose(f);
+      // a 4096 + 132 byte prefix of junk, w, junk after: the range is neither at the file start nor page-aligned
+      std::vector<uint8_t> bytes(4096 + 132, 0xAB);
+      const auto [p, n] = split->constants[0];
+      bytes.insert(bytes.end(), p, p + n);
+      bytes.insert(bytes.end(), 100, 0xCD);
+      f = std::fopen(fold.c_str(), "wb");
+      REQUIRE(f);
+      std::fwrite(bytes.data(), 1, bytes.size(), f);
+      std::fclose(f);
+    }
+    const uint64_t n = split->constants[0].second;
+    auto bad = readModelSplit(skel, std::vector<ConstantRange>{{fold, 4096 + 132 + 100 + 1, n}});
+    CHECK_FALSE(bad.isOk());  // past the end of the file
+    auto loaded = readModelSplit(skel, std::vector<ConstantRange>{{fold, 4096 + 132, n}});
+    std::remove(skel.c_str());
+    std::remove(fold.c_str());
+    INFO(loaded.status().message());
+    REQUIRE(loaded.isOk());
+    std::shared_ptr<Model> model(loaded.take());
+    auto e = rt::Executable::create(model, {});
+    REQUIRE(e.isOk());
+    std::vector<float> x = {10, 20, 30, 40, 50, 60};
+    rt::TensorView in[] = {{x.data(), DType::F32, {2, 3}}};
+    std::vector<rt::OwnedTensor> out;
+    REQUIRE((*e)->run(in, out).isOk());
+    for (int i = 0; i < 6; ++i) CHECK(static_cast<const float*>(out[0].data())[i] == x[i] + kW[i]);
+  }
+}

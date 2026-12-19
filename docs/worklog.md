@@ -2802,3 +2802,4 @@ Night (phone back, autonomous):
 - 12:58-13:00: G31E.1 reference: models/gemma4/pipeline_reference.py + tests/data/text/gemma4 goldens.
 - 13:00-13:05: G31E.2 tokenizer: SPM BPE scheme (C++ + Python converters, encoder, kind-4 byte rows); 0 mismatches on goldens + fuzz; faster than HF.
 - 13:05-13:08: G31E.3: template.thinking consumed (--think on both CLIs), ReasoningSplitter + pipeline channels + chat display, unit tests; text suite 207 passed.
+- 13:08-13:20: G31E.4 model folder: export with weights referenced in the fold (no copy; 10 MB folder), kv_groups + ring-aware LCP, decode/no_head graphs; first greedy run identical to the 65-token golden (20.3 tok/s).

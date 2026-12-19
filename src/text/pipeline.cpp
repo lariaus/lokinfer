@@ -8,7 +8,6 @@
 // kvIds.size(). After a request the committed output's last token may or may not be in kvIds: with pipelining the
 // step that fed it has run (its K/V is written), synchronously it has not.
 #include "lokinfer/text/pipeline.h"
-#include "lokinfer/text/reasoning.h"
 
 #define ACCELERATE_NEW_LAPACK
 #include <Accelerate/Accelerate.h>
@@ -28,9 +27,17 @@
 #include "lokinfer/runtime/runtime.h"
 #include "lokinfer/text/jinja.h"
 #include "lokinfer/text/postprocess.h"
+#include "lokinfer/text/reasoning.h"
 #include "lokinfer/text/stop.h"
 
 namespace lk::text {
+
+size_t ringReusablePrefix(size_t lcp, size_t live, const std::vector<KvRing>& rings) {
+  for (const KvRing& g : rings)
+    if (g.rows > 0 && std::max<int64_t>(0, static_cast<int64_t>(lcp) - g.window + 1) < static_cast<int64_t>(live) - g.rows)
+      return 0;
+  return lcp;
+}
 
 uint64_t nowNs() { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 
@@ -80,8 +87,19 @@ rt::TensorView storageView(const std::shared_ptr<rt::Storage>& s, size_t off, DT
 
 Expected<std::shared_ptr<rt::Executable>> loadGraph(const std::string& dir, const json::Value& g,
                                                     const std::map<std::string, std::string>& settings) {
-  std::vector<std::string> consts;
-  for (const auto& c : g["constants"].array) consts.push_back(dir + "/" + c.asString());
+  // a constant is a blob file of the folder ("blobs/<sha256>") or a byte range of another file ({"file", "offset",
+  // "size"}: the fold's own weight files, absolute or relative to the folder; no second copy of the weights)
+  std::vector<ConstantRange> consts;
+  for (const auto& c : g["constants"].array) {
+    if (c.isString()) {
+      consts.push_back({dir + "/" + c.asString()});
+      continue;
+    }
+    const std::string& f = c["file"].asString();
+    if (f.empty()) return Status::error("graph constant: a blob path or {file, offset, size} is expected");
+    consts.push_back({f[0] == '/' ? f : dir + "/" + f, static_cast<uint64_t>(c["offset"].asInt()),
+                      static_cast<uint64_t>(c["size"].asInt())});
+  }
   auto m = readModelSplit(dir + "/" + g["skeleton"].asString(), consts);
   if (!m) return m.status();
   rt::RuntimeOptions ro;
@@ -142,7 +160,14 @@ struct TextModel::Impl {
   std::shared_ptr<rt::Executable> prefillTok;
   std::vector<int32_t> stop;
   std::vector<uint8_t> isStop;  // by id
-  int layers = 0, kvWidth = 0, chunk = 2048, ctx = 8192, maxPos = 131072, depth = 1;
+  // KV groups, one graph input each, in order (manifest "kv_groups"; the older "kv" object = one linear group):
+  // f16[layers, 2, rows, width]; rows 0 = the context (linear), else a ring of `rows` rows whose layers attend over the
+  // last `window` positions (sequence position p at row p % rows)
+  struct KvGroup {
+    int layers = 0, width = 0, rows = 0, window = 0;
+  };
+  std::vector<KvGroup> kv;
+  int chunk = 2048, ctx = 8192, maxPos = 131072, depth = 1;
   int64_t vocab = 0;
   std::string bos, eos, tmplError;
   // Audio input (manifest inputs.audio + inputs.audio_encoder; docs/impl-notes/qwen3-asr-e2e-plan.md "S3 design").
@@ -208,8 +233,20 @@ Expected<std::shared_ptr<TextModel>> TextModel::load(const std::string& dir, con
   for (int32_t id : m.stop)
     if (id >= 0 && static_cast<size_t>(id) < m.isStop.size()) m.isStop[static_cast<size_t>(id)] = 1;
   const json::Value& kv = m.man["kv"];
-  m.layers = static_cast<int>(kv["layers"].asInt());
-  m.kvWidth = static_cast<int>(kv["kv_heads"].asInt() * kv["head_dim"].asInt());
+  if (m.man["kv_groups"].isArray()) {
+    for (const auto& g : m.man["kv_groups"].array) {
+      Impl::KvGroup k;
+      k.layers = static_cast<int>(g["layers"].asInt());
+      k.width = static_cast<int>(g["width"].asInt());
+      k.rows = g["rows"].isNumber() ? static_cast<int>(g["rows"].asInt()) : 0;  // "ctx" = linear
+      k.window = static_cast<int>(g["window"].asInt(0));
+      if (k.layers <= 0 || k.width <= 0 || k.rows < 0 || (k.rows > 0 && k.window <= 0))
+        return Status::error(dir + ": manifest kv_groups: layers, width > 0; a ring (rows > 0) needs a window");
+      m.kv.push_back(k);
+    }
+  } else {
+    m.kv.push_back({static_cast<int>(kv["layers"].asInt()), static_cast<int>(kv["kv_heads"].asInt() * kv["head_dim"].asInt()), 0, 0});
+  }
   m.vocab = m.man["vocab"].asInt();
   m.chunk = static_cast<int>(m.man["prefill_chunk"].asInt(2048));
   m.maxPos = static_cast<int>(m.man["max_positions"].asInt(131072));
@@ -346,7 +383,8 @@ struct Session::Impl {
   std::shared_ptr<TextModel> model;
   std::vector<int32_t> kvIds;
   std::vector<uint64_t> kvKeys;  // media key per cached position (0 / absent = text): prefix reuse compares both
-  std::shared_ptr<rt::Storage> kv, logits, ring;
+  std::vector<std::shared_ptr<rt::Storage>> kv;  // one per KV group
+  std::shared_ptr<rt::Storage> logits, ring;
   // encoder outputs of recent media items by content key (a repeated clip / the next real-time update skips the encoder)
   // (LRU, most recent last; S8: a real-time stream hits every finished window at every update, so it is bounded by
   // bytes, not by a count of items)
@@ -364,12 +402,15 @@ struct Session::Impl {
 
   Status ensureBuffers() {
     const TextModel::Impl& m = model->impl();
-    if (!kv) {
+    if (kv.empty()) {
       // not zero-filled: kernels read only the first pos + T rows of each plane (details doc "Measured-memory
       // budgeting"); the pages become resident as they are written
-      const size_t bytes = static_cast<size_t>(m.layers) * 2 * static_cast<size_t>(m.ctx) * m.kvWidth * 2;
-      kv = rt::allocateStorage(bytes, gpu());
-      if (!kv || !kv->mtlBuffer) return Status::error("out of GPU memory for the KV cache");
+      for (const auto& g : m.kv) {
+        const size_t bytes = static_cast<size_t>(g.layers) * 2 * static_cast<size_t>(g.rows ? g.rows : m.ctx) * g.width * 2;
+        auto st = rt::allocateStorage(bytes, gpu());
+        if (!st || !st->mtlBuffer) return Status::error("out of GPU memory for the KV cache");
+        kv.push_back(std::move(st));
+      }
     }
     if (!logits) {
       logits = rt::allocateStorage(static_cast<size_t>(m.vocab) * 4, gpu());
@@ -381,9 +422,14 @@ struct Session::Impl {
     }
     return Status::ok();
   }
-  rt::TensorView kvView() const {
+  std::vector<rt::TensorView> kvViews() const {
     const TextModel::Impl& m = model->impl();
-    return storageView(kv, 0, DType::F16, {m.layers, 2, m.ctx, m.kvWidth});
+    std::vector<rt::TensorView> v;
+    for (size_t i = 0; i < m.kv.size(); ++i) {
+      const auto& g = m.kv[i];
+      v.push_back(storageView(kv[i], 0, DType::F16, {g.layers, 2, g.rows ? g.rows : m.ctx, g.width}));
+    }
+    return v;
   }
   rt::TensorView ringView(int slot) const { return storageView(ring, static_cast<size_t>(slot) * 8, DType::I64, {1}); }
 };
@@ -551,6 +597,11 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
     const size_t n = std::min(s.kvIds.size(), prompt.size() - 1);
     const auto keyAt = [](const std::vector<uint64_t>& k, size_t i) { return i < k.size() ? k[i] : 0; };
     while (lcp < n && s.kvIds[lcp] == prompt[lcp] && keyAt(s.kvKeys, lcp) == keyAt(keys, lcp)) ++lcp;
+    // ring groups: start over when a ring no longer holds the window before lcp (ring snapshots would avoid it:
+    // details doc "Multi-turn reuse")
+    std::vector<KvRing> rings;
+    for (const auto& g : m.kv) rings.push_back({g.rows, g.window});
+    lcp = ringReusablePrefix(lcp, s.kvIds.size(), rings);
   }
   s.kvIds.resize(lcp);
   s.kvKeys.resize(std::min(s.kvKeys.size(), lcp));
@@ -559,7 +610,7 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
   st.t.tokenized = nowNs();
 
   // 3. chunked prefill of prompt[lcp:]; the last chunk's last-row logits pick token 0
-  rt::TensorView kvv = s.kvView();
+  const std::vector<rt::TensorView> kvv = s.kvViews();
   rt::TensorView lv = storageView(s.logits, 0, DType::F32, {1, m.vocab});
   std::vector<int64_t> ids64(prompt.begin(), prompt.end());
   std::vector<rt::OwnedTensor> out;
@@ -604,7 +655,8 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
     // the final chunk of a greedy request, and (no prefill_kv graph) its non-final chunks too: their token is
     // overwritten by the next chunk's (2026-12-10: they ran the logits head and discarded it)
     const bool tokChunk = tokOut && (e == P || !kvOnly);
-    std::vector<rt::TensorView> in{view(ids64.data() + b, DType::I64, {e - b}), view(&pos, DType::I64, {1}), kvv};
+    std::vector<rt::TensorView> in{view(ids64.data() + b, DType::I64, {e - b}), view(&pos, DType::I64, {1})};
+    in.insert(in.end(), kvv.begin(), kvv.end());
     if (kvOnly ? m.prefillKvMedia : tokChunk ? m.prefillTokMedia : m.prefillMedia) in.insert(in.begin() + 1, rowsView(k, k + nk));
     out.clear();
     if (kvOnly)
@@ -726,7 +778,8 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
     int32_t tok = tok0;
     for (bool finished = commit(tok); !finished; finished = commit(tok)) {
       int64_t id64 = tok, pos = P + st.outputTokens - 1;
-      std::vector<rt::TensorView> in{view(&id64, DType::I64, {1}), view(&pos, DType::I64, {1}), kvv};
+      std::vector<rt::TensorView> in{view(&id64, DType::I64, {1}), view(&pos, DType::I64, {1})};
+      in.insert(in.end(), kvv.begin(), kvv.end());
       if (m.prefillMedia) in.insert(in.begin() + 1, dummyRows);
       out.clear();
       LK_RETURN_IF_ERROR(m.prefill->run(in, out, std::span<const rt::TensorView>(&lv, 1)));
@@ -744,8 +797,8 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
     const auto mayLaunch = [&](int i) { return i < maxOut && P + i - 1 < m.ctx; };  // writes P + i - 1, makes token i
     const auto enqueue = [&](int i) -> Status {
       poss[i % Impl::kRing] = P + i - 1;
-      const std::array<rt::TensorView, 3> in{s.ringView((i - 1) % Impl::kRing), s.ringView(Impl::kRing + i % Impl::kRing),
-                                             kvv};
+      std::vector<rt::TensorView> in{s.ringView((i - 1) % Impl::kRing), s.ringView(Impl::kRing + i % Impl::kRing)};
+      in.insert(in.end(), kvv.begin(), kvv.end());
       const std::array<rt::TensorView, 1> outs{s.ringView(i % Impl::kRing)};
       auto tk = m.decode->runAsync(in, outs);
       if (!tk) return tk.status();

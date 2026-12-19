@@ -133,7 +133,10 @@ PyTensor emptyTensor(std::vector<int64_t> shape, DType dtype, bool gpu) {
 // Imports any DLPack/buffer-protocol array. CPU arrays: zero-copy view when
 // contiguous and copy=False and the device matches; GPU (Metal) arrays: the
 // DLPack data is the id<MTLBuffer> (torch MPS), wrapped zero-copy.
-PyTensor fromArray(nb::object obj, const std::string& device, bool copy) {
+// alias=True (device "gpu", contiguous CPU array): a GPU tensor over the host memory itself, no Metal buffer yet. For
+// graph constants: the executable wraps such a constant zero-copy when it binds it (wrapConstantStorage), and lkm_split
+// returns views of the array's own memory (a model folder can then reference a weight file instead of copying it).
+PyTensor fromArray(nb::object obj, const std::string& device, bool copy, bool alias) {
   auto a = nb::cast<nb::ndarray<nb::ro>>(obj);
   bool wantGpu = device == "gpu";
   PyTensor t;
@@ -162,7 +165,10 @@ PyTensor fromArray(nb::object obj, const std::string& device, bool copy) {
     return t;
   }
   if (a.device_type() != nb::device::cpu::value) throw nb::value_error("unsupported array device");
-  if (!copy && contiguous && !wantGpu) {
+  if (alias && (!wantGpu || copy || !contiguous))
+    throw nb::value_error("alias=True needs device=\"gpu\", copy=False and a contiguous array");
+  if (!copy && contiguous && (!wantGpu || alias)) {
+    t.gpu = wantGpu;
     t.data = const_cast<void*>(a.data());
     t.owner = std::shared_ptr<void>(new nb::object(obj), [](void* p) {
       nb::gil_scoped_acquire g;
@@ -488,7 +494,8 @@ NB_MODULE(_lokinfer, mod) {
       .def_static("empty", [](std::vector<int64_t> shape, const std::string& dtype, const std::string& device) {
         return emptyTensor(std::move(shape), parseDTypeOrThrow(dtype), device == "gpu");
       })
-      .def_static("from_array", &fromArray, nb::arg("array"), nb::arg("device") = "cpu", nb::arg("copy") = false)
+      .def_static("from_array", &fromArray, nb::arg("array"), nb::arg("device") = "cpu", nb::arg("copy") = false,
+                  nb::arg("alias") = false)
       .def("array", &toArray)
       .def("metal_array", &toMetalArray)
       .def_prop_ro("shape", [](const PyTensor& t) { return t.shape; })

@@ -192,7 +192,7 @@ def runtime_options(target: str) -> dict:
     return lk.runtime_options("gemma4", target)
 
 
-def build_generate(sd: dict, variant: str = "basic", options: dict | None = None):
+def build_generate(sd: dict, variant: str = "basic", options: dict | None = None, token_io: bool = False):
     import lokinfer as lk
     from lokinfer.graph import current_graph
     from lokinfer.ops._def import _as_value
@@ -213,7 +213,8 @@ def build_generate(sd: dict, variant: str = "basic", options: dict | None = None
         return F.dequant_q40_f16_gpu(c(name + ".q"), c(name + ".s"), transpose=True)
 
     if variant == "opt":
-        return _build_opt(sd, options)
+        return _build_opt(sd, options, token_io)
+    assert not token_io, "token_io: the opt graph"
 
     def fn(ids, pos, kv_s, kv_g):
         inv_s, inv_g = c("rope.inv_s"), c("rope.inv_g")
@@ -255,7 +256,11 @@ def build_generate(sd: dict, variant: str = "basic", options: dict | None = None
                                        lk.MutableType(lk.f16, [cfg.n_global, 2, P, Wg])], options=options)
 
 
-def _build_opt(sd: dict, options: dict | None):
+def _build_opt(sd: dict, options: dict | None, token_io: bool = False):
+    """The opt graph. E2E variants (models/gemma4/export_text.py): token_io = the decode step of the text pipeline
+    (ids i64[1] read on the GPU only: the previous step's output; -> i64[1], the argmax of the soft-capped logits, ties
+    to the first index like the prefill path's host argmax); options model.no_head = "1": a non-final prefill chunk
+    (only the KV writes matter: no final norm / LM head, the last hidden rows are the unread output)."""
     import lokinfer as lk
     from lokinfer.graph import current_graph
     from lokinfer.ops._def import _as_value
@@ -270,7 +275,8 @@ def _build_opt(sd: dict, options: dict | None):
     # model.fuse_qkv (default 1; 2026-12-16): decode rows run the q / k / v norms + RoPE + cache row inside the attention
     # kernel (attention_qkv_g4_dec; one dependent dispatch less per layer); 0 = qkv_norm_rope_kv_g4 + attention_g4_dec
     fq = options.pop("model.fuse_qkv", "1") != "0"
-    T, P, R = lk.Sym("T"), lk.Sym("P"), lk.Sym("R")  # R: the sliding layers' ring rows (kv_cache_opt)
+    no_head = options.pop("model.no_head", "0") == "1"
+    T, P, R = (1 if token_io else lk.Sym("T")), lk.Sym("P"), lk.Sym("R")  # R: the sliding layers' ring rows (kv_cache_opt)
     Ws, Wg = cfg.kv_s * cfg.hd_s, cfg.kv_g * cfg.hd_g
     scalars = [float(v) for v in np.asarray(sd["scalars"])]
 
@@ -283,7 +289,8 @@ def _build_opt(sd: dict, options: dict | None):
 
     def fn(ids, pos, kv_s, kv_g):
         inv_s, inv_g = c("rope.inv_s"), c("rope.inv_g")
-        h = F.embedding_q40_scaled_f16_gpu(lk.ops.to_gpu(ids), *qw("embed"), float(np.float32(math.sqrt(cfg.d))))
+        h = F.embedding_q40_scaled_f16_gpu(ids if token_io else lk.ops.to_gpu(ids), *qw("embed"),
+                                           float(np.float32(math.sqrt(cfg.d))))
         si = gi = 0
         y = F.rmsnorm_g4_f16_gpu(h, c("layer.0.ln1.g"), cfg.eps) if nn else None
         for i in range(cfg.layers):
@@ -324,8 +331,13 @@ def _build_opt(sd: dict, options: dict | None):
                 m = F.rmsnorm_gemm_geglu_q40_opt_f16_gpu(h, c(p + "ln2.g"), *qw(p + "gateup"), cfg.eps)
                 h = F.postnorm_add_g4_f16_gpu(F.gemm_q40_opt_f16_gpu(m, *qw(p + "down")), c(p + "post_ffn.g"), h,
                                               cfg.eps, scalars[i])
+        if no_head:
+            return h
         normed = y if nn else F.rmsnorm_g4_f16_gpu(h, c("norm.g"), cfg.eps)
-        return lk.ops.to_cpu(F.softcap_f32_gpu(F.lm_head_last_q40_opt_f16_gpu(normed, *qw("embed")), cfg.softcap))
+        logits = F.softcap_f32_gpu(F.lm_head_last_q40_opt_f16_gpu(normed, *qw("embed")), cfg.softcap)
+        if token_io:
+            return lk.ops.f16_gpu.argmax_f32_gpu(logits)
+        return lk.ops.to_cpu(logits)
 
     return lk.compile(fn, input_types=[lk.TensorType(lk.i64, [T]), lk.TensorType(lk.i64, [1]),
                                        lk.MutableType(lk.f16, [cfg.layers - cfg.n_global, 2, R, Ws]),
