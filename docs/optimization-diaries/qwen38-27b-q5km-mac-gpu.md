@@ -828,3 +828,10 @@ gated_delta_net.metal; mlx-lm 0.32.2 kernels/gated_delta.py, models/qwen3_5; MLX
   415 us (0.820 -> 0.768), qo 373 -> 347, zout 371 -> 346 (-7 %); q5k gate 443 -> 430, gatedown 932 -> 914,
   nk12288_5120 324 -> 316, qkv 266 -> 259, qo / zout -0.5 %; q4k gatedown 855 -> 823, qkv 260.5 -> 249.7 (-4 %).
   Tests: kernels 1536 passed, test_qwen38 --run-slow 7 passed. L1 154 / 154 (geomean 0.753).
+- Q5_K bit merge in the few-row loader again, now on top of the unit fold (patterns all in 2^-24 units, su = 2^24):
+  73 -> 71 GPRs (640 -> 704 threads), 402 -> 396 instructions (swiglu / 4x2 634 -> 620 / 611 -> 597). 16-row L1:
+  gate 430.2 -> 424, gatedown 915 -> 896, nk12288_5120 316 -> 311, qkv 259 -> 256, qo 364.5 -> 354, zout 365 -> 355
+  (-1.2 .. -3 %). The merge that lost at 01:00 lost on registers; the fold freed them. Tests: kernels 1536,
+  test_qwen38 --run-slow 7 passed.
+- L2 prefill 16 after the unit fold (not recorded, 2 rounds): ours 178.0 vs MLX 209.8 ms (0.849; recorded 181.8 vs
+  216.9).

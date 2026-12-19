@@ -216,7 +216,7 @@ the recorded page and agrees.
       gain, dropped. Next: prefill 16 profile (smallest prefill margin, 0.838 vs MLX).
       Status 00:33: prefill 16 profile: 16-row q5k / q6k GEMMs 70 %. Few-row loader: Q6_K bits merged (16-row cells
       -2.5..-4.9 %); Q5_K merge lost (+1.7 %), kept the old path. Tiled loader (128+ rows) merge racing.
-      Status 01:45: tiled loader merge equal at 128 / 512 (kept). Few-row loader ALU-bound (counters 81 %): the subnormal
+      Status 01:39: tiled loader merge equal at 128 / 512 (kept). Few-row loader ALU-bound (counters 81 %): the subnormal
       unit folded into the scale (bit-identical): 16-row q6k -7 %, q5k -0.5..-2.7 %, q4k -4 %. L1 154 / 154 (0.753).
       Next: re-measure L2 prefill 16 / 128 (both engines), then decode energy.
 - [ ] Q38.16 doc sweep (docs/models/qwen38.md, how-to-port-model-details.md, diaries, guide details) + full Mac tests
