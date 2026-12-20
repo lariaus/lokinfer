@@ -3120,3 +3120,10 @@ Night (phone back, autonomous):
   beta, decay into a scratch f32[T, 384]) + lk_mn5_gdp_rec_b (s . k0 / k1 / k2 / q as 4 independent reductions, the 3
   Householder steps in scalars): gdp_rec 0.905 / 0.901 -> 0.307 / 0.299. Error vs float64 unchanged (2e-7). Tests 63 +
   model test passed.
+- 23:20-23:34 MN5.13 Q8_0 split-K register prefetch (research agent: llama.cpp's mul_mm loads the next step before
+  its barrier; the steel order exposes the device latency every K step): lk_q80_gemm_skp_64x64 (full 64x64 tiles;
+  x run of 16 halves + 16 weight bytes + scale per thread held in registers across the MMA), option f16.q80_sk_pf,
+  bit-identical. One process, Q8_0 cells at 512 / 1024: -1.3..-2.6 % on every cell (gdp_gate 512 0.908 -> 0.889,
+  latent_down 1024 0.915 -> 0.896); with it f16.q8_splitk_smax 6: latent_down 512 0.925 -> 0.898. Both into
+  MN5_OPTIONS. Tests: q80 matrix + MN5 1229 passed; model test passed (route agreement 0.998 / 0.986 / 0.988).
+- 23:24 MN5.13 full L1 record (perf/l1/mn5-mac-l1.jsonl, scorecard): 81 / 82 won, 80 / 82 <= 0.90; left experts 512 (1.039), lm_head 1 (0.955).

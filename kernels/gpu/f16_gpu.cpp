@@ -2444,6 +2444,7 @@ struct Q8Psos {
   // split-K (f16.q8_splitk = target threadgroups, 0 = off): non-SwiGLU direct GEMMs whose tile grid is below it
   int skTarget = 0;
   MTL::ComputePipelineState* sk[2] = {};  // [32x32, 64x64]
+  MTL::ComputePipelineState* skp = nullptr;  // f16.q80_sk_pf: Q8_0 64x64 full tiles with a register prefetch
   int skMaxS = 8;   // f16.q8_splitk_smax: most K slices (MLX qmm_splitk: up to 512 / tiles)
   int skSmallN = 0; // f16.q8_splitk_small_n: N <= this splits on 32x32 tiles even at big-tile rows
   int skMinK = 0;    // f16.q8_splitk_min_k: only GEMMs with K >= this split K (2026-12-19, Gemma 4 26B global o)
@@ -2747,6 +2748,9 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
       s->skReduce = pc.gpu->pipeline("lk_f16o_sk_reduce");
       s->skBuf = sharedSkBuffer(pc);
       if (!s->sk[0] || !s->sk[1] || !s->skReduce || !s->skBuf) st = Status::error("f16.q8_splitk: missing pipelines / buffer");
+      if (st.isOk() && q80 && !hd && kernelSetting(pc, "f16.q80_sk_pf", "0") == "1" &&
+          !(s->skp = pc.gpu->pipeline("lk_q80_gemm_skp_64x64")))
+        st = Status::error("missing lk_q80_gemm_skp_64x64");
     }
     if (const std::string tb = kernelSetting(pc, "f16.q8_tile_big", "64x64"); tb == "128x64") {
       s->bigBm = 128, s->bigBn = 64, s->bigThreads = 256;
@@ -2887,7 +2891,9 @@ bool encodeGemmQ8Sk(GpuContext& g, const Q8Psos& s, const BufRef& x, const BufRe
   g.bind(3, static_cast<MTL::Buffer*>(bi.mtlBuffer), bi.offset);
   g.bind(4, s.skBuf, 0);
   g.bindParams(5, &p, sizeof p);
-  g.dispatchThreadgroups(s.sk[big ? 1 : 0], u32(tn), u32(tm), u32(S), 128, 1, 1);
+  MTL::ComputePipelineState* pso = s.sk[big ? 1 : 0];
+  if (big && s.skp && m % 64 == 0 && n % 64 == 0) pso = s.skp;
+  g.dispatchThreadgroups(pso, u32(tn), u32(tm), u32(S), 128, 1, 1);
   g.addWork(2.0 * m * n * k);
   const uint32_t r[4] = {u32(m) * u32(n), u32(S), res ? 1u : 0u, 0u};
   g.beginDispatch();  // reads the partials: barrier by default

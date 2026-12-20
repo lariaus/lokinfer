@@ -250,3 +250,8 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
 - Q8_0 split-K GEMM at 512 / 1024 rows (latent_down N 768, gdp_gate N 1536, K 3072): ~8.3 TFLOPS effective, about
   76 % of the M2 Max's f16 MMA peak. A last-arriving-slice fixup (no reduce dispatch, bit-identical) lost on all 14 Q8_0
   cells (+1..9 %: the serial per-tile sum lands in the kernel's tail); the exact half dequant lost 1 %.
+- The Q8_0 split-K tile then gained from the load order instead: llama.cpp's mul_mm loads (and dequantizes) the next
+  K step into registers before its barrier, while the steel loop does barrier -> device loads -> barrier -> MMA, so
+  the load latency is exposed at every step. A prefetching 64x64 split-K tile (each thread holds its next x run of 16
+  halves and 16 weight bytes + scale across the MMA; full tiles only) was bit-identical and 1.3-2.6 % faster on every
+  Q8_0 cell at 512 / 1024 rows. With it, 6 K slices instead of 8 at latent_down 512 rows (96 tiles): 0.925 -> 0.898.

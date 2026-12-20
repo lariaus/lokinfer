@@ -11,97 +11,100 @@ llama.cpp op doing the same work (its unfused elementwise ops, concats and state
 512, 1024 (ours prefills 1024-row chunks); attention and indexer at the export's 4096-cell context (ours: position
 4095, top-2048 keys). Ratio = ours / llama.cpp GPU time (< 1 = lokinfer faster). MLX op references: open.
 
-## Scorecard (23:05): 81 / 82 won, 73 / 82 at <= 0.90 (the gate)
+## Scorecard (23:24): 81 / 82 won, 80 / 82 at <= 0.90 (the gate)
 
-Gate (user 12-20): every cell <= 0.90 before Level 2. Router rows re-measured 23:06 (split K + half tiles), gdp_rec 23:18 (batched form): 77 / 82 <= 0.90. Above it: experts 512 (1.041), lm_head 1 (0.967), latent_down 512 (0.952), latent_down 1024 (0.915), gdp_gate 512 (0.907).
-Since 22:23: gated_norm vectorized (1024: 0.985 -> 0.17), Q8_0 split K (MN5 options f16.q8_splitk 1024 +
-f16.q8_splitk_small_n 128: gdp_alpha 0.29 / 0.30, gdp_beta, idx_qb, gdp_gate 1024 under the gate), one-exp relu^2 in the
-expert kernels. lm_head 1 reads its 855 MB at ~400 GB/s (the M2 Max DRAM ceiling); the reference is close to it too.
+Gate (user 12-20): every cell <= 0.90 before Level 2. Above it: experts 512 (1.039), lm_head 1 (0.955). lm_head 1 reads its 855 MB at ~400 GB/s (the
+M2 Max DRAM ceiling); the reference is close to it too.
+Since 23:05: router split K + half tiles (0.94 / 0.96 -> 0.84 / 0.89 at 512 / 1024), gdp_rec batched form (0.91 / 0.90 ->
+0.31 / 0.30), Q8_0 split-K register prefetch + 6 K slices (latent_down 0.95 / 0.92 -> 0.90 / 0.90, gdp_gate 512 0.91 ->
+0.89, every Q8_0 cell -1..-3 %).
+Earlier (22:23 -> 23:05): gated_norm vectorized (1024: 0.985 -> 0.17), Q8_0 split K (MN5 options f16.q8_splitk 1024 +
+f16.q8_splitk_small_n 128), one-exp relu^2 in the expert kernels.
 
 | cell | T | ours us | llama.cpp us | ours / llama.cpp |
 |---|---|---|---|---|
-| gdp_qkv | 1 | 123.8 | 157.6 | 0.786 |
-| gdp_qkv | 512 | 5961.0 | 7770.9 | 0.767 |
-| gdp_qkv | 1024 | 11864.3 | 15829.3 | 0.750 |
+| gdp_qkv | 1 | 129.4 | 157.6 | 0.821 |
+| gdp_qkv | 512 | 5958.0 | 7770.9 | 0.767 |
+| gdp_qkv | 1024 | 11864.8 | 15829.3 | 0.750 |
 | gdp_beta | 1 | 2.5 | 4.0 | 0.624 |
-| gdp_beta | 512 | 56.2 | 127.9 | 0.440 |
-| gdp_beta | 1024 | 99.0 | 170.1 | 0.582 |
-| gdp_alpha | 1 | 2.3 | 3.8 | 0.599 |
-| gdp_alpha | 512 | 25.3 | 87.1 | 0.290 |
-| gdp_alpha | 1024 | 42.8 | 141.4 | 0.303 |
+| gdp_beta | 512 | 59.2 | 127.9 | 0.463 |
+| gdp_beta | 1024 | 100.2 | 170.1 | 0.589 |
+| gdp_alpha | 1 | 2.3 | 3.8 | 0.597 |
+| gdp_alpha | 512 | 28.2 | 87.1 | 0.323 |
+| gdp_alpha | 1024 | 37.9 | 141.4 | 0.268 |
 | gdp_gate | 1 | 12.4 | 15.6 | 0.798 |
-| gdp_gate | 512 | 594.6 | 655.2 | 0.907 |
-| gdp_gate | 1024 | 1146.5 | 1334.3 | 0.859 |
-| gdp_out | 1 | 15.6 | 19.9 | 0.784 |
-| gdp_out | 512 | 596.2 | 692.0 | 0.862 |
-| gdp_out | 1024 | 1154.4 | 1395.3 | 0.827 |
+| gdp_gate | 512 | 582.7 | 655.2 | 0.889 |
+| gdp_gate | 1024 | 1127.9 | 1334.3 | 0.845 |
+| gdp_out | 1 | 15.6 | 19.9 | 0.785 |
+| gdp_out | 512 | 584.0 | 692.0 | 0.844 |
+| gdp_out | 1024 | 1134.4 | 1395.3 | 0.813 |
 | dsa_q|shexp_up | 1 | 29.6 | 39.3 | 0.753 |
-| dsa_q|shexp_up | 512 | 1521.8 | 1882.5 | 0.808 |
-| dsa_q|shexp_up | 1024 | 2962.2 | 3746.0 | 0.791 |
+| dsa_q|shexp_up | 512 | 1499.7 | 1882.5 | 0.797 |
+| dsa_q|shexp_up | 1024 | 2960.3 | 3746.0 | 0.790 |
 | dsa_kv | 1 | 3.8 | 10.4 | 0.369 |
-| dsa_kv | 512 | 123.3 | 349.5 | 0.353 |
-| dsa_kv | 1024 | 225.1 | 510.8 | 0.441 |
-| dsa_o|shexp_down | 1 | 28.0 | 33.3 | 0.842 |
-| dsa_o|shexp_down | 512 | 1566.4 | 1847.9 | 0.848 |
-| dsa_o|shexp_down | 1024 | 2981.7 | 3697.6 | 0.806 |
-| latent_down | 1 | 7.3 | 9.3 | 0.783 |
-| latent_down | 512 | 321.5 | 337.9 | 0.952 |
-| latent_down | 1024 | 595.2 | 650.3 | 0.915 |
+| dsa_kv | 512 | 113.8 | 349.5 | 0.326 |
+| dsa_kv | 1024 | 216.6 | 510.8 | 0.424 |
+| dsa_o|shexp_down | 1 | 28.0 | 33.3 | 0.841 |
+| dsa_o|shexp_down | 512 | 1542.6 | 1847.9 | 0.835 |
+| dsa_o|shexp_down | 1024 | 2940.5 | 3697.6 | 0.795 |
+| latent_down | 1 | 7.3 | 9.3 | 0.781 |
+| latent_down | 512 | 303.7 | 337.9 | 0.899 |
+| latent_down | 1024 | 583.1 | 650.3 | 0.897 |
 | latent_up | 1 | 13.6 | 17.8 | 0.763 |
-| latent_up | 512 | 328.4 | 412.5 | 0.796 |
-| latent_up | 1024 | 619.3 | 848.0 | 0.730 |
-| idx_qb | 1 | 5.7 | 7.8 | 0.727 |
-| idx_qb | 512 | 226.9 | 254.0 | 0.893 |
-| idx_qb | 1024 | 414.4 | 479.2 | 0.865 |
-| idx_k | 1 | 2.8 | 4.2 | 0.667 |
-| idx_k | 512 | 73.9 | 132.2 | 0.559 |
-| idx_k | 1024 | 130.7 | 175.8 | 0.743 |
-| dense_up | 1 | 86.4 | 135.7 | 0.637 |
-| dense_up | 512 | 4375.4 | 5605.4 | 0.781 |
-| dense_up | 1024 | 8622.4 | 11348.5 | 0.760 |
-| dense_down | 1 | 70.5 | 131.8 | 0.535 |
-| dense_down | 512 | 4432.7 | 5724.4 | 0.774 |
-| dense_down | 1024 | 8795.7 | 11911.5 | 0.738 |
-| lm_head | 1 | 2149.3 | 2223.6 | 0.967 |
-| emb | 1 | 5.7 | 9.1 | 0.621 |
-| emb | 512 | 17.4 | 24.1 | 0.721 |
-| emb | 1024 | 32.0 | 36.3 | 0.881 |
-| router | 1 | 35.3 | 48.7 | 0.726 |
-| router | 512 | 351.6 | 419.6 | 0.838 |
-| router | 1024 | 668.1 | 753.1 | 0.887 |
-| experts | 1 | 152.7 | 277.3 | 0.551 |
-| experts | 512 | 14609.2 | 14038.5 | 1.041 |
-| experts | 1024 | 22123.5 | 27798.3 | 0.796 |
+| latent_up | 512 | 317.5 | 412.5 | 0.770 |
+| latent_up | 1024 | 602.8 | 848.0 | 0.711 |
+| idx_qb | 1 | 5.6 | 7.8 | 0.724 |
+| idx_qb | 512 | 215.8 | 254.0 | 0.850 |
+| idx_qb | 1024 | 407.8 | 479.2 | 0.851 |
+| idx_k | 1 | 2.8 | 4.2 | 0.668 |
+| idx_k | 512 | 72.3 | 132.2 | 0.547 |
+| idx_k | 1024 | 129.6 | 175.8 | 0.737 |
+| dense_up | 1 | 87.6 | 135.7 | 0.646 |
+| dense_up | 512 | 4376.2 | 5605.4 | 0.781 |
+| dense_up | 1024 | 8622.5 | 11348.5 | 0.760 |
+| dense_down | 1 | 75.2 | 131.8 | 0.571 |
+| dense_down | 512 | 4376.5 | 5724.4 | 0.765 |
+| dense_down | 1024 | 8682.6 | 11911.5 | 0.729 |
+| lm_head | 1 | 2123.5 | 2223.6 | 0.955 |
+| emb | 1 | 5.8 | 9.1 | 0.632 |
+| emb | 512 | 17.2 | 24.1 | 0.715 |
+| emb | 1024 | 32.5 | 36.3 | 0.895 |
+| router | 1 | 35.4 | 48.7 | 0.728 |
+| router | 512 | 351.4 | 419.6 | 0.837 |
+| router | 1024 | 668.2 | 753.1 | 0.887 |
+| experts | 1 | 154.2 | 277.3 | 0.556 |
+| experts | 512 | 14582.9 | 14038.5 | 1.039 |
+| experts | 1024 | 22129.5 | 27798.3 | 0.796 |
 | relu2_4096 | 1 | 1.6 | 12.0 | 0.137 |
-| relu2_4096 | 512 | 20.1 | 128.4 | 0.157 |
-| relu2_4096 | 1024 | 41.6 | 242.6 | 0.171 |
-| relu2_12288 | 1 | 1.7 | 12.4 | 0.138 |
-| relu2_12288 | 512 | 72.6 | 390.6 | 0.186 |
-| relu2_12288 | 1024 | 134.0 | 1178.6 | 0.114 |
-| gdp_conv | 1 | 2.7 | 56.6 | 0.048 |
-| gdp_conv | 512 | 329.7 | 886.9 | 0.372 |
-| gdp_conv | 1024 | 734.8 | 1908.0 | 0.385 |
-| gdp_rec | 1 | 9.6 | 96.2 | 0.100 |
-| gdp_rec | 512 | 1243.8 | 4051.2 | 0.307 |
-| gdp_rec | 1024 | 2476.6 | 8287.8 | 0.299 |
+| relu2_4096 | 512 | 19.9 | 128.4 | 0.155 |
+| relu2_4096 | 1024 | 40.8 | 242.6 | 0.168 |
+| relu2_12288 | 1 | 1.9 | 12.4 | 0.157 |
+| relu2_12288 | 512 | 77.6 | 390.6 | 0.199 |
+| relu2_12288 | 1024 | 132.0 | 1178.6 | 0.112 |
+| gdp_conv | 1 | 2.9 | 56.6 | 0.052 |
+| gdp_conv | 512 | 329.9 | 886.9 | 0.372 |
+| gdp_conv | 1024 | 730.5 | 1908.0 | 0.383 |
+| gdp_rec | 1 | 8.2 | 96.2 | 0.085 |
+| gdp_rec | 512 | 1242.6 | 4051.2 | 0.307 |
+| gdp_rec | 1024 | 2477.4 | 8287.8 | 0.299 |
 | gated_norm | 1 | 1.9 | 8.8 | 0.218 |
-| gated_norm | 512 | 7.7 | 70.1 | 0.110 |
+| gated_norm | 512 | 7.8 | 70.1 | 0.111 |
 | gated_norm | 1024 | 18.6 | 113.6 | 0.164 |
-| hc_read | 1 | 6.1 | 8.6 | 0.714 |
-| hc_read | 512 | 46.2 | 130.8 | 0.353 |
-| hc_read | 1024 | 124.9 | 249.9 | 0.500 |
-| hc_write | 1 | 2.3 | 16.0 | 0.144 |
-| hc_write | 512 | 64.9 | 4173.1 | 0.016 |
+| hc_read | 1 | 6.1 | 8.6 | 0.716 |
+| hc_read | 512 | 45.0 | 130.8 | 0.344 |
+| hc_read | 1024 | 124.6 | 249.9 | 0.498 |
+| hc_write | 1 | 2.3 | 16.0 | 0.142 |
+| hc_write | 512 | 62.4 | 4173.1 | 0.015 |
 | hc_write | 1024 | 221.5 | 8375.5 | 0.026 |
 | dsa_attn | 1 | 50.8 | 62.5 | 0.813 |
-| dsa_attn | 512 | 5226.8 | 7552.3 | 0.692 |
-| dsa_attn | 1024 | 10116.1 | 15474.6 | 0.654 |
+| dsa_attn | 512 | 5225.3 | 7552.3 | 0.692 |
+| dsa_attn | 1024 | 10112.6 | 15474.6 | 0.653 |
 | indexer | 1 | 26.5 | 31.4 | 0.845 |
-| indexer | 512 | 751.1 | 1344.9 | 0.558 |
-| indexer | 1024 | 1472.9 | 2677.6 | 0.550 |
-| kv_write | 1 | 3.3 | 7.6 | 0.439 |
-| kv_write | 512 | 5.5 | 32.3 | 0.171 |
-| kv_write | 1024 | 7.7 | 54.4 | 0.141 |
+| indexer | 512 | 750.0 | 1344.9 | 0.558 |
+| indexer | 1024 | 1472.5 | 2677.6 | 0.550 |
+| kv_write | 1 | 3.3 | 7.6 | 0.435 |
+| kv_write | 512 | 5.6 | 32.3 | 0.175 |
+| kv_write | 1024 | 7.7 | 54.4 | 0.142 |
 
 ### Scorecard (22:23): 81 / 82 cells won vs llama.cpp
 

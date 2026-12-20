@@ -207,9 +207,12 @@ class ExpertCache:
 # narrow projections lost 17-33 % with it). f16.q8_splitk 1024 + f16.q8_splitk_small_n 128 (12-20, every Q8_0 L1 cell at
 # 512 / 1024 rows raced in one process): split K when the tile grid has < 1024 threadgroups, and N <= 128 (alpha 24,
 # beta 72, idx_k 128) on 32x32 tiles at any row count: alpha 0.95 -> 0.29, beta 0.81 -> 0.44, gdp_gate 0.97 -> 0.91,
-# idx_qb 0.92 -> 0.87, dense_down 0.84 -> 0.78; only latent_up moved the other way (0.75 -> 0.79).
+# idx_qb 0.92 -> 0.87, dense_down 0.84 -> 0.78; only latent_up moved the other way (0.75 -> 0.79). f16.q80_sk_pf 1
+# (12-20 23:30): full 64x64 split-K tiles prefetch the next K step into registers (bit-identical; every Q8_0 cell
+# raced at 512 / 1024 rows -1.3..-2.6 %: gdp_gate 512 0.908 -> 0.889, latent_down 1024 0.915 -> 0.896); with it,
+# f16.q8_splitk_smax 6 (latent_down 512: 8 slices 0.925 -> 6 slices 0.898; idx_qb 1024 0.842 -> 0.851, others equal).
 MN5_OPTIONS = {"gpu.early_commit": 0, "f16.q8_tile_small": "64x32@512", "f16.q8_splitk": 1024,
-               "f16.q8_splitk_small_n": 128}
+               "f16.q8_splitk_small_n": 128, "f16.q80_sk_pf": 1, "f16.q8_splitk_smax": 6}
 
 class Mn5:
     def __init__(self, cache_gb: float | None = None, capacity: int = 4096, options: dict | None = None,

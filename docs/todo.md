@@ -308,7 +308,9 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       kn_i . kn_j / kn_r . qn, beta, decay; then 4 independent reductions per row and token instead of 8 with a 3-deep
       chain): 0.905 / 0.901 -> 0.307 / 0.299 (77 / 82). Lost on the Q8_0 split-K GEMM (latent_down, gdp_gate): last-slice
       fixup without the reduce (+1..9 %), Q8_0 half dequant (+1 %), 128-row tiles, BK 64, slice counts, 32x32 tiles.
-      Left: experts 512 1.041, lm_head 1 0.967, latent_down 512 0.952, latent_down 1024 0.915, gdp_gate 512 0.907.
+      23:34: Q8_0 split-K register prefetch (f16.q80_sk_pf, bit-identical, -1.3..-2.6 % on every Q8_0 cell) + 6 K
+      slices: latent_down 0.898 / 0.895, gdp_gate 512 0.889. Full L1 record 23:24: 81 / 82 won, 80 / 82 <= 0.90.
+      Left: experts 512 1.039, lm_head 1 0.955 (DRAM ceiling, ~400 GB/s; the reference is near it too).
       lm_head 1 is at the DRAM ceiling (~400 GB/s); the reference is too.
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
