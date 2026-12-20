@@ -267,6 +267,12 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       k-major: 5 contiguous fragment loads per 4 MMAs instead of 9): ours 51@1180 tie, 128@0 3644 -> 3632 us, 256@0
       5951 -> 6024, 1024@0 16780 -> 16977; deleted. Fragment loads are not the limiter. simdgroup async copy: no longer
       compiles (asm labels rejected since macOS 26), dropped.
+      07:48 moe.grouped_big 64:1 at 51-256 rows: no gain (kept at 64:1024). 07:55 decode profile C=1023 vs byte
+      floors: gate_up 82 %, down + combine 65 %, attention 43 % (53 us in the graph; its L1 cell g4asq, first
+      measured: 1@128 0.314, 1@1023 0.556, 1@8319 0.521 vs llama.cpp, 37 us chained), lm_head at the floor; 3 small
+      ops ~50 us / layer. Next: decode down + combine (65 % of its byte floor).
+      Search online first: MoE decode down-projection + weighted combine GEMV on Apple GPUs (llama.cpp mul_mv_id q4_0,
+      MLX gather_qmv), split-K vs rows per simdgroup at K = 704.
       Open (parked): moe.single_max 3 vs the greedy golden. The forward-pass golden (ROUTER_TIE 2e-3) passes with it;
       the E2E greedy test checks only the diverging position's router gap (1e-3), not the earlier rows whose K / V
       feed it. Needed: a teacher-forced per-layer router-gap trace of medium up to token 31 for both settings.

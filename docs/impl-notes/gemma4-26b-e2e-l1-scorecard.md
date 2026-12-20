@@ -151,3 +151,15 @@ routing, ARMS in one recording (2026-12-20 04:5x race), ours / llama.cpp:
 | moex 128@0 | 0.807 | 0.757 |
 | moex 256@0 | 0.870 | 0.845 |
 | moex 1024@0 | 0.844 | 0.845 (tie) |
+
+Sliding decode attention with the fused norms / RoPE / cache row (g4asq, the model's decode op), CHAIN 32,
+2026-12-20 07:55 (first measurement of this cell; ours / llama.cpp):
+
+| cell | ours us | llama.cpp us | ratio |
+|---|---|---|---|
+| g4asq 1@128 | 17.7 | 56.3 | 0.314 |
+| g4asq 1@1023 | 37.4 | 67.3 | 0.556 |
+| g4asq 1@8319 | 38.0 | 73.1 | 0.521 |
+
+Experts at 51-1024 rows, 07:46-07:48 (ARMS in one recording), both lost and deleted / kept off: transposed operand
+order for the 16-row tiles (tie / +1.2 %), moe.grouped_big 64:1 at 51-256 rows (0.774 -> 0.781, 0.886 -> 0.899).
