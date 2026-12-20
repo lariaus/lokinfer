@@ -245,6 +245,14 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       shipped defaults): page "lokinfer #1 in 6 / 6", overall TTFT 1.24x / TPOT 1.39x vs best; thinnest answer-long
       TTFT 0.966, chat-short 0.905. Loop back to L1 (short-prefill cells).
       Then: investigate the single_max flip against the rounding bound.
+      06:40 single_max analysis: teacher-forced KL vs G-true (48 / 48 / 33 rows), 0 -> 3: short 5.98e-6 = 5.98e-6,
+      medium mean 3.92e-4 -> 3.96e-4 (median 5.5e-5 -> 1.35e-4, 1 flip), long 8.35e-4 -> 2.40e-3 (torch f16
+      1.43e-3). Experts block alone vs f64 (real routing 256@0, K = N = 1024): the row GEMVs are MORE accurate (rel rms
+      on the tokens touching <= 3-row experts 5.1e-4 -> 4.8e-4), so no kernel bug. Spread over 0 / 1 / 2 / 3: long mean
+      KL 8.35e-4 / 6.33e-4 / 7.33e-4 / 2.40e-3, medium 3.92e-4 / 3.28e-4 / 4.76e-4 / 3.96e-4, medium flips 0 / 0 / 1 / 1:
+      routing-flip chaos with 3 the outlier on long; 1 is the lowest everywhere. 06:52 single_max 1 adopted: slow
+      tier 16 + 12 passed (env and default, package checked); moex 51@1180 0.721 -> 0.650, 128@0 0.807 -> 0.757,
+      256@0 0.870 -> 0.845, 1024@0 tie. Now: L2 prefill round, then L3.
       Open (parked): moe.single_max 3 vs the greedy golden. The forward-pass golden (ROUTER_TIE 2e-3) passes with it;
       the E2E greedy test checks only the diverging position's router gap (1e-3), not the earlier rows whose K / V
       feed it. Needed: a teacher-forced per-layer router-gap trace of medium up to token 31 for both settings.

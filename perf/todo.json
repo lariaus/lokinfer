@@ -51,7 +51,7 @@
     },
     {
      "status": "doing",
-     "title": "G26X.8 surpass: decode attn split + router K-split + bucketed expert tiles (moex 1024 -7 %); L2 6 / 6 (prefill 1024@7168 0.606 -> 0.528); P V 64x256 lost; full-tile experts kernels moex 1024 -8 %; global decode splits 30..40 (8319 -6 %); L2 7 / 7; stale E2E package fixed; L3 6 / 6 (TTFT 1.26x, TPOT 1.37x vs best); decode down NR 3 (ffn 1 -2 %); prefill 128-256: 7 experts / GEMM variants lost; tiny experts -> row GEMVs (moex 128 0.807 -> 0.724, 51@1180 0.721 -> 0.605); L2 4 / 4; decode GEMV 4x4s (-0.4 ms / token); single_max 3 fails a golden (stale test package) -> off; L2 decode 3 / 3 (0.75-0.78); L3 re-recorded 6 / 6 (TTFT 1.24x, TPOT 1.39x vs best); loop to L1",
+     "title": "G26X.8 surpass: decode attn split + router K-split + bucketed expert tiles (moex 1024 -7 %); L2 6 / 6 (prefill 1024@7168 0.606 -> 0.528); P V 64x256 lost; full-tile experts kernels moex 1024 -8 %; global decode splits 30..40 (8319 -6 %); L2 7 / 7; stale E2E package fixed; L3 6 / 6 (TTFT 1.26x, TPOT 1.37x vs best); decode down NR 3 (ffn 1 -2 %); prefill 128-256: 7 experts / GEMM variants lost; tiny experts -> row GEMVs (moex 128 0.807 -> 0.724, 51@1180 0.721 -> 0.605); L2 4 / 4; decode GEMV 4x4s (-0.4 ms / token); single_max 3 fails a golden (stale test package) -> off; L2 decode 3 / 3 (0.75-0.78); L3 re-recorded 6 / 6 (TTFT 1.24x, TPOT 1.39x vs best); loop to L1; single_max 1 passes the gates (lowest KL of 0-3), adopted (moex 51@1180 0.650, 128@0 0.757)",
      "eta_hours": 6
     },
     {

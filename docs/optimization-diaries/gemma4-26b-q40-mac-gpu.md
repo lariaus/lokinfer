@@ -677,3 +677,10 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   is shown to be within the rounding bound (the kernels stay behind the option). The 05:34 L3 record ran with
   single_max 3: its config does not pass the gate, re-record. Fix: the four E2E test files re-export once per process
   (bench/e2e/package.py reexport) before loading the package.
+- 2026-12-20 06:35-06:52 few-row experts, accuracy check before re-enabling. The routed-experts block alone vs f64 on
+  real routing (256@0, K = N = 1024): the row GEMVs (f32 dot on the exact Q4_0 values) are slightly MORE accurate than
+  the MMA tiles (half-rounded weights): rel rms on the tokens touching <= 3-row experts 5.1e-4 -> 4.8e-4. Model level,
+  teacher-forced KL vs the f64 exact-weight reference at single_max 0 / 1 / 2 / 3: long 8.35e-4 / 6.33e-4 / 7.33e-4 /
+  2.40e-3, medium 3.92e-4 / 3.28e-4 / 4.76e-4 / 3.96e-4, flips 0 / 0 / 1 / 1. Lesson: any change in rounding moves
+  which router near-ties flip; KL over a few dozen rows swings by 3x between equally accurate settings, so judge an
+  arithmetic change by the op's error vs f64 first, then by the model gates. 1 adopted (gates unchanged, all pass).
