@@ -35,7 +35,8 @@ def _parse(buf: memoryview):
     def skip_value(t):
         nonlocal pos
         if t == 8:
-            pos += take("<Q")
+            n = take("<Q")  # take() moves pos: read the length before adding it
+            pos += n
         elif t == 9:
             it, n = take("<I"), take("<Q")
             if it in _SIZES:

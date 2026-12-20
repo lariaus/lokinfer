@@ -180,3 +180,35 @@ unaligned reads per expert and an interleaved block layout). The trunk is folded
 ## Step list
 
 See docs/todo.md, section MN5 (MN5.0 - MN5.21), mirrored on the dashboard.
+
+## MN5.7 expert streaming: measurements and design (2026-12-20)
+
+SSD (M2 Max internal, `bench/models/mn5_ssd_bench.py`: experts.bin, F_NOCACHE + read-ahead off, random never-read slots):
+
+| read | threads 1 | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|
+| whole slot 3.34 MB, GB/s | 4.66 | 6.66 | 6.62 | 6.57 | 6.63 |
+| whole slot, batch of 50, ms | 36.2 | 25.7 | 25.7 | 25.5 | 25.5 |
+| half slot 1.67 MB, GB/s | 3.81 | 5.82 | 6.67 | 6.49 | 6.48 |
+
+The device saturates at ~6.6 GB/s with 2-4 readers; more threads buy nothing (and an Apple-silicon expert-streaming
+engine reports that extra I/O parallelism competes with the GPU for the memory controller), so the reader pool is 4
+threads reading whole slots.
+
+Cache (`bench/models/mn5_cache_sim.py`, replaying the goldens' routing traces; prompt rows warm the cache, decode rows
+counted):
+
+| cache | slots | LRU hit rate (short / medium / long) | misses per decode token |
+|---|---|---|---|
+| 4 GB | 1196 | 0.57 / 0.65 / 0.62 | 99-121 |
+| 8 GB | 2393 | 0.73 / 0.74 / 0.75 | 70-76 |
+| 12 GB | 3590 | 0.83 / 0.80 / 0.81 | 47-56 |
+
+A frequency-decayed score is no better than LRU on these traces (worse at small sizes after a long prompt). Decode I/O
+floor at 12 GB: ~54 misses x 3.34 MB = 180 MB = ~27 ms per token at 6.6 GB/s, so streaming dominates decode unless the
+reads overlap compute. Design for MN5.10:
+- LRU slot pool in one GPU buffer (12 GB on the 32 GB Mac: trunk 5.5 GB + pool 12 GB + KV / states leaves headroom).
+- 4 reader threads, whole-slot preads into the pool, issued as soon as the router of a block has run; the block's GPU
+  work for the mixer (which does not need the experts) runs while the reads land.
+- Prefetch the next block's experts from the current hidden state's router only if a later measurement shows a high hit
+  rate for the guess (MN5.10 experiment; deferred until the overlap is in).

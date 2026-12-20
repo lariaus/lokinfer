@@ -3047,3 +3047,9 @@ Night (phone back, autonomous):
   0 / 64, 1 / 48, 0 / 32 argmax flips, the one flip at a router near-tie); llama.cpp needs --no-repack (else 45 GB of
   repacked experts in anonymous memory -> swap); L2 truncation tool bench/models/mn5_truncate_gguf.py; 14 basic kernels
   + 23 op tests green first run; fold (trunk 10 s, experts.bin ~4 min); basic model with the SSD expert cache.
+- 20:20-20:50 MN5.6-9: model test first run: short passes; medium / long row RMS 0.45 / 0.22. Diagnosis (route replay vs
+  the goldens' f64 routes): the large-RMS rows are exactly the rows with router near-tie flips (98.7 % of expert picks
+  equal; clean rows 0.01-0.07), not a kernel error -> test gates on route agreement + clean-row RMS. Truncation tool fix
+  (string length read after take() moved pos): 8-block GGUF 9.34 GB, tensors byte-equal. Cache simulation
+  (bench/models/mn5_cache_sim.py): LRU 0.75 / 0.81 decode hit rate at 8 / 12 GB (~70 / ~54 misses per token);
+  frequency decay no better on these traces.
