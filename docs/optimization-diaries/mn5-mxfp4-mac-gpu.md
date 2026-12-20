@@ -231,3 +231,11 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
   moved 12.6 MB in 112 us at 1024 rows. 16 lanes per group with float4 / half4 loads + xor-shuffle reduction: 19 us.
 - The L1 bench times each cell in its own run: a 12 us GEMV measured right after light cells ran at 266 GB/s instead
   of 380 (17.7 vs 12.4 us, both option sets equal): GPU clock state. Judge T 1 cells in the full record's order.
+- router (f32 x f32 [T, 3072] x [512, 3072]^T + sigmoid top-10): at 1024 rows the 32 x 32 tile grid is 16 x 32
+  threadgroups, about 1.3 waves. Split K over grid z (each slice writes its own 512 columns of a wider logits buffer,
+  the top-k sums them: no atomics, no extra pass): 512 rows 398 -> 370 us with 4 slices, 1024 rows 732 -> 704 with 2
+  (4 slices lost there). Fast exp in the top-k sigmoid (rel err ~1e-7): top-k 40 / 61 us. Bigger tiles (64 x 32,
+  64 x 64, 32 x 64, 4 x 4 simdgroups) all lost in float and half: the 32 x 32 tile on 8 simdgroups keeps the most
+  threadgroups in flight. llama.cpp's f32 x f32 GEMM (mul_mm.metal, kernel_mul_mm_f32_f32) stores both tiles as half
+  in threadgroup memory with f32 accumulate; the same here: 1024 rows 693 -> 668 us. Routing unchanged in the model
+  test. Router 0.73 / 0.84 / 0.89 vs llama.cpp.

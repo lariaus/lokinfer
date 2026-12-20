@@ -3059,20 +3059,28 @@ def mn5_hc_read2_f32_gpu(s, r, w, eps=1e-5):
 
 
 @kernel_op("mn5_router_logits_f32_gpu")
-def mn5_router_logits_f32_gpu(x, w):
-    """Router logits x f32[T, 3072] @ w f32[512, 3072]^T -> f32[T, 512] (GEMV for T <= 8, MMA tiles above)."""
+def _mn5_router_logits(x, w, *, splits):
     _f32t(x, "x", 2)
     _f32t(w, "w", 2)
     check(_static(x.shape[1], "D") == 3072 and _static(w.shape[0], "E") == 512 and _static(w.shape[1], "D") == 3072,
           "x f32[T, 3072], w f32[512, 3072]")
-    return TensorType(f32, [x.shape[0], 512])
+    check(splits in (1, 2, 4), "splits 1, 2 or 4")
+    return TensorType(f32, [x.shape[0], 512 * splits])
+
+
+def mn5_router_logits_f32_gpu(x, w, splits=1):
+    """Router logits x f32[T, 3072] @ w f32[512, 3072]^T -> f32[T, 512 splits] (GEMV for T <= 8, MMA tiles above).
+    splits > 1: room for K slices (the kernel splits K by the row count, up to `splits`; slice z in columns
+    512 z .. 512 z + 511, unused slices unwritten); mn5_router_topk_f32_gpu sums them. splits = 1: plain logits."""
+    return _mn5_router_logits(x, w, splits=_int(splits, "splits"))
 
 
 @kernel_op("mn5_router_topk_f32_gpu")
 def _mn5_router_topk(l, bias, *, scale):
     _f32t(l, "logits", 2)
     _f32t(bias, "bias", 1)
-    check(_static(l.shape[1], "E") == 512 and _static(bias.shape[0], "E") == 512, "logits f32[T, 512], bias f32[512]")
+    check(_static(l.shape[1], "E") in (512, 1024, 2048) and _static(bias.shape[0], "E") == 512,
+          "logits f32[T, 512 S] (S K slices), bias f32[512]")
     return TensorType(i32, [l.shape[0], 10]), TensorType(f32, [l.shape[0], 10])
 
 
@@ -3084,7 +3092,7 @@ def mn5_router_topk_f32_gpu(logits, bias, scale=3.16):
 
 def mn5_router_opt_f32_gpu(x32, w, bias, scale=3.16):
     """mn5_router_f32_gpu on the f32 router input (mn5_hc_read2_f32_gpu): logits + top-k."""
-    return mn5_router_topk_f32_gpu(mn5_router_logits_f32_gpu(x32, w), bias, scale)
+    return mn5_router_topk_f32_gpu(mn5_router_logits_f32_gpu(x32, w, splits=4), bias, scale)
 
 
 @kernel_op("mn5_moe_up_opt_f16_gpu")

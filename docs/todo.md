@@ -302,7 +302,10 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       BK 128. 22:23 record: 81 / 82 won. Open: experts 512 vs llama.cpp (1.045), MLX q8 GEMM refs)
       GATE (user 22:40, "0.985 is not enough"; "do not move to level 2 before a substantial advantage on level 1"):
       every cell <= 0.90 before MN5.14. 23:05 record: 73 / 82 <= 0.90 (gated_norm vectorized 0.17; Q8_0 split K in the
-      MN5 options). Left: experts 512 1.041, lm_head 1 0.967, router 1024 0.961, latent_down 512 0.952, router 512 0.938, latent_down 1024 0.915, gdp_gate 512 0.907, gdp_rec 512 0.905, gdp_rec 1024 0.901.
+      MN5 options). 23:06: router split K (slices summed by the top-k, 4 at 512 / 2 at 1024) + half threadgroup tiles
+      with f32 accumulate (llama.cpp's own f32 x f32 tile precision, mul_mm.metal) + fast-exp top-k: router 0.73 /
+      0.84 / 0.89 (75 / 82). Left: experts 512 1.041, lm_head 1 0.967, latent_down 512 0.952, latent_down 1024 0.915,
+      gdp_gate 512 0.907, gdp_rec 512 0.905, gdp_rec 1024 0.901.
       lm_head 1 is at the DRAM ceiling (~400 GB/s); the reference is too.
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)

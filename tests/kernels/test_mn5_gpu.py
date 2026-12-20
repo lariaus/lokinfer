@@ -149,10 +149,28 @@ def test_router(t):
     for i in range(t):
         srt = torch.sort(sel[i], descending=True)
         gap = float(srt.values[9] - srt.values[10])
-        assert gap < 1e-5 or set(ids[i].tolist()) == set(srt.indices[:10].tolist()), i
+        assert gap < (1e-5 if t <= 8 else 1e-3) or set(ids[i].tolist()) == set(srt.indices[:10].tolist()), i
         p = probs[i, torch.from_numpy(ids[i].astype(np.int64))]
-        _close(wts[i], (p / p.sum() * 3.16).numpy(), 1e-5, "router weights")
+        # T > 8: half tiles (f32 accumulate), the reference's f32 x f32 tile precision
+        _close(wts[i], (p / p.sum() * 3.16).numpy(), 1e-5 if t <= 8 else 2e-4, "router weights")
 
+
+
+@pytest.mark.parametrize("t", [1, 9, 300, 1024])
+def test_router_opt(t):
+    """logits (GEMV at T <= 8, split-K MMA tiles above: slices summed by the top-k) + top-k vs float64."""
+    r = rng(t + 21)
+    x, w, bias = _f32(r, t, 3072), _f32(r, 512, 3072, scale=0.02), _f32(r, 512, scale=0.05)
+    (ids, wts), _ = _run(lambda *xs: F.mn5_router_opt_f32_gpu(*xs), [x, w, bias])
+    probs = torch.sigmoid(t64(x) @ t64(w).T)
+    sel = probs + t64(bias)
+    for i in range(t):
+        srt = torch.sort(sel[i], descending=True)
+        gap = float(srt.values[9] - srt.values[10])
+        assert gap < (1e-5 if t <= 8 else 1e-3) or set(ids[i].tolist()) == set(srt.indices[:10].tolist()), i
+        p = probs[i, torch.from_numpy(ids[i].astype(np.int64))]
+        # T > 8: half tiles (f32 accumulate), the reference's f32 x f32 tile precision
+        _close(wts[i], (p / p.sum() * 3.16).numpy(), 1e-5 if t <= 8 else 2e-4, "router weights")
 
 def _pool(r, n, up_e=(118, 124)):
     """Random expert slots: q bytes uniform, E8M0 exponents around 2^-6 (realistic magnitudes). up_e = the up
@@ -276,7 +294,8 @@ def test_router_logits(t):
     r = rng(t + 60)
     x, w = _f32(r, t, 3072), _f32(r, 512, 3072, scale=0.02)
     l, _ = _run(lambda *xs: F.mn5_router_logits_f32_gpu(*xs), [x, w])
-    _close(l, (t64(x) @ t64(w).T).numpy(), 2e-6 * 3072 ** 0.5, "router logits")
+    # T > 8: half tiles, f32 accumulate (the reference's f32 x f32 tile precision): ~2^-11 per product
+    _close(l, (t64(x) @ t64(w).T).numpy(), 2e-6 * 3072 ** 0.5 if t <= 8 else 1e-3, "router logits")
 
 
 @pytest.mark.parametrize("t", [1, 5, 33])

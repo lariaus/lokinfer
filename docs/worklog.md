@@ -3106,3 +3106,8 @@ Night (phone back, autonomous):
   cells at 512 / 1024): f16.q8_splitk 1024 + f16.q8_splitk_small_n 128 into MN5_OPTIONS; gated_norm vectorized
   (lk_mn5_gated_norm64_v: 16 lanes per group, float4 / half4 loads, fast exp): 111.9 -> 19.1 us at 1024. Tests 58 +
   model test passed; L1 record 23:05: 73 / 82 <= 0.90.
+- 23:06 MN5.13 router 512 / 1024: split K over grid z (slices into a wider logits buffer, summed by the top-k; 4
+  slices at 512, 2 at 1024), fast exp in the top-k sigmoid, half threadgroup tiles with f32 accumulate (llama.cpp's
+  kernel_mul_mm_f32_f32 stores both tiles as half). Raced in one process: router 0.938 -> 0.838 (512), 0.961 -> 0.887
+  (1024). Lost: 64x32 / 64x64 / 32x64 / 4x4-simdgroup tiles in float and half. Tests 62 + model test passed (route
+  agreement 0.9996 / 0.9871 / 0.9865, unchanged).

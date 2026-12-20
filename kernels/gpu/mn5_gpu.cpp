@@ -327,24 +327,39 @@ Status preparePso2(PrepareCtx& pc, const Op&, void** state) {
 }
 void destroyPso2(void* s) { delete static_cast<Pso2State*>(s); }
 
-// router_logits: x f32(T, 3072) 0-1, W f32(512, 3072) 2-3, l f32(T, 512) 4-5. T <= 8: GEMV (64 threadgroups of 8
-// rows); else 32 x 32 MMA tiles.
+// router logits split K: slices used for T rows with a logits buffer of `cap` slices (columns 512 * cap). The 32 x 32
+// MMA grid has 16 x ceil(T / 32) threadgroups; split until ~1024 (raced 12-20, see mn5_opt.metal).
+uint32_t routerSlices(int64_t t, int64_t cap) {
+  if (t <= 8) return 1;
+  int64_t s = 1024 / (16 * ((t + 31) / 32));
+  s = std::max<int64_t>(1, std::min<int64_t>({s, cap, 4}));
+  if (s == 3) s = 2;  // D / s must stay a multiple of the K step (3072 / 3 = 1024 is, but keep powers of two)
+  return u32(s);
+}
+
+// router_logits: x f32(T, 3072) 0-1, W f32(512, 3072) 2-3, l f32(T, 512 S) 4-5 (S = slice capacity). T <= 8: GEMV
+// (64 threadgroups of 8 rows, slice 0); else 32 x 32 MMA tiles (half in threadgroup memory, f32 accumulate), K split into routerSlices slices (grid z).
 void runRouterLogits(ExecCtx& ctx, const KernelArgs& a) {
   const int64_t t = a.ints[0];
   if (t == 0) return;
   GpuContext& g = *ctx.gpu;
   const auto* st = static_cast<const Pso2State*>(a.state);
-  const uint32_t p = u32(t);
+  const uint32_t s = routerSlices(t, a.ints[5] / 512);
+  const struct {
+    uint32_t t, s, ld;
+  } p{u32(t), s, u32(a.ints[5])};
   g.beginDispatch();
   for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
   g.bindParams(3, &p, sizeof p);
-  if (t <= 8)
+  if (t <= 8) {
     g.dispatchThreadgroups(st->few, 512 / 8, 1, 1, 256, 1, 1);
-  else
-    g.dispatchThreadgroups(st->many, 512 / 32, u32((t + 31) / 32), 1, 256, 1, 1);
+  } else {
+    g.dispatchThreadgroups(st->many, 512 / 32, u32((t + 31) / 32), s, 256, 1, 1);
+  }
 }
 
-// router_topk: l f32(T, 512) 0-1, bias 2, ids (T, 10) 3-4, wts (T, 10) 5-6; floats scale. 4 tokens per threadgroup.
+// router_topk: l f32(T, 512 S) 0-1 (the logits' K slices summed), bias 2, ids (T, 10) 3-4, wts (T, 10) 5-6; floats
+// scale. 4 tokens per threadgroup.
 void runRouterTopk(ExecCtx& ctx, const KernelArgs& a) {
   const int64_t t = a.ints[0];
   if (t == 0) return;
@@ -352,7 +367,8 @@ void runRouterTopk(ExecCtx& ctx, const KernelArgs& a) {
   struct {
     uint32_t t;
     float scale;
-  } p{u32(t), static_cast<float>(a.floats[0])};
+    uint32_t s, ld;
+  } p{u32(t), static_cast<float>(a.floats[0]), routerSlices(t, a.ints[1] / 512), u32(a.ints[1])};
   g.beginDispatch();
   for (uint32_t i = 0; i < 4; ++i) bindArg(g, i, a, i);
   g.bindParams(4, &p, sizeof p);
@@ -520,7 +536,7 @@ void runExpertsOpt(ExecCtx& ctx, const KernelArgs& a) {
 
 constexpr char kHcRead2[] = "lk_mn5_hc_read2";
 constexpr char kLogitsGemv[] = "lk_mn5_router_logits_gemv";
-constexpr char kLogitsMma[] = "lk_mn5_router_logits_mma_32_32_2_4_32";
+constexpr char kLogitsMma[] = "lk_mn5_router_logits_mma_32_32_2_4_32_half";
 constexpr char kRouterTopk[] = "lk_mn5_router_topk";
 
 constexpr char kGemmF32w[] = "lk_mn5_gemm_f32w";

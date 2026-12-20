@@ -13,7 +13,7 @@ llama.cpp op doing the same work (its unfused elementwise ops, concats and state
 
 ## Scorecard (23:05): 81 / 82 won, 73 / 82 at <= 0.90 (the gate)
 
-Gate (user 12-20): every cell <= 0.90 before Level 2. Above it: experts 512 (1.041), lm_head 1 (0.967), router 1024 (0.961), latent_down 512 (0.952), router 512 (0.938), latent_down 1024 (0.915), gdp_gate 512 (0.907), gdp_rec 512 (0.905), gdp_rec 1024 (0.901).
+Gate (user 12-20): every cell <= 0.90 before Level 2. Router rows re-measured 23:06 (split K + half tiles): 75 / 82 <= 0.90. Above it: experts 512 (1.041), lm_head 1 (0.967), latent_down 512 (0.952), latent_down 1024 (0.915), gdp_gate 512 (0.907), gdp_rec 512 (0.905), gdp_rec 1024 (0.901).
 Since 22:23: gated_norm vectorized (1024: 0.985 -> 0.17), Q8_0 split K (MN5 options f16.q8_splitk 1024 +
 f16.q8_splitk_small_n 128: gdp_alpha 0.29 / 0.30, gdp_beta, idx_qb, gdp_gate 1024 under the gate), one-exp relu^2 in the
 expert kernels. lm_head 1 reads its 855 MB at ~400 GB/s (the M2 Max DRAM ceiling); the reference is close to it too.
@@ -66,9 +66,9 @@ expert kernels. lm_head 1 reads its 855 MB at ~400 GB/s (the M2 Max DRAM ceiling
 | emb | 1 | 5.7 | 9.1 | 0.621 |
 | emb | 512 | 17.4 | 24.1 | 0.721 |
 | emb | 1024 | 32.0 | 36.3 | 0.881 |
-| router | 1 | 36.5 | 48.7 | 0.750 |
-| router | 512 | 393.6 | 419.6 | 0.938 |
-| router | 1024 | 723.5 | 753.1 | 0.961 |
+| router | 1 | 35.3 | 48.7 | 0.726 |
+| router | 512 | 351.6 | 419.6 | 0.838 |
+| router | 1024 | 668.1 | 753.1 | 0.887 |
 | experts | 1 | 152.7 | 277.3 | 0.551 |
 | experts | 512 | 14609.2 | 14038.5 | 1.041 |
 | experts | 1024 | 22123.5 | 27798.3 | 0.796 |
