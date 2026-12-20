@@ -202,6 +202,14 @@ constant constexpr ulong MN5O_SLOT = MN5O_UPQ + MN5O_UPS + MN5O_DNQ + MN5O_DNS;
 inline float2 lk_mn5_fp4x2(uint w) {  // the codes at bits 0-3 and 16-19 -> 2^-14 * E2M1
   return float2(as_type<half2>(((w & 0x00070007u) << 9) | ((w & 0x00080008u) << 12)));
 }
+// clamped squared ReLU relu(16 tanh(v / 16))^2 with one exp: only v > 0 survives the clamp, where
+// tanh(y) = (1 - e) / (1 + e), e = exp(-2 y) in (0, 1] (no overflow; the result is f16). precise::tanh was half of the
+// up kernel's instructions (prof-lokinfer lines, 12-20: 701 -> 303; experts vs MLX 0.721 -> 0.714 at T 512).
+inline float lk_mn5_relu2c(float v) {
+  const float e = exp(-v / 8.0f);
+  const float c = v > 0.0f ? 16.0f * (1.0f - e) / (1.0f + e) : 0.0f;
+  return c * c;
+}
 inline float lk_mn5_e8m0(uchar e) { return as_type<float>(uint(e) << 23) * 16384.0f; }
 
 // 16 elements (8 bytes) of one row against x[0..15] -> the dot without the block scale
@@ -243,8 +251,7 @@ kernel void lk_mn5_moe_up_dec(const device half* z [[buffer(0)]], const device u
   acc1 = simd_sum(acc1);
   if (lane < 2) {
     const float v = lane == 0 ? acc0 : acc1;
-    const float c = max(16.0f * precise::tanh(v / 16.0f), 0.0f);
-    h[size_t(tk) * MN5O_FF + n0 + lane] = half(c * c);
+    h[size_t(tk) * MN5O_FF + n0 + lane] = half(lk_mn5_relu2c(v));
   }
 }
 
@@ -472,8 +479,7 @@ template <bool UP, int BM, int BN, int WM, int WN, int BK = 32, bool PF = false>
       const float2 v = float2(acc.Ctile.frag_at(i, j)) * (UP ? 1.0f / 65536.0f : 1.0f);
       const int c = c0 + acc.sn + j * gk::mma_t::TN_stride;
       if (UP) {
-        const float a = max(16.0f * precise::tanh(v.x / 16.0f), 0.0f), b = max(16.0f * precise::tanh(v.y / 16.0f), 0.0f);
-        *reinterpret_cast<device half2*>(H + size_t(r0 + r) * N + c) = half2(a * a, b * b);
+        *reinterpret_cast<device half2*>(H + size_t(r0 + r) * N + c) = half2(lk_mn5_relu2c(v.x), lk_mn5_relu2c(v.y));
       } else {
         *reinterpret_cast<device float2*>(Y + size_t(perm[r0 + r]) * N + c) = float2(v.x, v.y);
       }
@@ -503,6 +509,11 @@ template <bool UP, int BM, int BN, int WM, int WN, int BK = 32, bool PF = false>
 // and 128-column tiles, BK 32 on 8 simdgroups, 16-simdgroup tiles, 16 x 32 per simdgroup (llama.cpp's and MLX's
 // shapes: 17-24 ms at 512), half fragments (no change), half-math dequant (+1.7 %, subnormal flush), a double-
 // buffered K loop and a hand-written 8x8-blocked kernel all lost
+// 12-20 22:10-23:15 (same method): register prefetch (PF) 1024 23.26 -> 22.74 (kept on the 32-row tile; 16-row lost);
+// lost at 512 (vs 14.7): post-MMA block scaling 19.9, gated half math 15.0, role split (8 loading / 4 or 2 MMA
+// simdgroups) 15.9 / 27.1, 16-byte stores (no change), BK 32 + PF 18.1, BK 128 19.6, simdgroup_load fragments from the
+// padded tiles 19.5-24.6, the few-row register design (Gemma 4 MoE) 16.2, 8x8-blocked tiles + hardware loads 22.7,
+// transposed roles (C^T = W X^T, paired fragment loads) 16.9 with half or float fragments
 // 12-20 22:10-23:00 (same method): register prefetch (PF) 1024 23.26 -> 22.74 (kept on the 32-row tile; 16-row:
 // 14.74 -> 15.23 lost); lost at 512: post-MMA block scaling (raw codes, 19.9), half math gated to exact scales (15.0),
 // 8 loading / 4 or 2 MMA simdgroups (15.9 / 27.1), 16-byte tile stores (no change), BK 32 + PF (18.1), BK 128 (19.6)

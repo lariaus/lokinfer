@@ -3098,3 +3098,7 @@ Night (phone back, autonomous):
   ours wins T 1..1024 after moving the decode/grouped crossover from T 8 to 32 (T 16: 1.40 -> 0.91 of MLX).
   Register prefetch kept on the 32-row tile (1024: -2.2 %); six other variants lost at 512 (in-process races).
   MN5 kernel tests 58 passed; MN5 model test 3 passed (22:08); L1 re-recorded 22:23.
+- 22:25-23:20 MN5.13 experts 512 (user 22:40: gate = every L1 cell <= 0.90 before L2): simdgroup_load fragments,
+  few-row register kernel (Gemma 4 design), 8x8-blocked tiles, transposed roles: all lost (diary); prof-lokinfer
+  lines found precise::tanh = half the up kernel -> one-exp relu2c kept (0.721 -> 0.714 of MLX at 512). Tests 58 +
+  model test 3 passed.

@@ -197,3 +197,24 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
   - 8 simdgroups loading, only 4 / 2 doing the MMA on wider tiles: 15.9 / 27.1;
   - one 16-byte threadgroup store per 8 values: no change; BK 32 + prefetch 18.1; BK 128 19.6.
   - Not a subnormal slow path: biasing the codes into normal halves timed the same.
+- 22:25-22:30 more losses at 512 / 1024 (ms; current 14.7 / 22.6):
+  - fragments by simdgroup_load (half A / B, float C) from the row-major padded tiles (B transposed): 2x4 ? / 28.9,
+    1x2 on 2 simdgroups 24.6, 2x2 on 4 simdgroups 19.5: the transposed loads from padded rows are slow;
+  - the few-row design of the Gemma 4 MoE (weights decoded straight into float MMA registers, no threadgroup
+    staging; NT x NSG 1x1 / 2x1 / 4x1 / 1x2 / 2x2 / 1x4): best 4x1 16.2 / 28.4; 4x1 needs 110 GPRs (decode of 16
+    values per lane per fragment row in registers). The Q4_0 version won there; MXFP4's per-value decode (shift + mask
+    + convert + scale) is heavier than Q4_0's one-AND subnormal pair, so the MMA issue rate drops.
+- Working hypothesis (22:35): llama.cpp's mul_mm_id computes 16 padded rows per expert at ~8.7 TFLOPS with the dequant
+  overlapped, ours ~5.9 TFLOPS. Its simdgroup tile is 32 weights x 16 tokens with 6 hardware simdgroup_loads from
+  8x8-blocked threadgroup tiles per 8 MMAs; ours 8 x 16 with 3 per-lane element loads (+ converts) per 2 MMAs. Next:
+  our own blocked-tile kernel (W^T stored as 8x8 blocks with (k, w) at k * 8 + w: no transposed loads).
+- 22:40-23:20 (following docs/how-to-optimize-kernels.txt: diagnose first). Per-kernel GPU time of the T 512 cell
+  (prof-lokinfer run on the ab_gpu_time.py SAVE_LKM module, --dispatch-times): up 7.57 ms, down 7.16, combine 0.04,
+  map ~0.1. The counters trace of that cell (1.7 GB inputs, 40 s) stalled in xctrace export (13 GB RSS, 5.5 GB
+  trace): use a few seconds or a smaller pool. prof-lokinfer lines on the up kernel: precise::tanh in the clamped
+  relu^2 epilogue was 366 of 701 instructions -> one-exp form (tanh(y) = (1 - e) / (1 + e), e = exp(-2y), only y > 0
+  survives the clamp; rel err 3.6e-5, <= 1 f16 ulp): 303 instructions; experts vs MLX 0.721 -> 0.714 (512), 0.693 ->
+  0.665 (1024, with the prefetch). K loop: 10 threadgroup loads (2 paired + 8 scalar for the [N][K] weight
+  fragments) per 4 MMAs. Fixing that with transposed roles (C^T = W X^T, every fragment one paired load) measured
+  16.9 vs 14.6 ms with half or float fragments: the load count is not what limits the loop. 8x8-blocked tiles with
+  hardware simdgroup_loads (llama.cpp's layout, our own code): 22.7-24.8. Open: experts 512 (1.04 vs llama.cpp).
