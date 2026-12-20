@@ -684,3 +684,10 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   2.40e-3, medium 3.92e-4 / 3.28e-4 / 4.76e-4 / 3.96e-4, flips 0 / 0 / 1 / 1. Lesson: any change in rounding moves
   which router near-ties flip; KL over a few dozen rows swings by 3x between equally accurate settings, so judge an
   arithmetic change by the op's error vs f64 first, then by the model gates. 1 adopted (gates unchanged, all pass).
+- 2026-12-20 07:30-07:47 experts BM 16, transposed operand order (C^T = W X^T: the dequantized W tile as the left
+  operand, X staged k-major, every fragment pair contiguous; 5 threadgroup loads per 4 MMAs instead of 9, same 4
+  accumulator fragments): tests passed, raced ARMS in one recording: ours 51@1180 tie, 128@0 -0.3 %, 256@0 +1.2 %,
+  1024@0 +1.2 %; deleted. The per-line static mix (B fragment loads the largest loop line) overstated their cost: the
+  kernel is limited by the MMAs and dequant, not the threadgroup loads. Research: simdgroup async copy (Apple 7 / 8
+  win in metal-flash-attention) no longer compiles (asm labels rejected since macOS 26); llama.cpp mul_mm_id gives
+  each active simdgroup 16 x 32 (8 MMAs per 6 loads) and parks 2 of 4 simdgroups at <= 16 rows.

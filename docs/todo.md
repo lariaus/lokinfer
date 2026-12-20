@@ -263,6 +263,10 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       simdgroup async copy (Apple 8), 48 x 48 tiles.
       Search online first: simdgroup_async_copy usage on M1 / M2 (metal-flash-attention source), grouped MoE GEMM tile
       shapes at 8-32 rows per expert (llama.cpp mul_mm_id, MLX gather_qmm).
+      07:46 lost: transposed operand order for the 16-row expert tiles (weights as the left MMA operand, X staged
+      k-major: 5 contiguous fragment loads per 4 MMAs instead of 9): ours 51@1180 tie, 128@0 3644 -> 3632 us, 256@0
+      5951 -> 6024, 1024@0 16780 -> 16977; deleted. Fragment loads are not the limiter. simdgroup async copy: no longer
+      compiles (asm labels rejected since macOS 26), dropped.
       Open (parked): moe.single_max 3 vs the greedy golden. The forward-pass golden (ROUTER_TIE 2e-3) passes with it;
       the E2E greedy test checks only the diverging position's router gap (1e-3), not the earlier rows whose K / V
       feed it. Needed: a teacher-forced per-layer router-gap trace of medium up to token 31 for both settings.
