@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-20 18:17",
+ "updated": "2026-12-20 18:29",
  "items": [
   {
    "status": "doing",
@@ -92,28 +92,128 @@
    ]
   },
   {
-   "status": "todo",
+   "status": "doing",
    "phase": "MN5",
-   "title": "Mistral 5 Nano Preview MXFP4 port, Mac GPU (queued after W2V; experts streamed from SSD, 32 GB Mac)",
+   "title": "Mistral 5 Nano Preview MXFP4 port, Mac GPU (experts streamed from SSD, 32 GB Mac)",
    "eta_hours": 40,
    "research": "llama.cpp PR #35028 / #35215, mlx-lm PR #2203, model card, docs/impl-notes/moe-expert-offloading-survey.md, flash-moe, BigMoeOnEdge, paged-moe",
    "sub": [
     {
-     "status": "todo",
+     "status": "done",
      "title": "MN5.0 plan + todo + dashboard + research",
      "eta_hours": 1
+    },
+    {
+     "status": "doing",
+     "title": "MN5.1 study the model",
+     "eta_hours": 2
+    },
+    {
+     "status": "todo",
+     "title": "MN5.2 PyTorch reference of the exact GGUF model, run piece by piece",
+     "eta_hours": 2
+    },
+    {
+     "status": "todo",
+     "title": "MN5.3 ops list + online research per op",
+     "eta_hours": 2
+    },
+    {
+     "status": "todo",
+     "title": "MN5.4 shapes",
+     "eta_hours": 2
+    },
+    {
+     "status": "todo",
+     "title": "MN5.5 golden data, generated once piece by piece",
+     "eta_hours": 2
+    },
+    {
+     "status": "todo",
+     "title": "MN5.6 reference frameworks",
+     "eta_hours": 2
+    },
+    {
+     "status": "todo",
+     "title": "MN5.7 expert streaming design + SSD measurements",
+     "eta_hours": 2
+    },
+    {
+     "status": "todo",
+     "title": "MN5.8 basic implementation + op tests",
+     "eta_hours": 2
+    },
+    {
+     "status": "todo",
+     "title": "MN5.9 E2E forward-pass correctness test vs the goldens",
+     "eta_hours": 2
+    },
+    {
+     "status": "todo",
+     "title": "MN5.10 expert cache + streaming implementation",
+     "eta_hours": 2
+    },
+    {
+     "status": "todo",
+     "title": "MN5.11-12 fused kernels plan + implementation",
+     "eta_hours": 2
+    },
+    {
+     "status": "todo",
+     "title": "MN5.13 L1: every kernel at every shape vs MLX / llama.cpp test-backend-ops",
+     "eta_hours": 2
+    },
+    {
+     "status": "todo",
+     "title": "MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape",
+     "eta_hours": 2
+    },
+    {
+     "status": "todo",
+     "title": "MN5.15 L3: full model out of core vs llama.cpp MoE cache",
+     "eta_hours": 2
+    },
+    {
+     "status": "todo",
+     "title": "MN5.16 E2E pipeline: tokenizer",
+     "eta_hours": 2
+    },
+    {
+     "status": "todo",
+     "title": "MN5.17 lokinfer-decode / lokinfer-chat support + E2E dashboard entries",
+     "eta_hours": 2
+    },
+    {
+     "status": "todo",
+     "title": "MN5.18 E2E correctness: lokinfer greedy vs llama.cpp greedy vs goldens on the golden prompts",
+     "eta_hours": 2
+    },
+    {
+     "status": "todo",
+     "title": "MN5.19 results.html entries + homepage shapes",
+     "eta_hours": 2
+    },
+    {
+     "status": "todo",
+     "title": "MN5.20 beat every reference on every case",
+     "eta_hours": 2
+    },
+    {
+     "status": "todo",
+     "title": "MN5.21 doc sweep + full normal suite",
+     "eta_hours": 2
     }
    ]
   }
  ],
  "progress": [
   {
-   "label": "wav2vec2-base-960h port (W2V)",
+   "label": "Mistral 5 Nano MXFP4 port (MN5)",
    "phases": [
-    "W2V"
+    "MN5"
    ],
-   "done": 22,
-   "total": 22
+   "done": 1,
+   "total": 21
   }
  ]
 }

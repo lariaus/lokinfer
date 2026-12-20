@@ -22,7 +22,7 @@ docs/worklog.md.
 - Qwen3.8 27B UD-Q5_K_M port (Q38) done 2026-12-19 (Mac GPU forward pass, L1 154 / 154, L2 8 / 8; archive).
 - Gemma 4 26B-A4B E2E explode (G26X) done 2026-12-20 (closed by the user; L1 0 losers, L2 7 / 7, L3 #1 6 / 6:
   TTFT 1.27x, TPOT 1.40x vs the best engine; archive perf/todo-g26x-archive.json).
-- Open: wav2vec2-base-960h CTC port (W2V, below). Next (queued): Mistral 5 Nano MXFP4 port (MN5, below).
+- Open: Mistral 5 Nano MXFP4 port (MN5, below; started 2026-12-20 18:30). W2V (below) complete, waiting for the user to close it.
 
 ## wav2vec2-base-960h CTC port, Mac GPU (W2V) (user, 2026-12-20 11:12)
 
@@ -181,7 +181,7 @@ docs/implementation-instructions.txt.
       dcgan, mnist, text CLI; user: ignore them for now).
       Search online first: none.
 
-## Mistral 5 Nano Preview MXFP4 port, Mac GPU (MN5) (user, 2026-12-20; queued: starts after W2V)
+## Mistral 5 Nano Preview MXFP4 port, Mac GPU (MN5) (user, 2026-12-20; started 18:30, plan docs/impl-notes/mn5-port-plan.md)
 
 User, verbatim: "Port this model with the how-to-port-transformer-model doc. The goal is to optimize the hell out of this
 model and completely explode the fastest reference frameworks, and surpass yourself."
@@ -201,9 +201,66 @@ Perf references per level (proposed + approved by the user 2026-12-20: "love it,
 test-backend-ops; L2 = a layer-truncated GGUF that fits in RAM (same shapes, compute only) run by lokinfer and llama.cpp
 (MLX only if the mlx-lm PR model code runs it); L3 = the full model out of core vs llama.cpp with its MoE cache (same file,
 same machine, same cache budget); MLX L3 not comparable (no expert streaming: swap).
-- [ ] MN5.0 plan + todo + dashboard + research, per the how-to-port-transformer-model doc (steps copied in when started)
+- [x] MN5.0 plan + todo + dashboard + research (18:30: plan doc docs/impl-notes/mn5-port-plan.md; GGUF header parsed:
+      40 blocks, experts MXFP4 bit-exact, trunk Q8_0 re-quantized from BF16, experts 47.9 GB / rest 5.45 GB; forward pass
+      traced in the official code + llama.cpp + mlx-lm; GGUF downloaded 53.38 GB)
       Search online first: llama.cpp PR #35028 (NemoChonk support) + #35215, mlx-lm PR #2203, the model card, GGUF tensor
       types of the MXFP4 file, MoE SSD-streaming engines (llama.cpp moe cache, flash-moe, BigMoeOnEdge, paged-moe).
+- [ ] MN5.1 study the model (step 1): per-op notes in the plan doc; tensor list; state sizes; decode cost model
+      Search online first: official vLLM fork mistral_large5 code (gdp.py, wide_residual.py, moe.py, indexer.py), llama.cpp
+      src/models/nemochonk.cpp, FLA gated delta product paper + kernels (DeltaProduct, arXiv 2502.10297).
+- [ ] MN5.2 PyTorch reference of the exact GGUF model, run piece by piece (models/mn5/reference_gguf.py: mmap the GGUF,
+      dequant Q8_0 / MXFP4 / BF16 per block, CPU f32, one block resident at a time) (step 2)
+      Search online first: gguf-py reader + dequant (gguf/quants.py MXFP4, Q8_0), llama.cpp nemochonk graph per op,
+      mlx-lm nemochonk layers.py, FLA naive recurrent gated delta rule reference.
+- [ ] MN5.3 ops list + online research per op (GDP conv + recurrence, DSA indexer + top-k, MQA attention, wide-residual
+      read/write, sigmoid router + bias top-10, latent MoE (MXFP4 up/down, clamped relu2), Q8_0 GEMV/GEMM, LM head) (step 3)
+      Search online first: per op: llama.cpp Metal kernels (gated_delta_net, ssm_conv, lightning_indexer, mul_mv_id mxfp4),
+      MLX gather_qmm mxfp4 + metal gated delta, FLA chunked kernels, DeepSeek DSA / FlashMLA indexer.
+- [ ] MN5.4 shapes (step 4): prefill 16 / 128 / 512 / 2048 / 8192, decode C = 128 / 1024 / 4096 / 16384 (DSA top-k edge
+      at 2048); expert-cache sizes 8 / 12 / 16 GB
+      Search online first: Mistral chat usage lengths, llama-bench default shapes, DSA top-k edge cases.
+- [ ] MN5.5 golden data, generated once piece by piece (step 5): GGUF-exact goldens (gate) + official-checkpoint check
+      (ranged block downloads; report only); routing traces saved for cache studies
+      Search online first: HF ranged safetensors reads (huggingface_hub get_hf_file_metadata / HTTP Range), lokinfer
+      docs/correctness-testing.md, golden prompts used for Gemma 4 / Qwen3.8.
+- [ ] MN5.6 reference frameworks (step 6): llama.cpp build with NemoChonk support (Metal, MoE cache flags), its greedy
+      output on the golden prompts (second correctness check); test-backend-ops perf for L1; truncated GGUF for L2;
+      MLX ops for L1 (mlx-lm PR model for L2 if it runs)
+      Search online first: llama.cpp docs/moe-cache.md + flags, test-backend-ops perf mode, gguf-py truncation
+      (gguf_new_metadata / writer), MLX mxfp4 quantized ops.
+- [ ] MN5.7 expert streaming design + SSD measurements (pread throughput by queue depth / size, F_NOCACHE, cache hit
+      rate vs size from routing traces)
+      Search online first: docs/impl-notes/moe-expert-offloading-survey.md, flash-moe, llama.cpp moe-cache, Apple
+      F_NOCACHE / F_RDADVISE, "LLM in a flash" (arXiv 2312.11514), MoE-Infinity / ProMoE prefetch.
+- [ ] MN5.8 basic implementation + op tests (step 7): every op in lokinfer kernels, block-level tests vs the reference
+      Search online first: per op as in MN5.3; lokinfer lk_mx.h MXFP4 paths; Qwen3.8 / Gemma 4 MoE kernels in-tree.
+- [ ] MN5.9 E2E forward-pass correctness test vs the goldens (step 8) (tests/models/test_mn5.py)
+      Search online first: docs/correctness-testing.md thresholds for 4-bit MoE, llama.cpp perplexity / KL tools.
+- [ ] MN5.10 expert cache + streaming implementation (lossless; resident trunk; slot cache; parallel preads; overlap)
+      Search online first: survey section 3 (engines), dispatch_io vs pread pools on macOS, Metal shared-storage buffers
+      over host memory (newBufferWithBytesNoCopy).
+- [ ] MN5.11-12 fused kernels plan + implementation (steps 9-10)
+      Search online first: llama.cpp fusion of mul_mv_id + add, MLX fused gated delta, FLA fused recurrent, DSA kernels.
+- [ ] MN5.13 L1: every kernel at every shape vs MLX / llama.cpp test-backend-ops (step 11)
+      Search online first: per losing kernel: the reference kernel source + issues.
+- [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
+      Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.
+- [ ] MN5.15 L3: full model out of core vs llama.cpp MoE cache (same file, same cache budget) (step 13)
+      Search online first: llama.cpp moe-cache benchmarks, flash-moe numbers, prefetch / prediction papers.
+- [ ] MN5.16 E2E pipeline: tokenizer (gpt2 BPE, tekken-num3 pre-tokenizer), GDP state + DSA KV cache, sampler,
+      generation loop, chat template (reasoning effort, [THINK]), configurable pipeline
+      Search online first: mistral-common tokenizer + chat formatting, llama.cpp tekken pre-tokenizer, the GGUF template.
+- [ ] MN5.17 lokinfer-decode / lokinfer-chat support + E2E dashboard entries
+      Search online first: existing lokinfer CLI code for Qwen3.8 / Gemma 4, llama-cli flags for parity.
+- [ ] MN5.18 E2E correctness: lokinfer greedy vs llama.cpp greedy vs goldens on the golden prompts
+      Search online first: docs/correctness-testing.md E2E section.
+- [ ] MN5.19 results.html entries + homepage shapes (L2 / L3 records vs the fastest reference)
+      Search online first: docs/how-to-port-transformer-model-details.md results section.
+- [ ] MN5.20 beat every reference on every case (L1 -> L2 -> L3), then keep optimizing against ourselves (steps 14-15)
+      Search online first: per step, per losing case.
+- [ ] MN5.21 doc sweep + full normal suite (step 16)
+      Search online first: docs/how-to-port-model-details.md step 16 checklist.
 
 ## Gemma 4 26B-A4B QAT UD-Q4_K_XL GGUF port, Mac GPU (G26) (user, 2026-12-19 07:00)
 

@@ -3034,3 +3034,8 @@ Night (phone back, autonomous):
   parallel-run GPU timeouts all pass serially (785 passed); only deleted-model tests fail (user: ignore for now).
   Lesson: 12 workers sharing the GPU trip the watchdog on the long Qwen3-ASR / big-GEMM tests: use 2 GPU-heavy
   workers max, or rerun --lf serially. W2V items all done or dropped by the user.
+- 18:20-18:40 MN5.0 plan: GGUF downloaded (53.38 GB, ~10 min with Xet; HF_HUB_DISABLE_XET=1 refuses files this big).
+  Header parse: 40 blocks (72 checkpoint sublayers folded mixer + FFN), experts MXFP4 bit-exact repack, every other
+  projection Q8_0 re-quantized from the BF16 master weights (no FP8 anywhere in the file), experts 47.9 GB / rest 5.45 GB,
+  one expert = 2 contiguous 1.67 MB ranges (32-byte aligned only). Forward pass traced across the official code,
+  llama.cpp and mlx-lm. Plan doc docs/impl-notes/mn5-port-plan.md; 21-step list in todo + dashboard.
