@@ -2,7 +2,7 @@
 
 # Model results
 
-1362 measurements · last update 2026-12-20 17:04:09
+1362 measurements · last update 2026-12-20 17:09:59
 
 lokinfer #1 in **348 / 370** configurations (all models) · Mac CPU: **46 / 47** · Mac GPU: **133 / 138** · iPhone CPU: **46 / 55** · iPhone GPU: **123 / 130**
 
@@ -68,7 +68,7 @@ Llama-3.1-8B-Instruct: [Mac GPU](#c-llama-3-1-8b-instruct-mac-gpu) · **19 / 19*
 
 ### 🟢 wav2vec2-base-960h — Mac GPU · last updated 2026-12-20
 
-Overall: lokinfer 22% faster than best (MLX) · 1.22× · geomean of 5 cases
+Overall: lokinfer 14% faster than best (MLX) · 1.14× · geomean of 5 cases
 
 mono 16 kHz waveform -> frame-level CTC logits + f32 log-probs [T, 32] (Wav2Vec2ForCTC, one forward pass, one attention context; T = 49 / 249 / 499 / 999 / 1499 frames). Real speech segments of the length a forced aligner feeds (one segment
 
@@ -76,21 +76,21 @@ mono 16 kHz waveform -> frame-level CTC logits + f32 log-probs [T, 32] (Wav2Vec2
 
 | case | MLX | torch MPS | lokinfer |
 | --- | --- | --- | --- |
-| 1s | 6.1 | 9.98 | 4.46 |
-| 5s | 20.3 | 18.2 | 16.7 |
-| 10s | 38 | 39.7 | 28.8 |
-| 20s | 68.2 | 78.4 | 58.9 |
-| 30s | 102 | 111 | 97.9 |
+| 1s | 6.03 | 9.94 | 3.87 |
+| 5s | 14.5 | 18.1 | 14.2 |
+| 10s | 28.6 | 29.5 | 25.3 |
+| 20s | 54 | 57.9 | 51.7 |
+| 30s | 83.4 | 96 | 80.3 |
 
-**1s** — best lokinfer (lokinfer, 4.46 ms) 1.37× faster than the best baseline (MLX, 6.1 ms)
+**1s** — best lokinfer (lokinfer, 3.87 ms) 1.56× faster than the best baseline (MLX, 6.03 ms)
 
-**5s** — best lokinfer (lokinfer, 16.7 ms) 1.09× faster than the best baseline (torch MPS, 18.2 ms)
+**5s** — best lokinfer (lokinfer, 14.2 ms) 1.02× faster than the best baseline (MLX, 14.5 ms)
 
-**10s** — best lokinfer (lokinfer, 28.8 ms) 1.32× faster than the best baseline (MLX, 38 ms)
+**10s** — best lokinfer (lokinfer, 25.3 ms) 1.13× faster than the best baseline (MLX, 28.6 ms)
 
-**20s** — best lokinfer (lokinfer, 58.9 ms) 1.16× faster than the best baseline (MLX, 68.2 ms)
+**20s** — best lokinfer (lokinfer, 51.7 ms) 1.04× faster than the best baseline (MLX, 54 ms)
 
-**30s** — best lokinfer (lokinfer, 97.9 ms) 1.05× faster than the best baseline (MLX, 102 ms)
+**30s** — best lokinfer (lokinfer, 80.3 ms) 1.04× faster than the best baseline (MLX, 83.4 ms)
 
 <a id="m-gemma-4-26b-a4b-it-qat-q4-0"></a>
 

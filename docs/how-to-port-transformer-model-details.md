@@ -6162,6 +6162,10 @@ Practical points that cost hours when missed:
   choosing it (wav2vec2-base-960h: all do; a fine-tuned copy may not).
 - A frame count off by one vs the reference -> the conv stack length formula was applied on padded input; use
   `floor((L - k) / s) + 1` per layer on the valid samples only (1 s -> 49 frames, 30 s -> 1499).
+- A small kernel runs at a few percent of its speed of light for no visible reason -> a thread-local array indexed
+  with a runtime bound (`w[k]`, `k < p.k`) compiles to a select chain per access; read the instruction histogram of the
+  disassembly (`prof-lokinfer metal regs` prints its path) and give the kernel compile-time sizes per real shape
+  (wav2vec2 conv0 statistics: 2.6 -> 0.76 ms of a 53 ms forward pass).
 - An attention kernel loses at long T although its tile math matches the reference's -> integer address arithmetic
   per key tile (integer adds share the FP32 pipes): hoist base pointers with constant offsets and peel the tail tile
   so the main loop has no bounds checks (`prof-lokinfer metal regs` / `lines` show the iadd count).

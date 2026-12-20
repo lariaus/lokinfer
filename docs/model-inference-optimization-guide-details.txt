@@ -1330,3 +1330,13 @@ threadgroup).
 - Read the reference's kernel name in its counters trace before comparing (`prof-lokinfer trace ext:...`): the
   wav2vec2 reference ran steel_attention_float16 (f16 K / V staging) against our f32 kernel, which explains a gap
   that equal instruction counts did not.
+- Forward pass "only ties" while every kernel wins (wav2vec2 L2, 2026-12-20): first check GPU busy vs wall
+  (`prof-lokinfer run`: 0 ms idle there, so no host lever), then sort the per-kernel table by distance to speed of
+  light, not by share. A 5 % "small" kernel at 14 % of SOL (conv0 statistics, 2.6 ms of 53) was the real lever:
+  its runtime-sized thread array (wr[k], k < p.k) compiled to a select chain per access (36 icmpsel in the
+  disassembly). Compile-time sizes (a template per real shape, the generic kernel kept as fallback) -> 0.76 ms.
+  Any numeric shortcut in such a fix (a reciprocal instead of a divide in a Welford step) must pass the model
+  tests: here it moved real-speech logits past the bounds.
+- Larger per-simdgroup tiles do not help when the fragment loads are scalar per lane (48x48 2x2: -10..-37 %); fewer
+  barriers per MMA did (K 32 per barrier on a 32x64 2x2 tile: -3..-6 % at M 500-1500). Check the disassembly for
+  paired threadgroup loads before planning a simdgroup_load rewrite.

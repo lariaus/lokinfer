@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-20 17:04",
+ "updated": "2026-12-20 17:10",
  "items": [
   {
    "status": "doing",
@@ -71,7 +71,7 @@
     },
     {
      "status": "doing",
-     "title": "W2V.12 L2: 5/5 won (0.64-0.97)",
+     "title": "W2V.12 L2: 5/5 won, widen 5 s (0.98)",
      "eta_hours": 2
     },
     {
@@ -99,7 +99,7 @@
     "W2V"
    ],
    "done": 17,
-   "total": 21
+   "total": 22
   }
  ]
 }

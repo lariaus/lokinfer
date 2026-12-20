@@ -3009,3 +3009,6 @@ Night (phone back, autonomous):
   L2 record 4 running.
 - 17:01-17:08 L2 record 4 (32x64x32 picks + many-threadgroup normalize): 5 / 5 won 0.730 / 0.918 / 0.758 / 0.864 /
   0.956; the machine slowed ~30-40 % for every engine during round 1 (round 0 alone, 30 s: ours 77.2 vs MLX 83.5).
+- 17:05-17:10 L2 record 5 (current code, started at pressure 0, ended at 2): 5 / 5 won 0.642 / 0.981 / 0.884 /
+  0.958 / 0.963 (MLX fastest everywhere). 5 s is the thinnest (ours 12.9-14.9 ms per process vs MLX 14.4-15.2):
+  next = a per-kernel profile of the 5 s pass (M = 249: the small-M tiles, attention s8_k32).
