@@ -79,12 +79,29 @@ def main():
     global MODEL, OURS, REFS
     MODEL, OURS, REFS = MODELS[a.model]
     ours, refs = {c: [] for c in a.case}, {c: [] for c in a.case}
+    # 2026-12-20: mediaanalysisd at 110 % CPU slowed both engines ~1.3x in a round: pause the user's background ML
+    # daemons for the round, as the E2E harness does
+    sys.path.insert(0, str(ROOT))
+    from bench.e2e.run import pause_daemons
+    paused = pause_daemons()
+    try:
+        _rounds(a, ours, refs)
+    finally:
+        for pid in paused:
+            subprocess.run(["kill", "-CONT", str(pid)])
+    _report(a, ours, refs)
+
+
+def _rounds(a, ours, refs):
     for r in range(a.rounds):
         for who in ("ours", "ref", "ref", "ours"):
             res = run_ours(a.case, a.opts) if who == "ours" else run_ref(a.case, a.ref)
             for c, v in res.items():
                 (ours if who == "ours" else refs)[c].append(v)
             print(f"round {r} {who}: " + ", ".join(f"{c} {v:.2f} ms" for c, v in res.items()), flush=True)
+
+
+def _report(a, ours, refs):
     print(f"\ncase               ours ms    {a.ref} ms   ours / {a.ref}")
     for c in a.case:
         if ours[c] and refs[c]:

@@ -149,3 +149,15 @@ Shipped defaults (q40_gemv 4x4s, single_max 0), package re-exported, 6 s sustain
 | decode C=8319 | 11.27 | 14.66 | 0.768 | 10.5, 12.1; 14.6, 14.8 |
 
 Opening ours vs opening ref (both fresh): 0.716 / 0.729 / 0.720 (0.877 / 0.800 / 0.900 in the first balanced round).
+
+## G26X.8: balanced prefill round at moe.single_max 1 (2026-12-20 06:53-07:06): 4 / 4 won
+
+| case | ours ms | llama.cpp ms | ours / llama.cpp | runs (ours; ref) |
+|---|---|---|---|---|
+| prefill 51@1180 | 152.31 | 182.84 | 0.833 | 158.1, 146.5; 187.3, 178.4 |
+| prefill 128@0 | 231.38 | 268.67 | 0.861 | 241.1, 221.7; 273.5, 263.8 |
+| prefill 256@0 | 381.25 | 439.30 | 0.868 | 394.6, 367.9; 448.3, 430.3 |
+| prefill 1024@0 | 1249.84 | 1557.84 | 0.802 | 1303.8, 1195.8; 1602.8, 1512.8 |
+
+mediaanalysisd ran at ~110 % CPU through the first three processes (both engines ~1.3x slower than at 05:17); paused
+by hand for the last one. The L2 harness now pauses the background ML daemons for its rounds, as the E2E one does.

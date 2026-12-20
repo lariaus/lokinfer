@@ -141,3 +141,13 @@ after moe.single_max 3 (experts with <= 3 rows run row GEMVs beside the MMA tile
 06:15: moe.single_max is back to 0 (default): with it the medium greedy golden fails (token 31; router near-tie
 2.05e-3), so the "before" column is the shipped one. Decode GEMV 4x4s (06:12, bit-identical): oq 1 0.866 -> 0.820,
 qkv 1 0.794 -> 0.740.
+
+06:52: moe.single_max 1 is the default (passes the gates; lowest teacher-forced KL of 0-3). Routed experts on real
+routing, ARMS in one recording (2026-12-20 04:5x race), ours / llama.cpp:
+
+| cell | single_max 0 | single_max 1 (shipped) |
+|---|---|---|
+| moex 51@1180 | 0.722 | 0.650 |
+| moex 128@0 | 0.807 | 0.757 |
+| moex 256@0 | 0.870 | 0.845 |
+| moex 1024@0 | 0.844 | 0.845 (tie) |
