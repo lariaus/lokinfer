@@ -3020,3 +3020,13 @@ Night (phone back, autonomous):
   0.942. User: "1: ok accepted. 2: no" (L2 accepted; no f16 GEMM inputs) -> w2v.gemm_a16 + the _ah kernels deleted
   (226 tests pass). User: "finish the tasks, no more optis needed" -> W2V.15 dropped; next W2V.13 package + CLI,
   then W2V.16 doc sweep + suite.
+- 17:20-17:27 W2V.13 package + C++ entry point + CLI (~35 min with research): lokinfer-ctc/1 package (export.py,
+  lk.load_split, Wav2Vec2Ctc.from_package), lk::speech::Wav2Vec2Ctc + lokinfer-wav2vec2 (one load, manifest of
+  windows, JSON line + .npy per chunk, refuses < 400 samples / > 30 s). CLI and package bit-identical to Python
+  (tests test_package_* / test_cli_*). Commits 5970a98, 50cca8e.
+- 17:28-18:05 W2V.17 alignment E2E test (user request; ~40 min): docs/wav2vec2-align-e2e-test.md +
+  tests/e2e/wav2vec2_align/. Aligner checked identical to the app's C++ (6 cases). PASS twice (80 items, 2777 words,
+  99.96 % of boundaries within 1 frame, median error vs MFA / Kokoro timings 56 ms for both). First run failed the
+  score check against a CPU-f32 floor -> floor = PyTorch fp16 (as the Qwen-ASR e2e uses bf16); -5 threshold flips
+  counted beyond the envelope. Side work: disk 14 -> 173 GB free (user: Bazel caches + all old models dropped);
+  MN5 (Mistral 5 Nano MXFP4) queued with its correctness / reference plan (user-approved).

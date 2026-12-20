@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-20 17:17",
+ "updated": "2026-12-20 17:46",
  "items": [
   {
    "status": "doing",
@@ -75,13 +75,32 @@
      "eta_hours": 2
     },
     {
-     "status": "doing",
+     "status": "done",
      "title": "W2V.13 export package + C++ CLI",
      "eta_hours": 2
     },
     {
-     "status": "todo",
+     "status": "done",
+     "title": "W2V.17 alignment E2E test: PASS (80 items, 99.96 % within 1 frame)",
+     "eta_hours": 1.5
+    },
+    {
+     "status": "doing",
      "title": "W2V.16 doc sweep + suite",
+     "eta_hours": 1
+    }
+   ]
+  },
+  {
+   "status": "todo",
+   "phase": "MN5",
+   "title": "Mistral 5 Nano Preview MXFP4 port, Mac GPU (queued after W2V; experts streamed from SSD, 32 GB Mac)",
+   "eta_hours": 40,
+   "research": "llama.cpp PR #35028 / #35215, mlx-lm PR #2203, model card, docs/impl-notes/moe-expert-offloading-survey.md, flash-moe, BigMoeOnEdge, paged-moe",
+   "sub": [
+    {
+     "status": "todo",
+     "title": "MN5.0 plan + todo + dashboard + research",
      "eta_hours": 1
     }
    ]
@@ -93,8 +112,8 @@
    "phases": [
     "W2V"
    ],
-   "done": 19,
-   "total": 21
+   "done": 21,
+   "total": 22
   }
  ]
 }

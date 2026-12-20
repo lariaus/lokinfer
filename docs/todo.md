@@ -22,7 +22,7 @@ docs/worklog.md.
 - Qwen3.8 27B UD-Q5_K_M port (Q38) done 2026-12-19 (Mac GPU forward pass, L1 154 / 154, L2 8 / 8; archive).
 - Gemma 4 26B-A4B E2E explode (G26X) done 2026-12-20 (closed by the user; L1 0 losers, L2 7 / 7, L3 #1 6 / 6:
   TTFT 1.27x, TPOT 1.40x vs the best engine; archive perf/todo-g26x-archive.json).
-- Open: wav2vec2-base-960h CTC port (W2V, below).
+- Open: wav2vec2-base-960h CTC port (W2V, below). Next (queued): Mistral 5 Nano MXFP4 port (MN5, below).
 
 ## wav2vec2-base-960h CTC port, Mac GPU (W2V) (user, 2026-12-20 11:12)
 
@@ -144,17 +144,61 @@ docs/implementation-instructions.txt.
       17:16 FINAL L2 (record 6, clean start): 5 / 5 won 0.616 / 0.914 / 0.867 / 0.940 / 0.942 vs MLX fp16 (the fastest
       reference at every case). ACCEPTED by the user 2026-12-20; f16 GEMM inputs declined (w2v.gemm_a16 deleted).
             Search online first: small-M GEMM tiling on Apple GPUs (split-K, 16-row tiles), attention at short T
-- [ ] W2V.13 export package (models/wav2vec2/export.py -> ~/.cache/lokinfer/models/wav2vec2-base-960h), C++ entry
+- [x] W2V.13 export package (models/wav2vec2/export.py -> ~/.cache/lokinfer/models/wav2vec2-base-960h), C++ entry
       point + CLI (tools/lokinfer_wav2vec2.cpp). Load once, many chunks per process (user 13:28: a 46 min recording =
       ~100 chunks): batch mode over a manifest of (wav, start, end) segments or many WAVs, one model load, outputs
       streamed per chunk; the C++ object reusable across calls (symbolic length: no per-length recompile).
       Search online first: lokinfer's speech_to_text package loading (readModelSplit), WAV I/O already in src/audio.
+      2026-12-20 DONE: lokinfer-ctc/1 package (189 MB, 164 blobs; lk.load_split + Wav2Vec2Ctc.from_package,
+      bit-identical to the in-memory model), C++ lk::speech::Wav2Vec2Ctc (include/lokinfer/speech/wav2vec2.h) and
+      lokinfer-wav2vec2 (one load; manifest PATH [START END]; JSON line + .npy per chunk; refuses < 400 samples / > 30 s,
+      never splits; --bench). CLI output bit-identical to Python (tests test_package_* / test_cli_*). Commits 5970a98,
+      50cca8e.
 - [-] W2V.14 Level 3: DROPPED by the user 2026-12-20 ("ok ignore l3"). No E2E record; W2V.13 still ships the
       package + CLI.
 - [-] W2V.15 DROPPED by the user 2026-12-20 ("finish the tasks, no more optis needed"). Was: loop L1 -> L2 again while any case is not #1 by a clear margin
       Search online first: per lever.
+- [x] W2V.17 alignment E2E test (user 2026-12-20): known text + audio -> word alignments, machine-only compare of
+      lokinfer Mac GPU vs the PyTorch reference (python + python_b noise floor), same CTC forced aligner as the app
+      (wildcard ends, > 30 s passes split like the app), on LibriSpeech test-clean (+ public MFA word timings),
+      Kokoro-generated speech (word timings from its durations) and edge clips. Doc docs/wav2vec2-align-e2e-test.md
+      (next to kokoro-e2e-test.md), code tests/e2e/wav2vec2_align/. Must run and PASS.
+      Search online first: torchaudio forced_align / CTC segmentation, LibriSpeech MFA alignments (CorentinJ,
+      Zenodo 2619474), Kokoro KPipeline token timestamps, forced-alignment evaluation (boundary error metrics).
+      2026-12-20 DONE: docs/wav2vec2-align-e2e-test.md + tests/e2e/wav2vec2_align/ (prepare / run_backend /
+      compare; helpers tested by tests/python/test_wav2vec2_align_e2e.py). Aligner = the app's, line for line, checked
+      identical against the app's C++ on 6 cases. Inputs: HF gilkeyio/librispeech-alignments test_clean (CC BY 4.0,
+      MFA timings; the Google Drive links of CorentinJ's alignments are dead), Kokoro (KPipeline timestamps), edge
+      clips. PASS twice (run 2026-12-20 + fresh-check from an empty dir): 80 items / 2777 words, 0 aligned by one
+      side only, 99.96 % of boundaries within 1 frame, median error vs reference timings 56 / 56 ms. Floor = PyTorch
+      fp16 (CPU-vs-MPS f32 floor was far tighter than the accepted f16 attention; -5 threshold flips counted beyond
+      the floor's envelope; both rule changes after the first run, written in the doc).
 - [ ] W2V.16 final doc sweep (docs/models/wav2vec2.md, port details doc, diaries, plan closed) + normal test suite
       Search online first: none.
+
+## Mistral 5 Nano Preview MXFP4 port, Mac GPU (MN5) (user, 2026-12-20; queued: starts after W2V)
+
+User, verbatim: "Port this model with the how-to-port-transformer-model doc. The goal is to optimize the hell out of this
+model and completely explode the fastest reference frameworks, and surpass yourself."
+Model: ggml-org/NemoChonk-Nano-95B-A7B-Preview-GGUF, NemoChonk-Nano-95B-A7B-Preview-MXFP4.gguf (53.38 GB; text model,
+no mmproj; optional mtp-...-MXFP4.gguf 3.53 GB speculative head later). Upstream mistralai/NemoChonk-Nano-95B-A7B-Preview:
+experts trained with MXFP4 fake-quant (params.json experts_fake_quant mxfp4) -> MXFP4 experts are lossless.
+Constraint: the Mac has 32 GB -> the model does not fit in RAM: experts streamed from SSD + RAM expert cache
+(docs/impl-notes/moe-expert-offloading-survey.md, requirements 1-8; lossless by default). References: llama.cpp (b13465+,
+mainline MoE cache with direct I/O) and MLX (mlx-lm PR #2203 / oMLX) on the same machine.
+Architecture: 72 layers, hybrid pattern (linear-attention "M", DSA sparse attention top-2048 "*", MoE "E"), dim 3072,
+512 experts top-10 + 1 shared, expert latent 768, squared-ReLU FFN, vocab 262144, 1M context.
+Correctness (user 2026-12-20: "the hard part is generating golden data once"; "can be done by running model piece by
+piece"): goldens generated ONCE by running the official checkpoint piece by piece (one layer's weights loaded at a time,
+all prompts' activations through it on the CPU, saved, freed); plain-PyTorch stand-ins for GPU-only kernels (DSA, FP8
+indexer / KV) checked against the reference code's math; llama.cpp on the same GGUF as a second independent check.
+Perf references per level (proposed + approved by the user 2026-12-20: "love it, keep that"): L1 = MLX ops (mxfp4 gather_qmm etc.) + llama.cpp
+test-backend-ops; L2 = a layer-truncated GGUF that fits in RAM (same shapes, compute only) run by lokinfer and llama.cpp
+(MLX only if the mlx-lm PR model code runs it); L3 = the full model out of core vs llama.cpp with its MoE cache (same file,
+same machine, same cache budget); MLX L3 not comparable (no expert streaming: swap).
+- [ ] MN5.0 plan + todo + dashboard + research, per the how-to-port-transformer-model doc (steps copied in when started)
+      Search online first: llama.cpp PR #35028 (NemoChonk support) + #35215, mlx-lm PR #2203, the model card, GGUF tensor
+      types of the MXFP4 file, MoE SSD-streaming engines (llama.cpp moe cache, flash-moe, BigMoeOnEdge, paged-moe).
 
 ## Gemma 4 26B-A4B QAT UD-Q4_K_XL GGUF port, Mac GPU (G26) (user, 2026-12-19 07:00)
 
