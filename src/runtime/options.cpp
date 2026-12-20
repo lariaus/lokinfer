@@ -474,6 +474,8 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "Gemma 4 MoE grouped expert GEMMs: \"64:MIN_T\" = from MIN_T tokens each expert's rows fill whole 64-row tiles (BM 64 kernel) and the rest 16-row tiles (BM 16 kernel, beside it; default \"\" = off)"},
       {"moe.single_max", "LOKINFER_MOE_SINGLE_MAX", "model",
        "Gemma 4 MoE grouped experts: experts with <= this many rows skip the MMA tiles and run GEMVs per row beside them (default 0 = off)"},
+      {"moe.post_hoist", "LOKINFER_MOE_POST_HOIST", "model",
+       "Gemma 4 MoE end-of-layer norm kernel: 1 (default) = one-row calls on the twin with every operand loaded before the first barrier + the two post-norm sums in one reduction (bit-identical); 0 = the plain kernel"},
       {"moe.grouped_bm", "LOKINFER_MOE_GROUPED_BM", "model",
        "Gemma 4 MoE grouped expert GEMMs: rows per tile 16 / 32 / 64 (0 = default 16)"},
       {"g4.dec_split_keys", "LOKINFER_G4_DEC_SPLIT_KEYS", "model",

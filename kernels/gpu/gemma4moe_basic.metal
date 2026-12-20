@@ -487,7 +487,18 @@ inline float lk_moe_tgsum(float s, threadgroup float* sh, uint sg, uint lane, ui
   return t;
 }
 inline float lk_moe_ss2(float4 a, float4 b) { return dot(a, a) + dot(b, b); }
-kernel void lk_moe_postnorm3_add_rms(const device half* a [[buffer(0)]], const device half* g1 [[buffer(1)]],
+// two independent sums in one reduction (each component in lk_moe_tgsum's order: bit-identical, one barrier pair less)
+inline float2 lk_moe_tgsum2(float2 s, threadgroup float2* sh, uint sg, uint lane, uint nthreads) {
+  s = simd_sum(s);
+  if (lane == 0) sh[sg] = s;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float2 t = 0.0f;
+  for (uint k = 0; k < (nthreads + 31) / 32; ++k) t += sh[k];
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  return t;
+}
+template <bool HOIST>
+kernel void lk_moe_postnorm3_add_rms_t(const device half* a [[buffer(0)]], const device half* g1 [[buffer(1)]],
                                      const device half* b [[buffer(2)]], const device half* g2 [[buffer(3)]],
                                      const device half* g [[buffer(4)]], const device half* res [[buffer(5)]],
                                      const device half* gn [[buffer(6)]], device half* out [[buffer(7)]],
@@ -511,29 +522,51 @@ kernel void lk_moe_postnorm3_add_rms(const device half* a [[buffer(0)]], const d
   const float4 z = float4(0.0f);
   const float4 a_0 = a0 ? float4(A[c0]) : z, a_1 = a1 ? float4(A[c1]) : z;
   const float4 b_0 = a0 ? float4(B[c0]) : z, b_1 = a1 ? float4(B[c1]) : z;
-  const float ra = rsqrt(lk_moe_tgsum(lk_moe_ss2(a_0, a_1), sh, sg, lane, nthreads) / float(p.cols) + p.eps);
-  const float rb = rsqrt(lk_moe_tgsum(lk_moe_ss2(b_0, b_1), sh, sg, lane, nthreads) / float(p.cols) + p.eps);
+  // HOIST (G26X.8, moe.post_hoist): every operand loaded before the first barrier (the barriers keep the compiler from
+  // hoisting the gamma / residual loads, one memory latency per phase) and the a / b sums in one reduction
+  float4 g1_0 = z, g1_1 = z, g2_0 = z, g2_1 = z, g_0 = z, g_1 = z, r_0 = z, r_1 = z, gn_0 = z, gn_1 = z;
+  if (HOIST) {
+    if (a0) g1_0 = float4(G1[c0]), g2_0 = float4(G2[c0]), g_0 = float4(G[c0]), r_0 = float4(R[c0]), gn_0 = float4(GN[c0]);
+    if (a1) g1_1 = float4(G1[c1]), g2_1 = float4(G2[c1]), g_1 = float4(G[c1]), r_1 = float4(R[c1]), gn_1 = float4(GN[c1]);
+  }
+  threadgroup float2 sh2[32];
+  float ra, rb;
+  if (HOIST) {
+    const float2 ss = lk_moe_tgsum2(float2(lk_moe_ss2(a_0, a_1), lk_moe_ss2(b_0, b_1)), sh2, sg, lane, nthreads);
+    ra = rsqrt(ss.x / float(p.cols) + p.eps);
+    rb = rsqrt(ss.y / float(p.cols) + p.eps);
+  } else {
+    ra = rsqrt(lk_moe_tgsum(lk_moe_ss2(a_0, a_1), sh, sg, lane, nthreads) / float(p.cols) + p.eps);
+    rb = rsqrt(lk_moe_tgsum(lk_moe_ss2(b_0, b_1), sh, sg, lane, nthreads) / float(p.cols) + p.eps);
+  }
   float4 m0 = z, m1 = z;
-  if (a0) m0 = float4(half4(float4(half4(a_0 * ra * float4(G1[c0]))) + float4(half4(b_0 * rb * float4(G2[c0])))));
-  if (a1) m1 = float4(half4(float4(half4(a_1 * ra * float4(G1[c1]))) + float4(half4(b_1 * rb * float4(G2[c1])))));
+  if (a0) m0 = float4(half4(float4(half4(a_0 * ra * (HOIST ? g1_0 : float4(G1[c0])))) + float4(half4(b_0 * rb * (HOIST ? g2_0 : float4(G2[c0]))))));
+  if (a1) m1 = float4(half4(float4(half4(a_1 * ra * (HOIST ? g1_1 : float4(G1[c1])))) + float4(half4(b_1 * rb * (HOIST ? g2_1 : float4(G2[c1]))))));
   const float rm = rsqrt(lk_moe_tgsum(lk_moe_ss2(m0, m1), sh, sg, lane, nthreads) / float(p.cols) + p.eps);
   device half4* O = reinterpret_cast<device half4*>(out) + off;
   half4 h0 = half4(0.0h), h1 = half4(0.0h);
   if (a0) {
-    h0 = half4(float4(R[c0]) + float4(half4(m0 * rm * float4(G[c0]))));
+    h0 = half4((HOIST ? r_0 : float4(R[c0])) + float4(half4(m0 * rm * (HOIST ? g_0 : float4(G[c0])))));
     if (p.has_s) h0 = half4(float4(h0) * p.s);
     O[c0] = h0;
   }
   if (a1) {
-    h1 = half4(float4(R[c1]) + float4(half4(m1 * rm * float4(G[c1]))));
+    h1 = half4((HOIST ? r_1 : float4(R[c1])) + float4(half4(m1 * rm * (HOIST ? g_1 : float4(G[c1])))));
     if (p.has_s) h1 = half4(float4(h1) * p.s);
     O[c1] = h1;
   }
   const float rh = rsqrt(lk_moe_tgsum(lk_moe_ss2(float4(h0), float4(h1)), sh, sg, lane, nthreads) / float(p.cols) + p.eps);
   device half4* Y = reinterpret_cast<device half4*>(y) + off;
-  if (a0) Y[c0] = half4(float4(h0) * rh * float4(GN[c0]));
-  if (a1) Y[c1] = half4(float4(h1) * rh * float4(GN[c1]));
+  if (a0) Y[c0] = half4(float4(h0) * rh * (HOIST ? gn_0 : float4(GN[c0])));
+  if (a1) Y[c1] = half4(float4(h1) * rh * (HOIST ? gn_1 : float4(GN[c1])));
 }
+
+template [[host_name("lk_moe_postnorm3_add_rms")]] kernel void lk_moe_postnorm3_add_rms_t<false>(
+    const device half*, const device half*, const device half*, const device half*, const device half*, const device half*,
+    const device half*, device half*, device half*, constant LkMoePost3Params&, uint, uint, uint, uint, uint);
+template [[host_name("lk_moe_postnorm3_add_rms_h")]] kernel void lk_moe_postnorm3_add_rms_t<true>(
+    const device half*, const device half*, const device half*, const device half*, const device half*, const device half*,
+    const device half*, device half*, device half*, constant LkMoePost3Params&, uint, uint, uint, uint, uint);
 
 // ---- routing map for the grouped expert GEMMs (G26.10): per expert the count of routed slots (threadgroup atomics:
 // a slot's rank inside its expert is arbitrary, but every row's result is independent of its tile neighbours, so the

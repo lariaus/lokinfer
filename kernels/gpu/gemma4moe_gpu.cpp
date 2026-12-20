@@ -251,6 +251,9 @@ void runMoeDown(ExecCtx& ctx, const KernelArgs& a) {
 // moe_postnorm3_add_rms_g4: ptrs a, g1, b, g2, g, res, gn, h, y. ints a(R, C) 0-1, g1(C) 2, b(R, C) 3-4, g2 5, g 6,
 // res(R, C) 7-8, gn 9, h(R, C) 10-11, y(R, C) 12-13; floats eps, s. rmsnorm_g4's VEC threadgroup size (C / 4 rounded
 // up to 32): the same sums of squares, bit-identical to the separate ops.
+struct Post3State {
+  MTL::ComputePipelineState *plain, *hoist;
+};
 void runMoePost3(ExecCtx& ctx, const KernelArgs& a) {
   const int64_t rows = a.ints[0], cols = a.ints[1];
   bool ok = cols % 4 == 0 && cols <= 8192;
@@ -271,7 +274,8 @@ void runMoePost3(ExecCtx& ctx, const KernelArgs& a) {
   g.beginDispatch();
   for (uint32_t i = 0; i < 9; ++i) bindArg(g, i, a, i);
   g.bindParams(9, &p, sizeof p);
-  g.dispatchThreadgroups(psoOf(a), uint64_t(rows), 1, 1, threads, 1, 1);
+  const auto* st = static_cast<const Post3State*>(a.state);
+  g.dispatchThreadgroups(rows == 1 && st->hoist ? st->hoist : st->plain, uint64_t(rows), 1, 1, threads, 1, 1);
 }
 
 // moe_experts_q40: ptrs x, gu_q, gu_s, dn_q, dn_s, ids, wts, out, e (f16[T k, F]), y (f16[T k, N]), map (i32[T, 12 k]).
@@ -613,10 +617,24 @@ void runMoePost2(ExecCtx& ctx, const KernelArgs& a) {
 constexpr char kMoeRouter[] = "lk_moe_router";
 constexpr char kMoeGemmQ40[] = "lk_moe_gemm_q40";
 constexpr char kMoeWsum[] = "lk_moe_wsum";
-constexpr char kMoePost3[] = "lk_moe_postnorm3_add_rms";
 constexpr char kMoePost2[] = "lk_moe_postnorm_add_rms2";
 
 }  // namespace
+
+// moe.post_hoist (G26X.8, 2026-12-20): "1" (default) = one-row calls (decode) on the twin with every operand loaded
+// before the first barrier and the two post-norm sums in one reduction (bit-identical; ffn 1 151.9 -> 149.8 /
+// 152.1 -> 151.2 us in both arm orders); many-row calls keep the plain kernel (the hoisted loads add registers).
+Status preparePost3(PrepareCtx& pc, const Op&, void** state) {
+  auto* st = new Post3State{pc.gpu->pipeline("lk_moe_postnorm3_add_rms"), nullptr};
+  if (kernelSetting(pc, "moe.post_hoist", "1") != "0") st->hoist = pc.gpu->pipeline("lk_moe_postnorm3_add_rms_h");
+  if (!st->plain || (kernelSetting(pc, "moe.post_hoist", "1") != "0" && !st->hoist)) {
+    delete st;
+    return Status::error("missing GPU kernel function lk_moe_postnorm3_add_rms(_h)");
+  }
+  *state = st;
+  return Status::ok();
+}
+void destroyPost3(void* s) { delete static_cast<Post3State*>(s); }
 
 void registerGpuGemma4MoeKernels() {
   registerKernel({"moe_router_g4_f32_gpu", Device::Gpu, preparePso<kMoeRouter>, runMoeRouter, destroyPso});
@@ -624,7 +642,7 @@ void registerGpuGemma4MoeKernels() {
   registerKernel({"moe_gemm_q40_f16_gpu", Device::Gpu, preparePso<kMoeGemmQ40>, runMoeGemmQ40, destroyPso});
   registerKernel({"moe_gateup_geglu_q40_f16_gpu", Device::Gpu, prepareGateUp, runMoeGateUp, destroyGateUp});
   registerKernel({"moe_down_combine_q40_f16_gpu", Device::Gpu, prepareDown, runMoeDown, destroyGateUp});
-  registerKernel({"moe_postnorm3_add_rms_g4_f16_gpu", Device::Gpu, preparePso<kMoePost3>, runMoePost3, destroyPso});
+  registerKernel({"moe_postnorm3_add_rms_g4_f16_gpu", Device::Gpu, preparePost3, runMoePost3, destroyPost3});
   registerKernel({"moe_experts_q40_f16_gpu", Device::Gpu, prepareExperts, runMoeExperts, destroyExperts});
   registerKernel({"moe_dense_gateup_geglu_q40_f16_gpu", Device::Gpu, prepareDenseGu, runMoeDenseGu, destroyGateUp});
   registerKernel({"moe_dense_down_combine_q40_f16_gpu", Device::Gpu, prepareDenseDn, runMoeDenseDn, destroyGateUp});

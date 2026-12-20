@@ -183,7 +183,9 @@ def test_moe_down_combine_q40(hx, nr, t, fdim, experts, kk, n):
 
 
 @pytest.mark.parametrize("rows,cols,s", [(1, 2816, 0.37), (5, 2816, 1.0), (3, 64, 2.5), (2, 8192, 0.5), (1, 4, 1.0)])
-def test_moe_postnorm3_add_rms_bit_identical(rows, cols, s):
+@pytest.mark.parametrize("hoist", ["0", "1"])
+def test_moe_postnorm3_add_rms_bit_identical(rows, cols, s, hoist, monkeypatch):
+    monkeypatch.setenv("LOKINFER_MOE_POST_HOIST", hoist)  # moe.post_hoist: the hoisted-load twin, also bit-identical
     r = rng(rows + cols)
     a, b, res = h16(r, rows, cols, scale=30), h16(r, rows, cols, scale=0.2), h16(r, rows, cols, scale=5)
     g1, g2, g, gn = (h16(r, 1, cols)[0] for _ in range(4))

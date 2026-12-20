@@ -701,3 +701,9 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   split): no reference does better at this shape.
 - 2026-12-20 08:27-08:33 the sustained-clock question for prefill tiles: qkv / qkg 256 raced after WARM_S 6 in both
   arm orders: 128 x 64 tile 1.043 / 1.045 vs default 0.952-0.960 / 0.929. The ranking holds at the sustained clock.
+- 2026-12-20 08:34-08:41 decode small ops, first step: the one-row end-of-layer norm kernel (4 sequential
+  threadgroup reductions, 20 us per layer in the decode profile) loaded its gammas / residual after the reductions:
+  barriers stop the compiler hoisting them, so every phase paid a fresh load latency. Twin with every operand loaded
+  up front and the two independent post-norm sums in one float2 reduction (same per-component order: bit-identical):
+  ffn 1 151.9 -> 149.8 and 152.1 -> 151.2 us (both arm orders). One-row calls only (the hoisted loads add registers,
+  many-row prefill calls keep the plain kernel). Adopted (moe.post_hoist 1).

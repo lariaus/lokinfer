@@ -291,6 +291,9 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       08:33 warm re-race (WARM_S 6, both arm orders) of the 128 x 64 dense tile at 256 rows: qkv 1.043-1.044 vs
       default 0.952-0.960, qkg 1.045 vs 0.929: loses warm too; the default's warm ratios match the cold ones. Next:
       decode small ops (moe_postnorm3_add_rms 20 us, router 18 us, postnorm_add_rms2 13 us per layer, ~1.5 ms / token).
+      08:40 moe.post_hoist adopted (one-row calls: every operand loaded before the first barrier, the two post-norm
+      sums in one float2 reduction; bit-identical, 209 MoE tests): ffn 1 151.9 -> 149.8 / 152.1 -> 151.2 us in both arm
+      orders. Next: the same for moe_postnorm_add_rms2 (13 us).
       Open (parked): moe.single_max 3 vs the greedy golden. The forward-pass golden (ROUTER_TIE 2e-3) passes with it;
       the E2E greedy test checks only the diverging position's router gap (1e-3), not the earlier rows whose K / V
       feed it. Needed: a teacher-forced per-layer router-gap trace of medium up to token 31 for both settings.
