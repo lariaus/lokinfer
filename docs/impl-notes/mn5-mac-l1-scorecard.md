@@ -11,10 +11,16 @@ llama.cpp op doing the same work (its unfused elementwise ops, concats and state
 512, 1024 (ours prefills 1024-row chunks); attention and indexer at the export's 4096-cell context (ours: position
 4095, top-2048 keys). Ratio = ours / llama.cpp GPU time (< 1 = lokinfer faster). MLX op references: open.
 
-## Scorecard (23:24): 81 / 82 won, 80 / 82 at <= 0.90 (the gate)
+## Scorecard (23:24, experts re-measured 23:47): 82 / 82 won, 81 / 82 at <= 0.90 (the gate)
 
-Gate (user 12-20): every cell <= 0.90 before Level 2. Above it: experts 512 (1.039), lm_head 1 (0.955). lm_head 1 reads its 855 MB at ~400 GB/s (the
-M2 Max DRAM ceiling); the reference is close to it too.
+Gate (user 12-20): every cell <= 0.90 before Level 2. Above it: lm_head 1 (0.955): it reads its 855 MB at ~400 GB/s,
+the M2 Max DRAM ceiling (0.90 would need ~427 GB/s); the reference runs at 384 GB/s.
+experts (23:47): the cell now routes every token to experts 0-9 like the reference (test-backend-ops fills an exported
+MUL_MAT_ID's ids with a shuffle of i % n_expert for i < n_used, tests/test-backend-ops/main.cpp); the 23:24 row (1.039
+at 512) drew 10 of the 512 experts uniformly per token, a different workload (0.8 GB of weights streamed per
+projection vs 15 MB cache-resident). On uniform routing both sides (llama.cpp's harness patched to draw ids uniformly,
+a side build): llama.cpp up + down 13.15 + 12.75 ms at 512, 17.57 + 16.96 at 1024 (+ its activation ops) vs ours
+14.6 / 22.3 ms for the whole cell: ~0.52 / ~0.6.
 Since 23:05: router split K + half tiles (0.94 / 0.96 -> 0.84 / 0.89 at 512 / 1024), gdp_rec batched form (0.91 / 0.90 ->
 0.31 / 0.30), Q8_0 split-K register prefetch + 6 K slices (latent_down 0.95 / 0.92 -> 0.90 / 0.90, gdp_gate 512 0.91 ->
 0.89, every Q8_0 cell -1..-3 %).
@@ -72,9 +78,9 @@ f16.q8_splitk_small_n 128), one-exp relu^2 in the expert kernels.
 | router | 1 | 35.4 | 48.7 | 0.728 |
 | router | 512 | 351.4 | 419.6 | 0.837 |
 | router | 1024 | 668.2 | 753.1 | 0.887 |
-| experts | 1 | 154.2 | 277.3 | 0.556 |
-| experts | 512 | 14582.9 | 14038.5 | 1.039 |
-| experts | 1024 | 22129.5 | 27798.3 | 0.796 |
+| experts | 1 | 153.4 | 277.3 | 0.553 |
+| experts | 512 | 9877.8 | 14038.5 | 0.704 |
+| experts | 1024 | 17009.1 | 27798.3 | 0.612 |
 | relu2_4096 | 1 | 1.6 | 12.0 | 0.137 |
 | relu2_4096 | 512 | 19.9 | 128.4 | 0.155 |
 | relu2_4096 | 1024 | 40.8 | 242.6 | 0.168 |

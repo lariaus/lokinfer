@@ -255,3 +255,15 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
   the load latency is exposed at every step. A prefetching 64x64 split-K tile (each thread holds its next x run of 16
   halves and 16 weight bytes + scale across the MMA; full tiles only) was bit-identical and 1.3-2.6 % faster on every
   Q8_0 cell at 512 / 1024 rows. With it, 6 K slices instead of 8 at latent_down 512 rows (96 tiles): 0.925 -> 0.898.
+- experts 512 (1.04 vs llama.cpp) was a workload mismatch, not a slower kernel. test-backend-ops fills an exported
+  MUL_MAT_ID's ids with a shuffle of i % n_expert for i < n_used (tests/test-backend-ops/main.cpp), so in the reference
+  every token routes to experts 0-9: 10 experts x 512 rows, 15 MB of cache-resident weights. Our cell drew 10 of 512
+  experts uniformly per token (~10 rows per expert, 0.8 GB of weights streamed per projection). With the reference's
+  ids on our side: experts 0.553 / 0.702 / 0.612 at T 1 / 512 / 1024 (uniform: 0.557 / 1.041 / 0.801). The L1 cell now
+  uses the reference's routing. Before finding this, 8 more down-kernel variants lost at 512 (uniform): register
+  prefetch on the 16-row tile, 16x32 tiles on 4 / 8 simdgroups, BK 128, a blocked 64 x 16 tile with hardware
+  fragment loads (scalar or 16-byte block stores; 12.2-12.7 ms down vs 7.2), an E2M1 lookup decode (constant table
+  or a threadgroup byte table, +10 %). Counters of the uniform cell: ALU limiter 90 %, F32 60 %, buffer read 17 %.
+  llama.cpp on uniform routing (its harness patched to draw the 10 ids from all 512 experts, a side build): up + down
+  13.15 + 12.75 ms at 512 tokens, 17.57 + 16.96 at 1024: the reference's 5.9 ms per projection came from the
+  cache-resident 10-expert workload. Lesson: check how a reference harness fills index inputs before comparing.

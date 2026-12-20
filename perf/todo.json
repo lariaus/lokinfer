@@ -160,7 +160,7 @@
     },
     {
      "status": "doing",
-     "title": "MN5.13 L1: 80 / 82 cells <= 0.90 (gate; left experts 512, lm_head 1)",
+     "title": "MN5.13 L1: 81 / 82 cells <= 0.90 (gate; lm_head 1 at the DRAM ceiling: user call)",
      "eta_hours": 6
     },
     {

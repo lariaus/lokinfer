@@ -3127,3 +3127,9 @@ Night (phone back, autonomous):
   latent_down 1024 0.915 -> 0.896); with it f16.q8_splitk_smax 6: latent_down 512 0.925 -> 0.898. Both into
   MN5_OPTIONS. Tests: q80 matrix + MN5 1229 passed; model test passed (route agreement 0.998 / 0.986 / 0.988).
 - 23:24 MN5.13 full L1 record (perf/l1/mn5-mac-l1.jsonl, scorecard): 81 / 82 won, 80 / 82 <= 0.90; left experts 512 (1.039), lm_head 1 (0.955).
+- 23:35-23:47 MN5.13 experts 512: 8 more down-kernel variants lost (16-row PF, 16x32 tiles, BK 128, blocked 64x16 tile
+  with hardware fragment loads, E2M1 lookup decodes); counters: ALU limiter 90 %. Then the reference's routing: an
+  exported MUL_MAT_ID's ids are a shuffle of i % n_expert for i < 10 (every token on experts 0-9). Same ids on our side:
+  experts 0.553 / 0.704 / 0.612 (bench/models/mn5_l1.py now uses them). Uniform routing on both sides (llama.cpp
+  test-backend-ops patched in a side build): llama.cpp up + down 13.15 + 12.75 ms (512), 17.57 + 16.96 (1024) vs ours
+  14.6 / 22.3 ms. L1: 82 / 82 won, 81 / 82 <= 0.90; lm_head 1 (0.955) is the DRAM ceiling.

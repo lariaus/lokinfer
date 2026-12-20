@@ -310,7 +310,10 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       fixup without the reduce (+1..9 %), Q8_0 half dequant (+1 %), 128-row tiles, BK 64, slice counts, 32x32 tiles.
       23:34: Q8_0 split-K register prefetch (f16.q80_sk_pf, bit-identical, -1.3..-2.6 % on every Q8_0 cell) + 6 K
       slices: latent_down 0.898 / 0.895, gdp_gate 512 0.889. Full L1 record 23:24: 81 / 82 won, 80 / 82 <= 0.90.
-      Left: experts 512 1.039, lm_head 1 0.955 (DRAM ceiling, ~400 GB/s; the reference is near it too).
+      23:47: experts was a workload mismatch: the reference's ids route every token to experts 0-9 (test-backend-ops
+      init of exported MUL_MAT_ID ids); with the same ids ours 0.553 / 0.704 / 0.612; on uniform routing (llama.cpp
+      harness patched, side build) llama.cpp up + down 25.9 / 34.5 ms vs ours 14.6 / 22.3. 82 / 82 won, 81 / 82 <= 0.90.
+      Left: lm_head 1 0.955 = DRAM ceiling (855 MB at ~400 GB/s; 0.90 needs ~427 GB/s): asked the user for the call.
       lm_head 1 is at the DRAM ceiling (~400 GB/s); the reference is too.
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)

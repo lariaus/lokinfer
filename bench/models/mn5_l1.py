@@ -213,7 +213,11 @@ def cell_experts():
             pool[:, 4096 * 768 // 2:4096 * 768 // 2 + 4096 * 768 // 32] = R.integers(118, 124, (512, 4096 * 24), np.uint8)
             pool[:, o:] = R.integers(118, 124, (512, 768 * 128), np.uint8)
             _POOL["p"] = pool
-        ids = np.stack([R.choice(512, 10, replace=False) for _ in range(t)]).astype(np.int32)
+        # the reference's routing (12-20 23:55): test-backend-ops fills an exported MUL_MAT_ID's ids with a shuffle of
+        # i % n_expert for i < n_used, i.e. every token on experts 0-9 (tests/test-backend-ops/main.cpp); the same
+        # ids here so both sides do the same work (uniform routing over the 512 experts was a different workload:
+        # 0.8 GB of expert weights streamed per projection vs 15 MB cache-resident)
+        ids = np.stack([R.permutation(10) for _ in range(t)]).astype(np.int32)
         wts = (R.random((t, 10)) * 0.3).astype(np.float32)
         return time_ours(lambda z_, p_, i_, s_, w_: F.mn5_moe_experts_opt_f16_gpu(z_, p_, i_, s_, w_),
                          [h16(t, 768), _POOL["p"], ids, ids, wts], 8 if t == 1 else 2)
