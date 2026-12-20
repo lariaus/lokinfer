@@ -133,3 +133,19 @@ without a password) ran through this and the 01:20 round.
 Drift again: the closing ours process ran 1.4-1.7x the opening one, so the medians mix clock states. The opening
 pair (both engines fresh) reads 128@0 168.8 vs 203.5 (0.83), 256@0 289.7 vs 331.0 (0.88), 51@1180 100.3 vs 153.0.
 
+
+The moe.single_max 3 default behind this round was turned off again at 06:15: with the package re-exported it fails
+the medium greedy golden (token 31, router gap 2.05e-3 over the 1e-3 tolerance). The prefill cells at the shipped
+default are the 02:44 round's and the earlier rounds'.
+
+## G26X.8: balanced decode round after f16.q40_gemv 4x4s (2026-12-20 06:13-06:16): 3 / 3 won
+
+Shipped defaults (q40_gemv 4x4s, single_max 0), package re-exported, 6 s sustained warm-up.
+
+| case | ours ms | llama.cpp ms | ours / llama.cpp | runs (ours; ref) |
+|---|---|---|---|---|
+| decode C=128 | 9.89 | 12.72 | 0.777 | 9.0, 10.8; 12.5, 12.9 |
+| decode C=1023 | 10.08 | 13.44 | 0.750 | 9.7, 10.4; 13.4, 13.5 |
+| decode C=8319 | 11.27 | 14.66 | 0.768 | 10.5, 12.1; 14.6, 14.8 |
+
+Opening ours vs opening ref (both fresh): 0.716 / 0.729 / 0.720 (0.877 / 0.800 / 0.900 in the first balanced round).

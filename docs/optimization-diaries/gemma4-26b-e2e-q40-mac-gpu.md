@@ -66,3 +66,13 @@ references for now"). Forward pass: docs/models/gemma4-26b.md (its optimization 
   8.94-10.17 vs 12.69-14.63 ms. Page: "lokinfer #1 in 6 / 6", overall TTFT 1.32x (was 1.26x), TPOT 1.40x (was 1.37x)
   vs the best (llama.cpp).
 
+- 06:12 the 05:34 record is void: its moe.single_max 3 default fails test_greedy_golden[medium] once the package is
+  re-exported (the E2E slow tests had been reading a stale package; they now re-export once per process). Default
+  back to 0; decode GEMV 4x4s kept (bit-identical). L2 decode round at the shipped defaults 3 / 3 won (C=128 0.777,
+  C=1023 0.750, C=8319 0.768). 06:19 L3 re-record launched with the shipped defaults.
+- 06:19-06:34 recorded session 2026-12-20T06-19-13 at the shipped defaults (q40_gemv 4x4s, moe.single_max 0;
+  package re-exported; lokinfer + llama.cpp b13039, 2 x 2), replacing the void 05:34 session: #1 12 / 12 vs
+  llama.cpp. TTFT ours / llama.cpp: chat-short 188.2 / 207.9 (0.905), answer-long 354.7 / 367.2 (0.966), balanced
+  1042.6 / 1306.8 (0.798), prompt-long 2110.8 / 2736.5 (0.771), prompt-xl 8838.8 / 13808.6 (0.640), multiturn-warm
+  110.0 / 139.6 (0.788). TPOT 9.01-10.31 vs 12.49-14.68 ms (0.70-0.73). Page: "lokinfer #1 in 6 / 6", overall TTFT
+  1.24x, TPOT 1.39x vs the best (llama.cpp). Thinnest: answer-long TTFT 0.966, chat-short 0.905.

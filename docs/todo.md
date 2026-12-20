@@ -240,8 +240,15 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       recorded (session 2026-12-20T05-34-03): page "lokinfer #1 in 6 / 6", overall TTFT 1.32x (was 1.26x) / TPOT
       1.40x vs best; chat-short 0.834, answer-long 0.908. Loop back to L1. 06:12 decode GEMV 4x4s adopted (bit-identical, GEMV
       time per token 2.42 -> 1.99 ms). CORRECTION: single_max 3 fails test_greedy_golden[medium] (E2E tests had run on a
-      stale package; they re-export now); default back to 0, the 05:34 record's config fails the gate. Next: L2 decode
-      round, then re-record L3; investigate the single_max flip against the rounding bound.
+      stale package; they re-export now); default back to 0, the 05:34 record's config fails the gate. 06:16 L2 decode
+      round 3 / 3 won at the shipped defaults (C=128 0.777, 1023 0.750, 8319 0.768). 06:34 L3 re-recorded (session 2026-12-20T06-19-13,
+      shipped defaults): page "lokinfer #1 in 6 / 6", overall TTFT 1.24x / TPOT 1.39x vs best; thinnest answer-long
+      TTFT 0.966, chat-short 0.905. Loop back to L1 (short-prefill cells).
+      Then: investigate the single_max flip against the rounding bound.
+      Open (parked): moe.single_max 3 vs the greedy golden. The forward-pass golden (ROUTER_TIE 2e-3) passes with it;
+      the E2E greedy test checks only the diverging position's router gap (1e-3), not the earlier rows whose K / V
+      feed it. Needed: a teacher-forced per-layer router-gap trace of medium up to token 31 for both settings.
+      Search online first: MoE greedy-decode golden tests and flip attribution (vLLM / SGLang MoE tests, llama.cpp KLD).
 - [ ] G26X.9 tests + docs + diaries + commit
       Search online first: none.
 

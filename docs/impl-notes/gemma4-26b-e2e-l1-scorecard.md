@@ -137,3 +137,7 @@ after moe.single_max 3 (experts with <= 3 rows run row GEMVs beside the MMA tile
 | moex 1024@0 | 0.846 | 0.838 |
 | moex 1024@3072 | 0.851 | 0.842 |
 
+
+06:15: moe.single_max is back to 0 (default): with it the medium greedy golden fails (token 31; router near-tie
+2.05e-3), so the "before" column is the shipped one. Decode GEMV 4x4s (06:12, bit-identical): oq 1 0.866 -> 0.820,
+qkv 1 0.794 -> 0.740.
