@@ -256,7 +256,13 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       0.861, 256@0 0.868, 1024@0 0.802; L2 harness now pauses the background ML daemons). 07:35 L3 recorded twice (sessions 07-06-35,
       07-21-42): #1 6 / 6; ours chat-short 188 -> 171-175, answer-long 355 -> 335, warm 110 -> 97 ms TTFT; llama.cpp's
       round-2 process ran 1.1-1.4x slow in both (medians inflated; vs its clean round: 0.815 / 0.898 / 0.812 / 0.765 /
-      0.630 / 0.704). Re-record on a settled machine with the next change. Next L1: profile 128 / 256 prefill.
+      0.630 / 0.704). Re-record on a settled machine with the next change. 07:50 profile 256@0 (279 ms wall, GPU
+      274.9 ms): routed experts 144.0 ms (52 %), dense GEMMs 88.4 + GeGLU 27.2 (qkv 1.66 ms / layer 7.1 TF/s, o 0.77
+      7.7 TF/s, down 0.40 7.5 TF/s), attention 5.4, router 3.2, norms ~5.5, gaps 2.3. Next L1: the experts tile at
+      BM 16 (2 x 2 simdgroups: 5 fragment loads per 4 MMAs); candidates from the 07:00 research: X tile by
+      simdgroup async copy (Apple 8), 48 x 48 tiles.
+      Search online first: simdgroup_async_copy usage on M1 / M2 (metal-flash-attention source), grouped MoE GEMM tile
+      shapes at 8-32 rows per expert (llama.cpp mul_mm_id, MLX gather_qmm).
       Open (parked): moe.single_max 3 vs the greedy golden. The forward-pass golden (ROUTER_TIE 2e-3) passes with it;
       the E2E greedy test checks only the diverging position's router gap (1e-3), not the earlier rows whose K / V
       feed it. Needed: a teacher-forced per-layer router-gap trace of medium up to token 31 for both settings.
