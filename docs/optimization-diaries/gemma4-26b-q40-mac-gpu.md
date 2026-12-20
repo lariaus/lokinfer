@@ -733,3 +733,12 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
 - 2026-12-20 09:06-09:11 global decode split count re-raced with the cheaper merge (both arm orders): 45 / 60 splits
   (512,45,139,60) 1@1023 37.1 -> 44.3 us, 1@8319 128.4 -> 135.8; 20 / 30 splits (512,20,277,30) 1@1023 tie, 1@8319
   128.8 -> 136.1. The 30..40 rule stays: the merge was not what capped the split count, the per-split fixed work is.
+- 2026-12-20 09:15-09:33 sliding decode attention, interleaved key assignment (research agent: llama.cpp's vector
+  kernel = 32 workgroups per head of one 32-key block; MLX sdpa_vector_2pass_1 = 64 blocks per kv head with key i ->
+  block i % 64, K and V of TK = 4 keys loaded before the math; FlashInfer = occupancy-sized split count, >= 256 keys
+  per chunk; no public decode attention reaches > ~85 % of a dense GEMV's bandwidth on Apple GPUs). Our kernel already
+  loads K and V of 4 keys together. Tried: key j -> split j % S (all splits stream the same cache rows; flag in the
+  ring field, f64 tests passed): chained g4asq 1@128 / 383 / 1023 / 8319 all ties (14.3 / 17.9 / 38.1-38.3 / 38.0-38.1
+  us both orders); in the forward (sliding layers' median, 4 alternating pairs) 43.9-49.5 vs 44.2-50.2 us: noise.
+  Deleted. Note: a chained attention cell keeps its 8.4 MB of K / V in the SLC; DRAM-locality changes need the
+  in-graph profile (single forward profiles swing +-3 us per layer: alternate several pairs).

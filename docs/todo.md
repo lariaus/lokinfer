@@ -309,6 +309,8 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       j % S: all threadgroups stream the same rows; MLX sdpa_vector_2pass) and more, lighter splits.
       Search online first: done 09:15 (llama.cpp fa_vec_common.metal, MLX sdpa_vector.h + PRs 4077 / 4596 / 4685,
       FlashInfer decode.cuh).
+      09:33 interleaved keys: ties chained + in-graph, deleted. 09:34 L3 re-record launched (decode changes since
+      08:08: moe.post_hoist, g4.dec_comb_vec).
       Open (parked): moe.single_max 3 vs the greedy golden. The forward-pass golden (ROUTER_TIE 2e-3) passes with it;
       the E2E greedy test checks only the diverging position's router gap (1e-3), not the earlier rows whose K / V
       feed it. Needed: a teacher-forced per-layer router-gap trace of medium up to token 31 for both settings.
