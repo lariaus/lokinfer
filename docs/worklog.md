@@ -3012,3 +3012,7 @@ Night (phone back, autonomous):
 - 17:05-17:10 L2 record 5 (current code, started at pressure 0, ended at 2): 5 / 5 won 0.642 / 0.981 / 0.884 /
   0.958 / 0.963 (MLX fastest everywhere). 5 s is the thinnest (ours 12.9-14.9 ms per process vs MLX 14.4-15.2):
   next = a per-kernel profile of the 5 s pass (M = 249: the small-M tiles, attention s8_k32).
+- 17:12-17:22 5 s per-kernel profile: GEMMs 11.6 of 13.6 ms GPU, attention 0.59, pos 0.57; idle 0-0.49 ms per call
+  (not reproducible). Commit structure (gpu.early_commit 0 / 2 / 8 / 24, gpu.work_budget_gflop 10) and
+  gpu.wait_spin_ms 30: all inside +-5 % noise -> dropped (no option change). Quieter state (pressure 0-1): ours 5 s
+  12.3-13.2 ms vs MLX 14.4-15.2 in the balanced records -> record 5's 0.981 is mostly that run's heat.

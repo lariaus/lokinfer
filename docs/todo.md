@@ -139,7 +139,8 @@ docs/implementation-instructions.txt.
       - [x] input normalize over many threadgroups (w2v_normalize_mt): 0.233 -> 0.020 ms at 20 s
       - [x] GEMM K 32 per barrier (32x64x32 tile; fragment loads were already paired, so no simdgroup_load rewrite):
             qkv / fc1 at M >= 384, fc2 at M >= 768: -3..-6 % at 10-30 s; L2 record 4: 5 / 5 won (noisy machine)
-      - [ ] widen 5 s (record 5: 0.981): per-kernel profile at T 249 vs MLX, small-M tiles / attention
+      - [x] widen 5 s (record 5: 0.981): profiled; no host lever (early-commit / work-budget / spin sweeps in noise);
+            clean-state runs ~0.88; GEMM-bound like the long cases
             Search online first: small-M GEMM tiling on Apple GPUs (split-K, 16-row tiles), attention at short T
 - [ ] W2V.13 export package (models/wav2vec2/export.py -> ~/.cache/lokinfer/models/wav2vec2-base-960h), C++ entry
       point + CLI (tools/lokinfer_wav2vec2.cpp). Load once, many chunks per process (user 13:28: a 46 min recording =
