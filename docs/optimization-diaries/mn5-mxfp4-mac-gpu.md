@@ -22,3 +22,11 @@ Out-of-core MoE: trunk 5.45 GB resident, 47.9 GB of MXFP4 experts streamed from 
 - Next levers (MN5.10): readers in a 4-thread pool (6.6 vs 4.7 GB/s), reads overlapped with the mixer (the router
   input is the pre-mixer stream), fewer command buffers per token (142 now: the router graph + the block graph per MoE
   block), then the kernels: router 19 ms (one 512-thread group per token), Q8_0 GEMVs 19 ms, expert up / down 26 ms.
+
+## 2026-12-20: router fused, parallel reads, budget margin
+
+- Router of block i+1 at the end of block i's graph + 4 pread threads: short-case decode ~190 -> ~155 ms per token.
+- The 12 GB budget was too tight: after a 1852-token prefill (arena growth) 12.2 GB allocated -> 820 ms per token;
+  a 4.5 GB pool (10.8 GB) -> 101-112 ms. Budget now 11 GB (pool ~4.9 GB).
+- Tried: reads through the page cache (no F_NOCACHE) as a second cache level in the ~13 GB of free RAM: slower,
+  148 vs 101 ms per token (free memory falls to ~0.4 GB; the buffer cache competes). Dropped.

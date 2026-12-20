@@ -9,7 +9,8 @@ The model does not fit in RAM (experts 47.9 GB): the trunk (5.4 GB, models/mn5/f
 experts live in models/mn5/fold.py's experts.bin and a GPU slot pool of `cache_gb` holds the hot ones. Per MoE block
 the router runs first (its input is the PRE-mixer residual), the host reads the ids, preads the missing experts into
 free slots (LRU), then the block runs with a slot table. One graph per block (its weights are the graph's constants),
-one router graph per MoE block.
+the router of each MoE block runs at the end of the previous block's graph (one host sync per MoE block). All graphs
+are entries of one multi-entry model (one arena).
 
 Basic variant (MN5.8): one plain op per reference step (models/mn5/reference_gguf.py); Q8_0 projections through the
 existing Q8_0 GEMM; streams f32 [3, T, 3072].
@@ -17,6 +18,7 @@ existing Q8_0 GEMM; streams f32 [3, T, 3072].
 from __future__ import annotations
 
 import collections
+import concurrent.futures
 import ctypes
 import fcntl
 import json
@@ -34,9 +36,11 @@ TOPK = 2048
 F_NOCACHE = 48  # fcntl: bypass the unified buffer cache (macOS)
 # Total GPU allocation (trunk + expert pool + states + arena) to stay under. Measured on the M2 Max 32 GB (2026-12-20):
 # past ~12.5 GB allocated, every command-buffer submit costs ~7 ms more in the kernel driver (the GPU idles between
-# buffers; decode 190 -> 850 ms per token at 12.3 -> 13.3 GB). macOS exposes no value for it (iogpu.dynamic_lwm), so
-# the budget is a measured constant; docs/big-models.md "GPU submit cliff".
-GPU_BUDGET_GB = 12.0
+# buffers; decode 190 -> 850 ms per token at 12.3 -> 13.3 GB; after a 1852-token prefill 12.2 GB was already slow:
+# 820 ms, vs 101 ms at 10.8 GB). macOS exposes no value for it (iogpu.dynamic_lwm), so the budget is a measured
+# constant with ~1 GB of margin; docs/big-models.md "GPU submit cliff".
+GPU_BUDGET_GB = 11.0
+READERS = 4
 OTHER_GB = 0.6  # states + arena high-water mark (1024-token prefill chunk) + kernel side buffers, measured 0.55
 
 
@@ -58,10 +62,16 @@ class ExpertCache:
         self.view = memoryview(buf).cast("B")
         self.fd = os.open(root / "experts.bin", os.O_RDONLY)
         fcntl.fcntl(self.fd, F_NOCACHE, 1)
+        # 4 readers: the SSD saturates at ~6.6 GB/s with 2-4 (4.7 with one; bench/models/mn5_ssd_bench.py)
+        self.readers = concurrent.futures.ThreadPoolExecutor(READERS)
         self.map: collections.OrderedDict = collections.OrderedDict()
         self.free = list(range(n_slots - 1, -1, -1))
         self.hits = self.misses = 0
         self.read_s = 0.0
+
+    def _read(self, job) -> int:
+        s, off = job
+        return os.preadv(self.fd, [self.view[s * FOLD.SLOT:(s + 1) * FOLD.SLOT]], off)
 
     def slots(self, mi: int, ids: np.ndarray) -> np.ndarray:
         """Slot ids for the experts ids i32[T, 10] of MoE block mi (loading the missing ones)."""
@@ -77,6 +87,7 @@ class ExpertCache:
                 self.hits += 1
                 out[int(e)] = s
         t0 = time.perf_counter()
+        reads = []
         for e in need:
             if int(e) in out:
                 continue
@@ -88,11 +99,11 @@ class ExpertCache:
                     if victim[0] != mi or victim[1] not in out:
                         break
                 s = self.map.pop(victim)
-            off = (mi * self.info["n_expert"] + int(e)) * FOLD.SLOT
-            n = os.preadv(self.fd, [self.view[s * FOLD.SLOT:(s + 1) * FOLD.SLOT]], off)
-            assert n == FOLD.SLOT, n
+            reads.append((s, (mi * self.info["n_expert"] + int(e)) * FOLD.SLOT))
             self.map[(mi, int(e))] = s
             out[int(e)] = s
+        for n in self.readers.map(self._read, reads):
+            assert n == FOLD.SLOT, n
         self.read_s += time.perf_counter() - t0
         lut = np.zeros(int(need.max()) + 1, np.int32)
         for e, s in out.items():
@@ -162,10 +173,9 @@ class Mn5:
         f16 weight scratch is ~100 MB per block): 3.9 GB of arenas, which pushed the GPU allocation past the ~13 GB where
         every command-buffer submit turned slow (docs/big-models.md)."""
         self._specs = {}
+        assert 0 not in self.moe_index  # every MoE block's router runs in the previous block's graph
         self._embed()
         for i in range(self.n_layer):
-            if i in self.moe_index:
-                self._router(i)
             self._block(i)
         self._head()
         specs, self._specs = self._specs, None
@@ -187,16 +197,13 @@ class Mn5:
             return F.mn5_hc_init_f32_gpu(x)
         return self._compile("embed", fn, [lk.TensorType(lk.i64, [lk.Sym("T")])])
 
-    def _router(self, i):
-        lk = self.lk
-        F = lk.ops.f16_gpu
+    def _route(self, s, i):
+        """Router of MoE block i from the streams entering it -> (ids on the CPU, weights, MoE input)."""
+        F = self.lk.ops.f16_gpu
         p = f"blk.{i}."
-
-        def fn(s):
-            sc = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_moe_read.weight"), self.c(p + "ffn_pre_exp_norm.weight"), EPS)
-            ids, wts = F.mn5_router_f32_gpu(sc, self.c(p + "ffn_gate_inp.weight"), self.c(p + "exp_probs_b.bias"), 3.16)
-            return lk.ops.to_cpu(ids), wts, sc
-        return self._compile(("router", i), fn, [self._streams_t()])
+        sc = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_moe_read.weight"), self.c(p + "ffn_pre_exp_norm.weight"), EPS)
+        ids, wts = F.mn5_router_f32_gpu(sc, self.c(p + "ffn_gate_inp.weight"), self.c(p + "exp_probs_b.bias"), 3.16)
+        return self.lk.ops.to_cpu(ids), wts, sc
 
     def _q80(self, x, name):
         F = self.lk.ops.f16_gpu
@@ -237,7 +244,13 @@ class Mn5:
             sel = F.mn5_indexer_topk_f16_gpu(qi, w, ikc, pos, topk=TOPK, wscale=1.0 / 512 ** 0.5)
             return self._q80(F.mn5_dsa_attn_f16_gpu(q, kc, vc, sel), p + "attn_output.weight")
 
+        route_next = (i + 1) in self.moe_index
+
         def fn(s, pos, *rest):
+            s = body(s, pos, *rest)
+            return (s, *self._route(s, i + 1)) if route_next else s
+
+        def body(s, pos, *rest):
             st, rest = (rest[:2], rest[2:]) if gdp else (rest[:3], rest[3:])
             a = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_attn_read.weight"), self.c(p + "attn_norm.weight"), EPS)
             s = F.mn5_hc_write_f32_gpu(s, diag["attn"], self.c(p + "hc_attn_write.weight"), mixer(a, pos, st))
@@ -286,13 +299,15 @@ class Mn5:
         assert pos + len(ids) <= self.capacity, "context capacity exceeded"
         s = self._embed()(lk.from_numpy(ids))
         p = lk.from_numpy(np.array([pos], np.int64))
+        routed = None
         for i in range(self.n_layer):
             args = [s, p, *self.state[i]]
             if i in self.moe_index:
-                ids_t, wts, sc = self._router(i)(s)
+                ids_t, wts, sc = routed
                 slots = self.cache.slots(self.moe_index[i], ids_t.numpy())
                 args += [sc, lk.from_numpy(slots), wts, self.cache.pool]
-            s = self._block(i)(*args)
+            out = self._block(i)(*args)
+            s, routed = (out[0], out[1:]) if (i + 1) in self.moe_index else (out, None)
             if hook is not None:
                 hook(i, s)
         return self._head()(s).numpy()

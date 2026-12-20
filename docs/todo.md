@@ -261,7 +261,8 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       Search online first: docs/correctness-testing.md thresholds for 4-bit MoE, llama.cpp perplexity / KL tools.
 - [ ] MN5.10 expert cache + streaming implementation (lossless; resident trunk; slot cache; parallel preads; overlap)
       (21:45: one compile_multi model + pool from a 12 GB GPU budget (submit cliff): decode 1064 -> 190 ms / token.
-      Next: router fused into the previous block's graph, 4-thread preads, reads overlapped with the mixer)
+      22:30: router fused into the previous block's graph + 4-thread preads + 11 GB budget: medium decode ~100 ms.
+      Next: reads overlapped with the mixer, prefill expert streaming per chunk)
       Search online first: survey section 3 (engines), dispatch_io vs pread pools on macOS, Metal shared-storage buffers
       over host memory (newBufferWithBytesNoCopy).
 - [ ] MN5.11-12 fused kernels plan + implementation (steps 9-10)
