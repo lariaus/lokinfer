@@ -752,3 +752,16 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   16 B weight load per row per step, ~7.6 steps) unrolled by two so two blocks' loads are in flight (same order,
   bit-identical): ffn 1 150.5 / 151.0 -> 155.6 / 154.9 us. More registers per lane cost more occupancy than the extra
   bytes in flight gain (as the staged-input and K-split variants before it). Deleted.
+- 2026-12-20 09:52-10:07 diagnose before the next try (after 5 local losses): counters trace of the ffn 1 cell
+  (SAVE_LKM + prof-lokinfer trace -t gpu-counters; its 2.2 GB counter export stalls the summary, so the shader
+  intervals were summed from metal-shader-profiler-intervals.xml): gate_up 50.5 %, down + combine 40.6 %, lk_moe_topk
+  8.8 % (one simdgroup of work holding the GPU between two barriers), the norm and logits kernels ~0 % of shader time.
+  Research (Metal device-scope fences: MSL 3.2+, seq_cst / relaxed only, one M1 Pro report of a cross-threadgroup
+  fence violation): the runtime already ships the last-arrival pattern (sk_last_arrival in gemm.metal, lko_last_arrival
+  in f16_fused.metal, the split decode attention). New lk_moe_router_logits_ks_topk<4>: the K-split one-row logits
+  kernel whose last threadgroup (device counter in the op's private zeroed memory, reset by it, seq_cst device fences
+  on both sides) runs lk_moe_topk's selection (same rounds, ties, NaN rule, weight expression): no top-k dispatch.
+  Bit-identical: 5 kernel tests x 200 calls with fresh inputs and ties, 220 000-call stress at the model shape, 0
+  mismatches. ffn 1 (both arm orders): 150.2 -> 148.9, 152.7 -> 149.5 us. Adopted (moe.router_fuse_topk 1). The same
+  pattern is the candidate for the two norm kernels (the post-attention norms after the o GEMV, the end-of-layer norm
+  after down + combine).

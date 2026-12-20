@@ -308,3 +308,32 @@ def test_moe_postnorm_add_rms2_bit_identical(rows, cols):
     np.testing.assert_array_equal(h.numpy(), h2.numpy())
     np.testing.assert_array_equal(y1.numpy(), y1b.numpy())
     np.testing.assert_array_equal(y2.numpy(), F.rmsnorm_g4_f16_gpu(h2, G(g2), 1e-6).numpy())
+
+
+@pytest.mark.parametrize("d,e,k,tie", [(2816, 128, 8, False), (2816, 128, 8, True), (1408, 64, 4, False),
+                                       (128, 32, 32, False), (256, 256, 8, False)])
+def test_moe_router_fuse_topk_bit_identical(d, e, k, tie, monkeypatch):
+    """moe.router_fuse_topk (one-row router, the top k in the logits kernel's last threadgroup) == the logits + top-k
+    dispatches, bit for bit, over 200 calls with fresh inputs (the last-arrival counter is reused across calls)."""
+    monkeypatch.setenv("LOKINFER_MOE_ROUTER_KS", "4")
+    import lokinfer as lk
+    r = rng(d + e + k + tie)
+    w = (r.standard_normal((e, d)) * 0.05).astype(np.float32)
+    scale = (31.25 * (1 + 0.1 * r.standard_normal(d))).astype(np.float32)
+    pes = (1 + 0.02 * r.standard_normal(e)).astype(np.float32)
+    mods = []
+    for fuse in ("0", "1"):
+        mods.append(lk.compile(lambda h_, w_, s_, p_: tuple(lk.ops.to_cpu(o) for o in F.moe_router_opt_g4_f32_gpu(
+            lk.ops.to_gpu(h_), lk.ops.to_gpu(w_), lk.ops.to_gpu(s_), lk.ops.to_gpu(p_), k)),
+            input_types=[lk.TensorType(lk.f16, [1, d]), lk.TensorType(lk.f32, [e, d]), lk.TensorType(lk.f32, [d]),
+                         lk.TensorType(lk.f32, [e])], options={"moe.router_fuse_topk": fuse}))
+    wl, sl, pl = lk.from_numpy(w), lk.from_numpy(scale), lk.from_numpy(pes)
+    for i in range(200):
+        h = h16(r, 1, d, scale=4)
+        if tie and i % 2:
+            w2 = w.copy()
+            w2[3] = w2[9] = w2[17] = np.sign(h[0].astype(np.float32)) * 0.5
+            wl = lk.from_numpy(w2)
+        got, want = [[o.numpy() for o in m(lk.from_numpy(h), wl, sl, pl)] for m in mods]
+        for a_, b_ in zip(got, want):
+            np.testing.assert_array_equal(a_.view(np.uint32), b_.view(np.uint32), err_msg=f"call {i}")

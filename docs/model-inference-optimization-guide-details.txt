@@ -1275,3 +1275,10 @@ on a 26B MoE's hd 512 global layers it took 37 % of the attention's shader time.
 float4 each (q_heads x HD / 4 threads, FlashInfer's merge-states layout) and the same per-dim order: -7.5 % at 1023
 keys, bit-identical. A shader-time split from a counters trace shows it at once; the per-op profile hides it inside
 the attention op.
+
+A one-threadgroup tail kernel (a top k over 128 router logits, a one-row norm) costs a full drain and relaunch of the
+GPU between two barriers, far more than its work (2026-12-20: the shader profile showed a 1-simdgroup top k active
+8.8 % of a 26B MoE decode FFN). Let the producer's last-arriving threadgroup do it (a device counter in private
+zeroed memory, reset by that threadgroup, device-scope seq_cst fences before the increment and after winning): the
+dispatch disappears and the result stays bit-identical. Stress the handoff (hundreds of thousands of calls with fresh
+inputs, exact compare) before adopting it.

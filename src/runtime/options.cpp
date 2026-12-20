@@ -476,6 +476,7 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "Gemma 4 MoE grouped experts: experts with <= this many rows skip the MMA tiles and run GEMVs per row beside them (default 0 = off)"},
       {"moe.post_hoist", "LOKINFER_MOE_POST_HOIST", "model",
        "Gemma 4 MoE end-of-layer norm kernel: 1 (default) = one-row calls on the twin with every operand loaded before the first barrier + the two post-norm sums in one reduction (bit-identical); 0 = the plain kernel"},
+      {"moe.router_fuse_topk", "LOKINFER_MOE_ROUTER_FUSE_TOPK", "model", "Gemma 4 one-row MoE router: 1 = the top k in the logits kernel's last threadgroup (no top-k dispatch; bit-identical)"},
       {"moe.grouped_bm", "LOKINFER_MOE_GROUPED_BM", "model",
        "Gemma 4 MoE grouped expert GEMMs: rows per tile 16 / 32 / 64 (0 = default 16)"},
       {"g4.dec_split_keys", "LOKINFER_G4_DEC_SPLIT_KEYS", "model",

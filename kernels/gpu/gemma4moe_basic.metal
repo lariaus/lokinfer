@@ -205,6 +205,99 @@ kernel void lk_moe_router_logits_ks(const device half* h [[buffer(0)]], const de
       uint2, uint, uint);
 LK_MOE_RKS(4)
 
+// ---- one-row router with the top k in its last threadgroup (G26X.8, moe.router_fuse_topk): lk_moe_router_logits_ks
+// writes logits[e]; the last threadgroup to arrive (a device-scope counter in the op's private zeroed memory, reset by
+// that threadgroup; device-scope seq_cst fences on both sides, as lko_last_arrival) runs lk_moe_topk's selection on
+// its first simdgroup: no top-k dispatch. Same logits, same rounds, ties and weight expression (bit-identical).
+inline void lk_moe_topk1(const device float* lg, const device float* pes, device int* ids, device float* wts, uint e,
+                         uint k, uint lane) {
+  const uint per = e / 32;
+  float v[8];
+  for (uint j = 0; j < 8; ++j) {
+    const float x = j < per ? lg[lane + 32 * j] : -INFINITY;
+    v[j] = isnan(x) ? -INFINITY : x;
+  }
+  uint taken = 0;
+  float myw = 0.f, top = 0.f;
+  int myid = 0;
+  for (uint r = 0; r < k; ++r) {
+    float bv = -INFINITY;
+    int bi = 0x7fffffff;
+    for (uint j = 0; j < per; ++j) {
+      const int idx = int(lane + 32 * j);
+      if (!(taken & (1u << j)) && (v[j] > bv || (v[j] == bv && idx < bi))) {
+        bv = v[j];
+        bi = idx;
+      }
+    }
+    for (uint off = 16; off > 0; off >>= 1) {
+      const float ov = simd_shuffle_xor(bv, off);
+      const int oi = simd_shuffle_xor(bi, off);
+      if (ov > bv || (ov == bv && oi < bi)) {
+        bv = ov;
+        bi = oi;
+      }
+    }
+    if (uint(bi) % 32 == lane) taken |= 1u << (uint(bi) / 32);
+    if (r == 0) top = bv;
+    if (lane == r) {
+      myid = bi;
+      myw = bv;
+    }
+  }
+  const float ex = lane < k ? exp(myw - top) : 0.f;
+  const float sum = simd_sum(ex);
+  if (lane < k) {
+    ids[lane] = myid;
+    wts[lane] = ex / sum * pes[myid];
+  }
+}
+template <int NS>
+kernel void lk_moe_router_logits_ks_topk(const device half* h [[buffer(0)]], const device float* w [[buffer(1)]],
+                                         const device float* scale [[buffer(2)]], device float* logits [[buffer(3)]],
+                                         constant LkMoeLogitsParams& p [[buffer(4)]],
+                                         const device float* pes [[buffer(5)]], device int* ids [[buffer(6)]],
+                                         device float* wts [[buffer(7)]], device atomic_uint* cnt [[buffer(8)]],
+                                         constant uint& k [[buffer(9)]], uint2 tg [[threadgroup_position_in_grid]],
+                                         uint tid [[thread_index_in_threadgroup]],
+                                         uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+  threadgroup float2 part[NS];
+  threadgroup uint flag;
+  const uint e = tg.x, n4 = p.d / 4, per = n4 / NS, c0 = sg * per;
+  const device float4* w4 = (const device float4*)(w + size_t(e) * p.d);
+  const device float4* s4 = (const device float4*)scale;
+  const device half4* h4 = (const device half4*)h;
+  float acc = 0.f, ss = 0.f;
+  for (uint c = c0 + lane; c < c0 + per; c += 32) {
+    const float4 ws = w4[c] * s4[c];
+    const float4 x = float4(h4[c]);
+    acc = fma(ws.x, x.x, fma(ws.y, x.y, fma(ws.z, x.z, fma(ws.w, x.w, acc))));
+    ss = fma(x.x, x.x, fma(x.y, x.y, fma(x.z, x.z, fma(x.w, x.w, ss))));
+  }
+  acc = simd_sum(acc);
+  ss = simd_sum(ss);
+  if (lane == 0) part[sg] = float2(acc, ss);
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (sg == 0 && lane == 0) {
+    float2 t = part[0];
+    for (int i = 1; i < NS; ++i) t += part[i];
+    logits[e] = t.x * rsqrt(t.y / float(p.d) + p.eps) * p.root;
+  }
+  atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device);
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (tid == 0) {
+    flag = atomic_fetch_add_explicit(cnt, 1u, memory_order_relaxed) == p.e - 1 ? 1u : 0u;
+    if (flag) atomic_store_explicit(cnt, 0u, memory_order_relaxed);
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (flag == 0) return;
+  atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device);
+  if (sg == 0) lk_moe_topk1(logits, pes, ids, wts, p.e, k, lane);
+}
+template [[host_name("lk_moe_router_logits_ks4_topk")]] kernel void lk_moe_router_logits_ks_topk<4>(
+    const device half*, const device float*, const device float*, device float*, constant LkMoeLogitsParams&,
+    const device float*, device int*, device float*, device atomic_uint*, constant uint&, uint2, uint, uint, uint);
+
 // ---- top k per row: one simdgroup per row (E <= 256: E / 32 logits per lane), k rounds of a butterfly argmax
 // (value desc, then the lowest index), NaN as -inf; weights = softmax over the k logits x pes[id]. Grid (ceil(T / 4))
 // threadgroups of 128 (4 rows each).

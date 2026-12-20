@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 
 #include "../../src/runtime/gpu_internal.h"
@@ -96,8 +97,12 @@ struct RouterOptState {
   MTL::ComputePipelineState* topkRms;
   int64_t mmaMinT;
   MTL::ComputePipelineState* ks = nullptr;  // moe.router_ks: one-row K-split logits
+  MTL::ComputePipelineState* ksTopk = nullptr;  // moe.router_fuse_topk: the top k in the last threadgroup
+  void* cntMem = nullptr;                        // its counter (private, zeroed once, reset by the last threadgroup)
+  MTL::Buffer* cnt = nullptr;
   int ksN = 0;
 };
+void destroyRouterOpt(void* s);
 Status prepareRouterOpt(PrepareCtx& pc, const Op&, void** state) {
   auto* st = new RouterOptState{{pc.gpu->pipeline("lk_moe_router_logits_1"), pc.gpu->pipeline("lk_moe_router_logits_8")},
                                 pc.gpu->pipeline("lk_moe_topk"), pc.gpu->pipeline("lk_moe_router_mma"),
@@ -118,11 +123,33 @@ Status prepareRouterOpt(PrepareCtx& pc, const Op&, void** state) {
       delete st;
       return Status::error("missing GPU kernel function lk_moe_router_logits_ks*");
     }
+    if (kernelSetting(pc, "moe.router_fuse_topk", "0") != "0") {
+      st->ksTopk = pc.gpu->pipeline("lk_moe_router_logits_ks4_topk");
+      constexpr size_t bytes = 16384;
+      if (posix_memalign(&st->cntMem, 16384, bytes) == 0) {
+        std::memset(st->cntMem, 0, bytes);
+        st->cnt = pc.gpu->wrapNoCopy(st->cntMem, bytes);
+      }
+      if (!st->ksTopk || !st->cnt) {
+        destroyRouterOpt(st);
+        return Status::error("moe.router_fuse_topk: missing lk_moe_router_logits_ks4_topk or counter alloc failed");
+      }
+    }
   }
   *state = st;
   return Status::ok();
 }
-void destroyRouterOpt(void* s) { delete static_cast<RouterOptState*>(s); }
+void destroyRouterOpt(void* s) {
+  auto* st = static_cast<RouterOptState*>(s);
+  if (st->cnt) {
+    if (GpuContext* g = GpuContext::existing()) {
+      g->commitAndWait();  // may be referenced by a pending segment
+      g->releaseBuffer(st->cnt);
+    }
+  }
+  free(st->cntMem);
+  delete st;
+}
 
 // The router's two dispatches on explicit operand indices (h, w, scale, logits; logits, pes, ids, wts, h).
 static void routerLogits(GpuContext& g, const RouterOptState* st, const KernelArgs& a, int64_t t, int64_t d, int64_t e,
@@ -178,6 +205,28 @@ void runMoeRouterOpt(ExecCtx& ctx, const KernelArgs& a) {
   if (t == 0) return;
   const auto* st = static_cast<const RouterOptState*>(a.state);
   const float eps = static_cast<float>(a.floats[0]);
+  const bool mma = st->mmaMinT > 0 && t >= st->mmaMinT;
+  if (t == 1 && st->ksTopk && !mma && d % (4 * st->ksN) == 0) {  // one dispatch: the top k in the last threadgroup
+    GpuContext& g = *ctx.gpu;
+    const struct {
+      uint32_t t, d, e;
+      float eps, root;
+    } lp{1u, u32(d), u32(e), eps, static_cast<float>(1.0 / std::sqrt(double(d)))};
+    const uint32_t kk = u32(k);
+    g.beginDispatch();
+    bindArg(g, 0, a, 0);
+    bindArg(g, 1, a, 1);
+    bindArg(g, 2, a, 2);
+    bindArg(g, 3, a, 6);
+    g.bindParams(4, &lp, sizeof lp);
+    bindArg(g, 5, a, 3);
+    bindArg(g, 6, a, 4);
+    bindArg(g, 7, a, 5);
+    g.bind(8, st->cnt, 0);
+    g.bindParams(9, &kk, sizeof kk);
+    g.dispatchThreadgroups(st->ksTopk, uint64_t(e), 1, 1, uint64_t(32 * st->ksN), 1, 1);
+    return;
+  }
   routerLogits(*ctx.gpu, st, a, t, d, e, eps, 0, 1, 2, 6);
   routerTopk(*ctx.gpu, st, a, t, d, e, k, eps, 6, 3, 4, 5, 0);
 }

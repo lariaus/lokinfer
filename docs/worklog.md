@@ -2900,3 +2900,5 @@ Night (phone back, autonomous):
 - 09:28-09:43: L3 re-recorded (session 2026-12-20T09-28-15): #1 6 / 6 vs the best per scenario, TTFT 1.27x, TPOT 1.40x (geomean); unchanged within noise vs 08:08. Loop back to L1.
 - 09:44-09:49: router logits beside the dense gate_up GEMV (no barrier), experts gate_up apart: ffn 1 +3..5 us -> deleted.
 - 09:49-09:52: down + combine lane loop unrolled by two: ffn 1 +4..5 us -> deleted.
+- 09:52-10:07: ffn 1 shader-time split (top k 8.8 %); router top k in the logits kernel's last threadgroup (existing last-arrival pattern; bit-identical, 220k-call stress 0 mismatches): ffn 1 -1.3 / -3.2 us, adopted (moe.router_fuse_topk 1); 26B slow tier launched.
+- 10:07-10:12: 26B slow tier with moe.router_fuse_topk 1: 16 + 12 passed.

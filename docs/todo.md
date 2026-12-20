@@ -313,6 +313,12 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       08:08: moe.post_hoist, g4.dec_comb_vec).
       09:43 L3 session 2026-12-20T09-28-15: #1 6 / 6, TTFT 1.27x / TPOT 1.40x vs the best (geomean). Back to L1:
       prefill (TTFT is the larger gap: answer-long 0.925, chat-short 0.885 vs llama.cpp).
+      09:44-09:52 router / dense-MLP overlap +3..5 us, down + combine unroll-by-2 +4..5 us: deleted. 10:04 router top
+      k in the logits kernel's last threadgroup (moe.router_fuse_topk 1): ffn 1 -1.3 / -3.2 us, bit-identical (220k
+      stress calls). Next: the same last-arrival tail for the post-attention norms (after o) and the end-of-layer
+      norm (after down + combine).
+      Search online first: done 10:00 (MSL 3.2 device-scope fences, CUDA threadFenceReduction sample, Slang issue
+      14010 on Metal device barriers).
       Open (parked): moe.single_max 3 vs the greedy golden. The forward-pass golden (ROUTER_TIE 2e-3) passes with it;
       the E2E greedy test checks only the diverging position's router gap (1e-3), not the earlier rows whose K / V
       feed it. Needed: a teacher-forced per-layer router-gap trace of medium up to token 31 for both settings.
