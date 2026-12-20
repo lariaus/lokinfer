@@ -222,8 +222,10 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       02:05 experts: the BM 64 grouped kernels held 106 / 104 GPRs (row masks; occupancy 15 %); FULL whole-block
       kernels 62 / 67 GPRs: moex 1024 0.93 -> 0.845 vs llama.cpp (-8 %), adopted.
       02:23 global decode attention splits clamp(keys / 208, 30, 40) (was the 31B's 15..60): g4agq 2175 -10 %, 8319
-      -6.4 %, adopted. Next: sliding full-window decode attention (51 us for ~8 MB), decode gate_up (79 us / layer),
-      then an L2 round of the decode cells + prefill 1024 cells.
+      -6.4 %, adopted. 02:37 sliding decode variants: no clean win (dropped). 02:59 L2 round of the touched cells:
+      7 / 7 won (prefill 1024@0 / 3072 / 7168 0.670 / 0.570 / 0.483; decode ratios drift-flattered, not a record).
+      03:02 L3 E2E record running (lokinfer + llama.cpp, 2 x 2). Next decode lever: down + combine wave tail (NR 3 =
+      ~1.03 waves; patch ready), two blocks per lane; norms / router (~1 ms per token).
 - [ ] G26X.9 tests + docs + diaries + commit
       Search online first: none.
 

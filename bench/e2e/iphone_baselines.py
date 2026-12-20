@@ -465,19 +465,9 @@ def main():
             sys.exit(f"{e}: provisioning profile of {app.name} expires {exp} (< 2 h): rebuild it with "
                      f"-allowProvisioningUpdates first")
     if "lokinfer" in engines:
-        # Re-export the text model folder first (~5 s): the exported graphs carry the tuned runtime options of the
-        # export time, and LOAD_PIPELINE runs those, not models/llama3/runtime_options.json (2026-12-10: a 12-03
-        # export missed every iPhone option adopted since; chat-short TTFT 69 ms instead of 31.5).
-        from models.llama3.export_text import MODEL_IDS
-        size = {v: k for k, v in MODEL_IDS.items()}.get(a.model)
-        if size:
-            subprocess.run([sys.executable, "-m", "models.llama3.export_text", size], check=True,
-                           stdout=subprocess.DEVNULL)
-            print(f"re-exported {a.model} (current runtime options)", flush=True)
-        elif a.model == "qwen3-asr-1.7b":  # same reason (2026-12-12): the tuned iPhone options ride in the export
-            subprocess.run([sys.executable, "-m", "models.qwen3_asr.export"], check=True, stdout=subprocess.DEVNULL,
-                           env={**os.environ, "PYTHONPATH": f"{ROOT / 'python'}:{ROOT}"})
-            print(f"re-exported {a.model} (current runtime options)", flush=True)
+        # the exported graphs carry the runtime options of the export time (bench/e2e/package.py)
+        from bench.e2e import package as P
+        P.reexport(a.model)
     scen = [s for s in S.load(a.model) if (not a.scenarios or s["id"] in a.scenarios.split(","))
             and (s["devices"] == "all" or DEVICE in s["devices"])
             and s.get("kind") != "live"]  # live-* cards: no iPhone harness mode (2026-12-12 crash on '_audio_path')

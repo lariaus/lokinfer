@@ -2866,3 +2866,6 @@ Night (phone back, autonomous):
 - 01:36-01:40: h256 P V tile lost 9-13 % on all 3 global prefill cells (1.045-1.087 vs MLX, h128 0.946-0.960): deleted.
 - 01:42-02:10: G26X.8 experts: balanced routing = 7.2 TFLOP/s, counters occupancy 15 %, BM 64 grouped kernels at 106 / 104 GPRs; FULL variant (no row masks) 62 / 67 GPRs: moex 1024 -8 % (0.93 -> 0.845 vs llama.cpp), adopted; bucketing at 128 / 256 still no gain. Tests 186 pass; slow tier running.
 - 02:14-02:27: G26X.8 decode profile C=8319 (attention 2.11 of 11.07 ms); global MMA decode splits clamp(keys / 208, 30, 40) for the 26B: g4agq 1535 / 2175 / 8319 -5.5 / -10 / -6.4 %, adopted; slow tier 16 + 12 passed.
+- 02:27-02:44: sliding decode variants (no adoption: 128 drops 1 %); ffn 1 diagnosis (down + combine the weakest at ~65-72 % of 375 GB/s; xctrace counters crash on the saved decode cell); L2 round of the touched cells started.
+- 02:44-02:59: L2 balanced round (7 cells) 7 / 7 won, drift-heavy (llama.cpp decode 18-27 ms vs ~13 quiet; decode ratios not a record); prefill 1024@0 opening ours 1062 -> 952 ms. Stray root powermetrics samplers still running.
+- 03:02-03:08: found the E2E package stale (6 of 23 runtime options baked since 12-19 15:34): bench/e2e/package.py re-exports before every lokinfer E2E run (Mac + iPhone runners); quick proof balanced TTFT 1089 -> 1000, prompt-xl 9496 -> 8579 ms.

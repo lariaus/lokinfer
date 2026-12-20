@@ -581,3 +581,20 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   30 splits (63.0 -> 56.6 us), 8319 at 40 (142.4 -> 133.6; 30 -> 140, 60 -> 142). Rule clamp(keys / 208, 30, 40)
   (g4.dec_mma_splits 512,30,208,40, this model only): 1023 tie, 1535 -5.5 %, 2175 -10 %, 8319 -6.4 % (0.407 -> 0.381
   vs llama.cpp). Slow tier 16 + 12 passed.
+- 02:27-02:37 sliding decode attention variants at CHAIN 96 (g4asq, A B A B): g4.dec_var 2 (ks4_u4, 8 simdgroups)
+  383 17.95 -> 17.15 us, 8319 38.55 -> 38.0, 1023 tie, but 128 14.5 -> 14.65 (+1 %); variants 3 / 6 slower; 128-key
+  full-window splits +12 %, 256 / 352 +8 %. Not adopted (one cell drops, ~15 us per token total): option only, no code.
+- 02:38 ffn 1 (CHAIN 96) 154.4 us = ~250 GB/s on ~38 MB (gate_up 24.5 + down 12.2 + router 1.4): the largest decode
+  gap (ideal ~95 us). NR 4 tied before (activation re-reads not the limit). Per-kernel counters of the exact cell next.
+- 02:40-02:43 counters trace of the saved ffn 1 cell crashed in xctrace (residency-set modeler assertion, twice, also
+  with the keep-alive off). From the in-forward profile + bytes at the measured 375 GB/s: qkv GEMV ~91 %, gate_up ~88 %,
+  down + combine ~65-72 % (12.2 MB, 352 threadgroups = ~1.5 waves at 6 per core), norms / router ~35 us per layer
+  (~1 ms per token). Registers fine (down 57, gate_up 68 GPRs).
+- 02:44 L2 round of the touched cells started (prefill 1024 @0 / 3072 / 7168, decode C=1023 / 1535 / 2175 / 8319).
+- 02:44-02:48 research (decode down + combine, source read): llama.cpp's Q4_0 mat-vec = 4 rows per simdgroup x 2
+  simdgroups, 2 lanes per block (at K 704 the second pass uses 6 of 16 lane pairs), routed experts written apart
+  then a separate weighted-sum kernel; MLX's fast 4-bit GEMV needs K % 512 (704 takes the slower loop). Our
+  flattened (expert, block) lane index already avoids both. Ranked levers: (1) the wave tail: 352 threadgroups vs
+  ~228 resident = ~1.5 waves -> 3 rows per simdgroup (235 threadgroups, ~1.03 waves) or a persistent row-tile grid;
+  (2) two blocks per lane (32 B nibbles + one 4 B scale load) for more bytes in flight; (3) epilogue fusion of the
+  residual; (4) nibbles + scales interleaved per row (small: gate_up reaches ~88 % planar).

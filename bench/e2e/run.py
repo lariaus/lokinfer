@@ -51,6 +51,7 @@ MK_GRAPH_IMPL = "per-op-graph"
 NEAR_TIE = 0.05  # audio scenarios: ids equal to the reference's or first differing at a reference near-tie (S5 rule)
 
 from bench.e2e.footprint import PeakSampler  # noqa: E402
+from bench.e2e import package as P  # noqa: E402
 
 
 def now_ns() -> int:
@@ -328,6 +329,8 @@ def main():
         # rotation is only balanced when every engine runs in every slot equally often (2026-11-30: 2 rounds x 3
         # engines put lokinfer first then last, after ~50 min of the others' load)
         sys.exit(f"--record needs --rounds as a multiple of the {len(engines)} engines (balanced rotation)")
+    if "lokinfer" in engines and a.device == "mac-gpu":
+        P.reexport(a.model)  # the package freezes the runtime options of its export time (bench/e2e/package.py)
     scen = [s for s in S.load(a.model) if (not a.scenarios or s["id"] in a.scenarios.split(","))
             and (s["devices"] == "all" or a.device in s["devices"]) and (s.get("kind") == "live") == a.live]
     session = dt.datetime.now().strftime("%Y-%m-%dT%H-%M-%S")

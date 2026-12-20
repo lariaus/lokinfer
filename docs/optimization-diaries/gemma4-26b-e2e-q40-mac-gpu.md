@@ -42,3 +42,13 @@ references for now"). Forward pass: docs/models/gemma4-26b.md (its optimization 
   TTFT 1.22x and TPOT 1.37x faster than the best (llama.cpp). Post-decode penalty A B B A (today's options vs the 15:44
   set, in process): the same growing penalty in both arms (after decode 157 / 181 / 188 / 209 ms medians), today's
   prefill after prefills 148 vs 151.5 ms: the session state, not a code regression.
+
+## G26X.8 L3 (2026-12-20 03:00-)
+
+- 03:02 the record run's TTFTs matched 12-19's to the ms (balanced 1088.9 vs 1087.9): the E2E package
+  (~/.cache/lokinfer/models/gemma-4-26b-a4b-it-qat-q4_0, exported 12-19 15:34) baked 6 of today's 23 runtime options
+  (strings of the .skel files). Every G26X.5-8 option (P V half-P / e16 scratch, expert tile bucketing + full tiles,
+  decode splits, router K-split, dense tile rules) never reached E2E, the G26X.7 L3 record included. The port doc
+  already said "re-export after every tuning change"; now enforced: bench/e2e/package.py re-exports before every
+  lokinfer run (bench/e2e/run.py on the Mac, iphone_baselines.py on the phone). Proof (--quick, lokinfer only):
+  balanced TTFT 1089 -> 1000.5 ms, prompt-xl 9496 -> 8579 ms (-9.7 %).

@@ -102,3 +102,21 @@ the record (ours / llama.cpp / llama.cpp / ours, LOKINFER_BENCH_WARM_S=6).
 The second half of the round drifted hard (the second llama.cpp process 30-50 % slower than the first, the closing ours
 up to 1.9x the opening one). The prefill gains hold in both halves. Decode C=128 reads 0.890 against the record's 0.873,
 but its opening pair reads 0.77, so the drift sets the median ratio; re-measure it on a quiet machine before it counts.
+
+## G26X.8: balanced round after the full-tile expert kernels + global decode splits (2026-12-20 02:44-02:59): 7 / 7 won
+
+| case | ours ms | llama.cpp ms | ours / llama.cpp | runs (ours; ref) |
+|---|---|---|---|---|
+| prefill 1024@0 | 1108.44 | 1653.70 | 0.670 | 952.1, 1264.8; 1614.6, 1692.8 |
+| prefill 1024@3072 | 1210.58 | 2124.39 | 0.570 | 1068.7, 1352.5; 2138.1, 2110.7 |
+| prefill 1024@7168 | 1309.31 | 2709.43 | 0.483 | 1178.1, 1440.5; 2831.2, 2587.7 |
+| decode C=1023 | 14.44 | 21.74 | 0.664 | 10.7, 18.2; 18.2, 25.3 |
+| decode C=1535 | 14.07 | 22.33 | 0.630 | 10.6, 17.5; 19.4, 25.3 |
+| decode C=2175 | 14.32 | 22.52 | 0.636 | 10.8, 17.9; 19.8, 25.3 |
+| decode C=8319 | 15.24 | 24.63 | 0.619 | 11.4, 19.0; 22.5, 26.8 |
+
+The machine degraded after the opening ours process: both llama.cpp processes decoded at 18-27 ms (13-15 ms on a
+quiet machine) and the closing ours at 17.5-19 ms (10.6-11.4 opening). The decode ratios are flattered by the drift
+and are not a record; the prefill gains show in the opening process (1024@0 1062 -> 952 ms vs the 01:20 round). Two
+stray root `powermetrics --samplers gpu_power -i 200` samplers (left over from a power measurement, not killable
+without a password) ran through this and the 01:20 round.

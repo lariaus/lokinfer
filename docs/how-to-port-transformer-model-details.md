@@ -5383,7 +5383,9 @@ two recorded E2E sessions and a bisect then ran the OLD package: every arm looke
 prompt-xl win was invisible. Only env overrides (LOKINFER_*) and explicit load-time settings reached the model. Rules:
 (1) after any runtime_options.json change, re-export the package before an E2E run; (2) prove the in-model dispatch
 (a one-off log of the chosen kernel, or a value that must fail) before trusting an "no effect" A/B; (3) the forward-
-pass bench builds graphs from the repo and the E2E pipeline from the package: they can disagree.
+pass bench builds graphs from the repo and the E2E pipeline from the package: they can disagree. (2026-12-20: happened a
+third time on the Gemma 4 26B, 6 of 23 options baked; `bench/e2e/package.py` now re-exports before every lokinfer
+E2E run on the Mac and the iPhone, so a record always runs the current options.)
 
 **Race the reference kernel before calling anything a bound (2026-11-30, Llama 3.1 8B prefill attention, M2 Max):**
 an earlier phase closed "beat MLX's attention" as "bounded" from counters and a roofline argument; a direct,
