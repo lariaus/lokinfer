@@ -531,3 +531,23 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
     per-threadgroup serial norm costs what the dispatch boundary saved). Deleted (the user's checklist: losing variants leave no code).
   The Metal "last threadgroup does the tail" pattern was rejected after research: device-scope fences exist since MSL
   3.2 but there is an open M1 report of cross-threadgroup visibility failures and no forward-progress guarantee.
+- 00:44-00:56 (G26X.8) prefill experts. Research agent (llama.cpp kernel_mul_mm_id: 64 weight rows x 32 tokens, 4
+  simdgroups of 32 x 16 = 8 accumulators, half-tile skip NR1H, per-tile descriptors from map0; MLX
+  affine_gather_qmm_rhs BM 16 / BN 32 / BK 32, scalar dequant; the half bit-trick dequant with vector threadgroup
+  stores, which our LkQ4LoaderB already does). Counters (prof-lokinfer counters "moe_experts g4moe M=1024"): ALU limiter
+  86 %, F32 utilization 70 %, buffer read 35 %, compute occupancy 33 %: ALU-bound, not bandwidth. moex 1024@0 (real
+  routing, CHAIN 1 BLOCK_S 1) vs llama.cpp: 0.970 / 1.004 (16.6 / 17.8 vs 17.1 / 17.8 ms): a TIE, the thinnest
+  piece of prefill. Tried: a 64-row x 32-column tile (4 x 1 simdgroups of 16 x 32, llama.cpp's shape transposed;
+  dequant per value amortized over 64 rows): 25.0 / 25.7 ms (1.44x slower); its counters: ALU limiter 77 %, occupancy
+  24 %: more ALU work in total (skewed routing makes most 64-row tiles partial: the row-skipping MMA loop and the full B
+  fragment loads per simdgroup dominate). Reverted.
+- 00:58-01:15 (G26X.8) size-bucketed expert tiles (research: MLX switches to 64 x 64 tiles from 160 threadgroups,
+  vLLM moe_align_block_size, llama.cpp map0 per-tile descriptors). Forward profile 1024@7168 (1220 ms): experts 510 ms
+  (42 %, ~5.7 TFLOP/s), dense GEMMs ~7.7 TFLOP/s, global attention 35 ms per layer (~7.9 TFLOP/s). Probe with a
+  balanced routing (64 rows per expert, scratch npz): BM 16 / 32 / 64 = 16.1 / 15.2 / 14.6 ms (a whole 64-row tile
+  costs ~3.6 x a 16-row one); real routing (layer 0: 0 .. 715 rows per expert, 74 % of rows in whole 64-row blocks):
+  16.6-17.8 / 20.3 / 25.6 ms (a partial 64-row tile costs nearly a full one). New: lk_moe_map with big = 64 writes the
+  whole 64-row blocks to a first tile list (ntiles[1]) and the remainder 16-row tiles after it (ntiles[0]); the BM 64
+  and BM 16 grouped kernels run side by side (no barrier: disjoint rows). moex 1024@0 17.77 / 17.68 -> 16.56 / 16.41 ms
+  (0.972 / 0.987 -> 0.945 / 0.950 vs llama.cpp), 1024@3072 -> 0.949 / 0.946; 128@0 / 256@0 slower (3.5 vs 3.3, 4.9 vs
+  4.5 ms), 51@1180 neutral -> on from 1024 rows only (moe.grouped_big 64:1024). Slow tier 16 + 12 passed.

@@ -212,7 +212,10 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       00:05 fr2 few-row MMA experts kernel (half decode in MMA registers): lost everywhere (moex 128@0 1.37-1.74x,
       51@1180 1.255 vs default 0.75), reverted. 00:27 decode (CHAIN 96 L1): sliding decode attention 64-key splits
       below a full window (1@383 16.2 -> 13.0 us) + router K-split (ffn 1 157 -> 152 us) adopted; dense NR 4, fused
-      post2 + router: no gain (off). Next: L2 decode check of the new defaults, then prefill experts at 1024 rows.
+      post2 + router: no gain (deleted). L2 decode ABBA (00:27-00:37) unreadable: the machine ran 9-34 ms per decode
+      in both arms (re-check later). 01:15 prefill experts: size-bucketed tiles (moe.grouped_big 64:1024): moex 1024
+      0.98 -> 0.947 vs llama.cpp; 64x32 tile lost (reverted). Next: more prefill levers (global attention P V, dense
+      GEMMs at 7.7 TFLOP/s), then an L2 round + L3 record of all G26X.8 defaults.
 - [ ] G26X.9 tests + docs + diaries + commit
       Search online first: none.
 

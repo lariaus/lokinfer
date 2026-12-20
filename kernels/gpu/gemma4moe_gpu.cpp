@@ -283,6 +283,7 @@ void runMoePost3(ExecCtx& ctx, const KernelArgs& a) {
 struct ExpertsState {
   MTL::ComputePipelineState *gu, *dn, *map, *wsum, *ggu[3], *gdn[3], *fgu = nullptr, *fdn = nullptr;
   int gnr, dnr, minT, bm, frMinT, frMaxT, fr[4];
+  int bigMinT = 0;  // moe.grouped_big 64:MIN_T (0 = off)
 };
 Status prepareExperts(PrepareCtx& pc, const Op&, void** state) {
   auto* st = new ExpertsState{};
@@ -290,6 +291,14 @@ Status prepareExperts(PrepareCtx& pc, const Op&, void** state) {
   st->dnr = std::atoi(kernelSetting(pc, "moe.dn_nr", "2").c_str());
   st->minT = std::atoi(kernelSetting(pc, "moe.grouped_min_t", "40").c_str());
   st->bm = std::atoi(kernelSetting(pc, "moe.grouped_bm", "0").c_str());
+  // moe.grouped_big "64:MIN_T": from MIN_T tokens, each expert's rows fill whole 64-row tiles first (the BM 64 kernel),
+  // the remainder 16-row tiles (the BM 16 kernel, dispatched beside it)
+  if (const std::string gb = kernelSetting(pc, "moe.grouped_big", ""); !gb.empty()) {
+    if (gb.rfind("64:", 0) != 0 || (st->bigMinT = std::atoi(gb.c_str() + 3)) < 1) {
+      delete st;
+      return Status::error("moe.grouped_big: expected \"64:MIN_T\"");
+    }
+  }
   // few-row MMA tiles from moe.grouped_min_t up (2026-12-19, experts GPU ms of the 30 layers, tiled BM 16 vs few-row
   // 1,1,2,1: prefill 128 96.4 / 94.8, 512 246.9 / 245.4, 2048 1010.2 / 988.2; both ALU-bound, F32 ~68 %)
   st->frMaxT = std::atoi(kernelSetting(pc, "moe.fr_max_t", "1073741824").c_str());
@@ -384,15 +393,17 @@ void runMoeExperts(ExecCtx& ctx, const KernelArgs& a) {
   // tiles never win, even at 128 rows per expert), or forced (moe.grouped_bm)
   const int64_t slots = t * kk;
   const bool fr = t >= st->frMinT && t < st->frMaxT && kdim % 64 == 0 && fdim % 64 == 0;  // few-row MMA tiles (map BM 16)
-  const int bm = fr ? 16 : st->bm ? st->bm : 16;
+  const bool big = !fr && st->bigMinT > 0 && t >= st->bigMinT;  // moe.grouped_big: 64-row tiles + 16-row rest
+  const int bm = fr || big ? 16 : st->bm ? st->bm : 16;
   const int bi = bm == 16 ? 0 : bm == 32 ? 1 : 2;
   const int64_t maxTiles = (slots + bm - 1) / bm + std::min<int64_t>(experts, slots);
-  const uint64_t tilesB = 16, rankB = tilesB + uint64_t(maxTiles) * 16, permB = rankB + uint64_t(slots) * 4;
+  const int64_t bcap = big ? slots / 64 : 0;  // big tiles first (tiles[0 .. bcap)), the bm-row tiles at tiles[bcap ..)
+  const uint64_t tilesB = 16, rankB = tilesB + uint64_t(bcap + maxTiles) * 16, permB = rankB + uint64_t(slots) * 4;
   if (permB + uint64_t(slots) * 4 > uint64_t(t) * uint64_t(a.ints[21]) * 4) {
     ctx.error = "moe_experts_q40_f16_gpu: map scratch too small";
     return;
   }
-  const uint32_t pm[3] = {u32(slots), u32(experts), u32(bm)};
+  const uint32_t pm[5] = {u32(slots), u32(experts), u32(bm), big ? 64u : 0u, u32(bcap)};
   g.beginDispatch();
   bindArg(g, 0, a, 5);
   bindAt(g, 1, a, 10, rankB);
@@ -407,7 +418,7 @@ void runMoeExperts(ExecCtx& ctx, const KernelArgs& a) {
   bindArg(g, 1, a, 1);
   bindArg(g, 2, a, 2);
   bindAt(g, 3, a, 10, permB);
-  bindAt(g, 4, a, 10, tilesB);
+  bindAt(g, 4, a, 10, tilesB + uint64_t(bcap) * 16);
   bindAt(g, 5, a, 10, 0);
   bindArg(g, 6, a, 8);
   if (fr) {
@@ -418,6 +429,19 @@ void runMoeExperts(ExecCtx& ctx, const KernelArgs& a) {
   } else {
     g.bindParams(7, pgu, sizeof pgu);
     g.dispatchThreadgroups(st->ggu[bi], uint64_t(fdim / 32), uint64_t(maxTiles), 1, 128, 1, 1);
+    if (big && bcap > 0) {  // the 64-row tiles: disjoint output rows, no barrier against the 16-row tiles
+      g.setNextBarrier(false);
+      g.beginDispatch();
+      bindArg(g, 0, a, 0);
+      bindArg(g, 1, a, 1);
+      bindArg(g, 2, a, 2);
+      bindAt(g, 3, a, 10, permB);
+      bindAt(g, 4, a, 10, tilesB);
+      bindAt(g, 5, a, 10, 4);  // ntiles[1]
+      bindArg(g, 6, a, 8);
+      g.bindParams(7, pgu, sizeof pgu);
+      g.dispatchThreadgroups(st->ggu[2], uint64_t(fdim / 32), uint64_t(bcap), 1, 128, 1, 1);
+    }
   }
   const int32_t pdn[3] = {int32_t(fdim), int32_t(n), int32_t(kk)};
   g.beginDispatch();
@@ -425,7 +449,7 @@ void runMoeExperts(ExecCtx& ctx, const KernelArgs& a) {
   bindArg(g, 1, a, 3);
   bindArg(g, 2, a, 4);
   bindAt(g, 3, a, 10, permB);
-  bindAt(g, 4, a, 10, tilesB);
+  bindAt(g, 4, a, 10, tilesB + uint64_t(bcap) * 16);
   bindAt(g, 5, a, 10, 0);
   bindArg(g, 6, a, 9);
   if (fr) {
@@ -436,6 +460,19 @@ void runMoeExperts(ExecCtx& ctx, const KernelArgs& a) {
   } else {
     g.bindParams(7, pdn, sizeof pdn);
     g.dispatchThreadgroups(st->gdn[bi], uint64_t(n / 64), uint64_t(maxTiles), 1, 128, 1, 1);
+    if (big && bcap > 0) {
+      g.setNextBarrier(false);
+      g.beginDispatch();
+      bindArg(g, 0, a, 8);
+      bindArg(g, 1, a, 3);
+      bindArg(g, 2, a, 4);
+      bindAt(g, 3, a, 10, permB);
+      bindAt(g, 4, a, 10, tilesB);
+      bindAt(g, 5, a, 10, 4);
+      bindArg(g, 6, a, 9);
+      g.bindParams(7, pdn, sizeof pdn);
+      g.dispatchThreadgroups(st->gdn[2], uint64_t(n / 64), uint64_t(bcap), 1, 128, 1, 1);
+    }
   }
   const uint32_t pw[2] = {u32(n), u32(kk)};
   g.beginDispatch();

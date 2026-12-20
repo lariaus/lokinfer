@@ -540,15 +540,17 @@ kernel void lk_moe_postnorm3_add_rms(const device half* a [[buffer(0)]], const d
 // outputs are deterministic), the exclusive prefix sum (one thread, E <= 256), perm = the slots sorted by expert
 // (perm[off[e] + rank] = slot), tiles = (expert, first sorted row, rows <= bm, 0) in expert order, ntiles[0] = count.
 // Invalid ids are skipped. One threadgroup of 1024.
+// big > 0 (G26X.8, moe.grouped_big): each expert's rows first fill whole big-row tiles (tiles[0 ..), ntiles[1] = their
+// count), the remainder bm-row tiles (tiles[bcap ..), ntiles[0]); bcap = n / big >= any big-tile count.
 struct LkMoeMapParams {
-  uint n, e, bm;
+  uint n, e, bm, big, bcap;
 };
 kernel void lk_moe_map(const device int* ids [[buffer(0)]], device int* rank [[buffer(1)]],
                        device int* perm [[buffer(2)]], device int4* tiles [[buffer(3)]], device int* ntiles [[buffer(4)]],
                        constant LkMoeMapParams& p [[buffer(5)]], uint lid [[thread_position_in_threadgroup]],
                        uint nt [[threads_per_threadgroup]]) {
   threadgroup atomic_int cnt[256];
-  threadgroup int off[257], toff[257];
+  threadgroup int off[257], toff[257], boff[257];
   for (uint e = lid; e < p.e; e += nt) atomic_store_explicit(&cnt[e], 0, memory_order_relaxed);
   threadgroup_barrier(mem_flags::mem_threadgroup);
   for (uint i = lid; i < p.n; i += nt) {
@@ -557,21 +559,28 @@ kernel void lk_moe_map(const device int* ids [[buffer(0)]], device int* rank [[b
   }
   threadgroup_barrier(mem_flags::mem_threadgroup);
   if (lid == 0) {
-    int o = 0, to = 0;
+    int o = 0, to = 0, bo = 0;
     for (uint e = 0; e < p.e; ++e) {
       const int c = atomic_load_explicit(&cnt[e], memory_order_relaxed);
+      const int nbig = p.big ? c / int(p.big) : 0;
       off[e] = o;
       toff[e] = to;
+      boff[e] = bo;
       o += c;
-      to += (c + int(p.bm) - 1) / int(p.bm);
+      bo += nbig;
+      to += (c - nbig * int(p.big) + int(p.bm) - 1) / int(p.bm);
     }
     off[p.e] = o;
     ntiles[0] = to;
+    if (p.big) ntiles[1] = bo;
   }
   threadgroup_barrier(mem_flags::mem_threadgroup);
   for (uint e = lid; e < p.e; e += nt) {
-    const int c = off[e + 1] - off[e], bm = int(p.bm);
-    for (int j = 0; j * bm < c; ++j) tiles[toff[e] + j] = int4(int(e), off[e] + j * bm, min(bm, c - j * bm), 0);
+    const int c = off[e + 1] - off[e], bm = int(p.bm), big = int(p.big);
+    const int nbig = big ? c / big : 0, r0 = off[e] + nbig * big, rem = c - nbig * big;
+    for (int j = 0; j < nbig; ++j) tiles[boff[e] + j] = int4(int(e), off[e] + j * big, big, 0);
+    device int4* st = tiles + (big ? p.bcap : 0) + toff[e];
+    for (int j = 0; j * bm < rem; ++j) st[j] = int4(int(e), r0 + j * bm, min(bm, rem - j * bm), 0);
   }
   for (uint i = lid; i < p.n; i += nt) {
     const int r = rank[i];

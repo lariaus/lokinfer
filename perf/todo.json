@@ -51,7 +51,7 @@
     },
     {
      "status": "doing",
-     "title": "G26X.8 surpass: decode levers (attn split, router K-split adopted); next: L2 decode check",
+     "title": "G26X.8 surpass: decode attn split + router K-split + bucketed expert tiles (moex 1024 -7 %); next: global attn P V",
      "eta_hours": 6
     },
     {
