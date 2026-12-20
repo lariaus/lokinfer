@@ -173,7 +173,12 @@ docs/implementation-instructions.txt.
       side only, 99.96 % of boundaries within 1 frame, median error vs reference timings 56 / 56 ms. Floor = PyTorch
       fp16 (CPU-vs-MPS f32 floor was far tighter than the accepted f16 attention; -5 threshold flips counted beyond
       the floor's envelope; both rule changes after the first run, written in the doc).
-- [ ] W2V.16 final doc sweep (docs/models/wav2vec2.md, port details doc, diaries, plan closed) + normal test suite
+- [x] W2V.16 final doc sweep (docs/models/wav2vec2.md, port details doc, diaries, plan closed) + normal test suite
+      2026-12-20 DONE: docs/models/wav2vec2.md, plan closed, port details (package + CLI, task-level E2E lessons),
+      diary (commit 87e3994). Normal suite (xdist, 12 workers): unit 104 passed, lit 30, pytest kernels 17505 passed;
+      the 9 kernel + Qwen3-ASR transcribe / streaming failures were GPU-watchdog timeouts from the parallel run: all
+      pass serially (rerun 785 passed). Left failing only: tests whose weights the user had deleted (Llama 3 1B E2E,
+      dcgan, mnist, text CLI; user: ignore them for now).
       Search online first: none.
 
 ## Mistral 5 Nano Preview MXFP4 port, Mac GPU (MN5) (user, 2026-12-20; queued: starts after W2V)

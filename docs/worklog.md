@@ -3030,3 +3030,7 @@ Night (phone back, autonomous):
   score check against a CPU-f32 floor -> floor = PyTorch fp16 (as the Qwen-ASR e2e uses bf16); -5 threshold flips
   counted beyond the envelope. Side work: disk 14 -> 173 GB free (user: Bazel caches + all old models dropped);
   MN5 (Mistral 5 Nano MXFP4) queued with its correctness / reference plan (user-approved).
+- 17:48-18:17 W2V.16 normal suite (xdist added mid-run at the user's request): unit 104, lit 30, kernels 17505 passed;
+  parallel-run GPU timeouts all pass serially (785 passed); only deleted-model tests fail (user: ignore for now).
+  Lesson: 12 workers sharing the GPU trip the watchdog on the long Qwen3-ASR / big-GEMM tests: use 2 GPU-heavy
+  workers max, or rerun --lf serially. W2V items all done or dropped by the user.
