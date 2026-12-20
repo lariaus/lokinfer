@@ -598,3 +598,10 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   ~228 resident = ~1.5 waves -> 3 rows per simdgroup (235 threadgroups, ~1.03 waves) or a persistent row-tile grid;
   (2) two blocks per lane (32 B nibbles + one 4 B scale load) for more bytes in flight; (3) epilogue fusion of the
   residual; (4) nibbles + scales interleaved per row (small: gate_up reaches ~88 % planar).
+- 03:22-03:33 L1 loop, decode FFN: down + combine at 3 rows per simdgroup (moe.dense_dn_nr 3: 235 threadgroups ~ 1.03
+  waves vs 352 ~ 1.5; 62 GPRs, occupancy unchanged at 832 threads): ffn 1 153.3-154.3 -> 150.8-152.8 us in 5 of 6
+  A B pairs (CHAIN 96; the 6th disturbed on both engines): adopted (~2 %; same per-row sum order, outputs identical).
+  NR 1 slower (158-159 us). The same for gate_up (moe.gu_nr 3 for the dense kernel): 91 GPRs -> 576 threads per core,
+  ~4.3 waves again: 152 -> 160 us, deleted. Slow tier 16 + 12 passed.
+- 03:26 ab_gpu_time refused (12.7 GB free < 15) while both engines held the 26B (swap grows ~15 GB): freed 5.6 GB of
+  my own disassembly temp dirs + traces.

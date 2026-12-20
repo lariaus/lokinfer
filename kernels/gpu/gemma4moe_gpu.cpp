@@ -527,9 +527,9 @@ void runMoeDenseGu(ExecCtx& ctx, const KernelArgs& a) {
 // 0-1, dn_q(E N, F / 2) 2-3, dn_s 4-5, ids(T, k) 6-7, wts 8-9, m(T, Fd) 10-11, d_q(N, Fd / 2) 12-13, d_s 14-15,
 // oe(T, N) 16-17, od 18-19, experts 20. Kernel lk_moe_dense_down_combine_{1,2} (moe.dn_nr; 4 -> 2).
 Status prepareDenseDn(PrepareCtx& pc, const Op&, void** state) {
-  int nr = std::atoi(kernelSetting(pc, "moe.dn_nr", "2").c_str());
-  if (nr != 1 && nr != 2 && nr != 4) return Status::error("moe.dn_nr: expected 1, 2 or 4");
-  nr = std::min(nr, 2);
+  int nr = std::atoi(kernelSetting(pc, "moe.dense_dn_nr", kernelSetting(pc, "moe.dn_nr", "2")).c_str());
+  if (nr < 1 || nr > 4) return Status::error("moe.dense_dn_nr / moe.dn_nr: expected 1, 2, 3 or 4");
+  if (nr == 4) nr = 2;
   MTL::ComputePipelineState* pso = pc.gpu->pipeline("lk_moe_dense_down_combine_" + std::to_string(nr) + moeHx(pc));
   if (!pso) return Status::error("missing GPU kernel function lk_moe_dense_down_combine_" + std::to_string(nr));
   *state = new GateUpState{pso, nr};

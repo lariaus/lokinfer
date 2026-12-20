@@ -51,7 +51,7 @@
     },
     {
      "status": "doing",
-     "title": "G26X.8 surpass: decode attn split + router K-split + bucketed expert tiles (moex 1024 -7 %); L2 6 / 6 (prefill 1024@7168 0.606 -> 0.528); P V 64x256 lost; full-tile experts kernels moex 1024 -8 %; global decode splits 30..40 (8319 -6 %); L2 7 / 7; stale E2E package fixed; L3 6 / 6 (TTFT 1.26x, TPOT 1.37x vs best); next: decode down wave tail",
+     "title": "G26X.8 surpass: decode attn split + router K-split + bucketed expert tiles (moex 1024 -7 %); L2 6 / 6 (prefill 1024@7168 0.606 -> 0.528); P V 64x256 lost; full-tile experts kernels moex 1024 -8 %; global decode splits 30..40 (8319 -6 %); L2 7 / 7; stale E2E package fixed; L3 6 / 6 (TTFT 1.26x, TPOT 1.37x vs best); decode down NR 3 (ffn 1 -2 %); next: norms / router",
      "eta_hours": 6
     },
     {

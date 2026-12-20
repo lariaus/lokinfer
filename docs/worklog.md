@@ -2870,3 +2870,4 @@ Night (phone back, autonomous):
 - 02:44-02:59: L2 balanced round (7 cells) 7 / 7 won, drift-heavy (llama.cpp decode 18-27 ms vs ~13 quiet; decode ratios not a record); prefill 1024@0 opening ours 1062 -> 952 ms. Stray root powermetrics samplers still running.
 - 03:02-03:08: found the E2E package stale (6 of 23 runtime options baked since 12-19 15:34): bench/e2e/package.py re-exports before every lokinfer E2E run (Mac + iPhone runners); quick proof balanced TTFT 1089 -> 1000, prompt-xl 9496 -> 8579 ms.
 - 03:07-03:22: G26X.8 L3 recorded on the fresh package (session 2026-12-20T03-07-45): #1 12 / 12 vs llama.cpp; page 6 / 6, overall TTFT 1.26x (was 1.22x), TPOT 1.37x vs best; prompt-xl 0.692 -> 0.637.
+- 03:22-03:39: L1 loop: decode down + combine NR 3 adopted (ffn 1 ~153.8 -> ~151.5 us, -1.5..-2 %); gate_up NR 3 lost (91 GPRs, 160 us), deleted; slow tier 16 + 12 passed; disk headroom freed (5.6 GB own temp).

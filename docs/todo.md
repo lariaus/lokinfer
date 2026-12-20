@@ -227,8 +227,9 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       03:02 L3 run stopped: the E2E package baked 6 of 23 runtime options (stale since 12-19 15:34; G26X.5-8 never
       reached E2E). bench/e2e/package.py now re-exports before every lokinfer run (quick proof: prompt-xl TTFT 9496 ->
       8579 ms). 03:22 L3 recorded (session 2026-12-20T03-07-45): page "lokinfer #1 in 6 / 6", overall TTFT 1.26x
-      (was 1.22x) / TPOT 1.37x vs best; prompt-xl TTFT 0.637 vs llama.cpp. Loop back to L1: decode down + combine
-      wave tail (NR 3 = ~1.03 waves; patch ready), two blocks per lane; norms / router (~1 ms per token).
+      (was 1.22x) / TPOT 1.37x vs best; prompt-xl TTFT 0.637 vs llama.cpp. Loop back to L1: 03:33 decode down +
+      combine NR 3 (~1.03 waves) adopted, ffn 1 -2 %; gate_up NR 3 lost (91 GPRs). Next: down two blocks per lane;
+      norms / router (~1 ms per token).
 - [ ] G26X.9 tests + docs + diaries + commit
       Search online first: none.
 

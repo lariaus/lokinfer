@@ -776,6 +776,8 @@ LK_MOE_DDN(1, false, "")
 LK_MOE_DDN(1, true, "_hx")
 LK_MOE_DDN(2, false, "")
 LK_MOE_DDN(2, true, "_hx")
+LK_MOE_DDN(3, false, "")
+LK_MOE_DDN(3, true, "_hx")
 
 // ---- post-attention norm + residual + BOTH following norms (G26.14): h' = half(res + half(x r_x g)), y1 = half(h' r
 // g1) (the dense MLP's ln2), y2 = half(h' r g2) (the experts' ln2b): bit-identical to postnorm_add_rms_g4 + rmsnorm_g4

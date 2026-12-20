@@ -270,7 +270,7 @@ def test_moe_dense_gateup_geglu_q40(hx, nr, t, kdim, experts, kk, f, fd):
 
 
 @pytest.mark.parametrize("hx", ["0", "1"])
-@pytest.mark.parametrize("nr", ["1", "2"])
+@pytest.mark.parametrize("nr", ["1", "2", "3"])
 @pytest.mark.parametrize("t,fdim,experts,kk,n,fd", [(1, 704, 128, 8, 2816, 2112), (3, 64, 8, 2, 33, 96),
                                                     (2, 32, 4, 4, 7, 32)])
 def test_moe_dense_down_combine_q40(hx, nr, t, fdim, experts, kk, n, fd):
@@ -285,9 +285,10 @@ def test_moe_dense_down_combine_q40(hx, nr, t, fdim, experts, kk, n, fd):
     arrs = [e, packed, d, ids, wts, md, dpk, dd]
     m = lk.compile(lambda *a: tuple(lk.ops.to_cpu(o) for o in F.moe_dense_down_combine_q40_f16_gpu(
         *[lk.ops.to_gpu(v) for v in a], experts)), input_types=[lk.TensorType(dt[v.dtype.type], list(v.shape)) for v in arrs],
-        options={"moe.dn_nr": nr, "moe.gemv_hx": hx})
+        options={"moe.dense_dn_nr": nr, "moe.gemv_hx": hx})
     ge, gd = (o.numpy() for o in m(*[lk.from_numpy(np.ascontiguousarray(v)) for v in arrs]))
-    want_e = _with_opts(F.moe_down_combine_q40_f16_gpu, [e, packed, d, ids, wts], [experts], {"moe.dn_nr": nr, "moe.gemv_hx": hx})
+    want_e = _with_opts(F.moe_down_combine_q40_f16_gpu, [e, packed, d, ids, wts], [experts],
+                        {"moe.dn_nr": "2" if nr == "3" else nr, "moe.gemv_hx": hx})  # same per-row sum order
     np.testing.assert_array_equal(ge.view(np.uint16), want_e.view(np.uint16))
     y, yb = _gemm_ref(md, dq, dd, np.zeros((t, 1), np.int32), 1, 0, n, True)
     check_f16(gd, y, extra=fd * 2.0 ** -23 * yb, what=f"dense down nr {nr}")

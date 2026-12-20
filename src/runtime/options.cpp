@@ -452,6 +452,8 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "1: the split GeGLU's float-output Q4_0 GEMM uses the half dequant + the aligned variant (default; 0 = float dequant)"},
       {"moe.gu_nr", "LOKINFER_MOE_GU_NR", "model",
        "Gemma 4 MoE expert gate_up + GeGLU GEMV (moe_gateup_geglu_q40_f16_gpu): outputs per simdgroup, 1 / 2 (default) / 4"},
+      {"moe.dense_dn_nr", "LOKINFER_MOE_DENSE_DN_NR", "model",
+       "Gemma 4 MoE decode dense + routed down combine (lk_moe_dense_down_combine): output rows per simdgroup 1, 2 or 3 (default: moe.dn_nr's value)"},
       {"moe.dn_nr", "LOKINFER_MOE_DN_NR", "model",
        "Gemma 4 MoE expert down + weighted combine GEMV (moe_down_combine_q40_f16_gpu): outputs per simdgroup, 1 / 2 (default) / 4"},
       {"moe.gemv_hx", "LOKINFER_MOE_GEMV_HX", "model",
