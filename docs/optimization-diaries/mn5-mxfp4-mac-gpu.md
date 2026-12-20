@@ -57,3 +57,20 @@ Out-of-core MoE: trunk 5.45 GB resident, 47.9 GB of MXFP4 experts streamed from 
   up = 2 rows per simdgroup (96 half-blocks over 32 lanes), down = one row per simdgroup across the 10 experts with
   the routing weights. Per token: up 11.2 -> 5.0 ms, down 14.2 -> 4.0 ms (~95 / ~120 GB/s: room left). GPU busy per
   token 58 -> 49 ms. Model test 3 / 3.
+
+## 2026-12-20: grouped prefill experts
+
+- T > 8: lk_mn5_moe_map (one threadgroup: per-expert counts with threadgroup atomics, prefix sum, 16-row tiles
+  (expert, first row, rows, slot) + the permutation), lk_mn5_moe_grouped_up / _down (BM 16 x BN 64 x BK 32, 4
+  simdgroups, f32 accumulators; the B tile is dequantized MXFP4 -> half in threadgroup memory, exact since E2M1 has 2
+  mantissa bits; up writes relu2c(h) as f16 in sorted order, down writes unweighted f32 rows back in token order),
+  lk_mn5_moe_combine (weighted sum of the 10 rows). Same idea as the sorted-index grouped GEMMs (an expert's weight
+  tile is read once per 16 routed rows instead of once per row).
+- 1024-token prefill chunk: 14.6 -> 6.7 s; experts 9.7 -> 0.72 s GPU. The chunk is now SSD-bound (read wait 4.5 s).
+- Gotcha: the real up projection has E8M0 scales down to 2^-65 (p1 2^-28): below half's range once dequantized. B tiles
+  are pre-scaled by 2^16 and the accumulator by 2^-16 (max up value 6 x 2^-5 x 2^16 = 12288 fits). It changed no
+  model-test digit (those blocks are negligible) but keeps the kernel exact; a kernel test covers tiny scales.
+- Model test: clean-row max 0.095 / 0.068 (decode kernels at every T, env LK_MN5_DEC_MAX) vs 0.121 / 0.186 (grouped),
+  medians equal. Grouped == decode to 3e-5 relative per row on real weights at T = 1024: the difference is router
+  near-tie flips re-rolled by 1e-6 changes and carried by the GDP / DSA states. RMS_CLEAN 0.12 -> 0.25; equivalence is
+  now a kernel test (test_moe_experts_grouped_matches_decode).

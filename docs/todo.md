@@ -267,10 +267,11 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       Search online first: survey section 3 (engines), dispatch_io vs pread pools on macOS, Metal shared-storage buffers
       over host memory (newBufferWithBytesNoCopy).
 - [ ] MN5.11-12 fused kernels plan + implementation (steps 9-10)
-      (20:40: optimized router (f32 input, GEMV / MMA logits, simdgroup top-k) 18.9 -> 2.9 ms per token; one command
-      buffer per call + graphs cut at host syncs: medium decode ~108 ms per token. 20:55: decode expert kernels
-      (25 -> 9 ms per token). Next: grouped MXFP4 expert GEMM for prefill (9.7 s of a 1024-token chunk), expert
-      prefetch one block ahead (read wait ~35-50 ms per token))
+      (20:22: optimized router (f32 input, GEMV / MMA logits, simdgroup top-k) 18.9 -> 2.9 ms per token; one command
+      buffer per call + graphs cut at host syncs: medium decode ~108 ms per token. 20:26: decode expert kernels
+      (25 -> 9 ms per token). 20:42: grouped MXFP4 expert GEMM for prefill: 1024-token chunk 14.6 -> 6.7 s (experts
+      9.7 -> 0.72 s; now SSD-bound). Next: expert prefetch one block ahead (read wait ~35-50 ms per token, 4.5 s per
+      prefill chunk), Q8 GEMV fusions, lm_head)
       Search online first: llama.cpp fusion of mul_mv_id + add, MLX fused gated delta, FLA fused recurrent, DSA kernels.
 - [ ] MN5.13 L1: every kernel at every shape vs MLX / llama.cpp test-backend-ops (step 11)
       Search online first: per losing kernel: the reference kernel source + issues.

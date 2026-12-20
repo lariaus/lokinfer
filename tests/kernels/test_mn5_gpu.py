@@ -154,12 +154,13 @@ def test_router(t):
         _close(wts[i], (p / p.sum() * 3.16).numpy(), 1e-5, "router weights")
 
 
-def _pool(r, n):
-    """Random expert slots: q bytes uniform, E8M0 exponents around 2^-6 (realistic magnitudes)."""
+def _pool(r, n, up_e=(118, 124)):
+    """Random expert slots: q bytes uniform, E8M0 exponents around 2^-6 (realistic magnitudes). up_e = the up
+    projection's exponent range (the real model has up blocks down to 2^-65, below half's range)."""
     pool = r.integers(0, 256, size=(n, SLOT), dtype=np.uint8)
     o = F.MN5_SLOT - 768 * 4096 // 32
-    for lo, n_s in ((4096 * 768 // 2, 4096 * 768 // 32), (o, 768 * 4096 // 32)):
-        pool[:, lo:lo + n_s] = r.integers(118, 124, size=(n, n_s), dtype=np.uint8)
+    for (lo, n_s), (e0, e1) in zip(((4096 * 768 // 2, 4096 * 768 // 32), (o, 768 * 4096 // 32)), (up_e, (118, 124))):
+        pool[:, lo:lo + n_s] = r.integers(e0, e1, size=(n, n_s), dtype=np.uint8)
     return pool
 
 
@@ -288,3 +289,49 @@ def test_router_topk(t):
         assert ids[i].tolist() == order, (i, ids[i].tolist(), order)
         p = probs[i, torch.from_numpy(ids[i].astype(np.int64))]
         _close(wts[i], (p / p.sum() * 3.16).numpy(), 1e-5, "topk weights")
+
+
+@pytest.mark.parametrize("t,up_e", [(1, None), (8, None), (9, None), (40, None), (300, None), (8, (96, 104)),
+                                    (40, (96, 104))])
+def test_moe_experts_opt(t, up_e):
+    """One op: decode kernels at T <= 8, rows grouped by expert (16-row MXFP4 MMA tiles) above. Experts drawn from 24
+    of the 512 ids (many rows per expert, partial tiles), each with its own pool slot. up_e: tiny up scales (2^-31 ..
+    2^-23, as in the real checkpoint) that underflow half unless the grouped kernel pre-scales its B tiles; z is
+    scaled up so these rows still matter."""
+    r = rng(t + 90)
+    pool = _pool(r, 24) if up_e is None else _pool(r, 24, up_e)
+    z = h16(r, t, 768) if up_e is None else (h16(r, t, 768).astype(np.float32) * 2.0 ** 13).astype(np.float16)
+    experts = r.choice(512, size=24, replace=False)
+    slot_of = {int(e): i for i, e in enumerate(experts)}
+    ids = np.stack([r.choice(experts, size=10, replace=False) for _ in range(t)]).astype(np.int32)
+    slots = np.vectorize(lambda e: slot_of[int(e)])(ids).astype(np.int32)
+    wts = _f32(r, t, 10, scale=0.1, mean=0.3)
+    y, _ = _run(lambda *xs: F.mn5_moe_experts_opt_f16_gpu(*xs), [z, pool, ids, slots, wts])
+    ws = {s: _slot_w(pool, s) for s in range(24)}
+    ref = []
+    for i in range(t):
+        acc = 0
+        for k in range(10):
+            up, dn = ws[int(slots[i, k])]
+            h = R.relu_clamp_sq(t64(z[i]) @ up.T).to(torch.float16).to(torch.float64)  # the kernels' f16 h
+            acc = acc + float(wts[i, k]) * (dn @ h)
+        ref.append(acc)
+    _close(y, torch.stack(ref).numpy(), 2e-3, "moe experts opt")
+
+
+def test_moe_experts_grouped_matches_decode():
+    """The grouped prefill path (T > 8) against the decode kernels (8-row slices) on the same inputs, per-row relative
+    RMS: both accumulate in f32 on exact f16 / MXFP4 operands, so they must agree to rounding (the model test's
+    router near-tie flips amplify any 1e-6 difference, so equivalence is checked here, not end to end)."""
+    r = rng(7)
+    ns, t = 48, 160
+    pool = _pool(r, ns, (96, 124))
+    z = h16(r, t, 768)
+    ids = np.stack([r.choice(ns, size=10, replace=False) for _ in range(t)]).astype(np.int32)
+    wts = _f32(r, t, 10, scale=0.1, mean=0.3)
+    f = lambda *xs: F.mn5_moe_experts_opt_f16_gpu(*xs)
+    yg = np.asarray(_run(f, [z, pool, ids, ids, wts])[0], np.float64).reshape(t, 768)
+    yd = np.concatenate([np.asarray(_run(f, [z[s:s + 8], pool, ids[s:s + 8], ids[s:s + 8], wts[s:s + 8]])[0],
+                                    np.float64).reshape(-1, 768) for s in range(0, t, 8)])
+    rel = np.sqrt(((yg - yd) ** 2).mean(1) / (yd ** 2).mean(1))
+    assert rel.max() < 1e-4, f"grouped vs decode: row rel RMS {rel.max():.3g}"

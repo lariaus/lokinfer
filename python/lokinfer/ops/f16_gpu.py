@@ -3080,3 +3080,22 @@ def mn5_moe_up_opt_f16_gpu(z, pool, slots):
 def mn5_moe_down_opt_f16_gpu(h, pool, slots, wts):
     """mn5_moe_down_f16_gpu; T <= 8: the decode kernel (one row per simdgroup over the 10 experts)."""
     return _mn5_down_rule(h, pool, slots, wts)
+
+
+@kernel_op("mn5_moe_experts_opt_f16_gpu", scratch=3)
+def _mn5_experts_opt(z, pool, ids, slots, wts):
+    _mn5_up_rule(z, pool, slots)
+    _i32t(ids, "ids", 2)
+    _f32t(wts, "wts", 2)
+    t = as_dim(z.shape[0])
+    check(as_dim(ids.shape[0]) == t and _static(ids.shape[1], "10") == 10 and as_dim(wts.shape[0]) == t
+          and _static(wts.shape[1], "10") == 10, "ids i32[T, 10], wts f32[T, 10]")
+    return (TensorType(f32, [t, 768]), TensorType(f16, [t * 10, 4096]), TensorType(f32, [t * 10, 768]),
+            TensorType(i32, [t * 10 + 2048, 4]))
+
+
+def mn5_moe_experts_opt_f16_gpu(z, pool, ids, slots, wts):
+    """Routed experts, up + clamped relu^2 + down + weighted sum in one op -> f32[T, 768] (mn5_moe_up / down's
+    result). T <= 8: the decode kernels; else rows grouped by expert (ids i32[T, 10] in 0..511; slots: their pool slots)
+    and 16-row MXFP4 MMA tiles."""
+    return _mn5_experts_opt(z, pool, ids, slots, wts)

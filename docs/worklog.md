@@ -3063,9 +3063,14 @@ Night (phone back, autonomous):
   decode ~100 ms per token (was 1064 at the start of the day); model test 3 / 3 in 93 s.
 - 19:58-20:01 MN5.10: expert reads overlapped with the mixer graph (MoE block = mixer graph + FFN graph): medium
   decode ~79 ms per token; model test 3 / 3.
-- 20:01-20:45 MN5.11: research agent (llama.cpp mul_mm_id / mul_mv_id MXFP4, MLX gather_qmm, top-k MoE kernels,
+- 20:01-20:22 MN5.11: research agent (llama.cpp mul_mm_id / mul_mv_id MXFP4, MLX gather_qmm, top-k MoE kernels,
   gated delta prefill). Optimized router kernels + 9 op tests (36 / 36); router 18.9 -> 2.9 ms per token. Decode
   drifted 79 -> 190 ms: the submit cliff moves; gpu.early_commit = 0 (174 -> 112 ms) and graphs cut only at host syncs
   (57 calls per token, 108 ms). Model test 3 / 3. Fixed wrong clock times in this session's worklog / todo entries.
-- 20:45-20:58 MN5.11: decode expert up / down kernels (LUT-free MXFP4): 25 -> 9 ms GPU per token; 42 / 42 op tests,
+- 20:22-20:26 MN5.11: decode expert up / down kernels (LUT-free MXFP4): 25 -> 9 ms GPU per token; 42 / 42 op tests,
+  model test 3 / 3.
+- 20:26-20:42 MN5.11: grouped MXFP4 expert GEMM for prefill (map + 16-row tiles per expert, simdgroup MMA, combine):
+  1024-token chunk 14.6 -> 6.7 s (experts 9.7 -> 0.72 s GPU; now SSD-bound, read wait 4.5 s). Model test clean-row
+  max rose 0.10 -> 0.19 while grouped == decode kernels to 3e-5 on real weights: near-tie flip noise, gate
+  recalibrated (RMS_CLEAN 0.25). Up B tiles pre-scaled by 2^16 (real up E8M0 down to 2^-65). 50 / 50 op tests,
   model test 3 / 3.

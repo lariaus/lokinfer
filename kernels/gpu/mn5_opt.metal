@@ -2,6 +2,8 @@
 // MN5.11-12). The basic kernels (mn5_basic.metal) stay as the correctness baseline. Dispatch: kernels/gpu/mn5_gpu.cpp;
 // Python ops: python/lokinfer/ops/f16_gpu.py ("Mistral 5 Nano" section).
 #include <metal_stdlib>
+
+#include "lk_mma.h"
 using namespace metal;
 
 constant constexpr uint MN5O_D = 3072, MN5O_E = 512, MN5O_K = 10;
@@ -260,4 +262,149 @@ kernel void lk_mn5_moe_down_dec(const device half* h [[buffer(0)]], const device
   }
   acc = simd_sum(acc);
   if (lane == 0) y[size_t(t) * MN5O_LAT + j] = acc;
+}
+
+// ---- routed experts, many tokens (prefill): rows grouped by expert ---------------------------------------------------
+// map: the T * 10 routed rows -> per expert count (threadgroup atomics: a row's rank inside its expert is arbitrary,
+// every row's result is independent of its tile neighbours, so outputs are deterministic), exclusive prefix sum,
+// perm = rows sorted by expert, tiles = (expert, first sorted row, rows <= 16, the expert's pool slot), ntiles[0].
+// One threadgroup of 1024.
+struct LkMn5MapParams {
+  uint n;
+};
+kernel void lk_mn5_moe_map(const device int* ids [[buffer(0)]], const device int* slots [[buffer(1)]],
+                           device int* rank [[buffer(2)]], device int* perm [[buffer(3)]], device int4* tiles [[buffer(4)]],
+                           device int* ntiles [[buffer(5)]], constant LkMn5MapParams& p [[buffer(6)]],
+                           uint lid [[thread_position_in_threadgroup]]) {
+  constexpr uint NT = 1024;
+  constexpr int BM = 16;
+  threadgroup atomic_int cnt[MN5O_E];
+  threadgroup int off[MN5O_E + 1], toff[MN5O_E], eslot[MN5O_E];
+  for (uint e = lid; e < MN5O_E; e += NT) atomic_store_explicit(&cnt[e], 0, memory_order_relaxed);
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  for (uint i = lid; i < p.n; i += NT) {
+    const int id = ids[i];
+    rank[i] = atomic_fetch_add_explicit(&cnt[id], 1, memory_order_relaxed);
+    eslot[id] = slots[i];  // one slot per expert in a block: every writer stores the same value
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (lid == 0) {
+    int o = 0, to = 0;
+    for (uint e = 0; e < MN5O_E; ++e) {
+      const int c = atomic_load_explicit(&cnt[e], memory_order_relaxed);
+      off[e] = o;
+      toff[e] = to;
+      o += c;
+      to += (c + BM - 1) / BM;
+    }
+    off[MN5O_E] = o;
+    ntiles[0] = to;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  for (uint e = lid; e < MN5O_E; e += NT) {
+    const int c = off[e + 1] - off[e];
+    for (int j = 0; j * BM < c; ++j) tiles[toff[e] + j] = int4(int(e), off[e] + j * BM, min(BM, c - j * BM), eslot[e]);
+  }
+  for (uint i = lid; i < p.n; i += NT) perm[off[ids[i]] + rank[i]] = int(i);
+}
+
+// B tile loader for the steel MMA (lk_mma.h conventions): 64 rows (output columns) x 32 K of an MXFP4 matrix
+// (q u8[N, K / 2], e u8[N, K / 32]) -> half [64][32 + 8]; 128 threads, 16 values (8 bytes, half a block) each.
+// Exact: E2M1 x 2^(e - 127) is a normal half for the checkpoint's scales.
+struct LkMn5Mx4LoaderB {
+  const device uchar* q;
+  const device uchar* e;
+  threadgroup half* dst;
+  int k0;
+  float pre;  // power-of-two pre-scale so tiny E8M0 blocks stay representable in half (undone on the accumulator)
+  METAL_FUNC LkMn5Mx4LoaderB(const device uchar* q_, const device uchar* e_, int row0, int K, threadgroup half* Bs,
+                             ushort sgi, ushort lane, float pre_) thread : k0(0), pre(pre_) {
+    const short tid = sgi * 32 + lane, ri = tid / 2, cj = 16 * (tid % 2);
+    dst = Bs + ri * 40 + cj;
+    q = q_ + size_t(row0 + ri) * (K / 2) + cj / 2;
+    e = e_ + size_t(row0 + ri) * (K / 32);
+  }
+  METAL_FUNC void load() thread {
+    const uint2 w = *reinterpret_cast<const device uint2*>(q + k0 / 2);
+    const float s = lk_mn5_e8m0(e[k0 / 32]) * pre;
+    LKM_UNROLL
+    for (short h = 0; h < 2; ++h) {
+      const uint v = h == 0 ? w.x : w.y;
+      const float2 a = lk_mn5_fp4x2(v) * s, b = lk_mn5_fp4x2(v >> 4) * s;
+      const float2 c = lk_mn5_fp4x2(v >> 8) * s, d = lk_mn5_fp4x2(v >> 12) * s;
+      *reinterpret_cast<threadgroup half4*>(dst + h * 8) = half4(a.x, b.x, c.x, d.x);
+      *reinterpret_cast<threadgroup half4*>(dst + h * 8 + 4) = half4(a.y, b.y, c.y, d.y);
+    }
+  }
+  METAL_FUNC void next() thread { k0 += 32; }
+};
+
+// Grouped expert GEMM: one tile = up to 16 routed rows of one expert x 64 output columns (weight-stationary: the
+// expert's rows are read once per tile). UP: A rows = z[perm[r] / 10] (K 768), out hs[r] = half(relu2c) in sorted
+// order (f16[T * 10, 4096]); DOWN: A = hs (contiguous sorted rows, K 4096), out ys[perm[r]] f32 in row order
+// (unweighted). Grid (N / 64, max tiles); tiles past ntiles exit; padded rows load zeros and are never stored.
+template <bool UP>
+[[kernel, max_total_threads_per_threadgroup(128)]] void lk_mn5_moe_grouped(
+    const device half* A [[buffer(0)]], const device uchar* pool [[buffer(1)]], const device int* perm [[buffer(2)]],
+    const device int4* tiles [[buffer(3)]], const device int* ntiles [[buffer(4)]], device half* H [[buffer(5)]],
+    device float* Y [[buffer(6)]], uint lane [[thread_index_in_simdgroup]], uint sgi [[simdgroup_index_in_threadgroup]],
+    uint3 tid [[threadgroup_position_in_grid]]) {
+  constexpr int BM = 16, BN = 64, BK = 32, WM = 2, WN = 2;
+  constexpr int K = UP ? int(MN5O_LAT) : int(MN5O_FF), N = UP ? int(MN5O_FF) : int(MN5O_LAT);
+  using gk = lkm::Gemm<half, half, BM, BN, BK, WM, WN, false, true, float>;
+  constexpr int LDA = gk::lda_tgp;
+  threadgroup half As[gk::tgp_mem_size_a];
+  threadgroup half Bs[gk::tgp_mem_size_b];
+  const int tile = int(tid.y);
+  if (tile >= ntiles[0]) return;
+  const int4 te = tiles[tile];
+  const int r0 = te.y, rows = te.z, c0 = int(tid.x) * BN;
+  const int t = int(sgi * 32 + lane), ar = t / 8, ac = (t % 8) * 4;  // A: 16 rows x 32 halves, 4 per thread
+  const bool aok = ar < rows;
+  const int src = aok ? (UP ? perm[r0 + ar] / int(MN5O_K) : r0 + ar) : 0;
+  const device half* ap = A + size_t(src) * K + ac;
+  threadgroup half* ad = As + ar * LDA + ac;
+  const device uchar* base = pool + ulong(te.w) * MN5O_SLOT + (UP ? 0 : MN5O_UPQ + MN5O_UPS);
+  thread LkMn5Mx4LoaderB lb(base, base + (UP ? MN5O_UPQ : MN5O_DNQ), c0, K, Bs, sgi, lane, UP ? 65536.0f : 1.0f);
+  thread typename gk::mma_t acc(sgi, lane);
+  for (int k0 = 0; k0 < K; k0 += BK) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    *reinterpret_cast<threadgroup half4*>(ad) = aok ? *reinterpret_cast<const device half4*>(ap + k0) : half4(0.0h);
+    lb.load();
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    acc.mma(As, Bs);
+    lb.next();
+  }
+  LKM_UNROLL
+  for (short i = 0; i < gk::mma_t::TM; ++i) {
+    const int r = acc.sm + i * gk::mma_t::TM_stride;
+    if (r >= rows) continue;
+    LKM_UNROLL
+    for (short j = 0; j < gk::mma_t::TN; ++j) {
+      const float2 v = float2(acc.Ctile.frag_at(i, j)) * (UP ? 1.0f / 65536.0f : 1.0f);
+      const int c = c0 + acc.sn + j * gk::mma_t::TN_stride;
+      if (UP) {
+        const float a = max(16.0f * precise::tanh(v.x / 16.0f), 0.0f), b = max(16.0f * precise::tanh(v.y / 16.0f), 0.0f);
+        *reinterpret_cast<device half2*>(H + size_t(r0 + r) * N + c) = half2(a * a, b * b);
+      } else {
+        *reinterpret_cast<device float2*>(Y + size_t(perm[r0 + r]) * N + c) = float2(v.x, v.y);
+      }
+    }
+  }
+}
+template [[host_name("lk_mn5_moe_grouped_up")]] [[kernel]] void lk_mn5_moe_grouped<true>(
+    const device half*, const device uchar*, const device int*, const device int4*, const device int*, device half*,
+    device float*, uint, uint, uint3);
+template [[host_name("lk_mn5_moe_grouped_down")]] [[kernel]] void lk_mn5_moe_grouped<false>(
+    const device half*, const device uchar*, const device int*, const device int4*, const device int*, device half*,
+    device float*, uint, uint, uint3);
+
+// combine: y[t, n] = sum_k wts[t, k] ys[t * 10 + k, n] (k in order, as the decode kernel). Grid (768 / 256, T) x 256.
+kernel void lk_mn5_moe_combine(const device float* ys [[buffer(0)]], const device float* wts [[buffer(1)]],
+                               device float* y [[buffer(2)]], uint2 tg [[threadgroup_position_in_grid]],
+                               uint tid [[thread_index_in_threadgroup]]) {
+  const uint t = tg.y, n = tg.x * 256 + tid;
+  float acc = 0.0f;
+  for (uint k = 0; k < MN5O_K; ++k) acc += wts[t * MN5O_K + k] * ys[(size_t(t) * MN5O_K + k) * MN5O_LAT + n];
+  y[size_t(t) * MN5O_LAT + n] = acc;
 }

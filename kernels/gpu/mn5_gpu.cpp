@@ -327,6 +327,83 @@ constexpr char kDownDec[] = "lk_mn5_moe_down_dec";
 constexpr char kUpBasic[] = "lk_mn5_moe_up";
 constexpr char kDownBasic[] = "lk_mn5_moe_down";
 
+// experts_opt: z(T, 768) 0-1, pool 2-3, ids (T, 10) 4-5, slots (T, 10) 6-7, wts 8-9, y (T, 768) 10-11; scratch
+// hs (T 10, 4096) 12-13, ys (T 10, 768) 14-15, map (T 10 + 2048, 4) 16-17. bufs: z 0, pool 1, ids 2, slots 3, wts 4,
+// y 5, hs 6, ys 7, map 8. T <= 8: the decode kernels (hs = h in (t, k) order); else map + grouped up / down + combine.
+struct ExpertsOptState {
+  MTL::ComputePipelineState *upDec, *downDec, *map, *gup, *gdown, *combine;
+};
+Status prepareExpertsOpt(PrepareCtx& pc, const Op&, void** state) {
+  auto* st = new ExpertsOptState{pc.gpu->pipeline("lk_mn5_moe_up_dec"), pc.gpu->pipeline("lk_mn5_moe_down_dec"),
+                                 pc.gpu->pipeline("lk_mn5_moe_map"), pc.gpu->pipeline("lk_mn5_moe_grouped_up"),
+                                 pc.gpu->pipeline("lk_mn5_moe_grouped_down"), pc.gpu->pipeline("lk_mn5_moe_combine")};
+  if (!st->upDec || !st->downDec || !st->map || !st->gup || !st->gdown || !st->combine) {
+    delete st;
+    return Status::error("missing GPU kernel function for mn5_moe_experts_opt_f16_gpu");
+  }
+  *state = st;
+  return Status::ok();
+}
+void destroyExpertsOpt(void* s) { delete static_cast<ExpertsOptState*>(s); }
+void bindAt(GpuContext& g, uint32_t slot, const KernelArgs& a, uint32_t i, uint64_t bytes) {
+  g.bind(slot, static_cast<MTL::Buffer*>(a.bufs[i].mtlBuffer), a.bufs[i].offset + bytes);
+}
+void runExpertsOpt(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0];
+  if (t == 0) return;
+  const auto* st = static_cast<const ExpertsOptState*>(a.state);
+  GpuContext& g = *ctx.gpu;
+  static const int lkDecMax = getenv("LK_MN5_DEC_MAX") ? atoi(getenv("LK_MN5_DEC_MAX")) : 8;  // debug A/B knob
+  if (t <= lkDecMax) {
+    g.beginDispatch();
+    bindArg(g, 0, a, 0);
+    bindArg(g, 1, a, 1);
+    bindArg(g, 2, a, 3);
+    bindArg(g, 3, a, 6);
+    g.dispatchThreadgroups(st->upDec, 4096 / 16, u32(t * 10), 1, 256, 1, 1);
+    g.beginDispatch();
+    bindArg(g, 0, a, 6);
+    bindArg(g, 1, a, 1);
+    bindArg(g, 2, a, 3);
+    bindArg(g, 3, a, 4);
+    bindArg(g, 4, a, 5);
+    g.dispatchThreadgroups(st->downDec, 768 / 8, u32(t), 1, 256, 1, 1);
+    return;
+  }
+  const int64_t rows = t * 10, maxTiles = (rows + 15) / 16 + 512;
+  const uint64_t tilesB = 16, rankB = tilesB + uint64_t(maxTiles) * 16, permB = rankB + uint64_t(rows) * 4;
+  if (permB + uint64_t(rows) * 4 > uint64_t(rows + 2048) * 16) {
+    ctx.error = "mn5_moe_experts_opt_f16_gpu: map scratch too small";
+    return;
+  }
+  const uint32_t n = u32(rows);
+  g.beginDispatch();
+  bindArg(g, 0, a, 2);
+  bindArg(g, 1, a, 3);
+  bindAt(g, 2, a, 8, rankB);
+  bindAt(g, 3, a, 8, permB);
+  bindAt(g, 4, a, 8, tilesB);
+  bindAt(g, 5, a, 8, 0);
+  g.bindParams(6, &n, sizeof n);
+  g.dispatchThreadgroups(st->map, 1, 1, 1, 1024, 1, 1);
+  for (int up = 1; up >= 0; --up) {
+    g.beginDispatch();
+    bindArg(g, 0, a, up ? 0 : 6);
+    bindArg(g, 1, a, 1);
+    bindAt(g, 2, a, 8, permB);
+    bindAt(g, 3, a, 8, tilesB);
+    bindAt(g, 4, a, 8, 0);
+    bindArg(g, 5, a, 6);
+    bindArg(g, 6, a, 7);
+    g.dispatchThreadgroups(up ? st->gup : st->gdown, up ? 4096 / 64 : 768 / 64, u32(maxTiles), 1, 128, 1, 1);
+  }
+  g.beginDispatch();
+  bindArg(g, 0, a, 7);
+  bindArg(g, 1, a, 4);
+  bindArg(g, 2, a, 5);
+  g.dispatchThreadgroups(st->combine, 768 / 256, u32(t), 1, 256, 1, 1);
+}
+
 constexpr char kHcRead2[] = "lk_mn5_hc_read2";
 constexpr char kLogitsGemv[] = "lk_mn5_router_logits_gemv";
 constexpr char kLogitsMma[] = "lk_mn5_router_logits_mma";
@@ -364,6 +441,7 @@ void registerGpuMn5Kernels() {
   registerKernel({"mn5_router_logits_f32_gpu", Device::Gpu, preparePso2<kLogitsGemv, kLogitsMma>, runRouterLogits,
                   destroyPso2});
   registerKernel({"mn5_router_topk_f32_gpu", Device::Gpu, preparePso<kRouterTopk>, runRouterTopk, destroyPso});
+  registerKernel({"mn5_moe_experts_opt_f16_gpu", Device::Gpu, prepareExpertsOpt, runExpertsOpt, destroyExpertsOpt});
   registerKernel({"mn5_moe_up_opt_f16_gpu", Device::Gpu, preparePso2<kUpDec, kUpBasic>, runMoeUpOpt, destroyPso2});
   registerKernel({"mn5_moe_down_opt_f16_gpu", Device::Gpu, preparePso2<kDownDec, kDownBasic>, runMoeDownOpt,
                   destroyPso2});

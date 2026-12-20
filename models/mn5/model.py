@@ -259,7 +259,7 @@ class Mn5:
             a = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_attn_read.weight"), self.c(p + "attn_norm.weight"), EPS)
             return F.mn5_hc_write_f32_gpu(s, diag["attn"], self.c(p + "hc_attn_write.weight"), mixer(a, pos, st))
 
-        def ffn(s, sc=None, slots=None, wts=None, pool=None):
+        def ffn(s, sc=None, slots=None, wts=None, pool=None, eids=None):
             if not (dense or moe):
                 return s
             f = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_ffn_read.weight"), self.c(p + "ffn_norm.weight"), EPS)
@@ -269,10 +269,10 @@ class Mn5:
                 shared = self._q80(F.mn5_relu2c_f16_gpu(self._q80(f, p + "ffn_up_shexp.weight")), p + "ffn_down_shexp.weight")
                 z = self._q80(sc, p + "ffn_latent_down.weight")
                 sl = lk.ops.to_gpu(slots)
-                up, down = ((F.mn5_moe_up_f16_gpu, F.mn5_moe_down_f16_gpu) if self.basic else
-                            (F.mn5_moe_up_opt_f16_gpu, F.mn5_moe_down_opt_f16_gpu))
-                h = up(z, pool, sl)
-                y = down(h, pool, sl, wts)
+                if self.basic:
+                    y = F.mn5_moe_down_f16_gpu(F.mn5_moe_up_f16_gpu(z, pool, sl), pool, sl, wts)
+                else:  # decode kernels at T <= 8, rows grouped by expert above (prefill)
+                    y = F.mn5_moe_experts_opt_f16_gpu(z, pool, lk.ops.to_gpu(eids), sl, wts)
                 lat = F.mn5_rmsnorm_f32in_gpu(y, self.c(p + "ffn_routed_norm.weight"), EPS)
                 u = F.gemm_add_q80_opt_f16_gpu(lat, self.c(p + "ffn_latent_up.weight.q"),
                                                self.c(p + "ffn_latent_up.weight.s"), shared)
@@ -338,12 +338,12 @@ class Mn5:
             blocks, nxt = run_from(i + 1)
             self._absorb[("ffn", i)] = blocks
 
-            def ffn_seg(s, sc, slots, wts, pool, pos, *flat, ffn_i=ffn_i, blocks=blocks, nxt=nxt):
-                return tail(ffn_i(s, sc, slots, wts, pool), pos, grouped(blocks, flat), blocks, nxt)
+            def ffn_seg(s, sc, slots, wts, pool, eids, pos, *flat, ffn_i=ffn_i, blocks=blocks, nxt=nxt):
+                return tail(ffn_i(s, sc, slots, wts, pool, eids), pos, grouped(blocks, flat), blocks, nxt)
             self._compile(("ffn", i), ffn_seg, [
                 self._streams_t(), lk.TensorType(lk.f16, [T, 3072]), lk.TensorType(lk.i32, [T, 10]),
-                lk.TensorType(lk.f32, [T, 10]), lk.TensorType(lk.u8, [self.cache.n, FOLD.SLOT]), pos_t]
-                + st_types(blocks))
+                lk.TensorType(lk.f32, [T, 10]), lk.TensorType(lk.u8, [self.cache.n, FOLD.SLOT]),
+                lk.TensorType(lk.i32, [T, 10]), pos_t] + st_types(blocks))
 
     # --- running -------------------------------------------------------------------------------------------------------
     def _states(self, key):
@@ -361,7 +361,7 @@ class Mn5:
             slots, pending = self.cache.begin(self.moe_index[i], ids_t.numpy())
             s = self._exe[("mix", i)](s, p, *self.state[i])  # releases the GIL: the reads progress meanwhile
             self.cache.finish(pending)
-            out = self._exe[("ffn", i)](s, sc, lk.from_numpy(slots), wts, self.cache.pool, p,
+            out = self._exe[("ffn", i)](s, sc, lk.from_numpy(slots), wts, self.cache.pool, ids_t, p,
                                          *self._states(("ffn", i)))
             if isinstance(out, (tuple, list)):
                 s, ids_t, wts, sc = out
