@@ -1240,3 +1240,7 @@ does no padded work; it is bandwidth-bound, so dispatch it beside the ALU-bound 
 barrier). Experts kernel -10 % at 128 tokens, -16 % at 51, -4 % at 256, -1 % at 1024. Measure the padding on captured
 routing ids first: uniform random ids hide it.
 
+Tests that load an exported package must re-export it first (2026-12-20). A packaged model bakes the runtime options of
+its export time; a test that only exports when the folder is missing keeps testing the old options after every tuning
+change. A numerics-changing default then "passes" the slow tier and fails on the next fresh export (here: a prefill
+change flipped a decode router near-tie in a greedy golden). Re-export once per test process, in a subprocess.

@@ -28,11 +28,15 @@ MODELS = {"1b": "llama-3.2-1b-instruct", "8b": "llama-3.1-8b-instruct"}
 REMOTE = ("iphone", "serve")
 
 
+_FRESH: set = set()
+
+
 def _folder(size: str) -> str:
     d = Path.home() / ".cache" / "lokinfer" / "models" / MODELS[size]
-    if not (d / ".complete").exists():
-        from models.llama3 import export_text
-        export_text.export(size)
+    if MODELS[size] not in _FRESH:  # re-export once per process: the package bakes the runtime options of its export time
+        from bench.e2e import package  # (a stale package runs old options silently; 2026-12-20 a slow tier passed on one)
+        package.reexport(MODELS[size])
+        _FRESH.add(MODELS[size])
     return str(d)
 
 

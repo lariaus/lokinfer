@@ -238,7 +238,10 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       0.870 -> 0.838, 1024 -1 %; adopted, slow tier passed. 05:29 L2 round 4 / 4 won (51@1180 0.738, 128@0
       0.943, 256@0 0.938, 1024@0 0.786; drift-heavy). Multi-row few-expert GEMV lost (101 GPRs), deleted. 05:48 L3
       recorded (session 2026-12-20T05-34-03): page "lokinfer #1 in 6 / 6", overall TTFT 1.32x (was 1.26x) / TPOT
-      1.40x vs best; chat-short 0.834, answer-long 0.908. Loop back to L1.
+      1.40x vs best; chat-short 0.834, answer-long 0.908. Loop back to L1. 06:12 decode GEMV 4x4s adopted (bit-identical, GEMV
+      time per token 2.42 -> 1.99 ms). CORRECTION: single_max 3 fails test_greedy_golden[medium] (E2E tests had run on a
+      stale package; they re-export now); default back to 0, the 05:34 record's config fails the gate. Next: L2 decode
+      round, then re-record L3; investigate the single_max flip against the rounding bound.
 - [ ] G26X.9 tests + docs + diaries + commit
       Search online first: none.
 

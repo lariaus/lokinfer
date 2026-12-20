@@ -26,11 +26,15 @@ THINK_OPEN, THINK_CLOSE = 248068, 248069
 pytestmark = [pytest.mark.slow, pytest.mark.local_only]
 
 
+_FRESH: set = set()
+
+
 def _folder() -> str:
     d = Path.home() / ".cache" / "lokinfer" / "models" / MODEL
-    if not (d / ".complete").exists():
-        from models.qwen38 import export_text
-        export_text.export()
+    if MODEL not in _FRESH:  # re-export once per process: the package bakes the runtime options of its export time
+        from bench.e2e import package  # (a stale package runs old options silently; 2026-12-20 a slow tier passed on one)
+        package.reexport(MODEL)
+        _FRESH.add(MODEL)
     return str(d)
 
 

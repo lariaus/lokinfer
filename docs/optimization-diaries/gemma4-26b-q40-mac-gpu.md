@@ -657,4 +657,23 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   gate_up 101 GPRs (512 threads per core). Deltas vs single_max 0 in one recording: 128@0 -7.1 %, 256@0 -1.5 %,
   51@1180 -12.9 % at 3 rows (the per-row kernels: -10.3 / -3.7 / -16 %); 4 rows no better. Deleted: the per-row
   re-reads of 2-3-row experts cost less than the lost occupancy.
-
+- 05:49-05:54 Experts at 1024-row chunks (16.6 ms / layer, ~43 % of a chunk): the remainder after whole 64-row blocks
+  is 27 % of the rows (2237 / 8166 per layer at 1024@0), in BM 16 tiles; ~30 experts / layer have >= 32 remainder rows.
+  Research: Marlin MoE supports 8 / 16 / 32 / 48 / 64-row blocks. Tried one whole 32-row tile (FULL, 52 / 56 GPRs)
+  per such remainder before the BM 16 tiles (moe.grouped_mid32, ~970 rows / layer moved): 1024@0 0.843 -> 0.845,
+  1024@3072 0.861 -> 0.849 vs llama.cpp: a tie. The three tile kernels run side by side and already overlap; the
+  per-row cost gap between tile heights does not show in the total. Deleted.
+- 05:54-06:01 Decode GEMV shape for the 26B: f16.q40_gemv 4x4s (default 4x8s: the o GEMV N 2816 launched 88
+  threadgroups on 38 cores). Races CHAIN 96 vs llama.cpp: oq 1 0.866 -> 0.820, qkv 1 0.794 -> 0.740, og / qkg ties or
+  better by ratio on a drifting machine (4x2s: worse). Settled with decode profiles A B A B at C=1023: sliding qkv
+  44.9 -> 39.3 / 40.0 us, sliding o 26.7 -> 21.7 / 22.2, global qkv 49.8 -> 43.3 / 44.1, global o 44.7 -> 39.0 / 40.0
+  (GEMV time per token 2.42 -> 1.99 ms). Outputs bit-identical to 4x8s on all four shapes (the 4 simdgroups split K
+  the same way; only rows per threadgroup change). Adopted.
+- 06:02-06:12 CORRECTION: moe.single_max 3 fails the slow tier. The 05:16 "16 + 12 passed" was invalid: the E2E tests
+  load the exported package, which still held the pre-change options (the same staleness the E2E harness had; the
+  tests only exported when no package existed). After the 05:34 L3 harness re-exported, test_greedy_golden[medium]
+  failed: token 31 16819 vs 1299 (f64 gap 0.072), a decode router near-tie (f64 gap 2.05e-3 > ROUTER_TAU 1e-3) flipped
+  after the prefill KV changed slightly; LOKINFER_MOE_SINGLE_MAX=0 passes, 3 fails. Default back to 0 until the flip
+  is shown to be within the rounding bound (the kernels stay behind the option). The 05:34 L3 record ran with
+  single_max 3: its config does not pass the gate, re-record. Fix: the four E2E test files re-export once per process
+  (bench/e2e/package.py reexport) before loading the package.
