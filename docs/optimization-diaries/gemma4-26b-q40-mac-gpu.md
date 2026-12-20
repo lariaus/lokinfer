@@ -772,6 +772,15 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   165.6 us. Registers unchanged (62 GPRs), so the cost is the tail itself. 128 threads pay one memory latency per
   column per phase, where postnorm3's own dispatch has one thread per column. A tail with all loads batched needs 82
   GPRs, which caps the whole down grid at 576 threads per threadgroup. Deleted without a race.
+  Research before it (10:13): the last-block GEMV + RMS norm fusion (every block bumps a finish counter, the last one
+  reads the whole output back, reduces it in one threadgroup, applies gamma, resets the counter), and epilogue norm
+  fusion write-ups. The PyTorch team's "Towards free normalization" post
+  (https://pytorch.org/blog/towards-free-normalization-fusing-normalization-into-gemm-and-attention-kernels/): a GEMM
+  tile never sees a whole row, so a norm in the epilogue needs a cross-tile step. SyclKittens
+  (https://arxiv.org/pdf/2610.04277): fused-norm decode GEMV, 2.3-2.6x at batch 1 on Intel GPUs. ExactLoop
+  (https://arxiv.org/pdf/2611.05150): a fused residual epilogue changed rounding (double rounding), the reason this
+  tail replays the separate kernel's exact sum order. None measured a single-threadgroup tail against a wide norm
+  dispatch on an Apple GPU, which is what lost here.
   Lesson: the last-arrival tail wins when the tail fits one simdgroup's worth of work (router top k over 128 logits),
   not for a row-wide norm that its own dispatch spreads over hundreds of threads.
 
