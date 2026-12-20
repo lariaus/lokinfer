@@ -32,13 +32,14 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 os.environ.setdefault("LOKINFER_GPU_BARRIER_ALL", "1")  # the repeated calls run serialized, as test-backend-ops' repeats
 import lokinfer as lk  # noqa: E402
+from models.mn5.model import MN5_OPTIONS  # noqa: E402
 from lokinfer import _lokinfer as C  # noqa: E402
 
 F = lk.ops.f16_gpu
 L1 = Path.home() / ".cache" / "lokinfer" / "mn5" / "l1"
 D = 3072
 SLOT = F.MN5_SLOT
-OPTS = {"gpu.early_commit": 0}
+OPTS = dict(MN5_OPTIONS)  # the model's runtime settings
 
 
 # --- llama.cpp side -----------------------------------------------------------------------------------------------

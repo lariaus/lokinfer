@@ -96,7 +96,7 @@ def _mag(fmt, raw):
 
 PATHS = [{}, {"f16.qk_fr_sn": "0"}, {"f16.q8_few_max_rows": "0"}, {"f16.q8_few_max_rows": "0", "f16.q8_direct_max_rows": "1"},
          {"f16.q8_big_min_rows": "2"}, {"f16.q8_tile_big": "128x64", "f16.q8_big_min_rows": "2"},
-         {"f16.q8_tile_small": "64x32"}, {"f16.q8_splitk": "512"}, {"f16.q8_splitk": "4096", "f16.q8_splitk_smax": "64", "f16.q8_splitk_small_n": "64"}, {"f16.q8_swiglu_split": "0"},
+         {"f16.q8_tile_small": "64x32"}, {"f16.q8_tile_small": "64x32@512"}, {"f16.q8_splitk": "512"}, {"f16.q8_splitk": "4096", "f16.q8_splitk_smax": "64", "f16.q8_splitk_small_n": "64"}, {"f16.q8_swiglu_split": "0"},
          # Apple10+ tensor-op loaders (pytest --device=iphone)
          {"f16.q8_tensor_max_rows": "4096"}, {"f16.q8_tensor_max_rows": "4096", "f16.qk_tensor_tile": "64x64"},
          {"f16.q8_tensor_max_rows": "4096", "f16.qk_swiglu_gu": "4096"}, {"f16.qk_tensor_small_rows": "16"}]

@@ -156,3 +156,24 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
   variant 430 then 620 us), so variants were raced in one process, interleaved, with the tile choice read per call
   (spread +-1 %): 8 simdgroups as 2 x 4 (16 x 8 each) won: logits 358 / 662 us; 4 x 2 395 / 726, 2 x 2 492 / 824,
   bigger tiles (64 x 64, 64 x 32 on 16 simdgroups) 434-492 / 790-824, BK 16 / 64 lost. Router cell 0.94 / 0.96.
+
+## Routed experts and latent_down (2026-12-20)
+
+- Grouped MXFP4 expert GEMM: tokens grouped per expert, each threadgroup takes one expert slab of BM rows x 64 output
+  columns, B (MXFP4) dequantized into threadgroup memory, A (f16 activations) staged per K step of 32. At 512 rows the
+  128 routed experts each see ~32 rows, so many slabs are mostly padding: the simdgroups whose 8 rows are all padding
+  now skip their MMA (the test must be simdgroup-uniform: `(sgi / WN) * 8 < rows`; a per-lane row test diverged and
+  broke the results).
+- Slab height by row count: 16-row slabs on 8 simdgroups (2 x 4) below 768 rows, 32-row slabs (4 x 2) above.
+  512: 16.1 -> 14.7 ms (1.045 of llama.cpp), 1024: 27.5 -> 23.2 ms (0.83, flipped).
+- llama.cpp at 512: up 5.89 + down 5.86 ms MUL_MAT_ID plus 2.1 ms of separate activation ops; ours up 7.7 + down 7.3
+  (activation fused). The up-half ablation: MMA alone 5.6 ms, dequant alone 4.0 ms. Cache-resident weights only 1.7 %
+  faster, so DRAM is not the limit; 41 GPRs, no spills.
+- Lost (in-process interleaved races): double-buffered K loop (much slower), half-precision dequant math (+1.7 % and
+  flushed tiny scales to zero), a blocked kernel (one threadgroup walks all slabs of an expert: 20.4 vs 14.6 ms), an
+  8-expert group kernel (28 ms), the per-simdgroup 16 x 32 shapes of llama.cpp's mul_mm_id and MLX's gather_qmm (17-24
+  ms). Open lead for 512: the dequant half (4.0 ms) - LUT decode, wider B loads, sharing the dequantized tile across
+  more rows.
+- latent_down (q8_0, 512 rows): the 64 x 32 small tile beat the default 32-row tile from n >= 512; added as
+  `f16.q8_tile_small = 64x32@N` (64 x 32 only when n >= N) and made an MN5 default option: 0.97. Every q8 cell at
+  every shape still wins with it.

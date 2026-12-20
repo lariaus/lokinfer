@@ -290,7 +290,11 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       MMA with qi as [T * 4, 128] rows; decode: simdgroup per key; select: first pass binned by value, then radix on
       the threshold bin). 21:32: emb flipped (q8 gather 16 values per thread: 0.62 / 0.71 / 0.83), router flipped
       (f32 logits GEMM 32 x 32 tiles on 8 simdgroups instead of 4: 0.76 / 0.94 / 0.96; raced in one process, separate
-      processes drifted +-20 %). Next losers: experts 512, latent_down 512)
+      processes drifted +-20 %). 22:06: experts 1024 flipped (23.2 vs 27.8 ms = 0.83; 32-row expert slabs on 8
+      simdgroups, MMA skipped on padding slabs; 16-row slabs below 768 rows), experts 512 now 1.045 (16.1 -> 14.7 ms;
+      ref split: up 5.89 + down 5.86 + act 2.1 ms); latent_down 512 flipped (0.97, q8 64 x 32 tile from n >= 512 via
+      f16.q8_tile_small = 64x32@512, MN5 default; every q8 cell still wins). Lost: double buffering, half-math
+      dequant, blocked and 8-expert-group kernels, llama.cpp / MLX per-simdgroup shapes. Next: experts 512)
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.

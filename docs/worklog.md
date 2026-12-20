@@ -3088,3 +3088,8 @@ Night (phone back, autonomous):
   pass -> 0.84 / 0.56 / 0.55 (from 6.5 / 2.68 / 2.52).
 - 21:24-21:33 MN5.13 emb (q8 gather 16 values per thread) + router logits (8 simdgroups, raced in one process) flipped:
   emb 0.62 / 0.71 / 0.83, router 0.76 / 0.94 / 0.96.
+- 21:33-22:06 MN5.13 experts: generic grouped MXFP4 expert GEMM (BM / BN / simdgroup layout template, MMA skipped on
+  padding slabs); 16-row slabs below 768 rows, 32-row above -> 512 14.7 ms (1.045, was 1.148), 1024 23.2 ms (0.83,
+  flipped). Raced in one process: double buffering, half dequant, blocked + 8-expert kernels, 16 x 32 per simdgroup
+  shapes all lost. latent_down 512 flipped (0.97) with the q8 64 x 32 tile from n >= 512 (new f16.q8_tile_small
+  form 64x32@N, MN5 default option); q8 blast radius all wins; q8 tests + model test.

@@ -390,13 +390,14 @@ constexpr char kDownBasic[] = "lk_mn5_moe_down";
 // hs (T 10, 4096) 12-13, ys (T 10, 768) 14-15, map (T 10 + 2048, 4) 16-17. bufs: z 0, pool 1, ids 2, slots 3, wts 4,
 // y 5, hs 6, ys 7, map 8. T <= 8: the decode kernels (hs = h in (t, k) order); else map + grouped up / down + combine.
 struct ExpertsOptState {
-  MTL::ComputePipelineState *upDec, *downDec, *map, *gup, *gdown, *combine;
+  MTL::ComputePipelineState *upDec, *downDec, *map, *gup, *gdown, *combine, *gup32, *gdown32;
 };
 Status prepareExpertsOpt(PrepareCtx& pc, const Op&, void** state) {
   auto* st = new ExpertsOptState{pc.gpu->pipeline("lk_mn5_moe_up_dec"), pc.gpu->pipeline("lk_mn5_moe_down_dec"),
-                                 pc.gpu->pipeline("lk_mn5_moe_map"), pc.gpu->pipeline("lk_mn5_moe_grouped_up"),
-                                 pc.gpu->pipeline("lk_mn5_moe_grouped_down"), pc.gpu->pipeline("lk_mn5_moe_combine")};
-  if (!st->upDec || !st->downDec || !st->map || !st->gup || !st->gdown || !st->combine) {
+                                 pc.gpu->pipeline("lk_mn5_moe_map"), pc.gpu->pipeline("lk_mn5_moe_grouped_up_16_64_2_4_64"),
+                                 pc.gpu->pipeline("lk_mn5_moe_grouped_down_16_64_2_4_64"), pc.gpu->pipeline("lk_mn5_moe_combine"), pc.gpu->pipeline("lk_mn5_moe_grouped_up_32_64_4_2_64"),
+                                 pc.gpu->pipeline("lk_mn5_moe_grouped_down_32_64_4_2_64")};
+  if (!st->gup32 || !st->gdown32 || !st->upDec || !st->downDec || !st->map || !st->gup || !st->gdown || !st->combine) {
     delete st;
     return Status::error("missing GPU kernel function for mn5_moe_experts_opt_f16_gpu");
   }
@@ -474,13 +475,20 @@ void runExpertsOpt(ExecCtx& ctx, const KernelArgs& a) {
     g.dispatchThreadgroups(st->downDec, 768 / 8, u32(t), 1, 256, 1, 1);
     return;
   }
-  const int64_t rows = t * 10, maxTiles = (rows + 15) / 16 + 512;
+  // tiles of 16 rows (an expert's rows ~T / 51) up to ~800 rows, then 32 (the weights dequantized once for twice the
+  // rows): raced 12-20, 16 rows 14.7 / 25.4 ms vs 32 rows 17.6 / 23.2 at T 512 / 1024
+  const bool big = t > 768;
+  const int32_t bmT = big ? 32 : 16;
+  const int64_t rows = t * 10, maxTiles = (rows + bmT - 1) / bmT + 512;
   const uint64_t tilesB = 16, rankB = tilesB + uint64_t(maxTiles) * 16, permB = rankB + uint64_t(rows) * 4;
   if (permB + uint64_t(rows) * 4 > uint64_t(rows + 2048) * 16) {
     ctx.error = "mn5_moe_experts_opt_f16_gpu: map scratch too small";
     return;
   }
-  const uint32_t n = u32(rows);
+  const struct {
+    uint32_t n;
+    int32_t bm;
+  } mp{u32(rows), bmT};
   g.beginDispatch();
   bindArg(g, 0, a, 2);
   bindArg(g, 1, a, 3);
@@ -488,9 +496,10 @@ void runExpertsOpt(ExecCtx& ctx, const KernelArgs& a) {
   bindAt(g, 3, a, 8, permB);
   bindAt(g, 4, a, 8, tilesB);
   bindAt(g, 5, a, 8, 0);
-  g.bindParams(6, &n, sizeof n);
+  g.bindParams(6, &mp, sizeof mp);
   g.dispatchThreadgroups(st->map, 1, 1, 1, 1024, 1, 1);
   for (int up = 1; up >= 0; --up) {
+    MTL::ComputePipelineState* pso = big ? (up ? st->gup32 : st->gdown32) : (up ? st->gup : st->gdown);
     g.beginDispatch();
     bindArg(g, 0, a, up ? 0 : 6);
     bindArg(g, 1, a, 1);
@@ -499,7 +508,7 @@ void runExpertsOpt(ExecCtx& ctx, const KernelArgs& a) {
     bindAt(g, 4, a, 8, 0);
     bindArg(g, 5, a, 6);
     bindArg(g, 6, a, 7);
-    g.dispatchThreadgroups(up ? st->gup : st->gdown, up ? 4096 / 64 : 768 / 64, u32(maxTiles), 1, 128, 1, 1);
+    g.dispatchThreadgroups(pso, (up ? 4096 : 768) / 64, u32(maxTiles), 1, 256, 1, 1);
   }
   g.beginDispatch();
   bindArg(g, 0, a, 7);

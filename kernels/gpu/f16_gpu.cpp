@@ -2417,6 +2417,11 @@ struct Q8Psos {
   // the 128x64 tile (4x2 simdgroups) over the k64 / 64x64 choice; default 0 = off
   int b2Lo = 0, b2Hi = -1, b2MinN = 0;
   int directMax = 1024, bigMin = 64, smallBm = 32, bk = 32;
+  // f16.q8_tile_small "64x32@N" (2026-12-20, MN5 L1 latent_down 768 x 3072 @ 512: 0.973; N 72-256 lost 17-33 % with
+  // 64x32): the 64x32 small tile only for N >= N, the 32x32 one below; directS64 = its pipelines [swiglu]
+  int smallAutoN = 0;
+  MTL::ComputePipelineState* directS64[2] = {};
+  MTL::ComputePipelineState* directS64Al[2] = {};
   // f16.q40_k64_tiles "lo,hi" (2026-12-15, Gemma 4 L1): Q4_0 GEMMs whose 64x64 grid has lo..hi threadgroups take the
   // aligned 32x32x64 tile (q 8192 x 5376 at 128 rows: 256 tiles, 1.025 -> 0.982 vs MLX; o 5376 x 8192 = 168 tiles and
   // qkv 16384 = 512 tiles lost with it: 0.989 -> 1.003, 0.958 -> 0.993)
@@ -2565,7 +2570,9 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
   if (st.isOk()) {
     if (std::string v = kernelSetting(pc, "f16.q8_direct_max_rows"); !v.empty()) s->directMax = std::atoi(v.c_str());
     if (std::string v = kernelSetting(pc, "f16.q8_big_min_rows"); !v.empty()) s->bigMin = std::atoi(v.c_str());
-    s->smallBm = kernelSetting(pc, "f16.q8_tile_small", "32x32") == "64x32" ? 64 : 32;
+    const std::string ts = kernelSetting(pc, "f16.q8_tile_small", "32x32");
+    s->smallBm = ts == "64x32" ? 64 : 32;
+    if (ts.rfind("64x32@", 0) == 0) s->smallAutoN = std::atoi(ts.c_str() + 6);
     s->bk = !qk && kernelSetting(pc, "f16.q8_bk", "32") == "64" ? 64 : 32;  // Q4_K / Q6_K loaders: bk 32
     if (std::string v = kernelSetting(pc, "f16.q8_few_max_rows"); !v.empty()) s->frMax = std::min(16, std::atoi(v.c_str()));
     // exact half dequant ((v | 0x6400) - 1024 + a half fma; bit-identical weights): 8-bit f16.q8_half_dequant (steel
@@ -2768,6 +2775,11 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
                                (sw ? glu : "") + (hd ? "_hd" : "");
         if (!(s->direct[t][sw] = pc.gpu->pipeline(fn))) st = Status::error("missing " + fn);
         else s->directAl[t][sw] = pc.gpu->pipelineBools(fn, {{40, true}});  // null -> the edge-checked kernel
+        if (st.isOk() && t == 0 && s->smallAutoN > 0) {
+          const std::string f64 = P + "gemm_64x32x" + bk + "_2x2" + (sw ? glu : "") + (hd ? "_hd" : "");
+          if (!(s->directS64[sw] = pc.gpu->pipeline(f64))) st = Status::error("missing " + f64);
+          else s->directS64Al[sw] = pc.gpu->pipelineBools(f64, {{40, true}});
+        }
       }
     if (st.isOk() && q40 && hd && s->bk == 32 && s->bigBm == 64) {
       const std::string v = kernelSetting(pc, "f16.q40_big2_rows", "0");
@@ -2901,7 +2913,8 @@ void encodeGemmQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, 
                           : s.k64u[swiglu ? 1 : 0] && t64 >= s.k64uLo && t64 <= s.k64uHi);
   const bool big = big0 && !k64;
   const bool big2 = big && (b2q || (s.big2Min > 0 && m >= s.big2Min)) && s.direct2[sw];
-  const int bn = big2 ? 64 : big ? s.bigBn : 32, bm = big2 ? 128 : big ? s.bigBm : k64 ? 32 : s.smallBm;
+  const bool s64 = !big && !k64 && s.smallAutoN > 0 && n >= s.smallAutoN && s.directS64[swiglu ? 1 : 0];
+  const int bn = big2 ? 64 : big ? s.bigBn : 32, bm = big2 ? 128 : big ? s.bigBm : k64 ? 32 : s64 ? 64 : s.smallBm;
   OptGemmParams p{m, n, k, k, k, n, n, (n + bn - 1) / bn, (m + bm - 1) / bm, 0, k / (k64 ? 64 : s.bk), 0, 0, res ? 1u : 0u, 0, 0.f};
   g.beginDispatch();
   g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
@@ -2914,6 +2927,7 @@ void encodeGemmQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, 
   g.bindParams(6, &p, sizeof p);
   MTL::ComputePipelineState* pso = s.direct[big ? 1 : 0][swiglu ? 1 : 0];
   if (m % bm == 0 && n % bn == 0 && s.directAl[big ? 1 : 0][swiglu ? 1 : 0]) pso = s.directAl[big ? 1 : 0][swiglu ? 1 : 0];
+  if (s64) pso = m % bm == 0 && n % bn == 0 && s.directS64Al[sw] ? s.directS64Al[sw] : s.directS64[sw];
   if (k64) pso = k64al ? s.k64[swiglu ? 1 : 0] : s.k64u[swiglu ? 1 : 0];
   if (big2) pso = m % bm == 0 && n % bn == 0 && s.direct2Al[sw] ? s.direct2Al[sw] : s.direct2[sw];
   g.dispatchThreadgroups(pso, u32(p.tilesN), u32(p.tilesM), 1, big2 ? 256 : big ? s.bigThreads : 128, 1, 1);

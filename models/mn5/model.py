@@ -200,6 +200,13 @@ class ExpertCache:
             self.pf_keys.add(k)
 
 
+# runtime settings of every MN5 graph (the L1 bench compiles its kernels with the same ones). gpu.early_commit 0: one
+# command buffer per call (the ~70 small graph calls per token each pay the submit cost, which grows near the GPU
+# allocation cliff: default early commit 178 buffers per token, 174 ms; one per call 70, 112 ms). f16.q8_tile_small
+# 64x32@512: the 64x32 direct tile for Q8_0 GEMMs with N >= 512 (latent_down 768 x 3072 @ 512 rows 0.973 vs 32x32;
+# narrow projections lost 17-33 % with it).
+MN5_OPTIONS = {"gpu.early_commit": 0, "f16.q8_tile_small": "64x32@512"}
+
 class Mn5:
     def __init__(self, cache_gb: float | None = None, capacity: int = 4096, options: dict | None = None,
                  basic: bool = False, prefetch: bool = True, host_gb: float = HOST_GB):
@@ -221,9 +228,7 @@ class Mn5:
         self.moe = [i for i in range(self.n_layer) if self.n_ff_exp[i]]
         self.moe_index = {b: i for i, b in enumerate(self.moe)}
         self.capacity = capacity
-        # one command buffer per call: the ~70 small graph calls per token each pay the submit cost, which grows near
-        # the GPU allocation cliff (default early commit: 178 buffers per token, 174 ms; one per call: 70, 112 ms)
-        self.options = {"gpu.early_commit": 0, **(options or {})}
+        self.options = {**MN5_OPTIONS, **(options or {})}
         if cache_gb is None:
             cache_gb = GPU_BUDGET_GB - OTHER_GB - sum(np.asarray(v).nbytes for v in self.sd.values()) / 1e9
         self.cache = ExpertCache(max(64, int(cache_gb * 1e9) // FOLD.SLOT), int(host_gb * 1e9) // FOLD.SLOT)

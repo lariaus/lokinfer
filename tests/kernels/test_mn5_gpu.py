@@ -295,7 +295,7 @@ def test_router_topk(t):
         _close(wts[i], (p / p.sum() * 3.16).numpy(), 1e-5, "topk weights")
 
 
-@pytest.mark.parametrize("t,up_e", [(1, None), (8, None), (9, None), (40, None), (300, None), (8, (96, 104)),
+@pytest.mark.parametrize("t,up_e", [(1, None), (8, None), (9, None), (40, None), (300, None), (800, None), (8, (96, 104)),
                                     (40, (96, 104))])
 def test_moe_experts_opt(t, up_e):
     """One op: decode kernels at T <= 8, rows grouped by expert (16-row MXFP4 MMA tiles) above. Experts drawn from 24

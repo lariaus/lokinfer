@@ -338,7 +338,8 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "int8 weights straight into registers); 0 / 1 = off"},
       {"f16.q8_big_min_rows", "LOKINFER_F16_Q8_BIG_MIN_ROWS", "model",
        "8-bit direct GEMM: 64x64 tiles from this many rows (default 64), below the small tile"},
-      {"f16.q8_tile_small", "LOKINFER_F16_Q8_TILE_SMALL", "model", "8-bit direct GEMM small tile: 32x32 (default) or 64x32"},
+      {"f16.q8_tile_small", "LOKINFER_F16_Q8_TILE_SMALL", "model",
+       "8-bit direct GEMM small tile: 32x32 (default), 64x32, or 64x32@N (64x32 only for N >= N, e.g. MN5: 64x32@512)"},
       {"f16.q8_half_dequant", "LOKINFER_F16_Q8_HALF_DEQUANT", "model",
        "8-bit direct GEMM B loader: 1 = bytes -> half exactly ((q | 0x6400) - 1024, MLX / llama.cpp) + a half fma "
        "(single rounding: the same weights), 0 = float fma + one rounding to half"},
