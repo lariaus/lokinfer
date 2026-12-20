@@ -3074,3 +3074,5 @@ Night (phone back, autonomous):
   max rose 0.10 -> 0.19 while grouped == decode kernels to 3e-5 on real weights: near-tie flip noise, gate
   recalibrated (RMS_CLEAN 0.25). Up B tiles pre-scaled by 2^16 (real up E8M0 down to 2^-65). 50 / 50 op tests,
   model test 3 / 3.
+- 20:42-20:58 MN5.11: expert prefetch one MoE block ahead (next router on this block's input): medium decode
+  102.8 -> 93.2 ms per token, prompt 12.4 -> 10.8 s; model test 3 / 3 (digits identical).

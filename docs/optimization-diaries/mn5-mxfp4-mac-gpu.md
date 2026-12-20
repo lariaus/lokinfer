@@ -74,3 +74,15 @@ Out-of-core MoE: trunk 5.45 GB resident, 47.9 GB of MXFP4 experts streamed from 
   medians equal. Grouped == decode to 3e-5 relative per row on real weights at T = 1024: the difference is router
   near-tie flips re-rolled by 1e-6 changes and carried by the GDP / DSA states. RMS_CLEAN 0.12 -> 0.25; equivalence is
   now a kernel test (test_moe_experts_grouped_matches_decode).
+
+## 2026-12-20: expert prefetch one MoE block ahead
+
+- Research: Fate (arXiv 2502.12224: the previous gate's input predicts the next gate's experts, ~97 % in deep layers),
+  the quasi-hidden-state predictor (arXiv 2603.19289), HOBBIT / ProMoE / PreScope (misprediction costs a full read).
+- The graph that computes router i also runs router i + 1 on block i's MoE input (to_cpu'd predicted picks).
+  begin(i) queues those reads behind block i's own; slots being read are never evicted (in-flight map), block i's
+  slots are protected, begin(i + 1) waits on any still-in-flight prefetch of its experts. Numerics unchanged (model test
+  digits identical).
+- Medium decode (45 tokens after the 1852-token prompt), prefetch on / off: wall 93.2 / 102.8 ms per token, read wait
+  27.2 / 32.7 ms, GPU 49 / 54 ms. Prefetch precision in decode ~68 % (88 prefetch reads, 42 misses left per token).
+  Prompt: 10.8 / 12.4 s. Decode is now SSD-bandwidth-bound (~88 slot reads x 3.3 MB per token without prefetch).

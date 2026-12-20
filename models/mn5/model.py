@@ -68,6 +68,10 @@ class ExpertCache:
         self.free = list(range(n_slots - 1, -1, -1))
         self.hits = self.misses = 0
         self.read_s = 0.0
+        self.inflight: dict = {}  # (block, expert) -> read future (prefetches and begin() reads)
+        self.cur: tuple = (-1, set())  # the block whose slots the GPU may be reading: never evicted
+        self.pf_reads = self.pf_used = 0
+        self.pf_keys: set = set()  # prefetched, not yet asked for by begin()
 
     def _read(self, job) -> int:
         s, off = job
@@ -87,48 +91,79 @@ class ExpertCache:
             assert f.result() == FOLD.SLOT
         self.read_s += time.perf_counter() - t0
 
+    def _victim(self, keep_mi: int, keep: set):
+        """Least recently used slot that is neither needed by block keep_mi (experts keep) nor being read."""
+        for k in self.map:
+            if (k[0] != keep_mi or k[1] not in keep) and k not in self.inflight:
+                self.pf_keys.discard(k)
+                return self.map.pop(k)
+        return None
+
+    def _drop_done(self) -> None:
+        for k in [k for k, f in self.inflight.items() if f.done()]:
+            del self.inflight[k]
+
     def begin(self, mi: int, ids: np.ndarray):
         """Assigns slots for the experts ids i32[T, 10] of MoE block mi and starts reading the missing ones on the reader
-        threads -> (slot ids i32[T, 10], pending reads for finish()). The slots are final at once; their contents are
-        only after finish()."""
+        threads -> (slot ids i32[T, 10], pending reads for finish(), including prefetches of these experts still in
+        flight). The slots are final at once; their contents are only after finish()."""
+        self._drop_done()
         need = np.unique(ids)
         assert len(need) <= self.n, f"cache of {self.n} slots < {len(need)} experts needed by one block"
-        out = {}
-        for e in need:
-            k = (mi, int(e))
+        keep = {int(e) for e in need}
+        self.cur = (mi, keep)
+        out, pending = {}, []
+        for e in keep:
+            k = (mi, e)
             s = self.map.get(k)
             if s is not None:
                 self.map.move_to_end(k)
                 self.hits += 1
-                out[int(e)] = s
-        reads = []
-        for e in need:
-            if int(e) in out:
+                out[e] = s
+                if k in self.pf_keys:
+                    self.pf_keys.discard(k)
+                    self.pf_used += 1
+                f = self.inflight.pop(k, None)
+                if f is not None:
+                    pending.append(f)
+        for e in keep:
+            if e in out:
                 continue
             self.misses += 1
-            if self.free:
-                s = self.free.pop()
-            else:
-                for victim in self.map:  # least recently used, not needed now
-                    if victim[0] != mi or victim[1] not in out:
-                        break
-                s = self.map.pop(victim)
-            reads.append((s, (mi * self.info["n_expert"] + int(e)) * FOLD.SLOT))
-            self.map[(mi, int(e))] = s
-            out[int(e)] = s
-        pending = [self.readers.submit(self._read, r) for r in reads]
+            s = self.free.pop() if self.free else self._victim(mi, keep)
+            assert s is not None, "every slot is needed or being read"
+            self.map[(mi, e)] = s
+            out[e] = s
+            pending.append(self.readers.submit(self._read, (s, (mi * self.info["n_expert"] + e) * FOLD.SLOT)))
         lut = np.zeros(int(need.max()) + 1, np.int32)
         for e, s in out.items():
             lut[e] = s
         return lut[ids], pending
 
+    def prefetch(self, mi: int, ids: np.ndarray) -> None:
+        """Starts reading the predicted experts ids of MoE block mi (queued behind the current block's reads); never
+        evicts the current block's slots or a slot being read."""
+        for e in np.unique(ids).tolist():
+            k = (mi, int(e))
+            if k in self.map:
+                continue
+            s = self.free.pop() if self.free else self._victim(*self.cur)
+            if s is None:
+                return
+            self.map[k] = s
+            self.pf_reads += 1
+            self.pf_keys.add(k)
+            self.inflight[k] = self.readers.submit(self._read, (s, (mi * self.info["n_expert"] + int(e)) * FOLD.SLOT))
+
 
 class Mn5:
     def __init__(self, cache_gb: float | None = None, capacity: int = 4096, options: dict | None = None,
-                 basic: bool = False):
+                 basic: bool = False, prefetch: bool = True):
         """cache_gb: expert slot pool size; default = what fits GPU_BUDGET_GB next to the trunk. basic: the MN5.8
-        basic kernels only (the correctness baseline)."""
+        basic kernels only (the correctness baseline). prefetch: read each MoE block's predicted experts while the
+        previous block runs."""
         self.basic = basic
+        self.prefetch = prefetch and not basic
         import lokinfer as lk
         from models.mn5 import reference_gguf as R
         self.lk = lk
@@ -203,7 +238,9 @@ class Mn5:
         return lk.TensorType(lk.f32, [3, lk.Sym("T"), 3072])
 
     def _route(self, s, i):
-        """Router of MoE block i from the streams entering it -> (ids on the CPU, weights, MoE input)."""
+        """Router of MoE block i from the streams entering it -> (ids on the CPU, weights, MoE input, predicted ids of the
+        next MoE block on the CPU or None). The prediction runs the next block's router on this block's input (the
+        residual moves little between two blocks): its experts are read while this block runs."""
         F = self.lk.ops.f16_gpu
         p = f"blk.{i}."
         if self.basic:
@@ -214,7 +251,13 @@ class Mn5:
                                              EPS)
             ids, wts = F.mn5_router_opt_f32_gpu(sc32, self.c(p + "ffn_gate_inp.weight"), self.c(p + "exp_probs_b.bias"),
                                                 3.16)
-        return self.lk.ops.to_cpu(ids), wts, sc
+            nx = [j for j in sorted(self.moe_index) if j > i]
+            if self.prefetch and nx:
+                q = f"blk.{nx[0]}."
+                pred, _ = F.mn5_router_opt_f32_gpu(sc32, self.c(q + "ffn_gate_inp.weight"),
+                                                   self.c(q + "exp_probs_b.bias"), 3.16)
+                return self.lk.ops.to_cpu(ids), wts, sc, self.lk.ops.to_cpu(pred)
+        return self.lk.ops.to_cpu(ids), wts, sc, None
 
     def _q80(self, x, name):
         F = self.lk.ops.f16_gpu
@@ -309,7 +352,7 @@ class Mn5:
                 mix, ffn, _ = parts[j]
                 s = ffn(mix(s, pos, st))
             if nxt is not None:
-                return (s, *self._route(s, nxt))
+                return (s, *[x for x in self._route(s, nxt) if x is not None])
             h = F.mn5_hc_read_f32_gpu(s, self.c("hc_head_read.weight"), self.c("output_norm.weight"), EPS)
             return lk.ops.to_cpu(F.lm_head_last_q80_opt_f16_gpu(h, self.c("output.weight.q"), self.c("output.weight.s")))
 
@@ -355,16 +398,19 @@ class Mn5:
         ids = np.asarray(ids, np.int64)
         assert pos + len(ids) <= self.capacity, "context capacity exceeded"
         p = lk.from_numpy(np.array([pos], np.int64))
-        s, ids_t, wts, sc = self._exe["start"](lk.from_numpy(ids), p, *self._states("start"))
+        s, ids_t, wts, sc, *pred = self._exe["start"](lk.from_numpy(ids), p, *self._states("start"))
         out = None
         for i in sorted(self.moe_index):
-            slots, pending = self.cache.begin(self.moe_index[i], ids_t.numpy())
+            mi = self.moe_index[i]
+            slots, pending = self.cache.begin(mi, ids_t.numpy())
+            if pred:
+                self.cache.prefetch(mi + 1, pred[0].numpy())
             s = self._exe[("mix", i)](s, p, *self.state[i])  # releases the GIL: the reads progress meanwhile
             self.cache.finish(pending)
             out = self._exe[("ffn", i)](s, sc, lk.from_numpy(slots), wts, self.cache.pool, ids_t, p,
                                          *self._states(("ffn", i)))
             if isinstance(out, (tuple, list)):
-                s, ids_t, wts, sc = out
+                s, ids_t, wts, sc, *pred = out
         return out.numpy()
 
     def greedy(self, ids, max_new: int, chunk: int = 1024, eos=(2,)) -> list[int]:
