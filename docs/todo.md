@@ -266,15 +266,18 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       basic per-token expert kernels -> MN5.11-12 grouped MXFP4 expert GEMM)
       Search online first: survey section 3 (engines), dispatch_io vs pread pools on macOS, Metal shared-storage buffers
       over host memory (newBufferWithBytesNoCopy).
-- [ ] MN5.11-12 fused kernels plan + implementation (steps 9-10)
+- [x] MN5.11-12 fused kernels plan + implementation (steps 9-10)
       (20:22: optimized router (f32 input, GEMV / MMA logits, simdgroup top-k) 18.9 -> 2.9 ms per token; one command
       buffer per call + graphs cut at host syncs: medium decode ~108 ms per token. 20:26: decode expert kernels
       (25 -> 9 ms per token). 20:41: grouped MXFP4 expert GEMM for prefill: 1024-token chunk 14.6 -> 6.7 s (experts
       9.7 -> 0.72 s; now SSD-bound). 20:45: expert prefetch one block ahead: decode 102.8 -> 93.2 ms per token, prompt
       12.4 -> 10.8 s. 20:51: host-RAM second expert level (6 GB): decode 94 -> 79 ms per token. Next: Q8 GEMV fusions,
-      lm_head, decode expert kernel bandwidth, host overhead (57 calls per token))
+      lm_head, decode expert kernel bandwidth, host overhead (57 calls per token); 20:52: lm_head alone 2.14 ms
+      = 400 GB/s (llama.cpp test-backend-ops 2.22 ms): profile mode inflates small kernels; the remaining kernel work is
+      measured in MN5.13)
       Search online first: llama.cpp fusion of mul_mv_id + add, MLX fused gated delta, FLA fused recurrent, DSA kernels.
 - [ ] MN5.13 L1: every kernel at every shape vs MLX / llama.cpp test-backend-ops (step 11)
+      (20:52: started: MN5 cases in bench/external/ab_gpu_time.py, REF=llamacpp via ggml_ref.py)
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.

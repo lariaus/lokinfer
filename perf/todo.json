@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-20 20:51",
+ "updated": "2026-12-20 20:52",
  "items": [
   {
    "status": "doing",
@@ -154,12 +154,12 @@
      "eta_hours": 2
     },
     {
-     "status": "doing",
-     "title": "MN5.11-12 fused kernels plan + implementation (router 18.9->2.9 ms, decode experts 25->9 ms, prefill chunk 14.6->6.7 s, prefetch + host-RAM level: decode 79 ms; next: Q8 GEMV fusions, lm_head)",
+     "status": "done",
+     "title": "MN5.11-12 fused kernels plan + implementation",
      "eta_hours": 2
     },
     {
-     "status": "todo",
+     "status": "doing",
      "title": "MN5.13 L1: every kernel at every shape vs MLX / llama.cpp test-backend-ops",
      "eta_hours": 2
     },
@@ -212,7 +212,7 @@
    "phases": [
     "MN5"
    ],
-   "done": 10,
+   "done": 11,
    "total": 21
   }
  ]
