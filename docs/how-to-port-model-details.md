@@ -286,6 +286,17 @@ Pitfalls when writing these tests:
 **Example.** Llama 3: worst logits RMS / torch f16's = 2.1 (1B opt), 1.5 (8B); the BOS row's argmax is 2 in torch
 f16 and lokinfer, 16309 in float64.
 
+Beyond tensors, when the model feeds a downstream algorithm (an aligner, a sampler), add a task-level E2E test that
+runs that algorithm on both outputs and compares what the user sees, not just the tensors. Choose its noise floor
+before judging: the same framework at the precision lokinfer is held to (fp16 / bf16), not the same f32 model on
+another device, which is far tighter than any accepted f16 path. Threshold rules (e.g. "score below -5") flip on
+items sitting on the threshold under any numeric change: count a flip only beyond the floor's envelope. Use test
+audio / text that cannot disappear: public datasets fetched on demand (with independent reference annotations, e.g.
+forced-alignment timings), regenerated synthetic data (TTS with its own word timings), computed edge cases.
+
+**Example.** wav2vec2 (docs/wav2vec2-align-e2e-test.md): the app's CTC aligner ported to the test, checked identical
+against the app's C++ on 6 cases; 80 items / 2777 words, 99.96 % of word boundaries within 1 frame of PyTorch's.
+
 ---
 
 ## Step 9: Use optimized fused kernels for better performance
@@ -454,6 +465,12 @@ Method and history: [impl-notes/beating-llama-cpp.md](impl-notes/beating-llama-c
 ---
 
 ## Step 16: Final doc sweep
+
+A model meant to ship ends with a runtime package and an entry point that need no Python: export the optimized graph
+as a split model (skeleton + content-addressed blobs, a manifest with the input contract, a `.complete` marker written
+last), load it in C++ with `readModelSplit` + `rt::Executable`, and a CLI that loads once and runs many inputs (a
+manifest of windows, one JSON line + one output file per input). Test it bit-identical to the Python model on the same
+samples. Example: wav2vec2 (`models/wav2vec2/export.py`, `lk::speech::Wav2Vec2Ctc`, `lokinfer-wav2vec2`).
 
 `docs/models/<model>.md` (the model in depth), this file refined with what the port taught, the plan doc closed, the
 diaries, the todo lists, then the **normal** test suite (`scripts/test.sh`: unit + lit + default pytest; split pytest

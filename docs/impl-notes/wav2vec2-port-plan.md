@@ -12,7 +12,7 @@ Results go on the model results page (results.html).
 
 | step | status |
 |---|---|
-| W2V.0 | doing: todo + dashboard + this plan |
+| W2V.0 | done 11:28: todo + dashboard + this plan |
 | W2V.1 | done 11:25: architecture below (read from modeling_wav2vec2.py / feature_extraction_wav2vec2.py, transformers 5.20.2) |
 | W2V.2 | done 11:27: models/wav2vec2/reference.py (oracle, f64, f16w, torch f16 MPS, layer taps); frame formula checked |
 | W2V.3 | done 11:45: ops below + research notes |
@@ -21,6 +21,15 @@ Results go on the model results page (results.html).
 | W2V.6 | refs (user: only the 1-2 best): MLX mlx-audio fp16 (30 s ~81 ms), torch MPS sdpa fp16 (~109 ms); Core AI / Core ML verified only |
 | W2V.7 | done 11:52: basic graph, every activation f32 (precision findings below); 40 op tests |
 | W2V.8 | done ~11:55: tests/models/test_wav2vec2.py (default 27 + slow 8 incl. 12 local real windows); worst logits max 0.19 |
+| W2V.9 | done ~12:02: fusion plan below |
+| W2V.10 | done 12:06: opt graph (fused kernels, own f32 MMA flash attention), op tests |
+| W2V.11 | done 16:08: L1 45 / 45 won vs MLX, avg 0.811 (impl-notes/wav2vec2-mac-l1-scorecard.md); accepted by the user |
+| W2V.12 | done 17:16: L2 5 / 5 won vs MLX fp16 (0.616 / 0.914 / 0.867 / 0.940 / 0.942, results.html); accepted by the user |
+| W2V.13 | done 17:27: lokinfer-ctc/1 package + lk::speech::Wav2Vec2Ctc + lokinfer-wav2vec2 CLI (bit-identical to Python) |
+| W2V.14 | dropped by the user ("ok ignore l3") |
+| W2V.15 | dropped by the user ("finish the tasks, no more optis needed") |
+| W2V.16 | doc sweep (docs/models/wav2vec2.md) + normal test suite |
+| W2V.17 | done 18:05: alignment E2E test, PASS (docs/wav2vec2-align-e2e-test.md) |
 
 ## Model (W2V.1)
 

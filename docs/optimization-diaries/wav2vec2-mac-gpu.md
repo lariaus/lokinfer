@@ -203,3 +203,14 @@ checkpoint weights are exactly f16-representable). Plan and status: docs/impl-no
   the pass is GEMM-bound at M 249 like the long cases. Clean-state runs give ~0.88.
 - FINAL L2 (record 6): 5 / 5 won 0.616 / 0.914 / 0.867 / 0.940 / 0.942 vs MLX fp16; accepted by the user. f16 GEMM
   inputs declined (kept f32 activations into the GEMMs); optimization closed ("no more optis needed").
+
+## W2V.13 / W2V.17 shipping (2026-12-20 17:20-18:05)
+
+- Package + CLI: the packaged graph and `lokinfer-wav2vec2` are bit-identical to the in-memory opt model (no numeric
+  change from export or from the C++ path). One process for a whole run: 93 calls in 3.4 s wall, model load ~125 ms,
+  first call ~43 ms, peak RSS ~108 MiB (informational).
+- Alignment E2E (docs/wav2vec2-align-e2e-test.md): the f16 attention inputs move log-probs by up to 1.45 on
+  near-zero-probability frames (argmax agreement 99.90 %, fp16 PyTorch: 4.15 / 99.88 %), which moves word scores by
+  <= 0.18 and word boundaries by > 1 frame on 0.04 % of boundaries (all on the silence clip). Alignment accuracy vs
+  MFA / Kokoro timings is identical to PyTorch's (median 56 ms). Nothing to optimize there: the accepted numerics are
+  inside PyTorch's own half-precision envelope at the task level too.
