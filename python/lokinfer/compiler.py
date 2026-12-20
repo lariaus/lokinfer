@@ -321,6 +321,14 @@ def load(path: str, *, options: dict | None = None) -> CompiledModel:
     return CompiledModel(exe, model, model.ir_text(), [], model.num_outputs == 1, options=opts)
 
 
+def load_split(skeleton: str, constants: list, *, options: dict | None = None) -> CompiledModel:
+    """Loads one graph of a model folder: its .lkm skeleton + one file per constant (as lkm_split wrote them)."""
+    model = _C.load_model_split(str(skeleton), [str(c) for c in constants])
+    opts = {str(k): str(v) for k, v in (options or {}).items()}
+    exe = _C.create_executable(model, [], opts)
+    return CompiledModel(exe, model, model.ir_text(), [], model.num_outputs == 1, options=opts)
+
+
 def compile_ir(text: str, *, externals: dict | None = None, internals: dict | None = None, pipeline=None,
                single: bool = True) -> CompiledModel:
     """Compiles textual IR directly (const.external / const.internal data by name)."""

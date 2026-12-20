@@ -286,6 +286,17 @@ class Wav2Vec2Ctc:
         opts.update(options or {})
         return cls(build(sd if sd is not None else FOLDS[variant](), variant, opts))
 
+    @classmethod
+    def from_package(cls, folder=None, options: dict | None = None):
+        """The exported model folder (models/wav2vec2/export.py; default ~/.cache/lokinfer/models/wav2vec2-base-960h):
+        no Hugging Face snapshot, no PyTorch; the graph's tuned runtime options come from its metadata."""
+        import lokinfer as lk
+        d = Path(folder) if folder else Path.home() / ".cache" / "lokinfer" / "models" / "wav2vec2-base-960h"
+        if not (d / ".complete").exists():
+            raise FileNotFoundError(f"{d}: no complete wav2vec2 model folder (run python -m models.wav2vec2.export)")
+        g = json.loads((d / "manifest.json").read_text())["graphs"]["forward.gpu"]
+        return cls(lk.load_split(d / g["skeleton"], [d / c for c in g["constants"]], options=options))
+
     def __call__(self, samples) -> tuple[np.ndarray, np.ndarray]:
         import lokinfer as lk
         x = validate(samples)

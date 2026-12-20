@@ -249,3 +249,39 @@ def test_vocabulary_order(model):
     want = tok.decode(R.oracle(x)[0].argmax(-1))
     assert tok.decode(lg.argmax(-1)) == want and len(want) > 20
     assert (model(synthetic("silence"))[0].argmax(-1) == BLANK).all()
+
+
+# ---- the package (models/wav2vec2/export.py) ------------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def package(tmp_path_factory):
+    from models.wav2vec2 import export
+    return export.export(tmp_path_factory.mktemp("w2v_pkg") / "wav2vec2-base-960h")
+
+
+def test_package_manifest(package):
+    m = json.loads((package / "manifest.json").read_text())
+    assert m["format"] == "lokinfer-ctc/1" and m["sample_rate"] == SR and m["blank"] == BLANK
+    assert m["min_samples"] == 400 and m["max_samples"] == M.MAX_SAMPLES
+    assert m["vocab"][0] == "<pad>" and m["vocab"][4] == "|" and len(m["vocab"]) == 32
+    g = m["graphs"]["forward.gpu"]
+    assert (package / g["skeleton"]).exists() and all((package / c).exists() for c in g["constants"])
+    assert (package / ".complete").exists()
+
+
+def test_package_matches_model(model, package):
+    """The packaged graph is the in-memory opt graph: bit-identical outputs."""
+    pkg = M.Wav2Vec2Ctc.from_package(package)
+    for name in ("s1", "l12345", "s30"):
+        x = speech(name)
+        a, b = model(x), pkg(x)
+        assert np.array_equal(a[0], b[0]) and np.array_equal(a[1], b[1]), name
+
+
+def test_package_incomplete(package, tmp_path):
+    """A folder without `.complete` (an interrupted export) is refused."""
+    import shutil
+    d = tmp_path / "half"
+    shutil.copytree(package, d, ignore=shutil.ignore_patterns(".complete"))
+    with pytest.raises(FileNotFoundError):
+        M.Wav2Vec2Ctc.from_package(d)

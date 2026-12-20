@@ -444,6 +444,14 @@ PyModel loadModel(const std::string& path) {
   return PyModel{std::shared_ptr<Model>(m.take())};
 }
 
+// A model folder's graph: its skeleton + one file per constant (readModelSplit; mapped zero-copy).
+PyModel loadModelSplit(const std::string& skeleton, const std::vector<std::string>& constants) {
+  auto m = readModelSplit(skeleton, constants);
+  check(m.status().isOk() ? Status::ok() : m.status());
+  check(verifyModel(**m));
+  return PyModel{std::shared_ptr<Model>(m.take())};
+}
+
 }  // namespace
 
 void bindText(nb::module_& parent);    // text.cpp (the E2E text pipeline)
@@ -512,6 +520,7 @@ NB_MODULE(_lokinfer, mod) {
   mod.def("model_metadata", [](const PyModel& m) { return m.model->metadata; }, nb::arg("model"));
   mod.def("runtime_device_key", &lk::rt::runtimeDeviceKey, nb::arg("gpu"));
   mod.def("load_model", &loadModel, nb::arg("path"));
+  mod.def("load_model_split", &loadModelSplit, nb::arg("skeleton"), nb::arg("constants"));
   mod.def(
       "lkm_constant_ranges",
       [](const std::string& path) {
