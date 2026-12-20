@@ -3016,3 +3016,7 @@ Night (phone back, autonomous):
   (not reproducible). Commit structure (gpu.early_commit 0 / 2 / 8 / 24, gpu.work_budget_gflop 10) and
   gpu.wait_spin_ms 30: all inside +-5 % noise -> dropped (no option change). Quieter state (pressure 0-1): ours 5 s
   12.3-13.2 ms vs MLX 14.4-15.2 in the balanced records -> record 5's 0.981 is mostly that run's heat.
+- 17:12-17:17 L2 record 6 (clean start, pressure 0 -> 2 at the end): 5 / 5 won 0.616 / 0.914 / 0.867 / 0.940 /
+  0.942. User: "1: ok accepted. 2: no" (L2 accepted; no f16 GEMM inputs) -> w2v.gemm_a16 + the _ah kernels deleted
+  (226 tests pass). User: "finish the tasks, no more optis needed" -> W2V.15 dropped; next W2V.13 package + CLI,
+  then W2V.16 doc sweep + suite.

@@ -1,12 +1,12 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-20 17:11",
+ "updated": "2026-12-20 17:17",
  "items": [
   {
    "status": "doing",
    "phase": "W2V",
    "title": "wav2vec2-base-960h CTC port, Mac GPU (all Metal)",
-   "eta_hours": 7,
+   "eta_hours": 3,
    "research": "wav2vec 2.0 paper, transformers modeling_wav2vec2, Core ML / MLX wav2vec2 ports, metal-flash-attention",
    "sub": [
     {
@@ -70,18 +70,13 @@
      "eta_hours": 4
     },
     {
+     "status": "done",
+     "title": "W2V.12 L2: 5/5 won (0.62-0.94), accepted",
+     "eta_hours": 2
+    },
+    {
      "status": "doing",
-     "title": "W2V.12 L2: 5/5 won, awaits user",
-     "eta_hours": 2
-    },
-    {
-     "status": "todo",
      "title": "W2V.13 export package + C++ CLI",
-     "eta_hours": 2
-    },
-    {
-     "status": "todo",
-     "title": "W2V.15 loop L1-L2 until clear #1",
      "eta_hours": 2
     },
     {
@@ -98,8 +93,8 @@
    "phases": [
     "W2V"
    ],
-   "done": 18,
-   "total": 22
+   "done": 19,
+   "total": 21
   }
  ]
 }

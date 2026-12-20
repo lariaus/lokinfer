@@ -126,7 +126,7 @@ docs/implementation-instructions.txt.
       16:08 user: f16 attention inputs like everyone else -> done (f16 qkv GEMM output + f16-input flash attention,
       f32 accumulation / softmax; test bounds = PyTorch fp16 envelope). L1 RESULT: 45 / 45 won, avg 0.811 (min 0.392,
       max 0.979); mha 0.444 / 0.733 / 0.807 / 0.945 / 0.964, qkv 0.425-0.962. ACCEPTED by the user 2026-12-20.
-- [ ] W2V.12 Level 2: forward pass at every case vs the fastest reference (MLX / torch MPS), recorded on
+- [x] W2V.12 Level 2: forward pass at every case vs the fastest reference (MLX / torch MPS), recorded on
       results.html (lokinfer GPU); runtime options -> models/wav2vec2/runtime_options.json; every case #1.
       Search online first: per lever (dispatch gaps, command-buffer budget, fusion).
       16:20 first record (bench/l2/wav2vec2_fwd.py, 2 rounds): 0.718 / 0.990 / 0.948 / 1.023 / 0.991 (20 s LOSS;
@@ -141,6 +141,8 @@ docs/implementation-instructions.txt.
             qkv / fc1 at M >= 384, fc2 at M >= 768: -3..-6 % at 10-30 s; L2 record 4: 5 / 5 won (noisy machine)
       - [x] widen 5 s (record 5: 0.981): profiled; no host lever (early-commit / work-budget / spin sweeps in noise);
             clean-state runs ~0.88; GEMM-bound like the long cases
+      17:16 FINAL L2 (record 6, clean start): 5 / 5 won 0.616 / 0.914 / 0.867 / 0.940 / 0.942 vs MLX fp16 (the fastest
+      reference at every case). ACCEPTED by the user 2026-12-20; f16 GEMM inputs declined (w2v.gemm_a16 deleted).
             Search online first: small-M GEMM tiling on Apple GPUs (split-K, 16-row tiles), attention at short T
 - [ ] W2V.13 export package (models/wav2vec2/export.py -> ~/.cache/lokinfer/models/wav2vec2-base-960h), C++ entry
       point + CLI (tools/lokinfer_wav2vec2.cpp). Load once, many chunks per process (user 13:28: a 46 min recording =
@@ -149,7 +151,7 @@ docs/implementation-instructions.txt.
       Search online first: lokinfer's speech_to_text package loading (readModelSplit), WAV I/O already in src/audio.
 - [-] W2V.14 Level 3: DROPPED by the user 2026-12-20 ("ok ignore l3"). No E2E record; W2V.13 still ships the
       package + CLI.
-- [ ] W2V.15 loop L1 -> L2 again while any case is not #1 by a clear margin
+- [-] W2V.15 DROPPED by the user 2026-12-20 ("finish the tasks, no more optis needed"). Was: loop L1 -> L2 again while any case is not #1 by a clear margin
       Search online first: per lever.
 - [ ] W2V.16 final doc sweep (docs/models/wav2vec2.md, port details doc, diaries, plan closed) + normal test suite
       Search online first: none.

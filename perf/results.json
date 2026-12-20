@@ -24561,14 +24561,14 @@
    "device": "Mac GPU",
    "case": "1s",
    "impl": "lokinfer",
-   "value": 3.8748,
+   "value": 3.7268,
    "unit": "ms",
-   "measured_at": "2026-12-20T17:09:56",
+   "measured_at": "2026-12-20T17:16:44",
    "state": {
     "low_power_mode": false,
     "power": "AC",
     "thermal": "nominal",
-    "load1": 1.33
+    "load1": 0.83
    },
    "notes": "bench/l2/wav2vec2_fwd.py: median of 2 balanced round(s) (lokinfer / MLX / torch MPS / torch MPS / MLX / lokinfer, one process each); MLX fp16-compiled, torch MPS sdpa-fp16"
   },
@@ -24578,14 +24578,14 @@
    "device": "Mac GPU",
    "case": "5s",
    "impl": "lokinfer",
-   "value": 14.2041,
+   "value": 13.121,
    "unit": "ms",
-   "measured_at": "2026-12-20T17:09:57",
+   "measured_at": "2026-12-20T17:16:45",
    "state": {
     "low_power_mode": false,
     "power": "AC",
     "thermal": "nominal",
-    "load1": 1.33
+    "load1": 0.83
    },
    "notes": "bench/l2/wav2vec2_fwd.py: median of 2 balanced round(s) (lokinfer / MLX / torch MPS / torch MPS / MLX / lokinfer, one process each); MLX fp16-compiled, torch MPS sdpa-fp16"
   },
@@ -24595,14 +24595,14 @@
    "device": "Mac GPU",
    "case": "10s",
    "impl": "lokinfer",
-   "value": 25.267,
+   "value": 24.1652,
    "unit": "ms",
-   "measured_at": "2026-12-20T17:09:57",
+   "measured_at": "2026-12-20T17:16:45",
    "state": {
     "low_power_mode": false,
     "power": "AC",
     "thermal": "nominal",
-    "load1": 1.33
+    "load1": 0.83
    },
    "notes": "bench/l2/wav2vec2_fwd.py: median of 2 balanced round(s) (lokinfer / MLX / torch MPS / torch MPS / MLX / lokinfer, one process each); MLX fp16-compiled, torch MPS sdpa-fp16"
   },
@@ -24612,14 +24612,14 @@
    "device": "Mac GPU",
    "case": "20s",
    "impl": "lokinfer",
-   "value": 51.7032,
+   "value": 49.4764,
    "unit": "ms",
-   "measured_at": "2026-12-20T17:09:57",
+   "measured_at": "2026-12-20T17:16:45",
    "state": {
     "low_power_mode": false,
     "power": "AC",
     "thermal": "nominal",
-    "load1": 1.33
+    "load1": 0.83
    },
    "notes": "bench/l2/wav2vec2_fwd.py: median of 2 balanced round(s) (lokinfer / MLX / torch MPS / torch MPS / MLX / lokinfer, one process each); MLX fp16-compiled, torch MPS sdpa-fp16"
   },
@@ -24629,14 +24629,14 @@
    "device": "Mac GPU",
    "case": "30s",
    "impl": "lokinfer",
-   "value": 80.3112,
+   "value": 76.3195,
    "unit": "ms",
-   "measured_at": "2026-12-20T17:09:57",
+   "measured_at": "2026-12-20T17:16:45",
    "state": {
     "low_power_mode": false,
     "power": "AC",
     "thermal": "nominal",
-    "load1": 1.33
+    "load1": 0.83
    },
    "notes": "bench/l2/wav2vec2_fwd.py: median of 2 balanced round(s) (lokinfer / MLX / torch MPS / torch MPS / MLX / lokinfer, one process each); MLX fp16-compiled, torch MPS sdpa-fp16"
   },
@@ -24646,14 +24646,14 @@
    "device": "Mac GPU",
    "case": "1s",
    "impl": "MLX",
-   "value": 6.0326,
+   "value": 6.0477,
    "unit": "ms",
-   "measured_at": "2026-12-20T17:09:57",
+   "measured_at": "2026-12-20T17:16:46",
    "state": {
     "low_power_mode": false,
     "power": "AC",
     "thermal": "nominal",
-    "load1": 1.33
+    "load1": 0.83
    },
    "notes": "bench/l2/wav2vec2_fwd.py: median of 2 balanced round(s) (lokinfer / MLX / torch MPS / torch MPS / MLX / lokinfer, one process each); MLX fp16-compiled, torch MPS sdpa-fp16"
   },
@@ -24663,14 +24663,14 @@
    "device": "Mac GPU",
    "case": "5s",
    "impl": "MLX",
-   "value": 14.4769,
+   "value": 14.3627,
    "unit": "ms",
-   "measured_at": "2026-12-20T17:09:58",
+   "measured_at": "2026-12-20T17:16:46",
    "state": {
     "low_power_mode": false,
     "power": "AC",
     "thermal": "nominal",
-    "load1": 1.33
+    "load1": 0.83
    },
    "notes": "bench/l2/wav2vec2_fwd.py: median of 2 balanced round(s) (lokinfer / MLX / torch MPS / torch MPS / MLX / lokinfer, one process each); MLX fp16-compiled, torch MPS sdpa-fp16"
   },
@@ -24680,14 +24680,14 @@
    "device": "Mac GPU",
    "case": "10s",
    "impl": "MLX",
-   "value": 28.594,
+   "value": 27.875,
    "unit": "ms",
-   "measured_at": "2026-12-20T17:09:58",
+   "measured_at": "2026-12-20T17:16:46",
    "state": {
     "low_power_mode": false,
     "power": "AC",
     "thermal": "nominal",
-    "load1": 1.33
+    "load1": 0.83
    },
    "notes": "bench/l2/wav2vec2_fwd.py: median of 2 balanced round(s) (lokinfer / MLX / torch MPS / torch MPS / MLX / lokinfer, one process each); MLX fp16-compiled, torch MPS sdpa-fp16"
   },
@@ -24697,14 +24697,14 @@
    "device": "Mac GPU",
    "case": "20s",
    "impl": "MLX",
-   "value": 53.9824,
+   "value": 52.6391,
    "unit": "ms",
-   "measured_at": "2026-12-20T17:09:58",
+   "measured_at": "2026-12-20T17:16:46",
    "state": {
     "low_power_mode": false,
     "power": "AC",
     "thermal": "nominal",
-    "load1": 1.33
+    "load1": 0.83
    },
    "notes": "bench/l2/wav2vec2_fwd.py: median of 2 balanced round(s) (lokinfer / MLX / torch MPS / torch MPS / MLX / lokinfer, one process each); MLX fp16-compiled, torch MPS sdpa-fp16"
   },
@@ -24714,14 +24714,14 @@
    "device": "Mac GPU",
    "case": "30s",
    "impl": "MLX",
-   "value": 83.4058,
+   "value": 80.9836,
    "unit": "ms",
-   "measured_at": "2026-12-20T17:09:58",
+   "measured_at": "2026-12-20T17:16:46",
    "state": {
     "low_power_mode": false,
     "power": "AC",
     "thermal": "nominal",
-    "load1": 1.33
+    "load1": 0.83
    },
    "notes": "bench/l2/wav2vec2_fwd.py: median of 2 balanced round(s) (lokinfer / MLX / torch MPS / torch MPS / MLX / lokinfer, one process each); MLX fp16-compiled, torch MPS sdpa-fp16"
   },
@@ -24731,14 +24731,14 @@
    "device": "Mac GPU",
    "case": "1s",
    "impl": "torch MPS",
-   "value": 9.9417,
+   "value": 9.9486,
    "unit": "ms",
-   "measured_at": "2026-12-20T17:09:58",
+   "measured_at": "2026-12-20T17:16:47",
    "state": {
     "low_power_mode": false,
     "power": "AC",
     "thermal": "nominal",
-    "load1": 1.33
+    "load1": 0.83
    },
    "notes": "bench/l2/wav2vec2_fwd.py: median of 2 balanced round(s) (lokinfer / MLX / torch MPS / torch MPS / MLX / lokinfer, one process each); MLX fp16-compiled, torch MPS sdpa-fp16"
   },
@@ -24748,14 +24748,14 @@
    "device": "Mac GPU",
    "case": "5s",
    "impl": "torch MPS",
-   "value": 18.1267,
+   "value": 18.1015,
    "unit": "ms",
-   "measured_at": "2026-12-20T17:09:59",
+   "measured_at": "2026-12-20T17:16:47",
    "state": {
     "low_power_mode": false,
     "power": "AC",
     "thermal": "nominal",
-    "load1": 1.33
+    "load1": 0.83
    },
    "notes": "bench/l2/wav2vec2_fwd.py: median of 2 balanced round(s) (lokinfer / MLX / torch MPS / torch MPS / MLX / lokinfer, one process each); MLX fp16-compiled, torch MPS sdpa-fp16"
   },
@@ -24765,14 +24765,14 @@
    "device": "Mac GPU",
    "case": "10s",
    "impl": "torch MPS",
-   "value": 29.544,
+   "value": 29.3703,
    "unit": "ms",
-   "measured_at": "2026-12-20T17:09:59",
+   "measured_at": "2026-12-20T17:16:47",
    "state": {
     "low_power_mode": false,
     "power": "AC",
     "thermal": "nominal",
-    "load1": 1.33
+    "load1": 0.83
    },
    "notes": "bench/l2/wav2vec2_fwd.py: median of 2 balanced round(s) (lokinfer / MLX / torch MPS / torch MPS / MLX / lokinfer, one process each); MLX fp16-compiled, torch MPS sdpa-fp16"
   },
@@ -24782,14 +24782,14 @@
    "device": "Mac GPU",
    "case": "20s",
    "impl": "torch MPS",
-   "value": 57.856,
+   "value": 57.3159,
    "unit": "ms",
-   "measured_at": "2026-12-20T17:09:59",
+   "measured_at": "2026-12-20T17:16:47",
    "state": {
     "low_power_mode": false,
     "power": "AC",
     "thermal": "nominal",
-    "load1": 1.33
+    "load1": 0.83
    },
    "notes": "bench/l2/wav2vec2_fwd.py: median of 2 balanced round(s) (lokinfer / MLX / torch MPS / torch MPS / MLX / lokinfer, one process each); MLX fp16-compiled, torch MPS sdpa-fp16"
   },
@@ -24799,14 +24799,14 @@
    "device": "Mac GPU",
    "case": "30s",
    "impl": "torch MPS",
-   "value": 95.9913,
+   "value": 90.1001,
    "unit": "ms",
-   "measured_at": "2026-12-20T17:09:59",
+   "measured_at": "2026-12-20T17:16:47",
    "state": {
     "low_power_mode": false,
     "power": "AC",
     "thermal": "nominal",
-    "load1": 1.33
+    "load1": 0.83
    },
    "notes": "bench/l2/wav2vec2_fwd.py: median of 2 balanced round(s) (lokinfer / MLX / torch MPS / torch MPS / MLX / lokinfer, one process each); MLX fp16-compiled, torch MPS sdpa-fp16"
   }

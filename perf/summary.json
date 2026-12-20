@@ -1,6 +1,6 @@
 {
  "measurements": 1362,
- "last_update": "2026-12-20T17:09:59",
+ "last_update": "2026-12-20T17:16:47",
  "total": {
   "won": 348,
   "total": 370
@@ -236,7 +236,7 @@
   "Gemma-4-31B-it-QAT-Q4_0|Mac GPU": "2026-12-17T08:34:31",
   "Qwen3.8-27B-UD-Q5_K_M|Mac GPU": "2026-12-19T02:35:41",
   "Gemma-4-26B-A4B-it-QAT-Q4_0|Mac GPU": "2026-12-19T11:56:37",
-  "wav2vec2-base-960h|Mac GPU": "2026-12-20T17:09:59"
+  "wav2vec2-base-960h|Mac GPU": "2026-12-20T17:16:47"
  },
  "configs": {
   "Kokoro-82M": [
@@ -4551,55 +4551,55 @@
     "device": "Mac GPU",
     "case": "1s",
     "unit": "ms",
-    "lokinfer": 3.8748,
+    "lokinfer": 3.7268,
     "lokinfer_impl": "lokinfer",
-    "reference": 6.0326,
+    "reference": 6.0477,
     "reference_impl": "MLX",
-    "speedup_pct": 55.7,
+    "speedup_pct": 62.3,
     "status": "best"
    },
    {
     "device": "Mac GPU",
     "case": "5s",
     "unit": "ms",
-    "lokinfer": 14.2041,
+    "lokinfer": 13.121,
     "lokinfer_impl": "lokinfer",
-    "reference": 14.4769,
+    "reference": 14.3627,
     "reference_impl": "MLX",
-    "speedup_pct": 1.9,
+    "speedup_pct": 9.5,
     "status": "best"
    },
    {
     "device": "Mac GPU",
     "case": "10s",
     "unit": "ms",
-    "lokinfer": 25.267,
+    "lokinfer": 24.1652,
     "lokinfer_impl": "lokinfer",
-    "reference": 28.594,
+    "reference": 27.875,
     "reference_impl": "MLX",
-    "speedup_pct": 13.2,
+    "speedup_pct": 15.4,
     "status": "best"
    },
    {
     "device": "Mac GPU",
     "case": "20s",
     "unit": "ms",
-    "lokinfer": 51.7032,
+    "lokinfer": 49.4764,
     "lokinfer_impl": "lokinfer",
-    "reference": 53.9824,
+    "reference": 52.6391,
     "reference_impl": "MLX",
-    "speedup_pct": 4.4,
+    "speedup_pct": 6.4,
     "status": "best"
    },
    {
     "device": "Mac GPU",
     "case": "30s",
     "unit": "ms",
-    "lokinfer": 80.3112,
+    "lokinfer": 76.3195,
     "lokinfer_impl": "lokinfer",
-    "reference": 83.4058,
+    "reference": 80.9836,
     "reference_impl": "MLX",
-    "speedup_pct": 3.9,
+    "speedup_pct": 6.1,
     "status": "best"
    }
   ]

@@ -201,3 +201,5 @@ checkpoint weights are exactly f16-representable). Plan and status: docs/impl-no
   barrier on M1 / M2 in the high-utilization Apple GEMMs): -3..-6 % GPU time on qkv / fc1 / fc2 at 10-30 s.
 - 5 s (record 5: 0.981): no host lever (commit structure and spin-wait sweeps inside noise; idle <= 0.5 ms per call);
   the pass is GEMM-bound at M 249 like the long cases. Clean-state runs give ~0.88.
+- FINAL L2 (record 6): 5 / 5 won 0.616 / 0.914 / 0.867 / 0.940 / 0.942 vs MLX fp16; accepted by the user. f16 GEMM
+  inputs declined (kept f32 activations into the GEMMs); optimization closed ("no more optis needed").

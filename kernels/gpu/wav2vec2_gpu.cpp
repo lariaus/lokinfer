@@ -230,9 +230,6 @@ int w2vTile(std::string_view name) {
 struct W2vGemmState {
   MTL::ComputePipelineState* pso[kW2vNumTiles];
   MTL::ComputePipelineState* sh[kW2vNumTiles];
-  MTL::ComputePipelineState* pso_ah[kW2vNumTiles];  // A staged f16 (w2v.gemm_a16)
-  MTL::ComputePipelineState* sh_ah[kW2vNumTiles];
-  uint32_t a16 = 0;  // bit per GEMM kind (w2vKind) whose A is staged f16
   int forced = -1, forcedSwz = 0;
   bool shift = true;  // w2v.gemm_shift
 };
@@ -241,33 +238,12 @@ Status prepareW2vGemmImpl(PrepareCtx& pc, void** state, bool half_out) {
   auto* s = new W2vGemmState{};
   for (int i = 0; i < kW2vNumTiles; ++i) {
     const std::string f = std::string("lk_w2v_gemm_h_") + kW2vTiles[i].name + (half_out ? "_ho" : "");
-    if (!(s->pso[i] = pc.gpu->pipeline(f)) || !(s->sh[i] = pc.gpu->pipeline(f + "_sh")) ||
-        !(s->pso_ah[i] = pc.gpu->pipeline(f + "_ah")) || !(s->sh_ah[i] = pc.gpu->pipeline(f + "_ah_sh"))) {
+    if (!(s->pso[i] = pc.gpu->pipeline(f)) || !(s->sh[i] = pc.gpu->pipeline(f + "_sh"))) {
       delete s;
       return Status::error("missing GPU kernel function " + f + "[_sh]");
     }
   }
   s->shift = kernelSetting(pc, "w2v.gemm_shift", "1") != "0";
-  // w2v.gemm_a16 (W2V.12): the GEMM kinds whose A tile is staged f16 (half x half MMAs, f32 accumulation): a comma
-  // list of qkv, out, fc1, fc2, fp, conv, or "all"; empty = none
-  {
-    const std::string v = kernelSetting(pc, "w2v.gemm_a16", "");
-    static const char* kKinds[] = {"qkv", "out", "fc1", "fc2", "fp", "conv"};
-    size_t b = 0;
-    while (b <= v.size() && !v.empty()) {
-      const size_t e = std::min(v.find(',', b), v.size());
-      const std::string k = v.substr(b, e - b);
-      bool ok = k == "all" || k == "1";
-      if (ok) s->a16 = 0x3f;
-      for (int i = 0; i < 6; ++i)
-        if (k == kKinds[i]) s->a16 |= 1u << i, ok = true;
-      if (!ok && k != "0" && !k.empty()) {
-        delete s;
-        return Status::error("w2v.gemm_a16: unknown GEMM kind '" + k + "' (qkv, out, fc1, fc2, fp, conv, all)");
-      }
-      b = e + 1;
-    }
-  }
   if (std::string v = kernelSetting(pc, "w2v.gemm"); !v.empty()) {
     const auto c = v.find(":swz");
     s->forced = w2vTile(std::string_view(v).substr(0, c));
@@ -283,16 +259,6 @@ Status prepareW2vGemmImpl(PrepareCtx& pc, void** state, bool half_out) {
 Status prepareW2vGemm(PrepareCtx& pc, const Op&, void** state) { return prepareW2vGemmImpl(pc, state, false); }
 Status prepareW2vGemmF16o(PrepareCtx& pc, const Op&, void** state) { return prepareW2vGemmImpl(pc, state, true); }
 void destroyW2vGemm(void* s) { delete static_cast<W2vGemmState*>(s); }
-
-// the GEMM kind of a shape (bit of W2vGemmState::a16): 0 qkv, 1 out, 2 fc1, 3 fc2, 4 fp, 5 conv
-int w2vKind(int N, int K) {
-  if (N == 2304) return 0;
-  if (N == 3072) return 2;
-  if (N == 512) return 5;
-  if (N == 768 && K == 3072) return 3;
-  if (N == 768 && K == 512) return 4;
-  return 1;
-}
 
 // the per-shape choice (tile index, swizzle log), from the W2V.11 tile races (bench/external/ab_gpu_time.py ARMS,
 // GPU time vs the reference, shifted last tile on; frames M = 49 / 249 / 499 / 999 / 1499 for 1 / 5 / 10 / 20 / 30 s):
@@ -349,8 +315,7 @@ void w2vGemm(GpuContext& g, const W2vGemmState& st, BufAt A, BufAt B, const BufA
   g.bind(4, R ? R->buf : D.buf, R ? R->off : D.off);
   g.bindParams(5, &p, sizeof p);
   const int sw = 1 << swz;
-  const bool ah = (st.a16 >> w2vKind(N, K)) & 1u;
-  g.dispatchThreadgroups(sh ? (ah ? st.sh_ah[ti] : st.sh[ti]) : (ah ? st.pso_ah[ti] : st.pso[ti]), uint64_t(tn) * sw, uint64_t((tm + sw - 1) / sw), 1,
+  g.dispatchThreadgroups(sh ? st.sh[ti] : st.pso[ti], uint64_t(tn) * sw, uint64_t((tm + sw - 1) / sw), 1,
                          uint64_t(t.threads), 1, 1);
   g.addWork(2.0 * M * N * double(K));
 }
