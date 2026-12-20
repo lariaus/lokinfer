@@ -105,3 +105,10 @@ references for now"). Forward pass: docs/models/gemma4-26b.md (its optimization 
   the sustained clock, i.e. by energy per prefill as much as by cold-clock time, and llama.cpp pays the same. Kernel
   races at a fresh clock can mis-rank variants that trade ALU work for bandwidth: race prefill candidates after a
   sustained warm-up (LOKINFER_BENCH_WARM_S) and compare energy (W x time) too.
+- 09:28-09:43 recorded session 2026-12-20T09-28-15 after the decode end-of-layer norm hoist + vectorized attention
+  merge (both bit-identical; lokinfer + llama.cpp b13039, 2 x 2): #1 12 / 12 vs llama.cpp, 6 / 6 vs the best per
+  scenario. TTFT ours / best: chat-short 183.9 / 207.8 llama.cpp (0.885), answer-long 343.3 / 371.2 (0.925),
+  balanced 1005.7 / 1388.3 MLX (0.724), prompt-long 2102.4 / 2731.7 MLX (0.770), prompt-xl 8867.2 / 11335.4 MLX
+  (0.782), multiturn-warm 100.4 / 147.6 llama.cpp (0.680); TPOT 8.88-10.47 vs 12.58-14.92 ms (0.70-0.74). Geomean vs
+  the best: TTFT 1.27x, TPOT 1.40x. Same as the 08:08 session within its spread (the decode changes are ~1 % of a
+  step; chat-short's round-1 first request 191.5 ms is the cold one).
