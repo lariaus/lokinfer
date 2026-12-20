@@ -3061,3 +3061,5 @@ Night (phone back, autonomous):
 - 21:45-22:30 MN5.10: next block's router fused into each block graph + 4 pread threads; budget 12 -> 11 GB after a
   prefill pushed 12.2 GB over the submit cliff; page cache as a 2nd cache level tried and dropped (slower). Medium
   decode ~100 ms per token (was 1064 at the start of the day); model test 3 / 3 in 93 s.
+- 22:30-22:50 MN5.10: expert reads overlapped with the mixer graph (MoE block = mixer graph + FFN graph): medium
+  decode ~79 ms per token; model test 3 / 3.

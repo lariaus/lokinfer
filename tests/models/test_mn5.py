@@ -61,13 +61,13 @@ def test_mn5_teacher_forced(model, case):
     ref = g["g_true_logits"].astype(np.float64)
     got = {}
     picks = {}  # first row of the forward call -> {MoE block: expert ids i32[T, 10]}
-    slots, cur = model.cache.slots, [0]
+    begin, cur = model.cache.begin, [0]
 
     def record(mi, e):
         picks.setdefault(cur[0], {})[mi] = e.copy()
-        return slots(mi, e)
+        return begin(mi, e)
 
-    model.cache.slots = record
+    model.cache.begin = record
     try:
         lg = None
         for s in range(0, n, CHUNK):
@@ -78,7 +78,7 @@ def test_mn5_teacher_forced(model, case):
             cur[0] = n + i
             got[n + i] = model.forward(np.array([t]), n + i)[0]
     finally:
-        model.cache.slots = slots
+        model.cache.begin = begin
     R = g["routes"]
     flips = np.zeros(R.shape[1], np.int64)  # flipped picks per row
     for a, d in picks.items():

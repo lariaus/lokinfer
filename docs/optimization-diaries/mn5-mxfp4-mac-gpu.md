@@ -30,3 +30,7 @@ Out-of-core MoE: trunk 5.45 GB resident, 47.9 GB of MXFP4 experts streamed from 
   a 4.5 GB pool (10.8 GB) -> 101-112 ms. Budget now 11 GB (pool ~4.9 GB).
 - Tried: reads through the page cache (no F_NOCACHE) as a second cache level in the ~13 GB of free RAM: slower,
   148 vs 101 ms per token (free memory falls to ~0.4 GB; the buffer cache competes). Dropped.
+- Reads overlapped with the mixer: MoE blocks split into a mixer graph and an FFN graph (+ next router); the host
+  assigns slots, starts the preads on the reader threads, runs the mixer (the native call releases the GIL), waits,
+  runs the FFN. Medium decode last-20 median 93 -> 79 ms per token. (Flash-moe reports overlap / prefetch hurting
+  on Apple silicon because SSD DMA shares the memory controller with the GPU; here the mixer is light, so it paid.)

@@ -75,7 +75,22 @@ class ExpertCache:
 
     def slots(self, mi: int, ids: np.ndarray) -> np.ndarray:
         """Slot ids for the experts ids i32[T, 10] of MoE block mi (loading the missing ones)."""
+        lut, pending = self.begin(mi, ids)
+        self.finish(pending)
+        return lut
+
+    def finish(self, pending) -> None:
+        """Waits for the reads begin() started."""
         import time
+        t0 = time.perf_counter()
+        for f in pending:
+            assert f.result() == FOLD.SLOT
+        self.read_s += time.perf_counter() - t0
+
+    def begin(self, mi: int, ids: np.ndarray):
+        """Assigns slots for the experts ids i32[T, 10] of MoE block mi and starts reading the missing ones on the reader
+        threads -> (slot ids i32[T, 10], pending reads for finish()). The slots are final at once; their contents are
+        only after finish()."""
         need = np.unique(ids)
         assert len(need) <= self.n, f"cache of {self.n} slots < {len(need)} experts needed by one block"
         out = {}
@@ -86,7 +101,6 @@ class ExpertCache:
                 self.map.move_to_end(k)
                 self.hits += 1
                 out[int(e)] = s
-        t0 = time.perf_counter()
         reads = []
         for e in need:
             if int(e) in out:
@@ -102,13 +116,11 @@ class ExpertCache:
             reads.append((s, (mi * self.info["n_expert"] + int(e)) * FOLD.SLOT))
             self.map[(mi, int(e))] = s
             out[int(e)] = s
-        for n in self.readers.map(self._read, reads):
-            assert n == FOLD.SLOT, n
-        self.read_s += time.perf_counter() - t0
+        pending = [self.readers.submit(self._read, r) for r in reads]
         lut = np.zeros(int(need.max()) + 1, np.int32)
         for e, s in out.items():
             lut[e] = s
-        return lut[ids]
+        return lut[ids], pending
 
 
 class Mn5:
@@ -246,21 +258,18 @@ class Mn5:
 
         route_next = (i + 1) in self.moe_index
 
-        def fn(s, pos, *rest):
-            s = body(s, pos, *rest)
+        def finish(s):
             return (s, *self._route(s, i + 1)) if route_next else s
 
-        def body(s, pos, *rest):
-            st, rest = (rest[:2], rest[2:]) if gdp else (rest[:3], rest[3:])
+        def mix(s, pos, st):
             a = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_attn_read.weight"), self.c(p + "attn_norm.weight"), EPS)
-            s = F.mn5_hc_write_f32_gpu(s, diag["attn"], self.c(p + "hc_attn_write.weight"), mixer(a, pos, st))
-            if not (moe or dense):
-                return s
+            return F.mn5_hc_write_f32_gpu(s, diag["attn"], self.c(p + "hc_attn_write.weight"), mixer(a, pos, st))
+
+        def ffn(s, sc=None, slots=None, wts=None, pool=None):
             f = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_ffn_read.weight"), self.c(p + "ffn_norm.weight"), EPS)
             if dense:
                 u = self._q80(F.mn5_relu2c_f16_gpu(self._q80(f, p + "ffn_up.weight")), p + "ffn_down.weight")
             else:
-                sc, slots, wts, pool = rest
                 shared = self._q80(F.mn5_relu2c_f16_gpu(self._q80(f, p + "ffn_up_shexp.weight")), p + "ffn_down_shexp.weight")
                 z = self._q80(sc, p + "ffn_latent_down.weight")
                 sl = lk.ops.to_gpu(slots)
@@ -277,8 +286,15 @@ class Mn5:
         else:
             types += [lk.MutableType(lk.f16, [P, 256]), lk.MutableType(lk.f16, [P, 256]), lk.MutableType(lk.f16, [P, 128])]
         if moe:
-            types += [lk.TensorType(lk.f16, [T, 3072]), lk.TensorType(lk.i32, [T, 10]), lk.TensorType(lk.f32, [T, 10]),
-                      lk.TensorType(lk.u8, [self.cache.n, FOLD.SLOT])]
+            # two graphs: the mixer runs while the block's experts are read (the router ran in the previous graph)
+            self._compile(("mix", i), lambda s, pos, *st: mix(s, pos, st), types)
+            return self._compile(("ffn", i), lambda s, *r: finish(ffn(s, *r)), [
+                self._streams_t(), lk.TensorType(lk.f16, [T, 3072]), lk.TensorType(lk.i32, [T, 10]),
+                lk.TensorType(lk.f32, [T, 10]), lk.TensorType(lk.u8, [self.cache.n, FOLD.SLOT])])
+
+        def fn(s, pos, *st):
+            s = mix(s, pos, st)
+            return finish(ffn(s) if dense else s)
         return self._compile(("block", i), fn, types)
 
     def _head(self):
@@ -297,20 +313,22 @@ class Mn5:
         lk = self.lk
         ids = np.asarray(ids, np.int64)
         assert pos + len(ids) <= self.capacity, "context capacity exceeded"
-        s = self._embed()(lk.from_numpy(ids))
+        s = self._exe["embed"](lk.from_numpy(ids))
         p = lk.from_numpy(np.array([pos], np.int64))
         routed = None
         for i in range(self.n_layer):
-            args = [s, p, *self.state[i]]
             if i in self.moe_index:
                 ids_t, wts, sc = routed
-                slots = self.cache.slots(self.moe_index[i], ids_t.numpy())
-                args += [sc, lk.from_numpy(slots), wts, self.cache.pool]
-            out = self._block(i)(*args)
+                slots, pending = self.cache.begin(self.moe_index[i], ids_t.numpy())
+                s = self._exe[("mix", i)](s, p, *self.state[i])  # releases the GIL: the reads progress meanwhile
+                self.cache.finish(pending)
+                out = self._exe[("ffn", i)](s, sc, lk.from_numpy(slots), wts, self.cache.pool)
+            else:
+                out = self._exe[("block", i)](s, p, *self.state[i])
             s, routed = (out[0], out[1:]) if (i + 1) in self.moe_index else (out, None)
             if hook is not None:
                 hook(i, s)
-        return self._head()(s).numpy()
+        return self._exe["head"](s).numpy()
 
     def greedy(self, ids, max_new: int, chunk: int = 1024, eos=(2,)) -> list[int]:
         ids = np.asarray(ids, np.int64)
