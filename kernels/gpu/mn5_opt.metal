@@ -359,6 +359,33 @@ struct LkMn5Mx4LoaderB {
     }
   }
   METAL_FUNC void next() thread { k0 += BK; }
+  // split form (register prefetch): fetch() issues step k0's device loads into registers, store() dequantizes them
+  uint2 wr[NP];
+  uchar er[NP];
+  METAL_FUNC void fetch() thread {
+    if (!live) return;
+    LKM_UNROLL
+    for (short j = 0; j < NP; ++j) {
+      wr[j] = *reinterpret_cast<const device uint2*>(q + size_t(j * (NTH / CPR)) * (K / 2) + k0 / 2);
+      er[j] = e[size_t(j * (NTH / CPR)) * (K / 32) + k0 / 32];
+    }
+  }
+  METAL_FUNC void store() thread {
+    if (!live) return;
+    LKM_UNROLL
+    for (short j = 0; j < NP; ++j) {
+      const float s = lk_mn5_e8m0(er[j]) * pre;
+      threadgroup half* d = dst + j * (NTH / CPR) * LDB;
+      LKM_UNROLL
+      for (short h = 0; h < 2; ++h) {
+        const uint v = h == 0 ? wr[j].x : wr[j].y;
+        const float2 a = lk_mn5_fp4x2(v) * s, b = lk_mn5_fp4x2(v >> 4) * s;
+        const float2 c = lk_mn5_fp4x2(v >> 8) * s, dd = lk_mn5_fp4x2(v >> 12) * s;
+        *reinterpret_cast<threadgroup half4*>(d + h * 8) = half4(a.x, b.x, c.x, dd.x);
+        *reinterpret_cast<threadgroup half4*>(d + h * 8 + 4) = half4(a.y, b.y, c.y, dd.y);
+      }
+    }
+  }
 };
 
 // Grouped expert GEMM: one tile = up to BM routed rows of one expert x BN output columns (weight-stationary: the
@@ -367,7 +394,8 @@ struct LkMn5Mx4LoaderB {
 // (unweighted). WM x WN simdgroups; a simdgroup whose 8-row slab is all padding skips the MMA (8-row granularity:
 // ~10 routed rows per expert at 512 rows padded to 16 before). Grid (N / BN, max tiles); tiles past ntiles exit;
 // padded rows load zeros and are never stored.
-template <bool UP, int BM, int BN, int WM, int WN, int BK = 32>
+// PF: register prefetch (step k + 1's device loads issued before step k's MMA)
+template <bool UP, int BM, int BN, int WM, int WN, int BK = 32, bool PF = false>
 [[kernel]] void lk_mn5_moe_grouped(
     const device half* A [[buffer(0)]], const device uchar* pool [[buffer(1)]], const device int* perm [[buffer(2)]],
     const device int4* tiles [[buffer(3)]], const device int* ntiles [[buffer(4)]], device half* H [[buffer(5)]],
@@ -403,13 +431,37 @@ template <bool UP, int BM, int BN, int WM, int WN, int BK = 32>
             aok[u] ? *reinterpret_cast<const device half4*>(ap[u] + k0) : half4(0.0h);
   };
   const bool live = int(sgi / WN) * 8 < rows;  // simdgroups whose rows are all padding skip the MMA
-  for (int k0 = 0; k0 < K; k0 += BK) {
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    loadA(k0, As);
-    lb.load();
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    if (live) acc.mma(As, Bs);
-    lb.next();
+  if (PF) {  // register prefetch: step k + 1's device loads are in flight during step k's MMA
+    half4 ar_[AP];
+    auto fetchA = [&](int k0) {
+      LKM_UNROLL
+      for (int u = 0; u < AP; ++u) ar_[u] = aok[u] ? *reinterpret_cast<const device half4*>(ap[u] + k0) : half4(0.0h);
+    };
+    fetchA(0);
+    lb.fetch();
+    for (int k0 = 0; k0 < K; k0 += BK) {
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      LKM_UNROLL
+      for (int u = 0; u < AP; ++u)
+        if (ar + u * (NTH / AC) < BM) *reinterpret_cast<threadgroup half4*>(As + (ar + u * (NTH / AC)) * LDA + ac) = ar_[u];
+      lb.store();
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      if (k0 + BK < K) {
+        lb.next();
+        fetchA(k0 + BK);
+        lb.fetch();
+      }
+      if (live) acc.mma(As, Bs);
+    }
+  } else {
+    for (int k0 = 0; k0 < K; k0 += BK) {
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      loadA(k0, As);
+      lb.load();
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      if (live) acc.mma(As, Bs);
+      lb.next();
+    }
   }
   LKM_UNROLL
   for (short i = 0; i < gk::mma_t::TM; ++i) {
@@ -437,13 +489,25 @@ template <bool UP, int BM, int BN, int WM, int WN, int BK = 32>
   lk_mn5_moe_grouped<false, BM, BN, WM, WN, BK>(const device half*, const device uchar*, const device int*,                 \
                                         const device int4*, const device int*, device half*, device float*, uint,    \
                                         uint, uint3);
+#define LK_MN5_GROUPED_PF(BM, BN, WM, WN, BK)                                                                            \
+  template [[host_name("lk_mn5_moe_grouped_up_" #BM "_" #BN "_" #WM "_" #WN "_" #BK "_pf")]] [[kernel]] void              \
+  lk_mn5_moe_grouped<true, BM, BN, WM, WN, BK, true>(const device half*, const device uchar*, const device int*,                  \
+                                       const device int4*, const device int*, device half*, device float*, uint,     \
+                                       uint, uint3);                                                                 \
+  template [[host_name("lk_mn5_moe_grouped_down_" #BM "_" #BN "_" #WM "_" #WN "_" #BK "_pf")]] [[kernel]] void            \
+  lk_mn5_moe_grouped<false, BM, BN, WM, WN, BK, true>(const device half*, const device uchar*, const device int*,                 \
+                                        const device int4*, const device int*, device half*, device float*, uint,    \
+                                        uint, uint3);
 // raced in one process 12-20 (up + down ms at T 512 / 1024; BM x BN, WM x WN simdgroups, BK): 16x64 2x4 BK64 14.7 /
 // 25.4; 32x64 4x2 BK64 17.6 / 23.2; the old 16x64 2x2 BK32 without the padding-slab skip 16.4 / 28.6; 4-simdgroup
 // and 128-column tiles, BK 32 on 8 simdgroups, 16-simdgroup tiles, 16 x 32 per simdgroup (llama.cpp's and MLX's
 // shapes: 17-24 ms at 512), half fragments (no change), half-math dequant (+1.7 %, subnormal flush), a double-
 // buffered K loop and a hand-written 8x8-blocked kernel all lost
+// 12-20 22:10-23:00 (same method): register prefetch (PF) 1024 23.26 -> 22.74 (kept on the 32-row tile; 16-row:
+// 14.74 -> 15.23 lost); lost at 512: post-MMA block scaling (raw codes, 19.9), half math gated to exact scales (15.0),
+// 8 loading / 4 or 2 MMA simdgroups (15.9 / 27.1), 16-byte tile stores (no change), BK 32 + PF (18.1), BK 128 (19.6)
 LK_MN5_GROUPED(16, 64, 2, 4, 64)
-LK_MN5_GROUPED(32, 64, 4, 2, 64)
+LK_MN5_GROUPED_PF(32, 64, 4, 2, 64)
 
 // combine: y[t, n] = sum_k wts[t, k] ys[t * 10 + k, n] (k in order, as the decode kernel). Grid (768 / 256, T) x 256.
 kernel void lk_mn5_moe_combine(const device float* ys [[buffer(0)]], const device float* wts [[buffer(1)]],

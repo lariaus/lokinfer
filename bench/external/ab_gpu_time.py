@@ -55,9 +55,18 @@ MODEL = os.environ.get("MODEL", "llama3")
 # ggml_ref.py: the same ops as its model code, run on its Metal backend in this process; GPU time from the same trace).
 # Cases with a llama.cpp builder: MODEL=gemma4 / gemma4moe q qg qkv qkg oq og mlp head moe. Default: MLX.
 REF = os.environ.get("REF", "mlx")
+
+
+def _mn5_options():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from models.mn5.model import MN5_OPTIONS
+    return {k: str(v) for k, v in MN5_OPTIONS.items()}
+
+
 ENC = MODEL == "qwen3-asr-enc"
 _all = (lk.runtime_options("qwen38", "mac-gpu") if MODEL == "qwen38"  # 2026-12-18: the model's tuned settings (f16.q8_splitk)
         else lk.runtime_options("gemma4moe", "mac-gpu") if MODEL == "gemma4moe"  # 2026-12-19: early_commit 0 + work budget
+        else _mn5_options() if MODEL == "mn5"  # 2026-12-20: the MN5 model's settings (models/mn5/model.py MN5_OPTIONS)
         else lk.runtime_options("qwen3_asr" if MODEL.startswith("qwen3-asr") else "llama3", "mac-gpu") if MODEL != "gemma4" else {})
 opts = {k: v for k, v in _all.items() if not k.startswith("model.") and ":" not in k}  # "encoder:" keys: another graph's
 if ENC:  # the encoder graph is compiled with its scoped keys over the unscoped ones
@@ -734,6 +743,53 @@ def make_g4moex(t, pos):
         mod(*a)
         C.gpu_sync()
     return (f_ref or f_mlx), f_own
+
+
+def make_mn5x(t):
+    """Mistral 5 Nano routed experts (MN5.13, 2026-12-20, MODEL=mn5 CASE experts, ROWS = T): T tokens x top-10 of 512
+    MXFP4 experts (latent 768 -> 4096, clamped relu^2, 4096 -> 768, weighted sum), uniform random routing (~10 rows per
+    expert at T 512). Ours = mn5_moe_experts_opt (the model's op, expert slots in the streaming pool layout of
+    models/mn5/fold.py); MLX = gather_qmm mode mxfp4 over the SAME bytes (nibbles as uint32, E8M0 scales) with indices
+    sorted (mlx-lm SwitchGLU's path), the activation compiled, then the weighted sum. Scale codes 118..123 as the L1
+    cell (bench/models/mn5_l1.py)."""
+    from models.mn5 import fold as FD
+    E, K10, LAT, FFX = 512, 10, FD.LATENT, FD.EXP_FF
+    rng = np.random.default_rng(t + 7)
+    pool = rng.integers(0, 256, size=(E, FD.SLOT), dtype=np.uint8)
+    o_dn = FD.UP_Q + FD.UP_S
+    pool[:, FD.UP_Q:o_dn] = rng.integers(118, 124, (E, FD.UP_S), np.uint8)
+    pool[:, o_dn + FD.DN_Q:] = rng.integers(118, 124, (E, FD.DN_S), np.uint8)
+    ids = np.stack([rng.choice(E, K10, replace=False) for _ in range(t)]).astype(np.int32)
+    wts = (rng.random((t, K10)) * 0.3).astype(np.float32)
+    z = (rng.standard_normal((t, LAT)) * 0.5).astype(np.float16)
+    a = [lk.from_numpy(v, device="gpu") for v in (z, pool, ids, ids, wts)]
+    mod = lk.compile(lambda z_, p_, i_, s_, w_: F.mn5_moe_experts_opt_f16_gpu(z_, p_, i_, s_, w_),
+                     input_types=[T(v) for v in a], options=opts)
+    _save_lkm(mod, a)
+
+    def f_own():
+        mod(*a)
+        C.gpu_sync()
+    u32 = lambda b, n: mx.array(np.ascontiguousarray(b).view(np.uint32).reshape(E, n, -1))
+    up = (u32(pool[:, :FD.UP_Q], FFX), mx.array(np.ascontiguousarray(pool[:, FD.UP_Q:o_dn]).reshape(E, FFX, -1)))
+    dn = (u32(pool[:, o_dn:o_dn + FD.DN_Q], LAT), mx.array(np.ascontiguousarray(pool[:, o_dn + FD.DN_Q:]).reshape(E, LAT, -1)))
+    del pool
+    act = mx.compile(lambda v: mx.square(mx.maximum(16.0 * mx.tanh(v.astype(mx.float32) / 16.0), 0.0)).astype(mx.float16),
+                     shapeless=True)
+    mz, mi, mw = mx.array(z), mx.array(ids), mx.array(wts)
+    mx.eval(mz, mi, mw, *up, *dn)
+    gq = lambda x, w, ii: mx.gather_qmm(x, *w, rhs_indices=ii, transpose=True, group_size=32, bits=4, mode="mxfp4",
+                                        sorted_indices=True)
+
+    def f_mlx():
+        fl = mi.flatten()
+        order = mx.argsort(fl)
+        inv = mx.argsort(order)
+        x, ii = mx.expand_dims(mz, -2)[order // K10], fl[order]
+        y = gq(act(gq(x, up, ii)), dn, ii)
+        y = mx.unflatten(y[inv], 0, mi.shape).squeeze(-2)
+        mx.eval((mx.expand_dims(mw, -1) * y.astype(mx.float32)).sum(-2))
+    return f_mlx, f_own
 
 
 def make_g4ffn(m):
@@ -1987,6 +2043,8 @@ def make(m):
         return make_g4moe(m)
     if MODEL == "gemma4moe" and case == "ffn":
         return make_g4ffn(m)
+    if MODEL == "mn5" and case == "experts":
+        return make_mn5x(m)
     if MODEL == "gemma4moe" and case == "moex":
         return make_g4moex(*m)
     if MODEL == "gemma4moe" and case == "emb":

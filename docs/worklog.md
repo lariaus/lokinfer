@@ -3093,3 +3093,8 @@ Night (phone back, autonomous):
   flipped). Raced in one process: double buffering, half dequant, blocked + 8-expert kernels, 16 x 32 per simdgroup
   shapes all lost. latent_down 512 flipped (0.97) with the q8 64 x 32 tile from n >= 512 (new f16.q8_tile_small
   form 64x32@N, MN5 default option); q8 blast radius all wins; q8 tests + model test.
+- 22:06-22:23 MN5.13 experts: research agent (llama.cpp mul_mm_id, gpt-oss Metal moematmul, MLX fp_quantized);
+  MLX experts reference in ab_gpu_time.py (MODEL=mn5 CASE experts, same MXFP4 bytes, outputs checked: rel rms 5e-4):
+  ours wins T 1..1024 after moving the decode/grouped crossover from T 8 to 32 (T 16: 1.40 -> 0.91 of MLX).
+  Register prefetch kept on the 32-row tile (1024: -2.2 %); six other variants lost at 512 (in-process races).
+  MN5 kernel tests 58 passed; MN5 model test 3 passed (22:08); L1 re-recorded 22:23.

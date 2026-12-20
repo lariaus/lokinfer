@@ -177,3 +177,23 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
 - latent_down (q8_0, 512 rows): the 64 x 32 small tile beat the default 32-row tile from n >= 512; added as
   `f16.q8_tile_small = 64x32@N` (64 x 32 only when n >= N) and made an MN5 default option: 0.97. Every q8 cell at
   every shape still wins with it.
+
+## Experts: MLX reference, decode crossover, register prefetch (2026-12-20, 22:06-22:23)
+
+- MLX reference: `gather_qmm(mode="mxfp4")` reads the same bytes as our expert slots (E2M1 nibbles packed as uint32,
+  E8M0 scales per 32), so both engines run on one pool (bench/external/ab_gpu_time.py MODEL=mn5 CASE experts; indices
+  sorted like mlx-lm's SwitchGLU, the clamped relu^2 compiled, the weighted sum included). Outputs agree (rel rms 5e-4).
+- At T 16 / 24 / 32 the grouped kernel lost to MLX (1.40 / 1.26 / 1.14): ~160-320 routes over 512 experts is ~1 row
+  per expert, so every 16-row slab is mostly padding. The per-token decode kernels win there (0.91 each); at 48 the
+  grouped kernel is ahead again. Crossover moved from T 8 to T 32.
+- ours / MLX now: T 1 0.72, 8 0.90, 16 0.91, 32 0.91, 128 0.57, 512 0.72, 1024 0.69.
+- Register prefetch (the next K step's weights, scales and A rows loaded into registers before the current MMA, the
+  dequant + threadgroup store after the next barrier; llama.cpp's mul_mm loop has the same order): 32-row tile at
+  1024 rows 23.26 -> 22.74 ms (kept); 16-row tile at 512 rows 14.74 -> 15.23 (not used there).
+- Lost at 512 (in-process interleaved races, ms vs 14.7):
+  - raw codes into the MMA, block scale applied to each 32-K partial afterwards: 19.9 (59 vs 37 registers, and each
+    block's MMA result is waited on before the next);
+  - packed half math for the dequant when the block scale keeps every product exact in f16: 15.0;
+  - 8 simdgroups loading, only 4 / 2 doing the MMA on wider tiles: 15.9 / 27.1;
+  - one 16-byte threadgroup store per 8 values: no change; BK 32 + prefetch 18.1; BK 128 19.6.
+  - Not a subnormal slow path: biasing the codes into normal halves timed the same.

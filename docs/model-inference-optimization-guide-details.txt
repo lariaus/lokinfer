@@ -969,6 +969,14 @@ one-off variants produced ~4 % while the real cause stayed hidden; what finally 
     and let all heads use it (one threadgroup per row, MMA for S and P V); more simdgroups (16) hid the gather
     latency best. Radix select on float scores: the scores of a row share their top bits, so bin the first pass by
     value over [min, max] and run the exact radix passes on the threshold bin only.
+16. MoE expert GEMMs: check the crossover between the per-token (GEMV-style) and the grouped (tiled) kernel against
+    rows per expert, not total tokens: with 512 experts and top-10, 32 tokens is still ~1 row per expert, every tile
+    mostly padding (MN5: moving the crossover from T 8 to 32 turned 1.40 / 1.14 of MLX into 0.91). Race a shared
+    reference (MLX on the same bytes) across T 1..1024 to find such holes; L1 cells at 1 / 512 / 1024 miss them.
+17. Dequantizing tiled GEMM: issue the next K step's device loads into registers before the current MMA (store and
+    dequantize after the next barrier) instead of a second threadgroup buffer; it helped the larger tile (+2 %) and
+    cost the smaller one. Scaling each 32-K partial product after the MMA instead of dequantizing lost badly (more
+    registers, MMA results waited on every block).
 
 Llama 3 8-bit port (2026-11-17; docs/optimization-diaries/llama3-q8-*.md): the recipe above, per regime and device.
 - Decode GEMV (int8): K-split, 16 bytes per lane, float `s * sum(xq) + b * sum(x)`: 94 % of the Mac's bound from the

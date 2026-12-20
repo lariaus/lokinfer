@@ -160,8 +160,8 @@
     },
     {
      "status": "doing",
-     "title": "MN5.13 L1: every kernel at every shape vs MLX / llama.cpp test-backend-ops",
-     "eta_hours": 2
+     "title": "MN5.13 L1: 81 / 82 won (experts 512 left)",
+     "eta_hours": 1.5
     },
     {
      "status": "todo",

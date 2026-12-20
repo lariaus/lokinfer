@@ -294,7 +294,12 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       simdgroups, MMA skipped on padding slabs; 16-row slabs below 768 rows), experts 512 now 1.045 (16.1 -> 14.7 ms;
       ref split: up 5.89 + down 5.86 + act 2.1 ms); latent_down 512 flipped (0.97, q8 64 x 32 tile from n >= 512 via
       f16.q8_tile_small = 64x32@512, MN5 default; every q8 cell still wins). Lost: double buffering, half-math
-      dequant, blocked and 8-expert-group kernels, llama.cpp / MLX per-simdgroup shapes. Next: experts 512)
+      dequant, blocked and 8-expert-group kernels, llama.cpp / MLX per-simdgroup shapes.
+      22:20: MLX experts reference added (bench/external/ab_gpu_time.py MODEL=mn5 CASE experts: gather_qmm mxfp4 over
+      the same bytes): ours / MLX 0.72 (T 1) / 0.90 (8) / 0.91 (16, was 1.40) / 0.91 (32, was 1.14) / 0.57 (128) /
+      0.72 (512) / 0.69 (1024); decode kernels now up to T 32 (were T 8). Register prefetch on the 32-row tile: 1024
+      23.26 -> 22.74 ms. Lost at 512: post-MMA block scaling, gated half math, role split, 16-byte stores, BK 32 + PF,
+      BK 128. 22:23 record: 81 / 82 won. Open: experts 512 vs llama.cpp (1.045), MLX q8 GEMM refs)
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.

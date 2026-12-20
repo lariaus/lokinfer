@@ -388,15 +388,15 @@ constexpr char kDownBasic[] = "lk_mn5_moe_down";
 
 // experts_opt: z(T, 768) 0-1, pool 2-3, ids (T, 10) 4-5, slots (T, 10) 6-7, wts 8-9, y (T, 768) 10-11; scratch
 // hs (T 10, 4096) 12-13, ys (T 10, 768) 14-15, map (T 10 + 2048, 4) 16-17. bufs: z 0, pool 1, ids 2, slots 3, wts 4,
-// y 5, hs 6, ys 7, map 8. T <= 8: the decode kernels (hs = h in (t, k) order); else map + grouped up / down + combine.
+// y 5, hs 6, ys 7, map 8. T <= 32: the decode kernels (hs = h in (t, k) order); else map + grouped up / down + combine.
 struct ExpertsOptState {
   MTL::ComputePipelineState *upDec, *downDec, *map, *gup, *gdown, *combine, *gup32, *gdown32;
 };
 Status prepareExpertsOpt(PrepareCtx& pc, const Op&, void** state) {
   auto* st = new ExpertsOptState{pc.gpu->pipeline("lk_mn5_moe_up_dec"), pc.gpu->pipeline("lk_mn5_moe_down_dec"),
                                  pc.gpu->pipeline("lk_mn5_moe_map"), pc.gpu->pipeline("lk_mn5_moe_grouped_up_16_64_2_4_64"),
-                                 pc.gpu->pipeline("lk_mn5_moe_grouped_down_16_64_2_4_64"), pc.gpu->pipeline("lk_mn5_moe_combine"), pc.gpu->pipeline("lk_mn5_moe_grouped_up_32_64_4_2_64"),
-                                 pc.gpu->pipeline("lk_mn5_moe_grouped_down_32_64_4_2_64")};
+                                 pc.gpu->pipeline("lk_mn5_moe_grouped_down_16_64_2_4_64"), pc.gpu->pipeline("lk_mn5_moe_combine"), pc.gpu->pipeline("lk_mn5_moe_grouped_up_32_64_4_2_64_pf"),
+                                 pc.gpu->pipeline("lk_mn5_moe_grouped_down_32_64_4_2_64_pf")};
   if (!st->gup32 || !st->gdown32 || !st->upDec || !st->downDec || !st->map || !st->gup || !st->gdown || !st->combine) {
     delete st;
     return Status::error("missing GPU kernel function for mn5_moe_experts_opt_f16_gpu");
@@ -458,8 +458,9 @@ void runExpertsOpt(ExecCtx& ctx, const KernelArgs& a) {
   if (t == 0) return;
   const auto* st = static_cast<const ExpertsOptState*>(a.state);
   GpuContext& g = *ctx.gpu;
-  static const int lkDecMax = getenv("LK_MN5_DEC_MAX") ? atoi(getenv("LK_MN5_DEC_MAX")) : 8;  // debug A/B knob
-  if (t <= lkDecMax) {
+  // decode kernels up to 32 rows (12-20, vs MLX gather_qmm mxfp4 at T 16 / 24 / 32: grouped 1.40 / 1.26 / 1.14, decode
+  // 0.91 / 0.91 / 0.91; at 48 the grouped kernel wins: ~1 routed row per expert below 32 tokens)
+  if (t <= 32) {
     g.beginDispatch();
     bindArg(g, 0, a, 0);
     bindArg(g, 1, a, 1);
