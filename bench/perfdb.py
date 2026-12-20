@@ -96,6 +96,10 @@ DEFAULT_META = {
             "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=8192"],
             "description": "LLM forward pass, MLX microscaling FP4 weights (mlx-community/Llama-3.2-3B-Instruct-bf16 converted with mlx_lm.convert -q --q-mode mxfp4: blocks of 32 FP4 E2M1 values, one E8M0 scale), as the 3B Q8_0 / Q4_K_M cases. iPhone only (iPhone GPU)",
         },
+        "wav2vec2-base-960h": {
+            "cases": ["1s", "5s", "10s", "20s", "30s"],
+            "description": "mono 16 kHz waveform -> frame-level CTC logits + f32 log-probs [T, 32] (Wav2Vec2ForCTC, one forward pass, one attention context; T = 49 / 249 / 499 / 999 / 1499 frames). Real speech segments of the length a forced aligner feeds (one segment <= 30 s). Mac GPU, f16 compute with f32 statistics and f32 outputs (lokinfer); each baseline at its fastest supported precision.",
+        },
         "Kokoro-82M": {
             "cases": ['word', 'real28', 'app47f', 'app47m', 'app59f', 'app59m', 'app71f', 'app71m', 's6f', 's6m', 's9f', 's9m', 'real117', 's20f', 's28f', 'rand510'],
             "description": "ids + style + speed -> audio, one forward pass. appNN{f,m} = real sentences at the p5/median/p95 token length (T = 47/59/71, 3-5 s) of the app's TTS workload, in the app's two voices (f = af_heart, m = am_echo); s6/s9{f,m} = 6 s / 8 s sentences; s20f = a 20 s paragraph; s28f = a real-text near-max chunk (T = 487, 26 s); word = one-word edge (T = 9); real28 / real117 = older short / long cases; rand510 = max context with random ids",

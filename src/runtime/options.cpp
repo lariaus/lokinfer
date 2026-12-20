@@ -110,6 +110,21 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.attn_keys_per_split", "LOKINFER_F16_ATTN_KPS", "model",
        "decode attention (T = 1): keys per split, at most 32 splits; 0 = auto (ceil(n / 128) splits, at most 16; "
        "default)"},
+      {"w2v.gemm", "LOKINFER_W2V_GEMM", "model",
+       "wav2vec2 GEMMs (w2v_gemm / w2v_conv_gemm, f16-exact weights): force one tile for every shape, TILE[:swzS] "
+       "(64x64x16_2x2, 32x64x16_2x2, 32x32x32_2x2, 16x32x32_1x2; swizzle log S); empty = the per-shape table "
+       "(default)"},
+      {"w2v.attn", "LOKINFER_W2V_ATTN", "model",
+       "wav2vec2 flash attention (f16 Q / K / V / P, f32 accumulation and softmax): force one variant (s8_k32_t1, "
+       "s4_k16_t1: s<NS> simdgroups x 8 query rows, k<BK> keys per tile, t1 = K transposed in threadgroup memory); "
+       "empty = the per-shape choice (default)"},
+      {"w2v.ln_simd", "LOKINFER_W2V_LN_SIMD", "model",
+       "wav2vec2 LayerNorm rows: 1 (default) = one simdgroup per row (lk_w2v_ln_rows_768 / _512), 0 = the generic 256-thread "
+       "row kernel"},
+      {"w2v.pos_splits", "LOKINFER_W2V_POS_SPLITS", "model",
+       "wav2vec2 positional conv: force the split-K count 1 / 2 / 4 (empty = 4)"},
+      {"w2v.gemm_shift", "LOKINFER_W2V_GEMM_SHIFT", "model",
+       "wav2vec2 GEMMs: 1 (default) = shifted last row tile (every tile full: the edge-free kernel), 0 = edge tiles"},
       {"f16.steel_small", "LOKINFER_F16_STEEL_SMALL", "model",
        "steel GEMM tile for M < 1024 rows (Mac), BMxBNxBK_WMxWN: 32x32x32_2x2 (default), 32x32x16_2x2, 32x64x16_1x2, "
        "32x64x32_2x2, 64x32x32_2x2, 64x64x16_2x2, 64x64x16_1x2, 64x64x32_2x2"},

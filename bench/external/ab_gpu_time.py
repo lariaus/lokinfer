@@ -24,6 +24,13 @@ usage: <venv with mlx + editable lokinfer>/bin/python bench/external/ab_gpu_time
         cases at these shapes (gateup alone does not chain: FF < D, use mlp) + CASE moe = router + experts (make_g4moe). CASE g4asq | g4agq (ROWS =
         1:POS): the decode attention input + attention (make_g4_attnq: ours attention_qkv_g4_dec from the raw qkv row,
         MLX mlx-lm gemma4_text Attention: rms_norm q / k / v, rope, cache slice update, sdpa).
+  MODEL=wav2vec2: wav2vec2-base-960h opt graph (models/wav2vec2/model.py _graph_opt, f32 activations) vs mlx-audio's
+        model code (stt/models/wav2vec/wav2vec.py + mms head) in fp16 under mx.compile (the recorded fastest reference:
+        fp16-compiled). ROWS = clip seconds (1 / 5 / 10 / 20 / 30 -> T = 49 / 249 / 499 / 999 / 1499 frames). Real
+        checkpoint weights (layer 0) on both sides. CASE fe (conv0 + GroupNorm + GELU + conv1-6 + GELU, chained through a
+        view of the output as the next wave) | fp (LayerNorm + projection) | pos (positional conv + add + LayerNorm) |
+        qkv | mha (qkv -> attention pair; attention = mha minus qkv; not 'attn': the Llama row parser) | out (+ residual + LayerNorm) | fc1 (+ GELU) |
+        fc2 (+ residual + LayerNorm) | head (fc2 -> head pair; head = head minus fc2).
 """
 import json, os, re, shutil, signal, statistics, subprocess, sys, threading, tempfile, time
 from pathlib import Path
@@ -62,6 +69,8 @@ if ENC:  # the encoder graph is compiled with its scoped keys over the unscoped 
 # at CHAIN 48, every kernel unchanged). Measured at Level 2. L1_EARLY_COMMIT=1 keeps the runtime's policy.
 if MODEL == "qwen38" and os.environ.get("L1_EARLY_COMMIT") != "1":
     opts.setdefault("gpu.early_commit", "0")
+if MODEL == "wav2vec2":  # no tuned settings yet; one command buffer per chain as MLX's eval (see the qwen38 note)
+    opts = {} if os.environ.get("L1_EARLY_COMMIT") == "1" else {"gpu.early_commit": "0"}
 opts.update(json.loads(os.environ.get("OURS_OPTS", "{}")))
 if MODEL == "qwen3-asr":
     D, FF, HQ, HKV, EPS = 2048, 6144, 16, 8, 1e-6
@@ -1779,7 +1788,193 @@ def make_embdev(t):
     return f_mlx, f_own
 
 
+def make_w2v(sec):
+    """wav2vec2-base-960h, one op of the opt graph at a clip of `sec` seconds vs mlx-audio's code for it (module doc)."""
+    import mlx.nn as mnn
+    from safetensors.numpy import load_file
+    from lokinfer.graph import current_graph
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from models.wav2vec2 import model as W
+    n_s = sec * 16000
+    lens = [n_s]
+    for k_, s_ in zip(W.CFG.conv_kernel, W.CFG.conv_stride):
+        lens.append((lens[-1] - k_) // s_ + 1)
+    t = lens[-1]
+    ch = int(os.environ["CHAIN"]) if "CHAIN" in os.environ else (
+        (4 if sec <= 1 else 2 if sec <= 5 else 1) if case == "fe" else 16 if t <= 249 else 4 if t <= 999 else 2)
+    sd = _W2V_SD.get("sd") or _W2V_SD.setdefault("sd", W.fold_weights_opt())
+    raw = _W2V_SD.get("raw") or _W2V_SD.setdefault("raw", load_file(str(W.SNAPSHOT / "model.safetensors")))
+    p, q = "wav2vec2.", "wav2vec2.encoder.layers.0."
+    h16 = lambda a: mx.array(np.asarray(a, np.float32).astype(np.float16))  # noqa: E731
+    lin = lambda name: (h16(raw[name + ".weight"]), h16(raw[name + ".bias"]))  # noqa: E731
+    rng = np.random.default_rng(sec)
+    g = lambda a: lk.from_numpy(np.ascontiguousarray(a, dtype=np.float16 if a.dtype == np.float16 else np.float32), device="gpu")  # noqa: E731  (f16-exact GEMM weights stay f16)
+    eps = W.CFG.eps
+    hn = rng.standard_normal((t, 768)).astype(np.float32)
+
+    def ln_m(x, name):
+        return mx.fast.layer_norm(x, h16(raw[name + ".weight"]), h16(raw[name + ".bias"]), eps)
+    if case == "fe":
+        wave = np.load(Path(os.environ.get("W2V_WAVE", "/nonexistent"))) if "W2V_WAVE" in os.environ else None
+        xn = (wave[:n_s] if wave is not None else 0.1 * rng.standard_normal(n_s)).astype(np.float32)
+        xn = (xn - xn.mean()) / np.sqrt(xn.var() + 1e-7)
+        convs = [h16(raw[f"{p}feature_extractor.conv_layers.{i}.conv.weight"].transpose(0, 2, 1)) for i in range(7)]
+        gnm = mnn.GroupNorm(512, 512, affine=True, pytorch_compatible=True)
+        gnm.weight = h16(raw[f"{p}feature_extractor.conv_layers.0.layer_norm.weight"])
+        gnm.bias = h16(raw[f"{p}feature_extractor.conv_layers.0.layer_norm.bias"])
+        x0 = mx.array(xn.astype(np.float16))[None, :, None]
+
+        def mlx_link(x):
+            y = mnn.gelu(gnm(mx.conv1d(x, convs[0], stride=5)))
+            for i in range(1, 7):
+                y = mnn.gelu(mx.conv1d(y, convs[i], stride=W.CFG.conv_stride[i]))
+            return y.reshape(-1)[:n_s].reshape(1, n_s, 1)
+        a = [g(xn), g(sd["conv0.w"]), g(sd["gn.g"]), g(sd["gn.b"])] + [g(sd[f"conv{i}.w"]) for i in range(1, 7)]
+
+        def own_link(x_, w0, gg, gb, *ws):
+            y, st = F.w2v_conv0_stats_f32_gpu(x_, w0, stride=5)
+            y = F.w2v_gn_gelu_f32_gpu(y, F.w2v_gn_affine_f32_gpu(y, st, gg, gb, eps))
+            for i in range(1, 7):
+                y = F.w2v_conv_gemm_f32_gpu(y, ws[i - 1], k=W.CFG.conv_kernel[i], stride=W.CFG.conv_stride[i])
+            return current_graph().view(y, lk.TensorType(lk.f32, [n_s])), y
+        state = [x0]
+    elif case == "fp":
+        xn = rng.standard_normal((t, 512)).astype(np.float32)
+        wm, bm = lin(f"{p}feature_projection.projection")
+
+        def mlx_link(x):
+            y = mx.addmm(bm, ln_m(x, f"{p}feature_projection.layer_norm"), wm.T)
+            return y.reshape(-1)[: t * 512].reshape(t, 512)
+        a = [g(xn), g(sd["fp.ln.g"]), g(sd["fp.ln.b"]), g(sd["fp.w"]), g(sd["fp.b"])]
+
+        def own_link(x_, lg, lb, w_, b_):
+            y = F.w2v_gemm_f32_gpu(F.w2v_ln_rows_f32_gpu(x_, lg, lb, eps), w_, b_)
+            return current_graph().view(y, lk.TensorType(lk.f32, [t, 512])), y
+        state = [mx.array(xn.astype(np.float16))]
+    elif case == "pos":
+        v = raw[f"{p}encoder.pos_conv_embed.conv.weight_v"].transpose(0, 2, 1)   # [768, k, 48] (mlx-audio sanitize)
+        wv, wg = h16(v), h16(raw[f"{p}encoder.pos_conv_embed.conv.weight_g"].reshape(1, -1, 1))
+        pb = h16(raw[f"{p}encoder.pos_conv_embed.conv.bias"])
+
+        def mlx_link(x):
+            w_ = wg * wv / mx.sqrt(mx.sum(mx.power(wv, 2), axis=(0, 2), keepdims=True))
+            y = mx.conv1d(x[None], w_, 1, 64, 1, 16) + pb
+            y = mnn.gelu(y[:, :-1, :])[0]
+            return ln_m(x + y, f"{p}encoder.layer_norm")
+        a = [g(hn), g(sd["pos.v"]), g(sd["pos.s"]), g(sd["pos.b"]), g(sd["enc.ln.g"]), g(sd["enc.ln.b"])]
+
+        def own_link(h_, pv, ps, pb_, lg, lb):
+            y = F.w2v_pos_ln_f32_gpu(F.w2v_group_pad_f32_gpu(h_, 16, 64), pv, ps, pb_, h_, lg, lb, 128, eps)
+            return y, y
+        state = [mx.array(hn.astype(np.float16))]
+    else:
+        wq, bq = lin(q + "attention.q_proj")
+        wk, bk = lin(q + "attention.k_proj")
+        wv_, bv = lin(q + "attention.v_proj")
+        hd = lambda z: z.reshape(1, t, 12, 64).transpose(0, 2, 1, 3)  # noqa: E731
+
+        def mlx_attn(x, attn=True):
+            qq, kk, vv = mx.addmm(bq, x, wq.T) * 0.125, mx.addmm(bk, x, wk.T), mx.addmm(bv, x, wv_.T)
+            if not attn:
+                return qq, kk, vv
+            o = mx.fast.scaled_dot_product_attention(hd(qq), hd(kk), hd(vv), scale=1.0)
+            return o.transpose(0, 2, 1, 3).reshape(t, 768)
+        if case == "qkv":
+            def mlx_link(x):
+                qq, kk, vv = mlx_attn(x, False)
+                return qq, kk, vv
+            a = [g(hn), g(sd["l0.qkv.w"]), g(sd["l0.qkv.b"])]
+
+            def own_link(x_, w_, b_):  # f16 output (feeds the f16 attention); the next link reads its bytes as f32
+                y = F.w2v_gemm_f32_gpu(x_, w_, b_, out_f16=True)
+                return current_graph().view(y, lk.TensorType(lk.f32, [t, 768])), y
+        elif case == "mha":
+            mlx_link = mlx_attn
+            a = [g(hn), g(sd["l0.qkv.w"]), g(sd["l0.qkv.b"])]
+
+            def own_link(x_, w_, b_):  # the bias rides the qkv GEMM's epilogue
+                y = F.w2v_flash_attn_gpu(F.w2v_gemm_f32_gpu(x_, w_, b_, out_f16=True), 12)
+                return y, y
+        elif case in ("out", "fc2", "head"):
+            # Every link's GEMM input depends on the previous link (a fixed GEMM input lets mx.compile's CSE compute it
+            # once: out read 2.3-5.3x, 12:15): out = LN(h + out_proj(h)); fc2 = the layer's FFN pair fc1 + GELU ->
+            # fc2 + residual + LN (fc2 = this row minus the fc1 row); head = an out link -> head (head = minus out).
+            wo, bo = lin(q + ("feed_forward.output_dense" if case == "fc2" else "attention.out_proj"))
+            w1, b1 = lin(q + "feed_forward.intermediate_dense")
+            wh, bh = lin("lm_head")
+            lnn = q + ("final_layer_norm" if case == "fc2" else "layer_norm")
+            kept = []
+
+            def mlx_link(hh):
+                f = mnn.gelu(mx.addmm(b1, hh, w1.T)) if case == "fc2" else hh
+                y = ln_m(hh + mx.addmm(bo, f, wo.T), lnn)
+                if case == "head":
+                    kept.append(mx.addmm(bh, y, wh.T))
+                return y
+            pre, lnk = ("l0.fc2", "l0.ln2") if case == "fc2" else ("l0.out", "l0.ln1")
+            a = [g(hn), g(sd[pre + ".w"]), g(sd[pre + ".b"]), g(sd[lnk + ".g"]), g(sd[lnk + ".b"]),
+                 g(sd["l0.fc1.w"]), g(sd["l0.fc1.b"]), g(sd["head.w"]), g(sd["head.b"])]
+            heads = []
+
+            def own_link(h_, w_, b_, lg, lb, w1_, b1_, hw, hb):
+                f_ = F.w2v_gemm_f32_gpu(h_, w1_, b1_, act="gelu_erf") if case == "fc2" else h_
+                y = F.w2v_ln_rows_f32_gpu(F.w2v_gemm_f32_gpu(f_, w_, b_, residual=h_), lg, lb, eps)
+                if case == "head":
+                    heads.extend(F.w2v_ctc_head_mma_f32_gpu(y, hw, hb))  # (logits, log-probs)
+                return y, y
+        elif case == "fc1":
+            w1, b1 = lin(q + "feed_forward.intermediate_dense")
+
+            def mlx_link(x):
+                y = mnn.gelu(mx.addmm(b1, x, w1.T))
+                return y.reshape(-1)[: t * 768].reshape(t, 768)
+            a = [g(hn), g(sd["l0.fc1.w"]), g(sd["l0.fc1.b"])]
+
+            def own_link(x_, w_, b_):
+                y = F.w2v_gemm_f32_gpu(x_, w_, b_, act="gelu_erf")
+                return current_graph().view(y, lk.TensorType(lk.f32, [t, 768])), y
+        else:
+            raise SystemExit(f"MODEL=wav2vec2: unknown CASE {case}")
+        state = [mx.array(hn.astype(np.float16))]
+
+    def mlx_chain(x):
+        outs = []
+        for _ in range(ch):
+            r = mlx_link(x)
+            if isinstance(r, tuple):  # qkv: the chain feeds q (t x 768) to the next link
+                outs += list(r[1:])
+                r = r[0]
+            x = r
+        if case == "head":
+            outs += kept[-ch:]
+        return [x] + outs
+    mfn = mx.compile(mlx_chain) if os.environ.get("MLX_COMPILE", "1") == "1" else mlx_chain
+
+    def f_mlx():
+        mx.eval(*mfn(state[0]))
+
+    def own(*xs):
+        xs = list(xs)
+        heads.clear() if case == "head" else None
+        for _ in range(ch):
+            xs[0], last = own_link(*xs)
+        return (last, *heads) if case == "head" else last
+    mod = lk.compile(own, input_types=[T(v) for v in a], options=opts)
+    _save_lkm(mod, a)
+    print(f"wav2vec2 {case} {sec} s: T {t}, conv lengths {lens[1:]}, CHAIN {ch}", flush=True)
+
+    def f_own():
+        mod(*a)
+        C.gpu_sync()
+    return f_mlx, f_own
+
+
+_W2V_SD = {}
+
+
 def make(m):
+    if MODEL == "wav2vec2":
+        return make_w2v(m)
     if MODEL == "qwen38" and case == "gdn":
         return make_q38_gdn(m)
     if MODEL == "qwen38" and case.startswith("q38s:"):

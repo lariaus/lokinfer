@@ -1287,3 +1287,46 @@ It pays only when the tail fits the producer's threadgroup. A row-wide norm does
 (+14..16 us), because the norm's own dispatch spreads it over 704 threads with one memory latency per phase. Batching
 the tail's loads to hide that latency raised the whole grid's registers from 62 to 82 GPRs (832 -> 576 threads per
 threadgroup).
+
+- (2026-12-20, wav2vec2) Precision before speed on encoder models: check the WORST FRAME of every long real fixture,
+  not only aggregate errors. On wav2vec2-base one frame of a 30 s clip was chaotic (gradient norm 87 vs ~2 elsewhere;
+  1e-3 f16 noise -> 1.4 logits), so f16 activations anywhere broke the rule; all-f32 activations cost little on Apple
+  GPUs (matrix rate f32 ~ f16 per cycle; registers and bandwidth are the real cost).
+- (2026-12-20, wav2vec2) Time-major strided conv1d = a GEMM with lda = stride x Cin and K = k x Cin on the input
+  itself (a window's rows are contiguous; overlapping rows, no im2col copy). A grouped conv becomes per-group GEMMs
+  of the same kind after a group-major zero-padded copy ([G][T + 2 pad][Cg], lda = Cg, K = k Cg).
+- (2026-12-20, wav2vec2) MMA kernels: never keep arrays of simdgroup_matrix objects alive across loops (32 spill ops,
+  2.4x slower attention); keep float2 register fragments and build the simdgroup_matrix per MMA (lk_mma.h). Run
+  `prof-lokinfer metal --metallib <the editable install's lokinfer.metallib> regs` on every new kernel: the default
+  metallib (build/) can be stale.
+- (2026-12-20, wav2vec2) Before any precision trade on weights, test whether the checkpoint is ALREADY exact in the
+  narrower type: every tensor of wav2vec2-base-960h is f16-representable, so f16 weight storage is lossless (half the
+  weight bytes, f16 B tiles in threadgroup memory, f32 activations and accumulation unchanged).
+- (2026-12-20, wav2vec2) Weight-normed convs: w = g v / ||v|| per kernel tap. Keep v in its exact narrow type and
+  apply the per-tap scale to each tap's partial sum inside the MMA tile (a tap = whole k-iterations when the group
+  width is a multiple of BK) instead of storing the inexact folded f32 weight: half the weight read, no precision
+  cost.
+- (2026-12-20, wav2vec2) Shifted last row tile: start the last row block at M - BM (it rewrites a few rows with
+  identical values) so every threadgroup runs the unguarded full-tile path; one dispatch, 5-15 % on every large-M
+  GEMM. Not allowed when D aliases the residual input. A separate edge dispatch lost (a second dependent K walk).
+- (2026-12-20, wav2vec2) Few output tiles x long K (a grouped conv at short inputs: 16 groups x 2 row tiles, K 6144)
+  is latency-bound: split-K the walk and fuse the partial reduce into the next row-wise op (bias + GELU + residual +
+  LayerNorm, a simdgroup per row): 1.07 -> 0.39 vs the reference at 1 s.
+- (2026-12-20, wav2vec2) f32 flash attention on Apple GPUs: when both kernels are ALU-bound at similar utilization and
+  do the same MMA count, look at INTEGER instructions in the loop (static disassembly, prof-lokinfer metal regs /
+  lines): ours rebuilt every fragment address in the key loop (153 integer adds per 32-key tile vs ~40 in the
+  reference), and integer adds share the FP32 pipes. Hoisting one base pointer per lane + compile-time offsets and
+  peeling the tail tile turned 30 s attention from 1.09 to 0.95 of the reference. More simdgroups sharing one staged
+  K / V tile (8 x 8 rows) also beat 4; staging K and V through one shared buffer (3 barriers) lost.
+- (2026-12-20, wav2vec2) Thermal pressure 2 (notifyutil com.apple.system.thermalpressurelevel) triples GPU time on
+  both engines and makes interleaved ratios swing +-15 %: record the level per row and re-measure deciding cells.
+
+- Register count can be a cliff, not a slope (wav2vec2 attention, M2 Max, 2026-12-20): the f32 flash-attention
+  kernel at 68 GPRs runs 768 threads per core = 3 threadgroups of 256; every exact, instruction-saving change tried
+  next (row sums reduced once at the end, idle-simdgroup skip, 16-bit threadgroup indices, one 128-bit load per two
+  fragments) added 1-35 GPRs, fell to 2 threadgroups per core and lost 3-10 %. Before racing a change, read the
+  register count (`prof-lokinfer metal regs`): if it crosses the next threads-per-core step, fix that first or drop
+  the change.
+- Read the reference's kernel name in its counters trace before comparing (`prof-lokinfer trace ext:...`): the
+  wav2vec2 reference ran steel_attention_float16 (f16 K / V staging) against our f32 kernel, which explains a gap
+  that equal instruction counts did not.

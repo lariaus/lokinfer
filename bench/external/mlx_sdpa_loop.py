@@ -5,7 +5,10 @@ kernels, so both can be compared side by side). Run with an interpreter that has
 (LOKINFER_MLX_PYTHON).
 
     python mlx_sdpa_loop.py T POS QH KVH HD
+
+Env LOKINFER_MLX_SDPA_MASK=none: full (non-causal) attention, e.g. an encoder (wav2vec2).
 """
+import os
 import sys
 import time
 
@@ -22,8 +25,11 @@ scale = hd ** -0.5
 # last query with the last key, which is exactly this when the cache holds pos + t keys
 
 
+MASK = None if os.environ.get("LOKINFER_MLX_SDPA_MASK") == "none" else "causal"
+
+
 def call():
-    o = mx.fast.scaled_dot_product_attention(q, k, v, scale=scale, mask="causal")
+    o = mx.fast.scaled_dot_product_attention(q, k, v, scale=scale, mask=MASK)
     mx.eval(o)
 
 

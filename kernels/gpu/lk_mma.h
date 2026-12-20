@@ -184,7 +184,10 @@ struct BlockMMA {
     Ctile.clear();
   }
 
-  METAL_FUNC void mma(const threadgroup T* As, const threadgroup T* Bs) thread {
+  // TBs: the staged B tile's type (default T); a half B tile with float A (wav2vec2's f16-exact weights) converts in
+  // the fragment loads
+  template <typename TBs = T>
+  METAL_FUNC void mma(const threadgroup T* As, const threadgroup TBs* Bs) thread {
     As += a_off;
     Bs += b_off;
     LKM_UNROLL

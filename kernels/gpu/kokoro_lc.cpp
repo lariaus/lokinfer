@@ -921,6 +921,8 @@ void registerGpuKokoroKernels() {
                   destroyGemmSteel});
   registerKernel({"gemm_steel_bias_gelu_f32_gpu", Device::Gpu, prepareGemmSteel<false>,
                   runGemmSteel<false, true, 1, false>, destroyGemmSteel});
+  registerKernel({"gemm_steel_bias_gelu_erf_f32_gpu", Device::Gpu, prepareGemmSteel<false>,
+                  runGemmSteel<false, true, 3, false>, destroyGemmSteel});
   registerKernel({"gemm_steel_bias_res_f32_gpu", Device::Gpu, prepareGemmSteel<false>,
                   runGemmSteel<false, true, 0, true>, destroyGemmSteel});
   registerKernel({"gemm_steel_bias_relu_f32_gpu", Device::Gpu, prepareGemmSteel<false>,

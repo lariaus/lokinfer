@@ -6153,6 +6153,20 @@ Practical points that cost hours when missed:
   after the grant, and log the paste outcome per take (posted to <app> / clipboard only) so it is visible at once.
 - A baseline row is silently missing the weights-identity check -> the harness app never sent its hash; make the bench
   reject a baseline without a hash rather than skip the assertion.
+- CTC encoder (wav2vec2-base) log-probs differ from the reference on quiet clips -> the waveform was
+  normalized twice (once by the caller, once by the feature extractor) or with the biased variance; normalize exactly
+  once per waveform with the population variance (`(x - mean) / sqrt(var + 1e-7)`).
+- Positional conv output off by a few percent with f16 weights -> the weight-norm was folded into a rounded f16 weight.
+  Keep `v` (f16-exact in the checkpoint) and apply the per-tap scale `g[k] / ||v[:, :, k]||` in f32 inside the kernel.
+- A "lossless" f16 weight store changes the logits -> check every tensor round-trips through f16 bit-exactly before
+  choosing it (wav2vec2-base-960h: all do; a fine-tuned copy may not).
+- A frame count off by one vs the reference -> the conv stack length formula was applied on padded input; use
+  `floor((L - k) / s) + 1` per layer on the valid samples only (1 s -> 49 frames, 30 s -> 1499).
+- An attention kernel loses at long T although its tile math matches the reference's -> integer address arithmetic
+  per key tile (integer adds share the FP32 pipes): hoist base pointers with constant offsets and peel the tail tile
+  so the main loop has no bounds checks (`prof-lokinfer metal regs` / `lines` show the iadd count).
+- Race ratios swing 10-15 % between two runs of the same code -> thermal pressure (`notifyutil -g
+  com.apple.system.thermalpressurelevel` > 0); GPU time can triple. Only record at level 0.
 
 ## Overall planning / implementation process
 

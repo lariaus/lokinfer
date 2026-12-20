@@ -1,6 +1,6 @@
 {
- "measurements": 1347,
- "last_update": "2026-12-19T11:56:37",
+ "measurements": 1357,
+ "last_update": "2026-12-20T11:56:28",
  "total": {
   "won": 343,
   "total": 365
@@ -177,6 +177,12 @@
    "model": "Gemma-4-26B-A4B-it-QAT-Q4_0",
    "won": 8,
    "total": 8
+  },
+  {
+   "section": "models",
+   "model": "wav2vec2-base-960h",
+   "won": 0,
+   "total": 0
   }
  ],
  "card_updated": {
@@ -229,7 +235,8 @@
   "Llama-3.2-1B-Instruct f16 MegaKernel|iPhone GPU": "2026-12-14T04:21:09",
   "Gemma-4-31B-it-QAT-Q4_0|Mac GPU": "2026-12-17T08:34:31",
   "Qwen3.8-27B-UD-Q5_K_M|Mac GPU": "2026-12-19T02:35:41",
-  "Gemma-4-26B-A4B-it-QAT-Q4_0|Mac GPU": "2026-12-19T11:56:37"
+  "Gemma-4-26B-A4B-it-QAT-Q4_0|Mac GPU": "2026-12-19T11:56:37",
+  "wav2vec2-base-960h|Mac GPU": "2026-12-20T11:56:28"
  },
  "configs": {
   "Kokoro-82M": [
@@ -4537,6 +4544,63 @@
     "reference_impl": "llama.cpp",
     "speedup_pct": 32.1,
     "status": "best"
+   }
+  ],
+  "wav2vec2-base-960h": [
+   {
+    "device": "Mac GPU",
+    "case": "1s",
+    "unit": "ms",
+    "lokinfer": null,
+    "lokinfer_impl": null,
+    "reference": 6.1496,
+    "reference_impl": "MLX",
+    "speedup_pct": null,
+    "status": "missing"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "5s",
+    "unit": "ms",
+    "lokinfer": null,
+    "lokinfer_impl": null,
+    "reference": 18.2732,
+    "reference_impl": "torch MPS",
+    "speedup_pct": null,
+    "status": "missing"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "10s",
+    "unit": "ms",
+    "lokinfer": null,
+    "lokinfer_impl": null,
+    "reference": 29.6014,
+    "reference_impl": "torch MPS",
+    "speedup_pct": null,
+    "status": "missing"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "20s",
+    "unit": "ms",
+    "lokinfer": null,
+    "lokinfer_impl": null,
+    "reference": 62.5998,
+    "reference_impl": "torch MPS",
+    "speedup_pct": null,
+    "status": "missing"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "30s",
+    "unit": "ms",
+    "lokinfer": null,
+    "lokinfer_impl": null,
+    "reference": 100.1016,
+    "reference_impl": "MLX",
+    "speedup_pct": null,
+    "status": "missing"
    }
   ]
  }

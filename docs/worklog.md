@@ -2906,3 +2906,55 @@ Night (phone back, autonomous):
 - 10:20: G26X.8 closed by the user ("perf is good enough"). Final recorded state: L1 0 losers, L2 7 / 7, L3 session 2026-12-20T09-28-15 #1 6 / 6 (TTFT 1.27x, TPOT 1.40x vs the best, geomean).
 - 10:22: G26X.9 final checks on e25605b: normal suite + 26B slow tier (forward-pass golden + E2E greedy).
 - 11:05: normal suite 18195 passed / 5295 skipped / 0 failed (38 min); 26B slow tier 16 + 12 passed. G26X closed, dashboard TODO archived (perf/todo-g26x-archive.json), no open item.
+- 11:12: W2V (user): wav2vec2-base-960h CTC port, Mac GPU, all Metal, results on results.html, beat the fastest references. Plan docs/impl-notes/wav2vec2-port-plan.md; todo + dashboard; W2V.1-5 done by ~11:30 (architecture, reference + taps, ops, cases 1/5/10/20/30 s, correctness rule fixed before any lokinfer output); baseline agent launched (W2V.6).
+- ~11:30-11:44: W2V.7 basic graph built and debugged layer by layer: f16 q / k broke layer 11 (scores ~1.9e4) -> f32 q / k; then one chaotic frame on the 30 s clip (885: gradient norm 87 vs ~2, 1 in 6 random 1e-3 perturbations -> > 1.3 logits) -> every activation f32 (weights f16, exact). s30 logits max 1.58 -> 7.6e-3 vs float64. Unused f16 variants of the basic ops deleted.
+- ~11:50: W2V.6 baselines (agent, user narrowed to the 1-2 best): MLX mlx-audio fp16 fastest (30 s ~81 ms), torch MPS sdpa fp16 second (~109 ms); Core AI (per-length ANE compile > 10 min) and Core ML verified only. W2V.7 done (40 op tests); W2V.8 model tests written.
+- ~11:55: W2V.8 done: model tests default tier 27 passed (~40 s), slow + 12 local real windows 8 passed; worst logits max 0.19 (traced to the f16-rounded weight-normed positional conv weight: exact per-tap f32 scale planned in W2V.10). Basic graph needed a 4 GFLOP command-buffer budget + 256-row attention dispatches (GPU watchdog at 30 s).
+- ~11:58: W2V.6 done: references recorded on results.html (bench/models/wav2vec2_{mlx,torch_mps}.py --record, best variant per case; 30 s case now exactly 30 s from s60): MLX 6.1/19.5/35.4/65.0/100.1 ms, torch MPS 10.8/18.3/29.6/62.6/113.8 ms (1/5/10/20/30 s).
+- ~11:58-12:02: W2V.9 fusion plan (research agent: MLX runs every wav2vec2 conv as a generic implicit GEMM, no fusion; f32 vs f16 matrix rate ~equal on Apple 7/8; MLX / MFA f32 attention tiles 32 x 32 / 32 x 80). W2V.10: opt graph v1 (f32 weights; strided conv GEMMs with lda = stride Ci; positional conv as 16 group GEMMs on a group-major padded copy; steel GEMMs with a new exact-GELU epilogue; conv0 + GroupNorm stats): correct first build (30 s max 1.4e-3 vs f64), 30 s 149 ms GPU (attention 72 ms = the scalar kernel), 1 s 12.3 ms (positional GEMM 6.4 ms: 16 latency-bound small GEMMs).
+- ~12:02-12:06: own f32 MMA flash attention (head dim 64, 32-query x 32-key tiles, q in registers, exp2 online softmax): first version 41.8 ms with 32 spill ops (arrays of simdgroup_matrix objects); rewritten with float2 register fragments (lk_mma convention): 0 spills, 65 GPRs, 17.4 ms (4.8 TF/s). 30 s forward 94.7 ms (MLX 100.1, torch MPS 113.8).
+- ~12:08: positional conv as ONE grouped GEMM dispatch (grid z = 16 groups, lk_w2v_gemm_grouped_32x32) instead of 16 sequential GEMMs: 1 s forward 12.6 -> 6.6 ms wall, 10 s 29.7, 30 s 90.5; correct (s30 max 2.9e-3 vs f64).
+- 12:10-12:16 (user: "remember level 1 level 2 level 3"; user re-pasted the kernel optimization checklist): todo restructured W2V.11 L1 kernel scorecard / W2V.12 L2 forward pass / W2V.13 package + CLI / W2V.14 L3 E2E / W2V.15 loop. Docs re-read (checklist, playbook, tools-FIRST, Qwen encoder scorecard method, benchmarking, profiling, prof-lokinfer, autotuning). bench/external/ab_gpu_time.py MODEL=wav2vec2 (9 cases, ROWS = clip seconds, real weights, MLX = mlx-audio's ops fp16 under mx.compile = the recorded fastest variant); pilot fp 1 s 0.792, qkv 1 s 0.542 (self-check 1.000); full first pass (45 cells, ~15 min) launched 12:16.
+- 12:23-12:47: W2V GEMM family (lk_w2v_gemm, 14 tiles + aligned twins, w2v.gemm / w2v.gemm_al settings; all correct vs f64); fc1 30 s 1.335 -> 1.061 on the same tile; counters vs MLX (both ALU-bound, MLX occupancy 23 vs 15 %); aligned twins cut GPRs 92 -> 80; tile race (9 tiles x 5 ops x 5 shapes) launched 12:47.
+- 13:00-13:20: aligned-twin split lost (deleted); best f32 tiles ~parity at large M; checkpoint is f16-exact -> f16-B GEMM family (lossless, half the B traffic / threadgroup memory); f16-B tile race launched 13:20.
+- 13:32-13:37: f16-B race done (best per cell: qkv wins 1-10 s, fc1 1-10 s, fp 1-10 s; large-M fc1 / qkv / fc2 / out
+  ~1.00-1.06). f32-B family deleted (f16-exact weights only); shifted last row tile (`_sh` twins: the last row block
+  starts at M - BM so every tile is full and the epilogue / loads are unguarded; setting w2v.gemm_shift). 528
+  tile x mode x shift checks vs f64: 0 bad. Shift race (4 tiles x on/off, fc1 / fc2 / qkv / out at 10-30 s) 13:37.
+- 13:42-14:06: shift race (shift wins 5-15 % nearly everywhere; per-shape tile table in w2vPick). Attention: bias
+  moved into the qkv GEMM; counters (ours vs MLX SDPA, ext:mlx_sdpa + new LOKINFER_MLX_SDPA_MASK=none) both
+  ALU-bound, our occupancy capped by 17 KB threadgroup memory (one threadgroup per core); rewrite with NS / BK / R /
+  KT template axes (85 checks OK); 16-variant race: 8 simdgroups sharing a tile wins every shape (attention alone
+  0.62 / 0.95 / 1.09 / 1.05 / 1.15, was 0.73 / 1.20 / 1.36 / 1.25 / 1.35), R 16 deleted; NS 16 added. CTC head on
+  simdgroup matrices (lk_w2v_ctc_head_mma, K split over 4 simdgroups). 60 checks OK; race of NS 16 + head 14:06.
+- 14:10-14:30: direct-from-device attention (only 4 x 16 at 10 s wins; others deleted; pick r8_s8_k32_t1 < 384
+  frames, r8_s4_k16_d < 768, r8_s8_k32_t0 above); simdgroup-per-row LayerNorm (768 / 512, w2v_ln_rows) wins or ties
+  out / fp; CTC head MMA 0.32-0.61 (was 2-8x); positional conv split-K (4 splits, f16-exact v + per-tap weight-norm
+  scale, fused reduce + GELU + residual + LayerNorm; the old grouped f32 GEMM + add_bias_layernorm deleted, the f32
+  folded weight no longer held): pos 0.39 / 0.67 / 0.65 / 0.68 / 0.69 (was 1.01-1.14 at 1-10 s). opt is now the
+  model's default variant: tests/models/test_wav2vec2.py --run-slow 35 passed (incl. 8 local recordings); kernel
+  tests of every lk_mma.h user 2581 passed (4 min).
+- 14:20-14:35: default pass (fc1 / FFN / head / pos / out 1-20 s won; qkv 20 s, fp / fe 20-30 s ties); tile race ->
+  conv 64x64x16 at large M, qkv / fp 32x64x16 near 20 s; attention counters (ALU-bound above MLX's level) + lines ->
+  lazy-rescale and transposed-load variants (80 checks OK), race 14:36.
+- 14:36-14:58: lazy-rescale / transposed-load / shared-KV attention variants lost or tied (deleted; pressure 2 for
+  part of it); research agent (static disassembly vs the reference's kernel) found the address-math cause; FULL L1
+  PASS 2: 40 / 45 won; fe conv tile threshold fixed (fe 30 s flipped); fa2 attention (hoisted addresses, peeled
+  tail; 65 checks OK) racing. Slip: rebuilt the library while the fe guard race ran (it had already loaded the old
+  build; numbers kept, rule re-noted).
+- 14:58-15:15: fa2 per-shape pick (1 s fa2 K^T, 5 s r8 K^T, >= 10 s fa2); guard pass at pressure 2 (FFN / out all
+  won); 6 lessons into the guide-details doc, 6 wav2vec2 pitfalls into the port details doc (audio section);
+  re-measure at pressure 0: attention still loses at 20 / 30 s (mha 1.030 / 1.116, alone ~1.09 / ~1.23; the 0.95 of
+  the hot race was noise). R16 fa2 variants (16 query rows per simdgroup: each staged K / V fragment feeds two
+  MMAs; 45 checks OK) racing.
+- 15:15-15:35: R16 / register-transpose / lazy-rescale / BK 16 / 16-simdgroup attention variants raced at pressure 0
+  (all lost, deleted); fa2 with K transposed picked for T >= 384 (mha 20 s 0.969 flipped, 30 s 1.022 left);
+  counters show the reference runs f16 attention; unpicked GEMM tiles deleted; tests/kernels/test_wav2vec2_opt_gpu.py
+  (170 passed with the basic ops), model tests 35 passed; research agent on the 30 s attention gap; full L1 pass 3.
+- 15:33-15:46: full L1 pass 3: 43 / 45 (avg 0.817); fp 20 s re-race 0.962 -> 44 / 45, open mha 30 s 1.021. Research
+  agent's list raced (late row-sum reduce, idle-simdgroup skip, 16-bit indices, paired 128-bit loads): all lost
+  because each adds GPRs past the 68-GPR occupancy cliff; deleted.
+- 15:47-16:08: user chose f16 attention inputs (the norm). qkv GEMM f16-output twins + f16-input flash attention
+  (f32 kernels deleted); model-test bounds recalibrated to the PyTorch fp16 envelope (ours tighter on every clip);
+  130 op tests + 35 model tests pass; attention race -> picks s8_k32_t1 / s4_k16_t1; final attention cells all won.
+  L1 = 45 / 45 (avg 0.811).

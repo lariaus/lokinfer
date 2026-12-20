@@ -84,7 +84,7 @@ target_compile_options(lokinfer_compiler PRIVATE ${LOKI_CORE_FLAGS})
 set(LOKINFER_MODELS "all" CACHE STRING "Models whose GPU kernels the metallib holds: all, or a list (e.g. kokoro)")
 include(models/kernels.cmake)
 set(_lk_all_kernels elementwise gemm transpose kokoro_lc kokoro_tok vision gemm_steel winograd f16_basic
-    f16_fused f16_tensor f16_gemm_own f16_attn_own gemma4_basic gemma4moe_basic qwen38_basic qwen38_opt)
+    f16_fused f16_tensor f16_gemm_own f16_attn_own gemma4_basic gemma4moe_basic qwen38_basic qwen38_opt wav2vec2_basic wav2vec2_opt)
 if(LOKINFER_MODELS STREQUAL "all")
   set(_lk_kernels ${_lk_all_kernels})
 else()
@@ -145,6 +145,7 @@ add_library(lokinfer_runtime STATIC
   kernels/gpu/gemma4_gpu.cpp
   kernels/gpu/gemma4moe_gpu.cpp
   kernels/gpu/qwen38_gpu.cpp
+  kernels/gpu/wav2vec2_gpu.cpp
 )
 set_source_files_properties(kernels/gpu/mps.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 # SME2 streaming kernels (A19 / M4+; runtime-checked). No +sve: non-streaming SVE doesn't exist on Apple CPUs.

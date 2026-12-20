@@ -1,5 +1,7 @@
 // lokinfer's f32 GPU GEMM on its own tile core (kernels/gpu/lk_mma.h; MLX code removed 2026-12-03):
 //   D[M, N] = act(A[M, K] @ op(B) + bias [+ residual])     op(B) = B [K, N] or B^T for B [N, K] (TB)
+// act: 1 gelu_tanh, 2 relu, 3 gelu_erf (exact GELU, wav2vec2). lda may exceed K (overlapping rows: wav2vec2's strided
+// conv layers run as GEMMs on the time-major input, row t = the window starting at t x stride).
 // Aligned fast path per tile, safe loads at the edges; the epilogue (bias, gelu_tanh, residual) is applied to the accumulators before the store.
 #include <metal_stdlib>
 
@@ -9,7 +11,7 @@ using namespace metal;
 
 struct LkGemmParams {
   int M, N, K, lda, ldb, ldd, tiles_n, tiles_m, swizzle_log, gemm_k_iterations;
-  uint has_bias, act, has_res;  // act: 0 none, 1 gelu_tanh, 2 relu
+  uint has_bias, act, has_res;  // act: 0 none, 1 gelu_tanh, 2 relu, 3 gelu_erf
 };
 
 struct LkAdd {
@@ -24,6 +26,25 @@ struct LkGeluTanh {
   METAL_FUNC float apply(float v) const {
     return 0.5f * v * (1.0f + precise::tanh(0.7978845608028654f * (v + 0.044715f * v * v * v)));
   }
+};
+
+// erfc(z) with relative error < 1.2e-7 (a Chebyshev fit): 1 + erf(z) = erfc(-z) keeps GELU's negative tail accurate.
+METAL_FUNC float lk_gs_erfc(float z) {
+  const float a = fabs(z);
+  const float t = 1.0f / (1.0f + 0.5f * a);
+  const float poly =
+      -1.26551223f +
+      t * (1.00002368f +
+           t * (0.37409196f +
+                t * (0.09678418f +
+                     t * (-0.18628806f +
+                          t * (0.27886807f + t * (-1.13520398f + t * (1.48851587f + t * (-0.82215223f + t * 0.17087277f))))))));
+  const float r = t * precise::exp(-a * a + poly);
+  return z >= 0.0f ? r : 2.0f - r;
+}
+
+struct LkGeluErf {
+  METAL_FUNC float apply(float v) const { return 0.5f * v * lk_gs_erfc(-v * 0.70710678118654752f); }
 };
 
 template <int BM, int BN, int BK, int WM, int WN, bool TB>
@@ -69,6 +90,7 @@ template <int BM, int BN, int BK, int WM, int WN, bool TB>
   if (p->has_bias) mma_op.apply_epilogue_safe(bias + c_col, 0, 1, dims, LkAdd());
   if (p->act == 1) mma_op.apply_epilogue(LkGeluTanh());
   else if (p->act == 2) mma_op.apply_epilogue(LkRelu());
+  else if (p->act == 3) mma_op.apply_epilogue(LkGeluErf());
   if (p->has_res) mma_op.apply_epilogue_safe(R + size_t(c_row) * p->ldd + c_col, p->ldd, 1, dims, LkAdd());
   mma_op.store_result_safe(D, p->ldd, dims);
 }

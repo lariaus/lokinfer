@@ -21,7 +21,125 @@ docs/worklog.md.
 - Gemma 4 31B QAT Q4_0 port (G4) done 2026-12-17 (Mac GPU forward pass, #1 on 8 / 8, 1.17-1.91x; archive).
 - Qwen3.8 27B UD-Q5_K_M port (Q38) done 2026-12-19 (Mac GPU forward pass, L1 154 / 154, L2 8 / 8; archive).
 - Gemma 4 26B-A4B E2E explode (G26X) done 2026-12-20 (closed by the user; L1 0 losers, L2 7 / 7, L3 #1 6 / 6:
-  TTFT 1.27x, TPOT 1.40x vs the best engine; archive perf/todo-g26x-archive.json). No open item.
+  TTFT 1.27x, TPOT 1.40x vs the best engine; archive perf/todo-g26x-archive.json).
+- Open: wav2vec2-base-960h CTC port (W2V, below).
+
+## wav2vec2-base-960h CTC port, Mac GPU (W2V) (user, 2026-12-20 11:12)
+
+Goal (user): native lokinfer inference for facebook/wav2vec2-base-960h (Wav2Vec2ForCTC, 94.4 M parameters): one mono
+16 kHz f32 waveform (PCM16 / 32768, 1 s .. 30 s, one attention context, never split) -> frame-level CTC logits and
+contiguous f32 natural-log probabilities [frames, 32] in vocabulary order (for a later forced aligner, not built here).
+"All Metal, GPU model, no dependency, no surprise": the whole forward pass in one lokinfer GPU graph (the processor's
+per-waveform mean / variance normalization included), a reusable model + Python entry point + a C++ CLI that runs
+offline from the exported package (no Python / PyTorch / ONNX at inference). Model-level E2E tests only (waveform ->
+tensor), vs the PyTorch oracle; "optimize the hell out of this model" = steps 14-15 too: beat the fastest Mac GPU
+references on every case. Results on the model results page (results.html), not the E2E page. Plan:
+docs/impl-notes/wav2vec2-port-plan.md. Steps = docs/how-to-port-model.txt 0-16, each through
+docs/implementation-instructions.txt.
+
+- [x] W2V.0 todo list + dashboard + plan doc (11:20-11:28; docs/impl-notes/wav2vec2-port-plan.md)
+      Search online first: none (bookkeeping).
+- [x] W2V.1 study the model (11:25: plan doc "Model" table; frames 1 + (N - 400) // 320): config, modeling_wav2vec2 + feature_extraction_wav2vec2 numerics (GroupNorm groups =
+      channels, exact GELU, post-norm layers, weight-normed grouped positional conv + SamePad, eps 1e-5 / 1e-7)
+      Search online first: wav2vec 2.0 paper (arXiv 2006.11477), HF model card, fairseq wav2vec2 source.
+- [x] W2V.2 PyTorch reference (11:27: oracle 400 / 719 / 720 / 16000 / 480000 samples -> 1 / 1 / 2 / 49 / 1499 frames, f32 vs f64 max 3.5e-5) (models/wav2vec2/reference.py: oracle = processor + Wav2Vec2ForCTC eval f32 CPU, plus
+      f64 and f16-weight variants for the precision rule; frame-count formula check)
+      Search online first: transformers Wav2Vec2 fp16 / MPS issues, processor normalization details.
+- [x] W2V.3 ops list (11:44: plan doc "Research", "Design"): reuse (gemm_bias, layernorm, gelu, add, fused LN-GEMM / GEMM-GELU / GEMM-add) vs new (waveform
+      normalization, strided conv1d stack + per-channel GroupNorm, grouped positional conv, full bidirectional
+      attention at <= 1499 rows, f32 log_softmax head)
+      Search online first: MLX / llama.cpp conv1d kernels (im2col vs direct), metal-flash-attention, MLX sdpa (full
+      attention, head dim 64), whisper.cpp encoder conv on Metal.
+- [x] W2V.4 shapes (11:40: bench/perfdb.py DEFAULT_META "wav2vec2-base-960h"): 1 / 5 / 10 / 20 / 30 s (49 / 249 / 499 / 999 / 1499 frames) + edges (400 samples = 1 frame,
+      stride-boundary lengths) in bench/perfdb.py DEFAULT_META
+      Search online first: typical forced-alignment segment lengths (MMS / torchaudio alignment tutorials, WhisperX
+      wav2vec2 alignment chunking).
+- [x] W2V.5 precision + correctness rule (11:45: plan doc; torch f16 MPS errs 0.42-0.68 logits on speech, the rule demands <= 0.5 / rel L2 5e-3; weights exactly f16) (docs/correctness-testing.md) + golden data (seeded synthetic + public speech
+      in the repo-safe set; private real speech from $LOKINFER_W2V_AUDIO_DIR as local-only fixtures)
+      Search online first: CTC log-prob accuracy needs for forced alignment (torchaudio forced_align, MMS aligner).
+- [x] W2V.6 reference frameworks on the Mac GPU: ONLY the 1-2 fastest (user, 11:50: "just 1 or 2 references (the best
+      ones)"); the agent stops adding frameworks and reports what it measured (candidates: MLX mlx-audio, torch MPS);
+      every case recorded on results.html.
+      ~11:50: references = MLX mlx-audio fp16 (fastest; eager <= 5 s, mx.compile >= 10 s) and torch MPS sdpa fp16
+      (second). Median ms 1/5/10/20/30 s: MLX ~6.3/14.4/28.4/53.7/81.3, torch 12.3/25.2/41.5/75.9/108.9 (noisy:
+      up to 20 % run to run). Core AI / Core ML verified, not timed, scripts dropped.
+      ~11:58: recorded on results.html (exact 30 s from s60; best variant per case), median ms 1/5/10/20/30 s:
+      MLX 6.1/19.5/35.4/65.0/100.1, torch MPS 10.8/18.3/29.6/62.6/113.8 -> the target per case = the min of the two.
+      Search online first: the W2V research agent's report (Core ML / MLX / Core AI / ORT wav2vec2 paths).
+- [x] W2V.7 basic implementation (models/wav2vec2/model.py: fold + basic graph) + op tests for every new op
+      11:52: done: tests/kernels/test_wav2vec2_gpu.py 40 passed (8 ops vs float64, model + odd shapes);
+      models/kernels.cmake list; test_registry green.
+      11:44: graph runs; precision: f16 q / k broke layer 11, then one chaotic frame on s30 -> every activation
+      f32 (weights f16): s30 logits max 7.6e-3 vs f64 (was 1.58). Left: op tests, kernels.cmake list.
+      Search online first: existing audio front-end ops (audio_cnn, attention_window) host code assumptions.
+- [x] W2V.8 model E2E tests (tests/models/test_wav2vec2.py: waveform -> logits / log-probs vs the oracle; silence,
+      low amplitude, impulse, seeded noise, tone, real speech, stride-boundary / uneven / 1 / 5 / 10 / 30 s lengths,
+      invalid lengths, repeated + changing-length runs on one model; regression tests for padding / axis / token order)
+      Search online first: docs/correctness-testing.md tiers, the Qwen3-ASR encoder tests.
+      ~11:55: done: tests/models/test_wav2vec2.py, default tier 27 passed (synthetic x5, LibriSpeech 1 / 10 / 30 s,
+      9 boundary / uneven lengths, repeat + changing lengths, invalid inputs, vocab order, normalization) in ~40 s;
+      slow tier + 12 local real-recording windows ($LOKINFER_W2V_AUDIO_DIR) 8 passed. Worst logits max 0.19 (local
+      30 s), everything else <= 0.07; argmax 100 % everywhere. Basic graph: work budget 4 GFLOP + attention in
+      256-row dispatches (30 s tripped the GPU watchdog).
+- [x] W2V.9 fusion plan (dispatch count per call; fusion boundaries from the fastest engines)
+      ~12:02: done: plan doc "Fusion plan" (research agent: MLX = generic implicit-GEMM convs, no fusion).
+      Search online first: MLX / Core ML wav2vec2 graph fusions, FlashAttention-style encoder fusions.
+- [x] W2V.10 fused kernels + tests (model test again)
+      12:06: opt graph v1 correct (30 s max 3e-3 vs f64); own f32 MMA flash attention (0 spills); 30 s 94.7 ms
+      (MLX 100.1), 1 s 12.1 ms (MLX 6.1: positional GEMM 6.4 ms latency-bound). Left: op tests, small-M GEMMs.
+      Search online first: per kernel.
+- [x] W2V.11 Level 1: kernel scorecard (user 12:10: "remember level 1 level 2 level 3"): every op of the opt
+      graph at the 1 / 5 / 10 / 20 / 30 s shapes vs the same op in MLX (mlx-audio's model code: conv1d, GroupNorm,
+      matmul, fast.layer_norm, fast.scaled_dot_product_attention, gelu), GPU time, interleaved, dependent chains
+      (bench/external/ab_gpu_time.py MODEL=wav2vec2); docs/impl-notes/wav2vec2-mac-l1-scorecard.md; fix every loser
+      (losers first, specialize per shape, never regress). No forward-pass record before L1 has no loser.
+      Search online first: per kernel (MLX steel GEMM / conv / SDPA f32 sources, metal-flash-attention f32 tiles).
+      12:16 tool ready (MODEL=wav2vec2, 9 cases). First pass 12:14-12:20: 10 / 45 won; losers = every large-M f32
+      GEMM (qkv / fc1 / fc2 / out / fp 1.03-1.41, conv stack 1.07-1.10), attention 1.32-1.44 (5-30 s), CTC head
+      2-8x, pos 1.04-1.14 (1-10 s). 12:23 W2V GEMM family (12 tiles on lkm::Gemm, w2v.gemm per shape): fc1 30 s
+      1.335 -> 1.06, fc1 1 s 0.75 (16x32x16). 13:12 checkpoint f16-exact -> lossless f16-weight GEMMs (lk_w2v_gemm_h);
+      fc1 f16-B best tiles 0.68 / 0.93 / 0.97 / 1.02 / 1.03 (13:17). 13:35 f32-B family deleted; shifted last
+      row tile (every tile full, w2v.gemm_shift): wins 5-15 % on every large-M cell -> fc1 0.90 / 0.96 / 0.96,
+      qkv 10 / 30 s 0.78 / 0.96, fc2 0.95-0.99, out 10 / 20 s 0.96; left: qkv 20 s ~1.00, out 30 s 1.04. Per-shape
+      tile table in w2vPick. 13:44 attention: 8 variants (R 8 / 16 rows per simdgroup, BK 32 / 48, K transposed),
+      bias moved into the qkv GEMM epilogue. 14:05 attention rewrite (occupancy was capped by 17 KB threadgroup
+      memory): 8 simdgroups sharing each K / V tile win every shape, attention alone 0.62 / 0.95 / 1.09 / 1.05 /
+      1.15 (mha pair 0.42 / 0.74 / 0.89 / 1.03 / 1.08); CTC head on simdgroup matrices; NS 16 + head race 14:06.
+      14:30 CTC head MMA 0.32-0.61 (was 2-8x); simdgroup LayerNorm (out / fp); positional conv split-K + f16 v +
+      fused reduce / GELU / residual / LN: pos 0.39-0.69 at every shape; opt = default variant (model tests 35
+      passed --run-slow incl. local recordings; lk_mma.h users' kernel tests 2581 passed).
+      14:49 FULL PASS 2 (pressure 0): 40 / 45 won (scorecard "Full pass 2"); then fe conv threshold -> fe
+      0.87 / 0.89 / 0.97 at 10-30 s. Open: mha 20 / 30 s (1.02 / 1.09), FFN pair 1 s + out 30 s (noisy, re-measure).
+      14:55 attention research (agent, static disassembly): our key loop spends 153 iadd per tile rebuilding fragment
+      addresses vs ~40 in the reference's -> fa2 (hoisted addresses + peeled tail tile): picked for >= 10 s.
+      Guard (pressure 2): FFN pair + out won at every case. 15:01 pressure-0 re-measure: mha 20 / 30 s 1.030 / 1.116
+      (attention alone ~1.09 / ~1.23) = the only open losers. 15:35: fa2 with K transposed picked for T >= 384:
+      mha 20 s 0.969 (flipped), 30 s 1.022 (open); R16, register-transpose staging, lazy rescale, BK 16, 16
+      simdgroups lost (deleted). New op tests tests/kernels/test_wav2vec2_opt_gpu.py. FULL PASS 3 (15:33-15:37,
+      pressure 0): 43 / 45 won, avg 0.817, min 0.392, max 1.060; losers mha 30 s 1.021, fp 20 s 1.060 (range
+      0.92-1.19: noise, re-race). Next: research ranked list (immediate threadgroup-load offsets, 128-bit loads
+      feeding two fragments, skip empty tail simdgroups, row sum reduced once at the end).
+      15:46: fp 20 s re-race 0.962 -> 44 / 45. The research list all lost (each adds GPRs past the 68-GPR
+      occupancy cliff: 3 -> 2 threadgroups per core). Open: mha 30 s 1.021 (f32 vs the reference's fp16 attention).
+      15:47: K^T padding 6 (mha 30 s 1.014), qkv tiles already best; f32 wall reached -> asked the user whether f16
+      K / V inside attention (as the reference) is acceptable.
+      16:08 user: f16 attention inputs like everyone else -> done (f16 qkv GEMM output + f16-input flash attention,
+      f32 accumulation / softmax; test bounds = PyTorch fp16 envelope). L1 RESULT: 45 / 45 won, avg 0.811 (min 0.392,
+      max 0.979); mha 0.444 / 0.733 / 0.807 / 0.945 / 0.964, qkv 0.425-0.962. ACCEPTED by the user 2026-12-20.
+- [ ] W2V.12 Level 2: forward pass at every case vs the fastest reference (MLX / torch MPS), recorded on
+      results.html (lokinfer GPU); runtime options -> models/wav2vec2/runtime_options.json; every case #1.
+      Search online first: per lever (dispatch gaps, command-buffer budget, fusion).
+- [ ] W2V.13 export package (models/wav2vec2/export.py -> ~/.cache/lokinfer/models/wav2vec2-base-960h), C++ entry
+      point + CLI (tools/lokinfer_wav2vec2.cpp). Load once, many chunks per process (user 13:28: a 46 min recording =
+      ~100 chunks): batch mode over a manifest of (wav, start, end) segments or many WAVs, one model load, outputs
+      streamed per chunk; the C++ object reusable across calls (symbolic length: no per-length recompile).
+      Search online first: lokinfer's speech_to_text package loading (readModelSplit), WAV I/O already in src/audio.
+- [-] W2V.14 Level 3: DROPPED by the user 2026-12-20 ("ok ignore l3"). No E2E record; W2V.13 still ships the
+      package + CLI.
+- [ ] W2V.15 loop L1 -> L2 again while any case is not #1 by a clear margin
+      Search online first: per lever.
+- [ ] W2V.16 final doc sweep (docs/models/wav2vec2.md, port details doc, diaries, plan closed) + normal test suite
+      Search online first: none.
 
 ## Gemma 4 26B-A4B QAT UD-Q4_K_XL GGUF port, Mac GPU (G26) (user, 2026-12-19 07:00)
 

@@ -158,14 +158,15 @@ _gemm_steel = kernel_op("gemm_steel_f32_gpu")(lambda a, b: _gemm_rule(a, b))
 _gemm_steel_bias = kernel_op("gemm_steel_bias_f32_gpu")(lambda a, b, bias: _gemm_rule(a, b, bias))
 _gemm_steel_bias_gelu = kernel_op("gemm_steel_bias_gelu_f32_gpu")(lambda a, b, bias: _gemm_rule(a, b, bias))
 _gemm_steel_bias_relu = kernel_op("gemm_steel_bias_relu_f32_gpu")(lambda a, b, bias: _gemm_rule(a, b, bias))
+_gemm_steel_bias_gelu_erf = kernel_op("gemm_steel_bias_gelu_erf_f32_gpu")(lambda a, b, bias: _gemm_rule(a, b, bias))
 _gemm_steel_bias_res = kernel_op("gemm_steel_bias_res_f32_gpu")(lambda a, b, bias, r: _gemm_rule(a, b, bias, r))
 gemm_nt_steel_f32_gpu = kernel_op("gemm_nt_steel_f32_gpu")(lambda a, b: _gemm_rule(a, b, nt=True))
 gemm_nt_steel_f32_gpu.__doc__ = "GPU a f32[M, K] @ b f32[N, K]^T -> f32[M, N] (steel, transposed-B loader)."
 
 
 def gemm_steel_f32_gpu(a, b, bias=None, act="none", residual=None):
-    """GPU act(a f32[M, K] @ b f32[K, N] + bias) [+ residual] on steel tiles; act "none", "gelu" (tanh approx) or
-    "relu". Supported combos: plain, +bias, +bias+gelu, +bias+relu, +bias+residual."""
+    """GPU act(a f32[M, K] @ b f32[K, N] + bias) [+ residual] on steel tiles; act "none", "gelu" (tanh approx),
+    "gelu_erf" (exact) or "relu". Supported combos: plain, +bias, +bias+gelu[_erf], +bias+relu, +bias+residual."""
     if bias is None:
         check(act == "none" and residual is None, "act/residual need a bias")
         return _gemm_steel(a, b)
@@ -174,6 +175,8 @@ def gemm_steel_f32_gpu(a, b, bias=None, act="none", residual=None):
         return _gemm_steel_bias_res(a, b, bias, residual)
     if act == "gelu":
         return _gemm_steel_bias_gelu(a, b, bias)
+    if act == "gelu_erf":
+        return _gemm_steel_bias_gelu_erf(a, b, bias)
     if act == "relu":
         return _gemm_steel_bias_relu(a, b, bias)
     check(act == "none", "act must be none or gelu")

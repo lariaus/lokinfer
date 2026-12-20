@@ -308,6 +308,16 @@
      "decode C=16384"
     ],
     "description": "LLM forward pass, Gemma 4 26B-A4B instruct (QAT, mixture of experts), unsloth/gemma-4-26B-A4B-it-qat-GGUF gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf (14.2 GB): every matrix Q4_0 (4.5 bits / weight; the tied embedding / LM head and the stacked experts too), norms and router F32; f16 activations. 30 layers (25 sliding-window: head dim 256, 8 KV heads, window 1024; 5 global: head dim 512, 2 KV heads, K = V projection), each with a dense GeGLU MLP 2112 plus a MoE block (128 experts of GeGLU 704, top-8 softmax router on the residual, per-expert scale), hidden 2816, vocab 262144, logit soft-cap 30. prefill T = a T-token prompt at position 0 in one call, last-row logits; decode C=n = one token at context n. Baselines on the same weights: llama.cpp (master) on the file, MLX (mlx-lm) on its exact affine 4-bit group-32 conversion (bench/models/gguf_q40_to_mlx.py gemma4moe). Mac GPU target (docs/impl-notes/gemma4-26b-port-plan.md)"
+   },
+   "wav2vec2-base-960h": {
+    "cases": [
+     "1s",
+     "5s",
+     "10s",
+     "20s",
+     "30s"
+    ],
+    "description": "mono 16 kHz waveform -> frame-level CTC logits + f32 log-probs [T, 32] (Wav2Vec2ForCTC, one forward pass, one attention context; T = 49 / 249 / 499 / 999 / 1499 frames). Real speech segments of the length a forced aligner feeds (one segment <= 30 s). Mac GPU, f16 compute with f32 statistics and f32 outputs (lokinfer); each baseline at its fastest supported precision."
    }
   },
   "devices": [
@@ -24544,6 +24554,176 @@
     "load1": 2.18
    },
    "notes": "bench/models/bench_gemma4.py"
+  },
+  {
+   "section": "models",
+   "model": "wav2vec2-base-960h",
+   "device": "Mac GPU",
+   "case": "1s",
+   "impl": "MLX",
+   "value": 6.1496,
+   "unit": "ms",
+   "measured_at": "2026-12-20T11:56:00",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.84
+   },
+   "notes": "bench/models/wav2vec2_mlx.py --variant fp16-compiled (best of the timed variants); p95 6.4 ms"
+  },
+  {
+   "section": "models",
+   "model": "wav2vec2-base-960h",
+   "device": "Mac GPU",
+   "case": "5s",
+   "impl": "MLX",
+   "value": 19.4585,
+   "unit": "ms",
+   "measured_at": "2026-12-20T11:56:01",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.84
+   },
+   "notes": "bench/models/wav2vec2_mlx.py --variant fp16-compiled (best of the timed variants); p95 20.0 ms"
+  },
+  {
+   "section": "models",
+   "model": "wav2vec2-base-960h",
+   "device": "Mac GPU",
+   "case": "10s",
+   "impl": "MLX",
+   "value": 35.3769,
+   "unit": "ms",
+   "measured_at": "2026-12-20T11:56:01",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.84
+   },
+   "notes": "bench/models/wav2vec2_mlx.py --variant fp16-compiled (best of the timed variants); p95 36.1 ms"
+  },
+  {
+   "section": "models",
+   "model": "wav2vec2-base-960h",
+   "device": "Mac GPU",
+   "case": "20s",
+   "impl": "MLX",
+   "value": 64.9946,
+   "unit": "ms",
+   "measured_at": "2026-12-20T11:56:01",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.84
+   },
+   "notes": "bench/models/wav2vec2_mlx.py --variant fp16-compiled (best of the timed variants); p95 65.4 ms"
+  },
+  {
+   "section": "models",
+   "model": "wav2vec2-base-960h",
+   "device": "Mac GPU",
+   "case": "30s",
+   "impl": "MLX",
+   "value": 100.1016,
+   "unit": "ms",
+   "measured_at": "2026-12-20T11:56:01",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.84
+   },
+   "notes": "bench/models/wav2vec2_mlx.py --variant fp16-compiled (best of the timed variants); p95 100.3 ms"
+  },
+  {
+   "section": "models",
+   "model": "wav2vec2-base-960h",
+   "device": "Mac GPU",
+   "case": "1s",
+   "impl": "torch MPS",
+   "value": 10.8202,
+   "unit": "ms",
+   "measured_at": "2026-12-20T11:56:27",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.33
+   },
+   "notes": "bench/models/wav2vec2_torch_mps.py --variant sdpa-fp16 (best of the timed variants); p95 11.7 ms"
+  },
+  {
+   "section": "models",
+   "model": "wav2vec2-base-960h",
+   "device": "Mac GPU",
+   "case": "5s",
+   "impl": "torch MPS",
+   "value": 18.2732,
+   "unit": "ms",
+   "measured_at": "2026-12-20T11:56:27",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.33
+   },
+   "notes": "bench/models/wav2vec2_torch_mps.py --variant sdpa-fp16 (best of the timed variants); p95 18.4 ms"
+  },
+  {
+   "section": "models",
+   "model": "wav2vec2-base-960h",
+   "device": "Mac GPU",
+   "case": "10s",
+   "impl": "torch MPS",
+   "value": 29.6014,
+   "unit": "ms",
+   "measured_at": "2026-12-20T11:56:28",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.33
+   },
+   "notes": "bench/models/wav2vec2_torch_mps.py --variant sdpa-fp16 (best of the timed variants); p95 29.7 ms"
+  },
+  {
+   "section": "models",
+   "model": "wav2vec2-base-960h",
+   "device": "Mac GPU",
+   "case": "20s",
+   "impl": "torch MPS",
+   "value": 62.5998,
+   "unit": "ms",
+   "measured_at": "2026-12-20T11:56:28",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.33
+   },
+   "notes": "bench/models/wav2vec2_torch_mps.py --variant sdpa-fp16 (best of the timed variants); p95 65.6 ms"
+  },
+  {
+   "section": "models",
+   "model": "wav2vec2-base-960h",
+   "device": "Mac GPU",
+   "case": "30s",
+   "impl": "torch MPS",
+   "value": 113.8134,
+   "unit": "ms",
+   "measured_at": "2026-12-20T11:56:28",
+   "state": {
+    "low_power_mode": false,
+    "power": "AC",
+    "thermal": "nominal",
+    "load1": 2.33
+   },
+   "notes": "bench/models/wav2vec2_torch_mps.py --variant sdpa-fp16 (best of the timed variants); p95 119.7 ms"
   }
  ]
 }

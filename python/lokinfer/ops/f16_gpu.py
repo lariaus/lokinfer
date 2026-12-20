@@ -2,7 +2,7 @@
 
 The op contract (signatures, semantics; the same on the CPU, `ops/f16.py`) is docs/impl-notes/qwen3-asr-f16-kernels.md.
 Storage f16, float math inside the kernels, one rounding at the output."""
-from ..dims import as_dim, dmin
+from ..dims import as_dim, ceildiv, dmin
 from ..dtypes import f16, f32, i16, i32, i64, u8
 from ..types import TensorType
 from ._def import check, kernel_op
@@ -2468,3 +2468,337 @@ def moe_wsum_f16_gpu(y, wts):
     kk = _static(wts.shape[1], "k")
     check(as_dim(y.shape[0]) == as_dim(wts.shape[0]) * kk, "y must be f16[T k, N]")
     return TensorType(f16, [wts.shape[0], y.shape[1]])
+
+
+# --- wav2vec2 (wav2vec2-base-960h CTC port, docs/impl-notes/wav2vec2-port-plan.md; kernels/gpu/wav2vec2_*.metal) ------
+
+
+@kernel_op("w2v_normalize_f32_gpu")
+def _w2v_normalize(x, *, eps):
+    check(isinstance(x.type, TensorType) and x.dtype is f32 and x.rank == 1, "x must be f32[N]")
+    return TensorType(f32, x.shape)
+
+
+def w2v_normalize_f32_gpu(x, eps=1e-7):
+    """The wav2vec2 processor's per-waveform normalization: (x - mean(x)) / sqrt(var(x) + eps) over f32[N] (population
+    variance, f32 statistics, two passes) -> f32[N]."""
+    return _w2v_normalize(x, eps=_float(eps, "eps"))
+
+
+def _f32_2d(*ts, what):
+    for t in ts:
+        check(isinstance(t.type, TensorType) and t.dtype is f32 and t.rank == 2, f"{what} must be f32[rows, cols]")
+
+
+# wav2vec2 keeps every activation f32 (weights f16): one frame of real speech is chaotic enough that f16 activations
+# anywhere blow its logits up by > 1 (docs/impl-notes/wav2vec2-port-plan.md "Correctness").
+
+
+@kernel_op("w2v_conv1d_f32_gpu")
+def _w2v_conv1d(x, w, b, *, groups, pad, stride, trim):
+    _f32_2d(x, what="x")
+    _f16(w, rank=3)
+    _f16(b, rank=1)
+    ci, co, cg, k = (_static(d, n) for d, n in ((x.shape[1], "Ci"), (w.shape[0], "Co"), (w.shape[1], "Ci / groups"),
+                                                (w.shape[2], "K")))
+    check(groups >= 1 and ci == cg * groups and co % groups == 0, "w must be f16[Co, Ci / groups, K]")
+    check(stride >= 1 and pad >= 0 and trim >= 0, "stride >= 1, pad >= 0, trim >= 0")
+    check(_static(b.shape[0], "Co") == co, "b must be f16[Co]")
+    lo = (as_dim(x.shape[0]) + 2 * pad - k) // stride + 1 - trim
+    return TensorType(f32, [lo, co])
+
+
+def w2v_conv1d_f32_gpu(x, w, b, stride=1, pad=0, groups=1, trim=0):
+    """Time-major Conv1d: x f32[L, Ci], w f16[Co, Ci / groups, K] (PyTorch layout), b f16[Co] (zeros for a bias-free
+    conv) -> f32[Lo, Co], Lo = (L + 2 pad - K) // stride + 1 - trim (trim drops the last frames: wav2vec2's SamePad);
+    zero padding, f32 accumulation."""
+    return _w2v_conv1d(x, w, b, groups=_int(groups, "groups"), pad=_int(pad, "pad"),
+                       stride=_int(stride, "stride"), trim=_int(trim, "trim"))
+
+
+def _w2v_norm_rule(x, g, b):
+    _f32_2d(x, what="x")
+    _f16(g, b, rank=1)
+    c = _static(x.shape[1], "C")
+    check(_static(g.shape[0], "C") == c and _static(b.shape[0], "C") == c, "g, b must be f16[C]")
+    return TensorType(f32, x.shape)
+
+
+@kernel_op("w2v_groupnorm_time_f32_gpu")
+def _w2v_groupnorm_time(x, g, b, *, eps):
+    return _w2v_norm_rule(x, g, b)
+
+
+def w2v_groupnorm_time_f32_gpu(x, g, b, eps=1e-5):
+    """GroupNorm with one group per channel over time-major f32[T, C]: per channel the mean / population variance over
+    the T rows, (x - mean) / sqrt(var + eps) * g + b -> f32 (wav2vec2's first conv layer)."""
+    return _w2v_groupnorm_time(x, g, b, eps=_float(eps, "eps"))
+
+
+@kernel_op("w2v_layernorm_f32_gpu")
+def _w2v_layernorm(x, g, b, *, eps):
+    return _w2v_norm_rule(x, g, b)
+
+
+def w2v_layernorm_f32_gpu(x, g, b, eps=1e-5):
+    """LayerNorm over the last axis of x f32[T, C], g, b f16[C]: mean / population variance (two passes) -> f32."""
+    return _w2v_layernorm(x, g, b, eps=_float(eps, "eps"))
+
+
+@kernel_op("w2v_gelu_f32_gpu")
+def w2v_gelu_f32_gpu(x):
+    """Exact-erf GELU on f32 (any shape) -> f32."""
+    check(isinstance(x.type, TensorType) and x.dtype is f32, "x must be f32")
+    return TensorType(f32, x.shape)
+
+
+@kernel_op("w2v_gemm_bias_f32_gpu")
+def _w2v_gemm_bias(x, w, b):
+    _f32_2d(x, what="x")
+    _f16(w, rank=2)
+    _f16(b, rank=1)
+    k, n = _static(w.shape[0], "K"), _static(w.shape[1], "N")
+    check(_static(x.shape[1], "K") == k and _static(b.shape[0], "N") == n, "x f32[M, K], w f16[K, N], b f16[N]")
+    return TensorType(f32, [x.shape[0], n])
+
+
+def w2v_gemm_bias_f32_gpu(x, w, b):
+    """x f32[M, K] @ w f16[K, N] + b f16[N] -> f32[M, N] (f32 accumulation)."""
+    return _w2v_gemm_bias(x, w, b)
+
+
+@kernel_op("w2v_attention_f32_gpu")
+def _w2v_attention(q, k, v, *, heads):
+    _f32_2d(q, k, v, what="q, k, v")
+    c = _static(q.shape[1], "C")
+    check(all(_static(t.shape[1], "C") == c for t in (k, v)) and heads >= 1 and c % heads == 0 and c // heads <= 128,
+          "q, k, v [T, C], C = heads x head_dim (<= 128)")
+    check(as_dim(k.shape[0]) == as_dim(q.shape[0]) and as_dim(v.shape[0]) == as_dim(q.shape[0]), "q, k, v: T rows")
+    return TensorType(f32, v.shape)
+
+
+def w2v_attention_f32_gpu(q, k, v, heads=12):
+    """Full bidirectional multi-head attention over all T rows (no mask, no window), all f32 [T, C], scale
+    1 / sqrt(C / heads), online softmax -> f32[T, C]."""
+    return _w2v_attention(q, k, v, heads=_int(heads, "heads"))
+
+
+@kernel_op("w2v_ctc_head_f32_gpu")
+def _w2v_ctc_head(h, w, b):
+    _f32_2d(h, what="h")
+    _f16(w, rank=2)
+    _f16(b, rank=1)
+    k, v = _static(w.shape[0], "K"), _static(w.shape[1], "V")
+    check(_static(h.shape[1], "K") == k and _static(b.shape[0], "V") == v and v <= 32, "h f32[T, K], w f16[K, V <= 32]")
+    return TensorType(f32, [h.shape[0], v]), TensorType(f32, [h.shape[0], v])
+
+
+def w2v_ctc_head_f32_gpu(h, w, b):
+    """CTC head: logits = h @ w + b (h f32[T, K], f32 accumulation), log_probs = log_softmax(logits) over the V <= 32
+    classes (natural log) -> (logits f32[T, V], log_probs f32[T, V])."""
+    return _w2v_ctc_head(h, w, b)
+
+
+@kernel_op("w2v_ctc_head_mma_f32_gpu")
+def _w2v_ctc_head_mma(h, w, b):
+    k, v = _static(w.shape[0], "K"), _static(w.shape[1], "V")
+    check(v == 32 and k % 32 == 0, "w2v_ctc_head_mma: 32 classes, K a multiple of 32")
+    _f32_2d(h, what="h")
+    _f16(w, rank=2)
+    _f16(b, rank=1)
+    check(_static(h.shape[1], "K") == k and _static(b.shape[0], "V") == v, "h f32[T, K], w f16[K, 32], b f16[32]")
+    return TensorType(f32, [h.shape[0], v]), TensorType(f32, [h.shape[0], v])
+
+
+@kernel_op("w2v_ln_rows_f32_gpu")
+def _w2v_ln_rows(x, g, b, *, eps):
+    _f32_2d(x, what="x")
+    c = _static(x.shape[1], "C")
+    check(c in (512, 768), "x must be f32[R, 768 | 512]")
+    for v in (g, b):
+        check(isinstance(v.type, TensorType) and v.dtype is f32 and v.rank == 1 and _static(v.shape[0], "C") == c,
+              "g, b must be f32[C]")
+    return TensorType(f32, x.shape)
+
+
+def w2v_ln_rows_f32_gpu(x, g, b, eps=1e-5):
+    """LayerNorm over the last dim of f32[R, C], C 768 or 512,, one simdgroup per row (runtime setting w2v.ln_simd)."""
+    return _w2v_ln_rows(x, g, b, eps=float(eps))
+
+
+def w2v_ctc_head_mma_f32_gpu(h, w, b):
+    """The CTC head on simdgroup matrices (8 frames per threadgroup, K split over 4 simdgroups): same contract as
+    w2v_ctc_head_f32_gpu, V = 32 (wav2vec2's vocabulary), K a multiple of 32."""
+    return _w2v_ctc_head_mma(h, w, b)
+
+
+# --- wav2vec2 optimized graph (kernels/gpu/wav2vec2_opt.metal + the steel GEMM tiles; plan "Fusion plan") ---------
+
+W2V_C0_ROWS = 64  # conv0's statistics chunk (kW2vC0Rows in wav2vec2_opt.metal)
+
+
+@kernel_op("w2v_conv0_stats_f32_gpu")
+def _w2v_conv0_stats(x, w, *, stride):
+    check(isinstance(x.type, TensorType) and x.dtype is f32 and x.rank == 1, "x must be f32[N]")
+    _f32_2d(w, what="w")
+    c, k = _static(w.shape[0], "C"), _static(w.shape[1], "K")
+    check(c <= 1024 and k <= 16 and 1 <= stride <= 8, "C <= 1024, K <= 16, 1 <= stride <= 8")
+    l0 = (as_dim(x.shape[0]) - k) // stride + 1
+    return TensorType(f32, [l0, c]), TensorType(f32, [ceildiv(l0, W2V_C0_ROWS), c, 2])
+
+
+def w2v_conv0_stats_f32_gpu(x, w, stride=5):
+    """wav2vec2's first conv (Ci 1, no bias): x f32[N], w f32[C, K] -> (y f32[L0, C], L0 = (N - K) // stride + 1;
+    per-64-row-chunk, per-channel (mean, M2) f32[chunks, C, 2] for the GroupNorm)."""
+    return _w2v_conv0_stats(x, w, stride=_int(stride, "stride"))
+
+
+@kernel_op("w2v_gn_affine_f32_gpu")
+def _w2v_gn_affine(y, stats, g, b, *, eps):
+    _f32_2d(y, what="y")
+    check(isinstance(stats.type, TensorType) and stats.dtype is f32 and stats.rank == 3, "stats must be f32[n, C, 2]")
+    c = _static(y.shape[1], "C")
+    for t in (g, b):
+        check(isinstance(t.type, TensorType) and t.dtype is f32 and t.rank == 1 and _static(t.shape[0], "C") == c,
+              "g, b must be f32[C]")
+    return TensorType(f32, [3, c])
+
+
+def w2v_gn_affine_f32_gpu(y, stats, g, b, eps=1e-5):
+    """Merges conv0's chunk statistics per channel (population variance over y's rows; y itself is not read) ->
+    f32[3, C] = (mean, g / sqrt(var + eps), b)."""
+    return _w2v_gn_affine(y, stats, g, b, eps=_float(eps, "eps"))
+
+
+@kernel_op("w2v_gn_gelu_f32_gpu")
+def w2v_gn_gelu_f32_gpu(y, affine):
+    """gelu_erf((y - mean) * scale + b) per channel: y f32[L, C] (C % 4 == 0), affine f32[3, C] -> f32[L, C]."""
+    _f32_2d(y, affine, what="y, affine")
+    check(_static(y.shape[1], "C") % 4 == 0, "C % 4 == 0")
+    return TensorType(f32, y.shape)
+
+
+def _w2v_conv_gemm_type(x, w, k, stride):
+    _f32_2d(x, what="x")
+    check(isinstance(w.type, TensorType) and w.dtype is f16 and w.rank == 2, "w must be f16[k Ci, Co] (f16-exact weights)")
+    ci, co = _static(x.shape[1], "Ci"), _static(w.shape[1], "Co")
+    check(_static(w.shape[0], "k Ci") == k * ci and stride >= 1, "w must be f32[k Ci, Co] ((k, ci) rows)")
+    return TensorType(f32, [(as_dim(x.shape[0]) - k) // stride + 1, co])
+
+
+@kernel_op("w2v_conv_gemm_f32_gpu")
+def _w2v_conv_gemm(x, w, *, k, stride):
+    return _w2v_conv_gemm_type(x, w, k, stride)
+
+
+def w2v_conv_gemm_f32_gpu(x, w, k, stride):
+    """gelu_erf(conv1d(x)) for time-major x f32[L, Ci], no padding, no bias, as one GEMM over overlapping windows
+    (row t = x[t stride : t stride + k] flattened, lda = stride Ci): w f16[k Ci, Co] (f16-exact) -> f32[(L - k) // stride + 1, Co]."""
+    return _w2v_conv_gemm(x, w, k=_int(k, "k"), stride=_int(stride, "stride"))
+
+
+def _w2v_gemm_type(x, w, b, res, act):
+    _f32_2d(x, what="x")
+    check(isinstance(w.type, TensorType) and w.dtype is f16 and w.rank == 2, "w must be f16[K, N] (f16-exact weights)")
+    check(isinstance(b.type, TensorType) and b.dtype is f32 and b.rank == 1, "b must be f32[N]")
+    check(_static(w.shape[0], "K") == _static(x.shape[1], "K") and act in (0, 1), "x f32[M, K], w [K, N], act 0 / 1")
+    if res is not None:
+        _f32_2d(res, what="res")
+    return TensorType(f32, [x.shape[0], w.shape[1]])
+
+
+@kernel_op("w2v_gemm_f32_gpu")
+def _w2v_gemm(x, w, b, *, act):
+    return _w2v_gemm_type(x, w, b, None, act)
+
+
+@kernel_op("w2v_gemm_res_f32_gpu")
+def _w2v_gemm_res(x, w, b, res, *, act):
+    return _w2v_gemm_type(x, w, b, res, act)
+
+
+@kernel_op("w2v_gemm_f16o_gpu")
+def _w2v_gemm_f16o(x, w, b, *, act):
+    t = _w2v_gemm_type(x, w, b, None, act)
+    return TensorType(f16, t.shape)
+
+
+def w2v_gemm_f32_gpu(x, w, b, residual=None, act=None, out_f16=False):
+    """x f32[M, K] @ w[K, N] + b f32[N], then exact GELU (act="gelu_erf") or + residual f32[M, N]: the W2V GEMM family
+    (tile per shape; runtime setting w2v.gemm). w f16 (the checkpoint's f16-exact weights: f16 B tiles, f32 math).
+    out_f16: the result is rounded to f16 (the qkv projection feeding w2v_flash_attn_gpu; no residual)."""
+    a = {None: 0, "gelu_erf": 1}[act]
+    if out_f16:
+        check(residual is None, "w2v_gemm_f32_gpu: out_f16 has no residual form")
+        return _w2v_gemm_f16o(x, w, b, act=a)
+    if residual is not None:
+        check(a == 0, "w2v_gemm_f32_gpu: GELU and residual are exclusive")
+        return _w2v_gemm_res(x, w, b, residual, act=0)
+    return _w2v_gemm(x, w, b, act=a)
+
+
+@kernel_op("w2v_group_pad_f32_gpu")
+def _w2v_group_pad(x, *, groups, pad):
+    _f32_2d(x, what="x")
+    c = _static(x.shape[1], "C")
+    check(groups >= 1 and c % groups == 0 and pad >= 0, "C % groups == 0, pad >= 0")
+    return TensorType(f32, [groups, as_dim(x.shape[0]) + 2 * pad, c // groups])
+
+
+def w2v_group_pad_f32_gpu(x, groups, pad):
+    """x f32[T, C] -> group-major, zero-padded f32[groups, T + 2 pad, C / groups]."""
+    return _w2v_group_pad(x, groups=_int(groups, "groups"), pad=_int(pad, "pad"))
+
+
+W2V_POS_SPLITS = 4  # partials allocated for the largest split-K count (posSplits in wav2vec2_gpu.cpp)
+
+
+def _f32r(*xs, rank):
+    for x in xs:
+        check(isinstance(x.type, TensorType) and x.dtype is f32 and x.rank == rank, f"expected f32 rank-{rank} operands")
+
+
+@kernel_op("w2v_pos_partial_f32_gpu")
+def _w2v_pos_partial(xg, v, scale, *, k):
+    _f32r(xg, rank=3)
+    _f16(v, rank=3)
+    _f32r(scale, rank=1)
+    groups, cg = _static(xg.shape[0], "G"), _static(xg.shape[2], "cg")
+    check(cg == 48 and k % W2V_POS_SPLITS == 0, "cg 48, k a multiple of 4")
+    check(_static(v.shape[0], "G") == groups and _static(v.shape[1], "k cg") == k * cg and _static(v.shape[2], "cg") == cg,
+          "v must be f16[G, k cg, cg]")
+    check(_static(scale.shape[0], "k") == k, "scale must be f32[k]")
+    return TensorType(f32, [W2V_POS_SPLITS, as_dim(xg.shape[1]) - k, groups * cg])
+
+
+@kernel_op("w2v_pos_reduce_ln_f32_gpu")
+def _w2v_pos_reduce_ln(part, bias, h, g, b, *, eps):
+    _f32r(part, rank=3)
+    _f32r(h, rank=2)
+    _f32r(bias, g, b, rank=1)
+    check(_static(part.shape[2], "C") == 768 and _static(h.shape[1], "C") == 768, "C must be 768")
+    return TensorType(f32, h.shape)
+
+
+def w2v_pos_ln_f32_gpu(xg, v, scale, bias, h, g, b, k, eps=1e-5):
+    """LayerNorm(h + gelu_erf(posconv(xg) + bias)): the grouped positional conv on w2v_group_pad's output as split-K
+    partial GEMMs (weight-normed weight = scale[tap] v, v f16-exact, scale f32[k]) + one reduce / GELU / residual /
+    LayerNorm pass (runtime setting w2v.pos_splits)."""
+    part = _w2v_pos_partial(xg, v, scale, k=_int(k, "k"))
+    return _w2v_pos_reduce_ln(part, bias, h, g, b, eps=float(eps))
+
+
+@kernel_op("w2v_flash_attn_gpu")
+def _w2v_flash_attn(qkv, *, heads):
+    check(isinstance(qkv.type, TensorType) and qkv.dtype is f16 and qkv.rank == 2, "qkv must be f16[T, 3D]")
+    d3 = _static(qkv.shape[1], "3D")
+    check(d3 % 3 == 0 and d3 // 3 == 64 * heads, "head_dim must be 64")
+    return TensorType(f32, [qkv.shape[0], d3 // 3])
+
+
+def w2v_flash_attn_gpu(qkv, heads):
+    """Full (non-causal) attention over the fused, biased projection qkv f16[T, 3D] (q | k | v; written as f16 by
+    w2v_gemm_f32_gpu(..., out_f16=True), the bias in its epilogue), head_dim 64, scale 1 / 8 -> f32[T, D]:
+    simdgroup-matrix flash attention with f16 Q / K / V / P fragments and f32 accumulation + softmax (as attention
+    kernels do in general; variant per shape: runtime setting w2v.attn)."""
+    return _w2v_flash_attn(qkv, heads=_int(heads, "heads"))
