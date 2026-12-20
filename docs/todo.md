@@ -286,7 +286,9 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       Repeats serialized with the new gpu.barrier_all setting (independent repeats overlapped).
       21:15: dsa_attn flipped x3: 0.80 / 0.69 / 0.65 (decode: one threadgroup per 32-key block x row + parallel
       combine; prefill: one threadgroup per row on MMA, 32-key blocks of the selection gathered once for the 16 heads,
-      512 threads; 6 block / simdgroup configs raced). Next loser: indexer x3)
+      512 threads; 6 block / simdgroup configs raced). 21:24: indexer flipped x3: 0.84 / 0.56 / 0.55 (scores on
+      MMA with qi as [T * 4, 128] rows; decode: simdgroup per key; select: first pass binned by value, then radix on
+      the threshold bin). Next losers: emb 512 / 1024, router 512 / 1024, experts 512, latent_down 512)
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.

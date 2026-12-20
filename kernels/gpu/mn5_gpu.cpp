@@ -215,6 +215,64 @@ void runIndexerTopk(ExecCtx& ctx, const KernelArgs& a) {
   g.dispatchThreadgroups(psoOf(a), u32(t), 1, 1, 1024, 1, 1);
 }
 
+// indexer_topk opt: MMA scores (8 rows x 64 keys per threadgroup) into the f32 scratch, then a radix select per row;
+// the basic kernel when the cache is not a multiple of 8 rows. Same arguments as runIndexerTopk.
+struct IdxOptState {
+  MTL::ComputePipelineState *scores, *select, *basic, *scoresDec;
+};
+Status prepareIdxOpt(PrepareCtx& pc, const Op&, void** state) {
+  auto* st = new IdxOptState{pc.gpu->pipeline("lk_mn5_idx_scores"), pc.gpu->pipeline("lk_mn5_idx_select"),
+                             pc.gpu->pipeline("lk_mn5_indexer_topk"), pc.gpu->pipeline("lk_mn5_idx_scores_dec")};
+  if (!st->scores || !st->select || !st->basic || !st->scoresDec) {
+    delete st;
+    return Status::error("missing GPU kernel function for mn5_indexer_topk_opt_f16_gpu");
+  }
+  *state = st;
+  return Status::ok();
+}
+void destroyIdxOpt(void* state) { delete static_cast<IdxOptState*>(state); }
+void runIdxOpt(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0], cap = a.ints[4];
+  if (t == 0) return;
+  const int64_t pos = readI64(a, 3);
+  if (pos < 0 || pos + t > cap) {
+    ctx.error = "mn5_indexer_topk_opt_f16_gpu: pos + T exceeds the cache";
+    return;
+  }
+  const auto* st = static_cast<const IdxOptState*>(a.state);
+  GpuContext& g = *ctx.gpu;
+  struct {
+    uint32_t pos, cap, topk;
+    float wscale;
+  } p{u32(pos), u32(cap), u32(a.ints[11]), static_cast<float>(a.floats[0])};
+  if (cap % 8 != 0) {
+    g.beginDispatch();
+    for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
+    bindArg(g, 3, a, 4);
+    bindArg(g, 4, a, 5);
+    g.bindParams(5, &p, sizeof p);
+    g.dispatchThreadgroups(st->basic, u32(t), 1, 1, 1024, 1, 1);
+    return;
+  }
+  if (pos + t > p.topk) {  // rows with <= topk keys take them all (the select kernel fills those)
+    const uint32_t nk[2] = {u32(t), u32(std::min<int64_t>(cap, (pos + t + 7) / 8 * 8))};
+    g.beginDispatch();
+    for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
+    bindArg(g, 3, a, 5);
+    g.bindParams(4, &p, sizeof p);
+    g.bindParams(5, nk, sizeof nk);
+    if (t <= 4)
+      g.dispatchThreadgroups(st->scoresDec, (nk[1] + 31) / 32, 1, 1, 256, 1, 1);
+    else
+      g.dispatchThreadgroups(st->scores, (nk[1] + 63) / 64, u32((t + 7) / 8), 1, 256, 1, 1);
+  }
+  g.beginDispatch();
+  bindArg(g, 0, a, 5);
+  bindArg(g, 1, a, 4);
+  g.bindParams(2, &p, sizeof p);
+  g.dispatchThreadgroups(st->select, u32(t), 1, 1, 1024, 1, 1);
+}
+
 // dsa_attn: q(T, 4096) 0-1, kc 2-3, vc 4-5, sel(T, K) 6-7, o 8-9
 void runDsaAttn(ExecCtx& ctx, const KernelArgs& a) {
   const int64_t t = a.ints[0];
@@ -489,6 +547,7 @@ void registerGpuMn5Kernels() {
   registerKernel({"mn5_router_topk_f32_gpu", Device::Gpu, preparePso<kRouterTopk>, runRouterTopk, destroyPso});
   registerKernel({"mn5_moe_experts_opt_f16_gpu", Device::Gpu, prepareExpertsOpt, runExpertsOpt, destroyExpertsOpt});
   registerKernel({"mn5_dsa_attn_opt_f16_gpu", Device::Gpu, prepareDsaOpt, runDsaOpt, destroyDsaOpt});
+  registerKernel({"mn5_indexer_topk_opt_f16_gpu", Device::Gpu, prepareIdxOpt, runIdxOpt, destroyIdxOpt});
   registerKernel({"mn5_moe_up_opt_f16_gpu", Device::Gpu, preparePso2<kUpDec, kUpBasic>, runMoeUpOpt, destroyPso2});
   registerKernel({"mn5_moe_down_opt_f16_gpu", Device::Gpu, preparePso2<kDownDec, kDownBasic>, runMoeDownOpt,
                   destroyPso2});

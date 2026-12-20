@@ -3083,3 +3083,6 @@ Night (phone back, autonomous):
   0.3 us per call); record 70 / 82 won; losers dsa_attn, indexer, emb, router, experts 512, latent_down 512.
 - 21:07-21:16 MN5.13 dsa_attn prefill: gather-then-attend MMA kernel (one threadgroup per row, 32-key blocks gathered
   once for the 16 heads, 16 simdgroups) -> 0.69 / 0.65 at 512 / 1024 (from 2.29 / 2.18); decode 0.80. 6 configs raced.
+- 21:16-21:24 MN5.13 indexer: scores split from the select; scores on MMA with qi as [T * 4, 128] rows, decode scores
+  one simdgroup per key (a runtime-indexed register array had spilled: 21 -> 12 us), select with a value-binned first
+  pass -> 0.84 / 0.56 / 0.55 (from 6.5 / 2.68 / 2.52).

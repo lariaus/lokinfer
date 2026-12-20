@@ -627,3 +627,236 @@ kernel void lk_mn5_dsa_attn_mma(const device half* q [[buffer(0)]], const device
       const device half*, const device half*, const device half*, const device int*, device half*,                    \
       constant LkMn5DsaParams&, uint, ushort, ushort, ushort);
 LK_DSA_MMA(32, 16)  // raced 12-20 vs 32/8, 16/4, 16/8, 32/4, 16/16, 32/32 (5.2 ms vs 6.6-14.4 at 512 rows)
+
+// ---- DSA lightning indexer ---------------------------------------------------------------------------------------
+struct LkMn5IdxOptParams {
+  uint pos, cap, topk;
+  float wscale;
+};
+inline uint lk_mn5_okey(float v) {  // order-preserving uint of a float
+  const uint u = as_type<uint>(v);
+  return (u & 0x80000000u) ? ~u : (u | 0x80000000u);
+}
+inline float lk_mn5_oval(uint k) { return as_type<float>((k & 0x80000000u) ? (k & 0x7FFFFFFFu) : ~k); }
+inline uint lk_mn5_bin(float v, float lo, float scale) { return min(uint((v - lo) * scale), 1023u); }
+// scores on MMA: sc[t, s] = sum_h wscale w[t, h] relu(qi[t, h] . kc[s]). qi f16[T, 4 * 128] is the matrix
+// [T * 4, 128], so one MMA row = (token, head) and S = qi kc^T; an 8 x 8 fragment row er = 4 * token-of-pair + head,
+// the head (lane bits 1, 2) summed by two xor shuffles. Threadgroup: 8 tokens (32 rows, q staged with zero rows past
+// T) x 64 keys (staged once for all rows), 8 simdgroups = 2 row halves x 4 key pairs (2 x 2 fragments each). Keys from
+// pos + T on skipped. Grid (ceil(kmax / 64), ceil(T / 8)).
+kernel void lk_mn5_idx_scores(const device half* qi [[buffer(0)]], const device float* w [[buffer(1)]],
+                              const device half* kc [[buffer(2)]], device float* scores [[buffer(3)]],
+                              constant LkMn5IdxOptParams& p [[buffer(4)]], constant uint2& nk [[buffer(5)]],
+                              uint2 tg [[threadgroup_position_in_grid]], ushort tid [[thread_index_in_threadgroup]],
+                              ushort sg [[simdgroup_index_in_threadgroup]], ushort lane [[thread_index_in_simdgroup]]) {
+  constexpr int ID = 128, RS = ID + 8, KT = 64;
+  threadgroup half Qs[32 * RS];
+  threadgroup half Ks[KT * RS];
+  const uint nrows = nk.x, kmax = nk.y;  // rows, keys scored (pos + T rounded up to 8, <= cap)
+  const uint t0 = tg.y * 8, k0 = tg.x * KT;
+  for (int i = tid; i < 32 * ID / 4; i += 256) {
+    const int r = i / (ID / 4), c = i % (ID / 4);
+    const uint t = t0 + r / 4;
+    *reinterpret_cast<threadgroup half4*>(Qs + r * RS + c * 4) =
+        t < nrows ? *reinterpret_cast<const device half4*>(qi + (size_t(t0) * 4 + r) * ID + c * 4) : half4(0.0h);
+  }
+  for (int i = tid; i < KT * ID / 4; i += 256) {
+    const int r = i / (ID / 4), c = i % (ID / 4);
+    const uint s = k0 + r;
+    *reinterpret_cast<threadgroup half4*>(Ks + r * RS + c * 4) =
+        s < kmax ? *reinterpret_cast<const device half4*>(kc + size_t(s) * ID + c * 4) : half4(0.0h);
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  const int rh = sg >> 2, kp = sg & 3;  // rows 16 rh .. + 15, keys 16 kp .. + 15
+  simdgroup_float8x8 acc[2][2];
+  for (int r = 0; r < 2; ++r)
+    for (int j = 0; j < 2; ++j) acc[r][j] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+  for (int c = 0; c < ID / 8; ++c) {
+    simdgroup_half8x8 qa[2], kb[2];
+    for (int r = 0; r < 2; ++r) simdgroup_load(qa[r], Qs + (rh * 16 + r * 8) * RS + c * 8, RS);
+    for (int j = 0; j < 2; ++j) simdgroup_load(kb[j], Ks + (kp * 16 + j * 8) * RS + c * 8, RS, 0, true);
+    for (int r = 0; r < 2; ++r)
+      for (int j = 0; j < 2; ++j) simdgroup_multiply_accumulate(acc[r][j], qa[r], kb[j], acc[r][j]);
+  }
+  const ushort qd = lane >> 2;
+  const int er = (qd & 4) + ((lane >> 1) & 3), ec = (qd & 2) * 2 + (lane & 1) * 2;
+  for (int r = 0; r < 2; ++r) {
+    const uint t = t0 + rh * 4 + r * 2 + (er >> 2);
+    const float wh = t < nrows ? w[t * 4 + (er & 3)] * p.wscale : 0.0f;
+    for (int j = 0; j < 2; ++j) {
+      thread auto& e = acc[r][j].thread_elements();
+      float2 v = wh * float2(max(float(e[0]), 0.0f), max(float(e[1]), 0.0f));
+      v += simd_shuffle_xor(v, ushort(2));
+      v += simd_shuffle_xor(v, ushort(4));
+      const uint s = k0 + kp * 16 + j * 8 + ec;
+      if ((er & 3) == 0 && t < nrows && s < kmax)
+        *reinterpret_cast<device float2*>(scores + size_t(t) * p.cap + s) = v;
+    }
+  }
+}
+
+// scores for decode rows (T <= 4): simdgroup = key, lane = 4 dims (coalesced 256-byte row reads), the rows' q slices
+// in registers, heads reduced by simd_sum; 8 simdgroups x 4 keys per threadgroup. Grid (ceil(kmax / 32)).
+kernel void lk_mn5_idx_scores_dec(const device half* qi [[buffer(0)]], const device float* w [[buffer(1)]],
+                                  const device half* kc [[buffer(2)]], device float* scores [[buffer(3)]],
+                                  constant LkMn5IdxOptParams& p [[buffer(4)]], constant uint2& nk [[buffer(5)]],
+                                  uint tg [[threadgroup_position_in_grid]], ushort sg [[simdgroup_index_in_threadgroup]],
+                                  ushort lane [[thread_index_in_simdgroup]]) {
+  const uint nrows = nk.x, kmax = nk.y;
+  float4 qv[16];
+  for (uint t = 0; t < 4; ++t)
+    for (int h = 0; h < 4; ++h)
+      qv[t * 4 + h] = t < nrows ? float4(*reinterpret_cast<const device half4*>(qi + t * 512 + h * 128 + lane * 4))
+                                : float4(0.0f);
+  for (uint j = 0; j < 4; ++j) {
+    const uint s = tg * 32 + j * 8 + sg;
+    if (s >= kmax) return;
+    const float4 kv = float4(*reinterpret_cast<const device half4*>(kc + size_t(s) * 128 + lane * 4));
+#pragma unroll
+    for (uint t = 0; t < 4; ++t) {  // constant trip count: qv stays in registers (a runtime index spilled it)
+      if (t < nrows) {
+        float tot = 0.0f;
+#pragma unroll
+        for (int h = 0; h < 4; ++h) tot += max(simd_sum(dot(qv[t * 4 + h], kv)), 0.0f) * (w[t * 4 + h] * p.wscale);
+        if (lane == 0 && s <= p.pos + t) scores[size_t(t) * p.cap + s] = tot;
+      }
+    }
+  }
+}
+
+// exclusive prefix of v over the 1024 threads of a threadgroup (32 simdgroups); tot = threadgroup scratch [32]
+inline uint lk_mn5_tg_excl(uint v, threadgroup uint* tot, ushort sg, ushort lane) {
+  const uint ex = simd_prefix_exclusive_sum(v);
+  if (lane == 31) tot[sg] = ex + v;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (sg == 0) {
+    const uint x = tot[lane];
+    tot[lane] = simd_prefix_exclusive_sum(x);
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  return tot[sg] + ex;
+}
+
+// top-k of a row's scores: radix select of the topk-th largest (the keys in threadgroup memory
+// when the row fits), bin pick and compaction offsets by simd scans; output in ascending key order (ties at the
+// threshold: lower positions first). One threadgroup (1024) per row.
+kernel void lk_mn5_idx_select(const device float* scores [[buffer(0)]], device int* sel [[buffer(1)]],
+                              constant LkMn5IdxOptParams& p [[buffer(2)]], uint t [[threadgroup_position_in_grid]],
+                              ushort tid [[thread_index_in_threadgroup]], ushort sg [[simdgroup_index_in_threadgroup]],
+                              ushort lane [[thread_index_in_simdgroup]]) {
+  constexpr uint NT = 1024, NMAX = 6144;
+  threadgroup uint Ks[NMAX];
+  threadgroup uint hist[1024];
+  threadgroup float lohi[64];
+  threadgroup uint tot[32];
+  threadgroup uint pick[2];
+  const uint n = p.pos + t + 1;
+  device int* out = sel + size_t(t) * p.topk;
+  if (n <= p.topk) {
+    for (uint i = tid; i < p.topk; i += NT) out[i] = i < n ? int(i) : -1;
+    return;
+  }
+  const device float* sc = scores + size_t(t) * p.cap;
+  const bool local = n <= NMAX;
+  if (local) {
+    for (uint s = tid; s < n; s += NT) Ks[s] = lk_mn5_okey(sc[s]);
+  }
+  // select: pass 0 bins the scores by value over [min, max] (1024 bins: the scores share their top float bits, so
+  // radix digits of the raw bits piled every key on a few bins and the bin atomics serialized), then exact radix
+  // passes on the raw bits among the threshold bin's keys only
+  float lo = INFINITY, hi = -INFINITY;
+  for (uint s = tid; s < n; s += NT) {
+    const float v = local ? lk_mn5_oval(Ks[s]) : sc[s];
+    lo = min(lo, v);
+    hi = max(hi, v);
+  }
+  lo = simd_min(lo);
+  hi = simd_max(hi);
+  if (lane == 0) {
+    lohi[sg] = lo;
+    lohi[32 + sg] = hi;
+  }
+  hist[tid] = 0;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (sg == 0) {
+    lo = simd_min(lohi[lane]);
+    hi = simd_max(lohi[32 + lane]);
+    if (lane == 0) {
+      lohi[0] = lo;
+      lohi[1] = hi;
+    }
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  lo = lohi[0];
+  const float bscale = lohi[1] > lo ? 1023.0f / (lohi[1] - lo) : 0.0f;
+  for (uint s = tid; s < n; s += NT) {
+    const float v = local ? lk_mn5_oval(Ks[s]) : sc[s];
+    atomic_fetch_add_explicit((threadgroup atomic_uint*)&hist[lk_mn5_bin(v, lo, bscale)], 1u, memory_order_relaxed);
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  {  // thread i = bin 1023 - i: suffix counts by a threadgroup scan
+    const uint c = hist[1023 - tid];
+    const uint inc = lk_mn5_tg_excl(c, tot, sg, lane) + c;
+    if (inc >= p.topk && inc - c < p.topk) {
+      pick[0] = 1023 - tid;
+      pick[1] = p.topk - (inc - c);
+    }
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  const uint bsel = pick[0];
+  uint prefix = 0, need = pick[1];
+  for (int shift = 24; shift >= 0; shift -= 8) {
+    if (tid < 256) hist[tid] = 0;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    const uint hi_mask = shift == 24 ? 0u : (0xFFFFFFFFu << uint(shift + 8));
+    for (uint s = tid; s < n; s += NT) {
+      const uint k = local ? Ks[s] : lk_mn5_okey(sc[s]);
+      if (lk_mn5_bin(lk_mn5_oval(k), lo, bscale) == bsel && (k & hi_mask) == prefix)
+        atomic_fetch_add_explicit((threadgroup atomic_uint*)&hist[(k >> shift) & 255], 1u, memory_order_relaxed);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid < 256) {  // suffix counts over the 256 digits: 8 simdgroups, then their totals
+      const uint c = hist[255 - tid];
+      const uint inc = simd_prefix_inclusive_sum(c);
+      if (lane == 31) tot[sg] = inc;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid < 256) {
+      const uint c = hist[255 - tid];
+      uint base = 0;
+      for (ushort g = 0; g < sg; ++g) base += tot[g];
+      const uint inc = base + simd_prefix_inclusive_sum(c);
+      if (inc >= need && inc - c < need) {
+        pick[0] = prefix | ((255 - tid) << shift);
+        pick[1] = need - (inc - c);
+      }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    prefix = pick[0];
+    need = pick[1];
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+  const uint thr = prefix;
+  const uint per = (n + NT - 1) / NT, s0 = tid * per, s1 = min(n, s0 + per);
+  uint gt = 0, eq = 0;
+  for (uint s = s0; s < s1; ++s) {
+    const uint k = local ? Ks[s] : lk_mn5_okey(sc[s]);
+    const uint bn = lk_mn5_bin(lk_mn5_oval(k), lo, bscale);
+    gt += bn > bsel || (bn == bsel && k > thr);
+    eq += bn == bsel && k == thr;
+  }
+  uint og = lk_mn5_tg_excl(gt, tot, sg, lane);
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  uint oe = lk_mn5_tg_excl(eq, tot, sg, lane);
+  for (uint s = s0; s < s1; ++s) {
+    const uint k = local ? Ks[s] : lk_mn5_okey(sc[s]);
+    const uint bn = lk_mn5_bin(lk_mn5_oval(k), lo, bscale);
+    if (bn > bsel || (bn == bsel && k > thr)) {
+      out[og + min(oe, need)] = int(s);
+      ++og;
+    } else if (bn == bsel && k == thr) {
+      if (oe < need) out[og + oe] = int(s);
+      ++oe;
+    }
+  }
+}

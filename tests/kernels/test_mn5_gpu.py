@@ -217,20 +217,21 @@ def test_rows_write():
     assert np.array_equal(m[1], exp)
 
 
-@pytest.mark.parametrize("t,pos,cap", [(4, 0, 64), (3, 2045, 2560), (2, 2600, 3000), (40, 2100, 2200), (1, 4000, 4096), (40, 2100, 2208), (100, 3900, 4096)])
+@pytest.mark.parametrize("t,pos,cap", [(4, 0, 64), (3, 2045, 2560), (2, 2600, 3000), (40, 2100, 2200), (1, 4000, 4096), (40, 2100, 2208), (100, 3900, 4096), (13, 3000, 4096), (2, 7000, 8192)])
 def test_indexer_topk_attn(t, pos, cap):
     r = rng(t + pos)
     qi, w = h16(r, t, 512), _f32(r, t, 4, scale=0.3)
     kc = h16(r, cap, 128)
     p = np.array([pos], np.int64)
     sel, _ = _run(lambda *xs: F.mn5_indexer_topk_f16_gpu(*xs, topk=2048), [qi, w, kc, p])
+    sel2, _ = _run(lambda *xs: F.mn5_indexer_topk_opt_f16_gpu(*xs, topk=2048), [qi, w, kc, p])
     q = t64(qi).reshape(t, 4, 128)
     ww = t64(w) / 512 ** 0.5
-    for i in range(t):
+    for i, sl in [(i, s_) for s_ in (sel, sel2) for i in range(t)]:
         n = pos + i + 1
-        got = sel[i][sel[i] >= 0]
+        got = sl[i][sl[i] >= 0]
         if n <= 2048:
-            assert np.array_equal(got, np.arange(n)) and (sel[i][n:] == -1).all()
+            assert np.array_equal(got, np.arange(n)) and (sl[i][n:] == -1).all()
             continue
         sc = (ww[i][None] * torch.relu(t64(kc[:n]) @ q[i].T)).sum(1)
         thr = torch.sort(sc, descending=True).values[2047]

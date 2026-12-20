@@ -339,7 +339,8 @@ class Mn5:
             qn = F.mn5_layernorm_f16_gpu(a, self.c(p + "indexer.q_norm.weight"), self.c(p + "indexer.q_norm.bias"), 1e-6)
             qi = self._q80(qn, p + "indexer.attn_q_b.weight")
             w = F.mn5_gemm_f32w_gpu(a, self.c(p + "indexer.proj.weight"))
-            sel = F.mn5_indexer_topk_f16_gpu(qi, w, ikc, pos, topk=TOPK, wscale=1.0 / 512 ** 0.5)
+            idx = F.mn5_indexer_topk_f16_gpu if self.basic else F.mn5_indexer_topk_opt_f16_gpu
+            sel = idx(qi, w, ikc, pos, topk=TOPK, wscale=1.0 / 512 ** 0.5)
             att = F.mn5_dsa_attn_f16_gpu if self.basic else F.mn5_dsa_attn_opt_f16_gpu
             return self._q80(att(q, kc, vc, sel), p + "attn_output.weight")
 

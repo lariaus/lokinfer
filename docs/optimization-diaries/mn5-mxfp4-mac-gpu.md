@@ -120,3 +120,27 @@ runs it as dense masked flash attention over the whole cache.
   cost occupancy), and 16 simdgroups (5.2 ms; 4 / 8 / 32 simdgroups and 16-key blocks: 6.6-14.4 ms): the gather is
   latency bound and more threads hide it. Final 0.69 / 0.65 of the reference at 512 / 1024 rows.
 - Source: https://github.com/deepseek-ai/FlashMLA (README: sparse prefill gathers the selected KV rows per query row).
+
+## DSA lightning indexer + top-k (L1 loser x3 -> won x3, 2026-12-20)
+
+Shape: per row, score[s] = sum_h w[h] relu(q_h . k_s) over 4 heads x 128 dims and every cached key, then the 2048
+best keys in key order. The basic kernel did both in one 1024-thread threadgroup per row: 204 us / 3.6 ms / 6.7 ms at
+T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
+
+- Split in two kernels and timed each half with an ablation knob. The scores were the cost, not the select.
+- Scores on MMA: qi f16[T, 4 * 128] is the matrix [T * 4, 128], so one MMA row is a (token, head) pair and S = qi K^T
+  is a plain GEMM; relu + head weight per fragment element, the 4 heads (lane bits 1, 2 of the fragment layout)
+  summed with two xor shuffles. 8 tokens x 64 keys per threadgroup, keys staged once. The first form (q rows by
+  token, one head at a time, K^T loaded transposed straight from device) took 1.85 ms at 512 rows; this one 0.71.
+- Decode scores: one simdgroup per key (lane = 4 dims, coalesced row reads, q in registers, simd_sum per head). Three
+  different kernels all took ~21 us; ablations (no stores, no loads, empty body = 2.9 us) showed the body itself:
+  q[t * 4 + h] with a runtime t put the register array in stack memory. Constant trip count + unroll: 12 us.
+- Select: the scores of a row share their top float bits, so a radix pass on the raw top byte piles every key on a
+  few bins (threadgroup atomics serialize; a ballot-count variant with 4-bit digits was slower still). First pass
+  now bins by value over [min, max] (1024 bins, spread evenly), then the exact radix passes run only on the threshold
+  bin's keys; ordering is (bin, raw key), identical to raw-key order. Offsets by simd scans instead of a serial scan.
+- A fused decode form (one threadgroup scores its own row) lost: 89 us, one core does all 4096 x 512 MACs.
+- Final: 26.4 us / 0.75 ms / 1.47 ms = 0.84 / 0.56 / 0.55 of the reference.
+- Research: llama.cpp LIGHTNING_INDEXER (scores only, top-k a separate op); TensorRT-LLM radix-select top-k for DSA
+  and its Guess-Verify-Refine follow-up (previous token's threshold as a guess), a lead for decode later:
+  https://nvidia.github.io/TensorRT-LLM/blogs/tech_blog/blog21_Temporal_Correlation_Meets_Sparse_Attention.html

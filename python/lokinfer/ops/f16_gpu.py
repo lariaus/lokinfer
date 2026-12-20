@@ -3009,6 +3009,23 @@ def mn5_indexer_topk_f16_gpu(qi, w, kc, pos, topk=2048, wscale=1.0 / 512 ** 0.5)
     return _mn5_indexer_topk(qi, w, kc, pos, topk=_int(topk, "topk"), wscale=_float(wscale, "wscale"))
 
 
+@kernel_op("mn5_indexer_topk_opt_f16_gpu", scratch=1)
+def _mn5_indexer_topk_opt(qi, w, kc, pos, *, topk, wscale):
+    _f16(qi, kc, rank=2)
+    _f32t(w, "w", 2)
+    _pos(pos)
+    check(_static(qi.shape[1], "512") == 512 and _static(w.shape[1], "4") == 4 and _static(kc.shape[1], "128") == 128,
+          "qi f16[T, 512], w f32[T, 4], kc f16[P, 128]")
+    return TensorType(i32, [qi.shape[0], topk]), TensorType(f32, [qi.shape[0], kc.shape[0]])
+
+
+def mn5_indexer_topk_opt_f16_gpu(qi, w, kc, pos, topk=2048, wscale=1.0 / 512 ** 0.5):
+    """mn5_indexer_topk_f16_gpu with the scores on MMA (8 rows x 64 keys per threadgroup; T <= 4: simdgroup per key)
+    and a select per row (a first pass binned by value over [min, max], then radix passes on the threshold bin's raw
+    bits; keys in threadgroup memory up to 6144); the basic kernel when P is not a multiple of 8."""
+    return _mn5_indexer_topk_opt(qi, w, kc, pos, topk=_int(topk, "topk"), wscale=_float(wscale, "wscale"))
+
+
 @kernel_op("mn5_gemm_f32w_gpu")
 def mn5_gemm_f32w_gpu(x, w):
     """x f16[T, K] @ w^T for f32 weights w[N, K] -> f32[T, N] (small exact projections, e.g. the BF16 indexer.proj)."""

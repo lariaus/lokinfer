@@ -337,7 +337,7 @@ def cell_indexer():
     P = 4096
 
     def ours(t):
-        return time_ours(lambda q_, w_, k_, p_: F.mn5_indexer_topk_f16_gpu(q_, w_, k_, p_, topk=2048,
+        return time_ours(lambda q_, w_, k_, p_: F.mn5_indexer_topk_opt_f16_gpu(q_, w_, k_, p_, topk=2048,
                                                                           wscale=1.0 / 512 ** 0.5),
                          [h16(t, 512), f32(t, 4), h16(P, 128), np.array([P - t], np.int64)], reps_for(20 + t * 3))
 
