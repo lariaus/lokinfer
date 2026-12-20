@@ -137,8 +137,8 @@ docs/implementation-instructions.txt.
       - [x] lever 3: conv0 stats K 10 / stride 5 specialization (select-chain taps): 2.59 -> 0.76 ms at 20 s, fe 20 s
             0.973 -> 0.810; record 3 on the shipped kernel: 5 / 5 won 0.642 / 0.961 / 0.879 / 0.953 / 0.972
       - [x] input normalize over many threadgroups (w2v_normalize_mt): 0.233 -> 0.020 ms at 20 s
-      - [ ] GEMM inner loop: block-tiled threadgroup layout + simdgroup_load (the big GEMMs = 44 of ~51 ms at 20 s)
-            Search online first: llama.cpp mul_mm block-tiled layout, metal-flash-attention load path (research 16:30)
+      - [x] GEMM K 32 per barrier (32x64x32 tile; fragment loads were already paired, so no simdgroup_load rewrite):
+            qkv / fc1 at M >= 384, fc2 at M >= 768: -3..-6 % at 10-30 s; L2 record 4: 5 / 5 won (noisy machine)
 - [ ] W2V.13 export package (models/wav2vec2/export.py -> ~/.cache/lokinfer/models/wav2vec2-base-960h), C++ entry
       point + CLI (tools/lokinfer_wav2vec2.cpp). Load once, many chunks per process (user 13:28: a 46 min recording =
       ~100 chunks): batch mode over a manifest of (wav, start, end) segments or many WAVs, one model load, outputs

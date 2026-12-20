@@ -501,6 +501,8 @@ LK_W2V_GEMM_H(64, 64, 16, 2, 2, "lk_w2v_gemm_h_64x64x16_2x2")
 LK_W2V_GEMM_H(32, 64, 16, 2, 2, "lk_w2v_gemm_h_32x64x16_2x2")
 LK_W2V_GEMM_H(32, 32, 32, 2, 2, "lk_w2v_gemm_h_32x32x32_2x2")
 LK_W2V_GEMM_H(16, 32, 32, 1, 2, "lk_w2v_gemm_h_16x32x32_1x2")
+// W2V.12 experiment: K 32 per barrier pair on the large-M tile (32 MMAs per simdgroup between barriers, was 16)
+LK_W2V_GEMM_H(32, 64, 32, 2, 2, "lk_w2v_gemm_h_32x64x32_2x2")
 
 // ---- CTC head on simdgroup matrices: logits = h @ w + b (h f32[T, K], w f16[K, 32], b f16[32]) and the natural-log
 // softmax over the 32 tokens. One threadgroup per 8 frames; its 4 simdgroups split K (K / 4 each, 8x8 MMAs straight

@@ -196,3 +196,6 @@ checkpoint weights are exactly f16-representable). Plan and status: docs/impl-no
 - Input normalize: one 1024-thread threadgroup at ~11 GB/s -> three dispatches over up to 256 threadgroups, each
   re-reducing the <= 256 partials itself (no merge dispatch); 0.233 -> 0.020 ms at 20 s. Research: simd_sum then
   threadgroup partials (llama.cpp SUM kernel, Metal reduction write-ups).
+- GEMM inner loop: the disassembly shows the fragment loads already paired (threadgroup_load i32 / i16 xy), so a
+  simdgroup_load rewrite buys little. What helped: K 32 per barrier pair on the 32x64 tile (research: K 24-32 per
+  barrier on M1 / M2 in the high-utilization Apple GEMMs): -3..-6 % GPU time on qkv / fc1 / fc2 at 10-30 s.

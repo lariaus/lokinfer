@@ -3002,3 +3002,10 @@ Night (phone back, autonomous):
   statistics): 20 s 0.233 -> 0.020 ms, 1 s 0.015 ms. Opt graph uses it (basic keeps the 1-threadgroup kernel). 205
   model / op tests + 7 new normalize_mt tests pass. (Thermal pressure hit 2 at ~16:55 with no job running; back to 0
   by 17:00.)
+- 16:54-17:00 new tile 32x64x32_2x2 (K 32 per barrier pair: 32 MMAs per simdgroup between barriers, 64 GPRs).
+  Forced race at 10-30 s: wins qkv / fc1 at 10-30 s and fc2 at 20-30 s; out / fp noisy, conv stack mixed -> picks:
+  qkv + fc1 M >= 384, fc2 M >= 768. Default-pick confirmation: qkv 0.750 / 0.940 / 0.937, fc1 0.879 / 0.918 /
+  0.937, fc2 0.921 / 0.906 / 0.899 (10 / 20 / 30 s; were 0.781-0.962 / 0.923-0.956 / 0.942-0.968). 226 tests pass.
+  L2 record 4 running.
+- 17:01-17:08 L2 record 4 (32x64x32 picks + many-threadgroup normalize): 5 / 5 won 0.730 / 0.918 / 0.758 / 0.864 /
+  0.956; the machine slowed ~30-40 % for every engine during round 1 (round 0 alone, 30 s: ours 77.2 vs MLX 83.5).

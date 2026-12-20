@@ -217,7 +217,8 @@ struct W2vTile {
 // the per-shape picks only (raced and deleted 2026-12-20: 64x64x32, 64x32x16, 64x32x32, 32x32x16, 16x32x16; W2V.12:
 // 48x48x32 / 48x48x24 lost 10-37 % at 10-30 s: scalar fragment loads give 3x3 fragments no reuse win)
 constexpr W2vTile kW2vTiles[] = {{"64x64x16_2x2", 64, 64, 16, 128}, {"32x64x16_2x2", 32, 64, 16, 128},
-                                 {"32x32x32_2x2", 32, 32, 32, 128}, {"16x32x32_1x2", 16, 32, 32, 64}};
+                                 {"32x32x32_2x2", 32, 32, 32, 128}, {"16x32x32_1x2", 16, 32, 32, 64},
+                                 {"32x64x32_2x2", 32, 64, 32, 128}};
 constexpr int kW2vNumTiles = int(sizeof kW2vTiles / sizeof kW2vTiles[0]);
 int w2vTile(std::string_view name) {
   for (int i = 0; i < kW2vNumTiles; ++i)
@@ -301,12 +302,12 @@ std::pair<int, int> w2vPick(int M, int N, int K) {
   const char* t = "32x32x32_2x2";
   if (N == 768 && M < 128) {
     t = "16x32x32_1x2";  // fc2 / out / fp at 1 s: 24 x 4 threadgroups of 16 rows
-  } else if (N == 3072) {  // fc1
-    t = M < 384 ? "32x32x32_2x2" : "32x64x16_2x2";
-  } else if (N == 2304) {  // qkv
-    t = M < 768 ? "32x32x32_2x2" : "32x64x16_2x2";
-  } else if (N == 768 && K == 3072) {  // fc2
-    t = M < 384 ? "32x32x32_2x2" : M < 768 ? "32x64x16_2x2" : M < 1280 ? "64x64x16_2x2" : "32x32x32_2x2";
+  } else if (N == 3072) {  // fc1 (W2V.12 16:57: 32x64x32 at 10 / 20 / 30 s 0.876 / 0.918 / 0.928 vs 0.903 / 0.957 / 0.950)
+    t = M < 384 ? "32x32x32_2x2" : "32x64x32_2x2";
+  } else if (N == 2304) {  // qkv (W2V.12: 32x64x32 0.742 / 0.940 / 0.934 vs 0.784 / 0.964 / 0.960)
+    t = M < 384 ? "32x32x32_2x2" : "32x64x32_2x2";
+  } else if (N == 768 && K == 3072) {  // fc2 (W2V.12: 32x64x32 at 20 / 30 s 0.906 / 0.912 vs 0.967 / 0.945; 10 s no win)
+    t = M < 384 ? "32x32x32_2x2" : M < 768 ? "32x64x16_2x2" : "32x64x32_2x2";
   } else if (N == 768 && K == 512) {  // fp
     t = M < 384 ? "32x32x32_2x2" : M < 1280 ? "32x64x16_2x2" : "32x32x32_2x2";
   } else if (N == 768) {  // out (K 768)
