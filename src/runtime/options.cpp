@@ -33,6 +33,9 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "4 on macOS, 0 on iOS: one early commit)"},
       {"gpu.work_budget_gflop", "LOKINFER_GPU_WORK_BUDGET_GFLOP", "model",
        "GFLOPs per command buffer before a commit (iOS default 200, macOS 0 = none)"},
+      {"gpu.barrier_all", "LOKINFER_GPU_BARRIER_ALL", "process",
+       "1: a barrier before every GPU dispatch (benchmarks: repeated independent calls run serialized, as a reference "
+       "engine's repeated graph node; read from the environment at the first call); default 0"},
       {"gpu.inflight", "LOKINFER_GPU_INFLIGHT", "process",
        "1-4 command buffers in flight (default 2); applied to the shared GPU context when the model is created"},
       {"gpu.keep_alive_s", "LOKINFER_GPU_KEEP_ALIVE_S", "process",

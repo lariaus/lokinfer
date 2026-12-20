@@ -277,7 +277,13 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       measured in MN5.13)
       Search online first: llama.cpp fusion of mul_mv_id + add, MLX fused gated delta, FLA fused recurrent, DSA kernels.
 - [ ] MN5.13 L1: every kernel at every shape vs MLX / llama.cpp test-backend-ops (step 11)
-      (20:52: started: MN5 cases in bench/external/ab_gpu_time.py, REF=llamacpp via ggml_ref.py)
+      (20:53: method = the approved reference: llama.cpp test-backend-ops perf on the ops exported from its MN5 graphs
+      (ub 512 / 1024 + decode); bench/models/mn5_l1.py times each lokinfer kernel the same way (op repeated in one
+      graph, GPU time per op) against the llama.cpp ops doing the same work (their unfused elementwise / concat / state
+      copies included); 30 cells x T 1 / 512 / 1024. MLX op refs (quantized_matmul 8-bit, mxfp4 gather_qmm) next.
+      21:03: first record docs/impl-notes/mn5-mac-l1-scorecard.md: 70 / 82 won vs llama.cpp; losers dsa_attn x3 (decode
+      24x: 1.5 ms per call), indexer x3, emb 512 / 1024, router 512 / 1024, experts 512, latent_down 512 (tie).
+      Repeats serialized with the new gpu.barrier_all setting (independent repeats overlapped))
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.

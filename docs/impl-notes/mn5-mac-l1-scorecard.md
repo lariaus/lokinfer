@@ -1,0 +1,101 @@
+# Level 1 scorecard -- Mistral 5 Nano (NemoChonk 95B-A7B MXFP4) kernels at the E2E shapes, Mac GPU (M2 Max) (MN5.13)
+
+## Method
+
+Reference (MN5.6): llama.cpp master's own ops at its MN5 graph shapes: `test-export-graph-ops` on the truncated GGUF
+(ubatch 512 and 1024 + the decode graph), then `test-backend-ops perf -b MTL0` (bench/models/mn5_l1_llamacpp.py; each
+op repeated as one graph node, time per op). Ours: bench/models/mn5_l1.py, the lokinfer kernel repeated in one compiled
+graph with a barrier before every dispatch (gpu.barrier_all = 1, the same serialization as a repeated ggml node),
+GPU time of the command buffer per call, median of 9 runs after a warm-up. A cell = one lokinfer kernel against every
+llama.cpp op doing the same work (its unfused elementwise ops, concats and state copies included). T = 1 (decode),
+512, 1024 (ours prefills 1024-row chunks); attention and indexer at the export's 4096-cell context (ours: position
+4095, top-2048 keys). Ratio = ours / llama.cpp GPU time (< 1 = lokinfer faster). MLX op references: open.
+
+## Scorecard (21:03): 70 / 82 cells won vs llama.cpp
+
+Losers: latent_down 512 (1.00), emb 512 (1.32), emb 1024 (3.69), router 512 (1.11), router 1024 (1.06), experts 512 (1.15), dsa_attn 1 (24.30), dsa_attn 512 (2.29), dsa_attn 1024 (2.18), indexer 1 (6.50), indexer 512 (2.68), indexer 1024 (2.52).
+
+| cell | T | ours us | llama.cpp us | ours / llama.cpp |
+|---|---|---|---|---|
+| gdp_qkv | 1 | 127.9 | 157.6 | 0.811 |
+| gdp_qkv | 512 | 5959.3 | 7770.9 | 0.767 |
+| gdp_qkv | 1024 | 11864.5 | 15829.3 | 0.750 |
+| gdp_beta | 1 | 2.5 | 4.0 | 0.624 |
+| gdp_beta | 512 | 104.4 | 127.9 | 0.817 |
+| gdp_beta | 1024 | 139.1 | 170.1 | 0.818 |
+| gdp_alpha | 1 | 2.3 | 3.8 | 0.596 |
+| gdp_alpha | 512 | 82.1 | 87.1 | 0.943 |
+| gdp_alpha | 1024 | 98.3 | 141.4 | 0.696 |
+| gdp_gate | 1 | 12.4 | 15.6 | 0.797 |
+| gdp_gate | 512 | 634.9 | 655.2 | 0.969 |
+| gdp_gate | 1024 | 1212.0 | 1334.3 | 0.908 |
+| gdp_out | 1 | 15.7 | 19.9 | 0.787 |
+| gdp_out | 512 | 609.6 | 692.0 | 0.881 |
+| gdp_out | 1024 | 1153.3 | 1395.3 | 0.827 |
+| dsa_q|shexp_up | 1 | 29.5 | 39.3 | 0.752 |
+| dsa_q|shexp_up | 512 | 1587.9 | 1882.5 | 0.843 |
+| dsa_q|shexp_up | 1024 | 2960.2 | 3746.0 | 0.790 |
+| dsa_kv | 1 | 3.8 | 10.4 | 0.369 |
+| dsa_kv | 512 | 141.5 | 349.5 | 0.405 |
+| dsa_kv | 1024 | 234.9 | 510.8 | 0.460 |
+| dsa_o|shexp_down | 1 | 28.0 | 33.3 | 0.841 |
+| dsa_o|shexp_down | 512 | 1611.0 | 1847.9 | 0.872 |
+| dsa_o|shexp_down | 1024 | 3051.4 | 3697.6 | 0.825 |
+| latent_down | 1 | 7.3 | 9.3 | 0.781 |
+| latent_down | 512 | 338.2 | 337.9 | 1.001 |
+| latent_down | 1024 | 635.6 | 650.3 | 0.977 |
+| latent_up | 1 | 13.6 | 17.8 | 0.763 |
+| latent_up | 512 | 311.4 | 412.5 | 0.755 |
+| latent_up | 1024 | 586.9 | 848.0 | 0.692 |
+| idx_qb | 1 | 5.7 | 7.8 | 0.729 |
+| idx_qb | 512 | 235.1 | 254.0 | 0.926 |
+| idx_qb | 1024 | 438.8 | 479.2 | 0.916 |
+| idx_k | 1 | 2.8 | 4.2 | 0.669 |
+| idx_k | 512 | 104.5 | 132.2 | 0.790 |
+| idx_k | 1024 | 141.2 | 175.8 | 0.803 |
+| dense_up | 1 | 86.4 | 135.7 | 0.636 |
+| dense_up | 512 | 4376.8 | 5605.4 | 0.781 |
+| dense_up | 1024 | 8623.0 | 11348.5 | 0.760 |
+| dense_down | 1 | 67.7 | 131.8 | 0.514 |
+| dense_down | 512 | 4827.4 | 5724.4 | 0.843 |
+| dense_down | 1024 | 9171.3 | 11911.5 | 0.770 |
+| lm_head | 1 | 2120.7 | 2223.6 | 0.954 |
+| emb | 1 | 5.0 | 9.1 | 0.547 |
+| emb | 512 | 31.8 | 24.1 | 1.320 |
+| emb | 1024 | 133.8 | 36.3 | 3.690 |
+| router | 1 | 36.9 | 48.7 | 0.758 |
+| router | 512 | 467.0 | 419.6 | 1.113 |
+| router | 1024 | 798.1 | 753.1 | 1.060 |
+| experts | 1 | 213.6 | 277.3 | 0.770 |
+| experts | 512 | 16117.1 | 14038.5 | 1.148 |
+| experts | 1024 | 27522.2 | 27798.3 | 0.990 |
+| relu2_4096 | 1 | 1.6 | 12.0 | 0.135 |
+| relu2_4096 | 512 | 19.8 | 128.4 | 0.154 |
+| relu2_4096 | 1024 | 41.2 | 242.6 | 0.170 |
+| relu2_12288 | 1 | 1.9 | 12.4 | 0.157 |
+| relu2_12288 | 512 | 62.2 | 390.6 | 0.159 |
+| relu2_12288 | 1024 | 123.8 | 1178.6 | 0.105 |
+| gdp_conv | 1 | 2.9 | 56.6 | 0.051 |
+| gdp_conv | 512 | 330.2 | 886.9 | 0.372 |
+| gdp_conv | 1024 | 732.9 | 1908.0 | 0.384 |
+| gdp_rec | 1 | 9.6 | 96.2 | 0.100 |
+| gdp_rec | 512 | 3692.3 | 4051.2 | 0.911 |
+| gdp_rec | 1024 | 7366.4 | 8287.8 | 0.889 |
+| gated_norm | 1 | 2.8 | 8.8 | 0.320 |
+| gated_norm | 512 | 54.8 | 70.1 | 0.781 |
+| gated_norm | 1024 | 112.1 | 113.6 | 0.986 |
+| hc_read | 1 | 6.1 | 8.6 | 0.715 |
+| hc_read | 512 | 45.7 | 130.8 | 0.349 |
+| hc_read | 1024 | 124.1 | 249.9 | 0.497 |
+| hc_write | 1 | 2.0 | 16.0 | 0.125 |
+| hc_write | 512 | 56.6 | 4173.1 | 0.014 |
+| hc_write | 1024 | 218.6 | 8375.5 | 0.026 |
+| dsa_attn | 1 | 1519.1 | 62.5 | 24.300 |
+| dsa_attn | 512 | 17279.8 | 7552.3 | 2.288 |
+| dsa_attn | 1024 | 33673.3 | 15474.6 | 2.176 |
+| indexer | 1 | 203.8 | 31.4 | 6.498 |
+| indexer | 512 | 3600.6 | 1344.9 | 2.677 |
+| indexer | 1024 | 6744.6 | 2677.6 | 2.519 |
+| kv_write | 1 | 3.3 | 7.6 | 0.434 |
+| kv_write | 512 | 5.6 | 32.3 | 0.174 |
+| kv_write | 1024 | 7.6 | 54.4 | 0.140 |

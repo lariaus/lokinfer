@@ -3078,3 +3078,6 @@ Night (phone back, autonomous):
   102.8 -> 93.2 ms per token, prompt 12.4 -> 10.8 s; model test 3 / 3 (digits identical).
 - 20:45-20:51 MN5.11: replacement-policy replay (LRU = least-stale, capacity is the lever); exclusive host-RAM second
   expert level (6 GB): medium decode 94.2 -> 78.8 ms per token; model test 3 / 3 (digits identical).
+- 20:51-21:03 MN5.13: L1 method (approved refs: llama.cpp test-backend-ops at its exported MN5 shapes, ub 512 / 1024 +
+  decode); bench/models/mn5_l1.py (30 cells); gpu.barrier_all runtime setting (independent repeats overlapped: hc_read
+  0.3 us per call); record 70 / 82 won; losers dsa_attn, indexer, emb, router, experts 512, latent_down 512.

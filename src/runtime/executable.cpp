@@ -631,7 +631,13 @@ void Executable::Impl::gpuHazards(const Instr& in, const KernelArgs& ka) {
     HazardTracker::Range r{in.bufs[i].mtlBuffer, in.bufs[i].offset, in.bufs[i].offset + bytes};
     (written[i] ? ws : rs).push_back(r);
   }
-  bool conflict = newSegment;
+  // gpu.barrier_all (benchmarks only): a barrier before every dispatch, so repeated independent calls run one after
+  // the other as a reference engine's repeated graph node does (Level 1 per-op tables)
+  static const bool barrierAll = [] {
+    const char* e = std::getenv("LOKINFER_GPU_BARRIER_ALL");
+    return e && std::atoi(e) != 0;
+  }();
+  bool conflict = newSegment || barrierAll;
   for (const auto& r : rs) conflict = conflict || HazardTracker::overlaps(h.writes, r);
   for (const auto& w : ws) conflict = conflict || HazardTracker::overlaps(h.writes, w) || HazardTracker::overlaps(h.reads, w);
   if (conflict) {
