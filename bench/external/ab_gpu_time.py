@@ -69,6 +69,8 @@ _all = (lk.runtime_options("qwen38", "mac-gpu") if MODEL == "qwen38"  # 2026-12-
         else _mn5_options() if MODEL == "mn5"  # 2026-12-20: the MN5 model's settings (models/mn5/model.py MN5_OPTIONS)
         else lk.runtime_options("qwen3_asr" if MODEL.startswith("qwen3-asr") else "llama3", "mac-gpu") if MODEL != "gemma4" else {})
 opts = {k: v for k, v in _all.items() if not k.startswith("model.") and ":" not in k}  # "encoder:" keys: another graph's
+# OPTS="k=v,k=v" (2026-12-20): extra / overriding runtime settings for our arm (option races on one cell)
+opts.update(dict(kv.split("=", 1) for kv in os.environ.get("OPTS", "").split(",") if kv))
 if ENC:  # the encoder graph is compiled with its scoped keys over the unscoped ones
     opts.update({k.split(":", 1)[1]: v for k, v in _all.items() if k.startswith("encoder:")})
 # Matched command-buffer structure (2026-12-18, MODEL=qwen38 cells recorded from 05:35): our arm runs its chain in one
@@ -2045,6 +2047,8 @@ def make(m):
         return make_g4ffn(m)
     if MODEL == "mn5" and case == "experts":
         return make_mn5x(m)
+    if MODEL == "mn5" and case.startswith("q80:"):  # 2026-12-20: MN5 Q8_0 projections (q80:nkN_K) on the MN5 options
+        return make_q38(m)
     if MODEL == "gemma4moe" and case == "moex":
         return make_g4moex(*m)
     if MODEL == "gemma4moe" and case == "emb":

@@ -211,8 +211,13 @@ class ExpertCache:
 # (12-20 23:30): full 64x64 split-K tiles prefetch the next K step into registers (bit-identical; every Q8_0 cell
 # raced at 512 / 1024 rows -1.3..-2.6 %: gdp_gate 512 0.908 -> 0.889, latent_down 1024 0.915 -> 0.896); with it,
 # f16.q8_splitk_smax 6 (latent_down 512: 8 slices 0.925 -> 6 slices 0.898; idx_qb 1024 0.842 -> 0.851, others equal).
+# f16.q80_gemv 8x1s + f16.q8_gemv_small 4x4:8192 (12-21, decode GEMVs raced vs MLX quantized_matmul 8-bit, CHAIN 16):
+# the subnormal two-chain decode everywhere; 4 simdgroups x 4 rows for N <= 8192 (gdp_gate 1536 x 3072 1.63 -> 0.77,
+# latent_up 1.80 -> 0.95, latent_down 1.43 -> 0.86, gdp_out 1.22 -> 0.67); 8x1s keeps the 12288 / 16896-row ones
+# (4x4s there +3 %).
 MN5_OPTIONS = {"gpu.early_commit": 0, "f16.q8_tile_small": "64x32@512", "f16.q8_splitk": 1024,
-               "f16.q8_splitk_small_n": 128, "f16.q80_sk_pf": 1, "f16.q8_splitk_smax": 6}
+               "f16.q8_splitk_small_n": 128, "f16.q80_sk_pf": 1, "f16.q8_splitk_smax": 6,
+               "f16.q80_gemv": "8x1s", "f16.q8_gemv_small": "4x4:8192"}
 
 class Mn5:
     def __init__(self, cache_gb: float | None = None, capacity: int = 4096, options: dict | None = None,

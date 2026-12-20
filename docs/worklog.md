@@ -3133,3 +3133,11 @@ Night (phone back, autonomous):
   experts 0.553 / 0.704 / 0.612 (bench/models/mn5_l1.py now uses them). Uniform routing on both sides (llama.cpp
   test-backend-ops patched in a side build): llama.cpp up + down 13.15 + 12.75 ms (512), 17.57 + 16.96 (1024) vs ours
   14.6 / 22.3 ms. L1: 82 / 82 won, 81 / 82 <= 0.90; lm_head 1 (0.955) is the DRAM ceiling.
+
+## 2026-12-21
+- 23:49-00:12 MN5.13 MLX q8 references (research: MLX qmv_fast = 2 simdgroups x 4 rows, 8 values per lane; qmm_t
+  dequantizes inside every tile loop): ab_gpu_time MODEL=mn5 CASE q80:nkN_K (quantized_matmul 8-bit, CHAIN 16) on the
+  13 Q8_0 shapes x T 1 / 512 / 1024, plus OPTS="k=v,..." overrides for option races. Decode GEMVs lost up to 1.70;
+  raced 8 GEMV shapes: f16.q80_gemv 8x1s + f16.q8_gemv_small 4x4:8192 (MN5_OPTIONS) -> every T 1 cell 0.47-0.90 vs
+  MLX, 0.34-0.76 vs llama.cpp. Prefill: ~14 cells still > 0.90 vs MLX (gdp_gate, latent_down / up, idx_qb, small N,
+  gdp_qkv 512, dsa_q, dsa_kv, dense_up 512). Tests: q80 GEMV 363 passed (new combo), MN5 kernels 63 passed.

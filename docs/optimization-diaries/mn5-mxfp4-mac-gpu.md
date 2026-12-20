@@ -267,3 +267,11 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
   llama.cpp on uniform routing (its harness patched to draw the 10 ids from all 512 experts, a side build): up + down
   13.15 + 12.75 ms at 512 tokens, 17.57 + 16.96 at 1024: the reference's 5.9 ms per projection came from the
   cache-resident 10-expert workload. Lesson: check how a reference harness fills index inputs before comparing.
+- 12-21: the second L1 reference, MLX quantized_matmul 8-bit (group 32, same shapes), exposed the Q8_0 decode GEMV:
+  the default 8 simdgroups x 1 row (each simdgroup one 3072-byte row: 96 bytes per lane, latency-bound) ran 1.2-1.7x
+  MLX's qmv_fast on every N <= 8192 shape (gdp_gate 33.6 vs 20.7 us, latent_up 41 vs 23). 4 simdgroups x 4 rows with
+  the subnormal two-chain decode (4x4s) fixed all of them (gdp_gate 0.77, latent_up 0.95 -> after the rule 0.38 vs
+  llama.cpp, gdp_out 0.67, latent_down 0.86); on the 12288 / 16896-row GEMVs 4x4s was +3 % so those keep 8x1s
+  (f16.q8_gemv_small 4x4:8192). A separate-config in-process loop read the opposite on the 24-128-row cells with the
+  GPU at a low clock (7.8 us vs 2.8 chained); the CHAIN 16 race with MLX as the anchor settled it (4x4s 0.88 vs 1.04).
+  Prefill vs MLX is the open front: latent_down 1.05 / 1.02, gdp_gate 1.015 / 0.98, latent_up ~1.0.

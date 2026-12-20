@@ -315,6 +315,13 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       harness patched, side build) llama.cpp up + down 25.9 / 34.5 ms vs ours 14.6 / 22.3. 82 / 82 won, 81 / 82 <= 0.90.
       Left: lm_head 1 0.955 = DRAM ceiling (855 MB at ~400 GB/s; 0.90 needs ~427 GB/s): asked the user for the call.
       lm_head 1 is at the DRAM ceiling (~400 GB/s); the reference is too.
+      12-21 00:10: MLX q8 references added (bench/external/ab_gpu_time.py MODEL=mn5 CASE q80:nkN_K: quantized_matmul
+      8-bit group 32 over the same shapes, CHAIN 16). Ours / MLX at T 1 / 512 / 1024: decode GEMVs lost up to 1.70
+      (latent_up), fixed by f16.q80_gemv 8x1s + f16.q8_gemv_small 4x4:8192 (all T 1 cells now 0.47-0.90 vs MLX,
+      0.34-0.75 vs llama.cpp). Prefill vs MLX still > 0.90: gdp_gate 1.015 / 0.98, latent_down 1.05 / 1.02, latent_up
+      1.015 / 1.00, idx_qb 0.90 / 1.055, beta / alpha / idx_k 1.07-1.2 (noisy), gdp_qkv 0.94 / 0.86, gdp_out 0.96,
+      dsa_q 0.95, dsa_kv 0.96 / 0.94, dense_up 0.94 / 0.86. Gate (<= 0.90 vs the fastest reference) NOT met: next =
+      the Q8_0 prefill GEMM vs MLX's qmm_t.
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.
