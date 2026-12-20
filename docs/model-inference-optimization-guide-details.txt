@@ -1087,6 +1087,9 @@ Llama 3 4-bit port (2026-11-18; docs/optimization-diaries/llama3-q4-*.md, kernel
   + `prof-lokinfer metal --metallib X regs` (14 s per variant); fixes: row-only edge loads when K % BK == 0, branchless
   edge rows (zero scale / bias), and an aligned function-constant variant with no edge code at all (64 GPRs = 832).
   A kernel with function constants needs newFunction(name, constantValues) even for the generic variant.
+  Grouped / gathered GEMMs too (G26X.8, 2026-12-20): MoE expert tiles that are full by construction (whole 64-row
+  blocks per expert) still ran the row-masked kernel at 106 GPRs (occupancy 15 % in the counters); a FULL template
+  twin without row masks: 62 GPRs, experts -8 %. Check `metal regs` of every new tiled kernel against its dense twin.
 - Scorecards for the user (2026-12-04, "bro very unreadable. i want simple table with speedup col"): one table, one row
   per op x shape, one Speedup column = reference time / ours (> 1 = faster); details stay in the impl note.
 - Laptop sleep invalidates timings (2026-12-04): on battery a MacBook with the lid closed sleeps every 5-17 min even

@@ -6294,7 +6294,9 @@ template [[host_name("lk_q40_gemm_gu_geglu")]] [[kernel]] void lk_q40_gemm_gu<tr
 struct LkMoeGroupedParams {
   int K, N, kk;
 };
-template <int BM, bool GU>
+// FULL (G26X.8, 2026-12-20): every tile has BM rows (the moe.grouped_big whole-block list): no row masks and no
+// row-skipping MMA loop. M2-class GPUs reserve a kernel's PEAK registers, and the partial-tile paths set them.
+template <int BM, bool GU, bool FULL = false>
 [[kernel, max_total_threads_per_threadgroup(128)]] void lk_moe_grouped_q40(
     const device half* A [[buffer(0)]], const device uchar* q [[buffer(1)]], const device half* sc [[buffer(2)]],
     const device int* perm [[buffer(3)]], const device int4* tiles [[buffer(4)]], const device int* ntiles [[buffer(5)]],
@@ -6312,11 +6314,11 @@ template <int BM, bool GU>
   const int tile = int(tid.y);
   if (tile >= ntiles[0]) return;
   const int4 te = tiles[tile];  // (expert, first sorted row, rows, -)
-  const int e = te.x, r0 = te.y, rows = te.z, K = p.K, N = p.N;
+  const int e = te.x, r0 = te.y, rows = FULL ? BM : te.z, K = p.K, N = p.N;
   const int c0 = int(tid.x) * (GU ? BN / 2 : BN);
   // A loader: thread t -> tile row t / TPR, columns (t % TPR) CH .. + CH
   const int t = int(sgi * 32 + lane), ar = t / TPR, ac = (t % TPR) * CH;
-  const bool aok = ar < rows;
+  const bool aok = FULL || ar < rows;
   const int src = aok ? (GU ? perm[r0 + ar] / p.kk : r0 + ar) : 0;
   const device half* ap = A + size_t(src) * K + ac;
   threadgroup half* ad = As + ar * LDA + ac;
@@ -6336,14 +6338,14 @@ template <int BM, bool GU>
           aok ? *reinterpret_cast<const device half4*>(ap + k0 + c) : half4(0.0h);
     lb.load(bvalid);
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    if (nfr == gk::mma_t::TM) acc.mma(As, Bs);  // full fragments: the hinted loop
+    if (FULL || nfr == gk::mma_t::TM) acc.mma(As, Bs);  // full fragments: the hinted loop
     else acc.mma_rows(As, Bs, nfr);
     lb.next();
   }
   LKM_UNROLL
   for (short i = 0; i < gk::mma_t::TM; ++i) {
     const int r = acc.sm + i * gk::mma_t::TM_stride;
-    if (r >= rows) continue;
+    if (!FULL && r >= rows) continue;
     if (GU) {
       device half* d = D + size_t(r0 + r) * N + c0 + acc.sn;
       LKM_UNROLL
@@ -6375,6 +6377,12 @@ template <int BM, bool GU>
 LK_MOE_GROUPED(16)
 LK_MOE_GROUPED(32)
 LK_MOE_GROUPED(64)
+template [[host_name("lk_moe_grouped_gu_q40_64f")]] [[kernel]] void lk_moe_grouped_q40<64, true, true>(
+    const device half*, const device uchar*, const device half*, const device int*, const device int4*, const device int*,
+    device half*, const constant LkMoeGroupedParams&, uint, uint, uint3);
+template [[host_name("lk_moe_grouped_dn_q40_64f")]] [[kernel]] void lk_moe_grouped_q40<64, false, true>(
+    const device half*, const device uchar*, const device half*, const device int*, const device int4*, const device int*,
+    device half*, const constant LkMoeGroupedParams&, uint, uint, uint3);
 // Q4_0 (BITS 40, the Gemma 4 port): lk_q40_gemm_* (+ _geglu, _hd, _f32)
 #define LK_Q40_GEMM(BM, BN, BK, WM, WN, HD, SFX)                                                                    \
   template [[host_name("lk_q40_gemm_" #BM "x" #BN "x" #BK "_" #WM "x" #WN SFX)]] [[kernel]] void                     \

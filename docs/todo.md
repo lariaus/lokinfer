@@ -216,6 +216,12 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       in both arms (re-check later). 01:15 prefill experts: size-bucketed tiles (moe.grouped_big 64:1024): moex 1024
       0.98 -> 0.947 vs llama.cpp; 64x32 tile lost (reverted). Next: more prefill levers (global attention P V, dense
       GEMMs at 7.7 TFLOP/s), then an L2 round + L3 record of all G26X.8 defaults.
+      01:33 L2 balanced round of the touched cells: 6 / 6 won (prefill 1024@0 / 3072 / 7168 0.829 / 0.647 / 0.528,
+      was 0.841 / 0.715 / 0.606; decode 0.890 / 0.828 / 0.831, drift-heavy second half: re-measure decode C=128).
+      01:40 global attention P V 64 x 256 tile (h256, 16 simdgroups): lost 9-13 % on all 3 cells, deleted.
+      02:05 experts: the BM 64 grouped kernels held 106 / 104 GPRs (row masks; occupancy 15 %); FULL whole-block
+      kernels 62 / 67 GPRs: moex 1024 0.93 -> 0.845 vs llama.cpp (-8 %), adopted. Next: L2 prefill re-check, then the
+      remaining forward hot spots (dense Q4 GEMMs, global attention).
 - [ ] G26X.9 tests + docs + diaries + commit
       Search online first: none.
 

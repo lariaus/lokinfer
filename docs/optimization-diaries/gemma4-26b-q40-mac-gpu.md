@@ -550,4 +550,25 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   whole 64-row blocks to a first tile list (ntiles[1]) and the remainder 16-row tiles after it (ntiles[0]); the BM 64
   and BM 16 grouped kernels run side by side (no barrier: disjoint rows). moex 1024@0 17.77 / 17.68 -> 16.56 / 16.41 ms
   (0.972 / 0.987 -> 0.945 / 0.950 vs llama.cpp), 1024@3072 -> 0.949 / 0.946; 128@0 / 256@0 slower (3.5 vs 3.3, 4.9 vs
-  4.5 ms), 51@1180 neutral -> on from 1024 rows only (moe.grouped_big 64:1024). Slow tier 16 + 12 passed.
+  4.5 ms), 51@1180 neutral -> on from 1024 rows only (moe.grouped_big 64:1024). Slow tier 16 + 12 passed. 01:18: 32-row
+  blocks (BM 32 + BM 16) tried at 128 / 256 / 1024 rows: ties (256@0 4.66 vs 4.50, 5.30 vs 5.23 ms): dropped.
+- 2026-12-20 01:20-01:33 L2 round of the G26X.8 cells (ours / llama.cpp / llama.cpp / ours): 6 / 6 won, prefill
+  1024@7168 0.606 -> 0.528, 1024@3072 0.715 -> 0.647, 1024@0 0.841 -> 0.829. The second half drifted 30-90 % on both
+  engines (no thermal warning in pmset), so the decode medians are noise-bound; C=128's opening pair reads 0.77.
+- 01:36 global long-key P V at 64 x 256 per threadgroup (lk_g4_gpv_h<256, 8>, 512 threads, 16 simdgroups of 32 x 32):
+  the half P scratch is read twice per head instead of 4 times (research ranking: wider P V tile = top lever, as in
+  the blocked 2-GEMM d512 paths). Accuracy test (FlashAttention-2 bar) passes for h256 and h256:e16.
+- 01:36-01:40 h256 raced vs h128 (g4agq vs MLX, CHAIN 1, A B A B): LOST on every cell (1024@3072 1.045 / 5120 1.060 /
+  7168 1.087 vs h128's 0.946 / 0.954 / 0.960): 9-13 % slower. Halving the P re-reads doesn't pay: 512-thread groups
+  halve the resident threadgroups and each k-step waits on a 32 x 256 V tile. Deleted (code + test cases).
+- 01:42-02:05 experts GEMM diagnosis. Balanced routing (every expert exactly 64 rows, all tiles BM 64): moex 1024 13.6
+  / 14.6 ms = 7.2 TFLOP/s vs real routing's 16.5 ms and the dense f16 GEMM's ~9: the BM 64 kernel itself sits below
+  the dense one. prof-lokinfer counters of the exact cell (SAVE_LKM): compute occupancy 15 %. prof-lokinfer metal regs:
+  lk_moe_grouped_gu_q40_64 106 GPRs / dn 104 (448 / 512 threads per core) vs the aligned dense GEMM's 62: the
+  row-masked paths (row-skipping MMA loop, masked A loads, masked stores) set the PEAK register count, which M2-class
+  GPUs reserve for the whole kernel (the aligned-twin lesson of the q8 / f16 GEMMs; Apple's occupancy talk: peak
+  per-simdgroup registers bound the resident simdgroups). Fix: lk_moe_grouped_q40<BM, GU, FULL> with FULL for the
+  whole 64-row blocks of moe.grouped_big (always 64 rows): 62 / 67 GPRs (832 / 768 threads). moex 1024@0 0.932 / 0.919
+  -> 0.849 / 0.844 vs llama.cpp, 1024@3072 0.918 / 0.923 -> 0.843 / 0.843 (-8 %): adopted, the masked big path deleted.
+  Bucketing from 128 rows re-raced with the full kernels: 128@0 slower (0.843 / 0.856 vs 0.806 / 0.842), 256@0 tie:
+  the threshold stays 1024.

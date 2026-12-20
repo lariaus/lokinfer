@@ -284,6 +284,9 @@ struct ExpertsState {
   MTL::ComputePipelineState *gu, *dn, *map, *wsum, *ggu[3], *gdn[3], *fgu = nullptr, *fdn = nullptr;
   int gnr, dnr, minT, bm, frMinT, frMaxT, fr[4];
   int bigMinT = 0;  // moe.grouped_big 64:MIN_T (0 = off)
+  // the whole 64-row blocks' kernels (FULL: no row masks; 62 / 67 GPRs vs the masked BM 64's 106 / 104, G26X.8
+  // 2026-12-20: moex 1024 -8 %)
+  MTL::ComputePipelineState *gguBig = nullptr, *gdnBig = nullptr;
 };
 Status prepareExperts(PrepareCtx& pc, const Op&, void** state) {
   auto* st = new ExpertsState{};
@@ -297,6 +300,12 @@ Status prepareExperts(PrepareCtx& pc, const Op&, void** state) {
     if (gb.rfind("64:", 0) != 0 || (st->bigMinT = std::atoi(gb.c_str() + 3)) < 1) {
       delete st;
       return Status::error("moe.grouped_big: expected \"64:MIN_T\"");
+    }
+    st->gguBig = pc.gpu->pipeline("lk_moe_grouped_gu_q40_64f");
+    st->gdnBig = pc.gpu->pipeline("lk_moe_grouped_dn_q40_64f");
+    if (!st->gguBig || !st->gdnBig) {
+      delete st;
+      return Status::error("missing GPU kernel function for moe.grouped_big");
     }
   }
   // few-row MMA tiles from moe.grouped_min_t up (2026-12-19, experts GPU ms of the 30 layers, tiled BM 16 vs few-row
@@ -440,7 +449,7 @@ void runMoeExperts(ExecCtx& ctx, const KernelArgs& a) {
       bindAt(g, 5, a, 10, 4);  // ntiles[1]
       bindArg(g, 6, a, 8);
       g.bindParams(7, pgu, sizeof pgu);
-      g.dispatchThreadgroups(st->ggu[2], uint64_t(fdim / 32), uint64_t(bcap), 1, 128, 1, 1);
+      g.dispatchThreadgroups(st->gguBig, uint64_t(fdim / 32), uint64_t(bcap), 1, 128, 1, 1);
     }
   }
   const int32_t pdn[3] = {int32_t(fdim), int32_t(n), int32_t(kk)};
@@ -471,7 +480,7 @@ void runMoeExperts(ExecCtx& ctx, const KernelArgs& a) {
       bindAt(g, 5, a, 10, 4);
       bindArg(g, 6, a, 9);
       g.bindParams(7, pdn, sizeof pdn);
-      g.dispatchThreadgroups(st->gdn[2], uint64_t(n / 64), uint64_t(bcap), 1, 128, 1, 1);
+      g.dispatchThreadgroups(st->gdnBig, uint64_t(n / 64), uint64_t(bcap), 1, 128, 1, 1);
     }
   }
   const uint32_t pw[2] = {u32(n), u32(kk)};

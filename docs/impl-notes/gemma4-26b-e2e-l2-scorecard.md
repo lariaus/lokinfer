@@ -83,3 +83,22 @@ llama.cpp. MLX: 1.5-2.2x slower than ours on every cell of the first pass (same 
 
 Thermal soak over the 30-minute round: the closing ours process ran 10-70 % slower than the opening one (decode most),
 both llama.cpp runs sat in between; the ABBA order cancels a linear drift. Thinnest: decode C=8319 0.917, C=2175 0.897.
+
+## G26X.8 surpass: balanced round of the cells the G26X.8 defaults touch (2026-12-20 01:20-01:33): 6 / 6 won
+
+Defaults added since the 14 / 14 record: decode attention split rule (g4.dec_split_keys / g4.dec_min_splits), one-row
+router K-split (moe.router_ks 4), size-bucketed expert tiles at >= 1024 rows (moe.grouped_big 64:1024). Same method as
+the record (ours / llama.cpp / llama.cpp / ours, LOKINFER_BENCH_WARM_S=6).
+
+| case | ours ms | llama.cpp ms | ours / llama.cpp | record before | runs (ours; ref) |
+|---|---|---|---|---|---|
+| prefill 1024@0 | 1217.83 | 1469.58 | 0.829 | 0.841 | 1061.9, 1373.8; 1237.6, 1701.5 |
+| prefill 1024@3072 | 1286.48 | 1989.84 | 0.647 | 0.715 | 1086.3, 1486.6; 1738.6, 2241.1 |
+| prefill 1024@7168 | 1370.96 | 2597.42 | 0.528 | 0.606 | 1183.3, 1558.7; 2471.5, 2723.3 |
+| decode C=128 | 14.00 | 15.73 | 0.890 | 0.873 | 9.6, 18.4; 12.5, 18.9 |
+| decode C=383 | 13.67 | 16.52 | 0.828 | 0.829 | 11.2, 16.1; 12.8, 20.2 |
+| decode C=1023 | 14.75 | 17.77 | 0.831 | 0.841 | 11.5, 18.0; 13.5, 22.1 |
+
+The second half of the round drifted hard (the second llama.cpp process 30-50 % slower than the first, the closing ours
+up to 1.9x the opening one). The prefill gains hold in both halves. Decode C=128 reads 0.890 against the record's 0.873,
+but its opening pair reads 0.77, so the drift sets the median ratio; re-measure it on a quiet machine before it counts.

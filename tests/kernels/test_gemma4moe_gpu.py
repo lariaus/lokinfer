@@ -211,7 +211,7 @@ def test_moe_experts_q40(path, t, kdim, experts, kk, f, n):
             "moe.grouped_bm": {"g16": "16", "g32": "32", "g64": "64"}.get(path, "0")}
     if path.startswith("g"):  # the tiled grouped GEMMs (the few-row kernels are the default)
         opts["moe.fr_max_t"] = "0"
-    if path == "gbig":  # 64-row tiles for each expert's whole 64-row blocks + 16-row tiles for the rest
+    if path == "gbig":  # 64-row tiles for each expert's whole 64-row blocks (FULL kernels) + 16-row tiles for the rest
         opts["moe.grouped_big"] = "64:1"
     if path.startswith("fr"):  # few-row grouped MMA kernels (moe.fr = gu_nt,gu_nsg,dn_nt,dn_nsg)
         opts.update({"moe.fr_max_t": "100000", "moe.fr_min_t": "1", "moe.fr": {"fr": "2,1,2,1", "fr1": "1,2,1,4", "fr4": "4,2,4,1"}[path]})
