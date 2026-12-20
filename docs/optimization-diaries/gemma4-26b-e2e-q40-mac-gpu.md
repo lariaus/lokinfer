@@ -87,3 +87,12 @@ references for now"). Forward pass: docs/models/gemma4-26b.md (its optimization 
   no such step. Ours vs llama.cpp's clean round 1 (session medians): chat-short 174.5 / 214.2 (0.815), answer-long
   336.5 / 374.8 (0.898), balanced 1065.1 / 1312.1 (0.812), prompt-long 2097.6 / 2740.8 (0.765), prompt-xl 8692.4 /
   13806.3 (0.630), multiturn-warm 97.7 / 138.7 (0.704). To re-record on a settled machine with the next change.
+- 07:37-08:05 a stray CPU job of my own (a transcript search moved to the background on its timeout, 100 % of one
+  core) ran under the 07:46-08:05 races and an 08:00 llama.cpp-only probe (both llama.cpp processes slow: balanced
+  1448 / 1438 ms); killed 08:07. It does not explain the 07:06 / 07:21 sessions (started later).
+- 08:08-08:22 recorded session 2026-12-20T08-08-20 on the clean machine (single_max 1): #1 12 / 12 vs llama.cpp. TTFT
+  ours / llama.cpp: chat-short 177.5 / 207.3 (0.856), answer-long 337.7 / 374.5 (0.902), balanced 1020.8 / 1398.2
+  (0.730), prompt-long 2059.0 / 2882.5 (0.714), prompt-xl 8790.1 / 14176.6 (0.620), multiturn-warm 97.7 / 152.8
+  (0.639); TPOT 8.81-10.39 vs 12.60-14.79 ms. llama.cpp's round-2 process again slower on balanced (1322 -> 1474)
+  and warm (139 -> 167), smaller than before. Page: "lokinfer #1 in 6 / 6", overall TTFT 1.33x vs the best per
+  scenario (MLX on prompt-xl / prompt-long), TPOT ~1.4x.

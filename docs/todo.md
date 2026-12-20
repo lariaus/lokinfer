@@ -279,6 +279,9 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       deleted. Research: llama.cpp / MLX do worse at K = 704 (69 % / 75 % lane use; separate weighted-sum kernel).
       Lesson: in ab_gpu_time ARMS, compare arms at the same recording position (rotate the order), not ratios
       across positions.
+      08:22 L3 re-recorded on a clean machine (session 2026-12-20T08-08-20): page "lokinfer #1 in 6 / 6", overall TTFT
+      1.33x vs best; ours / llama.cpp TTFT 0.856 / 0.902 / 0.730 / 0.714 / 0.620 / 0.639, TPOT ~0.70. Thinnest:
+      answer-long 0.902, chat-short 0.856 (short prefills: experts 52 % at 256 rows).
       Open (parked): moe.single_max 3 vs the greedy golden. The forward-pass golden (ROUTER_TIE 2e-3) passes with it;
       the E2E greedy test checks only the diverging position's router gap (1e-3), not the earlier rows whose K / V
       feed it. Needed: a teacher-forced per-layer router-gap trace of medium up to token 31 for both settings.
