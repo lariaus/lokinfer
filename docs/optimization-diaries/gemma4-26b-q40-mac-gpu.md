@@ -572,3 +572,12 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   -> 0.849 / 0.844 vs llama.cpp, 1024@3072 0.918 / 0.923 -> 0.843 / 0.843 (-8 %): adopted, the masked big path deleted.
   Bucketing from 128 rows re-raced with the full kernels: 128@0 slower (0.843 / 0.856 vs 0.806 / 0.842), 256@0 tie:
   the threshold stays 1024.
+- 02:14 decode profile C=8319 (g26_fwd_prof2, in forward): 11.07 ms GPU; dense + routed gate_up 2.39, gemm_q40 (qkv,
+  o) 2.33, attention 2.11 (sliding 51 us x 25, global 166 us x 5), down combine 1.55, lm_head 1.09 ms. The global
+  decode attention reads ~17 MB of cache at ~100 GB/s.
+- 02:15-02:23 global MMA decode split count (research: FlashDecoding / split-KV fill the cores; llama.cpp's vec
+  kernel 32 workgroups). The 31B-tuned rule clamp(keys / 136, 15, 60) gives 2 x 60 = 120 threadgroups here. MORE
+  splits lost at long context (8319: 120 -> 183 us, 240 -> 263 us: more partials to combine), fewer won: 2175 best at
+  30 splits (63.0 -> 56.6 us), 8319 at 40 (142.4 -> 133.6; 30 -> 140, 60 -> 142). Rule clamp(keys / 208, 30, 40)
+  (g4.dec_mma_splits 512,30,208,40, this model only): 1023 tie, 1535 -5.5 %, 2175 -10 %, 8319 -6.4 % (0.407 -> 0.381
+  vs llama.cpp). Slow tier 16 + 12 passed.

@@ -51,7 +51,7 @@
     },
     {
      "status": "doing",
-     "title": "G26X.8 surpass: decode attn split + router K-split + bucketed expert tiles (moex 1024 -7 %); L2 6 / 6 (prefill 1024@7168 0.606 -> 0.528); P V 64x256 lost; full-tile experts kernels moex 1024 -8 % (0.845 vs llama.cpp)",
+     "title": "G26X.8 surpass: decode attn split + router K-split + bucketed expert tiles (moex 1024 -7 %); L2 6 / 6 (prefill 1024@7168 0.606 -> 0.528); P V 64x256 lost; full-tile experts kernels moex 1024 -8 %; global decode splits 30..40 (8319 -6 %)",
      "eta_hours": 6
     },
     {

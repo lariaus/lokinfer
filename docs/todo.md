@@ -220,8 +220,10 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       was 0.841 / 0.715 / 0.606; decode 0.890 / 0.828 / 0.831, drift-heavy second half: re-measure decode C=128).
       01:40 global attention P V 64 x 256 tile (h256, 16 simdgroups): lost 9-13 % on all 3 cells, deleted.
       02:05 experts: the BM 64 grouped kernels held 106 / 104 GPRs (row masks; occupancy 15 %); FULL whole-block
-      kernels 62 / 67 GPRs: moex 1024 0.93 -> 0.845 vs llama.cpp (-8 %), adopted. Next: L2 prefill re-check, then the
-      remaining forward hot spots (dense Q4 GEMMs, global attention).
+      kernels 62 / 67 GPRs: moex 1024 0.93 -> 0.845 vs llama.cpp (-8 %), adopted.
+      02:23 global decode attention splits clamp(keys / 208, 30, 40) (was the 31B's 15..60): g4agq 2175 -10 %, 8319
+      -6.4 %, adopted. Next: sliding full-window decode attention (51 us for ~8 MB), decode gate_up (79 us / layer),
+      then an L2 round of the decode cells + prefill 1024 cells.
 - [ ] G26X.9 tests + docs + diaries + commit
       Search online first: none.
 

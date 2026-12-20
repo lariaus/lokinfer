@@ -115,3 +115,13 @@ G26X.8 defaults (g4.dec_split_keys 64,0 + g4.dec_min_splits 4,15; moe.router_ks 
 | qkv 1 | 38.2 | 48.2 | 0.791 |
 | oq 1 | 50.8 | 58.4 | 0.870 |
 | ffn 1 | 151.6 | 224.9 | 0.674 |
+
+Global decode attention with the fused norms / RoPE / cache row (g4agq), CHAIN 32, after g4.dec_mma_splits
+512,30,208,40 (2026-12-20 02:23; A B A B, medians of the two B runs):
+
+| cell | before us | after us | llama.cpp us | ratio |
+|---|---|---|---|---|
+| g4agq 1@1023 | 38.4 | 38.4 | 91.5 | 0.419 |
+| g4agq 1@1535 | 47.7 | 45.2 | 113.9 | 0.397 |
+| g4agq 1@2175 | 63.0 | 56.7 | 133.4 | 0.425 |
+| g4agq 1@8319 | 142.4 | 133.3 | 349.7 | 0.381 |
