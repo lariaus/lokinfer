@@ -285,3 +285,52 @@ def test_package_incomplete(package, tmp_path):
     shutil.copytree(package, d, ignore=shutil.ignore_patterns(".complete"))
     with pytest.raises(FileNotFoundError):
         M.Wav2Vec2Ctc.from_package(d)
+
+
+# ---- the C++ entry point + CLI (tools/lokinfer_wav2vec2.cpp) --------------------------------------------------------
+
+CLI = os.path.join(os.environ.get("LOKINFER_BUILD_DIR", os.path.join(os.path.dirname(__file__), "..", "..", "build")),
+                   "lokinfer-wav2vec2")
+
+
+def _wav(path, x):
+    import wave
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1), w.setsampwidth(2), w.setframerate(SR)
+        w.writeframes(np.round(x * 32768).astype("<i2").tobytes())
+
+
+@pytest.mark.skipif(not os.path.exists(CLI), reason="lokinfer-wav2vec2 not built")
+def test_cli_manifest(package, tmp_path):
+    """One process, one load, many chunks (whole files and windows of one file, in any order): every chunk's
+    log-probs / logits are bit-identical to the Python model on the same samples; a chunk outside 400 samples .. 30 s
+    prints an error line (never split) and the exit code is 1."""
+    s30, s1, odd = speech("s30"), speech("s1"), speech("l12345")
+    for n, x in (("a.wav", s30), ("b.wav", s1), ("c.wav", odd)):
+        _wav(tmp_path / n, x)
+    (tmp_path / "m.txt").write_text("a.wav\nb.wav  # whole file\na.wav 2.5 9.75\nc.wav\na.wav 1 1.01\nb.wav\n")
+    r = subprocess.run([CLI, "--model", str(package), "--manifest", str(tmp_path / "m.txt"), "--out",
+                        str(tmp_path / "out"), "--logits"], capture_output=True, text=True, timeout=300)
+    lines = [json.loads(s) for s in r.stdout.splitlines()]
+    assert r.returncode == 1 and len(lines) == 6, r.stderr
+    want = [s30, s1, s30[40000:156000], odd, None, s1]
+    pkg = M.Wav2Vec2Ctc.from_package(package)
+    for line, x in zip(lines, want):
+        if x is None:
+            assert "400 samples" in line["error"]
+            continue
+        lg, lp = pkg(x)
+        assert line["frames"] == lp.shape[0] and line["samples"] == x.size
+        assert np.array_equal(np.load(line["logprobs"]), lp) and np.array_equal(np.load(line["logits"]), lg)
+    assert lines[1]["text"] == "OUT IN THE"
+
+
+@pytest.mark.skipif(not os.path.exists(CLI), reason="lokinfer-wav2vec2 not built")
+def test_cli_refuses(package, tmp_path):
+    """No package -> a clear error; a file over 30 s is refused, not split."""
+    _wav(tmp_path / "long.wav", np.zeros(M.MAX_SAMPLES + 1, np.float32))
+    r = subprocess.run([CLI, "--model", str(tmp_path / "none"), str(tmp_path / "long.wav")], capture_output=True,
+                       text=True, timeout=60)
+    assert r.returncode == 1 and ".complete" in r.stderr
+    r = subprocess.run([CLI, "--model", str(package), str(tmp_path / "long.wav")], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 1 and "longer than 30 s" in json.loads(r.stdout)["error"]

@@ -206,6 +206,7 @@ if(LOKINFER_BUILD_SPEECH)
 # Speech front end (phase 3: docs/impl-notes/phase3-plan.md): audio -> features -> text (uses the text layer).
 add_library(lokinfer_speech STATIC
   src/speech/speech_to_text.cpp
+  src/speech/wav2vec2.cpp
   src/speech/streaming.cpp
   src/speech/model_store.cpp
   src/speech/download.mm
@@ -332,6 +333,8 @@ endif()
 
 add_executable(lokinfer-opt tools/lokinfer_opt.cpp)
 target_link_libraries(lokinfer-opt PRIVATE lokinfer_compiler)
+add_executable(lokinfer-wav2vec2 tools/lokinfer_wav2vec2.cpp)
+target_link_libraries(lokinfer-wav2vec2 PRIVATE lokinfer_speech)
 add_executable(speech-to-text tools/speech_to_text.cpp)
 target_link_libraries(speech-to-text PRIVATE lokinfer_speech)
 add_executable(lokinfer-transcribe tools/lokinfer_transcribe.cpp tools/mic_capture.mm)
