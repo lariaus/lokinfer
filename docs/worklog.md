@@ -3069,10 +3069,10 @@ Night (phone back, autonomous):
   (57 calls per token, 108 ms). Model test 3 / 3. Fixed wrong clock times in this session's worklog / todo entries.
 - 20:22-20:26 MN5.11: decode expert up / down kernels (LUT-free MXFP4): 25 -> 9 ms GPU per token; 42 / 42 op tests,
   model test 3 / 3.
-- 20:26-20:42 MN5.11: grouped MXFP4 expert GEMM for prefill (map + 16-row tiles per expert, simdgroup MMA, combine):
+- 20:26-20:41 MN5.11: grouped MXFP4 expert GEMM for prefill (map + 16-row tiles per expert, simdgroup MMA, combine):
   1024-token chunk 14.6 -> 6.7 s (experts 9.7 -> 0.72 s GPU; now SSD-bound, read wait 4.5 s). Model test clean-row
   max rose 0.10 -> 0.19 while grouped == decode kernels to 3e-5 on real weights: near-tie flip noise, gate
   recalibrated (RMS_CLEAN 0.25). Up B tiles pre-scaled by 2^16 (real up E8M0 down to 2^-65). 50 / 50 op tests,
   model test 3 / 3.
-- 20:42-20:58 MN5.11: expert prefetch one MoE block ahead (next router on this block's input): medium decode
+- 20:41-20:45 MN5.11: expert prefetch one MoE block ahead (next router on this block's input): medium decode
   102.8 -> 93.2 ms per token, prompt 12.4 -> 10.8 s; model test 3 / 3 (digits identical).
