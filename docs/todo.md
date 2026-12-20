@@ -253,7 +253,10 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       routing-flip chaos with 3 the outlier on long; 1 is the lowest everywhere. 06:52 single_max 1 adopted: slow
       tier 16 + 12 passed (env and default, package checked); moex 51@1180 0.721 -> 0.650, 128@0 0.807 -> 0.757,
       256@0 0.870 -> 0.845, 1024@0 tie. 07:06 L2 prefill round 4 / 4 won (51@1180 0.833, 128@0
-      0.861, 256@0 0.868, 1024@0 0.802; L2 harness now pauses the background ML daemons). Now: L3 record (07:06).
+      0.861, 256@0 0.868, 1024@0 0.802; L2 harness now pauses the background ML daemons). 07:35 L3 recorded twice (sessions 07-06-35,
+      07-21-42): #1 6 / 6; ours chat-short 188 -> 171-175, answer-long 355 -> 335, warm 110 -> 97 ms TTFT; llama.cpp's
+      round-2 process ran 1.1-1.4x slow in both (medians inflated; vs its clean round: 0.815 / 0.898 / 0.812 / 0.765 /
+      0.630 / 0.704). Re-record on a settled machine with the next change. Next L1: profile 128 / 256 prefill.
       Open (parked): moe.single_max 3 vs the greedy golden. The forward-pass golden (ROUTER_TIE 2e-3) passes with it;
       the E2E greedy test checks only the diverging position's router gap (1e-3), not the earlier rows whose K / V
       feed it. Needed: a teacher-forced per-layer router-gap trace of medium up to token 31 for both settings.

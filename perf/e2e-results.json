@@ -10,25 +10,25 @@
    "impl": "llamacpp",
    "unit": "ms",
    "ttft": {
-    "value": 367.24078125000005,
-    "spread": 7.092979500000013,
+    "value": 435.69039575,
+    "spread": 121.76483349999995,
     "round_medians": [
-     370.78727100000003,
-     363.6942915
+     374.80797900000005,
+     496.5728125
     ],
-    "p10": 362.117042,
-    "p90": 365.523542,
+    "p10": 372.087167,
+    "p90": 482.698583,
     "n": 4
    },
    "tpot": {
-    "value": 13.080989114858259,
-    "spread": 0.23733583773215905,
+    "value": 14.79286492961877,
+    "spread": 3.2691364242424257,
     "round_medians": [
-     13.199657033724339,
-     12.96232119599218
+     13.158296717497556,
+     16.427433141739982
     ],
-    "p10": 12.924753869012708,
-    "p90": 13.114956173998046,
+    "p10": 13.144987822091887,
+    "p90": 16.233929374389053,
     "n": 4
    },
    "isl": 256,
@@ -49,9 +49,9 @@
    "rounds": 2,
    "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-20T06-19-13",
-   "measured_at": "2026-12-20T06:33:29",
-   "raw": "perf/e2e-raw/2026-12-20T06-19-13_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-20T07-21-42",
+   "measured_at": "2026-12-20T07:35:39",
+   "raw": "perf/e2e-raw/2026-12-20T07-21-42_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -62,32 +62,32 @@
    "impl": "lokinfer",
    "unit": "ms",
    "ttft": {
-    "value": 354.65062475,
-    "spread": 23.916582500000004,
+    "value": 336.47586475,
+    "spread": 5.639770499999997,
     "round_medians": [
-     366.608916,
-     342.6923335
+     339.29575,
+     333.6559795
     ],
-    "p10": 340.910875,
-    "p90": 352.703291,
+    "p10": 329.694959,
+    "p90": 337.617,
     "n": 4
    },
    "tpot": {
-    "value": 9.47776581353861,
-    "spread": 0.22075539736070304,
+    "value": 9.352208801564029,
+    "spread": 0.04437345259042047,
     "round_medians": [
-     9.588143512218963,
-     9.36738811485826
+     9.374395527859239,
+     9.330022075268818
     ],
-    "p10": 9.344541055718475,
-    "p90": 9.567073599217986,
+    "p10": 9.270178355816228,
+    "p90": 9.389480735092866,
     "n": 4
    },
    "isl": 256,
    "osl": 1024,
    "problems": [],
    "first_divergence_index": null,
-   "engine_version": "ffb9be3+dirty",
+   "engine_version": "ad83fc0+dirty",
    "knobs": {
     "pipeline_depth": 1,
     "ctx_size": 8448
@@ -95,9 +95,9 @@
    "rounds": 2,
    "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-20T06-19-13",
-   "measured_at": "2026-12-20T06:33:29",
-   "raw": "perf/e2e-raw/2026-12-20T06-19-13_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-20T07-21-42",
+   "measured_at": "2026-12-20T07:35:39",
+   "raw": "perf/e2e-raw/2026-12-20T07-21-42_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -154,31 +154,31 @@
    "impl": "llamacpp",
    "unit": "ms",
    "ttft": {
-    "value": 1306.7767085,
-    "spread": 27.8559580000001,
+    "value": 1574.075844,
+    "spread": 524.0243540000001,
     "round_medians": [
-     1320.7046875,
-     1292.8487295
+     1312.063667,
+     1836.088021
     ],
-    "p10": 1291.895292,
-    "p90": 1310.6795,
+    "p10": 1310.496084,
+    "p90": 1810.907875,
     "n": 4
    },
    "tpot": {
-    "value": 13.578819879158512,
-    "spread": 0.3811701731898225,
+    "value": 14.47598923630137,
+    "spread": 1.7487680205479421,
     "round_medians": [
-     13.769404965753424,
-     13.388234792563601
+     13.601605226027399,
+     15.35037324657534
     ],
-    "p10": 13.367971624266143,
-    "p90": 13.702971542074364,
+    "p10": 13.562302183953033,
+    "p90": 15.322651825831702,
     "n": 4
    },
    "isl": 1024,
    "osl": 512,
    "problems": [],
-   "first_divergence_index": null,
+   "first_divergence_index": 75,
    "engine_version": "llama.cpp b13039 (e07f2c6)",
    "knobs": {
     "n_gpu_layers": 999,
@@ -193,9 +193,9 @@
    "rounds": 2,
    "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-20T06-19-13",
-   "measured_at": "2026-12-20T06:33:29",
-   "raw": "perf/e2e-raw/2026-12-20T06-19-13_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-20T07-21-42",
+   "measured_at": "2026-12-20T07:35:39",
+   "raw": "perf/e2e-raw/2026-12-20T07-21-42_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -206,32 +206,32 @@
    "impl": "lokinfer",
    "unit": "ms",
    "ttft": {
-    "value": 1042.5522704999998,
-    "spread": 50.24483299999997,
+    "value": 1065.1317085,
+    "spread": 86.81437500000004,
     "round_medians": [
-     1067.674687,
-     1017.429854
+     1021.724521,
+     1108.538896
     ],
-    "p10": 1005.630916,
-    "p90": 1054.487666,
+    "p10": 1019.587584,
+    "p90": 1071.22775,
     "n": 4
    },
    "tpot": {
-    "value": 9.864068269080235,
-    "spread": 0.3921524383561632,
+    "value": 9.462313192759296,
+    "spread": 0.4038127847358126,
     "round_medians": [
-     10.060144488258317,
-     9.667992049902153
+     9.664219585127203,
+     9.26040680039139
     ],
-    "p10": 9.63874592367906,
-    "p90": 9.945445776908024,
+    "p10": 9.237239726027399,
+    "p90": 9.642106,
     "n": 4
    },
    "isl": 1024,
    "osl": 512,
    "problems": [],
    "first_divergence_index": null,
-   "engine_version": "ffb9be3+dirty",
+   "engine_version": "ad83fc0+dirty",
    "knobs": {
     "pipeline_depth": 1,
     "ctx_size": 8448
@@ -239,9 +239,9 @@
    "rounds": 2,
    "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-20T06-19-13",
-   "measured_at": "2026-12-20T06:33:29",
-   "raw": "perf/e2e-raw/2026-12-20T06-19-13_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-20T07-21-42",
+   "measured_at": "2026-12-20T07:35:39",
+   "raw": "perf/e2e-raw/2026-12-20T07-21-42_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -298,31 +298,31 @@
    "impl": "llamacpp",
    "unit": "ms",
    "ttft": {
-    "value": 207.8510105,
-    "spread": 5.87114600000001,
+    "value": 240.7489895,
+    "spread": 53.061312000000015,
     "round_medians": [
-     210.7865835,
-     204.9154375
+     214.2183335,
+     267.2796455
     ],
-    "p10": 194.488542,
-    "p90": 215.342333,
+    "p10": 202.56375,
+    "p90": 242.069791,
     "n": 4
    },
    "tpot": {
-    "value": 12.485272016666666,
-    "spread": 0.7373262254901931,
+    "value": 14.215055228431373,
+    "spread": 2.7227171588235315,
     "round_medians": [
-     12.853935129411763,
-     12.11660890392157
+     12.853696649019607,
+     15.576413807843139
     ],
-    "p10": 11.92277369019608,
-    "p90": 12.6100047372549,
+    "p10": 12.625498529411765,
+    "p90": 13.870965850980394,
     "n": 4
    },
    "isl": 128,
    "osl": 256,
    "problems": [],
-   "first_divergence_index": 189,
+   "first_divergence_index": 158,
    "engine_version": "llama.cpp b13039 (e07f2c6)",
    "knobs": {
     "n_gpu_layers": 999,
@@ -337,9 +337,9 @@
    "rounds": 2,
    "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-20T06-19-13",
-   "measured_at": "2026-12-20T06:33:29",
-   "raw": "perf/e2e-raw/2026-12-20T06-19-13_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-20T07-21-42",
+   "measured_at": "2026-12-20T07:35:39",
+   "raw": "perf/e2e-raw/2026-12-20T07-21-42_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -350,32 +350,32 @@
    "impl": "lokinfer",
    "unit": "ms",
    "ttft": {
-    "value": 188.243406,
-    "spread": 4.931104000000005,
+    "value": 174.45321875000002,
+    "spread": 16.475437499999998,
     "round_medians": [
-     190.708958,
-     185.777854
+     182.69093750000002,
+     166.21550000000002
     ],
-    "p10": 162.549458,
-    "p90": 209.00625,
+    "p10": 161.844,
+    "p90": 166.525958,
     "n": 4
    },
    "tpot": {
-    "value": 9.012208251960786,
-    "spread": 0.31088627647058864,
+    "value": 8.669253429411766,
+    "spread": 0.5918542470588228,
     "round_medians": [
-     9.16765139019608,
-     8.85676511372549
+     8.965180552941177,
+     8.373326305882355
     ],
-    "p10": 8.777454247058824,
-    "p90": 9.125482352941177,
+    "p10": 8.36141437647059,
+    "p90": 8.893983494117647,
     "n": 4
    },
    "isl": 128,
    "osl": 256,
    "problems": [],
    "first_divergence_index": null,
-   "engine_version": "ffb9be3+dirty",
+   "engine_version": "ad83fc0+dirty",
    "knobs": {
     "pipeline_depth": 1,
     "ctx_size": 8448
@@ -383,9 +383,9 @@
    "rounds": 2,
    "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-20T06-19-13",
-   "measured_at": "2026-12-20T06:33:29",
-   "raw": "perf/e2e-raw/2026-12-20T06-19-13_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-20T07-21-42",
+   "measured_at": "2026-12-20T07:35:39",
+   "raw": "perf/e2e-raw/2026-12-20T07-21-42_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -442,31 +442,31 @@
    "impl": "llamacpp",
    "unit": "ms",
    "ttft": {
-    "value": 139.63976025,
-    "spread": 1.7013954999999896,
+    "value": 163.127896,
+    "spread": 48.78483299999999,
     "round_medians": [
-     138.7890625,
-     140.490458
+     138.7354795,
+     187.5203125
     ],
-    "p10": 136.426958,
-    "p90": 138.939708,
+    "p10": 136.735709,
+    "p90": 187.106833,
     "n": 4
    },
    "tpot": {
-    "value": 13.810208782352941,
-    "spread": 0.41480808627451005,
+    "value": 14.227175448039215,
+    "spread": 0.7489938725490202,
     "round_medians": [
-     14.017612825490195,
-     13.602804739215685
+     13.852678511764704,
+     14.601672384313725
     ],
-    "p10": 13.56882908627451,
-    "p90": 13.969810129411764,
+    "p10": 13.804322058823528,
+    "p90": 14.312750160784313,
     "n": 4
    },
    "isl": 1231,
    "osl": 256,
    "problems": [],
-   "first_divergence_index": null,
+   "first_divergence_index": 34,
    "engine_version": "llama.cpp b13039 (e07f2c6)",
    "knobs": {
     "n_gpu_layers": 999,
@@ -481,9 +481,9 @@
    "rounds": 2,
    "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-20T06-19-13",
-   "measured_at": "2026-12-20T06:33:29",
-   "raw": "perf/e2e-raw/2026-12-20T06-19-13_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-20T07-21-42",
+   "measured_at": "2026-12-20T07:35:39",
+   "raw": "perf/e2e-raw/2026-12-20T07-21-42_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -494,32 +494,32 @@
    "impl": "lokinfer",
    "unit": "ms",
    "ttft": {
-    "value": 110.046521,
-    "spread": 7.521625,
+    "value": 97.7164375,
+    "spread": 0.8981660000000034,
     "round_medians": [
-     113.8073335,
-     106.2857085
+     97.2673545,
+     98.1655205
     ],
-    "p10": 101.912875,
-    "p90": 106.802,
+    "p10": 97.018459,
+    "p90": 98.014916,
     "n": 4
    },
    "tpot": {
-    "value": 10.09176585,
-    "spread": 0.6038937901960786,
+    "value": 9.908725040196078,
+    "spread": 0.06390579803921526,
     "round_medians": [
-     10.393712745098039,
-     9.78981895490196
+     9.940677939215686,
+     9.87677214117647
     ],
-    "p10": 9.766255392156863,
-    "p90": 10.173968137254903,
+    "p10": 9.86578431372549,
+    "p90": 9.921169443137256,
     "n": 4
    },
    "isl": 1231,
    "osl": 256,
    "problems": [],
    "first_divergence_index": null,
-   "engine_version": "ffb9be3+dirty",
+   "engine_version": "ad83fc0+dirty",
    "knobs": {
     "pipeline_depth": 1,
     "ctx_size": 8448
@@ -527,9 +527,9 @@
    "rounds": 2,
    "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-20T06-19-13",
-   "measured_at": "2026-12-20T06:33:29",
-   "raw": "perf/e2e-raw/2026-12-20T06-19-13_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-20T07-21-42",
+   "measured_at": "2026-12-20T07:35:39",
+   "raw": "perf/e2e-raw/2026-12-20T07-21-42_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -540,31 +540,31 @@
    "impl": "llamacpp",
    "unit": "ms",
    "ttft": {
-    "value": 2736.53022925,
-    "spread": 73.98691750000035,
+    "value": 3115.8964272499998,
+    "spread": 750.1916044999998,
     "round_medians": [
-     2773.523688,
-     2699.5367705
+     2740.800625,
+     3490.9922294999997
     ],
-    "p10": 2687.646958,
-    "p90": 2764.419042,
+    "p10": 2731.041208,
+    "p90": 3320.718,
     "n": 4
    },
    "tpot": {
-    "value": 13.65406537007874,
-    "spread": 0.41610186614173195,
+    "value": 13.80337049015748,
+    "spread": 0.29432529527559126,
     "round_medians": [
-     13.862116303149605,
-     13.446014437007873
+     13.656207842519684,
+     13.950533137795276
     ],
-    "p10": 13.404510173228346,
-    "p90": 13.824339236220473,
+    "p10": 13.632043637795276,
+    "p90": 13.751444551181102,
     "n": 4
    },
    "isl": 2048,
    "osl": 128,
    "problems": [],
-   "first_divergence_index": null,
+   "first_divergence_index": 81,
    "engine_version": "llama.cpp b13039 (e07f2c6)",
    "knobs": {
     "n_gpu_layers": 999,
@@ -579,9 +579,9 @@
    "rounds": 2,
    "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-20T06-19-13",
-   "measured_at": "2026-12-20T06:33:29",
-   "raw": "perf/e2e-raw/2026-12-20T06-19-13_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-20T07-21-42",
+   "measured_at": "2026-12-20T07:35:39",
+   "raw": "perf/e2e-raw/2026-12-20T07-21-42_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -592,32 +592,32 @@
    "impl": "lokinfer",
    "unit": "ms",
    "ttft": {
-    "value": 2110.78938525,
-    "spread": 123.52893749999976,
+    "value": 2097.6438435,
+    "spread": 101.67877099999987,
     "round_medians": [
-     2172.553854,
-     2049.0249165
+     2046.804458,
+     2148.483229
     ],
-    "p10": 2041.794958,
-    "p90": 2063.084083,
+    "p10": 2025.24875,
+    "p90": 2068.360166,
     "n": 4
    },
    "tpot": {
-    "value": 9.909663631889764,
-    "spread": 0.7898144685039341,
+    "value": 9.3655928503937,
+    "spread": 0.24399376377952642,
     "round_medians": [
-     10.30457086614173,
-     9.514756397637797
+     9.487589732283464,
+     9.243595968503937
     ],
-    "p10": 9.455325456692913,
-    "p90": 9.92245374015748,
+    "p10": 9.157302496062993,
+    "p90": 9.444501637795277,
     "n": 4
    },
    "isl": 2048,
    "osl": 128,
    "problems": [],
    "first_divergence_index": null,
-   "engine_version": "ffb9be3+dirty",
+   "engine_version": "ad83fc0+dirty",
    "knobs": {
     "pipeline_depth": 1,
     "ctx_size": 8448
@@ -625,9 +625,9 @@
    "rounds": 2,
    "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-20T06-19-13",
-   "measured_at": "2026-12-20T06:33:29",
-   "raw": "perf/e2e-raw/2026-12-20T06-19-13_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-20T07-21-42",
+   "measured_at": "2026-12-20T07:35:39",
+   "raw": "perf/e2e-raw/2026-12-20T07-21-42_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -684,25 +684,25 @@
    "impl": "llamacpp",
    "unit": "ms",
    "ttft": {
-    "value": 13808.583927,
-    "spread": 307.7096870000023,
+    "value": 14783.439073,
+    "spread": 1954.3659369999987,
     "round_medians": [
-     13962.4387705,
-     13654.729083499999
+     13806.2561045,
+     15760.622041499999
     ],
-    "p10": 13574.446042,
-    "p90": 13905.232,
+    "p10": 13765.410167,
+    "p90": 15707.399875,
     "n": 4
    },
    "tpot": {
-    "value": 14.680157316929133,
-    "spread": 1.369074145669293,
+    "value": 14.795619996062992,
+    "spread": 0.27531085826771573,
     "round_medians": [
-     15.36469438976378,
-     13.995620244094487
+     14.93327542519685,
+     14.657964566929135
     ],
-    "p10": 13.913192913385826,
-    "p90": 15.359707346456693,
+    "p10": 14.601016401574803,
+    "p90": 14.885297897637797,
     "n": 4
    },
    "isl": 8192,
@@ -723,9 +723,9 @@
    "rounds": 2,
    "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-20T06-19-13",
-   "measured_at": "2026-12-20T06:33:29",
-   "raw": "perf/e2e-raw/2026-12-20T06-19-13_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-20T07-21-42",
+   "measured_at": "2026-12-20T07:35:39",
+   "raw": "perf/e2e-raw/2026-12-20T07-21-42_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -736,32 +736,32 @@
    "impl": "lokinfer",
    "unit": "ms",
    "ttft": {
-    "value": 8838.780145749999,
-    "spread": 341.8663335000001,
+    "value": 8692.369332999999,
+    "spread": 33.395957999999155,
     "round_medians": [
-     9009.7133125,
-     8667.846979
+     8709.067312,
+     8675.671354
     ],
-    "p10": 8656.271166,
-    "p90": 8903.624917,
+    "p10": 8666.965,
+    "p90": 8686.583583,
     "n": 4
    },
    "tpot": {
-    "value": 10.31298154527559,
-    "spread": 0.4307022637795299,
+    "value": 9.961985153543306,
+    "spread": 0.39783579527559,
     "round_medians": [
-     10.528332677165356,
-     10.097630413385826
+     10.160903051181101,
+     9.763067255905511
     ],
-    "p10": 10.06141568503937,
-    "p90": 10.493543307086615,
+    "p10": 9.362284448818897,
+    "p90": 10.163850062992127,
     "n": 4
    },
    "isl": 8192,
    "osl": 128,
    "problems": [],
    "first_divergence_index": null,
-   "engine_version": "ffb9be3+dirty",
+   "engine_version": "ad83fc0+dirty",
    "knobs": {
     "pipeline_depth": 1,
     "ctx_size": 8448
@@ -769,9 +769,9 @@
    "rounds": 2,
    "repeats": 2,
    "order": "rotated, cool-down per block",
-   "session": "2026-12-20T06-19-13",
-   "measured_at": "2026-12-20T06:33:29",
-   "raw": "perf/e2e-raw/2026-12-20T06-19-13_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
+   "session": "2026-12-20T07-21-42",
+   "measured_at": "2026-12-20T07:35:39",
+   "raw": "perf/e2e-raw/2026-12-20T07-21-42_gemma-4-26b-a4b-it-qat-q4_0_mac-gpu.jsonl"
   },
   {
    "section": "e2e",
@@ -11717,5 +11717,5 @@
    "raw": "perf/e2e-raw/2026-12-19T14-53-12_qwen3.8-27b-q5_k_m_mac-gpu.jsonl"
   }
  ],
- "updated": "2026-12-20T06:33:29"
+ "updated": "2026-12-20T07:35:39"
 }

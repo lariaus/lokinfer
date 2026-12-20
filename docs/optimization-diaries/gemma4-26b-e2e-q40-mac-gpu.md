@@ -76,3 +76,14 @@ references for now"). Forward pass: docs/models/gemma4-26b.md (its optimization 
   1042.6 / 1306.8 (0.798), prompt-long 2110.8 / 2736.5 (0.771), prompt-xl 8838.8 / 13808.6 (0.640), multiturn-warm
   110.0 / 139.6 (0.788). TPOT 9.01-10.31 vs 12.49-14.68 ms (0.70-0.73). Page: "lokinfer #1 in 6 / 6", overall TTFT
   1.24x, TPOT 1.39x vs the best (llama.cpp). Thinnest: answer-long TTFT 0.966, chat-short 0.905.
+- 07:06-07:21 session 2026-12-20T07-06-35 (moe.single_max 1): lokinfer chat-short 170.9 (was 188.2), answer-long
+  335.2 (354.7), multiturn-warm 96.6 (110.0) ms TTFT, TPOT 8.65-10.16 ms. llama.cpp's second process was disturbed
+  (round 1 chat-short 220.5 / balanced 1313.2 ms as in earlier sessions; round 2 233.6 / 1689.4, +1.1-1.3x): the
+  medians flatter us, so the session was re-recorded (07:22). Against llama.cpp round 1 only: 0.775 / 0.909 / 0.774 /
+  0.742 / 0.627 / 0.693.
+- 07:21-07:35 session 2026-12-20T07-21-42 (same code): llama.cpp's round-2 process slow again (chat-short 214.2 ->
+  267.3, balanced 1312.1 -> 1836.1, prompt-xl 13806 -> 15761 ms; its round 1 = the 06:19 session's values), so its
+  medians are inflated and the page's overall TTFT names MLX as the best (1.32x). Not our code: the 06:19 session had
+  no such step. Ours vs llama.cpp's clean round 1 (session medians): chat-short 174.5 / 214.2 (0.815), answer-long
+  336.5 / 374.8 (0.898), balanced 1065.1 / 1312.1 (0.812), prompt-long 2097.6 / 2740.8 (0.765), prompt-xl 8692.4 /
+  13806.3 (0.630), multiturn-warm 97.7 / 138.7 (0.704). To re-record on a settled machine with the next change.
