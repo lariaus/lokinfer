@@ -2894,3 +2894,5 @@ Night (phone back, autonomous):
 - 08:36-08:41: hoisted operand loads on moe_postnorm_add_rms2: tie in both arm orders -> deleted.
 - 08:41-08:50: decode profile per op (router 15 us = logits 8.7 + top k ~6.3); router top k folded into the gate_up grid, per simdgroup (+12 us) and per threadgroup (+5..8 us) at ffn 1 -> deleted.
 - 08:51-09:06: decode attention per layer type profiled; counters: the split merge = 37 % of the global decode attention; vector merge (HD / 4 threads, float4, bit-identical): g4agq 1@1023 -7.5 %, 1@8319 -3 %, g4asq 1@383 -3.5 %; adopted (g4.dec_comb_vec 1); prefill split merge tied (unchanged).
+- 09:06-09:11: global decode splits re-raced after the merge change (45/60 and 20/30 vs 30/40): current rule stays. 09:11 L2 decode round (C=128 / 1023 / 8319) launched.
+- 09:11-09:17: L2 decode round 3 / 3 won (C=128 0.819, 1023 0.840, 8319 0.845; opening pairs 0.665 / 0.754 / 0.718; heavy in-round drift on our closing run). Research agent on sliding decode attention returned (llama.cpp vec kernel 32 workgroups, MLX 2-pass 64 interleaved blocks, FlashInfer occupancy-sized splits).

@@ -304,6 +304,11 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       09:06 decode split merge vectorized (counters: 37 % of the hd 512 decode attention): g4agq 1@1023 40.1 -> 37.1
       us, 1@8319 133 -> 129, g4asq 1@383 18.0 -> 17.4 (bit-identical, adopted g4.dec_comb_vec 1). Next: the merge
       folded into the attention kernel for few splits, or fewer / larger global splits now that merging is cheaper.
+      09:11 global splits re-raced (45/60, 20/30): the 30..40 rule stays. 09:17 L2 decode 3 / 3 (0.82-0.85, drifted
+      round; opening pairs 0.67-0.75). Next: sliding decode attention with interleaved key assignment (key j -> split
+      j % S: all threadgroups stream the same rows; MLX sdpa_vector_2pass) and more, lighter splits.
+      Search online first: done 09:15 (llama.cpp fa_vec_common.metal, MLX sdpa_vector.h + PRs 4077 / 4596 / 4685,
+      FlashInfer decode.cuh).
       Open (parked): moe.single_max 3 vs the greedy golden. The forward-pass golden (ROUTER_TIE 2e-3) passes with it;
       the E2E greedy test checks only the diverging position's router gap (1e-3), not the earlier rows whose K / V
       feed it. Needed: a teacher-forced per-layer router-gap trace of medium up to token 31 for both settings.

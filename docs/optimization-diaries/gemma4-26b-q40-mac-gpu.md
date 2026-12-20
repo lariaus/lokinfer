@@ -730,3 +730,6 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   Both arm orders: g4agq 1@1023 40.1 -> 37.0 / 37.3 us (-7.5 %), 1@8319 132.6 / 133.8 -> 128.8 / 129.1, g4asq 1@383
   18.1 / 18.0 -> 17.4 / 17.4, 1@1023 38.5 / 38.3 -> 37.9 / 38.2. Adopted (g4.dec_comb_vec 1, decode only); the sliding
   prefill split merge at 51@1180 (816 threadgroups) tied: unchanged.
+- 2026-12-20 09:06-09:11 global decode split count re-raced with the cheaper merge (both arm orders): 45 / 60 splits
+  (512,45,139,60) 1@1023 37.1 -> 44.3 us, 1@8319 128.4 -> 135.8; 20 / 30 splits (512,20,277,30) 1@1023 tie, 1@8319
+  128.8 -> 136.1. The 30..40 rule stays: the merge was not what capped the split count, the per-split fixed work is.

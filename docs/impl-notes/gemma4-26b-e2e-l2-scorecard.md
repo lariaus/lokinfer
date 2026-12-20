@@ -161,3 +161,15 @@ Opening ours vs opening ref (both fresh): 0.716 / 0.729 / 0.720 (0.877 / 0.800 /
 
 mediaanalysisd ran at ~110 % CPU through the first three processes (both engines ~1.3x slower than at 05:17); paused
 by hand for the last one. The L2 harness now pauses the background ML daemons for its rounds, as the E2E one does.
+
+## Decode round after the hoisted end-of-layer norm + vectorized attention merge (2026-12-20 09:11-09:17): 3 / 3 won
+
+bench/l2/qwen38_fwd.py --model gemma4moe --ref llama.cpp, LOKINFER_BENCH_WARM_S=6, ours / llama.cpp / llama.cpp / ours.
+Strong in-round drift (our closing run 1.45x our opening one at C=128; llama.cpp's second run +0-19 %): the opening
+pairs read 0.665 / 0.754 / 0.718.
+
+| case | ours ms | llama.cpp ms | ours / llama.cpp | runs (ours; ref) |
+|---|---|---|---|---|
+| decode C=128 | 10.70 | 13.07 | 0.819 | 8.73, 12.66; 13.13, 13.00 |
+| decode C=1023 | 12.37 | 14.73 | 0.840 | 10.42, 14.32; 13.82, 15.64 |
+| decode C=8319 | 13.92 | 16.48 | 0.845 | 10.82, 17.02; 15.07, 17.88 |
