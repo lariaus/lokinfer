@@ -59,3 +59,10 @@ references for now"). Forward pass: docs/models/gemma4-26b.md (its optimization 
   Page docs/results/e2e-results.md: "lokinfer #1 in 6 / 6 scenarios", overall TTFT 1.26x (was 1.22x), TPOT 1.37x
   faster than the best (MLX rows from 12-19 23:38 kept). Thinnest: answer-long TTFT 0.940, chat-short 0.895 (short
   prefills after decode: the post-decode clock state, G26X.7).
+- 05:34-05:48 recorded session 2026-12-20T05-34-03 (after moe.single_max 3; package re-exported by the harness;
+  lokinfer + llama.cpp b13039, 2 x 2): #1 12 / 12 vs llama.cpp. TTFT ours / llama.cpp: chat-short 175.9 / 210.8
+  (0.834, was 0.895), answer-long 332.8 / 366.7 (0.908, was 0.940), balanced 1015.0 / 1303.4 (0.779), prompt-long
+  2042.6 / 2721.7 (0.750), prompt-xl 8698.7 / 13703.3 (0.635), multiturn-warm 94.1 / 138.4 (0.680, was 0.771). TPOT
+  8.94-10.17 vs 12.69-14.63 ms. Page: "lokinfer #1 in 6 / 6", overall TTFT 1.32x (was 1.26x), TPOT 1.40x (was 1.37x)
+  vs the best (llama.cpp).
+

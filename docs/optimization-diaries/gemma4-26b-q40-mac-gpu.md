@@ -651,3 +651,10 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   bubble. Fusing the norms into the GEMV before them needs a last-threadgroup pattern: Metal 3.2 device-scope fences
   order only atomics / coherent(device) memory and one forum report shows the fence failing across threadgroups on M1;
   parked (gain ~3-5 us per removed boundary).
+- 05:17-05:29 L2 balanced round of the 4 prefill cells: 4 / 4 won (51@1180 0.738, 128@0 0.943, 256@0 0.938, 1024@0
+  0.786; drift: closing ours 1.4-1.7x the opening one; opening pair 128@0 168.8 vs 203.5 ms).
+- 05:30 Multi-row variant of the few-row GEMVs (one list entry per expert, its weights read once for its <= 4 rows):
+  gate_up 101 GPRs (512 threads per core). Deltas vs single_max 0 in one recording: 128@0 -7.1 %, 256@0 -1.5 %,
+  51@1180 -12.9 % at 3 rows (the per-row kernels: -10.3 / -3.7 / -16 %); 4 rows no better. Deleted: the per-row
+  re-reads of 2-3-row experts cost less than the lost occupancy.
+

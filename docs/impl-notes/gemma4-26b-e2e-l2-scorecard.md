@@ -120,3 +120,16 @@ quiet machine) and the closing ours at 17.5-19 ms (10.6-11.4 opening). The decod
 and are not a record; the prefill gains show in the opening process (1024@0 1062 -> 952 ms vs the 01:20 round). Two
 stray root `powermetrics --samplers gpu_power -i 200` samplers (left over from a power measurement, not killable
 without a password) ran through this and the 01:20 round.
+
+## G26X.8: balanced round after moe.single_max 3 (2026-12-20 05:17-05:29): 4 / 4 won
+
+| case | ours ms | llama.cpp ms | ours / llama.cpp | runs (ours; ref) |
+|---|---|---|---|---|
+| prefill 51@1180 | 133.68 | 181.20 | 0.738 | 100.3, 167.1; 153.0, 209.4 |
+| prefill 128@0 | 213.13 | 226.09 | 0.943 | 168.8, 257.5; 203.5, 248.7 |
+| prefill 256@0 | 350.32 | 373.43 | 0.938 | 289.7, 411.0; 331.0, 415.9 |
+| prefill 1024@0 | 1156.71 | 1471.53 | 0.786 | 948.1, 1365.3; 1239.0, 1704.0 |
+
+Drift again: the closing ours process ran 1.4-1.7x the opening one, so the medians mix clock states. The opening
+pair (both engines fresh) reads 128@0 168.8 vs 203.5 (0.83), 256@0 289.7 vs 331.0 (0.88), 51@1180 100.3 vs 153.0.
+

@@ -235,7 +235,10 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       tiles, register prefetch (experts) and threadgroup-staged decode down inputs all lost, deleted; E2E chat-short
       bimodal TTFT = GPU clock under sustained load (both engines), not overhead.. 05:17 experts with <= 3 rows run
       row GEMVs beside the MMA tiles (moe.single_max 3): moex 51@1180 0.721 -> 0.605, 128@0 0.807 -> 0.724, 256@0
-      0.870 -> 0.838, 1024 -1 %; adopted, slow tier passed. Next: L2 round of the prefill cells, then L3.
+      0.870 -> 0.838, 1024 -1 %; adopted, slow tier passed. 05:29 L2 round 4 / 4 won (51@1180 0.738, 128@0
+      0.943, 256@0 0.938, 1024@0 0.786; drift-heavy). Multi-row few-expert GEMV lost (101 GPRs), deleted. 05:48 L3
+      recorded (session 2026-12-20T05-34-03): page "lokinfer #1 in 6 / 6", overall TTFT 1.32x (was 1.26x) / TPOT
+      1.40x vs best; chat-short 0.834, answer-long 0.908. Loop back to L1.
 - [ ] G26X.9 tests + docs + diaries + commit
       Search online first: none.
 
