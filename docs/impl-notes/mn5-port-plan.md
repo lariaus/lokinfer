@@ -101,6 +101,27 @@ transformers draft PR.
   prediction of layer l+1 experts from layer l's hidden state.
 - Measured first, then tuned: hit rate vs cache size on real traces, SSD throughput with queue depth.
 
+## Reference engines (research 2026-12-20)
+
+- llama.cpp: NemoChonk support merged (PR #35028, 2026-12-17; MTP #35052, recurrent rollback #35206). Reference build:
+  master 3b72f5d (Release, Metal). Reported Metal decode 25.4 tok/s in RAM (machine not stated). MoE cache with direct
+  I/O: `-cmoe --moe-cache-mib N` (or `--moe-cache-fit`), direct I/O automatic when the experts exceed 1.2x available
+  memory (`LLAMA_MOE_CACHE_DIRECT_IO=1` forces it); llama-bench has no MoE-cache flags (use llama-batched-bench or
+  llama-server timings). Layer truncation: `llama-quantize --prune-layers` leaves the per-layer arrays at 40 entries,
+  so L2 uses a small gguf rewrite (cut block_count, the 3 per-layer arrays, drop blk.N+ tensors).
+  L1 shapes: `test-export-graph-ops` then `test-backend-ops perf -b MTL0 --test-file`.
+- MLX: mlx-lm PR #2203 open (custom GDP Householder Metal kernel, DSA via argpartition, gather_qmm experts), targets
+  converted MXFP4 checkpoints; `mx.gather_qmm(..., mode="mxfp4")` and `mode="mxfp8"` available (MLX 0.32.5).
+- Other streaming engines: ds4 (`--ssd-streaming`, own GGUF), oMLX SSD offload (open PR #6717). Neither runs this
+  exact file; llama.cpp stays the L3 reference (user-approved), the others are noted as idea sources.
+
+## First measurements (2026-12-20)
+
+- PyTorch reference (models/mn5/reference_gguf.py), float32 CPU, 6-token prompt, all 40 blocks piece by piece: 37 s.
+  Top-1 " Paris"; top-10 identical to llama.cpp on the same file, same order, log-prob differences <= 0.06.
+- llama.cpp with `-ngl 99 -cmoe` and plain mmap (no MoE cache): prefill 2.3 tok/s, decode 3.2 tok/s, and the Mac swaps
+  (27 GB swap used during the run): plain mmap is not a fair L3 setting; L3 uses its MoE cache + direct I/O.
+
 ## Step list
 
 See docs/todo.md, section MN5 (MN5.0 - MN5.21), mirrored on the dashboard.

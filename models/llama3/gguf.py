@@ -19,7 +19,8 @@ import numpy as np
 
 # ggml_type -> (name, values per block, bytes per block) for the types these ports read
 TYPES = {0: ("F32", 1, 4), 1: ("F16", 1, 2), 2: ("Q4_0", 32, 18), 8: ("Q8_0", 32, 34), 12: ("Q4_K", 256, 144),
-         13: ("Q5_K", 256, 176), 14: ("Q6_K", 256, 210), 20: ("IQ4_NL", 32, 18), 23: ("IQ4_XS", 256, 136)}
+         13: ("Q5_K", 256, 176), 14: ("Q6_K", 256, 210), 20: ("IQ4_NL", 32, 18), 23: ("IQ4_XS", 256, 136),
+         30: ("BF16", 1, 2), 39: ("MXFP4", 32, 17)}
 _SCALAR = {0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i", 6: "<f", 7: "<?", 10: "<Q", 11: "<q", 12: "<d"}
 
 
@@ -293,8 +294,38 @@ def dequant_iq4_xs(raw: np.ndarray) -> np.ndarray:
     return (KVALUES_IQ4NL[q].astype(np.float64).reshape(n, k // 32, 32) * s).reshape(n, k)
 
 
+# --- MXFP4: blocks of 32 (17 bytes): u8 E8M0 exponent e, 16 bytes of E2M1 nibbles (value j < 16 in the low nibble
+# of byte j, value j + 16 in the high nibble); w = KVALUES_MXFP4[nibble] * 2^(e - 128) (the table holds 2 x E2M1) ------
+
+KVALUES_MXFP4 = np.array([0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12], dtype=np.int8)
+
+
+def mxfp4_parts(raw: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """MXFP4 rows uint8 [N, K / 32 * 17] -> (nibble codes uint8 [N, K] in value order, e uint8 [N, K / 32])."""
+    n = raw.shape[0]
+    b = np.asarray(raw).reshape(n, -1, 17)
+    e = np.ascontiguousarray(b[:, :, 0])
+    qs = b[:, :, 1:]
+    codes = np.concatenate([qs & 0x0F, qs >> 4], axis=2).reshape(n, -1)
+    return codes, e
+
+
+def dequant_mxfp4(raw: np.ndarray) -> np.ndarray:
+    """Exact float64 weights [N, K]."""
+    codes, e = mxfp4_parts(raw)
+    n, k = codes.shape
+    s = np.ldexp(1.0, e.astype(np.int64) - 128)[:, :, None]
+    return (KVALUES_MXFP4[codes].astype(np.float64).reshape(n, k // 32, 32) * s).reshape(n, k)
+
+
+def dequant_bf16(raw: np.ndarray) -> np.ndarray:
+    u = np.ascontiguousarray(raw).view(np.uint16).astype(np.uint32) << 16
+    return u.view(np.float32).astype(np.float64)
+
+
 def dequant(t: str, raw: np.ndarray) -> np.ndarray:
-    return {"Q4_0": dequant_q4_0, "Q8_0": dequant_q8_0, "Q4_K": dequant_q4_k, "Q5_K": dequant_q5_k, "Q6_K": dequant_q6_k,
+    return {"MXFP4": dequant_mxfp4, "BF16": dequant_bf16, "F32": lambda r: np.ascontiguousarray(r).view(np.float32).astype(np.float64),
+            "Q4_0": dequant_q4_0, "Q8_0": dequant_q8_0, "Q4_K": dequant_q4_k, "Q5_K": dequant_q5_k, "Q6_K": dequant_q6_k,
             "IQ4_NL": dequant_iq4_nl, "IQ4_XS": dequant_iq4_xs}[t](raw)
 
 

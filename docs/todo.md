@@ -206,11 +206,15 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       traced in the official code + llama.cpp + mlx-lm; GGUF downloaded 53.38 GB)
       Search online first: llama.cpp PR #35028 (NemoChonk support) + #35215, mlx-lm PR #2203, the model card, GGUF tensor
       types of the MXFP4 file, MoE SSD-streaming engines (llama.cpp moe cache, flash-moe, BigMoeOnEdge, paged-moe).
-- [ ] MN5.1 study the model (step 1): per-op notes in the plan doc; tensor list; state sizes; decode cost model
+- [x] MN5.1 study the model (step 1): per-op notes in the plan doc; tensor list; state sizes; decode cost model
+      (18:45: forward pass checked line by line in llama.cpp nemochonk.cpp + the gated-delta-net CPU op: decay on the
+      first Householder step, q read on the last, scale 1/sqrt(128); relu clamp 16 tanh(x/16) on shared/dense/experts)
       Search online first: official vLLM fork mistral_large5 code (gdp.py, wide_residual.py, moe.py, indexer.py), llama.cpp
       src/models/nemochonk.cpp, FLA gated delta product paper + kernels (DeltaProduct, arXiv 2502.10297).
-- [ ] MN5.2 PyTorch reference of the exact GGUF model, run piece by piece (models/mn5/reference_gguf.py: mmap the GGUF,
+- [x] MN5.2 PyTorch reference of the exact GGUF model, run piece by piece (models/mn5/reference_gguf.py: mmap the GGUF,
       dequant Q8_0 / MXFP4 / BF16 per block, CPU f32, one block resident at a time) (step 2)
+      (18:55: 37 s for a 6-token prompt over all 40 blocks; top-10 = llama.cpp's, same order, log-prob diff <= 0.06;
+      MXFP4 / BF16 dequant added to models/llama3/gguf.py, bit-identical to gguf-py)
       Search online first: gguf-py reader + dequant (gguf/quants.py MXFP4, Q8_0), llama.cpp nemochonk graph per op,
       mlx-lm nemochonk layers.py, FLA naive recurrent gated delta rule reference.
 - [ ] MN5.3 ops list + online research per op (GDP conv + recurrence, DSA indexer + top-k, MQA attention, wide-residual

@@ -104,17 +104,17 @@
      "eta_hours": 1
     },
     {
-     "status": "doing",
+     "status": "done",
      "title": "MN5.1 study the model",
      "eta_hours": 2
     },
     {
-     "status": "todo",
+     "status": "done",
      "title": "MN5.2 PyTorch reference of the exact GGUF model, run piece by piece",
      "eta_hours": 2
     },
     {
-     "status": "todo",
+     "status": "doing",
      "title": "MN5.3 ops list + online research per op",
      "eta_hours": 2
     },
@@ -212,7 +212,7 @@
    "phases": [
     "MN5"
    ],
-   "done": 1,
+   "done": 3,
    "total": 21
   }
  ]

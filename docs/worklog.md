@@ -3039,3 +3039,7 @@ Night (phone back, autonomous):
   projection Q8_0 re-quantized from the BF16 master weights (no FP8 anywhere in the file), experts 47.9 GB / rest 5.45 GB,
   one expert = 2 contiguous 1.67 MB ranges (32-byte aligned only). Forward pass traced across the official code,
   llama.cpp and mlx-lm. Plan doc docs/impl-notes/mn5-port-plan.md; 21-step list in todo + dashboard.
+- 18:40-18:58 MN5.1-2: forward pass re-checked in llama.cpp's graph; models/mn5/reference_gguf.py (piece by piece,
+  one block's weights at a time, only the selected experts dequantized): 37 s for 6 tokens through 40 blocks on the
+  CPU; top-10 next tokens identical to llama.cpp on the same file (log-prob diff <= 0.06). llama.cpp with plain mmap
+  (no MoE cache): 3.2 tok/s decode and 27 GB of swap: L3 must use its MoE cache.
