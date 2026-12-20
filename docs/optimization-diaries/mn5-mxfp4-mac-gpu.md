@@ -144,3 +144,15 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
 - Research: llama.cpp LIGHTNING_INDEXER (scores only, top-k a separate op); TensorRT-LLM radix-select top-k for DSA
   and its Guess-Verify-Refine follow-up (previous token's threshold as a guess), a lead for decode later:
   https://nvidia.github.io/TensorRT-LLM/blogs/tech_blog/blog21_Temporal_Correlation_Meets_Sparse_Attention.html
+
+## Embedding gather and router logits (L1 losers -> won, 2026-12-20)
+
+- emb (q8_0 table 262144 x 3072, random rows): the shared lk_q80_embedding ran one value per thread: 31.8 / 133.8 us
+  at 512 / 1024 rows (1.32x / 3.69x llama.cpp get_rows). 8 values per thread: 20.5 / 35.1; 16 values per thread (one
+  16-byte load, one scale, four 8-byte stores): 17.2 / 30.4 = 0.71 / 0.84. Own runner (the q8 group-64 embedding
+  shares the old one).
+- router logits (f32 x f32 [T, 3072] x [3072, 512], kept f32: llama.cpp's mul_mm stages both operands in half): the
+  32 x 32 tile on 4 simdgroups ran 467 / 798 us with the top-k. Separate-process races drifted +-20 % (the same
+  variant 430 then 620 us), so variants were raced in one process, interleaved, with the tile choice read per call
+  (spread +-1 %): 8 simdgroups as 2 x 4 (16 x 8 each) won: logits 358 / 662 us; 4 x 2 395 / 726, 2 x 2 492 / 824,
+  bigger tiles (64 x 64, 64 x 32 on 16 simdgroups) 434-492 / 790-824, BK 16 / 64 lost. Router cell 0.94 / 0.96.

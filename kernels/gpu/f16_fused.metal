@@ -5645,12 +5645,19 @@ template [[host_name("lk_f16_dequant_mx4")]] [[kernel]] decltype(lk_f16_dequant_
                                  const device half* sc [[buffer(2)]], const device half* bi [[buffer(3)]],
                                  device half* out [[buffer(4)]], constant LkQ8EmbParams& p [[buffer(5)]],
                                  uint2 gid [[thread_position_in_grid]]) {
-  const uint j = gid.x, i = gid.y;
+  // 16 values per thread (one 16-byte load, one scale, two 16-byte stores): 1 value per thread was 3.7x llama.cpp's
+  // get_rows at 1024 rows of the MN5 table (2026-12-20)
+  const uint j = gid.x * 16, i = gid.y;
   if (j >= p.d || i >= p.t) return;
   const long id = ids[i];
   const size_t r = (id >= 0 && id < long(p.v)) ? size_t(id) : 0;
-  const float v = float(as_type<char>(q[r * p.d + j]));
-  out[size_t(i) * p.d + j] = half(float(sc[r * (p.d / 32) + j / 32]) * v);
+  const uint4 w = *reinterpret_cast<const device uint4*>(q + r * p.d + j);
+  const float s = float(sc[r * (p.d / 32) + j / 32]);
+  device half4* o = reinterpret_cast<device half4*>(out + size_t(i) * p.d + j);
+  o[0] = half4(s * float4(as_type<char4>(w.x)));
+  o[1] = half4(s * float4(as_type<char4>(w.y)));
+  o[2] = half4(s * float4(as_type<char4>(w.z)));
+  o[3] = half4(s * float4(as_type<char4>(w.w)));
 }
 
 // ---- M > 1 on 8-bit weights: steel GEMMs whose B loader dequantizes int8 tiles (Llama 3 8-bit port, B11) ------------

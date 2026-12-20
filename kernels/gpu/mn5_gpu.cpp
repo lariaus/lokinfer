@@ -341,7 +341,7 @@ void runRouterLogits(ExecCtx& ctx, const KernelArgs& a) {
   if (t <= 8)
     g.dispatchThreadgroups(st->few, 512 / 8, 1, 1, 256, 1, 1);
   else
-    g.dispatchThreadgroups(st->many, 512 / 32, u32((t + 31) / 32), 1, 128, 1, 1);
+    g.dispatchThreadgroups(st->many, 512 / 32, u32((t + 31) / 32), 1, 256, 1, 1);
 }
 
 // router_topk: l f32(T, 512) 0-1, bias 2, ids (T, 10) 3-4, wts (T, 10) 5-6; floats scale. 4 tokens per threadgroup.
@@ -510,7 +510,7 @@ void runExpertsOpt(ExecCtx& ctx, const KernelArgs& a) {
 
 constexpr char kHcRead2[] = "lk_mn5_hc_read2";
 constexpr char kLogitsGemv[] = "lk_mn5_router_logits_gemv";
-constexpr char kLogitsMma[] = "lk_mn5_router_logits_mma";
+constexpr char kLogitsMma[] = "lk_mn5_router_logits_mma_32_32_2_4_32";
 constexpr char kRouterTopk[] = "lk_mn5_router_topk";
 
 constexpr char kGemmF32w[] = "lk_mn5_gemm_f32w";

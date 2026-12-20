@@ -80,53 +80,61 @@ kernel void lk_mn5_router_logits_gemv(const device float* x [[buffer(0)]], const
   }
 }
 
-// Many tokens: 32 tokens x 32 experts per threadgroup (4 simdgroups, 16 x 16 each = 2 x 2 float 8x8 MMA tiles), K in
-// steps of 32 through threadgroup memory. Rows past T load as zeros; the store goes through threadgroup memory so
-// partial tiles never write past T.
+// Many tokens: 32 tokens x 32 experts per threadgroup (8 simdgroups, 16 x 8 each = 2 x 1 float 8x8 MMA tiles: more
+// simdgroups hid the load latency best), K in steps of 32 through threadgroup memory. Rows past T load as zeros; the
+// store goes through threadgroup memory so partial tiles never write past T.
+template <uint BM, uint BN, uint SM, uint SN, uint BK>
 kernel void lk_mn5_router_logits_mma(const device float* x [[buffer(0)]], const device float* W [[buffer(1)]],
                                      device float* l [[buffer(2)]], constant LkMn5LogitsParams& p [[buffer(3)]],
                                      uint2 tg [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
                                      uint sg [[simdgroup_index_in_threadgroup]]) {
-  constexpr uint BM = 32, BN = 32, BK = 32, LD = BK + 4;
-  threadgroup float As[BM * LD];
+  // SM x SN simdgroups, each (BM / SM) x (BN / SN) = FM x FN float fragments; K in steps of BK through threadgroup
+  constexpr uint LD = BK + 4, NTH = 32 * SM * SN, C4 = BK / 4, FM = BM / SM / 8, FN = BN / SN / 8, LO = BN + 4;
+  threadgroup float As[BM * (LD > LO ? LD : LO)];
   threadgroup float Bs[BN * LD];
   const uint m0 = tg.y * BM, n0 = tg.x * BN;
-  const uint sm = sg / 2, sn = sg % 2;
-  simdgroup_float8x8 acc[2][2];
-  for (uint i = 0; i < 2; ++i)
-    for (uint j = 0; j < 2; ++j) acc[i][j] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
-  // loader: 128 threads, each 2 float4 of A and of B per K step (row = idx / 8, col4 = idx % 8)
-  for (uint k0 = 0; k0 < MN5O_D; k0 += BK) {
-    for (uint h = 0; h < 2; ++h) {
-      const uint idx = tid + h * 128, row = idx / 8, c4 = idx % 8;
-      const uint m = m0 + row;
-      const float4 a = m < p.t ? *reinterpret_cast<const device float4*>(x + size_t(m) * MN5O_D + k0 + c4 * 4)
-                               : float4(0.0f);
-      const float4 b = *reinterpret_cast<const device float4*>(W + size_t(n0 + row) * MN5O_D + k0 + c4 * 4);
-      for (uint q = 0; q < 4; ++q) {
-        As[row * LD + c4 * 4 + q] = a[q];
-        Bs[row * LD + c4 * 4 + q] = b[q];
-      }
+  const uint sm = sg / SN, sn = sg % SN;
+  simdgroup_float8x8 acc[FM][FN];
+  for (uint i = 0; i < FM; ++i)
+    for (uint j = 0; j < FN; ++j) acc[i][j] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+  for (uint k0 = 0; k0 < MN5O_D; k0 += BK) {  // loader: float4s (row = idx / C4, col4 = idx % C4)
+    for (uint idx = tid; idx < BM * C4; idx += NTH) {
+      const uint row = idx / C4, c4 = idx % C4, m = m0 + row;
+      *reinterpret_cast<threadgroup float4*>(As + row * LD + c4 * 4) =
+          m < p.t ? *reinterpret_cast<const device float4*>(x + size_t(m) * MN5O_D + k0 + c4 * 4) : float4(0.0f);
+    }
+    for (uint idx = tid; idx < BN * C4; idx += NTH) {
+      const uint row = idx / C4, c4 = idx % C4;
+      *reinterpret_cast<threadgroup float4*>(Bs + row * LD + c4 * 4) =
+          *reinterpret_cast<const device float4*>(W + size_t(n0 + row) * MN5O_D + k0 + c4 * 4);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     for (uint kk = 0; kk < BK; kk += 8) {
-      simdgroup_float8x8 af[2], bf[2];
-      for (uint i = 0; i < 2; ++i) simdgroup_load(af[i], As + (sm * 16 + i * 8) * LD + kk, LD);
-      for (uint j = 0; j < 2; ++j) simdgroup_load(bf[j], Bs + (sn * 16 + j * 8) * LD + kk, LD, 0, true);
-      for (uint i = 0; i < 2; ++i)
-        for (uint j = 0; j < 2; ++j) simdgroup_multiply_accumulate(acc[i][j], af[i], bf[j], acc[i][j]);
+      simdgroup_float8x8 af[FM], bf[FN];
+      for (uint i = 0; i < FM; ++i) simdgroup_load(af[i], As + (sm * (BM / SM) + i * 8) * LD + kk, LD);
+      for (uint j = 0; j < FN; ++j) simdgroup_load(bf[j], Bs + (sn * (BN / SN) + j * 8) * LD + kk, LD, 0, true);
+      for (uint i = 0; i < FM; ++i)
+        for (uint j = 0; j < FN; ++j) simdgroup_multiply_accumulate(acc[i][j], af[i], bf[j], acc[i][j]);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
   }
-  // stage the 32 x 32 tile in As (LD stride) and write the rows < T
-  for (uint i = 0; i < 2; ++i)
-    for (uint j = 0; j < 2; ++j) simdgroup_store(acc[i][j], As + (sm * 16 + i * 8) * LD + sn * 16 + j * 8, LD);
+  // write through threadgroup memory (As) so partial tiles never write past T
+  for (uint i = 0; i < FM; ++i)
+    for (uint j = 0; j < FN; ++j)
+      simdgroup_store(acc[i][j], As + (sm * (BM / SM) + i * 8) * LO + sn * (BN / SN) + j * 8, LO);
   threadgroup_barrier(mem_flags::mem_threadgroup);
-  for (uint idx = tid; idx < BM * BN; idx += 128) {
+  for (uint idx = tid; idx < BM * BN; idx += NTH) {
     const uint row = idx / BN, col = idx % BN;
-    if (m0 + row < p.t) l[size_t(m0 + row) * MN5O_E + n0 + col] = As[row * LD + col];
+    if (m0 + row < p.t) l[size_t(m0 + row) * MN5O_E + n0 + col] = As[row * LO + col];
   }
 }
+#define LK_MN5_LOGITS(BM, BN, SM, SN, BK)                                                                             \
+  template [[host_name("lk_mn5_router_logits_mma_" #BM "_" #BN "_" #SM "_" #SN "_" #BK)]] kernel void               \
+  lk_mn5_router_logits_mma<BM, BN, SM, SN, BK>(const device float*, const device float*, device float*,              \
+                                              constant LkMn5LogitsParams&, uint2, uint, uint);
+// raced in one process 12-20 (logits us at T 512 / 1024): 32x32 2x4 BK32 358 / 662; 2x2 492 / 824 (the old
+// kernel); 4x2 395 / 726; BK 16 / 64: 425 / 789, 527 / 883; 64x64 4x4 492 / 824; 64x32 4x4 434 / 790
+LK_MN5_LOGITS(32, 32, 2, 4, 32)
 
 // ---- router top-k: one simdgroup per token ---------------------------------------------------------------------------
 // p = sigmoid(l), the 10 best of p + bias (ties: lower id), weights = p / sum * scale. Lane j holds experts

@@ -3274,6 +3274,22 @@ void runEmbeddingQ8(ExecCtx& ctx, const KernelArgs& a) {
   g.dispatch(psoOf(a), uint64_t(d), uint64_t(t), 1, 256, 1, 1);
 }
 
+// embedding_q80_opt: as runEmbeddingQ8 (Q8_0: no bias), 16 values per thread (D % 32 == 0)
+void runEmbeddingQ80(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0], v = a.ints[1], d = a.ints[2];
+  if (t == 0) return;
+  if (d % 32 != 0) {
+    ctx.error = "embedding_q80_opt: D must be a multiple of 32";
+    return;
+  }
+  GpuContext& g = *ctx.gpu;
+  const uint32_t p[3] = {u32(t), u32(d), u32(v)};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
+  g.bindParams(5, p, sizeof p);
+  g.dispatch(psoOf(a), uint64_t(d / 16), uint64_t(t), 1, 256, 1, 1);
+}
+
 // embedding_q4_opt: as runEmbeddingQ8 with q packed u8[V, D / 2] (ints q(V, D / 2)).
 // embedding_mx8 / mx4 (the MX ports): ptrs ids, q, s, s (biases slot), out. D from the scales: 32 * s(V, D / 32).
 void runEmbeddingMx(ExecCtx& ctx, const KernelArgs& a) {
@@ -5943,7 +5959,7 @@ void registerGpuF16Kernels() {
   registerKernel({"gemm_q80_opt_f16_gpu", Device::Gpu, prepareQ80, runGemmQ8NoRes, destroyQ8, scratchIdleQ8});
   registerKernel({"gemm_iq4_opt_f16_gpu", Device::Gpu, prepareIq4, runGemmIq4<false>, destroyIq4, scratchIdleM1});
   registerKernel({"gemm_add_iq4_opt_f16_gpu", Device::Gpu, prepareIq4, runGemmIq4<true>, destroyIq4, scratchIdleM1});
-  registerKernel({"embedding_q80_opt_f16_gpu", Device::Gpu, preparePso<kEmbQ80>, runEmbeddingQ8, destroyPso});
+  registerKernel({"embedding_q80_opt_f16_gpu", Device::Gpu, preparePso<kEmbQ80>, runEmbeddingQ80, destroyPso});
   registerKernel({"lm_head_last_q80_opt_f16_gpu", Device::Gpu, preparePso<kLmHeadQ80>, runLmHeadQ8, destroyPso});
   // Q4_0 (the Gemma 4 port): the q8 host code with bits 40 (GeGLU gated ops; the ops pass the scales as biases)
   registerKernel({"gemm_q40_opt_f16_gpu", Device::Gpu, prepareQ40, runGemmQ8NoRes, destroyQ8, scratchIdleQ8});

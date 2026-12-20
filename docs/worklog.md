@@ -3086,3 +3086,5 @@ Night (phone back, autonomous):
 - 21:16-21:24 MN5.13 indexer: scores split from the select; scores on MMA with qi as [T * 4, 128] rows, decode scores
   one simdgroup per key (a runtime-indexed register array had spilled: 21 -> 12 us), select with a value-binned first
   pass -> 0.84 / 0.56 / 0.55 (from 6.5 / 2.68 / 2.52).
+- 21:24-21:33 MN5.13 emb (q8 gather 16 values per thread) + router logits (8 simdgroups, raced in one process) flipped:
+  emb 0.62 / 0.71 / 0.83, router 0.76 / 0.94 / 0.96.
