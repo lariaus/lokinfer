@@ -73,17 +73,30 @@ void runHcInit(ExecCtx& ctx, const KernelArgs& a) {
   g.dispatch(psoOf(a), n, 1, 1, 256, 1, 1);
 }
 
-// gdp_rec: ptrs y, b, a, ssm_a, dt, st, pos, out. ints y(T, W) 0-1, b 2-3, a 4-5, ssm_a 6, dt 7, st 8-9, pos 10, out
+struct Pso2State {
+  MTL::ComputePipelineState* few;   // T <= kFewT (gdp_rec: the prepass)
+  MTL::ComputePipelineState* many;
+};
+// gdp_rec: ptrs y, b, a, ssm_a, dt, st, pos, out, c (scratch f32[T, 384]). ints y(T, W) 0-1, b 2-3, a 4-5, ssm_a 6, dt 7, st 8-9, pos 10, out
 void runGdpRec(ExecCtx& ctx, const KernelArgs& a) {
   const int64_t t = a.ints[0];
   if (t == 0) return;
   GpuContext& g = *ctx.gpu;
+  const auto* st = static_cast<const Pso2State*>(a.state);
+  const uint32_t pp = u32(t);
+  g.beginDispatch();  // prep: per (t, h) scalars into the scratch c (arg 8)
+  for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
+  bindArg(g, 5, a, 8);
+  g.bindParams(6, &pp, sizeof pp);
+  g.dispatchThreadgroups(st->few, u32((t * 24 + 7) / 8), 1, 1, 256, 1, 1);
   const uint32_t p[2] = {u32(t), readI64(a, 6) == 0 ? 1u : 0u};
   g.beginDispatch();
-  for (uint32_t i = 0; i < 6; ++i) bindArg(g, i, a, i);
-  bindArg(g, 6, a, 7);
-  g.bindParams(7, p, sizeof p);
-  g.dispatchThreadgroups(psoOf(a), 64 / 4, 24, 1, 128, 1, 1);
+  bindArg(g, 0, a, 0);
+  bindArg(g, 1, a, 8);
+  bindArg(g, 2, a, 5);
+  bindArg(g, 3, a, 7);
+  g.bindParams(4, p, sizeof p);
+  g.dispatchThreadgroups(st->many, 64 / 4, 24, 1, 128, 1, 1);
   g.addWork(3.0 * 4.0 * 64 * 128 * 24 * double(t));
 }
 
@@ -313,10 +326,6 @@ void runHcRead2(ExecCtx& ctx, const KernelArgs& a) {
   g.dispatchThreadgroups(psoOf(a), u32(t), 1, 1, 256, 1, 1);
 }
 
-struct Pso2State {
-  MTL::ComputePipelineState* few;   // T <= kFewT
-  MTL::ComputePipelineState* many;
-};
 template <const char* Few, const char* Many>
 Status preparePso2(PrepareCtx& pc, const Op&, void** state) {
   MTL::ComputePipelineState* a = pc.gpu->pipeline(Few);
@@ -543,7 +552,8 @@ constexpr char kGemmF32w[] = "lk_mn5_gemm_f32w";
 constexpr char kHcRead[] = "lk_mn5_hc_read";
 constexpr char kHcWrite[] = "lk_mn5_hc_write";
 constexpr char kHcInit[] = "lk_mn5_hc_init";
-constexpr char kGdpRec[] = "lk_mn5_gdp_rec";
+constexpr char kGdpPrep[] = "lk_mn5_gdp_prep";  // batched form (mn5_opt.metal): prepass + recurrence, every T
+constexpr char kGdpRec[] = "lk_mn5_gdp_rec_b";
 constexpr char kGatedNorm64[] = "lk_mn5_gated_norm64_v";  // 12-20: was lk_mn5_gated_norm64 (one simdgroup per group)
 constexpr char kRelu2c[] = "lk_mn5_relu2c";
 constexpr char kRmsF32[] = "lk_mn5_rmsnorm_f32";
@@ -561,7 +571,7 @@ void registerGpuMn5Kernels() {
   registerKernel({"mn5_hc_read_f32_gpu", Device::Gpu, preparePso<kHcRead>, runHcRead, destroyPso});
   registerKernel({"mn5_hc_write_f32_gpu", Device::Gpu, preparePso<kHcWrite>, runHcWrite, destroyPso});
   registerKernel({"mn5_hc_init_f32_gpu", Device::Gpu, preparePso<kHcInit>, runHcInit, destroyPso});
-  registerKernel({"mn5_gdp_rec_f16_gpu", Device::Gpu, preparePso<kGdpRec>, runGdpRec, destroyPso});
+  registerKernel({"mn5_gdp_rec_f16_gpu", Device::Gpu, preparePso2<kGdpPrep, kGdpRec>, runGdpRec, destroyPso2});
   registerKernel({"mn5_gated_norm64_f16_gpu", Device::Gpu, preparePso<kGatedNorm64>, runGatedNorm64, destroyPso});
   registerKernel({"mn5_relu2c_f16_gpu", Device::Gpu, preparePso<kRelu2c>, runRelu2c, destroyPso});
   registerKernel({"mn5_rmsnorm_f32in_gpu", Device::Gpu, preparePso<kRmsF32>, runRmsF32, destroyPso});

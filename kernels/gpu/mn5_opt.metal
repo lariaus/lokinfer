@@ -1020,3 +1020,83 @@ kernel void lk_mn5_idx_select(const device float* scores [[buffer(0)]], device i
     }
   }
 }
+
+// ---- Gated DeltaProduct recurrence, batched form (MN5.13 gate, 2026-12-20) -----------------------------------------
+// y f16[T, 16896] = the conv output [q (24 x 128) | k (3 x 24 x 128, step-major) | v (3 x 24 x 64)]; b f16[T, 72]
+// (beta logits, step-major), a f16[T, 24] (decay logits); ssm_a (= -exp(A_log)), dt f32[24]; st f32[24 * 64, 128]
+// (row (h, j) = value row j of head h), in place (fresh: from zero). Per token: S *= exp(softplus(a + dt) ssm_a);
+// 3 x S += beta_r (v_r - S k_r) k_r^T (k_r L2-normed); o = S q / sqrt(128) (q L2-normed).
+// The 3 rank-1 steps of a token only need s . x for x in {k0, k1, k2, q} of the state BEFORE the token: with s0 = g s,
+// c_r = beta_r (v_r - s_r . kn_r) and s_{r+1} = s_r + c_r kn_r, s_r . kn_r = g (s . kn_r) + sum_{i<r} c_i (kn_i . kn_r)
+// and o = s_3 . qn = g (s . qn) + sum_r c_r (kn_r . qn). Per row and token: 4 independent reductions (were 8, 3 of them
+// in a dependent chain) and no exp / log; the row-independent scalars (norms, Gram terms kn_i . kn_j, kn_r . qn, beta,
+// decay) come from a prepass, once per token and head (they were recomputed by all 64 rows of the head).
+// prep: one simdgroup per (t, h); c f32[T, 24, 16] = {ik0, ik1, ik2, iq, G01, G02, G12, Kq0, Kq1, Kq2, b0, b1, b2, g}
+struct LkMn5GdpPrepParams {
+  uint t;
+};
+struct LkMn5GdpRecParams {
+  uint t;
+  uint fresh;
+};
+kernel void lk_mn5_gdp_prep(const device half* y [[buffer(0)]], const device half* b [[buffer(1)]],
+                            const device half* a [[buffer(2)]], const device float* ssm_a [[buffer(3)]],
+                            const device float* dt [[buffer(4)]], device float* c [[buffer(5)]],
+                            constant LkMn5GdpPrepParams& p [[buffer(6)]], uint tg [[threadgroup_position_in_grid]],
+                            uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+  constexpr uint H = 24, DK = 128, R = 3, W = H * DK * (1 + R) + H * 64 * R;
+  const uint i = tg * 8 + sg;  // (t, h)
+  if (i >= p.t * H) return;
+  const uint t = i / H, h = i % H;
+  const device half* yt = y + size_t(t) * W;
+  float4 k[R];
+  for (uint r = 0; r < R; ++r) k[r] = float4(*reinterpret_cast<const device half4*>(yt + H * DK + (r * H + h) * DK + 4 * lane));
+  const float4 q = float4(*reinterpret_cast<const device half4*>(yt + h * DK + 4 * lane));
+  const float ik0 = rsqrt(simd_sum(dot(k[0], k[0])) + 1e-6f), ik1 = rsqrt(simd_sum(dot(k[1], k[1])) + 1e-6f);
+  const float ik2 = rsqrt(simd_sum(dot(k[2], k[2])) + 1e-6f);
+  const float iq = rsqrt(simd_sum(dot(q, q)) + 1e-6f) * rsqrt(float(DK));
+  const float g01 = simd_sum(dot(k[0], k[1])) * ik0 * ik1, g02 = simd_sum(dot(k[0], k[2])) * ik0 * ik2;
+  const float g12 = simd_sum(dot(k[1], k[2])) * ik1 * ik2;
+  const float q0 = simd_sum(dot(k[0], q)) * ik0 * iq, q1 = simd_sum(dot(k[1], q)) * ik1 * iq;
+  const float q2 = simd_sum(dot(k[2], q)) * ik2 * iq;
+  if (lane < 16) {
+    const float at = float(a[size_t(t) * H + h]) + dt[h];
+    const float sp = at > 20.0f ? at : precise::log(1.0f + precise::exp(at));
+    const float bl = lane >= 10 && lane < 13 ? float(b[size_t(t) * (R * H) + (lane - 10) * H + h]) : 0.0f;
+    const float v[16] = {ik0, ik1, ik2, iq, g01, g02, g12, q0, q1, q2, 0, 0, 0, 0, 0, 0};
+    float o = v[lane];
+    if (lane >= 10 && lane < 13) o = 1.0f / (1.0f + precise::exp(-bl));
+    if (lane == 13) o = precise::exp(sp * ssm_a[h]);
+    c[size_t(i) * 16 + lane] = o;
+  }
+}
+// rec: one simdgroup per state row (lane = 4 key dims), 4 rows per threadgroup; grid (64 / 4, 24)
+kernel void lk_mn5_gdp_rec_b(const device half* y [[buffer(0)]], const device float* c [[buffer(1)]],
+                             device float* st [[buffer(2)]], device float* out [[buffer(3)]],
+                             constant LkMn5GdpRecParams& p [[buffer(4)]], uint2 tg [[threadgroup_position_in_grid]],
+                             uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+  constexpr uint H = 24, DK = 128, DV = 64, R = 3, W = H * DK * (1 + R) + H * DV * R;
+  const uint h = tg.y, j = tg.x * 4 + sg;
+  device float4* srow = reinterpret_cast<device float4*>(st + (size_t(h) * DV + j) * DK) + lane;
+  float4 s = p.fresh != 0 ? float4(0.0f) : *srow;
+  for (uint t = 0; t < p.t; ++t) {
+    const device half* yt = y + size_t(t) * W;
+    const device float4* ct = reinterpret_cast<const device float4*>(c + (size_t(t) * H + h) * 16);
+    const float4 c0 = ct[0], c1 = ct[1], c2 = ct[2], c3 = ct[3];  // ik0-2 iq | G01 G02 G12 Kq0 | Kq1 Kq2 b0 b1 | b2 g
+    const float4 k0 = float4(*reinterpret_cast<const device half4*>(yt + H * DK + (0 * H + h) * DK + 4 * lane));
+    const float4 k1 = float4(*reinterpret_cast<const device half4*>(yt + H * DK + (1 * H + h) * DK + 4 * lane));
+    const float4 k2 = float4(*reinterpret_cast<const device half4*>(yt + H * DK + (2 * H + h) * DK + 4 * lane));
+    const float4 q = float4(*reinterpret_cast<const device half4*>(yt + h * DK + 4 * lane));
+    const device half* vt = yt + H * DK * (1 + R) + h * DV + j;
+    const float v0 = float(vt[0]), v1 = float(vt[H * DV]), v2 = float(vt[2 * H * DV]);
+    const float p0 = simd_sum(dot(s, k0)), p1 = simd_sum(dot(s, k1)), p2 = simd_sum(dot(s, k2)), pq = simd_sum(dot(s, q));
+    const float g = c3.y;
+    const float e0 = c2.z * (v0 - g * p0 * c0.x);
+    const float e1 = c2.w * (v1 - (g * p1 * c0.y + e0 * c1.x));
+    const float e2 = c3.x * (v2 - (g * p2 * c0.z + e0 * c1.y + e1 * c1.z));
+    const float o = g * pq * c0.w + e0 * c1.w + e1 * c2.x + e2 * c2.y;
+    s = g * s + (e0 * c0.x) * k0 + (e1 * c0.y) * k1 + (e2 * c0.z) * k2;
+    if (lane == 0) out[size_t(t) * (H * DV) + h * DV + j] = o;
+  }
+  *srow = s;
+}

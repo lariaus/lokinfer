@@ -239,3 +239,14 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
   threadgroups in flight. llama.cpp's f32 x f32 GEMM (mul_mm.metal, kernel_mul_mm_f32_f32) stores both tiles as half
   in threadgroup memory with f32 accumulate; the same here: 1024 rows 693 -> 668 us. Routing unchanged in the model
   test. Router 0.73 / 0.84 / 0.89 vs llama.cpp.
+- gdp_rec (Gated DeltaProduct, 3 Householder steps per token): the per-row loop did 8 simd reductions per token (k
+  norms x 3, q norm, 3 dependent s . kn_r, the output) plus precise exp / log, all repeated by the 64 rows of a head.
+  With s0 = g s the steps unroll in closed form: s_r . kn_r = g (s . kn_r) + sum_{i<r} c_i (kn_i . kn_r) and
+  o = g (s . qn) + sum_r c_r (kn_r . qn). A prepass computes the row-independent scalars once per token and head (16
+  floats: inverse norms, Gram terms, k . q, beta, decay); the recurrence then does s . k0 / k1 / k2 / q as 4
+  independent reductions and the steps in scalars, and updates s with 3 fmas. 3.67 -> 1.24 ms at 512 tokens (0.31 vs
+  llama.cpp), same error vs float64 (2e-7). In one process the prepass + recurrence also beat the single kernel at T 1
+  (11.3 vs 13.7 us): separate-process T 1 timings of this cell ranged 9.6-23.5 us (GPU clock state).
+- Q8_0 split-K GEMM at 512 / 1024 rows (latent_down N 768, gdp_gate N 1536, K 3072): ~8.3 TFLOPS effective, about
+  76 % of the M2 Max's f16 MMA peak. A last-arriving-slice fixup (no reduce dispatch, bit-identical) lost on all 14 Q8_0
+  cells (+1..9 %: the serial per-tile sum lands in the kernel's tail); the exact half dequant lost 1 %.

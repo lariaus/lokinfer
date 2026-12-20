@@ -3111,3 +3111,12 @@ Night (phone back, autonomous):
   kernel_mul_mm_f32_f32 stores both tiles as half). Raced in one process: router 0.938 -> 0.838 (512), 0.961 -> 0.887
   (1024). Lost: 64x32 / 64x64 / 32x64 / 4x4-simdgroup tiles in float and half. Tests 62 + model test passed (route
   agreement 0.9996 / 0.9871 / 0.9865, unchanged).
+- 23:08-23:18 MN5.13 Q8_0 split-K GEMM (latent_down 512 0.95, gdp_gate 512 0.91): per-dispatch times (prof-lokinfer
+  run --dispatch-times): sk GEMM + 29 us reduce. Lost (one process, all 14 Q8_0 cells): last-arriving slice sums the
+  partials (no reduce; +1..9 %), exact half dequant in the sk loader (+1 %), 128x64 / 128x32 tiles, BK 64, slice
+  targets / smax 16, 32x32 tiles for N <= 1536. Reverted. Research agent: the next lever is a register prefetch of the
+  next K step before the barrier (llama.cpp mul_mm order).
+- 23:18 MN5.13 gdp_rec batched form: prepass lk_mn5_gdp_prep (per token x head: k / q inverse norms, Gram terms, k . q,
+  beta, decay into a scratch f32[T, 384]) + lk_mn5_gdp_rec_b (s . k0 / k1 / k2 / q as 4 independent reductions, the 3
+  Householder steps in scalars): gdp_rec 0.905 / 0.901 -> 0.307 / 0.299. Error vs float64 unchanged (2e-7). Tests 63 +
+  model test passed.

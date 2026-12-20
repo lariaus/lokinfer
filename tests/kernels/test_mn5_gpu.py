@@ -96,8 +96,9 @@ def _gdp_ref(y, b, a, ssm_a, dt, S0):
     return out.reshape(T, 1536), S
 
 
-@pytest.mark.parametrize("t,pos", [(1, 0), (6, 0), (1, 9), (40, 3)])
+@pytest.mark.parametrize("t,pos", [(1, 0), (6, 0), (1, 9), (40, 3), (300, 2)])
 def test_gdp_rec(t, pos):
+    """batched form: prepass scalars (norms, Gram terms, beta, decay) + 4 reductions per row and token."""
     r = rng(t * 7 + pos)
     y, b, a = h16(r, t, 16896), h16(r, t, 72, scale=2), h16(r, t, 24, scale=2)
     ssm_a, dt = -np.exp(_f32(r, 24, scale=0.5)), _f32(r, 24, scale=0.5)

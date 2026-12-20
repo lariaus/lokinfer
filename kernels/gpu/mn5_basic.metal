@@ -60,48 +60,6 @@ kernel void lk_mn5_hc_init(const device half* x [[buffer(0)]], device float* s [
   for (uint k = 0; k < 3; ++k) s[size_t(k) * p.n + i] = v;
 }
 
-// ---- Gated DeltaProduct recurrence --------------------------------------------------------------------------------
-// y f16[T, 16896] = the conv output [q (24 x 128) | k (3 x 24 x 128, step-major) | v (3 x 24 x 64)]; b f16[T, 72]
-// (beta logits, step-major), a f16[T, 24] (decay logits); ssm_a (= -exp(A_log)), dt f32[24]; st f32[24 * 64, 128]
-// (row (h, j) = value row j of head h), in place (fresh: from zero). Per token: S *= exp(softplus(a + dt) ssm_a);
-// 3 x S += beta_r (v_r - S k_r) k_r^T (k_r L2-normed); o = S q / sqrt(128) (q L2-normed). One simdgroup per state
-// row (lane = 4 key dims); 4 rows per threadgroup. Grid (64 / 4, 24).
-struct LkMn5GdpParams {
-  uint t;
-  uint fresh;
-};
-kernel void lk_mn5_gdp_rec(const device half* y [[buffer(0)]], const device half* b [[buffer(1)]],
-                           const device half* a [[buffer(2)]], const device float* ssm_a [[buffer(3)]],
-                           const device float* dt [[buffer(4)]], device float* st [[buffer(5)]],
-                           device float* out [[buffer(6)]], constant LkMn5GdpParams& p [[buffer(7)]],
-                           uint2 tg [[threadgroup_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]],
-                           uint lane [[thread_index_in_simdgroup]]) {
-  constexpr uint H = 24, DK = 128, DV = 64, R = 3, W = H * DK * (1 + R) + H * DV * R;
-  const uint h = tg.y, j = tg.x * 4 + sg;
-  device float4* srow = reinterpret_cast<device float4*>(st + (size_t(h) * DV + j) * DK) + lane;
-  float4 s = p.fresh != 0 ? float4(0.0f) : *srow;
-  const float ah = ssm_a[h], dth = dt[h];
-  for (uint t = 0; t < p.t; ++t) {
-    const device half* yt = y + size_t(t) * W;
-    const float at = float(a[size_t(t) * H + h]) + dth;
-    const float sp = at > 20.0f ? at : precise::log(1.0f + precise::exp(at));
-    s *= precise::exp(sp * ah);
-    for (uint r = 0; r < R; ++r) {
-      const float4 k = float4(*reinterpret_cast<const device half4*>(yt + H * DK + (r * H + h) * DK + 4 * lane));
-      const float4 kn = k * rsqrt(simd_sum(dot(k, k)) + 1e-6f);
-      const float v = float(yt[H * DK * (1 + R) + (r * H + h) * DV + j]);
-      const float bt = float(b[size_t(t) * (R * H) + r * H + h]);
-      const float beta = 1.0f / (1.0f + precise::exp(-bt));
-      s += kn * (beta * (v - simd_sum(dot(s, kn))));
-    }
-    const float4 q = float4(*reinterpret_cast<const device half4*>(yt + h * DK + 4 * lane));
-    const float4 qn = q * (rsqrt(simd_sum(dot(q, q)) + 1e-6f) * rsqrt(float(DK)));
-    const float o = simd_sum(dot(s, qn));
-    if (lane == 0) out[size_t(t) * (H * DV) + h * DV + j] = o;
-  }
-  *srow = s;
-}
-
 // gated RMSNorm per 64-wide group: y = half(rms(o * silu(z)) * w) over o f32[R, G * 64], z f16[R, G * 64], w f32[G * 64]
 // (one simdgroup per group-row: 2 values per lane). Grid (rows * groups / 8), 8 simdgroups per threadgroup.
 struct LkMn5GNormParams {

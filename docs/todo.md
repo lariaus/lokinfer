@@ -304,8 +304,11 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       every cell <= 0.90 before MN5.14. 23:05 record: 73 / 82 <= 0.90 (gated_norm vectorized 0.17; Q8_0 split K in the
       MN5 options). 23:06: router split K (slices summed by the top-k, 4 at 512 / 2 at 1024) + half threadgroup tiles
       with f32 accumulate (llama.cpp's own f32 x f32 tile precision, mul_mm.metal) + fast-exp top-k: router 0.73 /
-      0.84 / 0.89 (75 / 82). Left: experts 512 1.041, lm_head 1 0.967, latent_down 512 0.952, latent_down 1024 0.915,
-      gdp_gate 512 0.907, gdp_rec 512 0.905, gdp_rec 1024 0.901.
+      0.84 / 0.89 (75 / 82). 23:18: gdp_rec batched form (prepass of the per token x head scalars: norms, Gram terms
+      kn_i . kn_j / kn_r . qn, beta, decay; then 4 independent reductions per row and token instead of 8 with a 3-deep
+      chain): 0.905 / 0.901 -> 0.307 / 0.299 (77 / 82). Lost on the Q8_0 split-K GEMM (latent_down, gdp_gate): last-slice
+      fixup without the reduce (+1..9 %), Q8_0 half dequant (+1 %), 128-row tiles, BK 64, slice counts, 32x32 tiles.
+      Left: experts 512 1.041, lm_head 1 0.967, latent_down 512 0.952, latent_down 1024 0.915, gdp_gate 512 0.907.
       lm_head 1 is at the DRAM ceiling (~400 GB/s); the reference is too.
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)

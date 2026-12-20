@@ -2866,7 +2866,7 @@ def mn5_hc_init_f32_gpu(x):
     return TensorType(f32, [3, x.shape[0], x.shape[1]])
 
 
-@kernel_op("mn5_gdp_rec_f16_gpu", inout=[5])
+@kernel_op("mn5_gdp_rec_f16_gpu", inout=[5], scratch=1)
 def mn5_gdp_rec_f16_gpu(y, b, a, ssm_a, dt, st, pos):
     """Gated DeltaProduct recurrence (24 heads, key 128, value 64, 3 Householder steps): y f16[T, 16896] = the conv
     output [q | k (3 steps) | v (3 steps)], b f16[T, 72] (beta logits, step-major), a f16[T, 24] (decay logits),
@@ -2879,7 +2879,8 @@ def mn5_gdp_rec_f16_gpu(y, b, a, ssm_a, dt, st, pos):
     check(_static(y.shape[1], "W") == 16896 and _static(b.shape[1], "72") == 72 and _static(a.shape[1], "24") == 24,
           "y f16[T, 16896], b f16[T, 72], a f16[T, 24]")
     check(_static(st.shape[0], "1536") == 1536 and _static(st.shape[1], "128") == 128, "st must be f32[1536, 128]")
-    return TensorType(f32, [y.shape[0], 1536])
+    # scratch: per (token, head) scalars of the batched recurrence (norms, Gram terms, beta, decay; 16 floats)
+    return TensorType(f32, [y.shape[0], 1536]), TensorType(f32, [y.shape[0], 384])
 
 
 @kernel_op("mn5_gated_norm64_f16_gpu")

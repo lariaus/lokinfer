@@ -13,7 +13,7 @@ llama.cpp op doing the same work (its unfused elementwise ops, concats and state
 
 ## Scorecard (23:05): 81 / 82 won, 73 / 82 at <= 0.90 (the gate)
 
-Gate (user 12-20): every cell <= 0.90 before Level 2. Router rows re-measured 23:06 (split K + half tiles): 75 / 82 <= 0.90. Above it: experts 512 (1.041), lm_head 1 (0.967), latent_down 512 (0.952), latent_down 1024 (0.915), gdp_gate 512 (0.907), gdp_rec 512 (0.905), gdp_rec 1024 (0.901).
+Gate (user 12-20): every cell <= 0.90 before Level 2. Router rows re-measured 23:06 (split K + half tiles), gdp_rec 23:18 (batched form): 77 / 82 <= 0.90. Above it: experts 512 (1.041), lm_head 1 (0.967), latent_down 512 (0.952), latent_down 1024 (0.915), gdp_gate 512 (0.907).
 Since 22:23: gated_norm vectorized (1024: 0.985 -> 0.17), Q8_0 split K (MN5 options f16.q8_splitk 1024 +
 f16.q8_splitk_small_n 128: gdp_alpha 0.29 / 0.30, gdp_beta, idx_qb, gdp_gate 1024 under the gate), one-exp relu^2 in the
 expert kernels. lm_head 1 reads its 855 MB at ~400 GB/s (the M2 Max DRAM ceiling); the reference is close to it too.
@@ -82,8 +82,8 @@ expert kernels. lm_head 1 reads its 855 MB at ~400 GB/s (the M2 Max DRAM ceiling
 | gdp_conv | 512 | 329.7 | 886.9 | 0.372 |
 | gdp_conv | 1024 | 734.8 | 1908.0 | 0.385 |
 | gdp_rec | 1 | 9.6 | 96.2 | 0.100 |
-| gdp_rec | 512 | 3667.9 | 4051.2 | 0.905 |
-| gdp_rec | 1024 | 7465.0 | 8287.8 | 0.901 |
+| gdp_rec | 512 | 1243.8 | 4051.2 | 0.307 |
+| gdp_rec | 1024 | 2476.6 | 8287.8 | 0.299 |
 | gated_norm | 1 | 1.9 | 8.8 | 0.218 |
 | gated_norm | 512 | 7.7 | 70.1 | 0.110 |
 | gated_norm | 1024 | 18.6 | 113.6 | 0.164 |
@@ -173,8 +173,8 @@ MXFP4 bytes): ours / MLX 0.72 (T 1) / 0.72 (512) / 0.69 (1024).
 | gdp_conv | 512 | 330.3 | 886.9 | 0.372 |
 | gdp_conv | 1024 | 733.5 | 1908.0 | 0.384 |
 | gdp_rec | 1 | 9.6 | 96.2 | 0.100 |
-| gdp_rec | 512 | 3681.3 | 4051.2 | 0.909 |
-| gdp_rec | 1024 | 7507.3 | 8287.8 | 0.906 |
+| gdp_rec | 512 | 1243.8 | 4051.2 | 0.307 |
+| gdp_rec | 1024 | 2476.6 | 8287.8 | 0.299 |
 | gated_norm | 1 | 2.9 | 8.8 | 0.325 |
 | gated_norm | 512 | 54.4 | 70.1 | 0.775 |
 | gated_norm | 1024 | 111.9 | 113.6 | 0.985 |
@@ -264,8 +264,8 @@ Losers: latent_down 512 (1.00), emb 512 (1.32), emb 1024 (3.69), router 512 (1.1
 | gdp_conv | 512 | 330.2 | 886.9 | 0.372 |
 | gdp_conv | 1024 | 732.9 | 1908.0 | 0.384 |
 | gdp_rec | 1 | 9.6 | 96.2 | 0.100 |
-| gdp_rec | 512 | 3692.3 | 4051.2 | 0.911 |
-| gdp_rec | 1024 | 7366.4 | 8287.8 | 0.889 |
+| gdp_rec | 512 | 1243.8 | 4051.2 | 0.307 |
+| gdp_rec | 1024 | 2476.6 | 8287.8 | 0.299 |
 | gated_norm | 1 | 2.8 | 8.8 | 0.320 |
 | gated_norm | 512 | 54.8 | 70.1 | 0.781 |
 | gated_norm | 1024 | 112.1 | 113.6 | 0.986 |
