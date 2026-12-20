@@ -1219,3 +1219,16 @@ launched 128 threadgroups on 38 cores: ~14 % occupancy, ALU limiter 72 %. Smalle
 per simdgroup) and 56-row tiles (less padding) all lost; split-K into 4 slices (512 threadgroups, same 64x64 tile, a
 float reduce) won 3.5 %. The same option lost on neighbours (144 tiles, 128 rows): gate split-K by rows and tile count,
 race it per cell, never as one global switch.
+
+Bimodal TTFT in an E2E record is often the GPU clock, not the code (G26X.8, 2026-12-20). A 128-token prefill ran
+152-164 ms for 3 back-to-back requests, then 211-232 ms for every later one, while decode per token moved only 8 %:
+under sustained load the GPU clock drops, and a compute-bound prefill feels it fully while a bandwidth-bound decode
+barely does. Before chasing "host overhead", repeat the request in process 15+ times and print the per-stage stamps
+(tokenize / prefill / first token / emit): overhead is flat per request, the clock state shows as a step after a few
+seconds. Compare against the reference's reps in the same record (it shows the same step).
+
+Small-M grouped expert GEMM (MoE prefill, 8-32 rows per expert): once the tile is right, shuffling the same work does
+not pay. On the 26B at 128-256 rows, 8-row tiles (less padding), K steps of 64 (fewer barriers), a 1 x 4 simdgroup
+layout (no duplicate B fragment loads), a register prefetch of the next K step and 32-row tiles all lost to the
+16-row 2 x 2 tile; counters showed ALU-bound (F32 ~66 %) with no memory or latency stall to remove. Read the counters
+against a dense GEMM of the same size first (F32 % per useful TFLOP/s) to see how much of the ALU work is padding.

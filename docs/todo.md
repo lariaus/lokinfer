@@ -229,7 +229,11 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       8579 ms). 03:22 L3 recorded (session 2026-12-20T03-07-45): page "lokinfer #1 in 6 / 6", overall TTFT 1.26x
       (was 1.22x) / TPOT 1.37x vs best; prompt-xl TTFT 0.637 vs llama.cpp. Loop back to L1: 03:33 decode down +
       combine NR 3 (~1.03 waves) adopted, ffn 1 -2 %; gate_up NR 3 lost (91 GPRs). Next: down two blocks per lane;
-      norms / router (~1 ms per token).
+      norms / router (~1 ms per token). 04:15 prefill 128-256 rows: BM 16 down as 1 x 4 simdgroups lost
+      (+9..+40 %, deleted); qkv / og 256 tile + split-K arms and moex 256 BM 32 (+62 %) / 64-row buckets (tie) lost;
+      counters: experts at 256 rows ALU-limited 81 % (F32 64 %, occupancy 31 %).. 04:47 BK 64, 8-row
+      tiles, register prefetch (experts) and threadgroup-staged decode down inputs all lost, deleted; E2E chat-short
+      bimodal TTFT = GPU clock under sustained load (both engines), not overhead. Next: decode attention / norms.
 - [ ] G26X.9 tests + docs + diaries + commit
       Search online first: none.
 

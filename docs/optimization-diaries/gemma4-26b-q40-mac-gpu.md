@@ -605,3 +605,32 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   ~4.3 waves again: 152 -> 160 us, deleted. Slow tier 16 + 12 passed.
 - 03:26 ab_gpu_time refused (12.7 GB free < 15) while both engines held the 26B (swap grows ~15 GB): freed 5.6 GB of
   my own disassembly temp dirs + traces.
+- 03:39-04:15 Prefill at 128-256 rows (short-prompt TTFT: chat-short 0.895, answer-long 0.940 are the thinnest L3
+  cells; the routed experts are 172 of ~360 ms GPU at 256 rows, 5.77 ms / layer, ~4.5 TFLOP/s vs the dense GEMMs'
+  ~8.3). Research first: a 16-row gathered tile with 1 x N simdgroups (each simdgroup spans all rows, so every B
+  fragment is read from threadgroup memory once) is the usual small-M layout; 64-row tiles keep occupancy at small M.
+  Tried the BM 16 down GEMM as 1 x 4 simdgroups: moex 128@0 / 256@0 / 51@1180 2769 -> 3878, 5463 -> 5968, 1979 -> 2441
+  us (+40 / +9 / +23 %): 53 -> 106 GPRs (4 column fragments per simdgroup) and every simdgroup loads the whole A tile.
+  Deleted. Option arms (no code): qkv 256 with the 128x64 tile 1.045 / the 32x32x64 tile +9 % absolute; og 256 split-K
+  (max_rows 256, 2 or 8 slices) +16 %, og 128 +8 %; moex 256 BM 32 +62 % (68-72 GPRs, padding), 64-row FULL buckets
+  from 256 rows a tie (5628 vs 5668). Defaults kept everywhere. Counters of the moex 256 cell (SAVE_LKM + prof-lokinfer
+  trace -t gpu-counters): ALU limiter 81 %, F32 utilization 64 % (the float MMA accumulators), F16 0 %, buffer read
+  limiter 44 %, threadgroup load 17 %, compute occupancy 31 %: ALU-bound, not memory-bound.
+- 04:15-04:47 Experts at 128-256 rows, continued (each variant: built as a template twin behind an option, kernel tests
+  bit-exact, raced on moex 128@0 / 256@0 / 51@1180 (+ 1024@0) vs llama.cpp, deleted after losing):
+  BK 64 for the BM 16 tiles (twice the MMAs per barrier; 56 / 60 GPRs): 128@0 0.809 -> 0.823..0.855, others ties.
+  8-row tiles as one row of 2 simdgroups (Marlin / llama.cpp CUDA pick the smallest tile height first; padding 50 ->
+  29 % at 8 rows per expert): 128@0 0.800 -> 0.923, 256@0 0.907 -> 1.105: twice the tiles = twice the weight re-reads
+  and K loops; padding is not the limiter. Register prefetch of the next K step (A half4s + Q4 words + scale read
+  before the MMA, decoded after the barrier; 47 / 51 GPRs at BM 16, 73 / 79 for the 64-row FULL twin): +2..+8 % on all
+  4 cells (the GPU already hides the loads with 6+ resident threadgroups). Counters for calibration: dense qkv 256
+  runs F32 82 % / ALU 85 % at 8.3 TFLOP/s; the experts' F32 66 % at 4.5 TFLOP/s = ~1.5x F32 work per useful flop
+  (8-row fragment padding of small experts) + ~14 % non-F32 ALU (index math). Conclusion: BM 16 2 x 2 is a local
+  optimum for these shapes; the next experts idea has to cut work, not reshuffle it.
+- 04:40 E2E chat-short TTFT is bimodal (ours 165 / 211 / 167 / 204 ms in the record). Repro in process (16 reps
+  back to back): prefill 152-164 ms for 3 reps, then 211-232 ms while TPOT moves 8.5 -> 9.3 ms: the GPU clock drops
+  under sustained load (compute-bound prefill feels it fully, bandwidth-bound decode little); llama.cpp shows the same
+  (186 -> 220). Not a host overhead (tokenize 0.2-2 ms, first token -> emit 0).
+- 04:45 Decode down + combine with the token's 15.5 KB of inputs staged once per threadgroup (the 4 simdgroups re-read
+  them from device memory for 3 rows each): ffn 1 148.8 -> 171.9 us (+15 %): the staging copy + barrier delays the
+  weight stream (as reported for threadgroup-memory GEMV on M2 Ultra). Deleted.
