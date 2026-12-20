@@ -543,14 +543,14 @@ kernel void lk_moe_postnorm3_add_rms(const device half* a [[buffer(0)]], const d
 // big > 0 (G26X.8, moe.grouped_big): each expert's rows first fill whole big-row tiles (tiles[0 ..), ntiles[1] = their
 // count), the remainder bm-row tiles (tiles[bcap ..), ntiles[0]); bcap = n / big >= any big-tile count.
 struct LkMoeMapParams {
-  uint n, e, bm, big, bcap;
+  uint n, e, bm, big, bcap, single;  // single: experts with <= single rows get no tile, their sorted rows go to list
 };
 kernel void lk_moe_map(const device int* ids [[buffer(0)]], device int* rank [[buffer(1)]],
                        device int* perm [[buffer(2)]], device int4* tiles [[buffer(3)]], device int* ntiles [[buffer(4)]],
-                       constant LkMoeMapParams& p [[buffer(5)]], uint lid [[thread_position_in_threadgroup]],
-                       uint nt [[threads_per_threadgroup]]) {
+                       constant LkMoeMapParams& p [[buffer(5)]], device int* list [[buffer(6)]],
+                       uint lid [[thread_position_in_threadgroup]], uint nt [[threads_per_threadgroup]]) {
   threadgroup atomic_int cnt[256];
-  threadgroup int off[257], toff[257], boff[257];
+  threadgroup int off[257], toff[257], boff[257], soff[257];
   for (uint e = lid; e < p.e; e += nt) atomic_store_explicit(&cnt[e], 0, memory_order_relaxed);
   threadgroup_barrier(mem_flags::mem_threadgroup);
   for (uint i = lid; i < p.n; i += nt) {
@@ -559,24 +559,32 @@ kernel void lk_moe_map(const device int* ids [[buffer(0)]], device int* rank [[b
   }
   threadgroup_barrier(mem_flags::mem_threadgroup);
   if (lid == 0) {
-    int o = 0, to = 0, bo = 0;
+    int o = 0, to = 0, bo = 0, so = 0;
     for (uint e = 0; e < p.e; ++e) {
       const int c = atomic_load_explicit(&cnt[e], memory_order_relaxed);
-      const int nbig = p.big ? c / int(p.big) : 0;
+      const bool sg1 = c <= int(p.single);
+      const int nbig = p.big && !sg1 ? c / int(p.big) : 0;
       off[e] = o;
       toff[e] = to;
       boff[e] = bo;
+      soff[e] = so;
       o += c;
       bo += nbig;
-      to += (c - nbig * int(p.big) + int(p.bm) - 1) / int(p.bm);
+      if (sg1) so += c;
+      else to += (c - nbig * int(p.big) + int(p.bm) - 1) / int(p.bm);
     }
     off[p.e] = o;
     ntiles[0] = to;
     if (p.big) ntiles[1] = bo;
+    if (p.single) ntiles[2] = so;
   }
   threadgroup_barrier(mem_flags::mem_threadgroup);
   for (uint e = lid; e < p.e; e += nt) {
     const int c = off[e + 1] - off[e], bm = int(p.bm), big = int(p.big);
+    if (c <= int(p.single)) {
+      for (int j = 0; j < c; ++j) list[soff[e] + j] = off[e] + j;
+      continue;
+    }
     const int nbig = big ? c / big : 0, r0 = off[e] + nbig * big, rem = c - nbig * big;
     for (int j = 0; j < nbig; ++j) tiles[boff[e] + j] = int4(int(e), off[e] + j * big, big, 0);
     device int4* st = tiles + (big ? p.bcap : 0) + toff[e];
@@ -680,6 +688,80 @@ LK_MOE_DGU(1, false, "")
 LK_MOE_DGU(1, true, "_hx")
 LK_MOE_DGU(2, false, "")
 LK_MOE_DGU(2, true, "_hx")
+
+// ---- prefill experts with <= moe.single_max rows (G26X.8): no MMA tile (an 8-row fragment for 1 row), a GEMV per
+// listed sorted row instead, dispatched beside the tile kernels (disjoint rows). Each threadgroup walks the list
+// (entries tg.y, tg.y + grid, ...). gate_up: e[idx] = GeGLU(x[slot / k] . Wgu_ex); down: y[slot] = e[idx] . Wd_ex.
+struct LkMoeSingleParams {
+  uint k, f, n, kk, grid;
+};
+template <uint NR, bool HX>
+kernel void lk_moe_single_gu(const device half* x [[buffer(0)]], const device uchar* q [[buffer(1)]],
+                             const device half* s [[buffer(2)]], const device int* ids [[buffer(3)]],
+                             const device int* perm [[buffer(4)]], const device int* list [[buffer(5)]],
+                             const device int* cnt [[buffer(6)]], device half* out [[buffer(7)]],
+                             constant LkMoeSingleParams& p [[buffer(8)]], uint2 tg [[threadgroup_position_in_grid]],
+                             uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+  const uint f0 = (tg.x * 4 + sg) * NR;
+  if (f0 >= p.f) return;
+  const int nl = cnt[2];
+  for (int i = int(tg.y); i < nl; i += int(p.grid)) {
+    const int idx = list[i], slot = perm[idx], ex = ids[slot];
+    const float v = lk_moe_gu_pairs<NR, HX>(x + size_t(slot / int(p.kk)) * p.k, q, s, size_t(ex) * 2 * p.f, p.f, f0,
+                                            p.k, lane);
+    if (lane < NR && f0 + lane < p.f) out[size_t(idx) * p.f + f0 + lane] = half(v);
+  }
+}
+template <uint NR, bool HX>
+kernel void lk_moe_single_dn(const device half* e [[buffer(0)]], const device uchar* q [[buffer(1)]],
+                             const device half* s [[buffer(2)]], const device int* ids [[buffer(3)]],
+                             const device int* perm [[buffer(4)]], const device int* list [[buffer(5)]],
+                             const device int* cnt [[buffer(6)]], device half* y [[buffer(7)]],
+                             constant LkMoeSingleParams& p [[buffer(8)]], uint2 tg [[threadgroup_position_in_grid]],
+                             uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+  const uint n0 = (tg.x * 4 + sg) * NR, nb = p.f / 32;
+  if (n0 >= p.n) return;
+  const float4 pre = float4(1.0f, 1.0f / 16.0f, 1.0f / 256.0f, 1.0f / 4096.0f);
+  const int nl = cnt[2];
+  for (int i = int(tg.y); i < nl; i += int(p.grid)) {
+    const int idx = list[i], slot = perm[idx], ex = ids[slot];
+    float acc[NR];
+    _Pragma("clang loop unroll(full)")
+    for (uint r = 0; r < NR; ++r) acc[r] = 0.0f;
+    for (uint b = lane; b < nb; b += 32) {
+      const device half4* xv = reinterpret_cast<const device half4*>(e + size_t(idx) * p.f + b * 32);
+      float4 xp[8];
+      float4 xsum = 0.0f;
+      _Pragma("clang loop unroll(full)")
+      for (uint u = 0; u < 8; ++u) {
+        const float4 xi = float4(xv[u]);
+        xsum += xi;
+        xp[u] = HX ? xi : xi * pre;
+      }
+      const float m8 = -8.0f * dot(xsum, float4(1.0f));
+      _Pragma("clang loop unroll(full)")
+      for (uint r = 0; r < NR; ++r) {
+        const size_t row = size_t(ex) * p.n + min(n0 + r, p.n - 1);
+        const uint4 w = *reinterpret_cast<const device uint4*>(q + row * (p.f / 2) + b * 16);
+        acc[r] = fma(float(s[row * nb + b]), lk_moe_blk<HX>(xp, w, m8), acc[r]);
+      }
+    }
+    _Pragma("clang loop unroll(full)")
+    for (uint r = 0; r < NR; ++r) {
+      const float a = simd_sum(acc[r]) * (HX ? 0x1p20f : 1.0f);
+      if (lane == r && n0 + r < p.n) y[size_t(slot) * p.n + n0 + r] = half(a);
+    }
+  }
+}
+#define LK_MOE_SINGLE(NR, HX, SFX)                                                                                          \
+  template [[host_name("lk_moe_single_gu_" #NR SFX)]] kernel void lk_moe_single_gu<NR, HX>(                               \
+      const device half*, const device uchar*, const device half*, const device int*, const device int*,           \
+      const device int*, const device int*, device half*, constant LkMoeSingleParams&, uint2, uint, uint);         \
+  template [[host_name("lk_moe_single_dn_" #NR SFX)]] kernel void lk_moe_single_dn<NR, HX>(                               \
+      const device half*, const device uchar*, const device half*, const device int*, const device int*,           \
+      const device int*, const device int*, device half*, constant LkMoeSingleParams&, uint2, uint, uint);
+LK_MOE_SINGLE(2, false, "")
+LK_MOE_SINGLE(2, true, "_hx")
 
 // ---- dense down + expert down / weighted combine, one grid: per simdgroup NR output rows n, the experts' k F / 32
 // blocks (routing weight folded into the block scale) into acc_e and the dense row's Fd / 32 blocks into acc_d, both

@@ -233,7 +233,9 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       (+9..+40 %, deleted); qkv / og 256 tile + split-K arms and moex 256 BM 32 (+62 %) / 64-row buckets (tie) lost;
       counters: experts at 256 rows ALU-limited 81 % (F32 64 %, occupancy 31 %).. 04:47 BK 64, 8-row
       tiles, register prefetch (experts) and threadgroup-staged decode down inputs all lost, deleted; E2E chat-short
-      bimodal TTFT = GPU clock under sustained load (both engines), not overhead. Next: decode attention / norms.
+      bimodal TTFT = GPU clock under sustained load (both engines), not overhead.. 05:17 experts with <= 3 rows run
+      row GEMVs beside the MMA tiles (moe.single_max 3): moex 51@1180 0.721 -> 0.605, 128@0 0.807 -> 0.724, 256@0
+      0.870 -> 0.838, 1024 -1 %; adopted, slow tier passed. Next: L2 round of the prefill cells, then L3.
 - [ ] G26X.9 tests + docs + diaries + commit
       Search online first: none.
 

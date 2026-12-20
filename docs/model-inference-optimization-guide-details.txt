@@ -1232,3 +1232,11 @@ not pay. On the 26B at 128-256 rows, 8-row tiles (less padding), K steps of 64 (
 layout (no duplicate B fragment loads), a register prefetch of the next K step and 32-row tiles all lost to the
 16-row 2 x 2 tile; counters showed ALU-bound (F32 ~66 %) with no memory or latency stall to remove. Read the counters
 against a dense GEMM of the same size first (F32 % per useful TFLOP/s) to see how much of the ALU work is padding.
+
+MoE prefill at short prompts: route the tiniest experts around the MMA tiles (G26X.8, 2026-12-20). With real routing
+at 51-256 tokens a third of the active experts hold 1-4 rows, and each still costs a full 8-row MMA fragment (128
+tokens: 1024 real rows, 1402 MMA rows). A per-row GEMV for experts with <= 3 rows reads the same weights once and
+does no padded work; it is bandwidth-bound, so dispatch it beside the ALU-bound tile kernels (disjoint output rows, no
+barrier). Experts kernel -10 % at 128 tokens, -16 % at 51, -4 % at 256, -1 % at 1024. Measure the padding on captured
+routing ids first: uniform random ids hide it.
+

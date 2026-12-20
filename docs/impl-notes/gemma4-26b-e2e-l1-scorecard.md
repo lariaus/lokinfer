@@ -125,3 +125,15 @@ Global decode attention with the fused norms / RoPE / cache row (g4agq), CHAIN 3
 | g4agq 1@1535 | 47.7 | 45.2 | 113.9 | 0.397 |
 | g4agq 1@2175 | 63.0 | 56.7 | 133.4 | 0.425 |
 | g4agq 1@8319 | 142.4 | 133.3 | 349.7 | 0.381 |
+
+Routed experts on real routing ids (moex, CHAIN 2, ARMS in one recording, ours / llama.cpp; 2026-12-20 05:04-05:10)
+after moe.single_max 3 (experts with <= 3 rows run row GEMVs beside the MMA tiles instead of padded 8-row fragments):
+
+| cell | before | after |
+|---|---|---|
+| moex 51@1180 | 0.721 | 0.605 |
+| moex 128@0 | 0.807 | 0.724 |
+| moex 256@0 | 0.870 | 0.838 |
+| moex 1024@0 | 0.846 | 0.838 |
+| moex 1024@3072 | 0.851 | 0.842 |
+

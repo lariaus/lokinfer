@@ -634,3 +634,20 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
 - 04:45 Decode down + combine with the token's 15.5 KB of inputs staged once per threadgroup (the 4 simdgroups re-read
   them from device memory for 3 rows each): ffn 1 148.8 -> 171.9 us (+15 %): the staging copy + barrier delays the
   weight stream (as reported for threadgroup-memory GEMV on M2 Ultra). Deleted.
+- 04:48-05:17 Cut the work instead: experts with very few rows off the MMA tiles. Real routing (the moex .npz
+  captures): at 128 tokens 86 experts / layer, 1024 rows but 1402 MMA rows at 8-row fragments (1.37x); 15 experts hold
+  1 row, 37 hold <= 4 (75 rows in 292 MMA rows); 51@1180 1.72x, 256@0 1.19x, 1024@0 1.05x. A GEMV per row of such an
+  expert reads the same weights once (no extra traffic for 1-row experts) and does no padded MMA; it is bandwidth-bound
+  and runs beside the ALU-bound tile kernels. Built: lk_moe_map takes `single` (experts with <= single rows get no tile,
+  their sorted rows go to a list, the count in the map header), lk_moe_single_gu (GeGLU row into e in sorted order) and
+  lk_moe_single_dn (y in slot order), each threadgroup walking the list (grid y <= 16), dispatched with no barrier
+  against the tile kernels (disjoint rows). Race (vs llama.cpp): single 1 / 2 / 3 / 4 at 128@0 0.757 / 0.722 / 0.724 /
+  0.735 (default 0.807), 256@0 0.845 / 0.850 / 0.838 / 0.845 (0.870), 51@1180 0.650 / 0.614 / 0.605 / 0.621 (0.721),
+  1024@0 0.845 / 0.833 / 0.838 (0.846), 1024@3072 0.842 (0.851). Adopted 3 (runtime_options moe.single_max).
+  Numerics: those rows now sum in GEMV order (as the decode path does); slow tier 16 + 12 passed.
+- 04:50 Decode C=128 per-op profile: 8.81 ms GPU per token; GEMVs at 76-89 % of 370 GB/s (gate_up 73.5 us, down 43,
+  qkv 42, o 24), lm_head ~390 GB/s; post-attn norm 10 us, router 15, post-MoE norm 15, attention 22 per layer (~1.9
+  ms / token). TPOT = GPU time once pipelined (pipeline_depth 0 / 1 / 2: 9.1-9.2 ms, all 254 steps pipelined): no host
+  bubble. Fusing the norms into the GEMV before them needs a last-threadgroup pattern: Metal 3.2 device-scope fences
+  order only atomics / coherent(device) memory and one forum report shows the fence failing across threadgroups on M1;
+  parked (gain ~3-5 us per removed boundary).

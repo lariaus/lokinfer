@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-20 04:48",
+ "updated": "2026-12-20 05:17",
  "items": [
   {
    "status": "doing",
@@ -51,7 +51,7 @@
     },
     {
      "status": "doing",
-     "title": "G26X.8 surpass: decode attn split + router K-split + bucketed expert tiles (moex 1024 -7 %); L2 6 / 6 (prefill 1024@7168 0.606 -> 0.528); P V 64x256 lost; full-tile experts kernels moex 1024 -8 %; global decode splits 30..40 (8319 -6 %); L2 7 / 7; stale E2E package fixed; L3 6 / 6 (TTFT 1.26x, TPOT 1.37x vs best); decode down NR 3 (ffn 1 -2 %); prefill 128-256: 7 experts / GEMM variants + staged decode down lost, deleted; next: decode attention / norms",
+     "title": "G26X.8 surpass: decode attn split + router K-split + bucketed expert tiles (moex 1024 -7 %); L2 6 / 6 (prefill 1024@7168 0.606 -> 0.528); P V 64x256 lost; full-tile experts kernels moex 1024 -8 %; global decode splits 30..40 (8319 -6 %); L2 7 / 7; stale E2E package fixed; L3 6 / 6 (TTFT 1.26x, TPOT 1.37x vs best); decode down NR 3 (ffn 1 -2 %); prefill 128-256: 7 experts / GEMM variants lost; tiny experts -> row GEMVs (moex 128 0.807 -> 0.724, 51@1180 0.721 -> 0.605); next: L2 + L3",
      "eta_hours": 6
     },
     {
