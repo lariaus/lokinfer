@@ -2889,3 +2889,4 @@ Night (phone back, autonomous):
 - 07:50-07:59: decode down + combine K-split twin (4 shapes) built, 228 tests passed, raced in two arm orders: tie -> deleted; lesson on ARMS drift written into the diary.
 - 08:00-08:22: llama.cpp-only probe found the machine slow -> a stray CPU job of mine (100 % core, since 07:37) killed; L3 re-recorded clean (session 08-08-20): #1 6 / 6, TTFT 0.62-0.90 vs llama.cpp, TPOT ~0.70.
 - 08:24-08:36: answer-long TTFT anatomy: prefill 253 ms fresh -> ~380 ms after 3-4 s of sustained load (GPU ~1.1 GHz, 25 W), independent of decode length; finding written into the E2E diary + guide details; next: re-race prefill variants after a sustained warm-up.
+- 08:27-08:33: warm (6 s) re-race of the 128 x 64 dense tile at qkv / qkg 256 in both arm orders: still loses (1.04 vs 0.93-0.96).

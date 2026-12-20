@@ -699,3 +699,5 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   block (another op's run function); the tests caught it (only the first threadgroup's rows written). Research
   (llama.cpp mul_mv_id + kernel_moe_reduce PR 28948, MLX gather_qmv at K = 704, Vulkan PR 33745 per-expert subgroup
   split): no reference does better at this shape.
+- 2026-12-20 08:27-08:33 the sustained-clock question for prefill tiles: qkv / qkg 256 raced after WARM_S 6 in both
+  arm orders: 128 x 64 tile 1.043 / 1.045 vs default 0.952-0.960 / 0.929. The ranking holds at the sustained clock.

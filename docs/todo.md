@@ -288,6 +288,9 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       fewer dequant instructions) after a sustained warm-up, and compare energy per prefill.
       Search online first: Apple GPU DVFS / sustained clock under compute load (M2 Max), energy per FLOP of f16 vs f32
       MMA accumulation on Apple GPUs.
+      08:33 warm re-race (WARM_S 6, both arm orders) of the 128 x 64 dense tile at 256 rows: qkv 1.043-1.044 vs
+      default 0.952-0.960, qkg 1.045 vs 0.929: loses warm too; the default's warm ratios match the cold ones. Next:
+      decode small ops (moe_postnorm3_add_rms 20 us, router 18 us, postnorm_add_rms2 13 us per layer, ~1.5 ms / token).
       Open (parked): moe.single_max 3 vs the greedy golden. The forward-pass golden (ROUTER_TIE 2e-3) passes with it;
       the E2E greedy test checks only the diverging position's router gap (1e-3), not the earlier rows whose K / V
       feed it. Needed: a teacher-forced per-layer router-gap trace of medium up to token 31 for both settings.
