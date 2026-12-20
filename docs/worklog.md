@@ -2958,3 +2958,42 @@ Night (phone back, autonomous):
   (f32 kernels deleted); model-test bounds recalibrated to the PyTorch fp16 envelope (ours tighter on every clip);
   130 op tests + 35 model tests pass; attention race -> picks s8_k32_t1 / s4_k16_t1; final attention cells all won.
   L1 = 45 / 45 (avg 0.811).
+- 16:12 user: "ok l1 accepted", "go to l2", then "ok ignore l3" -> W2V.14 dropped (todo.md [-], removed from the
+  dashboard; progress 12 / 16). L1 work committed (054f38e, no push).
+- 16:13-16:20 W2V.12 L2 tooling: bench/models/bench_wav2vec2.py (the references' protocol: verify s10 / s30, then
+  warm-up >= 2 s, >= 30 runs / 2 s) + bench/l2/wav2vec2_fwd.py (balanced rounds ours / MLX / torch / torch / MLX /
+  ours, one process each). First record (2 rounds, pressure 0): 1 s 0.718, 5 s 0.990, 10 s 0.948, 20 s 1.023 (LOSS),
+  30 s 0.991; MLX fp16-compiled was the fastest reference at every case this session. Drift between processes +-15 %
+  (ours 5 s 11.8 -> 16.3 ms).
+- 16:20 prof-lokinfer run, 20 s: GPU busy = wall (0 idle, encode 1.7 us / kernel): the margin is kernel time. GEMMs
+  44 of 53 ms at 5.5-6.6 TF/s (conv 14.9, transformer 29.3), attention 7.0, conv0 stats 2.6, pos 2.0. L2 ~= the
+  L1 margins at 20-30 s (0.95-0.97) -> loop back into the big GEMMs.
+- 16:22 experiment w2v.gemm_a16 (A tile staged f16, half x half MMA, f32 accumulation; new _ah kernels next to the
+  f32-A ones): s10 / s30 vs f64 max 0.41 / 0.54, rel L2 5.7e-3 / 5.9e-3 (f32-A: 0.35 / 0.46). Wall A/B inside the
+  noise -> L1 GPU-time race.
+- 16:25-16:28 L1 race w2v.gemm_a16 (all GEMMs) vs MLX: wins / ties nearly everywhere (fc2 30 s 0.951 -> 0.904, out
+  20 s 0.890 -> 0.834, fp 10 / 30 s 0.970 / 0.979 -> 0.802 / 0.874) but the big conv / fc1 at 20-30 s do not move.
+  Model tests (--run-slow) with it: 6 fail (rel L2 up to 0.011 > 1e-2, max abs up to 1.40 > 1.0; still inside
+  PyTorch fp16's own envelope 0.018 / 3.2). Per kind alone: qkv 2, out 3, fc1 2, fc2 3, fp 1, conv 4 failures ->
+  option kept, per-kind list (qkv, out, fc1, fc2, fp, conv, all), default none: a precision call for the user.
+- 16:30 research agent (high-utilization Apple GEMMs, source read): 30-core M2 Max peak ~10.7 TF/s, the
+  simdgroup_matrix path caps near ~8.6 (102.5 of 128 FFMA / core-cycle); we run 6-6.6. M1 / M2 optimum of the
+  best Apple GEMMs: 48x48 threadgroup tiles, 2x2 simdgroups (24x24 each, 9 accumulators), K 24-32; a 8x8-block
+  tiled threadgroup layout with vectorized converting stores; direct-from-device B loads to race.
+- 16:33 new tiles 48x48x32_2x2 / 48x48x24_2x2 (forced tile with BK not dividing K falls back to the pick); op tests
+  158 passed. Race vs base at 10-30 s running.
+- 16:30-16:34 race 48x48x32 / 48x48x24 tiles vs base at 10-30 s: lost everywhere (+10..+37 %; our scalar fragment
+  loads give 3x3 fragments no reuse win) -> deleted.
+- 16:36 fe is the swing (18 of 53 ms at 20 s, L1 0.973). w2v_conv0_stats 2.6 ms at 53 GB/s: disassembly showed 36
+  icmpsel (runtime-indexed wr[k] -> a 16-way select chain per tap). New lk_w2v_conv0_stats_k10s5 (K / stride
+  compile-time, unrolled taps, reciprocal Welford step): 151 -> 97 instructions, 2.59 -> 0.38 ms (360 GB/s, memory
+  SOL); 20 s pass 42.5 ms profiled. fe L1 re-race: 0.606 / 0.741 / 0.734 / 0.842 / 0.885 (was 0.692 / 0.848 /
+  0.922 / 0.973 / 0.963). 170 op tests pass. L2 record 2 running.
+- 16:47 L2 record 2 (reciprocal conv0 Welford): 5 / 5 won 0.661 / 0.836 / 0.874 / 0.870 / 0.935 (noisier machine;
+  torch MPS fastest ref at 5 / 10 s). Model tests then: 2 fail (l16320 rel L2 0.0102, a 30 s local recording max
+  1.22): the reciprocal Welford step. Exact divide: all 205 pass, conv0 0.76 ms (2.59 originally, 0.38 reciprocal);
+  two-pass chunk stats: 1 fail, 0.68 ms -> reverted. Shipped = exact divide; fe L1 + L2 re-recorded on it (running).
+- 16:44-16:52 shipped code (exact-divide conv0 specialization): fe L1 0.614 / 0.752 / 0.758 / 0.810 / 0.903; L2
+  record 3 (2 rounds, pressure 0, tight rounds): 5 / 5 won 0.642 / 0.961 / 0.879 / 0.953 / 0.972 (MLX fastest ref
+  at every case). Margins at 5 / 20 / 30 s are 3-5 %: next levers = GEMM structure (block-tiled threadgroup layout
+  + simdgroup_load), input normalize.

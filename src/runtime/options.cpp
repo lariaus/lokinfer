@@ -125,6 +125,9 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "wav2vec2 positional conv: force the split-K count 1 / 2 / 4 (empty = 4)"},
       {"w2v.gemm_shift", "LOKINFER_W2V_GEMM_SHIFT", "model",
        "wav2vec2 GEMMs: 1 (default) = shifted last row tile (every tile full: the edge-free kernel), 0 = edge tiles"},
+      {"w2v.gemm_a16", "LOKINFER_W2V_GEMM_A16", "model",
+       "wav2vec2 GEMMs whose f32 activations are staged as f16 (half x half MMAs, f32 accumulation): a comma list of "
+       "qkv, out, fc1, fc2, fp, conv, or all; empty (default) = none"},
       {"f16.steel_small", "LOKINFER_F16_STEEL_SMALL", "model",
        "steel GEMM tile for M < 1024 rows (Mac), BMxBNxBK_WMxWN: 32x32x32_2x2 (default), 32x32x16_2x2, 32x64x16_1x2, "
        "32x64x32_2x2, 64x32x32_2x2, 64x64x16_2x2, 64x64x16_1x2, 64x64x32_2x2"},

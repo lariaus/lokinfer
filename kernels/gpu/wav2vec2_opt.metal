@@ -40,6 +40,41 @@ kernel void lk_w2v_conv0_stats(const device float* x [[buffer(0)]], const device
   stats[(size_t(chunk) * p.c + c) * 2 + 1] = m2;
 }
 
+// W2V.12: the same with K / stride compile-time (wav2vec2's conv0: K 10, stride 5). The generic kernel's runtime-indexed
+// wr[k] compiled to a 16-way select chain per tap (36 icmpsel; 2.6 ms of the 20 s pass at 53 GB/s); here the taps
+// unroll into registers. The Welford step keeps the exact divide: a reciprocal step (0.38 ms) moved real-speech logits
+// past the test bounds (max abs 0.87 -> 1.22 on a 30 s recording), two-pass chunk stats failed one case too (0.68 ms).
+template <uint K, uint S>
+kernel void lk_w2v_conv0_stats_t(const device float* x [[buffer(0)]], const device float* w [[buffer(1)]],
+                                 device float* y [[buffer(2)]], device float* stats [[buffer(3)]],
+                                 constant LkW2vConv0Params& p [[buffer(4)]], uint chunk [[threadgroup_position_in_grid]],
+                                 uint c [[thread_position_in_threadgroup]], uint nth [[threads_per_threadgroup]]) {
+  threadgroup float xs[kW2vC0Rows * S + K];
+  const uint t0 = chunk * kW2vC0Rows, rows = min(kW2vC0Rows, p.l0 - t0);
+  const uint s0 = t0 * S, ns = (rows - 1) * S + K;
+  for (uint i = c; i < ns; i += nth) xs[i] = x[s0 + i];
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (c >= p.c) return;
+  float wr[K];
+#pragma unroll
+  for (uint k = 0; k < K; ++k) wr[k] = w[c * K + k];
+  float mean = 0.0f, m2 = 0.0f;
+  device float* yc = y + size_t(t0) * p.c + c;
+  for (uint r = 0; r < rows; ++r) {
+    float acc = 0.0f;
+#pragma unroll
+    for (uint k = 0; k < K; ++k) acc = fma(wr[k], xs[r * S + k], acc);
+    yc[size_t(r) * p.c] = acc;
+    const float d = acc - mean;
+    mean += d / float(r + 1);  // exact divide (as the generic kernel): see above
+    m2 = fma(d, acc - mean, m2);
+  }
+  stats[(size_t(chunk) * p.c + c) * 2] = mean;
+  stats[(size_t(chunk) * p.c + c) * 2 + 1] = m2;
+}
+template [[host_name("lk_w2v_conv0_stats_k10s5")]] kernel void lk_w2v_conv0_stats_t<10, 5>(
+    const device float*, const device float*, device float*, device float*, constant LkW2vConv0Params&, uint, uint, uint);
+
 // ---- merge the chunks' (mean, M2) per channel (Chan's pairwise update, chunks in order) -> affine[3, C] = (mean,
 // g / sqrt(var + eps), b), population variance over the l0 rows. One thread per channel.
 struct LkW2vGnMergeParams {
@@ -278,19 +313,74 @@ struct LkW2vGemmParams {
 // kernel (fewer GPRs) and one dispatch (a separate edge dispatch lost: a second dependent K walk).
 // TD = output type: float, or half for the qkv projection (attention reads f16 Q / K / V like every attention
 // kernel: f16 inputs, f32 accumulation and softmax; user decision 2026-12-20).
-template <int BM, int BN, int BK, int WM, int WN, bool SH = false, typename TD = float>
+// AH (W2V.12 experiment): the A tile staged as f16 (f32 activations rounded at the staging copy, as every f16
+// framework feeds its GEMMs) -> half x half MMAs with f32 accumulators (lkm::HalfFrag): half the A threadgroup
+// traffic and fragment registers. Same copy pattern as lkm::Loader (A: K along the columns), converting each run.
+template <short BROWS, short BCOLS, short DLD, short TGP>
+struct LkW2vLoadAH {
+  static constant constexpr short VW = lkm::run_width(short(BROWS * BCOLS / TGP), BCOLS);
+  static constant constexpr short TCOLS = BCOLS / VW;
+  static constant constexpr short TROWS = TGP / TCOLS;
+  static constant constexpr short PASSES = (BROWS + TROWS - 1) / TROWS;
+  static constant constexpr bool EVEN = PASSES * TROWS == BROWS && TGP % TCOLS == 0;
+  struct RunF { float v[VW]; };
+  struct RunH { half v[VW]; };
+  const int ld;
+  const short bi, bj;
+  threadgroup half* dst;
+  const device float* src;
+  METAL_FUNC LkW2vLoadAH(const device float* src_, const int ld_, threadgroup half* dst_, ushort sg, ushort lane)
+      : ld(ld_), bi(short((sg * 32 + lane) / TCOLS)), bj(short(VW * ((sg * 32 + lane) % TCOLS))),
+        dst(dst_ + bi * DLD + bj), src(src_ + size_t(bi) * ld_ + bj) {}
+  METAL_FUNC void cvt(threadgroup half* d, const device float* s) const {
+    const RunF f = *reinterpret_cast<const device RunF*>(s);
+    RunH h;
+    LKM_UNROLL
+    for (short e = 0; e < VW; ++e) h.v[e] = half(f.v[e]);
+    *reinterpret_cast<threadgroup RunH*>(d) = h;
+  }
+  METAL_FUNC bool row_in(short r) const { return EVEN || bi + r * TROWS < min(BROWS, short(TROWS * (r + 1))); }
+  METAL_FUNC void load_unsafe() const {
+    LKM_UNROLL
+    for (short r = 0; r < PASSES; ++r)
+      if (row_in(r)) cvt(dst + r * TROWS * DLD, src + size_t(r * TROWS) * ld);
+  }
+  METAL_FUNC void load_rows(short valid_rows) const {
+    LKM_UNROLL
+    for (short r = 0; r < PASSES; ++r) {
+      if (!row_in(r)) continue;
+      if (bi + r * TROWS < valid_rows) cvt(dst + r * TROWS * DLD, src + size_t(r * TROWS) * ld);
+      else *reinterpret_cast<threadgroup RunH*>(dst + r * TROWS * DLD) = RunH{};
+    }
+  }
+  METAL_FUNC void next() thread { src += BCOLS; }
+};
+template <bool AH, short BM, short BK, short LDA, short TGP>
+struct LkW2vASel {
+  using T = float;
+  using frag = float;
+  using loader = lkm::Loader<float, BM, BK, LDA, true, TGP>;
+};
+template <short BM, short BK, short LDA, short TGP>
+struct LkW2vASel<true, BM, BK, LDA, TGP> {
+  using T = half;
+  using frag = lkm::HalfFrag;
+  using loader = LkW2vLoadAH<BM, BK, LDA, TGP>;
+};
+template <int BM, int BN, int BK, int WM, int WN, bool SH = false, typename TD = float, bool AH = false>
 [[kernel, max_total_threads_per_threadgroup(WM * WN * 32)]] void lk_w2v_gemm_h(
     const device float* A [[buffer(0)]], const device half* B [[buffer(1)]], const device float* bias [[buffer(2)]],
     device TD* D [[buffer(3)]], const device float* R [[buffer(4)]], const constant LkW2vGemmParams* p [[buffer(5)]],
     uint simd_lane_id [[thread_index_in_simdgroup]], uint simd_group_id [[simdgroup_index_in_threadgroup]],
     uint3 tid [[threadgroup_position_in_grid]]) {
-  constexpr short pa = 4, pb = 8;  // 16 bytes of padding per staged row
+  constexpr short pa = AH ? 8 : 4, pb = 8;  // 16 bytes of padding per staged row
   constexpr short lda_tgp = BK + pa, ldb_tgp = BN + pb;
   constexpr short tgp = WM * WN * 32;
-  using loader_a_t = lkm::Loader<float, BM, BK, lda_tgp, true, tgp>;
+  using asel = LkW2vASel<AH, BM, BK, lda_tgp, tgp>;
+  using loader_a_t = typename asel::loader;
   using loader_b_t = lkm::Loader<half, BK, BN, ldb_tgp, false, tgp>;
-  using mma_t = lkm::BlockMMA<float, TD, BM, BN, BK, WM, WN, false, false, lda_tgp, ldb_tgp, float>;
-  threadgroup float As[BM * lda_tgp];
+  using mma_t = lkm::BlockMMA<typename asel::T, TD, BM, BN, BK, WM, WN, false, false, lda_tgp, ldb_tgp, typename asel::frag>;
+  threadgroup typename asel::T As[BM * lda_tgp];
   threadgroup half Bs[BK * ldb_tgp];
   const int swz = p->swizzle_log;
   const int tx = int(tid.x) >> swz, ty = (int(tid.y) << swz) + (int(tid.x) & ((1 << swz) - 1));
@@ -340,15 +430,20 @@ template <int BM, int BN, int BK, int WM, int WN, bool SH = false, typename TD =
   if (full) mma_op.store_result(D, p->ldd);
   else mma_op.store_result_safe(D, p->ldd, dims);
 }
-#define LK_W2V_GEMM_HS(BM, BN, BK, WM, WN, SH, TD, NAME)                                                              \
-  template [[host_name(NAME)]] [[kernel]] void lk_w2v_gemm_h<BM, BN, BK, WM, WN, SH, TD>(                            \
+#define LK_W2V_GEMM_HS(BM, BN, BK, WM, WN, SH, TD, NAME) LK_W2V_GEMM_HSA(BM, BN, BK, WM, WN, SH, TD, false, NAME)
+#define LK_W2V_GEMM_HSA(BM, BN, BK, WM, WN, SH, TD, AH, NAME)                                                         \
+  template [[host_name(NAME)]] [[kernel]] void lk_w2v_gemm_h<BM, BN, BK, WM, WN, SH, TD, AH>(                        \
       const device float*, const device half*, const device float*, device TD*, const device float*,                 \
       const constant LkW2vGemmParams*, uint, uint, uint3);
 #define LK_W2V_GEMM_H(BM, BN, BK, WM, WN, NAME)                                                                       \
   LK_W2V_GEMM_HS(BM, BN, BK, WM, WN, false, float, NAME)                                                              \
   LK_W2V_GEMM_HS(BM, BN, BK, WM, WN, true, float, NAME "_sh")                                                         \
   LK_W2V_GEMM_HS(BM, BN, BK, WM, WN, false, half, NAME "_ho")                                                         \
-  LK_W2V_GEMM_HS(BM, BN, BK, WM, WN, true, half, NAME "_ho_sh")
+  LK_W2V_GEMM_HS(BM, BN, BK, WM, WN, true, half, NAME "_ho_sh")                                                      \
+  LK_W2V_GEMM_HSA(BM, BN, BK, WM, WN, false, float, true, NAME "_ah")                                                 \
+  LK_W2V_GEMM_HSA(BM, BN, BK, WM, WN, true, float, true, NAME "_ah_sh")                                               \
+  LK_W2V_GEMM_HSA(BM, BN, BK, WM, WN, false, half, true, NAME "_ho_ah")                                               \
+  LK_W2V_GEMM_HSA(BM, BN, BK, WM, WN, true, half, true, NAME "_ho_ah_sh")
 LK_W2V_GEMM_H(64, 64, 16, 2, 2, "lk_w2v_gemm_h_64x64x16_2x2")
 LK_W2V_GEMM_H(32, 64, 16, 2, 2, "lk_w2v_gemm_h_32x64x16_2x2")
 LK_W2V_GEMM_H(32, 32, 32, 2, 2, "lk_w2v_gemm_h_32x32x32_2x2")

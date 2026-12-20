@@ -168,3 +168,28 @@ checkpoint weights are exactly f16-representable). Plan and status: docs/impl-no
   - race (pressure 0): s8_k32_t1 below 384 frames, s4_k16_t1 above. mha 1-30 s 0.444 / 0.733 / 0.807 / 0.945 /
     0.964 (f32: 0.440 / 0.746 / 0.862 / 0.965 / 1.021); qkv 0.425 / 0.679 / 0.781 / 0.962 / 0.961.
 - L1 FINAL: 45 / 45 won, avg 0.811, min 0.392 (pos 1 s), max 0.979 (fp 30 s).
+
+## W2V.12 Level 2 (2026-12-20 16:12-)
+
+- Tools: bench/models/bench_wav2vec2.py (ours, the reference scripts' protocol), bench/l2/wav2vec2_fwd.py (balanced
+  rounds with both references). Research: Apple's MPS tuning hints (few command buffers, one encoder for many
+  dispatches), a 2026 preprint measuring ~3 us per dispatch boundary on Apple GPUs (dispatch count rarely dominates).
+- First record: 4 / 5 won (0.718 / 0.990 / 0.948 / 1.023 / 0.991), MLX the fastest reference everywhere.
+- Diagnosis (prof-lokinfer run, 20 s): 0 ms GPU idle, encode 0.17 ms per call -> no host / dispatch lever; the forward
+  pass inherits the thin L1 margins of the big GEMMs (0.95-0.97 at 20-30 s) and run-to-run noise flips them.
+- Lever 1: f16-staged activations in the GEMMs (w2v.gemm_a16), what every f16 framework feeds its GEMMs. Accuracy:
+  s10 / s30 max 0.41 / 0.54 vs f64 (f32-A 0.35 / 0.46; PyTorch fp16 up to 3.2).
+- a16 result: L1 wins at small / mid shapes and fc2 / out / fp at 20-30 s, nothing on the big conv / fc1; the model
+  tests' bounds break for every GEMM kind alone (still inside PyTorch fp16's error). Kept as an opt-in per-kind list.
+- Lever 2 (research: the M1 / M2 block of the high-utilization Apple GEMMs): 48x48 threadgroup tiles, 24x24 per
+  simdgroup, K 32 / 24. Our large-M picks (32x64x16 / 32x32x32) give 16x32 / 16x16 per simdgroup: fewer independent
+  MMAs in flight against the ~34-cycle MMA latency.
+- 48x48 tiles: lost 10-37 % (deleted). With scalar threadgroup fragment loads the 3x3 fragments per simdgroup do not
+  buy the reuse the simdgroup_load-based GEMMs get; the block-tiled layout + simdgroup_load is the structural change
+  that would (not tried yet).
+- conv0 stats (the real fe lever): a runtime-indexed thread array (wr[k], k < p.k) compiled to select chains (36
+  icmpsel) -- the "dynamically indexed stack arrays" pitfall of Apple's shader-optimization talk (WWDC16 606). A
+  K 10 / stride 5 template: 2.59 -> 0.38 ms at 20 s (memory SOL), fe 0.973 -> 0.842 at 20 s. Lesson: read the
+  instruction histogram of every "small" kernel that runs far below its SOL before touching the big GEMMs.
+- Shipped conv0: exact divide (0.76 ms at 20 s; the reciprocal 0.38 ms broke two real-speech test cases, two-pass
+  stats one). L2 record 3: 5 / 5 won (0.642 / 0.961 / 0.879 / 0.953 / 0.972).

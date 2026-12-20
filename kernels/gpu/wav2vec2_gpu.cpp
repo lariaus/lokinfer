@@ -180,7 +180,8 @@ struct W2vTile {
   int bm, bn, bk, threads;
 };
 // the tile set (lk_w2v_gemm_h_<name>, and its shifted-last-tile twin <name>_sh)
-// the per-shape picks only (raced and deleted 2026-12-20: 64x64x32, 64x32x16, 64x32x32, 32x32x16, 16x32x16)
+// the per-shape picks only (raced and deleted 2026-12-20: 64x64x32, 64x32x16, 64x32x32, 32x32x16, 16x32x16; W2V.12:
+// 48x48x32 / 48x48x24 lost 10-37 % at 10-30 s: scalar fragment loads give 3x3 fragments no reuse win)
 constexpr W2vTile kW2vTiles[] = {{"64x64x16_2x2", 64, 64, 16, 128}, {"32x64x16_2x2", 32, 64, 16, 128},
                                  {"32x32x32_2x2", 32, 32, 32, 128}, {"16x32x32_1x2", 16, 32, 32, 64}};
 constexpr int kW2vNumTiles = int(sizeof kW2vTiles / sizeof kW2vTiles[0]);
@@ -194,6 +195,9 @@ int w2vTile(std::string_view name) {
 struct W2vGemmState {
   MTL::ComputePipelineState* pso[kW2vNumTiles];
   MTL::ComputePipelineState* sh[kW2vNumTiles];
+  MTL::ComputePipelineState* pso_ah[kW2vNumTiles];  // A staged f16 (w2v.gemm_a16)
+  MTL::ComputePipelineState* sh_ah[kW2vNumTiles];
+  uint32_t a16 = 0;  // bit per GEMM kind (w2vKind) whose A is staged f16
   int forced = -1, forcedSwz = 0;
   bool shift = true;  // w2v.gemm_shift
 };
@@ -202,12 +206,33 @@ Status prepareW2vGemmImpl(PrepareCtx& pc, void** state, bool half_out) {
   auto* s = new W2vGemmState{};
   for (int i = 0; i < kW2vNumTiles; ++i) {
     const std::string f = std::string("lk_w2v_gemm_h_") + kW2vTiles[i].name + (half_out ? "_ho" : "");
-    if (!(s->pso[i] = pc.gpu->pipeline(f)) || !(s->sh[i] = pc.gpu->pipeline(f + "_sh"))) {
+    if (!(s->pso[i] = pc.gpu->pipeline(f)) || !(s->sh[i] = pc.gpu->pipeline(f + "_sh")) ||
+        !(s->pso_ah[i] = pc.gpu->pipeline(f + "_ah")) || !(s->sh_ah[i] = pc.gpu->pipeline(f + "_ah_sh"))) {
       delete s;
       return Status::error("missing GPU kernel function " + f + "[_sh]");
     }
   }
   s->shift = kernelSetting(pc, "w2v.gemm_shift", "1") != "0";
+  // w2v.gemm_a16 (W2V.12): the GEMM kinds whose A tile is staged f16 (half x half MMAs, f32 accumulation): a comma
+  // list of qkv, out, fc1, fc2, fp, conv, or "all"; empty = none
+  {
+    const std::string v = kernelSetting(pc, "w2v.gemm_a16", "");
+    static const char* kKinds[] = {"qkv", "out", "fc1", "fc2", "fp", "conv"};
+    size_t b = 0;
+    while (b <= v.size() && !v.empty()) {
+      const size_t e = std::min(v.find(',', b), v.size());
+      const std::string k = v.substr(b, e - b);
+      bool ok = k == "all" || k == "1";
+      if (ok) s->a16 = 0x3f;
+      for (int i = 0; i < 6; ++i)
+        if (k == kKinds[i]) s->a16 |= 1u << i, ok = true;
+      if (!ok && k != "0" && !k.empty()) {
+        delete s;
+        return Status::error("w2v.gemm_a16: unknown GEMM kind '" + k + "' (qkv, out, fc1, fc2, fp, conv, all)");
+      }
+      b = e + 1;
+    }
+  }
   if (std::string v = kernelSetting(pc, "w2v.gemm"); !v.empty()) {
     const auto c = v.find(":swz");
     s->forced = w2vTile(std::string_view(v).substr(0, c));
@@ -223,6 +248,16 @@ Status prepareW2vGemmImpl(PrepareCtx& pc, void** state, bool half_out) {
 Status prepareW2vGemm(PrepareCtx& pc, const Op&, void** state) { return prepareW2vGemmImpl(pc, state, false); }
 Status prepareW2vGemmF16o(PrepareCtx& pc, const Op&, void** state) { return prepareW2vGemmImpl(pc, state, true); }
 void destroyW2vGemm(void* s) { delete static_cast<W2vGemmState*>(s); }
+
+// the GEMM kind of a shape (bit of W2vGemmState::a16): 0 qkv, 1 out, 2 fc1, 3 fc2, 4 fp, 5 conv
+int w2vKind(int N, int K) {
+  if (N == 2304) return 0;
+  if (N == 3072) return 2;
+  if (N == 512) return 5;
+  if (N == 768 && K == 3072) return 3;
+  if (N == 768 && K == 512) return 4;
+  return 1;
+}
 
 // the per-shape choice (tile index, swizzle log), from the W2V.11 tile races (bench/external/ab_gpu_time.py ARMS,
 // GPU time vs the reference, shifted last tile on; frames M = 49 / 249 / 499 / 999 / 1499 for 1 / 5 / 10 / 20 / 30 s):
@@ -261,7 +296,9 @@ BufAt at(const KernelArgs& a, uint32_t i, uint64_t bytes = 0) {
 void w2vGemm(GpuContext& g, const W2vGemmState& st, BufAt A, BufAt B, const BufAt* bias, const BufAt* R, BufAt D,
              int M, int N, int K, int lda, int ldd, uint32_t act) {
   if (M <= 0 || N <= 0) return;
-  auto [ti, swz] = st.forced >= 0 ? std::pair<int, int>{st.forced, st.forcedSwz} : w2vPick(M, N, K);
+  // a forced tile whose BK does not divide K (the kernel needs K % BK == 0) falls back to the per-shape pick
+  auto [ti, swz] = st.forced >= 0 && K % kW2vTiles[st.forced].bk == 0
+                       ? std::pair<int, int>{st.forced, st.forcedSwz} : w2vPick(M, N, K);
   const W2vTile& t = kW2vTiles[ti];
   const int tn = (N + t.bn - 1) / t.bn, tm = (M + t.bm - 1) / t.bm;
   if ((1 << swz) > tm) swz = 0;
@@ -277,7 +314,8 @@ void w2vGemm(GpuContext& g, const W2vGemmState& st, BufAt A, BufAt B, const BufA
   g.bind(4, R ? R->buf : D.buf, R ? R->off : D.off);
   g.bindParams(5, &p, sizeof p);
   const int sw = 1 << swz;
-  g.dispatchThreadgroups(sh ? st.sh[ti] : st.pso[ti], uint64_t(tn) * sw, uint64_t((tm + sw - 1) / sw), 1,
+  const bool ah = (st.a16 >> w2vKind(N, K)) & 1u;
+  g.dispatchThreadgroups(sh ? (ah ? st.sh_ah[ti] : st.sh[ti]) : (ah ? st.pso_ah[ti] : st.pso[ti]), uint64_t(tn) * sw, uint64_t((tm + sw - 1) / sw), 1,
                          uint64_t(t.threads), 1, 1);
   g.addWork(2.0 * M * N * double(K));
 }
@@ -292,6 +330,22 @@ void runW2vGemm(ExecCtx& ctx, const KernelArgs& a) {
           at(a, res ? 4 : 3), int(M), int(N), int(K), int(K), int(N), act);
 }
 
+// conv0 stats state: the generic kernel + the K 10 / stride 5 specialization (wav2vec2's conv0, W2V.12)
+struct Conv0State {
+  MTL::ComputePipelineState* generic;
+  MTL::ComputePipelineState* k10s5;
+};
+Status prepareConv0Stats(PrepareCtx& pc, const Op&, void** state) {
+  auto* s = new Conv0State{pc.gpu->pipeline("lk_w2v_conv0_stats"), pc.gpu->pipeline("lk_w2v_conv0_stats_k10s5")};
+  if (!s->generic || !s->k10s5) {
+    delete s;
+    return Status::error("missing GPU kernel function lk_w2v_conv0_stats[_k10s5]");
+  }
+  *state = s;
+  return Status::ok();
+}
+void destroyConv0Stats(void* s) { delete static_cast<Conv0State*>(s); }
+
 // w2v_conv0_stats: ptrs x, w, y, stats. ints x(N) 0, w(C, K) 1-2, y(L0, C) 3-4, stats(chunks, C, 2) 5-7, stride 8.
 void runConv0Stats(ExecCtx& ctx, const KernelArgs& a) {
   const int64_t c = a.ints[1], k = a.ints[2], l0 = a.ints[3], chunks = a.ints[5], stride = a.ints[8];
@@ -305,7 +359,9 @@ void runConv0Stats(ExecCtx& ctx, const KernelArgs& a) {
   g.beginDispatch();
   for (uint32_t i = 0; i < 4; ++i) bindArg(g, i, a, i);
   g.bindParams(4, p, sizeof p);
-  g.dispatchThreadgroups(psoOf(a), uint64_t(chunks), 1, 1, uint64_t((c + 31) / 32 * 32), 1, 1);
+  const auto* st = static_cast<const Conv0State*>(a.state);
+  g.dispatchThreadgroups(k == 10 && stride == 5 ? st->k10s5 : st->generic, uint64_t(chunks), 1, 1,
+                         uint64_t((c + 31) / 32 * 32), 1, 1);
   g.addWork(2.0 * double(l0) * double(c) * double(k));
 }
 
@@ -557,7 +613,6 @@ constexpr char kAttention[] = "lk_w2v_attention";
 constexpr char kConv[] = "lk_w2v_conv1d";
 constexpr char kGroupNormTime[] = "lk_w2v_groupnorm_time";
 constexpr char kCtcHead[] = "lk_w2v_ctc_head";
-constexpr char kConv0Stats[] = "lk_w2v_conv0_stats";
 constexpr char kGnMerge[] = "lk_w2v_gn_merge";
 constexpr char kGnGelu[] = "lk_w2v_gn_gelu";
 constexpr char kGroupPad[] = "lk_w2v_group_pad";
@@ -576,7 +631,7 @@ void registerGpuWav2vec2Kernels() {
   registerKernel({"w2v_gemm_bias_f32_gpu", Device::Gpu, preparePso<kGemm>, runGemm, destroyPso});
   registerKernel({"w2v_attention_f32_gpu", Device::Gpu, preparePso<kAttention>, runAttention, destroyPso});
   registerKernel({"w2v_ctc_head_f32_gpu", Device::Gpu, preparePso<kCtcHead>, runCtcHead, destroyPso});
-  registerKernel({"w2v_conv0_stats_f32_gpu", Device::Gpu, preparePso<kConv0Stats>, runConv0Stats, destroyPso});
+  registerKernel({"w2v_conv0_stats_f32_gpu", Device::Gpu, prepareConv0Stats, runConv0Stats, destroyConv0Stats});
   registerKernel({"w2v_gn_affine_f32_gpu", Device::Gpu, preparePso<kGnMerge>, runGnMerge, destroyPso});
   registerKernel({"w2v_gn_gelu_f32_gpu", Device::Gpu, preparePso<kGnGelu>, runGnGelu, destroyPso});
   registerKernel({"w2v_conv_gemm_f32_gpu", Device::Gpu, prepareW2vGemm, runConvGemm, destroyW2vGemm});

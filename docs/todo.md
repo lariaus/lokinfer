@@ -129,6 +129,15 @@ docs/implementation-instructions.txt.
 - [ ] W2V.12 Level 2: forward pass at every case vs the fastest reference (MLX / torch MPS), recorded on
       results.html (lokinfer GPU); runtime options -> models/wav2vec2/runtime_options.json; every case #1.
       Search online first: per lever (dispatch gaps, command-buffer budget, fusion).
+      16:20 first record (bench/l2/wav2vec2_fwd.py, 2 rounds): 0.718 / 0.990 / 0.948 / 1.023 / 0.991 (20 s LOSS;
+      MLX fastest ref). GPU busy = wall: the thin L1 GEMM margins at 20-30 s carry over -> back into the GEMMs.
+      - [x] lever 1: f16-staged A in the GEMMs (w2v.gemm_a16): L1 wins mid shapes, but every GEMM kind alone breaks
+            the model-test bounds (inside PyTorch fp16's envelope) -> opt-in per-kind list, default none (user call)
+      - [x] lever 2: 48x48 tiles (24x24 per simdgroup, K 32 / 24), research 16:30: lost 10-37 % -> deleted
+      - [x] lever 3: conv0 stats K 10 / stride 5 specialization (select-chain taps): 2.59 -> 0.76 ms at 20 s, fe 20 s
+            0.973 -> 0.810; record 3 on the shipped kernel: 5 / 5 won 0.642 / 0.961 / 0.879 / 0.953 / 0.972
+      - [ ] later: input normalize = one 1024-thread threadgroup at 11 GB/s (0.23 ms at 20 s): multi-threadgroup stats
+            + the apply fused into conv0's load. Search online first: parallel two-stage reductions on Metal
 - [ ] W2V.13 export package (models/wav2vec2/export.py -> ~/.cache/lokinfer/models/wav2vec2-base-960h), C++ entry
       point + CLI (tools/lokinfer_wav2vec2.cpp). Load once, many chunks per process (user 13:28: a 46 min recording =
       ~100 chunks): batch mode over a manifest of (wav, start, end) segments or many WAVs, one model load, outputs
