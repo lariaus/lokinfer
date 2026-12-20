@@ -218,3 +218,16 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
   fragments) per 4 MMAs. Fixing that with transposed roles (C^T = W X^T, every fragment one paired load) measured
   16.9 vs 14.6 ms with half or float fragments: the load count is not what limits the loop. 8x8-blocked tiles with
   hardware simdgroup_loads (llama.cpp's layout, our own code): 22.7-24.8. Open: experts 512 (1.04 vs llama.cpp).
+
+## L1 margin gate (user 12-20 22:40: every cell <= 0.90 before Level 2)
+
+- Q8_0 GEMMs at 512 / 1024 rows with small N (24..1536, K 3072): too few tiles. Explicit option set raced in one
+  process, then the winner on all 14 Q8_0 cells: split K when the grid has < 1024 threadgroups, and N <= 128 split on
+  32x32 tiles at any row count: alpha 0.95 -> 0.29, beta 0.81 -> 0.44, idx_k 0.79 -> 0.56, gdp_gate 0.97 / 0.91 ->
+  0.91 / 0.86, idx_qb 0.92 -> 0.87, dense_down 0.84 -> 0.78; latent_up 0.75 -> 0.79 (still far under). The 64x64
+  tile off (big_min_rows 2048) helps the wide GEMMs (gdp_qkv, gdp_out, dsa_o, dense) and hurts the narrow ones: an
+  N-dependent rule later if those cells need it.
+- gated_norm (o f32, z f16, 64-wide groups): the basic kernel (one simdgroup per group, scalar loads, precise::exp)
+  moved 12.6 MB in 112 us at 1024 rows. 16 lanes per group with float4 / half4 loads + xor-shuffle reduction: 19 us.
+- The L1 bench times each cell in its own run: a 12 us GEMV measured right after light cells ran at 266 GB/s instead
+  of 380 (17.7 vs 12.4 us, both option sets equal): GPU clock state. Judge T 1 cells in the full record's order.

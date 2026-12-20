@@ -520,6 +520,32 @@ template <bool UP, int BM, int BN, int WM, int WN, int BK = 32, bool PF = false>
 LK_MN5_GROUPED(16, 64, 2, 4, 64)
 LK_MN5_GROUPED_PF(32, 64, 4, 2, 64)
 
+// gated RMSNorm per 64-group, vectorized (12-20, L1 gated_norm 1024 was 0.985): y = half(v rsqrt(mean_64(v^2) + eps) w),
+// v = o silu(z). 16 lanes per group, 4 values each (one float4 + one half4 load), the sum of squares reduced by xor
+// shuffles inside the 16-lane half of the simdgroup; 16 groups per 256-thread threadgroup.
+struct LkMn5GNormVParams {
+  uint groups;
+  uint width;
+  float eps;
+};
+kernel void lk_mn5_gated_norm64_v(const device float4* o [[buffer(0)]], const device half4* z [[buffer(1)]],
+                                  const device float4* w [[buffer(2)]], device half4* y [[buffer(3)]],
+                                  constant LkMn5GNormVParams& p [[buffer(4)]], uint gid [[thread_position_in_grid]],
+                                  uint lane [[thread_index_in_simdgroup]]) {
+  const uint gi = gid / 16, l = gid % 16;
+  const bool ok = gi < p.groups;
+  const uint i4 = (ok ? gi : 0) * 16 + l;
+  const float4 zz = float4(z[i4]);
+  const float4 v = o[i4] * (zz / (1.0f + exp(-zz)));
+  float ss = dot(v, v);
+  ss += simd_shuffle_xor(ss, 8);
+  ss += simd_shuffle_xor(ss, 4);
+  ss += simd_shuffle_xor(ss, 2);
+  ss += simd_shuffle_xor(ss, 1);
+  const float inv = rsqrt(ss / 64.0f + p.eps);
+  if (ok) y[i4] = half4(v * inv * w[(i4 * 4 % p.width) / 4]);
+}
+
 // combine: y[t, n] = sum_k wts[t, k] ys[t * 10 + k, n] (k in order, as the decode kernel). Grid (768 / 256, T) x 256.
 kernel void lk_mn5_moe_combine(const device float* ys [[buffer(0)]], const device float* wts [[buffer(1)]],
                                device float* y [[buffer(2)]], uint2 tg [[threadgroup_position_in_grid]],

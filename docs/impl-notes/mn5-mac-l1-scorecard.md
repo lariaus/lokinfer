@@ -11,7 +11,99 @@ llama.cpp op doing the same work (its unfused elementwise ops, concats and state
 512, 1024 (ours prefills 1024-row chunks); attention and indexer at the export's 4096-cell context (ours: position
 4095, top-2048 keys). Ratio = ours / llama.cpp GPU time (< 1 = lokinfer faster). MLX op references: open.
 
-## Scorecard (22:23): 81 / 82 cells won vs llama.cpp
+## Scorecard (23:05): 81 / 82 won, 73 / 82 at <= 0.90 (the gate)
+
+Gate (user 12-20): every cell <= 0.90 before Level 2. Above it: experts 512 (1.041), lm_head 1 (0.967), router 1024 (0.961), latent_down 512 (0.952), router 512 (0.938), latent_down 1024 (0.915), gdp_gate 512 (0.907), gdp_rec 512 (0.905), gdp_rec 1024 (0.901).
+Since 22:23: gated_norm vectorized (1024: 0.985 -> 0.17), Q8_0 split K (MN5 options f16.q8_splitk 1024 +
+f16.q8_splitk_small_n 128: gdp_alpha 0.29 / 0.30, gdp_beta, idx_qb, gdp_gate 1024 under the gate), one-exp relu^2 in the
+expert kernels. lm_head 1 reads its 855 MB at ~400 GB/s (the M2 Max DRAM ceiling); the reference is close to it too.
+
+| cell | T | ours us | llama.cpp us | ours / llama.cpp |
+|---|---|---|---|---|
+| gdp_qkv | 1 | 123.8 | 157.6 | 0.786 |
+| gdp_qkv | 512 | 5961.0 | 7770.9 | 0.767 |
+| gdp_qkv | 1024 | 11864.3 | 15829.3 | 0.750 |
+| gdp_beta | 1 | 2.5 | 4.0 | 0.624 |
+| gdp_beta | 512 | 56.2 | 127.9 | 0.440 |
+| gdp_beta | 1024 | 99.0 | 170.1 | 0.582 |
+| gdp_alpha | 1 | 2.3 | 3.8 | 0.599 |
+| gdp_alpha | 512 | 25.3 | 87.1 | 0.290 |
+| gdp_alpha | 1024 | 42.8 | 141.4 | 0.303 |
+| gdp_gate | 1 | 12.4 | 15.6 | 0.798 |
+| gdp_gate | 512 | 594.6 | 655.2 | 0.907 |
+| gdp_gate | 1024 | 1146.5 | 1334.3 | 0.859 |
+| gdp_out | 1 | 15.6 | 19.9 | 0.784 |
+| gdp_out | 512 | 596.2 | 692.0 | 0.862 |
+| gdp_out | 1024 | 1154.4 | 1395.3 | 0.827 |
+| dsa_q|shexp_up | 1 | 29.6 | 39.3 | 0.753 |
+| dsa_q|shexp_up | 512 | 1521.8 | 1882.5 | 0.808 |
+| dsa_q|shexp_up | 1024 | 2962.2 | 3746.0 | 0.791 |
+| dsa_kv | 1 | 3.8 | 10.4 | 0.369 |
+| dsa_kv | 512 | 123.3 | 349.5 | 0.353 |
+| dsa_kv | 1024 | 225.1 | 510.8 | 0.441 |
+| dsa_o|shexp_down | 1 | 28.0 | 33.3 | 0.842 |
+| dsa_o|shexp_down | 512 | 1566.4 | 1847.9 | 0.848 |
+| dsa_o|shexp_down | 1024 | 2981.7 | 3697.6 | 0.806 |
+| latent_down | 1 | 7.3 | 9.3 | 0.783 |
+| latent_down | 512 | 321.5 | 337.9 | 0.952 |
+| latent_down | 1024 | 595.2 | 650.3 | 0.915 |
+| latent_up | 1 | 13.6 | 17.8 | 0.763 |
+| latent_up | 512 | 328.4 | 412.5 | 0.796 |
+| latent_up | 1024 | 619.3 | 848.0 | 0.730 |
+| idx_qb | 1 | 5.7 | 7.8 | 0.727 |
+| idx_qb | 512 | 226.9 | 254.0 | 0.893 |
+| idx_qb | 1024 | 414.4 | 479.2 | 0.865 |
+| idx_k | 1 | 2.8 | 4.2 | 0.667 |
+| idx_k | 512 | 73.9 | 132.2 | 0.559 |
+| idx_k | 1024 | 130.7 | 175.8 | 0.743 |
+| dense_up | 1 | 86.4 | 135.7 | 0.637 |
+| dense_up | 512 | 4375.4 | 5605.4 | 0.781 |
+| dense_up | 1024 | 8622.4 | 11348.5 | 0.760 |
+| dense_down | 1 | 70.5 | 131.8 | 0.535 |
+| dense_down | 512 | 4432.7 | 5724.4 | 0.774 |
+| dense_down | 1024 | 8795.7 | 11911.5 | 0.738 |
+| lm_head | 1 | 2149.3 | 2223.6 | 0.967 |
+| emb | 1 | 5.7 | 9.1 | 0.621 |
+| emb | 512 | 17.4 | 24.1 | 0.721 |
+| emb | 1024 | 32.0 | 36.3 | 0.881 |
+| router | 1 | 36.5 | 48.7 | 0.750 |
+| router | 512 | 393.6 | 419.6 | 0.938 |
+| router | 1024 | 723.5 | 753.1 | 0.961 |
+| experts | 1 | 152.7 | 277.3 | 0.551 |
+| experts | 512 | 14609.2 | 14038.5 | 1.041 |
+| experts | 1024 | 22123.5 | 27798.3 | 0.796 |
+| relu2_4096 | 1 | 1.6 | 12.0 | 0.137 |
+| relu2_4096 | 512 | 20.1 | 128.4 | 0.157 |
+| relu2_4096 | 1024 | 41.6 | 242.6 | 0.171 |
+| relu2_12288 | 1 | 1.7 | 12.4 | 0.138 |
+| relu2_12288 | 512 | 72.6 | 390.6 | 0.186 |
+| relu2_12288 | 1024 | 134.0 | 1178.6 | 0.114 |
+| gdp_conv | 1 | 2.7 | 56.6 | 0.048 |
+| gdp_conv | 512 | 329.7 | 886.9 | 0.372 |
+| gdp_conv | 1024 | 734.8 | 1908.0 | 0.385 |
+| gdp_rec | 1 | 9.6 | 96.2 | 0.100 |
+| gdp_rec | 512 | 3667.9 | 4051.2 | 0.905 |
+| gdp_rec | 1024 | 7465.0 | 8287.8 | 0.901 |
+| gated_norm | 1 | 1.9 | 8.8 | 0.218 |
+| gated_norm | 512 | 7.7 | 70.1 | 0.110 |
+| gated_norm | 1024 | 18.6 | 113.6 | 0.164 |
+| hc_read | 1 | 6.1 | 8.6 | 0.714 |
+| hc_read | 512 | 46.2 | 130.8 | 0.353 |
+| hc_read | 1024 | 124.9 | 249.9 | 0.500 |
+| hc_write | 1 | 2.3 | 16.0 | 0.144 |
+| hc_write | 512 | 64.9 | 4173.1 | 0.016 |
+| hc_write | 1024 | 221.5 | 8375.5 | 0.026 |
+| dsa_attn | 1 | 50.8 | 62.5 | 0.813 |
+| dsa_attn | 512 | 5226.8 | 7552.3 | 0.692 |
+| dsa_attn | 1024 | 10116.1 | 15474.6 | 0.654 |
+| indexer | 1 | 26.5 | 31.4 | 0.845 |
+| indexer | 512 | 751.1 | 1344.9 | 0.558 |
+| indexer | 1024 | 1472.9 | 2677.6 | 0.550 |
+| kv_write | 1 | 3.3 | 7.6 | 0.439 |
+| kv_write | 512 | 5.5 | 32.3 | 0.171 |
+| kv_write | 1024 | 7.7 | 54.4 | 0.141 |
+
+### Scorecard (22:23): 81 / 82 cells won vs llama.cpp
 
 Loser: experts 512 (1.052). Flipped since 21:03: dsa_attn x3, indexer x3, emb 512 / 1024,
 router 512 / 1024, latent_down 512, experts 1024. MLX experts reference (ab_gpu_time.py MODEL=mn5 CASE experts, same

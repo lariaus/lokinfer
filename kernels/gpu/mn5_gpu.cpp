@@ -99,7 +99,7 @@ void runGatedNorm64(ExecCtx& ctx, const KernelArgs& a) {
   g.beginDispatch();
   for (uint32_t i = 0; i < 4; ++i) bindArg(g, i, a, i);
   g.bindParams(4, &p, sizeof p);
-  g.dispatchThreadgroups(psoOf(a), (groups + 7) / 8, 1, 1, 256, 1, 1);
+  g.dispatchThreadgroups(psoOf(a), (groups + 15) / 16, 1, 1, 256, 1, 1);  // 16 lanes per group
 }
 
 // relu2c: x(R, C) 0-1, y 2-3
@@ -528,7 +528,7 @@ constexpr char kHcRead[] = "lk_mn5_hc_read";
 constexpr char kHcWrite[] = "lk_mn5_hc_write";
 constexpr char kHcInit[] = "lk_mn5_hc_init";
 constexpr char kGdpRec[] = "lk_mn5_gdp_rec";
-constexpr char kGatedNorm64[] = "lk_mn5_gated_norm64";
+constexpr char kGatedNorm64[] = "lk_mn5_gated_norm64_v";  // 12-20: was lk_mn5_gated_norm64 (one simdgroup per group)
 constexpr char kRelu2c[] = "lk_mn5_relu2c";
 constexpr char kRmsF32[] = "lk_mn5_rmsnorm_f32";
 constexpr char kLayerNorm[] = "lk_mn5_layernorm";

@@ -204,8 +204,12 @@ class ExpertCache:
 # command buffer per call (the ~70 small graph calls per token each pay the submit cost, which grows near the GPU
 # allocation cliff: default early commit 178 buffers per token, 174 ms; one per call 70, 112 ms). f16.q8_tile_small
 # 64x32@512: the 64x32 direct tile for Q8_0 GEMMs with N >= 512 (latent_down 768 x 3072 @ 512 rows 0.973 vs 32x32;
-# narrow projections lost 17-33 % with it).
-MN5_OPTIONS = {"gpu.early_commit": 0, "f16.q8_tile_small": "64x32@512"}
+# narrow projections lost 17-33 % with it). f16.q8_splitk 1024 + f16.q8_splitk_small_n 128 (12-20, every Q8_0 L1 cell at
+# 512 / 1024 rows raced in one process): split K when the tile grid has < 1024 threadgroups, and N <= 128 (alpha 24,
+# beta 72, idx_k 128) on 32x32 tiles at any row count: alpha 0.95 -> 0.29, beta 0.81 -> 0.44, gdp_gate 0.97 -> 0.91,
+# idx_qb 0.92 -> 0.87, dense_down 0.84 -> 0.78; only latent_up moved the other way (0.75 -> 0.79).
+MN5_OPTIONS = {"gpu.early_commit": 0, "f16.q8_tile_small": "64x32@512", "f16.q8_splitk": 1024,
+               "f16.q8_splitk_small_n": 128}
 
 class Mn5:
     def __init__(self, cache_gb: float | None = None, capacity: int = 4096, options: dict | None = None,

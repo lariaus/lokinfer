@@ -3102,3 +3102,7 @@ Night (phone back, autonomous):
   few-row register kernel (Gemma 4 design), 8x8-blocked tiles, transposed roles: all lost (diary); prof-lokinfer
   lines found precise::tanh = half the up kernel -> one-exp relu2c kept (0.721 -> 0.714 of MLX at 512). Tests 58 +
   model test 3 passed.
+- 22:45-23:05 MN5.13 gate cells: q8 options raced in one process (explicit set, then the candidate on all 14 Q8_0
+  cells at 512 / 1024): f16.q8_splitk 1024 + f16.q8_splitk_small_n 128 into MN5_OPTIONS; gated_norm vectorized
+  (lk_mn5_gated_norm64_v: 16 lanes per group, float4 / half4 loads, fast exp): 111.9 -> 19.1 us at 1024. Tests 58 +
+  model test passed; L1 record 23:05: 73 / 82 <= 0.90.
