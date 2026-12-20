@@ -164,3 +164,14 @@ def test_pos_ln(t, splits):
         input_types=[f32t(t, 768), f16t(G, k * cg, cg), f32t(k), f32t(768), f32t(768), f32t(768)],
         options={"w2v.pos_splits": splits} if splits else {})
     assert rel_err(m(h, v, sc, pb, lg, lb), y) < 2e-5
+
+
+@pytest.mark.parametrize("n", [400, 2047, 2049, 16000, 160000, 480000, 600000])
+def test_normalize_mt(n):
+    """The many-threadgroup normalization (1 to 256 threadgroups; > 256 x 2048 samples: grid-stride) vs float64."""
+    r = np.random.default_rng(n)
+    x = (r.standard_normal(n) * 0.05 + 0.01).astype(np.float32)
+    xd = x.astype(np.float64)
+    want = (xd - xd.mean()) / np.sqrt(xd.var() + 1e-7)
+    m = lk.compile(lambda a: lk.ops.to_cpu(F.w2v_normalize_mt_f32_gpu(GPU(a), 1e-7)), input_types=[f32t(n)])
+    assert rel_err(m(x), want) < 1e-5

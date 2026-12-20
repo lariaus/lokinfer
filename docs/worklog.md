@@ -2997,3 +2997,8 @@ Night (phone back, autonomous):
   record 3 (2 rounds, pressure 0, tight rounds): 5 / 5 won 0.642 / 0.961 / 0.879 / 0.953 / 0.972 (MLX fastest ref
   at every case). Margins at 5 / 20 / 30 s are 3-5 %: next levers = GEMM structure (block-tiled threadgroup layout
   + simdgroup_load), input normalize.
+- 16:53-17:05 input normalize over many threadgroups (w2v_normalize_mt_f32_gpu: partial sums -> partial squared
+  deviations -> apply, G = min(256, N / 2048) threadgroups, partials in a 512-float scratch; the same two-pass
+  statistics): 20 s 0.233 -> 0.020 ms, 1 s 0.015 ms. Opt graph uses it (basic keeps the 1-threadgroup kernel). 205
+  model / op tests + 7 new normalize_mt tests pass. (Thermal pressure hit 2 at ~16:55 with no job running; back to 0
+  by 17:00.)

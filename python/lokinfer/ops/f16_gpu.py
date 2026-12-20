@@ -2479,6 +2479,18 @@ def _w2v_normalize(x, *, eps):
     return TensorType(f32, x.shape)
 
 
+@kernel_op("w2v_normalize_mt_f32_gpu", scratch=1)
+def _w2v_normalize_mt(x, *, eps):
+    check(isinstance(x.type, TensorType) and x.dtype is f32 and x.rank == 1, "x must be f32[N]")
+    return TensorType(f32, x.shape), TensorType(f32, [512])
+
+
+def w2v_normalize_mt_f32_gpu(x, eps=1e-7):
+    """w2v_normalize_f32_gpu over many threadgroups (the same two-pass statistics; per-threadgroup partials in a
+    512-float scratch)."""
+    return _w2v_normalize_mt(x, eps=_float(eps, "eps"))
+
+
 def w2v_normalize_f32_gpu(x, eps=1e-7):
     """The wav2vec2 processor's per-waveform normalization: (x - mean(x)) / sqrt(var(x) + eps) over f32[N] (population
     variance, f32 statistics, two passes) -> f32[N]."""

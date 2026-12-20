@@ -193,3 +193,6 @@ checkpoint weights are exactly f16-representable). Plan and status: docs/impl-no
   instruction histogram of every "small" kernel that runs far below its SOL before touching the big GEMMs.
 - Shipped conv0: exact divide (0.76 ms at 20 s; the reciprocal 0.38 ms broke two real-speech test cases, two-pass
   stats one). L2 record 3: 5 / 5 won (0.642 / 0.961 / 0.879 / 0.953 / 0.972).
+- Input normalize: one 1024-thread threadgroup at ~11 GB/s -> three dispatches over up to 256 threadgroups, each
+  re-reducing the <= 256 partials itself (no merge dispatch); 0.233 -> 0.020 ms at 20 s. Research: simd_sum then
+  threadgroup partials (llama.cpp SUM kernel, Metal reduction write-ups).

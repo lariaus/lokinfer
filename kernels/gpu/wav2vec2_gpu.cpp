@@ -51,6 +51,40 @@ void runNormalize(ExecCtx& ctx, const KernelArgs& a) {
   g.dispatchThreadgroups(psoOf(a), 1, 1, 1, 1024, 1, 1);
 }
 
+// w2v_normalize_mt: ptrs x, y, scratch. ints x(N), y(N), scratch(512); floats eps. Three dispatches (partial sums,
+// partial squared deviations, apply) over G = min(256, ceil(N / 2048)) threadgroups of 256 threads.
+struct NormMtState {
+  MTL::ComputePipelineState* pso[3];
+};
+Status prepareNormMt(PrepareCtx& pc, const Op&, void** state) {
+  auto* s = new NormMtState{};
+  for (int i = 0; i < 3; ++i)
+    if (!(s->pso[i] = pc.gpu->pipeline("lk_w2v_norm_mt" + std::to_string(i)))) {
+      delete s;
+      return Status::error("missing GPU kernel function lk_w2v_norm_mt" + std::to_string(i));
+    }
+  *state = s;
+  return Status::ok();
+}
+void destroyNormMt(void* s) { delete static_cast<NormMtState*>(s); }
+void runNormalizeMt(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t n = a.ints[0];
+  if (n == 0) return;
+  GpuContext& g = *ctx.gpu;
+  const uint32_t groups = u32(std::min<int64_t>(256, (n + 2047) / 2048));
+  const struct {
+    uint32_t n, g;
+    float eps;
+  } p{u32(n), groups, static_cast<float>(a.floats[0])};
+  const auto* st = static_cast<const NormMtState*>(a.state);
+  for (int stage = 0; stage < 3; ++stage) {
+    g.beginDispatch();
+    for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
+    g.bindParams(3, &p, sizeof p);
+    g.dispatchThreadgroups(st->pso[stage], groups, 1, 1, 256, 1, 1);
+  }
+}
+
 // w2v_conv1d: ptrs x, w, b, out. ints x(L, Ci) 0-1, w(Co, Cg, K) 2-4, b(Co) 5,
 // out(Lo, Co) 6-7, then the attrs groups 8, pad 9, stride 10, trim 11.
 void runConv(ExecCtx& ctx, const KernelArgs& a) {
@@ -624,6 +658,7 @@ constexpr char kPosReduceLn[] = "lk_w2v_pos_reduce_ln";
 
 void registerGpuWav2vec2Kernels() {
   registerKernel({"w2v_normalize_f32_gpu", Device::Gpu, preparePso<kNormalize>, runNormalize, destroyPso});
+  registerKernel({"w2v_normalize_mt_f32_gpu", Device::Gpu, prepareNormMt, runNormalizeMt, destroyNormMt});
   registerKernel({"w2v_conv1d_f32_gpu", Device::Gpu, preparePso<kConv>, runConv, destroyPso});
   registerKernel({"w2v_layernorm_f32_gpu", Device::Gpu, preparePso<kLayerNorm>, runLayerNorm, destroyPso});
   registerKernel({"w2v_gelu_f32_gpu", Device::Gpu, preparePso<kGelu>, runGelu, destroyPso});

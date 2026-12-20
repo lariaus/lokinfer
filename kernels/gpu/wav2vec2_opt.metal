@@ -75,6 +75,59 @@ kernel void lk_w2v_conv0_stats_t(const device float* x [[buffer(0)]], const devi
 template [[host_name("lk_w2v_conv0_stats_k10s5")]] kernel void lk_w2v_conv0_stats_t<10, 5>(
     const device float*, const device float*, device float*, device float*, constant LkW2vConv0Params&, uint, uint, uint);
 
+// ---- the processor's normalization over many threadgroups (W2V.12; the basic kernel is one 1024-thread threadgroup
+// at ~11 GB/s): the same two-pass statistics (sum -> mean, then sum of squared deviations), with per-threadgroup
+// partials in scratch[2 G]. Every threadgroup re-reduces the G <= 256 partials itself (no merge dispatch). Stage 0:
+// partial sums; stage 1: mean, partial squared deviations; stage 2: mean / den, y = (x - mean) / den.
+struct LkW2vNormMtParams {
+  uint n, g;
+  float eps;
+};
+inline float lk_w2vo_tgsum(float s, threadgroup float* sh, uint sg, uint lane) {
+  s = simd_sum(s);
+  if (lane == 0) sh[sg] = s;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float t = 0.0f;
+  for (uint k = 0; k < 8; ++k) t += sh[k];  // 256 threads = 8 simdgroups
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  return t;
+}
+template <uint STAGE>
+kernel void lk_w2v_norm_mt(const device float* x [[buffer(0)]], device float* y [[buffer(1)]],
+                           device float* part [[buffer(2)]], constant LkW2vNormMtParams& p [[buffer(3)]],
+                           uint tg [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]],
+                           uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+  threadgroup float sh[8];
+  const uint stride = p.g * 256;
+  if (STAGE == 0) {
+    float s = 0.0f;
+    for (uint i = tg * 256 + lid; i < p.n; i += stride) s += x[i];
+    s = lk_w2vo_tgsum(s, sh, sg, lane);
+    if (lid == 0) part[tg] = s;
+    return;
+  }
+  const float mean = lk_w2vo_tgsum(lid < p.g ? part[lid] : 0.0f, sh, sg, lane) / float(p.n);
+  if (STAGE == 1) {
+    float q = 0.0f;
+    for (uint i = tg * 256 + lid; i < p.n; i += stride) {
+      const float d = x[i] - mean;
+      q = fma(d, d, q);
+    }
+    q = lk_w2vo_tgsum(q, sh, sg, lane);
+    if (lid == 0) part[p.g + tg] = q;
+    return;
+  }
+  const float var = lk_w2vo_tgsum(lid < p.g ? part[p.g + lid] : 0.0f, sh, sg, lane) / float(p.n);
+  const float den = sqrt(var + p.eps);
+  for (uint i = tg * 256 + lid; i < p.n; i += stride) y[i] = (x[i] - mean) / den;
+}
+#define LK_W2V_NORM_MT(S)                                                                                             \
+  template [[host_name("lk_w2v_norm_mt" #S)]] kernel void lk_w2v_norm_mt<S>(                                         \
+      const device float*, device float*, device float*, constant LkW2vNormMtParams&, uint, uint, uint, uint);
+LK_W2V_NORM_MT(0)
+LK_W2V_NORM_MT(1)
+LK_W2V_NORM_MT(2)
+
 // ---- merge the chunks' (mean, M2) per channel (Chan's pairwise update, chunks in order) -> affine[3, C] = (mean,
 // g / sqrt(var + eps), b), population variance over the l0 rows. One thread per channel.
 struct LkW2vGnMergeParams {

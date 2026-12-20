@@ -208,7 +208,7 @@ def _graph_opt(sd: dict, wave):
     import lokinfer as lk
     F, T, K = lk.ops.f16_gpu, lk.ops, lk.ops.kokoro_gpu
     c = _consts(sd)
-    x = F.w2v_normalize_f32_gpu(wave, CFG.norm_eps)
+    x = F.w2v_normalize_mt_f32_gpu(wave, CFG.norm_eps)  # W2V.12: many threadgroups (the basic one: 1)
     y, st = F.w2v_conv0_stats_f32_gpu(x, c("conv0.w"), stride=CFG.conv_stride[0])
     x = F.w2v_gn_gelu_f32_gpu(y, F.w2v_gn_affine_f32_gpu(y, st, c("gn.g"), c("gn.b"), CFG.eps))
     for i in range(1, 7):
