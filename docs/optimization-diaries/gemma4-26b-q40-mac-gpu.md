@@ -742,3 +742,9 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   us both orders); in the forward (sliding layers' median, 4 alternating pairs) 43.9-49.5 vs 44.2-50.2 us: noise.
   Deleted. Note: a chained attention cell keeps its 8.4 MB of K / V in the SLC; DRAM-locality changes need the
   in-graph profile (single forward profiles swing +-3 us per layer: alternate several pairs).
+- 2026-12-20 09:44-09:49 the dense MLP as a shared expert beside the routing (vLLM runs the shared expert in parallel
+  with the routed path; our runtime puts a barrier before every dispatch unless a kernel opts out): one op issuing the
+  router logits and the dense gate_up GEMV with no barrier between them, then the top k; the routed experts' gate_up
+  as its own dispatch (bit-identical, 6 tests). ffn 1 (CHAIN 96, WARM_S 6, both orders): 149.3 / 147.6 -> 152.3 /
+  152.7 us. Splitting the 25 MB gate_up grid in two costs a dispatch boundary and the waves the dense and expert
+  threadgroups shared, more than hiding the 8.7 us logits saves. Deleted.

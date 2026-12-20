@@ -2898,3 +2898,4 @@ Night (phone back, autonomous):
 - 09:11-09:17: L2 decode round 3 / 3 won (C=128 0.819, 1023 0.840, 8319 0.845; opening pairs 0.665 / 0.754 / 0.718; heavy in-round drift on our closing run). Research agent on sliding decode attention returned (llama.cpp vec kernel 32 workgroups, MLX 2-pass 64 interleaved blocks, FlashInfer occupancy-sized splits).
 - 09:17-09:33: sliding decode attention with interleaved keys (key j -> split j % S): ties chained (4 cells, both orders) and in-graph (4 alternating profile pairs) -> deleted.
 - 09:28-09:43: L3 re-recorded (session 2026-12-20T09-28-15): #1 6 / 6 vs the best per scenario, TTFT 1.27x, TPOT 1.40x (geomean); unchanged within noise vs 08:08. Loop back to L1.
+- 09:44-09:49: router logits beside the dense gate_up GEMV (no barrier), experts gate_up apart: ffn 1 +3..5 us -> deleted.
