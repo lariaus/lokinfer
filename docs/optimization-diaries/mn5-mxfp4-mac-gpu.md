@@ -86,3 +86,16 @@ Out-of-core MoE: trunk 5.45 GB resident, 47.9 GB of MXFP4 experts streamed from 
 - Medium decode (45 tokens after the 1852-token prompt), prefetch on / off: wall 93.2 / 102.8 ms per token, read wait
   27.2 / 32.7 ms, GPU 49 / 54 ms. Prefetch precision in decode ~68 % (88 prefetch reads, 42 misses left per token).
   Prompt: 10.8 / 12.4 s. Decode is now SSD-bandwidth-bound (~88 slot reads x 3.3 MB per token without prefetch).
+
+## 2026-12-20: host-RAM second expert level
+
+- Policy first: replayed the goldens' routes (layer-cyclic access) with LRU vs a SpecMD-style "least stale" policy
+  (arXiv 2602.03921: evict experts not used in this pass, by layer position): at 4.9 / 8 / 11 GB LRU 88 / 73 / 61
+  misses per token, least-stale (just-processed layers first) 91 / 74 / 61, the forward variant 111 / 78 / 62. LRU
+  stays; capacity is the lever.
+- Exclusive host level (numpy buffer, HOST_GB = 6): an evicted GPU slot is copied to a host slot on the reader thread
+  (before the new read lands in it), a host hit is a 3.3 MB copy instead of an SSD read. Ordering without locks: every
+  job waits only on earlier-submitted jobs (the demotion that last wrote its host slot), so the FIFO reader pool cannot
+  deadlock; promoted host slots are reused only after their copy is done.
+- Medium decode: 94.2 -> 78.8 / 79.0 ms per token (read wait 27.4 -> 18.9 ms, GPU 50 -> 44 ms). Host 4 GB: 84.2;
+  9 GB: 113.6 (memory pressure next to the 11 GB GPU budget). Model test digits identical.

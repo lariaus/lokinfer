@@ -271,7 +271,8 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       buffer per call + graphs cut at host syncs: medium decode ~108 ms per token. 20:26: decode expert kernels
       (25 -> 9 ms per token). 20:41: grouped MXFP4 expert GEMM for prefill: 1024-token chunk 14.6 -> 6.7 s (experts
       9.7 -> 0.72 s; now SSD-bound). 20:45: expert prefetch one block ahead: decode 102.8 -> 93.2 ms per token, prompt
-      12.4 -> 10.8 s. Next: bounded host-RAM second cache level (decode is SSD-bound), Q8 GEMV fusions, lm_head)
+      12.4 -> 10.8 s. 20:51: host-RAM second expert level (6 GB): decode 94 -> 79 ms per token. Next: Q8 GEMV fusions,
+      lm_head, decode expert kernel bandwidth, host overhead (57 calls per token))
       Search online first: llama.cpp fusion of mul_mv_id + add, MLX fused gated delta, FLA fused recurrent, DSA kernels.
 - [ ] MN5.13 L1: every kernel at every shape vs MLX / llama.cpp test-backend-ops (step 11)
       Search online first: per losing kernel: the reference kernel source + issues.

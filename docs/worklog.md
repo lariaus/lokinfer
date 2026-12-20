@@ -3076,3 +3076,5 @@ Night (phone back, autonomous):
   model test 3 / 3.
 - 20:41-20:45 MN5.11: expert prefetch one MoE block ahead (next router on this block's input): medium decode
   102.8 -> 93.2 ms per token, prompt 12.4 -> 10.8 s; model test 3 / 3 (digits identical).
+- 20:45-20:51 MN5.11: replacement-policy replay (LRU = least-stale, capacity is the lever); exclusive host-RAM second
+  expert level (6 GB): medium decode 94.2 -> 78.8 ms per token; model test 3 / 3 (digits identical).

@@ -168,3 +168,12 @@ the test harness's conveniences) costs minutes to hours at 4 GB. Read this befor
   ([correctness-testing.md](correctness-testing.md), "Model-level f16 rules"). Check that a rule has power with
   injected faults (weight noise at bf16 precision, a wrong RoPE θ) before trusting it.
 - No model-level E2E on the basic kernels for big models (hours): the basic kernels are proven by their op tests.
+
+### Host-RAM second level for streamed experts (unified memory)
+
+When the GPU pool is capped (the submit cliff above), an exclusive host-memory level behind it still pays: demote the
+GPU victim into a host slot on the reader thread before the new read overwrites it, promote host hits with a memcpy
+(~3 GB/s per thread is far above what the SSD gives per expert). Keep it bounded: an MN5 6 GB level cut decode 94 -> 79
+ms per token, 9 GB made it slower (113 ms) from memory pressure. Replay the routing traces before picking a policy: with
+layer-cyclic access LRU matched a layer-aware "least stale" policy; only capacity moved the miss count.
+
