@@ -3053,3 +3053,8 @@ Night (phone back, autonomous):
   (string length read after take() moved pos): 8-block GGUF 9.34 GB, tensors byte-equal. Cache simulation
   (bench/models/mn5_cache_sim.py): LRU 0.75 / 0.81 decode hit rate at 8 / 12 GB (~70 / ~54 misses per token);
   frequency decay no better on these traces.
+- 20:50-21:45 MN5.6 + MN5.10 start: llama.cpp L1 reference at the exact graph shapes (test-export-graph-ops on the
+  8-block GGUF -> 199 ops; test-backend-ops perf -> bench/models/mn5_l1_llamacpp.py JSON, 197 timed). Decode profile:
+  1064 ms per token, 78 ms of kernels. Cause: GPU submit cliff past ~12.5 GB allocated + 3.9 GB of per-executable
+  arenas. One compile_multi model + pool from a 12 GB budget: ~190 ms per token; model test 3 / 3 in 177 s (was 378).
+  Docs: big-models.md "GPU submit cliff", details pitfall 34, guide-details tip, diary mn5-mxfp4-mac-gpu.md.

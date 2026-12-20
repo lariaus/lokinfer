@@ -1340,3 +1340,8 @@ threadgroup).
 - Larger per-simdgroup tiles do not help when the fragment loads are scalar per lane (48x48 2x2: -10..-37 %); fewer
   barriers per MMA did (K 32 per barrier on a 32x64 2x2 tile: -3..-6 % at M 500-1500). Check the disassembly for
   paired threadgroup loads before planning a simdgroup_load rewrite.
+- Out-of-core MoE (MN5, 2026-12-20): before touching kernels, compare GPU busy time per token with wall time
+  (`gpu_record_cb_times`). Decode was 1064 ms with 78 ms of kernels: on the Mac every command-buffer submit costs
+  ~7 ms more once the GPU allocation passes ~12.5 GB (32 GB machine), and 70 separately compiled graphs each held a
+  private arena (3.9 GB). One `lk.compile_multi` model (one arena) + an expert pool sized to a measured GPU budget:
+  190 ms per token, 5.6x, no kernel touched. Size every cache from that budget, not from free RAM.

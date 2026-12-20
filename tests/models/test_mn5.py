@@ -15,7 +15,7 @@ the normal noise of any f16 run, not an exception):
   the rows with flipped picks (medium: RMS 0.45 at 7 flipped picks, clean rows 0.01-0.07; median 0.009 / 0.061 / 0.054
   for short / medium / long, max 0.09 / 0.45 / 0.22). The prompt's flipped picks also move the GDP / DSA states, so
   clean rows of a long context sit above the short case.
-Mac GPU only; the expert file + 10 GB slot pool. Slow (minutes): one Mn5 instance for every case."""
+Mac GPU only; the expert file + the default slot pool (models/mn5/model.py GPU_BUDGET_GB). Slow (minutes): one Mn5 instance for every case."""
 import sys
 from pathlib import Path
 
@@ -42,7 +42,7 @@ def model():
     if not (fold.ROOT / "DONE").exists():
         pytest.skip("no MN5 fold (python -m models.mn5.fold)")
     from models.mn5 import model as M
-    return M.Mn5(cache_gb=10, capacity=4096)
+    return M.Mn5(capacity=4096)
 
 
 def _golden(case):

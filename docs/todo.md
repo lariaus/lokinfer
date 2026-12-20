@@ -240,7 +240,8 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       output on the golden prompts (second correctness check); test-backend-ops perf for L1; truncated GGUF for L2;
       MLX ops for L1 (mlx-lm PR model for L2 if it runs)
       (llama.cpp 3b72f5d built, greedy goldens done in MN5.5; 19:20 bench/models/mn5_truncate_gguf.py: 8-block GGUF
-      9.34 GB, 196 tensors byte-equal to the source; llama.cpp load check + test-backend-ops shapes next)
+      9.34 GB, 196 tensors byte-equal to the source; loads in llama.cpp; L1 ops exported (199) + timed by
+      bench/models/mn5_l1_llamacpp.py; MLX op refs still open)
       Search online first: llama.cpp docs/moe-cache.md + flags, test-backend-ops perf mode, gguf-py truncation
       (gguf_new_metadata / writer), MLX mxfp4 quantized ops.
 - [x] MN5.7 expert streaming design + SSD measurements (pread throughput by queue depth / size, F_NOCACHE, cache hit
@@ -259,6 +260,8 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       agreement >= 97 %, clean-row RMS <= 0.12, any row <= 0.6, median <= 0.08; rerun: 3 / 3 pass, 6 min)
       Search online first: docs/correctness-testing.md thresholds for 4-bit MoE, llama.cpp perplexity / KL tools.
 - [ ] MN5.10 expert cache + streaming implementation (lossless; resident trunk; slot cache; parallel preads; overlap)
+      (21:45: one compile_multi model + pool from a 12 GB GPU budget (submit cliff): decode 1064 -> 190 ms / token.
+      Next: router fused into the previous block's graph, 4-thread preads, reads overlapped with the mixer)
       Search online first: survey section 3 (engines), dispatch_io vs pread pools on macOS, Metal shared-storage buffers
       over host memory (newBufferWithBytesNoCopy).
 - [ ] MN5.11-12 fused kernels plan + implementation (steps 9-10)

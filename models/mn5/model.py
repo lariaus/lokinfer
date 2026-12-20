@@ -1,7 +1,7 @@
 """Mistral 5 Nano (NemoChonk-Nano-95B-A7B MXFP4 GGUF) on lokinfer, Mac GPU, experts streamed from the SSD
 (docs/impl-notes/mn5-port-plan.md).
 
-    m = Mn5(cache_gb=10, capacity=4096)      # trunk resident (memory-mapped fold), expert slot pool on the GPU
+    m = Mn5(capacity=4096)                   # trunk resident (memory-mapped fold), expert slot pool on the GPU
     logits = m.forward(ids, pos)             # f32[1, V] for the last row; updates the GDP / DSA states
     toks = m.greedy(ids, 32)
 
@@ -32,6 +32,12 @@ from models.mn5 import fold as FOLD  # noqa: E402
 EPS = 1e-5
 TOPK = 2048
 F_NOCACHE = 48  # fcntl: bypass the unified buffer cache (macOS)
+# Total GPU allocation (trunk + expert pool + states + arena) to stay under. Measured on the M2 Max 32 GB (2026-12-20):
+# past ~12.5 GB allocated, every command-buffer submit costs ~7 ms more in the kernel driver (the GPU idles between
+# buffers; decode 190 -> 850 ms per token at 12.3 -> 13.3 GB). macOS exposes no value for it (iogpu.dynamic_lwm), so
+# the budget is a measured constant; docs/big-models.md "GPU submit cliff".
+GPU_BUDGET_GB = 12.0
+OTHER_GB = 0.6  # states + arena high-water mark (1024-token prefill chunk) + kernel side buffers, measured 0.55
 
 
 def load_trunk() -> dict:
@@ -95,7 +101,8 @@ class ExpertCache:
 
 
 class Mn5:
-    def __init__(self, cache_gb: float = 10.0, capacity: int = 4096, options: dict | None = None):
+    def __init__(self, cache_gb: float | None = None, capacity: int = 4096, options: dict | None = None):
+        """cache_gb: expert slot pool size; default = what fits GPU_BUDGET_GB next to the trunk."""
         import lokinfer as lk
         from models.mn5 import reference_gguf as R
         self.lk = lk
@@ -110,10 +117,14 @@ class Mn5:
         self.moe_index = {b: i for i, b in enumerate(self.moe)}
         self.capacity = capacity
         self.options = options or {}
+        if cache_gb is None:
+            cache_gb = GPU_BUDGET_GB - OTHER_GB - sum(np.asarray(v).nbytes for v in self.sd.values()) / 1e9
         self.cache = ExpertCache(max(64, int(cache_gb * 1e9) // FOLD.SLOT))
         self._c: dict = {}
         self._exe: dict = {}
+        self._specs = None
         self.reset()
+        self._build()
 
     # --- state -------------------------------------------------------------------------------------------------------
     def reset(self):
@@ -135,9 +146,33 @@ class Mn5:
 
     # --- graphs ------------------------------------------------------------------------------------------------------
     def _compile(self, key, fn, types):
-        if key not in self._exe:
-            self._exe[key] = self.lk.compile(fn, input_types=types, options=self.options)
+        """While building: record the entry; afterwards: the compiled entry."""
+        if self._specs is not None:
+            self._specs[key] = (fn, types)
+            return None
         return self._exe[key]
+
+    @staticmethod
+    def _entry_name(key) -> str:
+        return key if isinstance(key, str) else f"{key[0]}_{key[1]}"
+
+    def _build(self):
+        """Every graph as one multi-entry model (docs/compiler.md "Multiple entry points"): one init, constants bound once
+        and ONE arena pool for all ~70 graphs. Separate executables each held their own grow-only arena (the Q8_0 GEMM's
+        f16 weight scratch is ~100 MB per block): 3.9 GB of arenas, which pushed the GPU allocation past the ~13 GB where
+        every command-buffer submit turned slow (docs/big-models.md)."""
+        self._specs = {}
+        self._embed()
+        for i in range(self.n_layer):
+            if i in self.moe_index:
+                self._router(i)
+            self._block(i)
+        self._head()
+        specs, self._specs = self._specs, None
+        names = {self._entry_name(k): k for k in specs}
+        m = self.lk.compile_multi({n: specs[k] for n, k in names.items()}, options=self.options)
+        first = next(iter(names))
+        self._exe = {k: (m if n == first else m.entry(n)) for n, k in names.items()}
 
     def _streams_t(self):
         lk = self.lk

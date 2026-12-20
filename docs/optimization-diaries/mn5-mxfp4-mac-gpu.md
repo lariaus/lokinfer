@@ -1,0 +1,24 @@
+# Mistral 5 Nano (NemoChonk-Nano-95B-A7B MXFP4 GGUF), Mac GPU (M2 Max 32 GB)
+
+Out-of-core MoE: trunk 5.45 GB resident, 47.9 GB of MXFP4 experts streamed from the SSD into a GPU slot pool
+(docs/impl-notes/mn5-port-plan.md). Entries newest last.
+
+## 2026-12-20: basic model, first measurements
+
+- Correctness first (tests/models/test_mn5.py): large-RMS rows = router near-tie flips. 98.7 % of expert picks equal
+  the f64 reference, and rows with no flipped pick sit at RMS 0.01-0.07, so the test gates on route agreement and
+  clean-row RMS.
+- SSD (bench/models/mn5_ssd_bench.py): 6.6 GB/s with 2-4 reader threads, 4.7 single; 50 slots in 25.5 ms.
+- Cache (bench/models/mn5_cache_sim.py): LRU decode hit rate 0.73-0.75 at 8 GB, 0.80-0.83 at 12 GB; a
+  frequency-decayed score was no better.
+- Decode 1064 ms per token, but GPU kernels only 78 ms (executable profile) and GPU busy 93 ms of a 1141 ms span
+  (`gpu_record_cb_times`). `sample` showed Metal's submission thread in the kernel driver. Micro-test: a tiny op's
+  call stays at 0.15 ms with 12 GB of extra GPU buffers and costs 0.9 ms at 14 GB. MN5 allocated 15.8 GB with a 6 GB
+  pool: trunk 5.45 + pool + 3.9 GB of private arenas (70 graphs, each with its own grow-only arena holding the Q8_0
+  GEMM's f16 weight scratch).
+  - One `lk.compile_multi` model for all 70 graphs: 10.4 -> 6.8 GB (1 GB pool).
+  - Pool sized to a 12 GB total budget (`GPU_BUDGET_GB`): 6 GB pool -> 190 ms per token; 7 GB pool -> 850 ms (cliff).
+  - Result: 1064 -> ~190 ms per token (5.6x) with no kernel change.
+- Next levers (MN5.10): readers in a 4-thread pool (6.6 vs 4.7 GB/s), reads overlapped with the mixer (the router
+  input is the pre-mixer stream), fewer command buffers per token (142 now: the router graph + the block graph per MoE
+  block), then the kernels: router 19 ms (one 512-thread group per token), Q8_0 GEMVs 19 ms, expert up / down 26 ms.

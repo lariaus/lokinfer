@@ -5274,6 +5274,12 @@ the measured ceilings. What the Llama 3 port learned the hard way:
     and stayed there, the reference too; short series broken by any ~20 % idle (sensor reads!) never see it. Sustained
     decode time is then set by energy per token: compare kernels at the capped clock as well, and never trust a
     "fast" series that had idle in it. (c) After a reboot, check PATH (cmake) before trusting an empty result table.
+34. **Out-of-core model: GPU time per token far below wall time -> check the submit cost before the kernels
+    (2026-12-20, MN5).** Decode was 1064 ms per token with 78 ms of kernels: past ~12.5 GB of GPU allocation each
+    command-buffer submit cost ~7 ms in the driver (docs/big-models.md "GPU submit cliff"), and 70 separately compiled
+    graphs held 3.9 GB of private arenas. One `compile_multi` model + an expert pool sized to the measured budget:
+    190 ms per token. Tools: `gpu_record_cb_times` (busy vs span), `gpu_counts` (buffers / residency commits per
+    token), `sample PID`.
 24. **A phone test run that sits in `sock_recv` with ~0 CPU: FIRST check the transport** (`xcrun devicectl device info
     details --device UDID | grep 'Transport Type'`): `localNetwork` = Wi-Fi only, no USB cable -> plug it in (2026-12-03: an
     hour of server debugging; scripts/ios_deploy.sh now refuses wireless). Then it is a server-side stall: check the phone

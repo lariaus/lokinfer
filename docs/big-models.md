@@ -70,6 +70,18 @@ the test harness's conveniences) costs minutes to hours at 4 GB. Read this befor
 - **Heat drifts GPU timings ~10 % between separate runs**: only alternating A/B runs (A B A B, same process or back
   to back) decide small changes. The kernel bench reuses its weights from the 48 MB SLC: judge DRAM-bound kernels
   (decode GEMVs) in-model, not there.
+- **GPU submit cliff (Mac, measured 2026-12-20, M2 Max 32 GB).** Past ~12.5 GB of GPU allocation
+  (`MTLDevice.currentAllocatedSize`, i.e. `lk._lokinfer.gpu_allocated_bytes()`), every command-buffer submit pays
+  ~1-7 ms in the kernel driver (Metal's submission thread sits in `submitCommandBuffers` -> IOKit trap; the GPU idles
+  between buffers). Micro-test: a 0.15 ms op stays at 0.15 ms with 12 GB of extra buffers and goes to 0.9 ms at 14 GB;
+  MN5 decode (142 command buffers per token) went 190 -> 850 ms per token from 12.3 to 13.3 GB. No residency-set
+  commits, no memory pressure, 13 GB free: it is not paging. macOS exposes no value for the threshold
+  (`iogpu.dynamic_lwm = 1`, `iogpu.wired_lwm_mb = 0`); raising it needs root sysctls, so a model must fit its budget
+  instead. Find it with `gpu_record_cb_times` (GPU busy vs span per token) and `sample PID` (driver time), size
+  caches from a measured budget (models/mn5/model.py `GPU_BUDGET_GB`), and keep the command buffers per token low.
+- **Many executables = many arenas.** Each separately compiled graph keeps its own grow-only arena (the Q8_0 GEMM's f16
+  weight scratch is ~100 MB per block): MN5's 70 graphs held 3.9 GB. Compile them as one `lk.compile_multi` model
+  (one arena pool for all entries): 10.4 -> 6.8 GB.
 - **iPhone Low Power Mode** throttles CPU / GPU (iOS can switch it on at low battery): the iPhone bench refuses to time
   with it on, and the dashboard never lets an LPM row replace a faster full-power one. Keep the phone charged.
 - **iPhone**: Auto-Lock **Never** (a locked phone can't launch LokiHost; `devicectl` says "could not be, unlocked");
