@@ -1244,3 +1244,14 @@ Tests that load an exported package must re-export it first (2026-12-20). A pack
 its export time; a test that only exports when the folder is missing keeps testing the old options after every tuning
 change. A numerics-changing default then "passes" the slow tier and fails on the next fresh export (here: a prefill
 change flipped a decode router near-tie in a greedy golden). Re-export once per test process, in a subprocess.
+
+Compare option arms at the same position of a recording (2026-12-20). Several arms raced one after the other in one
+GPU-time recording drift: the later arms ran on a lower sustained clock (the reference 227 -> 270 us, ours 152 -> 165
+us on one decode cell), and because the two engines do not slow down equally, the ratio of a late arm looked like a
+10 % win. Rotate the arm order (or race each arm first in its own short recording) and compare absolute times taken
+at the same position before believing a ratio.
+
+Judge a numerics change by its op error first (2026-12-20). A kernel path that changes rounding (here: single-row
+experts on f32 GEMVs instead of half-weight MMA tiles) moves which router near-ties flip, and the model-level KL over
+a few dozen rows then swings by up to 3x between equally accurate settings. Measure the op against f64 on real inputs
+first (the new path was slightly more accurate), then let the unchanged model gates decide between the settings.
