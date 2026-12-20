@@ -269,8 +269,10 @@ class Mn5:
                 shared = self._q80(F.mn5_relu2c_f16_gpu(self._q80(f, p + "ffn_up_shexp.weight")), p + "ffn_down_shexp.weight")
                 z = self._q80(sc, p + "ffn_latent_down.weight")
                 sl = lk.ops.to_gpu(slots)
-                h = F.mn5_moe_up_f16_gpu(z, pool, sl)
-                y = F.mn5_moe_down_f16_gpu(h, pool, sl, wts)
+                up, down = ((F.mn5_moe_up_f16_gpu, F.mn5_moe_down_f16_gpu) if self.basic else
+                            (F.mn5_moe_up_opt_f16_gpu, F.mn5_moe_down_opt_f16_gpu))
+                h = up(z, pool, sl)
+                y = down(h, pool, sl, wts)
                 lat = F.mn5_rmsnorm_f32in_gpu(y, self.c(p + "ffn_routed_norm.weight"), EPS)
                 u = F.gemm_add_q80_opt_f16_gpu(lat, self.c(p + "ffn_latent_up.weight.q"),
                                                self.c(p + "ffn_latent_up.weight.s"), shared)

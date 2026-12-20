@@ -3067,3 +3067,5 @@ Night (phone back, autonomous):
   gated delta prefill). Optimized router kernels + 9 op tests (36 / 36); router 18.9 -> 2.9 ms per token. Decode
   drifted 79 -> 190 ms: the submit cliff moves; gpu.early_commit = 0 (174 -> 112 ms) and graphs cut only at host syncs
   (57 calls per token, 108 ms). Model test 3 / 3. Fixed wrong clock times in this session's worklog / todo entries.
+- 20:45-20:58 MN5.11: decode expert up / down kernels (LUT-free MXFP4): 25 -> 9 ms GPU per token; 42 / 42 op tests,
+  model test 3 / 3.

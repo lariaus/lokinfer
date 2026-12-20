@@ -300,6 +300,33 @@ void runRouterTopk(ExecCtx& ctx, const KernelArgs& a) {
   g.dispatchThreadgroups(psoOf(a), u32((t + 3) / 4), 1, 1, 128, 1, 1);
 }
 
+// moe_up_opt / moe_down_opt: the basic operands; T <= 8: the decode kernels (mn5_opt.metal), else the basic ones
+void runMoeUpOpt(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0];
+  if (t == 0) return;
+  GpuContext& g = *ctx.gpu;
+  const auto* st = static_cast<const Pso2State*>(a.state);
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 4; ++i) bindArg(g, i, a, i);
+  if (t <= 8)
+    g.dispatchThreadgroups(st->few, 4096 / 16, u32(t * 10), 1, 256, 1, 1);
+  else
+    g.dispatchThreadgroups(st->many, 4096 / 8, u32(t * 10), 1, 256, 1, 1);
+}
+void runMoeDownOpt(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0];
+  if (t == 0) return;
+  GpuContext& g = *ctx.gpu;
+  const auto* st = static_cast<const Pso2State*>(a.state);
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
+  g.dispatchThreadgroups(t <= 8 ? st->few : st->many, 768 / 8, u32(t), 1, 256, 1, 1);
+}
+constexpr char kUpDec[] = "lk_mn5_moe_up_dec";
+constexpr char kDownDec[] = "lk_mn5_moe_down_dec";
+constexpr char kUpBasic[] = "lk_mn5_moe_up";
+constexpr char kDownBasic[] = "lk_mn5_moe_down";
+
 constexpr char kHcRead2[] = "lk_mn5_hc_read2";
 constexpr char kLogitsGemv[] = "lk_mn5_router_logits_gemv";
 constexpr char kLogitsMma[] = "lk_mn5_router_logits_mma";
@@ -337,6 +364,9 @@ void registerGpuMn5Kernels() {
   registerKernel({"mn5_router_logits_f32_gpu", Device::Gpu, preparePso2<kLogitsGemv, kLogitsMma>, runRouterLogits,
                   destroyPso2});
   registerKernel({"mn5_router_topk_f32_gpu", Device::Gpu, preparePso<kRouterTopk>, runRouterTopk, destroyPso});
+  registerKernel({"mn5_moe_up_opt_f16_gpu", Device::Gpu, preparePso2<kUpDec, kUpBasic>, runMoeUpOpt, destroyPso2});
+  registerKernel({"mn5_moe_down_opt_f16_gpu", Device::Gpu, preparePso2<kDownDec, kDownBasic>, runMoeDownOpt,
+                  destroyPso2});
   registerKernel({"mn5_moe_up_f16_gpu", Device::Gpu, preparePso<kMoeUp>, runMoeUp, destroyPso});
   registerKernel({"mn5_moe_down_f16_gpu", Device::Gpu, preparePso<kMoeDown>, runMoeDown, destroyPso});
   registerKernel({"mn5_rows_write_f16_gpu", Device::Gpu, preparePso<kRowsWrite>, runRowsWrite, destroyPso});

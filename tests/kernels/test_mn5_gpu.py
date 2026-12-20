@@ -175,19 +175,23 @@ def _slot_w(pool, s):
     return torch.from_numpy(dec(uq, us, 4096, 768)), torch.from_numpy(dec(dq, ds, 768, 4096))
 
 
-@pytest.mark.parametrize("t", [1, 3])
-def test_moe_up_down(t):
+@pytest.mark.parametrize("t", [1, 3, 8, 9])
+@pytest.mark.parametrize("opt", [False, True])
+def test_moe_up_down(t, opt):
+    """basic ops, and the _opt ones (decode kernels at T <= 8, the basic kernels above)."""
+    up, down = ((F.mn5_moe_up_opt_f16_gpu, F.mn5_moe_down_opt_f16_gpu) if opt else
+                (F.mn5_moe_up_f16_gpu, F.mn5_moe_down_f16_gpu))
     r = rng(t + 30)
     pool = _pool(r, 12)
     z = h16(r, t, 768)
     slots = r.integers(0, 12, size=(t, 10), dtype=np.int32)
     wts = _f32(r, t, 10, scale=0.1, mean=0.3)
-    h, _ = _run(lambda *xs: F.mn5_moe_up_f16_gpu(*xs), [z, pool, slots])
+    h, _ = _run(lambda *xs: up(*xs), [z, pool, slots])
     ws = {s: _slot_w(pool, s) for s in np.unique(slots)}
     ref_h = torch.stack([torch.stack([R.relu_clamp_sq(t64(z[i]) @ ws[int(slots[i, k])][0].T) for k in range(10)])
                          for i in range(t)]).reshape(t, 40960)
     check_f16(h, ref_h, extra=2.0 ** -16 * np.abs(ref_h.numpy()).max(), what="moe_up")
-    y, _ = _run(lambda *xs: F.mn5_moe_down_f16_gpu(*xs), [h, pool, slots, wts])
+    y, _ = _run(lambda *xs: down(*xs), [h, pool, slots, wts])
     hh = t64(h).reshape(t, 10, 4096)
     ref_y = torch.stack([sum(float(wts[i, k]) * (ws[int(slots[i, k])][1] @ hh[i, k]) for k in range(10))
                          for i in range(t)])

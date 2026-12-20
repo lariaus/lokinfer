@@ -2952,10 +2952,7 @@ def _mn5_pool(pool):
           and _static(pool.shape[1], "slot") == MN5_SLOT, f"pool must be u8[S, {MN5_SLOT}]")
 
 
-@kernel_op("mn5_moe_up_f16_gpu")
-def mn5_moe_up_f16_gpu(z, pool, slots):
-    """Routed experts, up + clamped relu^2: h[t, k] = relu2c(up_{slots[t, k]} z[t]) for z f16[T, 768], slots i32[T, 10]
-    (pool slot ids) -> f16[T, 10 * 4096]."""
+def _mn5_up_rule(z, pool, slots):
     _f16(z, rank=2)
     _mn5_pool(pool)
     _i32t(slots, "slots", 2)
@@ -2964,15 +2961,26 @@ def mn5_moe_up_f16_gpu(z, pool, slots):
     return TensorType(f16, [z.shape[0], 40960])
 
 
-@kernel_op("mn5_moe_down_f16_gpu")
-def mn5_moe_down_f16_gpu(h, pool, slots, wts):
-    """Routed experts, down + weighted sum: y[t] = sum_k wts[t, k] down_{slots[t, k]} h[t, k] -> f32[T, 768]."""
+@kernel_op("mn5_moe_up_f16_gpu")
+def mn5_moe_up_f16_gpu(z, pool, slots):
+    """Routed experts, up + clamped relu^2: h[t, k] = relu2c(up_{slots[t, k]} z[t]) for z f16[T, 768], slots i32[T, 10]
+    (pool slot ids) -> f16[T, 10 * 4096]."""
+    return _mn5_up_rule(z, pool, slots)
+
+
+def _mn5_down_rule(h, pool, slots, wts):
     _f16(h, rank=2)
     _mn5_pool(pool)
     _i32t(slots, "slots", 2)
     _f32t(wts, "wts", 2)
     check(_static(h.shape[1], "40960") == 40960, "h must be f16[T, 10 * 4096]")
     return TensorType(f32, [h.shape[0], 768])
+
+
+@kernel_op("mn5_moe_down_f16_gpu")
+def mn5_moe_down_f16_gpu(h, pool, slots, wts):
+    """Routed experts, down + weighted sum: y[t] = sum_k wts[t, k] down_{slots[t, k]} h[t, k] -> f32[T, 768]."""
+    return _mn5_down_rule(h, pool, slots, wts)
 
 
 @kernel_op("mn5_rows_write_f16_gpu", inout=[1])
@@ -3060,3 +3068,15 @@ def mn5_router_topk_f32_gpu(logits, bias, scale=3.16):
 def mn5_router_opt_f32_gpu(x32, w, bias, scale=3.16):
     """mn5_router_f32_gpu on the f32 router input (mn5_hc_read2_f32_gpu): logits + top-k."""
     return mn5_router_topk_f32_gpu(mn5_router_logits_f32_gpu(x32, w), bias, scale)
+
+
+@kernel_op("mn5_moe_up_opt_f16_gpu")
+def mn5_moe_up_opt_f16_gpu(z, pool, slots):
+    """mn5_moe_up_f16_gpu; T <= 8: the decode kernel (LUT-free MXFP4, 2 rows per simdgroup)."""
+    return _mn5_up_rule(z, pool, slots)
+
+
+@kernel_op("mn5_moe_down_opt_f16_gpu")
+def mn5_moe_down_opt_f16_gpu(h, pool, slots, wts):
+    """mn5_moe_down_f16_gpu; T <= 8: the decode kernel (one row per simdgroup over the 10 experts)."""
+    return _mn5_down_rule(h, pool, slots, wts)

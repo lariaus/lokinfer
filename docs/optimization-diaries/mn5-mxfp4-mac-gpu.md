@@ -49,3 +49,11 @@ Out-of-core MoE: trunk 5.45 GB resident, 47.9 GB of MXFP4 experts streamed from 
 - Graphs cut only at host syncs: "start" (embedding + blocks 0-2 + router 3), per MoE block a mixer graph and an FFN
   graph that also runs the following non-MoE blocks and the next router (or the head): 70 -> 57 calls per token,
   112 -> 108 ms. Now: GPU 58 ms, read wait 34 ms, host ~16 ms.
+
+## 2026-12-20: decode expert kernels
+
+- lk_mn5_moe_up_dec / lk_mn5_moe_down_dec (T <= 8; the op keeps the basic kernels above): LUT-free MXFP4 (E2M1 bits
+  shifted into an f16 = value x 2^-14, 2^14 folded into the E8M0 scale), half-blocks of 16 elements per lane step,
+  up = 2 rows per simdgroup (96 half-blocks over 32 lanes), down = one row per simdgroup across the 10 experts with
+  the routing weights. Per token: up 11.2 -> 5.0 ms, down 14.2 -> 4.0 ms (~95 / ~120 GB/s: room left). GPU busy per
+  token 58 -> 49 ms. Model test 3 / 3.
