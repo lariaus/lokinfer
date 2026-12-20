@@ -1255,3 +1255,9 @@ Judge a numerics change by its op error first (2026-12-20). A kernel path that c
 experts on f32 GEMVs instead of half-weight MMA tiles) moves which router near-ties flip, and the model-level KL over
 a few dozen rows then swings by up to 3x between equally accurate settings. Measure the op against f64 on real inputs
 first (the new path was slightly more accurate), then let the unchanged model gates decide between the settings.
+
+Sustained prefill is clock-managed on the Mac GPU (2026-12-20). A 256-token prefill of a 26B MoE took 253 ms on the
+first request and ~380 ms after 3-4 s of back-to-back requests, even with only 16 output tokens in between: the GPU
+clock settles from ~1.4 GHz to ~1.1 GHz at ~25 W under sustained compute (memory-bound decode barely moves, +9 %).
+So E2E TTFT of repeated requests measures the sustained clock; time a prefill candidate after a sustained warm-up,
+and when two variants tie at a fresh clock, prefer the one with fewer ALU instructions per token (less energy).

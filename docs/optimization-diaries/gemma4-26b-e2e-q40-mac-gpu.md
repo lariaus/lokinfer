@@ -96,3 +96,12 @@ references for now"). Forward pass: docs/models/gemma4-26b.md (its optimization 
   (0.639); TPOT 8.81-10.39 vs 12.60-14.79 ms. llama.cpp's round-2 process again slower on balanced (1322 -> 1474)
   and warm (139 -> 167), smaller than before. Page: "lokinfer #1 in 6 / 6", overall TTFT 1.33x vs the best per
   scenario (MLX on prompt-xl / prompt-long), TPOT ~1.4x.
+- 08:25-08:35 where answer-long's TTFT goes (scratch stage timer: tokenize / prefill / first token / emit per
+  request, ctx 8448, pipeline depth 1): tokenize ~1 ms, first token + emit < 0.1 ms; the 256-token prefill is 253 ms
+  on the first request and 360-383 ms from the 3rd-5th on. Same with 16 output tokens per request (253 -> 380 ms in
+  ~3.5 s of load), so it is not the decode's clock state: sustained compute load lowers the GPU clock (prof-lokinfer
+  power: 25.3 W, 1128 MHz average over 8 short requests; 16-17 W, ~1.0 GHz in decode-heavy runs; M2 Max max ~1.4 GHz;
+  die 55-58 C, no thermal warning). TPOT moves only +9 % (memory-bound). Consequences: back-to-back E2E TTFT is set by
+  the sustained clock, i.e. by energy per prefill as much as by cold-clock time, and llama.cpp pays the same. Kernel
+  races at a fresh clock can mis-rank variants that trade ALU work for bandwidth: race prefill candidates after a
+  sustained warm-up (LOKINFER_BENCH_WARM_S) and compare energy (W x time) too.

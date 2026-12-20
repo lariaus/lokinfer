@@ -2888,3 +2888,4 @@ Night (phone back, autonomous):
 - 07:47-07:56: moe.grouped_big at 51-256 rows: no gain; decode profile vs byte floors (attention 43 %, down + combine 65 %, gate_up 82 %, lm_head at the floor); new L1 cell g4asq (fused sliding decode attention) measured: 0.314 / 0.556 / 0.521 vs llama.cpp.
 - 07:50-07:59: decode down + combine K-split twin (4 shapes) built, 228 tests passed, raced in two arm orders: tie -> deleted; lesson on ARMS drift written into the diary.
 - 08:00-08:22: llama.cpp-only probe found the machine slow -> a stray CPU job of mine (100 % core, since 07:37) killed; L3 re-recorded clean (session 08-08-20): #1 6 / 6, TTFT 0.62-0.90 vs llama.cpp, TPOT ~0.70.
+- 08:24-08:36: answer-long TTFT anatomy: prefill 253 ms fresh -> ~380 ms after 3-4 s of sustained load (GPU ~1.1 GHz, 25 W), independent of decode length; finding written into the E2E diary + guide details; next: re-race prefill variants after a sustained warm-up.

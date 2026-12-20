@@ -282,6 +282,12 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       08:22 L3 re-recorded on a clean machine (session 2026-12-20T08-08-20): page "lokinfer #1 in 6 / 6", overall TTFT
       1.33x vs best; ours / llama.cpp TTFT 0.856 / 0.902 / 0.730 / 0.714 / 0.620 / 0.639, TPOT ~0.70. Thinnest:
       answer-long 0.902, chat-short 0.856 (short prefills: experts 52 % at 256 rows).
+      08:35 answer-long TTFT anatomy: all GPU prefill (tokenize ~1 ms); the 256-token prefill runs 253 ms fresh and
+      ~380 ms after 3-4 s of sustained load (GPU 1.4 -> ~1.1 GHz at ~25 W, also with 16-token decodes): TTFT is set by
+      the sustained clock. Next: re-race the prefill variants that lost at a fresh clock (BM 32 / 128 x 64 dense tiles,
+      fewer dequant instructions) after a sustained warm-up, and compare energy per prefill.
+      Search online first: Apple GPU DVFS / sustained clock under compute load (M2 Max), energy per FLOP of f16 vs f32
+      MMA accumulation on Apple GPUs.
       Open (parked): moe.single_max 3 vs the greedy golden. The forward-pass golden (ROUTER_TIE 2e-3) passes with it;
       the E2E greedy test checks only the diverging position's router gap (1e-3), not the earlier rows whose K / V
       feed it. Needed: a teacher-forced per-layer router-gap trace of medium up to token 31 for both settings.
