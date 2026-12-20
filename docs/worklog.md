@@ -2891,3 +2891,5 @@ Night (phone back, autonomous):
 - 08:24-08:36: answer-long TTFT anatomy: prefill 253 ms fresh -> ~380 ms after 3-4 s of sustained load (GPU ~1.1 GHz, 25 W), independent of decode length; finding written into the E2E diary + guide details; next: re-race prefill variants after a sustained warm-up.
 - 08:27-08:33: warm (6 s) re-race of the 128 x 64 dense tile at qkv / qkg 256 in both arm orders: still loses (1.04 vs 0.93-0.96).
 - 08:34-08:41: decode end-of-layer norm (moe_postnorm3_add_rms) with hoisted operand loads + fused a / b reduction, one-row calls only (moe.post_hoist 1): bit-identical, ffn 1 -1..-2 us in both orders; adopted.
+- 08:36-08:41: hoisted operand loads on moe_postnorm_add_rms2: tie in both arm orders -> deleted.
+- 08:41-08:50: decode profile per op (router 15 us = logits 8.7 + top k ~6.3); router top k folded into the gate_up grid, per simdgroup (+12 us) and per threadgroup (+5..8 us) at ffn 1 -> deleted.

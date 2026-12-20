@@ -294,6 +294,13 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       08:40 moe.post_hoist adopted (one-row calls: every operand loaded before the first barrier, the two post-norm
       sums in one float2 reduction; bit-identical, 209 MoE tests): ffn 1 151.9 -> 149.8 / 152.1 -> 151.2 us in both arm
       orders. Next: the same for moe_postnorm_add_rms2 (13 us).
+      08:41 the same hoist on moe_postnorm_add_rms2: tie in both arm orders (149.9 / 151.8 vs 151.0 / 150.6 us):
+      deleted (one barrier-separated phase less to hide). 08:44-08:50 router top k folded into the gate_up grid (one
+      dispatch fewer; the top-k dispatch measured at ~6.3 us of the router's 15 us): per simdgroup +12 us, per
+      threadgroup (shared, one barrier) +5..8 us at ffn 1 (decode is issue-bound: 704 redundant selections cost more
+      than the boundary). Deleted. Next: decode attention (53 us / layer in-graph, 43 % of its byte floor).
+      Search online first: llama.cpp kernel_flash_attn_ext_vec (nsg / nwg split, Gemma head 256 / 512), MLX
+      sdpa_vector_2pass, FlashDecoding++ (unified max), Apple GPU decode attention write-ups.
       Open (parked): moe.single_max 3 vs the greedy golden. The forward-pass golden (ROUTER_TIE 2e-3) passes with it;
       the E2E greedy test checks only the diverging position's router gap (1e-3), not the earlier rows whose K / V
       feed it. Needed: a teacher-forced per-layer router-gap trace of medium up to token 31 for both settings.

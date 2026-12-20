@@ -1261,3 +1261,10 @@ first request and ~380 ms after 3-4 s of back-to-back requests, even with only 1
 clock settles from ~1.4 GHz to ~1.1 GHz at ~25 W under sustained compute (memory-bound decode barely moves, +9 %).
 So E2E TTFT of repeated requests measures the sustained clock; time a prefill candidate after a sustained warm-up,
 and when two variants tie at a fresh clock, prefer the one with fewer ALU instructions per token (less energy).
+
+Removing a dispatch by recomputing its result in the consumer only pays when the recompute is cheap per consumer
+threadgroup (2026-12-20). A one-row MoE router top k costs ~6 us as its own dispatch, mostly the boundary; folding the
+selection (8 argmax rounds of one simdgroup) into each of the ~700 expert threadgroups of the next GEMV grid cost +5 to
++13 us, because a memory-bound decode GEMV at the sustained clock is already issue-limited and every redundant
+instruction competes with the dequant. Count redundant work as (threadgroups x instructions) against the boundary
+before building the fusion.

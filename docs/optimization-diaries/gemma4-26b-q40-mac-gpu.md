@@ -707,3 +707,16 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   up front and the two independent post-norm sums in one float2 reduction (same per-component order: bit-identical):
   ffn 1 151.9 -> 149.8 and 152.1 -> 151.2 us (both arm orders). One-row calls only (the hoisted loads add registers,
   many-row prefill calls keep the plain kernel). Adopted (moe.post_hoist 1).
+- 2026-12-20 08:36-08:41 the same hoist on the one-row post-attention norms (moe_postnorm_add_rms2, two dependent
+  reductions; residual and three gammas loaded before the first barrier, bit-identical, 212 tests): ffn 1 149.9 /
+  151.8 vs 151.0 / 150.6 us at matched arm positions: a tie. Deleted (two reductions leave little latency to hide;
+  the end-of-layer kernel had four).
+- 2026-12-20 08:41-08:50 router top k without its own dispatch. Decode profile per op (5 steps x 30 layers, CHAIN of
+  the real graph): router 15.0 us; with the top-k dispatch skipped (timing-only hack) 8.7 us, so the top k costs
+  ~6.3 us per layer (~190 us / token), mostly the dispatch boundary (the selection itself is ~1 us of one simdgroup).
+  Research: llama.cpp's CUDA topk_moe fusion (softmax + top k + weights in one kernel, still its own launch), other
+  Metal routers fuse softmax + top k into one dispatch (as ours already is). Tried: a logits-only router op + a
+  gate_up grid whose expert simdgroups select their expert from the 128 logits themselves (lk_moe_topk's rounds,
+  bit-identical, 24 new tests incl. ties): ffn 1 +11.5 / +13.4 us; one selection per threadgroup shared through
+  threadgroup memory: +8.2 / +5.1 us. Decode GEMVs are issue-bound at the sustained clock, and 704 threadgroups x 8
+  argmax rounds of shuffles cost more issue slots than the 6 us boundary. Deleted (ops, kernels, test).

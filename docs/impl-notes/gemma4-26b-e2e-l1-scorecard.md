@@ -163,3 +163,7 @@ Sliding decode attention with the fused norms / RoPE / cache row (g4asq, the mod
 
 Experts at 51-1024 rows, 07:46-07:48 (ARMS in one recording), both lost and deleted / kept off: transposed operand
 order for the 16-row tiles (tie / +1.2 %), moe.grouped_big 64:1 at 51-256 rows (0.774 -> 0.781, 0.886 -> 0.899).
+
+Decode small ops at ffn 1 (CHAIN 96, WARM_S 6, both arm orders), 08:34-08:50: hoisted end-of-layer norm adopted
+(151.9 -> 149.8 / 152.1 -> 151.2 us); hoisted post-attention norms tie (deleted); router top k folded into the
+gate_up grid +5..13 us (deleted). ffn 1 stays ~150 us = 0.66 vs llama.cpp.
