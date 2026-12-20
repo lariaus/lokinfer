@@ -424,3 +424,24 @@ def test_attention_g4_dec_mma(monkeypatch, pos, qh, kvh, splits):
 def test_attention_qkv_g4_dec_mma(monkeypatch, pos, qh, kvh, cap):
     monkeypatch.setenv("LOKINFER_G4_DEC_MMA_SPLITS", "8,15,136,60")
     test_attention_qkv_g4_dec(1, pos, 512, qh, kvh, False, 0, cap, False)
+
+
+@pytest.mark.parametrize("pos,hd,qh,kvh,window,opts", [
+    (1023, 256, 16, 8, 1024, {}), (383, 256, 16, 8, 1024, {}), (1023, 512, 16, 2, 0, {}), (8319, 512, 16, 2, 0, {}),
+    (5000, 512, 16, 2, 0, {"g4.dec_mma": "0"}), (300, 512, 8, 1, 0, {"g4.dec_mma_splits": "8,7,8,7"})])
+def test_attention_g4_dec_comb_vec_bit_identical(pos, hd, qh, kvh, window, opts):
+    """g4.dec_comb_vec: the float4-per-thread split merge == the one-simdgroup merge, bit for bit (decode splits, the
+    hd 512 MMA decode)."""
+    import lokinfer as lk
+    t = 1
+    r = rng(pos + hd + qh)
+    q = h16(r, t, qh * hd)
+    kc, vc = h16(r, pos + t, kvh * hd), h16(r, pos + t, kvh * hd)
+    outs = []
+    for v in ("0", "1"):
+        m = lk.compile(lambda q_, k_, v_, p_: lk.ops.to_cpu(F.attention_g4_dec_f16_gpu(
+            lk.ops.to_gpu(q_), lk.ops.to_gpu(k_), lk.ops.to_gpu(v_), p_, q_heads=qh, kv_heads=kvh, window=window)),
+            input_types=[lk.TensorType(lk.f16, list(a.shape)) for a in (q, kc, vc)] + [lk.TensorType(lk.i64, [1])],
+            options={**opts, "g4.dec_comb_vec": v})
+        outs.append(m(*[lk.from_numpy(a) for a in (q, kc, vc)], lk.from_numpy(np.array([pos], np.int64))).numpy())
+    np.testing.assert_array_equal(outs[0].view(np.uint16), outs[1].view(np.uint16))

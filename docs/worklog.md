@@ -2893,3 +2893,4 @@ Night (phone back, autonomous):
 - 08:34-08:41: decode end-of-layer norm (moe_postnorm3_add_rms) with hoisted operand loads + fused a / b reduction, one-row calls only (moe.post_hoist 1): bit-identical, ffn 1 -1..-2 us in both orders; adopted.
 - 08:36-08:41: hoisted operand loads on moe_postnorm_add_rms2: tie in both arm orders -> deleted.
 - 08:41-08:50: decode profile per op (router 15 us = logits 8.7 + top k ~6.3); router top k folded into the gate_up grid, per simdgroup (+12 us) and per threadgroup (+5..8 us) at ffn 1 -> deleted.
+- 08:51-09:06: decode attention per layer type profiled; counters: the split merge = 37 % of the global decode attention; vector merge (HD / 4 threads, float4, bit-identical): g4agq 1@1023 -7.5 %, 1@8319 -3 %, g4asq 1@383 -3.5 %; adopted (g4.dec_comb_vec 1); prefill split merge tied (unchanged).

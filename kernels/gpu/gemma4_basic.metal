@@ -1046,6 +1046,34 @@ template <uint HD>
 template [[host_name("lk_g4_attn_combine_hd256")]] [[kernel]] decltype(lk_g4_attn_combine<256>) lk_g4_attn_combine<256>;
 template [[host_name("lk_g4_attn_combine_hd512")]] [[kernel]] decltype(lk_g4_attn_combine<512>) lk_g4_attn_combine<512>;
 
+// lk_g4_attn_combine with one thread per float4 of dims (g4.dec_comb_vec, G26X.8; the split-KV merge laid out as
+// FlashInfer's merge-states: threads across the head dim, vector loads): grid (q_heads, rows), HD / 4 threads. Same
+// per-dim order over the splits as the scalar kernel (bit-identical); 16 x 32 threads -> 16 x 128 at hd 512.
+template <uint HD>
+[[kernel]] void lk_g4_attn_combine_v(const device float* part [[buffer(0)]], device half* out [[buffer(1)]],
+                                     constant LkG4DecParams& p [[buffer(2)]], uint2 tg [[threadgroup_position_in_grid]],
+                                     uint tid [[thread_index_in_threadgroup]]) {
+  constexpr uint PS = HD + 4;
+  const uint h = tg.x, row = tg.y;
+  const device float* ph = part + (size_t(row) * p.q_heads + h) * p.splits * PS;
+  float M = -INFINITY;
+  for (uint s = 0; s < p.splits; ++s) M = max(M, ph[s * PS]);
+  float L = 0.0f;
+  float4 o = 0.0f;
+  for (uint s = 0; s < p.splits; ++s) {
+    const float ms = ph[s * PS];
+    if (ms == -INFINITY) continue;
+    const float w = exp2(ms - M);
+    L += w * ph[s * PS + 1];
+    o = fma(float4(w), reinterpret_cast<const device float4*>(ph + s * PS + 4)[tid], o);
+  }
+  reinterpret_cast<device half4*>(out + (size_t(row) * p.q_heads + h) * HD)[tid] = half4(o / L);
+}
+template [[host_name("lk_g4_attn_combine_v_hd256")]] [[kernel]] decltype(lk_g4_attn_combine_v<256>)
+    lk_g4_attn_combine_v<256>;
+template [[host_name("lk_g4_attn_combine_v_hd512")]] [[kernel]] decltype(lk_g4_attn_combine_v<512>)
+    lk_g4_attn_combine_v<512>;
+
 
 // ---- Blocked global prefill attention (2026-12-15, L1: the flash kernel lost to MLX on the hd 512 / G 8 layers at
 // 128..1024 rows, 1.07..1.96; research: MLX on M1-M4 runs D512 prefill as GEMM + mask + softmax + GEMM with the G heads

@@ -167,3 +167,6 @@ order for the 16-row tiles (tie / +1.2 %), moe.grouped_big 64:1 at 51-256 rows (
 Decode small ops at ffn 1 (CHAIN 96, WARM_S 6, both arm orders), 08:34-08:50: hoisted end-of-layer norm adopted
 (151.9 -> 149.8 / 152.1 -> 151.2 us); hoisted post-attention norms tie (deleted); router top k folded into the
 gate_up grid +5..13 us (deleted). ffn 1 stays ~150 us = 0.66 vs llama.cpp.
+
+Decode attention split merge vectorized (09:06, CHAIN 96, both arm orders, vs llama.cpp): g4agq 1@1023 0.443 -> 0.409,
+1@8319 0.384 -> 0.370; g4asq 1@383 0.378 -> 0.366, 1@1023 0.590 -> 0.585.

@@ -34,6 +34,8 @@
   "_why_f16.q8_tile_small": "see _why_f16.q40_k64_tiles (G26X): only the o GEMM at 128 rows and ffn 128's dense GEMMs land on the small tile among the E2E shapes.",
   "f16.q40_k64_min_n": "2817",
   "_why_f16.q40_k64_min_n": "2026-12-19 G26X L1 widening (ab_gpu_time ARMS vs MLX, both arm orders): the o GEMM (N 2816) leaves the k64 window, so at 256 rows (176 tiles) it runs 64x64: oq 256 0.978 -> 0.932, og 256 0.974 -> 0.928; ffn 256 (dense down N 2816) unchanged 0.880 -> 0.877 vs llama.cpp; the q GEMMs keep the k64 tile (q at 128 rows).",
+  "g4.dec_comb_vec": "1",
+  "_why_g4.dec_comb_vec": "2026-12-20 G26X.8 (ab_gpu_time vs llama.cpp, CHAIN 96, both arm orders): the decode split-KV merge with HD / 4 threads per q head and float4 loads (was one simdgroup per head: 16 x 32 threads walking 30 splits; counters: the merge was 37 % of the hd 512 decode attention's shader time): g4agq 1@1023 40.1 -> 37.0 / 37.3 us, 1@8319 133.2 -> 128.9, g4asq 1@383 18.05 -> 17.4, 1@1023 38.4 -> 38.0. Bit-identical. The sliding prefill split merge (51@1180) tied (227.5 vs 227.1 us): stays scalar.",
   "g4.dec_split_keys": "64,0",
   "g4.dec_min_splits": "4,15",
   "g4.dec_mma_splits": "512,30,208,40",

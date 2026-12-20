@@ -486,6 +486,8 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "Gemma 4 decode attention: keys per split once a sliding layer reads its whole window (default 208)"},
       {"g4.dec_mma", "LOKINFER_G4_DEC_MMA", "model",
        "Gemma 4 hd 512 decode attention, one row: 1 = the MMA kernel (8 heads = 8 matrix rows; default), 0 = the vector kernel"},
+      {"g4.dec_comb_vec", "LOKINFER_G4_DEC_COMB_VEC", "model",
+       "Gemma 4 decode attention split merge: 1 (default) = HD / 4 threads per head with float4 loads (bit-identical); 0 = one simdgroup per head"},
       {"g4.dec_mma_splits", "LOKINFER_G4_DEC_MMA_SPLITS", "model",
        "Gemma 4 MMA decode attention \"MIN,SLO,K,SHI\": from MIN keys, clamp(keys / K, SLO, SHI) key splits (default 512,15,136,60)"},
       {"g4.dec_g6", "LOKINFER_G4_DEC_G6", "model", "hd 256 G 6 decode attention (Qwen3.8): VAR,MIN_SPLITS,SPLIT_KEYS (VAR 0-6 = gs1 / gs2 / gs3 ks1, gs2 / gs3 / gs1 ks2, gs3 ks4; default 4,15,0)"},

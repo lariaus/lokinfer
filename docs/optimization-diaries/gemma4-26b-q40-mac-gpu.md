@@ -720,3 +720,13 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   bit-identical, 24 new tests incl. ties): ffn 1 +11.5 / +13.4 us; one selection per threadgroup shared through
   threadgroup memory: +8.2 / +5.1 us. Decode GEMVs are issue-bound at the sustained clock, and 704 threadgroups x 8
   argmax rounds of shuffles cost more issue slots than the 6 us boundary. Deleted (ops, kernels, test).
+- 2026-12-20 08:51-09:06 decode attention. In-graph per layer type (g26_fwd_prof2, 6 s warm): C=1023 sliding 44.4 us
+  (8.4 MB of K / V = 189 GB/s), global 50.8 us; C=8319 sliding 47.8, global 147.4. Chained cells g4agq / g4asq 1@1023
+  38.4 / 37.2 us (0.416 / 0.568 vs llama.cpp). Counters trace of the global cell (SAVE_LKM + prof-lokinfer trace
+  -t gpu-counters): ALU limiter 18 %, buffer read 24 % (latency-bound), and the split merge lk_g4_attn_combine took
+  37 % of the shader time (2463 ms attention vs 1472 ms merge over the trace): 16 threadgroups of 32 threads, each lane
+  walking 30 splits x 16 scalar loads. FlashInfer's merge-states layout (threads across the head dim, vector loads):
+  new lk_g4_attn_combine_v<HD> (HD / 4 threads per head, one float4 each, the same per-dim order: bit-identical).
+  Both arm orders: g4agq 1@1023 40.1 -> 37.0 / 37.3 us (-7.5 %), 1@8319 132.6 / 133.8 -> 128.8 / 129.1, g4asq 1@383
+  18.1 / 18.0 -> 17.4 / 17.4, 1@1023 38.5 / 38.3 -> 37.9 / 38.2. Adopted (g4.dec_comb_vec 1, decode only); the sliding
+  prefill split merge at 51@1180 (816 threadgroups) tied: unchanged.

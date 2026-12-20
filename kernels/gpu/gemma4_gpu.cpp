@@ -151,6 +151,7 @@ struct G4DecState {
   MTL::ComputePipelineState* decQkv[3][kG4DecVars] = {};
   int64_t g6Var = 4, g6MinSplits = 15, g6SplitKeys = 0;  // g4.dec_g6  // the same variants, _qkv (one fused decode row)
   MTL::ComputePipelineState* comb[2] = {};
+  MTL::ComputePipelineState* combV[2] = {};  // g4.dec_comb_vec (default 1): HD / 4 threads per head, float4 each
   MTL::ComputePipelineState* pf[2] = {};  // flash prefill hd 256 (bk g4.pf_bk256, default 32) / 512 (bk 16)
   MTL::ComputePipelineState* pf6 = nullptr;
   MTL::ComputePipelineState* pf256b32 = nullptr;  // G 2 hd 256: the bk 32 kp kernel from g4.pf_bk32_min_rows256 rows
@@ -220,6 +221,14 @@ Status prepareG4Dec(PrepareCtx& pc, const Op&, void** state) {
     }
   s->comb[0] = pc.gpu->pipeline("lk_g4_attn_combine_hd256");
   s->comb[1] = pc.gpu->pipeline("lk_g4_attn_combine_hd512");
+  if (kernelSetting(pc, "g4.dec_comb_vec", "1") != "0") {
+    s->combV[0] = pc.gpu->pipeline("lk_g4_attn_combine_v_hd256");
+    s->combV[1] = pc.gpu->pipeline("lk_g4_attn_combine_v_hd512");
+    if (!s->combV[0] || !s->combV[1]) {
+      delete s;
+      return Status::error("missing GPU kernel function lk_g4_attn_combine_v_hd*");
+    }
+  }
   {
     // "K" or "K256,K512": keys per split of the decode kernel (splits <= kG4MaxSplits)
     // 0 = no cap (the min-splits rule alone)
@@ -514,7 +523,7 @@ static void runAttentionG4DecImpl(ExecCtx& ctx, const KernelArgs& a, const G4Dec
       bindArg(g, 0, a, ix.part);
       bindArg(g, 1, a, ix.out);
       g.bindParams(2, &pc2, sizeof pc2);
-      g.dispatchThreadgroups(st.comb[0], u32(qh), u32(t), 1, 32, 1, 1);
+      g.dispatchThreadgroups(st.comb[0], u32(qh), u32(t), 1, 32, 1, 1);  // the vector merge ties here (816 threadgroups)
       return;
     }
     g.beginDispatch();
@@ -584,7 +593,8 @@ static void runAttentionG4DecImpl(ExecCtx& ctx, const KernelArgs& a, const G4Dec
     bindArg(g, 0, a, ix.part);
     g.bind(1, static_cast<MTL::Buffer*>(a.bufs[ix.out].mtlBuffer), a.bufs[ix.out].offset + qoff);
     g.bindParams(2, &p, sizeof p);
-    g.dispatchThreadgroups(st.comb[hi], u32(qh), rows, 1, 32, 1, 1);
+    if (st.combV[hi]) g.dispatchThreadgroups(st.combV[hi], u32(qh), rows, 1, u32(hd / 4), 1, 1);
+    else g.dispatchThreadgroups(st.comb[hi], u32(qh), rows, 1, 32, 1, 1);
     if (r0 + blk < t) g.setNextBarrier(true);  // the next block overwrites the partials
   }
 }

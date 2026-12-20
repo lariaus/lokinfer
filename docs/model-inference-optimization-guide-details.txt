@@ -1268,3 +1268,10 @@ selection (8 argmax rounds of one simdgroup) into each of the ~700 expert thread
 +13 us, because a memory-bound decode GEMV at the sustained clock is already issue-limited and every redundant
 instruction competes with the dequant. Count redundant work as (threadgroups x instructions) against the boundary
 before building the fusion.
+
+Check the split-KV merge before tuning the split count (2026-12-20). A decode attention merge written as one
+simdgroup per query head (lanes over the head dim, a serial walk over the splits) launches only q_heads x 32 threads:
+on a 26B MoE's hd 512 global layers it took 37 % of the attention's shader time. Threads across the head dim with one
+float4 each (q_heads x HD / 4 threads, FlashInfer's merge-states layout) and the same per-dim order: -7.5 % at 1023
+keys, bit-identical. A shader-time split from a counters trace shows it at once; the per-op profile hides it inside
+the attention op.

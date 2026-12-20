@@ -301,6 +301,9 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       than the boundary). Deleted. Next: decode attention (53 us / layer in-graph, 43 % of its byte floor).
       Search online first: llama.cpp kernel_flash_attn_ext_vec (nsg / nwg split, Gemma head 256 / 512), MLX
       sdpa_vector_2pass, FlashDecoding++ (unified max), Apple GPU decode attention write-ups.
+      09:06 decode split merge vectorized (counters: 37 % of the hd 512 decode attention): g4agq 1@1023 40.1 -> 37.1
+      us, 1@8319 133 -> 129, g4asq 1@383 18.0 -> 17.4 (bit-identical, adopted g4.dec_comb_vec 1). Next: the merge
+      folded into the attention kernel for few splits, or fewer / larger global splits now that merging is cheaper.
       Open (parked): moe.single_max 3 vs the greedy golden. The forward-pass golden (ROUTER_TIE 2e-3) passes with it;
       the E2E greedy test checks only the diverging position's router gap (1e-3), not the earlier rows whose K / V
       feed it. Needed: a teacher-forced per-layer router-gap trace of medium up to token 31 for both settings.
