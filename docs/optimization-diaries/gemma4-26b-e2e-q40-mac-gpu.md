@@ -52,3 +52,10 @@ references for now"). Forward pass: docs/models/gemma4-26b.md (its optimization 
   already said "re-export after every tuning change"; now enforced: bench/e2e/package.py re-exports before every
   lokinfer run (bench/e2e/run.py on the Mac, iphone_baselines.py on the phone). Proof (--quick, lokinfer only):
   balanced TTFT 1089 -> 1000.5 ms, prompt-xl 9496 -> 8579 ms (-9.7 %).
+- 03:07-03:22 recorded session 2026-12-20T03-07-45 (fresh package: all 23 options; lokinfer + llama.cpp b13039, 2 x 2):
+  #1 on 12 / 12 cells. TTFT ours / llama.cpp: chat-short 186.6 / 208.5 (0.895), answer-long 345.1 / 367.2 (0.940),
+  balanced 1025.8 / 1307.0 (0.785, was 0.839), prompt-long 2080.5 / 2750.5 (0.756, was 0.811), prompt-xl 8788.8 /
+  13789.5 (0.637, was 0.692), multiturn-warm 108.2 / 140.3 (0.771); TPOT 9.04-10.78 vs 12.60-14.77 ms (0.71-0.78).
+  Page docs/results/e2e-results.md: "lokinfer #1 in 6 / 6 scenarios", overall TTFT 1.26x (was 1.22x), TPOT 1.37x
+  faster than the best (MLX rows from 12-19 23:38 kept). Thinnest: answer-long TTFT 0.940, chat-short 0.895 (short
+  prefills after decode: the post-decode clock state, G26X.7).
