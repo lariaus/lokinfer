@@ -1282,3 +1282,8 @@ GPU between two barriers, far more than its work (2026-12-20: the shader profile
 zeroed memory, reset by that threadgroup, device-scope seq_cst fences before the increment and after winning): the
 dispatch disappears and the result stays bit-identical. Stress the handoff (hundreds of thousands of calls with fresh
 inputs, exact compare) before adopting it.
+It pays only when the tail fits the producer's threadgroup. A row-wide norm does not: the end-of-layer norm
+(2816 columns, 4 reductions) moved into a 128-thread down-GEMV threadgroup made the 26B decode FFN 10 % slower
+(+14..16 us), because the norm's own dispatch spreads it over 704 threads with one memory latency per phase. Batching
+the tail's loads to hide that latency raised the whole grid's registers from 62 to 82 GPRs (832 -> 576 threads per
+threadgroup).

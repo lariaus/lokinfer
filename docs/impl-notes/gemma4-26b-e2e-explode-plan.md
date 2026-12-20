@@ -61,11 +61,18 @@ gemma4-26b-e2e-q40-mac-gpu.md (pipeline), gemma4-26b-q40-mac-gpu.md (kernels / f
 
 ## Status
 
+**Closed 2026-12-20 10:20 by the user ("perf is good enough").** L1: 0 losers at every E2E shape. L2: 7 / 7. L3:
+session 2026-12-20T09-28-15, #1 6 / 6 vs the best engine per scenario, TTFT 1.27x / TPOT 1.40x (geomean). Start was
+TTFT 1.12-1.49x / TPOT 1.37-1.44x vs llama.cpp alone. Step-by-step history: docs/todo.md G26X, the two G26 diaries.
+
 | step | status |
 |---|---|
 | G26X.0 | done 16:45 (research below) |
 | G26X.2 | done 16:55: 88 op shapes, cells + floors below |
-| G26X.1 | doing: MLX worker router convention (41 ms TPOT cause found) |
+| G26X.1 | done: MLX worker router convention fixed (41 ms TPOT cause) |
+| G26X.3-7 | done (L1 52 / 52, L2 14 / 14, L3 6 / 6) |
+| G26X.8 | done (closed by the user 2026-12-20 10:20) |
+| G26X.9 | tests + docs + commit |
 
 ## Research (G26X.0, 2026-12-19 16:40-16:50)
 

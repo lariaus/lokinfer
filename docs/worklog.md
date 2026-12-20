@@ -2902,3 +2902,7 @@ Night (phone back, autonomous):
 - 09:49-09:52: down + combine lane loop unrolled by two: ffn 1 +4..5 us -> deleted.
 - 09:52-10:07: ffn 1 shader-time split (top k 8.8 %); router top k in the logits kernel's last threadgroup (existing last-arrival pattern; bit-identical, 220k-call stress 0 mismatches): ffn 1 -1.3 / -3.2 us, adopted (moe.router_fuse_topk 1); 26B slow tier launched.
 - 10:07-10:12: 26B slow tier with moe.router_fuse_topk 1: 16 + 12 passed.
+- 10:12-10:21: end-of-layer norm as the last-arrival tail of the decode dense down + combine grid (bit-identical, 5 x 40 calls): ffn 1 +14..16 us (one 128-thread tail, one latency per column per phase); load-batched tail 82 GPRs (576 threads / threadgroup): deleted unraced.
+- 10:20: G26X.8 closed by the user ("perf is good enough"). Final recorded state: L1 0 losers, L2 7 / 7, L3 session 2026-12-20T09-28-15 #1 6 / 6 (TTFT 1.27x, TPOT 1.40x vs the best, geomean).
+- 10:22: G26X.9 final checks on e25605b: normal suite + 26B slow tier (forward-pass golden + E2E greedy).
+- 11:05: normal suite 18195 passed / 5295 skipped / 0 failed (38 min); 26B slow tier 16 + 12 passed. G26X closed, dashboard TODO archived (perf/todo-g26x-archive.json), no open item.

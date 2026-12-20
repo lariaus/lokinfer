@@ -765,3 +765,17 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   mismatches. ffn 1 (both arm orders): 150.2 -> 148.9, 152.7 -> 149.5 us. Adopted (moe.router_fuse_topk 1). The same
   pattern is the candidate for the two norm kernels (the post-attention norms after the o GEMV, the end-of-layer norm
   after down + combine).
+
+- 2026-12-20 10:12-10:21, the end-of-layer norm as a last-arrival tail of the dense down + combine grid (lost).
+  The 4 simdgroups of the last threadgroup replay postnorm3's 704-thread sum order: virtual simdgroup v = sg + 4 j,
+  partials in sh[v], summed in order. Bit-identical over 5 shapes x 40 calls. ffn 1: 148.7 -> 164.9 and 151.2 ->
+  165.6 us. Registers unchanged (62 GPRs), so the cost is the tail itself. 128 threads pay one memory latency per
+  column per phase, where postnorm3's own dispatch has one thread per column. A tail with all loads batched needs 82
+  GPRs, which caps the whole down grid at 576 threads per threadgroup. Deleted without a race.
+  Lesson: the last-arrival tail wins when the tail fits one simdgroup's worth of work (router top k over 128 logits),
+  not for a row-wide norm that its own dispatch spreads over hundreds of threads.
+
+## Close (2026-12-20 10:20)
+
+The user closed the optimization loop ("perf is good enough"). Final decode state: ffn 1 ~149 us = 0.66 vs
+llama.cpp. L2 decode 0.82-0.85, L3 TPOT 0.70-0.74 vs the best engine.

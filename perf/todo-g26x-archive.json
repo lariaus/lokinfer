@@ -1,0 +1,72 @@
+{
+ "archived": "2026-12-20",
+ "items": [
+  {
+   "status": "done",
+   "phase": "G26X",
+   "title": "Gemma 4 26B-A4B E2E: explode the references (L1 -> L2 -> L3), Mac GPU",
+   "eta_hours": 0,
+   "research": "Mac engines for Gemma 4 MoE, vLLM/SGLang/TRT-LLM MoE kernels, llama.cpp Metal mul_mm_id",
+   "sub": [
+    {
+     "status": "done",
+     "title": "G26X.0 plan + todo + research",
+     "eta_hours": 0
+    },
+    {
+     "status": "done",
+     "title": "G26X.1 references (MLX fix, other engines)",
+     "eta_hours": 0
+    },
+    {
+     "status": "done",
+     "title": "G26X.2 E2E shapes (88) + floors",
+     "eta_hours": 0
+    },
+    {
+     "status": "done",
+     "title": "G26X.3 L1 tool coverage (52 cells, both references)",
+     "eta_hours": 0
+    },
+    {
+     "status": "done",
+     "title": "G26X.4 L1 scorecard: 52 / 52 measured, all ahead",
+     "eta_hours": 0
+    },
+    {
+     "status": "done",
+     "title": "G26X.5 L1: 52 / 52 won by the CI rule; 51@1180 widened 0.983 -> 0.682 (split-KV); qkv 51 0.972 -> 0.937, oq 51 -> 0.940 (gated split-K); qkg 128 -> 0.935 (128x64 tile); next thin: qkg 256 0.956",
+     "eta_hours": 0
+    },
+    {
+     "status": "done",
+     "title": "G26X.6 L2: 14 / 14 won vs llama.cpp (0.606-0.917, matched clock states); MLX 1.5-2.2x behind",
+     "eta_hours": 0
+    },
+    {
+     "status": "done",
+     "title": "G26X.7 L3: #1 in 6 / 6 (TTFT 1.22x, TPOT 1.37x vs best; + MLX)",
+     "eta_hours": 0
+    },
+    {
+     "status": "done",
+     "title": "G26X.8 surpass: closed by the user 12-20 10:20 (L1 0 losers, L2 7 / 7, L3 6 / 6: TTFT 1.27x, TPOT 1.40x vs best)",
+     "eta_hours": 0
+    },
+    {
+     "status": "done",
+     "title": "G26X.9 tests (18195 + 28 slow passed) + docs + commit",
+     "eta_hours": 0
+    }
+   ]
+  }
+ ],
+ "progress": {
+  "label": "Gemma 4 26B-A4B E2E explode (G26X): L1 -> L2 -> L3",
+  "phases": [
+   "G26X"
+  ],
+  "done": 10,
+  "total": 10
+ }
+}

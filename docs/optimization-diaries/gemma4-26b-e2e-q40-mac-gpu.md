@@ -112,3 +112,9 @@ references for now"). Forward pass: docs/models/gemma4-26b.md (its optimization 
   (0.782), multiturn-warm 100.4 / 147.6 llama.cpp (0.680); TPOT 8.88-10.47 vs 12.58-14.92 ms (0.70-0.74). Geomean vs
   the best: TTFT 1.27x, TPOT 1.40x. Same as the 08:08 session within its spread (the decode changes are ~1 % of a
   step; chat-short's round-1 first request 191.5 ms is the cold one).
+
+## Close (2026-12-20 10:20)
+
+The user closed G26X ("perf is good enough"). Final recorded session 2026-12-20T09-28-15: #1 6 / 6 vs the best
+engine per scenario. TTFT 1.27x, TPOT 1.40x (geomean). The largest remaining gaps are TTFT chat-short (0.885) and
+answer-long (0.925) vs llama.cpp. Both are prefill at the sustained clock (~1.1 GHz under load).

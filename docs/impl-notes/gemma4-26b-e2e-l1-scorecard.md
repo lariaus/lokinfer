@@ -170,3 +170,8 @@ gate_up grid +5..13 us (deleted). ffn 1 stays ~150 us = 0.66 vs llama.cpp.
 
 Decode attention split merge vectorized (09:06, CHAIN 96, both arm orders, vs llama.cpp): g4agq 1@1023 0.443 -> 0.409,
 1@8319 0.384 -> 0.370; g4asq 1@383 0.378 -> 0.366, 1@1023 0.590 -> 0.585.
+
+Router top k in the logits kernel's last threadgroup (10:04): ffn 1 150.2 -> 148.9 / 152.7 -> 149.5 us (adopted).
+End-of-layer norm as the dense down + combine grid's last-threadgroup tail (10:18): +14..16 us, deleted.
+
+**Final (2026-12-20 10:20, phase closed by the user): 0 losers at every E2E shape.**

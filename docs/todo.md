@@ -20,6 +20,8 @@ docs/worklog.md.
 - Llama 3 MXFP8 (G) + MXFP4 (H) done 2026-11-28 (iPhone; archive).
 - Gemma 4 31B QAT Q4_0 port (G4) done 2026-12-17 (Mac GPU forward pass, #1 on 8 / 8, 1.17-1.91x; archive).
 - Qwen3.8 27B UD-Q5_K_M port (Q38) done 2026-12-19 (Mac GPU forward pass, L1 154 / 154, L2 8 / 8; archive).
+- Gemma 4 26B-A4B E2E explode (G26X) done 2026-12-20 (closed by the user; L1 0 losers, L2 7 / 7, L3 #1 6 / 6:
+  TTFT 1.27x, TPOT 1.40x vs the best engine; archive perf/todo-g26x-archive.json). No open item.
 
 ## Gemma 4 26B-A4B QAT UD-Q4_K_XL GGUF port, Mac GPU (G26) (user, 2026-12-19 07:00)
 
@@ -207,7 +209,9 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       1.22x / TPOT 1.37x faster than the best (llama.cpp), vs llama.cpp + MLX. TTFT lead below the 15:44 record (1.29x):
       post-decode clock state (A B B A today's vs 15:44 options: same penalty, today's prefill 2 % faster).
       Search online first: async decode / prefill chunk policies in llama.cpp server, mlx-lm, vLLM.
-- [ ] G26X.8 surpass ourselves: ladder + floors, next levers
+- [x] G26X.8 surpass ourselves: ladder + floors, next levers (closed 2026-12-20 10:20 by the user: "perf is good
+      enough"; final recorded state: L1 0 losers, L2 7 / 7, L3 session 2026-12-20T09-28-15 #1 6 / 6, TTFT 1.27x /
+      TPOT 1.40x vs the best engine per scenario, geomean)
       Search online first: per lever.
       00:05 fr2 few-row MMA experts kernel (half decode in MMA registers): lost everywhere (moex 128@0 1.37-1.74x,
       51@1180 1.255 vs default 0.75), reverted. 00:27 decode (CHAIN 96 L1): sliding decode attention 64-key splits
@@ -319,11 +323,18 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       norm (after down + combine).
       Search online first: done 10:00 (MSL 3.2 device-scope fences, CUDA threadFenceReduction sample, Slang issue
       14010 on Metal device barriers).
+      10:18 end-of-layer norm (postnorm3) as the last-arrival tail of the dense down + combine grid (4-simdgroup
+      replay of its sum order, bit-identical over 5 x 40 calls): ffn 1 148.7 -> 164.9 / 151.2 -> 165.6 us (the
+      one 128-thread tail pays one memory latency per column per phase where the own dispatch has 704 threads;
+      registers unchanged at 62). A load-batched tail needed 82 GPRs (576 threads / threadgroup for the whole grid):
+      not raced, all code deleted. Search online first: done 10:13 (last-block GEMV + norm fusion pattern, epilogue
+      norm-fusion write-ups).
       Open (parked): moe.single_max 3 vs the greedy golden. The forward-pass golden (ROUTER_TIE 2e-3) passes with it;
       the E2E greedy test checks only the diverging position's router gap (1e-3), not the earlier rows whose K / V
       feed it. Needed: a teacher-forced per-layer router-gap trace of medium up to token 31 for both settings.
       Search online first: MoE greedy-decode golden tests and flip attribution (vLLM / SGLang MoE tests, llama.cpp KLD).
-- [ ] G26X.9 tests + docs + diaries + commit
+- [x] G26X.9 tests + docs + diaries + commit (11:05 on e25605b: normal suite 18195 passed / 5295 skipped / 0 failed;
+      26B slow tier 16 + 12 passed incl. the forward-pass golden and the E2E greedy tests)
       Search online first: none.
 
 ## Gemma 4 31B QAT UD-Q4_K_XL E2E pipeline, Mac GPU (G31E) (user, 2026-12-19 12:35)
