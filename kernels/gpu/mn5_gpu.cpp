@@ -1,3 +1,4 @@
+#include <algorithm>
 // Mistral 5 Nano (NemoChonk MXFP4 GGUF) basic GPU kernels: dispatch of kernels/gpu/mn5_basic.metal (the MN5 port,
 // docs/impl-notes/mn5-port-plan.md MN5.8). Python ops: python/lokinfer/ops/f16_gpu.py ("Mistral 5 Nano" section).
 // KernelArgs.ints: the operands' dims in order (inputs, outputs, scratch), then the int attributes in name order;
@@ -348,6 +349,51 @@ void destroyExpertsOpt(void* s) { delete static_cast<ExpertsOptState*>(s); }
 void bindAt(GpuContext& g, uint32_t slot, const KernelArgs& a, uint32_t i, uint64_t bytes) {
   g.bind(slot, static_cast<MTL::Buffer*>(a.bufs[i].mtlBuffer), a.bufs[i].offset + bytes);
 }
+// dsa attention: q 0, kc 1, vc 2, sel 3, o 4, part 5 (scratch f32[8 * 64 * 16 * 258]); ints: q [T, 4096] 0-1, kc 2-3,
+// vc 4-5, sel [T, K] 6-7
+struct DsaOptState {
+  MTL::ComputePipelineState *combine, *dec, *mma;
+};
+Status prepareDsaOpt(PrepareCtx& pc, const Op&, void** state) {
+  auto* st = new DsaOptState{pc.gpu->pipeline("lk_mn5_dsa_combine"), pc.gpu->pipeline("lk_mn5_dsa_attn_dec"),
+                             pc.gpu->pipeline("lk_mn5_dsa_attn_mma_32_16")};
+  if (!st->combine || !st->dec || !st->mma) {
+    delete st;
+    return Status::error("missing GPU kernel function for mn5_dsa_attn_opt_f16_gpu");
+  }
+  *state = st;
+  return Status::ok();
+}
+void destroyDsaOpt(void* state) { delete static_cast<DsaOptState*>(state); }
+void runDsaOpt(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0];
+  if (t == 0) return;
+  const auto* st = static_cast<const DsaOptState*>(a.state);
+  GpuContext& g = *ctx.gpu;
+  const uint32_t topk = u32(a.ints[7]);
+  if (t <= 8) {  // decode form: one threadgroup per (32-key block, row), partials + combine
+    const uint32_t nb = (topk + 31) / 32;
+    const uint32_t prm[3] = {topk, nb, 1};
+    g.beginDispatch();
+    for (uint32_t i = 0; i < 4; ++i) bindArg(g, i, a, i);
+    bindArg(g, 4, a, 5);
+    g.bindParams(5, prm, sizeof prm);
+    g.dispatchThreadgroups(st->dec, nb, u32(t), 1, 512, 1, 1);
+    g.beginDispatch();
+    bindArg(g, 0, a, 5);
+    bindArg(g, 1, a, 4);
+    g.bindParams(2, prm, sizeof prm);
+    g.dispatchThreadgroups(st->combine, 16, u32(t), 1, 512, 1, 1);
+    return;
+  }
+  // prefill rows: one threadgroup per token on MMA, 32-key blocks of the selection gathered once for the 16 heads
+  const uint32_t prm[3] = {topk, 1, 1};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
+  g.bindParams(5, prm, sizeof prm);
+  g.dispatchThreadgroups(st->mma, u32(t), 1, 1, 512, 1, 1);
+}
+
 void runExpertsOpt(ExecCtx& ctx, const KernelArgs& a) {
   const int64_t t = a.ints[0];
   if (t == 0) return;
@@ -442,6 +488,7 @@ void registerGpuMn5Kernels() {
                   destroyPso2});
   registerKernel({"mn5_router_topk_f32_gpu", Device::Gpu, preparePso<kRouterTopk>, runRouterTopk, destroyPso});
   registerKernel({"mn5_moe_experts_opt_f16_gpu", Device::Gpu, prepareExpertsOpt, runExpertsOpt, destroyExpertsOpt});
+  registerKernel({"mn5_dsa_attn_opt_f16_gpu", Device::Gpu, prepareDsaOpt, runDsaOpt, destroyDsaOpt});
   registerKernel({"mn5_moe_up_opt_f16_gpu", Device::Gpu, preparePso2<kUpDec, kUpBasic>, runMoeUpOpt, destroyPso2});
   registerKernel({"mn5_moe_down_opt_f16_gpu", Device::Gpu, preparePso2<kDownDec, kDownBasic>, runMoeDownOpt,
                   destroyPso2});

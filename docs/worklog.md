@@ -3081,3 +3081,5 @@ Night (phone back, autonomous):
 - 20:51-21:03 MN5.13: L1 method (approved refs: llama.cpp test-backend-ops at its exported MN5 shapes, ub 512 / 1024 +
   decode); bench/models/mn5_l1.py (30 cells); gpu.barrier_all runtime setting (independent repeats overlapped: hc_read
   0.3 us per call); record 70 / 82 won; losers dsa_attn, indexer, emb, router, experts 512, latent_down 512.
+- 21:07-21:16 MN5.13 dsa_attn prefill: gather-then-attend MMA kernel (one threadgroup per row, 32-key blocks gathered
+  once for the 16 heads, 16 simdgroups) -> 0.69 / 0.65 at 512 / 1024 (from 2.29 / 2.18); decode 0.80. 6 configs raced.

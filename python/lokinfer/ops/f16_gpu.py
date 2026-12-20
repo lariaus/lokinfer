@@ -3094,6 +3094,21 @@ def _mn5_experts_opt(z, pool, ids, slots, wts):
             TensorType(i32, [t * 10 + 2048, 4]))
 
 
+@kernel_op("mn5_dsa_attn_opt_f16_gpu", scratch=1)
+def _mn5_dsa_attn_opt(q, kc, vc, sel):
+    _f16(q, kc, vc, rank=2)
+    _i32t(sel, "sel", 2)
+    check(_static(q.shape[1], "4096") == 4096 and _static(kc.shape[1], "256") == 256, "q f16[T, 4096], kc f16[P, 256]")
+    return TensorType(f16, q.shape), TensorType(f32, [8 * 64 * 16 * 258])
+
+
+def mn5_dsa_attn_opt_f16_gpu(q, kc, vc, sel):
+    """mn5_dsa_attn_f16_gpu; T <= 8: one threadgroup per (32-key block, row), simdgroup = head, lane = key, then a
+    combine of the per-block partials; above: one threadgroup per row on MMA, each 32-key block of the selection
+    gathered once into threadgroup memory for the 16 heads, online softmax."""
+    return _mn5_dsa_attn_opt(q, kc, vc, sel)
+
+
 def mn5_moe_experts_opt_f16_gpu(z, pool, ids, slots, wts):
     """Routed experts, up + clamped relu^2 + down + weighted sum in one op -> f32[T, 768] (mn5_moe_up / down's
     result). T <= 8: the decode kernels; else rows grouped by expert (ids i32[T, 10] in 0..511; slots: their pool slots)

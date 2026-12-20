@@ -340,7 +340,8 @@ class Mn5:
             qi = self._q80(qn, p + "indexer.attn_q_b.weight")
             w = F.mn5_gemm_f32w_gpu(a, self.c(p + "indexer.proj.weight"))
             sel = F.mn5_indexer_topk_f16_gpu(qi, w, ikc, pos, topk=TOPK, wscale=1.0 / 512 ** 0.5)
-            return self._q80(F.mn5_dsa_attn_f16_gpu(q, kc, vc, sel), p + "attn_output.weight")
+            att = F.mn5_dsa_attn_f16_gpu if self.basic else F.mn5_dsa_attn_opt_f16_gpu
+            return self._q80(att(q, kc, vc, sel), p + "attn_output.weight")
 
         def mix(s, pos, st):
             a = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_attn_read.weight"), self.c(p + "attn_norm.weight"), EPS)

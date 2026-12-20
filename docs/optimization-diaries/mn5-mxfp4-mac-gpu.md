@@ -99,3 +99,24 @@ Out-of-core MoE: trunk 5.45 GB resident, 47.9 GB of MXFP4 experts streamed from 
   deadlock; promoted host slots are reused only after their copy is done.
 - Medium decode: 94.2 -> 78.8 / 79.0 ms per token (read wait 27.4 -> 18.9 ms, GPU 50 -> 44 ms). Host 4 GB: 84.2;
   9 GB: 113.6 (memory pressure next to the 11 GB GPU budget). Model test digits identical.
+
+## DSA sparse attention (L1 loser x3 -> won x3, 2026-12-20)
+
+Shape: MQA, 16 heads x 256 dims, each row attends to its own 2048 selected keys of the cache. The reference (llama.cpp)
+runs it as dense masked flash attention over the whole cache.
+
+- Basic kernel: one simdgroup per (row, head), keys one by one: 1.5 ms per decode call, 17.3 / 33.7 ms at 512 / 1024
+  rows (2.3x / 2.2x the reference).
+- Decode (T <= 8): one threadgroup per (32-key block, row), simdgroup = head, lane = key (each lane dots its key row
+  with q_h broadcast from threadgroup memory), block softmax with simd_max / simd_sum, P V by shuffling the 32
+  probabilities; partials merged by a parallel combine (the first serial combine took 46 of 93 us). 50 us vs 62.5.
+- Prefill, what lost: a 16-head MMA split form (61 ms at 1024), a per-simdgroup masked flash form over 16-key blocks
+  loaded straight from device (60 ms: register pressure, only 2 simdgroups per row), the decode layout without the
+  split (one threadgroup per row, online softmax: 28.7 ms, scalar dot products).
+- Prefill, what won: the gather-then-attend layout of sparse MLA prefill kernels (FlashMLA sparse, DeepSeek V3.2): one
+  threadgroup per row, each 32-key block of the selection gathered once into threadgroup memory (K, then V in the same
+  buffer) and shared by the 16 heads, S = Q K^T and O += P V on simdgroup MMA, online softmax by rows. Two things
+  mattered: Q fragments read straight from device instead of a threadgroup copy (10.3 -> 8.4 ms at 512: the 8 KB copy
+  cost occupancy), and 16 simdgroups (5.2 ms; 4 / 8 / 32 simdgroups and 16-key blocks: 6.6-14.4 ms): the gather is
+  latency bound and more threads hide it. Final 0.69 / 0.65 of the reference at 512 / 1024 rows.
+- Source: https://github.com/deepseek-ai/FlashMLA (README: sparse prefill gathers the selected KV rows per query row).

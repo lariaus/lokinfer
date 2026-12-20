@@ -217,7 +217,7 @@ def test_rows_write():
     assert np.array_equal(m[1], exp)
 
 
-@pytest.mark.parametrize("t,pos,cap", [(4, 0, 64), (3, 2045, 2560), (2, 2600, 3000), (40, 2100, 2200)])
+@pytest.mark.parametrize("t,pos,cap", [(4, 0, 64), (3, 2045, 2560), (2, 2600, 3000), (40, 2100, 2200), (1, 4000, 4096), (40, 2100, 2208), (100, 3900, 4096)])
 def test_indexer_topk_attn(t, pos, cap):
     r = rng(t + pos)
     qi, w = h16(r, t, 512), _f32(r, t, 4, scale=0.3)
@@ -249,6 +249,9 @@ def test_indexer_topk_attn(t, pos, cap):
         s = t64(qa[i]).reshape(16, 256) @ t64(kc2)[idx].T / 16
         ref[i] = (torch.softmax(s, -1) @ t64(vc2)[idx]).reshape(4096)
     check_f16(o, ref, extra=2e-4 * np.abs(ref.numpy()).max(), what="dsa_attn")
+    # the MMA kernel (16 heads per gathered key block; P in f16 for the P V MMA): splits at few rows, direct above
+    o2, _ = _run(lambda *xs: F.mn5_dsa_attn_opt_f16_gpu(*xs), [qa, kc2, vc2, sel])
+    check_f16(o2, ref, extra=2e-3 * np.abs(ref.numpy()).max(), what="dsa_attn_opt")
 
 
 # --- optimized ops (kernels/gpu/mn5_opt.metal) -------------------------------------------------------------------------

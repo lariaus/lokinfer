@@ -325,7 +325,7 @@ def cell_dsa_attn():
     def ours(t):
         pos = P - t
         sel = np.stack([np.sort(R.choice(pos + i + 1, 2048, replace=False)) for i in range(t)]).astype(np.int32)
-        return time_ours(lambda q_, k_, v_, s_: F.mn5_dsa_attn_f16_gpu(q_, k_, v_, s_),
+        return time_ours(lambda q_, k_, v_, s_: F.mn5_dsa_attn_opt_f16_gpu(q_, k_, v_, s_),
                          [h16(t, 4096), h16(P, 256), h16(P, 256), sel], reps_for(40 + t * 15))
 
     def theirs(t):

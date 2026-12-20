@@ -408,3 +408,222 @@ kernel void lk_mn5_moe_combine(const device float* ys [[buffer(0)]], const devic
   for (uint k = 0; k < MN5O_K; ++k) acc += wts[t * MN5O_K + k] * ys[(size_t(t) * MN5O_K + k) * MN5O_LAT + n];
   y[size_t(t) * MN5O_LAT + n] = acc;
 }
+
+// ---- sparse MQA attention (DSA) ------------------------------------------------------------------------------------
+struct LkMn5DsaParams {
+  uint topk, nsplit, bps;  // selection width, splits (key blocks), unused
+};
+
+// merges the nsplit partials of (token, head): grid (16, T), 512 threads. Split weights exp(m_s - M) first; simdgroup
+// g sums splits g, g + 16, ... over the 256 dims (lane = 8 dims, coalesced float4 reads); the 16 sums are reduced
+// through threadgroup memory.
+kernel void lk_mn5_dsa_combine(const device float* part [[buffer(0)]], device half* o [[buffer(1)]],
+                               constant LkMn5DsaParams& p [[buffer(2)]], uint2 tg [[threadgroup_position_in_grid]],
+                               ushort tid [[thread_index_in_threadgroup]], ushort sg [[simdgroup_index_in_threadgroup]],
+                               ushort lane [[thread_index_in_simdgroup]]) {
+  constexpr int HD = 256, NH = 16, NS = 16;
+  threadgroup float wS[256];
+  threadgroup float red[NS * HD];
+  threadgroup float denS[NS];
+  const uint h = tg.x, t = tg.y, ns = p.nsplit;
+  const device float* base = part + size_t(t) * ns * NH * (HD + 2) + h * (HD + 2);
+  const size_t stride = NH * (HD + 2);
+  float M = -INFINITY;
+  for (uint s = tid; s < ns; s += 512) M = max(M, base[s * stride + HD]);
+  M = simd_max(M);
+  if (lane == 0) denS[sg] = M;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  M = denS[0];
+  for (int i = 1; i < NS; ++i) M = max(M, denS[i]);
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float den = 0.0f;
+  for (uint s = tid; s < ns; s += 512) {
+    const float ms = base[s * stride + HD];
+    const float w = ms == -INFINITY ? 0.0f : precise::exp(ms - M);
+    wS[s] = w;
+    den += w * base[s * stride + HD + 1];
+  }
+  den = simd_sum(den);
+  if (lane == 0) denS[sg] = den;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float4 a0 = 0.0f, a1 = 0.0f;
+  for (uint s = sg; s < ns; s += NS) {
+    const device float4* r = reinterpret_cast<const device float4*>(base + s * stride + lane * 8);
+    a0 += wS[s] * r[0];
+    a1 += wS[s] * r[1];
+  }
+  *reinterpret_cast<threadgroup float4*>(red + sg * HD + lane * 8) = a0;
+  *reinterpret_cast<threadgroup float4*>(red + sg * HD + lane * 8 + 4) = a1;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (tid < HD) {
+    float num = 0.0f, dd = 0.0f;
+    for (int i = 0; i < NS; ++i) {
+      num += red[i * HD + tid];
+      dd += denS[i];
+    }
+    o[size_t(t) * NH * HD + h * HD + tid] = half(num / dd);
+  }
+}
+
+// decode form (T <= 8): one threadgroup per (32-key block, token), simdgroup h = head h, lane = key of the block.
+// S: each lane dots its key row (device, contiguous) with q_h (threadgroup, the same address on every lane: broadcast);
+// block softmax with simd_max / simd_sum; P V: lane = 8 output dims, the 32 keys' V rows read coalesced; unnormalized
+// partials (acc, m, l) per (token, block, head) for lk_mn5_dsa_combine (nsplit = blocks).
+kernel void lk_mn5_dsa_attn_dec(const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]],
+                                const device half* vc [[buffer(2)]], const device int* sel [[buffer(3)]],
+                                device float* part [[buffer(4)]], constant LkMn5DsaParams& p [[buffer(5)]],
+                                uint2 tg [[threadgroup_position_in_grid]], ushort tid [[thread_index_in_threadgroup]],
+                                ushort h [[simdgroup_index_in_threadgroup]], ushort lane [[thread_index_in_simdgroup]]) {
+  constexpr int HD = 256, NH = 16;
+  threadgroup half4 Qs[NH * HD / 4];
+  const uint t = tg.y, blk = tg.x;
+  for (int i = tid; i < NH * HD / 4; i += 512)
+    Qs[i] = *reinterpret_cast<const device half4*>(q + size_t(t) * NH * HD + i * 4) * half(0.0625h);
+  const int k = int(blk) * 32 + lane;
+  const int s = k < int(p.topk) ? sel[size_t(t) * p.topk + k] : -1;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float d = -INFINITY;
+  if (s >= 0) {
+    const device half4* kr = reinterpret_cast<const device half4*>(kc + size_t(s) * HD);
+    const threadgroup half4* qr = Qs + h * (HD / 4);
+    float a0 = 0.0f, a1 = 0.0f;
+    for (int c = 0; c < HD / 4; c += 2) {
+      a0 += dot(float4(qr[c]), float4(kr[c]));
+      a1 += dot(float4(qr[c + 1]), float4(kr[c + 1]));
+    }
+    d = a0 + a1;
+  }
+  const float m = simd_max(d);
+  const float pw = (s >= 0) ? fast::exp(d - m) : 0.0f;
+  const float l = simd_sum(pw);
+  float4 acc0 = 0.0f, acc1 = 0.0f;
+  for (int j = 0; j < 32; ++j) {
+    const int sj = simd_shuffle(s, ushort(j));
+    const float pj = simd_shuffle(pw, ushort(j));
+    if (sj < 0) continue;
+    const device half4* vr = reinterpret_cast<const device half4*>(vc + size_t(sj) * HD + lane * 8);
+    acc0 += pj * float4(vr[0]);
+    acc1 += pj * float4(vr[1]);
+  }
+  device float* pp = part + ((size_t(t) * p.nsplit + blk) * NH + h) * (HD + 2);
+  *reinterpret_cast<device float4*>(pp + lane * 8) = acc0;
+  *reinterpret_cast<device float4*>(pp + lane * 8 + 4) = acc1;
+  if (lane == 0) {
+    pp[HD] = m;
+    pp[HD + 1] = l;
+  }
+}
+
+// prefill form on MMA (T > 8): one threadgroup per token, NSG simdgroups (16: the more threads, the
+// better the gather latency is hidden, up to 512); the 16 heads share every key (MQA), so each
+// KB-key block of the token's selection is gathered once into threadgroup memory and used by all heads (the gather-
+// then-attend layout of sparse MLA prefill kernels). Per block: S[16 x KB] = Q K^T (Q fragments straight from device:
+// a threadgroup copy cost occupancy), online softmax by rows (lane = key) while V replaces K in the buffer, then
+// O[16 x 256] += P V (simdgroup g: dims g * 256 / NSG, both head tiles).
+template <int KB, int NSG>
+kernel void lk_mn5_dsa_attn_mma(const device half* q [[buffer(0)]], const device half* kc [[buffer(1)]],
+                                const device half* vc [[buffer(2)]], const device int* sel [[buffer(3)]],
+                                device half* o [[buffer(4)]], constant LkMn5DsaParams& p [[buffer(5)]],
+                                uint tg [[threadgroup_position_in_grid]], ushort tid [[thread_index_in_threadgroup]],
+                                ushort sg [[simdgroup_index_in_threadgroup]], ushort lane [[thread_index_in_simdgroup]]) {
+  constexpr int HD = 256, NH = 16, QS = HD + 8, PS = KB + 8, NT = NSG * 32, ST = 2 * (KB / 8), CT = 32 / NSG;
+  threadgroup half KV[KB * QS];
+  threadgroup float Ss[NH * KB];
+  threadgroup half Ps[NH * PS];
+  threadgroup float rowm[NH], rowl[NH], corrS[NH];
+  const uint t = tg;
+  const device half* qt = q + size_t(t) * NH * HD;
+  if (tid < NH) {
+    rowm[tid] = -INFINITY;
+    rowl[tid] = 0.0f;
+  }
+  const device int* st = sel + size_t(t) * p.topk;
+  const ushort qd = lane >> 2;
+  const int er = (qd & 4) + ((lane >> 1) & 3), ec = (qd & 2) * 2 + (lane & 1) * 2;
+  simdgroup_float8x8 acc[2][CT];
+  for (int r = 0; r < 2; ++r)
+    for (int c = 0; c < CT; ++c) acc[r][c] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+  for (uint b = 0; b < p.topk; b += KB) {
+    for (int i = tid; i < KB * HD / 4; i += NT) {  // gather K rows (invalid keys read row 0, masked below)
+      const int key = i / (HD / 4), c = i % (HD / 4);
+      const uint k = b + key;
+      const int s = k < p.topk ? max(st[k], 0) : 0;
+      *reinterpret_cast<threadgroup half4*>(KV + key * QS + c * 4) =
+          *reinterpret_cast<const device half4*>(kc + size_t(s) * HD + c * 4);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (int tt = sg; tt < ST; tt += NSG) {
+      const int rt = tt / (KB / 8), kt = tt % (KB / 8);
+      simdgroup_float8x8 sacc = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+      simdgroup_half8x8 qa, kb;
+      for (int c = 0; c < HD / 8; ++c) {
+        simdgroup_load(qa, qt + rt * 8 * HD + c * 8, HD);
+        simdgroup_load(kb, KV + kt * 8 * QS + c * 8, QS, 0, true);
+        simdgroup_multiply_accumulate(sacc, qa, kb, sacc);
+      }
+      simdgroup_store(sacc, Ss + rt * 8 * KB + kt * 8, KB);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (int i = tid; i < KB * HD / 4; i += NT) {  // V replaces K
+      const int key = i / (HD / 4), c = i % (HD / 4);
+      const uint k = b + key;
+      const int s = k < p.topk ? max(st[k], 0) : 0;
+      *reinterpret_cast<threadgroup half4*>(KV + key * QS + c * 4) =
+          *reinterpret_cast<const device half4*>(vc + size_t(s) * HD + c * 4);
+    }
+    {
+      const uint k = b + lane;
+      const bool ok = lane < KB && k < p.topk && st[k] >= 0;
+      for (int row = sg; row < NH; row += NSG) {
+        const float d = ok ? Ss[row * KB + lane] * 0.0625f : -INFINITY;
+        const float mo = rowm[row];
+        const float mn = max(mo, simd_max(d));
+        const float corr = mn == -INFINITY ? 1.0f : fast::exp(mo - mn);
+        const float pw = ok ? fast::exp(d - mn) : 0.0f;
+        const float ls = simd_sum(pw);
+        if (lane < KB) Ps[row * PS + lane] = half(pw);
+        if (lane == 0) {
+          rowm[row] = mn;
+          rowl[row] = rowl[row] * corr + ls;
+          corrS[row] = corr;
+        }
+      }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (int r = 0; r < 2; ++r) {
+      const float cr = corrS[r * 8 + er];
+      for (int c = 0; c < CT; ++c) {
+        thread auto& e = acc[r][c].thread_elements();
+        e[0] *= cr;
+        e[1] *= cr;
+      }
+    }
+    for (int kk = 0; kk < KB / 8; ++kk) {
+      simdgroup_half8x8 pa[2], vb;
+      simdgroup_load(pa[0], Ps + kk * 8, PS);
+      simdgroup_load(pa[1], Ps + 8 * PS + kk * 8, PS);
+      for (int c = 0; c < CT; ++c) {
+        simdgroup_load(vb, KV + kk * 8 * QS + sg * (HD / NSG) + c * 8, QS);
+        simdgroup_multiply_accumulate(acc[0][c], pa[0], vb, acc[0][c]);
+        simdgroup_multiply_accumulate(acc[1][c], pa[1], vb, acc[1][c]);
+      }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+  for (int r = 0; r < 2; ++r) {
+    const int h = r * 8 + er;
+    const float l = rowl[h];
+    const float inv = l > 0.0f ? 1.0f / l : 0.0f;
+    for (int c = 0; c < CT; ++c) {
+      thread auto& e = acc[r][c].thread_elements();
+      *reinterpret_cast<device half2*>(o + size_t(t) * NH * HD + h * HD + sg * (HD / NSG) + c * 8 + ec) =
+          half2(half(e[0] * inv), half(e[1] * inv));
+    }
+  }
+}
+
+#define LK_DSA_MMA(KB, NSG)                                                                                          \
+  template [[host_name("lk_mn5_dsa_attn_mma_" #KB "_" #NSG)]] kernel void lk_mn5_dsa_attn_mma<KB, NSG>(             \
+      const device half*, const device half*, const device half*, const device int*, device half*,                    \
+      constant LkMn5DsaParams&, uint, ushort, ushort, ushort);
+LK_DSA_MMA(32, 16)  // raced 12-20 vs 32/8, 16/4, 16/8, 32/4, 16/16, 32/32 (5.2 ms vs 6.6-14.4 at 512 rows)
