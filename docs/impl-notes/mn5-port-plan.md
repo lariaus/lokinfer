@@ -122,6 +122,61 @@ transformers draft PR.
 - llama.cpp with `-ngl 99 -cmoe` and plain mmap (no MoE cache): prefill 2.3 tok/s, decode 3.2 tok/s, and the Mac swaps
   (27 GB swap used during the run): plain mmap is not a fair L3 setting; L3 uses its MoE cache + direct I/O.
 
+## Ops list (MN5.3) and what lokinfer already has
+
+Per decoded token (prefill: the same ops as GEMMs / chunked forms). "Reuse" = an in-tree kernel family at other
+shapes; "adapt" = an in-tree kernel whose math is close; "new" = written for this model.
+
+| # | op | shapes (decode) | count / token | lokinfer starting point |
+|---|---|---|---|---|
+| 1 | token embedding row, Q8_0 | 3072 | 1 | reuse `lk_q80_embedding` |
+| 2 | wide-residual read: sum of 3 streams x r, RMSNorm x w | 3 x 3072 | 40 + 40 + 28 + 1 | new (tiny; fuse with 3) |
+| 3 | wide-residual write: 3x3 mix + w x update | 3 x 3072 | 76 | new (fuse with the next read) |
+| 4 | GDP input projections q / k / v / gate / alpha / beta, Q8_0 | 3072 -> 18528 (one fused GEMV) | 32 | reuse `lk_q80_gemv*` (concatenated rows) |
+| 5 | causal conv k=4 + SiLU (+ conv state) | 16896 ch | 32 | adapt `lk_q38_gdn_conv` |
+| 6 | L2 norm q / k, softplus decay, sigmoid beta, 3 Householder steps, o = S q / sqrt(128) | 24 heads, S 64 x 128 f32 | 32 | adapt `lk_q38_gdn_rec` (one step -> 3 steps; dv 64) |
+| 7 | gated RMSNorm per 64-wide head x ssm_norm | 1536 | 32 | adapt `lk_q38_gated_norm` (64-wide groups) |
+| 8 | GDP output projection, Q8_0 | 1536 -> 3072 | 32 | reuse `lk_q80_gemv*` |
+| 9 | DSA q / k / v (+ indexer k, q_b, proj), Q8_0 + BF16 | 3072 -> 4096 + 256 + 256 (+ 128 + 512 + 4) | 8 | reuse Q8_0 GEMV; indexer LayerNorms new |
+| 10 | MQA decode attention, 16 heads x 256, 1 KV head, no RoPE | C keys | 8 | adapt the Gemma 4 head-dim-256 attention (group 16) |
+| 11 | lightning indexer scores + top-2048 + sparse attention (C > 2048 only) | 4 x 128 over C keys | 8 | new |
+| 12 | router: F32 GEMV 3072 -> 512, sigmoid, + bias, top-10, normalize x 3.16 | 512 | 28 | adapt `lk_moe_router*` / `lk_moe_topk` |
+| 13 | latent down, Q8_0 | 3072 -> 768 | 28 | reuse Q8_0 GEMV |
+| 14 | 10 experts: MXFP4 up 768 -> 4096, clamped relu^2, MXFP4 down 4096 -> 768, weighted sum | 10 x 2 x 3.1 M weights | 28 | adapt the Gemma 4 MoE expert GEMVs + `lk_mx4_*` decode (E2M1 x E8M0) |
+| 15 | RMSNorm(768), latent up Q8_0 768 -> 3072 | | 28 | reuse |
+| 16 | shared expert, Q8_0 3072 -> 4096 -> 3072, clamped relu^2 | | 28 | reuse Q8_0 GEMV + new activation |
+| 17 | dense FFN, Q8_0 3072 -> 12288 -> 3072, clamped relu^2 | | 4 | reuse |
+| 18 | head: wide read + RMSNorm, LM head Q8_0 3072 -> 262144 (f32 logits) | | 1 | reuse `lk_q80_gemv_ks_8x1_f32` |
+
+Bytes read per decoded token with every weight resident: trunk ~5.3 GB Q8_0 is mostly NOT touched per token (the LM
+head 0.86 GB and the embedding row are; projections 32 x 60 MB + 8 x 17 MB + shared/latent 28 x 31 MB + dense
+4 x 80 MB ~ 3.4 GB) + experts 28 x 10 x 3.34 MB = 0.94 GB -> ~5.2 GB / token -> ~75 tok/s at 400 GB/s if all were in
+RAM; out of core the expert misses dominate.
+
+Expert storage decision: the experts are repacked ONCE (lossless, the same E2M1 nibbles and E8M0 exponents) into a
+lokinfer expert file: one page-aligned 3.34 MB slot per (layer, expert) holding up + down in the kernel's planar
+layout, so a miss is ONE aligned pread straight into a cache slot of a shared Metal buffer (the GGUF needs 2
+unaligned reads per expert and an interleaved block layout). The trunk is folded like the earlier ports (planar Q8_0).
+
+## MN5.3 research conclusions (docs/impl-notes/mn5-ops-research.md)
+
+- The routed MoE input is read from the PRE-mixer streams, so each MoE block's top-10 experts are known before its
+  mixer runs: the expert reads of block l overlap block l's GDP / DSA mixer + shared expert (router first, in its own
+  command buffer; host reads the ids, preads the misses on 8-16 threads into the slot buffer; the expert kernels wait
+  on a shared event). oMLX's overlap of reads with attention: 23 -> 33.5 tok/s (M5 Pro, reported).
+- `hc_*_mix` is diagonal in this checkpoint (the converter builds diag(retention)): the write is x_s <- a_s x_s + w_s u.
+  The kernels take the diagonal (checked at fold time; a non-diagonal file is refused).
+- GDP decode: one fused kernel (conv 4 + SiLU, L2 norms, gates, 3 Householder steps, gated RMSNorm), state in
+  registers, 8 lanes per value row, no padding of v to 128 (llama.cpp pads, doubling the state work). Prefill: per-token
+  rank-3 recurrent first (chunked lost end to end on pre-M5 chips in the oMLX measurements); chunked = an experiment.
+- DSA: no indexer up to 2048 keys; above, gather the selected keys in decode (no -inf mask); radix-select top-k.
+- MXFP4 decode: bit tricks, no lookup table (lokinfer's lk_mx4_raw8 already does this); decode MoE = 2 kernels (up +
+  clamped relu^2; down with router weights + sum over the 10 experts + RMSNorm(768)).
+- Wide residual: one kernel per write point producing the next normed reads (attention and MoE shortcut) in one pass.
+- SSD: ~5.3-5.8 GB/s sequential on M2 Max (reported); pread from a thread pool beats mmap by far (9.3 vs 0.23 GB/s,
+  oMLX); random 1.7-3.3 MB read throughput must be measured (MN5.7). Frequency-decayed eviction beat LRU by 5-7 %
+  fewer misses (oMLX); next-layer prediction made decode slower there.
+
 ## Step list
 
 See docs/todo.md, section MN5 (MN5.0 - MN5.21), mirrored on the dashboard.

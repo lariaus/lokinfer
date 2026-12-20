@@ -2814,3 +2814,207 @@ def w2v_flash_attn_gpu(qkv, heads):
     simdgroup-matrix flash attention with f16 Q / K / V / P fragments and f32 accumulation + softmax (as attention
     kernels do in general; variant per shape: runtime setting w2v.attn)."""
     return _w2v_flash_attn(qkv, heads=_int(heads, "heads"))
+
+
+# --- Mistral 5 Nano (NemoChonk MXFP4 GGUF, the MN5 port; kernels/gpu/mn5_basic.metal + mn5_gpu.cpp) ---------------------
+# Basic ops: one plain kernel per step of models/mn5/reference_gguf.py. The wide residual keeps 3 f32 streams
+# [3, T, 3072]; the routed experts are read from a slot pool u8[S, 3342336] (models/mn5/fold.py layout).
+
+MN5_SLOT = 3342336
+
+
+def _i32t(t, name, rank):
+    check(isinstance(t.type, TensorType) and t.dtype is i32 and t.rank == rank, f"{name} must be i32 rank {rank}")
+
+
+def _mn5_streams(s):
+    _f32t(s, "streams", 3)
+    check(_static(s.shape[0], "3") == 3 and _static(s.shape[2], "D") == 3072, "streams must be f32[3, T, 3072]")
+
+
+@kernel_op("mn5_hc_read_f32_gpu")
+def _mn5_hc_read(s, r, w, *, eps):
+    _mn5_streams(s)
+    _f32t(r, "r", 1)
+    _f32t(w, "w", 1)
+    check(_static(r.shape[0], "3") == 3 and _static(w.shape[0], "D") == 3072, "r f32[3], w f32[3072]")
+    return TensorType(f16, [s.shape[1], s.shape[2]])
+
+
+def mn5_hc_read_f32_gpu(s, r, w, eps=1e-5):
+    """Wide-residual read: f16(rms(sum_s r[s] x_s) * w) over the streams s f32[3, T, 3072] -> f16[T, 3072]."""
+    return _mn5_hc_read(s, r, w, eps=_float(eps, "eps"))
+
+
+@kernel_op("mn5_hc_write_f32_gpu", inplace=[0, 0])
+def mn5_hc_write_f32_gpu(s, a, w, u):
+    """Wide-residual write: x_s' = a[s] x_s + w[s] u (the diagonal mix; a, w f32[3], u f16[T, 3072]) -> f32[3, T,
+    3072] (may reuse s's buffer)."""
+    _mn5_streams(s)
+    _f32t(a, "a", 1)
+    _f32t(w, "w", 1)
+    _f16(u, rank=2)
+    check(as_dim(u.shape[0]) == as_dim(s.shape[1]) and _static(u.shape[1], "D") == 3072, "u must be f16[T, 3072]")
+    return TensorType(f32, s.shape)
+
+
+@kernel_op("mn5_hc_init_f32_gpu")
+def mn5_hc_init_f32_gpu(x):
+    """The 3 streams = the embedding rows: f16[T, 3072] -> f32[3, T, 3072]."""
+    _f16(x, rank=2)
+    check(_static(x.shape[1], "D") == 3072, "x must be f16[T, 3072]")
+    return TensorType(f32, [3, x.shape[0], x.shape[1]])
+
+
+@kernel_op("mn5_gdp_rec_f16_gpu", inout=[5])
+def mn5_gdp_rec_f16_gpu(y, b, a, ssm_a, dt, st, pos):
+    """Gated DeltaProduct recurrence (24 heads, key 128, value 64, 3 Householder steps): y f16[T, 16896] = the conv
+    output [q | k (3 steps) | v (3 steps)], b f16[T, 72] (beta logits, step-major), a f16[T, 24] (decay logits),
+    ssm_a, dt f32[24], st f32[1536, 128] in place (pos == 0: from zero) -> o f32[T, 1536] (before the gated norm)."""
+    _f16(y, b, a, rank=2)
+    _f32t(ssm_a, "ssm_a", 1)
+    _f32t(dt, "dt", 1)
+    _f32t(st, "st", 2)
+    _pos(pos)
+    check(_static(y.shape[1], "W") == 16896 and _static(b.shape[1], "72") == 72 and _static(a.shape[1], "24") == 24,
+          "y f16[T, 16896], b f16[T, 72], a f16[T, 24]")
+    check(_static(st.shape[0], "1536") == 1536 and _static(st.shape[1], "128") == 128, "st must be f32[1536, 128]")
+    return TensorType(f32, [y.shape[0], 1536])
+
+
+@kernel_op("mn5_gated_norm64_f16_gpu")
+def _mn5_gated_norm64(o, z, w, *, eps):
+    _f32t(o, "o", 2)
+    _f16(z, rank=2)
+    _f32t(w, "w", 1)
+    _same(o, z, "z")
+    check(_static(o.shape[1], "C") % 64 == 0 and as_dim(w.shape[0]) == as_dim(o.shape[1]), "C % 64, w f32[C]")
+    return TensorType(f16, o.shape)
+
+
+def mn5_gated_norm64_f16_gpu(o, z, w, eps=1e-5):
+    """f16(rms64(o * silu(z)) * w): RMSNorm over each 64-wide group of o f32[R, C] * silu(z f16[R, C])."""
+    return _mn5_gated_norm64(o, z, w, eps=_float(eps, "eps"))
+
+
+@kernel_op("mn5_relu2c_f16_gpu")
+def mn5_relu2c_f16_gpu(x):
+    """Clamped squared ReLU: f16(relu(16 tanh(x / 16))^2), elementwise over f16[R, C]."""
+    _f16(x, rank=2)
+    return TensorType(f16, x.shape)
+
+
+@kernel_op("mn5_rmsnorm_f32in_gpu")
+def _mn5_rmsnorm_f32in(x, w, *, eps):
+    _f32t(x, "x", 2)
+    _f32t(w, "w", 1)
+    check(as_dim(w.shape[0]) == as_dim(x.shape[1]), "w must be f32[C]")
+    return TensorType(f16, x.shape)
+
+
+def mn5_rmsnorm_f32in_gpu(x, w, eps=1e-5):
+    """f16(x rsqrt(mean(x^2) + eps) w) over the rows of x f32[R, C]."""
+    return _mn5_rmsnorm_f32in(x, w, eps=_float(eps, "eps"))
+
+
+@kernel_op("mn5_layernorm_f16_gpu")
+def _mn5_layernorm(x, w, b, *, eps):
+    _f16(x, rank=2)
+    _f32t(w, "w", 1)
+    _f32t(b, "b", 1)
+    check(as_dim(w.shape[0]) == as_dim(x.shape[1]) and as_dim(b.shape[0]) == as_dim(x.shape[1]), "w, b f32[C]")
+    return TensorType(f16, x.shape)
+
+
+def mn5_layernorm_f16_gpu(x, w, b, eps=1e-6):
+    """LayerNorm with weight and bias over the rows of x f16[R, C] -> f16."""
+    return _mn5_layernorm(x, w, b, eps=_float(eps, "eps"))
+
+
+@kernel_op("mn5_router_f32_gpu")
+def _mn5_router(x, w, bias, *, scale):
+    _f16(x, rank=2)
+    _f32t(w, "w", 2)
+    _f32t(bias, "bias", 1)
+    check(_static(x.shape[1], "D") == 3072 and _static(w.shape[0], "E") == 512 and _static(w.shape[1], "D") == 3072
+          and _static(bias.shape[0], "E") == 512, "x f16[T, 3072], w f32[512, 3072], bias f32[512]")
+    return TensorType(i32, [x.shape[0], 10]), TensorType(f32, [x.shape[0], 10])
+
+
+def mn5_router_f32_gpu(x, w, bias, scale=3.16):
+    """Sigmoid router: p = sigmoid(x w^T) (f32), the 10 best of p + bias (ties: lower id), weights = p / sum * scale
+    -> (ids i32[T, 10], wts f32[T, 10])."""
+    return _mn5_router(x, w, bias, scale=_float(scale, "scale"))
+
+
+def _mn5_pool(pool):
+    check(isinstance(pool.type, TensorType) and pool.dtype is u8 and pool.rank == 2
+          and _static(pool.shape[1], "slot") == MN5_SLOT, f"pool must be u8[S, {MN5_SLOT}]")
+
+
+@kernel_op("mn5_moe_up_f16_gpu")
+def mn5_moe_up_f16_gpu(z, pool, slots):
+    """Routed experts, up + clamped relu^2: h[t, k] = relu2c(up_{slots[t, k]} z[t]) for z f16[T, 768], slots i32[T, 10]
+    (pool slot ids) -> f16[T, 10 * 4096]."""
+    _f16(z, rank=2)
+    _mn5_pool(pool)
+    _i32t(slots, "slots", 2)
+    check(_static(z.shape[1], "768") == 768 and _static(slots.shape[1], "10") == 10
+          and as_dim(slots.shape[0]) == as_dim(z.shape[0]), "z f16[T, 768], slots i32[T, 10]")
+    return TensorType(f16, [z.shape[0], 40960])
+
+
+@kernel_op("mn5_moe_down_f16_gpu")
+def mn5_moe_down_f16_gpu(h, pool, slots, wts):
+    """Routed experts, down + weighted sum: y[t] = sum_k wts[t, k] down_{slots[t, k]} h[t, k] -> f32[T, 768]."""
+    _f16(h, rank=2)
+    _mn5_pool(pool)
+    _i32t(slots, "slots", 2)
+    _f32t(wts, "wts", 2)
+    check(_static(h.shape[1], "40960") == 40960, "h must be f16[T, 10 * 4096]")
+    return TensorType(f32, [h.shape[0], 768])
+
+
+@kernel_op("mn5_rows_write_f16_gpu", inout=[1])
+def mn5_rows_write_f16_gpu(x, cache, pos):
+    """cache[pos:pos + T] = x (x f16[T, W], cache f16[P, W] in place); pos + T > P is a run-time error."""
+    _f16(x, cache, rank=2)
+    _pos(pos)
+    check(as_dim(x.shape[1]) == as_dim(cache.shape[1]), "x must be f16[T, W] for cache f16[P, W]")
+    return ()
+
+
+@kernel_op("mn5_indexer_topk_f16_gpu", scratch=1)
+def _mn5_indexer_topk(qi, w, kc, pos, *, topk, wscale):
+    _f16(qi, kc, rank=2)
+    _f32t(w, "w", 2)
+    _pos(pos)
+    check(_static(qi.shape[1], "512") == 512 and _static(w.shape[1], "4") == 4 and _static(kc.shape[1], "128") == 128,
+          "qi f16[T, 512], w f32[T, 4], kc f16[P, 128]")
+    return TensorType(i32, [qi.shape[0], topk]), TensorType(f32, [qi.shape[0], kc.shape[0]])
+
+
+def mn5_indexer_topk_f16_gpu(qi, w, kc, pos, topk=2048, wscale=1.0 / 512 ** 0.5):
+    """DSA lightning indexer: query row t (position pos + t) scores keys 0 .. pos + t as sum_h wscale w[t, h]
+    relu(qi[t, h] . kc[s]); -> i32[T, topk]: the topk best keys in ascending order (all keys when there are <= topk;
+    unused entries -1)."""
+    return _mn5_indexer_topk(qi, w, kc, pos, topk=_int(topk, "topk"), wscale=_float(wscale, "wscale"))
+
+
+@kernel_op("mn5_gemm_f32w_gpu")
+def mn5_gemm_f32w_gpu(x, w):
+    """x f16[T, K] @ w^T for f32 weights w[N, K] -> f32[T, N] (small exact projections, e.g. the BF16 indexer.proj)."""
+    _f16(x, rank=2)
+    _f32t(w, "w", 2)
+    check(as_dim(w.shape[1]) == as_dim(x.shape[1]), "w must be f32[N, K]")
+    return TensorType(f32, [x.shape[0], w.shape[0]])
+
+
+@kernel_op("mn5_dsa_attn_f16_gpu")
+def mn5_dsa_attn_f16_gpu(q, kc, vc, sel):
+    """Sparse MQA attention: o[t, h] = softmax over s in sel[t] (-1 skipped) of q[t, h] . kc[s] / 16, times vc[s]
+    (q f16[T, 16 * 256], kc / vc f16[P, 256], sel i32[T, K]) -> f16[T, 4096]."""
+    _f16(q, kc, vc, rank=2)
+    _i32t(sel, "sel", 2)
+    check(_static(q.shape[1], "4096") == 4096 and _static(kc.shape[1], "256") == 256, "q f16[T, 4096], kc f16[P, 256]")
+    return TensorType(f16, q.shape)

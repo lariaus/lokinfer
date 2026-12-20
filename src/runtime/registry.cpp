@@ -30,6 +30,7 @@ void registerGpuGemma4Kernels();
 void registerGpuGemma4MoeKernels();
 void registerGpuQwen38Kernels();
 void registerGpuWav2vec2Kernels();
+void registerGpuMn5Kernels();
 
 namespace {
 
@@ -67,6 +68,7 @@ void registerBuiltinKernels() {
     registerGpuGemma4MoeKernels();
     registerGpuQwen38Kernels();
     registerGpuWav2vec2Kernels();
+    registerGpuMn5Kernels();
   });
 }
 

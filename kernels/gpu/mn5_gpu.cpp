@@ -1,0 +1,277 @@
+// Mistral 5 Nano (NemoChonk MXFP4 GGUF) basic GPU kernels: dispatch of kernels/gpu/mn5_basic.metal (the MN5 port,
+// docs/impl-notes/mn5-port-plan.md MN5.8). Python ops: python/lokinfer/ops/f16_gpu.py ("Mistral 5 Nano" section).
+// KernelArgs.ints: the operands' dims in order (inputs, outputs, scratch), then the int attributes in name order;
+// floats: the float attributes in name order.
+#include <Metal/Metal.hpp>
+
+#include <cstdint>
+#include <string>
+
+#include "../../src/runtime/gpu_internal.h"
+#include "lokinfer/runtime/kernel.h"
+
+namespace lk::rt {
+
+namespace {
+
+struct PsoState {
+  MTL::ComputePipelineState* pso;
+};
+
+template <const char* Function>
+Status preparePso(PrepareCtx& pc, const Op&, void** state) {
+  MTL::ComputePipelineState* pso = pc.gpu->pipeline(Function);
+  if (!pso) return Status::error(std::string("missing GPU kernel function ") + Function);
+  *state = new PsoState{pso};
+  return Status::ok();
+}
+void destroyPso(void* s) { delete static_cast<PsoState*>(s); }
+MTL::ComputePipelineState* psoOf(const KernelArgs& a) { return static_cast<const PsoState*>(a.state)->pso; }
+void bindArg(GpuContext& g, uint32_t slot, const KernelArgs& a, uint32_t i) {
+  g.bind(slot, static_cast<MTL::Buffer*>(a.bufs[i].mtlBuffer), a.bufs[i].offset);
+}
+uint32_t u32(int64_t v) { return static_cast<uint32_t>(v); }
+int64_t readI64(const KernelArgs& a, uint32_t i) { return static_cast<const int64_t*>(a.ptrs[i])[0]; }
+
+constexpr int64_t kD = 3072;
+
+// hc_read: s(3, T, D) 0-2, r 3, w 4, y 5-6; floats eps
+void runHcRead(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[1];
+  if (t == 0) return;
+  GpuContext& g = *ctx.gpu;
+  struct {
+    uint32_t t;
+    float eps;
+  } p{u32(t), static_cast<float>(a.floats[0])};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 4; ++i) bindArg(g, i, a, i);
+  g.bindParams(4, &p, sizeof p);
+  g.dispatchThreadgroups(psoOf(a), u32(t), 1, 1, 256, 1, 1);
+}
+
+// hc_write: s(3, T, D) 0-2, a 3, w 4, u 5-6, out 7-9 (out may alias s)
+void runHcWrite(ExecCtx& ctx, const KernelArgs& a) {
+  const uint32_t n = u32(a.ints[1] * kD);
+  if (n == 0) return;
+  GpuContext& g = *ctx.gpu;
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
+  g.bindParams(5, &n, sizeof n);
+  g.dispatch(psoOf(a), n, 1, 1, 256, 1, 1);
+}
+
+// hc_init: x(T, D) 0-1, s 2-4
+void runHcInit(ExecCtx& ctx, const KernelArgs& a) {
+  const uint32_t n = u32(a.ints[0] * kD);
+  if (n == 0) return;
+  GpuContext& g = *ctx.gpu;
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 2; ++i) bindArg(g, i, a, i);
+  g.bindParams(2, &n, sizeof n);
+  g.dispatch(psoOf(a), n, 1, 1, 256, 1, 1);
+}
+
+// gdp_rec: ptrs y, b, a, ssm_a, dt, st, pos, out. ints y(T, W) 0-1, b 2-3, a 4-5, ssm_a 6, dt 7, st 8-9, pos 10, out
+void runGdpRec(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0];
+  if (t == 0) return;
+  GpuContext& g = *ctx.gpu;
+  const uint32_t p[2] = {u32(t), readI64(a, 6) == 0 ? 1u : 0u};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 6; ++i) bindArg(g, i, a, i);
+  bindArg(g, 6, a, 7);
+  g.bindParams(7, p, sizeof p);
+  g.dispatchThreadgroups(psoOf(a), 64 / 4, 24, 1, 128, 1, 1);
+  g.addWork(3.0 * 4.0 * 64 * 128 * 24 * double(t));
+}
+
+// gated_norm64: o(R, C) 0-1, z 2-3, w 4, y 5-6; floats eps
+void runGatedNorm64(ExecCtx& ctx, const KernelArgs& a) {
+  const uint32_t groups = u32(a.ints[0] * a.ints[1] / 64);
+  if (groups == 0) return;
+  GpuContext& g = *ctx.gpu;
+  struct {
+    uint32_t groups, width;
+    float eps;
+  } p{groups, u32(a.ints[1]), static_cast<float>(a.floats[0])};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 4; ++i) bindArg(g, i, a, i);
+  g.bindParams(4, &p, sizeof p);
+  g.dispatchThreadgroups(psoOf(a), (groups + 7) / 8, 1, 1, 256, 1, 1);
+}
+
+// relu2c: x(R, C) 0-1, y 2-3
+void runRelu2c(ExecCtx& ctx, const KernelArgs& a) {
+  const uint32_t n = u32(a.ints[0] * a.ints[1]);
+  if (n == 0) return;
+  GpuContext& g = *ctx.gpu;
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 2; ++i) bindArg(g, i, a, i);
+  g.bindParams(2, &n, sizeof n);
+  g.dispatch(psoOf(a), n, 1, 1, 256, 1, 1);
+}
+
+// rmsnorm_f32in: x(R, C) 0-1, w 2, y 3-4; floats eps
+void runRmsF32(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t r = a.ints[0];
+  if (r == 0) return;
+  GpuContext& g = *ctx.gpu;
+  struct {
+    uint32_t c;
+    float eps;
+  } p{u32(a.ints[1]), static_cast<float>(a.floats[0])};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
+  g.bindParams(3, &p, sizeof p);
+  g.dispatchThreadgroups(psoOf(a), u32(r), 1, 1, 256, 1, 1);
+}
+
+// layernorm: x(R, C) 0-1, w 2, b 3, y 4-5; floats eps
+void runLayerNorm(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t r = a.ints[0];
+  if (r == 0) return;
+  GpuContext& g = *ctx.gpu;
+  struct {
+    uint32_t c;
+    float eps;
+  } p{u32(a.ints[1]), static_cast<float>(a.floats[0])};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 4; ++i) bindArg(g, i, a, i);
+  g.bindParams(4, &p, sizeof p);
+  g.dispatchThreadgroups(psoOf(a), u32(r), 1, 1, 256, 1, 1);
+}
+
+// router: x(T, D) 0-1, w 2-3, bias 4, ids 5-6, wts 7-8; floats scale
+void runRouter(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0];
+  if (t == 0) return;
+  GpuContext& g = *ctx.gpu;
+  const float scale = static_cast<float>(a.floats[0]);
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
+  g.bindParams(5, &scale, sizeof scale);
+  g.dispatchThreadgroups(psoOf(a), u32(t), 1, 1, 512, 1, 1);
+}
+
+// moe_up: z(T, 768) 0-1, pool 2-3, slots 4-5, h 6-7
+void runMoeUp(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0];
+  if (t == 0) return;
+  GpuContext& g = *ctx.gpu;
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 4; ++i) bindArg(g, i, a, i);
+  g.dispatchThreadgroups(psoOf(a), 4096 / 8, u32(t * 10), 1, 256, 1, 1);
+}
+
+// moe_down: h(T, 40960) 0-1, pool 2-3, slots 4-5, wts 6-7, y 8-9
+void runMoeDown(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0];
+  if (t == 0) return;
+  GpuContext& g = *ctx.gpu;
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
+  g.dispatchThreadgroups(psoOf(a), 768 / 8, u32(t), 1, 256, 1, 1);
+}
+
+// rows_write: x(T, W) 0-1, cache(P, W) 2-3, pos 4 (cache in place)
+void runRowsWrite(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0], w = a.ints[1], cap = a.ints[2];
+  if (t == 0) return;
+  const int64_t pos = readI64(a, 2);
+  if (pos < 0 || pos + t > cap) {
+    ctx.error = "mn5_rows_write_f16_gpu: pos + T exceeds the cache";
+    return;
+  }
+  GpuContext& g = *ctx.gpu;
+  const uint32_t p[3] = {u32(t * w), u32(w), u32(pos)};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 2; ++i) bindArg(g, i, a, i);
+  g.bindParams(2, p, sizeof p);
+  g.dispatch(psoOf(a), u32(t * w), 1, 1, 256, 1, 1);
+}
+
+// indexer_topk: ptrs qi, w, kc, pos, sel, scratch. ints qi(T, 512) 0-1, w 2-3, kc(P, 128) 4-5, pos 6, sel 7-8,
+// scratch 9-10, topk 11; floats wscale
+void runIndexerTopk(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0], cap = a.ints[4];
+  if (t == 0) return;
+  const int64_t pos = readI64(a, 3);
+  if (pos < 0 || pos + t > cap) {
+    ctx.error = "mn5_indexer_topk_f16_gpu: pos + T exceeds the cache";
+    return;
+  }
+  GpuContext& g = *ctx.gpu;
+  struct {
+    uint32_t pos, cap, topk;
+    float wscale;
+  } p{u32(pos), u32(cap), u32(a.ints[11]), static_cast<float>(a.floats[0])};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
+  bindArg(g, 3, a, 4);
+  bindArg(g, 4, a, 5);
+  g.bindParams(5, &p, sizeof p);
+  g.dispatchThreadgroups(psoOf(a), u32(t), 1, 1, 1024, 1, 1);
+}
+
+// dsa_attn: q(T, 4096) 0-1, kc 2-3, vc 4-5, sel(T, K) 6-7, o 8-9
+void runDsaAttn(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0];
+  if (t == 0) return;
+  GpuContext& g = *ctx.gpu;
+  const uint32_t topk = u32(a.ints[7]);
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
+  g.bindParams(5, &topk, sizeof topk);
+  g.dispatchThreadgroups(psoOf(a), 16, u32(t), 1, 32, 1, 1);
+}
+
+// gemm_f32w: x(T, K) 0-1, w(N, K) 2-3, y 4-5
+void runGemmF32w(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0], k = a.ints[1], n = a.ints[2];
+  if (t == 0) return;
+  GpuContext& g = *ctx.gpu;
+  const uint32_t p[3] = {u32(t), u32(n), u32(k)};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
+  g.bindParams(3, p, sizeof p);
+  g.dispatchThreadgroups(psoOf(a), u32((t * n + 7) / 8), 1, 1, 256, 1, 1);
+}
+
+constexpr char kGemmF32w[] = "lk_mn5_gemm_f32w";
+constexpr char kHcRead[] = "lk_mn5_hc_read";
+constexpr char kHcWrite[] = "lk_mn5_hc_write";
+constexpr char kHcInit[] = "lk_mn5_hc_init";
+constexpr char kGdpRec[] = "lk_mn5_gdp_rec";
+constexpr char kGatedNorm64[] = "lk_mn5_gated_norm64";
+constexpr char kRelu2c[] = "lk_mn5_relu2c";
+constexpr char kRmsF32[] = "lk_mn5_rmsnorm_f32";
+constexpr char kLayerNorm[] = "lk_mn5_layernorm";
+constexpr char kRouter[] = "lk_mn5_router";
+constexpr char kMoeUp[] = "lk_mn5_moe_up";
+constexpr char kMoeDown[] = "lk_mn5_moe_down";
+constexpr char kRowsWrite[] = "lk_mn5_rows_write";
+constexpr char kIndexer[] = "lk_mn5_indexer_topk";
+constexpr char kDsaAttn[] = "lk_mn5_dsa_attn";
+
+}  // namespace
+
+void registerGpuMn5Kernels() {
+  registerKernel({"mn5_hc_read_f32_gpu", Device::Gpu, preparePso<kHcRead>, runHcRead, destroyPso});
+  registerKernel({"mn5_hc_write_f32_gpu", Device::Gpu, preparePso<kHcWrite>, runHcWrite, destroyPso});
+  registerKernel({"mn5_hc_init_f32_gpu", Device::Gpu, preparePso<kHcInit>, runHcInit, destroyPso});
+  registerKernel({"mn5_gdp_rec_f16_gpu", Device::Gpu, preparePso<kGdpRec>, runGdpRec, destroyPso});
+  registerKernel({"mn5_gated_norm64_f16_gpu", Device::Gpu, preparePso<kGatedNorm64>, runGatedNorm64, destroyPso});
+  registerKernel({"mn5_relu2c_f16_gpu", Device::Gpu, preparePso<kRelu2c>, runRelu2c, destroyPso});
+  registerKernel({"mn5_rmsnorm_f32in_gpu", Device::Gpu, preparePso<kRmsF32>, runRmsF32, destroyPso});
+  registerKernel({"mn5_layernorm_f16_gpu", Device::Gpu, preparePso<kLayerNorm>, runLayerNorm, destroyPso});
+  registerKernel({"mn5_router_f32_gpu", Device::Gpu, preparePso<kRouter>, runRouter, destroyPso});
+  registerKernel({"mn5_moe_up_f16_gpu", Device::Gpu, preparePso<kMoeUp>, runMoeUp, destroyPso});
+  registerKernel({"mn5_moe_down_f16_gpu", Device::Gpu, preparePso<kMoeDown>, runMoeDown, destroyPso});
+  registerKernel({"mn5_rows_write_f16_gpu", Device::Gpu, preparePso<kRowsWrite>, runRowsWrite, destroyPso});
+  registerKernel({"mn5_indexer_topk_f16_gpu", Device::Gpu, preparePso<kIndexer>, runIndexerTopk, destroyPso});
+  registerKernel({"mn5_gemm_f32w_gpu", Device::Gpu, preparePso<kGemmF32w>, runGemmF32w, destroyPso});
+  registerKernel({"mn5_dsa_attn_f16_gpu", Device::Gpu, preparePso<kDsaAttn>, runDsaAttn, destroyPso});
+}
+
+}  // namespace lk::rt

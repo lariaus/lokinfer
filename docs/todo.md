@@ -217,15 +217,23 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       MXFP4 / BF16 dequant added to models/llama3/gguf.py, bit-identical to gguf-py)
       Search online first: gguf-py reader + dequant (gguf/quants.py MXFP4, Q8_0), llama.cpp nemochonk graph per op,
       mlx-lm nemochonk layers.py, FLA naive recurrent gated delta rule reference.
-- [ ] MN5.3 ops list + online research per op (GDP conv + recurrence, DSA indexer + top-k, MQA attention, wide-residual
+- [x] MN5.3 ops list + online research per op (GDP conv + recurrence, DSA indexer + top-k, MQA attention, wide-residual
       read/write, sigmoid router + bias top-10, latent MoE (MXFP4 up/down, clamped relu2), Q8_0 GEMV/GEMM, LM head) (step 3)
+      (19:40: ops table in the plan doc, research docs/impl-notes/mn5-ops-research.md: routed MoE input is the PRE-mixer
+      residual -> expert reads overlap the mixer; hc mixes diagonal; GDP fused decode, no v padding)
       Search online first: per op: llama.cpp Metal kernels (gated_delta_net, ssm_conv, lightning_indexer, mul_mv_id mxfp4),
       MLX gather_qmm mxfp4 + metal gated delta, FLA chunked kernels, DeepSeek DSA / FlashMLA indexer.
-- [ ] MN5.4 shapes (step 4): prefill 16 / 128 / 512 / 2048 / 8192, decode C = 128 / 1024 / 4096 / 16384 (DSA top-k edge
+- [x] MN5.4 shapes (step 4): prefill 16 / 128 / 512 / 2048 / 8192, decode C = 128 / 1024 / 4096 / 16384 (DSA top-k edge
       at 2048); expert-cache sizes 8 / 12 / 16 GB
+      (final set: prefill 16 / 128 / 512 / 2048 / 4096, decode C = 128 / 1024 / 4096 / 16384; 4096 / 16384 run the indexer)
       Search online first: Mistral chat usage lengths, llama-bench default shapes, DSA top-k edge cases.
-- [ ] MN5.5 golden data, generated once piece by piece (step 5): GGUF-exact goldens (gate) + official-checkpoint check
+- [x] MN5.5 golden data, generated once piece by piece (step 5): GGUF-exact goldens (gate) + official-checkpoint check
       (ranged block downloads; report only); routing traces saved for cache studies
+      (19:55: models/mn5/goldens.py: llama.cpp greedy (MoE cache, --no-repack: without it llama.cpp repacks the experts
+      into 45 GB of anonymous memory and swaps) + one f64 piece-by-piece pass, 10 min: short 25+64 / medium 1852+48 /
+      long 2723+32 tokens; f64 argmax vs llama.cpp tokens 0 / 64, 1 / 48 (router gap 1.7e-4 there), 0 / 32; ~40 % of
+      rows have a router near-tie < 1e-4 in some layer -> the model test needs the router-gap rule. Official-checkpoint
+      comparison: later, informative only)
       Search online first: HF ranged safetensors reads (huggingface_hub get_hf_file_metadata / HTTP Range), lokinfer
       docs/correctness-testing.md, golden prompts used for Gemma 4 / Qwen3.8.
 - [ ] MN5.6 reference frameworks (step 6): llama.cpp build with NemoChonk support (Metal, MoE cache flags), its greedy
@@ -238,6 +246,8 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       Search online first: docs/impl-notes/moe-expert-offloading-survey.md, flash-moe, llama.cpp moe-cache, Apple
       F_NOCACHE / F_RDADVISE, "LLM in a flash" (arXiv 2312.11514), MoE-Infinity / ProMoE prefetch.
 - [ ] MN5.8 basic implementation + op tests (step 7): every op in lokinfer kernels, block-level tests vs the reference
+      (20:20: kernels/gpu/mn5_basic.metal + mn5_gpu.cpp, 14 ops, tests/kernels/test_mn5_gpu.py 23 / 23 pass; fold
+      models/mn5/fold.py (trunk + experts.bin page-aligned slots); models/mn5/model.py basic graph + expert cache)
       Search online first: per op as in MN5.3; lokinfer lk_mx.h MXFP4 paths; Qwen3.8 / Gemma 4 MoE kernels in-tree.
 - [ ] MN5.9 E2E forward-pass correctness test vs the goldens (step 8) (tests/models/test_mn5.py)
       Search online first: docs/correctness-testing.md thresholds for 4-bit MoE, llama.cpp perplexity / KL tools.

@@ -1,0 +1,277 @@
+"""Mistral 5 Nano (NemoChonk-Nano-95B-A7B MXFP4 GGUF) on lokinfer, Mac GPU, experts streamed from the SSD
+(docs/impl-notes/mn5-port-plan.md).
+
+    m = Mn5(cache_gb=10, capacity=4096)      # trunk resident (memory-mapped fold), expert slot pool on the GPU
+    logits = m.forward(ids, pos)             # f32[1, V] for the last row; updates the GDP / DSA states
+    toks = m.greedy(ids, 32)
+
+The model does not fit in RAM (experts 47.9 GB): the trunk (5.4 GB, models/mn5/fold.py) stays resident; the routed
+experts live in models/mn5/fold.py's experts.bin and a GPU slot pool of `cache_gb` holds the hot ones. Per MoE block
+the router runs first (its input is the PRE-mixer residual), the host reads the ids, preads the missing experts into
+free slots (LRU), then the block runs with a slot table. One graph per block (its weights are the graph's constants),
+one router graph per MoE block.
+
+Basic variant (MN5.8): one plain op per reference step (models/mn5/reference_gguf.py); Q8_0 projections through the
+existing Q8_0 GEMM; streams f32 [3, T, 3072].
+"""
+from __future__ import annotations
+
+import collections
+import ctypes
+import fcntl
+import json
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from models.mn5 import fold as FOLD  # noqa: E402
+
+EPS = 1e-5
+TOPK = 2048
+F_NOCACHE = 48  # fcntl: bypass the unified buffer cache (macOS)
+
+
+def load_trunk() -> dict:
+    d = FOLD.fold() / "trunk"
+    return {f[:-4]: np.load(d / f, mmap_mode="r") for f in os.listdir(d) if f.endswith(".npy") and ".tmp" not in f}
+
+
+class ExpertCache:
+    """GPU slot pool + LRU map (MoE block index, expert) -> slot, filled by preads from experts.bin."""
+
+    def __init__(self, n_slots: int):
+        import lokinfer as lk
+        root = FOLD.fold()
+        self.info = json.loads((root / "experts.json").read_text())
+        self.n = n_slots
+        self.pool = lk.from_numpy(np.zeros((n_slots, FOLD.SLOT), np.uint8), device="gpu", copy=True)
+        buf = (ctypes.c_uint8 * (n_slots * FOLD.SLOT)).from_address(self.pool._t.data_ptr)
+        self.view = memoryview(buf).cast("B")
+        self.fd = os.open(root / "experts.bin", os.O_RDONLY)
+        fcntl.fcntl(self.fd, F_NOCACHE, 1)
+        self.map: collections.OrderedDict = collections.OrderedDict()
+        self.free = list(range(n_slots - 1, -1, -1))
+        self.hits = self.misses = 0
+        self.read_s = 0.0
+
+    def slots(self, mi: int, ids: np.ndarray) -> np.ndarray:
+        """Slot ids for the experts ids i32[T, 10] of MoE block mi (loading the missing ones)."""
+        import time
+        need = np.unique(ids)
+        assert len(need) <= self.n, f"cache of {self.n} slots < {len(need)} experts needed by one block"
+        out = {}
+        for e in need:
+            k = (mi, int(e))
+            s = self.map.get(k)
+            if s is not None:
+                self.map.move_to_end(k)
+                self.hits += 1
+                out[int(e)] = s
+        t0 = time.perf_counter()
+        for e in need:
+            if int(e) in out:
+                continue
+            self.misses += 1
+            if self.free:
+                s = self.free.pop()
+            else:
+                for victim in self.map:  # least recently used, not needed now
+                    if victim[0] != mi or victim[1] not in out:
+                        break
+                s = self.map.pop(victim)
+            off = (mi * self.info["n_expert"] + int(e)) * FOLD.SLOT
+            n = os.preadv(self.fd, [self.view[s * FOLD.SLOT:(s + 1) * FOLD.SLOT]], off)
+            assert n == FOLD.SLOT, n
+            self.map[(mi, int(e))] = s
+            out[int(e)] = s
+        self.read_s += time.perf_counter() - t0
+        lut = np.zeros(int(need.max()) + 1, np.int32)
+        for e, s in out.items():
+            lut[e] = s
+        return lut[ids]
+
+
+class Mn5:
+    def __init__(self, cache_gb: float = 10.0, capacity: int = 4096, options: dict | None = None):
+        import lokinfer as lk
+        from models.mn5 import reference_gguf as R
+        self.lk = lk
+        self.sd = load_trunk()
+        g = R.Weights().g
+        meta = g.meta
+        self.n_layer = int(meta["nemochonk.block_count"])
+        self.head_kv = list(meta["nemochonk.attention.head_count_kv"])
+        self.n_ff = list(meta["nemochonk.feed_forward_length"])
+        self.n_ff_exp = list(meta["nemochonk.expert_feed_forward_length"])
+        self.moe = [i for i in range(self.n_layer) if self.n_ff_exp[i]]
+        self.moe_index = {b: i for i, b in enumerate(self.moe)}
+        self.capacity = capacity
+        self.options = options or {}
+        self.cache = ExpertCache(max(64, int(cache_gb * 1e9) // FOLD.SLOT))
+        self._c: dict = {}
+        self._exe: dict = {}
+        self.reset()
+
+    # --- state -------------------------------------------------------------------------------------------------------
+    def reset(self):
+        lk = self.lk
+        self.state = {}
+        for i in range(self.n_layer):
+            if self.head_kv[i] == 0:
+                self.state[i] = (lk.from_numpy(np.zeros((1536, 128), np.float32), device="gpu", copy=True),
+                                 lk.from_numpy(np.zeros((3, 16896), np.float16), device="gpu", copy=True))
+            else:
+                P = self.capacity
+                self.state[i] = tuple(lk.from_numpy(np.zeros((P, w), np.float16), device="gpu", copy=True)
+                                      for w in (256, 256, 128))
+
+    def c(self, key):
+        if key not in self._c:
+            self._c[key] = self.lk.from_numpy(np.asarray(self.sd[key]), device="gpu")
+        return self._c[key]
+
+    # --- graphs ------------------------------------------------------------------------------------------------------
+    def _compile(self, key, fn, types):
+        if key not in self._exe:
+            self._exe[key] = self.lk.compile(fn, input_types=types, options=self.options)
+        return self._exe[key]
+
+    def _streams_t(self):
+        lk = self.lk
+        return lk.TensorType(lk.f32, [3, lk.Sym("T"), 3072])
+
+    def _embed(self):
+        lk = self.lk
+        F = lk.ops.f16_gpu
+
+        def fn(ids):
+            x = F.embedding_q80_opt_f16_gpu(lk.ops.to_gpu(ids), self.c("token_embd.weight.q"), self.c("token_embd.weight.s"))
+            return F.mn5_hc_init_f32_gpu(x)
+        return self._compile("embed", fn, [lk.TensorType(lk.i64, [lk.Sym("T")])])
+
+    def _router(self, i):
+        lk = self.lk
+        F = lk.ops.f16_gpu
+        p = f"blk.{i}."
+
+        def fn(s):
+            sc = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_moe_read.weight"), self.c(p + "ffn_pre_exp_norm.weight"), EPS)
+            ids, wts = F.mn5_router_f32_gpu(sc, self.c(p + "ffn_gate_inp.weight"), self.c(p + "exp_probs_b.bias"), 3.16)
+            return lk.ops.to_cpu(ids), wts, sc
+        return self._compile(("router", i), fn, [self._streams_t()])
+
+    def _q80(self, x, name):
+        F = self.lk.ops.f16_gpu
+        return F.gemm_q80_opt_f16_gpu(x, self.c(name + ".q"), self.c(name + ".s"))
+
+    def _block(self, i):
+        lk = self.lk
+        F = lk.ops.f16_gpu
+        p = f"blk.{i}."
+        gdp = self.head_kv[i] == 0
+        moe = bool(self.n_ff_exp[i])
+        dense = bool(self.n_ff[i])
+        T, P = lk.Sym("T"), self.capacity
+        diag = {}
+        for which in ("attn", "ffn"):
+            k = p + f"hc_{which}_mix.weight"
+            if k in self.sd:
+                diag[which] = self.lk.from_numpy(np.ascontiguousarray(np.diag(np.asarray(self.sd[k]))).astype(np.float32),
+                                                 device="gpu")
+
+        def mixer(a, pos, st):
+            if gdp:
+                ssm, hist = st
+                y = F.gdn_conv_f16_gpu(self._q80(a, p + "gdp_qkv"), self.c(p + "ssm_conv1d.weight"), hist, pos)
+                beta, alpha = self._q80(a, p + "ssm_beta.weight"), self._q80(a, p + "ssm_alpha.weight")
+                o = F.mn5_gdp_rec_f16_gpu(y, beta, alpha, self.c(p + "ssm_a.weight"), self.c(p + "ssm_dt.bias"), ssm, pos)
+                n = F.mn5_gated_norm64_f16_gpu(o, self._q80(a, p + "attn_gate.weight"), self.c(p + "ssm_norm.weight"), EPS)
+                return self._q80(n, p + "attn_output.weight")
+            kc, vc, ikc = st
+            q, k, v = (self._q80(a, p + f"attn_{x}.weight") for x in "qkv")
+            F.kv_write_f16_gpu(kc, vc, k, v, pos)
+            ik = F.mn5_layernorm_f16_gpu(self._q80(a, p + "indexer.attn_k.weight"), self.c(p + "indexer.k_norm.weight"),
+                                         self.c(p + "indexer.k_norm.bias"), 1e-6)
+            F.mn5_rows_write_f16_gpu(ik, ikc, pos)
+            qn = F.mn5_layernorm_f16_gpu(a, self.c(p + "indexer.q_norm.weight"), self.c(p + "indexer.q_norm.bias"), 1e-6)
+            qi = self._q80(qn, p + "indexer.attn_q_b.weight")
+            w = F.mn5_gemm_f32w_gpu(a, self.c(p + "indexer.proj.weight"))
+            sel = F.mn5_indexer_topk_f16_gpu(qi, w, ikc, pos, topk=TOPK, wscale=1.0 / 512 ** 0.5)
+            return self._q80(F.mn5_dsa_attn_f16_gpu(q, kc, vc, sel), p + "attn_output.weight")
+
+        def fn(s, pos, *rest):
+            st, rest = (rest[:2], rest[2:]) if gdp else (rest[:3], rest[3:])
+            a = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_attn_read.weight"), self.c(p + "attn_norm.weight"), EPS)
+            s = F.mn5_hc_write_f32_gpu(s, diag["attn"], self.c(p + "hc_attn_write.weight"), mixer(a, pos, st))
+            if not (moe or dense):
+                return s
+            f = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_ffn_read.weight"), self.c(p + "ffn_norm.weight"), EPS)
+            if dense:
+                u = self._q80(F.mn5_relu2c_f16_gpu(self._q80(f, p + "ffn_up.weight")), p + "ffn_down.weight")
+            else:
+                sc, slots, wts, pool = rest
+                shared = self._q80(F.mn5_relu2c_f16_gpu(self._q80(f, p + "ffn_up_shexp.weight")), p + "ffn_down_shexp.weight")
+                z = self._q80(sc, p + "ffn_latent_down.weight")
+                sl = lk.ops.to_gpu(slots)
+                h = F.mn5_moe_up_f16_gpu(z, pool, sl)
+                y = F.mn5_moe_down_f16_gpu(h, pool, sl, wts)
+                lat = F.mn5_rmsnorm_f32in_gpu(y, self.c(p + "ffn_routed_norm.weight"), EPS)
+                u = F.gemm_add_q80_opt_f16_gpu(lat, self.c(p + "ffn_latent_up.weight.q"),
+                                               self.c(p + "ffn_latent_up.weight.s"), shared)
+            return F.mn5_hc_write_f32_gpu(s, diag["ffn"], self.c(p + "hc_ffn_write.weight"), u)
+
+        types = [self._streams_t(), lk.TensorType(lk.i64, [1])]
+        if gdp:
+            types += [lk.MutableType(lk.f32, [1536, 128]), lk.MutableType(lk.f16, [3, 16896])]
+        else:
+            types += [lk.MutableType(lk.f16, [P, 256]), lk.MutableType(lk.f16, [P, 256]), lk.MutableType(lk.f16, [P, 128])]
+        if moe:
+            types += [lk.TensorType(lk.f16, [T, 3072]), lk.TensorType(lk.i32, [T, 10]), lk.TensorType(lk.f32, [T, 10]),
+                      lk.TensorType(lk.u8, [self.cache.n, FOLD.SLOT])]
+        return self._compile(("block", i), fn, types)
+
+    def _head(self):
+        lk = self.lk
+        F = lk.ops.f16_gpu
+
+        def fn(s):
+            h = F.mn5_hc_read_f32_gpu(s, self.c("hc_head_read.weight"), self.c("output_norm.weight"), EPS)
+            return lk.ops.to_cpu(F.lm_head_last_q80_opt_f16_gpu(h, self.c("output.weight.q"), self.c("output.weight.s")))
+        return self._compile("head", fn, [self._streams_t()])
+
+    # --- running -------------------------------------------------------------------------------------------------------
+    def forward(self, ids: np.ndarray, pos: int, hook=None) -> np.ndarray:
+        """ids i64[T] at positions pos .. pos + T - 1 -> f32[1, V] logits of the last row. hook(i, streams) after each
+        block (tests)."""
+        lk = self.lk
+        ids = np.asarray(ids, np.int64)
+        assert pos + len(ids) <= self.capacity, "context capacity exceeded"
+        s = self._embed()(lk.from_numpy(ids))
+        p = lk.from_numpy(np.array([pos], np.int64))
+        for i in range(self.n_layer):
+            args = [s, p, *self.state[i]]
+            if i in self.moe_index:
+                ids_t, wts, sc = self._router(i)(s)
+                slots = self.cache.slots(self.moe_index[i], ids_t.numpy())
+                args += [sc, lk.from_numpy(slots), wts, self.cache.pool]
+            s = self._block(i)(*args)
+            if hook is not None:
+                hook(i, s)
+        return self._head()(s).numpy()
+
+    def greedy(self, ids, max_new: int, chunk: int = 1024, eos=(2,)) -> list[int]:
+        ids = np.asarray(ids, np.int64)
+        logits = None
+        for s in range(0, len(ids), chunk):
+            logits = self.forward(ids[s:s + chunk], s)
+        toks, pos = [], len(ids)
+        while True:
+            tok = int(np.argmax(logits[-1]))
+            toks.append(tok)
+            if tok in eos or len(toks) >= max_new:
+                return toks
+            logits = self.forward(np.array([tok]), pos)
+            pos += 1

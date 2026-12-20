@@ -114,22 +114,22 @@
      "eta_hours": 2
     },
     {
-     "status": "doing",
+     "status": "done",
      "title": "MN5.3 ops list + online research per op",
      "eta_hours": 2
     },
     {
-     "status": "todo",
+     "status": "done",
      "title": "MN5.4 shapes",
      "eta_hours": 2
     },
     {
-     "status": "todo",
+     "status": "done",
      "title": "MN5.5 golden data, generated once piece by piece",
      "eta_hours": 2
     },
     {
-     "status": "todo",
+     "status": "doing",
      "title": "MN5.6 reference frameworks",
      "eta_hours": 2
     },
@@ -139,7 +139,7 @@
      "eta_hours": 2
     },
     {
-     "status": "todo",
+     "status": "doing",
      "title": "MN5.8 basic implementation + op tests",
      "eta_hours": 2
     },
@@ -212,7 +212,7 @@
    "phases": [
     "MN5"
    ],
-   "done": 3,
+   "done": 6,
    "total": 21
   }
  ]

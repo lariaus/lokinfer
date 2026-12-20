@@ -1,0 +1,246 @@
+"""Mistral 5 Nano (NemoChonk MXFP4 GGUF) basic GPU ops (the MN5 port, docs/impl-notes/mn5-port-plan.md MN5.8) vs
+float64 references built from models/mn5/reference_gguf.py's functions: wide-residual read / write / init, the Gated
+DeltaProduct recurrence (fresh + continued state, T = 1 and chunks), the 64-wide gated norm, the clamped squared ReLU,
+f32-input RMSNorm, LayerNorm, the sigmoid router (top 10 with the score-space bias), the MXFP4 expert up / down over a
+slot pool (random slots in models/mn5/fold.py's layout), rows write, the lightning indexer top-k (below and above 2048
+keys) and the sparse MQA attention. Tolerances: one f16 rounding of the exact result (check_f16) + an op-specific
+float32 accumulation term."""
+import numpy as np
+import pytest
+import torch
+
+from lokinfer.ops import f16_gpu as F
+from models.mn5 import reference_gguf as R
+from test_f16_basic_gpu import G, check_f16, h16, rng, t64
+
+SLOT = F.MN5_SLOT
+E2M1 = np.array([0, .5, 1, 1.5, 2, 3, 4, 6, -0., -.5, -1, -1.5, -2, -3, -4, -6])
+
+
+def _run(fn, args, muts=()):
+    """fn(*args) through a compiled graph; args[i] for i in muts are mutable GPU inputs (in place), int64 stays on the
+    CPU, the rest move to the GPU. Returns (outputs as numpy, the mutable tensors)."""
+    import lokinfer as lk
+    dt = {np.float16: lk.f16, np.float32: lk.f32, np.int64: lk.i64, np.int32: lk.i32, np.uint8: lk.u8}
+    types = [(lk.MutableType if i in muts else lk.TensorType)(dt[a.dtype.type], list(a.shape)) for i, a in enumerate(args)]
+
+    def wrap(*xs):
+        ins = [x if (i in muts or args[i].dtype == np.int64) else lk.ops.to_gpu(x) for i, x in enumerate(xs)]
+        out = fn(*ins)
+        if out is None:
+            return ()
+        return tuple(lk.ops.to_cpu(o) for o in out) if isinstance(out, tuple) else lk.ops.to_cpu(out)
+
+    mt = {i: G(args[i]) for i in muts}
+    vals = [mt.get(i, a) for i, a in enumerate(args)]
+    out = lk.compile(wrap, input_types=types)(*vals)
+    if isinstance(out, (tuple, list)):
+        out = tuple(o.numpy() for o in out)
+    elif out is not None:
+        out = out.numpy()
+    return out, {i: t.numpy() for i, t in mt.items()}
+
+
+def _f32(r, *shape, scale=1.0, mean=0.0):
+    return (mean + scale * r.standard_normal(shape)).astype(np.float32)
+
+
+def _close(got, ref, rtol, what):
+    got, ref = np.asarray(got, np.float64), np.asarray(ref, np.float64)
+    err = np.abs(got - ref) / (np.abs(ref).max() + 1e-30)
+    assert np.isfinite(got).all() and err.max() < rtol, f"{what}: max err {err.max():.3g} (rtol {rtol})"
+
+
+# --- wide residual ---------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("t", [1, 5, 130])
+def test_hc_read(t):
+    r = rng(t)
+    s, rr, w = _f32(r, 3, t, 3072), _f32(r, 3, scale=0.3, mean=0.5), _f32(r, 3072, scale=0.2, mean=1)
+    ref = R.hc_read(t64(s), t64(rr), t64(w))
+    got, _ = _run(lambda a, b, c: F.mn5_hc_read_f32_gpu(a, b, c), [s, rr, w])
+    check_f16(got, ref, extra=2.0 ** -18 * np.abs(ref.numpy()), what="hc_read")
+
+
+@pytest.mark.parametrize("t", [1, 9, 200])
+def test_hc_write_init(t):
+    r = rng(t + 1)
+    x, u = h16(r, t, 3072), h16(r, t, 3072)
+    a, w = _f32(r, 3, scale=0.01, mean=0.95), _f32(r, 3, scale=0.3, mean=1)
+    s, _ = _run(lambda x_: F.mn5_hc_init_f32_gpu(x_), [x])
+    assert np.array_equal(s, np.broadcast_to(x.astype(np.float32), (3, t, 3072)))
+    got, _ = _run(lambda s_, a_, w_, u_: F.mn5_hc_write_f32_gpu(s_, a_, w_, u_), [s, a, w, u])
+    ref = R.hc_write(t64(s), torch.diag(t64(a)), t64(w), t64(u)).numpy()
+    _close(got, ref, 1e-6, "hc_write")
+
+
+# --- GDP ----------------------------------------------------------------------------------------------------------------
+
+def _gdp_ref(y, b, a, ssm_a, dt, S0):
+    """The reference recurrence (reference_gguf.gdp's core) from the conv output y, in float64."""
+    T = y.shape[0]
+    y, b, a = t64(y), t64(b), t64(a)
+    q = R.l2_norm(y[:, :3072].reshape(T, 24, 128))
+    k = R.l2_norm(y[:, 3072:12288].reshape(T, 3, 24, 128))
+    v = y[:, 12288:].reshape(T, 3, 24, 64)
+    beta = torch.sigmoid(b).reshape(T, 3, 24)
+    g = torch.nn.functional.softplus(a + t64(dt)) * t64(ssm_a)
+    S = S0.clone()
+    out = torch.empty(T, 24, 64, dtype=torch.float64)
+    for t in range(T):
+        S = S * torch.exp(g[t])[:, None, None]
+        for r in range(3):
+            pred = torch.einsum("hvk,hk->hv", S, k[t, r])
+            S = S + torch.einsum("hv,hk->hvk", beta[t, r][:, None] * (v[t, r] - pred), k[t, r])
+        out[t] = torch.einsum("hvk,hk->hv", S, q[t]) / 128 ** 0.5
+    return out.reshape(T, 1536), S
+
+
+@pytest.mark.parametrize("t,pos", [(1, 0), (6, 0), (1, 9), (40, 3)])
+def test_gdp_rec(t, pos):
+    r = rng(t * 7 + pos)
+    y, b, a = h16(r, t, 16896), h16(r, t, 72, scale=2), h16(r, t, 24, scale=2)
+    ssm_a, dt = -np.exp(_f32(r, 24, scale=0.5)), _f32(r, 24, scale=0.5)
+    st = (_f32(r, 1536, 128, scale=0.1) if pos else np.zeros((1536, 128), np.float32))
+    S0 = t64(st).reshape(24, 64, 128)
+    ref, Sref = _gdp_ref(y, b, a, ssm_a, dt, S0)
+    p = np.array([pos], np.int64)
+    got, m = _run(lambda *xs: F.mn5_gdp_rec_f16_gpu(*xs), [y, b, a, ssm_a, dt, st, p], muts=(5,))
+    _close(got, ref.numpy(), 2e-5, "gdp_rec out")
+    _close(m[5], Sref.reshape(1536, 128).numpy(), 2e-5, "gdp_rec state")
+
+
+@pytest.mark.parametrize("rows", [1, 3, 64])
+def test_gated_norm64(rows):
+    r = rng(rows + 3)
+    o, z, w = _f32(r, rows, 1536), h16(r, rows, 1536, scale=2), _f32(r, 1536, scale=0.3, mean=1)
+    zz = t64(z)
+    ref = (R.rms_norm((t64(o) * torch.nn.functional.silu(zz)).reshape(rows, 24, 64)).reshape(rows, 1536) * t64(w))
+    got, _ = _run(lambda *xs: F.mn5_gated_norm64_f16_gpu(*xs), [o, z, w])
+    check_f16(got, ref, extra=2.0 ** -18 * np.abs(ref.numpy()), what="gated_norm64")
+
+
+def test_relu2c_norms():
+    r = rng(11)
+    x = h16(r, 7, 4096, scale=8)
+    got, _ = _run(lambda x_: F.mn5_relu2c_f16_gpu(x_), [x])
+    ref = R.relu_clamp_sq(t64(x))
+    check_f16(got, ref, extra=2.0 ** -18 * np.abs(ref.numpy()), what="relu2c")
+    xf, w = _f32(r, 5, 768, scale=3), _f32(r, 768, scale=0.2, mean=1)
+    got, _ = _run(lambda *xs: F.mn5_rmsnorm_f32in_gpu(*xs), [xf, w])
+    ref = R.rms_norm(t64(xf), t64(w))
+    check_f16(got, ref, extra=2.0 ** -18 * np.abs(ref.numpy()), what="rmsnorm_f32in")
+    xh, b = h16(r, 6, 3072, scale=2, mean=0.3), _f32(r, 3072, scale=0.1)
+    w2 = _f32(r, 3072, scale=0.2, mean=1)
+    got, _ = _run(lambda *xs: F.mn5_layernorm_f16_gpu(*xs), [xh, w2, b])
+    ref = R.layer_norm(t64(xh), t64(w2), t64(b))
+    check_f16(got, ref, extra=2.0 ** -17 * np.abs(ref.numpy()) + 1e-5, what="layernorm")
+
+
+# --- MoE ------------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("t", [1, 13])
+def test_router(t):
+    r = rng(t + 20)
+    x, w, bias = h16(r, t, 3072), _f32(r, 512, 3072, scale=0.02), _f32(r, 512, scale=0.05)
+    (ids, wts), _ = _run(lambda *xs: F.mn5_router_f32_gpu(*xs), [x, w, bias])
+    probs = torch.sigmoid(t64(x) @ t64(w).T)
+    sel = probs + t64(bias)
+    for i in range(t):
+        srt = torch.sort(sel[i], descending=True)
+        gap = float(srt.values[9] - srt.values[10])
+        assert gap < 1e-5 or set(ids[i].tolist()) == set(srt.indices[:10].tolist()), i
+        p = probs[i, torch.from_numpy(ids[i].astype(np.int64))]
+        _close(wts[i], (p / p.sum() * 3.16).numpy(), 1e-5, "router weights")
+
+
+def _pool(r, n):
+    """Random expert slots: q bytes uniform, E8M0 exponents around 2^-6 (realistic magnitudes)."""
+    pool = r.integers(0, 256, size=(n, SLOT), dtype=np.uint8)
+    o = F.MN5_SLOT - 768 * 4096 // 32
+    for lo, n_s in ((4096 * 768 // 2, 4096 * 768 // 32), (o, 768 * 4096 // 32)):
+        pool[:, lo:lo + n_s] = r.integers(118, 124, size=(n, n_s), dtype=np.uint8)
+    return pool
+
+
+def _slot_w(pool, s):
+    a = pool[s]
+    uq, us = a[:1572864].reshape(4096, 384), a[1572864:1671168].reshape(4096, 24)
+    dq, ds = a[1671168:3244032].reshape(768, 2048), a[3244032:].reshape(768, 128)
+
+    def dec(q, sc, n, k):
+        codes = np.stack([q & 15, q >> 4], axis=-1).reshape(n, k)
+        return (E2M1[codes].reshape(n, k // 32, 32) * np.ldexp(1.0, sc.astype(np.int64) - 127)[:, :, None]).reshape(n, k)
+
+    return torch.from_numpy(dec(uq, us, 4096, 768)), torch.from_numpy(dec(dq, ds, 768, 4096))
+
+
+@pytest.mark.parametrize("t", [1, 3])
+def test_moe_up_down(t):
+    r = rng(t + 30)
+    pool = _pool(r, 12)
+    z = h16(r, t, 768)
+    slots = r.integers(0, 12, size=(t, 10), dtype=np.int32)
+    wts = _f32(r, t, 10, scale=0.1, mean=0.3)
+    h, _ = _run(lambda *xs: F.mn5_moe_up_f16_gpu(*xs), [z, pool, slots])
+    ws = {s: _slot_w(pool, s) for s in np.unique(slots)}
+    ref_h = torch.stack([torch.stack([R.relu_clamp_sq(t64(z[i]) @ ws[int(slots[i, k])][0].T) for k in range(10)])
+                         for i in range(t)]).reshape(t, 40960)
+    check_f16(h, ref_h, extra=2.0 ** -16 * np.abs(ref_h.numpy()).max(), what="moe_up")
+    y, _ = _run(lambda *xs: F.mn5_moe_down_f16_gpu(*xs), [h, pool, slots, wts])
+    hh = t64(h).reshape(t, 10, 4096)
+    ref_y = torch.stack([sum(float(wts[i, k]) * (ws[int(slots[i, k])][1] @ hh[i, k]) for k in range(10))
+                         for i in range(t)])
+    _close(y, ref_y.numpy(), 1e-5, "moe_down")
+
+
+# --- DSA ------------------------------------------------------------------------------------------------------------------
+
+def test_gemm_f32w():
+    r = rng(41)
+    x, w = h16(r, 9, 3072), _f32(r, 4, 3072, scale=0.05)
+    got, _ = _run(lambda *xs: F.mn5_gemm_f32w_gpu(*xs), [x, w])
+    _close(got, (t64(x) @ t64(w).T).numpy(), 1e-6, "gemm_f32w")
+
+
+def test_rows_write():
+    r = rng(40)
+    x, cache = h16(r, 5, 128), np.zeros((32, 128), np.float16)
+    _, m = _run(lambda x_, c_, p_: F.mn5_rows_write_f16_gpu(x_, c_, p_), [x, cache, np.array([7], np.int64)], muts=(1,))
+    exp = cache.copy()
+    exp[7:12] = x
+    assert np.array_equal(m[1], exp)
+
+
+@pytest.mark.parametrize("t,pos,cap", [(4, 0, 64), (3, 2045, 2560), (2, 2600, 3000), (40, 2100, 2200)])
+def test_indexer_topk_attn(t, pos, cap):
+    r = rng(t + pos)
+    qi, w = h16(r, t, 512), _f32(r, t, 4, scale=0.3)
+    kc = h16(r, cap, 128)
+    p = np.array([pos], np.int64)
+    sel, _ = _run(lambda *xs: F.mn5_indexer_topk_f16_gpu(*xs, topk=2048), [qi, w, kc, p])
+    q = t64(qi).reshape(t, 4, 128)
+    ww = t64(w) / 512 ** 0.5
+    for i in range(t):
+        n = pos + i + 1
+        got = sel[i][sel[i] >= 0]
+        if n <= 2048:
+            assert np.array_equal(got, np.arange(n)) and (sel[i][n:] == -1).all()
+            continue
+        sc = (ww[i][None] * torch.relu(t64(kc[:n]) @ q[i].T)).sum(1)
+        thr = torch.sort(sc, descending=True).values[2047]
+        assert len(got) == 2048 and np.all(np.diff(got) > 0)
+        # every selected key scores >= the 2048th best, every left-out key <= it (f32 vs f64 ties: 1e-5 slack)
+        keep = np.zeros(n, bool)
+        keep[got] = True
+        assert (sc[keep] >= thr - 1e-5).all() and (sc[~keep] <= thr + 1e-5).all()
+    # sparse attention over the selection vs float64
+    qa = h16(r, t, 4096)
+    kc2, vc2 = h16(r, cap, 256), h16(r, cap, 256)
+    o, _ = _run(lambda *xs: F.mn5_dsa_attn_f16_gpu(*xs), [qa, kc2, vc2, sel])
+    ref = torch.empty(t, 4096, dtype=torch.float64)
+    for i in range(t):
+        idx = torch.from_numpy(sel[i][sel[i] >= 0].astype(np.int64))
+        s = t64(qa[i]).reshape(16, 256) @ t64(kc2)[idx].T / 16
+        ref[i] = (torch.softmax(s, -1) @ t64(vc2)[idx]).reshape(4096)
+    check_f16(o, ref, extra=2e-4 * np.abs(ref.numpy()).max(), what="dsa_attn")

@@ -3043,3 +3043,7 @@ Night (phone back, autonomous):
   one block's weights at a time, only the selected experts dequantized): 37 s for 6 tokens through 40 blocks on the
   CPU; top-10 next tokens identical to llama.cpp on the same file (log-prob diff <= 0.06). llama.cpp with plain mmap
   (no MoE cache): 3.2 tok/s decode and 27 GB of swap: L3 must use its MoE cache.
+- 18:58-20:20 MN5.3-5 + MN5.8 start: ops table + per-op research doc; goldens (llama.cpp greedy + f64 reference, 10 min;
+  0 / 64, 1 / 48, 0 / 32 argmax flips, the one flip at a router near-tie); llama.cpp needs --no-repack (else 45 GB of
+  repacked experts in anonymous memory -> swap); L2 truncation tool bench/models/mn5_truncate_gguf.py; 14 basic kernels
+  + 23 op tests green first run; fold (trunk 10 s, experts.bin ~4 min); basic model with the SSD expert cache.

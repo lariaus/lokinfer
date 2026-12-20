@@ -200,24 +200,32 @@ def dsa(W: Weights, il: int, x: torch.Tensor) -> torch.Tensor:
 # --- MoE -----------------------------------------------------------------------------------------------------------------
 
 def route(W: Weights, il: int, sc: torch.Tensor):
-    """sc [T, D] -> (ids [T, 10], weights [T, 10]); selection on sigmoid + bias, weights from the plain sigmoid."""
+    """sc [T, D] -> (ids [T, 10], weights [T, 10], gap [T]); selection on sigmoid + bias, weights from the plain
+    sigmoid; gap = 10th - 11th selection score (a near-tie: another engine's rounding may pick the other expert)."""
     p = f"blk.{il}."
     probs = torch.sigmoid(sc @ W.get(p + "ffn_gate_inp.weight").T)                    # [T, 512]
-    ids = (probs + W.get(p + "exp_probs_b.bias")).topk(N_USED, dim=1).indices
+    sel = probs + W.get(p + "exp_probs_b.bias")
+    top = sel.topk(N_USED + 1, dim=1)
+    ids = top.indices[:, :N_USED]
     w = probs.gather(1, ids)
-    return ids, w / w.sum(1, keepdim=True) * EXP_SCALE
+    return ids, w / w.sum(1, keepdim=True) * EXP_SCALE, top.values[:, N_USED - 1] - top.values[:, N_USED]
 
 
-def routed_moe(W: Weights, il: int, sc: torch.Tensor, ids: torch.Tensor, wts: torch.Tensor, experts: dict):
+def routed_moe_all(W: Weights, il: int, scs: list, routes: list) -> list:
+    """The latent routed MoE for every prompt, one expert resident at a time (each expert's tokens as one GEMM)."""
     p = f"blk.{il}."
-    z = sc @ W.get(p + "ffn_latent_down.weight").T                                    # [T, 768]
-    acc = z.new_zeros(z.shape)
-    for t in range(z.shape[0]):
-        for j in range(N_USED):
-            up, down = experts[int(ids[t, j])]
-            acc[t] += wts[t, j] * ffn_relu2(z[t:t + 1], up, down)[0]
-    lat = rms_norm(acc, W.get(p + "ffn_routed_norm.weight"))
-    return lat @ W.get(p + "ffn_latent_up.weight").T
+    down_w, up_w = W.get(p + "ffn_latent_down.weight"), W.get(p + "ffn_latent_up.weight")
+    zs = [sc @ down_w.T for sc in scs]                                                  # [T, 768] each
+    accs = [z.new_zeros(z.shape) for z in zs]
+    need = sorted({int(e) for ids, _, _ in routes for e in ids.flatten()})
+    for e in need:
+        up, down = W.expert(p + "ffn_up_exps.weight", e), W.expert(p + "ffn_down_exps.weight", e)
+        for z, acc, (ids, wts, _) in zip(zs, accs, routes):
+            t, j = (ids == e).nonzero(as_tuple=True)
+            if len(t):
+                acc.index_add_(0, t, wts[t, j][:, None] * ffn_relu2(z[t], up, down))
+    norm = W.get(p + "ffn_routed_norm.weight")
+    return [rms_norm(acc, norm) @ up_w.T for acc in accs]
 
 
 # --- the piece-by-piece driver ---------------------------------------------------------------------------------------------
@@ -231,12 +239,13 @@ def run(prompts: list[np.ndarray], W: Weights | None = None, n_layer: int | None
     """Run every prompt through blocks [0, n_layer) one block at a time.
 
     Returns per prompt: dict(logits=[logits_last, vocab] for the last positions, routes={il: ids [T, 10]},
+    route_gaps={il: [T]} (10th - 11th selection score),
     blocks={il: streams [3, T, D]} for il in keep_blocks, final=normed hidden [T, D]).
     """
     W = W or Weights()
     n_layer = n_layer if n_layer is not None else W.n_layer
     streams = [embed(W, p)[None].repeat(N_STREAM, 1, 1) for p in prompts]
-    out = [dict(routes={}, blocks={}) for _ in prompts]
+    out = [dict(routes={}, route_gaps={}, blocks={}) for _ in prompts]
     for il in range(n_layer):
         p = f"blk.{il}."
         kind = W.kind(il)
@@ -254,23 +263,20 @@ def run(prompts: list[np.ndarray], W: Weights | None = None, n_layer: int | None
             ffn_r, ffn_n = W.get(p + "hc_ffn_read.weight"), W.get(p + "ffn_norm.weight")
             ffn_mix, ffn_w = W.get(p + "hc_ffn_mix.weight"), W.get(p + "hc_ffn_write.weight")
             if is_moe:
-                routes = [route(W, il, s) for s in sc]
-                need = sorted({int(e) for ids, _ in routes for e in ids.flatten()})
-                experts = {e: (W.expert(p + "ffn_up_exps.weight", e), W.expert(p + "ffn_down_exps.weight", e))
-                           for e in need}
+                routes = [route(W, il, x) for x in sc]
+                routed = routed_moe_all(W, il, sc, routes)
                 sh_up, sh_down = W.get(p + "ffn_up_shexp.weight"), W.get(p + "ffn_down_shexp.weight")
             else:
                 up, down = W.get(p + "ffn_up.weight"), W.get(p + "ffn_down.weight")
             for i, S in enumerate(streams):
                 f = hc_read(S, ffn_r, ffn_n)
                 if is_moe:
-                    ids, wts = routes[i]
-                    upd = ffn_relu2(f, sh_up, sh_down) + routed_moe(W, il, sc[i], ids, wts, experts)
-                    out[i]["routes"][il] = ids.numpy()
+                    upd = ffn_relu2(f, sh_up, sh_down) + routed[i]
+                    out[i]["routes"][il] = routes[i][0].numpy()
+                    out[i]["route_gaps"][il] = routes[i][2].numpy()
                 else:
                     upd = ffn_relu2(f, up, down)
                 streams[i] = hc_write(S, ffn_mix, ffn_w, upd)
-            experts = None
         for i in range(len(prompts)):
             if il in keep_blocks:
                 out[i]["blocks"][il] = streams[i].clone()
@@ -281,7 +287,8 @@ def run(prompts: list[np.ndarray], W: Weights | None = None, n_layer: int | None
         for i, S in enumerate(streams):
             h = hc_read(S, head_r, head_n)
             out[i]["final"] = h
-            out[i]["logits"] = lm_head(W, h[-logits_last:])
+            if logits_last:
+                out[i]["logits"] = lm_head(W, h[-logits_last:])
     else:
         for i, S in enumerate(streams):
             out[i]["streams"] = S
