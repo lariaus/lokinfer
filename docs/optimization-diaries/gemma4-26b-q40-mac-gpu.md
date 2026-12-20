@@ -691,3 +691,11 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   kernel is limited by the MMAs and dequant, not the threadgroup loads. Research: simdgroup async copy (Apple 7 / 8
   win in metal-flash-attention) no longer compiles (asm labels rejected since macOS 26); llama.cpp mul_mm_id gives
   each active simdgroup 16 x 32 (8 MMAs per 6 loads) and parks 2 of 4 simdgroups at <= 16 rows.
+- 2026-12-20 07:52-07:59 decode down + combine, K-split twin (NSG simdgroups share NR rows and split the 242
+  flattened blocks, threadgroup-memory reduction; 2x2 / 4x2 / 2x4 / 4x4): ffn 1 152.0 us default vs 151.1 (4x2) /
+  151.9 (2x2), a tie; deleted. Measurement lesson: inside one ab_gpu_time ARMS recording the later arms drift (the
+  reference 227 -> 270 us, ours 152 -> 165 us): a ratio from a late arm looks like a 10 % win. Rotate the arm order and
+  compare arms at the same position. Bug lesson: a scripted str.replace(old, new, 1) hit the first identical dispatch
+  block (another op's run function); the tests caught it (only the first threadgroup's rows written). Research
+  (llama.cpp mul_mv_id + kernel_moe_reduce PR 28948, MLX gather_qmv at K = 704, Vulkan PR 33745 per-expert subgroup
+  split): no reference does better at this shape.

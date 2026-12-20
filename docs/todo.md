@@ -273,6 +273,12 @@ beating our own numbers near the measured ceilings. Start (recorded 15:44 vs lla
       ops ~50 us / layer. Next: decode down + combine (65 % of its byte floor).
       Search online first: MoE decode down-projection + weighted combine GEMV on Apple GPUs (llama.cpp mul_mv_id q4_0,
       MLX gather_qmv), split-K vs rows per simdgroup at K = 704.
+      07:59 lost: K-split twin of the decode down + combine (NSG 2 / 4 simdgroups sharing 2 / 4 rows, ~2 blocks per
+      lane instead of ~8, threadgroup reduction; 228 MoE tests passed): ffn 1 152.0 -> 151.1-151.9 us at the same
+      recording position in two arm orders (tie; later arms drift: llama.cpp 227 -> 270 us inside one recording);
+      deleted. Research: llama.cpp / MLX do worse at K = 704 (69 % / 75 % lane use; separate weighted-sum kernel).
+      Lesson: in ab_gpu_time ARMS, compare arms at the same recording position (rotate the order), not ratios
+      across positions.
       Open (parked): moe.single_max 3 vs the greedy golden. The forward-pass golden (ROUTER_TIE 2e-3) passes with it;
       the E2E greedy test checks only the diverging position's router gap (1e-3), not the earlier rows whose K / V
       feed it. Needed: a teacher-forced per-layer router-gap trace of medium up to token 31 for both settings.
