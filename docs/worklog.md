@@ -2899,3 +2899,4 @@ Night (phone back, autonomous):
 - 09:17-09:33: sliding decode attention with interleaved keys (key j -> split j % S): ties chained (4 cells, both orders) and in-graph (4 alternating profile pairs) -> deleted.
 - 09:28-09:43: L3 re-recorded (session 2026-12-20T09-28-15): #1 6 / 6 vs the best per scenario, TTFT 1.27x, TPOT 1.40x (geomean); unchanged within noise vs 08:08. Loop back to L1.
 - 09:44-09:49: router logits beside the dense gate_up GEMV (no barrier), experts gate_up apart: ffn 1 +3..5 us -> deleted.
+- 09:49-09:52: down + combine lane loop unrolled by two: ffn 1 +4..5 us -> deleted.

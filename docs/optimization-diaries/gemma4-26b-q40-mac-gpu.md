@@ -748,3 +748,7 @@ L2 forward pass). Every experiment, win or failure, with its research line and m
   as its own dispatch (bit-identical, 6 tests). ffn 1 (CHAIN 96, WARM_S 6, both orders): 149.3 / 147.6 -> 152.3 /
   152.7 us. Splitting the 25 MB gate_up grid in two costs a dispatch boundary and the waves the dense and expert
   threadgroups shared, more than hiding the 8.7 us logits saves. Deleted.
+- 2026-12-20 09:49-09:52 decode dense down + combine (44 us in-graph vs a ~33 us byte floor): the lane loop (one
+  16 B weight load per row per step, ~7.6 steps) unrolled by two so two blocks' loads are in flight (same order,
+  bit-identical): ffn 1 150.5 / 151.0 -> 155.6 / 154.9 us. More registers per lane cost more occupancy than the extra
+  bytes in flight gain (as the staged-input and K-split variants before it). Deleted.
