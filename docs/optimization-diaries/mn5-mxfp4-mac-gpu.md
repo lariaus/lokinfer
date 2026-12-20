@@ -34,3 +34,18 @@ Out-of-core MoE: trunk 5.45 GB resident, 47.9 GB of MXFP4 experts streamed from 
   assigns slots, starts the preads on the reader threads, runs the mixer (the native call releases the GIL), waits,
   runs the FFN. Medium decode last-20 median 93 -> 79 ms per token. (Flash-moe reports overlap / prefetch hurting
   on Apple silicon because SSD DMA shares the memory controller with the GPU; here the mixer is light, so it paid.)
+
+## 2026-12-20: optimized router, one command buffer per call, sync-bounded graphs
+
+- Router (kernels/gpu/mn5_opt.metal): the MoE read writes an f32 copy of its row (router input in f32), logits by a
+  GEMV (T <= 8, 64 threadgroups, float4 loads) or 32 x 32 f32 MMA tiles, top-10 with one simdgroup per token (16
+  logits per lane, 10 simd-max rounds; the design matches llama.cpp's fused top-k MoE kernel and vLLM's per-lane
+  top-k). Decode router 18.9 -> 2.9 ms per token (28 calls); short-case route agreement 99.81 -> 99.96 %.
+- The submit cliff moves: the same 11.4 GB configuration ran at 79 ms per token at one time and at 190 ms an hour
+  later (the main thread waits in commitAndWait while the GPU is busy only ~70 of ~200 ms). Pools of 3-4 GB never hit
+  it. Wired memory left by an exited process (it drains over ~20 s) was a suspect; waiting for it changed nothing.
+- gpu.early_commit = 0 (one command buffer per call instead of 2-3 for the ~70 small calls per token): 174 -> 112 ms
+  per token, back to back in alternation (same pool).
+- Graphs cut only at host syncs: "start" (embedding + blocks 0-2 + router 3), per MoE block a mixer graph and an FFN
+  graph that also runs the following non-MoE blocks and the next router (or the head): 70 -> 57 calls per token,
+  112 -> 108 ms. Now: GPU 58 ms, read wait 34 ms, host ~16 ms.

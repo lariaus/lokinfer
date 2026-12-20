@@ -3043,23 +3043,27 @@ Night (phone back, autonomous):
   one block's weights at a time, only the selected experts dequantized): 37 s for 6 tokens through 40 blocks on the
   CPU; top-10 next tokens identical to llama.cpp on the same file (log-prob diff <= 0.06). llama.cpp with plain mmap
   (no MoE cache): 3.2 tok/s decode and 27 GB of swap: L3 must use its MoE cache.
-- 18:58-20:20 MN5.3-5 + MN5.8 start: ops table + per-op research doc; goldens (llama.cpp greedy + f64 reference, 10 min;
+- 18:40-19:00 MN5.3-5 + MN5.8 start: ops table + per-op research doc; goldens (llama.cpp greedy + f64 reference, 10 min;
   0 / 64, 1 / 48, 0 / 32 argmax flips, the one flip at a router near-tie); llama.cpp needs --no-repack (else 45 GB of
   repacked experts in anonymous memory -> swap); L2 truncation tool bench/models/mn5_truncate_gguf.py; 14 basic kernels
   + 23 op tests green first run; fold (trunk 10 s, experts.bin ~4 min); basic model with the SSD expert cache.
-- 20:20-20:50 MN5.6-9: model test first run: short passes; medium / long row RMS 0.45 / 0.22. Diagnosis (route replay vs
+- 19:00-19:29 MN5.6-9: model test first run: short passes; medium / long row RMS 0.45 / 0.22. Diagnosis (route replay vs
   the goldens' f64 routes): the large-RMS rows are exactly the rows with router near-tie flips (98.7 % of expert picks
   equal; clean rows 0.01-0.07), not a kernel error -> test gates on route agreement + clean-row RMS. Truncation tool fix
   (string length read after take() moved pos): 8-block GGUF 9.34 GB, tensors byte-equal. Cache simulation
   (bench/models/mn5_cache_sim.py): LRU 0.75 / 0.81 decode hit rate at 8 / 12 GB (~70 / ~54 misses per token);
   frequency decay no better on these traces.
-- 20:50-21:45 MN5.6 + MN5.10 start: llama.cpp L1 reference at the exact graph shapes (test-export-graph-ops on the
+- 19:29-19:51 MN5.6 + MN5.10 start: llama.cpp L1 reference at the exact graph shapes (test-export-graph-ops on the
   8-block GGUF -> 199 ops; test-backend-ops perf -> bench/models/mn5_l1_llamacpp.py JSON, 197 timed). Decode profile:
   1064 ms per token, 78 ms of kernels. Cause: GPU submit cliff past ~12.5 GB allocated + 3.9 GB of per-executable
   arenas. One compile_multi model + pool from a 12 GB budget: ~190 ms per token; model test 3 / 3 in 177 s (was 378).
   Docs: big-models.md "GPU submit cliff", details pitfall 34, guide-details tip, diary mn5-mxfp4-mac-gpu.md.
-- 21:45-22:30 MN5.10: next block's router fused into each block graph + 4 pread threads; budget 12 -> 11 GB after a
+- 19:51-19:58 MN5.10: next block's router fused into each block graph + 4 pread threads; budget 12 -> 11 GB after a
   prefill pushed 12.2 GB over the submit cliff; page cache as a 2nd cache level tried and dropped (slower). Medium
   decode ~100 ms per token (was 1064 at the start of the day); model test 3 / 3 in 93 s.
-- 22:30-22:50 MN5.10: expert reads overlapped with the mixer graph (MoE block = mixer graph + FFN graph): medium
+- 19:58-20:01 MN5.10: expert reads overlapped with the mixer graph (MoE block = mixer graph + FFN graph): medium
   decode ~79 ms per token; model test 3 / 3.
+- 20:01-20:45 MN5.11: research agent (llama.cpp mul_mm_id / mul_mv_id MXFP4, MLX gather_qmm, top-k MoE kernels,
+  gated delta prefill). Optimized router kernels + 9 op tests (36 / 36); router 18.9 -> 2.9 ms per token. Decode
+  drifted 79 -> 190 ms: the submit cliff moves; gpu.early_commit = 0 (174 -> 112 ms) and graphs cut only at host syncs
+  (57 calls per token, 108 ms). Model test 3 / 3. Fixed wrong clock times in this session's worklog / todo entries.

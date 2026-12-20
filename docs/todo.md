@@ -239,19 +239,19 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
 - [ ] MN5.6 reference frameworks (step 6): llama.cpp build with NemoChonk support (Metal, MoE cache flags), its greedy
       output on the golden prompts (second correctness check); test-backend-ops perf for L1; truncated GGUF for L2;
       MLX ops for L1 (mlx-lm PR model for L2 if it runs)
-      (llama.cpp 3b72f5d built, greedy goldens done in MN5.5; 19:20 bench/models/mn5_truncate_gguf.py: 8-block GGUF
+      (llama.cpp 3b72f5d built, greedy goldens done in MN5.5; 19:10 bench/models/mn5_truncate_gguf.py: 8-block GGUF
       9.34 GB, 196 tensors byte-equal to the source; loads in llama.cpp; L1 ops exported (199) + timed by
       bench/models/mn5_l1_llamacpp.py; MLX op refs still open)
       Search online first: llama.cpp docs/moe-cache.md + flags, test-backend-ops perf mode, gguf-py truncation
       (gguf_new_metadata / writer), MLX mxfp4 quantized ops.
 - [x] MN5.7 expert streaming design + SSD measurements (pread throughput by queue depth / size, F_NOCACHE, cache hit
       rate vs size from routing traces)
-      (20:55: SSD 6.6 GB/s with 2-4 readers, 4.7 single; LRU decode hit 0.81 at 12 GB, ~54 misses / token; design in
+      (19:25: SSD 6.6 GB/s with 2-4 readers, 4.7 single; LRU decode hit 0.81 at 12 GB, ~54 misses / token; design in
       mn5-port-plan.md "MN5.7")
       Search online first: docs/impl-notes/moe-expert-offloading-survey.md, flash-moe, llama.cpp moe-cache, Apple
       F_NOCACHE / F_RDADVISE, "LLM in a flash" (arXiv 2312.11514), MoE-Infinity / ProMoE prefetch.
 - [x] MN5.8 basic implementation + op tests (step 7): every op in lokinfer kernels, block-level tests vs the reference
-      (20:20: kernels/gpu/mn5_basic.metal + mn5_gpu.cpp, 15 ops, tests/kernels/test_mn5_gpu.py 24 / 24 pass; fold
+      (19:00: kernels/gpu/mn5_basic.metal + mn5_gpu.cpp, 15 ops, tests/kernels/test_mn5_gpu.py 24 / 24 pass; fold
       models/mn5/fold.py (trunk + experts.bin page-aligned slots); models/mn5/model.py basic graph + expert cache)
       Search online first: per op as in MN5.3; lokinfer lk_mx.h MXFP4 paths; Qwen3.8 / Gemma 4 MoE kernels in-tree.
 - [x] MN5.9 E2E forward-pass correctness test vs the goldens (step 8) (tests/models/test_mn5.py)
@@ -259,13 +259,17 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       with router near-tie flips (98.7 % of expert picks equal f64; clean rows 0.01-0.07). Gates recalibrated: route
       agreement >= 97 %, clean-row RMS <= 0.12, any row <= 0.6, median <= 0.08; rerun: 3 / 3 pass, 6 min)
       Search online first: docs/correctness-testing.md thresholds for 4-bit MoE, llama.cpp perplexity / KL tools.
-- [ ] MN5.10 expert cache + streaming implementation (lossless; resident trunk; slot cache; parallel preads; overlap)
-      (21:45: one compile_multi model + pool from a 12 GB GPU budget (submit cliff): decode 1064 -> 190 ms / token.
-      22:30: router fused into the previous block's graph + 4-thread preads + 11 GB budget: medium decode ~100 ms.
-      22:50: reads overlapped with the mixer (split MoE blocks): ~79 ms. Next: prefill (27 s for 1852 tokens))
+- [x] MN5.10 expert cache + streaming implementation (lossless; resident trunk; slot cache; parallel preads; overlap)
+      (19:50: one compile_multi model + pool from a 12 GB GPU budget (submit cliff): decode 1064 -> 190 ms / token.
+      19:58: router fused into the previous block's graph + 4-thread preads + 11 GB budget: medium decode ~100 ms.
+      20:01: reads overlapped with the mixer (split MoE blocks): ~79 ms. Prefill 1024-token chunk 14.6 s: 9.7 s in the
+      basic per-token expert kernels -> MN5.11-12 grouped MXFP4 expert GEMM)
       Search online first: survey section 3 (engines), dispatch_io vs pread pools on macOS, Metal shared-storage buffers
       over host memory (newBufferWithBytesNoCopy).
 - [ ] MN5.11-12 fused kernels plan + implementation (steps 9-10)
+      (20:40: optimized router (f32 input, GEMV / MMA logits, simdgroup top-k) 18.9 -> 2.9 ms per token; one command
+      buffer per call + graphs cut at host syncs: medium decode ~108 ms per token. Next: expert up / down decode
+      kernels (25 ms), grouped MXFP4 expert GEMM for prefill (9.7 s of a 1024-token chunk))
       Search online first: llama.cpp fusion of mul_mv_id + add, MLX fused gated delta, FLA fused recurrent, DSA kernels.
 - [ ] MN5.13 L1: every kernel at every shape vs MLX / llama.cpp test-backend-ops (step 11)
       Search online first: per losing kernel: the reference kernel source + issues.

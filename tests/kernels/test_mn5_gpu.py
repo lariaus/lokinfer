@@ -244,3 +244,43 @@ def test_indexer_topk_attn(t, pos, cap):
         s = t64(qa[i]).reshape(16, 256) @ t64(kc2)[idx].T / 16
         ref[i] = (torch.softmax(s, -1) @ t64(vc2)[idx]).reshape(4096)
     check_f16(o, ref, extra=2e-4 * np.abs(ref.numpy()).max(), what="dsa_attn")
+
+
+# --- optimized ops (kernels/gpu/mn5_opt.metal) -------------------------------------------------------------------------
+
+@pytest.mark.parametrize("t", [1, 7, 130])
+def test_hc_read2(t):
+    """f16 output bit-equal to the basic read's; the f32 copy within f32 accumulation of the exact row."""
+    r = rng(t + 40)
+    s, rr, w = _f32(r, 3, t, 3072), _f32(r, 3, scale=0.3, mean=0.5), _f32(r, 3072, scale=0.2, mean=1)
+    (y16, y32), _ = _run(lambda *xs: F.mn5_hc_read2_f32_gpu(*xs), [s, rr, w])
+    base, _ = _run(lambda *xs: F.mn5_hc_read_f32_gpu(*xs), [s, rr, w])
+    ref = R.hc_read(t64(s), t64(rr), t64(w)).numpy()
+    _close(y32, ref, 1e-5, "hc_read2 f32")
+    check_f16(y16, ref, 1e-5 * np.abs(ref).max(), what="hc_read2 f16")
+    assert np.abs(y16.astype(np.float32) - base.astype(np.float32)).max() <= np.abs(ref).max() * 2e-3
+
+
+@pytest.mark.parametrize("t", [1, 3, 8, 9, 40, 1024])
+def test_router_logits(t):
+    """GEMV path (T <= 8) and MMA tiles (partial last tile at 9 / 40)."""
+    r = rng(t + 60)
+    x, w = _f32(r, t, 3072), _f32(r, 512, 3072, scale=0.02)
+    l, _ = _run(lambda *xs: F.mn5_router_logits_f32_gpu(*xs), [x, w])
+    _close(l, (t64(x) @ t64(w).T).numpy(), 2e-6 * 3072 ** 0.5, "router logits")
+
+
+@pytest.mark.parametrize("t", [1, 5, 33])
+def test_router_topk(t):
+    r = rng(t + 80)
+    l, bias = _f32(r, t, 512, scale=2.0), _f32(r, 512, scale=0.05)
+    l[0, 7] = l[0, 300]  # an exact tie: the lower id must win
+    bias[7] = bias[300]
+    (ids, wts), _ = _run(lambda *xs: F.mn5_router_topk_f32_gpu(*xs), [l, bias])
+    probs = torch.sigmoid(t64(l))
+    sel = (probs + t64(bias)).numpy()
+    for i in range(t):
+        order = sorted(range(512), key=lambda e: (-sel[i, e], e))[:10]
+        assert ids[i].tolist() == order, (i, ids[i].tolist(), order)
+        p = probs[i, torch.from_numpy(ids[i].astype(np.int64))]
+        _close(wts[i], (p / p.sum() * 3.16).numpy(), 1e-5, "topk weights")

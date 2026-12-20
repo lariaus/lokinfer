@@ -124,8 +124,11 @@ class ExpertCache:
 
 
 class Mn5:
-    def __init__(self, cache_gb: float | None = None, capacity: int = 4096, options: dict | None = None):
-        """cache_gb: expert slot pool size; default = what fits GPU_BUDGET_GB next to the trunk."""
+    def __init__(self, cache_gb: float | None = None, capacity: int = 4096, options: dict | None = None,
+                 basic: bool = False):
+        """cache_gb: expert slot pool size; default = what fits GPU_BUDGET_GB next to the trunk. basic: the MN5.8
+        basic kernels only (the correctness baseline)."""
+        self.basic = basic
         import lokinfer as lk
         from models.mn5 import reference_gguf as R
         self.lk = lk
@@ -139,7 +142,9 @@ class Mn5:
         self.moe = [i for i in range(self.n_layer) if self.n_ff_exp[i]]
         self.moe_index = {b: i for i, b in enumerate(self.moe)}
         self.capacity = capacity
-        self.options = options or {}
+        # one command buffer per call: the ~70 small graph calls per token each pay the submit cost, which grows near
+        # the GPU allocation cliff (default early commit: 178 buffers per token, 174 ms; one per call: 70, 112 ms)
+        self.options = {"gpu.early_commit": 0, **(options or {})}
         if cache_gb is None:
             cache_gb = GPU_BUDGET_GB - OTHER_GB - sum(np.asarray(v).nbytes for v in self.sd.values()) / 1e9
         self.cache = ExpertCache(max(64, int(cache_gb * 1e9) // FOLD.SLOT))
@@ -185,11 +190,8 @@ class Mn5:
         f16 weight scratch is ~100 MB per block): 3.9 GB of arenas, which pushed the GPU allocation past the ~13 GB where
         every command-buffer submit turned slow (docs/big-models.md)."""
         self._specs = {}
-        assert 0 not in self.moe_index  # every MoE block's router runs in the previous block's graph
-        self._embed()
-        for i in range(self.n_layer):
-            self._block(i)
-        self._head()
+        assert 0 not in self.moe_index
+        self._segments()
         specs, self._specs = self._specs, None
         names = {self._entry_name(k): k for k in specs}
         m = self.lk.compile_multi({n: specs[k] for n, k in names.items()}, options=self.options)
@@ -200,21 +202,18 @@ class Mn5:
         lk = self.lk
         return lk.TensorType(lk.f32, [3, lk.Sym("T"), 3072])
 
-    def _embed(self):
-        lk = self.lk
-        F = lk.ops.f16_gpu
-
-        def fn(ids):
-            x = F.embedding_q80_opt_f16_gpu(lk.ops.to_gpu(ids), self.c("token_embd.weight.q"), self.c("token_embd.weight.s"))
-            return F.mn5_hc_init_f32_gpu(x)
-        return self._compile("embed", fn, [lk.TensorType(lk.i64, [lk.Sym("T")])])
-
     def _route(self, s, i):
         """Router of MoE block i from the streams entering it -> (ids on the CPU, weights, MoE input)."""
         F = self.lk.ops.f16_gpu
         p = f"blk.{i}."
-        sc = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_moe_read.weight"), self.c(p + "ffn_pre_exp_norm.weight"), EPS)
-        ids, wts = F.mn5_router_f32_gpu(sc, self.c(p + "ffn_gate_inp.weight"), self.c(p + "exp_probs_b.bias"), 3.16)
+        if self.basic:
+            sc = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_moe_read.weight"), self.c(p + "ffn_pre_exp_norm.weight"), EPS)
+            ids, wts = F.mn5_router_f32_gpu(sc, self.c(p + "ffn_gate_inp.weight"), self.c(p + "exp_probs_b.bias"), 3.16)
+        else:  # f32 router input (fewer near-tie flips), GEMV / MMA logits + one-simdgroup top-k
+            sc, sc32 = F.mn5_hc_read2_f32_gpu(s, self.c(p + "hc_moe_read.weight"), self.c(p + "ffn_pre_exp_norm.weight"),
+                                             EPS)
+            ids, wts = F.mn5_router_opt_f32_gpu(sc32, self.c(p + "ffn_gate_inp.weight"), self.c(p + "exp_probs_b.bias"),
+                                                3.16)
         return self.lk.ops.to_cpu(ids), wts, sc
 
     def _q80(self, x, name):
@@ -256,16 +255,13 @@ class Mn5:
             sel = F.mn5_indexer_topk_f16_gpu(qi, w, ikc, pos, topk=TOPK, wscale=1.0 / 512 ** 0.5)
             return self._q80(F.mn5_dsa_attn_f16_gpu(q, kc, vc, sel), p + "attn_output.weight")
 
-        route_next = (i + 1) in self.moe_index
-
-        def finish(s):
-            return (s, *self._route(s, i + 1)) if route_next else s
-
         def mix(s, pos, st):
             a = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_attn_read.weight"), self.c(p + "attn_norm.weight"), EPS)
             return F.mn5_hc_write_f32_gpu(s, diag["attn"], self.c(p + "hc_attn_write.weight"), mixer(a, pos, st))
 
         def ffn(s, sc=None, slots=None, wts=None, pool=None):
+            if not (dense or moe):
+                return s
             f = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_ffn_read.weight"), self.c(p + "ffn_norm.weight"), EPS)
             if dense:
                 u = self._q80(F.mn5_relu2c_f16_gpu(self._q80(f, p + "ffn_up.weight")), p + "ffn_down.weight")
@@ -280,55 +276,94 @@ class Mn5:
                                                self.c(p + "ffn_latent_up.weight.s"), shared)
             return F.mn5_hc_write_f32_gpu(s, diag["ffn"], self.c(p + "hc_ffn_write.weight"), u)
 
-        types = [self._streams_t(), lk.TensorType(lk.i64, [1])]
         if gdp:
-            types += [lk.MutableType(lk.f32, [1536, 128]), lk.MutableType(lk.f16, [3, 16896])]
+            st_types = [lk.MutableType(lk.f32, [1536, 128]), lk.MutableType(lk.f16, [3, 16896])]
         else:
-            types += [lk.MutableType(lk.f16, [P, 256]), lk.MutableType(lk.f16, [P, 256]), lk.MutableType(lk.f16, [P, 128])]
-        if moe:
-            # two graphs: the mixer runs while the block's experts are read (the router ran in the previous graph)
-            self._compile(("mix", i), lambda s, pos, *st: mix(s, pos, st), types)
-            return self._compile(("ffn", i), lambda s, *r: finish(ffn(s, *r)), [
-                self._streams_t(), lk.TensorType(lk.f16, [T, 3072]), lk.TensorType(lk.i32, [T, 10]),
-                lk.TensorType(lk.f32, [T, 10]), lk.TensorType(lk.u8, [self.cache.n, FOLD.SLOT])])
+            st_types = [lk.MutableType(lk.f16, [P, 256]), lk.MutableType(lk.f16, [P, 256]), lk.MutableType(lk.f16, [P, 128])]
+        return mix, ffn, st_types
 
-        def fn(s, pos, *st):
-            s = mix(s, pos, st)
-            return finish(ffn(s) if dense else s)
-        return self._compile(("block", i), fn, types)
-
-    def _head(self):
+    def _segments(self):
+        """The graphs between host syncs. A host sync is needed only before a MoE block's experts (slot table), so:
+        "start" = embedding + the leading non-MoE blocks + the first router; per MoE block i, ("mix", i) = its mixer (run
+        while its experts are read) and ("ffn", i) = its FFN + the following non-MoE blocks + the next router (or the
+        head). 57 calls per token instead of one per block (each call pays a command-buffer submit)."""
         lk = self.lk
         F = lk.ops.f16_gpu
+        T = lk.Sym("T")
+        parts = {i: self._block(i) for i in range(self.n_layer)}
+        moe = sorted(self.moe_index)
+        self._absorb = {}  # segment -> the non-MoE blocks it runs after its own work
 
-        def fn(s):
+        def run_from(j0):
+            blocks = []
+            j = j0
+            while j < self.n_layer and j not in self.moe_index:
+                blocks.append(j)
+                j += 1
+            return blocks, (j if j < self.n_layer else None)
+
+        def tail(s, pos, sts, blocks, nxt):
+            for j, st in zip(blocks, sts):
+                mix, ffn, _ = parts[j]
+                s = ffn(mix(s, pos, st))
+            if nxt is not None:
+                return (s, *self._route(s, nxt))
             h = F.mn5_hc_read_f32_gpu(s, self.c("hc_head_read.weight"), self.c("output_norm.weight"), EPS)
             return lk.ops.to_cpu(F.lm_head_last_q80_opt_f16_gpu(h, self.c("output.weight.q"), self.c("output.weight.s")))
-        return self._compile("head", fn, [self._streams_t()])
+
+        def grouped(blocks, flat):
+            out, k = [], 0
+            for j in blocks:
+                n = len(parts[j][2])
+                out.append(flat[k:k + n])
+                k += n
+            return out
+
+        def st_types(blocks):
+            return [t for j in blocks for t in parts[j][2]]
+
+        pos_t = lk.TensorType(lk.i64, [1])
+        blocks, nxt = run_from(0)
+        self._absorb["start"] = blocks
+
+        def start(ids, pos, *flat, blocks=blocks, nxt=nxt):
+            x = F.embedding_q80_opt_f16_gpu(lk.ops.to_gpu(ids), self.c("token_embd.weight.q"), self.c("token_embd.weight.s"))
+            return tail(F.mn5_hc_init_f32_gpu(x), pos, grouped(blocks, flat), blocks, nxt)
+        self._compile("start", start, [lk.TensorType(lk.i64, [T]), pos_t] + st_types(blocks))
+        for i in moe:
+            mix_i, ffn_i, sti = parts[i]
+            self._compile(("mix", i), lambda s, pos, *st, mix_i=mix_i: mix_i(s, pos, st), [self._streams_t(), pos_t] + sti)
+            blocks, nxt = run_from(i + 1)
+            self._absorb[("ffn", i)] = blocks
+
+            def ffn_seg(s, sc, slots, wts, pool, pos, *flat, ffn_i=ffn_i, blocks=blocks, nxt=nxt):
+                return tail(ffn_i(s, sc, slots, wts, pool), pos, grouped(blocks, flat), blocks, nxt)
+            self._compile(("ffn", i), ffn_seg, [
+                self._streams_t(), lk.TensorType(lk.f16, [T, 3072]), lk.TensorType(lk.i32, [T, 10]),
+                lk.TensorType(lk.f32, [T, 10]), lk.TensorType(lk.u8, [self.cache.n, FOLD.SLOT]), pos_t]
+                + st_types(blocks))
 
     # --- running -------------------------------------------------------------------------------------------------------
-    def forward(self, ids: np.ndarray, pos: int, hook=None) -> np.ndarray:
-        """ids i64[T] at positions pos .. pos + T - 1 -> f32[1, V] logits of the last row. hook(i, streams) after each
-        block (tests)."""
+    def _states(self, key):
+        return [t for j in self._absorb[key] for t in self.state[j]]
+
+    def forward(self, ids: np.ndarray, pos: int) -> np.ndarray:
+        """ids i64[T] at positions pos .. pos + T - 1 -> f32[1, V] logits of the last row."""
         lk = self.lk
         ids = np.asarray(ids, np.int64)
         assert pos + len(ids) <= self.capacity, "context capacity exceeded"
-        s = self._exe["embed"](lk.from_numpy(ids))
         p = lk.from_numpy(np.array([pos], np.int64))
-        routed = None
-        for i in range(self.n_layer):
-            if i in self.moe_index:
-                ids_t, wts, sc = routed
-                slots, pending = self.cache.begin(self.moe_index[i], ids_t.numpy())
-                s = self._exe[("mix", i)](s, p, *self.state[i])  # releases the GIL: the reads progress meanwhile
-                self.cache.finish(pending)
-                out = self._exe[("ffn", i)](s, sc, lk.from_numpy(slots), wts, self.cache.pool)
-            else:
-                out = self._exe[("block", i)](s, p, *self.state[i])
-            s, routed = (out[0], out[1:]) if (i + 1) in self.moe_index else (out, None)
-            if hook is not None:
-                hook(i, s)
-        return self._exe["head"](s).numpy()
+        s, ids_t, wts, sc = self._exe["start"](lk.from_numpy(ids), p, *self._states("start"))
+        out = None
+        for i in sorted(self.moe_index):
+            slots, pending = self.cache.begin(self.moe_index[i], ids_t.numpy())
+            s = self._exe[("mix", i)](s, p, *self.state[i])  # releases the GIL: the reads progress meanwhile
+            self.cache.finish(pending)
+            out = self._exe[("ffn", i)](s, sc, lk.from_numpy(slots), wts, self.cache.pool, p,
+                                         *self._states(("ffn", i)))
+            if isinstance(out, (tuple, list)):
+                s, ids_t, wts, sc = out
+        return out.numpy()
 
     def greedy(self, ids, max_new: int, chunk: int = 1024, eos=(2,)) -> list[int]:
         ids = np.asarray(ids, np.int64)

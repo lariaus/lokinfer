@@ -79,6 +79,9 @@ the test harness's conveniences) costs minutes to hours at 4 GB. Read this befor
   (`iogpu.dynamic_lwm = 1`, `iogpu.wired_lwm_mb = 0`); raising it needs root sysctls, so a model must fit its budget
   instead. Find it with `gpu_record_cb_times` (GPU busy vs span per token) and `sample PID` (driver time), size
   caches from a measured budget (models/mn5/model.py `GPU_BUDGET_GB`), and keep the command buffers per token low.
+  The threshold moves over time (the same 11.4 GB ran fast, then slow an hour later): leave a margin and cut
+  submits: `gpu.early_commit = 0` for many small graphs (MN5 decode 174 -> 112 ms per token), graphs cut only at host
+  syncs.
 - **Many executables = many arenas.** Each separately compiled graph keeps its own grow-only arena (the Q8_0 GEMM's f16
   weight scratch is ~100 MB per block): MN5's 70 graphs held 3.9 GB. Compile them as one `lk.compile_multi` model
   (one arena pool for all entries): 10.4 -> 6.8 GB.

@@ -238,6 +238,73 @@ void runGemmF32w(ExecCtx& ctx, const KernelArgs& a) {
   g.dispatchThreadgroups(psoOf(a), u32((t * n + 7) / 8), 1, 1, 256, 1, 1);
 }
 
+// ---- optimized kernels (kernels/gpu/mn5_opt.metal) -----------------------------------------------------------------
+// hc_read2: s(3, T, D) 0-2, r 3, w 4, y16 5-6, y32 7-8; floats eps
+void runHcRead2(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[1];
+  if (t == 0) return;
+  GpuContext& g = *ctx.gpu;
+  struct {
+    uint32_t t;
+    float eps;
+  } p{u32(t), static_cast<float>(a.floats[0])};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
+  g.bindParams(5, &p, sizeof p);
+  g.dispatchThreadgroups(psoOf(a), u32(t), 1, 1, 256, 1, 1);
+}
+
+struct Pso2State {
+  MTL::ComputePipelineState* few;   // T <= kFewT
+  MTL::ComputePipelineState* many;
+};
+template <const char* Few, const char* Many>
+Status preparePso2(PrepareCtx& pc, const Op&, void** state) {
+  MTL::ComputePipelineState* a = pc.gpu->pipeline(Few);
+  MTL::ComputePipelineState* b = pc.gpu->pipeline(Many);
+  if (!a || !b) return Status::error(std::string("missing GPU kernel function ") + (a ? Many : Few));
+  *state = new Pso2State{a, b};
+  return Status::ok();
+}
+void destroyPso2(void* s) { delete static_cast<Pso2State*>(s); }
+
+// router_logits: x f32(T, 3072) 0-1, W f32(512, 3072) 2-3, l f32(T, 512) 4-5. T <= 8: GEMV (64 threadgroups of 8
+// rows); else 32 x 32 MMA tiles.
+void runRouterLogits(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0];
+  if (t == 0) return;
+  GpuContext& g = *ctx.gpu;
+  const auto* st = static_cast<const Pso2State*>(a.state);
+  const uint32_t p = u32(t);
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
+  g.bindParams(3, &p, sizeof p);
+  if (t <= 8)
+    g.dispatchThreadgroups(st->few, 512 / 8, 1, 1, 256, 1, 1);
+  else
+    g.dispatchThreadgroups(st->many, 512 / 32, u32((t + 31) / 32), 1, 128, 1, 1);
+}
+
+// router_topk: l f32(T, 512) 0-1, bias 2, ids (T, 10) 3-4, wts (T, 10) 5-6; floats scale. 4 tokens per threadgroup.
+void runRouterTopk(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0];
+  if (t == 0) return;
+  GpuContext& g = *ctx.gpu;
+  struct {
+    uint32_t t;
+    float scale;
+  } p{u32(t), static_cast<float>(a.floats[0])};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 4; ++i) bindArg(g, i, a, i);
+  g.bindParams(4, &p, sizeof p);
+  g.dispatchThreadgroups(psoOf(a), u32((t + 3) / 4), 1, 1, 128, 1, 1);
+}
+
+constexpr char kHcRead2[] = "lk_mn5_hc_read2";
+constexpr char kLogitsGemv[] = "lk_mn5_router_logits_gemv";
+constexpr char kLogitsMma[] = "lk_mn5_router_logits_mma";
+constexpr char kRouterTopk[] = "lk_mn5_router_topk";
+
 constexpr char kGemmF32w[] = "lk_mn5_gemm_f32w";
 constexpr char kHcRead[] = "lk_mn5_hc_read";
 constexpr char kHcWrite[] = "lk_mn5_hc_write";
@@ -266,6 +333,10 @@ void registerGpuMn5Kernels() {
   registerKernel({"mn5_rmsnorm_f32in_gpu", Device::Gpu, preparePso<kRmsF32>, runRmsF32, destroyPso});
   registerKernel({"mn5_layernorm_f16_gpu", Device::Gpu, preparePso<kLayerNorm>, runLayerNorm, destroyPso});
   registerKernel({"mn5_router_f32_gpu", Device::Gpu, preparePso<kRouter>, runRouter, destroyPso});
+  registerKernel({"mn5_hc_read2_f32_gpu", Device::Gpu, preparePso<kHcRead2>, runHcRead2, destroyPso});
+  registerKernel({"mn5_router_logits_f32_gpu", Device::Gpu, preparePso2<kLogitsGemv, kLogitsMma>, runRouterLogits,
+                  destroyPso2});
+  registerKernel({"mn5_router_topk_f32_gpu", Device::Gpu, preparePso<kRouterTopk>, runRouterTopk, destroyPso});
   registerKernel({"mn5_moe_up_f16_gpu", Device::Gpu, preparePso<kMoeUp>, runMoeUp, destroyPso});
   registerKernel({"mn5_moe_down_f16_gpu", Device::Gpu, preparePso<kMoeDown>, runMoeDown, destroyPso});
   registerKernel({"mn5_rows_write_f16_gpu", Device::Gpu, preparePso<kRowsWrite>, runRowsWrite, destroyPso});

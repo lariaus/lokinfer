@@ -3018,3 +3018,45 @@ def mn5_dsa_attn_f16_gpu(q, kc, vc, sel):
     _i32t(sel, "sel", 2)
     check(_static(q.shape[1], "4096") == 4096 and _static(kc.shape[1], "256") == 256, "q f16[T, 4096], kc f16[P, 256]")
     return TensorType(f16, q.shape)
+
+
+# ---- Mistral 5 Nano optimized ops (kernels/gpu/mn5_opt.metal) ---------------------------------------------------------
+@kernel_op("mn5_hc_read2_f32_gpu")
+def _mn5_hc_read2(s, r, w, *, eps):
+    _f32t(s, "s", 3)
+    check(_static(s.shape[0], "streams") == 3 and _static(s.shape[2], "D") == 3072, "s must be f32[3, T, 3072]")
+    return TensorType(f16, [s.shape[1], 3072]), TensorType(f32, [s.shape[1], 3072])
+
+
+def mn5_hc_read2_f32_gpu(s, r, w, eps=1e-5):
+    """mn5_hc_read_f32_gpu with a second f32 copy of the row (the router input) -> (f16[T, 3072], f32[T, 3072])."""
+    return _mn5_hc_read2(s, r, w, eps=_float(eps, "eps"))
+
+
+@kernel_op("mn5_router_logits_f32_gpu")
+def mn5_router_logits_f32_gpu(x, w):
+    """Router logits x f32[T, 3072] @ w f32[512, 3072]^T -> f32[T, 512] (GEMV for T <= 8, MMA tiles above)."""
+    _f32t(x, "x", 2)
+    _f32t(w, "w", 2)
+    check(_static(x.shape[1], "D") == 3072 and _static(w.shape[0], "E") == 512 and _static(w.shape[1], "D") == 3072,
+          "x f32[T, 3072], w f32[512, 3072]")
+    return TensorType(f32, [x.shape[0], 512])
+
+
+@kernel_op("mn5_router_topk_f32_gpu")
+def _mn5_router_topk(l, bias, *, scale):
+    _f32t(l, "logits", 2)
+    _f32t(bias, "bias", 1)
+    check(_static(l.shape[1], "E") == 512 and _static(bias.shape[0], "E") == 512, "logits f32[T, 512], bias f32[512]")
+    return TensorType(i32, [l.shape[0], 10]), TensorType(f32, [l.shape[0], 10])
+
+
+def mn5_router_topk_f32_gpu(logits, bias, scale=3.16):
+    """p = sigmoid(logits), the 10 best of p + bias (ties: lower id), weights = p / sum * scale -> (ids i32[T, 10],
+    wts f32[T, 10]); one simdgroup per token."""
+    return _mn5_router_topk(logits, bias, scale=_float(scale, "scale"))
+
+
+def mn5_router_opt_f32_gpu(x32, w, bias, scale=3.16):
+    """mn5_router_f32_gpu on the f32 router input (mn5_hc_read2_f32_gpu): logits + top-k."""
+    return mn5_router_topk_f32_gpu(mn5_router_logits_f32_gpu(x32, w), bias, scale)
