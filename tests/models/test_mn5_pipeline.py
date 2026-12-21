@@ -219,16 +219,22 @@ def test_chat_cli_multi_turn(pipe, tmp_path):
 def test_cache_prefetch_options_keep_tokens(pipe):
     """MN5 L3.10 cache options (off by default) change only which experts are read when, never the result: greedy
     tokens with the speculation ring (pf_stage), SSD prefetch gating (pf_ssd_min) and the old prediction input
-    (pf_read off) equal the default's."""
+    (pf_read off), separate copy threads (copy_pool) and prefill prefetch votes (pf_votes) equal the default's."""
     from models.mn5.pipeline import Pipeline
     g = _golden("short")
     ids = g["prompt"].tolist()
     base = pipe.generate(prompt_ids=ids, max_new=48, temperature=0, ignore_eos=True, reuse=False).tokens
     pipe.model.close()
     pipe._model = None
-    for kw in ({"pf_stage": 16}, {"pf_ssd_min": 0.08}, {"pf_read": False}, {"copy_pool": 2}):
+    for kw in ({"pf_stage": 16}, {"pf_ssd_min": 0.08}, {"pf_read": False}, {"copy_pool": 4}, {"pf_votes": 3}):
         p = Pipeline()
         p._model_kw = dict(getattr(p, "_model_kw", {}) or {}) | kw
         assert p.generate(prompt_ids=ids, max_new=48, temperature=0, ignore_eos=True, reuse=False).tokens == base, kw
         p.model.close()
         p._model = None
+    # reset() keeps the DSA KV tensors between requests (L3.10): a request after a longer, different one = the same tokens
+    p = Pipeline()
+    p.generate(prompt_ids=ids[::-1] + ids, max_new=8, temperature=0, ignore_eos=True, reuse=False)
+    assert p.generate(prompt_ids=ids, max_new=48, temperature=0, ignore_eos=True, reuse=False).tokens == base
+    p.model.close()
+    p._model = None

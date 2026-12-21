@@ -55,7 +55,7 @@ class ExpertCache:
 
     def __init__(self, n_slots: int, n_host: int = 0, cold_prefill: bool = True, pf_cold: bool = True,
                  host_lock: bool = False, pf_stage: int = 0, pf_ssd_min: float = 0.0, pin_moe: int = 0,
-                 copy_pool: int = 0):
+                 copy_pool: int = 0, pf_votes: int = 0):
         """n_slots GPU slots; n_host host-RAM slots: an exclusive second level (evicted GPU slots are copied there,
         hits are copied back instead of read from the SSD). cold_prefill (MN5 L3.6): experts loaded for a prefill (a
         begin() of > 1 row, and the prefetches it queues) go to the LRU end once their block is done, and prefill hits are
@@ -87,6 +87,10 @@ class ExpertCache:
         # threads of their own instead of the SSD readers (12-21 component table: ~29 ms of copy time per decode token,
         # ~20 % of the readers' capacity, queued in front of SSD reads)
         self.copiers = concurrent.futures.ThreadPoolExecutor(copy_pool) if copy_pool else None
+        # pf_votes k (MN5 L3.10, off by default): a multi-row (prefill) prefetch keeps only the experts that >= k rows
+        # predict (12-21 component table: prefill read 27.9 GB vs llama.cpp ~23.5, ~1,100 prefetched experts per prompt
+        # were never used; an expert many rows predict is almost surely used by one of them)
+        self.pf_votes = pf_votes
         self.map: collections.OrderedDict = collections.OrderedDict()
         self.free = list(range(n_slots - 1, -1, -1))
         self.hits = self.misses = self.host_hits = 0
@@ -405,7 +409,10 @@ class ExpertCache:
         if self.pf_ssd_min and w is not None and ids.shape[0] == 1:
             share = w[0] / max(float(w[0].sum()), 1e-9)
             low = {int(e) for e, x in zip(ids[0], share) if x < self.pf_ssd_min}
-        for e in np.unique(ids).tolist():
+        uniq, votes = np.unique(ids, return_counts=True)
+        if self.pf_votes and ids.shape[0] > 1:
+            uniq = uniq[votes >= self.pf_votes]
+        for e in uniq.tolist():
             k = (mi, int(e))
             if k in self.map or k in self.pinned:
                 continue
@@ -501,7 +508,7 @@ class Mn5:
                  resident: bool | None = None, layered_prefill: bool = True, cold_prefill: bool = True,
                  pf_cold: bool = True, host_lock: bool = False, pf_stage: int = 0, pf_ssd_min: float = 0.0,
                  pin_moe: int = 0, pf_first: int = 0, pf_read: bool = True,
-                 copy_pool: int = 0):
+                 copy_pool: int = 0, pf_votes: int = 0):
         """cache_gb: expert slot pool size; default = what fits GPU_BUDGET_GB next to the trunk. basic: the MN5.8
         basic kernels only (the correctness baseline). prefetch: read each MoE block's predicted experts while the
         previous block runs. host_gb: the host-RAM second expert level. n_blocks (Level 2, MN5.14): only the first n blocks
@@ -582,7 +589,8 @@ class Mn5:
             if cache_gb is None:
                 cache_gb = GPU_BUDGET_GB - OTHER_GB - sum(np.asarray(v).nbytes for v in self.sd.values()) / 1e9
             self.cache = ExpertCache(max(64, int(cache_gb * 1e9) // FOLD.SLOT), int(host_gb * 1e9) // FOLD.SLOT,
-                                     cold_prefill, pf_cold, host_lock, pf_stage, pf_ssd_min, pin_moe, copy_pool)
+                                     cold_prefill, pf_cold, host_lock, pf_stage, pf_ssd_min, pin_moe, copy_pool,
+                                     pf_votes)
         self._c: dict = {}
         self._exe: dict = {}
         self._specs = None
@@ -612,10 +620,16 @@ class Mn5:
 
     # --- state -------------------------------------------------------------------------------------------------------
     def reset(self):
+        """A new sequence: zero recurrent (GDP) state; the DSA layers' KV tensors are kept when they exist (rows are
+        positional: a prefill from position 0 writes row n before any causal read of it; MN5 L3.10: fresh zeroed
+        [P, 640] tensors per DSA layer cost 4-5 ms per request)."""
         lk = self.lk
+        old = getattr(self, "state", None) or {}
         self.state = {}
         for i in range(self.n_layer):
-            if self.head_kv[i] == 0:
+            if self.head_kv[i] != 0 and i in old and len(old[i]) == 3 and old[i][0].shape[0] == self.capacity:
+                self.state[i] = old[i]
+            elif self.head_kv[i] == 0:
                 self.state[i] = (lk.from_numpy(np.zeros((1536, 128), np.float32), device="gpu", copy=True),
                                  lk.from_numpy(np.zeros((3, 16896), np.float16), device="gpu", copy=True))
             else:

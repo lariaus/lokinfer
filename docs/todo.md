@@ -45,6 +45,50 @@ Perf references per level (proposed + approved by the user 2026-12-20: "love it,
 test-backend-ops; L2 = a layer-truncated GGUF that fits in RAM (same shapes, compute only) run by lokinfer and llama.cpp
 (MLX only if the mlx-lm PR model code runs it); L3 = the full model out of core vs llama.cpp with its MoE cache (same file,
 same machine, same cache budget); MLX L3 not comparable (no expert streaming: swap).
+
+### MN5 L3: what is left, in the user's order (user, 2026-12-21 21:59-22:08)
+- [~] 1. C++ driver FIRST (user: "rewriting the driver in C++ must be the very first task"). Worktree ~/i/lokinfer-mn5cpp.
+      - [~] 1 export: packed trunk (fold.pack -> packed/), Mn5(export=True), models/mn5/export_text.py (one multi-entry
+            "mn5.gpu" skeleton, runner manifest, state as kv_groups); export run queued.
+      - [~] 2 runner hook in src/text/pipeline.cpp (manifest "runner": moe_stream; synchronous logits path): compiles.
+      - [~] 3 C++ ExpertCache (src/text/runners/moe_stream.cpp: GPU pool + host level, 4 pread readers, cold prefill,
+            pf_cold, prefetch): compiles.
+      - [~] 4 segment driver + layer-major prefill (same file): compiles; multi-turn snapshot marker still to add.
+      - [x] 5 gate PASSED 22:42 (commit b50925f, branch mn5-cpp): answer-long greedy ids sha 8310f5bc3616 = the
+            Python driver (first try differed: the export baked the empty mn5 runtime_options.json instead of
+            MN5_OPTIONS -> other kernels, other summation order; write_graph(runtime_options=) fixed it). Load 1.4-1.7 s
+            (Python 7.06, llama.cpp 3.13), TPOT 64.4 vs 68.7 ms Python, TTFT 4467; cache bookkeeping 0.42 ms / token
+            (Python 2.2); 2nd request same tokens (state never re-zeroed: correct).
+      - [~] 6 component table with the C++ engine (bench/models/mn5_components.py C++ arm).
+      - [ ] 7 the fixes in the C++ cache (pf_votes, copier threads, rank-gated SSD prefetch) under the rule.
+      - [ ] 8 GPU-side slot table / fewer submits.
+- [~] 2. Fix the 4 stages the user picked (from the component table). RULE (user): "the goal isn't to fix them at all
+      costs. I fix only can be accepted if it doesn't affect negatively something else" (gate: TTFT, TPOT, multiturn,
+      bytes, same tokens). Columns as in the user's table: ours | llama.cpp | winner | why | effect on E2E.
+      - [x] A. KV reset for a new prompt (DONE in C++: never re-zeroed, same tokens on a 2nd request): 4-5 ms | 0 ms | llama.cpp | fresh zeroed state tensors each request | 0.1 %
+            of TTFT (easy fix). Python: reset keeps the KV tensors (guard test passed: same tokens; A/B running). C++:
+            never re-zeroed (the kernels reset the state at position 0).
+      - [ ] B. Prefill expert bytes: 27.9 GB | ~23.5 GB | llama.cpp (+19 %) | prefill prefetch + two-level cache read
+            more | up to ~0.7 s of TTFT. 22:26 round 1: pf_votes 3 (a prefill prefetch only for experts >= 3 rows
+            predict; the filter only acts on multi-row prefetches) = prefill SSD 27.87 -> 25.63 GB, TTFT 4364 -> 4001
+            ms (-8.3 %), TPOT 68.7 -> 68.0, same tokens. Round 2 (a slow round: default 5321 ms): TTFT 5211 vs 5321
+            (-2.1 %), TPOT 70.16 vs 70.02 (+0.2 %, noise) -> passes the rule (better or equal everywhere). Sweep 2 / 5 / 8 queued (SeqMoE: prefetch the
+            high-frequency experts first; Ostinato: thresholds are non-monotonic).
+      - [~] C. Decode SSD bytes: 65 reads (218 MB) | 46 reads (155 MB) | llama.cpp (+41 %) | wrong prefetch guesses
+            (pf_read cut them 14 %) | bandwidth / energy, part of the 15.3 ms wait. pf_votes does not touch decode
+            (65.22 vs 65.27 reads / token): needs its own lever (next).
+      - [~] D. Host-level copies + demotions: ~29 ms of reader-thread time / token | none | ours costs | evicted experts
+            copied to RAM on the same 4 reader threads as the SSD reads (~20 % of their capacity) | inside the 15.3 ms
+            wait, new lever. copy_pool 2: TPOT -6.1 % but TTFT +1.4 % -> rejected by the rule; copy_pool 4 round 1:
+            TPOT -1.7 %, TTFT +0.6 %; round 2: TPOT -2.7 %, TTFT -12.2 % -> too noisy to call; re-measured in the
+            C++ cache (real copier threads).
+- [ ] 3. Beat and improve TTFT / TPOT as much as possible (user: "the goal is still to beat and really improve as much
+      as possible TTFT / TPOT"): completely crush llama.cpp. Now TTFT 4673 vs 5545 ms (0.84x), TPOT 66.4 vs 117.8 ms
+      (0.56x); open losers on the recorded page: answer-long TTFT 1.15 (L3.9), multiturn-warm 0.905 (re-record).
+      Beat llama.cpp at EVERY stage of the pipeline too, not just overall (user 19:16).
+- [ ] 4. THEN (user 22:08): once L3 is done and TTFT / TPOT completely crush llama.cpp -> switch to the MN5 server work
+      with pi: optimize serving MN5 through pi (lokinfer-server merged to main + the C++ driver).
+
 - [x] MN5.0 plan + todo + dashboard + research (18:30: plan doc docs/impl-notes/mn5-port-plan.md; GGUF header parsed:
       40 blocks, experts MXFP4 bit-exact, trunk Q8_0 re-quantized from BF16, experts 47.9 GB / rest 5.45 GB; forward pass
       traced in the official code + llama.cpp + mlx-lm; GGUF downloaded 53.38 GB)
@@ -766,7 +810,7 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             decode_b2 for the 26B, correctness gates + pi sessions, perf vs llama-server b13039 / mlx_lm.server.
             Search online first: Gemma 4 function-calling format (chat template tool blocks), llama.cpp gemma tool
             parser (common/chat.cpp), mlx-lm tool parsing.
-      - [-] S7 DROPPED by the user 22:08 (finalize + merge server -> main instead, MN5 continues on top). Was: optimize; compare (21:59 agent started; 22:05 user: "Forget 2 clients, there wont be 2 clients" -> single client; 22:06 user: S7 is to speed up the SHARED stack on the smaller Gemma so MN5 gains later -> scope: server path, template / tokenizer / prefix cache, sampling + detok, runtime encode / submit / wait, C++ Session / runner; NO Gemma-only kernels; step 1 = component table vs llama-server, reported before any change).
+      - [-] S7 DROPPED by the user 22:08 (finalize + merge server -> main instead, MN5 continues on top; 22:11 user: the agent writes / updates ALL docs in detail first: user guide, architecture, perf + tests, README, port details doc, notes, diary, gotchas). Was: optimize; compare (21:59 agent started; 22:05 user: "Forget 2 clients, there wont be 2 clients" -> single client; 22:06 user: S7 is to speed up the SHARED stack on the smaller Gemma so MN5 gains later -> scope: server path, template / tokenizer / prefix cache, sampling + detok, runtime encode / submit / wait, C++ Session / runner; NO Gemma-only kernels; step 1 = component table vs llama-server, reported before any change).
       Installed: pi 0.73.1 (nvm Node 22 bin), no ~/.pi/agent/models.json yet.
 
 ## Gemma 4 26B-A4B QAT UD-Q4_K_XL GGUF port, Mac GPU (G26) (user, 2026-12-19 07:00)

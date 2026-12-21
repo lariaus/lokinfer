@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-21 22:08",
+ "updated": "2026-12-21 22:44",
  "items": [
   {
    "status": "doing",
@@ -78,7 +78,7 @@
      "status": "done",
      "title": "MN5.14 L2: 7/7 won (recorded)",
      "eta_hours": 0,
-     "items": [
+     "sub": [
       {
        "title": "truncated mode: Mn5(n_blocks=8) + preload_experts (no SSD reads while timing)",
        "status": "done"
@@ -111,9 +111,9 @@
     },
     {
      "status": "doing",
-     "title": "MN5.15 L3: full model vs llama.cpp",
+     "title": "MN5.15 L3: full model vs llama.cpp (steps)",
      "eta_hours": 6,
-     "items": [
+     "sub": [
       {
        "title": "L3.1 llama.cpp E2E worker + knobs",
        "status": "done"
@@ -161,50 +161,74 @@
       {
        "title": "L3.10 every stage vs llama.cpp (SSD path)",
        "status": "doing"
+      }
+     ]
+    },
+    {
+     "title": "L3 #1 C++ driver (FIRST, user)",
+     "status": "doing",
+     "sub": [
+      {
+       "title": "1 export: packed trunk, multi-entry skel",
+       "status": "done"
       },
       {
-       "title": "L3.8 C++ driver (FIRST, user)",
-       "status": "doing",
-       "items": [
-        {
-         "title": "1 export: multi-entry skel, aliased",
-         "status": "doing"
-        },
-        {
-         "title": "2 runner hook in TextModel",
-         "status": "todo"
-        },
-        {
-         "title": "3 C++ ExpertCache",
-         "status": "todo"
-        },
-        {
-         "title": "4 segment driver + prefix reuse",
-         "status": "todo"
-        },
-        {
-         "title": "5 gate: same tokens, component table",
-         "status": "todo"
-        },
-        {
-         "title": "6 the 4 user fixes, no regression",
-         "status": "todo"
-        },
-        {
-         "title": "7 GPU slot table, fewer submits",
-         "status": "todo"
-        }
-       ]
+       "title": "2 runner hook in pipeline.cpp",
+       "status": "done"
       },
       {
-       "title": "L3.10b component table: 4 fixes (user)",
+       "title": "3 C++ ExpertCache",
+       "status": "done"
+      },
+      {
+       "title": "4 segment driver + layer-major prefill",
+       "status": "done"
+      },
+      {
+       "title": "5 gate: same tokens; TPOT 64.4 vs 68.7 Py",
+       "status": "done"
+      },
+      {
+       "title": "6 component table with the C++ engine",
        "status": "doing"
       },
       {
-       "title": "NEXT: serve MN5 via pi (after L3 crush)",
+       "title": "7 fixes in C++ (votes, copiers, ranks)",
+       "status": "todo"
+      },
+      {
+       "title": "8 GPU slot table, fewer submits",
        "status": "todo"
       }
      ]
+    },
+    {
+     "title": "L3 #2 Fix A: KV reset: gone in C++ (no re-zero)",
+     "status": "done"
+    },
+    {
+     "title": "L3 #2 Fix B: prefill bytes; votes3 -8 % TTFT",
+     "status": "doing"
+    },
+    {
+     "title": "L3 #2 Fix C: decode SSD +41 % (next)",
+     "status": "doing"
+    },
+    {
+     "title": "L3 #2 Fix D: host copies 29 ms/tok (A/B)",
+     "status": "doing"
+    },
+    {
+     "title": "L3 #2 RULE: fix dropped if anything regresses",
+     "status": "doing"
+    },
+    {
+     "title": "L3 #3 crush TTFT 0.84x / TPOT 0.56x more",
+     "status": "todo"
+    },
+    {
+     "title": "L3 #4 THEN: MN5 server work with pi",
+     "status": "todo"
     },
     {
      "status": "done",
@@ -270,7 +294,7 @@
      "status": "done"
     },
     {
-     "title": "S7 optimize, compare",
+     "title": "S7 dropped -> finalize docs + merge to main",
      "status": "doing"
     }
    ]

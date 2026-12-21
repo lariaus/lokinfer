@@ -3462,3 +3462,8 @@ Night (phone back, autonomous):
 - 2026-12-21 21:35 MN5 component table: smoke round done (load loser 8.4 vs 3.0 s); 2-round session + Metal traces queued behind SRV lock.
 - 2026-12-21 21:58 MN5 component table done + doc; copy_pool option; guard + A/B queued (lock shared with SRV agent).
 - 2026-12-21 22:08 MN5 L3.8 C++ driver = first task (user); worktree lokinfer-mn5cpp; design in plan doc; S7 dropped -> server finalize + merge (agent); next phase after L3: MN5 via pi. (~20 min planning)
+- 2026-12-21 22:16 MN5: user goal updates (C++ driver first, every stage vs llama.cpp, the 4 picked fixes + no-regression rule, max TTFT / TPOT, then pi serving) written as an explicit GOALS block in docs/todo.md + a 'L3 GOALS' group on the dashboard; S7 shown as dropped -> finalize + merge. (5 min)
+- 2026-12-21 22:23 todo: MN5 L3 rewritten as 4 ordered items (C++ driver, the 4 fixes with the user's table columns + no-regression rule, crush TTFT / TPOT, then MN5 server with pi). Dashboard bug: MN5.15's children were under 'items' (the page renders only 'sub'): none of L3 showed; fixed.
+- 2026-12-21 22:28 MN5 Fix B: pf_votes 3 round 1 prefill SSD -8 %, TTFT -8.3 %, same tokens; sweep queued. copy_pool 4 noise-level. (A/B queue)
+- 2026-12-21 22:35 MN5 A/B round 2 (slow round): pf_votes 3 passes the rule (TTFT -8.3 / -2.1 %, TPOT flat, prefill bytes -8 %); copy_pool 4 noisy (+0.6 / -12.2 % TTFT) -> C++. C++ load 1.4 s (Python 7.06, llama.cpp 3.13); gate run 1 found a pool-shape bug (page-rounded size), fixed, re-queued.
+- 2026-12-21 22:44 MN5 L3.8 C++ driver gate PASSED (same tokens as Python, b50925f on mn5-cpp): load 1.4 s, TPOT 64.4 vs 68.7 Python; Fix A done in C++; pf_votes sweep 2/3/5 = 26.17/25.63/25.29 GB prefill. (~2 h incl. build/export)

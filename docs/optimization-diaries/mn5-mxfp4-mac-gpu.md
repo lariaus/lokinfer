@@ -782,3 +782,18 @@ excuse: L3.9 starts by repeating answer-long alone with per-run load counts. mul
 - copy_pool 2 (copies on their own threads): TPOT -6 % but TTFT +1.4 % (prefill SSD reads queue behind demotions on 2
   threads); the user's rule "a fix is accepted only if nothing else gets worse": not kept; copy_pool 4 + pf_votes A/B.
 - User: the C++ driver is the first task now (worktree lokinfer-mn5cpp); the 4 picked fixes go into the C++ cache.
+- 22:25 C++ driver, first pass written (worktree lokinfer-mn5cpp): fold.pack() writes the packed trunk projections
+  (dsa_all / gdp_all) into their own `packed/` directory (in trunk/ the main loader would have loaded them and shrunk
+  its pool budget by 1.9 GB; gotcha: macOS paths are case-insensitive, a `PACKED` marker file collided with `packed/`);
+  Mn5(export=True) builds the graphs over GPU aliases of the memory-mapped files with a symbolic pool size;
+  models/mn5/export_text.py writes one multi-entry skeleton + a "runner" manifest; src/text/runners/moe_stream.cpp =
+  the expert cache (GPU pool + host level, 4 F_NOCACHE pread readers, cold prefill, pf_cold, prefetch) + the segment
+  chain with layer-major prefill; pipeline.cpp routes every step through it (synchronous logits). The state tensors
+  are the session's KV groups (kind state): never re-zeroed (the GDP kernels reset at position 0: fix A for free);
+  DSA rows "positional" (not snapshotted); snapshot marker [/INST] = every prompt's end (the Python driver's rule).
+  Compiles; build + export queued behind the lock; next: the same-tokens gate.
+- 22:42 C++ driver gate passed: same 1024 greedy tokens as the Python driver. Gotcha: the first export ran other
+  kernels (ids differed from token ~?): MN5's tuned settings live in model.py (MN5_OPTIONS), not in
+  models/mn5/runtime_options.json, so lkm_split baked {} -> write_graph(runtime_options=m.options). Load 7.06 -> 1.4 s
+  (no trunk upload: GPU aliases of the memory-mapped fold files; the pool is not zero-filled). TPOT 68.7 -> 64.4 ms,
+  cache bookkeeping 2.2 -> 0.42 ms / token. pf_votes sweep (prefill bytes): 2 = 26.17 GB, 3 = 25.63, 5 = 25.29.
