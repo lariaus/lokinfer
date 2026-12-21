@@ -17,7 +17,7 @@
     {"match": {"contains": "think"}, "reply": {"reasoning": "Six times seven.", "content": "42."}},
     {"match": {"contains": "special"}, "reply": {"raw": "a<|\"|>b<|tool>c<|think|>d"}},
     {"match": {"contains": "truncate"},
-     "reply": {"tool_calls": [{"name": "write", "arguments": {"path": "x.txt", "content": "a long file body that will be cut by max_tokens"}}]}},
+     "reply": {"content": "Writing.", "tool_calls": [{"name": "write", "arguments": {"path": "x.txt", "content": "a long file body that will be cut by max_tokens"}}]}},
     {"match": {"contains": "long"}, "reply": {"content": "x", "end": "none"}, "token_delay_ms": 0},
     {"match": {"contains": "slow"}, "reply": {"content": "s", "end": "none"}, "token_delay_ms": 5},
     {"match": {"contains": "boom"}, "reply": {"content": "abcdefgh"}, "fault": {"error_after_tokens": 3}},

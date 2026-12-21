@@ -134,6 +134,7 @@ void ServeEngine::run(const std::shared_ptr<Job>& jp) {
   job.cv.notify_one();
 
   text::OutputParser parser(info.output, model_->vocab(), job.promptIds, job.parseTools);
+  parser.holdToolCalls(opts_.holdToolCalls);
   std::unique_ptr<text::StopMatcher> stopper =
       job.stop.empty() ? nullptr : std::make_unique<text::StopMatcher>(job.stop);
   std::vector<OutputEvent> evs, outEvs;

@@ -141,6 +141,7 @@ struct OutputParser::Impl {
   std::string header;     // gemma4: bytes before '{'
   std::string out;        // argument JSON produced by this push (UTF-8-complete part emitted)
   std::string pend;       // argument JSON held back (an incomplete UTF-8 tail)
+  std::vector<OutputEvent> held;  // hold mode: this call's events until it is closed
 
   // ---- gemma4 argument translator
   enum class Fr { Obj, Arr };
@@ -563,6 +564,7 @@ void OutputParser::push(int32_t id, std::vector<OutputEvent>& out) {
   if (call_) {
     Impl& c = *call_;
     if (id == fmt_.toolClose) return endCall(true, out);
+    std::vector<OutputEvent>& dst = holdCalls_ ? c.held : out;  // hold mode: released when the call closes
     if (fmt_.tools == ToolFormat::Gemma4 && id == fmt_.stringDelim) {
       if (!c.begun) {
         c.raw += "\"";
@@ -590,7 +592,7 @@ void OutputParser::push(int32_t id, std::vector<OutputEvent>& out) {
           }
           c.begun = true;
           ++calls_;
-          out.push_back({OutputEvent::Kind::ToolBegin, c.index, std::string(trim(h.substr(5)))});
+          dst.push_back({OutputEvent::Kind::ToolBegin, c.index, std::string(trim(h.substr(5)))});
           c.out = "{";
           c.stack.push_back(Impl::Fr::Obj);
           c.st = Impl::St::KeyOrEnd;
@@ -608,7 +610,7 @@ void OutputParser::push(int32_t id, std::vector<OutputEvent>& out) {
         if (!c.begun && !c.name.empty()) {
           c.begun = true;
           ++calls_;
-          out.push_back({OutputEvent::Kind::ToolBegin, c.index, c.name});
+          dst.push_back({OutputEvent::Kind::ToolBegin, c.index, c.name});
         }
         if (!c.begun) {  // arguments before the name: held
           c.heldArgs += c.out;
@@ -626,7 +628,7 @@ void OutputParser::push(int32_t id, std::vector<OutputEvent>& out) {
     c.out.clear();
     const size_t n = utf8CompletePrefix(c.pend);
     if (n > 0) {
-      out.push_back({OutputEvent::Kind::ToolArgs, c.index, utf8Lossy(std::string_view(c.pend).substr(0, n))});
+      dst.push_back({OutputEvent::Kind::ToolArgs, c.index, utf8Lossy(std::string_view(c.pend).substr(0, n))});
       c.pend.erase(0, n);
     }
     return;
@@ -673,8 +675,13 @@ void OutputParser::endCall(bool closed, std::vector<OutputEvent>& out) {
     }
   } else {
     ++truncated_;
+    if (holdCalls_) {  // never emitted: the call is dropped whole and does not count
+      --calls_;
+      return;
+    }
   }
   c.pend += c.heldArgs + c.out;
+  for (auto& e : c.held) out.push_back(std::move(e));
   if (!c.pend.empty()) out.push_back({OutputEvent::Kind::ToolArgs, c.index, utf8Lossy(c.pend)});
   out.push_back({OutputEvent::Kind::ToolEnd, c.index, {}});
 }

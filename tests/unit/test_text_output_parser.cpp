@@ -90,15 +90,21 @@ struct Parsed {
 bool validUtf8(const std::string& s) { return utf8Lossy(s) == s; }
 
 Parsed run(TestVocab& v, ToolFormat tf, const std::string& prompt, const std::string& output, std::mt19937* rng,
-           int maxPiece, bool parseTools = true) {
+           int maxPiece, bool parseTools = true, bool hold = false) {
   ReasoningFormat rf;
   if (tf == ToolFormat::Gemma4) rf = ReasoningFormat{v.idOf("<|channel>"), v.idOf("<channel|>"), "thought\n"};
   if (tf == ToolFormat::HermesJson) rf = ReasoningFormat{v.idOf("<think>"), v.idOf("</think>"), ""};
   auto fmt = OutputFormat::make(tf, rf, v);
   REQUIRE(fmt.isOk());
   OutputParser p(*fmt, v, v.tokenize(prompt), parseTools);
+  p.holdToolCalls(hold);
   std::vector<OutputEvent> ev;
-  for (int32_t id : v.tokenize(output, rng, maxPiece)) p.push(id, ev);
+  for (int32_t id : v.tokenize(output, rng, maxPiece)) {
+    const size_t before = ev.size();
+    p.push(id, ev);
+    if (hold && p.inToolCall())  // hold mode: nothing of an open call is emitted
+      for (size_t i = before; i < ev.size(); ++i) CHECK(ev[i].kind != Kind::ToolBegin);
+  }
   p.finish(ev);
   Parsed r;
   std::map<int, int> begun;
@@ -132,6 +138,13 @@ Parsed check(ToolFormat tf, const std::string& prompt, const std::string& output
   std::mt19937 rng(1234);
   CHECK(run(v, tf, prompt, output, &rng, 1, parseTools) == whole);
   for (int i = 0; i < 40; ++i) CHECK(run(v, tf, prompt, output, &rng, 1 + i % 7, parseTools) == whole);
+  // Hold mode (the server's): identical when no call is cut off; a cut-off (last) call is dropped whole.
+  for (int i = 0; i < 8; ++i) {
+    Parsed held = run(v, tf, prompt, output, i == 0 ? nullptr : &rng, i == 0 ? 0 : i, parseTools, true);
+    Parsed want = whole;
+    if (whole.truncated > 0) want.calls.pop_back();
+    CHECK(held == want);
+  }
   return whole;
 }
 
@@ -213,6 +226,19 @@ TEST_CASE("output parser: gemma4 call cut off by the length limit", "[text][outp
   REQUIRE(r.calls.size() == 1);
   CHECK(r.calls[0].args == R"({"path":"a","text":"hel)");
   CHECK(r.truncated == 1);
+}
+
+TEST_CASE("output parser: hold mode drops only the cut-off call", "[text][output_parser]") {
+  // check() runs hold mode too: the closed call and the text before survive, the cut-off call is gone.
+  auto r = check(ToolFormat::Gemma4, kG4PromptNoThink,
+                 "Editing.<|tool_call>call:read{path:<|\"|>a<|\"|>}<tool_call|><|tool_call>call:write{path:<|\"|>a");
+  REQUIRE(r.calls.size() == 2);
+  CHECK(r.content == "Editing.");
+  CHECK(r.truncated == 1);
+  auto h = check(ToolFormat::HermesJson, "<|im_start|>assistant\n",
+                 "Ok.<tool_call>\n{\"name\": \"write\", \"arguments\": {\"path\": \"a\", \"text\": \"he");
+  REQUIRE(h.calls.size() == 1);
+  CHECK(h.truncated == 1);
 }
 
 TEST_CASE("output parser: gemma4 call closed before its braces is repaired", "[text][output_parser]") {

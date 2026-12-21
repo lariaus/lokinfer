@@ -170,9 +170,12 @@ def test_tool_choice_none(srv):
 
 def test_truncated_tool_call_finishes_length(srv):
     _, events, _ = srv.stream({**user("truncate it"), "tools": TOOLS, "max_tokens": 30})
+    # Option B (decided by the main session, user may revisit): a cut-off call is never sent, only the text before.
     a = assemble(events)
     assert a["finish"] == "length"
-    assert a["tool_calls"][0]["name"] == "write"
+    assert not a["tool_calls"]
+    assert a["content"] == "Writing."
+    assert not any("tool_calls" in (c["choices"][0]["delta"] if c.get("choices") else {}) for c in chunks(events))
 
 
 # --- text features --------------------------------------------------------------------------------------------------

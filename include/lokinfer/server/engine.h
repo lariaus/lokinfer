@@ -111,6 +111,9 @@ struct Job {
 struct EngineOptions {
   int slots = 2;
   int maxQueue = 64;  // queued + running jobs; more: submit() fails (HTTP 503)
+  // Tool calls are released only when closed: a call cut off by max_tokens / the context is never sent (a coding
+  // agent must not run a partial edit). Decided by the main session for S3; the user may revisit.
+  bool holdToolCalls = true;
   double minReuseFraction = 0.10;  // a slot is picked by reuse only if it keeps >= this share of the prompt
 };
 

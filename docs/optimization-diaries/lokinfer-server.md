@@ -99,3 +99,11 @@ coding agent sees no server overhead. Research and design: docs/impl-notes/lokin
   runs). 0 ms delay: 0.2-0.3 us per token amortized (events batched when the client is behind).
 - All S2 exit criteria met; notes in docs/impl-notes/lokinfer-server-s2.md. Next (S3): cpp-httplib's own ~90-135 us
   per request and the two-write header / role chunk.
+
+## 2026-12-21 · S3.1 truncated tool calls: hold until closed (15:36-15:42)
+- Decision from the main session (user may revisit): Option B. Research first: llama.cpp PR 12379 (partial tool calls
+  salvaged on `length`), its server tool-call tests, an Ollama write-up on cut-off calls at the token cap.
+- `OutputParser::holdToolCalls`: a call's events are buffered and released at the close marker; an open call at
+  `finish()` is dropped (truncatedCalls 1, toolCalls 0). The engine turns it on (`EngineOptions::holdToolCalls`).
+- Every parser golden also runs in hold mode (8 extra splits each); Catch2 33 cases / 23519 assertions green;
+  conformance 35 / 35 (truncate test: no tool_calls delta, finish length, "Writing." kept); pi E2E 2 / 2.

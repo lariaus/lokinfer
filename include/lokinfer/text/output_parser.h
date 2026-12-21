@@ -17,7 +17,9 @@
 // Guarantees: a tool call's name is emitted whole, once; its argument fragments concatenate to the call's JSON text
 // (valid JSON when the call was closed); text deltas are whole UTF-8 characters; content never contains special tokens.
 // A call whose header is malformed ("call:" missing, no name) becomes content. A call cut off by the end of generation
-// (length) keeps what was streamed (truncated JSON, as the OpenAI API does) and counts in truncatedCalls().
+// (length) keeps what was streamed (truncated JSON, as the OpenAI API does) and counts in truncatedCalls(); with
+// holdToolCalls(true) (the server's mode) a call's events are released only when it is closed, so a cut-off call is
+// never emitted at all (it still counts in truncatedCalls(), not in toolCalls()).
 #pragma once
 #include <cstdint>
 #include <memory>
@@ -83,8 +85,10 @@ class OutputParser {
   void push(int32_t id, std::vector<OutputEvent>& out);
   // End of generation: releases held text; an unterminated call ends (see truncatedCalls()).
   void finish(std::vector<OutputEvent>& out);
+  // Hold each tool call's events (begin, arguments) until its close marker; an unclosed call is dropped.
+  void holdToolCalls(bool hold) { holdCalls_ = hold; }
 
-  int toolCalls() const { return calls_; }  // calls begun (ToolBegin emitted)
+  int toolCalls() const { return calls_; }  // calls begun (ToolBegin emitted; in hold mode: not dropped)
   int truncatedCalls() const { return truncated_; }
   int malformedCalls() const { return malformed_; }
   int reasoningTokens() const { return reasoningTokens_; }
@@ -96,6 +100,7 @@ class OutputParser {
   OutputFormat fmt_;
   const Vocab& vocab_;
   bool parseTools_;
+  bool holdCalls_ = false;
   ReasoningSplitter split_;
   std::string textPend_;    // answer bytes not yet emitted (an incomplete UTF-8 tail)
   std::string reasonPend_;  // reasoning bytes, same
