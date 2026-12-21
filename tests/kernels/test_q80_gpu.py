@@ -22,6 +22,7 @@ SWIGLU = [(1, 4096, 2048), (1, 64, 24), (9, 1024, 512), (100, 2048, 640), (1, 30
           (640, 1024, 8192)]  # 640 x 2 x 8192 floats > the 36 MB split buffer: the split SwiGLU runs in row chunks
 GEMVS = [{}] + [{"f16.q80_gemv": v} for v in ("8x1", "4x1", "4x2", "8x2", "2x4", "4x4")] + \
     [{"f16.q8_gemv_small": "4x4:128"}] + \
+    [{"f16.q80_gemv": "8x1s", "f16.q8_gemv_small": "4x4:8192", "f16.q8_gemv_short": v} for v in ("2x4:4096", "2x2:64")] + \
     [{"f16.q80_gemv": "8x1s", "f16.q8_gemv_small": "4x4:8192"}]  # N <= 128 on 4x4 (Qwen3.8's packed beta | alpha N 96); MN5
 GEMMS = [{"f16.q8_few_max_rows": "0"}, {"f16.q8_few_max_rows": "0", "f16.q8_direct_max_rows": "1"},
          {"f16.q8_tile_small": "64x32"}, {"f16.q8_bk": "64"}, {"f16.q8_big_min_rows": "2"},

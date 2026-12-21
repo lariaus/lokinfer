@@ -1385,3 +1385,6 @@ threadgroup).
 - Stream-K (one static wave of persistent threadgroups, balanced work units) is not automatically better than split-K
   on Apple GPUs: with 4-8 waves of short split-K threadgroups the hardware scheduler already balances the cores, and
   stream-K lost by 3-4 % at its best G.
+- Decode GEMV lane budget: lanes x values per lane x simdgroups splitting K should not exceed K; past it the extra
+  lanes only add reduction work (K 768 on a 4-simdgroup x 16-value split: 48 of 128 lanes busy; 2 simdgroups: -12 %).
+  Pick the GEMV shape per K range, not only per N.

@@ -3201,3 +3201,12 @@ Night (phone back, autonomous):
 - 02:37-02:40 MN5.13 MLX reference stability: ab_gpu_time q80:nk512_3072 at 512 / 1024, 3 runs: MLX 233.6-234.0 /
   385.2-385.3 us, ours 214.2-214.5 / 392.9-393.5 (spread <= 0.2 %): the prefill ratios are real; only the T 1 cells
   move between runs (MLX 20.9-26.3 us on latent_up).
+- 02:40-02:58 MN5.13 research agent (MFA GEMMKernelDescriptor / Multiply, metal-benchmarks, MLX quantized.h + steel,
+  llama.cpp mul_mm.metal, ThunderMittens): Apple8 simdgroup_matrix sustains ~94 % of the 10.7 TFLOPS paper peak
+  (17-cycle 8x8 f16 throughput), so the big Q8_0 cells (9.2-9.5) sit at 92-94 % of the reachable; ideas left for the
+  split-K cells: retile before splitting (MFA: smaller blocks when tiles <= cores x resident), raw int8 staging,
+  fragment-blocked B. Meanwhile short-K decode GEMVs: at K 768 the 4-simdgroup K split leaves 80 of 128 lanes idle;
+  new 2x4s / 2x8s / 1x8s / 2x2s instantiations + option f16.q8_gemv_short "SGxR:MAXK" (K <= MAXK, before
+  gemv_small); MN5 2x4:768: latent_up T 1 22.7 -> 19.9 us (2 runs each; 2x2:1536 +4 % on gdp_out K 1536: not used).
+  Tests: q80 1418 passed, MN5 67, model test 3 passed (metrics unchanged). L1 latent_up 1: 0.462 vs llama.cpp, 0.779
+  vs MLX.

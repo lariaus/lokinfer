@@ -323,3 +323,6 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
   group fits twice per core (512 threads) where the 128-thread tile fits 5 times (640), and the weight stage is now
   serial on half the threads. More rows per weight step only pays if the staging stays spread over every thread and
   the registers fit 3 groups per core.
+- 12-21 02:58: decode GEMV lane occupancy: 16 values per lane per K step x 32 lanes x NSG simdgroups splitting K
+  must not exceed K, or lanes idle: at K 768 the 4x4 shape used 48 of 128 lanes. 2 simdgroups per row group: -12 %
+  on latent_up. Rule of thumb now in the guide details: NSG <= K / 512 for these GEMVs.

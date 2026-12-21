@@ -2402,6 +2402,10 @@ struct Q8Psos {
   // e.g. Qwen3.8's packed beta | alpha N 96: fewer, fuller threadgroups than the 8x1 K split)
   MTL::ComputePipelineState* gemvSmall = nullptr;
   uint32_t smallSg = 0, smallR = 0, smallMaxN = 0;
+  // f16.q8_gemv_short "<SG>x<R>:<MAXK>" (2026-12-21): plain GEMVs with K <= MAXK on this shape (before gemv_small):
+  // at K 768 the 4-simdgroup K split leaves 80 of 128 lanes idle (16 values per lane per step)
+  MTL::ComputePipelineState* gemvShort = nullptr;
+  uint32_t shortSg = 0, shortR = 0, shortMaxK = 0;
   MTL::ComputePipelineState* dequant = nullptr;
   MTL::ComputePipelineState* rms = nullptr;
   uint32_t sg = 8, r = 1;
@@ -2567,6 +2571,12 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
       st = Status::error("f16.q8_gemv_small: expected SGxR:MAXN, got " + v);
     const std::string fn = P + "gemv_ks_" + std::to_string(s->smallSg) + "x" + std::to_string(s->smallR) + gemvSuffix;
     if (st.isOk() && !(s->gemvSmall = pc.gpu->pipeline(fn))) st = Status::error("missing " + fn + " (f16.q8_gemv_small)");
+  }
+  if (std::string v = kernelSetting(pc, "f16.q8_gemv_short"); st.isOk() && !v.empty() && v != "0") {
+    if (std::sscanf(v.c_str(), "%ux%u:%u", &s->shortSg, &s->shortR, &s->shortMaxK) != 3)
+      st = Status::error("f16.q8_gemv_short: expected SGxR:MAXK, got " + v);
+    const std::string fn = P + "gemv_ks_" + std::to_string(s->shortSg) + "x" + std::to_string(s->shortR) + gemvSuffix;
+    if (st.isOk() && !(s->gemvShort = pc.gpu->pipeline(fn))) st = Status::error("missing " + fn + " (f16.q8_gemv_short)");
   }
   if (st.isOk() && !(s->dequant = pc.gpu->pipeline(bits == 4 ? "lk_f16_dequant_q4" : q40 ? "lk_f16_dequant_q40" : q80 ? "lk_f16_dequant_q80"
                                                     : bits == 41 ? "lk_f16_dequant_q4k" : bits == 51 ? "lk_f16_dequant_q5k" : bits == 61 ? "lk_f16_dequant_q6k"
@@ -2856,6 +2866,10 @@ void encodeGemvQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, 
   const BufRef& rr = res ? *res : out;
   g.bind(5, static_cast<MTL::Buffer*>(rr.mtlBuffer), rr.offset);
   g.bindParams(6, p, sizeof p);
+  if (!swiglu && s.gemvShort && k <= s.shortMaxK) {
+    g.dispatchThreadgroups(s.gemvShort, (n + s.shortR - 1) / s.shortR, 1, 1, s.shortSg * 32, 1, 1);
+    return;
+  }
   if (!swiglu && s.gemvSmall && n <= s.smallMaxN) {
     g.dispatchThreadgroups(s.gemvSmall, (n + s.smallR - 1) / s.smallR, 1, 1, s.smallSg * 32, 1, 1);
     return;
