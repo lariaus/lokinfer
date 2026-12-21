@@ -361,3 +361,12 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
   at the start: chunking a record does not buy comparability against a stored reference. Decode-size cells (one
   ~6-12 us kernel repeated) stay bimodal across processes even with a 1 s warm-up: their ratio vs a stored reference
   carries a ~2x uncertainty band; judge decode kernels by in-process interleaved A/Bs only.
+
+### 12-21 04:45 half dequant in the k-major Q8_0 tiles: neutral, dropped
+
+The counters said ALU-bound (83 %, F32 76 %), so the dequant's float ops looked like a lever. Converting int8 to half
+is exact and the half product rounds once, the same as the f32 product rounded to half, so the outputs stayed
+bit-identical on all 6 shapes. Raced on the 7 MLX loser cells at 512 / 1024 in one interleaved recording: no gain
+anywhere (latent_down 512 299.8 vs 299.8 us), noise up to +5 %. The F32 share is the MMA's f32 accumulate. 16 dequant
+ops per thread per K step are small next to 64 MMAs. Lesson: on an ALU-bound MMA loop, count the MMA's own f32
+work before blaming the dequant.

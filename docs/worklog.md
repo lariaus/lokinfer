@@ -3287,3 +3287,7 @@ Night (phone back, autonomous):
 - 04:33-04:38 MN5.6 closed: MLX op refs done (bench/models/mn5_l1_mlx.py); mlx-lm PR #2203 (NemoChonk text model) still
   open, last update 12-18, HF safetensors only -> no MLX L2 reference (needs ~32 GB bf16 shards); L2 stays vs llama.cpp
   (approved), re-check at MN5.14 start.
+- 04:39-04:45 MN5.13 half dequant in the Q8_0 k-major tiles (int8 -> half exact, one rounding: bit-identical outputs on
+  6 shapes) raced vs MLX on the 7 loser cells x 512 / 1024 (one interleaved recording, pressure 0): neutral to +5 %
+  (latent_down 512 299.8 = 299.8 us, gdp_out 1024 1162 -> 1218). The f32 MMA accumulate, not the dequant, fills the
+  ALU. Dropped, code reverted.
