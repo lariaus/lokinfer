@@ -299,3 +299,7 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
 - 12-21 01:55: the k-major + prefetch loop also wins on the unsplit 64 x 64 path (-3 %) although it costs the
   aligned kernel's occupancy class (71 vs 64 GPRs: 704 vs 832 threads per core): hiding the next step's device
   loads is worth more than 128 threads per core here.
+- 12-21 02:30: the same packing for the DSA layers: k, v and the indexer k all project the attention input, and
+  each only feeds a cache; one N = 640 projection + one fused write kernel (copy k, v; LayerNorm the indexer k with
+  the old kernel's reduction order) replace 3 GEMMs + kv_write + layernorm + rows_write. The fused write is 0.09 of
+  the reference's 3 SET_ROWS + NORM + MUL + ADD at 512 / 1024 tokens.

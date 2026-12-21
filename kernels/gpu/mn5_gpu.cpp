@@ -207,6 +207,26 @@ void runRowsWrite(ExecCtx& ctx, const KernelArgs& a) {
   g.dispatch(psoOf(a), u32(t * w), 1, 1, 256, 1, 1);
 }
 
+// kvi_write: kvi(T, 640) 0-1, w 2, b 3, kc(P, 256) 4-5, vc 6-7, ikc(P, 128) 8-9; pos = ptr 6; floats eps
+void runKviWrite(ExecCtx& ctx, const KernelArgs& a) {
+  const int64_t t = a.ints[0], cap = a.ints[4];
+  if (t == 0) return;
+  const int64_t pos = readI64(a, 6);
+  if (pos < 0 || pos + t > cap) {
+    ctx.error = "mn5_kvi_write_f16_gpu: pos + T exceeds the cache";
+    return;
+  }
+  GpuContext& g = *ctx.gpu;
+  struct {
+    uint32_t pos;
+    float eps;
+  } p{u32(pos), static_cast<float>(a.floats[0])};
+  g.beginDispatch();
+  for (uint32_t i = 0; i < 6; ++i) bindArg(g, i, a, i);
+  g.bindParams(6, &p, sizeof p);
+  g.dispatchThreadgroups(psoOf(a), u32(t), 1, 1, 128, 1, 1);
+}
+
 // indexer_topk: ptrs qi, w, kc, pos, sel, scratch. ints qi(T, 512) 0-1, w 2-3, kc(P, 128) 4-5, pos 6, sel 7-8,
 // scratch 9-10, topk 11; floats wscale
 void runIndexerTopk(ExecCtx& ctx, const KernelArgs& a) {
@@ -564,6 +584,7 @@ constexpr char kRouter[] = "lk_mn5_router";
 constexpr char kMoeUp[] = "lk_mn5_moe_up";
 constexpr char kMoeDown[] = "lk_mn5_moe_down";
 constexpr char kRowsWrite[] = "lk_mn5_rows_write";
+constexpr char kKviWrite[] = "lk_mn5_kvi_write";
 constexpr char kIndexer[] = "lk_mn5_indexer_topk";
 constexpr char kDsaAttn[] = "lk_mn5_dsa_attn";
 
@@ -592,6 +613,7 @@ void registerGpuMn5Kernels() {
   registerKernel({"mn5_moe_up_f16_gpu", Device::Gpu, preparePso<kMoeUp>, runMoeUp, destroyPso});
   registerKernel({"mn5_moe_down_f16_gpu", Device::Gpu, preparePso<kMoeDown>, runMoeDown, destroyPso});
   registerKernel({"mn5_rows_write_f16_gpu", Device::Gpu, preparePso<kRowsWrite>, runRowsWrite, destroyPso});
+  registerKernel({"mn5_kvi_write_f16_gpu", Device::Gpu, preparePso<kKviWrite>, runKviWrite, destroyPso});
   registerKernel({"mn5_indexer_topk_f16_gpu", Device::Gpu, preparePso<kIndexer>, runIndexerTopk, destroyPso});
   registerKernel({"mn5_gemm_f32w_gpu", Device::Gpu, preparePso<kGemmF32w>, runGemmF32w, destroyPso});
   registerKernel({"mn5_dsa_attn_f16_gpu", Device::Gpu, preparePso<kDsaAttn>, runDsaAttn, destroyPso});

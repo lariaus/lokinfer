@@ -132,8 +132,9 @@ Q8 = {  # cell -> (N, K, llama.cpp (N, K) list + extra ops)
     # gdp_beta|alpha (2026-12-21): the model's packed [beta | alpha] projection (one N = 96 GEMM) vs the reference's
     # two (N 72 + N 24)
     "gdp_qkv": (16896, 3072), "gdp_beta|alpha": (96, 3072), "gdp_gate": (1536, 3072),
-    "gdp_out": (3072, 1536), "dsa_q|shexp_up": (4096, 3072), "dsa_kv": (256, 3072), "dsa_o|shexp_down": (3072, 4096),
-    "latent_down": (768, 3072), "latent_up": (3072, 768), "idx_qb": (512, 3072), "idx_k": (128, 3072),
+    "gdp_out": (3072, 1536), "dsa_q|shexp_up": (4096, 3072), "dsa_o|shexp_down": (3072, 4096),
+    # dsa_k|v|idx_k (2026-12-21): the model's packed [k | v | indexer k] projection (N 640) vs the reference's three
+    "latent_down": (768, 3072), "latent_up": (3072, 768), "idx_qb": (512, 3072), "dsa_k|v|idx_k": (640, 3072),
     "dense_up": (12288, 3072), "dense_down": (3072, 12288),
 }
 
@@ -160,9 +161,11 @@ def cell_q8(name):
             # + the add of the shared expert's output (unique-op export: at T = 1 it shares node_317's shape)
             return ref_us("MUL_MAT", t, q8mm(n, k)) + ref_us(
                 "ADD", t, lambda ne, src, nm, t_: ne[:2] == [3072, t_] and src.endswith(f"f32[3072,{t_},1,1]"))
+        if name == "dsa_k|v|idx_k":
+            return 2 * ref_us("MUL_MAT", t, q8mm(256, k)) + ref_us("MUL_MAT", t, q8mm(128, k))
         if name == "gdp_beta|alpha":
             return ref_us("MUL_MAT", t, q8mm(72, k)) + ref_us("MUL_MAT", t, q8mm(24, k))
-        return ref_us("MUL_MAT", t, q8mm(n, k)) * (2 if name == "dsa_kv" else 1)
+        return ref_us("MUL_MAT", t, q8mm(n, k))
     return ours, theirs
 
 
@@ -362,18 +365,21 @@ def cell_indexer():
 def cell_kv_write():
     P = 4096
 
+    # 2026-12-21: ours = the fused write (k, v and the LayerNorm'd indexer k from the packed projection); the
+    # reference = its three SET_ROWS + the indexer k norm (NORM, MUL, ADD)
     def ours(t):
-        def f(kc, vc, ikc, k_, v_, ik_, p_):
-            F.kv_write_f16_gpu(kc, vc, k_, v_, p_)
-            F.mn5_rows_write_f16_gpu(ik_, ikc, p_)
-            return k_
+        def f(kc, vc, ikc, kvi_, w_, b_, p_):
+            F.mn5_kvi_write_f16_gpu(kvi_, w_, b_, kc, vc, ikc, p_)
+            return kvi_
         return time_ours(f, [np.zeros((P, 256), np.float16), np.zeros((P, 256), np.float16),
-                             np.zeros((P, 128), np.float16), h16(t, 256), h16(t, 256), h16(t, 128),
+                             np.zeros((P, 128), np.float16), h16(t, 640), f32(128), f32(128),
                              np.array([0], np.int64)], 16, mut=(0, 1, 2))
 
     def theirs(t):
         u = ref_us("SET_ROWS", t, lambda ne, src, nm, t_: nm.startswith("cache_k") and f"[256,{t_},1,1]" in src, 2)
         u += ref_us("SET_ROWS", t, lambda ne, src, nm, t_: nm.startswith("cache_idx_k") and f"[128,{t_},1,1]" in src)
+        for op in ("NORM", "MUL", "ADD"):
+            u += ref_us(op, t, lambda ne, src, nm, t_: ne[:2] == [128, t_])
         return u
     return ours, theirs
 

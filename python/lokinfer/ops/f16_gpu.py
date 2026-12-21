@@ -2987,6 +2987,26 @@ def mn5_moe_down_f16_gpu(h, pool, slots, wts):
     return _mn5_down_rule(h, pool, slots, wts)
 
 
+@kernel_op("mn5_kvi_write_f16_gpu", inout=[3, 4, 5])
+def _mn5_kvi_write(kvi, w, b, kc, vc, ikc, pos, *, eps):
+    _f16(kvi, kc, vc, ikc, rank=2)
+    _f32t(w, "w", 1)
+    _f32t(b, "b", 1)
+    _pos(pos)
+    check(_static(kvi.shape[1], "640") == 640 and as_dim(kc.shape[1]) == 256 and as_dim(vc.shape[1]) == 256
+          and as_dim(ikc.shape[1]) == 128 and as_dim(w.shape[0]) == 128 and as_dim(b.shape[0]) == 128
+          and as_dim(kc.shape[0]) == as_dim(vc.shape[0]) == as_dim(ikc.shape[0]),
+          "kvi f16[T, 640], kc / vc f16[P, 256], ikc f16[P, 128], w / b f32[128]")
+    return ()
+
+
+def mn5_kvi_write_f16_gpu(kvi, w, b, kc, vc, ikc, pos, eps=1e-6):
+    """Fused DSA cache write (2026-12-21): kvi f16[T, 640] = [k 256 | v 256 | indexer k 128] (one packed projection):
+    kc[pos:pos + T] = k, vc[...] = v, ikc[...] = LayerNorm(indexer k) * w + b (as mn5_layernorm_f16_gpu +
+    kv_write_f16_gpu + mn5_rows_write_f16_gpu); pos + T > P is a run-time error."""
+    return _mn5_kvi_write(kvi, w, b, kc, vc, ikc, pos, eps=_float(eps, "eps"))
+
+
 @kernel_op("mn5_rows_write_f16_gpu", inout=[1])
 def mn5_rows_write_f16_gpu(x, cache, pos):
     """cache[pos:pos + T] = x (x f16[T, W], cache f16[P, W] in place); pos + T > P is a run-time error."""

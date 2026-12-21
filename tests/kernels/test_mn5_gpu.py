@@ -363,3 +363,25 @@ def test_moe_experts_grouped_matches_decode():
                                     np.float64).reshape(-1, 768) for s in range(0, t, 8)])
     rel = np.sqrt(((yg - yd) ** 2).mean(1) / (yd ** 2).mean(1))
     assert rel.max() < 1e-4, f"grouped vs decode: row rel RMS {rel.max():.3g}"
+
+
+@pytest.mark.parametrize("t,pos", [(1, 0), (1, 37), (9, 5), (300, 100)])
+def test_kvi_write(t, pos):
+    """fused DSA cache write == kv_write + LayerNorm + rows_write on the slices of the packed projection."""
+    r = rng(t + pos)
+    P = 512
+    kvi = h16(r, t, 640, scale=3)
+    w, b = _f32(r, 128, scale=0.3, mean=1), _f32(r, 128, scale=0.2)
+    caches = [h16(r, P, 256), h16(r, P, 256), h16(r, P, 128)]
+    p = np.array([pos], np.int64)
+    k, v, ik = (np.ascontiguousarray(kvi[:, a:b_]) for a, b_ in ((0, 256), (256, 512), (512, 640)))
+
+    def sep(k_, v_, ik_, w_, b_, kc, vc, ikc, p_):
+        F.kv_write_f16_gpu(kc, vc, k_, v_, p_)
+        F.mn5_rows_write_f16_gpu(F.mn5_layernorm_f16_gpu(ik_, w_, b_, 1e-6), ikc, p_)
+    _, ms = _run(sep, [k, v, ik, w, b, *[c.copy() for c in caches], p], muts=(5, 6, 7))
+    _, mf = _run(lambda *xs: F.mn5_kvi_write_f16_gpu(*xs), [kvi, w, b, *[c.copy() for c in caches], p], muts=(3, 4, 5))
+    assert np.array_equal(mf[3], ms[5]) and np.array_equal(mf[4], ms[6]), "k / v caches differ"
+    d = np.abs(mf[5].astype(np.float32) - ms[7].astype(np.float32))
+    assert d.max() <= 2.0 ** -10 * np.abs(ms[7].astype(np.float32)).max(), f"indexer k cache: max diff {d.max()}"
+    assert np.array_equal(mf[5][:pos], caches[2][:pos]) and np.array_equal(mf[5][pos + t:], caches[2][pos + t:])

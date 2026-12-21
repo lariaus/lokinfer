@@ -3156,3 +3156,9 @@ Night (phone back, autonomous):
   64 x 64 tiles, half out + residual; option f16.q80_pt, MN5 default). 71 GPRs (704 threads) vs the aligned steel
   kernel's 64 (832), still -3.1..-3.2 % on gdp_qkv 512, dense_up 512, dsa_q 1024. Tests: q80 1310 passed, MN5 63,
   model test 3 passed.
+- 02:00-02:32 MN5.13 DSA packed [k | v | indexer k] projection (dsa_kvi, N 640; research: vLLM DeepSeek-V3.2 fuses
+  the indexer wk with its sibling projection, q_a with kv_a) + fused cache write lk_mn5_kvi_write (one 128-thread
+  threadgroup per token; the norm keeps lk_mn5_layernorm's reduction order). Tests: 4 kvi cases (k / v bit-identical,
+  indexer k <= 2^-10), model test passed. L1: dsa_k|v|idx_k 0.32 / 0.56 / 0.73 vs llama.cpp, kv_write 0.16 / 0.09 /
+  0.09; vs MLX 0.81 / 0.91 (first run) or 0.52 / 0.49 (two later runs: MLX's side moved 333 -> 520 us). Slice caps on
+  this cell: smax 3 at 512 (269 -> 244 us), smax 4 at 1024 (497 -> 481), repeatable to 0.1 % -> sweep.

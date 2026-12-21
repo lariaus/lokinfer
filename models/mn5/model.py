@@ -237,6 +237,13 @@ class Mn5:
         # one [beta | alpha] projection per GDP layer (vLLM's in_proj_ba; 2026-12-21 L1: one N = 96 GEMM instead of
         # N = 72 + N = 24, which lost to MLX's pair at 512 rows): rows concatenated once in host memory (0.3 MB per
         # layer); the separate halves leave the dict so no weight is uploaded twice
+        # DSA layers (opt): one [k | v | indexer k] projection (N 640) feeding the fused cache write (12-21)
+        if not basic:
+            for k in [k for k in self.sd if k.endswith("indexer.attn_k.weight.q")]:
+                pb = k[: -len("indexer.attn_k.weight.q")]
+                for e in (".q", ".s"):
+                    self.sd[pb + "dsa_kvi.weight" + e] = np.concatenate(
+                        [self.sd.pop(pb + n + e) for n in ("attn_k.weight", "attn_v.weight", "indexer.attn_k.weight")])
         for k in [k for k in self.sd if k.endswith("ssm_beta.weight.q")]:
             pb = k[: -len("ssm_beta.weight.q")]
             for e in (".q", ".s"):
@@ -359,11 +366,15 @@ class Mn5:
                 n = F.mn5_gated_norm64_f16_gpu(o, self._q80(a, p + "attn_gate.weight"), self.c(p + "ssm_norm.weight"), EPS)
                 return self._q80(n, p + "attn_output.weight")
             kc, vc, ikc = st
-            q, k, v = (self._q80(a, p + f"attn_{x}.weight") for x in "qkv")
-            F.kv_write_f16_gpu(kc, vc, k, v, pos)
-            ik = F.mn5_layernorm_f16_gpu(self._q80(a, p + "indexer.attn_k.weight"), self.c(p + "indexer.k_norm.weight"),
-                                         self.c(p + "indexer.k_norm.bias"), 1e-6)
-            F.mn5_rows_write_f16_gpu(ik, ikc, pos)
+            q = self._q80(a, p + "attn_q.weight")
+            if self.basic:
+                F.kv_write_f16_gpu(kc, vc, self._q80(a, p + "attn_k.weight"), self._q80(a, p + "attn_v.weight"), pos)
+                ik = F.mn5_layernorm_f16_gpu(self._q80(a, p + "indexer.attn_k.weight"),
+                                             self.c(p + "indexer.k_norm.weight"), self.c(p + "indexer.k_norm.bias"), 1e-6)
+                F.mn5_rows_write_f16_gpu(ik, ikc, pos)
+            else:  # packed [k | v | indexer k] + one fused write (k, v, LayerNorm(indexer k) into the caches)
+                F.mn5_kvi_write_f16_gpu(self._q80(a, p + "dsa_kvi.weight"), self.c(p + "indexer.k_norm.weight"),
+                                        self.c(p + "indexer.k_norm.bias"), kc, vc, ikc, pos, 1e-6)
             qn = F.mn5_layernorm_f16_gpu(a, self.c(p + "indexer.q_norm.weight"), self.c(p + "indexer.q_norm.bias"), 1e-6)
             qi = self._q80(qn, p + "indexer.attn_q_b.weight")
             w = F.mn5_gemm_f32w_gpu(a, self.c(p + "indexer.proj.weight"))

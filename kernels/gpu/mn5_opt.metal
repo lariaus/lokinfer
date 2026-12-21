@@ -1101,3 +1101,40 @@ kernel void lk_mn5_gdp_rec_b(const device half* y [[buffer(0)]], const device fl
   }
   *srow = s;
 }
+
+// ---- fused DSA cache write (2026-12-21) -----------------------------------------------------------------------------
+// kvi f16[T, 640] = [k 256 | v 256 | idx_k 128] (one packed projection): kc[pos + t] = k, vc[pos + t] = v,
+// ikc[pos + t] = LayerNorm(idx_k) * w + b. One 128-thread threadgroup per token; the norm keeps lk_mn5_layernorm's
+// reduction order (one value per thread, simd sums, partials in order).
+struct LkMn5KviParams {
+  uint pos;
+  float eps;
+};
+kernel void lk_mn5_kvi_write(const device half* kvi [[buffer(0)]], const device float* w [[buffer(1)]],
+                             const device float* bias [[buffer(2)]], device half* kc [[buffer(3)]],
+                             device half* vc [[buffer(4)]], device half* ikc [[buffer(5)]],
+                             constant LkMn5KviParams& p [[buffer(6)]], uint t [[threadgroup_position_in_grid]],
+                             uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
+                             uint lane [[thread_index_in_simdgroup]]) {
+  threadgroup float part[4];
+  const device half* r = kvi + size_t(t) * 640;
+  const size_t row = size_t(p.pos) + t;
+  reinterpret_cast<device half2*>(kc + row * 256)[tid] = reinterpret_cast<const device half2*>(r)[tid];
+  reinterpret_cast<device half2*>(vc + row * 256)[tid] = reinterpret_cast<const device half2*>(r + 256)[tid];
+  const float x = float(r[512 + tid]);
+  float acc = simd_sum(x);
+  if (lane == 0) part[sg] = acc;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float s = 0.0f;
+  for (uint i = 0; i < 4; ++i) s += part[i];
+  const float mu = s / 128.0f;
+  const float d = x - mu;
+  acc = simd_sum(d * d);
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (lane == 0) part[sg] = acc;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float tot = 0.0f;
+  for (uint i = 0; i < 4; ++i) tot += part[i];
+  const float inv = rsqrt(tot / 128.0f + p.eps);
+  ikc[row * 128 + tid] = half((x - mu) * inv * w[tid] + bias[tid]);
+}

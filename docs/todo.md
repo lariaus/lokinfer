@@ -331,6 +331,11 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       0.40 / 0.28 / 0.33 (replaces the beta and alpha cells). Model test passed (route agreement unchanged).
       01:55: the prefetch + k-major loop for aligned unsplit 64 x 64 tiles (lk_q80_gemm_pt_64x64, f16.q80_pt 1, MN5
       default): -3.1..-3.2 % (gdp_qkv 512, dense_up 512, dsa_q 1024); unchanged where the 128-row tile runs.
+      02:30: DSA [k | v | indexer k] packed into one N = 640 projection + fused cache write mn5_kvi_write (k, v and the
+      LayerNorm'd indexer k into their caches; test vs the 3 separate ops: k / v bit-identical, indexer k <= 2^-10):
+      cell dsa_k|v|idx_k vs llama.cpp 0.32 / 0.56 / 0.73, vs MLX (its 3 projections) 0.81-0.52 / 0.91-0.49 (MLX side
+      unstable between runs); kv_write (fused) vs llama.cpp 0.16 / 0.09 / 0.09. Replaces dsa_kv, idx_k. Model test
+      passed. Split-K slice cap sweep (3 / 4 / 6 / 8) over every split cell running.
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.
