@@ -619,3 +619,6 @@
 {"cell": "latent_down", "t": 512, "ours_us": 328.5357150681583, "llamacpp_us": 337.87, "ratio": 0.9723731466781849, "time": "2026-12-21 07:18:11", "pressure": 0}
 {"cell": "latent_down", "t": 1024, "ours_us": 615.999999960574, "llamacpp_us": 650.34, "ratio": 0.9471968508173785, "time": "2026-12-21 07:18:14", "pressure": 0}
 {"cell": "idx_qb", "t": 1024, "ours_us": 432.1999993408099, "llamacpp_us": 479.2, "ratio": 0.9019198650684681, "time": "2026-12-21 07:18:18", "pressure": 0}
+{"cell": "latent_up", "t": 512, "ours_us": 295.10714375646785, "llamacpp_us": 412.5, "ratio": 0.7154112575914372, "time": "2026-12-21 07:23:25", "pressure": 0}
+{"cell": "router", "t": 512, "ours_us": 351.83333238819614, "llamacpp_us": 419.62000000000006, "ratio": 0.8384570144135076, "time": "2026-12-21 07:23:29", "pressure": 0}
+{"cell": "router", "t": 1024, "ours_us": 667.8749996353872, "llamacpp_us": 753.06, "ratio": 0.886881522900416, "time": "2026-12-21 07:23:32", "pressure": 0}

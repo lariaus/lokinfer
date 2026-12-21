@@ -238,6 +238,7 @@ MN5_SK_S = "512x3072x768:1,1024x3072x768:1,512x3072x4096:3,512x512x3072:9"
 # f16.q8_t64x32 (12-21): gdp_out 1024 rows (N 3072, K 1536) and latent_up 1024 (K 768) on unsplit 64x32 tiles
 # (the f16.q8_tile_small kernel): 1115 -> 1092 / 565 -> 552 us (3 randomized rounds); the other split cells lose
 # 3-15 % on 64x32 (a prefetch + k-major 64x32 port was worse than this kernel).
+# latent_up 512 (12-21 07:21, both arm orders): 64x32 unsplit 300.4 -> 291.8 us, vs MLX 0.971 -> 0.942.
 # f16.q8_overlap 1 + f16.q8_splitk_direct 768:512 (12-21 07:11): N <= 768 at >= 512 rows (latent_down 768, idx_qb 512,
 # both reading the normed x beside sibling projections) never split K, and those direct calls declare the shared
 # scratch idle, so independent calls overlap instead of 2 dispatches + 2 barriers each (gpu_counts: 32 dispatches /
@@ -254,7 +255,7 @@ MN5_SK_S = "512x3072x768:1,1024x3072x768:1,512x3072x4096:3,512x512x3072:9"
 MN5_OPTIONS = {"gpu.early_commit": 0, "f16.q8_tile_small": "64x32@512", "f16.q8_splitk": 1024,
                "f16.q8_splitk_small_n": 128, "f16.q80_sk_pf": 2, "f16.q8_splitk_smax": 6, "f16.q80_pt": 1,
                "f16.q80_gemv": "8x1s", "f16.q8_gemv_small": "4x4:8192", "f16.q80_sk_s": MN5_SK_S,
-               "f16.q8_gemv_short": "2x4:768", "f16.q8_t64x32": "1024x3072x1536,1024x3072x768",
+               "f16.q8_gemv_short": "2x4:768", "f16.q8_t64x32": "1024x3072x1536,1024x3072x768,512x3072x768",
                "f16.q8_overlap": 1, "f16.q8_splitk_direct": "768:512"}
 
 class Mn5:

@@ -3,7 +3,15 @@
 ## Status: each cell vs its fastest reference (the one L1 number; `bench/models/mn5_l1_summary.py`)
 
 Goals (user, 2026-12-21), per cell vs its fastest reference: **#1 beat every kernel (< 1.00): 64 / 64; #2 >= 5 %
-faster (<= 0.95): 59 / 64; #3 >= 10 % faster (<= 0.90): 50 / 64.** (07:18)
+faster (<= 0.95): 62 / 64; #3 >= 10 % faster (<= 0.90): 52 / 64.** (07:27)
+
+07:27: latent_up 512 0.970 -> 0.942 (64x32 unsplit tile), router 1024 0.969 -> 0.887 (clean re-record; the old row ran at
+thermal pressure 1), gdp_out T 1 0.976 -> 0.799 (every T 1 MLX cell re-recorded at CHAIN 48, see Method). Misses #2:
+latent_down 512 0.972 (llama.cpp), lm_head T 1 0.968 (llama.cpp; 855 MB at ~397 GB/s, the DRAM ceiling). Misses #3
+also: latent_down 1024 0.947, latent_up 512 0.942, gdp_out 1024 0.929, shexp_up+relu2c 1024 / 512 0.925 / 0.923,
+latent_up 1024 0.925, dsa_q|k|v|idx_k 512 / 1024 0.924 / 0.915, dense_up+relu2c 512 0.918, idx_qb 1024 0.913.
+
+07:18 (superseded):
 
 07:18: latent_down 512 1.034 -> 0.972 (now llama.cpp-bound), latent_down 1024 1.000 -> 0.947, idx_qb 1024 1.020 ->
 0.913 (f16.q8_overlap + f16.q8_splitk_direct 768:512: independent N <= 768 projections overlap instead of serializing
@@ -23,6 +31,10 @@ dense_up+relu2c 512 (0.918). Earlier lines below that count "vs llama.cpp" and "
 (they double-counted the 30 MLX cells and missed router 1024).
 
 ## Method
+
+MLX decode cells (T 1, 2026-12-21 07:27): dependent chains of 48 calls (bench/models/mn5_l1_mlx.py; prefill rows keep
+CHAIN 16). At CHAIN 16 one evaluation lasted ~0.45 ms and the GPU stayed at low clocks: MLX's gdp_out T 1 read 26-43 us
+between blocks (ci95 > 10 %, void by docs/benchmarking.md's rule). Every T 1 MLX cell was re-recorded at 48 together.
 
 Reference (MN5.6): llama.cpp master's own ops at its MN5 graph shapes: `test-export-graph-ops` on the truncated GGUF
 (ubatch 512 and 1024 + the decode graph), then `test-backend-ops perf -b MTL0` (bench/models/mn5_l1_llamacpp.py; each

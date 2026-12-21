@@ -431,3 +431,20 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
 - Next lever for the llama.cpp-bound latent_down 512 (and the other N < K split cells, dsa_o|shexp_down, dense_down):
   split-K that does not serialize siblings: per-op private partials, so the next call's GEMM runs beside this call's
   reduce (one barrier per call instead of two) while a lone call keeps the split's fill.
+
+### 12-21 07:19 - 07:27 goal #2 misses: three closed by measurement and one tile; two left
+- latent_up 512 (N 3072, K 768, 384 64x64 tiles = 1.6 waves on 240 slots): the per-shape 64x32 unsplit tile
+  (f16.q8_t64x32) 300.4 -> 291.8 us in both arm orders, 0.971 -> 0.942 vs MLX (llama.cpp 0.715).
+- router 1024 0.969 was a warm row (recorded at thermal pressure 1): 0.887 at pressure 0 (512: 0.838).
+- gdp_out T 1 0.976: GEMV arms (gemv_short 2x4 / 2x8 / 2x2 / 4x2 / 1x8 on K 1536) raced at CHAIN 16 were noise: MLX
+  read 26-43 us between blocks of the same arm sequence, ci95 > 10 %. At CHAIN 48 (the Qwen3.8 decode standard) MLX
+  reads 23-26 us and ours 18-19: 0.74 in both orders, the arms within noise (current kept). All 10 T 1 MLX cells
+  re-recorded at CHAIN 48 (no per-cell method switch): 0.42-0.88.
+- Research agent (llama.cpp master mul_mm.metal + ggml-metal-ops.cpp, MLX quantized.cpp / quantized.h): at M 512, N
+  768, K 3072 neither splits K (llama.cpp 64 x 32 tile, 192 TGs; MLX qmm 32 x 32, 384 TGs, qmm_splitk only below 256
+  tiles). Ranked ideas: register-direct loads without threadgroup memory (lost here 12-02: 1.38-1.93x), 32x32 / 64x32
+  unsplit (lost on Qwen3.8 1.12-1.14), BK 64 double buffering (lost -11 %), half dequant (neutral), float atomics
+  (non-deterministic), stream-K (lost). Nothing new for latent_down 512 vs llama.cpp (0.972; ours 328.5 us direct,
+  296.7 us with the split that the overlap rule turned off).
+- Left at #2: latent_down 512 (llama.cpp 0.972) and lm_head T 1 (0.968: ~397 GB/s, above the docs' measured
+  364-375 GB/s pure-read figure; 0.95 needs ~405 GB/s, 99 % of the 409.6 GB/s bus).

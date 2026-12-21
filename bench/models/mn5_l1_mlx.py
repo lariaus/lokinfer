@@ -25,7 +25,9 @@ CASES = {
 
 
 def run(case: str, ts: str) -> dict:
-    env = dict(os.environ, MODEL="mn5", CHAIN=os.environ.get("CHAIN", "16"))
+    # decode rows (T 1) chain 48 links (12-21 07:25: at CHAIN 16 a ~0.45 ms evaluation left the GPU at low clocks and
+    # MLX's gdp_out T 1 read 26-43 us between blocks, ci95 > 10 %; at 48: 23-26 us, as the Qwen3.8 decode records)
+    env = dict(os.environ, MODEL="mn5", CHAIN=os.environ.get("CHAIN", "48" if ts == "1" else "16"))
     out = subprocess.run([sys.executable, "-u", str(ROOT / "bench/external/ab_gpu_time.py"), case, ts], env=env,
                          capture_output=True, text=True, cwd=ROOT).stdout
     rows = {}

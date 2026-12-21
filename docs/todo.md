@@ -397,6 +397,11 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       per 16 calls (shared split-K partials serialize siblings). f16.q8_overlap + q8_splitk_direct 768:512 (explicit
       q80_sk_s entries now win: idx_qb 512 keeps S 9): latent_down 512 1.034 -> 0.972, 1024 1.000 -> 0.947, idx_qb
       1024 1.020 -> 0.913. Next: #2 misses gdp_out T1, latent_down 512, latent_up 512, router 1024, lm_head T1.
+      07:27: #1 64 / 64, #2 62 / 64, #3 52 / 64. latent_up 512 64x32 unsplit 0.970 -> 0.942; router 1024 re-recorded
+      clean (old row at thermal pressure 1) 0.969 -> 0.887; T 1 MLX cells re-recorded at CHAIN 48 (CHAIN 16 left the
+      GPU at low clocks: MLX gdp_out T1 26-43 us per block): gdp_out T1 0.976 -> 0.799, every T 1 cell <= 0.88.
+      Research (agent): neither reference splits K at latent_down 512; every idea found already lost here or on
+      Qwen3.8. Left #2: latent_down 512 (0.972 llama.cpp), lm_head T1 (0.968, ~397 GB/s = DRAM ceiling).
       Search online first: per losing kernel: the reference kernel source + issues; profile MLX's kernel vs ours.
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
