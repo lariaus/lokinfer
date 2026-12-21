@@ -379,6 +379,9 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       cap: 979 MHz vs llama.cpp's 1327, prof-lokinfer power); cap 1024 -> T 1 row re-recorded: 20 / 20 won, idx_qb
       0.58, latent_down 0.57 (GEMV-shape variants lost there, dropped). gdp_qkv|ba|gate 1 / lm_head 1 keep their
       nominal rows (the re-check ran at ~910 MHz from heat).
+      05:45: research: simdgroup MMA ceiling ~80 % of paper peak (metal-benchmarks); MLX is at 77-78 % on latent_down
+      512 / 1024 and idx_qb 1024, so <= 0.90 vs MLX there is out of reach on this GPU. 05:50: idx_qb 512 in 9 K slices
+      -> 0.900 vs MLX (was 0.913).
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.

@@ -3313,3 +3313,6 @@ Night (phone back, autonomous):
 - 05:41-05:46 research pass done (agent): MMA ceiling ~80 % of paper peak (metal-benchmarks: 102.5 / 128 FMAs per
   core-cycle); MLX is at 77-78 % on latent_down x2 / idx_qb 1024, so <= 0.90 vs MLX is unreachable there. 5 of 6 ideas
   already in our code or lost; 48-wide tiles left for idx_qb 512 / latent_up / gdp_out. Diary + scorecard updated.
+- 05:46-05:50 MN5.13 idx_qb 512 K slices 7-10 raced twice (arm order reversed): S9 210.3 / 210.9 vs 214.0 / 214.8 us.
+  f16.q80_sk_s += 512x512x3072:9 (MN5_OPTIONS). MN5 kernel tests 80 passed, model test 3/3 (metrics unchanged).
+  Recorded: idx_qb 512 0.900 vs MLX (was 0.913), 0.829 vs llama.cpp.

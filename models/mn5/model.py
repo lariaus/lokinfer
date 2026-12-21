@@ -223,7 +223,9 @@ class ExpertCache:
 # 311 -> 301 / 587 -> 564; dsa_o|shexp_down 512 S3 1513 -> 1461; idx_qb 1024 S5 403 -> 394; latent_down 512 S5
 # 301 -> 298. The 30-core GPU holds 8 of these 128-thread tiles per core; the wave count alone did not predict S.
 # (The N 640 [k | v | indexer k] entries went with that projection: it is part of the packed DSA GEMM since 12-21.)
-MN5_SK_S = "512x3072x768:1,1024x3072x768:1,512x3072x4096:3,1024x512x3072:5,512x768x3072:5"
+# 512x512x3072:9 (12-21 05:50): idx_qb 512 in 9 K slices, 214.0 / 214.8 -> 210.3 / 210.9 us (two interleaved
+# recordings, arm order reversed; vs MLX 0.913 -> 0.896 / 0.899)
+MN5_SK_S = "512x3072x768:1,1024x3072x768:1,512x3072x4096:3,1024x512x3072:5,512x768x3072:5,512x512x3072:9"
 # f16.q8_t64x32 (12-21): gdp_out 1024 rows (N 3072, K 1536) and latent_up 1024 (K 768) on unsplit 64x32 tiles
 # (the f16.q8_tile_small kernel): 1115 -> 1092 / 565 -> 552 us (3 randomized rounds); the other split cells lose
 # 3-15 % on 64x32 (a prefetch + k-major 64x32 port was worse than this kernel).
