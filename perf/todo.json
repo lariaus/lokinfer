@@ -160,7 +160,7 @@
     },
     {
      "status": "doing",
-     "title": "MN5.13 L1: vs llama.cpp 81 / 82 <= 0.90; vs MLX q8 GEMMs ~14 prefill cells > 0.90 (decode GEMVs fixed 12-21)",
+     "title": "MN5.13 L1: vs llama.cpp 81 / 82 <= 0.90; vs MLX 18 Q8 prefill cells > 0.90 (GEMVs, beta|alpha fixed; GEMM core next)",
      "eta_hours": 6
     },
     {
