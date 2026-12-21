@@ -64,13 +64,17 @@ def llamacpp(sc: dict, lkw: dict | None = None) -> dict:
         log = err.read()
     m = re.search(r"ubatch <= 8: hits = (\d+), misses = (\d+).*?uploaded = ([\d.]+) MiB", log)
     io = re.search(r"direct I/O: ([\d.]+) MiB read", log)
+    cp = re.search(r"large batches: (\d+) experts copied from the cache, ([\d.]+) MiB", log)
     hits, miss, up = int(m.group(1)), int(m.group(2)), float(m.group(3))
     n = sc["osl"] - 1  # decode steps after the first token (the prefill ubatches are > 8 rows)
     ttft = (r["t_first_emit"] - r["t_submit"]) / 1e6
     tpot = (r["t_last_emit"] - r["t_first_emit"]) / 1e6 / (r["n_out"] - 1)
     return {"engine": "llamacpp", "ttft_ms": ttft, "tpot_ms": tpot,
             "decode_hit_pct": 100 * hits / (hits + miss), "ssd_reads_per_tok": miss / n,
-            "decode_MB_per_tok": up * 1.048576 / n, "direct_io_GB": float(io.group(1)) * 1.048576e-3 if io else None}
+            "decode_MB_per_tok": up * 1.048576 / n, "direct_io_GB": float(io.group(1)) * 1.048576e-3 if io else None,
+            # prefill (batches > 8 rows) = everything the direct I/O read minus the decode uploads
+            "prefill_ssd_GB": (float(io.group(1)) - up) * 1.048576e-3 if io else None,
+            "prefill_cache_copies": int(cp.group(1)) if cp else None}
 
 
 def lokinfer(sc: dict, kw: dict | None = None) -> dict:
@@ -108,7 +112,7 @@ def lokinfer(sc: dict, kw: dict | None = None) -> dict:
            "ssd_reads_per_tok": st["ssd"]["decode"] / n, "host_copies_per_tok": st["host"]["decode"] / n,
            "prefetches_per_tok": st["pf"]["decode"] / n, "wasted_pf_total": c.pf_wasted - w0,
            "experts_used_per_tok": st["uniq"] / n, "decode_MB_per_tok": st["ssd"]["decode"] / n * 3.342336,
-           "prefill_ssd_reads": st["ssd"]["prefill"], "prefill_host_copies": st["host"]["prefill"],
+           "prefill_ssd_reads": st["ssd"]["prefill"], "prefill_ssd_GB": st["ssd"]["prefill"] * 3.342336e-3, "prefill_host_copies": st["host"]["prefill"],
            "ids_sha": __import__("hashlib").sha256(str(r.tokens).encode()).hexdigest()[:12]}
     m.close()
     return out

@@ -456,17 +456,29 @@ static json do_run(Engine & e, const json & q, bool prime) {
     }
     const uint64_t t_submit = now_ns();
     const std::vector<llama_token> ids = e.render_ids(messages, kwargs, !prime);
+    const uint64_t t_rendered = now_ns();
     const size_t n_reuse = e.reuse_prefix(ids);
+    const uint64_t t_reused = now_ns();
     e.decode(ids.data() + n_reuse, ids.size() - n_reuse, true);
+    const uint64_t t_prefilled = now_ns();
+    // per-component host time (MN5 L3.10 component table): sampling, detokenize, decode calls
+    uint64_t sample_ns = 0, piece_ns = 0, decode_ns = 0, sync_ns = 0;
 
     uint64_t t_first = 0, t_last = 0;
     std::vector<llama_token> out;
     std::string text, pending;
     for (int i = 0; i < osl; ++i) {
+        const uint64_t tw0 = now_ns();
+        llama_synchronize(e.ctx);  // the decode is asynchronous: its GPU wait is not sampling time
+        const uint64_t ts0 = now_ns();
+        sync_ns += ts0 - tw0;
         const llama_token tok = llama_sampler_sample(e.smpl, e.ctx, -1);
+        const uint64_t ts1 = now_ns();
         out.push_back(tok);
         pending += common_token_to_piece(e.vocab, tok, /*special=*/false);
         const size_t n = utf8_complete_len(pending);
+        sample_ns += ts1 - ts0;
+        piece_ns += now_ns() - ts1;
         if (n > 0) {
             const uint64_t t = now_ns();
             if (!t_first) t_first = t;
@@ -477,7 +489,9 @@ static json do_run(Engine & e, const json & q, bool prime) {
         if (i + 1 == osl) {
             break;
         }
+        const uint64_t td = now_ns();
         e.decode(&tok, 1, true);  // EOS included: "don't stop"
+        decode_ns += now_ns() - td;
     }
     if (!pending.empty()) {  // a trailing partial character is handed over with the final response
         const uint64_t t = now_ns();
@@ -495,6 +509,9 @@ static json do_run(Engine & e, const json & q, bool prime) {
             {"output_ids", out},
             {"cached_tokens", n_reuse},
             {"prefilled_tokens", ids.size() - n_reuse},
+            {"components", {{"render_ms", (t_rendered - t_submit) / 1e6}, {"reuse_ms", (t_reused - t_rendered) / 1e6},
+                            {"prefill_ms", (t_prefilled - t_reused) / 1e6}, {"sample_ms", sample_ns / 1e6},
+                            {"detok_ms", piece_ns / 1e6}, {"decode_calls_ms", decode_ns / 1e6}, {"sync_ms", sync_ns / 1e6}}},
             {"text", text},
             {"finish", "length"}};
 }

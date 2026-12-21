@@ -54,7 +54,8 @@ class ExpertCache:
     """GPU slot pool + LRU map (MoE block index, expert) -> slot, filled by preads from experts.bin."""
 
     def __init__(self, n_slots: int, n_host: int = 0, cold_prefill: bool = True, pf_cold: bool = True,
-                 host_lock: bool = False, pf_stage: int = 0, pf_ssd_min: float = 0.0, pin_moe: int = 0):
+                 host_lock: bool = False, pf_stage: int = 0, pf_ssd_min: float = 0.0, pin_moe: int = 0,
+                 copy_pool: int = 0):
         """n_slots GPU slots; n_host host-RAM slots: an exclusive second level (evicted GPU slots are copied there,
         hits are copied back instead of read from the SSD). cold_prefill (MN5 L3.6): experts loaded for a prefill (a
         begin() of > 1 row, and the prefetches it queues) go to the LRU end once their block is done, and prefill hits are
@@ -82,6 +83,10 @@ class ExpertCache:
         fcntl.fcntl(self.fd, F_NOCACHE, 1)
         # 4 readers: the SSD saturates at ~6.6 GB/s with 2-4 (4.7 with one; bench/models/mn5_ssd_bench.py)
         self.readers = concurrent.futures.ThreadPoolExecutor(READERS)
+        # copy_pool n (MN5 L3.10, off by default): host-level copies (demotions GPU -> host, promotions host -> GPU) on n
+        # threads of their own instead of the SSD readers (12-21 component table: ~29 ms of copy time per decode token,
+        # ~20 % of the readers' capacity, queued in front of SSD reads)
+        self.copiers = concurrent.futures.ThreadPoolExecutor(copy_pool) if copy_pool else None
         self.map: collections.OrderedDict = collections.OrderedDict()
         self.free = list(range(n_slots - 1, -1, -1))
         self.hits = self.misses = self.host_hits = 0
@@ -172,7 +177,7 @@ class ExpertCache:
         else:
             src = ("ssd", (k[0] * self.info["n_expert"] + k[1]) * FOLD.SLOT, None)
             self.ssd_loads += 1
-        fut = self.readers.submit(self._job, s, demote, src)
+        fut = self._submit(s, demote, src)
         if src[0] == "host":
             self.held2.append((src[1], fut))
         if demote is not None:
@@ -182,6 +187,40 @@ class ExpertCache:
         if self.cold:
             self.cold_keys.add(k)
         return s, fut
+
+    def _demote(self, s: int, demote) -> int:
+        for f in (demote[1] if isinstance(demote[1], tuple) else (demote[1],)):
+            if f is not None:
+                f.result()
+        np.copyto(self.l2[demote[0]], self.l1[s])
+        return 0
+
+    def _submit(self, s: int, demote, src):
+        """The job filling GPU slot s: on the readers, or with copy_pool the copies on the copiers and only the SSD read
+        on a reader (chained after the demotion of the slot's old expert)."""
+        if self.copiers is None:
+            return self.readers.submit(self._job, s, demote, src)
+        if src[0] == "host":
+            return self.copiers.submit(self._job, s, demote, src)
+        if demote is None:
+            return self.readers.submit(self._job, s, None, src)
+        out = concurrent.futures.Future()
+
+        def done(g):
+            e = g.exception()
+            if e is not None:
+                out.set_exception(e)
+            else:
+                out.set_result(g.result())
+
+        def chain(d):
+            e = d.exception()
+            if e is not None:
+                out.set_exception(e)
+                return
+            self.readers.submit(self._job, s, None, src).add_done_callback(done)
+        self.copiers.submit(self._demote, s, demote).add_done_callback(chain)
+        return out
 
     def slots(self, mi: int, ids: np.ndarray) -> np.ndarray:
         """Slot ids for the experts ids i32[T, 10] of MoE block mi (loading the missing ones)."""
@@ -205,6 +244,8 @@ class ExpertCache:
         """Release the slot pool, the host level, the reader threads and the expert file (a second model may load next:
         never two copies in memory)."""
         self.readers.shutdown(wait=True)
+        if self.copiers is not None:
+            self.copiers.shutdown(wait=True)
         os.close(self.fd)
         self.map.clear()
         self.map2.clear()
@@ -459,7 +500,8 @@ class Mn5:
                  basic: bool = False, prefetch: bool = True, host_gb: float = HOST_GB, n_blocks: int | None = None,
                  resident: bool | None = None, layered_prefill: bool = True, cold_prefill: bool = True,
                  pf_cold: bool = True, host_lock: bool = False, pf_stage: int = 0, pf_ssd_min: float = 0.0,
-                 pin_moe: int = 0, pf_first: int = 0, pf_read: bool = True):
+                 pin_moe: int = 0, pf_first: int = 0, pf_read: bool = True,
+                 copy_pool: int = 0):
         """cache_gb: expert slot pool size; default = what fits GPU_BUDGET_GB next to the trunk. basic: the MN5.8
         basic kernels only (the correctness baseline). prefetch: read each MoE block's predicted experts while the
         previous block runs. host_gb: the host-RAM second expert level. n_blocks (Level 2, MN5.14): only the first n blocks
@@ -540,7 +582,7 @@ class Mn5:
             if cache_gb is None:
                 cache_gb = GPU_BUDGET_GB - OTHER_GB - sum(np.asarray(v).nbytes for v in self.sd.values()) / 1e9
             self.cache = ExpertCache(max(64, int(cache_gb * 1e9) // FOLD.SLOT), int(host_gb * 1e9) // FOLD.SLOT,
-                                     cold_prefill, pf_cold, host_lock, pf_stage, pf_ssd_min, pin_moe)
+                                     cold_prefill, pf_cold, host_lock, pf_stage, pf_ssd_min, pin_moe, copy_pool)
         self._c: dict = {}
         self._exe: dict = {}
         self._specs = None

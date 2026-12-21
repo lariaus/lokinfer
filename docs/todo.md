@@ -460,7 +460,11 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             hits, pollution). Next: pytest test_mn5 + pipeline, then the E2E rerun of the 2 TTFT losers.
       - [~] L3.8 STARTED 21:04 (user 21:03: "should we just do that already? ... profiling / perf / estimation"; fine if
             it does not fix the submit cliff). Python-side tuning frozen after the pf_read A/B. Step 1: map the C++ text
-            pipeline + research C++ / Metal MoE-offload drivers (agents running), then a plan doc.
+            pipeline + research C++ / Metal MoE-offload drivers: DONE 21:10 -> docs/impl-notes/mn5-cpp-driver-plan.md
+            (runtime has multi-entry executables + caller storage; missing: MN5 export, `segments` runner role, reader
+            pool, ExpertCache port ~1k lines C++; prior art: llama.cpp per-layer round trips on Metal, a C++/Metal engine
+            at one command buffer per token via a GPU slot resolve + shared events + MTLIOCommandQueue). Next: step 1
+            (export) after the component table.
             (was: PLANNED, user 14:21: the Python driver is the fast-iteration path, not the end state): MN5
             orchestration in C++ (expert cache, reader threads, segment driver: an opt-in model runner, default runtime
             unchanged) once the cache design settles (after L3.5 / L3.7 / eviction policy); removes the Python adapter
@@ -639,6 +643,31 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             + tokenize, prefill expert traffic (stage_compare now reports llama.cpp prefill_ssd_GB = direct I/O - decode
             uploads; earlier run ~23.5 GB vs ours ~24.5), host-level copies (exposed share unknown: measure), encode +
             submit, completion wait, sampling, detokenize, state save, cache carry-over. User picks which.
+            21:06 COMPONENT TABLE (user 21:05: "measuring all those ... a big table ... who wins, by how much, why, how much
+            it would affect E2E"; GO 21:09): bench/models/mn5_components.py (session: load, R1 answer-long cold, R2
+            multiturn-warm, R3 answer-long warm expert cache; per-component host timers both engines) + worker.cpp
+            "components" stamps. 21:08 pf_read made default (guard test: same tokens), commit 6975c5c. Session queued
+            behind the SRV agent's Gemma bench (lock).
+            21:22 smoke round (1 round, both engines): load 8.4 s ours vs 3.0 s llama.cpp (LOSER: we copy the 5.45 GB
+            trunk to GPU memory, copy 4.9 GB of zeros into the pool, pack dsa_all / gdp_all in memory; llama.cpp mmaps);
+            template + tokenize 0.3 vs 1.0 ms; detokenize 1.6 vs 2.2 us / token; multiturn-warm TTFT 2068 vs 2351 (1169
+            cached both); expert-cache carry-over: our R3 TTFT -8 % vs R1, llama.cpp none; reset per request ~4-5 ms
+            (fresh zero state tensors). llama.cpp "sampling" 8 ms / token = its async decode's GPU wait (worker now splits
+            llama_synchronize from sampling). Fixes queued for the table: load = alias trunk (fold v2 with the packed
+            dsa_all / gdp_all, then alias=True), pool without the zero copy.
+            21:55 TABLE DONE (2 rounds, medians; docs/big-models.md "Component table vs llama.cpp"): TTFT 4673 vs 5545,
+            TPOT 66.4 vs 117.8, multiturn 2149 vs 2245. LOSERS: load 7.06 vs 3.13 s; prefill expert bytes 27.9 vs ~23.5
+            GB; decode SSD bytes 218 vs 155 MB / token; negligible: detokenize 2.1 vs 1.1 us, reset 4-5 ms, state save 2.2
+            ms. NEW LEVER: demotions + host copies = ~29 ms reader-thread time / token on the 4 SSD readers. Exposed expert
+            wait 15.3 ms / token = 23 % of TPOT; prefill expert wait 3846 ms = 82 % of TTFT. Fresh Metal trace queued.
+            21:56 fix 1: copy_pool n option (off): host-level copies on their own threads, SSD reads alone on the readers
+            (research: llama.cpp 8 readers + staging, MoE-Infinity on-demand vs prefetch queues, oMLX 12 pread workers).
+            Guard test + A/B (copy_pool 2 vs default) queued. Next: fix 2 load (lk.empty pool, alias the trunk), fix 3
+            prefill bytes.
+            21:59 USER picked the fixes (load NOT picked): KV reset (4-5 ms), prefill expert bytes (+19 %), decode SSD
+            bytes (+41 %), host-level copies + demotions. Rule (user): "a fix can only be accepted if it doesn't affect
+            negatively something else" -> every fix gated on the full component table (TTFT, TPOT, multiturn, bytes),
+            same tokens.
             TODO (was): reference run with --moe-cache-cpu-share 0.1-0.3 (is llama.cpp at its best?); held-out check of any
             knob before it becomes a default.
 - [ ] MN5.21 doc sweep + full normal suite (step 16)
@@ -711,11 +740,17 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             0.70-0.79x, TPOT 0.81-0.89x, tok/s 1.14-1.31x); scheduler overhead < 0.1 ms per round. Open: batched decode
             1.4x a single step (2-row GEMMs), prefill stalls decode during a cold long prefill (fused mixed batch),
             decode_b2 exported only for the 1B. Notes: docs/impl-notes/lokinfer-server-s5.md (server worktree).
-      - [~] S6 Gemma-4-26B-A4B QAT Q4_0 (the target) + pi end to end (19:41 started, agent): Gemma 4 tool-call parser,
+      - [x] S6 DONE 21:58 (cbd5780, a02c307, 2848107; privacy grep clean): parser fixes, decode_b2 for the 26B (not
+            batch-invariant: concurrent gate relaxed to 16 agreeing tokens on the 26B), gates 14/14 (1B 12 + 1 skip), pi
+            coding session (fix + feature, 4/4 tests), 7/8 repeat runs (fresh seed per request); perf vs llama-server
+            b13039 + mlx_lm.server, 1 + 2 clients, pi / 8k / 16k: #1 on 24/24 cells (TTFT cold 0.41-0.75x, warm
+            0.45-0.89x, TPOT 0.62-0.79x, tok/s 1.38-1.54x). Open: 2-stream decode ~2x a single step on the MoE. Notes:
+            docs/impl-notes/lokinfer-server-s6.md (server branch).
+            (was: S6 Gemma-4-26B-A4B QAT Q4_0 (the target) + pi end to end (19:41 started, agent): Gemma 4 tool-call parser,
             decode_b2 for the 26B, correctness gates + pi sessions, perf vs llama-server b13039 / mlx_lm.server.
             Search online first: Gemma 4 function-calling format (chat template tool blocks), llama.cpp gemma tool
             parser (common/chat.cpp), mlx-lm tool parsing.
-      - [ ] S7 optimize; compare.
+      - [-] S7 DROPPED by the user 22:08 (finalize + merge server -> main instead, MN5 continues on top). Was: optimize; compare (21:59 agent started; 22:05 user: "Forget 2 clients, there wont be 2 clients" -> single client; 22:06 user: S7 is to speed up the SHARED stack on the smaller Gemma so MN5 gains later -> scope: server path, template / tokenizer / prefix cache, sampling + detok, runtime encode / submit / wait, C++ Session / runner; NO Gemma-only kernels; step 1 = component table vs llama-server, reported before any change).
       Installed: pi 0.73.1 (nvm Node 22 bin), no ~/.pi/agent/models.json yet.
 
 ## Gemma 4 26B-A4B QAT UD-Q4_K_XL GGUF port, Mac GPU (G26) (user, 2026-12-19 07:00)

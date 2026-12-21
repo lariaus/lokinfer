@@ -226,7 +226,7 @@ def test_cache_prefetch_options_keep_tokens(pipe):
     base = pipe.generate(prompt_ids=ids, max_new=48, temperature=0, ignore_eos=True, reuse=False).tokens
     pipe.model.close()
     pipe._model = None
-    for kw in ({"pf_stage": 16}, {"pf_ssd_min": 0.08}, {"pf_read": False}):
+    for kw in ({"pf_stage": 16}, {"pf_ssd_min": 0.08}, {"pf_read": False}, {"copy_pool": 2}):
         p = Pipeline()
         p._model_kw = dict(getattr(p, "_model_kw", {}) or {}) | kw
         assert p.generate(prompt_ids=ids, max_new=48, temperature=0, ignore_eos=True, reuse=False).tokens == base, kw

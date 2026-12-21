@@ -3458,3 +3458,6 @@ Night (phone back, autonomous):
 - 2026-12-21 20:54 MN5 L3.10: llama.cpp cpu-share 0.25 A/B: -3..-4 % TPOT for the reference (110-111.5 vs 115), noted for the next record.
 - 2026-12-21 20:55 MN5 L3.10: pf_read precision probe: +1..+6 pt per rank, blocks 1-2 recall +0.11..+0.21, confirmed on held-out balanced; TPOT A/B launched (~14 min).
 - 2026-12-21 21:04 MN5 L3.8 C++ driver started (user agreed): map + research agents launched.
+- 2026-12-21 21:14 MN5: pf_read default (commit 6975c5c); L3.8 plan doc (research: llama.cpp MoE cache, one-cb-per-token Metal design, MTLIO); component tool mn5_components.py + worker stamps; session queued behind SRV lock (~40 min work).
+- 2026-12-21 21:35 MN5 component table: smoke round done (load loser 8.4 vs 3.0 s); 2-round session + Metal traces queued behind SRV lock.
+- 2026-12-21 21:58 MN5 component table done + doc; copy_pool option; guard + A/B queued (lock shared with SRV agent).

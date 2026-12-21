@@ -181,6 +181,35 @@ Our extra bytes are speculative prefetch: about half of the ~104 prefetches per 
 (threshold on the predicted weight) lowers bytes and raises TPOT, so the bytes buy latency. Both engines keep the GPU
 in its lowest performance state 86-91 % of decode (idle gaps keep the clock down): a lever for later.
 
+### Component table vs llama.cpp (MN5, 2026-12-21 21:55; bench/models/mn5_components.py)
+
+One session per engine (load, answer-long cold, multiturn-warm, answer-long with a warm expert cache), medians of 2
+rounds, identical requests; Python driver, pf_read on. GPU busy / idle from Metal traces (mn5_stage_compare --trace).
+
+| Component | lokinfer | llama.cpp | Verdict / why |
+|---|---|---|---|
+| Load / cold start | 7.06 s | 3.13 s | theirs: we copy the 5.45 GB trunk to GPU memory and 4.9 GB of zeros into the pool; llama.cpp maps the file |
+| Template + tokenize | 0.24 ms | 1.2 ms | ours (negligible) |
+| KV reset, new prompt | 4-5 ms | 0 | theirs (fresh zeroed state tensors; negligible) |
+| Prefix reuse, multiturn-warm TTFT | 2149 ms | 2245 ms | ours, both reuse 1169 rows |
+| Prefill: expert wait / graphs | 3846 / 752 ms | (5.3 s total) | SSD-bound at ~6.5 GB/s: the expert wait is 82 % of our TTFT |
+| Prefill expert bytes | 27.9 GB | ~23.5 GB | theirs (+19 %): prefill prefetch + two levels read more |
+| Carry-over (2nd prompt TTFT) | -15 % | -8 % | ours (cold prefill keeps the decode-hot set) |
+| TTFT total | 4673 ms | 5545 ms | ours (0.84x) |
+| Decode GPU compute / token | 37.8 ms (idle 31.7) | 53.8 ms (idle 60.0) | ours (traces 21:58, TPOT 69.5 vs 113.7) |
+| Submit + completion wait + host glue / token | ~9.5 ms | ~57 ms incl. its I/O waits | ours (61 vs 171 command intervals) |
+| Exposed expert wait / token | 15.3 ms (23 % of TPOT) | inside the 57 ms | our biggest lever |
+| SSD bytes / token | 218 MB (65 reads) | 155 MB (46 reads) | theirs (+41 %): wrong prefetch guesses |
+| Host-level copies + demotions | ~29 ms of reader-thread time / token | none | demotions (GPU -> host copies of evicted experts) run on the 4 SSD reader threads: ~20 % of their capacity |
+| Cache bookkeeping / token | 2.2 ms | inside its call | Python (C++ driver) |
+| Sampling (+ loop) / token | 0.13 ms | 0.20 ms | ours (negligible) |
+| Detokenize / token | 2.1 us | 1.1 us | theirs (negligible) |
+| State save, multiturn | 2.2 ms | 0 (KV stays) | theirs (negligible) |
+| TPOT total | 66.4 ms | 117.8 ms | ours (0.56x) |
+
+Gotcha: llama_decode is asynchronous, so a timer around llama_sampler_sample also catches the GPU wait (8 ms / token
+looked like "sampling"); call llama_synchronize first and time it separately.
+
 ### Smaller expert formats (researched 2026-12-21, NOT used: weights stay exactly as shipped for now)
 
 Fewer bytes per expert make every miss cheaper. Four families, from lossless to lossy:

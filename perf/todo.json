@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-21 21:04",
+ "updated": "2026-12-21 22:08",
  "items": [
   {
    "status": "doing",
@@ -165,6 +165,10 @@
       {
        "title": "L3.8 C++ driver for MN5",
        "status": "doing"
+      },
+      {
+       "title": "L3.10b component table: 4 fixes (user)",
+       "status": "doing"
       }
      ]
     },
@@ -228,12 +232,12 @@
      "status": "done"
     },
     {
-     "title": "S6 Gemma 4 26B-A4B + pi",
-     "status": "doing"
+     "title": "S6 Gemma 26B + pi: #1 on 24/24 cells",
+     "status": "done"
     },
     {
      "title": "S7 optimize, compare",
-     "status": "todo"
+     "status": "doing"
     }
    ]
   }
@@ -252,7 +256,7 @@
    "phases": [
     "SRV"
    ],
-   "done": 5,
+   "done": 6,
    "total": 7
   }
  ]
