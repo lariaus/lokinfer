@@ -586,7 +586,7 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
   (b) the 64x64 lean tile without the A register prefetch: 67 -> 65 GPRs only (the peak is the MMA phase:
   accumulators + fragments), still 768 threads -> no occupancy step, reverted unraced. latent_up on 64x64 lean tiles
   instead of 64x32: +1 % (both orders), 64x32 kept.
-- Research pass 2 (agent 09:58; WWDC22 10159 "threadgroups are uniformly distributed to the GPU cores", Rosenzweig's
+- Research pass 2 (agent 09:50; WWDC22 10159 "threadgroups are uniformly distributed to the GPU cores", Rosenzweig's
   AGX notes, Colfax persistent-kernel / Stream-K tutorial, CUTLASS sliced-K): per-core imbalance of the few-wave cells
   (192 tiles = 6.4 per core, worst 7; 128 = 4.27, worst 5); levers: measure the dispatch quantum, 64x32 at 9 tiles per
   core for N 512, a persistent K-768 kernel overlapping the next tile's prologue, a 2-contributor Stream-K tail,
@@ -601,12 +601,12 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
 - Hybrid on latent_down 1024 (192 lean tiles vs 180 slots), both harnesses in one process each, both orders: serialized
   15:2 +1.7 %, 15:3 +5 %, 14:2 -1.3 %; on the MLX cell (independent repeats) every F:S +13..20 % (the partials
   serialize the siblings). Not kept: the 12-tile spill is not where the serialized time goes.
-- Lost / no effect (10:20-10:35): the 64x32 lean tile with 4-half weight-row padding (7.4 instead of 7.7 KB per tile,
+- Lost / no effect (10:12-10:21): the 64x32 lean tile with 4-half weight-row padding (7.4 instead of 7.7 KB per tile,
   to fit 8 tiles under a ~60 KB budget): identical times both orders -> threadgroup memory is not the binding limit
   either; a persistent 64x32 kernel (G threadgroups walking tile = tid + i G, G 210 / 240 / 480): latent_up 1024 538
   -> 573..775 us, latent_down 512 260 -> 323..338 (static tile walking loses the hardware's dynamic balance; per-tile
   launch cost is not measurable). Both deleted.
-- Lost (10:40-10:55): a lean 64x48 tile (research lever 1, MFA's 48-wide default; 96 threads stage the 48 weight rows,
+- Lost (10:21-10:27): a lean 64x48 tile (research lever 1, MFA's 48-wide default; 96 threads stage the 48 weight rows,
   the 4th simdgroup A only; 2x2 simdgroups of 32 x 24 = 3 fragments wide; 67 GPRs = 6 per core; 57 new test cases
   passed): latent_up 1024 538 -> 573 us, latent_down 512 260 -> 277, latent_up 512 (vs its hybrid) 282 -> 310, both
   orders. Deleted. Tile-shape levers on these cells are exhausted: 64x32 / 64x48 / 64x64 / 128-row, hybrid, split,
