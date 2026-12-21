@@ -3284,3 +3284,6 @@ Night (phone back, autonomous):
 - 04:27-04:29 MN5.13 32x32 split-K tiles on the small-N cells (f16.q8_splitk_small_n 1024, x smax 2 / target 2048; one
   interleaved recording vs MLX each): latent_down 512 / 1024 +16..+22 %, idx_qb +5..+22 % vs the current 64x64
   prefetch split. Lost, nothing changed (the 32x32 split kernel lacks the register prefetch + k-major staging).
+- 04:33-04:38 MN5.6 closed: MLX op refs done (bench/models/mn5_l1_mlx.py); mlx-lm PR #2203 (NemoChonk text model) still
+  open, last update 12-18, HF safetensors only -> no MLX L2 reference (needs ~32 GB bf16 shards); L2 stays vs llama.cpp
+  (approved), re-check at MN5.14 start.

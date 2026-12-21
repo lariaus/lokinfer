@@ -236,12 +236,15 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       comparison: later, informative only)
       Search online first: HF ranged safetensors reads (huggingface_hub get_hf_file_metadata / HTTP Range), lokinfer
       docs/correctness-testing.md, golden prompts used for Gemma 4 / Qwen3.8.
-- [ ] MN5.6 reference frameworks (step 6): llama.cpp build with NemoChonk support (Metal, MoE cache flags), its greedy
+- [x] MN5.6 reference frameworks (step 6): llama.cpp build with NemoChonk support (Metal, MoE cache flags), its greedy
       output on the golden prompts (second correctness check); test-backend-ops perf for L1; truncated GGUF for L2;
       MLX ops for L1 (mlx-lm PR model for L2 if it runs)
       (llama.cpp 3b72f5d built, greedy goldens done in MN5.5; 19:10 bench/models/mn5_truncate_gguf.py: 8-block GGUF
       9.34 GB, 196 tensors byte-equal to the source; loads in llama.cpp; L1 ops exported (199) + timed by
-      bench/models/mn5_l1_llamacpp.py; MLX op refs still open)
+      bench/models/mn5_l1_llamacpp.py; MLX op refs: bench/models/mn5_l1_mlx.py + ab_gpu_time MODEL=mn5, 12-21)
+      12-21 04:40: mlx-lm PR #2203 (NemoChonk text model) still open, last update 12-18, loads HF safetensors only:
+      a truncated MLX L2 reference would need ~32 GB of bf16 shards + an mxfp4-experts conversion on this 32 GB Mac.
+      Not part of the approved L2 reference (llama.cpp); re-check at MN5.14 start if it merged. Closed.
       Search online first: llama.cpp docs/moe-cache.md + flags, test-backend-ops perf mode, gguf-py truncation
       (gguf_new_metadata / writer), MLX mxfp4 quantized ops.
 - [x] MN5.7 expert streaming design + SSD measurements (pread throughput by queue depth / size, F_NOCACHE, cache hit
