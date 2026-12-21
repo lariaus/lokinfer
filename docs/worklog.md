@@ -3281,3 +3281,6 @@ Night (phone back, autonomous):
   no longer runs. Model test 3/3.
 - 04:16-04:27 full kernel test directory after tonight's shared-kernel changes (Qwen3.8 conv params, Q8 GEMV has_res bit,
   encodeGemmQ8 act / return): 17897 passed, 5299 skipped, 0 failed (9 min, -n 6).
+- 04:27-04:29 MN5.13 32x32 split-K tiles on the small-N cells (f16.q8_splitk_small_n 1024, x smax 2 / target 2048; one
+  interleaved recording vs MLX each): latent_down 512 / 1024 +16..+22 %, idx_qb +5..+22 % vs the current 64x64
+  prefetch split. Lost, nothing changed (the 32x32 split kernel lacks the register prefetch + k-major staging).
