@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -197,9 +198,39 @@ std::string fmtMs(double v, int prec = 1) {
   return b;
 }
 
+
+// A model folder whose manifest says "format": "lokinfer-python/1" runs its own generation loop in Python (an
+// out-of-core model: Mistral 5 Nano, models/mn5/cli.py). Hand the unchanged arguments to that runner, which mirrors
+// this tool's flags, output and stats. Runs before argument parsing: the runner may accept model-specific flags.
+void execPythonRunner(int argc, char** argv, const char* tool) {
+  std::string model;
+  for (int i = 1; i + 1 < argc; ++i)
+    if (!std::strcmp(argv[i], "-m") || !std::strcmp(argv[i], "--model")) model = argv[i + 1];
+  if (model.empty()) return;
+  const std::string dir = model.find('/') != std::string::npos
+                              ? model
+                              : std::string(std::getenv("HOME") ? std::getenv("HOME") : "") + "/.cache/lokinfer/models/" + model;
+  auto man = json::parseFile(dir + "/manifest.json");
+  if (!man || (*man)["format"].asString() != "lokinfer-python/1") return;
+  const std::string py = (*man)["python"].asString(), root = (*man)["root"].asString(),
+                    mod = (*man)["module"].asString();
+  const char* old = std::getenv("PYTHONPATH");
+  setenv("PYTHONPATH", (root + (old && *old ? std::string(":") + old : "")).c_str(), 1);
+  std::vector<std::string> args = {py, "-m", mod, tool};
+  for (int i = 1; i < argc; ++i) args.push_back(argv[i]);
+  std::vector<char*> cargs;
+  for (auto& x : args) cargs.push_back(x.data());
+  cargs.push_back(nullptr);
+  execv(py.c_str(), cargs.data());
+  std::fprintf(stderr, "lokinfer-decode: cannot run %s (%s): %s\n", py.c_str(), (dir + "/manifest.json").c_str(),
+               std::strerror(errno));
+  std::exit(1);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+  execPythonRunner(argc, argv, "decode");
   Args a = parseArgs(argc, argv);
   if (!a.promptFile.empty()) {
     std::stringstream ss;

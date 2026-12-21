@@ -120,6 +120,12 @@ build/lokinfer-chat -m llama-3.2-1b-instruct            # Ctrl+C stops an answer
 stdout carries only model text; banners, warnings and stats go to stderr. Exit codes: 0 done, 1 runtime error,
 2 invalid arguments / configuration, 130 interrupted. `--mode bench` forces greedy + ignore-EOS and rejects overrides.
 
+Python-loop models: a model folder whose `manifest.json` says `"format": "lokinfer-python/1"` (with `python`, `root`,
+`module`) makes `lokinfer-decode` exec that module's runner (`python -m <module> decode <the same arguments>`) before
+parsing anything. The runner mirrors the flags, output, exit codes, stats block and stats JSON, and refuses flags that
+do not apply. Mistral 5 Nano (out of core, models/mn5/cli.py): `.venv/bin/python -m models.mn5.cli install`, then
+`build/lokinfer-decode -m mn5 -p "..." --reasoning-effort low --dump-stats`.
+
 ## Python
 
 ```python

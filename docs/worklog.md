@@ -3352,3 +3352,8 @@ Night (phone back, autonomous):
   through it. Tests: test_mn5_pipeline 7 fast + slow greedy (35 / 64 again), config tests 17 passed (test_text_cli's
   9 errors = the Llama 1B tokenizer not cached with the hub offline, unrelated). Sampled CLI run fine but 8.8 tok/s vs
   13.7 greedy (logits list copy, follow-up). MN5.16 DONE.
+- 06:37-06:41 MN5.17 lokinfer-decode for MN5: the "lokinfer-python/1" model-folder dispatch in lokinfer-decode (exec
+  before parsing), models/mn5/cli.py (the decode flags / output / stats / stats JSON, refusals), Pipeline stamps (TTFT
+  / TPOT points), raw prompts, template kwargs, Ctrl-C cancel; e2e_options: pipeline_depth 0, prefix_reuse false
+  (honest for the synchronous, reset-per-request loop). Tests: 14 fast passed (dispatch dry-run ids, raw, 6
+  refusals). Real run: "Canberra", TTFT 1.95 s, 14.8 tok/s (informal).

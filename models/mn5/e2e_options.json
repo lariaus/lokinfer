@@ -12,6 +12,10 @@
   "_why_prefill.chunk": "prompt rows per Mn5.forward call: the tuned GEMM / grouped-expert tiles (MN5_SK_S, f16.q8_t64x32) are picked at 512 / 1024 rows (the L1 shapes).",
   "moe.host_cache_gb": 6,
   "_why_moe.host_cache_gb": "models/mn5/model.py HOST_GB: GPU pool + host level = an ~11 GB LRU (routing-trace sim: 88 -> 61 expert misses per token) on the 32 GB Mac.",
-  "moe.prefetch": true
+  "moe.prefetch": true,
+  "decode.pipeline_depth": 0,
+  "_why_decode.pipeline_depth": "the Python loop reads each token before the next step (no step queued ahead yet); an L3 item.",
+  "kv.prefix_reuse": false,
+  "_why_kv.prefix_reuse": "every request re-prefills from position 0 (Mn5.reset); chat prefix reuse of the GDP state + DSA KV is an MN5.17 chat item."
  }
 }

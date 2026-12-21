@@ -114,3 +114,38 @@ def test_config_layers(monkeypatch):
     assert (b.knob("sampler.temperature"), b.knob("stop.ignore_eos"), b.knob("template.thinking")) == ("0", "true", "auto")
     with pytest.raises(RuntimeError):
         Pipeline(model=object(), gguf_meta=meta, mode="bench", overrides={"sampler.temperature": 0.7})
+
+
+def _decode_cli(tmp_path, *args):
+    """lokinfer-decode on a throwaway lokinfer-python/1 folder (the C++ dispatch -> models/mn5/cli.py)."""
+    import json
+    import subprocess
+    exe = ROOT / "build" / "lokinfer-decode"
+    if not exe.exists():
+        pytest.skip("no build/lokinfer-decode")
+    d = tmp_path / "mn5"
+    d.mkdir(exist_ok=True)
+    (d / "manifest.json").write_text(json.dumps({"format": "lokinfer-python/1", "model": "mn5", "variant": "mxfp4",
+                                                 "python": sys.executable, "root": str(ROOT),
+                                                 "module": "models.mn5.cli"}))
+    return subprocess.run([str(exe), "-m", str(d), *args], capture_output=True, text=True, timeout=600)
+
+
+def test_cli_dispatch_dry_run(pipe, tmp_path):
+    r = _decode_cli(tmp_path, "-p", "hi [INST]", "--reasoning-effort", "low", "--dry-run", "--quiet")
+    assert r.returncode == 0, r.stderr
+    ids = [int(x) for x in r.stderr.split("[ids]")[1].split()]
+    assert ids == pipe.encode([{"role": "user", "content": "hi [INST]"}], effort="low")
+    raw = _decode_cli(tmp_path, "--raw", "-p", "<s>[INST]x[/INST]", "--dry-run", "--quiet")
+    assert [int(x) for x in raw.stderr.split("[ids]")[1].split()] == pipe.tok.encode("<s>[INST]x[/INST]", True)
+
+
+@pytest.mark.parametrize("args, msg", [(["--think", "off"], "no thinking switch"),
+                                       (["--pipeline-depth", "1"], "synchronous"),
+                                       (["-d", "iphone-gpu"], "mac-gpu only"),
+                                       (["--dtype", "q4_k_m"], "not in this model folder"),
+                                       (["--mode", "bench", "--temp", "0.7"], "sampler.temperature"),
+                                       (["--bogus"], "unknown option")])
+def test_cli_refuses(pipe, tmp_path, args, msg):
+    r = _decode_cli(tmp_path, "-p", "x", "--dry-run", *args)
+    assert r.returncode == 2 and msg in r.stderr, r.stderr

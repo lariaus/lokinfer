@@ -2,7 +2,7 @@
 (lokinfer's Jinja engine) -> lokinfer's tokenizer (converted from the GGUF vocabulary) -> chunked prefill + decode
 loop on models/mn5/model.py (experts streamed from the SSD) -> sampled tokens -> text split into reasoning and content.
 
-    .venv/bin/python -m models.mn5.pipeline "Why is the sky blue?" [-n 256] [--reasoning-effort low] [--temp 0.7] [--print-config]
+    lokinfer-decode -m mn5 -p "Why is the sky blue?" [--reasoning-effort low] [--dump-stats]   (models/mn5/cli.py)
 
 Why Python: the C++ text pipeline (src/text/pipeline.cpp) runs exported whole-model graphs; MN5 runs out of core
 with a per-layer Python forward pass (expert cache, prefetch), so its generation loop lives next to that forward.
@@ -22,10 +22,8 @@ EOS id (</s>) or a stop string.
 """
 from __future__ import annotations
 
-import argparse
 import codecs
 import json
-import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -43,7 +41,7 @@ class Result:
     text: str                  # the decoded output, special tokens kept
     reasoning: str             # inside [THINK] ... [/THINK]
     content: str               # after [/THINK] (or the whole output when the model did not think)
-    finish: str                # "eos" | "stop" | "length"
+    finish: str                # "eos" | "stop" | "length" | "cancelled"
     prompt_tokens: int
     prefill_s: float
     decode_s: float
@@ -118,9 +116,10 @@ class Pipeline:
     def knob(self, key: str) -> str:
         return self.config.get(key)
 
-    def render(self, messages: list[dict], effort: str | None = None, tools: list | None = None) -> list[tuple[str, bool]]:
-        kw = {}
-        effort = effort or self.knob("template.reasoning_effort") or None
+    def render(self, messages: list[dict], effort: str | None = None, tools: list | None = None,
+               template_kwargs: dict | None = None) -> list[tuple[str, bool]]:
+        kw = dict(template_kwargs or {})
+        effort = effort or kw.pop("reasoning_effort", None) or self.knob("template.reasoning_effort") or None
         if effort is not None:
             if effort not in EFFORTS:
                 raise ValueError(f"reasoning effort must be one of {EFFORTS}, got {effort!r}")
@@ -139,10 +138,16 @@ class Pipeline:
     def generate(self, messages: list[dict] | None = None, *, prompt_ids=None, max_new: int | None = None,
                  temperature: float | None = None, top_k: int | None = None, top_p: float | None = None,
                  min_p: float | None = None, repetition_penalty: float | None = None, seed: int | None = None,
-                 stop: tuple[str, ...] = (), ignore_eos: bool | None = None, on_text=None, **render_kw) -> Result:
+                 stop: tuple[str, ...] = (), ignore_eos: bool | None = None, on_text=None, raw_text: str | None = None,
+                 cancel=None, **render_kw) -> Result:
         """Greedy when temperature == 0. on_text(piece) streams the decoded output (special tokens included). An
         argument left at None takes its knob's resolved value (max_new: gen.max_output_tokens, -1 = up to the
-        context)."""
+        context). raw_text: no template, tokenized as is (special tokens parsed). cancel(): checked once per token and
+        between prefill chunks. stats["t"]: the CLI's measurement points in ns from submit (lokinfer-decode's
+        "lokinfer.e2e.stats/1" timestamps)."""
+        clock = time.perf_counter_ns
+        m = self.model  # loaded on the first call, before the request starts (as the CLI loads before submit)
+        t_submit = clock()
         g = self.knob
         temperature = float(g("sampler.temperature")) if temperature is None else temperature
         top_k = int(g("sampler.top_k")) if top_k is None else top_k
@@ -152,8 +157,13 @@ class Pipeline:
         seed = int(g("sampler.seed")) if seed is None else seed
         ignore_eos = g("stop.ignore_eos") == "true" if ignore_eos is None else ignore_eos
         chunk = int(g("prefill.chunk")) or 1024
-        ids = list(prompt_ids) if prompt_ids is not None else self.encode(messages, **render_kw)
-        m = self.model
+        if prompt_ids is not None:
+            ids = list(prompt_ids)
+        elif raw_text is not None:
+            ids = self.tok.encode(raw_text, True)
+        else:
+            ids = self.encode(messages, **render_kw)
+        t_tok = clock()
         if max_new is None:
             max_new = int(g("gen.max_output_tokens"))
             if max_new < 0:
@@ -161,15 +171,20 @@ class Pipeline:
         if len(ids) + max_new > m.capacity:
             raise ValueError(f"prompt {len(ids)} + max_new {max_new} > context capacity {m.capacity}")
         m.reset()
-        t0 = time.perf_counter()
         arr = np.asarray(ids, np.int64)
         logits = None
-        for s in range(0, len(arr), chunk):
-            logits = m.forward(arr[s:s + chunk], s)
-        t1 = time.perf_counter()
-        utf8 = codecs.getincrementaldecoder("utf-8")("replace")
+        n_chunks = 0
         out, text, pos, finish = [], "", len(ids), "length"
-        while len(out) < max_new:
+        t_first = t_first_emit = t_last_emit = 0
+        for s in range(0, len(arr), chunk):
+            if cancel and cancel():
+                finish = "cancelled"
+                break
+            logits = m.forward(arr[s:s + chunk], s)
+            n_chunks += 1
+        t_prefill = clock()
+        utf8 = codecs.getincrementaldecoder("utf-8")("replace")
+        while finish != "cancelled" and len(out) < max_new:
             row = logits[-1]
             if temperature == 0.0 and repetition_penalty == 1.0:
                 t = int(np.argmax(row))
@@ -177,64 +192,46 @@ class Pipeline:
                 t = int(self.C.text.sample_token(row.tolist(), temperature, top_k, top_p, min_p, repetition_penalty,
                                                  seed, len(out), ids + out))
             out.append(t)
+            if not t_first:
+                t_first = clock()
             if t == self.eos_id and not ignore_eos:
                 finish = "eos"
                 break
             piece = utf8.decode(self.tok.token_bytes(t, False))
             text += piece
-            if on_text and piece:
-                on_text(piece)
+            if piece:
+                t_last_emit = clock()
+                t_first_emit = t_first_emit or t_last_emit
+                if on_text:
+                    on_text(piece)
             hit = min((i for s in stop if (i := text.find(s)) >= 0), default=-1)
             if hit >= 0:
                 text, finish = text[:hit], "stop"
                 break
             if len(out) == max_new:
                 break
+            if cancel and cancel():
+                finish = "cancelled"
+                break
             logits = m.forward(np.array([t], np.int64), pos)
             pos += 1
         tail = utf8.decode(b"", final=True)
         if finish != "stop":
             text += tail
-        t2 = time.perf_counter()
+        t_done = clock()
         reasoning, content = split_reasoning(text)
         n_dec = max(len(out) - 1, 0)  # forward passes after the prefill
+        prefill_s, decode_s = (t_prefill - t_tok) / 1e9, (t_done - t_prefill) / 1e9
+        rel = lambda t: t - t_submit if t else 0  # noqa: E731
+        ttft = (t_first_emit - t_submit) / 1e6 if t_first_emit else -1.0
+        tpot = (t_last_emit - t_first_emit) / 1e6 / (len(out) - 1) if t_first_emit and len(out) > 1 else -1.0
         return Result(tokens=out, text=text, reasoning=reasoning, content=content, finish=finish,
-                      prompt_tokens=len(ids), prefill_s=t1 - t0, decode_s=t2 - t1,
-                      stats={"prefill_tok_s": len(ids) / max(t1 - t0, 1e-9),
-                             "decode_tok_s": n_dec / max(t2 - t1, 1e-9) if n_dec else 0.0})
+                      prompt_tokens=len(ids), prefill_s=prefill_s, decode_s=decode_s,
+                      stats={"prefill_tok_s": len(ids) / max(prefill_s, 1e-9),
+                             "decode_tok_s": n_dec / max(decode_s, 1e-9) if n_dec else 0.0,
+                             "ttft_ms": ttft, "tpot_ms": tpot, "prefill_chunks": n_chunks,
+                             "t": {"submit": 0, "rendered": rel(t_tok), "tokenized": rel(t_tok),
+                                   "prefill_done": rel(t_prefill), "first_token": rel(t_first),
+                                   "first_emit": rel(t_first_emit), "last_emit": rel(t_last_emit),
+                                   "done": rel(t_done)}})
 
-
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("prompt")
-    ap.add_argument("--system")
-    ap.add_argument("--mode", default="chat", choices=("chat", "decode", "bench"))
-    ap.add_argument("--config", help="a JSON file of knob -> value")
-    ap.add_argument("--print-config", action="store_true")
-    # flags = the knob registry's (docs/text-pipeline.md "Knobs")
-    flags = {"-n": "gen.max_output_tokens", "--reasoning-effort": "template.reasoning_effort",
-             "--temp": "sampler.temperature", "--top-k": "sampler.top_k", "--top-p": "sampler.top_p",
-             "--min-p": "sampler.min_p", "--repeat-penalty": "sampler.repeat_penalty", "--seed": "sampler.seed",
-             "--ctx-size": "ctx.size", "--prefill-chunk": "prefill.chunk", "--expert-cache-gb": "moe.gpu_cache_gb",
-             "--expert-host-gb": "moe.host_cache_gb"}
-    for f, k in flags.items():
-        ap.add_argument(f, dest=k)
-    ap.add_argument("--ignore-eos", dest="stop.ignore_eos", action="store_const", const="true")
-    ap.add_argument("--no-expert-prefetch", dest="moe.prefetch", action="store_const", const="false")
-    a = ap.parse_args(argv)
-    knobs = {k: v for k, v in vars(a).items() if "." in k and v is not None}
-    msgs = ([{"role": "system", "content": a.system}] if a.system else []) + [{"role": "user", "content": a.prompt}]
-    p = Pipeline(mode=a.mode, config_file=a.config, overrides=knobs)
-    for w in p.warnings:
-        print(w, file=sys.stderr)
-    if a.print_config:
-        print(p.config.to_json(True))
-        return
-    r = p.generate(msgs, on_text=lambda s: (sys.stdout.write(s), sys.stdout.flush()))
-    print(f"\n-- {r.finish}: prompt {r.prompt_tokens} tok in {r.prefill_s:.1f} s "
-          f"({r.stats['prefill_tok_s']:.1f} tok/s), {len(r.tokens)} tok generated in {r.decode_s:.1f} s "
-          f"({r.stats['decode_tok_s']:.2f} tok/s)", file=sys.stderr)
-
-
-if __name__ == "__main__":
-    main()

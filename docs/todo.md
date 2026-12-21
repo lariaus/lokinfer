@@ -408,6 +408,12 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       Search online first: mistral-common tokenizer + chat formatting, llama.cpp tekken pre-tokenizer, the GGUF template.
 - [ ] MN5.17 lokinfer-decode / lokinfer-chat support + E2E dashboard entries
       Search online first: existing lokinfer CLI code for Qwen3.8 / Gemma 4, llama-cli flags for parity.
+      06:40: decode DONE: a model folder with manifest "format": "lokinfer-python/1" makes lokinfer-decode exec the
+      model's Python runner with the unchanged arguments (before C++ parsing); models/mn5/cli.py mirrors the flags,
+      output, stats block and lokinfer.e2e.stats/1 JSON and refuses flags that don't apply (--think, --pipeline-depth 1,
+      other devices / dtypes). `python -m models.mn5.cli install` writes ~/.cache/lokinfer/models/mn5. Real run:
+      TTFT 1.95 s (25-token prompt, cold experts), 14.8 tok/s decode (informal). Next: lokinfer-chat (multi-turn with
+      the GDP state snapshot at each prompt end + DSA KV truncation for prefix reuse). Dashboard entries = L3: wait.
 - [ ] MN5.18 E2E correctness: lokinfer greedy vs llama.cpp greedy vs goldens on the golden prompts
       Search online first: docs/correctness-testing.md E2E section.
 - [ ] MN5.19 results.html entries + homepage shapes (L2 / L3 records vs the fastest reference)
