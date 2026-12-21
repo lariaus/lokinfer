@@ -41,3 +41,17 @@ coding agent sees no server overhead. Research and design: docs/impl-notes/lokin
 - 9 engine cases (tool loop with reuse >= turn 1's prompt + output, the ring rule cutting reuse to 0 after a 3000-token
   divergence, 1 vs 2 slots, stop strings / max_tokens 0 / ignore_eos / tool_choice none, a fault -> 500, cancel ->
   <= 1 token and < 10 ms, FIFO + cancelled-while-queued). 30 repeated runs: 0 failures.
+
+## 2026-12-21 · S2.4 HTTP shell (15:18-15:22)
+- Research first: cpp-httplib v0.72.0 (released 2026-12-18) source: `set_chunked_content_provider` writes one
+  `write()` per `sink.write` (chunk header + payload in one buffer), checks `is_peer_alive` before each provider call,
+  `req.is_connection_closed()` = a socket liveness probe; `CPPHTTPLIB_TCP_NODELAY` defaults to false; a resource
+  releaser runs when the stream ends (also when it never started).
+- tools/lokinfer_server.cpp: cpp-httplib (FetchContent, pinned tarball + SHA256, header only), NODELAY on. The handler
+  parses, renders + tokenizes, checks the context (400 overflow) and queues before any byte goes out; the stream's
+  provider writes the role chunk at once, then loops inside one provider call: waits on the job (poll 2 ms), batches all
+  pending events into one write, checks the socket every poll interval, cancels on a failed write / closed socket /
+  releaser(false). Routes: /v1/chat/completions (+ /chat/completions), /v1/models, /health, /lk/stats.
+- bench/server/sse_bench.cpp: raw-socket client for the perf targets (stamps from the server as SSE comments).
+- Smoke test with curl: stream, non-stream, models, 404 shape; curl closing early was recorded as a cancel 0.96 ms after
+  the flag.

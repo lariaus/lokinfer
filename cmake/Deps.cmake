@@ -22,6 +22,22 @@ if(LOKINFER_BUILD_TESTS)
   list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
 endif()
 
+# cpp-httplib (single header) for tools/lokinfer_server.cpp (the OpenAI-compatible server; choice:
+# docs/impl-notes/lokinfer-server-s2.md). SOURCE_SUBDIR points nowhere so its own CMakeLists (OpenSSL / zlib probes,
+# tests) is never added: only the header is used.
+if(LOKINFER_BUILD_DEV_TOOLS AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  FetchContent_Declare(httplib
+    URL https://github.com/yhirose/cpp-httplib/archive/refs/tags/v0.72.0.tar.gz
+    URL_HASH SHA256=9de44ef21c61ed0ab09d2f3d3ee31fb3d51b7c2926c6da4623f409df8ba2f510
+    DOWNLOAD_EXTRACT_TIMESTAMP ON
+    SOURCE_SUBDIR lokinfer-header-only)
+  FetchContent_MakeAvailable(httplib)
+  add_library(lk_httplib INTERFACE)
+  target_include_directories(lk_httplib SYSTEM INTERFACE ${httplib_SOURCE_DIR})
+  # one write() per SSE event must leave at once: Nagle off (cpp-httplib's default is on)
+  target_compile_definitions(lk_httplib INTERFACE CPPHTTPLIB_TCP_NODELAY=true)
+endif()
+
 if(LOKINFER_BUILD_BENCH)
   set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
   set(BENCHMARK_ENABLE_GTEST_TESTS OFF CACHE BOOL "" FORCE)
