@@ -118,6 +118,33 @@ prefill + a few hundred decode tokens at ~10-20 ms), so 1 % >= 20 ms; we are at 
 shows otherwise: cache ids per special-token-delimited chunk (merges never cross a special token), keyed by the
 chunk's bytes.
 
+## HTTP library: keep cpp-httplib (decision, reversible)
+
+S2's open item: cpp-httplib ~90-135 us per kept-alive request vs 18 us raw RTT, headers and the role chunk in two
+writes ~50 us apart. Findings (research: cpp-httplib README / issues on keep-alive cost; its v0.72.0 source):
+- The CPU it spends per request is negligible (`sample(1)` above: threads blocked ~99 % of samples). The S2 number
+  was idle-machine wake-ups: under a hot back-to-back flood, request -> first byte is p50 23 us, -> role chunk 54 us.
+- Headers and the first chunk are two writes because `write_response` sends the headers before calling the content
+  provider; the client wakes twice (~30 us). The role chunk carries no text, so this is off the TTFT path (the first
+  content token comes after prefill, milliseconds later). Not worth a fork or a patch.
+- Per token: 2 allocations + 2 copies in `write_content_chunked` (above), < 1 us; the whole per-token path is within
+  0-8 us of the bare OS floor.
+- Idle keep-alive: cpp-httplib closes a connection idle for 5 s (`CPPHTTPLIB_KEEPALIVE_TIMEOUT_SECOND`); undici (pi's
+  HTTP client) drops idle sockets after 4 s itself, so a long tool run costs one reconnect (~0.4 ms) either way.
+- A custom kqueue server (research doc 6.3) would save < 10 us per token and ~30 us on the role chunk: not now.
+  Revisit only if S4/S5's real-model tables show the HTTP layer in TTFT / TPOT.
+
+## Generic HTTP worker for bench/e2e (research doc 7.4)
+
+`bench/e2e/workers/openai_http_worker.py` (README section "Servers through HTTP"): load / ids / prime / run / quit
+over any chat-completions server; kinds lokinfer / llama / mlx; optional `launch` (the worker starts and stops the
+server). Server hooks added for it (benchmark extensions, opt-in, invisible otherwise):
+- `POST /lk/ids`: a chat body -> its prompt ids (gate 1);
+- `lk_return_ids: true`: an SSE comment `: lk_output_ids 1,2,...` before `[DONE]` (gate 2, exact ids).
+Checked: tests/python/test_server_http_worker.py (protocol, stamps order, cold cached 0 / warm reuse, exact output ids,
+`launch`), and by hand against llama-server (stories260K, CPU): `ids` = prefilled count (46), cold cached 0, warm
+cached 45. Not yet wired into `run.py` / a "server" results section (needs the S4 real model to mean anything).
+
 ## Sources
 
 - llama.cpp streaming tool calls + partial-output salvage: https://github.com/ggml-org/llama.cpp/pull/12379
@@ -135,3 +162,6 @@ chunk's bytes.
 - llama.cpp server timings / template endpoints: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
 - Gemma 4 chat template and tokenizer: https://huggingface.co/google/gemma-4-26B-A4B-it (chat_template.jinja,
   tokenizer.json)
+- cpp-httplib keep-alive cost: https://github.com/yhirose/cpp-httplib (README, keep-alive parking),
+  https://github.com/yhirose/cpp-httplib/issues/707, https://github.com/yhirose/cpp-httplib/issues/424
+- llama-server keep-alive behavior: https://dev.to/homelabpm/llama-server-can-leave-a-keep-alive-connection-unread-until-another-closes-i71

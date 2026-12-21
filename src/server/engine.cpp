@@ -181,6 +181,10 @@ void ServeEngine::run(const std::shared_ptr<Job>& jp) {
     }
     const bool isStop = !job.ignoreEos && std::find(info.stopIds.begin(), info.stopIds.end(), id) != info.stopIds.end();
     if (isStop) return true;  // the slot ends with finish Eos
+    if (job.returnIds) {
+      std::lock_guard<std::mutex> lk(job.mu);
+      job.outputIds.push_back(id);
+    }
     parser.push(id, evs);
     route(evs);
     post(job, outEvs);

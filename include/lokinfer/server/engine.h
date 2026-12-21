@@ -84,6 +84,7 @@ struct Job {
   int topK = -1;
   std::optional<uint64_t> seed;
   std::string user;  // slot-affinity key
+  bool returnIds = false;  // record the generated ids in outputIds (request extension lk_return_ids, E2E gates)
 
   std::atomic<bool> cancel{false};
   std::atomic<uint64_t> cancelNs{0};  // when the HTTP side set `cancel` (nowNs)
@@ -96,6 +97,7 @@ struct Job {
     uint64_t ns = 0;  // engine-side time the event was produced (nowNs)
   };
   std::vector<Out> events;  // not yet taken by the HTTP side
+  std::vector<int32_t> outputIds;  // returnIds: every generated id (stop ids excluded); read once `done`
   bool started = false;     // the engine picked the job (prefill begins)
   bool done = false;
   bool cancelled = false;   // ended by `cancel`

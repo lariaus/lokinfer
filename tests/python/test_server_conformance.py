@@ -418,3 +418,26 @@ def test_reasoning_key_option():
         assert s.chat(user("think"))[1]["choices"][0]["message"]["reasoning"] == "Six times seven."
     finally:
         s.close()
+
+
+# --- benchmark extensions (bench/e2e/workers/openai_http_worker.py) ------------------------------------------------
+
+def test_lk_ids_matches_usage_prompt_tokens(srv):
+    req = user("hello ids")
+    status, body, _ = srv.request("POST", "/lk/ids", req)
+    assert status == 200 and isinstance(body["ids"], list) and body["ids"]
+    _, r, _ = srv.chat(req)
+    assert r["usage"]["prompt_tokens"] == len(body["ids"])
+
+
+def test_lk_return_ids_comment_before_done(srv):
+    raw = srv.stream_raw({**user("weather in Paris?"), "lk_return_ids": True, "max_tokens": 12,
+                          "stream_options": {"include_usage": True}})
+    lines = [line for line in raw.split("\n") if line.startswith(": lk_output_ids ")]
+    assert len(lines) == 1
+    assert raw.index(": lk_output_ids ") < raw.index("data: [DONE]")
+    ids = [int(x) for x in lines[0][len(": lk_output_ids "):].split(",") if x]
+    usage = [json.loads(line[6:]) for line in raw.split("\n")
+             if line.startswith("data: {") and '"usage":{' in line][-1]["usage"]
+    assert len(ids) == usage["completion_tokens"] > 0
+    assert ": lk_output_ids" not in srv.stream_raw(user("weather in Paris?"))  # only when asked

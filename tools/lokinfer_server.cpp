@@ -5,7 +5,8 @@
 //   lokinfer-server --mock tests/data/server/pi_loop.json --port 8080
 //
 // Routes: POST /v1/chat/completions (stream and non-stream), GET /v1/models, GET /health, GET /lk/stats (queue, slots,
-// recent cancellations with their stamps). Binds 127.0.0.1 by default. stdout: one ready line
+// recent cancellations with their stamps, allocation count), POST /lk/ids (a chat body -> its prompt ids). Request
+// extensions (benchmarks): lk_stamps (": lk_t" event stamps), lk_return_ids (": lk_output_ids" before [DONE]). Binds 127.0.0.1 by default. stdout: one ready line
 // "lokinfer-server listening on http://HOST:PORT" (port 0 picks a free port); logs go to stderr. Exit 2: bad arguments.
 #include <signal.h>
 
@@ -269,6 +270,7 @@ struct Server {
     job->topK = cr.topK;
     job->seed = cr.seed;
     job->user = cr.user;
+    job->returnIds = (*body)["lk_return_ids"].kind == json::Value::Kind::Bool && (*body)["lk_return_ids"].boolean;
     if (!engine->submit(job)) {
       ApiError e;
       e.status = 503;
@@ -345,6 +347,14 @@ struct Server {
               } else if (!job->cancelled) {
                 appendFinishChunk(rc, job->finish, buf);
                 if (includeUsage) appendUsageChunk(rc, job->usage, buf);
+                if (job->returnIds) {  // an SSE comment: invisible to clients that did not ask
+                  buf += ": lk_output_ids ";
+                  for (size_t i = 0; i < job->outputIds.size(); ++i) {
+                    if (i) buf += ',';
+                    buf += std::to_string(job->outputIds[i]);
+                  }
+                  buf += "\n";
+                }
                 buf += kDone;
               }
             }
@@ -362,6 +372,23 @@ struct Server {
         [job](bool success) {  // the stream ended (or never started): a running job must not outlive it
           if (!success) cancelJob(*job);
         });
+  }
+
+  // POST /lk/ids: a chat request body -> {"ids": [...]}, the prompt ids the server would prefill (E2E gate 1).
+  void ids(const httplib::Request& req, httplib::Response& res) {
+    auto body = json::parse(req.body);
+    if (!body.isOk()) return sendError(res, badRequest("invalid JSON body: " + body.status().message()));
+    ChatRequest cr;
+    if (auto e = parseChatRequest(*body, cr)) return sendError(res, *e);
+    auto ids = model->renderIds(cr.messages, cr.tools, cr.templateKwargs);
+    if (!ids.isOk()) return sendError(res, badRequest("chat template: " + ids.status().message(), "messages"));
+    std::string o = "{\"ids\":[";
+    for (size_t i = 0; i < ids->size(); ++i) {
+      if (i) o += ',';
+      o += std::to_string((*ids)[i]);
+    }
+    o += "]}";
+    res.set_content(o, "application/json");
   }
 
   std::string statsJson() const {
@@ -448,6 +475,7 @@ int main(int argc, char** argv) {
   http.Get("/health", [&](const httplib::Request&, httplib::Response& res) {
     res.set_content("{\"status\":\"ok\"}", "application/json");
   });
+  http.Post("/lk/ids", [&](const httplib::Request& req, httplib::Response& res) { srv.ids(req, res); });
   http.Get("/lk/stats", [&](const httplib::Request&, httplib::Response& res) {
     res.set_content(srv.statsJson(), "application/json");
   });

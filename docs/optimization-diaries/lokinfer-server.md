@@ -135,3 +135,9 @@ coding agent sees no server overhead. Research and design: docs/impl-notes/lokin
   100k 19.0 ms. Goldens for 4 tokenizer families + 58 template cases + before / after differential: identical.
 - Gotcha: the first differential "failed" because the corpus included tokenizer.cpp, which I was editing: froze copies.
 - No segment cache (1 % of a ~2 s warm turn is 20 ms).
+
+## 2026-12-21 · S3.5 HTTP layer decision + generic HTTP worker (16:00-16:15)
+- cpp-httplib: per-request CPU negligible, the two-write role chunk is off the TTFT path: kept (notes).
+- `bench/e2e/workers/openai_http_worker.py` + server hooks `/lk/ids`, `lk_return_ids`. Gotcha: llama-server's
+  `/tokenize` of a rendered prompt needs `add_special` true (BOS) to equal what it prefills (45 vs 46 ids).
+- Conformance 37 / 37 (2 new), worker tests 2 / 2.

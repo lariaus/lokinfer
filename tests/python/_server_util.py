@@ -77,6 +77,15 @@ class Server:
         c.close()
         return r.status, events, dict(r.getheaders())
 
+    def stream_raw(self, body: dict) -> str:
+        """A streaming request's whole decoded body (SSE comments included)."""
+        c = self.conn()
+        c.request("POST", "/v1/chat/completions", body=json.dumps({**body, "stream": True}),
+                  headers={"Content-Type": "application/json"})
+        raw = c.getresponse().read().decode("utf-8")
+        c.close()
+        return raw
+
     def stats(self) -> dict:
         return self.request("GET", "/lk/stats")[1]
 

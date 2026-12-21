@@ -86,6 +86,18 @@ Errors: `{"error": "message"}` on the reply line; the orchestrator records nothi
 Derived by the orchestrator, identically for every engine: `ttft_ms = (t_first_emit - t_submit) / 1e6`,
 `tpot_ms = (t_last_emit - t_first_emit) / 1e6 / (n_out - 1)`.
 
+### Servers through HTTP (`workers/openai_http_worker.py`)
+
+One generic worker drives any OpenAI-compatible chat server with the same protocol, so lokinfer-server, llama-server
+and mlx_lm.server are configurations of one client (knobs `{"kind": "lokinfer" | "llama" | "mlx", "url",
+"served_model", "launch": [argv] (optional)}`; stdlib only). `t_submit` is stamped right before the request bytes are
+written on a kept-alive connection (render + tokenize run inside the server, inside TTFT). Cold = `cache_prompt: false`
+(lokinfer-server, llama-server; mlx_lm.server has no per-request switch: `cold_supported` false). Prompt ids:
+lokinfer-server `POST /lk/ids`, llama-server `/apply-template` + `/tokenize` (add_special, parse_special); output ids:
+lokinfer-server's `lk_return_ids` extension (exact), llama-server `/tokenize` of the text (`output_ids_exact` false).
+Server rows are a separate results section, never mixed with the in-process engine rows; not wired into `run.py`'s
+engine list yet (docs/impl-notes/lokinfer-server-s3.md). Test: tests/python/test_server_http_worker.py.
+
 ## Assertions (a row is recorded only if all pass)
 
 1. `ids` equals the scenario's stored `prompt_ids` (once per engine x scenario, untimed).
