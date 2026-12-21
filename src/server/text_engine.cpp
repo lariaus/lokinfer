@@ -3,6 +3,7 @@
 
 #include <cstdlib>
 #include <fstream>
+#include <random>
 
 #include "lokinfer/text/options.h"
 #include "lokinfer/text/reasoning.h"
@@ -98,7 +99,10 @@ void PipelineSlot::begin(const SlotRequest& req) {
   if (req.topP >= 0) g.sampling.topP = req.topP;
   if (req.minP >= 0) g.sampling.minP = req.minP;
   if (req.topK >= 0) g.sampling.topK = req.topK;
+  // no seed: a fresh one per request (OpenAI semantics, llama-server's default seed -1): an agent's retry of the same
+  // context must not get the same sampled reply (the folder's fixed seed made every identical request identical)
   if (req.seed) g.sampling.seed = *req.seed;
+  else g.sampling.seed = std::random_device{}() ^ (static_cast<uint64_t>(std::random_device{}()) << 32);
   g.cancel = req.cancel;
   g.onToken = req.onToken;
   auto gen = session_.begin(g);

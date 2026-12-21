@@ -215,8 +215,9 @@ class Session {
   const std::vector<int32_t>& cachedIds() const;
   // Makes this session's cache the first n cached positions of `src` (a session of the same model): a server's new
   // conversation that shares a prefix with another slot (a coding agent's system prompt + tools) starts from it
-  // instead of prefilling it (host copies of the K / V rows: shared memory). Linear KV groups and text positions only;
-  // returns the positions copied (0: ring / state groups, another model, or nothing to copy). The source's rows
+  // instead of prefilling it (host copies of the K / V rows: shared memory). Linear and ring KV groups (a ring: the
+  // rows continuing at n reads, when the source still holds them: the in-place reuse rule), text positions only;
+  // returns the positions copied (0: state groups, another model, or nothing to copy). The source's rows
   // [0, n) are complete (cachedIds only lists finished positions), so a source that is generating can be copied.
   size_t copyPrefixFrom(const Session& src, size_t n);
 

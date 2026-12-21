@@ -314,7 +314,12 @@ void ServeEngine::loop() {
     {
       std::unique_lock<std::mutex> lk(mu_);
       cv_.wait(lk, [&] { return stop_ || !queue_.empty() || !active_.empty(); });
-      if (stop_ && queue_.empty() && active_.empty()) return;
+      if (stop_ && queue_.empty() && active_.empty()) {
+        // finish the slots' GPU work on this thread: the GPU context's autorelease pool belongs to the thread that
+        // opened it (draining it later from the main thread, after this one exited, corrupts the pool at exit)
+        for (auto& sl : slots_) sl->reset();
+        return;
+      }
       if (stop_)
         for (auto& a : active_) a->job->cancel.store(true);  // shutting down: running jobs end at their next step
     }

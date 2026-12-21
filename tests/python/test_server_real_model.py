@@ -30,6 +30,10 @@ pytestmark = [pytest.mark.local_only,
               pytest.mark.skipif(server_binary() is None, reason="lokinfer-server is not built")]
 
 OSL = 48
+# a continuation re-renders the previous generation prompt's tail differently: Llama 3 1 id, Gemma 4 with thinking off
+# 4 (the prefilled empty thought block <|channel>thought\n<channel|> is not part of the assistant turn in history); the
+# engine's warm rule allows the same (EngineOptions::warmTailIds)
+WARM_TAIL = 4
 
 
 class Ref:
@@ -54,18 +58,65 @@ class Ref:
         self.p.wait(timeout=60)
 
 
-@pytest.fixture(scope="module")
-def ref():
-    r = Ref()
-    yield r
-    r.close()
+class Exclusive:
+    """The server and the reference worker never hold the model at the same time: a 26B (14.6 GB of GPU-resident
+    weights) twice exceeds the GPU working set on a 32 GB Mac (the second one's warm-up then fails with a GPU timeout).
+    srv / ref are proxies: using one stops the other (a test therefore runs its server requests, then its reference
+    requests; a server restart loses its slots' caches)."""
+
+    def __init__(self):
+        self.s = self.r = None
+
+    def server(self, *args):
+        self.stop()
+        self.s = Server("--model", MODEL, "--slots", "2", *args)
+        return self.s
+
+    def stop(self):
+        if self.s is not None:
+            self.s.close()
+            self.s = None
+        if self.r is not None:
+            self.r.close()
+            self.r = None
+
+
+class _SrvProxy:
+    def __init__(self, ex):
+        self.ex = ex
+
+    def __getattr__(self, name):
+        if self.ex.s is None:
+            self.ex.server()
+        return getattr(self.ex.s, name)
+
+
+class _RefProxy:
+    def __init__(self, ex):
+        self.ex = ex
+
+    def ask(self, q):
+        if self.ex.r is None:
+            self.ex.stop()
+            self.ex.r = Ref()
+        return self.ex.r.ask(q)
 
 
 @pytest.fixture(scope="module")
-def srv():
-    s = Server("--model", MODEL, "--slots", "2")
-    yield s
-    s.close()
+def ex():
+    e = Exclusive()
+    yield e
+    e.stop()
+
+
+@pytest.fixture(scope="module")
+def ref(ex):
+    return _RefProxy(ex)
+
+
+@pytest.fixture(scope="module")
+def srv(ex):
+    return _SrvProxy(ex)
 
 
 def scenarios():
@@ -151,12 +202,12 @@ def test_warm_turn_equals_cold_and_reuses_prefix(srv, ref):
     t2 = t1 + [{"role": "assistant", "content": a1}, {"role": "user", "content": "Now one about the mountains."}]
     _, ids_warm, u2, _ = stream_ids(srv, body(t2, kw, temperature=0, max_tokens=OSL, ignore_eos=True, user="warm-test"))
     cached = u2["prompt_tokens_details"]["cached_tokens"]
-    assert cached >= u1["prompt_tokens"] - 1, (cached, u1)
+    assert cached >= u1["prompt_tokens"] - WARM_TAIL, (cached, u1)
     want = ref.ask({"cmd": "run", "messages": t2, "kwargs": kw, "osl": OSL, "cold": True})
     assert ids_warm == want["output_ids"]
 
 
-def test_shared_system_prompt_copied_into_a_free_slot(ref):
+def test_shared_system_prompt_copied_into_a_free_slot(ex, ref):
     """S5 slot rule on the real KV: a second conversation that shares only the system prompt goes to the free slot with
     the prompt's K / V rows copied from the first one (no prefill of it) and generates exactly what the pipeline does
     when it reuses that prefix in place (the same rows, the same tail chunk; a cold prefill of the whole prompt is
@@ -164,23 +215,20 @@ def test_shared_system_prompt_copied_into_a_free_slot(ref):
     the first conversation's slot keeps its whole turn."""
     kw = {"date_string": "26 Jul 2024"}
     sysmsg = {"role": "system", "content": "You are a careful assistant for a software team. " * 40}
-    s = Server("--model", MODEL, "--slots", "2")
-    try:
-        ta = [sysmsg, {"role": "user", "content": "Describe a red apple in one sentence."}]
-        a1, _, ua, _ = stream_ids(s, body(ta, kw, temperature=0, max_tokens=24))
-        tb = [sysmsg, {"role": "user", "content": "Describe a green pear in one sentence."}]
-        _, ids_b, ub, _ = stream_ids(s, body(tb, kw, temperature=0, max_tokens=OSL, ignore_eos=True))
-        cached_b = ub["prompt_tokens_details"]["cached_tokens"]
-        assert cached_b >= 400, ub  # the shared system prompt (~450 ids) came from A's slot
-        ref.ask({"cmd": "run", "messages": ta, "kwargs": kw, "osl": 24, "cold": True})
-        want = ref.ask({"cmd": "run", "messages": tb, "kwargs": kw, "osl": OSL, "cold": False})
-        assert want["cached_tokens"] == cached_b
-        assert ids_b == want["output_ids"]
-        ta2 = ta + [{"role": "assistant", "content": a1}, {"role": "user", "content": "And its taste?"}]
-        _, _, ua2, _ = stream_ids(s, body(ta2, kw, temperature=0, max_tokens=8))
-        assert ua2["prompt_tokens_details"]["cached_tokens"] >= ua["prompt_tokens"] - 1, (ua2, ua)
-    finally:
-        s.close()
+    s = ex.server()  # a fresh server: both slots empty
+    ta = [sysmsg, {"role": "user", "content": "Describe a red apple in one sentence."}]
+    a1, _, ua, _ = stream_ids(s, body(ta, kw, temperature=0, max_tokens=24))
+    tb = [sysmsg, {"role": "user", "content": "Describe a green pear in one sentence."}]
+    _, ids_b, ub, _ = stream_ids(s, body(tb, kw, temperature=0, max_tokens=OSL, ignore_eos=True))
+    cached_b = ub["prompt_tokens_details"]["cached_tokens"]
+    assert cached_b >= 400, ub  # the shared system prompt (~450 ids) came from A's slot
+    ta2 = ta + [{"role": "assistant", "content": a1}, {"role": "user", "content": "And its taste?"}]
+    _, _, ua2, _ = stream_ids(s, body(ta2, kw, temperature=0, max_tokens=8))
+    assert ua2["prompt_tokens_details"]["cached_tokens"] >= ua["prompt_tokens"] - WARM_TAIL, (ua2, ua)
+    ref.ask({"cmd": "run", "messages": ta, "kwargs": kw, "osl": 24, "cold": True})
+    want = ref.ask({"cmd": "run", "messages": tb, "kwargs": kw, "osl": OSL, "cold": False})
+    assert want["cached_tokens"] == cached_b
+    assert ids_b == want["output_ids"]
 
 
 def test_concurrent_greedy_streams_equal_single_streams(srv):
@@ -201,8 +249,16 @@ def test_concurrent_greedy_streams_equal_single_streams(srv):
         t.start()
     for t in th:
         t.join()
-    assert got[0] == alone[0]
-    assert got[1] == alone[1]
+    if MODEL.startswith("llama-3"):  # the f16 few-row GEMMs keep each row's sums: batch-invariant
+        assert got[0] == alone[0]
+        assert got[1] == alone[1]
+        return
+    # Gemma 4 26B decode_b2 is not batch-invariant (the Q4_0 few-row GEMM and the T = 2 MoE grids sum in another
+    # order, as llama.cpp / vLLM batches): a stream may split from the request alone at a near-tie; both complete
+    div = [next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), None) for a, b in zip(got, alone)]
+    print(f"concurrent vs alone: first divergence {div}")
+    assert all(len(g) == 96 for g in got)
+    assert all(d is None or d >= 16 for d in div), div
 
 
 TOOLS = [{"type": "function", "function": {
@@ -228,17 +284,23 @@ def test_tool_call_round_trip(srv):
               body=json.dumps(body(msgs, kw, tools=TOOLS, temperature=0, max_tokens=128, stream=True)),
               headers={"Content-Type": "application/json"})
     resp = c.getresponse()
-    name, sargs, finish = "", "", None
+    name, sargs, finish, deltas = "", "", None, []
     for ev in iter_sse(resp):
         if ev == "[DONE]":
             break
         for choice in json.loads(ev).get("choices") or []:
             for tc in (choice.get("delta") or {}).get("tool_calls") or []:
+                deltas.append(tc)
                 name += (tc.get("function") or {}).get("name") or ""
                 sargs += (tc.get("function") or {}).get("arguments") or ""
             finish = choice.get("finish_reason") or finish
     c.close()
     assert name == "get_weather" and json.loads(sargs) == args and finish == "tool_calls"
+    # whole: the call is held until it closes (S3 Option B), then sent as its OpenAI deltas back to back: the first one
+    # with the id and the name, then the complete arguments (asserted above: their concatenation parses)
+    first = deltas[0]
+    assert first.get("id") and first["function"]["name"] == "get_weather", deltas
+    assert all(not d.get("id") and not (d.get("function") or {}).get("name") for d in deltas[1:]), deltas
     # the tool result goes back; the model answers in text
     msgs2 = msgs + [ch["message"], {"role": "tool", "tool_call_id": calls[0]["id"],
                                     "content": json.dumps({"city": args.get("city", "Paris"), "temp_c": 21})}]
@@ -254,6 +316,22 @@ def test_tool_call_round_trip(srv):
     st, r3, _ = srv.chat(body([{"role": "user", "content": 'Reply with exactly this JSON: {"name": "x", "parameters": {}}'}],
                               kw, temperature=0, max_tokens=32))
     assert st == 200 and r3["choices"][0]["finish_reason"] != "tool_calls"
+
+
+def test_thinking_honored_via_chat_template_kwargs(srv):
+    """A reasoning model (manifest "reasoning"): thinking stays off by default (the template's default) and
+    chat_template_kwargs {"enable_thinking": true} turns it on: the thoughts come back as reasoning_content."""
+    man = json.loads((MODEL_DIR / "manifest.json").read_text())
+    if not man.get("reasoning"):
+        pytest.skip("not a reasoning model")
+    msgs = [{"role": "user", "content": "Is 391 a prime number? Answer yes or no."}]
+    st, off, _ = srv.chat(body(msgs, {}, temperature=0, max_tokens=64))
+    assert st == 200 and not off["choices"][0]["message"].get("reasoning_content"), off
+    st, on, _ = srv.chat(body(msgs, {"enable_thinking": True}, temperature=0, max_tokens=512))
+    assert st == 200, on
+    m = on["choices"][0]["message"]
+    print(f"thinking on: {len(m.get('reasoning_content') or '')} chars of reasoning, content {m.get('content')!r}")
+    assert m.get("reasoning_content"), m
 
 
 def test_cancel_frees_slot(srv):

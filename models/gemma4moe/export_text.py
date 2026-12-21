@@ -8,7 +8,8 @@ As models/gemma4/export_text.py (same tokenizer, template, reasoning markers and
 linear]; weights referenced in the fold (models/text_export.py). Graphs (GPU, opt variant, mac-gpu runtime options
 baked in): prefill = the general graph (ids i64[T] -> f32[1, V] soft-capped logits of the last row), prefill_kv = the
 same without the head (non-final chunks), decode = the T = 1 graph (the dense MLP fused into the experts' grids) with
-token in / token out (i64[1] read on the GPU -> argmax).
+token in / token out (i64[1] read on the GPU -> argmax); decode_b2 = that step for 2 sessions as one forward
+(lokinfer-server's batched slots, model.build_decode_batch).
 Default OUT_DIR: ~/.cache/lokinfer/models/gemma-4-26b-a4b-it-qat-q4_0.
 """
 import argparse
@@ -22,6 +23,7 @@ sys.path.insert(0, str(ROOT))
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
 MODEL_ID = "gemma-4-26b-a4b-it-qat-q4_0"
+BATCH_DECODE = (2,)  # decode_b<N>.gpu graphs for lokinfer-server's concurrent slots
 
 
 def model_file(name: str) -> str:
@@ -60,6 +62,10 @@ def export(out: Path | None = None) -> Path:
                      ("decode.gpu", {"decode": True, "token_io": True})):
         g = M._build_opt_graph(sd, dict(opts), **kw)
         graphs[name] = X.write_graph(g, name, out, ranges, stats, "gemma4moe")
+        del g
+    for nb in BATCH_DECODE:  # lokinfer-server: the decode step of nb slots as one forward (Generation::stepBatch)
+        g = M.build_decode_batch(sd, nb, dict(opts))
+        graphs[f"decode_b{nb}.gpu"] = X.write_graph(g, f"decode_b{nb}.gpu", out, ranges, stats, "gemma4moe")
         del g
 
     eos = gcfg.get("eos_token_id")

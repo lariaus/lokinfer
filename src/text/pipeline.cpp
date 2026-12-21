@@ -360,7 +360,7 @@ Expected<std::shared_ptr<TextModel>> TextModel::load(const std::string& dir, con
   for (int nb = 2; nb <= 8; ++nb) {
     const json::Value& g = m.man["graphs"]["decode_b" + std::to_string(nb) + ".gpu"];
     if (!g.isObject()) continue;
-    if (m.kv.size() != 1 || m.hasState) return Status::error("decode_b" + std::to_string(nb) + ": one linear KV group only");
+    if (m.hasState) return Status::error("decode_b" + std::to_string(nb) + ": no state KV groups");
     auto e = loadGraph(dir, g, opts.settings);
     if (!e) return Status::error("decode_b" + std::to_string(nb) + " graph: " + e.status().message());
     if (m.decodeB.size() <= static_cast<size_t>(nb)) m.decodeB.resize(static_cast<size_t>(nb) + 1);
@@ -536,25 +536,38 @@ size_t Session::copyPrefixFrom(const Session& src, size_t n) {
   if (&s == &o || s.model != o.model) return 0;
   const TextModel::Impl& m = s.model->impl();
   if (m.hasState) return 0;
-  for (const auto& g : m.kv)
-    if (g.state || g.rows != 0) return 0;
+  std::vector<KvRing> rings;
+  for (const auto& g : m.kv) {
+    if (g.state) return 0;
+    rings.push_back({g.rows, g.window});
+  }
   n = std::min(n, o.kvIds.size());
   for (size_t i = 0; i < n && i < o.kvKeys.size(); ++i)
     if (o.kvKeys[i] != 0) {  // media positions: not copied (their keys would have to follow)
       n = i;
       break;
     }
+  // a ring group must still hold what continuing at n reads (the in-place reuse rule on the source's cache)
+  n = ringReusablePrefix(n, o.kvIds.size(), rings);
   if (n == 0 || o.kv.size() != m.kv.size()) return 0;
   s.drain();  // a discarded step of this session's last request may still write its rows
   if (!s.ensureBuffers().isOk()) return 0;
-  // [layers, 2, ctx, width] per group: 2 x layers planes, rows [0, n) of each
+  // [layers, 2, rows, width] per group (rows = ctx when linear): 2 x layers planes; linear: rows [0, n) of each; ring:
+  // positions max(0, n - rows) .. n - 1 at row p % rows (at most two runs), what the source holds of them (checked)
   for (size_t gi = 0; gi < m.kv.size(); ++gi) {
     const auto& g = m.kv[gi];
-    const size_t es = g.dtype == DType::F32 ? 4 : 2, row = static_cast<size_t>(g.width) * es,
-                 plane = static_cast<size_t>(m.ctx) * row;
+    const size_t rows = g.rows > 0 ? static_cast<size_t>(g.rows) : static_cast<size_t>(m.ctx);
+    const size_t es = g.dtype == DType::F32 ? 4 : 2, row = static_cast<size_t>(g.width) * es, plane = rows * row;
+    const size_t lo = n > rows ? n - rows : 0;
     auto* d = static_cast<char*>(s.kv[gi]->data);
     const auto* f = static_cast<const char*>(o.kv[gi]->data);
-    for (size_t p = 0; p < static_cast<size_t>(2 * g.layers); ++p) std::memcpy(d + p * plane, f + p * plane, n * row);
+    for (size_t p = 0; p < static_cast<size_t>(2 * g.layers); ++p) {
+      for (size_t q = lo; q < n;) {  // a run of positions q .. e - 1 on consecutive rows
+        const size_t r = q % rows, e = std::min(n, q + (rows - r));
+        std::memcpy(d + p * plane + r * row, f + p * plane + r * row, (e - q) * row);
+        q = e;
+      }
+    }
   }
   s.kvIds.assign(o.kvIds.begin(), o.kvIds.begin() + static_cast<std::ptrdiff_t>(n));
   s.kvKeys.clear();
