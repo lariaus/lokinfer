@@ -2467,6 +2467,9 @@ struct Q8Psos {
   // f16.q80_hy "MxNxK:F:S,..." (2026-12-21): exact aligned shapes run the DP + split-K hybrid lk_q80_gemm_hy_64x64 (F
   // whole-K tile rows, the other tile rows in S K slices + a reduce over those rows)
   MTL::ComputePipelineState* hy = nullptr;
+  // f16.q80_hy2 1 (2026-12-21): the hybrid as two barrier-free dispatches (whole-K tiles, split tail tiles), 67 / 68 GPRs
+  MTL::ComputePipelineState* hyFull = nullptr;
+  MTL::ComputePipelineState* hyTail = nullptr;
   std::vector<std::array<int, 5>> hyShapes;
   int skDirN = 0, skDirRows = 0;  // f16.q8_splitk_direct "MAXN:MINROWS": N <= MAXN, M >= MINROWS never split K
   bool overlap = false;  // f16.q8_overlap: direct-path calls declare their f16 scratch idle (KernelEntry::scratchIdle)
@@ -2801,6 +2804,10 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
         s->hyShapes.push_back(r);
       }
       if (st.isOk() && !(s->hy = pc.gpu->pipeline("lk_q80_gemm_hy_64x64"))) st = Status::error("missing lk_q80_gemm_hy_64x64");
+      if (st.isOk() && kernelSetting(pc, "f16.q80_hy2", "0") == "1" &&
+          (!(s->hyFull = pc.gpu->pipeline("lk_q80_gemm_hy_full_64x64")) ||
+           !(s->hyTail = pc.gpu->pipeline("lk_q80_gemm_hy_tail_64x64"))))
+        st = Status::error("missing lk_q80_gemm_hy_full_64x64 / lk_q80_gemm_hy_tail_64x64");
     }
     if (st.isOk() && q80 && !hd && kernelSetting(pc, "f16.q80_pt32", "0") == "1" &&
         !(s->pt32 = pc.gpu->pipeline("lk_q80_gemm_pt_64x32_ln")))
@@ -2989,7 +2996,14 @@ bool encodeGemmQ8Sk(GpuContext& g, const Q8Psos& s, const BufRef& x, const BufRe
     g.bind(5, static_cast<MTL::Buffer*>(r0.mtlBuffer), r0.offset);
     g.bind(6, s.skBuf, 0);
     g.bindParams(7, &p, sizeof p);
-    g.dispatchThreadgroups(s.hy, u32(tn * F + tn * tail * S), 1, 1, 128, 1, 1);
+    if (s.hyFull && F > 0) {  // f16.q80_hy2: disjoint outputs (out rows < 64 F vs the partials), no barrier between
+      g.dispatchThreadgroups(s.hyFull, u32(tn * F), 1, 1, 128, 1, 1);
+      g.setNextBarrier(false);
+      g.beginDispatch();
+      g.dispatchThreadgroups(s.hyTail, u32(tn), u32(tail), u32(S), 128, 1, 1);
+    } else {
+      g.dispatchThreadgroups(s.hy, u32(tn * F + tn * tail * S), 1, 1, 128, 1, 1);
+    }
     g.addWork(2.0 * m * n * k);
     const size_t off = size_t(F) * 64 * size_t(n) * 2;  // the tail rows of out / res
     const uint32_t r[4] = {u32(tail * 64) * u32(n), u32(S), res ? 1u : 0u, act};

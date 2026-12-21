@@ -7255,6 +7255,49 @@ struct LkQ80HyParams {
   threadgroup_barrier(mem_flags::mem_none);
   acc.store_result(P + pof, p->N);  // whole 64 x 64 tiles (M, N % 64 == 0)
 }
+// Two-dispatch form of the hybrid (f16.q80_hy2 1, 2026-12-21): the whole-K tiles and the K-sliced tail tiles as separate
+// kernels with no barrier between them (disjoint outputs), so neither carries the other branch's registers (67 / 68
+// GPRs instead of 69: 6 tiles per core).
+[[kernel, max_total_threads_per_threadgroup(128)]] void lk_q80_gemm_hy_full_64x64(
+    const device half* A [[buffer(0)]], const device uchar* q [[buffer(1)]], const device half* sc [[buffer(2)]],
+    const device half* bi [[buffer(3)]], device half* D [[buffer(4)]], const device half* R [[buffer(5)]],
+    device float* P [[buffer(6)]], const constant LkQ80HyParams* p [[buffer(7)]],
+    uint lane [[thread_index_in_simdgroup]], uint sgi [[simdgroup_index_in_threadgroup]],
+    uint3 tid [[threadgroup_position_in_grid]]) {
+  threadgroup half As[LkQ80PtGk::tgp_mem_size_a];
+  threadgroup half Bt[32 * 72];
+  const int tn = p->tiles_n, nfull = tn * p->full_rows, id = int(tid.x);
+  if (id < nfull) {
+    using MMA = lkm::BlockMMA<half, half, 64, 64, 32, 2, 2, false, false, LkQ80PtGk::lda_tgp, 72, float>;
+    const int c_row = (id / tn) * 64, c_col = (id % tn) * 64;
+    const uint dof = uint(c_row) * uint(p->ldd) + uint(c_col), rof = uint(c_row) * uint(p->ldr) + uint(c_col);
+    thread MMA acc(sgi, lane);
+    lk_q80_pt_loop_ln(A, uint(c_row) * uint(p->lda), p->lda, q, sc, c_col, p->K, 0, p->k_iters, As, Bt, acc, sgi, lane);
+    threadgroup_barrier(mem_flags::mem_none);
+    if (p->has_res) LkoResEpi<half>::run(acc, R + rof, p->ldr, short2(64, 64));
+    if (p->act == 2) acc.apply_epilogue(LkoRelu2c());
+    acc.store_result(D + dof, p->ldd);
+    return;
+  }
+}
+[[kernel, max_total_threads_per_threadgroup(128)]] void lk_q80_gemm_hy_tail_64x64(
+    const device half* A [[buffer(0)]], const device uchar* q [[buffer(1)]], const device half* sc [[buffer(2)]],
+    const device half* bi [[buffer(3)]], device half* D [[buffer(4)]], const device half* R [[buffer(5)]],
+    device float* P [[buffer(6)]], const constant LkQ80HyParams* p [[buffer(7)]],
+    uint lane [[thread_index_in_simdgroup]], uint sgi [[simdgroup_index_in_threadgroup]],
+    uint3 tid [[threadgroup_position_in_grid]]) {
+  threadgroup half As[LkQ80PtGk::tgp_mem_size_a];
+  threadgroup half Bt[32 * 72];
+  using MMAf = lkm::BlockMMA<half, float, 64, 64, 32, 2, 2, false, false, LkQ80PtGk::lda_tgp, 72, float>;
+  // grid (tiles_n, tail rows, S): no index divisions
+  const int slice = int(tid.z), r = int(tid.y), c_col = int(tid.x) * 64, c_row = (p->full_rows + r) * 64;
+  const int b = slice * p->k_iters / p->S, iters = (slice + 1) * p->k_iters / p->S - b;
+  const uint pof = (uint(slice) * uint(p->M - p->full_rows * 64) + uint(r * 64)) * uint(p->N) + uint(c_col);
+  thread MMAf acc(sgi, lane);
+  lk_q80_pt_loop_ln(A, uint(c_row) * uint(p->lda), p->lda, q, sc, c_col, p->K, b * 32, iters, As, Bt, acc, sgi, lane);
+  threadgroup_barrier(mem_flags::mem_none);
+  acc.store_result(P + pof, p->N);  // whole 64 x 64 tiles (M, N % 64 == 0)
+}
 template [[host_name("lk_q80_gemm_sk_64x64x32_2x2")]] [[kernel]] void lk_q8_gemm_sk<64, 64, 32, 2, 2, 80>(
     const device half*, const device uchar*, const device half*, const device half*, device float*,
     const constant LkF16oSkParams*, uint, uint, uint3);

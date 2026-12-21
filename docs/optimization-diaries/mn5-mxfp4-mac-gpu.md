@@ -634,3 +634,15 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
   MMAs; same 1844 / 1010 instructions): dsa 1024 3141 -> 3227 us, shexp_up 1024 2787 -> 2862, latent_up 1024 538 ->
   556, latent_down 512 260 -> 270, both orders (+3 %). The fences help here (the grouped experts' mma_rows gain does
   not transfer). Deleted.
+- Hybrid register peak (10:44-10:50): lk_q80_gemm_hy_64x64 runs at 69 GPRs (704 threads per core) while the lean tiles
+  sit at 67-68 (768). Removing the float-partials tail branch gives 67, so the two branches' live ranges add up;
+  recomputing the partials offset after the K loop does not help (69). Split into two kernels dispatched back to back
+  with no barrier (outputs disjoint: half rows < 64 F vs the partials buffer; the reduce keeps its barrier):
+  lk_q80_gemm_hy_full_64x64 67 GPRs, lk_q80_gemm_hy_tail_64x64 on a (tiles_n, tail rows, S) grid 67 (69 with the
+  flat-index divisions). Option f16.q80_hy2 1; Metal runs barrier-free dispatches of one encoder concurrently, so the
+  tail tiles still fill the full tiles' last wave.
+- Won (10:50-10:59): f16.q80_hy2 on every hybrid cell, both orders, both harnesses: gdp_out 512 / 1024 vs MLX 0.889 /
+  0.900 -> 0.876 / 0.880, latent_up 512 0.909 -> 0.894. With the tiles at 768 threads the latent_up 1024 hybrid
+  (1024x3072x768:14:3, it lost on the 69-GPR kernel) now wins too: 0.904 -> 0.882. L1 #3 58 -> 60 / 64. Lesson: a
+  kernel with two disjoint roles pays the register peak of both; two barrier-free dispatches cost nothing here.
+  Left #3: latent_down 512 / 1024, idx_qb 1024 (llama.cpp, serialized). Next lever to research: device-direct A loads.

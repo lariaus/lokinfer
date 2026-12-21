@@ -3392,3 +3392,7 @@ Night (phone back, autonomous):
 - 10:30-10:34 sliced-K 64x64 tile (8 simdgroups, K halves, in-threadgroup reduce): +17..21 % on latent_down / idx_qb 1024 (78 GPRs), deleted.
 - 10:35 latent_down 512 serialized scales linearly in N (no fixed floor); research pass 3 (narrow-tile efficiency) started.
 - 10:39-10:44 research pass 3 (narrow-tile efficiency); fence-free MMA on the lean tiles +3 %, deleted.
+- 10:44-10:50 hybrid GPR probe: the float-partials tail branch sets lk_q80_gemm_hy_64x64's 69 GPRs (67 without it); recomputing its offset after the loop: still 69. Built f16.q80_hy2: whole-K tiles + tail tiles as two barrier-free dispatches (tail on a (tiles_n, rows, S) grid, no divisions): 67 / 67 GPRs (768 threads). Hybrid tests 24 passed. Race started 10:50 (gdp_out 512 / 1024, latent_up 512; both orders).
+- 10:50-10:53 hy2 race (both orders, both harnesses): gdp_out 512 542.2 -> 533.8 us, 1024 1057.3 -> 1033.4, latent_up 512 281.4 -> 276.3 (MLX cells); serialized gdp_out 1024 1060 -> 1036 / 1130 -> 1102, latent_up 512 304 -> 298 / 321 -> 314. Adopted (MN5_OPTIONS f16.q80_hy2 1).
+- 10:53-10:57 latent_up 1024 hybrid re-raced on hy2: 13:2 / 14:3 538 -> 525-526 us (0.904 -> 0.883 / 0.882), 14:2 0.896; serialized 3 arms both orders, 14:3 best. Adopted 1024x3072x768:14:3.
+- 10:57-10:59 recorded gdp_out / latent_up at 512 / 1024 on both harnesses: L1 #1 64, #2 63, #3 58 -> 60 / 64. MN5 + Q8 tests 1716 passed.

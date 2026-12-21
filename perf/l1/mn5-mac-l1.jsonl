@@ -649,3 +649,7 @@
 {"cell": "latent_up", "t": 512, "ours_us": 287.5178574218547, "llamacpp_us": 412.5, "ratio": 0.6970129876893448, "time": "2026-12-21 09:41:37", "pressure": 0}
 {"cell": "latent_up", "t": 1024, "ours_us": 615.2916660842797, "llamacpp_us": 848.04, "ratio": 0.7255455710630155, "time": "2026-12-21 09:41:40", "pressure": 0}
 {"cell": "latent_up", "t": 512, "ours_us": 286.4940475514491, "llamacpp_us": 412.5, "ratio": 0.6945310243671494, "time": "2026-12-21 10:12:09", "pressure": 0}
+{"cell": "gdp_out", "t": 512, "ours_us": 532.9583339819995, "llamacpp_us": 692.04, "ratio": 0.7701264868822605, "time": "2026-12-21 10:57:17", "pressure": 0}
+{"cell": "gdp_out", "t": 1024, "ours_us": 1035.7499995734543, "llamacpp_us": 1395.33, "ratio": 0.7422975207108385, "time": "2026-12-21 10:57:20", "pressure": 0}
+{"cell": "latent_up", "t": 512, "ours_us": 316.57142868165727, "llamacpp_us": 412.5, "ratio": 0.7674458877131085, "time": "2026-12-21 10:57:23", "pressure": 0}
+{"cell": "latent_up", "t": 1024, "ours_us": 604.2916672110248, "llamacpp_us": 848.04, "ratio": 0.7125744861221461, "time": "2026-12-21 10:57:26", "pressure": 0}

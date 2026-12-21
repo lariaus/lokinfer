@@ -130,6 +130,12 @@ any context reset or summary (a summary keeps the "what", never the "how"):
      unchecked store on tiles that are always whole. 71 -> 67 GPRs = -2..-4 % on every such cell, bit-identical. Two
      loader redesigns (paired / shuffled 32-bit stores) had lost before this; a measured ablation (skip the operand's
      loads after the first K step) bounded the whole loader at ~7 % and pointed away from the loader itself.
+     A kernel with two roles behind a branch (whole-K tiles to half, K-sliced tiles to float partials) is allocated for
+     the union of both branches' live values (here 69 vs 67 for either alone); recomputing values after the loop does
+     not fix it. Split it into two kernels dispatched back to back with no barrier when their outputs are disjoint
+     (Metal runs barrier-free dispatches of one encoder concurrently, so the short role still fills the long one's last
+     wave), and give the 3-level index its own grid dimensions instead of divisions (69 -> 67): -1.5..-2.3 % on every
+     such cell, and a schedule that had lost at the old register step (latent_up 1024 hybrid) won after it.
 
    - A per-op harness that times cells one after another drifts with the GPU clock (2026-12-21, M2 Max): the same
      call read 585 us on a cool GPU and 639 us after ~20 s of continuous load (prof-lokinfer power: 1342 MHz average

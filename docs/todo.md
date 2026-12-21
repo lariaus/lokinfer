@@ -431,6 +431,11 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       Search online first: Apple GPU clock / power limit under sustained compute; few-tile GEMM latency on M-series.
       Search online first: per losing kernel: the reference kernel source + issues; profile MLX's kernel vs ours.
       Search online first: per losing kernel: the reference kernel source + issues.
+      10:58: #1 64, #2 63, #3 60 / 64. Hybrid as two barrier-free dispatches (f16.q80_hy2; 69 -> 67 GPRs): gdp_out
+      512 / 1024 0.876 / 0.880, latent_up 512 0.894, latent_up 1024 on the hybrid 14:3 0.882. Left #3: latent_down
+      512 / 1024, idx_qb 1024 (llama.cpp, serialized); #2: lm_head T 1.
+      Search online first: device-direct A fragment loads (no threadgroup staging) on Apple GPUs; llama.cpp mul_mm at
+      N 512-768.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.
 - [ ] MN5.15 L3: full model out of core vs llama.cpp MoE cache (same file, same cache budget) (step 13)

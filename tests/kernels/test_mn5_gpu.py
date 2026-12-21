@@ -443,7 +443,8 @@ def test_gemm_relu2c_q80_opt(m, n):
 @pytest.mark.parametrize("m,n,k,f,sl", [(1024, 3072, 1536, 15, 5), (1024, 3072, 1536, 0, 2), (512, 4096, 3072, 7, 3),
                                          (1024, 3072, 768, 12, 2)])
 @pytest.mark.parametrize("op", ["plain", "res", "relu2c"])
-def test_gemm_q80_hybrid(m, n, k, f, sl, op):
+@pytest.mark.parametrize("hy2", ["0", "1"])  # f16.q80_hy2: two barrier-free dispatches
+def test_gemm_q80_hybrid(m, n, k, f, sl, op, hy2):
     """f16.q80_hy (DP + split-K hybrid): F whole-K tile rows straight to half, the rest in SL K slices + the tail
     reduce; plain / residual / relu2c against float64 (one f16 rounding of the float sum)."""
     import lokinfer as lk
@@ -453,7 +454,7 @@ def test_gemm_q80_hybrid(m, n, k, f, sl, op):
     q = r.integers(-127, 128, (n, k)).astype(np.int8)
     s = (np.abs(r.standard_normal((n, k // 32))) * 0.02).astype(np.float16)
     res = h16(r, m, n)
-    opts = dict(MN5_OPTIONS, **{"f16.q80_hy": f"{m}x{n}x{k}:{f}:{sl}"})
+    opts = dict(MN5_OPTIONS, **{"f16.q80_hy": f"{m}x{n}x{k}:{f}:{sl}", "f16.q80_hy2": hy2})
     types = [lk.TensorType(lk.f16, [m, k]), lk.TensorType(lk.i8, [n, k]), lk.TensorType(lk.f16, [n, k // 32]),
              lk.TensorType(lk.f16, [m, n])]
     fn = {"plain": lambda x_, q_, s_, r_: F.gemm_q80_opt_f16_gpu(x_, q_, s_),

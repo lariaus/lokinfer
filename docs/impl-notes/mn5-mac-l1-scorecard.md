@@ -3,7 +3,12 @@
 ## Status: each cell vs its fastest reference (the one L1 number; `bench/models/mn5_l1_summary.py`)
 
 Goals (user, 2026-12-21), per cell vs its fastest reference: **#1 beat every kernel (< 1.00): 64 / 64; #2 >= 5 %
-faster (<= 0.95): 63 / 64; #3 >= 10 % faster (<= 0.90): 58 / 64.** (10:15)
+faster (<= 0.95): 63 / 64; #3 >= 10 % faster (<= 0.90): 60 / 64.** (10:58)
+
+10:58: the DP + split-K hybrid as two barrier-free dispatches (f16.q80_hy2: 67 GPRs each instead of 69 for the one
+kernel, 768 threads per core): gdp_out 512 / 1024 vs MLX 0.889 / 0.900 -> 0.876 / 0.880, latent_up 512 0.909 -> 0.894;
+latent_up 1024 now gains from the hybrid too (1024x3072x768:14:3): 0.904 -> 0.882. Misses #2: lm_head T 1 0.968
+(llama.cpp, DRAM ceiling). Misses #3: latent_down 512 0.929 / 1024 0.900, idx_qb 1024 0.917 (all llama.cpp).
 
 10:15: latent_up 512 on the DP + split-K hybrid (512x3072x768:5:3): 0.921 -> 0.909 vs MLX (still a #3 miss).
 

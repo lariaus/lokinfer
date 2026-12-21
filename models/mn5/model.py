@@ -258,7 +258,9 @@ MN5_SK_S = "512x3072x768:1,1024x3072x768:1,512x3072x4096:3,512x512x3072:9"
 # 512 5:2 / 1024 14:2, dsa 512 5:2; dense_up 512 6:2 order-dependent (+-1 %).
 # latent_up 512 (12-21 10:12, both orders, on the lean tiles): 512x3072x768 5:3 284.9 -> 281.5 us (vs MLX 0.920 -> 0.909;
 # with the residual 297.2 -> 293.1); 6:2 / 4:2 lost, 5:4 a tie; latent_up 1024 12:2 / 13:2 / 14:3 no gain.
-MN5_HY = "512x3072x1536:5:3,1024x3072x1536:12:2,512x3072x768:5:3"
+# latent_up 1024 (12-21 10:56, both orders, with f16.q80_hy2): 1024x3072x768 14:3 538.3 -> 525.0 us (vs MLX 0.904 ->
+# 0.882; 13:2 0.883, 14:2 0.896); serialized 543.9 -> 530.2 / 568.0 -> 546.2 (13:2 between). It lost before hy2 (69 GPRs).
+MN5_HY = "512x3072x1536:5:3,1024x3072x1536:12:2,512x3072x768:5:3,1024x3072x768:14:3"
 # f16.q80_pt 2 / f16.q80_sk_pf 3 (12-21 09:17, both arm orders): the Q8_0 64x64 pt / skpt / hybrid tiles on 32-bit
 # offsets from the uniform bases (GPRs 71 / 72 / 73 -> 67 / 68 / 69: 6 resident tiles per core instead of 5): gdp_qkv
 # 512 6333 -> 6080 us, dsa 512 1677 -> 1613, 1024 3273 -> 3140, shexp_up 512 1473 -> 1414, 1024 2903 -> 2786, gdp_out
@@ -266,11 +268,16 @@ MN5_HY = "512x3072x1536:5:3,1024x3072x1536:12:2,512x3072x768:5:3"
 # f16.q80_pt32 1 (12-21 09:36, both arm orders, both harnesses in one process each): the aligned 64x32 tiles on the
 # lean loop (45 GPRs): latent_up 512 291.6 -> 284.9 us, 1024 551.0 -> 538.5 (vs MLX 0.942 -> 0.920, 0.925 -> 0.905),
 # latent_down 512 267.3 -> 260.4 (MLX) / 328.5 -> 313.6 (serialized, vs llama.cpp 0.972 -> 0.929).
+# f16.q80_hy2 1 (12-21 10:50, both arm orders, both harnesses): the hybrid as two barrier-free dispatches (whole-K tiles
+# 67 GPRs, tail tiles on a (tiles_n, rows, S) grid 67; the one-kernel form carried both branches at 69 = 704 threads):
+# gdp_out 512 542.2 -> 533.8 us, 1024 1057.3 -> 1033.4, latent_up 512 281.4 -> 276.3 (vs MLX 0.890 / 0.900 / 0.910 ->
+# 0.877 / 0.880 / 0.892); serialized gdp_out 1024 1060 -> 1036, latent_up 512 304 -> 298.
 MN5_OPTIONS = {"gpu.early_commit": 0, "f16.q8_tile_small": "64x32@512", "f16.q8_splitk": 1024,
                "f16.q8_splitk_small_n": 128, "f16.q80_sk_pf": 3, "f16.q8_splitk_smax": 6, "f16.q80_pt": 2, "f16.q80_pt32": 1,
                "f16.q80_gemv": "8x1s", "f16.q8_gemv_small": "4x4:8192", "f16.q80_sk_s": MN5_SK_S,
                "f16.q8_gemv_short": "2x4:768", "f16.q8_t64x32": "1024x3072x1536,1024x3072x768,512x3072x768",
-               "f16.q8_overlap": 1, "f16.q8_splitk_direct": "768:512", "f16.q80_hy": MN5_HY}
+               "f16.q8_overlap": 1, "f16.q8_splitk_direct": "768:512", "f16.q80_hy": MN5_HY,
+               "f16.q80_hy2": 1}
 
 class Mn5:
     def __init__(self, cache_gb: float | None = None, capacity: int = 4096, options: dict | None = None,
