@@ -390,3 +390,18 @@ Lessons:
 - A per-op timer must keep the GPU as busy as the reference does: compare duty cycles, not only the warm-up.
 - Before changing a kernel for a loser that only one tool shows, measure the clock under that tool.
 - Earlier "bimodal T 1 cells" were the same effect.
+
+### 12-21 05:45 research pass: the MMA's measured ceiling vs the MLX gate on small-N Q8_0 prefill
+
+Sources: metal-benchmarks (github.com/philipturner/metal-benchmarks), metal-flash-attention GEMM (Sources/FlashAttention/GEMM),
+MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mul_mm, the ThunderMittens post
+(hazyresearch.stanford.edu/blog/2024-11-28-tk-mlx), tinygrad extra/gemm/metal_matmul.py, Marlin / arXiv 2211.10017.
+- metal-benchmarks measures 102.5 f16 matrix FMAs per core-cycle on M1+ out of 128 ALUs: the simdgroup MMA ceiling is
+  ~80 % of the paper peak (~8.6 of 10.7 TFLOPS here), on the F32 pipes (hence F32 76 % in our counters).
+- MLX already runs latent_down 512 / 1024 and idx_qb 1024 at 77-78 % of the paper peak. 0.90 vs MLX there needs
+  ~86 %, above the measured ceiling: no kernel change can close those three cells on this GPU. idx_qb 512 (MLX
+  64 %), latent_up and gdp_out (MLX 72-76 %) still have room in principle (need 80-84 %).
+- The ideas found were already in our code or already lost: integer-trick half dequant (our exact half dequant,
+  -0.7 % lost), serpentine MMA order + scheduling fences (lk_mma.h), simdgroup async copy (our f16 async-copy GEMM
+  lost 12-31 %), 2 simdgroups per 64x64 tile (the half-threads staging trade lost 14-18 %). Left untried: 48-wide
+  tiles (MFA's occupancy rule) on the k-major Q8_0 loop, for the cells that still have room.

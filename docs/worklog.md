@@ -3308,3 +3308,8 @@ Night (phone back, autonomous):
 - 05:38-05:39 small prefill cells (emb, gdp_conv, gated_norm, hc_read / write, kv_write, router, indexer at 512 /
   1024) re-measured on the fixed tool: all won (0.02-0.89), but the GPU averaged 966 MHz busy (prof-lokinfer power),
   so not recorded; the stored rows stand.
+- 05:41 MN5.13 research pass started (background agent): sources for small-N Q8_0 prefill GEMM on M2 (metal-flash-
+  attention GEMM, metal-benchmarks, llama.cpp mul_mm, MLX steel / qmm, ThunderMittens), excluding the lost list.
+- 05:41-05:46 research pass done (agent): MMA ceiling ~80 % of paper peak (metal-benchmarks: 102.5 / 128 FMAs per
+  core-cycle); MLX is at 77-78 % on latent_down x2 / idx_qb 1024, so <= 0.90 vs MLX is unreachable there. 5 of 6 ideas
+  already in our code or lost; 48-wide tiles left for idx_qb 512 / latent_up / gdp_out. Diary + scorecard updated.

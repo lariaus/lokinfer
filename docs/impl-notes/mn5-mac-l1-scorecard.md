@@ -52,6 +52,9 @@ GPU idled between calls at 979 MHz while llama.cpp's export held 1327 (prof-loki
 0.717, experts 0.543, gdp_conv 0.070, gdp_rec 0.087, gated_norm 0.431, hc_read 0.882, hc_write 0.247, dsa_attn 0.814,
 indexer 0.868, kv_write 0.413. gdp_qkv|ba|gate 1 and lm_head 1 were re-checked at 05:37 at 1295 MHz: 0.845 / 0.968. The
 first re-check at 05:34 ran with the GPU at ~910 MHz from heat (1.10 / 1.34; the pressure flag still read 0).
+Ceiling (05:45, metal-benchmarks): the simdgroup MMA sustains 102.5 of 128 FMAs per core-cycle, ~80 % of the paper
+peak. MLX already runs latent_down 512 / 1024 and idx_qb 1024 at 77-78 %, so 0.90 vs MLX there would need ~86 %:
+out of reach for any kernel on this GPU. Cells with room left: idx_qb 512, latent_up, gdp_out (MLX 64-76 %).
 Update 03:09 (one packed GDP input projection): the model now runs [qkv 16896 | beta 72 | alpha 24 | zero 32 | gate
 1536] as one N 18560 Q8_0 GEMM (vLLM's in_proj_qkvz + in_proj_ba idea); the conv, the recurrence and the gated norm
 read their columns of it. Cell gdp_qkv|ba|gate replaces gdp_qkv, gdp_beta|alpha and gdp_gate: 0.733 / 0.733 / 0.722
