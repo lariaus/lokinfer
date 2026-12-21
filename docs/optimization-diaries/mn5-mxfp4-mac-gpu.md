@@ -757,7 +757,7 @@ answer-long TTFT lost 5636 vs 4899 ms: our two rounds were 6635 and 4637 ms, and
 (+-1631). One round overlapped another session's job, but a spread seen twice is a property to explain, not noise to
 excuse: L3.9 starts by repeating answer-long alone with per-run load counts. multiturn-warm TTFT 0.905 misses goal #3.
 
-### 2026-12-21 20:40 L3.10: block 0 prediction, llama.cpp's own levers
+### 2026-12-21 20:36 L3.10: block 0 prediction, llama.cpp's own levers
 
 - pin_moe 1 (all 512 experts of the first MoE block in pool slots of their own): TTFT -8..-16 %, TPOT +3..+10 %:
   the pinned slots are 35 % of the GPU pool and the other 27 blocks pay more misses than block 0 saves. Off.
@@ -766,3 +766,19 @@ excuse: L3.9 starts by repeating answer-long alone with per-run load counts. mul
 - llama.cpp's MoE cache source checked: no prediction / prefetch, no compressed or sparse reads; one lever we lack,
   --moe-cache-cpu-share (misses computed on the CPU instead of uploaded, default 0): reference A/B running.
 - Rule written into docs/big-models.md: tuned prediction knobs are checked on held-out scenarios before a default.
+
+### 2026-12-21 21:00-22:08 L3.10 component table, pf_read, copy_pool; L3.8 C++ driver first
+
+- pf_read (the prediction reads the streams with the NEXT block's stream mix + norm): rank precision +1..+6 pt on
+  answer-long AND the held-out balanced scenario, blocks 1-2 recall +0.11..+0.21, TPOT -3 %, wasted prefetches -14 %,
+  same tokens. Default on (6975c5c). Structural, nothing tuned: no overfitting risk.
+- Per-block cache split (exact DP over a replayed session): ties one global LRU. Not a lever.
+- llama.cpp --moe-cache-cpu-share 0.25: -3..-4 % TPOT for the reference (110-111.5 vs 115); ours still ~68.
+- Component table (bench/models/mn5_components.py, both engines, 2 rounds): TTFT 4673 vs 5545, TPOT 66.4 vs 117.8,
+  multiturn 2149 vs 2245. Losers: load 7.1 vs 3.1 s, prefill bytes 27.9 vs ~23.5 GB, decode bytes 218 vs 155 MB /
+  token; negligible: detokenize, KV reset, state save. Found: demotions + host copies take ~29 ms of reader-thread time
+  per token on the same 4 threads as the SSD reads. Gotcha: llama_decode is asynchronous, so llama.cpp's "sampling"
+  timer held its GPU wait (8 ms / token) until llama_synchronize was timed separately.
+- copy_pool 2 (copies on their own threads): TPOT -6 % but TTFT +1.4 % (prefill SSD reads queue behind demotions on 2
+  threads); the user's rule "a fix is accepted only if nothing else gets worse": not kept; copy_pool 4 + pf_votes A/B.
+- User: the C++ driver is the first task now (worktree lokinfer-mn5cpp); the 4 picked fixes go into the C++ cache.

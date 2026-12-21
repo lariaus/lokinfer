@@ -3461,3 +3461,4 @@ Night (phone back, autonomous):
 - 2026-12-21 21:14 MN5: pf_read default (commit 6975c5c); L3.8 plan doc (research: llama.cpp MoE cache, one-cb-per-token Metal design, MTLIO); component tool mn5_components.py + worker stamps; session queued behind SRV lock (~40 min work).
 - 2026-12-21 21:35 MN5 component table: smoke round done (load loser 8.4 vs 3.0 s); 2-round session + Metal traces queued behind SRV lock.
 - 2026-12-21 21:58 MN5 component table done + doc; copy_pool option; guard + A/B queued (lock shared with SRV agent).
+- 2026-12-21 22:08 MN5 L3.8 C++ driver = first task (user); worktree lokinfer-mn5cpp; design in plan doc; S7 dropped -> server finalize + merge (agent); next phase after L3: MN5 via pi. (~20 min planning)
