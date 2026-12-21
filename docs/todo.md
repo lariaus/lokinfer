@@ -22,164 +22,8 @@ docs/worklog.md.
 - Qwen3.8 27B UD-Q5_K_M port (Q38) done 2026-12-19 (Mac GPU forward pass, L1 154 / 154, L2 8 / 8; archive).
 - Gemma 4 26B-A4B E2E explode (G26X) done 2026-12-20 (closed by the user; L1 0 losers, L2 7 / 7, L3 #1 6 / 6:
   TTFT 1.27x, TPOT 1.40x vs the best engine; archive perf/todo-g26x-archive.json).
-- Open: Mistral 5 Nano MXFP4 port (MN5, below; started 2026-12-20 18:30). W2V (below) complete, waiting for the user to close it.
-
-## wav2vec2-base-960h CTC port, Mac GPU (W2V) (user, 2026-12-20 11:12)
-
-Goal (user): native lokinfer inference for facebook/wav2vec2-base-960h (Wav2Vec2ForCTC, 94.4 M parameters): one mono
-16 kHz f32 waveform (PCM16 / 32768, 1 s .. 30 s, one attention context, never split) -> frame-level CTC logits and
-contiguous f32 natural-log probabilities [frames, 32] in vocabulary order (for a later forced aligner, not built here).
-"All Metal, GPU model, no dependency, no surprise": the whole forward pass in one lokinfer GPU graph (the processor's
-per-waveform mean / variance normalization included), a reusable model + Python entry point + a C++ CLI that runs
-offline from the exported package (no Python / PyTorch / ONNX at inference). Model-level E2E tests only (waveform ->
-tensor), vs the PyTorch oracle; "optimize the hell out of this model" = steps 14-15 too: beat the fastest Mac GPU
-references on every case. Results on the model results page (results.html), not the E2E page. Plan:
-docs/impl-notes/wav2vec2-port-plan.md. Steps = docs/how-to-port-model.txt 0-16, each through
-docs/implementation-instructions.txt.
-
-- [x] W2V.0 todo list + dashboard + plan doc (11:20-11:28; docs/impl-notes/wav2vec2-port-plan.md)
-      Search online first: none (bookkeeping).
-- [x] W2V.1 study the model (11:25: plan doc "Model" table; frames 1 + (N - 400) // 320): config, modeling_wav2vec2 + feature_extraction_wav2vec2 numerics (GroupNorm groups =
-      channels, exact GELU, post-norm layers, weight-normed grouped positional conv + SamePad, eps 1e-5 / 1e-7)
-      Search online first: wav2vec 2.0 paper (arXiv 2006.11477), HF model card, fairseq wav2vec2 source.
-- [x] W2V.2 PyTorch reference (11:27: oracle 400 / 719 / 720 / 16000 / 480000 samples -> 1 / 1 / 2 / 49 / 1499 frames, f32 vs f64 max 3.5e-5) (models/wav2vec2/reference.py: oracle = processor + Wav2Vec2ForCTC eval f32 CPU, plus
-      f64 and f16-weight variants for the precision rule; frame-count formula check)
-      Search online first: transformers Wav2Vec2 fp16 / MPS issues, processor normalization details.
-- [x] W2V.3 ops list (11:44: plan doc "Research", "Design"): reuse (gemm_bias, layernorm, gelu, add, fused LN-GEMM / GEMM-GELU / GEMM-add) vs new (waveform
-      normalization, strided conv1d stack + per-channel GroupNorm, grouped positional conv, full bidirectional
-      attention at <= 1499 rows, f32 log_softmax head)
-      Search online first: MLX / llama.cpp conv1d kernels (im2col vs direct), metal-flash-attention, MLX sdpa (full
-      attention, head dim 64), whisper.cpp encoder conv on Metal.
-- [x] W2V.4 shapes (11:40: bench/perfdb.py DEFAULT_META "wav2vec2-base-960h"): 1 / 5 / 10 / 20 / 30 s (49 / 249 / 499 / 999 / 1499 frames) + edges (400 samples = 1 frame,
-      stride-boundary lengths) in bench/perfdb.py DEFAULT_META
-      Search online first: typical forced-alignment segment lengths (MMS / torchaudio alignment tutorials, WhisperX
-      wav2vec2 alignment chunking).
-- [x] W2V.5 precision + correctness rule (11:45: plan doc; torch f16 MPS errs 0.42-0.68 logits on speech, the rule demands <= 0.5 / rel L2 5e-3; weights exactly f16) (docs/correctness-testing.md) + golden data (seeded synthetic + public speech
-      in the repo-safe set; private real speech from $LOKINFER_W2V_AUDIO_DIR as local-only fixtures)
-      Search online first: CTC log-prob accuracy needs for forced alignment (torchaudio forced_align, MMS aligner).
-- [x] W2V.6 reference frameworks on the Mac GPU: ONLY the 1-2 fastest (user, 11:50: "just 1 or 2 references (the best
-      ones)"); the agent stops adding frameworks and reports what it measured (candidates: MLX mlx-audio, torch MPS);
-      every case recorded on results.html.
-      ~11:50: references = MLX mlx-audio fp16 (fastest; eager <= 5 s, mx.compile >= 10 s) and torch MPS sdpa fp16
-      (second). Median ms 1/5/10/20/30 s: MLX ~6.3/14.4/28.4/53.7/81.3, torch 12.3/25.2/41.5/75.9/108.9 (noisy:
-      up to 20 % run to run). Core AI / Core ML verified, not timed, scripts dropped.
-      ~11:58: recorded on results.html (exact 30 s from s60; best variant per case), median ms 1/5/10/20/30 s:
-      MLX 6.1/19.5/35.4/65.0/100.1, torch MPS 10.8/18.3/29.6/62.6/113.8 -> the target per case = the min of the two.
-      Search online first: the W2V research agent's report (Core ML / MLX / Core AI / ORT wav2vec2 paths).
-- [x] W2V.7 basic implementation (models/wav2vec2/model.py: fold + basic graph) + op tests for every new op
-      11:52: done: tests/kernels/test_wav2vec2_gpu.py 40 passed (8 ops vs float64, model + odd shapes);
-      models/kernels.cmake list; test_registry green.
-      11:44: graph runs; precision: f16 q / k broke layer 11, then one chaotic frame on s30 -> every activation
-      f32 (weights f16): s30 logits max 7.6e-3 vs f64 (was 1.58). Left: op tests, kernels.cmake list.
-      Search online first: existing audio front-end ops (audio_cnn, attention_window) host code assumptions.
-- [x] W2V.8 model E2E tests (tests/models/test_wav2vec2.py: waveform -> logits / log-probs vs the oracle; silence,
-      low amplitude, impulse, seeded noise, tone, real speech, stride-boundary / uneven / 1 / 5 / 10 / 30 s lengths,
-      invalid lengths, repeated + changing-length runs on one model; regression tests for padding / axis / token order)
-      Search online first: docs/correctness-testing.md tiers, the Qwen3-ASR encoder tests.
-      ~11:55: done: tests/models/test_wav2vec2.py, default tier 27 passed (synthetic x5, LibriSpeech 1 / 10 / 30 s,
-      9 boundary / uneven lengths, repeat + changing lengths, invalid inputs, vocab order, normalization) in ~40 s;
-      slow tier + 12 local real-recording windows ($LOKINFER_W2V_AUDIO_DIR) 8 passed. Worst logits max 0.19 (local
-      30 s), everything else <= 0.07; argmax 100 % everywhere. Basic graph: work budget 4 GFLOP + attention in
-      256-row dispatches (30 s tripped the GPU watchdog).
-- [x] W2V.9 fusion plan (dispatch count per call; fusion boundaries from the fastest engines)
-      ~12:02: done: plan doc "Fusion plan" (research agent: MLX = generic implicit-GEMM convs, no fusion).
-      Search online first: MLX / Core ML wav2vec2 graph fusions, FlashAttention-style encoder fusions.
-- [x] W2V.10 fused kernels + tests (model test again)
-      12:06: opt graph v1 correct (30 s max 3e-3 vs f64); own f32 MMA flash attention (0 spills); 30 s 94.7 ms
-      (MLX 100.1), 1 s 12.1 ms (MLX 6.1: positional GEMM 6.4 ms latency-bound). Left: op tests, small-M GEMMs.
-      Search online first: per kernel.
-- [x] W2V.11 Level 1: kernel scorecard (user 12:10: "remember level 1 level 2 level 3"): every op of the opt
-      graph at the 1 / 5 / 10 / 20 / 30 s shapes vs the same op in MLX (mlx-audio's model code: conv1d, GroupNorm,
-      matmul, fast.layer_norm, fast.scaled_dot_product_attention, gelu), GPU time, interleaved, dependent chains
-      (bench/external/ab_gpu_time.py MODEL=wav2vec2); docs/impl-notes/wav2vec2-mac-l1-scorecard.md; fix every loser
-      (losers first, specialize per shape, never regress). No forward-pass record before L1 has no loser.
-      Search online first: per kernel (MLX steel GEMM / conv / SDPA f32 sources, metal-flash-attention f32 tiles).
-      12:16 tool ready (MODEL=wav2vec2, 9 cases). First pass 12:14-12:20: 10 / 45 won; losers = every large-M f32
-      GEMM (qkv / fc1 / fc2 / out / fp 1.03-1.41, conv stack 1.07-1.10), attention 1.32-1.44 (5-30 s), CTC head
-      2-8x, pos 1.04-1.14 (1-10 s). 12:23 W2V GEMM family (12 tiles on lkm::Gemm, w2v.gemm per shape): fc1 30 s
-      1.335 -> 1.06, fc1 1 s 0.75 (16x32x16). 13:12 checkpoint f16-exact -> lossless f16-weight GEMMs (lk_w2v_gemm_h);
-      fc1 f16-B best tiles 0.68 / 0.93 / 0.97 / 1.02 / 1.03 (13:17). 13:35 f32-B family deleted; shifted last
-      row tile (every tile full, w2v.gemm_shift): wins 5-15 % on every large-M cell -> fc1 0.90 / 0.96 / 0.96,
-      qkv 10 / 30 s 0.78 / 0.96, fc2 0.95-0.99, out 10 / 20 s 0.96; left: qkv 20 s ~1.00, out 30 s 1.04. Per-shape
-      tile table in w2vPick. 13:44 attention: 8 variants (R 8 / 16 rows per simdgroup, BK 32 / 48, K transposed),
-      bias moved into the qkv GEMM epilogue. 14:05 attention rewrite (occupancy was capped by 17 KB threadgroup
-      memory): 8 simdgroups sharing each K / V tile win every shape, attention alone 0.62 / 0.95 / 1.09 / 1.05 /
-      1.15 (mha pair 0.42 / 0.74 / 0.89 / 1.03 / 1.08); CTC head on simdgroup matrices; NS 16 + head race 14:06.
-      14:30 CTC head MMA 0.32-0.61 (was 2-8x); simdgroup LayerNorm (out / fp); positional conv split-K + f16 v +
-      fused reduce / GELU / residual / LN: pos 0.39-0.69 at every shape; opt = default variant (model tests 35
-      passed --run-slow incl. local recordings; lk_mma.h users' kernel tests 2581 passed).
-      14:49 FULL PASS 2 (pressure 0): 40 / 45 won (scorecard "Full pass 2"); then fe conv threshold -> fe
-      0.87 / 0.89 / 0.97 at 10-30 s. Open: mha 20 / 30 s (1.02 / 1.09), FFN pair 1 s + out 30 s (noisy, re-measure).
-      14:55 attention research (agent, static disassembly): our key loop spends 153 iadd per tile rebuilding fragment
-      addresses vs ~40 in the reference's -> fa2 (hoisted addresses + peeled tail tile): picked for >= 10 s.
-      Guard (pressure 2): FFN pair + out won at every case. 15:01 pressure-0 re-measure: mha 20 / 30 s 1.030 / 1.116
-      (attention alone ~1.09 / ~1.23) = the only open losers. 15:35: fa2 with K transposed picked for T >= 384:
-      mha 20 s 0.969 (flipped), 30 s 1.022 (open); R16, register-transpose staging, lazy rescale, BK 16, 16
-      simdgroups lost (deleted). New op tests tests/kernels/test_wav2vec2_opt_gpu.py. FULL PASS 3 (15:33-15:37,
-      pressure 0): 43 / 45 won, avg 0.817, min 0.392, max 1.060; losers mha 30 s 1.021, fp 20 s 1.060 (range
-      0.92-1.19: noise, re-race). Next: research ranked list (immediate threadgroup-load offsets, 128-bit loads
-      feeding two fragments, skip empty tail simdgroups, row sum reduced once at the end).
-      15:46: fp 20 s re-race 0.962 -> 44 / 45. The research list all lost (each adds GPRs past the 68-GPR
-      occupancy cliff: 3 -> 2 threadgroups per core). Open: mha 30 s 1.021 (f32 vs the reference's fp16 attention).
-      15:47: K^T padding 6 (mha 30 s 1.014), qkv tiles already best; f32 wall reached -> asked the user whether f16
-      K / V inside attention (as the reference) is acceptable.
-      16:08 user: f16 attention inputs like everyone else -> done (f16 qkv GEMM output + f16-input flash attention,
-      f32 accumulation / softmax; test bounds = PyTorch fp16 envelope). L1 RESULT: 45 / 45 won, avg 0.811 (min 0.392,
-      max 0.979); mha 0.444 / 0.733 / 0.807 / 0.945 / 0.964, qkv 0.425-0.962. ACCEPTED by the user 2026-12-20.
-- [x] W2V.12 Level 2: forward pass at every case vs the fastest reference (MLX / torch MPS), recorded on
-      results.html (lokinfer GPU); runtime options -> models/wav2vec2/runtime_options.json; every case #1.
-      Search online first: per lever (dispatch gaps, command-buffer budget, fusion).
-      16:20 first record (bench/l2/wav2vec2_fwd.py, 2 rounds): 0.718 / 0.990 / 0.948 / 1.023 / 0.991 (20 s LOSS;
-      MLX fastest ref). GPU busy = wall: the thin L1 GEMM margins at 20-30 s carry over -> back into the GEMMs.
-      - [x] lever 1: f16-staged A in the GEMMs (w2v.gemm_a16): L1 wins mid shapes, but every GEMM kind alone breaks
-            the model-test bounds (inside PyTorch fp16's envelope) -> opt-in per-kind list, default none (user call)
-      - [x] lever 2: 48x48 tiles (24x24 per simdgroup, K 32 / 24), research 16:30: lost 10-37 % -> deleted
-      - [x] lever 3: conv0 stats K 10 / stride 5 specialization (select-chain taps): 2.59 -> 0.76 ms at 20 s, fe 20 s
-            0.973 -> 0.810; record 3 on the shipped kernel: 5 / 5 won 0.642 / 0.961 / 0.879 / 0.953 / 0.972
-      - [x] input normalize over many threadgroups (w2v_normalize_mt): 0.233 -> 0.020 ms at 20 s
-      - [x] GEMM K 32 per barrier (32x64x32 tile; fragment loads were already paired, so no simdgroup_load rewrite):
-            qkv / fc1 at M >= 384, fc2 at M >= 768: -3..-6 % at 10-30 s; L2 record 4: 5 / 5 won (noisy machine)
-      - [x] widen 5 s (record 5: 0.981): profiled; no host lever (early-commit / work-budget / spin sweeps in noise);
-            clean-state runs ~0.88; GEMM-bound like the long cases
-      17:16 FINAL L2 (record 6, clean start): 5 / 5 won 0.616 / 0.914 / 0.867 / 0.940 / 0.942 vs MLX fp16 (the fastest
-      reference at every case). ACCEPTED by the user 2026-12-20; f16 GEMM inputs declined (w2v.gemm_a16 deleted).
-            Search online first: small-M GEMM tiling on Apple GPUs (split-K, 16-row tiles), attention at short T
-- [x] W2V.13 export package (models/wav2vec2/export.py -> ~/.cache/lokinfer/models/wav2vec2-base-960h), C++ entry
-      point + CLI (tools/lokinfer_wav2vec2.cpp). Load once, many chunks per process (user 13:28: a 46 min recording =
-      ~100 chunks): batch mode over a manifest of (wav, start, end) segments or many WAVs, one model load, outputs
-      streamed per chunk; the C++ object reusable across calls (symbolic length: no per-length recompile).
-      Search online first: lokinfer's speech_to_text package loading (readModelSplit), WAV I/O already in src/audio.
-      2026-12-20 DONE: lokinfer-ctc/1 package (189 MB, 164 blobs; lk.load_split + Wav2Vec2Ctc.from_package,
-      bit-identical to the in-memory model), C++ lk::speech::Wav2Vec2Ctc (include/lokinfer/speech/wav2vec2.h) and
-      lokinfer-wav2vec2 (one load; manifest PATH [START END]; JSON line + .npy per chunk; refuses < 400 samples / > 30 s,
-      never splits; --bench). CLI output bit-identical to Python (tests test_package_* / test_cli_*). Commits 5970a98,
-      50cca8e.
-- [-] W2V.14 Level 3: DROPPED by the user 2026-12-20 ("ok ignore l3"). No E2E record; W2V.13 still ships the
-      package + CLI.
-- [-] W2V.15 DROPPED by the user 2026-12-20 ("finish the tasks, no more optis needed"). Was: loop L1 -> L2 again while any case is not #1 by a clear margin
-      Search online first: per lever.
-- [x] W2V.17 alignment E2E test (user 2026-12-20): known text + audio -> word alignments, machine-only compare of
-      lokinfer Mac GPU vs the PyTorch reference (python + python_b noise floor), same CTC forced aligner as the app
-      (wildcard ends, > 30 s passes split like the app), on LibriSpeech test-clean (+ public MFA word timings),
-      Kokoro-generated speech (word timings from its durations) and edge clips. Doc docs/wav2vec2-align-e2e-test.md
-      (next to kokoro-e2e-test.md), code tests/e2e/wav2vec2_align/. Must run and PASS.
-      Search online first: torchaudio forced_align / CTC segmentation, LibriSpeech MFA alignments (CorentinJ,
-      Zenodo 2619474), Kokoro KPipeline token timestamps, forced-alignment evaluation (boundary error metrics).
-      2026-12-20 DONE: docs/wav2vec2-align-e2e-test.md + tests/e2e/wav2vec2_align/ (prepare / run_backend /
-      compare; helpers tested by tests/python/test_wav2vec2_align_e2e.py). Aligner = the app's, line for line, checked
-      identical against the app's C++ on 6 cases. Inputs: HF gilkeyio/librispeech-alignments test_clean (CC BY 4.0,
-      MFA timings; the Google Drive links of CorentinJ's alignments are dead), Kokoro (KPipeline timestamps), edge
-      clips. PASS twice (run 2026-12-20 + fresh-check from an empty dir): 80 items / 2777 words, 0 aligned by one
-      side only, 99.96 % of boundaries within 1 frame, median error vs reference timings 56 / 56 ms. Floor = PyTorch
-      fp16 (CPU-vs-MPS f32 floor was far tighter than the accepted f16 attention; -5 threshold flips counted beyond
-      the floor's envelope; both rule changes after the first run, written in the doc).
-- [x] W2V.16 final doc sweep (docs/models/wav2vec2.md, port details doc, diaries, plan closed) + normal test suite
-      2026-12-20 DONE: docs/models/wav2vec2.md, plan closed, port details (package + CLI, task-level E2E lessons),
-      diary (commit 87e3994). Normal suite (xdist, 12 workers): unit 104 passed, lit 30, pytest kernels 17505 passed;
-      the 9 kernel + Qwen3-ASR transcribe / streaming failures were GPU-watchdog timeouts from the parallel run: all
-      pass serially (rerun 785 passed). Left failing only: tests whose weights the user had deleted (Llama 3 1B E2E,
-      dcgan, mnist, text CLI; user: ignore them for now).
-      Search online first: none.
+- Open: Mistral 5 Nano MXFP4 port (MN5, below; started 2026-12-20 18:30).
+- Open, in parallel: lokinfer-server for pi (SRV, below; background agents).
 
 ## Mistral 5 Nano Preview MXFP4 port, Mac GPU (MN5) (user, 2026-12-20; started 18:30, plan docs/impl-notes/mn5-port-plan.md)
 
@@ -279,7 +123,7 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       = 400 GB/s (llama.cpp test-backend-ops 2.22 ms): profile mode inflates small kernels; the remaining kernel work is
       measured in MN5.13)
       Search online first: llama.cpp fusion of mul_mv_id + add, MLX fused gated delta, FLA fused recurrent, DSA kernels.
-- [ ] MN5.13 L1: every kernel at every shape vs MLX / llama.cpp test-backend-ops (step 11)
+- [x] MN5.13 L1: every kernel at every shape vs MLX / llama.cpp test-backend-ops (step 11)
       (20:53: method = the approved reference: llama.cpp test-backend-ops perf on the ops exported from its MN5 graphs
       (ub 512 / 1024 + decode); bench/models/mn5_l1.py times each lokinfer kernel the same way (op repeated in one
       graph, GPU time per op) against the llama.cpp ops doing the same work (their unfused elementwise / concat / state
@@ -453,7 +297,7 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       latent_down 512 0.926 -> 0.848 via f16.q80_sk_serial (split K only when the dispatch follows a barrier). L1 goals
       met on the recorded page; L2 (MN5.14) still waits for the user's OK. Keep optimizing L1 margins meanwhile.
       Search online first: margins on the 0.88-0.90 cells (gdp_out, latent_up, dense_down T1, latent_down 1024).
-- [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
+- [x] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.
       12-21 13:05 IN PROGRESS (user OK "level 2"): Mn5(n_blocks=8) + preload_experts (2048 expert slots, 0 misses);
       bench/models/bench_mn5.py --engine ours|ref|check; check 47 / 48 teacher-forced argmax agree with llama.cpp's
@@ -467,38 +311,9 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       13:41 record 2 (resident): 7 / 7 won vs llama.cpp: prefill 0.543 / 0.563 / 0.536 / 0.516, decode 0.785 / 0.826 /
       0.794 (docs/impl-notes/mn5-mac-l2-scorecard.md, commit 3fb91ce). MLX: not a reference (mlx-lm support only in an
       unmerged PR; user 12-21: don't set that up). Waiting on the user's review before L3.
+      15:12 user: done (L1 64 / 64 goals 1-3 with the approved lm_head T1 exception; L2 7 / 7 recorded).
       Search online first (per step): llama.cpp nemochonk graph fusions (rms_norm+mul, moe top-k fusion), llama-bench
       -ub sweeps on MoE, MoE router backend-noise ties (llama.cpp test change).
-- [ ] SRV.1 lokinfer-serve (user GO 14:27; parallel to MN5, run by background agents): OpenAI-compatible server so
-      the pi coding agent runs on lokinfer; model-agnostic over the C++ text pipeline (per-family tool-call parsers; no
-      Python-pipeline adapter: MN5 joins after its C++ driver, L3.8). Mac only. Testing throughout. Phases (user):
-      - [x] S1 huge research phase -> docs/impl-notes/lokinfer-serve-research.md (OpenAI surface pi 0.73.1 needs,
-            llama-server / mlx-lm / vLLM / Ollama internals, prefix-KV reuse for agents, tool-call formats, server
-            benchmarking, test plan, design) + C++ vs Rust, perf-first: THE USER DECIDES before any code. 14:27 agent.
-            Search online first: pi docs/models.md + pi-ai openai provider source, llama.cpp tools/server, mlx-lm
-            server, vLLM OpenAI frontend, hyper/axum vs cpp-httplib/Beast benchmarks, cxx / bindgen FFI.
-            14:45 DONE (1297-line doc): pi needs only streaming POST /v1/chat/completions (content, reasoning, tool calls
-            by index, finish_reason, usage incl. cached tokens; Esc = disconnect; 400 context-overflow wording).
-            C++ vs Rust measured on this Mac: cpp-httplib vs axum ~62-66 us median per streamed token (gap < 3 us, 0.6 %
-            of a 10 ms Gemma token): perf equal; recommendation C++ (template / tokenizer / reuse / parsers stay C++).
-            Found: name lokinfer-serve is taken (tools/lokinfer_serve.cpp remote executor); Gemma 26B fold + 1B folder
-            not on disk; Gemma's sliding ring breaks reuse when thinking is dropped (fix: ring-window snapshot).
-            8 open questions (doc section 11) -> WAITING for the user (C++ / Rust, name, ctx size, small model...).
-            15:01 USER DECIDED: C++ (Q2). Decided by me (reversible, autonomous): Q1 binary name lokinfer-server (the
-            remote executor keeps lokinfer-serve); Q6 tool_choice required / named = prompt-only for now; Q8 2 slots.
-            Q3 ctx size / Q4 small model / Q5 thinking default / Q7 results page: still the user's, needed by S4-S7.
-      - [~] S2 first implementation on a mock model (deterministic tokens, scripted tool calls); protocol tests.
-            15:02 agent started in worktree ~/i/lokinfer-server (branch server, own build dir; nice'd builds, no GPU
-            work while /tmp/lokinfer-bigmodel.lock is held). Plan = research doc section 10 S2 (OutputParser gemma4 +
-            hermes_json, openai_map + SSE, ServeEngine + MockEngine, HTTP shell, pytest conformance, pi on the mock).
-            Search online first: cpp-httplib chunked content provider + SSE, llama.cpp tools/server streaming code,
-            OpenAI chat-completions streaming spec, pi-ai openai-completions provider.
-      - [ ] S3 optimize the server path hard; compare with other servers (llama-server, mlx-lm server).
-      - [ ] S4 a super-small real model: server perf + correctness.
-      - [ ] S5 optimize; compare.
-      - [ ] S6 Gemma-4-26B-A4B QAT Q4_0 (the target) + pi end to end.
-      - [ ] S7 optimize; compare.
-      Installed: pi 0.73.1 (nvm Node 22 bin), no ~/.pi/agent/models.json yet.
 - [ ] MN5.15 L3: full model out of core vs llama.cpp MoE cache (same file, same cache budget) (step 13)
       Search online first: llama.cpp moe-cache benchmarks, flash-moe numbers, prefetch / prediction papers.
       12-21 13:50 STARTED (L2 7 / 7 recorded). Steps (each: its own online search first):
@@ -523,7 +338,7 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             answer-long 5061 / 4956 (LOSS), balanced 6199 / 13417, prompt-long 16332 / 26593, prompt-xl 51156 / 107664,
             multiturn-warm 2288 / 2243 (LOSS). TPOT 72-83 vs 110-114 ms (6 / 6 won). llama.cpp cache: decode hits
             83.4 %, 2.5 TB direct I/O read over the session. TTFT losers -> L3.7 (layer-major prefill) + L3.6.
-      - [ ] L3.5 one-level expert cache: llama.cpp keeps ~16.5 GB GPU-visible (10 GB MoE cache + mmap'd trunk) without
+      - [x] L3.5 one-level expert cache: llama.cpp keeps ~16.5 GB GPU-visible (10 GB MoE cache + mmap'd trunk) without
             the ~12.5 GB "submit cliff" that capped ours at 11 GB (+ a 6 GB host level = a copy per host hit). Find
             what differs (no-copy mmap buffers? heap / residency? which allocation counts), then try one ~16 GB GPU
             pool (behind an option, default off if it touches the runtime: user 12-21).
@@ -531,6 +346,51 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             13:58 first read: ggml-metal puts every buffer in an MTLResidencySet + requestResidency, but so does our
             runtime (gpu_internal.h): not the difference. Next lead: the cliff is per submit; count llama.cpp's command
             buffers per decode token vs our ~57 (gpu_record_cb_times / Metal System Trace), and its GPU allocated size.
+            15:30 research: ggml-metal (Apple Silicon) allocates every buffer with vm_allocate + newBufferWithBytesNoCopy
+            (shared) in a FEW big buffers (MoE cache = one 10 GB buffer); our runtime also wraps host memory NoCopy
+            (GpuContext::wrapNoCopy) but per tensor / arena: many allocations in one residency set. Apple: residency
+            add / commit cost grows with the number of resources; the driver attaches every queue residency set to
+            each committed buffer. Hypothesis: the cliff depends on the allocation COUNT, not only the size.
+            Micro-test running (equal total as 1 GB vs 8 MB pieces, 10-16 GB; tiny graph per call).
+            Search (done): Apple residency-set docs, AdaptiveCpp Metal PR 2196 (per-launch residency O(allocations)),
+            mlx-native residency commit storm, ggml-metal-device.m buffer allocation.
+            15:32 micro-test: the cliff does NOT depend on the allocation count (1 GB vs 8 MB pieces identical):
+            p90 per call 0.22 ms up to 10 GB, 1.7 ms at 12 GB, 2.8-2.9 ms at 13-16 GB (p50 jumps from 14 GB). It is
+            the total. Difference found: Mn5.c() COPIES the 5.45 GB trunk from its mmap into anonymous GPU memory;
+            llama.cpp wraps its file mmap (file-backed pages). New option trunk_alias (graph constants alias the
+            mmap'd trunk zero-copy; default off). Test running: trunk_alias + one 9.9 GB GPU pool, no host level vs
+            default vs the same pool without alias.
+            15:41 RESULT (chat-short / answer-long / balanced, one process each): TTFT ms | TPOT ms | GPU alloc
+              default (GPU 1480 slots + host 1795)    4732 / 4072 / 6333 | 73.3 / 72.6 / 85.3   | 11.2-11.8 GB
+              one level 2962 slots + trunk_alias      3792 / 3397 / 5456 | 99.6 / 95.7 / 103.5  | 16.5-17.1 GB
+              one level 2962 slots, trunk copied      3824 / 3239 / 5191 | 105 / 112 / 120      | 16.6-17.1 GB
+            => file-backed pages count the same (alias: no escape); the one-level pool WINS TTFT (-14..-20 %: more
+            experts stay between prompts) but LOSES decode on the cliff. llama.cpp sits past the cliff too (~16.5
+            GB) but submits far fewer command buffers per token. Next: count ours per token (cb / busy / idle /
+            gaps via lokinfer.prof.overhead.measure, running), then cut submits so a big pool stops costing decode.
+            15:45 decode token anatomy (answer-long, 200 tokens after 100 warm, lokinfer.prof.overhead.measure):
+              default:   e2e 70.4 ms = GPU busy 34.9 + idle 35.4 (gaps 33.1) | 57 command buffers, 754 dispatches
+              one level: e2e 98.5 ms = GPU busy 40.0 + idle 58.5           | 57 buffers (the cliff: +5 busy, +23 idle)
+            SSD bench: 6.6 GB/s flat for 2-16 threads (slot or half-slot reads); 74 slots = 37.8 ms. => decode is
+            SSD-bound (~74 reads / token ~ 37 ms) and the reads do not overlap the GPU (idle 35 ms): each block's
+            prefetch starts only when the previous block's router has run. 15:46 pf_depth option (predict the
+            block after next too, from the same router input; Fate arXiv 2502.12224 cross-layer gate, PreScope arXiv
+            2509.23638 multi-layer prefetch): A B A B pf_depth 1 / 2 running.
+            15:50 pf_depth 2 REJECTED: e2e 70.3 / 72.3 (depth 1) vs 78.5 / 82.6 ms (depth 2), A B A B; busy +3-5 ms
+            (52 more dispatches, SSD contention) and idle +3-8 ms (more wasted reads queued ahead of demand misses).
+            Option kept (default 1). Next idea: overlap the demand misses' reads with the block's hit experts.
+            15:51 host profile (150 tokens): 57 graph calls / token (start + 28 x (mix + ffn)); read wait 18.2 ms /
+            token; reader threads also spend ~9 ms / token in host-level memcpy. Bound: SSD ~37 ms + GPU ~35 ms are
+            nearly serialized (70 ms); full overlap would be ~40 ms. Levers left: (a) hit experts first while the
+            misses load (MoEpic arXiv 2509.08342: split experts, hits run early), needs a subset expert kernel;
+            (b) a GPU-side slot table so the host is off the per-block path. 15:52 E2E quick rerun of the TTFT
+            losers (answer-long, multiturn-warm, + chat-short) vs llama.cpp running.
+            16:21 E2E quick rerun (layered + cold prefill), ours / llama.cpp: TTFT chat-short 3316 / 3902 (0.85),
+            answer-long 4584 / 5507 (0.83), multiturn-warm 2150 / 2844 (0.76): BOTH TTFT LOSERS FLIPPED; TPOT
+            73.8 / 107.5, 72.9 / 111.6, 80.9 / 123.7 (0.65-0.69). Rejected experiment options removed from the code
+            (results above + diary); kept cold_prefill + pf_cold + ssd / host load counters. Tests: 22 / 23 then
+            test_chat_cli_multi_turn failed once in the full run (no message captured), passed 3 reruns (alone x2,
+            file 20 / 20): watch it (flaky?).
       - [~] L3.6 per-component E2E breakdown, both engines, every scenario (user 12-21: every E2E component must be
             faster than llama.cpp's, except components with a negligible share of E2E): template + tokenize, prefill
             compute, expert I/O (SSD MB read, cache hit rate, host-level copies), GPU idle / host round trips, decode
@@ -573,6 +433,18 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             host copies) vs llama.cpp ~47 (83 % real hits, no prefetch); we win TPOT on compute only. Cause #1: decode
             prefetches 28-32 % mispredicted (e.g. 32148 read / 23011 used), each evicting a useful expert. Fix under
             test: pf_cold (unused prefetch -> LRU end at its block). Then: prefetch confidence cut, one-level cache.
+            15:10 A/B (5-request session; TPOT avg / decode SSD loads per token): pf_cold off 74.8 ms / 74-179;
+            pf_cold on 72.7 ms (-2.8 %, within noise) / same SSD (unused prefetches come back later: used 72 -> 60 %);
+            prefetch OFF 80.4 ms / 53-146 (demand-only reads: 30 % less SSD, but exposed waits) and short-prompt TTFT
+            better (3734 vs 3785, 3829 vs 3930: prefill prefetch adds ~1000-1200 SSD reads that a 128-256-row
+            sweep never uses). pf_cold kept (default on, neutral-to-better). Next (L3.6c): prefetch only the
+            predictor's most confident picks (decode) and skip prefill prefetch for short sweeps.
+            15:28 L3.6c A/B (options pf_topk / pf_prefill_min_rows, defaults unchanged): decode TPOT weighted over
+            2939 tokens: top-10 (current) 70.9 ms, top-8 71.3 (SSD -9 %), top-6 73.7 (SSD -19 %); no prefill prefetch
+            under 512 rows: short TTFT +1 % (the prefetch does overlap). Single-session noise is up to +-10 % on one
+            request (balanced 78.6 vs 96.6 ms, same config): decide on the weighted session average only.
+            => prefetch tuning exhausted; the remaining decode loss is the exposed wait (20-35 ms / token) from GPU
+            capacity (1481 slots + host copies 60-80 / token) -> L3.5 one-level cache next.
       - [x] L3.7 prefill = one expert sweep per prompt, not per chunk: quick run 14:02-14:12 ours TTFT chat-short 3.8 s,
             answer-long 5.1, balanced 6.2, prompt-long 16.3 s: each 1024-row chunk routes to ~all 512 experts of the 28
             MoE blocks = ~48 GB re-read per chunk (~7 s at 6.6 GB/s). Fix: whole-prompt chunks (or layer-major prefill:
@@ -586,12 +458,43 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             28.2 -> 6.4 s (chunk 512). Single-chunk prompts (chat-short 128, answer-long 256, multiturn 41 new) are
             unchanged: their cost is the expert reads of one sweep (~400 experts / block touched) -> L3.6 (I/O rate,
             hits, pollution). Next: pytest test_mn5 + pipeline, then the E2E rerun of the 2 TTFT losers.
-      - [ ] L3.8 PLANNED (user 14:21: the Python driver is the fast-iteration path, not the end state): MN5
+      - [~] L3.8 STARTED 21:04 (user 21:03: "should we just do that already? ... profiling / perf / estimation"; fine if
+            it does not fix the submit cliff). Python-side tuning frozen after the pf_read A/B. Step 1: map the C++ text
+            pipeline + research C++ / Metal MoE-offload drivers: DONE 21:10 -> docs/impl-notes/mn5-cpp-driver-plan.md
+            (runtime has multi-entry executables + caller storage; missing: MN5 export, `segments` runner role, reader
+            pool, ExpertCache port ~1k lines C++; prior art: llama.cpp per-layer round trips on Metal, a C++/Metal engine
+            at one command buffer per token via a GPU slot resolve + shared events + MTLIOCommandQueue). Next: step 1
+            (export) after the component table.
+            (was: PLANNED, user 14:21: the Python driver is the fast-iteration path, not the end state): MN5
             orchestration in C++ (expert cache, reader threads, segment driver: an opt-in model runner, default runtime
             unchanged) once the cache design settles (after L3.5 / L3.7 / eviction policy); removes the Python adapter
             (lokinfer-decode, a future server) and the Python share of the ~150 us GPU idle per MoE block.
             Search: llama.cpp MoE cache host path (llama-moe-cache.cpp), our C++ text pipeline Session hooks.
-      - [ ] L3.4 record vs llama.cpp (rounds, rotated), losers -> fixes (GPU slot lookup to drop the per-block host
+      - [x] L3.4 record vs llama.cpp (rounds, rotated), losers -> fixes (GPU slot lookup to drop the per-block host
+            16:21 RECORD 1 running: bench.e2e.run --model mn5 --engines lokinfer,llamacpp --rounds 2 --repeats 1 --record
+            (default 3 x 3 = ~1.5 h, shrunk to ~30-35 min per the time rule; balanced engine rotation).
+            16:27 caveat: another session's CPU job (tts_calib, ~4 cores, 4.7 GB) runs during round 1 (not mine:
+            left alone); ours chat-short TPOT 105.7 ms vs 73-78 in quiet runs. Cells hit by it get rerun if they lose.
+            16:36 STOPPED (no result recorded, partial raw file deleted): the machine was not quiet (another session's
+            jobs: wired memory 24.7 GB, free 23 %; llama.cpp chat-short TPOT 277 ms vs 107-113 normally). Round 1 ours
+            (contaminated, for reference only): TTFT 3486 / 4267 / 5889 / 8140 / 22502 / 2333 ms, prompt-xl 51 -> 22.5 s
+            with layer-major prefill. Rerun the record when the Mac is quiet (no other GPU / big-memory job).
+            16:54 GPU pool 1 GB smaller (cache_gb 3.95 + host 7, same total; alloc 10.0 vs 11.4 GB), A B A B decode
+            tokens: 76.6 / 72.2 (default) vs 68.0 / 72.0 ms; GPU busy once 24.7 vs 38.1 then equal: the cliff moves
+            over time, no stable gain: default kept (note: a margin below ~12 GB matters, see docs/big-models.md).
+            16:54 RECORD 2 launched on a quiet machine (rounds 2 x repeats 1).
+            17:42 record 2 done (12 rows -> perf/e2e-results.json), NOT CLEAN on the reference side: another session's
+            jobs ran during it; llama.cpp TPOT swung 107-218 ms (+-46..105 ms) vs its quiet 107-113. Ours stable:
+            TTFT chat-short 3432, answer-long 4957 (+-1631), balanced 6243, prompt-long 7472, prompt-xl 15798 (was
+            51156), multiturn-warm 2034 ms; TPOT 70.5-85.7 ms. llama.cpp (contaminated): TTFT 4910 / 5487 / 14157 /
+            27065 / 134852 / 3368. Every cell ours, but a win over an inflated reference does not count: re-record when
+            quiet before calling L3 won.
+            18:47 RECORD 3 (18:09-18:47, quiet-watcher start, reference CLEAN: llama.cpp TPOT 110.5-118.8 +-0..8): KEPT on
+            the page: lokinfer #1 in 5 / 6 TTFT, 6 / 6 TPOT. TTFT ours / llama.cpp: chat-short 3520 / 4295, answer-long
+            5636 (+-1998) / 4899 = 1.15 LOSER, balanced 5969 / 13220, prompt-long 6844 / 27028, prompt-xl 18763 / 107682,
+            multiturn-warm 2033 / 2247 (0.905: misses goal #3). TPOT 69.3-82.4 / 110.5-118.8 (0.59-0.69).
+            answer-long is BIMODAL on our side in both records (6635 / 4637 here, +-1631 in record 2); round 1 overlapped
+            another session's job, but the same spread twice = investigate, not excuse. Next: L3.9.
             round trips; prefetch / prediction), re-record.
             Search: ProMoE / flash-moe / oMLX overlap designs, llama.cpp in-graph cache lookup (CUDA only).
 - [x] MN5.16 E2E pipeline: tokenizer (gpt2 BPE, tekken-num3 pre-tokenizer), GDP state + DSA KV cache, sampler,
@@ -638,8 +541,217 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       Search online first: docs/how-to-port-transformer-model-details.md results section.
 - [ ] MN5.20 beat every reference on every case (L1 -> L2 -> L3), then keep optimizing against ourselves (steps 14-15)
       Search online first: per step, per losing case.
+      - [~] L3.9 short-prompt TTFT: answer-long (256 tok) loser 1.15 + bimodal 4.6 / 6.6 s; multiturn-warm 0.905.
+            18:47 start: find the bimodality first (repeat answer-long alone, count SSD / host loads + read wait per
+            run), then cut short-prefill expert bytes / overlap. Search online first: MoE prefill expert offloading
+            (MoE-Lightning, Fiddler CPU-compute for cold experts, llama.cpp op-offload batch threshold), SSD read
+            scheduling for prefill.
+            19:01 probe (answer-long alone, bench order, per-request counters): the slow runs (7.1-9.0 s vs 4.0-4.5 s)
+            do the SAME SSD / host loads (ssd ~7.3k, host ~0.4k for the prefill) -> not cache state. They coincide with
+            2-5 GB of swap-in / swap-out / decompression per request while another session's MLX whisper job runs: the
+            6 GB host level is pageable, macOS compresses / swaps it, and swap traffic shares the SSD with expert
+            reads (TPOT also 125-148 ms in those runs). Quiet: TTFT 4.03-4.46 s vs llama.cpp 4.90 (0.82-0.91).
+            Research (agent): llama.cpp --mlock exists for exactly this (macOS eagerly compresses model memory);
+            llama.cpp moe-cache: large batches only read the cache; idea list in the diary. Next: host_lock A/B
+            (mlock of the host level, MN5-only option), then overlap / bytes levers for the quiet margin.
+      - [~] L3.10 STAGE-BY-STAGE vs llama.cpp's SSD-MoE path (user 19:19: "be better at each step of the pipeline, not
+            just overall"; TPOT total win hides stages where llama.cpp's expert path is better). Stages, same inputs,
+            both engines: (1) SSD reader, (2) SSD expert reads per decode token (hit rate at equal memory incl. wasted
+            prefetch), (3) exposed read wait per token, (4) GPU compute per token, (5) host gaps / submits per token,
+            (6) prefill expert bytes + GB/s, (7) memory footprint / pinning / behaviour under pressure (llama.cpp pins
+            its weights within ram/2 - margin and sizes from available RAM; ours: host level pageable, Metal buffers
+            unwired after idle -> compressed under pressure, L3.9 probe).
+            19:19 (1) SSD reader, same random experts, F_NOCACHE, scratch C bench (ours: T threads x one 3.34 MB pread
+            straight into the slot; theirs: 8 threads x 2 MiB pieces -> 32 staging slots -> in-order memcpy upload):
+            batch 1 expert 0.76-0.78 ms vs 0.84-0.90; 3: 1.86-1.92 vs 1.97-1.98; 6: 3.39-3.40 vs 3.46-3.54; 12:
+            6.48-6.54 vs 6.51-9.18 => OURS by 3-10 %, no staging copy. (2) next: llama.cpp's own stats say 83.09 %
+            decode hits at 3136 one-level slots = ~47.6 SSD expert reads / token; ours 74-179 (wasted prefetches):
+            likely THEIR win on the biggest stage -> measure both on the identical decode stream.
+            Search: llama.cpp moe-cache CRF / warmup docs, PR 31233 / 29887; ProMoE / HybriMoE prefetch accuracy.
+            19:32 (2) MEASURED (bench/models/mn5_stage_compare.py, answer-long, fresh load each, 2 rounds alternated;
+            counts identical across rounds): per decode token llama.cpp 46.28 SSD expert reads (154.7 MB, 83.5 % hits,
+            one level 3136 slots), TPOT 111-118 ms; ours 66.6 SSD reads (222.6 MB) + 80.3 host copies, 104.4 prefetches
+            of which ~50 never used, TPOT 67.5-72.9 => THEIR WIN on SSD bytes (x1.44). Ours with prefetch OFF: 46.72 SSD
+            reads + 50.75 host copies, TPOT 74.6 => (2a) the cache itself TIES (two levels at equal memory = their one
+            level); (2b) the speculative prefetch is the loser: +20 SSD reads + 30 host copies / token (half wasted)
+            to buy ~5 ms of overlap. Next: a prefetch that keeps the overlap without the waste (confidence-gated SSD
+            prefetch, host-level prefetch always: a host copy ~0.1 ms vs an SSD read ~0.6 ms). Research first.
+            19:35 (3-5) Metal System Trace, 10 s inside answer-long decode, both engines (prof-lokinfer trace pid:<PID>,
+            new attach mode): GPU busy / token ours ~39 ms vs ~53 (OURS), idle ~33 vs ~60 ms (OURS), GPU intervals ~61
+            vs ~171 / token; both run the GPU in the Minimum performance state 86-91 % of decode (idle gaps keep the
+            clock down: a later lever for both); CPU memmove 30 % (our host copies) vs 27 % (their staging copies).
+            Research (agent): wrong guesses evicting cached experts = pollution -> fix 1 staging ring (mixtral-offloading,
+            PreScope), 2 cost-aware SSD gating, 3 cumulative-probability cut, 4 demand preempts speculation.
+            19:44 pf_stage A/B (ring of 16 / 32 pool slots, promote on use, host copies kept): ids identical; SSD reads /
+            token 76.6 / 77.1 vs 66.6, TPOT 73.1 / 79.3 vs 72.2 => WORSE, off. Accounting: without prefetch 97.5 loads /
+            token; ~54 used prefetches replace demand loads, ~50 wasted ones (mostly SSD: mispredicted experts are rarely
+            in the host level) come on top: the waste itself, not pollution, is the cost (and the ring copies host hits
+            instead of moving them). 19:44 next: pf_ssd_min (SSD prefetch only for a predicted weight share >= tau, host
+            prefetches always) sweep 0.05 / 0.08 / 0.12 running.
+            pf_ssd_min A/B (answer-long, 2 rounds alternated): none 66.6 SSD reads / token, TPOT 67.7 / 69.9 ms; 0.08:
+            55.8, 69.0 / 70.8; 0.12: 46.7 (= llama.cpp), 75.6. => bytes trade against latency (off by default).
+            Per-block probe (400 decode tokens): MoE block 0 (layer 3) is NEVER predicted (recall 0: nothing runs
+            before it); recall per block 0.41 (blk 2) .. 0.82 (blk 24), ~0.65 overall; precision by prediction rank
+            0.96 0.90 0.83 0.75 0.69 0.61 0.55 0.49 0.43 0.34; the weight share separates right / wrong poorly (>= 0.08
+            keeps 83 % of right, 56 % of wrong). At begin() the wrong prefetches are 45.5 done / 8.4 running / 0.7
+            queued per token: cancelling saves nothing; they use idle SSD time (cost = bytes / energy, not latency).
+            STAGE VERDICT so far: exposed read wait ours (GPU idle ~33 vs ~60 ms / token), SSD bytes theirs (x1.44,
+            spent on speculation). To win bytes too: precision. 20:06 next: (a) predict MoE block 0 from layer 0's input
+            (split the start graph: ~3 layers of lead), (b) shallow blocks 0-2 (recall 0.41-0.66): Fate's
+            shallow-favoring cache, (c) per-block / per-rank SSD gating from measured precision. Research first.
+            20:07 locality / residency probe (400 decode tokens, per block at begin(), after prefetch): block 0 has
+            3.6 / 10 experts in the GPU pool, 2.5 in the host level, 3.8 SSD misses, ALL exposed (never predicted);
+            overlap with the previous token 0.08 (last 4 tokens 0.20): the most token-specific layer. Blocks 1-2:
+            6.2-6.7 / 1.4-1.8 / 1.9-2.0, overlap 0.06-0.07. Blocks 3-27: 7.7-9.4 in GPU, 0.3-1.3 misses, overlap
+            0.10-0.49. => block 0 = ~2-3 ms / token of pure exposed wait. Options: (a) predict it from layer 0's input
+            (~3 layers of lead), (b) dedicated residency for block 0 (512 experts = 1.7 GB).
+            Research (agent): Fate pins shallow layers (Qwen1.5-MoE: L = 3 of 24) and splits the rest evenly, ARC
+            inside a layer; PreScope / DAOP skip predicting the first blocks; Mixtral Table 5: layer 0 consecutive-
+            token reuse "close to random"; a pre-attention MLP predictor reaches 93-97 % on the first layer
+            (2511.10676); AdapMoE allocates cache per layer by DP (+2.6 %). 20:10 pin_moe option (every expert of the
+            first N MoE blocks in pool slots of its own, loaded once; off by default): A/B pin 1 vs default running.
+            pin_moe 1 vs default (answer-long, 2 rounds alternated): TTFT 4191 / 4173 vs 4532 / 4982 ms (-8..-16 %),
+            TPOT 69.4 / 74.3 vs 67.6 / 67.8 ms (+3..+10 %); SSD reads 72.3 vs 66.6, host copies 98.7 vs 80.3 / token:
+            the 512 pinned slots (35 % of the GPU pool) cost the other 27 blocks more than block 0's exposed wait.
+            Off. 20:16 pf_first (decode: a small "embed" graph predicts block 0 from the embedding stream, its experts
+            load while layers 0-2 run; one more submit / token): all 10 guesses TPOT 72.4 / 71.9 vs 70.6, SSD 69.8 vs
+            66.6 (worse: ranks 5-10 mostly wrong). 20:20 pf_first k = top-k only (k 4 / 2 vs default, 2 rounds): TPOT 71.7 / 68.8 (k 4), 68.1 / 68.1 (k 2) vs 70.0 / 68.2; SSD 67.3 / 66.8 vs 66.6; same ids. A tie within noise: block 0's exposed wait is ~2-3 ms / token and top-2 recovers part of it while the extra embed submit costs ~0.5 ms; off (would need held-out scenarios anyway).
+            20:26 docs/big-models.md: SSD path levers, stage table, smaller-format research (parked, user: maybe later),
+            what llama.cpp's MoE cache does (none of the 4 formats; no prediction; has --moe-cache-cpu-share, default 0
+            = misses computed on the CPU instead of uploaded), overfitting rule for knobs (check held-out scenarios).
+            20:33 reference run with --moe-cache-cpu-share 0.25 vs 0 (worker knob moe_cache_cpu_share, stage_compare --lkw, 2
+            rounds): TPOT 111.5 / 110.0 vs 115.0 / 140.6 (swap noise), uploads 125 vs 155 MB / token, SSD 48.9 vs 46.3 reads:
+            -3..-4 % for llama.cpp, still far from ours (~68-70). Candidate reference knob for the next record (both arms run).
+            20:38 (b) per-block cache split, trace replay (bench/models/mn5_cache_split.py, exact DP): best static split
+            100.6 / 50.8 decode misses / token at 1481 / 3276 slots vs global LRU 101.0 / 50.3 (even split 102.3 / 56.1);
+            block 0 x3 weighting costs 2-4 misses / token overall (= pin_moe's loss). Global LRU already allocates well:
+            not a lever here (Fate's gain was on Qwen1.5-MoE). Next: (c) per-rank SSD gating / better block-0-2 predictor.
+            20:39 (c') predictor input: research (DALI 2602.03495 residual-correction vector, Speculating Experts
+            2603.19289 quasi-hidden state, MoE-CORE 2610.01950): the next router should see the next block's input. Ours
+            reads the streams with THIS block's stream mix + norm; pf_read option (off) uses the NEXT block's (structural,
+            nothing tuned). Precision probe (400 decode tokens), default -> pf_read: answer-long rank precision
+            0.96 .90 .83 .75 .69 .61 .55 .49 .43 .34 -> 0.97 .93 .87 .81 .73 .67 .60 .52 .47 .38, recall block 1 0.54 -> 0.75,
+            block 2 0.41 -> 0.54; HELD-OUT balanced: 0.95 .89 .82 .75 .67 .60 .54 .47 .41 .33 -> 0.96 .91 .86 .80 .73 .65 .58
+            .52 .43 .36, block 1 0.59 -> 0.77, block 2 0.47 -> 0.58. Holds on held-out. 20:54 TPOT A/B answer-long running.
+            Round 1 (pf_read vs default): TPOT 68.2 vs 68.6, SSD 65.3 vs 66.6 / token, host copies 74.9 vs 80.3, wasted
+            prefetches 44.3k vs 51.3k (-14 %). NEW: prefill SSD 27.9 GB (ours) vs llama.cpp ~23.5 GB (direct I/O - decode
+            uploads): prefill expert traffic is a stage we lose on bytes (answer-long TTFT loser).
+            20:58 per-component table shown to the user; missing cells (do after pf_read): llama.cpp prefill SSD GB + compute
+            vs I/O split (moe_cache stats + Metal trace), then per-token sampling + detokenize + host overhead on both
+            engines (user 20:58: "not expecting a big difference, but maybe worth measuring it after").
+            21:02 component list agreed to exclude the forward pass (user): load / cold start, prompt-cache lookup, template
+            + tokenize, prefill expert traffic (stage_compare now reports llama.cpp prefill_ssd_GB = direct I/O - decode
+            uploads; earlier run ~23.5 GB vs ours ~24.5), host-level copies (exposed share unknown: measure), encode +
+            submit, completion wait, sampling, detokenize, state save, cache carry-over. User picks which.
+            21:06 COMPONENT TABLE (user 21:05: "measuring all those ... a big table ... who wins, by how much, why, how much
+            it would affect E2E"; GO 21:09): bench/models/mn5_components.py (session: load, R1 answer-long cold, R2
+            multiturn-warm, R3 answer-long warm expert cache; per-component host timers both engines) + worker.cpp
+            "components" stamps. 21:08 pf_read made default (guard test: same tokens), commit 6975c5c. Session queued
+            behind the SRV agent's Gemma bench (lock).
+            21:22 smoke round (1 round, both engines): load 8.4 s ours vs 3.0 s llama.cpp (LOSER: we copy the 5.45 GB
+            trunk to GPU memory, copy 4.9 GB of zeros into the pool, pack dsa_all / gdp_all in memory; llama.cpp mmaps);
+            template + tokenize 0.3 vs 1.0 ms; detokenize 1.6 vs 2.2 us / token; multiturn-warm TTFT 2068 vs 2351 (1169
+            cached both); expert-cache carry-over: our R3 TTFT -8 % vs R1, llama.cpp none; reset per request ~4-5 ms
+            (fresh zero state tensors). llama.cpp "sampling" 8 ms / token = its async decode's GPU wait (worker now splits
+            llama_synchronize from sampling). Fixes queued for the table: load = alias trunk (fold v2 with the packed
+            dsa_all / gdp_all, then alias=True), pool without the zero copy.
+            21:55 TABLE DONE (2 rounds, medians; docs/big-models.md "Component table vs llama.cpp"): TTFT 4673 vs 5545,
+            TPOT 66.4 vs 117.8, multiturn 2149 vs 2245. LOSERS: load 7.06 vs 3.13 s; prefill expert bytes 27.9 vs ~23.5
+            GB; decode SSD bytes 218 vs 155 MB / token; negligible: detokenize 2.1 vs 1.1 us, reset 4-5 ms, state save 2.2
+            ms. NEW LEVER: demotions + host copies = ~29 ms reader-thread time / token on the 4 SSD readers. Exposed expert
+            wait 15.3 ms / token = 23 % of TPOT; prefill expert wait 3846 ms = 82 % of TTFT. Fresh Metal trace queued.
+            21:56 fix 1: copy_pool n option (off): host-level copies on their own threads, SSD reads alone on the readers
+            (research: llama.cpp 8 readers + staging, MoE-Infinity on-demand vs prefetch queues, oMLX 12 pread workers).
+            Guard test + A/B (copy_pool 2 vs default) queued. Next: fix 2 load (lk.empty pool, alias the trunk), fix 3
+            prefill bytes.
+            21:59 USER picked the fixes (load NOT picked): KV reset (4-5 ms), prefill expert bytes (+19 %), decode SSD
+            bytes (+41 %), host-level copies + demotions. Rule (user): "a fix can only be accepted if it doesn't affect
+            negatively something else" -> every fix gated on the full component table (TTFT, TPOT, multiturn, bytes),
+            same tokens.
+            TODO (was): reference run with --moe-cache-cpu-share 0.1-0.3 (is llama.cpp at its best?); held-out check of any
+            knob before it becomes a default.
 - [ ] MN5.21 doc sweep + full normal suite (step 16)
       Search online first: docs/how-to-port-model-details.md step 16 checklist.
+
+## lokinfer-server: OpenAI-compatible server for pi, Mac (SRV) (user, 2026-12-21 14:27; separate from MN5, run by
+## background agents; C++ chosen by the user 15:01; worktree ~/i/lokinfer-server, branch server)
+
+- [ ] SRV.1 lokinfer-serve (user GO 14:27; parallel to MN5, run by background agents): OpenAI-compatible server so
+      the pi coding agent runs on lokinfer; model-agnostic over the C++ text pipeline (per-family tool-call parsers; no
+      Python-pipeline adapter: MN5 joins after its C++ driver, L3.8). Mac only. Testing throughout. Phases (user):
+      - [x] S1 huge research phase -> docs/impl-notes/lokinfer-serve-research.md (OpenAI surface pi 0.73.1 needs,
+            llama-server / mlx-lm / vLLM / Ollama internals, prefix-KV reuse for agents, tool-call formats, server
+            benchmarking, test plan, design) + C++ vs Rust, perf-first: THE USER DECIDES before any code. 14:27 agent.
+            Search online first: pi docs/models.md + pi-ai openai provider source, llama.cpp tools/server, mlx-lm
+            server, vLLM OpenAI frontend, hyper/axum vs cpp-httplib/Beast benchmarks, cxx / bindgen FFI.
+            14:45 DONE (1297-line doc): pi needs only streaming POST /v1/chat/completions (content, reasoning, tool calls
+            by index, finish_reason, usage incl. cached tokens; Esc = disconnect; 400 context-overflow wording).
+            C++ vs Rust measured on this Mac: cpp-httplib vs axum ~62-66 us median per streamed token (gap < 3 us, 0.6 %
+            of a 10 ms Gemma token): perf equal; recommendation C++ (template / tokenizer / reuse / parsers stay C++).
+            Found: name lokinfer-serve is taken (tools/lokinfer_serve.cpp remote executor); Gemma 26B fold + 1B folder
+            not on disk; Gemma's sliding ring breaks reuse when thinking is dropped (fix: ring-window snapshot).
+            8 open questions (doc section 11) -> WAITING for the user (C++ / Rust, name, ctx size, small model...).
+            15:01 USER DECIDED: C++ (Q2). Decided by me (reversible, autonomous): Q1 binary name lokinfer-server (the
+            remote executor keeps lokinfer-serve); Q6 tool_choice required / named = prompt-only for now; Q8 2 slots.
+            Q3 ctx size / Q4 small model / Q5 thinking default: still the user's, needed by S4-S7. Q7 (17:44 user): no separate server results page yet.
+      - [x] S2 first implementation on a mock model (deterministic tokens, scripted tool calls); protocol tests.
+            15:02 agent started in worktree ~/i/lokinfer-server (branch server, own build dir; nice'd builds, no GPU
+            work while /tmp/lokinfer-bigmodel.lock is held). Plan = research doc section 10 S2 (OutputParser gemma4 +
+            hermes_json, openai_map + SSE, ServeEngine + MockEngine, HTTP shell, pytest conformance, pi on the mock).
+            Search online first: cpp-httplib chunked content provider + SSE, llama.cpp tools/server streaming code,
+            OpenAI chat-completions streaming spec, pi-ai openai-completions provider.
+            15:37 DONE (branch server, 7 commits 3ad027a..13dfe94): OutputParser (gemma4 + hermes_json, token ids),
+            OpenAI mapping + SSE, ServeEngine (2 slots, FIFO, cancel) + mock, HTTP shell lokinfer-server (cpp-httplib
+            v0.72.0), /v1/chat/completions /v1/models /health /lk/stats. Tests: Catch2 32 / 32, conformance pytest
+            35 / 35, pi 0.73.1 end to end 2 / 2 (scripted read / edit / bash loop, prefix reuse, Ctrl+C cancels).
+            Perf vs targets: per-token token -> client p50 47.7 / p99 107 us (10 ms pace), connect -> role chunk p50
+            0.43 / p99 0.96 ms, disconnect -> cancel p50 1.45 ms. Decided (me, reversible): a tool call cut by
+            max_tokens is held back, never emitted (a coding agent must not run a partial edit).
+      - [x] S3 optimize the server path hard; compare with other servers (llama-server, mlx-lm server).
+            15:38 agent (same worktree): per-token path profile, render + tokenize 10k-100k, 400 KB parse, httplib
+            per-request overhead (90-135 us vs 18 us raw), transport vs llama-server / mlx-lm server (GPU runs under
+            the big-model lock). Targets: <= 50 us / token p50, render + tokenize 50k <= 20 ms, parse 400 KB <= 2 ms.
+            Search online first: llama.cpp server per-token path, cpp-httplib keep-alive / TCP_NODELAY / writev,
+            simdjson vs nlohmann parse speed, vLLM benchmark_serving methodology.
+            16:11 DONE (7 commits 6d6c085..e3637a4): per-token overhead within 0-8 us of the OS floor (bare thread handoff +
+            loopback send), 0 allocations / token; render + tokenize 50k 22.7 -> 9.5 ms (shared tokenizer: flat merge
+            table, exact SPM pre-split, ASCII LUT; HF goldens Gemma 4 / Qwen3.8 / Llama 3 / MN5 all equal, ids identical
+            on 10k-100k conversations); 400 KB parse 1.38 -> 0.55 ms. vs llama-server (CPU, tiny model, alternated):
+            overhead per request ~70 vs 250-290 us, request -> first content 240 vs 400-440 us; vs mlx_lm.server:
+            it adds 3-4.5 ms per token over in-process MLX. Generic OpenAI HTTP worker for bench/e2e. Tool calls cut
+            by max_tokens are held back (Option B). Tests 34 + 55 Catch2, 41 / 41 Python. NOTE before merging to
+            main: the tokenizer change touches every model -> full text test suite on main after the merge.
+            Decided (me, reversible): mlx-lm as a permanent baseline venv outside the repo (lokinfer-baselines);
+            S4 model = Llama 3.2 1B (already ported; its folder must be re-exported), the user's Q4 can still switch it.
+      - [x] S4 a super-small real model: server perf + correctness.
+            17:58 DONE (agent, server commits 968dd4a..bf58210): real engine, Llama 3.2 1B f16; HTTP vs the fastest of
+            llama-server / mlx_lm.server: TTFT 0.59-0.95x, TPOT 0.74-0.79x on all 8 cells; per-token server overhead
+            within noise; greedy ids through HTTP = pipeline; pi E2E ok; HTTP bench worker double-send bug fixed
+            (earlier keep-alive numbers void). Notes: docs/impl-notes/lokinfer-server-s4.md (server worktree).
+            16:11 agent (worktree): Llama 3.2 1B behind lokinfer-server (re-export the model folder), real tokenizer +
+            template + Session prefix reuse, tool calls (Llama 3 JSON), correctness = greedy ids equal to
+            lokinfer-chat / llama-server on goldens, perf vs llama-server + mlx_lm.server on the same weights (GPU runs
+            under the big-model lock). Search online first: Llama 3.2 tool-call format, llama-server --jinja tool
+            parsing, vLLM llama3_json tool parser.
+      - [x] S5 lokinfer-server concurrency (branch server, bdd0d49..ae11215; 19:41 agent): llama-server pinned to b13039;
+            slot picker (empty slot, then LRU; warm = continues the slot's prompt; shared-prefix KV copy); step-wise
+            generation + decode_b2 batched decode + decode-first scheduler (512-token prefill chunks while decoding).
+            1B, 2 slots x 2 clients: #1 on 12/12 cells vs llama-server / mlx_lm.server (TTFT cold 0.65-0.72x, warm
+            0.70-0.79x, TPOT 0.81-0.89x, tok/s 1.14-1.31x); scheduler overhead < 0.1 ms per round. Open: batched decode
+            1.4x a single step (2-row GEMMs), prefill stalls decode during a cold long prefill (fused mixed batch),
+            decode_b2 exported only for the 1B. Notes: docs/impl-notes/lokinfer-server-s5.md (server worktree).
+      - [x] S6 DONE 21:58 (cbd5780, a02c307, 2848107; privacy grep clean): parser fixes, decode_b2 for the 26B (not
+            batch-invariant: concurrent gate relaxed to 16 agreeing tokens on the 26B), gates 14/14 (1B 12 + 1 skip), pi
+            coding session (fix + feature, 4/4 tests), 7/8 repeat runs (fresh seed per request); perf vs llama-server
+            b13039 + mlx_lm.server, 1 + 2 clients, pi / 8k / 16k: #1 on 24/24 cells (TTFT cold 0.41-0.75x, warm
+            0.45-0.89x, TPOT 0.62-0.79x, tok/s 1.38-1.54x). Open: 2-stream decode ~2x a single step on the MoE. Notes:
+            docs/impl-notes/lokinfer-server-s6.md (server branch).
+            (was: S6 Gemma-4-26B-A4B QAT Q4_0 (the target) + pi end to end (19:41 started, agent): Gemma 4 tool-call parser,
+            decode_b2 for the 26B, correctness gates + pi sessions, perf vs llama-server b13039 / mlx_lm.server.
+            Search online first: Gemma 4 function-calling format (chat template tool blocks), llama.cpp gemma tool
+            parser (common/chat.cpp), mlx-lm tool parsing.
+      - [-] S7 DROPPED by the user 22:08 (finalize + merge server -> main instead, MN5 continues on top). Was: optimize; compare (21:59 agent started; 22:05 user: "Forget 2 clients, there wont be 2 clients" -> single client; 22:06 user: S7 is to speed up the SHARED stack on the smaller Gemma so MN5 gains later -> scope: server path, template / tokenizer / prefix cache, sampling + detok, runtime encode / submit / wait, C++ Session / runner; NO Gemma-only kernels; step 1 = component table vs llama-server, reported before any change).
+      Installed: pi 0.73.1 (nvm Node 22 bin), no ~/.pi/agent/models.json yet.
 
 ## Gemma 4 26B-A4B QAT UD-Q4_K_XL GGUF port, Mac GPU (G26) (user, 2026-12-19 07:00)
 

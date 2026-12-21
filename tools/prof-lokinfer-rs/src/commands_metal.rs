@@ -293,7 +293,15 @@ fn cmd_trace(a: &TraceArgs) -> R {
     crate::paths::check_phone(&a.device, a.force)?;
     let out = trace_dir(&a.model, &a.device, &format!("xctrace-{}", a.template))?;
     let trace = out.join(format!("{}.trace", a.template));
-    let (r, process) = if a.device.starts_with("mac") {
+    let (r, process) = if let Some(rest) = a.model.strip_prefix("pid:") {
+        // pid:<PID>[:<process name>] (MN5 L3.10, 2026-12-21): attach to a process that is already running (another
+        // engine's worker mid-request, e.g. llama.cpp) for the same summary as our own traces; the name filters the
+        // per-process tables (default: every process)
+        let (pid, name) = rest.split_once(':').map(|(p, n)| (p.to_string(), Some(n))).unwrap_or((rest.to_string(), None));
+        println!("[trace] xctrace {} for {} (attached to pid {}) ...", metal::template_label(&a.template), a.time_limit, pid);
+        let r = metal::xctrace_record(&a.template, &trace, None, Some(&pid), None, &a.time_limit, &[]).map_err(me)?;
+        (r, name.unwrap_or(""))
+    } else if a.device.starts_with("mac") {
         println!("[trace] warming up {} on {} ...", a.model, a.device);
         let p = start_workload(&a.model, &a.device, a.case.as_deref(), a.inputs.as_deref())?;
         println!("[trace] xctrace {} for {} (pid {}) ...", metal::template_label(&a.template), a.time_limit, p.id());
@@ -329,7 +337,7 @@ fn cmd_trace(a: &TraceArgs) -> R {
         let tail: String = s.chars().rev().take(800).collect::<Vec<_>>().into_iter().rev().collect();
         return Err(format!("xctrace produced no trace (exit {}): {tail}", r.returncode));
     }
-    let s = metal::summarize_trace(&trace, &out, Some(process)).map_err(me)?;
+    let s = metal::summarize_trace(&trace, &out, if process.is_empty() { None } else { Some(process) }).map_err(me)?;
     println!("{}", metal::format_trace_summary(&s));
     println!("-> {}\n   (open {} in Instruments yourself if you want the GUI; this tool never launches it)", out.display(),
              trace.file_name().unwrap().to_string_lossy());

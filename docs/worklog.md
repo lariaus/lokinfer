@@ -3424,3 +3424,40 @@ Night (phone back, autonomous):
 - 14:47-14:51 L3.6 cold_prefill A/B: TTFT -8..-10.5 % on later prompts (answer-long 4374 -> 3916 ms), decode equal; kept. 14:53 per-request expert-traffic breakdown run (ssd / host loads, exposed wait).
 - 14:53-14:58 L3.6 per-request expert-traffic breakdown: prefill SSD-bound (6.1-6.6 GB/s); decode reads 74-179 experts/token from SSD (llama.cpp ~47) with 28-32 % mispredicted prefetches. 14:58 A/B pf_cold off / on / prefetch off running (~17 min).
 - 15:01 SRV.1: user chose C++; I set name lokinfer-server, prompt-only tool_choice, 2 slots; S2 (mock model) agent in worktree ~/i/lokinfer-server.
+- 15:12 W2V removed from docs/todo.md + perf/todo.json (user: done); moved to docs/todo-archive.md + perf/todo-w2v-archive.json.
+- 15:12 dashboard: SRV split into its own phase (user); MN5.13 L1 + MN5.14 L2 marked done (user: 'isn't it done already').
+- 15:10 L3.6 prefetch A/B: pf_cold -2.8 % TPOT (noise), prefetch off 30 % less SSD but +7 % TPOT; short prompts better without prefill prefetch. 15:13 dashboard main tables -> MN5 (were Llama 3B), MN5 / SRV etas + titles refreshed.
+- 15:15-15:28 L3.6c prefetch top-k / prefill-min-rows A/B: no TPOT gain (70.9 / 71.3 / 73.7 ms for top 10 / 8 / 6); defaults kept; next L3.5 one-level cache (research the GPU allocation cliff).
+- 15:30 L3.5: ggml-metal uses few big NoCopy buffers; ours many: micro-test cliff vs allocation count running.
+- 15:32 L3.5 cliff micro-test: total size, not allocation count; trunk copied to anonymous memory (llama.cpp: file mmap). trunk_alias option + one-level 9.9 GB pool test running.
+- 15:37 SRV S2 done (branch server: 69 tests green, pi E2E on the mock, perf targets met); tool-call truncation -> held back (my call); S3 agent started 15:38.
+- 15:41 L3.5 one-level 9.9 GB pool: TTFT -14..-20 % but TPOT +30..40 % (cliff); trunk_alias no effect. 15:42 command buffers per decode token measurement (default vs one level) running.
+- 15:45 decode anatomy: GPU busy 34.9 / idle 35.4 ms of 70.4, 57 cbs; SSD flat 6.6 GB/s any thread count. 15:46 pf_depth 2 A/B running.
+- 15:50 pf_depth 2 rejected (+12-14 % TPOT).
+- 15:51 decode host profile: read wait 18 ms / token, 57 calls; SSD + GPU serialized. 15:52 E2E quick rerun of the TTFT losers vs llama.cpp.
+- 16:11 SRV S3 done (server overhead at OS floor, beats llama-server per request; tokenizer 2.4x faster, exact); S4 (Llama 3.2 1B) agent started. MN5 E2E rerun: TTFT losers flipped (answer-long 0.83, multiturn-warm 0.76, chat-short 0.85).
+- 16:21 MN5 cache cleanup committed (cold_prefill + pf_cold); test_chat_cli_multi_turn failed once, passed 3 reruns.
+- 16:21 L3.4 record 1 launched (rounds 2 x repeats 1, ~30-35 min).
+- 16:36 L3.4 record 1 stopped (machine busy with another session's jobs: llama.cpp TPOT 277 ms); rerun when quiet.
+- 16:54 GPU pool -1 GB A/B: inconclusive (-6 % mean, within cliff drift); default kept.
+- 16:54 L3.4 record 2 launched (machine quiet: 90 % free, 2.5 GB wired).
+- 17:42 L3.4 record 2 done: ours ahead on 12 / 12 but llama.cpp contaminated by other jobs (TPOT 107-218); re-record when quiet.
+- 2026-12-21 17:44 SRV Q7 decided by user: no separate server results page yet (todo.md updated).
+- 2026-12-21 17:58 SRV S4 done (1B, 8/8 cells ahead over HTTP); S5 started (slot picker, pinned llama-server, concurrency).
+- 2026-12-21 18:47 MN5 L3 record 3 (clean ref) kept: 5/6 TTFT, 6/6 TPOT; answer-long TTFT loser 1.15, bimodal -> L3.9.
+- 2026-12-21 19:01 MN5 L3.9: answer-long bimodality = swap pressure from another job (same loads, 2-5 GB swap per request); host_lock (mlock) A/B running.
+- 2026-12-21 19:19 MN5 L3.10 started (user: beat llama.cpp at every stage). Stage 1 SSD reader: ours 3-10 % faster on 1-12 expert batches (scratch C bench, both patterns). Stage 2 (SSD reads / decode token) next.
+- 2026-12-21 19:32 MN5 L3.10 stage 2: SSD reads/decode token llama.cpp 46.3 vs ours 66.6 (prefetch on) / 46.7 (off): cache ties, our speculative prefetch is the loser (+20 SSD reads/token, half wasted).
+- 2026-12-21 19:44 MN5 L3.10 stages 3-5 traced (ours wins GPU busy 39 vs 53 ms/token and idle 33 vs 60); pf_stage ring measured worse (off); pf_ssd_min sweep running. S5 server done (12/12), S6 Gemma 26B started.
+- 2026-12-21 20:06 MN5 L3.10: pf_ssd_min A/B (bytes vs latency trade, off); per-block prediction probe: block 0 never predicted, rank precision 0.96->0.34, wrong prefetches finish before begin(); commit f46b1a6.
+- 2026-12-21 20:08 disk 12 -> 26 GB free: pruned raw .trace bundles + big exported XML of the L1 gpu-counter traces (summaries kept, prof-runs is gitignored); MN5 L3.10 block-0 locality probe: block 0 = 3.8 exposed SSD misses / token.
+- 2026-12-21 20:26 MN5 L3.10: docs/big-models.md gets SSD-path levers, stage table vs llama.cpp, parked smaller-format research, llama.cpp MoE-cache feature check (cpu-share), overfitting rule (~10 min).
+- 2026-12-21 20:33 MN5 L3.10: pf_first top-k A/B = tie (k2 68.1 vs 69.1 avg, noise ~2 ms), off; llama.cpp worker knob moe_cache_cpu_share + stage_compare --lkw; cpu-share A/B launched (~12 min).
+- 2026-12-21 20:38 MN5 L3.10: per-block cache split trace replay + DP (mn5_cache_split.py): no gain over global LRU (~10 min).
+- 2026-12-21 20:39 MN5 L3.10: research predictor input (DALI / Speculating Experts / MoE-CORE); pf_read option (next block's stream mix + norm); probe queued.
+- 2026-12-21 20:54 MN5 L3.10: llama.cpp cpu-share 0.25 A/B: -3..-4 % TPOT for the reference (110-111.5 vs 115), noted for the next record.
+- 2026-12-21 20:55 MN5 L3.10: pf_read precision probe: +1..+6 pt per rank, blocks 1-2 recall +0.11..+0.21, confirmed on held-out balanced; TPOT A/B launched (~14 min).
+- 2026-12-21 21:04 MN5 L3.8 C++ driver started (user agreed): map + research agents launched.
+- 2026-12-21 21:14 MN5: pf_read default (commit 6975c5c); L3.8 plan doc (research: llama.cpp MoE cache, one-cb-per-token Metal design, MTLIO); component tool mn5_components.py + worker stamps; session queued behind SRV lock (~40 min work).
+- 2026-12-21 21:35 MN5 component table: smoke round done (load loser 8.4 vs 3.0 s); 2-round session + Metal traces queued behind SRV lock.
+- 2026-12-21 21:58 MN5 component table done + doc; copy_pool option; guard + A/B queued (lock shared with SRV agent).

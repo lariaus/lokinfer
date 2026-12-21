@@ -53,9 +53,16 @@ def load_trunk() -> dict:
 class ExpertCache:
     """GPU slot pool + LRU map (MoE block index, expert) -> slot, filled by preads from experts.bin."""
 
-    def __init__(self, n_slots: int, n_host: int = 0):
+    def __init__(self, n_slots: int, n_host: int = 0, cold_prefill: bool = True, pf_cold: bool = True,
+                 host_lock: bool = False, pf_stage: int = 0, pf_ssd_min: float = 0.0, pin_moe: int = 0,
+                 copy_pool: int = 0):
         """n_slots GPU slots; n_host host-RAM slots: an exclusive second level (evicted GPU slots are copied there,
-        hits are copied back instead of read from the SSD)."""
+        hits are copied back instead of read from the SSD). cold_prefill (MN5 L3.6): experts loaded for a prefill (a
+        begin() of > 1 row, and the prefetches it queues) go to the LRU end once their block is done, and prefill hits are
+        not refreshed, so a prompt's sweep (~all 512 experts per block) does not flush the decode-hot set (session trace
+        sim: equal decode hits, ~20 % fewer SSD reads for the next prompts; llama.cpp's cache skips large batches).
+        pf_cold: a prefetched expert its block did not use goes to the LRU end at that block's begin() (decode
+        prefetches were 28-32 % mispredicted, each one evicting a useful expert)."""
         import lokinfer as lk
         root = FOLD.fold()
         self.info = json.loads((root / "experts.json").read_text())
@@ -65,6 +72,10 @@ class ExpertCache:
         self.view = memoryview(buf).cast("B")
         self.l1 = np.frombuffer(buf, np.uint8).reshape(n_slots, FOLD.SLOT)
         self.l2 = np.empty((n_host, FOLD.SLOT), np.uint8)  # pages appear on first use
+        # host_lock (MN5 L3.9): mlock the host level so macOS never compresses / swaps it under memory pressure (a
+        # swapped host hit costs a swap-in, and the swap traffic shares the SSD with the expert reads)
+        self.locked = bool(host_lock and n_host) and ctypes.CDLL(None).mlock(
+            ctypes.c_void_p(self.l2.ctypes.data), ctypes.c_size_t(self.l2.nbytes)) == 0
         self.map2: collections.OrderedDict = collections.OrderedDict()  # key -> (host slot, future of its demotion)
         self.free2 = list(range(n_host - 1, -1, -1))
         self.held2: list = []  # (host slot, promotion future): reusable once the copy is done
@@ -72,21 +83,59 @@ class ExpertCache:
         fcntl.fcntl(self.fd, F_NOCACHE, 1)
         # 4 readers: the SSD saturates at ~6.6 GB/s with 2-4 (4.7 with one; bench/models/mn5_ssd_bench.py)
         self.readers = concurrent.futures.ThreadPoolExecutor(READERS)
+        # copy_pool n (MN5 L3.10, off by default): host-level copies (demotions GPU -> host, promotions host -> GPU) on n
+        # threads of their own instead of the SSD readers (12-21 component table: ~29 ms of copy time per decode token,
+        # ~20 % of the readers' capacity, queued in front of SSD reads)
+        self.copiers = concurrent.futures.ThreadPoolExecutor(copy_pool) if copy_pool else None
         self.map: collections.OrderedDict = collections.OrderedDict()
         self.free = list(range(n_slots - 1, -1, -1))
         self.hits = self.misses = self.host_hits = 0
+        self.ssd_loads = self.host_loads = 0  # slot fills by source (begin() misses + prefetches)
         self.read_s = 0.0
         self.inflight: dict = {}  # (block, expert) -> future of the job filling its GPU slot
         self.cur: tuple = (-1, set())  # the block whose slots the GPU may be reading: never evicted
         self.pf_reads = self.pf_used = 0
         self.pf_keys: set = set()  # prefetched, not yet asked for by begin()
+        self.cold_prefill = cold_prefill
+        self.pf_cold = pf_cold
+        self.pf_wasted = 0
+        # pf_stage (MN5 L3.10): N pool slots reserved as a speculation ring. A prefetch only fills a ring slot (never
+        # evicts a cached expert; a host hit is copied, not moved); begin() promotes a ring entry its block uses by
+        # swapping slots with the evicted victim (no copy); unused entries are dropped. Without it a wrong guess
+        # evicted a useful expert: ~50 of 104 prefetches / token unused, +20 SSD reads / token vs no prefetch.
+        self.pf_stage = pf_stage
+        # pf_ssd_min (MN5 L3.10): a decode prefetch that would come from the SSD needs a predicted weight share >= this
+        # (its weight / the sum of the 10 predicted weights); host-level prefetches are always made (a copy ~0.1 ms vs
+        # an SSD read ~0.6 ms); 0 = every predicted expert
+        self.pf_ssd_min = pf_ssd_min
+        self.pf_skipped = 0
+        # pin_moe (MN5 L3.10): every expert of the first N MoE blocks stays in pool slots of its own (loaded once, never
+        # evicted or prefetched). MoE block 0 is never predicted (nothing runs before it) and its experts barely repeat
+        # between tokens (overlap 0.08): its misses were ~3.8 SSD reads + 2.5 host copies / token, all exposed.
+        self.pinned: dict = {}
+        if pin_moe:
+            jobs = []
+            for mi in range(pin_moe):
+                for e in range(self.info["n_expert"]):
+                    sl = self.free.pop()
+                    self.pinned[(mi, e)] = sl
+                    jobs.append(self.readers.submit(self._job, sl, None, ("ssd", (mi * self.info["n_expert"] + e) * FOLD.SLOT, None)))
+            for f in jobs:
+                assert f.result() == FOLD.SLOT
+        self.stage_free = [self.free.pop() for _ in range(min(pf_stage, max(0, n_slots - 64)))]
+        self.stage_wait: list = []  # (slot, future): back to stage_free once the job writing / reading it is done
+        self.staged: dict = {}  # key -> (ring slot, future)
+        self.hostread: dict = {}  # host slot -> future of a ring copy reading it (its reuse waits for it)
+        self.cold = False  # inside a prefill: loads are cold
+        self.cold_keys: set = set()  # loaded cold, still at the MRU end: moved to the LRU end at the next begin()
 
     def _job(self, s: int, demote, src) -> int:
         """On a reader thread: copy GPU slot s to host slot demote[0] (after the job that last wrote that host slot),
         then fill s from the host slot src[1] (after its demotion job) or from the SSD at offset src[1]."""
         if demote is not None:
-            if demote[1] is not None:
-                demote[1].result()
+            for f in (demote[1] if isinstance(demote[1], tuple) else (demote[1],)):
+                if f is not None:
+                    f.result()
             np.copyto(self.l2[demote[0]], self.l1[s])
         if src[0] == "host":
             if src[2] is not None:
@@ -118,20 +167,60 @@ class ExpertCache:
                 demote = (self.free2.pop(), None)
             elif self.map2:
                 _, demote = self.map2.popitem(last=False)  # drop the host LRU; wait for its demotion copy
+            if demote[0] in self.hostread:  # ... and for a ring copy still reading that host slot
+                demote = (demote[0], (demote[1], self.hostread.pop(demote[0])))
         if k in self.map2:
             h, f = self.map2.pop(k)
             src = ("host", h, f)
             self.host_hits += 1
+            self.host_loads += 1
         else:
             src = ("ssd", (k[0] * self.info["n_expert"] + k[1]) * FOLD.SLOT, None)
-        fut = self.readers.submit(self._job, s, demote, src)
+            self.ssd_loads += 1
+        fut = self._submit(s, demote, src)
         if src[0] == "host":
             self.held2.append((src[1], fut))
         if demote is not None:
             self.map2[vk] = (demote[0], fut)
         self.map[k] = s
         self.inflight[k] = fut
+        if self.cold:
+            self.cold_keys.add(k)
         return s, fut
+
+    def _demote(self, s: int, demote) -> int:
+        for f in (demote[1] if isinstance(demote[1], tuple) else (demote[1],)):
+            if f is not None:
+                f.result()
+        np.copyto(self.l2[demote[0]], self.l1[s])
+        return 0
+
+    def _submit(self, s: int, demote, src):
+        """The job filling GPU slot s: on the readers, or with copy_pool the copies on the copiers and only the SSD read
+        on a reader (chained after the demotion of the slot's old expert)."""
+        if self.copiers is None:
+            return self.readers.submit(self._job, s, demote, src)
+        if src[0] == "host":
+            return self.copiers.submit(self._job, s, demote, src)
+        if demote is None:
+            return self.readers.submit(self._job, s, None, src)
+        out = concurrent.futures.Future()
+
+        def done(g):
+            e = g.exception()
+            if e is not None:
+                out.set_exception(e)
+            else:
+                out.set_result(g.result())
+
+        def chain(d):
+            e = d.exception()
+            if e is not None:
+                out.set_exception(e)
+                return
+            self.readers.submit(self._job, s, None, src).add_done_callback(done)
+        self.copiers.submit(self._demote, s, demote).add_done_callback(chain)
+        return out
 
     def slots(self, mi: int, ids: np.ndarray) -> np.ndarray:
         """Slot ids for the experts ids i32[T, 10] of MoE block mi (loading the missing ones)."""
@@ -155,9 +244,13 @@ class ExpertCache:
         """Release the slot pool, the host level, the reader threads and the expert file (a second model may load next:
         never two copies in memory)."""
         self.readers.shutdown(wait=True)
+        if self.copiers is not None:
+            self.copiers.shutdown(wait=True)
         os.close(self.fd)
         self.map.clear()
         self.map2.clear()
+        if self.locked:
+            ctypes.CDLL(None).munlock(ctypes.c_void_p(self.l2.ctypes.data), ctypes.c_size_t(self.l2.nbytes))
         self.view = self.l1 = self.l2 = self.pool = None
 
     def begin(self, mi: int, ids: np.ndarray):
@@ -169,12 +262,30 @@ class ExpertCache:
         assert len(need) <= self.n, f"cache of {self.n} slots < {len(need)} experts needed by one block"
         keep = {int(e) for e in need}
         self.cur = (mi, keep)
+        if self.cold_keys:  # the previous prefill block's loads become the first victims
+            for k in [k for k in self.cold_keys if k[0] != mi or k[1] not in keep]:
+                if k in self.map:
+                    self.map.move_to_end(k, last=False)
+                self.cold_keys.discard(k)
+        self.cold = self.cold_prefill and ids.ndim == 2 and ids.shape[0] > 1
+        if self.pf_cold:  # this block's mispredicted prefetches: the first victims (they evicted useful experts)
+            for k in [k for k in self.pf_keys if k[0] == mi and k[1] not in keep]:
+                self.pf_keys.discard(k)
+                self.pf_wasted += 1
+                if k in self.map:
+                    self.map.move_to_end(k, last=False)
         out, pending = {}, []
         for e in keep:
             k = (mi, e)
+            s = self.pinned.get(k)
+            if s is not None:
+                out[e] = s
+                self.hits += 1
+                continue
             s = self.map.get(k)
             if s is not None:
-                self.map.move_to_end(k)
+                if not self.cold:
+                    self.map.move_to_end(k)
                 self.hits += 1
                 out[e] = s
                 if k in self.pf_keys:
@@ -183,6 +294,12 @@ class ExpertCache:
                 f = self.inflight.get(k)
                 if f is not None:
                     pending.append(f)
+        for e in keep:
+            if e in out or (mi, e) not in self.staged:
+                continue
+            out[e], f = self._promote((mi, e), mi, keep)
+            pending.append(f)
+        self._drop_staged()
         for e in keep:
             if e in out:
                 continue
@@ -196,12 +313,104 @@ class ExpertCache:
             lut[e] = s
         return lut[ids], pending
 
-    def prefetch(self, mi: int, ids: np.ndarray) -> None:
-        """Starts loading the predicted experts ids of MoE block mi (queued behind the current block's jobs); never
-        evicts the current block's slots or a slot being filled."""
+    def _reap_stage(self) -> None:
+        done = [(s, f) for s, f in self.stage_wait if f is None or f.done()]
+        self.stage_wait = [(s, f) for s, f in self.stage_wait if not (f is None or f.done())]
+        self.stage_free += [s for s, _ in done]
+        for h in [h for h, f in self.hostread.items() if f.done()]:
+            del self.hostread[h]
+
+    def _drop_staged(self) -> None:
+        """Ring entries not promoted by this begin(): wasted guesses; their slots return once their jobs are done."""
+        for k, (s, f) in self.staged.items():
+            self.stage_wait.append((s, f))
+            self.pf_wasted += 1
+        self.staged.clear()
+
+    def _promote(self, k, keep_mi: int, keep: set):
+        """Ring entry k becomes a cache entry: it takes the ring slot; the evicted victim's slot (or a free one) joins
+        the ring once its demotion copy is done. A host-sourced entry leaves the host level (levels stay exclusive)."""
+        s, f = self.staged.pop(k)
+        if self.free:
+            self.stage_free.append(self.free.pop())
+        else:
+            for vk in self.map:
+                if (vk[0] != keep_mi or vk[1] not in keep) and vk not in self.inflight:
+                    break
+            else:
+                raise AssertionError("every slot is needed or being read")
+            sv = self.map.pop(vk)
+            self.pf_keys.discard(vk)
+            fd = None
+            if len(self.l2):
+                if not self.free2:
+                    self.free2 += [h for h, g in self.held2 if g.done()]
+                    self.held2 = [(h, g) for h, g in self.held2 if not g.done()]
+                demote = None
+                if self.free2:
+                    demote = (self.free2.pop(), None)
+                elif self.map2:
+                    _, demote = self.map2.popitem(last=False)
+                    if demote[0] in self.hostread:
+                        demote = (demote[0], (demote[1], self.hostread.pop(demote[0])))
+                if demote is not None:
+                    fd = self.readers.submit(self._copy_down, sv, demote)
+                    self.map2[vk] = (demote[0], fd)
+            self.stage_wait.append((sv, fd))
+        if k in self.map2:
+            h, _ = self.map2.pop(k)
+            self.held2.append((h, f))  # free once the ring copy read it
+        self.map[k] = s
+        self.inflight[k] = f
+        self.hits += 1
+        self.pf_used += 1
+        return s, f
+
+    def _copy_down(self, s: int, demote) -> int:
+        for f in (demote[1] if isinstance(demote[1], tuple) else (demote[1],)):
+            if f is not None:
+                f.result()
+        np.copyto(self.l2[demote[0]], self.l1[s])
+        return FOLD.SLOT
+
+    def _stage(self, mi: int, ids: np.ndarray) -> None:
+        self._reap_stage()
         for e in np.unique(ids).tolist():
             k = (mi, int(e))
-            if k in self.map:
+            if k in self.map or k in self.staged or k in self.pinned:
+                continue
+            if not self.stage_free:
+                return
+            s = self.stage_free.pop()
+            if k in self.map2:
+                h, hf = self.map2[k]
+                src = ("host", h, hf)
+                self.host_loads += 1
+            else:
+                src = ("ssd", (k[0] * self.info["n_expert"] + k[1]) * FOLD.SLOT, None)
+                self.ssd_loads += 1
+            f = self.readers.submit(self._job, s, None, src)
+            if src[0] == "host":
+                self.hostread[src[1]] = f  # a demotion into this host slot waits for it
+            self.staged[k] = (s, f)
+            self.pf_reads += 1
+
+    def prefetch(self, mi: int, ids: np.ndarray, w: np.ndarray | None = None) -> None:
+        """Starts loading the predicted experts ids i32[T, 10] of MoE block mi (queued behind the current block's jobs);
+        never evicts the current block's slots or a slot being filled. (12-21 measured, not kept: only the top 8 / 6
+        picks, no prefill prefetch under 512 rows, also predicting the block after next: none lowered TPOT / TTFT.)"""
+        if self.pf_stage:
+            return self._stage(mi, ids)
+        low = set()
+        if self.pf_ssd_min and w is not None and ids.shape[0] == 1:
+            share = w[0] / max(float(w[0].sum()), 1e-9)
+            low = {int(e) for e, x in zip(ids[0], share) if x < self.pf_ssd_min}
+        for e in np.unique(ids).tolist():
+            k = (mi, int(e))
+            if k in self.map or k in self.pinned:
+                continue
+            if e in low and k not in self.map2:
+                self.pf_skipped += 1
                 continue
             if self._load(k, *self.cur) is None:
                 return
@@ -289,7 +498,10 @@ MN5_OPTIONS = {"gpu.early_commit": 0, "f16.q8_tile_small": "64x32@512", "f16.q8_
 class Mn5:
     def __init__(self, cache_gb: float | None = None, capacity: int = 4096, options: dict | None = None,
                  basic: bool = False, prefetch: bool = True, host_gb: float = HOST_GB, n_blocks: int | None = None,
-                 resident: bool | None = None, layered_prefill: bool = True):
+                 resident: bool | None = None, layered_prefill: bool = True, cold_prefill: bool = True,
+                 pf_cold: bool = True, host_lock: bool = False, pf_stage: int = 0, pf_ssd_min: float = 0.0,
+                 pin_moe: int = 0, pf_first: int = 0, pf_read: bool = True,
+                 copy_pool: int = 0):
         """cache_gb: expert slot pool size; default = what fits GPU_BUDGET_GB next to the trunk. basic: the MN5.8
         basic kernels only (the correctness baseline). prefetch: read each MoE block's predicted experts while the
         previous block runs. host_gb: the host-RAM second expert level. n_blocks (Level 2, MN5.14): only the first n blocks
@@ -298,9 +510,19 @@ class Mn5:
         n_blocks; opt only): every expert in GPU memory, one [512, slot] pool per MoE block in the expert file's own
         order (slot = expert id), so the GPU finds the experts itself: the whole forward pass is ONE graph with no host
         sync (the streaming path reads the router's ids on the host before each MoE block: 8 command buffers and ~1.4 ms
-        of GPU idle per decode token on the 8-block file, MN5.14)."""
+        of GPU idle per decode token on the 8-block file, MN5.14). cold_prefill / pf_cold: see ExpertCache (a prompt's
+        expert sweep and mispredicted prefetches do not flush the decode-hot experts; MN5 L3.6)."""
         self.basic = basic
         self.prefetch = prefetch and not basic
+        self.pf_ssd_min = pf_ssd_min if self.prefetch else 0.0
+        # pf_first k: decode predicts the first MoE block (layer 3, never predicted otherwise) from the embedding
+        # stream in its own small graph and prefetches its top-k guesses while layers 0-2 run (one more submit per
+        # token). 12-21 probe: recall 0.40, precision by rank 0.90 0.77 0.64 0.51 0.29 0.27 0.20 0.21 0.12 0.13.
+        self.pf_first = int(pf_first) if self.prefetch else 0
+        # pf_read (MN5 L3.10): the prediction reads the streams with the NEXT block's stream mix + norm (the input its
+        # router will see, minus the layers in between) instead of this block's. Default on (12-21: rank precision +1..+6
+        # pt, blocks 1-2 recall +0.11..+0.21 on answer-long AND held-out balanced; TPOT -3 %, wasted prefetches -14 %)
+        self.pf_read = pf_read and self.prefetch
         import lokinfer as lk
         from models.mn5 import reference_gguf as R
         self.lk = lk
@@ -359,7 +581,8 @@ class Mn5:
                 cache_gb, host_gb = len(self.moe) * 512 * FOLD.SLOT / 1e9 + 1e-3, 0.0
             if cache_gb is None:
                 cache_gb = GPU_BUDGET_GB - OTHER_GB - sum(np.asarray(v).nbytes for v in self.sd.values()) / 1e9
-            self.cache = ExpertCache(max(64, int(cache_gb * 1e9) // FOLD.SLOT), int(host_gb * 1e9) // FOLD.SLOT)
+            self.cache = ExpertCache(max(64, int(cache_gb * 1e9) // FOLD.SLOT), int(host_gb * 1e9) // FOLD.SLOT,
+                                     cold_prefill, pf_cold, host_lock, pf_stage, pf_ssd_min, pin_moe, copy_pool)
         self._c: dict = {}
         self._exe: dict = {}
         self._specs = None
@@ -469,8 +692,13 @@ class Mn5:
             nx = [j for j in sorted(self.moe_index) if j > i]
             if self.prefetch and nx:
                 q = f"blk.{nx[0]}."
-                pred, _ = F.mn5_router_opt_f32_gpu(sc32, self.c(q + "ffn_gate_inp.weight"),
-                                                   self.c(q + "exp_probs_b.bias"), 3.16)
+                if self.pf_read:
+                    _, sc32 = F.mn5_hc_read2_f32_gpu(s, self.c(q + "hc_moe_read.weight"),
+                                                     self.c(q + "ffn_pre_exp_norm.weight"), EPS)
+                pred, pw = F.mn5_router_opt_f32_gpu(sc32, self.c(q + "ffn_gate_inp.weight"),
+                                                    self.c(q + "exp_probs_b.bias"), 3.16)
+                if self.pf_ssd_min:  # the predicted weights too: the cache gates SSD prefetches on them
+                    return self.lk.ops.to_cpu(ids), wts, sc, self.lk.ops.to_cpu(pred), self.lk.ops.to_cpu(pw)
                 return self.lk.ops.to_cpu(ids), wts, sc, self.lk.ops.to_cpu(pred)
         return self.lk.ops.to_cpu(ids), wts, sc, None
 
@@ -612,6 +840,23 @@ class Mn5:
             x = F.embedding_q80_opt_f16_gpu(lk.ops.to_gpu(ids), self.c("token_embd.weight.q"), self.c("token_embd.weight.s"))
             return tail(F.mn5_hc_init_f32_gpu(x), pos, grouped(blocks, flat), blocks, nxt)
         self._compile("start", start, [lk.TensorType(lk.i64, [T]), pos_t] + st_types(blocks))
+        if self.pf_first:  # decode: the first MoE block's prediction before the leading non-MoE blocks run (MN5 L3.10)
+            j0 = moe[0]
+
+            def embed(ids):
+                x = F.embedding_q80_opt_f16_gpu(lk.ops.to_gpu(ids), self.c("token_embd.weight.q"),
+                                                self.c("token_embd.weight.s"))
+                s0 = F.mn5_hc_init_f32_gpu(x)
+                _, sc32 = F.mn5_hc_read2_f32_gpu(s0, self.c(f"blk.{j0}.hc_moe_read.weight"),
+                                                 self.c(f"blk.{j0}.ffn_pre_exp_norm.weight"), EPS)
+                pred, pw = F.mn5_router_opt_f32_gpu(sc32, self.c(f"blk.{j0}.ffn_gate_inp.weight"),
+                                                    self.c(f"blk.{j0}.exp_probs_b.bias"), 3.16)
+                return s0, lk.ops.to_cpu(pred), lk.ops.to_cpu(pw)
+            self._compile("embed", embed, [lk.TensorType(lk.i64, [T])])
+
+            def start2(s0, pos, *flat, blocks=blocks, nxt=nxt):
+                return tail(s0, pos, grouped(blocks, flat), blocks, nxt)
+            self._compile("start2", start2, [lk.TensorType(lk.f32, [3, T, 3072]), pos_t] + st_types(blocks))
         for i in moe:
             mix_i, ffn_i, sti = parts[i]
             self._compile(("mix", i), lambda s, pos, *st, mix_i=mix_i: mix_i(s, pos, st), [self._streams_t(), pos_t] + sti)
@@ -673,13 +918,20 @@ class Mn5:
         p = lk.from_numpy(np.array([pos], np.int64))
         if self.resident:
             return self._exe["fwd"](lk.from_numpy(ids), p, *self._states("fwd"), *self.pools).numpy()
-        s, ids_t, wts, sc, *pred = self._exe["start"](lk.from_numpy(ids), p, *self._states("start"))
+        if self.pf_first and len(ids) == 1:
+            s0, p0, w0 = self._exe["embed"](lk.from_numpy(ids))
+            p0, w0 = p0.numpy(), w0.numpy()
+            top = np.argsort(-w0[0])[:self.pf_first]  # ranks 5-10 of this early guess are mostly wrong (12-21 probe)
+            self.cache.prefetch(0, p0[:, top], w0[:, top])
+            s, ids_t, wts, sc, *pred = self._exe["start2"](s0, p, *self._states("start"))
+        else:
+            s, ids_t, wts, sc, *pred = self._exe["start"](lk.from_numpy(ids), p, *self._states("start"))
         out = None
         for i in sorted(self.moe_index):
             mi = self.moe_index[i]
             slots, pending = self.cache.begin(mi, ids_t.numpy())
             if pred:
-                self.cache.prefetch(mi + 1, pred[0].numpy())
+                self.cache.prefetch(mi + 1, pred[0].numpy(), pred[1].numpy() if len(pred) > 1 else None)
             s = self._exe[("mix", i)](s, p, *self.state[i])  # releases the GIL: the reads progress meanwhile
             self.cache.finish(pending)
             out = self._exe[("ffn", i)](s, sc, lk.from_numpy(slots), wts, self.cache.pool, ids_t, p,

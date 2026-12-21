@@ -732,3 +732,37 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
   hits (answer-long 4.37 -> 3.92 s).
 - Measurement trap: begin() "misses" undercount expert traffic, because the experts the router predictor prefetched
   count as hits. Count slot fills by source (SSD / host level) instead.
+- Prefetch knobs measured, none a TPOT lever. pf_cold (unused prefetches evicted first) was -2.8 %, within noise.
+  Prefetching only the top 8 or top 6 picks cut SSD reads 9-19 % but left TPOT equal or worse, because more misses
+  get exposed. Skipping prefill prefetch on short prompts made TTFT worse, so the prefetch does overlap. One request's
+  TPOT moves +-10 % between identical runs; decide on weighted session averages.
+- The submit cliff depends on the total GPU allocation, not the allocation count. A micro-test held 10-16 GB as 1 GB
+  or 8 MB pieces: identical. File-backed pages count too: aliasing the mmap'd trunk instead of copying it changed
+  nothing. A one-level 9.9 GB pool helps TTFT (-14..-20 %, more experts stay between prompts) but decode pays the
+  cliff (+5 ms GPU busy and +23 ms idle per token).
+- Decode token anatomy (default): 70 ms = 35 ms GPU busy + 35 ms GPU idle over 57 command buffers. The SSD gives
+  6.6 GB/s at any thread count (2-16), and ~74 expert reads per token take ~37 ms. So decode is SSD-bound, and the
+  reads overlap the GPU poorly: block i + 1's prefetch starts only after block i's router.
+- E2E quick rerun after layer-major prefill + cold prefill: both TTFT losers flipped (answer-long 0.83, multiturn-warm
+  0.76), TPOT 0.65-0.69. Record 2 put us ahead on all 12 cells, but llama.cpp's TPOT swung 107-218 ms while another
+  session's jobs ran (its 16.5 GB near the cliff makes it the most sensitive engine), so it was kept off the results
+  page. Re-record on a quiet machine.
+
+### 2026-12-21 18:48 L3 record 3: clean reference, one honest loser
+
+Waited for a quiet Mac with a watcher (no heavy pipeline jobs, load < 4, wired < 6 GB, no lock holder, 5 min). The
+first watcher never fired: it matched an idle watcher script of another session; count real load, not process names.
+llama.cpp stayed clean (TPOT 110.5-118.8 ms). Page: lokinfer #1 in 5 / 6 TTFT and 6 / 6 TPOT (TPOT 0.59-0.69).
+answer-long TTFT lost 5636 vs 4899 ms: our two rounds were 6635 and 4637 ms, and record 2 showed the same spread
+(+-1631). One round overlapped another session's job, but a spread seen twice is a property to explain, not noise to
+excuse: L3.9 starts by repeating answer-long alone with per-run load counts. multiturn-warm TTFT 0.905 misses goal #3.
+
+### 2026-12-21 20:40 L3.10: block 0 prediction, llama.cpp's own levers
+
+- pin_moe 1 (all 512 experts of the first MoE block in pool slots of their own): TTFT -8..-16 %, TPOT +3..+10 %:
+  the pinned slots are 35 % of the GPU pool and the other 27 blocks pay more misses than block 0 saves. Off.
+- pf_first k (a small graph predicts block 0 from the embedding stream, top-k prefetched while layers 0-2 run): all
+  10 worse; k 4 / k 2 a tie within noise (block 0's exposed wait is only ~2-3 ms / token). Off.
+- llama.cpp's MoE cache source checked: no prediction / prefetch, no compressed or sparse reads; one lever we lack,
+  --moe-cache-cpu-share (misses computed on the CPU instead of uploaded, default 0): reference A/B running.
+- Rule written into docs/big-models.md: tuned prediction knobs are checked on held-out scenarios before a default.

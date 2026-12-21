@@ -1,0 +1,64 @@
+# MN5 C++ driver (L3.8): plan and research
+
+Goal: run MN5 (experts streamed from the SSD) from C++, as an opt-in model runner of the C++ text pipeline, so
+lokinfer-decode / lokinfer-chat / lokinfer-server run it without Python, the host share of the decode gaps drops, and
+measurements and profiles are taken on the code path that ships. The default runtime and every other model stay
+unchanged. Started 2026-12-21 (user: "should we just do that already? ... profiling / perf / estimation").
+
+## Where we start (2026-12-21 map of the repo)
+
+- The C++ text pipeline (src/text/pipeline.cpp, `lokinfer-text/1` model folders) runs fixed graph roles (prefill.gpu,
+  decode.gpu, ...) with KV / state groups; it has no host code between graphs ("Generic: nothing in here is
+  model-specific"). MN5 runs today through the `lokinfer-python/1` manifest (the CLIs exec the Python runner).
+- The runtime already has what a runner needs: multi-entry executables (`Executable::entry(name)`, .lkm v3),
+  `run()` with caller-owned outputs, `runAsync` / `wait`, caller storage (`rt::allocateStorage` / `rt::wrapStorage`:
+  host memory wrapped as a no-copy shared MTLBuffer, the same thing the Python pool uses).
+- Missing: an MN5 export (one multi-entry .skel; constants aliased to the fold's files, not copied: today dsa_all /
+  gdp_all / ssm_ba are packed in memory), a "segments" runner role in the manifest, state groups for the DSA tensors,
+  an async reader pool (src/ has no pread / F_NOCACHE code), and the ExpertCache port (~325 lines of Python logic,
+  ~110 lines of forward / prefill / reset / snapshot; estimate 900-1300 lines of C++).
+
+## What others do (research 2026-12-21; [S] = read in source, [P] = prose only)
+
+- llama.cpp MoE cache (src/llama-moe-cache.cpp): on Metal the lookup is a per-layer host round trip (slot map as a host
+  weight -> a scheduler split per MoE layer; the copy callback reads the ids, plans eviction, uploads misses) [S]. An
+  in-graph path (device-side map + LRU state, two passes: cached experts compute while misses copy) exists for CUDA
+  only, -3..-6 % ms / token [S/P]. Reader: 8 pread threads into 32 x 2 MiB staging slots, F_NOCACHE on macOS [S].
+- A C++ / Metal NVMe-streaming MoE engine (undertow) reached ONE command buffer per token: a GPU kernel resolves the
+  router's top-k into slots from a device-side key -> slot map and writes indirect dispatch arguments; cached experts run
+  in the same command buffer; misses go through MTLIOCommandQueue and an MTLSharedEvent gates the miss phase; command
+  buffers encoded one layer ahead; the CPU sets the event itself when everything is cached [S+P]. Measured: 42 round
+  trips x ~0.23 ms = 9-10 ms of a 37 ms token; GPU-side resolve 40 -> 61 tok/s all-cached, no change when SSD-bound [P].
+  Prefetch must go through cache admission straight into slots; a competing prefetch queue was a net loss [P].
+- Others (oMLX, flash-moe, MoE-Infinity, Mixtral-offloading, AdapMoE, Fiddler) read the ids on the host every layer.
+  KTransformers (CUDA) puts host hand-offs inside the stream (cudaLaunchHostFunc), one CUDA graph per decode step.
+- MTLIOCommandQueue (Metal fast resource loading): loads file ranges straight into MTLBuffers, signals MTLSharedEvents;
+  reported 3.3 GB/s at 1 load per IO command buffer, 7.0 at 32 (M5), vs pread F_NOCACHE 6.5 GB/s at 4 threads; fills
+  the page cache unless the file has F_GLOBAL_NOCACHE; ~0.5 ms latency per miss batch [P].
+- Submit cost on Apple GPUs: commit ~2 us, but commit -> GPU start ~78 us and GPU end -> host wake ~58 us (one M5 Pro
+  probe): the round trip, not the commit, is the cost; ~0.15-0.23 ms x ~60 = 9-14 ms per token [P].
+- A shared event can reach the CPU 60-90 us sooner than command-buffer completion (polling signaledValue) [P].
+
+## Plan (each step starts with its own online research pass)
+
+1. Export: MN5 multi-entry .skel + manifest role `segments` + `expert_cache` geometry; constants aliased (pack the DSA /
+   GDP blobs in the fold); state groups for GDP / DSA. Test: the C++ loader runs `start` and one `mix` / `ffn` entry
+   against Python outputs.
+2. C++ ExpertCache (opt-in runner, src/text/runners/): GPU pool + host level (caller storage), LRU maps, cold prefill,
+   pf_cold, pf_read prediction, 4 F_NOCACHE pread workers (later: MTLIOCommandQueue A/B). Unit tests on a small fake
+   expert file.
+3. Segment driver: decode (start -> per MoE block begin / prefetch / mix / finish / ffn) and layer-major prefill, inside
+   Session (prefix reuse, snapshot). Correctness gate: the same greedy token ids as the Python driver
+   (answer-long 1024 tokens).
+4. Measure with the component tool (bench/models/mn5_components.py) and a Metal trace: host share per block before / after.
+5. Then the design that removes round trips: device-side slot table + GPU resolve kernel, cached / miss phases gated by
+   shared events, encode-ahead; re-measure one pool vs two levels.
+
+## Sources
+
+- llama.cpp: src/llama-moe-cache.cpp, docs/moe-cache.md, PRs #29887 #30966 #33963 #33698 #34226 #34165 #34984
+- undertow: github.com/nik1t7n/undertow (docs/decisions.md D2 D5 D7 D27 D28, engine/q4mob_engine.mm, stage0/RESULTS.md)
+- KTransformers kt-kernel/cpu_backend/cpuinfer.h; oMLX omlx/patches/moe_expert_offload.py; danveloper/flash-moe
+- WWDC22 10104 "Load resources faster with Metal 3"; gpustack/genie PR #1 (MTLIO transport)
+- Papers: ProMoE, HOBBIT, PowerInfer-2, LLM in a flash, DALI (2602.03495), Speculating Experts (2603.19289),
+  MoE-CORE (2610.01950), FATE (2502.12224), 2511.10676

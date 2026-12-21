@@ -2,8 +2,7 @@
  "_comment": "The main page (index.html) renders this list as is. summary: a JSON file of derived data shown under the link (summary.json is rewritten by bench/perfdb.py on every save). main_model: the model(s) being worked on (a name or a list); the main page shows one results table each (summary.json configs). main_variants: the rows the table shows (a list, or {model: list} when main_model is a list), \"<device> <case>\" (chosen for coverage: every device and stage, 30 s plus short / long clips; empty = every comparable row). compare: what the main table compares lokinfer's latest numbers with: \"reference\" (the fastest baseline) or a tagged release's snapshot (results: {model: {\"<device> <case>\": value}}; a missing file or value shows N.A).",
  "title": "lokinfer",
  "main_model": [
-  "Llama-3.2-3B-Instruct-MXFP8",
-  "Llama-3.2-3B-Instruct-MXFP4"
+  "NemoChonk-Nano-95B-A7B-MXFP4 (8 blocks)"
  ],
  "pages": [
   {
@@ -17,26 +16,7 @@
   }
  ],
  "main_variants": {
-  "Llama-3.2-3B-Instruct-MXFP8": [
-   "iPhone GPU prefill 16",
-   "iPhone GPU prefill 128",
-   "iPhone GPU prefill 512",
-   "iPhone GPU prefill 2048",
-   "iPhone GPU decode C=128",
-   "iPhone GPU decode C=1024",
-   "iPhone GPU decode C=4096",
-   "iPhone GPU decode C=8192"
-  ],
-  "Llama-3.2-3B-Instruct-MXFP4": [
-   "iPhone GPU prefill 16",
-   "iPhone GPU prefill 128",
-   "iPhone GPU prefill 512",
-   "iPhone GPU prefill 2048",
-   "iPhone GPU decode C=128",
-   "iPhone GPU decode C=1024",
-   "iPhone GPU decode C=4096",
-   "iPhone GPU decode C=8192"
-  ]
+  "NemoChonk-Nano-95B-A7B-MXFP4 (8 blocks)": []
  },
  "compare": [
   {

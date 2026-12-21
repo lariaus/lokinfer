@@ -70,6 +70,11 @@ the test harness's conveniences) costs minutes to hours at 4 GB. Read this befor
 - **Heat drifts GPU timings ~10 % between separate runs**: only alternating A/B runs (A B A B, same process or back
   to back) decide small changes. The kernel bench reuses its weights from the 48 MB SLC: judge DRAM-bound kernels
   (decode GEMVs) in-model, not there.
+- **Other jobs on the Mac poison the reference first.** An engine near the GPU allocation cliff (llama.cpp's 10 GB MoE
+  cache, ~16.5 GB GPU-visible) is the first to suffer when any other process takes GPU memory or CPU: MN5 llama.cpp
+  decode went 107-113 -> 161-218 ms per token while another session's short audio jobs ran, ours moved far less. A
+  "win" measured then is not a win. Before and during a record, watch wired memory (`vm_stat`), foreign heavy processes
+  and the reference's per-repeat spread; stop and re-record when it is not quiet.
 - **GPU submit cliff (Mac, measured 2026-12-20, M2 Max 32 GB).** Past ~12.5 GB of GPU allocation
   (`MTLDevice.currentAllocatedSize`, i.e. `lk._lokinfer.gpu_allocated_bytes()`), every command-buffer submit pays
   ~1-7 ms in the kernel driver (Metal's submission thread sits in `submitCommandBuffers` -> IOKit trap; the GPU idles
@@ -115,8 +120,24 @@ measured like a kernel, on both engines, per scenario:
   TTFT driver). llama.cpp's MoE cache drops to a 29 % hit rate above 8 rows per batch and uploads the rest.
 - **One level vs two.** On unified memory a "host level" and a "GPU level" are the same RAM; a host hit costs a copy
   (~0.3 ms per 3.3 MB expert) that one big GPU-visible cache would not. Ours has two levels only because of the GPU
-  submit cliff above (GPU allocations capped at ~11 GB); llama.cpp keeps ~16.5 GB GPU-visible without hitting it.
-  Finding why (submits per token? how its buffers are allocated?) is the way to a single larger cache.
+  submit cliff above (GPU allocations capped at ~11 GB). Measured 2026-12-21: the cliff depends on the TOTAL GPU
+  allocation only. Splitting the same total into 1 GB or 8 MB buffers changes nothing, and file-backed pages
+  (wrapping the mmap'd trunk instead of copying it) count like anonymous ones. llama.cpp also sits past the cliff
+  (~16.5 GB) but submits few command buffers per token. A one-level 9.9 GB pool here cut TTFT 14-20 % (more experts
+  stay between prompts) but added ~28 ms per decode token (57 buffers per token on the cliff). Keep two levels until
+  the per-token submit count drops.
+- **Eviction policy is not the lever; capacity and pollution are.** Replay a real session trace
+  (bench/models/mn5_trace.py + mn5_cache_sim.py --trace) before building a policy. LRU, llama.cpp's ClassLRU
+  (frequency classes) and prefill bypass were within 0.2 pt of decode hits at every size; capacity moved it 64 -> 94 %.
+  What did pay: a prompt's sweep (~all experts of every block) must not flush the decode-hot set (prefill loads
+  enter cold: -8..-10 % TTFT on the next prompts), and mispredicted prefetches go first.
+- **Count traffic by source, not hits.** Prefetched experts show up as hits at begin(), which hides 30 % wasted
+  reads. Count slot fills from the SSD and from the host level per token. MN5 decode read 74-179 experts per token from
+  the SSD where the hit-rate view suggested ~47.
+- **Decode anatomy first** (lokinfer.prof.overhead.measure around one decode step: busy / gaps / buffers). MN5 at
+  70 ms per token was 35 ms GPU busy + 35 ms idle; the SSD is flat at 6.6 GB/s for 2-16 readers, so the idle is reads
+  that do not overlap the GPU plus host round trips. Knobs that cut SSD bytes without hiding latency (prefetch only
+  the top-k predicted picks, no prefill prefetch on short prompts, predicting two blocks ahead) did not lower TPOT.
 
 **The reference's out-of-RAM mode must be its real one.** llama.cpp: `-cmoe --no-repack --moe-cache-mib N` (E2E worker
 knobs cpu_moe / repack / moe_cache_mib). `-cmoe` alone puts the experts in the CPU repack buffer type, which its MoE
@@ -130,6 +151,97 @@ is faster. Each record gets a per-component table for both engines (template + t
 GPU idle / host round trips, decode compute, sampling + detokenize, per-token host overhead); any component slower than
 the reference's that is a non-negligible share of E2E time is an open item, like a Level 1 kernel loser
 (docs/how-to-port-transformer-model-details.md "Per-component E2E gate").
+
+### The levers of an SSD expert path (not just "copy fast + cache well")
+
+1. **Transfer**: reader threads, request size, direct I/O, alignment, where the bytes land (no staging copy).
+2. **Caching**: capacity, eviction, what may enter (prefill sweeps enter cold), per-layer allocation. Measure the
+   split before building it: on MN5 the exact best static per-block split (bench/models/mn5_cache_split.py) tied one
+   global LRU (100.6 vs 101.0 misses / token), and reserving room for the shallow blocks cost the others more.
+3. **Prediction / prefetch**: which experts to read before the router asks, how many (precision drops with rank),
+   and which wrong guesses are worth their bytes.
+4. **Overlap / scheduling**: reads hidden behind compute; the wait the GPU sees, not the read time.
+5. **Memory budget / residency**: how much RAM the cache may take without the OS compressing or swapping the hot tier.
+   Swap is a symptom: find which tier got paged (2026-12-21: mlock of the cold host level pushed the pressure onto the
+   trunk and the GPU pool, the wrong tier to protect).
+6. **Prefill regime**: large batches touch most experts; read order and what stays.
+7. **Bytes per expert** (the format, below).
+
+### Stage-by-stage vs llama.cpp (MN5, answer-long, 2026-12-21)
+
+| Stage | lokinfer | llama.cpp | Verdict |
+|---|---|---|---|
+| SSD reader, batch of 1 / 3 / 6 / 12 experts | 0.76 / 1.86 / 3.39 / 6.48 ms | 0.84-0.90 / 1.97 / 3.46 / 6.5-9.2 ms | ours, 3-10 % |
+| SSD reads per decode token | 66.6 (46.7 with prefetch off) | 46.3 (83.5 % hits, one level) | theirs on bytes; cache ties without prefetch |
+| GPU busy per token (Metal trace) | ~39 ms | ~53 ms | ours |
+| GPU idle per token | ~33 ms | ~60 ms | ours |
+| Command intervals per token | ~61 | ~171 | ours |
+
+Our extra bytes are speculative prefetch: about half of the ~104 prefetches per token are wrong. Trading them away
+(threshold on the predicted weight) lowers bytes and raises TPOT, so the bytes buy latency. Both engines keep the GPU
+in its lowest performance state 86-91 % of decode (idle gaps keep the clock down): a lever for later.
+
+### Component table vs llama.cpp (MN5, 2026-12-21 21:55; bench/models/mn5_components.py)
+
+One session per engine (load, answer-long cold, multiturn-warm, answer-long with a warm expert cache), medians of 2
+rounds, identical requests; Python driver, pf_read on. GPU busy / idle from Metal traces (mn5_stage_compare --trace).
+
+| Component | lokinfer | llama.cpp | Verdict / why |
+|---|---|---|---|
+| Load / cold start | 7.06 s | 3.13 s | theirs: we copy the 5.45 GB trunk to GPU memory and 4.9 GB of zeros into the pool; llama.cpp maps the file |
+| Template + tokenize | 0.24 ms | 1.2 ms | ours (negligible) |
+| KV reset, new prompt | 4-5 ms | 0 | theirs (fresh zeroed state tensors; negligible) |
+| Prefix reuse, multiturn-warm TTFT | 2149 ms | 2245 ms | ours, both reuse 1169 rows |
+| Prefill: expert wait / graphs | 3846 / 752 ms | (5.3 s total) | SSD-bound at ~6.5 GB/s: the expert wait is 82 % of our TTFT |
+| Prefill expert bytes | 27.9 GB | ~23.5 GB | theirs (+19 %): prefill prefetch + two levels read more |
+| Carry-over (2nd prompt TTFT) | -15 % | -8 % | ours (cold prefill keeps the decode-hot set) |
+| TTFT total | 4673 ms | 5545 ms | ours (0.84x) |
+| Decode GPU compute / token | 37.8 ms (idle 31.7) | 53.8 ms (idle 60.0) | ours (traces 21:58, TPOT 69.5 vs 113.7) |
+| Submit + completion wait + host glue / token | ~9.5 ms | ~57 ms incl. its I/O waits | ours (61 vs 171 command intervals) |
+| Exposed expert wait / token | 15.3 ms (23 % of TPOT) | inside the 57 ms | our biggest lever |
+| SSD bytes / token | 218 MB (65 reads) | 155 MB (46 reads) | theirs (+41 %): wrong prefetch guesses |
+| Host-level copies + demotions | ~29 ms of reader-thread time / token | none | demotions (GPU -> host copies of evicted experts) run on the 4 SSD reader threads: ~20 % of their capacity |
+| Cache bookkeeping / token | 2.2 ms | inside its call | Python (C++ driver) |
+| Sampling (+ loop) / token | 0.13 ms | 0.20 ms | ours (negligible) |
+| Detokenize / token | 2.1 us | 1.1 us | theirs (negligible) |
+| State save, multiturn | 2.2 ms | 0 (KV stays) | theirs (negligible) |
+| TPOT total | 66.4 ms | 117.8 ms | ours (0.56x) |
+
+Gotcha: llama_decode is asynchronous, so a timer around llama_sampler_sample also catches the GPU wait (8 ms / token
+looked like "sampling"); call llama_synchronize first and time it separately.
+
+### Smaller expert formats (researched 2026-12-21, NOT used: weights stay exactly as shipped for now)
+
+Fewer bytes per expert make every miss cheaper. Four families, from lossless to lossy:
+
+- **Lossless entropy coding of the FP4 codes.** MXFP4 codes are not uniform (values near zero are more frequent), so
+  Huffman / ANS coding of the 4-bit codes plus the shared scales can shrink an expert by roughly 10-20 % with
+  bit-exact output (the same idea as lossless BF16 compression for LLM weights, e.g. DFloat11 / ZipNN). Costs a decode
+  step on the GPU or CPU per miss; it pays only if decoding is faster than reading the saved bytes (6.6 GB/s here).
+- **Sparse partial reads of the down projection.** MN5's experts use ReLU², so many intermediate activations are
+  exactly zero; the down-projection rows of zero activations are not needed. Reading only the live rows (the
+  "LLM in a flash" idea: row/column bundling + a sparsity predictor) cuts the down third of each miss. First free step:
+  measure the real zero rate per expert per token.
+- **Lossy low-bit copies for misses** (HOBBIT-style): keep a 2-bit or 3-bit copy of each expert and use it for misses
+  that would stall, the full expert for hits and important tokens. Changes output, needs accuracy checks.
+- **Structural compression**: expert pruning / merging (dropping rarely used experts, merging similar ones). Changes
+  the model; a research project of its own.
+
+**What llama.cpp does** (checked in its MoE cache source, llama-moe-cache.cpp, 2026-12-21): none of the four. Its
+levers are transfer (8 threads, 32 pinned 2 MiB slots, F_NOCACHE on macOS, direct I/O when the experts exceed 1.2x
+the available memory), caching (a recency + frequency score, decode-only admission for large batches, pinning mmap'd
+experts within a RAM budget) and one more: **`--moe-cache-cpu-share F`** (default 0), which leaves a share of the
+misses to the CPU (computed from the host copy while the GPU computes the rest) instead of uploading them. It does no
+prediction or prefetch. On unified memory a CPU share avoids the copy but not the SSD read; worth a reference run
+before claiming the reference was at its best.
+
+### Tuning prediction knobs: guard against overfitting
+
+The predictor itself is not trained (it applies the model's own next-block router), but its knobs (prefetch
+threshold, top-k, pinned blocks) and the probes behind them come from one scenario's prompts. Routing depends on the
+text, so a knob tuned on answer-long can lose on code or another language. Rules: tune on one scenario, then check
+the result on the other scenarios (held out) before making it a default; prefer knobs with a mechanism behind them
+(precision by rank, a measured miss cost) over a value that just won one A/B; keep the number of knobs small.
 
 ## The iPhone: moving 4 GB around
 

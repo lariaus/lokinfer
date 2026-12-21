@@ -1,0 +1,94 @@
+{
+ "archived": "2026-12-21",
+ "items": [
+  {
+   "status": "doing",
+   "phase": "W2V",
+   "title": "wav2vec2-base-960h CTC port, Mac GPU (all Metal)",
+   "eta_hours": 3,
+   "research": "wav2vec 2.0 paper, transformers modeling_wav2vec2, Core ML / MLX wav2vec2 ports, metal-flash-attention",
+   "sub": [
+    {
+     "status": "done",
+     "title": "W2V.0 todo + dashboard + plan",
+     "eta_hours": 0.2
+    },
+    {
+     "status": "done",
+     "title": "W2V.1 study the model",
+     "eta_hours": 0.3
+    },
+    {
+     "status": "done",
+     "title": "W2V.2 PyTorch reference",
+     "eta_hours": 0.5
+    },
+    {
+     "status": "done",
+     "title": "W2V.3 ops list + research",
+     "eta_hours": 0.5
+    },
+    {
+     "status": "done",
+     "title": "W2V.4 shapes (1-30 s)",
+     "eta_hours": 0.2
+    },
+    {
+     "status": "done",
+     "title": "W2V.5 precision rule + goldens",
+     "eta_hours": 1
+    },
+    {
+     "status": "done",
+     "title": "W2V.6 refs recorded (MLX, torch MPS)",
+     "eta_hours": 2
+    },
+    {
+     "status": "done",
+     "title": "W2V.7 basic impl + op tests",
+     "eta_hours": 4
+    },
+    {
+     "status": "done",
+     "title": "W2V.8 model E2E tests",
+     "eta_hours": 2
+    },
+    {
+     "status": "done",
+     "title": "W2V.9 fusion plan",
+     "eta_hours": 0.5
+    },
+    {
+     "status": "done",
+     "title": "W2V.10 opt graph + fused kernels + op tests",
+     "eta_hours": 4
+    },
+    {
+     "status": "done",
+     "title": "W2V.11 L1: 45/45 won (avg 0.811), accepted",
+     "eta_hours": 4
+    },
+    {
+     "status": "done",
+     "title": "W2V.12 L2: 5/5 won (0.62-0.94), accepted",
+     "eta_hours": 2
+    },
+    {
+     "status": "done",
+     "title": "W2V.13 export package + C++ CLI",
+     "eta_hours": 2
+    },
+    {
+     "status": "done",
+     "title": "W2V.17 alignment E2E test: PASS (80 items, 99.96 % within 1 frame)",
+     "eta_hours": 1.5
+    },
+    {
+     "status": "done",
+     "title": "W2V.16 doc sweep + suite",
+     "eta_hours": 1
+    }
+   ]
+  }
+ ]
+}

@@ -4119,6 +4119,612 @@
   },
   {
    "section": "e2e",
+   "model": "NemoChonk-Nano-95B-A7B MXFP4 (experts from SSD)",
+   "model_id": "mn5",
+   "device": "Mac GPU",
+   "case": "answer-long",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 4899.102187500001,
+    "spread": 31.346958999999515,
+    "round_medians": [
+     4883.428708,
+     4914.775667
+    ],
+    "p10": 4883.428708,
+    "p90": 4883.428708,
+    "n": 2
+   },
+   "tpot": {
+    "value": 110.52772391251222,
+    "spread": 8.037477394916905,
+    "round_medians": [
+     106.50898521505377,
+     114.54646260997067
+    ],
+    "p10": 106.50898521505377,
+    "p90": 106.50898521505377,
+    "n": 2
+   },
+   "isl": 256,
+   "osl": 1024,
+   "problems": [],
+   "first_divergence_index": 286,
+   "engine_version": "llama.cpp master (3b72f5d)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_threads": 4,
+    "backend_sampling": false,
+    "cpu_moe": true,
+    "repack": false,
+    "moe_cache_mib": 10000,
+    "n_ubatch": 512
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-21T18-09-53",
+   "measured_at": "2026-12-21T18:47:02",
+   "raw": "perf/e2e-raw/2026-12-21T18-09-53_mn5_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "NemoChonk-Nano-95B-A7B MXFP4 (experts from SSD)",
+   "model_id": "mn5",
+   "device": "Mac GPU",
+   "case": "answer-long",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 5635.6715625,
+    "spread": 1998.1251249999996,
+    "round_medians": [
+     6634.734125,
+     4636.609
+    ],
+    "p10": 4636.609,
+    "p90": 4636.609,
+    "n": 2
+   },
+   "tpot": {
+    "value": 72.57977232013685,
+    "spread": 9.113922450635386,
+    "round_medians": [
+     77.13673354545455,
+     68.02281109481916
+    ],
+    "p10": 68.02281109481916,
+    "p90": 68.02281109481916,
+    "n": 2
+   },
+   "isl": 256,
+   "osl": 1024,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "45de2bd",
+   "knobs": {
+    "pipeline_depth": 0,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-21T18-09-53",
+   "measured_at": "2026-12-21T18:47:02",
+   "raw": "perf/e2e-raw/2026-12-21T18-09-53_mn5_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "NemoChonk-Nano-95B-A7B MXFP4 (experts from SSD)",
+   "model_id": "mn5",
+   "device": "Mac GPU",
+   "case": "balanced",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 13219.837229,
+    "spread": 109.90870800000084,
+    "round_medians": [
+     13164.882875,
+     13274.791583
+    ],
+    "p10": 13164.882875,
+    "p90": 13164.882875,
+    "n": 2
+   },
+   "tpot": {
+    "value": 116.30132754403131,
+    "spread": 3.363045988258307,
+    "round_medians": [
+     114.61980454990216,
+     117.98285053816046
+    ],
+    "p10": 114.61980454990216,
+    "p90": 114.61980454990216,
+    "n": 2
+   },
+   "isl": 1024,
+   "osl": 512,
+   "problems": [],
+   "first_divergence_index": 68,
+   "engine_version": "llama.cpp master (3b72f5d)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_threads": 4,
+    "backend_sampling": false,
+    "cpu_moe": true,
+    "repack": false,
+    "moe_cache_mib": 10000,
+    "n_ubatch": 512
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-21T18-09-53",
+   "measured_at": "2026-12-21T18:47:02",
+   "raw": "perf/e2e-raw/2026-12-21T18-09-53_mn5_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "NemoChonk-Nano-95B-A7B MXFP4 (experts from SSD)",
+   "model_id": "mn5",
+   "device": "Mac GPU",
+   "case": "balanced",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 5969.268437,
+    "spread": 287.36904200000026,
+    "round_medians": [
+     6112.952958,
+     5825.583916
+    ],
+    "p10": 5825.583916,
+    "p90": 5825.583916,
+    "n": 2
+   },
+   "tpot": {
+    "value": 82.3458692514677,
+    "spread": 7.839595970645803,
+    "round_medians": [
+     86.2656672367906,
+     78.4260712661448
+    ],
+    "p10": 78.4260712661448,
+    "p90": 78.4260712661448,
+    "n": 2
+   },
+   "isl": 1024,
+   "osl": 512,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "45de2bd",
+   "knobs": {
+    "pipeline_depth": 0,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-21T18-09-53",
+   "measured_at": "2026-12-21T18:47:02",
+   "raw": "perf/e2e-raw/2026-12-21T18-09-53_mn5_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "NemoChonk-Nano-95B-A7B MXFP4 (experts from SSD)",
+   "model_id": "mn5",
+   "device": "Mac GPU",
+   "case": "chat-short",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 4295.2278955,
+    "spread": 657.728959,
+    "round_medians": [
+     4624.092375,
+     3966.363416
+    ],
+    "p10": 3966.363416,
+    "p90": 3966.363416,
+    "n": 2
+   },
+   "tpot": {
+    "value": 116.03835604509806,
+    "spread": 1.0649718941176474,
+    "round_medians": [
+     116.57084199215687,
+     115.50587009803922
+    ],
+    "p10": 115.50587009803922,
+    "p90": 115.50587009803922,
+    "n": 2
+   },
+   "isl": 128,
+   "osl": 256,
+   "problems": [],
+   "first_divergence_index": 88,
+   "engine_version": "llama.cpp master (3b72f5d)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_threads": 4,
+    "backend_sampling": false,
+    "cpu_moe": true,
+    "repack": false,
+    "moe_cache_mib": 10000,
+    "n_ubatch": 512
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-21T18-09-53",
+   "measured_at": "2026-12-21T18:47:02",
+   "raw": "perf/e2e-raw/2026-12-21T18-09-53_mn5_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "NemoChonk-Nano-95B-A7B MXFP4 (experts from SSD)",
+   "model_id": "mn5",
+   "device": "Mac GPU",
+   "case": "chat-short",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 3519.9752710000002,
+    "spread": 66.35712399999966,
+    "round_medians": [
+     3553.153833,
+     3486.796709
+    ],
+    "p10": 3486.796709,
+    "p90": 3486.796709,
+    "n": 2
+   },
+   "tpot": {
+    "value": 77.94826560392156,
+    "spread": 2.942691992156867,
+    "round_medians": [
+     79.4196116,
+     76.47691960784313
+    ],
+    "p10": 76.47691960784313,
+    "p90": 76.47691960784313,
+    "n": 2
+   },
+   "isl": 128,
+   "osl": 256,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "45de2bd",
+   "knobs": {
+    "pipeline_depth": 0,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-21T18-09-53",
+   "measured_at": "2026-12-21T18:47:02",
+   "raw": "perf/e2e-raw/2026-12-21T18-09-53_mn5_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "NemoChonk-Nano-95B-A7B MXFP4 (experts from SSD)",
+   "model_id": "mn5",
+   "device": "Mac GPU",
+   "case": "multiturn-warm",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 2246.7699165,
+    "spread": 58.402248999999756,
+    "round_medians": [
+     2275.971041,
+     2217.568792
+    ],
+    "p10": 2217.568792,
+    "p90": 2217.568792,
+    "n": 2
+   },
+   "tpot": {
+    "value": 117.31835359607842,
+    "spread": 0.02559378823529812,
+    "round_medians": [
+     117.30555670196078,
+     117.33115049019608
+    ],
+    "p10": 117.30555670196078,
+    "p90": 117.30555670196078,
+    "n": 2
+   },
+   "isl": 1210,
+   "osl": 256,
+   "problems": [],
+   "first_divergence_index": 67,
+   "engine_version": "llama.cpp master (3b72f5d)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_threads": 4,
+    "backend_sampling": false,
+    "cpu_moe": true,
+    "repack": false,
+    "moe_cache_mib": 10000,
+    "n_ubatch": 512
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-21T18-09-53",
+   "measured_at": "2026-12-21T18:47:02",
+   "raw": "perf/e2e-raw/2026-12-21T18-09-53_mn5_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "NemoChonk-Nano-95B-A7B MXFP4 (experts from SSD)",
+   "model_id": "mn5",
+   "device": "Mac GPU",
+   "case": "multiturn-warm",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 2033.2735205,
+    "spread": 0.5344589999999698,
+    "round_medians": [
+     2033.54075,
+     2033.006291
+    ],
+    "p10": 2033.006291,
+    "p90": 2033.006291,
+    "n": 2
+   },
+   "tpot": {
+    "value": 74.34092075294117,
+    "spread": 1.014537254901967,
+    "round_medians": [
+     73.83365212549019,
+     74.84818938039216
+    ],
+    "p10": 73.83365212549019,
+    "p90": 73.83365212549019,
+    "n": 2
+   },
+   "isl": 1210,
+   "osl": 256,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "45de2bd",
+   "knobs": {
+    "pipeline_depth": 0,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-21T18-09-53",
+   "measured_at": "2026-12-21T18:47:02",
+   "raw": "perf/e2e-raw/2026-12-21T18-09-53_mn5_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "NemoChonk-Nano-95B-A7B MXFP4 (experts from SSD)",
+   "model_id": "mn5",
+   "device": "Mac GPU",
+   "case": "prompt-long",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 27028.335062500002,
+    "spread": 777.7046250000021,
+    "round_medians": [
+     27417.187375,
+     26639.48275
+    ],
+    "p10": 26639.48275,
+    "p90": 26639.48275,
+    "n": 2
+   },
+   "tpot": {
+    "value": 118.77955642913386,
+    "spread": 4.098816275590551,
+    "round_medians": [
+     116.73014829133858,
+     120.82896456692913
+    ],
+    "p10": 116.73014829133858,
+    "p90": 116.73014829133858,
+    "n": 2
+   },
+   "isl": 2048,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": 40,
+   "engine_version": "llama.cpp master (3b72f5d)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_threads": 4,
+    "backend_sampling": false,
+    "cpu_moe": true,
+    "repack": false,
+    "moe_cache_mib": 10000,
+    "n_ubatch": 512
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-21T18-09-53",
+   "measured_at": "2026-12-21T18:47:02",
+   "raw": "perf/e2e-raw/2026-12-21T18-09-53_mn5_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "NemoChonk-Nano-95B-A7B MXFP4 (experts from SSD)",
+   "model_id": "mn5",
+   "device": "Mac GPU",
+   "case": "prompt-long",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 6844.3581665,
+    "spread": 366.6285829999997,
+    "round_medians": [
+     7027.672458,
+     6661.043875
+    ],
+    "p10": 6661.043875,
+    "p90": 6661.043875,
+    "n": 2
+   },
+   "tpot": {
+    "value": 80.73354347244094,
+    "spread": 6.990984582677157,
+    "round_medians": [
+     84.22903576377952,
+     77.23805118110236
+    ],
+    "p10": 77.23805118110236,
+    "p90": 77.23805118110236,
+    "n": 2
+   },
+   "isl": 2048,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "45de2bd",
+   "knobs": {
+    "pipeline_depth": 0,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-21T18-09-53",
+   "measured_at": "2026-12-21T18:47:02",
+   "raw": "perf/e2e-raw/2026-12-21T18-09-53_mn5_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "NemoChonk-Nano-95B-A7B MXFP4 (experts from SSD)",
+   "model_id": "mn5",
+   "device": "Mac GPU",
+   "case": "prompt-xl",
+   "impl": "llamacpp",
+   "unit": "ms",
+   "ttft": {
+    "value": 107681.6469375,
+    "spread": 242.54812500000116,
+    "round_medians": [
+     107560.372875,
+     107802.921
+    ],
+    "p10": 107560.372875,
+    "p90": 107560.372875,
+    "n": 2
+   },
+   "tpot": {
+    "value": 112.68326181496063,
+    "spread": 3.7347034094488265,
+    "round_medians": [
+     110.81591011023622,
+     114.55061351968504
+    ],
+    "p10": 110.81591011023622,
+    "p90": 110.81591011023622,
+    "n": 2
+   },
+   "isl": 8192,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": 33,
+   "engine_version": "llama.cpp master (3b72f5d)",
+   "knobs": {
+    "n_gpu_layers": 999,
+    "flash_attn": "on",
+    "kv_type": "f16",
+    "n_ctx": 8448,
+    "n_batch": 2048,
+    "n_threads": 4,
+    "backend_sampling": false,
+    "cpu_moe": true,
+    "repack": false,
+    "moe_cache_mib": 10000,
+    "n_ubatch": 512
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-21T18-09-53",
+   "measured_at": "2026-12-21T18:47:02",
+   "raw": "perf/e2e-raw/2026-12-21T18-09-53_mn5_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
+   "model": "NemoChonk-Nano-95B-A7B MXFP4 (experts from SSD)",
+   "model_id": "mn5",
+   "device": "Mac GPU",
+   "case": "prompt-xl",
+   "impl": "lokinfer",
+   "unit": "ms",
+   "ttft": {
+    "value": 18762.477875,
+    "spread": 6650.982332,
+    "round_medians": [
+     22087.969041,
+     15436.986709
+    ],
+    "p10": 15436.986709,
+    "p90": 15436.986709,
+    "n": 2
+   },
+   "tpot": {
+    "value": 69.32609744094488,
+    "spread": 2.403285433070863,
+    "round_medians": [
+     68.12445472440945,
+     70.52774015748031
+    ],
+    "p10": 68.12445472440945,
+    "p90": 68.12445472440945,
+    "n": 2
+   },
+   "isl": 8192,
+   "osl": 128,
+   "problems": [],
+   "first_divergence_index": null,
+   "engine_version": "45de2bd",
+   "knobs": {
+    "pipeline_depth": 0,
+    "ctx_size": 8448
+   },
+   "rounds": 2,
+   "repeats": 1,
+   "order": "rotated, cool-down per block",
+   "session": "2026-12-21T18-09-53",
+   "measured_at": "2026-12-21T18:47:02",
+   "raw": "perf/e2e-raw/2026-12-21T18-09-53_mn5_mac-gpu.jsonl"
+  },
+  {
+   "section": "e2e",
    "model": "Qwen3-ASR-1.7B f16",
    "model_id": "qwen3-asr-1.7b",
    "device": "Mac GPU",
@@ -11717,5 +12323,5 @@
    "raw": "perf/e2e-raw/2026-12-19T14-53-12_qwen3.8-27b-q5_k_m_mac-gpu.jsonl"
   }
  ],
- "updated": "2026-12-20T09:42:29"
+ "updated": "2026-12-21T18:47:02"
 }
