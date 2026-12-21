@@ -115,6 +115,10 @@ def export(out: Path | None = None, capacity: int | None = None) -> Path:
                 "predicts_next": bool(m.prefetch),
                 "prefill_chunk": 1024,
                 "trunk_bytes": int(sum(np.asarray(v).nbytes for v in m.sd.values())),  # budget: pool = GPU - trunk
+                # step 8a (12-21 A/B 7, 2 rounds): decode commits each mixer without a CPU wait (its FFN queues behind
+                # it): TPOT -4.8 %, TTFT equal. Past the submit cliff (a one-level pool) it is 3x worse: keep it with the
+                # two-level budget only.
+                "async_mix": True,
                 "expert_cache": {
                     "file": str((FOLD.ROOT / "experts.bin").resolve()),
                     "slot_bytes": FOLD.SLOT,
@@ -124,6 +128,12 @@ def export(out: Path | None = None, capacity: int | None = None) -> Path:
                     "gpu_budget_gb": M.GPU_BUDGET_GB,
                     "other_gb": M.OTHER_GB,
                     "host_gb": M.HOST_GB,
+                    # Fix B (MN5 L3, 12-21 A/B 6, cooled, 2 rounds, same tokens): a prefill prefetch only reads experts
+                    # >= 3 rows predict: TTFT -7.3 / -7.7 %, TPOT -1.3 / -0.6 %, prefill reads 27.9 -> 25.6 GB
+                    "pf_votes": 3,
+                    # Fix B v2 (12-21 A/B 7, 2 rounds): cancel the block's still-queued wrong SSD prefetches at begin()
+                    # (the victim gets its slot back): TTFT -2..-5 %, TPOT equal, ~830 reads fewer
+                    "pf_cancel": 1,
                 },
             },
             "state": state,

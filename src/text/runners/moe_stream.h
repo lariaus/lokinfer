@@ -30,6 +30,8 @@ struct ExpertJob {
   std::mutex mu;
   std::condition_variable cv;
   std::atomic<bool> finished{false};
+  std::atomic<int> state{0};  // 0 queued, 1 running, 2 cancelled (pf_cancel)
+  int copiedFrom = 0;         // later promotions reading the host slot this job demotes into (never cancelled then)
   bool ok = true;
   void finish(bool good);
   bool wait();  // -> ok
@@ -39,8 +41,13 @@ using JobRef = std::shared_ptr<ExpertJob>;
 
 struct MoeStreamStats {
   int64_t hits = 0, misses = 0, hostHits = 0, ssdLoads = 0, hostLoads = 0, pfReads = 0, pfUsed = 0, pfWasted = 0;
+  int64_t pfSkipped = 0;  // pf_ssd_rank: SSD prefetches not made
+  int64_t pfCancelled = 0;  // pf_cancel: queued SSD prefetches dropped once the block's real experts were known
   int64_t forwards = 0, graphCalls = 0;
   uint64_t waitNs = 0, beginNs = 0, graphNs = 0;  // read wait (finish), cache bookkeeping, graph calls
+  // the prefill share (forward calls of > 1 row) of the totals above
+  uint64_t prefillWaitNs = 0, prefillGraphNs = 0, prefillNs = 0;
+  int64_t prefillSsdLoads = 0, prefillHostLoads = 0;
 };
 
 class ExpertCache {
@@ -48,6 +55,16 @@ class ExpertCache {
   struct Options {
     bool coldPrefill = true, pfCold = true;
     int readers = 4;
+    // pf_votes: a multi-row (prefill) prefetch only reads experts at least this many rows predict (0 = all; 3 = the
+    // 12-21 sweep's knee: prefill SSD 27.87 -> 25.63 GB, TTFT -8 %, same tokens)
+    int pfVotes = 0;
+    // pf_ssd_rank: a one-row (decode) prefetch from the SSD only for prediction ranks < k (rank precision 0.97 .. 0.38);
+    // host-level copies always (~0.1 ms vs ~0.6 ms per read); 0 = every rank
+    int pfSsdRank = 0;
+    // pf_cancel: begin() cancels the block's still-queued SSD prefetches its real experts don't need (the evicted
+    // victim, untouched in its slot, comes back; its host demotion is undone). Prefill is SSD-bound with a deep queue:
+    // most wrong prefill prefetches are still queued when the real ids arrive.
+    bool pfCancel = false;
   };
   ExpertCache(const std::string& file, size_t slotBytes, int nExperts, int nSlots, int nHost, rt::GpuContext* gpu,
               const Options& o);
@@ -60,7 +77,8 @@ class ExpertCache {
   void begin(int mi, const int32_t* ids, size_t count, bool multiRow, std::vector<int32_t>& slotsOut,
              std::vector<JobRef>& pending);
   bool finish(const std::vector<JobRef>& pending);
-  void prefetch(int mi, const int32_t* ids, size_t count);
+  // ids[rows * k] in rank order per row (the router's top-k, best first)
+  void prefetch(int mi, const int32_t* ids, size_t count, int k);
   MoeStreamStats& stats() { return st_; }
 
  private:
@@ -72,6 +90,20 @@ class ExpertCache {
     uint64_t off = 0;
   };
   bool load(Key k, int keepMi, const std::unordered_set<int>& keep, int& slot, JobRef& job);
+  // what the last load() did (for pf_cancel's undo)
+  struct LoadInfo {
+    Key victim = -1;
+    int demoteTo = -1;
+    bool host = false;
+  } last_;
+  struct PfUndo {
+    int slot;
+    Key victim;
+    int demoteTo;
+    JobRef job;
+  };
+  std::unordered_map<Key, PfUndo> pfUndo_;
+  bool cancelPf(Key k, const PfUndo& u);
   void submit(std::function<void()> fn);
   void dropDone();
   void readerLoop();
@@ -135,6 +167,12 @@ class MoeStreamRunner {
   std::unique_ptr<ExpertCache> cache_;
   int topk_ = 10, chunk_ = 1024;
   bool predicts_ = true;
+  // async_mix (MN5 L3.8 step 8): a one-chunk forward commits each block's mixer without waiting for it (runAsync into
+  // mixBuf_, position in posBuf_); its FFN, committed once the experts are read, queues behind it on the GPU
+  rt::GpuContext* gpu_ = nullptr;
+  bool asyncMix_ = false;
+  std::shared_ptr<rt::Storage> posBuf_, mixBuf_;
+  size_t mixBytes_ = 0;
 };
 
 }  // namespace lk::text

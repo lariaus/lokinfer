@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 namespace lk::text {
@@ -68,6 +69,20 @@ ExpertCache::ExpertCache(const std::string& file, size_t slotBytes, int nExperts
     return;
   }
   l1_ = static_cast<uint8_t*>(pool_->data);
+  // Pre-fault the pool (MN5 L3.8): fresh pages fault on their first write (~204 faults per 3.34 MB slot), which
+  // otherwise lands inside the first prompt's expert reads (TTFT +2 % vs the Python pool, which is zero-filled at
+  // creation). One write per 16 KiB page on 4 threads, at load.
+  {
+    constexpr size_t page = 16384, nt = 4;
+    const size_t bytes = static_cast<size_t>(n_) * slot_;
+    std::vector<std::thread> th;
+    for (size_t t = 0; t < nt; ++t)
+      th.emplace_back([this, bytes, t] {
+        const size_t lo = bytes / nt * t, hi = t + 1 == nt ? bytes : bytes / nt * (t + 1);
+        for (size_t o = lo / page * page; o < hi; o += page) l1_[o] = 0;
+      });
+    for (auto& x : th) x.join();
+  }
   if (nHost_ > 0) {  // pages appear on first use (anonymous memory)
     l2Bytes_ = static_cast<size_t>(nHost_) * slot_;
     void* p = mmap(nullptr, l2Bytes_, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
@@ -168,6 +183,7 @@ bool ExpertCache::load(Key k, int keepMi, const std::unordered_set<int>& keep, i
     src.host = true;
     src.hostSlot = h->second->second.first;
     src.hostDep = h->second->second.second;
+    if (src.hostDep) ++src.hostDep->copiedFrom;
     lru2_.erase(h->second);
     map2_.erase(h);
     ++st_.hostHits;
@@ -178,7 +194,9 @@ bool ExpertCache::load(Key k, int keepMi, const std::unordered_set<int>& keep, i
   }
   job = std::make_shared<ExpertJob>();
   const int s = slot;
+  last_ = LoadInfo{vk, demoteTo, src.host};
   submit([this, s, demoteTo, demoteDep, src, job] {
+    if (int q = 0; !job->state.compare_exchange_strong(q, 1)) return;  // cancelled while queued (pf_cancel)
     bool ok = true;
     uint8_t* dst = l1_ + static_cast<size_t>(s) * slot_;
     if (demoteTo >= 0) {
@@ -224,6 +242,18 @@ void ExpertCache::begin(int mi, const int32_t* ids, size_t count, bool multiRow,
   curMi_ = mi;
   curKeep_ = keep;
   const Key base = static_cast<Key>(mi) * nExp_;
+  if (!pfUndo_.empty()) {  // pf_cancel: this block's wrong prefetches still queued -> undone; used / finished ones forgotten
+    for (auto it = pfUndo_.begin(); it != pfUndo_.end();) {
+      const Key k = it->first;
+      if (k / nExp_ == mi && !keep.count(static_cast<int>(k % nExp_)) && cancelPf(k, it->second)) {
+        it = pfUndo_.erase(it);
+      } else if (k / nExp_ == mi || it->second.job->done()) {
+        it = pfUndo_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
   auto toFront = [&](Key k) {
     if (auto it = map_.find(k); it != map_.end()) lru_.splice(lru_.begin(), lru_, it->second);
   };
@@ -287,22 +317,69 @@ bool ExpertCache::finish(const std::vector<JobRef>& pending) {
   return ok;
 }
 
-void ExpertCache::prefetch(int mi, const int32_t* ids, size_t count) {
+void ExpertCache::prefetch(int mi, const int32_t* ids, size_t count, int topk) {
   const uint64_t t0 = nowNs();
-  std::vector<int> u(ids, ids + count);
-  std::sort(u.begin(), u.end());
-  u.erase(std::unique(u.begin(), u.end()), u.end());
+  const bool oneRow = count <= static_cast<size_t>(topk);
+  std::vector<int> u;
+  if (!oneRow) {  // experts enough rows agree on (pf_votes), most-voted first: with pf_cancel the doubtful ones are
+                  // still queued when the block's real experts arrive (SeqMoE: high-frequency experts first)
+    std::unordered_map<int, int> votes;
+    for (size_t i = 0; i < count; ++i) ++votes[ids[i]];
+    std::vector<std::pair<int, int>> ev;
+    for (auto& [e, v] : votes)
+      if (v >= std::max(1, o_.pfVotes)) ev.emplace_back(-v, e);
+    std::sort(ev.begin(), ev.end());
+    for (auto& [nv, e] : ev) u.push_back(e);
+  } else {
+    u.assign(ids, ids + count);
+  }
   const Key base = static_cast<Key>(mi) * nExp_;
-  for (int e : u) {
+  for (size_t r = 0; r < u.size(); ++r) {
+    const int e = u[r];
     const Key k = base + e;
     if (map_.count(k)) continue;
+    if (oneRow && o_.pfSsdRank > 0 && static_cast<int>(r) >= o_.pfSsdRank && !map2_.count(k)) {
+      ++st_.pfSkipped;
+      continue;
+    }
     int s;
     JobRef j;
     if (!load(k, curMi_, curKeep_, s, j)) break;
     ++st_.pfReads;
     pfKeys_.insert(k);
+    if (o_.pfCancel && !last_.host) pfUndo_[k] = PfUndo{s, last_.victim, last_.demoteTo, j};
   }
   st_.beginNs += nowNs() - t0;
+}
+
+// Undo a queued SSD prefetch of key k: its slot goes back to the evicted victim (its bytes are untouched: the job never
+// ran) or to the free list; the victim's host demotion entry is released. false (nothing changed) once the job runs,
+// or when the victim was loaded again meanwhile (its host copy may feed that load).
+bool ExpertCache::cancelPf(Key k, const PfUndo& u) {
+  if (u.job->copiedFrom > 0 || (u.victim >= 0 && map_.count(u.victim))) return false;
+  if (int q = 0; !u.job->state.compare_exchange_strong(q, 2)) return false;
+  if (auto it = map_.find(k); it != map_.end()) {
+    lru_.erase(it->second);
+    map_.erase(it);
+  }
+  pfKeys_.erase(k);
+  inflight_.erase(k);
+  coldKeys_.erase(k);
+  if (u.victim >= 0) {
+    lru_.emplace_front(u.victim, u.slot);
+    map_[u.victim] = lru_.begin();
+    if (auto h = map2_.find(u.victim); h != map2_.end() && h->second->second.second == u.job) {
+      free2_.push_back(h->second->second.first);
+      lru2_.erase(h->second);
+      map2_.erase(h);
+    }
+  } else {
+    free_.push_back(u.slot);
+  }
+  ++st_.pfCancelled;
+  --st_.ssdLoads;
+  u.job->finish(true);  // (a later load waiting for this job's demotion copy finds its host slot released)
+  return true;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -314,6 +391,11 @@ Expected<std::unique_ptr<MoeStreamRunner>> MoeStreamRunner::create(const json::V
   m.topk_ = static_cast<int>(r["top_k"].asInt(10));
   m.chunk_ = static_cast<int>(r["prefill_chunk"].asInt(1024));
   m.predicts_ = r["predicts_next"].kind != json::Value::Kind::Bool || r["predicts_next"].boolean;
+  m.gpu_ = gpu;
+  {
+    const char* v = std::getenv("LOKINFER_MN5_ASYNC_MIX");
+    m.asyncMix_ = v ? std::atoi(v) != 0 : r["async_mix"].kind == json::Value::Kind::Bool && r["async_mix"].boolean;
+  }
   // a layer's state tensors in the session's kv list (manifest "state" order = kv_groups order)
   int k = 0;
   for (const auto& s : stateSpec.array) {
@@ -355,12 +437,26 @@ Expected<std::unique_ptr<MoeStreamRunner>> MoeStreamRunner::create(const json::V
   const json::Value& ec = r["expert_cache"];
   const size_t slot = static_cast<size_t>(ec["slot_bytes"].asInt());
   const double trunkGb = static_cast<double>(r["trunk_bytes"].asInt(0)) / 1e9;
-  double gpuGb = ec["gpu_cache_gb"].asDouble(0.0);
+  // A/B knobs for the two levels (LOKINFER_MN5_GPU_GB / LOKINFER_MN5_HOST_GB override the manifest)
+  auto gbKnob = [&](const char* key, const char* env, double def) {
+    const char* v = std::getenv(env);
+    return v ? std::atof(v) : ec[key].asDouble(def);
+  };
+  double gpuGb = gbKnob("gpu_cache_gb", "LOKINFER_MN5_GPU_GB", 0.0);
   if (gpuGb <= 0) gpuGb = ec["gpu_budget_gb"].asDouble(11.0) - ec["other_gb"].asDouble(0.6) - trunkGb;
   const int nSlots = std::max(64, static_cast<int>(static_cast<int64_t>(gpuGb * 1e9) / static_cast<int64_t>(slot)));
-  const int nHost = static_cast<int>(static_cast<int64_t>(ec["host_gb"].asDouble(6.0) * 1e9) / static_cast<int64_t>(slot));
+  const int nHost = static_cast<int>(static_cast<int64_t>(gbKnob("host_gb", "LOKINFER_MN5_HOST_GB", 6.0) * 1e9) /
+                                     static_cast<int64_t>(slot));
   ExpertCache::Options o;
   o.readers = static_cast<int>(ec["readers"].asInt(4));
+  // A/B knobs: the manifest's expert_cache values, overridden by the environment (LOKINFER_MN5_PF_VOTES, ..._PF_SSD_RANK)
+  auto knob = [&](const char* key, const char* env, int def) {
+    const char* v = std::getenv(env);
+    return v ? std::atoi(v) : static_cast<int>(ec[key].asInt(def));
+  };
+  o.pfVotes = knob("pf_votes", "LOKINFER_MN5_PF_VOTES", 0);
+  o.pfSsdRank = knob("pf_ssd_rank", "LOKINFER_MN5_PF_SSD_RANK", 0);
+  o.pfCancel = knob("pf_cancel", "LOKINFER_MN5_PF_CANCEL", 0) != 0;
   m.cache_ = std::make_unique<ExpertCache>(ec["file"].asString(), slot, static_cast<int>(r["n_experts"].asInt(512)),
                                            nSlots, nHost, gpu, o);
   if (!m.cache_->status().isOk()) return m.cache_->status();
@@ -392,6 +488,24 @@ Status MoeStreamRunner::call(Seg& s, std::vector<rt::TensorView>& in, std::vecto
 Status MoeStreamRunner::forward(const int64_t* ids, int n, int64_t pos, const std::vector<rt::TensorView>& kv,
                                 const rt::TensorView& logits) {
   ++stats().forwards;
+  MoeStreamStats& S = stats();
+  const bool pre = n > 1;
+  const uint64_t w0 = S.waitNs, g0 = S.graphNs, t0 = nowNs();
+  const int64_t s0 = S.ssdLoads, h0 = S.hostLoads;
+  struct Account {  // the prefill share, on every return path
+    MoeStreamStats& S;
+    bool pre;
+    uint64_t w0, g0, t0;
+    int64_t s0, h0;
+    ~Account() {
+      if (!pre) return;
+      S.prefillWaitNs += S.waitNs - w0;
+      S.prefillGraphNs += S.graphNs - g0;
+      S.prefillNs += nowNs() - t0;
+      S.prefillSsdLoads += S.ssdLoads - s0;
+      S.prefillHostLoads += S.hostLoads - h0;
+    }
+  } acct{S, pre, w0, g0, t0, s0, h0};
   const int nc = (n + chunk_ - 1) / chunk_;
   std::vector<int64_t> poss(static_cast<size_t>(nc));
   std::vector<std::vector<rt::OwnedTensor>> outs(static_cast<size_t>(nc));
@@ -435,14 +549,53 @@ Status MoeStreamRunner::forward(const int64_t* ids, int n, int64_t pos, const st
     cache_->begin(static_cast<int>(i), eids.data(), eids.size(), eids.size() > static_cast<size_t>(topk_), slots,
                   pending);
     LK_RETURN_IF_ERROR(cache_->status());
-    if (predicts_ && !pred.empty() && i + 1 < mix_.size()) cache_->prefetch(static_cast<int>(i + 1), pred.data(), pred.size());
-    for (int c = 0; c < nc; ++c) {
+    if (predicts_ && !pred.empty() && i + 1 < mix_.size())
+      cache_->prefetch(static_cast<int>(i + 1), pred.data(), pred.size(), topk_);
+    if (asyncMix_ && nc == 1) {
+      // commit the mixer, don't wait: the FFN below is committed behind it (same GPU queue, in order)
+      const rt::OwnedTensor& src = outs[0][0];
+      size_t bytes = dtypeSize(src.dtype);
+      for (int64_t d : src.shape) bytes *= static_cast<size_t>(d);
+      if (!posBuf_) posBuf_ = rt::allocateStorage(sizeof(int64_t), gpu_);
+      if (mixBytes_ < bytes) {
+        mixBuf_ = rt::allocateStorage(bytes, gpu_);
+        mixBytes_ = bytes;
+      }
+      *static_cast<int64_t*>(posBuf_->data) = poss[0];
+      rt::TensorView pv, mv;
+      pv.data = posBuf_->data;
+      pv.dtype = DType::I64;
+      pv.shape = {1};
+      pv.mtlBuffer = posBuf_->mtlBuffer;
+      pv.owner = posBuf_;
+      mv.data = mixBuf_->data;
+      mv.dtype = src.dtype;
+      mv.shape = src.shape;
+      mv.mtlBuffer = mixBuf_->mtlBuffer;
+      mv.owner = mixBuf_;
       in.clear();
-      in.push_back(ownedView(outs[static_cast<size_t>(c)][0]));
-      in.push_back(hostView(&poss[static_cast<size_t>(c)], DType::I64, {1}));
+      in.push_back(ownedView(src));
+      in.push_back(pv);
       addStates(mix_[i], kv, in);
-      LK_RETURN_IF_ERROR(call(mix_[i], in, tmp, nullptr));
-      mixed[static_cast<size_t>(c)] = tmp[0];
+      const uint64_t t1 = nowNs();
+      auto tk = mix_[i].exe->runAsync(in, std::span<const rt::TensorView>(&mv, 1));
+      S.graphNs += nowNs() - t1;
+      ++S.graphCalls;
+      if (!tk) return tk.status();
+      rt::OwnedTensor& mo = mixed[0];
+      mo.storage = mixBuf_;
+      mo.byteOffset = 0;
+      mo.dtype = src.dtype;
+      mo.shape = src.shape;
+    } else {
+      for (int c = 0; c < nc; ++c) {
+        in.clear();
+        in.push_back(ownedView(outs[static_cast<size_t>(c)][0]));
+        in.push_back(hostView(&poss[static_cast<size_t>(c)], DType::I64, {1}));
+        addStates(mix_[i], kv, in);
+        LK_RETURN_IF_ERROR(call(mix_[i], in, tmp, nullptr));
+        mixed[static_cast<size_t>(c)] = tmp[0];
+      }
     }
     if (!cache_->finish(pending)) return Status::error("expert read failed");
     rt::TensorView pool = poolBase;
