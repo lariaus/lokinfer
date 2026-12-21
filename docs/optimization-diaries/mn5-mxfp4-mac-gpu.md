@@ -357,3 +357,7 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
   (moderate; GPU ~1000 MHz busy instead of ~1400): every bandwidth-bound cell read 1.3-1.4x slow against a reference
   exported in the nominal state. Ratios against a stored reference need the same machine state (record the
   pressure per row); interleaved races (ab_gpu_time vs MLX) are immune.
+- 12-21 04:08: once heat-soaked, this Mac drifts again within ~1 minute of load even after the clock reads 1398 MHz
+  at the start: chunking a record does not buy comparability against a stored reference. Decode-size cells (one
+  ~6-12 us kernel repeated) stay bimodal across processes even with a 1 s warm-up: their ratio vs a stored reference
+  carries a ~2x uncertainty band; judge decode kernels by in-process interleaved A/Bs only.

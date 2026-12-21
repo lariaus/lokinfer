@@ -3272,3 +3272,7 @@ Night (phone back, autonomous):
   runs on this heat-soaked machine tonight, single-cell A/Bs only (in-process, interleaved).
 - 04:02-04:02 port details doc: pitfalls 35-37 (packing projections + aligned padding, cheap activation epilogues,
   time-based per-op timers + machine state for stored-reference ratios).
+- 04:07-04:08 health check: GPU back to 1398 MHz busy (lm_head 1 2133 us, nominal); chunked re-record of 6 Q8 cells
+  still drifted 5-8 % within one minute (gdp_qkv|ba|gate 1024 13335 vs 12614 us) and latent_down 1 read 12.5 vs 6.0 us
+  across processes (tiny decode kernels at low GPU utilization). 18 rows kept, annotated. No more full-table records
+  this session; the scorecard stays on the nominal 01:52-03:42 rows.
