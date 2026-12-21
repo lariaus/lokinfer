@@ -1,5 +1,15 @@
 # Level 1 scorecard -- Mistral 5 Nano (NemoChonk 95B-A7B MXFP4) kernels at the E2E shapes, Mac GPU (M2 Max) (MN5.13)
 
+## Status: each cell vs its fastest reference (the one L1 number; `bench/models/mn5_l1_summary.py`)
+
+2026-12-21 07:04: 22 kernels, 64 cells (21 kernels x T 1 / 512 / 1024 + lm_head T 1). Per cell the ratio is ours / the
+fastest reference that exists for it (MLX where it has the op, else llama.cpp). **Faster 61 / 64, <= 0.90 50 / 64.**
+Not faster: latent_down 512 (1.034), idx_qb 1024 (1.020), latent_down 1024 (1.000). Faster but above 0.90: gdp_out T 1
+(0.976), latent_up 512 (0.970), router 1024 (0.969, llama.cpp), lm_head T 1 (0.968, llama.cpp), gdp_out 1024 (0.929),
+shexp_up+relu2c 1024 / 512 (0.925 / 0.923), latent_up 1024 (0.925), dsa_q|k|v|idx_k 512 / 1024 (0.924 / 0.915),
+dense_up+relu2c 512 (0.918). Earlier lines below that count "vs llama.cpp" and "vs MLX" separately are superseded
+(they double-counted the 30 MLX cells and missed router 1024).
+
 ## Method
 
 Reference (MN5.6): llama.cpp master's own ops at its MN5 graph shapes: `test-export-graph-ops` on the truncated GGUF

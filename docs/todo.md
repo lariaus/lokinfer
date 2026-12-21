@@ -386,6 +386,10 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       peak, ours 77-78 %): norm fusion into the A-load (48 N tiles re-read o: ~150 MB) and double-buffered tiles
       (lost 11 % on the f16 GEMM, 12-07) are out; gated_norm / gdp_rec have no MLX reference (fusion = L2 gain only).
       Online research pass on Apple simdgroup-MMA GEMM efficiency (MLX qmm / steel, llama.cpp mul_mm PRs, MFA) running.
+      07:04: THE L1 NUMBER (user: each cell vs its fastest reference only; bench/models/mn5_l1_summary.py): 64 cells,
+      faster 61 / 64, <= 0.90 50 / 64. Not faster: latent_down 512 / 1024, idx_qb 1024. Earlier per-framework counts
+      were wrong (double count; router 1024 is 0.969). Research: the 512-row Q8_0 loss is the dispatch drain (79 % of
+      peak at 512 rows vs 89 % at 4096, same loop) -> hybrid stream-K kernel (f16.q80_hy) being built.
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.

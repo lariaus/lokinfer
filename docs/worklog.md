@@ -3368,3 +3368,4 @@ Night (phone back, autonomous):
   teacher-forced RMS gates (measured median 0.125 / max 1.62 vs 0.017 / 0.21); pos + 1 is within f16 noise on this
   hybrid model (median 0.010) -> recorded in docs/correctness-testing.md. MN5.18 DONE.
 - 06:54-06:56 MN5.13 gate: lever review for gdp_out / latent_up (fusion options and double buffering out, see todo); research agent launched.
+- 06:56-07:05 L1 status recomputed as the one metric (each of the 64 cells vs its fastest reference): faster 61 / 64, <= 0.90 50 / 64; new bench/models/mn5_l1_summary.py; earlier per-framework counts wrong (double count, router 1024 0.969 missed). Stream-K diagnosis: gdp_out 79 % of peak at 512 rows vs 89 % at 4096 (same loop) = dispatch drain; hybrid kernel lk_q80_gemm_hy_64x64 written, correct vs float64 (rel err = default path) on 2 shapes x 4 splits incl. residual / relu2c.
