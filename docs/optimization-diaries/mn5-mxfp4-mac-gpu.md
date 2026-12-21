@@ -646,3 +646,13 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
   (1024x3072x768:14:3, it lost on the 69-GPR kernel) now wins too: 0.904 -> 0.882. L1 #3 58 -> 60 / 64. Lesson: a
   kernel with two disjoint roles pays the register peak of both; two barrier-free dispatches cost nothing here.
   Left #3: latent_down 512 / 1024, idx_qb 1024 (llama.cpp, serialized). Next lever to research: device-direct A loads.
+- Lost (10:59-11:10), every one both orders on both harnesses: the hybrid on latent_down 1024 even at 67 GPRs (MLX cell
+  0.87 -> 0.98..1.07: the chained calls serialize on the shared partials buffer); f16.q80_mix, the "full waves + tail
+  as smaller tiles" schedule (cuDNN's tail method, cuBLAS's narrower tiles) as two barrier-free GEMMs on latent_down
+  1024 (serialized <= 0.6 %, MLX cell +1.5..3.5 %); idx_qb 1024 K splits 2 / 4 (serialized 0.871 / 0.818, MLX cell
+  1.083 / 1.012) and 64x32 tiles. The remaining #3 cells sit where the two harnesses disagree (overlapped chains want
+  direct tiles, serialized calls want split K); a schedule that wins both has to cost nothing when overlapped. idx_qb
+  1024 reads 0.877 in-process today (recorded 0.917 late in a full run, hot clock).
+- Lost (11:10-11:15): A fragments straight from device memory on the 64x32 tile (the staging-free GEMM advice is for
+  the newer tensor path; here each lane's half2 loads stride K * 2 bytes = 6 KB between rows): latent_down 512 +21..27
+  % on both harnesses, both orders. Threadgroup staging of the activations stays on this GPU.

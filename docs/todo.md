@@ -436,6 +436,12 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       512 / 1024, idx_qb 1024 (llama.cpp, serialized); #2: lm_head T 1.
       Search online first: device-direct A fragment loads (no threadgroup staging) on Apple GPUs; llama.cpp mul_mm at
       N 512-768.
+      11:15: #1 64, #2 63, #3 60 / 64 (unchanged). Lost (both orders, both harnesses): hybrid latent_down 1024 at 67
+      GPRs, f16.q80_mix (full waves + smaller-tile tail GEMM), idx_qb 1024 K split 2 / 4 and 64x32 tiles, device-
+      direct A on the 64x32 tile (+21..27 %). The 3 left sit where overlapped chains want direct tiles and serialized
+      calls want split K; idx_qb 1024 reads 0.877 in-process (recorded 0.917 late in a hot run).
+      Search online first: 64x32-class tile efficiency on Apple GPUs (llama.cpp kernel_mul_mm 32-token tiles, MLX
+      qmm BM 32); split-K partials without a shared buffer.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.
 - [ ] MN5.15 L3: full model out of core vs llama.cpp MoE cache (same file, same cache budget) (step 13)
