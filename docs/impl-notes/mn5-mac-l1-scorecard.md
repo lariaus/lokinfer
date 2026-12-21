@@ -9,6 +9,12 @@ faster (<= 0.95): 62 / 64; #3 >= 10 % faster (<= 0.90): 51 / 64.** (08:27)
 0.803 / 0.776). #3 fell 52 -> 51: gdp_out 512's earlier MLX row (02:01, 0.857) had MLX at 668.8 us; today's eight runs
 all read 608-609 us, so that row was an optimistic outlier, not a regression (ours 573 -> 556 us).
 
+08:30: every prefill MLX cell re-recorded in one pass on the current code (pressure 0; the old rows dated 02:00-07:18,
+some before kernel changes, some outliers in either direction): still 51 / 64 at #3. Now passing: dense_up+relu2c 512
+(0.918 -> 0.863). Newly missing: gdp_qkv|ba|gate 512 (0.911). Misses #3: latent_down 1024 0.947 (llama.cpp),
+latent_up 512 / 1024 0.941 / 0.925, dsa_q|k|v|idx_k 512 / 1024 0.925 / 0.915, shexp_up+relu2c 512 / 1024 0.922 /
+0.918, gdp_out 1024 / 512 0.920 / 0.913, idx_qb 1024 0.913, gdp_qkv|ba|gate 512 0.911.
+
 07:27 (superseded): #3 52 / 64.
 
 07:27: latent_up 512 0.970 -> 0.942 (64x32 unsplit tile), router 1024 0.969 -> 0.887 (clean re-record; the old row ran at
