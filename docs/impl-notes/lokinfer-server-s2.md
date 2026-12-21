@@ -123,7 +123,8 @@ audio parts -> 400; assistant `arguments` (a JSON string) -> object for the temp
 `reasoning_content` / `reasoning` / `reasoning_text` -> `reasoning_content`; tool messages get `name` from the call
 with the same id (Gemma 4 renders `response:NAME`). `reasoning_effort` maps to `enable_thinking` (`none` -> false)
 unless `chat_template_kwargs.enable_thinking` is given (allow-list: enable_thinking, preserve_thinking,
-reasoning_effort). `max_completion_tokens` wins over `max_tokens`. Explicit 400s: `n != 1`, `logprobs`, a
+reasoning_effort; superseded in S4: every key reaches the template except `messages`, `tools`,
+`add_generation_prompt`, `bos_token`, `eos_token`). `max_completion_tokens` wins over `max_tokens`. Explicit 400s: `n != 1`, `logprobs`, a
 `response_format` other than text, `tool_choice` required / named without tools or naming an unknown tool.
 `tool_choice: none` turns tool parsing off (calls stay text); `required` / named are prompt-only (no grammar; Q6).
 

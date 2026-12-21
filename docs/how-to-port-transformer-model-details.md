@@ -4015,6 +4015,33 @@ This is what llama-server's prompt cache reports as `cache_n` and what mlx-lm's 
 - MLX Swift llm-tool: https://github.com/ml-explore/mlx-swift-examples/tree/main/Tools/llm-tool
 - Qwen3 "No thinking content in history": https://huggingface.co/Qwen/Qwen3-8B
 
+## Serving: lokinfer-server (OpenAI-compatible, for coding agents)
+
+User guide: `docs/server.md`; internals: `docs/server-architecture.md`; phase notes `docs/impl-notes/lokinfer-server-s*.md`.
+A ported model is servable when its exported folder (`models/<family>/export_text.py`) has everything the C++ pipeline
+needs, plus three things the server reads from the manifest:
+
+1. **`tool_format`**: the native tool-call syntax (`gemma4`, `hermes_json`, `llama3_json`, `none`). A new syntax = a
+   new parser in `src/text/output_parser.cpp` (`ToolFormat`, `toolFormatFromName`) with Catch2 goldens in
+   `tests/unit/test_text_output_parser.cpp`, built from the model's chat template AND the reference servers' parsers
+   (llama.cpp `common/parsers/`, vLLM `tool_parsers/`, mlx-lm `tool_parsers/`): checkpoints emit variants the template
+   never shows (Gemma 4: `<|tool_call>:NAME{` without `call`, a call ended by `<turn|>` instead of `<tool_call|>`, a
+   call opened inside an unclosed thought).
+2. **`reasoning`** (`open`, `close`, `label`): the thinking markers, so thoughts go to `reasoning_content`; check what
+   the template prefills when thinking is off (Gemma 4 prefills an empty thought block, except after a tool response).
+3. **`decode_b<N>`** (optional): the decode step of N slots as one forward (`build_decode_batch`), used when several
+   slots decode at once. Check whether it is batch-invariant (the 1B is; the Gemma 4 26B MoE is not) and that it is
+   actually cheaper than N single steps (on the 26B MoE it costs ~2x one step).
+
+Also: `stop_ids` must hold every end-of-turn id the model emits (the stop-set rule above), and the template's
+generation prompt must re-render identically in history up to a short tail (the server's warm-slot rule allows
+`warmTailIds` ids; Gemma 4 needs 4), otherwise every agent turn re-prefills its whole history.
+Gates: `tests/python/test_server_real_model.py` with `LK_SERVER_REAL_MODEL=<id>` (prompt ids = the in-process pipeline
+= the E2E goldens, greedy output ids through HTTP = the pipeline, stream = non-stream, warm = cold, tool round trip,
+thinking, cancel, pi end to end). Lessons from the Gemma 4 26B: never let two processes hold a 15 GB model on a 32 GB
+Mac (the server and an in-process reference: GPU timeout at warm-up); give every request a fresh sampling seed unless
+it sends one (agents resend identical contexts).
+
 ## E2E Text Models results Dashboard
 
 A new page, distinct from `perf/results.html`, with the same look and interaction. **Same design rule as the model

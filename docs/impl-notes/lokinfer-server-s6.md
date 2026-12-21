@@ -158,6 +158,30 @@ lokinfer-server is #1 on 24 / 24 cells. Versus the fastest other server per cell
 - Disk: the GGUF (13.3 GB) and the fold (13 GB) had been removed for space and were re-created for this step; the
   exported folder needs the fold only at export time.
 
+## After S6: S7 dropped, branch finalized (2026-12-21)
+
+- **S7 (dropped by the user before any change).** The plan was "optimize the server on the 26B, then compare again":
+  first 2-client throughput (a 2-row LM head, the expert union of 2 rows, a T = 2 attention kernel), then, after the
+  user's "there won't be 2 clients", single-client TTFT / TPOT, then only the layers Mistral 5 Nano will reuse (server
+  path, text front end, sampling / detokenize, runtime host side, Session machinery) with a per-component table vs
+  llama-server. The user dropped the phase; no S7 code or measurement was kept. The user guide and the architecture
+  doc were written instead (`docs/server.md`, `docs/server-architecture.md`).
+- **The empty turn after `<|channel>thought` (open item above), cause.** The Gemma 4 template (lines 381-389 at
+  4d7ae49) prefills `<|channel>thought\n<channel|>` in the generation prompt when thinking is off, except right after
+  a tool response, where it appends nothing; the model then has to write the empty block itself and sometimes ends the
+  turn inside it (S6's failure was right after a `read` tool result). Other servers: llama.cpp renders the template
+  unchanged and its Gemma 4 parser puts everything after `<|channel>thought` in reasoning (`content` ""), its only
+  mitigation being the opt-in `reasoning_budget_tokens: 0` (forces `<channel|>` when a thought opens:
+  `common/reasoning-budget.cpp`); mlx-lm 0.32.2 and vLLM route the text to reasoning too; vLLM issue 66430 measured
+  110 / 110 self-written empty blocks after tool responses without an extra template branch, 0 / 110 with one (fix PR
+  67597, unmerged); ollama prefills the block for the large models only and reports the empty content (issue 17823).
+  Candidate fix (not done): prefill the empty block after tool responses too when thinking is off (26B / 31B; the
+  small Gemma 4 models never prefill it) and / or ban id 100 (`<|channel>`) while sampling with thinking off.
+- **Sampled decoding (temperature > 0) is not pipelined**: one-token prefill graph per step, the full logits row
+  copied to the host, CPU sampling. All S4-S6 benchmarks are greedy (pipelined, argmax on the GPU); pi's default on
+  Gemma 4 samples. Unmeasured.
+- Raw rows of the S4 pilot E2E runs (dirty-tree versions) were moved out of `perf/e2e-raw/`; they were never records.
+
 ## Sources
 
 - Gemma 4 chat template (tool declarations, calls, responses, generation prompt):
@@ -174,3 +198,6 @@ lokinfer-server is #1 on 24 / 24 cells. Versus the fastest other server per cell
 - llama.cpp SWA / hybrid prompt-cache behavior: https://github.com/ggml-org/llama.cpp/issues/21690,
   https://github.com/ggml-org/llama.cpp/issues/24587
 - Batched decode: Sarathi-Serve (stall-free batching, token budget): https://arxiv.org/abs/2403.02310
+- Empty thought turn: vLLM https://github.com/vllm-project/vllm/issues/66430, ollama
+  https://github.com/ollama/ollama/issues/17823, llama.cpp `common/reasoning-budget.cpp` and `common/parsers/gemma4.cpp`
+  (https://github.com/ggml-org/llama.cpp/tree/3b72f5d9390999bf31b2484505f71a2c08d704c5/common)
