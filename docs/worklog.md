@@ -3389,3 +3389,4 @@ Night (phone back, autonomous):
 - 10:12-10:21 lost: hybrid on latent_down 1024 (MLX cell +13..20 %), 64x32 weight-row padding 4 (no effect), persistent 64x32 kernel (+6..44 %). All deleted.
 - 10:21-10:27 lean 64x48 tile built + tested + raced: +6..10 % on every cell, deleted.
 - 10:27-10:29 harness spread explained: same call 585 -> 639 us within one process as sustained load lowers the clock (1342 MHz avg); not placement. Details-doc tip added.
+- 10:30-10:34 sliced-K 64x64 tile (8 simdgroups, K halves, in-threadgroup reduce): +17..21 % on latent_down / idx_qb 1024 (78 GPRs), deleted.

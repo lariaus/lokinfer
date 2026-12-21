@@ -617,3 +617,8 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
   continuous load, so a cell's reading depends on what ran before it in the process. The reference was measured at
   ~1330 MHz (test-backend-ops ~1 s per op back to back), so the sequential (warm) recording stays the fair one;
   interleaved races (ARMS) cancel the sag for A / B decisions.
+- Lost (10:30-10:34): sliced-K 64x64 tile (CUTLASS "sliced K - reduction across warps": 8 simdgroups, K halves with their
+  own staging in one 19.4 KB array, the second half's accumulators added through threadgroup memory; 57 test cases
+  passed) on latent_down / idx_qb 1024: serialized 585 -> 684 / 420 -> 495 us, MLX cells 501 -> 609..614 / 337 -> 409,
+  both orders. 78 GPRs = 640 threads = 2.5 tiles of 256 per core: fewer resident simdgroups than the 4.3 plain tiles it
+  replaced. Deleted.
