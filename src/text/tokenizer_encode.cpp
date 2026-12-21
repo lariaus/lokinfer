@@ -218,17 +218,34 @@ void Tokenizer::bpe(std::string_view piece, std::vector<int32_t>& out) const {
 // over the whole segment (no pre-split: segments can be paragraphs, the heap keeps it O(n log n)).
 void Tokenizer::bpeSpm(std::string_view seg, std::vector<int32_t>& out) const {
   std::vector<int32_t> ids;
-  ids.reserve(seg.size());
+  ids.reserve(std::min<size_t>(seg.size(), 4096));
+  size_t prev = std::string_view::npos;  // start of the previous character in the current piece
   for (size_t i = 0; i < seg.size();) {
     const auto b = static_cast<uint8_t>(seg[i]);
     size_t n = b < 0x80 ? 1 : b < 0xC0 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4;
     n = std::min(n, seg.size() - i);
-    auto it = vocab_.find(seg.substr(i, n));
-    if (it != vocab_.end()) {
+    if (prev != std::string_view::npos) {  // an exact split point before this character (see fromBytes)
+      const char pc = seg[prev];
+      bool cut = spmSplitNl_ && ((seg[i] == '\n') != (pc == '\n' && i - prev == 1));
+      if (!cut && spmSplitSpace_ && seg[i] == ' ' && !(pc == ' ' && i - prev == 1)) {
+        cut = true;
+        const std::string_view x = seg.substr(prev, i - prev);
+        for (const auto& g : spmSpaceGlue_)
+          if (x == g) cut = false;
+      }
+      if (cut) {
+        mergeSymbols(ids, out);
+        ids.clear();
+      }
+    }
+    if (b < 0x80) {
+      ids.push_back(spmAscii_[b] >= 0 ? spmAscii_[b] : byteToken_[b]);
+    } else if (auto it = vocab_.find(seg.substr(i, n)); it != vocab_.end()) {
       ids.push_back(it->second);
     } else {
       for (size_t k = 0; k < n; ++k) ids.push_back(byteToken_[static_cast<uint8_t>(seg[i + k])]);
     }
+    prev = i;
     i += n;
   }
   mergeSymbols(ids, out);
@@ -245,20 +262,38 @@ void Tokenizer::mergeSymbols(std::vector<int32_t>& ids, std::vector<int32_t>& ou
   };
   struct Cand {
     uint32_t rank;
-    int32_t pos, left, right;
+    int32_t pos, left, right, merged;
     bool operator>(const Cand& o) const { return rank != o.rank ? rank > o.rank : pos > o.pos; }
   };
+  // scratch reused across calls on this thread (pre-split pieces are short and many: no allocation per piece)
+  thread_local std::vector<Sym> sym;
+  thread_local std::vector<Cand> heapBuf;
   const auto n = static_cast<int32_t>(ids.size());
-  std::vector<Sym> sym(static_cast<size_t>(n));
+  sym.resize(static_cast<size_t>(n));
   for (int32_t i = 0; i < n; ++i) sym[static_cast<size_t>(i)] = {ids[static_cast<size_t>(i)], i - 1, i + 1 < n ? i + 1 : -1};
-  std::priority_queue<Cand, std::vector<Cand>, std::greater<Cand>> heap;
+  heapBuf.clear();
+  // a min-heap on (rank, pos) over heapBuf (std::priority_queue would own and reallocate its vector each call)
+  struct Heap {
+    std::vector<Cand>& v;
+    bool empty() const { return v.empty(); }
+    const Cand& top() const { return v.front(); }
+    void push(const Cand& c) {
+      v.push_back(c);
+      std::push_heap(v.begin(), v.end(), std::greater<Cand>());
+    }
+    void pop() {
+      std::pop_heap(v.begin(), v.end(), std::greater<Cand>());
+      v.pop_back();
+    }
+  } heap{heapBuf};
   const auto consider = [&](int32_t pos) {
     if (pos < 0) return;
     const Sym& a = sym[static_cast<size_t>(pos)];
     if (a.next < 0) return;
     const Sym& b = sym[static_cast<size_t>(a.next)];
-    auto it = merges_.find((static_cast<uint64_t>(static_cast<uint32_t>(a.id)) << 32) | static_cast<uint32_t>(b.id));
-    if (it != merges_.end()) heap.push({it->second.first, pos, a.id, b.id});
+    const MergeTable::Slot* m =
+        merges_.find((static_cast<uint64_t>(static_cast<uint32_t>(a.id)) << 32) | static_cast<uint32_t>(b.id));
+    if (m) heap.push({m->rank, pos, a.id, b.id, m->merged});
   };
   for (int32_t i = 0; i + 1 < n; ++i) consider(i);
   while (!heap.empty()) {
@@ -268,7 +303,7 @@ void Tokenizer::mergeSymbols(std::vector<int32_t>& ids, std::vector<int32_t>& ou
     if (a.id != c.left || a.next < 0) continue;  // stale: this symbol changed since the candidate was queued
     Sym& b = sym[static_cast<size_t>(a.next)];
     if (b.id != c.right) continue;
-    a.id = merges_.find((static_cast<uint64_t>(static_cast<uint32_t>(c.left)) << 32) | static_cast<uint32_t>(c.right))->second.second;
+    a.id = c.merged;
     b.id = -1;
     a.next = b.next;
     if (a.next >= 0) sym[static_cast<size_t>(a.next)].prev = c.pos;

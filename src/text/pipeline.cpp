@@ -389,6 +389,11 @@ Expected<std::vector<int32_t>> TextModel::renderIds(const json::Value& messages,
   o.eosToken = impl_->eos;
   auto segs = impl_->tmpl->render(messages, o);
   if (!segs) return segs.status();
+  return encodeTemplateSegments(*impl_->tok, *segs, allowSpecialInUser);
+}
+
+std::vector<int32_t> encodeTemplateSegments(const Tokenizer& tok, const std::vector<TemplateSegment>& segs,
+                                            bool allowSpecialInUser) {
   // Template text: special tokens parsed; user text: plain text unless allowed (details doc "Special-token injection
   // policy"). Only user text that holds a special-token string needs its own encoding (sanitized); any other user
   // text joins the template text around it, so a BPE piece may span the boundary as in HF's whole-text encode
@@ -398,12 +403,12 @@ Expected<std::vector<int32_t>> TextModel::renderIds(const json::Value& messages,
   bool runUser = false;  // the run is sanitized user text
   auto flush = [&]() {
     if (run.empty()) return;
-    if (!runUser) impl_->tok->encodeAppend(run, true, ids);
-    else impl_->tok->encodeUserTextAppend(run, ids);
+    if (!runUser) tok.encodeAppend(run, true, ids);
+    else tok.encodeUserTextAppend(run, ids);
     run.clear();
   };
-  for (const auto& s : *segs) {
-    const bool sanitize = s.user && !allowSpecialInUser && impl_->tok->containsSpecialText(s.text);
+  for (const auto& s : segs) {
+    const bool sanitize = s.user && !allowSpecialInUser && tok.containsSpecialText(s.text);
     if (!run.empty() && sanitize != runUser) flush();
     runUser = sanitize;
     run += s.text;

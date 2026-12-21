@@ -84,7 +84,36 @@ class Tokenizer {
   const uint8_t* blob_ = nullptr;
   std::vector<uint8_t> kinds_;  // 0 unused, 1 vocab, 2 added, 3 added + special, 4 byte-fallback row (SPM)
   uint32_t flags_ = 0;
-  std::unordered_map<uint64_t, std::pair<uint32_t, int32_t>> merges_;  // (left << 32 | right) -> (rank, merged)
+  // (left << 32 | right) -> (rank, merged): an open-addressing table (linear probing, load <= 1/2; S3 of the server
+  // work: the BPE merge loop is one lookup per adjacent pair, 2-3x faster than std::unordered_map's node chasing).
+  struct MergeTable {
+    struct Slot {
+      uint64_t key = ~0ull;  // ~0: empty (ids are < 2^31, so no real key is ~0)
+      uint32_t rank = 0;
+      int32_t merged = -1;
+    };
+    std::vector<Slot> slots;
+    uint64_t mask = 0;
+    int shift = 64;
+    size_t size = 0;
+    void reserve(size_t n);
+    // Inserts unless the key is present (the first insert wins, like unordered_map::emplace).
+    void emplace(uint64_t key, uint32_t rank, int32_t merged);
+    const Slot* find(uint64_t key) const {
+      if (slots.empty()) return nullptr;
+      for (uint64_t i = (key * 0x9E3779B97F4A7C15ull) >> shift;; i = (i + 1) & mask) {
+        const Slot& s = slots[i];
+        if (s.key == key) return &s;
+        if (s.key == ~0ull) return nullptr;
+      }
+    }
+  };
+  MergeTable merges_;
+  // SPM BPE exact pre-split (computed at load from the merge results, see fromBytes): split between newline and
+  // non-newline characters / before a space that follows a character not in spmSpaceGlue_.
+  bool spmSplitNl_ = false, spmSplitSpace_ = false;
+  std::vector<std::string> spmSpaceGlue_;
+  int32_t spmAscii_[128] = {};  // SPM: the vocabulary row of each ASCII character (-1: byte fallback)
   std::unordered_map<std::string_view, int32_t> vocab_;                // raw bytes (views into file_) -> id
   std::vector<std::pair<std::string_view, int32_t>> added_;            // added tokens, longest first
   bool addedFirst_[256] = {};                                          // first bytes of added tokens (prefilter)

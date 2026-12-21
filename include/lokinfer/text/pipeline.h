@@ -132,6 +132,13 @@ struct GenerateResult {
   GenerateStats stats;
 };
 
+struct TemplateSegment;
+// A rendered template's segments -> ids, as TextModel::renderIds does it (template text with special tokens parsed;
+// user text holding a special-token string encoded as plain text unless allowSpecialInUser). Needs the chat template
+// build (LK_TEXT_HAVE_CHAT_TEMPLATE).
+std::vector<int32_t> encodeTemplateSegments(const Tokenizer& tok, const std::vector<TemplateSegment>& segs,
+                                            bool allowSpecialInUser = false);
+
 class TextModel {
  public:
   static Expected<std::shared_ptr<TextModel>> load(const std::string& dir, const LoadOptions& opts = {});

@@ -124,3 +124,14 @@ coding agent sees no server overhead. Research and design: docs/impl-notes/lokin
 - `lokinfer-server-bench parse`: 413 KB agent body: json::parse 1.27 ms, request mapping 0.11 ms (target 2 ms met).
 - Cheap win: bulk-append plain runs in `Parser::str`: parse 0.47 ms. New JSON string test; [text] [server] [json]
   suites green (55 cases).
+
+## 2026-12-21 · S3.4 render + tokenize at 10k-100k (15:56-16:30)
+- Research: llama.cpp server README (timings, /apply-template), BPE encoder write-ups (heap + linked list, rust-gems
+  bpe, TokenBpe). Real Gemma 4 tokenizer + template downloaded (sha256 = the goldens' manifest).
+- `lokinfer-server-bench render`: synthetic code results said 50k = 6 ms, but they are token-dense; with real repo
+  files as tool results 50k = 22.7 ms: target missed. Encode = 96 %, all in the BPE merge loop.
+- Flat merge table + merged id in the candidate (-20 %), exact SPM pre-split from the vocabulary (no merge result
+  mixes newline with text; only "> </" spans a space) (-35 %), ASCII table + per-thread scratch (-20 %): 50k 9.5 ms,
+  100k 19.0 ms. Goldens for 4 tokenizer families + 58 template cases + before / after differential: identical.
+- Gotcha: the first differential "failed" because the corpus included tokenizer.cpp, which I was editing: froze copies.
+- No segment cache (1 % of a ~2 s warm turn is 20 ms).

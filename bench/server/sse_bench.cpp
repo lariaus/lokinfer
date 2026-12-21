@@ -17,6 +17,15 @@
 //       in-process request cost on a synthetic coding-agent conversation of ~KB kilobytes (system prompt, 7 tools,
 //       turns of read / edit / bash tool calls with code-file results: escapes, quotes, some UTF-8): json::parse,
 //       parseChatRequest (incl. message normalization), and the mock model's render + byte tokenize. Median ms.
+//   lokinfer-server-bench render --tokenizer tokenizer.json|.lktok --template chat_template.jinja [--bos <bos>]
+//                                [--tokens 10000,50000,100000] [--runs 10] [--corpus LIST]
+//       (--corpus: a file listing paths, one per line; tool results cycle through those files, < 20 KB each)
+//       a real chat template + tokenizer on the same synthetic agent conversation grown to ~N prompt tokens: body parse
+//       + request mapping, template render, segment encode (encodeTemplateSegments, as TextModel::renderIds). Median ms.
+//   lokinfer-server-bench tokcheck --tokenizer T --goldens tests/data/text/gemma4/tokenizer.json [--dump OUT ...]
+//       encode check: every golden case (text, parse_special) against Hugging Face's ids; with --dump, also writes the
+//       ids of the render bench's conversations (same flags as render) for a before / after differential;
+//       --template-goldens tests/data/text/<model>/template_*.json (with --template, --bos): render + encode vs HF.
 //   lokinfer-server-bench cancel  --port P [--runs 20] [--after 5]
 //       closes the connection after N content events; reads /lk/stats: close -> cancel flag set (HTTP thread) and
 //       close -> engine stopped
@@ -41,7 +50,9 @@
 
 #include "lokinfer/server/mock.h"
 #include "lokinfer/server/openai.h"
+#include "lokinfer/text/jinja.h"
 #include "lokinfer/text/json.h"
+#include "lokinfer/text/tokenizer.h"
 #include "lokinfer/text/pipeline.h"
 
 using lk::text::nowNs;
@@ -250,8 +261,11 @@ int floorMode(int tokens, int paceUs, bool direct) {
   return 0;
 }
 
-// A synthetic coding-agent request body of about `kb` KB (see the header).
-std::string agentBody(size_t kb) {
+// Tool results cycle through these file contents when set (render --corpus LIST: a file of paths, one per line).
+std::vector<std::string> gCorpus;
+
+// A synthetic coding-agent request body of about `bytes` bytes (see the header).
+std::string agentBody(size_t bytes) {
   auto esc = [](const std::string& t) {
     std::string o;
     lk::text::jsonEscapeAppend(t, o);
@@ -277,13 +291,14 @@ std::string agentBody(size_t kb) {
   tools += "]";
   std::string msgs = "[{\"role\":\"system\",\"content\":\"" + esc(sys) + "\"},{\"role\":\"user\",\"content\":\"" +
                      esc("Fix the failing test in src/app.cpp and run the suite.") + "\"}";
-  for (int t = 0; msgs.size() < kb * 1024; ++t) {
+  for (int t = 0; msgs.size() < bytes; ++t) {
     const std::string id = "call_" + std::to_string(100000 + t);
     const std::string args = "{\"path\":\"src/file" + std::to_string(t) + ".cpp\"}";
     msgs += ",{\"role\":\"assistant\",\"content\":\"Reading file " + std::to_string(t) +
             ".\",\"tool_calls\":[{\"id\":\"" + id + "\",\"type\":\"function\",\"function\":{\"name\":\"read\","
             "\"arguments\":\"" + esc(args) + "\"}}]}";
-    msgs += ",{\"role\":\"tool\",\"tool_call_id\":\"" + id + "\",\"content\":\"" + esc(code) + "\"}";
+    const std::string& result = gCorpus.empty() ? code : gCorpus[static_cast<size_t>(t) % gCorpus.size()];
+    msgs += ",{\"role\":\"tool\",\"tool_call_id\":\"" + id + "\",\"content\":\"" + esc(result) + "\"}";
   }
   msgs += "]";
   return "{\"model\":\"m\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"max_tokens\":4096,"
@@ -296,7 +311,7 @@ double medianMs(std::vector<double> v) {
 }
 
 int parseMode(int kb, int runs) {
-  const std::string body = agentBody(static_cast<size_t>(kb));
+  const std::string body = agentBody(static_cast<size_t>(kb) * 1024);
   auto script = lk::json::parse(R"({"ctx_size":1000000,"rules":[{"match":{"contains":""},"reply":{"content":"ok"}}]})");
   auto model = lk::server::makeMockModel(*script);
   if (!model.isOk()) return std::fprintf(stderr, "mock: %s\n", model.status().message().c_str()), 1;
@@ -323,6 +338,162 @@ int parseMode(int kb, int runs) {
   return 0;
 }
 
+std::shared_ptr<const lk::text::Tokenizer> loadTokenizer(const std::string& tokPath) {
+  using namespace lk::text;
+  if (tokPath.size() > 5 && tokPath.substr(tokPath.size() - 5) == ".json") {
+    auto bytes = convertTokenizerJson(tokPath);
+    if (!bytes.isOk()) return std::fprintf(stderr, "tokenizer: %s\n", bytes.status().message().c_str()), nullptr;
+    auto t = Tokenizer::fromBytes(bytes.take());
+    if (!t.isOk()) return std::fprintf(stderr, "tokenizer: %s\n", t.status().message().c_str()), nullptr;
+    return t.take();
+  }
+  auto t = Tokenizer::load(tokPath);
+  if (!t.isOk()) return std::fprintf(stderr, "tokenizer: %s\n", t.status().message().c_str()), nullptr;
+  return t.take();
+}
+
+// Writes the rendered conversation ids of each size (render mode's construction) to `dump`, one line per size.
+int renderMode(const std::string& tokPath, const std::string& tmplPath, const std::string& bos, const std::string& sizes,
+               int runs, FILE* dump = nullptr) {
+  using namespace lk::text;
+  std::shared_ptr<const Tokenizer> tok = loadTokenizer(tokPath);
+  if (!tok) return 1;
+  std::string src;
+  {
+    FILE* f = std::fopen(tmplPath.c_str(), "rb");
+    if (!f) return std::fprintf(stderr, "cannot read %s\n", tmplPath.c_str()), 1;
+    char b[65536];
+    size_t n;
+    while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n);
+    std::fclose(f);
+  }
+  auto tmpl = ChatTemplate::parse(src);
+  if (!tmpl.isOk()) return std::fprintf(stderr, "template: %s\n", tmpl.status().message().c_str()), 1;
+  std::printf("[");
+  bool first = true;
+  for (size_t pos = 0; pos < sizes.size();) {
+    size_t comma = sizes.find(',', pos);
+    if (comma == std::string::npos) comma = sizes.size();
+    const long target = std::atol(sizes.substr(pos, comma - pos).c_str());
+    pos = comma + 1;
+    // grow the conversation until it renders to ~target ids
+    double bytes = static_cast<double>(target) * 2.5;
+    std::string body;
+    size_t nIds = 0;
+    for (int iter = 0; iter < 6; ++iter) {
+      body = agentBody(static_cast<size_t>(bytes));
+      auto v = lk::json::parse(body);
+      lk::server::ChatRequest cr;
+      if (!v.isOk() || lk::server::parseChatRequest(*v, cr)) return std::fprintf(stderr, "bad body\n"), 1;
+      TemplateOptions o;
+      o.bosToken = bos;
+      o.kwargs.kind = lk::json::Value::Kind::Object;
+      if (!cr.tools.isNull()) o.kwargs.object["tools"] = cr.tools, o.kwargs.order.push_back("tools");
+      auto segs = (*tmpl)->render(cr.messages, o);
+      if (!segs.isOk()) return std::fprintf(stderr, "render: %s\n", segs.status().message().c_str()), 1;
+      nIds = encodeTemplateSegments(*tok, *segs).size();
+      if (nIds == 0) return 1;
+      const double ratio = static_cast<double>(target) / static_cast<double>(nIds);
+      if (ratio > 0.97 && ratio < 1.03) break;
+      bytes *= ratio;
+    }
+    std::vector<double> tParse, tRender, tEncode;
+    size_t textBytes = 0;
+    std::vector<int32_t> lastIds;
+    for (int r = 0; r < runs; ++r) {
+      const uint64_t t0 = nowNs();
+      auto v = lk::json::parse(body);
+      lk::server::ChatRequest cr;
+      if (!v.isOk() || lk::server::parseChatRequest(*v, cr)) return 1;
+      const uint64_t t1 = nowNs();
+      TemplateOptions o;
+      o.bosToken = bos;
+      o.kwargs.kind = lk::json::Value::Kind::Object;
+      if (!cr.tools.isNull()) o.kwargs.object["tools"] = cr.tools, o.kwargs.order.push_back("tools");
+      auto segs = (*tmpl)->render(cr.messages, o);
+      const uint64_t t2 = nowNs();
+      auto ids = encodeTemplateSegments(*tok, *segs);
+      const uint64_t t3 = nowNs();
+      textBytes = 0;
+      for (const auto& sg : *segs) textBytes += sg.text.size();
+      nIds = ids.size();
+      if (dump && r == 0) lastIds = ids;
+      tParse.push_back(static_cast<double>(t1 - t0) / 1e6);
+      tRender.push_back(static_cast<double>(t2 - t1) / 1e6);
+      tEncode.push_back(static_cast<double>(t3 - t2) / 1e6);
+    }
+    std::printf("%s{\"target_tokens\":%ld,\"ids\":%zu,\"body_bytes\":%zu,\"rendered_bytes\":%zu,\"parse_ms\":%.3f,"
+                "\"render_ms\":%.3f,\"encode_ms\":%.3f,\"total_ms\":%.3f}",
+                first ? "" : ",\n", target, nIds, body.size(), textBytes, medianMs(tParse), medianMs(tRender),
+                medianMs(tEncode), medianMs(tParse) + medianMs(tRender) + medianMs(tEncode));
+    first = false;
+    std::fflush(stdout);
+    if (dump) {
+      for (int32_t id : lastIds) std::fprintf(dump, "%d ", id);
+      std::fprintf(dump, "\n");
+    }
+  }
+  std::printf("]\n");
+  return 0;
+}
+
+int tokcheckMode(const std::string& tokPath, const std::string& goldens) {
+  auto tok = loadTokenizer(tokPath);
+  if (!tok) return 1;
+  auto g = lk::json::parseFile(goldens);
+  if (!g.isOk()) return std::fprintf(stderr, "goldens: %s\n", g.status().message().c_str()), 1;
+  int bad = 0, n = 0;
+  for (const auto& c : (*g)["cases"].array) {
+    ++n;
+    const bool special = c["parse_special"].kind == lk::json::Value::Kind::Bool && c["parse_special"].boolean;
+    auto ids = tok->encode(c["text"].asString(), special);
+    bool ok = ids.size() == c["ids"].array.size();
+    for (size_t i = 0; ok && i < ids.size(); ++i) ok = ids[i] == static_cast<int32_t>(c["ids"].array[i].asInt());
+    if (!ok && ++bad <= 5) std::fprintf(stderr, "mismatch: %.80s\n", c["text"].asString().c_str());
+  }
+  std::printf("{\"mode\":\"tokcheck\",\"cases\":%d,\"mismatches\":%d}\n", n, bad);
+  return bad == 0 ? 0 : 1;
+}
+
+// Chat-template goldens (tests/data/text/<model>/template_*.json): render + encodeTemplateSegments vs HF's ids.
+int templateCheck(const std::string& tokPath, const std::string& tmplPath, const std::string& bos, const std::string& goldens) {
+  using namespace lk::text;
+  auto tok = loadTokenizer(tokPath);
+  auto src = lk::json::parseFile(goldens);
+  FILE* f = std::fopen(tmplPath.c_str(), "rb");
+  if (!tok || !src.isOk() || !f) return std::fprintf(stderr, "template check: bad inputs\n"), 1;
+  std::string text;
+  char b[65536];
+  size_t k;
+  while ((k = std::fread(b, 1, sizeof b, f)) > 0) text.append(b, k);
+  std::fclose(f);
+  auto tmpl = ChatTemplate::parse(text);
+  if (!tmpl.isOk()) return std::fprintf(stderr, "template: %s\n", tmpl.status().message().c_str()), 1;
+  int n = 0, bad = 0;
+  for (const auto& c : (*src)["cases"].array) {
+    ++n;
+    TemplateOptions o;
+    o.bosToken = bos;
+    o.addGenerationPrompt = c["add_generation_prompt"].kind != lk::json::Value::Kind::Bool || c["add_generation_prompt"].boolean;
+    o.kwargs.kind = lk::json::Value::Kind::Object;
+    if (c["enable_thinking"].kind == lk::json::Value::Kind::Bool)
+      o.kwargs.object["enable_thinking"] = c["enable_thinking"], o.kwargs.order.push_back("enable_thinking");
+    if (!c["tools"].isNull()) o.kwargs.object["tools"] = c["tools"], o.kwargs.order.push_back("tools");
+    auto segs = (*tmpl)->render(c["messages"], o);
+    bool ok = segs.isOk();
+    if (ok) {
+      // HF parity: special-token strings typed in user text are parsed as specials there (lokinfer's chat policy,
+      // allowSpecialInUser false, encodes them as text: the quotes_specials cases differ by design)
+      auto ids = encodeTemplateSegments(*tok, *segs, /*allowSpecialInUser=*/true);
+      ok = ids.size() == c["ids"].array.size();
+      for (size_t i = 0; ok && i < ids.size(); ++i) ok = ids[i] == static_cast<int32_t>(c["ids"].array[i].asInt());
+    }
+    if (!ok && ++bad <= 5) std::fprintf(stderr, "template mismatch: %s\n", c["name"].asString().c_str());
+  }
+  std::printf("{\"mode\":\"template_check\",\"cases\":%d,\"mismatches\":%d}\n", n, bad);
+  return bad == 0 ? 0 : 1;
+}
+
 int argInt(int argc, char** argv, const char* name, int def) {
   for (int i = 2; i + 1 < argc; ++i)
     if (std::strcmp(argv[i], name) == 0) return std::atoi(argv[i + 1]);
@@ -346,6 +517,42 @@ int main(int argc, char** argv) {
   const int runs = argInt(argc, argv, "--runs", mode == "cancel" ? 20 : 5);
   const std::string prompt = argStr(argc, argv, "--prompt", "long");
 
+  if ((mode == "render" || mode == "tokcheck") && !argStr(argc, argv, "--corpus", "").empty()) {
+    FILE* lf = std::fopen(argStr(argc, argv, "--corpus", "").c_str(), "rb");
+    char line[4096];
+    while (lf && std::fgets(line, sizeof line, lf)) {
+      std::string path(line);
+      while (!path.empty() && (path.back() == '\n' || path.back() == '\r')) path.pop_back();
+      FILE* f = std::fopen(path.c_str(), "rb");
+      if (!f) continue;
+      std::string c;
+      char b[65536];
+      size_t n;
+      while ((n = std::fread(b, 1, sizeof b, f)) > 0) c.append(b, n);
+      std::fclose(f);
+      if (!c.empty() && c.size() < 20000) gCorpus.push_back(lk::text::utf8Lossy(c));
+    }
+    if (lf) std::fclose(lf);
+    std::fprintf(stderr, "corpus: %zu files\n", gCorpus.size());
+  }
+  if (mode == "tokcheck") {
+    int rc = tokcheckMode(argStr(argc, argv, "--tokenizer", ""), argStr(argc, argv, "--goldens", ""));
+    if (rc == 0 && !argStr(argc, argv, "--template-goldens", "").empty())
+      rc = templateCheck(argStr(argc, argv, "--tokenizer", ""), argStr(argc, argv, "--template", ""),
+                         argStr(argc, argv, "--bos", ""), argStr(argc, argv, "--template-goldens", ""));
+    const std::string out = argStr(argc, argv, "--dump", "");
+    if (out.empty() || rc != 0) return rc;
+    FILE* f = std::fopen(out.c_str(), "wb");
+    if (!f) return 1;
+    const int r2 = renderMode(argStr(argc, argv, "--tokenizer", ""), argStr(argc, argv, "--template", ""),
+                              argStr(argc, argv, "--bos", ""), argStr(argc, argv, "--tokens", "10000,50000,100000"), 1, f);
+    std::fclose(f);
+    return r2;
+  }
+  if (mode == "render")
+    return renderMode(argStr(argc, argv, "--tokenizer", ""), argStr(argc, argv, "--template", ""),
+                      argStr(argc, argv, "--bos", ""), argStr(argc, argv, "--tokens", "10000,50000,100000"),
+                      argInt(argc, argv, "--runs", 10));
   if (mode == "parse") return parseMode(argInt(argc, argv, "--kb", 400), argInt(argc, argv, "--runs", 50));
   if (mode == "floor")
     return floorMode(argInt(argc, argv, "--tokens", 2000), argInt(argc, argv, "--pace-us", 1000),

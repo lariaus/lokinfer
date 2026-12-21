@@ -77,6 +77,47 @@ each (escaped quotes, tabs, newlines, raw and `\u`-free UTF-8).
 - A `std::map` DOM is fine at this size; simdjson / yyjson-class parsers (1-2.5 GB/s) would save ~0.3 ms per
   request at 400 KB, below the noise of a turn: not worth a dependency.
 
+## Render + tokenize at 10k / 50k / 100k tokens (target: 50k <= 20 ms)
+
+Tool: `lokinfer-server-bench render` with the real Gemma 4 tokenizer (`tokenizer.json`, the same sha256 as the
+committed goldens) and chat template, on the synthetic agent conversation grown to N prompt ids. `--corpus` makes the
+tool results real files (24 source / doc files of this repo, frozen copies, ~3.1 bytes per token); without it the
+synthetic code result is token-dense (~2.2 bytes per token) and flatters the tokenizer. Medians of 7 runs, ms:
+
+| prompt ids | body | parse + map | render | encode before | encode after | total after |
+|---|---|---|---|---|---|---|
+| 9,925 | 34 KB | 0.08 | 0.26 | 4.46 | 1.81 | **2.1** |
+| 50,586 | 164 KB | 0.28 | 0.57 | 21.79 | 8.63 | **9.5** (was 22.7: target missed, now met) |
+| 102,712 | 325 KB | 0.55 | 1.14 | 42.81 | 17.30 | **19.0** |
+
+Encode was 96 % of the cost (`sample(1)`: the BPE merge loop and its merge-table lookups). Changes in
+`lk::text::Tokenizer` (all tokenizer families share the merge loop):
+1. The merge table is an open-addressing hash table (linear probing, load <= 1/2) instead of `std::unordered_map`,
+   and a heap candidate carries its merged id (one lookup per pair instead of two per applied merge): 21.8 -> 17.4 ms.
+2. **Exact SPM pre-split** (Gemma 4 has no pre-tokenizer: a whole tool result was one heap of ~10k symbols). Only
+   merges create multi-character tokens, so a boundary that no merge result can span splits a segment without
+   changing the result. Computed at load from the merge results: newline / non-newline transitions (no Gemma 4 token
+   mixes them) and before a space that follows a character X unless some merge result contains "X " (Gemma 4: only
+   `> </`, so '>' keeps its space). Any other vocabulary turns the split off by itself. -> 11.2 ms.
+3. ASCII characters' initial symbols from a 128-entry table (no string hash) -> 10.7 ms; merge scratch (symbols,
+   heap) reused per thread instead of a `std::priority_queue` + vector allocated per call -> 8.6 ms.
+
+Correctness (no Python: importing lokinfer would rebuild the main checkout):
+- `lokinfer-server-bench tokcheck`: the committed HF goldens, all pass: Gemma 4 174 / 174, Qwen3.8 180 / 180,
+  Llama 3 166 / 166, MN5 138 / 138 (the matching `tokenizer.json` downloaded by revision / sha256; MN5's `.lktok`).
+- Chat-template goldens (`template_31b.json`, render + `encodeTemplateSegments` vs HF): 58 / 58 with
+  `allowSpecialInUser` true (HF parity). With lokinfer's chat policy (false) the 4 `quotes_specials` cases differ by
+  design (special-token strings typed by the user are text), before and after these changes.
+- Before / after differential on the 10k / 50k / 100k conversations (real-file and synthetic corpora): identical ids.
+- `encodeTemplateSegments` (new, `lokinfer/text/pipeline.h`): `TextModel::renderIds`' segment encoding as a free
+  function, so the server's model (S4) and the bench use the exact pipeline path.
+
+**Segment cache: not built (decision, reversible).** The plan's rule: build the rendered-message / segment cache if
+render + tokenize is > 1 % of a typical warm turn. A warm agent turn on Gemma 4 26B is >= ~2 s (a tool result's
+prefill + a few hundred decode tokens at ~10-20 ms), so 1 % >= 20 ms; we are at 9.5 ms (50k) / 19 ms (100k). If S6
+shows otherwise: cache ids per special-token-delimited chunk (merges never cross a special token), keyed by the
+chunk's bytes.
+
 ## Sources
 
 - llama.cpp streaming tool calls + partial-output salvage: https://github.com/ggml-org/llama.cpp/pull/12379
@@ -87,3 +128,10 @@ each (escaped quotes, tabs, newlines, raw and `\u`-free UTF-8).
   and https://github.com/Sendspin/sendspin-cpp/pull/225); `sample(1)` man page (macOS).
 - JSON parser throughput references: https://krabarena.com/battles/nlohmann-json-vs-rapidjson-vs-simdjson-for-c-json-parsing-under-real-workloads,
   https://json.nlohmann.me/home/blog/how_3_13_0_got_faster/, https://github.com/fox1245/neojson/releases/tag/v0.1.0
+- BPE encoding: heap + linked list as the standard O(n log n) merge (https://github.com/futz12/ncnn_llm/pull/49,
+  https://github.com/yashrajpge/bpe-hotpath, https://arxiv.org/html/2306.16837v2); faster encoders and their caches
+  (https://github.com/github/rust-gems/blob/main/crates/bpe/README.md,
+  https://dev.to/unica_2804/tokenbpe-a-editorial-on-how-tokenizers-can-be-sped-up-57j5)
+- llama.cpp server timings / template endpoints: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+- Gemma 4 chat template and tokenizer: https://huggingface.co/google/gemma-4-26B-A4B-it (chat_template.jinja,
+  tokenizer.json)
