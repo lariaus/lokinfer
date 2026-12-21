@@ -9,9 +9,12 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 BASE="${LOKINFER_BASELINES:-$("$ROOT/scripts/lk-config" baselines_dir)}"
 case "$BASE" in "~/"*) BASE="$HOME/${BASE#\~/}" ;; esac
-L="$BASE/llama.cpp-e2e"
-B="$L/build"
-OUT="$ROOT/build/e2e-llamacpp"
+# LOKINFER_LLAMACPP_CHECKOUT (default llama.cpp-e2e): another checkout for models the pinned one cannot run (MN5:
+# llama.cpp-mn5, NemoChonk support + MoE cache); its static build goes to <checkout>/build-e2e-static, the worker to
+# build/e2e-llamacpp-<checkout>
+CO="${LOKINFER_LLAMACPP_CHECKOUT:-llama.cpp-e2e}"
+L="$BASE/$CO"
+if [ "$CO" = "llama.cpp-e2e" ]; then B="$L/build"; OUT="$ROOT/build/e2e-llamacpp"; else B="$L/build-e2e-static"; OUT="$ROOT/build/e2e-llamacpp-$CO"; fi
 
 if [ "${1:-}" = "--llama" ]; then
     cmake -S "$L" -B "$B" -DCMAKE_BUILD_TYPE=Release -DGGML_METAL=ON -DBUILD_SHARED_LIBS=OFF \
@@ -19,8 +22,12 @@ if [ "${1:-}" = "--llama" ]; then
     cmake --build "$B" -j "$(sysctl -n hw.perflevel0.physicalcpu)" --target llama common llama-bench mtmd
 fi
 
-PIN="$(cat "$L/LOKINFER_PIN.txt")"
-TAG="$(echo "$PIN" | sed -n 's/.*release \([^ ]*\) commit \([0-9a-f]\{7\}\).*/\1 (\2)/p')"
+if [ -f "$L/LOKINFER_PIN.txt" ]; then
+    PIN="$(cat "$L/LOKINFER_PIN.txt")"
+    TAG="$(echo "$PIN" | sed -n 's/.*release \([^ ]*\) commit \([0-9a-f]\{7\}\).*/\1 (\2)/p')"
+else
+    TAG="master ($(git -C "$L" rev-parse --short=7 HEAD))"
+fi
 mkdir -p "$OUT"
 LIBS=""
 for a in tools/mtmd/libmtmd.a vendor/hash/libvendor-hash.a common/libllama-common.a common/libllama-common-base.a src/libllama.a ggml/src/libggml.a \
@@ -28,6 +35,7 @@ for a in tools/mtmd/libmtmd.a vendor/hash/libvendor-hash.a common/libllama-commo
          ggml/src/libggml-base.a; do
     LIBS="$LIBS $B/$a"
 done
+[ -f "$B/vendor/wuffs/libvendor-wuffs.a" ] && LIBS="$LIBS $B/vendor/wuffs/libvendor-wuffs.a"  # newer checkouts (mtmd images)
 xcrun clang++ -std=c++17 -O2 -DNDEBUG -DLCPP_E2E_VERSION="\"llama.cpp $TAG\"" \
     -I"$L/include" -I"$L/ggml/include" -I"$L/common" -I"$L/vendor" -I"$L/tools/mtmd" \
     "$ROOT/bench/e2e/workers/llamacpp/worker.cpp" $LIBS \

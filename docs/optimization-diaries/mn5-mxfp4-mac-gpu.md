@@ -701,3 +701,11 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
   correctness check result. gpu.early_commit 2 / 16 / 32 start the GPU sooner but it then waits on the encoder: no gain.
 - Open for L3 (streaming): the same round trips remain there (40 blocks: ~25 MoE blocks per token); hiding them needs
   the slot lookup on the GPU too (a device-side expert -> slot table, the host only fixing misses).
+
+## Level 3 (MN5.15): full model, experts from the SSD, vs llama.cpp's MoE cache
+
+- The reference setup matters more than any kernel: llama.cpp's -cmoe alone (experts in host memory) places the
+  experts in the CPU repack buffer type, which the MoE cache cannot read back, so the cache disables itself and the CPU
+  computes every expert (166-372 ms / token, 100 s load, swap). The reference's real out-of-RAM mode is -cmoe
+  --no-repack --moe-cache-mib N: direct I/O (automatic above 1.2x available memory), 8 reader threads into a GPU cache;
+  10 GB cache -> 81 % decode hits, 101-106 ms / token, 1.4 s load. That is the bar for L3.

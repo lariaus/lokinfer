@@ -182,7 +182,7 @@ def engines_registry() -> dict:
     return json.loads((HERE / "workers" / "engines.json").read_text())
 
 
-def start_worker(engine: str, device: str, dev=None):
+def start_worker(engine: str, device: str, dev=None, model: str | None = None):
     if device == "iphone-gpu":
         if engine == "lokinfer-megakernel":  # experimental (docs/megakernels/): its own card, see MK_ENGINE
             return DeviceLokinfer(dev, engine, "-mk")
@@ -191,7 +191,8 @@ def start_worker(engine: str, device: str, dev=None):
         return DeviceLokinfer(dev)
     reg = engines_registry()[engine]
     cmd = [c.replace("{python}", sys.executable) for c in reg["cmd"]]
-    return ProcWorker(engine, cmd, reg.get("env"))
+    env = {**reg.get("env", {}), **reg.get("env_by_model", {}).get(model or "", {})}
+    return ProcWorker(engine, cmd, env)
 
 
 def audio_problems(s: dict, r: dict) -> tuple[list[str], int | None]:
@@ -647,7 +648,7 @@ def _session(a, scen, session, raw_path, paused):
         return info
 
     def run_engine_block(eng, rnd, attempt):
-        w = start_worker(eng, a.device, dev)
+        w = start_worker(eng, a.device, dev, a.model)
         try:
             info = prepare(w, eng, rnd)
             if info is None:
@@ -664,7 +665,7 @@ def _session(a, scen, session, raw_path, paused):
         blob files, mmapped: no second weight copy) and every timed request run as an A/B pair, the pair order
         alternating per repeat and per round, so both engines see the same heat (one block per engine let the
         second block run throttled: identical prefill 13-57 % slower, TPOT up to +40 %)."""
-        ws = {eng: start_worker(eng, a.device, dev) for eng in engines}
+        ws = {eng: start_worker(eng, a.device, dev, a.model) for eng in engines}
         try:
             infos = {eng: prepare(ws[eng], eng, rnd) for eng in engines}
             for s in scen:

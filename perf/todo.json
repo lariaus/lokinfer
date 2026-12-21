@@ -199,9 +199,27 @@
      ]
     },
     {
-     "status": "todo",
+     "status": "doing",
      "title": "MN5.15 L3: full model out of core vs llama.cpp MoE cache",
-     "eta_hours": 2
+     "eta_hours": 2,
+     "items": [
+      {
+       "title": "L3.1 llama.cpp E2E worker on the MN5 checkout + MoE cache knobs + sweep",
+       "status": "doing"
+      },
+      {
+       "title": "L3.2 lokinfer E2E worker: Python pipeline models (MN5)",
+       "status": "todo"
+      },
+      {
+       "title": "L3.3 MN5 scenarios + gates on a quick run",
+       "status": "todo"
+      },
+      {
+       "title": "L3.4 record vs llama.cpp, fix losers, re-record",
+       "status": "todo"
+      }
+     ]
     },
     {
      "status": "done",

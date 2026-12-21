@@ -471,6 +471,23 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       -ub sweeps on MoE, MoE router backend-noise ties (llama.cpp test change).
 - [ ] MN5.15 L3: full model out of core vs llama.cpp MoE cache (same file, same cache budget) (step 13)
       Search online first: llama.cpp moe-cache benchmarks, flash-moe numbers, prefetch / prediction papers.
+      12-21 13:50 STARTED (L2 7 / 7 recorded). Steps (each: its own online search first):
+      - [~] L3.1 llama.cpp E2E worker on the MN5 checkout (llama.cpp-e2e b13039 predates NemoChonk): build.sh / run.sh
+            pick the checkout per model; knobs cpu_moe (experts in host memory, as -cmoe) + moe_cache_mib; knobs
+            sweep (cache size, ubatch, load mode) -> llamacpp.knobs.json mac-gpu/mn5.
+            Search: llama.cpp docs/moe-cache.md, common/arg.cpp -cmoe override pattern, moe-cache-tune.py.
+            14:20 worker DONE: LOKINFER_LLAMACPP_CHECKOUT per model (engines.json env_by_model mn5 -> llama.cpp-mn5,
+            static build in build-e2e-static), knobs cpu_moe / repack / moe_cache_mib. Gotcha: -cmoe without
+            --no-repack puts the experts in CPU_REPACK (cannot be read back): MoE cache disabled, 100 s load, CPU
+            experts, 166-372 ms / token. With repack false: direct I/O auto (44.6 GB experts vs 13.9 GB free), 10 GB
+            cache, 81 % decode hits, 101-106 ms / token, load 1.4 s. Next: cache-size / ubatch sweep on the scenarios.
+      - [ ] L3.2 lokinfer E2E worker: "lokinfer-python/1" model folders run models/mn5/pipeline.py (same stamps).
+            Search: models/mn5/cli.py stats stamps, the worker protocol (bench/e2e/README.md).
+      - [ ] L3.3 MN5 scenarios (bench/e2e/scenarios/mn5): the 26B set within ctx 4096; gates on a quick run.
+            Search: gemma-4-26b scenario set, docs/how-to-port-transformer-model-details.md E2E dashboard section.
+      - [ ] L3.4 record vs llama.cpp (rounds, rotated), losers -> fixes (GPU slot lookup to drop the per-block host
+            round trips; prefetch / prediction), re-record.
+            Search: ProMoE / flash-moe / oMLX overlap designs, llama.cpp in-graph cache lookup (CUDA only).
 - [x] MN5.16 E2E pipeline: tokenizer (gpt2 BPE, tekken-num3 pre-tokenizer), GDP state + DSA KV cache, sampler,
       generation loop, chat template (reasoning effort, [THINK]), configurable pipeline
       12-21 06:20: started while the L1 gate waits on the user (functional work, no L2 / L3 record: the port doc's

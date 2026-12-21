@@ -193,6 +193,16 @@ static json do_load(Engine & e, const json & q, const json & config, const std::
     if (knobs.contains("load_mode")) {  // llama.cpp --load-mode names: auto (default), none, mmap, mlock, dio
         mp.load_mode = llama_load_mode_from_str(knobs.at("load_mode").get<std::string>().c_str());
     }
+    // cpu_moe (MN5 L3, 2026-12-21): the experts stay in host memory (llama.cpp -cmoe), served to the GPU through the
+    // MoE cache (moe_cache_mib below); needed when the experts do not fit in memory (llama.cpp docs/moe-cache.md)
+    static const llama_model_tensor_buft_override cpu_moe[] = {
+        {"\\.ffn_(up|down|gate|gate_up)_(ch|)exps", ggml_backend_cpu_buffer_type()}, {nullptr, nullptr}};
+    if (knobs.value("cpu_moe", false)) {
+        mp.tensor_buft_overrides = cpu_moe;
+    }
+    if (knobs.contains("repack")) {  // false = --no-repack: plain CPU buffers (repacked experts cannot be cached)
+        mp.use_extra_bufts = knobs.at("repack").get<bool>();
+    }
     const std::string gguf = expand_path(files.at("gguf").get<std::string>(), config_dir);
     e.model = llama_model_load_from_file(gguf.c_str(), mp);
     if (!e.model) {
@@ -214,6 +224,9 @@ static json do_load(Engine & e, const json & q, const json & config, const std::
                          : fa == "off" ? LLAMA_FLASH_ATTN_TYPE_DISABLED : LLAMA_FLASH_ATTN_TYPE_AUTO;
     if (knobs.value("kv_type", std::string("f16")) != "f16") {
         throw std::runtime_error("only an f16 KV cache is lossless");
+    }
+    if (knobs.contains("moe_cache_mib")) {  // --moe-cache-mib
+        cp.moe_cache_size = (size_t) knobs.at("moe_cache_mib").get<int64_t>() * 1024 * 1024;
     }
     cp.type_k  = GGML_TYPE_F16;
     cp.type_v  = GGML_TYPE_F16;
