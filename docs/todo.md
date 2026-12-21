@@ -60,14 +60,28 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             (Python 7.06, llama.cpp 3.13), TPOT 64.4 vs 68.7 ms Python, TTFT 4467; cache bookkeeping 0.42 ms / token
             (Python 2.2); 2nd request same tokens (state never re-zeroed: correct).
       - [~] 6 component table with the C++ engine (bench/models/mn5_components.py C++ arm).
-      - [ ] 7 the fixes in the C++ cache (pf_votes, copier threads, rank-gated SSD prefetch) under the rule.
+      - [~] 7 the fixes in the C++ cache (pf_votes, copier threads, rank-gated SSD prefetch) under the rule.
             Search online first (done 22:48): SPICE (arXiv 2608.21240: gate on the predicted set's probability mass,
             adaptive depth), SpecMD (2602.03921: score-based prefetch uses bandwidth better), MoE-CORE (2610.01950:
             bounded transfer of the top-ranked experts), Ferry (2612.14885: rank-prioritized), Fate (2502.12224:
             shallow layers predict worst). Plan: pf_votes 3 for multi-row prefetches (sweep knee: 2 / 3 / 5 / 8 =
             26.17 / 25.63 / 25.29 / 25.16 GB); SSD prefetch only ranks < k or until cumulative weight >= tau (host
             prefetches always); copier threads for demotions.
-      - [ ] 8 GPU-side slot table / fewer submits.
+      - [ ] 8 GPU-side slot table / fewer submits. Search online first (done 23:08): a Metal commit + wait round trip
+            is ~0.12 ms on an empty kernel (M2 Max) and up to 2.5 ms worst case (Apple MPS tuning hints, dev forum
+            767853); Apple: avoid waitUntilCompleted in batched work. 57 synchronous calls / token cost ~12 ms. (a)
+            async_mix: commit each block's mixer with runAsync (no CPU wait), its FFN queues behind it on the same
+            queue -> 29 waits / token instead of 57 (patch drafted, env LOKINFER_MN5_ASYNC_MIX, A/B after A/B 6).
+            (b) later: commit the FFN before the experts land, the GPU waiting on a shared event the readers signal
+            (MTL4CommandQueue waitForEvent; caveat: a timed-out wait unblocks the queue -> needs a fallback).
+            (c) the submit cliff itself (23:12 research): a Metal porting playbook (metalwatch-vi.github.io/playbook)
+            reports a wire / unwire cliff once queue-attached residency sets pass ~13.7-17 GiB on a 24 GB Mac
+            (MoltenVK #2890: 521k wire / 549k unwire events, GPU idle 83 % -> 0 % and 3.4x FPS after the fix); fixes:
+            per-command-buffer residency sets holding only what that buffer uses (<= 32 per buffer) instead of one
+            queue-attached set, and fewer, larger command buffers. Ours attaches every allocation to the queue's set:
+            a per-call set (the call's constants + arena + inputs + the pool) would keep each buffer's set well under
+            the limit -> the one-level ~16 GB pool (no host copies, TTFT -14..-20 %) without the cliff. Runtime option,
+            default off (user 12-21). A/B 7 first checks whether async commits alone dodge it.
 - [~] 2. Fix the 4 stages the user picked (from the component table). RULE (user): "the goal isn't to fix them at all
       costs. I fix only can be accepted if it doesn't affect negatively something else" (gate: TTFT, TPOT, multiturn,
       bytes, same tokens). Columns as in the user's table: ours | llama.cpp | winner | why | effect on E2E.
@@ -82,7 +96,10 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             high-frequency experts first; Ostinato: thresholds are non-monotonic).
       - [~] C. Decode SSD bytes: 65 reads (218 MB) | 46 reads (155 MB) | llama.cpp (+41 %) | wrong prefetch guesses
             (pf_read cut them 14 %) | bandwidth / energy, part of the 15.3 ms wait. pf_votes does not touch decode
-            (65.22 vs 65.27 reads / token): needs its own lever (next).
+            (65.22 vs 65.27 reads / token): needs its own lever (next). 23:01 C++ rank6 (SSD prefetch only ranks < 6
+            in decode, env LOKINFER_MN5_PF_SSD_RANK): SSD loads -18 % (73.4 -> 60.0 / token incl. prefill), wasted
+            prefetches 44.3k -> 28.5k, but the exposed wait stays 21-22 ms (skipped ranks come back as demand misses);
+            TPOT noise-level -> cooled A/B 6 running 23:03; next try = cumulative-mass gate (SPICE).
       - [~] D. Host-level copies + demotions: ~29 ms of reader-thread time / token | none | ours costs | evicted experts
             copied to RAM on the same 4 reader threads as the SSD reads (~20 % of their capacity) | inside the 15.3 ms
             wait, new lever. copy_pool 2: TPOT -6.1 % but TTFT +1.4 % -> rejected by the rule; copy_pool 4 round 1:

@@ -83,3 +83,22 @@ The C++ text pipeline stays generic; a model folder may declare an opt-in **runn
   (decode: start -> per MoE block begin / prefetch / mix / finish / ffn; prefill: layer-major over chunks).
 - Gate: identical greedy token ids to the Python driver (answer-long 1024 tokens, sha 8310f5bc3616 at pf_read on), then
   the component table (bench/models/mn5_components.py gets a C++ engine) and the L3 scenarios.
+
+## Results and next levers (2026-12-21 23:10)
+
+- Gate passed (22:42): same 1024 greedy ids as the Python driver; load 0.4-1.7 s (Python 7.06, llama.cpp 3.13),
+  bookkeeping 0.42 ms / token (Python 2.2).
+- The cold TTFT is SSD bytes: 8338 prefill expert reads = 27.87 GB at ~6.45 GB/s (the SSD's flat ceiling) = 3.6 s of
+  a 4.45 s TTFT. A pool pre-fault changed nothing (3609.6 vs 3606.3 ms of prefill wait).
+- Decode: 45.8 ms / token in 57 graph calls (~38 ms of GPU work) + 17.2 ms of exposed expert wait.
+- Levers, each behind an A/B knob (env overrides the manifest's expert_cache value):
+  - `pf_votes` (LOKINFER_MN5_PF_VOTES): multi-row prefetch only for experts >= N rows predict (Fix B v1).
+  - `pf_ssd_rank` (LOKINFER_MN5_PF_SSD_RANK): one-row SSD prefetch only for ranks < k (Fix C). -18 % reads but the
+    exposed wait does not drop (the skipped ranks come back as demand misses).
+  - `pf_cancel` (LOKINFER_MN5_PF_CANCEL): begin() cancels the block's still-queued wrong SSD prefetches; the evicted
+    victim (bytes untouched) gets its slot back, its host demotion is released; a job a host promotion depends on is
+    never cancelled (Fix B v2; closest prior work: ProMoE's early preemption of prefetches).
+  - `async_mix` (LOKINFER_MN5_ASYNC_MIX): decode commits each mixer with runAsync (no CPU wait); the FFN queues behind
+    it on the same queue: 29 CPU waits / token instead of 57 (step 8a). Step 8b: commit the FFN before its experts
+    land, the GPU waiting on a shared event the readers signal (MTL4 queue waitForEvent; a timed-out wait unblocks
+    the queue, so it needs a fallback).

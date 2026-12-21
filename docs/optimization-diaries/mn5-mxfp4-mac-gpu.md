@@ -797,3 +797,17 @@ excuse: L3.9 starts by repeating answer-long alone with per-run load counts. mul
   models/mn5/runtime_options.json, so lkm_split baked {} -> write_graph(runtime_options=m.options). Load 7.06 -> 1.4 s
   (no trunk upload: GPU aliases of the memory-mapped fold files; the pool is not zero-filled). TPOT 68.7 -> 64.4 ms,
   cache bookkeeping 2.2 -> 0.42 ms / token. pf_votes sweep (prefill bytes): 2 = 26.17 GB, 3 = 25.63, 5 = 25.29.
+- 23:01 A/B 5 without cool-downs was unreadable (same arm swings 13 % TPOT between rounds). Lesson re-learned: run
+  scripts/mac_wait_cool.py before every arm, always. rank6 (SSD-read only the top-6 ranked next-block guesses in
+  decode) trims SSD reads 18 % but the exposed wait does not drop: the skipped ranks 7-10 are still often needed, and
+  now read on demand. Next idea for Fix C: gate on cumulative router mass rather than a fixed rank (SPICE-style).
+  Pool pre-fault added (one write per 16 KiB page at load, 4 threads), A/B 6 measures it.
+- 23:08 Pool pre-fault: no effect (C++ prefill wait 3609.6 vs 3606.3 ms, TTFT 4452 vs 4470, load 0.4 s). The cold
+  TTFT is bytes: 8338 expert reads = 27.87 GB over 4.32 s of prefill = 6.45 GB/s, this SSD's flat ceiling (2-16
+  readers, docs/big-models.md). Every TTFT win from here is fewer prefill bytes (Fix B) or more overlap of the
+  0.7 s of prefill graphs. Pre-fault kept only if A/B 6 shows no cost (it adds nothing measurable to load).
+- 23:10 Re-read the submit-cliff micro-test (12-21 15:32): the cliff is bimodal, p50 stays ~0.2 ms up to 16 GB while
+  p90 jumps to 1.7-2.9 ms; with a host sync per call the GPU idles between calls. Hypothesis: the cost is a wake /
+  re-validation after the GPU idles with a large working set, not a per-commit cost; then a queue that never runs dry
+  (async commits) dodges it, and the one-level pool (no host copies = Fix D, TTFT -14..-20 % measured in Python) comes
+  back. A/B 7 tests it directly: one level 9.9 GB / no host level, async mixer on vs off, next to the default levels.
