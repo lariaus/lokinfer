@@ -425,6 +425,10 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       latent_up 0.942 / 0.926 -> 0.921 / 0.904. mn5_l1.py ARMS (in-process A / B). Lost: 64x32 at 1024 rows. Left #3:
       latent_down 512 / 1024, latent_up 512 / 1024, idx_qb 1024; #2: lm_head T 1.
       Search online first: per losing kernel: llama.cpp mul_mm / MLX qmm source for N 512-768 at 512-1024 rows.
+      10:35: #1 64, #2 63, #3 58 / 64 (unchanged). latent_up 512 hybrid 0.921 -> 0.909. Lost: 64x48 tile, persistent
+      64x32, 64x32 padding, hybrid latent_down 1024, sliced-K 64x64 (+17..21 %). llama.cpp-harness spread = GPU clock
+      sag under sustained load (585 -> 639 us within one process), not placement.
+      Search online first: Apple GPU clock / power limit under sustained compute; few-tile GEMM latency on M-series.
       Search online first: per losing kernel: the reference kernel source + issues; profile MLX's kernel vs ours.
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
