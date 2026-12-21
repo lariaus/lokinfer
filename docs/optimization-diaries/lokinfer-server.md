@@ -272,3 +272,13 @@ coding agent sees no server overhead. Research and design: docs/impl-notes/lokin
 - Gotcha: mlx_lm.server needs mlx-lm's router convention (f16 router + 8-bit router.proj) on the Q4_0 folder, else
   its decode is 41 vs 14.8 ms: `bench/server/mlx_server_launch.py` patches its loader.
 - Gotcha: llama-server renders Gemma 4 with thinking on by default: the bench sends `enable_thinking: false` to all.
+
+## 2026-12-21 · S7 dropped; docs and merge
+- S7 (optimize the server on the 26B) was redirected three times (2-client throughput -> single client -> only the
+  layers MN5 reuses) and then dropped by the user before any change. Nothing kept.
+- Research kept for later: the empty turn after `<|channel>thought` comes from the template appending nothing after a
+  tool response when thinking is off (every other server shows it too; details in lokinfer-server-s6.md).
+- Gotcha found while documenting: sampled decoding (temperature > 0, pi's default) runs the unpipelined path (one-token
+  prefill graph, logits to the host, CPU sampling); every server benchmark so far was greedy.
+- Docs: `docs/server.md` (user guide, benches, tests, results), `docs/server-architecture.md` (internals).
+
