@@ -414,6 +414,14 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       other devices / dtypes). `python -m models.mn5.cli install` writes ~/.cache/lokinfer/models/mn5. Real run:
       TTFT 1.95 s (25-token prompt, cold experts), 14.8 tok/s decode (informal). Next: lokinfer-chat (multi-turn with
       the GDP state snapshot at each prompt end + DSA KV truncation for prefix reuse). Dashboard entries = L3: wait.
+      06:49: lokinfer-chat DONE: the same dispatch (tools/python_runner.h, both CLIs); models/mn5/cli.py chat mirrors
+      lokinfer-chat (commands, overflow, interrupt, per-turn stats, dimmed [thinking]); the history keeps each answer's
+      reasoning (Mistral: replay the thinking; the template renders it). Prefix reuse (kv.prefix_reuse, chat default):
+      continue the held state when the new ids extend it, else restore the recurrent-state snapshot + prompt-end logits
+      (Mn5.snapshot / restore; DSA rows are overwritten before any causal read). Measured: turn 2 cached 42 / 50, /regen
+      50 / 50 (TTFT 12 ms); reuse logits = full prefill (RMS < 0.25, same argmax). Mn5.close() frees 18 -> 2.7 GB (never
+      two copies when a CLI test spawns its own model). Remaining in MN5.17: the E2E dashboard entries = L3 records:
+      wait for the L1 gate (user).
 - [ ] MN5.18 E2E correctness: lokinfer greedy vs llama.cpp greedy vs goldens on the golden prompts
       Search online first: docs/correctness-testing.md E2E section.
 - [ ] MN5.19 results.html entries + homepage shapes (L2 / L3 records vs the fastest reference)

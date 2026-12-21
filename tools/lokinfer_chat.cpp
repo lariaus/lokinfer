@@ -24,6 +24,7 @@
 #include "lokinfer/text/json.h"
 #include "lokinfer/text/options.h"
 #include "lokinfer/text/pipeline.h"
+#include "python_runner.h"
 
 using namespace lk;
 
@@ -144,6 +145,7 @@ bool readMessage(bool tty, std::string& out) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  lk::tools::execPythonRunner(argc, argv, "chat");
   std::string model, first, system, date, onOverflow = "truncate-oldest", interrupt = "keep";
   bool single = false, stats = true, greedy = false;
   int maxTurn = 4096, ctx = 0;

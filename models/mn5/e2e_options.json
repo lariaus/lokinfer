@@ -16,6 +16,10 @@
   "decode.pipeline_depth": 0,
   "_why_decode.pipeline_depth": "the Python loop reads each token before the next step (no step queued ahead yet); an L3 item.",
   "kv.prefix_reuse": false,
-  "_why_kv.prefix_reuse": "every request re-prefills from position 0 (Mn5.reset); chat prefix reuse of the GDP state + DSA KV is an MN5.17 chat item."
+  "_why_kv.prefix_reuse": "decode: one request, nothing to reuse (and --runs must re-prefill)."
+ },
+ "*/chat": {
+  "kv.prefix_reuse": true,
+  "_why_kv.prefix_reuse": "a turn continues from the previous turn's state when its ids extend it (the template replays [THINK] + answer exactly), else from the recurrent-state snapshot at the previous prompt's end (models/mn5/pipeline.py)."
  }
 }

@@ -394,6 +394,16 @@ Regexes, verbatim from `tokenizer.json`:
   adds load knobs (`moe.gpu_cache_gb`, `moe.host_cache_gb`, `moe.prefetch`: exact, they move only memory and time). A
   template with an effort kwarg and no off switch needs `template.reasoning_effort` and a model `_bench_forced` that
   keeps `template.thinking` at auto (the default bench constraint is off).
+- Chat prefix reuse with a recurrent state (GDP / Mamba-style layers can't roll back): keep the ids the state holds;
+  when the next prompt extends them, prefill only the suffix. Otherwise restore a host snapshot of the recurrent state
+  taken at the previous prompt's end. Store that prompt's last logits with it too, so a regenerate (same prompt, zero
+  new tokens) needs no forward pass at all. Positional KV layers need no snapshot: rows past the restore point are
+  overwritten before any causal read. Check: logits after each reuse path vs one full prefill. A reasoning template
+  that replays `[THINK]` (Mistral recommends keeping the thinking) makes turn N+1 an exact extension of turn N.
+- A Python-loop model behind the C++ CLIs: a model-folder manifest (`"format": "lokinfer-python/1"`) makes the CLI
+  exec the model's runner with unchanged arguments, before parsing. The runner owns the flags, so it can refuse the
+  ones that don't apply instead of ignoring them. When a test spawns the CLI, release the in-process model first
+  (`close()`), or two copies share 32 GB and the numbers lie (TPOT 67 -> 140-440 ms).
 
 ### Decode and streaming detokenization (tokenizer side)
 

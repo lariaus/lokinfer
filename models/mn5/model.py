@@ -151,6 +151,15 @@ class ExpertCache:
         for k in [k for k, f in self.inflight.items() if f.done()]:
             del self.inflight[k]
 
+    def close(self):
+        """Release the slot pool, the host level, the reader threads and the expert file (a second model may load next:
+        never two copies in memory)."""
+        self.readers.shutdown(wait=True)
+        os.close(self.fd)
+        self.map.clear()
+        self.map2.clear()
+        self.view = self.l1 = self.l2 = self.pool = None
+
     def begin(self, mi: int, ids: np.ndarray):
         """Assigns slots for the experts ids i32[T, 10] of MoE block mi and starts loading the missing ones on the reader
         threads -> (slot ids i32[T, 10], pending jobs for finish(), including prefetches of these experts still in
@@ -310,6 +319,21 @@ class Mn5:
                 P = self.capacity
                 self.state[i] = tuple(lk.from_numpy(np.zeros((P, w), np.float16), device="gpu", copy=True)
                                       for w in (256, 256, 128))
+
+    def close(self):
+        """Free the model's memory now (GPU pool, host expert level, state, constants) instead of at garbage collection."""
+        self.cache.close()
+        self.state, self._exe, self._c, self.sd = {}, {}, {}, None
+
+    def snapshot(self) -> dict:
+        """Host copy of the recurrent state (GDP layers: state + conv window; ~21 MB). The DSA layers' KV rows are
+        positional and need none: a later prefill from position n overwrites rows >= n before any causal read."""
+        return {i: tuple(t.numpy().copy() for t in st) for i, st in self.state.items() if self.head_kv[i] == 0}
+
+    def restore(self, snap: dict):
+        lk = self.lk
+        for i, arrs in snap.items():
+            self.state[i] = tuple(lk.from_numpy(a, device="gpu", copy=True) for a in arrs)
 
     def c(self, key):
         if key not in self._c:

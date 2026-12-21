@@ -3357,3 +3357,9 @@ Night (phone back, autonomous):
   / TPOT points), raw prompts, template kwargs, Ctrl-C cancel; e2e_options: pipeline_depth 0, prefix_reuse false
   (honest for the synchronous, reset-per-request loop). Tests: 14 fast passed (dispatch dry-run ids, raw, 6
   refusals). Real run: "Canberra", TTFT 1.95 s, 14.8 tok/s (informal).
+- 06:41-06:49 MN5.17 lokinfer-chat for MN5: shared dispatch (tools/python_runner.h); chat runner (commands, overflow,
+  interrupt, stats, [thinking] display with partial-tag hold-back); history keeps reasoning (Mistral docs: replay the
+  thinking); prefix reuse = continue / snapshot+logits restore / reset (Mn5.snapshot / restore); Mn5.close /
+  Pipeline.close (18 -> 2.7 GB). Slow tests: reuse logits = full prefill, chat CLI 3 turns (cached 0 / 42 / 50);
+  17 passed. Found: an in-process model + the spawned CLI's model = 2x TPOT (fixed by close; standalone chat TPOT =
+  decode 67 ms). /regen first failed (needed >= 1 new token): fixed by storing the prompt-end logits.

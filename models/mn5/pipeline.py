@@ -89,6 +89,21 @@ class Pipeline:
         self.tok = C.text.Tokenizer.load(str(self._tokenizer_file(gguf_meta)))
         self.template = C.text.ChatTemplate.parse(gguf_meta["tokenizer.chat_template"])
         self._model, self._model_kw = model, model_kw
+        # prefix reuse (kv.prefix_reuse, chat): the ids whose state the model holds, and a recurrent-state snapshot at
+        # the last prompt's end (the GDP state cannot be rolled back; the DSA KV is positional)
+        self._hist: list[int] = []
+        self._snap: tuple[int, dict, np.ndarray] | None = None  # (rows, recurrent state, the prompt-end logits)
+
+    def close(self):
+        """Release the model (see Mn5.close)."""
+        if self._model is not None and hasattr(self._model, "close"):
+            self._model.close()
+        self._model = None
+        self.clear()
+
+    def clear(self):
+        """Forget the cached prefix (the next request prefills from position 0)."""
+        self._hist, self._snap = [], None
 
     @staticmethod
     def _tokenizer_file(meta) -> Path:
@@ -139,12 +154,14 @@ class Pipeline:
                  temperature: float | None = None, top_k: int | None = None, top_p: float | None = None,
                  min_p: float | None = None, repetition_penalty: float | None = None, seed: int | None = None,
                  stop: tuple[str, ...] = (), ignore_eos: bool | None = None, on_text=None, raw_text: str | None = None,
-                 cancel=None, **render_kw) -> Result:
+                 cancel=None, reuse: bool | None = None, **render_kw) -> Result:
         """Greedy when temperature == 0. on_text(piece) streams the decoded output (special tokens included). An
         argument left at None takes its knob's resolved value (max_new: gen.max_output_tokens, -1 = up to the
         context). raw_text: no template, tokenized as is (special tokens parsed). cancel(): checked once per token and
         between prefill chunks. stats["t"]: the CLI's measurement points in ns from submit (lokinfer-decode's
-        "lokinfer.e2e.stats/1" timestamps)."""
+        "lokinfer.e2e.stats/1" timestamps). reuse (default kv.prefix_reuse): continue from the previous request's
+        state when the new ids extend it (exact), else from the snapshot at the previous prompt's end when the new ids
+        extend that prompt, else from 0; stats["cached_tokens"] counts the reused rows."""
         clock = time.perf_counter_ns
         m = self.model  # loaded on the first call, before the request starts (as the CLI loads before submit)
         t_submit = clock()
@@ -156,6 +173,7 @@ class Pipeline:
         repetition_penalty = float(g("sampler.repeat_penalty")) if repetition_penalty is None else repetition_penalty
         seed = int(g("sampler.seed")) if seed is None else seed
         ignore_eos = g("stop.ignore_eos") == "true" if ignore_eos is None else ignore_eos
+        reuse = g("kv.prefix_reuse") == "true" if reuse is None else reuse
         chunk = int(g("prefill.chunk")) or 1024
         if prompt_ids is not None:
             ids = list(prompt_ids)
@@ -170,19 +188,31 @@ class Pipeline:
                 max_new = m.capacity - len(ids)
         if len(ids) + max_new > m.capacity:
             raise ValueError(f"prompt {len(ids)} + max_new {max_new} > context capacity {m.capacity}")
-        m.reset()
+        start = 0
+        if reuse and self._hist and len(ids) > len(self._hist) and ids[:len(self._hist)] == self._hist:
+            start = len(self._hist)  # the state already holds exactly these rows
+        elif reuse and self._snap and len(ids) >= self._snap[0] and ids[:self._snap[0]] == self._hist[:self._snap[0]]:
+            start = self._snap[0]  # == len(ids): a regenerate, sampled from the stored prompt-end logits
+            m.restore(self._snap[1])
+        else:
+            m.reset()
+        snap = self._snap
+        self._hist, self._snap = [], None  # invalid until this request's prefill completes
         arr = np.asarray(ids, np.int64)
-        logits = None
+        logits = snap[2] if start == len(ids) and snap else None
         n_chunks = 0
         out, text, pos, finish = [], "", len(ids), "length"
         t_first = t_first_emit = t_last_emit = 0
-        for s in range(0, len(arr), chunk):
+        for s in range(start, len(arr), chunk):
             if cancel and cancel():
                 finish = "cancelled"
                 break
             logits = m.forward(arr[s:s + chunk], s)
             n_chunks += 1
         t_prefill = clock()
+        if finish != "cancelled" and reuse:
+            self._snap = (len(ids), m.snapshot(), logits)
+            self._hist = list(ids)
         utf8 = codecs.getincrementaldecoder("utf-8")("replace")
         while finish != "cancelled" and len(out) < max_new:
             row = logits[-1]
@@ -219,6 +249,8 @@ class Pipeline:
         if finish != "stop":
             text += tail
         t_done = clock()
+        if reuse and self._snap:
+            self._hist = list(ids) + out[:-1]  # the last sampled token was never fed to the model
         reasoning, content = split_reasoning(text)
         n_dec = max(len(out) - 1, 0)  # forward passes after the prefill
         prefill_s, decode_s = (t_prefill - t_tok) / 1e9, (t_done - t_prefill) / 1e9
@@ -227,9 +259,9 @@ class Pipeline:
         tpot = (t_last_emit - t_first_emit) / 1e6 / (len(out) - 1) if t_first_emit and len(out) > 1 else -1.0
         return Result(tokens=out, text=text, reasoning=reasoning, content=content, finish=finish,
                       prompt_tokens=len(ids), prefill_s=prefill_s, decode_s=decode_s,
-                      stats={"prefill_tok_s": len(ids) / max(prefill_s, 1e-9),
+                      stats={"prefill_tok_s": (len(ids) - start) / max(prefill_s, 1e-9),
                              "decode_tok_s": n_dec / max(decode_s, 1e-9) if n_dec else 0.0,
-                             "ttft_ms": ttft, "tpot_ms": tpot, "prefill_chunks": n_chunks,
+                             "ttft_ms": ttft, "tpot_ms": tpot, "prefill_chunks": n_chunks, "cached_tokens": start,
                              "t": {"submit": 0, "rendered": rel(t_tok), "tokenized": rel(t_tok),
                                    "prefill_done": rel(t_prefill), "first_token": rel(t_first),
                                    "first_emit": rel(t_first_emit), "last_emit": rel(t_last_emit),

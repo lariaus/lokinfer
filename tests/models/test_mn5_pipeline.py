@@ -149,3 +149,63 @@ def test_cli_dispatch_dry_run(pipe, tmp_path):
 def test_cli_refuses(pipe, tmp_path, args, msg):
     r = _decode_cli(tmp_path, "-p", "x", "--dry-run", *args)
     assert r.returncode == 2 and msg in r.stderr, r.stderr
+
+
+@pytest.mark.slow
+def test_prefix_reuse_matches_full_prefill(pipe):
+    """Chat reuse paths vs one full prefill of the same ids: continuing the held state, and restoring the
+    recurrent-state snapshot (GDP layers) then re-prefilling over stale DSA rows. Same bound as the model test's
+    clean rows (RMS_CLEAN 0.25): only chunk-boundary rounding differs."""
+    from models.mn5 import fold
+    if not (fold.ROOT / "DONE").exists():
+        pytest.skip("no MN5 fold")
+    m = pipe.model
+    a = pipe.encode([{"role": "user", "content": "Name a prime number."}])
+    b = a + pipe.tok.encode("[THINK]Two is prime.[/THINK]2</s>[INST]And another?[/INST]", True)
+    m.reset()
+    full = m.forward(np.array(b), 0)[-1]
+    m.reset()
+    m.forward(np.array(a), 0)
+    snap = m.snapshot()
+    cont = m.forward(np.array(b[len(a):]), len(a))[-1]  # continue the held state
+    m.forward(np.array(pipe.tok.encode("something else entirely", True)), len(b))  # move the state on
+    m.restore(snap)
+    rest = m.forward(np.array(b[len(a):]), len(a))[-1]  # restore + overwrite the stale rows
+    for got in (cont, rest):
+        rms = float(np.sqrt(np.mean((got - full) ** 2)))
+        assert rms < 0.25, rms
+        assert int(np.argmax(got)) == int(np.argmax(full))
+
+
+@pytest.mark.slow
+def test_chat_cli_multi_turn(pipe, tmp_path):
+    """lokinfer-chat -m <python folder> on a script: 2 turns + /regen; later turns reuse the cached prefix. The
+    fixture's model is released first: never two copies of the model in memory (the subprocess loads its own)."""
+    import gc
+    import json
+    import re
+    import subprocess
+    pipe.close()
+    gc.collect()
+    from models.mn5 import fold
+    if not (fold.ROOT / "DONE").exists():
+        pytest.skip("no MN5 fold")
+    exe = ROOT / "build" / "lokinfer-chat"
+    if not exe.exists():
+        pytest.skip("no build/lokinfer-chat")
+    d = tmp_path / "mn5"
+    d.mkdir()
+    (d / "manifest.json").write_text(json.dumps({"format": "lokinfer-python/1", "model": "mn5", "variant": "mxfp4",
+                                                 "python": sys.executable, "root": str(ROOT),
+                                                 "module": "models.mn5.cli"}))
+    script = "What is 2+3? Answer with the number only.\nAnd times 4?\n/regen\n/show tokens\n"
+    r = subprocess.run([str(exe), "-m", str(d), "--reasoning-effort", "low", "--max-turn-tokens", "200"],
+                       input=script, capture_output=True, text=True, timeout=900)
+    assert r.returncode == 0, r.stderr
+    turns = re.findall(r"\[turn (\d+) \| prompt (\d+) tok: cached (\d+), prefilled (\d+) .* finish (\w+)\]", r.stderr)
+    assert [t[0] for t in turns] == ["1", "2", "3"], r.stderr
+    assert int(turns[0][2]) == 0
+    assert int(turns[1][2]) > int(turns[0][1])  # turn 2 continues turn 1's prompt + answer
+    assert int(turns[2][2]) >= int(turns[0][1])  # /regen: restored from the snapshot at least
+    assert "[thinking]" in r.stdout and "5" in r.stdout
+    print(r.stdout, r.stderr[-600:])
