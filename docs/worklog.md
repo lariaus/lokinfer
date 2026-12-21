@@ -3217,3 +3217,7 @@ Night (phone back, autonomous):
   gdp_out 1024 1115 -> 1092 us, latent_up 1024 565 -> 552 (3 randomized rounds). Tests: q80 1425 passed, MN5 67,
   model test 3 passed. L1 vs llama.cpp gdp_out 1024 0.783, latent_up 1024 0.658; vs MLX 0.929 / 0.925 (MLX's side
   moved: gdp_out 1224 -> 1175 us since 02:02; stable within a run, drifting ~4 % over an hour).
+- 02:58-03:00 MN5.13 pt grid swizzle (f16.q80_pt_swz 1-4: 2^swz M tiles walk together per weight tile): no
+  consistent gain on the big cells (-3..+9 %, mostly +-0.5 %), reverted. That probe ran ~9 % slow on every arm for a
+  few minutes (dense_up 512 4635 vs 4238 us; the recorded L1 cell re-read 4238 right after, system idle, no thermal
+  warning): relative arms in one window stay valid, absolute numbers across windows do not.
