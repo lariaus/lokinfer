@@ -202,6 +202,14 @@ add_library(lokinfer_text STATIC
 target_include_directories(lokinfer_text PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(lokinfer_text PUBLIC lokinfer_runtime "-framework Accelerate" "-framework AudioToolbox" "-framework CoreFoundation")
 target_compile_options(lokinfer_text PRIVATE ${LOKI_CORE_FLAGS})
+# lokinfer-server's core (docs/impl-notes/lokinfer-server-s2.md): OpenAI mapping, the engine scheduler (slots, queue,
+# cancellation) and the mock model; the HTTP shell is tools/lokinfer_server.cpp.
+add_library(lokinfer_server_core STATIC
+  src/server/openai.cpp
+)
+target_include_directories(lokinfer_server_core PUBLIC ${PROJECT_SOURCE_DIR}/include)
+target_link_libraries(lokinfer_server_core PUBLIC lokinfer_text)
+target_compile_options(lokinfer_server_core PRIVATE ${LOKI_CORE_FLAGS})
 endif()
 
 if(LOKINFER_BUILD_SPEECH)
@@ -264,6 +272,7 @@ add_dependencies(lokinfer_bench_lib lokinfer_bench_metallib)
 
 set(LOKINFER_SERVER_TEST_SOURCES
   tests/unit/test_text_output_parser.cpp
+  tests/unit/test_server_openai.cpp
 )
 set(LOKINFER_UNIT_TEST_SOURCES
   tests/unit/test_binary.cpp
@@ -376,7 +385,7 @@ endif()
 if(LOKINFER_BUILD_TESTS)
   enable_testing()
   add_executable(lokinfer_unit_tests ${LOKINFER_UNIT_TEST_SOURCES})
-  target_link_libraries(lokinfer_unit_tests PRIVATE lokinfer_runtime lokinfer_remote lokinfer_capi lokinfer_speech Catch2::Catch2WithMain)
+  target_link_libraries(lokinfer_unit_tests PRIVATE lokinfer_runtime lokinfer_remote lokinfer_capi lokinfer_speech lokinfer_server_core Catch2::Catch2WithMain)
   if(LOKINFER_BUILD_MEGAKERNELS)
     target_sources(lokinfer_unit_tests PRIVATE ${LOKINFER_MK_TEST_SOURCES})
     target_link_libraries(lokinfer_unit_tests PRIVATE lokinfer_megakernels)
@@ -387,5 +396,5 @@ if(LOKINFER_BUILD_TESTS)
   # lokinfer-server's unit tests alone (output parser, OpenAI mapping, engine scheduler, mock model): a small target
   # for fast iteration; the same files are also in lokinfer_unit_tests.
   add_executable(lokinfer_server_tests ${LOKINFER_SERVER_TEST_SOURCES})
-  target_link_libraries(lokinfer_server_tests PRIVATE lokinfer_text Catch2::Catch2WithMain)
+  target_link_libraries(lokinfer_server_tests PRIVATE lokinfer_server_core Catch2::Catch2WithMain)
 endif()

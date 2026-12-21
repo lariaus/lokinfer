@@ -14,3 +14,15 @@ coding agent sees no server overhead. Research and design: docs/impl-notes/lokin
   scans the body and streams the `arguments` value's raw JSON text once the name is known.
 - 14 Catch2 cases: every golden is fed whole, byte by byte, and in 40 random token splits (UTF-8 split inside
   characters); all give the same result, names whole and once, args only after their name. Green on the first build.
+
+## 2026-12-21 · S2.2 OpenAI mapping + SSE framing (15:11-15:13)
+- Research first: the OpenAI chat reference (chunk fields; with include_usage every chunk carries `"usage": null` and
+  one extra chunk with `choices: []` precedes `[DONE]`), and pi 0.73.1's installed provider (tool deltas matched by
+  `index` then `id`; `finish_reason` map; `parseChunkUsage` reads `prompt_tokens_details.cached_tokens`;
+  utils/overflow.js: llama.cpp's "exceeds the available context size" is a recognised overflow).
+- src/server/openai.cpp: request validation (n, stream, max_(completion_)tokens, stop, sampling ranges, tools,
+  tool_choice, response_format, logprobs) and message normalization (developer -> system, parts joined, arguments
+  string -> object, reasoning replay -> reasoning_content, tool name from the matching call id). Chunks are written by
+  hand into one string (no JSON tree per token).
+- 8 Catch2 cases (a pi-shaped request, 14 invalid bodies with their `param`, every SSE frame parsed back). One test
+  bug on the way (a reference into a temporary parse result).
