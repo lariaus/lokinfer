@@ -3,7 +3,9 @@
     .venv/bin/python bench/models/mn5_l1_summary.py
 
 The one L1 number: per cell, ratio = our time / the fastest reference's time (the larger of our / llama.cpp and
-our / MLX where both exist); prints faster N / total, <= 0.90 N / total and every cell above 0.90. Reads the latest
+our / MLX where both exist). The user's goals (2026-12-21), in order: #1 beat every cell (ratio < 1), #2 every cell at
+least 5 % faster (<= 0.95), #3 every cell at least 10 % faster (<= 0.90). Prints the three counts and every cell
+that misses #3. Reads the latest
 non-excluded row per (cell, T) of perf/l1/mn5-mac-l1.jsonl (llama.cpp) and perf/l1/mn5-mac-l1-mlx.jsonl (MLX); the
 record files also keep retired cells (kernels the graph no longer runs, e.g. before the packed projections), so the
 cell set is CURRENT below, kept in step with bench/models/mn5_l1.py cells().
@@ -20,6 +22,7 @@ CURRENT = ["gdp_qkv|ba|gate", "gdp_out", "dsa_q|k|v|idx_k", "dsa_o|shexp_down", 
            "gdp_rec", "gated_norm", "hc_read", "hc_write", "dsa_attn", "indexer", "kv_write"]
 SHAPES = {"lm_head": (1,)}  # the rest: T 1 / 512 / 1024
 GATE = 0.90
+GOALS = (("#1 beat", lambda r: r < 1.0), ("#2 >= 5 % faster", lambda r: r <= 0.95), ("#3 >= 10 % faster", lambda r: r <= 0.90))
 
 
 def latest(path: Path) -> dict:
@@ -48,16 +51,19 @@ def summary() -> tuple[list, dict]:
     meas = [r for r in rows if r[2] is not None]
     return rows, {"cells": n, "measured": len(meas), "faster": sum(r[2] < 1 for r in meas),
                   "tie": sum(r[2] == 1 for r in meas), "slower": sum(r[2] > 1 for r in meas),
-                  "gate": sum(r[2] <= GATE for r in meas)}
+                  "gate": sum(r[2] <= GATE for r in meas),
+                  "goals": [(name, sum(f(r[2]) for r in meas)) for name, f in GOALS]}
 
 
 def main() -> int:
     rows, s = summary()
-    print(f"MN5 L1: {len(CURRENT)} kernels, {s['cells']} cells, each vs its fastest reference: faster {s['faster']} / "
-          f"{s['cells']}, <= {GATE:.2f} {s['gate']} / {s['cells']} (tie {s['tie']}, slower {s['slower']}, unmeasured "
-          f"{s['cells'] - s['measured']})")
+    print(f"MN5 L1: {len(CURRENT)} kernels, {s['cells']} cells, each vs its fastest reference")
+    for name, n in s["goals"]:
+        print(f"  goal {name}: {n} / {s['cells']}")
+    print(f"  (tie {s['tie']}, slower {s['slower']}, unmeasured {s['cells'] - s['measured']})")
     for c, t, b, ref in sorted((r for r in rows if r[2] is None or r[2] > GATE), key=lambda r: -(r[2] or 9)):
-        print(f"  {c} T{t}: " + ("unmeasured" if b is None else f"{b:.3f} (fastest ref {ref})"))
+        tier = "unmeasured" if b is None else "misses #1" if b >= 1 else "misses #2" if b > 0.95 else "misses #3"
+        print(f"  {c} T{t}: " + ("" if b is None else f"{b:.3f} (fastest ref {ref}) ") + tier)
     return 0
 
 

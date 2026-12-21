@@ -2,6 +2,9 @@
 
 ## Status: each cell vs its fastest reference (the one L1 number; `bench/models/mn5_l1_summary.py`)
 
+Goals (user, 2026-12-21), per cell vs its fastest reference: **#1 beat every kernel (< 1.00): 61 / 64; #2 >= 5 %
+faster (<= 0.95): 57 / 64; #3 >= 10 % faster (<= 0.90): 50 / 64.**
+
 2026-12-21 07:04: 22 kernels, 64 cells (21 kernels x T 1 / 512 / 1024 + lm_head T 1). Per cell the ratio is ours / the
 fastest reference that exists for it (MLX where it has the op, else llama.cpp). **Faster 61 / 64, <= 0.90 50 / 64.**
 Not faster: latent_down 512 (1.034), idx_qb 1024 (1.020), latent_down 1024 (1.000). Faster but above 0.90: gdp_out T 1
