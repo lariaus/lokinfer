@@ -156,6 +156,55 @@ def test_warm_turn_equals_cold_and_reuses_prefix(srv, ref):
     assert ids_warm == want["output_ids"]
 
 
+def test_shared_system_prompt_copied_into_a_free_slot(ref):
+    """S5 slot rule on the real KV: a second conversation that shares only the system prompt goes to the free slot with
+    the prompt's K / V rows copied from the first one (no prefill of it) and generates exactly what the pipeline does
+    when it reuses that prefix in place (the same rows, the same tail chunk; a cold prefill of the whole prompt is
+    another chunking, whose rows can differ in the last bits: ids may then split at a near-tie, here at token 17);
+    the first conversation's slot keeps its whole turn."""
+    kw = {"date_string": "26 Jul 2024"}
+    sysmsg = {"role": "system", "content": "You are a careful assistant for a software team. " * 40}
+    s = Server("--model", MODEL, "--slots", "2")
+    try:
+        ta = [sysmsg, {"role": "user", "content": "Describe a red apple in one sentence."}]
+        a1, _, ua, _ = stream_ids(s, body(ta, kw, temperature=0, max_tokens=24))
+        tb = [sysmsg, {"role": "user", "content": "Describe a green pear in one sentence."}]
+        _, ids_b, ub, _ = stream_ids(s, body(tb, kw, temperature=0, max_tokens=OSL, ignore_eos=True))
+        cached_b = ub["prompt_tokens_details"]["cached_tokens"]
+        assert cached_b >= 400, ub  # the shared system prompt (~450 ids) came from A's slot
+        ref.ask({"cmd": "run", "messages": ta, "kwargs": kw, "osl": 24, "cold": True})
+        want = ref.ask({"cmd": "run", "messages": tb, "kwargs": kw, "osl": OSL, "cold": False})
+        assert want["cached_tokens"] == cached_b
+        assert ids_b == want["output_ids"]
+        ta2 = ta + [{"role": "assistant", "content": a1}, {"role": "user", "content": "And its taste?"}]
+        _, _, ua2, _ = stream_ids(s, body(ta2, kw, temperature=0, max_tokens=8))
+        assert ua2["prompt_tokens_details"]["cached_tokens"] >= ua["prompt_tokens"] - 1, (ua2, ua)
+    finally:
+        s.close()
+
+
+def test_concurrent_greedy_streams_equal_single_streams(srv):
+    """S5.4: two greedy requests at once decode in one batched forward (decode_b2); each stream's ids equal the same
+    request run alone (measured identical over 256 tokens on these prompts: the few-row GEMMs keep each row's sums)."""
+    import threading
+    kw = {"date_string": "26 Jul 2024"}
+    prompts = ["Write a short story about a lighthouse keeper.", "Explain how a bicycle gear works, step by step."]
+    bodies = [body([{"role": "user", "content": p}], kw, temperature=0, max_tokens=96, ignore_eos=True,
+                   cache_prompt=False) for p in prompts]
+    alone = [stream_ids(srv, b)[1] for b in bodies]
+    got = [None, None]
+
+    def go(k):
+        got[k] = stream_ids(srv, bodies[k])[1]
+    th = [threading.Thread(target=go, args=(k,)) for k in range(2)]
+    for t in th:
+        t.start()
+    for t in th:
+        t.join()
+    assert got[0] == alone[0]
+    assert got[1] == alone[1]
+
+
 TOOLS = [{"type": "function", "function": {
     "name": "get_weather", "description": "Get the current weather for a city.",
     "parameters": {"type": "object", "properties": {"city": {"type": "string", "description": "The city name"}},

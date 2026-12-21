@@ -466,9 +466,9 @@ int main(int argc, char** argv) {
       std::fprintf(stderr, "lokinfer-server: --model %s: %s\n", a.modelDir.c_str(), model.status().message().c_str());
       return 1;
     }
-    std::fprintf(stderr, "lokinfer-server: loaded %s (ctx %d, tool_format %s) in %.1f s\n",
+    std::fprintf(stderr, "lokinfer-server: loaded %s (ctx %d, tool_format %s, decode batch %d) in %.1f s\n",
                  (*model)->info().id.c_str(), (*model)->info().ctxSize,
-                 text::toolFormatName((*model)->info().output.tools),
+                 text::toolFormatName((*model)->info().output.tools), (*model)->info().decodeBatch,
                  std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
   } else {
     model = makeMockScript(a);

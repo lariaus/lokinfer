@@ -22,11 +22,24 @@ class PipelineSlot final : public Slot {
   size_t reusablePrefix(const std::vector<int32_t>& ids) const override { return session_.reusablePrefix(ids); }
   size_t cachedTokens() const override { return session_.cachedIds().size(); }
   void reset() override { session_.reset(); }
-  SlotResult generate(const SlotRequest& req) override;
+  void begin(const SlotRequest& req) override;
+  bool prefilling() const override { return gen_ && gen_->prefilling(); }
+  bool done() const override { return !gen_ || gen_->done(); }
+  void step(int maxPrefill) override {
+    if (gen_ && !gen_->done()) (void)gen_->step(maxPrefill);  // an error ends the generation (result())
+  }
+  SlotResult result() override;
+  text::Generation* generation() const { return gen_ && !gen_->done() ? gen_.get() : nullptr; }
+  size_t copyPrefixFrom(const Slot& src, size_t n) override {
+    const auto* o = dynamic_cast<const PipelineSlot*>(&src);
+    return o ? session_.copyPrefixFrom(o->session_, n) : 0;
+  }
 
  private:
   const PipelineModel& m_;
   text::Session session_;
+  std::unique_ptr<text::Generation> gen_;
+  std::string beginError_;
 };
 
 class PipelineModel final : public Model {
@@ -46,6 +59,23 @@ class PipelineModel final : public Model {
     return tm_->renderIds(messages, kw, /*addGenerationPrompt=*/true, /*allowSpecialInUser=*/false);
   }
   std::unique_ptr<Slot> newSlot() override { return std::make_unique<PipelineSlot>(*this, tm_); }
+  // S5.4: the greedy decoding slots in one batched forward (decode_b<n>, up to maxDecodeBatch); the others (sampled
+  // requests: the CPU sampler path) one by one
+  void decodeStep(const std::vector<Slot*>& slots) override {
+    std::vector<text::Generation*> batch;
+    std::vector<Slot*> rest;
+    const size_t maxB = static_cast<size_t>(tm_->maxDecodeBatch());
+    for (Slot* s : slots) {
+      auto* ps = static_cast<PipelineSlot*>(s);
+      text::Generation* g = ps->generation();
+      if (g && g->batchable() && batch.size() < maxB) batch.push_back(g);
+      else rest.push_back(s);
+    }
+    if (batch.size() >= 2) (void)text::Generation::stepBatch(batch);  // errors end those generations (result())
+    if (batch.size() == 1) (void)batch[0]->step();
+    for (Slot* s : rest) s->step(0);
+  }
+  int maxDecodeBatch() const { return tm_->maxDecodeBatch(); }
   const text::GenerateRequest& defaults() const { return defaults_; }
 
  private:
@@ -55,7 +85,9 @@ class PipelineModel final : public Model {
   text::GenerateRequest defaults_;  // the folder's chat-mode sampling defaults (e2e_options.json)
 };
 
-SlotResult PipelineSlot::generate(const SlotRequest& req) {
+void PipelineSlot::begin(const SlotRequest& req) {
+  gen_.reset();
+  beginError_.clear();
   text::GenerateRequest g;
   g.promptIds = req.promptIds;
   g.maxOutputTokens = req.maxTokens;
@@ -69,11 +101,29 @@ SlotResult PipelineSlot::generate(const SlotRequest& req) {
   if (req.seed) g.sampling.seed = *req.seed;
   g.cancel = req.cancel;
   g.onToken = req.onToken;
+  auto gen = session_.begin(g);
+  if (!gen) {
+    beginError_ = gen.status().message();
+    if (beginError_.empty()) beginError_ = "generation failed";
+    return;
+  }
+  gen_ = gen.take();
+}
+
+SlotResult PipelineSlot::result() {
   SlotResult r;
-  auto res = session_.generate(g);
+  if (!gen_) {
+    r.finish = text::Finish::Error;
+    r.error = beginError_;
+    return r;
+  }
+  const text::GenerateStats st = gen_->stats();
+  auto res = gen_->finish();
+  gen_.reset();
   if (!res) {
     r.finish = text::Finish::Error;
     r.error = res.status().message();
+    r.prefillDoneNs = st.t.prefillDone;
     return r;
   }
   r.finish = res->finish;
@@ -122,6 +172,7 @@ Expected<std::shared_ptr<Model>> loadTextModel(const std::string& dirOrId, const
     info.id = s == std::string::npos ? dir : dir.substr(s + 1);
   }
   info.ctxSize = model->ctxSize();
+  info.decodeBatch = model->maxDecodeBatch();
   info.stopIds = model->stopIds();
   text::TokenizerVocab vocab(model->tokenizer());
   const std::string tf = !opts.toolFormat.empty() ? opts.toolFormat : man["tool_format"].asString();

@@ -135,12 +135,29 @@ class MockSlot final : public Slot {
   explicit MockSlot(const MockModel& m) : m_(m) {}
   size_t reusablePrefix(const std::vector<int32_t>& ids) const override;
   size_t cachedTokens() const override { return cached_.size(); }
-  SlotResult generate(const SlotRequest& req) override;
+  void begin(const SlotRequest& req) override;
+  bool prefilling() const override { return phase_ == Phase::Prefill; }
+  bool done() const override { return phase_ == Phase::Done; }
+  void step(int maxPrefill) override;
+  SlotResult result() override { return r_; }
   void reset() override { cached_.clear(); }
+  size_t copyPrefixFrom(const Slot& src, size_t n) override;
 
  private:
+  bool decodeOne();  // one token (false: finished)
+
   const MockModel& m_;
   std::vector<int32_t> cached_;
+  // the generation in progress
+  enum class Phase { Prefill, Decode, Done } phase_ = Phase::Done;
+  const SlotRequest* req_ = nullptr;
+  SlotResult r_;
+  size_t pos_ = 0, k_ = 0;
+  const Rule* rule_ = nullptr;
+  bool eos_ = true;
+  std::vector<int32_t> ids_, filler_;
+  double delay_ = 0;
+  std::chrono::steady_clock::time_point next_;
 };
 
 class MockModel final : public Model {
@@ -341,94 +358,122 @@ size_t MockSlot::reusablePrefix(const std::vector<int32_t>& ids) const {
   return r;
 }
 
+size_t MockSlot::copyPrefixFrom(const Slot& src, size_t n) {
+  const auto* o = dynamic_cast<const MockSlot*>(&src);
+  if (!o || o == this || !m_.rings.empty()) return 0;  // ring caches: not copied (as the pipeline)
+  n = std::min(n, o->cached_.size());
+  cached_.assign(o->cached_.begin(), o->cached_.begin() + static_cast<std::ptrdiff_t>(n));
+  return n;
+}
+
 void sleepMs(double ms) {
   if (ms > 0) std::this_thread::sleep_for(std::chrono::nanoseconds(static_cast<int64_t>(ms * 1e6)));
 }
 
-SlotResult MockSlot::generate(const SlotRequest& req) {
-  using Clock = std::chrono::steady_clock;
-  SlotResult r;
-  auto cancelled = [&] { return req.cancel && req.cancel->load(std::memory_order_relaxed); };
+void MockSlot::begin(const SlotRequest& req) {
+  req_ = &req;
+  r_ = SlotResult{};
+  phase_ = Phase::Prefill;
   const size_t n = req.promptIds.size();
   const size_t ctx = static_cast<size_t>(m_.info_.ctxSize);
   if (n >= ctx) {
-    r.finish = Finish::Context;
-    r.prefillDoneNs = text::nowNs();
-    return r;
+    r_.finish = Finish::Context;
+    r_.prefillDoneNs = text::nowNs();
+    phase_ = Phase::Done;
+    return;
   }
   const size_t reuse = req.keepCache ? reusablePrefix(req.promptIds) : 0;
-  r.cachedTokens = static_cast<int>(reuse);
-  r.prefilledTokens = static_cast<int>(n - reuse);
+  r_.cachedTokens = static_cast<int>(reuse);
+  r_.prefilledTokens = static_cast<int>(n - reuse);
   cached_.resize(reuse);
-  for (size_t pos = reuse; pos < n;) {  // chunked prefill: cancel is checked between chunks
-    const size_t len = std::min(static_cast<size_t>(std::max(1, m_.prefillChunk)), n - pos);
-    sleepMs(static_cast<double>(len) * m_.prefillUsPerToken / 1000.0);
-    cached_.insert(cached_.end(), req.promptIds.begin() + static_cast<long>(pos),
-                   req.promptIds.begin() + static_cast<long>(pos + len));
-    pos += len;
-    if (cancelled()) {
-      r.finish = Finish::Interrupt;
-      r.prefillDoneNs = text::nowNs();
-      return r;
-    }
-  }
-  r.prefillDoneNs = text::nowNs();
+  pos_ = reuse;
+}
 
-  const Rule* rule = m_.match(req.messages);
-  const Reply& reply = rule ? rule->reply : m_.fallback;
-  bool eos = true;
-  const std::vector<int32_t> ids = m_.replyIds(reply, req.promptIds, eos);
-  std::vector<int32_t> filler;
-  m_.vocab_.encode("lorem ipsum dolor sit amet, consectetur adipiscing elit. ", filler);
-  const double delay = rule && rule->tokenDelayMs >= 0 ? rule->tokenDelayMs : m_.tokenDelayMs;
-  const auto step = std::chrono::nanoseconds(static_cast<int64_t>(delay * 1e6));
-  auto next = Clock::now();
-  const auto& stops = m_.info_.stopIds;
-  for (size_t k = 0;; ++k) {
-    if (req.maxTokens >= 0 && r.outputTokens >= req.maxTokens) {
-      r.finish = Finish::Length;
-      break;
-    }
-    if (cached_.size() >= ctx) {
-      r.finish = Finish::Context;
-      break;
-    }
-    if (rule && rule->stallAfter >= 0 && static_cast<int>(k) == rule->stallAfter) {
-      const auto until = Clock::now() + std::chrono::nanoseconds(static_cast<int64_t>(rule->stallMs * 1e6));
-      while (Clock::now() < until && !cancelled()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-      next = Clock::now();
-    }
-    if (rule && rule->errorAfter >= 0 && static_cast<int>(k) == rule->errorAfter) {
-      r.finish = Finish::Error;
-      r.error = "mock fault: error after " + std::to_string(k) + " tokens";
-      break;
-    }
-    if (delay > 0) {
-      next += step;
-      std::this_thread::sleep_until(next);
-    }
+void MockSlot::step(int maxPrefill) {
+  const SlotRequest& req = *req_;
+  auto cancelled = [&] { return req.cancel && req.cancel->load(std::memory_order_relaxed); };
+  if (phase_ == Phase::Prefill) {  // one chunk; cancel is checked between chunks
+    const size_t n = req.promptIds.size();
+    size_t chunk = static_cast<size_t>(std::max(1, m_.prefillChunk));
+    if (maxPrefill > 0) chunk = std::min(chunk, static_cast<size_t>(maxPrefill));
+    const size_t len = std::min(chunk, n - pos_);
+    sleepMs(static_cast<double>(len) * m_.prefillUsPerToken / 1000.0);
+    cached_.insert(cached_.end(), req.promptIds.begin() + static_cast<long>(pos_),
+                   req.promptIds.begin() + static_cast<long>(pos_ + len));
+    pos_ += len;
     if (cancelled()) {
-      r.finish = Finish::Interrupt;
-      break;
+      r_.finish = Finish::Interrupt;
+      r_.prefillDoneNs = text::nowNs();
+      phase_ = Phase::Done;
+      return;
     }
-    // past the reply: "end": "none" repeats the reply; after a stop id (ignore_eos) filler text follows
-    const int32_t id = k < ids.size() ? ids[k]
-                       : (!eos && !ids.empty()) ? ids[k % ids.size()]
-                                                : filler[(k - ids.size()) % filler.size()];
-    cached_.push_back(id);
-    ++r.outputTokens;
-    const bool isStop = std::find(stops.begin(), stops.end(), id) != stops.end();
-    if (!req.onToken(id)) {
-      r.finish = Finish::Interrupt;
-      break;
-    }
-    if (isStop && !req.ignoreEos) {
-      r.finish = Finish::Eos;
-      r.stopId = id;
-      break;
-    }
+    if (pos_ < n) return;
+    r_.prefillDoneNs = text::nowNs();
+    rule_ = m_.match(req.messages);
+    const Reply& reply = rule_ ? rule_->reply : m_.fallback;
+    eos_ = true;
+    ids_ = m_.replyIds(reply, req.promptIds, eos_);
+    filler_.clear();
+    m_.vocab_.encode("lorem ipsum dolor sit amet, consectetur adipiscing elit. ", filler_);
+    delay_ = rule_ && rule_->tokenDelayMs >= 0 ? rule_->tokenDelayMs : m_.tokenDelayMs;
+    next_ = std::chrono::steady_clock::now();
+    k_ = 0;
+    phase_ = Phase::Decode;
+    return;
   }
-  return r;
+  if (phase_ == Phase::Decode && !decodeOne()) phase_ = Phase::Done;
+}
+
+bool MockSlot::decodeOne() {
+  using Clock = std::chrono::steady_clock;
+  const SlotRequest& req = *req_;
+  auto cancelled = [&] { return req.cancel && req.cancel->load(std::memory_order_relaxed); };
+  const size_t ctx = static_cast<size_t>(m_.info_.ctxSize);
+  const auto& stops = m_.info_.stopIds;
+  const size_t k = k_++;
+  if (req.maxTokens >= 0 && r_.outputTokens >= req.maxTokens) {
+    r_.finish = Finish::Length;
+    return false;
+  }
+  if (cached_.size() >= ctx) {
+    r_.finish = Finish::Context;
+    return false;
+  }
+  if (rule_ && rule_->stallAfter >= 0 && static_cast<int>(k) == rule_->stallAfter) {
+    const auto until = Clock::now() + std::chrono::nanoseconds(static_cast<int64_t>(rule_->stallMs * 1e6));
+    while (Clock::now() < until && !cancelled()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    next_ = Clock::now();
+  }
+  if (rule_ && rule_->errorAfter >= 0 && static_cast<int>(k) == rule_->errorAfter) {
+    r_.finish = Finish::Error;
+    r_.error = "mock fault: error after " + std::to_string(k) + " tokens";
+    return false;
+  }
+  if (delay_ > 0) {  // each slot keeps its own token clock (interleaved slots then pace like a batched decode)
+    next_ += std::chrono::nanoseconds(static_cast<int64_t>(delay_ * 1e6));
+    std::this_thread::sleep_until(next_);
+  }
+  if (cancelled()) {
+    r_.finish = Finish::Interrupt;
+    return false;
+  }
+  // past the reply: "end": "none" repeats the reply; after a stop id (ignore_eos) filler text follows
+  const int32_t id = k < ids_.size() ? ids_[k]
+                     : (!eos_ && !ids_.empty()) ? ids_[k % ids_.size()]
+                                                : filler_[(k - ids_.size()) % filler_.size()];
+  cached_.push_back(id);
+  ++r_.outputTokens;
+  const bool isStop = std::find(stops.begin(), stops.end(), id) != stops.end();
+  if (!req.onToken(id)) {
+    r_.finish = Finish::Interrupt;
+    return false;
+  }
+  if (isStop && !req.ignoreEos) {
+    r_.finish = Finish::Eos;
+    r_.stopId = id;
+    return false;
+  }
+  return true;
 }
 
 }  // namespace

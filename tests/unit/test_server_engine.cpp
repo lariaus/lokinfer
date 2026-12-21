@@ -164,6 +164,72 @@ TEST_CASE("engine: two conversations keep their own slots", "[server][engine]") 
   }
 }
 
+TEST_CASE("engine: a cold conversation takes a free slot and copies the shared prefix", "[server][engine]") {
+  // two agents with one long system prompt (S5 slot rule): B's first turn shares only the system prompt with A's slot;
+  // it must not cut A's conversation while a slot is free, and must not prefill the shared prompt again
+  const std::string sys = std::string(600, 's');
+  auto req = [&](const std::string& turns) {
+    return R"({"messages":[{"role":"system","content":")" + sys + R"("},)" + turns + "]}";
+  };
+  const std::string a1 = req(R"({"role":"user","content":"alpha echo"})");
+  const std::string b1 = req(R"({"role":"user","content":"bravo echo"})");
+  for (int slots : {1, 2}) {
+    EngineOptions o;
+    o.slots = slots;
+    ServeEngine eng(mock(kScript), o);
+    Done x = runOne(eng, a1);
+    Done y = runOne(eng, b1);
+    CHECK(y.job->usage.cachedTokens >= 600);  // the system prompt: reused (1 slot) or copied (2 slots)
+    if (slots == 2) {
+      CHECK(y.job->slot != x.job->slot);
+      CHECK(y.job->copiedTokens >= 600);
+      const std::string a2 = req(R"({"role":"user","content":"alpha echo"},{"role":"assistant","content":")" +
+                                 x.content + R"("},{"role":"user","content":"again echo"})");
+      Done x2 = runOne(eng, a2);
+      CHECK(x2.job->slot == x.job->slot);  // A's whole first turn is still cached
+      // (the mock's Gemma-style template renders the generation prompt's empty thought channel only on the last
+      // turn: the new prompt diverges in the old one's last ids)
+      CHECK(x2.job->usage.cachedTokens + 16 >= static_cast<int>(x.job->promptIds.size()));
+      CHECK(x2.job->copiedTokens == 0);
+    } else {
+      CHECK(y.job->copiedTokens == 0);  // one slot: plain reuse of the shared prefix
+    }
+  }
+}
+
+TEST_CASE("engine: two agents arriving together: the second copies the first's fresh system prompt", "[server][engine]") {
+  const std::string sys = std::string(600, 's');
+  auto req = [&](const std::string& u) {
+    return R"({"messages":[{"role":"system","content":")" + sys + R"("},{"role":"user","content":")" + u + R"("}]})";
+  };
+  EngineOptions o;
+  o.slots = 2;
+  ServeEngine eng(mock(kScript), o);
+  auto a = makeJob(eng.model(), req("alpha echo"));
+  auto b = makeJob(eng.model(), req("bravo echo"));
+  REQUIRE(eng.submit(a));
+  REQUIRE(eng.submit(b));
+  Done da = wait(a), db = wait(b);
+  CHECK(da.job->slot != db.job->slot);
+  CHECK(da.job->copiedTokens == 0);
+  CHECK(db.job->copiedTokens >= 600);  // copied when its prefill started, after a's
+  CHECK(db.job->usage.cachedTokens >= 600);
+}
+
+TEST_CASE("engine: no free slot -> the least recently used one", "[server][engine]") {
+  EngineOptions o;
+  o.slots = 2;
+  ServeEngine eng(mock(kScript), o);
+  Done a = runOne(eng, userReq(std::string(300, 'a') + " echo"));
+  Done b = runOne(eng, userReq(std::string(300, 'b') + " echo"));
+  Done c = runOne(eng, userReq(std::string(300, 'c') + " echo"));
+  CHECK(a.job->slot != b.job->slot);
+  CHECK(c.job->slot == a.job->slot);  // a is the LRU
+  Done b2 = runOne(eng, userReq(std::string(300, 'b') + " echo"));
+  CHECK(b2.job->slot == b.job->slot);
+  CHECK(b2.job->usage.cachedTokens > 300);
+}
+
 TEST_CASE("engine: echo is deterministic", "[server][engine]") {
   ServeEngine eng(mock(kScript), {});
   Done x = runOne(eng, userReq("hello"));
@@ -232,7 +298,9 @@ TEST_CASE("engine: cancel stops within one mock token", "[server][engine]") {
 }
 
 TEST_CASE("engine: jobs run in FIFO order; a job cancelled while queued never runs", "[server][engine]") {
-  ServeEngine eng(mock(kScript), {});
+  EngineOptions o;
+  o.slots = 1;  // one job at a time: b and c wait in the queue
+  ServeEngine eng(mock(kScript), o);
   auto a = makeJob(eng.model(), userReq("slow", R"(,"max_tokens":10)"));
   auto b = makeJob(eng.model(), userReq("stopme"));
   auto c = makeJob(eng.model(), userReq("stopme"));
@@ -246,6 +314,27 @@ TEST_CASE("engine: jobs run in FIFO order; a job cancelled while queued never ru
   CHECK(dc.content == "Hello END world");
   CHECK(da.job->endNs <= dc.job->startNs);
   CHECK(da.job->usage.completionTokens == 10);
+}
+
+TEST_CASE("engine: jobs on different slots run at the same time; a third waits for a slot", "[server][engine]") {
+  EngineOptions o;
+  o.slots = 2;
+  ServeEngine eng(mock(kScript), o);
+  auto a = makeJob(eng.model(), userReq("slow a", R"(,"max_tokens":20)"));
+  auto b = makeJob(eng.model(), userReq("slow b", R"(,"max_tokens":20)"));
+  auto c = makeJob(eng.model(), userReq("slow c", R"(,"max_tokens":5)"));
+  REQUIRE(eng.submit(a));
+  REQUIRE(eng.submit(b));
+  REQUIRE(eng.submit(c));
+  Done da = wait(a), db = wait(b), dc = wait(c);
+  CHECK(da.content == std::string(20, 's'));
+  CHECK(db.content == std::string(20, 's'));
+  CHECK(dc.content == std::string(5, 's'));
+  CHECK(da.job->slot != db.job->slot);
+  CHECK(db.job->startNs < da.job->endNs);  // interleaved, not one after the other
+  CHECK(dc.job->startNs >= std::min(da.job->endNs, db.job->endNs));
+  // per-slot token clocks: two streams of 20 x 5 ms take ~100 ms, not ~200 ms
+  CHECK(std::max(da.job->endNs, db.job->endNs) - std::min(da.job->startNs, db.job->startNs) < 180'000'000ull);
 }
 
 TEST_CASE("engine: hermes_json mock round trip", "[server][engine]") {

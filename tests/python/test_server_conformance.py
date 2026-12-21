@@ -371,7 +371,8 @@ def test_concurrent_requests_queue_and_stay_separate(srv):
         assert st == 200 and a["content"] == "s" * 10 and a["finish"] == "length"
         ids.add(chunks(events)[0]["id"])
     assert len(ids) == 4
-    assert wall >= 4 * 10 * 0.005 * 0.9  # one generation at a time (FIFO), 10 tokens x 5 ms each
+    # two slots: two generations at a time (S5 interleaved engine), the other two queued (FIFO); 10 tokens x 5 ms
+    assert wall >= 2 * 10 * 0.005 * 0.9
 
 
 def test_slow_client_does_not_stall_the_engine(srv):
