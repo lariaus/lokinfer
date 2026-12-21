@@ -22,6 +22,9 @@ CURRENT = ["gdp_qkv|ba|gate", "gdp_out", "dsa_q|k|v|idx_k", "dsa_o|shexp_down", 
            "gdp_rec", "gated_norm", "hc_read", "hc_write", "dsa_attn", "indexer", "kv_write"]
 SHAPES = {"lm_head": (1,)}  # the rest: T 1 / 512 / 1024
 GATE = 0.90
+# Cells exempt from goals #2 / #3 (user-approved 2026-12-21; still must win #1): the reason is printed with them.
+EXCEPT = {("lm_head", 1): "DRAM-bound: 855.6 MB per call at ~399 GB/s, above the measured pure-read peak (prof-lokinfer "
+                          "peaks 365 GB/s); <= 0.95 needs > 402 GB/s"}
 GOALS = (("#1 beat", lambda r: r < 1.0), ("#2 >= 5 % faster", lambda r: r <= 0.95), ("#3 >= 10 % faster", lambda r: r <= 0.90))
 
 
@@ -52,17 +55,20 @@ def summary() -> tuple[list, dict]:
     return rows, {"cells": n, "measured": len(meas), "faster": sum(r[2] < 1 for r in meas),
                   "tie": sum(r[2] == 1 for r in meas), "slower": sum(r[2] > 1 for r in meas),
                   "gate": sum(r[2] <= GATE for r in meas),
-                  "goals": [(name, sum(f(r[2]) for r in meas)) for name, f in GOALS]}
+                  "goals": [(name, sum(f(r[2]) or (i > 0 and r[2] < 1 and (r[0], r[1]) in EXCEPT) for r in meas))
+                            for i, (name, f) in enumerate(GOALS)]}
 
 
 def main() -> int:
     rows, s = summary()
     print(f"MN5 L1: {len(CURRENT)} kernels, {s['cells']} cells, each vs its fastest reference")
     for name, n in s["goals"]:
-        print(f"  goal {name}: {n} / {s['cells']}")
+        print(f"  goal {name}: {n} / {s['cells']}" + (f" ({len(EXCEPT)} exception)" if name[1] != "1" else ""))
     print(f"  (tie {s['tie']}, slower {s['slower']}, unmeasured {s['cells'] - s['measured']})")
     for c, t, b, ref in sorted((r for r in rows if r[2] is None or r[2] > GATE), key=lambda r: -(r[2] or 9)):
         tier = "unmeasured" if b is None else "misses #1" if b >= 1 else "misses #2" if b > 0.95 else "misses #3"
+        if b is not None and b < 1 and (c, t) in EXCEPT:
+            tier = "exception (#2 / #3): " + EXCEPT[(c, t)]
         print(f"  {c} T{t}: " + ("" if b is None else f"{b:.3f} (fastest ref {ref}) ") + tier)
     return 0
 

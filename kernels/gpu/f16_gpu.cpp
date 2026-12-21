@@ -2407,6 +2407,9 @@ struct Q8Psos {
   // at K 768 the 4-simdgroup K split leaves 80 of 128 lanes idle (16 values per lane per step)
   MTL::ComputePipelineState* gemvShort = nullptr;
   uint32_t shortSg = 0, shortR = 0, shortMaxK = 0;
+  // f16.q8_gemv_long "<SG>x<R>:<MINK>" (2026-12-21, MN5 dense_down K 12288): plain GEMVs with K >= MINK on this shape
+  MTL::ComputePipelineState* gemvLong = nullptr;
+  uint32_t longSg = 0, longR = 0, longMinK = 0;
   MTL::ComputePipelineState* dequant = nullptr;
   MTL::ComputePipelineState* rms = nullptr;
   uint32_t sg = 8, r = 1;
@@ -2583,6 +2586,12 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
       st = Status::error("f16.q8_gemv_small: expected SGxR:MAXN, got " + v);
     const std::string fn = P + "gemv_ks_" + std::to_string(s->smallSg) + "x" + std::to_string(s->smallR) + gemvSuffix;
     if (st.isOk() && !(s->gemvSmall = pc.gpu->pipeline(fn))) st = Status::error("missing " + fn + " (f16.q8_gemv_small)");
+  }
+  if (std::string v = kernelSetting(pc, "f16.q8_gemv_long"); st.isOk() && !v.empty() && v != "0") {
+    if (std::sscanf(v.c_str(), "%ux%u:%u", &s->longSg, &s->longR, &s->longMinK) != 3)
+      st = Status::error("f16.q8_gemv_long: expected SGxR:MINK, got " + v);
+    const std::string fn = P + "gemv_ks_" + std::to_string(s->longSg) + "x" + std::to_string(s->longR) + gemvSuffix;
+    if (st.isOk() && !(s->gemvLong = pc.gpu->pipeline(fn))) st = Status::error("missing " + fn + " (f16.q8_gemv_long)");
   }
   if (std::string v = kernelSetting(pc, "f16.q8_gemv_short"); st.isOk() && !v.empty() && v != "0") {
     if (std::sscanf(v.c_str(), "%ux%u:%u", &s->shortSg, &s->shortR, &s->shortMaxK) != 3)
@@ -2911,6 +2920,10 @@ void encodeGemvQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, 
   const BufRef& rr = res ? *res : out;
   g.bind(5, static_cast<MTL::Buffer*>(rr.mtlBuffer), rr.offset);
   g.bindParams(6, p, sizeof p);
+  if (!swiglu && s.gemvLong && k >= s.longMinK) {
+    g.dispatchThreadgroups(s.gemvLong, (n + s.longR - 1) / s.longR, 1, 1, s.longSg * 32, 1, 1);
+    return;
+  }
   if (!swiglu && s.gemvShort && k <= s.shortMaxK) {
     g.dispatchThreadgroups(s.gemvShort, (n + s.shortR - 1) / s.shortR, 1, 1, s.shortSg * 32, 1, 1);
     return;

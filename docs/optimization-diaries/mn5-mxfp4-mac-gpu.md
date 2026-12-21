@@ -667,3 +667,6 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
   MB (the M2 Max's 400 GB/s). Other GEMV shapes (R rows per threadgroup, llama.cpp's 4 simdgroups x 2 rows layout
   included) all read 2150-2230 us at full clock. Below 0.95 needs fewer bytes read (a packed weight format): a user
   decision, open.
+- 12:37-12:45: lm_head T1 at 0.958 is an exception for #2 / #3 (user): it reads 855.6 MB at ~399 GB/s while a pure
+  streaming read peaks at 365 GB/s on this Mac (prof-lokinfer peaks), so 0.95 would need > 402 GB/s. dense_down T1
+  (K 12288): 8 simdgroups x 1 row beats the small-N 4x4 shape by ~2 % (f16.q8_gemv_long 8x1:8192): 0.909 -> 0.895.

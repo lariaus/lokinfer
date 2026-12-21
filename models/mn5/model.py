@@ -272,12 +272,14 @@ MN5_HY = "512x3072x1536:5:3,1024x3072x1536:12:2,512x3072x768:5:3,1024x3072x768:1
 # 67 GPRs, tail tiles on a (tiles_n, rows, S) grid 67; the one-kernel form carried both branches at 69 = 704 threads):
 # gdp_out 512 542.2 -> 533.8 us, 1024 1057.3 -> 1033.4, latent_up 512 281.4 -> 276.3 (vs MLX 0.890 / 0.900 / 0.910 ->
 # 0.877 / 0.880 / 0.892); serialized gdp_out 1024 1060 -> 1036, latent_up 512 304 -> 298.
+# f16.q8_gemv_long 8x1:8192 (12-21 13:00, both arm orders): the decode GEMV with K >= 8192 (dense_down, K 12288) on 8
+# simdgroups x 1 row instead of gemv_small's 4x4: 97.2 -> 95.2 / 97.6 -> 95.9 us (a 7-shape race: 8x1 first in both).
 MN5_OPTIONS = {"gpu.early_commit": 0, "f16.q8_tile_small": "64x32@512", "f16.q8_splitk": 1024,
                "f16.q8_splitk_small_n": 128, "f16.q80_sk_pf": 3, "f16.q8_splitk_smax": 6, "f16.q80_pt": 2, "f16.q80_pt32": 1,
                "f16.q80_gemv": "8x1s", "f16.q8_gemv_small": "4x4:8192", "f16.q80_sk_s": MN5_SK_S,
                "f16.q8_gemv_short": "2x4:768", "f16.q8_t64x32": "1024x3072x1536,1024x3072x768,512x3072x768",
                "f16.q8_overlap": 1, "f16.q8_splitk_direct": "768:512", "f16.q80_hy": MN5_HY,
-               "f16.q80_hy2": 1}
+               "f16.q80_hy2": 1, "f16.q8_gemv_long": "8x1:8192"}
 
 class Mn5:
     def __init__(self, cache_gb: float | None = None, capacity: int = 4096, options: dict | None = None,

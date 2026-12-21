@@ -417,6 +417,8 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.q80_gemv", "LOKINFER_F16_Q80_GEMV", "model", "Q8_0 decode GEMV shape <SG>x<R> (as f16.q8_gemv; default 8x1)"},
       {"f16.q8_gemv_short", "LOKINFER_F16_Q8_GEMV_SHORT", "model",
        "8-bit-family plain decode GEMVs with K <= MAXK on another shape: \"<SG>x<R>:<MAXK>\" (short-K projections; default off)"},
+      {"f16.q8_gemv_long", "LOKINFER_F16_Q8_GEMV_LONG", "model",
+       "8-bit-family plain decode GEMVs with K >= MINK on another shape: \"<SG>x<R>:<MINK>\" (default off)"},
       {"f16.q8_gemv_small", "LOKINFER_F16_Q8_GEMV_SMALL", "model",
        "8-bit-family decode GEMVs (q8 / q80 / k-quants ...) with N <= MAXN on another shape: \"<SG>x<R>:<MAXN>\" "
        "(small-N projections; default off)"},

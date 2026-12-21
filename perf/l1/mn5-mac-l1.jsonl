@@ -764,3 +764,6 @@
 {"cell": "dsa_attn", "t": 512, "ours_us": 5230.4270830063615, "llamacpp_us": 7933.32, "ratio": 0.6592986395363305, "time": "2026-12-21 12:09:36", "pressure": 0, "ref": "live"}
 {"cell": "dsa_attn", "t": 1024, "ours_us": 10764.916667540092, "llamacpp_us": 16052.41, "ratio": 0.6706106227999467, "time": "2026-12-21 12:10:21", "pressure": 1, "ref": "live"}
 {"cell": "lm_head", "t": 1, "ours_us": 2144.468751794193, "llamacpp_us": 2238.94, "ratio": 0.9578053685200107, "time": "2026-12-21 12:21:39", "pressure": 0, "ref": "live"}
+{"cell": "dense_down", "t": 1, "ours_us": 97.49731191644264, "llamacpp_us": 107.26, "ratio": 0.9089810918929949, "time": "2026-12-21 12:38:18", "pressure": 0, "ref": "live"}
+{"cell": "latent_down", "t": 512, "ours_us": 313.62500158138573, "llamacpp_us": 338.84, "ratio": 0.9255843512613202, "time": "2026-12-21 12:38:26", "pressure": 0, "ref": "live"}
+{"cell": "dense_down", "t": 1, "ours_us": 95.86155929061914, "llamacpp_us": 107.07, "ratio": 0.8953167020698529, "time": "2026-12-21 12:44:40", "pressure": 0, "ref": "live"}
