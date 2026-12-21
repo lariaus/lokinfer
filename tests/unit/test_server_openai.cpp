@@ -281,3 +281,30 @@ TEST_CASE("openai: ids", "[server][openai]") {
   CHECK(m["data"][1]["id"].asString() == "b");
   CHECK(m["data"][0]["object"].asString() == "model");
 }
+
+TEST_CASE("json: string decoding around bulk-copied runs", "[json][server]") {
+  using lk::json::parse;
+  auto one = [](std::string_view text) {
+    auto v = parse(text);
+    REQUIRE(v.isOk());
+    return v->asString();
+  };
+  CHECK(one(R"("")") == "");
+  CHECK(one(R"("plain text")") == "plain text");
+  CHECK(one(R"("a\"b\\c\/d\n\t\r\b\f")") == "a\"b\\c/d\n\t\r\b\f");
+  CHECK(one(R"("\n")") == "\n");
+  CHECK(one(R"("caf\u00e9 \ud83d\ude00 x")") == "caf\xC3\xA9 \xF0\x9F\x98\x80 x");
+  CHECK(one("\"caf\xC3\xA9 raw UTF-8\"") == "caf\xC3\xA9 raw UTF-8");
+  CHECK(one(R"("\ud800 lone")") == "\xEF\xBF\xBD lone");
+  const std::string big(100000, 'x');
+  CHECK(one("\"" + big + "\\\"" + big + "\"") == big + "\"" + big);
+  CHECK_FALSE(parse("\"abc").isOk());               // unterminated after a run
+  CHECK_FALSE(parse("\"ab\\").isOk());              // unterminated after an escape
+  CHECK_FALSE(parse("\"a\x01b\"").isOk());          // control character inside a run
+  CHECK_FALSE(parse("\"a\\qb\"").isOk());           // bad escape
+  auto obj = parse(R"({"k\"ey":"v","n":[1,"two",{"x":"y"}]})");
+  REQUIRE(obj.isOk());
+  CHECK((*obj)["k\"ey"].asString() == "v");
+  CHECK((*obj)["n"][1].asString() == "two");
+  CHECK((*obj)["n"][2]["x"].asString() == "y");
+}

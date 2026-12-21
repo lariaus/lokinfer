@@ -13,6 +13,10 @@
 //       the OS floor of the same path without HTTP: a producer thread stamps an event and wakes a writer thread
 //       (mutex + condition variable), which send()s a ~200 B SSE line on a loopback TCP socket; a blocking reader
 //       stamps recv(). Same split as above. --direct 1: the producer send()s itself (no thread handoff).
+//   lokinfer-server-bench parse [--kb 400] [--runs 50]
+//       in-process request cost on a synthetic coding-agent conversation of ~KB kilobytes (system prompt, 7 tools,
+//       turns of read / edit / bash tool calls with code-file results: escapes, quotes, some UTF-8): json::parse,
+//       parseChatRequest (incl. message normalization), and the mock model's render + byte tokenize. Median ms.
 //   lokinfer-server-bench cancel  --port P [--runs 20] [--after 5]
 //       closes the connection after N content events; reads /lk/stats: close -> cancel flag set (HTTP thread) and
 //       close -> engine stopped
@@ -35,6 +39,8 @@
 #include <thread>
 #include <vector>
 
+#include "lokinfer/server/mock.h"
+#include "lokinfer/server/openai.h"
 #include "lokinfer/text/json.h"
 #include "lokinfer/text/pipeline.h"
 
@@ -244,6 +250,79 @@ int floorMode(int tokens, int paceUs, bool direct) {
   return 0;
 }
 
+// A synthetic coding-agent request body of about `kb` KB (see the header).
+std::string agentBody(size_t kb) {
+  auto esc = [](const std::string& t) {
+    std::string o;
+    lk::text::jsonEscapeAppend(t, o);
+    return o;
+  };
+  std::string code;
+  for (int i = 0; i < 120; ++i)
+    code += "    if (x[" + std::to_string(i) + "] != \"caf\xC3\xA9\\t\") {\n\treturn compute(a, b) + 0x" +
+            std::to_string(i * 7) + "; // \xE2\x9C\x93 check\n    }\n";
+  std::string sys = "You are a coding agent. ";
+  for (int i = 0; i < 60; ++i) sys += "Rule " + std::to_string(i) + ": keep edits small, run the tests, explain briefly. ";
+  std::string tools = "[";
+  const char* names[] = {"read", "write", "edit", "bash", "grep", "find", "ls"};
+  for (int i = 0; i < 7; ++i) {
+    if (i) tools += ",";
+    tools += std::string("{\"type\":\"function\",\"function\":{\"name\":\"") + names[i] +
+             "\",\"description\":\"Tool " + names[i] + " for files and commands in the workspace.\",\"parameters\":"
+             "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"File path\"},"
+             "\"edits\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"oldText\":"
+             "{\"type\":\"string\"},\"newText\":{\"type\":\"string\"}},\"required\":[\"oldText\",\"newText\"]}},"
+             "\"limit\":{\"type\":\"integer\"}},\"required\":[\"path\"]}}}";
+  }
+  tools += "]";
+  std::string msgs = "[{\"role\":\"system\",\"content\":\"" + esc(sys) + "\"},{\"role\":\"user\",\"content\":\"" +
+                     esc("Fix the failing test in src/app.cpp and run the suite.") + "\"}";
+  for (int t = 0; msgs.size() < kb * 1024; ++t) {
+    const std::string id = "call_" + std::to_string(100000 + t);
+    const std::string args = "{\"path\":\"src/file" + std::to_string(t) + ".cpp\"}";
+    msgs += ",{\"role\":\"assistant\",\"content\":\"Reading file " + std::to_string(t) +
+            ".\",\"tool_calls\":[{\"id\":\"" + id + "\",\"type\":\"function\",\"function\":{\"name\":\"read\","
+            "\"arguments\":\"" + esc(args) + "\"}}]}";
+    msgs += ",{\"role\":\"tool\",\"tool_call_id\":\"" + id + "\",\"content\":\"" + esc(code) + "\"}";
+  }
+  msgs += "]";
+  return "{\"model\":\"m\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"max_tokens\":4096,"
+         "\"tools\":" + tools + ",\"messages\":" + msgs + "}";
+}
+
+double medianMs(std::vector<double> v) {
+  std::sort(v.begin(), v.end());
+  return v.empty() ? -1 : v[v.size() / 2];
+}
+
+int parseMode(int kb, int runs) {
+  const std::string body = agentBody(static_cast<size_t>(kb));
+  auto script = lk::json::parse(R"({"ctx_size":1000000,"rules":[{"match":{"contains":""},"reply":{"content":"ok"}}]})");
+  auto model = lk::server::makeMockModel(*script);
+  if (!model.isOk()) return std::fprintf(stderr, "mock: %s\n", model.status().message().c_str()), 1;
+  std::vector<double> tParse, tReq, tRender;
+  size_t ids = 0;
+  for (int r = 0; r < runs; ++r) {
+    const uint64_t t0 = nowNs();
+    auto v = lk::json::parse(body);
+    const uint64_t t1 = nowNs();
+    lk::server::ChatRequest cr;
+    if (!v.isOk() || lk::server::parseChatRequest(*v, cr)) return std::fprintf(stderr, "bad body\n"), 1;
+    const uint64_t t2 = nowNs();
+    auto rid = (*model)->renderIds(cr.messages, cr.tools, cr.templateKwargs);
+    const uint64_t t3 = nowNs();
+    if (!rid.isOk()) return std::fprintf(stderr, "render: %s\n", rid.status().message().c_str()), 1;
+    ids = rid->size();
+    tParse.push_back(static_cast<double>(t1 - t0) / 1e6);
+    tReq.push_back(static_cast<double>(t2 - t1) / 1e6);
+    tRender.push_back(static_cast<double>(t3 - t2) / 1e6);
+  }
+  std::printf("{\"mode\":\"parse\",\"body_bytes\":%zu,\"runs\":%d,\"json_parse_ms\":%.3f,\"chat_request_ms\":%.3f,"
+              "\"mock_render_tokenize_ms\":%.3f,\"mock_ids\":%zu}\n",
+              body.size(), runs, medianMs(tParse), medianMs(tReq), medianMs(tRender), ids);
+  return 0;
+}
+
 int argInt(int argc, char** argv, const char* name, int def) {
   for (int i = 2; i + 1 < argc; ++i)
     if (std::strcmp(argv[i], name) == 0) return std::atoi(argv[i + 1]);
@@ -267,6 +346,7 @@ int main(int argc, char** argv) {
   const int runs = argInt(argc, argv, "--runs", mode == "cancel" ? 20 : 5);
   const std::string prompt = argStr(argc, argv, "--prompt", "long");
 
+  if (mode == "parse") return parseMode(argInt(argc, argv, "--kb", 400), argInt(argc, argv, "--runs", 50));
   if (mode == "floor")
     return floorMode(argInt(argc, argv, "--tokens", 2000), argInt(argc, argv, "--pace-us", 1000),
                      argInt(argc, argv, "--direct", 0) != 0);

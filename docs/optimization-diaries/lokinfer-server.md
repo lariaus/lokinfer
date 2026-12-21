@@ -117,3 +117,10 @@ coding agent sees no server overhead. Research and design: docs/impl-notes/lokin
   in the same minutes was 52-74. Lesson (again): alternate floor and server back to back, compare per pair.
 - Alternated: server - floor = +0..+8 us at 1 ms, -6..+6 at 10 ms; the 10 ms floor itself is ~70 us (idle reader
   wake-up). Watcher 2 ms vs 50 ms: no difference. Our side: 0 allocations per token; cpp-httplib 2 per write.
+
+## 2026-12-21 · S3.3 large request parse (15:50-15:56)
+- Research: JSON DOM parser throughput comparisons (nlohmann 3.13 post, simdjson / RapidJSON / nlohmann battle,
+  neojson release): std::map DOMs run at tens to hundreds of MB/s, SIMD parsers 1-2.5 GB/s.
+- `lokinfer-server-bench parse`: 413 KB agent body: json::parse 1.27 ms, request mapping 0.11 ms (target 2 ms met).
+- Cheap win: bulk-append plain runs in `Parser::str`: parse 0.47 ms. New JSON string test; [text] [server] [json]
+  suites green (55 cases).

@@ -59,6 +59,24 @@ Results (M2 Max, the GPU benchmark running in the other checkout; the floor and 
   samples; the busiest user-space frame is the JSON writer (8 samples); `sendto` 236, `poll` 192. The per-request
   latency is wake-ups and syscalls, not code: hot request -> first byte p50 23 us, request -> role chunk p50 54 us.
 
+## Large request parse (target: 400 KB body <= 2 ms)
+
+Tool: `lokinfer-server-bench parse --kb 400` (in process, median of 30): a synthetic coding-agent conversation of
+422,619 bytes: a 4 KB system prompt, 7 tool schemas, 46 turns of `read` tool calls whose results are a 9 KB code file
+each (escaped quotes, tabs, newlines, raw and `\u`-free UTF-8).
+
+| step | before | after |
+|---|---|---|
+| `lk::json::parse` | 1.27 ms (330 MB/s) | 0.47 ms (~900 MB/s), 0.64 in a noisy run |
+| `parseChatRequest` (incl. message normalization) | 0.11 ms | 0.08 ms |
+| total parse | 1.38 ms | **0.55 ms** (target 2 ms: met) |
+
+- Change: `Parser::str` appends each run of plain bytes (no quote, backslash or control byte) with one `append`
+  instead of a per-character `+=`; escapes and errors unchanged. New Catch2 case "json: string decoding around
+  bulk-copied runs" (escapes between long runs, surrogates, lone surrogate, the error cases inside / after a run).
+- A `std::map` DOM is fine at this size; simdjson / yyjson-class parsers (1-2.5 GB/s) would save ~0.3 ms per
+  request at 400 KB, below the noise of a turn: not worth a dependency.
+
 ## Sources
 
 - llama.cpp streaming tool calls + partial-output salvage: https://github.com/ggml-org/llama.cpp/pull/12379
@@ -67,3 +85,5 @@ Results (M2 Max, the GPU benchmark running in the other checkout; the floor and 
 - Ollama empty / cut-off tool calls at the token cap: https://baeseokjae.github.io/posts/ollama-empty-tool-call-token-cap-2026/
 - Allocation counting by replacing `operator new` (the approach of e.g. https://github.com/coderloganli/shardkv/pull/6
   and https://github.com/Sendspin/sendspin-cpp/pull/225); `sample(1)` man page (macOS).
+- JSON parser throughput references: https://krabarena.com/battles/nlohmann-json-vs-rapidjson-vs-simdjson-for-c-json-parsing-under-real-workloads,
+  https://json.nlohmann.me/home/blog/how_3_13_0_got_faster/, https://github.com/fox1245/neojson/releases/tag/v0.1.0
