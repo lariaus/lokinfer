@@ -207,6 +207,21 @@ rounds, identical requests; Python driver, pf_read on. GPU busy / idle from Meta
 | State save, multiturn | 2.2 ms | 0 (KV stays) | theirs (negligible) |
 | TPOT total | 66.4 ms | 117.8 ms | ours (0.56x) |
 
+C++ driver (MN5 L3.8, moe_stream runner; 2026-12-21 22:50, 2 rounds, same session; same tokens as the Python driver):
+
+| Component | C++ driver | Python driver | llama.cpp | Note |
+|---|---|---|---|---|
+| Load | 1.46 s (0.50 s with the files in the page cache) | 7.06 s | 3.13 s | now ours: constants alias the memory-mapped fold files, the pool is not zero-filled |
+| Render + tokenize | 1.3 ms | 0.24 ms | 1.2 ms | negligible (the C++ template + tokenizer) |
+| KV reset | 0 | 4-5 ms | 0 | the state is never re-zeroed (the kernels reset at position 0) |
+| TTFT answer-long cold | 4470 / 4499 ms | 4673 ms | 5545 ms | prefill expert wait 3.5 s = 80 % |
+| Multiturn-warm TTFT | 2151 / 2159 ms | 2149 ms | 2245 ms | 1169 rows reused via the [/INST] snapshot |
+| Carry-over (2nd prompt) | -5.5 % | -15 % | -8 % | to check: fewer host-level loads in R3 (495) |
+| Cache bookkeeping / token | 0.5 ms | 2.2 ms | inside its call | |
+| Decode graph calls / token (57 synchronous calls) | 50-52 ms | ~47 ms | — | GPU ~38 ms + ~12 ms of submit / wake: the next lever (fewer submits) |
+| Exposed expert wait / token | 17-20 ms | 15.3 ms | — | |
+| TPOT | 68.0-73.0 ms (gate runs 61.7-64.4) | 66.4 ms | 117.8 ms | noisy: alternated Python vs C++ A/B running |
+
 Gotcha: llama_decode is asynchronous, so a timer around llama_sampler_sample also catches the GPU wait (8 ms / token
 looked like "sampling"); call llama_synchronize first and time it separately.
 

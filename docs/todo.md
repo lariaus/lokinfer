@@ -61,6 +61,12 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             (Python 2.2); 2nd request same tokens (state never re-zeroed: correct).
       - [~] 6 component table with the C++ engine (bench/models/mn5_components.py C++ arm).
       - [ ] 7 the fixes in the C++ cache (pf_votes, copier threads, rank-gated SSD prefetch) under the rule.
+            Search online first (done 22:48): SPICE (arXiv 2608.21240: gate on the predicted set's probability mass,
+            adaptive depth), SpecMD (2602.03921: score-based prefetch uses bandwidth better), MoE-CORE (2610.01950:
+            bounded transfer of the top-ranked experts), Ferry (2612.14885: rank-prioritized), Fate (2502.12224:
+            shallow layers predict worst). Plan: pf_votes 3 for multi-row prefetches (sweep knee: 2 / 3 / 5 / 8 =
+            26.17 / 25.63 / 25.29 / 25.16 GB); SSD prefetch only ranks < k or until cumulative weight >= tau (host
+            prefetches always); copier threads for demotions.
       - [ ] 8 GPU-side slot table / fewer submits.
 - [~] 2. Fix the 4 stages the user picked (from the component table). RULE (user): "the goal isn't to fix them at all
       costs. I fix only can be accepted if it doesn't affect negatively something else" (gate: TTFT, TPOT, multiturn,
@@ -736,7 +742,7 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
 ## lokinfer-server: OpenAI-compatible server for pi, Mac (SRV) (user, 2026-12-21 14:27; separate from MN5, run by
 ## background agents; C++ chosen by the user 15:01; worktree ~/i/lokinfer-server, branch server)
 
-- [ ] SRV.1 lokinfer-serve (user GO 14:27; parallel to MN5, run by background agents): OpenAI-compatible server so
+- [x] SRV.1 lokinfer-serve (DONE 2026-12-21 22:47, merged to main 0ed166d; user GO 14:27; parallel to MN5, run by background agents): OpenAI-compatible server so
       the pi coding agent runs on lokinfer; model-agnostic over the C++ text pipeline (per-family tool-call parsers; no
       Python-pipeline adapter: MN5 joins after its C++ driver, L3.8). Mac only. Testing throughout. Phases (user):
       - [x] S1 huge research phase -> docs/impl-notes/lokinfer-serve-research.md (OpenAI surface pi 0.73.1 needs,
@@ -811,6 +817,13 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             Search online first: Gemma 4 function-calling format (chat template tool blocks), llama.cpp gemma tool
             parser (common/chat.cpp), mlx-lm tool parsing.
       - [-] S7 DROPPED by the user 22:08 (finalize + merge server -> main instead, MN5 continues on top; 22:11 user: the agent writes / updates ALL docs in detail first: user guide, architecture, perf + tests, README, port details doc, notes, diary, gotchas). Was: optimize; compare (21:59 agent started; 22:05 user: "Forget 2 clients, there wont be 2 clients" -> single client; 22:06 user: S7 is to speed up the SHARED stack on the smaller Gemma so MN5 gains later -> scope: server path, template / tokenizer / prefix cache, sampling + detok, runtime encode / submit / wait, C++ Session / runner; NO Gemma-only kernels; step 1 = component table vs llama-server, reported before any change).
+      - [x] 22:47 FINALIZED + MERGED to main (0ed166d; branch server at 49f5fdf, privacy grep clean): docs/server.md (user
+            guide, benches, results S2-S6, tests) + docs/server-architecture.md + "Serving: lokinfer-server" in the
+            details doc; unit 148 (+2 skip), server 43, lit 30, pytest kernels 18128 passed, the rest green (parallel
+            flakes rerun green), real-model gates 1B 13/13 (+1 skip), 26B 14/14. Open (agent): sampled decode
+            (temperature > 0 = pi's default) is unpipelined with CPU sampling over 262k logits (unmeasured; matters for
+            MN5 via pi too); presence / frequency penalties parsed but not applied; Gemma 4 empty turn after a tool
+            response (template gap). README lines proposed by the agent (README not edited: user's file).
       Installed: pi 0.73.1 (nvm Node 22 bin), no ~/.pi/agent/models.json yet.
 
 ## Gemma 4 26B-A4B QAT UD-Q4_K_XL GGUF port, Mac GPU (G26) (user, 2026-12-19 07:00)

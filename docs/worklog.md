@@ -3467,3 +3467,4 @@ Night (phone back, autonomous):
 - 2026-12-21 22:28 MN5 Fix B: pf_votes 3 round 1 prefill SSD -8 %, TTFT -8.3 %, same tokens; sweep queued. copy_pool 4 noise-level. (A/B queue)
 - 2026-12-21 22:35 MN5 A/B round 2 (slow round): pf_votes 3 passes the rule (TTFT -8.3 / -2.1 %, TPOT flat, prefill bytes -8 %); copy_pool 4 noisy (+0.6 / -12.2 % TTFT) -> C++. C++ load 1.4 s (Python 7.06, llama.cpp 3.13); gate run 1 found a pool-shape bug (page-rounded size), fixed, re-queued.
 - 2026-12-21 22:44 MN5 L3.8 C++ driver gate PASSED (same tokens as Python, b50925f on mn5-cpp): load 1.4 s, TPOT 64.4 vs 68.7 Python; Fix A done in C++; pf_votes sweep 2/3/5 = 26.17/25.63/25.29 GB prefill. (~2 h incl. build/export)
+- 2026-12-21 22:47 SRV: server branch finalized by the agent (docs + suites green) and merged into main (0ed166d); MN5 continues on top. pf_votes sweep done (3 = knee).
