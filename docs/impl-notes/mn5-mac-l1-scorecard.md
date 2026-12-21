@@ -3,7 +3,9 @@
 ## Status: each cell vs its fastest reference (the one L1 number; `bench/models/mn5_l1_summary.py`)
 
 Goals (user, 2026-12-21), per cell vs its fastest reference: **#1 beat every kernel (< 1.00): 64 / 64; #2 >= 5 %
-faster (<= 0.95): 63 / 64; #3 >= 10 % faster (<= 0.90): 58 / 64.** (09:40)
+faster (<= 0.95): 63 / 64; #3 >= 10 % faster (<= 0.90): 58 / 64.** (10:15)
+
+10:15: latent_up 512 on the DP + split-K hybrid (512x3072x768:5:3): 0.921 -> 0.909 vs MLX (still a #3 miss).
 
 09:40: the aligned 64x32 tiles on the lean loop too (f16.q80_pt32, 45 GPRs): latent_down 512 vs llama.cpp 0.986 ->
 0.929 (passes #2), latent_up 512 / 1024 vs MLX 0.942 / 0.926 -> 0.921 / 0.904; latent_down 1024 re-recorded 0.900

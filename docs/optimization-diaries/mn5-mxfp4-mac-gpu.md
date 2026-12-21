@@ -580,3 +580,21 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
   in both harnesses, both orders (the 192 / 128 64x64 tiles still beat 384 / 256 narrower ones).
 - Recorded (09:40): L1 #1 64, #2 63, #3 58 / 64. Left: lm_head T 1 0.968 (#2), latent_down 512 0.929 / 1024 0.900
   (llama.cpp), latent_up 512 / 1024 0.921 / 0.904 (MLX), idx_qb 1024 0.917 (llama.cpp).
+- Not built further: (a) a split-K partials ring (per-call regions of a dedicated buffer, a forced barrier on wrap) so
+  independent split calls could declare the arena scratch idle: each split call still barriers before its reduce, so
+  a sibling's GEMM overlaps only the previous reduce (est. latent_down 512 ~280 us vs direct 260 on the MLX cell);
+  (b) the 64x64 lean tile without the A register prefetch: 67 -> 65 GPRs only (the peak is the MMA phase:
+  accumulators + fragments), still 768 threads -> no occupancy step, reverted unraced. latent_up on 64x64 lean tiles
+  instead of 64x32: +1 % (both orders), 64x32 kept.
+- Research pass 2 (agent 09:58; WWDC22 10159 "threadgroups are uniformly distributed to the GPU cores", Rosenzweig's
+  AGX notes, Colfax persistent-kernel / Stream-K tutorial, CUTLASS sliced-K): per-core imbalance of the few-wave cells
+  (192 tiles = 6.4 per core, worst 7; 128 = 4.27, worst 5); levers: measure the dispatch quantum, 64x32 at 9 tiles per
+  core for N 512, a persistent K-768 kernel overlapping the next tile's prologue, a 2-contributor Stream-K tail,
+  largest-first mixed tiles. In-threadgroup (sliced) split-K rejected by arithmetic (second wave).
+- Measured instead of guessed: compute occupancy (gpu-counters) dsa 1024 21.8 % at 71 GPRs -> 23.8 % at 67 (F32 84.8
+  -> 88.4 %, ALU 90.5 -> 94.1); the 64x32 lean tile (45 GPRs, 8 tiles by registers) reads 23.5 % = ~24 simdgroups:
+  capped by threadgroup memory too (7.7 KB per tile), at the ALU's saturation point. Per-tile fixed cost of the 64x32
+  tile: t(K 1536) 560.3 us vs t(K 768) 285.0 at 512 x 3072 -> ~9.7 us (3.4 %) -> a persistent kernel recovers <= 3 %
+  and both K read 0.92 vs MLX: the gap is the 64x32 tile's efficiency at N 3072, not its prologue.
+- Hybrid on latent_up 512 (now that the hybrid runs the lean tiles): 5:3 284.9 -> 281.5 us (0.920 -> 0.909), residual
+  variant 297.2 -> 293.1, both orders; 6:2 / 4:2 lost, 5:4 a tie; 1024 no F:S won. Added to MN5_HY; recorded 0.909.
