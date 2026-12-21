@@ -3326,3 +3326,8 @@ Night (phone back, autonomous):
 - 05:54-05:57 rotated-round sweeps (ab_arms_rounds.py, 4 rounds): dsa_q|k|v|idx_k 512 current 0.924 / S2 0.923 /
   S3 0.920 (ours 1679 / 1679 / 1710 us: tie); latent_down 1024 current 0.960 / S3 0.970 / S4 1.002 / S6 0.970 (ours
   590 / 589 / 598 / 589 us). No change; both shapes sit at the MMA ceiling (see 05:45).
+- 06:01-06:04 wave-fill check of the last researched idea (48-wide tiles, MFA occupancy rule): 64x48 fills worse than
+  64x64 on latent_up / gdp_out 512 (71 vs 80 % of the last wave) and does not divide N 4736 / 4096: dropped unbuilt.
+  64x32 unsplit tiles (f16.q8_t64x32) on dsa_q|k|v|idx_k / shexp_up+relu2c 512 (better wave fill on paper), 4
+  rotated rounds: dsa 0.924 = 0.925 (same time: the aligned 64x64 path keeps the shape), shexp_up 0.923 -> 0.960
+  (separate activation pass). No change.
