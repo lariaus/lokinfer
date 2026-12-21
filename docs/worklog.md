@@ -3363,3 +3363,7 @@ Night (phone back, autonomous):
   Pipeline.close (18 -> 2.7 GB). Slow tests: reuse logits = full prefill, chat CLI 3 turns (cached 0 / 42 / 50);
   17 passed. Found: an in-process model + the spawned CLI's model = 2x TPOT (fixed by close; standalone chat TPOT =
   decode 67 ms). /regen first failed (needed >= 1 new token): fixed by storing the prompt-end logits.
+- 06:49-06:54 MN5.18 E2E correctness: pipeline greedy O1 parametrized over short / medium / long (35 / 64, 29 / 48,
+  32 / 32, all legal); fault injection: stale-token loop fails O1 at step 2; pos + 64 passes O1 but fails the
+  teacher-forced RMS gates (measured median 0.125 / max 1.62 vs 0.017 / 0.21); pos + 1 is within f16 noise on this
+  hybrid model (median 0.010) -> recorded in docs/correctness-testing.md. MN5.18 DONE.

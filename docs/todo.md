@@ -422,8 +422,11 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       50 / 50 (TTFT 12 ms); reuse logits = full prefill (RMS < 0.25, same argmax). Mn5.close() frees 18 -> 2.7 GB (never
       two copies when a CLI test spawns its own model). Remaining in MN5.17: the E2E dashboard entries = L3 records:
       wait for the L1 gate (user).
-- [ ] MN5.18 E2E correctness: lokinfer greedy vs llama.cpp greedy vs goldens on the golden prompts
+- [x] MN5.18 E2E correctness: lokinfer greedy vs llama.cpp greedy vs goldens on the golden prompts
       Search online first: docs/correctness-testing.md E2E section.
+      06:53: DONE. Pipeline O1 on short / medium / long: 35 / 64, 29 / 48, 32 / 32, each first difference legal. Gates
+      shown to fail: stale-token loop (O1, step 2); decode pos + 64 (teacher-forced RMS 0.125 / 1.62 > 0.08 / 0.6).
+      pos + 1 is inside f16 noise on this hybrid model (recorded in docs/correctness-testing.md).
 - [ ] MN5.19 results.html entries + homepage shapes (L2 / L3 records vs the fastest reference)
       Search online first: docs/how-to-port-transformer-model-details.md results section.
 - [ ] MN5.20 beat every reference on every case (L1 -> L2 -> L3), then keep optimizing against ourselves (steps 14-15)

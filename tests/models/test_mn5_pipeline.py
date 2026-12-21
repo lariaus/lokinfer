@@ -75,11 +75,15 @@ def test_split_reasoning():
 
 
 @pytest.mark.slow
-def test_greedy_short_vs_llamacpp(pipe):
+@pytest.mark.parametrize("case", ["short", "medium", "long"])
+def test_greedy_vs_llamacpp(pipe, case):
+    """docs/correctness-testing.md O1 through the whole pipeline (MN5.18): free-running greedy on each golden prompt
+    (long crosses the 2048-key DSA top-k edge) = llama.cpp's greedy until a first difference that sits at a float64
+    near-tie or takes the float64 argmax; the teacher-forced rest is tests/models/test_mn5.py."""
     from models.mn5 import fold
     if not (fold.ROOT / "DONE").exists():
         pytest.skip("no MN5 fold (python -m models.mn5.fold)")
-    g = _golden("short")
+    g = _golden(case)
     ref, f64, margin = g["tokens"].tolist(), g["g_true_argmax"], g["g_true_margin"]
     streamed = []
     r = pipe.generate(prompt_ids=g["prompt"].tolist(), max_new=len(ref), ignore_eos=True, on_text=streamed.append)

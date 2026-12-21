@@ -217,6 +217,19 @@ first run (method: docs/how-to-port-transformer-model-details.md "General guidel
 - GPU memory: the working-set check finishes open / in-flight GPU work before refusing an allocation (a dropped
   graph's buffers were held while a command buffer stayed open); `tests/python/test_gpu_working_set.py`.
 
+### Mistral 5 Nano E2E (MN5.18, 2026-12-21)
+
+- O1 through the whole pipeline (`tests/models/test_mn5_pipeline.py::test_greedy_vs_llamacpp`): free-running greedy
+  on the three golden prompts = llama.cpp's greedy until a first difference at a float64 near-tie (MN5's NEAR_TIE 0.3,
+  calibrated in tests/models/test_mn5.py) or onto the float64 argmax: short 35 / 64, medium 29 / 48, long 32 / 32.
+  The teacher-forced rest (logit RMS, routing agreement) is `test_mn5_teacher_forced`. Warm == cold: the chat reuse
+  paths (continue, snapshot restore) give the full-prefill logits within the clean-row bound and the same argmax.
+- Gates shown to fail: a decode loop feeding the previous token fails O1 at step 2 (f64 margin 3.3). Decode positions
+  shifted by 64 pass O1 (the tokens survive), but the teacher-forced gates catch them: decode-row logit RMS vs f64
+  median 0.125 / max 1.62 against 0.017 / 0.21 correct (limits 0.08 / 0.6). **A +1 position shift is undetectable on
+  this model** (median 0.010, inside f16 noise): 36 of 40 layers are GDP (no positions) and DSA's RoPE barely moves at
+  a one-step shift, so the classic `pos+1` fault is no gate test for hybrid recurrent models. Use +64 or a stale token.
+
 ## Process isolation and phone transfers (2026-11-30)
 
 - `@pytest.mark.own_process`: tests that need (nearly) the whole GPU working set (the 8-bit 8B graphs: 24.6 GB of the
