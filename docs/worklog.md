@@ -3294,3 +3294,12 @@ Night (phone back, autonomous):
 - 04:46-04:49 MN5.13 K-slice re-probe on the cells with MLX headroom: gdp_out 512 S 1-4 (0.945-0.974; default 0.945),
   idx_qb 512 S 4-8 (0.902-0.952 at noise; default 0.913), latent_up 512 S 2-3 (1.00; default 0.970): no change.
   Scorecard: per-cell fraction of the ALU peak, ours vs MLX (ours 70-84 %, MLX 64-78 %).
+- 04:49-05:35 MN5.13 T 1 losers vs llama.cpp (idx_qb 1.57, latent_down 1.15, stable over 3 processes). GEMV shape
+  probes (1x8, and a new bit-identical 1x4 / 1x8 replaying the 4x4s K split, f16.q8_gemv_tiny) looked like 12.2 ->
+  6.9-7.6 us, but plain 1x8 re-rolled a route in the model test (short case RMS 0.75 > 0.6) and the bit-identical
+  ones were bimodal. prof-lokinfer power: the L1 tool's 64-repeat cap left the GPU idle between calls (979 MHz vs
+  1327 for llama.cpp's own export, run under the monitor: 197 ops in 263 s, idx_qb 7.41 us). Cap raised to 1024
+  (~4 ms of GPU work per call): the unchanged 4x4s reads idx_qb 4.5 / latent_down 5.3 us; the variants lost there and
+  were reverted. T 1 row re-recorded (20 cells, perf/l1/mn5-mac-l1.jsonl): idx_qb 0.577, latent_down 0.571; the 8
+  rows recorded with the trial tier are marked excluded. Tests: MN5 kernels 80 passed, GEMV / quant kernels 7870 passed
+  (6.5 min), model test 3/3 (with the bit-identical tier); new test_gemm_q80_decode_mn5_options kept (plain 4x4s).

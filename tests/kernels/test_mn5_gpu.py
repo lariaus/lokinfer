@@ -438,3 +438,22 @@ def test_gemm_relu2c_q80_opt(m, n):
     ref = torch.clamp(16 * torch.tanh(y / 16), min=0) ** 2
     got = run(F.gemm_relu2c_q80_opt_f16_gpu)
     check_f16(got, ref, extra=2.0 ** -20 * np.abs(ref.numpy()), what="gemm_relu2c")
+
+
+@pytest.mark.parametrize("n", [512, 768, 3072])
+def test_gemm_q80_decode_mn5_options(n):
+    """Decode GEMV (1 row) under the model's options (the 4x4s small-N shape, f16.q8_gemv_small) against a float64
+    product of the dequantized Q8_0 weights."""
+    import lokinfer as lk
+    from models.mn5.model import MN5_OPTIONS
+    r = rng(n)
+    k = 3072
+    x = h16(r, 1, k)
+    q = r.integers(-127, 128, (n, k)).astype(np.int8)
+    s = (np.abs(r.standard_normal((n, k // 32))) * 0.02).astype(np.float16)
+    types = [lk.TensorType(lk.f16, [1, k]), lk.TensorType(lk.i8, [n, k]), lk.TensorType(lk.f16, [n, k // 32])]
+    g = lambda x_, q_, s_: lk.ops.to_cpu(F.gemm_q80_opt_f16_gpu(*(lk.ops.to_gpu(v) for v in (x_, q_, s_))))  # noqa: E731
+    got = lk.compile(g, input_types=types, options=dict(MN5_OPTIONS))(x, q, s).numpy()
+    w = q.astype(np.float64) * np.repeat(s.astype(np.float64), 32, axis=1)
+    ref = torch.from_numpy(x.astype(np.float64) @ w.T)
+    check_f16(got, ref, what=f"q80 decode n={n}")

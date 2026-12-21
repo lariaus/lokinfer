@@ -370,3 +370,23 @@ bit-identical on all 6 shapes. Raced on the 7 MLX loser cells at 512 / 1024 in o
 anywhere (latent_down 512 299.8 vs 299.8 us), noise up to +5 %. The F32 share is the MMA's f32 accumulate. 16 dequant
 ops per thread per K step are small next to 64 MMAs. Lesson: on an ALU-bound MMA loop, count the MMA's own f32
 work before blaming the dequant.
+
+### 12-21 05:35 the Level 1 T 1 "losers" were the harness idling the GPU
+
+The Level 1 table vs llama.cpp still had two T 1 losers that stayed put across 3 processes: idx_qb (N 512) 12.2 vs
+7.8 us and latent_down (N 768) 10.7 vs 9.3. I first blamed the GEMV shape. With 64 serialized repeats per call, one
+simdgroup x 8 / x 4 rows read 6.9-7.6 us against 12.2 for the model's 4x4s. That route went wrong twice:
+- a plain 1x8 changed the summation order and re-rolled one route of the model test's short case (RMS gate);
+- a bit-identical 1x4 / 1x8 replaying the 4x4s K split was bimodal (6.2-12.3 us), and with the tool's own 1 s / 2 s
+  window every variant, the old one included, read ~12.2 us.
+prof-lokinfer power settled it. In the 2 s window the GPU ran at 979 MHz (5 W), in short bursts at 1260. llama.cpp's
+own export, run under the same monitor, held 1327 MHz and timed idx_qb at 7.41 us over 139264 back-to-back runs.
+Our tool capped repeats at 64: ~0.4 ms of GPU work per call, then a sync and Python overhead. The GPU idled between
+calls and the governor clocked it down. With ~4 ms per call (cap 1024), the unchanged 4x4s reads idx_qb 4.3-4.6 us
+and latent_down 4.9-5.5. The 1-simdgroup variants read 6.2-8.8 there, so they lost and were dropped. The T 1 row
+re-recorded with the fixed tool: idx_qb 0.577, latent_down 0.571, latent_up 0.376, every T 1 cell won except two
+DRAM-bound ones whose rows were not re-recorded (the GPU was at ~910 MHz from heat by then, the flag still 0).
+Lessons:
+- A per-op timer must keep the GPU as busy as the reference does: compare duty cycles, not only the warm-up.
+- Before changing a kernel for a loser that only one tool shows, measure the clock under that tool.
+- Earlier "bimodal T 1 cells" were the same effect.

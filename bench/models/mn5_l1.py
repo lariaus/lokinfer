@@ -139,7 +139,10 @@ def time_ours(fn, args, reps: int, runs: int = 9, mut=()) -> float:
 
 
 def reps_for(est_us: float) -> int:
-    return int(min(64, max(2, 4000 / max(est_us, 1.0))))
+    """~4 ms of GPU work per call. 2026-12-21: the old cap of 64 left decode cells at ~0.4 ms per call; the GPU then
+    idled between calls (sync + Python), the governor dropped it to ~980 MHz (prof-lokinfer power) and every T 1 cell
+    read 1.6-2x slow (idx_qb 12.2 vs 4.3 us). test-backend-ops runs ~1 s of back-to-back repeats per op at ~1330 MHz."""
+    return int(min(1024, max(2, 4000 / max(est_us, 1.0))))
 
 
 # --- cells: name -> (ours(t) -> us, theirs(t) -> us) -------------------------------------------------------------------

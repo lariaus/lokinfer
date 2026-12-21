@@ -5295,6 +5295,11 @@ the measured ceilings. What the Llama 3 port learned the hard way:
     thermal pressure 1-2 (GPU ~1000 MHz busy) within minutes of a full-table run, and rows recorded while the flag
     still read 0 were already 1.3-1.4x slow: record the pressure per row, check the clock (prof-lokinfer power) before
     a record, and trust interleaved A/Bs over ratios to an export taken on a cool machine.
+38. **A per-op timer must keep the GPU busy, or decode cells lose to the clock governor (2026-12-21, MN5).** Our
+    Level 1 tool capped repeats at 64 (~0.4 ms of GPU work per decode call), then synced: the GPU idled between calls
+    and ran at 979 MHz, while llama.cpp's test-backend-ops (~1 s of back-to-back repeats) held 1327 MHz. Two decode
+    GEMVs read 1.57x / 1.15x slower than llama.cpp and an hour went into kernel variants. With ~4 ms per call the
+    unchanged kernels read 0.58x / 0.57x. Measure the clock (prof-lokinfer power) under both tools first.
 24. **A phone test run that sits in `sock_recv` with ~0 CPU: FIRST check the transport** (`xcrun devicectl device info
     details --device UDID | grep 'Transport Type'`): `localNetwork` = Wi-Fi only, no USB cable -> plug it in (2026-12-03: an
     hour of server debugging; scripts/ios_deploy.sh now refuses wireless). Then it is a server-side stall: check the phone

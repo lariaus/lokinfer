@@ -45,6 +45,13 @@ cells, ours / MLX: latent_down 512 75.0 / 77.7 % (1.036), 1024 78.0 / 77.4 % (0.
 gdp_out 512 78.3 / 73.9 % (0.944), 1024 77.4 / 72.1 % (0.931). 0.90 at latent_down and idx_qb 1024 needs ~86 % of peak
 on N 512-768 with 8-16 row tiles (our biggest cells reach 86-88 %). Re-raced and lost again: half dequant in the k-major
 tiles (neutral), K slices on gdp_out 512 (S 1-4), idx_qb 512 (S 4-8) and latent_up 512 (S 2-3): the current table wins.
+Update 05:35 (T 1 row re-recorded): the L1 tool capped repeats at 64 (~0.4 ms of GPU work per decode call), so the
+GPU idled between calls at 979 MHz while llama.cpp's export held 1327 (prof-lokinfer power on both). Cap now 1024
+(~4 ms per call). T 1 vs llama.cpp: gdp_out 0.602, dsa_q|k|v|idx_k 0.460, shexp_up+relu2c 0.524, dsa_o|shexp_down
+0.721, latent_down 0.571, latent_up 0.376, idx_qb 0.577, dense_up+relu2c 0.599, dense_down 0.771, emb 0.613, router
+0.717, experts 0.543, gdp_conv 0.070, gdp_rec 0.087, gated_norm 0.431, hc_read 0.882, hc_write 0.247, dsa_attn 0.814,
+indexer 0.868, kv_write 0.413. gdp_qkv|ba|gate 1 and lm_head 1 keep their earlier nominal rows (0.836 / 0.951): the
+re-check ran with the GPU at ~910 MHz from heat (1.10 / 1.34 there; the pressure flag still read 0).
 Update 03:09 (one packed GDP input projection): the model now runs [qkv 16896 | beta 72 | alpha 24 | zero 32 | gate
 1536] as one N 18560 Q8_0 GEMM (vLLM's in_proj_qkvz + in_proj_ba idea); the conv, the recurrence and the gated norm
 read their columns of it. Cell gdp_qkv|ba|gate replaces gdp_qkv, gdp_beta|alpha and gdp_gate: 0.733 / 0.733 / 0.722

@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-21 04:37",
+ "updated": "2026-12-21 05:35",
  "items": [
   {
    "status": "doing",
@@ -160,7 +160,7 @@
     },
     {
      "status": "doing",
-     "title": "MN5.13 L1: vs llama.cpp 64 / 64 won, 63 <= 0.90 (lm_head 1 = DRAM ceiling); vs MLX ~19 / 30 <= 0.90 (Q8 prefill GEMMs 0.91-1.03, big cells at 92-94 % of the reachable MMA peak); packed GDP projection (N 18560) removed the gdp_gate loser; GEMM + relu2c fused (-1.2..-1.7 %); packed DSA projection (-1.6..-12 %); decode GEMV + relu2c fused (-2.6..-10.6 %)",
+     "title": "MN5.13 L1: vs llama.cpp 64 / 64 won, 63 <= 0.90 (lm_head 1 = DRAM ceiling); T 1 row re-recorded with the L1 tool fixed (64-repeat cap idled the GPU to 979 MHz): idx_qb 0.58, latent_down 0.57; vs MLX ~19 / 30 <= 0.90 (Q8 prefill GEMMs 0.91-1.04: ours 70-84 % of the ALU peak, MLX 64-78 %); packed GDP + DSA projections, GEMM + relu2c and GEMV + relu2c fused",
      "eta_hours": 6
     },
     {

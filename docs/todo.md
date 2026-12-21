@@ -373,6 +373,12 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       03:56: L1 tool time-based (warm-up >= 1 s, >= 2 s measured; decode cells were bimodal); full re-record hit
       thermal pressure 1 (GPU ~1000 MHz, 1.3-1.4x slow): rows tagged, re-record vs llama.cpp when nominal.
       04:13: dead split-K entry (N 640) dropped; the long-case tolerance question is moot (its shape is packed away).
+      04:45: half dequant in the k-major Q8_0 tiles neutral (dropped); K slices re-probed on gdp_out / idx_qb /
+      latent_up 512: current table wins. Loser cells vs MLX run at 70-84 % of the ALU peak (MLX 64-78 %).
+      05:35: the T 1 losers vs llama.cpp (idx_qb 1.57, latent_down 1.15) were the L1 tool idling the GPU (64-repeat
+      cap: 979 MHz vs llama.cpp's 1327, prof-lokinfer power); cap 1024 -> T 1 row re-recorded: 20 / 20 won, idx_qb
+      0.58, latent_down 0.57 (GEMV-shape variants lost there, dropped). gdp_qkv|ba|gate 1 / lm_head 1 keep their
+      nominal rows (the re-check ran at ~910 MHz from heat).
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.
