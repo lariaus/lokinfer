@@ -3141,3 +3141,9 @@ Night (phone back, autonomous):
   raced 8 GEMV shapes: f16.q80_gemv 8x1s + f16.q8_gemv_small 4x4:8192 (MN5_OPTIONS) -> every T 1 cell 0.47-0.90 vs
   MLX, 0.34-0.76 vs llama.cpp. Prefill: ~14 cells still > 0.90 vs MLX (gdp_gate, latent_down / up, idx_qb, small N,
   gdp_qkv 512, dsa_q, dsa_kv, dense_up 512). Tests: q80 GEMV 363 passed (new combo), MN5 kernels 63 passed.
+- 00:20-01:10 MN5.13 Q8_0 prefill GEMM vs MLX: 2 research agents (MLX qmm_t / llama.cpp mul_mm / MFA / ThunderMittens
+  sources, metal-benchmarks); counters trace hung twice -> ablation variants + disassembly (MMA-phase bound, 72 GPRs,
+  48 threadgroup loads per 64 MMAs). Lost: device-direct activations (+22 %), half fragments (0 %), remapped k-major
+  stores; slice caps / targets on small N. Won: k-major weight staging lk_q80_gemm_skpt_64x64 (f16.q80_sk_pf 2, MN5
+  default), -1..-2 % on every split-K cell. Tests: q80 1250 passed, MN5 kernels 63, model test 3 passed (route
+  agreement 0.999 / 0.986 / 0.988).

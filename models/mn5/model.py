@@ -214,9 +214,11 @@ class ExpertCache:
 # f16.q80_gemv 8x1s + f16.q8_gemv_small 4x4:8192 (12-21, decode GEMVs raced vs MLX quantized_matmul 8-bit, CHAIN 16):
 # the subnormal two-chain decode everywhere; 4 simdgroups x 4 rows for N <= 8192 (gdp_gate 1536 x 3072 1.63 -> 0.77,
 # latent_up 1.80 -> 0.95, latent_down 1.43 -> 0.86, gdp_out 1.22 -> 0.67); 8x1s keeps the 12288 / 16896-row ones
-# (4x4s there +3 %).
+# (4x4s there +3 %). f16.q80_sk_pf 2 (12-21): + k-major weight staging in the split-K tiles (one 32-bit threadgroup
+# load per B fragment pair; vs MLX, every split-K cell at 512 / 1024 equal or better: latent_down 1.053 -> 1.036,
+# gdp_gate 1.016 -> 0.997, latent_up 1.016 -> 1.000, idx_qb 1024 1.061 -> 1.033).
 MN5_OPTIONS = {"gpu.early_commit": 0, "f16.q8_tile_small": "64x32@512", "f16.q8_splitk": 1024,
-               "f16.q8_splitk_small_n": 128, "f16.q80_sk_pf": 1, "f16.q8_splitk_smax": 6,
+               "f16.q8_splitk_small_n": 128, "f16.q80_sk_pf": 2, "f16.q8_splitk_smax": 6,
                "f16.q80_gemv": "8x1s", "f16.q8_gemv_small": "4x4:8192"}
 
 class Mn5:

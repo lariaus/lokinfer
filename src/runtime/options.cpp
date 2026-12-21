@@ -369,7 +369,7 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"f16.q8_splitk_smax", "LOKINFER_F16_Q8_SPLITK_SMAX", "model",
        "f16.q8_splitk: most K slices S (default 8; each slice keeps K / S % 64 == 0)"},
       {"f16.q80_sk_pf", "LOKINFER_F16_Q80_SK_PF", "model",
-       "with f16.q8_splitk, Q8_0: 1 = full 64x64 split-K tiles prefetch the next K step into registers (default 0)"},
+       "with f16.q8_splitk, Q8_0: 1 = full 64x64 split-K tiles prefetch the next K step into registers, 2 = + k-major weight staging (default 0)"},
       {"f16.q8_splitk_min_k", "LOKINFER_F16_Q8_SPLITK_MIN_K", "model",
        "with f16.q8_splitk: only GEMMs with K >= this split K (default 0 = any K)"},
       {"f16.q40_big2_rows", "LOKINFER_F16_Q40_BIG2_ROWS", "model",

@@ -6998,6 +6998,57 @@ template [[host_name("lk_q4_gemm_sk_32x32x32_2x2")]] [[kernel]] void lk_q8_gemm_
   threadgroup_barrier(mem_flags::mem_none);
   acc.store_result_safe(D + size_t(tid.z) * size_t(p->M) * p->N + size_t(c_row) * p->N + c_col, p->N, short2(64, 64));
 }
+// Q8_0 split-K, register prefetch + k-major weight staging (f16.q80_sk_pf 2, 2026-12-21): the dequantized weights are
+// stored [BK][BN] (16 scattered half stores per thread) so each B fragment pair (k, n), (k, n + 1) is one 32-bit
+// threadgroup load: 32 instead of 48 threadgroup loads per 64 MMAs (the [BN][BK] layout needs two 16-bit loads per
+// pair). MN5 Q8_0 cells at 512 rows vs the [BN][BK] skp: -1.5..-2 % (llama.cpp's mul_mm makes the same trade).
+[[kernel, max_total_threads_per_threadgroup(128)]] void lk_q80_gemm_skpt_64x64(
+    const device half* A [[buffer(0)]], const device uchar* q [[buffer(1)]], const device half* sc [[buffer(2)]],
+    const device half* bi [[buffer(3)]], device float* D [[buffer(4)]], const constant LkF16oSkParams* p [[buffer(5)]],
+    uint lane [[thread_index_in_simdgroup]], uint sgi [[simdgroup_index_in_threadgroup]],
+    uint3 tid [[threadgroup_position_in_grid]]) {
+  using gk = lkm::Gemm<half, float, 64, 64, 32, 2, 2, false, true, float>;
+  using LA = typename gk::loader_a_t;
+  using LB = LkQ8LoaderB<64, 32, 128, false, true>;
+  constexpr short LDBT = 64 + 8;
+  using MMA = lkm::BlockMMA<half, float, 64, 64, 32, 2, 2, false, false, gk::lda_tgp, LDBT, float>;
+  threadgroup half As[gk::tgp_mem_size_a];
+  threadgroup half Bt[32 * LDBT];
+  const int c_row = tid.y * 64, c_col = tid.x * 64, k0 = int(tid.z) * p->kc;
+  thread MMA acc(sgi, lane);
+  thread LA la(A + size_t(c_row) * p->lda + k0, p->lda, As, sgi, lane);
+  thread LB lb(q, sc, bi, c_col, p->K, As, sgi, lane);  // dst unused
+  lb.skip(k0);
+  const short t = short(sgi * 32 + lane), ri = t / 2, cj = 16 * (t % 2);
+  threadgroup half* bd = Bt + cj * LDBT + ri;
+  using Run = typename LA::Run;
+  Run ra = *reinterpret_cast<const device Run*>(la.src);
+  uint4 rb = *reinterpret_cast<const device uint4*>(lb.q);
+  float rs = float(lb.sc[(lb.k0 + lb.cj) / 32]);
+  for (int kk = 0; kk < p->k_iters; kk++) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    *reinterpret_cast<threadgroup Run*>(la.dst) = ra;
+    const uint w4[4] = {rb.x, rb.y, rb.z, rb.w};
+    for (short v = 0; v < 4; ++v) {
+      const half4 h = half4(rs * float4(as_type<char4>(w4[v])));
+      bd[(4 * v + 0) * LDBT] = h.x;
+      bd[(4 * v + 1) * LDBT] = h.y;
+      bd[(4 * v + 2) * LDBT] = h.z;
+      bd[(4 * v + 3) * LDBT] = h.w;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (kk + 1 < p->k_iters) {
+      la.next();
+      lb.next();
+      ra = *reinterpret_cast<const device Run*>(la.src);
+      rb = *reinterpret_cast<const device uint4*>(lb.q);
+      rs = float(lb.sc[(lb.k0 + lb.cj) / 32]);
+    }
+    acc.mma(As, Bt);
+  }
+  threadgroup_barrier(mem_flags::mem_none);
+  acc.store_result_safe(D + size_t(tid.z) * size_t(p->M) * p->N + size_t(c_row) * p->N + c_col, p->N, short2(64, 64));
+}
 template [[host_name("lk_q80_gemm_sk_64x64x32_2x2")]] [[kernel]] void lk_q8_gemm_sk<64, 64, 32, 2, 2, 80>(
     const device half*, const device uchar*, const device half*, const device half*, device float*,
     const constant LkF16oSkParams*, uint, uint, uint3);

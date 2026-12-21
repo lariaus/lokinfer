@@ -275,3 +275,19 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
   (f16.q8_gemv_small 4x4:8192). A separate-config in-process loop read the opposite on the 24-128-row cells with the
   GPU at a low clock (7.8 us vs 2.8 chained); the CHAIN 16 race with MLX as the anchor settled it (4x4s 0.88 vs 1.04).
   Prefill vs MLX is the open front: latent_down 1.05 / 1.02, gdp_gate 1.015 / 0.98, latent_up ~1.0.
+- 12-21 00:20-01:00, Q8_0 prefill GEMM vs MLX (latent_down 512: ours 304 us vs 289; gdp_gate 584 vs 575; latent_up
+  315 vs 310). Research (MLX qmm_t: 32x32 tiles, 4 simdgroups, naive loader, split K to ~512 threadgroups; llama.cpp
+  mul_mm: 64x32, dequant into registers before the barrier, 8x8-blocked staging; metal-flash-attention on Apple8:
+  48x48 blocks / 3x3 fragments per simdgroup, simdgroup_async_copy, ~86 % of peak on M1 Max; metal-benchmarks: 8x8
+  MMA 17 (f16) vs 18 (f32) cycles, ALU saturates at 24 simdgroups per core). Diagnosis on the race cell:
+  * the xctrace counters trace hung twice (10 s and 15 s windows; killed by the timeout) -> ablation instead;
+  * ablation variants of lk_q80_gemm_skp_64x64 (latent_down / gdp_gate 512): no weight device loads -7 %, no barriers
+    -3.5 %, no activation loads 0 %, half MMA fragments 0.0 % (identical); split-K reduce ~6 % of the op (dispatch
+    times, serialized); 72 GPRs = 704 threads (22 simdgroups) per core: the MMA phase dominates at ~8.6 TFLOPS;
+  * disassembly of the main loop: 64 simd_matrix_fmadd32 vs 48 threadgroup_load per 32-K step: A pairs one 32-bit
+    load, B pairs two 16-bit loads ([BN][BK] staging puts the pair's two n columns a row apart).
+  Lost: activations read straight from device into registers one step ahead (no A staging): +22 % (16 device
+  half2 loads per thread per step); half fragments: 0 %; k-major staging with one k-half per simdgroup: worse than
+  the plain thread order. Kept as candidate: k-major weight staging ([BK][BN], 16 scattered half stores per thread;
+  32 loads per 64 MMAs): -1.5..-2 % (latent_down 1.051 -> 1.037, gdp_gate 1.014 -> 0.998, latent_up 1.017 -> 0.999).
+  Small-N cells (N 24 / 72 / 128 at 512 / 1024: 1.0-1.13 vs MLX) do not move with slice caps 3 / 6 / 12 or target 2048.

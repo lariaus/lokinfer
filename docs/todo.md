@@ -322,6 +322,10 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       1.015 / 1.00, idx_qb 0.90 / 1.055, beta / alpha / idx_k 1.07-1.2 (noisy), gdp_qkv 0.94 / 0.86, gdp_out 0.96,
       dsa_q 0.95, dsa_kv 0.96 / 0.94, dense_up 0.94 / 0.86. Gate (<= 0.90 vs the fastest reference) NOT met: next =
       the Q8_0 prefill GEMM vs MLX's qmm_t.
+      01:09: split-K k-major weight staging (f16.q80_sk_pf 2, MN5 default): every split-K cell equal or better vs MLX
+      (latent_down 1.036 / 0.999, gdp_gate 0.997 / 0.948, latent_up 1.000 / 0.980, idx_qb 0.919 / 1.033). Diagnosis
+      (ablation, disassembly): MMA phase ~8.6 TFLOPS of 13.6; weight loads 7 %, barriers 3.5 %, reduce ~6 %. Next:
+      async-copied raw weights (Apple8 simdgroup_async_copy), 48x48 / 3x3-fragment tiles, reduce-free split K.
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.

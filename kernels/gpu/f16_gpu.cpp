@@ -2748,9 +2748,11 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
       s->skReduce = pc.gpu->pipeline("lk_f16o_sk_reduce");
       s->skBuf = sharedSkBuffer(pc);
       if (!s->sk[0] || !s->sk[1] || !s->skReduce || !s->skBuf) st = Status::error("f16.q8_splitk: missing pipelines / buffer");
-      if (st.isOk() && q80 && !hd && kernelSetting(pc, "f16.q80_sk_pf", "0") == "1" &&
-          !(s->skp = pc.gpu->pipeline("lk_q80_gemm_skp_64x64")))
-        st = Status::error("missing lk_q80_gemm_skp_64x64");
+      // f16.q80_sk_pf 1: register prefetch (lk_q80_gemm_skp_64x64); 2: + k-major weight staging (_skpt_)
+      if (const std::string pf = kernelSetting(pc, "f16.q80_sk_pf", "0"); st.isOk() && q80 && !hd && (pf == "1" || pf == "2")) {
+        const char* fn = pf == "2" ? "lk_q80_gemm_skpt_64x64" : "lk_q80_gemm_skp_64x64";
+        if (!(s->skp = pc.gpu->pipeline(fn))) st = Status::error(std::string("missing ") + fn);
+      }
     }
     if (const std::string tb = kernelSetting(pc, "f16.q8_tile_big", "64x64"); tb == "128x64") {
       s->bigBm = 128, s->bigBn = 64, s->bigThreads = 256;
