@@ -296,3 +296,6 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
   packed N = 96 projection (rows [beta | alpha], vLLM's in_proj_ba) and the recurrence's prepass reads it with a row
   stride: 69 us vs MLX's two 104 us at 512 rows. Fusing work the references split is the cheaper lever for
   latency-bound small GEMMs than any tile setting (slice caps 3-12 and split targets moved nothing).
+- 12-21 01:55: the k-major + prefetch loop also wins on the unsplit 64 x 64 path (-3 %) although it costs the
+  aligned kernel's occupancy class (71 vs 64 GPRs: 704 vs 832 threads per core): hiding the next step's device
+  loads is worth more than 128 threads per core here.

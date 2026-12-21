@@ -7002,22 +7002,18 @@ template [[host_name("lk_q4_gemm_sk_32x32x32_2x2")]] [[kernel]] void lk_q8_gemm_
 // stored [BK][BN] (16 scattered half stores per thread) so each B fragment pair (k, n), (k, n + 1) is one 32-bit
 // threadgroup load: 32 instead of 48 threadgroup loads per 64 MMAs (the [BN][BK] layout needs two 16-bit loads per
 // pair). MN5 Q8_0 cells at 512 rows vs the [BN][BK] skp: -1.5..-2 % (llama.cpp's mul_mm makes the same trade).
-[[kernel, max_total_threads_per_threadgroup(128)]] void lk_q80_gemm_skpt_64x64(
-    const device half* A [[buffer(0)]], const device uchar* q [[buffer(1)]], const device half* sc [[buffer(2)]],
-    const device half* bi [[buffer(3)]], device float* D [[buffer(4)]], const constant LkF16oSkParams* p [[buffer(5)]],
-    uint lane [[thread_index_in_simdgroup]], uint sgi [[simdgroup_index_in_threadgroup]],
-    uint3 tid [[threadgroup_position_in_grid]]) {
+// the shared K loop: k_iters steps of 32 from k0 of rows A (lda) x weight rows c_col.. (64 x 64 tile, 128 threads)
+template <typename MMA>
+METAL_FUNC void lk_q80_pt_loop(const device half* A, int lda, const device uchar* q, const device half* sc,
+                               const device half* bi, int c_col, int K, int k0, int k_iters, threadgroup half* As,
+                               threadgroup half* Bt, thread MMA& acc, uint sgi, uint lane) {
   using gk = lkm::Gemm<half, float, 64, 64, 32, 2, 2, false, true, float>;
   using LA = typename gk::loader_a_t;
   using LB = LkQ8LoaderB<64, 32, 128, false, true>;
+  static_assert(LA::PASSES == 1 && LB::NROWS == 1 && LB::NR == 16, "pt: one run per thread");
   constexpr short LDBT = 64 + 8;
-  using MMA = lkm::BlockMMA<half, float, 64, 64, 32, 2, 2, false, false, gk::lda_tgp, LDBT, float>;
-  threadgroup half As[gk::tgp_mem_size_a];
-  threadgroup half Bt[32 * LDBT];
-  const int c_row = tid.y * 64, c_col = tid.x * 64, k0 = int(tid.z) * p->kc;
-  thread MMA acc(sgi, lane);
-  thread LA la(A + size_t(c_row) * p->lda + k0, p->lda, As, sgi, lane);
-  thread LB lb(q, sc, bi, c_col, p->K, As, sgi, lane);  // dst unused
+  thread LA la(A + k0, lda, As, sgi, lane);
+  thread LB lb(q, sc, bi, c_col, K, As, sgi, lane);  // dst unused
   lb.skip(k0);
   const short t = short(sgi * 32 + lane), ri = t / 2, cj = 16 * (t % 2);
   threadgroup half* bd = Bt + cj * LDBT + ri;
@@ -7025,7 +7021,7 @@ template [[host_name("lk_q4_gemm_sk_32x32x32_2x2")]] [[kernel]] void lk_q8_gemm_
   Run ra = *reinterpret_cast<const device Run*>(la.src);
   uint4 rb = *reinterpret_cast<const device uint4*>(lb.q);
   float rs = float(lb.sc[(lb.k0 + lb.cj) / 32]);
-  for (int kk = 0; kk < p->k_iters; kk++) {
+  for (int kk = 0; kk < k_iters; kk++) {
     threadgroup_barrier(mem_flags::mem_threadgroup);
     *reinterpret_cast<threadgroup Run*>(la.dst) = ra;
     const uint w4[4] = {rb.x, rb.y, rb.z, rb.w};
@@ -7037,7 +7033,7 @@ template [[host_name("lk_q4_gemm_sk_32x32x32_2x2")]] [[kernel]] void lk_q8_gemm_
       bd[(4 * v + 3) * LDBT] = h.w;
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    if (kk + 1 < p->k_iters) {
+    if (kk + 1 < k_iters) {
       la.next();
       lb.next();
       ra = *reinterpret_cast<const device Run*>(la.src);
@@ -7046,8 +7042,41 @@ template [[host_name("lk_q4_gemm_sk_32x32x32_2x2")]] [[kernel]] void lk_q8_gemm_
     }
     acc.mma(As, Bt);
   }
+}
+using LkQ80PtGk = lkm::Gemm<half, float, 64, 64, 32, 2, 2, false, true, float>;
+[[kernel, max_total_threads_per_threadgroup(128)]] void lk_q80_gemm_skpt_64x64(
+    const device half* A [[buffer(0)]], const device uchar* q [[buffer(1)]], const device half* sc [[buffer(2)]],
+    const device half* bi [[buffer(3)]], device float* D [[buffer(4)]], const constant LkF16oSkParams* p [[buffer(5)]],
+    uint lane [[thread_index_in_simdgroup]], uint sgi [[simdgroup_index_in_threadgroup]],
+    uint3 tid [[threadgroup_position_in_grid]]) {
+  using MMA = lkm::BlockMMA<half, float, 64, 64, 32, 2, 2, false, false, LkQ80PtGk::lda_tgp, 72, float>;
+  threadgroup half As[LkQ80PtGk::tgp_mem_size_a];
+  threadgroup half Bt[32 * 72];
+  const int c_row = tid.y * 64, c_col = tid.x * 64, k0 = int(tid.z) * p->kc;
+  thread MMA acc(sgi, lane);
+  lk_q80_pt_loop(A + size_t(c_row) * p->lda, p->lda, q, sc, bi, c_col, p->K, k0, p->k_iters, As, Bt, acc, sgi, lane);
   threadgroup_barrier(mem_flags::mem_none);
   acc.store_result_safe(D + size_t(tid.z) * size_t(p->M) * p->N + size_t(c_row) * p->N + c_col, p->N, short2(64, 64));
+}
+// The direct (unsplit) twin for aligned tiles (f16.q80_pt 1, 2026-12-21): full K, half out (+ residual).
+[[kernel, max_total_threads_per_threadgroup(128)]] void lk_q80_gemm_pt_64x64(
+    const device half* A [[buffer(0)]], const device uchar* q [[buffer(1)]], const device half* sc [[buffer(2)]],
+    const device half* bi [[buffer(3)]], device half* D [[buffer(4)]], const device half* R [[buffer(5)]],
+    const constant LkF16oGemmParams* p [[buffer(6)]], uint lane [[thread_index_in_simdgroup]],
+    uint sgi [[simdgroup_index_in_threadgroup]], uint3 tid [[threadgroup_position_in_grid]]) {
+  using MMA = lkm::BlockMMA<half, half, 64, 64, 32, 2, 2, false, false, LkQ80PtGk::lda_tgp, 72, float>;
+  threadgroup half As[LkQ80PtGk::tgp_mem_size_a];
+  threadgroup half Bt[32 * 72];
+  const int tid_y = ((tid.y) << p->swizzle_log) + ((tid.x) & ((1 << p->swizzle_log) - 1));
+  const int tid_x = (tid.x) >> p->swizzle_log;
+  if (p->tiles_n <= tid_x || p->tiles_m <= tid_y) return;
+  const int c_row = tid_y * 64, c_col = tid_x * 64;
+  thread MMA acc(sgi, lane);
+  lk_q80_pt_loop(A + size_t(c_row) * p->lda, p->lda, q, sc, bi, c_col, p->K, 0, p->gemm_k_iterations, As, Bt, acc,
+                 sgi, lane);
+  threadgroup_barrier(mem_flags::mem_none);
+  if (p->has_res) LkoResEpi<half>::run(acc, R + size_t(c_row) * p->ldr + c_col, p->ldr, short2(64, 64));
+  acc.store_result(D + size_t(c_row) * p->ldd + c_col, p->ldd);
 }
 template [[host_name("lk_q80_gemm_sk_64x64x32_2x2")]] [[kernel]] void lk_q8_gemm_sk<64, 64, 32, 2, 2, 80>(
     const device half*, const device uchar*, const device half*, const device half*, device float*,

@@ -3152,3 +3152,7 @@ Night (phone back, autonomous):
   alpha at column 72; test: bit-identical). L1 cell gdp_beta|alpha (vs the reference's two GEMMs): MLX 0.82 / 0.66 /
   0.66, llama.cpp 0.40 / 0.28 / 0.33. Model test passed. A lone T 1 run read 1.10 (8.6 us, cold clock); with its
   neighbours 0.40 twice.
+- 01:35-01:56 MN5.13 the skpt loop factored (lk_q80_pt_loop) + its direct twin lk_q80_gemm_pt_64x64 (aligned plain
+  64 x 64 tiles, half out + residual; option f16.q80_pt, MN5 default). 71 GPRs (704 threads) vs the aligned steel
+  kernel's 64 (832), still -3.1..-3.2 % on gdp_qkv 512, dense_up 512, dsa_q 1024. Tests: q80 1310 passed, MN5 63,
+  model test 3 passed.

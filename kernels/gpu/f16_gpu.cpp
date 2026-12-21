@@ -2445,6 +2445,7 @@ struct Q8Psos {
   int skTarget = 0;
   MTL::ComputePipelineState* sk[2] = {};  // [32x32, 64x64]
   MTL::ComputePipelineState* skp = nullptr;  // f16.q80_sk_pf: Q8_0 64x64 full tiles with a register prefetch
+  MTL::ComputePipelineState* pt = nullptr;  // f16.q80_pt: Q8_0 aligned 64x64 direct tiles, prefetch + k-major staging
   int skMaxS = 8;   // f16.q8_splitk_smax: most K slices (MLX qmm_splitk: up to 512 / tiles)
   int skSmallN = 0; // f16.q8_splitk_small_n: N <= this splits on 32x32 tiles even at big-tile rows
   int skMinK = 0;    // f16.q8_splitk_min_k: only GEMMs with K >= this split K (2026-12-19, Gemma 4 26B global o)
@@ -2754,6 +2755,9 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
         if (!(s->skp = pc.gpu->pipeline(fn))) st = Status::error(std::string("missing ") + fn);
       }
     }
+    if (st.isOk() && q80 && !hd && kernelSetting(pc, "f16.q80_pt", "0") == "1" &&
+        !(s->pt = pc.gpu->pipeline("lk_q80_gemm_pt_64x64")))
+      st = Status::error("missing lk_q80_gemm_pt_64x64");
     if (const std::string tb = kernelSetting(pc, "f16.q8_tile_big", "64x64"); tb == "128x64") {
       s->bigBm = 128, s->bigBn = 64, s->bigThreads = 256;
     } else if (tb == "128x32") {
@@ -2938,6 +2942,8 @@ void encodeGemmQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, 
   if (s64) pso = m % bm == 0 && n % bn == 0 && s.directS64Al[sw] ? s.directS64Al[sw] : s.directS64[sw];
   if (k64) pso = k64al ? s.k64[swiglu ? 1 : 0] : s.k64u[swiglu ? 1 : 0];
   if (big2) pso = m % bm == 0 && n % bn == 0 && s.direct2Al[sw] ? s.direct2Al[sw] : s.direct2[sw];
+  // f16.q80_pt: aligned plain 64 x 64 Q8_0 tiles on the prefetch + k-major staging kernel (lk_q80_gemm_pt_64x64)
+  if (s.pt && !swiglu && big && !big2 && bm == 64 && bn == 64 && m % 64 == 0 && n % 64 == 0) pso = s.pt;
   g.dispatchThreadgroups(pso, u32(p.tilesN), u32(p.tilesM), 1, big2 ? 256 : big ? s.bigThreads : 128, 1, 1);
   g.addWork((swiglu ? 4.0 : 2.0) * m * n * k);
 }
