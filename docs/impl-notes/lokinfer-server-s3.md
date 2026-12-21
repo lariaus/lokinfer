@@ -145,6 +145,42 @@ Checked: tests/python/test_server_http_worker.py (protocol, stamps order, cold c
 `launch`), and by hand against llama-server (stories260K, CPU): `ids` = prefilled count (46), cold cached 0, warm
 cached 45. Not yet wired into `run.py` / a "server" results section (needs the S4 real model to mean anything).
 
+## Transport overhead vs llama-server and mlx_lm.server (fixed workloads)
+
+Tool: `lokinfer-server-bench foreign` (raw sockets, one kept-alive connection, the same request each run: greedy,
+`ignore_eos`, 200 tokens, include_usage; client stamps at `recv()`). Overhead where the server reports llama.cpp-style
+`timings`: (request -> last content, client) - (prompt_ms + predicted_ms, server). mlx_lm.server reports no timings
+(its server.py streams usage only), so its overhead is the HTTP run against the same model in process
+(`mlx_lm.stream_generate`, same prompt / template / greedy / 200 tokens), back to back.
+
+**llama-server vs lokinfer-server at a matched pace** (llama.cpp build 3b72f5d, stories260K GGUF on the CPU,
+`--device none -ngl 0 --no-op-offload`, 1 slot: its decode is ~126 us per token, so the server path dominates;
+lokinfer-server on the mock at `--mock-token-ms 0.1265`; alternated, 2 x 10 runs each, p50s):
+
+| | lokinfer-server | llama-server |
+|---|---|---|
+| overhead beyond the server's own timings, per request | **69-73 us** | 249-292 us |
+| ... per token (200 tokens) | 0.3-0.4 us | 1.2-1.5 us |
+| request -> first content (prompt cached after run 1) | 236-246 us | 395-441 us |
+| content gap p50 / p90 / p99 | 126 / 132 / 150-155 us | 118-127 / 138-154 / 188-211 us |
+
+**mlx_lm.server** (mlx-lm 0.32.2, mlx 0.33.0, SmolLM2-135M-Instruct bf16, Metal, under the GPU lock; 2 x 10 HTTP runs
+between two 10-run in-process baselines):
+
+| | in process (`stream_generate`) | through mlx_lm.server | server cost |
+|---|---|---|---|
+| first token / request -> first content p50 | 16.1-16.5 ms | 18.8-23.9 ms | +2.3-7.8 ms |
+| per-token gap p50 | 2.28-2.36 ms | 5.30-6.81 ms | **+2.9-4.5 ms per token** |
+
+- mlx_lm.server's Python path (ThreadingHTTPServer, HTTP/1.0 SSE with a write + flush per event, a generation
+  thread feeding a per-request queue, the batch generator) more than doubles the decode step of a tiny model. On a big
+  model the absolute cost per token should stay of that order; it is the number to beat in S4 on equal weights.
+- lokinfer-server's own cost (above the OS floor) is < 10 us per token and ~70 us per request: below llama-server's
+  by ~4x per request and far below mlx_lm.server's.
+- Caveats: llama-server ran on the CPU (no GPU lock needed, and its compute is ~126 us per token so its server path
+  shows); llama.cpp's `timings` stop at its last token, ours at the engine's last token: both exclude the final write.
+  Machine: the GPU benchmark of the other checkout was paused only while the mlx runs held the lock.
+
 ## Sources
 
 - llama.cpp streaming tool calls + partial-output salvage: https://github.com/ggml-org/llama.cpp/pull/12379
@@ -165,3 +201,8 @@ cached 45. Not yet wired into `run.py` / a "server" results section (needs the S
 - cpp-httplib keep-alive cost: https://github.com/yhirose/cpp-httplib (README, keep-alive parking),
   https://github.com/yhirose/cpp-httplib/issues/707, https://github.com/yhirose/cpp-httplib/issues/424
 - llama-server keep-alive behavior: https://dev.to/homelabpm/llama-server-can-leave-a-keep-alive-connection-unread-until-another-closes-i71
+- mlx_lm.server source (installed 0.32.2 `mlx_lm/server.py`: usage only, no timings, in its stream); timings fields
+  of other MLX servers: https://github.com/Neywa-Labs/mlx-vlm/blob/main/README.md, https://github.com/ddalcu/mlx-serve/pull/1006,
+  https://github.com/motsognirr/olmlx/pull/786
+- Models: https://huggingface.co/ggml-org/models (tinyllamas/stories260K.gguf),
+  https://huggingface.co/mlx-community/SmolLM2-135M-Instruct

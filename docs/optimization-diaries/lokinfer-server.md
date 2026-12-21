@@ -141,3 +141,12 @@ coding agent sees no server overhead. Research and design: docs/impl-notes/lokin
 - `bench/e2e/workers/openai_http_worker.py` + server hooks `/lk/ids`, `lk_return_ids`. Gotcha: llama-server's
   `/tokenize` of a rendered prompt needs `add_special` true (BOS) to equal what it prefills (45 vs 46 ids).
 - Conformance 37 / 37 (2 new), worker tests 2 / 2.
+
+## 2026-12-21 · S3.6 vs llama-server and mlx_lm.server (15:58-16:10)
+- Research: mlx_lm server.py (no timings in its stream), MLX-server timings write-ups, llama-server README timings.
+- `lokinfer-server-bench foreign`: first runs counted 1 of 3: the client stopped at [DONE] before the chunked
+  terminator and the next request read a stale "0\r\n\r\n"; also handles close-delimited (HTTP/1.0) bodies now.
+- llama-server (stories260K, CPU) vs our mock at its pace, alternated: overhead beyond own timings 70 vs 250-290 us per
+  request; request -> first content 240 vs 400-440 us; gap p99 150 vs 190-210 us.
+- mlx_lm.server (SmolLM2-135M, under the GPU lock, waited ~5 min for it): per-token gap 5.3-6.8 ms vs 2.3 ms in
+  process (+3-4.5 ms per token), first content +2-8 ms.

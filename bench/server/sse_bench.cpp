@@ -26,6 +26,11 @@
 //       encode check: every golden case (text, parse_special) against Hugging Face's ids; with --dump, also writes the
 //       ids of the render bench's conversations (same flags as render) for a before / after differential;
 //       --template-goldens tests/data/text/<model>/template_*.json (with --template, --bos): render + encode vs HF.
+//   lokinfer-server-bench foreign --port P [--tokens 200] [--runs 10] [--model m] [--prompt "Once upon a time"]
+//       any OpenAI-compatible server (lokinfer-server, llama-server, mlx_lm.server) on one kept-alive connection, the
+//       same request each run (temperature 0, ignore_eos, include_usage): client-side request -> first content,
+//       content inter-arrival gaps, request -> last content; and, when the server reports llama.cpp-style
+//       `timings` (prompt_ms + predicted_ms), overhead = (request -> last content) - (prompt_ms + predicted_ms).
 //   lokinfer-server-bench cancel  --port P [--runs 20] [--after 5]
 //       closes the connection after N content events; reads /lk/stats: close -> cancel flag set (HTTP thread) and
 //       close -> engine stopped
@@ -37,6 +42,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -108,6 +114,7 @@ std::string get(int port, const std::string& path) {
 struct SseReader {
   std::string raw, body;
   bool headersDone = false;
+  bool chunked = true;  // false: a close-delimited body (HTTP/1.0-style servers)
   size_t chunkLeft = 0;
   bool inSize = true, ended = false;
   // feeds bytes; appends decoded body bytes to `body`
@@ -117,7 +124,15 @@ struct SseReader {
       const size_t h = raw.find("\r\n\r\n");
       if (h == std::string::npos) return;
       headersDone = true;
+      std::string head = raw.substr(0, h);
+      for (char& c : head) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      chunked = head.find("transfer-encoding: chunked") != std::string::npos;
       raw.erase(0, h + 4);
+    }
+    if (!chunked) {
+      body += raw;
+      raw.clear();
+      return;
     }
     for (;;) {
       if (inSize) {
@@ -494,6 +509,80 @@ int templateCheck(const std::string& tokPath, const std::string& tmplPath, const
   return bad == 0 ? 0 : 1;
 }
 
+int foreignMode(int port, int tokens, int runs, const std::string& model, const std::string& prompt) {
+  int fd = connectTo(port);
+  if (fd < 0) return std::fprintf(stderr, "connect failed\n"), 1;
+  std::vector<double> ttft, gaps, total, overhead, overheadPerTok, nTok;
+  for (int r = 0; r < runs; ++r) {
+    std::string esc;
+    lk::text::jsonEscapeAppend(prompt, esc);
+    const std::string body = "{\"model\":\"" + model + "\",\"stream\":true,\"stream_options\":{\"include_usage\":true},"
+                             "\"temperature\":0,\"ignore_eos\":true,\"max_tokens\":" + std::to_string(tokens) +
+                             ",\"messages\":[{\"role\":\"user\",\"content\":\"" + esc + "\"}]}";
+    const uint64_t t0 = nowNs();
+    sendAll(fd, post("/v1/chat/completions", body));
+    SseReader rd;
+    size_t parsed = 0;
+    uint64_t first = 0, last = 0, prev = 0;
+    int content = 0;
+    double serverMs = -1;
+    bool done = false, closed = false;
+    char buf[65536];
+    while (!done || (rd.chunked && !rd.ended)) {  // read through the chunked terminator (keep-alive)
+      ssize_t n = recv(fd, buf, sizeof buf, 0);
+      if (n <= 0) {  // a close-delimited response ends here; reconnect for the next run
+        closed = true;
+        break;
+      }
+      const uint64_t t = nowNs();
+      rd.feed(buf, static_cast<size_t>(n));
+      for (;;) {
+        const size_t e = rd.body.find('\n', parsed);
+        if (e == std::string::npos) break;
+        const std::string line = rd.body.substr(parsed, e - parsed);
+        parsed = e + 1;
+        if (line.rfind("data: ", 0) != 0) continue;
+        if (line == "data: [DONE]") {
+          done = true;
+          continue;
+        }
+        auto v = lk::json::parse(std::string_view(line).substr(6));
+        if (!v.isOk()) continue;
+        const auto& tm = (*v)["timings"];
+        if (tm.isObject()) serverMs = tm["prompt_ms"].asDouble() + tm["predicted_ms"].asDouble();
+        const auto& d = (*v)["choices"][0]["delta"];
+        if (!d["content"].asString().empty()) {
+          if (!first) first = t;
+          else gaps.push_back(static_cast<double>(t - prev) / 1e3);
+          prev = last = t;
+          ++content;
+        }
+      }
+      if (rd.ended) done = true;
+    }
+    if (closed || !rd.chunked) {
+      close(fd);
+      fd = connectTo(port);
+      if (fd < 0) return std::fprintf(stderr, "reconnect failed\n"), 1;
+    }
+    if (!first) continue;
+    ttft.push_back(static_cast<double>(first - t0) / 1e3);
+    total.push_back(static_cast<double>(last - t0) / 1e3);
+    nTok.push_back(content);
+    if (serverMs >= 0) {
+      overhead.push_back(static_cast<double>(last - t0) / 1e3 - serverMs * 1e3);
+      overheadPerTok.push_back((static_cast<double>(last - t0) / 1e3 - serverMs * 1e3) / content);
+    }
+  }
+  close(fd);
+  std::printf("{\"mode\":\"foreign\",\"runs\":%d,\"content_events\":%s,\"request_to_first_content_us\":%s,"
+              "\"content_gap_us\":%s,\"request_to_last_content_us\":%s,\"overhead_vs_timings_us\":%s,"
+              "\"overhead_per_token_us\":%s}\n",
+              runs, stats(nTok).c_str(), stats(ttft).c_str(), stats(gaps).c_str(), stats(total).c_str(),
+              stats(overhead).c_str(), stats(overheadPerTok).c_str());
+  return 0;
+}
+
 int argInt(int argc, char** argv, const char* name, int def) {
   for (int i = 2; i + 1 < argc; ++i)
     if (std::strcmp(argv[i], name) == 0) return std::atoi(argv[i + 1]);
@@ -553,6 +642,9 @@ int main(int argc, char** argv) {
     return renderMode(argStr(argc, argv, "--tokenizer", ""), argStr(argc, argv, "--template", ""),
                       argStr(argc, argv, "--bos", ""), argStr(argc, argv, "--tokens", "10000,50000,100000"),
                       argInt(argc, argv, "--runs", 10));
+  if (mode == "foreign")
+    return foreignMode(port, argInt(argc, argv, "--tokens", 200), argInt(argc, argv, "--runs", 10),
+                       argStr(argc, argv, "--model", "m"), argStr(argc, argv, "--prompt", "Once upon a time"));
   if (mode == "parse") return parseMode(argInt(argc, argv, "--kb", 400), argInt(argc, argv, "--runs", 50));
   if (mode == "floor")
     return floorMode(argInt(argc, argv, "--tokens", 2000), argInt(argc, argv, "--pace-us", 1000),
