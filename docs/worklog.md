@@ -3316,3 +3316,7 @@ Night (phone back, autonomous):
 - 05:46-05:50 MN5.13 idx_qb 512 K slices 7-10 raced twice (arm order reversed): S9 210.3 / 210.9 vs 214.0 / 214.8 us.
   f16.q80_sk_s += 512x512x3072:9 (MN5_OPTIONS). MN5 kernel tests 80 passed, model test 3/3 (metrics unchanged).
   Recorded: idx_qb 512 0.900 vs MLX (was 0.913), 0.829 vs llama.cpp.
+- 05:48-05:53 K-slice sweep on the two loser shapes missing from f16.q80_sk_s (latent_down 1024: S 3-10; dsa_q|k|v|idx_k
+  512: S 1-3; two shuffled recordings each): no consistent winner. The first item of each recording ran fastest
+  whatever its arm (dsa 1680 us first vs 1819-1865 later; MLX's side 575-683 us), i.e. the clock drifted down inside
+  the recordings after ~5 h of GPU load. Table unchanged; GPU races paused for a cool-down.
