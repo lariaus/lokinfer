@@ -2463,6 +2463,10 @@ struct Q8Psos {
   int skMinK = 0;    // f16.q8_splitk_min_k: only GEMMs with K >= this split K (2026-12-19, Gemma 4 26B global o)
   int skMaxRows = 0;  // f16.q8_splitk_max_rows: only GEMMs with M <= this split K (0 = any; 2026-12-19, 26B qkv 51)
   int skMaxTiles = 0;  // f16.q8_splitk_max_tiles: only grids of <= this many tiles split K (0 = any; 26B qkg 51 = 144 lost)
+  // f16.q80_hy "MxNxK:F:S,..." (2026-12-21): exact aligned shapes run the DP + split-K hybrid lk_q80_gemm_hy_64x64 (F
+  // whole-K tile rows, the other tile rows in S K slices + a reduce over those rows)
+  MTL::ComputePipelineState* hy = nullptr;
+  std::vector<std::array<int, 5>> hyShapes;
   int skDirN = 0, skDirRows = 0;  // f16.q8_splitk_direct "MAXN:MINROWS": N <= MAXN, M >= MINROWS never split K
   bool overlap = false;  // f16.q8_overlap: direct-path calls declare their f16 scratch idle (KernelEntry::scratchIdle)
   // f16.q8_swiglu_split = max rows (0 = off): gate|up as one float-output direct GEMM over the 2N rows (into the
@@ -2784,6 +2788,19 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
         }
       }
     }
+    if (std::string v = kernelSetting(pc, "f16.q80_hy", ""); st.isOk() && q80 && !hd && !v.empty() && v != "0") {
+      std::stringstream ss(v);
+      for (std::string e; std::getline(ss, e, ',');) {
+        std::array<int, 5> r{};
+        if (std::sscanf(e.c_str(), "%dx%dx%d:%d:%d", &r[0], &r[1], &r[2], &r[3], &r[4]) != 5 || r[0] % 64 ||
+            r[1] % 64 || r[2] % 32 || r[3] < 0 || r[3] >= r[0] / 64 || r[4] < 2 || r[4] > r[2] / 32) {
+          st = Status::error("f16.q80_hy: expected MxNxK:F:S (M, N % 64, K % 32, F < M / 64, 2 <= S <= K / 32), got " + e);
+          break;
+        }
+        s->hyShapes.push_back(r);
+      }
+      if (st.isOk() && !(s->hy = pc.gpu->pipeline("lk_q80_gemm_hy_64x64"))) st = Status::error("missing lk_q80_gemm_hy_64x64");
+    }
     if (st.isOk() && q80 && !hd && kernelSetting(pc, "f16.q80_pt", "0") == "1" &&
         !(s->pt = pc.gpu->pipeline("lk_q80_gemm_pt_64x64")))
       st = Status::error("missing lk_q80_gemm_pt_64x64");
@@ -2919,7 +2936,16 @@ bool q8T64x32(const Q8Psos& s, int m, int n, int k) {
     if (r[0] == m && r[1] == n && r[2] == k) return true;
   return false;
 }
+// the f16.q80_hy entry of an exact shape (null: none, or no split-K buffer / reduce, or partials too big)
+const std::array<int, 5>* q8Hy(const Q8Psos& s, int m, int n, int k) {
+  if (!s.hy || !s.skBuf || !s.skReduce) return nullptr;
+  for (const auto& r : s.hyShapes)
+    if (r[0] == m && r[1] == n && r[2] == k)
+      return size_t(r[4]) * size_t(m - 64 * r[3]) * size_t(n) * 4 <= kSkBytes ? &r : nullptr;
+  return nullptr;
+}
 int q8SkSlices(const Q8Psos& s, int m, int n, int k) {
+  if (const auto* h = q8Hy(s, m, n, k)) return (*h)[4];  // the hybrid writes the shared partials: busy scratch
   if (s.skTarget <= 0 || n % 4 || k < s.skMinK || (s.skMaxRows > 0 && m > s.skMaxRows)) return 0;
   if (q8T64x32(s, m, n, k)) return 0;
   const bool big = m >= s.bigMin && n > s.skSmallN;
@@ -2943,6 +2969,33 @@ bool encodeGemmQ8Sk(GpuContext& g, const Q8Psos& s, const BufRef& x, const BufRe
                     const BufRef& out, const BufRef* res, int m, int n, int k, uint32_t act = 0) {
   const int S = q8SkSlices(s, m, n, k);
   if (S < 2) return false;
+  if (const auto* h = q8Hy(s, m, n, k)) {  // f16.q80_hy: whole-K tile rows + split tail rows, then the tail's reduce
+    const int F = (*h)[3], tn = n / 64, tail = m / 64 - F;
+    struct {
+      int M, N, K, lda, ldd, ldr, tiles_n, full_rows, S, k_iters, has_res, act;
+    } p{m, n, k, k, n, n, tn, F, S, k / 32, res ? 1 : 0, int(act)};
+    g.beginDispatch();
+    g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
+    g.bind(1, static_cast<MTL::Buffer*>(q.mtlBuffer), q.offset);
+    g.bind(2, static_cast<MTL::Buffer*>(sc.mtlBuffer), sc.offset);
+    g.bind(3, static_cast<MTL::Buffer*>(bi.mtlBuffer), bi.offset);
+    g.bind(4, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset);
+    const BufRef& r0 = res ? *res : out;
+    g.bind(5, static_cast<MTL::Buffer*>(r0.mtlBuffer), r0.offset);
+    g.bind(6, s.skBuf, 0);
+    g.bindParams(7, &p, sizeof p);
+    g.dispatchThreadgroups(s.hy, u32(tn * F + tn * tail * S), 1, 1, 128, 1, 1);
+    g.addWork(2.0 * m * n * k);
+    const size_t off = size_t(F) * 64 * size_t(n) * 2;  // the tail rows of out / res
+    const uint32_t r[4] = {u32(tail * 64) * u32(n), u32(S), res ? 1u : 0u, act};
+    g.beginDispatch();  // reads the partials: barrier by default
+    g.bind(0, s.skBuf, 0);
+    g.bind(1, static_cast<MTL::Buffer*>(r0.mtlBuffer), r0.offset + off);
+    g.bind(2, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset + off);
+    g.bindParams(3, r, sizeof r);
+    g.dispatch(s.skReduce, uint64_t(tail) * 64 * n / 4, 1, 1, 256, 1, 1);
+    return true;
+  }
   const bool big = m >= s.bigMin && n > s.skSmallN;
   const int bt = big ? 64 : 32, tm = (m + bt - 1) / bt, tn = (n + bt - 1) / bt;
   struct {

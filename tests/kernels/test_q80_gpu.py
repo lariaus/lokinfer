@@ -36,6 +36,8 @@ GEMMS = [{"f16.q8_few_max_rows": "0"}, {"f16.q8_few_max_rows": "0", "f16.q8_dire
          # 2026-12-20: the prefetching 64x64 split-K tile (full tiles; edge tiles keep the plain one)
          {"f16.q8_splitk": "4096", "f16.q80_sk_pf": "1", "f16.q8_splitk_smax": "6"}, {"f16.q8_splitk": "4096", "f16.q80_sk_pf": "2", "f16.q8_splitk_smax": "6"}, {"f16.q80_pt": "1"}, {"f16.q80_pt": "1", "f16.q8_splitk": "1024", "f16.q80_sk_pf": "2"},
          *({"f16.q8_splitk": "4096", "f16.q80_sk_pf": "2", "f16.q80_sk_s": v} for v in ("128x1024x3072:5,64x128x4096:7", "128x1024x3072:11")),
+         # 2026-12-21: the DP + split-K hybrid on (128, 3072, 1024): 1 whole-K tile row + 1 in 3 K slices
+         {"f16.q8_splitk": "4096", "f16.q80_sk_pf": "2", "f16.q80_pt": "1", "f16.q80_hy": "128x1024x3072:1:3"},
          # 2026-12-21: an explicit q80_sk_s shape entry wins over q8_splitk_direct (128x1024x3072 split, the rest direct)
          {"f16.q8_splitk": "4096", "f16.q80_sk_pf": "2", "f16.q80_sk_s": "128x1024x3072:5", "f16.q8_overlap": "1",
           "f16.q8_splitk_direct": "1024:2"},

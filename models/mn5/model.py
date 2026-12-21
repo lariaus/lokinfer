@@ -252,11 +252,16 @@ MN5_SK_S = "512x3072x768:1,1024x3072x768:1,512x3072x4096:3,512x512x3072:9"
 # small f32 projection only.
 # f16.q8_gemv_short 2x4:768 (12-21): the decode GEMVs with K <= 768 (latent_up) split K over 2 simdgroups instead of
 # 4 (4 x 32 lanes x 16 values = 2048 > K: 80 of 128 lanes idle): latent_up T 1 22.7 -> 19.9 us; K 1536 / 3072 keep 4x4.
+# f16.q80_hy (12-21 08:20, both arm orders): the DP + split-K hybrid on gdp_out (N 3072, K 1536): 512 rows = 5 whole-K
+# tile rows + 3 in 3 K slices 574.7 -> 555.9 us (vs MLX 0.944 -> 0.915); 1024 rows = 12 + 4 in 2 slices 1089.6 ->
+# 1080.2 (0.928 -> 0.920; it replaces the 64x32 tiles there). No gain (both orders): latent_up 1024 12:2, shexp_up
+# 512 5:2 / 1024 14:2, dsa 512 5:2; dense_up 512 6:2 order-dependent (+-1 %).
+MN5_HY = "512x3072x1536:5:3,1024x3072x1536:12:2"
 MN5_OPTIONS = {"gpu.early_commit": 0, "f16.q8_tile_small": "64x32@512", "f16.q8_splitk": 1024,
                "f16.q8_splitk_small_n": 128, "f16.q80_sk_pf": 2, "f16.q8_splitk_smax": 6, "f16.q80_pt": 1,
                "f16.q80_gemv": "8x1s", "f16.q8_gemv_small": "4x4:8192", "f16.q80_sk_s": MN5_SK_S,
                "f16.q8_gemv_short": "2x4:768", "f16.q8_t64x32": "1024x3072x1536,1024x3072x768,512x3072x768",
-               "f16.q8_overlap": 1, "f16.q8_splitk_direct": "768:512"}
+               "f16.q8_overlap": 1, "f16.q8_splitk_direct": "768:512", "f16.q80_hy": MN5_HY}
 
 class Mn5:
     def __init__(self, cache_gb: float | None = None, capacity: int = 4096, options: dict | None = None,

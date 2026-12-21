@@ -406,6 +406,10 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       (non-math = B loader). Lost: 128-row tiles, paired 32-bit weight staging (2 versions). Next: research pass on
       register-direct B (weights repacked fragment-major at load), then build if the evidence holds.
       Search online first: Marlin / Machete layouts, Metal simdgroup_matrix lane ownership, MFA direct loads.
+      08:27: #1 64, #2 62, #3 51 / 64. DP + split-K hybrid rebuilt (f16.q80_hy; it had only been raced on a small
+      grid): gdp_out 512 574.7 -> 555.9 us, 1024 1089.6 -> 1080.2 (both orders). gdp_out 512 re-recorded 0.913 vs MLX:
+      its old 0.857 row had MLX at 668.8 us, every run today 608-609 (optimistic outlier) -> #3 52 -> 51. Register-
+      direct B parked (weights repack for every Q8_0 kernel, est. 0-5 %).
       Search online first: per losing kernel: the reference kernel source + issues; profile MLX's kernel vs ours.
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)

@@ -440,6 +440,43 @@ def test_gemm_relu2c_q80_opt(m, n):
     check_f16(got, ref, extra=2.0 ** -20 * np.abs(ref.numpy()), what="gemm_relu2c")
 
 
+@pytest.mark.parametrize("m,n,k,f,sl", [(1024, 3072, 1536, 15, 5), (1024, 3072, 1536, 0, 2), (512, 4096, 3072, 7, 3),
+                                         (1024, 3072, 768, 12, 2)])
+@pytest.mark.parametrize("op", ["plain", "res", "relu2c"])
+def test_gemm_q80_hybrid(m, n, k, f, sl, op):
+    """f16.q80_hy (DP + split-K hybrid): F whole-K tile rows straight to half, the rest in SL K slices + the tail
+    reduce; plain / residual / relu2c against float64 (one f16 rounding of the float sum)."""
+    import lokinfer as lk
+    from models.mn5.model import MN5_OPTIONS
+    r = rng(m + n + k + f)
+    x = h16(r, m, k)
+    q = r.integers(-127, 128, (n, k)).astype(np.int8)
+    s = (np.abs(r.standard_normal((n, k // 32))) * 0.02).astype(np.float16)
+    res = h16(r, m, n)
+    opts = dict(MN5_OPTIONS, **{"f16.q80_hy": f"{m}x{n}x{k}:{f}:{sl}"})
+    types = [lk.TensorType(lk.f16, [m, k]), lk.TensorType(lk.i8, [n, k]), lk.TensorType(lk.f16, [n, k // 32]),
+             lk.TensorType(lk.f16, [m, n])]
+    fn = {"plain": lambda x_, q_, s_, r_: F.gemm_q80_opt_f16_gpu(x_, q_, s_),
+          "res": lambda x_, q_, s_, r_: F.gemm_add_q80_opt_f16_gpu(x_, q_, s_, r_),
+          "relu2c": lambda x_, q_, s_, r_: F.gemm_relu2c_q80_opt_f16_gpu(x_, q_, s_)}[op]
+    g = lambda *a: lk.ops.to_cpu(fn(*(lk.ops.to_gpu(v) for v in a)))  # noqa: E731
+    got = lk.compile(g, input_types=types, options=opts)(x, q, s, res).numpy()
+    # every M > 1 Q8_0 path multiplies by half(d * q) (docs/kernels/gemm.md): f16 weights
+    w = (q.astype(np.float32) * np.repeat(s.astype(np.float32), 32, axis=1)).astype(np.float16).astype(np.float64)
+    x64 = x.astype(np.float64)
+    y = x64 @ w.T
+    term = 2.0 ** -22 * np.sqrt(k) * np.sqrt((x64 ** 2) @ (w ** 2).T)  # float accumulation (test_q80_gpu.py's bound)
+    if op == "res":
+        y = y + res.astype(np.float64)
+    if op == "relu2c":  # y may be rounded to f16 before the activation (half an ulp), then the slope and exp error
+        h = 16 * np.tanh(y / 16)
+        slope = np.where(h > 0, 2 * h * (1 - np.tanh(y / 16) ** 2), 0.0)
+        ulp = np.exp2(np.floor(np.log2(np.maximum(np.abs(y), 2.0 ** -14))) - 10)
+        term = slope * (term + ulp / 2) + 2.0 ** -20 * h ** 2
+        y = np.maximum(h, 0) ** 2
+    check_f16(got, torch.from_numpy(y), extra=term, what=f"q80 hybrid {op}")
+
+
 @pytest.mark.parametrize("n", [512, 768, 3072])
 def test_gemm_q80_decode_mn5_options(n):
     """Decode GEMV (1 row) under the model's options (the 4x4s small-N shape, f16.q8_gemv_small) against a float64

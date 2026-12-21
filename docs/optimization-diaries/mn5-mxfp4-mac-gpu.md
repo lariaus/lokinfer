@@ -477,3 +477,31 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
   -> 582, shexp_up 512 1469 -> 1486, 1024 3055 -> 3177, dsa 512 1680 -> 1699, latent_up 512 equal). Halving the
   threadgroup stores does not pay for the second device load + scale per thread: the stores are not the binding cost.
   Deleted (code reverted). Three local tries without a win -> research pass (Marlin-style register-direct B).
+- Register-direct B, priced before building (lk_mma.h: a lane owns B fragment elements (k = c.y, n = sn + 16 j + {0, 1}),
+  both simdgroup rows of the 2x2 tile read the same B fragments). Per lane per 32-deep K step: today 16 weights
+  dequantized (~48 ops) + 16 threadgroup stores + 16 fragment loads = ~80; direct: 32 weights (each B value dequantized
+  by both simdgroup rows) = ~96 ops on the float path, ~64 on an int8 -> half path, + 2-4 device loads. At best ~15 %
+  fewer loader instructions = ~1 % of the issue (the loader is ~6 of 91 ALU points), at twice the device reads of B.
+  The scale after the MMA (K step = one Q8_0 block) trades the multiplies for as many per-element fixups + 32 more
+  accumulator registers. Ceiling of the idea ~+1 %: not built unless the research finds a cheaper ownership.
+- Research (agent; MLX steel mma.h BaseMMAFrag::get_coord, metal-flash-attention GEMMHeaders.swift morton_order,
+  llama.cpp kernels/mul_mv_mma.metal): 8x8 fragment lane L holds (row, col), (row, col + 1) with row = ((L / 4) & 4) +
+  ((L / 2) % 4), col = ((L / 4) & 2) * 2 + (L % 2) * 2. Best idea: a 1 x 4 simdgroup layout (each simdgroup 64 x 16,
+  no B fragment shared) + weights repacked fragment-major at load so each lane reads its B fragments with one 16-byte
+  load: removes every B threadgroup store / load. Parked: the repack changes the weight layout every Q8_0 kernel reads
+  (decode GEMVs, split-K, few-row) or needs a second copy (not allowed), for an estimated 0-5 %; the paired-store
+  attempt (half the stores) came out -0..-4 %. llama.cpp's mul_mv_mma (2-16 rows) avoids the repack by permuting K
+  inside each 32-block for both operands -- only cheap when A is read straight from device memory (few rows).
+- Re-thought: the hybrid (DP + split-K tail) deleted at 07:10 had only been raced on latent_down 512, a 96-tile grid
+  where a tail split cannot help (Qwen3.8's loss was also a small grid). Its target is a grid of a few waves: gdp_out
+  1024 = 768 64x64 tiles; the same loop runs at 89 % of peak at 4096 rows vs 83 % at 1024. Rebuilt
+  (lk_q80_gemm_hy_64x64, f16.q80_hy "MxNxK:F:S"), tests vs float64 for plain / residual / relu2c at F 0..15 (the f16
+  weights half(d * q) in the reference, test_q80_gpu.py's accumulation bound).
+- Hybrid raced (wide tune, 4 F:S arms per cell, then current-vs-candidate in both orders): kept gdp_out 512 5:3
+  (574.7 -> 555.9 us, 0.944 -> 0.915) and 1024 12:2 (1089.6 -> 1080.2, replacing the 64x32 tiles; 14:3 1083). No gain:
+  latent_up 1024, shexp_up 512 / 1024, dsa 512; dense_up 512 order-dependent. Lesson: in the wide tune the later arms
+  of a recording read slower on BOTH engines (MLX dsa 512 1817 -> 2006 us within one recording); the per-pair ratio
+  mostly survives that but not always (dense_up 512: whichever arm ran second read worse) -> confirm every candidate
+  with a 2-arm race in both orders before keeping it.
+- Recorded: gdp_out 512 0.913 / 1024 0.920 vs MLX. #3 52 -> 51 because gdp_out 512's 02:01 MLX row (668.8 us) was an
+  outlier: eight runs today read 608-609 us.

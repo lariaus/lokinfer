@@ -3,7 +3,13 @@
 ## Status: each cell vs its fastest reference (the one L1 number; `bench/models/mn5_l1_summary.py`)
 
 Goals (user, 2026-12-21), per cell vs its fastest reference: **#1 beat every kernel (< 1.00): 64 / 64; #2 >= 5 %
-faster (<= 0.95): 62 / 64; #3 >= 10 % faster (<= 0.90): 52 / 64.** (07:27)
+faster (<= 0.95): 62 / 64; #3 >= 10 % faster (<= 0.90): 51 / 64.** (08:27)
+
+08:27: gdp_out 512 / 1024 on the DP + split-K hybrid (f16.q80_hy): 555.8 / 1080.4 us, vs MLX 0.913 / 0.920 (llama.cpp
+0.803 / 0.776). #3 fell 52 -> 51: gdp_out 512's earlier MLX row (02:01, 0.857) had MLX at 668.8 us; today's eight runs
+all read 608-609 us, so that row was an optimistic outlier, not a regression (ours 573 -> 556 us).
+
+07:27 (superseded): #3 52 / 64.
 
 07:27: latent_up 512 0.970 -> 0.942 (64x32 unsplit tile), router 1024 0.969 -> 0.887 (clean re-record; the old row ran at
 thermal pressure 1), gdp_out T 1 0.976 -> 0.799 (every T 1 MLX cell re-recorded at CHAIN 48, see Method). Misses #2:
