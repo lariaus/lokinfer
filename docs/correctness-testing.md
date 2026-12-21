@@ -227,7 +227,7 @@ first run (method: docs/how-to-port-transformer-model-details.md "General guidel
 - Gates shown to fail: a decode loop feeding the previous token fails O1 at step 2 (f64 margin 3.3). Decode positions
   shifted by 64 pass O1 (the tokens survive), but the teacher-forced gates catch them: decode-row logit RMS vs f64
   median 0.125 / max 1.62 against 0.017 / 0.21 correct (limits 0.08 / 0.6). **A +1 position shift is undetectable on
-  this model** (median 0.010, inside f16 noise): 36 of 40 layers are GDP (no positions) and DSA's RoPE barely moves at
+  this model** (median 0.010, inside f16 noise): 32 of 40 layers are GDP (no positions) and DSA's RoPE barely moves at
   a one-step shift, so the classic `pos+1` fault is no gate test for hybrid recurrent models. Use +64 or a stale token.
 
 ## Process isolation and phone transfers (2026-11-30)
