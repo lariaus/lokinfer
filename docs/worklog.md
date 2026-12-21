@@ -3340,3 +3340,9 @@ Night (phone back, autonomous):
   render_jinja_template on the shared conversation matrix + 8 MN5 conversations x 7 kwargs x tools x agp (passed first
   run, incl. the raise_exception cases); a rendered prompt tokenizes = llama-tokenize (42 / 42 ids, control tokens).
   New tests/python/test_text_chat_template_mn5.py.
+- 06:20-06:32 MN5.16 step 3 generation loop: models/mn5/pipeline.py (chat render -> segment-wise encode with message
+  text never parsed as control tokens -> chunked prefill + decode loop on Mn5 -> greedy / sample_token -> stop on </s>
+  or stop strings -> [THINK] / [/THINK] split, ended also by [TOOL_CALLS] as in the reference engine's Mistral 3
+  parser). New tests/models/test_mn5_pipeline.py: 6 fast tests pass (prompt ids = llama.cpp's on short / medium /
+  long); slow free-running greedy short = llama.cpp 35 / 64 then a legal divergence (15 s). Chat smoke "17*23" ->
+  reasoning + "391", eos at 39 tokens, ~14 tok/s decode (informal, not a record).

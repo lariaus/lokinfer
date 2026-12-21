@@ -381,6 +381,14 @@ Regexes, verbatim from `tokenizer.json`:
   `[MODEL_SETTINGS]{...}`; anything else raises.
 - Testing against `llama-tokenize`: pass the text with `-f FILE --no-escape`. `-p` and `-f` both unescape `\\` and
   `\"` by default, which looked like 3 tokenizer bugs in 516 strings.
+- Generation loop for an out-of-core model (models/mn5/pipeline.py): when the forward pass is Python-orchestrated per
+  layer (expert cache, prefetch), the C++ whole-graph pipeline cannot run it, so the loop sits next to the forward
+  and reuses the C++ Tokenizer / ChatTemplate / sample_token. Encode the render segment by segment: template literals
+  with special tokens parsed, message text without (a user's "[INST]" stays text); no extra BOS (the template writes
+  `<s>`). Parse the output like the reference engine's Mistral 3 parser: `[THINK]` reasoning ends at `[/THINK]` or
+  `[TOOL_CALLS]`. Check: the encoded golden prompts equal the reference engine's ids, and a free-running greedy run
+  may leave the reference tokens only at a float64 near-tie (or onto the float64 argmax); after that the runs are
+  different texts and no longer comparable.
 
 ### Decode and streaming detokenization (tokenizer side)
 

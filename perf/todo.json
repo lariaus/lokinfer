@@ -175,7 +175,7 @@
     },
     {
      "status": "doing",
-     "title": "MN5.16 E2E pipeline: tokenizer + chat template DONE (= llama.cpp / transformers); next generation loop",
+     "title": "MN5.16 E2E pipeline: tokenizer + chat template + generation loop DONE (= llama.cpp); next configurable pipeline",
      "eta_hours": 2
     },
     {
