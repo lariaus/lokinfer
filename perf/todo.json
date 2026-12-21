@@ -208,12 +208,12 @@
      "status": "done"
     },
     {
-     "title": "S4 Llama 3.2 1B behind the server",
-     "status": "doing"
+     "title": "S4 1B: 8/8 cells beat refs over HTTP",
+     "status": "done"
     },
     {
-     "title": "S5 optimize, compare",
-     "status": "todo"
+     "title": "S5 slots, concurrency, pinned refs",
+     "status": "doing"
     },
     {
      "title": "S6 Gemma-4-26B-A4B + pi",
@@ -240,7 +240,7 @@
    "phases": [
     "SRV"
    ],
-   "done": 3,
+   "done": 4,
    "total": 7
   }
  ]

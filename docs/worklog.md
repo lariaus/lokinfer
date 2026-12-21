@@ -3443,3 +3443,4 @@ Night (phone back, autonomous):
 - 16:54 L3.4 record 2 launched (machine quiet: 90 % free, 2.5 GB wired).
 - 17:42 L3.4 record 2 done: ours ahead on 12 / 12 but llama.cpp contaminated by other jobs (TPOT 107-218); re-record when quiet.
 - 2026-12-21 17:44 SRV Q7 decided by user: no separate server results page yet (todo.md updated).
+- 2026-12-21 17:58 SRV S4 done (1B, 8/8 cells ahead over HTTP); S5 started (slot picker, pinned llama-server, concurrency).

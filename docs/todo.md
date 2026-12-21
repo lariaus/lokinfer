@@ -581,13 +581,21 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             main: the tokenizer change touches every model -> full text test suite on main after the merge.
             Decided (me, reversible): mlx-lm as a permanent baseline venv outside the repo (lokinfer-baselines);
             S4 model = Llama 3.2 1B (already ported; its folder must be re-exported), the user's Q4 can still switch it.
-      - [~] S4 a super-small real model: server perf + correctness.
+      - [x] S4 a super-small real model: server perf + correctness.
+            17:58 DONE (agent, server commits 968dd4a..bf58210): real engine, Llama 3.2 1B f16; HTTP vs the fastest of
+            llama-server / mlx_lm.server: TTFT 0.59-0.95x, TPOT 0.74-0.79x on all 8 cells; per-token server overhead
+            within noise; greedy ids through HTTP = pipeline; pi E2E ok; HTTP bench worker double-send bug fixed
+            (earlier keep-alive numbers void). Notes: docs/impl-notes/lokinfer-server-s4.md (server worktree).
             16:11 agent (worktree): Llama 3.2 1B behind lokinfer-server (re-export the model folder), real tokenizer +
             template + Session prefix reuse, tool calls (Llama 3 JSON), correctness = greedy ids equal to
             lokinfer-chat / llama-server on goldens, perf vs llama-server + mlx_lm.server on the same weights (GPU runs
             under the big-model lock). Search online first: Llama 3.2 tool-call format, llama-server --jinja tool
             parsing, vLLM llama3_json tool parser.
-      - [ ] S5 optimize; compare.
+      - [~] S5 optimize; compare.
+            17:58 my decisions (reversible): pin llama-server to the dashboard's b13039 build for page numbers; slot
+            picker sends a cold request to an empty / least-recently-used slot, never evicting a live prefix while a
+            free slot exists; then bench 2-slot concurrency + long contexts. Search online first: llama.cpp server
+            slot selection (--slot-prompt-similarity), vLLM/SGLang prefix-cache scheduling, mlx_lm.server batching.
       - [ ] S6 Gemma-4-26B-A4B QAT Q4_0 (the target) + pi end to end.
       - [ ] S7 optimize; compare.
       Installed: pi 0.73.1 (nvm Node 22 bin), no ~/.pi/agent/models.json yet.
