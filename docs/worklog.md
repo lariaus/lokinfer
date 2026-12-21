@@ -3442,3 +3442,4 @@ Night (phone back, autonomous):
 - 16:54 GPU pool -1 GB A/B: inconclusive (-6 % mean, within cliff drift); default kept.
 - 16:54 L3.4 record 2 launched (machine quiet: 90 % free, 2.5 GB wired).
 - 17:42 L3.4 record 2 done: ours ahead on 12 / 12 but llama.cpp contaminated by other jobs (TPOT 107-218); re-record when quiet.
+- 2026-12-21 17:44 SRV Q7 decided by user: no separate server results page yet (todo.md updated).

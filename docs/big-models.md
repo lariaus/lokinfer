@@ -70,6 +70,11 @@ the test harness's conveniences) costs minutes to hours at 4 GB. Read this befor
 - **Heat drifts GPU timings ~10 % between separate runs**: only alternating A/B runs (A B A B, same process or back
   to back) decide small changes. The kernel bench reuses its weights from the 48 MB SLC: judge DRAM-bound kernels
   (decode GEMVs) in-model, not there.
+- **Other jobs on the Mac poison the reference first.** An engine near the GPU allocation cliff (llama.cpp's 10 GB MoE
+  cache, ~16.5 GB GPU-visible) is the first to suffer when any other process takes GPU memory or CPU: MN5 llama.cpp
+  decode went 107-113 -> 161-218 ms per token while another session's short audio jobs ran, ours moved far less. A
+  "win" measured then is not a win. Before and during a record, watch wired memory (`vm_stat`), foreign heavy processes
+  and the reference's per-repeat spread; stop and re-record when it is not quiet.
 - **GPU submit cliff (Mac, measured 2026-12-20, M2 Max 32 GB).** Past ~12.5 GB of GPU allocation
   (`MTLDevice.currentAllocatedSize`, i.e. `lk._lokinfer.gpu_allocated_bytes()`), every command-buffer submit pays
   ~1-7 ms in the kernel driver (Metal's submission thread sits in `submitCommandBuffers` -> IOKit trap; the GPU idles

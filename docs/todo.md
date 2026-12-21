@@ -551,7 +551,7 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             8 open questions (doc section 11) -> WAITING for the user (C++ / Rust, name, ctx size, small model...).
             15:01 USER DECIDED: C++ (Q2). Decided by me (reversible, autonomous): Q1 binary name lokinfer-server (the
             remote executor keeps lokinfer-serve); Q6 tool_choice required / named = prompt-only for now; Q8 2 slots.
-            Q3 ctx size / Q4 small model / Q5 thinking default / Q7 results page: still the user's, needed by S4-S7.
+            Q3 ctx size / Q4 small model / Q5 thinking default: still the user's, needed by S4-S7. Q7 (17:44 user): no separate server results page yet.
       - [x] S2 first implementation on a mock model (deterministic tokens, scripted tool calls); protocol tests.
             15:02 agent started in worktree ~/i/lokinfer-server (branch server, own build dir; nice'd builds, no GPU
             work while /tmp/lokinfer-bigmodel.lock is held). Plan = research doc section 10 S2 (OutputParser gemma4 +

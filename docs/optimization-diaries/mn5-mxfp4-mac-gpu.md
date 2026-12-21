@@ -743,3 +743,7 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
 - Decode token anatomy (default): 70 ms = 35 ms GPU busy + 35 ms GPU idle over 57 command buffers. The SSD gives
   6.6 GB/s at any thread count (2-16), and ~74 expert reads per token take ~37 ms. So decode is SSD-bound, and the
   reads overlap the GPU poorly: block i + 1's prefetch starts only after block i's router.
+- E2E quick rerun after layer-major prefill + cold prefill: both TTFT losers flipped (answer-long 0.83, multiturn-warm
+  0.76), TPOT 0.65-0.69. Record 2 put us ahead on all 12 cells, but llama.cpp's TPOT swung 107-218 ms while another
+  session's jobs ran (its 16.5 GB near the cliff makes it the most sensitive engine), so it was kept off the results
+  page. Re-record on a quiet machine.
