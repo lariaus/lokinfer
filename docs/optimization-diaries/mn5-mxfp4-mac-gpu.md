@@ -448,3 +448,32 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
   296.7 us with the split that the overlap rule turned off).
 - Left at #2: latent_down 512 (llama.cpp 0.972) and lm_head T 1 (0.968: ~397 GB/s, above the docs' measured
   364-375 GB/s pure-read figure; 0.95 needs ~405 GB/s, 99 % of the 409.6 GB/s bus).
+
+### 12-21 07:28 - 08:00 goal #3 (large dependent Q8_0 GEMMs vs MLX): counters, tall tiles, paired staging
+- Counters of the exact race cells (ab_gpu_time SAVE_LKM -> prof-lokinfer trace -t gpu-counters --time-limit 2s; MLX
+  via ext:mlx_matmul:M:N:K:8 with LOKINFER_MLX_PYTHON set to the repo venv -- unset, the ext target fails silently):
+  | cell | engine / kernel | ALU limiter | F32 util | occupancy |
+  |---|---|---|---|---|
+  | gdp_out 1024 | ours lk_q80_gemm_64x32x32_2x2 | 91.7 | 83.5 | 25.5 |
+  | gdp_out 1024 | MLX affine_qmm_t bm32 bn32 | 91.4 | 77.3 | 33.3 |
+  | shexp_up 512 | ours skpt 64x64 + reduce | 88.7 | 82.6 | - |
+  | shexp_up 512 | MLX | 91.6 | 77.9 | 33.1 |
+  | dsa_q|k|v|idx_k 512 | ours | 90.0 | 83.8 | - |
+  | dsa_q|k|v|idx_k 512 | MLX | - | 78.5 | - |
+  Both ALU-saturated; ours already spends ~6 more points on math. The ~5-7 non-math points of ours are the B loader
+  (dequant + 16 scattered 16-bit threadgroup stores per thread per K step in lk_q80_pt_loop) and addressing.
+- Tall tiles (f16.q8_tile_big 128x64 / 128x32, the older loader, no split, no 64x32 rule): lose everywhere by our own
+  times (gdp_out 512 575 -> 606 / 630 us, shexp_up 512 1472 -> 1708 / 1679, dsa 512 1677 -> 1843 / 1894); dense_up 1024
+  128x64 9445 -> 9406 (noise). Apple's MPP guide: larger tiles amortize per-tile operand work but cost occupancy and
+  dimension quantization on small shapes (developer.apple.com/download/files/Metal-Performance-Primitives-Programming-Guide.pdf).
+  Nothing kept.
+- `prof-lokinfer lines` fails on the 64x32 Q8_0 kernel (air-tt): the function-constant limitation of the Qwen3.8 diary.
+- New variant lk_q80_pt2_loop (f16.q80_pt2): a thread stages 2 adjacent weight rows x 8 K values and writes each
+  (n, n + 1) pair as one 32-bit threadgroup store (8 stores per K step instead of 16); same half(d * float(q)) values.
+  Kernels lk_q80_gemm_pt2_64x64 / lk_q80_gemm_skpt2_64x64 next to the old ones; q80 tests 1568 passed.
+- pt2 raced (arms current vs pt2 [vs pt2 without the 64x32 rule], every dependent #3 cell at 512 / 1024):
+  v1 (pr = t % 32: 8-byte reads from 32 rows per simdgroup) +6..+12 % (gdp_out 512 575 -> 614 us, shexp_up 1024 3129
+  -> 3427); v2 (4 lanes per row pair along K, rows padded to 66 halves: conflict-free banks) +0..+4 % (gdp_out 512 575
+  -> 582, shexp_up 512 1469 -> 1486, 1024 3055 -> 3177, dsa 512 1680 -> 1699, latent_up 512 equal). Halving the
+  threadgroup stores does not pay for the second device load + scale per thread: the stores are not the binding cost.
+  Deleted (code reverted). Three local tries without a win -> research pass (Marlin-style register-direct B).
