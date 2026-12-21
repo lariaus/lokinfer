@@ -539,6 +539,48 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             run), then cut short-prefill expert bytes / overlap. Search online first: MoE prefill expert offloading
             (MoE-Lightning, Fiddler CPU-compute for cold experts, llama.cpp op-offload batch threshold), SSD read
             scheduling for prefill.
+            19:01 probe (answer-long alone, bench order, per-request counters): the slow runs (7.1-9.0 s vs 4.0-4.5 s)
+            do the SAME SSD / host loads (ssd ~7.3k, host ~0.4k for the prefill) -> not cache state. They coincide with
+            2-5 GB of swap-in / swap-out / decompression per request while another session's MLX whisper job runs: the
+            6 GB host level is pageable, macOS compresses / swaps it, and swap traffic shares the SSD with expert
+            reads (TPOT also 125-148 ms in those runs). Quiet: TTFT 4.03-4.46 s vs llama.cpp 4.90 (0.82-0.91).
+            Research (agent): llama.cpp --mlock exists for exactly this (macOS eagerly compresses model memory);
+            llama.cpp moe-cache: large batches only read the cache; idea list in the diary. Next: host_lock A/B
+            (mlock of the host level, MN5-only option), then overlap / bytes levers for the quiet margin.
+      - [~] L3.10 STAGE-BY-STAGE vs llama.cpp's SSD-MoE path (user 19:19: "be better at each step of the pipeline, not
+            just overall"; TPOT total win hides stages where llama.cpp's expert path is better). Stages, same inputs,
+            both engines: (1) SSD reader, (2) SSD expert reads per decode token (hit rate at equal memory incl. wasted
+            prefetch), (3) exposed read wait per token, (4) GPU compute per token, (5) host gaps / submits per token,
+            (6) prefill expert bytes + GB/s, (7) memory footprint / pinning / behaviour under pressure (llama.cpp pins
+            its weights within ram/2 - margin and sizes from available RAM; ours: host level pageable, Metal buffers
+            unwired after idle -> compressed under pressure, L3.9 probe).
+            19:19 (1) SSD reader, same random experts, F_NOCACHE, scratch C bench (ours: T threads x one 3.34 MB pread
+            straight into the slot; theirs: 8 threads x 2 MiB pieces -> 32 staging slots -> in-order memcpy upload):
+            batch 1 expert 0.76-0.78 ms vs 0.84-0.90; 3: 1.86-1.92 vs 1.97-1.98; 6: 3.39-3.40 vs 3.46-3.54; 12:
+            6.48-6.54 vs 6.51-9.18 => OURS by 3-10 %, no staging copy. (2) next: llama.cpp's own stats say 83.09 %
+            decode hits at 3136 one-level slots = ~47.6 SSD expert reads / token; ours 74-179 (wasted prefetches):
+            likely THEIR win on the biggest stage -> measure both on the identical decode stream.
+            Search: llama.cpp moe-cache CRF / warmup docs, PR 31233 / 29887; ProMoE / HybriMoE prefetch accuracy.
+            19:32 (2) MEASURED (bench/models/mn5_stage_compare.py, answer-long, fresh load each, 2 rounds alternated;
+            counts identical across rounds): per decode token llama.cpp 46.28 SSD expert reads (154.7 MB, 83.5 % hits,
+            one level 3136 slots), TPOT 111-118 ms; ours 66.6 SSD reads (222.6 MB) + 80.3 host copies, 104.4 prefetches
+            of which ~50 never used, TPOT 67.5-72.9 => THEIR WIN on SSD bytes (x1.44). Ours with prefetch OFF: 46.72 SSD
+            reads + 50.75 host copies, TPOT 74.6 => (2a) the cache itself TIES (two levels at equal memory = their one
+            level); (2b) the speculative prefetch is the loser: +20 SSD reads + 30 host copies / token (half wasted)
+            to buy ~5 ms of overlap. Next: a prefetch that keeps the overlap without the waste (confidence-gated SSD
+            prefetch, host-level prefetch always: a host copy ~0.1 ms vs an SSD read ~0.6 ms). Research first.
+            19:35 (3-5) Metal System Trace, 10 s inside answer-long decode, both engines (prof-lokinfer trace pid:<PID>,
+            new attach mode): GPU busy / token ours ~39 ms vs ~53 (OURS), idle ~33 vs ~60 ms (OURS), GPU intervals ~61
+            vs ~171 / token; both run the GPU in the Minimum performance state 86-91 % of decode (idle gaps keep the
+            clock down: a later lever for both); CPU memmove 30 % (our host copies) vs 27 % (their staging copies).
+            Research (agent): wrong guesses evicting cached experts = pollution -> fix 1 staging ring (mixtral-offloading,
+            PreScope), 2 cost-aware SSD gating, 3 cumulative-probability cut, 4 demand preempts speculation.
+            19:44 pf_stage A/B (ring of 16 / 32 pool slots, promote on use, host copies kept): ids identical; SSD reads /
+            token 76.6 / 77.1 vs 66.6, TPOT 73.1 / 79.3 vs 72.2 => WORSE, off. Accounting: without prefetch 97.5 loads /
+            token; ~54 used prefetches replace demand loads, ~50 wasted ones (mostly SSD: mispredicted experts are rarely
+            in the host level) come on top: the waste itself, not pollution, is the cost (and the ring copies host hits
+            instead of moving them). 19:44 next: pf_ssd_min (SSD prefetch only for a predicted weight share >= tau, host
+            prefetches always) sweep 0.05 / 0.08 / 0.12 running.
 - [ ] MN5.21 doc sweep + full normal suite (step 16)
       Search online first: docs/how-to-port-model-details.md step 16 checklist.
 
@@ -602,12 +644,17 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             lokinfer-chat / llama-server on goldens, perf vs llama-server + mlx_lm.server on the same weights (GPU runs
             under the big-model lock). Search online first: Llama 3.2 tool-call format, llama-server --jinja tool
             parsing, vLLM llama3_json tool parser.
-      - [~] S5 optimize; compare.
-            17:58 my decisions (reversible): pin llama-server to the dashboard's b13039 build for page numbers; slot
-            picker sends a cold request to an empty / least-recently-used slot, never evicting a live prefix while a
-            free slot exists; then bench 2-slot concurrency + long contexts. Search online first: llama.cpp server
-            slot selection (--slot-prompt-similarity), vLLM/SGLang prefix-cache scheduling, mlx_lm.server batching.
-      - [ ] S6 Gemma-4-26B-A4B QAT Q4_0 (the target) + pi end to end.
+      - [x] S5 lokinfer-server concurrency (branch server, bdd0d49..ae11215; 19:41 agent): llama-server pinned to b13039;
+            slot picker (empty slot, then LRU; warm = continues the slot's prompt; shared-prefix KV copy); step-wise
+            generation + decode_b2 batched decode + decode-first scheduler (512-token prefill chunks while decoding).
+            1B, 2 slots x 2 clients: #1 on 12/12 cells vs llama-server / mlx_lm.server (TTFT cold 0.65-0.72x, warm
+            0.70-0.79x, TPOT 0.81-0.89x, tok/s 1.14-1.31x); scheduler overhead < 0.1 ms per round. Open: batched decode
+            1.4x a single step (2-row GEMMs), prefill stalls decode during a cold long prefill (fused mixed batch),
+            decode_b2 exported only for the 1B. Notes: docs/impl-notes/lokinfer-server-s5.md (server worktree).
+      - [~] S6 Gemma-4-26B-A4B QAT Q4_0 (the target) + pi end to end (19:41 started, agent): Gemma 4 tool-call parser,
+            decode_b2 for the 26B, correctness gates + pi sessions, perf vs llama-server b13039 / mlx_lm.server.
+            Search online first: Gemma 4 function-calling format (chat template tool blocks), llama.cpp gemma tool
+            parser (common/chat.cpp), mlx-lm tool parsing.
       - [ ] S7 optimize; compare.
       Installed: pi 0.73.1 (nvm Node 22 bin), no ~/.pi/agent/models.json yet.
 

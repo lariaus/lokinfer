@@ -157,6 +157,10 @@
       {
        "title": "L3.9 answer-long TTFT 1.15 + bimodal",
        "status": "doing"
+      },
+      {
+       "title": "L3.10 every stage vs llama.cpp (SSD path)",
+       "status": "doing"
       }
      ]
     },
@@ -216,12 +220,12 @@
      "status": "done"
     },
     {
-     "title": "S5 slots, concurrency, pinned refs",
-     "status": "doing"
+     "title": "S5 2 slots: 12/12 cells beat refs",
+     "status": "done"
     },
     {
-     "title": "S6 Gemma-4-26B-A4B + pi",
-     "status": "todo"
+     "title": "S6 Gemma 4 26B-A4B + pi",
+     "status": "doing"
     },
     {
      "title": "S7 optimize, compare",
@@ -244,7 +248,7 @@
    "phases": [
     "SRV"
    ],
-   "done": 4,
+   "done": 5,
    "total": 7
   }
  ]

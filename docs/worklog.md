@@ -3445,3 +3445,7 @@ Night (phone back, autonomous):
 - 2026-12-21 17:44 SRV Q7 decided by user: no separate server results page yet (todo.md updated).
 - 2026-12-21 17:58 SRV S4 done (1B, 8/8 cells ahead over HTTP); S5 started (slot picker, pinned llama-server, concurrency).
 - 2026-12-21 18:47 MN5 L3 record 3 (clean ref) kept: 5/6 TTFT, 6/6 TPOT; answer-long TTFT loser 1.15, bimodal -> L3.9.
+- 2026-12-21 19:01 MN5 L3.9: answer-long bimodality = swap pressure from another job (same loads, 2-5 GB swap per request); host_lock (mlock) A/B running.
+- 2026-12-21 19:19 MN5 L3.10 started (user: beat llama.cpp at every stage). Stage 1 SSD reader: ours 3-10 % faster on 1-12 expert batches (scratch C bench, both patterns). Stage 2 (SSD reads / decode token) next.
+- 2026-12-21 19:32 MN5 L3.10 stage 2: SSD reads/decode token llama.cpp 46.3 vs ours 66.6 (prefetch on) / 46.7 (off): cache ties, our speculative prefetch is the loser (+20 SSD reads/token, half wasted).
+- 2026-12-21 19:44 MN5 L3.10 stages 3-5 traced (ours wins GPU busy 39 vs 53 ms/token and idle 33 vs 60); pf_stage ring measured worse (off); pf_ssd_min sweep running. S5 server done (12/12), S6 Gemma 26B started.
