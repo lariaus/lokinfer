@@ -353,3 +353,7 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
 - 12-21 03:47: at decode a separate elementwise pass after a 17 us GEMV is ~11 % of the op: folding the activation
   into the GEMV's final store (one flag bit in the existing params) removed it. Separate-process T 1 timings of one
   cell are bimodal (17.4 vs 22.4 us on the same build): trust in-process randomized A/Bs for decode decisions.
+- 12-21 03:56: a 5-minute full L1 run after ~5 h of near-continuous GPU work put the Mac at thermal pressure 1
+  (moderate; GPU ~1000 MHz busy instead of ~1400): every bandwidth-bound cell read 1.3-1.4x slow against a reference
+  exported in the nominal state. Ratios against a stored reference need the same machine state (record the
+  pressure per row); interleaved races (ab_gpu_time vs MLX) are immune.

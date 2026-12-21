@@ -94,6 +94,17 @@ def q80(n, k):
             (np.abs(R.standard_normal((n, k // 32))) * 0.002 + 1e-4).astype(np.float16))
 
 
+WARM_S, MEASURE_S = 1.0, 2.0
+
+
+def pressure_level() -> int:
+    """macOS thermal pressure (0 nominal, 1 moderate, 2 heavy; scripts/mac_soc_temp.py), recorded on every row: the
+    llama.cpp column is a nominal-state export, so rows above 0 are not comparable to it."""
+    import subprocess
+    out = subprocess.run(["notifyutil", "-g", "com.apple.system.thermalpressurelevel"], capture_output=True, text=True)
+    return int(out.stdout.split()[-1])
+
+
 def time_ours(fn, args, reps: int, runs: int = 9, mut=()) -> float:
     """GPU us per call of fn(*args) repeated reps times in one graph (outputs all returned)."""
     dt = {np.float16: lk.f16, np.float32: lk.f32, np.int32: lk.i32, np.int64: lk.i64, np.int8: lk.i8, np.uint8: lk.u8}
@@ -108,13 +119,17 @@ def time_ours(fn, args, reps: int, runs: int = 9, mut=()) -> float:
         return tuple(out)
     exe = lk.compile(g, types, options=OPTS)
     ins = [lk.from_numpy(a) if i in host else lk.from_numpy(a, device="gpu", copy=True) for i, a in enumerate(args)]
-    for _ in range(3):
+    # time-based warm-up + measurement (docs/benchmarking.md; 2026-12-21: 3 warm-up calls + 9 runs = ~10 ms of GPU
+    # work at T 1, below the clock ramp: one decode cell read 17.4 or 22.4 us depending on the process)
+    t0 = time.perf_counter()
+    while time.perf_counter() - t0 < WARM_S:
         exe(*ins)
-    C.gpu_sync()
+        C.gpu_sync()
     C.gpu_record_cb_times(True)
     C.gpu_take_cb_times()
     per = []
-    for _ in range(runs):
+    t0 = time.perf_counter()
+    while len(per) < runs or time.perf_counter() - t0 < MEASURE_S:
         exe(*ins)
         C.gpu_sync()
         cb = C.gpu_take_cb_times()
@@ -415,11 +430,14 @@ def main():
                 print(f"{name:<18}{t:>6}  reference missing: {e}", flush=True)
                 continue
             o_us = ours(t)
-            print(f"{name:<18}{t:>6}{o_us:>11.1f}{r_us:>14.1f}{o_us / r_us:>8.3f}", flush=True)
+            pl = pressure_level()  # 12-21: rows at moderate pressure (GPU ~1000 MHz busy) read 1.3-1.4x slow
+            flag = "" if pl == 0 else f"  (thermal pressure {pl}: not comparable to the nominal-state reference)"
+            print(f"{name:<18}{t:>6}{o_us:>11.1f}{r_us:>14.1f}{o_us / r_us:>8.3f}{flag}", flush=True)
             if a.out:
                 with open(a.out, "a") as f:
                     f.write(json.dumps({"cell": name, "t": t, "ours_us": o_us, "llamacpp_us": r_us,
-                                        "ratio": o_us / r_us, "time": time.strftime("%F %T")}) + "\n")
+                                        "ratio": o_us / r_us, "time": time.strftime("%F %T"),
+                                        "pressure": pl}) + "\n")
 
 
 if __name__ == "__main__":

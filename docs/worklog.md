@@ -3256,3 +3256,12 @@ Night (phone back, autonomous):
   A/B -10.6 % (N 4096: 19.5 -> 17.4 us) / -2.6 % (N 12288). Q8 kernel tests 2051 green, model test 3/3. T 1 cells
   re-recorded: shexp_up+relu2c reads 17.4 or 22.4 us depending on the process (bimodal GPU clock state; the
   in-process A/B is the reliable number), dense_up+relu2c 78.5-81.9.
+- 03:47-03:50 MN5.13 L1 tool fix: bench/models/mn5_l1.py time_ours warmed up with 3 calls and measured 9 runs
+  (~10 ms of GPU work at T 1, below the clock ramp), so decode cells were bimodal across processes (17.4 vs 22.4 us).
+  Now time-based: >= 1 s warm-up, >= 2 s measured (>= 9 runs). Pilot, 3 processes: shexp_up+relu2c 1 17.4 / 17.4 /
+  17.4, latent_up 13.0-13.2, emb 5.6 x3; gdp_out 1 still 10.1-11.6. Full L1 re-record vs llama.cpp started 03:50.
+- 03:50-03:56 MN5.13 full L1 re-record (time-based tool) ran under thermal pressure 1 (moderate): GPU ~1008 MHz
+  busy (prof-lokinfer power), bandwidth cells 1.3-1.4x slow (lm_head 1 3096 vs 2115 us, dense_up+relu2c 512 6040 vs
+  4290); a fresh-process re-measure read the same, so not a transient. The llama.cpp column is a nominal-state
+  export, so these 56 rows are tagged in perf/l1/mn5-mac-l1.jsonl ("pressure": 1 + note), kept, not used for the
+  gate. mn5_l1.py now records the pressure level on every row and flags rows above 0. Re-record when nominal.

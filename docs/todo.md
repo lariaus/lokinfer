@@ -367,6 +367,8 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       03:42: one packed DSA projection [q | k | v | idx_k] (N 4736): -12 % / -1.6 % / -2.7 % (T 1 / 512 / 1024), model
       test green; cell 0.36-0.74 vs llama.cpp, 0.86-0.92 vs MLX (same packed matrix).
       03:47: decode GEMV + relu2c in one dispatch (has_res bit 31): T 1 -10.6 % (N 4096) / -2.6 % (N 12288).
+      03:56: L1 tool time-based (warm-up >= 1 s, >= 2 s measured; decode cells were bimodal); full re-record hit
+      thermal pressure 1 (GPU ~1000 MHz, 1.3-1.4x slow): rows tagged, re-record vs llama.cpp when nominal.
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.
