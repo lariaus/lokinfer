@@ -3391,3 +3391,4 @@ Night (phone back, autonomous):
 - 10:27-10:29 harness spread explained: same call 585 -> 639 us within one process as sustained load lowers the clock (1342 MHz avg); not placement. Details-doc tip added.
 - 10:30-10:34 sliced-K 64x64 tile (8 simdgroups, K halves, in-threadgroup reduce): +17..21 % on latent_down / idx_qb 1024 (78 GPRs), deleted.
 - 10:35 latent_down 512 serialized scales linearly in N (no fixed floor); research pass 3 (narrow-tile efficiency) started.
+- 10:39-10:44 research pass 3 (narrow-tile efficiency); fence-free MMA on the lean tiles +3 %, deleted.

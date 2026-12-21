@@ -625,3 +625,12 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
 - latent_down 512 serialized time vs N (same M 512, K 3072, one process): N 768 313.5 us, 1536 618.3, 3072 1201.9 --
   linear, no per-call floor (launch / drain) to remove; ~7.7-8.0 TFLOPS = the 64x32-class tile's own efficiency (~75 %
   of peak vs ~88 % for the lean 64x64). Next: research pass 3 on narrow-tile MMA efficiency.
+- Research pass 3 (agent 10:35-10:39; llama.cpp mul_mm.metal at 53e4a1a, MLX quantized.h / steel mma.h / matmul.cpp,
+  MFA GEMMDescriptor / GEMMHeaders): every reference runs the same or a smaller per-simdgroup tile (llama.cpp
+  kernel_mul_mm = 64 weight rows x 32 tokens, 2x2 of 32x16, no register prefetch); 2x2 already has the fewest fragment
+  loads per MMA at 32x16. Levers: weights on the 32 side (ours already), 8x8-block-contiguous threadgroup layout,
+  A-only async copy, fragment prefetch / no scheduling fences, serpentine (ours already).
+- Lost (10:39-10:44): fence-free MMA on the lean tiles (mma_rows: no simdgroup_barrier between the fragment loads and the
+  MMAs; same 1844 / 1010 instructions): dsa 1024 3141 -> 3227 us, shexp_up 1024 2787 -> 2862, latent_up 1024 538 ->
+  556, latent_down 512 260 -> 270, both orders (+3 %). The fences help here (the grouped experts' mma_rows gain does
+  not transfer). Deleted.
