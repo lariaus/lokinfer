@@ -91,3 +91,26 @@ def test_greedy_short_vs_llamacpp(pipe):
     assert "".join(streamed) == r.text == pipe.tok.decode(r.tokens, False)
     print(f"prefill {r.stats['prefill_tok_s']:.1f} tok/s, decode {r.stats['decode_tok_s']:.2f} tok/s; "
           f"agree {next((i for i, (a, b) in enumerate(zip(r.tokens, ref)) if a != b), len(ref))} / {len(ref)}")
+
+
+def test_config_layers(monkeypatch):
+    """models/mn5/e2e_options.json < environment < overrides, through lokinfer's E2EConfig; bench mode keeps the
+    template's effort and forces greedy + ignore-EOS."""
+    from models.mn5.pipeline import Pipeline
+    meta = {"tokenizer.ggml.tokens": ["<unk>", "<s>", "</s>"], "tokenizer.ggml.bos_token_id": 1,
+            "tokenizer.ggml.eos_token_id": 2, "tokenizer.chat_template": "{{ bos_token }}"}
+    monkeypatch.setattr(Pipeline, "_tokenizer_file", staticmethod(lambda meta: None))  # knobs only: no tokenizer
+    monkeypatch.setattr("lokinfer._lokinfer.text.Tokenizer.load", lambda p: None, raising=False)
+    p = Pipeline(model=object(), gguf_meta=meta)
+    assert (p.knob("ctx.size"), p.knob("prefill.chunk"), p.knob("moe.host_cache_gb"), p.knob("moe.prefetch")) == \
+        ("4096", "1024", "6", "true")
+    assert "e2e_options.json" in p.config.source("prefill.chunk")
+    monkeypatch.setenv("LOKINFER_E2E_PREFILL_CHUNK", "512")
+    p = Pipeline(model=object(), gguf_meta=meta, overrides={"template.reasoning_effort": "low", "moe.prefetch": False})
+    assert (p.knob("prefill.chunk"), p.knob("template.reasoning_effort"), p.knob("moe.prefetch")) == \
+        ("512", "low", "false")
+    monkeypatch.delenv("LOKINFER_E2E_PREFILL_CHUNK")
+    b = Pipeline(model=object(), gguf_meta=meta, mode="bench")
+    assert (b.knob("sampler.temperature"), b.knob("stop.ignore_eos"), b.knob("template.thinking")) == ("0", "true", "auto")
+    with pytest.raises(RuntimeError):
+        Pipeline(model=object(), gguf_meta=meta, mode="bench", overrides={"sampler.temperature": 0.7})

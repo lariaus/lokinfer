@@ -34,6 +34,16 @@ const std::vector<KnobSpec>& knobRegistry() {
        "decode steps launched before the previous token is read"},
       {"kv.prefix_reuse", "--no-prefix-reuse", "bool", S::Load, T::Exact, "true",
        "reuse the KV cache up to the longest common token prefix (chat turns)"},
+      {"prefill.chunk", "--prefill-chunk", "int", S::Load, T::Lossless, "0",
+       "prompt rows per prefill pass; 0 = the model's default"},
+      {"moe.gpu_cache_gb", "--expert-cache-gb", "float", S::Load, T::Exact, "0",
+       "out-of-core MoE: GPU expert slot pool in GB; 0 = what fits next to the resident weights"},
+      {"moe.host_cache_gb", "--expert-host-gb", "float", S::Load, T::Exact, "0",
+       "out-of-core MoE: host-RAM second expert level in GB (0 = none)"},
+      {"moe.prefetch", "--no-expert-prefetch", "bool", S::Load, T::Exact, "true",
+       "out-of-core MoE: read each MoE block's predicted experts while the previous block runs"},
+      {"template.reasoning_effort", "--reasoning-effort", "string", S::Session, T::None, "",
+       "the template's reasoning_effort (e.g. low / high / max); empty = the template's default"},
       {"template.date", "--date", "string", S::Session, T::None, "", "the chat template's date (date_string); empty = today"},
       {"template.thinking", "--think", "enum:auto|on|off", S::Session, T::None, "auto", "thinking switch (models that have one)"},
       {"sampler.temperature", "--temp", "float", S::Request, T::None, "0", "0 = greedy"},
@@ -289,6 +299,17 @@ void E2EConfig::applyTo(GenerateRequest& r) const {
     v.kind = json::Value::Kind::String;
     v.string = str("template.date");
     r.templateKwargs.object["date_string"] = v;
+  }
+  // template.reasoning_effort -> the template's reasoning_effort kwarg (Mistral 5 Nano: low / high / max; the template
+  // itself rejects other values). A value already in templateKwargs wins.
+  if (const std::string& e = str("template.reasoning_effort"); !e.empty()) {
+    if (!r.templateKwargs.isObject()) r.templateKwargs.kind = json::Value::Kind::Object;
+    if (!r.templateKwargs.object.count("reasoning_effort")) {
+      json::Value v;
+      v.kind = json::Value::Kind::String;
+      v.string = e;
+      r.templateKwargs.object["reasoning_effort"] = v;
+    }
   }
   // template.thinking: on / off -> the template's enable_thinking (Gemma 4, Qwen3.x); auto = the template's default.
   // A value the caller already put in templateKwargs (--template-kwargs) wins.

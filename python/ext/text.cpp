@@ -12,6 +12,7 @@
 #include <nanobind/stl/string_view.h>
 
 #include "lokinfer/text/json.h"
+#include "lokinfer/text/options.h"
 #include "lokinfer/text/pipeline.h"
 #include "lokinfer/text/postprocess.h"
 #include "lokinfer/text/sampler.h"
@@ -28,6 +29,20 @@ template <typename T>
 T take(Expected<T> e) {
   if (!e) throw std::runtime_error(e.status().message());
   return e.take();
+}
+
+void check(const Status& s) {
+  if (!s) throw std::runtime_error(s.message());
+}
+
+const char* scopeName(text::KnobScope s) {
+  switch (s) {
+    case text::KnobScope::Load: return "load";
+    case text::KnobScope::Session: return "session";
+    case text::KnobScope::Request: return "request";
+    case text::KnobScope::Ux: return "ux";
+  }
+  return "?";
 }
 
 }  // namespace
@@ -226,6 +241,35 @@ void bindText(nb::module_& parent) {
     out.push_back(sm.finish());
     return std::make_pair(out, sm.matched());
   }, nb::arg("patterns"), nb::arg("chunks"), nb::arg("include_match") = false);
+  // E2E configuration (include/lokinfer/text/options.h): the same registry, layers and validation as the CLI tools, for
+  // pipelines that run their loop in Python (models/mn5/pipeline.py)
+  m.def("knob_registry", [] {
+    std::vector<std::map<std::string, std::string>> out;
+    for (const auto& k : text::knobRegistry())
+      out.push_back({{"key", k.key}, {"cli", k.cli}, {"type", k.type}, {"scope", scopeName(k.scope)},
+                     {"builtin", k.builtin}, {"help", k.help}});
+    return out;
+  });
+  nb::class_<text::E2EConfig>(m, "E2EConfig")
+      .def(nb::init<std::string, std::string>(), nb::arg("device"), nb::arg("mode"))
+      .def("apply_model_defaults", [](text::E2EConfig& c, const std::string& j) {
+        check(c.applyModelDefaults(take(json::parse(j))));
+      }, nb::arg("e2e_options_json"))
+      .def("apply_file", [](text::E2EConfig& c, const std::string& p) { check(c.applyFile(p)); })
+      .def("apply_env", &text::E2EConfig::applyEnv)
+      .def("set_cli", [](text::E2EConfig& c, const std::string& k, const std::string& v, const std::string& flag) {
+        check(c.setCli(k, v, flag));
+      }, nb::arg("key"), nb::arg("value"), nb::arg("flag") = "")
+      .def("resolve", [](text::E2EConfig& c) {
+        std::vector<std::string> w;
+        check(c.resolve(w));
+        return w;
+      })
+      .def("get", [](const text::E2EConfig& c, const std::string& k) { return c.get(k).value; })
+      .def("source", [](const text::E2EConfig& c, const std::string& k) { return c.get(k).from; })
+      .def("to_json", &text::E2EConfig::toJson, nb::arg("with_sources") = false)
+      .def("hash", &text::E2EConfig::hash, nb::arg("model_files_sha") = "")
+      .def_prop_ro("mode", &text::E2EConfig::mode);
   m.def("utf8_lossy", [](nb::bytes b) { return text::utf8Lossy(std::string_view(b.c_str(), b.size())); });
   bindTextTemplate(m);  // python/ext/text_template.cpp
 }

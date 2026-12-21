@@ -47,6 +47,7 @@ const char* kUsage = R"(usage: lokinfer-decode -m MODEL (-p TEXT | -f FILE|-) [o
   -sys, --system TEXT       system message
       --date "26 Jul 2024"  the template's date (date_string); default: today
       --think on|off|auto   the template's thinking switch (enable_thinking; auto = the template's default)
+      --reasoning-effort E  the template's reasoning_effort (e.g. low / high / max; default: the template's)
       --template-kwargs JSON extra template variables
       --raw                 no chat template: the text is tokenized as is (special tokens allowed)
       --ignore-eos          don't stop on end-of-generation ids
@@ -126,6 +127,7 @@ Args parseArgs(int argc, char** argv) {
     else if (f == "-sys" || f == "--system") a.system = need(i);
     else if (f == "--date") a.date = need(i), a.knobs.push_back({"template.date", {a.date, f}});
     else if (f == "--think") a.knobs.push_back({"template.thinking", {need(i), f}});
+    else if (f == "--reasoning-effort") a.knobs.push_back({"template.reasoning_effort", {need(i), f}});
     else if (f == "--template-kwargs") a.kwargs = need(i);
     else if (f == "--raw") a.raw = true;
     else if (f == "--ignore-eos") a.knobs.push_back({"stop.ignore_eos", {"true", f}});

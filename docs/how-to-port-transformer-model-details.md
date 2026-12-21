@@ -389,6 +389,11 @@ Regexes, verbatim from `tokenizer.json`:
   `[TOOL_CALLS]`. Check: the encoded golden prompts equal the reference engine's ids, and a free-running greedy run
   may leave the reference tokens only at a float64 near-tie (or onto the float64 argmax); after that the runs are
   different texts and no longer comparable.
+- Configuring a Python-loop pipeline: bind the C++ knob registry (`C.text.E2EConfig`) rather than re-implementing
+  layers in Python, so the registry, precedence, bench constraints and config hash stay one thing. An out-of-core MoE
+  adds load knobs (`moe.gpu_cache_gb`, `moe.host_cache_gb`, `moe.prefetch`: exact, they move only memory and time). A
+  template with an effort kwarg and no off switch needs `template.reasoning_effort` and a model `_bench_forced` that
+  keeps `template.thinking` at auto (the default bench constraint is off).
 
 ### Decode and streaming detokenization (tokenizer side)
 

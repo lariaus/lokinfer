@@ -3346,3 +3346,9 @@ Night (phone back, autonomous):
   parser). New tests/models/test_mn5_pipeline.py: 6 fast tests pass (prompt ids = llama.cpp's on short / medium /
   long); slow free-running greedy short = llama.cpp 35 / 64 then a legal divergence (15 s). Chat smoke "17*23" ->
   reasoning + "391", eos at 39 tokens, ~14 tok/s decode (informal, not a record).
+- 06:32-06:37 MN5.16 step 4 configurable pipeline: E2EConfig bound to Python (C.text.E2EConfig, knob_registry); new
+  knobs prefill.chunk, moe.gpu_cache_gb / moe.host_cache_gb / moe.prefetch, template.reasoning_effort (+
+  --reasoning-effort in lokinfer-decode / -chat); models/mn5/e2e_options.json; the MN5 pipeline resolves every knob
+  through it. Tests: test_mn5_pipeline 7 fast + slow greedy (35 / 64 again), config tests 17 passed (test_text_cli's
+  9 errors = the Llama 1B tokenizer not cached with the hub offline, unrelated). Sampled CLI run fine but 8.8 tok/s vs
+  13.7 greedy (logits list copy, follow-up). MN5.16 DONE.

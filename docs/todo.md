@@ -387,7 +387,7 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.
 - [ ] MN5.15 L3: full model out of core vs llama.cpp MoE cache (same file, same cache budget) (step 13)
       Search online first: llama.cpp moe-cache benchmarks, flash-moe numbers, prefetch / prediction papers.
-- [ ] MN5.16 E2E pipeline: tokenizer (gpt2 BPE, tekken-num3 pre-tokenizer), GDP state + DSA KV cache, sampler,
+- [x] MN5.16 E2E pipeline: tokenizer (gpt2 BPE, tekken-num3 pre-tokenizer), GDP state + DSA KV cache, sampler,
       generation loop, chat template (reasoning effort, [THINK]), configurable pipeline
       12-21 06:20: started while the L1 gate waits on the user (functional work, no L2 / L3 record: the port doc's
       "first get everything working correctly"). Step 1 tokenizer DONE: tekken-num3 split + GGUF vocabulary export,
@@ -399,7 +399,12 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       strings -> [THINK] / [/THINK] split like the reference engine's Mistral 3 parser). tests/models/test_mn5_pipeline.py:
       prompt ids = llama.cpp's on all 3 golden cases; free-running greedy = llama.cpp greedy 35 / 64 then a legal
       divergence (f64 near-tie / f64 argmax). Chat smoke: '17*23' -> reasoning + '391', eos after 39 tokens.
-      Next: step 4 configurable pipeline (CLI / options), then MN5.17.
+      06:36: step 4 configurable pipeline DONE: lokinfer's E2EConfig bound to Python (C.text.E2EConfig,
+      knob_registry); new knobs prefill.chunk, moe.gpu_cache_gb / moe.host_cache_gb / moe.prefetch, template.reasoning_effort
+      (also --reasoning-effort in lokinfer-decode / -chat); models/mn5/e2e_options.json (bench: greedy, ignore-EOS, the
+      template's effort). The pipeline resolves every knob through it (CLI flags = the registry's). MN5.16 DONE.
+      Follow-up (E2E perf, L3 time): the sampled path costs ~40 ms / token (262k-float list -> C++ sampler): 8.8 vs
+      13.7 tok/s greedy; pass the logits without a copy / sample on the GPU.
       Search online first: mistral-common tokenizer + chat formatting, llama.cpp tekken pre-tokenizer, the GGUF template.
 - [ ] MN5.17 lokinfer-decode / lokinfer-chat support + E2E dashboard entries
       Search online first: existing lokinfer CLI code for Qwen3.8 / Gemma 4, llama-cli flags for parity.

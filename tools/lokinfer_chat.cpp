@@ -58,6 +58,7 @@ const char* kUsage = R"(usage: lokinfer-chat -m MODEL [options]
   -sys, --system TEXT         system message
       --date "26 Jul 2024"    the template's date (default: today, fixed for the session)
       --think on|off|auto     thinking (enable_thinking; default: the model's e2e_options / the template's default)
+      --reasoning-effort E    the template's reasoning_effort (e.g. low / high / max)
       --temp F --top-k N --top-p F --min-p F --repeat-penalty F --seed N
                               sampling (default: the model's generation_config values); --greedy = --temp 0
       --max-turn-tokens N     per-answer cap (default 4096)
@@ -163,6 +164,7 @@ int main(int argc, char** argv) {
     else if (f == "-sys" || f == "--system") system = need(i);
     else if (f == "--date") date = need(i);
     else if (f == "--think") knobs.push_back({"template.thinking", {need(i), f}});
+    else if (f == "--reasoning-effort") knobs.push_back({"template.reasoning_effort", {need(i), f}});
     else if (f == "--temp") knobs.push_back({"sampler.temperature", {need(i), f}});
     else if (f == "--top-k") knobs.push_back({"sampler.top_k", {need(i), f}});
     else if (f == "--top-p") knobs.push_back({"sampler.top_p", {need(i), f}});

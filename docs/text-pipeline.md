@@ -83,8 +83,12 @@ lossy (changes the output: refused in bench mode), - (an input of the request, n
 | `decode.pipeline_depth` | `--pipeline-depth` | load | 0 / 1 | 1 | exact | decode steps launched before the previous token is read (Qwen3-ASR default 0: P5) |
 | `kv.prefix_reuse` | `--no-prefix-reuse` | load | bool | true | exact | reuse the KV cache up to the longest common prefix |
 | `media.cache` | `--no-media-cache` / `--media-cache` | load | bool | true | exact | encoder-output cache keyed by the audio content (Qwen3-ASR default false; bench: forced false) |
+| `prefill.chunk` | `--prefill-chunk` | load | int | 0 | lossless | prompt rows per prefill pass, 0 = the model's default (read by the Mistral 5 Nano Python pipeline: 1024) |
+| `moe.gpu_cache_gb` / `moe.host_cache_gb` | `--expert-cache-gb` / `--expert-host-gb` | load | float | 0 / 0 | exact | out-of-core MoE expert cache: GPU slot pool (0 = what fits next to the resident weights) and the host-RAM second level (Mistral 5 Nano: 6) |
+| `moe.prefetch` | `--no-expert-prefetch` | load | bool | true | exact | read each MoE block's predicted experts while the previous block runs |
 | `template.date` | `--date` | session | string | today | - | the chat template's date |
 | `template.thinking` | `--think` | session | auto / on / off | auto | - | thinking switch |
+| `template.reasoning_effort` | `--reasoning-effort` | session | string | "" | - | the template's `reasoning_effort` kwarg, empty = the template's default (Mistral 5 Nano: low / high / max, default high) |
 | `asr.language` | `--language` | session | string | English | - | forced language name, or `auto` (detected) |
 | `asr.context` | `--context`, `--context-file`, `--prompt` | session | string | "" | - | context (system message) |
 | `sampler.temperature` | `--temp` | request | float | 0 | - | 0 = greedy |

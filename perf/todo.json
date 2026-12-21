@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-21 06:24",
+ "updated": "2026-12-21 06:37",
  "items": [
   {
    "status": "doing",
@@ -174,8 +174,8 @@
      "eta_hours": 2
     },
     {
-     "status": "doing",
-     "title": "MN5.16 E2E pipeline: tokenizer + chat template + generation loop DONE (= llama.cpp); next configurable pipeline",
+     "status": "done",
+     "title": "MN5.16 E2E pipeline: tokenizer, chat template, generation loop, configurable knobs (= llama.cpp)",
      "eta_hours": 2
     },
     {
@@ -212,7 +212,7 @@
    "phases": [
     "MN5"
    ],
-   "done": 12,
+   "done": 13,
    "total": 21
   }
  ]
