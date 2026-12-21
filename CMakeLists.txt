@@ -206,6 +206,8 @@ target_compile_options(lokinfer_text PRIVATE ${LOKI_CORE_FLAGS})
 # cancellation) and the mock model; the HTTP shell is tools/lokinfer_server.cpp.
 add_library(lokinfer_server_core STATIC
   src/server/openai.cpp
+  src/server/engine.cpp
+  src/server/mock.cpp
 )
 target_include_directories(lokinfer_server_core PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(lokinfer_server_core PUBLIC lokinfer_text)
@@ -273,6 +275,7 @@ add_dependencies(lokinfer_bench_lib lokinfer_bench_metallib)
 set(LOKINFER_SERVER_TEST_SOURCES
   tests/unit/test_text_output_parser.cpp
   tests/unit/test_server_openai.cpp
+  tests/unit/test_server_engine.cpp
 )
 set(LOKINFER_UNIT_TEST_SOURCES
   tests/unit/test_binary.cpp

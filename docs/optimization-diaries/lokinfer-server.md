@@ -26,3 +26,18 @@ coding agent sees no server overhead. Research and design: docs/impl-notes/lokin
   hand into one string (no JSON tree per token).
 - 8 Catch2 cases (a pi-shaped request, 14 invalid bodies with their `param`, every SSE frame parsed back). One test
   bug on the way (a reference into a temporary parse result).
+
+## 2026-12-21 · S2.3 engine + mock model (15:16-15:19)
+- Research first: llama.cpp `server-queue.cpp` (cancel tasks posted to the queue front, results routed per task id,
+  HTTP readers poll with a timeout and a should-stop callback); the S1 notes on slot selection (sections 4.5, 9.2).
+- `ServeEngine` (src/server/engine.cpp): N slots, a FIFO, one engine thread. Per id the engine thread runs the
+  OutputParser and the stop strings and appends events (with a nowNs stamp) to the job's channel; HTTP threads only
+  serialize and write. Slot pick: `user` key, else best usable reuse >= 10% of the prompt, else empty, else LRU.
+- Mock model (src/server/mock.cpp): 256 byte ids + Gemma 4 / Qwen specials, a Gemma-style renderer that strips thoughts
+  before the last user turn (the real template's divergence), simulated KV with `ringReusablePrefix`, prefill / decode
+  delays, scripted replies (native text or structured), echo, filler, faults (error after N tokens, stall).
+- Parser change found by the hermes mock test: Qwen writes `<think>\nR\n</think>\n\nA`; whitespace at reasoning edges is
+  now trimmed (llama.cpp does the same), with a unit case.
+- 9 engine cases (tool loop with reuse >= turn 1's prompt + output, the ring rule cutting reuse to 0 after a 3000-token
+  divergence, 1 vs 2 slots, stop strings / max_tokens 0 / ignore_eos / tool_choice none, a fault -> 500, cancel ->
+  <= 1 token and < 10 ms, FIFO + cancelled-while-queued). 30 repeated runs: 0 failures.

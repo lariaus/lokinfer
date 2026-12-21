@@ -232,11 +232,17 @@ TEST_CASE("output parser: hermes_json call with thinking", "[text][output_parser
   auto r = check(ToolFormat::HermesJson, "<|im_start|>assistant\n",
                  "<think>\nNeed weather.\n</think>\n\nSure.\n<tool_call>\n{\"name\": \"get_weather\", \"arguments\": "
                  "{\"city\": \"Par\\\"is \xC3\xA9\", \"days\": [1, 2], \"o\": {\"k\": null}}}\n</tool_call>");
-  CHECK(r.reasoning == "\nNeed weather.\n");
-  CHECK(r.content == "\n\nSure.\n");
+  CHECK(r.reasoning == "Need weather.");  // whitespace at the block's edges trimmed
+  CHECK(r.content == "Sure.\n");
   REQUIRE(r.calls.size() == 1);
   CHECK(r.calls[0].name == "get_weather");
   CHECK(r.calls[0].args == "{\"city\": \"Par\\\"is \xC3\xA9\", \"days\": [1, 2], \"o\": {\"k\": null}}");
+}
+
+TEST_CASE("output parser: reasoning whitespace inside is kept, edges trimmed", "[text][output_parser]") {
+  auto r = check(ToolFormat::HermesJson, "<|im_start|>assistant\n<think>\n", "\n  a\n\nb  \n</think>\n\n  c d \n");
+  CHECK(r.reasoning == "a\n\nb");
+  CHECK(r.content == "c d \n");
 }
 
 TEST_CASE("output parser: hermes_json arguments before name, stringified, missing", "[text][output_parser]") {

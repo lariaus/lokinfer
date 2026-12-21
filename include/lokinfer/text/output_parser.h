@@ -13,6 +13,7 @@
 // Reasoning uses the manifest's "reasoning" markers (lokinfer/text/reasoning.h); a tool-call open marker also ends an
 // unclosed reasoning block (Gemma 4 may call a tool from inside its thoughts).
 //
+// Whitespace at reasoning boundaries is trimmed (Qwen writes "<think>\nR\n</think>\n\nA": reasoning "R", content "A").
 // Guarantees: a tool call's name is emitted whole, once; its argument fragments concatenate to the call's JSON text
 // (valid JSON when the call was closed); text deltas are whole UTF-8 characters; content never contains special tokens.
 // A call whose header is malformed ("call:" missing, no name) becomes content. A call cut off by the end of generation
@@ -99,6 +100,9 @@ class OutputParser {
   std::string textPend_;    // answer bytes not yet emitted (an incomplete UTF-8 tail)
   std::string reasonPend_;  // reasoning bytes, same
   std::string wsHeld_;      // whitespace-only content after a tool call (dropped unless text follows)
+  std::string reasonWs_;    // trailing whitespace of the reasoning so far (dropped if the block ends here)
+  bool reasonLead_ = false;   // at the start of a reasoning block: leading whitespace dropped
+  bool contentLead_ = false;  // right after a reasoning block: leading whitespace dropped
   int calls_ = 0, truncated_ = 0, malformed_ = 0, reasoningTokens_ = 0;
   std::unique_ptr<Impl> call_;  // the tool call being parsed, null outside one
 

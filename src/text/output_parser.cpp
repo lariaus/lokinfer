@@ -166,7 +166,9 @@ struct OutputParser::Impl {
 
 OutputParser::OutputParser(OutputFormat fmt, const Vocab& vocab, const std::vector<int32_t>& promptIds, bool parseTools)
     : fmt_(std::move(fmt)), vocab_(vocab), parseTools_(parseTools && fmt_.tools != ToolFormat::None),
-      split_(fmt_.reasoning, promptIds) {}
+      split_(fmt_.reasoning, promptIds) {
+  reasonLead_ = split_.inReasoning();
+}
 
 OutputParser::~OutputParser() = default;
 
@@ -195,10 +197,30 @@ void OutputParser::text(std::string_view bytes, bool reasoning, std::vector<Outp
   pend.erase(0, n);
   if (reasoning) {
     s = split_.reasoningText(s);
+    if (reasonLead_) {
+      size_t k = 0;
+      while (k < s.size() && isWs(s[k])) ++k;
+      s.erase(0, k);
+      if (s.empty()) return;
+      reasonLead_ = false;
+    }
+    if (s.empty()) return;
+    s.insert(0, reasonWs_);
+    size_t keep = s.size();
+    while (keep > 0 && isWs(s[keep - 1])) --keep;
+    reasonWs_ = s.substr(keep);
+    s.resize(keep);
     if (s.empty()) return;
     if (!out.empty() && out.back().kind == OutputEvent::Kind::Reasoning) out.back().text += s;
     else out.push_back({OutputEvent::Kind::Reasoning, -1, std::move(s)});
   } else {
+    if (contentLead_) {
+      size_t k = 0;
+      while (k < s.size() && isWs(s[k])) ++k;
+      s.erase(0, k);
+      if (s.empty()) return;
+      contentLead_ = false;
+    }
     emitContent(std::move(s), out);
   }
 }
@@ -209,6 +231,7 @@ void OutputParser::flushText(std::vector<OutputEvent>& out, bool final) {
     reasonPend_.clear();
     if (!s.empty()) out.push_back({OutputEvent::Kind::Reasoning, -1, std::move(s)});
   }
+  reasonWs_.clear();  // the block ends (or pauses for a call): its trailing whitespace is dropped
   if (final) {
     std::string s = split_.finish();
     if (!s.empty()) out.push_back({OutputEvent::Kind::Reasoning, -1, std::move(s)});
@@ -611,6 +634,7 @@ void OutputParser::push(int32_t id, std::vector<OutputEvent>& out) {
   if (parseTools_ && id == fmt_.toolOpen) {
     flushText(out, false);
     if (split_.inReasoning()) split_.route(fmt_.reasoning.close);  // a call ends an unclosed reasoning block
+    contentLead_ = false;
     wsHeld_.clear();
     call_ = std::make_unique<Impl>();
     call_->fmt = fmt_.tools;
@@ -620,6 +644,8 @@ void OutputParser::push(int32_t id, std::vector<OutputEvent>& out) {
   const auto ch = split_.route(id);
   if (ch == ReasoningSplitter::Channel::Marker) {
     flushText(out, false);
+    reasonLead_ = split_.inReasoning();
+    contentLead_ = !split_.inReasoning();
     return;
   }
   if (ch == ReasoningSplitter::Channel::Reasoning) ++reasoningTokens_;
