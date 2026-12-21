@@ -21,6 +21,8 @@
 #include <sstream>
 #include <string>
 
+#include <new>
+
 #include "httplib.h"
 #include "lokinfer/server/engine.h"
 #include "lokinfer/server/mock.h"
@@ -28,6 +30,41 @@
 
 using namespace lk;
 using namespace lk::server;
+
+// Allocation counter (S3 "allocations per token"): every global operator new, reported in /lk/stats as "allocs".
+// One relaxed atomic add per allocation; malloc calls made directly (C code, the OS) are not counted.
+static std::atomic<uint64_t> gAllocs{0};
+static void* countedAlloc(std::size_t n) {
+  gAllocs.fetch_add(1, std::memory_order_relaxed);
+  if (void* p = std::malloc(n ? n : 1)) return p;
+  throw std::bad_alloc();
+}
+static void* countedAlignedAlloc(std::size_t n, std::align_val_t al) {
+  gAllocs.fetch_add(1, std::memory_order_relaxed);
+  void* p = nullptr;
+  if (posix_memalign(&p, std::max(sizeof(void*), static_cast<std::size_t>(al)), n ? n : 1) != 0) throw std::bad_alloc();
+  return p;
+}
+void* operator new(std::size_t n) { return countedAlloc(n); }
+void* operator new[](std::size_t n) { return countedAlloc(n); }
+void* operator new(std::size_t n, const std::nothrow_t&) noexcept {
+  gAllocs.fetch_add(1, std::memory_order_relaxed);
+  return std::malloc(n ? n : 1);
+}
+void* operator new[](std::size_t n, const std::nothrow_t&) noexcept {
+  gAllocs.fetch_add(1, std::memory_order_relaxed);
+  return std::malloc(n ? n : 1);
+}
+void* operator new(std::size_t n, std::align_val_t al) { return countedAlignedAlloc(n, al); }
+void* operator new[](std::size_t n, std::align_val_t al) { return countedAlignedAlloc(n, al); }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+void operator delete(void* p, std::align_val_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::align_val_t) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t, std::align_val_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t, std::align_val_t) noexcept { std::free(p); }
 
 namespace {
 
@@ -289,9 +326,15 @@ struct Server {
           while (true) {
             take(*job, evs, done);
             if (!done && job->cancel.load()) return false;  // the client is gone (watcher) or the server stops
+            const uint64_t woke = stamps ? text::nowNs() : 0;
             buf.clear();
             for (auto& o : evs) {
-              if (stamps) buf += ": lk_t " + std::to_string(o.ns) + "\n";
+              if (stamps) {  // no temporary string: the per-token path stays allocation-free on our side
+                char st[64];
+                const int n = std::snprintf(st, sizeof st, ": lk_t %llu %llu\n", static_cast<unsigned long long>(o.ns),
+                                            static_cast<unsigned long long>(woke));
+                buf.append(st, static_cast<size_t>(n));
+              }
               appendEventChunk(rc, o.event,
                                o.event.kind == text::OutputEvent::Kind::ToolBegin ? newToolCallId(tRng) : "", buf);
             }
@@ -339,7 +382,8 @@ struct Server {
            std::to_string(s.cancels[i].stopNs) + ",\"tokens_after_cancel\":" +
            std::to_string(s.cancels[i].tokensAfterCancel) + "}";
     }
-    o += "],\"now_ns\":" + std::to_string(text::nowNs()) + "}";
+    o += "],\"allocs\":" + std::to_string(gAllocs.load(std::memory_order_relaxed)) +
+         ",\"now_ns\":" + std::to_string(text::nowNs()) + "}";
     return o;
   }
 };

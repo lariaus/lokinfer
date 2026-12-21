@@ -107,3 +107,13 @@ coding agent sees no server overhead. Research and design: docs/impl-notes/lokin
   `finish()` is dropped (truncatedCalls 1, toolCalls 0). The engine turns it on (`EngineOptions::holdToolCalls`).
 - Every parser golden also runs in hold mode (8 extra splits each); Catch2 33 cases / 23519 assertions green;
   conformance 35 / 35 (truncate test: no tool_calls delta, finish length, "Writing." kept); pi E2E 2 / 2.
+
+## 2026-12-21 · S3.2 per-token path: profile, allocations, OS floor (15:42-15:50)
+- Read docs/profiling.md + docs/prof-lokinfer.md first; `prof-lokinfer sample` only drives its own model workload, so
+  `sample(1)` on the server pid. Research: operator-new replacement counters (shardkv PR 6, sendspin-cpp PR 225).
+- New: allocation counter in /lk/stats, a wake-up stamp next to the event stamp, `lokinfer-server-bench floor`
+  (bare thread handoff + loopback send, `--direct 1` without the handoff).
+- First run looked bad (server 88 us p50 at 1 ms vs S2's 38.6): load average 3 from the GPU bench; the floor measured
+  in the same minutes was 52-74. Lesson (again): alternate floor and server back to back, compare per pair.
+- Alternated: server - floor = +0..+8 us at 1 ms, -6..+6 at 10 ms; the 10 ms floor itself is ~70 us (idle reader
+  wake-up). Watcher 2 ms vs 50 ms: no difference. Our side: 0 allocations per token; cpp-httplib 2 per write.

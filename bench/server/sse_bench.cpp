@@ -7,6 +7,12 @@
 //       per-event latency (engine event -> client read) p50 / p90 / p99 / max, connect -> role chunk, and the
 //       throughput cost per token (wall time / tokens) at whatever mock token delay the server runs;
 //       --keepalive 1 sends every run on one connection (connect_to_role is then request -> role chunk)
+//       Also: the handoff split (event -> HTTP thread awake, awake -> client read: the stamp line carries both) and
+//       with --allocs 1, operator-new allocations per token (/lk/stats "allocs" before / after each run).
+//   lokinfer-server-bench floor [--tokens 2000] [--pace-us 1000]
+//       the OS floor of the same path without HTTP: a producer thread stamps an event and wakes a writer thread
+//       (mutex + condition variable), which send()s a ~200 B SSE line on a loopback TCP socket; a blocking reader
+//       stamps recv(). Same split as above. --direct 1: the producer send()s itself (no thread handoff).
 //   lokinfer-server-bench cancel  --port P [--runs 20] [--after 5]
 //       closes the connection after N content events; reads /lk/stats: close -> cancel flag set (HTTP thread) and
 //       close -> engine stopped
@@ -18,7 +24,11 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
+#include <deque>
+#include <mutex>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -134,6 +144,106 @@ std::string stats(const std::vector<double>& v) {
   return b;
 }
 
+std::string stats3(const std::vector<double>& v) {
+  char b[256];
+  std::snprintf(b, sizeof b, "{\"n\":%zu,\"min\":%.3f,\"p50\":%.3f,\"max\":%.3f}", v.size(), pct(v, 0), pct(v, .5),
+                pct(v, 1.0));
+  return b;
+}
+
+// The OS floor of the per-token path (see the header): producer -> condvar -> writer send() -> loopback -> reader.
+int floorMode(int tokens, int paceUs, bool direct) {
+  int ls = socket(AF_INET, SOCK_STREAM, 0);
+  int one = 1;
+  setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+  sockaddr_in a{};
+  a.sin_family = AF_INET;
+  a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  socklen_t al = sizeof a;
+  if (bind(ls, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || listen(ls, 1) != 0) return 1;
+  getsockname(ls, reinterpret_cast<sockaddr*>(&a), &al);
+  int cfd = connectTo(ntohs(a.sin_port));
+  int sfd = accept(ls, nullptr, nullptr);
+  setsockopt(sfd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+  std::mutex mu;
+  std::condition_variable cv;
+  std::deque<uint64_t> q;
+  bool end = false;
+  std::thread writer([&] {
+    std::string line;
+    for (;;) {
+      std::unique_lock<std::mutex> lk(mu);
+      cv.wait(lk, [&] { return !q.empty() || end; });
+      if (q.empty()) break;
+      const uint64_t ev = q.front();
+      q.pop_front();
+      lk.unlock();
+      const uint64_t woke = nowNs();
+      line = ": lk_t " + std::to_string(ev) + " " + std::to_string(woke) + "\n";
+      line += "data: {\"id\":\"chatcmpl-0123456789abcdef01234567\",\"object\":\"chat.completion.chunk\",\"created\":1,"
+              "\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"x\"},\"finish_reason\":null}]}\n\n";
+      sendAll(sfd, line);
+    }
+  });
+  std::vector<double> lat, wake, rest;
+  std::thread reader([&] {
+    std::string body;
+    size_t parsed = 0;
+    char buf[65536];
+    int got = 0;
+    while (got < tokens) {
+      ssize_t n = recv(cfd, buf, sizeof buf, 0);
+      if (n <= 0) break;
+      const uint64_t t = nowNs();
+      body.append(buf, static_cast<size_t>(n));
+      for (;;) {
+        const size_t e = body.find('\n', parsed);
+        if (e == std::string::npos) break;
+        if (body.compare(parsed, 7, ": lk_t ") == 0) {
+          char* endp = nullptr;
+          const uint64_t ev = std::strtoull(body.c_str() + parsed + 7, &endp, 10);
+          const uint64_t woke = std::strtoull(endp, nullptr, 10);
+          lat.push_back(static_cast<double>(t - ev) / 1e3);
+          wake.push_back(static_cast<double>(woke - ev) / 1e3);
+          rest.push_back(static_cast<double>(t - woke) / 1e3);
+          ++got;
+        }
+        parsed = e + 1;
+      }
+    }
+  });
+  for (int i = 0; i < tokens; ++i) {
+    std::this_thread::sleep_for(std::chrono::microseconds(paceUs));
+    if (direct) {  // no handoff: the producer writes the line itself
+      const uint64_t ev = nowNs();
+      std::string line = ": lk_t " + std::to_string(ev) + " " + std::to_string(ev) + "\n";
+      line += "data: {\"id\":\"chatcmpl-0123456789abcdef01234567\",\"object\":\"chat.completion.chunk\",\"created\":1,"
+              "\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"x\"},\"finish_reason\":null}]}\n\n";
+      sendAll(sfd, line);
+      continue;
+    }
+    {
+      std::lock_guard<std::mutex> lk(mu);
+      q.push_back(nowNs());
+    }
+    cv.notify_one();
+  }
+  {
+    std::lock_guard<std::mutex> lk(mu);
+    end = true;
+  }
+  cv.notify_one();
+  writer.join();
+  reader.join();
+  close(cfd);
+  close(sfd);
+  close(ls);
+  std::printf("{\"mode\":\"floor\",\"tokens\":%d,\"pace_us\":%d,\"event_to_read_us\":%s,\"event_to_awake_us\":%s,"
+              "\"awake_to_read_us\":%s}\n",
+              tokens, paceUs, stats(lat).c_str(), stats(wake).c_str(), stats(rest).c_str());
+  return 0;
+}
+
 int argInt(int argc, char** argv, const char* name, int def) {
   for (int i = 2; i + 1 < argc; ++i)
     if (std::strcmp(argv[i], name) == 0) return std::atoi(argv[i + 1]);
@@ -149,7 +259,7 @@ std::string argStr(int argc, char** argv, const char* name, const char* def) {
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "usage: lokinfer-server-bench stream|cancel --port P [...]\n");
+    std::fprintf(stderr, "usage: lokinfer-server-bench stream|floor|cancel --port P [...]\n");
     return 2;
   }
   const std::string mode = argv[1];
@@ -157,13 +267,20 @@ int main(int argc, char** argv) {
   const int runs = argInt(argc, argv, "--runs", mode == "cancel" ? 20 : 5);
   const std::string prompt = argStr(argc, argv, "--prompt", "long");
 
+  if (mode == "floor")
+    return floorMode(argInt(argc, argv, "--tokens", 2000), argInt(argc, argv, "--pace-us", 1000),
+                     argInt(argc, argv, "--direct", 0) != 0);
+
   if (mode == "stream") {
     const int tokens = argInt(argc, argv, "--tokens", 2000);
     // --keepalive 1: every run on one connection (as pi / undici does): connect_to_role is then request -> role
     const bool keepalive = argInt(argc, argv, "--keepalive", 0) != 0;
+    // --allocs 1: read /lk/stats around each run (operator-new allocations per token; two extra connections per run)
+    const bool countAllocs = argInt(argc, argv, "--allocs", 0) != 0;
     int kaFd = -1;
-    std::vector<double> lat, connectRole, perToken, gaps, connectUs, firstByte, totalPerToken;
+    std::vector<double> lat, connectRole, perToken, gaps, connectUs, firstByte, totalPerToken, wake, rest, allocsTok;
     for (int r = 0; r < runs; ++r) {
+      auto statsBefore = countAllocs ? lk::json::parse(get(port, "/lk/stats")) : lk::Expected<lk::json::Value>(lk::json::Value{});
       const std::string body = "{\"model\":\"m\",\"stream\":true,\"stream_options\":{\"include_usage\":true},"
                                "\"lk_stamps\":true,\"max_tokens\":" + std::to_string(tokens) +
                                ",\"messages\":[{\"role\":\"user\",\"content\":\"" + prompt + " " + std::to_string(r) +
@@ -180,7 +297,7 @@ int main(int argc, char** argv) {
       const uint64_t tSent = nowNs();
       SseReader rd;
       size_t parsed = 0;
-      uint64_t pendingStamp = 0, firstContent = 0, lastContent = 0, prevRecv = 0;
+      uint64_t pendingStamp = 0, pendingWoke = 0, firstContent = 0, lastContent = 0, prevRecv = 0;
       int contentEvents = 0;
       bool sawRole = false, done = false;
       char buf[65536];
@@ -196,7 +313,9 @@ int main(int argc, char** argv) {
           const std::string line = rd.body.substr(parsed, e - parsed);
           parsed = e + 1;
           if (line.rfind(": lk_t ", 0) == 0) {
-            pendingStamp = std::strtoull(line.c_str() + 7, nullptr, 10);
+            char* endp = nullptr;
+            pendingStamp = std::strtoull(line.c_str() + 7, &endp, 10);
+            pendingWoke = endp ? std::strtoull(endp, nullptr, 10) : 0;
           } else if (line.rfind("data: ", 0) == 0) {
             if (line == "data: [DONE]") {
               done = true;
@@ -208,6 +327,10 @@ int main(int argc, char** argv) {
             }
             if (pendingStamp) {
               lat.push_back(static_cast<double>(t - pendingStamp) / 1e3);
+              if (pendingWoke) {
+                wake.push_back(static_cast<double>(pendingWoke - pendingStamp) / 1e3);
+                rest.push_back(static_cast<double>(t - pendingWoke) / 1e3);
+              }
               if (!firstContent) firstContent = t;
               else if (prevRecv) gaps.push_back(static_cast<double>(t - prevRecv) / 1e3);
               prevRecv = t;
@@ -222,12 +345,17 @@ int main(int argc, char** argv) {
       if (contentEvents > 0) totalPerToken.push_back(static_cast<double>(lastContent - tSent) / 1e3 / contentEvents);
       if (contentEvents > 1) perToken.push_back(static_cast<double>(lastContent - firstContent) / 1e3 / (contentEvents - 1));
       if (contentEvents != tokens) std::fprintf(stderr, "run %d: %d events (expected %d)\n", r, contentEvents, tokens);
+      auto statsAfter = countAllocs ? lk::json::parse(get(port, "/lk/stats")) : lk::Expected<lk::json::Value>(lk::json::Value{});
+      if (countAllocs && statsBefore.isOk() && statsAfter.isOk() && contentEvents > 0)
+        allocsTok.push_back(((*statsAfter)["allocs"].asDouble() - (*statsBefore)["allocs"].asDouble()) / contentEvents);
     }
     std::printf("{\"mode\":\"stream\",\"runs\":%d,\"tokens\":%d,\"event_to_read_us\":%s,\"connect_us\":%s,"
                 "\"connect_to_first_byte_us\":%s,\"connect_to_role_us\":%s,\"first_to_last_per_token_us\":%s,"
-                "\"send_to_last_per_token_us\":%s,\"event_gap_us\":%s}\n",
+                "\"send_to_last_per_token_us\":%s,\"event_gap_us\":%s,\"event_to_awake_us\":%s,"
+                "\"awake_to_read_us\":%s,\"allocs_per_token\":%s}\n",
                 runs, tokens, stats(lat).c_str(), stats(connectUs).c_str(), stats(firstByte).c_str(),
-                stats(connectRole).c_str(), stats(perToken).c_str(), stats(totalPerToken).c_str(), stats(gaps).c_str());
+                stats(connectRole).c_str(), stats(perToken).c_str(), stats(totalPerToken).c_str(), stats(gaps).c_str(),
+                stats(wake).c_str(), stats(rest).c_str(), stats3(allocsTok).c_str());
     return 0;
   }
 
