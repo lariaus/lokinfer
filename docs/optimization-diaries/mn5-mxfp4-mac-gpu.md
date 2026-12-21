@@ -319,3 +319,7 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
   because the model test's long case flipped a decode argmax with it; on this 512-expert sigmoid router any change in
   f32 summation order re-rolls routing, so a kernel-order change can trip the argmax gate without being wrong (each
   entry alone passed). Flagged for the user rather than loosening the gate.
+- 12-21 02:36: a 128-row tile with only half the threads staging weights loses 14-18 %: at 71 GPRs the 256-thread
+  group fits twice per core (512 threads) where the 128-thread tile fits 5 times (640), and the weight stage is now
+  serial on half the threads. More rows per weight step only pays if the staging stays spread over every thread and
+  the registers fit 3 groups per core.

@@ -3193,3 +3193,11 @@ Night (phone back, autonomous):
   768) all pass (RMS 0.06-0.08). Tests: q80 + MN5 kernels 1437 passed, model test 3 passed. L1 vs llama.cpp:
   dsa_k|v|idx_k 0.50 / 0.73, latent_up 0.74 / 0.67, idx_qb 0.84 / 0.82, latent_down 0.87 / 0.88; vs MLX latent_up
   0.97 / 0.95, idx_qb 0.91 / 1.02, latent_down 1.03 / 1.00 (MLX's side moved 3-10 % between runs).
+- 02:32-02:36 MN5.13 128 x 64 Q8_0 tile on the prefetch + k-major loop (lk_q80_gemm_pt_128x64, 256 threads: every
+  thread stages A, threads 0-127 the weights): 14-18 % slower than the 64 x 64 pt on every big cell (71 GPRs: 2
+  resident 256-thread groups per core = 512 threads vs 640; half the threads idle while weights are staged); the
+  old steel 128 x 64 is only 1-5 % behind. Reverted. Three local losses on the GEMM core in a row (hoist, stream-K,
+  128 rows) -> back online: research agent reading MFA / MLX steel / tinygrad / llama.cpp mul_mm for > 88 % of peak.
+- 02:37-02:40 MN5.13 MLX reference stability: ab_gpu_time q80:nk512_3072 at 512 / 1024, 3 runs: MLX 233.6-234.0 /
+  385.2-385.3 us, ours 214.2-214.5 / 392.9-393.5 (spread <= 0.2 %): the prefill ratios are real; only the T 1 cells
+  move between runs (MLX 20.9-26.3 us on latent_up).
