@@ -62,6 +62,12 @@ struct Parser {
   bool str(std::string& o) {
     ++i;  // opening quote
     while (i < s.size()) {
+      {  // a run of plain bytes is appended at once (request bodies are mostly long strings: file contents)
+        size_t j = i;
+        while (j < s.size() && s[j] != '"' && s[j] != '\\' && static_cast<unsigned char>(s[j]) >= 0x20) ++j;
+        if (j > i) o.append(s.data() + i, j - i), i = j;
+        if (i >= s.size()) break;
+      }
       const char c = s[i++];
       if (c == '"') return true;
       if (static_cast<unsigned char>(c) < 0x20) return fail("control character in string");

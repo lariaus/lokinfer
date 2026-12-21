@@ -315,6 +315,9 @@ def main():
     ap.add_argument("--rounds", type=int, default=3)
     ap.add_argument("--repeats", type=int, default=3)
     ap.add_argument("--quick", action="store_true", help="1 round x 2 repeats (iteration runs; never --record)")
+    ap.add_argument("--paired", action="store_true",
+                    help="Mac: every engine loaded at once, each timed request rotated across them (run_paired_block; "
+                         "small models only: lokinfer-server S4, server engines whose state drifts between blocks)")
     ap.add_argument("--record", action="store_true")
     ap.add_argument("--live", action="store_true", help="live streaming scenarios only (profiling; --record writes "
                     "perf/e2e-live.json, not the results page). Use bench/e2e/live.py")
@@ -561,6 +564,8 @@ def _session(a, scen, session, raw_path, paused):
         problems = []
         if r["n_out"] != s["osl"]:
             problems.append(f"n_out {r['n_out']} != OSL {s['osl']}")
+        if r.get("resent"):  # an HTTP engine resent the request (the first copy may still run on the server)
+            problems.append("request resent after a dead kept-alive connection")
         if not warm and r.get("cached_tokens"):
             problems.append(f"cold run reused {r['cached_tokens']} cached tokens")
         if warm and r.get("cached_tokens") is not None and r["cached_tokens"] < s["expected_cached"] - 4:
@@ -571,7 +576,7 @@ def _session(a, scen, session, raw_path, paused):
             mk_ids.setdefault(s["id"], []).append(r["output_ids"])
         ref = ref_ids.get(s["id"])
         div = None
-        if ref is not None and eng != "lokinfer":
+        if ref is not None and eng != "lokinfer" and r.get("output_ids") is not None:  # http-mlx: no output ids
             div = next((k for k, (x, y) in enumerate(zip(r["output_ids"], ref)) if x != y), None)
         gate = engines_registry().get(eng, {}).get("token_gate")  # engines that can stream garbage
         if gate and div is not None and div < gate:
@@ -628,6 +633,9 @@ def _session(a, scen, session, raw_path, paused):
         if rnd == 0:  # assertion 1: identical input ids
             for s in scen:
                 ids = w.call(cmd="ids", messages=s["messages"], kwargs=s["kwargs"])["ids"]
+                if ids is None:  # a server that exposes no prompt ids (http-mlx: mlx_lm.server)
+                    print(f"  {eng} {s['id']}: prompt ids not exposed (gate skipped)", flush=True)
+                    continue
                 if ids != s["prompt_ids"]:
                     i = next((k for k, (x, y) in enumerate(zip(ids, s["prompt_ids"])) if x != y),
                              min(len(ids), len(s["prompt_ids"])))
@@ -680,7 +688,7 @@ def _session(a, scen, session, raw_path, paused):
             for w in ws.values():
                 w.close()
 
-    paired = a.device == "iphone-gpu" and sorted(engines) == sorted(["lokinfer", MK_ENGINE]) and not audio
+    paired = (a.device == "iphone-gpu" and sorted(engines) == sorted(["lokinfer", MK_ENGINE]) and not audio) or a.paired
     with open(raw_path, "a") as raw:
         for rnd in range(a.rounds):
             order = engines[rnd % len(engines):] + engines[:rnd % len(engines)]

@@ -365,6 +365,104 @@ def _build_opt_graph(sd: dict, options: dict | None, decode: bool, token_io: boo
                                        lk.MutableType(lk.f16, [cfg.n_global, 2, P, Wg])], options=options)
 
 
+def build_decode_batch(sd: dict, batch: int = 2, options: dict | None = None):
+    """The token-io decode step of `batch` conversations as one forward (lokinfer-server S6, as the Llama one in
+    models/llama3/model.py build_decode_batch). Inputs: id_0..id_{B-1} i64[1] (each the previous step's output, read on
+    the GPU), pos_0..pos_{B-1} i64[1], then per conversation its (kv_s ring, kv_g) caches, written in place ->
+    tok_0..tok_{B-1} i64[1]. The decode graph's ops on the B rows at once (the Q4_0 projections, the MoE block with
+    its fused dense MLP: each dense weight read once per step; the experts of each row), the attention per row on its
+    own caches (the T = 1 fused kernel), the LM head per row (lm_head_last on that row: the same f32 logits, softcap and
+    argmax as the 1-row graph). Not batch-invariant: the few-row Q4_0 GEMM and the MoE kernels at T = 2 sum in another
+    order than the 1-row GEMV (a greedy stream may split from the same request alone at a near-tie; GEMVs per row for
+    the projections did not change that and were slower: the MoE grids differ too)."""
+    import lokinfer as lk
+    from lokinfer.graph import current_graph
+    from lokinfer.ops._def import _as_value
+
+    cfg = CFG
+    F = lk.ops.f16_gpu
+    c = _consts(sd)
+    options = dict(options or {})
+    options.pop("model.dec_graph", None)
+    B, P, R = batch, lk.Sym("P"), lk.Sym("R")
+    Ws, Wg = cfg.kv_s * cfg.hd_s, cfg.kv_g * cfg.hd_g
+    scalars = [float(v) for v in np.asarray(sd["scalars"])]
+
+    def gv(x, type_, off):
+        g = current_graph()
+        return g.view(_as_value(g, x), type_, off)
+
+    def cache_view(kv, layer, which, w, rows):
+        return gv(kv, lk.MutableType(lk.f16, [rows, w]), (2 * layer + which) * rows * w)
+
+    def row(x, r, width):  # row r of an f16[B, width] activation (a view)
+        return gv(x, lk.TensorType(lk.f16, [1, width]), r * width)
+
+    def stack(rows, width):  # B rows f16[1, width] -> f16[B, width] (concat along columns = the same bytes)
+        x = rows[0]
+        for r in rows[1:]:
+            x = F.concat_cols_f16_gpu(x, r)
+        return gv(x, lk.TensorType(lk.f16, [B, width]), 0) if B > 1 else x
+
+    def qw(name):
+        return c(name + ".q"), c(name + ".s")
+
+    def fn(*args):
+        ids, pos, kvs = args[:B], args[B:2 * B], args[2 * B:]
+        kv_s, kv_g = kvs[0::2], kvs[1::2]
+        inv_s, inv_g = c("rope.inv_s"), c("rope.inv_g")
+        scale = float(np.float32(math.sqrt(cfg.d)))
+        h = stack([F.embedding_q40_scaled_f16_gpu(ids[r], *qw("embed"), scale) for r in range(B)], cfg.d)
+        si = gi = 0
+        y = F.rmsnorm_g4_f16_gpu(h, c("layer.0.ln1.g"), cfg.eps)
+        for i in range(cfg.layers):
+            p = f"layer.{i}."
+            gl = cfg.is_global(i)
+            kvh = cfg.kv_g if gl else cfg.kv_s
+            inv = inv_g if gl else inv_s
+            qkvw = cfg.q_heads * (cfg.hd_g if gl else cfg.hd_s) + (Wg if gl else 2 * Ws)
+            qkv = F.gemm_q40_opt_f16_gpu(y, *qw(p + ("qk" if gl else "qkv")))
+            qwid = cfg.q_heads * (cfg.hd_g if gl else cfg.hd_s)
+            atts = []
+            for r in range(B):
+                if gl:
+                    kc, vc = cache_view(kv_g[r], gi, 0, Wg, P), cache_view(kv_g[r], gi, 1, Wg, P)
+                else:
+                    kc, vc = cache_view(kv_s[r], si, 0, Ws, R), cache_view(kv_s[r], si, 1, Ws, R)
+                x = row(qkv, r, qkvw)
+                q = F.qkv_norm_rope_kv_g4_f16_gpu(x, c(p + "q_norm.g"), c(p + "k_norm.g"), inv, pos[r], kc, vc,
+                                                  q_heads=cfg.q_heads, kv_heads=kvh, eps=cfg.eps, ring=not gl,
+                                                  skip_t1=True)
+                atts.append(F.attention_qkv_g4_dec_f16_gpu(q, kc, vc, pos[r], x, c(p + "q_norm.g"),
+                                                           c(p + "k_norm.g"), inv, q_heads=cfg.q_heads, kv_heads=kvh,
+                                                           window=0 if gl else cfg.window, ring=not gl, scale=1.0,
+                                                           eps=cfg.eps))
+            if gl:
+                gi += 1
+            else:
+                si += 1
+            o = F.gemm_q40_opt_f16_gpu(stack(atts, qwid), *qw(p + "o"))
+            h, y2, x2 = F.moe_postnorm_add_rms2_g4_f16_gpu(o, c(p + "post_attn.g"), h, c(p + "ln2.g"),
+                                                           c(p + "ln2b.g"), cfg.eps)
+            eids, wts = F.moe_router_opt_g4_f32_gpu(h, c(p + "router.w"), c(p + "router.scale"),
+                                                    c(p + "router.pes"), cfg.top_k, cfg.eps)
+            m, e = F.moe_dense_gateup_geglu_q40_f16_gpu(y2, x2, c(p + "exps_gu.q"), c(p + "exps_gu.s"), eids,
+                                                        *qw(p + "gateup"), cfg.experts)
+            d2, d1 = F.moe_dense_down_combine_q40_f16_gpu(e, c(p + "exps_dn.q"), c(p + "exps_dn.s"), eids, wts, m,
+                                                          *qw(p + "down"), cfg.experts)
+            nxt = c(f"layer.{i + 1}.ln1.g") if i + 1 < cfg.layers else c("norm.g")
+            h, y = F.moe_postnorm3_add_rms_g4_f16_gpu(d1, c(p + "post_ffn1.g"), d2, c(p + "post_ffn2.g"),
+                                                      c(p + "post_ffn.g"), h, nxt, cfg.eps, scalars[i])
+        return tuple(F.argmax_f32_gpu(F.softcap_f32_gpu(F.lm_head_last_q40_opt_f16_gpu(row(y, r, cfg.d), *qw("embed")),
+                                                        cfg.softcap)) for r in range(B))
+
+    types = [lk.TensorType(lk.i64, [1])] * (2 * B)
+    for _ in range(B):
+        types += [lk.MutableType(lk.f16, [cfg.layers - cfg.n_global, 2, R, Ws]),
+                  lk.MutableType(lk.f16, [cfg.n_global, 2, P, Wg])]
+    return lk.compile(fn, input_types=types, options=options)
+
+
 RING = 2048  # sliding layers' ring rows: window 1024 + a prefill chunk of up to 1024 rows
 
 

@@ -7,6 +7,33 @@
 #include <fstream>
 
 namespace lk::text {
+
+void Tokenizer::MergeTable::reserve(size_t n) {
+  size_t cap = 16;
+  while (cap < 2 * n) cap <<= 1;
+  slots.assign(cap, Slot{});
+  mask = cap - 1;
+  shift = 64 - __builtin_ctzll(cap);
+  size = 0;
+}
+
+void Tokenizer::MergeTable::emplace(uint64_t key, uint32_t rank, int32_t merged) {
+  if (2 * (size + 1) > slots.size()) {  // grow (load <= 1/2), re-inserting in slot order keeps first-wins
+    std::vector<Slot> old = std::move(slots);
+    reserve(std::max<size_t>(size + 1, old.size()));
+    for (const Slot& s : old)
+      if (s.key != ~0ull) emplace(s.key, s.rank, s.merged);
+  }
+  for (uint64_t i = (key * 0x9E3779B97F4A7C15ull) >> shift;; i = (i + 1) & mask) {
+    Slot& s = slots[i];
+    if (s.key == key) return;
+    if (s.key == ~0ull) {
+      s = {key, rank, merged};
+      ++size;
+      return;
+    }
+  }
+}
 namespace {
 
 uint32_t rd32(const uint8_t* p) { uint32_t v; std::memcpy(&v, p, 4); return v; }
@@ -110,7 +137,7 @@ Expected<std::shared_ptr<const Tokenizer>> Tokenizer::fromBytes(std::vector<uint
   for (uint32_t r = 0; r < nMerges; ++r) {
     const uint32_t a = rd32(mp + 12 * r), b = rd32(mp + 12 * r + 4), m = rd32(mp + 12 * r + 8);
     if (a >= nIds || b >= nIds || m >= nIds) return Status::error("tokenizer file: merge id out of range");
-    t->merges_.emplace((static_cast<uint64_t>(a) << 32) | b, std::make_pair(r, static_cast<int32_t>(m)));
+    t->merges_.emplace((static_cast<uint64_t>(a) << 32) | b, r, static_cast<int32_t>(m));
   }
   std::fill(std::begin(t->byteToken_), std::end(t->byteToken_), -1);
   t->vocab_.reserve(nIds);
@@ -129,6 +156,36 @@ Expected<std::shared_ptr<const Tokenizer>> Tokenizer::fromBytes(std::vector<uint
   }
   for (int b = 0; b < 256; ++b)
     if (t->byteToken_[b] < 0) return Status::error("tokenizer file: byte " + std::to_string(b) + " has no token");
+  if (t->flags_ & kTokSpm) {
+    // Exact pre-split points for SPM BPE (no pre-tokenizer: a segment is merged whole). Only merges create multi-char
+    // tokens, so a boundary no merge result can span splits the segment without changing the result: between newline
+    // and non-newline characters if no merge result mixes them; before a space that follows a character X if no merge
+    // result contains "X " (Gemma 4: only "> </" does, so X = '>' keeps its space).
+    bool mixNl = false;
+    std::vector<std::string> glue;
+    for (const auto& slot : t->merges_.slots) {
+      if (slot.key == ~0ull) continue;
+      const auto m = static_cast<uint32_t>(slot.merged);
+      std::string_view s(reinterpret_cast<const char*>(t->blob_ + t->offsets_[m]), t->offsets_[m + 1] - t->offsets_[m]);
+      const size_t nl = std::count(s.begin(), s.end(), '\n');
+      if (nl > 0 && nl < s.size()) mixNl = true;
+      for (size_t k = 1; k < s.size(); ++k) {
+        if (s[k] != ' ' || s[k - 1] == ' ') continue;
+        size_t c0 = k - 1;  // the start of the UTF-8 character before the space
+        while (c0 > 0 && (static_cast<uint8_t>(s[c0]) & 0xC0) == 0x80) --c0;
+        std::string x(s.substr(c0, k - c0));
+        if (std::find(glue.begin(), glue.end(), x) == glue.end()) glue.push_back(std::move(x));
+      }
+    }
+    for (int c = 0; c < 128; ++c) {
+      const char ch = static_cast<char>(c);
+      auto it = t->vocab_.find(std::string_view(&ch, 1));
+      t->spmAscii_[c] = it == t->vocab_.end() ? -1 : it->second;
+    }
+    t->spmSplitNl_ = !mixNl;
+    t->spmSplitSpace_ = glue.size() <= 8;  // a long list: the vocabulary joins words, no space split
+    if (t->spmSplitSpace_) t->spmSpaceGlue_ = std::move(glue);
+  }
   std::stable_sort(t->added_.begin(), t->added_.end(),
                    [](const auto& x, const auto& y) { return x.first.size() > y.first.size(); });
   return std::shared_ptr<const Tokenizer>(t);

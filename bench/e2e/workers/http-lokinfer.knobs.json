@@ -1,0 +1,7 @@
+{
+ "_comment": "lokinfer-server through HTTP (openai_http_worker.py; S4, docs/impl-notes/lokinfer-server-s4.md). The worker launches the server on a free port and stops it at quit.",
+ "*": {"kind": "lokinfer"},
+ "mac-gpu/llama-3.2-1b-instruct": {"served_model": "llama-3.2-1b-instruct",
+   "launch": ["{root}/build-server/lokinfer-server", "--model", "llama-3.2-1b-instruct", "--port", "{port}", "--slots", "1"],
+   "_why_launch": "the folder's e2e_options.json (ctx 8448, f16, as the in-process lokinfer engine); one slot like llama-server -np 1: with 2 slots the warm turn found the whole conversation of an earlier run in the other slot (1246 cached vs 1199 after the prime), not the scenario's warm state"}
+}

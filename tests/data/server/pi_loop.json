@@ -1,0 +1,24 @@
+{
+  "model": "mock-gemma4",
+  "format": "gemma4",
+  "ctx_size": 32768,
+  "token_delay_ms": 0.2,
+  "prefill_us_per_token": 1,
+  "rules": [
+    {"match": {"role": "user", "contains": "Fix the greeting"},
+     "reply": {"reasoning": "I should read notes.txt first.",
+               "content": "Let me look at the file.",
+               "tool_calls": [{"name": "read", "arguments": {"path": "notes.txt"}}]}},
+    {"match": {"role": "tool", "contains": "hello world"},
+     "reply": {"reasoning": "Replace world with lokinfer.",
+               "tool_calls": [{"name": "edit", "arguments": {"path": "notes.txt",
+                               "edits": [{"oldText": "hello world", "newText": "hello lokinfer \u00e9t\u00e9 \"quoted\""}]}}]}},
+    {"match": {"role": "tool", "contains": "Successfully replaced"},
+     "reply": {"tool_calls": [{"name": "bash", "arguments": {"command": "cat notes.txt && echo CHECKED"}}]}},
+    {"match": {"role": "tool", "contains": "CHECKED"},
+     "reply": {"content": "Done: notes.txt now greets lokinfer."}},
+    {"match": {"role": "user", "contains": "Count slowly"},
+     "reply": {"content": "one two three ", "end": "none"}, "token_delay_ms": 20}
+  ],
+  "default": {"reply": {"content": "Unscripted request."}}
+}

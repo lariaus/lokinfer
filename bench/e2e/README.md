@@ -86,6 +86,29 @@ Errors: `{"error": "message"}` on the reply line; the orchestrator records nothi
 Derived by the orchestrator, identically for every engine: `ttft_ms = (t_first_emit - t_submit) / 1e6`,
 `tpot_ms = (t_last_emit - t_first_emit) / 1e6 / (n_out - 1)`.
 
+### Servers through HTTP (`workers/openai_http_worker.py`)
+
+One generic worker drives any OpenAI-compatible chat server with the same protocol, so lokinfer-server, llama-server
+and mlx_lm.server are configurations of one client (knobs `{"kind": "lokinfer" | "llama" | "mlx", "url",
+"served_model", "launch": [argv] (optional)}`; stdlib only). `t_submit` is stamped right before the request bytes are
+written on a kept-alive connection (render + tokenize run inside the server, inside TTFT). Cold = `cache_prompt: false`
+(lokinfer-server, llama-server; mlx_lm.server has no per-request switch: `cold_supported` false). Prompt ids:
+lokinfer-server `POST /lk/ids`, llama-server `/apply-template` + `/tokenize` (add_special, parse_special); output ids:
+lokinfer-server's `lk_return_ids` extension (exact), llama-server `/tokenize` of the text (`output_ids_exact` false).
+Server rows are a separate results section, never mixed with the in-process engine rows (never `--record` them).
+Engines in `run.py` (S4, docs/impl-notes/lokinfer-server-s4.md): `http-lokinfer`, `http-llama`, `http-mlx` (prompt
+cache off: every request cold), `http-mlx-warm` (default cache: multiturn-warm only); each `<engine>.knobs.json` holds
+the launch argv per model (`{port}` = a free port, `{root}`, `{baselines}` = `$LOKINFER_BASELINES` or lk-config,
+`~/`), and `eos_bias` stands in for `ignore_eos` on mlx_lm.server. `--paired` (Mac) keeps every engine loaded and
+rotates each timed request across them (small models): one block per engine let the GPU state drift between blocks
+(the same in-process TPOT read 13.3 then 7.0 ms minutes apart). The worker reads every response body to its end (stopping
+at `[DONE]` left the response open: http.client then failed the next request after sending it and the resend ran it
+twice on the server), reconnects before stamping a request when the server closed the idle kept-alive socket, and
+flags (run.py rejects) any request it still had to resend. Example:
+`LOKINFER_COOL_MIN_S=15 LOKINFER_COOL_CAP_S=45 scripts/lk-lock /tmp/lokinfer-bigmodel.lock .venv/bin/python -m
+bench.e2e.run --model llama-3.2-1b-instruct --engines lokinfer,http-lokinfer,http-llama,http-mlx --scenarios
+chat-short,balanced,prompt-long --rounds 2 --repeats 2 --paired`. Test: tests/python/test_server_http_worker.py.
+
 ## Assertions (a row is recorded only if all pass)
 
 1. `ids` equals the scenario's stored `prompt_ids` (once per engine x scenario, untimed).

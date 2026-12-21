@@ -755,6 +755,68 @@ def build_generate(sd: dict, size: str, device: str = "gpu", variant: str = "bas
                                        lk.MutableType(lk.f16, [cfg.layers, 2, P, W])], options=options)
 
 
+def build_decode_batch(sd: dict, size: str, batch: int = 2, options: dict | None = None):
+    """The token-io decode step of `batch` conversations as one forward (lokinfer-server S5.4: one read of the weights
+    for every decoding slot, as llama.cpp / vLLM batch their decode tokens). Inputs: id_0..id_{B-1} i64[1] (each the
+    previous step's output, read on the GPU), pos_0..pos_{B-1} i64[1], kv_0..kv_{B-1} f16[layers, 2, P, W] (each
+    conversation's own cache, written in place) -> tok_0..tok_{B-1} i64[1]. The projections / MLP run on the B rows at
+    once (the few-row GEMMs, f16.gemm_few_max_rows); RoPE + KV write + attention per row on its own cache (the decode
+    attention, T = 1); the certified LM head per row (the same token as the dense head, as the 1-row decode). GPU f16
+    opt only. Rows differ from the 1-row graph's by the GEMM summation order (as any batched server's)."""
+    import lokinfer as lk
+    from lokinfer.graph import current_graph
+    from lokinfer.ops._def import _as_value
+
+    assert size in CONFIGS and size not in Q8 and size not in GGUF and size not in MX and size not in KQUANT, \
+        "the batched decode is built for the f16 weights"
+    model_opts = {k: v for k, v in (options or {}).items() if k.startswith("model.")}
+    options = {k: v for k, v in (options or {}).items() if not k.startswith("model.")} or None
+    cfg = CONFIGS[size]
+    O, c = _GpuOps(), _consts(sd, "gpu")
+    G = lk.ops.f16_gpu
+    B, P = batch, lk.Sym("P")
+    W = cfg.kv_heads * cfg.head_dim
+    table = "embed" if cfg.tied else "head"
+
+    def gv(x, type_, off):
+        g = current_graph()
+        return g.view(_as_value(g, x), type_, off)
+
+    def cache_view(kv, layer, which):
+        return gv(kv, lk.MutableType(lk.f16, [P, W]), (2 * layer + which) * P * W)
+
+    def row(x, r, width):  # row r of an f16[B, width] activation (a view)
+        return gv(x, lk.TensorType(lk.f16, [1, width]), r * width)
+
+    def stack(rows, width):  # B rows f16[1, width] -> f16[B, width] (concat along columns = the same bytes)
+        x = rows[0]
+        for r in rows[1:]:
+            x = G.concat_cols_f16_gpu(x, r)
+        return gv(x, lk.TensorType(lk.f16, [B, width]), 0) if B > 1 else x
+
+    def fn(*args):
+        ids, pos, kvs = args[:B], args[B:2 * B], args[2 * B:]
+        inv = c("rope.inv_freq")
+        h = stack([O.embedding_dev(ids[r], c("embed")) for r in range(B)], cfg.d)
+        for i in range(cfg.layers):
+            p = f"layer.{i}."
+            qkv = O.rmsnorm_gemm_nk_opt(h, c(p + "ln1.g"), c(p + "qkv.wt"), cfg.eps)
+            qw = (cfg.q_heads + 2 * cfg.kv_heads) * cfg.head_dim
+            att = stack([O.attention_rope_kv_opt(row(qkv, r, qw), inv, pos[r], cache_view(kvs[r], i, 0),
+                                                 cache_view(kvs[r], i, 1), q_heads=cfg.q_heads, kv_heads=cfg.kv_heads)
+                         for r in range(B)], cfg.q_heads * cfg.head_dim)
+            h = O.gemm_add_nk_opt(att, c(p + "o.wt"), h)
+            mlp = O.rmsnorm_gemm_swiglu_nk_opt(h, c(p + "ln2.g"), c(p + "gateup.wt"), cfg.eps)
+            h = O.gemm_add_nk_opt(mlp, c(p + "down.wt"), h)
+        normed = O.rmsnorm(h, c("norm.g"), cfg.eps)
+        return tuple(G.lm_head_argmax_cert_opt_f16_gpu(row(normed, r, cfg.d), c(table), c("head.cert.codes"),
+                                                       c("head.cert.scales"), c("head.cert.norms")) for r in range(B))
+
+    types = ([lk.TensorType(lk.i64, [1])] * B + [lk.TensorType(lk.i64, [1])] * B +
+             [lk.MutableType(lk.f16, [cfg.layers, 2, P, W])] * B)
+    return lk.compile(fn, input_types=types, options=options)
+
+
 LKM = os.path.expanduser("~/.cache/lokinfer/llama3/llama3-{size}-{variant}.lkm")
 
 

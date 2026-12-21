@@ -101,5 +101,49 @@
    "mac-gpu"
   ],
   "_why_": "audio models only (S7): CrispStrobe/CrispASR, F16 GGUF (cstr), ggml Metal, its CLI's qwen3 sequence over the C API in-process; full-attention encoder by default (knob windowed_attn = the reference's 8 s windows)"
+ },
+ "http-lokinfer": {
+  "cmd": [
+   "{python}",
+   "-I",
+   "bench/e2e/workers/openai_http_worker.py"
+  ],
+  "devices": [
+   "mac-gpu"
+  ],
+  "_why_": "lokinfer-server through HTTP (bench/e2e/README.md 'Servers through HTTP'; launch argv in http-lokinfer.knobs.json): a server row, never recorded next to the in-process rows"
+ },
+ "http-llama": {
+  "cmd": [
+   "{python}",
+   "-I",
+   "bench/e2e/workers/openai_http_worker.py"
+  ],
+  "devices": [
+   "mac-gpu"
+  ],
+  "_why_": "llama-server through HTTP (same worker; http-llama.knobs.json)"
+ },
+ "http-mlx": {
+  "cmd": [
+   "{python}",
+   "-I",
+   "bench/e2e/workers/openai_http_worker.py"
+  ],
+  "devices": [
+   "mac-gpu"
+  ],
+  "_why_": "mlx_lm.server through HTTP (same worker; http-mlx.knobs.json): prompt cache off, every request cold"
+ },
+ "http-mlx-warm": {
+  "cmd": [
+   "{python}",
+   "-I",
+   "bench/e2e/workers/openai_http_worker.py"
+  ],
+  "devices": [
+   "mac-gpu"
+  ],
+  "_why_": "mlx_lm.server with its default prompt cache, for multiturn-warm (no per-request cold switch)"
  }
 }
