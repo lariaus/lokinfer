@@ -3276,3 +3276,6 @@ Night (phone back, autonomous):
   still drifted 5-8 % within one minute (gdp_qkv|ba|gate 1024 13335 vs 12614 us) and latent_down 1 read 12.5 vs 6.0 us
   across processes (tiny decode kernels at low GPU utilization). 18 rows kept, annotated. No more full-table records
   this session; the scorecard stays on the nominal 01:52-03:42 rows.
+- 04:11-04:13 MN5_SK_S: dropped 512x640x3072:3 (the N 640 projection is inside the packed DSA GEMM now). The
+  open question "recalibrate the model test's long-case tolerance" (it blocked 1024x640x3072:4) is moot: that shape
+  no longer runs. Model test 3/3.

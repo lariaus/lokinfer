@@ -222,10 +222,8 @@ class ExpertCache:
 # current vs best; kept >= 1 % wins): dsa_k|v|idx_k 512 S3 270 -> 244 us, 1024 S4 498 -> 482; latent_up no split
 # 311 -> 301 / 587 -> 564; dsa_o|shexp_down 512 S3 1513 -> 1461; idx_qb 1024 S5 403 -> 394; latent_down 512 S5
 # 301 -> 298. The 30-core GPU holds 8 of these 128-thread tiles per core; the wave count alone did not predict S.
-# 1024x640x3072:4 (dsa_k|v|idx_k 1024, -3.3 %) is left out: with it the model test's long case flips one decode
-# argmax at an f64 gap of 0.56 (> NEAR_TIE 0.3); each entry alone passes, and baseline reorderings (slice caps 4 / 5
-# / 8, split target 768) pass with RMS 0.06-0.08: the order of the f32 sums re-rolls the 512-expert routing.
-MN5_SK_S = "512x640x3072:3,512x3072x768:1,1024x3072x768:1,512x3072x4096:3,1024x512x3072:5,512x768x3072:5"
+# (The N 640 [k | v | indexer k] entries went with that projection: it is part of the packed DSA GEMM since 12-21.)
+MN5_SK_S = "512x3072x768:1,1024x3072x768:1,512x3072x4096:3,1024x512x3072:5,512x768x3072:5"
 # f16.q8_t64x32 (12-21): gdp_out 1024 rows (N 3072, K 1536) and latent_up 1024 (K 768) on unsplit 64x32 tiles
 # (the f16.q8_tile_small kernel): 1115 -> 1092 / 565 -> 552 us (3 randomized rounds); the other split cells lose
 # 3-15 % on 64x32 (a prefetch + k-major 64x32 port was worse than this kernel).

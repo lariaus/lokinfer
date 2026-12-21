@@ -369,6 +369,7 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       03:47: decode GEMV + relu2c in one dispatch (has_res bit 31): T 1 -10.6 % (N 4096) / -2.6 % (N 12288).
       03:56: L1 tool time-based (warm-up >= 1 s, >= 2 s measured; decode cells were bimodal); full re-record hit
       thermal pressure 1 (GPU ~1000 MHz, 1.3-1.4x slow): rows tagged, re-record vs llama.cpp when nominal.
+      04:13: dead split-K entry (N 640) dropped; the long-case tolerance question is moot (its shape is packed away).
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.
