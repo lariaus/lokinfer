@@ -199,3 +199,39 @@ coding agent sees no server overhead. Research and design: docs/impl-notes/lokin
   TTFT / TPOT cells (TTFT 0.59-0.95x, TPOT 0.74-0.79x of the fastest of llama-server / mlx_lm.server); per-token HTTP
   overhead within noise. Table in docs/impl-notes/lokinfer-server-s4.md.
 - Gotcha: stray servers from a crashed probe held GPU memory: test helper and worker now reap servers at exit.
+
+## 2026-12-21 · S5.1 reference pin + concurrent bench (17:58-18:16)
+- llama-server built from the dashboard's b13039 (`llama.cpp-e2e/build-server`, `--target llama-server`, ~2 min at
+  -j4); `http-llama` knobs point at it. The tarball build reports "commit unknown" in `/props`: the pin is the folder's.
+- `bench/server/concurrency.py`: 2 clients, closed loop. Gotcha: `tools` + `ignore_eos` on llama-server = HTTP 400
+  ("EOG tokens cannot be banned when a grammar is set": the lazy tool-call grammar), and with `tools` the 1B answers
+  with tool calls our server holds (no stream to time): the tool schemas go into the system prompt text instead.
+- Baseline (old engine: one job at a time): pi2 warm TTFT 1244 ms vs llama-server 72 (the other client's whole
+  generation in front), tokens/s 118 vs 165 (llama-server batches the 2 decode tokens); the second pi client evicted
+  the first one's conversation (it matched the shared system prompt: cached 1557 vs 2062).
+
+## 2026-12-21 · S5.2 slot rule + prefix copy (18:16-18:25)
+- Gotcha: "warm = keeps >= 90 % of the slot's cache" (llama.cpp's f_keep idea) took the other agent's slot: a 1.6k
+  shared system prompt is > 90 % of a first turn. Warm = the new prompt diverges only after the slot's last prompt
+  (minus a 16-id generation-prompt tail: Gemma-style templates render it differently in history).
+- `Session::copyPrefixFrom`: host copies of the K / V rows (shared memory, 32 KiB per 1B token). A cold job that
+  shares a prefix with another slot starts from it; deferred to the job's prefill turn so two agents arriving together
+  share the first one's fresh system prompt (SGLang defers such requests for the same reason).
+
+## 2026-12-21 · S5.3 / S5.4 step-wise generation, scheduler, batched decode (18:25-18:50)
+- `Generation` (begin / step / finish) = the old `Session::generate` body split at its yield points; generate = the
+  loop over it (same code, same order).
+- Engine rounds: one decode step per decoding slot (one `decode_b2` forward), then one prefill chunk (512 while others
+  decode, 2048 alone). Mixing single and batched steps is safe: one in-order Metal queue, each session's token in its
+  own ring.
+- `decode_b2`: rows stacked with `concat_cols` + a view (the same bytes as a row concat); per-row attention on each
+  session's cache; the certified head per row (2 x 197 MB screen reads < one dense 525 MB head pass).
+
+## 2026-12-21 · S5.5 concurrent results (18:50-19:40)
+- 2 slots, 2 clients, Llama 3.2 1B: lokinfer-server leads llama-server b13039 and mlx_lm.server on all 12 cells
+  (TTFT cold 0.65-0.72x, warm 0.70-0.79x, TPOT 0.81-0.89x of the fastest; tok/s 1.14-1.31x). Table in
+  docs/impl-notes/lokinfer-server-s5.md.
+- Gotcha: CPU-heavy jobs outside the GPU lock (other agents' Python scripts) doubled TPOT on some rounds (24 ms on warm
+  turns that run 10-13 ms): wait for a quiet CPU (no process > 80 % for 30 s) before the bench, then check the trace
+  (round period = decode forward when clean).
+- Scheduler overhead: round period 11.06 ms vs decode forward 11.05 ms (trace).
