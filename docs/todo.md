@@ -326,6 +326,9 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       (latent_down 1.036 / 0.999, gdp_gate 0.997 / 0.948, latent_up 1.000 / 0.980, idx_qb 0.919 / 1.033). Diagnosis
       (ablation, disassembly): MMA phase ~8.6 TFLOPS of 13.6; weight loads 7 %, barriers 3.5 %, reduce ~6 %. Next:
       async-copied raw weights (Apple8 simdgroup_async_copy), 48x48 / 3x3-fragment tiles, reduce-free split K.
+      01:30: beta | alpha packed into one N = 96 projection (ssm_ba, vLLM's in_proj_ba; gdp_rec reads the packed rows
+      when b and a are the same tensor, bit-identical): cell gdp_beta|alpha vs MLX 0.82 / 0.66 / 0.66, vs llama.cpp
+      0.40 / 0.28 / 0.33 (replaces the beta and alpha cells). Model test passed (route agreement unchanged).
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.

@@ -1361,3 +1361,15 @@ threadgroup).
   ~7 ms more once the GPU allocation passes ~12.5 GB (32 GB machine), and 70 separately compiled graphs each held a
   private arena (3.9 GB). One `lk.compile_multi` model (one arena) + an expert pool sized to a measured GPU budget:
   190 ms per token, 5.6x, no kernel touched. Size every cache from that budget, not from free RAM.
+- Level 1 with two references (MN5, 2026-12-21): a kernel set that beats one reference everywhere can still lose to
+  the other. Every Q8_0 cell won vs llama.cpp (<= 0.90), yet MLX's quantized_matmul beat the decode GEMVs by up to
+  1.7x (a GEMV shape choice: 8 simdgroups x 1 row vs MLX's 2 x 4) and tied the prefill GEMMs. Race every cell against
+  every approved reference before calling a level won; a reference's harness can also be the outlier (the llama.cpp
+  MoE cell routed every token to experts 0-9).
+- When a GPU counter trace will not complete, attribute time with measurement-only ablation variants of the kernel
+  (skip the MMA / the weight loads / the barriers, one template parameter each) plus the disassembly's instruction
+  mix of the main loop. Check that an ablation did not let the compiler delete the whole loop (register count drops
+  to ~10, time near zero): that variant measures nothing.
+- Fragment-pair layout: an 8x8 MMA fragment holds two adjacent elements per lane. Stage each operand so that pair is
+  contiguous in threadgroup memory (one 32-bit load); a [N][K] weight tile read as the k x n operand splits every pair
+  into two 16-bit loads (48 vs 32 loads per 64 MMAs here; the transposed staging bought 1-2 %).

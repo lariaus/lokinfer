@@ -291,3 +291,8 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
   the plain thread order. Kept as candidate: k-major weight staging ([BK][BN], 16 scattered half stores per thread;
   32 loads per 64 MMAs): -1.5..-2 % (latent_down 1.051 -> 1.037, gdp_gate 1.014 -> 0.998, latent_up 1.017 -> 0.999).
   Small-N cells (N 24 / 72 / 128 at 512 / 1024: 1.0-1.13 vs MLX) do not move with slice caps 3 / 6 / 12 or target 2048.
+- 12-21 01:30: the small-N cells (beta N 72, alpha N 24) could not beat MLX alone (1.07-1.14 at 512: each is two
+  dispatches of a mostly-empty 32-wide tile grid); both read the same normalized input, so the model now runs one
+  packed N = 96 projection (rows [beta | alpha], vLLM's in_proj_ba) and the recurrence's prepass reads it with a row
+  stride: 69 us vs MLX's two 104 us at 512 rows. Fusing work the references split is the cheaper lever for
+  latency-bound small GEMMs than any tile setting (slice caps 3-12 and split targets moved nothing).

@@ -3147,3 +3147,8 @@ Night (phone back, autonomous):
   stores; slice caps / targets on small N. Won: k-major weight staging lk_q80_gemm_skpt_64x64 (f16.q80_sk_pf 2, MN5
   default), -1..-2 % on every split-K cell. Tests: q80 1250 passed, MN5 kernels 63, model test 3 passed (route
   agreement 0.999 / 0.986 / 0.988).
+- 01:12-01:32 MN5.13 packed [beta | alpha] projection (research: vLLM in_proj_ba; our Qwen3.8 port's packed ba):
+  ssm_ba concatenated at load (separate halves dropped), mn5_gdp_rec reads packed rows when b is a (stride 96,
+  alpha at column 72; test: bit-identical). L1 cell gdp_beta|alpha (vs the reference's two GEMMs): MLX 0.82 / 0.66 /
+  0.66, llama.cpp 0.40 / 0.28 / 0.33. Model test passed. A lone T 1 run read 1.10 (8.6 us, cold clock); with its
+  neighbours 0.40 twice.

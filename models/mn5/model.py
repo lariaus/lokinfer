@@ -233,6 +233,14 @@ class Mn5:
         from models.mn5 import reference_gguf as R
         self.lk = lk
         self.sd = load_trunk()
+        # one [beta | alpha] projection per GDP layer (vLLM's in_proj_ba; 2026-12-21 L1: one N = 96 GEMM instead of
+        # N = 72 + N = 24, which lost to MLX's pair at 512 rows): rows concatenated once in host memory (0.3 MB per
+        # layer); the separate halves leave the dict so no weight is uploaded twice
+        for k in [k for k in self.sd if k.endswith("ssm_beta.weight.q")]:
+            pb = k[: -len("ssm_beta.weight.q")]
+            for e in (".q", ".s"):
+                self.sd[pb + "ssm_ba.weight" + e] = np.concatenate([self.sd.pop(pb + "ssm_beta.weight" + e),
+                                                                    self.sd.pop(pb + "ssm_alpha.weight" + e)])
         g = R.Weights().g
         meta = g.meta
         self.n_layer = int(meta["nemochonk.block_count"])
@@ -345,8 +353,8 @@ class Mn5:
             if gdp:
                 ssm, hist = st
                 y = F.gdn_conv_f16_gpu(self._q80(a, p + "gdp_qkv"), self.c(p + "ssm_conv1d.weight"), hist, pos)
-                beta, alpha = self._q80(a, p + "ssm_beta.weight"), self._q80(a, p + "ssm_alpha.weight")
-                o = F.mn5_gdp_rec_f16_gpu(y, beta, alpha, self.c(p + "ssm_a.weight"), self.c(p + "ssm_dt.bias"), ssm, pos)
+                ba = self._q80(a, p + "ssm_ba.weight")  # packed [beta | alpha] f16[T, 96]
+                o = F.mn5_gdp_rec_f16_gpu(y, ba, ba, self.c(p + "ssm_a.weight"), self.c(p + "ssm_dt.bias"), ssm, pos)
                 n = F.mn5_gated_norm64_f16_gpu(o, self._q80(a, p + "attn_gate.weight"), self.c(p + "ssm_norm.weight"), EPS)
                 return self._q80(n, p + "attn_output.weight")
             kc, vc, ikc = st

@@ -116,6 +116,7 @@ def make_q38(m):
     mats = {"q": (6144, Dq), "qgate": (6144, Dq), "k": (1024, Dq), "v": (1024, Dq), "qkv": (10240, Dq), "z": (6144, Dq),
             "out": (Dq, 6144), "gate": (FFq, Dq), "up": (FFq, Dq), "down": (Dq, FFq), "o": (Dq, 6144), "alpha": (48, Dq), "ba": (96, Dq),
             "head": (248320, Dq)}  # head (2026-12-18): ours lm_head_last_qk_opt (last row, f32 logits), MLX the last row
+    mats["mn5ba"] = (96, 3072)  # MN5 packed [beta 72 | alpha 24] (2026-12-21); MLX: the two projections
     if proj.startswith("nk"):  # FMT:nkN_K = any shape (e.g. another model's projection on the same kernels)
         nn, kk = (int(v) for v in proj[2:].split("_"))
         mats[proj] = (nn, kk)
@@ -153,7 +154,7 @@ def make_q38(m):
         LW[name], MW[name] = [], []
         for _ in range(nw(name)):
             LW[name].append(tuple(lk.from_numpy(np.ascontiguousarray(a), device="gpu") for a in planes(n, k)))
-            parts = [n // 2, n // 2] if name == "ba" else [n]  # ba: MLX runs b and a as two projections
+            parts = [n // 2, n // 2] if name == "ba" else [72, 24] if name == "mn5ba" else [n]  # ba: MLX runs b and a as two
             MW[name].append(tuple((mx.array(rng.integers(0, 2**32, size=(nh, k * bits // 32), dtype=np.uint32)),
                                    mx.array((np.abs(rng.standard_normal((nh, k // 32))) * 1e-3).astype(np.float16)),
                                    mx.array((rng.standard_normal((nh, k // 32)) * 1e-3).astype(np.float16)))

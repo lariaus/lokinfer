@@ -2869,15 +2869,18 @@ def mn5_hc_init_f32_gpu(x):
 @kernel_op("mn5_gdp_rec_f16_gpu", inout=[5], scratch=1)
 def mn5_gdp_rec_f16_gpu(y, b, a, ssm_a, dt, st, pos):
     """Gated DeltaProduct recurrence (24 heads, key 128, value 64, 3 Householder steps): y f16[T, 16896] = the conv
-    output [q | k (3 steps) | v (3 steps)], b f16[T, 72] (beta logits, step-major), a f16[T, 24] (decay logits),
+    output [q | k (3 steps) | v (3 steps)], b f16[T, 72] (beta logits, step-major), a f16[T, 24] (decay logits) (or
+    b = a = one packed f16[T, 96] [beta | alpha]),
     ssm_a, dt f32[24], st f32[1536, 128] in place (pos == 0: from zero) -> o f32[T, 1536] (before the gated norm)."""
     _f16(y, b, a, rank=2)
     _f32t(ssm_a, "ssm_a", 1)
     _f32t(dt, "dt", 1)
     _f32t(st, "st", 2)
     _pos(pos)
-    check(_static(y.shape[1], "W") == 16896 and _static(b.shape[1], "72") == 72 and _static(a.shape[1], "24") == 24,
-          "y f16[T, 16896], b f16[T, 72], a f16[T, 24]")
+    # packed (2026-12-21): b and a the SAME tensor f16[T, 96] = [beta 72 | alpha 24] (one projection, vLLM's in_proj_ba)
+    bw, aw = _static(b.shape[1], "BW"), _static(a.shape[1], "AW")
+    check(_static(y.shape[1], "W") == 16896 and ((bw == 72 and aw == 24) or (bw == aw == 96)),
+          "y f16[T, 16896], b f16[T, 72] + a f16[T, 24], or b = a = f16[T, 96] packed [beta | alpha]")
     check(_static(st.shape[0], "1536") == 1536 and _static(st.shape[1], "128") == 128, "st must be f32[1536, 128]")
     # scratch: per (token, head) scalars of the batched recurrence (norms, Gram terms, beta, decay; 16 floats)
     return TensorType(f32, [y.shape[0], 1536]), TensorType(f32, [y.shape[0], 384])

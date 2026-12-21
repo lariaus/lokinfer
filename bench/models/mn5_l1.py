@@ -129,7 +129,9 @@ def reps_for(est_us: float) -> int:
 
 # --- cells: name -> (ours(t) -> us, theirs(t) -> us) -------------------------------------------------------------------
 Q8 = {  # cell -> (N, K, llama.cpp (N, K) list + extra ops)
-    "gdp_qkv": (16896, 3072), "gdp_beta": (72, 3072), "gdp_alpha": (24, 3072), "gdp_gate": (1536, 3072),
+    # gdp_beta|alpha (2026-12-21): the model's packed [beta | alpha] projection (one N = 96 GEMM) vs the reference's
+    # two (N 72 + N 24)
+    "gdp_qkv": (16896, 3072), "gdp_beta|alpha": (96, 3072), "gdp_gate": (1536, 3072),
     "gdp_out": (3072, 1536), "dsa_q|shexp_up": (4096, 3072), "dsa_kv": (256, 3072), "dsa_o|shexp_down": (3072, 4096),
     "latent_down": (768, 3072), "latent_up": (3072, 768), "idx_qb": (512, 3072), "idx_k": (128, 3072),
     "dense_up": (12288, 3072), "dense_down": (3072, 12288),
@@ -158,6 +160,8 @@ def cell_q8(name):
             # + the add of the shared expert's output (unique-op export: at T = 1 it shares node_317's shape)
             return ref_us("MUL_MAT", t, q8mm(n, k)) + ref_us(
                 "ADD", t, lambda ne, src, nm, t_: ne[:2] == [3072, t_] and src.endswith(f"f32[3072,{t_},1,1]"))
+        if name == "gdp_beta|alpha":
+            return ref_us("MUL_MAT", t, q8mm(72, k)) + ref_us("MUL_MAT", t, q8mm(24, k))
         return ref_us("MUL_MAT", t, q8mm(n, k)) * (2 if name == "dsa_kv" else 1)
     return ours, theirs
 

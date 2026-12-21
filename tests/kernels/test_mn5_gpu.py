@@ -109,6 +109,10 @@ def test_gdp_rec(t, pos):
     got, m = _run(lambda *xs: F.mn5_gdp_rec_f16_gpu(*xs), [y, b, a, ssm_a, dt, st, p], muts=(5,))
     _close(got, ref.numpy(), 2e-5, "gdp_rec out")
     _close(m[5], Sref.reshape(1536, 128).numpy(), 2e-5, "gdp_rec state")
+    # packed [beta | alpha] f16[T, 96] passed as both b and a: bit-identical to the separate inputs
+    ba = np.ascontiguousarray(np.concatenate([b, a], axis=1))
+    got2, m2 = _run(lambda y_, ba_, *xs: F.mn5_gdp_rec_f16_gpu(y_, ba_, ba_, *xs), [y, ba, ssm_a, dt, st, p], muts=(4,))
+    assert np.array_equal(got2, got) and np.array_equal(m2[4], m[5]), "packed beta | alpha differs"
 
 
 @pytest.mark.parametrize("rows", [1, 3, 64])

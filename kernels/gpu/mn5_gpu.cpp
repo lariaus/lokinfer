@@ -83,11 +83,13 @@ void runGdpRec(ExecCtx& ctx, const KernelArgs& a) {
   if (t == 0) return;
   GpuContext& g = *ctx.gpu;
   const auto* st = static_cast<const Pso2State*>(a.state);
-  const uint32_t pp = u32(t);
+  // b (arg 1) and a (arg 2) the same buffer + offset: one packed f16[T, 96] [beta 72 | alpha 24]
+  const bool packed = a.bufs[1].mtlBuffer == a.bufs[2].mtlBuffer && a.bufs[1].offset == a.bufs[2].offset;
+  const uint32_t pp[4] = {u32(t), packed ? 96u : 72u, packed ? 96u : 24u, packed ? 72u : 0u};
   g.beginDispatch();  // prep: per (t, h) scalars into the scratch c (arg 8)
   for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
   bindArg(g, 5, a, 8);
-  g.bindParams(6, &pp, sizeof pp);
+  g.bindParams(6, pp, sizeof pp);
   g.dispatchThreadgroups(st->few, u32((t * 24 + 7) / 8), 1, 1, 256, 1, 1);
   const uint32_t p[2] = {u32(t), readI64(a, 6) == 0 ? 1u : 0u};
   g.beginDispatch();

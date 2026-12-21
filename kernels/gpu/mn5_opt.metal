@@ -1034,6 +1034,7 @@ kernel void lk_mn5_idx_select(const device float* scores [[buffer(0)]], device i
 // prep: one simdgroup per (t, h); c f32[T, 24, 16] = {ik0, ik1, ik2, iq, G01, G02, G12, Kq0, Kq1, Kq2, b0, b1, b2, g}
 struct LkMn5GdpPrepParams {
   uint t;
+  uint ldb, lda, aoff;  // beta / alpha row strides, alpha column offset (packed [beta | alpha]: 96, 96, 72)
 };
 struct LkMn5GdpRecParams {
   uint t;
@@ -1060,9 +1061,9 @@ kernel void lk_mn5_gdp_prep(const device half* y [[buffer(0)]], const device hal
   const float q0 = simd_sum(dot(k[0], q)) * ik0 * iq, q1 = simd_sum(dot(k[1], q)) * ik1 * iq;
   const float q2 = simd_sum(dot(k[2], q)) * ik2 * iq;
   if (lane < 16) {
-    const float at = float(a[size_t(t) * H + h]) + dt[h];
+    const float at = float(a[size_t(t) * p.lda + p.aoff + h]) + dt[h];
     const float sp = at > 20.0f ? at : precise::log(1.0f + precise::exp(at));
-    const float bl = lane >= 10 && lane < 13 ? float(b[size_t(t) * (R * H) + (lane - 10) * H + h]) : 0.0f;
+    const float bl = lane >= 10 && lane < 13 ? float(b[size_t(t) * p.ldb + (lane - 10) * H + h]) : 0.0f;
     const float v[16] = {ik0, ik1, ik2, iq, g01, g02, g12, q0, q1, q2, 0, 0, 0, 0, 0, 0};
     float o = v[lane];
     if (lane >= 10 && lane < 13) o = 1.0f / (1.0f + precise::exp(-bl));
