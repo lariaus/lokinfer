@@ -104,6 +104,7 @@ void bindText(nb::module_& parent) {
       .def_prop_ro("stop_ids", &text::TextModel::stopIds)
       .def_prop_ro("ctx_size", &text::TextModel::ctxSize)
       .def_prop_ro("load_ms", &text::TextModel::loadMs)
+      .def("runner_stats", &text::TextModel::runnerStatsJson, nb::arg("reset") = false)
       .def("render", [](const text::TextModel& t, const std::string& messages, const std::string& kwargs, bool agp) {
         return take(t.render(take(json::parse(messages)), take(json::parse(kwargs)), agp));
       }, nb::arg("messages"), nb::arg("kwargs") = "{}", nb::arg("add_generation_prompt") = true)

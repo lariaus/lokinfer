@@ -1,0 +1,163 @@
+"""Mistral 5 Nano MXFP4 -> a lokinfer text model folder for the C++ runner (docs/impl-notes/mn5-cpp-driver-plan.md,
+MN5 L3.8 step 1). Read by src/text/pipeline.cpp; the "runner" section selects the out-of-core MoE runner
+(src/text/runners/moe_stream.cpp) instead of the prefill / decode graph roles.
+
+    .venv/bin/python -m models.mn5.export_text [OUT_DIR] [--capacity N]
+
+Layout ("lokinfer-text/1" + "runner"):
+  * graphs: ONE multi-entry skeleton "mn5.gpu" (the Python driver's segments, models/mn5/model.py _segments):
+    "start" (ids, pos, states of the leading non-MoE blocks) -> (streams, expert ids, weights, router input, predicted
+    ids, predicted weights); per MoE block i "mix_i" (streams, pos, block i's state) -> streams and "ffn_i" (streams,
+    router input, slots, weights, pool, expert ids, pos, states of the following non-MoE blocks) -> the next block's
+    router outputs, or the last row's logits after the last block. The pool is an input u8[S, SLOT]: the runner sizes S;
+  * runner.expert_cache: the fold's experts.bin geometry (slot bytes, MoE block -> layer), the readers, the budgets;
+  * runner.segments: the entry order and which blocks' states each entry takes (the state argument lists);
+  * state: per layer, the GDP recurrent state + conv window (kind "state") or the DSA KV rows (positional, [P, w]);
+  * zero-copy weights (models/text_export.py): constants reference byte ranges of the fold's memory-mapped files,
+    including the packed projections (models/mn5/fold.py pack()).
+Default OUT_DIR: ~/.cache/lokinfer/models/mn5-mxfp4.
+"""
+import argparse
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+MODEL_ID = "mn5-mxfp4"
+REASONING = {"open": "[THINK]", "close": "[/THINK]", "label": ""}
+
+
+def _sha256(p: Path) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        while b := f.read(1 << 20):
+            h.update(b)
+    return h.hexdigest()
+
+
+def export(out: Path | None = None, capacity: int | None = None) -> Path:
+    import numpy as np
+
+    from lokinfer.text import convert_tokenizer_gguf
+    from models import text_export as X
+    from models.llama3 import gguf
+    from models.mn5 import fold as FOLD
+    from models.mn5 import model as M
+    from models.mn5 import pipeline as P
+    from models.mn5 import reference_gguf as R
+
+    out = Path(out or Path.home() / ".cache" / "lokinfer" / "models" / MODEL_ID)
+    (out / "blobs").mkdir(parents=True, exist_ok=True)
+    (out / ".complete").unlink(missing_ok=True)  # incomplete until the end
+    FOLD.pack(lambda m: print(m, flush=True))
+    meta = gguf.read(R.path()).meta
+    convert_tokenizer_gguf(meta, out / "tokenizer.lktok")
+    (out / "chat_template.jinja").write_text(meta["tokenizer.chat_template"])
+    e2e = json.loads(P.E2E_OPTIONS.read_text())
+    if capacity is None:
+        capacity = int(e2e.get("mac-gpu", {}).get("ctx.size", 4096))
+
+    m = M.Mn5(capacity=capacity, export=True)
+    try:
+        names = {m._entry_name(k): k for k in m._exe}
+        ranges = X.FileRanges(m.sd)
+        stats = {"mapped": 0, "blobs": 0}
+        first = next(iter(m._exe.values()))  # the multi-entry model (the other entries are views of it)
+        # the tuned settings the Python driver compiles with (MN5_OPTIONS + overrides): same kernels, same tokens
+        graphs = {"mn5.gpu": X.write_graph(first, "mn5.gpu", out, ranges, stats, "mn5",
+                                           runtime_options={"mac-gpu": {k: str(v) for k, v in m.options.items()}})}
+        segments = []
+        for n, k in names.items():
+            seg = {"entry": n, "states": [int(j) for j in m._absorb.get(k, [])]}
+            if isinstance(k, tuple):
+                seg["kind"], seg["layer"] = k[0], int(k[1])
+                if k[0] == "mix":
+                    seg["states"] = [int(k[1])]
+                else:
+                    seg["moe_block"] = m.moe_index[k[1]]
+            else:
+                seg["kind"] = k
+            segments.append(seg)
+        state = []
+        for i in range(m.n_layer):
+            if m.head_kv[i] == 0:
+                state.append({"layer": i, "kind": "state", "tensors": [
+                    {"dtype": "f32", "shape": [1536, 128]}, {"dtype": "f16", "shape": [3, 16896]}]})
+            else:
+                state.append({"layer": i, "kind": "kv", "tensors": [
+                    {"dtype": "f16", "shape": [capacity, w]} for w in (256, 256, 128)]})
+        info = json.loads((FOLD.ROOT / "experts.json").read_text())
+        manifest = {
+            "format": "lokinfer-text/1",
+            "model": MODEL_ID,
+            "variant": "mxfp4",
+            "gguf": Path(R.path()).name,
+            "fold": {"dir": str(FOLD.ROOT), "version": FOLD.FOLD_VERSION, "pack": FOLD.PACK_VERSION},
+            "tokenizer": "tokenizer.lktok",
+            "chat_template": "chat_template.jinja",
+            "special_tokens": {"bos_token": meta["tokenizer.ggml.tokens"][meta["tokenizer.ggml.bos_token_id"]],
+                               "eos_token": meta["tokenizer.ggml.tokens"][meta["tokenizer.ggml.eos_token_id"]]},
+            "add_bos": False,  # the template writes its own <s>
+            "stop_ids": [int(meta["tokenizer.ggml.eos_token_id"])],
+            "reasoning": REASONING,
+            "graphs": graphs,
+            "runner": {
+                "kind": "moe_stream",
+                "graph": "mn5.gpu",
+                "segments": segments,
+                "moe_layers": [int(b) for b in m.moe],
+                "top_k": 10,
+                "n_experts": FOLD.N_EXPERT,
+                "predicts_next": bool(m.prefetch),
+                "prefill_chunk": 1024,
+                "trunk_bytes": int(sum(np.asarray(v).nbytes for v in m.sd.values())),  # budget: pool = GPU - trunk
+                "expert_cache": {
+                    "file": str((FOLD.ROOT / "experts.bin").resolve()),
+                    "slot_bytes": FOLD.SLOT,
+                    "offset": "((moe_block * n_experts) + expert) * slot_bytes",
+                    "moe_blocks": info["moe_blocks"],
+                    "readers": M.READERS,
+                    "gpu_budget_gb": M.GPU_BUDGET_GB,
+                    "other_gb": M.OTHER_GB,
+                    "host_gb": M.HOST_GB,
+                },
+            },
+            "state": state,
+            # the same tensors as the pipeline's KV groups, in the graphs' argument order (layer by layer): the Session
+            # allocates them (never zero-filled: the graphs reset the state at position 0), snapshots / restores them
+            # (prefix reuse); "kind": "state" = reused by an exact continuation only (the GDP recurrence cannot roll
+            # back; the DSA rows are positional but ride along)
+            # "positional": the DSA rows (row p = position p): a later prefill from position n overwrites rows >= n
+            # before any causal read, so the snapshot skips them (the Python driver snapshots the GDP state only)
+            "kv_groups": [{"name": f"l{st['layer']}.{n}", "kind": "state", "dtype": t["dtype"], "shape": t["shape"],
+                           **({"positional": True} if st["kind"] == "kv" else {})}
+                          for st in state for n, t in enumerate(st["tensors"])],
+            # the snapshot point: the end of the prompt's last "[/INST]" (every MN5 chat prompt ends with it), so a
+            # next turn restarts from the previous prompt's end (the Python driver's prompt-end snapshot)
+            "state_snapshot": {"after": [int(meta["tokenizer.ggml.tokens"].index("[/INST]"))], "_text": "[/INST]"},
+            "capacity": capacity,
+            "vocab": int(len(meta["tokenizer.ggml.tokens"])),
+
+            "sha256": {"chat_template.jinja": _sha256(out / "chat_template.jinja"),
+                       "e2e_options.json": _sha256(P.E2E_OPTIONS)},
+        }
+    finally:
+        m.close()
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
+    (out / "e2e_options.json").write_text(P.E2E_OPTIONS.read_text())
+    X.prune_blobs(out, graphs)
+    (out / ".complete").write_text("ok\n")
+    print(f"constants: {stats['mapped'] / 2**30:.2f} GiB referenced in the fold, {stats['blobs'] / 2**20:.1f} MiB in blobs")
+    return out
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out", nargs="?")
+    ap.add_argument("--capacity", type=int)
+    a = ap.parse_args()
+    print(export(Path(a.out) if a.out else None, a.capacity))

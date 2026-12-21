@@ -185,6 +185,7 @@ add_library(lokinfer_text STATIC
   src/text/jinja_parse.cpp
   src/text/jinja_eval.cpp
   src/text/pipeline.cpp
+  src/text/runners/moe_stream.cpp
   src/text/sampler.cpp
   src/text/stop.cpp
   src/text/reasoning.cpp

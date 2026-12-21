@@ -69,10 +69,15 @@ class FileRanges:
         return {"file": str(Path(path).resolve()), "offset": off + (ptr - base), "size": n}
 
 
-def write_graph(model, name: str, out: Path, files: FileRanges, stats: dict, family: str) -> dict:
+def write_graph(model, name: str, out: Path, files: FileRanges, stats: dict, family: str,
+                runtime_options: dict | None = None) -> dict:
+    """runtime_options: {device: {key: value}} baked into the skeleton instead of the family's runtime_options.json
+    (a model whose tuned settings live in its code, e.g. MN5_OPTIONS: the C++ runtime then selects the same kernels)."""
     from lokinfer import _lokinfer as C
+    from lokinfer.compiler import runtime_options_metadata
     model._drain()
-    skeleton, views = C.lkm_split(model._model, model._externals, metadata(family))
+    meta = runtime_options_metadata(runtime_options) if runtime_options is not None else metadata(family)
+    skeleton, views = C.lkm_split(model._model, model._externals, meta)
     skel = f"{name}.skel"
     (out / skel).write_bytes(bytes(skeleton))
     consts = []

@@ -134,6 +134,54 @@ def fold(log=print) -> Path:
     return ROOT
 
 
+PACK_VERSION = "1"
+
+
+def pack(log=print) -> Path:
+    """The opt forward pass's packed trunk projections, written once next to the fold's trunk files so they are
+    memory-mapped (and aliased by an export) instead of concatenated in memory at every load (~1.9 GB), in their own
+directory `packed/` (a loader that does not know them never loads them):
+    DSA layers `blk.N.dsa_all.{q,s}` = [attn_q | attn_k | attn_v | indexer.attn_k] rows (N 4736); GDP layers
+    `blk.N.gdp_all.{q,s}` = [gdp_qkv | ssm_beta | ssm_alpha | 32 zero rows | attn_gate] rows (N 18560). The inputs stay
+    (the basic forward pass and the reference use them). Same layouts as models/mn5/model.py builds."""
+    root = fold(log)
+    done = root / "packed" / "DONE"
+    if done.exists() and done.read_text().strip() == PACK_VERSION:
+        return root
+    trunk = root / "trunk"
+    outd = root / "packed"
+    outd.mkdir(exist_ok=True)
+    lock = open(root / "fold.lock", "a")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    if done.exists() and done.read_text().strip() == PACK_VERSION:
+        return root
+    t0 = time.time()
+
+    def ld(name):
+        return np.load(trunk / (name + ".npy"), mmap_mode="r")
+
+    def save(name, a):
+        tmp = outd / (name + ".tmp.npy")
+        np.save(tmp, np.ascontiguousarray(a))
+        os.replace(tmp, outd / (name + ".npy"))
+
+    names = {f[:-4] for f in os.listdir(trunk) if f.endswith(".npy") and ".tmp" not in f}
+    for k in sorted(n for n in names if n.endswith("indexer.attn_k.weight.q")):
+        pb = k[: -len("indexer.attn_k.weight.q")]
+        for e in (".q", ".s"):
+            save(pb + "dsa_all" + e, np.concatenate(
+                [ld(pb + n + e) for n in ("attn_q.weight", "attn_k.weight", "attn_v.weight", "indexer.attn_k.weight")]))
+    for k in sorted(n for n in names if n.endswith("gdp_qkv.q")):
+        pb = k[: -len("gdp_qkv.q")]
+        for e in (".q", ".s"):
+            ba = np.concatenate([ld(pb + "ssm_beta.weight" + e), ld(pb + "ssm_alpha.weight" + e)])
+            save(pb + "gdp_all" + e, np.concatenate(
+                [ld(pb + "gdp_qkv" + e), ba, np.zeros((32,) + ba.shape[1:], ba.dtype), ld(pb + "attn_gate.weight" + e)]))
+    done.write_text(PACK_VERSION + "\n")
+    log(f"packed trunk projections in {time.time() - t0:.0f} s")
+    return root
+
+
 def check(samples: int = 64, seed: int = 0) -> None:
     """Random experts of the fold decode to exactly the GGUF's dequantized weights."""
     g = gguf.read(R.path())

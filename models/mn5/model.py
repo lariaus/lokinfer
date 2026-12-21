@@ -46,8 +46,12 @@ OTHER_GB = 0.6  # states + arena high-water mark (1024-token prefill chunk) + ke
 
 
 def load_trunk() -> dict:
-    d = FOLD.fold() / "trunk"
-    return {f[:-4]: np.load(d / f, mmap_mode="r") for f in os.listdir(d) if f.endswith(".npy") and ".tmp" not in f}
+    """The fold's trunk arrays, memory-mapped, plus the packed projections (fold.pack()) when present."""
+    sd = {}
+    for d in (FOLD.fold() / "trunk", FOLD.ROOT / "packed"):
+        if d.is_dir():
+            sd.update({f[:-4]: np.load(d / f, mmap_mode="r") for f in os.listdir(d) if f.endswith(".npy") and ".tmp" not in f})
+    return sd
 
 
 class ExpertCache:
@@ -501,7 +505,7 @@ class Mn5:
                  resident: bool | None = None, layered_prefill: bool = True, cold_prefill: bool = True,
                  pf_cold: bool = True, host_lock: bool = False, pf_stage: int = 0, pf_ssd_min: float = 0.0,
                  pin_moe: int = 0, pf_first: int = 0, pf_read: bool = True,
-                 copy_pool: int = 0):
+                 copy_pool: int = 0, export: bool = False):
         """cache_gb: expert slot pool size; default = what fits GPU_BUDGET_GB next to the trunk. basic: the MN5.8
         basic kernels only (the correctness baseline). prefetch: read each MoE block's predicted experts while the
         previous block runs. host_gb: the host-RAM second expert level. n_blocks (Level 2, MN5.14): only the first n blocks
@@ -511,7 +515,9 @@ class Mn5:
         order (slot = expert id), so the GPU finds the experts itself: the whole forward pass is ONE graph with no host
         sync (the streaming path reads the router's ids on the host before each MoE block: 8 command buffers and ~1.4 ms
         of GPU idle per decode token on the 8-block file, MN5.14). cold_prefill / pf_cold: see ExpertCache (a prompt's
-        expert sweep and mispredicted prefetches do not flush the decode-hot experts; MN5 L3.6)."""
+        expert sweep and mispredicted prefetches do not flush the decode-hot experts; MN5 L3.6). export (MN5 L3.8,
+        models/mn5/export_text.py): build the graphs only, constants as GPU aliases of the memory-mapped fold files (no
+        upload, no copy), no expert cache, the pool's slot count symbolic ("S": the C++ runner sizes it)."""
         self.basic = basic
         self.prefetch = prefetch and not basic
         self.pf_ssd_min = pf_ssd_min if self.prefetch else 0.0
@@ -527,6 +533,7 @@ class Mn5:
         from models.mn5 import reference_gguf as R
         self.lk = lk
         self.sd = load_trunk()
+        self.export = export
         # one [beta | alpha] projection per GDP layer (vLLM's in_proj_ba; 2026-12-21 L1: one N = 96 GEMM instead of
         # N = 72 + N = 24, which lost to MLX's pair at 512 rows): rows concatenated once in host memory (0.3 MB per
         # layer); the separate halves leave the dict so no weight is uploaded twice
@@ -534,6 +541,11 @@ class Mn5:
         if not basic:
             for k in [k for k in self.sd if k.endswith("indexer.attn_k.weight.q")]:
                 pb = k[: -len("indexer.attn_k.weight.q")]
+                if pb + "dsa_all.q" in self.sd:  # packed by the fold (models/mn5/fold.py pack(): memory-mapped)
+                    for n in ("attn_q.weight", "attn_k.weight", "attn_v.weight", "indexer.attn_k.weight"):
+                        for e in (".q", ".s"):
+                            self.sd.pop(pb + n + e)
+                    continue
                 for e in (".q", ".s"):
                     # then [q 4096 | k | v | indexer k] (N 4736 = 74 x 64; vLLM's fused_qkv_a_proj, 12-21): the
                     # attention reads the first 4096 columns, the cache write the last 640
@@ -542,6 +554,11 @@ class Mn5:
                         [self.sd.pop(pb + n + e) for n in ("attn_k.weight", "attn_v.weight", "indexer.attn_k.weight")])
         for k in [k for k in self.sd if k.endswith("ssm_beta.weight.q")]:
             pb = k[: -len("ssm_beta.weight.q")]
+            if not basic and pb + "gdp_all.q" in self.sd:  # packed by the fold
+                for n in ("ssm_beta.weight", "ssm_alpha.weight", "gdp_qkv", "attn_gate.weight"):
+                    for e in (".q", ".s"):
+                        self.sd.pop(pb + n + e)
+                continue
             for e in (".q", ".s"):
                 self.sd[pb + "ssm_ba.weight" + e] = np.concatenate([self.sd.pop(pb + "ssm_beta.weight" + e),
                                                                     self.sd.pop(pb + "ssm_alpha.weight" + e)])
@@ -553,11 +570,16 @@ class Mn5:
         if not basic:
             for k in [k for k in self.sd if k.endswith("gdp_qkv.q")]:
                 pb = k[: -len("gdp_qkv.q")]
+                if pb + "gdp_all.q" in self.sd:
+                    continue
                 for e in (".q", ".s"):
                     ba = self.sd.pop(pb + "ssm_ba.weight" + e)
                     self.sd[pb + "gdp_all" + e] = np.concatenate(
                         [self.sd.pop(pb + "gdp_qkv" + e), ba, np.zeros((32,) + ba.shape[1:], ba.dtype),
                          self.sd.pop(pb + "attn_gate.weight" + e)])
+        if export:  # after the packing above: the packed arrays are the fold's memory-mapped files (fold.pack())
+            from models import text_export as X
+            X.alias_constants(self.sd)
         g = R.Weights().g
         meta = g.meta
         self.n_layer = int(meta["nemochonk.block_count"])
@@ -574,7 +596,11 @@ class Mn5:
         self.layered_prefill = layered_prefill  # prefill(): each block's experts read once per prompt (MN5 L3.7)
         self.pools = None
         self.cache = None
-        if self.resident:  # one pool per MoE block, filled by preload_experts(); no slot cache
+        if export:
+            assert not self.resident and not basic
+            from types import SimpleNamespace
+            self.cache = SimpleNamespace(n=lk.Sym("S"), close=lambda: None)
+        elif self.resident:  # one pool per MoE block, filled by preload_experts(); no slot cache
             self.pools = [lk.from_numpy(np.zeros((512, FOLD.SLOT), np.uint8), device="gpu", copy=True) for _ in self.moe]
         else:
             if n_blocks is not None:  # every expert of the kept blocks in the slot pool (the other blocks' trunk unused)
@@ -642,7 +668,9 @@ class Mn5:
 
     def c(self, key):
         if key not in self._c:
-            self._c[key] = self.lk.from_numpy(np.asarray(self.sd[key]), device="gpu")
+            a = self.sd[key]
+            t = getattr(a, "_lk_dev_tensor", None)  # export: the alias of the memory-mapped file
+            self._c[key] = t if t is not None else self.lk.from_numpy(np.asarray(a), device="gpu")
         return self._c[key]
 
     # --- graphs ------------------------------------------------------------------------------------------------------
