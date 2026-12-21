@@ -348,10 +348,10 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       0.74 / 0.67). vs MLX still > 0.90: latent_down 1.03 / 1.00, idx_qb 0.91 / 1.02, gdp_gate 1.00 / 0.96, latent_up
       0.97 / 0.95, dsa_q 0.93 / 0.92, dense_up 512, gdp_qkv 512, gdp_out 1024 ~0.91. For the user: the model test's
       long case flips one argmax (gap 0.56 > NEAR_TIE 0.3) under a harmless reorder (kvi 1024 S4 left out for it).
-      02:58: research (MFA / MLX / llama.cpp / ThunderMittens): reachable MMA peak ~94 % of paper -> big cells at 92-94 %
+      02:48: research (MFA / MLX / llama.cpp / ThunderMittens): reachable MMA peak ~94 % of paper -> big cells at 92-94 %
       of reachable. Short-K decode GEMV shape f16.q8_gemv_short 2x4:768: latent_up 1 -12 % (0.46 vs llama.cpp, 0.78 vs
       MLX). 128x64 pt tile lost (-14..18 %). Next: retile split-K cells before splitting (48x48 / 64x32 per MFA's rule).
-      03:10: retiling: 64x32 / 128x32 lose on split cells except gdp_out 1024 / latent_up 1024 (-2 %, f16.q8_t64x32);
+      02:58: retiling: 64x32 / 128x32 lose on split cells except gdp_out 1024 / latent_up 1024 (-2 %, f16.q8_t64x32);
       pt 64x32 port lost. MLX's prefill side drifts ~4 % per hour (gdp_out 1024 MLX 1224 -> 1175 us).
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)

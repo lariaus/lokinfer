@@ -323,10 +323,10 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
   group fits twice per core (512 threads) where the 128-thread tile fits 5 times (640), and the weight stage is now
   serial on half the threads. More rows per weight step only pays if the staging stays spread over every thread and
   the registers fit 3 groups per core.
-- 12-21 02:58: decode GEMV lane occupancy: 16 values per lane per K step x 32 lanes x NSG simdgroups splitting K
+- 12-21 02:48: decode GEMV lane occupancy: 16 values per lane per K step x 32 lanes x NSG simdgroups splitting K
   must not exceed K, or lanes idle: at K 768 the 4x4 shape used 48 of 128 lanes. 2 simdgroups per row group: -12 %
   on latent_up. Rule of thumb now in the guide details: NSG <= K / 512 for these GEMVs.
-- 12-21 03:10: the prefetch + k-major loop is not universal: on 64x32 tiles (8 weights per thread) it is slower than
+- 12-21 02:58: the prefetch + k-major loop is not universal: on 64x32 tiles (8 weights per thread) it is slower than
   the plain steel loop; its win on 64x64 came from fragment-pair loads that the narrow tile does not have. Per-shape
   routing to the plain 64x32 kernel gave -2 % on two cells. MLX's prefill numbers drift ~4 % over an hour (stable to
   0.2 % within minutes): compare against MLX in the same session window, not across records.
