@@ -391,8 +391,10 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       generation loop, chat template (reasoning effort, [THINK]), configurable pipeline
       12-21 06:20: started while the L1 gate waits on the user (functional work, no L2 / L3 record: the port doc's
       "first get everything working correctly"). Step 1 tokenizer DONE: tekken-num3 split + GGUF vocabulary export,
-      1016 / 1016 identical to llama-tokenize; tests/python/test_text_tokenizer_mn5.py (goldens + live fuzz). Next:
-      chat template (GGUF tokenizer.chat_template through our Jinja), then the generation loop on the model.
+      1016 / 1016 identical to llama-tokenize; tests/python/test_text_tokenizer_mn5.py (goldens + live fuzz).
+      06:35: step 2 chat template DONE: the GGUF template renders byte-identically to transformers over 400+ cases
+      (tests/python/test_text_chat_template_mn5.py), and a rendered prompt tokenizes = llama.cpp (control tokens).
+      Next: the generation loop (prefill + decode over GDP state / DSA KV cache, sampler, stop on </s>).
       Search online first: mistral-common tokenizer + chat formatting, llama.cpp tekken pre-tokenizer, the GGUF template.
 - [ ] MN5.17 lokinfer-decode / lokinfer-chat support + E2E dashboard entries
       Search online first: existing lokinfer CLI code for Qwen3.8 / Gemma 4, llama-cli flags for parity.

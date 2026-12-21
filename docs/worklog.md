@@ -3336,3 +3336,7 @@ Night (phone back, autonomous):
   convert_tokenizer_gguf (GGUF tokenizer.ggml.* -> .lktok, ignore_merges). 1016 / 1016 strings identical to
   llama-tokenize (after --no-escape: its -p / -f unescape backslashes). New test_text_tokenizer_mn5.py (3 passed,
   67 s); tokenizer tests 22 passed / 27 skipped (HF caches).
+- 06:22-06:35 MN5.16 step 2 chat template: the GGUF's tokenizer.chat_template through our Jinja engine = transformers'
+  render_jinja_template on the shared conversation matrix + 8 MN5 conversations x 7 kwargs x tools x agp (passed first
+  run, incl. the raise_exception cases); a rendered prompt tokenizes = llama-tokenize (42 / 42 ids, control tokens).
+  New tests/python/test_text_chat_template_mn5.py.

@@ -374,6 +374,11 @@ Regexes, verbatim from `tokenizer.json`:
   L = Ll Lm Lo M (overlapping classes: the greedy U* gives back characters until an L follows), no contraction
   alternative, digits in right-aligned groups of 3 (`1234567` -> `1`, `234`, `567`), and the punctuation run also
   takes trailing `/`. Two new Unicode tables (tools/gen_unicode_tables.py).
+- Chat template: the GGUF's `tokenizer.chat_template` (4,959 chars) renders byte-identically in our Jinja engine to
+  transformers' `render_jinja_template` over 400+ cases (macros mutating a namespace inside `+` expressions,
+  `default(x, true)`, `map(attribute=)`, for-if filters, `raise_exception`). It has no generation prompt: the prompt
+  ends at `[/INST]` and the model opens `[THINK]` itself. `reasoning_effort` low / high / max (default high) goes into
+  `[MODEL_SETTINGS]{...}`; anything else raises.
 - Testing against `llama-tokenize`: pass the text with `-f FILE --no-escape`. `-p` and `-f` both unescape `\\` and
   `\"` by default, which looked like 3 tokenizer bugs in 516 strings.
 
