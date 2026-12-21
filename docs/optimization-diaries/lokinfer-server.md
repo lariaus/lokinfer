@@ -235,3 +235,40 @@ coding agent sees no server overhead. Research and design: docs/impl-notes/lokin
   turns that run 10-13 ms): wait for a quiet CPU (no process > 80 % for 30 s) before the bench, then check the trace
   (round period = decode forward when clean).
 - Scheduler overhead: round period 11.06 ms vs decode forward 11.05 ms (trace).
+
+## 2026-12-21 · S6.1 Gemma 4 tool-call parser on the 26B
+- Checked the S2 parser against the Gemma 4 template, llama.cpp's gemma4 parser, mlx-lm's and vLLM's: three additions
+  (a call whose arguments closed but the turn ended on `<turn|>` / `<eos>` instead of `<tool_call|>` is complete;
+  `<|tool_call>:NAME{` without `call`; a reasoning label still held at the end is dropped).
+- Gotcha: the 26B sometimes ends a turn right after `<|channel>thought`: the held label came back as reasoning text
+  "thought".
+
+## 2026-12-21 · S6.2 decode_b2 for the 26B, ring prefix copy, real-model gates
+- `build_decode_batch` in models/gemma4moe: projections as a few-row Q4_0 GEMM, MoE fused ops on T = 2, attention and
+  the head per row. Not batch-invariant (m = 1 GEMV vs the few-row kernel, T = 2 MoE grids): a greedy stream can split
+  from the request alone at a near-tie (token 44 / 256 on one prompt). One GEMV per row did not restore it and was
+  slower.
+- Batched round ~1.9-2x a single step (TPOT 15.8-17 ms vs 8.4-8.6): on a top-8-of-128 MoE the 2 rows read mostly
+  different experts; the per-row head adds 2 x 0.4 GB.
+- Gotcha: two processes holding the 26B (14.6 GB GPU-resident each) exceed the GPU working set of a 32 GB Mac: the
+  second one's warm-up dies with a GPU timeout. The gates now never run the server and the reference worker at once.
+- Gotcha: "autorelease pool page corrupted" at exit: the slots were drained on the main thread after the engine
+  thread (which owns the GPU context's pool) had exited; drained on the engine thread now.
+
+## 2026-12-21 · S6.3 / S6.4 gates and pi on the 26B
+- 14 / 14 real-model gates (prompt ids = pipeline = goldens, greedy HTTP = pipeline, stream = non-stream, warm = cold,
+  shared system prompt copy, tool round trip, thinking via chat_template_kwargs, cancel, pi).
+- pi coding session (scratch repo, median bug + a new variance function): done, 4 / 4 tests pass, 11 turns.
+- Gotcha: the folder's fixed sampling seed made identical requests identical: a sampled path that ended pi's turn
+  early repeated on every retry (0 / 8). A fresh seed per request without `seed` (OpenAI / llama-server behavior):
+  7 / 8.
+
+## 2026-12-21 · S6.5 perf vs llama-server b13039 and mlx_lm.server on the 26B
+- 1 and 2 clients, pi-like and 8k / 16k documents, thinking off everywhere: lokinfer-server #1 on 24 / 24 cells
+  (TTFT cold 0.41-0.75x, warm 0.45-0.89x, TPOT 0.62-0.79x of the fastest other server; tokens/s 1.38-1.54x). Table
+  in docs/impl-notes/lokinfer-server-s6.md.
+- Gotcha: the bench reused its seeds across scenarios on one server process, so a later scenario's client 0 found
+  its prompt already cached (pi2 "cold" 174 ms): each scenario now has its own texts.
+- Gotcha: mlx_lm.server needs mlx-lm's router convention (f16 router + 8-bit router.proj) on the Q4_0 folder, else
+  its decode is 41 vs 14.8 ms: `bench/server/mlx_server_launch.py` patches its loader.
+- Gotcha: llama-server renders Gemma 4 with thinking on by default: the bench sends `enable_thinking: false` to all.

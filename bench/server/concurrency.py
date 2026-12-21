@@ -1,6 +1,7 @@
 """Concurrent multi-turn bench for OpenAI-compatible servers (lokinfer-server S5, docs/impl-notes/lokinfer-server-s5.md).
 
     .venv/bin/python -m bench.server.concurrency --engines lokinfer,llama,mlx --scenarios pi2,long8k,long16k
+    .venv/bin/python -m bench.server.concurrency --model gemma-4-26b-a4b-it-qat-q4_0 --scenarios pi1,pi2,long8k1,long8k
 
 N clients run their own conversation at the same time (closed loop: a client sends its next turn as soon as the
 previous reply is complete), each over its own kept-alive connection (bench/e2e/workers/openai_http_worker.py, the
@@ -24,29 +25,47 @@ import statistics
 import sys
 import threading
 import time
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "bench" / "e2e" / "workers"))
 import openai_http_worker as W  # noqa: E402
 
-CTX = 16896  # per slot: the 16k scenario (16000-token document + turns + outputs) + margin
-ENGINES = {
-    "lokinfer": {"kind": "lokinfer", "served_model": "llama-3.2-1b-instruct",
-                 "launch": ["{root}/build-server/lokinfer-server", "--model", "llama-3.2-1b-instruct", "--port", "{port}",
-                            "--slots", "2", "--ctx-size", str(CTX)]},
-    # -np 2 splits -c across the slots (each slot CTX); f16 KV, flash attention, batch / ubatch 2048 as the E2E knobs
-    "llama": {"kind": "llama", "served_model": "llama-3.2-1b-instruct",
-              "launch": ["{baselines}/llama.cpp-e2e/build-server/bin/llama-server", "-m",
-                         "{baselines}/models/llama3/Llama-3.2-1B-Instruct-f16.gguf", "--port", "{port}", "-ngl", "999",
-                         "-fa", "on", "-ctk", "f16", "-ctv", "f16", "-c", str(2 * CTX), "-b", "2048", "-ub", "2048",
-                         "-t", "4", "-np", "2", "--jinja", "--no-webui"]},
-    # default prompt cache (10 entries) and default batching (mlx_lm.server batches concurrent requests itself)
-    "mlx": {"kind": "mlx", "served_model": "default_model", "eos_bias": [128001, 128008, 128009],
-            "launch": ["{baselines}/mlx-lm-venv/bin/python", "-m", "mlx_lm", "server", "--model",
-                       "{baselines}/models-e2e/llama-3.2-1b-instruct", "--port", "{port}", "--max-tokens", "4096",
-                       "--log-level", "WARNING"]},
+# per model: the served id, each engine's weights, the per-slot context (the 16k scenario: a 16k-token document +
+# turns + outputs, + margin for the model's tokenizer) and the stop ids mlx_lm.server needs biased for ignore_eos
+MODELS = {
+    "llama-3.2-1b-instruct": {"ctx": 16896, "gguf": "{baselines}/models/llama3/Llama-3.2-1B-Instruct-f16.gguf",
+                              "mlx": "{baselines}/models-e2e/llama-3.2-1b-instruct", "eos": [128001, 128008, 128009]},
+    # the same Q4_0 weights in every engine: the GGUF lokinfer folds (every matrix Q4_0) and its MLX Q4_0 conversion
+    # (routers in mlx-lm's convention: bench/server/mlx_server_launch.py)
+    "gemma-4-26b-a4b-it-qat-q4_0": {"ctx": 20480,
+                                    "gguf": "~/.cache/huggingface/hub/models--unsloth--gemma-4-26B-A4B-it-qat-GGUF/snapshots/"
+                                            "7b92b5b28818151e8669af2e45e88d6086f490dd/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
+                                    "mlx": "{baselines}/models-e2e/gemma-4-26b-a4b-it-qat-q4_0", "eos": [1, 106, 50]},
 }
+
+
+def engine_knobs(model: str, slots: int) -> dict:
+    m = MODELS[model]
+    ctx = m["ctx"]
+    return {
+        "lokinfer": {"kind": "lokinfer", "served_model": model, "ready_s": 600,
+                     "launch": ["{root}/build-server/lokinfer-server", "--model", model, "--port", "{port}",
+                                "--slots", str(slots), "--ctx-size", str(ctx)]},
+        # -np splits -c across the slots (each slot ctx); f16 KV, flash attention, batch / ubatch 2048 as the E2E
+        # knobs
+        "llama": {"kind": "llama", "served_model": model, "ready_s": 600,
+                  "launch": ["{baselines}/llama.cpp-e2e/build-server/bin/llama-server", "-m", m["gguf"], "--port",
+                             "{port}", "-ngl", "999", "-fa", "on", "-ctk", "f16", "-ctv", "f16", "-c",
+                             str(slots * ctx), "-b", "2048", "-ub", "2048", "-t", "4", "-np", str(slots), "--jinja",
+                             "--no-webui"]},
+        # default prompt cache (10 entries) and default batching (mlx_lm.server batches concurrent requests itself)
+        "mlx": {"kind": "mlx", "served_model": "default_model", "eos_bias": m["eos"], "ready_s": 600,
+                "launch": ["{baselines}/mlx-lm-venv/bin/python", "{root}/bench/server/mlx_server_launch.py", "--model",
+                           m["mlx"], "--port", "{port}", "--max-tokens", "4096", "--log-level", "WARNING"]},
+    }
+
 
 WORDS = ("the of and to in is that for it as with was on be by at this from or which an are not have had but were "
          "file read write edit command output error line function class module test build server client request "
@@ -82,19 +101,28 @@ SCENARIOS = {
     "long8k": {"clients": 2, "turns": 3, "osl": 128, "tools": False, "doc_words": 6100, "user_words": 30},
     "long16k": {"clients": 2, "turns": 3, "osl": 128, "tools": False, "doc_words": 12200, "user_words": 30},
 }
+for _k in list(SCENARIOS):  # single-client variants: pi1, long8k1, long16k1
+    SCENARIOS[_k.rstrip("2") + "1" if _k.endswith("2") else _k + "1"] = {**SCENARIOS[_k], "clients": 1}
+for _k, _v in SCENARIOS.items():
+    # each scenario its own texts (a seed salt + a session line before the system prompt): a scenario's cold turn never
+    # hits what an earlier scenario left in the server's cache (the server stays up across scenarios)
+    _v["salt"] = zlib.crc32(_k.encode()) % 100000 * 10000
+    _v["session"] = f"Session {_k}.\n"
 
 
 def run_client(eng: W.Engine, sc: dict, cid: int, rnd: int, start: threading.Barrier, out: list):
     if sc["doc_words"]:
-        msgs = [{"role": "system", "content": "You are a helpful assistant."}]
-        first = "Read this document.\n" + filler(sc["doc_words"], 1000 * rnd + cid) + "\nSummarize it."
+        msgs = [{"role": "system", "content": sc["session"] + "You are a helpful assistant."}]
+        first = "Read this document.\n" + filler(sc["doc_words"], sc["salt"] + 1000 * rnd + cid) + "\nSummarize it."
     else:
-        msgs = [{"role": "system", "content": SYSTEM}]
-        first = filler(sc["user_words"], 1000 * rnd + cid)
-    kwargs = {"tools": TOOLS} if sc["tools"] else {}
+        msgs = [{"role": "system", "content": sc["session"] + SYSTEM}]
+        first = filler(sc["user_words"], sc["salt"] + 1000 * rnd + cid)
+    # thinking off in every engine (llama-server renders Gemma 4 with thinking on by default; lokinfer-server's default
+    # is off): the same prompt and work everywhere (other templates ignore the kwarg)
+    kwargs = {"enable_thinking": False, **({"tools": TOOLS} if sc["tools"] else {})}
     start.wait()
     for t in range(sc["turns"]):
-        msgs.append({"role": "user", "content": first if t == 0 else filler(sc["user_words"], 1000 * rnd + 10 * cid + t)})
+        msgs.append({"role": "user", "content": first if t == 0 else filler(sc["user_words"], sc["salt"] + 1000 * rnd + 10 * cid + t)})
         try:
             r = eng.generate(msgs, kwargs, sc["osl"], cold=False)
         except Exception as ex:  # noqa: BLE001  (reported, the scenario row is marked failed)
@@ -148,6 +176,8 @@ def main():
     ap.add_argument("--engines", default="lokinfer,llama,mlx")
     ap.add_argument("--scenarios", default="pi2,long8k,long16k")
     ap.add_argument("--rounds", type=int, default=2)
+    ap.add_argument("--model", default="llama-3.2-1b-instruct", choices=sorted(MODELS))
+    ap.add_argument("--slots", type=int, default=2, help="server slots (lokinfer --slots, llama-server -np)")
     ap.add_argument("--out", help="JSONL of every turn (default: none)")
     a = ap.parse_args()
     engines, scen = a.engines.split(","), a.scenarios.split(",")
@@ -156,7 +186,7 @@ def main():
     for rnd in range(a.rounds):
         for name in engines:
             base = W.Engine()
-            base.load("llama-3.2-1b-instruct", ENGINES[name])
+            base.load(a.model, engine_knobs(a.model, a.slots)[name])
             try:
                 # warm-up: one short request (graph / pipeline caches), not timed
                 base.generate([{"role": "user", "content": "hi"}], {}, 8, cold=False)
