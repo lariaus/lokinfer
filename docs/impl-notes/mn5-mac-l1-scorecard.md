@@ -59,6 +59,8 @@ Update 03:42 (one packed DSA input projection [q | k | v | indexer k], N 4736): 
 0.739 vs llama.cpp (its four GEMMs), 0.856 / 0.924 / 0.915 vs MLX on the same packed matrix; replaces dsa_q and
 dsa_k|v|idx_k. Our side: -12 % (T 1) / -1.6 % / -2.7 % vs the two GEMMs. Cells: 64 vs llama.cpp (63 <= 0.90), 30 vs
 MLX (~19 <= 0.90; the packed cells compare against MLX's packed form, its strongest).
+Update 03:47 (decode GEMV + activation in one dispatch): shexp_up+relu2c 1 0.34-0.44 vs llama.cpp (17.4 or 22.4 us,
+bimodal across processes; in-process A/B -10.6 %), 0.79 vs MLX; dense_up+relu2c 1 0.53 / 0.84.
 Changes since 12-20 23:47: [beta | alpha] packed into one N 96 projection (cell gdp_beta|alpha), DSA [k | v | indexer
 k] packed into one N 640 projection + one fused cache write (cell dsa_k|v|idx_k; kv_write now the fused write), Q8_0
 split-K k-major staging (f16.q80_sk_pf 2), prefetch + k-major unsplit 64x64 tiles (f16.q80_pt), decode GEMV shapes

@@ -2869,9 +2869,10 @@ Status prepareMx8(PrepareCtx& pc, const Op&, void** state) { return prepareQBits
 Status prepareMx4(PrepareCtx& pc, const Op&, void** state) { return prepareQBits(pc, state, 84); }
 void destroyQ8(void* s) { delete static_cast<Q8Psos*>(s); }
 
+// relu2c (gemm_relu2c_q80_opt): the activation in the GEMV's store (has_res bit 31; lk_q8_gemv_ks only)
 void encodeGemvQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, const BufRef& q, const BufRef& sc,
-                  const BufRef& bi, const BufRef& out, const BufRef* res, uint32_t n, uint32_t k) {
-  const uint32_t p[3] = {k, n, res ? 1u : 0u};
+                  const BufRef& bi, const BufRef& out, const BufRef* res, uint32_t n, uint32_t k, bool relu2c = false) {
+  const uint32_t p[3] = {k, n, (res ? 1u : 0u) | (relu2c ? 0x80000000u : 0u)};
   g.beginDispatch();
   g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
   g.bind(1, static_cast<MTL::Buffer*>(q.mtlBuffer), q.offset);
@@ -3375,7 +3376,8 @@ void runGemmRelu2cQ8(ExecCtx& ctx, const KernelArgs& a) {
   const BufRef &x = a.bufs[0], &q = a.bufs[1], &sc = a.bufs[2], &bi = a.bufs[3], &out = a.bufs[4], &wf = a.bufs[5];
   bool done = false;
   if (m == 1) {
-    encodeGemvQ8(g, s, false, x, q, sc, bi, out, nullptr, u32(n), u32(k));
+    encodeGemvQ8(g, s, false, x, q, sc, bi, out, nullptr, u32(n), u32(k), true);  // every GEMV pso: lk_q8_gemv_ks
+    done = true;
   } else if (encodeFewRowsQ8(g, s, false, x, q, sc, bi, out, nullptr, m, n, k)) {
   } else if (m <= s.directMax && k % s.bk == 0 &&
              encodeGemmQ8Sk(g, s, x, q, sc, bi, out, nullptr, int(m), int(n), int(k), 2u)) {

@@ -3251,3 +3251,8 @@ Night (phone back, autonomous):
   -12 % at T 1, -1.6 % at 512, -2.7 % at 1024 (default split rule kept: S1-3 raced, no better). Cell
   dsa_q|k|v|idx_k (replaces dsa_q, dsa_k|v|idx_k): 0.36 / 0.71 / 0.74 vs llama.cpp, 0.86 / 0.92 / 0.92 vs MLX on the
   same packed matrix.
+- 03:43-03:47 MN5.13 decode GEMV + clamped squared ReLU: gemm_relu2c_q80_opt at T 1 applies the activation in the
+  GEMV's store (LkQ8GemvParams.has_res bit 31; only lk_q8_gemv_ks reads it) instead of a second dispatch: in-process
+  A/B -10.6 % (N 4096: 19.5 -> 17.4 us) / -2.6 % (N 12288). Q8 kernel tests 2051 green, model test 3/3. T 1 cells
+  re-recorded: shexp_up+relu2c reads 17.4 or 22.4 us depending on the process (bimodal GPU clock state; the
+  in-process A/B is the reliable number), dense_up+relu2c 78.5-81.9.

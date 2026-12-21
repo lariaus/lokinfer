@@ -4269,7 +4269,7 @@ LKO_GEMM_FR2(2, 4)
 // (the 4 slices' bias terms add up to the group's b * sum(x): no separate pass over x, MLX's qdot form). NR rows per
 // threadgroup; SWIGLU: rows r (gate) and N + r (up) of w = [gate ; up]. Needs K % 64 == 0, 8-byte-aligned x.
 struct LkQ8GemvParams {
-  uint k, n, has_res;
+  uint k, n, has_res;  // bit 31: the clamped squared ReLU on the output (gemm_relu2c_q80_opt)
 };
 
 // 4-bit dot of one lane's 16 values (the 4-bit port, docs/impl-notes/llama3-q4-port-plan.md): 8 bytes = 4 ushorts of
@@ -4696,7 +4696,8 @@ template <uint NSG, uint NR, bool SWIGLU, typename OutT = half, uint BITS = 8, u
     }
   }
   float v = SWIGLU ? lko_glu<GELU>(a, b) : a;
-  if (!SWIGLU && p.has_res) v += float(res[row0 + lane]);
+  if (!SWIGLU && (p.has_res & 0x7FFFFFFFu)) v += float(res[row0 + lane]);
+  if (!SWIGLU && (p.has_res & 0x80000000u)) v = LkoRelu2c().apply(v);  // gemm_relu2c_q80_opt decode (2026-12-21)
   out[row0 + lane] = OutT(v);
 }
 

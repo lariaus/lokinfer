@@ -350,3 +350,6 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
 - 12-21 03:42: packing the DSA projections that share the attention input ([q | k | v | indexer k], N 4736) paid
   most at decode (-12 %: one GEMV launch instead of two, the small one latency-bound) and 1.6-2.7 % at prefill. Against
   MLX on the same packed matrix the ratio stays 0.92: packing is a real E2E win, not a lever on the MLX gate.
+- 12-21 03:47: at decode a separate elementwise pass after a 17 us GEMV is ~11 % of the op: folding the activation
+  into the GEMV's final store (one flag bit in the existing params) removed it. Separate-process T 1 timings of one
+  cell are bimodal (17.4 vs 22.4 us on the same build): trust in-process randomized A/Bs for decode decisions.
