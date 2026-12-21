@@ -228,6 +228,20 @@ TEST_CASE("output parser: gemma4 call cut off by the length limit", "[text][outp
   CHECK(r.truncated == 1);
 }
 
+TEST_CASE("output parser: gemma4 call ended by the turn instead of <tool_call|>", "[text][output_parser]") {
+  // the arguments closed, then generation stopped (<turn|> / <eos> are stop ids): the call is complete, held or not
+  auto r = check(ToolFormat::Gemma4, kG4PromptNoThink, "<|tool_call>call:read{path:<|\"|>a.txt<|\"|>}");
+  REQUIRE(r.calls.size() == 1);
+  CHECK(r.calls[0] == Call{"read", R"({"path":"a.txt"})"});
+  CHECK(r.truncated == 0);
+}
+
+TEST_CASE("output parser: gemma4 header without call", "[text][output_parser]") {
+  auto r = check(ToolFormat::Gemma4, kG4PromptNoThink, "<|tool_call>:read{path:<|\"|>a<|\"|>}<tool_call|>");
+  REQUIRE(r.calls.size() == 1);
+  CHECK(r.calls[0] == Call{"read", R"({"path":"a"})"});
+}
+
 TEST_CASE("output parser: hold mode drops only the cut-off call", "[text][output_parser]") {
   // check() runs hold mode too: the closed call and the text before survive, the cut-off call is gone.
   auto r = check(ToolFormat::Gemma4, kG4PromptNoThink,

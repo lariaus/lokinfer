@@ -588,15 +588,17 @@ void OutputParser::push(int32_t id, std::vector<OutputEvent>& out) {
             c.header.push_back(b[i]);
           }
           if (i == b.size()) return;
-          // header complete: "call:NAME"
+          // header complete: "call:NAME" (or ":NAME": some checkpoints drop "call", vLLM's gemma4 parser accepts it)
           std::string_view h = trim(c.header);
-          if (h.substr(0, 5) != "call:" || trim(h.substr(5)).empty() || c.header.find('\x01') != std::string::npos) {
+          const size_t skip = h.substr(0, 5) == "call:" ? 5 : h.substr(0, 1) == ":" ? 1 : std::string_view::npos;
+          if (skip == std::string_view::npos || trim(h.substr(skip)).empty() ||
+              c.header.find('\x01') != std::string::npos) {
             c.bad = true;
             return;
           }
           c.begun = true;
           ++calls_;
-          dst.push_back({OutputEvent::Kind::ToolBegin, c.index, std::string(trim(h.substr(5)))});
+          dst.push_back({OutputEvent::Kind::ToolBegin, c.index, std::string(trim(h.substr(skip)))});
           c.out = "{";
           c.stack.push_back(Impl::Fr::Obj);
           c.st = Impl::St::KeyOrEnd;
@@ -811,7 +813,9 @@ void OutputParser::endCall(bool closed, std::vector<OutputEvent>& out) {
 }
 
 void OutputParser::finish(std::vector<OutputEvent>& out) {
-  if (call_) endCall(false, out);
+  // gemma4: a call whose arguments closed but whose <tool_call|> never came (the turn ended on <turn|> / <eos>, which
+  // some checkpoints emit instead: vLLM's gemma4 parser takes them as the terminator) is complete
+  if (call_) endCall(call_->fmt == ToolFormat::Gemma4 && call_->begun && call_->argsDone, out);
   if (l3_ == L3::Start && !l3Buf_.empty()) textPend_.insert(0, l3Buf_), l3Buf_.clear();  // whitespace only
   if (l3_ == L3::Hold) l3Finish(out);
   flushText(out, true);

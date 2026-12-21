@@ -72,3 +72,11 @@ TEST_CASE("reasoning: an unfinished label prefix at the end of a block is droppe
   CHECK(rs.route(101) == Ch::Marker);
   CHECK(rs.finish().empty());
 }
+
+TEST_CASE("reasoning: a label prefix still held when generation ends is dropped", "[text][reasoning]") {
+  // Gemma 4 can end its turn right after "<|channel>thought" (no newline, no close marker): no reasoning text
+  ReasoningSplitter rs(gemma(), {});
+  rs.route(100);
+  CHECK(rs.reasoningText("thought") == "");
+  CHECK(rs.finish().empty());
+}

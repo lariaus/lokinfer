@@ -74,10 +74,11 @@ std::string ReasoningSplitter::reasoningText(std::string_view delta) {
 }
 
 std::string ReasoningSplitter::finish() {
-  std::string out;
-  out.swap(held_);
+  // a label prefix still held at the end of generation was the label's start (as at a close marker): dropped
+  // (Gemma 4 can end its turn right after "<|channel>thought")
+  held_.clear();
   labelDone_ = true;
-  return out;
+  return {};
 }
 
 }  // namespace lk::text
