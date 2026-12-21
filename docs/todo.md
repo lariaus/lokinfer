@@ -402,6 +402,10 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       GPU at low clocks: MLX gdp_out T1 26-43 us per block): gdp_out T1 0.976 -> 0.799, every T 1 cell <= 0.88.
       Research (agent): neither reference splits K at latent_down 512; every idea found already lost here or on
       Qwen3.8. Left #2: latent_down 512 (0.972 llama.cpp), lm_head T1 (0.968, ~397 GB/s = DRAM ceiling).
+      08:06: #3 cells (big dependent GEMMs vs MLX): counters ours F32 83-84 % vs MLX 77-78 %, both ALU ~91 %
+      (non-math = B loader). Lost: 128-row tiles, paired 32-bit weight staging (2 versions). Next: research pass on
+      register-direct B (weights repacked fragment-major at load), then build if the evidence holds.
+      Search online first: Marlin / Machete layouts, Metal simdgroup_matrix lane ownership, MFA direct loads.
       Search online first: per losing kernel: the reference kernel source + issues; profile MLX's kernel vs ours.
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
