@@ -7,7 +7,8 @@ Layout (format "lokinfer-text/1"): manifest.json, tokenizer.lktok, chat_template
 skeleton: IR + metadata incl. every target's tuned runtime options), blobs/<sha256> (one file per constant, shared by
 the graphs). Graphs (GPU): "prefill" = ids i64[T] (T <= 2048), pos i64[1], kv f16[L, 2, P, W] (in place) -> f32[1, V]
 logits of the last row; "decode" = the token-in / token-out step (ids i64[1] read on the GPU, certified-head argmax ->
-i64[1]), same weights.
+i64[1]), same weights; "decode_b2" (1B, lokinfer-server S5.4) = the decode step of 2 conversations in one forward
+(id_0, id_1, pos_0, pos_1, kv_0, kv_1 -> tok_0, tok_1).
 Default OUT_DIR: ~/.cache/lokinfer/models/<model id>.
 --megakernel (1b only, experimental, docs/megakernels/): the same folder with "decode" = the Llama-3.2-1B decode
 megakernel (python/lokinfer/megakernels/llama3_1b.py build_decode: same contract, needs a LOKINFER_BUILD_MEGAKERNELS=ON
@@ -26,6 +27,7 @@ os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
 MODEL_IDS = {"1b": "llama-3.2-1b-instruct", "8b": "llama-3.1-8b-instruct"}
 MK_SUFFIX = "-mk"  # the megakernel folder: <model id>-mk
+BATCH_DECODE = {"1b": (2,)}  # batched decode graphs (decode_b<N>.gpu) for lokinfer-server's concurrent slots
 TARGETS = ("mac-gpu", "mac-cpu", "iphone-gpu", "iphone-cpu")
 
 
@@ -124,6 +126,13 @@ def export(size: str, out: Path | None = None, megakernel: bool = False) -> Path
         dec = M.build_generate(sd, size, "gpu", variant="opt", token_io=True)
     graphs["decode.gpu"] = _write_graph(dec, "decode.gpu", out)
     del dec
+    if size in BATCH_DECODE and not megakernel:
+        # lokinfer-server (S5.4): the decode step of several conversations as one forward (src/text/pipeline.cpp
+        # decodeBatch; the server batches its decoding slots)
+        for nb in BATCH_DECODE[size]:
+            bd = M.build_decode_batch(sd, size, nb)
+            graphs[f"decode_b{nb}.gpu"] = _write_graph(bd, f"decode_b{nb}.gpu", out)
+            del bd
 
     eos = gcfg.get("eos_token_id")
     eos = sorted(set((eos if isinstance(eos, list) else [eos]) + [128009]))  # + the template's end of turn

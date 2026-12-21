@@ -68,6 +68,7 @@ struct GenerateStats {
   int mediaTokens = 0, encodedMedia = 0;  // placeholder rows in the prompt; media items run through the encoder (not
                                           // served from the session's encoder cache)
   int prefillChunks = 0, pipelinedSteps = 0, syncSteps = 0, sampledSteps = 0;
+  int batchedSteps = 0;  // decode steps run in a batched forward with other sessions (Generation::stepBatch)
   int stateRestores = 0, stateSnapshots = 0;  // recurrent state groups: snapshot restored / taken (stateReusablePrefix)
   Stamps t;
   double ttftMs() const;   // -1 when no text was emitted
@@ -152,6 +153,7 @@ class TextModel {
   const std::vector<int32_t>& stopIds() const;
   int ctxSize() const;
   int pipelineDepth() const;
+  int maxDecodeBatch() const;  // the largest n with a decode_b<n> graph (1: none)
   double loadMs() const;
   // The rendered prompt text and its segments' ids (chat mode), without running the model.
   Expected<std::string> render(const json::Value& messages, const json::Value& kwargs, bool addGenerationPrompt) const;
@@ -166,6 +168,35 @@ class TextModel {
   std::unique_ptr<Impl> impl_;
 };
 
+// One request in progress on a Session, advanced step by step (S5, lokinfer-server: one engine thread interleaves
+// several sessions' prefill chunks and decode steps). Session::generate = Session::begin + step() until done() +
+// finish(): the same code in the same order. The session must outlive it; one Generation per session at a time.
+class Generation {
+ public:
+  ~Generation();
+  bool prefilling() const;  // prompt positions are left to prefill
+  int prefillLeft() const;
+  bool done() const;        // finished: finish() has the result (or the error)
+  const GenerateStats& stats() const;
+  // One unit of work: while prefilling, one prefill chunk of at most maxPrefill ids (0: the model's chunk; the last
+  // chunk also picks token 0, the token callbacks run); then one decode step (one committed token, the callbacks run
+  // inside). An error ends the generation (also returned by finish()).
+  Status step(int maxPrefill = 0);
+  Expected<GenerateResult> finish();
+  // Greedy (token-in / token-out) decode with the model's batched decode graph available (TextModel::maxDecodeBatch).
+  bool batchable() const;
+  // One decode step for each of these generations (distinct sessions of one model, all batchable(), at most
+  // maxDecodeBatch()) as one forward: the same tokens as their own step() up to the batched GEMMs' summation order.
+  static Status stepBatch(const std::vector<Generation*>& gens);
+
+  struct Impl;
+
+ private:
+  friend class Session;
+  explicit Generation(std::unique_ptr<Impl> impl);
+  std::unique_ptr<Impl> impl_;
+};
+
 // One conversation's state: its KV cache and the token ids whose K/V the cache holds. Not thread-safe: one request at
 // a time.
 class Session {
@@ -173,6 +204,8 @@ class Session {
   explicit Session(std::shared_ptr<TextModel> model);
   ~Session();
   Expected<GenerateResult> generate(const GenerateRequest& req);
+  // The same request, step by step (Generation); render, media, prefix reuse run here.
+  Expected<std::unique_ptr<Generation>> begin(const GenerateRequest& req);
   // Drops the cache (the next request prefills from position 0: the cold-cache benchmark scenarios).
   void reset();
   // How many leading ids of a text prompt generate() would keep from the cache (keepCache true): the longest common
@@ -180,6 +213,12 @@ class Session {
   // that keeps the most).
   size_t reusablePrefix(const std::vector<int32_t>& prompt) const;
   const std::vector<int32_t>& cachedIds() const;
+  // Makes this session's cache the first n cached positions of `src` (a session of the same model): a server's new
+  // conversation that shares a prefix with another slot (a coding agent's system prompt + tools) starts from it
+  // instead of prefilling it (host copies of the K / V rows: shared memory). Linear KV groups and text positions only;
+  // returns the positions copied (0: ring / state groups, another model, or nothing to copy). The source's rows
+  // [0, n) are complete (cachedIds only lists finished positions), so a source that is generating can be copied.
+  size_t copyPrefixFrom(const Session& src, size_t n);
 
   struct Impl;
 

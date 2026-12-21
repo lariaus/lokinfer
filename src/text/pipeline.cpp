@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <optional>
 #include <sstream>
 
 #include "../runtime/gpu_internal.h"
@@ -167,6 +168,9 @@ struct TextModel::Impl {
   std::shared_ptr<const ChatTemplate> tmpl;
 #endif
   std::shared_ptr<rt::Executable> prefill, decode;
+  // optional (lokinfer-server S5.4): decodeB[n] = the "decode_b<n>" graph, the token-io decode step of n sessions as
+  // one forward (Generation::stepBatch); empty / null below 2
+  std::vector<std::shared_ptr<rt::Executable>> decodeB;
   std::shared_ptr<rt::Executable> prefillKv;  // optional: non-final prefill chunks without the LM head
   // optional (S10, 2026-12-10): the final prefill chunk of a greedy request without logprobs, token 0 (i64[1]) out of
   // the GPU instead of the logits row (the certified fused head; 8 bytes back instead of vocab x 4)
@@ -221,6 +225,11 @@ const json::Value& TextModel::manifest() const { return impl_->man; }
 const std::vector<int32_t>& TextModel::stopIds() const { return impl_->stop; }
 int TextModel::ctxSize() const { return impl_->ctx; }
 int TextModel::pipelineDepth() const { return impl_->depth; }
+int TextModel::maxDecodeBatch() const {
+  for (size_t n = impl_->decodeB.size(); n-- > 2;)
+    if (impl_->decodeB[n]) return static_cast<int>(n);
+  return 1;
+}
 double TextModel::loadMs() const { return impl_->loadMs; }
 const audio::AudioSpec* TextModel::audioSpec() const { return impl_->audio ? &impl_->audio->spec : nullptr; }
 Expected<int> TextModel::audioTokens(size_t samples16k) const {
@@ -348,6 +357,15 @@ Expected<std::shared_ptr<TextModel>> TextModel::load(const std::string& dir, con
   auto dc = loadGraph(dir, m.man["graphs"]["decode.gpu"], opts.settings);
   if (!dc) return Status::error("decode graph: " + dc.status().message());
   m.decode = *dc;
+  for (int nb = 2; nb <= 8; ++nb) {
+    const json::Value& g = m.man["graphs"]["decode_b" + std::to_string(nb) + ".gpu"];
+    if (!g.isObject()) continue;
+    if (m.kv.size() != 1 || m.hasState) return Status::error("decode_b" + std::to_string(nb) + ": one linear KV group only");
+    auto e = loadGraph(dir, g, opts.settings);
+    if (!e) return Status::error("decode_b" + std::to_string(nb) + " graph: " + e.status().message());
+    if (m.decodeB.size() <= static_cast<size_t>(nb)) m.decodeB.resize(static_cast<size_t>(nb) + 1);
+    m.decodeB[static_cast<size_t>(nb)] = *e;
+  }
   m.loadMs = (nowNs() - t0) / 1e6;
   auto model = std::shared_ptr<TextModel>(new TextModel(std::move(impl)));
   if (opts.warmup) {  // shaders, residency, clocks: one short untimed request through every path
@@ -512,6 +530,38 @@ void Session::reset() {
 }
 const std::vector<int32_t>& Session::cachedIds() const { return impl_->kvIds; }
 
+size_t Session::copyPrefixFrom(const Session& src, size_t n) {
+  Impl& s = *impl_;
+  const Impl& o = *src.impl_;
+  if (&s == &o || s.model != o.model) return 0;
+  const TextModel::Impl& m = s.model->impl();
+  if (m.hasState) return 0;
+  for (const auto& g : m.kv)
+    if (g.state || g.rows != 0) return 0;
+  n = std::min(n, o.kvIds.size());
+  for (size_t i = 0; i < n && i < o.kvKeys.size(); ++i)
+    if (o.kvKeys[i] != 0) {  // media positions: not copied (their keys would have to follow)
+      n = i;
+      break;
+    }
+  if (n == 0 || o.kv.size() != m.kv.size()) return 0;
+  s.drain();  // a discarded step of this session's last request may still write its rows
+  if (!s.ensureBuffers().isOk()) return 0;
+  // [layers, 2, ctx, width] per group: 2 x layers planes, rows [0, n) of each
+  for (size_t gi = 0; gi < m.kv.size(); ++gi) {
+    const auto& g = m.kv[gi];
+    const size_t es = g.dtype == DType::F32 ? 4 : 2, row = static_cast<size_t>(g.width) * es,
+                 plane = static_cast<size_t>(m.ctx) * row;
+    auto* d = static_cast<char*>(s.kv[gi]->data);
+    const auto* f = static_cast<const char*>(o.kv[gi]->data);
+    for (size_t p = 0; p < static_cast<size_t>(2 * g.layers); ++p) std::memcpy(d + p * plane, f + p * plane, n * row);
+  }
+  s.kvIds.assign(o.kvIds.begin(), o.kvIds.begin() + static_cast<std::ptrdiff_t>(n));
+  s.kvKeys.clear();
+  s.snapIds.clear();
+  return n;
+}
+
 size_t Session::reusablePrefix(const std::vector<int32_t>& prompt) const {
   // the same rules as generate() step 2, for a text prompt (no media keys)
   const Impl& s = *impl_;
@@ -532,11 +582,162 @@ size_t Session::reusablePrefix(const std::vector<int32_t>& prompt) const {
   return lcp;
 }
 
-Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
-  Impl& s = *impl_;
-  const TextModel::Impl& m = s.model->impl();
+// A request in progress (S5): the former body of Session::generate split at its natural yield points (after each
+// prefill chunk, after each committed token) so a server can interleave several sessions on one thread. Every step
+// runs the same code as the one-shot loop did, in the same order: Session::generate (begin + step until done) is
+// unchanged for every caller (goldens, CLI, E2E worker).
+struct Generation::Impl {
+  Session::Impl& s;
+  const TextModel::Impl& m;
+  GenerateRequest req;
   GenerateResult res;
   GenerateStats& st = res.stats;
+  const std::vector<int32_t>& prompt = res.promptIds;
+  enum class Phase { Prefill, Decode, Done } phase = Phase::Prefill;
+  Status err = Status::ok();
+
+  // prompt / media / prefix (begin)
+  std::vector<uint64_t> keys;  // per prompt position: the media key (0 = text); empty without media
+  rt::OwnedTensor rows;        // f16[sum N_k, dim]
+  int nRows = 0;
+  int P = 0;
+  size_t lcp = 0;
+
+  // prefill
+  std::vector<rt::TensorView> kvv;
+  rt::TensorView lv, dummyRows, tokView;
+  std::vector<int64_t> ids64;
+  std::vector<rt::OwnedTensor> out;
+  int32_t phId = -1;
+  int k = 0;  // placeholder rows consumed
+  SamplingParams sp;
+  bool sampled = false, tokOut = false;
+  int64_t tok64 = -1;
+  int snapAt = 0;
+  int b = 0;  // the next prompt position to prefill
+
+  // decode
+  std::optional<StreamDecoder> stream, rstream;
+  ReasoningSplitter rs;
+  std::optional<StopMatcher> stops;
+  int maxOut = INT32_MAX;
+  std::vector<int32_t> history;  // what the penalties look at (prompt + output), only kept when they are on
+  int32_t cur = -1;              // sampled path: the token the next step feeds
+  bool ring = false;             // greedy path: the token-in / token-out ring is running
+  int64_t* toks = nullptr;
+  int64_t* poss = nullptr;
+  std::array<uint64_t, Session::Impl::kRing> tick{};
+  std::array<std::shared_ptr<rt::Executable>, Session::Impl::kRing> tickExec{};  // the graph that runs each step
+  int next = 1, i = 1;  // the next step to launch; the step whose token is committed next
+
+  Impl(Session::Impl& s_, const GenerateRequest& r) : s(s_), m(s_.model->impl()), req(r) {}
+
+  Status begin();
+  Status prefillChunk(int cap);
+  Status afterPrefill();
+  Status decodeStep();
+  Status waitCommit();  // greedy ring: wait for step i's token and commit it
+  static Status launchGroup(const std::vector<Impl*>& gens);
+  void finalize();
+  bool batchable() const { return phase == Phase::Decode && ring && m.decodeB.size() > 2 && m.depth >= 1; }
+
+  rt::TensorView rowsView(int k0, int k1) const {  // the rows input of a graph that takes media
+    if (k1 <= k0) return dummyRows;
+    const size_t rb = static_cast<size_t>(rows.shape[1]) * 2;
+    rt::TensorView v;
+    v.data = static_cast<char*>(rows.data()) + static_cast<size_t>(k0) * rb;
+    v.dtype = DType::F16;
+    v.shape = {k1 - k0, rows.shape[1]};
+    v.mtlBuffer = rows.storage->mtlBuffer;
+    v.mtlOffset = rows.byteOffset + static_cast<uint64_t>(k0) * rb;
+    v.owner = rows.storage;
+    return v;
+  }
+  void syncKeys() {
+    s.kvKeys.resize(s.kvIds.size(), 0);
+    for (size_t q = 0; q < s.kvIds.size() && q < keys.size(); ++q) s.kvKeys[q] = keys[q];
+  }
+  void emit(std::string_view d) {
+    if (d.empty()) return;
+    const uint64_t now = nowNs();
+    if (!st.t.firstEmit) st.t.firstEmit = now;
+    st.t.lastEmit = now;
+    res.text.append(d);
+    if (req.onDelta) req.onDelta(d);
+  }
+  // reasoning text (manifest "reasoning"): its own decoder and channel; it counts as emitted text for the stamps (TTFT
+  // is the first text out, reasoning or answer, as vLLM / the OpenAI streaming API count it)
+  void emitReasoning(std::string_view d) {
+    if (d.empty()) return;
+    const uint64_t now = nowNs();
+    if (!st.t.firstEmit) st.t.firstEmit = now;
+    st.t.lastEmit = now;
+    res.reasoning.append(d);
+    if (req.onReasoningDelta) req.onReasoningDelta(d);
+  }
+  // commit(token) = append, stop check, detokenize, emit; true when the request is finished after `tok`
+  bool commit(int32_t tok) {
+    res.outputIds.push_back(tok);
+    st.outputTokens = static_cast<int>(res.outputIds.size());
+    const bool cancelled = req.onToken && !req.onToken(tok);  // every token, the stop id included
+    const bool stop = !req.ignoreEos && tok >= 0 && static_cast<size_t>(tok) < m.isStop.size() && m.isStop[tok];
+    if (stop) {
+      res.finish = Finish::Eos;
+      res.stopId = tok;
+      return true;
+    }
+    if (cancelled) {
+      res.finish = Finish::Interrupt;
+      return true;
+    }
+    switch (rs.route(tok)) {
+      case ReasoningSplitter::Channel::Marker:
+        emitReasoning(rs.reasoningText(rstream->flush(false)));  // a block ends: drop an incomplete trailing character
+        break;
+      case ReasoningSplitter::Channel::Reasoning:
+        emitReasoning(rs.reasoningText(rstream->push(tok)));
+        break;
+      case ReasoningSplitter::Channel::Answer:
+        emit(stops->feed(stream->push(tok)));
+        break;
+    }
+    if (stops->done()) {
+      res.finish = Finish::Stop;
+      res.stopString = stops->matched();
+      return true;
+    }
+    if (sampled) history.push_back(tok);
+    if (st.outputTokens >= maxOut) {
+      res.finish = Finish::Length;
+      return true;
+    }
+    if (P + st.outputTokens > m.ctx) {  // the next step would write at position P + n - 1 >= capacity
+      res.finish = Finish::Context;
+      return true;
+    }
+    if (req.cancel && req.cancel->load()) {
+      res.finish = Finish::Interrupt;
+      return true;
+    }
+    return false;
+  }
+  // greedy ring: step q feeds token q - 1 (at position P + q - 1) and produces token q
+  bool mayLaunch(int q) const { return q < maxOut && P + q - 1 < m.ctx; }  // writes P + q - 1, makes token q
+  Status enqueue(int q) {
+    poss[q % Session::Impl::kRing] = P + q - 1;
+    std::vector<rt::TensorView> in{s.ringView((q - 1) % Session::Impl::kRing),
+                                   s.ringView(Session::Impl::kRing + q % Session::Impl::kRing)};
+    in.insert(in.end(), kvv.begin(), kvv.end());
+    const std::array<rt::TensorView, 1> outs{s.ringView(q % Session::Impl::kRing)};
+    auto tk = m.decode->runAsync(in, outs);
+    if (!tk) return tk.status();
+    tickExec[q % Session::Impl::kRing] = m.decode;
+    tick[q % Session::Impl::kRing] = *tk;  // (the token it feeds is recorded in kvIds at the end: with a step in flight,
+    return Status::ok();                   // its ring slot is not written yet when the next step is launched)
+  }
+};
+
+Status Generation::Impl::begin() {
   st.t.submit = nowNs();
   s.drain();  // a step still running from the previous request writes the KV: finish it first
   LK_RETURN_IF_ERROR(s.ensureBuffers());
@@ -566,9 +767,6 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
 
   // 1b. media: one placeholder per item -> N_k copies (the formula on the feature frames, known before the encoder),
   // front end + encoder (or the session's encoder cache), one rows tensor whose row r is the r-th placeholder's
-  std::vector<uint64_t> keys;  // per prompt position: the media key (0 = text); empty without media
-  rt::OwnedTensor rows;        // f16[sum N_k, dim]
-  int nRows = 0;
   {
     const int32_t ph = m.audio ? m.audio->placeholder : -1;
     const size_t nPh = ph < 0 ? 0 : static_cast<size_t>(std::count(res.promptIds.begin(), res.promptIds.end(), ph));
@@ -629,7 +827,7 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
           s.encCache.emplace_back(key, eo[0]);
           size_t bytes = 0;
           for (const auto& e : s.encCache) bytes += e.second.storage ? e.second.storage->size : 0;
-          while (s.encCache.size() > 1 && bytes > Impl::kEncCacheBytes) {
+          while (s.encCache.size() > 1 && bytes > Session::Impl::kEncCacheBytes) {
             bytes -= s.encCache.front().second.storage ? s.encCache.front().second.storage->size : 0;
             s.encCache.erase(s.encCache.begin());
           }
@@ -672,8 +870,7 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
       st.t.encoded = nowNs();
     }
   }
-  const auto& prompt = res.promptIds;
-  const int P = static_cast<int>(prompt.size());
+  P = static_cast<int>(prompt.size());
   st.promptTokens = P;
   if (P == 0) return Status::error("empty prompt");
   if (P + 1 > m.ctx)
@@ -681,7 +878,7 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
                          " (raise --ctx-size)");
 
   // 2. longest common prefix with the cache, capped at P - 1 (a forward needs at least one query row for logits)
-  size_t lcp = 0;
+  lcp = 0;
   if (req.keepCache) {
     const size_t n = std::min(s.kvIds.size(), prompt.size() - 1);
     const auto keyAt = [](const std::vector<uint64_t>& k, size_t i) { return i < k.size() ? k[i] : 0; };
@@ -693,9 +890,9 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
       if (!g.state) rings.push_back({g.rows, g.window});
     lcp = ringReusablePrefix(lcp, s.kvIds.size(), rings);
     if (m.hasState) {  // recurrent state: an exact continuation, or back to the snapshot (stateReusablePrefix)
-      const size_t sp = s.snapIds.size();
-      const bool snapOk = sp > 0 && sp <= lcp && std::equal(s.snapIds.begin(), s.snapIds.end(), prompt.begin());
-      const size_t r = stateReusablePrefix(lcp, s.kvIds.size(), snapOk ? sp : 0);
+      const size_t snp = s.snapIds.size();
+      const bool snapOk = snp > 0 && snp <= lcp && std::equal(s.snapIds.begin(), s.snapIds.end(), prompt.begin());
+      const size_t r = stateReusablePrefix(lcp, s.kvIds.size(), snapOk ? snp : 0);
       if (r > 0 && r != s.kvIds.size()) {
         s.copyState(false);
         ++st.stateRestores;
@@ -710,94 +907,84 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
   st.prefilledTokens = P - static_cast<int>(lcp);
   st.t.tokenized = nowNs();
 
-  // 3. chunked prefill of prompt[lcp:]; the last chunk's last-row logits pick token 0
-  const std::vector<rt::TensorView> kvv = s.kvViews();
-  rt::TensorView lv = storageView(s.logits, 0, DType::F32, {1, m.vocab});
-  std::vector<int64_t> ids64(prompt.begin(), prompt.end());
-  std::vector<rt::OwnedTensor> out;
-  const rt::TensorView dummyRows =
-      m.dummyRow ? storageView(m.dummyRow, 0, DType::F16, {1, m.mediaDim}) : rt::TensorView{};
-  // the rows tensor input of a graph that takes media: placeholder rows [k0, k1) of `rows`, else the dummy row
-  const auto rowsView = [&](int k0, int k1) -> rt::TensorView {
-    if (k1 <= k0) return dummyRows;
-    const size_t rb = static_cast<size_t>(rows.shape[1]) * 2;
-    rt::TensorView v;
-    v.data = static_cast<char*>(rows.data()) + static_cast<size_t>(k0) * rb;
-    v.dtype = DType::F16;
-    v.shape = {k1 - k0, rows.shape[1]};
-    v.mtlBuffer = rows.storage->mtlBuffer;
-    v.mtlOffset = rows.byteOffset + static_cast<uint64_t>(k0) * rb;
-    v.owner = rows.storage;
-    return v;
-  };
-  const auto syncKeys = [&] {
-    s.kvKeys.resize(s.kvIds.size(), 0);
-    for (size_t i = 0; i < s.kvIds.size() && i < keys.size(); ++i) s.kvKeys[i] = keys[i];
-  };
-  const int32_t phId = m.audio ? m.audio->placeholder : -1;
-  int k = nRows ? static_cast<int>(std::count(prompt.begin(), prompt.begin() + static_cast<std::ptrdiff_t>(lcp), phId)) : 0;
-  SamplingParams sp = req.sampling;
+  // 3. chunked prefill of prompt[lcp:] (prefillChunk); the last chunk's last-row logits pick token 0
+  kvv = s.kvViews();
+  lv = storageView(s.logits, 0, DType::F32, {1, m.vocab});
+  ids64.assign(prompt.begin(), prompt.end());
+  dummyRows = m.dummyRow ? storageView(m.dummyRow, 0, DType::F16, {1, m.mediaDim}) : rt::TensorView{};
+  phId = m.audio ? m.audio->placeholder : -1;
+  k = nRows ? static_cast<int>(std::count(prompt.begin(), prompt.begin() + static_cast<std::ptrdiff_t>(lcp), phId)) : 0;
+  sp = req.sampling;
   sp.noPenalty.insert(sp.noPenalty.end(), m.stop.begin(), m.stop.end());  // a penalized stop id can make a model unable to stop
-  const bool sampled = sp.needsLogits();
-  const bool tokOut = m.prefillTok && !sampled && req.topLogprobs <= 0;  // token 0 straight from the GPU
-  int64_t tok64 = -1;
-  const rt::TensorView tokView = view(&tok64, DType::I64, {1});
+  sampled = sp.needsLogits();
+  tokOut = m.prefillTok && !sampled && req.topLogprobs <= 0;  // token 0 straight from the GPU
+  tokView = view(&tok64, DType::I64, {1});
   // state snapshot point: a chunk boundary, the state groups copied after it (no snapshot: snapAt 0)
-  const int snapAt = m.hasState && !m.snapMarker.empty() && req.keepCache
-                         ? static_cast<int>(stateSnapshotPoint(prompt, m.snapMarker, lcp, static_cast<size_t>(P)))
-                         : 0;
-  for (int b = static_cast<int>(lcp), e = 0; b < P; b = e) {
-    if (req.cancel && req.cancel->load()) {
-      res.finish = Finish::Interrupt;
-      syncKeys();
-      st.t.done = nowNs();
-      return res;
-    }
-    e = std::min(P, b + m.chunk);
-    if (b < snapAt && snapAt < e) e = snapAt;
-    int64_t pos = b + m.faultPosShift;
-    const int nk = nRows ? static_cast<int>(std::count(prompt.begin() + b, prompt.begin() + e, phId)) : 0;
-    const bool kvOnly = e < P && m.prefillKv;  // a non-final chunk: KV writes only (no LM head, no logits copy)
-    // the final chunk of a greedy request, and (no prefill_kv graph) its non-final chunks too: their token is
-    // overwritten by the next chunk's (2026-12-10: they ran the logits head and discarded it)
-    const bool tokChunk = tokOut && (e == P || !kvOnly);
-    std::vector<rt::TensorView> in{view(ids64.data() + b, DType::I64, {e - b}), view(&pos, DType::I64, {1})};
-    in.insert(in.end(), kvv.begin(), kvv.end());
-    if (kvOnly ? m.prefillKvMedia : tokChunk ? m.prefillTokMedia : m.prefillMedia) in.insert(in.begin() + 1, rowsView(k, k + nk));
-    out.clear();
-    if (kvOnly)
-      LK_RETURN_IF_ERROR(m.prefillKv->run(in, out));
-    else if (tokChunk)
-      LK_RETURN_IF_ERROR(m.prefillTok->run(in, out, std::span<const rt::TensorView>(&tokView, 1)));
-    else
-      LK_RETURN_IF_ERROR(m.prefill->run(in, out, std::span<const rt::TensorView>(&lv, 1)));
-    k += nk;
-    s.kvIds.insert(s.kvIds.end(), prompt.begin() + b, prompt.begin() + e);
-    ++st.prefillChunks;
-    if (e == snapAt) {
-      s.copyState(true);
-      ++st.stateSnapshots;
-      s.snapIds.assign(prompt.begin(), prompt.begin() + e);
-    }
+  snapAt = m.hasState && !m.snapMarker.empty() && req.keepCache
+               ? static_cast<int>(stateSnapshotPoint(prompt, m.snapMarker, lcp, static_cast<size_t>(P)))
+               : 0;
+  b = static_cast<int>(lcp);
+  return Status::ok();
+}
+
+Status Generation::Impl::prefillChunk(int cap) {
+  if (req.cancel && req.cancel->load()) {
+    res.finish = Finish::Interrupt;
+    syncKeys();
+    st.t.done = nowNs();
+    phase = Phase::Done;  // (no end-of-stream emission: nothing was generated)
+    return Status::ok();
   }
+  const int chunk = cap > 0 ? std::min(cap, m.chunk) : m.chunk;
+  int e = std::min(P, b + chunk);
+  if (b < snapAt && snapAt < e) e = snapAt;
+  int64_t pos = b + m.faultPosShift;
+  const int nk = nRows ? static_cast<int>(std::count(prompt.begin() + b, prompt.begin() + e, phId)) : 0;
+  const bool kvOnly = e < P && m.prefillKv;  // a non-final chunk: KV writes only (no LM head, no logits copy)
+  // the final chunk of a greedy request, and (no prefill_kv graph) its non-final chunks too: their token is
+  // overwritten by the next chunk's (2026-12-10: they ran the logits head and discarded it)
+  const bool tokChunk = tokOut && (e == P || !kvOnly);
+  std::vector<rt::TensorView> in{view(ids64.data() + b, DType::I64, {e - b}), view(&pos, DType::I64, {1})};
+  in.insert(in.end(), kvv.begin(), kvv.end());
+  if (kvOnly ? m.prefillKvMedia : tokChunk ? m.prefillTokMedia : m.prefillMedia) in.insert(in.begin() + 1, rowsView(k, k + nk));
+  out.clear();
+  if (kvOnly)
+    LK_RETURN_IF_ERROR(m.prefillKv->run(in, out));
+  else if (tokChunk)
+    LK_RETURN_IF_ERROR(m.prefillTok->run(in, out, std::span<const rt::TensorView>(&tokView, 1)));
+  else
+    LK_RETURN_IF_ERROR(m.prefill->run(in, out, std::span<const rt::TensorView>(&lv, 1)));
+  k += nk;
+  s.kvIds.insert(s.kvIds.end(), prompt.begin() + b, prompt.begin() + e);
+  ++st.prefillChunks;
+  if (e == snapAt) {
+    s.copyState(true);
+    ++st.stateSnapshots;
+    s.snapIds.assign(prompt.begin(), prompt.begin() + e);
+  }
+  b = e;
+  if (b == P) return afterPrefill();
+  return Status::ok();
+}
+
+Status Generation::Impl::afterPrefill() {
   syncKeys();
   st.t.prefillDone = nowNs();
   if (req.topLogprobs > 0) {  // the prefill's last-row logits: log-softmax over the full row, top k
     const auto* lg = static_cast<const float*>(s.logits->data);
     double mx = -1e300;
-    for (int64_t i = 0; i < m.vocab; ++i) mx = std::max(mx, static_cast<double>(lg[i]));
+    for (int64_t q = 0; q < m.vocab; ++q) mx = std::max(mx, static_cast<double>(lg[q]));
     double z = 0;
-    for (int64_t i = 0; i < m.vocab; ++i) z += std::exp(static_cast<double>(lg[i]) - mx);
+    for (int64_t q = 0; q < m.vocab; ++q) z += std::exp(static_cast<double>(lg[q]) - mx);
     res.logsumexp = mx + std::log(z);
     std::vector<int32_t> idx(static_cast<size_t>(m.vocab));
-    for (int64_t i = 0; i < m.vocab; ++i) idx[static_cast<size_t>(i)] = static_cast<int32_t>(i);
-    const size_t k = std::min<size_t>(static_cast<size_t>(req.topLogprobs), idx.size());
-    std::partial_sort(idx.begin(), idx.begin() + static_cast<std::ptrdiff_t>(k), idx.end(),
-                      [&](int32_t a, int32_t b) { return lg[a] != lg[b] ? lg[a] > lg[b] : a < b; });
-    for (size_t i = 0; i < k; ++i)
-      res.topLogprobs.emplace_back(idx[i], static_cast<float>(lg[idx[i]] - res.logsumexp));
+    for (int64_t q = 0; q < m.vocab; ++q) idx[static_cast<size_t>(q)] = static_cast<int32_t>(q);
+    const size_t kk = std::min<size_t>(static_cast<size_t>(req.topLogprobs), idx.size());
+    std::partial_sort(idx.begin(), idx.begin() + static_cast<std::ptrdiff_t>(kk), idx.end(),
+                      [&](int32_t x, int32_t y) { return lg[x] != lg[y] ? lg[x] > lg[y] : x < y; });
+    for (size_t q = 0; q < kk; ++q)
+      res.topLogprobs.emplace_back(idx[q], static_cast<float>(lg[idx[q]] - res.logsumexp));
   }
-  std::vector<int32_t> history;  // what the penalties look at (prompt + output), only kept when they are on
   if (sampled) history = prompt;
   int32_t tok0;
   if (sampled) {
@@ -813,150 +1000,210 @@ Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
   }
   st.t.firstToken = nowNs();
 
-  // 4. decode: commit(token) = append, stop check, detokenize, emit
-  StreamDecoder stream(m.tok, true), rstream(m.tok, true);
-  ReasoningSplitter rs(m.reasoning, prompt);
-  StopMatcher stops(req.stopStrings);
-  const int maxOut = req.maxOutputTokens < 0 ? INT32_MAX : req.maxOutputTokens;
-  auto emit = [&](std::string_view d) {
-    if (d.empty()) return;
-    const uint64_t now = nowNs();
-    if (!st.t.firstEmit) st.t.firstEmit = now;
-    st.t.lastEmit = now;
-    res.text.append(d);
-    if (req.onDelta) req.onDelta(d);
-  };
-  // reasoning text (manifest "reasoning"): its own decoder and channel; it counts as emitted text for the stamps (TTFT
-  // is the first text out, reasoning or answer, as vLLM / the OpenAI streaming API count it)
-  auto emitReasoning = [&](std::string_view d) {
-    if (d.empty()) return;
-    const uint64_t now = nowNs();
-    if (!st.t.firstEmit) st.t.firstEmit = now;
-    st.t.lastEmit = now;
-    res.reasoning.append(d);
-    if (req.onReasoningDelta) req.onReasoningDelta(d);
-  };
-  // returns true when the request is finished after committing `tok`
-  auto commit = [&](int32_t tok) -> bool {
-    res.outputIds.push_back(tok);
-    st.outputTokens = static_cast<int>(res.outputIds.size());
-    const bool cancelled = req.onToken && !req.onToken(tok);  // every token, the stop id included
-    const bool stop = !req.ignoreEos && tok >= 0 && static_cast<size_t>(tok) < m.isStop.size() && m.isStop[tok];
-    if (stop) {
-      res.finish = Finish::Eos;
-      res.stopId = tok;
-      return true;
-    }
-    if (cancelled) {
-      res.finish = Finish::Interrupt;
-      return true;
-    }
-    switch (rs.route(tok)) {
-      case ReasoningSplitter::Channel::Marker:
-        emitReasoning(rs.reasoningText(rstream.flush(false)));  // a block ends: drop an incomplete trailing character
-        break;
-      case ReasoningSplitter::Channel::Reasoning:
-        emitReasoning(rs.reasoningText(rstream.push(tok)));
-        break;
-      case ReasoningSplitter::Channel::Answer:
-        emit(stops.feed(stream.push(tok)));
-        break;
-    }
-    if (stops.done()) {
-      res.finish = Finish::Stop;
-      res.stopString = stops.matched();
-      return true;
-    }
-    if (sampled) history.push_back(tok);
-    if (st.outputTokens >= maxOut) {
-      res.finish = Finish::Length;
-      return true;
-    }
-    if (P + st.outputTokens > m.ctx) {  // the next step would write at position P + n - 1 >= capacity
-      res.finish = Finish::Context;
-      return true;
-    }
-    if (req.cancel && req.cancel->load()) {
-      res.finish = Finish::Interrupt;
-      return true;
-    }
-    return false;
-  };
-
+  // 4. decode
+  stream.emplace(m.tok, true);
+  rstream.emplace(m.tok, true);
+  rs = ReasoningSplitter(m.reasoning, prompt);
+  stops.emplace(req.stopStrings);
+  maxOut = req.maxOutputTokens < 0 ? INT32_MAX : req.maxOutputTokens;
+  phase = Phase::Decode;
   if (sampled) {
     // synchronous logits path: each step runs the prefill graph on one token and samples on the CPU (the GPU sampler
     // tail is an L7 item); kvIds follows each fed token
-    int32_t tok = tok0;
-    for (bool finished = commit(tok); !finished; finished = commit(tok)) {
-      int64_t id64 = tok, pos = P + st.outputTokens - 1;
-      std::vector<rt::TensorView> in{view(&id64, DType::I64, {1}), view(&pos, DType::I64, {1})};
-      in.insert(in.end(), kvv.begin(), kvv.end());
-      if (m.prefillMedia) in.insert(in.begin() + 1, dummyRows);
-      out.clear();
-      LK_RETURN_IF_ERROR(m.prefill->run(in, out, std::span<const rt::TensorView>(&lv, 1)));
-      s.kvIds.push_back(tok);
-      ++st.sampledSteps;
-      tok = sampleToken(static_cast<const float*>(s.logits->data), m.vocab, sp, pos + 1, history);
-      if (tok < 0) return Status::error("sampling: every token is banned");
-    }
-  } else if (!commit(tok0)) {
-    auto* toks = static_cast<int64_t*>(s.ring->data);
-    auto* poss = toks + Impl::kRing;
-    toks[0] = tok0;
-    std::array<uint64_t, Impl::kRing> tick{};
-    // step i feeds token i - 1 (at position P + i - 1) and produces token i
-    const auto mayLaunch = [&](int i) { return i < maxOut && P + i - 1 < m.ctx; };  // writes P + i - 1, makes token i
-    const auto enqueue = [&](int i) -> Status {
-      poss[i % Impl::kRing] = P + i - 1;
-      std::vector<rt::TensorView> in{s.ringView((i - 1) % Impl::kRing), s.ringView(Impl::kRing + i % Impl::kRing)};
-      in.insert(in.end(), kvv.begin(), kvv.end());
-      const std::array<rt::TensorView, 1> outs{s.ringView(i % Impl::kRing)};
-      auto tk = m.decode->runAsync(in, outs);
-      if (!tk) return tk.status();
-      tick[i % Impl::kRing] = *tk;  // (the token it feeds is recorded in kvIds after the loop: with a step in flight,
-      return Status::ok();          // its ring slot is not written yet when the next step is launched)
-    };
-    int next = 1;  // the next step to launch
+    cur = tok0;
+    if (commit(tok0)) finalize();
+    return Status::ok();
+  }
+  if (commit(tok0)) {
+    finalize();
+    return Status::ok();
+  }
+  toks = static_cast<int64_t*>(s.ring->data);
+  poss = toks + Session::Impl::kRing;
+  toks[0] = tok0;
+  ring = true;
+  next = 1;
+  i = 1;
+  return enqueue(next++);
+}
+
+Status Generation::Impl::decodeStep() {
+  if (sampled) {
+    int64_t id64 = cur, pos = P + st.outputTokens - 1;
+    std::vector<rt::TensorView> in{view(&id64, DType::I64, {1}), view(&pos, DType::I64, {1})};
+    in.insert(in.end(), kvv.begin(), kvv.end());
+    if (m.prefillMedia) in.insert(in.begin() + 1, dummyRows);
+    out.clear();
+    LK_RETURN_IF_ERROR(m.prefill->run(in, out, std::span<const rt::TensorView>(&lv, 1)));
+    s.kvIds.push_back(cur);
+    ++st.sampledSteps;
+    cur = sampleToken(static_cast<const float*>(s.logits->data), m.vocab, sp, pos + 1, history);
+    if (cur < 0) return Status::error("sampling: every token is banned");
+    if (commit(cur)) finalize();
+    return Status::ok();
+  }
+  // one step in flight beyond the token being committed: launch step i + 1 before reading token i
+  if (m.depth >= 1 && next == i + 1 && mayLaunch(i + 1)) {
     LK_RETURN_IF_ERROR(enqueue(next++));
-    for (int i = 1;; ++i) {
-      // one step in flight beyond the token being committed: launch step i + 1 before reading token i
-      if (m.depth >= 1 && next == i + 1 && mayLaunch(i + 1)) {
-        LK_RETURN_IF_ERROR(enqueue(next++));
-        ++st.pipelinedSteps;
-      }
-      auto w = m.decode->wait(tick[i % Impl::kRing]);
-      if (!w.isOk()) {
-        s.drain();
-        return w;
-      }
-      if (commit(static_cast<int32_t>(toks[i % Impl::kRing]))) break;
-      if (next == i + 1) {
-        LK_RETURN_IF_ERROR(enqueue(next++));
-        ++st.syncSteps;
-      }
-    }
+    ++st.pipelinedSteps;
+  }
+  LK_RETURN_IF_ERROR(waitCommit());
+  if (phase == Phase::Done) return Status::ok();
+  if (next == i + 1) {
+    LK_RETURN_IF_ERROR(enqueue(next++));
+    ++st.syncSteps;
+  }
+  ++i;
+  return Status::ok();
+}
+
+Status Generation::Impl::waitCommit() {
+  auto w = tickExec[i % Session::Impl::kRing]->wait(tick[i % Session::Impl::kRing]);
+  if (!w.isOk()) {
+    s.drain();
+    return w;
+  }
+  if (commit(static_cast<int32_t>(toks[i % Session::Impl::kRing]))) finalize();
+  return Status::ok();
+}
+
+// One step q = next for each of these generations as one forward: decode_b<n> (n = gens.size(), loaded), else each
+// its own decode step. Every input token is the previous step's output in the session's own ring (in-order GPU queue).
+Status Generation::Impl::launchGroup(const std::vector<Impl*>& gens) {
+  if (gens.empty()) return Status::ok();
+  const TextModel::Impl& mm = gens[0]->m;
+  const size_t n = gens.size();
+  if (n == 1 || n >= mm.decodeB.size() || !mm.decodeB[n]) {
+    for (Impl* g : gens) LK_RETURN_IF_ERROR(g->enqueue(g->next++));
+    return Status::ok();
+  }
+  constexpr int R = Session::Impl::kRing;
+  std::vector<rt::TensorView> in, outs;
+  for (Impl* g : gens) in.push_back(g->s.ringView((g->next - 1) % R));
+  for (Impl* g : gens) {
+    g->poss[g->next % R] = g->P + g->next - 1;
+    in.push_back(g->s.ringView(R + g->next % R));
+  }
+  for (Impl* g : gens) in.insert(in.end(), g->kvv.begin(), g->kvv.end());
+  for (Impl* g : gens) outs.push_back(g->s.ringView(g->next % R));
+  const auto& ex = mm.decodeB[n];
+  auto tk = ex->runAsync(in, outs);
+  if (!tk) return tk.status();
+  for (Impl* g : gens) {
+    g->tickExec[g->next % R] = ex;
+    g->tick[g->next % R] = *tk;
+    ++g->next;
+    ++g->st.batchedSteps;
+  }
+  return Status::ok();
+}
+
+void Generation::Impl::finalize() {
+  if (ring) {
     // steps 1 .. next - 1 ran (or run): step j fed token j - 1 at position P + j - 1, so the cache holds those tokens
     s.kvIds.insert(s.kvIds.end(), res.outputIds.begin(), res.outputIds.begin() + (next - 1));
     if (next - 1 > st.outputTokens - 1) {  // a launched step whose token is discarded (it still wrote K/V: keep it)
-      s.pendingExec = m.decode;
-      s.pendingTicket = tick[(next - 1) % Impl::kRing];
+      s.pendingExec = tickExec[(next - 1) % Session::Impl::kRing];
+      s.pendingTicket = tick[(next - 1) % Session::Impl::kRing];
     }
   }
   // end of stream: chat policy drops an incomplete trailing character; parity tests use decode() on the ids
-  emitReasoning(rs.reasoningText(rstream.flush(false)));
+  emitReasoning(rs.reasoningText(rstream->flush(false)));
   emitReasoning(rs.finish());
-  emit(stops.feed(stream.flush(false)));
-  if (res.finish != Finish::Stop) emit(stops.finish());
+  emit(stops->feed(stream->flush(false)));
+  if (res.finish != Finish::Stop) emit(stops->finish());
   if (!st.t.lastEmit) st.t.lastEmit = st.t.firstEmit;
   res.output = res.text;
   if (!m.postProcess.empty()) {
     auto pp = text::postProcess(m.postProcess, req.promptIds.empty() ? req.assistantPrefix : "", res.text);
-    if (!pp) return pp.status();
-    res.output = std::move(pp->text);
-    res.language = std::move(pp->language);
+    if (!pp) {
+      err = pp.status();
+    } else {
+      res.output = std::move(pp->text);
+      res.language = std::move(pp->language);
+    }
   }
   st.t.done = nowNs();
-  return res;
+  phase = Phase::Done;
+}
+
+Generation::Generation(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+Generation::~Generation() {
+  // abandoned mid-request (a server shutting down): let the in-flight step finish before the session is reused
+  if (impl_ && impl_->phase == Impl::Phase::Decode && impl_->ring) {
+    for (int q = impl_->i; q < impl_->next; ++q)
+      if (const auto& ex = impl_->tickExec[q % Session::Impl::kRing]) (void)ex->wait(impl_->tick[q % Session::Impl::kRing]);
+  }
+}
+bool Generation::prefilling() const { return impl_->phase == Impl::Phase::Prefill; }
+int Generation::prefillLeft() const { return impl_->phase == Impl::Phase::Prefill ? impl_->P - impl_->b : 0; }
+bool Generation::done() const { return impl_->phase == Impl::Phase::Done; }
+const GenerateStats& Generation::stats() const { return impl_->res.stats; }
+
+Status Generation::step(int maxPrefill) {
+  Impl& g = *impl_;
+  if (g.phase == Impl::Phase::Done) return g.err;
+  Status st = g.phase == Impl::Phase::Prefill ? g.prefillChunk(maxPrefill) : g.decodeStep();
+  if (!st.isOk()) {
+    g.err = st;
+    g.phase = Impl::Phase::Done;
+  }
+  return st;
+}
+
+bool Generation::batchable() const { return impl_->batchable(); }
+
+Status Generation::stepBatch(const std::vector<Generation*>& gens) {
+  std::vector<Impl*> all;
+  for (Generation* g : gens)
+    if (!g->done()) {
+      if (!g->batchable()) return Status::error("Generation::stepBatch: a generation is not in greedy decode");
+      all.push_back(g->impl_.get());
+    }
+  // 1. the step after the committed one, for every generation that has none in flight yet (pipelined: launched
+  //    before waiting, like decodeStep), as one forward
+  std::vector<Impl*> launch;
+  for (Impl* g : all)
+    if (g->next == g->i + 1 && g->mayLaunch(g->i + 1)) launch.push_back(g);
+  Status ls = Impl::launchGroup(launch);
+  if (!ls.isOk()) {
+    for (Impl* g : all) g->err = ls, g->phase = Impl::Phase::Done;
+    return ls;
+  }
+  for (Impl* g : launch) ++g->st.pipelinedSteps;
+  // 2. each generation's token i
+  Status first = Status::ok();
+  for (Impl* g : all) {
+    Status w = g->waitCommit();
+    if (!w.isOk()) {
+      g->err = w;
+      g->phase = Impl::Phase::Done;
+      if (first.isOk()) first = w;
+      continue;
+    }
+    if (g->phase != Impl::Phase::Done) ++g->i;
+  }
+  return first;
+}
+
+Expected<GenerateResult> Generation::finish() {
+  Impl& g = *impl_;
+  if (g.phase != Impl::Phase::Done) return Status::error("Generation::finish before done()");
+  if (!g.err.isOk()) return g.err;
+  return std::move(g.res);
+}
+
+Expected<std::unique_ptr<Generation>> Session::begin(const GenerateRequest& req) {
+  auto impl = std::make_unique<Generation::Impl>(*impl_, req);
+  LK_RETURN_IF_ERROR(impl->begin());
+  return std::unique_ptr<Generation>(new Generation(std::move(impl)));
+}
+
+Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
+  auto g = begin(req);
+  if (!g) return g.status();
+  while (!(*g)->done()) LK_RETURN_IF_ERROR((*g)->step());
+  return (*g)->finish();
 }
 
 }  // namespace lk::text
