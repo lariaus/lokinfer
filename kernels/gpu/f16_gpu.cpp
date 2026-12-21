@@ -2454,6 +2454,9 @@ struct Q8Psos {
   // f16.q80_sk_s "MxNxK:S,..." (2026-12-21): measured slice counts for exact aligned Q8_0 split-K shapes on the
   // k-major kernel (skpt); K slices of any multiple of 32 (uneven when S * 64 does not divide K)
   std::vector<std::array<int, 4>> skShapeS;
+  // f16.q8_t64x32 "MxNxK,..." (2026-12-21): exact aligned shapes run unsplit 64x32 tiles (the f16.q8_tile_small 64x32
+  // kernel, needs it on) instead of split-K / 64x64
+  std::vector<std::array<int, 3>> t64x32Shapes;
   int skMaxS = 8;   // f16.q8_splitk_smax: most K slices (MLX qmm_splitk: up to 512 / tiles)
   int skSmallN = 0; // f16.q8_splitk_small_n: N <= this splits on 32x32 tiles even at big-tile rows
   int skMinK = 0;    // f16.q8_splitk_min_k: only GEMMs with K >= this split K (2026-12-19, Gemma 4 26B global o)
@@ -2783,6 +2786,17 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
     if (st.isOk() && q80 && !hd && kernelSetting(pc, "f16.q80_pt", "0") == "1" &&
         !(s->pt = pc.gpu->pipeline("lk_q80_gemm_pt_64x64")))
       st = Status::error("missing lk_q80_gemm_pt_64x64");
+    if (std::string v = kernelSetting(pc, "f16.q8_t64x32", ""); st.isOk() && !v.empty() && v != "0") {
+      std::stringstream ss(v);
+      for (std::string e; std::getline(ss, e, ',');) {
+        std::array<int, 3> r{};
+        if (std::sscanf(e.c_str(), "%dx%dx%d", &r[0], &r[1], &r[2]) != 3) {
+          st = Status::error("f16.q8_t64x32: expected MxNxK, got " + e);
+          break;
+        }
+        s->t64x32Shapes.push_back(r);
+      }
+    }
     if (const std::string tb = kernelSetting(pc, "f16.q8_tile_big", "64x64"); tb == "128x64") {
       s->bigBm = 128, s->bigBn = 64, s->bigThreads = 256;
     } else if (tb == "128x32") {
@@ -2897,8 +2911,15 @@ void encodeDequantQ8(GpuContext& g, const Q8Psos& s, const BufRef& q, const BufR
 // Split-K of the direct q8 GEMM (no SwiGLU): S slices of K (S * tiles ~ the target, kc % 64 == 0) into float
 // partials, then lk_f16o_sk_reduce (+ residual). False = not applicable.
 // encodeGemmQ8Sk's slice count (< 2 = no split): one function for the encoder and scratchIdleQ8
+bool q8T64x32(const Q8Psos& s, int m, int n, int k) {
+  if (!s.directS64Al[0] || s.bk != 32 || m % 64 || n % 32 || k % 32) return false;
+  for (const auto& r : s.t64x32Shapes)
+    if (r[0] == m && r[1] == n && r[2] == k) return true;
+  return false;
+}
 int q8SkSlices(const Q8Psos& s, int m, int n, int k) {
   if (s.skTarget <= 0 || n % 4 || k < s.skMinK || (s.skMaxRows > 0 && m > s.skMaxRows)) return 0;
+  if (q8T64x32(s, m, n, k)) return 0;
   // f16.q8_splitk_direct (2026-12-18): narrow projections at many rows (k / v, beta | alpha) are issued beside
   // independent siblings; with f16.q8_overlap their direct tiles fill each other's last wave, no partials / reduce
   if (s.skDirN > 0 && n <= s.skDirN && m >= s.skDirRows) return 0;
@@ -2961,7 +2982,9 @@ void encodeGemmQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, 
   const bool big2 = big && (b2q || (s.big2Min > 0 && m >= s.big2Min)) && s.direct2[sw];
   const bool s64 = !big && !k64 && s.smallAutoN > 0 && n >= s.smallAutoN && s.directS64[swiglu ? 1 : 0];
   const int bn = big2 ? 64 : big ? s.bigBn : 32, bm = big2 ? 128 : big ? s.bigBm : k64 ? 32 : s64 ? 64 : s.smallBm;
-  OptGemmParams p{m, n, k, k, k, n, n, (n + bn - 1) / bn, (m + bm - 1) / bm, 0, k / (k64 ? 64 : s.bk), 0, 0, res ? 1u : 0u, 0, 0.f};
+  const bool p32 = !swiglu && q8T64x32(s, m, n, k);
+  OptGemmParams p{m, n, k, k, k, n, n, p32 ? n / 32 : (n + bn - 1) / bn, p32 ? m / 64 : (m + bm - 1) / bm, 0,
+                  k / (k64 && !p32 ? 64 : s.bk), 0, 0, res ? 1u : 0u, 0, 0.f};
   g.beginDispatch();
   g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
   g.bind(1, static_cast<MTL::Buffer*>(q.mtlBuffer), q.offset);
@@ -2978,7 +3001,8 @@ void encodeGemmQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, 
   if (big2) pso = m % bm == 0 && n % bn == 0 && s.direct2Al[sw] ? s.direct2Al[sw] : s.direct2[sw];
   // f16.q80_pt: aligned plain 64 x 64 Q8_0 tiles on the prefetch + k-major staging kernel (lk_q80_gemm_pt_64x64)
   if (s.pt && !swiglu && big && !big2 && bm == 64 && bn == 64 && m % 64 == 0 && n % 64 == 0) pso = s.pt;
-  g.dispatchThreadgroups(pso, u32(p.tilesN), u32(p.tilesM), 1, big2 ? 256 : big ? s.bigThreads : 128, 1, 1);
+  if (p32) pso = s.directS64Al[0];
+  g.dispatchThreadgroups(pso, u32(p.tilesN), u32(p.tilesM), 1, p32 ? 128 : big2 ? 256 : big ? s.bigThreads : 128, 1, 1);
   g.addWork((swiglu ? 4.0 : 2.0) * m * n * k);
 }
 

@@ -226,12 +226,15 @@ class ExpertCache:
 # argmax at an f64 gap of 0.56 (> NEAR_TIE 0.3); each entry alone passes, and baseline reorderings (slice caps 4 / 5
 # / 8, split target 768) pass with RMS 0.06-0.08: the order of the f32 sums re-rolls the 512-expert routing.
 MN5_SK_S = "512x640x3072:3,512x3072x768:1,1024x3072x768:1,512x3072x4096:3,1024x512x3072:5,512x768x3072:5"
+# f16.q8_t64x32 (12-21): gdp_out 1024 rows (N 3072, K 1536) and latent_up 1024 (K 768) on unsplit 64x32 tiles
+# (the f16.q8_tile_small kernel): 1115 -> 1092 / 565 -> 552 us (3 randomized rounds); the other split cells lose
+# 3-15 % on 64x32 (a prefetch + k-major 64x32 port was worse than this kernel).
 # f16.q8_gemv_short 2x4:768 (12-21): the decode GEMVs with K <= 768 (latent_up) split K over 2 simdgroups instead of
 # 4 (4 x 32 lanes x 16 values = 2048 > K: 80 of 128 lanes idle): latent_up T 1 22.7 -> 19.9 us; K 1536 / 3072 keep 4x4.
 MN5_OPTIONS = {"gpu.early_commit": 0, "f16.q8_tile_small": "64x32@512", "f16.q8_splitk": 1024,
                "f16.q8_splitk_small_n": 128, "f16.q80_sk_pf": 2, "f16.q8_splitk_smax": 6, "f16.q80_pt": 1,
                "f16.q80_gemv": "8x1s", "f16.q8_gemv_small": "4x4:8192", "f16.q80_sk_s": MN5_SK_S,
-               "f16.q8_gemv_short": "2x4:768"}
+               "f16.q8_gemv_short": "2x4:768", "f16.q8_t64x32": "1024x3072x1536,1024x3072x768"}
 
 class Mn5:
     def __init__(self, cache_gb: float | None = None, capacity: int = 4096, options: dict | None = None,

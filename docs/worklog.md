@@ -3210,3 +3210,10 @@ Night (phone back, autonomous):
   gemv_small); MN5 2x4:768: latent_up T 1 22.7 -> 19.9 us (2 runs each; 2x2:1536 +4 % on gdp_out K 1536: not used).
   Tests: q80 1418 passed, MN5 67, model test 3 passed (metrics unchanged). L1 latent_up 1: 0.462 vs llama.cpp, 0.779
   vs MLX.
+- 02:58-03:10 MN5.13 retiling before splitting (research: MFA's smaller blocks when tiles <= cores x resident):
+  unsplit 64x32 / 128x32 tiles of the existing kernels lose 3-25 % on the split cells except gdp_out 1024 (-2.2 %);
+  a prefetch + k-major 64x32 port (lk_q80_gemm_pt_64x32) was worse than the steel 64x32 (gdp_out 1024 1100 vs 1092
+  us; dropped). Kept: option f16.q8_t64x32 "MxNxK,..." routing exact shapes to the unsplit steel 64x32 kernel; MN5
+  gdp_out 1024 1115 -> 1092 us, latent_up 1024 565 -> 552 (3 randomized rounds). Tests: q80 1425 passed, MN5 67,
+  model test 3 passed. L1 vs llama.cpp gdp_out 1024 0.783, latent_up 1024 0.658; vs MLX 0.929 / 0.925 (MLX's side
+  moved: gdp_out 1224 -> 1175 us since 02:02; stable within a run, drifting ~4 % over an hour).

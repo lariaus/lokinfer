@@ -368,6 +368,8 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "embedding_q4k_opt: values per thread, 1 (default) or 8 (one 32-bit nibble load, one scale decode; same math)"},
       {"f16.q8_splitk_smax", "LOKINFER_F16_Q8_SPLITK_SMAX", "model",
        "f16.q8_splitk: most K slices S (default 8; each slice keeps K / S % 64 == 0)"},
+      {"f16.q8_t64x32", "LOKINFER_F16_Q8_T64X32", "model",
+       "8-bit direct GEMM: \"MxNxK,...\" exact aligned shapes run unsplit 64x32 tiles (needs f16.q8_tile_small 64x32; default none)"},
       {"f16.q80_pt", "LOKINFER_F16_Q80_PT", "model",
        "Q8_0: 1 = aligned plain 64x64 direct tiles prefetch the next K step + k-major weight staging (default 0)"},
       {"f16.q80_sk_s", "LOKINFER_F16_Q80_SK_S", "model",
