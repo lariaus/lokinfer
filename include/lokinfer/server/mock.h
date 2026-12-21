@@ -14,13 +14,13 @@
 //     {"match": {"role": "user" | "tool" | ..., "contains": "text"},
 //      "reply": {"reasoning": "...", "content": "...", "tool_calls": [{"name": "read", "arguments": {...}}],
 //                "raw": "<native output text, special tokens allowed>",   // instead of the fields above
-//                "end": "eos" | "none"},     // none: no stop id (the reply is cut by max_tokens / filler)
+//                "end": "eos" | "none"},     // none: no stop id, the reply repeats until max_tokens / the context
 //      "token_delay_ms": 1.0,              // per-rule override
 //      "fault": {"error_after_tokens": 3, "stall_ms": 500, "stall_after_tokens": 2}}
 //   ],
 //   "default": "echo" | {"reply": {...}}   // no rule matched (echo: a digest of the prompt ids)
 // }
-// Past the reply's end (end "none", or ignore_eos): filler text until max_tokens or the context end.
+// Past a reply that ended with a stop id (ignore_eos): filler text until max_tokens or the context end.
 #pragma once
 #include <memory>
 #include <string>

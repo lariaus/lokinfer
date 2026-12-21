@@ -411,7 +411,10 @@ SlotResult MockSlot::generate(const SlotRequest& req) {
       r.finish = Finish::Interrupt;
       break;
     }
-    const int32_t id = k < ids.size() ? ids[k] : filler[(k - ids.size()) % filler.size()];
+    // past the reply: "end": "none" repeats the reply; after a stop id (ignore_eos) filler text follows
+    const int32_t id = k < ids.size() ? ids[k]
+                       : (!eos && !ids.empty()) ? ids[k % ids.size()]
+                                                : filler[(k - ids.size()) % filler.size()];
     cached_.push_back(id);
     ++r.outputTokens;
     const bool isStop = std::find(stops.begin(), stops.end(), id) != stops.end();

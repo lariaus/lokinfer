@@ -1,0 +1,27 @@
+{
+  "model": "mock-gemma4",
+  "format": "gemma4",
+  "ctx_size": 4096,
+  "token_delay_ms": 0.05,
+  "prefill_us_per_token": 0,
+  "rules": [
+    {"match": {"role": "tool"}, "reply": {"content": "It is 21 C and clear."}},
+    {"match": {"contains": "weather"},
+     "reply": {"reasoning": "The user wants the weather; call the tool.",
+               "tool_calls": [{"name": "get_weather", "arguments": {"city": "Paris", "unit": "c", "days": 2, "detail": {"wind": true, "hours": [6, 12]}}}]}},
+    {"match": {"contains": "parallel"},
+     "reply": {"content": "Reading both.",
+               "tool_calls": [{"name": "read", "arguments": {"path": "a.txt"}}, {"name": "read", "arguments": {"path": "b \"quoted\".txt"}}]}},
+    {"match": {"contains": "stopword"}, "reply": {"content": "alpha beta STOP gamma"}},
+    {"match": {"contains": "unicode"}, "reply": {"content": "caf\u00e9 \u4e16\u754c \ud83d\ude00 \u00fcber"}},
+    {"match": {"contains": "think"}, "reply": {"reasoning": "Six times seven.", "content": "42."}},
+    {"match": {"contains": "special"}, "reply": {"raw": "a<|\"|>b<|tool>c<|think|>d"}},
+    {"match": {"contains": "truncate"},
+     "reply": {"tool_calls": [{"name": "write", "arguments": {"path": "x.txt", "content": "a long file body that will be cut by max_tokens"}}]}},
+    {"match": {"contains": "long"}, "reply": {"content": "x", "end": "none"}, "token_delay_ms": 0},
+    {"match": {"contains": "slow"}, "reply": {"content": "s", "end": "none"}, "token_delay_ms": 5},
+    {"match": {"contains": "boom"}, "reply": {"content": "abcdefgh"}, "fault": {"error_after_tokens": 3}},
+    {"match": {"contains": "stall"}, "reply": {"content": "zz"}, "fault": {"stall_after_tokens": 1, "stall_ms": 3000}}
+  ],
+  "default": "echo"
+}

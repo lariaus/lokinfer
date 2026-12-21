@@ -55,3 +55,18 @@ coding agent sees no server overhead. Research and design: docs/impl-notes/lokin
 - bench/server/sse_bench.cpp: raw-socket client for the perf targets (stamps from the server as SSE comments).
 - Smoke test with curl: stream, non-stream, models, 404 shape; curl closing early was recorded as a cancel 0.96 ms after
   the flag.
+
+## 2026-12-21 · S2.5 pytest conformance (15:24-15:25)
+- Research first: llama.cpp tools/server/tests/unit/test_chat_completion.py (first-chunk role, constant id / model,
+  one finish chunk, cached_tokens across shared prefixes, context exceeded = 400 exceed_context_size_error, stream and
+  non-stream variants).
+- tests/python/test_server_conformance.py (35 cases, stdlib http.client + raw sockets, no SDK) on
+  tests/data/server/conformance.json: framing, usage chunk, tool calls (index + unique ids, name once, args live and
+  parseable), parallel calls, pi's turn-2 replay with prefix reuse, tool_choice none, truncated call -> length,
+  reasoning / thinking switch, stop strings, max_tokens 0 / 1 / 7, ignore_eos, UTF-8 across byte tokens, no special
+  tokens in content, unknown fields, 6 bad bodies x stream / non-stream, overflow 400 with pi's pattern, mid-stream
+  error event, disconnect during decode / stall / non-stream, 4 concurrent streams (FIFO, separate ids), a 4 KB
+  receive-buffer client that does not stall the engine, 503 on a full queue, --reasoning-key reasoning.
+- Two test-side fixes: the mock's "end: none" now repeats its reply (was filler text); a 20000-token stream ran into the
+  mock's 4096 context (finish length at ~4060 tokens: correct behaviour, wrong test size).
+- 10 repeated runs: 35 / 35 each time (0.6 s per run).
