@@ -32,6 +32,12 @@ Gate (user 12-20): every cell <= 0.90 against the fastest reference before Level
 Update 02:32 (per-shape K slices, f16.q80_sk_s; rows appended to both jsonl records): dsa_k|v|idx_k 512 0.504 vs
 llama.cpp / 0.468 vs MLX, latent_up 0.737 / 0.674 vs llama.cpp and 0.970 / 0.946 vs MLX, dsa_o|shexp_down 512 0.790,
 idx_qb 0.841 / 0.819 (MLX 0.913 / 1.020), latent_down 0.874 / 0.881 (MLX 1.034 / 1.000).
+Update 02:57: short-K decode GEMV (f16.q8_gemv_short 2x4:768): latent_up 1 0.462 vs llama.cpp / 0.779 vs MLX;
+unsplit 64x32 tiles for gdp_out 1024 (0.783 / 0.929) and latent_up 1024 (0.658 / 0.925). MLX's prefill side drifts
+~4 % over an hour (gdp_out 1024 MLX 1224 -> 1175 us), so the MLX column is only comparable within one session window.
+Research (MFA, metal-benchmarks): the 8x8 f16 MMA sustains ~94 % of the paper peak, so the big Q8_0 cells (9.2-9.5
+TFLOPS) are at 92-94 % of what the hardware can reach. Lost on the Q8_0 GEMM core (12-21): dequant hoist, stream-K,
+128x64 prefetch tile, 64x32 prefetch tile, grid swizzle.
 Changes since 12-20 23:47: [beta | alpha] packed into one N 96 projection (cell gdp_beta|alpha), DSA [k | v | indexer
 k] packed into one N 640 projection + one fused cache write (cell dsa_k|v|idx_k; kv_write now the fused write), Q8_0
 split-K k-major staging (f16.q80_sk_pf 2), prefetch + k-major unsplit 64x64 tiles (f16.q80_pt), decode GEMV shapes
