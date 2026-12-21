@@ -472,12 +472,27 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
 - [ ] SRV.1 lokinfer-serve (user GO 14:27; parallel to MN5, run by background agents): OpenAI-compatible server so
       the pi coding agent runs on lokinfer; model-agnostic over the C++ text pipeline (per-family tool-call parsers; no
       Python-pipeline adapter: MN5 joins after its C++ driver, L3.8). Mac only. Testing throughout. Phases (user):
-      - [~] S1 huge research phase -> docs/impl-notes/lokinfer-serve-research.md (OpenAI surface pi 0.73.1 needs,
+      - [x] S1 huge research phase -> docs/impl-notes/lokinfer-serve-research.md (OpenAI surface pi 0.73.1 needs,
             llama-server / mlx-lm / vLLM / Ollama internals, prefix-KV reuse for agents, tool-call formats, server
             benchmarking, test plan, design) + C++ vs Rust, perf-first: THE USER DECIDES before any code. 14:27 agent.
             Search online first: pi docs/models.md + pi-ai openai provider source, llama.cpp tools/server, mlx-lm
             server, vLLM OpenAI frontend, hyper/axum vs cpp-httplib/Beast benchmarks, cxx / bindgen FFI.
-      - [ ] S2 first implementation on a mock model (deterministic tokens, scripted tool calls); protocol tests.
+            14:45 DONE (1297-line doc): pi needs only streaming POST /v1/chat/completions (content, reasoning, tool calls
+            by index, finish_reason, usage incl. cached tokens; Esc = disconnect; 400 context-overflow wording).
+            C++ vs Rust measured on this Mac: cpp-httplib vs axum ~62-66 us median per streamed token (gap < 3 us, 0.6 %
+            of a 10 ms Gemma token): perf equal; recommendation C++ (template / tokenizer / reuse / parsers stay C++).
+            Found: name lokinfer-serve is taken (tools/lokinfer_serve.cpp remote executor); Gemma 26B fold + 1B folder
+            not on disk; Gemma's sliding ring breaks reuse when thinking is dropped (fix: ring-window snapshot).
+            8 open questions (doc section 11) -> WAITING for the user (C++ / Rust, name, ctx size, small model...).
+            15:01 USER DECIDED: C++ (Q2). Decided by me (reversible, autonomous): Q1 binary name lokinfer-server (the
+            remote executor keeps lokinfer-serve); Q6 tool_choice required / named = prompt-only for now; Q8 2 slots.
+            Q3 ctx size / Q4 small model / Q5 thinking default / Q7 results page: still the user's, needed by S4-S7.
+      - [~] S2 first implementation on a mock model (deterministic tokens, scripted tool calls); protocol tests.
+            15:02 agent started in worktree ~/i/lokinfer-server (branch server, own build dir; nice'd builds, no GPU
+            work while /tmp/lokinfer-bigmodel.lock is held). Plan = research doc section 10 S2 (OutputParser gemma4 +
+            hermes_json, openai_map + SSE, ServeEngine + MockEngine, HTTP shell, pytest conformance, pi on the mock).
+            Search online first: cpp-httplib chunked content provider + SSE, llama.cpp tools/server streaming code,
+            OpenAI chat-completions streaming spec, pi-ai openai-completions provider.
       - [ ] S3 optimize the server path hard; compare with other servers (llama-server, mlx-lm server).
       - [ ] S4 a super-small real model: server perf + correctness.
       - [ ] S5 optimize; compare.
@@ -516,7 +531,7 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             13:58 first read: ggml-metal puts every buffer in an MTLResidencySet + requestResidency, but so does our
             runtime (gpu_internal.h): not the difference. Next lead: the cliff is per submit; count llama.cpp's command
             buffers per decode token vs our ~57 (gpu_record_cb_times / Metal System Trace), and its GPU allocated size.
-      - [ ] L3.6 per-component E2E breakdown, both engines, every scenario (user 12-21: every E2E component must be
+      - [~] L3.6 per-component E2E breakdown, both engines, every scenario (user 12-21: every E2E component must be
             faster than llama.cpp's, except components with a negligible share of E2E): template + tokenize, prefill
             compute, expert I/O (SSD MB read, cache hit rate, host-level copies), GPU idle / host round trips, decode
             compute, sampling + detokenize, per-token host overhead. Ours: pipeline stamps, ExpertCache stats, cb busy /
@@ -538,7 +553,27 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             token at 3276 -> 25 at 5000), and at equal memory both engines sit at ~82 %. Prefill-no-promote (prefill
             misses enter at the LRU end, prefill hits not refreshed) cuts later prefills' SSD reads ~20 % (41.2k ->
             32.5k at 3276) at equal decode hits: implement next (TTFT losers answer-long / multiturn-warm).
-      - [~] L3.7 prefill = one expert sweep per prompt, not per chunk: quick run 14:02-14:12 ours TTFT chat-short 3.8 s,
+            14:45 cold_prefill implemented (ExpertCache option, default on; model-local, no runtime change): prefill
+            loads + their prefetches go to the LRU end at the next begin(), prefill hits not refreshed. Tools in the
+            repo: bench/models/mn5_trace.py (session trace) + mn5_cache_sim.py --trace. Commit 5403e60 = L3.2 / L3.3 /
+            L3.7 (23 MN5 tests passed with layered prefill). A/B cold 0 vs 1 over a 6-request session running.
+            14:51 A/B (same session, cold 0 -> 1): TTFT answer-long 4374 -> 3916 ms (-10.5 %; repeat 4403 -> 3943),
+            prompt-long 7078 -> 6526 (-8 %), balanced 6159 -> 6054, chat-short repeat 3513 -> 3412; first request equal
+            (empty cache); TPOT equal or lower (68-83 ms); decode hits equal (80.5-83.7 %). KEPT (default on).
+            Note: begin() "misses" undercount traffic (prefetched experts count as hits): new ssd_loads / host_loads
+            counters; per-request breakdown (prefill GB from SSD, host copies, exposed wait; decode per token) running.
+            14:58 BREAKDOWN (ours, cold prefill; session order): TTFT / prefill SSD GB / exposed read wait | TPOT /
+            decode SSD loads per token / host-level loads per token / exposed wait per token:
+              chat-short   3800 ms / 24.4 GB / 3.20 s | 73.5 ms / 104 / 74 / 31 ms
+              answer-long  3921 ms / 24.5 GB / 3.05 s | 68.4 ms /  74 / 75 / 20 ms
+              balanced     5848 ms / 35.7 GB / 3.75 s | 83.4 ms / 113 / 76 / 35 ms
+              prompt-long  6829 ms / 39.3 GB / 3.20 s | 77.5 ms / 179 / 63 / 50 ms
+            => prefill = SSD-bound at ~6.1-6.6 GB/s (the drive's ceiling; 128 tokens already touch ~6-7k experts).
+            => decode expert I/O is a SLOWER COMPONENT than llama.cpp's: we read 74-179 experts / token from the SSD (+75
+            host copies) vs llama.cpp ~47 (83 % real hits, no prefetch); we win TPOT on compute only. Cause #1: decode
+            prefetches 28-32 % mispredicted (e.g. 32148 read / 23011 used), each evicting a useful expert. Fix under
+            test: pf_cold (unused prefetch -> LRU end at its block). Then: prefetch confidence cut, one-level cache.
+      - [x] L3.7 prefill = one expert sweep per prompt, not per chunk: quick run 14:02-14:12 ours TTFT chat-short 3.8 s,
             answer-long 5.1, balanced 6.2, prompt-long 16.3 s: each 1024-row chunk routes to ~all 512 experts of the 28
             MoE blocks = ~48 GB re-read per chunk (~7 s at 6.6 GB/s). Fix: whole-prompt chunks (or layer-major prefill:
             every chunk through block i before block i + 1) so each block's experts are read once, double-buffered

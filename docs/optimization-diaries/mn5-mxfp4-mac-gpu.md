@@ -718,3 +718,17 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
 - Memory (ctx 8448): ours ~17 GB = trunk 5.45 + GPU pool 4.95 (1481 experts) + host level 6 + ~0.6 scratch; llama.cpp
   ~16.5 GB = trunk ~5.4 (mmap) + 10 GB GPU MoE cache + ~1 GB compute. KV is negligible (8 DSA layers: 0.09 GB at 8448
   tokens), the 32 GDP layers' recurrent state is fixed (0.03-0.05 GB).
+- Quick gate run (6 scenarios, 12-21 14:29): TPOT won everywhere (72-83 vs 110-114 ms); TTFT won the long prompts
+  (prompt-xl 51 vs 108 s) but lost answer-long (5.06 vs 4.96 s) and multiturn-warm (2.29 vs 2.24 s).
+- Layer-major prefill (L3.7): a 1024-row chunk routes to ~all 512 experts of every MoE block, so chunk-by-chunk
+  prefill re-read ~48 GB per chunk. Running every chunk through MoE block i before block i + 1 reads each block's
+  experts once per prompt. Bit-exact (the GDP state and DSA KV see the same row order per block); 2723 tokens 16.1 ->
+  6.7 s. Single-chunk prompts are unchanged by construction.
+- Eviction policy is not a lever, capacity is. A session trace (5 requests, ~2.9k decode tokens) replayed through LRU,
+  llama.cpp's ClassLRU (frequency classes, CRF half-life 128 tokens), prefill-bypass and prefill-cold: decode hits
+  within 0.2 pt at any budget; 1481 slots 64 %, 3276 82 % (both levels; = llama.cpp's 83 % at 10 GB), 5000 91 %,
+  6000 94 %. What does matter: a prompt's sweep must not flush the decode-hot set. Prefill-cold insertion (loads go to
+  the LRU end after their block, hits not refreshed) cut later prompts' TTFT 8-10.5 % in a real A/B at equal decode
+  hits (answer-long 4.37 -> 3.92 s).
+- Measurement trap: begin() "misses" undercount expert traffic, because the experts the router predictor prefetched
+  count as hits. Count slot fills by source (SSD / host level) instead.

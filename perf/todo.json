@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-21 07:08",
+ "updated": "2026-12-21 15:02",
  "items": [
   {
    "status": "doing",
@@ -160,12 +160,12 @@
     },
     {
      "status": "doing",
-     "title": "MN5.13 L1: beat 64, -5% 64*, -10% 64* /64",
+     "title": "MN5.13 L1: 64/64 cells meet goals 1-3",
      "eta_hours": 6
     },
     {
      "status": "doing",
-     "title": "MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape",
+     "title": "MN5.14 L2: 7/7 won (recorded), user review",
      "eta_hours": 2,
      "items": [
       {
@@ -200,16 +200,16 @@
     },
     {
      "status": "doing",
-     "title": "SRV.1 lokinfer-serve: OpenAI-compatible server for pi (Gemma-4-26B-A4B first), 7 phases, background agents",
+     "title": "SRV.1 lokinfer-server for pi (C++)",
      "eta_hours": 6,
      "items": [
       {
-       "title": "S1 research + doc (incl. C++ vs Rust, user decides)",
-       "status": "doing"
+       "title": "S1 research doc (user chose C++)",
+       "status": "done"
       },
       {
-       "title": "S2 mock-model implementation + protocol tests",
-       "status": "todo"
+       "title": "S2 mock model + protocol tests",
+       "status": "doing"
       },
       {
        "title": "S3 optimize, compare with other servers",
@@ -235,35 +235,47 @@
     },
     {
      "status": "doing",
-     "title": "MN5.15 L3: full model out of core vs llama.cpp MoE cache",
+     "title": "MN5.15 L3: full model vs llama.cpp",
      "eta_hours": 2,
      "items": [
       {
-       "title": "L3.1 llama.cpp E2E worker on the MN5 checkout + MoE cache knobs + sweep (done 13:52; reference 101-106 ms / token, 10 GB cache)",
+       "title": "L3.1 llama.cpp E2E worker + knobs",
        "status": "done"
       },
       {
-       "title": "L3.2 lokinfer E2E worker: Python pipeline models (MN5)",
+       "title": "L3.2 lokinfer worker (Python models)",
        "status": "done"
       },
       {
-       "title": "L3.3 MN5 scenarios + quick gate run (TPOT 6/6 won; TTFT 2 losers)",
+       "title": "L3.3 scenarios + quick run (TPOT 6/6)",
        "status": "done"
       },
       {
-       "title": "L3.5 one-level expert cache (llama.cpp avoids the 12.5 GB submit cliff: find how, then one ~16 GB GPU pool)",
+       "title": "L3.5 one-level expert cache",
        "status": "todo"
       },
       {
-       "title": "L3.6 per-component E2E breakdown vs llama.cpp: every non-negligible component faster (user 12-21)",
-       "status": "todo"
-      },
-      {
-       "title": "L3.7 prefill: one expert sweep per prompt (layer-major, double-buffered reads); now ~48 GB re-read per 1024-row chunk",
+       "title": "L3.6 per-component vs llama.cpp",
        "status": "doing"
       },
       {
-       "title": "L3.4 record vs llama.cpp, fix losers, re-record",
+       "title": "L3.6a cold prefill experts (-8..10% TTFT)",
+       "status": "done"
+      },
+      {
+       "title": "L3.6b prefetch pollution (SSD 74-179/tok)",
+       "status": "doing"
+      },
+      {
+       "title": "L3.6c prefetch confidence cut",
+       "status": "todo"
+      },
+      {
+       "title": "L3.7 layer-major prefill (16.1->6.7 s)",
+       "status": "done"
+      },
+      {
+       "title": "L3.4 record, fix losers, re-record",
        "status": "todo"
       }
      ]
