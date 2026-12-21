@@ -338,3 +338,8 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
   reduce); our split GEMM part alone runs at MLX's whole-call rate (8.33 vs 8.35 TF). Every tile / slice knob
   re-raced loses to the current table; the gap to 0.90 vs MLX (~9.3 TF on a 96-tile problem) needs a different kernel
   structure, not a knob.
+- 12-21 03:28: counters of the Q8_0 split-K tile on latent_down 512 (the cell at parity with MLX): ALU limiter 83 %
+  while running (F32 / MMA 76 %), threadgroup load / store limiters 4-5 %, buffer read 27 %, ~10 % of samples idle
+  (dispatch boundaries + the reduce). Dequant is ~5 % of the ALU work (48 conversion / multiply ops per thread per K
+  step against 1024 MMA lane-FMAs); the rest of the gap to the ~94 % reachable is barrier / latency slack at 8
+  groups per core. Threadgroup-layout changes are therefore off the table for this tile.

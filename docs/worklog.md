@@ -3232,3 +3232,10 @@ Night (phone back, autonomous):
   Current settings stay. MLX moved up to 10 % inside one recording (dsa_q 1024 MLX 3416-3510 vs 3106 at 02:02).
   MLX has no split-K quantized kernel for this GPU (only its nax / qvm variants): its 8.35 TF on latent_down is
   unsplit 32x32 qmm_t. Q8 core knobs exhausted -> research pass (agent) for new techniques.
+- 03:16-03:28 MN5.13 research pass (agent: MLX qmm_t / steel mma, llama.cpp mul_mm, metal-benchmarks, async-copy
+  gists) + GPU counters of latent_down 512 (prof-lokinfer trace -t gpu-counters --time-limit 1s; the first trace without
+  a limit wrote a 3.3 GB counter XML and was stopped): while running the skpt kernel is ALU-limited (limiter 83 %, F32
+  76 %), threadgroup load / store limiters ~5 %, buffer read 27 %. So staging-layout ideas (vector stores, fragment-
+  contiguous tiles) cannot pay; BK 64 doubles threadgroup memory (residency, like the lost 128x64); MLX's qmm_t is a
+  plain 32x32 unsplit kernel winning on occupancy. No new lever on the small-N Q8 cells; recorded for the user's gate
+  decision.

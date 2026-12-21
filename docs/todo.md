@@ -359,6 +359,8 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       [q | k | v | idx_k] projections from the same input.
       03:16: emb 1024 re-measured 0.83 -> vs llama.cpp 69 / 70 <= 0.90 (lm_head 1 = DRAM ceiling). Q8 small-N knobs
       re-raced, current table wins; research agent on new Q8 GEMM structures (Q8 losers vs MLX at parity, 0.91-1.03).
+      03:28: counters (latent_down 512): ALU-limited 83 % in-kernel, threadgroup limiters ~5 % -> no staging-layout
+      lever; BK 64 / bigger tiles cost residency (128x64 lost). Small-N Q8 cells vs MLX wait on the user's gate call.
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.

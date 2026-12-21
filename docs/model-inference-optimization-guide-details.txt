@@ -1392,3 +1392,7 @@ threadgroup).
   GEMM's aligned tile multiple (zero rows) and put the parts the consumers index by "last C columns" at the end. An
   unaligned packed N can fall off the fast path and lose to the separate GEMMs (MN5 GDP: N 18528 was 5 % slower than
   three GEMMs, N 18560 with 32 zero rows 1 % faster). Consumers take a row stride + column offset; no copy.
+- GPU counter traces: always bound the recording (prof-lokinfer trace -t gpu-counters --time-limit 1s). A full
+  profiling run's counter trace wrote a 3.3 GB XML export and was still going after 9 minutes; 1 s gives the same
+  limiter means in ~2 minutes (84 MB). Read the limiters before choosing an experiment: a tile at 83 % ALU limiter
+  with ~5 % threadgroup limiters will not gain from any threadgroup-memory layout change.
