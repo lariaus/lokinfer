@@ -53,9 +53,14 @@ def load_trunk() -> dict:
 class ExpertCache:
     """GPU slot pool + LRU map (MoE block index, expert) -> slot, filled by preads from experts.bin."""
 
-    def __init__(self, n_slots: int, n_host: int = 0):
+    def __init__(self, n_slots: int, n_host: int = 0, cold_prefill: bool = True, pf_cold: bool = True):
         """n_slots GPU slots; n_host host-RAM slots: an exclusive second level (evicted GPU slots are copied there,
-        hits are copied back instead of read from the SSD)."""
+        hits are copied back instead of read from the SSD). cold_prefill (MN5 L3.6): experts loaded for a prefill (a
+        begin() of > 1 row, and the prefetches it queues) go to the LRU end once their block is done, and prefill hits are
+        not refreshed, so a prompt's sweep (~all 512 experts per block) does not flush the decode-hot set (session trace
+        sim: equal decode hits, ~20 % fewer SSD reads for the next prompts; llama.cpp's cache skips large batches).
+        pf_cold: a prefetched expert its block did not use goes to the LRU end at that block's begin() (decode
+        prefetches were 28-32 % mispredicted, each one evicting a useful expert)."""
         import lokinfer as lk
         root = FOLD.fold()
         self.info = json.loads((root / "experts.json").read_text())
@@ -75,11 +80,17 @@ class ExpertCache:
         self.map: collections.OrderedDict = collections.OrderedDict()
         self.free = list(range(n_slots - 1, -1, -1))
         self.hits = self.misses = self.host_hits = 0
+        self.ssd_loads = self.host_loads = 0  # slot fills by source (begin() misses + prefetches)
         self.read_s = 0.0
         self.inflight: dict = {}  # (block, expert) -> future of the job filling its GPU slot
         self.cur: tuple = (-1, set())  # the block whose slots the GPU may be reading: never evicted
         self.pf_reads = self.pf_used = 0
         self.pf_keys: set = set()  # prefetched, not yet asked for by begin()
+        self.cold_prefill = cold_prefill
+        self.pf_cold = pf_cold
+        self.pf_wasted = 0
+        self.cold = False  # inside a prefill: loads are cold
+        self.cold_keys: set = set()  # loaded cold, still at the MRU end: moved to the LRU end at the next begin()
 
     def _job(self, s: int, demote, src) -> int:
         """On a reader thread: copy GPU slot s to host slot demote[0] (after the job that last wrote that host slot),
@@ -122,8 +133,10 @@ class ExpertCache:
             h, f = self.map2.pop(k)
             src = ("host", h, f)
             self.host_hits += 1
+            self.host_loads += 1
         else:
             src = ("ssd", (k[0] * self.info["n_expert"] + k[1]) * FOLD.SLOT, None)
+            self.ssd_loads += 1
         fut = self.readers.submit(self._job, s, demote, src)
         if src[0] == "host":
             self.held2.append((src[1], fut))
@@ -131,6 +144,8 @@ class ExpertCache:
             self.map2[vk] = (demote[0], fut)
         self.map[k] = s
         self.inflight[k] = fut
+        if self.cold:
+            self.cold_keys.add(k)
         return s, fut
 
     def slots(self, mi: int, ids: np.ndarray) -> np.ndarray:
@@ -169,12 +184,25 @@ class ExpertCache:
         assert len(need) <= self.n, f"cache of {self.n} slots < {len(need)} experts needed by one block"
         keep = {int(e) for e in need}
         self.cur = (mi, keep)
+        if self.cold_keys:  # the previous prefill block's loads become the first victims
+            for k in [k for k in self.cold_keys if k[0] != mi or k[1] not in keep]:
+                if k in self.map:
+                    self.map.move_to_end(k, last=False)
+                self.cold_keys.discard(k)
+        self.cold = self.cold_prefill and ids.ndim == 2 and ids.shape[0] > 1
+        if self.pf_cold:  # this block's mispredicted prefetches: the first victims (they evicted useful experts)
+            for k in [k for k in self.pf_keys if k[0] == mi and k[1] not in keep]:
+                self.pf_keys.discard(k)
+                self.pf_wasted += 1
+                if k in self.map:
+                    self.map.move_to_end(k, last=False)
         out, pending = {}, []
         for e in keep:
             k = (mi, e)
             s = self.map.get(k)
             if s is not None:
-                self.map.move_to_end(k)
+                if not self.cold:
+                    self.map.move_to_end(k)
                 self.hits += 1
                 out[e] = s
                 if k in self.pf_keys:
@@ -197,8 +225,9 @@ class ExpertCache:
         return lut[ids], pending
 
     def prefetch(self, mi: int, ids: np.ndarray) -> None:
-        """Starts loading the predicted experts ids of MoE block mi (queued behind the current block's jobs); never
-        evicts the current block's slots or a slot being filled."""
+        """Starts loading the predicted experts ids i32[T, 10] of MoE block mi (queued behind the current block's jobs);
+        never evicts the current block's slots or a slot being filled. (12-21 measured, not kept: only the top 8 / 6
+        picks, no prefill prefetch under 512 rows, also predicting the block after next: none lowered TPOT / TTFT.)"""
         for e in np.unique(ids).tolist():
             k = (mi, int(e))
             if k in self.map:
@@ -289,7 +318,8 @@ MN5_OPTIONS = {"gpu.early_commit": 0, "f16.q8_tile_small": "64x32@512", "f16.q8_
 class Mn5:
     def __init__(self, cache_gb: float | None = None, capacity: int = 4096, options: dict | None = None,
                  basic: bool = False, prefetch: bool = True, host_gb: float = HOST_GB, n_blocks: int | None = None,
-                 resident: bool | None = None, layered_prefill: bool = True):
+                 resident: bool | None = None, layered_prefill: bool = True, cold_prefill: bool = True,
+                 pf_cold: bool = True):
         """cache_gb: expert slot pool size; default = what fits GPU_BUDGET_GB next to the trunk. basic: the MN5.8
         basic kernels only (the correctness baseline). prefetch: read each MoE block's predicted experts while the
         previous block runs. host_gb: the host-RAM second expert level. n_blocks (Level 2, MN5.14): only the first n blocks
@@ -298,7 +328,8 @@ class Mn5:
         n_blocks; opt only): every expert in GPU memory, one [512, slot] pool per MoE block in the expert file's own
         order (slot = expert id), so the GPU finds the experts itself: the whole forward pass is ONE graph with no host
         sync (the streaming path reads the router's ids on the host before each MoE block: 8 command buffers and ~1.4 ms
-        of GPU idle per decode token on the 8-block file, MN5.14)."""
+        of GPU idle per decode token on the 8-block file, MN5.14). cold_prefill / pf_cold: see ExpertCache (a prompt's
+        expert sweep and mispredicted prefetches do not flush the decode-hot experts; MN5 L3.6)."""
         self.basic = basic
         self.prefetch = prefetch and not basic
         import lokinfer as lk
@@ -359,7 +390,8 @@ class Mn5:
                 cache_gb, host_gb = len(self.moe) * 512 * FOLD.SLOT / 1e9 + 1e-3, 0.0
             if cache_gb is None:
                 cache_gb = GPU_BUDGET_GB - OTHER_GB - sum(np.asarray(v).nbytes for v in self.sd.values()) / 1e9
-            self.cache = ExpertCache(max(64, int(cache_gb * 1e9) // FOLD.SLOT), int(host_gb * 1e9) // FOLD.SLOT)
+            self.cache = ExpertCache(max(64, int(cache_gb * 1e9) // FOLD.SLOT), int(host_gb * 1e9) // FOLD.SLOT,
+                                     cold_prefill, pf_cold)
         self._c: dict = {}
         self._exe: dict = {}
         self._specs = None

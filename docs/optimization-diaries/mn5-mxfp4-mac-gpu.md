@@ -732,3 +732,14 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
   hits (answer-long 4.37 -> 3.92 s).
 - Measurement trap: begin() "misses" undercount expert traffic, because the experts the router predictor prefetched
   count as hits. Count slot fills by source (SSD / host level) instead.
+- Prefetch knobs measured, none a TPOT lever. pf_cold (unused prefetches evicted first) was -2.8 %, within noise.
+  Prefetching only the top 8 or top 6 picks cut SSD reads 9-19 % but left TPOT equal or worse, because more misses
+  get exposed. Skipping prefill prefetch on short prompts made TTFT worse, so the prefetch does overlap. One request's
+  TPOT moves +-10 % between identical runs; decide on weighted session averages.
+- The submit cliff depends on the total GPU allocation, not the allocation count. A micro-test held 10-16 GB as 1 GB
+  or 8 MB pieces: identical. File-backed pages count too: aliasing the mmap'd trunk instead of copying it changed
+  nothing. A one-level 9.9 GB pool helps TTFT (-14..-20 %, more experts stay between prompts) but decode pays the
+  cliff (+5 ms GPU busy and +23 ms idle per token).
+- Decode token anatomy (default): 70 ms = 35 ms GPU busy + 35 ms GPU idle over 57 command buffers. The SSD gives
+  6.6 GB/s at any thread count (2-16), and ~74 expert reads per token take ~37 ms. So decode is SSD-bound, and the
+  reads overlap the GPU poorly: block i + 1's prefetch starts only after block i's router.
