@@ -82,6 +82,17 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             a per-call set (the call's constants + arena + inputs + the pool) would keep each buffer's set well under
             the limit -> the one-level ~16 GB pool (no host copies, TTFT -14..-20 %) without the cliff. Runtime option,
             default off (user 12-21). A/B 7 first checks whether async commits alone dodge it.
+            A/B 7 (C++, cooled, 2 rounds, same tokens), TTFT / TPOT ms, vs votes3 4243 / 67.6 and 4130 / 62.2:
+              + async_mix  4127 / 59.6 and 4122 / 59.2 -> ACCEPTED (TPOT -4.8 % on the clean round, TTFT equal)
+              + pf_cancel  4040 / 61.9 and 4049 / 62.0 -> ACCEPTED (TTFT -2..-5 %, ~830 reads cancelled, TPOT equal)
+              one level 9.9 GB, no host level: 4158 / 102.4 (the cliff); + async_mix: 4278 / 337.8 -> a fed queue makes
+              the cliff 3x WORSE: the cost follows commits / buffers in flight, not GPU idle. iogpu: wired collector on,
+              dynamic low-water mark (root sysctls are not our fix) -> per-buffer residency sets, micro-test next.
+            12-22 00:22 CLIFF FOUND (metal-cpp micro-test, tiny buffers each touching 3.3 MB of the held memory):
+            16 GB in the QUEUE-ATTACHED residency set -> 0.494 ms per back-to-back buffer vs 0.048 with the same 16 GB
+            in a detached (requested-resident) set; 10 GB attached: 0.047. Fix direction: keep the big expert pool
+            out of the queue's set (per-command-buffer sets / detached), then the one-level ~16 GB pool. Next micro-
+            test (after A/B 9): per-buffer 1 GB sets and one 10 GB per-buffer set.
 - [~] 2. Fix the 4 stages the user picked (from the component table). RULE (user): "the goal isn't to fix them at all
       costs. I fix only can be accepted if it doesn't affect negatively something else" (gate: TTFT, TPOT, multiturn,
       bytes, same tokens). Columns as in the user's table: ours | llama.cpp | winner | why | effect on E2E.
@@ -94,12 +105,19 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             ms (-8.3 %), TPOT 68.7 -> 68.0, same tokens. Round 2 (a slow round: default 5321 ms): TTFT 5211 vs 5321
             (-2.1 %), TPOT 70.16 vs 70.02 (+0.2 %, noise) -> passes the rule (better or equal everywhere). Sweep 2 / 5 / 8 queued (SeqMoE: prefetch the
             high-frequency experts first; Ostinato: thresholds are non-monotonic).
+            C++ A/B 6 (cooled, mac_wait_cool before every arm, same tokens): TTFT 4452 / 4463 -> 4129 / 4120 ms
+            (-7.3 / -7.7 %), TPOT 63.4 / 64.6 -> 62.6 / 64.2 ms, prefill reads 8338 -> 7667 (25.6 GB). ACCEPTED by
+            the rule: becomes the manifest default (expert_cache pf_votes 3) once A/B 7 ends.
       - [~] C. Decode SSD bytes: 65 reads (218 MB) | 46 reads (155 MB) | llama.cpp (+41 %) | wrong prefetch guesses
             (pf_read cut them 14 %) | bandwidth / energy, part of the 15.3 ms wait. pf_votes does not touch decode
             (65.22 vs 65.27 reads / token): needs its own lever (next). 23:01 C++ rank6 (SSD prefetch only ranks < 6
             in decode, env LOKINFER_MN5_PF_SSD_RANK): SSD loads -18 % (73.4 -> 60.0 / token incl. prefill), wasted
             prefetches 44.3k -> 28.5k, but the exposed wait stays 21-22 ms (skipped ranks come back as demand misses);
             TPOT noise-level -> cooled A/B 6 running 23:03; next try = cumulative-mass gate (SPICE).
+            A/B 6 (cooled, 2 rounds, same tokens): decode SSD reads 65.3 -> 51.9 / token (-20.5 %) but TPOT 63.4 / 64.6
+            -> 65.9 / 66.2 ms (+3.9 / +2.4 %): REJECTED by the rule (as pf_ssd_min in Python): a skipped right guess
+            becomes an exposed demand miss, a wrong guess only costs idle SSD time. Bytes need better precision, not
+            gating; open.
       - [~] D. Host-level copies + demotions: ~29 ms of reader-thread time / token | none | ours costs | evicted experts
             copied to RAM on the same 4 reader threads as the SSD reads (~20 % of their capacity) | inside the 15.3 ms
             wait, new lever. copy_pool 2: TPOT -6.1 % but TTFT +1.4 % -> rejected by the rule; copy_pool 4 round 1:
@@ -109,6 +127,9 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       as possible TTFT / TPOT"): completely crush llama.cpp. Now TTFT 4673 vs 5545 ms (0.84x), TPOT 66.4 vs 117.8 ms
       (0.56x); open losers on the recorded page: answer-long TTFT 1.15 (L3.9), multiturn-warm 0.905 (re-record).
       Beat llama.cpp at EVERY stage of the pipeline too, not just overall (user 19:16).
+      12-22 00:15 (C++ driver, answer-long, side runs, not a record): TTFT ~4030 vs 5789 ms (0.70x), TPOT ~60 vs 119
+      ms (0.50x), with pf_votes 3 + pf_cancel + async_mix as defaults. The recorded page still needs the L3 re-record
+      (L3 #1 step 6 -> the record with the C++ engine).
 - [ ] 4. THEN (user 22:08): once L3 is done and TTFT / TPOT completely crush llama.cpp -> switch to the MN5 server work
       with pi: optimize serving MN5 through pi (lokinfer-server merged to main + the C++ driver).
 

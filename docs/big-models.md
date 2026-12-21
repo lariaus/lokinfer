@@ -126,6 +126,13 @@ measured like a kernel, on both engines, per scenario:
   (~16.5 GB) but submits few command buffers per token. A one-level 9.9 GB pool here cut TTFT 14-20 % (more experts
   stay between prompts) but added ~28 ms per decode token (57 buffers per token on the cliff). Keep two levels until
   the per-token submit count drops.
+- **The submit cliff is the queue-attached residency set (found 2026-12-22).** A metal-cpp micro-test (tiny command
+  buffers each touching 3.3 MB of the held memory, back to back): 16 GB in the queue's residency set cost 0.485-0.494
+  ms per buffer on the GPU vs 0.046-0.048 ms with the same 16 GB in a set attached per command buffer
+  (`useResidencySet`, even one 10 GB set on every buffer) or not attached; 10 GB on the queue was free. A synchronous
+  call hides the cost behind its own round trip; back-to-back commits expose it (an async mixer made the one-level
+  pool 3x slower). Fix: big allocations (the expert pool) in their own set attached per command buffer. Never rely
+  on a set that is only requested resident: at 15 GB the GPU silently read paged-out bytes (wrong tokens).
 - **Eviction policy is not the lever; capacity and pollution are.** Replay a real session trace
   (bench/models/mn5_trace.py + mn5_cache_sim.py --trace) before building a policy. LRU, llama.cpp's ClassLRU
   (frequency classes) and prefill bypass were within 0.2 pt of decode hits at every size; capacity moved it 64 -> 94 %.

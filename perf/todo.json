@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-21 23:05",
+ "updated": "2026-12-22 00:34",
  "items": [
   {
    "status": "doing",
@@ -193,12 +193,12 @@
        "status": "doing"
       },
       {
-       "title": "7 fixes in C++ (votes, copiers, ranks)",
+       "title": "7 C++ fixes: votes3 + cancel accepted",
        "status": "doing"
       },
       {
-       "title": "8 fewer GPU waits (async mixer drafted)",
-       "status": "todo"
+       "title": "8 async mixer done; cliff root cause found",
+       "status": "doing"
       }
      ]
     },
@@ -207,15 +207,15 @@
      "status": "done"
     },
     {
-     "title": "L3 #2 Fix B: prefill bytes; votes3 -8 % TTFT",
+     "title": "L3 #2 Fix B: votes3 ACCEPTED, TTFT -7.5 %",
      "status": "doing"
     },
     {
-     "title": "L3 #2 Fix C: decode SSD; rank6 -18 % reads",
+     "title": "L3 #2 Fix C: rank gate rejected (TPOT +3 %)",
      "status": "doing"
     },
     {
-     "title": "L3 #2 Fix D: host copies 29 ms/tok (A/B)",
+     "title": "L3 #2 Fix D: one-level pool A/B (cliff fix)",
      "status": "doing"
     },
     {
@@ -223,7 +223,7 @@
      "status": "doing"
     },
     {
-     "title": "L3 #3 crush TTFT 0.84x / TPOT 0.56x more",
+     "title": "L3 #3 crush: TTFT 0.70x / TPOT 0.50x now",
      "status": "todo"
     },
     {

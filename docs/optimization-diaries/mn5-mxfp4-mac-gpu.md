@@ -811,3 +811,55 @@ excuse: L3.9 starts by repeating answer-long alone with per-run load counts. mul
   re-validation after the GPU idles with a large working set, not a per-commit cost; then a queue that never runs dry
   (async commits) dodges it, and the one-level pool (no host copies = Fix D, TTFT -14..-20 % measured in Python) comes
   back. A/B 7 tests it directly: one level 9.9 GB / no host level, async mixer on vs off, next to the default levels.
+- 23:42 A/B 7 round 1 (C++, cooled, same tokens 8310f5bc3616 on every arm), TTFT / TPOT ms:
+  votes3 4243 / 67.6; +pf_cancel 4040 / 61.9 (800 cancelled, only ~124 in prefill: the wrong prefill prefetches
+  had mostly started); +async_mix 4127 / 59.6 (graph 48.8 -> 35.7 s); one level 9.9 GB, no host level: 4158 / 102.4
+  (the cliff, graph 88.8 s; wait fine with 0 host copies); one level + async_mix: 4278 / 337.8 (!). My "GPU idles ->
+  wake cost" hypothesis is REFUTED: feeding the queue made the cliff 3x worse (~5.5 ms per call). The cost follows
+  commits / buffers in flight on a >12 GB working set. Next: the metal-cpp micro-test (queue-attached vs detached
+  residency set) decides whether per-command-buffer residency sets are the fix.
+- 23:44 Cliff lead: this Mac runs the GPU wired-memory collector with a dynamic low-water mark (sysctl iogpu.
+  dynamic_lwm 1, wired_lwm_mb 0, disable_wired_collector 0). A game-engine report (Unreal forums, "GPU memory taken
+  out of residency mid-game": 5-10x GPU time for 30-120 s) stopped with iogpu.disable_wired_collector=1 or a residency
+  set. Root sysctls are not a fix we ship (the user's machine config); the user-space lever is a per-command-buffer
+  working set under the mark (per-buffer residency sets). The micro-test after A/B 7 checks it.
+- 2026-12-22 00:00 Cliff micro-test (metal-cpp, MTL4 queue, N x 1 GB shared buffers memset once, tiny 1-thread
+  command buffers): p50 per buffer, sync / async (8 back to back): 10 GB queue-attached 0.165 / 0.047, detached
+  0.170 / 0.046; 13 GB 0.160 / 0.175 vs 0.158 / 0.045; 16 GB 0.159 / 0.045 vs 0.155 / 0.045. NO cliff in a bare
+  process even with 16 GB in the queue's set: the set's size alone is not it. What our runtime adds: the keep-alive
+  heartbeat (requestResidency on the whole set every 5 ms while work is recent), the resident-chunk commits, GPU
+  access to the pool. A/B 8 opens with the one-level pool + LOKINFER_GPU_KEEP_ALIVE_S=0.
+- 00:05 One level + LOKINFER_GPU_KEEP_ALIVE_S=0: TPOT 103.2 (same cliff): the heartbeat is not it. Next micro-test
+  (cliff3, after A/B 8): each tiny command buffer reads one word per 16 KiB page of a 3.3 MB chunk at a rotating
+  place in the held buffers (the pool access pattern), 10 vs 16 GB, queue vs detached set.
+- 00:19 A/B 8 (C++, cooled, same tokens), all with pf_cancel + async_mix, prefetch now most-voted first:
+  votes 3: 4027 / 60.1 and 4010 / 59.3 (prefill reads 7510, cancels 950); votes 2: 4025 / 61.1 and 4004 / 58.4
+  (7509, 1123); votes 1: 4069 / 61.3 (7510, 1638). With cancel the threshold hardly matters (the extra guesses are
+  cancelled), and the ordering trims prefill reads only 7543 -> 7510: by the time a block's real experts are known
+  most wrong prefill prefetches are already being read. votes 3 stays. The one-level pool with the keep-alive
+  heartbeat off: 103.2 / 101.7 ms TPOT: the heartbeat is not the cliff.
+  Best so far (C++ defaults): TTFT ~4010 / TPOT ~59.3 vs llama.cpp 5789 / 119.1 (0.69x / 0.50x).
+- 00:22 SUBMIT CLIFF FOUND (cliff3 micro-test: each tiny command buffer reads one word per 16 KiB page of a 3.3 MB
+  chunk at a rotating place in the held buffers), p50 per buffer sync / async: 10 GB queue-attached 0.171 / 0.047,
+  detached 0.166 / 0.047; 16 GB queue-attached 0.170 / 0.494 (10x), 16 GB detached (requested resident, NOT attached
+  to the queue) 0.177 / 0.048. The cliff = a >12 GB residency set ATTACHED TO THE QUEUE, paid per command buffer on
+  the GPU side when the buffers run back to back (a sync round trip hides it behind its own latency, which is why
+  the async mixer made the one-level pool 3x worse). Not memory size, not GPU access, not the heartbeat. Next:
+  per-command-buffer sets (each buffer attaches only what it touches; Metal's documented route) at 1 GB and at one
+  10 GB set (the pool), then a runtime option keeping big allocations out of the queue's set -> one-level pool.
+- 00:33 Cliff micro-test round 2 (16 GB held, each buffer touches 3.3 MB, p50 async per buffer): queue-attached 0.485
+  (again), detached 0.046, per-buffer 1 GB set (useResidencySet of the buffer it touches) 0.048, ONE 10 GB set
+  attached to every buffer 0.048. => only the QUEUE-attached set costs; Metal's documented per-command-buffer route
+  is free even at 10 GB per buffer. Runtime option drafted: LOKINFER_GPU_DETACH_MIN_MB (allocations >= N MB in a side
+  set kept out of the queue) + LOKINFER_GPU_DETACH_PERCB=1 (every command buffer attaches the side set).
+  A/B 9 copiers round 1 (cooled, same tokens): base 4017 / 58.8; copiers 2: 4109 / 58.2 (TTFT +2.3 %: a copier
+  claims a job at once, so its prefetch is no longer cancellable: 19 cancels vs ~950, prefill reads 7655 vs 7510);
+  copiers 4: 4347 / 64.6 (worse; 8 threads on one notify_all cv). REJECTED as built; v2 keeps a demoted job
+  cancellable until its SSD read starts (A/B 11).
+- 00:42 A/B 10 (detached side set, i.e. the pool only REQUESTED resident, not attached anywhere): base 4015 / 60.8;
+  one level 9.9 GB detached 4068 / 64.0 (the cliff is gone: 102 -> 64 ms; still behind base because 9.9 GB < the
+  11 + 6 GB two levels: 88k vs 74k SSD loads); one level 15 GB detached: WRONG TOKENS (ids 093579088f6c) and 250
+  ms / token: past the GPU working set the driver pages unattached memory away and the GPU silently reads bad
+  bytes. RULE: GPU memory a command buffer reads must be in a set attached to that buffer or its queue; "requested
+  resident" alone is not a guarantee. The detached mode is unsafe and stays a measurement switch only; A/B 11 tests
+  the documented per-command-buffer attach (13 and 15 GB) next to copiers v2.
