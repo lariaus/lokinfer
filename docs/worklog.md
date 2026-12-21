@@ -3265,3 +3265,8 @@ Night (phone back, autonomous):
   4290); a fresh-process re-measure read the same, so not a transient. The llama.cpp column is a nominal-state
   export, so these 56 rows are tagged in perf/l1/mn5-mac-l1.jsonl ("pressure": 1 + note), kept, not used for the
   gate. mn5_l1.py now records the pressure level on every row and flags rows above 0. Re-record when nominal.
+- 03:58-04:02 second full L1 record (pressure 0 at the start): pressure 2 from the 21st row on, and the
+  pressure-0 rows were also 1.3-1.4x slow (gdp_qkv|ba|gate 512 8975 vs 6335 us at 03:09): the flag lags the GPU
+  clock. All 64 rows of the run tagged ("note") in perf/l1/mn5-mac-l1.jsonl. Per docs/benchmarking.md (record the
+  state, do not gate / wait / re-run on it) the scorecard keeps the earlier nominal-state rows; no more full-table
+  runs on this heat-soaked machine tonight, single-cell A/Bs only (in-process, interleaved).

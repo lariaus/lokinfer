@@ -61,6 +61,9 @@ dsa_k|v|idx_k. Our side: -12 % (T 1) / -1.6 % / -2.7 % vs the two GEMMs. Cells: 
 MLX (~19 <= 0.90; the packed cells compare against MLX's packed form, its strongest).
 Update 03:47 (decode GEMV + activation in one dispatch): shexp_up+relu2c 1 0.34-0.44 vs llama.cpp (17.4 or 22.4 us,
 bimodal across processes; in-process A/B -10.6 %), 0.79 vs MLX; dense_up+relu2c 1 0.53 / 0.84.
+Note 04:02: two full-table re-records (03:50, 03:58; the L1 tool is now time-based and records the thermal pressure
+per row) ran on a heat-soaked Mac (pressure 1-2, GPU ~1000 MHz busy, bandwidth cells 1.3-1.4x slow). Their rows are
+tagged in perf/l1/mn5-mac-l1.jsonl and not used here: the figures above stay the nominal-state record.
 Changes since 12-20 23:47: [beta | alpha] packed into one N 96 projection (cell gdp_beta|alpha), DSA [k | v | indexer
 k] packed into one N 640 projection + one fused cache write (cell dsa_k|v|idx_k; kv_write now the fused write), Q8_0
 split-K k-major staging (f16.q80_sk_pf 2), prefetch + k-major unsplit 64x64 tiles (f16.q80_pt), decode GEMV shapes

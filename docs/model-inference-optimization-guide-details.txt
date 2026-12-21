@@ -1404,3 +1404,7 @@ threadgroup).
   a decode-size op: below the GPU clock ramp, so the same build reads two different values across processes
   (MN5 decode GEMV: 17.4 vs 22.4 us). Make warm-up and measurement time-based (>= 1 s / >= 2 s) in every tool,
   not only in the E2E benches.
+- The macOS thermal pressure flag lags the GPU clock: in a heat-soaked full-table run, rows recorded while it still
+  read 0 were already 1.3-1.4x slow. A pressure field per row is necessary but not sufficient; check the GPU clock
+  (prof-lokinfer power on a known cell) before a record, and prefer interleaved A/Bs (both arms see the same clock)
+  over ratios against a stored reference after hours of GPU load.
