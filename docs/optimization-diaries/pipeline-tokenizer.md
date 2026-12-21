@@ -18,3 +18,13 @@ benchmarked yet (L7 component bench).
   piece memo only if prompts of chat size show tokenization in the TTFT profile.
 - Refs: todo L2, docs/how-to-port-transformer-model-details.md "The Tokenizer" (update 2026-11-29),
   src/text/tokenizer_encode.cpp.
+
+## 2026-12-21 · MN5 tekken-num3 split (hand-coded) + GGUF vocabulary export · feature
+
+- Research: llama.cpp src/llama-vocab.cpp LLAMA_VOCAB_PRE_TYPE_TEKKEN_NUM3 (the regex, ignore_merges / add_bos for
+  this pre-tokenizer).
+- Change: kTokTekkenNum3 matcher (src/text/tokenizer_encode.cpp, no regex engine, same as the other splits), U / L
+  case tables, convert_tokenizer_gguf (python/lokinfer/text/tokenizer_data.py).
+- Result: 1016 / 1016 strings identical to llama-tokenize (fixed edge cases + seeded random over case pairs, digits,
+  marks, CJK, emoji, \r\n, slashes, backslashes). Committed goldens tests/data/text/mn5/tokenizer.json (138 cases).
+- Gotcha: llama-tokenize unescapes `\\` / `\"` in -p and -f input unless --no-escape.

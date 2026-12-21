@@ -389,6 +389,10 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       Search online first: llama.cpp moe-cache benchmarks, flash-moe numbers, prefetch / prediction papers.
 - [ ] MN5.16 E2E pipeline: tokenizer (gpt2 BPE, tekken-num3 pre-tokenizer), GDP state + DSA KV cache, sampler,
       generation loop, chat template (reasoning effort, [THINK]), configurable pipeline
+      12-21 06:20: started while the L1 gate waits on the user (functional work, no L2 / L3 record: the port doc's
+      "first get everything working correctly"). Step 1 tokenizer DONE: tekken-num3 split + GGUF vocabulary export,
+      1016 / 1016 identical to llama-tokenize; tests/python/test_text_tokenizer_mn5.py (goldens + live fuzz). Next:
+      chat template (GGUF tokenizer.chat_template through our Jinja), then the generation loop on the model.
       Search online first: mistral-common tokenizer + chat formatting, llama.cpp tekken pre-tokenizer, the GGUF template.
 - [ ] MN5.17 lokinfer-decode / lokinfer-chat support + E2E dashboard entries
       Search online first: existing lokinfer CLI code for Qwen3.8 / Gemma 4, llama-cli flags for parity.

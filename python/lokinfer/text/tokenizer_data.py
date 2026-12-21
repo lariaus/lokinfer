@@ -153,3 +153,38 @@ def convert(tokenizer_json: str | Path, out: str | Path) -> Path:
         a, b = (m.split(" ", 1) if isinstance(m, str) else m)
         merges.append((vocab[a], vocab[b], vocab[a + b]))
     return _write(out, flags, n_ids, entries, kinds, merges)
+
+
+# GGUF tokenizer.ggml.token_type values (llama.cpp llama_token_type)
+_GGUF_NORMAL, _GGUF_UNKNOWN, _GGUF_CONTROL, _GGUF_USER, _GGUF_UNUSED, _GGUF_BYTE = 1, 2, 3, 4, 5, 6
+
+
+def convert_gguf(meta: dict, out: str | Path) -> Path:
+    """A GGUF file's tokenizer.ggml.* metadata -> .lktok (2026-12-21, Mistral 5 Nano). Byte-level BPE ("gpt2") with the
+    tekken-num3 pre-tokenizer; as llama.cpp's vocab loader: ignore_merges on, control tokens special, user-defined
+    tokens added (non-special), everything else a byte-level vocabulary row."""
+    if meta.get("tokenizer.ggml.model") != "gpt2":
+        raise ValueError(f"only byte-level BPE (gpt2) is supported, got {meta.get('tokenizer.ggml.model')!r}")
+    pre = meta.get("tokenizer.ggml.pre")
+    if pre != "tekken-num3":
+        raise ValueError(f"tokenizer.ggml.pre: only tekken-num3 is supported from GGUF, got {pre!r}")
+    flags = 0b10 | 0b1000 | 0b1000000  # kTokQwen2Split | kTokIgnoreMerges | kTokTekkenNum3
+    tokens, types = list(meta["tokenizer.ggml.tokens"]), list(meta["tokenizer.ggml.token_type"])
+    dec = _byte_decoder()
+    n_ids = len(tokens)
+    entries: list[bytes] = [b""] * n_ids
+    kinds = bytearray(n_ids)
+    ids = {}
+    for i, (s, ty) in enumerate(zip(tokens, types)):
+        if ty == _GGUF_CONTROL:
+            entries[i], kinds[i] = s.encode("utf-8"), 3
+        elif ty == _GGUF_USER:
+            entries[i], kinds[i] = s.encode("utf-8"), 2
+        else:
+            entries[i], kinds[i] = bytes(dec[c] for c in s), 1
+            ids.setdefault(s, i)
+    merges = []
+    for m in meta["tokenizer.ggml.merges"]:
+        a, b = m.split(" ", 1)
+        merges.append((ids[a], ids[b], ids[a + b]))
+    return _write(out, flags, n_ids, entries, kinds, merges)

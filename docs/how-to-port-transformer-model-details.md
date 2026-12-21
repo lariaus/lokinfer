@@ -365,6 +365,18 @@ Regexes, verbatim from `tokenizer.json`:
      load-time warning) because Gemma degrades badly without BOS.
    - Qwen, GLM and gpt-oss add nothing (verified: raw `"hi"` is a single id on each).
 
+### Mistral 5 Nano (tekken-num3, from the GGUF; 2026-12-21)
+
+- Source: the GGUF's `tokenizer.ggml.*` metadata (no `tokenizer.json` needed): `gpt2` (byte-level BPE), pre
+  `tekken-num3`, 262,144 tokens, 532,391 merges, control tokens 0-999 special. `convert_tokenizer_gguf` writes the
+  .lktok; llama.cpp's loader sets `ignore_merges` and `add_bos` for this pre-tokenizer, so do we.
+- The split is case-aware, not `\p{L}+`: `[^\r\n\p{L}\p{N}]?U*L+ | [^\r\n\p{L}\p{N}]?U+L*` with U = Lu Lt Lm Lo M,
+  L = Ll Lm Lo M (overlapping classes: the greedy U* gives back characters until an L follows), no contraction
+  alternative, digits in right-aligned groups of 3 (`1234567` -> `1`, `234`, `567`), and the punctuation run also
+  takes trailing `/`. Two new Unicode tables (tools/gen_unicode_tables.py).
+- Testing against `llama-tokenize`: pass the text with `-f FILE --no-escape`. `-p` and `-f` both unescape `\\` and
+  `\"` by default, which looked like 3 tokenizer bugs in 516 strings.
+
 ### Decode and streaming detokenization (tokenizer side)
 
 This is the tokenizer half. The loop half (offsets, stop strings, flush policy) is in Generation Loop §4.

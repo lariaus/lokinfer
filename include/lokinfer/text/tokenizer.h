@@ -35,6 +35,10 @@ enum TokenizerFlags : uint32_t {
   // Qwen3.5 / 3.8: the Qwen2 split with combining marks counted as letters ([\p{L}\p{M}]+ runs, and no \p{M} in the
   // punctuation run)
   kTokMarks = 1u << 5,
+  // Mistral tekken-num3 (Mistral 5 Nano, GGUF tokenizer.ggml.pre): case-split words
+  // [^\r\n\p{L}\p{N}]?[Lu Lt Lm Lo M]*[Ll Lm Lo M]+ | [^\r\n\p{L}\p{N}]?[Lu Lt Lm Lo M]+[Ll Lm Lo M]*, digits in
+  // right-aligned groups of 3, ' '?[^\s\p{L}\p{N}]+[\r\n/]*, no contractions
+  kTokTekkenNum3 = 1u << 6,
 };
 
 class Tokenizer {

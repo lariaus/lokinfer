@@ -8,6 +8,10 @@
 //   | \s+(?!\S) | \s+
 // Llama 3 / GLM-4: the same with \p{N}{1,3} (runs of up to three digits) instead of \p{N}.
 // Qwen3.5 / 3.8 (kTokMarks): [^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+ and ' '?[^\s\p{L}\p{M}\p{N}]+[\r\n]* (marks join letter runs).
+// Mistral tekken-num3 (kTokTekkenNum3, 2026-12-21; the regex as llama.cpp's LLAMA_VOCAB_PRE_TYPE_TEKKEN_NUM3 states it):
+//   [^\r\n\p{L}\p{N}]?U*L+ | [^\r\n\p{L}\p{N}]?U+L* | \p{N}{1,3}(?=(?:\p{N}{3})*(?!\p{N})) | \p{N}{1,2}
+//   | ?[^\s\p{L}\p{N}]+[\r\n/]* | \s*[\r\n]+ | \s+(?!\S) | \s+
+// with U = [\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}], L = [\p{Ll}\p{Lm}\p{Lo}\p{M}] (overlapping: Lm, Lo, M are both).
 #include <CoreFoundation/CoreFoundation.h>
 
 #include <algorithm>
@@ -38,6 +42,8 @@ bool isS(char32_t c) {
          c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000;
 }
 bool isNl(char32_t c) { return c == '\r' || c == '\n'; }
+bool isUp(char32_t c) { return c < 0x80 ? (c >= 'A' && c <= 'Z') : inRanges(kTekkenUpper, c); }
+bool isLo(char32_t c) { return c < 0x80 ? (c >= 'a' && c <= 'z') : inRanges(kTekkenLower, c); }
 
 struct Cp {
   char32_t c;
@@ -272,6 +278,74 @@ void Tokenizer::mergeSymbols(std::vector<int32_t>& ids, std::vector<int32_t>& ou
   for (int32_t i = 0; i >= 0; i = sym[static_cast<size_t>(i)].next) out.push_back(sym[static_cast<size_t>(i)].id);
 }
 
+// The whitespace alternatives \s*[\r\n]+ | \s+(?!\S) | \s+ at i (0 when i is not whitespace).
+size_t matchSpaces(const std::vector<Cp>& t, size_t i) {
+  const size_t n = t.size();
+  size_t e = i;
+  while (e < n && isS(t[e].c)) ++e;
+  if (e == i) return 0;
+  for (size_t k = e; k > i; --k)
+    if (isNl(t[k - 1].c)) return k;  // greedy \s* backtracks to the last newline of the run
+  if (e == n) return e;
+  if (e - i >= 2) return e - 1;
+  return e;
+}
+
+// One match of the tekken-num3 split at character index i (returns the end index, > i).
+size_t matchTekkenNum3(const std::vector<Cp>& t, size_t i) {
+  const size_t n = t.size();
+  auto at = [&](size_t k) -> char32_t { return k < n ? t[k].c : 0; };
+  constexpr size_t kNo = SIZE_MAX;
+  // U*L+ from s: the greedy U* gives back characters until one of class L follows, then L+ runs to its end
+  const auto upLow = [&](size_t s) -> size_t {
+    size_t u = s;
+    while (u < n && isUp(at(u))) ++u;
+    for (size_t k = u + 1; k-- > s;)
+      if (k < n && isLo(at(k))) {
+        size_t e = k;
+        while (e < n && isLo(at(e))) ++e;
+        return e;
+      }
+    return kNo;
+  };
+  // U+L* from s
+  const auto upPlus = [&](size_t s) -> size_t {
+    size_t e = s;
+    while (e < n && isUp(at(e))) ++e;
+    if (e == s) return kNo;
+    while (e < n && isLo(at(e))) ++e;
+    return e;
+  };
+  const char32_t c = at(i);
+  const bool prefix = !isNl(c) && !isL(c) && !isN(c);  // [^\r\n\p{L}\p{N}] (whitespace and marks included)
+  if (prefix)
+    if (size_t e = upLow(i + 1); e != kNo) return e;
+  if (size_t e = upLow(i); e != kNo) return e;
+  if (prefix)
+    if (size_t e = upPlus(i + 1); e != kNo) return e;
+  if (size_t e = upPlus(i); e != kNo) return e;
+  // \p{N}{1,3} leaving a multiple of 3 digits in the run (right-aligned groups)
+  if (isN(c)) {
+    size_t r = i;
+    while (r < n && isN(at(r))) ++r;
+    const size_t len = r - i, k = len % 3 ? len % 3 : 3;
+    return i + k;
+  }
+  // ' '?[^\s\p{L}\p{N}]+[\r\n/]*
+  {
+    size_t j = i;
+    if (c == ' ') ++j;
+    const size_t s = j;
+    while (j < n && !isS(at(j)) && !isL(at(j)) && !isN(at(j))) ++j;
+    if (j > s) {
+      while (j < n && (isNl(at(j)) || at(j) == '/')) ++j;
+      return j;
+    }
+  }
+  if (size_t e = matchSpaces(t, i)) return e;
+  return i + 1;  // unreachable: every character starts one of the alternatives
+}
+
 void Tokenizer::encodeSegment(std::string_view seg, std::vector<int32_t>& out) const {
   if (seg.empty()) return;
   if (flags_ & kTokSpm) {  // the normalizer maps " " to U+2581; entries are stored with " ": read U+2581 as " " too
@@ -284,7 +358,7 @@ void Tokenizer::encodeSegment(std::string_view seg, std::vector<int32_t>& out) c
   const std::vector<Cp> cps = decodeUtf8(norm);
   const bool digits3 = flags_ & kTokDigits3, marks = flags_ & kTokMarks;
   for (size_t i = 0; i < cps.size();) {
-    const size_t j = matchAt(cps, i, digits3, marks);
+    const size_t j = (flags_ & kTokTekkenNum3) ? matchTekkenNum3(cps, i) : matchAt(cps, i, digits3, marks);
     const size_t b0 = cps[i].byte, b1 = j < cps.size() ? cps[j].byte : norm.size();
     bpe(std::string_view(norm).substr(b0, b1 - b0), out);
     i = j;

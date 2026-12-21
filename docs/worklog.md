@@ -3331,3 +3331,8 @@ Night (phone back, autonomous):
   64x32 unsplit tiles (f16.q8_t64x32) on dsa_q|k|v|idx_k / shexp_up+relu2c 512 (better wave fill on paper), 4
   rotated rounds: dsa 0.924 = 0.925 (same time: the aligned 64x64 path keeps the shape), shexp_up 0.923 -> 0.960
   (separate activation pass). No change.
+- 06:06-06:20 MN5.16 started (functional, while the L1 gate waits; no L2 / L3 record). Step 1 tokenizer: researched
+  llama.cpp's LLAMA_VOCAB_PRE_TYPE_TEKKEN_NUM3; hand-coded kTokTekkenNum3 split + 2 Unicode case tables +
+  convert_tokenizer_gguf (GGUF tokenizer.ggml.* -> .lktok, ignore_merges). 1016 / 1016 strings identical to
+  llama-tokenize (after --no-escape: its -p / -f unescape backslashes). New test_text_tokenizer_mn5.py (3 passed,
+  67 s); tokenizer tests 22 passed / 27 skipped (HF caches).
