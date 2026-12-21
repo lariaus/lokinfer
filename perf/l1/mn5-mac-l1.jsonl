@@ -653,3 +653,114 @@
 {"cell": "gdp_out", "t": 1024, "ours_us": 1035.7499995734543, "llamacpp_us": 1395.33, "ratio": 0.7422975207108385, "time": "2026-12-21 10:57:20", "pressure": 0}
 {"cell": "latent_up", "t": 512, "ours_us": 316.57142868165727, "llamacpp_us": 412.5, "ratio": 0.7674458877131085, "time": "2026-12-21 10:57:23", "pressure": 0}
 {"cell": "latent_up", "t": 1024, "ours_us": 604.2916672110248, "llamacpp_us": 848.04, "ratio": 0.7125744861221461, "time": "2026-12-21 10:57:26", "pressure": 0}
+{"cell": "gdp_qkv|ba|gate", "t": 512, "ours_us": 7132.218750484753, "llamacpp_us": 8641.16, "ratio": 0.8253774667388121, "time": "2026-12-21 11:21:47", "pressure": 0}
+{"cell": "gdp_qkv|ba|gate", "t": 1024, "ours_us": 15064.802082633832, "llamacpp_us": 17475.02, "ratio": 0.8620763857571455, "time": "2026-12-21 11:21:50", "pressure": 0}
+{"cell": "gdp_out", "t": 512, "ours_us": 619.1597215850682, "llamacpp_us": 692.04, "ratio": 0.8946877660035087, "time": "2026-12-21 11:21:53", "pressure": 0}
+{"cell": "gdp_out", "t": 1024, "ours_us": 1225.58333168854, "llamacpp_us": 1395.33, "ratio": 0.8783465787222665, "time": "2026-12-21 11:21:56", "pressure": 0}
+{"cell": "dsa_q|k|v|idx_k", "t": 512, "ours_us": 1875.583333458053, "llamacpp_us": 2364.2200000000003, "ratio": 0.7933201366446662, "time": "2026-12-21 11:21:59", "pressure": 0}
+{"cell": "dsa_q|k|v|idx_k", "t": 1024, "ours_us": 3652.354163932614, "llamacpp_us": 4432.57, "ratio": 0.8239811585451813, "time": "2026-12-21 11:22:03", "pressure": 0}
+{"cell": "shexp_up+relu2c", "t": 512, "ours_us": 1603.854168934049, "llamacpp_us": 2010.95, "ratio": 0.7975604410522634, "time": "2026-12-21 11:22:06", "pressure": 0}
+{"cell": "shexp_up+relu2c", "t": 1024, "ours_us": 3202.7083325374406, "llamacpp_us": 3988.6000000000004, "ratio": 0.8029655349088503, "time": "2026-12-21 11:22:09", "pressure": 0}
+{"cell": "dsa_o|shexp_down", "t": 512, "ours_us": 1588.9791684458032, "llamacpp_us": 1847.9, "ratio": 0.8598837428680141, "time": "2026-12-21 11:22:12", "pressure": 0}
+{"cell": "dsa_o|shexp_down", "t": 1024, "ours_us": 3201.531249942491, "llamacpp_us": 3697.58, "ratio": 0.8658450256498821, "time": "2026-12-21 11:22:15", "pressure": 0}
+{"cell": "latent_down", "t": 512, "ours_us": 328.809523385384, "llamacpp_us": 337.87, "ratio": 0.9731835421475242, "time": "2026-12-21 11:22:18", "pressure": 0}
+{"cell": "latent_down", "t": 1024, "ours_us": 631.4930566683568, "llamacpp_us": 650.34, "ratio": 0.9710198614084274, "time": "2026-12-21 11:22:21", "pressure": 0}
+{"cell": "latent_up", "t": 512, "ours_us": 320.1011900923082, "llamacpp_us": 412.5, "ratio": 0.7760028850722622, "time": "2026-12-21 11:22:24", "pressure": 0}
+{"cell": "latent_up", "t": 1024, "ours_us": 612.5972213339992, "llamacpp_us": 848.04, "ratio": 0.7223683096717126, "time": "2026-12-21 11:22:27", "pressure": 0}
+{"cell": "idx_qb", "t": 512, "ours_us": 225.88446947999975, "llamacpp_us": 253.97, "ratio": 0.8894139838563601, "time": "2026-12-21 11:22:30", "pressure": 0}
+{"cell": "idx_qb", "t": 1024, "ours_us": 438.9916663058102, "llamacpp_us": 479.2, "ratio": 0.9160927927917576, "time": "2026-12-21 11:22:34", "pressure": 0}
+{"cell": "dense_up+relu2c", "t": 512, "ours_us": 4468.5937500617, "llamacpp_us": 5996.000000000001, "ratio": 0.7452624666547197, "time": "2026-12-21 11:22:37", "pressure": 0}
+{"cell": "dense_up+relu2c", "t": 1024, "ours_us": 9987.124998588115, "llamacpp_us": 12527.179999999998, "ratio": 0.7972364888656598, "time": "2026-12-21 11:22:40", "pressure": 0}
+{"cell": "dense_down", "t": 512, "ours_us": 4841.624999244232, "llamacpp_us": 5724.41, "ratio": 0.8457858537813036, "time": "2026-12-21 11:22:43", "pressure": 0}
+{"cell": "dense_down", "t": 1024, "ours_us": 9622.270830732305, "llamacpp_us": 11911.45, "ratio": 0.8078169182368481, "time": "2026-12-21 11:22:46", "pressure": 0}
+{"cell": "gdp_qkv|ba|gate", "t": 1, "ours_us": 153.29166663356037, "llamacpp_us": 188.96, "ratio": 0.8112387099574532, "time": "2026-12-21 11:25:04", "pressure": 0, "ref": "live"}
+{"cell": "gdp_qkv|ba|gate", "t": 512, "ours_us": 6786.072915929253, "llamacpp_us": 8632.21, "ratio": 0.7861339003487234, "time": "2026-12-21 11:25:55", "pressure": 0, "ref": "live"}
+{"cell": "gdp_qkv|ba|gate", "t": 1024, "ours_us": 14014.229167514713, "llamacpp_us": 17554.27, "ratio": 0.7983373371558438, "time": "2026-12-21 11:26:53", "pressure": 2, "ref": "live"}
+{"cell": "gdp_out", "t": 1, "ours_us": 8.39222440387005, "llamacpp_us": 19.92, "ratio": 0.4212964058167696, "time": "2026-12-21 11:27:06", "pressure": 2, "ref": "live"}
+{"cell": "gdp_out", "t": 512, "ours_us": 609.7847217461094, "llamacpp_us": 717.55, "ratio": 0.8498149560951982, "time": "2026-12-21 11:27:20", "pressure": 2, "ref": "live"}
+{"cell": "gdp_out", "t": 1024, "ours_us": 1169.9062488332856, "llamacpp_us": 1359.73, "ratio": 0.8603959968767959, "time": "2026-12-21 11:27:36", "pressure": 2, "ref": "live"}
+{"cell": "dsa_q|k|v|idx_k", "t": 1, "ours_us": 22.618648317137094, "llamacpp_us": 53.57000000000001, "ratio": 0.4222260279473043, "time": "2026-12-21 11:27:55", "pressure": 2, "ref": "live"}
+{"cell": "dsa_q|k|v|idx_k", "t": 512, "ours_us": 1694.4999988481868, "llamacpp_us": 2291.24, "ratio": 0.7395558731726868, "time": "2026-12-21 11:28:20", "pressure": 2, "ref": "live"}
+{"cell": "dsa_q|k|v|idx_k", "t": 1024, "ours_us": 3590.18749986717, "llamacpp_us": 4347.719999999999, "ratio": 0.8257632735933249, "time": "2026-12-21 11:28:47", "pressure": 2, "ref": "live"}
+{"cell": "shexp_up+relu2c", "t": 1, "ours_us": 17.34078947552725, "llamacpp_us": 50.059999999999995, "ratio": 0.34640010937928983, "time": "2026-12-21 11:29:15", "pressure": 2, "ref": "live"}
+{"cell": "shexp_up+relu2c", "t": 512, "ours_us": 1800.0000018218998, "llamacpp_us": 2113.7799999999997, "ratio": 0.8515550349714256, "time": "2026-12-21 11:29:47", "pressure": 2, "ref": "live"}
+{"cell": "shexp_up+relu2c", "t": 1024, "ours_us": 3866.4374988002237, "llamacpp_us": 4086.5599999999995, "ratio": 0.9461350130183391, "time": "2026-12-21 11:30:22", "pressure": 2, "ref": "live"}
+{"cell": "dsa_o|shexp_down", "t": 1, "ours_us": 21.73421051242928, "llamacpp_us": 40.73, "ratio": 0.533616756995563, "time": "2026-12-21 11:30:35", "pressure": 2, "ref": "live"}
+{"cell": "dsa_o|shexp_down", "t": 512, "ours_us": 1654.9374995520338, "llamacpp_us": 1961.42, "ratio": 0.8437445827778006, "time": "2026-12-21 11:30:52", "pressure": 2, "ref": "live"}
+{"cell": "dsa_o|shexp_down", "t": 1024, "ours_us": 3346.645833516959, "llamacpp_us": 3885.69, "ratio": 0.861274531297391, "time": "2026-12-21 11:31:11", "pressure": 2, "ref": "live"}
+{"cell": "latent_down", "t": 1, "ours_us": 5.159202753314125, "llamacpp_us": 9.21, "ratio": 0.5601740231611427, "time": "2026-12-21 11:31:24", "pressure": 2, "ref": "live"}
+{"cell": "latent_down", "t": 512, "ours_us": 329.0714292753754, "llamacpp_us": 349.3, "ratio": 0.9420882601642582, "time": "2026-12-21 11:31:37", "pressure": 2, "ref": "live"}
+{"cell": "latent_down", "t": 1024, "ours_us": 663.6250012282593, "llamacpp_us": 774.87, "ratio": 0.8564339840595961, "time": "2026-12-21 11:31:51", "pressure": 2, "ref": "live"}
+{"cell": "latent_up", "t": 1, "ours_us": 6.682086620465156, "llamacpp_us": 17.580000000000002, "ratio": 0.38009593973066863, "time": "2026-12-21 11:32:06", "pressure": 2, "ref": "live"}
+{"cell": "latent_up", "t": 512, "ours_us": 316.52976135124584, "llamacpp_us": 363.51, "ratio": 0.8707594326187611, "time": "2026-12-21 11:32:22", "pressure": 2, "ref": "live"}
+{"cell": "latent_up", "t": 1024, "ours_us": 697.5347217424617, "llamacpp_us": 774.4300000000001, "ratio": 0.9007072579089932, "time": "2026-12-21 11:32:39", "pressure": 2, "ref": "live"}
+{"cell": "idx_qb", "t": 1, "ours_us": 4.491715878675988, "llamacpp_us": 7.59, "ratio": 0.5917939234092211, "time": "2026-12-21 11:32:52", "pressure": 2, "ref": "live"}
+{"cell": "idx_qb", "t": 512, "ours_us": 214.1477270924952, "llamacpp_us": 256.86, "ratio": 0.8337138016526324, "time": "2026-12-21 11:33:06", "pressure": 2, "ref": "live"}
+{"cell": "idx_qb", "t": 1024, "ours_us": 474.47499964619055, "llamacpp_us": 551.99, "ratio": 0.8595717307309744, "time": "2026-12-21 11:33:19", "pressure": 2, "ref": "live"}
+{"cell": "dense_up+relu2c", "t": 1, "ours_us": 87.13709687600061, "llamacpp_us": 159.37, "ratio": 0.546759721879906, "time": "2026-12-21 11:33:48", "pressure": 2, "ref": "live"}
+{"cell": "dense_up+relu2c", "t": 512, "ours_us": 5431.083332950948, "llamacpp_us": 6037.42, "ratio": 0.8995702357879604, "time": "2026-12-21 11:34:22", "pressure": 2, "ref": "live"}
+{"cell": "dense_up+relu2c", "t": 1024, "ours_us": 14168.18749930826, "llamacpp_us": 13392.93, "ratio": 1.057885578384137, "time": "2026-12-21 11:35:00", "pressure": 2, "ref": "live"}
+{"cell": "dense_down", "t": 1, "ours_us": 110.81048397764174, "llamacpp_us": 178.8, "ratio": 0.6197454361165645, "time": "2026-12-21 11:35:13", "pressure": 2, "ref": "live"}
+{"cell": "dense_down", "t": 512, "ours_us": 5259.687502984889, "llamacpp_us": 6246.07, "ratio": 0.8420795000672245, "time": "2026-12-21 11:35:33", "pressure": 2, "ref": "live"}
+{"cell": "dense_down", "t": 1024, "ours_us": 11037.822914659046, "llamacpp_us": 13024.19, "ratio": 0.8474863246512102, "time": "2026-12-21 11:35:56", "pressure": 2, "ref": "live"}
+{"cell": "lm_head", "t": 1, "ours_us": 2900.937499362044, "llamacpp_us": 2723.99, "ratio": 1.0649589386752685, "time": "2026-12-21 11:36:17", "pressure": 2, "ref": "live"}
+{"cell": "emb", "t": 1, "ours_us": 5.601562861556886, "llamacpp_us": 9.12, "ratio": 0.6142064541180796, "time": "2026-12-21 11:36:37", "pressure": 2, "ref": "live"}
+{"cell": "emb", "t": 512, "ours_us": 17.296875284955604, "llamacpp_us": 24.24, "ratio": 0.7135674622506438, "time": "2026-12-21 11:36:57", "pressure": 1, "ref": "live"}
+{"cell": "emb", "t": 1024, "ours_us": 32.36197926526074, "llamacpp_us": 36.41, "ratio": 0.8888211827866176, "time": "2026-12-21 11:37:17", "pressure": 1, "ref": "live"}
+{"cell": "router", "t": 1, "ours_us": 35.10875001666136, "llamacpp_us": 47.629999999999995, "ratio": 0.7371142140806501, "time": "2026-12-21 11:37:54", "pressure": 0, "ref": "live"}
+{"cell": "router", "t": 512, "ours_us": 352.02083381591365, "llamacpp_us": 417.5000000000001, "ratio": 0.8431636738105713, "time": "2026-12-21 11:38:32", "pressure": 0, "ref": "live"}
+{"cell": "router", "t": 1024, "ours_us": 667.937500111293, "llamacpp_us": 778.34, "ratio": 0.8581564613296156, "time": "2026-12-21 11:39:14", "pressure": 0, "ref": "live"}
+{"cell": "experts", "t": 1, "ours_us": 151.08854131540284, "llamacpp_us": 277.0, "ratio": 0.5454459975285301, "time": "2026-12-21 11:40:16", "pressure": 0, "ref": "live"}
+{"cell": "experts", "t": 512, "ours_us": 9890.270834148396, "llamacpp_us": 14108.079999999998, "ratio": 0.7010359194269098, "time": "2026-12-21 11:41:17", "pressure": 0, "ref": "live"}
+{"cell": "experts", "t": 1024, "ours_us": 19139.937499858206, "llamacpp_us": 27931.32, "ratio": 0.685250016821912, "time": "2026-12-21 11:42:20", "pressure": 0, "ref": "live"}
+{"cell": "gdp_qkv|ba|gate", "t": 1024, "ours_us": 13963.374998638756, "llamacpp_us": 16931.780000000002, "ratio": 0.8246844099461931, "time": "2026-12-21 11:44:08", "pressure": 0, "ref": "live"}
+{"cell": "gdp_out", "t": 1, "ours_us": 8.31348424837888, "llamacpp_us": 19.65, "ratio": 0.4230780787979074, "time": "2026-12-21 11:44:22", "pressure": 0, "ref": "live"}
+{"cell": "gdp_out", "t": 512, "ours_us": 606.3333324467143, "llamacpp_us": 699.53, "ratio": 0.8667724507122129, "time": "2026-12-21 11:44:36", "pressure": 0, "ref": "live"}
+{"cell": "gdp_out", "t": 1024, "ours_us": 1169.5624998537824, "llamacpp_us": 1361.84, "ratio": 0.858810506266362, "time": "2026-12-21 11:44:51", "pressure": 0, "ref": "live"}
+{"cell": "dsa_q|k|v|idx_k", "t": 1, "ours_us": 23.60924794097295, "llamacpp_us": 53.99, "ratio": 0.4372892746985173, "time": "2026-12-21 11:45:10", "pressure": 1, "ref": "live"}
+{"cell": "dsa_q|k|v|idx_k", "t": 512, "ours_us": 1619.958333321847, "llamacpp_us": 2092.3, "ratio": 0.7742476381598465, "time": "2026-12-21 11:46:35", "pressure": 0, "ref": "live"}
+{"cell": "dsa_q|k|v|idx_k", "t": 1024, "ours_us": 3547.4791657179594, "llamacpp_us": 4254.59, "ratio": 0.833800475655224, "time": "2026-12-21 11:47:01", "pressure": 0, "ref": "live"}
+{"cell": "shexp_up+relu2c", "t": 1, "ours_us": 17.34780694517356, "llamacpp_us": 50.64, "ratio": 0.3425712271953704, "time": "2026-12-21 11:47:29", "pressure": 0, "ref": "live"}
+{"cell": "shexp_up+relu2c", "t": 512, "ours_us": 1599.6562487998744, "llamacpp_us": 1976.7699999999998, "ratio": 0.8092272994834374, "time": "2026-12-21 11:48:00", "pressure": 1, "ref": "live"}
+{"cell": "shexp_up+relu2c", "t": 1024, "ours_us": 3028.937499038875, "llamacpp_us": 3773.91, "ratio": 0.8025992933161827, "time": "2026-12-21 11:49:19", "pressure": 0, "ref": "live"}
+{"cell": "dsa_o|shexp_down", "t": 1, "ours_us": 21.73223681319015, "llamacpp_us": 37.32, "ratio": 0.582321458016885, "time": "2026-12-21 11:49:32", "pressure": 0, "ref": "live"}
+{"cell": "dsa_o|shexp_down", "t": 512, "ours_us": 1586.5416662563803, "llamacpp_us": 1854.82, "ratio": 0.8553615263240532, "time": "2026-12-21 11:49:48", "pressure": 0, "ref": "live"}
+{"cell": "dsa_o|shexp_down", "t": 1024, "ours_us": 3185.552084687515, "llamacpp_us": 3711.16, "ratio": 0.8583709903877804, "time": "2026-12-21 11:50:07", "pressure": 1, "ref": "live"}
+{"cell": "latent_down", "t": 1, "ours_us": 5.13229987139018, "llamacpp_us": 8.63, "ratio": 0.5947045042167068, "time": "2026-12-21 11:51:20", "pressure": 0, "ref": "live"}
+{"cell": "latent_down", "t": 512, "ours_us": 313.708333123941, "llamacpp_us": 339.43, "ratio": 0.9242209973306454, "time": "2026-12-21 11:51:33", "pressure": 0, "ref": "live"}
+{"cell": "latent_down", "t": 1024, "ours_us": 622.2222218639217, "llamacpp_us": 703.34, "ratio": 0.8846677593538285, "time": "2026-12-21 11:51:46", "pressure": 0, "ref": "live"}
+{"cell": "latent_up", "t": 1, "ours_us": 6.666748694134565, "llamacpp_us": 17.509999999999998, "ratio": 0.380739502806086, "time": "2026-12-21 11:52:02", "pressure": 0, "ref": "live"}
+{"cell": "latent_up", "t": 512, "ours_us": 316.422618717687, "llamacpp_us": 365.59, "ratio": 0.8655122369804618, "time": "2026-12-21 11:52:18", "pressure": 0, "ref": "live"}
+{"cell": "latent_up", "t": 1024, "ours_us": 600.1944445112409, "llamacpp_us": 733.42, "ratio": 0.8183502556669315, "time": "2026-12-21 11:52:34", "pressure": 0, "ref": "live"}
+{"cell": "idx_qb", "t": 1, "ours_us": 4.478893263783096, "llamacpp_us": 7.62, "ratio": 0.5877812682130047, "time": "2026-12-21 11:52:47", "pressure": 0, "ref": "live"}
+{"cell": "idx_qb", "t": 512, "ours_us": 224.44886351215905, "llamacpp_us": 257.46, "ratio": 0.8717814942599202, "time": "2026-12-21 11:53:02", "pressure": 1, "ref": "live"}
+{"cell": "idx_qb", "t": 1024, "ours_us": 420.3500007861294, "llamacpp_us": 483.53, "ratio": 0.869335927007899, "time": "2026-12-21 11:54:15", "pressure": 0, "ref": "live"}
+{"cell": "dense_up+relu2c", "t": 1, "ours_us": 86.84408596544077, "llamacpp_us": 159.41, "ratio": 0.5447844298691473, "time": "2026-12-21 11:54:44", "pressure": 0, "ref": "live"}
+{"cell": "dense_up+relu2c", "t": 512, "ours_us": 4605.604164680699, "llamacpp_us": 5830.429999999999, "ratio": 0.7899252996229608, "time": "2026-12-21 11:55:17", "pressure": 0, "ref": "live"}
+{"cell": "dense_up+relu2c", "t": 1024, "ours_us": 9467.072915867902, "llamacpp_us": 12183.739999999998, "ratio": 0.7770251922536022, "time": "2026-12-21 11:55:54", "pressure": 1, "ref": "live"}
+{"cell": "dense_down", "t": 1, "ours_us": 100.5645160236576, "llamacpp_us": 108.08, "ratio": 0.9304636937792155, "time": "2026-12-21 11:57:23", "pressure": 0, "ref": "live"}
+{"cell": "dense_down", "t": 512, "ours_us": 4662.875000576605, "llamacpp_us": 5695.79, "ratio": 0.8186528998745749, "time": "2026-12-21 11:57:41", "pressure": 0, "ref": "live"}
+{"cell": "dense_down", "t": 1024, "ours_us": 9984.166666981764, "llamacpp_us": 11937.08, "ratio": 0.8363994098206399, "time": "2026-12-21 11:58:03", "pressure": 0, "ref": "live"}
+{"cell": "lm_head", "t": 1, "ours_us": 3142.989580737776, "llamacpp_us": 2476.85, "ratio": 1.2689462747997562, "time": "2026-12-21 11:58:24", "pressure": 0, "ref": "live"}
+{"cell": "emb", "t": 1, "ours_us": 5.610676907963352, "llamacpp_us": 9.09, "ratio": 0.6172361834943182, "time": "2026-12-21 11:58:44", "pressure": 0, "ref": "live"}
+{"cell": "emb", "t": 512, "ours_us": 17.25520814943593, "llamacpp_us": 24.23, "ratio": 0.7121423090976446, "time": "2026-12-21 11:59:04", "pressure": 1, "ref": "live"}
+{"cell": "emb", "t": 1024, "ours_us": 29.971354251756566, "llamacpp_us": 35.96, "ratio": 0.8334636888697599, "time": "2026-12-21 11:59:54", "pressure": 0, "ref": "live"}
+{"cell": "gdp_conv", "t": 1, "ours_us": 2.706807658750672, "llamacpp_us": 56.78000000000001, "ratio": 0.04767185027739824, "time": "2026-12-21 12:00:17", "pressure": 0, "ref": "live"}
+{"cell": "gdp_conv", "t": 512, "ours_us": 338.6185897397809, "llamacpp_us": 886.86, "ratio": 0.3818174116994575, "time": "2026-12-21 12:00:24", "pressure": 0}
+{"cell": "gdp_conv", "t": 1024, "ours_us": 749.2341548999653, "llamacpp_us": 1907.97, "ratio": 0.39268654900232464, "time": "2026-12-21 12:00:33", "pressure": 0}
+{"cell": "gdp_rec", "t": 1, "ours_us": 8.401330073169927, "llamacpp_us": 94.56, "ratio": 0.08884655322726234, "time": "2026-12-21 12:01:25", "pressure": 0, "ref": "live"}
+{"cell": "gdp_rec", "t": 512, "ours_us": 1242.937501956476, "llamacpp_us": 4033.2299999999996, "ratio": 0.30817421817165797, "time": "2026-12-21 12:02:20", "pressure": 0, "ref": "live"}
+{"cell": "gdp_rec", "t": 1024, "ours_us": 2553.500000431086, "llamacpp_us": 8139.280000000001, "ratio": 0.3137255384298225, "time": "2026-12-21 12:03:15", "pressure": 1, "ref": "live"}
+{"cell": "gated_norm", "t": 1, "ours_us": 2.2116699227581194, "llamacpp_us": 8.78, "ratio": 0.2518986244599225, "time": "2026-12-21 12:04:50", "pressure": 0, "ref": "live"}
+{"cell": "gated_norm", "t": 512, "ours_us": 14.450193160858825, "llamacpp_us": 69.94, "ratio": 0.20660842380410102, "time": "2026-12-21 12:05:12", "pressure": 0, "ref": "live"}
+{"cell": "gated_norm", "t": 1024, "ours_us": 25.347794144181535, "llamacpp_us": 115.16, "ratio": 0.2201093621412082, "time": "2026-12-21 12:05:34", "pressure": 0, "ref": "live"}
+{"cell": "hc_read", "t": 1, "ours_us": 7.572753908391405, "llamacpp_us": 8.52, "ratio": 0.8888208812665969, "time": "2026-12-21 12:05:53", "pressure": 0, "ref": "live"}
+{"cell": "hc_read", "t": 512, "ours_us": 43.34432579622015, "llamacpp_us": 130.64, "ratio": 0.33178449017314876, "time": "2026-12-21 12:06:12", "pressure": 0, "ref": "live"}
+{"cell": "hc_read", "t": 1024, "ours_us": 129.5955996717235, "llamacpp_us": 282.33, "ratio": 0.459021711018041, "time": "2026-12-21 12:06:32", "pressure": 0, "ref": "live"}
+{"cell": "hc_write", "t": 1, "ours_us": 5.4752617299376505, "llamacpp_us": 16.240000000000002, "ratio": 0.3371466582473922, "time": "2026-12-21 12:06:51", "pressure": 0, "ref": "live"}
+{"cell": "hc_write", "t": 512, "ours_us": 60.75925926712376, "llamacpp_us": 4181.01, "ratio": 0.014532196590566336, "time": "2026-12-21 12:07:15", "pressure": 0, "ref": "live"}
+{"cell": "hc_write", "t": 1024, "ours_us": 220.83506953802296, "llamacpp_us": 8386.24, "ratio": 0.02633302523395741, "time": "2026-12-21 12:07:40", "pressure": 1, "ref": "live"}
+{"cell": "dsa_attn", "t": 1, "ours_us": 51.044849492932876, "llamacpp_us": 61.72, "ratio": 0.8270390390948295, "time": "2026-12-21 12:08:54", "pressure": 0, "ref": "live"}
+{"cell": "dsa_attn", "t": 512, "ours_us": 5230.4270830063615, "llamacpp_us": 7933.32, "ratio": 0.6592986395363305, "time": "2026-12-21 12:09:36", "pressure": 0, "ref": "live"}
+{"cell": "dsa_attn", "t": 1024, "ours_us": 10764.916667540092, "llamacpp_us": 16052.41, "ratio": 0.6706106227999467, "time": "2026-12-21 12:10:21", "pressure": 1, "ref": "live"}
+{"cell": "lm_head", "t": 1, "ours_us": 2144.468751794193, "llamacpp_us": 2238.94, "ratio": 0.9578053685200107, "time": "2026-12-21 12:21:39", "pressure": 0, "ref": "live"}

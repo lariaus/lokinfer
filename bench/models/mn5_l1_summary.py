@@ -6,7 +6,7 @@ The one L1 number: per cell, ratio = our time / the fastest reference's time (th
 our / MLX where both exist). The user's goals (2026-12-21), in order: #1 beat every cell (ratio < 1), #2 every cell at
 least 5 % faster (<= 0.95), #3 every cell at least 10 % faster (<= 0.90). Prints the three counts and every cell
 that misses #3. Reads the latest
-non-excluded row per (cell, T) of perf/l1/mn5-mac-l1.jsonl (llama.cpp) and perf/l1/mn5-mac-l1-mlx.jsonl (MLX); the
+non-excluded row at nominal thermal pressure per (cell, T) of perf/l1/mn5-mac-l1.jsonl (llama.cpp) and perf/l1/mn5-mac-l1-mlx.jsonl (MLX); the
 record files also keep retired cells (kernels the graph no longer runs, e.g. before the packed projections), so the
 cell set is CURRENT below, kept in step with bench/models/mn5_l1.py cells().
 """
@@ -30,7 +30,7 @@ def latest(path: Path) -> dict:
     for line in path.read_text().splitlines():
         if line.strip():
             r = json.loads(line)
-            if not r.get("excluded"):
+            if not r.get("excluded") and not r.get("pressure"):  # rows timed under thermal pressure: not comparable
                 d[(r["cell"], r["t"])] = r["ratio"]
     return d
 

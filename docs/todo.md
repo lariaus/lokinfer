@@ -442,6 +442,10 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       calls want split K; idx_qb 1024 reads 0.877 in-process (recorded 0.917 late in a hot run).
       Search online first: 64x32-class tile efficiency on Apple GPUs (llama.cpp kernel_mul_mm 32-token tiles, MLX
       qmm BM 32); split-K partials without a shared buffer.
+      12:37: LIVE_REF=1 (reference re-timed next to ours, equal ~1 s windows, nominal thermal pressure only): #1 64,
+      #2 63, #3 61 / 64. Misses: lm_head T1 0.958 (at the 400 GB/s DRAM limit; a packed format = user decision, open),
+      dense_down T1 0.930, latent_down 512 0.924 (all llama.cpp). Next: dense_down T1, then latent_down 512 (user order).
+      Search online first: llama.cpp kernel_mul_mv_q8_0 at K 12288 (decode down projection), MLX qmv for Q8.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.
 - [ ] MN5.15 L3: full model out of core vs llama.cpp MoE cache (same file, same cache budget) (step 13)

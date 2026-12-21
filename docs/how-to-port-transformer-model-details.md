@@ -142,6 +142,12 @@ any context reset or summary (a summary keeps the "what", never the "how"):
      vs 1398 max), so separate processes disagree by up to 10 % depending on what ran first. For A / B decisions race
      the arms in one process, interleaved in short blocks (bench/models/mn5_l1.py ARMS, ab_gpu_time ARMS); record in
      the same thermal regime as the reference was measured (test-backend-ops: ~1 s per op back to back, ~1330 MHz).
+     Better still, never record against a stored reference column: a full sequential record (heavy cells first) read
+     ours 10-16 % slower than in isolation (gdp_out 512 619 vs 533 us) while the stored llama.cpp numbers were
+     themselves off in both directions when re-timed (latent_down 512 337.9 -> 344.6, gdp_out 512 692 -> 656 us).
+     Re-time the reference next to ours: bench/models/mn5_l1.py LIVE_REF=1 runs test-backend-ops perf on only the
+     cell's exported ops (their lines of the ops file) and alternates it with ours LIVE_ROUNDS times (medians); the
+     MLX harness already interleaves both sides in one process.
 
    - Iterate fast on the last losers (user, 2026-12-11 iPhone L1: "go faster", "fix forward"):
      - Specialize, never regress (user, 2026-12-11): a change applies ONLY to the shapes where it is faster. If it

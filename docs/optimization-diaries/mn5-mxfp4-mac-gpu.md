@@ -656,3 +656,14 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
 - Lost (11:10-11:15): A fragments straight from device memory on the 64x32 tile (the staging-free GEMM advice is for
   the newer tensor path; here each lane's half2 loads stride K * 2 bytes = 6 KB between rows): latent_down 512 +21..27
   % on both harnesses, both orders. Threadgroup staging of the activations stays on this GPU.
+- Measurement (11:15-11:43): the llama.cpp column was a one-time export, and the M2 Max clock sags under sustained
+  load, so where a cell sat in a run moved its ratio by up to ~15 % (full sequential record: gdp_out 512 ours 619 us vs
+  533 in isolation; latent_down 512 0.929 -> 0.973). The stored reference was itself off both ways when re-timed
+  (latent_down 512 337.9 -> 344.6 us, gdp_out 512 692 -> 656). New: LIVE_REF=1 re-times the cell's own exported ops
+  with test-backend-ops right next to ours, alternating (medians of 3), and every row waits for nominal thermal
+  pressure (pressure-2 rows read lm_head 1.065, dense_up 1024 1.058 even live); the summary counts nominal rows only.
+- lm_head T1 (12:00-12:37): a live row read 1.269. Cause: the GPU clock cap after ~3 s of continuous load (ours 977 MHz
+  busy vs llama.cpp 1389 MHz in its ~1 s window); equal windows give ours 2144.5 vs 2238.9 us = 0.958, ~399 GB/s of 855
+  MB (the M2 Max's 400 GB/s). Other GEMV shapes (R rows per threadgroup, llama.cpp's 4 simdgroups x 2 rows layout
+  included) all read 2150-2230 us at full clock. Below 0.95 needs fewer bytes read (a packed weight format): a user
+  decision, open.

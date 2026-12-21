@@ -23,6 +23,7 @@ import json
 import os
 import re
 import statistics
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -56,12 +57,64 @@ def _load_ref():
 
 
 REF = None
+# LIVE_REF=1 (2026-12-21): the llama.cpp column re-timed next to ours instead of read from the one-time export. Under
+# sustained load the M2 Max GPU clock sags (the same call read 585 -> 639 us within one process), so a stored
+# reference and a late-in-run measurement of ours are not taken at the same clock. Per cell and T: test-backend-ops perf
+# on only that cell's ops (their lines of ops-ub{T}.txt), alternating with ours LIVE_ROUNDS times; medians of each.
+LIVE = os.environ.get("LIVE_REF", "0") == "1"
+LIVE_ROUNDS = int(os.environ.get("LIVE_ROUNDS", "3"))
+HITS = None  # LIVE: the reference rows a cell's theirs(t) used
+
+
+def _ops_lines(ub: int) -> list[tuple[str, list[int], str]]:
+    """(node name, ne[0:4], line) of every exported op of ops-ub{ub}.txt"""
+    out = []
+    for ln in (L1 / f"ops-ub{ub}.txt").read_text().splitlines():
+        f = ln.split()
+        i = len(f)
+        while i > 0 and not f[i - 1].lstrip("-").isdigit():  # the node name may hold spaces ("x (view)")
+            i -= 1
+        if i > 6:
+            out.append((" ".join(f[i:]), [int(v) for v in f[2:6]], ln))
+    return out
+
+
+def _live_ref(rows: list[dict], t: int) -> list[dict]:
+    """re-time the exported ops behind rows (llama.cpp test-backend-ops perf on just their lines); fresh rows"""
+    import subprocess
+    import tempfile
+    from bench.models.mn5_l1_llamacpp import BIN, parse
+    lines, used, seen = [], set(), set()
+    for r in rows:
+        if (r["name"], tuple(r["ne"])) in seen:  # T = 1 rows exist in both exports
+            continue
+        seen.add((r["name"], tuple(r["ne"])))
+        ub = 512 if t in (1, 512) else 1024
+        for i, (nm, ne, ln) in enumerate(_ops_lines(ub)):
+            if (nm == r["name"] or nm.startswith(r["name"] + " ")) and ne == r["ne"][:4] and (ub, i) not in used:
+                used.add((ub, i))
+                lines.append(ln)
+                break
+        else:
+            raise KeyError(f"no exported line for {r['name']} {r['ne']}")
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
+        f.write("\n".join(lines) + "\n")
+    out = subprocess.run([str(BIN / "test-backend-ops"), "perf", "-b", "MTL0", "--test-file", f.name],
+                         capture_output=True, text=True, check=True).stdout
+    os.unlink(f.name)
+    fresh = []
+    for r in parse(out):
+        ne = [int(v) for v in re.search(r"ne=\[([^\]]*)\]", r["params"]).group(1).split(",")]
+        fresh.append({**r, "ne": ne, "src": re.search(r"sources=(.*)", r["params"]).group(1)})
+    return fresh
 
 
 def ref_us(op: str, t: int, pred, count: float = 1.0, need: bool = True) -> float:
     """Time of the llama.cpp op `op` at T rows matching pred(ne, src, name) (the first match; T = 1 rows exist in both
     files) times count."""
     hits = [r for r in REF if r["op"] == op and pred(r["ne"], r["src"], r["name"], t)]
+    if HITS is not None:
+        HITS.extend(h for h in hits if h not in HITS)
     if not hits:
         if need:
             raise KeyError(f"no llama.cpp {op} at T={t}")
@@ -95,6 +148,11 @@ def q80(n, k):
 
 
 WARM_S, MEASURE_S = 1.0, 2.0
+# LIVE_REF: the same load window as test-backend-ops (~1 s per op). The M2 Max caps the GPU clock after ~3 s of
+# continuous heavy load (1390 -> ~1000 MHz; lm_head 2150 -> 3100-3500 us, llama.cpp 2264 -> 2576 on its 4th back to
+# back run), so a 3 s window for ours against ~1 s for the reference measured the clock cap, not the kernel.
+if os.environ.get("LIVE_REF", "0") == "1":
+    WARM_S, MEASURE_S = 0.3, 0.8
 # ARMS (env, JSON list of option dicts): race those option sets in one process, interleaved (A / B only, never recorded)
 ARMS = json.loads(os.environ.get("ARMS", "[]"))
 
@@ -433,7 +491,7 @@ def cells():
 
 
 def main():
-    global REF
+    global REF, HITS
     ap = argparse.ArgumentParser()
     ap.add_argument("--cells", default="")
     ap.add_argument("--t", default="1,512,1024")
@@ -454,19 +512,41 @@ def main():
             except KeyError as e:
                 print(f"{name:<18}{t:>6}  reference missing: {e}", flush=True)
                 continue
-            o_us = ours(t)
+            if not ARMS and pressure_level() > 0:  # cool down first: rows under thermal pressure are not comparable
+                print(f"  ({name} T {t}: waiting for nominal thermal pressure)", flush=True)
+                while pressure_level() > 0:
+                    time.sleep(15)
+            if LIVE and not ARMS:  # alternate a fresh llama.cpp timing of this cell's ops with ours
+                HITS = []
+                theirs(t)
+                hits, HITS, keep = HITS, None, REF
+                ro, rt = [], []
+                try:
+                    for _ in range(LIVE_ROUNDS):
+                        REF = _live_ref(hits, t)
+                        rt.append(theirs(t))
+                        REF = keep
+                        ro.append(ours(t))
+                    o_us, r_us = statistics.median(ro), statistics.median(rt)
+                    live = True
+                except (KeyError, ValueError, subprocess.CalledProcessError) as e:  # an op the export can't re-time
+                    REF = keep
+                    print(f"  ({name} T {t}: stored reference: {e})", flush=True)
+                    r_us, o_us, live = theirs(t), ours(t), False
+            else:
+                o_us, live = ours(t), False
             if ARMS:
                 print(f"{name:<18}{t:>6}  " + "  ".join(f"{u:.1f} ({u / r_us:.3f})" for u in o_us) +
                       f"  ref {r_us:.1f}", flush=True)
                 continue
             pl = pressure_level()  # 12-21: rows at moderate pressure (GPU ~1000 MHz busy) read 1.3-1.4x slow
-            flag = "" if pl == 0 else f"  (thermal pressure {pl}: not comparable to the nominal-state reference)"
+            flag = "" if pl == 0 else f"  (thermal pressure {pl} at the end: not comparable, not counted)"
             print(f"{name:<18}{t:>6}{o_us:>11.1f}{r_us:>14.1f}{o_us / r_us:>8.3f}{flag}", flush=True)
             if a.out:
                 with open(a.out, "a") as f:
                     f.write(json.dumps({"cell": name, "t": t, "ours_us": o_us, "llamacpp_us": r_us,
                                         "ratio": o_us / r_us, "time": time.strftime("%F %T"),
-                                        "pressure": pl}) + "\n")
+                                        "pressure": pl, **({"ref": "live"} if live else {})}) + "\n")
 
 
 if __name__ == "__main__":
