@@ -508,3 +508,21 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
 - 08:32 swizzled 64x64 pt tiles (f16.q80_pt_swz 1-3, built and raced on gdp_qkv 512, dsa 1024, shexp_up 1024, both
   orders): no effect (first arm of each order identical: 6335 / 6332, 3276 / 3274, 2904 / 2903 us); the weights fit the
   48 MB system cache. Deleted. The arms after the second drifted on both engines (MLX more): see the details doc.
+
+### 12-21 08:37 - B path ceiling (ablation) and shuffle-paired staging
+- Ablation (throwaway, not committed): lk_q80_pt_loop staged the weights at the first K step only and skipped every later
+  weight load / dequant / threadgroup store (wrong results, timing only). shexp_up 1024 2904 -> 2699 us (0.925 -> 0.860
+  vs MLX), gdp_qkv 512 6335 -> 5896 (0.910 -> 0.848), dsa 1024 3276 -> 3042 (0.915 -> 0.850): the whole weight path
+  costs ~7 %; any loader redesign wins a fraction of that. Register-direct B (1 x 4 layout) keeps the dequant and
+  doubles the A fragment loads per simdgroup (64 rows each), so it saves ~0 issue slots net: not built.
+- Next try (int4 KV-cache paper arXiv 2605.05699 pairs neighbours with a shuffle-xor before storing): lanes l and l ^ 2
+  hold weight rows n, n + 1 for the same 16 K; one simd_shuffle_xor per 4 K swaps the halves each lane does not keep, so
+  the even-row lane writes the (n, n + 1) pairs of the even K and the odd-row lane those of the odd K as 8 32-bit stores
+  (was 16 16-bit); unlike pt2 no second device load or scale. Variants lk_q80_gemm_pt_64x64_shf (f16.q80_pt 2) and
+  lk_q80_gemm_skpt_64x64_shf (f16.q80_sk_pf 3).
+- Raced (2 arms, first order complete, second order started): shuffle-paired staging LOST +3..+3.5 % by our own times
+  (gdp_qkv 512 6334 -> 6548 / 6814 us, dsa 1024 3276 -> 3385, shexp_up 1024 2904 -> 3000, shexp_up 512 1469 -> 1517;
+  gdp_out 1024 runs the hybrid, unchanged). The shuffle + selects cost more than the 8 saved 16-bit stores: with pt2
+  (paired stores via a second load) this is the second proof that the threadgroup stores are not the binding part of
+  the ~7 % weight path; the dequant arithmetic is. Deleted. Swizzle + shuffle = 2 local tries since the hybrid ->
+  research pass before the next one.

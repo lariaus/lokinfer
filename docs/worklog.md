@@ -3379,3 +3379,5 @@ Night (phone back, autonomous):
 - 08:07-08:28 hybrid DP + split-K rebuilt as lk_q80_gemm_hy_64x64 (f16.q80_hy) + tests (plain / res / relu2c vs float64, 1600 passed); wide tune + 2-arm confirmations: kept gdp_out 512 5:3 (-3.3 %), 1024 12:2 (-0.9 %); recorded 0.913 / 0.920. L1 #1 64, #2 62, #3 51 (gdp_out 512's old 0.857 row was an MLX outlier).
 - 08:27-08:31 all 20 prefill MLX cells re-recorded in one pass on current code (uniform baseline): #3 still 51 (dense_up 512 passes now, gdp_qkv 512 0.911 newly misses).
 - 08:31-08:37 pt tile swizzle option built + raced: no effect, deleted; ARMS drift lesson (later arms flatter ours) -> details doc.
+- 08:37-08:41 B-free ablation (throwaway: weights staged at the first K step only, no later B loads / dequant / stores) on pt cells: shexp_up 1024 2904 -> 2699 us, gdp_qkv 512 6335 -> 5896, dsa 1024 3276 -> 3042 (-7 %): the whole B path's ceiling. Reverted, rebuilt clean.
+- 08:41-08:50 shuffle-paired weight staging (f16.q80_pt 2 / f16.q80_sk_pf 3: lanes l, l ^ 2 swap halves with simd_shuffle_xor -> 8 packed 32-bit stores instead of 16 16-bit); q80 tests 1538 passed; raced: +3..3.5 % slower on every pt cell, deleted.
