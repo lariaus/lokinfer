@@ -3449,3 +3449,7 @@ Night (phone back, autonomous):
 - 2026-12-21 19:19 MN5 L3.10 started (user: beat llama.cpp at every stage). Stage 1 SSD reader: ours 3-10 % faster on 1-12 expert batches (scratch C bench, both patterns). Stage 2 (SSD reads / decode token) next.
 - 2026-12-21 19:32 MN5 L3.10 stage 2: SSD reads/decode token llama.cpp 46.3 vs ours 66.6 (prefetch on) / 46.7 (off): cache ties, our speculative prefetch is the loser (+20 SSD reads/token, half wasted).
 - 2026-12-21 19:44 MN5 L3.10 stages 3-5 traced (ours wins GPU busy 39 vs 53 ms/token and idle 33 vs 60); pf_stage ring measured worse (off); pf_ssd_min sweep running. S5 server done (12/12), S6 Gemma 26B started.
+- 2026-12-21 20:06 MN5 L3.10: pf_ssd_min A/B (bytes vs latency trade, off); per-block prediction probe: block 0 never predicted, rank precision 0.96->0.34, wrong prefetches finish before begin(); commit f46b1a6.
+- 2026-12-21 20:08 disk 12 -> 26 GB free: pruned raw .trace bundles + big exported XML of the L1 gpu-counter traces (summaries kept, prof-runs is gitignored); MN5 L3.10 block-0 locality probe: block 0 = 3.8 exposed SSD misses / token.
+- 2026-12-21 20:26 MN5 L3.10: docs/big-models.md gets SSD-path levers, stage table vs llama.cpp, parked smaller-format research, llama.cpp MoE-cache feature check (cpu-share), overfitting rule (~10 min).
+- 2026-12-21 20:38 MN5 L3.10: pf_first top-k A/B = tie (k2 68.1 vs 69.1 avg, noise ~2 ms), off; llama.cpp worker knob moe_cache_cpu_share + stage_compare --lkw; cpu-share A/B launched (~12 min).

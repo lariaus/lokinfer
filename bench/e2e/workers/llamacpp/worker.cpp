@@ -228,6 +228,9 @@ static json do_load(Engine & e, const json & q, const json & config, const std::
     if (knobs.contains("moe_cache_mib")) {  // --moe-cache-mib
         cp.moe_cache_size = (size_t) knobs.at("moe_cache_mib").get<int64_t>() * 1024 * 1024;
     }
+    if (knobs.contains("moe_cache_cpu_share")) {  // --moe-cache-cpu-share: share of the misses computed on the CPU
+        cp.moe_cache_cpu_share = knobs.at("moe_cache_cpu_share").get<float>();
+    }
     cp.type_k  = GGML_TYPE_F16;
     cp.type_v  = GGML_TYPE_F16;
     cp.no_perf = true;

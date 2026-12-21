@@ -581,6 +581,40 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             in the host level) come on top: the waste itself, not pollution, is the cost (and the ring copies host hits
             instead of moving them). 19:44 next: pf_ssd_min (SSD prefetch only for a predicted weight share >= tau, host
             prefetches always) sweep 0.05 / 0.08 / 0.12 running.
+            pf_ssd_min A/B (answer-long, 2 rounds alternated): none 66.6 SSD reads / token, TPOT 67.7 / 69.9 ms; 0.08:
+            55.8, 69.0 / 70.8; 0.12: 46.7 (= llama.cpp), 75.6. => bytes trade against latency (off by default).
+            Per-block probe (400 decode tokens): MoE block 0 (layer 3) is NEVER predicted (recall 0: nothing runs
+            before it); recall per block 0.41 (blk 2) .. 0.82 (blk 24), ~0.65 overall; precision by prediction rank
+            0.96 0.90 0.83 0.75 0.69 0.61 0.55 0.49 0.43 0.34; the weight share separates right / wrong poorly (>= 0.08
+            keeps 83 % of right, 56 % of wrong). At begin() the wrong prefetches are 45.5 done / 8.4 running / 0.7
+            queued per token: cancelling saves nothing; they use idle SSD time (cost = bytes / energy, not latency).
+            STAGE VERDICT so far: exposed read wait ours (GPU idle ~33 vs ~60 ms / token), SSD bytes theirs (x1.44,
+            spent on speculation). To win bytes too: precision. 20:06 next: (a) predict MoE block 0 from layer 0's input
+            (split the start graph: ~3 layers of lead), (b) shallow blocks 0-2 (recall 0.41-0.66): Fate's
+            shallow-favoring cache, (c) per-block / per-rank SSD gating from measured precision. Research first.
+            20:07 locality / residency probe (400 decode tokens, per block at begin(), after prefetch): block 0 has
+            3.6 / 10 experts in the GPU pool, 2.5 in the host level, 3.8 SSD misses, ALL exposed (never predicted);
+            overlap with the previous token 0.08 (last 4 tokens 0.20): the most token-specific layer. Blocks 1-2:
+            6.2-6.7 / 1.4-1.8 / 1.9-2.0, overlap 0.06-0.07. Blocks 3-27: 7.7-9.4 in GPU, 0.3-1.3 misses, overlap
+            0.10-0.49. => block 0 = ~2-3 ms / token of pure exposed wait. Options: (a) predict it from layer 0's input
+            (~3 layers of lead), (b) dedicated residency for block 0 (512 experts = 1.7 GB).
+            Research (agent): Fate pins shallow layers (Qwen1.5-MoE: L = 3 of 24) and splits the rest evenly, ARC
+            inside a layer; PreScope / DAOP skip predicting the first blocks; Mixtral Table 5: layer 0 consecutive-
+            token reuse "close to random"; a pre-attention MLP predictor reaches 93-97 % on the first layer
+            (2511.10676); AdapMoE allocates cache per layer by DP (+2.6 %). 20:10 pin_moe option (every expert of the
+            first N MoE blocks in pool slots of its own, loaded once; off by default): A/B pin 1 vs default running.
+            pin_moe 1 vs default (answer-long, 2 rounds alternated): TTFT 4191 / 4173 vs 4532 / 4982 ms (-8..-16 %),
+            TPOT 69.4 / 74.3 vs 67.6 / 67.8 ms (+3..+10 %); SSD reads 72.3 vs 66.6, host copies 98.7 vs 80.3 / token:
+            the 512 pinned slots (35 % of the GPU pool) cost the other 27 blocks more than block 0's exposed wait.
+            Off. 20:16 pf_first (decode: a small "embed" graph predicts block 0 from the embedding stream, its experts
+            load while layers 0-2 run; one more submit / token): all 10 guesses TPOT 72.4 / 71.9 vs 70.6, SSD 69.8 vs
+            66.6 (worse: ranks 5-10 mostly wrong). 20:20 pf_first k = top-k only (k 4 / 2 vs default, 2 rounds): TPOT 71.7 / 68.8 (k 4), 68.1 / 68.1 (k 2) vs 70.0 / 68.2; SSD 67.3 / 66.8 vs 66.6; same ids. A tie within noise: block 0's exposed wait is ~2-3 ms / token and top-2 recovers part of it while the extra embed submit costs ~0.5 ms; off (would need held-out scenarios anyway).
+            20:26 docs/big-models.md: SSD path levers, stage table, smaller-format research (parked, user: maybe later),
+            what llama.cpp's MoE cache does (none of the 4 formats; no prediction; has --moe-cache-cpu-share, default 0
+            = misses computed on the CPU instead of uploaded), overfitting rule for knobs (check held-out scenarios).
+            20:38 reference run with --moe-cache-cpu-share 0.25 vs 0 (worker knob moe_cache_cpu_share, stage_compare --lkw): running.
+            TODO (was): reference run with --moe-cache-cpu-share 0.1-0.3 (is llama.cpp at its best?); held-out check of any
+            knob before it becomes a default.
 - [ ] MN5.21 doc sweep + full normal suite (step 16)
       Search online first: docs/how-to-port-model-details.md step 16 checklist.
 

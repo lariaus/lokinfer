@@ -54,7 +54,7 @@ class ExpertCache:
     """GPU slot pool + LRU map (MoE block index, expert) -> slot, filled by preads from experts.bin."""
 
     def __init__(self, n_slots: int, n_host: int = 0, cold_prefill: bool = True, pf_cold: bool = True,
-                 host_lock: bool = False, pf_stage: int = 0, pf_ssd_min: float = 0.0):
+                 host_lock: bool = False, pf_stage: int = 0, pf_ssd_min: float = 0.0, pin_moe: int = 0):
         """n_slots GPU slots; n_host host-RAM slots: an exclusive second level (evicted GPU slots are copied there,
         hits are copied back instead of read from the SSD). cold_prefill (MN5 L3.6): experts loaded for a prefill (a
         begin() of > 1 row, and the prefetches it queues) go to the LRU end once their block is done, and prefill hits are
@@ -104,6 +104,19 @@ class ExpertCache:
         # an SSD read ~0.6 ms); 0 = every predicted expert
         self.pf_ssd_min = pf_ssd_min
         self.pf_skipped = 0
+        # pin_moe (MN5 L3.10): every expert of the first N MoE blocks stays in pool slots of its own (loaded once, never
+        # evicted or prefetched). MoE block 0 is never predicted (nothing runs before it) and its experts barely repeat
+        # between tokens (overlap 0.08): its misses were ~3.8 SSD reads + 2.5 host copies / token, all exposed.
+        self.pinned: dict = {}
+        if pin_moe:
+            jobs = []
+            for mi in range(pin_moe):
+                for e in range(self.info["n_expert"]):
+                    sl = self.free.pop()
+                    self.pinned[(mi, e)] = sl
+                    jobs.append(self.readers.submit(self._job, sl, None, ("ssd", (mi * self.info["n_expert"] + e) * FOLD.SLOT, None)))
+            for f in jobs:
+                assert f.result() == FOLD.SLOT
         self.stage_free = [self.free.pop() for _ in range(min(pf_stage, max(0, n_slots - 64)))]
         self.stage_wait: list = []  # (slot, future): back to stage_free once the job writing / reading it is done
         self.staged: dict = {}  # key -> (ring slot, future)
@@ -223,6 +236,11 @@ class ExpertCache:
         out, pending = {}, []
         for e in keep:
             k = (mi, e)
+            s = self.pinned.get(k)
+            if s is not None:
+                out[e] = s
+                self.hits += 1
+                continue
             s = self.map.get(k)
             if s is not None:
                 if not self.cold:
@@ -318,7 +336,7 @@ class ExpertCache:
         self._reap_stage()
         for e in np.unique(ids).tolist():
             k = (mi, int(e))
-            if k in self.map or k in self.staged:
+            if k in self.map or k in self.staged or k in self.pinned:
                 continue
             if not self.stage_free:
                 return
@@ -348,7 +366,7 @@ class ExpertCache:
             low = {int(e) for e, x in zip(ids[0], share) if x < self.pf_ssd_min}
         for e in np.unique(ids).tolist():
             k = (mi, int(e))
-            if k in self.map:
+            if k in self.map or k in self.pinned:
                 continue
             if e in low and k not in self.map2:
                 self.pf_skipped += 1
@@ -440,7 +458,8 @@ class Mn5:
     def __init__(self, cache_gb: float | None = None, capacity: int = 4096, options: dict | None = None,
                  basic: bool = False, prefetch: bool = True, host_gb: float = HOST_GB, n_blocks: int | None = None,
                  resident: bool | None = None, layered_prefill: bool = True, cold_prefill: bool = True,
-                 pf_cold: bool = True, host_lock: bool = False, pf_stage: int = 0, pf_ssd_min: float = 0.0):
+                 pf_cold: bool = True, host_lock: bool = False, pf_stage: int = 0, pf_ssd_min: float = 0.0,
+                 pin_moe: int = 0, pf_first: int = 0):
         """cache_gb: expert slot pool size; default = what fits GPU_BUDGET_GB next to the trunk. basic: the MN5.8
         basic kernels only (the correctness baseline). prefetch: read each MoE block's predicted experts while the
         previous block runs. host_gb: the host-RAM second expert level. n_blocks (Level 2, MN5.14): only the first n blocks
@@ -454,6 +473,10 @@ class Mn5:
         self.basic = basic
         self.prefetch = prefetch and not basic
         self.pf_ssd_min = pf_ssd_min if self.prefetch else 0.0
+        # pf_first k: decode predicts the first MoE block (layer 3, never predicted otherwise) from the embedding
+        # stream in its own small graph and prefetches its top-k guesses while layers 0-2 run (one more submit per
+        # token). 12-21 probe: recall 0.40, precision by rank 0.90 0.77 0.64 0.51 0.29 0.27 0.20 0.21 0.12 0.13.
+        self.pf_first = int(pf_first) if self.prefetch else 0
         import lokinfer as lk
         from models.mn5 import reference_gguf as R
         self.lk = lk
@@ -513,7 +536,7 @@ class Mn5:
             if cache_gb is None:
                 cache_gb = GPU_BUDGET_GB - OTHER_GB - sum(np.asarray(v).nbytes for v in self.sd.values()) / 1e9
             self.cache = ExpertCache(max(64, int(cache_gb * 1e9) // FOLD.SLOT), int(host_gb * 1e9) // FOLD.SLOT,
-                                     cold_prefill, pf_cold, host_lock, pf_stage, pf_ssd_min)
+                                     cold_prefill, pf_cold, host_lock, pf_stage, pf_ssd_min, pin_moe)
         self._c: dict = {}
         self._exe: dict = {}
         self._specs = None
@@ -768,6 +791,23 @@ class Mn5:
             x = F.embedding_q80_opt_f16_gpu(lk.ops.to_gpu(ids), self.c("token_embd.weight.q"), self.c("token_embd.weight.s"))
             return tail(F.mn5_hc_init_f32_gpu(x), pos, grouped(blocks, flat), blocks, nxt)
         self._compile("start", start, [lk.TensorType(lk.i64, [T]), pos_t] + st_types(blocks))
+        if self.pf_first:  # decode: the first MoE block's prediction before the leading non-MoE blocks run (MN5 L3.10)
+            j0 = moe[0]
+
+            def embed(ids):
+                x = F.embedding_q80_opt_f16_gpu(lk.ops.to_gpu(ids), self.c("token_embd.weight.q"),
+                                                self.c("token_embd.weight.s"))
+                s0 = F.mn5_hc_init_f32_gpu(x)
+                _, sc32 = F.mn5_hc_read2_f32_gpu(s0, self.c(f"blk.{j0}.hc_moe_read.weight"),
+                                                 self.c(f"blk.{j0}.ffn_pre_exp_norm.weight"), EPS)
+                pred, pw = F.mn5_router_opt_f32_gpu(sc32, self.c(f"blk.{j0}.ffn_gate_inp.weight"),
+                                                    self.c(f"blk.{j0}.exp_probs_b.bias"), 3.16)
+                return s0, lk.ops.to_cpu(pred), lk.ops.to_cpu(pw)
+            self._compile("embed", embed, [lk.TensorType(lk.i64, [T])])
+
+            def start2(s0, pos, *flat, blocks=blocks, nxt=nxt):
+                return tail(s0, pos, grouped(blocks, flat), blocks, nxt)
+            self._compile("start2", start2, [lk.TensorType(lk.f32, [3, T, 3072]), pos_t] + st_types(blocks))
         for i in moe:
             mix_i, ffn_i, sti = parts[i]
             self._compile(("mix", i), lambda s, pos, *st, mix_i=mix_i: mix_i(s, pos, st), [self._streams_t(), pos_t] + sti)
@@ -829,7 +869,14 @@ class Mn5:
         p = lk.from_numpy(np.array([pos], np.int64))
         if self.resident:
             return self._exe["fwd"](lk.from_numpy(ids), p, *self._states("fwd"), *self.pools).numpy()
-        s, ids_t, wts, sc, *pred = self._exe["start"](lk.from_numpy(ids), p, *self._states("start"))
+        if self.pf_first and len(ids) == 1:
+            s0, p0, w0 = self._exe["embed"](lk.from_numpy(ids))
+            p0, w0 = p0.numpy(), w0.numpy()
+            top = np.argsort(-w0[0])[:self.pf_first]  # ranks 5-10 of this early guess are mostly wrong (12-21 probe)
+            self.cache.prefetch(0, p0[:, top], w0[:, top])
+            s, ids_t, wts, sc, *pred = self._exe["start2"](s0, p, *self._states("start"))
+        else:
+            s, ids_t, wts, sc, *pred = self._exe["start"](lk.from_numpy(ids), p, *self._states("start"))
         out = None
         for i in sorted(self.moe_index):
             mi = self.moe_index[i]

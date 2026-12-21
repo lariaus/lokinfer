@@ -756,3 +756,13 @@ llama.cpp stayed clean (TPOT 110.5-118.8 ms). Page: lokinfer #1 in 5 / 6 TTFT an
 answer-long TTFT lost 5636 vs 4899 ms: our two rounds were 6635 and 4637 ms, and record 2 showed the same spread
 (+-1631). One round overlapped another session's job, but a spread seen twice is a property to explain, not noise to
 excuse: L3.9 starts by repeating answer-long alone with per-run load counts. multiturn-warm TTFT 0.905 misses goal #3.
+
+### 2026-12-21 20:40 L3.10: block 0 prediction, llama.cpp's own levers
+
+- pin_moe 1 (all 512 experts of the first MoE block in pool slots of their own): TTFT -8..-16 %, TPOT +3..+10 %:
+  the pinned slots are 35 % of the GPU pool and the other 27 blocks pay more misses than block 0 saves. Off.
+- pf_first k (a small graph predicts block 0 from the embedding stream, top-k prefetched while layers 0-2 run): all
+  10 worse; k 4 / k 2 a tie within noise (block 0's exposed wait is only ~2-3 ms / token). Off.
+- llama.cpp's MoE cache source checked: no prediction / prefetch, no compressed or sparse reads; one lever we lack,
+  --moe-cache-cpu-share (misses computed on the CPU instead of uploaded, default 0): reference A/B running.
+- Rule written into docs/big-models.md: tuned prediction knobs are checked on held-out scenarios before a default.

@@ -152,6 +152,67 @@ GPU idle / host round trips, decode compute, sampling + detokenize, per-token ho
 the reference's that is a non-negligible share of E2E time is an open item, like a Level 1 kernel loser
 (docs/how-to-port-transformer-model-details.md "Per-component E2E gate").
 
+### The levers of an SSD expert path (not just "copy fast + cache well")
+
+1. **Transfer**: reader threads, request size, direct I/O, alignment, where the bytes land (no staging copy).
+2. **Caching**: capacity, eviction, what may enter (prefill sweeps enter cold), per-layer allocation (shallow blocks
+   are the hardest to predict, so they deserve more cache).
+3. **Prediction / prefetch**: which experts to read before the router asks, how many (precision drops with rank),
+   and which wrong guesses are worth their bytes.
+4. **Overlap / scheduling**: reads hidden behind compute; the wait the GPU sees, not the read time.
+5. **Memory budget / residency**: how much RAM the cache may take without the OS compressing or swapping the hot tier.
+   Swap is a symptom: find which tier got paged (2026-12-21: mlock of the cold host level pushed the pressure onto the
+   trunk and the GPU pool, the wrong tier to protect).
+6. **Prefill regime**: large batches touch most experts; read order and what stays.
+7. **Bytes per expert** (the format, below).
+
+### Stage-by-stage vs llama.cpp (MN5, answer-long, 2026-12-21)
+
+| Stage | lokinfer | llama.cpp | Verdict |
+|---|---|---|---|
+| SSD reader, batch of 1 / 3 / 6 / 12 experts | 0.76 / 1.86 / 3.39 / 6.48 ms | 0.84-0.90 / 1.97 / 3.46 / 6.5-9.2 ms | ours, 3-10 % |
+| SSD reads per decode token | 66.6 (46.7 with prefetch off) | 46.3 (83.5 % hits, one level) | theirs on bytes; cache ties without prefetch |
+| GPU busy per token (Metal trace) | ~39 ms | ~53 ms | ours |
+| GPU idle per token | ~33 ms | ~60 ms | ours |
+| Command intervals per token | ~61 | ~171 | ours |
+
+Our extra bytes are speculative prefetch: about half of the ~104 prefetches per token are wrong. Trading them away
+(threshold on the predicted weight) lowers bytes and raises TPOT, so the bytes buy latency. Both engines keep the GPU
+in its lowest performance state 86-91 % of decode (idle gaps keep the clock down): a lever for later.
+
+### Smaller expert formats (researched 2026-12-21, NOT used: weights stay exactly as shipped for now)
+
+Fewer bytes per expert make every miss cheaper. Four families, from lossless to lossy:
+
+- **Lossless entropy coding of the FP4 codes.** MXFP4 codes are not uniform (values near zero are more frequent), so
+  Huffman / ANS coding of the 4-bit codes plus the shared scales can shrink an expert by roughly 10-20 % with
+  bit-exact output (the same idea as lossless BF16 compression for LLM weights, e.g. DFloat11 / ZipNN). Costs a decode
+  step on the GPU or CPU per miss; it pays only if decoding is faster than reading the saved bytes (6.6 GB/s here).
+- **Sparse partial reads of the down projection.** MN5's experts use ReLU², so many intermediate activations are
+  exactly zero; the down-projection rows of zero activations are not needed. Reading only the live rows (the
+  "LLM in a flash" idea: row/column bundling + a sparsity predictor) cuts the down third of each miss. First free step:
+  measure the real zero rate per expert per token.
+- **Lossy low-bit copies for misses** (HOBBIT-style): keep a 2-bit or 3-bit copy of each expert and use it for misses
+  that would stall, the full expert for hits and important tokens. Changes output, needs accuracy checks.
+- **Structural compression**: expert pruning / merging (dropping rarely used experts, merging similar ones). Changes
+  the model; a research project of its own.
+
+**What llama.cpp does** (checked in its MoE cache source, llama-moe-cache.cpp, 2026-12-21): none of the four. Its
+levers are transfer (8 threads, 32 pinned 2 MiB slots, F_NOCACHE on macOS, direct I/O when the experts exceed 1.2x
+the available memory), caching (a recency + frequency score, decode-only admission for large batches, pinning mmap'd
+experts within a RAM budget) and one more: **`--moe-cache-cpu-share F`** (default 0), which leaves a share of the
+misses to the CPU (computed from the host copy while the GPU computes the rest) instead of uploading them. It does no
+prediction or prefetch. On unified memory a CPU share avoids the copy but not the SSD read; worth a reference run
+before claiming the reference was at its best.
+
+### Tuning prediction knobs: guard against overfitting
+
+The predictor itself is not trained (it applies the model's own next-block router), but its knobs (prefetch
+threshold, top-k, pinned blocks) and the probes behind them come from one scenario's prompts. Routing depends on the
+text, so a knob tuned on answer-long can lose on code or another language. Rules: tune on one scenario, then check
+the result on the other scenarios (held out) before making it a default; prefer knobs with a mechanism behind them
+(precision by rank, a measured miss cost) over a value that just won one A/B; keep the number of knobs small.
+
 ## The iPhone: moving 4 GB around
 
 - **Weights go up once** (split transport, [runtime.md](runtime.md) / `RemoteDevice.load`): one blob per constant,

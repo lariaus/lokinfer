@@ -38,7 +38,7 @@ def trace_later(pid: int, name: str, tag: str) -> threading.Thread:
     return t
 
 
-def llamacpp(sc: dict) -> dict:
+def llamacpp(sc: dict, lkw: dict | None = None) -> dict:
     eng = json.loads((ROOT / "bench/e2e/workers/engines.json").read_text())["llamacpp"]
     env = {**os.environ, **eng.get("env_by_model", {}).get("mn5", {})}
     with tempfile.TemporaryFile("w+") as err:
@@ -52,7 +52,7 @@ def llamacpp(sc: dict) -> dict:
             if "error" in r:
                 raise RuntimeError(r["error"])
             return r
-        call(cmd="load", model="mn5", knobs=knobs_for("llamacpp", "mn5", "mac-gpu"))
+        call(cmd="load", model="mn5", knobs=knobs_for("llamacpp", "mn5", "mac-gpu") | (lkw or {}))
         th = trace_later(p.pid, "", "llamacpp") if TRACE["dir"] else None
         r = call(cmd="run", messages=sc["messages"], kwargs=sc["kwargs"], osl=sc["osl"], cold=True)
         if th:
@@ -121,6 +121,7 @@ def main():
     ap.add_argument("--engines", default="lokinfer,llamacpp")
     ap.add_argument("--trace", type=float, default=0.0, help="Metal System Trace 10 s from this many s into the request")
     ap.add_argument("--out", default="")
+    ap.add_argument("--lkw", default="{}", help="llama.cpp knob overrides as JSON (e.g. '{\"moe_cache_cpu_share\": 0.2}')")
     ap.add_argument("--kw", default="{}", help="lokinfer Mn5 kwargs as JSON (A/B arms, e.g. '{\"prefetch\": false}')")
     a = ap.parse_args()
     if a.trace:
@@ -146,8 +147,8 @@ def main():
                 if th:
                     th.join()
             else:
-                res = llamacpp(sc)
-            print(time.strftime("%T"), a.scenario, a.kw if eng == "lokinfer" else "", json.dumps({k: round(v, 2) if isinstance(v, float) else v
+                res = llamacpp(sc, json.loads(a.lkw))
+            print(time.strftime("%T"), a.scenario, a.kw if eng == "lokinfer" else a.lkw, json.dumps({k: round(v, 2) if isinstance(v, float) else v
                                                                for k, v in res.items()}), flush=True)
 
 
