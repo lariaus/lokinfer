@@ -70,3 +70,15 @@ coding agent sees no server overhead. Research and design: docs/impl-notes/lokin
 - Two test-side fixes: the mock's "end: none" now repeats its reply (was filler text); a 20000-token stream ran into the
   mock's 4096 context (finish length at ~4060 tokens: correct behaviour, wrong test size).
 - 10 repeated runs: 35 / 35 each time (0.6 s per run).
+
+## 2026-12-21 · S2.6 pi end to end (15:26-15:27)
+- Research first: pi 0.73.1's installed docs (models.md: custom providers, compat; json.md: `--mode json` event
+  stream) and dist/config.js (`PI_CODING_AGENT_DIR` moves the whole agent dir, so the user's ~/.pi is never touched);
+  the edit tool's schema (`{path, edits: [{oldText, newText}]}`: nested arrays of objects through the Gemma argument
+  translator).
+- First run hung: `pi -p` reads stdin when it is not a TTY; stdin from /dev/null fixed it.
+- tests/python/test_server_pi_e2e.py (slow tier): pi with its full-OpenAI defaults (no compat block) runs read -> edit
+  -> bash -> answer on tests/data/server/pi_loop.json; notes.txt ends as scripted (UTF-8 + quotes), 3 tool executions,
+  stop reasons toolUse x3 + stop, turns 2-4 report cacheRead > 0 (server log: cached 5262 / 5298, 5438 / 5508,
+  5561 / 5623). The abort test SIGINTs pi mid-stream: the server records the cancel, 0-1 tokens after it, engine stop
+  < 25 ms after the flag (one 20 ms mock token; measured by hand 5.8 ms). 5 repeated runs green.
