@@ -2452,6 +2452,7 @@ struct Q8Psos {
   MTL::ComputePipelineState* sk[2] = {};  // [32x32, 64x64]
   MTL::ComputePipelineState* skp = nullptr;  // f16.q80_sk_pf: Q8_0 64x64 full tiles with a register prefetch
   MTL::ComputePipelineState* pt = nullptr;  // f16.q80_pt: Q8_0 aligned 64x64 direct tiles, prefetch + k-major staging
+  MTL::ComputePipelineState* pt32 = nullptr;  // f16.q80_pt32: the aligned 64x32 direct tiles on the lean prefetch loop
   // f16.q80_sk_s "MxNxK:S,..." (2026-12-21): measured slice counts for exact aligned Q8_0 split-K shapes on the
   // k-major kernel (skpt); K slices of any multiple of 32 (uneven when S * 64 does not divide K)
   std::vector<std::array<int, 4>> skShapeS;
@@ -2801,6 +2802,9 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
       }
       if (st.isOk() && !(s->hy = pc.gpu->pipeline("lk_q80_gemm_hy_64x64"))) st = Status::error("missing lk_q80_gemm_hy_64x64");
     }
+    if (st.isOk() && q80 && !hd && kernelSetting(pc, "f16.q80_pt32", "0") == "1" &&
+        !(s->pt32 = pc.gpu->pipeline("lk_q80_gemm_pt_64x32_ln")))
+      st = Status::error("missing lk_q80_gemm_pt_64x32_ln");
     if (const std::string pt = kernelSetting(pc, "f16.q80_pt", "0"); st.isOk() && q80 && !hd && (pt == "1" || pt == "2")) {
       const char* fn = pt == "2" ? "lk_q80_gemm_pt_64x64_ln" : "lk_q80_gemm_pt_64x64";
       if (!(s->pt = pc.gpu->pipeline(fn))) st = Status::error(std::string("missing ") + fn);
@@ -3061,7 +3065,10 @@ bool encodeGemmQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, 
   // f16.q80_pt: aligned plain 64 x 64 Q8_0 tiles on the prefetch + k-major staging kernel (lk_q80_gemm_pt_64x64)
   if (s.pt && !swiglu && big && !big2 && bm == 64 && bn == 64 && m % 64 == 0 && n % 64 == 0) pso = s.pt;
   if (p32) pso = s.directS64Al[0];
-  const bool actDone = act != 0 && pso == s.pt;
+  // f16.q80_pt32: the aligned 64 x 32 tiles (f16.q8_tile_small / f16.q8_t64x32) on lk_q80_gemm_pt_64x32_ln (BK 32)
+  if (s.pt32 && !swiglu && pso == s.directS64Al[0] && s.bk == 32 && m % 64 == 0 && n % 32 == 0 && k % 32 == 0)
+    pso = s.pt32;
+  const bool actDone = act != 0 && pso != nullptr && (pso == s.pt || pso == s.pt32);
   if (actDone) {  // params were bound above: rebind with the activation
     p.act = act;
     g.bindParams(6, &p, sizeof p);

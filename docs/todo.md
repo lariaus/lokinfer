@@ -421,6 +421,10 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       latent_down 512 / 1024, latent_up 512 / 1024, idx_qb 1024 (all on the 64x32 tile), lm_head T 1. Next: the same
       register cut on the 64x32 tile (lean prefetch + k-major 64x32 kernel).
       Search online first: 64x32 / narrow-tile occupancy on Apple GPUs (metal-benchmarks occupancy tables).
+      09:40: #1 64, #2 63, #3 58 / 64. Lean 64x32 tile (f16.q80_pt32, 45 GPRs): latent_down 512 0.986 -> 0.929,
+      latent_up 0.942 / 0.926 -> 0.921 / 0.904. mn5_l1.py ARMS (in-process A / B). Lost: 64x32 at 1024 rows. Left #3:
+      latent_down 512 / 1024, latent_up 512 / 1024, idx_qb 1024; #2: lm_head T 1.
+      Search online first: per losing kernel: llama.cpp mul_mm / MLX qmm source for N 512-768 at 512-1024 rows.
       Search online first: per losing kernel: the reference kernel source + issues; profile MLX's kernel vs ours.
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)

@@ -563,3 +563,20 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
   0.997 vs llama.cpp on an unchanged path: the harness reads it 585-649 us across processes (B=1 / B=4 calls per
   sync both drift), 512 steady -> noise, not this change. Left: latent_down 512 / 1024, latent_up 512 / 1024, idx_qb
   1024 (all the 64x32 tile), lm_head T 1.
+
+### 12-21 09:27 - the same register cut on the 64x32 tile (f16.q80_pt32)
+- Search (Apple tech talk on dynamic caching: before the Apple9 family a simdgroup cannot start until it allocated
+  its registers from the register file -> on M2 GPRs set residency directly).
+- lk_q80_pt_loop_ln generalized to BN 64 / 32 (BN 32: a thread stages 8 weight bytes of one row, A mapping kept);
+  new lk_q80_gemm_pt_64x32_ln (half out + residual + relu2c), used wherever the aligned 64x32 tile ran
+  (f16.q8_tile_small 64x32 / f16.q8_t64x32). 45 GPRs (1024 threads per core). Tests 1598 passed (2 new variants).
+- Raced, both orders: vs MLX latent_up 512 291.6 -> 284.9 us, 1024 551.0 -> 538.5, latent_down 512 267.3 -> 260.4;
+  latent_down 1024 / idx_qb unchanged (they run the 64x64 tiles at 1024 rows). The llama.cpp harness swung +-10 %
+  between processes on unchanged code (latent_up 512 295 / 333 us), so it got an ARMS mode (env ARMS: arms compiled
+  in one process, measured in alternating blocks, never recorded): latent_down 512 328.5 -> 313.6 (0.972 -> 0.929),
+  latent_up -2.5 %; within a process both arms agree to 0.1 % even where processes differ (latent_down 1024 585 vs
+  625 us in two processes) -> the spread is per process (placement), not per run.
+- Lost: latent_down / idx_qb 1024 on the 64x32 lean tiles (f16.q8_t64x32 + 1024x768x3072, 1024x512x3072): +1.5..3 %
+  in both harnesses, both orders (the 192 / 128 64x64 tiles still beat 384 / 256 narrower ones).
+- Recorded (09:40): L1 #1 64, #2 63, #3 58 / 64. Left: lm_head T 1 0.968 (#2), latent_down 512 0.929 / 1024 0.900
+  (llama.cpp), latent_up 512 / 1024 0.921 / 0.904 (MLX), idx_qb 1024 0.917 (llama.cpp).

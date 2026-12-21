@@ -261,8 +261,11 @@ MN5_HY = "512x3072x1536:5:3,1024x3072x1536:12:2"
 # offsets from the uniform bases (GPRs 71 / 72 / 73 -> 67 / 68 / 69: 6 resident tiles per core instead of 5): gdp_qkv
 # 512 6333 -> 6080 us, dsa 512 1677 -> 1613, 1024 3273 -> 3140, shexp_up 512 1473 -> 1414, 1024 2903 -> 2786, gdp_out
 # 512 556 -> 541, 1024 1080 -> 1057 (vs MLX 0.873 / 0.888 / 0.876 / 0.887 / 0.888 / 0.891 / 0.900).
+# f16.q80_pt32 1 (12-21 09:36, both arm orders, both harnesses in one process each): the aligned 64x32 tiles on the
+# lean loop (45 GPRs): latent_up 512 291.6 -> 284.9 us, 1024 551.0 -> 538.5 (vs MLX 0.942 -> 0.920, 0.925 -> 0.905),
+# latent_down 512 267.3 -> 260.4 (MLX) / 328.5 -> 313.6 (serialized, vs llama.cpp 0.972 -> 0.929).
 MN5_OPTIONS = {"gpu.early_commit": 0, "f16.q8_tile_small": "64x32@512", "f16.q8_splitk": 1024,
-               "f16.q8_splitk_small_n": 128, "f16.q80_sk_pf": 3, "f16.q8_splitk_smax": 6, "f16.q80_pt": 2,
+               "f16.q8_splitk_small_n": 128, "f16.q80_sk_pf": 3, "f16.q8_splitk_smax": 6, "f16.q80_pt": 2, "f16.q80_pt32": 1,
                "f16.q80_gemv": "8x1s", "f16.q8_gemv_small": "4x4:8192", "f16.q80_sk_s": MN5_SK_S,
                "f16.q8_gemv_short": "2x4:768", "f16.q8_t64x32": "1024x3072x1536,1024x3072x768,512x3072x768",
                "f16.q8_overlap": 1, "f16.q8_splitk_direct": "768:512", "f16.q80_hy": MN5_HY}

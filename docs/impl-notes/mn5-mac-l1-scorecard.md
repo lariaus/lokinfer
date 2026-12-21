@@ -3,7 +3,13 @@
 ## Status: each cell vs its fastest reference (the one L1 number; `bench/models/mn5_l1_summary.py`)
 
 Goals (user, 2026-12-21), per cell vs its fastest reference: **#1 beat every kernel (< 1.00): 64 / 64; #2 >= 5 %
-faster (<= 0.95): 61 / 64; #3 >= 10 % faster (<= 0.90): 58 / 64.** (09:24)
+faster (<= 0.95): 63 / 64; #3 >= 10 % faster (<= 0.90): 58 / 64.** (09:40)
+
+09:40: the aligned 64x32 tiles on the lean loop too (f16.q80_pt32, 45 GPRs): latent_down 512 vs llama.cpp 0.986 ->
+0.929 (passes #2), latent_up 512 / 1024 vs MLX 0.942 / 0.926 -> 0.921 / 0.904; latent_down 1024 re-recorded 0.900
+(this process read 585.5 us; see the noise note below). Misses #2: lm_head T 1 0.968. Misses #3: latent_down 512 0.929
+/ 1024 0.900 (0.9005), latent_up 512 0.921 / 1024 0.904, idx_qb 1024 0.917. bench/models/mn5_l1.py now has an ARMS
+mode (in-process A / B; the harness spreads +-10 % between processes on unchanged code, never within one).
 
 09:24: the Q8_0 64x64 pt / skpt / hybrid tiles on 32-bit offsets (f16.q80_pt 2, f16.q80_sk_pf 3; 71 / 72 / 73 -> 67 /
 68 / 69 GPRs = 6 resident tiles per core instead of 5; diary 12-21 09:00). Every prefill MLX cell and the Q8_0

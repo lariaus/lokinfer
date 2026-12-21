@@ -95,6 +95,8 @@ def q80(n, k):
 
 
 WARM_S, MEASURE_S = 1.0, 2.0
+# ARMS (env, JSON list of option dicts): race those option sets in one process, interleaved (A / B only, never recorded)
+ARMS = json.loads(os.environ.get("ARMS", "[]"))
 
 
 def pressure_level() -> int:
@@ -117,8 +119,28 @@ def time_ours(fn, args, reps: int, runs: int = 9, mut=()) -> float:
             r = fn(*xs)
             out += list(r) if isinstance(r, (tuple, list)) else [r]
         return tuple(out)
-    exe = lk.compile(g, types, options=OPTS)
     ins = [lk.from_numpy(a) if i in host else lk.from_numpy(a, device="gpu", copy=True) for i, a in enumerate(args)]
+    if ARMS:  # A / B in one process: arms alternate in short blocks (ab_gpu_time's method); per-arm medians
+        exes = [lk.compile(g, types, options={**OPTS, **arm}) for arm in ARMS]
+        t0 = time.perf_counter()
+        while time.perf_counter() - t0 < WARM_S:
+            for e in exes:
+                e(*ins)
+                C.gpu_sync()
+        C.gpu_record_cb_times(True)
+        C.gpu_take_cb_times()
+        per = [[] for _ in exes]
+        t0 = time.perf_counter()
+        while len(per[-1]) < 8 * runs or time.perf_counter() - t0 < 2 * MEASURE_S:
+            for e, pa in zip(exes, per):
+                for _ in range(3):
+                    e(*ins)
+                    C.gpu_sync()
+                    cb = C.gpu_take_cb_times()
+                    pa.append(sum(b - a for a, b in cb) / reps * 1e6)
+        C.gpu_record_cb_times(False)
+        return np.array([statistics.median(pa) for pa in per])
+    exe = lk.compile(g, types, options=OPTS)
     # time-based warm-up + measurement (docs/benchmarking.md; 2026-12-21: 3 warm-up calls + 9 runs = ~10 ms of GPU
     # work at T 1, below the clock ramp: one decode cell read 17.4 or 22.4 us depending on the process)
     t0 = time.perf_counter()
@@ -433,6 +455,10 @@ def main():
                 print(f"{name:<18}{t:>6}  reference missing: {e}", flush=True)
                 continue
             o_us = ours(t)
+            if ARMS:
+                print(f"{name:<18}{t:>6}  " + "  ".join(f"{u:.1f} ({u / r_us:.3f})" for u in o_us) +
+                      f"  ref {r_us:.1f}", flush=True)
+                continue
             pl = pressure_level()  # 12-21: rows at moderate pressure (GPU ~1000 MHz busy) read 1.3-1.4x slow
             flag = "" if pl == 0 else f"  (thermal pressure {pl}: not comparable to the nominal-state reference)"
             print(f"{name:<18}{t:>6}{o_us:>11.1f}{r_us:>14.1f}{o_us / r_us:>8.3f}{flag}", flush=True)

@@ -372,6 +372,8 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "8-bit direct GEMM: \"MxNxK,...\" exact aligned shapes run unsplit 64x32 tiles (needs f16.q8_tile_small 64x32; default none)"},
       {"f16.q80_pt", "LOKINFER_F16_Q80_PT", "model",
        "Q8_0: 1 = aligned plain 64x64 direct tiles prefetch the next K step + k-major weight staging, 2 = + 32-bit offsets (67 GPRs: 6 tiles per core) (default 0)"},
+      {"f16.q80_pt32", "LOKINFER_F16_Q80_PT32", "model",
+       "Q8_0: 1 = the aligned 64x32 direct tiles (f16.q8_tile_small / f16.q8_t64x32) prefetch the next K step + k-major staging on 32-bit offsets (default 0)"},
       {"f16.q80_hy", "LOKINFER_F16_Q80_HY", "model",
        "Q8_0: \"MxNxK:F:S,...\" exact aligned shapes run F whole-K 64-row tile rows + the rest in S K slices (needs f16.q8_splitk)"},
       {"f16.q80_sk_s", "LOKINFER_F16_Q80_SK_S", "model",

@@ -34,7 +34,7 @@ GEMMS = [{"f16.q8_few_max_rows": "0"}, {"f16.q8_few_max_rows": "0", "f16.q8_dire
          # 2026-12-18: no split for narrow GEMMs + idle scratch (overlap)
          {"f16.q8_splitk": "768", "f16.q8_overlap": "1", "f16.q8_splitk_direct": "1024:2"},
          # 2026-12-20: the prefetching 64x64 split-K tile (full tiles; edge tiles keep the plain one)
-         {"f16.q8_splitk": "4096", "f16.q80_sk_pf": "1", "f16.q8_splitk_smax": "6"}, {"f16.q8_splitk": "4096", "f16.q80_sk_pf": "2", "f16.q8_splitk_smax": "6"}, {"f16.q80_pt": "1"}, {"f16.q80_pt": "1", "f16.q8_splitk": "1024", "f16.q80_sk_pf": "2"}, {"f16.q80_pt": "2", "f16.q8_splitk": "1024", "f16.q80_sk_pf": "3"},
+         {"f16.q8_splitk": "4096", "f16.q80_sk_pf": "1", "f16.q8_splitk_smax": "6"}, {"f16.q8_splitk": "4096", "f16.q80_sk_pf": "2", "f16.q8_splitk_smax": "6"}, {"f16.q80_pt": "1"}, {"f16.q80_pt": "1", "f16.q8_splitk": "1024", "f16.q80_sk_pf": "2"}, {"f16.q80_pt32": "1", "f16.q8_tile_small": "64x32"}, {"f16.q80_pt32": "1", "f16.q8_splitk": "1024", "f16.q8_tile_small": "64x32@512", "f16.q8_t64x32": "128x1024x3072,128x1000x3072"}, {"f16.q80_pt": "2", "f16.q8_splitk": "1024", "f16.q80_sk_pf": "3"},
          *({"f16.q8_splitk": "4096", "f16.q80_sk_pf": "2", "f16.q80_sk_s": v} for v in ("128x1024x3072:5,64x128x4096:7", "128x1024x3072:11")),
          # 2026-12-21: the DP + split-K hybrid on (128, 3072, 1024): 1 whole-K tile row + 1 in 3 K slices
          {"f16.q8_splitk": "4096", "f16.q80_sk_pf": "2", "f16.q80_pt": "1", "f16.q80_hy": "128x1024x3072:1:3"},
