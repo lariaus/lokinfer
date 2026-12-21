@@ -338,7 +338,7 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             answer-long 5061 / 4956 (LOSS), balanced 6199 / 13417, prompt-long 16332 / 26593, prompt-xl 51156 / 107664,
             multiturn-warm 2288 / 2243 (LOSS). TPOT 72-83 vs 110-114 ms (6 / 6 won). llama.cpp cache: decode hits
             83.4 %, 2.5 TB direct I/O read over the session. TTFT losers -> L3.7 (layer-major prefill) + L3.6.
-      - [~] L3.5 one-level expert cache: llama.cpp keeps ~16.5 GB GPU-visible (10 GB MoE cache + mmap'd trunk) without
+      - [x] L3.5 one-level expert cache: llama.cpp keeps ~16.5 GB GPU-visible (10 GB MoE cache + mmap'd trunk) without
             the ~12.5 GB "submit cliff" that capped ours at 11 GB (+ a 6 GB host level = a copy per host hit). Find
             what differs (no-copy mmap buffers? heap / residency? which allocation counts), then try one ~16 GB GPU
             pool (behind an option, default off if it touches the runtime: user 12-21).
@@ -463,7 +463,25 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             unchanged) once the cache design settles (after L3.5 / L3.7 / eviction policy); removes the Python adapter
             (lokinfer-decode, a future server) and the Python share of the ~150 us GPU idle per MoE block.
             Search: llama.cpp MoE cache host path (llama-moe-cache.cpp), our C++ text pipeline Session hooks.
-      - [ ] L3.4 record vs llama.cpp (rounds, rotated), losers -> fixes (GPU slot lookup to drop the per-block host
+      - [~] L3.4 record vs llama.cpp (rounds, rotated), losers -> fixes (GPU slot lookup to drop the per-block host
+            16:21 RECORD 1 running: bench.e2e.run --model mn5 --engines lokinfer,llamacpp --rounds 2 --repeats 1 --record
+            (default 3 x 3 = ~1.5 h, shrunk to ~30-35 min per the time rule; balanced engine rotation).
+            16:27 caveat: another session's CPU job (tts_calib, ~4 cores, 4.7 GB) runs during round 1 (not mine:
+            left alone); ours chat-short TPOT 105.7 ms vs 73-78 in quiet runs. Cells hit by it get rerun if they lose.
+            16:36 STOPPED (no result recorded, partial raw file deleted): the machine was not quiet (another session's
+            jobs: wired memory 24.7 GB, free 23 %; llama.cpp chat-short TPOT 277 ms vs 107-113 normally). Round 1 ours
+            (contaminated, for reference only): TTFT 3486 / 4267 / 5889 / 8140 / 22502 / 2333 ms, prompt-xl 51 -> 22.5 s
+            with layer-major prefill. Rerun the record when the Mac is quiet (no other GPU / big-memory job).
+            16:54 GPU pool 1 GB smaller (cache_gb 3.95 + host 7, same total; alloc 10.0 vs 11.4 GB), A B A B decode
+            tokens: 76.6 / 72.2 (default) vs 68.0 / 72.0 ms; GPU busy once 24.7 vs 38.1 then equal: the cliff moves
+            over time, no stable gain: default kept (note: a margin below ~12 GB matters, see docs/big-models.md).
+            16:54 RECORD 2 launched on a quiet machine (rounds 2 x repeats 1).
+            17:42 record 2 done (12 rows -> perf/e2e-results.json), NOT CLEAN on the reference side: another session's
+            jobs ran during it; llama.cpp TPOT swung 107-218 ms (+-46..105 ms) vs its quiet 107-113. Ours stable:
+            TTFT chat-short 3432, answer-long 4957 (+-1631), balanced 6243, prompt-long 7472, prompt-xl 15798 (was
+            51156), multiturn-warm 2034 ms; TPOT 70.5-85.7 ms. llama.cpp (contaminated): TTFT 4910 / 5487 / 14157 /
+            27065 / 134852 / 3368. Every cell ours, but a win over an inflated reference does not count: re-record when
+            quiet before calling L3 won.
             round trips; prefetch / prediction), re-record.
             Search: ProMoE / flash-moe / oMLX overlap designs, llama.cpp in-graph cache lookup (CUDA only).
 - [x] MN5.16 E2E pipeline: tokenizer (gpt2 BPE, tekken-num3 pre-tokenizer), GDP state + DSA KV cache, sampler,

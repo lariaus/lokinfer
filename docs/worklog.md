@@ -3437,3 +3437,8 @@ Night (phone back, autonomous):
 - 15:51 decode host profile: read wait 18 ms / token, 57 calls; SSD + GPU serialized. 15:52 E2E quick rerun of the TTFT losers vs llama.cpp.
 - 16:11 SRV S3 done (server overhead at OS floor, beats llama-server per request; tokenizer 2.4x faster, exact); S4 (Llama 3.2 1B) agent started. MN5 E2E rerun: TTFT losers flipped (answer-long 0.83, multiturn-warm 0.76, chat-short 0.85).
 - 16:21 MN5 cache cleanup committed (cold_prefill + pf_cold); test_chat_cli_multi_turn failed once, passed 3 reruns.
+- 16:21 L3.4 record 1 launched (rounds 2 x repeats 1, ~30-35 min).
+- 16:36 L3.4 record 1 stopped (machine busy with another session's jobs: llama.cpp TPOT 277 ms); rerun when quiet.
+- 16:54 GPU pool -1 GB A/B: inconclusive (-6 % mean, within cliff drift); default kept.
+- 16:54 L3.4 record 2 launched (machine quiet: 90 % free, 2.5 GB wired).
+- 17:42 L3.4 record 2 done: ours ahead on 12 / 12 but llama.cpp contaminated by other jobs (TPOT 107-218); re-record when quiet.

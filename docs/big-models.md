@@ -115,8 +115,24 @@ measured like a kernel, on both engines, per scenario:
   TTFT driver). llama.cpp's MoE cache drops to a 29 % hit rate above 8 rows per batch and uploads the rest.
 - **One level vs two.** On unified memory a "host level" and a "GPU level" are the same RAM; a host hit costs a copy
   (~0.3 ms per 3.3 MB expert) that one big GPU-visible cache would not. Ours has two levels only because of the GPU
-  submit cliff above (GPU allocations capped at ~11 GB); llama.cpp keeps ~16.5 GB GPU-visible without hitting it.
-  Finding why (submits per token? how its buffers are allocated?) is the way to a single larger cache.
+  submit cliff above (GPU allocations capped at ~11 GB). Measured 2026-12-21: the cliff depends on the TOTAL GPU
+  allocation only. Splitting the same total into 1 GB or 8 MB buffers changes nothing, and file-backed pages
+  (wrapping the mmap'd trunk instead of copying it) count like anonymous ones. llama.cpp also sits past the cliff
+  (~16.5 GB) but submits few command buffers per token. A one-level 9.9 GB pool here cut TTFT 14-20 % (more experts
+  stay between prompts) but added ~28 ms per decode token (57 buffers per token on the cliff). Keep two levels until
+  the per-token submit count drops.
+- **Eviction policy is not the lever; capacity and pollution are.** Replay a real session trace
+  (bench/models/mn5_trace.py + mn5_cache_sim.py --trace) before building a policy. LRU, llama.cpp's ClassLRU
+  (frequency classes) and prefill bypass were within 0.2 pt of decode hits at every size; capacity moved it 64 -> 94 %.
+  What did pay: a prompt's sweep (~all experts of every block) must not flush the decode-hot set (prefill loads
+  enter cold: -8..-10 % TTFT on the next prompts), and mispredicted prefetches go first.
+- **Count traffic by source, not hits.** Prefetched experts show up as hits at begin(), which hides 30 % wasted
+  reads. Count slot fills from the SSD and from the host level per token. MN5 decode read 74-179 experts per token from
+  the SSD where the hit-rate view suggested ~47.
+- **Decode anatomy first** (lokinfer.prof.overhead.measure around one decode step: busy / gaps / buffers). MN5 at
+  70 ms per token was 35 ms GPU busy + 35 ms idle; the SSD is flat at 6.6 GB/s for 2-16 readers, so the idle is reads
+  that do not overlap the GPU plus host round trips. Knobs that cut SSD bytes without hiding latency (prefetch only
+  the top-k predicted picks, no prefill prefetch on short prompts, predicting two blocks ahead) did not lower TPOT.
 
 **The reference's out-of-RAM mode must be its real one.** llama.cpp: `-cmoe --no-repack --moe-cache-mib N` (E2E worker
 knobs cpu_moe / repack / moe_cache_mib). `-cmoe` alone puts the experts in the CPU repack buffer type, which its MoE
