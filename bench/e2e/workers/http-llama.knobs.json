@@ -1,0 +1,9 @@
+{
+ "_comment": "llama-server through HTTP (openai_http_worker.py; S4). Same F16 GGUF and settings as the in-process llama.cpp engine (llamacpp.knobs.json: all layers on the GPU, flash attention on, f16 KV, ctx 8448, batch / ubatch 2048, 4 threads). llama-server binary: the llama.cpp-mn5 checkout's build (master 3b72f5d), the only llama-server build in the baselines.",
+ "*": {"kind": "llama"},
+ "mac-gpu/llama-3.2-1b-instruct": {"served_model": "llama-3.2-1b-instruct",
+   "launch": ["{baselines}/llama.cpp-mn5/build/bin/llama-server", "-m", "{baselines}/models/llama3/Llama-3.2-1B-Instruct-f16.gguf",
+              "--port", "{port}", "-ngl", "999", "-fa", "on", "-ctk", "f16", "-ctv", "f16", "-c", "8448", "-b", "2048", "-ub", "2048",
+              "-t", "4", "-np", "1", "--jinja", "--no-webui"],
+   "_why_np": "one slot: the whole context for the one conversation (auto -np splits ctx); single-stream scenarios"}
+}

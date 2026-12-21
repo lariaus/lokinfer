@@ -84,3 +84,18 @@ def test_worker_launches_and_stops_the_server():
         assert out["n_out"] == 4
     finally:
         w.quit()
+
+
+def test_worker_launch_placeholders_free_port():
+    """S4: "{port}" = a free port picked by the worker (its url follows), "{root}" = the repo."""
+    rel = server_binary().resolve().relative_to(ROOT)
+    w = Worker()
+    try:
+        r = w.ask({"cmd": "load", "model": "mock", "knobs": {
+            "kind": "lokinfer", "served_model": "mock-gemma4",
+            "launch": ["{root}/" + str(rel), "--mock", str(DATA / "bench.json"), "--port", "{port}"]}})
+        assert r["ok"], r
+        out = w.ask({"cmd": "run", "messages": CONV, "kwargs": {}, "osl": 4, "cold": True})
+        assert out["n_out"] == 4 and out["output_ids_exact"]
+    finally:
+        w.quit()

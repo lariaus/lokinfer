@@ -4,20 +4,23 @@ llama-server and mlx_lm.server are three configurations of the same client and t
 *through HTTP* (a separate "server" results section, never mixed with the in-process engine rows).
 
 Knobs (`load`): {"kind": "lokinfer" | "llama" | "mlx", "url": "http://127.0.0.1:PORT", "served_model": NAME,
-"launch": [argv...] (optional: the worker starts the server, waits for it, and stops it at quit), "ready_s": 120}.
+"launch": [argv...] (optional: the worker starts the server, waits for it, and stops it at quit; "{port}" = a free
+port the worker picks (and the url then points at), "{root}" = the repo, "{baselines}" = lk-config baselines_dir,
+"~/" = home), "ready_s": 120, "eos_bias": [ids] (mlx: ignore_eos as a logit_bias of -1e9 on these ids)}.
 Python stdlib only (it runs under any interpreter: it never imports lokinfer or an engine).
 
 Per request:
 - one kept-alive connection (as pi / undici); `t_submit` right before the request bytes are written (render + tokenize
   happen inside the server, inside TTFT); `t_first_emit` / `t_last_emit` when a chunk with non-empty content or
   reasoning text has been read; greedy (temperature 0), `max_tokens` = osl, `ignore_eos` true (llama-server and
-  lokinfer-server honor it; mlx_lm.server ignores it, so `n_out` may be < osl there);
+  lokinfer-server honor it; mlx_lm.server does not: knob `eos_bias` makes the stop ids unreachable instead);
 - cold: `cache_prompt: false` (lokinfer-server, llama-server: no prefix reuse for this request); mlx_lm.server has no
   per-request switch (its prompt cache stays; `cold_supported` false in the reply);
 - `cached_tokens`: the server's own report (`usage.prompt_tokens_details.cached_tokens`, else llama.cpp `timings.cache_n`);
 - `output_ids`: lokinfer-server's `lk_return_ids` extension (exact); llama-server: `/tokenize` of the text
   (`output_ids_exact` false); mlx: null;
-- `ids`: lokinfer-server `POST /lk/ids`; llama-server `/apply-template` + `/tokenize`; mlx: not available (error).
+- `ids`: lokinfer-server `POST /lk/ids`; llama-server `/apply-template` + `/tokenize`; mlx: null (not exposed; run.py
+  skips the identical-ids gate for it: mlx_lm.server renders with the same HF template as the in-process mlx engine).
 """
 import http.client
 import json
@@ -40,6 +43,31 @@ def log(*a):
     print("[openai_http_worker]", *a, file=sys.stderr, flush=True)
 
 
+def expand_launch(argv: list) -> list:
+    """Launch argv placeholders: {root}, {baselines}, ~/, {port} (a free port, returned as a trailing __port=N)."""
+    from pathlib import Path
+    import socket
+    root = Path(__file__).resolve().parents[3]
+    out, port = [], None
+    for x in argv:
+        x = str(x)
+        if "{baselines}" in x:  # as bench/e2e/workers/llamacpp/build.sh: $LOKINFER_BASELINES, else lk-config
+            b = os.environ.get("LOKINFER_BASELINES") or subprocess.run(
+                [str(root / "scripts" / "lk-config"), "baselines_dir"], capture_output=True, text=True).stdout.strip()
+            if not b:
+                raise RuntimeError("{baselines}: set LOKINFER_BASELINES (lk-config has no baselines_dir here)")
+            x = x.replace("{baselines}", b)
+        if "{port}" in x:
+            if port is None:
+                with socket.socket() as sk:
+                    sk.bind(("127.0.0.1", 0))
+                    port = sk.getsockname()[1]
+            x = x.replace("{port}", str(port))
+        x = x.replace("{root}", str(root))
+        out.append(os.path.expanduser(x))
+    return out + ([f"__port={port}"] if port is not None else [])
+
+
 class Engine:
     def __init__(self):
         self.kind = "lokinfer"
@@ -47,9 +75,19 @@ class Engine:
         self.served_model = "model"
         self.proc = None
         self.conn = None
+        self.eos_bias = []
 
     # ---- HTTP helpers
     def _connect(self) -> http.client.HTTPConnection:
+        # A kept-alive connection the server closed while idle (llama-server / cpp-httplib: 5 s keep-alive; the
+        # paired runner leaves it idle while other engines run) reads as EOF: reconnect before the request is stamped.
+        # S4: without this check, the request went out on the dead socket and the retry below resent it after the
+        # server had received the first copy (one slot: the copy waited ~2.5 s behind a duplicate 256-token generation).
+        if self.conn is not None and self.conn.sock is not None:
+            import select
+            if select.select([self.conn.sock], [], [], 0)[0]:
+                self.conn.close()
+                self.conn = None
         if self.conn is None:
             self.conn = http.client.HTTPConnection(self.host, self.port, timeout=600)
             self.conn.connect()
@@ -84,9 +122,15 @@ class Engine:
         u = urlparse(knobs.get("url") or os.environ.get("LOKINFER_HTTP_URL", "http://127.0.0.1:8080"))
         self.host, self.port = u.hostname, u.port or 80
         self.served_model = knobs.get("served_model", model_id)
+        self.eos_bias = [int(x) for x in knobs.get("eos_bias", [])]
         t0 = time.perf_counter()
         if knobs.get("launch"):
-            self.proc = subprocess.Popen(knobs["launch"], stdout=sys.stderr, stderr=sys.stderr)
+            argv = expand_launch(knobs["launch"])
+            if any("{port}" in x for x in knobs["launch"]):
+                self.port = int(next(x for x in argv if x.startswith("__port=")).split("=", 1)[1])
+                argv = [x for x in argv if not x.startswith("__port=")]
+            log("launch:", " ".join(argv))
+            self.proc = subprocess.Popen(argv, stdout=sys.stderr, stderr=sys.stderr)
             deadline = time.time() + float(knobs.get("ready_s", 120))
             while True:
                 try:
@@ -117,7 +161,7 @@ class Engine:
             # llama-server tokenizes a rendered chat prompt with add_special (the model's BOS) and parse_special
             return self._json("POST", "/tokenize", {"content": prompt, "add_special": True,
                                                      "parse_special": True})["tokens"]
-        raise RuntimeError(f"{self.kind}: the server exposes no prompt ids")
+        return None  # mlx_lm.server: no tokenize route
 
     def generate(self, messages, kwargs, osl: int, cold: bool) -> dict:
         body = self._body(messages, kwargs, stream=True, stream_options={"include_usage": True}, temperature=0,
@@ -126,13 +170,18 @@ class Engine:
             body["cache_prompt"] = False
         if self.kind == "lokinfer":
             body["lk_return_ids"] = True
+        if self.eos_bias:
+            body["logit_bias"] = {str(i): -1e9 for i in self.eos_bias}
         data = json.dumps(body).encode()
         c = self._connect()
+        resent = False
         t_submit = now_ns()
         try:
             c.request("POST", "/v1/chat/completions", body=data, headers={"Content-Type": "application/json"})
             r = c.getresponse()
         except (http.client.HTTPException, OSError):  # the server closed the kept-alive connection: reconnect once
+            log("request failed on a kept-alive connection: resent (the run is flagged 'resent')")
+            resent = True
             self.conn = None
             c = self._connect()
             t_submit = now_ns()
@@ -188,7 +237,8 @@ class Engine:
                 "n_out": n_out if n_out is not None else len(out_ids or []), "output_ids": out_ids,
                 "output_ids_exact": exact, "cached_tokens": cached,
                 "prefilled_tokens": None if prompt_tokens is None or cached is None else prompt_tokens - cached,
-                "text": text, "finish": finish, "cold_supported": self.kind != "mlx", "server_timings": timings}
+                "text": text, "finish": finish, "cold_supported": self.kind != "mlx", "server_timings": timings,
+                "resent": resent}
 
     def quit(self):
         if self.conn is not None:

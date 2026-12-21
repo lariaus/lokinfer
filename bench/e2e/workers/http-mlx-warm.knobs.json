@@ -1,0 +1,28 @@
+{
+ "_comment": "mlx_lm.server through HTTP (openai_http_worker.py; S4), mlx-lm 0.32.2 / mlx 0.33.0 in the baselines' mlx-lm-venv, the same f16 MLX folder as the in-process mlx engine. This variant keeps the default prompt cache (10 entries): use it for multiturn-warm only (http-mlx is the cold one). eos_bias: mlx_lm.server has no ignore_eos, the stop ids get a -1e9 logit bias.",
+ "*": {
+  "kind": "mlx",
+  "served_model": "default_model",
+  "eos_bias": [
+   128001,
+   128008,
+   128009
+  ]
+ },
+ "mac-gpu/llama-3.2-1b-instruct": {
+  "launch": [
+   "{baselines}/mlx-lm-venv/bin/python",
+   "-m",
+   "mlx_lm",
+   "server",
+   "--model",
+   "{baselines}/models-e2e/llama-3.2-1b-instruct",
+   "--port",
+   "{port}",
+   "--max-tokens",
+   "4096",
+   "--log-level",
+   "WARNING"
+  ]
+ }
+}

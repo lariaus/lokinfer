@@ -1,0 +1,7 @@
+{
+ "_comment": "mlx_lm.server through HTTP (openai_http_worker.py; S4), mlx-lm 0.32.2 / mlx 0.33.0 in the baselines' mlx-lm-venv, the same f16 MLX folder as the in-process mlx engine. --prompt-cache-size 0: the LRU cache inserts then evicts (models/cache.py LRUPromptCache.insert_cache), so every request is cold (no per-request switch); http-mlx-warm keeps the default cache for multiturn-warm. eos_bias: mlx_lm.server has no ignore_eos, the stop ids get a -1e9 logit bias.",
+ "*": {"kind": "mlx", "served_model": "default_model", "eos_bias": [128001, 128008, 128009]},
+ "mac-gpu/llama-3.2-1b-instruct": {
+   "launch": ["{baselines}/mlx-lm-venv/bin/python", "-m", "mlx_lm", "server", "--model", "{baselines}/models-e2e/llama-3.2-1b-instruct",
+              "--port", "{port}", "--prompt-cache-size", "0", "--max-tokens", "4096", "--log-level", "WARNING"]}
+}
