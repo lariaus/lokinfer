@@ -364,7 +364,7 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       03:37: up projection + relu2c in one op (gemm_relu2c_q80_opt, one-exp tanh; split-K reduce / pt epilogue):
       -1.2..-1.7 % at 512 / 1024, model test green; cells shexp_up+relu2c / dense_up+relu2c 0.67-0.73 vs llama.cpp,
       vs MLX unchanged (0.85-0.93).
-      03:43: one packed DSA projection [q | k | v | idx_k] (N 4736): -12 % / -1.6 % / -2.7 % (T 1 / 512 / 1024), model
+      03:42: one packed DSA projection [q | k | v | idx_k] (N 4736): -12 % / -1.6 % / -2.7 % (T 1 / 512 / 1024), model
       test green; cell 0.36-0.74 vs llama.cpp, 0.86-0.92 vs MLX (same packed matrix).
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)

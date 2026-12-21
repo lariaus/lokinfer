@@ -347,6 +347,6 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
   the end of each 64x64 tile cost more (+1.3 %) than a separate memory-bound pass over the f16 output, while the
   one-exp form (tanh(y) = (1 - e) / (1 + e), e = exp(-2y), only y > 0 matters after the clamp) made the fused op
   1.2-1.7 % faster. In the split-K reduce any form is free (the reduce is memory-bound).
-- 12-21 03:43: packing the DSA projections that share the attention input ([q | k | v | indexer k], N 4736) paid
+- 12-21 03:42: packing the DSA projections that share the attention input ([q | k | v | indexer k], N 4736) paid
   most at decode (-12 %: one GEMV launch instead of two, the small one latency-bound) and 1.6-2.7 % at prefill. Against
   MLX on the same packed matrix the ratio stays 0.92: packing is a real E2E win, not a lever on the MLX gate.

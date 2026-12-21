@@ -55,7 +55,7 @@ Update 03:36 (up projection + clamped squared ReLU in one op, gemm_relu2c_q80_op
 0.92 / 0.93 and 0.86 / 0.92 / 0.85 vs MLX (quantized_matmul + the activation through mx.compile); dsa_q alone 0.446 /
 0.782 / 0.766 vs llama.cpp, 0.78 / 0.93 / 0.92 vs MLX. They replace dsa_q|shexp_up, dense_up, relu2_4096 and
 relu2_12288. Cells: 67 vs llama.cpp (66 <= 0.90), 33 vs MLX (~21 <= 0.90).
-Update 03:43 (one packed DSA input projection [q | k | v | indexer k], N 4736): cell dsa_q|k|v|idx_k 0.362 / 0.713 /
+Update 03:42 (one packed DSA input projection [q | k | v | indexer k], N 4736): cell dsa_q|k|v|idx_k 0.362 / 0.713 /
 0.739 vs llama.cpp (its four GEMMs), 0.856 / 0.924 / 0.915 vs MLX on the same packed matrix; replaces dsa_q and
 dsa_k|v|idx_k. Our side: -12 % (T 1) / -1.6 % / -2.7 % vs the two GEMMs. Cells: 64 vs llama.cpp (63 <= 0.90), 30 vs
 MLX (~19 <= 0.90; the packed cells compare against MLX's packed form, its strongest).
