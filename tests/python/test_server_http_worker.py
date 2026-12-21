@@ -99,3 +99,18 @@ def test_worker_launch_placeholders_free_port():
         assert out["n_out"] == 4 and out["output_ids_exact"]
     finally:
         w.quit()
+
+
+def test_worker_never_sends_a_request_twice(srv):
+    """S4: the worker read each stream only up to [DONE]; http.client then sent the next request on the unclosed
+    response, raised ResponseNotReady, and the worker's resend made the server run 39 requests for 20."""
+    w = Worker()
+    try:
+        assert w.ask({"cmd": "load", "model": "mock", "knobs": {"kind": "lokinfer", "url": srv.base,
+                                                                 "served_model": "mock-gemma4"}})["ok"]
+        before = srv.request("GET", "/lk/stats")[1]["completed"]
+        runs = [w.ask({"cmd": "run", "messages": CONV, "kwargs": {}, "osl": 4, "cold": True}) for _ in range(10)]
+        assert not any(r["resent"] for r in runs)
+        assert srv.request("GET", "/lk/stats")[1]["completed"] - before == 10
+    finally:
+        w.quit()

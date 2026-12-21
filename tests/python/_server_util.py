@@ -2,6 +2,7 @@
 make plain HTTP requests and read SSE streams with the standard library only (no SDK: the tests are client-neutral)."""
 from __future__ import annotations
 
+import atexit
 import http.client
 import json
 import os
@@ -32,6 +33,7 @@ class Server:
             raise FileNotFoundError("lokinfer-server is not built (set LOKINFER_SERVER_BIN or LOKINFER_BUILD_DIR)")
         self.proc = subprocess.Popen([str(binary), "--port", "0", *args], stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, text=True)
+        atexit.register(self.close)  # a script or test that dies before close() never leaves a server behind
         line = self.proc.stdout.readline()
         if "listening on http://" not in line:
             self.proc.kill()

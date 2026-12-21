@@ -150,3 +150,52 @@ coding agent sees no server overhead. Research and design: docs/impl-notes/lokin
   request; request -> first content 240 vs 400-440 us; gap p99 150 vs 190-210 us.
 - mlx_lm.server (SmolLM2-135M, under the GPU lock, waited ~5 min for it): per-token gap 5.3-6.8 ms vs 2.3 ms in
   process (+3-4.5 ms per token), first content +2-8 ms.
+
+## 2026-12-21 · S4.0 model + baselines (15:40-16:05)
+- Decisions from the main session (reversible): keep Option B; mlx-lm 0.32.2 as a permanent baseline venv outside the
+  repo (`<baselines>/mlx-lm-venv`); S4 model Llama 3.2 1B Instruct f16.
+- Export without the main checkout's Python package: a worktree-local `.venv` (gitignored) borrowing the main venv's
+  third-party packages through a plain `.pth` path, the worktree's lokinfer installed editable into it. Fold on the CPU
+  (44 s), graph build under the GPU lock (~1 min). Manifest now carries `tool_format`.
+- Baselines on disk: the F16 GGUF of the same HF revision (bit-identical to lokinfer's blobs, checked 2026-11-29), the
+  f16 MLX folder, llama-server from the llama.cpp-mn5 checkout (3b72f5d).
+
+## 2026-12-21 · S4.1 llama3_json + template kwargs (16:05-16:30)
+- Research: llama.cpp b6000 chat.cpp / chat-parser.cpp, vLLM llama_tool_parser.py, Meta's 3.1 / 3.2 prompt format docs
+  (sources in the S4 notes). No close marker: the reply is held when it starts with `{` / `<|python_tag|>` and decided
+  at the end; parsed only when the request has tools.
+- Gotcha: the first real-model gate run had every prompt id differ from the goldens: S2's `chat_template_kwargs`
+  allow-list dropped `date_string`, so the template rendered today's date. Now every key passes (llama.cpp does the
+  same), server-set variables are refused.
+- Gotcha: `build-server` was configured with `LOKINFER_MODELS=kokoro` (an S2 leftover): the server could not load the
+  Llama graphs ("lk_f16_embedding not in metallib"). Reconfigured with `all`.
+
+## 2026-12-21 · S4.2 real engine + gates (16:30-16:45)
+- `loadTextModel` (TextModel + one Session per slot), `Session::reusablePrefix`, `--model`. Gates vs the in-process
+  pipeline (the E2E worker): prompt ids, greedy output ids, stream == non-stream, warm == cold, tool round trip,
+  cancel, pi: 11 / 11. pi on the 1B: 140 turns of `read` (greedy loop of a weak model) until the context ended, every
+  turn after the first reusing the slot (input ~20 tokens / turn): the protocol held for 140 turns.
+
+## 2026-12-21 · S4.3 servers through HTTP in run.py (16:45-17:10)
+- Engines http-lokinfer / http-llama / http-mlx(-warm) in `bench/e2e/run.py` (launch argv in knobs files), `--paired`.
+- Gotcha: one block per engine: in-process TPOT 13.3 ms in one block, 7.0 ms minutes later (GPU state drift after the
+  MN5 run): `--paired` rotates each request across all loaded engines.
+- Gotcha: `mac_wait_cool.py` waited up to its 600 s cap per block (memory pressure 2 after MN5): short-card env
+  `LOKINFER_COOL_MIN_S=15 LOKINFER_COOL_CAP_S=45` to keep GPU holds to minutes.
+- Gotcha: llama-server TTFT 40 ms or 2.3-5.3 s, bimodal: its log showed the same request processed twice, and with
+  one slot the timed copy waited for the duplicate 256-token generation. First guess (idle socket closed by the server,
+  reconnect on EOF) was not enough; the real cause is in S4.4.
+- Gotcha: with 2 slots our warm turn found the whole conversation of an earlier run in the other slot (1246 cached vs
+  1199): bench runs our server with `--slots 1` like llama-server `-np 1`.
+
+## 2026-12-21 · S4.4 duplicate requests fixed, final perf run (17:15-18:05)
+- Root cause of the duplicates: the worker stopped reading at `data: [DONE]` and left the chunked terminator unread;
+  `http.client` then sent the next request and raised `ResponseNotReady`, and the retry sent it again. Mock server:
+  19/20 resent (39 server requests for 20) before, 0/20 after `r.read()` after `[DONE]`. Regression test added. Tip:
+  with `http.client` keep-alive, always read a streamed response to the end before reusing the connection.
+- TTFT probe (alternating server and in-process): server TTFT == in-process within 1 ms; client TTFT - the server's
+  `prompt_ms` = 0.5-1 ms. A QoS class on the engine thread changed nothing (reverted).
+- Paired run (all engines loaded, rotation, 15-45 s cool-downs): lokinfer-server fastest of the three servers on all 8
+  TTFT / TPOT cells (TTFT 0.59-0.95x, TPOT 0.74-0.79x of the fastest of llama-server / mlx_lm.server); per-token HTTP
+  overhead within noise. Table in docs/impl-notes/lokinfer-server-s4.md.
+- Gotcha: stray servers from a crashed probe held GPU memory: test helper and worker now reap servers at exit.

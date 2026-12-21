@@ -79,10 +79,8 @@ class Engine:
 
     # ---- HTTP helpers
     def _connect(self) -> http.client.HTTPConnection:
-        # A kept-alive connection the server closed while idle (llama-server / cpp-httplib: 5 s keep-alive; the
-        # paired runner leaves it idle while other engines run) reads as EOF: reconnect before the request is stamped.
-        # S4: without this check, the request went out on the dead socket and the retry below resent it after the
-        # server had received the first copy (one slot: the copy waited ~2.5 s behind a duplicate 256-token generation).
+        # A kept-alive connection the server closed while idle (cpp-httplib's keep-alive timeout; the paired runner
+        # leaves it idle while other engines run) reads as EOF: reconnect before the request is stamped.
         if self.conn is not None and self.conn.sock is not None:
             import select
             if select.select([self.conn.sock], [], [], 0)[0]:
@@ -131,6 +129,8 @@ class Engine:
                 argv = [x for x in argv if not x.startswith("__port=")]
             log("launch:", " ".join(argv))
             self.proc = subprocess.Popen(argv, stdout=sys.stderr, stderr=sys.stderr)
+            import atexit
+            atexit.register(self.quit)  # the launched server never outlives the worker
             deadline = time.time() + float(knobs.get("ready_s", 120))
             while True:
                 try:
@@ -218,8 +218,12 @@ class Engine:
                     parts.append(d.get("content") or "")
                 if choice.get("finish_reason"):
                     finish = choice["finish_reason"]
+        # drain the rest of the body (the chunked terminator after [DONE]) so the response is closed: http.client
+        # sends the next request on an unclosed response but its getresponse() then raises ResponseNotReady, and the
+        # resend below ran that request twice on the server (S4: llama-server and lokinfer-server TTFTs +0.2-5 s
+        # behind the duplicate generation)
+        r.read()
         if r.getheader("Connection", "").lower() == "close" or r.version == 10:
-            r.read()
             c.close()
             self.conn = None
         text = "".join(parts)

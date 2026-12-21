@@ -101,9 +101,10 @@ cache off: every request cold), `http-mlx-warm` (default cache: multiturn-warm o
 the launch argv per model (`{port}` = a free port, `{root}`, `{baselines}` = `$LOKINFER_BASELINES` or lk-config,
 `~/`), and `eos_bias` stands in for `ignore_eos` on mlx_lm.server. `--paired` (Mac) keeps every engine loaded and
 rotates each timed request across them (small models): one block per engine let the GPU state drift between blocks
-(the same in-process TPOT read 13.3 then 7.0 ms minutes apart). The worker reconnects before stamping a request when
-the kept-alive socket was closed by the server while idle; a request it still had to resend is flagged and rejected
-(it ran twice on the server). Example:
+(the same in-process TPOT read 13.3 then 7.0 ms minutes apart). The worker reads every response body to its end (stopping
+at `[DONE]` left the response open: http.client then failed the next request after sending it and the resend ran it
+twice on the server), reconnects before stamping a request when the server closed the idle kept-alive socket, and
+flags (run.py rejects) any request it still had to resend. Example:
 `LOKINFER_COOL_MIN_S=15 LOKINFER_COOL_CAP_S=45 scripts/lk-lock /tmp/lokinfer-bigmodel.lock .venv/bin/python -m
 bench.e2e.run --model llama-3.2-1b-instruct --engines lokinfer,http-lokinfer,http-llama,http-mlx --scenarios
 chat-short,balanced,prompt-long --rounds 2 --repeats 2 --paired`. Test: tests/python/test_server_http_worker.py.
