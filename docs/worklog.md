@@ -3303,3 +3303,5 @@ Night (phone back, autonomous):
   were reverted. T 1 row re-recorded (20 cells, perf/l1/mn5-mac-l1.jsonl): idx_qb 0.577, latent_down 0.571; the 8
   rows recorded with the trial tier are marked excluded. Tests: MN5 kernels 80 passed, GEMV / quant kernels 7870 passed
   (6.5 min), model test 3/3 (with the bit-identical tier); new test_gemm_q80_decode_mn5_options kept (plain 4x4s).
+- 05:36-05:38 T 1 re-check of the two DRAM-bound cells after a short idle, under prof-lokinfer power (1295 MHz busy):
+  gdp_qkv|ba|gate 0.845, lm_head 0.968 (855 MB at ~397 GB/s); rows appended. The full T 1 row is now on the fixed tool.
