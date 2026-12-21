@@ -3387,3 +3387,4 @@ Night (phone back, autonomous):
 - 09:42-09:55 latent_up 64x64-lean vs 64x32 (+1 %, kept 64x32); A-prefetch-free 64x64 tile only 65 GPRs (no occupancy step, reverted); split-K partials ring priced out (reduce barrier limits overlap).
 - 09:58-10:15 research pass 2 (few-wave levers); counters: compute occupancy 21.8 -> 23.8 % with the lean 64x64 tile, 64x32 lean capped ~24 simdgroups by threadgroup memory; 64x32 fixed cost 3.4 % (K 1536 vs 768); hybrid 512x3072x768:5:3 latent_up 512 -1.2 % (recorded 0.909).
 - 10:15-10:35 lost: hybrid on latent_down 1024 (MLX cell +13..20 %), 64x32 weight-row padding 4 (no effect), persistent 64x32 kernel (+6..44 %). All deleted.
+- 10:40-10:55 lean 64x48 tile built + tested + raced: +6..10 % on every cell, deleted.

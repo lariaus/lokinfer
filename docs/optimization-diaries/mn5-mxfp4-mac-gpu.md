@@ -606,3 +606,8 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
   either; a persistent 64x32 kernel (G threadgroups walking tile = tid + i G, G 210 / 240 / 480): latent_up 1024 538
   -> 573..775 us, latent_down 512 260 -> 323..338 (static tile walking loses the hardware's dynamic balance; per-tile
   launch cost is not measurable). Both deleted.
+- Lost (10:40-10:55): a lean 64x48 tile (research lever 1, MFA's 48-wide default; 96 threads stage the 48 weight rows,
+  the 4th simdgroup A only; 2x2 simdgroups of 32 x 24 = 3 fragments wide; 67 GPRs = 6 per core; 57 new test cases
+  passed): latent_up 1024 538 -> 573 us, latent_down 512 260 -> 277, latent_up 512 (vs its hybrid) 282 -> 310, both
+  orders. Deleted. Tile-shape levers on these cells are exhausted: 64x32 / 64x48 / 64x64 / 128-row, hybrid, split,
+  persistent all measured.
