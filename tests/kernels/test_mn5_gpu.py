@@ -113,6 +113,23 @@ def test_gdp_rec(t, pos):
     ba = np.ascontiguousarray(np.concatenate([b, a], axis=1))
     got2, m2 = _run(lambda y_, ba_, *xs: F.mn5_gdp_rec_f16_gpu(y_, ba_, ba_, *xs), [y, ba, ssm_a, dt, st, p], muts=(4,))
     assert np.array_equal(got2, got) and np.array_equal(m2[4], m[5]), "packed beta | alpha differs"
+    # the whole packed projection f16[T, 18560] [qkv | beta | alpha | pad 32 | gate] as b and a: bit-identical too
+    full = np.ascontiguousarray(np.concatenate([h16(r, t, 16896), b, a, h16(r, t, 32 + 1536)], axis=1))
+    got3, m3 = _run(lambda y_, f_, *xs: F.mn5_gdp_rec_f16_gpu(y_, f_, f_, *xs), [y, full, ssm_a, dt, st, p], muts=(4,))
+    assert np.array_equal(got3, got) and np.array_equal(m3[4], m[5]), "packed qkv | beta | alpha | gate differs"
+
+
+@pytest.mark.parametrize("t,pos", [(1, 0), (5, 4), (70, 0)])
+def test_gdn_conv_packed(t, pos):
+    """the conv over the first 16896 columns of the packed f16[T, 18560] projection == the conv over the narrow x."""
+    r = rng(t + 5 * pos)
+    x, w = h16(r, t, 16896, scale=2), _f32(r, 16896, 4, scale=0.5)
+    st = h16(r, 3, 16896) if pos else np.zeros((3, 16896), np.float16)
+    full = np.ascontiguousarray(np.concatenate([x, h16(r, t, 1664)], axis=1))
+    pp = np.array([pos], np.int64)
+    got, m = _run(lambda *xs: F.gdn_conv_f16_gpu(*xs), [x, w, st, pp], muts=(2,))
+    got2, m2 = _run(lambda *xs: F.gdn_conv_f16_gpu(*xs), [full, w, st, pp], muts=(2,))
+    assert got2.shape == (t, 16896) and np.array_equal(got2, got) and np.array_equal(m2[2], m[2]), "packed conv"
 
 
 @pytest.mark.parametrize("rows", [1, 3, 64])
@@ -123,6 +140,10 @@ def test_gated_norm64(rows):
     ref = (R.rms_norm((t64(o) * torch.nn.functional.silu(zz)).reshape(rows, 24, 64)).reshape(rows, 1536) * t64(w))
     got, _ = _run(lambda *xs: F.mn5_gated_norm64_f16_gpu(*xs), [o, z, w])
     check_f16(got, ref, extra=2.0 ** -18 * np.abs(ref.numpy()), what="gated_norm64")
+    # z = the last 1536 columns of the packed f16[R, 18560] projection: bit-identical
+    full = np.ascontiguousarray(np.concatenate([h16(r, rows, 17024), z], axis=1))
+    got2, _ = _run(lambda *xs: F.mn5_gated_norm64_f16_gpu(*xs), [o, full, w])
+    assert np.array_equal(got2, got), "packed gate differs"
 
 
 def test_relu2c_norms():

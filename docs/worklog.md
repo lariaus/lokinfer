@@ -3221,3 +3221,8 @@ Night (phone back, autonomous):
   consistent gain on the big cells (-3..+9 %, mostly +-0.5 %), reverted. That probe ran ~9 % slow on every arm for a
   few minutes (dense_up 512 4635 vs 4238 us; the recorded L1 cell re-read 4238 right after, system idle, no thermal
   warning): relative arms in one window stay valid, absolute numbers across windows do not.
+- 03:03-03:10 MN5.13 one packed GDP input projection [qkv | beta | alpha | zero 32 | gate] (N 18560): conv /
+  recurrence / gated norm take their columns of the packed rows (stride + offset params; old callers bit-identical,
+  kernel tests 468 green incl. Qwen3.8's conv), model test 3/3 green (47 s). Unpadded N 18528 was 5-6 % slower than
+  the three GEMMs (missed the aligned path); padded to 18560 1 % faster. Cell gdp_qkv|ba|gate 0.73 vs llama.cpp,
+  0.85-0.89 vs MLX: the gdp_gate loser (MLX 1.00 / 0.96) is gone.

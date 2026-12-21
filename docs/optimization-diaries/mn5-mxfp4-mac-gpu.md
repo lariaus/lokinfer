@@ -330,3 +330,7 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
   the plain steel loop; its win on 64x64 came from fragment-pair loads that the narrow tile does not have. Per-shape
   routing to the plain 64x32 kernel gave -2 % on two cells. MLX's prefill numbers drift ~4 % over an hour (stable to
   0.2 % within minutes): compare against MLX in the same session window, not across records.
+- 12-21 03:09: packing projections that share an input pays only when the packed N stays on the fast path: [qkv |
+  beta | alpha | gate] at N 18528 (not a multiple of 64) ran 5-6 % slower than the three separate GEMMs; 32 zero rows
+  (N 18560) made it 1 % faster than them and took the 1536-wide gate GEMM (MLX 1.00 / 0.96) off the loser list. The
+  consumers read their columns through a row stride + column offset, so nothing is copied.

@@ -38,6 +38,15 @@ unsplit 64x32 tiles for gdp_out 1024 (0.783 / 0.929) and latent_up 1024 (0.658 /
 Research (MFA, metal-benchmarks): the 8x8 f16 MMA sustains ~94 % of the paper peak, so the big Q8_0 cells (9.2-9.5
 TFLOPS) are at 92-94 % of what the hardware can reach. Lost on the Q8_0 GEMM core (12-21): dequant hoist, stream-K,
 128x64 prefetch tile, 64x32 prefetch tile, grid swizzle.
+Update 03:09 (one packed GDP input projection): the model now runs [qkv 16896 | beta 72 | alpha 24 | zero 32 | gate
+1536] as one N 18560 Q8_0 GEMM (vLLM's in_proj_qkvz + in_proj_ba idea); the conv, the recurrence and the gated norm
+read their columns of it. Cell gdp_qkv|ba|gate replaces gdp_qkv, gdp_beta|alpha and gdp_gate: 0.733 / 0.733 / 0.722
+vs llama.cpp (its q, k, v GEMMs + concats + gate, beta, alpha GEMMs), 0.873 / 0.894 / 0.850 vs MLX on the same packed
+N 18560 matrix (one matmul, its strongest form). The gdp_gate loser (MLX 1.00 / 0.96) is gone. The 32 zero rows keep
+N a multiple of 64: unpadded N 18528 missed the aligned GEMM path and was 5-6 % SLOWER than the three GEMMs; padded it
+is 1 % faster (6407 -> 6333 us at 512 rows, 12700 -> 12610 at 1024, 139 -> 136 at T 1). Cells: 70 vs llama.cpp (68 <=
+0.90), 30 vs MLX (~20 <= 0.90). Still above 0.90 vs MLX: latent_down, idx_qb, dsa_q|shexp_up, gdp_out 1024,
+latent_up, dense_up 512.
 Changes since 12-20 23:47: [beta | alpha] packed into one N 96 projection (cell gdp_beta|alpha), DSA [k | v | indexer
 k] packed into one N 640 projection + one fused cache write (cell dsa_k|v|idx_k; kv_write now the fused write), Q8_0
 split-K k-major staging (f16.q80_sk_pf 2), prefetch + k-major unsplit 64x64 tiles (f16.q80_pt), decode GEMV shapes

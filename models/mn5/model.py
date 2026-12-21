@@ -263,6 +263,19 @@ class Mn5:
             for e in (".q", ".s"):
                 self.sd[pb + "ssm_ba.weight" + e] = np.concatenate([self.sd.pop(pb + "ssm_beta.weight" + e),
                                                                     self.sd.pop(pb + "ssm_alpha.weight" + e)])
+        # GDP layers (opt): one [qkv 16896 | beta 72 | alpha 24 | zero 32 | gate 1536] projection (N 18560; vLLM's
+        # in_proj_qkvz + in_proj_ba in one): the gate (N 1536) and beta | alpha (N 96) GEMMs ride the big GEMM's
+        # efficiency (12-21 L1: 6407 -> 6333 us at 512 rows). The 32 zero rows keep N a multiple of 64 (the aligned
+        # GEMM path; N 18528 unpadded was 5 % SLOWER than the three GEMMs). The conv reads the first 16896 columns, the
+        # recurrence beta | alpha at 16896, the gated norm the last 1536.
+        if not basic:
+            for k in [k for k in self.sd if k.endswith("gdp_qkv.q")]:
+                pb = k[: -len("gdp_qkv.q")]
+                for e in (".q", ".s"):
+                    ba = self.sd.pop(pb + "ssm_ba.weight" + e)
+                    self.sd[pb + "gdp_all" + e] = np.concatenate(
+                        [self.sd.pop(pb + "gdp_qkv" + e), ba, np.zeros((32,) + ba.shape[1:], ba.dtype),
+                         self.sd.pop(pb + "attn_gate.weight" + e)])
         g = R.Weights().g
         meta = g.meta
         self.n_layer = int(meta["nemochonk.block_count"])
@@ -374,10 +387,15 @@ class Mn5:
         def mixer(a, pos, st):
             if gdp:
                 ssm, hist = st
-                y = F.gdn_conv_f16_gpu(self._q80(a, p + "gdp_qkv"), self.c(p + "ssm_conv1d.weight"), hist, pos)
-                ba = self._q80(a, p + "ssm_ba.weight")  # packed [beta | alpha] f16[T, 96]
+                if self.basic:
+                    y = F.gdn_conv_f16_gpu(self._q80(a, p + "gdp_qkv"), self.c(p + "ssm_conv1d.weight"), hist, pos)
+                    ba = self._q80(a, p + "ssm_ba.weight")  # packed [beta | alpha] f16[T, 96]
+                    z = self._q80(a, p + "attn_gate.weight")
+                else:  # one packed f16[T, 18560] [qkv | beta | alpha | 0 | gate]: each consumer reads its columns
+                    ba = z = self._q80(a, p + "gdp_all")
+                    y = F.gdn_conv_f16_gpu(ba, self.c(p + "ssm_conv1d.weight"), hist, pos)
                 o = F.mn5_gdp_rec_f16_gpu(y, ba, ba, self.c(p + "ssm_a.weight"), self.c(p + "ssm_dt.bias"), ssm, pos)
-                n = F.mn5_gated_norm64_f16_gpu(o, self._q80(a, p + "attn_gate.weight"), self.c(p + "ssm_norm.weight"), EPS)
+                n = F.mn5_gated_norm64_f16_gpu(o, z, self.c(p + "ssm_norm.weight"), EPS)
                 return self._q80(n, p + "attn_output.weight")
             kc, vc, ikc = st
             q = self._q80(a, p + "attn_q.weight")

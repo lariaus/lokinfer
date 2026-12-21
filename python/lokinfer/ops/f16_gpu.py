@@ -2121,14 +2121,16 @@ def gemm_add_iq4_opt_f16_gpu(x, q, s, res):
 def gdn_conv_f16_gpu(x, w, st, pos):
     """Gated DeltaNet causal conv (kernel 4) + SiLU: y[t, c] = f16(silu(sum_k w[c, k] x[t - 3 + k, c])) over x f16[T, C]
     with the history st f16[3, C] (the last 3 pre-conv rows so far; pos == 0: zero history), written in place with the
-    new last 3 rows. w f32[C, 4] (tap 3 = the current row)."""
+    new last 3 rows. w f32[C, 4] (tap 3 = the current row). x may be wider than C (a packed projection [conv input |
+    ...]): the conv reads its first C = w rows columns and y is f16[T, C]."""
     _f16(x, st, rank=2)
     _f32t(w, "w", 2)
     _pos(pos)
-    c = as_dim(x.shape[1])
-    check(as_dim(w.shape[0]) == c and _static(w.shape[1], "4") == 4, "w must be f32[C, 4]")
+    c = as_dim(w.shape[0])
+    check(_static(w.shape[1], "4") == 4, "w must be f32[C, 4]")
+    check(as_dim(x.shape[1]) == c or _static(x.shape[1], "X") >= _static(w.shape[0], "C"), "x must be f16[T, >= C]")
     check(_static(st.shape[0], "3") == 3 and as_dim(st.shape[1]) == c, "st must be f16[3, C]")
-    return TensorType(f16, x.shape)
+    return TensorType(f16, [x.shape[0], w.shape[0]])
 
 
 @kernel_op("gdn_rec_f16_gpu", inout=[5])
@@ -2870,7 +2872,8 @@ def mn5_hc_init_f32_gpu(x):
 def mn5_gdp_rec_f16_gpu(y, b, a, ssm_a, dt, st, pos):
     """Gated DeltaProduct recurrence (24 heads, key 128, value 64, 3 Householder steps): y f16[T, 16896] = the conv
     output [q | k (3 steps) | v (3 steps)], b f16[T, 72] (beta logits, step-major), a f16[T, 24] (decay logits) (or
-    b = a = one packed f16[T, 96] [beta | alpha]),
+    b = a = one packed f16[T, 96] [beta | alpha], or b = a = the whole packed projection f16[T, 18560]
+    [qkv 16896 | beta 72 | alpha 24 | zero 32 | gate 1536]),
     ssm_a, dt f32[24], st f32[1536, 128] in place (pos == 0: from zero) -> o f32[T, 1536] (before the gated norm)."""
     _f16(y, b, a, rank=2)
     _f32t(ssm_a, "ssm_a", 1)
@@ -2879,8 +2882,9 @@ def mn5_gdp_rec_f16_gpu(y, b, a, ssm_a, dt, st, pos):
     _pos(pos)
     # packed (2026-12-21): b and a the SAME tensor f16[T, 96] = [beta 72 | alpha 24] (one projection, vLLM's in_proj_ba)
     bw, aw = _static(b.shape[1], "BW"), _static(a.shape[1], "AW")
-    check(_static(y.shape[1], "W") == 16896 and ((bw == 72 and aw == 24) or (bw == aw == 96)),
-          "y f16[T, 16896], b f16[T, 72] + a f16[T, 24], or b = a = f16[T, 96] packed [beta | alpha]")
+    check(_static(y.shape[1], "W") == 16896 and ((bw == 72 and aw == 24) or (bw == aw and bw in (96, 18560))),
+          "y f16[T, 16896], b f16[T, 72] + a f16[T, 24], or b = a = f16[T, 96] [beta | alpha] or f16[T, 18560] "
+          "[qkv | beta | alpha | zero 32 | gate]")
     check(_static(st.shape[0], "1536") == 1536 and _static(st.shape[1], "128") == 128, "st must be f32[1536, 128]")
     # scratch: per (token, head) scalars of the batched recurrence (norms, Gram terms, beta, decay; 16 floats)
     return TensorType(f32, [y.shape[0], 1536]), TensorType(f32, [y.shape[0], 384])
@@ -2891,13 +2895,17 @@ def _mn5_gated_norm64(o, z, w, *, eps):
     _f32t(o, "o", 2)
     _f16(z, rank=2)
     _f32t(w, "w", 1)
-    _same(o, z, "z")
+    # z f16[R, C], or wider (a packed projection [... | gate]): its last C columns
+    check(as_dim(z.shape[0]) == as_dim(o.shape[0]), "z must have the rows of o")
+    check(as_dim(z.shape[1]) == as_dim(o.shape[1]) or (_static(z.shape[1], "Z") >= _static(o.shape[1], "C")
+                                                      and _static(z.shape[1], "Z") % 4 == 0), "z must be f16[R, >= C]")
     check(_static(o.shape[1], "C") % 64 == 0 and as_dim(w.shape[0]) == as_dim(o.shape[1]), "C % 64, w f32[C]")
     return TensorType(f16, o.shape)
 
 
 def mn5_gated_norm64_f16_gpu(o, z, w, eps=1e-5):
-    """f16(rms64(o * silu(z)) * w): RMSNorm over each 64-wide group of o f32[R, C] * silu(z f16[R, C])."""
+    """f16(rms64(o * silu(z)) * w): RMSNorm over each 64-wide group of o f32[R, C] * silu(z f16[R, C]) (z may be wider:
+    its last C columns)."""
     return _mn5_gated_norm64(o, z, w, eps=_float(eps, "eps"))
 
 

@@ -150,12 +150,13 @@ void runDequantIq4(ExecCtx& ctx, const KernelArgs& a) {
   g.dispatch(psoOf(a), uint64_t(k), uint64_t(n), 1, 256, 1, 1);
 }
 
-// gdn_conv: ptrs x, w, st, pos, y. ints x(T, C) 0-1, w(C, 4) 2-3, st(3, C) 4-5, pos 6, y 7-8.
+// gdn_conv: ptrs x, w, st, pos, y. ints x(T, LDX) 0-1, w(C, 4) 2-3, st(3, C) 4-5, pos 6, y 7-8. LDX >= C: x may be a
+// wider packed projection whose first C columns are the conv input.
 void runGdnConv(ExecCtx& ctx, const KernelArgs& a) {
-  const int64_t t = a.ints[0], c = a.ints[1];
+  const int64_t t = a.ints[0], c = a.ints[2];
   if (t == 0 || c == 0) return;
   GpuContext& g = *ctx.gpu;
-  const uint32_t p[3] = {u32(t), u32(c), readI64(a, 3) == 0 ? 1u : 0u};
+  const uint32_t p[4] = {u32(t), u32(c), readI64(a, 3) == 0 ? 1u : 0u, u32(a.ints[1])};
   g.beginDispatch();
   for (uint32_t i = 0; i < 3; ++i) bindArg(g, i, a, i);
   bindArg(g, 3, a, 4);
@@ -312,7 +313,8 @@ void runGdnCoreOpt(ExecCtx& ctx, const KernelArgs& a) {
     return;
   }
   {  // conv
-    const uint32_t p[3] = {u32(t), u32(c), ring ? uint32_t(int32_t(pos)) : fresh};  // ring: {t, c, pos}
+    // ring: {t, c, pos}; lk_q38_gdn_conv: {t, c, fresh, ldx = c}
+    const uint32_t p[4] = {u32(t), u32(c), ring ? uint32_t(int32_t(pos)) : fresh, u32(c)};
     g.beginDispatch();
     bindB(0, 0);
     bindB(1, 1);

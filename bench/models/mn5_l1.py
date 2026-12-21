@@ -129,9 +129,10 @@ def reps_for(est_us: float) -> int:
 
 # --- cells: name -> (ours(t) -> us, theirs(t) -> us) -------------------------------------------------------------------
 Q8 = {  # cell -> (N, K, llama.cpp (N, K) list + extra ops)
-    # gdp_beta|alpha (2026-12-21): the model's packed [beta | alpha] projection (one N = 96 GEMM) vs the reference's
-    # two (N 72 + N 24)
-    "gdp_qkv": (16896, 3072), "gdp_beta|alpha": (96, 3072), "gdp_gate": (1536, 3072),
+    # gdp_qkv|ba|gate (2026-12-21, replaces gdp_qkv, gdp_beta|alpha, gdp_gate): the model's one packed GDP input
+    # projection [qkv 16896 | beta 72 | alpha 24 | zero 32 | gate 1536] (N 18560) vs the reference's q, k, v GEMMs +
+    # concats + the gate, beta and alpha GEMMs
+    "gdp_qkv|ba|gate": (18560, 3072),
     "gdp_out": (3072, 1536), "dsa_q|shexp_up": (4096, 3072), "dsa_o|shexp_down": (3072, 4096),
     # dsa_k|v|idx_k (2026-12-21): the model's packed [k | v | indexer k] projection (N 640) vs the reference's three
     "latent_down": (768, 3072), "latent_up": (3072, 768), "idx_qb": (512, 3072), "dsa_k|v|idx_k": (640, 3072),
@@ -153,8 +154,8 @@ def cell_q8(name):
                          reps_for(n * k / 3e5 * max(1, t / 8)))
 
     def theirs(t):
-        if name == "gdp_qkv":  # q | k | v GEMMs + the two concats
-            us = sum(ref_us("MUL_MAT", t, q8mm(nn, 3072)) for nn in (3072, 9216, 4608))
+        if name == "gdp_qkv|ba|gate":  # q | k | v GEMMs + the two concats, then the gate, beta and alpha GEMMs
+            us = sum(ref_us("MUL_MAT", t, q8mm(nn, 3072)) for nn in (3072, 9216, 4608, 1536, 72, 24))
             return us + ref_us("CONCAT", t, lambda ne, src, nm, t_: ne[0] == 12288 and ne[1] == t_) + \
                 ref_us("CONCAT", t, lambda ne, src, nm, t_: ne[0] == 16896 and ne[1] == t_)
         if name == "latent_up":
@@ -163,8 +164,6 @@ def cell_q8(name):
                 "ADD", t, lambda ne, src, nm, t_: ne[:2] == [3072, t_] and src.endswith(f"f32[3072,{t_},1,1]"))
         if name == "dsa_k|v|idx_k":
             return 2 * ref_us("MUL_MAT", t, q8mm(256, k)) + ref_us("MUL_MAT", t, q8mm(128, k))
-        if name == "gdp_beta|alpha":
-            return ref_us("MUL_MAT", t, q8mm(72, k)) + ref_us("MUL_MAT", t, q8mm(24, k))
         return ref_us("MUL_MAT", t, q8mm(n, k))
     return ours, theirs
 

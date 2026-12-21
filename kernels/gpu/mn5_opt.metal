@@ -540,6 +540,7 @@ struct LkMn5GNormVParams {
   uint groups;
   uint width;
   float eps;
+  uint ldz, zoff;  // z row stride + column offset (z = the last C columns of a wider packed projection; C, 0 otherwise)
 };
 kernel void lk_mn5_gated_norm64_v(const device float4* o [[buffer(0)]], const device half4* z [[buffer(1)]],
                                   const device float4* w [[buffer(2)]], device half4* y [[buffer(3)]],
@@ -548,7 +549,8 @@ kernel void lk_mn5_gated_norm64_v(const device float4* o [[buffer(0)]], const de
   const uint gi = gid / 16, l = gid % 16;
   const bool ok = gi < p.groups;
   const uint i4 = (ok ? gi : 0) * 16 + l;
-  const float4 zz = float4(z[i4]);
+  const uint e = i4 * 4, row = e / p.width;
+  const float4 zz = float4(z[(row * p.ldz + p.zoff + (e - row * p.width)) / 4]);
   const float4 v = o[i4] * (zz / (1.0f + exp(-zz)));
   float ss = dot(v, v);
   ss += simd_shuffle_xor(ss, 8);
@@ -1035,6 +1037,7 @@ kernel void lk_mn5_idx_select(const device float* scores [[buffer(0)]], device i
 struct LkMn5GdpPrepParams {
   uint t;
   uint ldb, lda, aoff;  // beta / alpha row strides, alpha column offset (packed [beta | alpha]: 96, 96, 72)
+  uint boff;            // beta column offset (0; packed [qkv | beta | alpha | pad | gate] f16[T, 18560]: 16896)
 };
 struct LkMn5GdpRecParams {
   uint t;
@@ -1063,7 +1066,7 @@ kernel void lk_mn5_gdp_prep(const device half* y [[buffer(0)]], const device hal
   if (lane < 16) {
     const float at = float(a[size_t(t) * p.lda + p.aoff + h]) + dt[h];
     const float sp = at > 20.0f ? at : precise::log(1.0f + precise::exp(at));
-    const float bl = lane >= 10 && lane < 13 ? float(b[size_t(t) * p.ldb + (lane - 10) * H + h]) : 0.0f;
+    const float bl = lane >= 10 && lane < 13 ? float(b[size_t(t) * p.ldb + p.boff + (lane - 10) * H + h]) : 0.0f;
     const float v[16] = {ik0, ik1, ik2, iq, g01, g02, g12, q0, q1, q2, 0, 0, 0, 0, 0, 0};
     float o = v[lane];
     if (lane >= 10 && lane < 13) o = 1.0f / (1.0f + precise::exp(-bl));

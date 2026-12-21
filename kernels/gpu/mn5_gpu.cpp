@@ -83,9 +83,11 @@ void runGdpRec(ExecCtx& ctx, const KernelArgs& a) {
   if (t == 0) return;
   GpuContext& g = *ctx.gpu;
   const auto* st = static_cast<const Pso2State*>(a.state);
-  // b (arg 1) and a (arg 2) the same buffer + offset: one packed f16[T, 96] [beta 72 | alpha 24]
+  // b (arg 1) and a (arg 2) the same buffer + offset: one packed projection, f16[T, 96] [beta 72 | alpha 24] or
+  // f16[T, 18560] [qkv 16896 | beta 72 | alpha 24 | zero 32 | gate 1536]. ints y(T, W) 0-1, b(T, BW) 2-3.
   const bool packed = a.bufs[1].mtlBuffer == a.bufs[2].mtlBuffer && a.bufs[1].offset == a.bufs[2].offset;
-  const uint32_t pp[4] = {u32(t), packed ? 96u : 72u, packed ? 96u : 24u, packed ? 72u : 0u};
+  const uint32_t bw = u32(a.ints[3]), boff = packed && bw == 18560 ? 16896u : 0u;
+  const uint32_t pp[5] = {u32(t), packed ? bw : 72u, packed ? bw : 24u, packed ? boff + 72u : 0u, boff};
   g.beginDispatch();  // prep: per (t, h) scalars into the scratch c (arg 8)
   for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
   bindArg(g, 5, a, 8);
@@ -102,7 +104,7 @@ void runGdpRec(ExecCtx& ctx, const KernelArgs& a) {
   g.addWork(3.0 * 4.0 * 64 * 128 * 24 * double(t));
 }
 
-// gated_norm64: o(R, C) 0-1, z 2-3, w 4, y 5-6; floats eps
+// gated_norm64: o(R, C) 0-1, z(R, LDZ) 2-3, w 4, y 5-6; floats eps. LDZ >= C: z = the last C columns of a packed row.
 void runGatedNorm64(ExecCtx& ctx, const KernelArgs& a) {
   const uint32_t groups = u32(a.ints[0] * a.ints[1] / 64);
   if (groups == 0) return;
@@ -110,7 +112,8 @@ void runGatedNorm64(ExecCtx& ctx, const KernelArgs& a) {
   struct {
     uint32_t groups, width;
     float eps;
-  } p{groups, u32(a.ints[1]), static_cast<float>(a.floats[0])};
+    uint32_t ldz, zoff;
+  } p{groups, u32(a.ints[1]), static_cast<float>(a.floats[0]), u32(a.ints[3]), u32(a.ints[3] - a.ints[1])};
   g.beginDispatch();
   for (uint32_t i = 0; i < 4; ++i) bindArg(g, i, a, i);
   g.bindParams(4, &p, sizeof p);

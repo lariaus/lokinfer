@@ -353,6 +353,10 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       MLX). 128x64 pt tile lost (-14..18 %). Next: retile split-K cells before splitting (48x48 / 64x32 per MFA's rule).
       02:58: retiling: 64x32 / 128x32 lose on split cells except gdp_out 1024 / latent_up 1024 (-2 %, f16.q8_t64x32);
       pt 64x32 port lost. MLX's prefill side drifts ~4 % per hour (gdp_out 1024 MLX 1224 -> 1175 us).
+      03:09: one packed GDP input projection [qkv | beta | alpha | zero 32 | gate] (N 18560, vLLM in_proj_qkvz idea;
+      zero rows keep N % 64 == 0, unpadded was 5 % slower): new cell gdp_qkv|ba|gate 0.73 / 0.73 / 0.72 vs llama.cpp,
+      0.87 / 0.89 / 0.85 vs MLX (same packed matrix); gdp_gate loser gone. Model test green. Next: pack the DSA
+      [q | k | v | idx_k] projections from the same input.
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.

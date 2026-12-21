@@ -76,6 +76,7 @@ kernel void lk_q38_dequant_iq4(const device uchar* q [[buffer(0)]], const device
 // channel's state column: no race between the reads and the writes). Grid (C).
 struct LkQ38ConvParams {
   uint t, c, fresh;  // fresh: pos == 0 (read on the host)
+  uint ldx;          // x row stride (>= c: x = the first c columns of a wider packed projection; c otherwise)
 };
 kernel void lk_q38_gdn_conv(const device half* x [[buffer(0)]], const device float* w [[buffer(1)]],
                             device half* st [[buffer(2)]], device half* y [[buffer(3)]],
@@ -86,7 +87,7 @@ kernel void lk_q38_gdn_conv(const device half* x [[buffer(0)]], const device flo
   half h0 = fresh ? half(0) : st[c], h1 = fresh ? half(0) : st[p.c + c], h2 = fresh ? half(0) : st[2 * p.c + c];
   const float4 wc = *reinterpret_cast<const device float4*>(w + 4 * size_t(c));
   for (uint t = 0; t < p.t; ++t) {
-    const half xt = x[size_t(t) * p.c + c];
+    const half xt = x[size_t(t) * p.ldx + c];
     // explicit fma chain: the same bits in every conv kernel (lk_q38_gdn_conv, lk_q38_gdn_dec_a; contraction is per kernel)
     const float s = fma(wc.w, float(xt), fma(wc.z, float(h2), fma(wc.y, float(h1), wc.x * float(h0))));
     y[size_t(t) * p.c + c] = half(s / (1.0f + precise::exp(-s)));

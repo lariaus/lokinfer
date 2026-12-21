@@ -1388,3 +1388,7 @@ threadgroup).
 - Decode GEMV lane budget: lanes x values per lane x simdgroups splitting K should not exceed K; past it the extra
   lanes only add reduction work (K 768 on a 4-simdgroup x 16-value split: 48 of 128 lanes busy; 2 simdgroups: -12 %).
   Pick the GEMV shape per K range, not only per N.
+- Packing projections that share an input (q | k | v | gate | small heads) into one GEMM: pad the packed N to the
+  GEMM's aligned tile multiple (zero rows) and put the parts the consumers index by "last C columns" at the end. An
+  unaligned packed N can fall off the fast path and lose to the separate GEMMs (MN5 GDP: N 18528 was 5 % slower than
+  three GEMMs, N 18560 with 32 zero rows 1 % faster). Consumers take a row stride + column offset; no copy.
