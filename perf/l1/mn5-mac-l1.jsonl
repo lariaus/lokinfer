@@ -616,3 +616,6 @@
 {"cell": "gdp_qkv|ba|gate", "t": 1, "ours_us": 152.95833318738178, "llamacpp_us": 181.045, "ratio": 0.8448636150536154, "time": "2026-12-21 05:37:55", "pressure": 0, "note": "T 1 re-check at a nominal clock (prof-lokinfer power: 1295 MHz busy)"}
 {"cell": "lm_head", "t": 1, "ours_us": 2152.5937499973224, "llamacpp_us": 2223.6099999999997, "ratio": 0.9680626323848709, "time": "2026-12-21 05:37:59", "pressure": 0, "note": "T 1 re-check at a nominal clock (prof-lokinfer power: 1295 MHz busy)"}
 {"cell": "idx_qb", "t": 512, "ours_us": 210.55681810883635, "llamacpp_us": 253.97, "ratio": 0.8290617715038641, "time": "2026-12-21 05:46:54", "pressure": 0}
+{"cell": "latent_down", "t": 512, "ours_us": 328.5357150681583, "llamacpp_us": 337.87, "ratio": 0.9723731466781849, "time": "2026-12-21 07:18:11", "pressure": 0}
+{"cell": "latent_down", "t": 1024, "ours_us": 615.999999960574, "llamacpp_us": 650.34, "ratio": 0.9471968508173785, "time": "2026-12-21 07:18:14", "pressure": 0}
+{"cell": "idx_qb", "t": 1024, "ours_us": 432.1999993408099, "llamacpp_us": 479.2, "ratio": 0.9019198650684681, "time": "2026-12-21 07:18:18", "pressure": 0}

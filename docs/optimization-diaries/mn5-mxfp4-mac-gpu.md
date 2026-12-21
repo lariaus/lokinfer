@@ -405,3 +405,29 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
   -0.7 % lost), serpentine MMA order + scheduling fences (lk_mma.h), simdgroup async copy (our f16 async-copy GEMM
   lost 12-31 %), 2 simdgroups per 64x64 tile (the half-threads staging trade lost 14-18 %). Left untried: 48-wide
   tiles (MFA's occupancy rule) on the k-major Q8_0 loop, for the cells that still have room.
+
+### 12-21 07:08 - 07:18 goal #1 (beat every cell) reached: latent_down / idx_qb were serialized, not slow
+- Docs re-read first (user). Lesson: the two levers planned for the 512-row Q8_0 tail, a hybrid row split (direct
+  tiles + split-K tail) and the last-arriving-slice fused reduce, had BOTH been raced and lost on Qwen3.8 q8_0 k 512
+  (qwen38 diary 12-18 03:20 and 05:55). The hybrid was rebuilt here anyway (lk_q80_gemm_hy_64x64, correct) and lost
+  again on latent_down 512 (1.006-1.080 vs 0.992): deleted. Before building a lever, grep the other diaries of the
+  same kernel family for it.
+- The same diary had the real lever: count the gap outside the loop. gpu_counts() around one call of the L1 cell (16
+  independent repeats on one x, since N < K cannot chain): 32 dispatches, 31 barriers. Every split-K call is GEMM +
+  reduce on the process-wide partial buffer, so its scratch stays busy and the hazard tracker orders the next call
+  behind it; MLX's 16 quantized_matmuls run concurrently and fill each other's last wave.
+- One wide tune (3 arms x latent_down / idx_qb x 512 / 1024, both arm orders, ab_gpu_time ARMS): f16.q8_overlap +
+  f16.q8_splitk_direct 768:512 won every cell vs MLX: latent_down 512 1.039 / 0.982 -> 0.923 / 0.928, 1024 0.919 /
+  0.924 -> 0.866 / 0.841, idx_qb 512 0.897 / 0.901 -> 0.767 / 0.766, 1024 0.962 / 0.956 -> 0.872 / 0.872 (the 64x64
+  direct tile arm in between). ci95 entirely below the current arm, 100 % pair wins.
+- But vs llama.cpp (its repeats are serialized, one graph node: nothing to overlap) the direct path is slower than
+  the split: latent_down 512 0.878 -> 0.972, idx_qb 512 0.829 -> 0.915, idx_qb 1024 0.820 -> 0.902 (latent_down 1024
+  0.990 -> 0.947 better). Per cell (max of the two): better everywhere except idx_qb 512 (0.896 -> 0.915), which keeps
+  its 9 K slices: q8SkSlices now lets an explicit f16.q80_sk_s entry win over f16.q8_splitk_direct (test variant added).
+- Recorded: latent_down 512 0.924 MLX / 0.972 llama.cpp, 1024 0.910 / 0.947; idx_qb 1024 0.913 / 0.902. Summary:
+  #1 64 / 64, #2 59 / 64, #3 50 / 64.
+- Level 2 watch: in the model latent_down runs beside the shared-expert chain (real siblings); idx_qb 1024 only beside
+  the small f32 indexer projection, so its serialized number (llama.cpp side) is the realistic one there.
+- Next lever for the llama.cpp-bound latent_down 512 (and the other N < K split cells, dsa_o|shexp_down, dense_down):
+  split-K that does not serialize siblings: per-op private partials, so the next call's GEMM runs beside this call's
+  reduce (one barrier per call instead of two) while a lone call keeps the split's fill.

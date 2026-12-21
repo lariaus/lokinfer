@@ -69,3 +69,6 @@
 {"cell": "idx_qb", "t": 1, "ours_us": 7.5, "mlx_us": 8.2, "ratio": 0.9146341463414634, "time": "2026-12-21 05:23:28", "note": "f16.q8_gemv_tiny trial (dropped 05:35) measured under the 64-repeat cap: the GPU idles between calls and drops to ~980 MHz (duty-cycle artifact, see the 05:35 diary entry); not a record", "excluded": true}
 {"cell": "latent_down", "t": 1, "ours_us": 10.3, "mlx_us": 10.4, "ratio": 0.9903846153846154, "time": "2026-12-21 05:23:41", "note": "f16.q8_gemv_tiny trial (dropped 05:35) measured under the 64-repeat cap: the GPU idles between calls and drops to ~980 MHz (duty-cycle artifact, see the 05:35 diary entry); not a record", "excluded": true}
 {"cell": "idx_qb", "t": 512, "ours_us": 210.5, "mlx_us": 234.0, "ratio": 0.8995726495726496, "time": "2026-12-21 05:46:50"}
+{"cell": "latent_down", "t": 512, "ours_us": 267.2, "mlx_us": 289.3, "ratio": 0.923608710680954, "time": "2026-12-21 07:17:52"}
+{"cell": "latent_down", "t": 1024, "ours_us": 523.0, "mlx_us": 574.8, "ratio": 0.9098816979819068, "time": "2026-12-21 07:17:52"}
+{"cell": "idx_qb", "t": 1024, "ours_us": 351.8, "mlx_us": 385.2, "ratio": 0.9132917964693666, "time": "2026-12-21 07:18:07"}

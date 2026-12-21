@@ -392,6 +392,12 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       peak at 512 rows vs 89 % at 4096, same loop) -> hybrid stream-K kernel (f16.q80_hy) being built.
       07:08: USER GOALS (per cell vs its fastest reference): #1 beat all (< 1): 61 / 64 (misses latent_down 512 / 1024,
       idx_qb 1024); #2 >= 5 % faster (<= 0.95): 57 / 64; #3 >= 10 % faster (<= 0.90): 50 / 64. Work #1 misses first.
+      07:18: GOAL #1 64 / 64 (#2 59 / 64, #3 50 / 64). The hybrid / fused-reduce stream-K had already lost on Qwen3.8
+      (docs re-read): deleted. Diagnosis (gpu_counts): latent_down / idx_qb repeats ran 32 dispatches + 31 barriers
+      per 16 calls (shared split-K partials serialize siblings). f16.q8_overlap + q8_splitk_direct 768:512 (explicit
+      q80_sk_s entries now win: idx_qb 512 keeps S 9): latent_down 512 1.034 -> 0.972, 1024 1.000 -> 0.947, idx_qb
+      1024 1.020 -> 0.913. Next: #2 misses gdp_out T1, latent_down 512, latent_up 512, router 1024, lm_head T1.
+      Search online first: per losing kernel: the reference kernel source + issues; profile MLX's kernel vs ours.
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.

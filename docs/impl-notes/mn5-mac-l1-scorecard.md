@@ -2,8 +2,17 @@
 
 ## Status: each cell vs its fastest reference (the one L1 number; `bench/models/mn5_l1_summary.py`)
 
-Goals (user, 2026-12-21), per cell vs its fastest reference: **#1 beat every kernel (< 1.00): 61 / 64; #2 >= 5 %
-faster (<= 0.95): 57 / 64; #3 >= 10 % faster (<= 0.90): 50 / 64.**
+Goals (user, 2026-12-21), per cell vs its fastest reference: **#1 beat every kernel (< 1.00): 64 / 64; #2 >= 5 %
+faster (<= 0.95): 59 / 64; #3 >= 10 % faster (<= 0.90): 50 / 64.** (07:18)
+
+07:18: latent_down 512 1.034 -> 0.972 (now llama.cpp-bound), latent_down 1024 1.000 -> 0.947, idx_qb 1024 1.020 ->
+0.913 (f16.q8_overlap + f16.q8_splitk_direct 768:512: independent N <= 768 projections overlap instead of serializing
+behind the shared split-K partial buffer; diary 12-21 07:08). Misses #2: gdp_out T 1 0.976, latent_down 512 0.972,
+latent_up 512 0.970, router 1024 0.969, lm_head T 1 0.968. Misses #3 also: latent_down 1024 0.947, gdp_out 1024 0.929,
+shexp_up+relu2c 1024 / 512 0.925 / 0.923, latent_up 1024 0.925, dsa_q|k|v|idx_k 512 / 1024 0.924 / 0.915,
+dense_up+relu2c 512 0.918, idx_qb 1024 0.913.
+
+Earlier (07:04):
 
 2026-12-21 07:04: 22 kernels, 64 cells (21 kernels x T 1 / 512 / 1024 + lm_head T 1). Per cell the ratio is ours / the
 fastest reference that exists for it (MLX where it has the op, else llama.cpp). **Faster 61 / 64, <= 0.90 50 / 64.**

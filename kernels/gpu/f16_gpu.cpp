@@ -2922,16 +2922,18 @@ bool q8T64x32(const Q8Psos& s, int m, int n, int k) {
 int q8SkSlices(const Q8Psos& s, int m, int n, int k) {
   if (s.skTarget <= 0 || n % 4 || k < s.skMinK || (s.skMaxRows > 0 && m > s.skMaxRows)) return 0;
   if (q8T64x32(s, m, n, k)) return 0;
-  // f16.q8_splitk_direct (2026-12-18): narrow projections at many rows (k / v, beta | alpha) are issued beside
-  // independent siblings; with f16.q8_overlap their direct tiles fill each other's last wave, no partials / reduce
-  if (s.skDirN > 0 && n <= s.skDirN && m >= s.skDirRows) return 0;
   const bool big = m >= s.bigMin && n > s.skSmallN;
   const int bt = big ? 64 : 32, tm = (m + bt - 1) / bt, tn = (n + bt - 1) / bt;
   if (tm * tn >= s.skTarget || (s.skMaxTiles > 0 && tm * tn > s.skMaxTiles)) return 0;
+  // an explicit f16.q80_sk_s shape entry wins over the f16.q8_splitk_direct rule below (2026-12-21: MN5 idx_qb 512
+  // keeps its 9 slices while the other N <= 768 projections go direct)
   if (big && s.skp && m % 64 == 0 && n % 64 == 0 && k % 32 == 0)
     for (const auto& r : s.skShapeS)
       if (r[0] == m && r[1] == n && r[2] == k)
         return r[3] <= k / 32 && size_t(r[3]) * m * n * 4 <= kSkBytes ? r[3] : 0;
+  // f16.q8_splitk_direct (2026-12-18): narrow projections at many rows (k / v, beta | alpha) are issued beside
+  // independent siblings; with f16.q8_overlap their direct tiles fill each other's last wave, no partials / reduce
+  if (s.skDirN > 0 && n <= s.skDirN && m >= s.skDirRows) return 0;
   int S = std::min(s.skMaxS, (s.skTarget + tm * tn - 1) / (tm * tn));
   while (S > 1 && (k % (S * 64) || size_t(S) * m * n * 4 > kSkBytes)) --S;
   return S;

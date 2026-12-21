@@ -107,6 +107,13 @@ any context reset or summary (a summary keeps the "what", never the "how"):
      marginal cells, cross-check each reference number with its recorded E2E, read the thermal PRESSURE level (pmset
      says nothing while the GPU throttles to ~440 MHz), cool only before blocks that heat.
 
+   - Before building a lever, grep every optimization diary of the same kernel family for it (2026-12-21, MN5: a
+     hybrid split-K and a fused split-K reduce were rebuilt and lost again; both had lost on Qwen3.8 three days
+     earlier). Then count the work outside the loop first: `C.gpu_counts()` around one call of the race cell
+     (dispatches, barriers). Independent repeats that each show a barrier mean the hazard tracker serializes them
+     (a shared scratch / partial buffer) while the reference overlaps them: MN5 latent_down / idx_qb flipped from
+     1.03 / 1.02 with f16.q8_overlap, no kernel change.
+
    - Iterate fast on the last losers (user, 2026-12-11 iPhone L1: "go faster", "fix forward"):
      - Specialize, never regress (user, 2026-12-11): a change applies ONLY to the shapes where it is faster. If it
        wins on 5 shapes and loses on 20, keep the old kernel / parameters for the 20 and pick per shape (dispatch

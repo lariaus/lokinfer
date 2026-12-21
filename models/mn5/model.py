@@ -234,16 +234,28 @@ class ExpertCache:
 # (The N 640 [k | v | indexer k] entries went with that projection: it is part of the packed DSA GEMM since 12-21.)
 # 512x512x3072:9 (12-21 05:50): idx_qb 512 in 9 K slices, 214.0 / 214.8 -> 210.3 / 210.9 us (two interleaved
 # recordings, arm order reversed; vs MLX 0.913 -> 0.896 / 0.899)
-MN5_SK_S = "512x3072x768:1,1024x3072x768:1,512x3072x4096:3,1024x512x3072:5,512x768x3072:5,512x512x3072:9"
+MN5_SK_S = "512x3072x768:1,1024x3072x768:1,512x3072x4096:3,512x512x3072:9"
 # f16.q8_t64x32 (12-21): gdp_out 1024 rows (N 3072, K 1536) and latent_up 1024 (K 768) on unsplit 64x32 tiles
 # (the f16.q8_tile_small kernel): 1115 -> 1092 / 565 -> 552 us (3 randomized rounds); the other split cells lose
 # 3-15 % on 64x32 (a prefetch + k-major 64x32 port was worse than this kernel).
+# f16.q8_overlap 1 + f16.q8_splitk_direct 768:512 (12-21 07:11): N <= 768 at >= 512 rows (latent_down 768, idx_qb 512,
+# both reading the normed x beside sibling projections) never split K, and those direct calls declare the shared
+# scratch idle, so independent calls overlap instead of 2 dispatches + 2 barriers each (gpu_counts: 32 dispatches /
+# 31 barriers per 16 calls). vs MLX, both arm orders: latent_down 512 1.039 / 0.982 -> 0.923 / 0.928, 1024 0.919 /
+# 0.924 -> 0.866 / 0.841; idx_qb 512 0.897 / 0.901 -> 0.767 / 0.766, 1024 0.962 / 0.956 -> 0.872 / 0.872 (their old
+# q80_sk_s entries 512x768x3072:5 and 1024x512x3072:5 removed); the 64x64 tile instead of 64x32 lost. vs llama.cpp
+# (serialized repeats, no sibling to overlap) the direct path is slower: latent_down 512 0.878 -> 0.972, 1024 0.990
+# -> 0.947, idx_qb 1024 0.820 -> 0.902, idx_qb 512 0.829 -> 0.915; the cell (vs its fastest reference) still improves
+# everywhere but idx_qb 512 (0.896 -> 0.915), which keeps its 9 K slices (an explicit q80_sk_s entry now wins over
+# f16.q8_splitk_direct). Level 2 judges the model: latent_down runs beside the shared-expert chain, idx_qb beside a
+# small f32 projection only.
 # f16.q8_gemv_short 2x4:768 (12-21): the decode GEMVs with K <= 768 (latent_up) split K over 2 simdgroups instead of
 # 4 (4 x 32 lanes x 16 values = 2048 > K: 80 of 128 lanes idle): latent_up T 1 22.7 -> 19.9 us; K 1536 / 3072 keep 4x4.
 MN5_OPTIONS = {"gpu.early_commit": 0, "f16.q8_tile_small": "64x32@512", "f16.q8_splitk": 1024,
                "f16.q8_splitk_small_n": 128, "f16.q80_sk_pf": 2, "f16.q8_splitk_smax": 6, "f16.q80_pt": 1,
                "f16.q80_gemv": "8x1s", "f16.q8_gemv_small": "4x4:8192", "f16.q80_sk_s": MN5_SK_S,
-               "f16.q8_gemv_short": "2x4:768", "f16.q8_t64x32": "1024x3072x1536,1024x3072x768"}
+               "f16.q8_gemv_short": "2x4:768", "f16.q8_t64x32": "1024x3072x1536,1024x3072x768",
+               "f16.q8_overlap": 1, "f16.q8_splitk_direct": "768:512"}
 
 class Mn5:
     def __init__(self, cache_gb: float | None = None, capacity: int = 4096, options: dict | None = None,
