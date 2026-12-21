@@ -622,3 +622,6 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
   passed) on latent_down / idx_qb 1024: serialized 585 -> 684 / 420 -> 495 us, MLX cells 501 -> 609..614 / 337 -> 409,
   both orders. 78 GPRs = 640 threads = 2.5 tiles of 256 per core: fewer resident simdgroups than the 4.3 plain tiles it
   replaced. Deleted.
+- latent_down 512 serialized time vs N (same M 512, K 3072, one process): N 768 313.5 us, 1536 618.3, 3072 1201.9 --
+  linear, no per-call floor (launch / drain) to remove; ~7.7-8.0 TFLOPS = the 64x32-class tile's own efficiency (~75 %
+  of peak vs ~88 % for the lean 64x64). Next: research pass 3 on narrow-tile MMA efficiency.
