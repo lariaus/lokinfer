@@ -131,6 +131,12 @@ any context reset or summary (a summary keeps the "what", never the "how"):
      loader redesigns (paired / shuffled 32-bit stores) had lost before this; a measured ablation (skip the operand's
      loads after the first K step) bounded the whole loader at ~7 % and pointed away from the loader itself.
 
+   - A per-op harness that times cells one after another drifts with the GPU clock (2026-12-21, M2 Max): the same
+     call read 585 us on a cool GPU and 639 us after ~20 s of continuous load (prof-lokinfer power: 1342 MHz average
+     vs 1398 max), so separate processes disagree by up to 10 % depending on what ran first. For A / B decisions race
+     the arms in one process, interleaved in short blocks (bench/models/mn5_l1.py ARMS, ab_gpu_time ARMS); record in
+     the same thermal regime as the reference was measured (test-backend-ops: ~1 s per op back to back, ~1330 MHz).
+
    - Iterate fast on the last losers (user, 2026-12-11 iPhone L1: "go faster", "fix forward"):
      - Specialize, never regress (user, 2026-12-11): a change applies ONLY to the shapes where it is faster. If it
        wins on 5 shapes and loses on 20, keep the old kernel / parameters for the 20 and pick per shape (dispatch
