@@ -36,7 +36,10 @@ MODEL = "Qwen3.8-27B-UD-Q5_K_M"
 MODELS = {"qwen38": ("Qwen3.8-27B-UD-Q5_K_M", ["bench/models/bench_qwen38.py", "--drop-host"],
                      ["bench/models/bench_qwen38_baselines.py"]),
           "gemma4moe": ("Gemma-4-26B-A4B-it-QAT-Q4_0", ["bench/models/bench_gemma4.py", "--model", "gemma4moe"],
-                        ["bench/models/bench_gemma4_baselines.py", "--model", "gemma4moe"])}
+                        ["bench/models/bench_gemma4_baselines.py", "--model", "gemma4moe"]),
+          # MN5.14 (2026-12-21): the 8-block Mistral 5 Nano file, one script for both engines (bench_mn5.py --impl -> ref)
+          "mn5": ("NemoChonk-Nano-95B-A7B-MXFP4 (8 blocks)", ["bench/models/bench_mn5.py"],
+                  ["bench/models/bench_mn5.py"])}
 OURS, REFS = MODELS["qwen38"][1], MODELS["qwen38"][2]
 
 

@@ -1,9 +1,9 @@
 {
- "measurements": 1362,
- "last_update": "2026-12-20T17:16:47",
+ "measurements": 1376,
+ "last_update": "2026-12-21T13:40:38",
  "total": {
-  "won": 348,
-  "total": 370
+  "won": 355,
+  "total": 377
  },
  "devices": [
   {
@@ -13,8 +13,8 @@
   },
   {
    "device": "Mac GPU",
-   "won": 133,
-   "total": 138
+   "won": 140,
+   "total": 145
   },
   {
    "device": "iPhone CPU",
@@ -183,6 +183,12 @@
    "model": "wav2vec2-base-960h",
    "won": 5,
    "total": 5
+  },
+  {
+   "section": "models",
+   "model": "NemoChonk-Nano-95B-A7B-MXFP4 (8 blocks)",
+   "won": 7,
+   "total": 7
   }
  ],
  "card_updated": {
@@ -236,7 +242,8 @@
   "Gemma-4-31B-it-QAT-Q4_0|Mac GPU": "2026-12-17T08:34:31",
   "Qwen3.8-27B-UD-Q5_K_M|Mac GPU": "2026-12-19T02:35:41",
   "Gemma-4-26B-A4B-it-QAT-Q4_0|Mac GPU": "2026-12-19T11:56:37",
-  "wav2vec2-base-960h|Mac GPU": "2026-12-20T17:16:47"
+  "wav2vec2-base-960h|Mac GPU": "2026-12-20T17:16:47",
+  "NemoChonk-Nano-95B-A7B-MXFP4 (8 blocks)|Mac GPU": "2026-12-21T13:40:38"
  },
  "configs": {
   "Kokoro-82M": [
@@ -4600,6 +4607,85 @@
     "reference": 80.9836,
     "reference_impl": "MLX",
     "speedup_pct": 6.1,
+    "status": "best"
+   }
+  ],
+  "NemoChonk-Nano-95B-A7B-MXFP4 (8 blocks)": [
+   {
+    "device": "Mac GPU",
+    "case": "prefill 512",
+    "unit": "ms",
+    "lokinfer": 200.27,
+    "lokinfer_impl": "lokinfer",
+    "reference": 368.825,
+    "reference_impl": "llama.cpp",
+    "speedup_pct": 84.2,
+    "status": "best"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "prefill 1024",
+    "unit": "ms",
+    "lokinfer": 363.39,
+    "lokinfer_impl": "lokinfer",
+    "reference": 646.02,
+    "reference_impl": "llama.cpp",
+    "speedup_pct": 77.8,
+    "status": "best"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "prefill 1024@1024",
+    "unit": "ms",
+    "lokinfer": 363.545,
+    "lokinfer_impl": "lokinfer",
+    "reference": 678.82,
+    "reference_impl": "llama.cpp",
+    "speedup_pct": 86.7,
+    "status": "best"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "prefill 1024@3072",
+    "unit": "ms",
+    "lokinfer": 367.63,
+    "lokinfer_impl": "lokinfer",
+    "reference": 711.98,
+    "reference_impl": "llama.cpp",
+    "speedup_pct": 93.7,
+    "status": "best"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "decode C=128",
+    "unit": "ms",
+    "lokinfer": 8.07,
+    "lokinfer_impl": "lokinfer",
+    "reference": 10.28,
+    "reference_impl": "llama.cpp",
+    "speedup_pct": 27.4,
+    "status": "best"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "decode C=1024",
+    "unit": "ms",
+    "lokinfer": 8.64,
+    "lokinfer_impl": "lokinfer",
+    "reference": 10.455,
+    "reference_impl": "llama.cpp",
+    "speedup_pct": 21.0,
+    "status": "best"
+   },
+   {
+    "device": "Mac GPU",
+    "case": "decode C=4000",
+    "unit": "ms",
+    "lokinfer": 8.84,
+    "lokinfer_impl": "lokinfer",
+    "reference": 11.14,
+    "reference_impl": "llama.cpp",
+    "speedup_pct": 26.0,
     "status": "best"
    }
   ]

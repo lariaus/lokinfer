@@ -96,6 +96,10 @@ DEFAULT_META = {
             "cases": ["prefill 16", "prefill 128", "prefill 512", "prefill 2048", "decode C=128", "decode C=1024", "decode C=4096", "decode C=8192"],
             "description": "LLM forward pass, MLX microscaling FP4 weights (mlx-community/Llama-3.2-3B-Instruct-bf16 converted with mlx_lm.convert -q --q-mode mxfp4: blocks of 32 FP4 E2M1 values, one E8M0 scale), as the 3B Q8_0 / Q4_K_M cases. iPhone only (iPhone GPU)",
         },
+        "NemoChonk-Nano-95B-A7B-MXFP4 (8 blocks)": {
+            "cases": ["prefill 512", "prefill 1024", "prefill 1024@1024", "prefill 1024@3072", "decode C=128", "decode C=1024", "decode C=4000"],
+            "description": "Level 2 forward pass of Mistral 5 Nano (ggml-org NemoChonk-Nano-95B-A7B-Preview MXFP4 GGUF) cut to its first 8 blocks + head (bench/models/mn5_truncate_gguf.py, 9.3 GB: 2 GDP + dense FFN, 2 GDP, 2 DSA + MoE, 2 GDP + MoE blocks; 512 MXFP4 experts per MoE block, 10 used per token), so every expert of the kept blocks sits in GPU memory on both sides (no SSD streaming: that is Level 3). prefill T = a T-token prompt at position 0, last-row logits; prefill T@P = a T-token chunk over P cached tokens; decode C=n = one token at context n. Reference: llama.cpp (llama-bench, -ngl 99 -fa 1, best ubatch of 512 / 1024 / 2048) on the same file. Mac GPU (docs/impl-notes/mn5-port-plan.md, bench/models/bench_mn5.py)",
+        },
         "wav2vec2-base-960h": {
             "cases": ["1s", "5s", "10s", "20s", "30s"],
             "description": "mono 16 kHz waveform -> frame-level CTC logits + f32 log-probs [T, 32] (Wav2Vec2ForCTC, one forward pass, one attention context; T = 49 / 249 / 499 / 999 / 1499 frames). Real speech segments of the length a forced aligner feeds (one segment <= 30 s). Mac GPU, f16 compute with f32 statistics and f32 outputs (lokinfer); each baseline at its fastest supported precision.",

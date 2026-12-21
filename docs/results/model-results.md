@@ -2,11 +2,13 @@
 
 # Model results
 
-1362 measurements · last update 2026-12-20 17:16:47
+1376 measurements · last update 2026-12-21 13:40:38
 
-lokinfer #1 in **348 / 370** configurations (all models) · Mac CPU: **46 / 47** · Mac GPU: **133 / 138** · iPhone CPU: **46 / 55** · iPhone GPU: **123 / 130**
+lokinfer #1 in **355 / 377** configurations (all models) · Mac CPU: **46 / 47** · Mac GPU: **140 / 145** · iPhone CPU: **46 / 55** · iPhone GPU: **123 / 130**
 
 🟢 lokinfer best 🔵 within 10 % of the best 🟡 more than 10 % slower 🔴 lokinfer missing / not working in some case (or no data yet) — card borders and model dots
+
+NemoChonk-Nano-95B-A7B-MXFP4 (8 blocks): [Mac GPU](#c-nemochonk-nano-95b-a7b-mxfp4-8-blocks-mac-gpu) · **7 / 7** · *2026-12-21*
 
 wav2vec2-base-960h: [Mac GPU](#c-wav2vec2-base-960h-mac-gpu) · **5 / 5** · *2026-12-20*
 
@@ -59,6 +61,44 @@ Llama-3.1-8B-Instruct-4bit: [Mac GPU](#c-llama-3-1-8b-instruct-4bit-mac-gpu) · 
 Llama-3.1-8B-Instruct-8bit: [Mac GPU](#c-llama-3-1-8b-instruct-8bit-mac-gpu) · **8 / 8** · *2026-12-06*
 
 Llama-3.1-8B-Instruct: [Mac GPU](#c-llama-3-1-8b-instruct-mac-gpu) · **19 / 19** · *2026-12-06*
+
+<a id="m-nemochonk-nano-95b-a7b-mxfp4-8-blocks"></a>
+
+## 🟢 NemoChonk-Nano-95B-A7B-MXFP4 (8 blocks) · lokinfer #1 in **7 / 7** configurations
+
+<a id="c-nemochonk-nano-95b-a7b-mxfp4-8-blocks-mac-gpu"></a>
+
+### 🟢 NemoChonk-Nano-95B-A7B-MXFP4 (8 blocks) — Mac GPU · last updated 2026-12-21
+
+Overall: lokinfer 57% faster than best (llama.cpp) · 1.57× · geomean of 7 cases
+
+Level 2 forward pass of Mistral 5 Nano (ggml-org NemoChonk-Nano-95B-A7B-Preview MXFP4 GGUF) cut to its first 8 blocks + head (bench/models/mn5_truncate_gguf.py, 9.3 GB: 2 GDP + dense FFN, 2 GDP, 2 DSA + MoE, 2 GDP + MoE blocks; 512 MXFP4 experts per MoE block, 10 used per token), so every expert of the kept blocks sits in GPU memory on both sides (no SSD streaming: that is Level 3). prefill T = a T-token prompt at position 0, last-row logits; prefill T@P = a T-token chunk over P cached tokens; decode C=n = one token at context n. Reference: llama.cpp (llama-bench, -ngl 99 -fa 1, best ubatch of 512 / 1024 / 2048) on the same file. Mac GPU (docs/impl-notes/mn5-port-plan.md, bench/models/bench_mn5.py)
+
+*time per forward (ms) ↓*
+
+| case | llama.cpp | lokinfer |
+| --- | --- | --- |
+| prefill 512 | 369 | 200 |
+| prefill 1024 | 646 | 363 |
+| prefill 1024@1024 | 679 | 364 |
+| prefill 1024@3072 | 712 | 368 |
+| decode C=128 | 10.3 | 8.07 |
+| decode C=1024 | 10.5 | 8.64 |
+| decode C=4000 | 11.1 | 8.84 |
+
+**prefill 512** — best lokinfer (lokinfer, 200 ms) 1.84× faster than the best baseline (llama.cpp, 369 ms)
+
+**prefill 1024** — best lokinfer (lokinfer, 363 ms) 1.78× faster than the best baseline (llama.cpp, 646 ms)
+
+**prefill 1024@1024** — best lokinfer (lokinfer, 364 ms) 1.87× faster than the best baseline (llama.cpp, 679 ms)
+
+**prefill 1024@3072** — best lokinfer (lokinfer, 368 ms) 1.94× faster than the best baseline (llama.cpp, 712 ms)
+
+**decode C=128** — best lokinfer (lokinfer, 8.07 ms) 1.27× faster than the best baseline (llama.cpp, 10.3 ms)
+
+**decode C=1024** — best lokinfer (lokinfer, 8.64 ms) 1.21× faster than the best baseline (llama.cpp, 10.5 ms)
+
+**decode C=4000** — best lokinfer (lokinfer, 8.84 ms) 1.26× faster than the best baseline (llama.cpp, 11.1 ms)
 
 <a id="m-wav2vec2-base-960h"></a>
 

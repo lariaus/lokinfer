@@ -455,6 +455,17 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       Search online first: margins on the 0.88-0.90 cells (gdp_out, latent_up, dense_down T1, latent_down 1024).
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.
+      12-21 13:05 IN PROGRESS (user OK "level 2"): Mn5(n_blocks=8) + preload_experts (2048 expert slots, 0 misses);
+      bench/models/bench_mn5.py --engine ours|ref|check; check 47 / 48 teacher-forced argmax agree with llama.cpp's
+      greedy (1 near tie, gap 0.001). Cases: prefill 512 / 1024 / 1024@1024 / 1024@3072, decode C=128 / 1024 / 4000.
+      13:20 record 1 (bench/l2/qwen38_fwd.py --model mn5, ours / llama.cpp / llama.cpp / ours, WARM_S 6): 5 / 7 won;
+      prefill 0.55-0.62, decode C=128 0.873, LOSERS decode C=1024 1.028 / C=4000 1.006. Cause: 9 command buffers per
+      token (a host read of the router ids before each MoE block): 1.4 ms of 7.45 GPU idle. Fix (model only, runtime
+      untouched): Mn5(resident=True, default with n_blocks): one [512, slot] pool per MoE block in file order, router ids
+      index it on the GPU, the whole forward = ONE graph: 1 buffer, idle 0.6 ms, decode 7.45 -> 6.9 ms; same 47 / 48
+      check. gpu.early_commit 2 / 16 / 32 no better (GPU waits on encoding). Record 2 running.
+      Search online first (per step): llama.cpp nemochonk graph fusions (rms_norm+mul, moe top-k fusion), llama-bench
+      -ub sweeps on MoE, MoE router backend-noise ties (llama.cpp test change).
 - [ ] MN5.15 L3: full model out of core vs llama.cpp MoE cache (same file, same cache budget) (step 13)
       Search online first: llama.cpp moe-cache benchmarks, flash-moe numbers, prefetch / prediction papers.
 - [x] MN5.16 E2E pipeline: tokenizer (gpt2 BPE, tekken-num3 pre-tokenizer), GDP state + DSA KV cache, sampler,

@@ -288,10 +288,17 @@ MN5_OPTIONS = {"gpu.early_commit": 0, "f16.q8_tile_small": "64x32@512", "f16.q8_
 
 class Mn5:
     def __init__(self, cache_gb: float | None = None, capacity: int = 4096, options: dict | None = None,
-                 basic: bool = False, prefetch: bool = True, host_gb: float = HOST_GB):
+                 basic: bool = False, prefetch: bool = True, host_gb: float = HOST_GB, n_blocks: int | None = None,
+                 resident: bool | None = None):
         """cache_gb: expert slot pool size; default = what fits GPU_BUDGET_GB next to the trunk. basic: the MN5.8
         basic kernels only (the correctness baseline). prefetch: read each MoE block's predicted experts while the
-        previous block runs. host_gb: the host-RAM second expert level."""
+        previous block runs. host_gb: the host-RAM second expert level. n_blocks (Level 2, MN5.14): only the first n blocks
+        then the head, as the layer-truncated GGUF llama.cpp runs (bench/models/mn5_truncate_gguf.py); the pool then
+        holds every expert of those blocks (preload_experts(): no SSD read while timing). resident (default: on with
+        n_blocks; opt only): every expert in GPU memory, one [512, slot] pool per MoE block in the expert file's own
+        order (slot = expert id), so the GPU finds the experts itself: the whole forward pass is ONE graph with no host
+        sync (the streaming path reads the router's ids on the host before each MoE block: 8 command buffers and ~1.4 ms
+        of GPU idle per decode token on the 8-block file, MN5.14)."""
         self.basic = basic
         self.prefetch = prefetch and not basic
         import lokinfer as lk
@@ -332,6 +339,8 @@ class Mn5:
         g = R.Weights().g
         meta = g.meta
         self.n_layer = int(meta["nemochonk.block_count"])
+        if n_blocks is not None:
+            self.n_layer = n_blocks
         self.head_kv = list(meta["nemochonk.attention.head_count_kv"])
         self.n_ff = list(meta["nemochonk.feed_forward_length"])
         self.n_ff_exp = list(meta["nemochonk.expert_feed_forward_length"])
@@ -339,14 +348,43 @@ class Mn5:
         self.moe_index = {b: i for i, b in enumerate(self.moe)}
         self.capacity = capacity
         self.options = {**MN5_OPTIONS, **(options or {})}
-        if cache_gb is None:
-            cache_gb = GPU_BUDGET_GB - OTHER_GB - sum(np.asarray(v).nbytes for v in self.sd.values()) / 1e9
-        self.cache = ExpertCache(max(64, int(cache_gb * 1e9) // FOLD.SLOT), int(host_gb * 1e9) // FOLD.SLOT)
+        self.resident = (n_blocks is not None if resident is None else resident) and not basic
+        self.pools = None
+        self.cache = None
+        if self.resident:  # one pool per MoE block, filled by preload_experts(); no slot cache
+            self.pools = [lk.from_numpy(np.zeros((512, FOLD.SLOT), np.uint8), device="gpu", copy=True) for _ in self.moe]
+        else:
+            if n_blocks is not None:  # every expert of the kept blocks in the slot pool (the other blocks' trunk unused)
+                cache_gb, host_gb = len(self.moe) * 512 * FOLD.SLOT / 1e9 + 1e-3, 0.0
+            if cache_gb is None:
+                cache_gb = GPU_BUDGET_GB - OTHER_GB - sum(np.asarray(v).nbytes for v in self.sd.values()) / 1e9
+            self.cache = ExpertCache(max(64, int(cache_gb * 1e9) // FOLD.SLOT), int(host_gb * 1e9) // FOLD.SLOT)
         self._c: dict = {}
         self._exe: dict = {}
         self._specs = None
         self.reset()
         self._build()
+
+    def preload_experts(self) -> None:
+        """Reads every expert of every MoE block into the pool (n_blocks mode: the pool holds them all, LRU never evicts).
+        resident: each block's 512 experts are one contiguous range of the expert file, read straight into its pool."""
+        if self.resident:
+            fd = os.open(FOLD.fold() / "experts.bin", os.O_RDONLY)
+            fcntl.fcntl(fd, F_NOCACHE, 1)
+            try:
+                for mi, pool in enumerate(self.pools):
+                    n = 512 * FOLD.SLOT
+                    view = memoryview((ctypes.c_uint8 * n).from_address(pool._t.data_ptr)).cast("B")
+                    for o in range(0, n, 1 << 28):  # 256 MB reads
+                        got = os.preadv(fd, [view[o:min(o + (1 << 28), n)]], mi * n + o)
+                        assert got == min(1 << 28, n - o), "short read of the expert file"
+            finally:
+                os.close(fd)
+            return
+        assert self.cache.n >= len(self.moe) * 512, "pool smaller than the kept blocks' experts"
+        for mi in range(len(self.moe)):
+            self.cache.slots(mi, np.arange(512, dtype=np.int32).reshape(-1, 1))
+        self.cache.hits = self.cache.misses = 0
 
     # --- state -------------------------------------------------------------------------------------------------------
     def reset(self):
@@ -363,7 +401,9 @@ class Mn5:
 
     def close(self):
         """Free the model's memory now (GPU pool, host expert level, state, constants) instead of at garbage collection."""
-        self.cache.close()
+        if self.cache is not None:
+            self.cache.close()
+        self.pools = None
         self.state, self._exe, self._c, self.sd = {}, {}, {}, None
 
     def snapshot(self) -> dict:
@@ -504,11 +544,11 @@ class Mn5:
             else:
                 shared = self._q80(self._up_relu2c(f, p + "ffn_up_shexp.weight"), p + "ffn_down_shexp.weight")
                 z = self._q80(sc, p + "ffn_latent_down.weight")
-                sl = lk.ops.to_gpu(slots)
+                sl = slots if self.resident else lk.ops.to_gpu(slots)
                 if self.basic:
                     y = F.mn5_moe_down_f16_gpu(F.mn5_moe_up_f16_gpu(z, pool, sl), pool, sl, wts)
                 else:  # decode kernels at T <= 8, rows grouped by expert above (prefill)
-                    y = F.mn5_moe_experts_opt_f16_gpu(z, pool, lk.ops.to_gpu(eids), sl, wts)
+                    y = F.mn5_moe_experts_opt_f16_gpu(z, pool, eids if self.resident else lk.ops.to_gpu(eids), sl, wts)
                 lat = F.mn5_rmsnorm_f32in_gpu(y, self.c(p + "ffn_routed_norm.weight"), EPS)
                 u = F.gemm_add_q80_opt_f16_gpu(lat, self.c(p + "ffn_latent_up.weight.q"),
                                                self.c(p + "ffn_latent_up.weight.s"), shared)
@@ -531,6 +571,9 @@ class Mn5:
         parts = {i: self._block(i) for i in range(self.n_layer)}
         moe = sorted(self.moe_index)
         self._absorb = {}  # segment -> the non-MoE blocks it runs after its own work
+        if self.resident:
+            self._segment_resident(parts)
+            return
 
         def run_from(j0):
             blocks = []
@@ -582,6 +625,42 @@ class Mn5:
                 lk.TensorType(lk.i32, [T, 10]), pos_t] + st_types(blocks))
 
     # --- running -------------------------------------------------------------------------------------------------------
+    def _segment_resident(self, parts):
+        """resident: the whole forward pass as one graph "fwd" (ids, pos, every block's state, one expert pool per MoE
+        block) -> the last row's logits. The router's ids stay on the GPU and index the block's own pool (slot = id)."""
+        lk = self.lk
+        F = lk.ops.f16_gpu
+        T = lk.Sym("T")
+        blocks = list(range(self.n_layer))
+        self._absorb["fwd"] = blocks
+        n_st = [len(parts[j][2]) for j in blocks]
+        n_moe = len(self.moe)
+
+        def fwd(ids, pos, *flat):
+            sts, k = [], 0
+            for n in n_st:
+                sts.append(flat[k:k + n])
+                k += n
+            pools = flat[k:k + n_moe]
+            s = F.mn5_hc_init_f32_gpu(F.embedding_q80_opt_f16_gpu(lk.ops.to_gpu(ids), self.c("token_embd.weight.q"),
+                                                                  self.c("token_embd.weight.s")))
+            for j in blocks:
+                mix, ffn, _ = parts[j]
+                if j in self.moe_index:
+                    p = f"blk.{j}."
+                    sc, sc32 = F.mn5_hc_read2_f32_gpu(s, self.c(p + "hc_moe_read.weight"),
+                                                     self.c(p + "ffn_pre_exp_norm.weight"), EPS)
+                    eids, wts = F.mn5_router_opt_f32_gpu(sc32, self.c(p + "ffn_gate_inp.weight"),
+                                                         self.c(p + "exp_probs_b.bias"), 3.16)
+                    s = ffn(mix(s, pos, sts[j]), sc, eids, wts, pools[self.moe_index[j]], eids)
+                else:
+                    s = ffn(mix(s, pos, sts[j]))
+            h = F.mn5_hc_read_f32_gpu(s, self.c("hc_head_read.weight"), self.c("output_norm.weight"), EPS)
+            return lk.ops.to_cpu(F.lm_head_last_q80_opt_f16_gpu(h, self.c("output.weight.q"), self.c("output.weight.s")))
+        self._compile("fwd", fwd, [lk.TensorType(lk.i64, [T]), lk.TensorType(lk.i64, [1])]
+                      + [t for j in blocks for t in parts[j][2]]
+                      + [lk.TensorType(lk.u8, [512, FOLD.SLOT]) for _ in self.moe])
+
     def _states(self, key):
         return [t for j in self._absorb[key] for t in self.state[j]]
 
@@ -591,6 +670,8 @@ class Mn5:
         ids = np.asarray(ids, np.int64)
         assert pos + len(ids) <= self.capacity, "context capacity exceeded"
         p = lk.from_numpy(np.array([pos], np.int64))
+        if self.resident:
+            return self._exe["fwd"](lk.from_numpy(ids), p, *self._states("fwd"), *self.pools).numpy()
         s, ids_t, wts, sc, *pred = self._exe["start"](lk.from_numpy(ids), p, *self._states("start"))
         out = None
         for i in sorted(self.moe_index):

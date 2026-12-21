@@ -677,3 +677,27 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
   The shared partials stay safe without scratch ordering: a split always starts right after a full drain.
   L1 now #1 64 / 64, #2 64 / 64, #3 64 / 64 with lm_head T1 the one exception (DRAM-bound). To verify at L2: the
   model's latent_down follows its producer (barrier), so it splits there; it must not slow the shared-expert chain.
+
+## Level 2 (MN5.14): forward pass on the 8-block file vs llama.cpp
+
+- 13:05: the truncated mode loads only the first 8 blocks (Mn5(n_blocks=8)) and sizes the expert pool to hold every
+  expert of the kept MoE blocks (4 x 512 = 2048 slots, 6.85 GB), filled once by preload_experts(): the forward pass is
+  timed without a single SSD read (asserted: misses == 0), as llama.cpp runs the file fully on the GPU (-ngl 99).
+- Correctness first: llama-server greedy on the 8-block file (48 tokens after a 300-token chat prompt), ours
+  teacher-forced on the same ids: 47 / 48 argmax agree; the one miss is a near tie (our logit gap 0.001). A truncated
+  model has more near ties than the full one (its distribution is flatter), so the check takes a gap threshold, not
+  exact equality.
+- 13:20 first balanced record (ours / llama.cpp / llama.cpp / ours, 6 s warm windows on both): prefill 0.55-0.62 (the
+  L1 kernel margins plus llama.cpp's slower MoE path at 512 experts), decode C=128 0.873 but C=1024 1.028 and C=4000
+  1.006 (ours 8.3 then 11.4 ms in the second pass).
+- Why decode was thin: lokinfer.prof.overhead (command-buffer GPU span vs host window) showed 9 buffers per token and
+  1.4 ms of a 7.45 ms token with the GPU idle: the streaming design reads each MoE block's router ids on the host
+  (slot lookup, SSD reads) before the block's experts run, so each of the 4 MoE blocks costs a GPU -> host -> GPU round
+  trip (~150 us each way: completion wake, Python, encode). llama.cpp runs one graph per token.
+- Fix (model only, the runtime and allocator untouched): resident mode. When every expert fits (the 8-block file; a
+  full model on a bigger Mac), each MoE block gets its own [512, slot] pool in the expert file's order, read once, so
+  slot = expert id and the router's ids index the pool on the GPU; the whole forward pass becomes ONE graph: 1 command
+  buffer, no gaps, idle 0.6 ms (the encode of 130 dispatches before the GPU starts), decode 7.45 -> 6.9 ms. Same
+  correctness check result. gpu.early_commit 2 / 16 / 32 start the GPU sooner but it then waits on the encoder: no gain.
+- Open for L3 (streaming): the same round trips remain there (40 blocks: ~25 MoE blocks per token); hiding them needs
+  the slot lookup on the GPU too (a device-side expert -> slot table, the host only fixing misses).

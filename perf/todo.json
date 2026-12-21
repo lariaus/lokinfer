@@ -164,9 +164,35 @@
      "eta_hours": 6
     },
     {
-     "status": "todo",
+     "status": "doing",
      "title": "MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape",
-     "eta_hours": 2
+     "eta_hours": 2,
+     "items": [
+      {
+       "title": "truncated mode: Mn5(n_blocks=8) + preload_experts (no SSD reads while timing)",
+       "status": "done"
+      },
+      {
+       "title": "correctness vs llama.cpp on the 8-block file: 47 / 48 teacher-forced argmax agree (1 near tie, gap 0.001)",
+       "status": "done"
+      },
+      {
+       "title": "bench/models/bench_mn5.py (ours / ref / check) + results page entry",
+       "status": "done"
+      },
+      {
+       "title": "pilot + first balanced record: 5 / 7 won (prefill 0.55-0.62; decode C=128 0.873, C=1024 1.028, C=4000 1.006)",
+       "status": "done"
+      },
+      {
+       "title": "decode fix: resident experts, whole forward as ONE graph (GPU idle 1.4 -> 0.6 ms / token); record running",
+       "status": "doing"
+      },
+      {
+       "title": "balanced ABBA record, losers fixed, scorecard docs/impl-notes/mn5-mac-l2-scorecard.md",
+       "status": "todo"
+      }
+     ]
     },
     {
      "status": "todo",
