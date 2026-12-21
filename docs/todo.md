@@ -415,6 +415,12 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       register-direct B priced ~0 net (keeps the dequant, doubles A loads): not built. Lost: shuffle-paired 32-bit
       weight stores (+3 %), tile swizzle (no effect). Research agent on MMA-utilization levers running.
       Search online first: MFA GEMM descriptor / async copy, llama.cpp mul_mm PRs, MLX steel NAX, barrier cost.
+      09:24: #1 64, #2 61, #3 58 / 64. Occupancy: the Q8_0 64x64 pt / skpt / hybrid tiles on 32-bit offsets (71-73 ->
+      67-69 GPRs, 6 tiles per core instead of 5): -2..-4 % on 7 cells (f16.q80_pt 2, f16.q80_sk_pf 3). Lost: mem_none
+      WAR barrier (no effect). latent_down 1024 recorded 0.997 (harness noise 0.90-1.00 on an unchanged path). Left:
+      latent_down 512 / 1024, latent_up 512 / 1024, idx_qb 1024 (all on the 64x32 tile), lm_head T 1. Next: the same
+      register cut on the 64x32 tile (lean prefetch + k-major 64x32 kernel).
+      Search online first: 64x32 / narrow-tile occupancy on Apple GPUs (metal-benchmarks occupancy tables).
       Search online first: per losing kernel: the reference kernel source + issues; profile MLX's kernel vs ours.
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)

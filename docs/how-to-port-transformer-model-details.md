@@ -120,6 +120,17 @@ any context reset or summary (a summary keeps the "what", never the "how"):
      that changes nothing "won" 0.910 -> 0.847). Keep a candidate only after a 2-arm race (current, candidate) in both
      orders; in a wide tune, trust only the first two arms' ratios.
 
+   - A compute-bound tile at ALU ~91 % with MMA utilization stuck a few points under the big-M figure: check the
+     register step before any loader idea (2026-12-21, MN5 Q8_0 64x64 tiles, M2 Max). `prof-lokinfer metal regs
+     <kernel>` gives GPRs and the threads per core they allow; the table steps (here 72 -> 704, 68 -> 768 threads), so
+     one or two GPRs can cost a whole resident threadgroup (5 vs 6 tiles of 128 threads = 20 vs 24 simdgroups; the
+     ALU saturates around 24). Cheap cuts that moved it: 32-bit element offsets from the kernel-argument (uniform)
+     base pointers instead of per-thread 64-bit loader pointers, an index derived from another (scale = byte offset
+     >> 5), a half instead of a float for a held scale, one 32-bit output offset computed before the loop, and the
+     unchecked store on tiles that are always whole. 71 -> 67 GPRs = -2..-4 % on every such cell, bit-identical. Two
+     loader redesigns (paired / shuffled 32-bit stores) had lost before this; a measured ablation (skip the operand's
+     loads after the first K step) bounded the whole loader at ~7 % and pointed away from the loader itself.
+
    - Iterate fast on the last losers (user, 2026-12-11 iPhone L1: "go faster", "fix forward"):
      - Specialize, never regress (user, 2026-12-11): a change applies ONLY to the shapes where it is faster. If it
        wins on 5 shapes and loses on 20, keep the old kernel / parameters for the 20 and pick per shape (dispatch

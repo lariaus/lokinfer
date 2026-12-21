@@ -526,3 +526,40 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
   (paired stores via a second load) this is the second proof that the threadgroup stores are not the binding part of
   the ~7 % weight path; the dequant arithmetic is. Deleted. Swizzle + shuffle = 2 local tries since the hybrid ->
   research pass before the next one.
+- Research pass (agent, 08:52; read MFA GEMMDescriptor.swift / GEMMHeaders.swift, MFA issue #29, metal-benchmarks,
+  MLX steel gemm.h / mma.h + PR 5057, llama.cpp mul_mm.metal + PR 16634): ranked untried levers: (1) per-shape tile
+  widths (64x48 / 48x64 / 48x48, MFA's Apple7/8 default 48x48x32) to fill the last wave -- but gdp_qkv 512 (2320
+  tiles, >= 95 % wave fill) sits at the same 0.911 as the low-fill cells, so the wave is not the 83 vs 89 % gap;
+  (2) A-only simdgroup async copy from one simdgroup (0-3 %; a gist report: ALU 61 vs 91 % with async copy);
+  (3) shapes / strides as function constants (MFA: dynamic shapes "a non-negligible regression"; 1-3 %); (4)
+  serpentine MMA order + simdgroup_barrier fences (already in lk_mma.h BlockMMA::mma); (5) an execution-only
+  (mem_none) WAR barrier at the top of the K step, as MLX steel gemm.h (0-1.5 %); (6) dequantize-then-f16-GEMM at
+  >= 512 rows (MLX PR 5057: qmm 4-20 % slower than dequant + GEMM on M2 Pro; ours already beats qmm; <= 3 %).
+  Ruled out: half accumulators (metal-benchmarks: f16 102.5 vs f32 101.7 matrix FFMA per core-cycle), the NAX /
+  Metal4 tensor paths (M5-class only), ping-pong buffers (3 threadgroups per core < the ~24 simdgroups ALU peak).
+- latent_up 1024 MLX counters (ext:mlx_matmul:1024:3072:768:8): ALU 91.4 %, F32 74.5 % -- the same picture as the
+  K 3072 cells (ours 0.925). Gotcha: ab_gpu_time SAVE_LKM appends ".lkm" itself (SAVE_LKM=x writes x.lkm / x.npz).
+- (5) built as lk_q80_gemm_pt_64x64_nb / skpt_64x64_nb (f16.q80_pt 2 / f16.q80_sk_pf 3); q80 tests 1538 passed;
+  raced 2 arms both orders.
+- (5) raced 08:56-08:59: no effect -- the first arm of each order is identical (gdp_qkv 512 6333.5 / 6334.6 us, dsa 1024
+  3273.7 / 3276.6, shexp_up 1024 2903.0 / 2903.1, 512 1472.3 / 1472.3; gdp_out 1024 runs the hybrid). Deleted. The
+  second arm of every pair read 1-5 % slower on both engines (the drift again).
+
+### 12-21 09:00 - occupancy: 32-bit offsets bring the Q8_0 pt tiles from 5 to 6 per core
+- Lead (research above: metal-benchmarks, the ALU saturates at ~24 simdgroups per core): prof-lokinfer metal regs gave
+  lk_q80_gemm_pt_64x64 71 GPRs / skpt 72 / hy 73 -> 704 / 704 / 640 threads per core = 5 (hy 5) resident 128-thread
+  tiles = 20 simdgroups. The register table steps at 68 GPRs -> 768 threads (6 tiles, 24 simdgroups).
+- lk_q80_pt_loop_ln: the same staging with 32-bit element offsets from the uniform kernel-argument bases (A + ao,
+  q + qo, sc[qo >> 5] since cj < 32 and K % 32 == 0; the tile's row offset folded into ao) instead of the loaders'
+  per-thread 64-bit pointers, scale held as half. Kernels: pt 71 -> 67 GPRs (768 threads), skpt 72 -> 68 (768; also
+  32-bit output offset + store_result on its always-whole tiles), hy 73 -> 69 (704; same changes; the epilogue is not
+  its peak). Options f16.q80_pt 2 / f16.q80_sk_pf 3; the hybrid switched outright. Tests 1630 passed.
+- First race (2 arms, both orders, pt 67 / skpt still 69): gdp_qkv 512 6334 -> 6088 us (-3.9 %), dsa 1024 3275 -> 3144
+  (-4.0 %), shexp_up 1024 2904 -> 2789 (-4.0 %), shexp_up 512 (skpt at 69 then) 1473 -> 1445 (-1.9 %).
+- Full confirm race (09:12-09:17, 2 arms both orders, skpt at 68 / hy at 69): gdp_qkv 512 6333 -> 6080 us, dsa 512
+  1677 -> 1613, 1024 3273 -> 3140, shexp_up 512 1473 -> 1414 (skpt at 68 now -4 %), 1024 2903 -> 2786, gdp_out 512
+  (hybrid) 556 -> 541, 1024 1080 -> 1057. MN5 options: f16.q80_pt 2, f16.q80_sk_pf 3. Re-recorded (09:18-09:24) every
+  prefill MLX cell and the Q8_0 llama.cpp cells: L1 #1 64, #2 61, #3 58 / 64 (was 51). latent_down 1024 recorded
+  0.997 vs llama.cpp on an unchanged path: the harness reads it 585-649 us across processes (B=1 / B=4 calls per
+  sync both drift), 512 steady -> noise, not this change. Left: latent_down 512 / 1024, latent_up 512 / 1024, idx_qb
+  1024 (all the 64x32 tile), lm_head T 1.

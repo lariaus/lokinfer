@@ -3,7 +3,17 @@
 ## Status: each cell vs its fastest reference (the one L1 number; `bench/models/mn5_l1_summary.py`)
 
 Goals (user, 2026-12-21), per cell vs its fastest reference: **#1 beat every kernel (< 1.00): 64 / 64; #2 >= 5 %
-faster (<= 0.95): 62 / 64; #3 >= 10 % faster (<= 0.90): 51 / 64.** (08:27)
+faster (<= 0.95): 61 / 64; #3 >= 10 % faster (<= 0.90): 58 / 64.** (09:24)
+
+09:24: the Q8_0 64x64 pt / skpt / hybrid tiles on 32-bit offsets (f16.q80_pt 2, f16.q80_sk_pf 3; 71 / 72 / 73 -> 67 /
+68 / 69 GPRs = 6 resident tiles per core instead of 5; diary 12-21 09:00). Every prefill MLX cell and the Q8_0
+llama.cpp cells re-recorded (pressure 0). Flipped to <= 0.90: gdp_qkv|ba|gate 512 0.873, dsa_q|k|v|idx_k 512 / 1024
+0.888 / 0.876, shexp_up+relu2c 512 / 1024 0.887 / 0.888, gdp_out 512 / 1024 0.891 / 0.900, latent_down 1024 vs MLX
+0.872. Misses #2: latent_down 1024 0.997 / 512 0.986 (llama.cpp), lm_head T 1 0.968. Misses #3: latent_up 512 / 1024
+0.942 / 0.926 (MLX), idx_qb 1024 0.917 (llama.cpp). Noise note: latent_down 1024 (unchanged 64x32 direct path) reads
+585-649 us in separate processes of the llama.cpp harness (0.90-1.00; batching calls did not steady it), 512 is
+steady at 328.5; the row records what this run gave (07:18: 0.947). All six misses run on the 64x32 tile (or are
+lm_head): the same register cut there is next.
 
 08:27: gdp_out 512 / 1024 on the DP + split-K hybrid (f16.q80_hy): 555.8 / 1080.4 us, vs MLX 0.913 / 0.920 (llama.cpp
 0.803 / 0.776). #3 fell 52 -> 51: gdp_out 512's earlier MLX row (02:01, 0.857) had MLX at 668.8 us; today's eight runs

@@ -7070,6 +7070,47 @@ METAL_FUNC void lk_q80_pt_loop(const device half* A, int lda, const device uchar
     acc.mma(As, Bt);
   }
 }
+using LkQ80PtGkLn = lkm::Gemm<half, float, 64, 64, 32, 2, 2, false, true, float>;
+// Lean twin of lk_q80_pt_loop (f16.q80_pt 2 / f16.q80_sk_pf 3, 2026-12-21): the same staging with 32-bit element
+// offsets from the uniform base pointers instead of per-thread 64-bit loader pointers (fewer GPRs: 704 -> 768 threads
+// per core = 6 instead of 5 resident 128-thread tiles; the ALU peaks at ~24 simdgroups per core, metal-benchmarks).
+template <typename MMA>
+METAL_FUNC void lk_q80_pt_loop_ln(const device half* A, uint a0, int lda, const device uchar* q, const device half* sc,
+                                  int c_col, int K, int k0, int k_iters, threadgroup half* As, threadgroup half* Bt,
+                                  thread MMA& acc, uint sgi, uint lane) {
+  constexpr short LDA = LkQ80PtGkLn::lda_tgp, LDBT = 64 + 8;
+  struct Run {
+    half v[16];
+  };
+  const short t = short(sgi * 32 + lane), ri = t / 2, cj = 16 * (t % 2);
+  threadgroup Run* ad = reinterpret_cast<threadgroup Run*>(As + ri * LDA + cj);
+  threadgroup half* bd = Bt + cj * LDBT + ri;
+  uint ao = a0 + uint(ri) * uint(lda) + uint(k0 + cj);  // a0: the tile's first row (uniform A base)
+  uint qo = uint(c_col + ri) * uint(K) + uint(k0 + cj);
+  Run ra = *reinterpret_cast<const device Run*>(A + ao);
+  uint4 rb = *reinterpret_cast<const device uint4*>(q + qo);
+  half rs = sc[qo >> 5];  // the block's scale: qo / 32 (cj < 32, K % 32 == 0)
+  for (int kk = 0; kk < k_iters; kk++) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    *ad = ra;
+    const uint w4[4] = {rb.x, rb.y, rb.z, rb.w};
+    for (short v = 0; v < 4; ++v) {
+      const half4 h = half4(float(rs) * float4(as_type<char4>(w4[v])));
+      bd[(4 * v + 0) * LDBT] = h.x;
+      bd[(4 * v + 1) * LDBT] = h.y;
+      bd[(4 * v + 2) * LDBT] = h.z;
+      bd[(4 * v + 3) * LDBT] = h.w;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (kk + 1 < k_iters) {
+      ao += 32, qo += 32;
+      ra = *reinterpret_cast<const device Run*>(A + ao);
+      rb = *reinterpret_cast<const device uint4*>(q + qo);
+      rs = sc[qo >> 5];
+    }
+    acc.mma(As, Bt);
+  }
+}
 using LkQ80PtGk = lkm::Gemm<half, float, 64, 64, 32, 2, 2, false, true, float>;
 [[kernel, max_total_threads_per_threadgroup(128)]] void lk_q80_gemm_skpt_64x64(
     const device half* A [[buffer(0)]], const device uchar* q [[buffer(1)]], const device half* sc [[buffer(2)]],
@@ -7090,6 +7131,27 @@ using LkQ80PtGk = lkm::Gemm<half, float, 64, 64, 32, 2, 2, false, true, float>;
   threadgroup_barrier(mem_flags::mem_none);
   acc.store_result_safe(D + size_t(tid.z) * size_t(p->M) * p->N + size_t(c_row) * p->N + c_col, p->N, short2(64, 64));
 }
+// lean-offset twin (f16.q80_pt 2 / f16.q80_sk_pf 3, 2026-12-21)
+[[kernel, max_total_threads_per_threadgroup(128)]] void lk_q80_gemm_skpt_64x64_ln(
+    const device half* A [[buffer(0)]], const device uchar* q [[buffer(1)]], const device half* sc [[buffer(2)]],
+    const device half* bi [[buffer(3)]], device float* D [[buffer(4)]], const constant LkF16oSkParams* p [[buffer(5)]],
+    uint lane [[thread_index_in_simdgroup]], uint sgi [[simdgroup_index_in_threadgroup]],
+    uint3 tid [[threadgroup_position_in_grid]]) {
+  using MMA = lkm::BlockMMA<half, float, 64, 64, 32, 2, 2, false, false, LkQ80PtGk::lda_tgp, 72, float>;
+  threadgroup half As[LkQ80PtGk::tgp_mem_size_a];
+  threadgroup half Bt[32 * 72];
+  const int c_row = tid.y * 64, c_col = tid.x * 64;
+  int k0 = int(tid.z) * p->kc, iters = p->k_iters;
+  if (p->kc < 0) {  // uneven slices (f16.q80_sk_s): -kc slices of k_iters K steps in total
+    const int S = -p->kc, b = int(tid.z) * p->k_iters / S;
+    k0 = b * 32, iters = (int(tid.z) + 1) * p->k_iters / S - b;
+  }
+  const uint dof = (uint(tid.z) * uint(p->M) + uint(c_row)) * uint(p->N) + uint(c_col);
+  thread MMA acc(sgi, lane);
+  lk_q80_pt_loop_ln(A, uint(c_row) * uint(p->lda), p->lda, q, sc, c_col, p->K, k0, iters, As, Bt, acc, sgi, lane);
+  threadgroup_barrier(mem_flags::mem_none);
+  acc.store_result(D + dof, p->N);  // whole 64 x 64 tiles (skp: M, N % 64 == 0)
+}
 // The direct (unsplit) twin for aligned tiles (f16.q80_pt 1, 2026-12-21): full K, half out (+ residual).
 [[kernel, max_total_threads_per_threadgroup(128)]] void lk_q80_gemm_pt_64x64(
     const device half* A [[buffer(0)]], const device uchar* q [[buffer(1)]], const device half* sc [[buffer(2)]],
@@ -7105,6 +7167,27 @@ using LkQ80PtGk = lkm::Gemm<half, float, 64, 64, 32, 2, 2, false, true, float>;
   const int c_row = tid_y * 64, c_col = tid_x * 64;
   thread MMA acc(sgi, lane);
   lk_q80_pt_loop(A + size_t(c_row) * p->lda, p->lda, q, sc, bi, c_col, p->K, 0, p->gemm_k_iterations, As, Bt, acc,
+                 sgi, lane);
+  threadgroup_barrier(mem_flags::mem_none);
+  if (p->has_res) LkoResEpi<half>::run(acc, R + size_t(c_row) * p->ldr + c_col, p->ldr, short2(64, 64));
+  if (p->act == 2) acc.apply_epilogue(LkoRelu2c());  // gemm_relu2c_q80_opt (2026-12-21)
+  acc.store_result(D + size_t(c_row) * p->ldd + c_col, p->ldd);
+}
+// lean-offset twin (f16.q80_pt 2 / f16.q80_sk_pf 3, 2026-12-21)
+[[kernel, max_total_threads_per_threadgroup(128)]] void lk_q80_gemm_pt_64x64_ln(
+    const device half* A [[buffer(0)]], const device uchar* q [[buffer(1)]], const device half* sc [[buffer(2)]],
+    const device half* bi [[buffer(3)]], device half* D [[buffer(4)]], const device half* R [[buffer(5)]],
+    const constant LkF16oGemmParams* p [[buffer(6)]], uint lane [[thread_index_in_simdgroup]],
+    uint sgi [[simdgroup_index_in_threadgroup]], uint3 tid [[threadgroup_position_in_grid]]) {
+  using MMA = lkm::BlockMMA<half, half, 64, 64, 32, 2, 2, false, false, LkQ80PtGk::lda_tgp, 72, float>;
+  threadgroup half As[LkQ80PtGk::tgp_mem_size_a];
+  threadgroup half Bt[32 * 72];
+  const int tid_y = ((tid.y) << p->swizzle_log) + ((tid.x) & ((1 << p->swizzle_log) - 1));
+  const int tid_x = (tid.x) >> p->swizzle_log;
+  if (p->tiles_n <= tid_x || p->tiles_m <= tid_y) return;
+  const int c_row = tid_y * 64, c_col = tid_x * 64;
+  thread MMA acc(sgi, lane);
+  lk_q80_pt_loop_ln(A, uint(c_row) * uint(p->lda), p->lda, q, sc, c_col, p->K, 0, p->gemm_k_iterations, As, Bt, acc,
                  sgi, lane);
   threadgroup_barrier(mem_flags::mem_none);
   if (p->has_res) LkoResEpi<half>::run(acc, R + size_t(c_row) * p->ldr + c_col, p->ldr, short2(64, 64));
@@ -7130,23 +7213,24 @@ struct LkQ80HyParams {
   if (id < nfull) {
     using MMA = lkm::BlockMMA<half, half, 64, 64, 32, 2, 2, false, false, LkQ80PtGk::lda_tgp, 72, float>;
     const int c_row = (id / tn) * 64, c_col = (id % tn) * 64;
+    const uint dof = uint(c_row) * uint(p->ldd) + uint(c_col), rof = uint(c_row) * uint(p->ldr) + uint(c_col);
     thread MMA acc(sgi, lane);
-    lk_q80_pt_loop(A + size_t(c_row) * p->lda, p->lda, q, sc, bi, c_col, p->K, 0, p->k_iters, As, Bt, acc, sgi, lane);
+    lk_q80_pt_loop_ln(A, uint(c_row) * uint(p->lda), p->lda, q, sc, c_col, p->K, 0, p->k_iters, As, Bt, acc, sgi, lane);
     threadgroup_barrier(mem_flags::mem_none);
-    if (p->has_res) LkoResEpi<half>::run(acc, R + size_t(c_row) * p->ldr + c_col, p->ldr, short2(64, 64));
+    if (p->has_res) LkoResEpi<half>::run(acc, R + rof, p->ldr, short2(64, 64));
     if (p->act == 2) acc.apply_epilogue(LkoRelu2c());
-    acc.store_result(D + size_t(c_row) * p->ldd + c_col, p->ldd);
+    acc.store_result(D + dof, p->ldd);
     return;
   }
   using MMAf = lkm::BlockMMA<half, float, 64, 64, 32, 2, 2, false, false, LkQ80PtGk::lda_tgp, 72, float>;
   const int tail = p->M / 64 - p->full_rows, ntail = tn * tail, j = id - nfull;
   const int slice = j / ntail, t = j % ntail, r = t / tn, c_col = (t % tn) * 64, c_row = (p->full_rows + r) * 64;
   const int b = slice * p->k_iters / p->S, iters = (slice + 1) * p->k_iters / p->S - b;
+  const uint pof = (uint(slice) * uint(tail * 64) + uint(r * 64)) * uint(p->N) + uint(c_col);
   thread MMAf acc(sgi, lane);
-  lk_q80_pt_loop(A + size_t(c_row) * p->lda, p->lda, q, sc, bi, c_col, p->K, b * 32, iters, As, Bt, acc, sgi, lane);
+  lk_q80_pt_loop_ln(A, uint(c_row) * uint(p->lda), p->lda, q, sc, c_col, p->K, b * 32, iters, As, Bt, acc, sgi, lane);
   threadgroup_barrier(mem_flags::mem_none);
-  acc.store_result_safe(P + size_t(slice) * size_t(tail * 64) * p->N + size_t(r * 64) * p->N + c_col, p->N,
-                        short2(64, 64));
+  acc.store_result(P + pof, p->N);  // whole 64 x 64 tiles (M, N % 64 == 0)
 }
 template [[host_name("lk_q80_gemm_sk_64x64x32_2x2")]] [[kernel]] void lk_q8_gemm_sk<64, 64, 32, 2, 2, 80>(
     const device half*, const device uchar*, const device half*, const device half*, device float*,

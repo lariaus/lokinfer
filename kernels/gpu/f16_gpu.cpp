@@ -2772,10 +2772,10 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
       s->skBuf = sharedSkBuffer(pc);
       if (!s->sk[0] || !s->sk[1] || !s->skReduce || !s->skBuf) st = Status::error("f16.q8_splitk: missing pipelines / buffer");
       // f16.q80_sk_pf 1: register prefetch (lk_q80_gemm_skp_64x64); 2: + k-major weight staging (_skpt_)
-      if (const std::string pf = kernelSetting(pc, "f16.q80_sk_pf", "0"); st.isOk() && q80 && !hd && (pf == "1" || pf == "2")) {
-        const char* fn = pf == "2" ? "lk_q80_gemm_skpt_64x64" : "lk_q80_gemm_skp_64x64";
+      if (const std::string pf = kernelSetting(pc, "f16.q80_sk_pf", "0"); st.isOk() && q80 && !hd && (pf == "1" || pf == "2" || pf == "3")) {
+        const char* fn = pf == "3" ? "lk_q80_gemm_skpt_64x64_ln" : pf == "2" ? "lk_q80_gemm_skpt_64x64" : "lk_q80_gemm_skp_64x64";
         if (!(s->skp = pc.gpu->pipeline(fn))) st = Status::error(std::string("missing ") + fn);
-        if (pf == "2") {
+        if (pf != "1") {
           std::stringstream ss(kernelSetting(pc, "f16.q80_sk_s", ""));
           for (std::string e; std::getline(ss, e, ',');) {
             std::array<int, 4> r{};
@@ -2801,9 +2801,10 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
       }
       if (st.isOk() && !(s->hy = pc.gpu->pipeline("lk_q80_gemm_hy_64x64"))) st = Status::error("missing lk_q80_gemm_hy_64x64");
     }
-    if (st.isOk() && q80 && !hd && kernelSetting(pc, "f16.q80_pt", "0") == "1" &&
-        !(s->pt = pc.gpu->pipeline("lk_q80_gemm_pt_64x64")))
-      st = Status::error("missing lk_q80_gemm_pt_64x64");
+    if (const std::string pt = kernelSetting(pc, "f16.q80_pt", "0"); st.isOk() && q80 && !hd && (pt == "1" || pt == "2")) {
+      const char* fn = pt == "2" ? "lk_q80_gemm_pt_64x64_ln" : "lk_q80_gemm_pt_64x64";
+      if (!(s->pt = pc.gpu->pipeline(fn))) st = Status::error(std::string("missing ") + fn);
+    }
     if (std::string v = kernelSetting(pc, "f16.q8_t64x32", ""); st.isOk() && !v.empty() && v != "0") {
       std::stringstream ss(v);
       for (std::string e; std::getline(ss, e, ',');) {
