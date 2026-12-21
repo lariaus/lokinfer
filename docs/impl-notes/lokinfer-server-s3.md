@@ -3,6 +3,25 @@
 Phase S3 of the server plan (docs/impl-notes/lokinfer-serve-research.md section 10). Builds on S2
 (docs/impl-notes/lokinfer-server-s2.md). Diary: docs/optimization-diaries/lokinfer-server.md. Date: 2026-12-21.
 
+## Targets
+
+| target | result |
+|---|---|
+| per-token server overhead <= 50 us p50 | met: within 0-8 us of the bare OS floor (event -> client read 43-52 us at a 1 ms pace; at a 10 ms pace the OS floor alone is ~70 us); 0 allocations per token on our side |
+| render + tokenize of a 50k-token conversation <= 20 ms | met after the tokenizer work: 9.5 ms (was 22.7 with real files as tool results); 100k: 19.0 ms |
+| request parse of a 400 KB body <= 2 ms | met: 0.55 ms parse + mapping (was 1.38) |
+| vs llama-server / mlx_lm.server | per-request overhead ~70 us vs ~250-290 us (llama-server); mlx_lm.server adds ~3-4.5 ms per token over in-process mlx-lm |
+
+Also: truncated tool calls held until closed (Option B); the generic HTTP E2E worker. Commits: S3.1-S3.6 on `server`.
+
+## Open items
+
+- HTTP worker: not wired into `run.py` / a "server" results section yet (meaningful with S4's real model).
+- A direct send from the decode thread (saves the ~2-7 us handoff) and a segment cache: both measured as not worth it
+  now; revisit with S4/S5 real-model tables.
+- mlx_lm.server ran the bf16 SmolLM2-135M and llama-server a CPU stories260K: S4 compares all three on the same weights
+  and the GPU.
+
 ## Truncated tool calls: Option B (hold until closed)
 
 **Decision (decided by the main session, user may revisit):** a tool call's events (name, argument fragments) are held
