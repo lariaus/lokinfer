@@ -410,6 +410,11 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       grid): gdp_out 512 574.7 -> 555.9 us, 1024 1089.6 -> 1080.2 (both orders). gdp_out 512 re-recorded 0.913 vs MLX:
       its old 0.857 row had MLX at 668.8 us, every run today 608-609 (optimistic outlier) -> #3 52 -> 51. Register-
       direct B parked (weights repack for every Q8_0 kernel, est. 0-5 %).
+      08:50: #1 64, #2 62, #3 51 / 64 (unchanged). B-path ablation: removing every weight load / dequant / store
+      after the first K step saves only ~7 % (shexp_up 1024 0.925 -> 0.860) = the ceiling of any loader redesign;
+      register-direct B priced ~0 net (keeps the dequant, doubles A loads): not built. Lost: shuffle-paired 32-bit
+      weight stores (+3 %), tile swizzle (no effect). Research agent on MMA-utilization levers running.
+      Search online first: MFA GEMM descriptor / async copy, llama.cpp mul_mm PRs, MLX steel NAX, barrier cost.
       Search online first: per losing kernel: the reference kernel source + issues; profile MLX's kernel vs ours.
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
