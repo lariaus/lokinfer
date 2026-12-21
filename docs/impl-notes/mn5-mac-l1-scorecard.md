@@ -3,7 +3,16 @@
 ## Status: each cell vs its fastest reference (the one L1 number; `bench/models/mn5_l1_summary.py`)
 
 Goals (user, 2026-12-21), per cell vs its fastest reference: **#1 beat every kernel (< 1.00): 64 / 64; #2 >= 5 %
-faster (<= 0.95): 63 / 64; #3 >= 10 % faster (<= 0.90): 60 / 64.** (10:58)
+faster (<= 0.95): 64 / 64; #3 >= 10 % faster (<= 0.90): 64 / 64; lm_head T1 is a user-approved exception for #2 / #3
+(DRAM-bound).** (12:57)
+
+12:57: the llama.cpp column is now re-timed live next to ours (bench/models/mn5_l1.py LIVE_REF=1: the cell's own
+exported ops through test-backend-ops, alternating 3 times, equal ~1 s load windows, nominal thermal pressure only;
+the stored export was off both ways and the GPU clock caps after ~3 s of load). lm_head T1 0.958: 855.6 MB at ~399
+GB/s, above the measured pure-read peak (365 GB/s) -> exception. dense_down T1 0.909 -> 0.895 (f16.q8_gemv_long
+8x1:8192). latent_down 512 0.926 -> 0.848 (f16.q80_sk_serial: split K only when the dispatch follows a barrier;
+overlapped MLX cell unchanged).
+
 
 10:58: the DP + split-K hybrid as two barrier-free dispatches (f16.q80_hy2: 67 GPRs each instead of 69 for the one
 kernel, 768 threads per core): gdp_out 512 / 1024 vs MLX 0.889 / 0.900 -> 0.876 / 0.880, latent_up 512 0.909 -> 0.894;

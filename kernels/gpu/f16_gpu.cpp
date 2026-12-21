@@ -2459,6 +2459,10 @@ struct Q8Psos {
   // f16.q80_sk_s "MxNxK:S,..." (2026-12-21): measured slice counts for exact aligned Q8_0 split-K shapes on the
   // k-major kernel (skpt); K slices of any multiple of 32 (uneven when S * 64 does not divide K)
   std::vector<std::array<int, 4>> skShapeS;
+  // f16.q80_sk_serial "MxNxK:S,..." (2026-12-21): exact shapes split K in S slices only when the call waits for every
+  // earlier dispatch (nothing runs beside it: the split fills the GPU); beside independent work they run direct tiles.
+  // A split starts right after a barrier (all earlier work drained), so the shared partials need no scratch ordering.
+  std::vector<std::array<int, 4>> skSerial;
   // f16.q8_t64x32 "MxNxK,..." (2026-12-21): exact aligned shapes run unsplit 64x32 tiles (the f16.q8_tile_small 64x32
   // kernel, needs it on) instead of split-K / 64x64
   std::vector<std::array<int, 3>> t64x32Shapes;
@@ -2801,6 +2805,18 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
         }
       }
     }
+    if (std::string v = kernelSetting(pc, "f16.q80_sk_serial", ""); st.isOk() && q80 && !hd && !v.empty() && v != "0") {
+      std::stringstream ss(v);
+      for (std::string e; std::getline(ss, e, ',');) {
+        std::array<int, 4> r{};
+        if (std::sscanf(e.c_str(), "%dx%dx%d:%d", &r[0], &r[1], &r[2], &r[3]) != 4 || r[3] < 2 || r[0] % 64 ||
+            r[1] % 64 || r[2] % 32 || r[3] > r[2] / 32) {
+          st = Status::error("f16.q80_sk_serial: expected MxNxK:S (M, N % 64, K % 32, 2 <= S <= K / 32), got " + e);
+          break;
+        }
+        s->skSerial.push_back(r);
+      }
+    }
     if (std::string v = kernelSetting(pc, "f16.q80_hy", ""); st.isOk() && q80 && !hd && !v.empty() && v != "0") {
       std::stringstream ss(v);
       for (std::string e; std::getline(ss, e, ',');) {
@@ -2969,8 +2985,12 @@ const std::array<int, 5>* q8Hy(const Q8Psos& s, int m, int n, int k) {
       return size_t(r[4]) * size_t(m - 64 * r[3]) * size_t(n) * 4 <= kSkBytes ? &r : nullptr;
   return nullptr;
 }
-int q8SkSlices(const Q8Psos& s, int m, int n, int k) {
+int q8SkSlices(const Q8Psos& s, int m, int n, int k, bool serial = false) {
   if (const auto* h = q8Hy(s, m, n, k)) return (*h)[4];  // the hybrid writes the shared partials: busy scratch
+  if (s.skp && s.skBuf && s.skReduce)  // f16.q80_sk_serial: split only after a barrier (scratchIdleQ8 sees direct: idle)
+    for (const auto& r : s.skSerial)
+      if (r[0] == m && r[1] == n && r[2] == k)
+        return serial && size_t(r[3]) * m * n * 4 <= kSkBytes ? r[3] : 0;
   if (s.skTarget <= 0 || n % 4 || k < s.skMinK || (s.skMaxRows > 0 && m > s.skMaxRows)) return 0;
   if (q8T64x32(s, m, n, k)) return 0;
   const bool big = m >= s.bigMin && n > s.skSmallN;
@@ -2992,7 +3012,7 @@ int q8SkSlices(const Q8Psos& s, int m, int n, int k) {
 
 bool encodeGemmQ8Sk(GpuContext& g, const Q8Psos& s, const BufRef& x, const BufRef& q, const BufRef& sc, const BufRef& bi,
                     const BufRef& out, const BufRef* res, int m, int n, int k, uint32_t act = 0) {
-  const int S = q8SkSlices(s, m, n, k);
+  const int S = q8SkSlices(s, m, n, k, g.nextBarrierPending());
   if (S < 2) return false;
   if (const auto* h = q8Hy(s, m, n, k)) {  // f16.q80_hy: whole-K tile rows + split tail rows, then the tail's reduce
     const int F = (*h)[3], tn = n / 64, tail = m / 64 - F;

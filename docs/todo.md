@@ -449,6 +449,10 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       12:45: #1 64, #2 64 (1 exception), #3 63 / 64 (1 exception). lm_head T1 = user-approved exception (DRAM-bound,
       above the measured read peak). dense_down T1 0.895 (f16.q8_gemv_long 8x1:8192). Left #3: latent_down 512 0.926.
       Search online first: llama.cpp kernel_mul_mm at N 768 x 512 tokens, MLX qmm BM 32 / split-K for N < K.
+      12:57: #1 64 / 64, #2 64 / 64, #3 64 / 64 (lm_head T1 = user-approved DRAM-bound exception for #2 / #3).
+      latent_down 512 0.926 -> 0.848 via f16.q80_sk_serial (split K only when the dispatch follows a barrier). L1 goals
+      met on the recorded page; L2 (MN5.14) still waits for the user's OK. Keep optimizing L1 margins meanwhile.
+      Search online first: margins on the 0.88-0.90 cells (gdp_out, latent_up, dense_down T1, latent_down 1024).
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.
 - [ ] MN5.15 L3: full model out of core vs llama.cpp MoE cache (same file, same cache budget) (step 13)

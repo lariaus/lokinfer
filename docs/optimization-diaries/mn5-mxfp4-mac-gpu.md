@@ -670,3 +670,10 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
 - 12:37-12:45: lm_head T1 at 0.958 is an exception for #2 / #3 (user): it reads 855.6 MB at ~399 GB/s while a pure
   streaming read peaks at 365 GB/s on this Mac (prof-lokinfer peaks), so 0.95 would need > 402 GB/s. dense_down T1
   (K 12288): 8 simdgroups x 1 row beats the small-N 4x4 shape by ~2 % (f16.q8_gemv_long 8x1:8192): 0.909 -> 0.895.
+- Won (12:45-12:57): concurrency-aware split-K (f16.q80_sk_serial). The two harnesses disagreed because they run the
+  same GEMM in two situations: alone (serialized: a split fills the GPU) or beside independent calls (overlapped: direct
+  tiles fill each other's last wave). The runtime already knows which: the hazard tracker's barrier decision for the
+  dispatch. latent_down 512 now splits in 5 only after a barrier: serialized 0.926 -> 0.848, overlapped unchanged.
+  The shared partials stay safe without scratch ordering: a split always starts right after a full drain.
+  L1 now #1 64 / 64, #2 64 / 64, #3 64 / 64 with lm_head T1 the one exception (DRAM-bound). To verify at L2: the
+  model's latent_down follows its producer (barrier), so it splits there; it must not slow the shared-expert chain.

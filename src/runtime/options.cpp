@@ -378,6 +378,8 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
        "Q8_0: \"MxNxK:F:S,...\" exact aligned shapes run F whole-K 64-row tile rows + the rest in S K slices (needs f16.q8_splitk)"},
       {"f16.q80_hy2", "LOKINFER_F16_Q80_HY2", "model",
        "with f16.q80_hy: 1 = the whole-K and split tail tiles as two barrier-free dispatches (fewer registers each; default 0)"},
+      {"f16.q80_sk_serial", "LOKINFER_F16_Q80_SK_SERIAL", "model",
+       "with f16.q80_sk_pf 2 / 3: \"MxNxK:S,...\" exact aligned Q8_0 shapes split K in S slices only when the call follows a barrier (runs alone); beside independent work they run direct tiles"},
       {"f16.q80_sk_s", "LOKINFER_F16_Q80_SK_S", "model",
        "with f16.q80_sk_pf 2: \"MxNxK:S,...\" K slices for exact aligned Q8_0 shapes (1 = no split; uneven slices allowed)"},
       {"f16.q80_sk_pf", "LOKINFER_F16_Q80_SK_PF", "model",

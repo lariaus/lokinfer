@@ -440,6 +440,40 @@ def test_gemm_relu2c_q80_opt(m, n):
     check_f16(got, ref, extra=2.0 ** -20 * np.abs(ref.numpy()), what="gemm_relu2c")
 
 
+@pytest.mark.parametrize("m,n,k,sl", [(512, 768, 3072, 5), (512, 768, 3072, 2), (1024, 512, 3072, 4)])
+@pytest.mark.parametrize("op", ["plain", "res"])
+def test_gemm_q80_sk_serial(m, n, k, sl, op):
+    """f16.q80_sk_serial: the call after a barrier splits K (sl slices + reduce), an independent call beside it runs
+    direct tiles; both against float64."""
+    import lokinfer as lk
+    from models.mn5.model import MN5_OPTIONS
+    r = rng(m + n + k + sl + 11)
+    x = h16(r, m, k)
+    q = r.integers(-127, 128, (n, k)).astype(np.int8)
+    s = (np.abs(r.standard_normal((n, k // 32))) * 0.02).astype(np.float16)
+    res = h16(r, m, n)
+    opts = dict(MN5_OPTIONS, **{"f16.q80_sk_serial": f"{m}x{n}x{k}:{sl}"})
+    types = [lk.TensorType(lk.f16, [m, k]), lk.TensorType(lk.i8, [n, k]), lk.TensorType(lk.f16, [n, k // 32]),
+             lk.TensorType(lk.f16, [m, n])]
+    one = {"plain": lambda x_, q_, s_, r_: F.gemm_q80_opt_f16_gpu(x_, q_, s_),
+           "res": lambda x_, q_, s_, r_: F.gemm_add_q80_opt_f16_gpu(x_, q_, s_, r_)}[op]
+
+    def g(*a):
+        a = [lk.ops.to_gpu(v) for v in a]
+        return lk.ops.to_cpu(one(*a)), lk.ops.to_cpu(one(*a))  # the 2nd is independent of the 1st: no barrier
+    got = [o.numpy() for o in lk.compile(g, input_types=types, options=opts)(x, q, s, res)]
+    w = (q.astype(np.float32) * np.repeat(s.astype(np.float32), 32, axis=1)).astype(np.float16).astype(np.float64)
+    x64 = x.astype(np.float64)
+    y = x64 @ w.T
+    term = 2.0 ** -22 * np.sqrt(k) * np.sqrt((x64 ** 2) @ (w ** 2).T)
+    if op == "res":
+        y = y + res.astype(np.float64)
+    tol = np.abs(y) * 2.0 ** -10 + term * 8 + 1e-3
+    for o in got:
+        err = np.abs(o.astype(np.float64) - y)
+        assert (err <= tol).all(), f"max err {err.max()} (sk_serial {m}x{n}x{k}:{sl} {op})"
+
+
 @pytest.mark.parametrize("m,n,k,f,sl", [(1024, 3072, 1536, 15, 5), (1024, 3072, 1536, 0, 2), (512, 4096, 3072, 7, 3),
                                          (1024, 3072, 768, 12, 2)])
 @pytest.mark.parametrize("op", ["plain", "res", "relu2c"])
