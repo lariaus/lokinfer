@@ -505,3 +505,6 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
   with a 2-arm race in both orders before keeping it.
 - Recorded: gdp_out 512 0.913 / 1024 0.920 vs MLX. #3 52 -> 51 because gdp_out 512's 02:01 MLX row (668.8 us) was an
   outlier: eight runs today read 608-609 us.
+- 08:32 swizzled 64x64 pt tiles (f16.q80_pt_swz 1-3, built and raced on gdp_qkv 512, dsa 1024, shexp_up 1024, both
+  orders): no effect (first arm of each order identical: 6335 / 6332, 3276 / 3274, 2904 / 2903 us); the weights fit the
+  48 MB system cache. Deleted. The arms after the second drifted on both engines (MLX more): see the details doc.

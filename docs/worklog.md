@@ -3378,3 +3378,4 @@ Night (phone back, autonomous):
 - 07:40-08:06 goal #3: MLX counters (F32 77-78 % vs ours 83-84 %, both ALU ~91 %); tall tiles (128x64 / 128x32) lost on every cell; paired 32-bit weight staging (pt2) v1 +6..12 %, v2 (bank-padded) +0..4 %: deleted. Research agent: register-direct B (repacked fragment-major weights).
 - 08:07-08:28 hybrid DP + split-K rebuilt as lk_q80_gemm_hy_64x64 (f16.q80_hy) + tests (plain / res / relu2c vs float64, 1600 passed); wide tune + 2-arm confirmations: kept gdp_out 512 5:3 (-3.3 %), 1024 12:2 (-0.9 %); recorded 0.913 / 0.920. L1 #1 64, #2 62, #3 51 (gdp_out 512's old 0.857 row was an MLX outlier).
 - 08:27-08:31 all 20 prefill MLX cells re-recorded in one pass on current code (uniform baseline): #3 still 51 (dense_up 512 passes now, gdp_qkv 512 0.911 newly misses).
+- 08:31-08:37 pt tile swizzle option built + raced: no effect, deleted; ARMS drift lesson (later arms flatter ours) -> details doc.

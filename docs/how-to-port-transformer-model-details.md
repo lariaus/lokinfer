@@ -114,6 +114,12 @@ any context reset or summary (a summary keeps the "what", never the "how"):
      (a shared scratch / partial buffer) while the reference overlaps them: MN5 latent_down / idx_qb flipped from
      1.03 / 1.02 with f16.q8_overlap, no kernel change.
 
+   - ARMS races with more than ~2 arms per row drift (2026-12-21, MN5 Q8_0 GEMMs, M2 Max): from about the third arm
+     on, BOTH engines read slower within the same recording, and MLX slows more than ours (gdp_qkv 512: MLX 6960 ->
+     8106 us, ours 6335 -> 6939), so later arms look 4-7 % better by ratio while being identical code (a swizzle arm
+     that changes nothing "won" 0.910 -> 0.847). Keep a candidate only after a 2-arm race (current, candidate) in both
+     orders; in a wide tune, trust only the first two arms' ratios.
+
    - Iterate fast on the last losers (user, 2026-12-11 iPhone L1: "go faster", "fix forward"):
      - Specialize, never regress (user, 2026-12-11): a change applies ONLY to the shapes where it is faster. If it
        wins on 5 shapes and loses on 20, keep the old kernel / parameters for the 20 and pick per shape (dispatch
