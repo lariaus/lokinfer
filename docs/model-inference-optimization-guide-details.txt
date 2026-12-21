@@ -1413,3 +1413,6 @@ threadgroup).
   979 MHz vs 1327 for llama.cpp's test-backend-ops, which runs ~1 s of back-to-back repeats per op). Every decode-size
   op then reads 1.6-2x slow and looks like a loser that is stable across processes. Size repeats for >= ~4 ms of GPU
   work per call, and check the clock with prof-lokinfer power before changing a kernel for a loser only one tool shows.
+- After hours of GPU load the clock drifts down inside one recording: the first arm of a sweep reads fastest whatever
+  it is. Race option arms over several rounds with the order rotated (bench/external/ab_arms_rounds.py: median paired
+  ratio per arm) before adopting a 1-2 % win.

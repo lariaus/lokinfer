@@ -3320,3 +3320,6 @@ Night (phone back, autonomous):
   512: S 1-3; two shuffled recordings each): no consistent winner. The first item of each recording ran fastest
   whatever its arm (dsa 1680 us first vs 1819-1865 later; MLX's side 575-683 us), i.e. the clock drifted down inside
   the recordings after ~5 h of GPU load. Table unchanged; GPU races paused for a cool-down.
+- 05:52-05:54 new tool bench/external/ab_arms_rounds.py: ab_gpu_time arms over R rounds, arm order rotated, median
+  paired ratio per arm. Tested on idx_qb 512 (2 rounds): 9 slices 0.899 vs the old default 0.913 (confirms 05:50).
+  Re-running the latent_down 1024 / dsa 512 slice sweeps with it (4 rounds each).
