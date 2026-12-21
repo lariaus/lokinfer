@@ -611,7 +611,7 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
   passed): latent_up 1024 538 -> 573 us, latent_down 512 260 -> 277, latent_up 512 (vs its hybrid) 282 -> 310, both
   orders. Deleted. Tile-shape levers on these cells are exhausted: 64x32 / 64x48 / 64x64 / 128-row, hybrid, split,
   persistent all measured.
-- The llama.cpp harness's per-process spread explained (10:28-10:36): one process, the same latent_down 1024 call on
+- The llama.cpp harness's per-process spread explained (10:27-10:29): one process, the same latent_down 1024 call on
   8 fresh weight / input copies, under prof-lokinfer power: 585.4 x3, then 591, 624, 629, 634, 639 us as sustained
   load continued (run average 1342 MHz, max 1398, GPU 34 W). Not buffer placement: the clock sags after ~10 s of
   continuous load, so a cell's reading depends on what ran before it in the process. The reference was measured at
