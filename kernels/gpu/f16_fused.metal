@@ -250,15 +250,37 @@ kernel void lk_f16o_sk_reduce_epi(const device float* D [[buffer(0)]], const dev
   *reinterpret_cast<device half4*>(out + i) = half4(a);
 }
 
-// out[i] = half(sum_s D[s][i] (+ res[i])) over M * N elements, 4 per thread (N % 4 == 0)
+// clamped squared ReLU of the f16-rounded GEMM output (2026-12-21, gemm_relu2c_q80_opt): relu(16 tanh(h / 16))^2,
+// h = half(v), with one exp: only h > 0 survives the clamp, where tanh(y) = (1 - e) / (1 + e), e = exp(-2 y) in (0, 1]
+// (the MN5 experts kernel's form). precise::tanh in the 64x64 tile epilogue cost more than the separate pass
+// (dense_up 512: +1.3 %); this form makes the fused op 1.2-1.3 % faster than GEMM + activation.
+struct LkoRelu2c {
+  METAL_FUNC float apply(float v) const {
+    const float h = float(half(v)), e = exp(-h / 8.0f);
+    const float c = h > 0.0f ? 16.0f * (1.0f - e) / (1.0f + e) : 0.0f;
+    return c * c;
+  }
+};
+// the same activation in place over f16[n] (gemm_relu2c_q80_opt's paths without it fused: GEMV, few rows)
+kernel void lk_f16o_relu2c(device half* y [[buffer(0)]], constant uint& n [[buffer(1)]],
+                           uint i [[thread_position_in_grid]]) {
+  if (i < n) y[i] = half(LkoRelu2c().apply(float(y[i])));
+}
+
+// out[i] = half(act(sum_s D[s][i] (+ res[i]))) over M * N elements, 4 per thread (N % 4 == 0); act: p.w (0 none,
+// 2 relu2c)
 kernel void lk_f16o_sk_reduce(const device float* D [[buffer(0)]], const device half* R [[buffer(1)]],
-                              device half* out [[buffer(2)]], constant uint4& p [[buffer(3)]],  // {M*N, S, has_res, 0}
+                              device half* out [[buffer(2)]], constant uint4& p [[buffer(3)]],  // {M*N, S, has_res, act}
                               uint gid [[thread_position_in_grid]]) {
   const uint i = gid * 4;
   if (i >= p.x) return;
   float4 a = *reinterpret_cast<const device float4*>(D + i);
   for (uint s = 1; s < p.y; ++s) a += *reinterpret_cast<const device float4*>(D + size_t(s) * p.x + i);
   if (p.z) a += float4(*reinterpret_cast<const device half4*>(R + i));
+  if (p.w == 2) {
+    const LkoRelu2c r;
+    a = float4(r.apply(a.x), r.apply(a.y), r.apply(a.z), r.apply(a.w));
+  }
   *reinterpret_cast<device half4*>(out + i) = half4(a);
 }
 
@@ -7085,6 +7107,7 @@ using LkQ80PtGk = lkm::Gemm<half, float, 64, 64, 32, 2, 2, false, true, float>;
                  sgi, lane);
   threadgroup_barrier(mem_flags::mem_none);
   if (p->has_res) LkoResEpi<half>::run(acc, R + size_t(c_row) * p->ldr + c_col, p->ldr, short2(64, 64));
+  if (p->act == 2) acc.apply_epilogue(LkoRelu2c());  // gemm_relu2c_q80_opt (2026-12-21)
   acc.store_result(D + size_t(c_row) * p->ldd + c_col, p->ldd);
 }
 template [[host_name("lk_q80_gemm_sk_64x64x32_2x2")]] [[kernel]] void lk_q8_gemm_sk<64, 64, 32, 2, 2, 80>(

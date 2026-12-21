@@ -3239,3 +3239,9 @@ Night (phone back, autonomous):
   contiguous tiles) cannot pay; BK 64 doubles threadgroup memory (residency, like the lost 128x64); MLX's qmm_t is a
   plain 32x32 unsplit kernel winning on occupancy. No new lever on the small-N Q8 cells; recorded for the user's gate
   decision.
+- 03:29-03:37 MN5.13 up projection + clamped squared ReLU in one op (gemm_relu2c_q80_opt: the activation in the
+  split-K reduce and in the aligned pt 64x64 tile epilogue, in place after the GEMV / few-row paths). precise::tanh in
+  the tile epilogue lost (dense_up 512 +1.3 % vs GEMM + separate pass); the one-exp tanh form (the experts kernel's)
+  wins 1.2-1.7 % on every 512 / 1024 shape. Model test 3/3 green, Q8 kernel tests 2051 green. New cells
+  shexp_up+relu2c, dense_up+relu2c, dsa_q (replace dsa_q|shexp_up, dense_up, relu2_4096 / 12288): vs llama.cpp
+  0.37-0.78; vs MLX unchanged (0.92 / 0.92 / 0.85: MLX's mx.compile'd activation costs it almost nothing).

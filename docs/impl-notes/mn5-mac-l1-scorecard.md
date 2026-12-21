@@ -50,6 +50,11 @@ latent_up, dense_up 512.
 Update 03:16: emb re-measured 0.626 / 0.712 / 0.828 (the 0.901 at 1024 was noise): vs llama.cpp 70 / 70 won, 69 / 70
 <= 0.90 (only lm_head 1, the DRAM ceiling). Q8_0 small-N knobs re-raced (split S, 64x32 / 32x32 unsplit): the current
 table wins everywhere (worklog 03:11).
+Update 03:36 (up projection + clamped squared ReLU in one op, gemm_relu2c_q80_opt): cells shexp_up+relu2c 0.372 /
+0.731 / 0.728 and dense_up+relu2c 0.519 / 0.716 / 0.674 vs llama.cpp (its MUL_MAT + SCALE, TANH, RELU, SQR), 0.79 /
+0.92 / 0.93 and 0.86 / 0.92 / 0.85 vs MLX (quantized_matmul + the activation through mx.compile); dsa_q alone 0.446 /
+0.782 / 0.766 vs llama.cpp, 0.78 / 0.93 / 0.92 vs MLX. They replace dsa_q|shexp_up, dense_up, relu2_4096 and
+relu2_12288. Cells: 67 vs llama.cpp (66 <= 0.90), 33 vs MLX (~21 <= 0.90).
 Changes since 12-20 23:47: [beta | alpha] packed into one N 96 projection (cell gdp_beta|alpha), DSA [k | v | indexer
 k] packed into one N 640 projection + one fused cache write (cell dsa_k|v|idx_k; kv_write now the fused write), Q8_0
 split-K k-major staging (f16.q80_sk_pf 2), prefetch + k-major unsplit 64x64 tiles (f16.q80_pt), decode GEMV shapes

@@ -118,8 +118,12 @@ def make_q38(m):
             "head": (248320, Dq)}  # head (2026-12-18): ours lm_head_last_qk_opt (last row, f32 logits), MLX the last row
     mats["mn5ba"] = (96, 3072)  # MN5 packed [beta 72 | alpha 24] (2026-12-21); MLX: the two projections
     mats["mn5kvi"] = (640, 3072)  # MN5 packed [k 256 | v 256 | indexer k 128] (2026-12-21); MLX: the three
-    if proj.startswith("nk"):  # FMT:nkN_K = any shape (e.g. another model's projection on the same kernels)
-        nn, kk = (int(v) for v in proj[2:].split("_"))
+    # FMT:nkN_K = any shape (e.g. another model's projection on the same kernels); nkN_Kr2 (2026-12-21, MN5 up
+    # projections): + the clamped squared ReLU relu(16 tanh(y / 16))^2: ours gemm_relu2c_q80_opt (fused), MLX
+    # quantized_matmul + the activation through mx.compile (one fused elementwise kernel)
+    act_r2 = proj.startswith("nk") and proj.endswith("r2")
+    if proj.startswith("nk"):
+        nn, kk = (int(v) for v in proj[2:].removesuffix("r2").split("_"))
         mats[proj] = (nn, kk)
     ops = {"zout": ["z", "out"], "gatedown": ["gate", "down"], "qo": ["qgate", "o"]}.get(proj, [proj])
     bits = {"q4k": 4, "q5k": 5, "q6k": 6, "q80": 8, "iq4": 4}[fmt]
@@ -165,7 +169,9 @@ def make_q38(m):
     k_in = mats[ops[0]][1]
     xn = (rng.standard_normal((m, k_in)) * 0.5).astype(np.float16)
     mxx, lx = mx.array(xn), lk.from_numpy(xn, device="gpu")
-    qmm = lambda x, w: mx.quantized_matmul(x, *w, transpose=True, group_size=32, bits=bits)
+    qmm0 = lambda x, w: mx.quantized_matmul(x, *w, transpose=True, group_size=32, bits=bits)
+    r2 = mx.compile(lambda y: mx.square(mx.maximum(16 * mx.tanh(y / 16), 0)))
+    qmm = (lambda x, w: r2(qmm0(x, w))) if act_r2 else qmm0
     flat_m = lambda o, kk: o.reshape(-1)[: m * kk].reshape(m, kk)
     side_ok = mats[ops[-1]][0] * 1 >= k_in  # the chain's next x is a view of the last output
 
@@ -188,7 +194,7 @@ def make_q38(m):
         if nm == "head":
             return F.lm_head_last_qk_opt_f16_gpu(fmt, x, w)
         if fmt == "q80":
-            return F.gemm_q80_opt_f16_gpu(x, *w)
+            return F.gemm_relu2c_q80_opt_f16_gpu(x, *w) if act_r2 else F.gemm_q80_opt_f16_gpu(x, *w)
         if fmt == "iq4":
             return F.gemm_iq4_opt_f16_gpu(x, *w)
         return F.gemm_qk_opt_f16_gpu(fmt, x, w)

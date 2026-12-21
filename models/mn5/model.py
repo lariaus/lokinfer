@@ -369,6 +369,14 @@ class Mn5:
         F = self.lk.ops.f16_gpu
         return F.gemm_q80_opt_f16_gpu(x, self.c(name + ".q"), self.c(name + ".s"))
 
+    def _up_relu2c(self, x, name):
+        """relu2c(x @ up^T): opt = one op (the activation in the GEMM's split-K reduce / tile epilogue, 12-21: dense_up
+        and shexp_up 512 / 1024 -1.2..-1.7 % vs GEMM + activation); basic = the two MN5.8 ops."""
+        F = self.lk.ops.f16_gpu
+        if self.basic:
+            return F.mn5_relu2c_f16_gpu(self._q80(x, name))
+        return F.gemm_relu2c_q80_opt_f16_gpu(x, self.c(name + ".q"), self.c(name + ".s"))
+
     def _block(self, i):
         lk = self.lk
         F = lk.ops.f16_gpu
@@ -424,9 +432,9 @@ class Mn5:
                 return s
             f = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_ffn_read.weight"), self.c(p + "ffn_norm.weight"), EPS)
             if dense:
-                u = self._q80(F.mn5_relu2c_f16_gpu(self._q80(f, p + "ffn_up.weight")), p + "ffn_down.weight")
+                u = self._q80(self._up_relu2c(f, p + "ffn_up.weight"), p + "ffn_down.weight")
             else:
-                shared = self._q80(F.mn5_relu2c_f16_gpu(self._q80(f, p + "ffn_up_shexp.weight")), p + "ffn_down_shexp.weight")
+                shared = self._q80(self._up_relu2c(f, p + "ffn_up_shexp.weight"), p + "ffn_down_shexp.weight")
                 z = self._q80(sc, p + "ffn_latent_down.weight")
                 sl = lk.ops.to_gpu(slots)
                 if self.basic:

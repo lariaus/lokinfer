@@ -160,7 +160,7 @@
     },
     {
      "status": "doing",
-     "title": "MN5.13 L1: vs llama.cpp 70 / 70 won, 69 <= 0.90 (lm_head 1 = DRAM ceiling); vs MLX ~20 / 30 <= 0.90 (Q8 prefill GEMMs 0.91-1.03, big cells at 92-94 % of the reachable MMA peak); packed GDP projection (N 18560) removed the gdp_gate loser",
+     "title": "MN5.13 L1: vs llama.cpp 67 / 67 won, 66 <= 0.90 (lm_head 1 = DRAM ceiling); vs MLX ~21 / 33 <= 0.90 (Q8 prefill GEMMs 0.91-1.03, big cells at 92-94 % of the reachable MMA peak); packed GDP projection (N 18560) removed the gdp_gate loser; GEMM + relu2c fused (-1.2..-1.7 %)",
      "eta_hours": 6
     },
     {

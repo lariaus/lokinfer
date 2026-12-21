@@ -18,9 +18,10 @@ ROOT = Path(__file__).resolve().parents[2]
 # cell -> ab_gpu_time CASE (MODEL=mn5)
 CASES = {
     "gdp_qkv|ba|gate": "q80:nk18560_3072",
-    "gdp_out": "q80:nk3072_1536", "dsa_q|shexp_up": "q80:nk4096_3072", "dsa_k|v|idx_k": "q80:mn5kvi",
+    "gdp_out": "q80:nk3072_1536", "dsa_q": "q80:nk4096_3072", "shexp_up+relu2c": "q80:nk4096_3072r2",
+    "dsa_k|v|idx_k": "q80:mn5kvi",
     "dsa_o|shexp_down": "q80:nk3072_4096", "latent_down": "q80:nk768_3072", "latent_up": "q80:nk3072_768",
-    "idx_qb": "q80:nk512_3072", "dense_up": "q80:nk12288_3072", "dense_down": "q80:nk3072_12288",
+    "idx_qb": "q80:nk512_3072", "dense_up+relu2c": "q80:nk12288_3072r2", "dense_down": "q80:nk3072_12288",
 }
 
 

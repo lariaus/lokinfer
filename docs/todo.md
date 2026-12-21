@@ -361,6 +361,9 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       re-raced, current table wins; research agent on new Q8 GEMM structures (Q8 losers vs MLX at parity, 0.91-1.03).
       03:28: counters (latent_down 512): ALU-limited 83 % in-kernel, threadgroup limiters ~5 % -> no staging-layout
       lever; BK 64 / bigger tiles cost residency (128x64 lost). Small-N Q8 cells vs MLX wait on the user's gate call.
+      03:37: up projection + relu2c in one op (gemm_relu2c_q80_opt, one-exp tanh; split-K reduce / pt epilogue):
+      -1.2..-1.7 % at 512 / 1024, model test green; cells shexp_up+relu2c / dense_up+relu2c 0.67-0.73 vs llama.cpp,
+      vs MLX unchanged (0.85-0.93).
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.

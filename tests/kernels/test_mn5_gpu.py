@@ -406,3 +406,27 @@ def test_kvi_write(t, pos):
     d = np.abs(mf[5].astype(np.float32) - ms[7].astype(np.float32))
     assert d.max() <= 2.0 ** -10 * np.abs(ms[7].astype(np.float32)).max(), f"indexer k cache: max diff {d.max()}"
     assert np.array_equal(mf[5][:pos], caches[2][:pos]) and np.array_equal(mf[5][pos + t:], caches[2][pos + t:])
+
+
+@pytest.mark.parametrize("m,n", [(1, 4096), (5, 4096), (100, 4096), (512, 4096), (1024, 4096), (512, 12288),
+                                 (1024, 12288)])
+def test_gemm_relu2c_q80_opt(m, n):
+    """gemm_relu2c_q80_opt == relu2c (float64) of gemm_q80_opt's f16 output under the model's options (split-K
+    reduce at 512 x 4096, the aligned pt epilogue at 1024 / 12288, the in-place activation on the GEMV / few-row
+    paths): one f16 rounding + the exp's float32 error."""
+    import lokinfer as lk
+    from models.mn5.model import MN5_OPTIONS
+    r = rng(m + n)
+    k = 3072
+    x = h16(r, m, k)
+    q = r.integers(-127, 128, (n, k)).astype(np.int8)
+    s = (np.abs(r.standard_normal((n, k // 32))) * 0.02).astype(np.float16)
+    types = [lk.TensorType(lk.f16, [m, k]), lk.TensorType(lk.i8, [n, k]), lk.TensorType(lk.f16, [n, k // 32])]
+
+    def run(fn):
+        g = lambda x_, q_, s_: lk.ops.to_cpu(fn(*(lk.ops.to_gpu(v) for v in (x_, q_, s_))))  # noqa: E731
+        return lk.compile(g, input_types=types, options=dict(MN5_OPTIONS))(x, q, s).numpy()
+    y = torch.from_numpy(run(F.gemm_q80_opt_f16_gpu).astype(np.float64))
+    ref = torch.clamp(16 * torch.tanh(y / 16), min=0) ** 2
+    got = run(F.gemm_relu2c_q80_opt_f16_gpu)
+    check_f16(got, ref, extra=2.0 ** -20 * np.abs(ref.numpy()), what="gemm_relu2c")

@@ -806,6 +806,18 @@ def gemm_q80_opt_f16_gpu(x, q, scales):
     return _gemm_q80_opt(x, q, scales, scales)
 
 
+@kernel_op("gemm_relu2c_q80_opt_f16_gpu", scratch=1)
+def _gemm_relu2c_q80_opt(x, q, sc, bi):
+    n, k = _q80_rule(x, q, sc, bi)
+    return TensorType(f16, [x.shape[0], n]), TensorType(f16, [n, k])
+
+
+def gemm_relu2c_q80_opt_f16_gpu(x, q, scales):
+    """The clamped squared ReLU relu(16 tanh(y / 16))^2 of the f16 GEMM output y = gemm_q80_opt_f16_gpu(x, q, scales)
+    in one op (tanh through one exp; fused into the split-K reduce / the aligned tile epilogue)."""
+    return _gemm_relu2c_q80_opt(x, q, scales, scales)
+
+
 def _rms_gemm_q80_rule(x, g, q, sc, bi, swiglu):
     _f16(g, rank=1)
     nw, k = _q80_rule(x, q, sc, bi)

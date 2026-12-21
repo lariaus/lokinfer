@@ -343,3 +343,7 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
   (dispatch boundaries + the reduce). Dequant is ~5 % of the ALU work (48 conversion / multiply ops per thread per K
   step against 1024 MMA lane-FMAs); the rest of the gap to the ~94 % reachable is barrier / latency slack at 8
   groups per core. Threadgroup-layout changes are therefore off the table for this tile.
+- 12-21 03:37: activation epilogue fusion needs a cheap activation: precise::tanh on 32 accumulators per thread at
+  the end of each 64x64 tile cost more (+1.3 %) than a separate memory-bound pass over the f16 output, while the
+  one-exp form (tanh(y) = (1 - e) / (1 + e), e = exp(-2y), only y > 0 matters after the clamp) made the fused op
+  1.2-1.7 % faster. In the split-K reduce any form is free (the reduce is memory-bound).

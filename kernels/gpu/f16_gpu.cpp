@@ -2393,6 +2393,7 @@ void runRmsGemmNk(ExecCtx& ctx, const KernelArgs& a) {
 // (lk_f16_dequant_q8) + the steel [N, K] GEMM with the f16 ops' epilogues (residual / SwiGLU).
 struct Q8Psos {
   int bits = 8;  // 8 (*_q8_opt) or 4 (*_q4_opt: q packed u8[N, K / 2])
+  MTL::ComputePipelineState* relu2c = nullptr;  // gemm_relu2c_q80_opt's separate activation (paths without it fused)
   OptGemmPsos gemm;
   MTL::ComputePipelineState* gemv[2] = {};  // [swiglu]
   // v32 one-pass GEMVs (2026-12-19, Q5_K "...v32s"): K = 1024 NSG with NSG 5 / 6 -> NSG simdgroups, every lane exactly
@@ -2936,7 +2937,7 @@ int q8SkSlices(const Q8Psos& s, int m, int n, int k) {
 }
 
 bool encodeGemmQ8Sk(GpuContext& g, const Q8Psos& s, const BufRef& x, const BufRef& q, const BufRef& sc, const BufRef& bi,
-                    const BufRef& out, const BufRef* res, int m, int n, int k) {
+                    const BufRef& out, const BufRef* res, int m, int n, int k, uint32_t act = 0) {
   const int S = q8SkSlices(s, m, n, k);
   if (S < 2) return false;
   const bool big = m >= s.bigMin && n > s.skSmallN;
@@ -2956,7 +2957,7 @@ bool encodeGemmQ8Sk(GpuContext& g, const Q8Psos& s, const BufRef& x, const BufRe
   if (big && s.skp && m % 64 == 0 && n % 64 == 0) pso = s.skp;
   g.dispatchThreadgroups(pso, u32(tn), u32(tm), u32(S), 128, 1, 1);
   g.addWork(2.0 * m * n * k);
-  const uint32_t r[4] = {u32(m) * u32(n), u32(S), res ? 1u : 0u, 0u};
+  const uint32_t r[4] = {u32(m) * u32(n), u32(S), res ? 1u : 0u, act};  // act 2: relu2c in the reduce
   g.beginDispatch();  // reads the partials: barrier by default
   g.bind(0, s.skBuf, 0);
   const BufRef& rr = res ? *res : out;
@@ -2968,8 +2969,9 @@ bool encodeGemmQ8Sk(GpuContext& g, const Q8Psos& s, const BufRef& x, const BufRe
 }
 
 // out [m, n] = x [m, k] @ W^T (+ res) or SwiGLU over W = [gate ; up] [2n, k], W in 8-bit; M > 1, K % bk == 0.
-void encodeGemmQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, const BufRef& q, const BufRef& sc,
-                  const BufRef& bi, const BufRef& out, const BufRef* res, int m, int n, int k) {
+// act 2 (gemm_relu2c_q80_opt): relu2c in the epilogue, only on the pt kernel; returns whether act was applied
+bool encodeGemmQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, const BufRef& q, const BufRef& sc,
+                  const BufRef& bi, const BufRef& out, const BufRef* res, int m, int n, int k, uint32_t act = 0) {
   const bool big0 = m >= s.bigMin && uint64_t((m + s.bigBm - 1) / s.bigBm) * uint64_t((n + s.bigBn - 1) / s.bigBn) >= kOptMinTiles64;
   const int64_t t64 = int64_t((m + 63) / 64) * ((n + 63) / 64);
   const bool k64al = m % 32 == 0 && n % 32 == 0;
@@ -3002,8 +3004,14 @@ void encodeGemmQ8(GpuContext& g, const Q8Psos& s, bool swiglu, const BufRef& x, 
   // f16.q80_pt: aligned plain 64 x 64 Q8_0 tiles on the prefetch + k-major staging kernel (lk_q80_gemm_pt_64x64)
   if (s.pt && !swiglu && big && !big2 && bm == 64 && bn == 64 && m % 64 == 0 && n % 64 == 0) pso = s.pt;
   if (p32) pso = s.directS64Al[0];
+  const bool actDone = act != 0 && pso == s.pt;
+  if (actDone) {  // params were bound above: rebind with the activation
+    p.act = act;
+    g.bindParams(6, &p, sizeof p);
+  }
   g.dispatchThreadgroups(pso, u32(p.tilesN), u32(p.tilesM), 1, p32 ? 128 : big2 ? 256 : big ? s.bigThreads : 128, 1, 1);
   g.addWork((swiglu ? 4.0 : 2.0) * m * n * k);
+  return actDone;
 }
 
 // Apple10+ few-row 4-bit tensor "GEMV" (f16.q4_gemv_nax_rows). False = not applicable.
@@ -3165,7 +3173,7 @@ void runGemmAddQ8(ExecCtx& ctx, const KernelArgs& a) {
       encodeGemmQ8Sk(g, s, a.bufs[0], a.bufs[1], a.bufs[2], a.bufs[3], a.bufs[5], &a.bufs[4], int(m), int(n), int(k)))
     return;
   if (m <= s.directMax && k % s.bk == 0)
-    return encodeGemmQ8(g, s, false, a.bufs[0], a.bufs[1], a.bufs[2], a.bufs[3], a.bufs[5], &a.bufs[4], int(m), int(n), int(k));
+    return (void)encodeGemmQ8(g, s, false, a.bufs[0], a.bufs[1], a.bufs[2], a.bufs[3], a.bufs[5], &a.bufs[4], int(m), int(n), int(k));
   encodeDequantQ8(g, s, a.bufs[1], a.bufs[2], a.bufs[3], a.bufs[6], u32(n), u32(k));
   g.setNextBarrier(true);  // the GEMM reads the dequantized scratch
   Epi e;
@@ -3337,10 +3345,55 @@ void runGemmQ8NoRes(ExecCtx& ctx, const KernelArgs& a) {
   if (m <= s.directMax && k % s.bk == 0 && encodeGemmQ8Sk(g, s, x, q, sc, bi, out, nullptr, int(m), int(n), int(k)))
     return;
   if (m <= s.directMax && k % s.bk == 0)
-    return encodeGemmQ8(g, s, false, x, q, sc, bi, out, nullptr, int(m), int(n), int(k));
+    return (void)encodeGemmQ8(g, s, false, x, q, sc, bi, out, nullptr, int(m), int(n), int(k));
   encodeDequantQ8(g, s, q, sc, bi, wf, u32(n), u32(k));
   g.setNextBarrier(true);
   encodeSteel(g, s.gemm, x, 0, wf, true, Epi{}, out, 0, int(m), int(n), int(k));
+}
+
+// gemm_relu2c_q80_opt (2026-12-21, MN5 shared-expert / dense up projections): out = relu2c(half(x @ W^T)) (one-exp
+// form, LkoRelu2c). Fused where the kernel has it (split-K reduce, the aligned pt 64x64 tile), else the plain GEMM
+// then lk_f16o_relu2c in place. ptrs / ints as gemm_q80_opt.
+Status prepareQ80Relu2c(PrepareCtx& pc, const Op& op, void** state) {
+  Status st = prepareQ80(pc, op, state);
+  if (!st.isOk()) return st;
+  auto* s = static_cast<Q8Psos*>(*state);
+  s->relu2c = pc.gpu->pipeline("lk_f16o_relu2c");
+  if (!s->relu2c) {
+    destroyQ8(s);
+    *state = nullptr;
+    return Status::error("gemm_relu2c_q80_opt: lk_f16o_relu2c missing from the metallib");
+  }
+  return st;
+}
+
+void runGemmRelu2cQ8(ExecCtx& ctx, const KernelArgs& a) {
+  GpuContext& g = *ctx.gpu;
+  const auto& s = *static_cast<const Q8Psos*>(a.state);
+  const int64_t m = a.ints[0], k = a.ints[1], n = a.ints[2];
+  if (m == 0 || n == 0 || !q8Shapes(ctx, k, a.bufs[0], "gemm_relu2c_q8_opt")) return;
+  const BufRef &x = a.bufs[0], &q = a.bufs[1], &sc = a.bufs[2], &bi = a.bufs[3], &out = a.bufs[4], &wf = a.bufs[5];
+  bool done = false;
+  if (m == 1) {
+    encodeGemvQ8(g, s, false, x, q, sc, bi, out, nullptr, u32(n), u32(k));
+  } else if (encodeFewRowsQ8(g, s, false, x, q, sc, bi, out, nullptr, m, n, k)) {
+  } else if (m <= s.directMax && k % s.bk == 0 &&
+             encodeGemmQ8Sk(g, s, x, q, sc, bi, out, nullptr, int(m), int(n), int(k), 2u)) {
+    done = true;
+  } else if (m <= s.directMax && k % s.bk == 0) {
+    done = encodeGemmQ8(g, s, false, x, q, sc, bi, out, nullptr, int(m), int(n), int(k), 2u);
+  } else {
+    encodeDequantQ8(g, s, q, sc, bi, wf, u32(n), u32(k));
+    g.setNextBarrier(true);
+    encodeSteel(g, s.gemm, x, 0, wf, true, Epi{}, out, 0, int(m), int(n), int(k));
+  }
+  if (done) return;
+  const uint32_t cnt = u32(m * n);
+  g.setNextBarrier(true);  // the activation reads the GEMM output
+  g.beginDispatch();
+  g.bind(0, static_cast<MTL::Buffer*>(out.mtlBuffer), out.offset);
+  g.bindParams(1, &cnt, sizeof cnt);
+  g.dispatch(s.relu2c, uint64_t(cnt), 1, 1, 256, 1, 1);
 }
 
 // embedding_q8_opt: ptrs ids, q, s, b, out. ints ids(T), q(V, D), s(V, G), b(V, G), out(T, D). Ids read on the GPU
@@ -3676,7 +3729,7 @@ void runRmsGemmQ8(ExecCtx& ctx, const KernelArgs& a) {
       encodeGemmQ8Sk(g, s, ws, qb, scb, bib, out, nullptr, int(m), int(n), int(k)))
     return;
   if (m <= s.directMax && k % s.bk == 0)
-    return encodeGemmQ8(g, s, Swiglu, ws, qb, scb, bib, out, nullptr, int(m), int(n), int(k));
+    return (void)encodeGemmQ8(g, s, Swiglu, ws, qb, scb, bib, out, nullptr, int(m), int(n), int(k));
   encodeDequantQ8(g, s, qb, scb, bib, wf, u32(nw), u32(k));
   g.setNextBarrier(true);
   if (Swiglu) return encodeSteelSwiglu(g, s.gemm, ws, wf, out, int(m), int(n), int(k), true);
@@ -6043,6 +6096,7 @@ void registerGpuF16Kernels() {
   // Q8_0 (the GGUF ports): the q8 host code with bits 80; the ops pass the scales in the biases slot (never read)
   registerKernel({"gemm_add_q80_opt_f16_gpu", Device::Gpu, prepareQ80, runGemmAddQ8, destroyQ8, scratchIdleQ8});
   registerKernel({"gemm_q80_opt_f16_gpu", Device::Gpu, prepareQ80, runGemmQ8NoRes, destroyQ8, scratchIdleQ8});
+  registerKernel({"gemm_relu2c_q80_opt_f16_gpu", Device::Gpu, prepareQ80Relu2c, runGemmRelu2cQ8, destroyQ8, scratchIdleQ8});
   registerKernel({"gemm_iq4_opt_f16_gpu", Device::Gpu, prepareIq4, runGemmIq4<false>, destroyIq4, scratchIdleM1});
   registerKernel({"gemm_add_iq4_opt_f16_gpu", Device::Gpu, prepareIq4, runGemmIq4<true>, destroyIq4, scratchIdleM1});
   registerKernel({"embedding_q80_opt_f16_gpu", Device::Gpu, preparePso<kEmbQ80>, runEmbeddingQ80, destroyPso});

@@ -133,10 +133,13 @@ Q8 = {  # cell -> (N, K, llama.cpp (N, K) list + extra ops)
     # projection [qkv 16896 | beta 72 | alpha 24 | zero 32 | gate 1536] (N 18560) vs the reference's q, k, v GEMMs +
     # concats + the gate, beta and alpha GEMMs
     "gdp_qkv|ba|gate": (18560, 3072),
-    "gdp_out": (3072, 1536), "dsa_q|shexp_up": (4096, 3072), "dsa_o|shexp_down": (3072, 4096),
+    # +relu2c (2026-12-21): the up projection with its clamped squared ReLU in one op (gemm_relu2c_q80_opt; replaces
+    # dense_up, the shexp half of dsa_q|shexp_up and the relu2_4096 / relu2_12288 cells) vs the MUL_MAT + the
+    # reference's SCALE, TANH, RELU, SQR, SCALE
+    "gdp_out": (3072, 1536), "dsa_q": (4096, 3072), "shexp_up+relu2c": (4096, 3072), "dsa_o|shexp_down": (3072, 4096),
     # dsa_k|v|idx_k (2026-12-21): the model's packed [k | v | indexer k] projection (N 640) vs the reference's three
     "latent_down": (768, 3072), "latent_up": (3072, 768), "idx_qb": (512, 3072), "dsa_k|v|idx_k": (640, 3072),
-    "dense_up": (12288, 3072), "dense_down": (3072, 12288),
+    "dense_up+relu2c": (12288, 3072), "dense_down": (3072, 12288),
 }
 
 
@@ -150,8 +153,8 @@ def cell_q8(name):
             r_ = h16(t, n)
             return time_ours(lambda x_, q_, s_, r__: F.gemm_add_q80_opt_f16_gpu(x_, q_, s_, r__), [x, q, s, r_],
                              reps_for(n * k / 3e5 * max(1, t / 8)))
-        return time_ours(lambda x_, q_, s_: F.gemm_q80_opt_f16_gpu(x_, q_, s_), [x, q, s],
-                         reps_for(n * k / 3e5 * max(1, t / 8)))
+        op = F.gemm_relu2c_q80_opt_f16_gpu if name.endswith("+relu2c") else F.gemm_q80_opt_f16_gpu
+        return time_ours(lambda x_, q_, s_: op(x_, q_, s_), [x, q, s], reps_for(n * k / 3e5 * max(1, t / 8)))
 
     def theirs(t):
         if name == "gdp_qkv|ba|gate":  # q | k | v GEMMs + the two concats, then the gate, beta and alpha GEMMs
@@ -162,6 +165,10 @@ def cell_q8(name):
             # + the add of the shared expert's output (unique-op export: at T = 1 it shares node_317's shape)
             return ref_us("MUL_MAT", t, q8mm(n, k)) + ref_us(
                 "ADD", t, lambda ne, src, nm, t_: ne[:2] == [3072, t_] and src.endswith(f"f32[3072,{t_},1,1]"))
+        if name.endswith("+relu2c"):
+            act = lambda ne, src, nm, t_: ne[:2] == [n, t_]  # noqa: E731
+            return ref_us("MUL_MAT", t, q8mm(n, k)) + ref_us("SCALE", t, act, 2) + ref_us("TANH", t, act) + \
+                ref_us("RELU", t, act) + ref_us("SQR", t, act)
         if name == "dsa_k|v|idx_k":
             return 2 * ref_us("MUL_MAT", t, q8mm(256, k)) + ref_us("MUL_MAT", t, q8mm(128, k))
         return ref_us("MUL_MAT", t, q8mm(n, k))
@@ -236,16 +243,6 @@ def cell_experts():
         u += ref_us("MUL", t, lambda ne, src, nm, t_: nm.startswith("ffn_moe_weighted") and ne[2] == t_)
         u += ref_us("ADD", t, lambda ne, src, nm, t_: ne[:2] == [768, t_] and "30720" in src, 9)  # the 9 view adds
         return u
-    return ours, theirs
-
-
-def cell_relu2(n):
-    def ours(t):
-        return time_ours(lambda x_: F.mn5_relu2c_f16_gpu(x_), [h16(t, n)], reps_for(2 + n * t / 4e5))
-
-    def theirs(t):
-        act = lambda ne, src, nm, t_: ne[:2] == [n, t_]  # noqa: E731
-        return ref_us("SCALE", t, act, 2) + ref_us("TANH", t, act) + ref_us("RELU", t, act) + ref_us("SQR", t, act)
     return ours, theirs
 
 
@@ -386,7 +383,7 @@ def cell_kv_write():
 def cells():
     c = {name: cell_q8(name) for name in Q8}
     c.update({"lm_head": cell_lm_head(), "emb": cell_emb(), "router": cell_router(), "experts": cell_experts(),
-              "relu2_4096": cell_relu2(4096), "relu2_12288": cell_relu2(12288), "gdp_conv": cell_conv(),
+              "gdp_conv": cell_conv(),
               "gdp_rec": cell_gdp_rec(), "gated_norm": cell_gated_norm(), "hc_read": cell_hc_read(),
               "hc_write": cell_hc_write(), "dsa_attn": cell_dsa_attn(), "indexer": cell_indexer(),
               "kv_write": cell_kv_write()})
