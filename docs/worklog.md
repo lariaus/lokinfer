@@ -3305,3 +3305,6 @@ Night (phone back, autonomous):
   (6.5 min), model test 3/3 (with the bit-identical tier); new test_gemm_q80_decode_mn5_options kept (plain 4x4s).
 - 05:36-05:38 T 1 re-check of the two DRAM-bound cells after a short idle, under prof-lokinfer power (1295 MHz busy):
   gdp_qkv|ba|gate 0.845, lm_head 0.968 (855 MB at ~397 GB/s); rows appended. The full T 1 row is now on the fixed tool.
+- 05:38-05:39 small prefill cells (emb, gdp_conv, gated_norm, hc_read / write, kv_write, router, indexer at 512 /
+  1024) re-measured on the fixed tool: all won (0.02-0.89), but the GPU averaged 966 MHz busy (prof-lokinfer power),
+  so not recorded; the stored rows stand.
