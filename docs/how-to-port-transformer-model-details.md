@@ -5280,6 +5280,21 @@ the measured ceilings. What the Llama 3 port learned the hard way:
     graphs held 3.9 GB of private arenas. One `compile_multi` model + an expert pool sized to the measured budget:
     190 ms per token. Tools: `gpu_record_cb_times` (busy vs span), `gpu_counts` (buffers / residency commits per
     token), `sample PID`.
+35. **Projections that share an input: pack them, and pad the packed N to the GEMM's aligned tile (2026-12-21,
+    MN5).** GDP layers' [qkv | beta | alpha | gate] and DSA layers' [q | k | v | indexer k] each became one Q8_0 GEMM
+    (vLLM's in_proj_qkvz / fused_qkv_a_proj idea); each consumer reads its columns through a row stride + column offset
+    (no copy, bit-identical). Unpadded N 18528 missed the 64-aligned path and was 5 % SLOWER than the separate GEMMs;
+    32 zero rows (N 18560) made it 1 % faster. The DSA pack paid most at decode (-12 %: one GEMV launch instead of two).
+36. **Activation epilogues must be cheap (2026-12-21, MN5).** The clamped squared ReLU fused into the GEMM tile's
+    epilogue with precise::tanh was slower (+1.3 %) than the separate memory-bound pass it removed (the epilogue runs
+    at the tile's tail, nothing overlaps it); the exact one-exp form (only y > 0 matters after the clamp) won 1.2-1.7 %.
+    In a split-K reduce or a GEMV's final store the activation is ~free (decode GEMV: -10.6 %).
+37. **Per-op timers need time-based warm-up, and ratios against a stored reference need the same machine state
+    (2026-12-21, MN5).** 3 warm-up calls + 9 runs (~10 ms of GPU work at decode size) gave bimodal decode cells (17.4 vs
+    22.4 us across processes); >= 1 s warm-up + >= 2 s measured fixed it. After ~5 h of GPU work the Mac reached
+    thermal pressure 1-2 (GPU ~1000 MHz busy) within minutes of a full-table run, and rows recorded while the flag
+    still read 0 were already 1.3-1.4x slow: record the pressure per row, check the clock (prof-lokinfer power) before
+    a record, and trust interleaved A/Bs over ratios to an export taken on a cool machine.
 24. **A phone test run that sits in `sock_recv` with ~0 CPU: FIRST check the transport** (`xcrun devicectl device info
     details --device UDID | grep 'Transport Type'`): `localNetwork` = Wi-Fi only, no USB cable -> plug it in (2026-12-03: an
     hour of server debugging; scripts/ios_deploy.sh now refuses wireless). Then it is a server-side stall: check the phone

@@ -3270,3 +3270,5 @@ Night (phone back, autonomous):
   clock. All 64 rows of the run tagged ("note") in perf/l1/mn5-mac-l1.jsonl. Per docs/benchmarking.md (record the
   state, do not gate / wait / re-run on it) the scorecard keeps the earlier nominal-state rows; no more full-table
   runs on this heat-soaked machine tonight, single-cell A/Bs only (in-process, interleaved).
+- 04:02-04:02 port details doc: pitfalls 35-37 (packing projections + aligned padding, cheap activation epilogues,
+  time-based per-op timers + machine state for stored-reference ratios).
