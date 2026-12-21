@@ -312,3 +312,10 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
   when G exceeds the resident threadgroups (240 = 8 per core for the 128-thread 64 x 64 Q8_0 tile), so occupancy is
   not what the 71-GPR count suggested (5.5 per core). Split-K with 4-8 waves of short threadgroups keeps cores evenly
   busy through dynamic scheduling, and its partial traffic costs less than one static wave's imbalance.
+- 12-21 02:32: per-shape split-K slice counts, measured (S 1-12, uneven slices allowed): -1..-10 % on 6 shapes.
+  A whole-wave model (240 resident threadgroups) picked the right S only half the time; measuring each shape in
+  randomized interleaved rounds was cheap (4 s per shape) and stable to 0.3 %. The first sweep's "current" arm read
+  3 % slow by position alone (a control shape exposed it): always randomize arm order. One entry was left out
+  because the model test's long case flipped a decode argmax with it; on this 512-expert sigmoid router any change in
+  f32 summation order re-rolls routing, so a kernel-order change can trip the argmax gate without being wrong (each
+  entry alone passed). Flagged for the user rather than loosening the gate.

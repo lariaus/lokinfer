@@ -3182,3 +3182,14 @@ Night (phone back, autonomous):
   research: Stream-K, PPoPP 2023; CUTLASS / Composable Kernel fixup). Correct (all Q8 tests + direct check), but slower
   everywhere: best G 240 (= 8 threadgroups per core: G 300 / 360 spill) 596 vs split-K S6 574 us at 512 x 1536; G 150
   725. Reverted. Split-K's many short threadgroups balance dynamically across cores; one static wave does not.
+- 02:13-02:17 MN5.13 decode GEMV shape sweep (4x4 / 4x2 / 8x1 on the T 1 small-N cells): 4x4 best or tied, no lever.
+- 02:17-02:32 MN5.13 per-shape split-K slices: f16.q80_sk_s "MxNxK:S,..." (k-major split kernel; uneven K slices of
+  any multiple of 32: kc < 0 = -S slices of k_iters total steps). A wave model (S minimizing whole waves of 240
+  resident threadgroups x (steps / S + c)) won on 2 shapes and lost on 2: measured instead (S 1-12 per shape, then 4
+  randomized rounds of current vs best, control shape equal). Kept: dsa_k|v|idx_k 512 S3 (270 -> 244 us), latent_up
+  no split (311 -> 301, 587 -> 564), dsa_o|shexp_down 512 S3 (1513 -> 1461), idx_qb 1024 S5 (403 -> 394), latent_down
+  512 S5 (301 -> 298). Dropped dsa_k|v|idx_k 1024 S4 (-3.3 %): with it the model test's long case flipped one decode
+  argmax at an f64 gap of 0.56 (> NEAR_TIE 0.3); each entry alone passed; baseline reorderings (smax 4 / 5 / 8, target
+  768) all pass (RMS 0.06-0.08). Tests: q80 + MN5 kernels 1437 passed, model test 3 passed. L1 vs llama.cpp:
+  dsa_k|v|idx_k 0.50 / 0.73, latent_up 0.74 / 0.67, idx_qb 0.84 / 0.82, latent_down 0.87 / 0.88; vs MLX latent_up
+  0.97 / 0.95, idx_qb 0.91 / 1.02, latent_down 1.03 / 1.00 (MLX's side moved 3-10 % between runs).

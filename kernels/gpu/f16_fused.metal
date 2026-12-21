@@ -7052,9 +7052,14 @@ using LkQ80PtGk = lkm::Gemm<half, float, 64, 64, 32, 2, 2, false, true, float>;
   using MMA = lkm::BlockMMA<half, float, 64, 64, 32, 2, 2, false, false, LkQ80PtGk::lda_tgp, 72, float>;
   threadgroup half As[LkQ80PtGk::tgp_mem_size_a];
   threadgroup half Bt[32 * 72];
-  const int c_row = tid.y * 64, c_col = tid.x * 64, k0 = int(tid.z) * p->kc;
+  const int c_row = tid.y * 64, c_col = tid.x * 64;
+  int k0 = int(tid.z) * p->kc, iters = p->k_iters;
+  if (p->kc < 0) {  // uneven slices (f16.q80_sk_s): -kc slices of k_iters K steps in total
+    const int S = -p->kc, b = int(tid.z) * p->k_iters / S;
+    k0 = b * 32, iters = (int(tid.z) + 1) * p->k_iters / S - b;
+  }
   thread MMA acc(sgi, lane);
-  lk_q80_pt_loop(A + size_t(c_row) * p->lda, p->lda, q, sc, bi, c_col, p->K, k0, p->k_iters, As, Bt, acc, sgi, lane);
+  lk_q80_pt_loop(A + size_t(c_row) * p->lda, p->lda, q, sc, bi, c_col, p->K, k0, iters, As, Bt, acc, sgi, lane);
   threadgroup_barrier(mem_flags::mem_none);
   acc.store_result_safe(D + size_t(tid.z) * size_t(p->M) * p->N + size_t(c_row) * p->N + c_col, p->N, short2(64, 64));
 }

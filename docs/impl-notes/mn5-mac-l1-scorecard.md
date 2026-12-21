@@ -29,6 +29,9 @@ Gate (user 12-20): every cell <= 0.90 against the fastest reference before Level
   ~9.3 TFLOPS on every shape, the small ones included.
 - Tried and lost on these cells (12-21): dequant hoisted out of the loop (1.03-1.17x), stream-K (3-4 % slower than
   split-K), 32 values per thread on emb, see the diary.
+Update 02:32 (per-shape K slices, f16.q80_sk_s; rows appended to both jsonl records): dsa_k|v|idx_k 512 0.504 vs
+llama.cpp / 0.468 vs MLX, latent_up 0.737 / 0.674 vs llama.cpp and 0.970 / 0.946 vs MLX, dsa_o|shexp_down 512 0.790,
+idx_qb 0.841 / 0.819 (MLX 0.913 / 1.020), latent_down 0.874 / 0.881 (MLX 1.034 / 1.000).
 Changes since 12-20 23:47: [beta | alpha] packed into one N 96 projection (cell gdp_beta|alpha), DSA [k | v | indexer
 k] packed into one N 640 projection + one fused cache write (cell dsa_k|v|idx_k; kv_write now the fused write), Q8_0
 split-K k-major staging (f16.q80_sk_pf 2), prefetch + k-major unsplit 64x64 tiles (f16.q80_pt), decode GEMV shapes

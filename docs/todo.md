@@ -341,6 +341,13 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       (perf/l1/mn5-mac-l1-mlx.jsonl) running. Next lever (arXiv 2612.03052): dequant hoisted out of the MMA loop
       (Q8_0 -> f16 scratch once per call + dense GEMM; 1.04-1.12x over MLX qmm in the paper) -> probing our dense f16
       GEMM vs our Q8_0 GEMM at the MN5 shapes.
+      02:05: hoisted dequant lost (1.03-1.17x: our dense f16 GEMM is only 0-9 % faster than our Q8_0 loop); the GPU
+      has 30 cores (~10.7 TFLOPS): big Q8_0 cells at 86-88 % of peak, MLX ~78 %. 02:12: stream-K lost (3-4 % slower
+      than split-K at its best G = 240 = 8 resident tiles per core). 02:32: per-shape K slices f16.q80_sk_s (uneven
+      slices; measured, randomized rounds): -1..-10 % on 6 shapes (dsa_k|v|idx_k 512 0.50 vs llama.cpp, latent_up
+      0.74 / 0.67). vs MLX still > 0.90: latent_down 1.03 / 1.00, idx_qb 0.91 / 1.02, gdp_gate 1.00 / 0.96, latent_up
+      0.97 / 0.95, dsa_q 0.93 / 0.92, dense_up 512, gdp_qkv 512, gdp_out 1024 ~0.91. For the user: the model test's
+      long case flips one argmax (gap 0.56 > NEAR_TIE 0.3) under a harmless reorder (kvi 1024 S4 left out for it).
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.

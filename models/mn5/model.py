@@ -218,9 +218,17 @@ class ExpertCache:
 # load per B fragment pair; vs MLX, every split-K cell at 512 / 1024 equal or better: latent_down 1.053 -> 1.036,
 # gdp_gate 1.016 -> 0.997, latent_up 1.016 -> 1.000, idx_qb 1024 1.061 -> 1.033). f16.q80_pt 1 (12-21): the same
 # loop for aligned unsplit 64 x 64 tiles (gdp_qkv 512 5959 -> 5771 us, dense_up 512 4374 -> 4238, dsa_q 1024 -3.2 %).
+# f16.q80_sk_s (12-21): measured K slices per shape (S 1-12 swept, uneven slices allowed, then 4 randomized rounds of
+# current vs best; kept >= 1 % wins): dsa_k|v|idx_k 512 S3 270 -> 244 us, 1024 S4 498 -> 482; latent_up no split
+# 311 -> 301 / 587 -> 564; dsa_o|shexp_down 512 S3 1513 -> 1461; idx_qb 1024 S5 403 -> 394; latent_down 512 S5
+# 301 -> 298. The 30-core GPU holds 8 of these 128-thread tiles per core; the wave count alone did not predict S.
+# 1024x640x3072:4 (dsa_k|v|idx_k 1024, -3.3 %) is left out: with it the model test's long case flips one decode
+# argmax at an f64 gap of 0.56 (> NEAR_TIE 0.3); each entry alone passes, and baseline reorderings (slice caps 4 / 5
+# / 8, split target 768) pass with RMS 0.06-0.08: the order of the f32 sums re-rolls the 512-expert routing.
+MN5_SK_S = "512x640x3072:3,512x3072x768:1,1024x3072x768:1,512x3072x4096:3,1024x512x3072:5,512x768x3072:5"
 MN5_OPTIONS = {"gpu.early_commit": 0, "f16.q8_tile_small": "64x32@512", "f16.q8_splitk": 1024,
                "f16.q8_splitk_small_n": 128, "f16.q80_sk_pf": 2, "f16.q8_splitk_smax": 6, "f16.q80_pt": 1,
-               "f16.q80_gemv": "8x1s", "f16.q8_gemv_small": "4x4:8192"}
+               "f16.q80_gemv": "8x1s", "f16.q8_gemv_small": "4x4:8192", "f16.q80_sk_s": MN5_SK_S}
 
 class Mn5:
     def __init__(self, cache_gb: float | None = None, capacity: int = 4096, options: dict | None = None,

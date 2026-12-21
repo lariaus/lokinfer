@@ -160,7 +160,7 @@
     },
     {
      "status": "doing",
-     "title": "MN5.13 L1: vs llama.cpp 76 / 76 won, 74 <= 0.90 (lm_head 1 = DRAM ceiling); vs MLX ~10 Q8 prefill cells 0.91-1.04 (MLX record running; next: dequant hoisted out of the MMA loop)",
+     "title": "MN5.13 L1: vs llama.cpp 76 / 76 won, 74 <= 0.90 (lm_head 1 = DRAM ceiling); vs MLX 22 / 36 <= 0.90 (Q8 prefill GEMMs 0.91-1.03 at 86-88 % of peak); per-shape split-K -1..-10 %",
      "eta_hours": 6
     },
     {

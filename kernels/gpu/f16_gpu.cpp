@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <sstream>
 #include <map>
 #include <cmath>
 #include <cstdlib>
@@ -2446,6 +2447,9 @@ struct Q8Psos {
   MTL::ComputePipelineState* sk[2] = {};  // [32x32, 64x64]
   MTL::ComputePipelineState* skp = nullptr;  // f16.q80_sk_pf: Q8_0 64x64 full tiles with a register prefetch
   MTL::ComputePipelineState* pt = nullptr;  // f16.q80_pt: Q8_0 aligned 64x64 direct tiles, prefetch + k-major staging
+  // f16.q80_sk_s "MxNxK:S,..." (2026-12-21): measured slice counts for exact aligned Q8_0 split-K shapes on the
+  // k-major kernel (skpt); K slices of any multiple of 32 (uneven when S * 64 does not divide K)
+  std::vector<std::array<int, 4>> skShapeS;
   int skMaxS = 8;   // f16.q8_splitk_smax: most K slices (MLX qmm_splitk: up to 512 / tiles)
   int skSmallN = 0; // f16.q8_splitk_small_n: N <= this splits on 32x32 tiles even at big-tile rows
   int skMinK = 0;    // f16.q8_splitk_min_k: only GEMMs with K >= this split K (2026-12-19, Gemma 4 26B global o)
@@ -2753,6 +2757,17 @@ Status prepareQBits(PrepareCtx& pc, void** state, int bits) {
       if (const std::string pf = kernelSetting(pc, "f16.q80_sk_pf", "0"); st.isOk() && q80 && !hd && (pf == "1" || pf == "2")) {
         const char* fn = pf == "2" ? "lk_q80_gemm_skpt_64x64" : "lk_q80_gemm_skp_64x64";
         if (!(s->skp = pc.gpu->pipeline(fn))) st = Status::error(std::string("missing ") + fn);
+        if (pf == "2") {
+          std::stringstream ss(kernelSetting(pc, "f16.q80_sk_s", ""));
+          for (std::string e; std::getline(ss, e, ',');) {
+            std::array<int, 4> r{};
+            if (std::sscanf(e.c_str(), "%dx%dx%d:%d", &r[0], &r[1], &r[2], &r[3]) != 4 || r[3] < 1) {
+              st = Status::error("f16.q80_sk_s: expected MxNxK:S, got " + e);
+              break;
+            }
+            s->skShapeS.push_back(r);
+          }
+        }
       }
     }
     if (st.isOk() && q80 && !hd && kernelSetting(pc, "f16.q80_pt", "0") == "1" &&
@@ -2876,6 +2891,10 @@ int q8SkSlices(const Q8Psos& s, int m, int n, int k) {
   const bool big = m >= s.bigMin && n > s.skSmallN;
   const int bt = big ? 64 : 32, tm = (m + bt - 1) / bt, tn = (n + bt - 1) / bt;
   if (tm * tn >= s.skTarget || (s.skMaxTiles > 0 && tm * tn > s.skMaxTiles)) return 0;
+  if (big && s.skp && m % 64 == 0 && n % 64 == 0 && k % 32 == 0)
+    for (const auto& r : s.skShapeS)
+      if (r[0] == m && r[1] == n && r[2] == k)
+        return r[3] <= k / 32 && size_t(r[3]) * m * n * 4 <= kSkBytes ? r[3] : 0;
   int S = std::min(s.skMaxS, (s.skTarget + tm * tn - 1) / (tm * tn));
   while (S > 1 && (k % (S * 64) || size_t(S) * m * n * 4 > kSkBytes)) --S;
   return S;
@@ -2890,6 +2909,7 @@ bool encodeGemmQ8Sk(GpuContext& g, const Q8Psos& s, const BufRef& x, const BufRe
   struct {
     int M, N, K, lda, ldb, tiles_n, tiles_m, k_iters, kc, shift_m;
   } p{m, n, k, k, k, tn, tm, k / S / 32, k / S, 0};
+  if (k % (S * 64)) p.k_iters = k / 32, p.kc = -S;  // uneven slices (f16.q80_sk_s; skpt only)
   g.beginDispatch();
   g.bind(0, static_cast<MTL::Buffer*>(x.mtlBuffer), x.offset);
   g.bind(1, static_cast<MTL::Buffer*>(q.mtlBuffer), q.offset);
