@@ -3367,3 +3367,4 @@ Night (phone back, autonomous):
   32 / 32, all legal); fault injection: stale-token loop fails O1 at step 2; pos + 64 passes O1 but fails the
   teacher-forced RMS gates (measured median 0.125 / max 1.62 vs 0.017 / 0.21); pos + 1 is within f16 noise on this
   hybrid model (median 0.010) -> recorded in docs/correctness-testing.md. MN5.18 DONE.
+- 06:54-06:58 MN5.13 gate: lever review for gdp_out / latent_up (fusion options and double buffering out, see todo); research agent launched.

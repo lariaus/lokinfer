@@ -382,6 +382,10 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       05:45: research: simdgroup MMA ceiling ~80 % of paper peak (metal-benchmarks); MLX is at 77-78 % on latent_down
       512 / 1024 and idx_qb 1024, so <= 0.90 vs MLX there is out of reach on this GPU. 05:50: idx_qb 512 in 9 K slices
       -> 0.900 vs MLX (was 0.913).
+      06:58: back on the gate after MN5.16-18. Re-checked levers for gdp_out / latent_up (closest: need 80-84 % of
+      peak, ours 77-78 %): norm fusion into the A-load (48 N tiles re-read o: ~150 MB) and double-buffered tiles
+      (lost 11 % on the f16 GEMM, 12-07) are out; gated_norm / gdp_rec have no MLX reference (fusion = L2 gain only).
+      Online research pass on Apple simdgroup-MMA GEMM efficiency (MLX qmm / steel, llama.cpp mul_mm PRs, MFA) running.
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.
