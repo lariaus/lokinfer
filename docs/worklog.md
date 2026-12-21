@@ -3323,3 +3323,6 @@ Night (phone back, autonomous):
 - 05:52-05:54 new tool bench/external/ab_arms_rounds.py: ab_gpu_time arms over R rounds, arm order rotated, median
   paired ratio per arm. Tested on idx_qb 512 (2 rounds): 9 slices 0.899 vs the old default 0.913 (confirms 05:50).
   Re-running the latent_down 1024 / dsa 512 slice sweeps with it (4 rounds each).
+- 05:54-05:57 rotated-round sweeps (ab_arms_rounds.py, 4 rounds): dsa_q|k|v|idx_k 512 current 0.924 / S2 0.923 /
+  S3 0.920 (ours 1679 / 1679 / 1710 us: tie); latent_down 1024 current 0.960 / S3 0.970 / S4 1.002 / S6 0.970 (ours
+  590 / 589 / 598 / 589 us). No change; both shapes sit at the MMA ceiling (see 05:45).
