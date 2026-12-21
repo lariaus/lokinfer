@@ -3279,3 +3279,5 @@ Night (phone back, autonomous):
 - 04:11-04:13 MN5_SK_S: dropped 512x640x3072:3 (the N 640 projection is inside the packed DSA GEMM now). The
   open question "recalibrate the model test's long-case tolerance" (it blocked 1024x640x3072:4) is moot: that shape
   no longer runs. Model test 3/3.
+- 04:16-04:27 full kernel test directory after tonight's shared-kernel changes (Qwen3.8 conv params, Q8 GEMV has_res bit,
+  encodeGemmQ8 act / return): 17897 passed, 5299 skipped, 0 failed (9 min, -n 6).
