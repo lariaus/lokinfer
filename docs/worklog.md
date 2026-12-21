@@ -3152,13 +3152,33 @@ Night (phone back, autonomous):
   alpha at column 72; test: bit-identical). L1 cell gdp_beta|alpha (vs the reference's two GEMMs): MLX 0.82 / 0.66 /
   0.66, llama.cpp 0.40 / 0.28 / 0.33. Model test passed. A lone T 1 run read 1.10 (8.6 us, cold clock); with its
   neighbours 0.40 twice.
-- 01:35-01:56 MN5.13 the skpt loop factored (lk_q80_pt_loop) + its direct twin lk_q80_gemm_pt_64x64 (aligned plain
+- 01:17-01:23 MN5.13 the skpt loop factored (lk_q80_pt_loop) + its direct twin lk_q80_gemm_pt_64x64 (aligned plain
   64 x 64 tiles, half out + residual; option f16.q80_pt, MN5 default). 71 GPRs (704 threads) vs the aligned steel
   kernel's 64 (832), still -3.1..-3.2 % on gdp_qkv 512, dense_up 512, dsa_q 1024. Tests: q80 1310 passed, MN5 63,
   model test 3 passed.
-- 02:00-02:32 MN5.13 DSA packed [k | v | indexer k] projection (dsa_kvi, N 640; research: vLLM DeepSeek-V3.2 fuses
+- 01:23-01:37 MN5.13 DSA packed [k | v | indexer k] projection (dsa_kvi, N 640; research: vLLM DeepSeek-V3.2 fuses
   the indexer wk with its sibling projection, q_a with kv_a) + fused cache write lk_mn5_kvi_write (one 128-thread
   threadgroup per token; the norm keeps lk_mn5_layernorm's reduction order). Tests: 4 kvi cases (k / v bit-identical,
   indexer k <= 2^-10), model test passed. L1: dsa_k|v|idx_k 0.32 / 0.56 / 0.73 vs llama.cpp, kv_write 0.16 / 0.09 /
   0.09; vs MLX 0.81 / 0.91 (first run) or 0.52 / 0.49 (two later runs: MLX's side moved 333 -> 520 us). Slice caps on
   this cell: smax 3 at 512 (269 -> 244 us), smax 4 at 1024 (497 -> 481), repeatable to 0.1 % -> sweep.
+- 01:40-01:52 MN5.13 full L1 record vs llama.cpp (all 76 cells): 76 / 76 won, 74 <= 0.90; above: lm_head 1 0.951
+  (DRAM ceiling), emb 1024 0.901.
+- 01:52-01:58 MN5.13 emb: 32 values per thread (two 16-byte weight loads) vs 16: lost (1024 rows 0.834 -> 1.21;
+  512 0.71 -> 1.02, 3 alternating rounds), reverted. emb 1024 with its neighbours in one process reads 0.83, so the
+  0.901 of the full record was noise.
+- 01:58-02:02 MN5.13 bench/models/mn5_l1_mlx.py (every Q8_0 projection cell vs MLX quantized_matmul through
+  ab_gpu_time, jsonl record) + its first full record running. Research for the Q8_0 prefill cells at parity with
+  MLX: arXiv 2612.03052 (Strassen-Winograd on M1-M4 GPUs): hoisting the weight dequant out of the MMA loop (once
+  per call into f16 scratch, then a dense GEMM) is 1.04-1.12x over MLX's quantized matmul in prefill; one SW level
+  adds up to 8/7 above H(M, K, N) ~ 1.4-1.75 x 26 b R (~1.6-2.0 K on this Mac): marginal at our 512 / 1024 rows.
+  Probe queued: our dense f16 GEMM vs our Q8_0 GEMM at the MN5 shapes.
+- 02:02-02:05 MN5.13 probe: our dense f16 GEMM vs our Q8_0 GEMM at the MN5 shapes: f16 is 0-9 % faster only at K
+  768 / 1536 and equal elsewhere (both 8.0-9.5 TFLOPS); hoisted dequant (Q8_0 -> f16 per call + dense GEMM): 1.03-1.17x
+  slower on every shape (the dequant pass is 5-10 % of the GEMM). Rejected without code. The GPU here has 30 cores
+  (peak ~10.7 TFLOPS f16 MMA, not the 38-core 13.6): the big cells run at 86-88 % of peak, MLX at ~78 %.
+- 02:05-02:12 MN5.13 split-K slice sweep (S 1-16) + stream-K (lk_q80_gemm_stk_64x64: G persistent threadgroups, even
+  share of (tile, K step) units, whole tiles written direct, straddling pieces as float partials + a fixup dispatch;
+  research: Stream-K, PPoPP 2023; CUTLASS / Composable Kernel fixup). Correct (all Q8 tests + direct check), but slower
+  everywhere: best G 240 (= 8 threadgroups per core: G 300 / 360 spill) 596 vs split-K S6 574 us at 512 x 1536; G 150
+  725. Reverted. Split-K's many short threadgroups balance dynamically across cores; one static wave does not.

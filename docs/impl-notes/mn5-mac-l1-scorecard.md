@@ -9,9 +9,111 @@ graph with a barrier before every dispatch (gpu.barrier_all = 1, the same serial
 GPU time of the command buffer per call, median of 9 runs after a warm-up. A cell = one lokinfer kernel against every
 llama.cpp op doing the same work (its unfused elementwise ops, concats and state copies included). T = 1 (decode),
 512, 1024 (ours prefills 1024-row chunks); attention and indexer at the export's 4096-cell context (ours: position
-4095, top-2048 keys). Ratio = ours / llama.cpp GPU time (< 1 = lokinfer faster). MLX op references: open.
+4095, top-2048 keys). Ratio = ours / llama.cpp GPU time (< 1 = lokinfer faster).
+MLX (12-21): every Q8_0 projection cell against MLX quantized_matmul (8-bit, group 32) over the same shapes,
+bench/models/mn5_l1_mlx.py through bench/external/ab_gpu_time.py (MODEL=mn5, CHAIN 16 dependent links, MLX in its own
+interleaved arm, GPU time per call; packed cells run MLX as the separate projections): perf/l1/mn5-mac-l1-mlx.jsonl.
+The experts cell's MLX reference is gather_qmm mxfp4 (ab_gpu_time CASE experts).
 
-## Scorecard (23:24, experts re-measured 23:47): 82 / 82 won, 81 / 82 at <= 0.90 (the gate)
+## Scorecard (12-21 01:52; MLX column 02:02): 76 / 76 won vs llama.cpp, 74 / 76 <= 0.90; vs MLX 22 / 36 <= 0.90
+
+Gate (user 12-20): every cell <= 0.90 against the fastest reference before Level 2. NOT met.
+- vs llama.cpp, above 0.90: lm_head 1 (0.951: 855 MB at ~400 GB/s, the DRAM ceiling; the reference runs at 384 GB/s)
+  and emb 1024 (0.901 here; 0.83 with its neighbours in one process: noise).
+- vs MLX, above 0.90: the Q8_0 prefill GEMMs: latent_down 0.99 / 1.01, gdp_gate 1.00 / 0.96, idx_qb 0.92 / 1.04,
+  dsa_q|shexp_up 0.93 / 0.92, dense_up 512 0.91, gdp_qkv 512 0.91, gdp_out 1024 0.91, dsa_k|v|idx_k 1024 0.91.
+  At T 1 MLX's side moves between runs (gdp_out 28.6 -> 39 us; latent_up 20.9 -> 26.3): gdp_out 1 0.69-0.98,
+  latent_up 1 0.88-1.04.
+- Ceiling: this M2 Max has 30 GPU cores (~10.7 TFLOPS f16 MMA). Our big Q8_0 cells run at 9.2-9.5 TFLOPS (86-88 %),
+  MLX's at ~8.4 (78 %); the split-K cells (latent_down, gdp_gate, idx_qb) at 8.0-8.4. 0.90 vs MLX on every cell needs
+  ~9.3 TFLOPS on every shape, the small ones included.
+- Tried and lost on these cells (12-21): dequant hoisted out of the loop (1.03-1.17x), stream-K (3-4 % slower than
+  split-K), 32 values per thread on emb, see the diary.
+Changes since 12-20 23:47: [beta | alpha] packed into one N 96 projection (cell gdp_beta|alpha), DSA [k | v | indexer
+k] packed into one N 640 projection + one fused cache write (cell dsa_k|v|idx_k; kv_write now the fused write), Q8_0
+split-K k-major staging (f16.q80_sk_pf 2), prefetch + k-major unsplit 64x64 tiles (f16.q80_pt), decode GEMV shapes
+(f16.q80_gemv 8x1s, f16.q8_gemv_small 4x4:8192).
+
+| cell | T | ours us | llama.cpp us | ours / llama.cpp | MLX us | ours / MLX |
+|---|---|---|---|---|---|---|
+| gdp_qkv | 1 | 119.1 | 157.6 | 0.755 | 162.3 | 0.869 |
+| gdp_qkv | 512 | 5771.8 | 7770.9 | 0.743 | 6341.3 | 0.910 |
+| gdp_qkv | 1024 | 11485.8 | 15829.3 | 0.726 | 14333.1 | 0.848 |
+| gdp_beta\|alpha | 1 | 3.1 | 7.9 | 0.398 | 2.8 | 0.857 |
+| gdp_beta\|alpha | 512 | 60.3 | 215.0 | 0.281 | 89.6 | 0.730 |
+| gdp_beta\|alpha | 1024 | 102.2 | 311.4 | 0.328 | 155.1 | 0.652 |
+| gdp_gate | 1 | 7.8 | 15.6 | 0.499 | 20.8 | 0.803 |
+| gdp_gate | 512 | 572.5 | 655.2 | 0.874 | 574.9 | 0.997 |
+| gdp_gate | 1024 | 1106.5 | 1334.3 | 0.829 | 1149.6 | 0.962 |
+| gdp_out | 1 | 8.3 | 19.9 | 0.414 | 28.6 | 0.976 |
+| gdp_out | 512 | 573.1 | 692.0 | 0.828 | 668.8 | 0.857 |
+| gdp_out | 1024 | 1113.6 | 1395.3 | 0.798 | 1224.8 | 0.908 |
+| dsa_q\|shexp_up | 1 | 17.5 | 39.3 | 0.446 | 52.6 | 0.821 |
+| dsa_q\|shexp_up | 512 | 1473.0 | 1882.5 | 0.782 | 1579.0 | 0.930 |
+| dsa_q\|shexp_up | 1024 | 2870.4 | 3746.0 | 0.766 | 3106.5 | 0.923 |
+| dsa_o\|shexp_down | 1 | 18.1 | 33.3 | 0.542 | 80.5 | 0.494 |
+| dsa_o\|shexp_down | 512 | 1512.3 | 1847.9 | 0.818 | 2711.2 | 0.557 |
+| dsa_o\|shexp_down | 1024 | 2883.9 | 3697.6 | 0.780 | 6868.5 | 0.468 |
+| latent_down | 1 | 5.0 | 9.3 | 0.538 | 11.9 | 0.899 |
+| latent_down | 512 | 299.5 | 337.9 | 0.886 | 304.0 | 0.986 |
+| latent_down | 1024 | 572.1 | 650.3 | 0.880 | 566.7 | 1.012 |
+| latent_up | 1 | 6.8 | 17.8 | 0.381 | 20.9 | 1.043 |
+| latent_up | 512 | 312.5 | 412.5 | 0.758 | 347.1 | 0.891 |
+| latent_up | 1024 | 590.6 | 848.0 | 0.696 | 648.3 | 0.899 |
+| idx_qb | 1 | 4.3 | 7.8 | 0.552 | 9.7 | 0.660 |
+| idx_qb | 512 | 212.9 | 254.0 | 0.838 | 233.2 | 0.918 |
+| idx_qb | 1024 | 399.6 | 479.2 | 0.834 | 386.9 | 1.036 |
+| dsa_k\|v\|idx_k | 1 | 4.7 | 14.7 | 0.318 | 11.1 | 0.757 |
+| dsa_k\|v\|idx_k | 512 | 265.8 | 481.7 | 0.552 | 324.1 | 0.831 |
+| dsa_k\|v\|idx_k | 1024 | 498.0 | 686.6 | 0.725 | 544.6 | 0.912 |
+| dense_up | 1 | 85.7 | 135.7 | 0.631 | 120.3 | 0.858 |
+| dense_up | 512 | 4240.2 | 5605.4 | 0.756 | 4638.2 | 0.914 |
+| dense_up | 1024 | 8351.2 | 11348.5 | 0.736 | 10853.7 | 0.843 |
+| dense_down | 1 | 65.1 | 131.8 | 0.494 | 220.5 | 0.481 |
+| dense_down | 512 | 4291.9 | 5724.4 | 0.750 | 9538.8 | 0.467 |
+| dense_down | 1024 | 8509.6 | 11911.5 | 0.714 | 23045.3 | 0.449 |
+| lm_head | 1 | 2115.2 | 2223.6 | 0.951 | - | - |
+| emb | 1 | 5.7 | 9.1 | 0.621 | - | - |
+| emb | 512 | 17.3 | 24.1 | 0.717 | - | - |
+| emb | 1024 | 32.7 | 36.3 | 0.901 | - | - |
+| router | 1 | 35.4 | 48.7 | 0.727 | - | - |
+| router | 512 | 352.3 | 419.6 | 0.840 | - | - |
+| router | 1024 | 667.5 | 753.1 | 0.886 | - | - |
+| experts | 1 | 153.6 | 277.3 | 0.554 | - | - |
+| experts | 512 | 9844.7 | 14038.5 | 0.701 | - | - |
+| experts | 1024 | 17004.0 | 27798.3 | 0.612 | - | - |
+| relu2_4096 | 1 | 1.6 | 12.0 | 0.135 | - | - |
+| relu2_4096 | 512 | 20.3 | 128.4 | 0.158 | - | - |
+| relu2_4096 | 1024 | 41.1 | 242.6 | 0.169 | - | - |
+| relu2_12288 | 1 | 1.9 | 12.4 | 0.155 | - | - |
+| relu2_12288 | 512 | 61.0 | 390.6 | 0.156 | - | - |
+| relu2_12288 | 1024 | 120.4 | 1178.6 | 0.102 | - | - |
+| gdp_conv | 1 | 2.8 | 56.6 | 0.050 | - | - |
+| gdp_conv | 512 | 329.7 | 886.9 | 0.372 | - | - |
+| gdp_conv | 1024 | 730.8 | 1908.0 | 0.383 | - | - |
+| gdp_rec | 1 | 8.0 | 96.2 | 0.083 | - | - |
+| gdp_rec | 512 | 1242.4 | 4051.2 | 0.307 | - | - |
+| gdp_rec | 1024 | 2478.1 | 8287.8 | 0.299 | - | - |
+| gated_norm | 1 | 1.9 | 8.8 | 0.216 | - | - |
+| gated_norm | 512 | 7.7 | 70.1 | 0.110 | - | - |
+| gated_norm | 1024 | 18.4 | 113.6 | 0.162 | - | - |
+| hc_read | 1 | 6.1 | 8.6 | 0.715 | - | - |
+| hc_read | 512 | 45.0 | 130.8 | 0.344 | - | - |
+| hc_read | 1024 | 125.7 | 249.9 | 0.503 | - | - |
+| hc_write | 1 | 2.3 | 16.0 | 0.144 | - | - |
+| hc_write | 512 | 66.0 | 4173.1 | 0.016 | - | - |
+| hc_write | 1024 | 218.8 | 8375.5 | 0.026 | - | - |
+| dsa_attn | 1 | 50.9 | 62.5 | 0.815 | - | - |
+| dsa_attn | 512 | 5220.5 | 7552.3 | 0.691 | - | - |
+| dsa_attn | 1024 | 10114.2 | 15474.6 | 0.654 | - | - |
+| indexer | 1 | 26.4 | 31.4 | 0.841 | - | - |
+| indexer | 512 | 750.6 | 1344.9 | 0.558 | - | - |
+| indexer | 1024 | 1473.4 | 2677.6 | 0.550 | - | - |
+| kv_write | 1 | 2.2 | 14.1 | 0.159 | - | - |
+| kv_write | 512 | 4.0 | 44.2 | 0.091 | - | - |
+| kv_write | 1024 | 6.2 | 71.7 | 0.086 | - | - |
+
+## Previous: Scorecard (12-20 23:24, experts re-measured 23:47): 82 / 82 won, 81 / 82 at <= 0.90 (the gate)
 
 Gate (user 12-20): every cell <= 0.90 before Level 2. Above it: lm_head 1 (0.955): it reads its 855 MB at ~400 GB/s,
 the M2 Max DRAM ceiling (0.90 would need ~427 GB/s); the reference runs at 384 GB/s.

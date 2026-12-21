@@ -1373,3 +1373,15 @@ threadgroup).
 - Fragment-pair layout: an 8x8 MMA fragment holds two adjacent elements per lane. Stage each operand so that pair is
   contiguous in threadgroup memory (one 32-bit load); a [N][K] weight tile read as the k x n operand splits every pair
   into two 16-bit loads (48 vs 32 loads per 64 MMAs here; the transposed staging bought 1-2 %).
+- Know the exact GPU before any ceiling argument: core count from `system_profiler SPDisplaysDataType` (an M2 Max
+  can have 30 or 38 cores: 10.7 vs 13.6 TFLOPS f16). A roofline built on the wrong core count calls an 88 %-of-peak
+  kernel "77 %".
+- Measure occupancy, do not derive it: launch a persistent grid of G threadgroups that each take 1/G of the work and
+  sweep G; time jumps once G passes the resident count (cores x threadgroups per core). Register counts alone
+  mispredicted it here (8 resident 128-thread threadgroups per core, not 5).
+- Before hoisting a quantized weight's dequant out of the GEMM loop, time your own dense f16 GEMM at the same shapes:
+  the hoist only pays when dense runs clearly faster than the quantized loop plus a full dequant pass (5-10 % of
+  the GEMM here).
+- Stream-K (one static wave of persistent threadgroups, balanced work units) is not automatically better than split-K
+  on Apple GPUs: with 4-8 waves of short split-K threadgroups the hardware scheduler already balances the cores, and
+  stream-K lost by 3-4 % at its best G.

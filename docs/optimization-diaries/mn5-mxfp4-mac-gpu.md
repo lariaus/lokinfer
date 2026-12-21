@@ -296,10 +296,19 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
   packed N = 96 projection (rows [beta | alpha], vLLM's in_proj_ba) and the recurrence's prepass reads it with a row
   stride: 69 us vs MLX's two 104 us at 512 rows. Fusing work the references split is the cheaper lever for
   latency-bound small GEMMs than any tile setting (slice caps 3-12 and split targets moved nothing).
-- 12-21 01:55: the k-major + prefetch loop also wins on the unsplit 64 x 64 path (-3 %) although it costs the
+- 12-21 01:23: the k-major + prefetch loop also wins on the unsplit 64 x 64 path (-3 %) although it costs the
   aligned kernel's occupancy class (71 vs 64 GPRs: 704 vs 832 threads per core): hiding the next step's device
   loads is worth more than 128 threads per core here.
-- 12-21 02:30: the same packing for the DSA layers: k, v and the indexer k all project the attention input, and
+- 12-21 01:37: the same packing for the DSA layers: k, v and the indexer k all project the attention input, and
   each only feeds a cache; one N = 640 projection + one fused write kernel (copy k, v; LayerNorm the indexer k with
   the old kernel's reduction order) replace 3 GEMMs + kv_write + layernorm + rows_write. The fused write is 0.09 of
   the reference's 3 SET_ROWS + NORM + MUL + ADD at 512 / 1024 tokens.
+- 12-21 02:05: the in-loop Q8_0 dequant is not the bottleneck: our own dense f16 GEMM runs within 0-9 % of the Q8_0
+  one at every MN5 shape, so hoisting the dequant out of the MMA loop (a separate dequant pass, then dense f16) loses
+  1.03-1.17x. The paper behind the idea (arXiv 2612.03052) measured it against MLX's quantized matmul, whose loop is
+  slower than ours. Also: this M2 Max has 30 GPU cores (~10.7 TFLOPS f16 peak), so the big Q8_0 cells already run at
+  86-88 % of peak.
+- 12-21 02:12: stream-K lost to split-K by 3-4 % at its best G. A G sweep doubles as an occupancy probe: time jumps
+  when G exceeds the resident threadgroups (240 = 8 per core for the 128-thread 64 x 64 Q8_0 tile), so occupancy is
+  not what the 71-GPR count suggested (5.5 per core). Split-K with 4-8 waves of short threadgroups keeps cores evenly
+  busy through dynamic scheduling, and its partial traffic costs less than one static wave's imbalance.
