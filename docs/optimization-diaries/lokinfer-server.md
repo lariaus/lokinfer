@@ -82,3 +82,20 @@ coding agent sees no server overhead. Research and design: docs/impl-notes/lokin
   stop reasons toolUse x3 + stop, turns 2-4 report cacheRead > 0 (server log: cached 5262 / 5298, 5438 / 5508,
   5561 / 5623). The abort test SIGINTs pi mid-stream: the server records the cancel, 0-1 tokens after it, engine stop
   < 25 ms after the flag (one 20 ms mock token; measured by hand 5.8 ms). 5 repeated runs green.
+
+## 2026-12-21 · S2 perf targets (15:27-15:35)
+- Research first: IETF draft "LLM Benchmarking Methodology" (record every chunk's arrival, microsecond resolution) and
+  arXiv 2605.24217 (a saturated client inflates TPOT): stamps on the server at event production, a raw-socket C++
+  client that stamps at `recv()`.
+- First run: at a 10 ms token pace event -> read p50 124 / p99 260 us (148 / 326 in a longer run): over the p50 target.
+  A/B on the disconnect poll interval: 2 ms -> p50 148, 50 ms -> p50 77 us: the token-path thread's timed wake-ups
+  were the cost. Fix: one watcher thread checks every open request's socket and cancels + wakes the job; HTTP threads
+  wait untimed. After: 10 ms pace p50 47.7 / p99 107.1 us, 1 ms pace 38.6 / 91.8 us.
+- connect -> role looked like ~1 ms: `connect()` alone is 0.3-0.7 ms on this Mac (a bare Python listener measures the
+  same). Server share ~0.23-0.34 ms. 100 back-to-back runs: p50 0.43 / p99 0.96 ms; kept-alive request -> role (pi's
+  case) p50 97 / p99 200 us.
+- Found on the way: cpp-httplib closes a kept-alive connection after 100 requests by default (raised to 1e6).
+- Cancel: close -> flag p50 1.45 / max 2.49 ms, engine stop at the next 5 ms mock token, 0 tokens after the flag (30
+  runs). 0 ms delay: 0.2-0.3 us per token amortized (events batched when the client is behind).
+- All S2 exit criteria met; notes in docs/impl-notes/lokinfer-server-s2.md. Next (S3): cpp-httplib's own ~90-135 us
+  per request and the two-write header / role chunk.

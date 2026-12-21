@@ -42,7 +42,7 @@ const char* kUsage = R"(usage: lokinfer-server --mock [SCRIPT.json] [options]
   --threads N            HTTP worker threads (default 16)
   --max-queue N          queued + running requests before 503 (default 64)
   --reasoning-key KEY    delta / message field of the reasoning text: reasoning_content (default) or reasoning
-  --poll-ms MS           disconnect check interval while a stream waits (default 2)
+  --poll-ms MS           disconnect check interval for open requests (default 2)
   --mock-token-ms MS     override the script's per-token delay
   --mock-prefill-us US   override the script's per-prompt-token prefill delay
   --verbose              one log line per request on stderr
@@ -112,29 +112,88 @@ void sendError(httplib::Response& res, const ApiError& e) {
 thread_local std::mt19937_64 tRng{std::random_device{}() ^
                                   static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count())};
 
+void cancelJob(Job& job) {
+  if (job.cancel.load()) return;
+  job.cancelNs = text::nowNs();
+  job.cancel = true;
+  { std::lock_guard<std::mutex> lk(job.mu); }  // a waiter between its predicate check and its wait sees the flag
+  job.cv.notify_all();
+}
+
+// Disconnect detection for every open request in one thread: each poll interval (only while requests are open) it
+// asks each request's socket whether the client is gone, and cancels that job (waking its HTTP thread and, at the next
+// token or prefill chunk, the engine). HTTP threads wait on their job without a timeout: a timed wait per stream cost
+// the token path +70 us p50 at a 10 ms token pace (148 vs 77 us; docs/impl-notes/lokinfer-server-s2.md).
+class Watcher {
+ public:
+  explicit Watcher(std::chrono::microseconds poll) : poll_(poll), thread_([this] { loop(); }) {}
+  ~Watcher() {
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      stop_ = true;
+    }
+    cv_.notify_all();
+    thread_.join();
+  }
+  uint64_t add(std::shared_ptr<Job> job, std::function<bool()> closed) {
+    std::lock_guard<std::mutex> lk(mu_);
+    const uint64_t id = ++next_;
+    entries_.push_back({id, std::move(job), std::move(closed)});
+    cv_.notify_all();
+    return id;
+  }
+  void remove(uint64_t id) {
+    std::lock_guard<std::mutex> lk(mu_);  // also waits out a check in progress (loop holds mu_ while checking)
+    entries_.erase(std::remove_if(entries_.begin(), entries_.end(), [&](const Entry& e) { return e.id == id; }),
+                   entries_.end());
+  }
+
+ private:
+  struct Entry {
+    uint64_t id;
+    std::shared_ptr<Job> job;
+    std::function<bool()> closed;
+  };
+  void loop() {
+    std::unique_lock<std::mutex> lk(mu_);
+    while (!stop_) {
+      cv_.wait(lk, [&] { return stop_ || !entries_.empty(); });
+      if (stop_) break;
+      for (auto& e : entries_)  // under mu_: remove() cannot return while a request's closed() runs
+        if (!e.job->cancel.load() && !e.job->done && e.closed()) cancelJob(*e.job);
+      cv_.wait_for(lk, poll_, [&] { return stop_; });
+    }
+  }
+  std::chrono::microseconds poll_;
+  std::mutex mu_;
+  std::condition_variable cv_;
+  std::vector<Entry> entries_;
+  uint64_t next_ = 0;
+  bool stop_ = false;
+  std::thread thread_;
+};
+
+struct WatchScope {  // unregisters on every exit path
+  Watcher& w;
+  uint64_t id;
+  ~WatchScope() { w.remove(id); }
+};
+
 struct Server {
   Args args;
+  std::unique_ptr<Watcher> watcher;
   std::shared_ptr<Model> model;
   std::unique_ptr<ServeEngine> engine;
   std::string modelId;
   int64_t startTime = 0;
   std::atomic<uint64_t> requests{0};
 
-  // Takes the job's pending events (waiting up to the poll interval). Returns false when nothing came and the job is
-  // not done.
-  static bool take(Job& job, std::vector<Job::Out>& out, bool& done, std::chrono::microseconds wait) {
+  // Takes the job's pending events, waiting (untimed) until there are some, the job is done or it was cancelled.
+  static void take(Job& job, std::vector<Job::Out>& out, bool& done) {
     std::unique_lock<std::mutex> lk(job.mu);
-    if (job.events.empty() && !job.done) job.cv.wait_for(lk, wait, [&] { return !job.events.empty() || job.done; });
+    job.cv.wait(lk, [&] { return !job.events.empty() || job.done || job.cancel.load(); });
     out.swap(job.events);
     done = job.done;
-    return !out.empty() || done;
-  }
-
-  void cancel(Job& job) {
-    if (!job.cancel.load()) {
-      job.cancelNs = text::nowNs();
-      job.cancel = true;
-    }
   }
 
   void log(const Job& job, const char* kind) {
@@ -188,16 +247,15 @@ struct Server {
     rc.reasoningKey = args.reasoningKey;
     rc.usageNull = cr.includeUsage;
     const bool stamps = (*body)["lk_stamps"].kind == json::Value::Kind::Bool && (*body)["lk_stamps"].boolean;
-    const auto poll = std::chrono::microseconds(static_cast<int64_t>(args.pollMs * 1000));
 
     if (!cr.stream) {
+      WatchScope ws{*watcher, watcher->add(job, [&req] { return req.is_connection_closed(); })};
       std::vector<Job::Out> evs;
       MessageAccumulator acc;
-      std::vector<std::string> ids2;
       bool done = false;
       while (!done) {
-        if (!take(*job, evs, done, poll) && req.is_connection_closed()) {
-          cancel(*job);
+        take(*job, evs, done);
+        if (!done && job->cancel.load()) {  // the client left: wait for the engine to let go of the job
           std::unique_lock<std::mutex> lk(job->mu);
           job->cv.wait(lk, [&] { return job->done; });
           log(*job, "chat(non-stream, client gone)");
@@ -207,6 +265,7 @@ struct Server {
         evs.clear();
       }
       log(*job, "chat");
+      if (job->cancelled) return;
       if (job->error) return sendError(res, *job->error);
       res.set_content(completionBody(rc, acc, job->finish, job->usage), "application/json");
       return;
@@ -217,27 +276,19 @@ struct Server {
     const bool includeUsage = cr.includeUsage;
     res.set_chunked_content_provider(
         "text/event-stream",
-        [this, job, rc, stamps, poll, includeUsage, &req](size_t, httplib::DataSink& sink) -> bool {
+        [this, job, rc, stamps, includeUsage, &req](size_t, httplib::DataSink& sink) -> bool {
+          WatchScope ws{*watcher, watcher->add(job, [&req] { return req.is_connection_closed(); })};
           std::string buf;
           appendRoleChunk(rc, buf);
           if (!sink.write(buf.data(), buf.size())) {
-            cancel(*job);
+            cancelJob(*job);
             return false;
           }
           std::vector<Job::Out> evs;
           bool done = false;
-          auto lastCheck = std::chrono::steady_clock::now();
           while (true) {
-            const bool got = take(*job, evs, done, poll);
-            const auto now = std::chrono::steady_clock::now();
-            if (!got || now - lastCheck >= poll) {  // idle, or busy for a poll interval: is the client still there?
-              lastCheck = now;
-              if (req.is_connection_closed()) {
-                cancel(*job);
-                return false;
-              }
-              if (!got) continue;
-            }
+            take(*job, evs, done);
+            if (!done && job->cancel.load()) return false;  // the client is gone (watcher) or the server stops
             buf.clear();
             for (auto& o : evs) {
               if (stamps) buf += ": lk_t " + std::to_string(o.ns) + "\n";
@@ -255,7 +306,7 @@ struct Server {
               }
             }
             if (!buf.empty() && !sink.write(buf.data(), buf.size())) {
-              cancel(*job);
+              cancelJob(*job);
               return false;
             }
             if (done) {
@@ -265,8 +316,8 @@ struct Server {
             }
           }
         },
-        [this, job](bool success) {  // the stream ended (or never started): a running job must not outlive it
-          if (!success) cancel(*job);
+        [job](bool success) {  // the stream ended (or never started): a running job must not outlive it
+          if (!success) cancelJob(*job);
         });
   }
 
@@ -333,6 +384,7 @@ int main(int argc, char** argv) {
   eo.slots = a.slots;
   eo.maxQueue = a.maxQueue;
   srv.engine = std::make_unique<ServeEngine>(srv.model, eo);
+  srv.watcher = std::make_unique<Watcher>(std::chrono::microseconds(static_cast<int64_t>(a.pollMs * 1000)));
 
   httplib::Server http;
   http.set_tcp_nodelay(true);
@@ -340,6 +392,7 @@ int main(int argc, char** argv) {
   http.new_task_queue = [threads] { return new httplib::ThreadPool(static_cast<size_t>(threads)); };
   http.set_payload_max_length(64u << 20);
   http.set_keep_alive_timeout(30);
+  http.set_keep_alive_max_count(1000000);  // default 100: a long agent session would reconnect every 100 turns
   http.set_read_timeout(600);
   http.set_write_timeout(600);
 

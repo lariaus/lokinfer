@@ -5,7 +5,8 @@
 //
 //   lokinfer-server-bench stream  --port P [--tokens 2000] [--runs 5] [--prompt long]
 //       per-event latency (engine event -> client read) p50 / p90 / p99 / max, connect -> role chunk, and the
-//       throughput cost per token (wall time / tokens) at whatever mock token delay the server runs
+//       throughput cost per token (wall time / tokens) at whatever mock token delay the server runs;
+//       --keepalive 1 sends every run on one connection (connect_to_role is then request -> role chunk)
 //   lokinfer-server-bench cancel  --port P [--runs 20] [--after 5]
 //       closes the connection after N content events; reads /lk/stats: close -> cancel flag set (HTTP thread) and
 //       close -> engine stopped
@@ -158,29 +159,36 @@ int main(int argc, char** argv) {
 
   if (mode == "stream") {
     const int tokens = argInt(argc, argv, "--tokens", 2000);
-    std::vector<double> lat, connectRole, perToken, gaps;
+    // --keepalive 1: every run on one connection (as pi / undici does): connect_to_role is then request -> role
+    const bool keepalive = argInt(argc, argv, "--keepalive", 0) != 0;
+    int kaFd = -1;
+    std::vector<double> lat, connectRole, perToken, gaps, connectUs, firstByte, totalPerToken;
     for (int r = 0; r < runs; ++r) {
       const std::string body = "{\"model\":\"m\",\"stream\":true,\"stream_options\":{\"include_usage\":true},"
                                "\"lk_stamps\":true,\"max_tokens\":" + std::to_string(tokens) +
                                ",\"messages\":[{\"role\":\"user\",\"content\":\"" + prompt + " " + std::to_string(r) +
                                "\"}]}";
       const uint64_t t0 = nowNs();
-      int fd = connectTo(port);
+      int fd = keepalive && kaFd >= 0 ? kaFd : connectTo(port);
+      if (keepalive) kaFd = fd;
       if (fd < 0) {
         std::fprintf(stderr, "connect failed\n");
         return 1;
       }
+      connectUs.push_back(static_cast<double>(nowNs() - t0) / 1e3);
       sendAll(fd, post("/v1/chat/completions", body));
+      const uint64_t tSent = nowNs();
       SseReader rd;
       size_t parsed = 0;
       uint64_t pendingStamp = 0, firstContent = 0, lastContent = 0, prevRecv = 0;
       int contentEvents = 0;
       bool sawRole = false, done = false;
       char buf[65536];
-      while (!done) {
+      while (!done || (keepalive && !rd.ended)) {
         ssize_t n = recv(fd, buf, sizeof buf, 0);
         if (n <= 0) break;
         const uint64_t t = nowNs();
+        if (rd.raw.empty() && !rd.headersDone) firstByte.push_back(static_cast<double>(t - t0) / 1e3);
         rd.feed(buf, static_cast<size_t>(n));
         for (;;) {
           const size_t e = rd.body.find('\n', parsed);
@@ -192,7 +200,7 @@ int main(int argc, char** argv) {
           } else if (line.rfind("data: ", 0) == 0) {
             if (line == "data: [DONE]") {
               done = true;
-              break;
+              continue;
             }
             if (!sawRole && line.find("\"role\":\"assistant\"") != std::string::npos) {
               sawRole = true;
@@ -210,14 +218,16 @@ int main(int argc, char** argv) {
           }
         }
       }
-      close(fd);
+      if (!keepalive) close(fd);
+      if (contentEvents > 0) totalPerToken.push_back(static_cast<double>(lastContent - tSent) / 1e3 / contentEvents);
       if (contentEvents > 1) perToken.push_back(static_cast<double>(lastContent - firstContent) / 1e3 / (contentEvents - 1));
       if (contentEvents != tokens) std::fprintf(stderr, "run %d: %d events (expected %d)\n", r, contentEvents, tokens);
     }
-    std::printf("{\"mode\":\"stream\",\"runs\":%d,\"tokens\":%d,\"event_to_read_us\":%s,\"connect_to_role_us\":%s,"
-                "\"wall_per_token_us\":%s,\"event_gap_us\":%s}\n",
-                runs, tokens, stats(lat).c_str(), stats(connectRole).c_str(), stats(perToken).c_str(),
-                stats(gaps).c_str());
+    std::printf("{\"mode\":\"stream\",\"runs\":%d,\"tokens\":%d,\"event_to_read_us\":%s,\"connect_us\":%s,"
+                "\"connect_to_first_byte_us\":%s,\"connect_to_role_us\":%s,\"first_to_last_per_token_us\":%s,"
+                "\"send_to_last_per_token_us\":%s,\"event_gap_us\":%s}\n",
+                runs, tokens, stats(lat).c_str(), stats(connectUs).c_str(), stats(firstByte).c_str(),
+                stats(connectRole).c_str(), stats(perToken).c_str(), stats(totalPerToken).c_str(), stats(gaps).c_str());
     return 0;
   }
 
