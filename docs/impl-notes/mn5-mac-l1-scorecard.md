@@ -38,6 +38,13 @@ unsplit 64x32 tiles for gdp_out 1024 (0.783 / 0.929) and latent_up 1024 (0.658 /
 Research (MFA, metal-benchmarks): the 8x8 f16 MMA sustains ~94 % of the paper peak, so the big Q8_0 cells (9.2-9.5
 TFLOPS) are at 92-94 % of what the hardware can reach. Lost on the Q8_0 GEMM core (12-21): dequant hoist, stream-K,
 128x64 prefetch tile, 64x32 prefetch tile, grid swizzle.
+Update 04:48 (one interleaved recording per cell, pressure 0, fraction of the 10.7 TFLOPS peak): the 7 MLX loser
+cells, ours / MLX: latent_down 512 75.0 / 77.7 % (1.036), 1024 78.0 / 77.4 % (0.991); idx_qb 512 70.1 / 63.9 %
+(0.912), 1024 76.2 / 77.8 % (1.022); latent_up 512 74.8 / 72.6 % (0.971), 1024 81.7 / 75.5 % (0.925); dsa_q|k|v|idx_k
+512 82.6 / 76.3 % (0.925); shexp_up+relu2c 512 81.7 / 75.3 % (0.922); dense_up+relu2c 512 83.9 / 76.9 % (0.916);
+gdp_out 512 78.3 / 73.9 % (0.944), 1024 77.4 / 72.1 % (0.931). 0.90 at latent_down and idx_qb 1024 needs ~86 % of peak
+on N 512-768 with 8-16 row tiles (our biggest cells reach 86-88 %). Re-raced and lost again: half dequant in the k-major
+tiles (neutral), K slices on gdp_out 512 (S 1-4), idx_qb 512 (S 4-8) and latent_up 512 (S 2-3): the current table wins.
 Update 03:09 (one packed GDP input projection): the model now runs [qkv 16896 | beta 72 | alpha 24 | zero 32 | gate
 1536] as one N 18560 Q8_0 GEMM (vLLM's in_proj_qkvz + in_proj_ba idea); the conv, the recurrence and the gated norm
 read their columns of it. Cell gdp_qkv|ba|gate replaces gdp_qkv, gdp_beta|alpha and gdp_gate: 0.733 / 0.733 / 0.722

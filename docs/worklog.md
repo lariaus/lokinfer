@@ -3291,3 +3291,6 @@ Night (phone back, autonomous):
   6 shapes) raced vs MLX on the 7 loser cells x 512 / 1024 (one interleaved recording, pressure 0): neutral to +5 %
   (latent_down 512 299.8 = 299.8 us, gdp_out 1024 1162 -> 1218). The f32 MMA accumulate, not the dequant, fills the
   ALU. Dropped, code reverted.
+- 04:46-04:49 MN5.13 K-slice re-probe on the cells with MLX headroom: gdp_out 512 S 1-4 (0.945-0.974; default 0.945),
+  idx_qb 512 S 4-8 (0.902-0.952 at noise; default 0.913), latent_up 512 S 2-3 (1.00; default 0.970): no change.
+  Scorecard: per-cell fraction of the ALU peak, ours vs MLX (ours 70-84 %, MLX 64-78 %).
