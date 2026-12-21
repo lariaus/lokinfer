@@ -458,7 +458,10 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             28.2 -> 6.4 s (chunk 512). Single-chunk prompts (chat-short 128, answer-long 256, multiturn 41 new) are
             unchanged: their cost is the expert reads of one sweep (~400 experts / block touched) -> L3.6 (I/O rate,
             hits, pollution). Next: pytest test_mn5 + pipeline, then the E2E rerun of the 2 TTFT losers.
-      - [ ] L3.8 PLANNED (user 14:21: the Python driver is the fast-iteration path, not the end state): MN5
+      - [~] L3.8 STARTED 21:04 (user 21:03: "should we just do that already? ... profiling / perf / estimation"; fine if
+            it does not fix the submit cliff). Python-side tuning frozen after the pf_read A/B. Step 1: map the C++ text
+            pipeline + research C++ / Metal MoE-offload drivers (agents running), then a plan doc.
+            (was: PLANNED, user 14:21: the Python driver is the fast-iteration path, not the end state): MN5
             orchestration in C++ (expert cache, reader threads, segment driver: an opt-in model runner, default runtime
             unchanged) once the cache design settles (after L3.5 / L3.7 / eviction policy); removes the Python adapter
             (lokinfer-decode, a future server) and the Python share of the ~150 us GPU idle per MoE block.
@@ -612,7 +615,30 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             20:26 docs/big-models.md: SSD path levers, stage table, smaller-format research (parked, user: maybe later),
             what llama.cpp's MoE cache does (none of the 4 formats; no prediction; has --moe-cache-cpu-share, default 0
             = misses computed on the CPU instead of uploaded), overfitting rule for knobs (check held-out scenarios).
-            20:38 reference run with --moe-cache-cpu-share 0.25 vs 0 (worker knob moe_cache_cpu_share, stage_compare --lkw): running.
+            20:33 reference run with --moe-cache-cpu-share 0.25 vs 0 (worker knob moe_cache_cpu_share, stage_compare --lkw, 2
+            rounds): TPOT 111.5 / 110.0 vs 115.0 / 140.6 (swap noise), uploads 125 vs 155 MB / token, SSD 48.9 vs 46.3 reads:
+            -3..-4 % for llama.cpp, still far from ours (~68-70). Candidate reference knob for the next record (both arms run).
+            20:38 (b) per-block cache split, trace replay (bench/models/mn5_cache_split.py, exact DP): best static split
+            100.6 / 50.8 decode misses / token at 1481 / 3276 slots vs global LRU 101.0 / 50.3 (even split 102.3 / 56.1);
+            block 0 x3 weighting costs 2-4 misses / token overall (= pin_moe's loss). Global LRU already allocates well:
+            not a lever here (Fate's gain was on Qwen1.5-MoE). Next: (c) per-rank SSD gating / better block-0-2 predictor.
+            20:39 (c') predictor input: research (DALI 2602.03495 residual-correction vector, Speculating Experts
+            2603.19289 quasi-hidden state, MoE-CORE 2610.01950): the next router should see the next block's input. Ours
+            reads the streams with THIS block's stream mix + norm; pf_read option (off) uses the NEXT block's (structural,
+            nothing tuned). Precision probe (400 decode tokens), default -> pf_read: answer-long rank precision
+            0.96 .90 .83 .75 .69 .61 .55 .49 .43 .34 -> 0.97 .93 .87 .81 .73 .67 .60 .52 .47 .38, recall block 1 0.54 -> 0.75,
+            block 2 0.41 -> 0.54; HELD-OUT balanced: 0.95 .89 .82 .75 .67 .60 .54 .47 .41 .33 -> 0.96 .91 .86 .80 .73 .65 .58
+            .52 .43 .36, block 1 0.59 -> 0.77, block 2 0.47 -> 0.58. Holds on held-out. 20:54 TPOT A/B answer-long running.
+            Round 1 (pf_read vs default): TPOT 68.2 vs 68.6, SSD 65.3 vs 66.6 / token, host copies 74.9 vs 80.3, wasted
+            prefetches 44.3k vs 51.3k (-14 %). NEW: prefill SSD 27.9 GB (ours) vs llama.cpp ~23.5 GB (direct I/O - decode
+            uploads): prefill expert traffic is a stage we lose on bytes (answer-long TTFT loser).
+            20:58 per-component table shown to the user; missing cells (do after pf_read): llama.cpp prefill SSD GB + compute
+            vs I/O split (moe_cache stats + Metal trace), then per-token sampling + detokenize + host overhead on both
+            engines (user 20:58: "not expecting a big difference, but maybe worth measuring it after").
+            21:02 component list agreed to exclude the forward pass (user): load / cold start, prompt-cache lookup, template
+            + tokenize, prefill expert traffic (stage_compare now reports llama.cpp prefill_ssd_GB = direct I/O - decode
+            uploads; earlier run ~23.5 GB vs ours ~24.5), host-level copies (exposed share unknown: measure), encode +
+            submit, completion wait, sampling, detokenize, state save, cache carry-over. User picks which.
             TODO (was): reference run with --moe-cache-cpu-share 0.1-0.3 (is llama.cpp at its best?); held-out check of any
             knob before it becomes a default.
 - [ ] MN5.21 doc sweep + full normal suite (step 16)

@@ -459,7 +459,7 @@ class Mn5:
                  basic: bool = False, prefetch: bool = True, host_gb: float = HOST_GB, n_blocks: int | None = None,
                  resident: bool | None = None, layered_prefill: bool = True, cold_prefill: bool = True,
                  pf_cold: bool = True, host_lock: bool = False, pf_stage: int = 0, pf_ssd_min: float = 0.0,
-                 pin_moe: int = 0, pf_first: int = 0):
+                 pin_moe: int = 0, pf_first: int = 0, pf_read: bool = True):
         """cache_gb: expert slot pool size; default = what fits GPU_BUDGET_GB next to the trunk. basic: the MN5.8
         basic kernels only (the correctness baseline). prefetch: read each MoE block's predicted experts while the
         previous block runs. host_gb: the host-RAM second expert level. n_blocks (Level 2, MN5.14): only the first n blocks
@@ -477,6 +477,10 @@ class Mn5:
         # stream in its own small graph and prefetches its top-k guesses while layers 0-2 run (one more submit per
         # token). 12-21 probe: recall 0.40, precision by rank 0.90 0.77 0.64 0.51 0.29 0.27 0.20 0.21 0.12 0.13.
         self.pf_first = int(pf_first) if self.prefetch else 0
+        # pf_read (MN5 L3.10): the prediction reads the streams with the NEXT block's stream mix + norm (the input its
+        # router will see, minus the layers in between) instead of this block's. Default on (12-21: rank precision +1..+6
+        # pt, blocks 1-2 recall +0.11..+0.21 on answer-long AND held-out balanced; TPOT -3 %, wasted prefetches -14 %)
+        self.pf_read = pf_read and self.prefetch
         import lokinfer as lk
         from models.mn5 import reference_gguf as R
         self.lk = lk
@@ -646,6 +650,9 @@ class Mn5:
             nx = [j for j in sorted(self.moe_index) if j > i]
             if self.prefetch and nx:
                 q = f"blk.{nx[0]}."
+                if self.pf_read:
+                    _, sc32 = F.mn5_hc_read2_f32_gpu(s, self.c(q + "hc_moe_read.weight"),
+                                                     self.c(q + "ffn_pre_exp_norm.weight"), EPS)
                 pred, pw = F.mn5_router_opt_f32_gpu(sc32, self.c(q + "ffn_gate_inp.weight"),
                                                     self.c(q + "exp_probs_b.bias"), 3.16)
                 if self.pf_ssd_min:  # the predicted weights too: the cache gates SSD prefetches on them

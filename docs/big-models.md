@@ -155,8 +155,9 @@ the reference's that is a non-negligible share of E2E time is an open item, like
 ### The levers of an SSD expert path (not just "copy fast + cache well")
 
 1. **Transfer**: reader threads, request size, direct I/O, alignment, where the bytes land (no staging copy).
-2. **Caching**: capacity, eviction, what may enter (prefill sweeps enter cold), per-layer allocation (shallow blocks
-   are the hardest to predict, so they deserve more cache).
+2. **Caching**: capacity, eviction, what may enter (prefill sweeps enter cold), per-layer allocation. Measure the
+   split before building it: on MN5 the exact best static per-block split (bench/models/mn5_cache_split.py) tied one
+   global LRU (100.6 vs 101.0 misses / token), and reserving room for the shallow blocks cost the others more.
 3. **Prediction / prefetch**: which experts to read before the router asks, how many (precision drops with rank),
    and which wrong guesses are worth their bytes.
 4. **Overlap / scheduling**: reads hidden behind compute; the wait the GPU sees, not the read time.
