@@ -54,7 +54,12 @@ indexer 0.868, kv_write 0.413. gdp_qkv|ba|gate 1 and lm_head 1 were re-checked a
 first re-check at 05:34 ran with the GPU at ~910 MHz from heat (1.10 / 1.34; the pressure flag still read 0).
 Ceiling (05:45, metal-benchmarks): the simdgroup MMA sustains 102.5 of 128 FMAs per core-cycle, ~80 % of the paper
 peak. MLX already runs latent_down 512 / 1024 and idx_qb 1024 at 77-78 %, so 0.90 vs MLX there would need ~86 %:
-out of reach for any kernel on this GPU. Cells with room left: idx_qb 512, latent_up, gdp_out (MLX 64-76 %).
+out of reach for the small-N shapes on this GPU (our own best, on big-N cells, is 86-88 %). Cells with room left:
+idx_qb 512, latent_up, gdp_out (MLX 64-76 %).
+Update 05:57: idx_qb 512 now 0.900 (9 K slices). Fraction of the 10.7 TFLOPS paper peak each remaining MLX loser needs
+for 0.90: latent_down 512 / 1024 86.4 / 86.0 %, idx_qb 1024 86.5 %, latent_up 512 / 1024 80.7 / 83.9 %,
+dsa_q|k|v|idx_k 512 84.8 %, shexp_up+relu2c 512 83.7 %, dense_up+relu2c 512 85.4 %, gdp_out 512 / 1024 82.1 / 80.1 %.
+Ours today: 75-84 %. Per-shape K slices re-swept with rotated rounds (latent_down 1024, dsa 512): no change.
 Update 03:09 (one packed GDP input projection): the model now runs [qkv 16896 | beta 72 | alpha 24 | zero 32 | gate
 1536] as one N 18560 Q8_0 GEMM (vLLM's in_proj_qkvz + in_proj_ba idea); the conv, the recurrence and the gated norm
 read their columns of it. Cell gdp_qkv|ba|gate replaces gdp_qkv, gdp_beta|alpha and gdp_gate: 0.733 / 0.733 / 0.722
