@@ -573,7 +573,7 @@ kernel void lk_mn5_moe_combine(const device float* ys [[buffer(0)]], const devic
 
 // ---- sparse MQA attention (DSA) ------------------------------------------------------------------------------------
 struct LkMn5DsaParams {
-  uint topk, nsplit, bps;  // selection width, splits (key blocks), unused
+  uint topk, nsplit, ldq;  // selection width, splits (key blocks), q row stride (4096; 4736 = packed [q | k | v | ik])
 };
 
 // merges the nsplit partials of (token, head): grid (16, T), 512 threads. Split weights exp(m_s - M) first; simdgroup
@@ -640,7 +640,7 @@ kernel void lk_mn5_dsa_attn_dec(const device half* q [[buffer(0)]], const device
   threadgroup half4 Qs[NH * HD / 4];
   const uint t = tg.y, blk = tg.x;
   for (int i = tid; i < NH * HD / 4; i += 512)
-    Qs[i] = *reinterpret_cast<const device half4*>(q + size_t(t) * NH * HD + i * 4) * half(0.0625h);
+    Qs[i] = *reinterpret_cast<const device half4*>(q + size_t(t) * p.ldq + i * 4) * half(0.0625h);
   const int k = int(blk) * 32 + lane;
   const int s = k < int(p.topk) ? sel[size_t(t) * p.topk + k] : -1;
   threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -694,7 +694,7 @@ kernel void lk_mn5_dsa_attn_mma(const device half* q [[buffer(0)]], const device
   threadgroup half Ps[NH * PS];
   threadgroup float rowm[NH], rowl[NH], corrS[NH];
   const uint t = tg;
-  const device half* qt = q + size_t(t) * NH * HD;
+  const device half* qt = q + size_t(t) * p.ldq;
   if (tid < NH) {
     rowm[tid] = -INFINITY;
     rowl[tid] = 0.0f;
@@ -1112,6 +1112,7 @@ kernel void lk_mn5_gdp_rec_b(const device half* y [[buffer(0)]], const device fl
 struct LkMn5KviParams {
   uint pos;
   float eps;
+  uint ld, off;  // kvi row stride + column offset (640, 0; packed [q 4096 | k | v | ik] rows: 4736, 4096)
 };
 kernel void lk_mn5_kvi_write(const device half* kvi [[buffer(0)]], const device float* w [[buffer(1)]],
                              const device float* bias [[buffer(2)]], device half* kc [[buffer(3)]],
@@ -1120,7 +1121,7 @@ kernel void lk_mn5_kvi_write(const device half* kvi [[buffer(0)]], const device 
                              uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
                              uint lane [[thread_index_in_simdgroup]]) {
   threadgroup float part[4];
-  const device half* r = kvi + size_t(t) * 640;
+  const device half* r = kvi + size_t(t) * p.ld + p.off;
   const size_t row = size_t(p.pos) + t;
   reinterpret_cast<device half2*>(kc + row * 256)[tid] = reinterpret_cast<const device half2*>(r)[tid];
   reinterpret_cast<device half2*>(vc + row * 256)[tid] = reinterpret_cast<const device half2*>(r + 256)[tid];

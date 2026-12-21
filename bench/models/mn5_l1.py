@@ -136,9 +136,10 @@ Q8 = {  # cell -> (N, K, llama.cpp (N, K) list + extra ops)
     # +relu2c (2026-12-21): the up projection with its clamped squared ReLU in one op (gemm_relu2c_q80_opt; replaces
     # dense_up, the shexp half of dsa_q|shexp_up and the relu2_4096 / relu2_12288 cells) vs the MUL_MAT + the
     # reference's SCALE, TANH, RELU, SQR, SCALE
-    "gdp_out": (3072, 1536), "dsa_q": (4096, 3072), "shexp_up+relu2c": (4096, 3072), "dsa_o|shexp_down": (3072, 4096),
-    # dsa_k|v|idx_k (2026-12-21): the model's packed [k | v | indexer k] projection (N 640) vs the reference's three
-    "latent_down": (768, 3072), "latent_up": (3072, 768), "idx_qb": (512, 3072), "dsa_k|v|idx_k": (640, 3072),
+    "gdp_out": (3072, 1536), "dsa_q|k|v|idx_k": (4736, 3072), "shexp_up+relu2c": (4096, 3072), "dsa_o|shexp_down": (3072, 4096),
+    # dsa_q|k|v|idx_k (2026-12-21, replaces dsa_q and dsa_k|v|idx_k): the model's packed [q | k | v | indexer k]
+    # projection (N 4736) vs the reference's four GEMMs
+    "latent_down": (768, 3072), "latent_up": (3072, 768), "idx_qb": (512, 3072),
     "dense_up+relu2c": (12288, 3072), "dense_down": (3072, 12288),
 }
 
@@ -169,8 +170,9 @@ def cell_q8(name):
             act = lambda ne, src, nm, t_: ne[:2] == [n, t_]  # noqa: E731
             return ref_us("MUL_MAT", t, q8mm(n, k)) + ref_us("SCALE", t, act, 2) + ref_us("TANH", t, act) + \
                 ref_us("RELU", t, act) + ref_us("SQR", t, act)
-        if name == "dsa_k|v|idx_k":
-            return 2 * ref_us("MUL_MAT", t, q8mm(256, k)) + ref_us("MUL_MAT", t, q8mm(128, k))
+        if name == "dsa_q|k|v|idx_k":
+            return ref_us("MUL_MAT", t, q8mm(4096, k)) + 2 * ref_us("MUL_MAT", t, q8mm(256, k)) + \
+                ref_us("MUL_MAT", t, q8mm(128, k))
         return ref_us("MUL_MAT", t, q8mm(n, k))
     return ours, theirs
 

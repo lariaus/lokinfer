@@ -3245,3 +3245,9 @@ Night (phone back, autonomous):
   wins 1.2-1.7 % on every 512 / 1024 shape. Model test 3/3 green, Q8 kernel tests 2051 green. New cells
   shexp_up+relu2c, dense_up+relu2c, dsa_q (replace dsa_q|shexp_up, dense_up, relu2_4096 / 12288): vs llama.cpp
   0.37-0.78; vs MLX unchanged (0.92 / 0.92 / 0.85: MLX's mx.compile'd activation costs it almost nothing).
+- 03:38-03:43 MN5.13 one packed DSA input projection [q 4096 | k | v | indexer k] (N 4736 = 74 x 64; vLLM's
+  fused_qkv_a_proj idea): the attention takes a q row stride (the params' unused third word), the cache write a row
+  stride + column offset; packed inputs bit-identical (77 MN5 kernel tests), model test 3/3. vs q + kvi separately:
+  -12 % at T 1, -1.6 % at 512, -2.7 % at 1024 (default split rule kept: S1-3 raced, no better). Cell
+  dsa_q|k|v|idx_k (replaces dsa_q, dsa_k|v|idx_k): 0.36 / 0.71 / 0.74 vs llama.cpp, 0.86 / 0.92 / 0.92 vs MLX on the
+  same packed matrix.

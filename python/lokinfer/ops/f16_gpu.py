@@ -3013,17 +3013,19 @@ def _mn5_kvi_write(kvi, w, b, kc, vc, ikc, pos, *, eps):
     _f32t(w, "w", 1)
     _f32t(b, "b", 1)
     _pos(pos)
-    check(_static(kvi.shape[1], "640") == 640 and as_dim(kc.shape[1]) == 256 and as_dim(vc.shape[1]) == 256
+    check(_static(kvi.shape[1], "640") in (640, 4736) and as_dim(kc.shape[1]) == 256 and as_dim(vc.shape[1]) == 256
           and as_dim(ikc.shape[1]) == 128 and as_dim(w.shape[0]) == 128 and as_dim(b.shape[0]) == 128
           and as_dim(kc.shape[0]) == as_dim(vc.shape[0]) == as_dim(ikc.shape[0]),
-          "kvi f16[T, 640], kc / vc f16[P, 256], ikc f16[P, 128], w / b f32[128]")
+          "kvi f16[T, 640] (or the packed [q | k | v | ik] f16[T, 4736]), kc / vc f16[P, 256], ikc f16[P, 128], "
+          "w / b f32[128]")
     return ()
 
 
 def mn5_kvi_write_f16_gpu(kvi, w, b, kc, vc, ikc, pos, eps=1e-6):
     """Fused DSA cache write (2026-12-21): kvi f16[T, 640] = [k 256 | v 256 | indexer k 128] (one packed projection):
     kc[pos:pos + T] = k, vc[...] = v, ikc[...] = LayerNorm(indexer k) * w + b (as mn5_layernorm_f16_gpu +
-    kv_write_f16_gpu + mn5_rows_write_f16_gpu); pos + T > P is a run-time error."""
+    kv_write_f16_gpu + mn5_rows_write_f16_gpu); pos + T > P is a run-time error. kvi may be the whole packed DSA
+    projection f16[T, 4736] [q 4096 | k | v | indexer k] (its last 640 columns are read)."""
     return _mn5_kvi_write(kvi, w, b, kc, vc, ikc, pos, eps=_float(eps, "eps"))
 
 
@@ -3167,8 +3169,9 @@ def _mn5_experts_opt(z, pool, ids, slots, wts):
 def _mn5_dsa_attn_opt(q, kc, vc, sel):
     _f16(q, kc, vc, rank=2)
     _i32t(sel, "sel", 2)
-    check(_static(q.shape[1], "4096") == 4096 and _static(kc.shape[1], "256") == 256, "q f16[T, 4096], kc f16[P, 256]")
-    return TensorType(f16, q.shape), TensorType(f32, [8 * 64 * 16 * 258])
+    check(_static(q.shape[1], "4096") in (4096, 4736) and _static(kc.shape[1], "256") == 256,
+          "q f16[T, 4096] (or the packed [q | k | v | ik] f16[T, 4736]: its first 4096 columns), kc f16[P, 256]")
+    return TensorType(f16, [q.shape[0], 4096]), TensorType(f32, [8 * 64 * 16 * 258])
 
 
 def mn5_dsa_attn_opt_f16_gpu(q, kc, vc, sel):

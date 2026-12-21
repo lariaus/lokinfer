@@ -297,6 +297,10 @@ def test_indexer_topk_attn(t, pos, cap):
     # the MMA kernel (16 heads per gathered key block; P in f16 for the P V MMA): splits at few rows, direct above
     o2, _ = _run(lambda *xs: F.mn5_dsa_attn_opt_f16_gpu(*xs), [qa, kc2, vc2, sel])
     check_f16(o2, ref, extra=2e-3 * np.abs(ref.numpy()).max(), what="dsa_attn_opt")
+    # q = the first 4096 columns of the packed [q | k | v | ik] f16[T, 4736]: bit-identical
+    full = np.ascontiguousarray(np.concatenate([qa, h16(r, t, 640)], axis=1))
+    o3, _ = _run(lambda *xs: F.mn5_dsa_attn_opt_f16_gpu(*xs), [full, kc2, vc2, sel])
+    assert o3.shape == (t, 4096) and np.array_equal(o3, o2), "packed q differs"
 
 
 # --- optimized ops (kernels/gpu/mn5_opt.metal) -------------------------------------------------------------------------
@@ -406,6 +410,10 @@ def test_kvi_write(t, pos):
     d = np.abs(mf[5].astype(np.float32) - ms[7].astype(np.float32))
     assert d.max() <= 2.0 ** -10 * np.abs(ms[7].astype(np.float32)).max(), f"indexer k cache: max diff {d.max()}"
     assert np.array_equal(mf[5][:pos], caches[2][:pos]) and np.array_equal(mf[5][pos + t:], caches[2][pos + t:])
+    # kvi = the last 640 columns of the packed [q | k | v | ik] f16[T, 4736]: bit-identical
+    full = np.ascontiguousarray(np.concatenate([h16(r, t, 4096), kvi], axis=1))
+    _, mp = _run(lambda *xs: F.mn5_kvi_write_f16_gpu(*xs), [full, w, b, *[c.copy() for c in caches], p], muts=(3, 4, 5))
+    assert all(np.array_equal(mp[i], mf[i]) for i in (3, 4, 5)), "packed kvi differs"
 
 
 @pytest.mark.parametrize("m,n", [(1, 4096), (5, 4096), (100, 4096), (512, 4096), (1024, 4096), (512, 12288),

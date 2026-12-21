@@ -210,7 +210,8 @@ void runRowsWrite(ExecCtx& ctx, const KernelArgs& a) {
   g.dispatch(psoOf(a), u32(t * w), 1, 1, 256, 1, 1);
 }
 
-// kvi_write: kvi(T, 640) 0-1, w 2, b 3, kc(P, 256) 4-5, vc 6-7, ikc(P, 128) 8-9; pos = ptr 6; floats eps
+// kvi_write: kvi(T, LD) 0-1 (its last 640 columns: LD 640, or 4736 = packed [q | k | v | ik]), w 2, b 3, kc(P, 256)
+// 4-5, vc 6-7, ikc(P, 128) 8-9; pos = ptr 6; floats eps
 void runKviWrite(ExecCtx& ctx, const KernelArgs& a) {
   const int64_t t = a.ints[0], cap = a.ints[4];
   if (t == 0) return;
@@ -223,7 +224,8 @@ void runKviWrite(ExecCtx& ctx, const KernelArgs& a) {
   struct {
     uint32_t pos;
     float eps;
-  } p{u32(pos), static_cast<float>(a.floats[0])};
+    uint32_t ld, off;
+  } p{u32(pos), static_cast<float>(a.floats[0]), u32(a.ints[1]), u32(a.ints[1] - 640)};
   g.beginDispatch();
   for (uint32_t i = 0; i < 6; ++i) bindArg(g, i, a, i);
   g.bindParams(6, &p, sizeof p);
@@ -482,7 +484,7 @@ void runDsaOpt(ExecCtx& ctx, const KernelArgs& a) {
   const uint32_t topk = u32(a.ints[7]);
   if (t <= 8) {  // decode form: one threadgroup per (32-key block, row), partials + combine
     const uint32_t nb = (topk + 31) / 32;
-    const uint32_t prm[3] = {topk, nb, 1};
+    const uint32_t prm[3] = {topk, nb, u32(a.ints[1])};  // ldq: q(T, LDQ) ints 0-1
     g.beginDispatch();
     for (uint32_t i = 0; i < 4; ++i) bindArg(g, i, a, i);
     bindArg(g, 4, a, 5);
@@ -496,7 +498,7 @@ void runDsaOpt(ExecCtx& ctx, const KernelArgs& a) {
     return;
   }
   // prefill rows: one threadgroup per token on MMA, 32-key blocks of the selection gathered once for the 16 heads
-  const uint32_t prm[3] = {topk, 1, 1};
+  const uint32_t prm[3] = {topk, 1, u32(a.ints[1])};
   g.beginDispatch();
   for (uint32_t i = 0; i < 5; ++i) bindArg(g, i, a, i);
   g.bindParams(5, prm, sizeof prm);

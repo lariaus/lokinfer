@@ -1,8 +1,8 @@
 """MN5 Level 1, the MLX reference (2026-12-21): every Q8_0 projection cell of bench/models/mn5_l1.py against MLX's
 quantized_matmul (8-bit, group 32) over the same shapes, through the Level 1 tool bench/external/ab_gpu_time.py
 (MODEL=mn5: our arm compiled with the model's MN5_OPTIONS; CHAIN dependent links, MLX in its own interleaved
-process arm; GPU time per call). dsa_k|v|idx_k runs MLX as the separate projections; gdp_qkv|ba|gate runs MLX on the
-same packed N 18560 matrix (the strongest MLX form: one matmul).
+process arm; GPU time per call). The packed cells (gdp_qkv|ba|gate, dsa_q|k|v|idx_k) run MLX on the same packed matrix
+(the strongest MLX form: one matmul); +relu2c cells add the activation through mx.compile.
 
 usage: .venv/bin/python bench/models/mn5_l1_mlx.py [--cells a,b] [--t 1,512,1024] [--out perf/l1/mn5-mac-l1-mlx.jsonl]
 Run under scripts/lk-lock /tmp/lokinfer-macbench.lock (each cell is one ab_gpu_time process, ~30 s)."""
@@ -18,8 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # cell -> ab_gpu_time CASE (MODEL=mn5)
 CASES = {
     "gdp_qkv|ba|gate": "q80:nk18560_3072",
-    "gdp_out": "q80:nk3072_1536", "dsa_q": "q80:nk4096_3072", "shexp_up+relu2c": "q80:nk4096_3072r2",
-    "dsa_k|v|idx_k": "q80:mn5kvi",
+    "gdp_out": "q80:nk3072_1536", "dsa_q|k|v|idx_k": "q80:nk4736_3072", "shexp_up+relu2c": "q80:nk4096_3072r2",
     "dsa_o|shexp_down": "q80:nk3072_4096", "latent_down": "q80:nk768_3072", "latent_up": "q80:nk3072_768",
     "idx_qb": "q80:nk512_3072", "dense_up+relu2c": "q80:nk12288_3072r2", "dense_down": "q80:nk3072_12288",
 }
