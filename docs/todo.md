@@ -469,6 +469,21 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       unmerged PR; user 12-21: don't set that up). Waiting on the user's review before L3.
       Search online first (per step): llama.cpp nemochonk graph fusions (rms_norm+mul, moe top-k fusion), llama-bench
       -ub sweeps on MoE, MoE router backend-noise ties (llama.cpp test change).
+- [ ] SRV.1 lokinfer-serve (user GO 14:27; parallel to MN5, run by background agents): OpenAI-compatible server so
+      the pi coding agent runs on lokinfer; model-agnostic over the C++ text pipeline (per-family tool-call parsers; no
+      Python-pipeline adapter: MN5 joins after its C++ driver, L3.8). Mac only. Testing throughout. Phases (user):
+      - [~] S1 huge research phase -> docs/impl-notes/lokinfer-serve-research.md (OpenAI surface pi 0.73.1 needs,
+            llama-server / mlx-lm / vLLM / Ollama internals, prefix-KV reuse for agents, tool-call formats, server
+            benchmarking, test plan, design) + C++ vs Rust, perf-first: THE USER DECIDES before any code. 14:27 agent.
+            Search online first: pi docs/models.md + pi-ai openai provider source, llama.cpp tools/server, mlx-lm
+            server, vLLM OpenAI frontend, hyper/axum vs cpp-httplib/Beast benchmarks, cxx / bindgen FFI.
+      - [ ] S2 first implementation on a mock model (deterministic tokens, scripted tool calls); protocol tests.
+      - [ ] S3 optimize the server path hard; compare with other servers (llama-server, mlx-lm server).
+      - [ ] S4 a super-small real model: server perf + correctness.
+      - [ ] S5 optimize; compare.
+      - [ ] S6 Gemma-4-26B-A4B QAT Q4_0 (the target) + pi end to end.
+      - [ ] S7 optimize; compare.
+      Installed: pi 0.73.1 (nvm Node 22 bin), no ~/.pi/agent/models.json yet.
 - [ ] MN5.15 L3: full model out of core vs llama.cpp MoE cache (same file, same cache budget) (step 13)
       Search online first: llama.cpp moe-cache benchmarks, flash-moe numbers, prefetch / prediction papers.
       12-21 13:50 STARTED (L2 7 / 7 recorded). Steps (each: its own online search first):
@@ -476,15 +491,71 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             pick the checkout per model; knobs cpu_moe (experts in host memory, as -cmoe) + moe_cache_mib; knobs
             sweep (cache size, ubatch, load mode) -> llamacpp.knobs.json mac-gpu/mn5.
             Search: llama.cpp docs/moe-cache.md, common/arg.cpp -cmoe override pattern, moe-cache-tune.py.
-            14:20 worker DONE: LOKINFER_LLAMACPP_CHECKOUT per model (engines.json env_by_model mn5 -> llama.cpp-mn5,
+            13:52 worker DONE: LOKINFER_LLAMACPP_CHECKOUT per model (engines.json env_by_model mn5 -> llama.cpp-mn5,
             static build in build-e2e-static), knobs cpu_moe / repack / moe_cache_mib. Gotcha: -cmoe without
             --no-repack puts the experts in CPU_REPACK (cannot be read back): MoE cache disabled, 100 s load, CPU
             experts, 166-372 ms / token. With repack false: direct I/O auto (44.6 GB experts vs 13.9 GB free), 10 GB
             cache, 81 % decode hits, 101-106 ms / token, load 1.4 s. Next: cache-size / ubatch sweep on the scenarios.
-      - [ ] L3.2 lokinfer E2E worker: "lokinfer-python/1" model folders run models/mn5/pipeline.py (same stamps).
+      - [x] L3.2 lokinfer E2E worker: "lokinfer-python/1" model folders run models/mn5/pipeline.py (same stamps).
             Search: models/mn5/cli.py stats stamps, the worker protocol (bench/e2e/README.md).
-      - [ ] L3.3 MN5 scenarios (bench/e2e/scenarios/mn5): the 26B set within ctx 4096; gates on a quick run.
+            13:53 DONE: PyModel in lokinfer_worker.py (manifest "lokinfer-python/1": the model's Pipeline, stamps rebased
+            on CLOCK_UPTIME_RAW); smoke: prompt ids = llama.cpp's, TTFT 1.4 s / TPOT 71 ms vs llama.cpp 1.37 s / 101 ms.
+      - [x] L3.3 MN5 scenarios (bench/e2e/scenarios/mn5): the 26B set within ctx 4096; gates on a quick run.
             Search: gemma-4-26b scenario set, docs/how-to-port-transformer-model-details.md E2E dashboard section.
+            14:00 scenarios built (bench/e2e/scenarios/mn5: ISL 128 / 256 / 1024 / 2048 / 8192 + multiturn 1210, cached
+            1169); _Ref adapter = the GGUF template + lokinfer's converted tokenizer. --quick gate run running.
+            14:29 quick run done (1905 s, exit 0, gates passed). TTFT ours / llama.cpp ms: chat-short 3761 / 3924,
+            answer-long 5061 / 4956 (LOSS), balanced 6199 / 13417, prompt-long 16332 / 26593, prompt-xl 51156 / 107664,
+            multiturn-warm 2288 / 2243 (LOSS). TPOT 72-83 vs 110-114 ms (6 / 6 won). llama.cpp cache: decode hits
+            83.4 %, 2.5 TB direct I/O read over the session. TTFT losers -> L3.7 (layer-major prefill) + L3.6.
+      - [ ] L3.5 one-level expert cache: llama.cpp keeps ~16.5 GB GPU-visible (10 GB MoE cache + mmap'd trunk) without
+            the ~12.5 GB "submit cliff" that capped ours at 11 GB (+ a 6 GB host level = a copy per host hit). Find
+            what differs (no-copy mmap buffers? heap / residency? which allocation counts), then try one ~16 GB GPU
+            pool (behind an option, default off if it touches the runtime: user 12-21).
+            Search: ggml-metal buffer allocation (newBufferWithBytesNoCopy, residency sets), docs/big-models.md cliff.
+            13:58 first read: ggml-metal puts every buffer in an MTLResidencySet + requestResidency, but so does our
+            runtime (gpu_internal.h): not the difference. Next lead: the cliff is per submit; count llama.cpp's command
+            buffers per decode token vs our ~57 (gpu_record_cb_times / Metal System Trace), and its GPU allocated size.
+      - [ ] L3.6 per-component E2E breakdown, both engines, every scenario (user 12-21: every E2E component must be
+            faster than llama.cpp's, except components with a negligible share of E2E): template + tokenize, prefill
+            compute, expert I/O (SSD MB read, cache hit rate, host-level copies), GPU idle / host round trips, decode
+            compute, sampling + detokenize, per-token host overhead. Ours: pipeline stamps, ExpertCache stats, cb busy /
+            idle; llama.cpp: llama_moe_cache stats, direct I/O MB, llama_perf, Metal System Trace. A table per record;
+            each slower non-negligible component = an open item.
+            Search: llama.cpp llama_perf / GGML_METAL trace options, Metal System Trace per process.
+            FIRST component (user 12-21: "the biggest concerning one"): the expert cache, both engines per scenario:
+            hit rate at equal memory (LRU vs frequency-aware eviction, pinned hot experts, one-level 16 GB pool = L3.5),
+            miss cost (MB read / token, SSD GB/s, exposed read wait; readers 4 vs llama.cpp 8 x 2 MiB slots),
+            prediction overlap (pf_used / pf_reads, exposed time), host-level copy time, prefill expert traffic per
+            chunk (llama.cpp: 29 % hits at ubatch > 8, 13.7 GB uploaded).
+            Search: oMLX / flash-moe eviction + I/O split, ProMoE prefetch, "LLM in a flash" row-column bundling, Apple
+            F_RDADVISE / F_NOCACHE throughput by queue depth.
+            14:40 policy sim on a real session trace (5 requests, 2939 decode tokens, ~/.cache/lokinfer/mn5/traces;
+            llama.cpp's ClassLRU read in src/llama-moe-cache.cpp: per-frequency-class LRU, CRF half-life 128 tokens,
+            batches > max_batch skip the cache). Decode hit rate by slots (LRU / ClassLRU / prefill-no-promote within
+            0.2 pt): 1481 64 %, 1795 68 %, 3137 81 % (= llama.cpp's measured 83 % at 10 GB), 3276 82 % (our GPU + host
+            levels), 4000 86 %, 5000 91 %, 6000 94 %. => eviction policy is NOT a lever; capacity is (50 misses /
+            token at 3276 -> 25 at 5000), and at equal memory both engines sit at ~82 %. Prefill-no-promote (prefill
+            misses enter at the LRU end, prefill hits not refreshed) cuts later prefills' SSD reads ~20 % (41.2k ->
+            32.5k at 3276) at equal decode hits: implement next (TTFT losers answer-long / multiturn-warm).
+      - [~] L3.7 prefill = one expert sweep per prompt, not per chunk: quick run 14:02-14:12 ours TTFT chat-short 3.8 s,
+            answer-long 5.1, balanced 6.2, prompt-long 16.3 s: each 1024-row chunk routes to ~all 512 experts of the 28
+            MoE blocks = ~48 GB re-read per chunk (~7 s at 6.6 GB/s). Fix: whole-prompt chunks (or layer-major prefill:
+            every chunk through block i before block i + 1) so each block's experts are read once, double-buffered
+            behind the previous block's compute; prefill experts must not evict the decode-hot set.
+            Search (done 14:10): layered prefill (arXiv 2510.08055: chunked prefill re-loads experts, +39 % traffic),
+            Tideway (arXiv 2611.14848: layer-by-layer prefill over a double buffer), SSD-streaming 35B MoE
+            (arXiv 2609.18063: whole-layer expert loads for prefill).
+            14:31 implemented (Mn5.prefill, pipeline uses it; layered_prefill option, default on): long golden prompt
+            (2723 tokens) logits BIT-EXACT vs chunked (rms diff 0, same argmax); TTFT 16.1 -> 6.7 s (chunk 1024),
+            28.2 -> 6.4 s (chunk 512). Single-chunk prompts (chat-short 128, answer-long 256, multiturn 41 new) are
+            unchanged: their cost is the expert reads of one sweep (~400 experts / block touched) -> L3.6 (I/O rate,
+            hits, pollution). Next: pytest test_mn5 + pipeline, then the E2E rerun of the 2 TTFT losers.
+      - [ ] L3.8 PLANNED (user 14:21: the Python driver is the fast-iteration path, not the end state): MN5
+            orchestration in C++ (expert cache, reader threads, segment driver: an opt-in model runner, default runtime
+            unchanged) once the cache design settles (after L3.5 / L3.7 / eviction policy); removes the Python adapter
+            (lokinfer-decode, a future server) and the Python share of the ~150 us GPU idle per MoE block.
+            Search: llama.cpp MoE cache host path (llama-moe-cache.cpp), our C++ text pipeline Session hooks.
       - [ ] L3.4 record vs llama.cpp (rounds, rotated), losers -> fixes (GPU slot lookup to drop the per-block host
             round trips; prefetch / prediction), re-record.
             Search: ProMoE / flash-moe / oMLX overlap designs, llama.cpp in-graph cache lookup (CUDA only).

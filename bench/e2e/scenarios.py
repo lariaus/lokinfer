@@ -82,6 +82,24 @@ class _Ref:
             self.kwargs = {"enable_thinking": False}
             self._render = lambda msgs, agp: self.tok.apply_chat_template(
                 msgs, tokenize=False, add_generation_prompt=agp, enable_thinking=False)
+        elif model == "mn5":  # MN5 L3 (2026-12-21): the GGUF's template + its vocabulary (lokinfer's converted
+            # tokenizer = llama-tokenize on 1016 / 1016 cases, tests/python/test_text_tokenizer_mn5.py); no date in the
+            # template, reasoning effort = the template's default (no thinking-off switch: models/mn5/e2e_options.json)
+            from models.mn5.pipeline import Pipeline
+            p = Pipeline()
+
+            class _Tok:
+                def __call__(self, text, add_special_tokens=False):
+                    return {"input_ids": p.tok.encode(text, False)}
+
+                def decode(self, ids):
+                    return p.tok.decode(list(ids), False)
+            self.tok = _Tok()
+            self.kwargs = {}
+            self._render = None
+            self.ids = lambda msgs, add_generation_prompt=True: [int(t) for t in p.encode(msgs)]
+            self.encode = None
+            return
         else:
             raise KeyError(f"no reference adapter for {model}")
         self.encode = functools.lru_cache(maxsize=None)(
@@ -127,14 +145,26 @@ def _multiturn(model: str) -> dict:
     """Turn answers = lokinfer's greedy answers of this model (stored once; every engine then sees the same history)."""
     from lokinfer import _lokinfer as C
     ref = _Ref(model)
-    m = C.text.TextModel.load(str(Path.home() / ".cache" / "lokinfer" / "models" / model))
-    s = C.text.Session(m)
+    if model == "mn5":  # the Python pipeline (no C++ TextModel); answers stored as plain text (no [THINK] markers)
+        from models.mn5.pipeline import Pipeline
+        pm = Pipeline(mode="chat")
+
+        def answer(ids):
+            r = pm.generate(prompt_ids=ids, max_new=MULTITURN["answer_tokens"], ignore_eos=True, reuse=False)
+            return (r.content.strip() or r.reasoning.strip())
+    else:
+        m = C.text.TextModel.load(str(Path.home() / ".cache" / "lokinfer" / "models" / model))
+        s = C.text.Session(m)
+
+        def answer(ids):
+            return s.generate(prompt_ids=ids, max_output_tokens=MULTITURN["answer_tokens"], ignore_eos=True)["text"].strip()
     msgs = []
     for q in MULTITURN["turns"][:-1]:
         msgs.append({"role": "user", "content": q})
         ids = ref.ids(msgs)
-        r = s.generate(prompt_ids=ids, max_output_tokens=MULTITURN["answer_tokens"], ignore_eos=True)
-        msgs.append({"role": "assistant", "content": r["text"].strip()})
+        msgs.append({"role": "assistant", "content": answer(ids)})
+    if model == "mn5":
+        pm.close()
     history = ref.ids(msgs, add_generation_prompt=False)
     msgs.append({"role": "user", "content": MULTITURN["turns"][-1]})
     ids = ref.ids(msgs)

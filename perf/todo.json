@@ -200,20 +200,67 @@
     },
     {
      "status": "doing",
+     "title": "SRV.1 lokinfer-serve: OpenAI-compatible server for pi (Gemma-4-26B-A4B first), 7 phases, background agents",
+     "eta_hours": 6,
+     "items": [
+      {
+       "title": "S1 research + doc (incl. C++ vs Rust, user decides)",
+       "status": "doing"
+      },
+      {
+       "title": "S2 mock-model implementation + protocol tests",
+       "status": "todo"
+      },
+      {
+       "title": "S3 optimize, compare with other servers",
+       "status": "todo"
+      },
+      {
+       "title": "S4 super-small real model",
+       "status": "todo"
+      },
+      {
+       "title": "S5 optimize, compare",
+       "status": "todo"
+      },
+      {
+       "title": "S6 Gemma-4-26B-A4B + pi",
+       "status": "todo"
+      },
+      {
+       "title": "S7 optimize, compare",
+       "status": "todo"
+      }
+     ]
+    },
+    {
+     "status": "doing",
      "title": "MN5.15 L3: full model out of core vs llama.cpp MoE cache",
      "eta_hours": 2,
      "items": [
       {
-       "title": "L3.1 llama.cpp E2E worker on the MN5 checkout + MoE cache knobs + sweep",
-       "status": "doing"
+       "title": "L3.1 llama.cpp E2E worker on the MN5 checkout + MoE cache knobs + sweep (done 13:52; reference 101-106 ms / token, 10 GB cache)",
+       "status": "done"
       },
       {
        "title": "L3.2 lokinfer E2E worker: Python pipeline models (MN5)",
+       "status": "done"
+      },
+      {
+       "title": "L3.3 MN5 scenarios + quick gate run (TPOT 6/6 won; TTFT 2 losers)",
+       "status": "done"
+      },
+      {
+       "title": "L3.5 one-level expert cache (llama.cpp avoids the 12.5 GB submit cliff: find how, then one ~16 GB GPU pool)",
        "status": "todo"
       },
       {
-       "title": "L3.3 MN5 scenarios + gates on a quick run",
+       "title": "L3.6 per-component E2E breakdown vs llama.cpp: every non-negligible component faster (user 12-21)",
        "status": "todo"
+      },
+      {
+       "title": "L3.7 prefill: one expert sweep per prompt (layer-major, double-buffered reads); now ~48 GB re-read per 1024-row chunk",
+       "status": "doing"
       },
       {
        "title": "L3.4 record vs llama.cpp, fix losers, re-record",

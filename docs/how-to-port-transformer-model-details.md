@@ -6092,6 +6092,26 @@ PCM (any rate / channels) -> condition (downmix, gain) -> resample (16 kHz) -> f
   reference has before comparing ids.
 - Finished windows never change: the basis of exact streaming (cache them).
 
+### Per-component E2E gate (user, 2026-12-21)
+
+Winning the E2E total is not enough. The Level 2 margin can shrink at Level 3 because some E2E components are faster in
+the reference, or the total can hold while some components lose and others win. So every Level 3 record carries a
+per-component table, both engines, every scenario, each component's share of E2E time:
+
+| component | ours (how) | reference (how) |
+|---|---|---|
+| template + tokenize | pipeline stamps (rendered / tokenized) | worker stamps |
+| prefill compute | GPU busy per chunk (gpu_record_cb_times) | Metal System Trace, llama_perf_context |
+| expert I/O (out-of-core MoE) | ExpertCache hits / misses / host hits / read wait / prefetch use | llama_moe_cache stats, direct I/O MB |
+| GPU idle, host round trips | command-buffer busy vs span (lokinfer.prof.overhead) | Metal System Trace |
+| decode compute | GPU busy per token | Metal System Trace |
+| sampling, detokenize, per-token host work | pipeline stamps | worker stamps |
+
+Any component where ours is slower than the reference and that is a non-negligible share of the E2E time is an open
+item, investigated, benchmarked, profiled and optimized like a Level 1 kernel loser. Negligible components (a share
+of the total near zero) are listed, not chased. For out-of-core MoE models the expert cache comes first
+(docs/big-models.md "Out-of-core MoE").
+
 ### Correctness end to end (S5, 2026-12-08; research-asr-e2e/s5-tests.md)
 
 - Compare generated ids, not only text: equal, or the first difference at a reference near-tie (top-1 - top-2 logit

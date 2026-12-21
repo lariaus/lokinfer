@@ -4,5 +4,7 @@
  "mac-gpu/qwen3-asr-1.7b": {"pipeline_depth": 0, "ctx_size": 25600,
    "_why": "the model folder's e2e_options.json defaults (S6): one 20 min pass; P5 pipelining opt-in until S10-S12 re-measure it"},
  "iphone-gpu/qwen3-asr-1.7b": {"pipeline_depth": 0, "ctx_size": 6656,
-   "_why": "e2e_options.json iphone-gpu: one 5 min pass"}
+   "_why": "e2e_options.json iphone-gpu: one 5 min pass"},
+ "mac-gpu/mn5": {"pipeline_depth": 0, "ctx_size": 8448,
+   "_why": "MN5 runs its Python pipeline (models/mn5/pipeline.py, no step queued ahead: decode.pipeline_depth 0); ctx as every text model (prompt-xl 8192 + 128)"}
 }

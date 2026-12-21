@@ -709,3 +709,12 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
   computes every expert (166-372 ms / token, 100 s load, swap). The reference's real out-of-RAM mode is -cmoe
   --no-repack --moe-cache-mib N: direct I/O (automatic above 1.2x available memory), 8 reader threads into a GPU cache;
   10 GB cache -> 81 % decode hits, 101-106 ms / token, 1.4 s load. That is the bar for L3.
+- Rule for this level (user, 12-21): a per-component table for both engines on every scenario; any slower
+  non-negligible component is an open item (docs/how-to-port-transformer-model-details.md "Per-component E2E gate";
+  docs/big-models.md "Out-of-core MoE" for the expert-cache checklist). First smoke (27-token prompt, 32 tokens):
+  ours TTFT 1.4 s / TPOT 71 ms, llama.cpp 1.37 s / 101-106 ms: decode wins but TTFT only ties, although L2 prefill
+  was 0.52-0.56: something in our prefill path (expert reads per chunk, host round trips) loses. First suspect: the
+  expert cache.
+- Memory (ctx 8448): ours ~17 GB = trunk 5.45 + GPU pool 4.95 (1481 experts) + host level 6 + ~0.6 scratch; llama.cpp
+  ~16.5 GB = trunk ~5.4 (mmap) + 10 GB GPU MoE cache + ~1 GB compute. KV is negligible (8 DSA layers: 0.09 GB at 8448
+  tokens), the 32 GDP layers' recurrent state is fixed (0.03-0.05 GB).

@@ -289,7 +289,7 @@ MN5_OPTIONS = {"gpu.early_commit": 0, "f16.q8_tile_small": "64x32@512", "f16.q8_
 class Mn5:
     def __init__(self, cache_gb: float | None = None, capacity: int = 4096, options: dict | None = None,
                  basic: bool = False, prefetch: bool = True, host_gb: float = HOST_GB, n_blocks: int | None = None,
-                 resident: bool | None = None):
+                 resident: bool | None = None, layered_prefill: bool = True):
         """cache_gb: expert slot pool size; default = what fits GPU_BUDGET_GB next to the trunk. basic: the MN5.8
         basic kernels only (the correctness baseline). prefetch: read each MoE block's predicted experts while the
         previous block runs. host_gb: the host-RAM second expert level. n_blocks (Level 2, MN5.14): only the first n blocks
@@ -349,6 +349,7 @@ class Mn5:
         self.capacity = capacity
         self.options = {**MN5_OPTIONS, **(options or {})}
         self.resident = (n_blocks is not None if resident is None else resident) and not basic
+        self.layered_prefill = layered_prefill  # prefill(): each block's experts read once per prompt (MN5 L3.7)
         self.pools = None
         self.cache = None
         if self.resident:  # one pool per MoE block, filled by preload_experts(); no slot cache
@@ -686,6 +687,39 @@ class Mn5:
             if isinstance(out, (tuple, list)):
                 s, ids_t, wts, sc, *pred = out
         return out.numpy()
+
+    def prefill(self, ids: np.ndarray, pos: int, chunk: int = 1024) -> np.ndarray:
+        """ids i64[T] at pos .. pos + T - 1 in chunks of <= `chunk` rows, LAYER-MAJOR (MN5 L3.7): every chunk goes
+        through MoE block i before any chunk enters block i + 1, so each block's experts (the union of every chunk's
+        picks) are read once per prompt instead of once per chunk (a 1024-row chunk routes to ~all 512 experts of each
+        of the 28 MoE blocks: ~48 GB re-read per chunk). The block's reads start before its mixer runs over every chunk
+        (they overlap it). Per block the chunks run in order, so the GDP state and the DSA KV see the same sequence as
+        chunked prefill: the same logits. -> f32[1, V] logits of the last row. layered_prefill False / resident / one
+        chunk: chunk by chunk through forward()."""
+        ids = np.asarray(ids, np.int64)
+        if self.resident or not self.layered_prefill or len(ids) <= chunk:
+            logits = None
+            for s in range(0, len(ids), chunk):
+                logits = self.forward(ids[s:s + chunk], pos + s)
+            return logits
+        lk = self.lk
+        assert pos + len(ids) <= self.capacity, "context capacity exceeded"
+        starts = list(range(0, len(ids), chunk))
+        ps = [lk.from_numpy(np.array([pos + s], np.int64)) for s in starts]
+        outs = [self._exe["start"](lk.from_numpy(ids[s:s + chunk]), p, *self._states("start")) for s, p in zip(starts, ps)]
+        for i in sorted(self.moe_index):
+            mi = self.moe_index[i]
+            eids = [o[1].numpy() for o in outs]
+            slots, pending = self.cache.begin(mi, np.concatenate(eids))
+            if len(outs[0]) > 4:  # predicted ids of the next MoE block
+                self.cache.prefetch(mi + 1, np.concatenate([o[4].numpy() for o in outs]))
+            mixed = [self._exe[("mix", i)](o[0], p, *self.state[i]) for o, p in zip(outs, ps)]
+            self.cache.finish(pending)
+            cut = np.cumsum([len(e) for e in eids])[:-1]
+            outs = [self._exe[("ffn", i)](sm, o[3], lk.from_numpy(np.ascontiguousarray(sl)), o[2], self.cache.pool,
+                                           o[1], p, *self._states(("ffn", i)))
+                    for o, sm, p, sl in zip(outs, mixed, ps, np.split(slots, cut))]
+        return outs[-1].numpy()
 
     def greedy(self, ids, max_new: int, chunk: int = 1024, eos=(2,)) -> list[int]:
         ids = np.asarray(ids, np.int64)

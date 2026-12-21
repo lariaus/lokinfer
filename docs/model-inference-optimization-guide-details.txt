@@ -1416,3 +1416,20 @@ threadgroup).
 - After hours of GPU load the clock drifts down inside one recording: the first arm of a sweep reads fastest whatever
   it is. Race option arms over several rounds with the order rotated (bench/external/ab_arms_rounds.py: median paired
   ratio per arm) before adopting a 1-2 % win.
+
+# E2E (Level 3): every component faster, not only the total
+
+Rule (user, 2026-12-21, MN5): beating the reference on the E2E total is not enough. A Level 2 margin can shrink at
+Level 3 because some E2E components are faster in the reference, or hold while some components lose and others win.
+Each Level 3 record carries a per-component table, both engines, every scenario, with each component's share of E2E:
+template + tokenize, prefill compute, expert I/O (out-of-core MoE), GPU idle / host round trips, decode compute,
+sampling + detokenize, per-token host work. A slower component with a non-negligible share = an open item, benched,
+profiled and optimized like a Level 1 loser. How to measure each one: docs/how-to-port-transformer-model-details.md
+"Per-component E2E gate".
+
+Out-of-core MoE (experts larger than RAM): the expert cache is usually the deciding component. Measure on both
+engines: hit rate at the memory each uses (eviction policy, hot-expert pinning, one level vs GPU + host levels), miss
+cost (MB read / token, SSD GB/s, the read wait the GPU actually sees), prediction overlap (prefetched experts used,
+exposed wait), host round trips per MoE block (each ~150 us of GPU idle on the M2 Max), prefill expert traffic per
+chunk. Make sure the reference runs its real out-of-RAM mode (llama.cpp: -cmoe --no-repack --moe-cache-mib N; -cmoe
+alone silently disables its cache). Details and numbers: docs/big-models.md "Out-of-core MoE".

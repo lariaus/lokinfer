@@ -17,5 +17,9 @@
        "_why_n_ctx": "clip-20min = 15.6 k audio rows + prompt + 8 tokens/s output (lokinfer's mac-gpu ctx.size)",
        "_why_n_ubatch": "llama.cpp's default; sweep pending (S7)"},
  "iphone-gpu/qwen3-asr-1.7b": {"n_ctx": 6656, "n_ubatch": 512,
-       "_why": "the context lokinfer runs the phone scenarios with (clip-5min: 3920 prompt + 941 out); n_ubatch as on the Mac"}
+       "_why": "the context lokinfer runs the phone scenarios with (clip-5min: 3920 prompt + 941 out); n_ubatch as on the Mac"},
+ "mac-gpu/mn5": {"cpu_moe": true, "repack": false, "moe_cache_mib": 10000,
+       "_why_cpu_moe": "the experts (45.7 GB) cannot be held in memory: host experts served through the MoE cache (llama.cpp docs/moe-cache.md); direct I/O turns on by itself (experts > 1.2x available memory)",
+       "_why_repack": "-cmoe alone repacks the experts into CPU_REPACK buffers, which the MoE cache cannot read: cache disabled, CPU experts, 166-372 ms / token (2026-12-21); --no-repack = 101-106 ms / token",
+       "_why_moe_cache_mib": "first setting (81 % decode hits); sweep 8000 / 10000 / 12000 / 14000 pending (MN5 L3.1)"}
 }

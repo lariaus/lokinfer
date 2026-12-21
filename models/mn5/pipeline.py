@@ -203,12 +203,12 @@ class Pipeline:
         n_chunks = 0
         out, text, pos, finish = [], "", len(ids), "length"
         t_first = t_first_emit = t_last_emit = 0
-        for s in range(start, len(arr), chunk):
+        if start < len(arr):
             if cancel and cancel():
                 finish = "cancelled"
-                break
-            logits = m.forward(arr[s:s + chunk], s)
-            n_chunks += 1
+            else:  # layer-major over the chunks (Mn5.prefill: each block's experts read once per prompt, MN5 L3.7)
+                logits = m.prefill(arr[start:], start, chunk)
+                n_chunks = -(-(len(arr) - start) // chunk)
         t_prefill = clock()
         if finish != "cancelled" and reuse:
             self._snap = (len(ids), m.snapshot(), logits)

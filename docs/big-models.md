@@ -91,6 +91,46 @@ the test harness's conveniences) costs minutes to hours at 4 GB. Read this befor
   after ~1 h of tests the phone sits at thermal "serious" and its numbers are throttled (the dashboard keeps the
   state; re-measure cool for final rows); the weekly provisioning-trust prompt blocks launches until trusted.
 
+## Out-of-core MoE: experts larger than RAM (MN5, 2026-12-21)
+
+The experts of a big MoE model (Mistral 5 Nano: 47.9 GB of MXFP4 experts + a 5.45 GB trunk on a 32 GB Mac) stream from
+the SSD into an expert cache. At Level 3 the expert cache is usually the component that decides the race, so it gets
+measured like a kernel, on both engines, per scenario:
+
+- **Hit rate at equal memory.** Compare at the memory each engine actually uses (ours: GPU pool + host level;
+  llama.cpp: its GPU MoE cache). Levers: eviction policy (LRU vs frequency-aware: oMLX reported 5-7 % fewer misses),
+  pinning the hottest experts, one level vs two (below). Routing is skewed: a cache holding ~21 % of the experts (10 of
+  47.9 GB) still hit 81 % in decode on llama.cpp.
+- **Miss cost.** MB read per token, SSD GB/s reached, the read wait the GPU actually sees (not the total read time:
+  reads that overlap compute are free). This SSD (M2 Max): ~6.6 GB/s with 2-4 parallel readers, 4.7 GB/s with one
+  (bench/models/mn5_ssd_bench.py); F_NOCACHE reads, one aligned read per expert slot.
+- **Overlap / prediction.** Reading the next MoE block's predicted experts while the current block runs: track the
+  prediction's use rate (used / prefetched) and the exposed wait left.
+- **Host round trips.** A design that reads the router's ids on the host before each MoE block pays a GPU -> host ->
+  GPU round trip per block (~150 us each on the M2 Max: completion wake, Python, encode). On the 8-block file that was
+  1.4 ms of a 7.45 ms decode token (19 % GPU idle). When every expert fits (Mn5(resident=True)), the GPU indexes the
+  pools itself and the forward pass is one graph. With streaming, the slot lookup has to move to the GPU too (a
+  device-side expert -> slot table, the host only fixing misses) to remove them.
+- **Prefill traffic.** Large batches touch most experts of every block: count the experts read per prompt chunk (the
+  TTFT driver). llama.cpp's MoE cache drops to a 29 % hit rate above 8 rows per batch and uploads the rest.
+- **One level vs two.** On unified memory a "host level" and a "GPU level" are the same RAM; a host hit costs a copy
+  (~0.3 ms per 3.3 MB expert) that one big GPU-visible cache would not. Ours has two levels only because of the GPU
+  submit cliff above (GPU allocations capped at ~11 GB); llama.cpp keeps ~16.5 GB GPU-visible without hitting it.
+  Finding why (submits per token? how its buffers are allocated?) is the way to a single larger cache.
+
+**The reference's out-of-RAM mode must be its real one.** llama.cpp: `-cmoe --no-repack --moe-cache-mib N` (E2E worker
+knobs cpu_moe / repack / moe_cache_mib). `-cmoe` alone puts the experts in the CPU repack buffer type, which its MoE
+cache cannot read back: the cache disables itself, the CPU computes the experts (166-372 ms / token instead of
+101-106) and the model takes 100 s to load. Plain mmap without the cache swaps (27 GB of swap, ~3 tok/s). Direct I/O
+turns on by itself when the experts exceed 1.2x the available memory. Check the reference's own log for "MoE cache
+size", "direct I/O on" and its hit-rate lines before any timing.
+
+**Every E2E component, not just the total** (user, 2026-12-21): a Level 3 win can hide components where the reference
+is faster. Each record gets a per-component table for both engines (template + tokenize, prefill compute, expert I/O,
+GPU idle / host round trips, decode compute, sampling + detokenize, per-token host overhead); any component slower than
+the reference's that is a non-negligible share of E2E time is an open item, like a Level 1 kernel loser
+(docs/how-to-port-transformer-model-details.md "Per-component E2E gate").
+
 ## The iPhone: moving 4 GB around
 
 - **Weights go up once** (split transport, [runtime.md](runtime.md) / `RemoteDevice.load`): one blob per constant,

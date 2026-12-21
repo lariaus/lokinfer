@@ -212,3 +212,23 @@ reads overlap compute. Design for MN5.10:
   work for the mixer (which does not need the experts) runs while the reads land.
 - Prefetch the next block's experts from the current hidden state's router only if a later measurement shows a high hit
   rate for the guess (MN5.10 experiment; deferred until the overlap is in).
+
+## L3.7 layer-major prefill (design, 2026-12-21)
+
+Measured (quick E2E run, 14:02-14:08): a 1024-row prefill chunk routes to ~all 512 experts of each of the 28 MoE blocks,
+so every chunk re-reads ~48 GB (~7 s at 6.6 GB/s): TTFT ~ chunks x sweep (prompt-long 2 chunks 16.3 s, chat-short
+128 rows 3.8 s). Literature: chunked prefill re-loads experts per chunk (layered prefill, arXiv 2510.08055: +39 %
+traffic); layer-by-layer prefill over a double buffer hides the loads behind compute (Tideway, arXiv 2611.14848);
+whole-layer expert loads for prefill (arXiv 2609.18063).
+
+Design (models/mn5/model.py, opt path; decode unchanged):
+- Mn5.prefill(ids, pos) for T > one chunk: the segments run layer-major. "start" for every chunk (each chunk's streams
+  kept: [3, rows, 3072] f32, 302 MB at 8192 rows), then per MoE block i: begin(i, union of every chunk's ids) starts
+  the reads; ("mix", i) for every chunk in order (GDP state / DSA KV stay sequential) while the reads land; finish;
+  ("ffn", i) for every chunk with the same slot table. Each block's experts are read once per prompt.
+- The pool must hold one block's union (<= 512 slots = 1.7 GB) and keep it for every chunk (cache.cur already protects
+  the current block). The next block's reads can start as soon as its router ids exist (after its ffn(i - 1) for every
+  chunk): they overlap mix(i + 1).
+- Prefill experts must not push out the decode-hot set: measure the decode hit rate right after a long prefill; if it
+  drops, admit prefill-only experts at the LRU tail (or skip the host level for them).
+- Gate: the logits equal chunked prefill's (same kernels, same row order per block), test vs the goldens.

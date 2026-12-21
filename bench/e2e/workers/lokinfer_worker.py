@@ -14,9 +14,46 @@ PROTO = os.fdopen(os.dup(1), "w", buffering=1)
 os.dup2(2, 1)
 
 
+class PyModel:
+    """A "lokinfer-python/1" model folder (manifest format; MN5 L3.2, 2026-12-21): the model's Python pipeline
+    (models/<model>/pipeline.py: lokinfer's template + tokenizer + its GPU graphs) in this process. Stamps: the
+    pipeline's own (perf_counter_ns = mach_absolute_time on macOS, CLOCK_UPTIME_RAW's clock), relative to its submit,
+    rebased on CLOCK_UPTIME_RAW read just before the request."""
+
+    def __init__(self, manifest: dict, knobs: dict):
+        import importlib
+        sys.path.insert(0, manifest["root"])
+        P = importlib.import_module(f"models.{manifest['model']}.pipeline")
+        ov = {k: v for k, v in knobs.get("settings", {}).items()}
+        if knobs.get("ctx_size"):
+            ov.setdefault("ctx.size", int(knobs["ctx_size"]))
+        self.p = P.Pipeline(mode="chat", overrides=ov)
+        self.p.model  # load now (untimed), not inside the first request
+
+    def ids(self, messages, kwargs):
+        return [int(t) for t in self.p.encode(messages, template_kwargs=kwargs or None)]
+
+    def prime(self, messages, kwargs):
+        self.p.clear()
+        self.p.generate(messages, max_new=1, ignore_eos=True, reuse=True, template_kwargs=kwargs or None)
+        return len(self.p._hist)
+
+    def run(self, messages, kwargs, osl, cold):
+        if cold:
+            self.p.clear()
+        t0 = time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)
+        r = self.p.generate(messages, max_new=int(osl), ignore_eos=True, reuse=not cold, template_kwargs=kwargs or None)
+        t = r.stats["t"]
+        return {"t_submit": t0 + t["submit"], "t_first_emit": t0 + t["first_emit"], "t_last_emit": t0 + t["last_emit"],
+                "n_out": len(r.tokens), "output_ids": [int(x) for x in r.tokens],
+                "cached_tokens": r.stats["cached_tokens"], "prefilled_tokens": r.prompt_tokens - r.stats["cached_tokens"],
+                "text": r.text, "finish": r.finish}
+
+
 def main():
     from lokinfer import _lokinfer as C
     m = s = stt = None
+    py = None
     model_dir = None
     for line in sys.stdin:
         q = json.loads(line)
@@ -24,6 +61,29 @@ def main():
             cmd = q["cmd"]
             if cmd == "quit":
                 return
+            if cmd == "load" and (Path.home() / ".cache" / "lokinfer" / "models" / q["model"] / "manifest.json").exists():
+                man = json.loads((Path.home() / ".cache" / "lokinfer" / "models" / q["model"] / "manifest.json")
+                                 .read_text())
+                if man.get("format") == "lokinfer-python/1":
+                    t0 = time.perf_counter()
+                    knobs = q.get("knobs", {})
+                    py = PyModel(man, knobs)
+                    model_dir = None
+                    out = {"ok": True, "engine": "lokinfer", "version": _version(), "knobs": knobs,
+                           "load_ms": (time.perf_counter() - t0) * 1e3}
+                    PROTO.write(json.dumps(out) + "\n")
+                    PROTO.flush()
+                    continue
+            if py is not None and cmd in ("ids", "prime", "run"):
+                if cmd == "ids":
+                    out = {"ids": py.ids(q["messages"], q.get("kwargs", {}))}
+                elif cmd == "prime":
+                    out = {"ok": True, "cached_tokens": py.prime(q["messages"], q.get("kwargs", {}))}
+                else:
+                    out = py.run(q["messages"], q.get("kwargs", {}), q["osl"], q.get("cold", True))
+                PROTO.write(json.dumps(out) + "\n")
+                PROTO.flush()
+                continue
             if cmd == "load":
                 knobs = q.get("knobs", {})
                 t0 = time.perf_counter()
