@@ -24,7 +24,7 @@ class TestVocab final : public Vocab {
   TestVocab() {
     for (const char* s : {"<bos>", "<eos>", "<|turn>", "<turn|>", "<|channel>", "<channel|>", "<|tool_call>",
                           "<tool_call|>", "<|\"|>", "<|tool_response>", "<think>", "</think>", "<tool_call>",
-                          "</tool_call>"})
+                          "</tool_call>", "<|python_tag|>", "<|eom_id|>"})
       add(s, true);
   }
   std::string_view bytes(int32_t id) const override { return pieces_[static_cast<size_t>(id)]; }
@@ -287,6 +287,66 @@ TEST_CASE("output parser: hermes_json malformed body becomes content", "[text][o
   auto r = check(ToolFormat::HermesJson, "", "<tool_call>not json</tool_call>ok");
   CHECK(r.calls.empty());
   CHECK(r.content == "not jsonok");
+}
+
+TEST_CASE("output parser: llama3_json calls (whole reply, python_tag, several, arguments)", "[text][output_parser]") {
+  const std::string kP = "<|start_header_id|>assistant<|end_header_id|>\n\n";
+  auto r = check(ToolFormat::Llama3Json, kP,
+                 "{\"name\": \"get_weather\", \"parameters\": {\"city\": \"Par\\\"is \xC3\xA9\", \"days\": [1, 2]}}");
+  REQUIRE(r.calls.size() == 1);
+  CHECK(r.calls[0] == Call{"get_weather", canon("{\"city\": \"Par\\\"is \xC3\xA9\", \"days\": [1, 2]}")});
+  CHECK(r.content.empty());
+  // <|python_tag|> form (Meta's ipython format), "arguments", several calls separated by ';'
+  r = check(ToolFormat::Llama3Json, kP,
+            "\n<|python_tag|>{\"name\": \"f\", \"arguments\": {\"a\": 1}}; {\"type\": \"function\", \"name\": \"g\", "
+            "\"parameters\": {}}<|eom_id|>");
+  REQUIRE(r.calls.size() == 2);
+  CHECK(r.calls[0] == Call{"f", R"({"a":1})"});
+  CHECK(r.calls[1] == Call{"g", "{}"});
+  CHECK(r.content.empty());
+  // stringified arguments; a missing parameters object is {}; the OpenAI-like {"function": {...}} wrapper
+  r = check(ToolFormat::Llama3Json, kP,
+            "{\"name\": \"f\", \"arguments\": \"{\\\"b\\\": 2}\"}\n{\"name\": \"h\"}\n"
+            "{\"type\": \"function\", \"function\": {\"name\": \"k\", \"arguments\": {\"x\": \"}\"}}}");
+  REQUIRE(r.calls.size() == 3);
+  CHECK(r.calls[0] == Call{"f", R"({"b":2})"});
+  CHECK(r.calls[1] == Call{"h", "{}"});
+  CHECK(r.calls[2] == Call{"k", R"({"x":"}"})"});
+}
+
+TEST_CASE("output parser: llama3_json text replies stay content", "[text][output_parser]") {
+  const std::string kP = "<|start_header_id|>assistant<|end_header_id|>\n\n";
+  auto r = check(ToolFormat::Llama3Json, kP, "The answer is {\"name\": \"x\"}.");  // not at the start: text
+  CHECK(r.calls.empty());
+  CHECK(r.content == "The answer is {\"name\": \"x\"}.");
+  CHECK(r.malformed == 0);
+  r = check(ToolFormat::Llama3Json, kP, "{\"answer\": 4}");  // a JSON answer that is not a call
+  CHECK(r.calls.empty());
+  CHECK(r.content == "{\"answer\": 4}");
+  CHECK(r.malformed == 1);
+  r = check(ToolFormat::Llama3Json, kP, "{\"name\": \"f\", \"parameters\": {}} and then text");  // text after a call
+  REQUIRE(r.calls.size() == 1);
+  CHECK(r.content == "and then text");
+  r = check(ToolFormat::Llama3Json, kP, "{\"name\": \"f\", \"parameters\": {}}", false);  // parseTools false
+  CHECK(r.calls.empty());
+  CHECK(r.content == "{\"name\": \"f\", \"parameters\": {}}");
+  r = check(ToolFormat::Llama3Json, kP, "  \n ");  // whitespace only
+  CHECK(r.content == "  \n ");
+}
+
+TEST_CASE("output parser: llama3_json cut-off call (Option B: dropped in hold mode)", "[text][output_parser]") {
+  TestVocab v;
+  const std::string out = "{\"name\": \"f\", \"parameters\": {}};{\"name\": \"g\", \"parameters\": {\"a\": \"tex";
+  const Parsed held = run(v, ToolFormat::Llama3Json, "", out, nullptr, 0, true, true);
+  REQUIRE(held.calls.size() == 1);
+  CHECK(held.calls[0] == Call{"f", "{}"});
+  CHECK(held.truncated == 1);
+  CHECK(held.content.empty());
+  const Parsed streamed = run(v, ToolFormat::Llama3Json, "", out, nullptr, 0, true, false);
+  CHECK(streamed.truncated == 1);
+  CHECK(streamed.content == "{\"name\": \"g\", \"parameters\": {\"a\": \"tex");
+  CHECK(toolFormatFromName("llama3_json").isOk());
+  CHECK(std::string(toolFormatName(ToolFormat::Llama3Json)) == "llama3_json");
 }
 
 TEST_CASE("output parser: utf8CompletePrefix and jsonEscapeAppend", "[text][output_parser]") {

@@ -75,6 +75,7 @@ def export(out: Path | None = None) -> Path:
         "chat_template": "chat_template.jinja",
         "special_tokens": {"bos_token": tcfg.get("bos_token"), "eos_token": tcfg.get("eos_token")},
         "stop_ids": eos,
+        "tool_format": "gemma4",  # the server's tool-call parser (lokinfer/text/output_parser.h)
         "reasoning": REASONING,
         "sampling_defaults": {k: gcfg[k] for k in ("temperature", "top_p", "top_k", "do_sample") if k in gcfg},
         "graphs": graphs,

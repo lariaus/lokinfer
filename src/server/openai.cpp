@@ -280,12 +280,18 @@ std::optional<ApiError> parseChatRequest(const Value& body, ChatRequest& r) {
   if ((r.toolChoice == ToolChoice::Required || r.toolChoice == ToolChoice::Named) && names.empty())
     return badRequest("tool_choice requires tools", "tool_choice");
 
-  // thinking: chat_template_kwargs (allow-list) and reasoning_effort
+  // chat_template_kwargs and reasoning_effort (thinking)
   r.templateKwargs = object();
   const Value& kw = body["chat_template_kwargs"];
   if (!kw.isNull() && !kw.isObject()) return badRequest("chat_template_kwargs must be an object", "chat_template_kwargs");
-  for (const char* k : {"enable_thinking", "preserve_thinking", "reasoning_effort"})
-    if (has(kw, k)) set(r.templateKwargs, k, kw[k]);
+  // every key goes to the template, like llama.cpp's server (tools/server/server-common.cpp passes all
+  // chat_template_kwargs items through; S4: date_string etc.), except the variables the server itself provides
+  if (kw.isObject())
+    for (const std::string* k : kw.keys()) {
+      if (*k == "messages" || *k == "tools" || *k == "add_generation_prompt" || *k == "bos_token" || *k == "eos_token")
+        return badRequest("chat_template_kwargs." + *k + " is set by the server", "chat_template_kwargs");
+      set(r.templateKwargs, *k, kw[*k]);
+    }
   const Value& effort = body["reasoning_effort"];
   if (effort.isString() && !has(r.templateKwargs, "enable_thinking"))
     set(r.templateKwargs, "enable_thinking", boolean(effort.string != "none"));

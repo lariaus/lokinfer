@@ -9,6 +9,12 @@
 //                booleans, null copied, nested objects and lists; a bare word that is not a JSON scalar becomes a string)
 //   hermes_json  <tool_call>\n{"name": NAME, "arguments": {...}}\n</tool_call>  (Qwen3 / Hermes; the arguments' JSON
 //                text is streamed as the model writes it, held until the name is known)
+//   llama3_json  {"name": NAME, "parameters": {...}} as the whole reply (Llama 3.1 / 3.2 JSON tool calls), optionally
+//                after <|python_tag|>; several calls separated by ';' / whitespace; "arguments" accepted for
+//                "parameters" (stringified JSON too). There is no close marker: a reply whose first non-whitespace text
+//                is '{' (or that reaches <|python_tag|>) is held and decided at finish(): calls if every object is a
+//                call, else content. Text after the calls is content; an unbalanced trailing object counts as truncated.
+//                Only enable it when the request has tools (a JSON answer to a plain question must stay content).
 //   none         no tool parsing (tool_choice "none": calls stay text, the markers are dropped like any special token)
 // Reasoning uses the manifest's "reasoning" markers (lokinfer/text/reasoning.h); a tool-call open marker also ends an
 // unclosed reasoning block (Gemma 4 may call a tool from inside its thoughts).
@@ -55,13 +61,14 @@ class TokenizerVocab final : public Vocab {
   std::shared_ptr<const Tokenizer> tok_;
 };
 
-enum class ToolFormat { None, Gemma4, HermesJson };
+enum class ToolFormat { None, Gemma4, HermesJson, Llama3Json };
 Expected<ToolFormat> toolFormatFromName(std::string_view name);
 const char* toolFormatName(ToolFormat f);
 
 struct OutputFormat {
   ToolFormat tools = ToolFormat::None;
-  int32_t toolOpen = -1, toolClose = -1;  // gemma4 <|tool_call> / <tool_call|>; hermes_json <tool_call> / </tool_call>
+  int32_t toolOpen = -1, toolClose = -1;  // gemma4 <|tool_call> / <tool_call|>; hermes_json <tool_call> / </tool_call>;
+                                          // llama3_json <|python_tag|> / none
   int32_t stringDelim = -1;               // gemma4 <|"|>
   ReasoningFormat reasoning;              // invalid = no reasoning split
   // The marker ids of `tools` from the vocabulary (an error names a missing marker).
@@ -110,11 +117,15 @@ class OutputParser {
   bool contentLead_ = false;  // right after a reasoning block: leading whitespace dropped
   int calls_ = 0, truncated_ = 0, malformed_ = 0, reasoningTokens_ = 0;
   std::unique_ptr<Impl> call_;  // the tool call being parsed, null outside one
+  enum class L3 { Start, Plain, Hold } l3_ = L3::Start;  // llama3_json: reply not yet decided / text / held as calls
+  std::string l3Buf_;                                     // llama3_json: held reply bytes
 
   void text(std::string_view bytes, bool reasoning, std::vector<OutputEvent>& out);
   void flushText(std::vector<OutputEvent>& out, bool final);
   void emitContent(std::string s, std::vector<OutputEvent>& out);
   void endCall(bool closed, std::vector<OutputEvent>& out);
+  void l3Push(int32_t id, std::vector<OutputEvent>& out);
+  void l3Finish(std::vector<OutputEvent>& out);
 };
 
 // The length of the longest prefix of `s` that ends on a UTF-8 character boundary (an incomplete multi-byte sequence

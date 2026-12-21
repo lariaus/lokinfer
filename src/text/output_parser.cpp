@@ -15,13 +15,15 @@ Expected<ToolFormat> toolFormatFromName(std::string_view name) {
   if (name.empty() || name == "none") return ToolFormat::None;
   if (name == "gemma4") return ToolFormat::Gemma4;
   if (name == "hermes_json") return ToolFormat::HermesJson;
-  return Status::error("unknown tool_format '" + std::string(name) + "' (gemma4, hermes_json, none)");
+  if (name == "llama3_json") return ToolFormat::Llama3Json;
+  return Status::error("unknown tool_format '" + std::string(name) + "' (gemma4, hermes_json, llama3_json, none)");
 }
 
 const char* toolFormatName(ToolFormat f) {
   switch (f) {
     case ToolFormat::Gemma4: return "gemma4";
     case ToolFormat::HermesJson: return "hermes_json";
+    case ToolFormat::Llama3Json: return "llama3_json";
     default: return "none";
   }
 }
@@ -42,6 +44,8 @@ Expected<OutputFormat> OutputFormat::make(ToolFormat tools, ReasoningFormat reas
   } else if (tools == ToolFormat::HermesJson) {
     LK_RETURN_IF_ERROR(need("<tool_call>", f.toolOpen));
     LK_RETURN_IF_ERROR(need("</tool_call>", f.toolClose));
+  } else if (tools == ToolFormat::Llama3Json) {
+    f.toolOpen = vocab.idOf("<|python_tag|>");  // optional: -1 when the vocabulary has none
   }
   return f;
 }
@@ -173,7 +177,7 @@ OutputParser::OutputParser(OutputFormat fmt, const Vocab& vocab, const std::vect
 
 OutputParser::~OutputParser() = default;
 
-bool OutputParser::inToolCall() const { return call_ != nullptr; }
+bool OutputParser::inToolCall() const { return call_ != nullptr || l3_ == L3::Hold; }
 
 void OutputParser::emitContent(std::string s, std::vector<OutputEvent>& out) {
   if (s.empty()) return;
@@ -633,7 +637,7 @@ void OutputParser::push(int32_t id, std::vector<OutputEvent>& out) {
     }
     return;
   }
-  if (parseTools_ && id == fmt_.toolOpen) {
+  if (parseTools_ && id == fmt_.toolOpen && fmt_.tools != ToolFormat::Llama3Json) {
     flushText(out, false);
     if (split_.inReasoning()) split_.route(fmt_.reasoning.close);  // a call ends an unclosed reasoning block
     contentLead_ = false;
@@ -651,8 +655,128 @@ void OutputParser::push(int32_t id, std::vector<OutputEvent>& out) {
     return;
   }
   if (ch == ReasoningSplitter::Channel::Reasoning) ++reasoningTokens_;
+  if (parseTools_ && fmt_.tools == ToolFormat::Llama3Json && ch != ReasoningSplitter::Channel::Reasoning)
+    return l3Push(id, out);
   if (vocab_.special(id)) return;
   text(vocab_.bytes(id), ch == ReasoningSplitter::Channel::Reasoning, out);
+}
+
+void OutputParser::l3Push(int32_t id, std::vector<OutputEvent>& out) {
+  if (id >= 0 && id == fmt_.toolOpen) {  // <|python_tag|>: what follows is a call (text before it stays content)
+    if (l3_ == L3::Start) l3Buf_.clear();  // leading whitespace before the tag
+    if (l3_ != L3::Hold) flushText(out, false);
+    l3_ = L3::Hold;
+    return;
+  }
+  if (vocab_.special(id)) return;
+  const std::string_view b = vocab_.bytes(id);
+  if (l3_ == L3::Plain) return text(b, false, out);
+  l3Buf_.append(b);
+  if (l3_ == L3::Hold) return;
+  size_t k = 0;  // Start: the first non-whitespace byte decides
+  while (k < l3Buf_.size() && isWs(l3Buf_[k])) ++k;
+  if (k == l3Buf_.size()) return;
+  if (l3Buf_[k] == '{') {
+    l3_ = L3::Hold;
+    return;
+  }
+  l3_ = L3::Plain;
+  std::string s = std::move(l3Buf_);
+  l3Buf_.clear();
+  text(s, false, out);
+}
+
+namespace {
+
+// The end (one past the closing brace) of the JSON object starting at s[i] == '{', or npos if it is not closed.
+size_t jsonObjectEnd(std::string_view s, size_t i) {
+  int depth = 0;
+  bool str = false, esc = false;
+  for (; i < s.size(); ++i) {
+    const char ch = s[i];
+    if (str) {
+      if (esc) esc = false;
+      else if (ch == '\\') esc = true;
+      else if (ch == '"') str = false;
+      continue;
+    }
+    if (ch == '"') str = true;
+    else if (ch == '{' || ch == '[') ++depth;
+    else if ((ch == '}' || ch == ']') && --depth == 0) return i + 1;
+  }
+  return std::string_view::npos;
+}
+
+// A Llama 3 call object -> name + compact argument JSON. Accepts {"name", "parameters" | "arguments"} (extra keys such
+// as "type" ignored) and the {"type": "function", "function": {...}} wrapper; arguments may be stringified JSON.
+bool l3Call(const json::Value& v, std::string& name, std::string& args) {
+  if (!v.isObject()) return false;
+  const json::Value* o = &v;
+  if (v["name"].isNull() && v["function"].isObject()) o = &v["function"];
+  const json::Value& n = (*o)["name"];
+  if (!n.isString() || n.asString().empty()) return false;
+  const json::Value* a = &(*o)["parameters"];
+  if (a->isNull()) a = &(*o)["arguments"];
+  json::Value decoded;
+  if (a->isString()) {
+    auto d = json::parse(a->asString());
+    if (!d.isOk()) return false;
+    decoded = std::move(*d);
+    a = &decoded;
+  }
+  if (a->isNull()) args = "{}";
+  else if (a->isObject()) args = json::dump(*a, -1);
+  else return false;
+  name = n.asString();
+  return true;
+}
+
+}  // namespace
+
+void OutputParser::l3Finish(std::vector<OutputEvent>& out) {
+  std::string buf = utf8Lossy(l3Buf_);
+  l3Buf_.clear();
+  const std::string_view s = buf;
+  std::vector<std::pair<std::string, std::string>> found;
+  size_t i = 0;
+  bool cut = false, bad = false;
+  auto skipSep = [&] {
+    while (i < s.size() && (isWs(s[i]) || s[i] == ';')) ++i;
+  };
+  skipSep();
+  while (i < s.size() && s[i] == '{') {
+    const size_t end = jsonObjectEnd(s, i);
+    if (end == std::string_view::npos) {
+      cut = true;
+      break;
+    }
+    auto v = json::parse(s.substr(i, end - i));
+    std::string name, args;
+    if (!v.isOk() || !l3Call(*v, name, args)) {
+      bad = true;
+      break;
+    }
+    found.emplace_back(std::move(name), std::move(args));
+    i = end;
+    skipSep();
+  }
+  if (bad || (found.empty() && !cut)) {  // not (only) calls: the whole reply is content
+    ++malformed_;
+    emitContent(std::move(buf), out);
+    return;
+  }
+  for (auto& [name, args] : found) {
+    const int index = calls_++;
+    out.push_back({OutputEvent::Kind::ToolBegin, index, std::move(name)});
+    out.push_back({OutputEvent::Kind::ToolArgs, index, std::move(args)});
+    out.push_back({OutputEvent::Kind::ToolEnd, index, {}});
+  }
+  if (cut) {  // an object cut off by the end of generation
+    ++truncated_;
+    if (!holdCalls_) emitContent(std::string(s.substr(i)), out);  // stream mode keeps the text; hold mode drops it
+    return;
+  }
+  if (i < s.size()) emitContent(std::string(s.substr(i)), out);  // text after the calls (llama.cpp keeps it)
 }
 
 void OutputParser::endCall(bool closed, std::vector<OutputEvent>& out) {
@@ -688,6 +812,8 @@ void OutputParser::endCall(bool closed, std::vector<OutputEvent>& out) {
 
 void OutputParser::finish(std::vector<OutputEvent>& out) {
   if (call_) endCall(false, out);
+  if (l3_ == L3::Start && !l3Buf_.empty()) textPend_.insert(0, l3Buf_), l3Buf_.clear();  // whitespace only
+  if (l3_ == L3::Hold) l3Finish(out);
   flushText(out, true);
   wsHeld_.clear();
 }

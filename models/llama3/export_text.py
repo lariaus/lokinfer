@@ -136,6 +136,7 @@ def export(size: str, out: Path | None = None, megakernel: bool = False) -> Path
         "chat_template": "chat_template.jinja",
         "special_tokens": {"bos_token": tcfg.get("bos_token"), "eos_token": tcfg.get("eos_token")},
         "stop_ids": eos,
+        "tool_format": "llama3_json",  # the server's tool-call parser (lokinfer/text/output_parser.h)
         "sampling_defaults": {k: gcfg[k] for k in ("temperature", "top_p", "top_k", "do_sample") if k in gcfg},
         "graphs": graphs,
         "kv": {"layers": cfg.layers, "kv_heads": cfg.kv_heads, "head_dim": cfg.head_dim, "dtype": "f16",

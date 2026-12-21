@@ -1065,7 +1065,7 @@ for a single user, and a second request waits. A `/slots`-like status endpoint s
 
 **Generation knobs**
 - `tools` → template `tools`.
-- `chat_template_kwargs` → `templateKwargs` (allow-list: `enable_thinking`, `preserve_thinking`, `reasoning_effort`).
+- `chat_template_kwargs` → `templateKwargs` (S2: an allow-list `enable_thinking`, `preserve_thinking`, `reasoning_effort`; S4: every key except the server-set `messages`, `tools`, `add_generation_prompt`, `bos_token`, `eos_token`, like llama.cpp).
 - `reasoning_effort` → `enable_thinking`.
 - `max_completion_tokens` / `max_tokens` → `maxOutputTokens`, capped by ctx.
 - `temperature` / `top_p` / `top_k` / `min_p` / `seed` / `presence_penalty` / `frequency_penalty` → `SamplingParams`.

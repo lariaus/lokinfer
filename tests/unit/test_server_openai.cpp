@@ -98,7 +98,9 @@ TEST_CASE("openai: thinking switches", "[server][openai]") {
       r));
   CHECK_FALSE(r.templateKwargs["enable_thinking"].boolean);  // the explicit kwarg wins
   CHECK(r.templateKwargs["preserve_thinking"].boolean);
-  CHECK(r.templateKwargs["other"].isNull());  // not on the allow-list
+  CHECK(r.templateKwargs["other"].asInt() == 1);  // any key reaches the template (S4: date_string)
+  CHECK(parseChatRequest(parse(R"({"messages":[{"role":"user","content":"x"}],
+      "chat_template_kwargs":{"add_generation_prompt":false}})"), r));  // set by the server: refused
   REQUIRE_FALSE(parseChatRequest(parse(R"({"messages":[{"role":"user","content":"x"}],"max_tokens":5,"stop":"END",
       "tool_choice":"none","temperature":0.5,"seed":7,"ignore_eos":true})"), r));
   CHECK(r.maxTokens == 5);
