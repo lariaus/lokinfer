@@ -185,11 +185,15 @@
        "status": "done"
       },
       {
-       "title": "decode fix: resident experts, whole forward as ONE graph (GPU idle 1.4 -> 0.6 ms / token); record running",
-       "status": "doing"
+       "title": "decode fix: resident experts, whole forward as ONE graph (GPU idle 1.4 -> 0.6 ms / token)",
+       "status": "done"
       },
       {
-       "title": "balanced ABBA record, losers fixed, scorecard docs/impl-notes/mn5-mac-l2-scorecard.md",
+       "title": "record 2: 7 / 7 won vs llama.cpp (prefill 0.52-0.56, decode 0.79-0.83); scorecard docs/impl-notes/mn5-mac-l2-scorecard.md",
+       "status": "done"
+      },
+      {
+       "title": "user review of the L2 page before L3 (MLX: no unmerged mlx-lm branch, user 12-21)",
        "status": "todo"
       }
      ]

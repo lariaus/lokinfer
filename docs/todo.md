@@ -463,7 +463,10 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       token (a host read of the router ids before each MoE block): 1.4 ms of 7.45 GPU idle. Fix (model only, runtime
       untouched): Mn5(resident=True, default with n_blocks): one [512, slot] pool per MoE block in file order, router ids
       index it on the GPU, the whole forward = ONE graph: 1 buffer, idle 0.6 ms, decode 7.45 -> 6.9 ms; same 47 / 48
-      check. gpu.early_commit 2 / 16 / 32 no better (GPU waits on encoding). Record 2 running.
+      check. gpu.early_commit 2 / 16 / 32 no better (GPU waits on encoding).
+      13:41 record 2 (resident): 7 / 7 won vs llama.cpp: prefill 0.543 / 0.563 / 0.536 / 0.516, decode 0.785 / 0.826 /
+      0.794 (docs/impl-notes/mn5-mac-l2-scorecard.md, commit 3fb91ce). MLX: not a reference (mlx-lm support only in an
+      unmerged PR; user 12-21: don't set that up). Waiting on the user's review before L3.
       Search online first (per step): llama.cpp nemochonk graph fusions (rms_norm+mul, moe top-k fusion), llama-bench
       -ub sweeps on MoE, MoE router backend-noise ties (llama.cpp test change).
 - [ ] MN5.15 L3: full model out of core vs llama.cpp MoE cache (same file, same cache budget) (step 13)

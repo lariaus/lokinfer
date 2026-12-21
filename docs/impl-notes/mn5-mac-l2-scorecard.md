@@ -33,7 +33,7 @@ Fix: resident mode (models/mn5/model.py, model only): one [512, slot] pool per M
 (slot = expert id), router ids index it on the GPU, the forward pass = one graph: 1 buffer, idle 0.6 ms (encoding 130
 dispatches before the GPU starts), 6.9 ms. gpu.early_commit 2 / 16 / 32: no better (the GPU then waits on encoding).
 
-## Record 2 (2026-12-21 13:33-13:45, resident, one graph per call): 7 / 7 won
+## Record 2 (2026-12-21 13:30-13:41, resident, one graph per call): 7 / 7 won
 
 | case | ours ms | llama.cpp ms | ours / llama.cpp | runs (ours; ref) |
 |---|---|---|---|---|
