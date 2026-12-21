@@ -598,3 +598,11 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
   and both K read 0.92 vs MLX: the gap is the 64x32 tile's efficiency at N 3072, not its prologue.
 - Hybrid on latent_up 512 (now that the hybrid runs the lean tiles): 5:3 284.9 -> 281.5 us (0.920 -> 0.909), residual
   variant 297.2 -> 293.1, both orders; 6:2 / 4:2 lost, 5:4 a tie; 1024 no F:S won. Added to MN5_HY; recorded 0.909.
+- Hybrid on latent_down 1024 (192 lean tiles vs 180 slots), both harnesses in one process each, both orders: serialized
+  15:2 +1.7 %, 15:3 +5 %, 14:2 -1.3 %; on the MLX cell (independent repeats) every F:S +13..20 % (the partials
+  serialize the siblings). Not kept: the 12-tile spill is not where the serialized time goes.
+- Lost / no effect (10:20-10:35): the 64x32 lean tile with 4-half weight-row padding (7.4 instead of 7.7 KB per tile,
+  to fit 8 tiles under a ~60 KB budget): identical times both orders -> threadgroup memory is not the binding limit
+  either; a persistent 64x32 kernel (G threadgroups walking tile = tid + i G, G 210 / 240 / 480): latent_up 1024 538
+  -> 573..775 us, latent_down 512 260 -> 323..338 (static tile walking loses the hardware's dynamic balance; per-tile
+  launch cost is not measurable). Both deleted.
