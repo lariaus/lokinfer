@@ -463,7 +463,7 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             unchanged) once the cache design settles (after L3.5 / L3.7 / eviction policy); removes the Python adapter
             (lokinfer-decode, a future server) and the Python share of the ~150 us GPU idle per MoE block.
             Search: llama.cpp MoE cache host path (llama-moe-cache.cpp), our C++ text pipeline Session hooks.
-      - [~] L3.4 record vs llama.cpp (rounds, rotated), losers -> fixes (GPU slot lookup to drop the per-block host
+      - [x] L3.4 record vs llama.cpp (rounds, rotated), losers -> fixes (GPU slot lookup to drop the per-block host
             16:21 RECORD 1 running: bench.e2e.run --model mn5 --engines lokinfer,llamacpp --rounds 2 --repeats 1 --record
             (default 3 x 3 = ~1.5 h, shrunk to ~30-35 min per the time rule; balanced engine rotation).
             16:27 caveat: another session's CPU job (tts_calib, ~4 cores, 4.7 GB) runs during round 1 (not mine:
@@ -482,6 +482,12 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             51156), multiturn-warm 2034 ms; TPOT 70.5-85.7 ms. llama.cpp (contaminated): TTFT 4910 / 5487 / 14157 /
             27065 / 134852 / 3368. Every cell ours, but a win over an inflated reference does not count: re-record when
             quiet before calling L3 won.
+            18:47 RECORD 3 (18:09-18:47, quiet-watcher start, reference CLEAN: llama.cpp TPOT 110.5-118.8 +-0..8): KEPT on
+            the page: lokinfer #1 in 5 / 6 TTFT, 6 / 6 TPOT. TTFT ours / llama.cpp: chat-short 3520 / 4295, answer-long
+            5636 (+-1998) / 4899 = 1.15 LOSER, balanced 5969 / 13220, prompt-long 6844 / 27028, prompt-xl 18763 / 107682,
+            multiturn-warm 2033 / 2247 (0.905: misses goal #3). TPOT 69.3-82.4 / 110.5-118.8 (0.59-0.69).
+            answer-long is BIMODAL on our side in both records (6635 / 4637 here, +-1631 in record 2); round 1 overlapped
+            another session's job, but the same spread twice = investigate, not excuse. Next: L3.9.
             round trips; prefetch / prediction), re-record.
             Search: ProMoE / flash-moe / oMLX overlap designs, llama.cpp in-graph cache lookup (CUDA only).
 - [x] MN5.16 E2E pipeline: tokenizer (gpt2 BPE, tekken-num3 pre-tokenizer), GDP state + DSA KV cache, sampler,
@@ -528,6 +534,11 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       Search online first: docs/how-to-port-transformer-model-details.md results section.
 - [ ] MN5.20 beat every reference on every case (L1 -> L2 -> L3), then keep optimizing against ourselves (steps 14-15)
       Search online first: per step, per losing case.
+      - [~] L3.9 short-prompt TTFT: answer-long (256 tok) loser 1.15 + bimodal 4.6 / 6.6 s; multiturn-warm 0.905.
+            18:47 start: find the bimodality first (repeat answer-long alone, count SSD / host loads + read wait per
+            run), then cut short-prefill expert bytes / overlap. Search online first: MoE prefill expert offloading
+            (MoE-Lightning, Fiddler CPU-compute for cold experts, llama.cpp op-offload batch threshold), SSD read
+            scheduling for prefill.
 - [ ] MN5.21 doc sweep + full normal suite (step 16)
       Search online first: docs/how-to-port-model-details.md step 16 checklist.
 

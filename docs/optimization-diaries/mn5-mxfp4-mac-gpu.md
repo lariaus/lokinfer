@@ -747,3 +747,12 @@ MLX steel mma.h / matmul.cpp / quantized.h, llama.cpp ggml-metal.metal kernel_mu
   0.76), TPOT 0.65-0.69. Record 2 put us ahead on all 12 cells, but llama.cpp's TPOT swung 107-218 ms while another
   session's jobs ran (its 16.5 GB near the cliff makes it the most sensitive engine), so it was kept off the results
   page. Re-record on a quiet machine.
+
+### 2026-12-21 18:48 L3 record 3: clean reference, one honest loser
+
+Waited for a quiet Mac with a watcher (no heavy pipeline jobs, load < 4, wired < 6 GB, no lock holder, 5 min). The
+first watcher never fired: it matched an idle watcher script of another session; count real load, not process names.
+llama.cpp stayed clean (TPOT 110.5-118.8 ms). Page: lokinfer #1 in 5 / 6 TTFT and 6 / 6 TPOT (TPOT 0.59-0.69).
+answer-long TTFT lost 5636 vs 4899 ms: our two rounds were 6635 and 4637 ms, and record 2 showed the same spread
+(+-1631). One round overlapped another session's job, but a spread seen twice is a property to explain, not noise to
+excuse: L3.9 starts by repeating answer-long alone with per-run load counts. multiturn-warm TTFT 0.905 misses goal #3.

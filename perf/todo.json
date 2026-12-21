@@ -151,7 +151,11 @@
        "status": "done"
       },
       {
-       "title": "L3.4 record: 12/12 ours, ref noisy -> re-record",
+       "title": "L3.4 record: 5/6 TTFT, 6/6 TPOT (clean)",
+       "status": "done"
+      },
+      {
+       "title": "L3.9 answer-long TTFT 1.15 + bimodal",
        "status": "doing"
       }
      ]

@@ -3444,3 +3444,4 @@ Night (phone back, autonomous):
 - 17:42 L3.4 record 2 done: ours ahead on 12 / 12 but llama.cpp contaminated by other jobs (TPOT 107-218); re-record when quiet.
 - 2026-12-21 17:44 SRV Q7 decided by user: no separate server results page yet (todo.md updated).
 - 2026-12-21 17:58 SRV S4 done (1B, 8/8 cells ahead over HTTP); S5 started (slot picker, pinned llama-server, concurrency).
+- 2026-12-21 18:47 MN5 L3 record 3 (clean ref) kept: 5/6 TTFT, 6/6 TPOT; answer-long TTFT loser 1.15, bimodal -> L3.9.
