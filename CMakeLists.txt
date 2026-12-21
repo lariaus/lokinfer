@@ -188,6 +188,7 @@ add_library(lokinfer_text STATIC
   src/text/sampler.cpp
   src/text/stop.cpp
   src/text/reasoning.cpp
+  src/text/output_parser.cpp
   src/text/options.cpp
   src/text/postprocess.cpp
   # media input (S2-S3, docs/impl-notes/qwen3-asr-e2e-plan.md): the audio front end the pipeline runs for audio models
@@ -261,6 +262,9 @@ add_library(lokinfer_bench_lib STATIC bench/kernels/conv_bench.cpp bench/kernels
 target_link_libraries(lokinfer_bench_lib PUBLIC lokinfer_runtime)
 add_dependencies(lokinfer_bench_lib lokinfer_bench_metallib)
 
+set(LOKINFER_SERVER_TEST_SOURCES
+  tests/unit/test_text_output_parser.cpp
+)
 set(LOKINFER_UNIT_TEST_SOURCES
   tests/unit/test_binary.cpp
   tests/unit/test_compiler.cpp
@@ -273,6 +277,7 @@ set(LOKINFER_UNIT_TEST_SOURCES
   tests/unit/test_text_jinja.cpp
   tests/unit/test_text_reasoning.cpp
   tests/unit/test_text_kv_ring.cpp
+  ${LOKINFER_SERVER_TEST_SOURCES}
   tests/unit/test_audio.cpp
   tests/unit/test_speech.cpp
   tests/unit/test_capi_stt.cpp
@@ -379,4 +384,8 @@ if(LOKINFER_BUILD_TESTS)
   endif()
   include(Catch)
   catch_discover_tests(lokinfer_unit_tests)
+  # lokinfer-server's unit tests alone (output parser, OpenAI mapping, engine scheduler, mock model): a small target
+  # for fast iteration; the same files are also in lokinfer_unit_tests.
+  add_executable(lokinfer_server_tests ${LOKINFER_SERVER_TEST_SOURCES})
+  target_link_libraries(lokinfer_server_tests PRIVATE lokinfer_text Catch2::Catch2WithMain)
 endif()
