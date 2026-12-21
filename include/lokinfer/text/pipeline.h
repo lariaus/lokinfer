@@ -175,6 +175,10 @@ class Session {
   Expected<GenerateResult> generate(const GenerateRequest& req);
   // Drops the cache (the next request prefills from position 0: the cold-cache benchmark scenarios).
   void reset();
+  // How many leading ids of a text prompt generate() would keep from the cache (keepCache true): the longest common
+  // prefix capped at size - 1, after the ring and state-group rules. No work, no side effects (a server picks the slot
+  // that keeps the most).
+  size_t reusablePrefix(const std::vector<int32_t>& prompt) const;
   const std::vector<int32_t>& cachedIds() const;
 
   struct Impl;

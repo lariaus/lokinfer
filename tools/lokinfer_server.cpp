@@ -28,6 +28,7 @@
 #include "lokinfer/server/engine.h"
 #include "lokinfer/server/mock.h"
 #include "lokinfer/server/openai.h"
+#include "lokinfer/server/text_engine.h"
 
 using namespace lk;
 using namespace lk::server;
@@ -69,10 +70,12 @@ void operator delete[](void* p, std::size_t, std::align_val_t) noexcept { std::f
 
 namespace {
 
-const char* kUsage = R"(usage: lokinfer-server --mock [SCRIPT.json] [options]
+const char* kUsage = R"(usage: lokinfer-server (--model DIR|ID | --mock [SCRIPT.json]) [options]
 
   --mock [FILE]          serve the mock model (a script: include/lokinfer/server/mock.h; no file: echo replies)
-  --model DIR            a real text model folder (not available before phase S4)
+  --model DIR|ID         a lokinfer text model folder, or an id under ~/.cache/lokinfer/models/
+  --ctx-size N           --model: KV capacity per slot in tokens (default: the folder's e2e_options.json)
+  --tool-format F        --model: override the manifest's tool_format (gemma4, hermes_json, llama3_json, none)
   --host HOST            bind address (default 127.0.0.1)
   --port N               port (default 8080; 0 = any free port)
   --model-id ID          the model id reported and expected (default: the model's)
@@ -94,7 +97,8 @@ const char* kUsage = R"(usage: lokinfer-server --mock [SCRIPT.json] [options]
 struct Args {
   bool mock = false;
   std::string script, modelDir, host = "127.0.0.1", modelId, reasoningKey = "reasoning_content";
-  int port = 8080, slots = 2, threads = 16, maxQueue = 64;
+  std::string toolFormat;
+  int port = 8080, slots = 2, threads = 16, maxQueue = 64, ctxSize = 0;
   double pollMs = 2, tokenMs = -1, prefillUs = -1;
   bool verbose = false;
 };
@@ -121,6 +125,8 @@ Args parseArgs(int argc, char** argv) {
       a.mock = true;
       if (i + 1 < argc && argv[i + 1][0] != '-') a.script = argv[++i];
     } else if (f == "--model") a.modelDir = value(i);
+    else if (f == "--ctx-size") a.ctxSize = static_cast<int>(number(i));
+    else if (f == "--tool-format") a.toolFormat = value(i);
     else if (f == "--host") a.host = value(i);
     else if (f == "--port") a.port = static_cast<int>(number(i));
     else if (f == "--model-id") a.modelId = value(i);
@@ -134,8 +140,7 @@ Args parseArgs(int argc, char** argv) {
     else if (f == "--verbose") a.verbose = true;
     else usageError("unknown option " + f);
   }
-  if (!a.modelDir.empty()) usageError("--model: real models are served from phase S4 on; use --mock");
-  if (!a.mock) usageError("--mock is required (phase S2)");
+  if (a.mock == !a.modelDir.empty()) usageError("one of --model or --mock is required");
   if (a.reasoningKey != "reasoning_content" && a.reasoningKey != "reasoning")
     usageError("--reasoning-key: reasoning_content or reasoning");
   if (a.slots < 1 || a.threads < 2 || a.maxQueue < 1 || a.pollMs <= 0) usageError("invalid --slots / --threads / ...");
@@ -262,7 +267,9 @@ struct Server {
     job->maxTokens = cr.maxTokens;
     job->ignoreEos = cr.ignoreEos;
     job->cachePrompt = cr.cachePrompt;
-    job->parseTools = cr.toolChoice != ToolChoice::None;
+    // llama3_json has no call marker (a call is a reply that is a JSON object): parse it only when the request has tools
+    job->parseTools = cr.toolChoice != ToolChoice::None &&
+                      (model->info().output.tools != text::ToolFormat::Llama3Json || cr.tools.isArray());
     job->stop = cr.stop;
     job->temperature = cr.temperature;
     job->topP = cr.topP;
@@ -420,12 +427,7 @@ void onSignal(int) {
   if (auto* s = gServer.load()) s->stop();
 }
 
-}  // namespace
-
-int main(int argc, char** argv) {
-  Args a = parseArgs(argc, argv);
-  signal(SIGPIPE, SIG_IGN);
-
+Expected<std::shared_ptr<Model>> makeMockScript(const Args& a) {
   json::Value script;
   if (!a.script.empty()) {
     auto s = json::parseFile(a.script);
@@ -443,8 +445,35 @@ int main(int argc, char** argv) {
   };
   if (a.tokenMs >= 0) setNum("token_delay_ms", a.tokenMs);
   if (a.prefillUs >= 0) setNum("prefill_us_per_token", a.prefillUs);
-  auto model = makeMockModel(script);
-  if (!model.isOk()) usageError(model.status().message());
+  return makeMockModel(script);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  Args a = parseArgs(argc, argv);
+  signal(SIGPIPE, SIG_IGN);
+
+  Expected<std::shared_ptr<Model>> model = Status::error("no model");
+  if (!a.modelDir.empty()) {
+    TextModelOptions to;
+    to.ctxSize = a.ctxSize;
+    to.toolFormat = a.toolFormat;
+    to.modelId = a.modelId;
+    const auto t0 = std::chrono::steady_clock::now();
+    model = loadTextModel(a.modelDir, to);
+    if (!model.isOk()) {
+      std::fprintf(stderr, "lokinfer-server: --model %s: %s\n", a.modelDir.c_str(), model.status().message().c_str());
+      return 1;
+    }
+    std::fprintf(stderr, "lokinfer-server: loaded %s (ctx %d, tool_format %s) in %.1f s\n",
+                 (*model)->info().id.c_str(), (*model)->info().ctxSize,
+                 text::toolFormatName((*model)->info().output.tools),
+                 std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+  } else {
+    model = makeMockScript(a);
+    if (!model.isOk()) usageError(model.status().message());
+  }
 
   Server srv;
   srv.args = a;

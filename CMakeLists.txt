@@ -208,6 +208,7 @@ add_library(lokinfer_server_core STATIC
   src/server/openai.cpp
   src/server/engine.cpp
   src/server/mock.cpp
+  src/server/text_engine.cpp
 )
 target_include_directories(lokinfer_server_core PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(lokinfer_server_core PUBLIC lokinfer_text)

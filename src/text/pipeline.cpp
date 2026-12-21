@@ -512,6 +512,26 @@ void Session::reset() {
 }
 const std::vector<int32_t>& Session::cachedIds() const { return impl_->kvIds; }
 
+size_t Session::reusablePrefix(const std::vector<int32_t>& prompt) const {
+  // the same rules as generate() step 2, for a text prompt (no media keys)
+  const Impl& s = *impl_;
+  const TextModel::Impl& m = s.model->impl();
+  if (prompt.empty()) return 0;
+  const size_t n = std::min(s.kvIds.size(), prompt.size() - 1);
+  size_t lcp = 0;
+  while (lcp < n && s.kvIds[lcp] == prompt[lcp] && (lcp >= s.kvKeys.size() || s.kvKeys[lcp] == 0)) ++lcp;
+  std::vector<KvRing> rings;
+  for (const auto& g : m.kv)
+    if (!g.state) rings.push_back({g.rows, g.window});
+  lcp = ringReusablePrefix(lcp, s.kvIds.size(), rings);
+  if (m.hasState) {
+    const size_t sp = s.snapIds.size();
+    const bool snapOk = sp > 0 && sp <= lcp && std::equal(s.snapIds.begin(), s.snapIds.end(), prompt.begin());
+    lcp = stateReusablePrefix(lcp, s.kvIds.size(), snapOk ? sp : 0);
+  }
+  return lcp;
+}
+
 Expected<GenerateResult> Session::generate(const GenerateRequest& req) {
   Impl& s = *impl_;
   const TextModel::Impl& m = s.model->impl();
