@@ -357,6 +357,8 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       zero rows keep N % 64 == 0, unpadded was 5 % slower): new cell gdp_qkv|ba|gate 0.73 / 0.73 / 0.72 vs llama.cpp,
       0.87 / 0.89 / 0.85 vs MLX (same packed matrix); gdp_gate loser gone. Model test green. Next: pack the DSA
       [q | k | v | idx_k] projections from the same input.
+      03:16: emb 1024 re-measured 0.83 -> vs llama.cpp 69 / 70 <= 0.90 (lm_head 1 = DRAM ceiling). Q8 small-N knobs
+      re-raced, current table wins; research agent on new Q8 GEMM structures (Q8 losers vs MLX at parity, 0.91-1.03).
       Search online first: per losing kernel: the reference kernel source + issues.
 - [ ] MN5.14 L2: forward pass on the truncated GGUF vs llama.cpp at every shape (step 12)
       Search online first: llama-bench on truncated models, graph-level fusion in llama.cpp nemochonk.

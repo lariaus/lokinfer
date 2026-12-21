@@ -3226,3 +3226,9 @@ Night (phone back, autonomous):
   kernel tests 468 green incl. Qwen3.8's conv), model test 3/3 green (47 s). Unpadded N 18528 was 5-6 % slower than
   the three GEMMs (missed the aligned path); padded to 18560 1 % faster. Cell gdp_qkv|ba|gate 0.73 vs llama.cpp,
   0.85-0.89 vs MLX: the gdp_gate loser (MLX 1.00 / 0.96) is gone.
+- 03:11-03:15 MN5.13 Q8 small-N probes (ab_gpu_time ARMS, one recording per cell): latent_down 512 split S5 299 us
+  (GEMM 290 + reduce 15.5, prof-lokinfer --dispatch-times: 12x8x5 = 480 groups = 2 waves) vs unsplit 64x32 329, 32x32
+  340, S3 331, S4 326; dsa_q|shexp_up 512 S2 1469 = S3 1467, S1 1547, S4 1590, 64x32 1611; 1024 unsplit 3021 best.
+  Current settings stay. MLX moved up to 10 % inside one recording (dsa_q 1024 MLX 3416-3510 vs 3106 at 02:02).
+  MLX has no split-K quantized kernel for this GPU (only its nax / qvm variants): its 8.35 TF on latent_down is
+  unsplit 32x32 qmm_t. Q8 core knobs exhausted -> research pass (agent) for new techniques.

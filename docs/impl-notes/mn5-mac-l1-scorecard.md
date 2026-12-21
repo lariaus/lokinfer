@@ -47,6 +47,9 @@ N a multiple of 64: unpadded N 18528 missed the aligned GEMM path and was 5-6 % 
 is 1 % faster (6407 -> 6333 us at 512 rows, 12700 -> 12610 at 1024, 139 -> 136 at T 1). Cells: 70 vs llama.cpp (68 <=
 0.90), 30 vs MLX (~20 <= 0.90). Still above 0.90 vs MLX: latent_down, idx_qb, dsa_q|shexp_up, gdp_out 1024,
 latent_up, dense_up 512.
+Update 03:16: emb re-measured 0.626 / 0.712 / 0.828 (the 0.901 at 1024 was noise): vs llama.cpp 70 / 70 won, 69 / 70
+<= 0.90 (only lm_head 1, the DRAM ceiling). Q8_0 small-N knobs re-raced (split S, 64x32 / 32x32 unsplit): the current
+table wins everywhere (worklog 03:11).
 Changes since 12-20 23:47: [beta | alpha] packed into one N 96 projection (cell gdp_beta|alpha), DSA [k | v | indexer
 k] packed into one N 640 projection + one fused cache write (cell dsa_k|v|idx_k; kv_write now the fused write), Q8_0
 split-K k-major staging (f16.q80_sk_pf 2), prefetch + k-major unsplit 64x64 tiles (f16.q80_pt), decode GEMV shapes

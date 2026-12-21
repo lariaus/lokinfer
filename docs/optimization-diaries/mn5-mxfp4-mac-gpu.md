@@ -334,3 +334,7 @@ T 1 / 512 / 1024 (6.5x / 2.7x / 2.5x the reference).
   beta | alpha | gate] at N 18528 (not a multiple of 64) ran 5-6 % slower than the three separate GEMMs; 32 zero rows
   (N 18560) made it 1 % faster than them and took the 1536-wide gate GEMM (MLX 1.00 / 0.96) off the loser list. The
   consumers read their columns through a row stride + column offset, so nothing is copied.
+- 12-21 03:15: on the small-N Q8_0 cells the split-K reduce is only ~5 % (latent_down 512: 290 us GEMM + 15.5 us
+  reduce); our split GEMM part alone runs at MLX's whole-call rate (8.33 vs 8.35 TF). Every tile / slice knob
+  re-raced loses to the current table; the gap to 0.90 vs MLX (~9.3 TF on a 96-tile problem) needs a different kernel
+  structure, not a knob.
