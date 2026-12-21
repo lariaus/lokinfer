@@ -458,6 +458,8 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             28.2 -> 6.4 s (chunk 512). Single-chunk prompts (chat-short 128, answer-long 256, multiturn 41 new) are
             unchanged: their cost is the expert reads of one sweep (~400 experts / block touched) -> L3.6 (I/O rate,
             hits, pollution). Next: pytest test_mn5 + pipeline, then the E2E rerun of the 2 TTFT losers.
+      - NEXT after L3 (user 22:08): once L3 E2E is done and TTFT / TPOT completely crush llama.cpp, optimize serving
+            MN5 through pi (lokinfer-server + MN5 C++ runner).
       - [~] L3.8 STARTED 21:04 (user 21:03: "should we just do that already? ... profiling / perf / estimation"; fine if
             it does not fix the submit cliff). Python-side tuning frozen after the pf_read A/B. Step 1: map the C++ text
             pipeline + research C++ / Metal MoE-offload drivers: DONE 21:10 -> docs/impl-notes/mn5-cpp-driver-plan.md
@@ -465,6 +467,20 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             pool, ExpertCache port ~1k lines C++; prior art: llama.cpp per-layer round trips on Metal, a C++/Metal engine
             at one command buffer per token via a GPU slot resolve + shared events + MTLIOCommandQueue). Next: step 1
             (export) after the component table.
+            22:07 user: the C++ driver is the VERY FIRST task of the L3 work ("rewriting the driver in C++ must be the
+            very first task"); the 4 picked fixes go into the C++ cache. Worktree ~/i/lokinfer-mn5cpp (branch mn5-cpp,
+            from server 25a2b6e; merged to main after the server merge) so C++ edits never rebuild the install running
+            jobs use. 22:08 design written (plan doc "Design"): opt-in runner in TextModel (manifest "runner": one
+            multi-entry skeleton + expert_cache geometry + state), ModelRunner interface (prefill / decode -> logits,
+            reset / snapshot / restore), src/text/runners/moe_stream.cpp (ExpertCache + segment driver), gate = same
+            tokens as the Python driver (sha 8310f5bc3616).
+            Steps: [ ] 1 export (models/mn5/export_text.py; packed dsa_all / gdp_all into the fold so constants alias)
+                   [ ] 2 ModelRunner hook in TextModel / Generation (synchronous logits path)
+                   [ ] 3 C++ ExpertCache (pool storage, host level, LRU, cold prefill, pf_cold, reader + copy threads)
+                   [ ] 4 segment driver: decode + layer-major prefill, prefix reuse via state snapshot
+                   [ ] 5 gate: same tokens; component table + L3 scenarios with the C++ engine
+                   [ ] 6 the 4 user fixes in C++ (KV reset, prefill bytes, decode bytes, host copies), no regression
+                   [ ] 7 GPU-side slot table / fewer submits
             (was: PLANNED, user 14:21: the Python driver is the fast-iteration path, not the end state): MN5
             orchestration in C++ (expert cache, reader threads, segment driver: an opt-in model runner, default runtime
             unchanged) once the cache design settles (after L3.5 / L3.7 / eviction policy); removes the Python adapter

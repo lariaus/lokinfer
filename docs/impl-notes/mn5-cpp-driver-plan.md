@@ -62,3 +62,24 @@ unchanged. Started 2026-12-21 (user: "should we just do that already? ... profil
 - WWDC22 10104 "Load resources faster with Metal 3"; gpustack/genie PR #1 (MTLIO transport)
 - Papers: ProMoE, HOBBIT, PowerInfer-2, LLM in a flash, DALI (2602.03495), Speculating Experts (2603.19289),
   MoE-CORE (2610.01950), FATE (2502.12224), 2511.10676
+
+## Design (2026-12-21 22:08)
+
+The C++ text pipeline stays generic; a model folder may declare an opt-in **runner** that owns the forward pass:
+
+- Manifest (`lokinfer-text/1`): `"runner": {"kind": "moe_stream", "graphs": "mn5.gpu", ...}` instead of the
+  prefill / decode graph roles. `graphs["mn5.gpu"]` = ONE multi-entry skeleton (entries `start`, `mix_<i>`, `ffn_<i>`
+  per MoE block, the same `_segments` the Python driver compiles; one arena, constants bound once), constants as byte
+  ranges of the fold's files (aliased, not copied). `expert_cache`: experts.bin path + geometry (slot bytes, n_expert,
+  MoE block list), GPU slots, host slots, readers, options (cold_prefill, pf_cold, pf_read is in the graphs).
+  `state`: the GDP layers (recurrent, `kind: state`, snapshot after the assistant header as Qwen3.8) and the DSA
+  layers (positional KV, three tensors per layer).
+- `TextModel::Impl` gets `std::shared_ptr<ModelRunner> runner` (src/text/runner.h): `prefill(ids, pos) -> logits row`,
+  `decode(id, pos) -> logits row`, `reset()`, `snapshot()` / `restore()`. When a runner exists, Generation uses the
+  synchronous logits path for every step (host argmax / sampler; the GPU-ring token-in/token-out path is for whole-
+  model decode graphs), `kv_groups` are empty and `hasState` follows the runner (stateReusablePrefix logic unchanged).
+- `src/text/runners/moe_stream.cpp`: the ExpertCache (GPU pool = one rt storage, host level = malloc'd slots, LRU
+  maps, cold prefill, pf_cold, reader threads with F_NOCACHE pread, copy threads optional) + the segment driver
+  (decode: start -> per MoE block begin / prefetch / mix / finish / ffn; prefill: layer-major over chunks).
+- Gate: identical greedy token ids to the Python driver (answer-long 1024 tokens, sha 8310f5bc3616 at pf_read on), then
+  the component table (bench/models/mn5_components.py gets a C++ engine) and the L3 scenarios.

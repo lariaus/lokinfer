@@ -6112,6 +6112,22 @@ item, investigated, benchmarked, profiled and optimized like a Level 1 kernel lo
 of the total near zero) are listed, not chased. For out-of-core MoE models the expert cache comes first
 (docs/big-models.md "Out-of-core MoE").
 
+How it was done for MN5 (2026-12-21, bench/models/mn5_components.py; the table is in docs/big-models.md):
+- One SESSION per engine, not one request: load -> a cold request -> a multiturn-warm turn (prime the history, then
+  the warm turn: prefix reuse) -> the cold request again with a warm cache (carry-over between requests). Fresh
+  process each, engines alternated by round, medians of >= 2 rounds, identical requests (same ids).
+- Ours: wrap the driver's own functions with timers (template render, prefill, forward, snapshot / restore / reset,
+  cache begin / finish / prefetch, every graph call, reader-thread jobs by kind), and subtract the prefill share from
+  the decode timers (prefill calls the same functions). Reference: stamps in its worker around render, prefix reuse,
+  prefill, each decode call, sampling, detokenize.
+- Async engines: llama_decode returns before the GPU is done; time llama_synchronize separately, or the GPU wait shows
+  up as "sampling" (8 ms / token on MN5).
+- GPU busy / idle per token from a Metal System Trace of each engine (busy ms / tokens in the trace span).
+- Columns: ours, reference, winner, by how much, why, share of TTFT / TPOT (what a fix could gain). The user picks
+  which losers to fix; a fix is accepted only if no other component or scenario gets worse (user, 2026-12-21).
+- Measure the background work too: thread time by job kind found MN5's host-level copies taking ~20 % of the SSD
+  reader threads, which no per-request stamp showed.
+
 ### Correctness end to end (S5, 2026-12-08; research-asr-e2e/s5-tests.md)
 
 - Compare generated ids, not only text: equal, or the first difference at a reference near-tie (top-1 - top-2 logit

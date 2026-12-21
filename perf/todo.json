@@ -163,12 +163,46 @@
        "status": "doing"
       },
       {
-       "title": "L3.8 C++ driver for MN5",
-       "status": "doing"
+       "title": "L3.8 C++ driver (FIRST, user)",
+       "status": "doing",
+       "items": [
+        {
+         "title": "1 export: multi-entry skel, aliased",
+         "status": "doing"
+        },
+        {
+         "title": "2 runner hook in TextModel",
+         "status": "todo"
+        },
+        {
+         "title": "3 C++ ExpertCache",
+         "status": "todo"
+        },
+        {
+         "title": "4 segment driver + prefix reuse",
+         "status": "todo"
+        },
+        {
+         "title": "5 gate: same tokens, component table",
+         "status": "todo"
+        },
+        {
+         "title": "6 the 4 user fixes, no regression",
+         "status": "todo"
+        },
+        {
+         "title": "7 GPU slot table, fewer submits",
+         "status": "todo"
+        }
+       ]
       },
       {
        "title": "L3.10b component table: 4 fixes (user)",
        "status": "doing"
+      },
+      {
+       "title": "NEXT: serve MN5 via pi (after L3 crush)",
+       "status": "todo"
       }
      ]
     },
