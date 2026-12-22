@@ -29,6 +29,15 @@ User decisions recorded during the guide's review (2026-11-29), so agents don't 
 - On iPhone, the whole E2E pipeline runs on the phone; the Mac only sends requests and collects device-side timings.
 - Speculative decoding: deferred (explore later). Open: whether a separate draft model counts as a lossless knob.
 
+## Expert-streaming MoE models (experts larger than RAM): start from the MN5 playbook
+
+A model whose experts stream from the SSD (MN5, 2026-12-22: L3 record 5, 12 / 12 vs llama.cpp, TPOT 2.7-4.2x faster)
+wins or loses on the expert path, not on the kernels alone. Before designing its driver, read docs/big-models.md
+"What beat llama.cpp end to end" (the 8-point checklist: layer-major prefill, next-block prediction + prefetch, a
+two-level exclusive cache sized from free memory, cold prompt sweeps, Level 1 kernels, a C++ driver with async
+command buffers, overlap of all expert-independent work with the wait, stage-by-stage measurement against the
+reference's own counters) and the MN5 diary (docs/optimization-diaries/mn5-mxfp4-mac-gpu.md) for the rejected ideas.
+
 ## Profiling and optimization: tools and docs to use FIRST (read before EVERY measurement, race or profile)
 
 User, 2026-12-09: "for profiling / opti use all the tools and docs you have at your disposal". Agents keep re-deriving

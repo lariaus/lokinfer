@@ -3491,3 +3491,5 @@ Night (phone back, autonomous):
 - 2026-12-22 07:32 MN5: pf_defer rank 5 accepted (TPOT median -2.2 %, mn5cpp 2a2e31f); stage B re-measured: llama.cpp prefill reads = distinct need minus its warm-up cache (tie)
 - 2026-12-22 08:21 MN5: mix_shared accepted (shared expert in the mixer graph: TPOT -3.8 %, prompt-xl cold decode -6 %, same bits, prefill equal; mn5cpp eda6013)
 - 2026-12-22 08:58 MN5: L3 RECORD 5 (C++ eda6013): 12 / 12 ours, TPOT 0.24-0.37x (rec 4 0.39-0.57x), TTFT 0.16-0.71x; mn5cpp b32135c (~37 min)
+- 2026-12-22 09:10 MN5: exact per-expert decode down (L1 -10 %, tokens change, TPOT flat alone); cb view after mix_shared: 12.6 ms/token idle before FFNs; next = expert split graphs
+- 2026-12-22 09:10-09:13 MN5 L3 closed by the user ("and I approve for L3") on RECORD 5 (12 / 12, TTFT 0.16-0.71x, TPOT 0.24-0.37x); docs: big-models.md checklist "What beat llama.cpp end to end" + transformer details pointer for expert-streaming models; todo items 1-3, MN5.15 / 17 / 20 closed; item 4 (MN5 serving through pi) started. (3 min)

@@ -47,7 +47,7 @@ test-backend-ops; L2 = a layer-truncated GGUF that fits in RAM (same shapes, com
 same machine, same cache budget); MLX L3 not comparable (no expert streaming: swap).
 
 ### MN5 L3: what is left, in the user's order (user, 2026-12-21 21:59-22:08)
-- [~] 1. C++ driver FIRST (user: "rewriting the driver in C++ must be the very first task"). Worktree ~/i/lokinfer-mn5cpp.
+- [x] 1. C++ driver FIRST (user: "rewriting the driver in C++ must be the very first task"). Worktree ~/i/lokinfer-mn5cpp.
       - [~] 1 export: packed trunk (fold.pack -> packed/), Mn5(export=True), models/mn5/export_text.py (one multi-entry
             "mn5.gpu" skeleton, runner manifest, state as kv_groups); export run queued.
       - [~] 2 runner hook in src/text/pipeline.cpp (manifest "runner": moe_stream; synchronous logits path): compiles.
@@ -95,7 +95,7 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             in a detached (requested-resident) set; 10 GB attached: 0.047. Fix direction: keep the big expert pool
             out of the queue's set (per-command-buffer sets / detached), then the one-level ~16 GB pool. Next micro-
             test (after A/B 9): per-buffer 1 GB sets and one 10 GB per-buffer set.
-- [~] 2. Fix the 4 stages the user picked (from the component table). RULE (user): "the goal isn't to fix them at all
+- [x] 2. Fix the 4 stages the user picked (from the component table). RULE (user): "the goal isn't to fix them at all
       costs. I fix only can be accepted if it doesn't affect negatively something else" (gate: TTFT, TPOT, multiturn,
       bytes, same tokens). Columns as in the user's table: ours | llama.cpp | winner | why | effect on E2E.
       - [x] A. KV reset for a new prompt (DONE in C++: never re-zeroed, same tokens on a 2nd request): 4-5 ms | 0 ms | llama.cpp | fresh zeroed state tensors each request | 0.1 %
@@ -130,7 +130,9 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             cancellable): TPOT -4.5 / -5.9 %, TTFT +0.4 / -0.05 % -> ACCEPTED, manifest default copiers 2. The one-level
             pool route (no copies at all) is closed on this Mac: past ~10 GB the GPU working set leaves the wired
             budget (13 GB attached per buffer: 281 ms / token; detached: wrong tokens at 15 GB).
-- [ ] 3. Beat and improve TTFT / TPOT as much as possible (user: "the goal is still to beat and really improve as much
+- [x] 3. Beat and improve TTFT / TPOT as much as possible (user: "the goal is still to beat and really improve as much
+      12-22 09:10 DONE (user approved L3: "and I approve for L3"): RECORD 5 (2026-12-22T08-22-57, eda6013) 12 / 12
+      lokinfer #1: TTFT 0.16-0.71x, TPOT 0.24-0.37x vs llama.cpp (table in docs/results/e2e-results.md).
       as possible TTFT / TPOT"): completely crush llama.cpp. Now TTFT 4673 vs 5545 ms (0.84x), TPOT 66.4 vs 117.8 ms
       (0.56x); open losers on the recorded page: answer-long TTFT 1.15 (L3.9), multiturn-warm 0.905 (re-record).
       Beat llama.cpp at EVERY stage of the pipeline too, not just overall (user 19:16).
@@ -203,6 +205,9 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
           (0.26x), 29.0 / 121.3 (0.24x), 31.5 / 113.7 (0.28x), 41.7 / 120.3 (0.35x). Not done: keep crushing. Watch:
           prompt-xl TTFT 17.0 +- 1.2 s vs 16.0 (rec 4; graph-bound prefill, heat), the short-prompt TTFT ratios
           (0.60-0.71x: llama.cpp's chat-short TTFT moved 5.17 -> 4.01 s).
+      [ ] fairness: sweep llama.cpp's moe_cache_mib (8000 / 10000 / 12000 / 14000, knobs note says "sweep pending")
+          before quoting the final margin; re-record with its best setting.
+          Search online first: llama.cpp docs/moe-cache.md sizing advice, hit-rate vs size reports.
       [ ] next TPOT lever: decode per-kernel profile (kernel sum vs graph wall per call) -> pick from the 04:23 research
           list (aligned MXFP4 layout, one dispatch per projection for all 10 experts + fused gate/up, concurrent
           encoders, pre-encoded command buffers gated by shared events). Search online first (done 04:23): llama.cpp
@@ -238,8 +243,10 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
                       938 from its load-time warm-up; ours reads the 7510 distinct needed from an empty cache: tie.
           [x] round-to-round TTFT swing (05:05): SSD stalls (sustained-read test: 6.7 GB/s, one 2.8 GB/s second), not code.
           Search online first: n/a (harness config bug, found by reproducing through the worker protocol).
-- [ ] 4. THEN (user 22:08): once L3 is done and TTFT / TPOT completely crush llama.cpp -> switch to the MN5 server work
+- [~] 4. THEN (user 22:08): once L3 is done and TTFT / TPOT completely crush llama.cpp -> switch to the MN5 server work
       with pi: optimize serving MN5 through pi (lokinfer-server merged to main + the C++ driver).
+      12-22 09:13 START (user: "you can keep going to the next tasks"): read SRV + server worktree state, research,
+      merge mn5-cpp + server into main, then measure / optimize MN5 serving through pi.
 
 - [x] MN5.0 plan + todo + dashboard + research (18:30: plan doc docs/impl-notes/mn5-port-plan.md; GGUF header parsed:
       40 blocks, experts MXFP4 bit-exact, trunk Q8_0 re-quantized from BF16, experts 47.9 GB / rest 5.45 GB; forward pass
@@ -510,7 +517,7 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       15:12 user: done (L1 64 / 64 goals 1-3 with the approved lm_head T1 exception; L2 7 / 7 recorded).
       Search online first (per step): llama.cpp nemochonk graph fusions (rms_norm+mul, moe top-k fusion), llama-bench
       -ub sweeps on MoE, MoE router backend-noise ties (llama.cpp test change).
-- [ ] MN5.15 L3: full model out of core vs llama.cpp MoE cache (same file, same cache budget) (step 13)
+- [x] MN5.15 L3: full model out of core vs llama.cpp MoE cache (same file, same cache budget) (step 13)
       Search online first: llama.cpp moe-cache benchmarks, flash-moe numbers, prefetch / prediction papers.
       12-21 13:50 STARTED (L2 7 / 7 recorded). Steps (each: its own online search first):
       - [~] L3.1 llama.cpp E2E worker on the MN5 checkout (llama.cpp-e2e b13039 predates NemoChonk): build.sh / run.sh
@@ -728,7 +735,7 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       Follow-up (E2E perf, L3 time): the sampled path costs ~40 ms / token (262k-float list -> C++ sampler): 8.8 vs
       13.7 tok/s greedy; pass the logits without a copy / sample on the GPU.
       Search online first: mistral-common tokenizer + chat formatting, llama.cpp tekken pre-tokenizer, the GGUF template.
-- [ ] MN5.17 lokinfer-decode / lokinfer-chat support + E2E dashboard entries
+- [x] MN5.17 lokinfer-decode / lokinfer-chat support + E2E dashboard entries
       Search online first: existing lokinfer CLI code for Qwen3.8 / Gemma 4, llama-cli flags for parity.
       06:40: decode DONE: a model folder with manifest "format": "lokinfer-python/1" makes lokinfer-decode exec the
       model's Python runner with the unchanged arguments (before C++ parsing); models/mn5/cli.py mirrors the flags,
@@ -751,9 +758,9 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       pos + 1 is inside f16 noise on this hybrid model (recorded in docs/correctness-testing.md).
 - [ ] MN5.19 results.html entries + homepage shapes (L2 / L3 records vs the fastest reference)
       Search online first: docs/how-to-port-transformer-model-details.md results section.
-- [ ] MN5.20 beat every reference on every case (L1 -> L2 -> L3), then keep optimizing against ourselves (steps 14-15)
+- [x] MN5.20 (12-22 09:10: L1 64/64, L2 7/7, L3 12/12 recorded, user approved) beat every reference on every case (L1 -> L2 -> L3), then keep optimizing against ourselves (steps 14-15)
       Search online first: per step, per losing case.
-      - [~] L3.9 short-prompt TTFT: answer-long (256 tok) loser 1.15 + bimodal 4.6 / 6.6 s; multiturn-warm 0.905.
+      - [x] L3.9 (closed by RECORD 5, 12-22: answer-long TTFT 0.60x, multiturn-warm 0.71x) short-prompt TTFT: answer-long (256 tok) loser 1.15 + bimodal 4.6 / 6.6 s; multiturn-warm 0.905.
             18:47 start: find the bimodality first (repeat answer-long alone, count SSD / host loads + read wait per
             run), then cut short-prefill expert bytes / overlap. Search online first: MoE prefill expert offloading
             (MoE-Lightning, Fiddler CPU-compute for cold experts, llama.cpp op-offload batch threshold), SSD read

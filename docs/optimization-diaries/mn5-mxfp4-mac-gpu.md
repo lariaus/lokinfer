@@ -1122,3 +1122,19 @@ excuse: L3.9 starts by repeating answer-long alone with per-run load counts. mul
   prefill-only ABBA was equal: heat order, to watch); llama.cpp's own chat-short TTFT moved 5.17 -> 4.01 s, so that
   ratio rose 0.54 -> 0.68 with ours 2.80 -> 2.73 s. Next: the exact reordered experts (plan doc), then the short-prompt
   TTFT (chat-short / answer-long / multiturn-warm are the weakest ratios now).
+- 09:10 exact reordered experts, step 1 (the unsplit exact form, knob LOKINFER_MN5_DEC_PARTIAL, uncommitted): decode
+  down as per-(token, expert) partials (lk_mn5_moe_down_part_dec, grid 96 x 10 T: 960 threadgroups at T = 1 vs 96)
+  + the prefill's k-ordered combine. L1 (mn5_l1.py experts T = 1, ABAB): 138.0 / 137.6 vs 159.5 / 150.8 us
+  (-10 %; llama.cpp 277.3). Gate: tokens change (9a0c522d6cbc: a different rounding order) and TPOT does not move
+  (39.93 / 42.96 vs 39.64 / 39.84; graph -0.3 s / 1024 tokens): not worth a token change alone; it is the base of the
+  split. Buffer times now (mn5_cb.py, answer-long): mixers 0.37 ms (with the shared expert, gap 0), FFNs 0.31 ms
+  with gaps 0-0.66 ms before them; sum of median gaps 12.6 ms / token vs spans 24.5. The split can hide at most the
+  present experts' ~0.14 ms per waiting block: ~2-2.5 ms / token (~5-6 %). Building it.
+
+### 2026-12-22 09:13 L3 closed by the user
+- The exact split was not built: the user approved L3 on RECORD 5 (12 / 12 lokinfer #1; TTFT 0.16-0.71x, TPOT
+  0.24-0.37x vs llama.cpp). The split design stays in docs/impl-notes/mn5-cpp-driver-plan.md for a later pass; the
+  exact per-expert decode down kernel (L1 -10 %, no TPOT win alone, changes tokens) stays as an off-by-default knob.
+- What paid off is written as a checklist for the next expert-streaming model in docs/big-models.md ("What beat
+  llama.cpp end to end").
+- Next: MN5 serving through pi (todo MN5 item 4).

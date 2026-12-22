@@ -98,6 +98,48 @@ the test harness's conveniences) costs minutes to hours at 4 GB. Read this befor
 
 ## Out-of-core MoE: experts larger than RAM (MN5, 2026-12-21)
 
+### What beat llama.cpp end to end (MN5 L3 record 5, 2026-12-22): the checklist for the next expert-streaming model
+
+Result: 12 / 12 cells ours, TPOT 0.24-0.37x llama.cpp (2.7-4.2x faster), TTFT 0.16-0.71x, same tokens as the
+reference. llama.cpp ran its real out-of-RAM mode (`-cmoe --no-repack --moe-cache-mib 10000`, direct I/O; checked in
+its own log lines). What made the difference, biggest first:
+
+1. **Layer-major prefill: each block's experts are read once per prompt.** Every chunk of the prompt goes through
+   MoE block i before any chunk enters block i + 1, and the block's experts (the union of every chunk's picks) are
+   read once. A chunk-major engine (llama.cpp: ubatch 512) routes each chunk to ~all experts of every block, so it
+   re-reads ~the whole expert set per chunk: prompt-xl (8192 tokens) 17 s vs 108 s. Big chunks (1024 rows) for the
+   grouped expert GEMMs.
+2. **Prefetch the next block's experts from a cheap prediction.** Run block i + 1's router on block i's input (with
+   the next block's own stream read + norm) and start those reads while block i computes: ~2 / 3 of the expert
+   loads are already in flight or done when needed. llama.cpp's MoE cache is an on-demand LRU without SSD prefetch.
+   Prediction is not exact: never compute with predicted experts, only prefetch them.
+3. **A two-level expert cache sized from free memory.** GPU slot pool (~5 GB here, kept under the queue-residency
+   cliff) + a host-RAM level sized at load (host_auto, ~11 GB) that gives memory back under pressure (WARN half,
+   CRITICAL all). ~16 GB of experts vs llama.cpp's 10 GB one level: decode reads 35 experts / token from the SSD
+   vs its 46. Keep the levels exclusive: an inclusive host level (keep_host) cost +37 % SSD reads, +23 % TPOT.
+4. **Prompt sweeps must not flush the decode-hot experts.** Experts loaded by a prefill enter cold (first victims),
+   so do mispredicted prefetches: the next prompts start with the decode set resident (carry-over TTFT -8..-15 %).
+5. **Faster kernels for every op of the graph (Level 1 first).** Routed experts at decode 138-160 us vs 277 per
+   token-block; decode GPU compute per token about half of the reference's.
+6. **A C++ driver with few, asynchronous command buffers.** 57 buffers / token; mixers committed without a CPU wait
+   (async_mix); the next block's mixer queued behind the current FFN before reading its expert ids (early_mix);
+   runAsync really async (no hidden trailing sync, outputs written on the GPU). Host + submit overhead per token was
+   ~9.5 ms vs ~57 ms (Python-driver era measurement; the C++ driver cut ours further).
+7. **Overlap everything with the expert wait.**
+   - Expert-independent FFN work (shared expert, latent projection) at the end of the mixer graph, which is
+     committed before the wait (mix_shared: -3.8 % TPOT, same bits).
+   - Copies on their own threads; the waiting thread helps with queued copies but not while the job it waits for
+     already runs elsewhere (waiter_help 3: -2.2 %).
+   - Demand reads first: the less confident SSD prefetches wait until the block's demand reads landed
+     (pf_defer_rank 5: median -2.2 %); deferring all of them loses (the prefetches land too late).
+8. **Measure the stage, not the total.** Split the expert wait by kind (demand SSD / prefetch in flight / host copy /
+   copies the waiting thread runs), read command-buffer GPU times at full speed (never a serialized profile), and
+   compare each pipeline stage against the reference with its own counters (llama.cpp's `llama_moe_cache:` exit
+   lines). That found every lever above and killed the ones that only looked good: keep_host (+23 %), splitting one
+   SSD read into parallel chunks (no latency gain: 0.89 ms alone, 1.83 ms with 3 other reads in flight).
+
+Fairness to-do before quoting a final margin: llama.cpp's `--moe-cache-mib` was not swept (10 GB first setting).
+
 The experts of a big MoE model (Mistral 5 Nano: 47.9 GB of MXFP4 experts + a 5.45 GB trunk on a 32 GB Mac) stream from
 the SSD into an expert cache. At Level 3 the expert cache is usually the component that decides the race, so it gets
 measured like a kernel, on both engines, per scenario:
