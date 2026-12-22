@@ -891,3 +891,59 @@ excuse: L3.9 starts by repeating answer-long alone with per-run load counts. mul
   11 GB vs 6 = TPOT -28 %, TTFT unchanged. Default: host_auto (cap 11, sized at load as free + inactive + purgeable
   minus the GPU pool minus 4 GB headroom) so a busy machine gets a smaller level instead of paging. A/B 15: auto
   (check it resolves to 11 here) / fixed 12 / 13 GB with swap watch.
+- 01:56 A/B 15 (cooled, 2 rounds, same tokens, no swap-outs): host_auto resolves to 3291 slots (11 GB cap) on the
+  idle Mac. TTFT / TPOT: auto 3984 / 41.9, 3979 / 41.7; fixed 12 GB 4014 / 44.1, 3970 / 40.1; 13 GB 3995 / 38.7,
+  4009 / 41.2. Decode / token at 13 GB: SSD 33.6 reads (llama.cpp 46), host loads 114, wait 11.8 ms. Means 41.8 /
+  42.1 / 40.0 ms: the 13 GB gain (-4 %) is inside the +-2 ms graph-time noise (h12 r1 graph 29.2 vs 27.8 ms / token
+  with the same reads) -> cap stays 11 until the memory-pressure handler makes a bigger level safe, then 13 / 15 GB
+  with 3 rounds. Next lever from the profile: ~105-114 host-level loads / token = ~350-380 MB of memcpy -> A/B 16
+  copiers 2 / 3 / 4 + GPU pool 5.5 GB (queued behind the pressure test).
+- 02:15 memory-pressure handler (host level: WARN gives back half its slots, CRITICAL all, NORMAL takes them back;
+  DISPATCH_SOURCE_TYPE_MEMORYPRESSURE on a serial queue, applied on the load path, pages handed back with
+  MADV_FREE_REUSABLE). Test lesson: `memory_pressure -S -l warn` needs root (rc 255) and without -S it ALLOCATES
+  until the system reaches the level: it pushed ~0.9 GB to swap and the next run was 50 % slower (c2 r1 TPOT 63.7 ms,
+  GPU graph AND CPU bookkeeping both ~2x: the system paging back). Never use memory_pressure to test; the logic is
+  tested with an injection hook (LOKINFER_MN5_PRESSURE_AT=fwd:level).
+- 02:15 A/B 16 (same build, cooled, same tokens), TPOT ms r1 / r2: copiers 2 63.7 (disturbed) / 42.8; copiers 3
+  45.2 / 43.6; copiers 4 44.5 / 44.0 -> MORE copiers raise the wait (16.0 vs 15.3 ms / token): one mutex for both
+  queues + memory bandwidth taken from the GPU. Copiers stay 2. GPU pool 5.5 GB r1: wait -1.7 ms / token but graph
+  +6 ms / token (34.3 vs 28 s): the residency budget edge shows up as GPU slowdown -> 4.95 GB stays.
+- 02:20 pressure handler test (injection: warn at forward 200, critical 500, normal 800): same tokens 8310f5bc3616,
+  pressure_events 2, host_slots back to 3291 at the end, SSD loads 43.6k -> 83.3k while shrunk (TPOT 60.6 ms over the
+  whole run, the expected price of giving 11 GB back). Idle cost within noise -> ACCEPTED, default on (expert_cache
+  pressure 1). This is what makes a bigger host cap safe: retest 13 / 15 GB next with 3 rounds.
+- 02:20 A/B 16 closed: GPU pool 5.5 GB r2 46.5 ms (graph +6 ms / token again) -> rejected; copiers stay 2.
+- 02:23 decode wait split (new stats, A/B 17 help0 r1, TPOT 42.6 ms, wait 14.95 ms / token): SSD demand reads 9.3 ms /
+  token (10.8 blocking reads / token, ~0.87 ms each = one 3.34 MB pread at ~3.9 GB/s), SSD prefetches still in
+  flight 3.2 ms, host-level demand copies 2.4 ms (15.5 / token, 0.15 ms each = ~22 GB/s memcpy), host prefetches
+  0.03 ms; time with the blocking job still QUEUED: 48 ms over the whole run -> workers are never the bottleneck
+  (explains copiers 3 / 4 = no gain; waiter_help can only help a little). The lever is the LATENCY of one load:
+  split a demand read / copy into parallel chunks (MoEpic splits experts; SGLang Expert Pack: an on-demand read puts
+  the full latency on the critical path). splitrd micro-test (1 pread vs 2 / 4 / 8 parallel chunks, idle and with 3
+  background streams) queued after the multi-turn check.
+- 02:35 A/B 17 (cooled, 2 rounds, same tokens), TTFT / TPOT: help0 4002 / 42.55, 3976 / 43.75; help1 (the waiting main
+  thread runs queued copier tasks) 3992 / 42.25, 3997 / 42.09 (-0.7 / -3.8 %); help2 (+ reader tasks) 3986 / 44.77,
+  3977 / 45.19 (+5 %: a 0.9 ms SSD read on the main thread delays its wake-up when the awaited job lands). help1
+  ACCEPTED (decode only by construction: prefill does not use the copier queue, TTFT equal), default waiter_help 1.
+- 02:37 multi-turn on the C++ engine (driven like the E2E worker: prime the history, then the whole conversation):
+  render_ids = the stored scenario ids (prompt + history), 1169 / 1210 tokens reused (prefilled 41), warm tokens =
+  cold tokens; warm TTFT 1532 / 1502 ms vs llama.cpp 2236 (0.68x); cold TTFT of the same 1210-token prompt 5632 ms.
+  The snapshot marker ([/INST]) already works through the runner: L3 #1 step 4 closed.
+- 02:37 splitrd micro-test (experts.bin, F_NOCACHE + F_RDAHEAD 0, 400 random slots): one 3.34 MB read 0.730 ms
+  idle (4.6 GB/s), 2 / 4 / 8 parallel chunks 0.762 / 0.764 / 0.755; with 3 background streams 1.98 / 2.00 / 1.99 /
+  1.98 ms. The SSD already spreads one big read internally and is bandwidth-shared under load: splitting buys
+  nothing, and decode's demand reads (0.87 ms) sit near the idle floor. A/B 18 cancelled before it ran, patch
+  reverted. Remaining wait levers: fewer demand misses (prediction / capacity), not faster misses.
+- 02:51 A/B 19 (host level forced 11 / 13 / 15 GB, r1, then STOPPED): 11 GB 3986 / 42.0; 13 GB 4134 / 42.4 (9.2k fewer
+  SSD reads, but they come back as host copies: wait 14.8 vs 15.2 ms, graph +0.7); 15 GB 6839 / 107.0 ms with 8.9 GB
+  swapped out (555k pages) and pressure_events 0: macOS swaps long before it raises the WARN level, so the pressure
+  handler is a last-resort guard only; the real guard is host_auto's load-time sizing (a forced size bypasses it).
+  Queue stopped after r1 to spare the machine. Host-level size lever CLOSED: cap 11 GB stays. With waiter_help the
+  wait split moved: SSD demand 6.4 ms / token, host demand 0.3 (was 2.4), SSD prefetch in flight 1.5.
+- 02:54 idea checked and dropped before code: "late experts" (run the FFN on the resident experts while the missing
+  ones load, add the late ones in a second pass; INFMOE in CPM-2 orders experts so earlier compute hides later loads,
+  MoEpic runs cache-hit experts first). MN5 applies ffn_routed_norm (RMS norm) to the SUM of the routed experts before
+  latent_up, so a late expert cannot be added after the fact: only the per-expert latent GEMVs (tiny, 768-wide) could
+  overlap. And the driver already overlaps each block's demand reads with that block's mixer (begin -> prefetch next ->
+  mix_i async -> finish -> ffn_i): what is exposed is read time minus mixer time. Left for TPOT: fewer demand misses
+  (prediction) and the decode compute itself (~26 ms / token, kernels).

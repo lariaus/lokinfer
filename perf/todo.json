@@ -231,11 +231,31 @@
        "status": "done"
       },
       {
-       "title": "memory-pressure shrink of the host level",
-       "status": "doing"
+       "title": "memory-pressure shrink: done, default on",
+       "status": "done"
       },
       {
-       "title": "A/B 16: copiers 2/3/4 + GPU pool 5.5 GB",
+       "title": "A/B 16: copiers 3/4 + GPU 5.5 GB rejected",
+       "status": "done"
+      },
+      {
+       "title": "A/B 17: waiter help 1 accepted (-2 %)",
+       "status": "done"
+      },
+      {
+       "title": "split reads: rejected (SSD at its floor)",
+       "status": "done"
+      },
+      {
+       "title": "multi-turn on C++: OK, warm TTFT 0.68x",
+       "status": "done"
+      },
+      {
+       "title": "host cap 13/15 GB: rejected (15 swaps)",
+       "status": "done"
+      },
+      {
+       "title": "component table with the C++ engine",
        "status": "doing"
       },
       {

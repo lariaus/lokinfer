@@ -71,6 +71,11 @@ Machine-specific settings live in a git-ignored `lokinfer.local.json` at the rep
 
 In the docs, `<udid>`, `<team-id>`, `<bundle-id>`, `<baselines>` and `<english-practice>` stand for these values.
 
+A new `git worktree` starts WITHOUT this file (it is git-ignored): copy it from the main checkout first, or every
+reference worker that resolves `baselines_dir` (the llama.cpp E2E worker's run.sh / build.sh) fails at its first
+`load` with an empty reply (seen as a JSONDecodeError in the bench). Reference workers are also built per checkout
+(build/e2e-llamacpp-*): the first run in a worktree builds them.
+
 ## Tools
 
 | tool | status | use |

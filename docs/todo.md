@@ -51,9 +51,10 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       - [~] 1 export: packed trunk (fold.pack -> packed/), Mn5(export=True), models/mn5/export_text.py (one multi-entry
             "mn5.gpu" skeleton, runner manifest, state as kv_groups); export run queued.
       - [~] 2 runner hook in src/text/pipeline.cpp (manifest "runner": moe_stream; synchronous logits path): compiles.
-      - [~] 3 C++ ExpertCache (src/text/runners/moe_stream.cpp: GPU pool + host level, 4 pread readers, cold prefill,
-            pf_cold, prefetch): compiles.
-      - [~] 4 segment driver + layer-major prefill (same file): compiles; multi-turn snapshot marker still to add.
+      - [x] 3 C++ ExpertCache (src/text/runners/moe_stream.cpp: GPU pool + host level, 4 pread readers, cold prefill,
+            pf_cold, prefetch): gate-correct since 22:42; + copiers, pf_cancel, host_auto, pressure handler (12-22).
+      - [x] 4 segment driver + layer-major prefill (same file): multi-turn checked 12-22 02:37 (1169 tokens reused
+            through the [/INST] snapshot marker, same tokens as a cold run).
       - [x] 5 gate PASSED 22:42 (commit b50925f, branch mn5-cpp): answer-long greedy ids sha 8310f5bc3616 = the
             Python driver (first try differed: the export baked the empty mn5 runtime_options.json instead of
             MN5_OPTIONS -> other kernels, other summation order; write_graph(runtime_options=) fixed it). Load 1.4-1.7 s
@@ -139,16 +140,45 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       tokens, no swap-outs): 9 / 10 / 11 GB TPOT 45.9-47.7 / 43.8-47.5 / 42.2-42.8 ms vs ~58-59 at 6 GB (-28 %),
       TTFT unchanged (~4.0 s); decode SSD reads ~35 / token (llama.cpp 46: Fix C now flips through capacity).
       ACCEPTED: host_auto (cap 11 GB, sized at load from free + inactive + purgeable RAM minus the GPU pool minus 4 GB
-      headroom). Now TTFT ~4.0 vs 5.79 s (0.69x), TPOT ~42 vs 119 ms (0.36x). A/B 15 running: auto / 12 / 13 GB.
-      [ ] memory-pressure handler (host level gives back half its slots on WARN, all on CRITICAL, regrows on NORMAL;
+      headroom). Now TTFT ~4.0 vs 5.79 s (0.69x), TPOT ~42 vs 119 ms (0.36x). A/B 15 (01:56): auto = 11 GB as
+      designed; 12 / 13 GB TPOT means 42.1 / 40.0 vs 41.8 (within noise), TTFT equal -> cap 11 kept, retest 13-15 GB
+      (3 rounds) once the pressure handler below is in.
+      [x] memory-pressure handler (host level gives back half its slots on WARN, all on CRITICAL, regrows on NORMAL;
           DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, applied on the load path, MADV_FREE_REUSABLE): a safety net for the
           bigger host level. Search online first (done 01:43): Apple dispatch memory-pressure source docs, WebKit
           MemoryPressureHandlerCocoa (purges caches on CRITICAL), Chromium memory_pressure_monitor_mac (NORMAL / WARN /
           CRITICAL mapping). Test: simulated warn -> normal mid-generation, same tokens.
-      [ ] copier count with the big host level: decode now does ~105 host-level loads / token (~350 MB of memcpy) +
+      [x] copier count with the big host level: decode now does ~105 host-level loads / token (~350 MB of memcpy) +
           ~35 demotions, exposed wait 14.4 ms / token, graph 27.1 ms. A/B 16: copiers 2 / 3 / 4 + GPU pool 5.5 GB.
           Search online first (done 01:45): M-series per-core copy bandwidth (macOS-memory-benchmark: ~107 GB/s copy
           on 10 threads; M4 Pro one P core ~120 GB/s read; arXiv 2502.05317 M-series bandwidth study).
+          Pressure test: memory_pressure -S needs root (rc 255) -> test hook LOKINFER_MN5_PRESSURE_AT=fwd:level
+          (warn 200, critical 500, normal 800; queued after A/B 16).
+          DONE 02:20: same tokens, 2 events, host slots back to 3291, idle cost within noise -> default on.
+          (memory_pressure without -S allocates for real: it swapped ~0.9 GB and slowed the next run 50 %; never again.)
+          A/B 16 (02:20): copiers 3 / 4 TPOT 45.2-43.6 / 44.5-44.0 vs copiers 2 42.8 -> rejected (more wait: one
+          mutex for both queues + bandwidth taken from the GPU); GPU pool 5.5 GB 47.4 / 46.5 (graph +6 ms / token,
+          the residency edge) -> rejected.
+      [x] waiter_help (A/B 17, help 0 / 1 / 2): decode graph time 27 ms / token = the L2 one-graph compute scaled to 40
+          blocks (6.9 ms / 8 blocks) -> TPOT = compute 27 + exposed expert wait ~13 ms; the waiting main thread runs
+          queued copier (1) or copier + reader (2) tasks itself. + wait split stats (wait per blocking job kind: SSD /
+          host x demand / prefetch, and the part still queued). Search online first (done 01:58): SGLang SSD Expert
+          Pack post (an on-demand read puts the full load latency on the layer's critical path), MoEpic (split each
+          expert, overlap the bottom segment's load), FlashMoE (a single miss is a big penalty), fMoE.
+          DONE 02:35: help1 TPOT -0.7 / -3.8 %, TTFT equal -> default 1; help2 +5 % (rejected). Wait split: SSD demand
+          9.3 ms / token (10.8 reads x 0.87 ms), SSD prefetch in flight 3.2, host demand copies 2.4; queued time ~0
+          -> the lever is per-load latency.
+      [x] split demand reads: REJECTED by the splitrd micro-test before the A/B (02:37): one 3.34 MB read 0.73 ms idle,
+          2 / 4 / 8 parallel chunks the same; under 3 background streams all ~1.98 ms (bandwidth-shared). Decode's
+          demand reads (0.87 ms) are at the floor: only fewer misses help. Search online first (done 02:24): Apple
+          XNU tests/ioperf.c (F_NOCACHE + F_RDAHEAD 0), Eclectic Light internal-SSD read sizes, MoEpic expert split.
+      [x] multi-turn on the C++ engine (02:37): template ids = scenario, 1169 tokens reused, same tokens as cold, warm
+          TTFT 1.50-1.53 s vs llama.cpp 2.24 s (0.68x).
+      [x] host cap 13 / 15 GB (A/B 19, 02:51): 13 GB no gain (TPOT 42.4 vs 42.0, TTFT +3.7 %); 15 GB swapped 8.9 GB (TPOT
+          107 ms) without a single pressure event (macOS swaps before WARN) -> cap 11 GB stays; lever closed.
+      [ ] component table with the C++ engine (L3 #1 step 6: bench.models.mn5_components --engines cpp,llamacpp) then
+          the L3 RE-RECORD with the C++ engine (bench.e2e.run --model mn5 --engines lokinfer,llamacpp --rounds 2
+          --repeats 1 --record, quiet machine).
 - [ ] 4. THEN (user 22:08): once L3 is done and TTFT / TPOT completely crush llama.cpp -> switch to the MN5 server work
       with pi: optimize serving MN5 through pi (lokinfer-server merged to main + the C++ driver).
 
