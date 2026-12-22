@@ -133,6 +133,14 @@ measured like a kernel, on both engines, per scenario:
   call hides the cost behind its own round trip; back-to-back commits expose it (an async mixer made the one-level
   pool 3x slower). Fix: big allocations (the expert pool) in their own set attached per command buffer. Never rely
   on a set that is only requested resident: at 15 GB the GPU silently read paged-out bytes (wrong tokens).
+- **Free the prefill arenas, or decode drifts across requests (found 2026-12-22, MN5).** The executable's shared
+  arena pool keeps the largest need it ever saw (a long prefill chunk), and the runtime's storage recycling pool keeps
+  up to 512 MB of freed GPU storages wrapped and resident. Near the residency cliff that extra 0.5-1 GB in the
+  queue-attached set slows EVERY later decode command buffer: MN5 decode graph time went 30 -> 39 ms / token after
+  1-2k-token prompts, and an E2E record showed TPOT 69-79 ms against 42 in a single-request gate. Fix: after each
+  prefill, `Executable::releaseArenas()` on every entry + `rt::trimStoragePool()` (MN5 runner `release_arenas`):
+  GPU bytes flat across requests, TTFT unchanged. Before any record, run >= 3 mixed-shape requests in ONE process and
+  watch `gpu_allocated_bytes()` and decode time per request: a single-request gate cannot see this.
 - **Eviction policy is not the lever; capacity and pollution are.** Replay a real session trace
   (bench/models/mn5_trace.py + mn5_cache_sim.py --trace) before building a policy. LRU, llama.cpp's ClassLRU
   (frequency classes) and prefill bypass were within 0.2 pt of decode hits at every size; capacity moved it 64 -> 94 %.

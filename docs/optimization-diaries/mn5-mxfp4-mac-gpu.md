@@ -947,3 +947,35 @@ excuse: L3.9 starts by repeating answer-long alone with per-run load counts. mul
   overlap. And the driver already overlaps each block's demand reads with that block's mixer (begin -> prefetch next ->
   mix_i async -> finish -> ffn_i): what is exposed is read time minus mixer time. Left for TPOT: fewer demand misses
   (prediction) and the decode compute itself (~26 ms / token, kernels).
+- 03:23 L3 re-record (02:54) STOPPED after round 1 of ours: every lokinfer row had TPOT 69-79 ms vs 42 in isolation.
+  Hunt (one arm per suspect, same build): pipeline_depth 0 (the record knob) 41.9; warm-up on 42.2; keep_cache default
+  42.2; messages + chat template 42.4 -> none. The real cause: TPOT DRIFTS across requests in one process. Same
+  prompt 4x: graph / token 26.7 -> 27.9 -> 28.7 -> 33.5 ms (wait flat ~16). Mixed shapes: GPU allocated 10.88 GB after
+  load -> 11.34 after a 256-token prefill -> 11.85 after 1024 / 2048-token prefills, and an answer-long after them
+  decodes at 39.4 / 35.1 ms graph per token vs 30.4 before. Cause: the executable's shared arena pool keeps the
+  largest need ever seen (the prefill chunk, +1.5x slack after the second regrowth) for the model's life, so every
+  decode command buffer carries the prefill arena in the queue-attached residency set: the cliff again (A/B 16: +0.55
+  GB of pool = +6 ms / token). The component table saw it too (R1 42.0 -> R2 / R3 51-52 ms). The single-request gates
+  never showed it. Fix: Executable::releaseArenas() (new explicit call, every other model unchanged) called by the
+  MN5 runner after each prefill forward (runner release_arenas); decode regrows a small arena. Precedent: MLX's
+  caching allocator keeps its buffer pool unless capped / cleared (mlx issue 3350; projects clear the Metal cache
+  during generation). Test running: drift + 4 reps with release on.
+- 03:45 drift fix done (mn5cpp c6d4c89): v1 releaseArenas (pools) -> GPU bytes still 11.46 (the runtime's storage
+  recycling pool keeps up to 512 MB of freed storages wrapped + resident); v2 + per-instruction overflow storages;
+  v3 + rt::trimStoragePool() -> 11.16-11.19 GB flat across every request shape. Mixed-shape drift test, without ->
+  with: balanced TPOT 108.4 -> 59.3 ms, prompt-long 69.7 -> 63.7, answer-long after them 74.0 / 55.6 -> 48.4 / 48.7
+  (256-token runs), TTFT equal or better (prompt-long 6135 -> 5720). The remaining slow creep over back-to-back
+  requests at flat memory (graph 27.3 -> 28.4 -> 30.5) is heat (no cool-down between requests). Default on
+  (runner release_arenas). Lesson for every streaming / out-of-core model: a single-request gate hides per-process
+  drift; always run >= 3 mixed-shape requests in one process before a record.
+- 03:45 component table + L3 re-record relaunched (C++ engine, release_arenas on).
+- 04:00 component table with the C++ engine (bench.models.mn5_components --engines cpp,llamacpp --rounds 2, medians;
+  release_arenas on). ours / llama.cpp:
+    R1 answer-long cold:  TTFT 4753 / 6345 (0.75x; one of our rounds had a slow SSD prefill, 3994 in the other),
+                          TPOT 43.1 / 120.7 (0.36x), prefill 4397 / 6102, render 0.77 / 1.21 ms
+    R2 multiturn-warm:    TTFT 1700 / 2377 (0.72x), TPOT 45.3 / 125.4 (0.36x), 1169 tokens reused on both,
+                          render 0.05 / 1.71 ms
+    R3 answer-long warm:  TTFT 3126 / 5323 (0.59x), TPOT 44.4 / 119.7 (0.37x), prefill 3030 / 5090
+  Our decode per token: graph calls 27.1-27.7 ms (57 calls), exposed expert wait 15.9-17.4, cache bookkeeping 0.39;
+  SSD reads 36-41 / token (llama.cpp's cache: 108.6k misses / 644.8k = 83 % hits, 363 GB uploaded per session).
+  Request 2-3 TPOT now within 2 ms of request 1 (was +9 before the arena fix). Every row ours.

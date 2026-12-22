@@ -255,8 +255,12 @@
        "status": "done"
       },
       {
-       "title": "component table with the C++ engine",
+       "title": "component table + L3 re-record (C++)",
        "status": "doing"
+      },
+      {
+       "title": "TPOT drift fixed (free prefill arenas)",
+       "status": "done"
       },
       {
        "title": "L3 re-record with the C++ engine",

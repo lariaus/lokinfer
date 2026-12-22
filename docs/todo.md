@@ -60,7 +60,8 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             MN5_OPTIONS -> other kernels, other summation order; write_graph(runtime_options=) fixed it). Load 1.4-1.7 s
             (Python 7.06, llama.cpp 3.13), TPOT 64.4 vs 68.7 ms Python, TTFT 4467; cache bookkeeping 0.42 ms / token
             (Python 2.2); 2nd request same tokens (state never re-zeroed: correct).
-      - [~] 6 component table with the C++ engine (bench/models/mn5_components.py C++ arm).
+      - [x] 6 component table with the C++ engine (bench/models/mn5_components.py C++ arm): 12-22 04:00, every row
+            ours: TTFT 0.75x / 0.72x / 0.59x (cold / multiturn-warm / warm cache), TPOT 0.36-0.37x, render 0.64x.
       - [~] 7 the fixes in the C++ cache (pf_votes, copier threads, rank-gated SSD prefetch) under the rule.
             Search online first (done 22:48): SPICE (arXiv 2608.21240: gate on the predicted set's probability mass,
             adaptive depth), SpecMD (2602.03921: score-based prefetch uses bandwidth better), MoE-CORE (2610.01950:
@@ -179,6 +180,14 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       [ ] component table with the C++ engine (L3 #1 step 6: bench.models.mn5_components --engines cpp,llamacpp) then
           the L3 RE-RECORD with the C++ engine (bench.e2e.run --model mn5 --engines lokinfer,llamacpp --rounds 2
           --repeats 1 --record, quiet machine).
+          03:00 record STOPPED after our round 1 (TPOT 69-79 ms vs 42 alone): TPOT drifts across requests in one
+          process. Cause: the executable's arena pool keeps the largest prefill need forever (+ the storage recycling
+          pool keeps 512 MB resident): decode runs with ~0.5-1 GB more in the queue-attached residency set -> the
+          cliff (graph / token 30.4 -> 39.4 after 1-2k-token prefills). Fix in test: Executable::releaseArenas() +
+          rt::trimStoragePool() (new explicit calls, other models unchanged) after each MN5 prefill (runner
+          release_arenas). DONE 03:45 (c6d4c89): GPU bytes flat 11.16-11.19 GB, balanced TPOT 108 -> 59 ms, after-
+          prefill decode graph 39.4 -> 28.7 ms / token, TTFT equal or better. Record relaunched 03:45. Search online first (done 03:22): MLX caching allocator pool growth (ml-explore/mlx #3350),
+          projects clearing the Metal cache during generation.
 - [ ] 4. THEN (user 22:08): once L3 is done and TTFT / TPOT completely crush llama.cpp -> switch to the MN5 server work
       with pi: optimize serving MN5 through pi (lokinfer-server merged to main + the C++ driver).
 
