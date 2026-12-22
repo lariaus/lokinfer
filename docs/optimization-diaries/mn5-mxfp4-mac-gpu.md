@@ -988,3 +988,26 @@ excuse: L3.9 starts by repeating answer-long alone with per-run load counts. mul
   package moved to models/mn5-py, models/mn5 -> mn5-mxfp4. Same bare-worker test: load 2.7 s, TPOT 48.5 (128 tokens,
   = the direct C++ test). Gotcha in docs/benchmarking.md ("the E2E worker loads models/<scenario model>"). The
   release_arenas drift fix stands (it was measured on the C++ path). L3 re-record with the C++ engine started 04:18.
+- 04:23 research pass for the next TPOT lever (decode GPU compute ~27 ms / token of ~42-46). Sources read:
+  llama.cpp Metal kernel_mul_mv_id (ggml-metal kernels/mul_mv.metal; dispatch ggml-metal-ops.cpp): grid z = top-k,
+  expert id read on the GPU, MXFP4 17-byte blocks (unaligned loads + funnel shifts), no fused gate+up+SwiGLU for MoE;
+  concurrent dispatch encoders with barriers only on overlapping ranges; graph committed in 256-node chunks.
+  MLX gather_qmv (quantized.cpp / fp_quantized.h): aligned uint32 nibbles + separate scale array, 3 gather calls per
+  SwitchGLU at batch 1. Apple-silicon MoE study (arXiv 2610.31479, M4 Pro): ~3 us per dispatch boundary, dependent
+  matvec chains lose 33 % bandwidth vs independent ones, a whole-MoE megakernel was 1.8x SLOWER (no grid barrier on
+  Metal), wins come from fewer / faster bytes. MonoMoE (arXiv 2609.04244, H200): batch-1 fused-MoE GEMMs at <= 22 % of
+  DRAM peak; weight-major persistent kernel 1.54x. Ranked levers for us: (1) measure achieved GB/s vs the floor first
+  (expert bytes 0.92 GB / token = ~2.8 ms; trunk reads ~10 ms; 27 ms graph => ~half is gaps / latency), (2) aligned
+  split MXFP4 layout + tile sweep for the expert shapes, (3) one dispatch per projection for all 10 experts + fused
+  gate+up+SwiGLU + routing-weight sum folded into down, (4) concurrent encoders (independent expert grids overlap),
+  (5) per-token pre-encoded command buffers gated by MTLSharedEvent waits (fewer host bubbles across the 57 calls),
+  (6) residency set attached once. Avoid: MoE megakernel. Next: per-kernel decode profile (prof_decode) -> kernel sum
+  vs graph wall per call, then pick.
+- 04:54 L3 RECORD 4, the first with the C++ engine (session 2026-12-22T04-18-11, 2 rounds x 1 repeat, rotated,
+  cool-down per block): 12 / 12 ours. TTFT 0.54 / 0.62 / 0.46 / 0.28 / 0.15 / 0.73x (chat-short, answer-long,
+  balanced, prompt-long, prompt-xl, multiturn-warm), TPOT 0.41 / 0.39 / 0.51 / 0.57 / 0.43 / 0.42x. Our weak cells:
+  multiturn-warm TTFT (1.67 s vs 2.29), and balanced / prompt-long swing between our two rounds (TTFT 7.10 -> 5.14 s
+  and 8.97 -> 6.04 s, TPOT 56 -> 65 and 80 -> 56 ms) while chat-short / answer-long / prompt-xl repeat within 1 %.
+  Both swinging rows decode only 512 / 128 tokens right after a 1-2k-token prefill: the expert cache is full of
+  prefill experts, decode starts cold. Next: in-process record order with prefill + decode stats (drift3), then the
+  decode profile.

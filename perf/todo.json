@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-22 04:18",
+ "updated": "2026-12-22 04:54",
  "items": [
   {
    "status": "doing",
@@ -223,7 +223,7 @@
      "status": "doing"
     },
     {
-     "title": "L3 #3 crush: TTFT 0.69x / TPOT 0.36x now",
+     "title": "L3 #3 crush: rec 4 TTFT<=0.73x TPOT<=0.57x",
      "status": "todo",
      "sub": [
       {
@@ -267,8 +267,16 @@
        "status": "done"
       },
       {
-       "title": "L3 re-record with the C++ engine",
+       "title": "L3 record 4 (C++): 12 / 12 ours",
+       "status": "done"
+      },
+      {
+       "title": "TTFT/TPOT spread between rounds",
        "status": "doing"
+      },
+      {
+       "title": "decode profile -> next TPOT lever",
+       "status": "todo"
       }
      ]
     },

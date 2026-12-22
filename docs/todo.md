@@ -177,7 +177,7 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
           TTFT 1.50-1.53 s vs llama.cpp 2.24 s (0.68x).
       [x] host cap 13 / 15 GB (A/B 19, 02:51): 13 GB no gain (TPOT 42.4 vs 42.0, TTFT +3.7 %); 15 GB swapped 8.9 GB (TPOT
           107 ms) without a single pressure event (macOS swaps before WARN) -> cap 11 GB stays; lever closed.
-      [ ] component table with the C++ engine (L3 #1 step 6: bench.models.mn5_components --engines cpp,llamacpp) then
+      [x] component table with the C++ engine (L3 #1 step 6: bench.models.mn5_components --engines cpp,llamacpp) then
           the L3 RE-RECORD with the C++ engine (bench.e2e.run --model mn5 --engines lokinfer,llamacpp --rounds 2
           --repeats 1 --record, quiet machine).
           03:00 record STOPPED after our round 1 (TPOT 69-79 ms vs 42 alone): TPOT drifts across requests in one
@@ -189,7 +189,17 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
           prefill decode graph 39.4 -> 28.7 ms / token, TTFT equal or better. Record relaunched 03:45. Search online first (done 03:22): MLX caching allocator pool growth (ml-explore/mlx #3350),
           projects clearing the Metal cache during generation.
       [x] records 02:54 / 04:00 stopped (TPOT 68-77): the E2E worker loaded models/mn5 = the old Python-driver package;
-          models/mn5 now -> the C++ export (bare worker TPOT 48.5, load 2.7 s). L3 re-record (C++) running since 04:18.
+          models/mn5 now -> the C++ export (bare worker TPOT 48.5, load 2.7 s). L3 re-record (C++) 04:18.
+      [x] L3 RECORD 4 with the C++ engine (session 2026-12-22T04-18-11, mn5cpp b6a2f1b): 12 / 12 cells ours.
+          TTFT ours / llama.cpp: chat-short 2.80 / 5.17 s (0.54x), answer-long 3.04 / 4.91 (0.62x), balanced 6.12 /
+          13.31 (0.46x), prompt-long 7.51 / 27.08 (0.28x), prompt-xl 16.04 / 108.4 (0.15x), multiturn-warm 1.67 / 2.29
+          (0.73x). TPOT: 49.0 / 119.1 (0.41x), 45.5 / 117.2 (0.39x), 60.7 / 119.7 (0.51x), 68.3 / 119.9 (0.57x),
+          49.7 / 114.8 (0.43x), 50.5 / 120.3 (0.42x). Not done (user: keep crushing): our balanced / prompt-long rows
+          swing between rounds (TTFT 7.1 vs 5.1 s, TPOT 56-80 vs 56-65): investigating (drift3 in-process, record order).
+      [ ] next TPOT lever: decode per-kernel profile (kernel sum vs graph wall per call) -> pick from the 04:23 research
+          list (aligned MXFP4 layout, one dispatch per projection for all 10 experts + fused gate/up, concurrent
+          encoders, pre-encoded command buffers gated by shared events). Search online first (done 04:23): llama.cpp
+          kernel_mul_mv_id, MLX gather_qmv, arXiv 2610.31479 (Apple-silicon MoE), arXiv 2609.04244 (MonoMoE).
           Search online first: n/a (harness config bug, found by reproducing through the worker protocol).
 - [ ] 4. THEN (user 22:08): once L3 is done and TTFT / TPOT completely crush llama.cpp -> switch to the MN5 server work
       with pi: optimize serving MN5 through pi (lokinfer-server merged to main + the C++ driver).
