@@ -265,6 +265,11 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             DONE 12-22 10:12: reasoning_effort_map in the export + installed manifests; openai.cpp passes the effort
             itself into the template kwargs (an explicit chat_template_kwargs value wins), text_engine.cpp maps it (an
             unmapped value -> the template default); unit test; lokinfer_server_tests 45 / 45. Real-model gates next.
+            11:20 real-model gates on MN5 (LK_SERVER_REAL_MODEL=mn5): 13 passed, 1 skipped (cross-slot prefix copy: a
+            recurrent-state model can't, copyPrefixFrom = 0 by design). Tool round trip at effort low ({"city": "Paris"},
+            26 reasoning tokens, answer from the tool result), concurrent = alone, pi E2E (--thinking low): read call
+            executed, "lighthouse", turn 2 cacheRead 1435. Tests adapted for effort-level templates (no thinking-off).
+            Next: a real pi coding session (read / edit / bash) on the 128k export.
       - [ ] 4d serving perf vs llama-server (same GGUF, same moe cache budget) through the HTTP bench worker: pi-shaped
             prompts (pi system prompt + tools, multi-turn prefix reuse): TTFT cold / warm, TPOT. Search online first:
             llama-server slot prompt cache / cache_reuse, vLLM benchmark_serving multi-turn.

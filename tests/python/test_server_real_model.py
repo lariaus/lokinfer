@@ -218,6 +218,8 @@ def test_shared_system_prompt_copied_into_a_free_slot(ex, ref):
     when it reuses that prefix in place (the same rows, the same tail chunk; a cold prefill of the whole prompt is
     another chunking, whose rows can differ in the last bits: ids may then split at a near-tie, here at token 17);
     the first conversation's slot keeps its whole turn."""
+    if any(g.get("kind") == "state" for g in _MAN.get("kv_groups") or []):
+        pytest.skip("recurrent state (MN5's GDP layers): a prefix can't be copied between slots (copyPrefixFrom = 0)")
     kw = {"date_string": "26 Jul 2024"}
     sysmsg = {"role": "system", "content": "You are a careful assistant for a software team. " * 40}
     s = ex.server()  # a fresh server: both slots empty
@@ -383,18 +385,20 @@ def test_pi_end_to_end_on_the_real_model(srv, tmp_path):
     agent.mkdir()
     (agent / "models.json").write_text(json.dumps({"providers": {"lokinfer": {
         "baseUrl": f"{srv.base}/v1", "api": "openai-completions", "apiKey": "local",
-        "models": [{"id": MODEL, "reasoning": False, "input": ["text"], "contextWindow": 8448, "maxTokens": 512}]}}}))
+        "models": [{"id": MODEL, "reasoning": EFFORT_LEVELS, "input": ["text"], "contextWindow": 8448,
+                    "maxTokens": 4096 if EFFORT_LEVELS else 512}]}}}))
     work = tmp_path / "work"
     work.mkdir()
     (work / "notes.txt").write_text("The secret word is lighthouse.\n")
     env = {**os.environ, "PI_CODING_AGENT_DIR": str(agent)}
     cmd = [PI, "--provider", "lokinfer", "--model", MODEL, "--mode", "json", "--no-session", "--no-extensions",
            "--no-skills", "--no-context-files", "--no-prompt-templates", "--no-themes", "--offline",
+           *(["--thinking", "low"] if EFFORT_LEVELS else []),  # pi sends reasoning_effort low -> the template's low
            "-p", "Use the read tool to read notes.txt, then tell me the secret word."]
     st0 = srv.request("GET", "/lk/stats")[1]
     try:  # a hang guard only: a weak model may loop on tools; the turns seen so far are still judged
         p = subprocess.run(cmd, cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                           timeout=240)
+                           timeout=900 if EFFORT_LEVELS else 240)
         out, rc = p.stdout, p.returncode
     except subprocess.TimeoutExpired as ex:
         out, rc = (ex.stdout or b"").decode() if isinstance(ex.stdout, bytes) else (ex.stdout or ""), None
